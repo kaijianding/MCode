@@ -15,6 +15,7 @@ const (
 	AgentOpenCode Agent = "opencode"
 	AgentGrok     Agent = "grok"
 	AgentDevin    Agent = "devin"
+	AgentVibe     Agent = "vibe"
 	AgentDroid    Agent = "droid"
 	AgentAgy      Agent = "agy"
 )
@@ -27,13 +28,14 @@ func Agents() []Agent {
 		AgentOpenCode,
 		AgentGrok,
 		AgentDevin,
+		AgentVibe,
 		AgentDroid,
 	}
 }
 
 // DefaultBinary 返回 Agent 的默认可执行文件名。
 // 规则：
-// Cursor 为 "cursor-agent"，其余对应其自身标识。
+// Cursor 为 "cursor-agent"，Vibe 为 "vibe-acp"，其余对应其自身标识。
 func DefaultBinary(a Agent) string {
 	switch a {
 	case AgentCline:
@@ -46,6 +48,8 @@ func DefaultBinary(a Agent) string {
 		return "grok"
 	case AgentDevin:
 		return "devin"
+	case AgentVibe:
+		return "vibe-acp"
 	case AgentDroid:
 		return "droid"
 	default:
@@ -66,6 +70,8 @@ func DisplayName(a Agent) string {
 		return "Grok"
 	case AgentDevin:
 		return "Devin"
+	case AgentVibe:
+		return "Mistral Vibe"
 	case AgentAgy:
 		return "Antigravity"
 	case AgentDroid:
@@ -90,6 +96,7 @@ func DisplayName(a Agent) string {
 //     supervised -> ["--permission-mode", "auto", "acp"]
 //     auto -> ["--permission-mode", "smart", "acp"]
 //     fullAccess -> ["--permission-mode", "dangerous", "acp"]
+//   - vibe: []（vibe-acp 直接以 stdio 启动 ACP，无需参数）
 //   - opencode 及默认: ["acp"]
 func LaunchArgs(a Agent, mode harness.PermissionMode) []string {
 	// readonly 模式按 supervised 处理
@@ -142,6 +149,9 @@ func LaunchArgs(a Agent, mode harness.PermissionMode) []string {
 			return []string{"--permission-mode", "auto", "acp"}
 		}
 
+	case AgentVibe:
+		return []string{}
+
 	case AgentOpenCode:
 		fallthrough
 	default:
@@ -184,6 +194,7 @@ type Capabilities struct {
 //   - opencode/opencodeGo: plan mode=true, subagents=true
 //   - grok: plan mode=true, subagents=false
 //   - devin: plan mode=true, subagents=false
+//   - vibe: plan mode=false, subagents=false
 func AgentCapabilities(a Agent) Capabilities {
 	switch a {
 	case AgentDroid:

@@ -84,7 +84,7 @@ const (
 )
 
 // cliProviderIDs 是 CLI harness 的静态 ID 列表，用于名称、图标与默认可执行文件名的回退。
-var cliProviderIDs = []string{"copilot", "pi", "omp", "commandcode", "droid", "cline", "cursor", "opencode", "grok", "devin"}
+var cliProviderIDs = []string{"copilot", "pi", "omp", "commandcode", "droid", "cline", "cursor", "opencode", "grok", "devin", "vibe"}
 
 // providerRowsLoadTimeout 是供应商行单次刷新的上限：超时后放弃等待并允许重新进入页面重试，
 // 避免任一调用挂住时行永远停在「检查中」。
@@ -272,6 +272,9 @@ func cliDefaultBin(id string) string {
 		return "grok"
 	case "devin":
 		return "devin"
+	case "vibe":
+		// 对照 acp.DefaultBinary：Vibe 的可执行文件名为 vibe-acp。
+		return "vibe-acp"
 	default:
 		return id
 	}
@@ -318,6 +321,8 @@ func providerDisplayName(id string) string {
 		return "Grok"
 	case "devin":
 		return "Devin"
+	case "vibe":
+		return "Mistral Vibe"
 	default:
 		return id
 	}
@@ -1945,7 +1950,7 @@ func renderCLIProviderSheetSections(c *ui.Context, st *SettingsState, id string,
 // ACP 类 Provider 只在启动时注册，配置改动需要重启生效
 func providerNeedsRestart(id string) bool {
 	switch id {
-	case "droid", "cline", "cursor", "opencode", "grok", "devin":
+	case "droid", "cline", "cursor", "opencode", "grok", "devin", "vibe":
 		return true
 	}
 	return false

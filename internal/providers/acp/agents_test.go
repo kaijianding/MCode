@@ -10,8 +10,8 @@ import (
 func TestAgentsMetadata(t *testing.T) {
 	t.Parallel()
 	agents := Agents()
-	if len(agents) != 6 {
-		t.Fatalf("expected 6 agents, got %d", len(agents))
+	if len(agents) != 7 {
+		t.Fatalf("expected 7 agents, got %d", len(agents))
 	}
 
 	// 验证可执行文件名
@@ -21,6 +21,7 @@ func TestAgentsMetadata(t *testing.T) {
 		AgentOpenCode: "opencode",
 		AgentGrok:     "grok",
 		AgentDevin:    "devin",
+		AgentVibe:     "vibe-acp",
 		AgentDroid:    "droid",
 	}
 	for a, expected := range expectedBinaries {
@@ -36,6 +37,7 @@ func TestAgentsMetadata(t *testing.T) {
 		AgentOpenCode: "OpenCode",
 		AgentGrok:     "Grok",
 		AgentDevin:    "Devin",
+		AgentVibe:     "Mistral Vibe",
 		AgentDroid:    "Factory Droid",
 	}
 	for a, expected := range expectedNames {
@@ -93,6 +95,13 @@ func TestLaunchArgsMatrix(t *testing.T) {
 		{AgentDevin, harness.ModeAuto, []string{"--permission-mode", "smart", "acp"}},
 		{AgentDevin, harness.ModeFullAccess, []string{"--permission-mode", "dangerous", "acp"}},
 
+		// Vibe
+		{AgentVibe, harness.ModeReadOnly, []string{}},
+		{AgentVibe, harness.ModeSupervised, []string{}},
+		{AgentVibe, harness.ModeAutoAcceptEdits, []string{}},
+		{AgentVibe, harness.ModeAuto, []string{}},
+		{AgentVibe, harness.ModeFullAccess, []string{}},
+
 		// OpenCode
 		{AgentOpenCode, harness.ModeReadOnly, []string{"acp"}},
 		{AgentOpenCode, harness.ModeSupervised, []string{"acp"}},
@@ -121,6 +130,7 @@ func TestAgentCapabilities(t *testing.T) {
 		{AgentCline, Capabilities{SupportsPlanMode: true, SupportsSubagents: false}},
 		{AgentGrok, Capabilities{SupportsPlanMode: true, SupportsSubagents: false}},
 		{AgentDevin, Capabilities{SupportsPlanMode: true, SupportsSubagents: false}},
+		{AgentVibe, Capabilities{SupportsPlanMode: false, SupportsSubagents: false}},
 		{"unknown", Capabilities{}},
 	}
 	for _, tc := range tests {

@@ -158,7 +158,7 @@ var (
 	copilotCatalog   cliCatalog
 	droidCatalog     cliCatalog
 	otherACPCatalogs = map[string]*cliCatalog{
-		"cursor": {}, "opencode": {}, "grok": {}, "devin": {},
+		"cursor": {}, "opencode": {}, "grok": {}, "devin": {}, "vibe": {},
 	}
 )
 

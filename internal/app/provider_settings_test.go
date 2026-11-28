@@ -173,7 +173,7 @@ func TestProviderSettings_ListOrderAndDefaults(t *testing.T) {
 
 	wantIDs := []string{
 		"agy", "copilot", "pi", "omp", "commandcode", "droid", "cline",
-		"cursor", "opencode", "grok", "devin",
+		"cursor", "opencode", "grok", "devin", "vibe",
 		"anthropic", "openai", "deepseek", "zai", "meta",
 	}
 	gotIDs := make([]string, 0, len(list))
@@ -202,7 +202,7 @@ func TestProviderSettings_ListOrderAndDefaults(t *testing.T) {
 			t.Errorf("%s 应默认关闭", id)
 		}
 	}
-	for _, id := range []string{"droid", "cline", "cursor", "opencode", "grok", "devin"} {
+	for _, id := range []string{"droid", "cline", "cursor", "opencode", "grok", "devin", "vibe"} {
 		if !byID[id].Enabled {
 			t.Errorf("%s 在 ACP 配置缺省时应视为启用", id)
 		}

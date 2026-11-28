@@ -25,6 +25,7 @@ func TestProviderIcon_ResolutionAndFallback(t *testing.T) {
 		{providerID: "cmd"},
 		{providerID: "cline"},
 		{providerID: "acp"},
+		{providerID: "vibe"},
 		{providerID: "droid"},
 		{providerID: "deepseek"},
 		{providerID: "zai"},

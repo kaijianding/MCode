@@ -1970,6 +1970,8 @@ func providerDisplayName(kind string) string {
 		return "Grok"
 	case "devin":
 		return "Devin"
+	case "vibe":
+		return "Mistral Vibe"
 	case "droid":
 		return "Factory Droid"
 	case "openai":

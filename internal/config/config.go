@@ -2470,7 +2470,7 @@ var tierIDRegex = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
 var builtinProviderIDs = []string{
 	ProviderClaude, ProviderCodex, ProviderAgy, ProviderMemory,
 	ProviderCopilot, ProviderPi, ProviderMcode, ProviderOmp, ProviderCommandCode,
-	"cline", "cursor", "opencode", "grok", "devin", "droid",
+	"cline", "cursor", "opencode", "grok", "devin", "vibe", "droid",
 	"openai", "deepseek", "zai", "meta",
 }
 

@@ -600,6 +600,7 @@ var (
 	iconProviderMeta        = bundledIcon("provider-meta.svg")
 	iconProviderCursor      = bundledIcon("provider-cursor.svg")
 	iconProviderDevin       = bundledIcon("provider-devin.svg")
+	iconProviderVibe        = bundledIcon("provider-vibe.svg")
 	iconProviderGrok        = bundledIcon("provider-grok.svg")
 	iconProviderOpencode    = bundledIcon("provider-opencode.svg")
 
@@ -621,6 +622,7 @@ var (
 	iconProviderMetaColor        = bundledColorIcon("provider-meta.svg")
 	iconProviderCursorColor      = bundledColorIcon("provider-cursor.svg")
 	iconProviderDevinColor       = bundledColorIcon("provider-devin.svg")
+	iconProviderVibeColor        = bundledColorIcon("provider-vibe.svg")
 	iconProviderGrokColor        = bundledColorIcon("provider-grok.svg")
 	iconProviderOpencodeColor    = bundledColorIcon("provider-opencode.svg")
 )
@@ -819,6 +821,8 @@ func ProviderIcon(id string) *ui.SVG {
 		return iconProviderCursor
 	case "devin":
 		return iconProviderDevin
+	case "vibe":
+		return iconProviderVibe
 	case "grok":
 		return iconProviderGrok
 	case "opencode":
@@ -908,6 +912,7 @@ var colorProviderIcons = map[string]*ui.SVG{
 	"acp":         iconProviderClineColor,
 	"cursor":      iconProviderCursorColor,
 	"devin":       iconProviderDevinColor,
+	"vibe":        iconProviderVibeColor,
 	"grok":        iconProviderGrokColor,
 	"opencode":    iconProviderOpencodeColor,
 }

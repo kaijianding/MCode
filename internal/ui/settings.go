@@ -981,7 +981,7 @@ func settingsPages() []settingsNavDef {
 				"model", "effort", "reasoning", "fast", "slider", "picker", "providers", "provider",
 				"codex", "claude", "cursor", "opencode", "opencode zen", "opencode go", "zen",
 				"grok", "deepseek", "meta", "muse", "spark", "zai", "z.ai", "glm",
-				"coding plan", "devin", "cognition", "antigravity", "agy", "google", "gemini",
+				"coding plan", "devin", "cognition", "vibe", "mistral", "antigravity", "agy", "google", "gemini",
 				"copilot", "github", "command code", "commandcode", "cmd", "pi", "omp", "oh-my-pi",
 				"binary", "path", "sign in", "login", "api key", "usage", "limits", "limit",
 				"plan", "quota", "credits", "balance", "供应商", "模型",

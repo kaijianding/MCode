@@ -76,7 +76,7 @@ func (c *Client) CheckProviderUpdate(ctx context.Context, provider string) (mcod
 
 // providerExecutable 解析 provider CLI 的可执行文件路径，顺序为：
 //  1. 配置里的用户路径优先（claude/codex/agy/copilot/pi/omp/commandcode 各自的 providers 字段，
-//     ACP Agent（droid/cline/cursor/opencode/grok/devin）用 providers.acp 表）；
+//     ACP Agent（droid/cline/cursor/opencode/grok/devin/vibe）用 providers.acp 表）；
 //  2. 登录 shell 的 PATH（GUI 进程的 PATH 找不到这些 CLI）；
 //  3. provider 的常见安装目录（providerFallbackDirs）。
 func (c *Client) providerExecutable(provider string) (string, error) {
@@ -132,7 +132,7 @@ func (c *Client) providerExecutable(provider string) (string, error) {
 			configured = cfg.Providers.ACP["cline"].Bin
 		}
 		names = []string{"cline"}
-	case "cursor", "opencode", "grok", "devin":
+	case "cursor", "opencode", "grok", "devin", "vibe":
 		if hasConfig {
 			configured = cfg.Providers.ACP[key].Bin
 		}

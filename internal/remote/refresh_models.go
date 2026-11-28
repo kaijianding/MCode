@@ -75,7 +75,7 @@ func (b *MemoryBackend) RefreshProviderModels(ctx context.Context) error {
 					return fetchDroidModelsWithBinary(ctx, binary)
 				})
 			}
-		case "cursor", "opencode", "grok", "devin":
+		case "cursor", "opencode", "grok", "devin", "vibe":
 			if probe, ok := h.(interface {
 				ProbeModels(context.Context) ([]acp.ProbedModel, error)
 			}); ok {

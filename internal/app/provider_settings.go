@@ -23,7 +23,7 @@ type providerSettingSpec struct {
 }
 
 // providerSettingSpecs 是设置页 Provider 列表的固定顺序。
-// ACP Agent（droid/cline/cursor/opencode/grok/devin）与 CLI 家族按 Kind=cli，
+// ACP Agent（droid/cline/cursor/opencode/grok/devin/vibe）与 CLI 家族按 Kind=cli，
 // Anthropic 与 OpenAI 兼容预设按 Kind=api。
 var providerSettingSpecs = []providerSettingSpec{
 	{id: "agy", name: "Antigravity", kind: "native"},
@@ -37,6 +37,7 @@ var providerSettingSpecs = []providerSettingSpec{
 	{id: "opencode", name: "OpenCode", kind: "cli"},
 	{id: "grok", name: "Grok", kind: "cli"},
 	{id: "devin", name: "Devin", kind: "cli"},
+	{id: "vibe", name: "Mistral Vibe", kind: "cli"},
 	{id: "anthropic", name: "Anthropic", kind: "api"},
 	{id: "openai", name: "OpenAI", kind: "api"},
 	{id: "deepseek", name: "DeepSeek", kind: "api"},
@@ -135,7 +136,7 @@ func buildProviderSetting(cfg config.Config, secrets config.SecretStore, spec pr
 	case "commandcode":
 		s.Enabled = cfg.Providers.CommandCode.Enabled
 		s.Bin = cfg.Providers.CommandCode.Bin
-	case "droid", "cline", "cursor", "opencode", "grok", "devin":
+	case "droid", "cline", "cursor", "opencode", "grok", "devin", "vibe":
 		pc, ok := cfg.Providers.ACP[spec.id]
 		// ACP map 中缺省时视为启用，与 registerExtraProviders 的注册逻辑一致。
 		s.Enabled = !ok || pc.Enabled
@@ -185,7 +186,7 @@ func applyProviderSetting(cfg *config.Config, id string, s mcodeui.ProviderSetti
 	case "commandcode":
 		cfg.Providers.CommandCode.Enabled = s.Enabled
 		cfg.Providers.CommandCode.Bin = strings.TrimSpace(s.Bin)
-	case "droid", "cline", "cursor", "opencode", "grok", "devin":
+	case "droid", "cline", "cursor", "opencode", "grok", "devin", "vibe":
 		pc := cfg.Providers.ACP[id]
 		pc.Enabled = s.Enabled
 		pc.Bin = strings.TrimSpace(s.Bin)
@@ -297,7 +298,7 @@ func (c *Client) SaveProviderSetting(ctx context.Context, s mcodeui.ProviderSett
 	}
 
 	// 热更新运行时注册：先注销旧 harness，启用时按新配置重建并注册。
-	// ACP（droid/cline/cursor/opencode/grok/devin）的 harness 由启动时的 ACP 循环构造（含 droid 认证环境变量），
+	// ACP（droid/cline/cursor/opencode/grok/devin/vibe）的 harness 由启动时的 ACP 循环构造（含 droid 认证环境变量），
 	// 此处只写配置，启用/停用与 Bin、Auth 变更均需重启后生效。
 	if c.backend != nil && spec.id != "agy" && !providerSettingIsACP(spec.id) {
 		c.releaseReplacedHarness(spec.id)
