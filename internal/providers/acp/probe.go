@@ -19,10 +19,12 @@ import (
 
 // ProbedModel 是 Agent 在 session/new 应答里广告的一个模型（ACP models.availableModels）。
 type ProbedModel struct {
-	ID          string
-	Name        string
-	Description string
-	Current     bool // 会话开局时 Agent 自己选中的模型
+	ID            string
+	Name          string
+	Description   string
+	Efforts       []string
+	DefaultEffort string
+	Current       bool // 会话开局时 Agent 自己选中的模型
 }
 
 // ProbeModels 使用当前供应商配置的可执行文件读取目录。
@@ -31,7 +33,7 @@ func (h *Harness) ProbeModels(ctx context.Context) ([]ProbedModel, error) {
 	if err != nil {
 		return nil, err
 	}
-	return probeModels(ctx, h.opts.Agent, bin, h.opts.DisableLaunchSpacing)
+	return probeModels(ctx, h.opts.Agent, bin, h.opts.DisableLaunchSpacing, h.opts.Env...)
 }
 
 // ProbeModels 启动一次 ACP 会话只为读取模型目录：
@@ -41,7 +43,7 @@ func ProbeModels(ctx context.Context, agent Agent, binary string) ([]ProbedModel
 	return probeModels(ctx, agent, binary, false)
 }
 
-func probeModels(ctx context.Context, agent Agent, binary string, disableLaunchSpacing bool) ([]ProbedModel, error) {
+func probeModels(ctx context.Context, agent Agent, binary string, disableLaunchSpacing bool, extraEnv ...string) ([]ProbedModel, error) {
 	if binary == "" {
 		binary = DefaultBinary(agent)
 	}
@@ -56,7 +58,7 @@ func probeModels(ctx context.Context, agent Agent, binary string, disableLaunchS
 	cmd := procattr.HideWindow(exec.Command(binary, LaunchArgs(agent, harness.ModeSupervised)...))
 	setProcessGroup(cmd)
 	cmd.Dir = dir
-	cmd.Env = buildEnv(loginenv.Environ(), dir, ExtraEnv(agent), nil)
+	cmd.Env = buildEnv(loginenv.Environ(), dir, ExtraEnv(agent), extraEnv)
 	stderrBuf := procutil.NewTailBuffer(4096)
 	cmd.Stderr = stderrBuf
 	stdin, err := cmd.StdinPipe()
@@ -111,7 +113,8 @@ func probeModels(ctx context.Context, agent Agent, binary string, disableLaunchS
 	}
 
 	var res struct {
-		Models *struct {
+		SessionID string `json:"sessionId"`
+		Models    *struct {
 			CurrentModelID  string `json:"currentModelId"`
 			AvailableModels []struct {
 				ModelID     string `json:"modelId"`
@@ -139,10 +142,83 @@ func probeModels(ctx context.Context, agent Agent, binary string, disableLaunchS
 			})
 		}
 	}
+	if len(out) > 0 {
+		return out, nil
+	}
+	out = configOptionModels(res.ConfigOptions)
 	if len(out) == 0 {
-		return configOptionModels(res.ConfigOptions), nil
+		return out, nil
+	}
+	modelConfigID, initialModel := selectACPModelOption(res.ConfigOptions)
+	effortConfigID, initialEffort, initialEfforts := selectACPEffortOption(res.ConfigOptions)
+	if effortConfigID != "" && len(initialEfforts) > 0 {
+		ordered := orderedEfforts(initialEfforts)
+		for i := range out {
+			if out[i].Current {
+				out[i].Efforts = ordered
+				out[i].DefaultEffort = initialEffort
+			}
+		}
+	}
+	if effortConfigID != "" && res.SessionID != "" && modelConfigID != "" {
+		switched := false
+		defer func() {
+			if !switched {
+				return
+			}
+			// Vibe 会把模型与推理强度写进全局配置，探测结束前必须切回初始值。
+			restoreCtx, restoreCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer restoreCancel()
+			if initialModel != "" {
+				_ = conn.Call(restoreCtx, "session/set_config_option", map[string]any{
+					"sessionId": res.SessionID,
+					"configId":  modelConfigID,
+					"value":     initialModel,
+				}, nil)
+			}
+			if initialEffort != "" {
+				_ = conn.Call(restoreCtx, "session/set_config_option", map[string]any{
+					"sessionId": res.SessionID,
+					"configId":  effortConfigID,
+					"value":     initialEffort,
+				}, nil)
+			}
+		}()
+		for i := range out {
+			if out[i].Current {
+				continue
+			}
+			switched = true
+			var setRes struct {
+				ConfigOptions []map[string]any `json:"configOptions"`
+			}
+			if err := conn.Call(ctx, "session/set_config_option", map[string]any{
+				"sessionId": res.SessionID,
+				"configId":  modelConfigID,
+				"value":     out[i].ID,
+			}, &setRes); err != nil {
+				continue
+			}
+			if _, curEffort, efforts := selectACPEffortOption(setRes.ConfigOptions); len(efforts) > 0 {
+				out[i].Efforts = orderedEfforts(efforts)
+				out[i].DefaultEffort = curEffort
+			}
+		}
 	}
 	return out, nil
+}
+
+func selectACPModelOption(options []map[string]any) (id, current string) {
+	for _, option := range options {
+		optID, _ := option["id"].(string)
+		category, _ := option["category"].(string)
+		if optID != "model" && category != "model" {
+			continue
+		}
+		cur, _ := option["currentValue"].(string)
+		return optID, cur
+	}
+	return "", ""
 }
 
 // configOptionModels 从 session/new 的 configOptions 中提取模型列表（支持平铺与一层分组）。
@@ -154,12 +230,11 @@ func configOptionModels(options []map[string]any) []ProbedModel {
 			continue
 		}
 		current, _ := option["currentValue"].(string)
-		items := asOptionMaps(option["options"])
 		var out []ProbedModel
-		appendItem := func(item map[string]any) {
+		for _, item := range flattenACPOptionItems(option) {
 			val, _ := item["value"].(string)
 			if strings.TrimSpace(val) == "" {
-				return
+				continue
 			}
 			name, _ := item["name"].(string)
 			desc, _ := item["description"].(string)
@@ -169,15 +244,6 @@ func configOptionModels(options []map[string]any) []ProbedModel {
 				Description: desc,
 				Current:     val == current,
 			})
-		}
-		for _, item := range items {
-			if _, grouped := item["options"]; grouped {
-				for _, sub := range asOptionMaps(item["options"]) {
-					appendItem(sub)
-				}
-				continue
-			}
-			appendItem(item)
 		}
 		return out
 	}

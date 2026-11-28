@@ -261,6 +261,7 @@ func TestEffortLabel(t *testing.T) {
 	testenv.TempHome(t)
 
 	cases := map[string]string{
+		"off":     "关闭",
 		"minimal": "最低",
 		"low":     "低",
 		"medium":  "中",
@@ -281,6 +282,7 @@ func TestEffortThumbLabel(t *testing.T) {
 	testenv.TempHome(t)
 
 	cases := map[string]string{
+		"off":        "Off",
 		"minimal":    "Min",
 		"none":       "Off",
 		"low":        "Low",

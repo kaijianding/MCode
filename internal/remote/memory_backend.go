@@ -347,6 +347,7 @@ type MemoryBackend struct {
 	// extraGuidanceFunc 返回追加到技能目录之后的额外指引文本（如 open-artifact skill）。
 	extraGuidanceFunc atomic.Pointer[func() string]
 	autoContinueWaits map[string]*autoContinueWait
+	planExits         map[string]*pendingPlanExit
 
 	interruptWatchdogTimeout time.Duration
 	approvalDeliveryTimeout  time.Duration
@@ -1582,6 +1583,7 @@ type startedTurn struct {
 	currentSummary wire.ThreadSummary
 	titleChanged   bool
 	h              harness.Harness
+	approver       harness.Approver
 	imagePaths     []string
 	imageNames     []string
 	// interactionMode、effort 在本轮开始时固定偏好，避免后台启动前的切换改变本轮行为。

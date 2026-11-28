@@ -105,7 +105,7 @@ func parseDroidModels(output []byte) []DroidModel {
 
 // effortRanks 是各渠道推理档位由弱到强的次序。
 var effortRanks = map[string]int{
-	"none": 0, "minimal": 1, "low": 2, "medium": 3, "high": 4,
+	"off": 0, "none": 0, "minimal": 1, "low": 2, "medium": 3, "high": 4,
 	"xhigh": 5, "extra-high": 5, "extra_high": 5, "extra high": 5, "max": 6, "ultra": 6,
 }
 

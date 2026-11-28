@@ -945,6 +945,12 @@ func Open(opts Options) (*App, error) {
 	if mcpProxy != nil && mcpSrv != nil {
 		mcpProxy.SetBuiltin(mcpSrv)
 	}
+	if mcpSrv != nil {
+		mcpSrv.SetPlanExit(&mcp.PlanExitHooks{
+			Usable:       backend.PlanExitUsable,
+			ExitPlanMode: backend.ExitPlanMode,
+		})
+	}
 
 	// 内置 MCP 端点：代理已启动时优先按会话路由，否则退回按 workdir 头识别项目的共享端点。
 	builtinMCP := harness.BuiltinMCP{

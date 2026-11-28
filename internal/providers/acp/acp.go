@@ -250,6 +250,19 @@ func (h *Harness) ConfirmsApprovalDelivery() bool {
 	return true
 }
 
+// effectiveTurnPermission 按当前交互模式计算本轮此刻生效的权限档位与交互模式。
+// 计划在轮内获批后，InteractionModeNow 会变为 build，此时恢复用户原选的 PlanExitMode。
+func effectiveTurnPermission(turn harness.Turn) (harness.PermissionMode, string) {
+	if turn.InteractionMode == "plan" && turn.InteractionModeNow != nil && turn.InteractionModeNow() != "plan" {
+		mode := turn.Mode
+		if turn.PlanExitMode != "" {
+			mode = turn.PlanExitMode
+		}
+		return mode, "build"
+	}
+	return turn.Mode, turn.InteractionMode
+}
+
 // HostToolsAvailable 报告会话能否用到 mcode 的 MCP 回执工具：
 // 内置 MCP 未配置时没有工具可注入；Agent 声明支持 HTTP MCP 时直连内置端点，
 // 否则退化条目由 npx 启动 mcp-remote，找不到 npx 就没有工具可用。
@@ -859,7 +872,8 @@ func (h *Harness) runRound(ctx context.Context, turn harness.Turn, emit func(har
 			if err := json.Unmarshal(params, &p); err != nil {
 				return nil, err
 			}
-			if turn.Mode == harness.ModeReadOnly || turn.InteractionMode == "plan" {
+			mode, interactionMode := effectiveTurnPermission(turn)
+			if mode == harness.ModeReadOnly || interactionMode == "plan" {
 				return nil, fmt.Errorf("read-only mode does not allow writing files: %s", p.Path)
 			}
 			target, rel, err := resolveWorkDirPath(turn.WorkDir, p.Path, turn.AdditionalDirs...)
@@ -997,9 +1011,10 @@ func (h *Harness) runRound(ctx context.Context, turn harness.Turn, emit func(har
 			var approveErr error
 			var autoDenied bool
 			var feedback string
+			mode, _ := effectiveTurnPermission(turn)
 			lockedCommand := isCommandCall && turn.HardLocked && strings.TrimSpace(turn.HardLockOverride) == ""
 			// plan 回合的 Mode 会被改成只读，用户选的档位存放在 PlanExitMode 里，需要一并判断。
-			autoApproveAgy := h.opts.Agent == AgentAgy && (turn.Mode == harness.ModeFullAccess || turn.PlanExitMode == harness.ModeFullAccess) && !lockedCommand
+			autoApproveAgy := h.opts.Agent == AgentAgy && (mode == harness.ModeFullAccess || turn.PlanExitMode == harness.ModeFullAccess) && !lockedCommand
 			useApprover := turn.Approver != nil && !autoApproveAgy
 			if useApprover {
 				approveReq = harness.ApprovalRequest{
@@ -1050,9 +1065,9 @@ func (h *Harness) runRound(ctx context.Context, turn harness.Turn, emit func(har
 				decision = harness.DecisionAllow
 			} else {
 				decision = harness.DecisionDeny
-				if turn.Mode == harness.ModeFullAccess {
+				if mode == harness.ModeFullAccess {
 					decision = harness.DecisionAllow
-				} else if !planExit && (turn.Mode == harness.ModeAuto || turn.Mode == harness.ModeAutoAcceptEdits) {
+				} else if !planExit && (mode == harness.ModeAuto || mode == harness.ModeAutoAcceptEdits) {
 					name := toolName
 					arg := ""
 					var values map[string]any
@@ -1068,7 +1083,7 @@ func (h *Harness) runRound(ctx context.Context, turn harness.Turn, emit func(har
 					} else if p.ToolCall.Kind == "edit" {
 						name = "edit_file"
 					}
-					if harness.Decide(turn.Mode, nil, name, arg, p.ToolCall.Kind == "read") == harness.DecisionAllow {
+					if harness.Decide(mode, nil, name, arg, p.ToolCall.Kind == "read") == harness.DecisionAllow {
 						decision = harness.DecisionAllow
 					}
 				}
@@ -1106,7 +1121,7 @@ func (h *Harness) runRound(ctx context.Context, turn harness.Turn, emit func(har
 			} else if planExit {
 				// 批准时按用户所选档位选 Droid 的高档自动执行选项（Plan 回合的 Mode 是只读），驳回固定 cancel。
 				if decision == harness.DecisionAllow {
-					runMode := turn.Mode
+					runMode := mode
 					if turn.PlanExitMode != "" {
 						runMode = turn.PlanExitMode
 					}
@@ -1711,11 +1726,19 @@ func (h *Harness) runRound(ctx context.Context, turn harness.Turn, emit func(har
 		}
 		if modelConfigID != "" {
 			if currentModel != turn.Model {
-				_ = conn.Call(ctx, "session/set_config_option", map[string]any{
+				var setRes struct {
+					ConfigOptions []map[string]any `json:"configOptions"`
+				}
+				if err := conn.Call(ctx, "session/set_config_option", map[string]any{
 					"sessionId": sid,
 					"configId":  modelConfigID,
 					"value":     turn.Model,
-				}, nil)
+				}, &setRes); err == nil && len(setRes.ConfigOptions) > 0 {
+					sessionOptions = setRes.ConfigOptions
+					if h.opts.HoldBackgroundTasks {
+						p.sessionOptions = sessionOptions
+					}
+				}
 			}
 		} else {
 			_ = conn.Call(ctx, "session/set_model", map[string]any{
@@ -1754,13 +1777,16 @@ func (h *Harness) runRound(ctx context.Context, turn harness.Turn, emit func(har
 	// effort 与当前值相同则跳过；除 droid 外下发失败忽略。
 	effortConfigID, currentEffort, fastConfigID, currentFast := selectACPConfigOptions(sessionOptions)
 	if h.opts.Agent != AgentAgy && turn.Effort != "" && effortConfigID != "" && turn.Effort != currentEffort {
-		err := conn.Call(ctx, "session/set_config_option", map[string]any{
-			"sessionId": sid,
-			"configId":  effortConfigID,
-			"value":     turn.Effort,
-		}, nil)
-		if err != nil && h.opts.Agent == AgentDroid {
-			return fmt.Errorf("acp set effort: %w", err)
+		_, _, effortValues := selectACPEffortOption(sessionOptions)
+		if slices.Contains(effortValues, turn.Effort) {
+			err := conn.Call(ctx, "session/set_config_option", map[string]any{
+				"sessionId": sid,
+				"configId":  effortConfigID,
+				"value":     turn.Effort,
+			}, nil)
+			if err != nil && h.opts.Agent == AgentDroid {
+				return fmt.Errorf("acp set effort: %w", err)
+			}
 		}
 	}
 	if fastConfigID != "" {
@@ -2306,7 +2332,7 @@ func acpAuthRequired(err error) bool {
 
 // selectACPConfigOptions 从会话响应的 configOptions 里找出推理强度与快速模式配置项。
 // 规则：
-// effort 选项按 category/id（thought_level/effort/reasoning_effort）识别，取值需构成推理强度刻度；
+// effort 选项按 category/id（thought_level/effort/reasoning_effort/thinking）识别，取值需构成推理强度刻度；
 // Fast 选项是 id 为 "fast"、category 为 model_config 的布尔项。
 func selectACPConfigOptions(options []map[string]any) (effortConfigID, currentEffort, fastConfigID, currentFast string) {
 	for _, option := range options {
@@ -2315,12 +2341,12 @@ func selectACPConfigOptions(options []map[string]any) (effortConfigID, currentEf
 			continue
 		}
 		key, _ := option["category"].(string)
-		if key == "" || id == "thought_level" {
+		if key == "" || id == "thought_level" || id == "thinking" {
 			key = id
 		}
 		current, _ := option["currentValue"].(string)
 		switch key {
-		case "thought_level", "effort", "reasoning_effort":
+		case "thought_level", "effort", "reasoning_effort", "thinking":
 			if !hasACPEffortScale(option) {
 				continue
 			}
@@ -2334,6 +2360,49 @@ func selectACPConfigOptions(options []map[string]any) (effortConfigID, currentEf
 	return
 }
 
+// selectACPEffortOption 返回匹配到的推理强度配置项 ID、当前值与可选值列表。
+func selectACPEffortOption(options []map[string]any) (id, current string, values []string) {
+	id, current, _, _ = selectACPConfigOptions(options)
+	if id == "" {
+		return "", "", nil
+	}
+	for _, option := range options {
+		if optID, _ := option["id"].(string); optID == id {
+			return id, current, acpOptionValues(option)
+		}
+	}
+	return id, current, nil
+}
+
+// acpOptionValues 提取 configOption 中 select 选项的所有非空 value（展开一层分组）。
+func acpOptionValues(option map[string]any) []string {
+	items := flattenACPOptionItems(option)
+	if len(items) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(items))
+	for _, item := range items {
+		if val, _ := item["value"].(string); strings.TrimSpace(val) != "" {
+			out = append(out, val)
+		}
+	}
+	return out
+}
+
+// flattenACPOptionItems 展开 configOption 的 select 选项列表（支持平铺与一层分组）。
+func flattenACPOptionItems(option map[string]any) []map[string]any {
+	items := asOptionMaps(option["options"])
+	out := make([]map[string]any, 0, len(items))
+	for _, item := range items {
+		if _, grouped := item["options"]; grouped {
+			out = append(out, asOptionMaps(item["options"])...)
+			continue
+		}
+		out = append(out, item)
+	}
+	return out
+}
+
 // hasACPEffortScale 判断配置项取值（含一层嵌套 options）里是否含推理强度刻度。
 // 只有取值构成刻度才算 effort 选项，布尔 thinking 不算。
 func hasACPEffortScale(option map[string]any) bool {
@@ -2341,24 +2410,9 @@ func hasACPEffortScale(option map[string]any) bool {
 		"none": true, "low": true, "medium": true, "high": true,
 		"xhigh": true, "max": true, "extra-high": true,
 	}
-	values, _ := option["options"].([]any)
-	for _, v := range values {
-		valueMap, ok := v.(map[string]any)
-		if !ok {
-			continue
-		}
-		entries := []any{valueMap}
-		if nested, ok := valueMap["options"].([]any); ok {
-			entries = nested
-		}
-		for _, entry := range entries {
-			entryMap, ok := entry.(map[string]any)
-			if !ok {
-				continue
-			}
-			if s, _ := entryMap["value"].(string); scale[strings.ToLower(s)] {
-				return true
-			}
+	for _, val := range acpOptionValues(option) {
+		if scale[strings.ToLower(val)] {
+			return true
 		}
 	}
 	return false

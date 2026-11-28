@@ -60,6 +60,7 @@ func (b *MemoryBackend) finishTurnEarly(td *memoryThread, threadID, turnID strin
 	td.summary.LastActivityText = nil
 	td.summary.UpdatedAt = b.nowLocked().Format(time.RFC3339Nano)
 	td.setIdleLocked()
+	b.cancelPlanExitLocked(threadID)
 	retryUnsolicited := td.takeUnsolicitedPendingLocked()
 	if isNormal || isInterrupted {
 		td.summary.Attention = "ready"
@@ -228,6 +229,7 @@ func (b *MemoryBackend) runHarness(runCtx context.Context, threadID string, turn
 	if personaProvider == "" {
 		personaProvider = b.defaultProvider
 	}
+	turnProvider := b.effectiveThreadProviderLocked(td)
 	guidanceBuilder := b.guidanceBuilder
 	if guidanceBuilder == nil {
 		// 派发给子代理（bee）的线程带精简技能目录，其余线程带全量技能清单。
@@ -331,7 +333,13 @@ func (b *MemoryBackend) runHarness(runCtx context.Context, threadID string, turn
 		harnessPrompt = continuationText + "\n\n" + harnessPrompt
 	}
 	if !compactOnly && interactionMode == "plan" {
-		harnessPrompt = "当前为 Plan 模式：仅分析并制定计划，不修改文件、不执行写操作、不派发会改文件的子任务。\n\n" + harnessPrompt
+		planPrefix := "当前为 Plan 模式：仅分析并制定计划，不修改文件、不执行写操作、不派发会改文件的子任务。"
+		if usesHostPlanExit(turnProvider) {
+			if reporter, ok := h.(harness.HostToolsReporter); ok && reporter.HostToolsAvailable() {
+				planPrefix += "计划写完后调用 mcode MCP 的 exit_plan_mode 工具并把完整计划放在 plan 参数里提交审批，获批后直接开始实施。"
+			}
+		}
+		harnessPrompt = planPrefix + "\n\n" + harnessPrompt
 	}
 	if !compactOnly && len(imagePaths) > 0 {
 		var filePrompt strings.Builder
@@ -451,6 +459,9 @@ func (b *MemoryBackend) runHarness(runCtx context.Context, threadID string, turn
 
 		b.mu.Lock()
 		leadPlansOnlyFor := b.swarmLeadPlansOnlyFor
+		if tdCur, exists := b.threads[threadID]; exists && tdCur.sessionEpoch == recordedEpoch && tdCur.activeTurn != nil && tdCur.activeTurn.turnID == turnID {
+			tdCur.activeTurn.approver = approver
+		}
 		b.mu.Unlock()
 		leadPlansOnly := leadPlansOnlyFor != nil && leadPlansOnlyFor(threadID)
 		systemPolicy := ""
@@ -459,27 +470,28 @@ func (b *MemoryBackend) runHarness(runCtx context.Context, threadID string, turn
 		}
 
 		turn := harness.Turn{
-			ID:               turnID,
-			ThreadID:         threadID,
-			Prompt:           harnessTurnPrompt(compactOnly, personaPrefix, currPrompt),
-			SystemPolicy:     systemPolicy,
-			WorkDir:          workDir,
-			ReadOnlyDirs:     readOnlyDirs,
-			SessionID:        currSessionID,
-			Model:            model,
-			Mode:             turnMode,
-			LeadPlansOnly:    leadPlansOnly,
-			HardLocked:       hardLocked,
-			HardLockOverride: hardLockOverride,
-			Approver:         approver,
-			Images:           imagePaths,
-			InteractionMode:  interactionMode,
-			PlanExitMode:     planExitMode,
-			Effort:           effort,
-			Account:          account,
-			FastMode:         fastMode,
-			SpeedTier:        speedTier,
-			Transient:        transient,
+			ID:                 turnID,
+			ThreadID:           threadID,
+			Prompt:             harnessTurnPrompt(compactOnly, personaPrefix, currPrompt),
+			SystemPolicy:       systemPolicy,
+			WorkDir:            workDir,
+			ReadOnlyDirs:       readOnlyDirs,
+			SessionID:          currSessionID,
+			Model:              model,
+			Mode:               turnMode,
+			LeadPlansOnly:      leadPlansOnly,
+			HardLocked:         hardLocked,
+			HardLockOverride:   hardLockOverride,
+			Approver:           approver,
+			Images:             imagePaths,
+			InteractionMode:    interactionMode,
+			InteractionModeNow: func() string { return b.TurnInteractionMode(threadID) },
+			PlanExitMode:       planExitMode,
+			Effort:             effort,
+			Account:            account,
+			FastMode:           fastMode,
+			SpeedTier:          speedTier,
+			Transient:          transient,
 			// 让 CLI 派生的命令在非交互环境下失败而不是等待 stdin、编辑器或分页器。
 			// 同时按项目目录注入 Nowledge Mem 的 NMEM_SPACE（仅当同名空间已存在，本地记忆后端跳过），
 			// 避免各项目记忆混在 Default。
@@ -1696,6 +1708,7 @@ func (b *MemoryBackend) runHarness(runCtx context.Context, threadID string, turn
 			return
 		}
 		td.setIdleLocked()
+		b.cancelPlanExitLocked(threadID)
 		retryUnsolicited = td.takeUnsolicitedPendingLocked()
 		if isNormal || isInterrupted {
 			td.summary.Attention = "ready"
@@ -1945,6 +1958,7 @@ loop:
 			return
 		}
 		td.setIdleLocked()
+		b.cancelPlanExitLocked(threadID)
 		retryUnsolicited = td.takeUnsolicitedPendingLocked()
 		finalSummary = b.summaryForPublishLocked(td)
 

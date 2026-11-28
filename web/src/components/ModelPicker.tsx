@@ -4,6 +4,7 @@ import { isImeComposing } from '../utils/ime';
 import { CheckCircleIcon, ChevronRightIcon, SearchIcon } from './Icons';
 
 const EFFORT_SHORT_LABELS: Record<string, string> = {
+  off: 'Off',
   minimal: 'Min',
   none: 'Off',
   low: 'Low',

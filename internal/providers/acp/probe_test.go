@@ -1,8 +1,14 @@
 package acp
 
 import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestConfigOptionModels(t *testing.T) {
@@ -124,5 +130,69 @@ func TestConfigOptionModels(t *testing.T) {
 				t.Fatalf("configOptionModels() = %#v, want %#v", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestProbeModelsConfigOptionEfforts(t *testing.T) {
+	trace := filepath.Join(t.TempDir(), "trace.jsonl")
+	h := New(Options{
+		Agent:                AgentVibe,
+		Binary:               os.Args[0],
+		DisableLaunchSpacing: true,
+		Env:                  []string{fakeACPEnv + "=feature_probe_config_efforts", "MCODE_TEST_ACP_TRACE=" + trace},
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	got, err := h.ProbeModels(ctx)
+	if err != nil {
+		t.Fatalf("ProbeModels failed: %v", err)
+	}
+	want := []ProbedModel{
+		{
+			ID:            "model-a",
+			Name:          "Model A",
+			Efforts:       []string{"off", "low", "high", "max"},
+			DefaultEffort: "max",
+			Current:       true,
+		},
+		{
+			ID:            "model-b",
+			Name:          "Model B",
+			Efforts:       []string{"low", "medium", "high"},
+			DefaultEffort: "medium",
+			Current:       false,
+		},
+		{
+			ID:      "model-c",
+			Name:    "Model C",
+			Current: false,
+		},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("ProbeModels() = %#v, want %#v", got, want)
+	}
+
+	data, err := os.ReadFile(trace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var messages []map[string]any
+	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+		var msg map[string]any
+		if err := json.Unmarshal([]byte(line), &msg); err != nil {
+			t.Fatal(err)
+		}
+		messages = append(messages, msg)
+	}
+	configs := featureParams(messages, "session/set_config_option")
+	if len(configs) != 4 {
+		t.Fatalf("session/set_config_option count = %d, want 4: %v", len(configs), configs)
+	}
+	if configs[2]["configId"] != "model" || configs[2]["value"] != "model-a" {
+		t.Fatalf("restore model call = %v, want model=model-a", configs[2])
+	}
+	if configs[3]["configId"] != "thinking" || configs[3]["value"] != "max" {
+		t.Fatalf("restore thinking call = %v, want thinking=max", configs[3])
 	}
 }

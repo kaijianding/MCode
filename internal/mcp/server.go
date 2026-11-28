@@ -89,6 +89,9 @@ type Server struct {
 	swarmMu sync.RWMutex
 	swarm   *SwarmHooks
 
+	planExitMu sync.RWMutex
+	planExit   *PlanExitHooks
+
 	idempotency *IdempotencyCache
 	registry    *Registry
 }
@@ -347,6 +350,7 @@ func (s *Server) serveRPC(w http.ResponseWriter, r *http.Request) {
 		tools := s.registry.ListToolsFor(s.capabilityFilter(r))
 		tools = s.filterToolsForThread(r, tools)
 		tools = s.filterSwarmTool(r, tools)
+		tools = s.filterPlanExitTool(r, tools)
 		tools = s.filterUnconfiguredMemoryTools(tools)
 		writeRPCResponse(w, req.ID, map[string]any{"tools": tools}, nil)
 

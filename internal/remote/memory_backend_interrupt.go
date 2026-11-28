@@ -145,6 +145,7 @@ func (b *MemoryBackend) forceInterruptFinishLocked(td *memoryThread, turnID stri
 	td.continuationSent = false
 	td.runTurnID = ""
 	td.setIdleLocked()
+	b.cancelPlanExitLocked(td.summary.ID)
 	retryUnsolicited := td.takeUnsolicitedPendingLocked()
 	// 强制收尾不会经过 Interact 的清理块，这里显式复位等待标记，避免摘要一直显示"等待审批"。
 	td.summary.HasPendingRequest = false

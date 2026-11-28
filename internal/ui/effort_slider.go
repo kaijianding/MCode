@@ -140,9 +140,11 @@ func effortIndex(efforts []string, current, def string) int {
 	return 0
 }
 
-// effortLabel 将推理强度内部英文名转换为中文标签；minimal→最低，low→低，medium→中，high→高，xhigh→超高，max→最大，其他原样返回。
+// effortLabel 将推理强度内部英文名转换为中文标签；off→关闭，minimal→最低，none→无，low→低，medium→中，high→高，xhigh→超高，max→最大，其他原样返回。
 func effortLabel(e string) string {
 	switch strings.ToLower(strings.TrimSpace(e)) {
+	case "off":
+		return "关闭"
 	case "minimal":
 		return "最低"
 	case "none":
@@ -163,7 +165,7 @@ func effortLabel(e string) string {
 }
 
 // effortThumbLabel 将推理强度档位转换为滑块胶囊上展示的英文短标签：
-// minimal→Min，none→Off，low→Low，medium→Med，high→High，xhigh→XHigh，max/ultra→Max；
+// minimal→Min，off/none→Off，low→Low，medium→Med，high→High，xhigh→XHigh，max/ultra→Max；
 // 其他非空值回退 modelEffortTitle，空串返回 ""。
 func effortThumbLabel(e string) string {
 	trimmed := strings.TrimSpace(e)
@@ -173,7 +175,7 @@ func effortThumbLabel(e string) string {
 	switch strings.ToLower(trimmed) {
 	case "minimal":
 		return "Min"
-	case "none":
+	case "off", "none":
 		return "Off"
 	case "low":
 		return "Low"

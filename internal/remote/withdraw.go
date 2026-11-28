@@ -35,6 +35,9 @@ type withdrawBatch struct {
 // withdrawPendingLocked 撤掉该线程全部待处理卡片，返回真正撤下的请求。
 // 调用方必须持有 b.mu；广播与时间线提示要在解锁后做，避免持锁回调观察者或再次加锁。
 func (b *MemoryBackend) withdrawPendingLocked(td *memoryThread, reason withdrawReason) []wire.RemoteRequest {
+	if td != nil {
+		b.cancelPlanExitLocked(td.summary.ID)
+	}
 	if td == nil || len(td.pending) == 0 {
 		return nil
 	}
@@ -72,7 +75,11 @@ func (b *MemoryBackend) withdrawPendingLocked(td *memoryThread, reason withdrawR
 
 // takeWithdrawBatchLocked 在锁内撤卡并打包锁外广播素材；没有卡片时返回 nil。
 func (b *MemoryBackend) takeWithdrawBatchLocked(td *memoryThread, reason withdrawReason) *withdrawBatch {
-	if td == nil || len(td.pending) == 0 {
+	if td == nil {
+		return nil
+	}
+	b.cancelPlanExitLocked(td.summary.ID)
+	if len(td.pending) == 0 {
 		return nil
 	}
 	removed := len(td.pending)

@@ -104,12 +104,14 @@ type Turn struct {
 	// HardLockOverride 非空表示任务已获一次性解锁，只对本次运行有效。
 	HardLockOverride string
 
-	InteractionMode string         // "build" 或 "plan"，空等同 build
-	PlanExitMode    PermissionMode // Plan 回合里计划获批后切到的运行模式（用户选的档位）；非 Plan 回合为空
-	Effort          string         // low/medium/high，空表示供应商默认
-	Account         string         // 非空表示用户指定的 agy 账号，严格锁定
-	FastMode        bool           // 快速模式，按各供应商规则映射，false 表示供应商默认
-	SpeedTier       string         // 快速模式下的速率档位 ID，空表示由供应商按模型默认快速档位
+	InteractionMode string // "build" 或 "plan"，空等同 build
+	// InteractionModeNow 返回线程当前交互模式，计划在轮内获批后变为 build；为 nil 时以 InteractionMode 为准。
+	InteractionModeNow func() string
+	PlanExitMode       PermissionMode // Plan 回合里计划获批后切到的运行模式（用户选的档位）；非 Plan 回合为空
+	Effort             string         // low/medium/high，空表示供应商默认
+	Account            string         // 非空表示用户指定的 agy 账号，严格锁定
+	FastMode           bool           // 快速模式，按各供应商规则映射，false 表示供应商默认
+	SpeedTier          string         // 快速模式下的速率档位 ID，空表示由供应商按模型默认快速档位
 
 	// Transient 表示辅助会话（如 Swarm bee）：一般跑完就不再来回对话，驱动没必要为它保留常驻进程。
 	Transient bool

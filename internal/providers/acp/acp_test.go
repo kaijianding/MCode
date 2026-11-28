@@ -788,6 +788,57 @@ func runFakeACPFeatures(mode string) {
 		{"id": "model", "category": "model", "currentValue": "old"},
 		{"id": "thought_level", "category": "model_config", "currentValue": "low", "options": []any{map[string]any{"value": "low"}, map[string]any{"value": "high"}}},
 	}
+	if mode == "feature_vibe_thinking_switch" {
+		options = []map[string]any{
+			{
+				"id":           "model",
+				"category":     "model",
+				"type":         "select",
+				"currentValue": "A",
+				"options": []any{
+					map[string]any{"value": "A", "name": "Model A"},
+					map[string]any{"value": "B", "name": "Model B"},
+				},
+			},
+			{
+				"id":           "thinking",
+				"category":     "thinking",
+				"type":         "select",
+				"currentValue": "off",
+				"options": []any{
+					map[string]any{"value": "off"},
+					map[string]any{"value": "high"},
+				},
+			},
+		}
+	}
+	if mode == "feature_probe_config_efforts" {
+		options = []map[string]any{
+			{
+				"id":           "model",
+				"category":     "model",
+				"type":         "select",
+				"currentValue": "model-a",
+				"options": []any{
+					map[string]any{"value": "model-a", "name": "Model A"},
+					map[string]any{"value": "model-b", "name": "Model B"},
+					map[string]any{"value": "model-c", "name": "Model C"},
+				},
+			},
+			{
+				"id":           "thinking",
+				"category":     "thinking",
+				"type":         "select",
+				"currentValue": "max",
+				"options": []any{
+					map[string]any{"value": "off"},
+					map[string]any{"value": "low"},
+					map[string]any{"value": "high"},
+					map[string]any{"value": "max"},
+				},
+			},
+		}
+	}
 	if strings.HasPrefix(mode, "feature_hold") {
 		options = append(options, map[string]any{"id": "fast", "category": "model_config", "currentValue": "false"})
 	}
@@ -855,6 +906,58 @@ func runFakeACPFeatures(mode string) {
 			}
 			result["modes"] = map[string]any{"currentModeId": current, "availableModes": available}
 		case "session/set_config_option":
+			if mode == "feature_vibe_thinking_switch" && params["configId"] == "model" && params["value"] == "B" {
+				options[0]["currentValue"] = "B"
+				options[1] = map[string]any{
+					"id":           "thinking",
+					"category":     "thinking",
+					"type":         "select",
+					"currentValue": "low",
+					"options": []any{
+						map[string]any{"value": "low"},
+						map[string]any{"value": "medium"},
+						map[string]any{"value": "high"},
+					},
+				}
+				result["configOptions"] = options
+				break
+			}
+			if mode == "feature_probe_config_efforts" && params["configId"] == "model" {
+				switch params["value"] {
+				case "model-a":
+					options[0]["currentValue"] = "model-a"
+					options[1] = map[string]any{
+						"id":           "thinking",
+						"category":     "thinking",
+						"type":         "select",
+						"currentValue": "high",
+						"options": []any{
+							map[string]any{"value": "off"},
+							map[string]any{"value": "low"},
+							map[string]any{"value": "high"},
+							map[string]any{"value": "max"},
+						},
+					}
+				case "model-b":
+					options[0]["currentValue"] = "model-b"
+					options[1] = map[string]any{
+						"id":           "thinking",
+						"category":     "thinking",
+						"type":         "select",
+						"currentValue": "medium",
+						"options": []any{
+							map[string]any{"value": "low"},
+							map[string]any{"value": "medium"},
+							map[string]any{"value": "high"},
+						},
+					}
+				case "model-c":
+					write(map[string]any{"jsonrpc": "2.0", "id": msg["id"], "error": map[string]any{"code": -32603, "message": "model unavailable"}})
+					continue
+				}
+				result["configOptions"] = options
+				break
+			}
 			for _, option := range options {
 				if option["id"] == params["configId"] && !(mode == "feature_agy_model_mismatch" && option["id"] == "model") && !(mode == "feature_agy_effort_mismatch" && option["id"] == "thought_level") {
 					option["currentValue"] = params["value"]
@@ -1201,6 +1304,23 @@ func runFakeACPFeatures(mode string) {
 				for i, call := range calls {
 					write(map[string]any{"jsonrpc": "2.0", "id": 9120 + i, "method": "session/request_permission", "params": map[string]any{
 						"toolCall": call,
+						"options":  []any{map[string]any{"optionId": "allow", "kind": "allow_once"}, map[string]any{"optionId": "deny", "kind": "reject_once"}},
+					}})
+					if read() == nil {
+						return
+					}
+				}
+			}
+			if mode == "feature_live_plan_exit" {
+				for _, tc := range []struct {
+					id   int
+					name string
+				}{
+					{9350, "edit_file"},
+					{9351, "edit_file"},
+				} {
+					write(map[string]any{"jsonrpc": "2.0", "id": tc.id, "method": "session/request_permission", "params": map[string]any{
+						"toolCall": map[string]any{"toolCallId": fmt.Sprintf("live-%d", tc.id), "name": tc.name, "kind": "edit", "rawInput": map[string]any{"path": "a.txt"}},
 						"options":  []any{map[string]any{"optionId": "allow", "kind": "allow_once"}, map[string]any{"optionId": "deny", "kind": "reject_once"}},
 					}})
 					if read() == nil {
@@ -4350,4 +4470,146 @@ func TestACPPermissionKindFromToolCall(t *testing.T) {
 	if readReq.ToolID != "vibe-read" || !readReq.ReadOnly || readReq.Summary != "Inspect main.go" {
 		t.Fatalf("readReq = %+v, want ReadOnly=true and Summary=Inspect main.go", readReq)
 	}
+}
+
+func TestACPPermissionFollowsLivePlanExit(t *testing.T) {
+	var mu sync.Mutex
+	calls := 0
+	messages, _, err := runACPFeature(t, "feature_live_plan_exit", AgentVibe, harness.Turn{
+		Mode:            harness.ModeReadOnly,
+		InteractionMode: "plan",
+		PlanExitMode:    harness.ModeFullAccess,
+		InteractionModeNow: func() string {
+			mu.Lock()
+			defer mu.Unlock()
+			calls++
+			if calls == 1 {
+				return "plan"
+			}
+			return "build"
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	replyOption := func(reqID float64) string {
+		for _, msg := range messages {
+			if id, ok := msg["id"].(float64); ok && id == reqID {
+				res, _ := msg["result"].(map[string]any)
+				outcome, _ := res["outcome"].(map[string]any)
+				optID, _ := outcome["optionId"].(string)
+				return optID
+			}
+		}
+		t.Fatalf("missing JSON-RPC reply for id=%v", reqID)
+		return ""
+	}
+
+	if got := replyOption(9350); got != "deny" {
+		t.Fatalf("切换前写权限应被拒绝 (optionId=deny), got %q", got)
+	}
+	if got := replyOption(9351); got != "allow" {
+		t.Fatalf("切换后写权限应被批准 (optionId=allow), got %q", got)
+	}
+}
+
+func TestSelectACPConfigOptionsThinking(t *testing.T) {
+	t.Parallel()
+
+	thinkingScale := []map[string]any{
+		{
+			"id":           "thinking",
+			"category":     "thinking",
+			"type":         "select",
+			"currentValue": "max",
+			"options": []any{
+				map[string]any{"value": "off"},
+				map[string]any{"value": "low"},
+				map[string]any{"value": "high"},
+				map[string]any{"value": "max"},
+			},
+		},
+	}
+	effortID, current, _, _ := selectACPConfigOptions(thinkingScale)
+	if effortID != "thinking" || current != "max" {
+		t.Fatalf("selectACPConfigOptions(thinkingScale) = (%q, %q), want (%q, %q)", effortID, current, "thinking", "max")
+	}
+	if vals := acpOptionValues(thinkingScale[0]); !reflect.DeepEqual(vals, []string{"off", "low", "high", "max"}) {
+		t.Fatalf("acpOptionValues = %v, want [off low high max]", vals)
+	}
+
+	thinkingToggle := []map[string]any{
+		{
+			"id":           "thinking",
+			"category":     "thinking",
+			"type":         "select",
+			"currentValue": "on",
+			"options": []any{
+				map[string]any{"value": "off"},
+				map[string]any{"value": "on"},
+			},
+		},
+	}
+	effortID, current, _, _ = selectACPConfigOptions(thinkingToggle)
+	if effortID != "" || current != "" {
+		t.Fatalf("selectACPConfigOptions(thinkingToggle) = (%q, %q), want empty", effortID, current)
+	}
+
+	grouped := map[string]any{
+		"id":       "thinking",
+		"category": "thinking",
+		"options": []any{
+			map[string]any{
+				"group": "basic",
+				"options": []any{
+					map[string]any{"value": "off"},
+					map[string]any{"value": "low"},
+				},
+			},
+			map[string]any{"value": "high"},
+		},
+	}
+	if vals := acpOptionValues(grouped); !reflect.DeepEqual(vals, []string{"off", "low", "high"}) {
+		t.Fatalf("acpOptionValues(grouped) = %v, want [off low high]", vals)
+	}
+}
+
+func TestACPEffortFollowsModelSwitch(t *testing.T) {
+	t.Run("applies_supported_effort_after_switch", func(t *testing.T) {
+		messages, _, err := runACPFeature(t, "feature_vibe_thinking_switch", AgentVibe, harness.Turn{
+			Model:  "B",
+			Effort: "medium",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		configs := featureParams(messages, "session/set_config_option")
+		if len(configs) != 2 {
+			t.Fatalf("session/set_config_option count = %d, want 2: %v", len(configs), configs)
+		}
+		if configs[0]["configId"] != "model" || configs[0]["value"] != "B" {
+			t.Fatalf("first set_config_option = %v, want model=B", configs[0])
+		}
+		if configs[1]["configId"] != "thinking" || configs[1]["value"] != "medium" {
+			t.Fatalf("second set_config_option = %v, want thinking=medium", configs[1])
+		}
+	})
+
+	t.Run("skips_unsupported_effort_after_switch", func(t *testing.T) {
+		messages, _, err := runACPFeature(t, "feature_vibe_thinking_switch", AgentVibe, harness.Turn{
+			Model:  "B",
+			Effort: "max",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		configs := featureParams(messages, "session/set_config_option")
+		if len(configs) != 1 {
+			t.Fatalf("session/set_config_option count = %d, want 1: %v", len(configs), configs)
+		}
+		if configs[0]["configId"] != "model" || configs[0]["value"] != "B" {
+			t.Fatalf("set_config_option = %v, want model=B", configs[0])
+		}
+	})
 }

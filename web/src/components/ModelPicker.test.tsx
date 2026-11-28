@@ -172,6 +172,7 @@ assertIncludes(effortHtml, '>Med<');
 assertIncludes(effortHtml, '>High<');
 
 // formatEffortShortLabel：标准档位映射与未知值去空白透传。
+assertEqual(formatEffortShortLabel('off'), 'Off', 'off 短名');
 assertEqual(formatEffortShortLabel('minimal'), 'Min', 'minimal 短名');
 assertEqual(formatEffortShortLabel('none'), 'Off', 'none 短名');
 assertEqual(formatEffortShortLabel('low'), 'Low', 'low 短名');

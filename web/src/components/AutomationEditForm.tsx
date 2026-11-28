@@ -55,6 +55,7 @@ export const AUTOMATION_RUNTIME_MODES: ReadonlyArray<{ value: string; label: str
 
 /** 推理强度中文标签，与桌面端 effortLabel 一致（internal/ui/effort_slider.go:104）。 */
 const EFFORT_LABELS: Record<string, string | undefined> = {
+  off: '关闭',
   none: '无',
   minimal: '最低',
   low: '低',

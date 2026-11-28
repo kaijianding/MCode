@@ -92,7 +92,15 @@ func (b *MemoryBackend) RefreshProviderModels(ctx context.Context) error {
 							if name == "" {
 								name = m.ID
 							}
-							rows = append(rows, wire.ProviderModel{ID: m.ID, Name: name, Detail: optionalString(m.Description), IsDefault: m.Current})
+							efforts := append([]string(nil), m.Efforts...)
+							rows = append(rows, wire.ProviderModel{
+								ID:            m.ID,
+								Name:          name,
+								Detail:        optionalString(m.Description),
+								Efforts:       efforts,
+								DefaultEffort: reconcileDefaultEffort(optionalString(m.DefaultEffort), efforts),
+								IsDefault:     m.Current,
+							})
 						}
 						startuptrace.Mark("providers: " + id + " models ready")
 						return withDefaultRow(rows), nil
