@@ -678,7 +678,7 @@ func nativeProviderModels(provider string) []wire.ProviderModel {
 		}
 		return []wire.ProviderModel{placeholderModel()}
 	case "cursor", "opencode", "grok", "devin", "vibe":
-		if cached := otherACPCatalogs[provider].snapshot(); len(cached) > 0 {
+		if cached := otherACPCatalogs[provider].cached(); len(cached) > 0 {
 			return cached
 		}
 		return []wire.ProviderModel{placeholderModel()}

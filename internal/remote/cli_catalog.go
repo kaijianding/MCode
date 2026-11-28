@@ -37,7 +37,24 @@ type cliCatalog struct {
 	fetchGen  uint64
 	// gen 是失效代数：invalidate 时加一，正在拉取的协程发现代数变了就丢弃这批结果
 	// 重新拉取，避免“作废前发出的请求”把新目录顶掉、导致又要等一整个新鲜期。
-	gen uint64
+	gen     uint64
+	fetcher func(context.Context) ([]wire.ProviderModel, error)
+}
+
+func (c *cliCatalog) setFetcher(f func(context.Context) ([]wire.ProviderModel, error)) {
+	c.mu.Lock()
+	c.fetcher = f
+	c.mu.Unlock()
+}
+
+func (c *cliCatalog) cached() []wire.ProviderModel {
+	c.mu.Lock()
+	fetch := c.fetcher
+	c.mu.Unlock()
+	if fetch == nil {
+		return c.snapshot()
+	}
+	return c.get(fetch)
 }
 
 func (c *cliCatalog) get(fetch func(context.Context) ([]wire.ProviderModel, error)) []wire.ProviderModel {
@@ -78,12 +95,20 @@ func (c *cliCatalog) refresh(fetch func(context.Context) ([]wire.ProviderModel, 
 		return
 	}
 	c.fetching = false
-	if err != nil || len(models) == 0 {
+	failed := err != nil || len(models) == 0
+	if failed {
 		c.failedAt = time.Now()
 	} else {
 		c.models, c.fetchedAt, c.failedAt = models, time.Now(), time.Time{}
 	}
 	c.mu.Unlock()
+	if failed {
+		if err != nil {
+			log.Printf("后台拉取模型目录失败：%v", err)
+		} else {
+			log.Printf("后台拉取模型目录失败：模型目录为空")
+		}
+	}
 }
 
 func safeCatalogFetch(ctx context.Context, fetch func(context.Context) ([]wire.ProviderModel, error)) (models []wire.ProviderModel, err error) {

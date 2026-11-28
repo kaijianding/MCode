@@ -76,35 +76,10 @@ func (b *MemoryBackend) RefreshProviderModels(ctx context.Context) error {
 				})
 			}
 		case "cursor", "opencode", "grok", "devin", "vibe":
-			if probe, ok := h.(interface {
-				ProbeModels(context.Context) ([]acp.ProbedModel, error)
-			}); ok {
+			if probe, ok := h.(acpModelProber); ok {
 				catalog := otherACPCatalogs[id]
 				refresh = func(ctx context.Context) error {
-					return catalog.reload(ctx, func(ctx context.Context) ([]wire.ProviderModel, error) {
-						models, err := probe.ProbeModels(ctx)
-						if err != nil || len(models) == 0 {
-							return nil, err
-						}
-						rows := make([]wire.ProviderModel, 0, len(models))
-						for _, m := range models {
-							name := m.Name
-							if name == "" {
-								name = m.ID
-							}
-							efforts := append([]string(nil), m.Efforts...)
-							rows = append(rows, wire.ProviderModel{
-								ID:            m.ID,
-								Name:          name,
-								Detail:        optionalString(m.Description),
-								Efforts:       efforts,
-								DefaultEffort: reconcileDefaultEffort(optionalString(m.DefaultEffort), efforts),
-								IsDefault:     m.Current,
-							})
-						}
-						startuptrace.Mark("providers: " + id + " models ready")
-						return withDefaultRow(rows), nil
-					})
+					return catalog.reload(ctx, acpCatalogFetch(id, probe))
 				}
 			}
 		default:
@@ -131,6 +106,7 @@ func (b *MemoryBackend) RefreshProviderModels(ctx context.Context) error {
 				}
 			}()
 			if err := refresh(ctx); err != nil {
+				log.Printf("供应商 %s 刷新模型失败：%v", name, err)
 				mu.Lock()
 				failed = append(failed, name)
 				mu.Unlock()
@@ -143,4 +119,35 @@ func (b *MemoryBackend) RefreshProviderModels(ctx context.Context) error {
 		return fmt.Errorf("以下供应商刷新失败：%s", strings.Join(failed, "、"))
 	}
 	return nil
+}
+
+type acpModelProber interface {
+	ProbeModels(context.Context) ([]acp.ProbedModel, error)
+}
+
+func acpCatalogFetch(id string, probe acpModelProber) func(context.Context) ([]wire.ProviderModel, error) {
+	return func(ctx context.Context) ([]wire.ProviderModel, error) {
+		models, err := probe.ProbeModels(ctx)
+		if err != nil || len(models) == 0 {
+			return nil, err
+		}
+		rows := make([]wire.ProviderModel, 0, len(models))
+		for _, m := range models {
+			name := m.Name
+			if name == "" {
+				name = m.ID
+			}
+			efforts := append([]string(nil), m.Efforts...)
+			rows = append(rows, wire.ProviderModel{
+				ID:            m.ID,
+				Name:          name,
+				Detail:        optionalString(m.Description),
+				Efforts:       efforts,
+				DefaultEffort: reconcileDefaultEffort(optionalString(m.DefaultEffort), efforts),
+				IsDefault:     m.Current,
+			})
+		}
+		startuptrace.Mark("providers: " + id + " models ready")
+		return withDefaultRow(rows), nil
+	}
 }

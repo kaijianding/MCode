@@ -6,9 +6,11 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"mcode/internal/providers/acp"
 	"mcode/internal/providers/omp"
@@ -183,11 +185,11 @@ func (h *refreshACPTestHarness) ProbeModels(context.Context) ([]acp.ProbedModel,
 func TestRefreshProviderModelsProbesACPCatalog(t *testing.T) {
 	catalog := otherACPCatalogs["cursor"]
 	catalog.mu.Lock()
-	previousModels, previousFetched, previousFailed, previousGen, previousFetchGen, previousFetching := catalog.models, catalog.fetchedAt, catalog.failedAt, catalog.gen, catalog.fetchGen, catalog.fetching
+	previousModels, previousFetched, previousFailed, previousGen, previousFetchGen, previousFetching, previousFetcher := catalog.models, catalog.fetchedAt, catalog.failedAt, catalog.gen, catalog.fetchGen, catalog.fetching, catalog.fetcher
 	catalog.mu.Unlock()
 	t.Cleanup(func() {
 		catalog.mu.Lock()
-		catalog.models, catalog.fetchedAt, catalog.failedAt, catalog.gen, catalog.fetchGen, catalog.fetching = previousModels, previousFetched, previousFailed, previousGen, previousFetchGen, previousFetching
+		catalog.models, catalog.fetchedAt, catalog.failedAt, catalog.gen, catalog.fetchGen, catalog.fetching, catalog.fetcher = previousModels, previousFetched, previousFailed, previousGen, previousFetchGen, previousFetching, previousFetcher
 		catalog.mu.Unlock()
 	})
 	hub := NewStreamHub(StreamHubOptions{})
@@ -208,4 +210,59 @@ func TestRefreshProviderModelsProbesACPCatalog(t *testing.T) {
 		}
 	}
 	t.Fatal("ACP 探测到的模型没有出现在供应商目录里")
+}
+
+type vibeACPTestHarness struct{ customMetaHarness }
+
+func (h *vibeACPTestHarness) ProbeModels(context.Context) ([]acp.ProbedModel, error) {
+	return []acp.ProbedModel{
+		{
+			ID:            "vibe-fast",
+			Name:          "Vibe Fast",
+			Efforts:       []string{"low", "high"},
+			DefaultEffort: "high",
+			Current:       true,
+		},
+		{
+			ID:   "vibe-pro",
+			Name: "Vibe Pro",
+		},
+	}, nil
+}
+
+func TestProviderModelsProbesACPCatalogInBackground(t *testing.T) {
+	otherACPCatalogs["vibe"] = &cliCatalog{}
+	t.Cleanup(func() {
+		otherACPCatalogs["vibe"] = &cliCatalog{}
+	})
+	hub := NewStreamHub(StreamHubOptions{})
+	defer hub.Close()
+	backend := NewMemoryBackend(hub)
+	defer backend.Close()
+	backend.RegisterHarness(&vibeACPTestHarness{customMetaHarness: customMetaHarness{kind: "vibe"}})
+
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		models := ProviderModels("vibe")
+		var gotFast, gotPro *wire.ProviderModel
+		for i := range models {
+			switch models[i].ID {
+			case "vibe-fast":
+				gotFast = &models[i]
+			case "vibe-pro":
+				gotPro = &models[i]
+			}
+		}
+		if gotFast != nil && gotPro != nil {
+			if !slices.Equal(gotFast.Efforts, []string{"low", "high"}) {
+				t.Fatalf("vibe-fast Efforts = %v，期望 [low high]", gotFast.Efforts)
+			}
+			if gotFast.DefaultEffort == nil || *gotFast.DefaultEffort != "high" {
+				t.Fatalf("vibe-fast DefaultEffort = %v，期望 high", gotFast.DefaultEffort)
+			}
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("5s 内后台探测未返回 vibe 模型目录: %+v", ProviderModels("vibe"))
 }
