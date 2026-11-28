@@ -119,26 +119,85 @@ func probeModels(ctx context.Context, agent Agent, binary string, disableLaunchS
 				Description string `json:"description"`
 			} `json:"availableModels"`
 		} `json:"models"`
+		ConfigOptions []map[string]any `json:"configOptions"`
 	}
 	if err := conn.Call(ctx, "session/new", map[string]any{"cwd": dir, "mcpServers": []any{}}, &res); err != nil {
 		return nil, probeError("session/new", err, stderrBuf)
 	}
-	if res.Models == nil {
-		return nil, nil
-	}
-	out := make([]ProbedModel, 0, len(res.Models.AvailableModels))
-	for _, m := range res.Models.AvailableModels {
-		if strings.TrimSpace(m.ModelID) == "" {
-			continue
+	var out []ProbedModel
+	if res.Models != nil {
+		out = make([]ProbedModel, 0, len(res.Models.AvailableModels))
+		for _, m := range res.Models.AvailableModels {
+			if strings.TrimSpace(m.ModelID) == "" {
+				continue
+			}
+			out = append(out, ProbedModel{
+				ID:          m.ModelID,
+				Name:        m.Name,
+				Description: m.Description,
+				Current:     m.ModelID == res.Models.CurrentModelID,
+			})
 		}
-		out = append(out, ProbedModel{
-			ID:          m.ModelID,
-			Name:        m.Name,
-			Description: m.Description,
-			Current:     m.ModelID == res.Models.CurrentModelID,
-		})
+	}
+	if len(out) == 0 {
+		return configOptionModels(res.ConfigOptions), nil
 	}
 	return out, nil
+}
+
+// configOptionModels 从 session/new 的 configOptions 中提取模型列表（支持平铺与一层分组）。
+func configOptionModels(options []map[string]any) []ProbedModel {
+	for _, option := range options {
+		id, _ := option["id"].(string)
+		category, _ := option["category"].(string)
+		if id != "model" && category != "model" {
+			continue
+		}
+		current, _ := option["currentValue"].(string)
+		items := asOptionMaps(option["options"])
+		var out []ProbedModel
+		appendItem := func(item map[string]any) {
+			val, _ := item["value"].(string)
+			if strings.TrimSpace(val) == "" {
+				return
+			}
+			name, _ := item["name"].(string)
+			desc, _ := item["description"].(string)
+			out = append(out, ProbedModel{
+				ID:          val,
+				Name:        name,
+				Description: desc,
+				Current:     val == current,
+			})
+		}
+		for _, item := range items {
+			if _, grouped := item["options"]; grouped {
+				for _, sub := range asOptionMaps(item["options"]) {
+					appendItem(sub)
+				}
+				continue
+			}
+			appendItem(item)
+		}
+		return out
+	}
+	return nil
+}
+
+func asOptionMaps(v any) []map[string]any {
+	switch items := v.(type) {
+	case []any:
+		out := make([]map[string]any, 0, len(items))
+		for _, item := range items {
+			if m, ok := item.(map[string]any); ok {
+				out = append(out, m)
+			}
+		}
+		return out
+	case []map[string]any:
+		return items
+	}
+	return nil
 }
 
 func probeError(step string, err error, stderr *procutil.TailBuffer) error {

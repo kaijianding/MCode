@@ -44,7 +44,7 @@ MCode 在同一工作台接入多类 AI 编码工具与模型来源：
 
 - **主力 CLI**：Claude Code、Codex、Antigravity
 - **其他 CLI**：Copilot、Pi、OMP、Command Code
-- **ACP 工具**：Cline、Cursor、OpenCode、Grok、Devin、Factory Droid
+- **ACP 工具**：Cline、Cursor、OpenCode、Grok、Devin、Mistral Vibe、Factory Droid
 - **内置引擎与 API**：内置引擎、Anthropic、OpenAI、DeepSeek、Z.ai、Meta、自定义端点与 Magpie 网关
 
 会话与账号具备以下控制能力：

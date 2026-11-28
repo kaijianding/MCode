@@ -489,6 +489,50 @@ func TestCheckAntigravityAlias(t *testing.T) {
 	}
 }
 
+func TestVibeLatestFromPyPI(t *testing.T) {
+	testenv.TempHome(t)
+	if got := registryURLs["vibe"]; got != "https://pypi.org/pypi/mistral-vibe/json" {
+		t.Fatalf("registryURLs[vibe] = %q, want https://pypi.org/pypi/mistral-vibe/json", got)
+	}
+	t.Run("读 PyPI info.version", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			fmt.Fprint(w, `{"info":{"version":"3.2.0"}}`)
+		}))
+		defer server.Close()
+		stubHTTPClient(t, server.Client())
+		stubRegistryURL(t, "vibe", server.URL)
+		stubRunCommand(t, versionCommand("vibe-acp 3.1.5"))
+
+		info, err := Check(context.Background(), "vibe", "vibe-acp")
+		if err != nil {
+			t.Fatalf("Check 出错: %v", err)
+		}
+		if info.Installed != "3.1.5" || info.Latest != "3.2.0" {
+			t.Fatalf("版本不对: installed = %q, latest = %q", info.Installed, info.Latest)
+		}
+		if !info.UpdateAvailable {
+			t.Fatalf("有新版本时 UpdateAvailable 应为 true: %+v", info)
+		}
+	})
+	t.Run("忽略顶层 version 与非版本号", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			fmt.Fprint(w, `{"version":"9.9.9","info":{"version":"not-a-version"}}`)
+		}))
+		defer server.Close()
+		stubHTTPClient(t, server.Client())
+		stubRegistryURL(t, "vibe", server.URL)
+		stubRunCommand(t, versionCommand("vibe-acp 3.1.5"))
+
+		info, err := Check(context.Background(), "vibe", "vibe-acp")
+		if err != nil {
+			t.Fatalf("Check 出错: %v", err)
+		}
+		if info.Latest != "" || info.UpdateAvailable {
+			t.Fatalf("非版本号不应算作最新版本: %+v", info)
+		}
+	})
+}
+
 func TestCheckOpenCodePackages(t *testing.T) {
 	testenv.TempHome(t)
 	t.Run("2.x 走 @opencode/cli", func(t *testing.T) {

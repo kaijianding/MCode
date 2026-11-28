@@ -508,6 +508,10 @@ func providerSlashCommands(provider string) []wire.RemoteCommand {
 			{Name: "review", Detail: "Review current changes", IsBuiltIn: false, Kind: "command"},
 			{Name: "test", Detail: "Run tests", IsBuiltIn: false, Kind: "command"},
 		}
+	case "vibe":
+		return []wire.RemoteCommand{
+			{Name: "compact", Detail: "Compact conversation history", IsBuiltIn: false, Kind: "command"},
+		}
 	case "codex":
 		return nil
 	default:

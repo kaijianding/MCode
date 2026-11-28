@@ -1074,6 +1074,11 @@ func providerFallbackDirs(provider string) []string {
 		return []string{filepath.Join(dir, "copilot")}
 	case "pi", "omp", "commandcode", "cline":
 		return nodeDirs()
+	case "vibe":
+		if home == "" {
+			return nil
+		}
+		return []string{filepath.Join(home, ".local/bin")}
 	default:
 		return nil
 	}

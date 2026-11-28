@@ -29,6 +29,7 @@ const resumeSessionToken = "sessionid"
 //   - opencode: https://opencode.ai/v1/docs/cli (`--session` / `-s`); v2 run also takes `--session`
 //   - grok: https://docs.x.ai/build/cli/reference (`-r, --resume [<ID>]`)
 //   - agy: https://antigravity.google/docs/cli/headless (`--conversation <id>`)
+//   - vibe: `vibe --help` (`--resume [SESSION_ID]`)
 //
 // copilot's `--resume` is a picker with no session-id form, so it is absent.
 var defaultResumeTemplates = map[string]string{
@@ -44,6 +45,7 @@ var defaultResumeTemplates = map[string]string{
 	"opencode":    "--session sessionid",
 	"grok":        "--resume sessionid",
 	"agy":         "--conversation sessionid",
+	"vibe":        "--resume sessionid",
 }
 
 var (
@@ -91,6 +93,14 @@ func FormatResumeCommand(provider, binary, sessionID string) string {
 	}
 	if strings.EqualFold(strings.TrimSpace(provider), "omp") {
 		sessionID = ompSessionID(sessionID)
+	}
+	if strings.EqualFold(strings.TrimSpace(provider), "vibe") && filepath.Base(binary) == "vibe-acp" {
+		// vibe-acp 只跑 ACP，恢复会话用主命令 vibe。
+		if binary == "vibe-acp" {
+			binary = "vibe"
+		} else {
+			binary = filepath.Join(filepath.Dir(binary), "vibe")
+		}
 	}
 	before, after, ok := strings.Cut(tmpl, resumeSessionToken)
 	if !ok {

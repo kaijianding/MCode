@@ -575,3 +575,37 @@ func TestCheckStableChannel(t *testing.T) {
 		})
 	}
 }
+
+func TestDetectInstallUV(t *testing.T) {
+	testenv.TempHome(t)
+	tmp := t.TempDir()
+	binDir := filepath.Join(tmp, "share", "uv", "tools", "mistral-vibe", "bin")
+	if err := os.MkdirAll(binDir, 0o755); err != nil {
+		t.Fatalf("建目录出错: %v", err)
+	}
+	target := filepath.Join(binDir, "vibe-acp")
+	if err := os.WriteFile(target, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatalf("写目标文件出错: %v", err)
+	}
+	linkDir := filepath.Join(tmp, "bin")
+	if err := os.MkdirAll(linkDir, 0o755); err != nil {
+		t.Fatalf("建软链目录出错: %v", err)
+	}
+	link := filepath.Join(linkDir, "vibe-acp")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatalf("创建软链出错: %v", err)
+	}
+
+	install := DetectInstall("vibe", link)
+	if install.Channel != ChannelUV || install.Package != "mistral-vibe" {
+		t.Fatalf("DetectInstall = %+v, want Channel=%q Package=%q", install, ChannelUV, "mistral-vibe")
+	}
+	got := UpdateCommandFor("vibe", install)
+	want := []string{"uv", "tool", "upgrade", "mistral-vibe"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("UpdateCommandFor = %v, want %v", got, want)
+	}
+	if got := UpdateCommandFor("vibe", Install{Channel: ChannelUV}); !slices.Equal(got, want) {
+		t.Fatalf("UpdateCommandFor(兜底包名) = %v, want %v", got, want)
+	}
+}

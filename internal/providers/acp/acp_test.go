@@ -2026,6 +2026,35 @@ func TestACPAgySkipsUnchangedModel(t *testing.T) {
 	}
 }
 
+func TestACPSetsModelViaConfigOption(t *testing.T) {
+	t.Run("sets_when_different", func(t *testing.T) {
+		messages, _, err := runACPFeature(t, "feature_new", AgentVibe, harness.Turn{Model: "requested"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if setModel := featureParams(messages, "session/set_model"); len(setModel) != 0 {
+			t.Fatalf("unexpected session/set_model: %v", setModel)
+		}
+		config := featureParams(messages, "session/set_config_option")
+		if len(config) != 1 || config[0]["configId"] != "model" || config[0]["value"] != "requested" {
+			t.Fatalf("session/set_config_option = %v, want configId=model value=requested", config)
+		}
+	})
+
+	t.Run("skips_when_unchanged", func(t *testing.T) {
+		messages, _, err := runACPFeature(t, "feature_new", AgentVibe, harness.Turn{Model: "old"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if setModel := featureParams(messages, "session/set_model"); len(setModel) != 0 {
+			t.Fatalf("unexpected session/set_model: %v", setModel)
+		}
+		if config := featureParams(messages, "session/set_config_option"); len(config) != 0 {
+			t.Fatalf("unexpected session/set_config_option: %v", config)
+		}
+	})
+}
+
 func TestAgyModeStaysDefaultUnlessPlan(t *testing.T) {
 	checkMode := func(t *testing.T, feature string, turn harness.Turn, wanted string) {
 		t.Helper()

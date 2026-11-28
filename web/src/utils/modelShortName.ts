@@ -40,6 +40,7 @@ const COLOR_PROVIDER_ICON_KEYS = new Set([
   'acp',
   'cursor',
   'devin',
+  'vibe',
   'grok',
   'opencode'
 ]);

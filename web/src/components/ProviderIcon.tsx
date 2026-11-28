@@ -111,6 +111,20 @@ export const ProviderIcon: React.FC<ProviderIconProps> = ({
       );
       break;
 
+    case 'vibe':
+      iconContent = (
+        <svg viewBox="0 0 24 24" fill="currentColor" className={className} aria-hidden="true">
+          <g transform="translate(2 4.857) scale(2.8571)">
+            <path d="M0 0h2v1H0zM5 0h2v1H5z" />
+            <path d="M0 1h3v1H0zM4 1h3v1H4z" />
+            <path d="M0 2h1v1H0zM2 2h3v1H2zM6 2h1v1H6z" />
+            <path d="M0 3h1v1H0zM3 3h1v1H3zM6 3h1v1H6z" />
+            <path d="M0 4h2v1H0zM5 4h2v1H5z" />
+          </g>
+        </svg>
+      );
+      break;
+
     case 'droid':
       iconContent = (
         <svg viewBox="0 0 100 100" fill="currentColor" className={className} aria-hidden="true">

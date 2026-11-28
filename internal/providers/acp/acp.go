@@ -1576,8 +1576,8 @@ func (h *Harness) runRound(ctx context.Context, turn harness.Turn, emit func(har
 	canClose := initResp.AgentCapabilities.SessionCapabilities.Close != nil
 	authMethods := initResp.AuthMethods
 	// 会话级的 MCP 服务列表：Agent 声明支持 HTTP MCP 时直连，否则退化为 npx mcp-remote。
-	// shortcut: agy 1.5.9 未声明 mcpCapabilities.http 但实测支持直连，agy 开始声明后可删
-	allowsHTTP := h.opts.Agent == AgentAgy || initResp.AgentCapabilities.MCPCapabilities.HTTP
+	// shortcut: agy 1.5.9 未声明 mcpCapabilities.http 但实测支持直连，agy 开始声明后可删；vibe 3.1.5 未声明 mcpCapabilities.http 但实现了 HttpMcpServer，vibe 声明后可删
+	allowsHTTP := h.opts.Agent == AgentAgy || h.opts.Agent == AgentVibe || initResp.AgentCapabilities.MCPCapabilities.HTTP
 	// 记下能力，供 HostToolsAvailable 判断是否真的需要 npx。
 	h.mcpHTTP.Store(allowsHTTP)
 	servers := h.mcpServers(turn, allowsHTTP)
@@ -1687,10 +1687,28 @@ func (h *Harness) runRound(ctx context.Context, turn harness.Turn, emit func(har
 			p.sessionModes, p.sessionOptions = sessionModes, sessionOptions
 		}
 	} else if turn.Model != "" && turn.Model != "default" {
-		_ = conn.Call(ctx, "session/set_model", map[string]any{
-			"sessionId": sid,
-			"modelId":   turn.Model,
-		}, nil)
+		modelConfigID, currentModel := "", ""
+		for _, option := range sessionOptions {
+			if option["id"] == "model" || option["category"] == "model" {
+				modelConfigID, _ = option["id"].(string)
+				currentModel, _ = option["currentValue"].(string)
+				break
+			}
+		}
+		if modelConfigID != "" {
+			if currentModel != turn.Model {
+				_ = conn.Call(ctx, "session/set_config_option", map[string]any{
+					"sessionId": sid,
+					"configId":  modelConfigID,
+					"value":     turn.Model,
+				}, nil)
+			}
+		} else {
+			_ = conn.Call(ctx, "session/set_model", map[string]any{
+				"sessionId": sid,
+				"modelId":   turn.Model,
+			}, nil)
+		}
 	}
 
 	// 步骤 5.5: 计划模式与运行时权限档位

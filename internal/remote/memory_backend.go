@@ -1982,11 +1982,11 @@ func providerDisplayName(kind string) string {
 }
 
 // providerSupportsImages 与 provider 能力表保持一致：
-// claude / codex / openai 与 ACP agents 中 cline, cursor, opencode, devin, droid 支持图片；
+// claude / codex / openai 与 ACP agents 中 cline, cursor, opencode, devin, droid, vibe 支持图片；
 // grok 在能力表中为 false，此处同样不声明图片能力。
 func providerSupportsImages(kind string) bool {
 	switch kind {
-	case "claude", "codex", "openai", "cline", "cursor", "opencode", "devin", "droid":
+	case "claude", "codex", "openai", "cline", "cursor", "opencode", "devin", "droid", "vibe":
 		return true
 	default:
 		return false

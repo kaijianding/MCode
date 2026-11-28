@@ -2,9 +2,9 @@
 //
 // 版本来源:
 //   - 已安装版本: `<executable> --version` 的输出用正则解析
-//   - 最新版本: npm registry、Antigravity 清单、Cursor 安装脚本、grok update --check
+//   - 最新版本: npm registry、PyPI、Antigravity 清单、Cursor 安装脚本、grok update --check
 //   - 版本比较: 只看数字、按位对齐补零，预发布与构建后缀不参与
-//   - 一键更新: 各 CLI 自带更新器
+//   - 一键更新: 各 CLI 自带更新器或包管理器渠道
 package cliupdate
 
 import (
@@ -80,7 +80,7 @@ var npmRegistryBase = "https://registry.npmjs.org"
 // registryURLs 是各 provider 最新版本的 HTTP 来源，键是 normalizeProvider 归一化后的名字。
 // 包名：claude/codex/copilot/commandcode/pi 用各家的官方 npm 包；
 // opencode 1.x 用 opencode-ai，2.x 在 latestVersion 里换成 @opencode/cli；Antigravity 用平台清单；
-// Cursor 用安装脚本。grok 没有 HTTP 来源（跑 grok update --check），不在这张表里。测试可以逐项替换。
+// Cursor 用安装脚本；vibe 用 PyPI 的 mistral-vibe。grok 没有 HTTP 来源（跑 grok update --check），不在这张表里。测试可以逐项替换。
 var registryURLs = map[string]string{
 	"claude":        npmRegistryURL("@anthropic-ai/claude-code", "latest"),
 	"claude-stable": npmRegistryURL("@anthropic-ai/claude-code", "stable"), // 选了 stable 渠道的机器看这个 tag
@@ -92,6 +92,7 @@ var registryURLs = map[string]string{
 	"opencodego":    npmRegistryURL("opencode-ai", "latest"),
 	"antigravity":   antigravityManifestURL(),
 	"cursor":        "https://cursor.com/install",
+	"vibe":          pypiURL("mistral-vibe"),
 }
 
 // selfUpdateCommands 是各 CLI 自带更新器的命令（程序名 + 参数），
@@ -263,8 +264,11 @@ func latestVersion(ctx context.Context, provider, executable, installed string) 
 		}
 	}
 	parse := parseJSONVersion
-	if provider == "cursor" {
+	switch provider {
+	case "cursor":
 		parse = parseCursorInstall
+	case "vibe":
+		parse = parsePyPIVersion
 	}
 	return fetchLatest(ctx, url, parse)
 }
@@ -304,6 +308,22 @@ func parseJSONVersion(body []byte) (string, error) {
 		return "", nil
 	}
 	return payload.Version, nil
+}
+
+// parsePyPIVersion 读 PyPI JSON 的 info.version 字段；不是版本号的取值不算最新版本。
+func parsePyPIVersion(body []byte) (string, error) {
+	var payload struct {
+		Info struct {
+			Version string `json:"version"`
+		} `json:"info"`
+	}
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return "", err
+	}
+	if versionNumbers(payload.Info.Version) == nil {
+		return "", nil
+	}
+	return payload.Info.Version, nil
 }
 
 // cursorVersionRE 取 Cursor 安装脚本里的构建号。
@@ -370,6 +390,11 @@ func major(version string) int {
 func npmRegistryURL(pkg, tag string) string {
 	name := strings.ReplaceAll(pkg, "/", "%2f")
 	return npmRegistryBase + "/" + name + "/" + tag
+}
+
+// pypiURL 拼 PyPI 包信息的 JSON URL。
+func pypiURL(pkg string) string {
+	return "https://pypi.org/pypi/" + pkg + "/json"
 }
 
 // antigravityManifestBase 是 Antigravity 自动更新器读的清单根地址。

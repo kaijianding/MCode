@@ -1,6 +1,9 @@
 package harness
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestFormatResumeCommand(t *testing.T) {
 	cases := []struct{ provider, binary, session, want string }{
@@ -80,5 +83,18 @@ func TestFormatResumeCommandQuotesBinary(t *testing.T) {
 		if got := FormatResumeCommand(c.provider, c.binary, c.session); got != c.want {
 			t.Errorf("FormatResumeCommand(%q, %q, %q) = %q, want %q", c.provider, c.binary, c.session, got, c.want)
 		}
+	}
+}
+
+func TestFormatResumeCommandVibe(t *testing.T) {
+	if got, want := FormatResumeCommand("vibe", "/Users/x/.local/bin/vibe-acp", "abc"), "/Users/x/.local/bin/vibe --resume abc"; got != want {
+		t.Errorf("FormatResumeCommand(vibe, /Users/x/.local/bin/vibe-acp, abc) = %q, want %q", got, want)
+	}
+	if got, want := FormatResumeCommand("vibe", "/Users/x/My Tools/vibe-acp", "abc"), "'/Users/x/My Tools/vibe' --resume abc"; got != want {
+		t.Errorf("FormatResumeCommand(vibe, /Users/x/My Tools/vibe-acp, abc) = %q, want %q", got, want)
+	}
+	got := FormatResumeCommand("vibe", "vibe-acp", "abc")
+	if !strings.HasPrefix(got, "vibe ") || got != "vibe --resume abc" {
+		t.Errorf("FormatResumeCommand(vibe, vibe-acp, abc) = %q, want vibe --resume abc", got)
 	}
 }

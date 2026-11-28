@@ -122,7 +122,7 @@ MCode 将子代理状态写入数据目录 `mcode.db` 的 `hydra_leads` 表。�
 | :--- | :--- |
 | 主力 CLI | `Claude Code`、`Codex`、`Antigravity`（`agy`） |
 | 其他 CLI | `Copilot`、`Pi`、`OMP`、`Command Code` |
-| ACP 协议接入 | `Cline`、`Cursor`、`OpenCode`、`Grok`、`Devin`、`Factory Droid` |
+| ACP 协议接入 | `Cline`、`Cursor`、`OpenCode`、`Grok`、`Devin`、`Mistral Vibe`、`Factory Droid` |
 | 内置引擎与 API 来源 | `mcode` 内置引擎、`Anthropic`、`OpenAI`、`DeepSeek`、`Z.ai`、`Meta`、自定义端点（`custom-<id>`）、`Magpie` 网关（`magpie`、`magpie2`–`magpie4`） |
 
 ### 多账号路由与用量监控

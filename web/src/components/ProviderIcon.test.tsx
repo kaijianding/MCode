@@ -27,7 +27,7 @@ if (coloredIconSrc('openai-xxx') !== codexSrc) {
 for (const provider of [
   'antigravity', 'claude', 'cline', 'codex', 'commandcode', 'copilot',
   'cursor', 'deepseek', 'devin', 'droid', 'grok', 'meta', 'omp',
-  'opencode', 'pi', 'zai'
+  'opencode', 'pi', 'vibe', 'zai'
 ]) {
   coloredIconSrc(provider);
 }

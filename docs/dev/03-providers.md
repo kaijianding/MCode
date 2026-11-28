@@ -62,7 +62,7 @@ type Harness interface {
 | `omp` | `omp --mode rpc-ui --approval-mode yolo` | 门禁扩展装不上就不注册；不接 MCP |
 | `commandcode`（`cmd`） | `cmd -p --output-format json`，每轮一个进程 | 审批靠 mod 和目录文件 |
 | `openai` | Chat Completions SSE | 预设 deepseek、zai、meta；`custom_endpoints.go` 自定义端点 |
-| `acp` | Agent Client Protocol | cline、cursor（`cursor-agent`）、opencode、grok、devin、droid |
+| `acp` | Agent Client Protocol | cline、cursor（`cursor-agent`）、opencode、grok、devin、vibe（`vibe-acp`）、droid |
 
 部分 Provider 有自己的说明文档：`internal/providers/{cline,codex,commandcode,credits,omp}/README.md`。
 

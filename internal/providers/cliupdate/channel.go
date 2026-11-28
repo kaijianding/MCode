@@ -21,6 +21,8 @@ const (
 	ChannelBun Channel = "bun"
 	// ChannelPnpm 是 pnpm 全局安装。
 	ChannelPnpm Channel = "pnpm"
+	// ChannelUV 是 uv tool 全局安装。
+	ChannelUV Channel = "uv"
 	// ChannelNative 是 CLI 自己安装器装的。
 	ChannelNative Channel = "native"
 	// ChannelUnknown 是没认出来的安装方式: 只能展示版本，升级回落到 CLI 自带更新器。
@@ -50,7 +52,7 @@ type Install struct {
 	Token string
 	// Cask 表示这个 token 是 Caskroom 下的 cask（升级要用 --cask）。
 	Cask bool
-	// Package 是 npm/bun/pnpm 全局安装的包名，只在 npm 家族渠道时有值。
+	// Package 是 npm/bun/pnpm/uv 全局安装的包名，只在这些渠道时有值。
 	Package string
 	// Prefix 是 npm 全局安装的 prefix（node_modules 的上一级目录）。
 	Prefix string
@@ -58,8 +60,8 @@ type Install struct {
 
 // DetectInstall 从二进制的真实路径判断安装渠道与升级参数：
 // 先解析软链，系统包管理器（/usr/bin、/nix/）的路径不认，再依次看 Homebrew 的
-// Caskroom/Cellar、node_modules（npm/bun/pnpm），最后是 Claude 自己的安装器
-// （~/.claude/local 与 ~/.local/share/claude），其余算未知。
+// Caskroom/Cellar、node_modules（npm/bun/pnpm）、uv tools（/uv/tools/<包名>/），
+// 最后是 Claude 自己的安装器（~/.claude/local 与 ~/.local/share/claude），其余算未知。
 func DetectInstall(provider, executablePath string) Install {
 	if executablePath == "" {
 		return Install{}
@@ -78,6 +80,9 @@ func DetectInstall(provider, executablePath string) Install {
 		return install
 	}
 	if install, ok := nodeInstall(resolved, parts); ok {
+		return install
+	}
+	if install, ok := uvInstall(strings.Split(filepath.ToSlash(resolved), "/")); ok {
 		return install
 	}
 	if isClaudeNativePath(provider, resolved) {
@@ -154,6 +159,16 @@ func nodeInstall(resolved string, parts []string) (Install, bool) {
 	return Install{}, false
 }
 
+// uvInstall 判断二进制是不是 uv tool 安装的: 路径中含 `/uv/tools/<包名>/…`。
+func uvInstall(parts []string) (Install, bool) {
+	for i := 0; i+3 < len(parts); i++ {
+		if parts[i] == "uv" && parts[i+1] == "tools" && parts[i+2] != "" {
+			return Install{Channel: ChannelUV, Package: parts[i+2]}, true
+		}
+	}
+	return Install{}, false
+}
+
 // isSystemPath 判断是不是系统包管理器（/usr/bin、Nix）装的: 这类二进制不由 npm 升级。
 func isSystemPath(path string) bool {
 	return strings.HasPrefix(path, "/usr/bin") || strings.HasPrefix(path, "/nix/")
@@ -215,9 +230,14 @@ var npmPackages = map[string]string{
 	"opencodego":  "opencode-ai",
 }
 
+// uvPackages 是各 CLI 在 PyPI / uv tool 里的包名兜底表。
+var uvPackages = map[string]string{
+	"vibe": "mistral-vibe",
+}
+
 // UpdateCommandFor 返回按安装渠道升级该 provider 的命令（程序名 + 参数），只返回命令、不执行。
 // 渠道对应的命令：
-// brew upgrade、npm install -g --prefix、bun/pnpm add -g、CLI 自带更新器；未知渠道回落到 UpdateCommand。
+// brew upgrade、npm install -g --prefix、bun/pnpm add -g、uv tool upgrade、CLI 自带更新器；未知渠道回落到 UpdateCommand。
 func UpdateCommandFor(provider string, install Install) []string {
 	key := normalizeProvider(provider)
 	tag := npmTag(provider)
@@ -233,7 +253,7 @@ func UpdateCommandFor(provider string, install Install) []string {
 		}
 		return []string{"brew", "upgrade", flag, token}
 	case ChannelNPM:
-		pkg, ok := installPackage(install, key)
+		pkg, ok := installPackage(install, key, npmPackages)
 		if !ok {
 			return UpdateCommand(provider)
 		}
@@ -245,28 +265,34 @@ func UpdateCommandFor(provider string, install Install) []string {
 		}
 		return append(command, pkg+"@"+tag)
 	case ChannelBun:
-		pkg, ok := installPackage(install, key)
+		pkg, ok := installPackage(install, key, npmPackages)
 		if !ok {
 			return UpdateCommand(provider)
 		}
 		return []string{"bun", "add", "-g", pkg + "@" + tag}
 	case ChannelPnpm:
-		pkg, ok := installPackage(install, key)
+		pkg, ok := installPackage(install, key, npmPackages)
 		if !ok {
 			return UpdateCommand(provider)
 		}
 		return []string{"pnpm", "add", "-g", pkg + "@" + tag}
+	case ChannelUV:
+		pkg, ok := installPackage(install, key, uvPackages)
+		if !ok {
+			return UpdateCommand(provider)
+		}
+		return []string{"uv", "tool", "upgrade", pkg}
 	default:
 		return UpdateCommand(provider)
 	}
 }
 
-// installPackage 优先用路径里认出来的包名，拿不到时查 npm 包名表。
-func installPackage(install Install, key string) (string, bool) {
+// installPackage 优先用路径里认出来的包名，拿不到时查给定渠道的包名表。
+func installPackage(install Install, key string, fallback map[string]string) (string, bool) {
 	if install.Package != "" {
 		return install.Package, true
 	}
-	pkg, ok := npmPackages[key]
+	pkg, ok := fallback[key]
 	return pkg, ok
 }
 
