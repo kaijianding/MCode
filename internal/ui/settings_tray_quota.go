@@ -8,7 +8,7 @@ import (
 )
 
 // trayQuotaShown 判断直连供应商 id 是否在菜单栏额度面板中展示。
-// 取值为 claude、agy、zai、cline、droid，不在 TrayQuotaHidden 中即为展示。
+// 取值为 claude、agy、zai、cline、droid、vibe，不在 TrayQuotaHidden 中即为展示。
 func trayQuotaShown(cfg config.Config, id string) bool {
 	return !slices.Contains(cfg.Startup.TrayQuotaHidden, id)
 }

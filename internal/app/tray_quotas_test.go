@@ -352,7 +352,7 @@ func TestResolveEndpointQuotaProviders(t *testing.T) {
 }
 
 func TestFilterHiddenDirectProviders(t *testing.T) {
-	candidates := []string{"claude", "agy", "zai", "cline", "droid"}
+	candidates := []string{"claude", "agy", "zai", "cline", "droid", "vibe"}
 
 	tests := []struct {
 		name       string
@@ -364,24 +364,24 @@ func TestFilterHiddenDirectProviders(t *testing.T) {
 			name:       "nil hidden 不隐藏任何项",
 			candidates: candidates,
 			hidden:     nil,
-			want:       []string{"claude", "agy", "zai", "cline", "droid"},
+			want:       []string{"claude", "agy", "zai", "cline", "droid", "vibe"},
 		},
 		{
 			name:       "空 hidden 不隐藏任何项",
 			candidates: candidates,
 			hidden:     []string{},
-			want:       []string{"claude", "agy", "zai", "cline", "droid"},
+			want:       []string{"claude", "agy", "zai", "cline", "droid", "vibe"},
 		},
 		{
 			name:       "隐藏部分直连组（大小写与首尾空白不敏感）",
 			candidates: candidates,
 			hidden:     []string{" Claude ", "ZAI"},
-			want:       []string{"agy", "cline", "droid"},
+			want:       []string{"agy", "cline", "droid", "vibe"},
 		},
 		{
 			name:       "全部隐藏时返回空列表",
 			candidates: candidates,
-			hidden:     []string{"claude", "agy", "zai", "cline", "droid"},
+			hidden:     []string{"claude", "agy", "zai", "cline", "droid", "vibe"},
 			want:       []string{},
 		},
 		{

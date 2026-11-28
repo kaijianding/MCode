@@ -1959,7 +1959,7 @@ func providerNeedsRestart(id string) bool {
 // providerHasTrayQuotaSwitch 判断该 Provider 是否有「菜单栏额度」开关（与菜单栏额度面板支持的直连供应商一致）。
 func providerHasTrayQuotaSwitch(id string) bool {
 	switch id {
-	case "claude", "agy", "zai", "cline", "droid":
+	case "claude", "agy", "zai", "cline", "droid", "vibe":
 		return true
 	}
 	return false

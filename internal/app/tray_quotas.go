@@ -231,7 +231,7 @@ func magpieProviderDisplayName(provider string) string {
 }
 
 // trayQuotaCLICandidates 获取设置页同样会查询的 CLI 类 harness ID 列表。
-// 仅包含 ProviderQuota 支持的（zai、cline、droid），且符合已启用或已安装的规则。
+// 仅包含 ProviderQuota 支持的（zai、cline、droid、vibe），且符合已启用或已安装的规则。
 func (c *Client) trayQuotaCLICandidates(ctx context.Context) []mcodeui.ProviderSetting {
 	settingsList, err := c.ProviderSettings(ctx)
 	if err != nil {
@@ -241,6 +241,7 @@ func (c *Client) trayQuotaCLICandidates(ctx context.Context) []mcodeui.ProviderS
 		"zai":   true,
 		"cline": true,
 		"droid": true,
+		"vibe":  true,
 	}
 	var candidates []mcodeui.ProviderSetting
 	for _, s := range settingsList {
@@ -269,7 +270,7 @@ func (c *Client) trayQuotaCLICandidates(ctx context.Context) []mcodeui.ProviderS
 
 // TrayQuotaGroups 汇总所有账号的额度，供菜单栏托盘面板展示。
 // 各 Provider 并发读取（每项单独设 15 秒超时），并按固定顺序输出：
-// 直连组（claude、agy、zai/cline/droid），后接按供应商排序的通用 Magpie 组。
+// 直连组（claude、agy、zai/cline/droid/vibe），后接按供应商排序的通用 Magpie 组。
 func (c *Client) TrayQuotaGroups(ctx context.Context) []TrayQuotaGroup {
 	cfg, ok := c.loadConfig()
 	if !ok {
@@ -283,7 +284,7 @@ func (c *Client) TrayQuotaGroups(ctx context.Context) []TrayQuotaGroup {
 
 	var directTasks []directTask
 
-	// 1. 直连组：claude、agy、zai/cline/droid。id 在 cfg.Startup.TrayQuotaHidden 里的整组不读不输出，连请求都不发。
+	// 1. 直连组：claude、agy、zai/cline/droid/vibe。id 在 cfg.Startup.TrayQuotaHidden 里的整组不读不输出，连请求都不发。
 	if !isDirectProviderHidden("claude", cfg.Startup.TrayQuotaHidden) {
 		directTasks = append(directTasks, directTask{
 			providerID: "claude",

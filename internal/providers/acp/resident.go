@@ -26,6 +26,11 @@ var backgroundTaskEndPattern = regexp.MustCompile(`Task id "([0-9a-f]{8}-[0-9a-f
 
 const backgroundTaskLogMaxBytes = 64 * 1024
 
+type acpToolCallMeta struct {
+	kind  string
+	title string
+}
+
 type acpProcess struct {
 	cmd     *exec.Cmd
 	conn    *Conn
@@ -52,6 +57,9 @@ type acpProcess struct {
 	notificationMu      sync.Mutex
 	notificationHandler NotificationHandler
 
+	toolCallsMu sync.Mutex
+	toolCalls   map[string]acpToolCallMeta
+
 	// 以下状态由 Harness.residentMu 保护；只有执行本轮的协程访问上面的会话配置。
 	busy         bool
 	keep         bool
@@ -60,6 +68,35 @@ type acpProcess struct {
 	tasks        map[string]string
 	lastUpdate   time.Time
 	idleUpdates  []json.RawMessage
+}
+
+func (p *acpProcess) recordToolCallMeta(id, kind, title string) {
+	if id == "" || (kind == "" && title == "") {
+		return
+	}
+	p.toolCallsMu.Lock()
+	if p.toolCalls == nil {
+		p.toolCalls = make(map[string]acpToolCallMeta)
+	}
+	meta := p.toolCalls[id]
+	if kind != "" {
+		meta.kind = kind
+	}
+	if title != "" {
+		meta.title = title
+	}
+	p.toolCalls[id] = meta
+	p.toolCallsMu.Unlock()
+}
+
+func (p *acpProcess) lookupToolCallMeta(id string) (kind, title string) {
+	if id == "" {
+		return "", ""
+	}
+	p.toolCallsMu.Lock()
+	meta := p.toolCalls[id]
+	p.toolCallsMu.Unlock()
+	return meta.kind, meta.title
 }
 
 func (p *acpProcess) wait() error {

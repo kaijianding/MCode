@@ -366,7 +366,7 @@ func (c *Client) ProviderQuota(ctx context.Context, provider string) ([]mcodeui.
 		}
 		return claudeQuotaWindows(limits, route, hasRoute), nil
 	}
-	if provider == "zai" || provider == "cline" || provider == "droid" {
+	if provider == "zai" || provider == "cline" || provider == "droid" || provider == "vibe" {
 		windows, err := readProviderPlanWindows(ctx, provider, c.creditsOptions(provider))
 		if err != nil {
 			if errors.Is(err, credits.ErrUnsupported) {

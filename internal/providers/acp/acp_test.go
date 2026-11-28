@@ -839,10 +839,19 @@ func runFakeACPFeatures(mode string) {
 				current = "plan"
 			}
 			available := []any{map[string]any{"id": "default"}, map[string]any{"id": "plan"}, map[string]any{"id": "accept-edits"}, map[string]any{"id": "auto"}}
-			if mode == "feature_agy_unadvertised" {
+			switch mode {
+			case "feature_agy_unadvertised":
 				available = nil
-			} else if mode == "feature_agy_no_plan" {
+			case "feature_agy_no_plan":
 				available = []any{map[string]any{"id": "default"}, map[string]any{"id": "auto"}}
+			case "feature_vibe_modes":
+				current = "auto-approve"
+				available = []any{
+					map[string]any{"id": "ask"},
+					map[string]any{"id": "accept-edits"},
+					map[string]any{"id": "smart-approve"},
+					map[string]any{"id": "auto-approve"},
+				}
 			}
 			result["modes"] = map[string]any{"currentModeId": current, "availableModes": available}
 		case "session/set_config_option":
@@ -1198,6 +1207,32 @@ func runFakeACPFeatures(mode string) {
 						return
 					}
 				}
+			}
+			if mode == "feature_kind_from_tool_call" {
+				notify := func(update map[string]any) {
+					write(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{"update": update}})
+				}
+				ask := func(id int, toolCallID string) bool {
+					write(map[string]any{"jsonrpc": "2.0", "id": id, "method": "session/request_permission", "params": map[string]any{
+						"toolCall": map[string]any{"toolCallId": toolCallID},
+						"options":  []any{map[string]any{"optionId": "allow", "kind": "allow_once"}, map[string]any{"optionId": "deny", "kind": "reject_once"}},
+					}})
+					return read() != nil
+				}
+				notify(map[string]any{"sessionUpdate": "tool_call", "toolCallId": "vibe-edit", "kind": "edit", "title": "Edit main.go"})
+				if !ask(9125, "vibe-edit") {
+					return
+				}
+				notify(map[string]any{"sessionUpdate": "tool_call", "toolCallId": "vibe-exec", "kind": "execute", "title": "Run tests"})
+				if !ask(9126, "vibe-exec") {
+					return
+				}
+				notify(map[string]any{"sessionUpdate": "tool_call", "toolCallId": "vibe-read", "kind": "read"})
+				notify(map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "vibe-read", "status": "in_progress", "title": "Inspect main.go"})
+				if !ask(9127, "vibe-read") {
+					return
+				}
+				notify(map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "vibe-read", "status": "completed"})
 			}
 			if mode == "feature_agy_tool_result" {
 				notify := func(update map[string]any) {
@@ -4253,4 +4288,66 @@ func TestAgyAutoDenyTransparentContinuation(t *testing.T) {
 			t.Fatalf("EventDone count = %d, want 1", doneCount)
 		}
 	})
+}
+
+func TestACPVibeSetsApprovalMode(t *testing.T) {
+	t.Run("plan_readonly_sets_ask", func(t *testing.T) {
+		messages, _, err := runACPFeature(t, "feature_vibe_modes", AgentVibe, harness.Turn{
+			Mode:            harness.ModeReadOnly,
+			InteractionMode: "plan",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		modes := featureParams(messages, "session/set_mode")
+		if len(modes) != 1 || modes[0]["modeId"] != "ask" {
+			t.Fatalf("set_mode = %v, want modeId=ask", modes)
+		}
+	})
+
+	t.Run("skips_when_already_matching_current_mode", func(t *testing.T) {
+		messages, _, err := runACPFeature(t, "feature_vibe_modes", AgentVibe, harness.Turn{
+			Mode: harness.ModeFullAccess,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if modes := featureParams(messages, "session/set_mode"); len(modes) != 0 {
+			t.Fatalf("unexpected set_mode = %v, want none", modes)
+		}
+	})
+}
+
+func TestACPPermissionKindFromToolCall(t *testing.T) {
+	approver := &recordingApprover{}
+	if _, _, err := runACPFeature(t, "feature_kind_from_tool_call", AgentVibe, harness.Turn{
+		Mode:     harness.ModeSupervised,
+		Approver: approver,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	approver.mu.Lock()
+	defer approver.mu.Unlock()
+	if len(approver.reqs) != 3 {
+		t.Fatalf("got %d approval requests, want 3", len(approver.reqs))
+	}
+
+	editReq := approver.reqs[0]
+	if editReq.ToolID != "vibe-edit" || editReq.Summary != "Edit main.go" || editReq.ToolName != "Edit main.go" {
+		t.Fatalf("editReq = %+v, want Summary/ToolName from tool_call title", editReq)
+	}
+	if editReq.ReadOnly || editReq.Kind == harness.RequestKindCommand {
+		t.Fatalf("editReq = %+v, unexpected ReadOnly or Command kind", editReq)
+	}
+
+	execReq := approver.reqs[1]
+	if execReq.ToolID != "vibe-exec" || execReq.Kind != harness.RequestKindCommand || execReq.Summary != "Run tests" {
+		t.Fatalf("execReq = %+v, want RequestKindCommand and Summary=Run tests", execReq)
+	}
+
+	readReq := approver.reqs[2]
+	if readReq.ToolID != "vibe-read" || !readReq.ReadOnly || readReq.Summary != "Inspect main.go" {
+		t.Fatalf("readReq = %+v, want ReadOnly=true and Summary=Inspect main.go", readReq)
+	}
 }

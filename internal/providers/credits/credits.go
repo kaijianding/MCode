@@ -33,6 +33,7 @@ const (
 	ProviderCline       = "cline"
 	ProviderCommandCode = "commandcode"
 	ProviderDroid       = "droid"
+	ProviderVibe        = "vibe"
 )
 
 // Credits 是一个按量付费 provider 的预付费余额。
@@ -205,7 +206,7 @@ func Read(ctx context.Context, provider string, opts Options) (Credits, error) {
 }
 
 // ReadPlanWindows 读取指定 provider 的方案使用窗口：
-// zai（Coding Plan 额度）、cline（ClinePass）、droid（经 Factory API）。
+// zai（Coding Plan 额度）、cline（ClinePass）、droid（经 Factory API）、vibe（Mistral Vibe 月度预算）。
 // 不支持的 provider 返回 ErrUnsupported。
 func ReadPlanWindows(ctx context.Context, provider string, opts Options) ([]Window, error) {
 	switch normalizeProvider(provider) {
@@ -215,6 +216,8 @@ func ReadPlanWindows(ctx context.Context, provider string, opts Options) ([]Wind
 		return clinePlanWindows(ctx, opts)
 	case ProviderDroid, "factory":
 		return factoryPlanWindows(ctx, opts)
+	case ProviderVibe:
+		return vibePlanWindows(ctx, opts)
 	default:
 		return nil, fmt.Errorf("%w: %s", ErrUnsupported, provider)
 	}

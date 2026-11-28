@@ -551,8 +551,8 @@ func (b *MemoryBackend) readComposerQuota(ctx context.Context, p wire.RemoteComp
 		if budgets, ok := piQuotaBudgets(ctx, model); ok {
 			result.Budgets = append(result.Budgets, budgets...)
 		}
-	case "zai", "cline", "droid":
-		// zai / cline / droid 通过 credits 包读取方案额度窗口；读取失败时只标 unknown，
+	case "zai", "cline", "droid", "vibe":
+		// zai / cline / droid / vibe 通过 credits 包读取方案额度窗口；读取失败时只标 unknown，
 		// 不返回错误，与文件开头「不让上游网络故障阻塞会话」的约定一致。
 		windows, err := readProviderPlanWindows(ctx, provider, providerCreditsOptions(provider))
 		readAt := time.Now().UTC().Format(time.RFC3339)

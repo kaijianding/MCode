@@ -130,7 +130,7 @@ func TestAgentCapabilities(t *testing.T) {
 		{AgentCline, Capabilities{SupportsPlanMode: true, SupportsSubagents: false}},
 		{AgentGrok, Capabilities{SupportsPlanMode: true, SupportsSubagents: false}},
 		{AgentDevin, Capabilities{SupportsPlanMode: true, SupportsSubagents: false}},
-		{AgentVibe, Capabilities{SupportsPlanMode: false, SupportsSubagents: false}},
+		{AgentVibe, Capabilities{SupportsPlanMode: true, SupportsSubagents: false}},
 		{"unknown", Capabilities{}},
 	}
 	for _, tc := range tests {

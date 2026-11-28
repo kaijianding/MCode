@@ -735,6 +735,7 @@ func (c *Conn) callAgyPrompt(ctx context.Context, params map[string]any, result 
 
 // runRound 每轮重绑处理器；只有新进程执行 initialize 和会话建立。
 func (h *Harness) runRound(ctx context.Context, turn harness.Turn, emit func(harness.Event), p *acpProcess) error {
+	proc := p
 	cmd, conn, stderrBuf, allArgs := p.cmd, p.conn, p.stderr, p.args
 	attach := h.opts.HoldBackgroundTasks && turn.Attach
 	var err error
@@ -901,6 +902,15 @@ func (h *Harness) runRound(ctx context.Context, turn harness.Turn, emit func(har
 			}
 			if err := json.Unmarshal(params, &p); err != nil {
 				return nil, err
+			}
+			if p.ToolCall.ToolCallID != "" && (p.ToolCall.Kind == "" || p.ToolCall.Title == "") {
+				kind, title := proc.lookupToolCallMeta(p.ToolCall.ToolCallID)
+				if p.ToolCall.Kind == "" {
+					p.ToolCall.Kind = kind
+				}
+				if p.ToolCall.Title == "" {
+					p.ToolCall.Title = title
+				}
 			}
 			if h.opts.Agent == AgentAgy && strings.HasPrefix(p.ToolCall.ToolCallID, "interaction_") && len(p.Options) > 0 {
 				interactor, ok := turn.Approver.(harness.Interactor)
@@ -1195,6 +1205,7 @@ func (h *Harness) runRound(ctx context.Context, turn harness.Turn, emit func(har
 				Name          string          `json:"name"`
 				ToolName      string          `json:"toolName"`
 				Title         string          `json:"title"`
+				Kind          string          `json:"kind"`
 				RawInput      json.RawMessage `json:"rawInput"`
 				Input         json.RawMessage `json:"input"`
 				Entries       json.RawMessage `json:"entries"`
@@ -1226,6 +1237,9 @@ func (h *Harness) runRound(ctx context.Context, turn harness.Turn, emit func(har
 			if served {
 				return
 			}
+		}
+		if u.SessionUpdate == "tool_call" || u.SessionUpdate == "tool_call_update" {
+			proc.recordToolCallMeta(u.ToolCallID, u.Kind, u.Title)
 		}
 
 		switch u.SessionUpdate {
@@ -1721,6 +1735,17 @@ func (h *Harness) runRound(ctx context.Context, turn harness.Turn, emit func(har
 				"sessionId": sid,
 				"modeId":    wanted,
 			}, nil)
+		}
+	} else if h.opts.Agent == AgentVibe {
+		wanted := VibeRequestedMode(string(turn.Mode), sessionModes.IDs())
+		if wanted != "" && wanted != sessionModes.CurrentModeID {
+			if err := conn.Call(ctx, "session/set_mode", map[string]any{
+				"sessionId": sid,
+				"modeId":    wanted,
+			}, nil); err == nil && h.opts.HoldBackgroundTasks {
+				sessionModes.CurrentModeID = wanted
+				p.sessionModes = sessionModes
+			}
 		}
 	}
 

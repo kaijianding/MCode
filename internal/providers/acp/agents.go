@@ -194,7 +194,7 @@ type Capabilities struct {
 //   - opencode/opencodeGo: plan mode=true, subagents=true
 //   - grok: plan mode=true, subagents=false
 //   - devin: plan mode=true, subagents=false
-//   - vibe: plan mode=false, subagents=false
+//   - vibe: plan mode=true（靠 ask 审批策略加 mcode 只读应答）, subagents=false
 func AgentCapabilities(a Agent) Capabilities {
 	switch a {
 	case AgentDroid:
@@ -208,6 +208,8 @@ func AgentCapabilities(a Agent) Capabilities {
 	case AgentGrok:
 		return Capabilities{SupportsPlanMode: true, SupportsSubagents: false}
 	case AgentDevin:
+		return Capabilities{SupportsPlanMode: true, SupportsSubagents: false}
+	case AgentVibe:
 		return Capabilities{SupportsPlanMode: true, SupportsSubagents: false}
 	default:
 		return Capabilities{}

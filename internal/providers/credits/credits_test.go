@@ -68,6 +68,7 @@ func TestExposesCredits(t *testing.T) {
 		"commandcode": true,
 		"zai":         false,
 		"droid":       false,
+		"vibe":        false,
 		"cursor":      false,
 	} {
 		if got := ExposesCredits(provider); got != want {
