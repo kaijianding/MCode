@@ -1,6 +1,7 @@
 package acp
 
 import (
+	"net/url"
 	"reflect"
 	"strings"
 	"testing"
@@ -112,5 +113,48 @@ func TestMCPServers_Empty(t *testing.T) {
 	h := New(Options{Agent: AgentOpenCode})
 	if servers := h.mcpServers(harness.Turn{WorkDir: "/repo/a"}, true); len(servers) != 0 {
 		t.Fatalf("未配置 MCP 时应返回空列表，实际: %v", servers)
+	}
+}
+
+// TestVibeBuiltinMCPURLVariesPerTurn 验证 Vibe 的内置 MCP 地址每轮附带不同 turn 查询参数，其他 Agent 与外部端点不变。
+func TestVibeBuiltinMCPURLVariesPerTurn(t *testing.T) {
+	t.Parallel()
+	builtin := harness.BuiltinMCP{ThreadBase: "http://127.0.0.1:9000/mcp/", ThreadToken: "thread-token"}
+	external := func(workDir, threadID string) []harness.MCPEndpoint {
+		return []harness.MCPEndpoint{{Name: "remote", URL: "http://proxy/remote"}}
+	}
+
+	vibeHarness := New(Options{Agent: AgentVibe, BuiltinMCP: builtin, ExternalMCP: external})
+	servers1 := vibeHarness.mcpServers(harness.Turn{ID: "turn-1", ThreadID: "thread-1", WorkDir: "/repo/a"}, true)
+	servers2 := vibeHarness.mcpServers(harness.Turn{ID: "turn-2", ThreadID: "thread-1", WorkDir: "/repo/a"}, true)
+
+	raw1, _ := mcpEntryByName(t, servers1, "mcode")["url"].(string)
+	raw2, _ := mcpEntryByName(t, servers2, "mcode")["url"].(string)
+	if raw1 == raw2 {
+		t.Fatalf("不同轮次的 Vibe 内置 MCP URL 不应相同: %q", raw1)
+	}
+
+	u1, err := url.Parse(raw1)
+	if err != nil {
+		t.Fatalf("解析 URL 1 失败 (%q): %v", raw1, err)
+	}
+	u2, err := url.Parse(raw2)
+	if err != nil {
+		t.Fatalf("解析 URL 2 失败 (%q): %v", raw2, err)
+	}
+	if u1.Path != u2.Path || u1.Path != "/mcp/thread-1" {
+		t.Fatalf("路径应保持一致为 /mcp/thread-1: %q, %q", u1.Path, u2.Path)
+	}
+	if u1.Query().Get("turn") != "turn-1" || u2.Query().Get("turn") != "turn-2" {
+		t.Fatalf("turn 查询参数不匹配: %q, %q", u1.RawQuery, u2.RawQuery)
+	}
+	if extURL := mcpEntryByName(t, servers1, "remote")["url"]; extURL != "http://proxy/remote" {
+		t.Fatalf("外部 MCP URL 不应改变: %v", extURL)
+	}
+
+	otherHarness := New(Options{Agent: AgentOpenCode, BuiltinMCP: builtin})
+	otherServers := otherHarness.mcpServers(harness.Turn{ID: "turn-1", ThreadID: "thread-1", WorkDir: "/repo/a"}, true)
+	if got := mcpEntryByName(t, otherServers, "mcode")["url"]; got != "http://127.0.0.1:9000/mcp/thread-1" {
+		t.Fatalf("非 Vibe Agent 的内置 MCP URL 不应改变: %v", got)
 	}
 }

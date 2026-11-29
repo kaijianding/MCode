@@ -1,10 +1,24 @@
 package acp
 
 import (
+	"context"
 	"testing"
 
 	"mcode/internal/harness"
 )
+
+type panicOnInteractApprover struct {
+	t *testing.T
+}
+
+func (a panicOnInteractApprover) Approve(context.Context, harness.ApprovalRequest) (harness.Decision, error) {
+	return harness.DecisionDeny, nil
+}
+
+func (a panicOnInteractApprover) Interact(_ context.Context, req harness.ApprovalRequest) (harness.ApprovalResponse, error) {
+	a.t.Fatalf("unexpected Interact call: %+v", req)
+	return harness.ApprovalResponse{}, nil
+}
 
 func TestVibeRequestedMode(t *testing.T) {
 	t.Parallel()
@@ -32,6 +46,69 @@ func TestVibeRequestedMode(t *testing.T) {
 			if got := VibeRequestedMode(tc.mode, tc.available); got != tc.want {
 				t.Errorf("VibeRequestedMode(%q, %v) = %q, expected %q", tc.mode, tc.available, got, tc.want)
 			}
+		})
+	}
+}
+
+func TestVibeWorkspaceTrustNoPromptWhenRepoDeclined(t *testing.T) {
+	t.Parallel()
+	approver := panicOnInteractApprover{t: t}
+
+	tests := []struct {
+		name     string
+		approver harness.Approver
+		trust    *vibeWorkspaceTrust
+	}{
+		{
+			name:     "repoExplicitlyUntrusted 为 true",
+			approver: approver,
+			trust: &vibeWorkspaceTrust{
+				Status: "untrusted",
+				Details: &vibeWorkspaceTrustDetails{
+					Cwd:                     "/work/repo",
+					RepoRoot:                "/work/repo",
+					RepoExplicitlyUntrusted: true,
+					AvailableDecisions:      []string{"trust_cwd", "decline"},
+				},
+			},
+		},
+		{
+			name:     "details 为 nil",
+			approver: approver,
+			trust: &vibeWorkspaceTrust{
+				Status:  "untrusted",
+				Details: nil,
+			},
+		},
+		{
+			name:     "status 为 trusted",
+			approver: approver,
+			trust: &vibeWorkspaceTrust{
+				Status: "trusted",
+				Details: &vibeWorkspaceTrustDetails{
+					Cwd:                "/work/repo/sub",
+					RepoRoot:           "/work/repo",
+					AvailableDecisions: []string{"trust_repo", "trust_cwd", "decline"},
+				},
+			},
+		},
+		{
+			name:     "Approver 为 nil",
+			approver: nil,
+			trust: &vibeWorkspaceTrust{
+				Status: "untrusted",
+				Details: &vibeWorkspaceTrustDetails{
+					Cwd:                "/work/repo/sub",
+					RepoRoot:           "/work/repo",
+					AvailableDecisions: []string{"trust_repo", "trust_cwd", "decline"},
+				},
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			askVibeWorkspaceTrust(context.Background(), nil, harness.Turn{Approver: tc.approver}, "sid-1", tc.trust)
 		})
 	}
 }

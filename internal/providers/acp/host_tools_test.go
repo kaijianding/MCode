@@ -42,3 +42,15 @@ func TestHostToolsAvailableRequiresNpxForFallback(t *testing.T) {
 		t.Fatal("未配置内置 MCP 时应报告没有宿主工具")
 	}
 }
+
+// TestHostToolsAvailableVibeSkipsNpx 验证 Vibe 在首轮未写入 mcpHTTP 且 PATH 缺 npx 时仍直连 HTTP MCP。
+func TestHostToolsAvailableVibeSkipsNpx(t *testing.T) {
+	orig := lookupNpx
+	t.Cleanup(func() { lookupNpx = orig })
+	lookupNpx = func(string) (string, error) { return "", errors.New("executable file not found in $PATH") }
+
+	builtin := harness.BuiltinMCP{URL: "http://127.0.0.1:9000/mcp"}
+	if !New(Options{Agent: AgentVibe, BuiltinMCP: builtin}).HostToolsAvailable() {
+		t.Fatal("vibe 直连 HTTP MCP 时不应依赖 npx")
+	}
+}

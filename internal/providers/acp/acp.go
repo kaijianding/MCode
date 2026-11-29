@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"log"
 	"math"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -270,7 +271,8 @@ func (h *Harness) HostToolsAvailable() bool {
 	if !h.opts.BuiltinMCP.Enabled() {
 		return false
 	}
-	if h.opts.Agent == AgentAgy || h.mcpHTTP.Load() {
+	// agy 与 vibe 在首轮建立前就强制直连 HTTP MCP，无需等待 mcpHTTP 写入或检查 npx。
+	if h.opts.Agent == AgentAgy || h.opts.Agent == AgentVibe || h.mcpHTTP.Load() {
 		return true
 	}
 	return h.npxAvailable()
@@ -484,7 +486,16 @@ func mcpServerEntry(name, rawURL string, headers [][2]string, allowsHTTP bool) m
 func (h *Harness) mcpServers(turn harness.Turn, allowsHTTP bool) []any {
 	servers := make([]any, 0, 4)
 
-	if url, token, workdirHeader := h.opts.BuiltinMCP.Endpoint(turn); url != "" {
+	if rawURL, token, workdirHeader := h.opts.BuiltinMCP.Endpoint(turn); rawURL != "" {
+		// Vibe 3.1.5 按完整 URL 缓存 tools/list 24 小时，每轮附带 turn 参数以防切模式后工具清单过期。
+		if h.opts.Agent == AgentVibe && turn.ID != "" {
+			if u, err := url.Parse(rawURL); err == nil {
+				q := u.Query()
+				q.Set("turn", turn.ID)
+				u.RawQuery = q.Encode()
+				rawURL = u.String()
+			}
+		}
 		var headers [][2]string
 		if token != "" {
 			headers = append(headers, [2]string{"Authorization", "Bearer " + token})
@@ -492,7 +503,7 @@ func (h *Harness) mcpServers(turn harness.Turn, allowsHTTP bool) []any {
 		if workdirHeader {
 			headers = append(headers, [2]string{"X-Mcode-Workdir", turn.WorkDir})
 		}
-		servers = append(servers, mcpServerEntry("mcode", url, headers, allowsHTTP))
+		servers = append(servers, mcpServerEntry("mcode", rawURL, headers, allowsHTTP))
 	}
 
 	if h.opts.ExternalMCP != nil {
@@ -1615,12 +1626,17 @@ func (h *Harness) runRound(ctx context.Context, turn harness.Turn, emit func(har
 	var sessionOptions []map[string]any
 	// sessionModes 缓存会话响应里广告的会话模式，用于下发计划模式与运行时权限档位。
 	var sessionModes acpSessionModes
+	// workspaceTrust 缓存新建会话响应里 Vibe 返回的工作区信任状态。
+	var workspaceTrust *vibeWorkspaceTrust
 
 	createOrResume := func() (string, error) {
 		type sessionSetupResult struct {
 			SessionID     string           `json:"sessionId"`
 			ConfigOptions []map[string]any `json:"configOptions"`
 			Modes         acpSessionModes  `json:"modes"`
+			Meta          struct {
+				WorkspaceTrust *vibeWorkspaceTrust `json:"workspace_trust"`
+			} `json:"_meta"`
 		}
 
 		cwd := turn.WorkDir
@@ -1662,6 +1678,7 @@ func (h *Harness) runRound(ctx context.Context, turn harness.Turn, emit func(har
 		}
 		sessionOptions = res.ConfigOptions
 		sessionModes = res.Modes
+		workspaceTrust = res.Meta.WorkspaceTrust
 		return res.SessionID, nil
 	}
 
@@ -1703,6 +1720,10 @@ func (h *Harness) runRound(ctx context.Context, turn harness.Turn, emit func(har
 		Type:      harness.EventSession,
 		SessionID: sid,
 	})
+
+	if h.opts.Agent == AgentVibe && !reusedSession && turn.SessionID == "" {
+		askVibeWorkspaceTrust(ctx, conn, turn, sid, workspaceTrust)
+	}
 
 	// 步骤 5: 设置模型
 	// "default" 是模型目录的占位行，交给 Agent 自己的默认模型，不发 set_model。
@@ -1765,7 +1786,11 @@ func (h *Harness) runRound(ctx context.Context, turn harness.Turn, emit func(har
 			if err := conn.Call(ctx, "session/set_mode", map[string]any{
 				"sessionId": sid,
 				"modeId":    wanted,
-			}, nil); err == nil && h.opts.HoldBackgroundTasks {
+			}, nil); err != nil {
+				// 切档失败会停在默认的 accept-edits，必须中止本轮避免越过审批自动改文件。
+				return fmt.Errorf("acp set mode: %w", err)
+			}
+			if h.opts.HoldBackgroundTasks {
 				sessionModes.CurrentModeID = wanted
 				p.sessionModes = sessionModes
 			}

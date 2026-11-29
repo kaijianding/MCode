@@ -895,7 +895,7 @@ func runFakeACPFeatures(mode string) {
 				available = nil
 			case "feature_agy_no_plan":
 				available = []any{map[string]any{"id": "default"}, map[string]any{"id": "auto"}}
-			case "feature_vibe_modes":
+			case "feature_vibe_modes", "feature_vibe_set_mode_error", "feature_vibe_workspace_trust":
 				current = "auto-approve"
 				available = []any{
 					map[string]any{"id": "ask"},
@@ -905,6 +905,30 @@ func runFakeACPFeatures(mode string) {
 				}
 			}
 			result["modes"] = map[string]any{"currentModeId": current, "availableModes": available}
+			if mode == "feature_vibe_workspace_trust" && msg["method"] == "session/new" {
+				result["_meta"] = map[string]any{
+					"workspace_trust": map[string]any{
+						"status": "untrusted",
+						"details": map[string]any{
+							"cwd":                     "/work/repo/sub",
+							"repoRoot":                "/work/repo",
+							"detectedFiles":           []string{"AGENTS.md"},
+							"repoDetectedFiles":       []string{".vibe/"},
+							"repoExplicitlyUntrusted": false,
+							"settingsPath":            "/Users/u/.vibe/trusted_folders.toml",
+							"availableDecisions":      []string{"trust_repo", "trust_cwd", "decline"},
+						},
+					},
+				}
+			}
+		case "_trust/decision":
+			result["trust_status"] = "trusted"
+			result["details"] = nil
+		case "session/set_mode":
+			if mode == "feature_vibe_set_mode_error" {
+				write(map[string]any{"jsonrpc": "2.0", "id": msg["id"], "error": map[string]any{"code": -32603, "message": "set_mode rejected"}})
+				continue
+			}
 		case "session/set_config_option":
 			if mode == "feature_vibe_thinking_switch" && params["configId"] == "model" && params["value"] == "B" {
 				options[0]["currentValue"] = "B"
@@ -4436,6 +4460,102 @@ func TestACPVibeSetsApprovalMode(t *testing.T) {
 			t.Fatalf("unexpected set_mode = %v, want none", modes)
 		}
 	})
+}
+
+// TestVibeSetModeFailureAbortsTurn 验证 Vibe 切换权限模式失败时中止本轮且不发送 session/prompt。
+func TestVibeSetModeFailureAbortsTurn(t *testing.T) {
+	messages, _, err := runACPFeature(t, "feature_vibe_set_mode_error", AgentVibe, harness.Turn{
+		Mode: harness.ModeReadOnly,
+	})
+	if err == nil || !strings.Contains(err.Error(), "acp set mode:") {
+		t.Fatalf("err = %v, want acp set mode error", err)
+	}
+	if modes := featureParams(messages, "session/set_mode"); len(modes) != 1 || modes[0]["modeId"] != "ask" {
+		t.Fatalf("set_mode = %v, want modeId=ask", modes)
+	}
+	if prompts := featureParams(messages, "session/prompt"); len(prompts) != 0 {
+		t.Fatalf("sent session/prompt after set_mode failure: %v", prompts)
+	}
+}
+
+// TestVibeWorkspaceTrustAsksAndTrustsCwd 验证 Vibe 新建会话返回 untrusted 时先弹窗询问并按选择在 set_mode 和 prompt 之前发送 _trust/decision。
+func TestVibeWorkspaceTrustAsksAndTrustsCwd(t *testing.T) {
+	approver := &elicitationApprover{
+		response: harness.ApprovalResponse{
+			Answers: map[string][]string{"vibe-trust-feature-session": {"信任此目录"}},
+		},
+	}
+	messages, _, err := runACPFeature(t, "feature_vibe_workspace_trust", AgentVibe, harness.Turn{
+		Mode:     harness.ModeReadOnly,
+		Approver: approver,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	approver.mu.Lock()
+	req := approver.req
+	acked := approver.acked
+	ackErr := approver.ackErr
+	approver.mu.Unlock()
+	if !acked || ackErr != nil {
+		t.Fatalf("ack = (%v, %v), want (true, nil)", acked, ackErr)
+	}
+	if req.Kind != harness.RequestKindQuestion || req.ToolName != "ask_question" || req.Summary != "信任此目录" || len(req.Questions) != 1 {
+		t.Fatalf("request = %+v", req)
+	}
+	wantChoices := []harness.QuestionChoice{
+		{Label: "信任仓库", Detail: "/work/repo"},
+		{Label: "信任此目录", Detail: "/work/repo/sub"},
+		{Label: "不信任"},
+	}
+	if q := req.Questions[0]; q.AllowsOther || !reflect.DeepEqual(q.Choices, wantChoices) {
+		t.Fatalf("question = %+v, want choices %+v with AllowsOther=false", q, wantChoices)
+	}
+
+	decisions := featureParams(messages, "_trust/decision")
+	if len(decisions) != 1 || decisions[0]["sessionId"] != "feature-session" || decisions[0]["decision"] != "trust_cwd" {
+		t.Fatalf("_trust/decision = %v, want sessionId=feature-session decision=trust_cwd", decisions)
+	}
+
+	trustIdx, setModeIdx, promptIdx := -1, -1, -1
+	for i, msg := range messages {
+		switch msg["method"] {
+		case "_trust/decision":
+			trustIdx = i
+		case "session/set_mode":
+			setModeIdx = i
+		case "session/prompt":
+			promptIdx = i
+		}
+	}
+	if trustIdx < 0 || setModeIdx < 0 || promptIdx < 0 || !(trustIdx < setModeIdx && trustIdx < promptIdx) {
+		t.Fatalf("method order indices: _trust/decision=%d, session/set_mode=%d, session/prompt=%d", trustIdx, setModeIdx, promptIdx)
+	}
+}
+
+// TestVibeWorkspaceTrustSkippedSendsNothing 验证用户跳过工作区信任提问时不发送 _trust/decision 且本轮正常完成。
+func TestVibeWorkspaceTrustSkippedSendsNothing(t *testing.T) {
+	approver := &elicitationApprover{
+		response: harness.ApprovalResponse{Skipped: true},
+	}
+	messages, _, err := runACPFeature(t, "feature_vibe_workspace_trust", AgentVibe, harness.Turn{
+		Mode:     harness.ModeReadOnly,
+		Approver: approver,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	approver.mu.Lock()
+	acked := approver.acked
+	ackErr := approver.ackErr
+	approver.mu.Unlock()
+	if !acked || ackErr != nil {
+		t.Fatalf("ack = (%v, %v), want (true, nil)", acked, ackErr)
+	}
+	if decisions := featureParams(messages, "_trust/decision"); len(decisions) != 0 {
+		t.Fatalf("_trust/decision = %v, want none", decisions)
+	}
 }
 
 func TestACPPermissionKindFromToolCall(t *testing.T) {
