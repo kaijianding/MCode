@@ -571,7 +571,7 @@ func TestBeeWorkRules_NetworkResearch(t *testing.T) {
 	t.Parallel()
 	for name, cfg := range map[string]BeeConfig{"只读": {ReadOnly: true}, "方案": {WritePaths: []string{"docs/**"}}, "改代码": {}} {
 		rules := beeWorkRulesFor(cfg, false)
-		for _, want := range []string{"web_fetch、web_search", "curl（必须带 -m 超时）", "只读不写", "不向外部服务提交、发布或上传内容", "不发送密钥或用户信息"} {
+		for _, want := range []string{"repo_git", "不要 git clone", "web_fetch、web_search", "curl（必须带 -m 超时）", "只读不写", "不向外部服务提交、发布或上传内容", "不发送密钥或用户信息"} {
 			if !strings.Contains(rules, want) {
 				t.Errorf("%s类工作规则应包含 %q", name, want)
 			}
