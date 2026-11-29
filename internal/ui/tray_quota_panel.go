@@ -25,25 +25,46 @@ type TrayQuotaGroup struct {
 
 // TrayQuotaPanelOptions 配置托盘额度面板的运行选项与回调。
 type TrayQuotaPanelOptions struct {
-	Tray         *mygo.Tray
-	Fetch        func(ctx context.Context) []TrayQuotaGroup
-	OnShowWindow func()
-	OnQuit       func()
-	OnSummary    func(text string)
+	Tray            *mygo.Tray
+	Fetch           func(ctx context.Context) []TrayQuotaGroup
+	RefreshAgyQuota func(ctx context.Context) error
+	OnShowWindow    func()
+	OnQuit          func()
+	OnSummary       func(text string)
 }
+
+type trayFlyoutWindow interface {
+	IsDestroyed() bool
+	Close()
+	Invalidate()
+}
+
+// 测试替换此边界，避免创建原生窗口和依赖事件循环。
+var (
+	trayPanelRunOnMain = mygo.RunOnMain
+	trayPanelNewFlyout = func(opts mygo.FlyoutOptions, onClosed func()) trayFlyoutWindow {
+		w := mygo.NewFlyout(opts)
+		w.OnClosed(onClosed)
+		return w
+	}
+)
+
+const trayAgyOpenRefreshTimeout = 60 * time.Second
 
 // TrayQuotaPanel 控制系统托盘的全部账号额度浮动面板。
 type TrayQuotaPanel struct {
 	opts TrayQuotaPanelOptions
 
-	mu          sync.Mutex
-	groups      []TrayQuotaGroup
-	refreshedAt time.Time
-	loading     bool
+	mu                  sync.Mutex
+	groups              []TrayQuotaGroup
+	refreshedAt         time.Time
+	loading             bool
+	agyRefreshing       bool
+	pendingForceRefresh bool
 	// lastErr 是上一次刷新没拿到数据时的提示；groups 仍保留上次的数据。
 	lastErr string
 
-	panel *mygo.Window
+	panel trayFlyoutWindow
 
 	ticker   *time.Ticker
 	stopCh   chan struct{}
@@ -104,9 +125,10 @@ func (p *TrayQuotaPanel) Stop() {
 }
 
 // Toggle 打开或关闭面板：面板开着就关，关着就用 NewFlyout 打开。
-// 打开时先显示缓存数据，如果缓存超过 1 分钟或为空就调用 Refresh(false)。
+// 打开时先显示缓存数据，如果缓存超过 1 分钟或为空就调用 Refresh(false)；
+// 若当前包含 agy 区块，同时异步触发 AgyRefreshQuota 并在完成后重拉数据。
 func (p *TrayQuotaPanel) Toggle() {
-	mygo.RunOnMain(func() {
+	trayPanelRunOnMain(func() {
 		p.mu.Lock()
 		if p.panel != nil && !p.panel.IsDestroyed() {
 			panel := p.panel
@@ -117,7 +139,8 @@ func (p *TrayQuotaPanel) Toggle() {
 		}
 		p.mu.Unlock()
 
-		panel := mygo.NewFlyout(mygo.FlyoutOptions{
+		var panel trayFlyoutWindow
+		panel = trayPanelNewFlyout(mygo.FlyoutOptions{
 			Tray:      p.opts.Tray,
 			Placement: mygo.PlacementBottom,
 			Gap:       4,
@@ -128,8 +151,7 @@ func (p *TrayQuotaPanel) Toggle() {
 			Shadow:    true,
 			Popover:   true,
 			Content:   ui.View(p.renderView),
-		})
-		panel.OnClosed(func() {
+		}, func() {
 			p.mu.Lock()
 			if p.panel == panel {
 				p.panel = nil
@@ -141,10 +163,14 @@ func (p *TrayQuotaPanel) Toggle() {
 		p.panel = panel
 		now := time.Now()
 		needsRefresh := len(p.groups) == 0 || p.refreshedAt.IsZero() || now.Sub(p.refreshedAt) > time.Minute
+		hasAgy := trayQuotaGroupsHaveAgy(p.groups)
 		p.mu.Unlock()
 
 		if needsRefresh {
 			p.Refresh(false)
+		}
+		if hasAgy {
+			p.refreshAgyOnOpen()
 		}
 	})
 }
@@ -159,11 +185,71 @@ func (p *TrayQuotaPanel) Close() {
 	if panel == nil {
 		return
 	}
-	mygo.RunOnMain(func() {
+	trayPanelRunOnMain(func() {
 		if !panel.IsDestroyed() {
 			panel.Close()
 		}
 	})
+}
+
+func (p *TrayQuotaPanel) invalidatePanel() {
+	trayPanelRunOnMain(func() {
+		p.mu.Lock()
+		panel := p.panel
+		p.mu.Unlock()
+		if panel != nil && !panel.IsDestroyed() {
+			panel.Invalidate()
+		}
+	})
+}
+
+func trayQuotaGroupsHaveAgy(groups []TrayQuotaGroup) bool {
+	for _, g := range groups {
+		if strings.EqualFold(g.Provider, "agy") {
+			return true
+		}
+	}
+	return false
+}
+
+func (p *TrayQuotaPanel) isStopped() bool {
+	select {
+	case <-p.stopCh:
+		return true
+	default:
+		return false
+	}
+}
+
+// refreshAgyOnOpen 在打开包含 agy 的托盘面板时异步触发 AgyRefreshQuota，完成后强制重拉面板数据。
+func (p *TrayQuotaPanel) refreshAgyOnOpen() {
+	if p.opts.RefreshAgyQuota == nil || p.isStopped() {
+		return
+	}
+	p.mu.Lock()
+	if p.agyRefreshing || !trayQuotaGroupsHaveAgy(p.groups) {
+		p.mu.Unlock()
+		return
+	}
+	p.agyRefreshing = true
+	p.mu.Unlock()
+
+	p.invalidatePanel()
+
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), trayAgyOpenRefreshTimeout)
+		defer cancel()
+		_ = p.opts.RefreshAgyQuota(ctx)
+
+		p.mu.Lock()
+		p.agyRefreshing = false
+		p.mu.Unlock()
+
+		p.invalidatePanel()
+		if !p.isStopped() {
+			p.Refresh(true)
+		}
+	}()
 }
 
 // Refresh 刷新额度数据：单飞控制（正在加载时直接返回），在 goroutine 里调用 Fetch，带 30 秒超时。
@@ -177,35 +263,29 @@ func (p *TrayQuotaPanel) Refresh(force bool) {
 		}
 	}
 	if p.loading {
+		if force {
+			p.pendingForceRefresh = true
+		}
 		p.mu.Unlock()
 		return
 	}
 	p.loading = true
 	p.mu.Unlock()
 
-	mygo.RunOnMain(func() {
-		p.mu.Lock()
-		panel := p.panel
-		p.mu.Unlock()
-		if panel != nil && !panel.IsDestroyed() {
-			panel.Invalidate()
-		}
-	})
+	p.invalidatePanel()
 
 	go func() {
 		defer func() {
 			p.mu.Lock()
 			p.loading = false
+			rerun := p.pendingForceRefresh
+			p.pendingForceRefresh = false
 			p.mu.Unlock()
 
-			mygo.RunOnMain(func() {
-				p.mu.Lock()
-				panel := p.panel
-				p.mu.Unlock()
-				if panel != nil && !panel.IsDestroyed() {
-					panel.Invalidate()
-				}
-			})
+			p.invalidatePanel()
+			if rerun && !p.isStopped() {
+				p.Refresh(true)
+			}
 		}()
 
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -225,7 +305,7 @@ func (p *TrayQuotaPanel) Refresh(force bool) {
 
 		summary := trayQuotaSummary(groups)
 
-		mygo.RunOnMain(func() {
+		trayPanelRunOnMain(func() {
 			if p.opts.OnSummary != nil {
 				p.opts.OnSummary(summary)
 			}
@@ -766,7 +846,7 @@ func (p *TrayQuotaPanel) renderView(c *ui.Context) {
 	groups := make([]TrayQuotaGroup, len(p.groups))
 	copy(groups, p.groups)
 	refreshedAt := p.refreshedAt
-	loading := p.loading
+	loading := p.loading || p.agyRefreshing
 	lastErr := p.lastErr
 	p.mu.Unlock()
 

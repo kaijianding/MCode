@@ -130,8 +130,10 @@ type Harness struct {
 	acpArgs sync.Map
 	// 常驻进程的账号固定，续轮沿用它的额度统计，不再重新路由。
 	acpAccounts sync.Map
-	versionMu   sync.Mutex
-	versions    map[string]string
+	// 进行中或常驻的 ACP 线程到账号 ID 映射，仅用于查询活着的 ACP 进程 PID（不含 print mode）。
+	acpLiveAccounts sync.Map
+	versionMu       sync.Mutex
+	versions        map[string]string
 	// roots 按会话记录本轮正在运行的 agent 进程 PID，供 ProcessRootPIDs 使用。
 	roots harness.ProcessRoots
 	// now 返回当前时间；nil 时用 time.Now，测试可注入假时钟。

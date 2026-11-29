@@ -99,8 +99,15 @@ func (h *Harness) runACP(ctx context.Context, turn harness.Turn, emit func(harne
 	}
 	reused, err := func() (bool, error) {
 		if accountID, ok := h.acpAccounts.Load(turn.ThreadID); ok {
+			accID := accountID.(string)
+			h.acpLiveAccounts.Store(turn.ThreadID, accID)
+			defer func() {
+				if !h.acp.HasResidentProcess(turn.ThreadID) {
+					h.acpLiveAccounts.Delete(turn.ThreadID)
+				}
+			}()
 			if tracker, ok := h.opts.Router.(interface{ QuotaUse(string) func() }); ok {
-				if end := tracker.QuotaUse(accountID.(string)); end != nil {
+				if end := tracker.QuotaUse(accID); end != nil {
 					defer end()
 				}
 			}
@@ -159,6 +166,12 @@ func (h *Harness) runACP(ctx context.Context, turn harness.Turn, emit func(harne
 		err := func() error {
 			h.acpArgs.Store(attempt.ID, append([]string(nil), args...))
 			defer h.acpArgs.Delete(attempt.ID)
+			h.acpLiveAccounts.Store(turn.ThreadID, accountID)
+			defer func() {
+				if !h.acp.HasResidentProcess(turn.ThreadID) {
+					h.acpLiveAccounts.Delete(turn.ThreadID)
+				}
+			}()
 			if tracker, ok := h.opts.Router.(interface{ QuotaUse(string) func() }); ok {
 				if end := tracker.QuotaUse(accountID); end != nil {
 					defer end()
@@ -241,6 +254,7 @@ func (h *Harness) SetProcessExitHandler(fn func(string, time.Time)) {
 	h.acp.SetProcessExitHandler(func(threadID string, before time.Time) {
 		if !h.acp.HasResidentProcess(threadID) {
 			h.acpAccounts.Delete(threadID)
+			h.acpLiveAccounts.Delete(threadID)
 		}
 		if fn != nil {
 			fn(threadID, before)
@@ -256,6 +270,7 @@ func (h *Harness) EvictThread(threadID string) {
 	h.acp.EvictThread(threadID)
 	if !h.acp.HasResidentProcess(threadID) {
 		h.acpAccounts.Delete(threadID)
+		h.acpLiveAccounts.Delete(threadID)
 	}
 }
 
@@ -265,5 +280,37 @@ func (h *Harness) Close() error {
 		h.acpAccounts.Delete(key)
 		return true
 	})
+	h.acpLiveAccounts.Range(func(key, _ any) bool {
+		h.acpLiveAccounts.Delete(key)
+		return true
+	})
 	return err
+}
+
+// AccountACPPIDs 返回当前绑定指定账号且仍存活的 ACP 进程（进行中或常驻）的根 PID，不含 print mode 进程。
+func (h *Harness) AccountACPPIDs(accountID string) []int {
+	if h == nil || h.acp == nil || accountID == "" {
+		return nil
+	}
+	var pids []int
+	seen := make(map[int]struct{})
+	h.acpLiveAccounts.Range(func(key, value any) bool {
+		threadID, _ := key.(string)
+		accID, _ := value.(string)
+		if accID != accountID {
+			return true
+		}
+		for _, pid := range h.acp.ProcessRootPIDs(threadID) {
+			if pid <= 0 {
+				continue
+			}
+			if _, ok := seen[pid]; ok {
+				continue
+			}
+			seen[pid] = struct{}{}
+			pids = append(pids, pid)
+		}
+		return true
+	})
+	return pids
 }

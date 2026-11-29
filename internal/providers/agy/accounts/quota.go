@@ -2,14 +2,11 @@ package accounts
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
 	"log"
 	"math/rand"
-	"os"
-	"path/filepath"
 	"time"
 
 	"mcode/internal/providers/agy/quota"
@@ -19,7 +16,11 @@ var (
 	quotaBatchWaitMin     = 800 * time.Millisecond
 	quotaBatchWaitMax     = 2500 * time.Millisecond
 	quotaDebounceDuration = 15 * time.Second
-	errTokenFileMissing   = errors.New("登录凭证缺失，请重新登录")
+
+	// ErrNoQuotaProcess 表示 spawn=false 时当前账号没有存活且可用的 ACP 进程。
+	ErrNoQuotaProcess = errors.New("agy: no active quota process")
+	// ErrQuotaAuth 表示本地 agy 进程认证失败，需重新登录。
+	ErrQuotaAuth = errors.New("agy: 登录凭证失效，请重新登录")
 )
 
 // DefaultAccountID 返回当前索引中的默认账号 ID（线程安全）。
@@ -29,7 +30,7 @@ func (m *Manager) DefaultAccountID() string {
 	return m.index.DefaultAccountID
 }
 
-// StartQuotaPoller 标记启用自动额度拉取，并启动后台每 5 分钟轮询所有有效账号额度。
+// StartQuotaPoller 标记启用自动额度拉取，并启动后台轮询活跃账号额度（仅复用已有进程，不新起进程）。
 func (m *Manager) StartQuotaPoller(ctx context.Context) <-chan struct{} {
 	done := make(chan struct{})
 	if !m.autoQuota.CompareAndSwap(false, true) {
@@ -39,10 +40,6 @@ func (m *Manager) StartQuotaPoller(ctx context.Context) <-chan struct{} {
 
 	go func() {
 		defer close(done)
-		// 启动后立即执行一次全量刷新
-		_ = m.RefreshQuota(ctx, "")
-
-		lastFull := m.opts.Now()
 		ticker := time.NewTicker(15 * time.Second)
 		defer ticker.Stop()
 
@@ -51,12 +48,7 @@ func (m *Manager) StartQuotaPoller(ctx context.Context) <-chan struct{} {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				if m.opts.Now().Sub(lastFull) >= 5*time.Minute {
-					_ = m.RefreshQuota(ctx, "")
-					lastFull = m.opts.Now()
-				} else {
-					m.pollActiveQuota(ctx)
-				}
+				m.pollActiveQuota(ctx)
 			}
 		}
 	}()
@@ -83,29 +75,24 @@ func (m *Manager) pollActiveQuota(ctx context.Context) {
 		if acc.Status != StatusActive {
 			continue
 		}
-		home := m.accountHomeDir(acc.ID)
-		if acc.ID == SystemAccountID {
-			home = m.opts.HostHome
-		}
-		info, statErr := os.Stat(filepath.Join(home, ".gemini", "antigravity-cli", "antigravity-oauth-token"))
 		m.lastRefreshMu.Lock()
 		elapsed := m.opts.Now().Sub(m.lastRefresh[acc.ID])
-		changed := statErr == nil && !m.tokenModTime[acc.ID].IsZero() && !info.ModTime().Equal(m.tokenModTime[acc.ID])
-		if statErr == nil && m.tokenModTime[acc.ID].IsZero() {
-			m.tokenModTime[acc.ID] = info.ModTime()
-		}
-		refresh := (m.activeQuota[acc.ID] > 0 && elapsed >= time.Minute) || (changed && elapsed >= 30*time.Second)
+		refresh := m.activeQuota[acc.ID] > 0 && elapsed >= time.Minute
 		m.lastRefreshMu.Unlock()
 		if refresh {
-			_ = m.RefreshQuota(ctx, acc.ID)
+			_ = m.refreshQuotaWithMode(ctx, acc.ID, false)
 		}
 	}
 }
 
 // RefreshQuota 刷新单个账号或所有有效账号的额度。
 // id 为空时遍历所有有效账号（跳过 disabled 和 forbidden），账号间增加 0.8~2.5s 随机等待；
-// 单账号刷新通过操作门闩严格串行化，具备 15s 防抖控制；持有 m.mu 时绝不执行网络调用。
+// 单账号刷新通过操作门闩严格串行化，具备 15s 防抖控制；持有 m.mu 时绝不执行网络或子进程调用。
 func (m *Manager) RefreshQuota(ctx context.Context, id string) error {
+	return m.refreshQuotaWithMode(ctx, id, true)
+}
+
+func (m *Manager) refreshQuotaWithMode(ctx context.Context, id string, spawn bool) error {
 	if id == "" {
 		m.mu.Lock()
 		var targetIDs []string
@@ -132,7 +119,7 @@ func (m *Manager) RefreshQuota(ctx context.Context, id string) error {
 				case <-time.After(wait):
 				}
 			}
-			if err := m.RefreshQuota(ctx, accID); err != nil {
+			if err := m.refreshQuotaWithMode(ctx, accID, spawn); err != nil {
 				// 宿主没登录 agy（没有 token 文件，系统凭据也读不到）是常态，不必每轮记一条错误。
 				if accID != SystemAccountID || !errors.Is(err, fs.ErrNotExist) {
 					log.Printf("agy: refresh quota for %s: %v", accID, err)
@@ -169,7 +156,8 @@ func (m *Manager) RefreshQuota(ctx context.Context, id string) error {
 	// 防抖控制
 	m.lastRefreshMu.Lock()
 	now := m.opts.Now()
-	if last, ok := m.lastRefresh[id]; ok && now.Sub(last) < quotaDebounceDuration {
+	prevRefresh, hadPrev := m.lastRefresh[id]
+	if hadPrev && now.Sub(prevRefresh) < quotaDebounceDuration {
 		lastErr := m.refreshErr[id]
 		m.lastRefreshMu.Unlock()
 		return lastErr
@@ -177,142 +165,64 @@ func (m *Manager) RefreshQuota(ctx context.Context, id string) error {
 	m.lastRefresh[id] = now
 	m.lastRefreshMu.Unlock()
 
-	err = m.refreshQuota(ctx, acc)
+	err, skipped := m.refreshQuota(ctx, acc, spawn)
 	m.lastRefreshMu.Lock()
-	m.refreshErr[id] = err
+	if skipped {
+		// spawn=false 且无可用进程时未执行实际刷新，恢复防抖时间戳以便手动刷新立即执行。
+		if hadPrev {
+			m.lastRefresh[id] = prevRefresh
+		} else {
+			delete(m.lastRefresh, id)
+		}
+	} else {
+		m.refreshErr[id] = err
+	}
 	m.lastRefreshMu.Unlock()
 	return err
 }
 
-func (m *Manager) refreshQuota(ctx context.Context, acc Account) error {
+func (m *Manager) refreshQuota(ctx context.Context, acc Account, spawn bool) (err error, skipped bool) {
+	if m.opts.QuotaProbe == nil {
+		return errors.New("agy: quota probe is not configured"), false
+	}
+
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
 	id := acc.ID
-	now := m.opts.Now()
 
-	// 3. 读取 token 文件（走 withTokenLock）
-	var tokenFile OAuthTokenFile
-	var readErr error
-	if id == SystemAccountID && m.opts.SystemTokenReader != nil {
-		tokenFile, readErr = m.opts.SystemTokenReader(ctx)
-	}
-	if tokenFile.Token.AccessToken == "" && tokenFile.Token.RefreshToken == "" {
-		m.mu.Lock()
-		if _, exists := m.findAccountLocked(id); !exists {
-			m.mu.Unlock()
-			return ErrAccountGone
-		}
-		readErr = m.withTokenLock(id, func(p string) error {
-			data, err := os.ReadFile(p)
-			if err != nil {
-				return err
-			}
-			if info, err := os.Stat(p); err == nil {
-				m.lastRefreshMu.Lock()
-				m.tokenModTime[id] = info.ModTime()
-				m.lastRefreshMu.Unlock()
-			}
-			return json.Unmarshal(data, &tokenFile)
-		})
-		m.mu.Unlock()
-	}
-	if readErr != nil {
-		if id != SystemAccountID && errors.Is(readErr, fs.ErrNotExist) {
-			return m.handleRefreshFailure(id, errTokenFileMissing, true)
-		}
-		return m.handleRefreshFailure(id, fmt.Errorf("read token file: %w", readErr), false)
-	}
-
-	qc := &quota.Client{
-		HTTPClient: m.opts.HTTPClient,
-		Hosts:      m.opts.QuotaHosts,
-	}
-
-	accessToken := tokenFile.Token.AccessToken
-	refreshToken := tokenFile.Token.RefreshToken
-	expiry := tokenFile.Token.Expiry
-	tokenURL := m.opts.Endpoints.withDefaults().TokenURL
-
-	refreshTokenFn := func() error {
-		newAccess, newExp, err := quota.RefreshAccessToken(ctx, m.opts.HTTPClient, tokenURL, OfficialClientID, OfficialClientSecret, refreshToken)
-		if err != nil {
-			return err
-		}
-		previous := tokenFile
-		accessToken = newAccess
-		expiry = newExp
-		tokenFile.Token.AccessToken = newAccess
-		tokenFile.Token.Expiry = newExp
-
-		// 隔离账号写回私有 token 文件；系统账号绝不写回 ~/.gemini
-		if id != SystemAccountID {
-			m.mu.Lock()
-			defer m.mu.Unlock()
-			if _, exists := m.findAccountLocked(id); !exists {
-				return ErrAccountGone
-			}
-			if err := m.withTokenLock(id, func(p string) error {
-				var current OAuthTokenFile
-				data, err := os.ReadFile(p)
-				if err != nil {
-					return err
-				}
-				if err := json.Unmarshal(data, &current); err != nil {
-					return err
-				}
-				// CLI 或重新登录已经更新凭证时，不得用旧网络响应覆盖它。
-				if current.Token != previous.Token {
-					tokenFile = current
-					accessToken = current.Token.AccessToken
-					refreshToken = current.Token.RefreshToken
-					return nil
-				}
-				return atomicWriteJSON(p, tokenFile)
-			}); err != nil {
-				return err
-			}
-		}
-		return nil
-	}
-
-	// 若 access token 过期或为空，先刷新
-	if accessToken == "" || (!expiry.IsZero() && now.After(expiry)) {
-		if err := refreshTokenFn(); err != nil {
-			return m.handleRefreshFailure(id, err, true)
-		}
-	}
-
-	// 4. 执行配额拉取
-	res, err := qc.Fetch(ctx, accessToken, acc.ProjectID)
-	if err != nil && errors.Is(err, quota.ErrUnauthorized) {
-		// 遇到 401 Unauthorized 强制刷新 token 重试一次
-		if refErr := refreshTokenFn(); refErr != nil {
-			return m.handleRefreshFailure(id, refErr, true)
-		}
-		res, err = qc.Fetch(ctx, accessToken, acc.ProjectID)
-	}
-
+	_, env, args, err := m.buildRuntimeEnv(id)
 	if err != nil {
-		return m.handleRefreshFailure(id, err, false)
+		return m.handleRefreshFailure(id, err, false), false
 	}
 
-	// 5. 成功：在 m.mu 内先确认账号仍在索引中（防幽灵回写），更新并原子落盘
+	res, err := m.opts.QuotaProbe(ctx, id, env, args, spawn)
+	if err != nil {
+		if errors.Is(err, ErrNoQuotaProcess) {
+			return nil, true
+		}
+		if errors.Is(err, ErrQuotaAuth) {
+			return m.handleRefreshFailure(id, err, true), false
+		}
+		return m.handleRefreshFailure(id, err, false), false
+	}
+
+	// 成功：在 m.mu 内先确认账号仍在索引中（防幽灵回写），更新并原子落盘
 	m.mu.Lock()
 	idx := m.findAccountIndexLocked(id)
 	if idx == -1 {
 		m.mu.Unlock()
-		return ErrAccountGone
+		return ErrAccountGone, false
 	}
 
 	m.applyQuotaResultLocked(idx, res)
 
 	if err := m.saveIndexLocked(); err != nil {
 		m.mu.Unlock()
-		return err
+		return err, false
 	}
 	m.mu.Unlock()
 
-	return nil
+	return nil, false
 }
 
 func (m *Manager) findAccountIndexLocked(id string) int {

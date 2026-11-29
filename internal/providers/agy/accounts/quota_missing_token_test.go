@@ -2,41 +2,29 @@ package accounts
 
 import (
 	"context"
-	"net/http"
-	"net/http/httptest"
-	"os"
-	"path/filepath"
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
+
+	"mcode/internal/providers/agy/quota"
 )
 
 func TestRefreshQuotaMissingTokenFileMarksInvalid(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Error(w, "unexpected network call", http.StatusInternalServerError)
-	}))
-	defer srv.Close()
-
-	newTestManager := func(t *testing.T) (*Manager, string) {
-		t.Helper()
+	t.Run("auth failure marks isolated account invalid without path", func(t *testing.T) {
 		dataDir := t.TempDir()
 		mgr, err := NewManager(Options{
-			DataDir:    dataDir,
-			HostHome:   t.TempDir(),
-			HTTPClient: srv.Client(),
-			QuotaHosts: []string{srv.URL},
-			Endpoints: OAuthEndpoints{
-				TokenURL: srv.URL + "/token",
+			DataDir:  dataDir,
+			HostHome: t.TempDir(),
+			QuotaProbe: func(context.Context, string, []string, []string, bool) (quota.Result, error) {
+				return quota.Result{}, fmt.Errorf("%w: acp authenticate failed", ErrQuotaAuth)
 			},
 		})
 		if err != nil {
 			t.Fatalf("NewManager failed: %v", err)
 		}
-		return mgr, dataDir
-	}
 
-	t.Run("missing token file marks isolated account invalid without path", func(t *testing.T) {
-		mgr, dataDir := newTestManager(t)
 		acc, err := mgr.mergeAndSaveAccount(OAuthTokenFile{
 			AuthMethod: "consumer",
 			Token: OAuthTokenData{
@@ -50,13 +38,8 @@ func TestRefreshQuotaMissingTokenFileMarksInvalid(t *testing.T) {
 			t.Fatalf("mergeAndSaveAccount failed: %v", err)
 		}
 
-		tokenPath := filepath.Join(mgr.accountHomeDir(acc.ID), ".gemini", "antigravity-cli", "antigravity-oauth-token")
-		if err := os.Remove(tokenPath); err != nil {
-			t.Fatalf("remove token file failed: %v", err)
-		}
-
 		if err := mgr.RefreshQuota(context.Background(), acc.ID); err == nil {
-			t.Fatal("expected RefreshQuota error when token file is missing")
+			t.Fatal("expected RefreshQuota error when probe returns ErrQuotaAuth")
 		}
 
 		got, ok := mgr.Get(acc.ID)
@@ -66,10 +49,10 @@ func TestRefreshQuotaMissingTokenFileMarksInvalid(t *testing.T) {
 		if got.Status != StatusInvalid {
 			t.Fatalf("expected Status %q, got %q", StatusInvalid, got.Status)
 		}
-		if got.StatusReason != errTokenFileMissing.Error() {
-			t.Fatalf("expected StatusReason %q, got %q", errTokenFileMissing.Error(), got.StatusReason)
+		if !strings.Contains(got.StatusReason, ErrQuotaAuth.Error()) {
+			t.Fatalf("expected StatusReason to contain %q, got %q", ErrQuotaAuth.Error(), got.StatusReason)
 		}
-		if strings.Contains(got.StatusReason, tokenPath) || strings.Contains(got.StatusReason, dataDir) || strings.Contains(got.StatusReason, "antigravity-oauth-token") {
+		if strings.Contains(got.StatusReason, dataDir) || strings.Contains(got.StatusReason, "antigravity-oauth-token") {
 			t.Fatalf("StatusReason should not contain file path, got %q", got.StatusReason)
 		}
 		if !got.QuotaStale {
@@ -77,8 +60,18 @@ func TestRefreshQuotaMissingTokenFileMarksInvalid(t *testing.T) {
 		}
 	})
 
-	t.Run("invalid json token file keeps isolated account active", func(t *testing.T) {
-		mgr, _ := newTestManager(t)
+	t.Run("generic probe error keeps isolated account active", func(t *testing.T) {
+		mgr, err := NewManager(Options{
+			DataDir:  t.TempDir(),
+			HostHome: t.TempDir(),
+			QuotaProbe: func(context.Context, string, []string, []string, bool) (quota.Result, error) {
+				return quota.Result{}, errors.New("temporary probe failure")
+			},
+		})
+		if err != nil {
+			t.Fatalf("NewManager failed: %v", err)
+		}
+
 		acc, err := mgr.mergeAndSaveAccount(OAuthTokenFile{
 			AuthMethod: "consumer",
 			Token: OAuthTokenData{
@@ -92,13 +85,8 @@ func TestRefreshQuotaMissingTokenFileMarksInvalid(t *testing.T) {
 			t.Fatalf("mergeAndSaveAccount failed: %v", err)
 		}
 
-		tokenPath := filepath.Join(mgr.accountHomeDir(acc.ID), ".gemini", "antigravity-cli", "antigravity-oauth-token")
-		if err := os.WriteFile(tokenPath, []byte("{invalid json"), 0600); err != nil {
-			t.Fatalf("write invalid json failed: %v", err)
-		}
-
 		if err := mgr.RefreshQuota(context.Background(), acc.ID); err == nil {
-			t.Fatal("expected RefreshQuota error when token file contains invalid JSON")
+			t.Fatal("expected RefreshQuota error when probe fails")
 		}
 
 		got, ok := mgr.Get(acc.ID)

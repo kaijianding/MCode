@@ -93,6 +93,9 @@ func setupNative(hub *remote.StreamHub, client *app.Client, dataDir string, cfg 
 				Fetch: func(ctx context.Context) []mcodeui.TrayQuotaGroup {
 					return toUITrayQuotaGroups(client.TrayQuotaGroups(ctx))
 				},
+				RefreshAgyQuota: func(ctx context.Context) error {
+					return client.AgyRefreshQuota(ctx, "")
+				},
 				OnShowWindow: showWindow,
 				OnQuit:       quit,
 				OnSummary: func(text string) {

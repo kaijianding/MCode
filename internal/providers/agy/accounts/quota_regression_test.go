@@ -2,13 +2,10 @@ package accounts
 
 import (
 	"context"
-	"encoding/base64"
-	"encoding/json"
 	"errors"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -18,21 +15,17 @@ import (
 )
 
 func TestSystemQuotaCredentialsReadOnly(t *testing.T) {
-	srv, _, tokenCalls := setupQuotaMockServer(t)
-	defer srv.Close()
-	source := OAuthTokenFile{Token: OAuthTokenData{
-		AccessToken: "expired-token", RefreshToken: "refresh", Expiry: time.Now().Add(time.Hour),
-	}}
-	raw, err := json.Marshal(source)
-	if err != nil {
-		t.Fatal(err)
-	}
-	encoded := []byte("go-keyring-base64:" + base64.StdEncoding.EncodeToString(raw))
 	home := t.TempDir()
+	var gotAccountID string
+	var gotSpawn bool
 	m, err := NewManager(Options{
-		DataDir: t.TempDir(), HostHome: home, HTTPClient: srv.Client(),
-		QuotaHosts: []string{srv.URL}, Endpoints: OAuthEndpoints{TokenURL: srv.URL + "/token"},
-		SystemTokenReader: func(context.Context) (OAuthTokenFile, error) { return decodeSystemToken(encoded) },
+		DataDir:  t.TempDir(),
+		HostHome: home,
+		QuotaProbe: func(_ context.Context, accountID string, _, _ []string, spawn bool) (quota.Result, error) {
+			gotAccountID = accountID
+			gotSpawn = spawn
+			return mockQuotaResult(), nil
+		},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -40,97 +33,28 @@ func TestSystemQuotaCredentialsReadOnly(t *testing.T) {
 	if err := m.RefreshQuota(context.Background(), SystemAccountID); err != nil {
 		t.Fatal(err)
 	}
+	if gotAccountID != SystemAccountID || !gotSpawn {
+		t.Fatalf("unexpected probe call: accountID=%q spawn=%v", gotAccountID, gotSpawn)
+	}
 	acc, _ := m.Get(SystemAccountID)
-	if acc.ProjectID != "mock-pid" || atomic.LoadInt32(tokenCalls) != 1 {
-		t.Fatal("system credentials were not used for quota refresh")
+	if acc.ProjectID != "mock-pid" {
+		t.Fatalf("system quota result not persisted: %+v", acc)
 	}
 	if _, err := os.Stat(filepath.Join(home, ".gemini")); !os.IsNotExist(err) {
-		t.Fatalf("system token refresh wrote to host home: %v", err)
-	}
-	if source.Token.AccessToken != "expired-token" {
-		t.Fatal("credential source was mutated")
-	}
-}
-
-func TestRefreshQuotaDoesNotCallGenerateContent(t *testing.T) {
-	now := time.Now().Truncate(time.Second)
-	var mu sync.Mutex
-	var unexpectedPaths []string
-	var quotaCalls int
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/v1internal:loadCodeAssist":
-			_, _ = w.Write([]byte(`{"cloudaicompanionProject":"mock-pid"}`))
-		case "/v1internal:fetchAvailableModels":
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"models": map[string]any{
-					"gemini-2.5-flash": map[string]any{
-						"quotaInfo": map[string]any{
-							"remainingFraction": 1.0,
-							"resetTime":         now.Add(time.Hour).Format(time.RFC3339),
-						},
-					},
-				},
-			})
-		case "/v1internal:retrieveUserQuotaSummary":
-			mu.Lock()
-			quotaCalls++
-			mu.Unlock()
-			_ = json.NewEncoder(w).Encode(map[string]any{"groups": []any{map[string]any{
-				"displayName": quota.GroupGemini,
-				"buckets": []any{map[string]any{
-					"window":            "7d",
-					"remainingFraction": 1.0,
-					"resetTime":         now.Add(-time.Minute).Format(time.RFC3339),
-				}},
-			}}})
-		default:
-			mu.Lock()
-			unexpectedPaths = append(unexpectedPaths, r.URL.Path)
-			mu.Unlock()
-			http.Error(w, "unexpected endpoint", http.StatusBadRequest)
-		}
-	}))
-	defer srv.Close()
-
-	m, err := NewManager(Options{
-		DataDir: t.TempDir(), HostHome: t.TempDir(), HTTPClient: srv.Client(),
-		QuotaHosts: []string{srv.URL}, Now: func() time.Time { return now },
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	id := createTestAccountWithToken(t, m, "no-warmup@example.com", "valid", "refresh", now.Add(time.Hour))
-	if err := m.RefreshQuota(context.Background(), id); err != nil {
-		t.Fatalf("RefreshQuota failed: %v", err)
-	}
-	mu.Lock()
-	gotUnexpected := append([]string(nil), unexpectedPaths...)
-	gotQuotaCalls := quotaCalls
-	mu.Unlock()
-	if len(gotUnexpected) != 0 {
-		t.Fatalf("unexpected endpoints requested during RefreshQuota: %v", gotUnexpected)
-	}
-	if gotQuotaCalls != 1 {
-		t.Fatalf("expected 1 quota summary call, got %d", gotQuotaCalls)
-	}
-	acc, ok := m.Get(id)
-	if !ok || acc.ProjectID != "mock-pid" || acc.QuotaStale {
-		t.Fatalf("unexpected account state after RefreshQuota: %+v (ok=%v)", acc, ok)
+		t.Fatalf("system quota refresh wrote to host home: %v", err)
 	}
 }
 
 func TestQuotaRefreshDoesNotRecreateDeletedCredentials(t *testing.T) {
 	started, release := make(chan struct{}), make(chan struct{})
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		close(started)
-		<-release
-		_, _ = w.Write([]byte(`{"access_token":"fresh","expires_in":3600}`))
-	}))
-	defer server.Close()
 	m, err := NewManager(Options{
-		DataDir: t.TempDir(), HostHome: t.TempDir(),
-		HTTPClient: server.Client(), Endpoints: OAuthEndpoints{TokenURL: server.URL},
+		DataDir:  t.TempDir(),
+		HostHome: t.TempDir(),
+		QuotaProbe: func(context.Context, string, []string, []string, bool) (quota.Result, error) {
+			close(started)
+			<-release
+			return mockQuotaResult(), nil
+		},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -155,71 +79,26 @@ func TestQuotaRefreshDoesNotRecreateDeletedCredentials(t *testing.T) {
 	}
 }
 
-func TestQuotaRefreshDoesNotOverwriteNewLogin(t *testing.T) {
-	started, release := make(chan struct{}), make(chan struct{})
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/token" {
-			close(started)
-			<-release
-			_, _ = w.Write([]byte(`{"access_token":"old-refresh-result","expires_in":3600}`))
-			return
-		}
-		if r.Header.Get("Authorization") != "Bearer new-login" {
-			t.Errorf("quota request used superseded credentials")
-		}
-		_, _ = w.Write([]byte(`{}`))
-	}))
-	defer server.Close()
+func TestQuotaBatchAndDebouncePreserveErrors(t *testing.T) {
 	m, err := NewManager(Options{
-		DataDir: t.TempDir(), HostHome: t.TempDir(), HTTPClient: server.Client(),
-		QuotaHosts: []string{server.URL}, Endpoints: OAuthEndpoints{TokenURL: server.URL + "/token"},
+		DataDir:  t.TempDir(),
+		HostHome: t.TempDir(),
+		QuotaProbe: func(context.Context, string, []string, []string, bool) (quota.Result, error) {
+			return quota.Result{}, errors.New("probe failed")
+		},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	id := createTestAccountWithToken(t, m, "login@example.com", "expired", "refresh", time.Now().Add(-time.Hour))
-	result := make(chan error, 1)
-	go func() { result <- m.RefreshQuota(context.Background(), id) }()
-	<-started
-	_, loginErr := m.mergeAndSaveAccount(OAuthTokenFile{Token: OAuthTokenData{
-		AccessToken: "new-login", RefreshToken: "new-refresh", Expiry: time.Now().Add(time.Hour),
-	}}, "login@example.com", "New login")
-	close(release)
-	if loginErr != nil {
-		t.Fatal(loginErr)
-	}
-	if err := <-result; err != nil {
-		t.Fatal(err)
-	}
-	var token OAuthTokenFile
-	if err := m.withTokenLock(id, func(p string) error {
-		data, err := os.ReadFile(p)
-		if err != nil {
-			return err
-		}
-		return json.Unmarshal(data, &token)
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if token.Token.AccessToken != "new-login" {
-		t.Fatal("new login was overwritten by an old refresh")
-	}
-}
-
-func TestQuotaBatchAndDebouncePreserveErrors(t *testing.T) {
-	m, err := NewManager(Options{DataDir: t.TempDir(), HostHome: t.TempDir()})
-	if err != nil {
-		t.Fatal(err)
-	}
 	if err := m.RefreshQuota(context.Background(), ""); err == nil {
-		t.Fatal("batch suppressed the missing token error")
+		t.Fatal("batch suppressed the probe error")
 	}
 	if err := m.RefreshQuota(context.Background(), SystemAccountID); err == nil {
 		t.Fatal("debounce changed failure into success")
 	}
 	acc, _ := m.Get(SystemAccountID)
 	if !acc.QuotaStale || acc.Status != StatusActive {
-		t.Fatalf("missing credentials should mark quota stale without disabling session: %+v", acc)
+		t.Fatalf("probe failure should mark quota stale without disabling session: %+v", acc)
 	}
 }
 
@@ -266,46 +145,110 @@ func TestQuotaSessionLeavesSpentAccountAndSmartUsesWeeklyReset(t *testing.T) {
 	}
 }
 
-func TestQuotaActiveAndTokenChangeRefresh(t *testing.T) {
-	srv, calls, _ := setupQuotaMockServer(t)
-	defer srv.Close()
+func TestQuotaActivePollAndSpawnSemantics(t *testing.T) {
 	now := time.Now()
+	var mu sync.Mutex
+	var calls []struct {
+		id    string
+		env   []string
+		args  []string
+		spawn bool
+	}
+
 	m, err := NewManager(Options{
-		DataDir: t.TempDir(), HostHome: t.TempDir(), HTTPClient: srv.Client(),
-		QuotaHosts: []string{srv.URL}, Now: func() time.Time { return now },
+		DataDir:  t.TempDir(),
+		HostHome: t.TempDir(),
+		Now:      func() time.Time { return now },
+		QuotaProbe: func(_ context.Context, accountID string, env, args []string, spawn bool) (quota.Result, error) {
+			mu.Lock()
+			calls = append(calls, struct {
+				id    string
+				env   []string
+				args  []string
+				spawn bool
+			}{
+				id:    accountID,
+				env:   append([]string(nil), env...),
+				args:  append([]string(nil), args...),
+				spawn: spawn,
+			})
+			mu.Unlock()
+			return mockQuotaResult(), nil
+		},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	id := createTestAccountWithToken(t, m, "active@example.com", "valid", "r", now.Add(time.Hour))
+
+	// 1. 手动 RefreshQuota 传 spawn=true，且 env/args 来自 buildRuntimeEnv（含 --gemini_dir=）
 	if err := m.RefreshQuota(context.Background(), id); err != nil {
 		t.Fatal(err)
 	}
-	end := m.QuotaUse(id)
+	mu.Lock()
+	if len(calls) != 1 || !calls[0].spawn || calls[0].id != id {
+		t.Fatalf("expected 1 spawn=true call for %s, got %+v", id, calls)
+	}
+	wantGeminiArg := "--gemini_dir=" + filepath.Join(m.accountHomeDir(id), ".gemini")
+	if !slices.Contains(calls[0].args, wantGeminiArg) {
+		t.Fatalf("expected args to contain %q, got %v", wantGeminiArg, calls[0].args)
+	}
+	if !slices.Contains(calls[0].env, "HOME="+m.accountHomeDir(id)) {
+		t.Fatalf("expected env to contain isolated HOME, got %v", calls[0].env)
+	}
+	mu.Unlock()
+
+	// 2. 非活跃账号即使过了 1 分钟，轮询也不触发刷新
 	now = now.Add(time.Minute)
 	m.pollActiveQuota(context.Background())
-	if atomic.LoadInt32(calls) != 2 {
-		t.Fatalf("active account not refreshed after one minute: %d", *calls)
+	mu.Lock()
+	if len(calls) != 1 {
+		t.Fatalf("inactive account should not be polled, got %d calls", len(calls))
 	}
+	mu.Unlock()
+
+	// 3. 活跃账号未满 1 分钟不触发，满 1 分钟后轮询传 spawn=false
+	end := m.QuotaUse(id)
+	now = now.Add(30 * time.Second)
+	m.pollActiveQuota(context.Background())
+	mu.Lock()
+	if len(calls) != 2 || calls[1].spawn {
+		t.Fatalf("expected active poll call with spawn=false, got %+v", calls)
+	}
+	mu.Unlock()
+
+	// 刚刷新过，未满 1 分钟再次轮询不触发
+	now = now.Add(30 * time.Second)
+	m.pollActiveQuota(context.Background())
+	mu.Lock()
+	if len(calls) != 2 {
+		t.Fatalf("expected no poll before 1m elapsed, got %d calls", len(calls))
+	}
+	mu.Unlock()
 	end()
-	now = now.Add(10 * time.Second)
-	path := filepath.Join(m.accountHomeDir(id), ".gemini", "antigravity-cli", "antigravity-oauth-token")
-	if err := os.Chtimes(path, now, now); err != nil {
+}
+
+func TestStartQuotaPollerDoesNotPollOnStartup(t *testing.T) {
+	var calls int32
+	m, err := NewManager(Options{
+		DataDir:  t.TempDir(),
+		HostHome: t.TempDir(),
+		QuotaProbe: func(context.Context, string, []string, []string, bool) (quota.Result, error) {
+			atomic.AddInt32(&calls, 1)
+			return mockQuotaResult(), nil
+		},
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
-	m.pollActiveQuota(context.Background())
-	if atomic.LoadInt32(calls) != 2 {
-		t.Fatal("token-change refresh ignored 30-second debounce")
-	}
-	now = now.Add(20 * time.Second)
-	m.pollActiveQuota(context.Background())
-	if atomic.LoadInt32(calls) != 3 {
-		t.Fatal("new token did not trigger refresh")
-	}
-	now = now.Add(time.Minute)
-	m.pollActiveQuota(context.Background())
-	if atomic.LoadInt32(calls) != 3 {
-		t.Fatal("inactive account refreshed without a token change")
+	ctx, cancel := context.WithCancel(context.Background())
+	done := m.StartQuotaPoller(ctx)
+	time.Sleep(50 * time.Millisecond)
+	cancel()
+	<-done
+	if atomic.LoadInt32(&calls) != 0 {
+		t.Fatalf("StartQuotaPoller must not run full refresh on startup, got %d calls", calls)
 	}
 }
 

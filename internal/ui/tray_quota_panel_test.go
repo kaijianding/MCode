@@ -1,10 +1,13 @@
 package mcodeui
 
 import (
+	"context"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/providers/agy/quota"
 )
@@ -1797,4 +1800,204 @@ func TestDeriveTrayQuotaColumnsStableOnTies(t *testing.T) {
 			t.Fatalf("iter %d: got [%q, %q], want [\"Extra credits\", \"Total credits\"]", i, cols[0].ShortLabel, cols[1].ShortLabel)
 		}
 	}
+}
+
+type fakeTrayFlyoutWindow struct {
+	mu          sync.Mutex
+	destroyed   bool
+	invalidates int
+	onClosed    func()
+}
+
+func (f *fakeTrayFlyoutWindow) IsDestroyed() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.destroyed
+}
+
+func (f *fakeTrayFlyoutWindow) Close() {
+	f.mu.Lock()
+	if f.destroyed {
+		f.mu.Unlock()
+		return
+	}
+	f.destroyed = true
+	cb := f.onClosed
+	f.mu.Unlock()
+	if cb != nil {
+		cb()
+	}
+}
+
+func (f *fakeTrayFlyoutWindow) Invalidate() {
+	f.mu.Lock()
+	f.invalidates++
+	f.mu.Unlock()
+}
+
+func TestTrayQuotaPanelOpenRefreshesAgy(t *testing.T) {
+	oldRunOnMain := trayPanelRunOnMain
+	oldNewFlyout := trayPanelNewFlyout
+	trayPanelRunOnMain = func(fn func()) { fn() }
+	trayPanelNewFlyout = func(opts mygo.FlyoutOptions, onClosed func()) trayFlyoutWindow {
+		return &fakeTrayFlyoutWindow{onClosed: onClosed}
+	}
+	t.Cleanup(func() {
+		trayPanelRunOnMain = oldRunOnMain
+		trayPanelNewFlyout = oldNewFlyout
+	})
+
+	t.Run("包含 agy 区块时打开触发刷新，保持打开多帧不重复，完成后重拉数据", func(t *testing.T) {
+		var mu sync.Mutex
+		refreshCalls := 0
+		var refreshDeadlines []time.Time
+		fetchCalls := 0
+		gate := make(chan struct{})
+
+		panel := NewTrayQuotaPanel(TrayQuotaPanelOptions{
+			Fetch: func(ctx context.Context) []TrayQuotaGroup {
+				mu.Lock()
+				fetchCalls++
+				mu.Unlock()
+				return []TrayQuotaGroup{
+					{
+						Provider: "agy",
+						Title:    "Antigravity",
+						Windows: []ProviderQuotaWindow{
+							{Account: "a@example.com", Label: "Gemini Models", Period: "5h", UsedPercent: 55},
+						},
+					},
+				}
+			},
+			RefreshAgyQuota: func(ctx context.Context) error {
+				mu.Lock()
+				refreshCalls++
+				dl, _ := ctx.Deadline()
+				refreshDeadlines = append(refreshDeadlines, dl)
+				mu.Unlock()
+				select {
+				case <-gate:
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+				return nil
+			},
+		})
+		t.Cleanup(panel.Stop)
+
+		panel.mu.Lock()
+		panel.groups = []TrayQuotaGroup{
+			{
+				Provider: "agy",
+				Title:    "Antigravity",
+				Windows: []ProviderQuotaWindow{
+					{Account: "a@example.com", Label: "Gemini Models", Period: "5h", UsedPercent: 20},
+				},
+			},
+		}
+		// 缓存未过期，确保后续 Fetch 仅由 AgyRefreshQuota 完成后触发。
+		panel.refreshedAt = time.Now()
+		panel.mu.Unlock()
+
+		setAppReduceMotion(t, true)
+		tt := ui.NewTesterWith(panel.renderView, trayQuotaPanelWidth, 480, ui.TesterOptions{
+			Preferences: ui.Preferences{ReduceMotion: true},
+		})
+		tt.Frame()
+
+		before := time.Now()
+		panel.Toggle()
+		waitFor(t, tt, func() bool {
+			mu.Lock()
+			defer mu.Unlock()
+			return refreshCalls == 1
+		})
+
+		mu.Lock()
+		dl := refreshDeadlines[0]
+		mu.Unlock()
+		if dl.IsZero() {
+			t.Fatal("RefreshAgyQuota 应带超时上下文")
+		}
+		if d := dl.Sub(before); d < 55*time.Second || d > 65*time.Second {
+			t.Fatalf("RefreshAgyQuota 超时应约为 60s，got %v", d)
+		}
+
+		// 保持打开再渲染多帧不重复触发，且 ReduceMotion 下静止不重绘。
+		tt.Frame()
+		tt.Frame()
+		if tt.FramePending() {
+			t.Fatal("ReduceMotion 下加载态不应请求下一帧")
+		}
+		mu.Lock()
+		gotCalls := refreshCalls
+		mu.Unlock()
+		if gotCalls != 1 {
+			t.Fatalf("多帧渲染后 RefreshAgyQuota 次数 = %d, want 1", gotCalls)
+		}
+
+		close(gate)
+		waitFor(t, tt, func() bool {
+			mu.Lock()
+			fc := fetchCalls
+			mu.Unlock()
+			panel.mu.Lock()
+			busy := panel.loading || panel.agyRefreshing
+			panel.mu.Unlock()
+			return fc == 1 && !busy
+		})
+		tt.Frame()
+		if !tt.HasText("55%") {
+			t.Fatalf("刷新完成后应重拉并展示新额度 55%%，texts=%q", tt.Texts())
+		}
+
+		// 关闭面板不应再次触发。
+		panel.Toggle()
+		mu.Lock()
+		gotCalls = refreshCalls
+		mu.Unlock()
+		if gotCalls != 1 {
+			t.Fatalf("关闭面板不应触发 RefreshAgyQuota，got %d", gotCalls)
+		}
+	})
+
+	t.Run("不含 agy 区块时打开不触发刷新", func(t *testing.T) {
+		var mu sync.Mutex
+		refreshCalls := 0
+		panel := NewTrayQuotaPanel(TrayQuotaPanelOptions{
+			RefreshAgyQuota: func(ctx context.Context) error {
+				mu.Lock()
+				refreshCalls++
+				mu.Unlock()
+				return nil
+			},
+		})
+		t.Cleanup(panel.Stop)
+
+		panel.mu.Lock()
+		panel.groups = []TrayQuotaGroup{
+			{
+				Provider: "claude",
+				Title:    "Claude",
+				Windows: []ProviderQuotaWindow{
+					{Account: "a@example.com", Label: "5h", Period: "5h", UsedPercent: 30},
+				},
+			},
+		}
+		panel.refreshedAt = time.Now()
+		panel.mu.Unlock()
+
+		tt := ui.NewTester(panel.renderView, trayQuotaPanelWidth, 480)
+		tt.Frame()
+		panel.Toggle()
+		tt.Frame()
+		panel.Toggle()
+
+		mu.Lock()
+		gotCalls := refreshCalls
+		mu.Unlock()
+		if gotCalls != 0 {
+			t.Fatalf("不含 agy 区块时不应调用 RefreshAgyQuota，got %d", gotCalls)
+		}
+	})
 }

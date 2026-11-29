@@ -425,7 +425,10 @@ func (s *chatState) loadComposerQuotaForProvider(provider, threadID, model strin
 		ctx = WithQuotaModel(WithQuotaThread(ctx, threadID), model)
 		windows, err := s.client.ProviderQuota(ctx, provider)
 		s.mu.Lock()
-		s.quotaWindowsByProvider[key] = windows
+		prevWindows := s.quotaWindowsByProvider[key]
+		if len(windows) > 0 || (err == nil && (!force || len(prevWindows) == 0)) {
+			s.quotaWindowsByProvider[key] = windows
+		}
 		delete(s.quotaErrs, key)
 		if err != nil && !errors.Is(err, ErrNotImplemented) {
 			s.quotaErrs[key] = err.Error()
@@ -434,7 +437,7 @@ func (s *chatState) loadComposerQuotaForProvider(provider, threadID, model strin
 		clearQuotaLoadingSince(s, key)
 		s.quotaLoadedProviders[key] = time.Now()
 		s.quotaProvider = provider
-		s.quotaWindows = append([]ProviderQuotaWindow(nil), windows...)
+		s.quotaWindows = append([]ProviderQuotaWindow(nil), s.quotaWindowsByProvider[key]...)
 		s.quotaErr = s.quotaErrs[key]
 		s.quotaLoading = false
 		s.quotaLoadedAt = time.Now()
@@ -445,6 +448,9 @@ func (s *chatState) loadComposerQuotaForProvider(provider, threadID, model strin
 
 // composerQuotaRefreshTimeout 是手动刷新额度的超时：网关要重新向厂商读取，比普通读取慢得多。
 const composerQuotaRefreshTimeout = 30 * time.Second
+
+// composerAgyOpenRefreshTimeout 是打开 agy 额度弹层时触发刷新全部账号额度的超时时间。
+const composerAgyOpenRefreshTimeout = 60 * time.Second
 
 // composerQuotaRefreshing 返回某 provider 是否正在让网关重读额度。
 func composerQuotaRefreshing(s *chatState, provider string) bool {
@@ -463,15 +469,17 @@ func composerQuotaRefreshErr(s *chatState, provider string) string {
 	return s.quotaRefreshErrs[provider]
 }
 
-// refreshComposerQuotaForProvider 手动刷新某 provider 的额度：先让 Magpie 网关重新向厂商
-// 读取（直连 provider 是空操作），再重新拉额度与余额。刷新期间按钮显示「刷新中…」并忽略
-// 重复点击；刷新失败写进额度错误提示，但不阻止随后的读取。
-func (s *chatState) refreshComposerQuotaForProvider(provider, threadID, model string) {
+// startComposerQuotaRefresh 以单飞方式在后台执行一次额度刷新，完成后强制重载 composer 额度缓存并请求重绘。
+func (s *chatState) startComposerQuotaRefresh(provider, threadID, model string, timeout time.Duration, reloadCredits bool, refreshFn func(context.Context) error) {
 	provider = strings.TrimSpace(provider)
-	if provider == "" || s == nil || s.client == nil {
+	if provider == "" || s == nil || s.client == nil || refreshFn == nil {
 		return
 	}
 	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return
+	}
 	if s.quotaRefreshingProviders == nil {
 		s.quotaRefreshingProviders = make(map[string]bool)
 	}
@@ -487,20 +495,45 @@ func (s *chatState) refreshComposerQuotaForProvider(provider, threadID, model st
 	s.mu.Unlock()
 	s.invalidate()
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), composerQuotaRefreshTimeout)
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
-		err := s.client.RefreshProviderQuota(ctx, provider)
+		err := refreshFn(ctx)
 		s.mu.Lock()
 		delete(s.quotaRefreshingProviders, provider)
 		if err != nil && !errors.Is(err, ErrNotImplemented) {
 			s.quotaRefreshErrs[provider] = "刷新额度失败: " + err.Error()
 		}
+		closed := s.closed
 		s.mu.Unlock()
-		// 无论刷新成败都重新读取：成功时拿到网关刚写的卡片，失败时至少刷新一次缓存。
+		if closed {
+			return
+		}
+		// 无论刷新成败都重新读取：成功时拿到最新快照，失败时至少刷新一次缓存。
 		s.loadComposerQuotaForProvider(provider, threadID, model, true)
-		s.loadComposerCreditsForProvider(provider, true)
+		if reloadCredits {
+			s.loadComposerCreditsForProvider(provider, true)
+		}
 		s.invalidate()
 	}()
+}
+
+// refreshComposerQuotaForProvider 手动刷新某 provider 的额度：先让 Magpie 网关重新向厂商
+// 读取（直连 provider 是空操作），再重新拉额度与余额。刷新期间按钮显示「刷新中…」并忽略
+// 重复点击；刷新失败写进额度错误提示，但不阻止随后的读取。
+func (s *chatState) refreshComposerQuotaForProvider(provider, threadID, model string) {
+	s.startComposerQuotaRefresh(provider, threadID, model, composerQuotaRefreshTimeout, true, func(ctx context.Context) error {
+		return s.client.RefreshProviderQuota(ctx, provider)
+	})
+}
+
+// refreshComposerAgyQuotaOnOpen 在打开 agy 额度弹层时后台刷新全部 agy 账号额度。
+func (s *chatState) refreshComposerAgyQuotaOnOpen(provider, threadID, model string) {
+	if strings.TrimSpace(provider) != "agy" {
+		return
+	}
+	s.startComposerQuotaRefresh(provider, threadID, model, composerAgyOpenRefreshTimeout, false, func(ctx context.Context) error {
+		return s.client.AgyRefreshQuota(ctx, "")
+	})
 }
 
 // quotaUsageSnapshot 记录某个账户上一次观察到的已用百分比。
@@ -1971,7 +2004,11 @@ func renderComposerQuotaProviderGroup(c *ui.Context, s *chatState, th *Thread, p
 			s.composerView.quotaOpen = true
 			s.composerView.quotaPopoverKey = keySuffix
 			s.clearComposerCreditsErr(provider)
-			s.loadComposerQuotaForProvider(provider, plan.group.threadID, plan.group.model, false)
+			if provider == "agy" {
+				s.refreshComposerAgyQuotaOnOpen(provider, plan.group.threadID, plan.group.model)
+			} else {
+				s.loadComposerQuotaForProvider(provider, plan.group.threadID, plan.group.model, false)
+			}
 		})
 	if groupOpen || group.Hovered() {
 		group.Background(ThemeHover(c))

@@ -1,0 +1,281 @@
+package quota
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os/exec"
+	"runtime"
+	"sort"
+	"strconv"
+	"strings"
+
+	"mcode/internal/procattr"
+)
+
+const (
+	localSummaryPath    = "/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary"
+	localUserStatusPath = "/exa.language_server_pb.LanguageServerService/GetUserStatus"
+)
+
+var defaultLocalHTTPClient = &http.Client{
+	Transport: &http.Transport{
+		// agy 本地 language_server 仅监听 127.0.0.1 并使用自签证书，
+		// LocalClient 只连接 127.0.0.1 回环地址，因此跳过证书校验。
+		TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
+	},
+}
+
+// ListenPorts 查询指定根 pid 当前在本地监听的 TCP 端口（升序去重）。
+// shortcut: 只查根 pid（Homebrew 包装脚本用 exec，pid 不变），Windows 未实测。
+func ListenPorts(ctx context.Context, pid int) ([]int, error) {
+	if pid <= 0 {
+		return nil, fmt.Errorf("agy: invalid pid %d", pid)
+	}
+	if runtime.GOOS == "windows" {
+		cmd := procattr.HideWindow(exec.CommandContext(ctx, "netstat", "-ano", "-p", "TCP"))
+		out, err := cmd.Output()
+		if err != nil {
+			return nil, fmt.Errorf("netstat pid %d: %w", pid, err)
+		}
+		return parseNetstatPorts(string(out), pid), nil
+	}
+
+	cmd := procattr.HideWindow(exec.CommandContext(ctx, "lsof", "-nP", "-a", "-iTCP", "-sTCP:LISTEN", "-p", strconv.Itoa(pid)))
+	out, err := cmd.Output()
+	ports := parseLsofPorts(string(out))
+	if err != nil {
+		// lsof 在没有匹配的监听套接字时退出码为 1 且 stdout 为空，属于正常未就绪状态。
+		if len(ports) == 0 && len(bytes.TrimSpace(out)) == 0 {
+			var exitErr *exec.ExitError
+			if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
+				return nil, nil
+			}
+		}
+		return nil, fmt.Errorf("lsof pid %d: %w", pid, err)
+	}
+	return ports, nil
+}
+
+func parseLsofPorts(output string) []int {
+	var ports []int
+	seen := make(map[int]struct{})
+	for _, line := range strings.Split(output, "\n") {
+		if !strings.Contains(line, "(LISTEN)") {
+			continue
+		}
+		fields := strings.Fields(line)
+		for i, f := range fields {
+			if f == "(LISTEN)" && i > 0 {
+				if port, ok := parseAddrPort(fields[i-1]); ok {
+					if _, dup := seen[port]; !dup {
+						seen[port] = struct{}{}
+						ports = append(ports, port)
+					}
+				}
+				break
+			}
+		}
+	}
+	sort.Ints(ports)
+	return ports
+}
+
+func parseNetstatPorts(output string, pid int) []int {
+	targetPID := strconv.Itoa(pid)
+	var ports []int
+	seen := make(map[int]struct{})
+	for _, line := range strings.Split(output, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 5 {
+			continue
+		}
+		proto := strings.ToUpper(fields[0])
+		if proto != "TCP" && proto != "TCPV6" {
+			continue
+		}
+		if !strings.EqualFold(fields[3], "LISTENING") || fields[4] != targetPID {
+			continue
+		}
+		if port, ok := parseAddrPort(fields[1]); ok {
+			if _, dup := seen[port]; !dup {
+				seen[port] = struct{}{}
+				ports = append(ports, port)
+			}
+		}
+	}
+	sort.Ints(ports)
+	return ports
+}
+
+func parseAddrPort(addr string) (int, bool) {
+	idx := strings.LastIndexByte(addr, ':')
+	if idx < 0 || idx+1 >= len(addr) {
+		return 0, false
+	}
+	port, err := strconv.Atoi(addr[idx+1:])
+	if err != nil || port <= 0 || port > 65535 {
+		return 0, false
+	}
+	return port, true
+}
+
+// LocalClient 通过本地 agy 进程的 127.0.0.1 language_server 接口查询额度。
+type LocalClient struct {
+	HTTPClient *http.Client
+}
+
+func (c *LocalClient) httpClient() *http.Client {
+	if c.HTTPClient != nil {
+		return c.HTTPClient
+	}
+	return defaultLocalHTTPClient
+}
+
+type localSummaryResp struct {
+	Response *summaryResp      `json:"response"`
+	Groups   []rawSummaryGroup `json:"groups"`
+}
+
+func (r localSummaryResp) groups() []rawSummaryGroup {
+	if len(r.Groups) > 0 {
+		return r.Groups
+	}
+	if r.Response != nil {
+		return r.Response.Groups
+	}
+	return nil
+}
+
+type localUserStatusResp struct {
+	UserStatus struct {
+		CascadeModelConfigData struct {
+			ClientModelConfigs []struct {
+				ModelID   string        `json:"modelId"`
+				Label     string        `json:"label"`
+				QuotaInfo *rawQuotaInfo `json:"quotaInfo"`
+			} `json:"clientModelConfigs"`
+		} `json:"cascadeModelConfigData"`
+		UserTier struct {
+			Name string `json:"name"`
+		} `json:"userTier"`
+		PlanStatus struct {
+			PlanInfo struct {
+				PlanName string `json:"planName"`
+			} `json:"planInfo"`
+		} `json:"planStatus"`
+	} `json:"userStatus"`
+}
+
+// Fetch 按端口逐个尝试 HTTPS 再尝试 HTTP，依次调用 RetrieveUserQuotaSummary 与 GetUserStatus。
+func (c *LocalClient) Fetch(ctx context.Context, ports []int) (Result, error) {
+	if len(ports) == 0 {
+		return Result{}, errors.New("agy: no local listening ports")
+	}
+
+	summaryReqBody := []byte(`{"forceRefresh":true}`)
+	var workingBase string
+	var sumResp localSummaryResp
+	var lastErr error
+
+	for _, port := range ports {
+		if port <= 0 || port > 65535 {
+			continue
+		}
+		for _, scheme := range []string{"https", "http"} {
+			baseURL := fmt.Sprintf("%s://127.0.0.1:%d", scheme, port)
+			status, body, err := c.postConnect(ctx, baseURL+localSummaryPath, summaryReqBody)
+			if err != nil {
+				lastErr = err
+				continue
+			}
+			if fErr := checkForbiddenBody(body); fErr != nil {
+				return Result{}, fErr
+			}
+			if status != http.StatusOK {
+				lastErr = fmt.Errorf("RetrieveUserQuotaSummary status %d: %s", status, string(body))
+				continue
+			}
+			if err := json.Unmarshal(body, &sumResp); err != nil {
+				lastErr = fmt.Errorf("unmarshal RetrieveUserQuotaSummary: %w", err)
+				continue
+			}
+			workingBase = baseURL
+			break
+		}
+		if workingBase != "" {
+			break
+		}
+	}
+
+	if workingBase == "" {
+		if lastErr != nil {
+			return Result{}, lastErr
+		}
+		return Result{}, errors.New("agy: failed to reach local quota endpoint")
+	}
+
+	userStatusReq := []byte(`{"metadata":{"ideName":"antigravity","extensionName":"antigravity","ideVersion":"unknown","locale":"en"}}`)
+	status, body, err := c.postConnect(ctx, workingBase+localUserStatusPath, userStatusReq)
+	if err != nil {
+		return Result{}, err
+	}
+	if fErr := checkForbiddenBody(body); fErr != nil {
+		return Result{}, fErr
+	}
+	if status != http.StatusOK {
+		return Result{}, fmt.Errorf("GetUserStatus status %d: %s", status, string(body))
+	}
+
+	var statusResp localUserStatusResp
+	if err := json.Unmarshal(body, &statusResp); err != nil {
+		return Result{}, fmt.Errorf("unmarshal GetUserStatus: %w", err)
+	}
+
+	modelsParsed := make(map[string]modelQuota)
+	for _, cfg := range statusResp.UserStatus.CascadeModelConfigData.ClientModelConfigs {
+		if cfg.ModelID == "" || !cfg.QuotaInfo.hasFraction() {
+			continue
+		}
+		modelsParsed[cfg.ModelID] = modelQuota{
+			usedPercent: calcUsedPercent(cfg.QuotaInfo.fraction()),
+			resetAt:     parseResetTime(cfg.QuotaInfo.reset()),
+		}
+	}
+
+	tier := strings.TrimSpace(statusResp.UserStatus.UserTier.Name)
+	if tier == "" {
+		tier = strings.TrimSpace(statusResp.UserStatus.PlanStatus.PlanInfo.PlanName)
+	}
+
+	return Result{
+		Tier:   tier,
+		Groups: buildQuotaGroups(sumResp.groups(), modelsParsed),
+	}, nil
+}
+
+func (c *LocalClient) postConnect(ctx context.Context, url string, body []byte) (int, []byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
+	if err != nil {
+		return 0, nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Connect-Protocol-Version", "1")
+
+	resp, err := c.httpClient().Do(req)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer resp.Body.Close()
+
+	respBody, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return 0, nil, err
+	}
+	return resp.StatusCode, respBody, nil
+}

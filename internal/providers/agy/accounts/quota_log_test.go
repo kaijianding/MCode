@@ -8,12 +8,23 @@ import (
 	"log"
 	"strings"
 	"testing"
+
+	"mcode/internal/providers/agy/quota"
 )
 
 // TestRefreshQuotaAllQuietWithoutSystemLogin 验证宿主没登录 agy 时，批量刷新仍返回错误，
-// 但不为系统账号写「read token file」日志（日志里每 5 分钟一条的真实报告）。
+// 但不为系统账号写错误日志。
 func TestRefreshQuotaAllQuietWithoutSystemLogin(t *testing.T) {
-	mgr, err := NewManager(Options{DataDir: t.TempDir(), HostHome: t.TempDir()})
+	mgr, err := NewManager(Options{
+		DataDir:  t.TempDir(),
+		HostHome: t.TempDir(),
+		QuotaProbe: func(_ context.Context, accountID string, _, _ []string, _ bool) (quota.Result, error) {
+			if accountID == SystemAccountID {
+				return quota.Result{}, fs.ErrNotExist
+			}
+			return mockQuotaResult(), nil
+		},
+	})
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}

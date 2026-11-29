@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"mcode/internal/agent/llm"
@@ -37,6 +38,7 @@ import (
 	"mcode/internal/providers/acp"
 	"mcode/internal/providers/agy"
 	"mcode/internal/providers/agy/accounts"
+	"mcode/internal/providers/agy/quota"
 	"mcode/internal/providers/claude"
 	"mcode/internal/providers/codex"
 	"mcode/internal/providers/commandcode"
@@ -2278,17 +2280,23 @@ func registerExtraProviders(backend *remote.MemoryBackend, cfg config.Config, da
 	var agyMgr *accounts.Manager
 	var agyHarness harness.Harness
 	if cfg.Providers.Agy.Enabled {
+		bin := cfg.Providers.Agy.Bin
+		if bin == "" {
+			bin = agy.DefaultBinary
+		}
+
+		var agyHarnessPtr atomic.Pointer[agy.Harness]
 		agyOpts.DataDir = dataDir
+		if agyOpts.QuotaProbe == nil {
+			agyOpts.QuotaProbe = func(ctx context.Context, accountID string, env, args []string, spawn bool) (quota.Result, error) {
+				return agy.ProbeQuota(ctx, agyHarnessPtr.Load(), bin, accountID, env, args, spawn)
+			}
+		}
 		mgr, err := accounts.NewManager(agyOpts)
 		if err != nil {
 			log.Printf("failed to initialize agy accounts manager: %v", err)
 		} else {
 			agyMgr = mgr
-		}
-
-		bin := cfg.Providers.Agy.Bin
-		if bin == "" {
-			bin = agy.DefaultBinary
 		}
 
 		var r agy.Router
@@ -2298,7 +2306,7 @@ func registerExtraProviders(backend *remote.MemoryBackend, cfg config.Config, da
 			modelsEnv = agyMgr.ModelsEnv
 		}
 
-		agyHarness = agy.New(agy.Options{
+		h := agy.New(agy.Options{
 			Channel:     agyChannelReader(dataDir),
 			Binary:      bin,
 			Router:      r,
@@ -2306,6 +2314,8 @@ func registerExtraProviders(backend *remote.MemoryBackend, cfg config.Config, da
 			BuiltinMCP:  mcpInjection.Builtin,
 			ExternalMCP: mcpInjection.External,
 		})
+		agyHarnessPtr.Store(h)
+		agyHarness = h
 		backend.RegisterHarness(agyHarness)
 	}
 

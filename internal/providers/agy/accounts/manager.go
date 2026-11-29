@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"mcode/internal/providers/agy/quota"
 	"mcode/internal/providers/multiaccount"
 )
 
@@ -30,7 +31,7 @@ type Options struct {
 	DataDir           string
 	HostHome          string
 	Endpoints         OAuthEndpoints
-	QuotaHosts        []string
+	QuotaProbe        func(ctx context.Context, accountID string, env, args []string, spawn bool) (quota.Result, error)
 	Opener            func(url string) error
 	HTTPClient        *http.Client
 	Now               func() time.Time
@@ -52,7 +53,6 @@ type Manager struct {
 	accountOps    map[string]chan struct{}
 	refreshErr    map[string]error
 	activeQuota   map[string]int
-	tokenModTime  map[string]time.Time
 }
 
 // NewManager 创建并初始化 Manager 实例。
@@ -78,13 +78,12 @@ func NewManager(opts Options) (*Manager, error) {
 	}
 
 	m := &Manager{
-		opts:         opts,
-		tokenLocks:   make(map[string]*sync.Mutex),
-		lastRefresh:  make(map[string]time.Time),
-		accountOps:   make(map[string]chan struct{}),
-		refreshErr:   make(map[string]error),
-		activeQuota:  make(map[string]int),
-		tokenModTime: make(map[string]time.Time),
+		opts:        opts,
+		tokenLocks:  make(map[string]*sync.Mutex),
+		lastRefresh: make(map[string]time.Time),
+		accountOps:  make(map[string]chan struct{}),
+		refreshErr:  make(map[string]error),
+		activeQuota: make(map[string]int),
 	}
 
 	if err := m.loadIndex(); err != nil {

@@ -389,12 +389,14 @@ type FakeClient struct {
 		ID    string
 		Patch accounts.UpdatePatch
 	}
-	agyRoutingConfig   multiaccount.Config
-	agyRoutingErr      error
-	agySetRoutingErr   error
-	agySetRoutingCalls []multiaccount.Config
-	agyRefreshQuotaErr error
-	agyRefreshCalls    []string
+	agyRoutingConfig    multiaccount.Config
+	agyRoutingErr       error
+	agySetRoutingErr    error
+	agySetRoutingCalls  []multiaccount.Config
+	agyRefreshQuotaErr  error
+	agyRefreshCalls     []string
+	agyRefreshGate      chan struct{}
+	agyRefreshDeadlines []time.Time
 
 	renameCalls []renameCall
 	renameErr   error
@@ -3212,9 +3214,33 @@ func (f *FakeClient) AgySetRouting(cfg multiaccount.Config) error {
 // AgyRefreshQuota 模拟刷新账号额度快照。
 func (f *FakeClient) AgyRefreshQuota(ctx context.Context, id string) error {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	f.agyRefreshCalls = append(f.agyRefreshCalls, id)
-	return f.agyRefreshQuotaErr
+	dl, _ := ctx.Deadline()
+	f.agyRefreshDeadlines = append(f.agyRefreshDeadlines, dl)
+	gate, err := f.agyRefreshGate, f.agyRefreshQuotaErr
+	f.mu.Unlock()
+	if gate != nil {
+		select {
+		case <-gate:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return err
+}
+
+// AgyRefreshQuotaCalls 返回 AgyRefreshQuota 收到的账号 ID 列表（测试用）。
+func (f *FakeClient) AgyRefreshQuotaCalls() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.agyRefreshCalls...)
+}
+
+// AgyRefreshQuotaDeadlines 返回 AgyRefreshQuota 收到的上下文截止时间列表（测试用）。
+func (f *FakeClient) AgyRefreshQuotaDeadlines() []time.Time {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]time.Time(nil), f.agyRefreshDeadlines...)
 }
 
 // GitInit 模拟初始化 Git 仓库并记录调用。

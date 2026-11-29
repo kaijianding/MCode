@@ -690,3 +690,96 @@ func TestComposerQuotaRedesignRouteSegmentedTransitionSettles(t *testing.T) {
 		}
 	})
 }
+
+func TestComposerQuotaPopoverOpenRefreshesAgy(t *testing.T) {
+	t.Run("打开 agy 弹层触发一次空 id 刷新，保持打开多帧不重复，完成后重载额度", func(t *testing.T) {
+		testenv.TempHome(t)
+		fake := NewFakeClient()
+		gate := make(chan struct{})
+		fake.agyRefreshGate = gate
+		fake.providerQuotaResult = []ProviderQuotaWindow{
+			{Label: "a@example.com · Gemini Models", Account: "a@example.com", AccountID: "acc-1", Period: "5h", UsedPercent: 45, Active: true},
+		}
+		s := newChatState(fake)
+		t.Cleanup(s.close)
+		th := &Thread{ID: "t1", Provider: "agy"}
+		SetChatQuotaWindowsForProvider(s, th.Provider, []ProviderQuotaWindow{
+			{Label: "a@example.com · Gemini Models", Account: "a@example.com", AccountID: "acc-1", Period: "5h", UsedPercent: 20, Active: true},
+		})
+		t.Cleanup(func() { SetChatQuotaWindowsForProvider(s, th.Provider, nil) })
+
+		tt := quotaPopoverTester(s, th, 480, 400)
+		if calls := fake.AgyRefreshQuotaCalls(); len(calls) != 0 {
+			t.Fatalf("未打开弹层前不应调用 AgyRefreshQuota，got %v", calls)
+		}
+
+		before := time.Now()
+		if err := tt.Click("额度 " + s.providerDisplayName(th.Provider)); err != nil {
+			t.Fatalf("打开 agy 额度弹层失败: %v", err)
+		}
+		waitFor(t, tt, func() bool { return len(fake.AgyRefreshQuotaCalls()) == 1 })
+
+		calls := fake.AgyRefreshQuotaCalls()
+		if len(calls) != 1 || calls[0] != "" {
+			t.Fatalf("AgyRefreshQuota 调用 = %q，想要 [\"\"]", calls)
+		}
+		deadlines := fake.AgyRefreshQuotaDeadlines()
+		if len(deadlines) != 1 || deadlines[0].IsZero() {
+			t.Fatalf("AgyRefreshQuota 应带超时上下文，got %v", deadlines)
+		}
+		if d := deadlines[0].Sub(before); d < 55*time.Second || d > 65*time.Second {
+			t.Fatalf("AgyRefreshQuota 超时应约为 60s，got %v", d)
+		}
+		if !composerQuotaRefreshing(s, "agy") {
+			t.Fatal("刷新进行中应复用 composerQuotaRefreshing 状态")
+		}
+		if slices.Contains(tt.Texts(), "刷新中…") {
+			t.Fatalf("刷新进行中不应新增文字提示，texts=%q", tt.Texts())
+		}
+
+		// 保持弹层打开并渲染多帧：不应重复触发刷新。
+		for i := 0; i < 4; i++ {
+			tt.Advance(50 * time.Millisecond)
+			tt.Frame()
+		}
+		if calls := fake.AgyRefreshQuotaCalls(); len(calls) != 1 {
+			t.Fatalf("弹层保持打开多帧后不应重复调用 AgyRefreshQuota，got %v", calls)
+		}
+
+		close(gate)
+		waitFor(t, tt, func() bool {
+			return !composerQuotaRefreshing(s, "agy") && len(fake.ProviderQuotaCalls()) >= 1 && tt.HasText("45%")
+		})
+
+		// 再次点击关闭弹层：不应触发刷新。
+		if err := tt.Click("额度 " + s.providerDisplayName(th.Provider)); err != nil {
+			t.Fatalf("关闭 agy 额度弹层失败: %v", err)
+		}
+		tt.Frame()
+		if calls := fake.AgyRefreshQuotaCalls(); len(calls) != 1 {
+			t.Fatalf("关闭弹层不应再次调用 AgyRefreshQuota，got %v", calls)
+		}
+	})
+
+	t.Run("非 agy provider 打开弹层不调用 AgyRefreshQuota", func(t *testing.T) {
+		testenv.TempHome(t)
+		fake := NewFakeClient()
+		s := newChatState(fake)
+		t.Cleanup(s.close)
+		th := &Thread{ID: "t2", Provider: "claude"}
+		SetChatQuotaWindowsForProvider(s, th.Provider, []ProviderQuotaWindow{
+			{Label: "user@example.com · 5 hours", Account: "user@example.com", Period: "5h", UsedPercent: 30, Active: true},
+		})
+		t.Cleanup(func() { SetChatQuotaWindowsForProvider(s, th.Provider, nil) })
+
+		tt := quotaPopoverTester(s, th, 480, 400)
+		if err := tt.Click("额度 " + s.providerDisplayName(th.Provider)); err != nil {
+			t.Fatalf("打开 claude 额度弹层失败: %v", err)
+		}
+		tt.Advance(50 * time.Millisecond)
+		tt.Frame()
+		if calls := fake.AgyRefreshQuotaCalls(); len(calls) != 0 {
+			t.Fatalf("非 agy provider 不应调用 AgyRefreshQuota，got %v", calls)
+		}
+	})
+}
