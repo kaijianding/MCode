@@ -222,12 +222,13 @@ func remoteCachedLANIP(st *SettingsState) string {
 		go func() {
 			next := remoteCurrentLANIP()
 			st.mu.Lock()
+			firstProbe := st.remote.lanIPFetchedAt.IsZero()
 			changed := st.remote.lanIP != next
 			st.remote.lanIP = next
 			st.remote.lanIPFetchedAt = time.Now()
 			st.remote.lanIPRefreshing = false
 			st.mu.Unlock()
-			if changed {
+			if changed || firstProbe {
 				st.invalidate()
 			}
 		}()

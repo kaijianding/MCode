@@ -87,6 +87,10 @@ func ResumeTemplate(provider string) string {
 // It returns "" when the provider has no template, the binary is unknown,
 // or the session id is empty.
 func FormatResumeCommand(provider, binary, sessionID string) string {
+	return formatResumeCommand(provider, binary, sessionID, shellQuote, false)
+}
+
+func formatResumeCommand(provider, binary, sessionID string, quote func(string) string, callPrefix bool) string {
 	tmpl := ResumeTemplate(provider)
 	if tmpl == "" || binary == "" || sessionID == "" {
 		return ""
@@ -106,7 +110,11 @@ func FormatResumeCommand(provider, binary, sessionID string) string {
 	if !ok {
 		return ""
 	}
-	return shellQuote(binary) + " " + before + shellQuote(sessionID) + after
+	quotedBinary := quote(binary)
+	if callPrefix && quotedBinary != binary {
+		quotedBinary = "& " + quotedBinary
+	}
+	return quotedBinary + " " + before + quote(sessionID) + after
 }
 
 // ompSessionID returns the id omp --resume accepts. mcode stores the session
@@ -127,11 +135,19 @@ func ompSessionID(session string) string {
 
 var ompSessionIDPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 
-// FormatResumeCommandIn is FormatResumeCommand with `cd <dir> &&` in front.
+// FormatResumeCommandIn is FormatResumeCommand with `cd <dir>` in front.
 // dir is the project directory. A relative dir is made absolute. An empty dir
-// leaves the command unchanged. An empty command stays empty.
-func FormatResumeCommandIn(dir, provider, binary, sessionID string) string {
-	cmd := FormatResumeCommand(provider, binary, sessionID)
+// leaves the command unchanged. An empty command stays empty. When powershell
+// is true, PowerShell quoting, `; ` command separator, and `& ` call operator
+// for quoted binaries are used.
+func FormatResumeCommandIn(dir, provider, binary, sessionID string, powershell bool) string {
+	quote := shellQuote
+	sep := " && "
+	if powershell {
+		quote = powershellQuote
+		sep = "; "
+	}
+	cmd := formatResumeCommand(provider, binary, sessionID, quote, powershell)
 	dir = strings.TrimSpace(dir)
 	if cmd == "" || dir == "" {
 		return cmd
@@ -141,14 +157,26 @@ func FormatResumeCommandIn(dir, provider, binary, sessionID string) string {
 			dir = abs
 		}
 	}
-	return "cd " + shellQuote(dir) + " && " + cmd
+	return "cd " + quote(dir) + sep + cmd
+}
+
+func needsShellQuote(arg string) bool {
+	return arg != "" && strings.ContainsAny(arg, " \t\n\"'$`\\!*?[]()&|;<>")
 }
 
 // shellQuote quotes an argument that contains whitespace, quotes, or shell
 // metacharacters. Other arguments are returned unchanged.
 func shellQuote(arg string) string {
-	if arg == "" || !strings.ContainsAny(arg, " \t\n\"'$`\\!*?[]()&|;<>") {
+	if !needsShellQuote(arg) {
 		return arg
 	}
 	return "'" + strings.ReplaceAll(arg, "'", `'\''`) + "'"
+}
+
+// powershellQuote quotes an argument using PowerShell single-quote rules.
+func powershellQuote(arg string) string {
+	if !needsShellQuote(arg) {
+		return arg
+	}
+	return "'" + strings.ReplaceAll(arg, "'", "''") + "'"
 }

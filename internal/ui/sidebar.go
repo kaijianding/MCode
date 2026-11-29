@@ -18,6 +18,7 @@ import (
 
 	"mcode/internal/config"
 	"mcode/internal/harness"
+	"mcode/internal/providers/loginenv"
 )
 
 var (
@@ -2469,8 +2470,12 @@ func threadContextMenu(c *ui.Context, s *chatState, projectID string, thVal Thre
 		// is known, because mygo matches the chosen item by position.
 		resumeProvider, resumeSessionID := agentResumeTarget(s, thVal)
 		if harness.ResumeTemplate(resumeProvider) != "" {
-			resume := harness.FormatResumeCommandIn(threadDir, resumeProvider, s.providerBinaryFor(resumeProvider), resumeSessionID)
+			resumeBinary := s.providerBinaryFor(resumeProvider)
+			resume := harness.FormatResumeCommandIn(threadDir, resumeProvider, resumeBinary, resumeSessionID, false)
 			if m.Item("复制 Resume 命令").Disabled(resume == "").Chosen() {
+				if _, _, kind := loginenv.CommandShell(""); strings.Contains(kind, "PowerShell") {
+					resume = harness.FormatResumeCommandIn(threadDir, resumeProvider, resumeBinary, resumeSessionID, true)
+				}
 				c.WriteClipboard(resume)
 				s.setToast("已复制 Resume 命令")
 			}

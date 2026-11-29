@@ -293,7 +293,16 @@ func remoteEntryStatus(st *SettingsState, _ bool) string {
 	}
 	ip := remoteCachedLANIP(st)
 	if ip == "" {
-		return "未找到活动的局域网 IPv4"
+		st.mu.Lock()
+		firstProbePending := st.remote.lanIPFetchedAt.IsZero()
+		ip = st.remote.lanIP
+		st.mu.Unlock()
+		if ip == "" {
+			if firstProbePending {
+				return ""
+			}
+			return "未找到活动的局域网 IPv4"
+		}
 	}
 	if remoteAddressChanged(status, ip) {
 		served := remoteServingIPv4(status)

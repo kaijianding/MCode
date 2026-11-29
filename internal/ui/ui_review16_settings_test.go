@@ -284,6 +284,62 @@ func TestUIReview16_RemoteLANIPCache(t *testing.T) {
 	}
 }
 
+func TestRemoteEntryStatusWaitsFirstLANProbe(t *testing.T) {
+	prev := remoteLANIPsFunc
+	t.Cleanup(func() { remoteLANIPsFunc = prev })
+
+	release := make(chan struct{})
+	var released atomic.Bool
+	t.Cleanup(func() {
+		if released.CompareAndSwap(false, true) {
+			close(release)
+		}
+	})
+	started := make(chan struct{}, 1)
+	remoteLANIPsFunc = func() []string {
+		select {
+		case started <- struct{}{}:
+		default:
+		}
+		<-release
+		return nil
+	}
+
+	chat := &chatState{}
+	st := &SettingsState{chat: chat}
+	st.remote.status = RemoteStatus{State: RemoteStateRunning, Port: 43117, StartedListen: "0.0.0.0:43117"}
+
+	genBefore := chat.invalidateGen.Load()
+	if got := remoteEntryStatus(st, false); got != "" {
+		t.Fatalf("首次探测未完成时应返回空串，实际 %q", got)
+	}
+
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("超时未启动首次局域网 IP 探测")
+	}
+	if got := remoteEntryStatus(st, false); got != "" {
+		t.Fatalf("首次探测阻塞中应返回空串，实际 %q", got)
+	}
+
+	if released.CompareAndSwap(false, true) {
+		close(release)
+	}
+	waitRemoteCondition(t, func() bool {
+		st.mu.Lock()
+		defer st.mu.Unlock()
+		return !st.remote.lanIPFetchedAt.IsZero() && !st.remote.lanIPRefreshing
+	})
+
+	if got := remoteEntryStatus(st, false); got != "未找到活动的局域网 IPv4" {
+		t.Fatalf("首次探测完成后仍无局域网 IP 应提示「未找到活动的局域网 IPv4」，实际 %q", got)
+	}
+	if chat.invalidateGen.Load() <= genBefore {
+		t.Fatal("首次探测完成后即使 IP 仍为空串也应调用 invalidate")
+	}
+}
+
 // TestUIReview16_A11yLabelsAndRemovedCopy 验证：
 // 任务 5 的无障碍 Label（Agy 删除账号、远程撤销设备）与任务 6 删除的多余文案。
 func TestUIReview16_A11yLabelsAndRemovedCopy(t *testing.T) {

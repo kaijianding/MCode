@@ -36,6 +36,7 @@ import (
 	"mcode/internal/providers/acp"
 	"mcode/internal/providers/claude"
 	"mcode/internal/providers/codex"
+	"mcode/internal/providers/loginenv"
 	"mcode/internal/remote"
 	"mcode/internal/remote/wire"
 	"mcode/internal/store"
@@ -288,37 +289,8 @@ func main() {
 			log.Fatalf("workdir %q is not a directory", workdir)
 		}
 	}
-	switch settings.Provider {
-	case "claude":
-		if _, err := exec.LookPath(settings.ClaudeBin); err != nil {
-			log.Fatalf("claude binary %q not found in PATH: %v (use -claude-bin to specify path)", settings.ClaudeBin, err)
-		}
-		fi, err := os.Stat(workdir)
-		if err != nil {
-			log.Fatalf("workdir %q does not exist: %v", workdir, err)
-		}
-		if !fi.IsDir() {
-			log.Fatalf("workdir %q is not a directory", workdir)
-		}
-		backend.SetHarness(claude.New(claude.WithResident(claude.Options{Binary: settings.ClaudeBin}, cfg.Providers.Claude)), workdir, permMode)
-		if _, err := exec.LookPath(settings.CodexBin); err == nil {
-			backend.RegisterHarness(codex.New(codex.Options{Binary: settings.CodexBin}))
-		}
-	case "codex":
-		if _, err := exec.LookPath(settings.CodexBin); err != nil {
-			log.Fatalf("codex binary %q not found in PATH: %v (use -codex-bin to specify path)", settings.CodexBin, err)
-		}
-		fi, err := os.Stat(workdir)
-		if err != nil {
-			log.Fatalf("workdir %q does not exist: %v", workdir, err)
-		}
-		if !fi.IsDir() {
-			log.Fatalf("workdir %q is not a directory", workdir)
-		}
-		backend.SetHarness(codex.New(codex.Options{Binary: settings.CodexBin}), workdir, permMode)
-		if _, err := exec.LookPath(settings.ClaudeBin); err == nil {
-			backend.RegisterHarness(claude.New(claude.WithResident(claude.Options{Binary: settings.ClaudeBin}, cfg.Providers.Claude)))
-		}
+	if err := configureCLIProviders(backend, &settings, cfg, workdir, permMode, loginenv.LookPath); err != nil {
+		log.Fatal(err)
 	}
 
 	if settings.Provider == "claude" || settings.Provider == "codex" {
@@ -827,4 +799,79 @@ func domainLANPairingBaseURL(domain string, addr net.Addr) string {
 		return ""
 	}
 	return "http://" + net.JoinHostPort(domain, strconv.Itoa(port))
+}
+
+// resolveProviderBinary 用给定查找函数解析 CLI 可执行文件路径，找到时尽量转为绝对路径。
+func resolveProviderBinary(bin string, lookPath func(string) (string, error)) (string, error) {
+	resolved, err := lookPath(bin)
+	if err != nil {
+		return bin, err
+	}
+	if abs, absErr := filepath.Abs(resolved); absErr == nil {
+		return abs, nil
+	}
+	return resolved, nil
+}
+
+func ensureWorkdir(workdir string) error {
+	fi, err := os.Stat(workdir)
+	if err != nil {
+		return fmt.Errorf("workdir %q does not exist: %w", workdir, err)
+	}
+	if !fi.IsDir() {
+		return fmt.Errorf("workdir %q is not a directory", workdir)
+	}
+	return nil
+}
+
+// configureCLIProviders 解析 claude/codex 二进制路径并回写到 settings，再注册主备 harness。
+func configureCLIProviders(backend *remote.MemoryBackend, settings *settings, cfg config.Config, workdir string, permMode harness.PermissionMode, lookPath func(string) (string, error)) error {
+	if settings.Provider != "claude" && settings.Provider != "codex" {
+		return nil
+	}
+	if lookPath == nil {
+		lookPath = loginenv.LookPath
+	}
+
+	resolvedClaude, claudeErr := resolveProviderBinary(settings.ClaudeBin, lookPath)
+	if claudeErr == nil {
+		settings.ClaudeBin = resolvedClaude
+	}
+	resolvedCodex, codexErr := resolveProviderBinary(settings.CodexBin, lookPath)
+	if codexErr == nil {
+		settings.CodexBin = resolvedCodex
+	}
+
+	newClaude := func() harness.Harness {
+		return claude.New(claude.WithResident(claude.Options{Binary: settings.ClaudeBin}, cfg.Providers.Claude))
+	}
+	newCodex := func() harness.Harness {
+		return codex.New(codex.Options{Binary: settings.CodexBin})
+	}
+
+	switch settings.Provider {
+	case "claude":
+		if claudeErr != nil {
+			return fmt.Errorf("claude binary %q not found in PATH: %w (use -claude-bin to specify path)", settings.ClaudeBin, claudeErr)
+		}
+		if err := ensureWorkdir(workdir); err != nil {
+			return err
+		}
+		backend.SetHarness(newClaude(), workdir, permMode)
+		if codexErr == nil {
+			backend.RegisterHarness(newCodex())
+		}
+	case "codex":
+		if codexErr != nil {
+			return fmt.Errorf("codex binary %q not found in PATH: %w (use -codex-bin to specify path)", settings.CodexBin, codexErr)
+		}
+		if err := ensureWorkdir(workdir); err != nil {
+			return err
+		}
+		backend.SetHarness(newCodex(), workdir, permMode)
+		if claudeErr == nil {
+			backend.RegisterHarness(newClaude())
+		}
+	}
+	return nil
 }

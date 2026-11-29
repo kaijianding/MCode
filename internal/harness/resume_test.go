@@ -70,17 +70,29 @@ func TestFormatResumeCommandIn(t *testing.T) {
 	t.Cleanup(func() {
 		RegisterResumeTemplate("acme", "")
 	})
-	cases := []struct{ dir, provider, binary, session, want string }{
-		{platformPath("/tmp/proj"), "acme", "acme", "sess-1", "cd " + shellQuote(platformPath("/tmp/proj")) + " && acme --resume sess-1"},
-		{platformPath("/Users/me/My Project"), "omp", "omp", "sess", "cd " + shellQuote(platformPath("/Users/me/My Project")) + " && omp --resume sess"},
-		{platformPath("/Users/admin/dev/MCode"), "omp", platformPath("/Users/admin/.local/bin/omp"), platformPath("/Users/admin/.omp/agent/sessions/-dev-MCode/2026-11-14T19-40-31-657Z_01a1db93-6229-72c9-859f-f853c3d99352.jsonl"), "cd " + shellQuote(platformPath("/Users/admin/dev/MCode")) + " && " + shellQuote(platformPath("/Users/admin/.local/bin/omp")) + " --resume 01a1db93-6229-72c9-859f-f853c3d99352"},
-		{platformPath("/tmp"), "omp", "omp", platformPath("/tmp/a.jsonl"), "cd " + shellQuote(platformPath("/tmp")) + " && omp --resume " + shellQuote(platformPath("/tmp/a.jsonl"))},
-		{"", "omp", "omp", "sess", "omp --resume sess"},
-		{platformPath("/tmp"), "copilot", "copilot", "sess", ""},
+	cases := []struct {
+		dir, provider, binary, session string
+		powershell                     bool
+		want                           string
+	}{
+		{platformPath("/tmp/proj"), "acme", "acme", "sess-1", false, "cd " + shellQuote(platformPath("/tmp/proj")) + " && acme --resume sess-1"},
+		{platformPath("/Users/me/My Project"), "omp", "omp", "sess", false, "cd " + shellQuote(platformPath("/Users/me/My Project")) + " && omp --resume sess"},
+		{platformPath("/Users/admin/dev/MCode"), "omp", platformPath("/Users/admin/.local/bin/omp"), platformPath("/Users/admin/.omp/agent/sessions/-dev-MCode/2026-11-14T19-40-31-657Z_01a1db93-6229-72c9-859f-f853c3d99352.jsonl"), false, "cd " + shellQuote(platformPath("/Users/admin/dev/MCode")) + " && " + shellQuote(platformPath("/Users/admin/.local/bin/omp")) + " --resume 01a1db93-6229-72c9-859f-f853c3d99352"},
+		{platformPath("/tmp"), "omp", "omp", platformPath("/tmp/a.jsonl"), false, "cd " + shellQuote(platformPath("/tmp")) + " && omp --resume " + shellQuote(platformPath("/tmp/a.jsonl"))},
+		{"", "omp", "omp", "sess", false, "omp --resume sess"},
+		{platformPath("/tmp"), "copilot", "copilot", "sess", false, ""},
+		{platformPath("/tmp/proj"), "acme", "acme", "sess-1", true, "cd " + powershellQuote(platformPath("/tmp/proj")) + "; acme --resume sess-1"},
+		{platformPath("/Users/me/My Project"), "omp", "omp", "sess", true, "cd " + powershellQuote(platformPath("/Users/me/My Project")) + "; omp --resume sess"},
+		{platformPath("/Users/me/O'Reilly"), "omp", "omp", "sess", true, "cd " + powershellQuote(platformPath("/Users/me/O'Reilly")) + "; omp --resume sess"},
+		{platformPath("/tmp/proj"), "omp", platformPath("/a b/omp"), "sess", true, "cd " + powershellQuote(platformPath("/tmp/proj")) + "; & " + powershellQuote(platformPath("/a b/omp")) + " --resume sess"},
+		{platformPath("/tmp/proj"), "omp", "omp", "a'b.jsonl", true, "cd " + powershellQuote(platformPath("/tmp/proj")) + "; omp --resume 'a''b.jsonl'"},
+		{"", "omp", "omp", "sess", true, "omp --resume sess"},
+		{"", "omp", platformPath("/a b/omp"), "sess", true, "& " + powershellQuote(platformPath("/a b/omp")) + " --resume sess"},
+		{platformPath("/tmp"), "copilot", "copilot", "sess", true, ""},
 	}
 	for _, c := range cases {
-		if got := FormatResumeCommandIn(c.dir, c.provider, c.binary, c.session); got != c.want {
-			t.Errorf("FormatResumeCommandIn(%q, %q) = %q, want %q", c.dir, c.provider, got, c.want)
+		if got := FormatResumeCommandIn(c.dir, c.provider, c.binary, c.session, c.powershell); got != c.want {
+			t.Errorf("FormatResumeCommandIn(%q, %q, %v) = %q, want %q", c.dir, c.provider, c.powershell, got, c.want)
 		}
 	}
 }
