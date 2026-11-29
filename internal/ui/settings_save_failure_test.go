@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -174,8 +175,8 @@ func TestMCPToolFlagRollsBackOnFailure(t *testing.T) {
 	if _, exists := uiSt.disabledTools["srv"]; exists {
 		t.Fatalf("原本不存在的服务映射保存失败后应恢复移除，实际 %+v", uiSt.disabledTools["srv"])
 	}
-	if uiSt.policyError == "" {
-		t.Fatal("策略保存失败后应保留错误提示")
+	if !strings.Contains(uiSt.policyError, "保存") {
+		t.Fatalf("策略保存失败后错误提示应说明保存失败: %q", uiSt.policyError)
 	}
 
 	setMCPToolFlags(uiSt, uiSt.autoApproveTools, "srv", []string{"existing", "tool-b"}, false)
