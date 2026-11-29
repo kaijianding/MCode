@@ -198,10 +198,11 @@ func TestStewardResultPlainTextFallback(t *testing.T) {
 func TestUIReview12_TaskPageUsesByIDAndTooltip(t *testing.T) {
 	s := newChatState(NewFakeClient())
 	t.Cleanup(s.close)
+	longReason := "这是一个非常非常长在任务信息带宽度下一定会发生单行截断并触发完整悬停提示的等待文件同步完成说明文本用于验证超长原因展示"
 	s.mu.Lock()
 	s.stewardBoard.tasks = []KanbanTask{{ID: "task-1", ThreadID: "task-thread", Status: "in_progress", Column: "doing"}}
 	s.stewardTaskThreadID = "task-thread"
-	s.stewardTask = stewardTaskSnapshot{ID: "task-1", Status: "waiting", ResultSummary: "等待文件同步完成"}
+	s.stewardTask = stewardTaskSnapshot{ID: "task-1", Status: "waiting", ResultSummary: longReason}
 	s.mu.Unlock()
 
 	resultText, _ := json.Marshal(stewardResult{Task: "task-1", Thread: "task-thread", Title: "整理任务", Summary: "已完成", Status: "done", Owner: true})
@@ -210,13 +211,50 @@ func TestUIReview12_TaskPageUsesByIDAndTooltip(t *testing.T) {
 		renderStewardResult(c, s, msg, "", "", true, false, TokenUsage{}, 0, false)
 		renderStewardTaskBand(c, s, "task-thread")
 	}, 800, 400)
+	tt.Frame()
 	if !tt.HasText("整理任务") || tt.HasText("打开任务") {
 		t.Fatalf("应使用实时任务芯片渲染结果: %v", tt.Texts())
 	}
 	if live, ok := s.stewardBoardTaskByID("task-1"); !ok || live.Status != "in_progress" || live.Column != "doing" {
 		t.Fatalf("stewardBoardTaskByID 未命中实时任务: ok=%v, live=%+v", ok, live)
 	}
-	if acc, ok := tt.Access("等待文件同步完成"); !ok || acc.Description != "等待文件同步完成" {
+	if acc, ok := tt.Access(longReason); !ok || acc.Description != longReason {
 		t.Fatalf("任务信息带原因文本应带 Tooltip: ok=%v, acc=%+v", ok, acc)
+	}
+	rect, ok := tt.Find(longReason)
+	if !ok {
+		t.Fatalf("未找到任务信息带原因文本: %v", tt.Texts())
+	}
+	tt.Move(rect.X+rect.W/2, rect.Y+rect.H/2)
+	tt.Frame()
+	tt.Advance(time.Second)
+	tt.Frame()
+	if tip, hasTip := tt.AccessByRole(ui.RoleTooltip, ""); !hasTip || tip.Name != longReason {
+		t.Fatalf("悬停截断原因文本后应显示完整 Tooltip %q, got hasTip=%v tip=%+v", longReason, hasTip, tip)
+	}
+
+	shortState := newChatState(NewFakeClient())
+	t.Cleanup(shortState.close)
+	shortState.mu.Lock()
+	shortState.stewardTaskThreadID = "task-thread"
+	shortState.stewardTask = stewardTaskSnapshot{ID: "task-1", Status: "waiting", ResultSummary: "等待文件同步完成"}
+	shortState.mu.Unlock()
+	shortTT := ui.NewTester(func(c *ui.Context) {
+		renderStewardTaskBand(c, shortState, "task-thread")
+	}, 800, 400)
+	shortTT.Frame()
+	if acc, ok := shortTT.Access("等待文件同步完成"); !ok || acc.Description != "" {
+		t.Fatalf("未截断原因文本不应带 Tooltip: ok=%v, acc=%+v", ok, acc)
+	}
+	shortRect, ok := shortTT.Find("等待文件同步完成")
+	if !ok {
+		t.Fatalf("未找到短原因文本: %v", shortTT.Texts())
+	}
+	shortTT.Move(shortRect.X+shortRect.W/2, shortRect.Y+shortRect.H/2)
+	shortTT.Frame()
+	shortTT.Advance(time.Second)
+	shortTT.Frame()
+	if tip, hasTip := shortTT.AccessByRole(ui.RoleTooltip, ""); hasTip {
+		t.Fatalf("未截断原因文本悬停时不应弹出 Tooltip, got tip=%+v", tip)
 	}
 }

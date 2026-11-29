@@ -339,38 +339,88 @@ func TestUIReview12_TaskCardAndChipTooltips(t *testing.T) {
 	}
 
 	t.Run("card-signal", func(t *testing.T) {
-		cardTask := KanbanTask{ID: "t1", ThreadID: "w1", Title: "任务卡片长标题", Status: "in_progress", LastActivity: "正在执行检查步骤"}
+		longSignal := "这是一个非常非常长在任务卡片进度行宽度下一定会发生单行截断并触发完整悬停提示的正在执行检查步骤说明文本"
+		cardTask := KanbanTask{ID: "t1", ThreadID: "w1", Title: "任务卡片长标题", Status: "in_progress", LastActivity: longSignal}
 		tt := ui.NewTesterWith(func(c *ui.Context) {
 			renderStewardTaskCard(c, s, "card-1", cardTask)
 		}, 500, 200, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
-		rect, ok := tt.Find("正在执行检查步骤")
+		tt.Frame()
+		rect, ok := tt.Find(longSignal)
 		if !ok {
 			t.Fatal("未找到进展文本")
 		}
-		before := countText(tt, "正在执行检查步骤")
+		before := countText(tt, longSignal)
 		tt.Move(rect.X+rect.W/2, rect.Y+rect.H/2)
+		tt.Frame()
 		tt.Advance(time.Second)
 		tt.Frame()
-		if countText(tt, "正在执行检查步骤") <= before {
+		if countText(tt, longSignal) <= before {
 			t.Fatalf("悬停进展文本后未弹出 Tooltip: rect=%+v texts=%v", rect, tt.Texts())
 		}
 	})
 
 	t.Run("card-title", func(t *testing.T) {
-		cardTask := KanbanTask{ID: "t2", ThreadID: "w2", Title: "无进展长标题", Status: "todo"}
+		longTitle := "这是一个非常非常长在任务卡片标题行宽度下一定会发生单行截断并触发完整悬停提示的无进展长标题测试文本"
+		cardTask := KanbanTask{ID: "t2", ThreadID: "w2", Title: longTitle, Status: "todo"}
 		tt := ui.NewTesterWith(func(c *ui.Context) {
 			renderStewardTaskCard(c, s, "card-2", cardTask)
 		}, 500, 200, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
-		rect, ok := tt.Find("无进展长标题")
+		tt.Frame()
+		rect, ok := tt.Find(longTitle)
 		if !ok {
 			t.Fatal("未找到卡片标题")
 		}
-		before := countText(tt, "无进展长标题")
+		before := countText(tt, longTitle)
 		tt.Move(rect.X+rect.W/2, rect.Y+rect.H/2)
+		tt.Frame()
 		tt.Advance(time.Second)
 		tt.Frame()
-		if countText(tt, "无进展长标题") <= before {
+		if countText(tt, longTitle) <= before {
 			t.Fatalf("悬停卡片标题后未弹出 Tooltip: rect=%+v texts=%v", rect, tt.Texts())
+		}
+	})
+
+	t.Run("card-short-no-tooltip", func(t *testing.T) {
+		shortTitleTask := KanbanTask{ID: "t4", ThreadID: "w4", Title: "短标题", Status: "todo"}
+		titleTT := ui.NewTesterWith(func(c *ui.Context) {
+			renderStewardTaskCard(c, s, "card-4", shortTitleTask)
+		}, 500, 200, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+		titleTT.Frame()
+		rect, ok := titleTT.Find("短标题")
+		if !ok {
+			t.Fatal("未找到短标题")
+		}
+		before := countText(titleTT, "短标题")
+		titleTT.Move(rect.X+rect.W/2, rect.Y+rect.H/2)
+		titleTT.Frame()
+		titleTT.Advance(time.Second)
+		titleTT.Frame()
+		if countText(titleTT, "短标题") != before {
+			t.Fatalf("未截断卡片标题悬停时不应弹出 Tooltip: texts=%v", titleTT.Texts())
+		}
+		if tip, hasTip := titleTT.AccessByRole(ui.RoleTooltip, ""); hasTip {
+			t.Fatalf("未截断卡片标题悬停时不应出现 RoleTooltip: %+v", tip)
+		}
+
+		shortSignalTask := KanbanTask{ID: "t5", ThreadID: "w5", Title: "短标题", Status: "in_progress", LastActivity: "正在执行检查步骤"}
+		signalTT := ui.NewTesterWith(func(c *ui.Context) {
+			renderStewardTaskCard(c, s, "card-5", shortSignalTask)
+		}, 500, 200, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+		signalTT.Frame()
+		sRect, ok := signalTT.Find("正在执行检查步骤")
+		if !ok {
+			t.Fatal("未找到短进展文本")
+		}
+		sBefore := countText(signalTT, "正在执行检查步骤")
+		signalTT.Move(sRect.X+sRect.W/2, sRect.Y+sRect.H/2)
+		signalTT.Frame()
+		signalTT.Advance(time.Second)
+		signalTT.Frame()
+		if countText(signalTT, "正在执行检查步骤") != sBefore {
+			t.Fatalf("未截断进展文本悬停时不应弹出 Tooltip: texts=%v", signalTT.Texts())
+		}
+		if tip, hasTip := signalTT.AccessByRole(ui.RoleTooltip, ""); hasTip {
+			t.Fatalf("未截断进展文本悬停时不应出现 RoleTooltip: %+v", tip)
 		}
 	})
 

@@ -209,23 +209,24 @@ func TestUIReview12_DecisionCardTooltipAndSubmitting(t *testing.T) {
 	client := &blockingDecisionClient{FakeClient: NewFakeClient(), entered: make(chan struct{}, 1), release: make(chan struct{})}
 	s := newChatState(client)
 	t.Cleanup(s.close)
+	longTask := "这是一个非常非常长在决策卡片关联任务按钮里一定会发生单行截断并触发完整悬停提示的关联任务标题用于验证超长任务名省略后的 Tooltip 展示"
 	m := Message{
 		ID:   "m-ui12",
 		Kind: stewardDecisionKind,
-		Text: `{"id":"D-12","task":"很长的关联任务标题","task_id":"T-12","thread":"thread-12","question":"这是一个问题？","options":[{"key":"A","text":"方案一"}]}`,
+		Text: `{"id":"D-12","task":"` + longTask + `","task_id":"T-12","thread":"thread-12","question":"这是一个问题？","options":[{"key":"A","text":"方案一"}]}`,
 	}
 	s.messages = []Message{m}
 	tt := ui.NewTester(func(c *ui.Context) { renderStewardDecisionCard(c, s, m) }, 840, 520)
 	tt.Frame()
 
-	rect, ok := tt.Find("很长的关联任务标题")
+	rect, ok := tt.Find(longTask)
 	if !ok {
 		t.Fatal("未找到关联任务名")
 	}
 	countTitle := func() int {
 		n := 0
 		for _, txt := range tt.Texts() {
-			if txt == "很长的关联任务标题" {
+			if txt == longTask {
 				n++
 			}
 		}
@@ -233,6 +234,7 @@ func TestUIReview12_DecisionCardTooltipAndSubmitting(t *testing.T) {
 	}
 	before := countTitle()
 	tt.Move(rect.X+rect.W/2, rect.Y+rect.H/2)
+	tt.Frame()
 	tt.Advance(time.Second)
 	tt.Frame()
 	if countTitle() <= before {
