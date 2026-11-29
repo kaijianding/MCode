@@ -386,7 +386,7 @@ func (t textControl) renderDisabled(c *ui.Context, st *SettingsState, s setting,
 		Key:         s.ID + "-input",
 		Value:       &val,
 		Placeholder: t.placeholder,
-		Width:       settingsTextFieldWidth,
+		Grow:        true,
 		Label:       "编辑" + s.Title,
 		Disabled:    disabled,
 		OnChange: func(text string) {
@@ -589,15 +589,12 @@ func (t textFuncControl) renderDisabled(c *ui.Context, st *SettingsState, s sett
 	}
 	val, busy := t.get(st)
 	off := disabled || busy || (t.disabled != nil && t.disabled(st))
-	width := t.width
-	if width <= 0 {
-		width = settingsTextFieldWidth
-	}
 	TextField(c, TextFieldProps{
 		Key:         s.ID + "-input",
 		Value:       &val,
 		Placeholder: t.placeholder,
-		Width:       width,
+		Width:       t.width,
+		Grow:        t.width <= 0,
 		Label:       "编辑" + s.Title,
 		Password:    t.secret,
 		Disabled:    off,

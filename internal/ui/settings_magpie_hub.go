@@ -145,7 +145,7 @@ func renderMagpieGatewayForm(c *ui.Context, st *SettingsState, id, keyDraft, web
 						st.mu.Unlock()
 					},
 					magpieDefaultBaseURL,
-				).render(c, st, setting{ID: "hub-baseurl", Title: "网关 BaseURL"})
+				).withWidth(settingsTextFieldWidth).render(c, st, setting{ID: "hub-baseurl", Title: "网关 BaseURL"})
 			})
 
 			renderSettingsDivider(c, "div-hub-form-2")
@@ -160,7 +160,7 @@ func renderMagpieGatewayForm(c *ui.Context, st *SettingsState, id, keyDraft, web
 							st.mu.Unlock()
 						},
 						"自动",
-					).render(c, st, setting{ID: "hub-model", Title: "网关默认模型"})
+					).withWidth(settingsTextFieldWidth).render(c, st, setting{ID: "hub-model", Title: "网关默认模型"})
 				})
 
 				renderSettingsDivider(c, "div-hub-form-3")
@@ -176,7 +176,7 @@ func renderMagpieGatewayForm(c *ui.Context, st *SettingsState, id, keyDraft, web
 						st.mu.Unlock()
 					},
 					keyPlaceholder,
-				).withSecret().render(c, st, setting{ID: "hub-apikey", Title: "网关 API Key"})
+				).withWidth(settingsTextFieldWidth).withSecret().render(c, st, setting{ID: "hub-apikey", Title: "网关 API Key"})
 			})
 
 		}
@@ -205,7 +205,7 @@ func renderMagpieGatewayForm(c *ui.Context, st *SettingsState, id, keyDraft, web
 						st.mu.Unlock()
 					},
 					"https://magpie.example.com:3430（含端口）",
-				).render(c, st, setting{ID: "hub-persona-weburl", Title: "人设 web 管理地址"})
+				).withWidth(settingsTextFieldWidth).render(c, st, setting{ID: "hub-persona-weburl", Title: "人设 web 管理地址"})
 			})
 
 			if personaWebURLNeedsHTTPSWarning(personaURLDraft) {
@@ -233,7 +233,7 @@ func renderMagpieGatewayForm(c *ui.Context, st *SettingsState, id, keyDraft, web
 						st.mu.Unlock()
 					},
 					placeholder,
-				).withSecret().render(c, st, setting{ID: "hub-persona-webkey", Title: "人设 web key"})
+				).withWidth(settingsTextFieldWidth).withSecret().render(c, st, setting{ID: "hub-persona-webkey", Title: "人设 web key"})
 			})
 
 			renderSettingsDivider(c, "div-hub-persona-rules")

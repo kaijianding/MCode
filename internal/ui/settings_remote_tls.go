@@ -196,7 +196,7 @@ func (remoteTLSPortControl) renderDisabled(c *ui.Context, st *SettingsState, s s
 				})
 			},
 			strconv.Itoa(config.DefaultRemoteTLSPort),
-		).renderDisabled(c, st, s, disabled)
+		).withWidth(settingsTextFieldWidth).renderDisabled(c, st, s, disabled)
 		if errText != "" {
 			ui.Text(c, errText).
 				FontSize(uiFont(TypeFootnote)).
@@ -247,7 +247,7 @@ func (remoteTLSTokenControl) renderDisabled(c *ui.Context, st *SettingsState, s 
 					st.mu.Unlock()
 				},
 				placeholder,
-			).withSecret().renderDisabled(c, st, s, disabled)
+			).withWidth(settingsTextFieldWidth).withSecret().renderDisabled(c, st, s, disabled)
 
 			st.mu.Lock()
 			trimmed := strings.TrimSpace(st.remote.tlsTokenInput)

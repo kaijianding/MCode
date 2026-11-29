@@ -646,7 +646,7 @@ func (remoteTailscaleHostnameControl) renderDisabled(c *ui.Context, st *Settings
 			applyRemoteTailscaleHostname(st, text)
 		},
 		"mcode",
-	).renderDisabled(c, st, s, disabled)
+	).withWidth(settingsTextFieldWidth).renderDisabled(c, st, s, disabled)
 }
 
 func (remoteTailscaleHostnameControl) reset(cfg *config.Config) { cfg.Remote.TailscaleHostname = "" }

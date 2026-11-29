@@ -1245,7 +1245,7 @@ func (remotePortControl) renderDisabled(c *ui.Context, st *SettingsState, s sett
 					st.mu.Unlock()
 				},
 				strconv.Itoa(config.DefaultRemoteHTTPPort),
-			).withSubmit(func(st *SettingsState, _ string) {
+			).withWidth(settingsTextFieldWidth).withSubmit(func(st *SettingsState, _ string) {
 				st.flushTextSave(true)
 			}).renderDisabled(c, st, s, disabled)
 			if errText != "" {
@@ -1284,7 +1284,7 @@ func (remoteHostsControl) renderDisabled(c *ui.Context, st *SettingsState, s set
 			st.noteTextEdit()
 		},
 		"example.com, myhost.lan",
-	).withSubmit(func(st *SettingsState, _ string) {
+	).withWidth(settingsTextFieldWidth).withSubmit(func(st *SettingsState, _ string) {
 		st.flushTextSave(true)
 	}).renderDisabled(c, st, s, disabled)
 }

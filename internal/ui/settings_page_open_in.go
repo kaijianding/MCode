@@ -352,7 +352,7 @@ func renderOpenInAddApp(c *ui.Context, st *SettingsState, ps *openInPageState) {
 								st.mu.Unlock()
 							},
 							openInAppPathPlaceholder(),
-						).render(c, st, setting{ID: "input-openin-path", Title: "应用路径"})
+						).withWidth(settingsTextFieldWidth).render(c, st, setting{ID: "input-openin-path", Title: "应用路径"})
 
 						// 复用系统的 mygo.Dialog.Open 选择 .app；对话框阻塞，放到后台，选完再由 UI 更新草稿。
 						chooseBtn := ui.ButtonBase(c.Key("btn-openin-choose")).

@@ -735,7 +735,7 @@ func renderSettingsTreeSetting(c *ui.Context, st *SettingsState, s setting) {
 	disabled := locked || (s.Enabled != nil && !s.Enabled(st))
 	isStacked := false
 	switch s.Control.(type) {
-	case textControl, textFuncControl:
+	case textControl, textFuncControl, gitPatternsControl:
 		isStacked = true
 	}
 	link, isLink := s.Control.(linkControl)
@@ -745,7 +745,9 @@ func renderSettingsTreeSetting(c *ui.Context, st *SettingsState, s setting) {
 	}
 	control := func() {
 		ctlRow := ui.Row(c.Key(s.ID + "-control")).AlignItems(ui.Center).Gap(Space3)
-		if !isStacked && !isLink {
+		if isStacked {
+			ctlRow.FillWidth()
+		} else if !isLink {
 			ctlRow.MinWidth(0).Shrink(1).Wrap().Justify(ui.End)
 		}
 		ctlRow.Children(func() {

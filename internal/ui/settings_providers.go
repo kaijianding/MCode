@@ -1023,7 +1023,7 @@ func providerDraftInput(c *ui.Context, st *SettingsState, key, label, placeholde
 			st.mu.Unlock()
 		},
 		placeholder,
-	)
+	).withWidth(settingsTextFieldWidth)
 	if password {
 		ctl = ctl.withSecret()
 	}

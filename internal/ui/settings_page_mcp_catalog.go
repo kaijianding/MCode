@@ -105,7 +105,7 @@ func renderMCPCatalogBody(c *ui.Context, st *SettingsState) {
 					st.invalidate()
 				},
 				"搜索名称、厂商、功能或示例工具",
-			).render(c, st, setting{ID: rowKey, Title: "搜索预设"})
+			).withWidth(settingsTextFieldWidth).render(c, st, setting{ID: rowKey, Title: "搜索预设"})
 		})
 
 		for _, group := range plan.groups {
