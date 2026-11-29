@@ -541,6 +541,9 @@ func (m *Manager) AdoptTerminalLogin(ctx context.Context, id string) (Account, e
 	if m.opts.QuotaProbe == nil {
 		return Account{}, errors.New("agy: quota probe is not configured")
 	}
+	if !isolatedLoginAvailable(ctx, m.accountHomeDir(id)) {
+		return Account{}, errors.New("未检测到 agy 登录，请先在终端用上方命令完成登录")
+	}
 
 	_, env, args, err := m.buildRuntimeEnv(id)
 	if err != nil {

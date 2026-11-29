@@ -14,6 +14,7 @@ import (
 )
 
 func TestAdoptTerminalLoginUsesProbeWithoutTokenFile(t *testing.T) {
+	stubIsolatedLoginAvailable(t, true)
 	fixedNow := time.Date(2026, 11, 29, 10, 0, 0, 0, time.UTC)
 	resetAt := time.Date(2026, 11, 29, 15, 0, 0, 0, time.UTC)
 
@@ -89,6 +90,7 @@ func TestAdoptTerminalLoginUsesProbeWithoutTokenFile(t *testing.T) {
 }
 
 func TestAdoptTerminalLoginNotLoggedIn(t *testing.T) {
+	stubIsolatedLoginAvailable(t, true)
 	mgr, err := NewManager(Options{
 		DataDir:  t.TempDir(),
 		HostHome: t.TempDir(),
@@ -122,6 +124,7 @@ func TestAdoptTerminalLoginNotLoggedIn(t *testing.T) {
 }
 
 func TestAdoptTerminalLoginDuplicateCopiesKeychain(t *testing.T) {
+	stubIsolatedLoginAvailable(t, true)
 	resetAt := time.Date(2026, 11, 29, 16, 0, 0, 0, time.UTC)
 	mgr, err := NewManager(Options{
 		DataDir:  t.TempDir(),
@@ -258,6 +261,7 @@ func TestAdoptTerminalLoginDuplicateCopiesTokenFile(t *testing.T) {
 }
 
 func TestAdoptTerminalLoginDuplicateRequiresCredentials(t *testing.T) {
+	stubIsolatedLoginAvailable(t, true)
 	mgr, err := NewManager(Options{
 		DataDir:  t.TempDir(),
 		HostHome: t.TempDir(),
@@ -307,6 +311,7 @@ func TestAdoptTerminalLoginErrors(t *testing.T) {
 	})
 
 	t.Run("empty email", func(t *testing.T) {
+		stubIsolatedLoginAvailable(t, true)
 		mgr, err := NewManager(Options{
 			DataDir:  t.TempDir(),
 			HostHome: t.TempDir(),

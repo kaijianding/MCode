@@ -7,8 +7,12 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
+
+	"mcode/internal/procattr"
 )
 
 // 只读取系统登录凭证，刷新结果仅留在内存，绝不写系统凭据存储或宿主目录。
@@ -52,6 +56,31 @@ var systemKeychainHasEntry = systemCredentialHasEntry
 
 // systemLoginAvailable 是按指定宿主 home 检查系统登录态的可注入副本。
 var systemLoginAvailable = systemLoginAvailableForHome
+
+// isolatedLoginAvailable 是按指定隔离 home 检查登录凭据是否存在的可注入副本：
+// 测试里替换它即可避免触碰真实钥匙串。
+var isolatedLoginAvailable = isolatedLoginAvailableForHome
+
+func isolatedLoginAvailableForHome(ctx context.Context, home string) bool {
+	if tokenFileHasCredentials(SystemTokenPath(home)) {
+		return true
+	}
+	if goos == "windows" {
+		// shortcut: Windows 未做预检，需要时按凭据管理器条目区分
+		return true
+	}
+	if goos != "darwin" || home == "" {
+		return false
+	}
+	keychainPath := filepath.Join(home, "Library", "Keychains", "account.keychain-db")
+	if info, err := os.Stat(keychainPath); err != nil || info.IsDir() {
+		return false
+	}
+	checkCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	cmd := procattr.HideWindow(exec.CommandContext(checkCtx, "/usr/bin/security", "find-generic-password", "-s", "gemini", "-a", "antigravity", keychainPath))
+	return cmd.Run() == nil
+}
 
 // SystemLoginAvailable 报告宿主环境是否已有 agy 登录凭证，即「本机已登录」：
 // 先看文件存储模式的 antigravity-oauth-token（token.access_token 或 refresh_token 非空），

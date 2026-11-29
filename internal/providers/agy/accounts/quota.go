@@ -192,6 +192,9 @@ func (m *Manager) refreshQuota(ctx context.Context, acc Account, spawn bool) (er
 	if id == SystemAccountID && !systemLoginAvailable(ctx, m.opts.HostHome) {
 		return m.handleRefreshFailure(id, fmt.Errorf("agy 宿主未登录: %w", fs.ErrNotExist), false), false
 	}
+	if id != SystemAccountID && !isolatedLoginAvailable(ctx, m.accountHomeDir(id)) {
+		return m.handleRefreshFailure(id, fmt.Errorf("登录凭据缺失，请重新登录: %w", ErrQuotaAuth), true), false
+	}
 
 	_, env, args, err := m.buildRuntimeEnv(id)
 	if err != nil {

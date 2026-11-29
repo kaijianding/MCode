@@ -84,6 +84,10 @@ func TestLoginMatchingSystemEmailNeverWritesSystemToken(t *testing.T) {
 			token := OAuthTokenFile{Token: OAuthTokenData{AccessToken: "new-login"}}
 			var acc Account
 			if terminal {
+				oldIsolated := isolatedLoginAvailable
+				t.Cleanup(func() { isolatedLoginAvailable = oldIsolated })
+				isolatedLoginAvailable = func(context.Context, string) bool { return true }
+
 				id, _, _, err := m.TerminalLogin()
 				if err != nil {
 					t.Fatal(err)
