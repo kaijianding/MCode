@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"sync/atomic"
 	"testing"
+
+	"mcode/internal/providers/agy/quota"
 )
 
 func TestInvalidOAuthCallbackDoesNotFinishLogin(t *testing.T) {
@@ -58,7 +60,13 @@ func TestLoginMatchingSystemEmailNeverWritesSystemToken(t *testing.T) {
 	for _, terminal := range []bool{false, true} {
 		t.Run(map[bool]string{false: "browser", true: "terminal"}[terminal], func(t *testing.T) {
 			home := t.TempDir()
-			m, err := NewManager(Options{DataDir: t.TempDir(), HostHome: home})
+			m, err := NewManager(Options{
+				DataDir:  t.TempDir(),
+				HostHome: home,
+				QuotaProbe: func(context.Context, string, []string, []string, bool) (quota.Result, error) {
+					return quota.Result{Email: "same@example.com", Name: "User"}, nil
+				},
+			})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -80,7 +88,7 @@ func TestLoginMatchingSystemEmailNeverWritesSystemToken(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				acc, err = m.adoptTerminalLoginLocked(id, userInfoResponse{Email: "same@example.com"}, token)
+				acc, err = m.AdoptTerminalLogin(context.Background(), id)
 				if err != nil {
 					t.Fatal(err)
 				}

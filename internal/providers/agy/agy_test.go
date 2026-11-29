@@ -774,7 +774,8 @@ func TestAgy_NormalSession(t *testing.T) {
 	}
 
 	h := New(Options{
-		Binary: exe,
+		Binary:  exe,
+		Channel: func() string { return ChannelPrintMode },
 	})
 
 	var mu sync.Mutex
@@ -834,7 +835,7 @@ func TestAgy_UsageSplitsBillingAndContext(t *testing.T) {
 		t.Fatalf("os.Executable: %v", err)
 	}
 
-	h := New(Options{Binary: exe})
+	h := New(Options{Binary: exe, Channel: func() string { return ChannelPrintMode }})
 
 	var mu sync.Mutex
 	var events []harness.Event
@@ -887,7 +888,7 @@ func TestAgyStepUsageAccumulates(t *testing.T) {
 		t.Fatalf("os.Executable: %v", err)
 	}
 
-	h := New(Options{Binary: exe})
+	h := New(Options{Binary: exe, Channel: func() string { return ChannelPrintMode }})
 
 	var mu sync.Mutex
 	var events []harness.Event
@@ -936,7 +937,7 @@ func TestAgy_RequestSpeedSamples(t *testing.T) {
 		t.Fatalf("os.Executable: %v", err)
 	}
 
-	h := New(Options{Binary: exe})
+	h := New(Options{Binary: exe, Channel: func() string { return ChannelPrintMode }})
 	// 假时钟每次调用前进 200 毫秒：不必真的等待，只要 Begin 与 Finish 之间取到足够时长。
 	var ticks int
 	h.now = func() time.Time {
@@ -1022,8 +1023,9 @@ func TestAgy_RouterEnvAndArgs(t *testing.T) {
 
 	router := &fakeEnvRouter{}
 	h := New(Options{
-		Binary: exe,
-		Router: router,
+		Binary:  exe,
+		Channel: func() string { return ChannelPrintMode },
+		Router:  router,
 	})
 
 	turn := harness.Turn{
@@ -1096,8 +1098,9 @@ func TestAgy_FailoverRateLimited(t *testing.T) {
 
 	router := &failoverRouter{}
 	h := New(Options{
-		Binary: exe,
-		Router: router,
+		Binary:  exe,
+		Channel: func() string { return ChannelPrintMode },
+		Router:  router,
 	})
 
 	var mu sync.Mutex
@@ -1179,8 +1182,9 @@ func TestAgy_StrictRateLimited(t *testing.T) {
 
 	router := &strictRouter{}
 	h := New(Options{
-		Binary: exe,
-		Router: router,
+		Binary:  exe,
+		Channel: func() string { return ChannelPrintMode },
+		Router:  router,
 	})
 
 	turn := harness.Turn{
@@ -1213,7 +1217,7 @@ func TestAgy_ClosesStdinAfterResult(t *testing.T) {
 		t.Fatalf("os.Executable: %v", err)
 	}
 
-	h := New(Options{Binary: exe})
+	h := New(Options{Binary: exe, Channel: func() string { return ChannelPrintMode }})
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -1296,7 +1300,7 @@ func TestAgy_DeniedActionWithoutOutputProducesError(t *testing.T) {
 		t.Fatalf("os.Executable: %v", err)
 	}
 
-	h := New(Options{Binary: exe})
+	h := New(Options{Binary: exe, Channel: func() string { return ChannelPrintMode }})
 	for _, mode := range []string{"denied_action", "denied_action_nonzero_exit"} {
 		t.Run(mode, func(t *testing.T) {
 			turn := harness.Turn{
@@ -1339,7 +1343,7 @@ func TestAgy_SuccessResultSurvivesNonzeroExit(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			h := New(Options{Binary: exe})
+			h := New(Options{Binary: exe, Channel: func() string { return ChannelPrintMode }})
 			turn := harness.Turn{
 				Prompt: "success result with nonzero exit",
 				Mode:   harness.ModeSupervised,
@@ -1397,7 +1401,7 @@ func TestAgy_FailedResultStillReturnsExitError(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			h := New(Options{Binary: exe})
+			h := New(Options{Binary: exe, Channel: func() string { return ChannelPrintMode }})
 			turn := harness.Turn{
 				Prompt: "failed result with nonzero exit",
 				Mode:   harness.ModeSupervised,
@@ -1421,7 +1425,7 @@ func TestAgy_TextFallsBackToResultResponse(t *testing.T) {
 		t.Fatalf("os.Executable: %v", err)
 	}
 
-	h := New(Options{Binary: exe})
+	h := New(Options{Binary: exe, Channel: func() string { return ChannelPrintMode }})
 	var mu sync.Mutex
 	var texts []string
 
@@ -1455,7 +1459,7 @@ func TestAgy_ResultResponseCompletesTruncatedStream(t *testing.T) {
 		t.Fatalf("os.Executable: %v", err)
 	}
 
-	h := New(Options{Binary: exe})
+	h := New(Options{Binary: exe, Channel: func() string { return ChannelPrintMode }})
 	var mu sync.Mutex
 	var texts []string
 
@@ -1493,7 +1497,7 @@ func TestAgy_ResultResponseDuplicateIsDeduped(t *testing.T) {
 		t.Fatalf("os.Executable: %v", err)
 	}
 
-	h := New(Options{Binary: exe})
+	h := New(Options{Binary: exe, Channel: func() string { return ChannelPrintMode }})
 	var mu sync.Mutex
 	var texts []string
 
@@ -1530,7 +1534,7 @@ func TestAgy_ResultResponseLastSegmentIsAppended(t *testing.T) {
 		t.Fatalf("os.Executable: %v", err)
 	}
 
-	h := New(Options{Binary: exe})
+	h := New(Options{Binary: exe, Channel: func() string { return ChannelPrintMode }})
 	var mu sync.Mutex
 	var texts []string
 
@@ -1568,7 +1572,7 @@ func TestAgy_AgentResponseTextFieldIsShown(t *testing.T) {
 		t.Fatalf("os.Executable: %v", err)
 	}
 
-	h := New(Options{Binary: exe})
+	h := New(Options{Binary: exe, Channel: func() string { return ChannelPrintMode }})
 	var mu sync.Mutex
 	var texts []string
 
@@ -1603,7 +1607,7 @@ func TestAgy_InjectsVisibleOutputGuard(t *testing.T) {
 	}
 
 	for _, mode := range []harness.PermissionMode{harness.ModeSupervised, harness.ModeReadOnly} {
-		h := New(Options{Binary: exe})
+		h := New(Options{Binary: exe, Channel: func() string { return ChannelPrintMode }})
 		turn := harness.Turn{
 			Prompt: "guard check",
 			Mode:   mode,
@@ -1774,8 +1778,9 @@ func TestAgy_TransientInvalidArgumentRetrySuccess(t *testing.T) {
 	recordFile := filepath.Join(t.TempDir(), "record.json")
 	router := &trackingRouter{}
 	h := New(Options{
-		Binary: exe,
-		Router: router,
+		Binary:  exe,
+		Channel: func() string { return ChannelPrintMode },
+		Router:  router,
 	})
 
 	const originalPrompt = "user original prompt for transient 400 test"
@@ -1849,7 +1854,8 @@ func TestAgy_TransientInvalidArgumentRetryAlwaysFails(t *testing.T) {
 
 	recordFile := filepath.Join(t.TempDir(), "record.json")
 	h := New(Options{
-		Binary: exe,
+		Binary:  exe,
+		Channel: func() string { return ChannelPrintMode },
 	})
 
 	turn := harness.Turn{
@@ -2008,7 +2014,7 @@ func TestAgy_NetworkErrorAfterCompletedOutput(t *testing.T) {
 	}
 
 	recordFile := filepath.Join(t.TempDir(), "record.json")
-	h := New(Options{Binary: exe})
+	h := New(Options{Binary: exe, Channel: func() string { return ChannelPrintMode }})
 
 	var mu sync.Mutex
 	var events []harness.Event
@@ -2079,8 +2085,9 @@ func TestAgy_NetworkErrorRetryAfterIncompleteOutput(t *testing.T) {
 	recordFile := filepath.Join(t.TempDir(), "record.json")
 	router := &trackingRouter{}
 	h := New(Options{
-		Binary: exe,
-		Router: router,
+		Binary:  exe,
+		Channel: func() string { return ChannelPrintMode },
+		Router:  router,
 	})
 
 	const originalPrompt = "user original prompt for network retry test"

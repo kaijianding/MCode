@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"mcode/internal/providers/agy/quota"
 	"mcode/internal/providers/multiaccount"
 )
 
@@ -838,15 +839,16 @@ func TestWithTokenLockConcurrentIncrement(t *testing.T) {
 func TestTerminalLoginAdopt(t *testing.T) {
 	dataDir := t.TempDir()
 	hostHome := t.TempDir()
-	var emailSeq int32
-	srv, endpoints := setupMockOAuthServer(t, &emailSeq)
-	defer srv.Close()
 
 	mgr, err := NewManager(Options{
-		DataDir:   dataDir,
-		HostHome:  hostHome,
-		Endpoints: endpoints,
-		Opener:    func(u string) error { return nil },
+		DataDir:  dataDir,
+		HostHome: hostHome,
+		QuotaProbe: func(_ context.Context, _ string, _ []string, _ []string, _ bool) (quota.Result, error) {
+			return quota.Result{
+				Email: "user-term-1@example.com",
+				Name:  "Test User user-term-1@example.com",
+			}, nil
+		},
 	})
 	if err != nil {
 		t.Fatalf("NewManager failed: %v", err)

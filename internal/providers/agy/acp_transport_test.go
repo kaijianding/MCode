@@ -24,16 +24,24 @@ func TestAgyChannelSelect(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct{ setting, version, want string }{
 		{ChannelAuto, "1.5.7", ChannelPrintMode}, {ChannelAuto, "1.5.8", ChannelACP}, {ChannelAuto, "1.6.0", ChannelACP},
-		{ChannelAuto, "", ChannelPrintMode}, {ChannelAuto, "unknown", ChannelPrintMode},
-		{ChannelACP, "1.5.7", ChannelPrintMode}, {ChannelACP, "", ChannelPrintMode}, {ChannelACP, "invalid", ChannelPrintMode},
+		{ChannelAuto, "", ChannelACP}, {ChannelAuto, "unknown", ChannelACP},
+		{ChannelACP, "1.5.7", ChannelPrintMode}, {ChannelACP, "", ChannelACP}, {ChannelACP, "invalid", ChannelACP},
 		{ChannelACP, "v1.5.8-beta", ChannelACP}, {ChannelACP, "1.10.0", ChannelACP},
-		{ChannelPrintMode, "1.5.8", ChannelPrintMode}, {ChannelPrintMode, "", ChannelPrintMode}, {"other", "1.5.8", ChannelPrintMode},
+		{ChannelPrintMode, "1.5.8", ChannelPrintMode}, {ChannelPrintMode, "", ChannelPrintMode},
+		{"other", "1.5.8", ChannelACP}, {"other", "", ChannelACP}, {"other", "1.5.7", ChannelPrintMode},
 	} {
 		t.Run(tc.setting+"/"+tc.version, func(t *testing.T) {
 			if got := selectChannel(tc.setting, tc.version); got != tc.want {
 				t.Fatalf("got %s, want %s", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestAgyChannelUnknownVersionPrefersACP(t *testing.T) {
+	t.Parallel()
+	if got := selectChannel(ChannelAuto, ""); got != ChannelACP {
+		t.Fatalf("got %s, want %s", got, ChannelACP)
 	}
 }
 

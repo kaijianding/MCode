@@ -22,19 +22,16 @@ const (
 	MinACPVersion    = "1.5.8"
 )
 
+// 个人账号包装 print mode 不受官方支持，检测失败时优先走 ACP。
 func selectChannel(setting, installedVersion string) string {
 	if setting == ChannelPrintMode {
 		return ChannelPrintMode
 	}
-	if setting != ChannelAuto && setting != ChannelACP {
+	version := cliupdate.ParseVersion(installedVersion)
+	if version != "" && cliupdate.CompareVersions(version, MinACPVersion) < 0 {
 		return ChannelPrintMode
 	}
-	// CompareVersions 对无效版本返回 0；先确认版本可解析，避免未知版本误选 ACP。
-	version := cliupdate.ParseVersion(installedVersion)
-	if version != "" && cliupdate.CompareVersions(version, MinACPVersion) >= 0 {
-		return ChannelACP
-	}
-	return ChannelPrintMode
+	return ChannelACP
 }
 
 func (h *Harness) channel(ctx context.Context) string {

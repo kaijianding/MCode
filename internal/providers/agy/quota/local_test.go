@@ -194,6 +194,8 @@ func TestLocalClient_FetchSuccessAndTierFallback(t *testing.T) {
 			}
 			_, _ = w.Write([]byte(`{
 				"userStatus": {
+					"email": "user@example.com",
+					"name": "Test User",
 					"cascadeModelConfigData": {
 						"clientModelConfigs": [
 							{
@@ -238,6 +240,12 @@ func TestLocalClient_FetchSuccessAndTierFallback(t *testing.T) {
 		t.Fatalf("LocalClient.Fetch failed: %v", err)
 	}
 
+	if res.Email != "user@example.com" {
+		t.Errorf("Email = %q, want user@example.com", res.Email)
+	}
+	if res.Name != "Test User" {
+		t.Errorf("Name = %q, want Test User", res.Name)
+	}
 	if res.Tier != "Google AI Ultra" {
 		t.Errorf("Tier = %q, want Google AI Ultra", res.Tier)
 	}

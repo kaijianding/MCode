@@ -34,6 +34,8 @@ type Bucket struct {
 
 // Result 包含额度拉取的最终综合结果。
 type Result struct {
+	Email     string
+	Name      string
 	ProjectID string
 	Tier      string
 	Groups    map[string]Bucket

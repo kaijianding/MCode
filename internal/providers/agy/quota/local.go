@@ -261,6 +261,8 @@ func (r localSummaryResp) groups() []rawSummaryGroup {
 
 type localUserStatusResp struct {
 	UserStatus struct {
+		Email                  string `json:"email"`
+		Name                   string `json:"name"`
 		CascadeModelConfigData struct {
 			ClientModelConfigs []struct {
 				ModelID   string        `json:"modelId"`
@@ -361,6 +363,8 @@ func (c *LocalClient) Fetch(ctx context.Context, ports []int) (Result, error) {
 	}
 
 	return Result{
+		Email:  strings.TrimSpace(statusResp.UserStatus.Email),
+		Name:   strings.TrimSpace(statusResp.UserStatus.Name),
 		Tier:   tier,
 		Groups: buildQuotaGroups(sumResp.groups(), modelsParsed),
 	}, nil
