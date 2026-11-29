@@ -42,18 +42,6 @@ type Account struct {
 	QuotaStale    bool                  `json:"quotaStale"`
 	AddedAt       string                `json:"addedAt"`
 	CoolingUntil  time.Time             `json:"-"`
-	LastWarmup    *WarmupState          `json:"lastWarmup,omitempty"`
-}
-
-// WarmupState 记录最近一次 Gemini 预热的状态与周期追踪。
-type WarmupState struct {
-	TargetResetAt    string `json:"targetResetAt,omitempty"`    // 预热针对的 Gemini 周期重置时间（RFC3339）
-	AttemptedAt      string `json:"attemptedAt,omitempty"`      // 发起尝试的时间（RFC3339）
-	Model            string `json:"model,omitempty"`            // 实际成功使用的模型 ID
-	Status           string `json:"status,omitempty"`           // 状态: success / pending_confirmation / failed / network_unknown
-	Message          string `json:"message,omitempty"`          // 简明提示或错误信息
-	ConfirmedResetAt string `json:"confirmedResetAt,omitempty"` // 服务端已确认生效的新周期重置时间（RFC3339）
-	Attempts         int    `json:"attempts,omitempty"`         // 同一目标周期明确失败的尝试计数
 }
 
 // QuotaGroup 存储某一模型分组的额度快照。
@@ -97,16 +85,7 @@ type UpdatePatch struct {
 // RoutingStore 对应 <dataDir>/agy-routing.json 的持久化结构。
 type RoutingStore struct {
 	multiaccount.Config
-	Accounts   map[string]AccountRoutingOverride `json:"accounts,omitempty"`
-	AutoWarmup *bool                             `json:"autoWarmup,omitempty"`
-}
-
-// IsAutoWarmupEnabled 返回自动预热是否开启。缺失字段默认保持为开启状态。
-func (r *RoutingStore) IsAutoWarmupEnabled() bool {
-	if r == nil || r.AutoWarmup == nil {
-		return true
-	}
-	return *r.AutoWarmup
+	Accounts map[string]AccountRoutingOverride `json:"accounts,omitempty"`
 }
 
 // AccountRoutingOverride 单个账号在路由配置中的覆盖参数。

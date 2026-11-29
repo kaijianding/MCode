@@ -30,16 +30,6 @@ type agyPageState struct {
 	refreshBusy bool
 	refreshErr  string
 
-	// 预热状态
-	warmupBusy       bool              // 批量预热中
-	warmupErr        string            // 批量预热错误
-	warmupBusyIDs    map[string]bool   // 单账号预热中 (id -> bool)
-	warmupRowErr     map[string]string // 单账号预热错误 (id -> 错误信息)
-	autoWarmup       bool              // 自动预热开关状态
-	autoWarmupLoaded bool              // 自动预热是否已加载
-	autoWarmupBusy   bool              // 自动预热开关切换中
-	autoWarmupErr    string            // 自动预热开关错误
-
 	// 删除与行级操作状态
 	deleteConfirmID string            // 正在等待二次确认的账号 ID
 	deleteBoundInfo string            // 确认文案中的会话绑定提示
@@ -120,7 +110,6 @@ func (st *SettingsState) loadAgy(refreshQuota bool) {
 		accs, errAccounts := client.AgyAccounts()
 		defID := client.AgyDefaultAccountID()
 		cfg, errRouting := client.AgyRouting()
-		autoWarmup, errAuto := client.AgyAutoWarmup()
 		// 本机登录状态：只看宿主凭证（钥匙串 / antigravity-oauth-token），
 		// 账号管理器未接线时也能正确报告 Antigravity 已登录。
 		ctx, cancel := context.WithTimeout(context.Background(), settingsRPCTimeout)
@@ -144,14 +133,6 @@ func (st *SettingsState) loadAgy(refreshQuota bool) {
 			} else {
 				st.agy.routingLoaded = false
 				st.agy.routingErr = errRouting.Error()
-			}
-			if errAuto == nil {
-				st.agy.autoWarmup = autoWarmup
-				st.agy.autoWarmupLoaded = true
-				st.agy.autoWarmupErr = ""
-			} else {
-				st.agy.autoWarmupLoaded = false
-				st.agy.autoWarmupErr = errAuto.Error()
 			}
 		}
 		st.mu.Unlock()
@@ -269,161 +250,20 @@ func (st *SettingsState) updateAgyRouting(mutate func(cfg *multiaccount.Config))
 	}()
 }
 
-// warmupAgyAll 触发批量预热
-func (st *SettingsState) warmupAgyAll() {
-	client := st.agyClient()
-	if client == nil {
-		return
-	}
-
-	st.mu.Lock()
-	if st.agy.warmupBusy {
-		st.mu.Unlock()
-		return
-	}
-	st.agy.warmupBusy = true
-	st.agy.warmupErr = ""
-	st.mu.Unlock()
-	st.invalidate()
-
-	go func() {
-		ctx := context.Background()
-		err := client.AgyWarmup(ctx, "")
-		updatedAccs, listErr := client.AgyAccounts()
-		if err == nil {
-			err = listErr
-		}
-
-		st.mu.Lock()
-		st.agy.warmupBusy = false
-		if err != nil {
-			st.agy.warmupErr = err.Error()
-		} else {
-			st.agy.warmupErr = ""
-		}
-		if updatedAccs != nil {
-			st.agy.accounts = updatedAccs
-		}
-		st.mu.Unlock()
-		st.invalidate()
-	}()
-}
-
-// warmupAgyAccount 针对单账号发起预热
-func (st *SettingsState) warmupAgyAccount(id string) {
-	client := st.agyClient()
-	if client == nil {
-		return
-	}
-
-	st.mu.Lock()
-	if st.agy.warmupBusyIDs == nil {
-		st.agy.warmupBusyIDs = make(map[string]bool)
-	}
-	if st.agy.warmupBusyIDs[id] {
-		st.mu.Unlock()
-		return
-	}
-	st.agy.warmupBusyIDs[id] = true
-	if st.agy.warmupRowErr != nil {
-		delete(st.agy.warmupRowErr, id)
-	}
-	st.mu.Unlock()
-	st.invalidate()
-
-	go func() {
-		ctx := context.Background()
-		err := client.AgyWarmup(ctx, id)
-		updatedAccs, _ := client.AgyAccounts()
-
-		st.mu.Lock()
-		delete(st.agy.warmupBusyIDs, id)
-		if st.agy.warmupRowErr == nil {
-			st.agy.warmupRowErr = make(map[string]string)
-		}
-		if err != nil {
-			st.agy.warmupRowErr[id] = err.Error()
-		} else {
-			delete(st.agy.warmupRowErr, id)
-		}
-		if updatedAccs != nil {
-			st.agy.accounts = updatedAccs
-		}
-		st.mu.Unlock()
-		st.invalidate()
-	}()
-}
-
-// toggleAgyAutoWarmup 切换自动预热开关
-func (st *SettingsState) toggleAgyAutoWarmup(enabled bool) {
-	client := st.agyClient()
-	if client == nil {
-		return
-	}
-
-	st.mu.Lock()
-	if st.agy.autoWarmupBusy {
-		st.mu.Unlock()
-		return
-	}
-	st.agy.autoWarmupBusy = true
-	st.agy.autoWarmupErr = ""
-	st.mu.Unlock()
-	st.invalidate()
-
-	go func() {
-		err := client.AgySetAutoWarmup(enabled)
-		st.mu.Lock()
-		st.agy.autoWarmupBusy = false
-		if err != nil {
-			st.agy.autoWarmupErr = err.Error()
-		} else {
-			st.agy.autoWarmup = enabled
-			st.agy.autoWarmupErr = ""
-		}
-		st.mu.Unlock()
-		st.invalidate()
-	}()
-}
-
 // renderAgyRefreshQuota 渲染顶部说明与“刷新额度”行及刷新错误提示。
 func renderAgyRefreshQuota(c *ui.Context, st *SettingsState) {
 	st.mu.Lock()
 	refreshBusy := st.agy.refreshBusy
 	refreshErr := st.agy.refreshErr
-	warmupBusy := st.agy.warmupBusy
-	warmupErr := st.agy.warmupErr
 	st.mu.Unlock()
 
-	// “刷新额度 / 批量预热”行：两个动作靠右，错误原文接在下方。
+	// “刷新额度”行：动作靠右，错误原文接在下方。
 	ui.Row(c.Key("sec-agy-top-bar")).
 		AlignItems(ui.Center).
 		Margin(0, 0, Space1, 0).
 		Gap(Space3).
 		Children(func() {
 			ui.Spacer(c)
-
-			warmupAllBtn := ui.ButtonBase(c.Key("agy-top-warmup-btn")).
-				Label("批量预热").
-				Radius(RadiusSM).
-				Padding(Space1, Space4)
-			if warmupBusy {
-				warmupAllBtn.Disabled(true)
-			} else if warmupAllBtn.Hovered() {
-				warmupAllBtn.Background(ThemeHover(c))
-			}
-			if warmupAllBtn.Clicked() && !warmupBusy {
-				st.warmupAgyAll()
-			}
-			warmupAllBtn.Children(func() {
-				label := "批量预热"
-				if warmupBusy {
-					label = "正在预热…"
-				}
-				ui.Text(c, label).
-					FontSize(uiFont(TypeBody)).
-					TextColor(ThemeAccent(c))
-			})
 
 			refreshQuotaBtn := ui.ButtonBase(c.Key("agy-top-refresh-quota-btn")).
 				Label("刷新额度").
@@ -454,12 +294,6 @@ func renderAgyRefreshQuota(c *ui.Context, st *SettingsState) {
 			TextColor(ThemeDanger(c)).
 			Margin(0, 0, Space1, 0)
 	}
-	if warmupErr != "" {
-		ui.Text(c, "批量预热失败: "+warmupErr).
-			FontSize(uiFont(TypeFootnote)).
-			TextColor(ThemeDanger(c)).
-			Margin(0, 0, Space1, 0)
-	}
 }
 
 // renderAgyAccountsSection 渲染 agy 账号列表、删除与登录（添加账号）区。
@@ -484,14 +318,6 @@ func renderAgyAccountsSection(c *ui.Context, st *SettingsState) {
 		rowErr[k] = v
 	}
 
-	warmupBusyIDs := make(map[string]bool, len(st.agy.warmupBusyIDs))
-	for k, v := range st.agy.warmupBusyIDs {
-		warmupBusyIDs[k] = v
-	}
-	warmupRowErr := make(map[string]string, len(st.agy.warmupRowErr))
-	for k, v := range st.agy.warmupRowErr {
-		warmupRowErr[k] = v
-	}
 	loginBrowserBusy := st.agy.loginBrowserBusy
 
 	// localLogin 表示本机是否真的有系统凭证；没有时系统账号不能当作正常账号展示。
@@ -782,87 +608,12 @@ func renderAgyAccountsSection(c *ui.Context, st *SettingsState) {
 							}
 						})
 
-					// 预热状态展示
-					if accVal.LastWarmup != nil {
-						lw := accVal.LastWarmup
-						ui.Row(c.Key(accKey + "-warmup-info")).
-							Gap(Space3).
-							AlignItems(ui.Center).
-							Children(func() {
-								ui.Text(c, "Gemini 预热:").
-									FontSize(uiFont(TypeFootnote)).
-									TextColor(ThemeSecondaryText(c))
-
-								modelText := lw.Model
-								if modelText == "" {
-									modelText = "未指定"
-								}
-								ui.Text(c, modelText).
-									FontSize(uiFont(TypeFootnote)).
-									FontWeight(500).
-									TextColor(ThemePrimaryText(c))
-
-								statusDesc := "状态未知"
-								statusColor := ThemeSecondaryText(c)
-								switch lw.Status {
-								case "success":
-									statusDesc = "新周期已生效"
-									statusColor = ThemeSuccess(c)
-								case "pending_confirmation":
-									statusDesc = "已生成，待周期确认"
-									statusColor = ThemeWarning(c)
-								case "network_unknown":
-									statusDesc = "网络结果不明"
-									statusColor = ThemeWarning(c)
-								case "failed":
-									statusDesc = "失败"
-									if lw.Message != "" {
-										statusDesc += ": " + lw.Message
-									}
-									statusColor = ThemeDanger(c)
-								}
-								ui.Text(c, "("+statusDesc+")").
-									FontSize(uiFont(TypeCaption)).
-									TextColor(statusColor)
-							})
-					}
-
-					if wErr, ok := warmupRowErr[accVal.ID]; ok && wErr != "" {
-						ui.Text(c, "预热失败: "+wErr).
-							FontSize(uiFont(TypeFootnote)).
-							TextColor(ThemeDanger(c))
-					}
-
-					// 操作按钮行：预热、设为默认、删除
+					// 操作按钮行：设为默认、重新登录、删除
 					ui.Row(c.Key(accKey+"-actions")).
 						AlignItems(ui.Center).
 						Gap(Space3).
 						Margin(Space1, 0, 0, 0).
 						Children(func() {
-							// 预热按钮
-							isWarming := warmupBusyIDs[accVal.ID]
-							canWarmup := accVal.On && accVal.Status != accounts.StatusDisabled && accVal.Status != accounts.StatusForbidden && accVal.Status != accounts.StatusInvalid && !accVal.CoolingUntil.After(now)
-							warmupBtn := ui.ButtonBase(c.Key(accKey+"-btn-warmup")).
-								Label("预热").
-								Radius(RadiusSM).
-								Padding(Space1, Space3)
-							if isWarming || !canWarmup {
-								warmupBtn.Disabled(true)
-							} else if warmupBtn.Hovered() {
-								warmupBtn.Background(ThemeHover(c))
-							}
-							if warmupBtn.Clicked() && !isWarming && canWarmup && client != nil {
-								st.warmupAgyAccount(accVal.ID)
-							}
-							warmupBtn.Children(func() {
-								label := "预热"
-								if isWarming {
-									label = "预热中…"
-								}
-								ui.Text(c, label).
-									FontSize(uiFont(TypeFootnote)).
-									TextColor(ThemeAccent(c))
-							})
 							// 设为默认按钮（仅对非默认账号显示）
 							if !isDefault {
 								defBtn := ui.ButtonBase(c.Key(accKey+"-btn-setdefault")).
@@ -1311,15 +1062,6 @@ var agyRoutingSection = settingsSection{
 			}),
 			Status: agyRoutingStatus,
 		},
-		{
-			ID:      "sec-agy-auto-warmup",
-			Title:   "到期自动预热",
-			Aliases: []string{"账号", "额度", "预热"},
-			Control: toggleFunc(agyAutoWarmupValue, func(st *SettingsState, on bool) {
-				st.toggleAgyAutoWarmup(on)
-			}),
-			Status: agyAutoWarmupStatus,
-		},
 	},
 }
 
@@ -1328,13 +1070,6 @@ func agyRoutingSinkValue(st *SettingsState) (on bool, busy bool) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	return st.agy.routing.Sink, !st.agy.routingLoaded || st.agy.routingBusy
-}
-
-// agyAutoWarmupValue 读自动预热开关；加载与写入期间不接受切换。
-func agyAutoWarmupValue(st *SettingsState) (on bool, busy bool) {
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	return st.agy.autoWarmup, !st.agy.autoWarmupLoaded || st.agy.autoWarmupBusy
 }
 
 // agyRoutingStatus 把路由保存失败的原因显示在开关行下方。
@@ -1348,19 +1083,6 @@ func agyRoutingStatus(st *SettingsState, _ bool) string {
 		return ""
 	}
 	return "保存路由配置失败: " + st.agy.routingErr
-}
-
-// agyAutoWarmupStatus 把自动预热保存失败的原因显示在开关行下方。
-func agyAutoWarmupStatus(st *SettingsState, _ bool) string {
-	if st == nil {
-		return ""
-	}
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	if st.agy.autoWarmupErr == "" {
-		return ""
-	}
-	return "保存自动预热配置失败: " + st.agy.autoWarmupErr
 }
 
 // renderAgyStrategyBody 画调度策略选择器与当前策略的取舍说明。
@@ -1485,8 +1207,6 @@ func (st *SettingsState) startBrowserLogin(targetID string) {
 			st.agy.loginBrowserURL = ""
 			st.agy.loginBrowserErr = ""
 			st.agy.loginInputCode = ""
-			// 重新登录成功即恢复凭证：旧的预热失败（如令牌文件缺失）不再成立。
-			delete(st.agy.warmupRowErr, acc.ID)
 		}
 		st.mu.Unlock()
 

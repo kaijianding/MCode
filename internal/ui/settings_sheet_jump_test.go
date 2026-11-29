@@ -41,12 +41,12 @@ func TestProviderSheetJump_KeepsJumpIDUntilRowRendered(t *testing.T) {
 	st.providerRows.currentProvider = "agy"
 	st.providerRows.currentProviderKind = "cli"
 	st.mu.Unlock()
-	openSettingsSheetFrom(st, "provider", "sec-agy-auto-warmup", "")
+	openSettingsSheetFrom(st, "provider", "sec-agy-routing-sink", "")
 	st.mu.Lock()
-	st.jumpToItemID = "sec-agy-auto-warmup"
+	st.jumpToItemID = "sec-agy-routing-sink"
 	st.mu.Unlock()
 	waitFor(t, tt, func() bool {
-		return tt.HasText("到期自动预热")
+		return tt.HasText("冷却后的账号排到最后")
 	})
 	tt.Frame()
 	st.mu.Lock()

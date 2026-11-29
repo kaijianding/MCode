@@ -200,7 +200,7 @@ func countSettingsNumericSpacing(_ string, file *ast.File) int {
 func TestSettingsGuard_NoNumericSpacing(t *testing.T) {
 	allowed := map[string]int{
 		"settings.go":                       10,
-		"settings_agy.go":                   12,
+		"settings_agy.go":                   9,
 		"settings_archive_worktrees.go":     5,
 		"settings_extra.go":                 2,
 		"settings_magpie_hub.go":            1,

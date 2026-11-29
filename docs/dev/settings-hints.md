@@ -177,7 +177,6 @@
 | sec-agy-routing-strategy | 调度策略 | 有多个账号时，决定每次请求用哪个账号。 |
 | sec-agy-routing-affinity | 会话保持模式 | 决定同一会话的请求是否一直用同一个账号。 |
 | sec-agy-routing-sink | 冷却账号 | 打开后，被限流冷却过的账号恢复后排在最后使用。 |
-| sec-agy-auto-warmup | 到期自动预热 | Gemini 周额度到期但没有刷新时，自动发一次请求开启新周期。 |
 
 ### Magpie
 

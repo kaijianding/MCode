@@ -133,7 +133,7 @@ func providerSheetSectionForRow(kind, id, rowID string) string {
 				return "sec-agy-strategy"
 			case strings.HasPrefix(rowID, "sec-agy-routing-affinity"):
 				return "sec-agy-affinity"
-			case strings.HasPrefix(rowID, "sec-agy-routing-"), rowID == "sec-agy-auto-warmup":
+			case strings.HasPrefix(rowID, "sec-agy-routing-"):
 				return "sec-agy-routing"
 			case rowID == "row-agy-channel", rowID == "row-agy-channel-update":
 				return "sec-agy-channel"

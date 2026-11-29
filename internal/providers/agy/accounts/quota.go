@@ -104,7 +104,7 @@ func (m *Manager) pollActiveQuota(ctx context.Context) {
 
 // RefreshQuota 刷新单个账号或所有有效账号的额度。
 // id 为空时遍历所有有效账号（跳过 disabled 和 forbidden），账号间增加 0.8~2.5s 随机等待；
-// 单账号刷新与 Warmup 共享操作门闩严格串行化，具备 15s 防抖控制；持有 m.mu 时绝不执行网络调用。
+// 单账号刷新通过操作门闩严格串行化，具备 15s 防抖控制；持有 m.mu 时绝不执行网络调用。
 func (m *Manager) RefreshQuota(ctx context.Context, id string) error {
 	if id == "" {
 		m.mu.Lock()
@@ -151,7 +151,7 @@ func (m *Manager) RefreshQuota(ctx context.Context, id string) error {
 		return ErrAccountGone
 	}
 
-	// 获取操作门闩（串行化同账号的 RefreshQuota 与 Warmup）
+	// 获取操作门闩（串行化同账号的 RefreshQuota）
 	release, err := m.acquireAccountGate(ctx, id)
 	if err != nil {
 		return err
@@ -306,66 +306,22 @@ func (m *Manager) refreshQuota(ctx context.Context, acc Account) error {
 
 	m.applyQuotaResultLocked(idx, res)
 
-	// 普通刷新根据服务端真实 reset 推进把 pending_confirmation / network_unknown 记录推进为确认成功
-	if m.index.Accounts[idx].LastWarmup != nil {
-		lw := m.index.Accounts[idx].LastWarmup
-		if lw.Status == "pending_confirmation" || lw.Status == "network_unknown" {
-			var targetResetTime time.Time
-			if lw.TargetResetAt != "initial" {
-				targetResetTime, _ = time.Parse(time.RFC3339, lw.TargetResetAt)
-			}
-			advanceWarmupConfirmation(lw, res.Groups[quota.GroupGemini+" 7d"], lw.TargetResetAt, targetResetTime, m.opts.Now())
-		}
-	}
-
 	if err := m.saveIndexLocked(); err != nil {
 		m.mu.Unlock()
 		return err
 	}
 	m.mu.Unlock()
 
-	// 6. 自动预热：在开启自动预热且 Gemini 7d 周期已到期（服务端尚未更新）或处于未开始的浮动周期时触发。
-	// 复用本次 Fetch 已有 accessToken、res.ProjectID、res.Candidates，跳过 disabled、forbidden、invalid、On=false、路由覆盖停用及冷却中账号。
-	if m.AutoWarmup() {
-		group := quota.GroupGemini
-		current, hasCurrent := res.Groups[group+" 7d"]
+	return nil
+}
 
-		var trigger bool
-		var targetResetAt string
-		var targetResetTime time.Time
-
-		// 必须服务端明确返回真实可解析的 Gemini 7d 周 reset；缺失时不猜自动周期
-		if hasCurrent && !current.ResetAt.IsZero() && !current.ResetAt.After(now) {
-			trigger = true
-			// 若存在旧快照且旧 reset 尚未到期，则不应触发
-			if old, ok := acc.Quota[group+" 7d"]; ok {
-				if oldReset, err := time.Parse(time.RFC3339, old.ResetAt); err == nil && oldReset.After(now) {
-					trigger = false
-				}
-			}
-			if trigger {
-				targetResetTime = current.ResetAt
-				targetResetAt = targetResetTime.UTC().Format(time.RFC3339)
-			}
-		} else if hasCurrent && isFloatingWeeklyWindow(current, now) {
-			trigger = true
-			targetResetAt = "initial"
-		}
-
-		if trigger {
-			m.mu.Lock()
-			curAcc, curExists := m.findAccountLocked(id)
-			avail, _ := m.effectiveAccountStateLocked(curAcc, now)
-			m.mu.Unlock()
-
-			if curExists && avail {
-				// 执行预热（预热失败不影响额度拉取结果，也不将账号标为 forbidden）
-				_ = m.executeWarmup(ctx, id, qc, accessToken, res.ProjectID, res.Candidates, targetResetAt, targetResetTime)
-			}
+func (m *Manager) findAccountIndexLocked(id string) int {
+	for i, a := range m.index.Accounts {
+		if a.ID == id {
+			return i
 		}
 	}
-
-	return nil
+	return -1
 }
 
 // handleRefreshFailure 处理刷新失败的分支状态持久化与防幽灵校验。

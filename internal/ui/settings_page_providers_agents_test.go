@@ -1873,7 +1873,6 @@ func TestSettingsItemProviderSheet(t *testing.T) {
 		want string
 	}{
 		{id: "row-agy-terminal-login", want: "agy"},
-		{id: "sec-agy-auto-warmup", want: "agy"},
 		{id: "sec-agy-routing-strategy", want: "agy"},
 		{id: "sec-agy-routing-affinity", want: "agy"},
 		{id: "sec-agy-routing-sink", want: "agy"},

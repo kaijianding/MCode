@@ -545,30 +545,6 @@ func (c *Client) AgyRefreshQuota(ctx context.Context, id string) error {
 	return c.agy.RefreshQuota(ctx, id)
 }
 
-// AgyWarmup 对指定账号（或全部有效账号）执行 Gemini 预热。
-func (c *Client) AgyWarmup(ctx context.Context, id string) error {
-	if c.agy == nil {
-		return errors.New("agy accounts are not configured")
-	}
-	return c.agy.Warmup(ctx, id)
-}
-
-// AgyAutoWarmup 获取 AGY 自动预热开关状态。
-func (c *Client) AgyAutoWarmup() (bool, error) {
-	if c.agy == nil {
-		return true, errors.New("agy accounts are not configured")
-	}
-	return c.agy.AutoWarmup(), nil
-}
-
-// AgySetAutoWarmup 设置 AGY 自动预热开关状态。
-func (c *Client) AgySetAutoWarmup(enabled bool) error {
-	if c.agy == nil {
-		return errors.New("agy accounts are not configured")
-	}
-	return c.agy.SetAutoWarmup(enabled)
-}
-
 // AgyDefaultAccountID 获取当前默认生效账号 ID，未配置 agy 时返回空串。
 func (c *Client) AgyDefaultAccountID() string {
 	if c.agy == nil {

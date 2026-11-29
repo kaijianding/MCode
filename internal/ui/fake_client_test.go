@@ -389,17 +389,12 @@ type FakeClient struct {
 		ID    string
 		Patch accounts.UpdatePatch
 	}
-	agyRoutingConfig    multiaccount.Config
-	agyRoutingErr       error
-	agySetRoutingErr    error
-	agySetRoutingCalls  []multiaccount.Config
-	agyRefreshQuotaErr  error
-	agyRefreshCalls     []string
-	agyWarmupErr        error
-	agyWarmupCalls      []string
-	agyAutoWarmup       bool
-	agyAutoWarmupErr    error
-	agySetAutoWarmupErr error
+	agyRoutingConfig   multiaccount.Config
+	agyRoutingErr      error
+	agySetRoutingErr   error
+	agySetRoutingCalls []multiaccount.Config
+	agyRefreshQuotaErr error
+	agyRefreshCalls    []string
 
 	renameCalls []renameCall
 	renameErr   error
@@ -3220,32 +3215,6 @@ func (f *FakeClient) AgyRefreshQuota(ctx context.Context, id string) error {
 	defer f.mu.Unlock()
 	f.agyRefreshCalls = append(f.agyRefreshCalls, id)
 	return f.agyRefreshQuotaErr
-}
-
-// AgyWarmup 模拟执行 Gemini 预热。
-func (f *FakeClient) AgyWarmup(ctx context.Context, id string) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.agyWarmupCalls = append(f.agyWarmupCalls, id)
-	return f.agyWarmupErr
-}
-
-// AgyAutoWarmup 模拟获取自动预热开关状态。
-func (f *FakeClient) AgyAutoWarmup() (bool, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.agyAutoWarmup, f.agyAutoWarmupErr
-}
-
-// AgySetAutoWarmup 模拟设置自动预热开关状态。
-func (f *FakeClient) AgySetAutoWarmup(enabled bool) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.agySetAutoWarmupErr != nil {
-		return f.agySetAutoWarmupErr
-	}
-	f.agyAutoWarmup = enabled
-	return nil
 }
 
 // GitInit 模拟初始化 Git 仓库并记录调用。

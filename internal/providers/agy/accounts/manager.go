@@ -102,16 +102,7 @@ func NewManager(opts Options) (*Manager, error) {
 	return m, nil
 }
 
-// cloneWarmupState 返回 WarmupState 的深拷贝。
-func cloneWarmupState(ws *WarmupState) *WarmupState {
-	if ws == nil {
-		return nil
-	}
-	cloned := *ws
-	return &cloned
-}
-
-// cloneAccountLocked 返回 Account 的深拷贝，防止指针与映射共享竞态。
+// cloneAccount 返回 Account 的深拷贝，防止指针与映射共享竞态。
 func cloneAccount(a Account) Account {
 	cloned := a
 	if a.Quota != nil {
@@ -119,9 +110,6 @@ func cloneAccount(a Account) Account {
 		for k, v := range a.Quota {
 			cloned.Quota[k] = v
 		}
-	}
-	if a.LastWarmup != nil {
-		cloned.LastWarmup = cloneWarmupState(a.LastWarmup)
 	}
 	return cloned
 }
@@ -185,7 +173,7 @@ func (m *Manager) effectiveAccountStateLocked(acc Account, now time.Time) (bool,
 	return true, ""
 }
 
-// acquireAccountGate 获取单账号操作门闩，确保刷新、手动预热与自动预热对同账号严格串行化。
+// acquireAccountGate 获取单账号操作门闩，确保同账号刷新操作严格串行化。
 // 在等待门闩时不持有任何业务互斥锁。
 func (m *Manager) acquireAccountGate(ctx context.Context, id string) (release func(), err error) {
 	for {
@@ -365,26 +353,6 @@ func (m *Manager) SetRouting(c multiaccount.Config) error {
 
 	m.routing.Config = c.Normalize()
 	return m.saveRoutingLocked()
-}
-
-// AutoWarmup 返回当前自动预热开关状态（缺失时默认开启）。
-func (m *Manager) AutoWarmup() bool {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.routing.IsAutoWarmupEnabled()
-}
-
-// SetAutoWarmup 更新自动预热开关状态并原子落盘。
-func (m *Manager) SetAutoWarmup(enabled bool) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	prev := m.routing.AutoWarmup
-	m.routing.AutoWarmup = &enabled
-	if err := m.saveRoutingLocked(); err != nil {
-		m.routing.AutoWarmup = prev
-		return err
-	}
-	return nil
 }
 
 // WriteToken 是给后续额度和刷新任务用的回写入口，带防幽灵校验。

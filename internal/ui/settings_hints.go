@@ -136,7 +136,6 @@ var settingHints = map[string]string{
 	"sec-agy-routing-strategy": "有多个账号时，决定每次请求用哪个账号。",
 	"sec-agy-routing-affinity": "决定同一会话的请求是否一直用同一个账号。",
 	"sec-agy-routing-sink":     "打开后，被限流冷却过的账号恢复后排在最后使用。",
-	"sec-agy-auto-warmup":      "Gemini 周额度到期但没有刷新时，自动发一次请求开启新周期。",
 
 	// Magpie
 	"row-magpie-gateway-enabled": "打开后，智能体和模型列表可以使用这个网关。",

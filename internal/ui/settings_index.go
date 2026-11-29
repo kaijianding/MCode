@@ -404,7 +404,7 @@ func settingsSheetPageFallback(sheet string) string {
 // settingsItemProviderSheet 返回设置项所属供应商面板的 ID。
 func settingsItemProviderSheet(id string) string {
 	switch {
-	case id == "row-agy-browser-login", id == "row-agy-terminal-login", id == "sec-agy-auto-warmup", strings.HasPrefix(id, "sec-agy-routing-"):
+	case id == "row-agy-browser-login", id == "row-agy-terminal-login", strings.HasPrefix(id, "sec-agy-routing-"):
 		return "agy"
 	case id == "row-claude-bin":
 		return "claude"

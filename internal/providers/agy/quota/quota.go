@@ -46,10 +46,9 @@ type Bucket struct {
 
 // Result 包含额度拉取的最终综合结果。
 type Result struct {
-	ProjectID  string
-	Tier       string
-	Groups     map[string]Bucket
-	Candidates []ModelCandidate
+	ProjectID string
+	Tier      string
+	Groups    map[string]Bucket
 }
 
 // 生产主机 cloudcode-pa 的额度接口返回未使用的假数据，daily 主机返回真实用量，所以 daily 主机排在前面（与 antigravity_switch 一致）。
@@ -212,9 +211,8 @@ type fetchModelsResp struct {
 }
 
 type rawModelInfo struct {
-	DisplayName string        `json:"displayName"`
-	QuotaInfo   *rawQuotaInfo `json:"quotaInfo"`
-	QuotaSnake  *rawQuotaInfo `json:"quota_info"`
+	QuotaInfo  *rawQuotaInfo `json:"quotaInfo"`
+	QuotaSnake *rawQuotaInfo `json:"quota_info"`
 }
 
 type rawQuotaInfo struct {
@@ -618,56 +616,11 @@ func (c *Client) Fetch(ctx context.Context, accessToken, projectID string) (Resu
 		}
 	}
 
-	geminiCandidates := FilterGeminiTextCandidates(modelsResp.Models)
-
 	return Result{
-		ProjectID:  projectID,
-		Tier:       tier,
-		Groups:     groups,
-		Candidates: geminiCandidates,
+		ProjectID: projectID,
+		Tier:      tier,
+		Groups:    groups,
 	}, nil
-}
-
-// FetchGeminiCandidates 向 /v1internal:fetchAvailableModels 请求新鲜模型列表并返回合格的 Gemini 文本候选。
-func (c *Client) FetchGeminiCandidates(ctx context.Context, accessToken, projectID string) ([]ModelCandidate, error) {
-	modelsReq := fetchModelsReq{}
-	if projectID != "" {
-		modelsReq.Project = projectID
-	}
-	resp, body, err := c.postJSON(ctx, "/v1internal:fetchAvailableModels", accessToken, modelsReq)
-	if err != nil {
-		return nil, err
-	}
-	if resp.StatusCode == http.StatusUnauthorized {
-		return nil, ErrUnauthorized
-	}
-	if resp.StatusCode == http.StatusForbidden {
-		if projectID != "" {
-			retryReq := fetchModelsReq{}
-			resp, body, err = c.postJSON(ctx, "/v1internal:fetchAvailableModels", accessToken, retryReq)
-			if err != nil {
-				return nil, err
-			}
-			if resp.StatusCode == http.StatusUnauthorized {
-				return nil, ErrUnauthorized
-			}
-			if resp.StatusCode == http.StatusForbidden {
-				return nil, forbiddenResponse(body)
-			}
-		} else {
-			return nil, forbiddenResponse(body)
-		}
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("fetchAvailableModels status %d: %s", resp.StatusCode, string(body))
-	}
-
-	var modelsResp fetchModelsResp
-	if err := json.Unmarshal(body, &modelsResp); err != nil {
-		return nil, fmt.Errorf("unmarshal fetchAvailableModels: %w", err)
-	}
-
-	return FilterGeminiTextCandidates(modelsResp.Models), nil
 }
 
 // 只有明确的账号限制才持久化为 forbidden，普通权限错误不应永久停用账号。

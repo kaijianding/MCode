@@ -240,7 +240,6 @@ section sec-agy-login 添加账号
 row row-agy-browser-login 浏览器授权登录
 section sec-agy-routing 调度
 row sec-agy-routing-sink 冷却后的账号排到最后
-row sec-agy-auto-warmup 到期自动预热
 section sec-agy-strategy 调度策略
 row sec-agy-routing-strategy 调度策略
 section sec-agy-affinity 会话保持模式

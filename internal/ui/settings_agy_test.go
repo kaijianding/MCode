@@ -451,151 +451,7 @@ func TestSettingsAgy_AdoptQuotaFailureVisible(t *testing.T) {
 	}
 }
 
-// 验证顶部“批量预热”与单账号“预热”按钮调用及失败错误提示
-func TestSettingsAgy_WarmupButtonsAndErrorVisible(t *testing.T) {
-	fake := NewFakeClient()
-	acc := accounts.Account{
-		ID:     "acc-warmup-1",
-		Label:  "预热测试账号",
-		Status: accounts.StatusActive,
-		On:     true,
-	}
-	fake.agyAccounts = []accounts.Account{acc}
-	fake.agyWarmupErr = fmt.Errorf("warmup backend error")
-
-	tt, st := openAgySettingsTest(t, fake)
-
-	// 点击批量预热
-	clickWhenSettled(t, tt, "批量预热")
-	waitFor(t, tt, func() bool {
-		st.mu.Lock()
-		defer st.mu.Unlock()
-		return !st.agy.warmupBusy && tt.HasText("批量预热失败: warmup backend error")
-	})
-
-	// 点击单账号预热
-	clickWhenSettled(t, tt, "预热")
-	waitFor(t, tt, func() bool {
-		st.mu.Lock()
-		done := !st.agy.warmupBusyIDs["acc-warmup-1"] && st.agy.warmupRowErr["acc-warmup-1"] != ""
-		st.mu.Unlock()
-		if !done {
-			return false
-		}
-		// 精确匹配整段文本，避免被顶部“批量预热失败: warmup backend error”的子串提前命中。
-		for _, txt := range tt.Texts() {
-			if txt == "预热失败: warmup backend error" {
-				return true
-			}
-		}
-		return false
-	})
-
-	fake.mu.Lock()
-	calls := append([]string(nil), fake.agyWarmupCalls...)
-	fake.mu.Unlock()
-
-	if len(calls) < 2 || calls[0] != "" || calls[1] != "acc-warmup-1" {
-		t.Fatalf("expected warmup calls [\"\", \"acc-warmup-1\"], got: %v", calls)
-	}
-}
-
-// 验证卡片内预热状态展示
-func TestSettingsAgy_WarmupStateDisplay(t *testing.T) {
-	fake := NewFakeClient()
-	acc := accounts.Account{
-		ID:     "acc-warmup-state",
-		Label:  "状态展示账号",
-		Status: accounts.StatusActive,
-		On:     true,
-		LastWarmup: &accounts.WarmupState{
-			Model:  "gemini-2.5-flash",
-			Status: "success",
-		},
-	}
-	fake.agyAccounts = []accounts.Account{acc}
-	tt, _ := openAgySettingsTest(t, fake)
-
-	waitFor(t, tt, func() bool {
-		return tt.HasText("gemini-2.5-flash") && tt.HasText("新周期已生效")
-	})
-}
-
-// 验证设置页自动预热开关切换及错误展示
-func TestSettingsAgy_AutoWarmupSwitch(t *testing.T) {
-	fake := NewFakeClient()
-	fake.agyAutoWarmup = true
-
-	tt, st := openAgySettingsTest(t, fake)
-
-	// 等待加载完成并展示自动预热配置项
-	waitFor(t, tt, func() bool {
-		return tt.HasText("到期自动预热") && tt.HasText("切换到期自动预热")
-	})
-
-	// 切换自动预热开关为关闭
-	st.toggleAgyAutoWarmup(false)
-	waitFor(t, tt, func() bool {
-		st.mu.Lock()
-		defer st.mu.Unlock()
-		return !st.agy.autoWarmup && !st.agy.autoWarmupBusy
-	})
-
-	fake.mu.Lock()
-	if fake.agyAutoWarmup {
-		t.Fatal("expected fake agyAutoWarmup to be false")
-	}
-	fake.mu.Unlock()
-
-	// 模拟切换失败并验证错误提示展示
-	fake.mu.Lock()
-	fake.agySetAutoWarmupErr = fmt.Errorf("disk write failure")
-	fake.mu.Unlock()
-
-	st.toggleAgyAutoWarmup(true)
-	waitFor(t, tt, func() bool {
-		st.mu.Lock()
-		defer st.mu.Unlock()
-		return tt.HasText("保存自动预热配置失败: disk write failure")
-	})
-}
-
-// 验证批量预热与单账号预热按钮在进行中（busy）状态下的文案与禁用表现
-func TestSettingsAgy_WarmupButtonBusyState(t *testing.T) {
-	fake := NewFakeClient()
-	acc := accounts.Account{
-		ID:     "acc-warmup-busy",
-		Label:  "忙碌测试账号",
-		Status: accounts.StatusActive,
-		On:     true,
-	}
-	fake.agyAccounts = []accounts.Account{acc}
-
-	tt, st := openAgySettingsTest(t, fake)
-
-	// 设置单账号预热进行中
-	st.mu.Lock()
-	st.agy.warmupBusyIDs = map[string]bool{"acc-warmup-busy": true}
-	st.agy.warmupBusy = true
-	st.mu.Unlock()
-	tt.Frame()
-
-	// 验证单账号与顶部批量按钮均处于 busy 文案状态
-	waitFor(t, tt, func() bool {
-		return (tt.HasText("预热中…") || tt.HasText("预热中...")) && (tt.HasText("正在预热…") || tt.HasText("正在预热..."))
-	})
-
-	// 验证 busy 状态下按钮禁用，点击不触发新的预热请求
-	_ = tt.Click("正在预热…")
-	_ = tt.Click("预热中…")
-	fake.mu.Lock()
-	if len(fake.agyWarmupCalls) != 0 {
-		t.Fatalf("expected no warmup calls when buttons are busy, got: %v", fake.agyWarmupCalls)
-	}
-	fake.mu.Unlock()
-}
-
-// 重新登录：普通账号卡片提供按钮，复用浏览器登录；系统账号不提供；登录成功后清掉旧的预热失败。
+// 重新登录：普通账号卡片提供按钮，复用浏览器登录；系统账号不提供。
 func TestAgyAccountReloginButton(t *testing.T) {
 	fake := NewFakeClient()
 	acc := accounts.Account{ID: "acc-relogin", Email: "relogin@example.com", Status: accounts.StatusActive, On: true}
@@ -605,17 +461,8 @@ func TestAgyAccountReloginButton(t *testing.T) {
 	}
 	fake.agyDefaultAccountID = accounts.SystemAccountID
 	fake.agyLoginWaitAccount = acc
-	tt, st := openAgySettingsTest(t, fake)
+	tt, _ := openAgySettingsTest(t, fake)
 	waitFor(t, tt, func() bool { return tt.HasText("sys@example.com") && tt.HasText("relogin@example.com") })
-
-	st.mu.Lock()
-	if st.agy.warmupRowErr == nil {
-		st.agy.warmupRowErr = make(map[string]string)
-	}
-	st.agy.warmupRowErr[acc.ID] = "read token file: no such file or directory"
-	st.mu.Unlock()
-	tt.Frame()
-	waitFor(t, tt, func() bool { return tt.HasText("预热失败: read token file") })
 
 	// Tester 按可见文案查找按钮（Key 不参与查找），按钮要落在普通账号卡片里。
 	relogin, ok := tt.Find("重新登录")
@@ -631,12 +478,6 @@ func TestAgyAccountReloginButton(t *testing.T) {
 		fake.mu.Lock()
 		defer fake.mu.Unlock()
 		return fake.agyLoginStartCalls == 1
-	})
-	waitFor(t, tt, func() bool {
-		st.mu.Lock()
-		_, exists := st.agy.warmupRowErr[acc.ID]
-		st.mu.Unlock()
-		return !exists && !tt.HasText("预热失败: read token file")
 	})
 
 	// 系统账号的凭证来自宿主机，不显示重新登录。

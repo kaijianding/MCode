@@ -28,7 +28,6 @@ func TestProviderSheetSectionForRow(t *testing.T) {
 		{"agy 调度策略", "cli", "agy", "sec-agy-routing-strategy", "sec-agy-strategy"},
 		{"agy 会话保持模式", "cli", "agy", "sec-agy-routing-affinity", "sec-agy-affinity"},
 		{"agy 冷却账号", "cli", "agy", "sec-agy-routing-sink", "sec-agy-routing"},
-		{"agy 自动预热", "cli", "agy", "sec-agy-auto-warmup", "sec-agy-routing"},
 		{"agy 浏览器登录", "cli", "agy", "row-agy-browser-login", "sec-agy-accounts"},
 		{"agy 终端登录", "cli", "agy", "row-agy-terminal-login", "sec-agy-advanced-login"},
 		{"未知供应商类型", "unknown", "x", "row-provider-magpie", ""},

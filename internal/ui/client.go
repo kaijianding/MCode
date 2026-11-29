@@ -1312,12 +1312,6 @@ type Client interface {
 	AgySetRouting(cfg multiaccount.Config) error
 	// AgyRefreshQuota 刷新指定账号的额度快照（id 为空表示刷新全部账号）。
 	AgyRefreshQuota(ctx context.Context, id string) error
-	// AgyWarmup 对指定账号（或全部有效账号，id 为空）执行 Gemini 预热。
-	AgyWarmup(ctx context.Context, id string) error
-	// AgyAutoWarmup 获取当前 AGY 自动预热开关状态。
-	AgyAutoWarmup() (bool, error)
-	// AgySetAutoWarmup 设置当前 AGY 自动预热开关状态。
-	AgySetAutoWarmup(enabled bool) error
 	// GitState 获取会话工作目录的 Git 状态（分支、worktree、未提交变更数）。
 	GitState(ctx context.Context, threadID string) (GitState, error)
 	// GitCheckout 在会话工作目录切换到指定分支。

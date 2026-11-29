@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -51,46 +52,47 @@ func TestSystemQuotaCredentialsReadOnly(t *testing.T) {
 	}
 }
 
-func TestQuotaActivatesExpiredWeeklyWindowOnce(t *testing.T) {
+func TestRefreshQuotaDoesNotCallGenerateContent(t *testing.T) {
 	now := time.Now().Truncate(time.Second)
-	serverNow := now
-	var activationCalls atomic.Int32
-	var serverResetAdvanced atomic.Bool
+	var mu sync.Mutex
+	var unexpectedPaths []string
+	var quotaCalls int
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/v1internal:loadCodeAssist":
 			_, _ = w.Write([]byte(`{"cloudaicompanionProject":"mock-pid"}`))
 		case "/v1internal:fetchAvailableModels":
-			data := map[string]any{
+			_ = json.NewEncoder(w).Encode(map[string]any{
 				"models": map[string]any{
 					"gemini-2.5-flash": map[string]any{
-						"displayName": "Gemini 2.5 Flash",
 						"quotaInfo": map[string]any{
 							"remainingFraction": 1.0,
-							"resetTime":         serverNow.Add(time.Hour).Format(time.RFC3339),
+							"resetTime":         now.Add(time.Hour).Format(time.RFC3339),
 						},
 					},
 				},
-			}
-			_ = json.NewEncoder(w).Encode(data)
-		case "/v1internal:generateContent":
-			activationCalls.Add(1)
-			http.Error(w, "temporary failure", http.StatusServiceUnavailable)
+			})
 		case "/v1internal:retrieveUserQuotaSummary":
-			reset := serverNow.Add(-time.Minute)
-			if serverResetAdvanced.Load() {
-				reset = serverNow.Add(7 * 24 * time.Hour)
-			}
+			mu.Lock()
+			quotaCalls++
+			mu.Unlock()
 			_ = json.NewEncoder(w).Encode(map[string]any{"groups": []any{map[string]any{
-				"displayName": quota.GroupGemini, "buckets": []any{map[string]any{
-					"window": "7d", "remainingFraction": 1, "resetTime": reset.Format(time.RFC3339),
+				"displayName": quota.GroupGemini,
+				"buckets": []any{map[string]any{
+					"window":            "7d",
+					"remainingFraction": 1.0,
+					"resetTime":         now.Add(-time.Minute).Format(time.RFC3339),
 				}},
 			}}})
 		default:
-			_, _ = w.Write([]byte(`{}`))
+			mu.Lock()
+			unexpectedPaths = append(unexpectedPaths, r.URL.Path)
+			mu.Unlock()
+			http.Error(w, "unexpected endpoint", http.StatusBadRequest)
 		}
 	}))
 	defer srv.Close()
+
 	m, err := NewManager(Options{
 		DataDir: t.TempDir(), HostHome: t.TempDir(), HTTPClient: srv.Client(),
 		QuotaHosts: []string{srv.URL}, Now: func() time.Time { return now },
@@ -98,55 +100,23 @@ func TestQuotaActivatesExpiredWeeklyWindowOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	id := createTestAccountWithToken(t, m, "weekly@example.com", "valid", "refresh", now.Add(time.Hour))
-	m.mu.Lock()
-	for i := range m.index.Accounts {
-		if m.index.Accounts[i].ID == id {
-			m.index.Accounts[i].QuotaReadAt = now.Add(-time.Hour).Format(time.RFC3339)
-			m.index.Accounts[i].Quota = map[string]QuotaGroup{
-				quota.GroupGemini + " 7d": {UsedPercent: 100, ResetAt: now.Add(-time.Minute).Format(time.RFC3339)},
-			}
-		}
-	}
-	m.mu.Unlock()
-
-	// 第一次刷新：预热失败不丢弃额度拉取结果，额度不应为 stale，预热状态保留错误
+	id := createTestAccountWithToken(t, m, "no-warmup@example.com", "valid", "refresh", now.Add(time.Hour))
 	if err := m.RefreshQuota(context.Background(), id); err != nil {
-		t.Fatalf("quota fetch should succeed even if warmup fails: %v", err)
+		t.Fatalf("RefreshQuota failed: %v", err)
 	}
-	accAfterFail, _ := m.Get(id)
-	if accAfterFail.QuotaStale {
-		t.Fatal("quota should not be stale when quota fetch succeeded")
+	mu.Lock()
+	gotUnexpected := append([]string(nil), unexpectedPaths...)
+	gotQuotaCalls := quotaCalls
+	mu.Unlock()
+	if len(gotUnexpected) != 0 {
+		t.Fatalf("unexpected endpoints requested during RefreshQuota: %v", gotUnexpected)
 	}
-	if accAfterFail.LastWarmup == nil || accAfterFail.LastWarmup.Status != "network_unknown" {
-		t.Fatalf("expected LastWarmup to preserve network_unknown error, got %+v", accAfterFail.LastWarmup)
+	if gotQuotaCalls != 1 {
+		t.Fatalf("expected 1 quota summary call, got %d", gotQuotaCalls)
 	}
-
-	// 推进时钟后再次刷新：网络未决状态绝不盲目重新调用生成，只补查额度
-	now = now.Add(time.Minute)
-	if err := m.RefreshQuota(context.Background(), id); err != nil {
-		t.Fatal(err)
-	}
-	if activationCalls.Load() != 1 {
-		t.Fatalf("network_unknown should not blindly re-generate, got %d calls", activationCalls.Load())
-	}
-
-	// 服务端在后续真实推进周期，普通刷新应将其推进为确认成功
-	serverResetAdvanced.Store(true)
-	now = now.Add(time.Minute)
-	if err := m.RefreshQuota(context.Background(), id); err != nil {
-		t.Fatal(err)
-	}
-	if activationCalls.Load() != 1 {
-		t.Fatalf("successful cycle advance should not re-generate, got %d calls", activationCalls.Load())
-	}
-	acc, _ := m.Get(id)
-	if acc.LastWarmup == nil || acc.LastWarmup.Status != "success" {
-		t.Fatalf("expected LastWarmup to advance to success, got %+v", acc.LastWarmup)
-	}
-	reset, _ := time.Parse(time.RFC3339, acc.Quota[quota.GroupGemini+" 7d"].ResetAt)
-	if !reset.After(now) {
-		t.Fatal("activated window was not reloaded")
+	acc, ok := m.Get(id)
+	if !ok || acc.ProjectID != "mock-pid" || acc.QuotaStale {
+		t.Fatalf("unexpected account state after RefreshQuota: %+v (ok=%v)", acc, ok)
 	}
 }
 
