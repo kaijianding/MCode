@@ -416,8 +416,8 @@ func computeSwarmScene(in sceneInput) swarmScene {
 				rest = append(rest, h)
 			}
 		}
-		// 其余的在两侧之间均衡：哪个角的面板少就放哪一侧，数量相等时先放团队面板对侧；
-		// 团队这一侧从团队面板的对角（顶部）开始放，两侧都满了就留在团队面板里。
+		// 其余的优先放在团队面板所在一侧（主侧）；主侧放不下再放到对侧，
+		// 奇数时多出的那个放在主侧；团队这一侧从团队面板的对角（顶部）开始放，两侧都满了就留在团队面板里。
 		// 窄到放不下两侧时只用团队面板这一侧，从底部往上排。
 		if !fitsBoth {
 			corner := in.teamDock
@@ -447,21 +447,22 @@ func computeSwarmScene(in sceneInput) swarmScene {
 					onHome++
 				}
 			}
+			total := len(placed) + len(rest)
+			homeTarget := total
+			if total > natural {
+				homeTarget = min(natural, (total+1)/2)
+			}
+			awayTarget := min(natural, total-homeTarget)
 			for len(rest) > 0 {
-				if away >= natural && onHome >= natural {
-					break
-				}
 				var corner panelCorner
-				switch {
-				case onHome >= natural:
-					corner = across
-					away++
-				case away >= natural || onHome < away:
+				if onHome < homeTarget {
 					corner = home
 					onHome++
-				default:
+				} else if away < awayTarget {
 					corner = across
 					away++
+				} else {
+					break
 				}
 				h := rest[0]
 				rest = rest[1:]

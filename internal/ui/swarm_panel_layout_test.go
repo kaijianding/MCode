@@ -1,12 +1,19 @@
 package mcodeui
 
-import "testing"
+import (
+	"fmt"
+	"testing"
+)
 
 func testBees(n int) []SwarmBee {
-	names := []string{"Aspen", "Birch", "Cove", "Dune"}
+	names := []string{"Aspen", "Birch", "Cove", "Dune", "Elm", "Fern", "Gale", "Hawk"}
 	bees := make([]SwarmBee, 0, n)
 	for i := 0; i < n; i++ {
-		bees = append(bees, SwarmBee{ThreadID: "h" + names[i], Name: names[i], Status: "running"})
+		name := fmt.Sprintf("Bee%d", i+1)
+		if i < len(names) {
+			name = names[i]
+		}
+		bees = append(bees, SwarmBee{ThreadID: "h" + name, Name: name, Status: "running"})
 	}
 	return bees
 }
@@ -227,38 +234,54 @@ func TestComputeSwarmSceneAutoPopsEachBeeGetsPanel(t *testing.T) {
 		if !ok {
 			t.Fatalf("%s 缺少面板", h.Name)
 		}
-		if slot.corner.side() != panelSideLeading || slot.corner.isTop() {
-			t.Fatalf("%s 应先填团队面板对侧的下角: %+v", h.Name, slot)
+		if slot.corner.side() != panelSideTrailing || !slot.corner.isTop() {
+			t.Fatalf("%s 应先填团队面板同侧上角: %+v", h.Name, slot)
 		}
 	}
-	// 两侧都让出空间，聊天列夹在中间。
-	if sc.reserve.leading == 0 || sc.reserve.trailing == 0 {
-		t.Fatalf("两侧都有面板，reserve = %+v", sc.reserve)
+	// 高度足够时全部放在右侧，左侧不让出空间。
+	if sc.reserve.leading != 0 || sc.reserve.trailing == 0 {
+		t.Fatalf("只应右侧让出空间，reserve = %+v", sc.reserve)
 	}
-	// 同一侧的两个面板从底部向上排：第一个在下角槽位，第二个在上一个槽位。
+	// 同侧三个面板自上而下排开且不重叠：两个独立面板在上角，团队面板在下角。
 	first, _ := sc.restOrigin(autoPanelID(bees[1].ThreadID))
 	second, _ := sc.restOrigin(autoPanelID(bees[2].ThreadID))
-	if !(second.y < first.y) {
-		t.Fatalf("第二个面板应在第一个之上: first=%v second=%v", first, second)
+	team, _ := sc.restOrigin(teamPanelID)
+	if !(first.y < second.y && second.y < team.y) {
+		t.Fatalf("面板应自上而下排列: first=%v second=%v team=%v", first, second, team)
 	}
-	if first.y+sc.layout.height() > sc.layout.paneH {
-		t.Fatalf("面板不应超出底边: %v", first)
+	if team.y+sc.layout.height() > sc.layout.paneH {
+		t.Fatalf("面板不应超出底边: %v", team)
 	}
-	if second.y+sc.layout.height() > first.y {
-		t.Fatalf("两个面板不应重叠: first=%v second=%v h=%v", first, second, sc.layout.height())
+	if first.y+sc.layout.height() > second.y || second.y+sc.layout.height() > team.y {
+		t.Fatalf("同侧面板不应重叠: first=%v second=%v team=%v h=%v", first, second, team, sc.layout.height())
 	}
 }
 
-// TestComputeSwarmSceneFourthPanelGoesToTeamSideTop 验证第四个面板不再在左侧叠第三个，
-// 而是放到团队这一侧的对角（团队在右下时就是右上）。
-func TestComputeSwarmSceneFourthPanelGoesToTeamSideTop(t *testing.T) {
+// TestComputeSwarmSceneSpillsToOppositeSideWhenHomeFull 验证主侧（右侧）按每侧上限
+// 分得名额后，多出的面板溢出到对侧（左侧）。
+func TestComputeSwarmSceneSpillsToOppositeSideWhenHomeFull(t *testing.T) {
 	bees := testBees(4)
-	// paneH 700 时每侧自然槽位是 2：左侧放两个，第四个只能放团队这一侧。
+	// paneH 700 时每侧自然槽位是 2：主侧放 2 个（团队 + 1 个独立面板），其余 2 个放到对侧。
 	sc := computeSwarmScene(sceneInput{
 		paneW: 1400, paneH: 700, composerAreaH: 100,
 		bees: bees, autoPops: true, showsTeam: true, teamDock: cornerBottomTrailing,
 	})
-	for _, h := range bees[1:3] {
+	homeAuto, ok := sc.slots[autoPanelID(bees[1].ThreadID)]
+	if !ok {
+		t.Fatalf("%s 缺少面板", bees[1].Name)
+	}
+	if homeAuto.corner != cornerTopTrailing {
+		t.Fatalf("第二个面板应放到团队这一侧的顶部: %+v", homeAuto)
+	}
+	autoOrigin, _ := sc.restOrigin(autoPanelID(bees[1].ThreadID))
+	teamOrigin, _ := sc.restOrigin(teamPanelID)
+	if !(autoOrigin.y < teamOrigin.y) {
+		t.Fatalf("上面的面板应在团队面板之上: auto=%v team=%v", autoOrigin, teamOrigin)
+	}
+	if autoOrigin.y+sc.layout.height() > teamOrigin.y {
+		t.Fatalf("两个面板不应重叠: auto=%v team=%v h=%v", autoOrigin, teamOrigin, sc.layout.height())
+	}
+	for _, h := range bees[2:] {
 		slot, ok := sc.slots[autoPanelID(h.ThreadID)]
 		if !ok {
 			t.Fatalf("%s 缺少面板", h.Name)
@@ -266,21 +289,6 @@ func TestComputeSwarmSceneFourthPanelGoesToTeamSideTop(t *testing.T) {
 		if slot.corner.side() != panelSideLeading {
 			t.Fatalf("%s 应在团队面板对侧: %+v", h.Name, slot)
 		}
-	}
-	fourth, ok := sc.slots[autoPanelID(bees[3].ThreadID)]
-	if !ok {
-		t.Fatalf("%s 缺少面板", bees[3].Name)
-	}
-	if fourth.corner != cornerTopTrailing {
-		t.Fatalf("第四个面板应放到团队这一侧的顶部: %+v", fourth)
-	}
-	autoOrigin, _ := sc.restOrigin(autoPanelID(bees[3].ThreadID))
-	teamOrigin, _ := sc.restOrigin(teamPanelID)
-	if !(autoOrigin.y < teamOrigin.y) {
-		t.Fatalf("上面的面板应在团队面板之上: auto=%v team=%v", autoOrigin, teamOrigin)
-	}
-	if autoOrigin.y+sc.layout.height() > teamOrigin.y {
-		t.Fatalf("两个面板不应重叠: auto=%v team=%v h=%v", autoOrigin, teamOrigin, sc.layout.height())
 	}
 }
 
@@ -331,13 +339,13 @@ func TestPanelDockCornerKeepsWithinSlack(t *testing.T) {
 }
 
 func TestReorderedPanelsSwapsOnFullSide(t *testing.T) {
-	bees := testBees(3)
+	bees := testBees(4)
 	in := sceneInput{
 		paneW: 1400, paneH: 700, composerAreaH: 100,
 		bees: bees, autoPops: true, showsTeam: true, teamDock: cornerBottomTrailing,
 	}
 	sc := computeSwarmScene(in)
-	a, b := autoPanelID(bees[1].ThreadID), autoPanelID(bees[2].ThreadID)
+	a, b := autoPanelID(bees[2].ThreadID), autoPanelID(bees[3].ThreadID)
 	// 左侧共两个槽，a 在底部（槽 1）、b 在顶部（槽 0）。把 a 拖到顶部槽：与 b 互换。
 	corners, order := reorderedPanels(sc, a, panelPoint{x: sc.docks.topLeading.x, y: sc.docks.topLeading.y}, cornerBottomLeading, nil)
 	if !corners[a].isTop() || corners[b].isTop() {
@@ -360,7 +368,7 @@ func testSceneWithAutoPanels(bees int, in sceneInput) swarmScene {
 // TestPanelStackHeightSplitsBySideCount 验证面板最高只能到“该侧可用高度按实际面板数平分”，
 // 而不是按槽位间距推算出的叠放深度。
 func TestPanelStackHeightSplitsBySideCount(t *testing.T) {
-	// 宽主区域每侧 3 个槽位：团队面板占右下，两个子代理面板占上方相邻的两个槽位。
+	// 宽主区域每侧 3 个槽位：4 只子代理时两侧各 2 个面板，左侧两个子代理面板占相邻槽位。
 	wide := sceneInput{paneW: 1400, paneH: 1000, composerAreaH: 100}
 	// 窄主区域只能放在同一侧：3 个面板排满该侧。
 	narrow := sceneInput{paneW: 800, paneH: 1200, composerAreaH: 100}
@@ -371,7 +379,7 @@ func TestPanelStackHeightSplitsBySideCount(t *testing.T) {
 		depth int
 	}{
 		{"单面板", wide, 1, 1},
-		{"同侧2面板占相邻槽位", wide, 3, 2},
+		{"同侧2面板占相邻槽位", wide, 4, 2},
 		{"同侧3面板", narrow, 3, 3},
 	}
 	for _, c := range cases {
@@ -408,7 +416,7 @@ func withPrefHeight(in sceneInput, h float32) sceneInput {
 // TestPanelStackStaysAdjacentAtMaxHeight 验证同侧两个面板拖到最高时首尾相接、互不重叠，
 // 且都留在停靠范围内。
 func TestPanelStackStaysAdjacentAtMaxHeight(t *testing.T) {
-	sc := testSceneWithAutoPanels(3, withPrefHeight(sceneInput{paneW: 1400, paneH: 1000, composerAreaH: 100}, 5000))
+	sc := testSceneWithAutoPanels(4, withPrefHeight(sceneInput{paneW: 1400, paneH: 1000, composerAreaH: 100}, 5000))
 	h := sc.layout.height()
 	top, bottom := sc.docks.topLeading.y, sc.docks.bottomLeading.y
 	// 左侧两个面板：名次 0 在上、1 在下。
@@ -449,5 +457,78 @@ func TestComputeSwarmSceneBottomDockStaysAboveReservedHeight(t *testing.T) {
 	}
 	if bottom := origin.y + sc.layout.height(); bottom > paneH-panelBottomMargin {
 		t.Fatalf("停靠面板底边 %v 越过可用高度 %v 的底边距 %v", bottom, paneH, panelBottomMargin)
+	}
+}
+
+func TestComputeSwarmSceneFillsTrailingSideFirst(t *testing.T) {
+	sc := computeSwarmScene(sceneInput{
+		paneW: 1400, paneH: 900, composerAreaH: 100,
+		bees: testBees(3), autoPops: true, showsTeam: true, teamDock: cornerBottomTrailing,
+	})
+	if len(sc.slots) != 3 {
+		t.Fatalf("总面板数 = %d, want 3", len(sc.slots))
+	}
+	for id, slot := range sc.slots {
+		if slot.corner.side() != panelSideTrailing {
+			t.Fatalf("%s 应在右侧: %+v", id, slot)
+		}
+	}
+	if sc.reserve.leading != 0 {
+		t.Fatalf("左侧不应让出空间，reserve.leading = %v", sc.reserve.leading)
+	}
+}
+
+func TestComputeSwarmSceneOddExtraGoesTrailing(t *testing.T) {
+	countSides := func(sc swarmScene) (trailing, leading int) {
+		for _, slot := range sc.slots {
+			if slot.corner.side() == panelSideTrailing {
+				trailing++
+			} else {
+				leading++
+			}
+		}
+		return trailing, leading
+	}
+
+	sc5 := computeSwarmScene(sceneInput{
+		paneW: 1400, paneH: 900, composerAreaH: 100,
+		bees: testBees(5), autoPops: true, showsTeam: true, teamDock: cornerBottomTrailing,
+	})
+	trailing, leading := countSides(sc5)
+	if trailing != 3 || leading != 2 {
+		t.Fatalf("5 个面板时应右 3 左 2，got trailing=%d leading=%d", trailing, leading)
+	}
+
+	sc4 := computeSwarmScene(sceneInput{
+		paneW: 1400, paneH: 900, composerAreaH: 100,
+		bees: testBees(4), autoPops: true, showsTeam: true, teamDock: cornerBottomTrailing,
+	})
+	trailing, leading = countSides(sc4)
+	if trailing != 2 || leading != 2 {
+		t.Fatalf("4 个面板时应右 2 左 2，got trailing=%d leading=%d", trailing, leading)
+	}
+}
+
+func TestComputeSwarmSceneOverflowFoldsIntoTeamPanel(t *testing.T) {
+	bees := testBees(8)
+	sc := computeSwarmScene(sceneInput{
+		paneW: 1400, paneH: 900, composerAreaH: 100,
+		bees: bees, autoPops: true, showsTeam: true, teamDock: cornerBottomTrailing,
+	})
+	const wantNatural = 3
+	if got := len(sc.autoBees); got != 2*wantNatural-1 {
+		t.Fatalf("独立面板数 = %d, want %d", got, 2*wantNatural-1)
+	}
+	if len(sc.teamBees) != 3 {
+		t.Fatalf("超出两侧上限的子代理应折叠回团队面板，teamBees = %+v", sc.teamBees)
+	}
+	inTeam := map[string]bool{}
+	for _, b := range sc.teamBees {
+		inTeam[b.ThreadID] = true
+	}
+	for _, idx := range []int{0, 6, 7} {
+		if !inTeam[bees[idx].ThreadID] {
+			t.Fatalf("%s 应留在团队面板里: %+v", bees[idx].ThreadID, sc.teamBees)
+		}
 	}
 }

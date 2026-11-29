@@ -232,9 +232,9 @@ func withFloatSettings(t *testing.T, s *chatState, mutate func(*SettingsState)) 
 	return st
 }
 
-// TestRenderSwarmBeeFloats_AutoPopsSplitsPanels 验证“自动弹出子代理面板”开启后，第二个子代理有自己的面板，
-// 左右两侧都让出宽度。
-func TestRenderSwarmBeeFloats_AutoPopsSplitsPanels(t *testing.T) {
+// TestRenderSwarmBeeFloats_AutoPopsKeepsPanelsOnTrailingSide 验证自动弹出开启后第二个子代理有自己的面板，
+// 右侧放得下时两个面板都停在右侧，只有右侧让出宽度。
+func TestRenderSwarmBeeFloats_AutoPopsKeepsPanelsOnTrailingSide(t *testing.T) {
 	s := newFloatTestState(t)
 	withFloatSettings(t, s, func(st *SettingsState) { st.cfg.Orchestration.AutoPopsBees = true })
 
@@ -243,8 +243,8 @@ func TestRenderSwarmBeeFloats_AutoPopsSplitsPanels(t *testing.T) {
 		reserve = swarmFloatReserve(c, s)
 		renderSwarmBeeFloats(c, s)
 	}, 1800, 900)
-	if reserve.leading == 0 || reserve.trailing == 0 {
-		t.Fatalf("两侧都有面板，reserve = %+v", reserve)
+	if reserve.leading != 0 || reserve.trailing == 0 {
+		t.Fatalf("面板应都在右侧，reserve = %+v", reserve)
 	}
 	// 团队面板只留第一个子代理（Birch），Isle 单独成面板，两者的名字同时可见。
 	if !tt.HasText("Birch") || !tt.HasText("Isle") {
