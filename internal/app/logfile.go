@@ -98,3 +98,9 @@ func openLogFile(dataDir string) (io.WriteCloser, string, error) {
 	logFilePath = path
 	return f, path, nil
 }
+
+// logWriter 先写日志文件再写 stderr，整体经过 redactWriter 脱敏。
+func logWriter(file, stderr io.Writer) io.Writer {
+	// Windows GUI 进程没有有效的 stderr，而 io.MultiWriter 遇到错误就会停止，文件必须在前。
+	return redactWriter{io.MultiWriter(file, stderr)}
+}

@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -27,6 +28,9 @@ const (
 	appServerEvictSlow = "evict-slow"
 	// appServerInterrupt 在 turn/start 应答后挂起，等 turn/interrupt 才结束该轮。
 	appServerInterrupt = "interrupt"
+	// appServerInterruptChild 在收到含 SPAWN 的 turn/start 时派生长期子进程并挂起，
+	// 收到 turn/interrupt 时仅回 turn/completed 而不杀子进程。
+	appServerInterruptChild = "interrupt-child"
 	// appServerSlash 支持 thread/compact/start 与 review/start，普通轮次推 PLAIN 文本。
 	appServerSlash = "slash"
 	// appServerCompactWithoutStart 的 compact 只推文本与 turn/completed，不发 turn/started。
@@ -37,9 +41,10 @@ const (
 )
 
 type codexAppServerConfig struct {
-	Mode     string `json:"mode"`
-	LogPath  string `json:"logPath,omitempty"`
-	PlanPath string `json:"planPath,omitempty"`
+	Mode         string `json:"mode"`
+	LogPath      string `json:"logPath,omitempty"`
+	PlanPath     string `json:"planPath,omitempty"`
+	ChildPIDPath string `json:"childPidPath,omitempty"`
 }
 
 // codexAppServerCommand 返回以给定模式运行假 app-server 的测试二进制，logPath 非空时记录收到的每条请求。
@@ -48,6 +53,11 @@ func codexAppServerCommand(ctx context.Context, mode, logPath string) *exec.Cmd 
 	if mode == appServerPlan {
 		config.PlanPath, _ = filepath.Abs("testdata/plan_items.jsonl")
 	}
+	return codexAppServerCommandWithConfig(ctx, config)
+}
+
+// codexAppServerCommandWithConfig 按完整配置启动假 app-server 测试子进程。
+func codexAppServerCommandWithConfig(ctx context.Context, config codexAppServerConfig) *exec.Cmd {
 	cfg, _ := json.Marshal(config)
 	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestCodexAppServerProcess$")
 	cmd.Env = append(os.Environ(), "MCODE_CODEX_APPSERVER="+string(cfg))
@@ -57,6 +67,10 @@ func codexAppServerCommand(ctx context.Context, mode, logPath string) *exec.Cmd 
 // TestCodexAppServerProcess 在设置了 MCODE_CODEX_APPSERVER 时扮演假 app-server，否则立即返回。
 func TestCodexAppServerProcess(t *testing.T) {
 	_ = t
+	if os.Getenv("MCODE_CODEX_APPSERVER_CHILD") == "1" {
+		time.Sleep(60 * time.Second)
+		os.Exit(0)
+	}
 	raw := os.Getenv("MCODE_CODEX_APPSERVER")
 	if raw == "" {
 		return
@@ -130,8 +144,32 @@ func TestCodexAppServerProcess(t *testing.T) {
 				fmt.Fprintln(os.Stdout, "second bad line")
 				fmt.Fprintln(os.Stdout, "third bad line")
 			}
-			response(id, map[string]any{"turn": map[string]any{"id": "turn_mock_abc"}})
 			params, _ := msg["params"].(map[string]any)
+			input, _ := params["input"].([]any)
+			text := ""
+			if len(input) > 0 {
+				if first, ok := input[0].(map[string]any); ok {
+					text, _ = first["text"].(string)
+				}
+			}
+			if cfg.Mode == appServerInterruptChild && strings.Contains(text, "SPAWN") {
+				child := exec.Command(os.Args[0], "-test.run=^TestCodexAppServerProcess$")
+				child.Env = append(os.Environ(), "MCODE_CODEX_APPSERVER_CHILD=1")
+				if err := child.Start(); err != nil {
+					os.Exit(2)
+				}
+				if cfg.ChildPIDPath != "" {
+					tmp := cfg.ChildPIDPath + ".tmp"
+					if err := os.WriteFile(tmp, []byte(strconv.Itoa(child.Process.Pid)), 0o644); err != nil {
+						os.Exit(2)
+					}
+					if err := os.Rename(tmp, cfg.ChildPIDPath); err != nil {
+						os.Exit(2)
+					}
+				}
+				go func() { _ = child.Wait() }()
+			}
+			response(id, map[string]any{"turn": map[string]any{"id": "turn_mock_abc"}})
 			if cfg.Mode == appServerPlan {
 				mode, _ := params["collaborationMode"].(map[string]any)
 				if mode["mode"] == "plan" {
@@ -146,16 +184,13 @@ func TestCodexAppServerProcess(t *testing.T) {
 					continue
 				}
 			}
-			input, _ := params["input"].([]any)
-			text := ""
-			if len(input) > 0 {
-				if first, ok := input[0].(map[string]any); ok {
-					text, _ = first["text"].(string)
-				}
-			}
 			switch cfg.Mode {
 			case appServerSteer, appServerInterrupt:
 				continue
+			case appServerInterruptChild:
+				if strings.Contains(text, "SPAWN") {
+					continue
+				}
 			case appServerEvictSlow:
 				time.Sleep(time.Second)
 			case appServerSlow:

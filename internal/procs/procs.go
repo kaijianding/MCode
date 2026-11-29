@@ -214,8 +214,11 @@ func collectDescendants(rootPID int, table []Proc) []Proc {
 // 这样能排除会话开始时就已存在的常驻子进程（MCP server 等）以及它们的后代。
 func selectSubtreeRoots(table, descendants []Proc, since time.Time) []Proc {
 	threshold := since.Add(-startSlack)
-	byPID := make(map[int]Proc, len(table))
-	for _, p := range table {
+	// 只在后代集合内查找父进程：rootPID 可能刚随本轮启动（在 startSlack 窗口内），
+	// 但它不在 descendants 中，若查整张表会误把它的直接子进程当作「父进程也是待杀子树根」而跳过。
+	_ = table
+	byPID := make(map[int]Proc, len(descendants))
+	for _, p := range descendants {
 		byPID[p.PID] = p
 	}
 	roots := make([]Proc, 0, 4)

@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"mcode/internal/harness"
+	"mcode/internal/providers/claude"
+	"mcode/internal/providers/codex"
 	"mcode/internal/remote/wire"
 	"mcode/internal/store"
 	"mcode/internal/testenv"
@@ -58,12 +60,12 @@ func TestThreadAgent_ProvidersListWithModels(t *testing.T) {
 			}
 			hasDefault := false
 			for _, m := range p.Models {
-				if m.ID == "gpt-5.5" && m.IsDefault {
+				if m.IsDefault {
 					hasDefault = true
 				}
 			}
 			if !hasDefault {
-				t.Errorf("expected codex to have default model gpt-5.5")
+				t.Errorf("expected codex to have a default model")
 			}
 		case "memory":
 			foundMemory = true
@@ -80,6 +82,8 @@ func TestThreadAgent_ProvidersListWithModels(t *testing.T) {
 
 // 2. create 指定模型
 func TestThreadAgent_CreateWithSpecifiedModel(t *testing.T) {
+	t.Cleanup(claude.ResetCatalogCacheForTest())
+	t.Cleanup(codex.ResetCatalogCacheForTest())
 	hub := NewStreamHub(StreamHubOptions{Interval: 5 * time.Millisecond})
 	defer hub.Close()
 

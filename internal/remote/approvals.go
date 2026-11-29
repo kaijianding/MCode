@@ -216,19 +216,23 @@ func (a *threadApprover) Interact(ctx context.Context, req harness.ApprovalReque
 		return deny, errors.New("turn is no longer active")
 	}
 
-	// 只读档 Swarm helper 会话自动拒绝除提问外的所有写操作/审批，不向前端分发；
-	// 只读类请求（ReadOnly）、只读 shell 命令（ls、grep、wc 等）与 mcode 自带只读 MCP 工具不改动任何东西，非敏感时直接放行。
+	// 只读档对所有线程生效：自动放行非敏感的只读操作（ReadOnly 工具、只读 shell 命令与 mcode 自带只读 MCP 工具），
+	// 其余除提问外的写操作与审批一律自动拒绝，不向前端分发；提问类请求仍照常分发。
 	// 判定必须用输入里的真实命令：Summary 是 provider 拼接出的展示串（如 `Bash {"command":…}`），取首词必然判否。
-	if (td.isHelper || td.parentThreadID != "") && td.summary.RuntimeMode == string(harness.ModeReadOnly) {
+	if td.summary.RuntimeMode == string(harness.ModeReadOnly) {
 		if readOnlyAutoAllow(kind, req) {
 			a.b.mu.Unlock()
 			return harness.ApprovalResponse{Decision: harness.DecisionAllow}, nil
 		}
 		if kind != harness.RequestKindQuestion {
+			feedback := "只读模式不允许写操作"
+			if td.isHelper || td.parentThreadID != "" {
+				feedback = "只读档子代理不允许写操作"
+			}
 			a.b.mu.Unlock()
 			return harness.ApprovalResponse{
 				Decision:   harness.DecisionDeny,
-				Feedback:   "只读档子代理不允许写操作",
+				Feedback:   feedback,
 				AutoDenied: true,
 			}, nil
 		}

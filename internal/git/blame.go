@@ -39,6 +39,7 @@ func (r *Runner) Blame(ctx context.Context, root, path, rev string) ([]BlameLine
 	var result []BlameLine
 	var current BlameLine
 	for _, line := range strings.Split(string(out), "\n") {
+		line = strings.TrimSuffix(line, "\r")
 		if strings.HasPrefix(line, "\t") {
 			current.Text = line[1:]
 			if strings.Trim(current.SHA, "0") == "" {

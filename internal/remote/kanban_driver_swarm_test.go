@@ -7,6 +7,8 @@ import (
 
 	"mcode/internal/harness"
 	"mcode/internal/kanban"
+	"mcode/internal/providers/claude"
+	"mcode/internal/providers/codex"
 	"mcode/internal/remote/wire"
 )
 
@@ -69,6 +71,8 @@ func TestStartSession_ProviderModelEffortOverride(t *testing.T) {
 
 // Provider 非空而 Model 为空时使用该 provider 的默认模型；无 Lead 时同样生效。
 func TestStartSession_ProviderWithoutModelUsesDefault(t *testing.T) {
+	t.Cleanup(claude.ResetCatalogCacheForTest())
+	t.Cleanup(codex.ResetCatalogCacheForTest())
 	ctx := context.Background()
 	hub := NewStreamHub(StreamHubOptions{Interval: 5 * time.Millisecond})
 	defer hub.Close()

@@ -3634,3 +3634,187 @@ func TestInteractiveBeeQuestionNotAutoAnswered(t *testing.T) {
 		t.Fatalf("普通 bee 应返回固定答复 %q，实际: %v", wantFixedResponse, answers)
 	}
 }
+
+// TestReadOnlyMainThreadAutoDeniesWrites 覆盖：主线程在只读档（readonly）下自动拒绝写文件与写命令，
+// 自动放行只读命令，仍将提问请求分发给前端；同一主线程在 supervised 下写请求仍正常分发给前端。
+func TestReadOnlyMainThreadAutoDeniesWrites(t *testing.T) {
+	t.Run("readonly", func(t *testing.T) {
+		hub := NewStreamHub(StreamHubOptions{Interval: 5 * time.Millisecond})
+		defer hub.Close()
+		backend := NewMemoryBackend(hub)
+		defer backend.Close()
+
+		ctx := context.Background()
+		threadID := "00000000-0000-0000-0000-0000000001b1"
+		backend.AddThread(wire.ThreadSummary{
+			ID:          threadID,
+			Title:       "Read-only Main Thread",
+			RuntimeMode: string(harness.ModeReadOnly),
+		}, nil)
+
+		var (
+			writeFileResp harness.ApprovalResponse
+			writeFileErr  error
+			writeCmdResp  harness.ApprovalResponse
+			writeCmdErr   error
+			readCmdResp   harness.ApprovalResponse
+			readCmdErr    error
+			questionSeen  bool
+
+			notifyMu            sync.Mutex
+			questionPhase       bool
+			questionNotif       bool
+			nonQuestionNotified bool
+		)
+
+		doneCh := make(chan struct{})
+		mock := &mockHarness{
+			runFunc: func(runCtx context.Context, turn harness.Turn, emit func(harness.Event)) error {
+				defer close(doneCh)
+				ia, ok := turn.Approver.(harness.Interactor)
+				if !ok {
+					t.Error("turn approver should implement harness.Interactor")
+					return nil
+				}
+
+				writeFileResp, writeFileErr = ia.Interact(runCtx, harness.ApprovalRequest{
+					ToolName: "write",
+					Kind:     harness.RequestKindFileChange,
+					Summary:  "write /workspace/a.txt",
+				})
+				writeCmdResp, writeCmdErr = ia.Interact(runCtx, harness.ApprovalRequest{
+					ToolName: "bash",
+					Kind:     harness.RequestKindCommand,
+					Input:    json.RawMessage(`{"command":"echo x > f.txt"}`),
+					Summary:  `Bash {"command":"echo x > f.txt"}`,
+				})
+				readCmdResp, readCmdErr = ia.Interact(runCtx, harness.ApprovalRequest{
+					ToolName: "bash",
+					Kind:     harness.RequestKindCommand,
+					Input:    json.RawMessage(`{"command":"ls -la"}`),
+					Summary:  `Bash {"command":"ls -la"}`,
+				})
+
+				notifyMu.Lock()
+				questionPhase = true
+				notifyMu.Unlock()
+
+				qCtx, cancel := context.WithTimeout(runCtx, 200*time.Millisecond)
+				defer cancel()
+				qDone := make(chan struct{})
+				go func() {
+					defer close(qDone)
+					_, _ = ia.Interact(qCtx, harness.ApprovalRequest{
+						ToolID:   "call_ro_main_question",
+						ToolName: "AskUserQuestion",
+						Kind:     harness.RequestKindQuestion,
+						Questions: []harness.Question{{
+							ID:     "q1",
+							Prompt: "继续吗？",
+						}},
+					})
+				}()
+				for i := 0; i < 40; i++ {
+					if res, err := backend.ListRequests(runCtx, threadID); err == nil && len(res.Requests) > 0 {
+						questionSeen = true
+						break
+					}
+					time.Sleep(5 * time.Millisecond)
+				}
+				<-qDone
+				return nil
+			},
+		}
+		backend.SetHarness(mock, "/workspace", harness.ModeAgent)
+
+		conn := newMockStreamConn()
+		conn.notifyFn = func(method string, params any) error {
+			if method == "requests.changed" {
+				notifyMu.Lock()
+				if questionPhase {
+					questionNotif = true
+				} else {
+					nonQuestionNotified = true
+				}
+				notifyMu.Unlock()
+			}
+			return nil
+		}
+		if _, err := backend.Subscribe(ctx, conn, wire.SubscribeParams{ThreadID: threadID}); err != nil {
+			t.Fatalf("Subscribe failed: %v", err)
+		}
+
+		if _, err := backend.SendMessage(ctx, wire.SendMessageParams{
+			ThreadID: threadID,
+			Text:     "检查仓库",
+			ActionID: newUUID(),
+		}); err != nil {
+			t.Fatalf("SendMessage failed: %v", err)
+		}
+
+		select {
+		case <-doneCh:
+		case <-time.After(2 * time.Second):
+			t.Fatal("turn execution timed out")
+		}
+		waitThreadIdle(t, backend, ctx, threadID)
+
+		if writeFileErr != nil {
+			t.Fatalf("写文件 Interact 不应返回错误: %v", writeFileErr)
+		}
+		if writeFileResp.Decision != harness.DecisionDeny || !writeFileResp.AutoDenied || writeFileResp.Feedback != "只读模式不允许写操作" {
+			t.Errorf("写文件请求应被自动拒绝且带主线程文案，得到 %+v", writeFileResp)
+		}
+
+		if writeCmdErr != nil {
+			t.Fatalf("写命令 Interact 不应返回错误: %v", writeCmdErr)
+		}
+		if writeCmdResp.Decision != harness.DecisionDeny || !writeCmdResp.AutoDenied || writeCmdResp.Feedback != "只读模式不允许写操作" {
+			t.Errorf("写命令请求应被自动拒绝且带主线程文案，得到 %+v", writeCmdResp)
+		}
+
+		if readCmdErr != nil {
+			t.Fatalf("只读命令 Interact 不应返回错误: %v", readCmdErr)
+		}
+		if readCmdResp.Decision != harness.DecisionAllow {
+			t.Errorf("只读命令应自动放行，得到 %+v", readCmdResp)
+		}
+
+		notifyMu.Lock()
+		gotNonQuestionNotif := nonQuestionNotified
+		gotQuestionNotif := questionNotif
+		notifyMu.Unlock()
+		if gotNonQuestionNotif {
+			t.Error("只读主线程自动放行与自动拒绝均不应向前端推送非提问审批")
+		}
+		if !questionSeen || !gotQuestionNotif {
+			t.Errorf("只读主线程提问请求应分发给前端: questionSeen=%v, questionNotif=%v", questionSeen, gotQuestionNotif)
+		}
+	})
+
+	t.Run("supervised_still_prompts", func(t *testing.T) {
+		hub := NewStreamHub(StreamHubOptions{Interval: 5 * time.Millisecond})
+		defer hub.Close()
+		backend := NewMemoryBackend(hub)
+		defer backend.Close()
+
+		threadID := "00000000-0000-0000-0000-0000000001b2"
+		probe := probeApprovalSummary(t, backend, wire.ThreadSummary{
+			ID:          threadID,
+			Title:       "Supervised Main Thread",
+			RuntimeMode: string(harness.ModeSupervised),
+		}, harness.ModeSupervised, harness.ApprovalRequest{
+			ToolID:   "call_supervised_write",
+			ToolName: "write",
+			Kind:     harness.RequestKindFileChange,
+			Summary:  "write /workspace/a.txt",
+		}, 150*time.Millisecond)
+
+		if probe.decision == harness.DecisionAllow {
+			t.Fatal("supervised 下主线程写请求不应自动放行")
+		}
+		if !probe.pendingSeen {
+			t.Fatal("supervised 下主线程写请求应分发给前端")
+		}
+	})
+}

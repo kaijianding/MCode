@@ -21,8 +21,8 @@ type FileDiff struct {
 	// 延迟解析：单文件补丁超过阈值时不再拆分 Hunk，仅保留原文与增删行数，见 ExpandDeferred
 	IsDeferred    bool   // 是否为延迟解析的大文件补丁
 	DeferredPatch string // 延迟解析时保存的单文件原始补丁文本
-	Additions     int    // 延迟解析时统计的新增行数
-	Deletions     int    // 延迟解析时统计的删除行数
+	Additions     int    // 统计的新增行数
+	Deletions     int    // 统计的删除行数
 }
 
 // Hunk 表示文件 diff 中的一个差异块。
@@ -366,11 +366,11 @@ func parseUnifiedDiff(data []byte, deferLarge bool) ([]FileDiff, error) {
 			}
 		}
 
+		current.Additions = fileAdditions
+		current.Deletions = fileDeletions
 		if current.IsDeferred {
 			current.Hunks = []Hunk{}
 			current.DeferredPatch = strings.Join(fileLines, "\n")
-			current.Additions = fileAdditions
-			current.Deletions = fileDeletions
 		}
 
 		diffs = append(diffs, *current)

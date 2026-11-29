@@ -143,14 +143,14 @@ func TestBuildArgs(t *testing.T) {
 			},
 		},
 		{
-			name: "ModeReadOnly映射为plan",
+			name: "ModeReadOnly映射为default",
 			turn: harness.Turn{
 				Mode: harness.ModeReadOnly,
 			},
 			wantArgs: []string{
 				"-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--disallowed-tools", "Agent,Task",
 				"--append-system-prompt", planModeHint, "--system-prompt-snapshot", "off",
-				"--permission-mode", "plan",
+				"--permission-mode", "default",
 			},
 		},
 		{

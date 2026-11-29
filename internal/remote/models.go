@@ -566,6 +566,51 @@ func enrichMagpieRows(provider string, rows, base []wire.ProviderModel) []wire.P
 	return result
 }
 
+func codexDefaultModelID(cached []codex.Model) string {
+	for _, m := range cached {
+		if m.IsDefault {
+			return m.ID
+		}
+	}
+	for _, m := range cached {
+		if m.ID == "gpt-5.5" {
+			return m.ID
+		}
+	}
+	if len(cached) > 0 {
+		return cached[0].ID
+	}
+	return ""
+}
+
+func codexProviderModels(cached []codex.Model) []wire.ProviderModel {
+	res := make([]wire.ProviderModel, len(cached))
+	defaultID := codexDefaultModelID(cached)
+	for i, m := range cached {
+		name := m.DisplayName
+		if name == "" {
+			name = m.ID
+		}
+		var defEffort *string
+		if m.DefaultEffort != "" {
+			de := m.DefaultEffort
+			defEffort = &de
+		}
+		efforts := make([]string, len(m.Efforts))
+		copy(efforts, m.Efforts)
+
+		res[i] = wire.ProviderModel{
+			ID:            m.ID,
+			Name:          name,
+			Efforts:       efforts,
+			DefaultEffort: defEffort,
+			IsDefault:     m.ID == defaultID,
+			SupportsFast:  m.SupportsFast,
+		}
+	}
+	return res
+}
+
 func nativeProviderModels(provider string) []wire.ProviderModel {
 	var src []wire.ProviderModel
 	switch provider {
@@ -573,42 +618,7 @@ func nativeProviderModels(provider string) []wire.ProviderModel {
 		src = mergedClaudeModels(claude.CachedModels())
 	case "codex":
 		if cached := codex.CachedModels(); len(cached) > 0 {
-			res := make([]wire.ProviderModel, len(cached))
-			hasGpt55 := false
-			for _, m := range cached {
-				if m.ID == "gpt-5.5" {
-					hasGpt55 = true
-					break
-				}
-			}
-			defaultID := "gpt-5.5"
-			if !hasGpt55 {
-				defaultID = cached[0].ID
-			}
-
-			for i, m := range cached {
-				name := m.DisplayName
-				if name == "" {
-					name = m.ID
-				}
-				var defEffort *string
-				if m.DefaultEffort != "" {
-					de := m.DefaultEffort
-					defEffort = &de
-				}
-				efforts := make([]string, len(m.Efforts))
-				copy(efforts, m.Efforts)
-
-				res[i] = wire.ProviderModel{
-					ID:            m.ID,
-					Name:          name,
-					Efforts:       efforts,
-					DefaultEffort: defEffort,
-					IsDefault:     m.ID == defaultID,
-					SupportsFast:  m.SupportsFast,
-				}
-			}
-			return res
+			return codexProviderModels(cached)
 		}
 		// 未探测到目录时保持空切片，不再回退到静态 codexModels。
 		return []wire.ProviderModel{}

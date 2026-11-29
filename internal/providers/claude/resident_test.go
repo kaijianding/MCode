@@ -1098,8 +1098,8 @@ func TestResident_HotSwitchesSettingsWithoutRestart(t *testing.T) {
 	if countFrames(frames, "apply_flag_settings") != 1 || !strings.Contains(strings.Join(frames, "\n"), `"effortLevel":"high"`) {
 		t.Errorf("应发一次 apply_flag_settings(effortLevel=high): %v", frames)
 	}
-	if countFrames(frames, "set_permission_mode") != 1 || !strings.Contains(strings.Join(frames, "\n"), `"mode":"plan"`) {
-		t.Errorf("应发一次 set_permission_mode(plan): %v", frames)
+	if countFrames(frames, "set_permission_mode") != 1 || !strings.Contains(strings.Join(frames, "\n"), `"mode":"default"`) {
+		t.Errorf("应发一次 set_permission_mode(default): %v", frames)
 	}
 
 	// 第三轮设置不变：模型与强度不再重发，权限模式每轮仍会确认一次。
@@ -1402,7 +1402,7 @@ func TestResidentRealCLIHotSwitchAndResume(t *testing.T) {
 	}
 	firstPIDs := h.ProcessRootPIDs(residentTestThreadID)
 
-	// 热切换：换模型、换强度、切到只读（plan）模式，进程应保持不变。
+	// 热切换：换模型、换强度、切到只读（default）模式，进程应保持不变。
 	turn.SessionID = session
 	turn.Model = "sonnet"
 	turn.Effort = "medium"

@@ -348,13 +348,13 @@ func claudeProbeFastPathLoggedIn(claudeBin string) bool {
 // Open 初始化数据库、StreamHub、MemoryBackend 并按配置装配 Provider 和种子数据。
 func Open(opts Options) (*App, error) {
 	setAppDataDir(opts.DataDir)
-	// 日志同时写 stderr 与磁盘文件，整体先经过 redactWriter 脱敏；
+	// 日志先写磁盘文件再写 stderr，整体经过 redactWriter 脱敏；
 	// 日志文件打不开时只退回 stderr，不影响启动。
 	var logFile io.Closer
 	var logOut io.Writer = redactWriter{os.Stderr}
 	if f, _, err := openLogFile(opts.DataDir); err == nil {
 		logFile = f
-		logOut = redactWriter{io.MultiWriter(os.Stderr, f)}
+		logOut = logWriter(f, os.Stderr)
 	}
 	log.SetOutput(logOut)
 	// 打开失败时（包括 cleanup 之前就返回的路径）把日志输出切回 stderr 并关掉文件。
@@ -1456,6 +1456,12 @@ func Open(opts Options) (*App, error) {
 	if attentionSvc != nil {
 		// 待处理事件变更推 attention.changed，让 web 端的收件箱角标与列表跟着刷新。
 		rs.SetAttentionWatcher(client.WatchAttention, client.AttentionUnresolvedCount)
+	}
+	if kanbanSvc != nil {
+		// 看板服务的 OnChange 已被 Client.notifyKanbanChanged 占用，这里通过 Client.WatchKanban 订阅，
+		// 既保留桌面端与收件箱监听，也让远程端能收到 kanban.taskUpdated 推送。
+		rs.SetKanban(kanbanSvc)
+		rs.SetKanbanWatcher(client.WatchKanban)
 	}
 	client.SetProviderStore(opts.DataDir, secrets)
 	// 装配层与 Client 共用同一个 Git 执行器：Client 自己懒建一个会让全局并发上限从 4 变 8，

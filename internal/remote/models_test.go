@@ -495,3 +495,37 @@ func TestApplyClineEffortsKeepsCLIContextWindow(t *testing.T) {
 		t.Fatalf("CLI 未报窗口时应取 models.dev，got %d", empty.ContextLimit)
 	}
 }
+
+func TestCodexDefaultModelPrefersIsDefault(t *testing.T) {
+	withDefault := []codex.Model{
+		{ID: "gpt-5.5", DisplayName: "GPT-5.5"},
+		{ID: "gpt-6.1-sol", DisplayName: "GPT-6.1 Sol", IsDefault: true},
+	}
+	if got := codexDefaultModelID(withDefault); got != "gpt-6.1-sol" {
+		t.Fatalf("codexDefaultModelID(withDefault) = %q, want %q", got, "gpt-6.1-sol")
+	}
+	rows := codexProviderModels(withDefault)
+	if rows[0].IsDefault || !rows[1].IsDefault {
+		t.Fatalf("codexProviderModels IsDefault mismatch: %+v", rows)
+	}
+
+	withoutDefault := []codex.Model{
+		{ID: "gpt-6.1-sol", DisplayName: "GPT-6.1 Sol"},
+		{ID: "gpt-5.5", DisplayName: "GPT-5.5"},
+	}
+	if got := codexDefaultModelID(withoutDefault); got != "gpt-5.5" {
+		t.Fatalf("codexDefaultModelID(withoutDefault) = %q, want %q", got, "gpt-5.5")
+	}
+	fallbackRows := codexProviderModels(withoutDefault)
+	if fallbackRows[0].IsDefault || !fallbackRows[1].IsDefault {
+		t.Fatalf("codexProviderModels fallback IsDefault mismatch: %+v", fallbackRows)
+	}
+
+	firstFallback := []codex.Model{
+		{ID: "gpt-6.1-sol", DisplayName: "GPT-6.1 Sol"},
+		{ID: "gpt-5.4", DisplayName: "GPT-5.4"},
+	}
+	if got := codexDefaultModelID(firstFallback); got != "gpt-6.1-sol" {
+		t.Fatalf("codexDefaultModelID(firstFallback) = %q, want %q", got, "gpt-6.1-sol")
+	}
+}

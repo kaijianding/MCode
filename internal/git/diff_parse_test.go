@@ -28,10 +28,12 @@ index 1111111..2222222 100644
 `,
 			want: []FileDiff{
 				{
-					OldPath: "main.go",
-					NewPath: "main.go",
-					Status:  "modified",
-					Binary:  false,
+					OldPath:   "main.go",
+					NewPath:   "main.go",
+					Status:    "modified",
+					Binary:    false,
+					Additions: 2,
+					Deletions: 1,
 					Hunks: []Hunk{
 						{
 							OldStart: 1,
@@ -69,10 +71,12 @@ index 1111111..2222222 100644
 `,
 			want: []FileDiff{
 				{
-					OldPath: "calc.go",
-					NewPath: "calc.go",
-					Status:  "modified",
-					Binary:  false,
+					OldPath:   "calc.go",
+					NewPath:   "calc.go",
+					Status:    "modified",
+					Binary:    false,
+					Additions: 2,
+					Deletions: 2,
 					Hunks: []Hunk{
 						{
 							OldStart: 10,
@@ -117,10 +121,11 @@ index 0000000..abcdef1
 `,
 			want: []FileDiff{
 				{
-					OldPath: "",
-					NewPath: "newfile.txt",
-					Status:  "added",
-					Binary:  false,
+					OldPath:   "",
+					NewPath:   "newfile.txt",
+					Status:    "added",
+					Binary:    false,
+					Additions: 2,
 					Hunks: []Hunk{
 						{
 							OldStart: 0,
@@ -150,10 +155,11 @@ index abcdef1..0000000
 `,
 			want: []FileDiff{
 				{
-					OldPath: "del.txt",
-					NewPath: "",
-					Status:  "deleted",
-					Binary:  false,
+					OldPath:   "del.txt",
+					NewPath:   "",
+					Status:    "deleted",
+					Binary:    false,
+					Deletions: 2,
 					Hunks: []Hunk{
 						{
 							OldStart: 1,
@@ -203,10 +209,12 @@ index 1111111..2222222 100644
 `,
 			want: []FileDiff{
 				{
-					OldPath: "source.txt",
-					NewPath: "dest.txt",
-					Status:  "renamed",
-					Binary:  false,
+					OldPath:   "source.txt",
+					NewPath:   "dest.txt",
+					Status:    "renamed",
+					Binary:    false,
+					Additions: 1,
+					Deletions: 1,
 					Hunks: []Hunk{
 						{
 							OldStart: 1,
@@ -252,10 +260,12 @@ index 1111111..2222222 100644
 `,
 			want: []FileDiff{
 				{
-					OldPath: "path with space/file name.txt",
-					NewPath: "path with space/file name.txt",
-					Status:  "modified",
-					Binary:  false,
+					OldPath:   "path with space/file name.txt",
+					NewPath:   "path with space/file name.txt",
+					Status:    "modified",
+					Binary:    false,
+					Additions: 1,
+					Deletions: 1,
 					Hunks: []Hunk{
 						{
 							OldStart: 1,
@@ -283,10 +293,12 @@ index 1111111..2222222 100644
 `,
 			want: []FileDiff{
 				{
-					OldPath: "single.txt",
-					NewPath: "single.txt",
-					Status:  "modified",
-					Binary:  false,
+					OldPath:   "single.txt",
+					NewPath:   "single.txt",
+					Status:    "modified",
+					Binary:    false,
+					Additions: 1,
+					Deletions: 1,
 					Hunks: []Hunk{
 						{
 							OldStart: 1,
@@ -317,10 +329,12 @@ index 1111111..2222222 100644
 `,
 			want: []FileDiff{
 				{
-					OldPath: "noeol.txt",
-					NewPath: "noeol.txt",
-					Status:  "modified",
-					Binary:  false,
+					OldPath:   "noeol.txt",
+					NewPath:   "noeol.txt",
+					Status:    "modified",
+					Binary:    false,
+					Additions: 1,
+					Deletions: 1,
 					Hunks: []Hunk{
 						{
 							OldStart: 1,
@@ -350,5 +364,33 @@ index 1111111..2222222 100644
 				t.Errorf("ParseUnifiedDiff() mismatch:\ngot  = %#v\nwant = %#v", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestParseDiffCountsNonDeferredLines(t *testing.T) {
+	t.Parallel()
+	diff := `diff --git a/sample.txt b/sample.txt
+index 1111111..2222222 100644
+--- a/sample.txt
++++ b/sample.txt
+@@ -1,3 +1,4 @@
+ keep1
+-removed
++added1
++added2
+ keep2
+`
+	files, err := ParseUnifiedDiff([]byte(diff))
+	if err != nil {
+		t.Fatalf("ParseUnifiedDiff: %v", err)
+	}
+	if len(files) != 1 {
+		t.Fatalf("got %d files, want 1", len(files))
+	}
+	if files[0].IsDeferred {
+		t.Fatalf("expected non-deferred diff, got IsDeferred=true")
+	}
+	if files[0].Additions != 2 || files[0].Deletions != 1 {
+		t.Fatalf("got Additions=%d Deletions=%d, want Additions=2 Deletions=1", files[0].Additions, files[0].Deletions)
 	}
 }

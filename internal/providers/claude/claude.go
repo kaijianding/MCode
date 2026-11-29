@@ -302,7 +302,7 @@ func permissionModeFor(turn harness.Turn) string {
 	perm := "acceptEdits"
 	switch turn.Mode {
 	case harness.ModeReadOnly:
-		perm = "plan"
+		perm = "default"
 	case harness.ModeSupervised:
 		perm = "default"
 	case harness.ModeAutoAcceptEdits, harness.ModeAuto, "":

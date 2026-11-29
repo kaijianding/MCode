@@ -30,6 +30,7 @@ type Model struct {
 	SupportsFast  bool
 	// FastTierID 快速档位的协议 ID（如 "priority"），无快速档位时为空。
 	FastTierID string
+	IsDefault  bool
 }
 
 var modelCache = &modelcache.Cache[Model]{File: modelcache.DefaultFile("codex")}
@@ -293,6 +294,8 @@ func parseModelListPage(raw json.RawMessage) ([]Model, any, error) {
 			}
 		}
 
+		isDefault := getBoolField(m, "isDefault", "is_default")
+
 		models = append(models, Model{
 			ID:            id,
 			DisplayName:   displayName,
@@ -300,6 +303,7 @@ func parseModelListPage(raw json.RawMessage) ([]Model, any, error) {
 			DefaultEffort: defaultEffort,
 			SupportsFast:  supportsFast,
 			FastTierID:    fastTierID,
+			IsDefault:     isDefault,
 		})
 	}
 
@@ -398,6 +402,7 @@ func cloneModels(src []Model) []Model {
 			DefaultEffort: m.DefaultEffort,
 			SupportsFast:  m.SupportsFast,
 			FastTierID:    m.FastTierID,
+			IsDefault:     m.IsDefault,
 		}
 	}
 	return res

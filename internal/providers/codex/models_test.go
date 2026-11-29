@@ -2,6 +2,7 @@ package codex
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"testing"
 
@@ -52,5 +53,44 @@ func TestCatalogNotice(t *testing.T) {
 				t.Errorf("CatalogNotice() = %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestParseModelListPageIsDefault(t *testing.T) {
+	raw := json.RawMessage(`{
+		"data": [
+			{"id": "gpt-5.5", "displayName": "GPT-5.5", "isDefault": false},
+			{"id": "gpt-6.1-sol", "displayName": "GPT-6.1 Sol", "isDefault": true}
+		]
+	}`)
+	models, nextCursor, err := parseModelListPage(raw)
+	if err != nil {
+		t.Fatalf("parseModelListPage() error = %v", err)
+	}
+	if nextCursor != nil {
+		t.Fatalf("nextCursor = %v, want nil", nextCursor)
+	}
+	if len(models) != 2 {
+		t.Fatalf("len(models) = %d, want 2", len(models))
+	}
+	if models[0].ID != "gpt-5.5" || models[0].IsDefault {
+		t.Errorf("models[0] = %+v, want gpt-5.5 with IsDefault=false", models[0])
+	}
+	if models[1].ID != "gpt-6.1-sol" || !models[1].IsDefault {
+		t.Errorf("models[1] = %+v, want gpt-6.1-sol with IsDefault=true", models[1])
+	}
+
+	cloned := cloneModels(models)
+	if cloned[0].IsDefault || !cloned[1].IsDefault {
+		t.Errorf("cloneModels dropped IsDefault: %+v", cloned)
+	}
+
+	// 旧缓存文件缺少 IsDefault 字段时应反序列化为 false，从而回退到老规则。
+	var legacy []Model
+	if err := json.Unmarshal([]byte(`[{"ID":"gpt-5.5","DisplayName":"GPT-5.5"}]`), &legacy); err != nil {
+		t.Fatalf("unmarshal legacy cache: %v", err)
+	}
+	if len(legacy) != 1 || legacy[0].IsDefault {
+		t.Errorf("legacy cache IsDefault = %+v, want false", legacy)
 	}
 }

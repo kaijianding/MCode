@@ -1,6 +1,8 @@
 package app
 
 import (
+	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -138,5 +140,33 @@ func TestOpenLogFileUsesDataDir(t *testing.T) {
 	}
 	if got := logFilePaths(); len(got) != 2 || got[1] != path {
 		t.Fatalf("logFilePaths 应跟随实际打开的路径，得到 %v", got)
+	}
+}
+
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) {
+	return 0, errors.New("The handle is invalid.")
+}
+
+func TestLogWriterFileFirstWhenStderrFails(t *testing.T) {
+	var buf bytes.Buffer
+	w := logWriter(&buf, failingWriter{})
+
+	const line = "hello mcode log\n"
+	if _, err := w.Write([]byte(line)); err == nil {
+		t.Fatal("expected stderr write error")
+	}
+	if !strings.Contains(buf.String(), line) {
+		t.Fatalf("buffer missing log line: %q", buf.String())
+	}
+
+	const secret = "supersecretvalue"
+	_, _ = w.Write([]byte("token=" + secret + "\n"))
+	if buf.Len() <= len(line) {
+		t.Fatalf("expected second log line to be written, got %q", buf.String())
+	}
+	if strings.Contains(buf.String(), secret) {
+		t.Fatalf("buffer leaked secret: %q", buf.String())
 	}
 }

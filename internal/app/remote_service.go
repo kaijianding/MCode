@@ -45,10 +45,15 @@ type RemoteService struct {
 	startedListen     string
 	startedExtraHosts []string
 
-	// dispatcher 保留当前 Dispatcher，便于 Swarm 编排服务晚于远程服务启动时补注入。
+	// dispatcher 保留当前 Dispatcher，便于 Swarm / 看板等服务晚于远程服务启动时补注入。
 	dispatcher  *remote.Dispatcher
+	kanbanSvc   remote.KanbanService
 	swarmSvc    remote.SwarmService
 	swarmExtras remote.SwarmRemoteExtras
+	// kanbanWatch 订阅桌面端看板变更（Client.WatchKanban），
+	// 回调再转发给当前 Dispatcher，避免覆盖桌面端 UI 的 SetOnChange 回调。
+	kanbanWatch     func(onChange func()) (stop func())
+	kanbanWatchStop func()
 	// swarmWatch 订阅管理器侧的 Swarm 变更（桌面端的 Client.WatchSwarm），
 	// 回调再转发给当前 Dispatcher，补齐桌面端缺失的 threads.swarm.changed 推送。
 	swarmWatch     func(onChange func(leadThreadID string)) (stop func())
@@ -103,6 +108,55 @@ func NewRemoteService(dataDir string, backend *remote.MemoryBackend) *RemoteServ
 		dataDir: dataDir,
 		backend: backend,
 		state:   mcodeui.RemoteStateStopped,
+	}
+}
+
+// SetKanban 注入看板服务，供 Dispatcher 暴露看板与目标相关 RPC；
+// 远程服务已在运行时立即应用到当前 Dispatcher。
+func (s *RemoteService) SetKanban(svc remote.KanbanService) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.kanbanSvc = svc
+	if s.dispatcher != nil && svc != nil {
+		s.dispatcher.SetKanban(svc)
+	}
+}
+
+// SetKanbanWatcher 注入看板变更订阅函数，供 Dispatcher 向 web 端推送 kanban.taskUpdated；
+// 远程服务已在运行时立即订阅。桌面端由 Client.notifyKanbanChanged 独占看板服务回调，
+// 因此这里订阅 Client.WatchKanban，不覆盖原有桌面端监听。
+func (s *RemoteService) SetKanbanWatcher(watch func(onChange func()) (stop func())) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.kanbanWatch = watch
+	if s.dispatcher != nil {
+		s.startKanbanWatchLocked()
+	}
+}
+
+// startKanbanWatchLocked 起一次看板变更订阅，回调按当前 Dispatcher 转发；调用方需持有 s.mu。
+// 订阅在服务启动时建立、停止时释放，Dispatcher 重建后回调自然落到新实例上。
+func (s *RemoteService) startKanbanWatchLocked() {
+	s.stopKanbanWatchLocked()
+	if s.kanbanWatch == nil {
+		return
+	}
+	s.kanbanWatchStop = s.kanbanWatch(func() {
+		s.mu.Lock()
+		dispatcher := s.dispatcher
+		s.mu.Unlock()
+		if dispatcher != nil {
+			dispatcher.NotifyKanbanChanged()
+		}
+	})
+}
+
+// stopKanbanWatchLocked 释放当前的看板变更订阅；调用方需持有 s.mu。
+func (s *RemoteService) stopKanbanWatchLocked() {
+	stop := s.kanbanWatchStop
+	s.kanbanWatchStop = nil
+	if stop != nil {
+		stop()
 	}
 }
 
@@ -296,12 +350,16 @@ func (s *RemoteService) Start(listen string, extraHosts []string) error {
 
 	dispatcher := remote.NewDispatcher(s.auth, s.backend)
 	s.dispatcher = dispatcher
+	if s.kanbanSvc != nil {
+		dispatcher.SetKanban(s.kanbanSvc)
+	}
 	if s.swarmSvc != nil {
 		dispatcher.SetSwarm(s.swarmSvc)
 	}
 	if s.swarmExtras != nil {
 		dispatcher.SetSwarmExtras(s.swarmExtras)
 	}
+	s.startKanbanWatchLocked()
 	s.startSwarmWatchLocked()
 	s.startAttentionWatchLocked()
 	if s.backend != nil {
@@ -401,10 +459,12 @@ func (s *RemoteService) Stop(ctx context.Context) error {
 	tlsMgr := s.tlsMgr
 	tlsSrv := s.tlsSrv
 	tlsLn, tlsDone := s.tlsLn, s.tlsDone
+	s.dispatcher = nil
 	s.srv = nil
 	s.ln = nil
 	s.done = nil
 	s.sleepGuard = nil
+	s.stopKanbanWatchLocked()
 	s.stopSwarmWatchLocked()
 	s.stopAttentionWatchLocked()
 	s.tlsMgr = nil

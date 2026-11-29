@@ -9,6 +9,8 @@ import (
 
 	"mcode/internal/harness"
 	"mcode/internal/kanban"
+	"mcode/internal/providers/claude"
+	"mcode/internal/providers/codex"
 	"mcode/internal/remote/wire"
 	"mcode/internal/store"
 )
@@ -226,6 +228,8 @@ func TestComposerPrefs_PersistReloadAndFailure(t *testing.T) {
 }
 
 func TestComposerPrefs_BeesAppliedBeforeFirstTurn(t *testing.T) {
+	t.Cleanup(claude.ResetCatalogCacheForTest())
+	t.Cleanup(codex.ResetCatalogCacheForTest())
 	for _, tc := range []struct {
 		name, beesProvider, beesModel, wantProvider, wantModel string
 	}{

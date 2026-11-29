@@ -23,6 +23,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -38,6 +39,7 @@ import (
 	"mcode/internal/harness"
 	"mcode/internal/magpieinject"
 	"mcode/internal/procattr"
+	"mcode/internal/procs"
 	"mcode/internal/procutil"
 	"mcode/internal/providers/loginenv"
 	"mcode/internal/redact"
@@ -64,6 +66,12 @@ type Options struct {
 
 // maxIdleProcsPerKey 同一 (workDir, sandbox, 路由指纹, transient) 组合下允许保留的空闲常驻进程上限。
 const maxIdleProcsPerKey = 2
+
+// defaultInterruptKillGrace 是回合被中断后清理本轮派生命令子树的温和终止宽限期。
+const defaultInterruptKillGrace = 500 * time.Millisecond
+
+// interruptKillGrace 允许测试覆盖清理宽限期。
+var interruptKillGrace = defaultInterruptKillGrace
 
 // codexRunMaxAttempts 是一轮对话允许的最大尝试次数：首次尝试加最多 2 次重试。
 const codexRunMaxAttempts = 3
@@ -1236,8 +1244,10 @@ func (h *Harness) runTurnAttempt(ctx context.Context, turn harness.Turn, route *
 	}
 
 	// app-server 是常驻进程，本轮期间它就是该会话的 agent 进程；本轮结束后清理记录。
+	var agentPID int
+	turnStartedAt := time.Now()
 	if proc.cmd != nil && proc.cmd.Process != nil {
-		agentPID := proc.cmd.Process.Pid
+		agentPID = proc.cmd.Process.Pid
 		h.roots.Set(turn.ThreadID, agentPID)
 		defer h.roots.Clear(turn.ThreadID, agentPID)
 	}
@@ -1490,6 +1500,11 @@ func (h *Harness) runTurnAttempt(ctx context.Context, turn harness.Turn, route *
 
 				select {
 				case <-activeTurn.turnDoneCh:
+					if agentPID > 0 {
+						if _, killErr := procs.KillTreesStartedAfter(agentPID, turnStartedAt, interruptKillGrace); killErr != nil && !errors.Is(killErr, procs.ErrNotSupported) {
+							log.Printf("codex: kill turn children after interrupt (pid=%d): %v", agentPID, killErr)
+						}
+					}
 					return false, ctx.Err()
 				case <-time.After(1500 * time.Millisecond):
 					// 中断超时无响应，彻底杀死进程组并自愈重建
