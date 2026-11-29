@@ -484,3 +484,52 @@ func TestRestoreFilesReplacesSymlink(t *testing.T) {
 		t.Errorf("还原文件内容 = %q, want %q", got, "original\n")
 	}
 }
+
+func TestRevertRestoresCRLFFileWithAutocrlf(t *testing.T) {
+	t.Parallel()
+	runner, dir := newRevertTestRepo(t)
+	ctx := context.Background()
+
+	runTestGit(t, dir, "config", "core.autocrlf", "true")
+	const orig = "line 1\r\nline 2\r\n"
+	writeTestFile(t, dir, "notes.txt", orig)
+	runTestGit(t, dir, "add", "notes.txt")
+	runTestGit(t, dir, "commit", "-q", "-m", "add crlf file")
+
+	base, err := runner.Checkpoint(ctx, dir, CheckpointRef("t1", "turn1")+"/start", "base")
+	if err != nil {
+		t.Fatalf("Checkpoint base: %v", err)
+	}
+
+	const edited = "line 1\r\nline 2 edited\r\n"
+	writeTestFile(t, dir, "notes.txt", edited)
+	finish, err := runner.Checkpoint(ctx, dir, CheckpointRef("t1", "turn1")+"/end", "finish")
+	if err != nil {
+		t.Fatalf("Checkpoint finish: %v", err)
+	}
+
+	preview, err := runner.PreviewRestore(ctx, dir, base, finish)
+	if err != nil {
+		t.Fatalf("PreviewRestore: %v", err)
+	}
+	if got := strings.Join(preview.Kept(), ","); got != "" {
+		t.Errorf("Kept() = %q, want empty", got)
+	}
+	if got := strings.Join(preview.Restorable(), ","); got != "notes.txt" {
+		t.Errorf("Restorable() = %q, want %q", got, "notes.txt")
+	}
+
+	reverted, err := runner.ExecuteRevert(ctx, dir, base, finish)
+	if err != nil {
+		t.Fatalf("ExecuteRevert: %v", err)
+	}
+	if got := strings.Join(reverted.Kept(), ","); got != "" {
+		t.Errorf("ExecuteRevert Kept() = %q, want empty", got)
+	}
+	if got := strings.Join(reverted.Restorable(), ","); got != "notes.txt" {
+		t.Errorf("ExecuteRevert Restorable() = %q, want %q", got, "notes.txt")
+	}
+	if got := readTestFile(t, dir, "notes.txt"); got != orig {
+		t.Errorf("notes.txt 内容 = %q, want %q", got, orig)
+	}
+}

@@ -81,6 +81,43 @@ func TestBackgroundTaskLog(t *testing.T) {
 	}
 }
 
+func TestBackgroundTaskLogWindowsTempLayout(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "claude", "4b06b3ad11dea777", "2defc88d-session", "tasks")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "abc.output")
+	var lines []string
+	for i := 0; i < 100; i++ {
+		lines = append(lines, fmt.Sprintf("line %03d", i))
+	}
+	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	text := "Command running in background with ID: abc. Output is being written to: " + path + "."
+	backend, ctx, threadID, messageID := backgroundControlFixture(t, text, "background")
+	got, available, err := backend.BackgroundTaskLog(ctx, threadID, messageID)
+	if err != nil || !available || got != strings.Join(lines[80:], "\n")+"\n" {
+		t.Fatalf("末尾日志 = %q, available=%v, err=%v", got, available, err)
+	}
+
+	badDir := filepath.Join(t.TempDir(), "claudex", "4b06b3ad11dea777", "2defc88d-session", "tasks")
+	if err := os.MkdirAll(badDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	badPath := filepath.Join(badDir, "abc.output")
+	if err := os.WriteFile(badPath, []byte("blocked\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	backend.mu.Lock()
+	backend.threads[threadID].messages[0].Text = "Output is being written to: " + badPath
+	backend.mu.Unlock()
+	_, available, err = backend.BackgroundTaskLog(ctx, threadID, messageID)
+	if err != nil || available {
+		t.Fatalf("路径 %q: available=%v, err=%v", badPath, available, err)
+	}
+}
+
 func TestBackgroundTaskEndIncludesOutput(t *testing.T) {
 	for _, tc := range []struct {
 		name       string

@@ -413,7 +413,7 @@ func readBackgroundTaskOutput(text string) (string, bool, error) {
 	}
 	validParent := false
 	for _, part := range strings.Split(filepath.ToSlash(path), "/") {
-		if strings.HasPrefix(part, "claude-") {
+		if part == "claude" || strings.HasPrefix(part, "claude-") {
 			validParent = true
 			break
 		}

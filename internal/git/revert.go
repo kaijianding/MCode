@@ -405,7 +405,7 @@ func (r *Runner) workingBlobs(ctx context.Context, root string, paths []string) 
 		if end > len(existing) {
 			end = len(existing)
 		}
-		args := append([]string{"hash-object", "--"}, existing[start:end]...)
+		args := append([]string{"hash-object", "--no-filters", "--"}, existing[start:end]...)
 		out, err := r.run(ctx, root, nil, args...)
 		if err != nil {
 			return nil, err
