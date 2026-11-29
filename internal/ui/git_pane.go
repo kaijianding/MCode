@@ -1017,6 +1017,7 @@ func renderGitPaneAllScope(c *ui.Context, s *chatState, ps *gitPaneState, dp *di
 
 			if hasHist && len(commits) > 0 {
 				h.list.Selected = &h.selected
+				applyQuietChosen(c, &h.list)
 			} else {
 				h.list.Selected = nil
 				h.selected = -1

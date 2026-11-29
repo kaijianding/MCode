@@ -1,6 +1,7 @@
 package mcodeui
 
 import (
+	"errors"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -8,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -51,6 +53,48 @@ var riskyOpenExts = map[string]bool{
 	".tool": true, ".webloc": true, ".url": true,
 }
 
+// expandLocalFileCandidates 从本地路径展开可能的候选路径：
+// 兼容 #/? 后缀、百分号编码以及末尾冒号行号后缀，不访问文件系统。
+func expandLocalFileCandidates(path string) []string {
+	bases := []string{path}
+	if i := strings.IndexAny(path, "#?"); i > 0 {
+		bases = append(bases, path[:i])
+	}
+	var candidates []string
+	appendUnique := func(p string) {
+		if p != "" && !slices.Contains(candidates, p) {
+			candidates = append(candidates, p)
+		}
+	}
+	for _, p := range bases {
+		appendUnique(p)
+		if dec, err := url.PathUnescape(p); err == nil && dec != p {
+			appendUnique(dec)
+		}
+	}
+	for _, p := range slices.Clone(candidates) {
+		if suffix := inlinePathSuffix.FindString(p); strings.HasPrefix(suffix, ":") {
+			stripped := p[:len(p)-len(suffix)]
+			appendUnique(stripped)
+			if dec, err := url.PathUnescape(stripped); err == nil && dec != stripped {
+				appendUnique(dec)
+			}
+		}
+	}
+	return candidates
+}
+
+// cleanAbsCandidate 把候选路径规范成可用于缓存键的清理后绝对路径。
+func cleanAbsCandidate(p string) string {
+	p = filepath.Clean(p)
+	if !filepath.IsAbs(p) {
+		if abs, err := filepath.Abs(p); err == nil {
+			return filepath.Clean(abs)
+		}
+	}
+	return p
+}
+
 // localFileLinkCandidates 把 Markdown 链接地址解析成可能的本地路径：
 // 接受 file:// URL、绝对路径与 ~/ 路径，兼容百分号编码与 #L12 这类位置后缀以及冒号行号；其他地址返回 nil。
 // 这里只做字符串解析，不访问文件系统，可以在每次构建视图时调用。
@@ -59,40 +103,224 @@ func localFileLinkCandidates(dest string) []string {
 	if err != nil {
 		return nil
 	}
-	bases := []string{path}
-	if i := strings.IndexAny(path, "#?"); i > 0 {
-		bases = append(bases, path[:i])
+	return expandLocalFileCandidates(path)
+}
+
+// isNonFileURIScheme 判断去除锚点与行号后缀后的地址是否带非文件 URI scheme（如 mailto:、data:）。
+func isNonFileURIScheme(raw string) bool {
+	clean := raw
+	if i := strings.IndexAny(clean, "#?"); i > 0 {
+		clean = clean[:i]
 	}
-	var candidates []string
-	for _, p := range bases {
-		candidates = append(candidates, p)
-		if dec, err := url.PathUnescape(p); err == nil && dec != p {
-			candidates = append(candidates, dec)
-		}
-	}
-	for _, p := range slices.Clone(candidates) {
-		if suffix := inlinePathSuffix.FindString(p); strings.HasPrefix(suffix, ":") {
-			stripped := p[:len(p)-len(suffix)]
-			if stripped != "" && !slices.Contains(candidates, stripped) {
-				candidates = append(candidates, stripped)
-				if dec, err := url.PathUnescape(stripped); err == nil && dec != stripped && !slices.Contains(candidates, dec) {
-					candidates = append(candidates, dec)
-				}
+	clean = inlinePathSuffix.ReplaceAllString(clean, "")
+	scheme, rest, ok := strings.Cut(clean, ":")
+	return ok && len(scheme) > 1 && !strings.ContainsAny(scheme, `/\.`) && rest != ""
+}
+
+// localFileLinkCandidatesWithBase 在 localFileLinkCandidates 基础上支持相对路径按 baseDir 解析为绝对路径。
+// 外链、锚点、其他 URI scheme 与无 baseDir 的相对路径返回 nil；纯字符串解析，不访问文件系统。
+func localFileLinkCandidatesWithBase(dest, baseDir string) []string {
+	if abs := localFileLinkCandidates(dest); len(abs) > 0 {
+		out := make([]string, 0, len(abs))
+		for _, p := range abs {
+			cp := cleanAbsCandidate(p)
+			if !slices.Contains(out, cp) {
+				out = append(out, cp)
 			}
 		}
+		return out
 	}
-	return candidates
+	raw := strings.TrimSpace(dest)
+	if raw == "" || strings.HasPrefix(raw, "#") || strings.HasPrefix(raw, "?") || strings.Contains(raw, "://") {
+		return nil
+	}
+	if isNonFileURIScheme(raw) {
+		return nil
+	}
+	baseDir = strings.TrimSpace(baseDir)
+	if baseDir == "" {
+		return nil
+	}
+	rels := expandLocalFileCandidates(raw)
+	out := make([]string, 0, len(rels))
+	for _, rel := range rels {
+		joined := cleanAbsCandidate(filepath.Join(baseDir, filepath.FromSlash(rel)))
+		if !slices.Contains(out, joined) {
+			out = append(out, joined)
+		}
+	}
+	return out
 }
 
 // localFileLinkPath 把 Markdown 链接地址解析成已存在的本地文件或目录路径：
 // 候选路径由 localFileLinkCandidates 给出，这里逐个 stat，第一个存在的为准。
 func localFileLinkPath(dest string) (string, bool) {
-	for _, p := range localFileLinkCandidates(dest) {
+	return localFileLinkPathWithBase(dest, "")
+}
+
+// localFileLinkPathWithBase 按可选的基准目录解析本地文件链接，返回第一个存在的清理后路径。
+func localFileLinkPathWithBase(dest, baseDir string) (string, bool) {
+	for _, p := range localFileLinkCandidatesWithBase(dest, baseDir) {
 		if _, err := os.Stat(p); err == nil {
 			return filepath.Clean(p), true
 		}
 	}
 	return "", false
+}
+
+type localFileExistState uint8
+
+const (
+	localFileExistPending localFileExistState = iota
+	localFileExistYes
+	localFileExistNo
+	localFileExistError
+)
+
+// localFileExistCache 按规范化绝对路径缓存本地文件存在性，避免渲染路径同步执行 os.Stat。
+var localFileExistCache = struct {
+	mu sync.Mutex
+	m  map[string]localFileExistState
+}{m: make(map[string]localFileExistState)}
+
+// lookupLocalFileMissing 查询链接目标是否确定为“不存在的本地文件”；
+// 未命中缓存时异步执行 stat，写回缓存并触发 onDone，本次先返回 false。
+func lookupLocalFileMissing(dest, baseDir string, onDone func()) bool {
+	return lookupLocalFileMissingWithStat(dest, baseDir, os.Stat, onDone)
+}
+
+func lookupLocalFileMissingWithStat(dest, baseDir string, statFn func(string) (os.FileInfo, error), onDone func()) bool {
+	candidates := localFileLinkCandidatesWithBase(dest, baseDir)
+	if len(candidates) == 0 {
+		return false
+	}
+
+	var toStat []string
+	allNo := true
+
+	localFileExistCache.mu.Lock()
+	for _, p := range candidates {
+		if localFileExistCache.m[p] == localFileExistYes {
+			localFileExistCache.mu.Unlock()
+			return false
+		}
+	}
+	for _, p := range candidates {
+		st, ok := localFileExistCache.m[p]
+		if !ok {
+			localFileExistCache.m[p] = localFileExistPending
+			toStat = append(toStat, p)
+			allNo = false
+			continue
+		}
+		if st != localFileExistNo {
+			allNo = false
+		}
+	}
+	localFileExistCache.mu.Unlock()
+
+	if len(toStat) > 0 {
+		go func() {
+			for _, p := range toStat {
+				_, err := statFn(p)
+				var st localFileExistState
+				switch {
+				case err == nil:
+					st = localFileExistYes
+				case errors.Is(err, os.ErrNotExist):
+					st = localFileExistNo
+				default:
+					st = localFileExistError
+				}
+				localFileExistCache.mu.Lock()
+				localFileExistCache.m[p] = st
+				localFileExistCache.mu.Unlock()
+			}
+			if onDone != nil {
+				onDone()
+			}
+		}()
+		return false
+	}
+	return allNo
+}
+
+type localFileLinkOptionsState struct {
+	mu           sync.RWMutex
+	baseDir      string
+	missingColor ui.Color
+}
+
+var localFileLinkOptsStates sync.Map // *markdown.Options -> *localFileLinkOptionsState
+
+func getOrCreateLocalFileLinkOptionsState(o *markdown.Options) *localFileLinkOptionsState {
+	if o == nil {
+		return nil
+	}
+	if v, ok := localFileLinkOptsStates.Load(o); ok {
+		return v.(*localFileLinkOptionsState)
+	}
+	st := &localFileLinkOptionsState{}
+	actual, _ := localFileLinkOptsStates.LoadOrStore(o, st)
+	return actual.(*localFileLinkOptionsState)
+}
+
+func setMarkdownMissingLinkColor(o *markdown.Options, color ui.Color) {
+	st := getOrCreateLocalFileLinkOptionsState(o)
+	if st == nil {
+		return
+	}
+	st.mu.Lock()
+	st.missingColor = color
+	st.mu.Unlock()
+}
+
+func setMarkdownLocalFileBaseDir(o *markdown.Options, baseDir string) {
+	st := getOrCreateLocalFileLinkOptionsState(o)
+	if st == nil {
+		return
+	}
+	st.mu.Lock()
+	st.baseDir = baseDir
+	st.mu.Unlock()
+}
+
+func effectiveLocalFileLinkBaseDir(o *markdown.Options, s *chatState) string {
+	if st := getOrCreateLocalFileLinkOptionsState(o); st != nil {
+		st.mu.RLock()
+		dir := st.baseDir
+		st.mu.RUnlock()
+		if dir != "" {
+			return dir
+		}
+	}
+	if s != nil {
+		_, workDir := getSelectedThreadWorkDir(s)
+		return workDir
+	}
+	return ""
+}
+
+func localFileMissingLinkColor(o *markdown.Options, s *chatState, dest string) (ui.Color, bool) {
+	st := getOrCreateLocalFileLinkOptionsState(o)
+	if st == nil {
+		return ui.Color{}, false
+	}
+	st.mu.RLock()
+	color := st.missingColor
+	st.mu.RUnlock()
+	if color.A == 0 {
+		return ui.Color{}, false
+	}
+	baseDir := effectiveLocalFileLinkBaseDir(o, s)
+	var onDone func()
+	if s != nil {
+		onDone = s.invalidate
+	}
+	if lookupLocalFileMissing(dest, baseDir, onDone) {
+		return color, true
+	}
+	return ui.Color{}, false
 }
 
 // openLocalFile 用系统默认程序打开文件；可能执行代码的类型改为在访达中定位。
@@ -147,12 +375,19 @@ func openLocalFilePreview(s *chatState, path string, first, last int) {
 // installLocalFileLinkHook 接管 Markdown 链接点击：本地文件在工作区内预览、否则用默认程序打开，
 // http、https、mailto 交给系统浏览器，其余地址（含不存在的文件）给出提示。
 func installLocalFileLinkHook(o *markdown.Options, s *chatState) {
+	installLocalFileLinkHookWithBaseDir(o, s, "")
+}
+
+// installLocalFileLinkHookWithBaseDir 在 installLocalFileLinkHook 基础上把相对路径链接绑定到 baseDir。
+func installLocalFileLinkHookWithBaseDir(o *markdown.Options, s *chatState, baseDir string) {
 	if o == nil || s == nil {
 		return
 	}
+	setMarkdownLocalFileBaseDir(o, baseDir)
 	if o.OnLink == nil {
 		o.OnLink = func(dest string) {
-			if path, ok := localFileLinkPath(dest); ok {
+			dir := effectiveLocalFileLinkBaseDir(o, s)
+			if path, ok := localFileLinkPathWithBase(dest, dir); ok {
 				first, last := localFileLinkLineRange(dest)
 				openLocalFilePreview(s, path, first, last)
 				return
@@ -161,7 +396,7 @@ func installLocalFileLinkHook(o *markdown.Options, s *chatState) {
 				_ = mygo.Shell.OpenExternal(dest)
 				return
 			}
-			if _, err := localImagePath(dest); err == nil {
+			if len(localFileLinkCandidatesWithBase(dest, dir)) > 0 {
 				s.setToast("文件不存在")
 			}
 		}
@@ -172,7 +407,8 @@ func installLocalFileLinkHook(o *markdown.Options, s *chatState) {
 	if o.LinkMenu == nil {
 		o.LinkMenu = func(menu *ui.Menu, dest string) {
 			menu.EditItems()
-			if path, ok := localFileLinkPath(dest); ok {
+			dir := effectiveLocalFileLinkBaseDir(o, s)
+			if path, ok := localFileLinkPathWithBase(dest, dir); ok {
 				menu.Separator()
 				first, last := localFileLinkLineRange(dest)
 				localFileLinkItems(s, menu, path, first, last)
@@ -186,6 +422,11 @@ func installLocalFileLinkHook(o *markdown.Options, s *chatState) {
 					s.setToast("已复制")
 				}
 			}
+		}
+	}
+	if o.LinkColor == nil {
+		o.LinkColor = func(dest string) (ui.Color, bool) {
+			return localFileMissingLinkColor(o, s, dest)
 		}
 	}
 }

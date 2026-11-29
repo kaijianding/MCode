@@ -473,20 +473,24 @@ func TestBackgroundTasksLead(t *testing.T) {
 // TestRenderBackgroundTasksPanelCard 验证 Tester 渲染：浮层面板始终展开，
 // 直接列出后台任务、命令与 bee，并有续跑提示与扫光；没有后台项时面板不渲染。
 func TestRenderBackgroundTasksPanelCard(t *testing.T) {
+	fixedNow := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	bg := backgroundTasksTestCommand("bg1", 1, "background")
+	bg.CreatedAt = fixedNow.Add(-90 * time.Second).Format(time.RFC3339)
+
 	s := newChatState(NewFakeClient())
 	s.selectedThreadID = "t1"
 	data := backgroundTasksItem{
 		threadID: "t1",
 		leadID:   "lead-bg",
-		tasks:    []Message{backgroundTasksTestBackground("bg1")},
+		tasks:    []Message{bg},
 		commands: []Message{backgroundTasksTestCommand("c1", 1, "running")},
 		bees:     []SwarmBee{{ThreadID: "b1", Name: "Birch", Status: "running"}},
 	}
 	title := "后台任务 · 3 个运行中"
 
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTesterWith(func(c *ui.Context) {
 		renderBackgroundTasksPanel(c, s, "background-tasks-t1", data, nil)
-	}, 800, 500)
+	}, 800, 500, ui.TesterOptions{Now: fixedNow})
 	for i := 0; i < 3; i++ {
 		tt.Frame()
 	}
@@ -505,17 +509,9 @@ func TestRenderBackgroundTasksPanelCard(t *testing.T) {
 	if !tt.HasText("npm run build") {
 		t.Fatalf("面板应直接列出命令短标题，当前文本 %v", tt.Texts())
 	}
-	// 面板里的条目只显示实时时长（90 秒前创建，渲染成 1m30s 这类文本），没有「后台 ·」前缀。
-	// 允许测试执行耗时让秒数多走 1~2 秒，只校验分钟数与秒数后缀。
-	gotDuration := false
-	for _, text := range tt.Texts() {
-		if strings.HasPrefix(text, "1m") && strings.HasSuffix(text, "s") {
-			gotDuration = true
-			break
-		}
-	}
-	if !gotDuration {
-		t.Fatalf("面板里的后台任务应显示实时运行时长，当前文本 %v", tt.Texts())
+	// 面板里的条目只显示实时时长（90 秒前创建，固定时钟下精确为 1m 30s），没有「后台 ·」前缀。
+	if !tt.HasText("1m 30s") {
+		t.Fatalf("面板里的后台任务应显示实时运行时长 1m 30s，当前文本 %v", tt.Texts())
 	}
 	if !tt.HasText("Birch") || !tt.HasText("运行中") {
 		t.Fatalf("面板应直接列出 bee 名字与状态，当前文本 %v", tt.Texts())

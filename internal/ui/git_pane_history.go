@@ -748,6 +748,7 @@ func renderGitHistoryList(c *ui.Context, s *chatState, ps *gitPaneState, h *gitH
 		return
 	}
 	h.list.Selected = &h.selected
+	applyQuietChosen(c, &h.list)
 	h.list.Key = func(i int) any { return commits[i].SHA }
 	h.list.Label = func(i int) string { return commits[i].Subject }
 	if reduceMotion(c) {

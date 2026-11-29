@@ -1345,6 +1345,15 @@ func handleFileManagerSearchKey(s *chatState, threadID string, k ui.TextKey) boo
 	return false
 }
 
+// applyQuietChosen 为列表选中行设置安静的主题选中底色与主文字色，替代默认强调色。
+func applyQuietChosen(c *ui.Context, list *ui.ListState) {
+	if list == nil {
+		return
+	}
+	list.ChosenColor = ThemeSelected(c)
+	list.ChosenText = ThemePrimaryText(c)
+}
+
 // renderFileManagerTree 渲染虚拟文件树。children 回调只读缓存，目录加载在构建前触发。
 func renderFileManagerTree(c *ui.Context, s *chatState, threadID string) {
 	st := getFileManagerState(s)
@@ -1421,6 +1430,7 @@ func renderFileManagerTree(c *ui.Context, s *chatState, threadID string) {
 
 	// 缩进与箭头/加载指示在 row 回调内按路径构建，以支持按目录展示行内加载态。
 	outline.Prefix = func(r ui.OutlineRow) {}
+	applyQuietChosen(c, &outline.List)
 	outline.List.DragRows = func(rows []int) any {
 		payload, ok := fileTreeDragRowsPayload(s, threadID, outline, rows)
 		if !ok {

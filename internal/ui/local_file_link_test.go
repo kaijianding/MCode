@@ -1,13 +1,16 @@
 package mcodeui
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"mcode/internal/fsutil"
 
@@ -431,4 +434,142 @@ func TestChatLinkHTMLPreview(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestMissingLocalLinkColor 校验本地文件链接缺失时异步 stat 后返回次要文字色，
+// 存在的文件、外链、锚点与非 NotExist 错误均返回 false，且进行中不重复发起 stat。
+func TestMissingLocalLinkColor(t *testing.T) {
+	dir := t.TempDir()
+	existFile := filepath.Join(dir, "exist.go")
+	if err := os.WriteFile(existFile, []byte("package main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	existRelFile := filepath.Join(dir, "exist_rel.go")
+	if err := os.WriteFile(existRelFile, []byte("package main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	missingFile := filepath.Join(dir, "missing.go")
+	missingRel := "internal/ui/missing.go:12"
+	existRel := "exist_rel.go:12"
+	notDirChild := filepath.Join(existFile, "child.go")
+
+	waitLookup := func(dest, baseDir string) bool {
+		t.Helper()
+		done := make(chan struct{}, 1)
+		if got := lookupLocalFileMissing(dest, baseDir, func() {
+			select {
+			case done <- struct{}{}:
+			default:
+			}
+		}); got {
+			return true
+		}
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+			t.Fatalf("等待 %q 异步 stat 超时", dest)
+		}
+		return lookupLocalFileMissing(dest, baseDir, nil)
+	}
+
+	if !waitLookup(missingFile, "") {
+		t.Fatalf("不存在的绝对路径 %q 应返回 true", missingFile)
+	}
+	if !waitLookup(missingRel, dir) {
+		t.Fatalf("不存在的相对路径 %q 应返回 true", missingRel)
+	}
+	if waitLookup(existFile, "") {
+		t.Fatalf("存在的绝对路径 %q 应返回 false", existFile)
+	}
+	if lookupLocalFileMissing("exist.go:12", dir, nil) {
+		t.Fatalf("命中已存在候选的带行号链接应返回 false")
+	}
+	localFileExistCache.mu.Lock()
+	_, orphanPending := localFileExistCache.m[cleanAbsCandidate(filepath.Join(dir, "exist.go:12"))]
+	localFileExistCache.mu.Unlock()
+	if orphanPending {
+		t.Fatal("命中已存在候选时不应对带行号候选写入孤儿 pending 状态")
+	}
+	if waitLookup(existRel, dir) {
+		t.Fatalf("存在的相对路径 %q 应返回 false", existRel)
+	}
+	if waitLookup(notDirChild, "") {
+		t.Fatalf("stat 返回非 ErrNotExist 错误的路径 %q 应返回 false", notDirChild)
+	}
+	for _, nonLocal := range []string{"https://example.com/a", "#heading", "mailto:test@example.com"} {
+		if lookupLocalFileMissing(nonLocal, dir, nil) {
+			t.Fatalf("非本地链接 %q 应返回 false", nonLocal)
+		}
+	}
+
+	t.Run("进行中不重复发起stat且其他错误返回false", func(t *testing.T) {
+		inFlightPath := filepath.Join(dir, "inflight.go")
+		started := make(chan struct{})
+		release := make(chan struct{})
+		done := make(chan struct{}, 1)
+		var statCalls atomic.Int32
+		statFn := func(p string) (os.FileInfo, error) {
+			statCalls.Add(1)
+			close(started)
+			<-release
+			return nil, errors.New("permission denied")
+		}
+		if got := lookupLocalFileMissingWithStat(inFlightPath, "", statFn, func() {
+			done <- struct{}{}
+		}); got {
+			t.Fatal("首次未命中应返回 false")
+		}
+		<-started
+		if got := lookupLocalFileMissingWithStat(inFlightPath, "", statFn, nil); got {
+			t.Fatal("stat 进行中应返回 false")
+		}
+		if n := statCalls.Load(); n != 1 {
+			t.Fatalf("同一路径在 stat 进行中应只发起 1 次，实际 %d 次", n)
+		}
+		close(release)
+		<-done
+		if got := lookupLocalFileMissingWithStat(inFlightPath, "", statFn, nil); got {
+			t.Fatal("非 ErrNotExist 错误完成后应返回 false")
+		}
+	})
+
+	t.Run("LinkColor配合applyDocMarkdownTheme", func(t *testing.T) {
+		o := &markdown.Options{}
+		s := &chatState{}
+		installLocalFileLinkHookWithBaseDir(o, s, dir)
+
+		var secondary ui.Color
+		tt := ui.NewTester(func(c *ui.Context) {
+			secondary = ThemeSecondaryText(c)
+			applyDocMarkdownTheme(c, s, o, TypeBody)
+		}, 400, 200)
+		tt.Frame()
+
+		themeMissing := filepath.Join(dir, "theme_missing.go")
+		if col, ok := o.LinkColor(themeMissing); ok || col != (ui.Color{}) {
+			t.Fatalf("未命中缓存时 LinkColor 应返回 (zero, false)，得到 (%v, %v)", col, ok)
+		}
+		deadline := time.Now().Add(2 * time.Second)
+		for {
+			localFileExistCache.mu.Lock()
+			st, cached := localFileExistCache.m[cleanAbsCandidate(themeMissing)]
+			localFileExistCache.mu.Unlock()
+			if cached && st != localFileExistPending {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("等待 %q 缓存写回超时", themeMissing)
+			}
+			time.Sleep(time.Millisecond)
+		}
+		if col, ok := o.LinkColor(themeMissing); !ok || col != secondary {
+			t.Fatalf("不存在路径 LinkColor = (%v, %v)，期望 (%v, true)", col, ok, secondary)
+		}
+		if col, ok := o.LinkColor(existFile); ok {
+			t.Fatalf("存在路径 LinkColor = (%v, %v)，期望 false", col, ok)
+		}
+		if col, ok := o.LinkColor("https://example.com/a"); ok {
+			t.Fatalf("https 链接 LinkColor = (%v, %v)，期望 false", col, ok)
+		}
+	})
 }

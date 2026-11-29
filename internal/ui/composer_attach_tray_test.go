@@ -379,7 +379,13 @@ func TestAttachTrayUploadSpinnerStopsAfterFinish(t *testing.T) {
 	}
 	s.mu.Unlock()
 
-	tt := composerTester(s)
+	s.selectedThreadID = "t1"
+	s.threads = []Thread{{ID: "t1"}}
+	tt := ui.NewTesterWith(func(c *ui.Context) {
+		renderComposer(c, s)
+	}, 900, 500, ui.TesterOptions{
+		Now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+	})
 	waitFor(t, tt, func() bool { return tt.HasText("main.go") })
 	imgRect, okImg := tt.Find("放大预览 shot.png")
 	chipRect, okChip := tt.Find("附件 main.go")

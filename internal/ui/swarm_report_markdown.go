@@ -79,7 +79,7 @@ func installMarkdownHooksWithBaseDir(o *markdown.Options, s *chatState, baseDir 
 		o.Extensions = parser.Default | parser.ExtDollarMath
 	}
 	installImagePreviewHooksWithBaseDir(o, s, baseDir)
-	installLocalFileLinkHook(o, s)
+	installLocalFileLinkHookWithBaseDir(o, s, baseDir)
 	installTableExpandHook(o, s)
 	installMathHooks(o)
 	installMarkdownHTMLImageHook(o, s, baseDir)
@@ -121,6 +121,7 @@ func applyDocMarkdownTheme(c *ui.Context, s *chatState, opts *markdown.Options, 
 	}
 	th.CodeFont = codeFontFamily(appCfg)
 	th.CodeSize = codeFontSize() / baseSize
+	setMarkdownMissingLinkColor(opts, ThemeSecondaryText(c))
 
 	if opts.Reveal == nil {
 		opts.Reveal = &markdown.Reveal{Unit: markdown.AtOnce, Fade: -1}

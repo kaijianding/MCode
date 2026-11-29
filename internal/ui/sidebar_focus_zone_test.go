@@ -61,7 +61,10 @@ func buildSidebarFocusZoneFixture(t *testing.T, reduceMotion bool) (*ui.Tester, 
 
 	state, view := buildRoot(fake)
 	t.Cleanup(state.close)
-	tt := ui.NewTesterWith(view, 1000, 700, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: reduceMotion}})
+	tt := ui.NewTesterWith(view, 1000, 700, ui.TesterOptions{
+		Preferences: ui.Preferences{ReduceMotion: reduceMotion},
+		Now:         time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+	})
 	waitFor(t, tt, func() bool {
 		return tt.HasText("总管") &&
 			tt.HasText("甲待审批") &&

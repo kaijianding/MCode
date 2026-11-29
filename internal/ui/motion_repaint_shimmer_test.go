@@ -24,7 +24,10 @@ func TestShimmerTitleRepaintsWithoutRebuild(t *testing.T) {
 					return ui.Text(c, "正在执行任务")
 				})
 			}
-			tt := ui.NewTesterWith(view, 200, 100, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: reduced}})
+			tt := ui.NewTesterWith(view, 200, 100, ui.TesterOptions{
+				Preferences: ui.Preferences{ReduceMotion: reduced},
+				Now:         time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+			})
 			tt.Frame()
 			beforeBuilds := builds
 			before := append([]byte(nil), tt.Image().Pix...)
@@ -56,7 +59,9 @@ func TestSecondTimerKeepsPaceWithRepaintAnimation(t *testing.T) {
 			afterNextSecond(c)
 		})
 	}
-	tt := ui.NewTesterWith(view, 200, 100, ui.TesterOptions{})
+	tt := ui.NewTesterWith(view, 200, 100, ui.TesterOptions{
+		Now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+	})
 	tt.Frame()
 	tt.Advance(500 * time.Millisecond)
 	tt.Frame()

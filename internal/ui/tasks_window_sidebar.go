@@ -178,9 +178,12 @@ func tasksSidebarRow(c *ui.Context, key, title string, count int, selected bool,
 }
 
 func tasksSidebarText(c *ui.Context, title string, selected bool) {
-	text := ui.Text(c, title).SingleLine().Ellipsis("…").Tooltip(title).FontSize(uiFont(TypeBody)).Grow(1).MinWidth(0).TextColor(tasksSidebarTextColor(c, selected))
+	text := ui.Text(c, title).SingleLine().Ellipsis("…").FontSize(uiFont(TypeBody)).Grow(1).MinWidth(0).TextColor(tasksSidebarTextColor(c, selected))
 	if selected {
 		text.FontWeight(500)
+	}
+	if text.Truncated() {
+		text.Tooltip(title)
 	}
 }
 

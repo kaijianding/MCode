@@ -80,11 +80,13 @@ func TestMotionBusyLoops(t *testing.T) {
 
 func TestMotionBusyMarqueePreferenceChange(t *testing.T) {
 	setAppReduceMotion(t, false)
-	tester := ui.NewTester(func(c *ui.Context) {
+	tester := ui.NewTesterWith(func(c *ui.Context) {
 		ui.Row(c).Width(100).Children(func() {
 			renderSidebarScrollingTitle(c, "title", "很长的会话标题很长的会话标题很长的会话标题", true, 0, FontSizeThreadTitle, 0, ThemePrimaryText(c))
 		})
-	}, 120, 40)
+	}, 120, 40, ui.TesterOptions{
+		Now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+	})
 	tester.Frame()
 	tester.Frame()
 	tester.Advance(sidebarMarqueeDelay + 300*time.Millisecond)

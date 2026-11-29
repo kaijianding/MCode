@@ -31,17 +31,15 @@ func TestLiveDotsRepaintWithoutRebuild(t *testing.T) {
 				tt := ui.NewTesterWith(func(c *ui.Context) {
 					builds++
 					tc.view(c)
-				}, 400, 100, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: reduced}})
+				}, 400, 100, ui.TesterOptions{
+					Preferences: ui.Preferences{ReduceMotion: reduced},
+					Now:         time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+				})
 				tt.Frame()
 				beforeBuilds := builds
 				before := append([]byte(nil), tt.Image().Pix...)
 				tt.Advance(tc.period / 2)
-				// 三角波在相对相位上可能恰好相等，再推进一步排除这种情况。
 				same := bytes.Equal(before, tt.Image().Pix)
-				if !reduced && same {
-					tt.Advance(tc.period / 8)
-					same = bytes.Equal(before, tt.Image().Pix)
-				}
 				if builds != beforeBuilds {
 					t.Errorf("视图重建：%d → %d", beforeBuilds, builds)
 				}

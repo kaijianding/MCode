@@ -220,7 +220,10 @@ func renderStewardTaskCard(c *ui.Context, s *chatState, key string, task KanbanT
 				ui.Box(c.Key(key+"-unread")).Size(Space1, Space1).Radius(RadiusPill).Background(ThemeAccent(c)).Shrink(0)
 			}
 			renderStewardTaskDot(c, key+"-dot", task)
-			ui.Text(c, task.Title).FontSize(uiFont(TypeBody)).TextColor(ThemePrimaryText(c)).Grow(1).Shrink(1).MinWidth(0).SingleLine().Ellipsis("…").Tooltip(task.Title)
+			titleText := ui.Text(c, task.Title).FontSize(uiFont(TypeBody)).TextColor(ThemePrimaryText(c)).Grow(1).Shrink(1).MinWidth(0).SingleLine().Ellipsis("…")
+			if titleText.Truncated() {
+				titleText.Tooltip(task.Title)
+			}
 			status := kanbanStatusBadge(task)
 			if task.Status == "waiting" && task.WaitKind == "human" {
 				status = kanbanColumnLabel("needs_you")
@@ -228,7 +231,10 @@ func renderStewardTaskCard(c *ui.Context, s *chatState, key string, task KanbanT
 			ui.Text(c.Key(key+"-status-"+status), status).FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c)).Shrink(0).Transition(motionListItem(c))
 		})
 		if signal := stewardTaskSignal(task); signal != "" {
-			ui.Text(c, signal).FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c)).FillWidth().MinWidth(0).SingleLine().Ellipsis("…").Tooltip(signal)
+			signalText := ui.Text(c, signal).FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c)).FillWidth().MinWidth(0).SingleLine().Ellipsis("…")
+			if signalText.Truncated() {
+				signalText.Tooltip(signal)
+			}
 		}
 	})
 }
@@ -256,7 +262,10 @@ func renderStewardTaskChip(c *ui.Context, s *chatState, key string, task KanbanT
 			ui.Box(c.Key(key+"-unread")).Size(Space1, Space1).Radius(RadiusPill).Background(ThemeAccent(c)).Shrink(0)
 		}
 		renderStewardTaskDot(c, key+"-dot", task)
-		ui.Text(c, task.Title).FontSize(uiFont(TypeFootnote)).TextColor(ThemePrimaryText(c)).Shrink(1).MinWidth(0).SingleLine().Ellipsis("…").Tooltip(task.Title)
+		titleText := ui.Text(c, task.Title).FontSize(uiFont(TypeFootnote)).TextColor(ThemePrimaryText(c)).Shrink(1).MinWidth(0).SingleLine().Ellipsis("…")
+		if titleText.Truncated() {
+			titleText.Tooltip(task.Title)
+		}
 	})
 }
 

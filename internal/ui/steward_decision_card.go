@@ -234,7 +234,10 @@ func renderStewardDecisionCard(c *ui.Context, s *chatState, m Message) ui.Elemen
 						btn.Background(ThemeHover(c))
 					}
 					btn.Children(func() {
-						ui.Text(c, decision.Task).FontSize(scaledFont(TypeCaption)).TextColor(color).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0).Tooltip(decision.Task)
+						taskText := ui.Text(c, decision.Task).FontSize(scaledFont(TypeCaption)).TextColor(color).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+						if taskText.Truncated() {
+							taskText.Tooltip(decision.Task)
+						}
 					})
 				} else {
 					ui.Text(c, decision.Task).FontSize(scaledFont(TypeCaption)).TextColor(ThemeSecondaryText(c)).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)

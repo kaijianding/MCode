@@ -20,9 +20,9 @@ func TestSkeletonRepaintsWithoutRebuild(t *testing.T) {
 			t.Run(tc.name+map[bool]string{false: "/animated", true: "/reduced"}[reduced], func(t *testing.T) {
 				setAppReduceMotion(t, reduced)
 				builds := 0
-				tt := ui.NewTester(func(c *ui.Context) { builds++; tc.view(c) }, 300, 200)
-				phase := time.Duration(tt.Now().UnixNano() % int64(2*motionSweep))
-				tt.Advance(2*motionSweep - phase)
+				tt := ui.NewTesterWith(func(c *ui.Context) { builds++; tc.view(c) }, 300, 200, ui.TesterOptions{
+					Now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+				})
 				tt.Frame()
 				beforeBuilds := builds
 				before := append([]byte(nil), tt.Image().Pix...)
@@ -46,10 +46,12 @@ func TestGitSyncSpinRepaintsWithoutRebuild(t *testing.T) {
 		t.Run(map[bool]string{false: "animated", true: "reduced"}[reduced], func(t *testing.T) {
 			setAppReduceMotion(t, reduced)
 			builds := 0
-			tt := ui.NewTester(func(c *ui.Context) {
+			tt := ui.NewTesterWith(func(c *ui.Context) {
 				builds++
 				renderGitSyncSpin(c)
-			}, 100, 100)
+			}, 100, 100, ui.TesterOptions{
+				Now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+			})
 			tt.Frame()
 			beforeBuilds := builds
 			before := append([]byte(nil), tt.Image().Pix...)

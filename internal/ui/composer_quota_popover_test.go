@@ -420,7 +420,7 @@ func TestComposerQuotaRedesignPopoverWidthAndRefreshIconButton(t *testing.T) {
 
 	t.Run("正常动效下加载中旋转且不重建组件树、结束后静止", func(t *testing.T) {
 		setAppReduceMotion(t, false)
-		fixedNow := time.Now()
+		fixedNow := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 		oldNow := usagePanelNow
 		usagePanelNow = func() time.Time { return fixedNow }
 		t.Cleanup(func() { usagePanelNow = oldNow })
@@ -428,12 +428,14 @@ func TestComposerQuotaRedesignPopoverWidthAndRefreshIconButton(t *testing.T) {
 		s.quotaRefreshingProviders[th.Provider] = false
 		s.mu.Unlock()
 		builds := 0
-		ttSpin := ui.NewTester(func(c *ui.Context) {
+		ttSpin := ui.NewTesterWith(func(c *ui.Context) {
 			builds++
 			ui.Box(c).Width(quotaPopoverWidth).Children(func() {
 				renderComposerQuotaPopover(c, s, th, th.Provider, 0)
 			})
-		}, 480, 320)
+		}, 480, 320, ui.TesterOptions{
+			Now: fixedNow,
+		})
 		ttSpin.Frame()
 		ttSpin.Advance(DurBase + 50*time.Millisecond)
 		ttSpin.Frame()

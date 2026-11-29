@@ -1052,6 +1052,9 @@ func ensureChatMarkdown(c *ui.Context, s *chatState) {
 	if s.mdStaticOpts.Reveal == nil {
 		s.mdStaticOpts.Reveal = &markdown.Reveal{Unit: markdown.AtOnce, Fade: -1}
 	}
+	secondary := ThemeSecondaryText(c)
+	setMarkdownMissingLinkColor(&s.mdOpts, secondary)
+	setMarkdownMissingLinkColor(&s.mdStaticOpts, secondary)
 }
 
 func markdownThemeChanged(c *ui.Context, theme *markdown.Theme) bool {

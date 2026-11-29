@@ -188,7 +188,9 @@ func TestSidebarCompactTitleMarquee(t *testing.T) {
 		st := NewSettingsState(settingsTestDir(t), nil, state)
 		st.cfg.Appearance.SidebarCompact = true
 		setChatSettings(state, st)
-		tt := ui.NewTester(view, 1000, 700)
+		tt := ui.NewTesterWith(view, 1000, 700, ui.TesterOptions{
+			Now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+		})
 		waitFor(t, tt, func() bool { return tt.HasText(title) })
 		return tt, state
 	}
@@ -473,13 +475,15 @@ func TestSidebarMarqueeDrawDrivenAndStopsWhenIdle(t *testing.T) {
 		setAppReduceMotion(t, false)
 		builds := 0
 		settled := false
-		tt := ui.NewTester(func(c *ui.Context) {
+		tt := ui.NewTesterWith(func(c *ui.Context) {
 			builds++
 			ui.Row(c).Width(100).Children(func() {
 				el := renderSidebarScrollingTitle(c, "marquee-test", longTitle, true, 0, FontSizeThreadTitle, 0, ThemePrimaryText(c))
 				settled = el.Settled("marquee")
 			})
-		}, 120, 40)
+		}, 120, 40, ui.TesterOptions{
+			Now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+		})
 		// 第 2 帧拿到布局宽高并挂载 Draw 跑马灯。
 		tt.Frame()
 		tt.Frame()
@@ -516,12 +520,14 @@ func TestSidebarMarqueeDrawDrivenAndStopsWhenIdle(t *testing.T) {
 			resetSidebarHoverCardForTest()
 			setAppReduceMotion(t, tc.reduced)
 			builds := 0
-			tt := ui.NewTester(func(c *ui.Context) {
+			tt := ui.NewTesterWith(func(c *ui.Context) {
 				builds++
 				ui.Row(c).Width(100).Children(func() {
 					renderSidebarScrollingTitle(c, "marquee-idle", longTitle, tc.hovered, 0, FontSizeThreadTitle, 0, ThemePrimaryText(c))
 				})
-			}, 120, 40)
+			}, 120, 40, ui.TesterOptions{
+				Now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+			})
 			tt.Frame()
 			tt.Frame()
 			beforeBuilds := builds
@@ -544,12 +550,14 @@ func TestSidebarMarqueeDrawDrivenAndStopsWhenIdle(t *testing.T) {
 		setAppReduceMotion(t, false)
 		hovered := true
 		builds := 0
-		tt := ui.NewTester(func(c *ui.Context) {
+		tt := ui.NewTesterWith(func(c *ui.Context) {
 			builds++
 			ui.Row(c).Width(100).Children(func() {
 				renderSidebarScrollingTitle(c, "marquee-leave", longTitle, hovered, 0, FontSizeThreadTitle, 0, ThemePrimaryText(c))
 			})
-		}, 120, 40)
+		}, 120, 40, ui.TesterOptions{
+			Now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+		})
 		tt.Frame()
 		tt.Frame()
 		beforeHover := cloneImage(tt.Image())
@@ -626,11 +634,13 @@ func TestSidebarScrollingTitleUsesCallerStyle(t *testing.T) {
 	// 容器宽度恰好等于 dormant 自然宽度：按 dormant 字号布局时不溢出，按 thread 字号则溢出超过 8px。
 	checkOverflow := func(size float32) bool {
 		resetSidebarHoverCardForTest()
-		tt := ui.NewTester(func(c *ui.Context) {
+		tt := ui.NewTesterWith(func(c *ui.Context) {
 			ui.Row(c).Width(dormantW).Children(func() {
 				renderSidebarScrollingTitle(c, "overflow", title, true, 0, size, 500, ThemeDanger(c))
 			})
-		}, int(dormantW)+20, 40)
+		}, int(dormantW)+20, 40, ui.TesterOptions{
+			Now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+		})
 		tt.Frame()
 		tt.Frame()
 		before := cloneImage(tt.Image())
@@ -697,7 +707,9 @@ func TestSidebarCompactMarqueeStartsOnFirstHover(t *testing.T) {
 	st := NewSettingsState(settingsTestDir(t), nil, state)
 	st.cfg.Appearance.SidebarCompact = true
 	setChatSettings(state, st)
-	tt := ui.NewTester(view, 1000, 700)
+	tt := ui.NewTesterWith(view, 1000, 700, ui.TesterOptions{
+		Now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+	})
 	waitFor(t, tt, func() bool { return tt.HasText(longTitle) })
 
 	// 只做一次指针移动触发悬停，不额外调 tt.Frame() 制造重建。

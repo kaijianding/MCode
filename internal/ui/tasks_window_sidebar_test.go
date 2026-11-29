@@ -2,6 +2,7 @@ package mcodeui
 
 import (
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -130,5 +131,56 @@ func TestTasksSidebarTextColors(t *testing.T) {
 	for _, dark := range []bool{false, true} {
 		tt.SetDark(dark)
 		tt.Frame()
+	}
+}
+
+func TestTruncatedTitleTooltip(t *testing.T) {
+	cases := []struct {
+		name    string
+		title   string
+		width   float32
+		wantTip bool
+	}{
+		{
+			name:    "short_title_wide_container",
+			title:   "短标题",
+			width:   400,
+			wantTip: false,
+		},
+		{
+			name:    "long_title_narrow_container",
+			title:   "这是一个非常长的侧栏任务目标标题用于在窄容器内触发截断并显示完整悬停提示",
+			width:   140,
+			wantTip: true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			tt := ui.NewTester(func(c *ui.Context) {
+				ui.Box(c).Width(tc.width).Children(func() {
+					tasksSidebarRow(c, "tasks-sidebar-trunc-row", tc.title, 0, false, nil, func() {})
+				})
+			}, int(tc.width)+80, 120)
+			tt.Frame()
+
+			rect, ok := tt.Find(tc.title)
+			if !ok {
+				t.Fatalf("未找到侧栏标题行 %q, texts=%v", tc.title, tt.Texts())
+			}
+			tt.Move(rect.X+rect.W/2, rect.Y+rect.H/2)
+			tt.Frame()
+			tt.Advance(650 * time.Millisecond)
+			tt.Frame()
+
+			tip, hasTip := tt.AccessByRole(ui.RoleTooltip, "")
+			if tc.wantTip {
+				if !hasTip || tip.Name != tc.title {
+					t.Fatalf("长标题截断后应显示完整 Tooltip %q, got hasTip=%v tip=%+v", tc.title, hasTip, tip)
+				}
+			} else if hasTip {
+				t.Fatalf("短标题未截断时不应显示 Tooltip, got tip=%+v", tip)
+			}
+		})
 	}
 }

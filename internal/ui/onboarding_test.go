@@ -448,7 +448,10 @@ func TestOnboardingHeroNoTreeRebuild(t *testing.T) {
 				tt := ui.NewTesterWith(func(c *ui.Context) {
 					builds++
 					tc.view(c)
-				}, 600, 200, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: reduced}})
+				}, 600, 200, ui.TesterOptions{
+					Preferences: ui.Preferences{ReduceMotion: reduced},
+					Now:         time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+				})
 				tt.Frame()
 				if tc.settle > 0 {
 					tt.Advance(tc.settle)

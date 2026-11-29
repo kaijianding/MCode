@@ -9,6 +9,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"mcode/internal/git"
 	"mcode/internal/testenv"
 )
 
@@ -666,5 +667,68 @@ func TestFileTreeModifierClickSelectsWithoutOpening(t *testing.T) {
 	}
 	if tt.HasText("d.go") {
 		t.Fatal("Cmd 点击未展开目录不应显示子项 d.go")
+	}
+}
+
+func TestQuietChosenRowColor(t *testing.T) {
+	testenv.TempHome(t)
+	client := newTreeListRecorder(treeTestBase(), fileManagerTestTree())
+	var wantColor, wantText ui.Color
+	s, root := buildRoot(client)
+	tt := ui.NewTester(func(c *ui.Context) {
+		root(c)
+		wantColor = ThemeSelected(c)
+		wantText = ThemePrimaryText(c)
+	}, 1400, 800)
+	waitFor(t, tt, func() bool {
+		s.mu.Lock()
+		tid := s.selectedThreadID
+		s.mu.Unlock()
+		return tid != "" && tt.HasText("测试会话1")
+	})
+	tt.Key(ui.Cmd|ui.Shift, ui.KeyF)
+	waitFor(t, tt, func() bool { return isFileManagerOpen(s) })
+	tt.Advance(DurSheet + 50*time.Millisecond)
+	waitFor(t, tt, func() bool { return tt.HasText("sub") })
+
+	st := getFileManagerState(s)
+	if st == nil {
+		t.Fatal("fileManagerState 为空")
+	}
+	fileManagerMu.Lock()
+	var gotColor, gotText ui.Color
+	if st.tree != nil {
+		gotColor = st.tree.outline.List.ChosenColor
+		gotText = st.tree.outline.List.ChosenText
+	}
+	fileManagerMu.Unlock()
+	if gotColor == (ui.Color{}) {
+		t.Fatal("文件树 ListState.ChosenColor 为零值")
+	}
+	if gotColor != wantColor {
+		t.Fatalf("文件树 ListState.ChosenColor = %v, want %v", gotColor, wantColor)
+	}
+	if gotText != wantText {
+		t.Fatalf("文件树 ListState.ChosenText = %v, want %v", gotText, wantText)
+	}
+
+	gs, gps, gh, gclient := gitHistoryTestState(t)
+	gclient.log = []git.LogCommit{{SHA: "abcdef012345", Subject: "测试提交", AuthorTime: time.Now()}}
+	var gitWantColor, gitWantText ui.Color
+	gtt := ui.NewTester(func(c *ui.Context) {
+		renderGitPaneHistory(c, gs, gps.threadID, gps)
+		gitWantColor = ThemeSelected(c)
+		gitWantText = ThemePrimaryText(c)
+	}, 500, 320)
+	gitHistoryWaitLoaded(t, gh)
+	gtt.Frame()
+	if gh.list.ChosenColor == (ui.Color{}) {
+		t.Fatal("Git 历史 ListState.ChosenColor 为零值")
+	}
+	if gh.list.ChosenColor != gitWantColor {
+		t.Fatalf("Git 历史 ListState.ChosenColor = %v, want %v", gh.list.ChosenColor, gitWantColor)
+	}
+	if gh.list.ChosenText != gitWantText {
+		t.Fatalf("Git 历史 ListState.ChosenText = %v, want %v", gh.list.ChosenText, gitWantText)
 	}
 }

@@ -259,8 +259,11 @@ func renderStewardTaskBand(c *ui.Context, s *chatState, selectedID string) {
 	band.Opacity(alpha).Children(func() {
 		kanbanToneBadge(c, "steward-task-status-"+snapshot.ID, label, kanbanStatusColor(c, snapshot.Status))
 		if reason != "" {
-			ui.Text(c, reason).Grow(1).Shrink(1).MinWidth(0).SingleLine().Ellipsis("…").Tooltip(reason).
+			reasonText := ui.Text(c, reason).Grow(1).Shrink(1).MinWidth(0).SingleLine().Ellipsis("…").
 				FontSize(scaledFont(TypeBody)).TextColor(ThemeSecondaryText(c))
+			if reasonText.Truncated() {
+				reasonText.Tooltip(reason)
+			}
 		} else if canCancel {
 			ui.Box(c.Key("steward-task-band-spacer-" + snapshot.ID)).Grow(1)
 		}
