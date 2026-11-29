@@ -129,7 +129,7 @@ export const TodoProgressPill: React.FC<TodoProgressPillProps> = ({ messages, is
               {progress.done}/{progress.total}
             </span>
           </div>
-          <ul className="max-h-[240px] space-y-1.5 overflow-y-auto px-3 py-2">
+          <ul className="max-h-[240px] space-y-1.5 overflow-y-auto overflow-x-hidden px-3 py-2">
             {progress.items.map((item, index) => (
               <TodoRow key={`${index}-${item.text}`} item={item} index={index} running={isRunning} />
             ))}

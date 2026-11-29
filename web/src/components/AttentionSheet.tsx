@@ -136,7 +136,7 @@ const AttentionSheetBody: React.FC<AttentionSheetProps> = ({ onClose, projectID,
   };
 
   return (
-    <SheetFrame onRequestClose={onClose} size="bare" cardClassName="settings-sheet max-h-[calc(var(--app-height,100dvh)-32px)] overflow-y-auto" labelledBy="attention-sheet-title">
+    <SheetFrame onRequestClose={onClose} size="bare" cardClassName="settings-sheet max-h-[calc(var(--app-height,100dvh)-32px)] overflow-y-auto overflow-x-hidden" labelledBy="attention-sheet-title">
         <div className="sheet-handle" aria-hidden="true" />
 
         {/* 标题栏 */}
@@ -244,7 +244,7 @@ const AttentionSheetBody: React.FC<AttentionSheetProps> = ({ onClose, projectID,
                               </p>
                               {suggestion.detail && (
                                 <p
-                                  className="max-h-40 overflow-y-auto whitespace-pre-wrap break-words text-mc-caption text-slate-600 dark:text-slate-300"
+                                  className="max-h-40 overflow-y-auto overflow-x-hidden whitespace-pre-wrap break-words text-mc-caption text-slate-600 dark:text-slate-300"
                                   onClick={(event) => event.stopPropagation()}
                                 >
                                   {suggestion.detail}

@@ -281,7 +281,7 @@ export const QueuedFollowUpSection: React.FC<QueuedFollowUpSectionProps> = ({
   return (
     <section
       ref={scrollRef}
-      className="shrink-0 max-h-[30dvh] overflow-y-auto border-t border-[var(--border)] bg-[var(--card-alt,var(--card))] px-4 py-2.5"
+      className="shrink-0 max-h-[30dvh] overflow-y-auto overflow-x-hidden border-t border-[var(--border)] bg-[var(--card-alt,var(--card))] px-4 py-2.5"
       aria-label="跟进队列"
     >
       <div className="mb-1.5 flex items-center justify-between gap-2">

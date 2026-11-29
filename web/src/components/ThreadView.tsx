@@ -2710,7 +2710,7 @@ export const ThreadView: React.FC<ThreadViewProps> = ({ thread, onBack, subview,
         <div
           ref={scrollRef}
           onScroll={handleScroll}
-          className={`relative flex-1 min-w-0 overflow-y-auto ${
+          className={`relative flex-1 min-w-0 overflow-y-auto overflow-x-hidden ${
             showQuestionMinimap ? 'p-3 pr-9 sm:p-4 sm:pr-9 min-[1320px]:pr-4' : 'p-3 sm:p-4'
           }`}
           style={{
@@ -2957,7 +2957,7 @@ export const ThreadView: React.FC<ThreadViewProps> = ({ thread, onBack, subview,
         {menuNotice && (
           <div
             role="status"
-            className="shrink-0 max-h-24 overflow-y-auto px-4 py-1.5 text-xs flex items-center justify-between gap-2 border-t border-[var(--border)] bg-[var(--card-alt,var(--card))] text-[var(--foreground)]"
+            className="shrink-0 max-h-24 overflow-y-auto overflow-x-hidden px-4 py-1.5 text-xs flex items-center justify-between gap-2 border-t border-[var(--border)] bg-[var(--card-alt,var(--card))] text-[var(--foreground)]"
           >
             <span className="min-w-0 break-words">{menuNotice}</span>
             <button
@@ -2975,7 +2975,7 @@ export const ThreadView: React.FC<ThreadViewProps> = ({ thread, onBack, subview,
         {!swarmState?.isBee && commandNotice && (
           <div
             role="status"
-            className="shrink-0 max-h-24 overflow-y-auto px-4 py-1.5 text-xs flex items-center justify-between gap-2 border-t border-[var(--border)] bg-[var(--card-alt,var(--card))] text-[var(--foreground)]"
+            className="shrink-0 max-h-24 overflow-y-auto overflow-x-hidden px-4 py-1.5 text-xs flex items-center justify-between gap-2 border-t border-[var(--border)] bg-[var(--card-alt,var(--card))] text-[var(--foreground)]"
           >
             <span className="min-w-0 break-words">
               {commandNotice.kind === 'delegated'
@@ -3010,7 +3010,7 @@ export const ThreadView: React.FC<ThreadViewProps> = ({ thread, onBack, subview,
         {canSend && latestSendAction && latestSendAction.state !== 'accepted' && (
           <div
             role={isUnresolvedAction(latestSendAction) ? 'alert' : 'status'}
-            className={`shrink-0 max-h-24 overflow-y-auto px-4 py-1.5 text-xs flex items-center justify-between gap-2 border-t border-[var(--border)] bg-[var(--card-alt,var(--card))] ${
+            className={`shrink-0 max-h-24 overflow-y-auto overflow-x-hidden px-4 py-1.5 text-xs flex items-center justify-between gap-2 border-t border-[var(--border)] bg-[var(--card-alt,var(--card))] ${
               latestSendAction.state === 'failed'
                 ? 'text-[var(--danger-foreground)]'
                 : isUnresolvedAction(latestSendAction)
@@ -3050,7 +3050,7 @@ export const ThreadView: React.FC<ThreadViewProps> = ({ thread, onBack, subview,
 
         {/* 实时同步失败：可手动重试订阅 */}
         {eventsSupported && streamError && (
-          <div role="alert" className="shrink-0 max-h-24 overflow-y-auto px-4 py-1.5 text-xs flex items-center justify-between gap-2 border-t border-[var(--border)] bg-[var(--card-alt,var(--card))] text-[var(--danger-foreground)]">
+          <div role="alert" className="shrink-0 max-h-24 overflow-y-auto overflow-x-hidden px-4 py-1.5 text-xs flex items-center justify-between gap-2 border-t border-[var(--border)] bg-[var(--card-alt,var(--card))] text-[var(--danger-foreground)]">
             <span className="min-w-0 break-words">实时会话同步失败：{streamError}</span>
             <button
               type="button"
@@ -3115,7 +3115,7 @@ export const ThreadView: React.FC<ThreadViewProps> = ({ thread, onBack, subview,
 
         {/* 发送/动作错误提示：位于输入框正上方 */}
         {(sendError || attachmentError || actionQueryError || interruptError || killCommandError || threadActionError || (requestsSupported && requestLoadError)) && (
-          <div role="alert" className="shrink-0 max-h-24 overflow-y-auto px-4 py-1.5 text-xs text-[var(--danger-foreground)] bg-[var(--card-alt,var(--card))] border-t border-[var(--border)] text-center break-words">
+          <div role="alert" className="shrink-0 max-h-24 overflow-y-auto overflow-x-hidden px-4 py-1.5 text-xs text-[var(--danger-foreground)] bg-[var(--card-alt,var(--card))] border-t border-[var(--border)] text-center break-words">
             {sendError || attachmentError || actionQueryError || interruptError || killCommandError || threadActionError || `无法读取待处理请求：${requestLoadError}`}
           </div>
         )}

@@ -289,7 +289,7 @@ export const ProjectContextSheet = React.forwardRef<ThreadMenuPageHandle, Projec
           )}
         </div>
 
-        <div className="flex-1 min-h-0 overflow-y-auto space-y-4 pr-0.5">
+        <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden space-y-4 pr-0.5">
           {loadingList && docs.length === 0 ? (
             <ContextDocSkeleton lines={4} />
           ) : filteredDocs.length === 0 ? (
@@ -394,7 +394,7 @@ export const ProjectContextSheet = React.forwardRef<ThreadMenuPageHandle, Projec
           </div>
         )}
 
-        <div ref={readerRef} className="flex-1 min-h-0 overflow-y-auto overscroll-contain pr-1 select-text">
+        <div ref={readerRef} className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain pr-1 select-text">
           {!selectedName ? (
             <div className="empty-state">
               <div className="empty-state__icon">

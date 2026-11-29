@@ -886,7 +886,7 @@ export const AutomationSheet: React.FC<AutomationSheetProps> = ({
     <SheetFrame
       onRequestClose={() => onClose?.()}
       size="bare"
-      cardClassName="settings-sheet max-h-[calc(var(--app-height,100dvh)-32px)] overflow-y-auto"
+      cardClassName="settings-sheet max-h-[calc(var(--app-height,100dvh)-32px)] overflow-y-auto overflow-x-hidden"
       labelledBy="automation-sheet-title"
     >
       {panelBody}

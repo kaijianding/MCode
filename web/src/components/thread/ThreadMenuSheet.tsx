@@ -507,7 +507,7 @@ export const ThreadMenuSheet = React.memo(function ThreadMenuSheet({
     switch (page.kind) {
       case 'main':
         body = (
-          <div className="flex-1 min-h-0 overflow-y-auto">
+          <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden">
             {isRenaming ? (
               <div className="mt-4 space-y-2">
                 <input
@@ -734,7 +734,7 @@ export const ThreadMenuSheet = React.memo(function ThreadMenuSheet({
         break;
       case 'swarm':
         body = (
-          <div className="flex-1 min-h-0 overflow-y-auto">
+          <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden">
             <ThreadMenuSwarmPanel
               threadID={threadID}
               latestSummary={latestSummary}
@@ -755,7 +755,7 @@ export const ThreadMenuSheet = React.memo(function ThreadMenuSheet({
         break;
       case 'workspace':
         body = (
-          <div className="flex-1 min-h-0 overflow-y-auto">
+          <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden">
             <ThreadMenuWorkspacePanel
               latestSummary={latestSummary}
               composerOptions={composerOptions}
@@ -773,7 +773,7 @@ export const ThreadMenuSheet = React.memo(function ThreadMenuSheet({
         break;
       case 'export':
         body = (
-          <div className="flex-1 min-h-0 overflow-y-auto">
+          <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden">
             <ThreadMenuExportPanel
               isExporting={isExporting}
               isCopyingMarkdown={isCopyingMarkdown}
@@ -785,7 +785,7 @@ export const ThreadMenuSheet = React.memo(function ThreadMenuSheet({
         break;
       case 'move-to-project':
         body = (
-          <div className="flex-1 min-h-0 overflow-y-auto">
+          <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden">
             <ThreadMenuMoveToProjectPanel
               ref={handleRefFor(page.id)}
               threadID={threadID}

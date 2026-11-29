@@ -210,3 +210,20 @@ if (plainHtml.includes('aria-label="复制代码"')) {
     'a.href 的 mcode:// 会话引用应保留'
   );
 }
+
+// (f) 会话引用胶囊按钮使用 inline-block 与 truncate，避免窄屏下 inline 元素无法截断而撑宽
+{
+  const mentionLabel = '@超长引用会话标题超长引用会话标题超长引用会话标题';
+  const mentionHtml = renderMarkdown(`[${mentionLabel}](mcode://thread/t-long-1)`);
+  const buttonMatch = mentionHtml.match(new RegExp(`<button\\b([^>]*)>${mentionLabel}<\\/button>`));
+  if (!buttonMatch) {
+    throw new Error(`未渲染会话引用胶囊按钮：${mentionHtml}`);
+  }
+  const classes = (buttonMatch[1].match(/\bclass="([^"]*)"/)?.[1] ?? '').split(/\s+/).filter(Boolean);
+  if (!classes.includes('inline-block') || !classes.includes('truncate')) {
+    throw new Error(`会话引用按钮缺少 inline-block 或 truncate：${classes.join(' ')}`);
+  }
+  if (classes.includes('inline')) {
+    throw new Error(`会话引用按钮不得包含 inline：${classes.join(' ')}`);
+  }
+}

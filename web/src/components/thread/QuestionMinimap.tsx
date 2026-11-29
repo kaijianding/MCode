@@ -391,7 +391,7 @@ export const QuestionMinimap: React.FC<QuestionMinimapProps> = ({ data, containe
                   关闭
                 </button>
               </div>
-              <ul className="max-h-[60vh] space-y-1 overflow-y-auto">
+              <ul className="max-h-[60vh] space-y-1 overflow-y-auto overflow-x-hidden">
                 {entries.map((entry) => {
                   const isActive = entry.messageID === activeID;
                   return (

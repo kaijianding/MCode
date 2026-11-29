@@ -296,7 +296,7 @@ export const PRView: React.FC<PRViewProps> = ({ initialNumber = null, onSelectPR
         </button>
       </div>
 
-      <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-2 space-y-1">
+      <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain p-2 space-y-1">
         {loadError && (
           <div className="inline-alert inline-alert--danger" role="alert">
             <div className="flex items-start gap-2 min-w-0 flex-1">
@@ -353,7 +353,7 @@ export const PRView: React.FC<PRViewProps> = ({ initialNumber = null, onSelectPR
         <aside className="w-[320px] lg:w-[360px] shrink-0 border-r border-mc-hairline flex flex-col min-h-0 bg-mc-surface-main">
           {listPane}
         </aside>
-        <section className="flex-1 min-w-0 min-h-0 overflow-y-auto overscroll-contain px-6 py-5">
+        <section className="flex-1 min-w-0 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain px-6 py-5">
           {selectedNumber !== null ? (
             <div className="max-w-3xl">
               <GitPRDetailView
@@ -385,7 +385,7 @@ export const PRView: React.FC<PRViewProps> = ({ initialNumber = null, onSelectPR
 
   if (selectedNumber !== null) {
     return (
-      <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 py-3 pb-[calc(20px+var(--sab))]">
+      <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain px-4 py-3 pb-[calc(20px+var(--sab))]">
         <GitPRDetailView
           number={selectedNumber}
           summary={selectedSummary}

@@ -520,7 +520,7 @@ export const ThreadDraftView: React.FC<ThreadDraftViewProps> = ({ project, onBac
         )}
       </header>
 
-      <div className="flex flex-1 min-h-0 items-center justify-center overflow-y-auto p-4">
+      <div className="flex flex-1 min-h-0 items-center justify-center overflow-y-auto overflow-x-hidden p-4">
         <div className="w-full max-w-xl space-y-3">
           <div className="rounded-2xl border border-[var(--border)] bg-[var(--card)] p-4 shadow-sm text-[var(--foreground)]">
             <h1 className="text-base font-semibold text-[var(--foreground)]">在 {currentProject.name} 开始对话</h1>

@@ -173,7 +173,7 @@ export const DirectoryPicker: React.FC<DirectoryPickerProps> = ({
           </div>
         </div>
 
-        <div className="mt-3 min-h-0 w-full min-w-0 flex-1 space-y-1 overflow-y-auto pr-0.5">
+        <div className="mt-3 min-h-0 w-full min-w-0 flex-1 space-y-1 overflow-y-auto overflow-x-hidden pr-0.5">
           {error && (
             <div className="inline-alert inline-alert--danger" role="alert">
               <div className="flex items-start gap-2 min-w-0 flex-1">

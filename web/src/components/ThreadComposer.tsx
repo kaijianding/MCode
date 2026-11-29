@@ -1930,7 +1930,7 @@ const ThreadComposerInner = React.forwardRef<ThreadComposerHandle, ThreadCompose
                                       </p>
                                     )}
                                     {tiers && tiers.length > 0 && (
-                                      <div className="space-y-2 max-h-[46dvh] overflow-y-auto pr-0.5">
+                                      <div className="space-y-2 max-h-[46dvh] overflow-y-auto overflow-x-hidden pr-0.5">
                                         {tiers.map((tier) => {
                                           const override = tierDraft[tier.id];
                                           const tierLabel = tier.name || tier.id;

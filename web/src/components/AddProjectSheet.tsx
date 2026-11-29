@@ -284,7 +284,7 @@ export const AddProjectSheet: React.FC<AddProjectSheetProps> = ({ onClose, onAdd
           )}
         </div>
 
-        <div className="min-h-0 w-full min-w-0 flex-1 space-y-2 overflow-y-auto pr-0.5">
+        <div className="min-h-0 w-full min-w-0 flex-1 space-y-2 overflow-y-auto overflow-x-hidden pr-0.5">
           {mode === 'local' ? (
             <>
               <label htmlFor="add-project-path" className="block text-xs font-semibold text-[var(--foreground)]">

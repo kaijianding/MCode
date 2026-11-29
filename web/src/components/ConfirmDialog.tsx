@@ -96,7 +96,7 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
       }}
     >
       <div className="w-full max-w-md flex flex-col max-h-[calc(var(--app-height)-2rem)] bg-[var(--card)] rounded-2xl shadow-2xl border border-[var(--border)] overflow-hidden transform transition-all">
-        <div className="min-h-0 flex-1 overflow-y-auto p-5 sm:p-6 space-y-4">
+        <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden p-5 sm:p-6 space-y-4">
           <h3 className="text-lg font-semibold text-[var(--foreground)]">
             {title}
           </h3>
@@ -106,7 +106,7 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
           </p>
 
           {details && details.length > 0 && (
-            <ul className="max-h-[40vh] overflow-y-auto overscroll-contain space-y-1.5 rounded-xl border border-[var(--border)] bg-[var(--screen)] p-2.5">
+            <ul className="max-h-[40vh] overflow-y-auto overflow-x-hidden overscroll-contain space-y-1.5 rounded-xl border border-[var(--border)] bg-[var(--screen)] p-2.5">
               {details.map((line, index) => (
                 <li
                   key={`${index}-${line}`}

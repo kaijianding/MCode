@@ -368,7 +368,7 @@ export const LiveLogsPanel = React.forwardRef<ThreadMenuPageHandle, LiveLogsPane
               role="log"
               aria-live="polite"
               aria-label="实时命令输出"
-              className="flex-1 min-h-0 overflow-y-auto overscroll-contain rounded-mc-lg border border-[var(--mc-border)] bg-[var(--mc-surface-canvas)] p-3 font-mono text-mc-code select-text whitespace-pre-wrap break-all text-[var(--mc-text-primary)]"
+              className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain rounded-mc-lg border border-[var(--mc-border)] bg-[var(--mc-surface-canvas)] p-3 font-mono text-mc-code select-text whitespace-pre-wrap break-all text-[var(--mc-text-primary)]"
             >
               {renderedEntries}
             </div>

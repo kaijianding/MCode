@@ -122,7 +122,7 @@ export const ScriptEditForm: React.FC<ScriptEditFormProps> = ({
           </button>
         </div>
 
-        <div className="min-h-0 w-full min-w-0 flex-1 space-y-2 overflow-y-auto pr-0.5">
+        <div className="min-h-0 w-full min-w-0 flex-1 space-y-2 overflow-y-auto overflow-x-hidden pr-0.5">
           <label htmlFor="script-edit-name" className="block text-xs font-semibold text-[var(--foreground)]">
             脚本名称
           </label>

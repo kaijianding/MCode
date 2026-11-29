@@ -197,7 +197,7 @@ function matchBee(entry: { name?: string; task: string }, bees: RemoteSwarmBee[]
 }
 
 const capsuleClass =
-  'inline-flex max-w-full items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--card)] py-1 pl-1 pr-2 text-mc-caption leading-[16px] text-[var(--foreground)] transition hover:bg-[var(--card-alt,var(--card))] active:scale-[0.98]';
+  'inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--card)] py-1 pl-1 pr-2 text-mc-caption leading-[16px] text-[var(--foreground)] transition hover:bg-[var(--card-alt,var(--card))] active:scale-[0.98]';
 
 const tierTagClass = 'shrink-0 rounded-full px-1.5 py-[1px] text-mc-caption font-semibold';
 
@@ -309,7 +309,7 @@ export const SwarmDispatchCapsules: React.FC<SwarmDispatchCapsulesProps> = ({
               style={completedStyle}
             >
               <SwarmAvatar name={tintSeed} tint={tint} />
-              <span className="shrink-0 font-medium">{displayName}</span>
+              <span className="min-w-0 truncate font-medium">{displayName}</span>
               <StatusMark status={dotStatus} />
               <span className="min-w-0 truncate text-[var(--foreground-muted)]">
                 {reportHeadline || truncateTask(entry.task)}

@@ -57,7 +57,7 @@ export const TurnFinishedBar: React.FC<{ stats: TurnFinishedStats }> = ({ stats 
     <div className="mb-4 flex min-w-0 items-center gap-2 text-mc-caption text-[var(--foreground-muted)] select-text">
       <span className="h-px min-w-4 flex-1 bg-[var(--border)]" aria-hidden="true" />
       <CheckCircleIcon className="h-3 w-3 shrink-0 text-[var(--primary)]" />
-      <span className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+      <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
         {parts.map((part, index) => (
           <React.Fragment key={index}>
             {index > 0 && <span className="opacity-50">·</span>}

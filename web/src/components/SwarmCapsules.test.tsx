@@ -239,3 +239,33 @@ if (!parsedLegacy || parsedLegacy.length !== 2) {
 if (parsedLegacy[0].name !== 'Aria' || parsedLegacy[1].name !== 'Bram') {
   throw new Error(`期望旧格式段名为 Aria 和 Bram，实际为 ${parsedLegacy.map((item) => item.name).join(', ')}`);
 }
+
+// 窄屏下超长子代理名字可收缩并截断，胶囊本身也带 min-w-0。
+const longBeeName = 'very-long-subagent-name-that-overflows-narrow-mobile-viewport-width';
+const longNameHtml = renderToStaticMarkup(
+  <SwarmDispatchCapsules
+    entries={[{ name: longBeeName, task: '调研窄屏溢出修复' }]}
+    swarmState={swarmStateWith([{ ...bee, name: longBeeName, status: 'running' }])}
+  />
+);
+const longButtonMatch = longNameHtml.match(/<button\b([^>]*)>/);
+if (!longButtonMatch) {
+  throw new Error(`未渲染派单胶囊按钮：${longNameHtml}`);
+}
+const buttonClasses = (longButtonMatch[1].match(/\bclass="([^"]*)"/)?.[1] ?? '').split(/\s+/).filter(Boolean);
+if (!buttonClasses.includes('min-w-0') || !buttonClasses.includes('max-w-full')) {
+  throw new Error(`派单胶囊按钮缺少 min-w-0 或 max-w-full：${buttonClasses.join(' ')}`);
+}
+const longNameMatch = longNameHtml.match(
+  new RegExp(`<span\\b([^>]*)>${longBeeName}<\\/span>`)
+);
+if (!longNameMatch) {
+  throw new Error(`派单胶囊未渲染长名字元素：${longNameHtml}`);
+}
+const nameClasses = (longNameMatch[1].match(/\bclass="([^"]*)"/)?.[1] ?? '').split(/\s+/).filter(Boolean);
+if (!nameClasses.includes('truncate') || !nameClasses.includes('min-w-0')) {
+  throw new Error(`派单胶囊名字元素缺少 truncate 或 min-w-0：${nameClasses.join(' ')}`);
+}
+if (nameClasses.includes('shrink-0')) {
+  throw new Error(`派单胶囊名字元素不得包含 shrink-0：${nameClasses.join(' ')}`);
+}

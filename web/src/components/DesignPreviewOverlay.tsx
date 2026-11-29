@@ -411,7 +411,7 @@ export const DesignPreviewOverlay: React.FC<DesignPreviewOverlayProps> = ({
           </button>
         </div>
 
-        <div className="flex min-h-0 flex-1 flex-col gap-[var(--mc-space-1)] overflow-y-auto">
+        <div className="flex min-h-0 flex-1 flex-col gap-[var(--mc-space-1)] overflow-y-auto overflow-x-hidden">
           {pickState.choices.map((choice, idx) => (
             <div
               key={`${idx}-${choice.question}`}

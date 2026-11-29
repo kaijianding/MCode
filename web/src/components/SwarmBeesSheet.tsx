@@ -294,7 +294,7 @@ export const SwarmBeesSheetBody = forwardRef<ThreadMenuPageHandle, SwarmBeesShee
 
     return (
       <div className="flex flex-col flex-1 min-h-0 min-w-0">
-        <div className="flex-1 min-h-0 overflow-y-auto">
+        <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden">
           {/* 重启中断续跑：计数不在 swarm 状态载荷里，横幅自己查询并在状态变更后刷新 */}
           {interruptedLeadID && <SwarmInterruptedBanner threadID={interruptedLeadID} />}
 

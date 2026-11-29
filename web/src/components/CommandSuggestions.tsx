@@ -131,7 +131,7 @@ export const CommandSuggestions: React.FC<CommandSuggestionsProps> = ({
         </div>
       </div>
 
-      <div id={listID} role="listbox" aria-label={title ?? heading.label} className="min-h-0 overflow-y-auto overscroll-contain">
+      <div id={listID} role="listbox" aria-label={title ?? heading.label} className="min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain">
       {suggestions.length === 0 && !isLoading ? (
         <div className="px-3 py-2 text-xs text-[var(--foreground-muted)] text-center">{heading.empty}</div>
       ) : (

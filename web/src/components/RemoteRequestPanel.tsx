@@ -376,7 +376,7 @@ export const RemoteRequestPanel: React.FC<RemoteRequestPanelProps> = ({
     <>
       <section
         ref={scrollAreaRef}
-        className="overflow-y-auto overscroll-contain px-3 sm:px-4 py-2 space-y-3"
+        className="overflow-y-auto overflow-x-hidden overscroll-contain px-3 sm:px-4 py-2 space-y-3"
         style={{ maxHeight: requestPanelMaxHeight(keyboardOpen) }}
         aria-label="待处理请求"
       >

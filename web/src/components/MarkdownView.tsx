@@ -440,7 +440,7 @@ const components: Components = {
           type="button"
           title="打开被引用的会话"
           onClick={() => navigateToThreadMention(mentionThreadID)}
-          className="mx-0.5 inline max-w-full truncate align-baseline rounded-md bg-[color-mix(in_srgb,var(--primary)_16%,transparent)] px-1.5 py-0.5 font-medium text-[var(--primary)] transition hover:bg-[color-mix(in_srgb,var(--primary)_28%,transparent)] focus-visible:ring-2 focus-visible:ring-[var(--primary)]"
+          className="mx-0.5 inline-block max-w-full truncate align-bottom rounded-md bg-[color-mix(in_srgb,var(--primary)_16%,transparent)] px-1.5 py-0.5 font-medium text-[var(--primary)] transition hover:bg-[color-mix(in_srgb,var(--primary)_28%,transparent)] focus-visible:ring-2 focus-visible:ring-[var(--primary)]"
         >
           {props.children}
         </button>
