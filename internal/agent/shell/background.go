@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"mcode/internal/harness"
+	"mcode/internal/procattr"
 )
 
 const (
@@ -175,6 +176,9 @@ func Start(ctx context.Context, opts Options) (string, int, error) {
 			cleanup()
 		}
 		return "", 0, err
+	}
+	if err := procattr.BindToParent(cmd); err != nil {
+		log.Printf("shell: bind background job to parent job: %v", err)
 	}
 	_ = stdin.Close()
 	backgroundSeq++

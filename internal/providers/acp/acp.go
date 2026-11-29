@@ -624,6 +624,9 @@ func (h *Harness) startProcess(ctx context.Context, turn harness.Turn) (*acpProc
 		}
 		return nil, fmt.Errorf("acp start failed: %w", err)
 	}
+	if err := procattr.BindToParent(cmd); err != nil {
+		log.Printf("acp: bind process to parent job: %v", err)
+	}
 	// 按会话记录 agent 进程 PID，供「终止运行中的命令」定位命令子进程树。
 	agentPID := cmd.Process.Pid
 	h.roots.Set(turn.ThreadID, agentPID)

@@ -409,6 +409,7 @@ func (h *Harness) Run(ctx context.Context, turn harness.Turn, emit func(harness.
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("commandcode: start: %w", err)
 	}
+	_ = procattr.BindToParent(cmd)
 	// 按会话记录 agent 进程 PID，供「终止运行中的命令」定位命令子进程树。
 	agentPID := cmd.Process.Pid
 	h.roots.Set(turn.ThreadID, agentPID)

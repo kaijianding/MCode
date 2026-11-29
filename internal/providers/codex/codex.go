@@ -870,6 +870,9 @@ func (h *Harness) startProcess(ctx context.Context, turn harness.Turn, route *Ma
 		}
 		return nil, fmt.Errorf("codex: start: %w", err)
 	}
+	if err := procattr.BindToParent(cmd); err != nil {
+		log.Printf("codex: bind process to parent job: %v", err)
+	}
 
 	client := newAppClient(stdin)
 	proc := &residentProcess{

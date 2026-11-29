@@ -226,6 +226,7 @@ func (b *Bridge) Start(ctx context.Context) error {
 		procCancel()
 		return fmt.Errorf("openartifact: 启动桥接进程失败: %w", err)
 	}
+	_ = procattr.BindToParent(cmd)
 
 	doneCh := make(chan struct{})
 	waitDone := make(chan struct{})

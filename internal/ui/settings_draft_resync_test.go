@@ -69,7 +69,8 @@ func TestSettingsDraftResync_OpenReloadsGlobalShortcut(t *testing.T) {
 		got = *st.globalShortcutDraft
 	}
 	st.cfgMu.Unlock()
-	if got != want {
-		t.Fatalf("*st.globalShortcutDraft = %q，期望 %q", got, want)
+	wantDraft := globalShortcutDraftText(want)
+	if got != wantDraft {
+		t.Fatalf("*st.globalShortcutDraft = %q，期望 %q", got, wantDraft)
 	}
 }

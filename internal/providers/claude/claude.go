@@ -721,6 +721,9 @@ func (h *Harness) runOnce(ctx context.Context, turn harness.Turn, emit func(harn
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("claude: start: %w", err)
 	}
+	if err := procattr.BindToParent(cmd); err != nil {
+		log.Printf("claude: bind process to parent job: %v", err)
+	}
 	// 记录 agent 进程 PID，本轮结束后清理，供「终止运行中的命令」按会话定位进程树。
 	agentPID := cmd.Process.Pid
 	h.procs.Set(turn.ThreadID, agentPID)

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"mcode/internal/harness"
+	"mcode/internal/procattr"
 )
 
 // Options 描述 shell 命令的执行环境。
@@ -281,6 +282,9 @@ func Run(ctx context.Context, opts Options, onOutput func(chunk string)) (Result
 	setProcessGroup(cmd)
 	if err := cmd.Start(); err != nil {
 		return result, err
+	}
+	if err := procattr.BindToParent(cmd); err != nil {
+		log.Printf("shell: bind process to parent job: %v", err)
 	}
 	if tracker := trackerFrom(ctx); tracker != nil {
 		pid := cmd.Process.Pid

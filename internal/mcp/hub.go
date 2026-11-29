@@ -821,6 +821,7 @@ func (c *stdioClient) startProcessLocked() error {
 		_ = stdout.Close()
 		return err
 	}
+	_ = procattr.BindToParent(cmd)
 
 	c.mu.Lock()
 	c.cmd = cmd

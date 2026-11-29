@@ -742,6 +742,7 @@ func (h *Harness) spawnResident(turn harness.Turn, spec claudeLaunch) (*resident
 		abandon()
 		return nil, fmt.Errorf("claude: start: %w", err)
 	}
+	_ = procattr.BindToParent(cmd)
 
 	p := &residentProc{
 		threadID: turn.ThreadID,

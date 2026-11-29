@@ -761,6 +761,9 @@ func (h *Harness) runRound(ctx context.Context, turn harness.Turn, emit func(har
 			}
 			return fmt.Errorf("agy start failed: %w", err)
 		}
+		if err := procattr.BindToParent(cmd); err != nil {
+			log.Printf("agy: bind process to parent job: %v", err)
+		}
 		// 重试循环里每轮都重新登记；Clear 只在 PID 仍匹配时清理，不会误删后续重试的记录。
 		agentPID := cmd.Process.Pid
 		h.roots.Set(turn.ThreadID, agentPID)

@@ -380,6 +380,7 @@ func (h *Harness) startProc(turn harness.Turn, spec launchSpec) (*proc, error) {
 		abandon()
 		return nil, fmt.Errorf("pi: start: %w", err)
 	}
+	_ = procattr.BindToParent(cmd)
 
 	p := &proc{
 		key:      spec.key,

@@ -551,6 +551,9 @@ func (h *Harness) startProcess(ctx context.Context, turn harness.Turn) (*session
 		}
 		return nil, fmt.Errorf("copilot: start: %w", err)
 	}
+	if err := procattr.BindToParent(cmd); err != nil {
+		log.Printf("copilot: bind process to parent job: %v", err)
+	}
 
 	conn := NewConn(stdout, stdin)
 	proc := &sessionProc{
