@@ -102,37 +102,6 @@ func TestGroupThreadsByParentPromotesOrphanFork(t *testing.T) {
 	}
 }
 
-// TestSidebarChildrenSummary 验证折叠行文案只统计 bee 子代理。
-func TestSidebarChildrenSummary(t *testing.T) {
-	cases := []struct {
-		name       string
-		children   []Thread
-		wantCount  int
-		wantRun    bool
-		wantString string
-	}{
-		{
-			name:       "只有子代理",
-			children:   []Thread{{ID: "h1", IsHelper: true}},
-			wantCount:  1,
-			wantString: "1 个子代理",
-		},
-		{
-			name:       "空列表",
-			children:   nil,
-			wantCount:  0,
-			wantString: "0 个子代理",
-		},
-	}
-	for _, tc := range cases {
-		count, hasRunning, label := BeeFoldSummary(tc.children)
-		if count != tc.wantCount || hasRunning != tc.wantRun || label != tc.wantString {
-			t.Fatalf("%s: got (%d, %v, %q), want (%d, %v, %q)",
-				tc.name, count, hasRunning, label, tc.wantCount, tc.wantRun, tc.wantString)
-		}
-	}
-}
-
 // TestSidebarForkRendersAsTopLevelRow 验证派生会话作为顶层行渲染，不出现子行标签或折叠文案，
 // 点击后切换到该派生会话。
 func TestSidebarForkRendersAsTopLevelRow(t *testing.T) {
@@ -184,6 +153,7 @@ func TestSidebarBeeSubRowStillRendersBees(t *testing.T) {
 		t.Fatalf("派生会话应作为顶层行渲染，texts: %q", tt.Texts())
 	}
 	SetBeeFolded("t1", false)
+	tt.Frame()
 	tt.Advance(DurBase + 50*time.Millisecond)
 	tt.Frame()
 	if _, ok := tt.Find("Aspen"); !ok {

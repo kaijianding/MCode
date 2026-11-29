@@ -1596,7 +1596,7 @@ func renderSidebar(c *ui.Context, s *chatState) {
 
 					// 设置页「侧边栏自动隐藏空闲子代理」打开时，统一过滤所有 lead 下已结束的子代理：
 					// 全空闲且未选中时完全隐藏，选中父会话或子代理后直接展开头像条；有活跃子代理时保留活跃项与当前选中项。
-					beesByParent, allBeesByParent, hiddenBeeCountByParent, showAllBeesByParent := filterSidebarBeesForAutoHide(s, beesByParent, selectedID)
+					beesByParent, allBeesByParent, hiddenBeeCountByParent := filterSidebarBeesForAutoHide(s, beesByParent, selectedID)
 
 					activeThs, dormantThs := splitAndSortProjectThreads(s, pVal.ID, topThs)
 
@@ -1611,7 +1611,6 @@ func renderSidebar(c *ui.Context, s *chatState) {
 							bees:           beesByParent[th.ID],
 							allBees:        allBeesByParent[th.ID],
 							hiddenBeeCount: hiddenBeeCountByParent[th.ID],
-							showAllBees:    showAllBeesByParent[th.ID],
 							dormant:        isDormant,
 							selected:       th.ID == selectedID,
 							highlighted:    isHighlighted,
@@ -1889,7 +1888,6 @@ func renderSidebarFocusZone(c *ui.Context, s *chatState, o sidebarFocusZoneOptio
 
 	var focusBees, focusAllBees map[string][]Thread
 	var focusHiddenBeeCount map[string]int
-	var focusShowAllBees map[string]bool
 	if focusedCount > 0 {
 		rawBees := make(map[string][]Thread, focusedCount)
 		for _, th := range o.needsYou {
@@ -1902,7 +1900,7 @@ func renderSidebarFocusZone(c *ui.Context, s *chatState, o sidebarFocusZoneOptio
 			}
 		}
 		if len(rawBees) > 0 {
-			focusBees, focusAllBees, focusHiddenBeeCount, focusShowAllBees = filterSidebarBeesForAutoHide(s, rawBees, o.selectedID)
+			focusBees, focusAllBees, focusHiddenBeeCount = filterSidebarBeesForAutoHide(s, rawBees, o.selectedID)
 		}
 	}
 
@@ -1921,7 +1919,6 @@ func renderSidebarFocusZone(c *ui.Context, s *chatState, o sidebarFocusZoneOptio
 					bees:           focusBees[th.ID],
 					allBees:        focusAllBees[th.ID],
 					hiddenBeeCount: focusHiddenBeeCount[th.ID],
-					showAllBees:    focusShowAllBees[th.ID],
 					selected:       th.ID == o.selectedID,
 					rowHeight:      o.rowHeight,
 					padY:           o.padY,
@@ -1962,7 +1959,6 @@ type sidebarThreadRowOptions struct {
 	bees           []Thread // 所属 Swarm bee 会话列表（若无则为空切片）
 	allBees        []Thread // 过滤前的完整 Swarm bee 会话列表
 	hiddenBeeCount int      // 自动隐藏空闲子代理模式下被隐藏的子代理数量
-	showAllBees    bool     // 该父会话是否处于「手动展开全部子代理」状态
 	dormant        bool     // 已休眠会话：标题使用次要灰度色与更小字号
 	selected       bool
 	highlighted    bool // 搜索键盘高亮命中

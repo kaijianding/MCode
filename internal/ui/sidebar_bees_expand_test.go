@@ -57,14 +57,18 @@ func TestSidebarIdleBeesExpand(t *testing.T) {
 			t.Fatalf("选中全空闲父会话直接展开时不应写入手动 ShowAll 状态")
 		}
 		SetBeeFolded("lead-1", false)
+		tt.Frame()
 		tt.Advance(DurBase + 50*time.Millisecond)
 		tt.Frame()
 		if tt.HasText("2 个子代理") {
 			t.Fatalf("展开后不应再显示 '2 个子代理' 摘要行，texts: %q", tt.Texts())
 		}
+		if !tt.HasText("收起子会话") {
+			t.Fatalf("展开后应显示「收起子会话」按钮，texts: %q", tt.Texts())
+		}
 		for _, txt := range tt.Texts() {
 			if txt == "收起" {
-				t.Fatalf("全空闲父会话直接展开头像条时不应显示 '收起' 按钮，texts: %q", tt.Texts())
+				t.Fatalf("不应再显示旧「收起」按钮，texts: %q", tt.Texts())
 			}
 		}
 		if _, ok := tt.Find("Aspen"); !ok {
@@ -83,7 +87,7 @@ func TestSidebarIdleBeesExpand(t *testing.T) {
 			t.Fatalf("选中子代理 Aspen 后 Birch 仍应保持可见，texts: %q", tt.Texts())
 		}
 
-		// 切回主会话后点击收起入口可手动折叠为 '2 个子代理'，再点击可重新展开
+		// 切回主会话后点击收起入口可手动折叠（failed 子代理仍保留头像，completed 收进 +1），再点击可重新展开
 		if err := tt.Click("全空闲主会话"); err != nil {
 			t.Fatalf("切回主会话失败: %v", err)
 		}
@@ -98,24 +102,27 @@ func TestSidebarIdleBeesExpand(t *testing.T) {
 		if !IsBeeFolded("lead-1") {
 			t.Fatalf("点击「收起子会话」后应标记为折叠状态")
 		}
-		if _, ok := tt.Find("+2"); !ok {
-			t.Fatalf("折叠后应显示「+2」，texts: %q", tt.Texts())
+		if IsBeeShowAll("lead-1") {
+			t.Fatalf("点击「收起子会话」后应清除手动展开全部状态")
+		}
+		if _, ok := tt.Find("+1"); !ok {
+			t.Fatalf("折叠后应显示「+1」，texts: %q", tt.Texts())
 		}
 		if _, ok := tt.Find("Aspen"); ok {
-			t.Fatalf("折叠后不应再显示空闲子代理 Aspen，texts: %q", tt.Texts())
+			t.Fatalf("折叠后不应再显示已完成子代理 Aspen，texts: %q", tt.Texts())
 		}
-		if _, ok := tt.Find("Birch"); ok {
-			t.Fatalf("折叠后不应再显示空闲子代理 Birch，texts: %q", tt.Texts())
+		if _, ok := tt.Find("Birch"); !ok {
+			t.Fatalf("折叠后失败子代理 Birch 仍应显示头像，texts: %q", tt.Texts())
 		}
 
-		if err := tt.Click("+2"); err != nil {
-			t.Fatalf("点击「+2」重新展开失败: %v", err)
+		if err := tt.Click("+1"); err != nil {
+			t.Fatalf("点击「+1」重新展开失败: %v", err)
 		}
 		tt.Advance(DurSlow + 50*time.Millisecond)
 		tt.Frame()
 
 		if IsBeeFolded("lead-1") {
-			t.Fatalf("点击 '2 个子代理' 后应恢复展开状态")
+			t.Fatalf("点击「+1」后应恢复展开状态")
 		}
 		if _, ok := tt.Find("Aspen"); !ok {
 			t.Fatalf("重新展开后应显示 Aspen，texts: %q", tt.Texts())
@@ -135,6 +142,7 @@ func TestSidebarIdleBeesExpand(t *testing.T) {
 		})
 
 		SetBeeFolded("lead-2", false)
+		tt.Frame()
 		tt.Advance(DurBase + 50*time.Millisecond)
 		tt.Frame()
 		if _, ok := tt.Find("Cove"); !ok {
@@ -166,17 +174,21 @@ func TestSidebarIdleBeesExpand(t *testing.T) {
 		if tt.HasText("+2") {
 			t.Fatalf("全部展开后不应再显示 '+2'，texts: %q", tt.Texts())
 		}
-		if !tt.HasText("收起") {
-			t.Fatalf("全部展开后应显示 '收起' 按钮，texts: %q", tt.Texts())
+		if !tt.HasText("收起子会话") {
+			t.Fatalf("全部展开后应显示「收起子会话」按钮，texts: %q", tt.Texts())
 		}
 
-		if err := tt.Click("收起"); err != nil {
-			t.Fatalf("点击 '收起' 按钮失败: %v", err)
+		if err := tt.Click("收起子会话"); err != nil {
+			t.Fatalf("点击「收起子会话」按钮失败: %v", err)
 		}
+		tt.Advance(DurBase + 50*time.Millisecond)
 		tt.Frame()
 
+		if !IsBeeFolded("lead-2") {
+			t.Fatalf("点击「收起子会话」后应同时标记为折叠状态")
+		}
 		if IsBeeShowAll("lead-2") {
-			t.Fatalf("点击收起后应清除手动展开全部状态")
+			t.Fatalf("点击「收起子会话」后应清除手动展开全部状态")
 		}
 		if !tt.HasText("+2") {
 			t.Fatalf("收起后应恢复 '+2' 入口，texts: %q", tt.Texts())
@@ -262,9 +274,9 @@ func TestSidebarIdleBeesHiddenUntilSelected(t *testing.T) {
 			}
 			waitFor(t, tt, func() bool { return selectedThreadIDOf(state) == "lead-1" })
 			SetBeeFolded("lead-1", false)
+			tt.Frame()
 			tt.Move(0, 0)
 			tt.Advance(DurSlow + 200*time.Millisecond)
-			tt.Advance(DurBase + 50*time.Millisecond)
 			tt.Frame()
 			if tt.FramePending() {
 				t.Fatalf("展开过渡结束后不应持续请求下一帧")
@@ -303,18 +315,18 @@ func TestSidebarIdleBeesHiddenUntilSelected(t *testing.T) {
 			if tt.FramePending() {
 				t.Fatalf("折叠过渡结束后不应持续请求下一帧")
 			}
-			if _, ok := tt.Find("+2"); !ok {
-				t.Fatalf("折叠后应显示「+2」，texts: %q", tt.Texts())
+			if _, ok := tt.Find("+1"); !ok {
+				t.Fatalf("折叠后应显示「+1」，texts: %q", tt.Texts())
 			}
 			if _, ok := tt.Find("Aspen"); ok {
 				t.Fatalf("折叠后不应再显示 Aspen，texts: %q", tt.Texts())
 			}
-			if _, ok := tt.Find("Birch"); ok {
-				t.Fatalf("折叠后不应再显示 Birch，texts: %q", tt.Texts())
+			if _, ok := tt.Find("Birch"); !ok {
+				t.Fatalf("折叠后失败子代理 Birch 仍应显示头像，texts: %q", tt.Texts())
 			}
 
-			if err := tt.Click("+2"); err != nil {
-				t.Fatalf("点击「+2」展开失败: %v", err)
+			if err := tt.Click("+1"); err != nil {
+				t.Fatalf("点击「+1」展开失败: %v", err)
 			}
 			tt.Move(0, 0)
 			tt.Advance(DurSlow + 200*time.Millisecond)
@@ -386,6 +398,7 @@ func TestSidebarIdleBeesHiddenUntilSelected(t *testing.T) {
 		// 不通过鼠标悬停切会话，避免 sidebar_hover_card 宽限期干扰 ReduceMotion 的零帧等待断言
 		state.selectThreadState("lead-1", true, nil)
 		SetBeeFolded("lead-1", false)
+		tt.Frame()
 		tt.Advance(DurBase + 50*time.Millisecond)
 		tt.Frame()
 		if tt.FramePending() {
@@ -401,8 +414,8 @@ func TestSidebarIdleBeesHiddenUntilSelected(t *testing.T) {
 		if tt.FramePending() {
 			t.Fatalf("ReduceMotion 下折叠头像条不应请求下一帧")
 		}
-		if _, ok := tt.Find("+2"); !ok {
-			t.Fatalf("ReduceMotion 下折叠后应立即显示「+2」，texts: %q", tt.Texts())
+		if _, ok := tt.Find("+1"); !ok {
+			t.Fatalf("ReduceMotion 下折叠后应立即显示「+1」，texts: %q", tt.Texts())
 		}
 
 		ToggleBeeFold("lead-1")
@@ -424,4 +437,137 @@ func TestSidebarIdleBeesHiddenUntilSelected(t *testing.T) {
 			t.Fatalf("ReduceMotion 下切走应立即隐藏头像条与摘要行，texts: %q", tt.Texts())
 		}
 	})
+}
+
+// TestSidebarBeeFoldAutoHideExpandChip 验证开启自动隐藏空闲子代理且默认折叠时，
+// 折叠行将已隐藏的空闲子代理计入「+N」，点一次同时展开并显示全部子代理。
+func TestSidebarBeeFoldAutoHideExpandChip(t *testing.T) {
+	now := time.Now()
+	_, tt := newIdleBeesExpandSidebar(t, []Thread{
+		{ID: "lead-1", ProjectID: "p1", Title: "自动隐藏折叠主会话", UpdatedAt: now},
+		{ID: "bee-run", ProjectID: "p1", Title: "Cove: 运行中", ParentThreadID: "lead-1", IsHelper: true, IsRunning: true, UpdatedAt: now},
+		{ID: "bee-idle-1", ProjectID: "p1", Title: "Aspen: 已完成", ParentThreadID: "lead-1", IsHelper: true, LastStatus: "completed", UpdatedAt: now.Add(-time.Minute)},
+		{ID: "bee-idle-2", ProjectID: "p1", Title: "Birch: 已停止", ParentThreadID: "lead-1", IsHelper: true, LastStatus: "stopped", UpdatedAt: now.Add(-2 * time.Minute)},
+	})
+
+	if !IsBeeFolded("lead-1") {
+		t.Fatalf("初始状态应为默认折叠")
+	}
+	if _, ok := tt.Find("Cove"); !ok {
+		t.Fatalf("折叠行应保留运行中子代理 Cove 头像，texts: %q", tt.Texts())
+	}
+	if _, ok := tt.Find("Aspen"); ok {
+		t.Fatalf("折叠且自动隐藏时不应显示 Aspen，texts: %q", tt.Texts())
+	}
+	if _, ok := tt.Find("Birch"); ok {
+		t.Fatalf("折叠且自动隐藏时不应显示 Birch，texts: %q", tt.Texts())
+	}
+	if _, ok := tt.Find("+2"); !ok {
+		t.Fatalf("折叠行应显示「+2」，texts: %q", tt.Texts())
+	}
+
+	if err := tt.Click("+2"); err != nil {
+		t.Fatalf("点击「+2」失败: %v", err)
+	}
+	tt.Advance(DurBase + 50*time.Millisecond)
+	tt.Frame()
+
+	if IsBeeFolded("lead-1") {
+		t.Fatalf("点击「+2」后折叠状态应为 false")
+	}
+	if !IsBeeShowAll("lead-1") {
+		t.Fatalf("点击「+2」后应开启显示全部子代理")
+	}
+	for _, name := range []string{"Cove", "Aspen", "Birch"} {
+		if _, ok := tt.Find(name); !ok {
+			t.Fatalf("展开后应显示子代理 %s，texts: %q", name, tt.Texts())
+		}
+	}
+}
+
+// TestSidebarBeeFoldErroredShowsAvatar 验证默认折叠时失败的子代理露出头像，已完成的收进「+1」。
+func TestSidebarBeeFoldErroredShowsAvatar(t *testing.T) {
+	now := time.Now()
+	_, tt := newIdleBeesExpandSidebar(t, []Thread{
+		{ID: "lead-1", ProjectID: "p1", Title: "失败头像主会话", UpdatedAt: now},
+		{ID: "bee-err", ProjectID: "p1", Title: "Birch: 失败任务", ParentThreadID: "lead-1", IsHelper: true, LastStatus: "failed", UpdatedAt: now},
+		{ID: "bee-done", ProjectID: "p1", Title: "Aspen: 完成任务", ParentThreadID: "lead-1", IsHelper: true, LastStatus: "completed", UpdatedAt: now.Add(-time.Minute)},
+	})
+
+	if !IsBeeFolded("lead-1") {
+		t.Fatalf("初始状态应为默认折叠")
+	}
+	if _, ok := tt.Find("Birch"); !ok {
+		t.Fatalf("默认折叠时失败子代理 Birch 应露出头像，texts: %q", tt.Texts())
+	}
+	if _, ok := tt.Find("Aspen"); ok {
+		t.Fatalf("默认折叠时已完成子代理 Aspen 应被收进「+1」，texts: %q", tt.Texts())
+	}
+	if _, ok := tt.Find("+1"); !ok {
+		t.Fatalf("默认折叠时应显示「+1」，texts: %q", tt.Texts())
+	}
+}
+
+// TestSidebarBeeSubRowExpandAnimationSettles 验证子代理行展开动效结束后不再持续请求下一帧。
+func TestSidebarBeeSubRowExpandAnimationSettles(t *testing.T) {
+	ResetBeeFolded()
+	ResetBeeShowAll()
+	resetSidebarHoverCardForTest()
+	t.Cleanup(func() {
+		ResetBeeFolded()
+		ResetBeeShowAll()
+		resetSidebarHoverCardForTest()
+	})
+
+	now := time.Now()
+	threads := []Thread{
+		{ID: "lead-1", ProjectID: "p1", Title: "动效收敛主会话", UpdatedAt: now},
+		{ID: "bee-1", ProjectID: "p1", Title: "Aspen: 完成 1", ParentThreadID: "lead-1", IsHelper: true, LastStatus: "completed", UpdatedAt: now.Add(-time.Minute)},
+		{ID: "bee-2", ProjectID: "p1", Title: "Birch: 完成 2", ParentThreadID: "lead-1", IsHelper: true, LastStatus: "completed", UpdatedAt: now.Add(-2 * time.Minute)},
+	}
+	fake := NewFakeClient()
+	fake.SetProjectsAndThreads(
+		[]Project{{ID: "p1", Name: "mcode-anim", Path: "/path/to/anim"}},
+		map[string][]Thread{"p1": threads},
+	)
+	state, view := buildRoot(fake, WithSettings(settingsTestDir(t), nil))
+	t.Cleanup(state.close)
+	setAppReduceMotion(t, false)
+	tt := ui.NewTesterWith(view, 1000, 700, ui.TesterOptions{
+		Preferences: ui.Preferences{ReduceMotion: false},
+	})
+	waitFor(t, tt, func() bool {
+		return tt.HasText("动效收敛主会话")
+	})
+	if selectedThreadIDOf(state) != "lead-1" {
+		if err := tt.Click("动效收敛主会话"); err != nil {
+			t.Fatalf("选中主会话失败: %v", err)
+		}
+		waitFor(t, tt, func() bool { return selectedThreadIDOf(state) == "lead-1" })
+	}
+	tt.Move(0, 0)
+	tt.Advance(DurSlow + 200*time.Millisecond)
+	tt.Frame()
+
+	if err := tt.Click("+2"); err != nil {
+		t.Fatalf("点击「+2」展开失败: %v", err)
+	}
+	if !tt.FramePending() {
+		t.Fatalf("开启展开动效后首帧应仍在过渡中")
+	}
+
+	tt.Advance(DurBase + 50*time.Millisecond)
+	tt.Frame()
+	if tt.FramePending() {
+		t.Fatalf("展开动画结束后不应再请求下一帧")
+	}
+	if IsBeeFolded("lead-1") {
+		t.Fatalf("展开后折叠状态应为 false")
+	}
+	if _, ok := tt.Find("Aspen"); !ok {
+		t.Fatalf("展开动画结束后应显示 Aspen，texts: %q", tt.Texts())
+	}
+	if _, ok := tt.Find("收起子会话"); !ok {
+		t.Fatalf("展开动画结束后应显示「收起子会话」，texts: %q", tt.Texts())
+	}
 }

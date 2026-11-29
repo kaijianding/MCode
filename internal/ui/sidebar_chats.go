@@ -220,7 +220,7 @@ func renderSidebarChatsSection(
 		return
 	}
 
-	beesByParent, allBeesByParent, hiddenBeeCountByParent, showAllBeesByParent := filterSidebarBeesForAutoHide(s, beesByParent, selectedID)
+	beesByParent, allBeesByParent, hiddenBeeCountByParent := filterSidebarBeesForAutoHide(s, beesByParent, selectedID)
 
 	m := currentSidebarMetrics(c, s)
 	canCollapse := !isSearching && filter == sidebarFilterAll
@@ -308,7 +308,6 @@ func renderSidebarChatsSection(
 				bees:           beesByParent[th.ID],
 				allBees:        allBeesByParent[th.ID],
 				hiddenBeeCount: hiddenBeeCountByParent[th.ID],
-				showAllBees:    showAllBeesByParent[th.ID],
 				dormant:        th.Dormant,
 				selected:       th.ID == selectedID,
 				rowHeight:      m.rowHeight,

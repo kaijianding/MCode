@@ -256,28 +256,17 @@ func FilterIdleSwarmBees(bees []Thread, keepID string) []Thread {
 	return res
 }
 
-// hasIdleSwarmBee 判断子代理列表里是否存在会被 FilterIdleSwarmBees 隐藏的空闲子代理（零分配）。
-func hasIdleSwarmBee(bees []Thread, keepID string) bool {
-	for _, h := range bees {
-		if !h.IsRunning && !h.HasPendingRequest && h.ID != keepID {
-			return true
-		}
-	}
-	return false
-}
-
 // filterSidebarBeesForAutoHide 按「侧边栏自动隐藏空闲子代理」配置过滤各父会话的子代理列表。
 // 关闭自动隐藏或输入为空时原样返回 beesByParent（其余为 nil）；
 // 开启时：若手动开启「显示全部」则保留完整列表，若全部子代理都空闲且当前选中了父会话或其中某个子代理，
 // 也直接展开完整列表以便查看与切换，否则沿用 FilterIdleSwarmBees 只保留运行中、等待回答或当前选中的子代理。
-func filterSidebarBeesForAutoHide(s *chatState, beesByParent map[string][]Thread, selectedID string) (visible map[string][]Thread, all map[string][]Thread, hiddenCount map[string]int, showAll map[string]bool) {
+func filterSidebarBeesForAutoHide(s *chatState, beesByParent map[string][]Thread, selectedID string) (visible map[string][]Thread, all map[string][]Thread, hiddenCount map[string]int) {
 	if cs := getChatSettings(s); cs == nil || !cs.cfg.Orchestration.AutoHidesIdleBees || len(beesByParent) == 0 {
-		return beesByParent, nil, nil, nil
+		return beesByParent, nil, nil
 	}
 	visible = make(map[string][]Thread, len(beesByParent))
 	all = make(map[string][]Thread, len(beesByParent))
 	hiddenCount = make(map[string]int, len(beesByParent))
-	showAll = make(map[string]bool, len(beesByParent))
 	for pID, list := range beesByParent {
 		all[pID] = list
 		hasLive := false
@@ -292,7 +281,6 @@ func filterSidebarBeesForAutoHide(s *chatState, beesByParent map[string][]Thread
 		}
 		if IsBeeShowAll(pID) {
 			visible[pID] = list
-			showAll[pID] = true
 			continue
 		}
 		if !hasLive && isGroupSelected {
@@ -305,19 +293,7 @@ func filterSidebarBeesForAutoHide(s *chatState, beesByParent map[string][]Thread
 			hiddenCount[pID] = diff
 		}
 	}
-	return visible, all, hiddenCount, showAll
-}
-
-// BeeFoldSummary 返回折叠状态下的统计信息：子行总数、是否有正在运行的子行，以及文案。
-func BeeFoldSummary(bees []Thread) (count int, hasRunning bool, label string) {
-	count = len(bees)
-	for _, h := range bees {
-		if h.IsRunning {
-			hasRunning = true
-			break
-		}
-	}
-	return count, hasRunning, fmt.Sprintf("%d 个子代理", count)
+	return visible, all, hiddenCount
 }
 
 // extractBeeName 从会话 Title 提取 bee 名字（如 "Aspen: 子任务 1" -> "Aspen"）。
@@ -675,14 +651,19 @@ func renderSidebarBeeSummaryLine(c *ui.Context, s *chatState, o sidebarThreadRow
 
 // renderSidebarBeeFoldAvatars 渲染折叠态头像行：
 // 有未结束的子代理时平铺它们的头像；全部已结束时只留一枚灰色 bee 图标。
-// 收起的数量由行尾已有的「+N」芯片表示（自动隐藏空闲子代理的入口），这里不再另放箭头或数字。
+// 有已结束或被自动隐藏的子代理时，在行尾画「+N」芯片，点一次展开并显示全部子代理。
 func renderSidebarBeeFoldAvatars(c *ui.Context, s *chatState, o sidebarThreadRowOptions, selectedID string) {
 	parentID := o.thread.ID
 	active, settled := sidebarFoldBees(s, parentID, o.bees, selectedID)
 	if len(active) == 0 && len(settled) == 0 {
 		return
 	}
-	expand := func() { SetBeeFolded(parentID, false) }
+	expand := func() {
+		SetBeeFolded(parentID, false)
+		if o.hiddenBeeCount > 0 {
+			SetBeeShowAll(parentID, true)
+		}
+	}
 
 	row := ui.Row(c.Key("bee-fold-avatars-"+o.projectID+"-"+parentID)).
 		Margin(0, ListInset, Space1, ListInset+o.indent+Space3+Space2).
@@ -703,9 +684,9 @@ func renderSidebarBeeFoldAvatars(c *ui.Context, s *chatState, o sidebarThreadRow
 				} else {
 					renderSidebarSettledBeeGlyph(c, "bee-fold-settled-"+o.projectID+"-"+parentID)
 				}
-				if len(settled) > 0 && o.hiddenBeeCount == 0 {
-					label := fmt.Sprintf("+%d", len(settled))
-					renderSidebarBeeActionChip(c, s, "bee-fold-chip-"+o.projectID+"-"+parentID, label, "展开子代理", "展开 "+label+" 个已结束子代理", expand)
+				if n := len(settled) + o.hiddenBeeCount; n > 0 {
+					label := fmt.Sprintf("+%d", n)
+					renderSidebarBeeActionChip(c, s, "bee-fold-chip-"+o.projectID+"-"+parentID, label, "展开子代理", fmt.Sprintf("展开 %d 个子代理", n), expand)
 				}
 			})
 	})
@@ -746,7 +727,7 @@ func renderSidebarSettledBeeGlyph(c *ui.Context, key string) {
 		})
 }
 
-// renderSidebarBeeActionChip 渲染子代理容器末尾的紧凑胶囊按钮（如 "+N" 与 "收起"）。
+// renderSidebarBeeActionChip 渲染子代理容器末尾的紧凑胶囊按钮（如 "+N" 与 "收起子会话"）。
 func renderSidebarBeeActionChip(c *ui.Context, s *chatState, key, text, label, tooltip string, onClick func()) {
 	btn := ui.ButtonBase(c.Key(key)).
 		Height(ControlKbd).
@@ -812,11 +793,11 @@ func renderSidebarBeeSubRow(c *ui.Context, s *chatState, o sidebarThreadRowOptio
 	}
 
 	// 无外框缩进头像行：头像与操作胶囊内联排列，右侧空白处可点击或键盘聚焦收起子会话。
-	// 不挂入场折叠动画：默认就是折叠态，展开是一次状态切换，动画会把首帧高度压成 0，点击落空。
 	row := ui.Row(c.Key("bee-subrow-"+o.projectID+"-"+parentID)).
 		Margin(0, ListInset, Space1, ListInset+o.indent+Space3+Space2).
 		Gap(Space2).
-		AlignItems(ui.Center)
+		AlignItems(ui.Center).
+		Transition(motionCollapse(c))
 
 	row.Children(func() {
 		ui.Row(c.Key("bee-avatars-row-" + o.projectID + "-" + parentID)).
@@ -836,22 +817,19 @@ func renderSidebarBeeSubRow(c *ui.Context, s *chatState, o sidebarThreadRowOptio
 					renderSidebarBeeActionChip(c, s, "bee-expand-btn-"+o.projectID+"-"+parentID, expandLabel, expandLabel, "显示全部子代理", func() {
 						SetBeeShowAll(parentID, true)
 					})
-				} else if o.showAllBees && hasIdleSwarmBee(bees, selectedID) {
-					renderSidebarBeeActionChip(c, s, "bee-collapse-btn-"+o.projectID+"-"+parentID, "收起", "收起", "恢复自动隐藏空闲子代理", func() {
-						SetBeeShowAll(parentID, false)
-					})
 				}
 				renderSidebarBeeActionChip(c, s, "bee-fold-btn-"+o.projectID+"-"+parentID, "收起子会话", "收起子会话", "收起子会话", func() {
 					SetBeeFolded(parentID, true)
+					SetBeeShowAll(parentID, false)
 				})
 			})
 	})
 }
 
 // beeAvatarSettled 判断子代理是否已结束、折叠行里可以收进灰色占位：
-// 已完成、失败、空闲都算结束；运行中、待审查、待定稿仍要单独露出头像。
+// 已完成、空闲算结束；运行中、失败、待审查、待定稿仍要单独露出头像。
 func beeAvatarSettled(status string) bool {
-	return status == swarmStatusCompleted || status == swarmStatusErrored || status == swarmStatusIdle
+	return status == swarmStatusCompleted || status == swarmStatusIdle
 }
 
 // renderSidebarSingleBeeAvatar 渲染单个 bee 的约 14pt 头像及约 8pt 带描边的状态角标。

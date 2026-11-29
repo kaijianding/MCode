@@ -87,41 +87,6 @@ func TestOrderSwarmBees(t *testing.T) {
 	}
 }
 
-// TestBeeFoldSummary 验证折叠统计：bee 总数、是否有正在运行的 bee、折叠文案。
-func TestBeeFoldSummary(t *testing.T) {
-	// 1. 多个 bee 且有运行中的 bee
-	beesWithRunning := []Thread{
-		{ID: "h1", Title: "H1", IsRunning: false},
-		{ID: "h2", Title: "H2", IsRunning: true},
-		{ID: "h3", Title: "H3", IsRunning: false},
-	}
-	count, hasRunning, label := BeeFoldSummary(beesWithRunning)
-	if count != 3 {
-		t.Errorf("count 期望 3，实际 %d", count)
-	}
-	if !hasRunning {
-		t.Errorf("hasRunning 期望 true，实际 false")
-	}
-	if label != "3 个子代理" {
-		t.Errorf("label 期望 '3 个子代理'，实际 %q", label)
-	}
-
-	// 2. 1 个 bee 且无运行中
-	beesSingleIdle := []Thread{
-		{ID: "h1", Title: "H1", IsRunning: false},
-	}
-	count1, hasRunning1, label1 := BeeFoldSummary(beesSingleIdle)
-	if count1 != 1 || hasRunning1 || label1 != "1 个子代理" {
-		t.Errorf("单 bee 结果异常: count=%d, hasRunning=%v, label=%q", count1, hasRunning1, label1)
-	}
-
-	// 3. 空列表
-	count0, hasRunning0, label0 := BeeFoldSummary(nil)
-	if count0 != 0 || hasRunning0 || label0 != "0 个子代理" {
-		t.Errorf("空列表结果异常: count=%d, hasRunning=%v, label=%q", count0, hasRunning0, label0)
-	}
-}
-
 // TestBeeFoldState 验证折叠状态默认折叠、切换与重置。
 func TestBeeFoldState(t *testing.T) {
 	ResetBeeFolded()
@@ -405,7 +370,7 @@ func TestBeeAvatarSettled(t *testing.T) {
 		{name: "idle", status: swarmStatusIdle, want: true},
 		{name: "running", status: swarmStatusRunning, want: false},
 		{name: "waiting_review", status: swarmStatusWaitingReview, want: false},
-		{name: "errored", status: swarmStatusErrored, want: true},
+		{name: "errored", status: swarmStatusErrored, want: false},
 		{name: "empty", status: "", want: false},
 	}
 
