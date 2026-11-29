@@ -304,7 +304,7 @@ func NewSettingsState(dataDir string, lockedKeys map[string]bool, chat *chatStat
 
 	// 草稿单独一份，不指向 cfg，避免输入框不经锁直接写 cfg 字段；
 	// 用稳定指针是为了让 textInput 每帧拿到同一个地址。
-	shortcutDraft := cfg.Shortcuts.GlobalShortcut
+	shortcutDraft := globalShortcutDraftText(cfg.Shortcuts.GlobalShortcut)
 	st.globalShortcutDraft = &shortcutDraft
 
 	// 订阅配置变更：Web 端 settings.set 写完后要让这里跟着刷新，否则不重启看不到新值。
@@ -351,7 +351,7 @@ func (s *SettingsState) handleConfigChanged() {
 func (s *SettingsState) resyncTextDraftsLocked() {
 	s.remoteHostsText = strings.Join(s.cfg.Remote.ExtraHosts, ", ")
 	if s.globalShortcutDraft != nil {
-		*s.globalShortcutDraft = s.cfg.Shortcuts.GlobalShortcut
+		*s.globalShortcutDraft = globalShortcutDraftText(s.cfg.Shortcuts.GlobalShortcut)
 	}
 	s.remote.portInit = false
 	s.remote.tlsFieldsInit = false

@@ -168,21 +168,24 @@ func cliTextgenOptions(cfg config.Config, secrets config.SecretStore, provider, 
 	return opts, nil
 }
 
+func cliConfiguredBin(cfg config.Config, provider string) string {
+	switch provider {
+	case "claude":
+		return strings.TrimSpace(cfg.Providers.Claude.Bin)
+	case "codex":
+		return strings.TrimSpace(cfg.Providers.Codex.Bin)
+	default:
+		return ""
+	}
+}
+
 // cliTextgenAvailable 判断一次性文本生成用的 CLI 是否可用：
 // PATH 中能找到，或用户显式配置了存在的 bin 文件。配置的 bin 不存在时按未配置处理。
 func cliTextgenAvailable(cfg config.Config, provider string) bool {
 	if textgen.AvailableProvider(provider) {
 		return true
 	}
-	var bin string
-	switch provider {
-	case "claude":
-		bin = strings.TrimSpace(cfg.Providers.Claude.Bin)
-	case "codex":
-		bin = strings.TrimSpace(cfg.Providers.Codex.Bin)
-	default:
-		return false
-	}
+	bin := cliConfiguredBin(cfg, provider)
 	if bin == "" {
 		return false
 	}
@@ -288,16 +291,31 @@ func generateText(ctx context.Context, cfg config.Config, secrets config.SecretS
 	}
 
 	// 第三层：回退到自动引擎顺序，先 claude、codex，最后内置 mcode。
-	out, errClaude := textgen.GenerateWithOptions(ctx, textgen.Options{Provider: "claude", Effort: effort, BinaryPath: cfg.Providers.Claude.Bin}, prompt)
-	if errClaude == nil {
-		return out, nil
+	var cliErrs [2]error
+	for i, p := range []string{"claude", "codex"} {
+		if !cliTextgenAvailable(cfg, p) {
+			if bin := cliConfiguredBin(cfg, p); bin != "" {
+				cliErrs[i] = fmt.Errorf("%s 未安装 (%s)", p, bin)
+			} else {
+				cliErrs[i] = fmt.Errorf("%s 未安装", p)
+			}
+			continue
+		}
+		opts, optsErr := cliTextgenOptions(cfg, secrets, p, "", effort)
+		if optsErr != nil {
+			cliErrs[i] = optsErr
+			continue
+		}
+		out, callErr := textgen.GenerateWithOptions(ctx, opts, prompt)
+		if callErr == nil {
+			return out, nil
+		}
+		cliErrs[i] = callErr
 	}
-	out, errCodex := textgen.GenerateWithOptions(ctx, textgen.Options{Provider: "codex", Effort: effort, BinaryPath: cfg.Providers.Codex.Bin}, prompt)
-	if errCodex == nil {
-		return out, nil
-	}
+	errClaude, errCodex := cliErrs[0], cliErrs[1]
 	var errMcode error
 	if mcodeEnabled {
+		var out string
 		out, errMcode = mcodeGenerateText(ctx, cfg, secrets, "", effort, prompt)
 		if errMcode == nil {
 			return out, nil

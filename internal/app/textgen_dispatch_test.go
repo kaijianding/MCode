@@ -436,3 +436,24 @@ func TestPiTextgenOptionsMagpieInjection(t *testing.T) {
 		})
 	}
 }
+
+// TestGenerateTextFallbackTierUnavailableCLIs 验证第三层回退时，claude 和 codex 均不可用且 mcode 关闭时直接报未安装错误。
+func TestGenerateTextFallbackTierUnavailableCLIs(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	restore := textgen.SetLookPathForTest(func(string) (string, error) { return "", os.ErrNotExist })
+	defer restore()
+
+	dir := t.TempDir()
+	cfg := config.Defaults()
+	cfg.Providers.Claude.Bin = filepath.Join(dir, "missing-claude")
+	cfg.Providers.Codex.Bin = filepath.Join(dir, "missing-codex")
+	cfg.Providers.Mcode.Enabled = false
+
+	_, err := generateText(context.Background(), cfg, nil, "some-unknown-provider", "", "", "p")
+	if err == nil {
+		t.Fatal("预期返回错误，实际为 nil")
+	}
+	if !strings.Contains(err.Error(), "claude 未安装") || !strings.Contains(err.Error(), "codex 未安装") {
+		t.Fatalf("错误信息 = %v，期望包含 claude 未安装 与 codex 未安装", err)
+	}
+}

@@ -110,7 +110,7 @@ func TestFallbackStatusAndLimit(t *testing.T) {
 				return "", &llm.APIError{Status: status}
 			})
 			want := 1
-			if status == 429 || status >= 500 {
+			if status == 404 || status == 429 || status >= 500 {
 				want = 2
 			}
 			if err == nil || calls != want || notices != want-1 {
@@ -204,4 +204,87 @@ func TestFallbackDoesNotLoadCandidatesOnUnauthorized(t *testing.T) {
 	if err == nil || calls != 1 || loaded {
 		t.Fatalf("err=%v calls=%d loaded=%v", err, calls, loaded)
 	}
+}
+
+func TestExecuteTextgenFallback404AndFamily(t *testing.T) {
+	t.Run("404_empty_family_cross_family_fallback", func(t *testing.T) {
+		primary := textgenCandidate{source: apisource.Source{Kind: "magpie"}, model: "auto/glm-5.3-flash"}
+		candidates := []textgenCandidate{
+			{source: primary.source, model: "auto/glm-5.3-flash"},
+			{source: apisource.Source{Kind: "other"}, model: "auto/glm-5.3-flash"},
+			{source: apisource.Source{Kind: "other"}, model: "deepseek-chat"},
+		}
+		var noticeFrom, noticeTo string
+		ctx := withTextgenFallbackNotice(context.Background(), func(from, to string) {
+			noticeFrom, noticeTo = from, to
+		})
+		var called []string
+		out, err := executeTextgenFallback(ctx, primary, func() []textgenCandidate { return candidates }, func(_ context.Context, c textgenCandidate) (string, error) {
+			called = append(called, c.source.Kind+" / "+c.model)
+			if len(called) == 1 {
+				return "", &llm.APIError{Status: 404}
+			}
+			return "ok", nil
+		})
+		if err != nil || out != "ok" {
+			t.Fatalf("out=%q err=%v", out, err)
+		}
+		if len(called) != 2 || called[1] != "other / deepseek-chat" {
+			t.Fatalf("called=%v", called)
+		}
+		if noticeFrom != "magpie / auto/glm-5.3-flash" || noticeTo != "other / deepseek-chat" {
+			t.Fatalf("notice=(%q -> %q)", noticeFrom, noticeTo)
+		}
+	})
+
+	t.Run("400_no_fallback", func(t *testing.T) {
+		primary := textgenCandidate{source: apisource.Source{Kind: "one"}, model: "claude-opus"}
+		loaded := false
+		calls := 0
+		notices := 0
+		ctx := withTextgenFallbackNotice(context.Background(), func(_, _ string) { notices++ })
+		_, err := executeTextgenFallback(ctx, primary, func() []textgenCandidate {
+			loaded = true
+			return []textgenCandidate{{source: apisource.Source{Kind: "two"}, model: "claude-sonnet"}}
+		}, func(context.Context, textgenCandidate) (string, error) {
+			calls++
+			return "", &llm.APIError{Status: 400}
+		})
+		if err == nil || calls != 1 || notices != 0 || loaded {
+			t.Fatalf("err=%v calls=%d notices=%d loaded=%v", err, calls, notices, loaded)
+		}
+	})
+
+	t.Run("429_same_family_only", func(t *testing.T) {
+		primary := textgenCandidate{source: apisource.Source{Kind: "one"}, model: "deepseek-chat"}
+		candidates := []textgenCandidate{
+			{source: apisource.Source{Kind: "two"}, model: "claude-sonnet"},
+			{source: apisource.Source{Kind: "two"}, model: "deepseek-reasoner"},
+		}
+		var called []string
+		out, err := executeTextgenFallback(context.Background(), primary, func() []textgenCandidate { return candidates }, func(_ context.Context, c textgenCandidate) (string, error) {
+			called = append(called, c.model)
+			if len(called) == 1 {
+				return "", &llm.APIError{Status: 429}
+			}
+			return "ok", nil
+		})
+		if err != nil || out != "ok" || len(called) != 2 || called[1] != "deepseek-reasoner" {
+			t.Fatalf("out=%q err=%v called=%v", out, err, called)
+		}
+
+		emptyPrimary := textgenCandidate{source: apisource.Source{Kind: "one"}, model: "auto/glm-5.3-flash"}
+		loaded := false
+		calls := 0
+		_, err = executeTextgenFallback(context.Background(), emptyPrimary, func() []textgenCandidate {
+			loaded = true
+			return []textgenCandidate{{source: apisource.Source{Kind: "two"}, model: "deepseek-chat"}}
+		}, func(context.Context, textgenCandidate) (string, error) {
+			calls++
+			return "", &llm.APIError{Status: 429}
+		})
+		if err == nil || calls != 1 || loaded {
+			t.Fatalf("empty family 429: err=%v calls=%d loaded=%v", err, calls, loaded)
+		}
+	})
 }

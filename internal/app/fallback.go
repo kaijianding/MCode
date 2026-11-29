@@ -197,18 +197,29 @@ func executeTextgenFallback(ctx context.Context, primary textgenCandidate, candi
 		return out, err
 	}
 	var apiErr *llm.APIError
-	if !errors.As(err, &apiErr) || (apiErr.Status != 429 && (apiErr.Status < 500 || apiErr.Status > 599)) {
+	if !errors.As(err, &apiErr) {
+		return out, err
+	}
+	is404 := apiErr.Status == 404
+	if !is404 && apiErr.Status != 429 && (apiErr.Status < 500 || apiErr.Status > 599) {
 		return out, err
 	}
 	family := textgenFamily(primary.model)
-	if family == "" {
+	if !is404 && family == "" {
 		return out, err
 	}
 	available := candidates()
 	for _, sameSource := range []bool{false, true} {
 		for _, candidate := range available {
 			same := candidate.source.Kind == primary.source.Kind && candidate.source.BaseURL == primary.source.BaseURL
-			if same != sameSource || (same && candidate.model == primary.model) || textgenFamily(candidate.model) != family {
+			if same != sameSource {
+				continue
+			}
+			if is404 {
+				if candidate.model == primary.model {
+					continue
+				}
+			} else if (same && candidate.model == primary.model) || textgenFamily(candidate.model) != family {
 				continue
 			}
 			if notice, ok := ctx.Value(textgenNoticeKey{}).(func(string, string)); ok && notice != nil {

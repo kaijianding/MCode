@@ -194,7 +194,7 @@ func renderGlobalShortcutControl(c *ui.Context, st *SettingsState) {
 				Key:         "input-global-shortcut",
 				Value:       draft,
 				Label:       "全局快捷键输入",
-				Placeholder: "CmdOrCtrl+Shift+Space",
+				Placeholder: globalShortcutPlaceholder(),
 				Width:       settingsTextFieldWidth,
 				Disabled:    !st.cfg.Shortcuts.GlobalShortcutEnabled,
 				OnChange: func(text string) {
@@ -202,6 +202,28 @@ func renderGlobalShortcutControl(c *ui.Context, st *SettingsState) {
 				},
 			})
 		})
+}
+
+// globalShortcutPlaceholder 按当前平台返回全局快捷键示例，避免向 Windows 用户展示 CmdOrCtrl。
+func globalShortcutPlaceholder() string {
+	if shortcutGOOS == "darwin" {
+		return "Cmd+Shift+Space"
+	}
+	return "Ctrl+Shift+Space"
+}
+
+// globalShortcutDraftText 在非 macOS 上把 CmdOrCtrl 显示为 Ctrl，只改显示。
+func globalShortcutDraftText(spec string) string {
+	if shortcutGOOS == "darwin" {
+		return spec
+	}
+	parts := strings.Split(spec, "+")
+	for i, part := range parts {
+		if strings.EqualFold(strings.TrimSpace(part), "CmdOrCtrl") {
+			parts[i] = "Ctrl"
+		}
+	}
+	return strings.Join(parts, "+")
 }
 
 // groupAppShortcuts 按分组归并快捷键，分组顺序沿用默认表里的出现顺序。

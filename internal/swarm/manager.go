@@ -421,6 +421,12 @@ func (m *Manager) effectiveBeeRuntime(provider, model, effort, fallbackEffort st
 	if m.opts.NormalizeBee != nil {
 		provider, model = m.opts.NormalizeBee(provider, model)
 	}
+	if provider != "" && tc.ProviderEnabled != nil && !tc.ProviderEnabled(provider) {
+		log.Printf("swarm: bee 供应商 %q 不可用，改用默认来源", provider)
+		provider = ""
+		model = ""
+		effort = fallbackEffort
+	}
 	if provider == "" && m.opts.DefaultBeeSource != nil {
 		p, defaultModel, err := m.opts.DefaultBeeSource(tc)
 		if err != nil {
