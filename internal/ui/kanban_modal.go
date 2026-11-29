@@ -278,7 +278,11 @@ func renderTasksShell(c *ui.Context, s *chatState) {
 }
 
 func renderTasksWindowHeader(c *ui.Context, s *chatState, ks *kanbanState, p kanbanModalBodyProps) {
-	ui.Row(c.Key("tasks-window-toolbar")).Label("tasks-window-toolbar").FillWidth().Height(TasksToolbarHeight).Shrink(0).Padding(0, Space5).AlignItems(ui.Center).Gap(Space4).BorderWidth(0, 0, Hairline, 0).BorderColor(ThemeBorder(c)).Children(func() {
+	trailingPad := Space5
+	if s != nil && s.tasksWindowView != "" {
+		trailingPad += titleBarTrailingInset(c)
+	}
+	ui.Row(c.Key("tasks-window-toolbar")).Label("tasks-window-toolbar").FillWidth().Height(TasksToolbarHeight).Shrink(0).Padding(0, trailingPad, 0, Space5).AlignItems(ui.Center).Gap(Space4).BorderWidth(0, 0, Hairline, 0).BorderColor(ThemeBorder(c)).Children(func() {
 		title := "全部任务"
 		if p.destination == "automations" {
 			title = "自动化"

@@ -1678,6 +1678,29 @@ func (s *chatState) triggerManualPushPR(leadThreadID string) {
 	}()
 }
 
+// estimateChatHeaderRightWidth 在首帧尚未量出浮动工具组宽度前估算其内容宽度，避免标题与右上角按钮重叠。
+func estimateChatHeaderRightWidth(c *ui.Context, s *chatState, threadID string, collapsed bool) float32 {
+	w := Hairline + 2*Space1 + ControlMD // 分隔线 + 右栏按钮
+	if collapsed {
+		w += ControlMD + Space1
+	} else {
+		if s.headerProjectDir(threadID) != "" {
+			w += ControlMD + Space1
+		}
+		if s.headerScriptsButtonVisible(threadID) {
+			w += ControlMD + Space1
+		}
+		w += 2 * (ControlMD + Space1) // 终端 + 更多工具
+	}
+	if stewardSelected(s, threadID) {
+		w += ControlMD + Space1
+		if !stewardBoardWide(chatAreaWidth(c, s)) {
+			w += 100
+		}
+	}
+	return w
+}
+
 // renderChatHeader 渲染会话头部栏。
 func renderChatHeader(c *ui.Context, s *chatState, selectedID string, _ ThreadUsage, sidebarSlide float32) {
 	var selectedThread Thread
@@ -1694,15 +1717,6 @@ func renderChatHeader(c *ui.Context, s *chatState, selectedID string, _ ThreadUs
 	}
 	s.mu.Unlock()
 
-	rightInset := chatHeaderBaseInset
-	if !inspectorOpen {
-		rightInset += titleBarTrailingInset(c)
-	}
-	ts := getChatToolbarState(s)
-	hs := getChatHeaderState(s)
-	header := ui.Row(c.Key("chat-header")).DragWindow().FillWidth().MinWidth(0).Height(HeaderHeight).
-		Padding(Space3, rightInset, Space3, chatHeaderLeadingInsetFrom(titleBarLeadingInset(c), sidebarSlide)).
-		BorderWidth(0, 0, 1, 0).BorderColor(ThemeBorder(c)).AlignItems(ui.Center).Gap(Space2)
 	windowWidth, _ := c.Size()
 	headerWidth := headerCollapseWidth(windowWidth, sidebarWidth, sidebarSlide)
 	collapseLevel := headerCollapseLevel(headerWidth)
@@ -1711,6 +1725,29 @@ func renderChatHeader(c *ui.Context, s *chatState, selectedID string, _ ThreadUs
 	}
 	collapsed := collapseLevel > 0
 	collapseLeft := collapseLevel >= 2
+
+	slot := getSidePaneHeaderSlot(c)
+	floatingRight := slot != nil && slot.active
+
+	rightInset := chatHeaderBaseInset
+	if floatingRight {
+		effectiveRightSpace := slot.rightColumnWidth
+		if stewardSelected(s, selectedID) && stewardBoardWide(chatAreaWidth(c, s)) && stewardBoardCount(s.stewardBoardGroupsCached()) > 0 {
+			effectiveRightSpace += stewardBoardWidth
+		}
+		neededRight := slot.lastRightWidth
+		if neededRight <= 0 {
+			neededRight = estimateChatHeaderRightWidth(c, s, selectedID, collapsed) + chatHeaderBaseInset + titleBarTrailingInset(c)
+		}
+		rightInset = max(chatHeaderBaseInset, neededRight+Space2-effectiveRightSpace)
+	} else if !inspectorOpen {
+		rightInset += titleBarTrailingInset(c)
+	}
+	ts := getChatToolbarState(s)
+	hs := getChatHeaderState(s)
+	header := ui.Row(c.Key("chat-header")).DragWindow().FillWidth().MinWidth(0).Height(HeaderHeight).
+		Padding(Space3, rightInset, Space3, chatHeaderLeadingInsetFrom(titleBarLeadingInset(c), sidebarSlide)).
+		BorderWidth(0, 0, 1, 0).BorderColor(ThemeBorder(c)).AlignItems(ui.Center).Gap(Space2)
 	header.Children(func() {
 		// 左侧依次是父芯片、侧栏开关、会话列表与新建会话（仅侧栏收起时）、编排与分支胶囊，
 		// 之后是占满剩余宽度的标题；右侧宽屏为动作与辅助图标按钮，窄屏收成单一「…」，
@@ -1739,54 +1776,61 @@ func renderChatHeader(c *ui.Context, s *chatState, selectedID string, _ ThreadUs
 			}
 			renderChatHeaderTitle(c, s, selectedThread)
 		})
-		ui.Row(c.Key("chat-header-right")).Gap(Space1).AlignItems(ui.Center).Shrink(0).Children(func() {
-			if stewardSelected(s, selectedID) && !stewardBoardWide(chatAreaWidth(c, s)) {
-				renderStewardBoardBadge(c, s)
-			}
-			if collapsed {
-				renderScriptsSheet(c, s)
-				pendingProposals := memoryPendingBadgeCount(s)
-				s.refreshPendingMemoryCount(false)
-				syncMemoryMenuLabel()
-				ui.Row(c.Key("chat-header-more-wrap")).AlignItems(ui.Center).Children(func() {
-					more := IconButton(c, IconButtonProps{
-						Key:     "chat-header-more-btn",
-						Icon:    IconMoreHorizontal(),
-						Size:    ControlMD,
-						Variant: ButtonGhost,
-						Label:   "更多头部操作",
-						Tooltip: "更多",
-						Active:  ts.morePopoverOpen,
-						OnClick: func() {
-							if togglePopoverOpen(&ts.morePopoverOpen) {
-								hs.moreSubmenu = ""
-							}
-						},
+		renderRight := func() {
+			ui.Row(c.Key("chat-header-right")).Gap(Space1).AlignItems(ui.Center).Shrink(0).Children(func() {
+				if stewardSelected(s, selectedID) && !stewardBoardWide(chatAreaWidth(c, s)) {
+					renderStewardBoardBadge(c, s)
+				}
+				if collapsed {
+					renderScriptsSheet(c, s)
+					pendingProposals := memoryPendingBadgeCount(s)
+					s.refreshPendingMemoryCount(false)
+					syncMemoryMenuLabel()
+					ui.Row(c.Key("chat-header-more-wrap")).AlignItems(ui.Center).Children(func() {
+						more := IconButton(c, IconButtonProps{
+							Key:     "chat-header-more-btn",
+							Icon:    IconMoreHorizontal(),
+							Size:    ControlMD,
+							Variant: ButtonGhost,
+							Label:   "更多头部操作",
+							Tooltip: "更多",
+							Active:  ts.morePopoverOpen,
+							OnClick: func() {
+								if togglePopoverOpen(&ts.morePopoverOpen) {
+									hs.moreSubmenu = ""
+								}
+							},
+						})
+						PopoverCard(c, more, PopoverProps{
+							Key:       "chat-header-more-popover",
+							Open:      &ts.morePopoverOpen,
+							Align:     BelowEnd,
+							OnDismiss: func() { hs.moreSubmenu = "" },
+						}, func() {
+							renderChatHeaderMorePopoverContent(c, s, hs, ts, selectedID, collapseLeft, gitHS, gitST, gitOK, pendingProposals)
+						})
 					})
-					PopoverCard(c, more, PopoverProps{
-						Key:       "chat-header-more-popover",
-						Open:      &ts.morePopoverOpen,
-						Align:     BelowEnd,
-						OnDismiss: func() { hs.moreSubmenu = "" },
-					}, func() {
-						renderChatHeaderMorePopoverContent(c, s, hs, ts, selectedID, collapseLeft, gitHS, gitST, gitOK, pendingProposals)
-					})
-				})
-			} else {
-				renderChatHeaderActionGroup(c, s, selectedID)
-				renderChatHeaderAuxGroup(c, s)
-			}
-			if stewardSelected(s, selectedID) {
-				nickname, _ := s.stewardIdentity()
-				IconButton(c, IconButtonProps{Key: "chat-header-steward-settings", Icon: IconSettings(), Size: ControlMD, Variant: ButtonGhost,
-					Label: stewardName(nickname) + "设置", OnClick: func() { openSettingsWindow(s, settingsPageSteward) }})
-			}
-			dotChanges := 0
-			if collapseLeft && gitOK {
-				dotChanges = gitST.Changes
-			}
-			renderChatHeaderInspectorButton(c, s, dotChanges)
-		})
+				} else {
+					renderChatHeaderActionGroup(c, s, selectedID)
+					renderChatHeaderAuxGroup(c, s)
+				}
+				if stewardSelected(s, selectedID) {
+					nickname, _ := s.stewardIdentity()
+					IconButton(c, IconButtonProps{Key: "chat-header-steward-settings", Icon: IconSettings(), Size: ControlMD, Variant: ButtonGhost,
+						Label: stewardName(nickname) + "设置", OnClick: func() { openSettingsWindow(s, settingsPageSteward) }})
+				}
+				dotChanges := 0
+				if collapseLeft && gitOK {
+					dotChanges = gitST.Changes
+				}
+				renderChatHeaderInspectorButton(c, s, dotChanges)
+			})
+		}
+		if floatingRight {
+			slot.renderTopRight = renderRight
+		} else {
+			renderRight()
+		}
 	})
 	renderGitBranchConfirmDialog(c, s, selectedID)
 }

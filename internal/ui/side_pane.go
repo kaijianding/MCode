@@ -340,7 +340,7 @@ func renderSidePaneHandle(c *ui.Context, s *chatState, p *sidePane, width *float
 		inspectorRemember(s)
 	})
 
-	renderSplitterHandleLines(c, handle, key, p.splitKey, hovered, held, inspectorTopInset(c), sidePaneHandleHighlightLabel)
+	renderSplitterHandleLines(c, handle, key, p.splitKey, hovered, held, 0, sidePaneHandleHighlightLabel)
 }
 
 // renderSplitterHandleLines 渲染垂直分栏手柄的悬停延迟、1 DIP 常驻线与 2 DIP 高亮竖线。
@@ -386,9 +386,30 @@ func renderSplitterHandleLines(c *ui.Context, handle ui.Element, key, observeKey
 	})
 }
 
+type sidePaneHeaderSlotKey struct{}
+
+// sidePaneHeaderSlot 保存窗口级标题栏右侧工具组的跨层挂载点：
+// 右上角存在系统按钮（Windows 非全屏）时，把工具组渲染到分栏外层右上角，
+// 保证开关右栏时 key、父路径与屏幕位置稳定。
+type sidePaneHeaderSlot struct {
+	active           bool
+	rightColumnWidth float32
+	lastRightWidth   float32
+	renderTopRight   func()
+}
+
+func getSidePaneHeaderSlot(c *ui.Context) *sidePaneHeaderSlot {
+	if c == nil {
+		return nil
+	}
+	return ui.Local(c.Root(), sidePaneHeaderSlotKey{}, func() sidePaneHeaderSlot {
+		return sidePaneHeaderSlot{}
+	})
+}
+
 // renderSidePaneSplit 渲染主区与其右侧面板的分栏：没有面板打开时只渲染会话主区，
 // 否则先夹取宽度，再按「主区 Grow(1) + 7 DIP 手柄 + 面板 Width(宽度)」排一行；
-// 手柄与面板仅在右上角有系统按钮时从标题栏下沿开始。
+// 手柄与面板仅在右上角有系统按钮时从标题栏下沿开始，并将头部右侧工具组固定在右上角。
 // 拖动结束（含方向键调整）写盘持久化宽度，沿用 persistUIState 的节流落盘。
 func renderSidePaneSplit(c *ui.Context, s *chatState, renderChat func()) {
 	if renderChat == nil {
@@ -407,43 +428,77 @@ func renderSidePaneSplit(c *ui.Context, s *chatState, renderChat func()) {
 		c.After(time.Nanosecond)
 	}
 	p := activeSidePane(s)
-	if p == nil {
-		host.Children(renderChat)
-		return
-	}
-	width := p.rawWidthPointer(s)
-	if !sidePaneHandles.dragging(c, p.splitKey) {
-		width = p.widthPointer(s)
-	}
-	if width == nil {
-		host.Children(renderChat)
-		return
-	}
-	overlay, actual := inspectorLayout(available, *width)
-	if sidePaneHandles.dragging(c, p.splitKey) && !overlay {
-		actual = min(*width, available-inspectorChatMinWidth-sidePaneHandleWidth)
-	}
-	host.Children(func() {
-		ui.Box(c.Key("chat-inspector-main")).Grow(1).Shrink(1).MinWidth(0).Children(renderChat)
-		if overlay {
-			return
+	var width *float32
+	if p != nil {
+		width = p.rawWidthPointer(s)
+		if !sidePaneHandles.dragging(c, p.splitKey) {
+			width = p.widthPointer(s)
 		}
-		renderSidePaneHandle(c, s, p, width, max(0, available-inspectorChatMinWidth-sidePaneHandleWidth))
-		_, actual = inspectorLayout(available, *width)
-		if sidePaneHandles.dragging(c, p.splitKey) {
+	}
+	var overlay bool
+	var actual float32
+	paneOpen := p != nil && width != nil
+	if paneOpen {
+		overlay, actual = inspectorLayout(available, *width)
+		if sidePaneHandles.dragging(c, p.splitKey) && !overlay {
 			actual = min(*width, available-inspectorChatMinWidth-sidePaneHandleWidth)
 		}
-		ui.Column(c.Key("inspector-shell")).Width(actual).Shrink(0).Clip().
-			Margin(inspectorTopInset(c), 0, 0, 0).
-			Transition(motionSidePanel(c, false)).Children(func() {
-			renderInspectorBody(c, s, actual, inspectorTopInset(c) == 0)
-			if inspectorTopInset(c) > 0 {
-				ui.Box(c.Key("inspector-top-border")).Absolute().Left(0).Right(0).Top(0).Height(Hairline).
-					Background(ThemeBorder(c)).Label(sidePaneTopDividerLabel)
+	}
+	trailingInset := titleBarTrailingInset(c)
+	slot := getSidePaneHeaderSlot(c)
+	if slot != nil {
+		slot.active = trailingInset > 0
+		if paneOpen && !overlay {
+			slot.rightColumnWidth = sidePaneHandleWidth + actual
+		} else {
+			slot.rightColumnWidth = 0
+		}
+		slot.renderTopRight = nil
+		defer func() {
+			slot.active = false
+			slot.renderTopRight = nil
+		}()
+	}
+
+	host.Children(func() {
+		ui.Box(c.Key("chat-inspector-main")).Grow(1).Shrink(1).MinWidth(0).Children(renderChat)
+		if paneOpen && !overlay {
+			renderSidePaneHandle(c, s, p, width, max(0, available-inspectorChatMinWidth-sidePaneHandleWidth))
+			_, actual = inspectorLayout(available, *width)
+			if sidePaneHandles.dragging(c, p.splitKey) {
+				actual = min(*width, available-inspectorChatMinWidth-sidePaneHandleWidth)
 			}
-		})
+			ui.Column(c.Key("inspector-shell")).Width(actual).Shrink(0).Clip().
+				Margin(inspectorTopInset(c), 0, 0, 0).
+				Transition(motionSidePanel(c, false)).Children(func() {
+				renderInspectorBody(c, s, actual, inspectorTopInset(c) == 0)
+			})
+			if inspectorTopInset(c) > 0 {
+				ui.Box(c.Key("inspector-top-drag")).
+					Absolute().Top(0).Right(0).Width(sidePaneHandleWidth + actual).Height(HeaderHeight).
+					DragWindow().
+					Children(func() {
+						ui.Box(c.Key("inspector-top-border")).
+							Absolute().Left(0).Right(0).Bottom(0).Height(Hairline).
+							Background(ThemeBorder(c)).Label(sidePaneTopDividerLabel)
+					})
+			}
+		}
+		if slot != nil && slot.active && slot.renderTopRight != nil {
+			topRight := ui.Row(c.Key("chat-header-floating-right")).
+				Absolute().Top(0).Right(0).Height(HeaderHeight).
+				Padding(Space3, chatHeaderBaseInset+trailingInset, Space3, 0).
+				BorderWidth(0, 0, 1, 0).BorderColor(ui.Transparent).
+				AlignItems(ui.Center).
+				DragWindow().
+				Children(slot.renderTopRight)
+			if w := topRight.Bounds().W; w > 0 && math.Abs(float64(w-slot.lastRightWidth)) > 0.5 {
+				slot.lastRightWidth = w
+				c.After(time.Nanosecond)
+			}
+		}
 	})
-	if overlay {
+	if paneOpen && overlay {
 		open := true
 		if bounds.W <= 0 {
 			bounds = ui.Rect{W: available, H: windowH}

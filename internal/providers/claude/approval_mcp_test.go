@@ -869,3 +869,36 @@ func TestApprovalServer_ExitPlanMode(t *testing.T) {
 		}
 	})
 }
+
+func TestApprovalMCPDenyIncludesFeedback(t *testing.T) {
+	input := `{"file_path":"test.txt","content":"hello"}`
+
+	t.Run("带拒绝原因", func(t *testing.T) {
+		fake := &fakeInteractor{resp: harness.ApprovalResponse{
+			Decision: harness.DecisionDeny,
+			Feedback: "只读模式不允许写操作",
+		}}
+		server, cleanup := newTestApprovalServer(t, fake)
+		defer cleanup()
+
+		payload := callApproveTool(t, server, "Write", input)
+		msg, _ := payload["message"].(string)
+		if payload["behavior"] != "deny" || msg != "用户拒绝了该工具调用：只读模式不允许写操作" {
+			t.Errorf("unexpected payload: %+v", payload)
+		}
+	})
+
+	t.Run("不带拒绝原因", func(t *testing.T) {
+		fake := &fakeInteractor{resp: harness.ApprovalResponse{
+			Decision: harness.DecisionDeny,
+		}}
+		server, cleanup := newTestApprovalServer(t, fake)
+		defer cleanup()
+
+		payload := callApproveTool(t, server, "Write", input)
+		msg, _ := payload["message"].(string)
+		if payload["behavior"] != "deny" || msg != "用户拒绝了该工具调用" {
+			t.Errorf("unexpected payload: %+v", payload)
+		}
+	})
+}

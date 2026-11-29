@@ -490,7 +490,7 @@ func openOrFocusTasksWindow(client Client, onReuse func(*chatState), initOpt Opt
 			MinHeight:            520,
 			TitleBarStyle:        mygo.TitleBarHiddenInset,
 			TrafficLightPosition: &mygo.Point{X: 18, Y: 16},
-			TitleBarHeight:       hiddenTitleBarHeight(titleBarGOOS, int(HeaderHeight)),
+			TitleBarHeight:       hiddenTitleBarHeight(titleBarGOOS, int(TasksToolbarHeight)),
 			StateKey:             "tasks-window",
 			Content:              ui.View(content),
 		})

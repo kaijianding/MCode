@@ -504,7 +504,11 @@ func (s *approvalServer) handleApproveCall(w http.ResponseWriter, r *http.Reques
 	case resp.Decision == harness.DecisionAllow:
 		payloadJSON = allowPayload(inputMsg)
 	default:
-		payloadJSON = denyPayload("用户拒绝了该工具调用")
+		msg := "用户拒绝了该工具调用"
+		if resp.Feedback != "" {
+			msg += "：" + resp.Feedback
+		}
+		payloadJSON = denyPayload(msg)
 	}
 
 	callResult := map[string]any{
