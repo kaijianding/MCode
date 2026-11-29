@@ -211,7 +211,7 @@ func TestAgyPlanArtifact(t *testing.T) {
 		{name: "reject without feedback", variant: "object", responses: []harness.ApprovalResponse{deny}},
 		{name: "build ignores artifact", variant: "object", build: true},
 		{name: "feedback disabled", variant: "no-feedback"},
-		{name: "different basename", variant: "object", build: false},
+		{name: "non-markdown file", variant: "object", build: false},
 		{name: "interaction error", variant: "object", responses: []harness.ApprovalResponse{allow}, wantErr: interactionErr},
 		{name: "cancel during approval", variant: "object", responses: []harness.ApprovalResponse{allow}, cancel: true, wantErr: context.Canceled},
 	} {
@@ -223,8 +223,8 @@ func TestAgyPlanArtifact(t *testing.T) {
 			}
 			dir := t.TempDir()
 			planPath := filepath.Join(dir, "implementation_plan.md")
-			if tc.name == "different basename" {
-				planPath = filepath.Join(dir, "notes.md")
+			if tc.name == "non-markdown file" {
+				planPath = filepath.Join(dir, "notes.txt")
 			}
 			recordPath := filepath.Join(dir, "records.json")
 			imagePath := filepath.Join(dir, "attachment.png")
@@ -328,6 +328,77 @@ func TestAgyPlanArtifact(t *testing.T) {
 			}
 			if want := []string{tc.wantACPMode, "new-session", "1"}; !slices.Equal(records[1].Args, want) || records[1].Stdin != tc.wantPrompt {
 				t.Errorf("second ACP prompt = %q, mode/session/prompt item count = %v, want %q and %v", records[1].Stdin, records[1].Args, tc.wantPrompt, want)
+			}
+		})
+	}
+}
+
+func TestPlanArtifactContentAcceptsAnyPlanFileName(t *testing.T) {
+	t.Parallel()
+	const wantContent = "# Hello Plan\n\n1. Append hello\n"
+	for _, tc := range []struct {
+		name     string
+		path     string
+		metadata any
+		wantOK   bool
+	}{
+		{
+			name:     "custom plan markdown",
+			path:     `/tmp/brain/append_hello_plan.md`,
+			metadata: map[string]any{"RequestFeedback": true, "UserFacing": true},
+			wantOK:   true,
+		},
+		{
+			name:     "uppercase markdown extension",
+			path:     `C:\brain\append_hello_plan.MD`,
+			metadata: map[string]any{"RequestFeedback": true, "UserFacing": true},
+			wantOK:   true,
+		},
+		{
+			name:     "implementation_plan.md",
+			path:     `/tmp/brain/implementation_plan.md`,
+			metadata: map[string]any{"RequestFeedback": true, "UserFacing": true},
+			wantOK:   true,
+		},
+		{
+			name:     "feedback disabled",
+			path:     `/tmp/brain/append_hello_plan.md`,
+			metadata: map[string]any{"RequestFeedback": false, "UserFacing": true},
+			wantOK:   false,
+		},
+		{
+			name:     "non-markdown file",
+			path:     `/tmp/brain/notes.txt`,
+			metadata: map[string]any{"RequestFeedback": true, "UserFacing": true},
+			wantOK:   false,
+		},
+		{
+			name:     "string-encoded metadata",
+			path:     `/tmp/brain/append_hello_plan.md`,
+			metadata: `{"RequestFeedback":true,"UserFacing":true}`,
+			wantOK:   true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			input, err := json.Marshal(map[string]any{
+				"Path":             tc.path,
+				"Content":          wantContent,
+				"ArtifactMetadata": tc.metadata,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, ok := planArtifactContent(input)
+			if ok != tc.wantOK {
+				t.Fatalf("planArtifactContent() ok = %v, want %v", ok, tc.wantOK)
+			}
+			want := ""
+			if tc.wantOK {
+				want = wantContent
+			}
+			if got != want {
+				t.Fatalf("planArtifactContent() content = %q, want %q", got, want)
 			}
 		})
 	}

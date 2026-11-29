@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"mcode/internal/config"
+	"mcode/internal/providers/claude"
 	"mcode/internal/remote/wire"
 	"mcode/internal/store"
 	"mcode/internal/swarm"
@@ -430,6 +431,7 @@ func TestSwarmMethods_NotifyAggregation(t *testing.T) {
 
 // 6. capabilities 与 providers.list 验证
 func TestSwarmMethods_CapabilitiesAndProvidersList(t *testing.T) {
+	t.Cleanup(claude.ResetCatalogCacheForTest())
 	// 验证 capabilities 包含 5 个新方法与 threads.swarm feature
 	methods := ImplementedMethods()
 	methodMap := make(map[string]bool)

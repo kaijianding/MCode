@@ -1,10 +1,17 @@
 package remote
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -256,13 +263,70 @@ func TestReviewPathMustBeInScope(t *testing.T) {
 	}
 }
 
+func newGitSmartHTTPProxy(t *testing.T, bare string) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/info/refs"):
+			svc := r.URL.Query().Get("service")
+			if svc != "git-upload-pack" && svc != "git-receive-pack" {
+				http.Error(w, "unsupported service", http.StatusBadRequest)
+				return
+			}
+			cmd := exec.CommandContext(r.Context(), "git", strings.TrimPrefix(svc, "git-"), "--stateless-rpc", "--advertise-refs", bare)
+			out, err := cmd.Output()
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			w.Header().Set("Content-Type", "application/x-"+svc+"-advertisement")
+			w.Header().Set("Cache-Control", "no-cache")
+			hdr := "# service=" + svc + "\n"
+			_, _ = fmt.Fprintf(w, "%04x%s0000", len(hdr)+4, hdr)
+			_, _ = w.Write(out)
+		case r.Method == http.MethodPost:
+			svc := path.Base(r.URL.Path)
+			if svc != "git-upload-pack" && svc != "git-receive-pack" {
+				http.Error(w, "unsupported service", http.StatusNotFound)
+				return
+			}
+			var body io.Reader = r.Body
+			if strings.EqualFold(r.Header.Get("Content-Encoding"), "gzip") {
+				gz, err := gzip.NewReader(r.Body)
+				if err != nil {
+					http.Error(w, err.Error(), http.StatusBadRequest)
+					return
+				}
+				defer gz.Close()
+				body = gz
+			}
+			cmd := exec.CommandContext(r.Context(), "git", strings.TrimPrefix(svc, "git-"), "--stateless-rpc", bare)
+			cmd.Stdin = body
+			var out bytes.Buffer
+			cmd.Stdout = &out
+			if err := cmd.Run(); err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			w.Header().Set("Content-Type", "application/x-"+svc+"-result")
+			_, _ = w.Write(out.Bytes())
+		default:
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
 func TestReviewGetPRFileUsesSavedRefs(t *testing.T) {
 	f := newReviewFixture(t, true)
 	bare := filepath.Join(t.TempDir(), "origin.git")
 	f.git("branch", "-M", "main")
 	f.git("init", "--bare", "-q", bare)
-	f.git("remote", "add", "origin", bare)
-	f.git("config", "url.file://github.com"+filepath.Dir(bare)+"/.insteadOf", filepath.Dir(bare)+"/")
+	proxy := newGitSmartHTTPProxy(t, bare)
+	// RemoteURL 走 git remote get-url 会应用 insteadOf，而 Windows git 对带主机名的 file:// 会按 UNC 路径解析，故用本地 HTTP 代理把 http://github.com/ 流量转给 bare。
+	f.git("remote", "add", "origin", "http://github.com/test/origin.git")
+	f.git("config", "http.proxy", proxy.URL)
 	f.git("push", "-q", "origin", "main")
 	f.write("a.go", "package pr\n")
 	f.git("add", "--", "a.go")

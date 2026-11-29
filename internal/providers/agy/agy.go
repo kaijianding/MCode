@@ -608,7 +608,7 @@ func planArtifactContent(input json.RawMessage) (string, bool) {
 		Content          string
 		ArtifactMetadata json.RawMessage
 	}
-	if err := json.Unmarshal(input, &artifact); err != nil || filepath.Base(artifact.Path) != "implementation_plan.md" {
+	if err := json.Unmarshal(input, &artifact); err != nil || !strings.EqualFold(filepath.Ext(artifact.Path), ".md") {
 		return "", false
 	}
 	metadata := artifact.ArtifactMetadata

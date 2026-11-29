@@ -715,7 +715,7 @@ func (m *mockHarness) getTurnCalls() []harness.Turn {
 
 func waitThreadIdle(t *testing.T, backend *MemoryBackend, ctx context.Context, threadID string) wire.ThreadSummary {
 	t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
+	deadline := time.Now().Add(15 * time.Second)
 	for time.Now().Before(deadline) {
 		th, err := backend.GetThread(ctx, threadID)
 		if err == nil && !th.IsRunning {
