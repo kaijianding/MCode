@@ -1694,6 +1694,8 @@ func TestSwarmSwitchCallsClient(t *testing.T) {
 	s := newChatState(fake)
 	s.selectedThreadID = "t1"
 	hp := getSwarmPanelState(s)
+	// 等异步写 .mcode 结束，避免 Windows 删临时目录失败。
+	t.Cleanup(func() { waitSwarmActionsIdle(t, hp) })
 
 	deadline := time.Now().Add(2 * time.Second)
 
@@ -1742,6 +1744,30 @@ func TestSwarmSwitchCallsClient(t *testing.T) {
 	plans := fake.plansOnlySnapshot()
 	if len(plans) != 1 || plans[0].threadID != "t1" || !plans[0].plansOnly {
 		t.Fatalf("SetSwarmPlansOnly 调用 = %+v, want [{t1 true}]", plans)
+	}
+}
+
+// waitSwarmActionsIdle 等待 Swarm 异步动作全部结束，避免后台写盘与 TempDir 清理竞争。
+func waitSwarmActionsIdle(t *testing.T, hp *swarmPanelState) {
+	t.Helper()
+	if hp == nil {
+		return
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		swarmPanelMu.Lock()
+		idle := len(hp.busy) == 0
+		swarmPanelMu.Unlock()
+		if idle {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	swarmPanelMu.Lock()
+	remaining := len(hp.busy)
+	swarmPanelMu.Unlock()
+	if remaining > 0 {
+		t.Errorf("等待 swarm 动作结束超时，仍有 %d 个未结束的 swarm 动作", remaining)
 	}
 }
 
