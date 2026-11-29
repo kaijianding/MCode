@@ -2064,6 +2064,8 @@ func (h *Harness) runRound(ctx context.Context, turn harness.Turn, emit func(har
 					ticker := time.NewTicker(h.attachPollInterval())
 					defer ticker.Stop()
 					taskPath, taskSize, taskFallback := transcriptPath, transcriptOffset, ""
+					var lastCompletionPoll time.Time
+					completionPollInterval := h.backgroundPollInterval()
 					for {
 						select {
 						case <-transcriptStop:
@@ -2078,6 +2080,21 @@ func (h *Harness) runRound(ctx context.Context, turn harness.Turn, emit func(har
 									if path != taskPath || size != taskSize || toolID != taskFallback {
 										taskPath, taskSize, taskFallback = path, size, toolID
 										scanTranscript(path, toolID)
+									}
+								}
+								if lastCompletionPoll.IsZero() || time.Since(lastCompletionPoll) >= completionPollInterval {
+									hasPendingTask := false
+									h.residentMu.Lock()
+									for _, status := range p.tasks {
+										if status == "" {
+											hasPendingTask = true
+											break
+										}
+									}
+									h.residentMu.Unlock()
+									if hasPendingTask {
+										h.emitInRoundCompletions(p, emit)
+										lastCompletionPoll = time.Now()
 									}
 								}
 							}

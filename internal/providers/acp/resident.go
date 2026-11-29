@@ -522,6 +522,30 @@ func (h *Harness) backgroundTaskTranscriptStarts(p *acpProcess, path string, off
 	})
 }
 
+// emitInRoundCompletions 在本轮 prompt 尚未返回时及时上报已落盘的后台任务结束事件，
+// 不写 finishedTasks 与 unsolicitedNotified，避免阻塞当前轮次的并发状态与轮末重复续轮。
+func (h *Harness) emitInRoundCompletions(p *acpProcess, emit func(harness.Event)) {
+	h.residentMu.Lock()
+	sid := p.sessionID
+	h.residentMu.Unlock()
+	completions := readBackgroundCompletions(agyRecordPath(p, sid, "messages"), nil)
+	if len(completions) == 0 {
+		return
+	}
+	var ended []harness.Event
+	h.residentMu.Lock()
+	for _, event := range completions {
+		if status, exists := p.tasks[event.TaskID]; exists && status == "" {
+			p.tasks[event.TaskID] = event.TaskStatus
+			ended = append(ended, event)
+		}
+	}
+	h.residentMu.Unlock()
+	for _, event := range ended {
+		_ = harness.Emit(emit, event)
+	}
+}
+
 // reconcileRoundTasks 把本轮 prompt 返回前已经结束的后台任务直接记成完成：
 // holdProcess 不再为它们保留进程，上层也不会为它们补开一个 Attach 轮。
 func (h *Harness) reconcileRoundTasks(p *acpProcess, threadID string, emit func(harness.Event)) {

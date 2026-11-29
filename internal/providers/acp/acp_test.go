@@ -1107,8 +1107,9 @@ func runFakeACPFeatures(mode string) {
 					if mode == "feature_hold_final_step" {
 						appendFakeACPHoldTranscript(recordsDir, map[string]any{"type": "PLANNER_RESPONSE", "status": "DONE"})
 					}
+					inRound := mode == "feature_hold_inround" || mode == "feature_hold_inround_before_prompt"
 					tasks := 2
-					if mode == "feature_hold_inround" {
+					if inRound {
 						tasks = 1
 					}
 					if records || editEcho || promptTranscript {
@@ -1131,7 +1132,7 @@ func runFakeACPFeatures(mode string) {
 						// 同一任务的重发不能产生第二个开始事件。
 						notify(update)
 					}
-					if mode == "feature_hold_inround" {
+					if inRound {
 						// 本轮应答前任务已经结束：完成消息落盘，watcher 还没来得及扫描。
 						recordsDir := fakeACPHoldRecords("antigravity-cli")
 						writeFakeACPHoldLog(recordsDir, "轮内输出\n")
@@ -1143,7 +1144,7 @@ func runFakeACPFeatures(mode string) {
 							panic(err)
 						}
 					}
-					if promptTranscript {
+					if promptTranscript || mode == "feature_hold_inround_before_prompt" {
 						release := os.Getenv("MCODE_TEST_ACP_COMPLETE") + ".release"
 						deadline := time.Now().Add(10 * time.Second)
 						for time.Now().Before(deadline) {
@@ -3205,6 +3206,96 @@ func TestACPHoldInRoundCompletion(t *testing.T) {
 		t.Fatal("本轮内完成的任务仍保留了进程")
 	}
 	// 超过一个 watcher 周期后也不能再触发续轮。
+	time.Sleep(80 * time.Millisecond)
+	if len(calls) != 0 || f.h.HasUnsolicitedOutput(f.turn.ThreadID) {
+		t.Fatalf("本轮内完成的任务再次触发了续轮: %d", len(calls))
+	}
+}
+
+func TestACPHoldInRoundCompletionBeforePromptReturns(t *testing.T) {
+	f := newACPHoldFixture(t, "feature_hold_inround_before_prompt")
+	f.h.opts.AttachIdleTimeout = 40 * time.Millisecond
+	f.h.opts.BackgroundPollInterval = 20 * time.Millisecond
+	calls := make(chan string, 10)
+	f.h.SetUnsolicitedTurnHandler(func(threadID string) { calls <- threadID })
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	var mu sync.Mutex
+	var events []harness.Event
+	endedCh := make(chan harness.Event, 4)
+	result := make(chan error, 1)
+	go func() {
+		result <- f.h.Run(ctx, f.turn, func(event harness.Event) {
+			mu.Lock()
+			events = append(events, event)
+			mu.Unlock()
+			if event.Type == harness.EventBackgroundTaskEnd {
+				endedCh <- event
+			}
+		})
+	}()
+
+	waitTimer := time.NewTimer(2 * time.Second)
+	defer waitTimer.Stop()
+	select {
+	case event := <-endedCh:
+		if event.TaskID != fakeHoldSession+"/task-1" || event.TaskStatus != "completed" || event.Output != "轮内输出\n" {
+			t.Fatalf("轮内结束事件 = %+v", event)
+		}
+	case err := <-result:
+		t.Fatalf("session/prompt 在后台任务结束事件上报前已返回: %v", err)
+	case <-waitTimer.C:
+		t.Fatal("session/prompt 返回前未及时上报后台任务结束事件")
+	}
+
+	// 确认此时 session/prompt 仍未返回，再放行假 agy 进程结束本轮。
+	select {
+	case err := <-result:
+		t.Fatalf("session/prompt 在放行前已返回: %v", err)
+	default:
+	}
+
+	if err := os.WriteFile(f.control+".release", nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	select {
+	case err := <-result:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-ctx.Done():
+		t.Fatal("等待 session/prompt 结束超时")
+	}
+
+	mu.Lock()
+	collected := append([]harness.Event(nil), events...)
+	mu.Unlock()
+
+	endCount := 0
+	endedAt, doneAt := -1, -1
+	for i, event := range collected {
+		switch event.Type {
+		case harness.EventBackgroundTaskEnd:
+			if event.TaskID == fakeHoldSession+"/task-1" {
+				endCount++
+				endedAt = i
+			}
+		case harness.EventDone:
+			doneAt = i
+		}
+	}
+	if endCount != 1 || endedAt < 0 || doneAt < 0 || endedAt > doneAt {
+		t.Fatalf("整轮结束事件数=%d endedAt=%d doneAt=%d, events=%+v", endCount, endedAt, doneAt, collected)
+	}
+	if got := len(featureParams(f.messages(t), "session/close")); got != 1 {
+		t.Fatalf("session/close 次数 = %d", got)
+	}
+	if len(f.h.ProcessRootPIDs(f.turn.ThreadID)) != 0 || f.h.HasResidentProcess(f.turn.ThreadID) {
+		t.Fatal("本轮内完成的任务仍保留了进程")
+	}
 	time.Sleep(80 * time.Millisecond)
 	if len(calls) != 0 || f.h.HasUnsolicitedOutput(f.turn.ThreadID) {
 		t.Fatalf("本轮内完成的任务再次触发了续轮: %d", len(calls))
