@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/http"
 	"os"
 	"sync"
 	"sync/atomic"
@@ -30,10 +29,7 @@ var ErrAccountGone = errors.New("agy: account no longer exists")
 type Options struct {
 	DataDir           string
 	HostHome          string
-	Endpoints         OAuthEndpoints
 	QuotaProbe        func(ctx context.Context, accountID string, env, args []string, spawn bool) (quota.Result, error)
-	Opener            func(url string) error
-	HTTPClient        *http.Client
 	Now               func() time.Time
 	SystemTokenReader func(context.Context) (OAuthTokenFile, error)
 }
@@ -68,9 +64,6 @@ func NewManager(opts Options) (*Manager, error) {
 	}
 	if opts.Now == nil {
 		opts.Now = time.Now
-	}
-	if opts.HTTPClient == nil {
-		opts.HTTPClient = http.DefaultClient
 	}
 
 	if err := os.MkdirAll(opts.DataDir, dirPerm0700); err != nil {
@@ -357,7 +350,7 @@ func (m *Manager) SetRouting(c multiaccount.Config) error {
 // WriteToken 是给后续额度和刷新任务用的回写入口，带防幽灵校验。
 // 先持有 m.mu，用已有的 findAccountLocked 确认 id 存在，不存在就返回 ErrAccountGone，不碰磁盘；
 // id 为 "system" 时返回错误，不写系统凭证。
-// 账号存在时在 m.mu 内调用 withTokenLock 落盘，锁顺序与 oauth.go 中 mergeAndSaveAccount 一致（先 m.mu 再 token 锁）。
+// 账号存在时在 m.mu 内调用 withTokenLock 落盘，锁顺序与 oauth.go 中 adoptTerminalLoginLocked（经 copyTerminalCredentials）一致（先 m.mu 再 token 锁）。
 func (m *Manager) WriteToken(id string, tok OAuthTokenFile) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()

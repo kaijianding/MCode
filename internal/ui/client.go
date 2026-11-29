@@ -1286,14 +1286,8 @@ type Client interface {
 	AgyAccounts() ([]accounts.Account, error)
 	// AgyDefaultAccountID 获取当前默认的 agy 账号 ID。
 	AgyDefaultAccountID() string
-	// AgyLoginStart 发起浏览器 OAuth 登录流程，返回授权跳转 URL；targetID 非空时绑定回指定账号。
-	AgyLoginStart(ctx context.Context, targetID string) (string, error)
-	// AgyLoginSubmit 提交手动输入的回调 URL 或授权码完成登录。
-	AgyLoginSubmit(input string) error
-	// AgyLoginWait 等待后台浏览器 OAuth 流程完成，返回新登录的账号元数据。
-	AgyLoginWait(ctx context.Context) (accounts.Account, error)
-	// AgyLoginCancel 取消正在进行的登录流程。
-	AgyLoginCancel()
+	// AgyLogin 发起 agy 一键登录，由 agy 自己打开浏览器完成授权，ctx 取消即中止。
+	AgyLogin(ctx context.Context, targetID string) (accounts.Account, error)
 	// AgyTerminalLogin 准备终端隔离登录，返回临时标识、环境变量及命令行参数。
 	AgyTerminalLogin() (id string, env []string, args []string, err error)
 	// AgyAdoptTerminalLogin 接纳已完成的终端登录，返回新导入的账号元数据。

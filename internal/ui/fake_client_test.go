@@ -363,15 +363,12 @@ type FakeClient struct {
 	agyAccounts           []accounts.Account
 	agyAccountsErr        error
 	agyDefaultAccountID   string
-	agyLoginURL           string
-	agyLoginStartErr      error
-	agyLoginStartCalls    int
-	agyLoginSubmitErr     error
-	agyLoginSubmitCalls   []string
-	agyLoginWaitAccount   accounts.Account
-	agyLoginWaitErr       error
-	agyLoginWaitDone      chan struct{}
-	agyLoginCancelCalls   int
+	agyLoginAccount       accounts.Account
+	agyLoginErr           error
+	agyLoginDone          chan struct{}
+	agyLoginStarted       chan struct{}
+	agyLoginCalls         int
+	agyLoginTargets       []string
 	agyTerminalID         string
 	agyTerminalEnv        []string
 	agyTerminalArgs       []string
@@ -3040,33 +3037,21 @@ func (f *FakeClient) AgyDefaultAccountID() string {
 	return f.agyDefaultAccountID
 }
 
-// AgyLoginStart 模拟发起浏览器 OAuth 流程。
-func (f *FakeClient) AgyLoginStart(ctx context.Context, targetID string) (string, error) {
+// AgyLogin 模拟一键登录流程，可阻塞等待 done 关闭或 ctx 取消。
+func (f *FakeClient) AgyLogin(ctx context.Context, targetID string) (accounts.Account, error) {
 	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.agyLoginStartCalls++
-	if f.agyLoginStartErr != nil {
-		return "", f.agyLoginStartErr
-	}
-	if f.agyLoginURL == "" {
-		return "https://accounts.google.com/o/oauth2/auth?mock=1", nil
-	}
-	return f.agyLoginURL, nil
-}
-
-// AgyLoginSubmit 模拟提交授权码或回调。
-func (f *FakeClient) AgyLoginSubmit(input string) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.agyLoginSubmitCalls = append(f.agyLoginSubmitCalls, input)
-	return f.agyLoginSubmitErr
-}
-
-// AgyLoginWait 模拟等待浏览器回调完成。
-func (f *FakeClient) AgyLoginWait(ctx context.Context) (accounts.Account, error) {
-	f.mu.Lock()
-	done := f.agyLoginWaitDone
+	f.agyLoginCalls++
+	f.agyLoginTargets = append(f.agyLoginTargets, targetID)
+	done := f.agyLoginDone
+	started := f.agyLoginStarted
 	f.mu.Unlock()
+
+	if started != nil {
+		select {
+		case started <- struct{}{}:
+		default:
+		}
+	}
 	if done != nil {
 		select {
 		case <-ctx.Done():
@@ -3076,17 +3061,10 @@ func (f *FakeClient) AgyLoginWait(ctx context.Context) (accounts.Account, error)
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.agyLoginWaitErr != nil {
-		return accounts.Account{}, f.agyLoginWaitErr
+	if f.agyLoginErr != nil {
+		return accounts.Account{}, f.agyLoginErr
 	}
-	return f.agyLoginWaitAccount, nil
-}
-
-// AgyLoginCancel 模拟取消登录流程。
-func (f *FakeClient) AgyLoginCancel() {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.agyLoginCancelCalls++
+	return f.agyLoginAccount, nil
 }
 
 // AgyTerminalLogin 模拟生成终端隔离登录参数。

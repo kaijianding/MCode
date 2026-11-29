@@ -271,7 +271,7 @@ func TestProviders_MultiAccountSwitchDeleteAdd(t *testing.T) {
 	}
 	fake.agyDefaultAccountID = "acc-1"
 
-	fake.agyLoginWaitDone = make(chan struct{})
+	fake.agyLoginDone = make(chan struct{})
 	tt, st := openProvidersPageTest(t, fake)
 
 	clickProviderDetailTabForTest(t, tt, "agy", "")
@@ -305,12 +305,12 @@ func TestProviders_MultiAccountSwitchDeleteAdd(t *testing.T) {
 		return false
 	})
 
-	// 3. 通过已有登录流程测试写法断言添加账号入口能触发登录调用
+	// 3. 断言添加账号入口能触发一键登录调用
 	clickWhenSettled(t, tt, "浏览器登录")
 	waitFor(t, tt, func() bool {
-		st.mu.Lock()
-		defer st.mu.Unlock()
-		return st.agy.loginBrowserURL != ""
+		fake.mu.Lock()
+		defer fake.mu.Unlock()
+		return fake.agyLoginCalls == 1
 	})
 }
 

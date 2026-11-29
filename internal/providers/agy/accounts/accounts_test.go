@@ -6,8 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -15,7 +13,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -44,64 +41,6 @@ func TestRemoveRestoresIndexWhenSaveFails(t *testing.T) {
 	if got := m.DefaultAccountID(); got != id {
 		t.Fatalf("default account changed after failed removal: %q", got)
 	}
-}
-
-// setupMockOAuthServer 创建模拟的 Google OAuth Token 与 UserInfo 端点服务。
-func setupMockOAuthServer(t *testing.T, emailSeq *int32) (*httptest.Server, OAuthEndpoints) {
-	mux := http.NewServeMux()
-
-	mux.HandleFunc("/token", func(w http.ResponseWriter, r *http.Request) {
-		_ = r.ParseForm()
-		code := r.Form.Get("code")
-		if code == "" {
-			http.Error(w, "missing code", http.StatusBadRequest)
-			return
-		}
-
-		resp := tokenExchangeResponse{
-			AccessToken:  "mock-access-token-" + code,
-			TokenType:    "Bearer",
-			RefreshToken: "mock-refresh-token-" + code,
-			ExpiresIn:    3600,
-			IDToken:      "mock-id-token",
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(resp)
-	})
-
-	mux.HandleFunc("/userinfo", func(w http.ResponseWriter, r *http.Request) {
-		auth := r.Header.Get("Authorization")
-		if !strings.HasPrefix(auth, "Bearer ") {
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
-			return
-		}
-
-		token := strings.TrimPrefix(auth, "Bearer ")
-		var email string
-		if strings.HasPrefix(token, "mock-access-token-code-") {
-			// 从 code 中提取或使用动态序列
-			suffix := strings.TrimPrefix(token, "mock-access-token-code-")
-			email = fmt.Sprintf("user-%s@example.com", suffix)
-		} else {
-			seq := atomic.AddInt32(emailSeq, 1)
-			email = fmt.Sprintf("user-%d@example.com", seq)
-		}
-
-		resp := userInfoResponse{
-			Email: email,
-			Name:  "Test User " + email,
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(resp)
-	})
-
-	srv := httptest.NewServer(mux)
-	endpoints := OAuthEndpoints{
-		AuthURL:     srv.URL + "/auth",
-		TokenURL:    srv.URL + "/token",
-		UserInfoURL: srv.URL + "/userinfo",
-	}
-	return srv, endpoints
 }
 
 // 1. 索引原子写入与 0600 权限、首次加载自动补系统账号
@@ -139,183 +78,6 @@ func TestIndexAtomicAndSystemAccount(t *testing.T) {
 	}
 }
 
-// 2. 新增账号（通过 Submit 提交裸 code 以及完整回调 URL 两条路径）
-// 校验目录布局、软链接目标、token 文件内容与 0600 权限、installation_id、DeviceProfile 格式
-func TestLoginSuccess_RawCodeAndCallbackURL(t *testing.T) {
-	dataDir := t.TempDir()
-	hostHome := t.TempDir()
-	var emailSeq int32
-	srv, endpoints := setupMockOAuthServer(t, &emailSeq)
-	defer srv.Close()
-
-	mgr, err := NewManager(Options{
-		DataDir:   dataDir,
-		HostHome:  hostHome,
-		Endpoints: endpoints,
-		Opener:    func(u string) error { return nil },
-	})
-	if err != nil {
-		t.Fatalf("NewManager failed: %v", err)
-	}
-
-	ctx := context.Background()
-
-	// 路径 A: 提交裸 code
-	sessA, err := mgr.LoginStart(ctx)
-	if err != nil {
-		t.Fatalf("LoginStart A failed: %v", err)
-	}
-	if err := sessA.Submit("code-raw-1"); err != nil {
-		t.Fatalf("Submit raw code failed: %v", err)
-	}
-	accA, err := sessA.Wait(ctx)
-	if err != nil {
-		t.Fatalf("Wait A failed: %v", err)
-	}
-
-	if accA.Email != "user-raw-1@example.com" {
-		t.Errorf("unexpected email for accA: %q", accA.Email)
-	}
-
-	// 验证 accA 目录布局与软链接
-	accHomeA := mgr.accountHomeDir(accA.ID)
-	tokenPathA := filepath.Join(accHomeA, ".gemini", "antigravity-cli", "antigravity-oauth-token")
-	tokenFI, err := os.Stat(tokenPathA)
-	if err != nil {
-		t.Fatalf("stat token file: %v", err)
-	}
-	if runtime.GOOS != "windows" && tokenFI.Mode().Perm() != 0600 {
-		t.Errorf("token file perm must be 0600, got %o", tokenFI.Mode().Perm())
-	}
-
-	// 验证 token 内容
-	var tf OAuthTokenFile
-	tokenData, _ := os.ReadFile(tokenPathA)
-	if err := json.Unmarshal(tokenData, &tf); err != nil {
-		t.Fatalf("unmarshal token file: %v", err)
-	}
-	if tf.AuthMethod != "consumer" || !strings.Contains(tf.Token.AccessToken, "code-raw-1") {
-		t.Errorf("token file content mismatch: %+v", tf)
-	}
-
-	// 验证 installation_id 存在且为 0600
-	instIDPath := filepath.Join(accHomeA, ".gemini", "installation_id")
-	instFI, err := os.Stat(instIDPath)
-	if err != nil {
-		t.Fatalf("stat installation_id: %v", err)
-	}
-	if runtime.GOOS != "windows" && instFI.Mode().Perm() != 0600 {
-		t.Errorf("installation_id perm must be 0600, got %o", instFI.Mode().Perm())
-	}
-
-	// 验证软链接目标
-	gitconfigLink := filepath.Join(accHomeA, ".gitconfig")
-	linkTarget, err := os.Readlink(gitconfigLink)
-	if err != nil {
-		t.Fatalf("readlink .gitconfig: %v", err)
-	}
-	expectedTarget := filepath.Join(hostHome, ".gitconfig")
-	if linkTarget != expectedTarget {
-		t.Errorf("expected symlink target %s, got %s", expectedTarget, linkTarget)
-	}
-
-	// 验证 DeviceProfile 格式
-	dp := accA.DeviceProfile
-	if !strings.HasPrefix(dp.MachineId, "auth0|user_") || len(dp.MachineId) != len("auth0|user_")+32 {
-		t.Errorf("invalid MachineId format: %s", dp.MachineId)
-	}
-	if !strings.HasPrefix(dp.SqmId, "{") || !strings.HasSuffix(dp.SqmId, "}") {
-		t.Errorf("invalid SqmId format: %s", dp.SqmId)
-	}
-	if dp.ServiceMachineId != dp.DevDeviceId {
-		t.Errorf("serviceMachineId != devDeviceId")
-	}
-
-	// 路径 B: 提交完整回调 URL
-	sessB, err := mgr.LoginStart(ctx)
-	if err != nil {
-		t.Fatalf("LoginStart B failed: %v", err)
-	}
-	fullURL := fmt.Sprintf("%s?code=code-url-2&state=%s", sessB.redirectURI, sessB.state)
-	if err := sessB.Submit(fullURL); err != nil {
-		t.Fatalf("Submit full url failed: %v", err)
-	}
-	accB, err := sessB.Wait(ctx)
-	if err != nil {
-		t.Fatalf("Wait B failed: %v", err)
-	}
-	if accB.Email != "user-url-2@example.com" {
-		t.Errorf("unexpected email for accB: %q", accB.Email)
-	}
-}
-
-// 3. 同一 email 重复登录不新增账号
-func TestDuplicateEmailDoesNotDuplicate(t *testing.T) {
-	dataDir := t.TempDir()
-	hostHome := t.TempDir()
-	var emailSeq int32
-	srv, endpoints := setupMockOAuthServer(t, &emailSeq)
-	defer srv.Close()
-
-	mgr, _ := NewManager(Options{
-		DataDir:   dataDir,
-		HostHome:  hostHome,
-		Endpoints: endpoints,
-		Opener:    func(u string) error { return nil },
-	})
-
-	ctx := context.Background()
-
-	sess1, _ := mgr.LoginStart(ctx)
-	_ = sess1.Submit("code-dup")
-	acc1, err := sess1.Wait(ctx)
-	if err != nil {
-		t.Fatalf("first login failed: %v", err)
-	}
-
-	// 再次使用同一 code（会产生相同的 email）登录
-	sess2, _ := mgr.LoginStart(ctx)
-	_ = sess2.Submit("code-dup")
-	acc2, err := sess2.Wait(ctx)
-	if err != nil {
-		t.Fatalf("second login failed: %v", err)
-	}
-
-	if acc1.ID != acc2.ID {
-		t.Errorf("expected same account ID, got %s and %s", acc1.ID, acc2.ID)
-	}
-
-	// 验证总账号数量仍为 2 (system + 1 个隔离账号)
-	if count := len(mgr.List()); count != 2 {
-		t.Errorf("expected 2 accounts, got %d", count)
-	}
-}
-
-// 4. state 不匹配时拒绝
-func TestStateMismatchRejected(t *testing.T) {
-	dataDir := t.TempDir()
-	hostHome := t.TempDir()
-	var emailSeq int32
-	srv, endpoints := setupMockOAuthServer(t, &emailSeq)
-	defer srv.Close()
-
-	mgr, _ := NewManager(Options{
-		DataDir:   dataDir,
-		HostHome:  hostHome,
-		Endpoints: endpoints,
-		Opener:    func(u string) error { return nil },
-	})
-
-	ctx := context.Background()
-	sess, _ := mgr.LoginStart(ctx)
-
-	err := sess.Submit(fmt.Sprintf("%s?code=123&state=wrong-state", sess.redirectURI))
-	if err == nil || !strings.Contains(err.Error(), "state mismatch") {
-		t.Errorf("expected state mismatch error, got %v", err)
-	}
-	sess.Cancel()
-}
-
 // 5. Remove system 返回 ErrSystemAccount
 func TestRemoveSystemAccount(t *testing.T) {
 	dataDir := t.TempDir()
@@ -336,23 +98,21 @@ func TestRemoveSystemAccount(t *testing.T) {
 func TestRemoveDefaultAccountAndBindings(t *testing.T) {
 	dataDir := t.TempDir()
 	hostHome := t.TempDir()
-	var emailSeq int32
-	srv, endpoints := setupMockOAuthServer(t, &emailSeq)
-	defer srv.Close()
 
-	mgr, _ := NewManager(Options{
-		DataDir:   dataDir,
-		HostHome:  hostHome,
-		Endpoints: endpoints,
-		Opener:    func(u string) error { return nil },
+	mgr, err := NewManager(Options{
+		DataDir:  dataDir,
+		HostHome: hostHome,
 	})
-
-	ctx := context.Background()
-	sess, _ := mgr.LoginStart(ctx)
-	_ = sess.Submit("code-rem")
-	acc, err := sess.Wait(ctx)
 	if err != nil {
-		t.Fatalf("login failed: %v", err)
+		t.Fatalf("NewManager failed: %v", err)
+	}
+
+	acc, err := mgr.mergeAndSaveAccount(OAuthTokenFile{
+		AuthMethod: "consumer",
+		Token:      OAuthTokenData{AccessToken: "rem-token"},
+	}, "rem@example.com", "Rem User")
+	if err != nil {
+		t.Fatalf("mergeAndSaveAccount failed: %v", err)
 	}
 
 	// 设为默认账号并绑定会话
@@ -581,23 +341,18 @@ func TestUpdateAndSetRoutingPersistence(t *testing.T) {
 func TestRoutingBehavior(t *testing.T) {
 	dataDir := t.TempDir()
 	hostHome := t.TempDir()
-	var emailSeq int32
-	srv, endpoints := setupMockOAuthServer(t, &emailSeq)
-	defer srv.Close()
 
 	mgr, _ := NewManager(Options{
-		DataDir:   dataDir,
-		HostHome:  hostHome,
-		Endpoints: endpoints,
-		Opener:    func(u string) error { return nil },
+		DataDir:  dataDir,
+		HostHome: hostHome,
 	})
 
-	ctx := context.Background()
-	sess, _ := mgr.LoginStart(ctx)
-	_ = sess.Submit("code-route-1")
-	isoAcc, err := sess.Wait(ctx)
+	isoAcc, err := mgr.mergeAndSaveAccount(OAuthTokenFile{
+		AuthMethod: "consumer",
+		Token:      OAuthTokenData{AccessToken: "route-token"},
+	}, "route-1@example.com", "Route User")
 	if err != nil {
-		t.Fatalf("login iso account failed: %v", err)
+		t.Fatalf("create iso account failed: %v", err)
 	}
 
 	// 9.1 验证 system 与隔离账号的 env / args 返回值
@@ -693,10 +448,8 @@ func TestRoutingBehavior(t *testing.T) {
 
 	// 9.6 disabled 或 on=false 被排除
 	mgr, err = NewManager(Options{
-		DataDir:   dataDir,
-		HostHome:  hostHome,
-		Endpoints: endpoints,
-		Opener:    func(u string) error { return nil },
+		DataDir:  dataDir,
+		HostHome: hostHome,
 	})
 	if err != nil {
 		t.Fatalf("re-create manager failed: %v", err)
@@ -739,10 +492,8 @@ func TestRoutingBehavior(t *testing.T) {
 
 	// 重新 NewManager 加载出的绑定里也没有空键
 	mgrReloaded, err := NewManager(Options{
-		DataDir:   dataDir,
-		HostHome:  hostHome,
-		Endpoints: endpoints,
-		Opener:    func(u string) error { return nil },
+		DataDir:  dataDir,
+		HostHome: hostHome,
 	})
 	if err != nil {
 		t.Fatalf("re-create manager failed: %v", err)

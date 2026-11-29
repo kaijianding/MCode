@@ -48,8 +48,6 @@ type Client struct {
 	git            *git.Runner
 	oauth          *mcp.OAuthManager
 	agy            *accounts.Manager
-	agyLoginMu     sync.Mutex
-	agyLogin       *accounts.LoginSession
 	contextWriteMu sync.Mutex
 	// commandShellMu 串行化配置重读与应用，避免并发保存让旧快照覆盖新偏好。
 	commandShellMu sync.Mutex
@@ -411,66 +409,12 @@ func (c *Client) AgyAccounts() ([]accounts.Account, error) {
 	return c.agy.List(), nil
 }
 
-// AgyLoginStart 开启新的 OAuth 登录会话，如有旧会话先取消，并返回授权 URL；targetID 非空时将结果绑定回指定账号。
-func (c *Client) AgyLoginStart(ctx context.Context, targetID string) (string, error) {
-	if c.agy == nil {
-		return "", errors.New("agy accounts are not configured")
-	}
-	c.agyLoginMu.Lock()
-	defer c.agyLoginMu.Unlock()
-
-	if c.agyLogin != nil {
-		c.agyLogin.Cancel()
-		c.agyLogin = nil
-	}
-
-	sess, err := c.agy.LoginStartFor(ctx, targetID)
-	if err != nil {
-		return "", err
-	}
-	c.agyLogin = sess
-	return sess.URL(), nil
-}
-
-// AgyLoginSubmit 提交手动复制的回调 URL 或授权码。
-func (c *Client) AgyLoginSubmit(input string) error {
-	if c.agy == nil {
-		return errors.New("agy accounts are not configured")
-	}
-	c.agyLoginMu.Lock()
-	sess := c.agyLogin
-	c.agyLoginMu.Unlock()
-
-	if sess == nil {
-		return errors.New("no active agy login session")
-	}
-	return sess.Submit(input)
-}
-
-// AgyLoginWait 等待当前登录会话完成并返回新增/更新的账号实体。
-func (c *Client) AgyLoginWait(ctx context.Context) (accounts.Account, error) {
+// AgyLogin 发起 agy 一键登录，由 agy 自行打开浏览器完成授权并返回新增或更新的账号。
+func (c *Client) AgyLogin(ctx context.Context, targetID string) (accounts.Account, error) {
 	if c.agy == nil {
 		return accounts.Account{}, errors.New("agy accounts are not configured")
 	}
-	c.agyLoginMu.Lock()
-	sess := c.agyLogin
-	c.agyLoginMu.Unlock()
-
-	if sess == nil {
-		return accounts.Account{}, errors.New("no active agy login session")
-	}
-	return sess.Wait(ctx)
-}
-
-// AgyLoginCancel 取消当前登录会话。
-func (c *Client) AgyLoginCancel() {
-	c.agyLoginMu.Lock()
-	defer c.agyLoginMu.Unlock()
-
-	if c.agyLogin != nil {
-		c.agyLogin.Cancel()
-		c.agyLogin = nil
-	}
+	return c.agy.Login(ctx, targetID)
 }
 
 // AgyTerminalLogin 预建隔离账号目录并返回启动子进程所需的环境变量与参数。

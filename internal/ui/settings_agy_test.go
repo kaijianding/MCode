@@ -13,45 +13,6 @@ import (
 	"mcode/internal/testenv"
 )
 
-type blockingAgySubmitClient struct {
-	*FakeClient
-	started chan struct{}
-	done    chan struct{}
-}
-
-func (c *blockingAgySubmitClient) AgyLoginSubmit(string) error {
-	c.started <- struct{}{}
-	<-c.done
-	return nil
-}
-
-func TestSettingsAgySubmitBusy(t *testing.T) {
-	client := &blockingAgySubmitClient{FakeClient: NewFakeClient(), started: make(chan struct{}, 2), done: make(chan struct{})}
-	st := NewSettingsState(settingsTestDir(t), nil, newChatState(client))
-	st.agy.loginBrowserURL = "https://example.com"
-	tt := ui.NewTester(func(c *ui.Context) { renderAgyBrowserLoginBody(c, st) }, 1000, 1000)
-	if err := tt.Click("提交"); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case <-client.started:
-	case <-time.After(time.Second):
-		t.Fatal("提交未启动")
-	}
-	tt.Frame()
-	if !tt.HasText("提交中…") {
-		t.Fatal("缺少提交中状态")
-	}
-	_ = tt.Click("提交")
-	select {
-	case <-client.started:
-		t.Fatal("重复提交")
-	default:
-	}
-	close(client.done)
-	waitFor(t, tt, func() bool { st.mu.Lock(); defer st.mu.Unlock(); return !st.agy.loginSubmitBusy })
-}
-
 func openAgySettingsTest(t *testing.T, fake *FakeClient) (*ui.Tester, *SettingsState) {
 	t.Helper()
 	st := NewSettingsState(settingsTestDir(t), nil, newChatState(fake))
@@ -79,46 +40,6 @@ func clickSettingsAdvancedLabel(t *testing.T, tt *ui.Tester, label string, width
 	if err := settingsClick(t, tt, label); err != nil {
 		t.Fatal(err)
 	}
-}
-
-func TestSettingsAgy_ManualSubmissionWaitsForExchange(t *testing.T) {
-	fake := NewFakeClient()
-	fake.agyLoginWaitDone = make(chan struct{})
-	tt, st := openAgySettingsTest(t, fake)
-	clickWhenSettled(t, tt, "浏览器登录")
-	waitFor(t, tt, func() bool {
-		st.mu.Lock()
-		defer st.mu.Unlock()
-		return st.agy.loginBrowserURL != ""
-	})
-	// 登录链接改成文本加复制按钮（不再是只读输入框），手动粘贴框同时在等待期间可见。
-	for _, text := range []string{"复制链接", "手动粘贴回调 URL 或授权码"} {
-		if !tt.HasText(text) {
-			t.Fatalf("登录等待中缺少 %q: %v", text, tt.Texts())
-		}
-	}
-	st.mu.Lock()
-	st.agy.loginInputCode = "mock-code"
-	st.mu.Unlock()
-	tt.Frame()
-	clickWhenSettled(t, tt, "提交")
-	waitFor(t, tt, func() bool {
-		fake.mu.Lock()
-		defer fake.mu.Unlock()
-		return len(fake.agyLoginSubmitCalls) == 1
-	})
-	st.mu.Lock()
-	busy, code := st.agy.loginBrowserBusy, st.agy.loginInputCode
-	st.mu.Unlock()
-	if !busy || code != "mock-code" {
-		t.Fatal("submission marked login complete before token exchange finished")
-	}
-	fake.mu.Lock()
-	fake.agyLoginWaitErr = fmt.Errorf("token exchange failed")
-	close(fake.agyLoginWaitDone)
-	fake.mu.Unlock()
-	// 失败原因写在行内容里，不再当副标题；面板仍要把它显示出来。
-	waitFor(t, tt, func() bool { return tt.HasText("token exchange failed") })
 }
 
 func TestSettingsAgy_RefreshAndRoutingErrorsVisible(t *testing.T) {
@@ -460,7 +381,7 @@ func TestAgyAccountReloginButton(t *testing.T) {
 		acc,
 	}
 	fake.agyDefaultAccountID = accounts.SystemAccountID
-	fake.agyLoginWaitAccount = acc
+	fake.agyLoginAccount = acc
 	tt, _ := openAgySettingsTest(t, fake)
 	waitFor(t, tt, func() bool { return tt.HasText("sys@example.com") && tt.HasText("relogin@example.com") })
 
@@ -477,7 +398,7 @@ func TestAgyAccountReloginButton(t *testing.T) {
 	waitFor(t, tt, func() bool {
 		fake.mu.Lock()
 		defer fake.mu.Unlock()
-		return fake.agyLoginStartCalls == 1
+		return fake.agyLoginCalls == 1 && len(fake.agyLoginTargets) == 1 && fake.agyLoginTargets[0] == acc.ID
 	})
 
 	// 系统账号的凭证来自宿主机，不显示重新登录。
@@ -488,6 +409,112 @@ func TestAgyAccountReloginButton(t *testing.T) {
 	if _, ok := sysTT.Find("重新登录"); ok {
 		t.Fatalf("系统账号不应有重新登录按钮: %v", sysTT.Texts())
 	}
+}
+
+func TestAgyOneClickLogin_ClickStartsAndBusy(t *testing.T) {
+	fake := NewFakeClient()
+	fake.agyLoginDone = make(chan struct{})
+	fake.agyLoginStarted = make(chan struct{}, 1)
+	newAcc := accounts.Account{ID: "acc-oneclick", Email: "oneclick@example.com", Status: accounts.StatusActive, On: true}
+	fake.agyLoginAccount = newAcc
+
+	tt, st := openAgySettingsTest(t, fake)
+	clickWhenSettled(t, tt, "浏览器登录")
+
+	select {
+	case <-fake.agyLoginStarted:
+	case <-time.After(time.Second):
+		t.Fatal("AgyLogin 未被调用")
+	}
+
+	waitFor(t, tt, func() bool {
+		st.mu.Lock()
+		busy := st.agy.loginBrowserBusy
+		st.mu.Unlock()
+		return busy && tt.HasText("等待浏览器登录…") && tt.HasText("取消")
+	})
+
+	fake.mu.Lock()
+	if fake.agyLoginCalls != 1 {
+		t.Fatalf("agyLoginCalls = %d, want 1", fake.agyLoginCalls)
+	}
+	fake.agyAccounts = []accounts.Account{newAcc}
+	fake.mu.Unlock()
+	close(fake.agyLoginDone)
+
+	waitFor(t, tt, func() bool {
+		st.mu.Lock()
+		busy := st.agy.loginBrowserBusy
+		st.mu.Unlock()
+		return !busy && tt.HasText("浏览器登录") && tt.HasText("oneclick@example.com")
+	})
+}
+
+func TestAgyOneClickLogin_CancelClearsBusyWithoutError(t *testing.T) {
+	fake := NewFakeClient()
+	fake.agyLoginDone = make(chan struct{})
+	fake.agyLoginStarted = make(chan struct{}, 1)
+
+	tt, st := openAgySettingsTest(t, fake)
+	clickWhenSettled(t, tt, "浏览器登录")
+
+	select {
+	case <-fake.agyLoginStarted:
+	case <-time.After(time.Second):
+		t.Fatal("AgyLogin 未被调用")
+	}
+
+	waitFor(t, tt, func() bool { return tt.HasText("取消") })
+	clickWhenSettled(t, tt, "取消")
+
+	waitFor(t, tt, func() bool {
+		st.mu.Lock()
+		defer st.mu.Unlock()
+		return !st.agy.loginBrowserBusy && st.agy.loginBrowserErr == "" && tt.HasText("浏览器登录")
+	})
+	if tt.HasText("context canceled") {
+		t.Fatalf("取消登录不应显示错误: %v", tt.Texts())
+	}
+}
+
+func TestAgyOneClickLogin_ErrorDisplayed(t *testing.T) {
+	fake := NewFakeClient()
+	fake.agyLoginErr = errors.New("agy 登录未完成: auth failed")
+
+	tt, st := openAgySettingsTest(t, fake)
+	clickWhenSettled(t, tt, "浏览器登录")
+
+	waitFor(t, tt, func() bool {
+		st.mu.Lock()
+		busy := st.agy.loginBrowserBusy
+		st.mu.Unlock()
+		return !busy && tt.HasText("agy 登录未完成: auth failed")
+	})
+}
+
+func TestAgyOneClickLogin_ReloginPassesTargetID(t *testing.T) {
+	fake := NewFakeClient()
+	acc := accounts.Account{ID: "acc-target", Email: "target@example.com", Status: accounts.StatusActive, On: true}
+	fake.agyAccounts = []accounts.Account{
+		{ID: accounts.SystemAccountID, Email: "sys@example.com", Status: accounts.StatusActive, On: true},
+		acc,
+	}
+	fake.agyLoginAccount = acc
+
+	tt, st := openAgySettingsTest(t, fake)
+	waitFor(t, tt, func() bool { return tt.HasText("target@example.com") })
+
+	clickWhenSettled(t, tt, "重新登录")
+	waitFor(t, tt, func() bool {
+		st.mu.Lock()
+		busy := st.agy.loginBrowserBusy
+		st.mu.Unlock()
+		fake.mu.Lock()
+		calls := fake.agyLoginCalls
+		targets := append([]string(nil), fake.agyLoginTargets...)
+		fake.mu.Unlock()
+		return !busy && calls == 1 && len(targets) == 1 && targets[0] == "acc-target"
+	})
 }
 
 // agy 面板的节定义顺序固定：账号 → 通道 → 调度策略 → 会话保持模式 → 调度 → 终端登录。

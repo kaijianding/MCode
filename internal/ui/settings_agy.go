@@ -39,11 +39,9 @@ type agyPageState struct {
 
 	// 浏览器登录状态
 	loginBrowserBusy bool
-	loginSubmitBusy  bool
-	loginBrowserURL  string
-	loginInputCode   string
 	loginBrowserErr  string
 	loginCancel      context.CancelFunc
+	loginSeq         uint64
 
 	// 终端登录状态
 	terminalLoginID   string
@@ -815,26 +813,23 @@ func renderAgyAccountsSection(c *ui.Context, st *SettingsState) {
 	renderSettingsTreeSection(c, st, agyLoginSection, true)
 }
 
-// agyLoginSection 是「添加账号」卡片：浏览器授权登录是一整块内容，入口按钮自己写着文案。
+// agyLoginSection 是「添加账号」卡片：浏览器一键登录入口。
 var agyLoginSection = settingsSection{
 	ID:    "sec-agy-login",
 	Title: "添加账号",
 	Rows: []setting{{
 		ID:      "row-agy-browser-login",
 		Title:   "浏览器授权登录",
-		Aliases: []string{"浏览器登录", "供应商", "登录", "账号", "浏览器", "oauth"},
+		Aliases: []string{"浏览器登录", "供应商", "登录", "账号", "浏览器"},
 		Control: customFullWidth(renderAgyBrowserLoginBody),
 	}},
 }
 
-// renderAgyBrowserLoginBody 画浏览器授权登录块：发起与取消、登录链接、手动回调码与错误原文。
+// renderAgyBrowserLoginBody 画浏览器一键登录块：发起与取消按钮及错误原文。
 func renderAgyBrowserLoginBody(c *ui.Context, st *SettingsState) {
 	st.mu.Lock()
 	busy := st.agy.loginBrowserBusy
-	submitBusy := st.agy.loginSubmitBusy
-	loginURL := st.agy.loginBrowserURL
 	loginErr := st.agy.loginBrowserErr
-	pasted := st.agy.loginInputCode
 	st.mu.Unlock()
 	client := st.agyClient()
 
@@ -862,7 +857,7 @@ func renderAgyBrowserLoginBody(c *ui.Context, st *SettingsState) {
 					startBtn.Children(func() {
 						btnText := "浏览器登录"
 						if busy {
-							btnText = "正在等待浏览器回调…"
+							btnText = "等待浏览器登录…"
 						}
 						ui.Text(c, btnText).
 							FontSize(uiFont(TypeBody)).
@@ -878,18 +873,16 @@ func renderAgyBrowserLoginBody(c *ui.Context, st *SettingsState) {
 						if cancelBtn.Hovered() {
 							cancelBtn.Background(ThemeHover(c))
 						}
-						if cancelBtn.Clicked() && client != nil {
+						if cancelBtn.Clicked() {
 							st.mu.Lock()
 							cancel := st.agy.loginCancel
+							st.agy.loginCancel = nil
+							st.agy.loginBrowserBusy = false
+							st.agy.loginBrowserErr = ""
 							st.mu.Unlock()
 							if cancel != nil {
 								cancel()
 							}
-							client.AgyLoginCancel()
-							st.mu.Lock()
-							st.agy.loginBrowserURL = ""
-							st.agy.loginBrowserErr = ""
-							st.mu.Unlock()
 							st.invalidate()
 						}
 						cancelBtn.Children(func() {
@@ -899,87 +892,6 @@ func renderAgyBrowserLoginBody(c *ui.Context, st *SettingsState) {
 						})
 					}
 				})
-
-			if loginURL != "" {
-				ui.Row(c.Key("row-agy-browser-url")).
-					Gap(Space3).
-					AlignItems(ui.Center).
-					FillWidth().
-					Children(func() {
-						ui.Text(c, loginURL).
-							FontSize(uiFont(TypeFootnote)).
-							TextColor(ThemeSecondaryText(c)).
-							Grow(1)
-						renderAgyCopyButton(c, st, "browser-url", loginURL, "复制链接")
-					})
-			}
-
-			// 手动提交回调/授权码输入框
-			if busy || loginURL != "" {
-				ui.Row(c.Key("row-agy-manual-submit")).
-					Gap(Space3).
-					AlignItems(ui.Center).
-					FillWidth().
-					Children(func() {
-						textFunc(
-							func(st *SettingsState) (string, bool) {
-								st.mu.Lock()
-								defer st.mu.Unlock()
-								return st.agy.loginInputCode, false
-							},
-							func(st *SettingsState, text string) {
-								st.mu.Lock()
-								st.agy.loginInputCode = text
-								st.mu.Unlock()
-							},
-							"手动粘贴回调 URL 或授权码",
-						).render(c, st, setting{ID: "in-agy-manual-code", Title: "手动粘贴回调 URL 或授权码"})
-
-						submitBtn := ui.ButtonBase(c.Key("agy-btn-browser-submit")).
-							Label("提交").
-							Disabled(submitBusy || client == nil).
-							Radius(RadiusSM).
-							Padding(Space2, Space4).
-							Background(ThemeHover(c))
-						scale := motionPressScale(c, submitBtn, "button-press-scale", !submitBusy && client != nil && submitBtn.Pressed())
-						submitBtn.Scale(scale, scale)
-						if submitBtn.Hovered() {
-							submitBtn.Background(ThemeOverlay(c, 0.15))
-						}
-						if submitBtn.Clicked() && client != nil && !submitBusy {
-							code := strings.TrimSpace(pasted)
-							st.mu.Lock()
-							if st.agy.loginSubmitBusy {
-								st.mu.Unlock()
-								return
-							}
-							st.agy.loginSubmitBusy = true
-							st.mu.Unlock()
-							st.invalidate()
-							go func(cInput string) {
-								err := client.AgyLoginSubmit(cInput)
-								st.mu.Lock()
-								st.agy.loginSubmitBusy = false
-								if err != nil {
-									st.agy.loginBrowserErr = err.Error()
-								} else {
-									st.agy.loginBrowserErr = ""
-								}
-								st.mu.Unlock()
-								st.invalidate()
-							}(code)
-						}
-						submitBtn.Children(func() {
-							label := "提交"
-							if submitBusy {
-								label = "提交中…"
-							}
-							ui.Text(c, label).
-								FontSize(uiFont(TypeBody)).
-								TextColor(ThemePrimaryText(c))
-						})
-					})
-			}
 
 			if loginErr != "" {
 				ui.Text(c, loginErr).
@@ -1154,7 +1066,7 @@ func (st *SettingsState) noteAgyQuotaRefresh(accID string, err error) {
 	st.mu.Unlock()
 }
 
-// startBrowserLogin 封装发起浏览器 OAuth 流程及后台等待；targetID 非空时表示重新登录已有账号。
+// startBrowserLogin 封装 agy 一键登录流程及后台等待；targetID 非空时表示重新登录已有账号。
 func (st *SettingsState) startBrowserLogin(targetID string) {
 	client := st.agyClient()
 	if client == nil {
@@ -1167,51 +1079,32 @@ func (st *SettingsState) startBrowserLogin(targetID string) {
 		return
 	}
 	st.agy.loginBrowserBusy = true
-	st.agy.loginBrowserURL = ""
 	st.agy.loginBrowserErr = ""
-	st.agy.loginInputCode = ""
 	ctx, cancel := context.WithCancel(context.Background())
 	st.agy.loginCancel = cancel
+	st.agy.loginSeq++
+	seq := st.agy.loginSeq
 	st.mu.Unlock()
 	st.invalidate()
 
 	go func() {
 		defer cancel()
-		url, err := client.AgyLoginStart(ctx, targetID)
-		if err != nil {
-			st.mu.Lock()
+		_, err := client.AgyLogin(ctx, targetID)
+		canceled := ctx.Err() != nil || errors.Is(err, context.Canceled)
+
+		st.mu.Lock()
+		if st.agy.loginSeq == seq {
 			st.agy.loginBrowserBusy = false
-			if ctx.Err() == nil {
+			st.agy.loginCancel = nil
+			if err != nil && !canceled {
 				st.agy.loginBrowserErr = err.Error()
+			} else {
+				st.agy.loginBrowserErr = ""
 			}
-			st.mu.Unlock()
-			st.invalidate()
-			return
-		}
-
-		st.mu.Lock()
-		st.agy.loginBrowserURL = url
-		st.mu.Unlock()
-		st.invalidate()
-
-		acc, errWait := client.AgyLoginWait(ctx)
-		st.mu.Lock()
-		st.agy.loginBrowserBusy = false
-		if errWait != nil {
-			// 如果是手动提交或取消导致退出，不要覆盖已有状态
-			if ctx.Err() == nil && st.agy.loginBrowserURL != "" {
-				st.agy.loginBrowserErr = errWait.Error()
-			}
-			st.agy.loginBrowserURL = ""
-		} else {
-			st.agy.loginBrowserURL = ""
-			st.agy.loginBrowserErr = ""
-			st.agy.loginInputCode = ""
 		}
 		st.mu.Unlock()
 
-		if errWait == nil {
-			st.noteAgyQuotaRefresh(acc.ID, client.AgyRefreshQuota(ctx, acc.ID))
+		if err == nil {
 			st.loadAgy(false)
 		} else {
 			st.invalidate()
