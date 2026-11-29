@@ -371,13 +371,17 @@ func TestLookPath(t *testing.T) {
 	resetState(t)
 	defer resetState(t)
 
-	// 1. 查找已知存在的命令（如 sh）
-	shPath, err := LookPath("sh")
+	// 1. 查找已知存在的命令（非 Windows 为 sh，Windows 为 cmd）
+	cmdName := "sh"
+	if runtime.GOOS == "windows" {
+		cmdName = "cmd"
+	}
+	shPath, err := LookPath(cmdName)
 	if err != nil {
-		t.Fatalf("expected LookPath(\"sh\") to succeed, got: %v", err)
+		t.Fatalf("expected LookPath(%q) to succeed, got: %v", cmdName, err)
 	}
 	if !filepath.IsAbs(shPath) {
-		t.Errorf("expected absolute path for sh, got: %s", shPath)
+		t.Errorf("expected absolute path for %s, got: %s", cmdName, shPath)
 	}
 
 	// 2. 绝对路径检查

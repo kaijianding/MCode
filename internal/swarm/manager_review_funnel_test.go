@@ -180,7 +180,7 @@ func completeBee(t *testing.T, m *Manager, bee Bee, summary string) {
 // waitFunnel 反复 Tick 并等待 bee 满足条件；漏斗 worker 是异步的，L2 也需要下一个 Tick 发车。
 func waitFunnel(t *testing.T, m *Manager, leadID, threadID string, cond func(Bee) bool) Bee {
 	t.Helper()
-	deadline := time.Now().Add(6 * time.Second)
+	deadline := time.Now().Add(slowOS(6 * time.Second))
 	for time.Now().Before(deadline) {
 		h := beeByThread(t, m, leadID, threadID)
 		if cond(h) {
@@ -196,7 +196,7 @@ func waitFunnel(t *testing.T, m *Manager, leadID, threadID string, cond func(Bee
 
 func waitFunnelIndex(t *testing.T, m *Manager, leadID string, index int, cond func(Bee) bool) Bee {
 	t.Helper()
-	deadline := time.Now().Add(6 * time.Second)
+	deadline := time.Now().Add(slowOS(6 * time.Second))
 	for time.Now().Before(deadline) {
 		for _, b := range m.State(leadID).Bees {
 			if b.Index == index && cond(b) {

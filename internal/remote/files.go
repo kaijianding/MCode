@@ -328,7 +328,7 @@ func (b *MemoryBackend) FilesList(ctx context.Context, p wire.RemoteFilesListPar
 			modTime := lfi.ModTime().UnixMilli()
 			rawEntries = append(rawEntries, wire.RemoteFileEntry{
 				Name:      name,
-				Path:      itemRelPath,
+				Path:      filepath.ToSlash(itemRelPath),
 				Kind:      wire.RemoteFileEntryKindSymlink,
 				Size:      lfi.Size(),
 				ModTime:   modTime,
@@ -338,7 +338,7 @@ func (b *MemoryBackend) FilesList(ctx context.Context, p wire.RemoteFilesListPar
 		} else if lfi.IsDir() {
 			rawEntries = append(rawEntries, wire.RemoteFileEntry{
 				Name:      name,
-				Path:      itemRelPath,
+				Path:      filepath.ToSlash(itemRelPath),
 				Kind:      wire.RemoteFileEntryKindDirectory,
 				Size:      0,
 				ModTime:   lfi.ModTime().UnixMilli(),
@@ -348,7 +348,7 @@ func (b *MemoryBackend) FilesList(ctx context.Context, p wire.RemoteFilesListPar
 		} else {
 			rawEntries = append(rawEntries, wire.RemoteFileEntry{
 				Name:      name,
-				Path:      itemRelPath,
+				Path:      filepath.ToSlash(itemRelPath),
 				Kind:      wire.RemoteFileEntryKindFile,
 				Size:      lfi.Size(),
 				ModTime:   lfi.ModTime().UnixMilli(),
@@ -392,7 +392,7 @@ func (b *MemoryBackend) FilesList(ctx context.Context, p wire.RemoteFilesListPar
 	}
 
 	return wire.RemoteFilesListResult{
-		Path:      cleanSub,
+		Path:      filepath.ToSlash(cleanSub),
 		Entries:   rawEntries,
 		Truncated: truncated,
 	}, nil
@@ -459,7 +459,7 @@ func (b *MemoryBackend) FilesRead(ctx context.Context, p wire.RemoteFilesReadPar
 		emptyStr := ""
 		plainMime := "text/plain; charset=utf-8"
 		return wire.RemoteFilesReadResult{
-			Path:       cleanPath,
+			Path:       filepath.ToSlash(cleanPath),
 			Kind:       wire.RemoteFileContentKindText,
 			Text:       &emptyStr,
 			MimeType:   &plainMime,
@@ -515,7 +515,7 @@ func (b *MemoryBackend) FilesRead(ctx context.Context, p wire.RemoteFilesReadPar
 		}
 
 		return wire.RemoteFilesReadResult{
-			Path:       cleanPath,
+			Path:       filepath.ToSlash(cleanPath),
 			Kind:       wire.RemoteFileContentKindImage,
 			Base64:     &b64,
 			MimeType:   &imgMime,
@@ -529,7 +529,7 @@ func (b *MemoryBackend) FilesRead(ctx context.Context, p wire.RemoteFilesReadPar
 	// 检查是否为二进制文件（前 512 字节包含 0x00）
 	if bytes.IndexByte(header, 0) != -1 {
 		return wire.RemoteFilesReadResult{
-			Path:       cleanPath,
+			Path:       filepath.ToSlash(cleanPath),
 			Kind:       wire.RemoteFileContentKindBinary,
 			TotalBytes: totalBytes,
 			Offset:     0,
@@ -561,7 +561,7 @@ func (b *MemoryBackend) FilesRead(ctx context.Context, p wire.RemoteFilesReadPar
 	cleanText, validByteCount, ok := cleanUTF8Chunk(buf)
 	if !ok {
 		return wire.RemoteFilesReadResult{
-			Path:       cleanPath,
+			Path:       filepath.ToSlash(cleanPath),
 			Kind:       wire.RemoteFileContentKindBinary,
 			TotalBytes: totalBytes,
 			Offset:     0,
@@ -585,7 +585,7 @@ func (b *MemoryBackend) FilesRead(ctx context.Context, p wire.RemoteFilesReadPar
 
 	plainMime := "text/plain; charset=utf-8"
 	return wire.RemoteFilesReadResult{
-		Path:       cleanPath,
+		Path:       filepath.ToSlash(cleanPath),
 		Kind:       wire.RemoteFileContentKindText,
 		Text:       &cleanText,
 		MimeType:   &plainMime,
@@ -728,7 +728,7 @@ func (b *MemoryBackend) FilesSearch(ctx context.Context, p wire.RemoteFilesSearc
 			matches = append(matches, scoredFileMatch{
 				entry: wire.RemoteFileEntry{
 					Name:      name,
-					Path:      rel,
+					Path:      filepath.ToSlash(rel),
 					Kind:      kind,
 					Size:      size,
 					ModTime:   lfi.ModTime().UnixMilli(),

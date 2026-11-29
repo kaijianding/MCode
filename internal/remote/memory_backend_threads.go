@@ -10,6 +10,7 @@ import (
 	"mcode/internal/store"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -51,7 +52,7 @@ func (b *MemoryBackend) AddProjectPath(ctx context.Context, path string) (wire.P
 
 	b.mu.Lock()
 	for _, p := range b.projects {
-		if filepath.Clean(p.Path) == cleanPath {
+		if sameProjectPath(p.Path, cleanPath) {
 			b.mu.Unlock()
 			return p, nil
 		}
@@ -68,6 +69,15 @@ func (b *MemoryBackend) AddProjectPath(ctx context.Context, path string) (wire.P
 	}
 	b.AddProject(proj)
 	return proj, nil
+}
+
+// sameProjectPath 判断两个项目路径是否相同；Windows 下不区分大小写。
+func sameProjectPath(a, b string) bool {
+	ca, cb := filepath.Clean(a), filepath.Clean(b)
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(ca, cb)
+	}
+	return ca == cb
 }
 
 // AddThread 预置或更新内存中的会话及其消息历史。

@@ -67,12 +67,12 @@ func TestDetectForge(t *testing.T) {
 func TestForgeClient_DefaultExecutorUsesOsExec(t *testing.T) {
 	t.Parallel()
 	client := NewForgeClient(nil)
-	out, err := client.Exec(context.Background(), t.TempDir(), "echo", "hello")
+	out, err := client.Exec(context.Background(), t.TempDir(), "git", "--version")
 	if err != nil {
 		t.Fatalf("默认执行器调用失败: %v", err)
 	}
-	if !strings.Contains(string(out), "hello") {
-		t.Errorf("默认执行器输出不包含 hello: %q", string(out))
+	if !strings.Contains(string(out), "git version") {
+		t.Errorf("默认执行器输出不包含 git version: %q", string(out))
 	}
 }
 

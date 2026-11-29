@@ -5,12 +5,16 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
 
 func runHomebrewCask(t *testing.T, args ...string) (string, string, error) {
 	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("homebrew_cask.sh 是 macOS/Linux 的 bash 脚本")
+	}
 	script, err := filepath.Abs("homebrew_cask.sh")
 	if err != nil {
 		t.Fatal(err)

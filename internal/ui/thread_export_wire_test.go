@@ -148,7 +148,7 @@ func TestExportThreadAtomicNoPartialRead(t *testing.T) {
 				}
 				data, err := os.ReadFile(out)
 				if err != nil {
-					if os.IsNotExist(err) {
+					if os.IsNotExist(err) || isTransientExportReadErr(err) {
 						continue
 					}
 					// Windows 在原子替换的一瞬打开目标会得到 ERROR_SHARING_VIOLATION（32），

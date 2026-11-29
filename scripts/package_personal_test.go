@@ -12,6 +12,9 @@ import (
 
 func TestPackagePersonalHelp(t *testing.T) {
 	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("package_personal.sh 是 macOS/Linux 的 bash 脚本")
+	}
 	script, err := filepath.Abs("package_personal.sh")
 	if err != nil {
 		t.Fatal(err)
@@ -41,6 +44,9 @@ func TestPackagePersonalAdHocWithoutIdentity(t *testing.T) {
 
 func packagePersonalDotenvCommand(t *testing.T, identity *string, dotenv bool, securityOutput string) *exec.Cmd {
 	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("package_personal.sh 是 macOS/Linux 的 bash 脚本")
+	}
 	script, err := os.ReadFile("package_personal.sh")
 	if err != nil {
 		t.Fatal(err)
@@ -194,6 +200,9 @@ func TestPackagePersonalIdentityMatchesLiterally(t *testing.T) {
 
 func TestPackagePersonalWindows(t *testing.T) {
 	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("package_personal.sh 是 macOS/Linux 的 bash 脚本")
+	}
 	script, err := filepath.Abs("package_personal.sh")
 	if err != nil {
 		t.Fatal(err)

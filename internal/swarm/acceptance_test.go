@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +19,14 @@ import (
 
 type noMessengerDriver struct {
 	kanban.SessionDriver
+}
+
+// Windows 上 git 子进程启动慢，将等待上限与超时放大 5 倍。
+func slowOS(d time.Duration) time.Duration {
+	if runtime.GOOS == "windows" {
+		return d * 5
+	}
+	return d
 }
 
 func TestParseDelegationsAcceptance(t *testing.T) {
@@ -403,8 +413,15 @@ func TestAcceptanceCommitLanding(t *testing.T) {
 
 func TestAcceptanceOffTickDoesNotBlock(t *testing.T) {
 	t.Parallel()
-	for _, command := range []string{"sleep 0.9", ""} {
-		t.Run(command, func(t *testing.T) {
+	sleepCmd := fmt.Sprintf("sleep %.1f", slowOS(900*time.Millisecond).Seconds())
+	for _, tc := range []struct {
+		name    string
+		command string
+	}{
+		{"sleep 0.9", sleepCmd},
+		{"", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			fake := &funnelFake{}
 			m, dir := newFunnelManager(t, fake)
@@ -412,8 +429,8 @@ func TestAcceptanceOffTickDoesNotBlock(t *testing.T) {
 			settings.ReviewMode = "off"
 			m.SetSettingsFunc(func() Settings { return settings })
 			var acceptance []string
-			if command != "" {
-				acceptance = []string{command}
+			if tc.command != "" {
+				acceptance = []string{tc.command}
 			}
 			bees, err := m.Dispatch(context.Background(), DispatchRequest{
 				LeadThreadID: "lead-async-acceptance", LeadWorkDir: dir,
@@ -425,15 +442,15 @@ func TestAcceptanceOffTickDoesNotBlock(t *testing.T) {
 			bee := bees[0]
 			writeBeeFile(t, bee, "internal/feature.go", "package feature\n")
 			completeBee(t, m, bee, "完成")
-			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+			ctx, cancel := context.WithTimeout(context.Background(), slowOS(8*time.Second))
 			defer func() { cancel(); m.wg.Wait() }()
 			started := time.Now()
 			m.Tick(ctx)
-			if elapsed := time.Since(started); command != "" && elapsed >= 750*time.Millisecond {
+			if elapsed := time.Since(started); tc.command != "" && elapsed >= slowOS(750*time.Millisecond) {
 				t.Fatalf("Tick blocked: %v", elapsed)
 			}
 			h := beeByThread(t, m, "lead-async-acceptance", bee.ThreadID)
-			if command == "" {
+			if tc.command == "" {
 				if !h.Merged || h.PendingMerge || h.ReviewState != ReviewNone {
 					t.Fatalf("bee without acceptance did not merge directly: %+v", h)
 				}
@@ -464,7 +481,7 @@ func TestAcceptanceOffReportsAfterSettlement(t *testing.T) {
 			settings := m.Settings()
 			settings.ReviewMode = "off"
 			m.SetSettingsFunc(func() Settings { return settings })
-			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+			ctx, cancel := context.WithTimeout(context.Background(), slowOS(8*time.Second))
 			defer func() { cancel(); m.wg.Wait() }()
 			var reports []string
 			idle := 0

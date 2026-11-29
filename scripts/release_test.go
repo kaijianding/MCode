@@ -70,6 +70,9 @@ func runReleaseWithAI(t *testing.T, dir, ai string, args ...string) (string, err
 
 func runReleaseWithEnv(t *testing.T, dir string, extra []string, args ...string) (string, error) {
 	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("release.sh 是 macOS/Linux 的 bash 脚本")
+	}
 	cmd := exec.Command("bash", append([]string{filepath.Join(dir, "scripts", "release.sh")}, args...)...)
 	cmd.Dir = dir
 	for _, entry := range os.Environ() {

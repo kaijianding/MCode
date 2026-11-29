@@ -498,8 +498,12 @@ func TestMissingLocalLinkColor(t *testing.T) {
 	if waitLookup(existRel, dir) {
 		t.Fatalf("存在的相对路径 %q 应返回 false", existRel)
 	}
-	if waitLookup(notDirChild, "") {
-		t.Fatalf("stat 返回非 ErrNotExist 错误的路径 %q 应返回 false", notDirChild)
+	// Windows 上把普通文件当父目录路径会返回 ERROR_PATH_NOT_FOUND（属于 os.ErrNotExist），
+	// 不会产生 Unix 上的 ENOTDIR 非 ErrNotExist 错误；非 ErrNotExist 分支由下方子测试覆盖。
+	if runtime.GOOS != "windows" {
+		if waitLookup(notDirChild, "") {
+			t.Fatalf("stat 返回非 ErrNotExist 错误的路径 %q 应返回 false", notDirChild)
+		}
 	}
 	for _, nonLocal := range []string{"https://example.com/a", "#heading", "mailto:test@example.com"} {
 		if lookupLocalFileMissing(nonLocal, dir, nil) {

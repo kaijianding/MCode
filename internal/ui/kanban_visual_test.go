@@ -145,10 +145,10 @@ func TestKanbanDoneRailVerticalTitle(t *testing.T) {
 	for i, char := range []string{"已", "完", "成"} {
 		box, ok := tt.Find(char)
 		if !ok || box.X < rail.X || box.X+box.W > rail.X+rail.W || box.W <= 0 || math.Abs(float64(box.H-singleLine.H)) > titleMetricTolerance {
-			t.Fatalf("标题字 %s 的布局错误: %v", char, box)
+			t.Fatalf("标题字 %s 的布局错误: ok=%v rail=%v singleLine=%v box=%v", char, ok, rail, singleLine, box)
 		}
 		if i > 0 && (box.Y < previous.Y+previous.H-titleMetricTolerance || math.Abs(float64(box.H-previous.H)) > titleMetricTolerance) {
-			t.Fatalf("标题字 %s 未按单行竖排: %v, 前一字 %v", char, box, previous)
+			t.Fatalf("标题字 %s 未按单行竖排: ok=%v rail=%v singleLine=%v box=%v previous=%v", char, ok, rail, singleLine, box, previous)
 		}
 		previous = box
 	}

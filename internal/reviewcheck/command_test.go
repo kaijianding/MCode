@@ -6,12 +6,26 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
 
 	"mcode/internal/procattr"
+	"mcode/internal/providers/loginenv"
 )
+
+func testShell(t *testing.T) string {
+	t.Helper()
+	if runtime.GOOS != "windows" {
+		return "sh"
+	}
+	bash := filepath.ToSlash(loginenv.GitBash())
+	if bash == "" {
+		t.Skip("未找到 Git Bash")
+	}
+	return bash
+}
 
 // writeGoMod 在目录里写一个最小 go.mod。
 func writeGoMod(t *testing.T, dir string) {
@@ -147,7 +161,7 @@ func TestResolveCommandRunTests(t *testing.T) {
 // TestRunCommandTimeoutKeepsTail 验证超时返回 OK=false、TimedOut=true，且输出保留尾部。
 func TestRunCommandTimeoutKeepsTail(t *testing.T) {
 	cmd := Command{
-		Shell:   "sh",
+		Shell:   testShell(t),
 		Display: "slow",
 		Timeout: 500 * time.Millisecond,
 		Args:    [][]string{{"-c", "printf 'first\\nsecond\\nthird\\n'; sleep 10"}},
@@ -171,11 +185,12 @@ func TestRunCommandTimeoutKeepsTail(t *testing.T) {
 // TestRunCommandExitStatus 验证普通成功与失败命令的 OK/TimedOut。
 func TestRunCommandExitStatus(t *testing.T) {
 	dir := t.TempDir()
-	okRes := Run(context.Background(), dir, Command{Shell: "sh", Args: [][]string{{"-c", "true"}}, Timeout: time.Minute}, 0)
+	shell := testShell(t)
+	okRes := Run(context.Background(), dir, Command{Shell: shell, Args: [][]string{{"-c", "true"}}, Timeout: time.Minute}, 0)
 	if !okRes.OK || okRes.TimedOut || okRes.Skipped {
 		t.Fatalf("true 结果 = %+v，期望 OK", okRes)
 	}
-	failRes := Run(context.Background(), dir, Command{Shell: "sh", Display: "false", Args: [][]string{{"-c", "echo boom >&2; exit 3"}}, Timeout: time.Minute}, 0)
+	failRes := Run(context.Background(), dir, Command{Shell: shell, Display: "false", Args: [][]string{{"-c", "echo boom >&2; exit 3"}}, Timeout: time.Minute}, 0)
 	if failRes.OK || failRes.TimedOut {
 		t.Fatalf("失败命令结果 = %+v，期望 OK=false 且未超时", failRes)
 	}

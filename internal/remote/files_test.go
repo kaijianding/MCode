@@ -708,3 +708,79 @@ func TestFilesSensitiveNamesNotProtected(t *testing.T) {
 		t.Fatalf("InspectorPreviewURL .env failed: %v", err)
 	}
 }
+
+func TestFilesPathsUseForwardSlashes(t *testing.T) {
+	ctx := context.Background()
+	_, d, workDir, _, threadID := setupWorkspaceTestEnv(t)
+	conn := &fakeConn{info: ClientInfo{Authenticated: true}}
+
+	srcDir := filepath.Join(workDir, "src")
+	if err := os.MkdirAll(srcDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(srcDir, "a.txt"), []byte("hello"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	// files.list (subpath=src)
+	listReq := fmt.Sprintf(`{"jsonrpc":"2.0","method":"files.list","params":{"threadID":"%s","subpath":"src"},"id":1}`, threadID)
+	listRaw := d.Handle(ctx, conn, []byte(listReq))
+	var listResp struct {
+		Result wire.RemoteFilesListResult `json:"result"`
+		Error  *wire.RPCError             `json:"error"`
+	}
+	if err := json.Unmarshal(listRaw, &listResp); err != nil {
+		t.Fatalf("unmarshal files.list response: %v, raw: %s", err, string(listRaw))
+	}
+	if listResp.Error != nil {
+		t.Fatalf("files.list unexpected rpc error: %+v", listResp.Error)
+	}
+	if strings.Contains(listResp.Result.Path, `\`) {
+		t.Errorf("files.list result path contains backslash: %q", listResp.Result.Path)
+	}
+	if len(listResp.Result.Entries) != 1 {
+		t.Fatalf("expected 1 entry in src, got %+v", listResp.Result.Entries)
+	}
+	listPath := listResp.Result.Entries[0].Path
+	if strings.Contains(listPath, `\`) || listPath != "src/a.txt" {
+		t.Errorf("files.list entry path = %q, want %q", listPath, "src/a.txt")
+	}
+
+	// files.read
+	readReq := fmt.Sprintf(`{"jsonrpc":"2.0","method":"files.read","params":{"threadID":"%s","path":"src/a.txt"},"id":2}`, threadID)
+	readRaw := d.Handle(ctx, conn, []byte(readReq))
+	var readResp struct {
+		Result wire.RemoteFilesReadResult `json:"result"`
+		Error  *wire.RPCError             `json:"error"`
+	}
+	if err := json.Unmarshal(readRaw, &readResp); err != nil {
+		t.Fatalf("unmarshal files.read response: %v, raw: %s", err, string(readRaw))
+	}
+	if readResp.Error != nil {
+		t.Fatalf("files.read unexpected rpc error: %+v", readResp.Error)
+	}
+	if strings.Contains(readResp.Result.Path, `\`) || readResp.Result.Path != "src/a.txt" {
+		t.Errorf("files.read path = %q, want %q", readResp.Result.Path, "src/a.txt")
+	}
+
+	// files.search
+	searchReq := fmt.Sprintf(`{"jsonrpc":"2.0","method":"files.search","params":{"threadID":"%s","query":"a.txt"},"id":3}`, threadID)
+	searchRaw := d.Handle(ctx, conn, []byte(searchReq))
+	var searchResp struct {
+		Result wire.RemoteFilesSearchResult `json:"result"`
+		Error  *wire.RPCError               `json:"error"`
+	}
+	if err := json.Unmarshal(searchRaw, &searchResp); err != nil {
+		t.Fatalf("unmarshal files.search response: %v, raw: %s", err, string(searchRaw))
+	}
+	if searchResp.Error != nil {
+		t.Fatalf("files.search unexpected rpc error: %+v", searchResp.Error)
+	}
+	if len(searchResp.Result.Entries) != 1 {
+		t.Fatalf("expected 1 search entry, got %+v", searchResp.Result.Entries)
+	}
+	searchPath := searchResp.Result.Entries[0].Path
+	if strings.Contains(searchPath, `\`) || searchPath != "src/a.txt" {
+		t.Errorf("files.search entry path = %q, want %q", searchPath, "src/a.txt")
+	}
+}

@@ -61,6 +61,9 @@ func prebuiltSeedBin(t *testing.T) string {
 
 func TestUISandboxSeedIsIdle(t *testing.T) {
 	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("ui_dev_sandbox.sh 是 macOS/Linux 的 bash 脚本")
+	}
 	dir := t.TempDir()
 	cmd := exec.Command("bash", "ui_dev_sandbox.sh", "--seed-only")
 	cmd.Env = append(os.Environ(), "MCODE_UI_SANDBOX_DIR="+dir, "MCODE_UI_DEV_SEED_BIN="+prebuiltSeedBin(t))
@@ -117,6 +120,9 @@ func TestUISandboxSeedIsIdle(t *testing.T) {
 
 func TestUISandboxShowcaseSeed(t *testing.T) {
 	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("ui_dev_sandbox.sh 是 macOS/Linux 的 bash 脚本")
+	}
 	dir := t.TempDir()
 	seedBin := prebuiltSeedBin(t)
 	for i := 0; i < 2; i++ {
@@ -294,6 +300,9 @@ func TestUISandboxShowcaseSeed(t *testing.T) {
 
 func TestUISandboxShowcaseTheme(t *testing.T) {
 	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("ui_dev_sandbox.sh 是 macOS/Linux 的 bash 脚本")
+	}
 	seedBin := prebuiltSeedBin(t)
 	dir := t.TempDir()
 	cmd := exec.Command("bash", "ui_dev_sandbox.sh", "--showcase", "--theme", "light", "--seed-only")
@@ -345,6 +354,9 @@ func TestUISandboxAllowsSystemTemp(t *testing.T) {
 
 func TestUISandboxRejectsUnknownArgument(t *testing.T) {
 	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("ui_dev_sandbox.sh 是 macOS/Linux 的 bash 脚本")
+	}
 	cmd := exec.Command("bash", "ui_dev_sandbox.sh", "--unknown")
 	out, err := cmd.CombinedOutput()
 	if err == nil {
@@ -357,6 +369,9 @@ func TestUISandboxRejectsUnknownArgument(t *testing.T) {
 
 func TestUISandboxBackgroundFlag(t *testing.T) {
 	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("ui_dev_sandbox.sh 是 macOS/Linux 的 bash 脚本")
+	}
 	seedBin := prebuiltSeedBin(t)
 	dir := t.TempDir()
 	cmd := exec.Command("bash", "ui_dev_sandbox.sh", "--background", "--seed-only")
@@ -373,6 +388,9 @@ func TestUISandboxBackgroundFlag(t *testing.T) {
 
 func TestUISandbox(t *testing.T) {
 	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("ui_dev_sandbox.sh 是 macOS/Linux 的 bash 脚本")
+	}
 	seedBin := prebuiltSeedBin(t)
 	script, err := filepath.Abs("ui_dev_sandbox.sh")
 	if err != nil {
@@ -432,6 +450,9 @@ func TestUISandbox(t *testing.T) {
 
 func TestUIDevSandboxReusesPrebuiltSeed(t *testing.T) {
 	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("ui_dev_sandbox.sh 是 macOS/Linux 的 bash 脚本")
+	}
 	tmp := t.TempDir()
 	binDir := filepath.Join(tmp, "bin")
 	if err := os.MkdirAll(binDir, 0o755); err != nil {

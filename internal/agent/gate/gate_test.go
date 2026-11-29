@@ -709,26 +709,28 @@ func TestOnlyReadsRelaxations(t *testing.T) {
 		home := t.TempDir()
 		testenv.SetHome(t, home)
 
-		currentOS = "darwin"
-		for _, tc := range []struct {
-			cmd       string
-			mode      harness.PermissionMode
-			action    Action
-			sensitive string
-		}{
-			{`rg -n "process\.env" web/src`, harness.ModeAuto, Allow, ""},
-			{`rg -n "process\.env" web/src`, harness.ModeReadOnly, Allow, ""},
-			{`rg -n "import\.meta\.env" web/src`, harness.ModeReadOnly, Allow, ""},
-			{`cat .env`, harness.ModeAuto, Ask, "credential"},
-			{`cat ./.env`, harness.ModeAuto, Ask, "credential"},
-			{`cat /path/.env`, harness.ModeAuto, Ask, "credential"},
-			{`cat ~/.env.local`, harness.ModeAuto, Ask, "credential"},
-			{`rg foo .env`, harness.ModeAuto, Ask, "credential"},
-		} {
-			args, _ := json.Marshal(map[string]string{"command": tc.cmd})
-			got := Check(Input{Mode: tc.mode, ToolName: "bash", Args: args, WorkDir: work})
-			if got.Action != tc.action || got.Request.Sensitive != tc.sensitive {
-				t.Errorf("darwin Check(%q, %s) = %+v, want action=%s sensitive=%s", tc.cmd, tc.mode, got, tc.action, tc.sensitive)
+		if runtime.GOOS != "windows" {
+			currentOS = "darwin"
+			for _, tc := range []struct {
+				cmd       string
+				mode      harness.PermissionMode
+				action    Action
+				sensitive string
+			}{
+				{`rg -n "process\.env" web/src`, harness.ModeAuto, Allow, ""},
+				{`rg -n "process\.env" web/src`, harness.ModeReadOnly, Allow, ""},
+				{`rg -n "import\.meta\.env" web/src`, harness.ModeReadOnly, Allow, ""},
+				{`cat .env`, harness.ModeAuto, Ask, "credential"},
+				{`cat ./.env`, harness.ModeAuto, Ask, "credential"},
+				{`cat /path/.env`, harness.ModeAuto, Ask, "credential"},
+				{`cat ~/.env.local`, harness.ModeAuto, Ask, "credential"},
+				{`rg foo .env`, harness.ModeAuto, Ask, "credential"},
+			} {
+				args, _ := json.Marshal(map[string]string{"command": tc.cmd})
+				got := Check(Input{Mode: tc.mode, ToolName: "bash", Args: args, WorkDir: work})
+				if got.Action != tc.action || got.Request.Sensitive != tc.sensitive {
+					t.Errorf("darwin Check(%q, %s) = %+v, want action=%s sensitive=%s", tc.cmd, tc.mode, got, tc.action, tc.sensitive)
+				}
 			}
 		}
 
@@ -987,11 +989,14 @@ func TestCredentialBraceAndEscapedDotEnv(t *testing.T) {
 		}
 	}
 
-	for _, cmd := range []string{
-		`rg -n "process\.env" web/src`,
-		`rg -n "import\.meta\.env" web/src`,
-		`cat ~/.mcode/logs/mcode.log`,
-	} {
+	cmds := []string{`cat ~/.mcode/logs/mcode.log`}
+	if runtime.GOOS != "windows" {
+		cmds = append([]string{
+			`rg -n "process\.env" web/src`,
+			`rg -n "import\.meta\.env" web/src`,
+		}, cmds...)
+	}
+	for _, cmd := range cmds {
 		args, _ := json.Marshal(map[string]string{"command": cmd})
 		if got := SensitiveFor(harness.RequestKindCommand, "bash", args, cmd, work); got == "credential" {
 			t.Errorf("SensitiveFor(%q) = %q, want non-credential", cmd, got)

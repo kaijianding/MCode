@@ -4,11 +4,15 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
 
 func TestPackageRelease(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("package_release.sh 是 macOS/Linux 的 bash 脚本")
+	}
 	script, err := filepath.Abs("package_release.sh")
 	if err != nil {
 		t.Fatal(err)

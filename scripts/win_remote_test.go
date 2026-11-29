@@ -3,11 +3,15 @@ package scripts_test
 import (
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 	"testing"
 )
 
 func TestWinRemoteScript(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("win_remote.sh 是 macOS/Linux 的 bash 脚本")
+	}
 	data, err := os.ReadFile("win_remote.sh")
 	if err != nil {
 		t.Fatal(err)

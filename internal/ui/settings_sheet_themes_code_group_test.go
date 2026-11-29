@@ -226,24 +226,21 @@ func panelContentBottom(tt *ui.Tester) float32 {
 	return 0
 }
 
-// minColorButtonVisibleHeight 是拾色按钮能被点中的最小可见高度。按钮本身是 20 DIP 的方块，
-// 被滚动视口裁成不足半行时 Access 仍会返回一个极小的矩形，不能把它当成可见行。
-const minColorButtonVisibleHeight float32 = 10
-
-// colorButtonBySection 返回该分组里、上下边都落在弹窗可视区内的编辑按钮。
+// colorButtonBySection 返回该分组里、上下边都落在弹窗可视区内且完整露出的编辑按钮。
 func colorButtonBySection(tt *ui.Tester, title, section string) (ui.Rect, bool) {
 	card, cardOK := tt.Access("设置卡片 theme-section-" + section)
 	if !cardOK || card.Bounds.W <= 0 || card.Bounds.H <= 0 {
 		return ui.Rect{}, false
 	}
-	// 滚动区裁剪之外，分组卡片自身之间也有间距：只取上下都落在卡片里的按钮。
+	bottom := panelContentBottom(tt)
+	// 滚动区裁剪之外，分组卡片自身之间也有间距：只取上下都落在卡片里且高度完整露出的按钮。
 	var r ui.Rect
 	for _, info := range tt.AccessAll() {
 		b := info.Bounds
-		if info.Name != "编辑"+title || b.W <= 0 || b.H < minColorButtonVisibleHeight {
+		if info.Name != "编辑"+title || b.W <= 0 || b.H < Space6-0.5 {
 			continue
 		}
-		if b.Y < card.Bounds.Y || b.Y+b.H > card.Bounds.Y+card.Bounds.H || b.Y+b.H > panelContentBottom(tt) {
+		if b.Y < card.Bounds.Y || b.Y+b.H > card.Bounds.Y+card.Bounds.H || b.Y+b.H > bottom {
 			continue
 		}
 		r = b
@@ -252,8 +249,8 @@ func colorButtonBySection(tt *ui.Tester, title, section string) (ui.Rect, bool) 
 }
 
 // scrollColorRowToButton 把该颜色行滚进可视区，返回它的编辑按钮。同名按钮可能在别的分组里，
-// 所以按分组卡片的位置认行：卡片不在可视区就滚一小步，卡片在可视区里就让卡片连同滚到底部
-// （卡片已在下沿时再滚只会让它整张卷出去），直到按钮上下都落在卡片与面板正文里。
+// 所以按分组卡片的位置认行：先确定按钮相对视口的方向（上方往上滚、下方往下滚），
+// 再小步滚动直到按钮完整露出或达到循环上限。
 func scrollColorRowToButton(t *testing.T, tt *ui.Tester, st *SettingsState, key, title string) ui.Rect {
 	t.Helper()
 	section := colorSectionTitles[key]
@@ -266,14 +263,15 @@ func scrollColorRowToButton(t *testing.T, tt *ui.Tester, st *SettingsState, key,
 		if r, ok := colorButtonBySection(tt, title, section); ok {
 			return r
 		}
+		dir := colorRowScrollDirection(tt, key, title, section)
 		card, cardOK := tt.Access(cardKey)
 		step := float32(40)
 		if cardOK && !card.Offscreen && card.Bounds.W > 0 && card.Bounds.H > 0 {
 			// 颜色行按钮只有 20 DIP 高。步长小于按钮高度，滚动时才能停在一个完整可见的位置；
 			// 60 DIP 这类大于按钮高度的步长在字体度量不同的平台上会把按钮从视口外直接跳到只剩一条边。
-			step = 8
+			step = min(8, max(float32(1), card.Bounds.H-1))
 		}
-		tt.Wheel(500, 450, 0, -step)
+		tt.Wheel(500, 450, 0, dir*step)
 		for range 6 {
 			tt.Advance(30 * time.Millisecond)
 			tt.Frame()
@@ -281,6 +279,98 @@ func scrollColorRowToButton(t *testing.T, tt *ui.Tester, st *SettingsState, key,
 	}
 	t.Fatalf("%s：滚动后找不到颜色行按钮 %q", key, title)
 	return ui.Rect{}
+}
+
+// colorRowScrollDirection 判断目标颜色行相对视口的位置：在上方返回 -1（往上滚），在下方返回 1（往下滚）。
+func colorRowScrollDirection(tt *ui.Tester, key, title, section string) float32 {
+	bottom := panelContentBottom(tt)
+	card, cardOK := tt.Find("设置卡片 theme-section-" + section)
+	if cardOK && card.W > 0 && card.H > 0 {
+		for _, info := range tt.AccessAll() {
+			b := info.Bounds
+			if info.Name != "编辑"+title || b.W <= 0 || b.H <= 0 {
+				continue
+			}
+			if b.Y < card.Y-0.5 || b.Y+b.H > card.Y+card.H+0.5 {
+				continue
+			}
+			if bottom > 0 && b.Y+Space6 > bottom-2 {
+				return 1
+			}
+			return -1
+		}
+		if dir, ok := sectionRowDirection(tt, card, key, section); ok {
+			return dir
+		}
+		if bottom > 0 && card.Y+card.H >= bottom-2 {
+			return 1
+		}
+		return -1
+	}
+	return sectionCardDirection(tt, section)
+}
+
+func sectionRowDirection(tt *ui.Tester, card ui.Rect, key, section string) (float32, bool) {
+	var keys []string
+	for _, s := range colorSections {
+		if s.title == section {
+			keys = s.keys
+			break
+		}
+	}
+	targetIdx := -1
+	buttonIdx := make(map[string]int, len(keys))
+	for i, k := range keys {
+		buttonIdx["编辑"+themeColorTitles[k]] = i
+		if k == key {
+			targetIdx = i
+		}
+	}
+	if targetIdx < 0 {
+		return 0, false
+	}
+	for _, info := range tt.AccessAll() {
+		b := info.Bounds
+		if b.W <= 0 || b.H <= 0 || b.Y < card.Y-0.5 || b.Y+b.H > card.Y+card.H+0.5 {
+			continue
+		}
+		if idx, ok := buttonIdx[info.Name]; ok {
+			if idx > targetIdx {
+				return -1, true
+			}
+			if idx < targetIdx {
+				return 1, true
+			}
+		}
+	}
+	return 0, false
+}
+
+func sectionCardDirection(tt *ui.Tester, section string) float32 {
+	targetIdx := -1
+	for i, s := range colorSections {
+		if s.title == section {
+			targetIdx = i
+			break
+		}
+	}
+	if targetIdx >= 0 {
+		for i, s := range colorSections {
+			if s.title == section {
+				continue
+			}
+			if c, ok := tt.Find("设置卡片 theme-section-" + s.title); ok && c.W > 0 && c.H > 0 {
+				if i > targetIdx {
+					return -1
+				}
+				return 1
+			}
+		}
+	}
+	if f, ok := tt.Find("设置卡片 theme-fonts"); ok && f.W > 0 && f.H > 0 {
+		return -1
+	}
+	return 1
 }
 
 // scrollToBeacon 用滚轮按 delta 滚到底或滚到顶，直到 anchor 的矩形不再变化。
