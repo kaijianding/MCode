@@ -48,6 +48,7 @@ import (
 	"mcode/internal/providers/pi"
 	"mcode/internal/remote"
 	"mcode/internal/remote/wire"
+	"mcode/internal/repocache"
 	"mcode/internal/startuptrace"
 	"mcode/internal/store"
 	"mcode/internal/swarm"
@@ -865,6 +866,7 @@ func Open(opts Options) (*App, error) {
 		Store:       dbStore,
 		Kanban:      kanbanSvc,
 		WorktreeDir: filepath.Join(opts.DataDir, "worktrees"),
+		RepoCache:   &repocache.Cache{Root: filepath.Join(opts.DataDir, "repo-cache")},
 		KanbanEnabled: func() bool {
 			if c, err := config.Load(opts.DataDir); err == nil {
 				config.ApplyEnv(&c, os.LookupEnv)

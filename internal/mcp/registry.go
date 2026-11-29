@@ -63,6 +63,9 @@ func newRegistry(s *Server) *Registry {
 	}
 	r.registerContextTools(s)
 	r.registerWorkspaceTools(s)
+	if s.opts.RepoCache != nil {
+		r.registerRepoTools(s)
+	}
 	r.registerSessionTools(s)
 	r.registerAutomationTools(s)
 	r.registerSwarmTools(s)
