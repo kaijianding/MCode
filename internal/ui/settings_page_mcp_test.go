@@ -260,7 +260,8 @@ func TestMCPToolPolicyLoadErrorSurfaces(t *testing.T) {
 	}
 }
 
-// TestMCPToolPolicySaveErrorSurfaces 覆盖：策略路径不可写时保存失败记录错误，且不影响内存开关。
+// TestMCPToolPolicySaveErrorSurfaces 覆盖：策略路径不可写时保存失败记录错误，并回滚内存开关，
+// 不让界面显示一份没有落盘的策略。
 func TestMCPToolPolicySaveErrorSurfaces(t *testing.T) {
 	dataDir := settingsTestDir(t)
 	// 以同名目录占位，使原子写入的 rename 失败
@@ -268,9 +269,17 @@ func TestMCPToolPolicySaveErrorSurfaces(t *testing.T) {
 		t.Fatal(err)
 	}
 	uiSt := getMCPUIState(&SettingsState{dataDir: dataDir})
+	uiSt.disabledTools = map[string]map[string]bool{"srv": {"tool-b": true}}
 	setMCPToolFlag(uiSt, uiSt.disabledTools, "srv", "tool-a", true)
-	if !uiSt.disabledTools["srv"]["tool-a"] {
-		t.Fatal("保存失败不应回滚内存开关")
+	if uiSt.disabledTools["srv"]["tool-a"] {
+		t.Fatal("保存失败应回滚本次内存开关")
+	}
+	if !uiSt.disabledTools["srv"]["tool-b"] {
+		t.Fatal("保存失败应保留该服务原有开关")
+	}
+	setMCPToolFlag(uiSt, uiSt.disabledTools, "new-srv", "tool-c", true)
+	if _, ok := uiSt.disabledTools["new-srv"]; ok {
+		t.Fatal("保存失败不应留下新服务的空开关表")
 	}
 	if !strings.Contains(uiSt.policyError, "保存") {
 		t.Fatalf("错误提示应说明保存失败: %s", uiSt.policyError)

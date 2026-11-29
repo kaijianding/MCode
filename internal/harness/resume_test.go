@@ -1,9 +1,22 @@
 package harness
 
 import (
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
+
+// platformPath rewrites a Unix-style absolute path into the path shape the
+// running platform really uses. Windows users have drive-letter paths, so
+// those tests feed such paths instead of Unix paths that filepath.IsAbs
+// rejects there.
+func platformPath(p string) string {
+	if runtime.GOOS != "windows" {
+		return p
+	}
+	return filepath.FromSlash("C:" + p)
+}
 
 func TestFormatResumeCommand(t *testing.T) {
 	cases := []struct{ provider, binary, session, want string }{
@@ -58,12 +71,12 @@ func TestFormatResumeCommandIn(t *testing.T) {
 		RegisterResumeTemplate("acme", "")
 	})
 	cases := []struct{ dir, provider, binary, session, want string }{
-		{"/tmp/proj", "acme", "acme", "sess-1", "cd /tmp/proj && acme --resume sess-1"},
-		{"/Users/me/My Project", "omp", "omp", "sess", "cd '/Users/me/My Project' && omp --resume sess"},
-		{"/Users/admin/dev/MCode", "omp", "/Users/admin/.local/bin/omp", "/Users/admin/.omp/agent/sessions/-dev-MCode/2026-11-14T19-40-31-657Z_01a1db93-6229-72c9-859f-f853c3d99352.jsonl", "cd /Users/admin/dev/MCode && /Users/admin/.local/bin/omp --resume 01a1db93-6229-72c9-859f-f853c3d99352"},
-		{"/tmp", "omp", "omp", "/tmp/a.jsonl", "cd /tmp && omp --resume /tmp/a.jsonl"},
+		{platformPath("/tmp/proj"), "acme", "acme", "sess-1", "cd " + shellQuote(platformPath("/tmp/proj")) + " && acme --resume sess-1"},
+		{platformPath("/Users/me/My Project"), "omp", "omp", "sess", "cd " + shellQuote(platformPath("/Users/me/My Project")) + " && omp --resume sess"},
+		{platformPath("/Users/admin/dev/MCode"), "omp", platformPath("/Users/admin/.local/bin/omp"), platformPath("/Users/admin/.omp/agent/sessions/-dev-MCode/2026-11-14T19-40-31-657Z_01a1db93-6229-72c9-859f-f853c3d99352.jsonl"), "cd " + shellQuote(platformPath("/Users/admin/dev/MCode")) + " && " + shellQuote(platformPath("/Users/admin/.local/bin/omp")) + " --resume 01a1db93-6229-72c9-859f-f853c3d99352"},
+		{platformPath("/tmp"), "omp", "omp", platformPath("/tmp/a.jsonl"), "cd " + shellQuote(platformPath("/tmp")) + " && omp --resume " + shellQuote(platformPath("/tmp/a.jsonl"))},
 		{"", "omp", "omp", "sess", "omp --resume sess"},
-		{"/tmp", "copilot", "copilot", "sess", ""},
+		{platformPath("/tmp"), "copilot", "copilot", "sess", ""},
 	}
 	for _, c := range cases {
 		if got := FormatResumeCommandIn(c.dir, c.provider, c.binary, c.session); got != c.want {
@@ -87,10 +100,10 @@ func TestFormatResumeCommandQuotesBinary(t *testing.T) {
 }
 
 func TestFormatResumeCommandVibe(t *testing.T) {
-	if got, want := FormatResumeCommand("vibe", "/Users/x/.local/bin/vibe-acp", "abc"), "/Users/x/.local/bin/vibe --resume abc"; got != want {
+	if got, want := FormatResumeCommand("vibe", platformPath("/Users/x/.local/bin/vibe-acp"), "abc"), shellQuote(platformPath("/Users/x/.local/bin/vibe"))+" --resume abc"; got != want {
 		t.Errorf("FormatResumeCommand(vibe, /Users/x/.local/bin/vibe-acp, abc) = %q, want %q", got, want)
 	}
-	if got, want := FormatResumeCommand("vibe", "/Users/x/My Tools/vibe-acp", "abc"), "'/Users/x/My Tools/vibe' --resume abc"; got != want {
+	if got, want := FormatResumeCommand("vibe", platformPath("/Users/x/My Tools/vibe-acp"), "abc"), shellQuote(platformPath("/Users/x/My Tools/vibe"))+" --resume abc"; got != want {
 		t.Errorf("FormatResumeCommand(vibe, /Users/x/My Tools/vibe-acp, abc) = %q, want %q", got, want)
 	}
 	got := FormatResumeCommand("vibe", "vibe-acp", "abc")

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/config"
 )
 
 func finishUnfold(tt *ui.Tester) {
@@ -62,6 +63,10 @@ func TestChatOverlaysReducedMotion(t *testing.T) {
 	options := ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}}
 	t.Run("compact", func(t *testing.T) {
 		s := newChatState(NewFakeClient())
+		// 直接注入会话配置，避免依赖启动时异步加载的回退配置：
+		// 否则卡片是否在本帧出现取决于后台读盘完成的时机。
+		setChatSettings(s, &SettingsState{cfg: config.Config{}})
+		t.Cleanup(func() { setChatSettings(s, nil) })
 		s.threads = []Thread{{ID: "t1", UpdatedAt: time.Now().Add(-2 * time.Hour)}}
 		s.threadUsage = ThreadUsage{Turns: map[int]TokenUsage{1: {Input: 180_000, ContextWindow: 200_000}}}
 		show := false

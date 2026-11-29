@@ -756,6 +756,8 @@ func TestAttentionInboxKindSymbols(t *testing.T) {
 }
 
 func TestAttentionInboxHoverShortcutHint(t *testing.T) {
+	// 快捷键在非 macOS 上显示为 Ctrl+Shift+I，不能写死 macOS 的 ⌘ 组合。
+	shortcut := attentionInboxShortcutLabel()
 	fake := newAttentionFakeClient(
 		attentionItem("a1", "thread_failed", "thread", "t1", "会话1出错", time.Minute),
 	)
@@ -765,7 +767,7 @@ func TestAttentionInboxHoverShortcutHint(t *testing.T) {
 
 	tt.Move(990, 690)
 	waitFor(t, tt, func() bool { return tt.HasText("待你处理 1 条") })
-	if tt.HasText("⇧⌘I") {
+	if tt.HasText(shortcut) {
 		t.Fatalf("未悬停时不应显示快捷键提示，当前文本: %q", tt.Texts())
 	}
 
@@ -774,10 +776,10 @@ func TestAttentionInboxHoverShortcutHint(t *testing.T) {
 		t.Fatal("找不到侧栏收件箱入口")
 	}
 	tt.Move(r.X+r.W/2, r.Y+r.H/2)
-	waitFor(t, tt, func() bool { return tt.HasText("⇧⌘I") })
+	waitFor(t, tt, func() bool { return tt.HasText(shortcut) })
 
 	tt.Move(990, 690)
-	waitFor(t, tt, func() bool { return !tt.HasText("⇧⌘I") })
+	waitFor(t, tt, func() bool { return !tt.HasText(shortcut) })
 
 	s := &chatState{client: newAttentionFakeClient()}
 	st := getAttentionInboxState(s)
@@ -787,7 +789,7 @@ func TestAttentionInboxHoverShortcutHint(t *testing.T) {
 	}, 450, 300, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 	pt.Move(440, 290)
 	pt.Frame()
-	if pt.HasText("⇧⌘I") {
+	if pt.HasText(shortcut) {
 		t.Fatalf("浮层标题行未悬停时不应显示快捷键提示，当前文本: %q", pt.Texts())
 	}
 	hr, ok := pt.Find("待你处理")
@@ -795,10 +797,10 @@ func TestAttentionInboxHoverShortcutHint(t *testing.T) {
 		t.Fatal("找不到浮层标题行")
 	}
 	pt.Move(hr.X+hr.W/2, hr.Y+hr.H/2)
-	waitFor(t, pt, func() bool { return pt.HasText("⇧⌘I") })
+	waitFor(t, pt, func() bool { return pt.HasText(shortcut) })
 	pt.Move(440, 290)
 	pt.Frame()
-	if pt.HasText("⇧⌘I") {
+	if pt.HasText(shortcut) {
 		t.Fatalf("移出浮层标题行后应隐藏快捷键提示，当前文本: %q", pt.Texts())
 	}
 }

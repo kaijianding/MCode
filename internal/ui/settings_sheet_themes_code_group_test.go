@@ -226,20 +226,24 @@ func panelContentBottom(tt *ui.Tester) float32 {
 	return 0
 }
 
+// minColorButtonVisibleHeight 是拾色按钮能被点中的最小可见高度。按钮本身是 20 DIP 的方块，
+// 被滚动视口裁成不足半行时 Access 仍会返回一个极小的矩形，不能把它当成可见行。
+const minColorButtonVisibleHeight float32 = 10
+
 // colorButtonBySection 返回该分组里、上下边都落在弹窗可视区内的编辑按钮。
 func colorButtonBySection(tt *ui.Tester, title, section string) (ui.Rect, bool) {
-	card, cardOK := tt.Find("设置卡片 theme-section-" + section)
-	if !cardOK || card.W <= 0 {
+	card, cardOK := tt.Access("设置卡片 theme-section-" + section)
+	if !cardOK || card.Bounds.W <= 0 || card.Bounds.H <= 0 {
 		return ui.Rect{}, false
 	}
 	// 滚动区裁剪之外，分组卡片自身之间也有间距：只取上下都落在卡片里的按钮。
 	var r ui.Rect
 	for _, info := range tt.AccessAll() {
 		b := info.Bounds
-		if info.Name != "编辑"+title || b.W <= 0 || b.H <= 0 {
+		if info.Name != "编辑"+title || b.W <= 0 || b.H < minColorButtonVisibleHeight {
 			continue
 		}
-		if b.Y < card.Y || b.Y+b.H > card.Y+card.H || b.Y+b.H > panelContentBottom(tt) {
+		if b.Y < card.Bounds.Y || b.Y+b.H > card.Bounds.Y+card.Bounds.H || b.Y+b.H > panelContentBottom(tt) {
 			continue
 		}
 		r = b
@@ -258,17 +262,18 @@ func scrollColorRowToButton(t *testing.T, tt *ui.Tester, st *SettingsState, key,
 		return r
 	}
 	scrollToBeacon(t, tt, 2000, "设置卡片 theme-fonts")
-	for range 120 {
+	for range 240 {
 		if r, ok := colorButtonBySection(tt, title, section); ok {
 			return r
 		}
-		card, ok := tt.Find(cardKey)
-		if !ok || card.W <= 0 {
-			tt.Wheel(500, 450, 0, -200)
-		} else {
-			step := min(60, card.H-1)
-			tt.Wheel(500, 450, 0, -step)
+		card, cardOK := tt.Access(cardKey)
+		step := float32(40)
+		if cardOK && !card.Offscreen && card.Bounds.W > 0 && card.Bounds.H > 0 {
+			// 颜色行按钮只有 20 DIP 高。步长小于按钮高度，滚动时才能停在一个完整可见的位置；
+			// 60 DIP 这类大于按钮高度的步长在字体度量不同的平台上会把按钮从视口外直接跳到只剩一条边。
+			step = 8
 		}
+		tt.Wheel(500, 450, 0, -step)
 		for range 6 {
 			tt.Advance(30 * time.Millisecond)
 			tt.Frame()

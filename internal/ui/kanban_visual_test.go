@@ -2,6 +2,7 @@ package mcodeui
 
 import (
 	"fmt"
+	"math"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -137,13 +138,16 @@ func TestKanbanDoneRailVerticalTitle(t *testing.T) {
 	if !ok {
 		t.Fatal("单行文字不存在")
 	}
+	// 不同宽度下文字塑形的行高可能相差几个 ULP（Windows DirectWrite 上稳定如此），
+	// 用亚像素容差比较，仍然要求每个字单行、等高等距。
+	const titleMetricTolerance = 0.01
 	var previous ui.Rect
 	for i, char := range []string{"已", "完", "成"} {
 		box, ok := tt.Find(char)
-		if !ok || box.X < rail.X || box.X+box.W > rail.X+rail.W || box.W <= 0 || box.H != singleLine.H {
+		if !ok || box.X < rail.X || box.X+box.W > rail.X+rail.W || box.W <= 0 || math.Abs(float64(box.H-singleLine.H)) > titleMetricTolerance {
 			t.Fatalf("标题字 %s 的布局错误: %v", char, box)
 		}
-		if i > 0 && (box.Y < previous.Y+previous.H || box.H != previous.H) {
+		if i > 0 && (box.Y < previous.Y+previous.H-titleMetricTolerance || math.Abs(float64(box.H-previous.H)) > titleMetricTolerance) {
 			t.Fatalf("标题字 %s 未按单行竖排: %v, 前一字 %v", char, box, previous)
 		}
 		previous = box

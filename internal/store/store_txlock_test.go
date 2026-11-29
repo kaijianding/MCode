@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 )
@@ -92,7 +93,9 @@ func TestQuickCheckMarkerPerm(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stat marker: %v", err)
 	}
-	if perm := info.Mode().Perm(); perm != 0o600 {
-		t.Fatalf("marker perm = %#o, want 0600", perm)
+	if runtime.GOOS != "windows" {
+		if perm := info.Mode().Perm(); perm != 0o600 {
+			t.Fatalf("marker perm = %#o, want 0600", perm)
+		}
 	}
 }

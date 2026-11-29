@@ -3,11 +3,33 @@ package mcodeui
 import (
 	"errors"
 	"fmt"
+	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 )
+
+// resumeTestPath returns a Unix-style path in the shape the running platform
+// really uses. Windows users have drive-letter paths, so the resume tests feed
+// those instead of paths filepath.IsAbs rejects there.
+func resumeTestPath(p string) string {
+	if runtime.GOOS != "windows" {
+		return p
+	}
+	return filepath.FromSlash("C:" + p)
+}
+
+// resumeTestQuote mirrors harness.shellQuote so expectations follow the
+// product's quoting rules on every platform.
+func resumeTestQuote(arg string) string {
+	if arg == "" || !strings.ContainsAny(arg, " \t\n\"'$`\\!*?[]()&|;<>") {
+		return arg
+	}
+	return "'" + strings.ReplaceAll(arg, "'", `'\''`) + "'"
+}
 
 func TestSidebarRelativeTimeAndStableTitleWidth(t *testing.T) {
 	fake := NewFakeClient()
@@ -688,6 +710,7 @@ func TestSidebarThreadContextMenuGroups(t *testing.T) {
 // 还没跑过一轮或该 CLI 不支持恢复时菜单项禁用，Agent 回报后可从列表快照之外的热会话拿到最新值。
 func TestSidebarCopyResumeCommand(t *testing.T) {
 	fake := NewFakeClient()
+	fake.projects[0].Path = resumeTestPath("/path/to/test")
 	fake.providerBinary = map[string]string{"omp": "/usr/local/bin/omp"}
 	state, view := buildRoot(fake)
 	t.Cleanup(state.close)
@@ -720,7 +743,7 @@ func TestSidebarCopyResumeCommand(t *testing.T) {
 	if err := tt.ChooseMenuItem("复制 Resume 命令"); err != nil {
 		t.Fatalf("choose copy resume command failed: %v", err)
 	}
-	want := "cd /path/to/test && /usr/local/bin/omp --resume '/Users/me/sessions/agent-sess 42.jsonl'"
+	want := "cd " + resumeTestQuote(resumeTestPath("/path/to/test")) + " && /usr/local/bin/omp --resume '/Users/me/sessions/agent-sess 42.jsonl'"
 	if got := tt.Clipboard(); got != want {
 		t.Fatalf("剪贴板 = %q，应为 %q", got, want)
 	}
@@ -729,6 +752,7 @@ func TestSidebarCopyResumeCommand(t *testing.T) {
 // TestSidebarCopyResumeCommandAIWorktree 验证会话存在 AI worktree 时，复制的 Resume 命令会 cd 到 worktree 路径。
 func TestSidebarCopyResumeCommandAIWorktree(t *testing.T) {
 	fake := NewFakeClient()
+	fake.projects[0].Path = resumeTestPath("/path/to/test")
 	fake.providerBinary = map[string]string{"claude": "/usr/local/bin/claude"}
 	fake.threads["p1"][0].Provider = "claude"
 	fake.threads["p1"][0].SessionID = "sess-wt"
@@ -743,7 +767,7 @@ func TestSidebarCopyResumeCommandAIWorktree(t *testing.T) {
 	state.mu.Unlock()
 	aw.mu.Lock()
 	aw.gens["t1"]++
-	aw.found["t1"] = aiWorktreeInfo{Path: "/path/to/worktree", Branch: "feat/wt"}
+	aw.found["t1"] = aiWorktreeInfo{Path: resumeTestPath("/path/to/worktree"), Branch: "feat/wt"}
 	aw.revs["t1"] = rev
 	aw.mu.Unlock()
 	state.invalidate()
@@ -762,7 +786,7 @@ func TestSidebarCopyResumeCommandAIWorktree(t *testing.T) {
 	if err := tt.ChooseMenuItem("复制 Resume 命令"); err != nil {
 		t.Fatalf("choose copy resume command failed: %v", err)
 	}
-	want := "cd /path/to/worktree && /usr/local/bin/claude --resume sess-wt"
+	want := "cd " + resumeTestQuote(resumeTestPath("/path/to/worktree")) + " && /usr/local/bin/claude --resume sess-wt"
 	if got := tt.Clipboard(); got != want {
 		t.Fatalf("剪贴板 = %q，应为 %q", got, want)
 	}
@@ -772,6 +796,7 @@ func TestSidebarCopyResumeCommandAIWorktree(t *testing.T) {
 // 以及摘要清空 SessionID 后 agentResumeTarget 与菜单项同步禁用，不回退到旧快照。
 func TestSidebarCopyResumeCommandBinaryFallbackAndClearSession(t *testing.T) {
 	fake := NewFakeClient()
+	fake.projects[0].Path = resumeTestPath("/path/to/test")
 	fake.providerBinaryErr = errors.New("lookup failed")
 	fake.threads["p1"][0].Provider = "claude"
 	fake.threads["p1"][0].SessionID = "sess-1"
@@ -794,7 +819,7 @@ func TestSidebarCopyResumeCommandBinaryFallbackAndClearSession(t *testing.T) {
 	if err := tt.ChooseMenuItem("复制 Resume 命令"); err != nil {
 		t.Fatalf("解析失败缓存裸名后菜单项仍应可用: %v", err)
 	}
-	want := "cd /path/to/test && claude --resume sess-1"
+	want := "cd " + resumeTestQuote(resumeTestPath("/path/to/test")) + " && claude --resume sess-1"
 	if got := tt.Clipboard(); got != want {
 		t.Fatalf("剪贴板 = %q，应为 %q", got, want)
 	}

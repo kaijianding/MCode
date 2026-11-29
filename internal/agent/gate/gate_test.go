@@ -740,6 +740,16 @@ func TestOnlyReadsRelaxations(t *testing.T) {
 				t.Errorf("windows Check(%q) = %+v, want Ask/credential", cmd, got)
 			}
 		}
+		// 引号外的反斜杠在 Windows 上是路径分隔符，真实凭证路径不能被正则转义的修正放宽。
+		if runtime.GOOS == "windows" {
+			for _, cmd := range []string{`cat C:\Users\me\proj\.env`, `cat .\.env`, `type proj\.env`} {
+				args, _ := json.Marshal(map[string]string{"command": cmd})
+				got := Check(Input{Mode: harness.ModeAuto, ToolName: "bash", Args: args, WorkDir: work})
+				if got.Action != Ask || got.Request.Sensitive != "credential" {
+					t.Errorf("windows Check(%q) = %+v, want Ask/credential", cmd, got)
+				}
+			}
+		}
 		currentOS = origOS
 	})
 

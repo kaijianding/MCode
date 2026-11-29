@@ -9,11 +9,11 @@ import (
 )
 
 func TestRedirectCrashOutput(t *testing.T) {
+	crashPath := filepath.Join(t.TempDir(), crashLogFileName)
+	// Cleanup 后进先出：重置必须在删除临时目录之前执行，否则运行时仍持有 crash.log。
 	t.Cleanup(func() {
 		_ = debug.SetCrashOutput(nil, debug.CrashOptions{})
 	})
-
-	crashPath := filepath.Join(t.TempDir(), crashLogFileName)
 	if err := redirectCrashOutput(crashPath); err != nil {
 		t.Fatalf("redirectCrashOutput(%q) returned unexpected error: %v", crashPath, err)
 	}

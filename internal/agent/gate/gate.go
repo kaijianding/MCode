@@ -1402,6 +1402,46 @@ func controlPlaneTarget(in Input, dirs []string, inside bool, wd, realWD, target
 var procEnviron = regexp.MustCompile(`/proc/(self|[0-9]+)/environ\b`)
 var envFile = regexp.MustCompile(`(^|[\\/\s"'` + "`" + `={}])\.env(\.[^\s\\/'"` + "`" + `=;:,&|{}]+)?`)
 
+// maskQuotedEnvEscapes 把引号内 \.env 的反斜杠换成 NUL，避免 Git Bash 里的正则转义
+// （rg "process\.env"）在 Windows 上被 ToSlash 当成路径分隔符。引号外的反斜杠保持原样，
+// Windows 上仍是路径分隔符；引号内已有路径特征（盘符、~/、/、.\、..\ 或含空格）的也保持原样。
+func maskQuotedEnvEscapes(text string) string {
+	if !strings.Contains(text, `\.env`) {
+		return text
+	}
+	var b strings.Builder
+	b.Grow(len(text))
+	var quote byte
+	start := 0
+	for i := 0; i < len(text); i++ {
+		c := text[i]
+		if quote != 0 && c == quote {
+			quote = 0
+			b.WriteByte(c)
+			continue
+		}
+		if quote != 0 {
+			if c == '\\' && i > 0 && isEnvNameByte(text[i-1]) && strings.HasPrefix(text[i+1:], ".env") && !quotedPathLike(text[start:i]) {
+				b.WriteByte(0)
+				continue
+			}
+			b.WriteByte(c)
+			continue
+		}
+		if c == '\'' || c == '"' {
+			quote = c
+			start = i + 1
+		}
+		b.WriteByte(c)
+	}
+	return b.String()
+}
+
+// quotedPathLike 判断引号内已出现的片段是否带路径特征。
+func quotedPathLike(prefix string) bool {
+	return strings.ContainsAny(prefix, ":~/ \t") || strings.HasPrefix(prefix, ".")
+}
+
 // mcodeConfigJSON 判断 text 是否指向 mcode 数据目录下的 JSON 配置文件。
 func mcodeConfigJSON(text, home string) bool {
 	text = filepath.ToSlash(text)
@@ -1437,7 +1477,7 @@ func mcodeConfigJSON(text, home string) bool {
 func credential(text, project string, insideRoots []string) bool {
 	home, _ := os.UserHomeDir()
 	original := text
-	text = filepath.ToSlash(normalizeHome(text))
+	text = filepath.ToSlash(normalizeHome(maskQuotedEnvEscapes(text)))
 	for _, s := range []string{"~/.ssh/", "/.ssh/", "id_rsa", "id_ed25519", "~/.aws/", "~/.config/gcloud", "~/.docker/config.json", "~/.kube/config", "~/.netrc", "~/.pi/agent/auth.json", "~/.mcode/config.json", "~/.ssh", "~/.aws"} {
 		if strings.Contains(original, s) || strings.Contains(text, s) {
 			return true

@@ -2506,7 +2506,7 @@ func TestAgyCancelWaitsForPrompt(t *testing.T) {
 				t.Fatalf("permission outcome = %v", outcome)
 			}
 			if !resident {
-				if len(f.h.ProcessRootPIDs(turn.ThreadID)) != 0 || syscall.Kill(pid, 0) == nil {
+				if len(f.h.ProcessRootPIDs(turn.ThreadID)) != 0 || testProcessAlive(pid) {
 					t.Fatal("non-resident process leaked")
 				}
 				return
@@ -2568,7 +2568,7 @@ func TestAgyCancelKillsAfterTimeout(t *testing.T) {
 			if len(featureParams(f.messages(t), "session/cancel")) != 1 {
 				t.Fatal("agent did not receive exactly one session/cancel")
 			}
-			if f.h.HasResidentProcess(f.turn.ThreadID) || len(f.h.ProcessRootPIDs(f.turn.ThreadID)) != 0 || syscall.Kill(pid, 0) == nil {
+			if f.h.HasResidentProcess(f.turn.ThreadID) || len(f.h.ProcessRootPIDs(f.turn.ThreadID)) != 0 || testProcessAlive(pid) {
 				t.Fatal("agent process was not reaped")
 			}
 		})
@@ -3256,7 +3256,7 @@ func TestACPHoldBackgroundTasks(t *testing.T) {
 				}
 			}
 			roots := f.h.ProcessRootPIDs(f.turn.ThreadID)
-			if len(roots) != 1 || syscall.Kill(roots[0], 0) != nil {
+			if len(roots) != 1 || !testProcessAlive(roots[0]) {
 				t.Fatalf("常驻进程已退出: %v", roots)
 			}
 			if got := len(featureParams(f.messages(t), "session/close")); got != 0 {
@@ -3276,7 +3276,7 @@ func TestACPHoldBackgroundTasks(t *testing.T) {
 			}
 			timer.Stop()
 			f.h.EvictThread(f.turn.ThreadID)
-			if syscall.Kill(roots[0], 0) == nil || len(f.h.ProcessRootPIDs(f.turn.ThreadID)) != 0 || f.h.HasUnsolicitedOutput(f.turn.ThreadID) {
+			if testProcessAlive(roots[0]) || len(f.h.ProcessRootPIDs(f.turn.ThreadID)) != 0 || f.h.HasUnsolicitedOutput(f.turn.ThreadID) {
 				t.Fatal("驱逐后进程或后台任务状态未清理")
 			}
 		})
@@ -3401,7 +3401,7 @@ func TestACPHoldAttachContinues(t *testing.T) {
 	if prompts[0]["sessionId"] != prompts[1]["sessionId"] || prompts[1]["prompt"].([]any)[0].(map[string]any)["text"] != "后台任务已结束，请根据结果继续。" {
 		t.Fatalf("Attach prompt = %v", prompts[1])
 	}
-	if syscall.Kill(roots[0], 0) == nil || f.h.HasUnsolicitedOutput(f.turn.ThreadID) {
+	if testProcessAlive(roots[0]) || f.h.HasUnsolicitedOutput(f.turn.ThreadID) {
 		t.Fatal("所有任务完成后进程或待上报状态未清理")
 	}
 	if events := f.run(t, attach); len(events) != 0 {
@@ -3434,7 +3434,7 @@ func TestACPHoldNormalReuseAndFailure(t *testing.T) {
 				t.Fatalf("unexpected error = %v", err)
 			}
 			messages := f.messages(t)
-			if len(featureParams(messages, "initialize")) != 1 || len(featureParams(messages, "session/prompt")) != 2 || syscall.Kill(roots[0], 0) == nil {
+			if len(featureParams(messages, "initialize")) != 1 || len(featureParams(messages, "session/prompt")) != 2 || testProcessAlive(roots[0]) {
 				t.Fatalf("复用或失败回收错误: %v", messages)
 			}
 		})
@@ -3464,7 +3464,7 @@ func TestACPHoldProcessExitAndAttachRecovery(t *testing.T) {
 		return len(f.h.finishedTasks[f.turn.ThreadID]) == 2
 	})
 	roots := f.h.ProcessRootPIDs(f.turn.ThreadID)
-	if err := syscall.Kill(roots[0], syscall.SIGKILL); err != nil {
+	if err := testKillProcess(roots[0]); err != nil {
 		t.Fatal(err)
 	}
 	waitACPHold(t, func() bool { return len(exits) > 0 })
@@ -3907,7 +3907,7 @@ func TestACPHoldAgyRecords(t *testing.T) {
 		t.Fatalf("后台任务开始未先于工具结束: %v", events)
 	}
 	roots := f.h.ProcessRootPIDs(f.turn.ThreadID)
-	if len(roots) != 1 || syscall.Kill(roots[0], 0) != nil || len(featureParams(f.messages(t), "session/close")) != 0 {
+	if len(roots) != 1 || !testProcessAlive(roots[0]) || len(featureParams(f.messages(t), "session/close")) != 0 {
 		t.Fatal("轮末未保留后台任务进程")
 	}
 	f.complete(t, 1, "finished")
@@ -3921,7 +3921,7 @@ func TestACPHoldAgyRecords(t *testing.T) {
 	if len(attachEvents) < 1 || attachEvents[0].Type != harness.EventBackgroundTaskEnd || attachEvents[0].TaskID != fakeHoldSession+"/task-1" || attachEvents[0].TaskStatus != "completed" {
 		t.Fatalf("Attach 结束事件 = %v", attachEvents)
 	}
-	if syscall.Kill(roots[0], 0) == nil {
+	if testProcessAlive(roots[0]) {
 		t.Fatal("Attach 完成后常驻进程仍存活")
 	}
 }
@@ -3974,7 +3974,7 @@ func TestACPHoldClose(t *testing.T) {
 	if err := fixture.h.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if len(fixture.h.ProcessRootPIDs(threadID)) != 0 || fixture.h.HasResidentProcess(threadID) || syscall.Kill(roots[0], 0) == nil {
+	if len(fixture.h.ProcessRootPIDs(threadID)) != 0 || fixture.h.HasResidentProcess(threadID) || testProcessAlive(roots[0]) {
 		t.Fatal("Close 返回时 ACP 进程尚未退出")
 	}
 	if fixture.h.HasUnsolicitedOutput(threadID) {

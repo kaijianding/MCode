@@ -452,6 +452,11 @@ func TestMissingLocalLinkColor(t *testing.T) {
 	missingRel := "internal/ui/missing.go:12"
 	existRel := "exist_rel.go:12"
 	notDirChild := filepath.Join(existFile, "child.go")
+	if runtime.GOOS == "windows" {
+		// Windows 把普通文件当目录会得到 ERROR_PATH_NOT_FOUND（IsNotExist），
+		// 用非法文件名让 stat 返回非 ErrNotExist 的错误，继续验证同一分支。
+		notDirChild = filepath.Join(dir, "bad*name.go")
+	}
 
 	waitLookup := func(dest, baseDir string) bool {
 		t.Helper()

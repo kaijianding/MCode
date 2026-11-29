@@ -2,11 +2,14 @@ package mcodeui
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -146,6 +149,12 @@ func TestExportThreadAtomicNoPartialRead(t *testing.T) {
 				data, err := os.ReadFile(out)
 				if err != nil {
 					if os.IsNotExist(err) {
+						continue
+					}
+					// Windows 在原子替换的一瞬打开目标会得到 ERROR_SHARING_VIOLATION（32），
+					// 这是并发读的瞬时冲突，不是半截内容；重试即可，内容完整性仍由下面的断言保证。
+					if runtime.GOOS == "windows" && errors.Is(err, syscall.Errno(32)) {
+						time.Sleep(time.Millisecond)
 						continue
 					}
 					errCh <- fmt.Errorf("unexpected read error: %w", err)
