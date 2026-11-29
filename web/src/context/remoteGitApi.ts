@@ -12,6 +12,7 @@ import type {
   RemoteGitPRComment,
   RemoteGitPRCreateURLResult,
   RemoteGitPRDetail,
+  RemoteGitPRListParams,
   RemoteGitPRListResult,
   RemoteGitPRMergeFlowParams,
   RemoteGitPRMergeFlowResult,
@@ -26,6 +27,15 @@ import type {
   RemoteGitWriteActionResult
 } from '../types/generated';
 
+export type RemoteGitPRView = NonNullable<RemoteGitPRListParams['view']>;
+export type RemoteGitPRState = NonNullable<RemoteGitPRListParams['state']>;
+
+export interface FetchGitPRListOptions {
+  limit?: number;
+  view?: RemoteGitPRView;
+  state?: RemoteGitPRState;
+}
+
 export type {
   RemoteGitChangedFile,
   RemoteGitChangedFilesResult,
@@ -35,6 +45,7 @@ export type {
   RemoteGitPRComment,
   RemoteGitPRCreateURLResult,
   RemoteGitPRDetail,
+  RemoteGitPRListParams,
   RemoteGitPRListResult,
   RemoteGitPRMergeFlowParams,
   RemoteGitPRMergeFlowResult,
@@ -181,9 +192,13 @@ export async function dropGitStash(
 export async function fetchGitPRList(
   call: GitExtCaller,
   threadID: string,
-  limit?: number
+  opts?: FetchGitPRListOptions
 ): Promise<RemoteGitPRListResult> {
-  return call<RemoteGitPRListResult>(GIT_EXT_METHODS.prList, { threadID, limit });
+  const params: RemoteGitPRListParams = { threadID };
+  if (opts?.limit !== undefined) params.limit = opts.limit;
+  if (opts?.view) params.view = opts.view;
+  if (opts?.state) params.state = opts.state;
+  return call<RemoteGitPRListResult>(GIT_EXT_METHODS.prList, params);
 }
 
 /** 读取单条 PR/MR 的详情。 */

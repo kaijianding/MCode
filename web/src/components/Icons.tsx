@@ -315,3 +315,9 @@ export const GitPullRequestIcon: React.FC<IconProps> = ({ className = 'w-4 h-4' 
     <path d="m15 3.75-2.25 2.25L15 8.25" />
   </svg>
 );
+
+export const FunnelIcon: React.FC<IconProps> = ({ className = 'w-4 h-4' }) => (
+  <svg className={className} fill="none" viewBox="0 0 24 24" strokeWidth="1.8" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round">
+    <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3" />
+  </svg>
+);

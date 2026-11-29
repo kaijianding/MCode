@@ -7,15 +7,45 @@ import {
   fetchGitPRDetail,
   fetchGitPRList,
   startGitPRReview,
+  type FetchGitPRListOptions,
   type RemoteGitPRDetail,
-  type RemoteGitPRSummary
+  type RemoteGitPRState,
+  type RemoteGitPRSummary,
+  type RemoteGitPRView
 } from '../context/remoteGitApi';
 import { useRemoteCall } from '../context/useRemoteCall';
 import { moveTargetProjects } from '../utils/builtinProjects';
 import { GitPRDetailView, GitPRListRow } from './GitPRPanel';
-import { ArrowPathIcon, ExclamationTriangleIcon, GitPullRequestIcon } from './Icons';
+import {
+  ArrowPathIcon,
+  ExclamationTriangleIcon,
+  FunnelIcon,
+  GitPullRequestIcon,
+  SearchIcon,
+  XMarkIcon
+} from './Icons';
+import {
+  EMPTY_PR_LOCAL_FILTERS,
+  activeFilterCount,
+  filterPRs,
+  prFilterOptions,
+  type PRLocalFilters
+} from './prFilters';
+import { SheetFrame } from './sheet/SheetFrame';
 
 const PR_WIDE_QUERY = '(min-width: 768px)';
+
+const PR_VIEW_OPTIONS: ReadonlyArray<{ id: RemoteGitPRView; label: string }> = [
+  { id: 'mine', label: '我创建的' },
+  { id: 'review', label: '待我评审' },
+  { id: 'all', label: '全部开放' }
+];
+
+const PR_STATE_OPTIONS: ReadonlyArray<{ id: RemoteGitPRState; label: string }> = [
+  { id: 'open', label: '开放' },
+  { id: 'merged', label: '已合并' },
+  { id: 'closed', label: '已关闭' }
+];
 
 function readIsWidePR(): boolean {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
@@ -40,6 +70,49 @@ export interface PRViewProps {
   onSelectPR?: (number: number | null, options?: { replace?: boolean }) => void;
   onOpenThread?: (threadID: string, message?: string) => void;
 }
+
+interface FilterOptionGroupProps {
+  label: string;
+  options: readonly string[];
+  value: string;
+  onChange: (next: string) => void;
+}
+
+const FilterOptionGroup: React.FC<FilterOptionGroupProps> = ({ label, options, value, onChange }) => (
+  <div className="space-y-2">
+    <div className="text-mc-caption font-semibold text-mc-text-tertiary">{label}</div>
+    <div role="radiogroup" aria-label={label} className="flex flex-wrap gap-2">
+      <button
+        type="button"
+        role="radio"
+        aria-checked={value === ''}
+        onClick={() => onChange('')}
+        className={`filter-chip touch-hit-44 transition-colors duration-[var(--mc-dur-fast)] motion-reduce:transition-none ${
+          value === '' ? 'filter-chip--active' : ''
+        }`}
+      >
+        <span>全部</span>
+      </button>
+      {options.map((option) => {
+        const selected = value === option;
+        return (
+          <button
+            key={option}
+            type="button"
+            role="radio"
+            aria-checked={selected}
+            onClick={() => onChange(selected ? '' : option)}
+            className={`filter-chip touch-hit-44 max-w-full transition-colors duration-[var(--mc-dur-fast)] motion-reduce:transition-none ${
+              selected ? 'filter-chip--active' : ''
+            }`}
+          >
+            <span className="truncate">{option}</span>
+          </button>
+        );
+      })}
+    </div>
+  </div>
+);
 
 export const PRView: React.FC<PRViewProps> = ({ initialNumber = null, onSelectPR, onOpenThread }) => {
   const { projects, selectedProjectID, threads, currentThread, connectionState, loadThreads } = useRemote();
@@ -87,6 +160,17 @@ export const PRView: React.FC<PRViewProps> = ({ initialNumber = null, onSelectPR
   const [reviewError, setReviewError] = useState<string | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
 
+  // requestedView 未指定时由服务端按账号角色返回默认视图（resolvedView）
+  const [requestedView, setRequestedView] = useState<RemoteGitPRView | undefined>(undefined);
+  const [resolvedView, setResolvedView] = useState<RemoteGitPRView | null>(null);
+  const [prState, setPrState] = useState<RemoteGitPRState>('open');
+  const [stateExplicit, setStateExplicit] = useState(false);
+  const [query, setQuery] = useState('');
+  const [filters, setFilters] = useState<PRLocalFilters>(EMPTY_PR_LOCAL_FILTERS);
+  const [filterOpen, setFilterOpen] = useState(false);
+
+  const activeView = requestedView ?? resolvedView;
+
   const reqIdRef = useRef(0);
   const detailReqIdRef = useRef(0);
   const reviewReqIdRef = useRef(0);
@@ -106,11 +190,18 @@ export const PRView: React.FC<PRViewProps> = ({ initialNumber = null, onSelectPR
     setSelectedNumber(initialNumber ?? null);
   }, [initialNumber]);
 
-  // 切换项目时重置当前列表与选中态
+  // 切换项目时重置视图、筛选与选中态
   const prevProjectRef = useRef(effectiveProjectID);
   useEffect(() => {
     if (prevProjectRef.current === effectiveProjectID) return;
     prevProjectRef.current = effectiveProjectID;
+    setRequestedView(undefined);
+    setResolvedView(null);
+    setPrState('open');
+    setStateExplicit(false);
+    setQuery('');
+    setFilters(EMPTY_PR_LOCAL_FILTERS);
+    setFilterOpen(false);
     setSelectedNumber(null);
     setDetails({});
     setDetailError(null);
@@ -130,9 +221,14 @@ export const PRView: React.FC<PRViewProps> = ({ initialNumber = null, onSelectPR
     setLoading(true);
     setLoadError(null);
 
-    void fetchGitPRList(call, targetThreadID)
+    const listOpts: FetchGitPRListOptions = {};
+    if (requestedView) listOpts.view = requestedView;
+    if (stateExplicit || requestedView) listOpts.state = prState;
+
+    void fetchGitPRList(call, targetThreadID, listOpts)
       .then((result) => {
         if (!mountedRef.current || reqId !== reqIdRef.current) return;
+        setResolvedView(result.view);
         setItems(result.items);
         setDetails({});
         setDetailError(null);
@@ -148,16 +244,24 @@ export const PRView: React.FC<PRViewProps> = ({ initialNumber = null, onSelectPR
           setLoading(false);
         }
       });
-  }, [call, canPR, connectionState, reloadToken, targetThreadID]);
+  }, [call, canPR, connectionState, prState, reloadToken, requestedView, stateExplicit, targetThreadID]);
 
-  // 宽屏下默认选中第一条 PR，方便右侧直接展示详情
+  const filterOptions = useMemo(() => prFilterOptions(items), [items]);
+  const filteredItems = useMemo(
+    () => filterPRs(items, { query, ...filters }),
+    [filters, items, query]
+  );
+  const filterCount = useMemo(() => activeFilterCount(filters, prState), [filters, prState]);
+  const hasAnyFilterOrQuery = query.trim() !== '' || filterCount > 0;
+
+  // 宽屏下默认选中第一条符合条件的 PR，方便右侧直接展示详情
   useEffect(() => {
-    if (!isWide || items.length === 0) return;
-    if (selectedNumber !== null && items.some((item) => item.number === selectedNumber)) {
+    if (!isWide || filteredItems.length === 0) return;
+    if (selectedNumber !== null && filteredItems.some((item) => item.number === selectedNumber)) {
       return;
     }
-    setSelectedNumber(items[0].number);
-  }, [isWide, items, selectedNumber]);
+    setSelectedNumber(filteredItems[0].number);
+  }, [filteredItems, isWide, selectedNumber]);
 
   const loadDetail = useCallback(
     async (prNumber: number) => {
@@ -188,6 +292,42 @@ export const PRView: React.FC<PRViewProps> = ({ initialNumber = null, onSelectPR
     if (details[selectedNumber]) return;
     void loadDetail(selectedNumber);
   }, [canPRDetail, connectionState, details, loadDetail, selectedNumber, targetThreadID]);
+
+  const handleSelectView = useCallback(
+    (nextView: RemoteGitPRView) => {
+      if (nextView === activeView && requestedView !== undefined) return;
+      setRequestedView(nextView);
+    },
+    [activeView, requestedView]
+  );
+
+  const handleChangeState = useCallback(
+    (nextState: RemoteGitPRState) => {
+      if (nextState === prState) return;
+      if (requestedView === undefined && resolvedView) {
+        setRequestedView(resolvedView);
+      }
+      setStateExplicit(true);
+      setPrState(nextState);
+    },
+    [prState, requestedView, resolvedView]
+  );
+
+  const handleClearSecondaryFilters = useCallback(() => {
+    setFilters(EMPTY_PR_LOCAL_FILTERS);
+    if (prState !== 'open') {
+      if (requestedView === undefined && resolvedView) {
+        setRequestedView(resolvedView);
+      }
+      setStateExplicit(true);
+      setPrState('open');
+    }
+  }, [prState, requestedView, resolvedView]);
+
+  const handleClearAllFilters = useCallback(() => {
+    setQuery('');
+    handleClearSecondaryFilters();
+  }, [handleClearSecondaryFilters]);
 
   const handleSelectItem = useCallback(
     (item: RemoteGitPRSummary) => {
@@ -282,7 +422,7 @@ export const PRView: React.FC<PRViewProps> = ({ initialNumber = null, onSelectPR
       {projectSwitcher}
       <div className="flex items-center justify-between gap-2 px-3 py-2 border-b border-mc-hairline shrink-0">
         <span className="text-mc-footnote text-mc-text-secondary">
-          {loading ? '正在读取...' : `共 ${items.length} 条`}
+          {loading ? '正在读取...' : `共 ${filteredItems.length} 条`}
         </span>
         <button
           type="button"
@@ -294,6 +434,92 @@ export const PRView: React.FC<PRViewProps> = ({ initialNumber = null, onSelectPR
         >
           <ArrowPathIcon className="w-4 h-4" />
         </button>
+      </div>
+
+      <div className="px-3 py-2 border-b border-mc-hairline space-y-2 shrink-0">
+        <div className="view-switch w-full" role="tablist" aria-label="PR 视图">
+          {PR_VIEW_OPTIONS.map((option) => {
+            const selected = activeView === option.id;
+            return (
+              <button
+                key={option.id}
+                type="button"
+                role="tab"
+                aria-selected={selected}
+                onClick={() => handleSelectView(option.id)}
+                className={`view-switch__item flex-1 justify-center min-w-0 touch-hit-44 transition-colors duration-[var(--mc-dur-snap)] motion-reduce:transition-none ${
+                  selected ? 'view-switch__item--active' : ''
+                }`}
+              >
+                <span className="truncate">{option.label}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="flex items-center gap-2 min-w-0">
+          <div className="search-field flex-1 min-w-0">
+            <SearchIcon className="h-4 w-4 shrink-0 text-mc-text-secondary" aria-hidden="true" />
+            <input
+              type="search"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Escape' && query) {
+                  setQuery('');
+                }
+              }}
+              placeholder="搜索标题或 #编号"
+              aria-label="搜索 PR"
+              className="text-base sm:text-sm"
+              enterKeyHint="search"
+              autoComplete="off"
+            />
+            {query && (
+              <button
+                type="button"
+                className="search-field__clear touch-hit-44"
+                aria-label="清除搜索"
+                onClick={() => setQuery('')}
+              >
+                <XMarkIcon className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={() => setFilterOpen(true)}
+              aria-expanded={filterOpen}
+              aria-haspopup="dialog"
+              className={`inline-flex items-center justify-center gap-1.5 min-h-[42px] px-3 rounded-[11px] border text-mc-footnote font-semibold transition-colors duration-[var(--mc-dur-snap)] motion-reduce:transition-none shrink-0 ${
+                filterCount > 0
+                  ? 'border-[color-mix(in_srgb,var(--primary)_35%,var(--border))] bg-[color-mix(in_srgb,var(--primary)_11%,transparent)] text-[var(--primary)]'
+                  : 'border-[var(--border)] bg-[var(--card)] text-[var(--foreground-muted)] hover:bg-mc-overlay-hover hover:text-[var(--foreground)]'
+              }`}
+            >
+              <FunnelIcon className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span>筛选</span>
+              {filterCount > 0 && (
+                <span className="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-[var(--primary)] text-white text-[11px] font-semibold leading-none">
+                  {filterCount}
+                </span>
+              )}
+            </button>
+            {filterCount > 0 && (
+              <button
+                type="button"
+                onClick={handleClearSecondaryFilters}
+                aria-label="清除筛选"
+                title="清除筛选"
+                className="inline-flex items-center justify-center min-w-[36px] min-h-[42px] touch-hit-44 rounded-[11px] border border-[var(--border)] bg-[var(--card)] text-mc-text-secondary hover:bg-mc-overlay-hover hover:text-mc-text-primary transition-colors duration-[var(--mc-dur-snap)] motion-reduce:transition-none shrink-0"
+              >
+                <XMarkIcon className="w-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+        </div>
       </div>
 
       <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain p-2 space-y-1">
@@ -326,13 +552,30 @@ export const PRView: React.FC<PRViewProps> = ({ initialNumber = null, onSelectPR
             <span className="loading-spinner mb-1" />
             <h2>正在读取 PR/MR</h2>
           </div>
-        ) : !loadError && items.length === 0 ? (
-          <div className="empty-state">
-            <h2>没有开放的 PR/MR</h2>
-          </div>
+        ) : !loadError && filteredItems.length === 0 ? (
+          hasAnyFilterOrQuery ? (
+            <div className="empty-state">
+              <p className="text-mc-body text-mc-text-secondary">没有符合筛选条件的 PR/MR</p>
+              <button
+                type="button"
+                onClick={handleClearAllFilters}
+                className="primary-button touch-hit-44"
+              >
+                清除筛选
+              </button>
+            </div>
+          ) : activeView === 'review' ? (
+            <div className="empty-state">
+              <p className="text-mc-body text-mc-text-secondary">没有待你评审的 PR/MR</p>
+            </div>
+          ) : (
+            <div className="empty-state">
+              <h2>没有开放的 PR/MR</h2>
+            </div>
+          )
         ) : (
           <ul className="space-y-1">
-            {items.map((item) => (
+            {filteredItems.map((item) => (
               <li key={item.number}>
                 <GitPRListRow
                   item={item}
@@ -347,66 +590,182 @@ export const PRView: React.FC<PRViewProps> = ({ initialNumber = null, onSelectPR
     </div>
   );
 
+  const filterSheet = filterOpen ? (
+    <SheetFrame
+      onRequestClose={() => setFilterOpen(false)}
+      size="panel"
+      labelledBy="pr-filter-sheet-title"
+    >
+      <div className="sheet-handle shrink-0" aria-hidden="true" />
+      <div className="flex items-center justify-between gap-2 pb-3 border-b border-mc-hairline shrink-0">
+        <h2 id="pr-filter-sheet-title" className="text-mc-title font-semibold text-mc-text-primary">
+          筛选条件
+        </h2>
+        <div className="flex items-center gap-1 shrink-0">
+          <button
+            type="button"
+            onClick={handleClearSecondaryFilters}
+            disabled={filterCount === 0}
+            className="min-h-[44px] px-2.5 rounded-lg text-mc-footnote font-medium text-mc-text-secondary hover:bg-mc-overlay-hover hover:text-mc-text-primary disabled:opacity-40 transition-colors motion-reduce:transition-none"
+          >
+            清除筛选
+          </button>
+          <button
+            type="button"
+            onClick={() => setFilterOpen(false)}
+            aria-label="关闭筛选"
+            className="icon-button"
+          >
+            <XMarkIcon className="w-4 h-4" />
+          </button>
+        </div>
+      </div>
+
+      <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden py-4 space-y-5">
+        <div className="space-y-2">
+          <div className="text-mc-caption font-semibold text-mc-text-tertiary">状态</div>
+          <div role="radiogroup" aria-label="状态" className="flex flex-wrap gap-2">
+            {PR_STATE_OPTIONS.map((option) => {
+              const selected = prState === option.id;
+              return (
+                <button
+                  key={option.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  onClick={() => handleChangeState(option.id)}
+                  className={`filter-chip touch-hit-44 transition-colors duration-[var(--mc-dur-fast)] motion-reduce:transition-none ${
+                    selected ? 'filter-chip--active' : ''
+                  }`}
+                >
+                  <span>{option.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <FilterOptionGroup
+          label="作者"
+          options={filterOptions.authors}
+          value={filters.author}
+          onChange={(author) => setFilters((prev) => ({ ...prev, author }))}
+        />
+
+        <FilterOptionGroup
+          label="标签"
+          options={filterOptions.labels}
+          value={filters.label}
+          onChange={(label) => setFilters((prev) => ({ ...prev, label }))}
+        />
+
+        <FilterOptionGroup
+          label="目标分支"
+          options={filterOptions.bases}
+          value={filters.base}
+          onChange={(base) => setFilters((prev) => ({ ...prev, base }))}
+        />
+
+        <div className="pt-2 border-t border-mc-hairline">
+          <button
+            type="button"
+            role="switch"
+            aria-checked={filters.hideDraft}
+            onClick={() => setFilters((prev) => ({ ...prev, hideDraft: !prev.hideDraft }))}
+            className="w-full min-h-[44px] flex items-center justify-between gap-3 px-1 rounded-lg text-left hover:bg-mc-overlay-hover transition-colors motion-reduce:transition-none"
+          >
+            <span className="text-mc-body font-medium text-mc-text-primary">隐藏草稿</span>
+            <span
+              className={`settings-switch motion-reduce:transition-none${filters.hideDraft ? ' is-on' : ''}`}
+              aria-hidden="true"
+            >
+              <span className="settings-switch-knob motion-reduce:transition-none" />
+            </span>
+          </button>
+        </div>
+      </div>
+
+      <div className="pt-3 border-t border-mc-hairline shrink-0">
+        <button
+          type="button"
+          onClick={() => setFilterOpen(false)}
+          className="primary-button primary-button--wide touch-hit-44"
+        >
+          完成
+        </button>
+      </div>
+    </SheetFrame>
+  ) : null;
+
   if (isWide) {
     return (
-      <div className="flex flex-1 min-h-0 overflow-hidden bg-screen">
-        <aside className="w-[320px] lg:w-[360px] shrink-0 border-r border-mc-hairline flex flex-col min-h-0 bg-mc-surface-main">
-          {listPane}
-        </aside>
-        <section className="flex-1 min-w-0 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain px-6 py-5">
-          {selectedNumber !== null ? (
-            <div className="max-w-3xl">
-              <GitPRDetailView
-                number={selectedNumber}
-                summary={selectedSummary}
-                detail={activeDetail}
-                loading={detailLoading === selectedNumber}
-                error={detailError}
-                onRetry={() => void loadDetail(selectedNumber)}
-                canStartReview={canStartReview}
-                startingReview={startingReviewNumber === selectedNumber}
-                reviewDisabled={!targetThreadID || connectionState !== 'connected'}
-                reviewError={reviewError}
-                onStartReview={() => void handleStartReview()}
-              />
-            </div>
-          ) : (
-            <div className="empty-state h-full">
-              <div className="empty-state__icon">
-                <GitPullRequestIcon className="h-6 w-6" aria-hidden="true" />
+      <>
+        <div className="flex flex-1 min-h-0 overflow-hidden bg-screen">
+          <aside className="w-[320px] lg:w-[360px] shrink-0 border-r border-mc-hairline flex flex-col min-h-0 bg-mc-surface-main">
+            {listPane}
+          </aside>
+          <section className="flex-1 min-w-0 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain px-6 py-5">
+            {selectedNumber !== null ? (
+              <div className="max-w-3xl">
+                <GitPRDetailView
+                  number={selectedNumber}
+                  summary={selectedSummary}
+                  detail={activeDetail}
+                  loading={detailLoading === selectedNumber}
+                  error={detailError}
+                  onRetry={() => void loadDetail(selectedNumber)}
+                  canStartReview={canStartReview}
+                  startingReview={startingReviewNumber === selectedNumber}
+                  reviewDisabled={!targetThreadID || connectionState !== 'connected'}
+                  reviewError={reviewError}
+                  onStartReview={() => void handleStartReview()}
+                />
               </div>
-              <h2>{items.length > 0 ? '选择左侧 PR 查看详情' : '没有开放的 PR/MR'}</h2>
-            </div>
-          )}
-        </section>
-      </div>
+            ) : (
+              <div className="empty-state h-full">
+                <div className="empty-state__icon">
+                  <GitPullRequestIcon className="h-6 w-6" aria-hidden="true" />
+                </div>
+                <h2>{filteredItems.length > 0 ? '选择左侧 PR 查看详情' : '没有开放的 PR/MR'}</h2>
+              </div>
+            )}
+          </section>
+        </div>
+        {filterSheet}
+      </>
     );
   }
 
   if (selectedNumber !== null) {
     return (
-      <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain px-4 py-3 pb-[calc(20px+var(--sab))]">
-        <GitPRDetailView
-          number={selectedNumber}
-          summary={selectedSummary}
-          detail={activeDetail}
-          loading={detailLoading === selectedNumber}
-          error={detailError}
-          onRetry={() => void loadDetail(selectedNumber)}
-          onBack={handleBack}
-          canStartReview={canStartReview}
-          startingReview={startingReviewNumber === selectedNumber}
-          reviewDisabled={!targetThreadID || connectionState !== 'connected'}
-          reviewError={reviewError}
-          onStartReview={() => void handleStartReview()}
-        />
-      </div>
+      <>
+        <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain px-4 py-3 pb-[calc(20px+var(--sab))]">
+          <GitPRDetailView
+            number={selectedNumber}
+            summary={selectedSummary}
+            detail={activeDetail}
+            loading={detailLoading === selectedNumber}
+            error={detailError}
+            onRetry={() => void loadDetail(selectedNumber)}
+            onBack={handleBack}
+            canStartReview={canStartReview}
+            startingReview={startingReviewNumber === selectedNumber}
+            reviewDisabled={!targetThreadID || connectionState !== 'connected'}
+            reviewError={reviewError}
+            onStartReview={() => void handleStartReview()}
+          />
+        </div>
+        {filterSheet}
+      </>
     );
   }
 
   return (
-    <div key="pr-list" className="pr-view-enter flex flex-1 min-h-0 flex-col overflow-hidden">
-      {listPane}
-    </div>
+    <>
+      <div key="pr-list" className="pr-view-enter flex flex-1 min-h-0 flex-col overflow-hidden">
+        {listPane}
+      </div>
+      {filterSheet}
+    </>
   );
 };

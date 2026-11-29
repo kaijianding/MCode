@@ -656,7 +656,7 @@ export const GitPRPanel: React.FC<GitPRPanelProps> = ({
     setLoading(true);
     setLoadError(null);
 
-    void fetchGitPRList(call, threadID)
+    void fetchGitPRList(call, threadID, { view: 'all' })
       .then((result) => {
         if (!mountedRef.current || reqId !== reqIdRef.current) return;
         setItems(result.items);

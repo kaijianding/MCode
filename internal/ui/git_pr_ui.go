@@ -51,6 +51,11 @@ type gitPRCheckoutClient interface {
 	GitPRCheckoutWorktree(ctx context.Context, threadID string, number int, head string, crossRepo bool) (string, error)
 }
 
+// gitPRDefaultViewClient 按当前账号在仓库中的角色返回 PR 列表默认视图。
+type gitPRDefaultViewClient interface {
+	GitPRDefaultView(ctx context.Context, threadID string) string
+}
+
 // gitPRDialogState 是 PR 弹窗的状态，按 chatState 附加（与 chatFindStates 的做法一致）。
 type gitPRDialogState struct {
 	mu sync.Mutex
@@ -58,10 +63,20 @@ type gitPRDialogState struct {
 	open     bool
 	threadID string // 列表所属会话，切换会话后弹窗作废
 
-	listLoading bool
-	listErr     string
-	prs         []git.PRSummary
-	query       string
+	listLoading  bool
+	listErr      string
+	prs          []git.PRSummary
+	query        string
+	view         string // 空值表示还没决定，拉取列表前由默认视图接口决定
+	prState      string // 空值或 "open" 表示开放，另有 "merged" / "closed"
+	filterAuthor string
+	filterLabel  string
+	filterBase   string
+	hideDraft    bool
+	filterOpen   bool
+	authorOpts   []string
+	labelOpts    []string
+	baseOpts     []string
 
 	selected          int    // 选中项编号，0 表示还没选
 	tab               string // "" 表示概览，"changes" 表示改动
@@ -150,6 +165,16 @@ func (s *chatState) openGitPRDialog() {
 	st.threadID = threadID
 	st.prs = nil
 	st.query = ""
+	st.view = ""
+	st.prState = ""
+	st.filterAuthor = ""
+	st.filterLabel = ""
+	st.filterBase = ""
+	st.hideDraft = false
+	st.filterOpen = false
+	st.authorOpts = nil
+	st.labelOpts = nil
+	st.baseOpts = nil
 	st.selected = 0
 	st.tab = ""
 	st.detail = nil
@@ -192,6 +217,16 @@ func (s *chatState) resetGitPRDialogState() {
 	st.listErr = ""
 	st.detailErr = ""
 	st.query = ""
+	st.view = ""
+	st.prState = ""
+	st.filterAuthor = ""
+	st.filterLabel = ""
+	st.filterBase = ""
+	st.hideDraft = false
+	st.filterOpen = false
+	st.authorOpts = nil
+	st.labelOpts = nil
+	st.baseOpts = nil
 	st.selected = 0
 	st.tab = ""
 	st.detail = nil
@@ -234,11 +269,38 @@ func (s *chatState) fetchGitPRList() {
 	st.listLoading = true
 	st.listSeq++
 	seq := st.listSeq
+	view := st.view
+	prState := st.prState
 	st.mu.Unlock()
 	s.invalidate()
 
 	go func() {
-		prs, err := client.GitPRList(context.Background(), threadID, git.PRListQuery{Limit: gitPRListLimit})
+		if view == "" {
+			if dvc, ok := s.client.(gitPRDefaultViewClient); ok {
+				view = dvc.GitPRDefaultView(context.Background(), threadID)
+			}
+			if view == "" {
+				view = git.PRViewAll
+			}
+			st.mu.Lock()
+			if st.listSeq != seq {
+				// 弹窗已关闭或有更新的请求：丢弃这次结果。
+				st.mu.Unlock()
+				return
+			}
+			if st.view == "" {
+				st.view = view
+			} else {
+				view = st.view
+			}
+			st.mu.Unlock()
+		}
+
+		prs, err := client.GitPRList(context.Background(), threadID, git.PRListQuery{
+			View:  view,
+			State: prState,
+			Limit: gitPRListLimit,
+		})
 		st.mu.Lock()
 		if st.listSeq != seq {
 			// 弹窗已关闭或有更新的请求：丢弃这次结果。
@@ -252,6 +314,7 @@ func (s *chatState) fetchGitPRList() {
 		} else {
 			st.prs = prs
 			st.listErr = ""
+			st.authorOpts, st.labelOpts, st.baseOpts = collectGitPRFilterOptions(prs)
 			// 刷新后选中项已不在列表里，清掉右侧详情。
 			found := false
 			for _, pr := range prs {
@@ -666,7 +729,6 @@ func renderGitPRWindow(c *ui.Context, s *chatState) {
 	st := getGitPRDialogState(s)
 	st.mu.Lock()
 	open := st.open
-	threadID := st.threadID
 	listLoading := st.listLoading
 	listErr := st.listErr
 	prs := append([]git.PRSummary(nil), st.prs...)
@@ -685,7 +747,6 @@ func renderGitPRWindow(c *ui.Context, s *chatState) {
 	}
 
 	_, winH := c.Size()
-	empty := !listLoading && listErr == "" && len(prs) == 0
 	contentH := max(0, winH-beeWindowStripHeight-2*Space5)
 
 	ui.Column(c.Key("git-pr-window-root")).
@@ -733,10 +794,6 @@ func renderGitPRWindow(c *ui.Context, s *chatState) {
 				FillWidth().
 				Padding(Space5).
 				Children(func() {
-					if empty {
-						renderGitPREmptyState(c, s, threadID)
-						return
-					}
 					ui.Row(c.Key("modal-git-pr-body")).
 						Label("PR 内容区").
 						FillWidth().
@@ -799,36 +856,27 @@ func gitPRRemoteURL(s *chatState, threadID string) string {
 	return normalizeGitRemoteURL(state.RemoteURL)
 }
 
-// filterGitPRs 按标题、#号、作者、分支对 PR 列表做不区分大小写的子串过滤。
-func filterGitPRs(prs []git.PRSummary, query string) []git.PRSummary {
-	q := strings.ToLower(strings.TrimSpace(query))
-	if q == "" {
-		return prs
-	}
-	var out []git.PRSummary
-	for _, pr := range prs {
-		if strings.Contains(strings.ToLower(pr.Title), q) ||
-			strings.Contains(fmt.Sprintf("#%d", pr.Number), q) ||
-			strings.Contains(strings.ToLower(pr.Author), q) ||
-			strings.Contains(strings.ToLower(pr.HeadBranch), q) ||
-			strings.Contains(strings.ToLower(pr.BaseBranch), q) {
-			out = append(out, pr)
-		}
-	}
-	return out
-}
-
-// renderGitPRListPane 渲染左列：搜索与新建工具栏、加载骨架/出错提示与 PR 列表。
+// renderGitPRListPane 渲染左列：三段视图切换、搜索与筛选工具栏、加载骨架/出错提示与 PR 列表。
 func renderGitPRListPane(c *ui.Context, s *chatState, prs []git.PRSummary, selected int, loading bool, errText string, contentH float32) {
-	query, threadID := "", ""
+	query, threadID, view, prState, filterAuthor, filterLabel, filterBase, hideDraft := "", "", "", "", "", "", "", false
+	var st *gitPRDialogState
 	if s != nil {
-		st := getGitPRDialogState(s)
+		st = getGitPRDialogState(s)
 		st.mu.Lock()
 		query = st.query
 		threadID = st.threadID
+		view = st.view
+		prState = st.prState
+		filterAuthor = st.filterAuthor
+		filterLabel = st.filterLabel
+		filterBase = st.filterBase
+		hideDraft = st.hideDraft
 		st.mu.Unlock()
 	}
-	listH := max(0, contentH-ControlMD-Space2)
+	activeCount := gitPRActiveFilterCount(prState, filterAuthor, filterLabel, filterBase, hideDraft)
+	hasFilterOrQuery := activeCount > 0 || strings.TrimSpace(query) != ""
+	// 顶部占两行控件（三段切换条 + 搜索筛选栏）及各自间距。
+	listH := max(0, contentH-2*ControlMD-2*Space2)
 	if errText != "" && len(prs) > 0 {
 		// 底部留出错误行的高度，避免撑出卡片。
 		listH = max(0, listH-ControlSM-Space2)
@@ -838,52 +886,7 @@ func renderGitPRListPane(c *ui.Context, s *chatState, prs []git.PRSummary, selec
 		Shrink(0).
 		Gap(Space2).
 		Children(func() {
-			ui.Row(c.Key("modal-git-pr-list-toolbar")).
-				FillWidth().
-				Gap(Space2).
-				AlignItems(ui.Center).
-				Children(func() {
-					SearchField(c, TextFieldProps{
-						Key:         "modal-git-pr-search",
-						Value:       &query,
-						Placeholder: "搜索",
-						Label:       "搜索",
-						Grow:        true,
-						Clearable:   true,
-						Disabled:    s == nil,
-						OnChange: func(v string) {
-							if s == nil {
-								return
-							}
-							st := getGitPRDialogState(s)
-							st.mu.Lock()
-							st.query = v
-							st.mu.Unlock()
-							s.invalidate()
-						},
-					})
-					repoURL := gitPRRemoteURL(s, threadID)
-					tip := ""
-					if s != nil && repoURL == "" {
-						tip = "没有可用的远端仓库地址"
-					}
-					IconButton(c, IconButtonProps{
-						Key:      "modal-git-pr-list-create",
-						Icon:     IconPlus(),
-						Label:    "创建 PR",
-						Variant:  ButtonGhost,
-						Size:     ControlMD,
-						Disabled: s == nil || repoURL == "",
-						Tooltip:  tip,
-						OnClick: func() {
-							if s == nil {
-								return
-							}
-							s.closeGitPRDialog()
-							openGitPRCreateDialog(s, threadID)
-						},
-					})
-				})
+			renderGitPRListControls(c, s, st, threadID, view, query, activeCount)
 
 			switch {
 			case loading && len(prs) == 0:
@@ -893,7 +896,17 @@ func renderGitPRListPane(c *ui.Context, s *chatState, prs []git.PRSummary, selec
 			case errText != "" && len(prs) == 0:
 				renderGitPRListError(c, s, errText)
 			default:
-				filtered := filterGitPRs(prs, query)
+				filtered := filterGitPRs(prs, gitPRFilter{
+					Query:     query,
+					Author:    filterAuthor,
+					Label:     filterLabel,
+					Base:      filterBase,
+					HideDraft: hideDraft,
+				})
+				if len(filtered) == 0 {
+					renderGitPRListEmptyState(c, s, threadID, view, hasFilterOrQuery, listH)
+					break
+				}
 				ui.Scroll(c.Key("modal-git-pr-list-scroll")).
 					FillWidth().
 					MaxHeight(listH).
