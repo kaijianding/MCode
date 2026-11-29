@@ -1,6 +1,7 @@
 package accounts
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 
 func TestMain(m *testing.M) {
 	prepareKeychain = func(string) error { return nil }
+	systemKeychainHasEntry = func(context.Context) bool { return false }
 	os.Exit(m.Run())
 }
 

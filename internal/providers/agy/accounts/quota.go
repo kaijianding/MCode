@@ -189,6 +189,9 @@ func (m *Manager) refreshQuota(ctx context.Context, acc Account, spawn bool) (er
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
 	id := acc.ID
+	if id == SystemAccountID && !systemLoginAvailable(ctx, m.opts.HostHome) {
+		return m.handleRefreshFailure(id, fmt.Errorf("agy 宿主未登录: %w", fs.ErrNotExist), false), false
+	}
 
 	_, env, args, err := m.buildRuntimeEnv(id)
 	if err != nil {
@@ -201,6 +204,9 @@ func (m *Manager) refreshQuota(ctx context.Context, acc Account, spawn bool) (er
 			return nil, true
 		}
 		if errors.Is(err, ErrQuotaAuth) {
+			if id == SystemAccountID {
+				return m.handleRefreshFailure(id, fmt.Errorf("agy 宿主未登录 (%w): %w", fs.ErrNotExist, err), false), false
+			}
 			return m.handleRefreshFailure(id, err, true), false
 		}
 		return m.handleRefreshFailure(id, err, false), false

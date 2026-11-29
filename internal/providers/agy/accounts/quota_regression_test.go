@@ -15,6 +15,10 @@ import (
 )
 
 func TestSystemQuotaCredentialsReadOnly(t *testing.T) {
+	oldKeychain := systemKeychainHasEntry
+	t.Cleanup(func() { systemKeychainHasEntry = oldKeychain })
+	systemKeychainHasEntry = func(context.Context) bool { return true }
+
 	home := t.TempDir()
 	var gotAccountID string
 	var gotSpawn bool

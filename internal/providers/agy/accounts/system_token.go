@@ -47,16 +47,25 @@ func SystemTokenPath(hostHome string) string {
 	return filepath.Join(hostHome, ".gemini", "antigravity-cli", "antigravity-oauth-token")
 }
 
+// systemKeychainHasEntry 是查询系统凭据存储的可注入副本：测试里替换它即可避免触碰真实钥匙串。
+var systemKeychainHasEntry = systemCredentialHasEntry
+
+// systemLoginAvailable 是按指定宿主 home 检查系统登录态的可注入副本。
+var systemLoginAvailable = systemLoginAvailableForHome
+
 // SystemLoginAvailable 报告宿主环境是否已有 agy 登录凭证，即「本机已登录」：
 // 先看文件存储模式的 antigravity-oauth-token（token.access_token 或 refresh_token 非空），
 // 再看系统凭据存储（macOS 钥匙串 / Windows 凭据管理器，service "gemini"、account "antigravity"）
 // 里是否存在该条目。
 // 账号管理器未接线（例如以 memory provider 启动）时，界面据此判断 Antigravity 的登录状态。
 func SystemLoginAvailable(ctx context.Context) bool {
-	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		if tokenFileHasCredentials(SystemTokenPath(home)) {
-			return true
-		}
+	home, _ := os.UserHomeDir()
+	return systemLoginAvailableForHome(ctx, home)
+}
+
+func systemLoginAvailableForHome(ctx context.Context, hostHome string) bool {
+	if tokenFileHasCredentials(SystemTokenPath(hostHome)) {
+		return true
 	}
 	return systemKeychainHasEntry(ctx)
 }
@@ -128,9 +137,4 @@ func tokenFileHasCredentials(path string) bool {
 		return false
 	}
 	return strings.TrimSpace(token.Token.AccessToken) != "" || strings.TrimSpace(token.Token.RefreshToken) != ""
-}
-
-// systemKeychainHasEntry 只查询系统凭据存储里是否存在该条目，不解析其中的凭证内容。
-func systemKeychainHasEntry(ctx context.Context) bool {
-	return systemCredentialHasEntry(ctx)
 }

@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strconv"
 	"testing"
@@ -44,6 +46,124 @@ Active Connections
 	want := []int{50001, 50002, 50003}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("parseNetstatPorts = %v, want %v", got, want)
+	}
+}
+
+func TestParseProcNetTCPListenPorts(t *testing.T) {
+	inodes := map[string]struct{}{
+		"1001": {},
+		"1002": {},
+		"1003": {},
+		"1004": {},
+		"1005": {},
+		"2001": {},
+		"2002": {},
+		"2003": {},
+		"2004": {},
+	}
+
+	tcpContent := `  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode
+   0: 0100007F:D432 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 1001 1 0000000000000000 100 0 0 10 0
+   1: 00000000:D431 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 1002 1 0000000000000000 100 0 0 10 0
+   2: 0100007F:D432 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 1003 1 0000000000000000 100 0 0 10 0
+   3: 0100007F:D43A 0100007F:9999 01 00000000:00000000 00:00000000 00000000  1000        0 1004 1 0000000000000000 100 0 0 10 0
+   4: 0100007F:D433 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 9999 1 0000000000000000 100 0 0 10 0
+   5: 0A00000A:D434 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 1005 1 0000000000000000 100 0 0 10 0
+`
+	gotTCP := parseProcNetTCPListenPorts(tcpContent, inodes)
+	wantTCP := []int{54322, 54321}
+	if !reflect.DeepEqual(gotTCP, wantTCP) {
+		t.Fatalf("parseProcNetTCPListenPorts(tcp) = %v, want %v", gotTCP, wantTCP)
+	}
+
+	tcp6Content := `  sl  local_address                         remote_address                        st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode
+   0: 00000000000000000000000001000000:D435 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 2001 1 0000000000000000 100 0 0 10 0
+   1: 00000000000000000000000000000000:D436 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 2002 1 0000000000000000 100 0 0 10 0
+   2: 20010DB8000000000000000000000001:D437 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 2003 1 0000000000000000 100 0 0 10 0
+   3: 00000000000000000000000001000000:D438 00000000000000000000000001000000:9999 01 00000000:00000000 00:00000000 00000000  1000        0 2004 1 0000000000000000 100 0 0 10 0
+   4: 00000000000000000000000001000000:D439 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 8888 1 0000000000000000 100 0 0 10 0
+`
+	gotTCP6 := parseProcNetTCPListenPorts(tcp6Content, inodes)
+	wantTCP6 := []int{54325, 54326}
+	if !reflect.DeepEqual(gotTCP6, wantTCP6) {
+		t.Fatalf("parseProcNetTCPListenPorts(tcp6) = %v, want %v", gotTCP6, wantTCP6)
+	}
+
+	if gotEmpty := parseProcNetTCPListenPorts(tcpContent, nil); gotEmpty != nil {
+		t.Fatalf("parseProcNetTCPListenPorts(nil inodes) = %v, want nil", gotEmpty)
+	}
+}
+
+func TestListenPortsFromProcDir(t *testing.T) {
+	root := t.TempDir()
+	pid := 4321
+	fdDir := filepath.Join(root, strconv.Itoa(pid), "fd")
+	netDir := filepath.Join(root, strconv.Itoa(pid), "net")
+	if err := os.MkdirAll(fdDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(netDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	links := map[string]string{
+		"0": "/dev/null",
+		"3": "socket:[12345]",
+		"4": "socket:[12346]",
+		"5": "pipe:[99999]",
+	}
+	for name, target := range links {
+		if err := os.Symlink(target, filepath.Join(fdDir, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	tcpContent := `  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode
+   0: 0100007F:D432 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 12345 1 0000000000000000 100 0 0 10 0
+   1: 0100007F:D433 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 77777 1 0000000000000000 100 0 0 10 0
+`
+	if err := os.WriteFile(filepath.Join(netDir, "tcp"), []byte(tcpContent), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// tcp6 不存在时应正常跳过。
+	got, err := listenPortsFromProcDir(root, pid)
+	if err != nil {
+		t.Fatalf("listenPortsFromProcDir failed: %v", err)
+	}
+	want := []int{54322}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("listenPortsFromProcDir = %v, want %v", got, want)
+	}
+
+	// 补充 tcp6 并验证跨 tcp/tcp6 去重和顺序。
+	tcp6Content := `  sl  local_address                         remote_address                        st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode
+   0: 00000000000000000000000001000000:D432 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 12346 1 0000000000000000 100 0 0 10 0
+`
+	if err := os.WriteFile(filepath.Join(netDir, "tcp6"), []byte(tcp6Content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, err = listenPortsFromProcDir(root, pid)
+	if err != nil {
+		t.Fatalf("listenPortsFromProcDir with tcp6 failed: %v", err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("listenPortsFromProcDir with tcp6 = %v, want %v", got, want)
+	}
+
+	// 还没有监听时返回 nil, nil。
+	noListenPID := 4322
+	if err := os.MkdirAll(filepath.Join(root, strconv.Itoa(noListenPID), "fd"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	got, err = listenPortsFromProcDir(root, noListenPID)
+	if err != nil || got != nil {
+		t.Fatalf("listenPortsFromProcDir(no listen) = (%v, %v), want (nil, nil)", got, err)
+	}
+
+	// 进程不存在时返回错误。
+	if _, err := listenPortsFromProcDir(root, 99999); err == nil {
+		t.Fatal("expected error for missing proc pid, got nil")
 	}
 }
 

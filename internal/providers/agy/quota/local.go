@@ -9,7 +9,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"sort"
 	"strconv"
@@ -23,6 +25,8 @@ const (
 	localUserStatusPath = "/exa.language_server_pb.LanguageServerService/GetUserStatus"
 )
 
+var procRoot = "/proc"
+
 var defaultLocalHTTPClient = &http.Client{
 	Transport: &http.Transport{
 		// agy 本地 language_server 仅监听 127.0.0.1 并使用自签证书，
@@ -31,11 +35,17 @@ var defaultLocalHTTPClient = &http.Client{
 	},
 }
 
-// ListenPorts 查询指定根 pid 当前在本地监听的 TCP 端口（升序去重）。
-// shortcut: 只查根 pid（Homebrew 包装脚本用 exec，pid 不变），Windows 未实测。
+// ListenPorts 查询指定根 pid 当前在本地监听的 TCP 端口（去重）。
+// shortcut: 只查根 pid（Homebrew 包装脚本用 exec，pid 不变）；Linux 读 /proc/<pid>/{fd,net}，macOS 用 lsof，Windows 用 netstat（Linux/Windows 未实测）。
 func ListenPorts(ctx context.Context, pid int) ([]int, error) {
 	if pid <= 0 {
 		return nil, fmt.Errorf("agy: invalid pid %d", pid)
+	}
+	if runtime.GOOS == "linux" {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		return listenPortsFromProcDir(procRoot, pid)
 	}
 	if runtime.GOOS == "windows" {
 		cmd := procattr.HideWindow(exec.CommandContext(ctx, "netstat", "-ano", "-p", "TCP"))
@@ -60,6 +70,103 @@ func ListenPorts(ctx context.Context, pid int) ([]int, error) {
 		return nil, fmt.Errorf("lsof pid %d: %w", pid, err)
 	}
 	return ports, nil
+}
+
+func listenPortsFromProcDir(root string, pid int) ([]int, error) {
+	pidDir := filepath.Join(root, strconv.Itoa(pid))
+	inodes, err := readProcSocketInodes(filepath.Join(pidDir, "fd"))
+	if err != nil {
+		return nil, fmt.Errorf("proc fd pid %d: %w", pid, err)
+	}
+	if len(inodes) == 0 {
+		return nil, nil
+	}
+
+	var ports []int
+	seen := make(map[int]struct{})
+	for _, name := range []string{"tcp", "tcp6"} {
+		data, err := os.ReadFile(filepath.Join(pidDir, "net", name))
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			return nil, fmt.Errorf("proc net/%s pid %d: %w", name, pid, err)
+		}
+		for _, port := range parseProcNetTCPListenPorts(string(data), inodes) {
+			if _, dup := seen[port]; !dup {
+				seen[port] = struct{}{}
+				ports = append(ports, port)
+			}
+		}
+	}
+	return ports, nil
+}
+
+func readProcSocketInodes(fdDir string) (map[string]struct{}, error) {
+	entries, err := os.ReadDir(fdDir)
+	if err != nil {
+		return nil, err
+	}
+	inodes := make(map[string]struct{})
+	for _, entry := range entries {
+		target, err := os.Readlink(filepath.Join(fdDir, entry.Name()))
+		if err != nil {
+			if errors.Is(err, os.ErrPermission) {
+				return nil, err
+			}
+			continue
+		}
+		if strings.HasPrefix(target, "socket:[") && strings.HasSuffix(target, "]") {
+			inode := target[len("socket:[") : len(target)-1]
+			if inode != "" {
+				inodes[inode] = struct{}{}
+			}
+		}
+	}
+	return inodes, nil
+}
+
+func parseProcNetTCPListenPorts(content string, inodes map[string]struct{}) []int {
+	if len(inodes) == 0 {
+		return nil
+	}
+	var ports []int
+	seen := make(map[int]struct{})
+	for _, line := range strings.Split(content, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 10 {
+			continue
+		}
+		if !strings.EqualFold(fields[3], "0A") {
+			continue
+		}
+		if _, ok := inodes[fields[9]]; !ok {
+			continue
+		}
+		addrHex, portHex, ok := strings.Cut(fields[1], ":")
+		if !ok || !isProcLoopbackOrWildcardAddr(addrHex) {
+			continue
+		}
+		port64, err := strconv.ParseInt(portHex, 16, 32)
+		if err != nil || port64 <= 0 || port64 > 65535 {
+			continue
+		}
+		port := int(port64)
+		if _, dup := seen[port]; !dup {
+			seen[port] = struct{}{}
+			ports = append(ports, port)
+		}
+	}
+	return ports
+}
+
+func isProcLoopbackOrWildcardAddr(addrHex string) bool {
+	switch strings.ToUpper(addrHex) {
+	case "0100007F", "00000000", "00000000000000000000000001000000", "00000000000000000000000000000000":
+		return true
+	default:
+		return false
+	}
 }
 
 func parseLsofPorts(output string) []int {
