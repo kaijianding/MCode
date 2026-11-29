@@ -405,7 +405,7 @@ type branchPopoverPRFake struct {
 }
 
 // GitPRList 返回与头部 PR 一致的列表，否则弹窗读到列表后会清掉选中项。
-func (f *branchPopoverPRFake) GitPRList(context.Context, string, int) ([]git.PRSummary, error) {
+func (f *branchPopoverPRFake) GitPRList(context.Context, string, git.PRListQuery) ([]git.PRSummary, error) {
 	return f.prs, nil
 }
 

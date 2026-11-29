@@ -48,7 +48,8 @@ type gitExtService interface {
 	GitStashPush(ctx context.Context, threadID, message string) error
 	GitStashApply(ctx context.Context, threadID string, index int) error
 	GitStashDrop(ctx context.Context, threadID string, index int) error
-	GitPRList(ctx context.Context, threadID string, limit int) ([]git.PRSummary, error)
+	GitPRList(ctx context.Context, threadID string, q git.PRListQuery) ([]git.PRSummary, error)
+	GitPRDefaultView(ctx context.Context, threadID string) string
 	GitPRDetail(ctx context.Context, threadID string, number int) (git.PRDetail, error)
 	GitPRMerge(ctx context.Context, threadID string, number int, method string) error
 	GitPRReview(ctx context.Context, threadID string, number int, event, body string) error
@@ -262,6 +263,9 @@ func gitExtPRSummary(p git.PRSummary) wire.GitExtPRSummary {
 	if !p.UpdatedAt.IsZero() {
 		out.UpdatedAt = p.UpdatedAt.UTC().Format(time.RFC3339)
 	}
+	if len(p.Labels) > 0 {
+		out.Labels = append([]string(nil), p.Labels...)
+	}
 	return out
 }
 
@@ -473,7 +477,7 @@ func handleGitExtStashDrop(ctx context.Context, d *Dispatcher, c Conn, params js
 	return wire.GitExtStashActionResult{OK: true}, nil
 }
 
-// handleGitExtPRList 实现 git.pr.list：列出仓库开放的 PR/MR，limit 缺省 20、上限 100。
+// handleGitExtPRList 实现 git.pr.list：按视图与状态列出仓库的 PR/MR，limit 缺省 20、上限 100。
 func handleGitExtPRList(ctx context.Context, d *Dispatcher, c Conn, params json.RawMessage) (any, error) {
 	var p wire.GitExtPRListParams
 	if err := decodeExtParams(params, &p); err != nil {
@@ -481,6 +485,16 @@ func handleGitExtPRList(ctx context.Context, d *Dispatcher, c Conn, params json.
 	}
 	if err := gitExtThreadIDParam(p.ThreadID); err != nil {
 		return nil, err
+	}
+	switch p.View {
+	case "", git.PRViewAll, git.PRViewMine, git.PRViewReview:
+	default:
+		return nil, ExtInvalidParams("Invalid params: 'view' must be one of all, mine, review")
+	}
+	switch p.State {
+	case "", "open", "merged", "closed":
+	default:
+		return nil, ExtInvalidParams("Invalid params: 'state' must be one of open, merged, closed")
 	}
 	limit := p.Limit
 	if limit <= 0 {
@@ -493,12 +507,24 @@ func handleGitExtPRList(ctx context.Context, d *Dispatcher, c Conn, params json.
 	if !ok {
 		return nil, ExtNotImplemented()
 	}
-	prs, err := svc.GitPRList(ctx, p.ThreadID, limit)
+	view := p.View
+	if view == "" {
+		view = svc.GitPRDefaultView(ctx, p.ThreadID)
+		if view == "" {
+			view = git.PRViewAll
+		}
+	}
+	prs, err := svc.GitPRList(ctx, p.ThreadID, git.PRListQuery{
+		View:  view,
+		State: p.State,
+		Limit: limit,
+	})
 	if err != nil {
 		return nil, err
 	}
 	res := wire.GitExtPRListResult{
 		ThreadID: p.ThreadID,
+		View:     view,
 		Items:    make([]wire.GitExtPRSummary, 0, len(prs)),
 	}
 	for _, pr := range prs {

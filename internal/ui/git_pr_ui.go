@@ -29,8 +29,8 @@ const (
 // gitPRClient 是 PR 只读弹窗需要的后端能力，由 app.Client 实现。
 // 这里用小接口加类型断言接入，不往 ui/client.go 的大接口上加方法。
 type gitPRClient interface {
-	// GitPRList 列出会话所在仓库开放的 PR/MR。
-	GitPRList(ctx context.Context, threadID string, limit int) ([]git.PRSummary, error)
+	// GitPRList 按查询条件列出会话所在仓库的 PR/MR。
+	GitPRList(ctx context.Context, threadID string, q git.PRListQuery) ([]git.PRSummary, error)
 	// GitPRDetail 读取单条 PR/MR 的详情。
 	GitPRDetail(ctx context.Context, threadID string, number int) (git.PRDetail, error)
 }
@@ -238,7 +238,7 @@ func (s *chatState) fetchGitPRList() {
 	s.invalidate()
 
 	go func() {
-		prs, err := client.GitPRList(context.Background(), threadID, gitPRListLimit)
+		prs, err := client.GitPRList(context.Background(), threadID, git.PRListQuery{Limit: gitPRListLimit})
 		st.mu.Lock()
 		if st.listSeq != seq {
 			// 弹窗已关闭或有更新的请求：丢弃这次结果。

@@ -25,7 +25,8 @@ const ghPRListJSON = `[
     "statusCheckRollup": [
       {"__typename": "CheckRun", "name": "build", "status": "COMPLETED", "conclusion": "SUCCESS"},
       {"__typename": "StatusContext", "context": "ci/lint", "state": "SUCCESS"}
-    ]
+    ],
+    "labels": [{"name": "enhancement"}, {"name": "ui"}]
   },
   {
     "number": 7,
@@ -80,6 +81,9 @@ func TestParseGHPRList(t *testing.T) {
 	if first.ChecksState != prChecksSuccess {
 		t.Errorf("检查汇总 = %q, 期望 %q", first.ChecksState, prChecksSuccess)
 	}
+	if !reflect.DeepEqual(first.Labels, []string{"enhancement", "ui"}) {
+		t.Errorf("标签 = %v, 期望 [enhancement ui]", first.Labels)
+	}
 
 	second := items[1]
 	if !second.IsDraft {
@@ -87,6 +91,9 @@ func TestParseGHPRList(t *testing.T) {
 	}
 	if second.ChecksState != prChecksPending {
 		t.Errorf("草稿条目的检查汇总 = %q, 期望 %q", second.ChecksState, prChecksPending)
+	}
+	if len(second.Labels) != 0 {
+		t.Errorf("无标签时应为空, 实际 %v", second.Labels)
 	}
 }
 
@@ -173,7 +180,8 @@ const glabMRListJSON = `[
     "web_url": "https://gitlab.com/acme/mcode/-/merge_requests/12",
     "updated_at": "2026-02-03T04:05:06Z",
     "description": "正文",
-    "head_pipeline": {"status": "failed"}
+    "head_pipeline": {"status": "failed"},
+    "labels": ["bug", "frontend"]
   },
   {
     "iid": 13,
@@ -222,6 +230,9 @@ func TestParseGLabMRList(t *testing.T) {
 	// glab 没有评审结论字段，留空不报错。
 	if first.ReviewDecision != "" {
 		t.Errorf("评审结论 = %q, 期望为空", first.ReviewDecision)
+	}
+	if !reflect.DeepEqual(first.Labels, []string{"bug", "frontend"}) {
+		t.Errorf("标签 = %v, 期望 [bug frontend]", first.Labels)
 	}
 
 	second := items[1]
@@ -488,5 +499,159 @@ func TestPRForBranchEmptyBranch(t *testing.T) {
 		if err != nil || got != nil {
 			t.Errorf("PRForBranch(%q) = (%+v, %v), 期望 (nil, nil)", branch, got, err)
 		}
+	}
+}
+
+// TestPRListArgs 覆盖两个平台 × 三种视图 × 三种状态的代表组合、零值查询与非法参数报错。
+func TestPRListArgs(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name    string
+		forge   Forge
+		query   PRListQuery
+		want    []string
+		wantErr bool
+	}{
+		{
+			name:  "gh 零值查询与改动前一致",
+			forge: ForgeGitHub,
+			query: PRListQuery{},
+			want:  []string{"pr", "list", "--state", "open", "--limit", "30", "--json", ghPRListFields},
+		},
+		{
+			name:  "glab 零值查询与改动前一致",
+			forge: ForgeGitLab,
+			query: PRListQuery{},
+			want:  []string{"mr", "list", "-F", "json"},
+		},
+		{
+			name:  "gh all merged limit",
+			forge: ForgeGitHub,
+			query: PRListQuery{View: PRViewAll, State: "merged", Limit: 50},
+			want:  []string{"pr", "list", "--state", "merged", "--limit", "50", "--json", ghPRListFields},
+		},
+		{
+			name:  "gh mine closed",
+			forge: ForgeGitHub,
+			query: PRListQuery{View: PRViewMine, State: "closed", Limit: 10},
+			want:  []string{"pr", "list", "--state", "closed", "--limit", "10", "--json", ghPRListFields, "--author", "@me"},
+		},
+		{
+			name:  "gh review open",
+			forge: ForgeGitHub,
+			query: PRListQuery{View: PRViewReview, State: "open"},
+			want:  []string{"pr", "list", "--state", "open", "--limit", "30", "--json", ghPRListFields, "--search", "review-requested:@me draft:false"},
+		},
+		{
+			name:  "glab mine merged",
+			forge: ForgeGitLab,
+			query: PRListQuery{View: PRViewMine, State: "merged"},
+			want:  []string{"mr", "list", "-F", "json", "--merged", "--author=@me"},
+		},
+		{
+			name:  "glab review closed",
+			forge: ForgeGitLab,
+			query: PRListQuery{View: PRViewReview, State: "closed"},
+			want:  []string{"mr", "list", "-F", "json", "--closed", "--reviewer=@me", "--not-draft"},
+		},
+		{
+			name:    "非法 view 报错",
+			forge:   ForgeGitHub,
+			query:   PRListQuery{View: "unknown"},
+			wantErr: true,
+		},
+		{
+			name:    "非法 state 报错",
+			forge:   ForgeGitLab,
+			query:   PRListQuery{State: "all"},
+			wantErr: true,
+		},
+		{
+			name:    "未知平台报错",
+			forge:   ForgeUnknown,
+			query:   PRListQuery{},
+			wantErr: true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := prListArgs(tc.forge, tc.query)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("期望报错，却返回 %v", got)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("prListArgs 失败: %v", err)
+			}
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("got = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestParseViewerRole 覆盖 gh 与 glab 权限解析及损坏/缺字段报错。
+func TestParseViewerRole(t *testing.T) {
+	t.Parallel()
+	ghCases := []struct {
+		name    string
+		input   string
+		want    string
+		wantErr bool
+	}{
+		{"ADMIN", `{"viewerPermission":"ADMIN"}`, PRRoleMaintainer, false},
+		{"MAINTAIN", `{"viewerPermission":"MAINTAIN"}`, PRRoleMaintainer, false},
+		{"WRITE", `{"viewerPermission":"WRITE"}`, PRRoleMaintainer, false},
+		{"TRIAGE", `{"viewerPermission":"TRIAGE"}`, PRRoleContributor, false},
+		{"READ", `{"viewerPermission":"READ"}`, PRRoleContributor, false},
+		{"缺少字段", `{}`, "", true},
+		{"JSON 损坏", `{bad`, "", true},
+	}
+	for _, tc := range ghCases {
+		t.Run("gh/"+tc.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := parseGHViewerRole([]byte(tc.input))
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("期望报错，却返回 %q", got)
+				}
+				return
+			}
+			if err != nil || got != tc.want {
+				t.Fatalf("got=(%q, %v), want (%q, nil)", got, err, tc.want)
+			}
+		})
+	}
+
+	glabCases := []struct {
+		name    string
+		input   string
+		want    string
+		wantErr bool
+	}{
+		{"project 30", `{"permissions":{"project_access":{"access_level":30},"group_access":null}}`, PRRoleMaintainer, false},
+		{"group 40", `{"permissions":{"project_access":{"access_level":20},"group_access":{"access_level":40}}}`, PRRoleMaintainer, false},
+		{"两者都 null", `{"permissions":{"project_access":null,"group_access":null}}`, PRRoleContributor, false},
+		{"project 20", `{"permissions":{"project_access":{"access_level":20},"group_access":null}}`, PRRoleContributor, false},
+		{"缺少 permissions", `{}`, "", true},
+		{"JSON 损坏", `{bad`, "", true},
+	}
+	for _, tc := range glabCases {
+		t.Run("glab/"+tc.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := parseGLabViewerRole([]byte(tc.input))
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("期望报错，却返回 %q", got)
+				}
+				return
+			}
+			if err != nil || got != tc.want {
+				t.Fatalf("got=(%q, %v), want (%q, nil)", got, err, tc.want)
+			}
+		})
 	}
 }

@@ -65,9 +65,14 @@ func (s *remoteGitService) GitStashDrop(ctx context.Context, threadID string, in
 	return s.client.GitStashDrop(ctx, threadID, index)
 }
 
-// GitPRList 列出会话所在仓库开放的 PR/MR，limit<=0 时由 git 层取默认条数。
-func (s *remoteGitService) GitPRList(ctx context.Context, threadID string, limit int) ([]git.PRSummary, error) {
-	return s.client.GitPRList(ctx, threadID, limit)
+// GitPRList 按查询条件列出会话所在仓库的 PR/MR；条数 <=0 时由 git 层取默认条数。
+func (s *remoteGitService) GitPRList(ctx context.Context, threadID string, q git.PRListQuery) ([]git.PRSummary, error) {
+	return s.client.GitPRList(ctx, threadID, q)
+}
+
+// GitPRDefaultView 按当前账号在仓库中的角色返回 PR 列表默认视图。
+func (s *remoteGitService) GitPRDefaultView(ctx context.Context, threadID string) string {
+	return s.client.GitPRDefaultView(ctx, threadID)
 }
 
 // GitPRDetail 读取单条 PR/MR 的详情。

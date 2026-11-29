@@ -85,27 +85,31 @@ type GitExtStashActionResult struct {
 // GitExtPRListParams 对应 git.pr.list 请求参数，Limit 缺省为 20。
 type GitExtPRListParams struct {
 	ThreadID string `json:"threadID"`
+	View     string `json:"view,omitempty"`
+	State    string `json:"state,omitempty"`
 	Limit    int    `json:"limit,omitempty"`
 }
 
 // GitExtPRSummary 是 PR/MR 摘要，字段与 git.PRSummary 一致。
 type GitExtPRSummary struct {
-	Number         int    `json:"number"`
-	Title          string `json:"title"`
-	State          string `json:"state"`
-	IsDraft        bool   `json:"isDraft"`
-	Author         string `json:"author"`
-	HeadBranch     string `json:"headBranch"`
-	BaseBranch     string `json:"baseBranch"`
-	URL            string `json:"url,omitempty"`
-	UpdatedAt      string `json:"updatedAt,omitempty"`      // RFC3339；解析不到时为空
-	ReviewDecision string `json:"reviewDecision,omitempty"` // APPROVED / CHANGES_REQUESTED / REVIEW_REQUIRED
-	ChecksState    string `json:"checksState,omitempty"`    // success / failure / pending / none
+	Number         int      `json:"number"`
+	Title          string   `json:"title"`
+	State          string   `json:"state"`
+	IsDraft        bool     `json:"isDraft"`
+	Author         string   `json:"author"`
+	HeadBranch     string   `json:"headBranch"`
+	BaseBranch     string   `json:"baseBranch"`
+	URL            string   `json:"url,omitempty"`
+	UpdatedAt      string   `json:"updatedAt,omitempty"`      // RFC3339；解析不到时为空
+	ReviewDecision string   `json:"reviewDecision,omitempty"` // APPROVED / CHANGES_REQUESTED / REVIEW_REQUIRED
+	ChecksState    string   `json:"checksState,omitempty"`    // success / failure / pending / none
+	Labels         []string `json:"labels,omitempty"`
 }
 
 // GitExtPRListResult 对应 git.pr.list 成功返回。
 type GitExtPRListResult struct {
 	ThreadID string            `json:"threadID"`
+	View     string            `json:"view"`
 	Items    []GitExtPRSummary `json:"items"`
 }
 

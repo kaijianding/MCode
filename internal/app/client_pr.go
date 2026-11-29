@@ -18,14 +18,45 @@ import (
 	"mcode/internal/remote/wire"
 )
 
-// GitPRList 列出会话所在仓库开放的 PR/MR，limit<=0 时由 git 层取默认条数。
+// GitPRList 按查询条件列出会话所在仓库的 PR/MR；条数 <=0 时由 git 层取默认条数。
 // 与贮藏列表一样，仓库根目录由 gitStashTarget 定位（gh/glab 需要在仓库内执行）。
-func (c *Client) GitPRList(ctx context.Context, threadID string, limit int) ([]git.PRSummary, error) {
+func (c *Client) GitPRList(ctx context.Context, threadID string, q git.PRListQuery) ([]git.PRSummary, error) {
 	runner, root, err := c.gitStashTarget(ctx, threadID)
 	if err != nil {
 		return nil, err
 	}
-	return runner.PRList(ctx, root, limit)
+	return runner.PRList(ctx, root, q)
+}
+
+// GitPRDefaultView 根据当前账号在仓库中的角色返回 PR 列表默认视图：
+// contributor 返回 mine，maintainer 或出错均返回 all（保持旧行为）。
+func (c *Client) GitPRDefaultView(ctx context.Context, threadID string) string {
+	if c == nil {
+		return git.PRViewAll
+	}
+	runner, root, err := c.gitStashTarget(ctx, threadID)
+	if err != nil {
+		return git.PRViewAll
+	}
+	c.prRoleMu.Lock()
+	role, cached := c.prRoleCache[root]
+	c.prRoleMu.Unlock()
+	if !cached {
+		role, err = runner.PRViewerRole(ctx, root)
+		if err != nil {
+			return git.PRViewAll
+		}
+		c.prRoleMu.Lock()
+		if c.prRoleCache == nil {
+			c.prRoleCache = make(map[string]string)
+		}
+		c.prRoleCache[root] = role
+		c.prRoleMu.Unlock()
+	}
+	if role == git.PRRoleContributor {
+		return git.PRViewMine
+	}
+	return git.PRViewAll
 }
 
 // GitPRForBranch 查询当前分支最近的一条 PR/MR（任意状态，含已合并）。

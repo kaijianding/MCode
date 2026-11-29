@@ -24,6 +24,9 @@ type gitExtFakeService struct {
 	stashDropped   []int
 	prs            []git.PRSummary
 	prLimit        int
+	prQuery        git.PRListQuery
+	prDefaultView  string
+	prDefaultCalls int
 	prDetail       git.PRDetail
 	prMethod       string
 	prEvent        string
@@ -93,12 +96,21 @@ func (s *gitExtFakeService) GitStashDrop(ctx context.Context, threadID string, i
 	return nil
 }
 
-func (s *gitExtFakeService) GitPRList(ctx context.Context, threadID string, limit int) ([]git.PRSummary, error) {
+func (s *gitExtFakeService) GitPRList(ctx context.Context, threadID string, q git.PRListQuery) ([]git.PRSummary, error) {
 	if s.err != nil {
 		return nil, s.err
 	}
-	s.prLimit = limit
+	s.prQuery = q
+	s.prLimit = q.Limit
 	return s.prs, nil
+}
+
+func (s *gitExtFakeService) GitPRDefaultView(ctx context.Context, threadID string) string {
+	s.prDefaultCalls++
+	if s.prDefaultView != "" {
+		return s.prDefaultView
+	}
+	return git.PRViewAll
 }
 
 func (s *gitExtFakeService) GitPRDetail(ctx context.Context, threadID string, number int) (git.PRDetail, error) {
@@ -565,6 +577,56 @@ func TestGitExtPRMethods(t *testing.T) {
 	}
 	if !strings.Contains(resp.Error.Message, "gh") {
 		t.Fatalf("original error text should be preserved, got %q", resp.Error.Message)
+	}
+}
+
+func TestGitExtPRListView(t *testing.T) {
+	svc := &gitExtFakeService{
+		prDefaultView: git.PRViewMine,
+		prs: []git.PRSummary{{
+			Number: 18, Title: "带标签的 PR", State: "open", Author: "alice",
+			HeadBranch: "feat/x", BaseBranch: "main", Labels: []string{"bug", "p1"},
+		}},
+	}
+	backend := &gitExtTestBackend{services: map[string]any{GitExtServiceName: svc}}
+	d, conn := newGitExtTestDispatcher(backend)
+
+	// view 为空时调用 GitPRDefaultView，并在结果里返回实际使用的视图与 labels。
+	resp := callExtension(t, d, conn, `{"jsonrpc":"2.0","method":"git.pr.list","params":{"threadID":"`+gitExtTestThreadID+`"},"id":1}`)
+	var res wire.GitExtPRListResult
+	gitExtResult(t, resp, &res)
+	if svc.prDefaultCalls != 1 {
+		t.Fatalf("expected 1 GitPRDefaultView call, got %d", svc.prDefaultCalls)
+	}
+	if svc.prQuery.View != git.PRViewMine || res.View != git.PRViewMine {
+		t.Fatalf("expected view %q, query=%+v res.View=%q", git.PRViewMine, svc.prQuery, res.View)
+	}
+	if len(res.Items) != 1 || len(res.Items[0].Labels) != 2 || res.Items[0].Labels[0] != "bug" || res.Items[0].Labels[1] != "p1" {
+		t.Fatalf("unexpected labels in result: %+v", res.Items)
+	}
+
+	// 显式传入 view 与 state 时透传给服务，不再调用 GitPRDefaultView。
+	resp = callExtension(t, d, conn, `{"jsonrpc":"2.0","method":"git.pr.list","params":{"threadID":"`+gitExtTestThreadID+`","view":"review","state":"merged","limit":15},"id":2}`)
+	gitExtResult(t, resp, &res)
+	if svc.prDefaultCalls != 1 {
+		t.Fatalf("expected GitPRDefaultView not called when view is explicit, got %d", svc.prDefaultCalls)
+	}
+	if svc.prQuery != (git.PRListQuery{View: git.PRViewReview, State: "merged", Limit: 15}) {
+		t.Fatalf("unexpected query passed to service: %+v", svc.prQuery)
+	}
+	if res.View != git.PRViewReview {
+		t.Fatalf("expected res.View=%q, got %q", git.PRViewReview, res.View)
+	}
+
+	// 非法 view 或 state 返回参数错误。
+	for _, params := range []string{
+		`{"threadID":"` + gitExtTestThreadID + `","view":"bad"}`,
+		`{"threadID":"` + gitExtTestThreadID + `","state":"all"}`,
+	} {
+		resp = callExtension(t, d, conn, `{"jsonrpc":"2.0","method":"git.pr.list","params":`+params+`,"id":3}`)
+		if resp.Error == nil || resp.Error.Code != wire.InvalidParams {
+			t.Fatalf("expected InvalidParams for %s, got %+v", params, resp.Error)
+		}
 	}
 }
 

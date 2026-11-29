@@ -114,6 +114,10 @@ type Client struct {
 	gitCfgMod  time.Time
 	gitCfgSize int64
 
+	// shortcut: 进程内缓存，切换登录账号后要重启才刷新；有真实反馈再加失效。
+	prRoleMu    sync.Mutex
+	prRoleCache map[string]string
+
 	attention *attention.Service
 
 	// foregroundMu 保护 foregroundThread：界面每帧上报当前前台会话，总管读取它判断该会话是否正被人看着。

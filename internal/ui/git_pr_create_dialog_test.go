@@ -305,7 +305,7 @@ func (f *gitPRCreateFakeClient) GitPRCreate(ctx context.Context, threadID, title
 	return urlStr, err
 }
 
-func (f *gitPRCreateFakeClient) GitPRList(context.Context, string, int) ([]git.PRSummary, error) {
+func (f *gitPRCreateFakeClient) GitPRList(context.Context, string, git.PRListQuery) ([]git.PRSummary, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]git.PRSummary(nil), f.prList...), nil

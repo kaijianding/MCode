@@ -13229,6 +13229,12 @@
         },
         "checksState": {
           "type": "string"
+        },
+        "labels": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       },
       "required": [
@@ -13248,6 +13254,14 @@
         "threadID": {
           "$ref": "#/$defs/UUID"
         },
+        "view": {
+          "type": "string",
+          "enum": [
+            "all",
+            "mine",
+            "review"
+          ]
+        },
         "items": {
           "type": "array",
           "items": {
@@ -13257,6 +13271,7 @@
       },
       "required": [
         "threadID",
+        "view",
         "items"
       ],
       "additionalProperties": false
@@ -13344,6 +13359,12 @@
         },
         "checksState": {
           "type": "string"
+        },
+        "labels": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         },
         "body": {
           "type": "string"
@@ -13810,6 +13831,22 @@
       "properties": {
         "threadID": {
           "$ref": "#/$defs/UUID"
+        },
+        "view": {
+          "type": "string",
+          "enum": [
+            "all",
+            "mine",
+            "review"
+          ]
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "open",
+            "merged",
+            "closed"
+          ]
         },
         "limit": {
           "type": "integer"

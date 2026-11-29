@@ -46,7 +46,7 @@ type gitPRActionFake struct {
 	err   error
 }
 
-func (f *gitPRActionFake) GitPRList(context.Context, string, int) ([]git.PRSummary, error) {
+func (f *gitPRActionFake) GitPRList(context.Context, string, git.PRListQuery) ([]git.PRSummary, error) {
 	return []git.PRSummary{{Number: 42, State: "open"}}, nil
 }
 func (f *gitPRActionFake) GitPRDetail(context.Context, string, int) (git.PRDetail, error) {
@@ -272,7 +272,7 @@ type gitPRCheckoutCall struct {
 	crossRepo bool
 }
 
-func (f *gitPRDialogFake) GitPRList(context.Context, string, int) ([]git.PRSummary, error) {
+func (f *gitPRDialogFake) GitPRList(context.Context, string, git.PRListQuery) ([]git.PRSummary, error) {
 	return f.prs, f.listErr
 }
 

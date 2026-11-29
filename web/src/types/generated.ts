@@ -3209,10 +3209,12 @@ export type RemoteGitPRSummary = {
   updatedAt?: string;
   reviewDecision?: string;
   checksState?: string;
+  labels?: Array<string>;
 };
 
 export type RemoteGitPRListResult = {
   threadID: UUID;
+  view: "all" | "mine" | "review";
   items: Array<RemoteGitPRSummary>;
 };
 
@@ -3241,6 +3243,7 @@ export type RemoteGitPRDetail = {
   updatedAt?: string;
   reviewDecision?: string;
   checksState?: string;
+  labels?: Array<string>;
   body: string;
   additions: number;
   deletions: number;
@@ -3376,6 +3379,8 @@ export type RemoteGitStashDropResponse = {
 
 export type RemoteGitPRListParams = {
   threadID: UUID;
+  view?: "all" | "mine" | "review";
+  state?: "open" | "merged" | "closed";
   limit?: number;
 };
 

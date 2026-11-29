@@ -27,6 +27,23 @@ const (
 	prChecksPending = "pending"
 )
 
+// PR 列表视图与当前账号角色常量。
+const (
+	PRViewAll         = "all"
+	PRViewMine        = "mine"
+	PRViewReview      = "review"
+	PRRoleMaintainer  = "maintainer"
+	PRRoleContributor = "contributor"
+)
+
+// PRListQuery 描述 PR/MR 列表的查询条件。
+// 零值查询对应全部开放的 PR/MR（all + open + 默认条数）。
+type PRListQuery struct {
+	View  string // all / mine / review，为空视为 all
+	State string // open / merged / closed，为空视为 open
+	Limit int    // <=0 时使用默认条数
+}
+
 // PRSummary 是 PR/MR 列表里的一条摘要。
 type PRSummary struct {
 	Number         int       // 编号（GitLab 为 iid）
@@ -40,6 +57,7 @@ type PRSummary struct {
 	UpdatedAt      time.Time // 最后更新时间（解析不到时为零值）
 	ReviewDecision string    // 评审结论：APPROVED / CHANGES_REQUESTED / REVIEW_REQUIRED，未知为空
 	ChecksState    string    // CI 汇总：success / failure / pending / none
+	Labels         []string  // 标签名
 }
 
 // PRCheck 是一条 CI 检查及其汇总后的状态（success / failure / pending）。
@@ -71,19 +89,24 @@ type PRDetail struct {
 }
 
 // ghPRListFields 是 gh pr list --json 请求的字段，详情在这些字段之上再加正文、行数与评论。
-const ghPRListFields = "number,title,state,isDraft,author,headRefName,baseRefName,url,updatedAt,reviewDecision,statusCheckRollup"
+const ghPRListFields = "number,title,state,isDraft,author,headRefName,baseRefName,url,updatedAt,reviewDecision,statusCheckRollup,labels"
 
 // ghPRViewFields 是 gh pr view --json 请求的字段。
 const ghPRViewFields = ghPRListFields + ",body,additions,deletions,changedFiles,comments,mergeable,mergeStateStatus,isCrossRepository"
 
-// PRList 列出仓库当前开放的 PR/MR；limit<=0 时默认 30 条。
+// PRList 按视图、状态与条数列出仓库的 PR/MR；零值查询等价于全部开放的 PR/MR（默认 30 条）。
 // GitHub 走 gh pr list，GitLab 走 glab mr list -F json（该命令不接受条数参数，结果在这里截断）。
 // 没有远端、平台不支持、CLI 缺失或未登录时返回中文错误。
-func (r *Runner) PRList(ctx context.Context, root string, limit int) ([]PRSummary, error) {
+func (r *Runner) PRList(ctx context.Context, root string, q PRListQuery) ([]PRSummary, error) {
 	forge, err := r.prForge(ctx, root)
 	if err != nil {
 		return nil, err
 	}
+	args, err := prListArgs(forge, q)
+	if err != nil {
+		return nil, err
+	}
+	limit := q.Limit
 	if limit <= 0 {
 		limit = prDefaultListLimit
 	}
@@ -92,14 +115,13 @@ func (r *Runner) PRList(ctx context.Context, root string, limit int) ([]PRSummar
 
 	switch forge {
 	case ForgeGitHub:
-		out, err := runForgeCLI(callCtx, root, "gh", "pr", "list",
-			"--state", "open", "--limit", strconv.Itoa(limit), "--json", ghPRListFields)
+		out, err := runForgeCLI(callCtx, root, "gh", args...)
 		if err != nil {
 			return nil, forgeCLIError("gh", "读取 PR 列表", out, err)
 		}
 		return parseGHPRList(out)
 	case ForgeGitLab:
-		out, err := runForgeCLI(callCtx, root, "glab", "mr", "list", "-F", "json")
+		out, err := runForgeCLI(callCtx, root, "glab", args...)
 		if err != nil {
 			return nil, forgeCLIError("glab", "读取 MR 列表", out, err)
 		}
@@ -114,6 +136,144 @@ func (r *Runner) PRList(ctx context.Context, root string, limit int) ([]PRSummar
 	default:
 		return nil, ErrForgeUnsupported
 	}
+}
+
+// prListArgs 构造按视图与状态查询 PR/MR 列表的 gh/glab 参数（不含可执行文件名）。
+func prListArgs(forge Forge, q PRListQuery) ([]string, error) {
+	view := q.View
+	switch view {
+	case "", PRViewAll:
+		view = PRViewAll
+	case PRViewMine, PRViewReview:
+	default:
+		return nil, fmt.Errorf("不支持的 PR 列表视图: %s", view)
+	}
+	state := q.State
+	switch state {
+	case "", "open":
+		state = "open"
+	case "merged", "closed":
+	default:
+		return nil, fmt.Errorf("不支持的 PR 状态: %s", state)
+	}
+	limit := q.Limit
+	if limit <= 0 {
+		limit = prDefaultListLimit
+	}
+
+	switch forge {
+	case ForgeGitHub:
+		args := []string{
+			"pr", "list",
+			"--state", state,
+			"--limit", strconv.Itoa(limit),
+			"--json", ghPRListFields,
+		}
+		switch view {
+		case PRViewMine:
+			args = append(args, "--author", "@me")
+		case PRViewReview:
+			args = append(args, "--search", "review-requested:@me draft:false")
+		}
+		return args, nil
+	case ForgeGitLab:
+		args := []string{"mr", "list", "-F", "json"}
+		switch state {
+		case "merged":
+			args = append(args, "--merged")
+		case "closed":
+			args = append(args, "--closed")
+		}
+		switch view {
+		case PRViewMine:
+			args = append(args, "--author=@me")
+		case PRViewReview:
+			args = append(args, "--reviewer=@me", "--not-draft")
+		}
+		return args, nil
+	default:
+		return nil, ErrForgeUnsupported
+	}
+}
+
+// PRViewerRole 查询当前登录账号在仓库中的角色（maintainer 或 contributor）。
+// GitHub 通过 gh repo view 的 viewerPermission 判断，GitLab 通过 glab api projects/:id 判断。
+func (r *Runner) PRViewerRole(ctx context.Context, root string) (string, error) {
+	forge, err := r.prForge(ctx, root)
+	if err != nil {
+		return "", err
+	}
+	callCtx, cancel := context.WithTimeout(ctx, prCommandTimeout)
+	defer cancel()
+
+	switch forge {
+	case ForgeGitHub:
+		out, err := runForgeCLI(callCtx, root, "gh", "repo", "view", "--json", "viewerPermission")
+		if err != nil {
+			return "", forgeCLIError("gh", "读取仓库权限", out, err)
+		}
+		return parseGHViewerRole(out)
+	case ForgeGitLab:
+		out, err := runForgeCLI(callCtx, root, "glab", "api", "projects/:id")
+		if err != nil {
+			return "", forgeCLIError("glab", "读取项目权限", out, err)
+		}
+		return parseGLabViewerRole(out)
+	default:
+		return "", ErrForgeUnsupported
+	}
+}
+
+// parseGHViewerRole 解析 gh repo view --json viewerPermission 的输出并映射为角色常量。
+func parseGHViewerRole(out []byte) (string, error) {
+	var doc struct {
+		ViewerPermission *string `json:"viewerPermission"`
+	}
+	if err := json.Unmarshal(out, &doc); err != nil {
+		return "", fmt.Errorf("解析 gh 仓库权限失败: %w", err)
+	}
+	if doc.ViewerPermission == nil || strings.TrimSpace(*doc.ViewerPermission) == "" {
+		return "", errors.New("解析 gh 仓库权限失败: 缺少 viewerPermission 字段")
+	}
+	switch strings.ToUpper(strings.TrimSpace(*doc.ViewerPermission)) {
+	case "WRITE", "MAINTAIN", "ADMIN":
+		return PRRoleMaintainer, nil
+	default:
+		return PRRoleContributor, nil
+	}
+}
+
+// parseGLabViewerRole 解析 glab api projects/:id 的输出，取项目与分组访问级别较大值映射为角色常量。
+func parseGLabViewerRole(out []byte) (string, error) {
+	var doc struct {
+		Permissions *struct {
+			ProjectAccess *struct {
+				AccessLevel *int `json:"access_level"`
+			} `json:"project_access"`
+			GroupAccess *struct {
+				AccessLevel *int `json:"access_level"`
+			} `json:"group_access"`
+		} `json:"permissions"`
+	}
+	if err := json.Unmarshal(out, &doc); err != nil {
+		return "", fmt.Errorf("解析 glab 项目权限失败: %w", err)
+	}
+	if doc.Permissions == nil {
+		return "", errors.New("解析 glab 项目权限失败: 缺少 permissions 字段")
+	}
+	maxLevel := 0
+	if doc.Permissions.ProjectAccess != nil && doc.Permissions.ProjectAccess.AccessLevel != nil {
+		maxLevel = *doc.Permissions.ProjectAccess.AccessLevel
+	}
+	if doc.Permissions.GroupAccess != nil && doc.Permissions.GroupAccess.AccessLevel != nil {
+		if *doc.Permissions.GroupAccess.AccessLevel > maxLevel {
+			maxLevel = *doc.Permissions.GroupAccess.AccessLevel
+		}
+	}
+	if maxLevel >= 30 {
+		return PRRoleMaintainer, nil
+	}
+	return PRRoleContributor, nil
 }
 
 // PRForBranch 查询 head 分支为 branch 的最近一条 PR/MR（任意状态，含已合并）。
@@ -289,6 +449,11 @@ type ghAuthor struct {
 	Login string `json:"login"`
 }
 
+// ghLabel 是 gh 输出里的标签对象。
+type ghLabel struct {
+	Name string `json:"name"`
+}
+
 // ghCheck 是一条 statusCheckRollup 条目：CheckRun 用 name/status/conclusion，
 // StatusContext 用 context/state，两者靠 __typename 区分。
 type ghCheck struct {
@@ -322,6 +487,7 @@ type ghPR struct {
 	UpdatedAt         string      `json:"updatedAt"`
 	ReviewDecision    string      `json:"reviewDecision"`
 	StatusCheckRollup []ghCheck   `json:"statusCheckRollup"`
+	Labels            []ghLabel   `json:"labels"`
 	Body              string      `json:"body"`
 	Additions         int         `json:"additions"`
 	Deletions         int         `json:"deletions"`
@@ -346,7 +512,37 @@ func (p ghPR) summary() PRSummary {
 		UpdatedAt:      parseForgeTime(p.UpdatedAt),
 		ReviewDecision: strings.TrimSpace(p.ReviewDecision),
 		ChecksState:    summarizeCheckStates(ghCheckStates(p.StatusCheckRollup)),
+		Labels:         ghLabelNames(p.Labels),
 	}
+}
+
+// ghLabelNames 提取 gh 标签名列表，去掉空白并跳过空项。
+func ghLabelNames(labels []ghLabel) []string {
+	if len(labels) == 0 {
+		return nil
+	}
+	raw := make([]string, len(labels))
+	for i, l := range labels {
+		raw[i] = l.Name
+	}
+	return normalizePRLabels(raw)
+}
+
+// normalizePRLabels 去掉每个标签首尾空白并跳过空项；结果为空时返回 nil。
+func normalizePRLabels(raw []string) []string {
+	if len(raw) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(raw))
+	for _, s := range raw {
+		if trimmed := strings.TrimSpace(s); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 // parseGHPRList 解析 gh pr list --json 的输出。
@@ -527,6 +723,7 @@ type glabMR struct {
 	HasConflicts    *bool         `json:"has_conflicts"`
 	MergeStatus     string        `json:"merge_status"`
 	HeadPipeline    *glabPipeline `json:"head_pipeline"`
+	Labels          []string      `json:"labels"`
 }
 
 // summary 把 glab 的 MR 主体折算成摘要；glab 没有评审结论字段，留空。
@@ -555,6 +752,7 @@ func (m glabMR) summary() PRSummary {
 		UpdatedAt:      parseForgeTime(m.UpdatedAt),
 		ReviewDecision: "",
 		ChecksState:    checks,
+		Labels:         normalizePRLabels(m.Labels),
 	}
 }
 

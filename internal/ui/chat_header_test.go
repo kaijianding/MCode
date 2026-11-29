@@ -1741,7 +1741,7 @@ func (f *headerPRFakeClient) GitPRForBranch(ctx context.Context, threadID string
 	return f.pr, f.prErr
 }
 
-func (f *headerPRFakeClient) GitPRList(ctx context.Context, threadID string, limit int) ([]git.PRSummary, error) {
+func (f *headerPRFakeClient) GitPRList(ctx context.Context, threadID string, q git.PRListQuery) ([]git.PRSummary, error) {
 	f.prMu.Lock()
 	defer f.prMu.Unlock()
 	return append([]git.PRSummary(nil), f.prs...), nil
