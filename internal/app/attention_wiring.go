@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -1020,6 +1021,15 @@ type beeFailure struct {
 	EnteredAt time.Time
 }
 
+// beeSnapshotKey 返回 bee 在状态快照中的稳定键；StartSession 阶段失败时 ThreadID 可能为空，
+// 退回按 Index 区分，避免不同 bee 在快照里互相覆盖。
+func beeSnapshotKey(bee swarm.Bee) string {
+	if bee.ThreadID != "" {
+		return bee.ThreadID
+	}
+	return "bee-" + strconv.Itoa(bee.Index)
+}
+
 // diffBeeFailures 比较同一个 lead 下两次 bee 快照：只有新进入失败状态才产出事件；
 // prev 为 nil 表示首次观察，只建立基线，不补记历史失败。纯函数便于测试。
 func diffBeeFailures(prev map[string]string, bees []swarm.Bee, leadThreadID string, observedAt time.Time) []beeFailure {
@@ -1031,15 +1041,20 @@ func diffBeeFailures(prev map[string]string, bees []swarm.Bee, leadThreadID stri
 		if bee.Status != swarm.StatusFailed {
 			continue
 		}
-		if status, ok := prev[bee.ThreadID]; ok && status == string(swarm.StatusFailed) {
+		key := beeSnapshotKey(bee)
+		if status, ok := prev[key]; ok && status == string(swarm.StatusFailed) {
 			continue
+		}
+		subjectID := bee.ThreadID
+		if subjectID == "" {
+			subjectID = leadThreadID + ":" + key
 		}
 		enteredAt := observedAt
 		if bee.FinishedAt != nil && !bee.FinishedAt.IsZero() {
 			enteredAt = *bee.FinishedAt
 		}
 		failures = append(failures, beeFailure{
-			SubjectID: bee.ThreadID,
+			SubjectID: subjectID,
 			ThreadID:  leadThreadID,
 			ProjectID: bee.ProjectID,
 			Title:     bee.Task,
@@ -1054,7 +1069,7 @@ func diffBeeFailures(prev map[string]string, bees []swarm.Bee, leadThreadID stri
 func beeStatusSnapshot(bees []swarm.Bee) map[string]string {
 	snapshot := make(map[string]string, len(bees))
 	for _, bee := range bees {
-		snapshot[bee.ThreadID] = string(bee.Status)
+		snapshot[beeSnapshotKey(bee)] = string(bee.Status)
 	}
 	return snapshot
 }

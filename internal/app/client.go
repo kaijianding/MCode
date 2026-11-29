@@ -82,6 +82,8 @@ type Client struct {
 	// configWatchers 是配置变更订阅者（设置页刷新、读配置缓存失效）。
 	// 与上面的 watchers 共用 kanbanMu 与 nextWatchID。
 	configWatchers map[int]func()
+	// defaultProviderSync 在桌面设置保存或配置变更时将非空默认供应商窄同步到后端。
+	defaultProviderSync func(string)
 	// swarmNotifyTimers 是 Swarm 变更通知的合并窗口定时器，键为主会话 ID。
 	swarmNotifyTimers map[string]*time.Timer
 	// swarmBeeProgress 缓存已结束 bee 的进度数据，避免每次拉取状态都重新查一遍每个 bee
@@ -529,6 +531,23 @@ func wrapConflictErr(err error) error {
 }
 
 const goalOwnerSteward = "steward"
+
+// SyncDefaultProvider 将非空默认供应商同步到后端；未注册回调或 provider 为空白时不生效。
+func (c *Client) SyncDefaultProvider(provider string) {
+	if c == nil {
+		return
+	}
+	provider = strings.TrimSpace(provider)
+	if provider == "" {
+		return
+	}
+	c.kanbanMu.Lock()
+	fn := c.defaultProviderSync
+	c.kanbanMu.Unlock()
+	if fn != nil {
+		fn(provider)
+	}
+}
 
 // notifyConfigChanged 通知所有配置订阅者：配置文件已被改写（远程设置、档位写入等）。
 func (c *Client) notifyConfigChanged() {

@@ -748,6 +748,12 @@ func (s *SettingsState) saveSnapshot(cfg, base config.Config) bool {
 	setActiveTheme(s.cfg.Appearance)
 	s.noteErrorLocked("")
 	s.cfgMu.Unlock()
+
+	if s.chat != nil {
+		if syncer, ok := s.chat.client.(interface{ SyncDefaultProvider(string) }); ok {
+			syncer.SyncDefaultProvider(cfg.Models.Provider)
+		}
+	}
 	return true
 }
 

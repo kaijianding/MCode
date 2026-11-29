@@ -658,6 +658,47 @@ func TestDiffBeeFailures(t *testing.T) {
 	}
 }
 
+// ThreadID 为空（例如 StartSession 阶段失败）时，不同 Index 的 bee 应各自产出独立失败提醒且不重复。
+func TestDiffBeeFailuresWithoutThreadID(t *testing.T) {
+	now := time.Date(2026, 3, 1, 9, 0, 0, 0, time.UTC)
+	failedAt := now.Add(-time.Minute)
+	running := []swarm.Bee{
+		{Index: 1, Status: swarm.StatusRunning, Task: "任务一", ProjectID: "project-1"},
+		{Index: 2, Status: swarm.StatusRunning, Task: "任务二", ProjectID: "project-1"},
+	}
+	failed := []swarm.Bee{
+		{Index: 1, Status: swarm.StatusFailed, Task: "任务一", Summary: "启动失败 1", ProjectID: "project-1", FinishedAt: &failedAt},
+		{Index: 2, Status: swarm.StatusFailed, Task: "任务二", Summary: "启动失败 2", ProjectID: "project-1", FinishedAt: &failedAt},
+	}
+
+	if got := diffBeeFailures(nil, running, "lead-1", now); len(got) != 0 {
+		t.Fatalf("首次观察应只建立基线，实际产出 %d 条失败", len(got))
+	}
+	prev := beeStatusSnapshot(running)
+
+	failures := diffBeeFailures(prev, failed, "lead-1", now)
+	if len(failures) != 2 {
+		t.Fatalf("两个无 ThreadID 的 bee 同时失败应产出 2 条失败，实际 %d 条", len(failures))
+	}
+	if failures[0].SubjectID == "" || failures[1].SubjectID == "" {
+		t.Fatalf("SubjectID 不应为空: %q, %q", failures[0].SubjectID, failures[1].SubjectID)
+	}
+	if failures[0].SubjectID == failures[1].SubjectID {
+		t.Fatalf("两个失败 bee 的 SubjectID 不应相同: %q", failures[0].SubjectID)
+	}
+	if failures[0].SubjectID != "lead-1:bee-1" || failures[1].SubjectID != "lead-1:bee-2" {
+		t.Fatalf("SubjectID = (%q, %q), 期望 (%q, %q)", failures[0].SubjectID, failures[1].SubjectID, "lead-1:bee-1", "lead-1:bee-2")
+	}
+	if failures[0].ThreadID != "lead-1" || failures[1].ThreadID != "lead-1" {
+		t.Fatalf("ThreadID = (%q, %q), 期望均为 lead-1", failures[0].ThreadID, failures[1].ThreadID)
+	}
+
+	prev = beeStatusSnapshot(failed)
+	if got := diffBeeFailures(prev, failed, "lead-1", now); len(got) != 0 {
+		t.Fatalf("已失败的无 ThreadID bee 不应重复产出事件，实际 %d 条", len(got))
+	}
+}
+
 // bee 快照差异：首次观察补发待审查提醒、新进入待审查才提醒、同一 bee 不重复、AI 审查中不提醒。
 func TestDiffMergeReviewPending(t *testing.T) {
 	now := time.Date(2026, 3, 1, 9, 0, 0, 0, time.UTC)

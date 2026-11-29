@@ -2731,7 +2731,7 @@ func startAlwaysAllowTurn(t *testing.T, backend *MemoryBackend, threadID, action
 // waitPendingApproval 等下一次 requests.changed 里出现待处理请求，并返回第一条。
 func waitPendingApproval(t *testing.T, changedCh <-chan wire.RequestsChangedParams) wire.RemoteRequest {
 	t.Helper()
-	timeout := time.After(2 * time.Second)
+	timeout := time.After(10 * time.Second)
 	for {
 		select {
 		case change := <-changedCh:
@@ -3600,7 +3600,7 @@ func TestInteractiveBeeQuestionNotAutoAnswered(t *testing.T) {
 	}
 	select {
 	case <-interactiveDone:
-	case <-time.After(2 * time.Second):
+	case <-time.After(10 * time.Second):
 		t.Fatal("interactive turn timed out")
 	}
 

@@ -1,8 +1,13 @@
 package remote
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"log"
+	"os/exec"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -122,4 +127,36 @@ func TestCLICatalogInvalidateDropsInFlightResult(t *testing.T) {
 		time.Sleep(5 * time.Millisecond)
 	}
 	t.Fatal("作废后在途结果仍写进了缓存")
+}
+
+func TestCLICatalogMissingBinaryIsNotLogged(t *testing.T) {
+	var buf bytes.Buffer
+	orig := log.Writer()
+	log.SetOutput(&buf)
+	t.Cleanup(func() { log.SetOutput(orig) })
+
+	var missing cliCatalog
+	missing.fetching = true
+	missing.refresh(func(context.Context) ([]wire.ProviderModel, error) {
+		return nil, fmt.Errorf("x: %w", &exec.Error{Name: "vibe", Err: exec.ErrNotFound})
+	}, 0)
+	if missing.failedAt.IsZero() {
+		t.Fatal("缺少可执行文件时仍应记录 failedAt")
+	}
+	if strings.Contains(buf.String(), "后台拉取模型目录失败") {
+		t.Fatalf("缺少可执行文件不应记失败日志，实际输出: %q", buf.String())
+	}
+
+	buf.Reset()
+	var ordinary cliCatalog
+	ordinary.fetching = true
+	ordinary.refresh(func(context.Context) ([]wire.ProviderModel, error) {
+		return nil, errors.New("network timeout")
+	}, 0)
+	if ordinary.failedAt.IsZero() {
+		t.Fatal("普通错误应记录 failedAt")
+	}
+	if !strings.Contains(buf.String(), "后台拉取模型目录失败") {
+		t.Fatalf("普通错误应记失败日志，实际输出: %q", buf.String())
+	}
 }

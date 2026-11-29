@@ -368,6 +368,7 @@ func main() {
 		opened, openErr := app.Open(app.Options{
 			DataDir:           *dataFlag,
 			Provider:          provider,
+			ProviderLocked:    lockedKeys["provider"],
 			WorkDir:           absWorkDir,
 			Mode:              string(permMode),
 			ClaudeBin:         settings.ClaudeBin,

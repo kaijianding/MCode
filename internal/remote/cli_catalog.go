@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"os/exec"
 	"strings"
 	"sync"
 	"time"
@@ -102,7 +103,7 @@ func (c *cliCatalog) refresh(fetch func(context.Context) ([]wire.ProviderModel, 
 		c.models, c.fetchedAt, c.failedAt = models, time.Now(), time.Time{}
 	}
 	c.mu.Unlock()
-	if failed {
+	if failed && !errors.Is(err, exec.ErrNotFound) {
 		if err != nil {
 			log.Printf("后台拉取模型目录失败：%v", err)
 		} else {

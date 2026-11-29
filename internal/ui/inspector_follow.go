@@ -131,7 +131,10 @@ func inspectorFollowTargets(m Message, root string) []inspectorFollowTarget {
 }
 
 func inspectorFollowPath(root, path string) string {
-	if root == "" || path == "" || path != strings.TrimSpace(path) || strings.ContainsAny(path, "\x00\r\n\\") || strings.Contains(path, "…") || strings.Contains(path, "...") {
+	if root == "" || path == "" || path != strings.TrimSpace(path) || strings.ContainsAny(path, "\x00\r\n") || strings.Contains(path, "…") || strings.Contains(path, "...") {
+		return ""
+	}
+	if filepath.Separator != '\\' && strings.Contains(path, "\\") {
 		return ""
 	}
 	for _, part := range strings.Split(filepath.ToSlash(path), "/") {
@@ -139,7 +142,8 @@ func inspectorFollowPath(root, path string) string {
 			return ""
 		}
 	}
-	if filepath.IsAbs(path) {
+	// Windows 上前导 / 不算 filepath.IsAbs，必须一并按绝对路径交由 Rel 校验。
+	if filepath.IsAbs(path) || strings.HasPrefix(path, "/") || strings.HasPrefix(path, "\\") {
 		var err error
 		path, err = filepath.Rel(root, path)
 		if err != nil {

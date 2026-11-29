@@ -62,6 +62,7 @@ var _ agy.Router = (*accounts.Manager)(nil)
 type Options struct {
 	DataDir            string
 	Provider           string
+	ProviderLocked     bool
 	WorkDir            string
 	Mode               string
 	ClaudeBin          string
@@ -1405,6 +1406,7 @@ func Open(opts Options) (*App, error) {
 	}
 
 	client := NewClient(backend)
+	watchDefaultProviderConfig(client, backend, opts.DataDir, opts.ProviderLocked)
 	// 用户在远程端主动确认的模型与编排选择写回同一份模型记忆，桌面下次新建会话据此初始化；
 	// 放在 NewClient 之后（且在远程服务启动前）才能读取内置「对话」项目 ID 并归一。
 	backend.SetRememberSelectionFunc(func(p wire.ProvidersRememberSelectionParams) {
@@ -2375,6 +2377,30 @@ func swarmThreadContextFrom(msg, pairID, tiersJSON, beeProvider, beeModel, beeEf
 		BeeEffort:       beeEffort,
 		ProviderEnabled: enabled,
 	}
+}
+
+// watchDefaultProviderConfig 订阅配置变更并注册桌面端窄同步回调，把 models.provider 同步到 MemoryBackend 的默认供应商。
+// 启动参数（--provider）或环境变量（MCODE_PROVIDER）显式锁定供应商时不跟随配置变更。
+func watchDefaultProviderConfig(client *Client, backend *remote.MemoryBackend, dataDir string, providerLocked bool) {
+	if client == nil || backend == nil || dataDir == "" || providerLocked {
+		return
+	}
+	if val, ok := os.LookupEnv("MCODE_PROVIDER"); ok && val != "" {
+		return
+	}
+	client.kanbanMu.Lock()
+	client.defaultProviderSync = func(p string) {
+		_ = backend.SetDefaultProvider(p)
+	}
+	client.kanbanMu.Unlock()
+	client.WatchConfig(func() {
+		c, err := config.Load(dataDir)
+		if err != nil {
+			return
+		}
+		config.ApplyEnv(&c, os.LookupEnv)
+		client.SyncDefaultProvider(c.Models.Provider)
+	})
 }
 
 // remoteDraftDefaults 构造 providers.list 的草稿默认值，复刻桌面

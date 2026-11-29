@@ -324,3 +324,13 @@ func TestInspectorFollowReduceMotionJumpsToLine(t *testing.T) {
 		t.Fatal("自动定位被误判为用户滚动")
 	}
 }
+
+func TestInspectorFollowPathRejectsForeignRoot(t *testing.T) {
+	root := t.TempDir()
+	if got := inspectorFollowPath(root, "/tmp/magpie-claude-work-65532/README.md"); got != "" {
+		t.Fatalf("跨根前导 / 路径未拒绝: %q", got)
+	}
+	if got := inspectorFollowPath(root, filepath.Join(root, "README.md")); got != "README.md" {
+		t.Fatalf("项目根内路径解析错误: %q", got)
+	}
+}
