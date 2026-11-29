@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -79,8 +80,15 @@ func NewManager(opts Options) (*Manager, error) {
 		activeQuota: make(map[string]int),
 	}
 
+	_, statErr := os.Stat(filepath.Join(opts.DataDir, accountsFileName))
+	indexExisted := statErr == nil
+
 	if err := m.loadIndex(); err != nil {
 		return nil, fmt.Errorf("load accounts index: %w", err)
+	}
+	// 索引丢失后重建的索引是空的，此时清理会删光所有账号目录和凭据。
+	if indexExisted {
+		m.cleanupOrphanAccountDirs()
 	}
 	if err := m.loadRouting(); err != nil {
 		return nil, fmt.Errorf("load routing config: %w", err)

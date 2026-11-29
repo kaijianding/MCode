@@ -24,9 +24,58 @@ var macOnlyLinks = map[string]bool{
 	".zshrc": true,
 }
 
+// orphanAccountDirMaxAge 设定孤儿账号目录的保留阈值：留出 24 小时窗口，避免误删终端登录或一键登录进行中的临时目录。
+var orphanAccountDirMaxAge = 24 * time.Hour
+
 // accountDir 返回该隔离账号的根目录 <dataDir>/agy-accounts/<id>。
 func (m *Manager) accountDir(id string) string {
 	return filepath.Join(m.opts.DataDir, "agy-accounts", id)
+}
+
+// cleanupOrphanAccountDirs 清理 <dataDir>/agy-accounts 下不在索引中且超过 24 小时的残留目录。
+func (m *Manager) cleanupOrphanAccountDirs() {
+	accountsRoot := filepath.Join(m.opts.DataDir, "agy-accounts")
+	entries, err := os.ReadDir(accountsRoot)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return
+		}
+		log.Printf("agy accounts: 无法读取账号目录 %s（%v），已跳过清理", accountsRoot, err)
+		return
+	}
+
+	known := make(map[string]struct{}, len(m.index.Accounts))
+	for _, acc := range m.index.Accounts {
+		known[acc.ID] = struct{}{}
+	}
+
+	now := m.opts.Now()
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		if _, err := uuid.Parse(name); err != nil {
+			continue
+		}
+		if _, ok := known[name]; ok {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil {
+			continue
+		}
+		if now.Sub(info.ModTime()) < orphanAccountDirMaxAge {
+			continue
+		}
+
+		dirPath := filepath.Join(accountsRoot, name)
+		if err := os.RemoveAll(dirPath); err != nil {
+			log.Printf("agy accounts: 清理孤儿账号目录 %s 失败（%v）", name, err)
+			continue
+		}
+		log.Printf("agy accounts: 已清理孤儿账号目录 %s", name)
+	}
 }
 
 // accountHomeDir 返回隔离环境作为 HOME 的子目录 <dataDir>/agy-accounts/<id>/home。
