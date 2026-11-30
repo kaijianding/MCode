@@ -1286,6 +1286,24 @@ func renderGitPRDetail(c *ui.Context, s *chatState, detail git.PRDetail, content
 								Shrink(0).
 								AlignItems(ui.Center).
 								Children(func() {
+									aiDisabled := busy != "" || !canCheckout || !gitPRActionsVisible(detail)
+									aiTip := gitPRActionTip(busy, "ai-review", "")
+									Button(c, ButtonOpts{
+										Key:      "modal-git-pr-ai-review",
+										Text:     "AI 审查",
+										Icon:     IconSparkles(),
+										Variant:  ButtonSecondary,
+										Size:     ControlMD,
+										Disabled: aiDisabled,
+										Tooltip:  aiTip,
+										OnClick: func() {
+											st.mu.Lock()
+											st.moreMenuOpen = false
+											st.mergeMenuOpen = false
+											st.mu.Unlock()
+											s.runGitPRAIReview()
+										},
+									})
 									IconButton(c, IconButtonProps{
 										Key:      "modal-git-pr-open-browser",
 										Icon:     IconExternalLink(),
@@ -1335,24 +1353,6 @@ func renderGitPRDetail(c *ui.Context, s *chatState, detail git.PRDetail, content
 											})
 											if checkoutTip != "" {
 												elCheckout.Tooltip(checkoutTip)
-											}
-
-											aiDisabled := busy != "" || !canCheckout || !gitPRActionsVisible(detail)
-											aiTip := gitPRActionTip(busy, "ai-review", "")
-											elAI := menuRow(c, menuRowProps{
-												Key:      "modal-git-pr-more-ai-review",
-												Icon:     IconSparkles(),
-												Title:    "AI 审查",
-												Disabled: aiDisabled,
-												OnClick: func() {
-													st.mu.Lock()
-													st.moreMenuOpen = false
-													st.mu.Unlock()
-													s.runGitPRAIReview()
-												},
-											})
-											if aiTip != "" {
-												elAI.Tooltip(aiTip)
 											}
 
 											menuRow(c, menuRowProps{

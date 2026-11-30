@@ -669,7 +669,7 @@ func TestGitPRDialogConflictResolve(t *testing.T) {
 	}
 }
 
-// TestGitPRAIReviewThread 覆盖从「⋯」菜单发起 AI 审查：检出 PR、新建审查会话并发送审查指令。
+// TestGitPRAIReviewThread 覆盖从标题栏按钮发起 AI 审查：检出 PR、新建审查会话并发送审查指令。
 func TestGitPRAIReviewThread(t *testing.T) {
 	f := &gitPRDialogFake{
 		FakeClient: NewFakeClient(),
@@ -687,13 +687,9 @@ func TestGitPRAIReviewThread(t *testing.T) {
 
 	tt := ui.NewTester(func(c *ui.Context) { renderGitPRWindow(c, s) }, 1200, 800)
 	tt.Advance(time.Second)
-	if err := tt.Click("更多操作"); err != nil {
-		t.Fatalf("打开更多操作菜单: %v", err)
-	}
-	tt.Advance(time.Second)
-	// 拿不到改动文件数的客户端（如 GitLab）也要显示这个菜单项。
+	// 拿不到改动文件数的客户端（如 GitLab）也要显示这个按钮。
 	if !tt.HasText("AI 审查") {
-		t.Fatal("缺少 AI 审查菜单项")
+		t.Fatal("缺少 AI 审查按钮")
 	}
 	if err := tt.Click("AI 审查"); err != nil {
 		t.Fatalf("点击 AI 审查: %v", err)
@@ -754,14 +750,15 @@ func TestGitPRAIReviewThread(t *testing.T) {
 	}
 }
 
-// TestGitPRAIReviewCrossRepo 覆盖 fork 来的 PR 也能通过「⋯」菜单发起 AI 审查与检出，并把 crossRepo=true 传给后端。
+// TestGitPRAIReviewCrossRepo 覆盖 fork 来的 PR 也能发起 AI 审查与通过「⋯」菜单检出，并把 crossRepo=true 传给后端。
 func TestGitPRAIReviewCrossRepo(t *testing.T) {
 	for _, tc := range []struct {
 		button    string
+		inMore    bool
 		wantTitle string
 	}{
-		{"AI 审查", "审查 PR #42"},
-		{"检出到 worktree", "PR #42"},
+		{"AI 审查", false, "审查 PR #42"},
+		{"检出到 worktree", true, "PR #42"},
 	} {
 		t.Run(tc.button, func(t *testing.T) {
 			f := &gitPRDialogFake{
@@ -781,12 +778,14 @@ func TestGitPRAIReviewCrossRepo(t *testing.T) {
 
 			tt := ui.NewTester(func(c *ui.Context) { renderGitPRWindow(c, s) }, 1200, 800)
 			tt.Advance(time.Second)
-			if err := tt.Click("更多操作"); err != nil {
-				t.Fatalf("打开更多操作菜单: %v", err)
+			if tc.inMore {
+				if err := tt.Click("更多操作"); err != nil {
+					t.Fatalf("打开更多操作菜单: %v", err)
+				}
+				tt.Advance(time.Second)
 			}
-			tt.Advance(time.Second)
 			if !tt.HasText(tc.button) {
-				t.Fatalf("缺少 %s 菜单项", tc.button)
+				t.Fatalf("缺少 %s 按钮", tc.button)
 			}
 			if err := tt.Click(tc.button); err != nil {
 				t.Fatalf("点击 %s: %v", tc.button, err)
@@ -1632,5 +1631,78 @@ func TestGitPRDialogChangesTab(t *testing.T) {
 	}
 	if tt.FramePending() {
 		t.Fatal("开始评审动画推进结束后仍在请求下一帧")
+	}
+}
+
+// TestGitPRDetailAIReviewButtonVisible 覆盖标题栏直接显示「AI 审查」按钮、可用且触发 AI 审查，且「⋯」菜单不再包含该项。
+func TestGitPRDetailAIReviewButtonVisible(t *testing.T) {
+	f := &gitPRDialogFake{
+		FakeClient: NewFakeClient(),
+		prs:        []git.PRSummary{{Number: 42, Title: "标题栏 AI 审查", State: "open", URL: "https://example.com/pr/42"}},
+		detail: git.PRDetail{
+			PRSummary: git.PRSummary{
+				Number:     42,
+				Title:      "标题栏 AI 审查",
+				State:      "open",
+				Author:     "liukai",
+				HeadBranch: "feat/ai-btn",
+				BaseBranch: "main",
+				URL:        "https://example.com/pr/42",
+			},
+		},
+		checkoutPath: "/tmp/mcode-pr-42-ai-review",
+	}
+	s := newGitPRDialogTestState(t, f)
+	s.openGitPRDialog()
+	waitGitPRDialog(t, s, func(st *gitPRDialogState) bool {
+		return st.selected == 42 && st.detail != nil && !st.detailLoading
+	})
+
+	tt := ui.NewTester(func(c *ui.Context) { renderGitPRWindow(c, s) }, 1200, 800)
+	tt.Advance(time.Second)
+
+	// 不打开更多操作菜单时，标题栏就能找到且未禁用。
+	if _, ok := tt.Find("AI 审查"); !ok {
+		t.Fatal("标题栏缺少「AI 审查」按钮")
+	}
+	if acc, ok := tt.Access("AI 审查"); !ok || acc.Disabled {
+		t.Fatalf("标题栏「AI 审查」按钮不可用: ok=%v acc=%+v", ok, acc)
+	}
+
+	// 打开更多操作菜单后，只保留检出与复制链接，不再出现第二处「AI 审查」。
+	if err := tt.Click("更多操作"); err != nil {
+		t.Fatalf("打开更多操作菜单: %v", err)
+	}
+	tt.Advance(time.Second)
+	for _, want := range []string{"检出到 worktree", "复制链接"} {
+		if !tt.HasText(want) {
+			t.Fatalf("更多操作菜单缺少 %q", want)
+		}
+	}
+	aiCount := 0
+	for _, info := range tt.AccessAll() {
+		if info.Name == "AI 审查" {
+			aiCount++
+		}
+	}
+	if aiCount != 1 {
+		t.Fatalf("「AI 审查」无障碍节点数 = %d，期望仅标题栏 1 个", aiCount)
+	}
+
+	// 收起更多操作菜单并点击标题栏「AI 审查」触发检出与审查会话。
+	if err := tt.Click("更多操作"); err != nil {
+		t.Fatalf("收起更多操作菜单: %v", err)
+	}
+	tt.Advance(time.Second)
+	if err := tt.Click("AI 审查"); err != nil {
+		t.Fatalf("点击标题栏「AI 审查」: %v", err)
+	}
+	waitGitPRDialog(t, s, func(st *gitPRDialogState) bool { return !st.open })
+
+	if calls := f.checkoutCallsSnapshot(); len(calls) != 1 || calls[0] != (gitPRCheckoutCall{number: 42, head: "feat/ai-btn"}) {
+		t.Fatalf("检出调用 = %+v", calls)
+	}
+	if renames := f.renameCallsSnapshot(); len(renames) != 1 || renames[0].Title != "审查 PR #42" {
+		t.Fatalf("重命名调用 = %+v", renames)
 	}
 }
