@@ -5,7 +5,7 @@ import type {
 } from '../types/contract';
 import { ChevronDownIcon } from './Icons';
 import { DiffViewer } from './DiffViewer';
-import { MarkdownView } from './MarkdownView';
+import { PlanMarkdown } from './PlanMarkdown';
 import { PlanReaderSheet } from './PlanReaderSheet';
 import { haptic } from '../utils/haptic';
 import { isImeComposing } from '../utils/ime';
@@ -423,7 +423,7 @@ export const RemoteRequestPanel: React.FC<RemoteRequestPanelProps> = ({
               /* 计划正文往往很长，卡片只给 Markdown 摘要 + 渐隐，完整计划放到阅读弹层里看 */
               <div className="space-y-2">
                 <div className="relative max-h-[276px] overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--card)] p-3">
-                  <MarkdownView text={request.detail} />
+                  <PlanMarkdown text={request.detail} />
                   <div
                     className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-[var(--card)] to-transparent"
                     aria-hidden="true"

@@ -5,7 +5,7 @@ import { SheetFrame } from './sheet/SheetFrame';
 import React from 'react';
 import { createPortal } from 'react-dom';
 import { XMarkIcon } from './Icons';
-import { MarkdownView } from './MarkdownView';
+import { PlanMarkdown } from './PlanMarkdown';
 
 export interface PlanReaderSheetProps {
   /** 计划标题，为空时显示兜底文案 */
@@ -60,7 +60,7 @@ export const PlanReaderSheet: React.FC<PlanReaderSheetProps> = ({
 
         <div className="min-h-0 w-full min-w-0 max-w-full flex-1 overflow-y-auto overflow-x-hidden pr-0.5">
           <div className="select-text">
-            <MarkdownView text={text} />
+            <PlanMarkdown text={text} />
           </div>
         </div>
 

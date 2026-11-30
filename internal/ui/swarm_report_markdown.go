@@ -231,6 +231,43 @@ func swarmReportHeadline(summary string) string {
 	return ""
 }
 
+// renderDetailFold 渲染带 chevron 开关的折叠区：点击开关调用 onToggle(!open)，内容由 motionUnfoldBody 展开收起。
+func renderDetailFold(c *ui.Context, key, label string, open bool, onToggle func(bool), body func()) {
+	ui.Row(c.Key(key + "-detail-toggle-row")).
+		Children(func() {
+			btn := ui.ButtonBase(c.Key(key+"-detail-toggle")).
+				Label(label).
+				Padding(Space0, Space3, Space0, Space3).
+				Radius(RadiusLG).
+				Border(Hairline, ThemeBorder(c)).
+				AlignItems(ui.Center).
+				Gap(Space1).
+				Cursor(ui.CursorPointer)
+			focusRing(c, btn)
+			if btn.Hovered() {
+				btn.Background(ThemeHover(c))
+			}
+			if btn.Clicked() {
+				open = !open
+				if onToggle != nil {
+					onToggle(open)
+				}
+			}
+			btn.Children(func() {
+				chevron := IconChevronRight()
+				if open {
+					chevron = IconChevronDown()
+				}
+				ui.Icon(c, chevron).Size(10, 10).TextColor(ThemeSecondaryText(c))
+				ui.Text(c, label).
+					FontSize(scaledFont(TypeCaption)).
+					TextColor(ThemeSecondaryText(c))
+			})
+		})
+
+	motionUnfoldBody(c, key+"-detail-unfold", open, body)
+}
+
 // renderSwarmReportSplitMarkdown 渲染拆分后的汇报正文：有结论时先渲染结论，
 // 有详情时在下方渲染默认收起的「详情」开关与 motionUnfoldBody 折叠区；
 // 没有「## 结论」时保持整段原样渲染。
@@ -249,39 +286,11 @@ func renderSwarmReportSplitMarkdown(c *ui.Context, detailKey, text string, rende
 	detailOpen := swarmReportDetailOpen[detailKey]
 	swarmFloatMu.Unlock()
 
-	ui.Row(c.Key(detailKey + "-detail-toggle-row")).
-		Children(func() {
-			btn := ui.ButtonBase(c.Key(detailKey+"-detail-toggle")).
-				Label("详情").
-				Padding(Space0, Space3, Space0, Space3).
-				Radius(RadiusLG).
-				Border(Hairline, ThemeBorder(c)).
-				AlignItems(ui.Center).
-				Gap(Space1).
-				Cursor(ui.CursorPointer)
-			focusRing(c, btn)
-			if btn.Hovered() {
-				btn.Background(ThemeHover(c))
-			}
-			if btn.Clicked() {
-				detailOpen = !detailOpen
-				swarmFloatMu.Lock()
-				swarmReportDetailOpen[detailKey] = detailOpen
-				swarmFloatMu.Unlock()
-			}
-			btn.Children(func() {
-				chevron := IconChevronRight()
-				if detailOpen {
-					chevron = IconChevronDown()
-				}
-				ui.Icon(c, chevron).Size(10, 10).TextColor(ThemeSecondaryText(c))
-				ui.Text(c, "详情").
-					FontSize(scaledFont(TypeCaption)).
-					TextColor(ThemeSecondaryText(c))
-			})
-		})
-
-	motionUnfoldBody(c, detailKey+"-detail-unfold", detailOpen, func() {
+	renderDetailFold(c, detailKey, "详情", detailOpen, func(next bool) {
+		swarmFloatMu.Lock()
+		swarmReportDetailOpen[detailKey] = next
+		swarmFloatMu.Unlock()
+	}, func() {
 		renderMD(detail)
 	})
 }

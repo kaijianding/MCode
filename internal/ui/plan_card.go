@@ -7,20 +7,30 @@ import (
 	"github.com/egoist/mygo/ui/markdown"
 )
 
+// advanceFence 更新 ``` / ~~~ 代码围栏状态，并报告当前行是否为围栏开关行。
+func advanceFence(trimmed string, fence byte, fenceLen int) (newFence byte, newLen int, isFence bool) {
+	if strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") {
+		marker := trimmed[0]
+		n := len(trimmed) - len(strings.TrimLeft(trimmed, string(marker)))
+		if fence == 0 {
+			return marker, n, true
+		}
+		if marker == fence && n >= fenceLen && strings.TrimSpace(trimmed[n:]) == "" {
+			return 0, 0, true
+		}
+		return fence, fenceLen, true
+	}
+	return fence, fenceLen, false
+}
+
 // planTitle 取首个一至三级 Markdown 标题，忽略代码围栏中的标题。
 func planTitle(plan string) string {
 	var fence byte
 	var fenceLen int
 	for _, line := range strings.Split(plan, "\n") {
 		line = strings.TrimSpace(line)
-		if strings.HasPrefix(line, "```") || strings.HasPrefix(line, "~~~") {
-			marker := line[0]
-			n := len(line) - len(strings.TrimLeft(line, string(marker)))
-			if fence == 0 {
-				fence, fenceLen = marker, n
-			} else if marker == fence && n >= fenceLen && strings.TrimSpace(line[n:]) == "" {
-				fence = 0
-			}
+		var isFence bool
+		if fence, fenceLen, isFence = advanceFence(line, fence, fenceLen); isFence {
 			continue
 		}
 		if fence != 0 {
@@ -43,16 +53,61 @@ func planTitle(plan string) string {
 	return "计划"
 }
 
+// splitPlanDetails 按首个独占一行的「## 执行细节」（跳过代码围栏内）将计划拆分为摘要与执行细节。
+// 找不到时原样返回 plan 与空字符串。
+func splitPlanDetails(plan string) (summary, details string) {
+	norm := strings.ReplaceAll(plan, "\r\n", "\n")
+	lines := strings.Split(norm, "\n")
+	var fence byte
+	var fenceLen int
+	for i, raw := range lines {
+		line := strings.TrimSpace(raw)
+		var isFence bool
+		if fence, fenceLen, isFence = advanceFence(line, fence, fenceLen); isFence {
+			continue
+		}
+		if fence != 0 {
+			continue
+		}
+		if line == "## 执行细节" {
+			return strings.TrimSpace(strings.Join(lines[:i], "\n")),
+				strings.TrimSpace(strings.Join(lines[i+1:], "\n"))
+		}
+	}
+	return plan, ""
+}
+
 // renderPlanMarkdown 渲染计划正文；maxHeight > 0 时放进限高滚动区，否则整篇铺开。
 func renderPlanMarkdown(c *ui.Context, s *chatState, key, plan string, maxHeight float32) {
 	if plan == "" {
 		return
 	}
+	summary, details := splitPlanDetails(plan)
+	renderBody := func() {
+		if details == "" {
+			markdown.View(c.Key(key+"-md"), plan, &s.mdStaticOpts)
+			return
+		}
+		if summary != "" {
+			markdown.View(c.Key(key+"-md"), summary, &s.mdStaticOpts)
+		}
+		s.mu.Lock()
+		open := s.planDetailsOpen[key]
+		s.mu.Unlock()
+		renderDetailFold(c, key+"-details", "执行细节", open, func(next bool) {
+			s.mu.Lock()
+			if s.planDetailsOpen == nil {
+				s.planDetailsOpen = make(map[string]bool)
+			}
+			s.planDetailsOpen[key] = next
+			s.mu.Unlock()
+		}, func() {
+			markdown.View(c.Key(key+"-details-md"), details, &s.mdStaticOpts)
+		})
+	}
 	if maxHeight <= 0 {
-		markdown.View(c.Key(key+"-md"), plan, &s.mdStaticOpts)
+		renderBody()
 		return
 	}
-	ui.Scroll(c.Key(key)).FillWidth().MaxHeight(maxHeight).Children(func() {
-		markdown.View(c.Key(key+"-md"), plan, &s.mdStaticOpts)
-	})
+	ui.Scroll(c.Key(key)).FillWidth().MaxHeight(maxHeight).Children(renderBody)
 }

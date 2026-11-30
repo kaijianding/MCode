@@ -1,5 +1,5 @@
 import React from 'react';
-import { MarkdownView } from '../MarkdownView';
+import { PlanMarkdown } from '../PlanMarkdown';
 
 export interface PlanDecision { requestID: string; approved: boolean; plan: string; feedback: string }
 
@@ -20,7 +20,7 @@ export const PlanDecisionMessage: React.FC<{ text: string }> = ({ text }) => {
     <article className="mb-4 rounded-2xl border border-[var(--border)] bg-[var(--card)] p-3.5 text-[var(--foreground)]">
       <details>
         <summary className="cursor-pointer font-semibold">计划 · {decision.approved ? '已批准' : '已驳回'}</summary>
-        <div className="mt-3"><MarkdownView text={decision.plan} /></div>
+        <div className="mt-3"><PlanMarkdown text={decision.plan} /></div>
       </details>
       {!decision.approved && decision.feedback && <p className="mt-2 whitespace-pre-wrap text-[var(--foreground-muted)]">{decision.feedback}</p>}
     </article>

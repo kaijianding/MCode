@@ -19,6 +19,15 @@ import (
 	"time"
 )
 
+const planFormatGuide = `计划先写给用户读，再写给执行者读。用 markdown 按以下顺序写，没有内容的节省略：
+# 标题：一句话写用户能感知的结果
+标题下一句话总结要改什么。
+## 你会看到的变化：每项写「现在 → 改完」，用界面上的叫法，不写文件路径、函数名或命令。
+## 需要你拍板：只列有取舍的事项，编号列出选项，推荐项放第一并标「（推荐）」。
+## 不做：列出明确不做的事。
+## 怎么验证：用户能亲手做的步骤，写成 - [ ] 清单。
+## 执行细节：放在最后。文件与行号、代码改动、测试、命令、子任务分工都写在这一节，界面默认折叠这一节。`
+
 // finishTurnEarly 收尾轮末早退分支：仅当该线程没有其他轮次在跑时恢复空闲，
 // 并按正常路径的条件启动下一条排队消息，避免 IsRunning 永久卡在 true、跟进队列永不出队。
 func (b *MemoryBackend) finishTurnEarly(td *memoryThread, threadID, turnID string, turnIndex int, isNormal, isInterrupted bool) {
@@ -341,6 +350,7 @@ func (b *MemoryBackend) runHarness(runCtx context.Context, threadID string, turn
 				planPrefix += "计划写完后调用 mcode MCP 的 exit_plan_mode 工具并把完整计划放在 plan 参数里提交审批，获批后直接开始实施。"
 			}
 		}
+		planPrefix += "\n" + planFormatGuide
 		harnessPrompt = planPrefix + "\n\n" + harnessPrompt
 	}
 	if dataDir == "" && b.attachments != nil {

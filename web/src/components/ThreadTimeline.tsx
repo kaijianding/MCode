@@ -45,7 +45,9 @@ import {
 } from './timeline/BackgroundTasksRow';
 import { PlanDecisionMessage } from './timeline/PlanDecisionMessage';
 import { useRemoteBackgroundTaskApi } from '../context/remoteBackgroundTaskApi';
+import { PlanMarkdown } from './PlanMarkdown';
 import { PlanReaderSheet } from './PlanReaderSheet';
+import { splitPlanDetails } from '../utils/planDetails';
 import {
   PLAN_OUTLINE_MAX_ITEMS,
   PLAN_PREVIEW_MAX_LINES,
@@ -774,14 +776,15 @@ const PlanMessageCard: React.FC<PlanMessageCardProps> = ({ message, highlight })
   const closeReader = React.useCallback(() => setReaderOpen(false), []);
   const text = message.text || '';
   const hasText = text.trim().length > 0;
-  const truncated = hasText && planNeedsReader(text);
+  const { summary } = React.useMemo(() => splitPlanDetails(text), [text]);
+  const truncated = hasText && planNeedsReader(summary);
   const headings = React.useMemo(
-    () => (truncated ? planOutline(text, PLAN_OUTLINE_MAX_ITEMS) : []),
-    [text, truncated]
+    () => (truncated ? planOutline(summary, PLAN_OUTLINE_MAX_ITEMS) : []),
+    [summary, truncated]
   );
   const preview = React.useMemo(
-    () => (truncated ? planPreviewLines(text, PLAN_PREVIEW_MAX_LINES) : text),
-    [text, truncated]
+    () => (truncated ? planPreviewLines(summary, PLAN_PREVIEW_MAX_LINES) : text),
+    [summary, text, truncated]
   );
 
   return (
@@ -816,7 +819,7 @@ const PlanMessageCard: React.FC<PlanMessageCardProps> = ({ message, highlight })
                 ))}
               </ul>
             )}
-            <MarkdownView text={preview} highlight={highlight} />
+            <PlanMarkdown text={preview} highlight={highlight} />
             {truncated && (
               <p className="text-mc-caption text-[var(--foreground-muted)]">
                 内容较长，只显示大纲与前 {PLAN_PREVIEW_MAX_LINES} 行

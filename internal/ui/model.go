@@ -422,6 +422,7 @@ type chatState struct {
 	answeredQuestions    map[string][]answeredQuestion // 按 threadID 记录已回答的提问历史态
 	planAnchorSeen       map[string]bool               // 同一请求只定位一次
 	collapsedPlans       map[string]bool               // 计划历史态卡片正文折叠状态（key 为 resolvedPlan.ID）
+	planDetailsOpen      map[string]bool               // 计划正文「执行细节」折叠块的展开状态（key 为渲染 key）
 	stopping             bool
 	stoppingSince        time.Time // 进入停止态的时刻，用于兜底超时判定
 	watchStop            func()
@@ -715,6 +716,7 @@ func newChatState(client Client) *chatState {
 		resolvedPlans:         make(map[string][]resolvedPlan),
 		answeredQuestions:     make(map[string][]answeredQuestion),
 		collapsedPlans:        make(map[string]bool),
+		planDetailsOpen:       make(map[string]bool),
 		stewardTaskSeen:       make(map[string]time.Time),
 	}
 	s.windowActive.Store(true)
