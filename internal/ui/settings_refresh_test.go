@@ -140,3 +140,79 @@ func TestLoadAgentConfRescansAfterConcurrentChange(t *testing.T) {
 		t.Fatalf("第二次扫描结果未写入状态：%+v", gotSkills)
 	}
 }
+
+func TestLoadAgentConfRescansWithRequestedProjectDir(t *testing.T) {
+	testenv.TempHome(t)
+	origScanSkills, origScanMCP, origScanStaticAuth := scanSkills, scanMCP, scanStaticAuth
+	t.Cleanup(func() {
+		scanSkills = origScanSkills
+		scanMCP = origScanMCP
+		scanStaticAuth = origScanStaticAuth
+	})
+
+	dirA := t.TempDir()
+	dirB := t.TempDir()
+	firstStarted := make(chan struct{})
+	releaseFirst := make(chan struct{})
+	var scanCount atomic.Int32
+	var mu sync.Mutex
+	scannedDirs := make([]string, 0, 2)
+
+	scanSkills = func(opts agentconf.Options) ([]agentconf.Skill, error) {
+		mu.Lock()
+		scannedDirs = append(scannedDirs, opts.ProjectDir)
+		mu.Unlock()
+
+		if scanCount.Add(1) == 1 {
+			close(firstStarted)
+			select {
+			case <-releaseFirst:
+			case <-time.After(3 * time.Second):
+			}
+		}
+		return nil, nil
+	}
+	scanMCP = func(agentconf.Options) ([]agentconf.MCPServer, error) { return nil, nil }
+	scanStaticAuth = func(agentconf.Options) map[string]bool { return map[string]bool{} }
+
+	st := NewSettingsState(settingsTestDir(t), nil, nil)
+	st.loadAgentConf(dirA)
+
+	select {
+	case <-firstStarted:
+	case <-time.After(3 * time.Second):
+		t.Fatal("第一次扫描未启动")
+	}
+
+	// 扫描进行中用另一个目录再次调用，结束后必须按该目录补扫。
+	st.loadAgentConf(dirB)
+
+	st.mu.Lock()
+	reloadPending := st.agentConfReload
+	reloadDir := st.agentConfReloadDir
+	st.mu.Unlock()
+	if !reloadPending || reloadDir != dirB {
+		t.Fatalf("扫描进行中再次调用应记录补扫目录 %q，实际 reload=%v dir=%q", dirB, reloadPending, reloadDir)
+	}
+
+	close(releaseFirst)
+
+	waitForAutoDormant(t, func() bool {
+		st.mu.Lock()
+		defer st.mu.Unlock()
+		return scanCount.Load() == 2 && !st.agentConfLoading && !st.agentConfReload
+	})
+
+	mu.Lock()
+	dirs := append([]string(nil), scannedDirs...)
+	mu.Unlock()
+	if len(dirs) != 2 || dirs[0] != dirA || dirs[1] != dirB {
+		t.Fatalf("补扫使用的项目目录不一致：%v（期望 [%s %s]）", dirs, dirA, dirB)
+	}
+	st.mu.Lock()
+	gotDir := st.agentConfProjectDir
+	st.mu.Unlock()
+	if gotDir != dirB {
+		t.Fatalf("补扫完成后 agentConfProjectDir = %q，期望 %q", gotDir, dirB)
+	}
+}

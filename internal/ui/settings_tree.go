@@ -739,6 +739,12 @@ func renderSettingsTreeSetting(c *ui.Context, st *SettingsState, s setting) {
 	case customControl:
 		ctl.render(c, st, s)
 		return
+	case swarmProjectCommandControl:
+		ctl.renderDisabled(c, st, s, settingRowLocked(st, s))
+		return
+	case projectMemorySpaceControl:
+		ctl.render(c, st, s)
+		return
 	}
 
 	locked := settingRowLocked(st, s)

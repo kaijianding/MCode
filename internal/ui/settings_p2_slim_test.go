@@ -12,8 +12,8 @@ import (
 
 func TestSettingsP2Slim_NinePagesAndThreeGroups(t *testing.T) {
 	pages := settingsPages()
-	wantIDs := []string{"general", "appearance", "remote", "models", "magpie", "conversation", "swarm", "steward", "extensions", "workbench", "sourceControl", "about"}
-	wantGroups := []string{"基础", "基础", "基础", "模型与代理", "模型与代理", "模型与代理", "模型与代理", "模型与代理", "能力与工作区", "能力与工作区", "能力与工作区", ""}
+	wantIDs := []string{"general", "appearance", "remote", "models", "magpie", "conversation", "swarm", "steward", "project", "extensions", "workbench", "sourceControl", "about"}
+	wantGroups := []string{"基础", "基础", "基础", "模型与代理", "模型与代理", "模型与代理", "模型与代理", "模型与代理", "能力与工作区", "能力与工作区", "能力与工作区", "能力与工作区", ""}
 	if len(pages) != len(wantIDs) {
 		t.Fatalf("一级设置页数量 = %d，期望 %d", len(pages), len(wantIDs))
 	}
@@ -28,7 +28,7 @@ func TestSettingsP2Slim_NinePagesAndThreeGroups(t *testing.T) {
 	tt := ui.NewTester(func(c *ui.Context) { renderSettingsNav(c, st) }, 320, 1000)
 	tt.Frame()
 
-	for _, want := range []string{"基础", "通用", "外观", "远程控制", "模型与代理", "模型与供应商", "Magpie", "会话", "编排", "总管", "能力与工作区", "扩展", "工作台", "版本与存储", "关于"} {
+	for _, want := range []string{"基础", "通用", "外观", "远程控制", "模型与代理", "模型与供应商", "Magpie", "会话", "编排", "总管", "能力与工作区", "项目", "扩展", "工作台", "版本与存储", "关于"} {
 		if !tt.HasText(want) {
 			t.Fatalf("设置导航缺少 %q: %v", want, tt.Texts())
 		}
@@ -90,18 +90,18 @@ func TestSettingsP2Slim_SwarmReviewCheckAutoSave(t *testing.T) {
 	projectDir := t.TempDir()
 	st := newSwarmReviewSettingsWithProject(t, dataDir, projectDir)
 	st.open = true
-	st.currentPage = "swarm"
+	st.currentPage = "project"
 	st.cfg.Orchestration.ReviewMode = config.ReviewModeAI
 
 	tt := ui.NewTester(func(c *ui.Context) { renderSettingsWindow(c, st) }, 1100, 7000)
 	tt.Frame()
 
 	if tt.HasText("保存检查命令") {
-		t.Fatal("编排主页面检查命令不应再渲染独立保存按钮")
+		t.Fatal("项目页面检查命令不应渲染独立保存按钮")
 	}
 
-	if err := tt.Click("编辑检查命令（本项目）"); err != nil {
-		t.Fatalf("聚焦检查命令输入框失败: %v", err)
+	if err := tt.Click("编辑审查检查命令"); err != nil {
+		t.Fatalf("聚焦审查检查命令输入框失败: %v", err)
 	}
 	tt.Type("go vet ./...")
 	waitFor(t, tt, func() bool { return st.reviewCheckCommand == "go vet ./..." })
@@ -121,8 +121,8 @@ func TestSettingsP2Slim_SwarmReviewCheckAutoSave(t *testing.T) {
 	st.cfgMu.Lock()
 	st.showSaved = false
 	st.cfgMu.Unlock()
-	if err := tt.Click("编辑检查命令（本项目）"); err != nil {
-		t.Fatalf("重新聚焦检查命令输入框失败: %v", err)
+	if err := tt.Click("编辑审查检查命令"); err != nil {
+		t.Fatalf("重新聚焦审查检查命令输入框失败: %v", err)
 	}
 	tt.Command("selectAll")
 	tt.Type("go test ./internal/ui")

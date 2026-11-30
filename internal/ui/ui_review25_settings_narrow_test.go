@@ -187,8 +187,18 @@ func TestUIReview25_SettingsNarrow640_Nowledge(t *testing.T) {
 			{ID: "p2", Name: "LongProjectNameForNarrowWidthCheck", Path: "/repo/long"},
 		}
 	})
-	waitFor(t, tt, func() bool { return tt.HasText("MCode") })
-	assertUIReview25DetailBounds(t, tt, 640, "设置卡片 nowledge.spaces")
+	waitFor(t, tt, func() bool { return tt.HasText("记忆后端") })
+	assertUIReview25DetailBounds(t, tt, 640, "设置卡片 nowledge.memory")
+
+	projTT, _ := newUIReview25SettingsTester(t, "project", 640, 700, func(fc *FakeClient, chat *chatState, _ *SettingsState) {
+		fc.SetMemorySpaces([]MemorySpace{{ID: "default", Name: "Default"}, {ID: "mcode", Name: "mcode"}})
+		chat.projects = []Project{
+			{ID: "p1", Name: "MCode", Path: "/repo/mcode"},
+			{ID: "p2", Name: "LongProjectNameForNarrowWidthCheck", Path: "/repo/long"},
+		}
+	})
+	waitFor(t, projTT, func() bool { return projTT.HasText("Nowledge 记忆空间") })
+	assertUIReview25DetailBounds(t, projTT, 640, "设置卡片 project.memory")
 }
 
 func TestUIReview25_SettingsNarrow640_GeneralAndAppearanceAndThemesSlider(t *testing.T) {
@@ -263,14 +273,16 @@ func TestUIReview25_SettingsWide960_PreserveSelectWidths(t *testing.T) {
 		}
 	})
 
-	t.Run("扩展页记忆空间Select保持160", func(t *testing.T) {
-		tt, _ := newUIReview25SettingsTester(t, "extensions", 960, 700, func(fc *FakeClient, chat *chatState, st *SettingsState) {
-			st.extensionsTab = extensionsTabMemory
+	t.Run("项目页记忆空间Select保持160", func(t *testing.T) {
+		tt, _ := newUIReview25SettingsTester(t, "project", 960, 700, func(fc *FakeClient, chat *chatState, _ *SettingsState) {
 			fc.SetMemorySpaces([]MemorySpace{{ID: "default", Name: "Default"}, {ID: "mcode", Name: "mcode"}})
 			chat.projects = []Project{{ID: "p1", Name: "MCode", Path: "/repo/mcode"}}
 		})
-		waitFor(t, tt, func() bool { return tt.HasText("MCode") })
-		sel := uiReview25AccessOnScreen(t, tt, ui.RolePopUpButton, "MCode")
+		waitFor(t, tt, func() bool {
+			_, ok := tt.AccessByRole(ui.RolePopUpButton, "Nowledge 记忆空间")
+			return ok
+		})
+		sel := uiReview25AccessOnScreen(t, tt, ui.RolePopUpButton, "Nowledge 记忆空间")
 		if sel.Bounds.W != settingsFieldMediumWidth {
 			t.Fatalf("960 宽窗口项目记忆空间下拉框宽度 = %.1f，期望 %.0f (all=%v)", sel.Bounds.W, settingsFieldMediumWidth, fmt.Sprintf("%+v", sel))
 		}

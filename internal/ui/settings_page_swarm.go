@@ -836,7 +836,6 @@ var pageSwarm = settingsPage{
 				Aliases: []string{
 					"AI 审查依次走确定性检查、规则放行、单次模型审查，必要时才起审查会话；人工审查等你批准；两种都在有结论后才汇报给主代理",
 					"留空自动选择最便宜的可用审查模型",
-					"合并前在子代理工作副本里运行，失败直接驳回；留空用全局默认，全局也为空时 Go 项目自动跑 go build 和 go vet",
 					"子代理完成时", "编排", "子代理",
 				},
 				Control: customFullWidth(renderSwarmReviewBody),
@@ -1185,21 +1184,23 @@ func (m swarmModelControl) renderDisabled(c *ui.Context, st *SettingsState, s se
 }
 
 type projectCommandSpec struct {
-	placeholder string
-	state       func(*SettingsState) (cmd *string, dirty *bool, errStr *string, saved *bool)
-	cfgField    func(*reviewcheck.ProjectConfig) *string
+	placeholder      string
+	requiresAIReview bool
+	state            func(*SettingsState) (cmd *string, dirty *bool, errStr *string, saved *bool)
+	cfgField         func(*reviewcheck.ProjectConfig) *string
 }
 
 var (
 	reviewCheckProjectSpec = projectCommandSpec{
-		placeholder: "留空使用全局默认",
+		placeholder:      "留空用全局默认",
+		requiresAIReview: true,
 		state: func(s *SettingsState) (*string, *bool, *string, *bool) {
 			return &s.reviewCheckCommand, &s.reviewCheckDirty, &s.reviewCheckErr, &s.reviewCheckSaved
 		},
 		cfgField: func(cfg *reviewcheck.ProjectConfig) *string { return &cfg.Command },
 	}
 	leadCheckProjectSpec = projectCommandSpec{
-		placeholder: "留空保持现行行为",
+		placeholder: "例如 bash scripts/check.sh --changed",
 		state: func(s *SettingsState) (*string, *bool, *string, *bool) {
 			return &s.leadCheckCommand, &s.leadCheckDirty, &s.leadCheckErr, &s.leadCheckSaved
 		},
@@ -1280,46 +1281,82 @@ func (ctrl swarmProjectCommandControl) renderDisabled(c *ui.Context, st *Setting
 	st.ensureProjectCommandsLoaded(checkDir)
 
 	st.mu.Lock()
-	_, _, errPtr, _ := ctrl.spec.state(st)
+	cmdPtr, _, errPtr, _ := ctrl.spec.state(st)
+	val := *cmdPtr
 	errText := *errPtr
 	st.mu.Unlock()
 
-	input := textFunc(func(st *SettingsState) (string, bool) {
-		st.mu.Lock()
-		defer st.mu.Unlock()
-		cmdPtr, _, _, _ := ctrl.spec.state(st)
-		return *cmdPtr, false
-	}, func(st *SettingsState, text string) {
-		st.mu.Lock()
-		cmdPtr, dirtyPtr, errPtr, savedPtr := ctrl.spec.state(st)
-		*cmdPtr = truncateReviewCheckCommand(text)
-		*dirtyPtr = true
-		*savedPtr = false
-		*errPtr = ""
-		st.mu.Unlock()
-		st.noteTextEdit()
-	}, ctrl.spec.placeholder).withDisabled(func(*SettingsState) bool { return checkDir == "" }).
-		withSubmit(func(st *SettingsState, _ string) {
-			st.flushTextSave(true)
-		})
+	aiEnabled := !ctrl.spec.requiresAIReview || st.cfg.Orchestration.ReviewModeValue() == config.ReviewModeAI
+	inputDisabled := disabled || checkDir == "" || !aiEnabled
 
-	ui.Column(c.Key(s.ID + "-wrap")).Gap(Space1).AlignItems(ui.End).Children(func() {
-		input.renderDisabled(c, st, setting{ID: s.ID + "-text", Title: s.Title}, disabled)
+	placeholder := ctrl.spec.placeholder
+	if ctrl.spec.requiresAIReview && !aiEnabled {
+		placeholder = "当前未开启「AI 审查」"
+	}
+
+	row := ui.Column(c.Key(s.ID)).
+		FillWidth().
+		Padding(settingsRowPadY, settingsRowPadX).
+		MinHeight(settingsRowMinHeight).
+		Gap(Space2)
+	applySettingsRowFocus(c, row, s.ID).Children(func() {
+		ui.Row(c.Key(s.ID + "-header")).
+			FillWidth().
+			AlignItems(ui.Center).
+			Justify(ui.SpaceBetween).
+			Gap(Space2).
+			Children(func() {
+				titleEl := ui.Text(c, s.Title).
+					FontSize(uiFont(TypeBody)).
+					FontWeight(400).
+					TextColor(ThemePrimaryText(c)).
+					SingleLine()
+				if disabled || !aiEnabled {
+					titleEl.Opacity(settingsRowDisabledOpacity)
+				}
+				if h := settingHint(s.ID); h != "" {
+					titleEl.Tooltip(h)
+				}
+
+				if disabled || (ctrl.spec.requiresAIReview && !aiEnabled) {
+					ui.Row(c.Key(s.ID + "-header-right")).AlignItems(ui.Center).Gap(Space2).Children(func() {
+						if ctrl.spec.requiresAIReview && !aiEnabled {
+							settingsAccentLinkButton(c, s.ID+"-goto-swarm", "去编排开启 AI 审查 →", func() {
+								st.selectSettingsPage("swarm")
+							})
+						}
+						if disabled {
+							settingBadge(c, s.ID+"-locked", "锁定")
+						}
+					})
+				}
+			})
+
+		TextField(c, TextFieldProps{
+			Key:         s.ID + "-input",
+			Value:       &val,
+			Placeholder: placeholder,
+			FillWidth:   true,
+			Label:       "编辑" + s.Title,
+			Disabled:    inputDisabled,
+			OnChange: func(text string) {
+				st.mu.Lock()
+				cmdPtr, dirtyPtr, errPtr, savedPtr := ctrl.spec.state(st)
+				*cmdPtr = truncateReviewCheckCommand(text)
+				*dirtyPtr = true
+				*savedPtr = false
+				*errPtr = ""
+				st.mu.Unlock()
+				st.noteTextEdit()
+			},
+			OnSubmit: func(string) {
+				st.flushTextSave(true)
+			},
+		})
 		if errText != "" {
 			ui.Text(c, errText).FontSize(uiFont(TypeCaption)).TextColor(ThemeDanger(c))
 		}
 	})
-}
-
-// swarmReviewCheckControl 渲染本项目检查命令：输入修改草稿后走统一防抖落盘。
-type swarmReviewCheckControl struct{}
-
-func (swarmReviewCheckControl) render(c *ui.Context, st *SettingsState, s setting) {
-	swarmReviewCheckControl{}.renderDisabled(c, st, s, false)
-}
-
-func (swarmReviewCheckControl) renderDisabled(c *ui.Context, st *SettingsState, s setting, disabled bool) {
-	swarmProjectCommandControl{spec: reviewCheckProjectSpec}.renderDisabled(c, st, s, disabled)
 }
 
 func (s *SettingsState) saveProjectCommand(spec projectCommandSpec) bool {
@@ -1471,44 +1508,11 @@ func swarmReviewModelSetting() setting {
 	}
 }
 
-// swarmLeadCheckSetting 是本项目合并后检查命令行，各审查档均显示。
-func swarmLeadCheckSetting() setting {
-	return setting{
-		ID:      "row-swarm-lead-check-command",
-		Title:   "合并后检查（本项目）",
-		Aliases: []string{"主代理在最后一个子代理合并后要跑的命令，例如 bash scripts/check.sh --changed。留空表示保持现在的行为。"},
-		Control: swarmProjectCommandControl{spec: leadCheckProjectSpec},
-	}
-}
-
-// swarmFormatSetting 是本项目合并前格式化命令行，各审查档均显示。
-func swarmFormatSetting() setting {
-	return setting{
-		ID:      "row-swarm-format-command",
-		Title:   "合并前格式化（本项目）",
-		Aliases: []string{"合并子代理改动前在其工作副本里运行的格式化命令。留空时 Go 项目会自动格式化改过的 .go 文件，其他项目不格式化。"},
-		Control: swarmProjectCommandControl{spec: formatProjectSpec},
-	}
-}
-
-// swarmReviewCheckSetting 是本项目检查命令行，仅在 AI 审查档出现。
-func swarmReviewCheckSetting() setting {
-	return setting{
-		ID: "row-swarm-review-check-command", Title: "检查命令（本项目）", Lock: "swarm-review-bees",
-		Aliases: []string{"合并前在子代理工作副本里运行，失败直接驳回；留空用全局默认，全局也为空时 Go 项目自动跑 go build 和 go vet"},
-		Control: swarmReviewCheckControl{},
-	}
-}
-
-// renderSwarmReviewBody 渲染审查区块：审查档、合并后检查与合并前格式化固定显示，
-// AI 审查档再追加模型与检查命令。
+// renderSwarmReviewBody 渲染审查区块：合并前审查固定显示，AI 审查档再追加审查模型。
 func renderSwarmReviewBody(c *ui.Context, st *SettingsState) {
 	renderSettingsTreeSetting(c, st, swarmReviewModeSetting())
-	renderSettingsTreeSetting(c, st, swarmLeadCheckSetting())
-	renderSettingsTreeSetting(c, st, swarmFormatSetting())
 	if st.cfg.Orchestration.ReviewModeValue() != config.ReviewModeAI {
 		return
 	}
 	renderSettingsTreeSetting(c, st, swarmReviewModelSetting())
-	renderSettingsTreeSetting(c, st, swarmReviewCheckSetting())
 }

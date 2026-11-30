@@ -66,12 +66,11 @@ func mcpCatalogNormalizeName(name string) string {
 
 // mcpCatalogOptions 构造写配置用的 Options，与自定义服务表单保持一致。
 func mcpCatalogOptions(st *SettingsState) agentconf.Options {
-	home, _ := os.UserHomeDir()
-	return agentconf.Options{
-		Home:       home,
-		ProjectDir: st.currentProjectDir(),
-		DataDir:    st.dataDir,
+	if st == nil {
+		home, _ := os.UserHomeDir()
+		return agentconf.Options{Home: home}
 	}
+	return st.agentConfWriteOptions()
 }
 
 // renderMCPCatalogSection 渲染「预设」分区：搜索框 + 按分类分组的可一键添加服务卡片。

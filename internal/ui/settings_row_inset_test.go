@@ -27,6 +27,24 @@ func TestSettingsRowInset_AllBlocksAndSheets(t *testing.T) {
 			st.agentConfLoading = true
 			renderSettingsSection(c, "mcp.custom", "MCP 服务", func() { renderMCPCustomBody(c, st) })
 		}},
+		"block-project-skills": {"设置卡片 project.skills", "此项目暂无项目技能", func(c *ui.Context, st *SettingsState) {
+			st.agentConfLoaded = true
+			for _, sec := range pageProject.Sections {
+				if sec.ID == "project.skills" {
+					renderSettingsTreeSection(c, st, sec, false)
+					return
+				}
+			}
+		}},
+		"block-project-mcp": {"设置卡片 project.mcp", "暂无项目级 MCP 服务", func(c *ui.Context, st *SettingsState) {
+			st.agentConfLoaded = true
+			for _, sec := range pageProject.Sections {
+				if sec.ID == "project.mcp" {
+					renderSettingsTreeSection(c, st, sec, false)
+					return
+				}
+			}
+		}},
 		"sheet:quick-replies": {"设置卡片 sec-quick-replies", "还没有快捷回复。", func(c *ui.Context, st *SettingsState) {
 			renderSettingsTreeSheet(c, st, sheetQuickReplies)
 		}},

@@ -2,7 +2,6 @@ package mcodeui
 
 import (
 	"context"
-	"fmt"
 	"strings"
 	"time"
 
@@ -33,7 +32,7 @@ func memoryBackendNmem(st *SettingsState) bool {
 	return settingsMemoryBackend(st) != config.MemoryBackendLocal
 }
 
-// 记忆设置和项目空间供记忆页组装。
+// 记忆设置供记忆页和扩展页组装。
 var nowledgeSections = []settingsSection{
 	{
 		ID:    "nowledge.memory",
@@ -81,18 +80,6 @@ var nowledgeSections = []settingsSection{
 				Control: toggle(ptr(func(c *config.Config) **bool { return &c.Memory.SyncThreads }, true)),
 			},
 		},
-	},
-	{
-		// 列表是运行时长出来的数据，只能用 custom 整块画。标题只写在节上，行里不再重复；
-		// 没有行标题的 custom 行由控件铺满整行。
-		ID:      "nowledge.spaces",
-		Title:   "项目记忆空间",
-		Visible: memoryBackendNmem,
-		Rows: []setting{{
-			ID:      "row-nowledge-project-spaces",
-			Aliases: []string{"记忆空间", "项目"},
-			Control: custom(renderNowledgeSpaceList),
-		}},
 	},
 }
 
@@ -218,28 +205,8 @@ func getNowledgeSpacePageState(st *SettingsState) *nowledgeSpacePageState {
 	return st.nowledgePage
 }
 
-// renderNowledgeSpaceList 画「项目记忆空间」行的内容：每个项目一行，显示解析到的空间并可改。
-// 首次渲染触发一次加载，加载结果通过通道回到 UI 线程；失败时只显示一行灰字，不弹窗。
-func renderNowledgeSpaceList(c *ui.Context, st *SettingsState) {
-	ps := getNowledgeSpacePageState(st)
-
-	st.mu.Lock()
-	chat := st.chat
-	overrides := make(map[string]string, len(st.cfg.Memory.SpaceOverrides))
-	for path, space := range st.cfg.Memory.SpaceOverrides {
-		overrides[path] = space
-	}
-	st.mu.Unlock()
-
-	var projects []Project
-	var client Client
-	if chat != nil {
-		chat.mu.Lock()
-		projects = append([]Project(nil), chat.projects...)
-		client = chat.client
-		chat.mu.Unlock()
-	}
-
+// syncNowledgeSpaceState 触发一次记忆空间后台加载，并在 UI 线程轮询结果或处理超时。
+func syncNowledgeSpaceState(st *SettingsState, ps *nowledgeSpacePageState, client Client, projects []Project, overrides map[string]string) {
 	if !ps.loaded && ps.load == nil {
 		startNowledgeSpaceLoad(st, ps, client, projects, overrides)
 	}
@@ -265,47 +232,6 @@ func renderNowledgeSpaceList(c *ui.Context, st *SettingsState) {
 		default:
 		}
 	}
-
-	ui.Column(c.Key("nowledge-space-list")).Children(func() {
-		if ps.loadErr != "" {
-			ui.Row(c.Key("row-nowledge-space-error")).
-				Padding(settingsRowPadY, settingsRowPadX).
-				Gap(Space3).
-				AlignItems(ui.Center).
-				Children(func() {
-					ui.Text(c, ps.loadErr).FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c)).Grow(1)
-					btn := ui.ButtonBase(c.Key("btn-nowledge-space-retry")).Label("重试").Padding(Space2, settingsCompactPadX).Radius(RadiusSM).Cursor(ui.CursorPointer)
-					if btn.Hovered() {
-						btn.Background(ThemeHover(c))
-					}
-					focusRing(c, btn)
-					btn.OnClick(func() {
-						ps.loaded = false
-						ps.loadErr = ""
-						ps.load = nil
-						st.invalidate()
-					})
-					scale := motionPressScale(c, btn, "button-press-scale", btn.Pressed())
-					btn.Scale(scale, scale)
-				})
-			return
-		}
-		if !ps.loaded {
-			// 加载中用转圈代替说明句；结果回来前不列项目行，免得先闪出错的解析结果。
-			LoadingIndicator(c, nil, "", IconSM, ThemeSecondaryText(c)).Margin(settingsRowPadY, settingsRowPadX)
-			return
-		}
-		if len(projects) == 0 {
-			ui.Text(c, "还没有项目").FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c)).Margin(settingsRowPadY, settingsRowPadX)
-			return
-		}
-		for i, p := range projects {
-			renderNowledgeSpaceRow(c, st, ps, i, p, overrides)
-			if i != len(projects)-1 {
-				renderSettingsDivider(c, fmt.Sprintf("div-rgfwhs-tmoxl-%d", i))
-			}
-		}
-	})
 }
 
 // setProjectSpaceOverride 把某个项目的记忆空间选择写回配置并落盘；choice 为「自动匹配」时
@@ -315,79 +241,6 @@ func (st *SettingsState) setProjectSpaceOverride(path, choice string) {
 	st.updateAndSave(func(cfg *config.Config) {
 		cfg.Memory.SpaceOverrides = applySpaceOverride(cfg.Memory.SpaceOverrides, path, choice)
 	})
-}
-
-// renderNowledgeSpaceRow 渲染一个项目一行：左侧项目名与解析结果，右侧空间下拉框。
-// 行 key 用 row-memory-space-<序号>，该行直接自绘、不走设置行渲染器。
-func renderNowledgeSpaceRow(c *ui.Context, st *SettingsState, ps *nowledgeSpacePageState, index int, p Project, overrides map[string]string) {
-	key := fmt.Sprintf("row-memory-space-%d", index)
-	override := strings.TrimSpace(overrides[p.Path])
-
-	res, ok := ps.resolutions[p.Path]
-	if !ok {
-		res = MemorySpaceResolution{Space: override, FromOverride: override != ""}
-	}
-	subtitle := memorySpaceSubtitle(res)
-	if msg := ps.resolveErrs[p.Path]; msg != "" {
-		subtitle = "解析失败：" + msg
-	}
-
-	current := memorySpaceAutoChoice
-	if override != "" {
-		current = override
-	}
-	options := make([]string, 0, len(ps.spaces)+1)
-	options = append(options, memorySpaceAutoChoice)
-	for _, s := range ps.spaces {
-		options = append(options, s.Name)
-	}
-	// 手动指定的空间已被删除时仍要能显示当前值，否则下拉框会悄悄跳回「自动匹配」。
-	if override != "" && !containsString(options, override) {
-		options = append(options, override)
-	}
-
-	ui.Row(c.Key(key)).
-		Padding(settingsRowPadY, settingsRowPadX).
-		// Label 让 ui.Tester.Find 能按文字定位到这一行（Tester 按 Label 匹配，不按 key）。
-		Label(key).
-		Gap(Space5).
-		AlignItems(ui.Center).
-		Children(func() {
-			ui.Column(c.Key(key + "-left")).
-				Grow(1).
-				MinWidth(0).
-				Gap(settingsBadgePadY).
-				Children(func() {
-					ui.Text(c, p.Name).
-						FontSize(uiFont(TypeProse)).
-						FontWeight(500).
-						TextColor(ThemePrimaryText(c)).
-						Tooltip(settingHint("row-memory-space"))
-					ui.Text(c, subtitle).
-						FontSize(uiFont(TypeFootnote)).
-						TextColor(ThemeSecondaryText(c))
-				})
-			ui.Row(c.Key(key + "-right")).
-				MinWidth(0).
-				Shrink(1).
-				AlignItems(ui.Center).
-				Children(func() {
-					initial := current
-					sel := ui.Select(c.Key(fmt.Sprintf("sel-rgfwhs-tmoxl-%d", index)), &current, options).
-						Label(p.Name).
-						Width(settingsFieldMediumWidth).
-						MinWidth(96).
-						MaxWidth(settingsFieldMediumWidth).
-						Shrink(1)
-					if sel.Changed() && current != initial {
-						st.setProjectSpaceOverride(p.Path, current)
-						// 解析结果要按新的覆盖重算：清掉加载标记，下一帧重新拉空间与解析结果。
-						ps.loaded = false
-						ps.load = nil
-						st.invalidate()
-					}
-				})
-		})
 }
 
 // startNowledgeSpaceLoad 在后台拉空间列表并逐个解析项目；只写结果通道，页面状态由 UI 线程更新。

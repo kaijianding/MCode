@@ -189,12 +189,13 @@ type SettingsState struct {
 	// Open() 会重新从磁盘 Load，光看配置会把锁定态显示成磁盘上的旧档（E-03）。
 	launchMode string
 
-	skills           []agentconf.Skill
-	mcpServers       []agentconf.MCPServer
-	agentConfLoading bool
-	agentConfReload  bool
-	agentConfErr     string
-	agentConfLoaded  bool
+	skills             []agentconf.Skill
+	mcpServers         []agentconf.MCPServer
+	agentConfLoading   bool
+	agentConfReload    bool
+	agentConfReloadDir string
+	agentConfErr       string
+	agentConfLoaded    bool
 	// agentConfProjectDir 是技能/MCP 列表扫描时用的项目目录：页面展示的条目与写盘目标都以它为准，
 	// 免得切换项目后还在改上一个项目的 .mcode 配置（J-07）。
 	agentConfProjectDir string
@@ -275,17 +276,19 @@ type SettingsState struct {
 	// 下面字段是各设置页自己的界面状态，替代原来按 *SettingsState 索引的包级 map：
 	// 状态跟着面板走，面板关掉后不再由全局 map 长期持有。
 	// 读写都在 s.mu 锁内，各页 getter 在锁内懒初始化；Close 时清空。
-	mcpPage          *mcpPageUIState
-	mcpCatalogPage   *mcpCatalogUIState
-	swarmTiersPage   *swarmTiersUIState
-	swarmPage        *swarmPairsUIState
-	skillsPage       *skillsPageState
-	skillsSearch     *string
-	openInPage       *openInPageState
-	quickRepliesPage *quickRepliesPageState
-	nowledgePage     *nowledgeSpacePageState
-	themesPage       *themesSheetState
-	storagePage      *storagePageState
+	mcpPage               *mcpPageUIState
+	mcpCatalogPage        *mcpCatalogUIState
+	swarmTiersPage        *swarmTiersUIState
+	swarmPage             *swarmPairsUIState
+	skillsPage            *skillsPageState
+	skillsSearch          *string
+	openInPage            *openInPageState
+	quickRepliesPage      *quickRepliesPageState
+	nowledgePage          *nowledgeSpacePageState
+	themesPage            *themesSheetState
+	storagePage           *storagePageState
+	projectPageSelectedID string
+	projectPageSwitchSeq  uint64
 }
 
 // applyThemeSource 在测试中会替换为空操作，因为 headless 下 SetSource 会阻塞。
@@ -538,6 +541,8 @@ func (s *SettingsState) saveGlobalInstructions() error {
 func (s *SettingsState) Open() {
 	s.mu.Lock()
 	s.open = true
+	s.projectPageSelectedID = ""
+	s.projectPageSwitchSeq = 0
 	s.endpoints.failedAt = time.Time{}
 	s.currentPage = normalizeSettingsPageID(s.currentPage)
 	s.navSearch = ""
@@ -603,6 +608,8 @@ func (s *SettingsState) Close() {
 	s.nowledgePage = nil
 	s.themesPage = nil
 	s.storagePage = nil
+	s.projectPageSelectedID = ""
+	s.projectPageSwitchSeq = 0
 	s.mu.Unlock()
 	if disposeEditor != nil {
 		disposeEditor()
@@ -1085,6 +1092,15 @@ func settingsPages() []settingsNavDef {
 			},
 		},
 		{
+			id:    "project",
+			title: "项目",
+			group: "能力与工作区",
+			icon:  IconFolder(),
+			keywords: []string{
+				"project", "projects", "项目", "格式化", "检查", "命令", "记忆空间", "nowledge", "space",
+			},
+		},
+		{
 			id:    "extensions",
 			title: "扩展",
 			group: "能力与工作区",
@@ -1340,7 +1356,11 @@ func (s *SettingsState) focusSettingsItem(hit settingsItemHit) {
 				uiSt.expandedServers[serverKey] = true
 				uiSt.isFormOpen = false
 				uiSt.mu.Unlock()
-				hit.Item = settingsItem{ID: "row-mcp-newthread-" + serverKey + "-0", Page: "extensions", Sheet: "mcp-detail"}
+				page := "extensions"
+				if strings.EqualFold(server.Scope, "project") {
+					page = "project"
+				}
+				hit.Item = settingsItem{ID: "row-mcp-newthread-" + serverKey + "-0", Page: page, Sheet: "mcp-detail"}
 				goto resolved
 			}
 		}
@@ -1791,7 +1811,7 @@ func renderSettingsDetail(c *ui.Context, st *SettingsState) {
 	}
 
 	// 技能/MCP 列表与扫描时的项目目录绑定，切项目后重扫，避免写盘落到别的项目（J-07）。
-	if st.currentPage == "extensions" {
+	if st.currentPage == "extensions" || st.currentPage == "project" {
 		st.ensureAgentConfCurrent()
 	}
 
@@ -1908,9 +1928,12 @@ func renderSettingsDetail(c *ui.Context, st *SettingsState) {
 						// 页面树里的页面由声明式渲染器画，重置也按行派生；其余页面走原有实现。
 						page := normalizeSettingsPageID(st.currentPage)
 						if treePage, ok := settingsTreePageOf(page); ok {
-							if page == "extensions" {
+							switch page {
+							case "extensions":
 								renderPageExtensions(c, st)
-							} else {
+							case "project":
+								renderPageProject(c, st)
+							default:
 								renderSettingsTreePage(c, st, treePage)
 							}
 							renderSettingsResetArea(c, st, treePage.ID)
@@ -1929,9 +1952,12 @@ func renderSettingsWindow(c *ui.Context, st *SettingsState) {
 	if st == nil || !st.IsOpen() {
 		return
 	}
+	st.mu.Lock()
+	chat := st.chat
+	st.mu.Unlock()
 	// shortcutResetConfirmOpen 仅在 shortcuts 二级面板打开时才渲染 DialogBase，无面板态仍需在此兜底拦截 Esc。
-	if !st.shortcutResetConfirmOpen && !st.globalInstructionsEditorModalOpen() && c.Shortcut(0, ui.KeyEscape) {
-		closeSettingsWindowForOwner(st.chat)
+	if !st.shortcutResetConfirmOpen && !st.globalInstructionsEditorModalOpen() && !scriptsSheetInSettingsOpen(chat) && c.Shortcut(0, ui.KeyEscape) {
+		closeSettingsWindowForOwner(chat)
 	}
 	ui.Column(c.Key("settings-window-root")).Label("设置").Fill().Background(ThemeWindowBg(c)).Children(func() {
 		titleInset := max(titleBarLeadingInset(c), titleBarTrailingInset(c))
@@ -1966,6 +1992,7 @@ func renderSettingsWindow(c *ui.Context, st *SettingsState) {
 	renderSettingsResetConfirm(c, st)
 	renderAgyPrintModeConfirm(c, st)
 	renderGlobalInstructionsEditor(c, st)
+	renderSettingsScriptsSheet(c, chat)
 
 	// 跳转目标行如果本帧没被任何行消费（条件行、模板行未渲染），清掉它，
 	// 否则下一帧还会把用户拉回同一个位置。

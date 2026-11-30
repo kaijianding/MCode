@@ -561,21 +561,30 @@ func newSwarmReviewSettingsWithProject(t *testing.T, dataDir, projectDir string)
 	return NewSettingsState(dataDir, nil, chat)
 }
 
-// AI 审查档显示漏斗的两项设置；没有打开项目时检查命令行提示先打开项目。
+// AI 审查档在编排页显示审查模型、不再显示项目检查命令；项目页显示审查检查命令。
 func TestSwarmReviewFunnelRowsInAIMode(t *testing.T) {
 	testenv.TempHome(t)
-	st := NewSettingsState(settingsTestDir(t), nil, nil)
+	st := newSwarmReviewSettingsWithProject(t, settingsTestDir(t), t.TempDir())
 	st.cfg.Orchestration.ReviewMode = config.ReviewModeAI
 
 	tt := newSwarmPageTester(st)
-	for _, text := range []string{"检查命令（本项目）"} {
-		if !tt.HasText(text) {
-			t.Fatalf("AI 审查档缺少漏斗设置 %q，实际文本：%v", text, tt.Texts())
+	if !tt.HasText("审查模型") {
+		t.Fatalf("AI 审查档缺少审查模型，实际文本：%v", tt.Texts())
+	}
+	for _, removed := range []string{"检查命令（本项目）", "审查检查命令"} {
+		if tt.HasText(removed) {
+			t.Fatalf("编排页不应再显示 %q，实际文本：%v", removed, tt.Texts())
 		}
+	}
+
+	projTT := ui.NewTester(func(c *ui.Context) { renderPageProject(c, st) }, 1000, 1600)
+	projTT.Frame()
+	if !projTT.HasText("审查检查命令") {
+		t.Fatalf("项目页缺少审查检查命令，实际文本：%v", projTT.Texts())
 	}
 }
 
-// off 与 human 档都不显示漏斗的两项设置。
+// off 与 human 档都不显示审查模型与自动通过行数上限。
 func TestSwarmReviewFunnelRowsHiddenInOffMode(t *testing.T) {
 	testenv.TempHome(t)
 	for _, mode := range []string{config.ReviewModeOff, config.ReviewModeHuman} {
@@ -583,7 +592,7 @@ func TestSwarmReviewFunnelRowsHiddenInOffMode(t *testing.T) {
 		st.cfg.Orchestration.ReviewMode = mode
 
 		tt := newSwarmPageTester(st)
-		for _, text := range []string{"检查命令（本项目）", "自动通过行数上限"} {
+		for _, text := range []string{"审查模型", "检查命令（本项目）", "自动通过行数上限"} {
 			if tt.HasText(text) {
 				t.Fatalf("%s 档不应显示漏斗设置 %q，实际文本：%v", mode, text, tt.Texts())
 			}
@@ -606,12 +615,13 @@ func TestSwarmReviewCheckCommandSave(t *testing.T) {
 
 	st := newSwarmReviewSettingsWithProject(t, dataDir, projectDir)
 	st.cfg.Orchestration.ReviewMode = config.ReviewModeAI
-	tt := newSwarmPageTester(st)
+	tt := ui.NewTester(func(c *ui.Context) { renderPageProject(c, st) }, 1000, 1600)
+	tt.Frame()
 
 	if tt.HasText("保存检查命令") {
-		t.Fatal("检查命令（本项目）不应渲染独立保存按钮")
+		t.Fatal("审查检查命令不应渲染独立保存按钮")
 	}
-	if err := tt.Click("编辑检查命令（本项目）"); err != nil {
+	if err := tt.Click("编辑审查检查命令"); err != nil {
 		t.Fatalf("click check command input failed: %v", err)
 	}
 	tt.Type("go test ./...")

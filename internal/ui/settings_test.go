@@ -28,7 +28,7 @@ func TestSettings_EnterAndPageList(t *testing.T) {
 	}
 
 	expectedTitles := []string{
-		"通用", "外观", "远程控制", "模型与供应商", "Magpie", "会话", "编排", "总管", "扩展", "工作台", "版本与存储", "关于",
+		"通用", "外观", "远程控制", "模型与供应商", "Magpie", "会话", "编排", "总管", "项目", "扩展", "工作台", "版本与存储", "关于",
 	}
 	pages := settingsPages()
 	if len(pages) != len(expectedTitles) {
@@ -497,8 +497,8 @@ func TestSettings_TextEditDebouncedSave(t *testing.T) {
 
 // TestSettingsPages_NewStructure 验证导航顺序。
 func TestSettingsPages_NewStructure(t *testing.T) {
-	expected := []string{"general", "appearance", "remote", "models", "magpie", "conversation", "swarm", "steward", "extensions", "workbench", "sourceControl", "about"}
-	groups := []string{"基础", "基础", "基础", "模型与代理", "模型与代理", "模型与代理", "模型与代理", "模型与代理", "能力与工作区", "能力与工作区", "能力与工作区", ""}
+	expected := []string{"general", "appearance", "remote", "models", "magpie", "conversation", "swarm", "steward", "project", "extensions", "workbench", "sourceControl", "about"}
+	groups := []string{"基础", "基础", "基础", "模型与代理", "模型与代理", "模型与代理", "模型与代理", "模型与代理", "能力与工作区", "能力与工作区", "能力与工作区", "能力与工作区", ""}
 	pages := settingsPages()
 	if len(pages) != len(expected) {
 		t.Fatalf("导航应为 %d 页，实际 %d 页", len(expected), len(pages))

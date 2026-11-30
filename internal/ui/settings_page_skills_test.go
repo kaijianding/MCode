@@ -252,14 +252,14 @@ func TestSkills_SingleCard(t *testing.T) {
 		{Scope: "external", Name: "external-skill", Enabled: true},
 	}
 	tt := ui.NewTester(func(c *ui.Context) { renderSettingsTreeSection(c, st, sectionSkills, false) }, 1000, 2000)
-	for _, text := range []string{"设置卡片 skills.list", "项目技能 (1)", "全局技能 (2)", "3 个技能", "技能更多操作"} {
+	for _, text := range []string{"设置卡片 skills.list", "全局技能 (2)", "2 个技能", "技能更多操作"} {
 		if _, ok := tt.Find(text); !ok {
 			t.Fatalf("缺少 %q", text)
 		}
 	}
-	for _, removed := range []string{"Claude 全局技能 (1)", "外部与插件技能 (1)"} {
+	for _, removed := range []string{"项目技能 (1)", "project-skill", "Claude 全局技能 (1)", "外部与插件技能 (1)"} {
 		if tt.HasText(removed) {
-			t.Fatalf("旧分组标题 %q 不应再出现", removed)
+			t.Fatalf("扩展页技能列表不应再出现 %q", removed)
 		}
 	}
 	for _, hidden := range []string{"打开目录", "重新扫描"} {

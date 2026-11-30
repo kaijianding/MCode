@@ -22,10 +22,11 @@ var scanMCP = agentconf.ScanMCP
 // scanStaticAuth 是静态请求头鉴权服务集合的扫描函数，同样留出替换入口便于测试打桩。
 var scanStaticAuth = agentconf.StaticAuthServerKeys
 
-// currentProjectDir 获取当前选中会话所在项目的路径；若无或查不到则返回空字符串。
+// currentProjectDir 获取设置页选中项目或当前选中会话所在项目的路径；若无或查不到则返回空字符串。
 func (s *SettingsState) currentProjectDir() string {
 	s.mu.Lock()
 	chat := s.chat
+	selectedProjectID := s.projectPageSelectedID
 	s.mu.Unlock()
 	if chat == nil {
 		return ""
@@ -33,6 +34,14 @@ func (s *SettingsState) currentProjectDir() string {
 
 	chat.mu.Lock()
 	defer chat.mu.Unlock()
+
+	if selectedProjectID != "" {
+		for _, p := range chat.projects {
+			if p.ID == selectedProjectID {
+				return p.Path
+			}
+		}
+	}
 
 	if chat.selectedThreadID == "" {
 		return ""
@@ -76,11 +85,13 @@ func (s *SettingsState) loadAgentConf(projectDir string) {
 	s.mu.Lock()
 	if s.agentConfLoading {
 		s.agentConfReload = true
+		s.agentConfReloadDir = projectDir
 		s.mu.Unlock()
 		return
 	}
 	s.agentConfLoading = true
 	s.agentConfReload = false
+	s.agentConfReloadDir = ""
 	s.agentConfErr = ""
 	// 重扫会重建列表，旧的启停写盘错误也随之失效。
 	s.agentConfWriteErr = ""
@@ -108,7 +119,9 @@ func (s *SettingsState) loadAgentConf(projectDir string) {
 		s.agentConfLoading = false
 		s.agentConfLoaded = true
 		reload := s.agentConfReload
+		reloadDir := s.agentConfReloadDir
 		s.agentConfReload = false
+		s.agentConfReloadDir = ""
 		// 记下本批列表对应的项目目录：即使扫描报错也记，否则会与当前项目永远对不上而每帧重扫。
 		s.agentConfProjectDir = projectDir
 		if errSkills != nil {
@@ -129,7 +142,7 @@ func (s *SettingsState) loadAgentConf(projectDir string) {
 
 		s.invalidate()
 		if reload {
-			s.loadAgentConf(projectDir)
+			s.loadAgentConf(reloadDir)
 		}
 	}()
 }

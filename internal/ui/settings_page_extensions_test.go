@@ -13,7 +13,6 @@ func TestSettingsExtensions_SectionsAndPageOwnership(t *testing.T) {
 		{"skills.list", "技能"},
 		{"mcp.custom", "MCP 服务"},
 		{"nowledge.memory", "记忆"},
-		{"nowledge.spaces", "项目记忆空间"},
 		{"advanced.memory", "高级设置"},
 	}
 	page, ok := settingsTreePageOf("extensions")

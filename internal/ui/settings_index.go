@@ -106,7 +106,6 @@ func settingsLegacyItems() []settingsItem {
 		// ---- 编排：子代理完成时（其余编排行已迁入页面树） ----
 		{ID: "row-swarm-review-bees", Page: "swarm", Section: "子代理完成时", Title: "合并前审查", Aliases: []string{"审查", "AI 审查", "合入", "改动"}},
 		{ID: "row-swarm-review-model", Page: "swarm", Section: "子代理完成时", Title: "审查模型", Aliases: []string{"审查模型", "模型", "自动"}},
-		{ID: "row-swarm-review-check-command", Page: "swarm", Section: "子代理完成时", Title: "检查命令（本项目）", Aliases: []string{"检查命令", "构建检查", "驳回", "工作副本"}},
 		// ---- 编排：存储 ----
 		// ---- 编排：档位（列表区） ----
 
@@ -202,6 +201,12 @@ func settingsTreeItemToItem(item settingsTreeItem) settingsItem {
 	section, page, dynamic := settingsTreeItemMeta(item)
 	if item.ID == "block-mcp-custom" {
 		item.Aliases = append(append([]string(nil), item.Aliases...), "Antigravity")
+	}
+	if item.ID == "block-project-skills" && item.Title == "" {
+		item.Title = "项目技能"
+	}
+	if item.ID == "block-project-mcp" && item.Title == "" {
+		item.Title = "项目 MCP 服务"
 	}
 	if item.ID == "row-nowledge-sync-helper-threads" {
 		item.Aliases = append(append([]string(nil), item.Aliases...), "空闲")

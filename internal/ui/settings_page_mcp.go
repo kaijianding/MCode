@@ -269,10 +269,12 @@ type mcpSnapshot struct {
 	staticAuth        map[string]bool
 	loading           bool
 	errMsg, policyErr string
+	scannedDir        string
 	uiSt              *mcpPageUIState
 }
 
 func mcpPageSnapshot(st *SettingsState) mcpSnapshot {
+	st.ensureAgentConfCurrent()
 	st.mu.Lock()
 	loaded := st.agentConfLoaded
 	loading := st.agentConfLoading
@@ -306,7 +308,7 @@ func mcpPageSnapshot(st *SettingsState) mcpSnapshot {
 	policyErr := uiSt.policyError
 	uiSt.mu.Unlock()
 
-	return mcpSnapshot{servers: servers, client: client, authBusy: authBusy, authErr: authErr, staticAuth: staticAuthMap, loading: loading, errMsg: errMsg, policyErr: policyErr, uiSt: uiSt}
+	return mcpSnapshot{servers: servers, client: client, authBusy: authBusy, authErr: authErr, staticAuth: staticAuthMap, loading: loading, errMsg: errMsg, policyErr: policyErr, scannedDir: scannedDir, uiSt: uiSt}
 }
 
 // mcpPageLoad 是 MCP 页的加载入口：补齐列表扫描、刷新「新会话默认停用」缓存，
@@ -533,11 +535,35 @@ func mcpListStatusDot(c *ui.Context, st *SettingsState, snap mcpSnapshot, srv ag
 	}
 }
 
-// renderCustomMCPSection 渲染自定义服务配置区（包含添加表单与自定义服务列表）。
+func filterMCPServersByScope(servers []agentconf.MCPServer, scope string) []agentconf.MCPServer {
+	wantProject := strings.EqualFold(scope, "project")
+	var out []agentconf.MCPServer
+	for _, srv := range servers {
+		if strings.EqualFold(srv.Scope, "project") == wantProject {
+			out = append(out, srv)
+		}
+	}
+	return out
+}
+
+// renderMCPCustomBody 渲染扩展页的全局 MCP 服务列表。
 func renderMCPCustomBody(c *ui.Context, st *SettingsState) {
+	renderMCPServersBody(c, st, "global")
+}
+
+// renderProjectMCPBody 渲染项目页的项目级 MCP 服务列表。
+func renderProjectMCPBody(c *ui.Context, st *SettingsState) {
+	renderMCPServersBody(c, st, "project")
+}
+
+func renderMCPServersBody(c *ui.Context, st *SettingsState, scope string) {
 	snap := mcpPageSnapshot(st)
 	uiSt, allServers := snap.uiSt, snap.servers
-	if snap.loading {
+	isProject := strings.EqualFold(scope, "project")
+	currentDir := st.currentProjectDir()
+	staleProject := isProject && currentDir != "" && snap.scannedDir != currentDir
+
+	if snap.loading || staleProject {
 		ui.Text(c, "正在扫描 MCP 服务…").FontSize(uiFont(TypeBody)).TextColor(ThemeSecondaryText(c)).Margin(Space2, settingsRowPadX, Space1, settingsRowPadX)
 	}
 	if snap.errMsg != "" {
@@ -546,71 +572,97 @@ func renderMCPCustomBody(c *ui.Context, st *SettingsState) {
 	if snap.policyErr != "" {
 		ui.Text(c, snap.policyErr).FontSize(uiFont(TypeBody)).TextColor(ThemeDanger(c)).Margin(Space2, settingsRowPadX, Space1, settingsRowPadX)
 	}
-	customServers := allServers
+	if staleProject {
+		return
+	}
+	customServers := filterMCPServersByScope(allServers, scope)
 
 	func() {
 		uiSt.mu.Lock()
 		isFormOpen := uiSt.isFormOpen
 		uiSt.mu.Unlock()
 
-		// 顶栏："+ 添加服务" 按钮
-		ui.Row(c.Key("row-mcp-custom-header")).
-			Padding(settingsRowPadY, settingsRowPadX).
-			AlignItems(ui.Center).
-			Children(func() {
-				ui.Spacer(c)
+		if !isProject {
+			// 顶栏："+ 添加服务" 按钮
+			ui.Row(c.Key("row-mcp-custom-header")).
+				Padding(settingsRowPadY, settingsRowPadX).
+				AlignItems(ui.Center).
+				Children(func() {
+					ui.Spacer(c)
 
-				addBtn := ui.ButtonBase(c.Key("btn-mcp-add-server")).
-					Radius(RadiusSM).
-					Padding(Space1, Space4).
-					Background(ThemeOverlay(c, 0.08)).
-					Cursor(ui.CursorPointer)
-				{
-					scale := motionPressScale(c, addBtn, "button-press-scale", addBtn.Pressed())
-					addBtn.Scale(scale, scale)
-				}
-				if addBtn.Hovered() {
-					addBtn.Background(ThemeHover(c))
-				}
-				focusRing(c, addBtn)
-				if addBtn.Clicked() {
-					uiSt.mu.Lock()
-					uiSt.isFormOpen = true
-					uiSt.editingServer = ""
-					uiSt.editingScope = ""
-					uiSt.editBaseName = ""
-					uiSt.editBaseTransport = ""
-					uiSt.editBaseCommand = ""
-					uiSt.editBaseArgs = ""
-					uiSt.editBaseURL = ""
-					uiSt.editBaseEnv = ""
-					uiSt.editBaseHeaders = ""
-					uiSt.mu.Unlock()
-					openSettingsSheet(st, "mcp-add", "")
-					st.invalidate()
-				}
-				addBtn.Children(func() {
-					ui.Text(c, "+ 添加服务").
-						FontSize(uiFont(TypeBody)).
-						FontWeight(500).
-						TextColor(ThemeAccent(c))
+					addBtn := ui.ButtonBase(c.Key("btn-mcp-add-server")).
+						Radius(RadiusSM).
+						Padding(Space1, Space4).
+						Background(ThemeOverlay(c, 0.08)).
+						Cursor(ui.CursorPointer)
+					{
+						scale := motionPressScale(c, addBtn, "button-press-scale", addBtn.Pressed())
+						addBtn.Scale(scale, scale)
+					}
+					if addBtn.Hovered() {
+						addBtn.Background(ThemeHover(c))
+					}
+					focusRing(c, addBtn)
+					if addBtn.Clicked() {
+						uiSt.mu.Lock()
+						uiSt.isFormOpen = true
+						uiSt.editingServer = ""
+						uiSt.editingScope = ""
+						uiSt.editBaseName = ""
+						uiSt.editBaseTransport = ""
+						uiSt.editBaseCommand = ""
+						uiSt.editBaseArgs = ""
+						uiSt.editBaseURL = ""
+						uiSt.editBaseEnv = ""
+						uiSt.editBaseHeaders = ""
+						uiSt.mu.Unlock()
+						openSettingsSheet(st, "mcp-add", "")
+						st.invalidate()
+					}
+					addBtn.Children(func() {
+						ui.Text(c, "+ 添加服务").
+							FontSize(uiFont(TypeBody)).
+							FontWeight(500).
+							TextColor(ThemeAccent(c))
+					})
 				})
-			})
+		}
 
 		_ = isFormOpen
 
-		if len(customServers) == 0 && !isFormOpen {
-			renderSettingsDivider(c, "div-mcp-custom-empty-sep")
-			EmptyState(c, EmptyStateProps{
-				Key:     "mcp-custom-empty",
-				Title:   "暂无自定义服务",
-				Compact: true,
-			}).FillWidth().Padding(settingsRowPadY, settingsRowPadX)
-			return
+		if len(customServers) == 0 {
+			if isProject {
+				if !snap.loading {
+					ui.Row(c.Key("project-mcp-empty")).
+						FillWidth().
+						MinHeight(settingsRowMinHeight).
+						Padding(settingsRowPadY, settingsRowPadX).
+						AlignItems(ui.Center).
+						Children(func() {
+							EmptyState(c, EmptyStateProps{
+								Key:     "project-mcp-empty-state",
+								Title:   "暂无项目级 MCP 服务",
+								Compact: true,
+							})
+						})
+				}
+				return
+			}
+			if !isFormOpen {
+				renderSettingsDivider(c, "div-mcp-custom-empty-sep")
+				EmptyState(c, EmptyStateProps{
+					Key:     "mcp-custom-empty",
+					Title:   "暂无自定义服务",
+					Compact: true,
+				}).FillWidth().Padding(settingsRowPadY, settingsRowPadX)
+				return
+			}
 		}
 
 		for i, srv := range customServers {
-			renderSettingsDivider(c, "div-mcp-custom-"+strconv.Itoa(i))
+			if i > 0 || !isProject {
+				renderSettingsDivider(c, "div-mcp-custom-"+strconv.Itoa(i))
+			}
 			srvVal := srv
 			key := mcp.EndpointKey(srvVal.Agent, srvVal.Scope, srvVal.Name)
 			row := ui.ButtonBase(c.Key("mcp-list-"+key)).

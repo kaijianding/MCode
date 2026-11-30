@@ -39,6 +39,7 @@ type scriptsSheetRow struct {
 type scriptsSheetState struct {
 	mu             sync.Mutex
 	open           bool
+	inSettings     bool
 	loading        bool
 	threadID       string
 	dir            string
@@ -66,20 +67,77 @@ func getScriptsSheetState(s *chatState) *scriptsSheetState {
 	return st
 }
 
+func invalidateScriptsSheet(s *chatState, inSettings bool) {
+	if s == nil {
+		return
+	}
+	s.invalidate()
+	if inSettings {
+		if cs := currentSettingsWindowState(); cs != nil {
+			invalidateSettingsWindow(cs)
+		}
+	}
+}
+
+// latestProjectThreadID 返回指定项目最近更新的会话 ID；找不到时返回空串。
+func latestProjectThreadID(s *chatState, projectID string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var best *Thread
+	consider := func(th *Thread) {
+		if th == nil || th.ID == "" {
+			return
+		}
+		if best == nil || th.UpdatedAt.After(best.UpdatedAt) {
+			best = th
+		}
+	}
+	for i := range s.threadsByProj[projectID] {
+		consider(&s.threadsByProj[projectID][i])
+	}
+	for i := range s.threads {
+		th := &s.threads[i]
+		if th.ProjectID == projectID {
+			consider(th)
+		}
+	}
+	if best == nil {
+		return ""
+	}
+	return best.ID
+}
+
 // openScriptsSheet 打开脚本编辑弹窗，并在后台加载当前会话所属项目的项目级脚本。
 func openScriptsSheet(s *chatState, threadID string) {
+	openScriptsSheetTarget(s, threadID, false)
+}
+
+// openScriptsSheetForProject 从设置页按项目打开脚本编辑弹窗；找不到该项目的会话时返回 false。
+func openScriptsSheetForProject(s *chatState, projectID string) bool {
+	if s == nil || projectID == "" {
+		return false
+	}
+	threadID := latestProjectThreadID(s, projectID)
+	if threadID == "" {
+		return false
+	}
+	return openScriptsSheetTarget(s, threadID, true)
+}
+
+func openScriptsSheetTarget(s *chatState, threadID string, inSettings bool) bool {
 	if s == nil || threadID == "" {
-		return
+		return false
 	}
 	if s.client == nil {
 		s.setToast("脚本服务不可用")
-		return
+		return false
 	}
 	dir := s.headerProjectDir(threadID)
 
 	st := getScriptsSheetState(s)
 	st.mu.Lock()
 	st.open = true
+	st.inSettings = inSettings
 	st.loading = true
 	st.threadID = threadID
 	st.dir = dir
@@ -89,13 +147,13 @@ func openScriptsSheet(s *chatState, threadID string) {
 	st.saving = false
 	st.err = ""
 	st.mu.Unlock()
-	s.invalidate()
+	invalidateScriptsSheet(s, inSettings)
 
 	go func() {
 		scripts, err := s.client.ProjectScripts(context.Background(), threadID)
 		st.mu.Lock()
-		// 加载期间可能已关闭弹窗或切换会话，此时丢弃结果。
-		if !st.open || st.threadID != threadID {
+		// 加载期间可能已关闭弹窗、切换会话或切换了打开入口，此时丢弃结果。
+		if !st.open || st.threadID != threadID || st.inSettings != inSettings {
 			st.mu.Unlock()
 			return
 		}
@@ -103,7 +161,7 @@ func openScriptsSheet(s *chatState, threadID string) {
 		if err != nil {
 			st.err = "读取项目脚本失败: " + err.Error()
 			st.mu.Unlock()
-			s.invalidate()
+			invalidateScriptsSheet(s, inSettings)
 			return
 		}
 		rows := make([]*scriptsSheetRow, len(scripts))
@@ -119,8 +177,9 @@ func openScriptsSheet(s *chatState, threadID string) {
 		st.rows = rows
 		st.initial = snapshotScriptsSheetRows(rows)
 		st.mu.Unlock()
-		s.invalidate()
+		invalidateScriptsSheet(s, inSettings)
 	}()
+	return true
 }
 
 func snapshotScriptsSheetRows(rows []*scriptsSheetRow) []scriptsSheetRow {
@@ -155,7 +214,9 @@ func forceCloseScriptsSheet(s *chatState) {
 	}
 	st := getScriptsSheetState(s)
 	st.mu.Lock()
+	inSettings := st.inSettings
 	st.open = false
+	st.inSettings = false
 	st.loading = false
 	st.rows = nil
 	st.initial = nil
@@ -163,7 +224,8 @@ func forceCloseScriptsSheet(s *chatState) {
 	st.saving = false
 	st.err = ""
 	st.mu.Unlock()
-	s.invalidate()
+	modalDragReset(modalDragScriptsSheet)
+	invalidateScriptsSheet(s, inSettings)
 }
 
 // closeScriptsSheet 关闭脚本编辑弹窗；若有未保存修改则先弹出确认框。
@@ -179,8 +241,9 @@ func closeScriptsSheet(s *chatState) {
 	}
 	if scriptsSheetDirtyLocked(st) {
 		st.confirmDiscard = true
+		inSettings := st.inSettings
 		st.mu.Unlock()
-		s.invalidate()
+		invalidateScriptsSheet(s, inSettings)
 		return
 	}
 	st.mu.Unlock()
@@ -192,8 +255,9 @@ func addScriptsSheetRow(s *chatState) {
 	st := getScriptsSheetState(s)
 	st.mu.Lock()
 	st.rows = append(st.rows, &scriptsSheetRow{name: "新建脚本"})
+	inSettings := st.inSettings
 	st.mu.Unlock()
-	s.invalidate()
+	invalidateScriptsSheet(s, inSettings)
 }
 
 // removeScriptsSheetRow 从列表里删掉指定行。
@@ -207,8 +271,9 @@ func removeScriptsSheetRow(s *chatState, row *scriptsSheetRow) {
 		}
 	}
 	st.rows = kept
+	inSettings := st.inSettings
 	st.mu.Unlock()
-	s.invalidate()
+	invalidateScriptsSheet(s, inSettings)
 }
 
 // scriptsSheetValidation 返回不能保存的原因：名称与命令都不能为空、名称不能重复。
@@ -239,10 +304,11 @@ func saveScriptsSheet(s *chatState) {
 		st.mu.Unlock()
 		return
 	}
+	inSettings := st.inSettings
 	if note := scriptsSheetValidation(st.rows); note != "" {
 		st.err = note
 		st.mu.Unlock()
-		s.invalidate()
+		invalidateScriptsSheet(s, inSettings)
 		return
 	}
 	// 拷贝一份值快照，避免保存期间继续输入与写盘并发读写同一批行。
@@ -260,24 +326,32 @@ func saveScriptsSheet(s *chatState) {
 	st.saving = true
 	st.err = ""
 	st.mu.Unlock()
-	s.invalidate()
+	invalidateScriptsSheet(s, inSettings)
 
 	go func() {
 		err := s.client.SetProjectScripts(context.Background(), threadID, scripts)
 		st.mu.Lock()
 		st.saving = false
+		curInSettings := st.inSettings
 		if err != nil {
 			st.err = "保存失败: " + err.Error()
 			st.mu.Unlock()
-			s.invalidate()
+			invalidateScriptsSheet(s, curInSettings)
 			return
 		}
 		st.open = false
+		st.inSettings = false
 		st.rows = nil
 		st.initial = nil
 		st.confirmDiscard = false
 		st.mu.Unlock()
+		modalDragReset(modalDragScriptsSheet)
 		s.setToast(fmt.Sprintf("已保存 %d 个项目脚本", len(scripts)))
+		if curInSettings {
+			if cs := currentSettingsWindowState(); cs != nil {
+				invalidateSettingsWindow(cs)
+			}
+		}
 		// 复用标题栏脚本的加载入口刷新菜单里的脚本列表。
 		s.loadHeaderScripts(threadID)
 	}()
@@ -289,6 +363,42 @@ func renderScriptsSheet(c *ui.Context, s *chatState) {
 		return
 	}
 	st := getScriptsSheetState(s)
+	st.mu.Lock()
+	inSettings := st.inSettings
+	st.mu.Unlock()
+	if inSettings {
+		return
+	}
+	renderScriptsSheetBody(c, s, st, false)
+}
+
+// renderSettingsScriptsSheet 在设置窗口中渲染按项目打开的脚本编辑弹窗。
+func renderSettingsScriptsSheet(c *ui.Context, s *chatState) {
+	if s == nil {
+		return
+	}
+	st := getScriptsSheetState(s)
+	st.mu.Lock()
+	inSettings := st.inSettings
+	st.mu.Unlock()
+	if !inSettings {
+		return
+	}
+	renderScriptsSheetBody(c, s, st, true)
+}
+
+// scriptsSheetInSettingsOpen 返回设置窗口内是否正打开着脚本编辑弹窗。
+func scriptsSheetInSettingsOpen(s *chatState) bool {
+	if s == nil {
+		return false
+	}
+	st := getScriptsSheetState(s)
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return st.open && st.inSettings
+}
+
+func renderScriptsSheetBody(c *ui.Context, s *chatState, st *scriptsSheetState, inSettings bool) {
 	st.mu.Lock()
 	open := st.open
 	loading := st.loading
@@ -303,13 +413,15 @@ func renderScriptsSheet(c *ui.Context, s *chatState) {
 		modalDragReset(modalDragScriptsSheet)
 		return
 	}
-	// 切换会话后弹窗里的行属于旧会话的项目：直接关掉，避免存到错误的项目。
-	s.mu.Lock()
-	selected := s.selectedThreadID
-	s.mu.Unlock()
-	if selected != threadID {
-		forceCloseScriptsSheet(s)
-		return
+	if !inSettings {
+		// 切换会话后弹窗里的行属于旧会话的项目：直接关掉，避免存到错误的项目。
+		s.mu.Lock()
+		selected := s.selectedThreadID
+		s.mu.Unlock()
+		if selected != threadID {
+			forceCloseScriptsSheet(s)
+			return
+		}
 	}
 
 	winWidth, winHeight := c.Size()
@@ -424,8 +536,9 @@ func renderScriptsSheet(c *ui.Context, s *chatState) {
 		OnCancel: func() {
 			st.mu.Lock()
 			st.confirmDiscard = false
+			curInSettings := st.inSettings
 			st.mu.Unlock()
-			s.invalidate()
+			invalidateScriptsSheet(s, curInSettings)
 		},
 	})
 }
@@ -477,7 +590,11 @@ func renderScriptsSheetRow(c *ui.Context, s *chatState, idx int, row *scriptsShe
 					cb := ui.Checkbox(c.Key(fmt.Sprintf("scripts-sheet-run-on-create-%d", idx)), &row.runOnCreate, "新建 worktree 时运行")
 					if cb.Changed() {
 						// 复选框已改写 row.runOnCreate，这里只要让弹窗重绘一次。
-						s.invalidate()
+						st := getScriptsSheetState(s)
+						st.mu.Lock()
+						inSettings := st.inSettings
+						st.mu.Unlock()
+						invalidateScriptsSheet(s, inSettings)
 					}
 				})
 

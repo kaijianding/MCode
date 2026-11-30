@@ -216,7 +216,7 @@ func TestNowledgeSpaceSettings_PersistOverride(t *testing.T) {
 	}
 }
 
-// TestNowledgeSpaceSettings_Rows 验证每个项目一行：项目名、解析结果副标题与下拉框都在。
+// TestNowledgeSpaceSettings_Rows 验证项目页记忆空间只显示选中项目：行标题、解析结果副标题与下拉框都在。
 func TestNowledgeSpaceSettings_Rows(t *testing.T) {
 	fc := NewFakeClient()
 	fc.SetMemorySpaces([]MemorySpace{{ID: "default", Name: "Default"}, {ID: "mcode", Name: "mcode"}})
@@ -227,26 +227,18 @@ func TestNowledgeSpaceSettings_Rows(t *testing.T) {
 	}
 	st := NewSettingsState(settingsTestDir(t), nil, s)
 	tt := ui.NewTester(func(c *ui.Context) {
-		renderTestNowledgeSections(c, st)
+		renderPageProject(c, st)
 	}, 1000, 1600)
 
-	// 等加载完成：项目行解析出结果后才会渲染「未匹配，使用默认空间」。
 	waitFor(t, tt, func() bool {
-		return tt.HasText("未匹配，使用默认空间")
+		return tt.HasText("自动匹配：mcode")
 	})
-	if !tt.HasText("自动匹配：mcode") {
-		t.Fatalf("缺少自动匹配文案: %v", tt.Texts())
+	if !tt.HasText("Nowledge 记忆空间") {
+		t.Fatalf("缺少行标题 Nowledge 记忆空间: %v", tt.Texts())
 	}
-	if !tt.HasText("未匹配，使用默认空间") {
-		t.Fatalf("缺少未匹配文案: %v", tt.Texts())
+	if tt.HasText("未匹配，使用默认空间") {
+		t.Fatalf("不应同时显示未选中项目 Other 的空间状态: %v", tt.Texts())
 	}
-	// 每个项目名都要出现（项目名由行内 Text 与下拉框 Label 渲染）。
-	for _, name := range []string{"MCode", "Other"} {
-		if !tt.HasText(name) {
-			t.Fatalf("缺少项目名 %q: %v", name, tt.Texts())
-		}
-	}
-	// 项目名文本先于同名 Select 的 Label，点击当前值才能命中下拉框。
 	if err := tt.Click(memorySpaceAutoChoice); err != nil {
 		t.Fatalf("打开项目空间选择失败: %v", err)
 	}
@@ -266,7 +258,7 @@ func TestNowledgeSpaceSettings_Rows(t *testing.T) {
 }
 
 // TestNowledgeSpaceSettings_LoadFailureShowsOneGrayLine 覆盖：空间加载失败时只留一行灰字和重试按钮，
-// 不弹窗也不列项目行；故障排除后点重试能把项目行拉回来。
+// 故障排除后点重试能把解析结果拉回来。
 func TestNowledgeSpaceSettings_LoadFailureShowsOneGrayLine(t *testing.T) {
 	fc := NewFakeClient()
 	fc.SetMemorySpaces([]MemorySpace{{ID: "mcode", Name: "mcode"}})
@@ -276,11 +268,11 @@ func TestNowledgeSpaceSettings_LoadFailureShowsOneGrayLine(t *testing.T) {
 	s := newChatState(fc)
 	s.projects = []Project{{ID: "p1", Name: "MCode", Path: "/repo/mcode"}}
 	st := NewSettingsState(settingsTestDir(t), nil, s)
-	tt := ui.NewTester(func(c *ui.Context) { renderTestNowledgeSections(c, st) }, 1000, 4000)
+	tt := ui.NewTester(func(c *ui.Context) { renderPageProject(c, st) }, 1000, 4000)
 
 	waitFor(t, tt, func() bool { return tt.HasText("读取记忆空间失败：nmem 不可用") })
-	if tt.HasText("MCode") {
-		t.Fatalf("失败时不应列出项目行: %v", tt.Texts())
+	if tt.HasText("自动匹配：mcode") {
+		t.Fatalf("失败时不应显示解析结果: %v", tt.Texts())
 	}
 
 	fc.mu.Lock()
@@ -290,9 +282,6 @@ func TestNowledgeSpaceSettings_LoadFailureShowsOneGrayLine(t *testing.T) {
 		t.Fatalf("点击重试失败: %v", err)
 	}
 	waitFor(t, tt, func() bool { return tt.HasText("自动匹配：mcode") })
-	if !tt.HasText("MCode") {
-		t.Fatalf("重试成功后应列出项目行: %v", tt.Texts())
-	}
 }
 
 // TestLocalMemorySettings 验证本地文档后端：nmem 专属行仍在但禁用，项目记忆空间整块不出现。
@@ -359,7 +348,7 @@ func TestNowledgeSettings_SearchFindsRows(t *testing.T) {
 	}
 }
 
-// TestSettingsPageNowledge_Tree 验证扩展页保留记忆主区和项目空间，且高级项已移出。
+// TestSettingsPageNowledge_Tree 验证扩展页记忆分段保留记忆主区，项目记忆空间和高级项已移出。
 func TestSettingsPageNowledge_Tree(t *testing.T) {
 	fc := NewFakeClient()
 	fc.SetMemorySpaces([]MemorySpace{{ID: "default", Name: "Default"}, {ID: "mcode", Name: "mcode"}})
@@ -371,20 +360,16 @@ func TestSettingsPageNowledge_Tree(t *testing.T) {
 	if !tt.HasText("记忆") {
 		t.Fatalf("缺少节标题「记忆」: %v", tt.Texts())
 	}
-	// 进阶项交由高级页组装。
+	// 进阶项交由高级页组装，项目记忆空间已迁到项目页。
 	if tt.HasText("Working Memory 字数上限") {
 		t.Fatal("扩展页不应显示高级项")
+	}
+	if tt.HasText("项目记忆空间") {
+		t.Fatal("扩展页不应再显示项目记忆空间")
 	}
 	if !tt.HasText("记忆后端") {
 		t.Fatalf("缺少主区行: %v", tt.Texts())
 	}
-	// 项目记忆空间仍是一块列表，加载完成后出现项目行。
-	if !tt.HasText("项目记忆空间") {
-		t.Fatalf("缺少项目记忆空间: %v", tt.Texts())
-	}
-	waitFor(t, tt, func() bool {
-		return tt.HasText("MCode")
-	})
 
 	initial := st.cfg.Memory.BeeRecallEnabled()
 	if err := tt.Click("切换派发子代理时附带相关记忆"); err != nil {

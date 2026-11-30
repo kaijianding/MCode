@@ -16,6 +16,7 @@ func TestSettingsRedesignNav(t *testing.T) {
 		{"conversation", "模型与代理"},
 		{"swarm", "模型与代理"},
 		{"steward", "模型与代理"},
+		{"project", "能力与工作区"},
 		{"extensions", "能力与工作区"},
 		{"workbench", "能力与工作区"},
 		{"sourceControl", "能力与工作区"},
@@ -37,6 +38,8 @@ func TestSettingsRedesignNav(t *testing.T) {
 	wantRows := map[string]string{
 		"row-theme":                  "appearance",
 		"row-steward-enabled":        "steward",
+		"row-swarm-format-command":   "project",
+		"row-memory-space":           "project",
 		"row-sc-generate-commit-msg": "sourceControl",
 		"row-storage-cleanup":        "sourceControl",
 	}

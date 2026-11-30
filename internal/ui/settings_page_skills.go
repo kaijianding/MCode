@@ -393,39 +393,63 @@ var sectionSkills = settingsSection{
 	}},
 }
 
-func renderSkillsContent(c *ui.Context, st *SettingsState) {
+type skillsSnapshot struct {
+	page       *skillsPageState
+	loaded     bool
+	loading    bool
+	operating  bool
+	errMsg     string
+	writeErr   string
+	scannedDir string
+	skills     []agentconf.Skill
+}
+
+func snapshotSkillsState(st *SettingsState) skillsSnapshot {
 	st.ensureAgentConfCurrent()
 	st.mu.Lock()
 	page := getSkillsPageLocked(st)
-	loaded := st.agentConfLoaded
-	loading := st.agentConfLoading
-	errMsg := st.agentConfErr
-	writeErr := st.agentConfWriteErr
-	operating := page.busy
-	skills := make([]agentconf.Skill, len(st.skills))
-	copy(skills, st.skills)
+	snap := skillsSnapshot{
+		page:       page,
+		loaded:     st.agentConfLoaded,
+		loading:    st.agentConfLoading,
+		errMsg:     st.agentConfErr,
+		writeErr:   st.agentConfWriteErr,
+		operating:  page.busy,
+		scannedDir: st.agentConfProjectDir,
+		skills:     make([]agentconf.Skill, len(st.skills)),
+	}
+	copy(snap.skills, st.skills)
 	st.mu.Unlock()
 
-	if !loaded && !loading {
+	if !snap.loaded && !snap.loading {
 		st.loadAgentConf(st.currentProjectDir())
 		// 起扫后重读一次，免得本帧先闪出「未发现技能」的空态。
 		st.mu.Lock()
-		loading = st.agentConfLoading
+		snap.loading = st.agentConfLoading
 		st.mu.Unlock()
 	}
+	return snap
+}
 
-	var projectRaw, globalRaw []agentconf.Skill
+func filterSettingsSkillsByScope(skills []agentconf.Skill, scope string) []agentconf.Skill {
+	wantProject := strings.EqualFold(scope, "project")
+	var out []agentconf.Skill
 	for _, sk := range skills {
-		if strings.EqualFold(sk.Scope, "project") {
-			projectRaw = append(projectRaw, sk)
-		} else {
-			globalRaw = append(globalRaw, sk)
+		if strings.EqualFold(sk.Scope, "project") == wantProject {
+			out = append(out, sk)
 		}
 	}
-	projectEntries := mergeSkills(projectRaw)
+	return out
+}
+
+func renderSkillsContent(c *ui.Context, st *SettingsState) {
+	snap := snapshotSkillsState(st)
+	page := snap.page
+
+	globalRaw := filterSettingsSkillsByScope(snap.skills, "global")
 	globalEntries := mergeSkills(globalRaw)
 
-	agentOptions := collectSkillAgentOptions(skills)
+	agentOptions := collectSkillAgentOptions(globalRaw)
 	if page.agentFilter != "" {
 		found := false
 		for _, opt := range agentOptions {
@@ -440,7 +464,7 @@ func renderSkillsContent(c *ui.Context, st *SettingsState) {
 	}
 
 	defer renderSkillDeleteDialog(c, st)
-	renderSkillsActions(c, st, page, len(projectEntries)+len(globalEntries))
+	renderSkillsActions(c, st, page, len(globalEntries))
 
 	// 按全字段过滤，空值显示全部；SearchField 带 Grow: true，放在横向 Row 里占满行宽。
 	searchText := getSkillsSearchText(st)
@@ -455,39 +479,82 @@ func renderSkillsContent(c *ui.Context, st *SettingsState) {
 		})
 	searchQuery := strings.TrimSpace(*searchText)
 
-	if loading || operating {
+	if snap.loading || snap.operating {
 		// 扫描中用转圈代替说明句。
 		LoadingIndicator(c, "skills-loading", "", IconSM).Margin(Space3, settingsRowPadX, Space1, settingsRowPadX)
 	}
-	if errMsg != "" {
-		ui.Text(c, errMsg).
+	if snap.errMsg != "" {
+		ui.Text(c, snap.errMsg).
 			FontSize(uiFont(TypeBody)).
 			TextColor(ThemeDanger(c)).
 			Margin(Space3, settingsRowPadX, Space1, settingsRowPadX)
 	}
-	if writeErr != "" {
-		ui.Text(c, writeErr).
+	if snap.writeErr != "" {
+		ui.Text(c, snap.writeErr).
 			FontSize(uiFont(TypeBody)).
 			TextColor(ThemeDanger(c)).
 			Margin(Space3, settingsRowPadX, Space1, settingsRowPadX)
 	}
 
-	filteredProject := filterSkillEntries(projectEntries, searchQuery, page.agentFilter)
 	filteredGlobal := filterSkillEntries(globalEntries, searchQuery, page.agentFilter)
 
-	if len(filteredProject) == 0 && len(filteredGlobal) == 0 && !loading {
+	if len(filteredGlobal) == 0 && !snap.loading {
 		renderSkillsEmpty(c, searchQuery != "" || page.agentFilter != "")
 		return
 	}
 
-	if len(filteredProject) > 0 {
-		renderSkillGroupSection(c, st, page, "project",
-			fmt.Sprintf("项目技能 (%d)", len(filteredProject)), filteredProject, page.agentFilter)
-	}
 	if len(filteredGlobal) > 0 {
 		renderSkillGroupSection(c, st, page, "global",
 			fmt.Sprintf("全局技能 (%d)", len(filteredGlobal)), filteredGlobal, page.agentFilter)
 	}
+}
+
+func renderProjectSkillsBody(c *ui.Context, st *SettingsState) {
+	snap := snapshotSkillsState(st)
+	defer renderSkillDeleteDialog(c, st)
+
+	currentDir := st.currentProjectDir()
+	staleProject := currentDir != "" && snap.scannedDir != currentDir
+
+	if snap.loading || snap.operating || staleProject {
+		LoadingIndicator(c, "project-skills-loading", "", IconSM).Margin(Space3, settingsRowPadX, Space1, settingsRowPadX)
+	}
+	if snap.errMsg != "" {
+		ui.Text(c, snap.errMsg).
+			FontSize(uiFont(TypeBody)).
+			TextColor(ThemeDanger(c)).
+			Margin(Space3, settingsRowPadX, Space1, settingsRowPadX)
+	}
+	if snap.writeErr != "" {
+		ui.Text(c, snap.writeErr).
+			FontSize(uiFont(TypeBody)).
+			TextColor(ThemeDanger(c)).
+			Margin(Space3, settingsRowPadX, Space1, settingsRowPadX)
+	}
+	if staleProject {
+		return
+	}
+
+	projectEntries := mergeSkills(filterSettingsSkillsByScope(snap.skills, "project"))
+	if len(projectEntries) == 0 {
+		if !snap.loading {
+			ui.Row(c.Key("project-skills-empty")).
+				FillWidth().
+				MinHeight(settingsRowMinHeight).
+				Padding(settingsRowPadY, settingsRowPadX).
+				AlignItems(ui.Center).
+				Children(func() {
+					EmptyState(c, EmptyStateProps{
+						Key:     "project-skills-empty-state",
+						Title:   "此项目暂无项目技能",
+						Compact: true,
+					})
+				})
+		}
+		return
+	}
+
+	renderSkillList(c, st, snap.page, "project-page", projectEntries)
 }
 
 // renderSkillsAgentFilter 在搜索框行右侧渲染 Agent 筛选下拉按钮。

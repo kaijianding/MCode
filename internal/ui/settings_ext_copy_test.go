@@ -153,14 +153,14 @@ func TestSkillBadgesDeduplicatedByGroup(t *testing.T) {
 
 	tt := ui.NewTester(func(c *ui.Context) { renderSkillsContent(c, st) }, 1000, 2000)
 
-	// 分组标题已表达作用域，主行不显示重复的作用域徽标。
-	for _, hidden := range []string{"全局", "项目", "外部"} {
+	// 分组标题已表达作用域，主行不显示重复的作用域徽标；扩展页只展示全局与外部技能。
+	for _, hidden := range []string{"全局", "项目", "外部", "项目技能 (1)", "p-skill"} {
 		if _, ok := tt.Find(hidden); ok {
-			t.Fatalf("主行不应直接渲染作用域标签 %q；全部文本=%v", hidden, tt.Texts())
+			t.Fatalf("扩展页不应渲染 %q；全部文本=%v", hidden, tt.Texts())
 		}
 	}
 	// 主行保留行内 Agent 徽标，插件成员显示「Cursor · 插件」。
-	for _, want := range []string{"项目技能 (1)", "全局技能 (2)", "Claude", "Codex", "Cursor · 插件"} {
+	for _, want := range []string{"全局技能 (2)", "Claude", "Cursor · 插件"} {
 		if _, ok := tt.Find(want); !ok {
 			t.Fatalf("缺少 %q；全部文本=%v", want, tt.Texts())
 		}
@@ -179,19 +179,6 @@ func TestSkillBadgesDeduplicatedByGroup(t *testing.T) {
 	tt.Advance(motionPop + 60*time.Millisecond)
 	tt.Frame()
 
-	// 项目技能菜单：显示路径。
-	if err := tt.Click("更多操作「p-skill」"); err != nil {
-		t.Fatalf("点击项目技能菜单失败: %v", err)
-	}
-	tt.Advance(motionPop + 60*time.Millisecond)
-	tt.Frame()
-	if !tt.HasText("/tmp/proj/p-skill/SKILL.md") {
-		t.Fatalf("项目组行菜单应显示路径；全部文本=%v", tt.Texts())
-	}
-	tt.Key(0, ui.KeyEscape)
-	tt.Advance(motionPop + 60*time.Millisecond)
-	tt.Frame()
-
 	// 插件技能菜单：显示路径与插件名，上一行菜单已关闭。
 	if err := tt.Click("更多操作「e-skill」"); err != nil {
 		t.Fatalf("点击外部技能菜单失败: %v", err)
@@ -201,7 +188,24 @@ func TestSkillBadgesDeduplicatedByGroup(t *testing.T) {
 	if !tt.HasText("/tmp/cursor/e-skill/SKILL.md") || !tt.HasText("demo-plugin") {
 		t.Fatalf("插件技能行菜单应显示路径与插件名；全部文本=%v", tt.Texts())
 	}
-	if tt.HasText("/tmp/proj/p-skill/SKILL.md") {
+	if tt.HasText("/tmp/claude/g-skill/SKILL.md") {
 		t.Fatalf("切换行菜单后上一行的路径不应继续显示；全部文本=%v", tt.Texts())
+	}
+
+	// 项目技能只在项目页渲染：保留 Codex 徽标与行菜单路径。
+	projTT := ui.NewTester(func(c *ui.Context) { renderProjectSkillsBody(c, st) }, 1000, 2000)
+	if !projTT.HasText("p-skill") || !projTT.HasText("Codex") {
+		t.Fatalf("项目技能列表缺少 p-skill 或 Codex 徽标；全部文本=%v", projTT.Texts())
+	}
+	if projTT.HasText("g-skill") || projTT.HasText("e-skill") {
+		t.Fatalf("项目技能列表不应包含全局或外部技能；全部文本=%v", projTT.Texts())
+	}
+	if err := projTT.Click("更多操作「p-skill」"); err != nil {
+		t.Fatalf("点击项目技能菜单失败: %v", err)
+	}
+	projTT.Advance(motionPop + 60*time.Millisecond)
+	projTT.Frame()
+	if !projTT.HasText("/tmp/proj/p-skill/SKILL.md") {
+		t.Fatalf("项目组行菜单应显示路径；全部文本=%v", projTT.Texts())
 	}
 }

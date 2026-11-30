@@ -10,15 +10,16 @@ import (
 	"mcode/internal/testenv"
 )
 
-// TestSwarmLeadCheckSettingRendersWhenReviewOff 验证关闭或人工审查档下仍显示合并后检查与合并前格式化两行。
+// TestSwarmLeadCheckSettingRendersWhenReviewOff 验证关闭或人工审查档下项目页仍显示合并后检查与合并前格式化两行。
 func TestSwarmLeadCheckSettingRendersWhenReviewOff(t *testing.T) {
 	testenv.TempHome(t)
 	for _, mode := range []string{config.ReviewModeOff, config.ReviewModeHuman} {
-		st := NewSettingsState(settingsTestDir(t), nil, nil)
+		st := newSwarmReviewSettingsWithProject(t, settingsTestDir(t), t.TempDir())
 		st.cfg.Orchestration.ReviewMode = mode
 
-		tt := newSwarmPageTester(st)
-		for _, title := range []string{"合并后检查（本项目）", "合并前格式化（本项目）"} {
+		tt := ui.NewTester(func(c *ui.Context) { renderPageProject(c, st) }, 1000, 1600)
+		tt.Frame()
+		for _, title := range []string{"合并后检查", "合并前格式化"} {
 			if !tt.HasText(title) {
 				t.Fatalf("%s 档应显示 %q，实际文本：%v", mode, title, tt.Texts())
 			}
@@ -42,9 +43,10 @@ func TestSwarmFormatSettingSaves(t *testing.T) {
 
 	st := newSwarmReviewSettingsWithProject(t, dataDir, projectDir)
 	st.cfg.Orchestration.ReviewMode = config.ReviewModeOff
-	tt := newSwarmPageTester(st)
+	tt := ui.NewTester(func(c *ui.Context) { renderPageProject(c, st) }, 1000, 1600)
+	tt.Frame()
 
-	if err := tt.Click("编辑合并前格式化（本项目）"); err != nil {
+	if err := tt.Click("编辑合并前格式化"); err != nil {
 		t.Fatalf("点击合并前格式化输入框失败: %v", err)
 	}
 	tt.Type("gofmt -w .")

@@ -795,7 +795,14 @@ func TestMCPQuickToggle(t *testing.T) {
 			s.selectedThreadID = "t1"
 			s.mu.Unlock()
 		}), 1000, 6000)
-		openMCPPage(t, tt)
+		waitFor(t, tt, func() bool { return tt.HasText("设置") })
+		if err := tt.Click("设置"); err != nil {
+			t.Fatalf("click '设置' failed: %v", err)
+		}
+		waitFor(t, tt, func() bool { return tt.HasText("项目") })
+		if err := tt.Click("项目"); err != nil {
+			t.Fatalf("click '项目' failed: %v", err)
+		}
 		waitFor(t, tt, func() bool { return tt.HasText("repo-untrusted") && tt.HasText("已停用") })
 
 		// 在列表点快捷开关：不得静默信任/启用，改为进入现有详情信任流程。

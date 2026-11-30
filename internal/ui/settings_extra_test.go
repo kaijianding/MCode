@@ -106,13 +106,13 @@ func TestSettingsExtra_MCPPage(t *testing.T) {
 		return []agentconf.MCPServer{
 			{
 				Agent:     "claude",
-				Scope:     "project",
+				Scope:     "global",
 				Name:      "fake-database-mcp",
 				Transport: "stdio",
 				Command:   "docker-compose-mcp",
 				Args:      []string{"--arg1", "val1"},
 				EnvKeys:   []string{"SECRET_API_KEY", "DB_PASSWORD"},
-				Source:    "/workspace/.mcp.json",
+				Source:    "/home/user/.claude.json",
 			},
 		}, nil
 	}
