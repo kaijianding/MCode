@@ -273,6 +273,7 @@ func messageToStore(threadID string, m wire.ThreadMessage) store.Message {
 				ByteCount: ref.ByteCount,
 				Width:     ref.Width,
 				Height:    ref.Height,
+				Path:      ref.Path,
 			}
 		}
 	}
@@ -322,6 +323,7 @@ func messageFromStore(m store.Message) wire.ThreadMessage {
 				ByteCount: ref.ByteCount,
 				Width:     ref.Width,
 				Height:    ref.Height,
+				Path:      ref.Path,
 			}
 		}
 	}
@@ -412,6 +414,7 @@ func (b *MemoryBackend) AttachStore(ctx context.Context, s *store.Store) error {
 						byteCount: meta.ByteCount,
 						createdAt: time.Now(),
 						path:      meta.Path,
+						external:  meta.External,
 						queueRefs: 1,
 					})
 				}

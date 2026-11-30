@@ -2776,6 +2776,7 @@ export type RemoteMediaRef = {
   byteCount: number;
   width?: number;
   height?: number;
+  path?: string;
 };
 
 export type RemoteThreadsMediaReadParams = {

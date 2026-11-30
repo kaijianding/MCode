@@ -204,6 +204,7 @@ func (b *MemoryBackend) persistQueueSnapshot(threadID string, revision int, fus 
 				if b.attachments != nil {
 					if rec, ok := b.attachments.get(att.ID); ok {
 						meta.Path = rec.path
+						meta.External = rec.external
 						if meta.Name == "" {
 							meta.Name = rec.name
 						}

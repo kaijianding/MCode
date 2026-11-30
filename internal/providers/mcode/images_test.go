@@ -58,3 +58,50 @@ func TestAcceptsImages(t *testing.T) {
 		})
 	}
 }
+
+func TestMcodeSkipsNonImageAttachments(t *testing.T) {
+	dir := t.TempDir()
+	pdfPath := filepath.Join(dir, "doc.pdf")
+	if err := os.WriteFile(pdfPath, []byte("%PDF-1.4"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name    string
+		accepts func(string) bool
+	}{
+		{name: "支持图片", accepts: nil},
+		{name: "不支持图片", accepts: func(string) bool { return false }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := &fakeClient{responses: []*llm.Response{answer()}}
+			h := harnessFor(client, Options{AcceptsImages: tc.accepts})
+			var events []harness.Event
+			err := h.Run(context.Background(), harness.Turn{
+				Model:  "provider/model",
+				Prompt: "看看附件",
+				Images: []string{dir, pdfPath},
+			}, func(event harness.Event) { events = append(events, event) })
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, event := range events {
+				if event.Type == harness.EventError {
+					t.Fatalf("意外错误：%s", event.Err)
+				}
+			}
+			if len(client.requests) != 1 {
+				t.Fatalf("请求数 = %d", len(client.requests))
+			}
+			for _, message := range client.requests[0].Messages {
+				for _, part := range message.Content {
+					if part.Type == "image" {
+						t.Fatalf("不应发送图片 part：%#v", part)
+					}
+					if strings.Contains(part.Text, "当前模型不支持图片，已忽略") {
+						t.Fatalf("不应追加忽略图片提示：%s", part.Text)
+					}
+				}
+			}
+		})
+	}
+}

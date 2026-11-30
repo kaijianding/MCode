@@ -27,6 +27,11 @@ type uploadAttachmentCall struct {
 	Data     []byte
 }
 
+type attachPathCall struct {
+	Path string
+	Name string
+}
+
 type sentWithAttachmentsCall struct {
 	ThreadID      string
 	Text          string
@@ -356,6 +361,7 @@ type FakeClient struct {
 	scriptsErr          error
 	projectScripts      map[string][]ProjectScript
 	uploadCalls         []uploadAttachmentCall
+	attachPathCalls     []attachPathCall
 	nextAttachmentSeq   int
 	sendWithAttachCalls []sentWithAttachmentsCall
 
@@ -1187,6 +1193,24 @@ func (f *FakeClient) UploadAttachment(ctx context.Context, name, mimeType string
 		Name:      name,
 		MimeType:  mimeType,
 		ByteCount: len(data),
+	}, nil
+}
+
+func (f *FakeClient) AttachPath(ctx context.Context, path, name string) (Attachment, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.attachPathCalls = append(f.attachPathCalls, attachPathCall{
+		Path: path,
+		Name: name,
+	})
+	f.nextAttachmentSeq++
+	id := fmt.Sprintf("att-%d", f.nextAttachmentSeq)
+	if name == "" {
+		name = filepath.Base(path)
+	}
+	return Attachment{
+		ID:   id,
+		Name: name,
 	}, nil
 }
 

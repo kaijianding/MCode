@@ -69,6 +69,7 @@ type FollowUpAttachment struct {
 	MimeType  string `json:"mime_type"`
 	ByteCount int    `json:"byte_count"`
 	Path      string `json:"path"`
+	External  bool   `json:"external,omitempty"`
 }
 
 // FollowUp 表示会话待办跟进项实体。
@@ -138,6 +139,7 @@ type MediaRef struct {
 	ByteCount int    `json:"byte_count"`
 	Width     *int   `json:"width,omitempty"`
 	Height    *int   `json:"height,omitempty"`
+	Path      string `json:"path,omitempty"`
 }
 
 // Message 表示对话消息实体。

@@ -426,6 +426,7 @@ type MediaRef struct {
 	ByteCount int    `json:"byteCount"`
 	Width     *int   `json:"width,omitempty"`
 	Height    *int   `json:"height,omitempty"`
+	Path      string `json:"path,omitempty"`
 }
 
 type ThreadMessage struct {

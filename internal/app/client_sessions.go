@@ -270,6 +270,20 @@ func (c *Client) UploadAttachment(ctx context.Context, name, mimeType string, da
 	}, nil
 }
 
+// AttachPath 调用 RegisterPathAttachment 登记本机文件或文件夹的路径附件，返回附件元数据。
+func (c *Client) AttachPath(ctx context.Context, path, name string) (mcodeui.Attachment, error) {
+	res, err := c.backend.RegisterPathAttachment(remote.WithLocalUpload(ctx), path, name)
+	if err != nil {
+		return mcodeui.Attachment{}, err
+	}
+	return mcodeui.Attachment{
+		ID:        res.AttachmentID,
+		Name:      res.Name,
+		MimeType:  res.MimeType,
+		ByteCount: res.ByteCount,
+	}, nil
+}
+
 // Commands 获取指定会话可用的斜杠命令列表（包含内置命令与技能）。
 func (c *Client) Commands(ctx context.Context, threadID string) ([]mcodeui.SlashCommand, error) {
 	var threadIDPtr *string

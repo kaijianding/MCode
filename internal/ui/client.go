@@ -228,6 +228,7 @@ type GitChangedFile struct {
 type MessageMedia struct {
 	ID, Name, MimeType string
 	Width, Height      int
+	Path               string
 }
 
 // Message 表示一条聊天消息。
@@ -1272,6 +1273,8 @@ type Client interface {
 	FilesRead(ctx context.Context, threadID, path string, offset, length int64) (FileContent, error)
 	// UploadAttachment 上传单张图片附件，返回附件元数据。
 	UploadAttachment(ctx context.Context, name, mimeType string, data []byte) (Attachment, error)
+	// AttachPath 登记本机文件或文件夹的路径附件，不上传字节内容。
+	AttachPath(ctx context.Context, path, name string) (Attachment, error)
 	// SendWithAttachments 向指定会话发送附带附件的消息；delegated 含义同 Send。
 	SendWithAttachments(ctx context.Context, threadID, text string, attachmentIDs []string) (delegated bool, err error)
 	// Scripts 列出会话的项目级脚本与工作区 package.json 中的脚本。

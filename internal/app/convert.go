@@ -231,6 +231,7 @@ func ThreadMessageToUI(m wire.ThreadMessage) mcodeui.Message {
 				MimeType: ref.MimeType,
 				Width:    w,
 				Height:   h,
+				Path:     ref.Path,
 			}
 		}
 	}

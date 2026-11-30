@@ -217,13 +217,21 @@ func (h *Harness) Run(ctx context.Context, turn harness.Turn, emit func(harness.
 	}
 	var images []llm.Part
 	if len(turn.Images) > 0 && h.opts.AcceptsImages != nil && !h.opts.AcceptsImages(metaModel) {
-		prompt += fmt.Sprintf("\n（当前模型不支持图片，已忽略 %d 张附图）", len(turn.Images))
+		ignoredImages := 0
+		for _, path := range turn.Images {
+			if _, ok := harness.ImageMediaType(path); ok {
+				ignoredImages++
+			}
+		}
+		if ignoredImages > 0 {
+			prompt += fmt.Sprintf("\n（当前模型不支持图片，已忽略 %d 张附图）", ignoredImages)
+		}
 	} else {
 		images = make([]llm.Part, 0, len(turn.Images))
 		for _, path := range turn.Images {
 			mimeType, ok := harness.ImageMediaType(path)
 			if !ok {
-				emitEvent(emit, harness.Event{Type: harness.EventError, Err: fmt.Sprintf("无法识别图片类型，已跳过：%s", path)})
+				// 非图片附件已在提示词里给出路径。
 				continue
 			}
 			data, err := os.ReadFile(path)

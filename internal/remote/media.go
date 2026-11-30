@@ -214,6 +214,7 @@ type attachmentRecord struct {
 	byteCount int
 	createdAt time.Time
 	path      string
+	external  bool // true 表示 path 指向用户原文件或文件夹，不归 store 管理
 	queueRefs int
 	copyRefs  int
 	consumed  bool
@@ -306,7 +307,7 @@ func (s *attachmentStore) cleanupExpired() int {
 
 	var expired []string
 	for id, item := range s.items {
-		if item.queueRefs > 0 || item.copyRefs > 0 {
+		if item.external || item.queueRefs > 0 || item.copyRefs > 0 {
 			continue
 		}
 		if now.Sub(item.createdAt) >= attachmentLifetime {
@@ -349,7 +350,9 @@ func (s *attachmentStore) sweepOrphanFiles(dir string) {
 	}
 	indexed := make(map[string]bool, len(s.items))
 	for _, item := range s.items {
-		indexed[item.path] = true
+		if !item.external {
+			indexed[item.path] = true
+		}
 	}
 	s.mu.Unlock()
 
@@ -404,7 +407,7 @@ func (s *attachmentStore) getLocked(id string) (*attachmentRecord, bool) {
 	if s.now != nil {
 		now = s.now()
 	}
-	if item.queueRefs == 0 && item.copyRefs == 0 && now.Sub(item.createdAt) >= attachmentLifetime {
+	if !item.external && item.queueRefs == 0 && item.copyRefs == 0 && now.Sub(item.createdAt) >= attachmentLifetime {
 		_ = os.Remove(item.path)
 		delete(s.items, id)
 		return nil, false
@@ -433,12 +436,12 @@ func (s *attachmentStore) pinAttachments(ids []string, callerDeviceIDs ...string
 			}
 		}
 		// 设备隔离：若能确定调用方设备且记录关联了设备，只允许引用本设备目录下的附件
-		if callerDeviceID != "" && rec.deviceID != "" && rec.deviceID != callerDeviceID {
+		if !rec.external && callerDeviceID != "" && rec.deviceID != "" && rec.deviceID != callerDeviceID {
 			return nil, &wire.RPCError{
 				Code: wire.ErrCodeResourceNotFound, Message: fmt.Sprintf("attachment %s not found or expired", id),
 			}
 		}
-		if callerDeviceID != "" && rec.deviceID != "" {
+		if !rec.external && callerDeviceID != "" && rec.deviceID != "" {
 			expectedSub := filepath.Join("attachments", callerDeviceID)
 			if !strings.Contains(filepath.ToSlash(rec.path), filepath.ToSlash(expectedSub)) {
 				return nil, &wire.RPCError{
@@ -475,6 +478,9 @@ func (s *attachmentStore) register(rec *attachmentRecord) {
 	defer s.mu.Unlock()
 	if existing, ok := s.items[rec.id]; ok {
 		existing.queueRefs += rec.queueRefs
+		if rec.external {
+			existing.external = true
+		}
 	} else {
 		s.items[rec.id] = rec
 	}
@@ -750,6 +756,9 @@ func (b *MemoryBackend) AttachmentsUpload(ctx context.Context, params wire.Attac
 	b.attachments.mu.Lock()
 	var currentTotal int
 	for _, item := range b.attachments.items {
+		if item.external {
+			continue
+		}
 		currentTotal += item.byteCount
 	}
 	if currentTotal+len(data) > maxTotal {
@@ -838,6 +847,84 @@ func (b *MemoryBackend) AttachmentsUpload(ctx context.Context, params wire.Attac
 	}, nil
 }
 
+// RegisterPathAttachment 登记桌面端本机文件或文件夹的路径附件，不复制或读取内容，仅限本机调用。
+func (b *MemoryBackend) RegisterPathAttachment(ctx context.Context, path, name string) (wire.AttachmentsUploadResult, error) {
+	if !isLocalUpload(ctx) {
+		return wire.AttachmentsUploadResult{}, &wire.RPCError{
+			Code:    wire.ErrCodeUnauthorized,
+			Message: "仅允许本机登记路径附件",
+		}
+	}
+	if strings.TrimSpace(path) == "" || !filepath.IsAbs(path) {
+		return wire.AttachmentsUploadResult{}, &wire.RPCError{
+			Code:    wire.InvalidParams,
+			Message: "路径必须是绝对路径",
+		}
+	}
+	cleanPath := filepath.Clean(path)
+	fi, err := os.Stat(cleanPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return wire.AttachmentsUploadResult{}, &wire.RPCError{
+				Code:    wire.ErrCodeResourceNotFound,
+				Message: fmt.Sprintf("路径不存在: %s", cleanPath),
+			}
+		}
+		return wire.AttachmentsUploadResult{}, &wire.RPCError{
+			Code:    wire.InvalidParams,
+			Message: fmt.Sprintf("无法访问路径: %v", err),
+		}
+	}
+
+	safeName := filepath.Base(strings.TrimSpace(name))
+	if safeName == "" || safeName == "." || safeName == "/" {
+		safeName = filepath.Base(cleanPath)
+	}
+
+	var resolvedMime string
+	var byteCount int
+	if fi.IsDir() {
+		resolvedMime = "inode/directory"
+		byteCount = 0
+	} else {
+		mimeHint := safeName
+		if filepath.Ext(mimeHint) == "" {
+			mimeHint = filepath.Base(cleanPath)
+		}
+		resolvedMime = detectAttachmentMime(mimeHint, nil)
+		byteCount = int(fi.Size())
+	}
+
+	if b.attachments == nil {
+		return wire.AttachmentsUploadResult{}, &wire.RPCError{
+			Code:    wire.InternalError,
+			Message: "attachment store unavailable",
+		}
+	}
+
+	attachmentID := newUUID()
+	now := b.attachments.currentNow()
+	b.attachments.mu.Lock()
+	b.attachments.items[attachmentID] = &attachmentRecord{
+		id:        attachmentID,
+		name:      safeName,
+		mimeType:  resolvedMime,
+		byteCount: byteCount,
+		createdAt: now,
+		path:      cleanPath,
+		external:  true,
+	}
+	b.attachments.mu.Unlock()
+
+	return wire.AttachmentsUploadResult{
+		AttachmentID: attachmentID,
+		Name:         safeName,
+		MimeType:     resolvedMime,
+		ByteCount:    byteCount,
+		ExpiresAt:    now.Add(attachmentLifetime).UTC().Format(time.RFC3339Nano),
+	}, nil
+}
+
 // ThreadsMediaRead 实现 threads.media.read 后端分块读取与缩略图生成逻辑。
 func (b *MemoryBackend) ThreadsMediaRead(ctx context.Context, params wire.ThreadsMediaReadParams) (wire.ThreadsMediaReadResult, error) {
 	b.mu.Lock()
@@ -885,6 +972,7 @@ func (b *MemoryBackend) ThreadsMediaRead(ctx context.Context, params wire.Thread
 			Message: fmt.Sprintf("media %s not found in message %s", params.MediaID, params.MessageID),
 		}
 	}
+	targetRefCopy := *targetRef
 
 	baseDir := b.dataDir
 	b.mu.Unlock()
@@ -892,19 +980,48 @@ func (b *MemoryBackend) ThreadsMediaRead(ctx context.Context, params wire.Thread
 		baseDir = b.attachments.ensureTempDir()
 	}
 
-	// 磁盘上的媒体文件可能带扩展名（新数据）或只有裸 ID（历史数据），统一由 resolveMediaFilePath 兼容
-	filePath := resolveMediaFilePath(filepath.Join(baseDir, "media", params.ThreadID), params.MediaID, targetRef.Name, targetRef.MimeType)
-	fi, err := os.Stat(filePath)
-	if err != nil {
-		if os.IsNotExist(err) {
+	var (
+		filePath string
+		fi       os.FileInfo
+		err      error
+	)
+	if targetRefCopy.Path != "" {
+		// 路径附件只允许读取消息里已登记的原始路径。
+		filePath = targetRefCopy.Path
+		fi, err = os.Stat(filePath)
+		if err != nil {
+			if os.IsNotExist(err) {
+				return wire.ThreadsMediaReadResult{}, &wire.RPCError{
+					Code:    wire.ErrCodeResourceNotFound,
+					Message: "原文件已不存在",
+				}
+			}
 			return wire.ThreadsMediaReadResult{}, &wire.RPCError{
-				Code:    wire.ErrCodeResourceNotFound,
-				Message: "图片文件不存在或已被清理",
+				Code:    wire.InternalError,
+				Message: fmt.Sprintf("failed to stat media file: %v", err),
 			}
 		}
-		return wire.ThreadsMediaReadResult{}, &wire.RPCError{
-			Code:    wire.InternalError,
-			Message: fmt.Sprintf("failed to stat media file: %v", err),
+		if fi.IsDir() {
+			return wire.ThreadsMediaReadResult{}, &wire.RPCError{
+				Code:    wire.InvalidParams,
+				Message: "目录不能按文件读取",
+			}
+		}
+	} else {
+		// 磁盘上的媒体文件可能带扩展名（新数据）或只有裸 ID（历史数据），统一由 resolveMediaFilePath 兼容
+		filePath = resolveMediaFilePath(filepath.Join(baseDir, "media", params.ThreadID), params.MediaID, targetRefCopy.Name, targetRefCopy.MimeType)
+		fi, err = os.Stat(filePath)
+		if err != nil {
+			if os.IsNotExist(err) {
+				return wire.ThreadsMediaReadResult{}, &wire.RPCError{
+					Code:    wire.ErrCodeResourceNotFound,
+					Message: "图片文件不存在或已被清理",
+				}
+			}
+			return wire.ThreadsMediaReadResult{}, &wire.RPCError{
+				Code:    wire.InternalError,
+				Message: fmt.Sprintf("failed to stat media file: %v", err),
+			}
 		}
 	}
 
@@ -925,7 +1042,7 @@ func (b *MemoryBackend) ThreadsMediaRead(ctx context.Context, params wire.Thread
 				Message: fmt.Sprintf("failed to read media file: %v", err),
 			}
 		}
-		return chunkMediaBytes(data, targetRef.MimeType, params.Offset, params.Length)
+		return chunkMediaBytes(data, targetRefCopy.MimeType, params.Offset, params.Length)
 
 	case wire.MediaVariantThumb:
 		if b.thumbCache != nil {
@@ -1219,13 +1336,13 @@ func (b *MemoryBackend) prepareAttachmentsLocked(threadID string, attIDs []strin
 			}
 		}
 		// 设备隔离：若能确定调用方设备且记录关联了设备，只允许引用本设备目录下的附件
-		if callerDeviceID != "" && rec.deviceID != "" && rec.deviceID != callerDeviceID {
+		if !rec.external && callerDeviceID != "" && rec.deviceID != "" && rec.deviceID != callerDeviceID {
 			return nil, &wire.RPCError{
 				Code:    wire.ErrCodeResourceNotFound,
 				Message: fmt.Sprintf("attachment %s not found or expired", attID),
 			}
 		}
-		if callerDeviceID != "" && rec.deviceID != "" {
+		if !rec.external && callerDeviceID != "" && rec.deviceID != "" {
 			expectedSub := filepath.Join("attachments", callerDeviceID)
 			if !strings.Contains(filepath.ToSlash(rec.path), filepath.ToSlash(expectedSub)) {
 				return nil, &wire.RPCError{
@@ -1267,23 +1384,43 @@ func (batch *attachmentBatch) copy() ([]wire.MediaRef, []string, error) {
 				}
 			}
 			if rec.consumed && rec.queueRefs <= 0 && rec.copyRefs == 0 {
-				_ = os.Remove(rec.path)
+				if !rec.external {
+					_ = os.Remove(rec.path)
+				}
 				delete(batch.store.items, rec.id)
 			}
 		}
 	}()
-	if err := os.MkdirAll(batch.mediaDir, 0700); err != nil {
-		return nil, nil, &wire.RPCError{
-			Code:    wire.InternalError,
-			Message: fmt.Sprintf("failed to create media directory: %v", err),
-		}
-	}
 
 	mediaRefs := make([]wire.MediaRef, 0, len(batch.records))
 	mediaFilePaths := make([]string, 0, len(batch.records))
+	mediaDirCreated := false
 
 	for _, rec := range batch.records {
 		attID := rec.id
+		if rec.external {
+			mediaRefs = append(mediaRefs, wire.MediaRef{
+				ID:        attID,
+				Source:    "attachment",
+				Name:      rec.name,
+				MimeType:  rec.mimeType,
+				ByteCount: rec.byteCount,
+				Path:      rec.path,
+			})
+			mediaFilePaths = append(mediaFilePaths, rec.path)
+			continue
+		}
+
+		if !mediaDirCreated {
+			if err := os.MkdirAll(batch.mediaDir, 0700); err != nil {
+				return nil, nil, &wire.RPCError{
+					Code:    wire.InternalError,
+					Message: fmt.Sprintf("failed to create media directory: %v", err),
+				}
+			}
+			mediaDirCreated = true
+		}
+
 		dstPath := filepath.Join(batch.mediaDir, attID+attachmentFileExt(rec.name, rec.mimeType))
 		rec.copyMu.Lock()
 		if err := copyMediaFile(rec.path, dstPath); err != nil {

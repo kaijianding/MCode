@@ -12,6 +12,7 @@ import (
 	"mcode/internal/remote/wire"
 	"mcode/internal/swarm"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -161,6 +162,7 @@ func (b *MemoryBackend) runHarness(runCtx context.Context, threadID string, turn
 		return
 	}
 	isChatsThread := b.chatsProjectID != "" && td.summary.ProjectID == b.chatsProjectID
+	dataDir := b.dataDir
 	if td.workDir != "" {
 		workDir = td.workDir
 	} else if dir := b.projectWorkDirLocked(td); dir != "" {
@@ -341,10 +343,36 @@ func (b *MemoryBackend) runHarness(runCtx context.Context, threadID string, turn
 		}
 		harnessPrompt = planPrefix + "\n\n" + harnessPrompt
 	}
+	if dataDir == "" && b.attachments != nil {
+		dataDir = b.attachments.ensureTempDir()
+	}
+	var sessionMediaDir string
+	if dataDir != "" {
+		sessionMediaDir = filepath.Clean(filepath.Join(dataDir, "media", threadID))
+	}
+	var additionalDirs []string
 	if !compactOnly && len(imagePaths) > 0 {
+		seenDirs := make(map[string]bool)
 		var filePrompt strings.Builder
 		filePrompt.WriteString("\n\n用户附带了以下本地文件附件，可使用文件读取工具查看：")
 		for i, filePath := range imagePaths {
+			// 非本会话 media 目录下的路径即为路径附件，需要把文件所在目录或文件夹本身放行给 provider。
+			isPathAttachment := sessionMediaDir == "" || !isPathWithinDir(sessionMediaDir, filePath)
+			isDir := false
+			if isPathAttachment {
+				if fi, err := os.Stat(filePath); err == nil && fi.IsDir() {
+					isDir = true
+				}
+				allowDir := filepath.Clean(filePath)
+				if !isDir {
+					allowDir = filepath.Dir(allowDir)
+				}
+				if allowDir != "" && (workDir == "" || !isPathWithinDir(workDir, allowDir)) && !seenDirs[allowDir] {
+					seenDirs[allowDir] = true
+					additionalDirs = append(additionalDirs, allowDir)
+				}
+			}
+
 			filePrompt.WriteString("\n- ")
 			// 附件不止图片（PDF、docx、xlsx 等），带上原始文件名，先让 agent 判断类型再读文件。
 			name := ""
@@ -356,6 +384,9 @@ func (b *MemoryBackend) runHarness(runCtx context.Context, threadID string, turn
 				filePrompt.WriteString("：")
 			}
 			filePrompt.WriteString(filePath)
+			if isDir {
+				filePrompt.WriteString("（文件夹）")
+			}
 		}
 		harnessPrompt += filePrompt.String()
 	}
@@ -475,6 +506,7 @@ func (b *MemoryBackend) runHarness(runCtx context.Context, threadID string, turn
 			Prompt:             harnessTurnPrompt(compactOnly, personaPrefix, currPrompt),
 			SystemPolicy:       systemPolicy,
 			WorkDir:            workDir,
+			AdditionalDirs:     append([]string(nil), additionalDirs...),
 			ReadOnlyDirs:       readOnlyDirs,
 			SessionID:          currSessionID,
 			Model:              model,
@@ -1994,4 +2026,19 @@ loop:
 	if retryUnsolicited {
 		go b.retryUnsolicitedTurn(threadID)
 	}
+}
+
+// isPathWithinDir 判断 target 是否位于 dir 目录之内（或与 dir 相同）。
+func isPathWithinDir(dir, target string) bool {
+	if dir == "" || target == "" {
+		return false
+	}
+	rel, err := filepath.Rel(filepath.Clean(dir), filepath.Clean(target))
+	if err != nil {
+		return false
+	}
+	if rel == "." {
+		return true
+	}
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }

@@ -692,6 +692,9 @@ func (b *MemoryBackend) BranchThread(ctx context.Context, p wire.ThreadsBranchPa
 	b.mu.Unlock()
 	mediaDir := filepath.Join(baseDir, "media", newThreadID)
 	for _, media := range mediaToCopy {
+		if media.Path != "" {
+			continue
+		}
 		if err := os.MkdirAll(mediaDir, 0700); err != nil {
 			_ = os.RemoveAll(mediaDir)
 			return wire.ThreadsBranchResult{}, err
