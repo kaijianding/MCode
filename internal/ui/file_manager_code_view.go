@@ -121,6 +121,18 @@ func renderFileManagerCodePreview(c *ui.Context, s *chatState, tab fileManagerTa
 	editable := fileManagerTabEditable(tab)
 	st.ReadOnly = !editable
 	st.NoActiveLine = !editable
+	if manager != nil {
+		pendingFind := false
+		fileManagerMu.Lock()
+		if manager.pendingFindKey == key {
+			manager.pendingFindKey = ""
+			pendingFind = true
+		}
+		fileManagerMu.Unlock()
+		if pendingFind {
+			st.Run(editor.Find)
+		}
+	}
 	e := ui.Column(c.Key(keyPrefix + "code-view-container")).
 		Grow(1).
 		FillWidth().
@@ -339,6 +351,79 @@ func (s *chatState) finishFileManagerSave(st *fileManagerState, tab *fileManager
 func fileManagerLineHighlightColor(base ui.Color, progress float32) ui.Color {
 	progress = min(max(progress, 0), 1)
 	return base.Alpha(progress)
+}
+
+// fileManagerTabSearchable 报告标签页是否支持内容查找（文本/代码预览或 Markdown 渲染预览）。
+func fileManagerTabSearchable(tab fileManagerTabSnapshot) bool {
+	if fileManagerCodePreviewTab(tab) {
+		return true
+	}
+	if tab.fileErr != "" || tab.kind == "image" || tab.kind == "binary" {
+		return false
+	}
+	if (tab.fileLoading || tab.kind == "") && tab.content == "" {
+		return false
+	}
+	return tab.mdPreview && isMarkdownPath(tab.path)
+}
+
+// openFileManagerTabFind 打开指定栏位标签的编辑器查找条；若处于 Markdown 渲染预览则先切回源码，
+// 等下一帧 renderFileManagerCodePreview 创建编辑器状态后再执行查找。
+func (s *chatState) openFileManagerTabFind(tab fileManagerTabSnapshot, keyPrefix string) bool {
+	if s == nil || tab.path == "" || !fileManagerTabSearchable(tab) {
+		return false
+	}
+	st := getFileManagerState(s)
+	if st == nil {
+		return false
+	}
+	key := keyPrefix + tab.path
+	if tab.mdPreview && isMarkdownPath(tab.path) {
+		fileManagerMu.Lock()
+		st.pendingFindKey = key
+		fileManagerMu.Unlock()
+		s.setFileManagerTabMarkdownPreview(tab.path, false)
+		return true
+	}
+	var preview *fileManagerCodePreview
+	if st.codeViews != nil {
+		preview = st.codeViews[key]
+	}
+	if preview != nil && preview.state != nil {
+		preview.state.Run(editor.Find)
+		s.invalidate()
+		return true
+	}
+	fileManagerMu.Lock()
+	st.pendingFindKey = key
+	fileManagerMu.Unlock()
+	s.invalidate()
+	return true
+}
+
+// openFileManagerFindIfFocused 在右栏文件预览区域当前拥有焦点时打开对应栏位的查找条。
+func openFileManagerFindIfFocused(s *chatState) bool {
+	if s == nil || !isFileManagerOpen(s) {
+		return false
+	}
+	st := getFileManagerState(s)
+	if st == nil {
+		return false
+	}
+	fileManagerMu.Lock()
+	path := st.previewFocusPath
+	prefix := st.previewFocusPrefix
+	if path == "" || prefix == "" {
+		fileManagerMu.Unlock()
+		return false
+	}
+	snap := fileManagerSnapshotLocked(st)
+	fileManagerMu.Unlock()
+	tab, ok := snap.tabByPath(path)
+	if !ok {
+		return false
+	}
+	return s.openFileManagerTabFind(tab, prefix)
 }
 
 // pruneFileManagerCodeViews 删除 st 窗口本帧不再渲染的缓存项：关掉的 tab 与不再显示该 tab 的栏位。

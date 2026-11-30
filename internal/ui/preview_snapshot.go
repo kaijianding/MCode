@@ -40,6 +40,7 @@ type previewPageToken struct {
 	pageID, generation uint64
 	consoleRevision    uint64
 	annotRevision      uint64
+	findRevision       uint64
 }
 
 // previewSnapshot 是一帧共享的渲染数据；输入框只修改副本，再按令牌提交。
@@ -68,6 +69,11 @@ type previewSnapshot struct {
 	feedbackText                     string
 	feedbackSending                  bool
 	designPick                       previewDesignPickState
+	findOpen                         bool
+	findQuery                        string
+	findIndex                        int
+	findTotal                        int
+	findFocusPending                 bool
 }
 
 func previewFeedbackThreadIDLocked(st *browserTab, ownerThreadID string) string {
@@ -111,11 +117,16 @@ func previewSnapshotLocked(st *browserTab) previewSnapshot {
 		feedbackText:     st.feedbackText,
 		feedbackSending:  st.feedbackSending,
 		designPick:       previewDesignPickClone(st.designPick),
+		findOpen:         st.findOpen,
+		findQuery:        st.findQuery,
+		findIndex:        st.findIndex,
+		findTotal:        st.findTotal,
+		findFocusPending: st.findFocusPending,
 	}
 }
 
 func previewPageTokenLocked(st *browserTab) previewPageToken {
-	return previewPageToken{st, st.pageID, st.generation, st.consoleRevision, st.annotRevision}
+	return previewPageToken{st, st.pageID, st.generation, st.consoleRevision, st.annotRevision, st.findRevision}
 }
 
 func previewStateForTokenLocked(s *chatState, token previewPageToken) *browserTab {
@@ -144,6 +155,8 @@ func previewAdvanceGenerationLocked(st *browserTab) {
 	st.designPickValid = false
 	st.designPickPolling = false
 	st.designPickLastPoll = time.Time{}
+	st.findTotal = 0
+	st.findIndex = 0
 	previewResetAnnotationsLocked(st)
 }
 
@@ -211,12 +224,27 @@ func previewBindPageCallbacks(s *chatState, token previewPageToken, page preview
 			st.consoleLastPoll = time.Now()
 			consoleToken = previewPageTokenLocked(st)
 		}
+		runFind := st.findOpen && st.findQuery != ""
+		var findToken previewPageToken
+		var findQuery string
+		if runFind {
+			st.findRevision++
+			st.findIndex = 1
+			findToken = previewPageTokenLocked(st)
+			findQuery = st.findQuery
+		} else if st.findOpen {
+			st.findTotal = 0
+			st.findIndex = 0
+		}
 		previewMu.Unlock()
 		if runDesignPick {
 			go previewInitDesignPickOnLoad(s, pickToken, page, reduced, finalized)
 		}
 		if runConsole {
 			go previewPollConsoleErrors(s, consoleToken, page)
+		}
+		if runFind {
+			go previewRunFind(s, findToken, page, findQuery, 1)
 		}
 		s.invalidate()
 	})

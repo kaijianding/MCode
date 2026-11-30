@@ -886,320 +886,348 @@ func renderPreviewPanel(c *ui.Context, s *chatState) {
 	snap := previewSnapshotLocked(st)
 	previewMu.Unlock()
 
-	ui.Column(c.Key("preview-panel")).
+	panel := ui.Column(c.Key("preview-panel")).
 		Grow(1).
 		FillHeight().
 		Background(ThemeWindowBg(c)).
 		BorderWidth(0, 0, 0, Hairline).
-		BorderColor(ThemeBorder(c)).
-		Children(func() {
-			renderBrowserTabs(c, s, st.owner)
-			// 顶栏 Toolbar
-			ui.Row(c.Key("preview-toolbar")).
-				Height(previewToolbarHeight).
-				Padding(0, Space2).
-				Gap(Space1).
-				Shrink(0).
-				AlignItems(ui.Center).
-				Background(ThemeSurfaceMain(c)).
-				BorderWidth(0, 0, Hairline, 0).
-				BorderColor(ThemeHairline(c)).
-				Children(func() {
-					// 导航与地址栏合成一体化胶囊
-					capsule := ui.Row(c.Key("preview-nav-capsule")).
-						Grow(1).
-						MinWidth(0).
-						Height(previewNavCapsuleHeight).
-						Padding(0, Space2, 0, Space1).
-						Gap(Space1).
-						AlignItems(ui.Center).
-						Radius(RadiusMD)
-					var addrFocused bool
-					capsule.Children(func() {
-						ui.Row(c.Key("preview-nav-group")).
-							Gap(Space0).
-							AlignItems(ui.Center).
-							Shrink(0).
-							Children(func() {
-								renderBrowserHistory(c, s, st, snap)
-							})
-						ui.Box(c).Width(Hairline).Height(IconSM).Background(ThemeHairline(c)).Shrink(0)
-						statusColor := ThemeTertiaryText(c)
-						switch {
-						case snap.err != "":
-							statusColor = ThemeDanger(c)
-						case snap.loading:
-							statusColor = ThemeAccent(c)
-						case snap.url != "" || snap.html != "":
-							statusColor = ThemeSuccess(c)
-						}
-						ui.Icon(c, IconGlobe()).Size(12, 12).TextColor(statusColor).Shrink(0)
-						addr := snap.addr
-						in := ui.TextInput(c.Key(fmt.Sprintf("preview-addr-input-%p-%d", st.owner, st.tabID)), &addr).
-							Label("地址").
-							Placeholder("输入地址").
-							PlaceholderColor(ThemeTertiaryText(c)).
-							FontSize(uiFont(TypeCaption)).
-							TextColor(ThemePrimaryText(c)).
-							BorderWidth(0).
-							Background(ui.Transparent).
-							Padding(0).
-							MinWidth(0).
-							Grow(1)
-						addrFocused = in.Focused()
-						if addr != snap.addr || addrFocused != snap.addressEditing {
-							previewMu.Lock()
-							if current := previewStateForTokenLocked(s, snap.token); current != nil {
-								current.addr = addr
-								current.addressEditing = addrFocused
-							}
-							previewMu.Unlock()
-						}
-						if in.Submitted() {
-							openPreviewURL(s, addr)
-						}
-					})
-					capsuleBg := ThemeSurfaceCanvas(c)
-					capsuleBorder := ThemeHairline(c)
-					if addrFocused {
-						capsuleBg = ThemeSurfaceCard(c)
-						capsuleBorder = ThemeAccent(c)
-					} else if capsule.Hovered() {
-						capsuleBorder = ThemeBorder(c)
-					}
-					capsule.Background(capsuleBg).Border(Hairline, capsuleBorder)
-
-					ui.Box(c).Width(Hairline).Height(IconSM).Background(ThemeHairline(c)).Shrink(0)
-
-					background := ThemeSurfacePopover(c)
-					native := flyoutHostWindow(c.Services()) != nil
-
-					ui.Row(c.Key("preview-tool-group")).
+		BorderColor(ThemeBorder(c))
+	panel.Children(func() {
+		renderBrowserTabs(c, s, st.owner)
+		// 顶栏 Toolbar
+		ui.Row(c.Key("preview-toolbar")).
+			Height(previewToolbarHeight).
+			Padding(0, Space2).
+			Gap(Space1).
+			Shrink(0).
+			AlignItems(ui.Center).
+			Background(ThemeSurfaceMain(c)).
+			BorderWidth(0, 0, Hairline, 0).
+			BorderColor(ThemeHairline(c)).
+			Children(func() {
+				// 导航与地址栏合成一体化胶囊
+				capsule := ui.Row(c.Key("preview-nav-capsule")).
+					Grow(1).
+					MinWidth(0).
+					Height(previewNavCapsuleHeight).
+					Padding(0, Space2, 0, Space1).
+					Gap(Space1).
+					AlignItems(ui.Center).
+					Radius(RadiusMD)
+				var addrFocused bool
+				capsule.Children(func() {
+					ui.Row(c.Key("preview-nav-group")).
 						Gap(Space0).
 						AlignItems(ui.Center).
 						Shrink(0).
 						Children(func() {
-							// 1. 视口切换
-							vpBtn := IconButton(c, IconButtonProps{
-								Key:     "preview-viewport-btn",
-								Icon:    previewViewportIcon(snap.viewport),
-								Label:   "视口尺寸",
-								Tooltip: "视口尺寸",
+							renderBrowserHistory(c, s, st, snap)
+						})
+					ui.Box(c).Width(Hairline).Height(IconSM).Background(ThemeHairline(c)).Shrink(0)
+					statusColor := ThemeTertiaryText(c)
+					switch {
+					case snap.err != "":
+						statusColor = ThemeDanger(c)
+					case snap.loading:
+						statusColor = ThemeAccent(c)
+					case snap.url != "" || snap.html != "":
+						statusColor = ThemeSuccess(c)
+					}
+					ui.Icon(c, IconGlobe()).Size(12, 12).TextColor(statusColor).Shrink(0)
+					addr := snap.addr
+					in := ui.TextInput(c.Key(fmt.Sprintf("preview-addr-input-%p-%d", st.owner, st.tabID)), &addr).
+						Label("地址").
+						Placeholder("输入地址").
+						PlaceholderColor(ThemeTertiaryText(c)).
+						FontSize(uiFont(TypeCaption)).
+						TextColor(ThemePrimaryText(c)).
+						BorderWidth(0).
+						Background(ui.Transparent).
+						Padding(0).
+						MinWidth(0).
+						Grow(1)
+					addrFocused = in.Focused()
+					if addr != snap.addr || addrFocused != snap.addressEditing {
+						previewMu.Lock()
+						if current := previewStateForTokenLocked(s, snap.token); current != nil {
+							current.addr = addr
+							current.addressEditing = addrFocused
+						}
+						previewMu.Unlock()
+					}
+					if in.Submitted() {
+						openPreviewURL(s, addr)
+					}
+				})
+				capsuleBg := ThemeSurfaceCanvas(c)
+				capsuleBorder := ThemeHairline(c)
+				if addrFocused {
+					capsuleBg = ThemeSurfaceCard(c)
+					capsuleBorder = ThemeAccent(c)
+				} else if capsule.Hovered() {
+					capsuleBorder = ThemeBorder(c)
+				}
+				capsule.Background(capsuleBg).Border(Hairline, capsuleBorder)
+
+				ui.Box(c).Width(Hairline).Height(IconSM).Background(ThemeHairline(c)).Shrink(0)
+
+				background := ThemeSurfacePopover(c)
+				native := flyoutHostWindow(c.Services()) != nil
+
+				ui.Row(c.Key("preview-tool-group")).
+					Gap(Space0).
+					AlignItems(ui.Center).
+					Shrink(0).
+					Children(func() {
+						// 1. 视口切换
+						vpBtn := IconButton(c, IconButtonProps{
+							Key:     "preview-viewport-btn",
+							Icon:    previewViewportIcon(snap.viewport),
+							Label:   "视口尺寸",
+							Tooltip: "视口尺寸",
+							Size:    ControlSM,
+							Variant: ButtonGhost,
+							Active:  st.owner.viewportMenuOpen || snap.viewport != previewViewportDesktop,
+							OnClick: func() {
+								if togglePopoverOpen(&st.owner.viewportMenuOpen) {
+									st.owner.captureMenuOpen = false
+								}
+							},
+						}).Shrink(0)
+						appFlyoutPopover(c, "preview-viewport-menu", vpBtn, &st.owner.viewportMenuOpen, func() { st.owner.viewportMenuOpen = false }, appFlyoutProps{Width: 168, Background: &background}, func(fc *ui.Context) {
+							card := ui.Column(fc.Key("preview-viewport-menu-panel"))
+							if !native {
+								card = popoverCard(fc, card)
+							}
+							card.Padding(Space1).Gap(Space0).Transition(motionPopover(fc, motionRiseOffset)).Children(func() {
+								for _, mode := range previewViewportModes() {
+									selected := snap.viewport == mode
+									menuRow(fc, menuRowProps{
+										Key:     "preview-viewport-" + string(mode),
+										Icon:    previewViewportIcon(mode),
+										Title:   previewViewportLabel(mode),
+										Checked: selected,
+										OnClick: func() {
+											st.owner.viewportMenuOpen = false
+											setPreviewViewport(s, st, mode)
+										},
+									}).Selected(selected)
+								}
+							})
+						})
+
+						// 2. 标注模式
+						annotLabel := "选择元素"
+						if snap.annotating {
+							annotLabel = "退出选择"
+						}
+						renderPreviewBadgeButton(c, previewBadgeButtonProps{
+							Key:     "preview-annotate-btn",
+							Icon:    IconHighlighter(),
+							Label:   annotLabel,
+							Tooltip: annotLabel,
+							Count:   len(snap.annotations),
+							Active:  snap.annotating,
+							OnClick: func() {
+								togglePreviewAnnotate(s, st)
+							},
+						})
+
+						// 3. 控制台（常驻）
+						if captureConsole {
+							errorCount := previewConsoleErrorCount(snap.consoleErrors)
+							renderPreviewBadgeButton(c, previewBadgeButtonProps{
+								Key:     "preview-console-badge",
+								Icon:    IconTerminal(),
+								Label:   "控制台",
+								Tooltip: "展开或收起控制台",
+								Count:   errorCount,
+								Active:  snap.consoleOpen,
+								Danger:  errorCount > 0,
+								OnClick: func() {
+									previewMu.Lock()
+									if current := previewStateForTokenLocked(s, snap.token); current != nil {
+										current.consoleOpen = !snap.consoleOpen
+									}
+									previewMu.Unlock()
+									s.invalidate()
+								},
+							})
+						}
+
+						// 4. 整页截图
+						IconButton(c, IconButtonProps{
+							Key:     "preview-screenshot-btn",
+							Icon:    previewScreenshotIcon,
+							Label:   "截图",
+							Tooltip: "整页截图",
+							Size:    ControlSM,
+							Variant: ButtonGhost,
+							OnClick: func() { previewCaptureScreenshot(s, st) },
+						}).Shrink(0)
+
+						// 5. 页内查找
+						if previewSnapshotCanSearch(snap) {
+							IconButton(c, IconButtonProps{
+								Key:     "preview-find-btn",
+								Icon:    IconSearch(),
+								Label:   "页内查找",
+								Tooltip: "页内查找 " + previewFindShortcutLabel(),
 								Size:    ControlSM,
 								Variant: ButtonGhost,
-								Active:  st.owner.viewportMenuOpen || snap.viewport != previewViewportDesktop,
-								OnClick: func() {
-									if togglePopoverOpen(&st.owner.viewportMenuOpen) {
-										st.owner.captureMenuOpen = false
-									}
-								},
+								Active:  snap.findOpen,
+								OnClick: func() { togglePreviewFind(s, st) },
 							}).Shrink(0)
-							appFlyoutPopover(c, "preview-viewport-menu", vpBtn, &st.owner.viewportMenuOpen, func() { st.owner.viewportMenuOpen = false }, appFlyoutProps{Width: 168, Background: &background}, func(fc *ui.Context) {
-								card := ui.Column(fc.Key("preview-viewport-menu-panel"))
-								if !native {
-									card = popoverCard(fc, card)
+						}
+
+						// 6. 更多菜单
+						menuBtn := IconButton(c, IconButtonProps{
+							Key:     "preview-capture-menu-btn",
+							Icon:    IconMoreHorizontal(),
+							Label:   "更多",
+							Tooltip: "更多",
+							Size:    ControlSM,
+							Variant: ButtonGhost,
+							Active:  st.owner.captureMenuOpen,
+							OnClick: func() {
+								if togglePopoverOpen(&st.owner.captureMenuOpen) {
+									st.owner.viewportMenuOpen = false
 								}
-								card.Padding(Space1).Gap(Space0).Transition(motionPopover(fc, motionRiseOffset)).Children(func() {
-									for _, mode := range previewViewportModes() {
-										selected := snap.viewport == mode
-										menuRow(fc, menuRowProps{
-											Key:     "preview-viewport-" + string(mode),
-											Icon:    previewViewportIcon(mode),
-											Title:   previewViewportLabel(mode),
-											Checked: selected,
-											OnClick: func() {
-												st.owner.viewportMenuOpen = false
-												setPreviewViewport(s, st, mode)
-											},
-										}).Selected(selected)
-									}
-								})
-							})
-
-							// 2. 标注模式
-							annotLabel := "选择元素"
-							if snap.annotating {
-								annotLabel = "退出选择"
+							},
+						}).Shrink(0)
+						appFlyoutPopover(c, "preview-capture-menu", menuBtn, &st.owner.captureMenuOpen, func() { st.owner.captureMenuOpen = false }, appFlyoutProps{Width: 180, Background: &background}, func(fc *ui.Context) {
+							card := ui.Column(fc.Key("preview-capture-menu-panel"))
+							if !native {
+								card = popoverCard(fc, card)
 							}
-							renderPreviewBadgeButton(c, previewBadgeButtonProps{
-								Key:     "preview-annotate-btn",
-								Icon:    IconHighlighter(),
-								Label:   annotLabel,
-								Tooltip: annotLabel,
-								Count:   len(snap.annotations),
-								Active:  snap.annotating,
-								OnClick: func() {
-									togglePreviewAnnotate(s, st)
-								},
-							})
-
-							// 3. 控制台（常驻）
-							if captureConsole {
-								errorCount := previewConsoleErrorCount(snap.consoleErrors)
-								renderPreviewBadgeButton(c, previewBadgeButtonProps{
-									Key:     "preview-console-badge",
-									Icon:    IconTerminal(),
-									Label:   "控制台",
-									Tooltip: "展开或收起控制台",
-									Count:   errorCount,
-									Active:  snap.consoleOpen,
-									Danger:  errorCount > 0,
+							card.Padding(Space1).Gap(Space0).Transition(motionPopover(fc, motionRiseOffset)).Children(func() {
+								menuRow(fc, menuRowProps{
+									Key:   "browser-new-tab",
+									Icon:  IconPlus(),
+									Title: "新建标签",
 									OnClick: func() {
-										previewMu.Lock()
-										if current := previewStateForTokenLocked(s, snap.token); current != nil {
-											current.consoleOpen = !snap.consoleOpen
-										}
-										previewMu.Unlock()
-										s.invalidate()
+										st.owner.captureMenuOpen = false
+										browserNewTab(s)
 									},
 								})
-							}
-
-							// 4. 整页截图
-							IconButton(c, IconButtonProps{
-								Key:     "preview-screenshot-btn",
-								Icon:    previewScreenshotIcon,
-								Label:   "截图",
-								Tooltip: "整页截图",
-								Size:    ControlSM,
-								Variant: ButtonGhost,
-								OnClick: func() { previewCaptureScreenshot(s, st) },
-							}).Shrink(0)
-
-							// 5. 更多菜单
-							menuBtn := IconButton(c, IconButtonProps{
-								Key:     "preview-capture-menu-btn",
-								Icon:    IconMoreHorizontal(),
-								Label:   "更多",
-								Tooltip: "更多",
-								Size:    ControlSM,
-								Variant: ButtonGhost,
-								Active:  st.owner.captureMenuOpen,
-								OnClick: func() {
-									if togglePopoverOpen(&st.owner.captureMenuOpen) {
-										st.owner.viewportMenuOpen = false
-									}
-								},
-							}).Shrink(0)
-							appFlyoutPopover(c, "preview-capture-menu", menuBtn, &st.owner.captureMenuOpen, func() { st.owner.captureMenuOpen = false }, appFlyoutProps{Width: 180, Background: &background}, func(fc *ui.Context) {
-								card := ui.Column(fc.Key("preview-capture-menu-panel"))
-								if !native {
-									card = popoverCard(fc, card)
-								}
-								card.Padding(Space1).Gap(Space0).Transition(motionPopover(fc, motionRiseOffset)).Children(func() {
+								if target := previewExternalURL(snap); target != "" {
 									menuRow(fc, menuRowProps{
-										Key:   "browser-new-tab",
-										Icon:  IconPlus(),
-										Title: "新建标签",
+										Key:   "preview-open-external-btn",
+										Icon:  IconExternalLink(),
+										Title: "在系统浏览器打开",
 										OnClick: func() {
 											st.owner.captureMenuOpen = false
-											browserNewTab(s)
+											fc.OpenURL(target)
 										},
 									})
-									if target := previewExternalURL(snap); target != "" {
-										menuRow(fc, menuRowProps{
-											Key:   "preview-open-external-btn",
-											Icon:  IconExternalLink(),
-											Title: "在系统浏览器打开",
-											OnClick: func() {
-												st.owner.captureMenuOpen = false
-												fc.OpenURL(target)
-											},
-										})
-										menuRow(fc, menuRowProps{
-											Key:   "preview-copy-url-btn",
-											Icon:  IconCopy(),
-											Title: "复制地址",
-											OnClick: func() {
-												st.owner.captureMenuOpen = false
-												fc.WriteClipboard(target)
-												s.setToast("已复制地址")
-											},
-										})
-									}
-									if len(snap.annotations) > 0 {
-										ui.Box(fc).FillWidth().Height(Hairline).Background(ThemeHairline(fc)).Margin(Space1, 0)
-										menuRow(fc, menuRowProps{
-											Key:    "preview-clear-annotations-menu-btn",
-											Icon:   IconTrash2(),
-											Title:  "清空标注",
-											Danger: true,
-											OnClick: func() {
-												st.owner.captureMenuOpen = false
-												previewClearAnnotations(s, st)
-											},
-										})
-									}
-								})
-							})
-						})
-				})
-
-			// 主体区域
-			if snap.err != "" && snap.web != nil {
-				ui.Row(c.Key("preview-err-bar")).
-					Padding(Space3).
-					Gap(Space2).
-					AlignItems(ui.Center).
-					Children(func() {
-						ui.Text(c, snap.err).
-							TextColor(ThemeDanger(c)).
-							FontSize(uiFont(TypeFootnote)).
-							Grow(1).
-							MinWidth(0)
-						Button(c, ButtonOpts{
-							Key:     "preview-retry-btn",
-							Text:    "重试",
-							Size:    ControlXS,
-							Variant: ButtonSecondary,
-							OnClick: func() { browserReloadOrStop(s, st) },
-						})
-					})
-			}
-			if snap.web == nil {
-				ui.Column(c.Key("preview-empty-state")).
-					Grow(1).
-					FillHeight().
-					Justify(ui.Center).
-					AlignItems(ui.Center).
-					Children(func() {
-						msg := snap.err
-						if msg == "" {
-							msg = "未打开网页"
-						}
-						if snap.url == "" && snap.html == "" {
-							ui.Column(c.Key("preview-server-candidates")).Gap(Space2).AlignItems(ui.Center).Children(func() {
-								renderBrowserServerCandidates(c, s, threadID, getBrowserQuickPorts(s))
-							})
-						} else {
-							var retryAction func()
-							if snap.err != "" {
-								retryAction = func() {
-									Button(c, ButtonOpts{
-										Key:     "preview-empty-retry-btn",
-										Text:    "重试",
-										Size:    ControlXS,
-										Variant: ButtonSecondary,
-										OnClick: func() { browserReloadOrStop(s, st) },
+									menuRow(fc, menuRowProps{
+										Key:   "preview-copy-url-btn",
+										Icon:  IconCopy(),
+										Title: "复制地址",
+										OnClick: func() {
+											st.owner.captureMenuOpen = false
+											fc.WriteClipboard(target)
+											s.setToast("已复制地址")
+										},
 									})
 								}
-							}
-							EmptyState(c, EmptyStateProps{Icon: IconGlobe(), Title: msg, Action: retryAction})
-						}
+								if len(snap.annotations) > 0 {
+									ui.Box(fc).FillWidth().Height(Hairline).Background(ThemeHairline(fc)).Margin(Space1, 0)
+									menuRow(fc, menuRowProps{
+										Key:    "preview-clear-annotations-menu-btn",
+										Icon:   IconTrash2(),
+										Title:  "清空标注",
+										Danger: true,
+										OnClick: func() {
+											st.owner.captureMenuOpen = false
+											previewClearAnnotations(s, st)
+										},
+									})
+								}
+							})
+						})
 					})
-			} else if browserTabVisible(st) {
-				renderPreviewViewport(c, snap)
-				if len(snap.annotations) > 0 {
-					renderPreviewAnnotateDrawer(c, s, snap)
-				}
-				if captureConsole {
-					renderPreviewConsoleDrawer(c, s, st, snap)
-				}
+			})
+
+		renderPreviewFindBar(c, s, st, snap)
+
+		// 主体区域
+		if snap.err != "" && snap.web != nil {
+			ui.Row(c.Key("preview-err-bar")).
+				Padding(Space3).
+				Gap(Space2).
+				AlignItems(ui.Center).
+				Children(func() {
+					ui.Text(c, snap.err).
+						TextColor(ThemeDanger(c)).
+						FontSize(uiFont(TypeFootnote)).
+						Grow(1).
+						MinWidth(0)
+					Button(c, ButtonOpts{
+						Key:     "preview-retry-btn",
+						Text:    "重试",
+						Size:    ControlXS,
+						Variant: ButtonSecondary,
+						OnClick: func() { browserReloadOrStop(s, st) },
+					})
+				})
+		}
+		if snap.web == nil {
+			ui.Column(c.Key("preview-empty-state")).
+				Grow(1).
+				FillHeight().
+				Justify(ui.Center).
+				AlignItems(ui.Center).
+				Children(func() {
+					msg := snap.err
+					if msg == "" {
+						msg = "未打开网页"
+					}
+					if snap.url == "" && snap.html == "" {
+						ui.Column(c.Key("preview-server-candidates")).Gap(Space2).AlignItems(ui.Center).Children(func() {
+							renderBrowserServerCandidates(c, s, threadID, getBrowserQuickPorts(s))
+						})
+					} else {
+						var retryAction func()
+						if snap.err != "" {
+							retryAction = func() {
+								Button(c, ButtonOpts{
+									Key:     "preview-empty-retry-btn",
+									Text:    "重试",
+									Size:    ControlXS,
+									Variant: ButtonSecondary,
+									OnClick: func() { browserReloadOrStop(s, st) },
+								})
+							}
+						}
+						EmptyState(c, EmptyStateProps{Icon: IconGlobe(), Title: msg, Action: retryAction})
+					}
+				})
+		} else if browserTabVisible(st) {
+			renderPreviewViewport(c, snap)
+			if len(snap.annotations) > 0 {
+				renderPreviewAnnotateDrawer(c, s, snap)
 			}
-			if snap.feedbackThreadID != "" {
-				renderPreviewFeedbackBar(c, s, snap)
+			if captureConsole {
+				renderPreviewConsoleDrawer(c, s, st, snap)
 			}
-		})
+		}
+		if snap.feedbackThreadID != "" {
+			renderPreviewFeedbackBar(c, s, snap)
+		}
+	})
+	focused := panel.FocusWithin()
+	previewMu.Lock()
+	if st.owner != nil {
+		st.owner.focused = focused
+	}
+	previewMu.Unlock()
+	if panel.Shortcut(previewFindOpenMods(), ui.KeyF) {
+		handlePreviewFindKey(s, previewFindOpenMods(), ui.KeyF)
+	}
+	if snap.findOpen && panel.Shortcut(0, ui.KeyEscape) {
+		handlePreviewFindKey(s, 0, ui.KeyEscape)
+	}
 }
 
 // renderPreviewViewport 渲染 Web 视图：桌面铺满面板，平板与手机居中并限制宽度。

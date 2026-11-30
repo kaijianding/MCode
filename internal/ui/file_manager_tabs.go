@@ -574,6 +574,7 @@ func (st *fileManagerState) closeFileManagerTabLocked(path string) (empty, wasAc
 		// 固定栏被关：取消拆分，原来第二栏的文件接替当前视图。
 		st.splitAnchor = ""
 		st.splitSide = ""
+		st.focusedPane = 0
 		if oldSide != "" && oldSide != path {
 			st.active = oldSide
 			st.showList = false
@@ -587,7 +588,16 @@ func (st *fileManagerState) closeFileManagerTabLocked(path string) (empty, wasAc
 		}
 		if st.splitSide == "" {
 			st.splitAnchor = ""
+			st.focusedPane = 0
 		}
+	}
+
+	if st.pendingFindKey == "file-manager-pane-0-"+path || st.pendingFindKey == "file-manager-pane-1-"+path {
+		st.pendingFindKey = ""
+	}
+	if st.previewFocusPath == path {
+		st.previewFocusPath = ""
+		st.previewFocusPrefix = ""
 	}
 
 	empty = len(st.tabs) == 0
@@ -595,6 +605,7 @@ func (st *fileManagerState) closeFileManagerTabLocked(path string) (empty, wasAc
 		st.active = ""
 		st.splitAnchor = ""
 		st.splitSide = ""
+		st.focusedPane = 0
 		st.showList = true
 	}
 	return empty, wasActive
@@ -630,6 +641,9 @@ func (s *chatState) activateFileManagerTab(path string) {
 	st.showList = false
 	if st.splitAnchor != "" && path != st.splitAnchor {
 		st.splitSide = path
+		st.focusedPane = 1
+	} else {
+		st.focusedPane = 0
 	}
 	fileManagerMu.Unlock()
 	inspectorRemember(s)
@@ -709,6 +723,7 @@ func (s *chatState) splitFileManager() {
 	}
 	st.splitAnchor = anchor
 	st.splitSide = side
+	st.focusedPane = 0
 	st.showList = false
 	fileManagerMu.Unlock()
 	s.invalidate()
@@ -723,6 +738,7 @@ func (s *chatState) unsplitFileManager() {
 	fileManagerMu.Lock()
 	st.splitAnchor = ""
 	st.splitSide = ""
+	st.focusedPane = 0
 	fileManagerMu.Unlock()
 	s.invalidate()
 }
@@ -762,8 +778,33 @@ func (s *chatState) setFileManagerTabMarkdownPreview(path string, preview bool) 
 	if tab := st.findTabLocked(path); tab != nil {
 		tab.mdPreview = preview
 	}
+	if preview && (st.pendingFindKey == "file-manager-pane-0-"+path || st.pendingFindKey == "file-manager-pane-1-"+path) {
+		st.pendingFindKey = ""
+	}
 	fileManagerMu.Unlock()
 	s.invalidate()
+}
+
+// focusFileManagerPane 记录拆分视图下用户当前交互的栏位，并把该栏的文件设为激活标签。
+func (s *chatState) focusFileManagerPane(path string, index int) {
+	st := getFileManagerState(s)
+	if st == nil {
+		return
+	}
+	changed := false
+	fileManagerMu.Lock()
+	if st.focusedPane != index {
+		st.focusedPane = index
+		changed = true
+	}
+	if st.splitAnchor != "" && path != "" && st.active != path && st.findTabLocked(path) != nil {
+		st.active = path
+		changed = true
+	}
+	fileManagerMu.Unlock()
+	if changed {
+		s.invalidate()
+	}
 }
 
 // setFileManagerTabSVGPreview 切换某个 tab 的 SVG 预览/源码显示。
@@ -836,6 +877,10 @@ func (st *fileManagerState) closeOtherFileManagerTabsLocked(path string) {
 	st.active = path
 	st.splitAnchor = ""
 	st.splitSide = ""
+	st.focusedPane = 0
+	if st.pendingFindKey != "file-manager-pane-0-"+path {
+		st.pendingFindKey = ""
+	}
 }
 
 // closeFileManagerTabsRightOf 关闭 path 右侧的所有 tab。

@@ -276,6 +276,7 @@ func hidePreviewState(s *chatState, st *previewState) {
 	}
 	previewMu.Lock()
 	st.visible = false
+	st.focused = false
 	tab := browserActiveTabLocked(st)
 	previewMu.Unlock()
 	hideBrowserTab(s, tab)
@@ -289,9 +290,11 @@ func hideBrowserTab(s *chatState, st *browserTab) {
 	page, off, picking := st.page, st.pageOff, st.annotating
 	annotations := st.annotations
 	errors, consoleOpen := st.consoleErrors, st.consoleOpen
+	findOpen, findQuery, findIndex, findTotal := st.findOpen, st.findQuery, st.findIndex, st.findTotal
 	previewAdvanceGenerationLocked(st)
 	st.annotations = annotations
 	st.consoleErrors, st.consoleOpen = errors, consoleOpen
+	st.findOpen, st.findQuery, st.findIndex, st.findTotal = findOpen, findQuery, findIndex, findTotal
 	st.visible = false
 	st.pageOff = nil
 	st.consoleLastPoll = time.Time{}

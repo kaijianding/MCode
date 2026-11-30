@@ -55,13 +55,17 @@ type fileManagerState struct {
 
 	// 预览 tab 与拆分状态：拆分时第一栏固定为 splitAnchor，第二栏为 splitSide；
 	// splitVertical 为 true 表示上下分栏，false（默认）表示左右分栏，取消拆分后保留这个偏好。
-	tabs          []*fileManagerTab
-	tabsScroll    ui.ScrollState
-	active        string
-	showList      bool
-	splitAnchor   string
-	splitSide     string
-	splitVertical bool
+	tabs               []*fileManagerTab
+	tabsScroll         ui.ScrollState
+	active             string
+	showList           bool
+	splitAnchor        string
+	splitSide          string
+	splitVertical      bool
+	focusedPane        int    // 拆分模式下最近激活/交互的栏位下标（0 或 1）
+	previewFocusPath   string // 当前拥有键盘焦点的可搜索预览栏 tab 路径
+	previewFocusPrefix string // 当前拥有键盘焦点的可搜索预览栏 keyPrefix
+	pendingFindKey     string // 切回源码或等待编辑器状态建立后待打开的查找栏 keyPrefix+path
 
 	// tree 是文件树导航状态；宽栏并排时与内容共用右栏，窄栏与内容二选一。
 	tree *fileTreeState
@@ -220,6 +224,10 @@ func fileManagerResetForThreadLocked(st *fileManagerState, threadID string) {
 	st.active = ""
 	st.splitAnchor = ""
 	st.splitSide = ""
+	st.focusedPane = 0
+	st.previewFocusPath = ""
+	st.previewFocusPrefix = ""
+	st.pendingFindKey = ""
 	st.ops = fileManagerOpsDialog{}
 	st.rename = fileManagerInlineRename{}
 	st.discardConfirm = fileManagerDiscardConfirm{}
@@ -381,6 +389,13 @@ func renderFileManagerPanel(c *ui.Context, s *chatState) {
 		st.tree.lastTreeOnly = treeOnly
 	}
 	fileManagerMu.Unlock()
+
+	if treeOnly {
+		fileManagerMu.Lock()
+		st.previewFocusPath = ""
+		st.previewFocusPrefix = ""
+		fileManagerMu.Unlock()
+	}
 
 	inspectorFollowSurface(c, s, threadID, "file-manager-panel").
 		Fill().

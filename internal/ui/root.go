@@ -342,8 +342,8 @@ func buildRoot(client Client, opts ...Option) (*chatState, func(c *ui.Context)) 
 						togglePalette(state)
 					}
 				case "find-in-thread":
-					// 终端聚焦时优先打开终端搜索条；否则打开会话内查找条（由 chat_find.go 渲染）。
-					if !openTerminalSearchIfFocused(state) {
+					// 终端、网页预览或文件预览聚焦时优先打开对应搜索条；否则打开会话内查找条（由 chat_find.go 渲染）。
+					if !openTerminalSearchIfFocused(state) && !openPreviewFindIfFocused(state) && !openFileManagerFindIfFocused(state) {
 						state.openChatFind()
 					}
 				case "toggle-sidebar":

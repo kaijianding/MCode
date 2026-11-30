@@ -74,6 +74,13 @@ type browserTab struct {
 	designPickPolling           bool
 	designPickLastPoll          time.Time
 	designPickOps               previewAnnotationOps
+	findOpen                    bool
+	findQuery                   string
+	findIndex                   int
+	findTotal                   int
+	findRevision                uint64
+	findFocusPending            bool
+	findOps                     previewAnnotationOps
 	pollDone                    chan struct{}
 	pollCancel                  context.CancelFunc
 }
@@ -86,6 +93,7 @@ type previewState struct {
 	viewportMenuOpen bool
 	captureMenuOpen  bool
 	visible          bool
+	focused          bool
 	lastUsed         time.Time
 }
 
@@ -664,6 +672,8 @@ func browserReleaseView(tab *browserTab) {
 	tab.canGoBack, tab.canGoForward, tab.loading = false, false, false
 	tab.navigationLastPoll = time.Time{}
 	tab.visible = false
+	tab.findTotal = 0
+	tab.findIndex = 0
 	previewMu.Unlock()
 	if off != nil {
 		off()

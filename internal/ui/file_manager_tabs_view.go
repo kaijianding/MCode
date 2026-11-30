@@ -353,6 +353,40 @@ func fileManagerModifiedPaneKeyPrefix(st *fileManagerState, path string) string 
 	return "file-manager-pane-0-"
 }
 
+// fileManagerActivePaneKeyPrefix 返回头部动作区应当作用于哪一栏：未拆分或窄栏固定第 0 栏，
+// 拆分且两栏不同文件时按 active 对应栏位，两栏同一文件时取最近交互栏位。
+func fileManagerActivePaneKeyPrefix(snap fileManagerPanelSnapshot, st *fileManagerState, narrow bool) (fileManagerTabSnapshot, string, bool) {
+	if !narrow && snap.splitAnchor != "" {
+		if anchor, hasAnchor := snap.tabByPath(snap.splitAnchor); hasAnchor {
+			side, hasSide := snap.tabByPath(snap.splitSide)
+			if hasSide && snap.splitAnchor != snap.splitSide {
+				if snap.active == snap.splitSide {
+					return side, "file-manager-pane-1-", true
+				}
+				return anchor, "file-manager-pane-0-", true
+			}
+			focusedPane := 0
+			if st != nil {
+				fileManagerMu.Lock()
+				focusedPane = st.focusedPane
+				fileManagerMu.Unlock()
+			}
+			if focusedPane == 1 {
+				if hasSide {
+					return side, "file-manager-pane-1-", true
+				}
+				return anchor, "file-manager-pane-1-", true
+			}
+			return anchor, "file-manager-pane-0-", true
+		}
+	}
+	tab, ok := snap.activeTab()
+	if !ok {
+		return fileManagerTabSnapshot{}, "", false
+	}
+	return tab, "file-manager-pane-0-", true
+}
+
 // renderFileManagerHeaderActions 渲染内容头部右侧动作组，作用于当前激活标签。
 func renderFileManagerHeaderActions(c *ui.Context, s *chatState, snap fileManagerPanelSnapshot, activeTab fileManagerTabSnapshot, narrow bool) {
 	threadID := fileManagerThreadID(s)
@@ -401,6 +435,20 @@ func renderFileManagerHeaderActions(c *ui.Context, s *chatState, snap fileManage
 						s.saveFileManagerTab(activeTab.path, prefix)
 					},
 				}).Transition(motionCapsule(c))
+			}
+
+			if targetTab, targetPrefix, hasTarget := fileManagerActivePaneKeyPrefix(snap, getFileManagerState(s), narrow); hasTarget && fileManagerTabSearchable(targetTab) {
+				IconButton(c, IconButtonProps{
+					Key:     "file-manager-header-find",
+					Icon:    IconSearch(),
+					Label:   "搜索",
+					Tooltip: "搜索",
+					Size:    ControlSM,
+					Variant: ButtonGhost,
+					OnClick: func() {
+						s.openFileManagerTabFind(targetTab, targetPrefix)
+					},
+				})
 			}
 
 			IconButton(c, IconButtonProps{
@@ -593,19 +641,47 @@ func renderFileManagerPanes(c *ui.Context, s *chatState, snap fileManagerPanelSn
 			live[prefix+tab.path] = true
 		}
 	}
-	pruneFileManagerCodeViews(getFileManagerState(s), live)
+	st := getFileManagerState(s)
+	pruneFileManagerCodeViews(st, live)
+
+	setPreviewFocus := func(tab fileManagerTabSnapshot, prefix string) {
+		if st == nil {
+			return
+		}
+		path := ""
+		if tab.path != "" && fileManagerTabSearchable(tab) {
+			path = tab.path
+		} else {
+			prefix = ""
+		}
+		fileManagerMu.Lock()
+		st.previewFocusPath = path
+		st.previewFocusPrefix = prefix
+		fileManagerMu.Unlock()
+	}
 
 	anchor, hasAnchor := snap.tabByPath(snap.splitAnchor)
 	if !splitVisible || snap.splitAnchor == "" || !hasAnchor {
 		tab, ok := snap.activeTab()
 		if !ok {
+			setPreviewFocus(fileManagerTabSnapshot{}, "")
 			return
 		}
-		renderFileManagerPane(c, s, snap, tab, 0, false)
+		pane0 := renderFileManagerPane(c, s, snap, tab, 0, false)
+		if pane0.Valid() && pane0.FocusWithin() {
+			setPreviewFocus(tab, "file-manager-pane-0-")
+		} else {
+			setPreviewFocus(fileManagerTabSnapshot{}, "")
+		}
 		return
 	}
 
 	side, hasSide := snap.tabByPath(snap.splitSide)
+	pane1Tab := anchor
+	if hasSide {
+		pane1Tab = side
+	}
+	var pane0, pane1 ui.Element
 	var container func(*ui.Context) ui.Element = ui.Row
 	if snap.splitVertical {
 		container = ui.Column
@@ -614,7 +690,7 @@ func renderFileManagerPanes(c *ui.Context, s *chatState, snap fileManagerPanelSn
 		Grow(1).
 		FillWidth().
 		Children(func() {
-			renderFileManagerPane(c, s, snap, anchor, 0, true)
+			pane0 = renderFileManagerPane(c, s, snap, anchor, 0, true)
 
 			// 中间用 1px 边框分隔两栏。
 			if snap.splitVertical {
@@ -631,12 +707,16 @@ func renderFileManagerPanes(c *ui.Context, s *chatState, snap fileManagerPanelSn
 					Background(ThemeBorder(c))
 			}
 
-			if hasSide {
-				renderFileManagerPane(c, s, snap, side, 1, true)
-				return
-			}
-			renderFileManagerPane(c, s, snap, anchor, 1, true)
+			pane1 = renderFileManagerPane(c, s, snap, pane1Tab, 1, true)
 		})
+	switch {
+	case pane0.Valid() && pane0.FocusWithin():
+		setPreviewFocus(anchor, "file-manager-pane-0-")
+	case pane1.Valid() && pane1.FocusWithin():
+		setPreviewFocus(pane1Tab, "file-manager-pane-1-")
+	default:
+		setPreviewFocus(fileManagerTabSnapshot{}, "")
+	}
 }
 
 // renderFileManagerSplitPathBar 渲染拆分双栏时每栏顶部的极简路径条。
@@ -669,7 +749,7 @@ func renderFileManagerSplitPathBar(c *ui.Context, snap fileManagerPanelSnapshot,
 
 // renderFileManagerPane 渲染一栏：拆分时顶部有 28px 路径条，不拆分时正文直贴标签栏。
 // keyPrefix 按栏区分（file-manager-pane-0- / file-manager-pane-1-），两栏同时渲染时键不冲突。
-func renderFileManagerPane(c *ui.Context, s *chatState, snap fileManagerPanelSnapshot, tab fileManagerTabSnapshot, index int, split bool) {
+func renderFileManagerPane(c *ui.Context, s *chatState, snap fileManagerPanelSnapshot, tab fileManagerTabSnapshot, index int, split bool) ui.Element {
 	prefix := fmt.Sprintf("file-manager-pane-%d-", index)
 	pane := ui.Column(c.Key(prefix + "pane")).
 		Grow(1).
@@ -682,6 +762,16 @@ func renderFileManagerPane(c *ui.Context, s *chatState, snap fileManagerPanelSna
 		pane.FillWidth()
 	default:
 		pane.FillHeight()
+	}
+	if split {
+		pane.ObserveInput(func(ev ui.InputEvent) {
+			if ev.Kind == ui.InputPointerDown {
+				s.focusFileManagerPane(tab.path, index)
+			}
+		})
+	}
+	if fileManagerTabSearchable(tab) && pane.Shortcut(ui.Cmd, ui.KeyF) {
+		s.openFileManagerTabFind(tab, prefix)
 	}
 	pane.Children(func() {
 		if split {
@@ -702,12 +792,16 @@ func renderFileManagerPane(c *ui.Context, s *chatState, snap fileManagerPanelSna
 			return
 		}
 
-		ui.Scroll(c.Key(prefix+"scroll")).
+		scroll := ui.Scroll(c.Key(prefix+"scroll")).
 			Grow(1).
 			FillWidth().
-			Padding(Space3, Space3).
-			Children(func() {
-				renderFileManagerFileBody(c, s, tab, prefix)
-			})
+			Padding(Space3, Space3)
+		if tab.mdPreview && isMarkdownPath(tab.path) && tab.fileErr == "" && tab.kind != "image" && tab.kind != "binary" {
+			scroll.Focusable().FocusRing(false)
+		}
+		scroll.Children(func() {
+			renderFileManagerFileBody(c, s, tab, prefix)
+		})
 	})
+	return pane
 }
