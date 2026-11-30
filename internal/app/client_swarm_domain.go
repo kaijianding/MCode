@@ -316,6 +316,43 @@ func (c *Client) SetSwarmEnabled(ctx context.Context, threadID string, enabled b
 	return c.swarmStateToUI(st, leadID, isBee, true), nil
 }
 
+// WatchThreadsChanged 监听会话被删除的通知，回调收到被删会话的线程号。
+// 与 threads.changed 的广播同源，但走本进程内的订阅表：界面据此把已删会话从本地列表清掉。
+func (c *Client) WatchThreadsChanged(onRemoved func(threadIDs []string)) (stop func()) {
+	c.kanbanMu.Lock()
+	c.nextWatchID++
+	id := c.nextWatchID
+	if c.threadsWatchers == nil {
+		c.threadsWatchers = make(map[int]func([]string))
+	}
+	c.threadsWatchers[id] = onRemoved
+	c.kanbanMu.Unlock()
+
+	return func() {
+		c.kanbanMu.Lock()
+		delete(c.threadsWatchers, id)
+		c.kanbanMu.Unlock()
+	}
+}
+
+// notifyThreadsRemoved 把被删会话的线程号送达所有 WatchThreadsChanged 订阅者。
+func (c *Client) notifyThreadsRemoved(ids []string) {
+	if len(ids) == 0 {
+		return
+	}
+	c.kanbanMu.Lock()
+	watchers := make([]func([]string), 0, len(c.threadsWatchers))
+	for _, fn := range c.threadsWatchers {
+		if fn != nil {
+			watchers = append(watchers, fn)
+		}
+	}
+	c.kanbanMu.Unlock()
+	for _, fn := range watchers {
+		fn(ids)
+	}
+}
+
 // SetSwarmPlansOnly 设置指定主会话的 Swarm 只规划开关覆盖。
 func (c *Client) SetSwarmPlansOnly(ctx context.Context, threadID string, plansOnly bool) (mcodeui.SwarmState, error) {
 	c.kanbanMu.Lock()

@@ -1255,6 +1255,8 @@ type Client interface {
 	DiscardSwarmMerge(ctx context.Context, leadThreadID, beeThreadID string) error
 	// WatchSwarm 监听 Swarm 状态变化，并在变更时以 leadThreadID 触发回调。
 	WatchSwarm(onChange func(leadThreadID string)) (stop func())
+	// WatchThreadsChanged 监听会话被删除的通知，回调收到被删会话的线程号。
+	WatchThreadsChanged(onRemoved func(threadIDs []string)) (stop func())
 	// MCPSignIn 执行指定 MCP 服务的 OAuth 授权登录流程。
 	MCPSignIn(ctx context.Context, serverID, serverURL string) error
 	// MCPSignInWithAuth 按目录条目声明的登录方式执行登录；auth 为 nil 时与 MCPSignIn 一致。
