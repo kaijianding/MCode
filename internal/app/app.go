@@ -1477,6 +1477,9 @@ func Open(opts Options) (*App, error) {
 		client.SetGit(gitRunner)
 	}
 	client.SetProviderMCP(mcpInjection)
+	if err := syncMagpieMCP(opts.DataDir, cfg, secrets); err != nil {
+		log.Printf("failed to sync magpie mcp: %v", err)
+	}
 	// pi 的 Magpie 注入按最新配置生成：这里只记录数据目录与凭据存储，
 	// 端点与勾选模型在每次 pi 启动、取模型目录时重新读取，设置改完下一次就生效。
 	// 取目录的注入源无条件设上（不限于启动时已启用 pi）：运行期在设置里启用 pi 时，
@@ -2326,7 +2329,7 @@ func registerExtraProviders(backend *remote.MemoryBackend, cfg config.Config, da
 			Router:             r,
 			ModelsEnv:          modelsEnv,
 			BuiltinMCP:         mcpInjection.Builtin,
-			ExternalMCP:        agyExternalMCP(mcpInjection.External, cfg, secrets),
+			ExternalMCP:        mcpInjection.External,
 		})
 		agyHarnessPtr.Store(h)
 		agyHarness = h

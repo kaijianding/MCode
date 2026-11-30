@@ -219,8 +219,9 @@ func TestSourceEngineMagpieAffinity(t *testing.T) {
 	if reply := runEngineTurn(t, h, "plain-model", "thread-42"); reply != "ok" {
 		t.Fatalf("reply = %q, want ok", reply)
 	}
-	if len(mcpRequests) == 0 || mcpRequests[0].Path != "/mcp/magpie/web-search" || mcpRequests[0].Auth != "Bearer gateway-key" {
-		t.Fatalf("搜索 MCP 请求 = %+v", mcpRequests)
+	// magpie_search 只经扩展配置注入，关闭开关后引擎不能绕过。
+	if len(mcpRequests) != 0 {
+		t.Fatalf("引擎不应直连 Magpie MCP（应由扩展配置注入），请求 = %+v", mcpRequests)
 	}
 	if len(requests) != 1 {
 		t.Fatalf("请求 %d 次，want 1", len(requests))

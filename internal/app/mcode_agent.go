@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"fmt"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -308,96 +307,8 @@ func mcodeEngineOptions(kind harness.Kind, cfg config.Config, secrets config.Sec
 				external = mcpInjection.External(turn.WorkDir, turn.ThreadID)
 			}
 			servers := mcp.Servers(turn, mcpInjection.Builtin, external)
-			current := mcodeCurrentConfig(cfg, secrets)
-			store := mcodeCurrentSecrets(secrets)
-			if endpoint, ok := magpieSearchEndpoint(ctx, kind, turn, current, store); ok {
-				duplicate := false
-				for _, server := range servers {
-					if isSameMCPEndpoint(server.Name, server.URL, endpoint) {
-						duplicate = true
-						break
-					}
-				}
-				if !duplicate {
-					servers = append(servers, mcp.Server{Name: endpoint.Name, URL: endpoint.URL, Token: endpoint.Token, Builtin: true})
-				}
-			}
 			return mcp.Tools(ctx, servers)
 		},
-	}
-}
-
-func magpieSearchEndpoint(ctx context.Context, kind harness.Kind, turn harness.Turn, cfg config.Config, secrets config.SecretStore) (harness.MCPEndpoint, bool) {
-	var target magpieinject.Target
-	if kind == "mcode" {
-		model := strings.TrimSpace(turn.Model)
-		if model == "" || strings.EqualFold(model, "default") {
-			model, _ = mcodeDefaultModel(ctx, cfg, secrets)
-		}
-		var ok bool
-		target, _, ok = magpieinject.ProviderOf(model, apisource.MagpieTargets(cfg, secrets))
-		if !ok {
-			return harness.MCPEndpoint{}, false
-		}
-	} else {
-		for _, candidate := range apisource.MagpieTargets(cfg, secrets) {
-			for _, ep := range cfg.Providers.Custom {
-				if ep.ID == candidate.Endpoint && config.CustomEndpointProviderKind(ep) == string(kind) {
-					target = candidate
-					break
-				}
-			}
-		}
-	}
-	return magpieSearchEndpointForTarget(target)
-}
-
-func magpieSearchEndpointForTarget(target magpieinject.Target) (harness.MCPEndpoint, bool) {
-	if target.APIKey == "" {
-		return harness.MCPEndpoint{}, false
-	}
-	base, err := customEndpointBaseURL(target.BaseURL)
-	if err != nil {
-		return harness.MCPEndpoint{}, false
-	}
-	u, _ := url.Parse(base)
-	return harness.MCPEndpoint{Name: "magpie_search", URL: u.Scheme + "://" + u.Host + "/mcp/magpie/web-search", Token: target.APIKey}, true
-}
-
-func isSameMCPEndpoint(name, rawURL string, target harness.MCPEndpoint) bool {
-	baseURL, _, _ := strings.Cut(rawURL, "?")
-	return name == target.Name || strings.TrimRight(baseURL, "/") == target.URL
-}
-
-// agyExternalMCP 包装 agy 的外部 MCP 解析函数，在未重复时追加 Magpie 的 magpie_search 端点。
-func agyExternalMCP(external func(workDir, threadID string) []harness.MCPEndpoint, cfg config.Config, secrets config.SecretStore) func(workDir, threadID string) []harness.MCPEndpoint {
-	return func(workDir, threadID string) []harness.MCPEndpoint {
-		var endpoints []harness.MCPEndpoint
-		if external != nil {
-			endpoints = external(workDir, threadID)
-		}
-		current := mcodeCurrentConfig(cfg, secrets)
-		store := mcodeCurrentSecrets(secrets)
-		var endpoint harness.MCPEndpoint
-		var ok bool
-		for _, target := range apisource.MagpieTargets(current, store) {
-			if target.APIKey == "" {
-				continue
-			}
-			endpoint, ok = magpieSearchEndpointForTarget(target)
-			break
-		}
-		if !ok {
-			return endpoints
-		}
-		for _, existing := range endpoints {
-			if isSameMCPEndpoint(existing.Name, existing.URL, endpoint) {
-				return endpoints
-			}
-		}
-		out := make([]harness.MCPEndpoint, len(endpoints), len(endpoints)+1)
-		copy(out, endpoints)
-		return append(out, endpoint)
 	}
 }
 

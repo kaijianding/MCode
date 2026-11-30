@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 
@@ -306,6 +308,8 @@ func (c *Client) SaveCustomEndpoint(ctx context.Context, ep mcodeui.CustomEndpoi
 		copy(retQuotaProviders, quotaProviders)
 	}
 
+	c.syncMagpieMCP()
+
 	return mcodeui.CustomEndpoint{
 		ID:             id,
 		Name:           name,
@@ -404,8 +408,22 @@ func (c *Client) DeleteCustomEndpoint(ctx context.Context, id string) error {
 		}
 	}
 	magpie.InvalidatePersonaCache(magpie.PersonaCacheKey(cleanID, removed.PersonaWebURL))
+	c.syncMagpieMCP()
 
 	return nil
+}
+
+// syncMagpieMCP 从磁盘加载最新配置并将 Magpie 网关的 MCP 服务同步到全局配置。
+func (c *Client) syncMagpieMCP() {
+	latestCfg, err := config.Load(c.dataDir)
+	if err != nil {
+		log.Printf("failed to load config for magpie mcp sync: %v", err)
+		return
+	}
+	config.ApplyEnv(&latestCfg, os.LookupEnv)
+	if err := syncMagpieMCP(c.dataDir, latestCfg, c.secrets); err != nil {
+		log.Printf("failed to sync magpie mcp: %v", err)
+	}
 }
 
 func restoreEndpointKey(secrets config.SecretStore, account, key string) error {
