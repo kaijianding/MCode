@@ -295,7 +295,7 @@ Web 端覆盖以下 12 个功能模块：
 - **Go 版本**：`1.27.3`。
 - **开发运行**：执行 `go tool mygo dev`。
 - **依赖检查**：执行 `scripts/check-deps.sh`。
-- **统一检查**：执行 `scripts/check.sh [--race]`。脚本依次执行 8 项检查：
+- **统一检查**：执行 `scripts/check.sh [--race] [--changed]`。脚本依次执行 8 项检查：
   - `gofmt`
   - 构建
   - `go vet`
@@ -304,7 +304,7 @@ Web 端覆盖以下 12 个功能模块：
   - 单元测试
   - 前端类型检查
   - 前端测试
-  脚本自动排除 `build.noindex/` 与 `dist/` 目录。传入 `--race` 时，脚本用 race 测试替换常规单元测试。
+  脚本自动排除 `build.noindex/` 与 `dist/` 目录。传入 `--race` 时，脚本用 race 测试替换常规单元测试；传入 `--changed` 时，日常检查复用 Go 测试缓存并在 `web/` 无改动时跳过前端检查。
 - **发布打包**：执行 `scripts/package_release.sh [--platform <target>] [--out <dir>] [--skip-notarize]`。默认目标为 `darwin/arm64`，产物输出到 `dist`。
 - **个人打包（macOS）**：执行 `scripts/package_personal.sh`。存在证书时脚本用 Developer ID 签名，否则执行临时签名且不做公证。安装包写入 `/Applications` 后默认重启应用。脚本支持 `--clean`、`--bump`、`--dmg`、`--windows` 与 `--no-relaunch` 参数。
 - **个人打包（Windows）**：执行 `scripts/package_windows.ps1`，支持 `-Clean`、`-Bump`、`-NoRelaunch`。

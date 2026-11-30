@@ -20,6 +20,7 @@ import (
 	"mcode/internal/harness/policy"
 	"mcode/internal/remote"
 	"mcode/internal/remote/wire"
+	"mcode/internal/reviewcheck"
 	"mcode/internal/store"
 	"mcode/internal/swarm"
 	"mcode/internal/testenv"
@@ -2109,5 +2110,66 @@ func TestPruneWorktreeProjects(t *testing.T) {
 	}
 	if len(got) != 2 || !got["pb"] || !got["pc"] || got["pa"] {
 		t.Fatalf("unexpected projects after prune: %+v", list.Projects)
+	}
+}
+
+func TestSwarmLeadCheckInjectedIntoPolicy(t *testing.T) {
+	ctx := context.Background()
+	dir := swarmRepo(t)
+	dataDir := t.TempDir()
+	const customCheck = "bash scripts/check.sh --changed"
+	if err := reviewcheck.SaveProjectConfig(dataDir, dir, reviewcheck.ProjectConfig{
+		LeadCheckCommand: customCheck,
+	}); err != nil {
+		t.Fatalf("SaveProjectConfig failed: %v", err)
+	}
+
+	hub := remote.NewStreamHub(remote.StreamHubOptions{})
+	defer hub.Close()
+	b := remote.NewMemoryBackend(hub)
+	defer b.Close()
+
+	h := newPromptCaptureHarness()
+	b.SetHarness(h, dir, harness.ModeFullAccess)
+	b.AddProject(wire.ProjectSummary{ID: "p", Name: "P", Path: dir})
+	b.AddThread(wire.ThreadSummary{ID: "lead-1", ProjectID: "p", Provider: "prompt-capture"}, nil)
+
+	mgr := swarm.NewManager(swarm.Options{
+		DataDir:      dataDir,
+		Git:          git.NewRunner("", 4),
+		Driver:       b,
+		WorktreeDir:  t.TempDir(),
+		PollInterval: testSwarmPollInterval,
+	})
+	mgr.SetSettingsFunc(func() swarm.Settings {
+		return swarm.Settings{
+			Enabled: true,
+		}
+	})
+	mgr.SetEnabled("lead-1", true)
+
+	wireSwarm(ctx, mgr, b, false)
+
+	if _, err := b.SendMessage(ctx, wire.SendMessageParams{ThreadID: "lead-1", Text: "user prompt"}); err != nil {
+		t.Fatalf("SendMessage failed: %v", err)
+	}
+
+	var captured string
+	select {
+	case captured = <-h.prompts:
+	case <-time.After(5 * time.Second):
+		t.Fatalf("等待 lead-1 捕获 prompt 超时")
+	}
+	captured = stripWorkspaceSnapshot(captured)
+
+	want := swarm.LeadPolicyWithCheck(false, "off", false, customCheck)
+	if !strings.Contains(captured, customCheck) {
+		t.Fatalf("注入的策略未包含项目检查命令 %q:\ngot:\n%s", customCheck, captured)
+	}
+	if !strings.Contains(captured, want) {
+		t.Fatalf("注入的策略未包含 LeadPolicyWithCheck:\ngot:\n%s\nwant:\n%s", captured, want)
+	}
+	if strings.Contains(captured, "full checks") {
+		t.Fatalf("注入的策略不应保留 full checks:\n%s", captured)
 	}
 }

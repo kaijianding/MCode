@@ -49,6 +49,10 @@ func releaseRepo(t *testing.T) (string, string) {
 	if err := os.WriteFile(filepath.Join(clone, "scripts", "release.sh"), script, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	checkStub := "#!/usr/bin/env bash\nexit \"${MCODE_RELEASE_TEST_CHECK_EXIT:-0}\"\n"
+	if err := os.WriteFile(filepath.Join(clone, "scripts", "check.sh"), []byte(checkStub), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(filepath.Join(clone, "mygo.json"), []byte("{\n  \"version\": \"0.2.9\",\n  \"name\": \"测试\"\n}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -76,7 +80,7 @@ func runReleaseWithEnv(t *testing.T, dir string, extra []string, args ...string)
 	cmd := exec.Command("bash", append([]string{filepath.Join(dir, "scripts", "release.sh")}, args...)...)
 	cmd.Dir = dir
 	for _, entry := range os.Environ() {
-		if !strings.HasPrefix(entry, "MCODE_RELEASE_NOTES_CMD=") && !strings.HasPrefix(entry, "MCODE_RELEASE_AGENT=") && !strings.HasPrefix(entry, "MCODE_RELEASE_MODEL=") {
+		if !strings.HasPrefix(entry, "MCODE_RELEASE_NOTES_CMD=") && !strings.HasPrefix(entry, "MCODE_RELEASE_AGENT=") && !strings.HasPrefix(entry, "MCODE_RELEASE_MODEL=") && !strings.HasPrefix(entry, "MCODE_RELEASE_TEST_CHECK_EXIT=") {
 			cmd.Env = append(cmd.Env, entry)
 		}
 	}
@@ -489,4 +493,48 @@ func TestReleasePreconditionsAndDryRun(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestReleaseRunsFullCheck(t *testing.T) {
+	t.Parallel()
+	t.Run("检查通过", func(t *testing.T) {
+		t.Parallel()
+		dir, _ := releaseRepo(t)
+		notes := filepath.Join(t.TempDir(), "notes.md")
+		if err := os.WriteFile(notes, []byte("- 校验说明\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		out, err := runRelease(t, dir, "--dry-run", "--notes", notes)
+		if err != nil {
+			t.Fatalf("试运行失败: %v\n%s", err, out)
+		}
+		if !strings.Contains(out, "==> 发版前全量检查") {
+			t.Fatalf("输出缺少全量检查提示: %s", out)
+		}
+	})
+	t.Run("检查失败", func(t *testing.T) {
+		t.Parallel()
+		dir, remote := releaseRepo(t)
+		notes := filepath.Join(t.TempDir(), "notes.md")
+		if err := os.WriteFile(notes, []byte("- 校验说明\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		before := releaseGit(t, dir, "rev-parse", "HEAD")
+		out, err := runReleaseWithEnv(t, dir, []string{"MCODE_RELEASE_NOTES_CMD=false", "MCODE_RELEASE_TEST_CHECK_EXIT=1"}, "--notes", notes)
+		if err == nil {
+			t.Fatalf("检查失败时应退出非 0: %s", out)
+		}
+		if !strings.Contains(out, "全量检查未通过") {
+			t.Fatalf("输出缺少失败提示: %s", out)
+		}
+		if tags := releaseGit(t, dir, "tag", "-l"); tags != "" {
+			t.Fatalf("检查失败不应创建本地标签: %s", tags)
+		}
+		if releaseGit(t, dir, "ls-remote", "--tags", remote, "refs/tags/v0.2.10") != "" {
+			t.Fatal("检查失败不应推送远程标签")
+		}
+		if before != releaseGit(t, dir, "rev-parse", "HEAD") {
+			t.Fatal("检查失败不应创建提交")
+		}
+	})
 }

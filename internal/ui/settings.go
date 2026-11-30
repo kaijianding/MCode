@@ -255,6 +255,22 @@ type SettingsState struct {
 	reviewCheckErr string
 	// reviewCheckSaved 表示本项目检查命令最近一次保存成功，用于显示已保存提示。
 	reviewCheckSaved bool
+	// leadCheckCommand 是本项目合并后检查命令的编辑值，保存后写入 review-checks/<hash>.json。
+	leadCheckCommand string
+	// leadCheckDirty 表示本项目合并后检查命令存在未落盘的编辑草稿。
+	leadCheckDirty bool
+	// leadCheckErr 是读写本项目合并后检查命令失败的原因，显示在输入框下方。
+	leadCheckErr string
+	// leadCheckSaved 表示本项目合并后检查命令最近一次保存成功。
+	leadCheckSaved bool
+	// formatCommand 是本项目合并前格式化命令的编辑值，保存后写入 review-checks/<hash>.json。
+	formatCommand string
+	// formatDirty 表示本项目合并前格式化命令存在未落盘的编辑草稿。
+	formatDirty bool
+	// formatErr 是读写本项目合并前格式化命令失败的原因，显示在输入框下方。
+	formatErr string
+	// formatSaved 表示本项目合并前格式化命令最近一次保存成功。
+	formatSaved bool
 
 	// 下面字段是各设置页自己的界面状态，替代原来按 *SettingsState 索引的包级 map：
 	// 状态跟着面板走，面板关掉后不再由全局 map 长期持有。
@@ -841,6 +857,12 @@ func (s *SettingsState) flushTextSave(force bool) bool {
 		return false
 	}
 	if !s.saveReviewCheckCommand() {
+		return false
+	}
+	if !s.saveLeadCheckCommand() {
+		return false
+	}
+	if !s.saveFormatCommand() {
 		return false
 	}
 	s.mu.Lock()

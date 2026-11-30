@@ -33,6 +33,10 @@ type ProjectConfig struct {
 	TimeoutSeconds int `json:"timeout_seconds"`
 	// RunTests 为 true 时在自动识别命令后追加受影响包的 go test。
 	RunTests bool `json:"run_tests"`
+	// LeadCheckCommand 是主代理在最后一个子代理合并后运行的检查命令，为空保持现行行为。
+	LeadCheckCommand string `json:"lead_check_command,omitempty"`
+	// FormatCommand 是合并子代理改动前在其工作副本里运行的格式化命令，为空按项目默认。
+	FormatCommand string `json:"format_command,omitempty"`
 }
 
 // Command 描述一条待执行的 L0 检查命令，可由多个参数向量依次执行。

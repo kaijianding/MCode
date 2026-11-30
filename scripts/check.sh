@@ -1,23 +1,54 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# 统一检查入口：格式、构建、go vet、依赖规则、单测，可选 race。
+# 统一检查入口：格式、构建、go vet、依赖规则、单测，可选 --race 与 --changed。
 # 兼容 macOS 自带 bash 3.2（不用 mapfile / readarray / 关联数组）。
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
 RACE=0
+CHANGED=0
 for arg in "$@"; do
     case "$arg" in
     --race)
         RACE=1
         ;;
+    --changed)
+        CHANGED=1
+        ;;
     *)
-        echo "用法: $0 [--race]" >&2
+        echo "用法: $0 [--race] [--changed]" >&2
         exit 2
         ;;
     esac
 done
+
+COUNT_FLAG=""
+if [[ $CHANGED -eq 0 ]]; then
+    COUNT_FLAG="-count=1"
+fi
+
+# --changed 模式仅用于跳过未改动 web/ 的前端检查；无 upstream 或查询失败时回退为照常跑。
+should_run_web_checks() {
+    if [[ $CHANGED -eq 0 ]]; then
+        return 0
+    fi
+    local merge_base
+    if ! merge_base="$(git merge-base HEAD '@{upstream}' 2>/dev/null)" || [[ -z "$merge_base" ]]; then
+        return 0
+    fi
+    local diff_files untracked_files
+    if ! diff_files="$(git diff --name-only "$merge_base" 2>/dev/null)"; then
+        return 0
+    fi
+    if ! untracked_files="$(git ls-files --others --exclude-standard 2>/dev/null)"; then
+        return 0
+    fi
+    if printf '%s\n%s\n' "$diff_files" "$untracked_files" | grep -q '^web/'; then
+        return 0
+    fi
+    return 1
+}
 
 # 解析 internal/ui 分片数：显式指定 MCODE_UI_SHARDS 时校验正整数，否则按 ncpu/2 并在 [4, 6] 间钳制（避免与非 UI 测试、Web 检查三路并发时过度超卖 CPU）。
 resolve_ui_shards() {
@@ -117,10 +148,10 @@ if [[ ${#test_pkgs[@]} -gt 0 ]]; then
         if [[ $RACE -eq 1 ]]; then
             echo "==> go test -race (非 UI 包)"
             # race 检测需要 cgo，前面已用 CGO_ENABLED=0 校验过无 cgo 依赖，这里直接跑 race 一轮。
-            env -u CGO_ENABLED go test -race -timeout 300s "${test_pkgs[@]}"
+            env -u CGO_ENABLED go test -race -timeout 300s $COUNT_FLAG "${test_pkgs[@]}"
         else
             echo "==> go test (非 UI 包)"
-            CGO_ENABLED=0 go test -timeout 300s "${test_pkgs[@]}"
+            CGO_ENABLED=0 go test -timeout 300s $COUNT_FLAG "${test_pkgs[@]}"
         fi
     ) >"$test_pkgs_log" 2>&1 &
     test_pkgs_pid=$!
@@ -131,14 +162,11 @@ ui_lane_log="$run_tmp/ui-lane.log"
 if [[ $has_ui -eq 1 ]]; then
     (
         if [[ $RACE -eq 1 ]]; then
-            echo "==> go test -race -c ./internal/ui"
-            env -u CGO_ENABLED go test -race -c -o "$run_tmp/ui.test" ./internal/ui
+            echo "==> go test -race -list ./internal/ui"
         else
-            echo "==> go test -c ./internal/ui"
-            CGO_ENABLED=0 go test -c -o "$run_tmp/ui.test" ./internal/ui
+            echo "==> go test -list ./internal/ui"
         fi
-
-        ui_list="$("$run_tmp/ui.test" -test.list '.')"
+        ui_list="$(CGO_ENABLED=0 go test -list . ./internal/ui)"
         ui_shards=()
         for (( i = 0; i < UI_SHARD_COUNT; i++ )); do
             ui_shards+=("")
@@ -166,8 +194,11 @@ if [[ $has_ui -eq 1 ]]; then
             log_file="$run_tmp/ui-shard-$i.log"
             ui_logs[$i]="$log_file"
             (
-                cd internal/ui
-                exec "$run_tmp/ui.test" -test.timeout 300s -test.run "^(${ui_shards[$i]})$"
+                if [[ $RACE -eq 1 ]]; then
+                    env -u CGO_ENABLED go test -race -timeout 300s $COUNT_FLAG -run "^(${ui_shards[$i]})$" ./internal/ui
+                else
+                    CGO_ENABLED=0 go test -timeout 300s $COUNT_FLAG -run "^(${ui_shards[$i]})$" ./internal/ui
+                fi
             ) >"$log_file" 2>&1 &
             ui_pids[$i]=$!
         done
@@ -193,22 +224,24 @@ fi
 
 web_lane_pid=""
 web_lane_log="$run_tmp/web-lane.log"
-(
-    echo "==> 前端类型检查"
-    if [[ -d web/node_modules ]]; then
-        (cd web && npx tsc --noEmit)
-    else
-        echo "web/node_modules 不存在，跳过前端类型检查"
-    fi
+if should_run_web_checks; then
+    (
+        echo "==> 前端类型检查"
+        if [[ -d web/node_modules ]]; then
+            (cd web && npx tsc --noEmit)
+        else
+            echo "web/node_modules 不存在，跳过前端类型检查"
+        fi
 
-    echo "==> 前端测试"
-    if [[ -d web/node_modules ]]; then
-        (cd web && npm test --silent)
-    else
-        echo "web/node_modules 不存在，跳过前端测试"
-    fi
-) >"$web_lane_log" 2>&1 &
-web_lane_pid=$!
+        echo "==> 前端测试"
+        if [[ -d web/node_modules ]]; then
+            (cd web && npm test --silent)
+        else
+            echo "web/node_modules 不存在，跳过前端测试"
+        fi
+    ) >"$web_lane_log" 2>&1 &
+    web_lane_pid=$!
+fi
 
 failed=0
 if [[ -n "$test_pkgs_pid" ]]; then
@@ -236,6 +269,8 @@ if [[ -n "$web_lane_pid" ]]; then
         echo "==> 前端检查失败:" >&2
         cat "$web_lane_log" >&2
     fi
+else
+    echo "web/ 无改动，跳过前端检查"
 fi
 if [[ $failed -ne 0 ]]; then
     exit 1

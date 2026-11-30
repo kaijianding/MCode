@@ -1184,56 +1184,121 @@ func (m swarmModelControl) renderDisabled(c *ui.Context, st *SettingsState, s se
 	})
 }
 
-// swarmReviewCheckControl 渲染本项目检查命令：输入修改草稿后走统一防抖落盘。
-type swarmReviewCheckControl struct{}
-
-func (swarmReviewCheckControl) render(c *ui.Context, st *SettingsState, s setting) {
-	swarmReviewCheckControl{}.renderDisabled(c, st, s, false)
+type projectCommandSpec struct {
+	placeholder string
+	state       func(*SettingsState) (cmd *string, dirty *bool, errStr *string, saved *bool)
+	cfgField    func(*reviewcheck.ProjectConfig) *string
 }
 
-func (swarmReviewCheckControl) renderDisabled(c *ui.Context, st *SettingsState, s setting, disabled bool) {
-	// 项目级检查命令：只覆盖本项目的 Command，TimeoutSeconds 与 RunTests 保留原值。
-	checkDir := st.currentProjectDir()
-	st.mu.Lock()
+var (
+	reviewCheckProjectSpec = projectCommandSpec{
+		placeholder: "留空使用全局默认",
+		state: func(s *SettingsState) (*string, *bool, *string, *bool) {
+			return &s.reviewCheckCommand, &s.reviewCheckDirty, &s.reviewCheckErr, &s.reviewCheckSaved
+		},
+		cfgField: func(cfg *reviewcheck.ProjectConfig) *string { return &cfg.Command },
+	}
+	leadCheckProjectSpec = projectCommandSpec{
+		placeholder: "留空保持现行行为",
+		state: func(s *SettingsState) (*string, *bool, *string, *bool) {
+			return &s.leadCheckCommand, &s.leadCheckDirty, &s.leadCheckErr, &s.leadCheckSaved
+		},
+		cfgField: func(cfg *reviewcheck.ProjectConfig) *string { return &cfg.LeadCheckCommand },
+	}
+	formatProjectSpec = projectCommandSpec{
+		placeholder: "留空时 Go 项目自动格式化",
+		state: func(s *SettingsState) (*string, *bool, *string, *bool) {
+			return &s.formatCommand, &s.formatDirty, &s.formatErr, &s.formatSaved
+		},
+		cfgField: func(cfg *reviewcheck.ProjectConfig) *string { return &cfg.FormatCommand },
+	}
+)
+
+var allProjectCommandSpecs = []projectCommandSpec{
+	reviewCheckProjectSpec,
+	leadCheckProjectSpec,
+	formatProjectSpec,
+}
+
+func (s *SettingsState) resetProjectCommandsLocked() {
+	s.reviewCheckLoaded = false
+	s.reviewCheckProjectDir = ""
+	for _, spec := range allProjectCommandSpecs {
+		cmdPtr, dirtyPtr, errPtr, savedPtr := spec.state(s)
+		*cmdPtr = ""
+		*dirtyPtr = false
+		*errPtr = ""
+		*savedPtr = false
+	}
+}
+
+func (s *SettingsState) ensureProjectCommandsLoaded(checkDir string) {
+	s.mu.Lock()
 	if checkDir == "" {
-		st.reviewCheckLoaded = false
-		st.reviewCheckProjectDir = ""
-		st.reviewCheckCommand = ""
-		st.reviewCheckDirty = false
-		st.reviewCheckErr = ""
-		st.reviewCheckSaved = false
-	} else if !st.reviewCheckLoaded || st.reviewCheckProjectDir != checkDir {
-		st.mu.Unlock()
-		checkCfg, checkErr := reviewcheck.LoadProjectConfig(st.dataDir, checkDir)
-		st.mu.Lock()
-		st.reviewCheckLoaded = true
-		st.reviewCheckProjectDir = checkDir
-		st.reviewCheckDirty = false
-		st.reviewCheckSaved = false
+		s.resetProjectCommandsLocked()
+		s.mu.Unlock()
+		return
+	}
+	if s.reviewCheckLoaded && s.reviewCheckProjectDir == checkDir {
+		s.mu.Unlock()
+		return
+	}
+	dataDir := s.dataDir
+	s.mu.Unlock()
+
+	checkCfg, checkErr := reviewcheck.LoadProjectConfig(dataDir, checkDir)
+
+	s.mu.Lock()
+	s.reviewCheckLoaded = true
+	s.reviewCheckProjectDir = checkDir
+	for _, spec := range allProjectCommandSpecs {
+		cmdPtr, dirtyPtr, errPtr, savedPtr := spec.state(s)
+		*dirtyPtr = false
+		*savedPtr = false
 		if checkErr != nil {
-			st.reviewCheckErr = checkErr.Error()
-			st.reviewCheckCommand = ""
+			*errPtr = checkErr.Error()
+			*cmdPtr = ""
 		} else {
-			st.reviewCheckErr = ""
-			st.reviewCheckCommand = checkCfg.Command
+			*errPtr = ""
+			*cmdPtr = *spec.cfgField(&checkCfg)
 		}
 	}
-	errText := st.reviewCheckErr
+	s.mu.Unlock()
+}
+
+// swarmProjectCommandControl 渲染按项目保存的命令输入行：输入修改草稿后走统一防抖落盘。
+type swarmProjectCommandControl struct {
+	spec projectCommandSpec
+}
+
+func (ctrl swarmProjectCommandControl) render(c *ui.Context, st *SettingsState, s setting) {
+	ctrl.renderDisabled(c, st, s, false)
+}
+
+func (ctrl swarmProjectCommandControl) renderDisabled(c *ui.Context, st *SettingsState, s setting, disabled bool) {
+	checkDir := st.currentProjectDir()
+	st.ensureProjectCommandsLoaded(checkDir)
+
+	st.mu.Lock()
+	_, _, errPtr, _ := ctrl.spec.state(st)
+	errText := *errPtr
 	st.mu.Unlock()
 
 	input := textFunc(func(st *SettingsState) (string, bool) {
 		st.mu.Lock()
 		defer st.mu.Unlock()
-		return st.reviewCheckCommand, false
+		cmdPtr, _, _, _ := ctrl.spec.state(st)
+		return *cmdPtr, false
 	}, func(st *SettingsState, text string) {
 		st.mu.Lock()
-		st.reviewCheckCommand = truncateReviewCheckCommand(text)
-		st.reviewCheckDirty = true
-		st.reviewCheckSaved = false
-		st.reviewCheckErr = ""
+		cmdPtr, dirtyPtr, errPtr, savedPtr := ctrl.spec.state(st)
+		*cmdPtr = truncateReviewCheckCommand(text)
+		*dirtyPtr = true
+		*savedPtr = false
+		*errPtr = ""
 		st.mu.Unlock()
 		st.noteTextEdit()
-	}, "留空使用全局默认").withDisabled(func(*SettingsState) bool { return checkDir == "" }).
+	}, ctrl.spec.placeholder).withDisabled(func(*SettingsState) bool { return checkDir == "" }).
 		withSubmit(func(st *SettingsState, _ string) {
 			st.flushTextSave(true)
 		})
@@ -1246,14 +1311,26 @@ func (swarmReviewCheckControl) renderDisabled(c *ui.Context, st *SettingsState, 
 	})
 }
 
-func (s *SettingsState) saveReviewCheckCommand() bool {
+// swarmReviewCheckControl 渲染本项目检查命令：输入修改草稿后走统一防抖落盘。
+type swarmReviewCheckControl struct{}
+
+func (swarmReviewCheckControl) render(c *ui.Context, st *SettingsState, s setting) {
+	swarmReviewCheckControl{}.renderDisabled(c, st, s, false)
+}
+
+func (swarmReviewCheckControl) renderDisabled(c *ui.Context, st *SettingsState, s setting, disabled bool) {
+	swarmProjectCommandControl{spec: reviewCheckProjectSpec}.renderDisabled(c, st, s, disabled)
+}
+
+func (s *SettingsState) saveProjectCommand(spec projectCommandSpec) bool {
 	if s == nil {
 		return true
 	}
 	s.mu.Lock()
-	dirty := s.reviewCheckDirty
+	cmdPtr, dirtyPtr, errPtr, savedPtr := spec.state(s)
+	dirty := *dirtyPtr
 	checkDir := s.reviewCheckProjectDir
-	cmd := s.reviewCheckCommand
+	cmd := *cmdPtr
 	dataDir := s.dataDir
 	s.mu.Unlock()
 	if !dirty || checkDir == "" {
@@ -1263,30 +1340,45 @@ func (s *SettingsState) saveReviewCheckCommand() bool {
 	savedCfg, loadErr := reviewcheck.LoadProjectConfig(dataDir, checkDir)
 	if loadErr != nil {
 		s.mu.Lock()
-		s.reviewCheckErr = loadErr.Error()
-		s.reviewCheckSaved = false
+		_, _, errPtr, savedPtr := spec.state(s)
+		*errPtr = loadErr.Error()
+		*savedPtr = false
 		s.mu.Unlock()
 		return false
 	}
-	savedCfg.Command = strings.TrimSpace(cmd)
+	*spec.cfgField(&savedCfg) = strings.TrimSpace(cmd)
 	if saveErr := reviewcheck.SaveProjectConfig(dataDir, checkDir, savedCfg); saveErr != nil {
 		s.mu.Lock()
-		s.reviewCheckErr = saveErr.Error()
-		s.reviewCheckSaved = false
+		_, _, errPtr, savedPtr := spec.state(s)
+		*errPtr = saveErr.Error()
+		*savedPtr = false
 		s.mu.Unlock()
 		return false
 	}
 
 	s.mu.Lock()
-	s.reviewCheckErr = ""
-	s.reviewCheckSaved = true
-	if s.reviewCheckCommand == cmd {
-		s.reviewCheckDirty = false
-		s.reviewCheckCommand = savedCfg.Command
+	cmdPtr, dirtyPtr, errPtr, savedPtr = spec.state(s)
+	*errPtr = ""
+	*savedPtr = true
+	if *cmdPtr == cmd {
+		*dirtyPtr = false
+		*cmdPtr = *spec.cfgField(&savedCfg)
 	}
 	s.mu.Unlock()
 	s.markSaved()
 	return true
+}
+
+func (s *SettingsState) saveReviewCheckCommand() bool {
+	return s.saveProjectCommand(reviewCheckProjectSpec)
+}
+
+func (s *SettingsState) saveLeadCheckCommand() bool {
+	return s.saveProjectCommand(leadCheckProjectSpec)
+}
+
+func (s *SettingsState) saveFormatCommand() bool {
+	return s.saveProjectCommand(formatProjectSpec)
 }
 
 // swarmDefaultModelSetting 是子代理默认模型行：派发指令未指定模型时使用。
@@ -1379,6 +1471,26 @@ func swarmReviewModelSetting() setting {
 	}
 }
 
+// swarmLeadCheckSetting 是本项目合并后检查命令行，各审查档均显示。
+func swarmLeadCheckSetting() setting {
+	return setting{
+		ID:      "row-swarm-lead-check-command",
+		Title:   "合并后检查（本项目）",
+		Aliases: []string{"主代理在最后一个子代理合并后要跑的命令，例如 bash scripts/check.sh --changed。留空表示保持现在的行为。"},
+		Control: swarmProjectCommandControl{spec: leadCheckProjectSpec},
+	}
+}
+
+// swarmFormatSetting 是本项目合并前格式化命令行，各审查档均显示。
+func swarmFormatSetting() setting {
+	return setting{
+		ID:      "row-swarm-format-command",
+		Title:   "合并前格式化（本项目）",
+		Aliases: []string{"合并子代理改动前在其工作副本里运行的格式化命令。留空时 Go 项目会自动格式化改过的 .go 文件，其他项目不格式化。"},
+		Control: swarmProjectCommandControl{spec: formatProjectSpec},
+	}
+}
+
 // swarmReviewCheckSetting 是本项目检查命令行，仅在 AI 审查档出现。
 func swarmReviewCheckSetting() setting {
 	return setting{
@@ -1388,9 +1500,12 @@ func swarmReviewCheckSetting() setting {
 	}
 }
 
-// renderSwarmReviewBody 渲染审查区块：审查档固定显示，AI 档再追加模型与检查命令。
+// renderSwarmReviewBody 渲染审查区块：审查档、合并后检查与合并前格式化固定显示，
+// AI 审查档再追加模型与检查命令。
 func renderSwarmReviewBody(c *ui.Context, st *SettingsState) {
 	renderSettingsTreeSetting(c, st, swarmReviewModeSetting())
+	renderSettingsTreeSetting(c, st, swarmLeadCheckSetting())
+	renderSettingsTreeSetting(c, st, swarmFormatSetting())
 	if st.cfg.Orchestration.ReviewModeValue() != config.ReviewModeAI {
 		return
 	}

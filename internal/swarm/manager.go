@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go/format"
 	"log"
 	"os"
 	"os/exec"
@@ -18,11 +19,13 @@ import (
 	"unicode"
 
 	"mcode/internal/config"
+	"mcode/internal/fsutil"
 	"mcode/internal/git"
 	"mcode/internal/harness"
 	"mcode/internal/kanban"
 	"mcode/internal/procattr"
 	"mcode/internal/providers/loginenv"
+	"mcode/internal/reviewcheck"
 	"mcode/internal/store"
 )
 
@@ -4757,6 +4760,7 @@ func (m *Manager) prepareMerge(ctx context.Context, h *Bee) (patch []byte, ok bo
 		}
 	}
 	h.ChangedFiles = filtered
+	m.formatChangedFiles(ctx, h, filtered)
 	m.recordLineStats(ctx, h)
 
 	patch, err = m.opts.Git.DiffCachedBinary(ctx, h.WorktreePath, h.BaseCommit)
@@ -4773,6 +4777,96 @@ func (m *Manager) prepareMerge(ctx context.Context, h *Bee) (patch []byte, ok bo
 	}
 
 	return patch, true
+}
+
+func (m *Manager) leadThreadIDForBee(beeThreadID string) string {
+	if beeThreadID == "" {
+		return ""
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for leadID, lead := range m.leads {
+		for i := range lead.bees {
+			if lead.bees[i].ThreadID == beeThreadID {
+				return leadID
+			}
+		}
+	}
+	return ""
+}
+
+// formatChangedFiles 在 prepareMerge 生成补丁前格式化改动范围内的文件，
+// 仅重新暂存 filtered 中的路径，避免格式化顺带改到的范围外文件进入补丁。
+func (m *Manager) formatChangedFiles(ctx context.Context, h *Bee, filtered []string) {
+	if len(filtered) == 0 {
+		return
+	}
+	leadThreadID := m.leadThreadIDForBee(h.ThreadID)
+	rt := m.reviewProjectRuntime(ctx, leadThreadID, h.WorktreePath)
+	cfg := reviewcheck.ProjectConfig{}
+	var cfgErr error
+	if m.opts.ReviewProjectConfig != nil {
+		cfg, cfgErr = m.opts.ReviewProjectConfig(rt.dataDir, rt.projectDir)
+	} else {
+		cfg, cfgErr = reviewcheck.LoadProjectConfig(rt.dataDir, rt.projectDir)
+	}
+	if cfgErr != nil {
+		cfg = reviewcheck.ProjectConfig{}
+	}
+
+	var readd []string
+	if formatCmd := strings.TrimSpace(cfg.FormatCommand); formatCmd != "" {
+		shell, args := procattr.ShellArgs(formatCmd)
+		timeout := time.Duration(cfg.TimeoutSeconds) * time.Second
+		if timeout <= 0 {
+			timeout = reviewcheck.DefaultTimeout
+		}
+		result := reviewcheck.Run(ctx, h.WorktreePath, reviewcheck.Command{
+			Shell:   shell,
+			Args:    [][]string{args},
+			Display: formatCmd,
+			Timeout: timeout,
+			Env:     loginenv.Environ(),
+		}, l0MaxOutput)
+		if !result.OK && !result.Skipped {
+			log.Printf("swarm: 子代理 %d 合并前格式化命令失败 (%s): %s", h.Index, result.Display, strings.TrimSpace(result.Output))
+		}
+		readd = filtered
+	} else if info, err := os.Stat(filepath.Join(h.WorktreePath, "go.mod")); err == nil && !info.IsDir() {
+		for _, rel := range filtered {
+			if !strings.HasSuffix(rel, ".go") {
+				continue
+			}
+			fullPath := filepath.Join(h.WorktreePath, filepath.FromSlash(rel))
+			fi, err := os.Lstat(fullPath)
+			if err != nil || !fi.Mode().IsRegular() {
+				continue
+			}
+			src, err := os.ReadFile(fullPath)
+			if err != nil {
+				continue
+			}
+			formatted, err := format.Source(src)
+			if err != nil {
+				continue
+			}
+			if bytes.Equal(src, formatted) {
+				continue
+			}
+			if err := fsutil.WriteFileAtomic(fullPath, formatted, fi.Mode().Perm()); err != nil {
+				log.Printf("swarm: 格式化写回子代理 %d 文件 %s 失败: %v", h.Index, rel, err)
+				continue
+			}
+			readd = append(readd, rel)
+		}
+	}
+
+	if len(readd) == 0 {
+		return
+	}
+	if err := m.runGitPaths(ctx, h.WorktreePath, []string{"add", "-A", "--"}, readd, "git add 格式化文件"); err != nil {
+		log.Printf("swarm: 重新暂存子代理 %d 格式化文件失败: %v", h.Index, err)
+	}
 }
 
 func (m *Manager) isMergeOrRebaseInProgress(ctx context.Context, targetWorkDir string) (bool, error) {

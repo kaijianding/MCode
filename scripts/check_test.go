@@ -22,58 +22,34 @@ if [[ "${1:-}" == "list" ]]; then
     exit 0
 fi
 if [[ "${1:-}" == "test" ]]; then
-    is_compile=0
-    out_path=""
+    list_mode=0
+    run_pattern=""
     prev=""
     for arg in "$@"; do
-        if [[ "$prev" == "-o" ]]; then
-            out_path="$arg"
+        if [[ "$prev" == "-run" ]]; then
+            run_pattern="$arg"
             prev=""
             continue
         fi
         case "$arg" in
-        -c) is_compile=1 ;;
-        -o) prev="-o" ;;
+        -list)
+            list_mode=1
+            ;;
+        -run)
+            prev="-run"
+            ;;
+        -run=*)
+            run_pattern="${arg#-run=}"
+            ;;
         esac
     done
-    if [[ $is_compile -eq 1 && -n "$out_path" ]]; then
-        cat <<'EOF' > "$out_path"
-#!/usr/bin/env bash
-list_mode=0
-run_pattern=""
-prev=""
-for arg in "$@"; do
-    if [[ "$prev" == "-test.run" ]]; then
-        run_pattern="$arg"
-        prev=""
-        continue
+    if [[ $list_mode -eq 1 ]]; then
+        printf 'TestAlpha\nTestBeta\nTestGamma\nTestDelta\nTestEpsilon\nBenchmarkUI\nok  \tmcode/internal/ui\t0.001s\n'
+        exit 0
     fi
-    case "$arg" in
-    -test.list)
-        list_mode=1
-        ;;
-    -test.run)
-        prev="-test.run"
-        ;;
-    -test.run=*)
-        run_pattern="${arg#-test.run=}"
-        ;;
-    esac
-done
-if [[ $list_mode -eq 1 ]]; then
-    printf 'TestAlpha\nTestBeta\nTestGamma\nTestDelta\nTestEpsilon\nBenchmarkUI\n'
-    exit 0
-fi
-if [[ -n "$run_pattern" ]]; then
-    printf '%s %s\n' "$(basename "$0")" "$*" >> "$CHECK_LOG"
-    if [[ -n "${CHECK_UI_FAIL:-}" && "$run_pattern" == *"$CHECK_UI_FAIL"* ]]; then
+    if [[ -n "$run_pattern" && -n "${CHECK_UI_FAIL:-}" && "$run_pattern" == *"$CHECK_UI_FAIL"* ]]; then
         echo "FAIL: $CHECK_UI_FAIL"
         exit 1
-    fi
-fi
-exit 0
-EOF
-        chmod +x "$out_path"
     fi
 fi
 exit 0
@@ -89,9 +65,36 @@ exit 0
 // 原来的假 git 什么都不输出，gofmt 用例就从未真正调用过假 gofmt。
 const fakeGit = `#!/usr/bin/env bash
 printf '%s %s\n' "$(basename "$0")" "$*" >> "$CHECK_LOG"
-if [[ "${1:-}" == "ls-files" ]]; then
-    printf 'a.go\0'
-fi
+case "${1:-}" in
+ls-files)
+    if [[ " $* " == *" --others "* ]]; then
+        if [[ -n "${CHECK_GIT_UNTRACKED:-}" ]]; then
+            printf '%s\n' "$CHECK_GIT_UNTRACKED"
+        fi
+    else
+        printf 'a.go\0'
+    fi
+    ;;
+merge-base)
+    if [[ "${CHECK_GIT_MERGE_BASE_FAIL:-0}" == "1" ]]; then
+        exit 1
+    fi
+    printf '%s\n' "${CHECK_GIT_MERGE_BASE:-abc123}"
+    ;;
+diff)
+    if [[ "${CHECK_GIT_DIFF_FAIL:-0}" == "1" ]]; then
+        exit 1
+    fi
+    if [[ -n "${CHECK_GIT_DIFF:-}" ]]; then
+        printf '%s\n' "$CHECK_GIT_DIFF"
+    fi
+    ;;
+esac
+exit 0
+`
+
+const fakeWebTool = `#!/usr/bin/env bash
+printf '%s %s\n' "$(basename "$0")" "$*" >> "$CHECK_LOG"
 exit 0
 `
 
@@ -172,6 +175,31 @@ func (f *checkFixture) lines() []string {
 	return lines
 }
 
+func setupFakeWeb(t *testing.T, f *checkFixture) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Join(f.root, "web", "node_modules"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"npx", "npm"} {
+		if err := os.WriteFile(filepath.Join(f.bin, name), []byte(fakeWebTool), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func extractShardPattern(t *testing.T, line string) string {
+	t.Helper()
+	idx := strings.Index(line, "-run ")
+	if idx == -1 {
+		t.Fatalf("UI 分片调用缺少 -run: %s", line)
+	}
+	fields := strings.Fields(line[idx+len("-run "):])
+	if len(fields) == 0 {
+		t.Fatalf("UI 分片 -run 缺少参数: %s", line)
+	}
+	return fields[0]
+}
+
 func TestCheckScriptExcludesBuildOutput(t *testing.T) {
 	t.Parallel()
 	f := newCheckFixture(t)
@@ -181,7 +209,8 @@ func TestCheckScriptExcludesBuildOutput(t *testing.T) {
 	}
 
 	for _, line := range lines {
-		if strings.HasPrefix(line, "go vet") || (strings.HasPrefix(line, "go test") && !strings.HasPrefix(line, "go test -c")) {
+		isNonUITest := strings.HasPrefix(line, "go test ") && !strings.Contains(line, "./internal/ui")
+		if strings.HasPrefix(line, "go vet") || isNonUITest {
 			if !strings.Contains(line, "mcode/internal/a") {
 				t.Fatalf("检查命令缺少有效包: %s", line)
 			}
@@ -282,7 +311,10 @@ func TestCheckScriptGoTestTimeout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{`go test -timeout 300s "${test_pkgs[@]}"`, `-test.timeout 300s`} {
+	for _, want := range []string{
+		`go test -timeout 300s $COUNT_FLAG "${test_pkgs[@]}"`,
+		`go test -timeout 300s $COUNT_FLAG -run "^(${ui_shards[$i]})$" ./internal/ui`,
+	} {
 		if !strings.Contains(string(data), want) {
 			t.Fatalf("check.sh 缺少预期超时配置 %q", want)
 		}
@@ -298,18 +330,21 @@ func TestCheckScriptShardsUITests(t *testing.T) {
 	}
 
 	var goTestLines []string
+	var uiListLines []string
 	var shardPatterns []string
 	for _, line := range lines {
-		if strings.HasPrefix(line, "go test ") && !strings.HasPrefix(line, "go test -c ") {
-			goTestLines = append(goTestLines, line)
+		if !strings.HasPrefix(line, "go test ") {
+			continue
 		}
-		if strings.HasPrefix(line, "ui.test ") {
-			idx := strings.Index(line, "-test.run ")
-			if idx == -1 {
-				t.Fatalf("ui.test 调用缺少 -test.run: %s", line)
+		if strings.Contains(line, "./internal/ui") {
+			if strings.Contains(line, " -list ") {
+				uiListLines = append(uiListLines, line)
+			} else {
+				shardPatterns = append(shardPatterns, extractShardPattern(t, line))
 			}
-			shardPatterns = append(shardPatterns, strings.TrimSpace(line[idx+len("-test.run "):]))
+			continue
 		}
+		goTestLines = append(goTestLines, line)
 	}
 
 	if len(goTestLines) != 1 {
@@ -317,6 +352,9 @@ func TestCheckScriptShardsUITests(t *testing.T) {
 	}
 	if !strings.Contains(goTestLines[0], "mcode/internal/a") || strings.Contains(goTestLines[0], "mcode/internal/ui") {
 		t.Fatalf("其他包的 go test 应包含 mcode/internal/a 且不包含 mcode/internal/ui: %s", goTestLines[0])
+	}
+	if len(uiListLines) != 1 {
+		t.Fatalf("预期恰好 1 条 UI list 调用，实际 %d: %v", len(uiListLines), uiListLines)
 	}
 
 	if len(shardPatterns) != 4 {
@@ -326,7 +364,7 @@ func TestCheckScriptShardsUITests(t *testing.T) {
 	counts := map[string]int{}
 	for _, pat := range shardPatterns {
 		if !strings.HasPrefix(pat, "^(") || !strings.HasSuffix(pat, ")$") {
-			t.Fatalf("分片 -test.run 格式异常: %s", pat)
+			t.Fatalf("分片 -run 格式异常: %s", pat)
 		}
 		inner := strings.TrimSuffix(strings.TrimPrefix(pat, "^("), ")$")
 		for _, name := range strings.Split(inner, "|") {
@@ -364,23 +402,23 @@ func TestCheckScriptRaceSkipsNonRaceAndShardsUI(t *testing.T) {
 	}
 
 	var goTestLines []string
-	var goCompileLines []string
+	var uiListLines []string
+	var uiShardLines []string
 	var shardPatterns []string
 	for _, line := range lines {
-		if strings.HasPrefix(line, "go test ") {
-			if strings.Contains(line, " -c ") {
-				goCompileLines = append(goCompileLines, line)
+		if !strings.HasPrefix(line, "go test ") {
+			continue
+		}
+		if strings.Contains(line, "./internal/ui") {
+			if strings.Contains(line, " -list ") {
+				uiListLines = append(uiListLines, line)
 			} else {
-				goTestLines = append(goTestLines, line)
+				uiShardLines = append(uiShardLines, line)
+				shardPatterns = append(shardPatterns, extractShardPattern(t, line))
 			}
+			continue
 		}
-		if strings.HasPrefix(line, "ui.test ") {
-			idx := strings.Index(line, "-test.run ")
-			if idx == -1 {
-				t.Fatalf("ui.test 调用缺少 -test.run: %s", line)
-			}
-			shardPatterns = append(shardPatterns, strings.TrimSpace(line[idx+len("-test.run "):]))
-		}
+		goTestLines = append(goTestLines, line)
 	}
 
 	if len(goTestLines) != 1 {
@@ -389,11 +427,16 @@ func TestCheckScriptRaceSkipsNonRaceAndShardsUI(t *testing.T) {
 	if !strings.Contains(goTestLines[0], "-race") || !strings.Contains(goTestLines[0], "mcode/internal/a") || strings.Contains(goTestLines[0], "mcode/internal/ui") {
 		t.Fatalf("--race 模式下非 UI 包 go test 参数异常: %s", goTestLines[0])
 	}
-	if len(goCompileLines) != 1 || !strings.Contains(goCompileLines[0], "-race") || !strings.Contains(goCompileLines[0], "./internal/ui") {
-		t.Fatalf("--race 模式下 UI 编译命令异常: %v", goCompileLines)
+	if len(uiListLines) != 1 {
+		t.Fatalf("--race 模式下预期 1 条 UI list 调用，实际 %d: %v", len(uiListLines), uiListLines)
 	}
 	if len(shardPatterns) != 4 {
 		t.Fatalf("--race 模式下预期 4 个 UI 分片，实际 %d: %v", len(shardPatterns), shardPatterns)
+	}
+	for _, line := range uiShardLines {
+		if !strings.Contains(line, " -race ") {
+			t.Fatalf("--race 模式下 UI 分片缺少 -race: %s", line)
+		}
 	}
 	if !strings.Contains(output, "ok  \tmcode/internal/ui (4 shards, 5 tests)") {
 		t.Fatalf("输出缺少 UI 分片汇总行:\n%s", output)
@@ -456,6 +499,115 @@ func TestCheckScriptDefaultUIShardClamp(t *testing.T) {
 			wantLine := "ok  \tmcode/internal/ui (" + tc.wantShard + ", 5 tests)"
 			if !strings.Contains(output, wantLine) {
 				t.Fatalf("预期输出包含 %q，实际:\n%s", wantLine, output)
+			}
+		})
+	}
+}
+
+func TestCheckScriptChangedSkipsWeb(t *testing.T) {
+	t.Parallel()
+	f := newCheckFixture(t)
+	setupFakeWeb(t, f)
+	f.envvs = []string{"--changed"}
+	output, lines, err := f.run(t, map[string]string{
+		"CHECK_GIT_DIFF": "internal/a.go",
+	})
+	if err != nil {
+		t.Fatalf("check.sh --changed 应当成功退出: %v\n%s\n%s", err, output, strings.Join(lines, "\n"))
+	}
+	if !strings.Contains(output, "web/ 无改动，跳过前端检查") {
+		t.Fatalf("预期输出跳过前端提示，实际:\n%s", output)
+	}
+	for _, line := range lines {
+		if strings.HasPrefix(line, "npx ") || strings.HasPrefix(line, "npm ") {
+			t.Fatalf("web/ 无改动时不应执行前端命令: %s", line)
+		}
+	}
+}
+
+func TestCheckScriptChangedRunsWebOnWebChange(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name string
+		env  map[string]string
+	}{
+		{
+			name: "diff_web",
+			env:  map[string]string{"CHECK_GIT_DIFF": "internal/a.go\nweb/src/App.tsx"},
+		},
+		{
+			name: "untracked_web",
+			env:  map[string]string{"CHECK_GIT_UNTRACKED": "web/src/new.ts"},
+		},
+		{
+			name: "merge_base_fail_fallback",
+			env:  map[string]string{"CHECK_GIT_MERGE_BASE_FAIL": "1"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newCheckFixture(t)
+			setupFakeWeb(t, f)
+			f.envvs = []string{"--changed"}
+			output, lines, err := f.run(t, tc.env)
+			if err != nil {
+				t.Fatalf("check.sh --changed 应当成功退出: %v\n%s\n%s", err, output, strings.Join(lines, "\n"))
+			}
+			if strings.Contains(output, "web/ 无改动，跳过前端检查") {
+				t.Fatalf("应执行前端检查，不应打印跳过提示:\n%s", output)
+			}
+			var sawTsc, sawNpmTest bool
+			for _, line := range lines {
+				if line == "npx tsc --noEmit" {
+					sawTsc = true
+				}
+				if line == "npm test --silent" {
+					sawNpmTest = true
+				}
+			}
+			if !sawTsc || !sawNpmTest {
+				t.Fatalf("缺少前端检查命令 (npx=%v, npm=%v):\n%s", sawTsc, sawNpmTest, strings.Join(lines, "\n"))
+			}
+		})
+	}
+}
+
+func TestCheckScriptFullUsesCount1(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name       string
+		args       []string
+		wantCount1 bool
+	}{
+		{name: "full", args: nil, wantCount1: true},
+		{name: "full_race", args: []string{"--race"}, wantCount1: true},
+		{name: "changed", args: []string{"--changed"}, wantCount1: false},
+		{name: "changed_race", args: []string{"--changed", "--race"}, wantCount1: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newCheckFixture(t)
+			f.envvs = tc.args
+			output, lines, err := f.run(t, map[string]string{"MCODE_UI_SHARDS": "4"})
+			if err != nil {
+				t.Fatalf("check.sh %v 应当成功退出: %v\n%s\n%s", tc.args, err, output, strings.Join(lines, "\n"))
+			}
+			testCalls := 0
+			for _, line := range lines {
+				if !strings.HasPrefix(line, "go test ") || strings.Contains(line, " -list ") {
+					continue
+				}
+				testCalls++
+				hasCount1 := strings.Contains(line, " -count=1 ")
+				if tc.wantCount1 && !hasCount1 {
+					t.Fatalf("全量模式下 go test 缺少 -count=1: %s", line)
+				}
+				if !tc.wantCount1 && hasCount1 {
+					t.Fatalf("--changed 模式下 go test 不应带 -count=1: %s", line)
+				}
+			}
+			if testCalls != 5 {
+				t.Fatalf("预期 5 条 go test 执行调用 (1 非 UI + 4 UI 分片)，实际 %d:\n%s", testCalls, strings.Join(lines, "\n"))
 			}
 		})
 	}

@@ -1565,7 +1565,9 @@ func wireSwarmWithModes(ctx context.Context, mgr *swarm.Manager, backend *remote
 		settings := mgr.Settings()
 		plansOnly = effectiveMode(threadID) == swarm.ModeLeadPlansOnly
 		delegateTool = settings.DelegateTool
-		leadPolicy = swarm.LeadPolicy(plansOnly, settings.ReviewMode, delegateTool)
+		dir, _ := backend.ThreadWorkDir(threadID)
+		check := mgr.LeadCheckCommand(ctx, threadID, dir)
+		leadPolicy = swarm.LeadPolicyWithCheck(plansOnly, settings.ReviewMode, delegateTool, check)
 		if backend.TurnInteractionMode(threadID) == "plan" {
 			leadPolicy += "\n\n[Swarm · plan mode] This turn is in plan mode: only read-only tier bees may be dispatched; entries for other tiers are refused. Send editing bees after the plan is approved."
 		}

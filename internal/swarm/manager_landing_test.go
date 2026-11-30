@@ -2,16 +2,19 @@ package swarm
 
 import (
 	"context"
+	"go/format"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 
 	"mcode/internal/config"
 	"mcode/internal/git"
 	"mcode/internal/kanban"
+	"mcode/internal/reviewcheck"
 )
 
 // (a) 主工作区第 1 行有未提交改动，bee 改第 3 行，落地后主工作区同时有两处改动且 Merged 为 true。
@@ -891,4 +894,188 @@ func TestTickRetriesMergeAfterUncommittedConflictCleared(t *testing.T) {
 	if string(gotBytes) != beeContent {
 		t.Fatalf("主工作区内容未更新为 bee 改动: got=%q want=%q", string(gotBytes), beeContent)
 	}
+}
+
+func TestManager_PrepareMergeFormatsGo(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	t.Run("go_mod_formats_valid_and_keeps_syntax_error", func(t *testing.T) {
+		t.Parallel()
+		runner, repoDir := initTestRepo(t)
+		if err := os.WriteFile(filepath.Join(repoDir, "go.mod"), []byte("module example.com/test\n\ngo 1.22\n"), 0o644); err != nil {
+			t.Fatalf("write go.mod: %v", err)
+		}
+		gitTestRun(t, repoDir, "add", "go.mod")
+		gitTestRun(t, repoDir, "commit", "-q", "-m", "add go.mod")
+
+		mgr := NewManager(Options{
+			Git:         runner,
+			Driver:      newFakeDriver(),
+			WorktreeDir: t.TempDir(),
+		})
+		leadID := "lead-fmt-go"
+		bee, err := mgr.startSingleBee(ctx, leadID, "proj-1", repoDir, BeeSpec{
+			Name:   "Bee-Fmt",
+			Task:   "写入 Go 文件",
+			Prompt: "写入 Go 文件",
+		}, 0, leadID)
+		if err != nil {
+			t.Fatalf("startSingleBee failed: %v", err)
+		}
+
+		unformatted := "package main\n\nfunc   main( ){\nprintln( 1 )\n}\n"
+		wantFormattedBytes, err := format.Source([]byte(unformatted))
+		if err != nil {
+			t.Fatalf("format.Source failed: %v", err)
+		}
+		wantFormatted := string(wantFormattedBytes)
+		broken := "package main\n\nfunc broken( {\n"
+
+		if err := os.WriteFile(filepath.Join(bee.WorktreePath, "good.go"), []byte(unformatted), 0o644); err != nil {
+			t.Fatalf("write good.go: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(bee.WorktreePath, "bad.go"), []byte(broken), 0o644); err != nil {
+			t.Fatalf("write bad.go: %v", err)
+		}
+
+		patch, ok := mgr.prepareMerge(ctx, &bee)
+		if !ok {
+			t.Fatalf("prepareMerge 应成功，MergeError=%q", bee.MergeError)
+		}
+
+		gotGood, err := os.ReadFile(filepath.Join(bee.WorktreePath, "good.go"))
+		if err != nil {
+			t.Fatalf("read good.go: %v", err)
+		}
+		if string(gotGood) != wantFormatted {
+			t.Fatalf("good.go 应已格式化: got=%q want=%q", string(gotGood), wantFormatted)
+		}
+		gotBad, err := os.ReadFile(filepath.Join(bee.WorktreePath, "bad.go"))
+		if err != nil {
+			t.Fatalf("read bad.go: %v", err)
+		}
+		if string(gotBad) != broken {
+			t.Fatalf("语法错误的 bad.go 不应被修改: got=%q want=%q", string(gotBad), broken)
+		}
+
+		patchText := string(patch)
+		if !strings.Contains(patchText, "\tprintln(1)") || strings.Contains(patchText, "func   main") {
+			t.Fatalf("补丁里的 good.go 应为格式化后内容，实际:\n%s", patchText)
+		}
+		if !strings.Contains(patchText, "func broken( {") {
+			t.Fatalf("补丁里的 bad.go 应原样保留，实际:\n%s", patchText)
+		}
+	})
+
+	t.Run("no_go_mod_skips_formatting", func(t *testing.T) {
+		t.Parallel()
+		runner, repoDir := initTestRepo(t)
+		mgr := NewManager(Options{
+			Git:         runner,
+			Driver:      newFakeDriver(),
+			WorktreeDir: t.TempDir(),
+		})
+		leadID := "lead-no-gomod"
+		bee, err := mgr.startSingleBee(ctx, leadID, "proj-1", repoDir, BeeSpec{
+			Name:   "Bee-NoMod",
+			Task:   "写入未格式化 Go 文件",
+			Prompt: "写入未格式化 Go 文件",
+		}, 0, leadID)
+		if err != nil {
+			t.Fatalf("startSingleBee failed: %v", err)
+		}
+
+		unformatted := "package main\n\nfunc   foo( ){}\n"
+		if err := os.WriteFile(filepath.Join(bee.WorktreePath, "plain.go"), []byte(unformatted), 0o644); err != nil {
+			t.Fatalf("write plain.go: %v", err)
+		}
+
+		patch, ok := mgr.prepareMerge(ctx, &bee)
+		if !ok {
+			t.Fatalf("prepareMerge 应成功，MergeError=%q", bee.MergeError)
+		}
+		got, err := os.ReadFile(filepath.Join(bee.WorktreePath, "plain.go"))
+		if err != nil {
+			t.Fatalf("read plain.go: %v", err)
+		}
+		if string(got) != unformatted {
+			t.Fatalf("无 go.mod 时不应格式化 .go 文件: got=%q want=%q", string(got), unformatted)
+		}
+		if !strings.Contains(string(patch), "func   foo( ){}") {
+			t.Fatalf("无 go.mod 时补丁应保留原始未格式化内容，实际:\n%s", string(patch))
+		}
+	})
+
+	t.Run("custom_format_command_only_stages_changed_files", func(t *testing.T) {
+		t.Parallel()
+		runner, repoDir := initTestRepo(t)
+		if err := os.WriteFile(filepath.Join(repoDir, "a.txt"), []byte("init\n"), 0o644); err != nil {
+			t.Fatalf("write a.txt: %v", err)
+		}
+		gitTestRun(t, repoDir, "add", "a.txt")
+		gitTestRun(t, repoDir, "commit", "-q", "-m", "add a.txt")
+
+		formatCmd := "printf x >> a.txt; printf y > outside.txt"
+		if runtime.GOOS == "windows" {
+			formatCmd = "Add-Content -NoNewline -Path a.txt -Value x; Set-Content -NoNewline -Path outside.txt -Value y"
+		}
+
+		mgr := NewManager(Options{
+			Git:         runner,
+			Driver:      newFakeDriver(),
+			WorktreeDir: t.TempDir(),
+			ReviewProjectConfig: func(string, string) (reviewcheck.ProjectConfig, error) {
+				return reviewcheck.ProjectConfig{FormatCommand: formatCmd}, nil
+			},
+		})
+		leadID := "lead-custom-fmt"
+		bee, err := mgr.startSingleBee(ctx, leadID, "proj-1", repoDir, BeeSpec{
+			Name:   "Bee-Cmd",
+			Task:   "修改 a.txt",
+			Prompt: "修改 a.txt",
+		}, 0, leadID)
+		if err != nil {
+			t.Fatalf("startSingleBee failed: %v", err)
+		}
+		mgr.mu.Lock()
+		mgr.leads[leadID] = &leadState{
+			leadThreadID: leadID,
+			leadWorkDir:  repoDir,
+			bees:         []Bee{bee},
+		}
+		mgr.mu.Unlock()
+
+		if err := os.WriteFile(filepath.Join(bee.WorktreePath, "a.txt"), []byte("bee\n"), 0o644); err != nil {
+			t.Fatalf("write worktree a.txt: %v", err)
+		}
+
+		patch, ok := mgr.prepareMerge(ctx, &bee)
+		if !ok {
+			t.Fatalf("prepareMerge 应成功，MergeError=%q", bee.MergeError)
+		}
+
+		outsideBytes, err := os.ReadFile(filepath.Join(bee.WorktreePath, "outside.txt"))
+		if err != nil {
+			t.Fatalf("FormatCommand 应已执行并生成 outside.txt: %v", err)
+		}
+		if string(outsideBytes) != "y" {
+			t.Fatalf("outside.txt = %q, want %q", string(outsideBytes), "y")
+		}
+
+		patchText := string(patch)
+		if !strings.Contains(patchText, "+bee") || !strings.Contains(patchText, "+x") {
+			t.Fatalf("a.txt 的变化（含格式化命令追加的 x）应进入补丁，实际:\n%s", patchText)
+		}
+		if strings.Contains(patchText, "outside.txt") {
+			t.Fatalf("范围外文件 outside.txt 不应进入补丁，实际:\n%s", patchText)
+		}
+		staged, err := runner.DiffCachedNames(ctx, bee.WorktreePath, bee.BaseCommit)
+		if err != nil {
+			t.Fatalf("DiffCachedNames failed: %v", err)
+		}
+		if !reflect.DeepEqual(staged, []string{"a.txt"}) {
+			t.Fatalf("暂存区应只含 a.txt，实际 %v", staged)
+		}
+	})
 }

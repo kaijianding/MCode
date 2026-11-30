@@ -95,6 +95,8 @@ func SaveProjectConfig(dataDir, projectDir string, cfg ProjectConfig) error {
 // normalizeProjectConfig 去空白并归一秒数：0 → 180，其余限制在 30..600。
 func normalizeProjectConfig(cfg ProjectConfig) ProjectConfig {
 	cfg.Command = strings.TrimSpace(cfg.Command)
+	cfg.LeadCheckCommand = strings.TrimSpace(cfg.LeadCheckCommand)
+	cfg.FormatCommand = strings.TrimSpace(cfg.FormatCommand)
 	if cfg.TimeoutSeconds <= 0 {
 		cfg.TimeoutSeconds = int(DefaultTimeout / time.Second)
 	}

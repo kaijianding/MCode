@@ -95,6 +95,12 @@ else
     git merge-base --is-ancestor origin/main HEAD || { echo '错误: 本地 main 落后于 origin/main' >&2; exit 1; }
 fi
 
+echo '==> 发版前全量检查'
+if ! bash "$ROOT_DIR/scripts/check.sh"; then
+    echo '错误: 全量检查未通过，已停止发版' >&2
+    exit 1
+fi
+
 TEMP_FILE=""
 NOTES_TEMP=""
 CHANGELOG_TEMP=""

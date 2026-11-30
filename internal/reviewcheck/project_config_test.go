@@ -90,3 +90,47 @@ func TestProjectConfigPathMatchesSkillsHash(t *testing.T) {
 		t.Errorf("空目录 LoadProjectConfig 返回错误: %v", err)
 	}
 }
+
+// TestProjectConfigLeadCheckAndFormat 验证合并后检查与合并前格式化字段的读写、去空白及与 Command 互不覆盖。
+func TestProjectConfigLeadCheckAndFormat(t *testing.T) {
+	dataDir := t.TempDir()
+	projectDir := t.TempDir()
+
+	initial := ProjectConfig{
+		Command:          "go vet ./...",
+		TimeoutSeconds:   240,
+		RunTests:         true,
+		LeadCheckCommand: "  bash scripts/check.sh --changed  ",
+		FormatCommand:    "  gofmt -w .  ",
+	}
+	if err := SaveProjectConfig(dataDir, projectDir, initial); err != nil {
+		t.Fatalf("SaveProjectConfig 失败: %v", err)
+	}
+
+	got, err := LoadProjectConfig(dataDir, projectDir)
+	if err != nil {
+		t.Fatalf("LoadProjectConfig 失败: %v", err)
+	}
+	if got.LeadCheckCommand != "bash scripts/check.sh --changed" {
+		t.Fatalf("LeadCheckCommand = %q，期望 %q", got.LeadCheckCommand, "bash scripts/check.sh --changed")
+	}
+	if got.FormatCommand != "gofmt -w ." {
+		t.Fatalf("FormatCommand = %q，期望 %q", got.FormatCommand, "gofmt -w .")
+	}
+	if got.Command != "go vet ./..." || got.TimeoutSeconds != 240 || !got.RunTests {
+		t.Fatalf("原有字段被意外修改: %+v", got)
+	}
+
+	// 读改写其中一个字段，确认另外两个命令字段互不覆盖。
+	got.LeadCheckCommand = "  make verify  "
+	if err := SaveProjectConfig(dataDir, projectDir, got); err != nil {
+		t.Fatalf("更新 LeadCheckCommand 失败: %v", err)
+	}
+	got2, err := LoadProjectConfig(dataDir, projectDir)
+	if err != nil {
+		t.Fatalf("再次 LoadProjectConfig 失败: %v", err)
+	}
+	if got2.Command != "go vet ./..." || got2.LeadCheckCommand != "make verify" || got2.FormatCommand != "gofmt -w ." {
+		t.Fatalf("读改写后字段被覆盖: %+v", got2)
+	}
+}

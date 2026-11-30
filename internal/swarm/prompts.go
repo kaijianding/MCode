@@ -40,6 +40,13 @@ var planOnlyRule = `[Swarm · planning-only lead] You only plan. You never edit 
 // 策略还要求主代理汇总前读一遍各 bee 改过的文件。
 // reviewMode 为 ai 或 human 时，改动要过审查才合入：换掉「汇报即合入」的两句说明与自动合并规则。
 func LeadPolicy(plansOnly bool, reviewMode string, delegateTool bool) string {
+	return LeadPolicyWithCheck(plansOnly, reviewMode, delegateTool, "")
+}
+
+// LeadPolicyWithCheck 与 LeadPolicy 相同，但当 check 去掉首尾空白后非空时，
+// 将策略中「合并后自己跑全量检查」的四处描述替换为要求运行项目指定的合并后检查命令，
+// 并在全文中仅于一处反引号内列出 check，提示仅在用户要求时才跑全量套件。
+func LeadPolicyWithCheck(plansOnly bool, reviewMode string, delegateTool bool, check string) string {
 	aloneClause := "Only a request with one focus, one file and one obvious edit is yours to do alone; size the team by the work, not by idle bees."
 	noBlockClause := " If it is yours to do alone, do it and end without a block."
 	if plansOnly {
@@ -97,6 +104,20 @@ then stop: no waiting or polling after it.%s`, aloneClause, noBlockClause)
 				"- Builds, checks and reading each bee's changed files are still yours to do in the checkout after the bees return (run builds and checks once, after the last bee has merged); when a check fails or the read turns up a problem, send a bee to fix it.",
 				"- Builds and checks are still yours to do in the checkout after the bees return (run builds and checks once, after the last bee has merged); when a check fails, or a review concern turns out to be real, send a bee to fix it.", 1)
 		}
+	}
+	if check = strings.TrimSpace(check); check != "" {
+		policy = strings.Replace(policy,
+			"(run builds and checks once, after the last bee has merged)",
+			"(after the last bee has merged, run the project's post-merge check once)", 1)
+		policy = strings.Replace(policy,
+			"leave broad regression patterns to your own full check after the last merge",
+			"leave broad regression patterns to your own post-merge check after the last merge", 1)
+		policy = strings.Replace(policy,
+			"run the build and tests yourself once, after the last bee has merged",
+			"run the project's post-merge check once, after the last bee has merged", 1)
+		policy = strings.Replace(policy,
+			"so run the full checks yourself once, after the last bee has merged",
+			"so after the last bee has merged, run the project's post-merge check once: `"+check+"`; run the full suite only when the user asks for it", 1)
 	}
 	return policy
 }

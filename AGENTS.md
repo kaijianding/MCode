@@ -8,7 +8,7 @@
 2. **设计取向**：像 Linear 官网或 Apple Notes 一样，目的、架构、设计、实现都简单。不加标语、辅助说明和次要标签，让布局自己说明；界面要靠说明文字才看得懂，就改布局。每个决定都要同时改善 UX、DX 和 AX，且不破坏现有功能。
 3. **约束须有证据**：没有证据（明确需求、真实报告、真实日志或事故、可复现的真实失败）时，不加臆想的场景、限制、防护、路径、测试或验收标准。本文件的要求、信任边界校验、防止数据丢失的错误处理、安全，以及覆盖本次改动行为的测试不在此限。
 4. **Git**：不得自行 `git push` 或修改远程分支；只在当前工作副本内改动。
-5. **命令与后台任务**：远程、网络与大范围遍历命令必须设超时或限定范围（如 `go test -timeout 60s`、`perl -e 'alarm 10; exec @ARGV' <命令>`、`ssh -o ConnectTimeout=5`、`find -maxdepth`；macOS 没有 `timeout`）。不再需要的后台任务立即用当前 provider 的终止工具结束（如 agy 的 `manage_task` kill、Claude 的 `KillShell` / `TaskStop`），结束回合前确认没有遗留。全量检查用 `bash scripts/check.sh`。
+5. **命令与后台任务**：远程、网络与大范围遍历命令必须设超时或限定范围（如 `go test -timeout 60s`、`perl -e 'alarm 10; exec @ARGV' <命令>`、`ssh -o ConnectTimeout=5`、`find -maxdepth`；macOS 没有 `timeout`）。不再需要的后台任务立即用当前 provider 的终止工具结束（如 agy 的 `manage_task` kill、Claude 的 `KillShell` / `TaskStop`），结束回合前确认没有遗留。日常检查用 `bash scripts/check.sh --changed`（复用测试缓存，web/ 无改动时跳过前端）；全量检查 `bash scripts/check.sh` 只在发版前或用户要求时跑。
 
 ## Go 与协议
 

@@ -592,3 +592,44 @@ func TestLeadPolicyDelegateToolWritesFirst(t *testing.T) {
 		}
 	}
 }
+
+func TestLeadPolicyWithCheck(t *testing.T) {
+	t.Parallel()
+	const customCheck = "bash scripts/check.sh --changed"
+	for _, plansOnly := range []bool{false, true} {
+		for _, mode := range []string{"off", "ai", "human"} {
+			t.Run(fmt.Sprintf("plansOnly=%v/review=%s", plansOnly, mode), func(t *testing.T) {
+				t.Parallel()
+				baseline := LeadPolicy(plansOnly, mode, false)
+				for _, empty := range []string{"", "   \t\n"} {
+					if got := LeadPolicyWithCheck(plansOnly, mode, false, empty); got != baseline {
+						t.Fatalf("check=%q 时输出应与 LeadPolicy 完全相等:\ngot:\n%s\nwant:\n%s", empty, got, baseline)
+					}
+				}
+
+				got := LeadPolicyWithCheck(plansOnly, mode, false, "  "+customCheck+" ")
+				if cnt := strings.Count(got, customCheck); cnt != 1 {
+					t.Fatalf("check 非空时命令应只出现 1 次，实际 %d 次:\n%s", cnt, got)
+				}
+				if !strings.Contains(got, "`"+customCheck+"`") {
+					t.Fatalf("check 非空时命令应用反引号包住:\n%s", got)
+				}
+				if !strings.Contains(got, "post-merge check") {
+					t.Fatalf("check 非空时应包含 post-merge check:\n%s", got)
+				}
+				if strings.Contains(got, "full checks") {
+					t.Fatalf("check 非空时不应包含 full checks:\n%s", got)
+				}
+				if strings.Contains(got, "your own full check") {
+					t.Fatalf("check 非空时不应包含 your own full check:\n%s", got)
+				}
+				if mode == "ai" && !strings.Contains(got, "run the project's post-merge check once, after the last bee has merged") {
+					t.Fatalf("reviewMode=ai 时应替换 ai 专属检查文案:\n%s", got)
+				}
+				if plansOnly && !strings.Contains(got, "(after the last bee has merged, run the project's post-merge check once)") {
+					t.Fatalf("plansOnly=true 时应替换只规划检查文案:\n%s", got)
+				}
+			})
+		}
+	}
+}
