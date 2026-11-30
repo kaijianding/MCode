@@ -2044,9 +2044,19 @@ func newThreadOptionsForProject(projectID string, provider string, providers []P
 			opts.Fast = last.Fast
 		}
 	}
-	// 编排开关与执行侧选择按场景沿用（项目场景读 last_swarm 且默认开，快速对话读 last_swarm_quick 且默认关）；
+	// 编排开关与执行侧选择按场景沿用（项目场景优先用项目记忆，缺失项退回 last_swarm 且默认开；快速对话读 last_swarm_quick 且默认关）；
 	// 执行侧模型已不可用时保持跟随主导。
 	swarm := loadLastSwarmSelectionForScene(isQuick)
+	if !isQuick {
+		if projSwarm, ok := loadProjectSwarmSelection(projectID); ok {
+			if projSwarm.Enabled != nil {
+				swarm.Enabled = projSwarm.Enabled
+			}
+			if projSwarm.Bees != nil {
+				swarm.Bees = projSwarm.Bees
+			}
+		}
+	}
 	if h := swarm.Bees; h != nil {
 		followsLead := h.Provider == "" && h.Model == ""
 		switch {

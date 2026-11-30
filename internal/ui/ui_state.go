@@ -340,6 +340,8 @@ type ProjectModelSelection struct {
 	Model    string `json:"model,omitempty"`
 	Effort   string `json:"effort,omitempty"`
 	Fast     bool   `json:"fast,omitempty"`
+	// nil 表示该项目没有编排记录，退回 last_swarm
+	Swarm *LastSwarmSelection `json:"swarm,omitempty"`
 }
 
 // LastSwarmSelection 记录 Swarm 开关与执行侧选择；两项分别记录，nil 表示该项从未设置过（沿用默认）。
@@ -1140,16 +1142,53 @@ func loadLastSwarmSelectionForScene(quick bool) LastSwarmSelection {
 	return *src
 }
 
-// rememberSwarmEnabled 按场景记录最近一次 Swarm 开关选择（projectID 为空表示快速对话）。
-func rememberSwarmEnabled(projectID string, on bool) {
-	updateLastSwarmSelection(strings.TrimSpace(projectID) == "", true, func(h *LastSwarmSelection) { h.Enabled = &on })
+// loadProjectSwarmSelection 读取某个项目记住的编排选择；没有记录时返回零值与 false。
+func loadProjectSwarmSelection(projectID string) (LastSwarmSelection, bool) {
+	lastModelSelectionMu.Lock()
+	defer lastModelSelectionMu.Unlock()
+	ensureLastSelectionLoadedLocked()
+	sel, ok := projectModelCache[projectSelectionKey(projectID)]
+	if !ok || sel.Swarm == nil {
+		return LastSwarmSelection{}, false
+	}
+	return *sel.Swarm, true
 }
 
-// rememberSwarmBees 按场景记录最近一次执行侧选择（projectID 为空表示快速对话；provider/model 为空表示跟随主导）。
+// rememberSwarmEnabled 按场景记录最近一次 Swarm 开关选择（projectID 为空表示快速对话）；
+// 非空项目同时写入该项目记录，只更新开关字段。
+func rememberSwarmEnabled(projectID string, on bool) {
+	trimmed := strings.TrimSpace(projectID)
+	updateLastSwarmSelection(trimmed == "", true, func(h *LastSwarmSelection) { h.Enabled = &on })
+	if trimmed != "" {
+		updateProjectModelSelection(trimmed, func(p *ProjectModelSelection) {
+			s := LastSwarmSelection{}
+			if p.Swarm != nil {
+				s = *p.Swarm
+			}
+			v := on
+			s.Enabled = &v
+			p.Swarm = &s
+		})
+	}
+}
+
+// rememberSwarmBees 按场景记录最近一次执行侧选择（projectID 为空表示快速对话；provider/model 为空表示跟随主导）；
+// 非空项目同时写入该项目记录，只更新执行侧字段。
 func rememberSwarmBees(projectID, provider, model, effort string) {
-	updateLastSwarmSelection(strings.TrimSpace(projectID) == "", false, func(h *LastSwarmSelection) {
+	trimmed := strings.TrimSpace(projectID)
+	updateLastSwarmSelection(trimmed == "", false, func(h *LastSwarmSelection) {
 		h.Bees = &ModelSelection{Provider: provider, Model: model, Effort: effort}
 	})
+	if trimmed != "" {
+		updateProjectModelSelection(trimmed, func(p *ProjectModelSelection) {
+			s := LastSwarmSelection{}
+			if p.Swarm != nil {
+				s = *p.Swarm
+			}
+			s.Bees = &ModelSelection{Provider: provider, Model: model, Effort: effort}
+			p.Swarm = &s
+		})
+	}
 }
 
 // updateLastSwarmSelection 更新内存中的 Swarm 记录并按场景与字段标脏：quick 区分快速对话与项目场景，
