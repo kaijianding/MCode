@@ -1,6 +1,12 @@
 package mcodeui
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"image"
+	"image/color"
+	"image/png"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,7 +23,10 @@ func TestComposerDraftsSaveLoadRoundTrip(t *testing.T) {
 	t.Cleanup(waitUIStateWrites)
 	testenv.TempHome(t)
 
-	want := map[string]string{"t1": "草稿A", "": "新会话草稿"}
+	want := map[string]composerDraftRecord{
+		"t1": {Text: "草稿A"},
+		"":   {Text: "新会话草稿"},
+	}
 	if err := saveComposerDrafts(want); err != nil {
 		t.Fatalf("saveComposerDrafts failed: %v", err)
 	}
@@ -30,12 +39,12 @@ func TestComposerDraftsSaveLoadRoundTrip(t *testing.T) {
 		t.Fatalf(`磁盘结构应为 {"drafts": {id: {"text": ...}}}, got %s`, raw)
 	}
 	got := loadComposerDrafts()
-	if len(got) != len(want) || got["t1"] != "草稿A" || got[""] != "新会话草稿" {
+	if len(got) != len(want) || got["t1"].Text != "草稿A" || got[""].Text != "新会话草稿" {
 		t.Fatalf("loadComposerDrafts = %+v, want %+v", got, want)
 	}
 
 	// 清空草稿也要写出文件（而不是删文件）
-	if err := saveComposerDrafts(map[string]string{}); err != nil {
+	if err := saveComposerDrafts(map[string]composerDraftRecord{}); err != nil {
 		t.Fatalf("saveComposerDrafts(empty) failed: %v", err)
 	}
 	if _, err := os.Stat(path); err != nil {
@@ -225,7 +234,7 @@ func TestComposerDraftPersistWhenEnabled(t *testing.T) {
 
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		if got := loadComposerDrafts(); got["t7"] == "持久化草稿" {
+		if got := loadComposerDrafts(); got["t7"].Text == "持久化草稿" {
 			return
 		}
 		time.Sleep(10 * time.Millisecond)
@@ -248,7 +257,203 @@ func TestComposerDraftFlushOnClose(t *testing.T) {
 
 	s.close()
 
-	if got := loadComposerDrafts(); got["t9"] != "关闭前草稿" {
+	if got := loadComposerDrafts(); got["t9"].Text != "关闭前草稿" {
 		t.Fatalf("关窗应同步落盘当前会话草稿, got %+v", got)
 	}
+}
+
+func makeDraftTestPNG(t *testing.T) []byte {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, 2, 2))
+	img.Set(0, 0, color.RGBA{R: 255, A: 255})
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatalf("png.Encode failed: %v", err)
+	}
+	return buf.Bytes()
+}
+
+func sha256Hex(data []byte) string {
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
+
+// TestComposerDraftAttachmentsSurviveRestart 验证草稿附件跨重启持久化、重上传、blob 清理与旧格式兼容。
+func TestComposerDraftAttachmentsSurviveRestart(t *testing.T) {
+	t.Run("TextAndAttachmentsRoundTripAndPrune", func(t *testing.T) {
+		dataDir := settingsTestDir(t)
+		t.Setenv("MCODE_DATA", dataDir)
+		t.Cleanup(waitUIStateWrites)
+		testenv.TempHome(t)
+
+		textBytes := []byte("pasted plain text draft")
+		pngBytes := makeDraftTestPNG(t)
+
+		s1 := newChatState(NewFakeClient())
+		WithUIStatePersistence()(s1)
+		t.Cleanup(s1.close)
+
+		s1.mu.Lock()
+		s1.selectedThreadID = "t-restart"
+		s1.draft = "草稿正文"
+		s1.attachments = []composerAttachment{
+			{
+				LocalID:     "loc-txt",
+				ID:          "old-up-txt",
+				Name:        "pasted.txt",
+				MimeType:    "text/plain",
+				Size:        len(textBytes),
+				RetryData:   textBytes,
+				ContextKind: contextKindText,
+				PreviewText: string(textBytes),
+			},
+			{
+				LocalID:   "loc-png",
+				ID:        "old-up-png",
+				Name:      "shot.png",
+				MimeType:  "image/png",
+				Size:      len(pngBytes),
+				Thumb:     attachmentThumbnail("image/png", pngBytes),
+				Data:      pngBytes,
+				RetryData: pngBytes,
+			},
+		}
+		s1.mu.Unlock()
+		s1.flushComposerDrafts()
+
+		blobDir := filepath.Join(dataDir, composerDraftAttachmentsDirName)
+		txtBlob := filepath.Join(blobDir, sha256Hex(textBytes))
+		pngBlob := filepath.Join(blobDir, sha256Hex(pngBytes))
+		if _, err := os.Stat(txtBlob); err != nil {
+			t.Fatalf("expected text blob %s: %v", txtBlob, err)
+		}
+		if _, err := os.Stat(pngBlob); err != nil {
+			t.Fatalf("expected png blob %s: %v", pngBlob, err)
+		}
+
+		fake2 := NewFakeClient()
+		s2 := newChatState(fake2)
+		WithUIStatePersistence()(s2)
+		t.Cleanup(s2.close)
+		applyComposerDrafts(s2, loadComposerDrafts())
+
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			s2.mu.Lock()
+			atts := s2.drafts["t-restart"].Attachments
+			ready := len(atts) == 2 && !atts[0].Uploading && !atts[1].Uploading && atts[0].ID != "" && atts[1].ID != ""
+			s2.mu.Unlock()
+			if ready {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+
+		s2.mu.Lock()
+		restored := s2.drafts["t-restart"]
+		s2.mu.Unlock()
+		if restored.Text != "草稿正文" {
+			t.Fatalf("restored text = %q, want %q", restored.Text, "草稿正文")
+		}
+		if len(restored.Attachments) != 2 {
+			t.Fatalf("restored attachments len = %d, want 2", len(restored.Attachments))
+		}
+		attTxt := restored.Attachments[0]
+		if attTxt.Name != "pasted.txt" || attTxt.MimeType != "text/plain" || attTxt.Size != len(textBytes) || !bytes.Equal(attTxt.RetryData, textBytes) {
+			t.Fatalf("restored text attachment mismatch: %+v", attTxt)
+		}
+		if attTxt.ID == "" || attTxt.ID == "old-up-txt" || attTxt.Uploading {
+			t.Fatalf("text attachment should re-upload to a fresh ID, got ID=%q uploading=%v", attTxt.ID, attTxt.Uploading)
+		}
+		attPNG := restored.Attachments[1]
+		if attPNG.Name != "shot.png" || attPNG.MimeType != "image/png" || attPNG.Size != len(pngBytes) || !bytes.Equal(attPNG.RetryData, pngBytes) || !bytes.Equal(attPNG.Data, pngBytes) {
+			t.Fatalf("restored png attachment mismatch: %+v", attPNG)
+		}
+		if attPNG.Thumb == nil {
+			t.Fatal("restored png Thumb should not be nil")
+		}
+		if attPNG.ID == "" || attPNG.ID == "old-up-png" || attPNG.Uploading {
+			t.Fatalf("png attachment should re-upload to a fresh ID, got ID=%q uploading=%v", attPNG.ID, attPNG.Uploading)
+		}
+
+		// 删除附件并重新落盘后，孤立的 blob 文件应被清理。
+		s2.selectThread("t-restart")
+		s2.clearContextDrafts()
+		s2.flushComposerDrafts()
+		entries, err := os.ReadDir(blobDir)
+		if err != nil && !os.IsNotExist(err) {
+			t.Fatalf("ReadDir(%s) failed: %v", blobDir, err)
+		}
+		if len(entries) != 0 {
+			t.Fatalf("expected orphaned blobs pruned, remaining=%d", len(entries))
+		}
+	})
+
+	t.Run("AttachmentOnlyDraftSurvives", func(t *testing.T) {
+		dataDir := settingsTestDir(t)
+		t.Setenv("MCODE_DATA", dataDir)
+		t.Cleanup(waitUIStateWrites)
+		testenv.TempHome(t)
+
+		payload := []byte("attachment without text")
+		s1 := newChatState(NewFakeClient())
+		WithUIStatePersistence()(s1)
+		t.Cleanup(s1.close)
+
+		s1.mu.Lock()
+		s1.selectedThreadID = "t-only-att"
+		s1.draft = ""
+		s1.attachments = []composerAttachment{{
+			LocalID:   "loc-only",
+			ID:        "up-only",
+			Name:      "only.txt",
+			MimeType:  "text/plain",
+			Size:      len(payload),
+			RetryData: payload,
+		}}
+		s1.mu.Unlock()
+		s1.flushComposerDrafts()
+
+		s2 := newChatState(nil)
+		WithUIStatePersistence()(s2)
+		t.Cleanup(s2.close)
+		applyComposerDrafts(s2, loadComposerDrafts())
+
+		s2.mu.Lock()
+		d := s2.drafts["t-only-att"]
+		s2.mu.Unlock()
+		if d.Text != "" || len(d.Attachments) != 1 {
+			t.Fatalf("attachment-only draft not restored: %+v", d)
+		}
+		if d.Attachments[0].Name != "only.txt" || !bytes.Equal(d.Attachments[0].RetryData, payload) {
+			t.Fatalf("attachment-only payload mismatch: %+v", d.Attachments[0])
+		}
+	})
+
+	t.Run("LegacyTextOnlyJSONLoads", func(t *testing.T) {
+		dataDir := settingsTestDir(t)
+		t.Setenv("MCODE_DATA", dataDir)
+		t.Cleanup(waitUIStateWrites)
+		testenv.TempHome(t)
+
+		legacy := `{"drafts":{"t-legacy":{"text":"旧格式文本草稿"}}}`
+		if err := os.WriteFile(filepath.Join(dataDir, composerDraftsFileName), []byte(legacy), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		loaded := loadComposerDrafts()
+		if loaded["t-legacy"].Text != "旧格式文本草稿" || len(loaded["t-legacy"].Attachments) != 0 {
+			t.Fatalf("legacy load = %+v", loaded)
+		}
+
+		s := newChatState(nil)
+		t.Cleanup(s.close)
+		applyComposerDrafts(s, loaded)
+		s.mu.Lock()
+		got := s.drafts["t-legacy"]
+		s.mu.Unlock()
+		if got.Text != "旧格式文本草稿" || len(got.Attachments) != 0 {
+			t.Fatalf("legacy apply = %+v", got)
+		}
+	})
 }

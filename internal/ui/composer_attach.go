@@ -106,7 +106,7 @@ type composerAttachment struct {
 	// Progress 是上传进度（0~1）。上传走单次 RPC，客户端拿不到中间进度，因此生产环境通常为 0：
 	// 0 表示进度未知，卡片显示不定进度；大于 0 时显示百分比。
 	Progress float32
-	// RetryData 保存尚未上传成功的原始字节，仅用于失败后重试上传；成功后清空以释放内存。
+	// RetryData 保存原始字节，用于重试上传和草稿跨重启落盘。
 	RetryData []byte
 	// Thumb 是图片附件的缩略图位图，用于在胶囊左侧显示 48×48 预览；非图片或解码失败时为 nil。
 	Thumb *ui.Bitmap
@@ -485,7 +485,6 @@ func (s *chatState) uploadAttachmentTaskGen(locID, attName, attMime string, attD
 			} else {
 				atts[i].Err = ""
 				atts[i].ID = res.ID
-				atts[i].RetryData = nil
 			}
 			break
 		}

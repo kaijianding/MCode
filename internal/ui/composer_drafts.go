@@ -1,6 +1,8 @@
 package mcodeui
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"os"
@@ -12,12 +14,15 @@ import (
 	"mcode/internal/fsutil"
 )
 
-// 草稿按会话隔离并在重启后恢复文本。
-// 内存中每个会话的草稿包含文本与附件；附件依赖后端上传 ID，只在本进程内保留，
-// 磁盘格式（composer-drafts.json）只记录文本。
+// 草稿按会话隔离并在重启后恢复文本与附件。
+// 磁盘格式（composer-drafts.json）记录文本与附件元数据；附件原始字节以内容寻址写入
+// composer-draft-attachments/ 子目录，重启恢复时再重新上传获取新的后端附件 ID。
 
 // composerDraftsFileName 是草稿文件名，保存在 mcode 数据目录（默认 ~/.mcode）下。
 const composerDraftsFileName = "composer-drafts.json"
+
+// composerDraftAttachmentsDirName 是草稿附件字节内容寻址目录，位于 mcode 数据目录下。
+const composerDraftAttachmentsDirName = "composer-draft-attachments"
 
 // composerDraftSaveDebounce 是草稿落盘防抖时长：连续输入只在停顿后写一次盘。
 var composerDraftSaveDebounce = time.Second
@@ -29,13 +34,26 @@ var composerDraftsWriteMu sync.Mutex
 // composerDraft 是单个会话的草稿内存态；threadID 为空字符串表示新会话页。
 type composerDraft struct {
 	Text        string
-	Attachments []composerAttachment // 已上传附件及待完成的上下文引用，仅内存保留，不落盘
+	Attachments []composerAttachment // 已上传附件及待完成的上下文引用；落盘时写元数据与内容寻址字节
 	Snippets    []composerSnippet    // 长文本粘贴卡片；落盘时并入 Text，重启后以原文回到输入框
 }
 
-// composerDraftRecord 是单条草稿的磁盘格式，只持久化文本。
+// composerDraftAttachmentRecord 是单条草稿附件的磁盘元数据，原始字节通过 Blob 内容寻址存放。
+type composerDraftAttachmentRecord struct {
+	Name         string            `json:"name"`
+	MimeType     string            `json:"mime_type"`
+	Size         int               `json:"size"`
+	ContextKind  string            `json:"context_kind,omitempty"`
+	SourcePath   string            `json:"source_path,omitempty"`
+	InspectorRef *inspectorFileRef `json:"inspector_ref,omitempty"`
+	Blob         string            `json:"blob"`
+	data         []byte            // 锁内快照仅保留引用，锁外算 sha256 与写盘
+}
+
+// composerDraftRecord 是单条草稿的磁盘格式。
 type composerDraftRecord struct {
-	Text string `json:"text"`
+	Text        string                          `json:"text"`
+	Attachments []composerDraftAttachmentRecord `json:"attachments,omitempty"`
 }
 
 // composerDraftsFile 是 composer-drafts.json 的顶层结构。
@@ -52,9 +70,18 @@ func composerDraftsPath() string {
 	return filepath.Join(dir, composerDraftsFileName)
 }
 
+// composerDraftAttachmentsDir 返回草稿附件内容寻址目录路径；找不到数据目录时返回空字符串。
+func composerDraftAttachmentsDir() string {
+	dir := resolveDataDirFallback()
+	if dir == "" {
+		return ""
+	}
+	return filepath.Join(dir, composerDraftAttachmentsDirName)
+}
+
 // loadComposerDrafts 读取草稿文件；文件缺失或损坏时返回空 map。
-func loadComposerDrafts() map[string]string {
-	drafts := make(map[string]string)
+func loadComposerDrafts() map[string]composerDraftRecord {
+	drafts := make(map[string]composerDraftRecord)
 	path := composerDraftsPath()
 	if path == "" {
 		return drafts
@@ -67,51 +94,184 @@ func loadComposerDrafts() map[string]string {
 	if err := json.Unmarshal(data, &parsed); err != nil {
 		return drafts
 	}
-	for id, rec := range parsed.Drafts {
-		drafts[id] = rec.Text
+	if parsed.Drafts == nil {
+		return drafts
 	}
-	return drafts
+	return parsed.Drafts
 }
 
-// saveComposerDrafts 写入草稿文件：先写同目录临时文件，再重命名覆盖，避免半截文件。
-// map 为空时同样写出（{"drafts":{}}），保证"清空草稿"这一动作也落盘。
-func saveComposerDrafts(m map[string]string) error {
+// saveComposerDrafts 写入草稿文件与内容寻址附件字节：先写 blob 与同目录临时文件，再重命名覆盖，
+// 最后清理不再被任何草稿引用的孤立 blob 文件。map 为空时同样写出（{"drafts":{}}）。
+func saveComposerDrafts(m map[string]composerDraftRecord) error {
 	path := composerDraftsPath()
 	if path == "" {
 		return errors.New("未找到 mcode 数据目录")
 	}
+	dir := filepath.Dir(path)
+	blobDir := filepath.Join(dir, composerDraftAttachmentsDirName)
 	file := composerDraftsFile{Drafts: make(map[string]composerDraftRecord, len(m))}
-	for id, text := range m {
-		file.Drafts[id] = composerDraftRecord{Text: text}
+	usedBlobs := make(map[string]bool)
+	blobDirReady := false
+
+	for id, rec := range m {
+		recCopy := composerDraftRecord{Text: rec.Text}
+		if len(rec.Attachments) > 0 {
+			atts := make([]composerDraftAttachmentRecord, 0, len(rec.Attachments))
+			for _, att := range rec.Attachments {
+				if len(att.data) > 0 {
+					if !blobDirReady {
+						if err := os.MkdirAll(blobDir, 0o700); err != nil {
+							return err
+						}
+						blobDirReady = true
+					}
+					sum := sha256.Sum256(att.data)
+					blobName := hex.EncodeToString(sum[:])
+					blobPath := filepath.Join(blobDir, blobName)
+					if _, err := os.Stat(blobPath); err != nil {
+						if err := fsutil.WriteFileAtomic(blobPath, att.data, 0o600); err != nil {
+							return err
+						}
+					}
+					att.Blob = blobName
+					att.data = nil
+				} else if att.Blob == "" {
+					continue
+				}
+				usedBlobs[att.Blob] = true
+				atts = append(atts, att)
+			}
+			recCopy.Attachments = atts
+		}
+		file.Drafts[id] = recCopy
 	}
+
 	data, err := json.MarshalIndent(file, "", "  ")
 	if err != nil {
 		return err
 	}
-	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	return fsutil.WriteFileAtomic(path, data, 0o600)
+	if err := fsutil.WriteFileAtomic(path, data, 0o600); err != nil {
+		return err
+	}
+	pruneComposerDraftAttachmentBlobs(blobDir, usedBlobs)
+	return nil
 }
 
-// applyComposerDrafts 把持久化的草稿文本填入 state（仅文本，附件不落盘），窗口构建时调用一次。
-func applyComposerDrafts(s *chatState, drafts map[string]string) {
-	if s == nil {
+// pruneComposerDraftAttachmentBlobs 删除不再被任何草稿引用的内容寻址附件文件。
+func pruneComposerDraftAttachmentBlobs(blobDir string, usedBlobs map[string]bool) {
+	entries, err := os.ReadDir(blobDir)
+	if err != nil {
 		return
 	}
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		if !usedBlobs[name] {
+			_ = os.Remove(filepath.Join(blobDir, name))
+		}
+	}
+}
+
+type restoredDraftAttachment struct {
+	att        composerAttachment
+	data       []byte
+	uploadName string
+	tokens     int
+}
+
+// applyComposerDrafts 把持久化的草稿文本与附件填入 state，窗口构建时调用一次。
+// 恢复的附件在释放锁后重新发起上传，避免复用重启前已失效的后端附件 ID。
+func applyComposerDrafts(s *chatState, drafts map[string]composerDraftRecord) {
+	if s == nil || len(drafts) == 0 {
+		return
+	}
+	blobDir := composerDraftAttachmentsDir()
+	restoredByThread := make(map[string][]restoredDraftAttachment)
+	for id, rec := range drafts {
+		if len(rec.Attachments) == 0 || blobDir == "" {
+			continue
+		}
+		var list []restoredDraftAttachment
+		for _, attRec := range rec.Attachments {
+			if attRec.Blob == "" || filepath.Base(attRec.Blob) != attRec.Blob || attRec.Blob == "." || attRec.Blob == ".." {
+				continue
+			}
+			data, err := os.ReadFile(filepath.Join(blobDir, attRec.Blob))
+			if err != nil || len(data) == 0 {
+				continue
+			}
+			var refCopy *inspectorFileRef
+			if attRec.InspectorRef != nil {
+				c := *attRec.InspectorRef
+				refCopy = &c
+			}
+			localID := nextLocalAttachmentID()
+			mime := attRec.MimeType
+			att := composerAttachment{
+				InspectorRef: refCopy,
+				LocalID:      localID,
+				Name:         attRec.Name,
+				MimeType:     mime,
+				Size:         len(data),
+				Uploading:    true,
+				Thumb:        attachmentThumbnail(mime, data),
+				Data:         attachmentPreviewData(mime, data),
+				RetryData:    data,
+				ContextKind:  attRec.ContextKind,
+				PreviewText:  snapshotAttachmentPreviewText(attRec.Name, mime, data, refCopy),
+				SourcePath:   attRec.SourcePath,
+			}
+			list = append(list, restoredDraftAttachment{
+				att:        att,
+				data:       data,
+				uploadName: att.uploadName(),
+				tokens:     estimateAttachmentTokens(mime, data, len(data)),
+			})
+		}
+		if len(list) > 0 {
+			restoredByThread[id] = list
+		}
+	}
+
+	var uploads []restoredDraftAttachment
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	hasClient := s.client != nil
 	if s.drafts == nil {
 		s.drafts = make(map[string]composerDraft)
 	}
-	for id, text := range drafts {
-		if strings.TrimSpace(text) == "" {
+	for id, rec := range drafts {
+		restored := restoredByThread[id]
+		if strings.TrimSpace(rec.Text) == "" && len(restored) == 0 {
 			continue
 		}
 		entry := s.drafts[id]
-		entry.Text = text
+		entry.Text = rec.Text
+		if len(restored) > 0 {
+			atts := make([]composerAttachment, 0, len(restored))
+			for _, item := range restored {
+				att := item.att
+				if !hasClient {
+					att.Uploading = false
+				}
+				atts = append(atts, att)
+				attachmentTokenCache.Store(att.LocalID, item.tokens)
+				if hasClient {
+					uploads = append(uploads, item)
+				}
+			}
+			entry.Attachments = atts
+		}
 		s.drafts[id] = entry
+	}
+	s.mu.Unlock()
+
+	for _, item := range uploads {
+		s.startAttachmentUpload(item.att.LocalID, item.uploadName, item.att.MimeType, item.data)
 	}
 }
 
@@ -154,17 +314,48 @@ func (s *chatState) clearDraftLocked(threadID string) {
 	delete(s.drafts, threadID)
 }
 
-// snapshotDraftTextsLocked 拷贝草稿文本表用于落盘，粘贴卡片并入文本：重启后卡片没了，原文还在。
-// 调用方需持有 s.mu。
-func (s *chatState) snapshotDraftTextsLocked() map[string]string {
-	m := make(map[string]string, len(s.drafts))
+// snapshotDraftRecordsLocked 拷贝草稿文本与附件元数据及字节切片引用用于落盘，粘贴卡片并入文本。
+// 实际 sha256 计算与写文件在锁外进行。调用方需持有 s.mu。
+func (s *chatState) snapshotDraftRecordsLocked() map[string]composerDraftRecord {
+	m := make(map[string]composerDraftRecord, len(s.drafts))
 	for id, d := range s.drafts {
-		m[id] = composeWithSnippets(d.Text, d.Snippets)
+		text := composeWithSnippets(d.Text, d.Snippets)
+		var atts []composerDraftAttachmentRecord
+		for _, att := range d.Attachments {
+			raw := att.RetryData
+			if len(raw) == 0 {
+				raw = att.Data
+			}
+			if len(raw) == 0 {
+				continue
+			}
+			var refCopy *inspectorFileRef
+			if att.InspectorRef != nil {
+				c := *att.InspectorRef
+				refCopy = &c
+			}
+			atts = append(atts, composerDraftAttachmentRecord{
+				Name:         att.Name,
+				MimeType:     att.MimeType,
+				Size:         att.Size,
+				ContextKind:  att.ContextKind,
+				SourcePath:   att.SourcePath,
+				InspectorRef: refCopy,
+				data:         raw,
+			})
+		}
+		if strings.TrimSpace(text) == "" && len(atts) == 0 {
+			continue
+		}
+		m[id] = composerDraftRecord{
+			Text:        text,
+			Attachments: atts,
+		}
 	}
 	return m
 }
 
-// persistDraftsAsync 把草稿文本写入磁盘（写盘在后台 goroutine）；未开启界面状态持久化时不写盘。
+// persistDraftsAsync 把草稿写入磁盘（写盘在后台 goroutine）；未开启界面状态持久化时不写盘。
 // 内部自行加锁，调用方不得持锁调用。
 func (s *chatState) persistDraftsAsync() {
 	if s == nil || !uiStatePersistenceEnabled(s) {
@@ -174,15 +365,15 @@ func (s *chatState) persistDraftsAsync() {
 		composerDraftsWriteMu.Lock()
 		defer composerDraftsWriteMu.Unlock()
 		s.mu.Lock()
-		texts := s.snapshotDraftTextsLocked()
+		records := s.snapshotDraftRecordsLocked()
 		s.mu.Unlock()
-		if err := saveComposerDrafts(texts); err != nil {
+		if err := saveComposerDrafts(records); err != nil {
 			s.setToast("保存草稿失败: " + err.Error())
 		}
 	}()
 }
 
-// flushComposerDrafts 在窗口关闭时同步保存草稿：把当前输入框文本写回草稿表后落盘（非 goroutine）。
+// flushComposerDrafts 在窗口关闭时同步保存草稿：把当前输入框文本与附件写回草稿表后落盘（非 goroutine）。
 // 只在开启界面状态持久化的窗口生效。
 func (s *chatState) flushComposerDrafts() {
 	if s == nil || !uiStatePersistenceEnabled(s) {
@@ -204,9 +395,9 @@ func (s *chatState) flushComposerDrafts() {
 	composerDraftsWriteMu.Lock()
 	defer composerDraftsWriteMu.Unlock()
 	s.mu.Lock()
-	texts := s.snapshotDraftTextsLocked()
+	records := s.snapshotDraftRecordsLocked()
 	s.mu.Unlock()
-	_ = saveComposerDrafts(texts)
+	_ = saveComposerDrafts(records)
 }
 
 // noteComposerDraft 记录输入框文本（UI 帧调用）：更新对应会话草稿的文本并保留其附件，

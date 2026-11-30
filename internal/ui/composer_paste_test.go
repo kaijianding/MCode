@@ -125,9 +125,9 @@ func TestSnippetDraftLifecycle(t *testing.T) {
 		t.Fatalf("只有卡片的草稿也应保留并深拷贝，got %+v", d.Snippets)
 	}
 	s.stashDraftLocked("t2", "正文", nil, []composerSnippet{{ID: 8, Text: "附带"}})
-	texts := s.snapshotDraftTextsLocked()
-	if texts["t1"] != "粘贴原文" || texts["t2"] != "正文\n\n附带" {
-		t.Fatalf("落盘文本 = %+v", texts)
+	records := s.snapshotDraftRecordsLocked()
+	if records["t1"].Text != "粘贴原文" || records["t2"].Text != "正文\n\n附带" {
+		t.Fatalf("落盘文本 = %+v", records)
 	}
 }
 

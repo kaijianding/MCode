@@ -56,7 +56,7 @@ func buildRoot(client Client, opts ...Option) (*chatState, func(c *ui.Context)) 
 	// 避免多窗口与测试通过共享数据目录互相污染。
 	if uiStatePersistenceEnabled(state) {
 		applyUIState(state, loadUIState())
-		// 恢复各会话草稿（仅文本），首次选中会话时回填输入框。
+		// 恢复各会话草稿（含附件），首次选中会话时回填输入框。
 		applyComposerDrafts(state, loadComposerDrafts())
 	}
 	type scriptResult struct {
