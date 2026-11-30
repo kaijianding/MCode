@@ -57,12 +57,33 @@ type gitBranchPopupState struct {
 
 var gitBranchPopups sync.Map
 
-func branchPopoverFor(s *chatState, id string) *gitBranchPopupState {
-	v, _ := gitBranchPopups.LoadOrStore(struct {
+func branchPopoverKey(s *chatState, id string) any {
+	return struct {
 		s  *chatState
 		id string
-	}{s, id}, &gitBranchPopupState{tab: branchTabLocal})
+	}{s, id}
+}
+
+func branchPopoverFor(s *chatState, id string) *gitBranchPopupState {
+	v, _ := gitBranchPopups.LoadOrStore(branchPopoverKey(s, id), &gitBranchPopupState{tab: branchTabLocal})
 	return v.(*gitBranchPopupState)
+}
+
+func reloadBranchPopoverIfLoaded(s *chatState, id string) {
+	if s == nil || id == "" {
+		return
+	}
+	v, ok := gitBranchPopups.Load(branchPopoverKey(s, id))
+	if !ok {
+		return
+	}
+	p := v.(*gitBranchPopupState)
+	p.mu.Lock()
+	loaded := p.loaded
+	p.mu.Unlock()
+	if loaded {
+		loadBranchPopover(s, id, p)
+	}
 }
 
 func loadBranchPopover(s *chatState, id string, p *gitBranchPopupState) {
@@ -249,7 +270,7 @@ func renderGitBranchPopoverBody(c *ui.Context, s *chatState, threadID string, wi
 				if toast != "" {
 					s.setToast(toast)
 				}
-				s.loadGitState(threadID)
+				s.gitChanged(threadID)
 				if !closeOnSuccess {
 					loadBranchPopover(s, threadID, p)
 				}
@@ -1133,7 +1154,7 @@ func renderGitBranchConfirmDialog(c *ui.Context, s *chatState, threadID string) 
 					s.setToast("删除失败: " + err.Error())
 				} else {
 					s.setToast("已删除 " + name)
-					s.loadGitState(threadID)
+					s.gitChanged(threadID)
 					loadBranchPopover(s, threadID, p)
 				}
 				s.invalidate()

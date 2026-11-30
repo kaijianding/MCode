@@ -1050,7 +1050,7 @@ func (h *gitHistoryState) write(ps *gitPaneState, client gitHistoryClient, workt
 			ps.fail(err)
 		} else {
 			ps.owner.setToast(toast)
-			ps.requestRefresh()
+			ps.owner.gitChanged(ps.threadID)
 		}
 		gitHistoryInvalidate(ps)
 	}()

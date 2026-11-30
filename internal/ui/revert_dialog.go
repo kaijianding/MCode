@@ -153,6 +153,7 @@ func (s *chatState) confirmRevert() {
 			// 复用会话切换路径重新加载历史消息
 			s.selectThread(tid)
 		}
+		s.gitChanged(tid)
 	}()
 }
 

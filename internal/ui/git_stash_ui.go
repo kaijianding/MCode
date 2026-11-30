@@ -193,7 +193,7 @@ func (f *gitStashDialog) runStashOp(name, doneToast string, op func(ctx context.
 			if doneToast != "" {
 				f.s.setToast(doneToast)
 			}
-			f.s.loadGitState(f.threadID)
+			f.s.gitChanged(f.threadID)
 		}
 		st.mu.Lock()
 		if seq != st.seq || !st.open {

@@ -384,7 +384,8 @@ func startComposerPRMergeFlow(s *chatState, threadID string, number int, method,
 			entry.completedSteps[step.key] = true
 		}
 		composerPRBarMu.Unlock()
-		s.invalidate()
+		s.gitChanged(threadID)
+		s.refreshGitPRList()
 	}()
 }
 

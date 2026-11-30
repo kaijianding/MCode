@@ -192,6 +192,7 @@ type SettingsState struct {
 	skills           []agentconf.Skill
 	mcpServers       []agentconf.MCPServer
 	agentConfLoading bool
+	agentConfReload  bool
 	agentConfErr     string
 	agentConfLoaded  bool
 	// agentConfProjectDir 是技能/MCP 列表扫描时用的项目目录：页面展示的条目与写盘目标都以它为准，

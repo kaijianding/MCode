@@ -88,7 +88,7 @@ func skillScanHome() string {
 	return home
 }
 
-// resetSkillCache 清空技能缓存，仅供测试在替换 scanSkills 后隔离用例。
+// resetSkillCache 清空技能缓存，在设置页改动技能后以及测试替换 scanSkills 时调用。
 func resetSkillCache() {
 	skillCache.mu.Lock()
 	skillCache.entries = make(map[string]*skillCacheEntry)

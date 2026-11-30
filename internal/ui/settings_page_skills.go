@@ -95,6 +95,9 @@ func runSkillOperation(st *SettingsState, operation func() (bool, error)) {
 		}
 		st.mu.Unlock()
 		if changed {
+			if err == nil {
+				resetSkillCache()
+			}
 			st.loadAgentConf(st.currentProjectDir())
 			if err != nil {
 				st.setAgentConfWriteErr(err.Error())
@@ -614,6 +617,7 @@ func setSkillsEnabled(st *SettingsState, list []agentconf.Skill, enabled bool) {
 	}
 
 	if len(changed) > 0 {
+		resetSkillCache()
 		st.mu.Lock()
 		for _, sk := range changed {
 			for idx := range st.skills {
@@ -640,6 +644,7 @@ func applySkillEnabled(st *SettingsState, sk agentconf.Skill, enabled bool) {
 		st.setAgentConfWriteErr("切换技能「" + sk.Name + "」失败：" + err.Error())
 		return
 	}
+	resetSkillCache()
 
 	st.mu.Lock()
 	for idx := range st.skills {

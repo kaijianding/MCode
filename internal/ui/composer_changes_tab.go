@@ -137,6 +137,27 @@ func releaseThreadChangeStats(s *chatState) {
 	threadChangeStatsMu.Unlock()
 }
 
+// invalidateThreadChangeStats 清零指定会话的改动统计缓存时间，下次渲染时触发重拉。
+func invalidateThreadChangeStats(s *chatState, threadID string) {
+	if s == nil || threadID == "" {
+		return
+	}
+	threadChangeStatsMu.Lock()
+	defer threadChangeStatsMu.Unlock()
+	st := threadChangeStatsStates[s]
+	if st == nil {
+		return
+	}
+	entry := st.byThread[threadID]
+	if entry == nil {
+		return
+	}
+	entry.loadedAt = time.Time{}
+	if entry.loading {
+		entry.dirty = true
+	}
+}
+
 // threadChangeStatsFor 返回指定会话的增删行统计缓存；未加载过或属于其它会话时 ok 为 false。
 func threadChangeStatsFor(s *chatState, threadID string) (add, del, files int, ok bool) {
 	if s == nil || threadID == "" {

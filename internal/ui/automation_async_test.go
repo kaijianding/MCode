@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -79,6 +80,7 @@ func TestAutomationRunNowAppliesQueuedResult(t *testing.T) {
 	for _, name := range []string{"success", "error", "passive", "selection", "project", "version", "request", "late-error"} {
 		t.Run(name, func(t *testing.T) {
 			client := NewFakeClient()
+			client.SetAutomations([]Automation{testAutomation("auto-1", "p1")})
 			if name == "passive" {
 				client.SetAutomationRunError(ErrAutomationSchedulerPassive)
 			} else if name == "error" || name == "late-error" {
@@ -162,5 +164,63 @@ func TestAutomationCopyDeleteSuccessToast(t *testing.T) {
 				t.Fatalf("提示: %q, 期望 %q", toast, want)
 			}
 		})
+	}
+}
+
+type blockingAutomationRunsClient struct {
+	*FakeClient
+	runsRelease chan struct{}
+	runs        []AutomationRun
+}
+
+func (c *blockingAutomationRunsClient) AutomationRuns(ctx context.Context, _ string, _ int) ([]AutomationRun, error) {
+	if c.runsRelease != nil {
+		select {
+		case <-c.runsRelease:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	return c.runs, nil
+}
+
+func TestAutomationListDeselectStopsRunsLoading(t *testing.T) {
+	runsRelease := make(chan struct{})
+	var releaseOnce sync.Once
+	release := func() {
+		releaseOnce.Do(func() {
+			close(runsRelease)
+		})
+	}
+	t.Cleanup(release)
+
+	client := &blockingAutomationRunsClient{
+		FakeClient:  NewFakeClient(),
+		runsRelease: runsRelease,
+		runs:        []AutomationRun{{ID: "run-1"}},
+	}
+	s := &chatState{client: client}
+	as := getAutomationState(s)
+	as.projectID, as.selectedID = "p1", "auto-1"
+
+	s.loadAutomationRuns("auto-1")
+	if !as.runsLoading {
+		t.Fatal("发起 loadAutomationRuns 后 runsLoading 应为 true")
+	}
+
+	// 在运行记录结果应用前，列表刷新返回不含 auto-1 的结果。
+	client.SetAutomations(nil)
+	s.loadAutomationList("p1", false)
+	waitAutomationRunsUpdate(t, s, func() bool { return !as.loading })
+
+	release()
+	waitAutomationRunsQueued(t, s)
+	s.applyWorkspaceUpdates()
+
+	if as.selectedID != "" || as.runsLoading {
+		t.Fatalf("列表清空选中项后状态异常: selectedID=%q runsLoading=%v", as.selectedID, as.runsLoading)
+	}
+	if len(as.runs) != 0 {
+		t.Fatalf("过期运行记录不应写入 runs: %+v", as.runs)
 	}
 }

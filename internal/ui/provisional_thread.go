@@ -179,6 +179,8 @@ func (s *chatState) finishRetainProvisional(threadID string, op *provisionalReta
 	if worktree {
 		if moveErr := s.client.MoveToWorktree(context.Background(), threadID, "", false); moveErr != nil {
 			s.setToast("Worktree 创建失败：" + moveErr.Error())
+		} else {
+			s.gitChanged(threadID)
 		}
 	}
 	close(op.done)

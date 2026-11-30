@@ -53,7 +53,7 @@ func (s *chatState) gitAutoFetch() bool {
 		if s.client.GitFetch(ctx, threadID) != nil || ctx.Err() != nil {
 			return
 		}
-		s.loadGitState(threadID)
+		s.gitChanged(threadID)
 	}()
 	return true
 }

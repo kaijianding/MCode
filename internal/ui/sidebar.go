@@ -2956,7 +2956,7 @@ func (s *chatState) scanWorktrees() {
 	}()
 }
 
-// cleanSafeWorktrees 清理安全的 Worktree，成功后重新扫描。
+// cleanSafeWorktrees 清理安全的 Worktree，成功后重新扫描并刷新当前会话的 Git 状态。
 func (s *chatState) cleanSafeWorktrees() {
 	ws := getWorktreeUIState(s)
 	ws.mu.Lock()
@@ -2980,6 +2980,14 @@ func (s *chatState) cleanSafeWorktrees() {
 		}
 		s.setToast(fmt.Sprintf("已清理 %d 个 Worktree", n))
 		s.scanWorktrees()
+		if n > 0 {
+			s.mu.Lock()
+			tid := s.selectedThreadID
+			s.mu.Unlock()
+			if tid != "" {
+				s.gitChanged(tid)
+			}
+		}
 	}()
 }
 
@@ -3044,6 +3052,7 @@ func (s *chatState) submitWorktreeMove() {
 		}
 		s.mu.Unlock()
 		s.refreshProjectThreads(ctx, projectID)
+		s.gitChanged(id)
 	}()
 }
 

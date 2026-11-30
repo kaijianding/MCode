@@ -1685,10 +1685,11 @@ func (s *chatState) triggerManualPushPR(leadThreadID string) {
 		chatHeaderMu.Unlock()
 		if err != nil {
 			s.setToast("推送并创建 PR/MR 失败: " + err.Error())
+			s.invalidate()
 		} else {
 			s.setToast("已推送并创建 PR/MR")
+			s.gitChanged(leadThreadID)
 		}
-		s.invalidate()
 	}()
 }
 

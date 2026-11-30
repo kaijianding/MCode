@@ -410,6 +410,17 @@ func confirmMCPServerDelete(st *SettingsState, opts agentconf.Options, srv agent
 	}
 	st.noteError("")
 	st.loadAgentConf(st.currentProjectDir())
+	key := mcp.EndpointKey(srv.Agent, srv.Scope, srv.Name)
+	st.mu.Lock()
+	openSheet := st.openSheet
+	st.mu.Unlock()
+	uiSt := getMCPUIState(st)
+	uiSt.mu.Lock()
+	selected := uiSt.selectedServer
+	uiSt.mu.Unlock()
+	if openSheet == "mcp-detail" && selected == key {
+		closeSettingsSheet(st)
+	}
 }
 
 // syncNewThreadDisabled 在 MCP 列表扫描完成后刷新「新会话默认停用」缓存。

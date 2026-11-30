@@ -656,7 +656,9 @@ func cliProviderListEntries(st *SettingsState, lib *modelsLibraryView) []provide
 				}
 				st.cfgMu.Unlock()
 				st.mu.Unlock()
-				st.save()
+				if st.save() {
+					refreshProviderCatalogAsync(st)
+				}
 			}
 		} else if hasSwitch {
 			entry.Toggle = func(enabled bool) { saveProviderRowEnabled(st, id, enabled) }
@@ -1809,6 +1811,7 @@ func (st *SettingsState) recheckProvidersOnFocus() {
 	}
 	st.mu.Unlock()
 	if recheck {
+		refreshProviderCatalogAsync(st)
 		st.invalidate()
 	}
 }

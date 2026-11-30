@@ -501,6 +501,10 @@ func renderAgyAccountsSection(c *ui.Context, st *SettingsState) {
 									}
 								}
 								st.mu.Unlock()
+								if err == nil {
+									st.loadProviderRows()
+									refreshCustomEndpointProviders(st, client)
+								}
 								st.invalidate()
 							}(accVal.ID, on)
 						},
@@ -727,6 +731,8 @@ func renderAgyAccountsSection(c *ui.Context, st *SettingsState) {
 
 										if err == nil {
 											st.loadAgy(false)
+											st.loadProviderRows()
+											refreshCustomEndpointProviders(st, client)
 										} else {
 											st.invalidate()
 										}
@@ -1106,6 +1112,8 @@ func (st *SettingsState) startBrowserLogin(targetID string) {
 
 		if err == nil {
 			st.loadAgy(false)
+			st.loadProviderRows()
+			refreshCustomEndpointProviders(st, client)
 		} else {
 			st.invalidate()
 		}
@@ -1314,6 +1322,8 @@ func renderAgyTerminalLoginBody(c *ui.Context, st *SettingsState) {
 										if err == nil {
 											st.noteAgyQuotaRefresh(acc.ID, client.AgyRefreshQuota(context.Background(), acc.ID))
 											st.loadAgy(false)
+											st.loadProviderRows()
+											refreshCustomEndpointProviders(st, client)
 										}
 									}(terminalLoginID)
 								}

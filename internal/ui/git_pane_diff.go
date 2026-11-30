@@ -655,7 +655,7 @@ func runGitDiffWrite(s *chatState, ps *gitPaneState, st *gitDiffViewState, key g
 			ps.mu.Lock()
 			ps.failure = nil
 			ps.mu.Unlock()
-			ps.requestRefresh()
+			s.gitChanged(key.threadID)
 		}
 		s.invalidate()
 	}()

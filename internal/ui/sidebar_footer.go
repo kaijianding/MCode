@@ -271,6 +271,26 @@ func sidebarAttentionCount(board KanbanBoard) int {
 	return len(tasks) + len(goals)
 }
 
+// invalidateKanbanBadge 清空看板角标缓存时间并触发刷新。
+// 若尚未初始化角标缓存或正在使用收件箱计数，则跳过额外拉取。
+func invalidateKanbanBadge(s *chatState) {
+	if s == nil {
+		return
+	}
+	if _, ok := s.attentionClient(); ok {
+		return
+	}
+	sidebarFooterMu.Lock()
+	st := sidebarFooterStates[s]
+	if st == nil {
+		sidebarFooterMu.Unlock()
+		return
+	}
+	st.kanbanFetchedAt = time.Time{}
+	sidebarFooterMu.Unlock()
+	refreshKanbanBadge(s)
+}
+
 // refreshKanbanBadge 在无进行中的请求、且距上次刷新超过 30 秒（或从未刷新）时，
 // 异步拉取看板并更新待审阅任务数；client 为空或请求出错时静默跳过。
 func refreshKanbanBadge(s *chatState) {

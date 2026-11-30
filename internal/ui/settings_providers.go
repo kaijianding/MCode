@@ -218,6 +218,13 @@ func (st *SettingsState) customEndpointsClient() Client {
 	return nil
 }
 
+// refreshProviderCatalogAsync 在存在客户端时异步刷新模型目录缓存。
+func refreshProviderCatalogAsync(st *SettingsState) {
+	if client := st.agyClient(); client != nil {
+		go refreshCustomEndpointProviders(st, client)
+	}
+}
+
 // refreshCustomEndpointProviders 同步会话选择器缓存，避免保存端点后必须重启应用。
 func refreshCustomEndpointProviders(st *SettingsState, client Client) {
 	st.mu.Lock()

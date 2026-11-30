@@ -262,6 +262,9 @@ func (s *chatState) loadAutomationList(projectID string, refreshForm bool) {
 				}
 				if !found && !as.isNew {
 					as.selectedID = ""
+					// 选中项消失后，在途的记录不再有人接收
+					as.runsLoading = false
+					as.runsLoadID++
 				}
 			}
 			automationMu.Unlock()
@@ -784,6 +787,7 @@ func (s *chatState) runAutomationNow(id string) {
 				} else {
 					s.setToast("运行自动化失败: " + err.Error())
 				}
+				s.loadAutomationList(projectID, false)
 				s.invalidate()
 				return
 			}
@@ -791,6 +795,7 @@ func (s *chatState) runAutomationNow(id string) {
 				s.setToast("运行自动化失败: " + run.Error)
 			}
 			s.loadAutomationRuns(id)
+			s.loadAutomationList(projectID, false)
 		})
 	}()
 }

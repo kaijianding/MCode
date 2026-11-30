@@ -462,7 +462,7 @@ func (s *chatState) runGitPRAction(kind, method string) {
 		s.invalidate()
 		s.fetchGitPRDetail(number, seq)
 		s.fetchGitPRList()
-		s.loadGitState(threadID)
+		s.gitChanged(threadID)
 	}()
 }
 

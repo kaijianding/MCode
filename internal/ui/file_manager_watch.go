@@ -221,7 +221,7 @@ func fileTreeWatchCheck(s *chatState, st *fileManagerState, client workspaceGene
 	valid := !w.disposed && w.seq == seq
 	first := !w.hasGen
 	changed := !first && w.lastGen != generation
-	needGit := !tree.gitLoaded && (!tree.gitTried || tree.gitTriedGen != generation)
+	needGit := changed || (!tree.gitLoaded && (!tree.gitTried || tree.gitTriedGen != generation))
 	w.mu.Unlock()
 	if !valid {
 		fileManagerMu.Unlock()

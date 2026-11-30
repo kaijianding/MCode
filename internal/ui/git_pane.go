@@ -235,6 +235,9 @@ func (ps *gitPaneState) refresh(client gitPaneClient, seq uint64) {
 			}
 			ps.ensureWatch(root)
 		}
+		if valid && err == nil {
+			reloadBranchPopoverIfLoaded(ps.owner, ps.threadID)
+		}
 		ps.owner.invalidate()
 		if fetch {
 			ps.backgroundFetch()
@@ -518,9 +521,6 @@ func (ps *gitPaneState) run(action string) {
 			}
 		case "push":
 			err = ps.owner.client.GitPush(ctx, ps.threadID)
-			if err == nil {
-				ps.owner.loadGitState(ps.threadID)
-			}
 			toast = "已推送"
 			if state.Branch != "" {
 				toast += "到 " + state.Branch
@@ -600,7 +600,7 @@ func (ps *gitPaneState) run(action string) {
 		if err == nil && toast != "" {
 			ps.owner.setToast(toast)
 		}
-		ps.requestRefresh()
+		ps.owner.gitChanged(ps.threadID)
 		ps.owner.invalidate()
 	}()
 }
@@ -1178,6 +1178,7 @@ func renderGitPaneToolbar(c *ui.Context, s *chatState, ps *gitPaneState, state G
 			btn.Background(ThemeHover(c))
 		}
 		if btn.Clicked() && gitPaneBranchPopover != nil {
+			openBranchPopover(s, ps.threadID)
 			ps.branchOpen = true
 			s.invalidate()
 		}

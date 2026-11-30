@@ -219,15 +219,21 @@ func (d *gitPRCreateDialog) submit(c *ui.Context) {
 				return
 			}
 			d.cancel, d.pushing = nil, false
+			pushed := false
 			if err != nil {
 				d.err = git.ClassifyError(err).Title
 			} else if ctx.Err() != nil {
 				d.err = git.ClassifyError(ctx.Err()).Title
 			} else {
 				d.readyURL = target
+				pushed = true
 			}
 			d.mu.Unlock()
-			d.s.invalidate()
+			if pushed {
+				d.s.gitChanged(d.threadID)
+			} else {
+				d.s.invalidate()
+			}
 		}()
 		return
 	}
@@ -305,8 +311,7 @@ func (d *gitPRCreateDialog) submit(c *ui.Context) {
 		d.createdURL = strings.TrimSpace(prURL)
 		d.createdNumber = parsePRNumberFromURL(d.createdURL)
 		d.mu.Unlock()
-		d.s.loadGitState(d.threadID)
-		d.s.invalidate()
+		d.s.gitChanged(d.threadID)
 	}()
 }
 

@@ -75,10 +75,12 @@ func (s *SettingsState) currentProjectDir() string {
 func (s *SettingsState) loadAgentConf(projectDir string) {
 	s.mu.Lock()
 	if s.agentConfLoading {
+		s.agentConfReload = true
 		s.mu.Unlock()
 		return
 	}
 	s.agentConfLoading = true
+	s.agentConfReload = false
 	s.agentConfErr = ""
 	// 重扫会重建列表，旧的启停写盘错误也随之失效。
 	s.agentConfWriteErr = ""
@@ -105,6 +107,8 @@ func (s *SettingsState) loadAgentConf(projectDir string) {
 		s.mu.Lock()
 		s.agentConfLoading = false
 		s.agentConfLoaded = true
+		reload := s.agentConfReload
+		s.agentConfReload = false
 		// 记下本批列表对应的项目目录：即使扫描报错也记，否则会与当前项目永远对不上而每帧重扫。
 		s.agentConfProjectDir = projectDir
 		if errSkills != nil {
@@ -124,6 +128,9 @@ func (s *SettingsState) loadAgentConf(projectDir string) {
 		s.mu.Unlock()
 
 		s.invalidate()
+		if reload {
+			s.loadAgentConf(projectDir)
+		}
 	}()
 }
 

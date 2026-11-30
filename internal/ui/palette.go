@@ -236,6 +236,7 @@ func buildPaletteItems(s *chatState) []paletteItem {
 			case "history":
 				cs.invalidate()
 			case "branch":
+				openBranchPopover(cs, ps.threadID)
 				ps.branchOpen = true
 				cs.invalidate()
 			default:

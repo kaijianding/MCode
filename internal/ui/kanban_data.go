@@ -71,6 +71,7 @@ func (s *chatState) refreshKanban() {
 	scope := ks.scopeID
 	kanbanMu.Unlock()
 	s.loadKanban(scope)
+	invalidateKanbanBadge(s)
 }
 
 // stopKanbanWatch 停止当前看板的实时更新订阅。
@@ -120,6 +121,7 @@ func (s *chatState) startKanbanWatch(projectID string) {
 			return
 		}
 		s.loadKanban(projectID)
+		invalidateKanbanBadge(s)
 	})
 
 	kanbanMu.Lock()

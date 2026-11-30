@@ -735,6 +735,10 @@ func (s *chatState) approveSwarmMerge(beeID string) {
 		swarmPanelMu.Unlock()
 
 		s.refreshSwarm()
+		s.refreshBeeThreads(lid)
+		if err == nil {
+			s.gitChanged(lid)
+		}
 	}(leadID, beeID)
 }
 
@@ -780,6 +784,7 @@ func (s *chatState) discardSwarmMerge(beeID string) {
 		swarmPanelMu.Unlock()
 
 		s.refreshSwarm()
+		s.refreshBeeThreads(lid)
 	}(leadID, beeID)
 }
 

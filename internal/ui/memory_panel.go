@@ -695,13 +695,42 @@ func (s *chatState) acceptMemoryProposal(id string) {
 			}
 			st.pendingCountAt = time.Now()
 		}
-		reloadAll := err == nil && (st.allLoaded || st.tab == memoryTabSearch)
+		var (
+			reloadAll    bool
+			reloadSearch bool
+			reloadWM     bool
+		)
+		if err == nil {
+			reloadAll = st.allLoaded || st.tab == memoryTabSearch
+			reloadSearch = strings.TrimSpace(st.searchQuery) != ""
+			reloadWM = invalidateWorkingMemoryLocked(st)
+		}
 		memoryPanelMu.Unlock()
 		if reloadAll {
 			s.reloadAllMemories()
 		}
+		if reloadSearch {
+			s.searchMemories()
+		}
+		if err == nil {
+			s.refreshAfterMemoryChange(reloadWM)
+		}
 		s.invalidate()
 	}()
+}
+
+// invalidateWorkingMemoryLocked 在持锁状态下失效 Working Memory 缓存，返回是否应立即重载。
+func invalidateWorkingMemoryLocked(st *memoryPanelState) bool {
+	st.wmLoaded = false
+	return st.tab == memoryTabWorking && !st.wmLoading
+}
+
+// refreshAfterMemoryChange 在记忆写入或删除成功后按需刷新 Working Memory 并刷新待审角标。
+func (s *chatState) refreshAfterMemoryChange(reloadWM bool) {
+	if reloadWM {
+		s.reloadWorkingMemory()
+	}
+	s.refreshPendingMemoryCount(true)
 }
 
 // 提议的写入范围取值，与 store.MemoryProposalScope* 一致。
@@ -1104,6 +1133,7 @@ func (s *chatState) confirmForgetMemory(id string) {
 
 	go func(p, target string) {
 		deleted, err := s.client.ForgetMemory(p, target)
+		var reloadWM bool
 		memoryPanelMu.Lock()
 		st.forgettingID = ""
 		if err != nil {
@@ -1123,6 +1153,7 @@ func (s *chatState) confirmForgetMemory(id string) {
 				}
 			}
 			st.allMemories = allItems
+			reloadWM = invalidateWorkingMemoryLocked(st)
 			if deleted {
 				st.searchNotice = "已删除这条记忆"
 			} else {
@@ -1130,6 +1161,9 @@ func (s *chatState) confirmForgetMemory(id string) {
 			}
 		}
 		memoryPanelMu.Unlock()
+		if err == nil {
+			s.refreshAfterMemoryChange(reloadWM)
+		}
 		s.invalidate()
 	}(path, id)
 }

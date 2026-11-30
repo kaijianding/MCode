@@ -140,6 +140,7 @@ func configureReviewHunkActions(c *ui.Context, s *chatState, dp *diffPanelState,
 					if callErr == nil {
 						fileTreeInvalidate(s, tid, nil)
 						s.loadDiff(tid, snapshot.TurnID)
+						s.gitChanged(tid)
 					}
 					s.invalidate()
 				}()

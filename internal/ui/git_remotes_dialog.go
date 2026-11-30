@@ -104,8 +104,11 @@ func (st *gitRemotesState) run(s *chatState, client gitRemotesClient, threadID, 
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		err := op(ctx)
-		if err == nil && toast != "" {
-			s.setToast(toast)
+		if err == nil {
+			if toast != "" {
+				s.setToast(toast)
+			}
+			s.gitChanged(threadID)
 		}
 		entries, loadErr := client.GitRemotes(ctx, threadID)
 		st.mu.Lock()

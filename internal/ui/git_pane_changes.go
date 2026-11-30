@@ -162,7 +162,7 @@ func gitChangesRun(ps *gitPaneState, st *gitChangesState, key string, op func(co
 			ps.mu.Lock()
 			ps.failure = nil
 			ps.mu.Unlock()
-			ps.requestRefresh()
+			ps.owner.gitChanged(ps.threadID)
 		}
 		ps.owner.invalidate()
 	}()
@@ -408,8 +408,8 @@ func renderGitCommitComposerBody(c *ui.Context, s *chatState, threadID string, p
 					sha = sha[:7]
 				}
 				s.setToast("已提交 " + sha)
-				ps.requestRefresh()
 				if push {
+					s.gitChanged(threadID)
 					st.mu.Lock()
 					st.pending, st.pendingShown = "push", true
 					st.mu.Unlock()
@@ -417,7 +417,6 @@ func renderGitCommitComposerBody(c *ui.Context, s *chatState, threadID string, p
 					err := s.client.GitPush(ctx, threadID)
 					if err == nil {
 						s.setToast("已推送")
-						s.loadGitState(threadID)
 					}
 					return err
 				}
