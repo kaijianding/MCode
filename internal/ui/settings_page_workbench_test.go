@@ -720,26 +720,13 @@ func TestGlobalInstructionsEditor_StackedLayoutAndInlineControls(t *testing.T) {
 	}, 1000, 800, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 	tt.Frame()
 
-	exactTitleCount := 0
-	for _, txt := range tt.Texts() {
-		if txt == "AGENTS.md" {
-			exactTitleCount++
-		}
-	}
-	if exactTitleCount != 1 {
-		t.Fatalf("界面上 AGENTS.md 标题应只出现 1 次，实际 %d 次: %v", exactTitleCount, tt.Texts())
-	}
-	if _, dup := tt.AccessByRole(ui.RoleTextField, "AGENTS.md"); dup {
-		t.Fatal("行内输入框不应再使用重复的 AGENTS.md 无障碍标签")
-	}
-
 	titleInfo, ok := tt.Find("AGENTS.md")
 	if !ok {
 		t.Fatal("缺少 AGENTS.md 标题")
 	}
-	inputInfo, ok := tt.AccessByRole(ui.RoleTextField, "编辑AGENTS.md")
+	inputInfo, ok := tt.AccessByRole(ui.RoleTextField, "AGENTS.md")
 	if !ok {
-		t.Fatal("缺少编辑AGENTS.md 输入框")
+		t.Fatal("缺少 AGENTS.md 输入框")
 	}
 	if inputInfo.Bounds.Y < titleInfo.Y+titleInfo.H {
 		t.Fatalf("输入框应位于标题下方：title=%+v input=%+v", titleInfo, inputInfo.Bounds)

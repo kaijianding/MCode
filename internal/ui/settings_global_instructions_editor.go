@@ -1,12 +1,15 @@
 package mcodeui
 
 import (
+	"os"
+	"path/filepath"
+
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
 
 const (
-	modalDragGlobalInstructionsEditor = "modal-drag-global-instructions-editor"
+	modalDragGlobalInstructionsEditor         = "modal-drag-global-instructions-editor"
 	globalInstructionsEditorMaxW      float32 = 960
 	globalInstructionsEditorMaxH      float32 = 720
 	globalInstructionsEditorMinW      float32 = 360
@@ -40,7 +43,6 @@ func openGlobalInstructionsEditor(st *SettingsState) {
 		LineNumbers: editor.LineNumbersOn,
 		ReadOnly:    false,
 		SoftWrap:    true,
-		Placeholder: "输入全局指令，对所有项目和会话生效…",
 		Label:       "全局指令编辑器",
 	}
 	st.globalInstructionsEditor = globalInstructionsEditorState{
@@ -314,4 +316,16 @@ func renderGlobalInstructionsEditor(c *ui.Context, st *SettingsState) {
 			closeGlobalInstructionsEditor(st)
 		},
 	})
+}
+
+// revealGlobalInstructionsPath 在系统文件管理器中定位全局指令文件；文件不存在时定位到父目录。
+func revealGlobalInstructionsPath(path string) {
+	if path == "" {
+		return
+	}
+	target := path
+	if _, err := os.Stat(target); os.IsNotExist(err) {
+		target = filepath.Dir(target)
+	}
+	openItemInFinder(target)
 }

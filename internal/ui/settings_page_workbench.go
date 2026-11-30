@@ -2,8 +2,6 @@ package mcodeui
 
 import (
 	"fmt"
-	"os"
-	"path/filepath"
 	"runtime"
 	"strings"
 
@@ -274,15 +272,14 @@ func (globalInstructionsControl) renderDisabled(c *ui.Context, st *SettingsState
 
 		old := st.globalInstructions.value
 		TextField(c, TextFieldProps{
-			Key:         s.ID + "-area",
-			Value:       &st.globalInstructions.value,
-			Label:       "编辑" + s.Title,
-			Placeholder: "输入全局指令，对所有项目和会话生效…",
-			Multiline:   true,
-			MinLines:    6,
-			MaxLines:    20,
-			FillWidth:   true,
-			Disabled:    disabled,
+			Key:       s.ID + "-area",
+			Value:     &st.globalInstructions.value,
+			Label:     s.Title,
+			Multiline: true,
+			MinLines:  6,
+			MaxLines:  20,
+			FillWidth: true,
+			Disabled:  disabled,
 			OnChange: func(string) {
 				st.globalInstructions.dirty = true
 				st.noteTextEdit()
@@ -293,18 +290,6 @@ func (globalInstructionsControl) renderDisabled(c *ui.Context, st *SettingsState
 			st.noteTextEdit()
 		}
 	})
-}
-
-// revealGlobalInstructionsPath 在系统文件管理器中定位全局指令文件；文件不存在时定位到父目录。
-func revealGlobalInstructionsPath(path string) {
-	if path == "" {
-		return
-	}
-	target := path
-	if _, err := os.Stat(target); os.IsNotExist(err) {
-		target = filepath.Dir(target)
-	}
-	openItemInFinder(target)
 }
 
 func (globalInstructionsControl) reset(*config.Config) {}
