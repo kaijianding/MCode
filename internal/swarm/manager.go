@@ -1113,6 +1113,9 @@ func (m *Manager) BeginLeadRequest(leadThreadID string) {
 		m.leads[leadThreadID] = lead
 	}
 	lead.delegationRounds = 0
+	if len(lead.bees) == 0 {
+		lead.nextIndex = 0
+	}
 	lead.requestStartedAt = m.now()
 	lead.describedCommit = ""
 	m.mu.Unlock()
@@ -1985,13 +1988,9 @@ func (m *Manager) entryPlanState(leadThreadID, projectID, leadWorkDir string) (s
 	if projectID == "" {
 		projectID = lead.projectID
 	}
-	if len(lead.bees) == 0 {
-		lead.nextIndex = 0
-	} else {
-		seqIdx = lead.nextIndex
-		for _, h := range lead.bees {
-			taken[h.Index] = h.Status
-		}
+	seqIdx = lead.nextIndex
+	for _, h := range lead.bees {
+		taken[h.Index] = h.Status
 	}
 	return projectID, leadWorkDir, taken, seqIdx
 }

@@ -230,46 +230,54 @@ type SwarmMentionMatch struct {
 	Bee   SwarmBee
 }
 
-// matchSwarmMentions 按词边界在 text 中匹配已派出的子代理名字，
-// 优先匹配最长名字（确保“Aspen 2”优先于“Aspen”），并防止在更长英文单词或数字内部误匹配。
+// matchSwarmMentions 按词边界在 text 中匹配已派出的子代理名字或任务标题，
+// 优先匹配最长候选（确保“Aspen 2”优先于“Aspen”），并防止在更长英文单词或数字内部误匹配。
 func matchSwarmMentions(text string, bees []SwarmBee) []SwarmMentionMatch {
 	if text == "" || len(bees) == 0 {
 		return nil
 	}
 
-	var candidates []SwarmBee
+	type candidate struct {
+		text string
+		bee  SwarmBee
+	}
+	var candidates []candidate
 	seen := make(map[string]bool)
-	for _, h := range bees {
-		name := strings.TrimSpace(h.Name)
-		if name == "" || seen[name] {
-			continue
+	addCandidate := func(raw string, h SwarmBee) {
+		candText := strings.TrimSpace(raw)
+		if candText == "" || seen[candText] {
+			return
 		}
-		seen[name] = true
-		candidates = append(candidates, h)
+		seen[candText] = true
+		candidates = append(candidates, candidate{text: candText, bee: h})
+	}
+	for _, h := range bees {
+		addCandidate(h.Name, h)
+		addCandidate(h.Task, h)
 	}
 	if len(candidates) == 0 {
 		return nil
 	}
 
-	// 优先匹配最长名字
+	// 优先匹配最长候选
 	sort.SliceStable(candidates, func(i, j int) bool {
-		return len(candidates[i].Name) > len(candidates[j].Name)
+		return len(candidates[i].text) > len(candidates[j].text)
 	})
 
 	var matches []SwarmMentionMatch
 	i := 0
 	for i < len(text) {
-		var matchedBee *SwarmBee
+		var matched *candidate
 		for idx := range candidates {
 			cand := &candidates[idx]
-			if strings.HasPrefix(text[i:], cand.Name) {
-				// 汉字没有空格分词：名字本身以汉字开头/结尾时，要求相邻字符也不是汉字，
+			if strings.HasPrefix(text[i:], cand.text) {
+				// 汉字没有空格分词：候选本身以汉字开头/结尾时，要求相邻字符也不是汉字，
 				// 否则“测试”会命中“重试测试”“补测试用例”这类普通词组。
-				nameFirst, _ := utf8.DecodeRuneInString(cand.Name)
-				nameLast, _ := utf8.DecodeLastRuneInString(cand.Name)
+				nameFirst, _ := utf8.DecodeRuneInString(cand.text)
+				nameLast, _ := utf8.DecodeLastRuneInString(cand.text)
 				nameStartsHan := unicode.Is(unicode.Han, nameFirst)
 				nameEndsHan := unicode.Is(unicode.Han, nameLast)
-				// 前边界检查：不能紧挨着单词字符；汉字开头的名字还要求前一个字符不是汉字
+				// 前边界检查：不能紧挨着单词字符；汉字开头的候选还要求前一个字符不是汉字
 				beforeOK := true
 				if i > 0 {
 					prevRune, _ := utf8.DecodeLastRuneInString(text[:i])
@@ -277,9 +285,9 @@ func matchSwarmMentions(text string, bees []SwarmBee) []SwarmMentionMatch {
 						beforeOK = false
 					}
 				}
-				// 后边界检查：不能紧挨着单词字符；汉字结尾的名字还要求后一个字符不是汉字
+				// 后边界检查：不能紧挨着单词字符；汉字结尾的候选还要求后一个字符不是汉字
 				afterOK := true
-				after := i + len(cand.Name)
+				after := i + len(cand.text)
 				if after < len(text) {
 					nextRune, _ := utf8.DecodeRuneInString(text[after:])
 					if isWordChar(nextRune) || (nameEndsHan && unicode.Is(unicode.Han, nextRune)) {
@@ -288,18 +296,18 @@ func matchSwarmMentions(text string, bees []SwarmBee) []SwarmMentionMatch {
 				}
 
 				if beforeOK && afterOK {
-					matchedBee = cand
+					matched = cand
 					break
 				}
 			}
 		}
 
-		if matchedBee != nil {
-			matchLen := len(matchedBee.Name)
+		if matched != nil {
+			matchLen := len(matched.text)
 			matches = append(matches, SwarmMentionMatch{
 				Start: i,
 				End:   i + matchLen,
-				Bee:   *matchedBee,
+				Bee:   matched.bee,
 			})
 			i += matchLen
 		} else {
@@ -421,7 +429,7 @@ func (slot mentionIconSlot) paint(p *ui.Painter) {
 // （U+FFFC，按对象宽度占位、行会绕开它折行），名字本身仍是专属人设颜色加粗、悬停时叠加
 // 主题悬停底色、Tooltip 与点击弹出独立窗口，与前后正文连排、一起折行。
 // 段落里只放得下文本元素，图标画不进来：返回占位元素，段落用 DrawOver 把头像叠画在它的字框里。
-func renderSwarmMentionInline(c *ui.Context, s *chatState, key string, bee SwarmBee) mentionIconSlot {
+func renderSwarmMentionInline(c *ui.Context, s *chatState, key string, bee SwarmBee, label string) mentionIconSlot {
 	persona := findSwarmPersona(bee.Name)
 	color := persona.Color
 	if color.A == 0 {
@@ -434,7 +442,7 @@ func renderSwarmMentionInline(c *ui.Context, s *chatState, key string, bee Swarm
 		}
 	}
 
-	// 占位元素自己的文字是对象替换符，只有它的对象宽高算进段落；点图标与点名字一样弹出窗口。
+	// 占位元素自己的文字是对象替换符，只有它的对象宽高算进段落；点图标与点文字一样弹出窗口。
 	size := swarmMentionIconSize()
 	slot := ui.RichText(c.Key(key+"-icon"), ui.Span{
 		Text:         "\uFFFC",
@@ -442,7 +450,7 @@ func renderSwarmMentionInline(c *ui.Context, s *chatState, key string, bee Swarm
 		ObjectHeight: size,
 	}).Tooltip("在独立窗口中打开").OnClick(open)
 
-	name := ui.Text(c.Key(key), bee.Name).
+	name := ui.Text(c.Key(key), label).
 		FontWeight(700).
 		TextColor(color).
 		Radius(RadiusSM).
@@ -496,6 +504,7 @@ func splitLineByMentions(line string, matches []SwarmMentionMatch) []mentionPiec
 		}
 		pieces = append(pieces, mentionPiece{
 			isBee: true,
+			text:  line[m.Start:m.End],
 			bee:   m.Bee,
 		})
 		lastIdx = m.End
@@ -843,7 +852,7 @@ func renderMentionParagraph(c *ui.Context, s *chatState, key string, pieces []me
 		for pIdx, piece := range pieces {
 			itemKey := fmt.Sprintf("%s-it-%d", key, pIdx)
 			if piece.isBee {
-				icons = append(icons, renderSwarmMentionInline(c, s, itemKey, piece.bee))
+				icons = append(icons, renderSwarmMentionInline(c, s, itemKey, piece.bee, piece.text))
 				continue
 			}
 			bold = renderMentionText(c, itemKey, piece.text, size, weight, bold)

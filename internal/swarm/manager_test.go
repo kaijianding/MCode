@@ -3285,3 +3285,84 @@ func TestTickIdleLeadUsesSessionStatus(t *testing.T) {
 		t.Fatalf("idle=%d SessionStatus=%d SessionState=%d", idleCalls, driver.statusCalls, driver.stateCalls)
 	}
 }
+
+func TestRosterNameNotReusedWithinRequest(t *testing.T) {
+	t.Parallel()
+	runner, dir := initTestRepo(t)
+	ctx := context.Background()
+
+	driver := newFakeDriver()
+	mgr := NewManager(Options{
+		Git:         runner,
+		Driver:      driver,
+		WorktreeDir: t.TempDir(),
+		OnReport:    func(string, string) error { return nil },
+	})
+	mgr.SetSettingsFunc(func() Settings {
+		return Settings{
+			Enabled:           true,
+			AutoDelegate:      true,
+			WorkspaceMode:     "worktree",
+			AutoClearFinished: true,
+		}
+	})
+
+	leadID := "lead-roster-within-request"
+	dispatchOne := func(task, prompt string) Bee {
+		t.Helper()
+		reply := "```swarm\n" + `[{"task":"` + task + `","prompt":"` + prompt + `"}]` + "\n```"
+		bees, notices, err := mgr.DispatchFromReply(ctx, ReplyDispatchRequest{
+			LeadThreadID: leadID,
+			ProjectID:    "proj-1",
+			LeadWorkDir:  dir,
+			ReplyText:    reply,
+		})
+		if err != nil {
+			t.Fatalf("DispatchFromReply(%s) failed: %v", task, err)
+		}
+		if len(notices) != 0 {
+			t.Fatalf("expected 0 notices for %s, got %v", task, notices)
+		}
+		if len(bees) != 1 {
+			t.Fatalf("expected 1 bee for %s, got %d", task, len(bees))
+		}
+		return bees[0]
+	}
+
+	mgr.BeginLeadRequest(leadID)
+	first := dispatchOne("Task 1", "Prompt 1")
+	if first.Name != "Aria" {
+		t.Fatalf("expected first bee name Aria, got %s", first.Name)
+	}
+
+	driver.setSessionState(first.ThreadID, kanban.SessionState{
+		Running:           false,
+		Failed:            false,
+		LastAssistantText: "done 1",
+	})
+	mgr.Tick(ctx)
+	if remaining := mgr.State(leadID).Bees; len(remaining) != 0 {
+		t.Fatalf("expected autoClearFinished to clear bees, got %d", len(remaining))
+	}
+
+	second := dispatchOne("Task 2", "Prompt 2")
+	if second.Name != "Bram" {
+		t.Fatalf("expected second bee within same request to be Bram, got %s", second.Name)
+	}
+
+	driver.setSessionState(second.ThreadID, kanban.SessionState{
+		Running:           false,
+		Failed:            false,
+		LastAssistantText: "done 2",
+	})
+	mgr.Tick(ctx)
+	if remaining := mgr.State(leadID).Bees; len(remaining) != 0 {
+		t.Fatalf("expected autoClearFinished to clear bees before next request, got %d", len(remaining))
+	}
+
+	mgr.BeginLeadRequest(leadID)
+	third := dispatchOne("Task 3", "Prompt 3")
+	if third.Name != "Aria" {
+		t.Fatalf("expected first bee of new request to reset to Aria, got %s", third.Name)
+	}
+}

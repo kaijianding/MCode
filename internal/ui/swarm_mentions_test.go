@@ -498,3 +498,59 @@ func TestMatchSwarmMentions_AspenBoundary(t *testing.T) {
 		t.Fatalf("expected Aspen 2 to win, got %+v", matches)
 	}
 }
+
+// TestSwarmMentionMatchesTaskTitle 验证 task 标题匹配、splitLineByMentions 保留标题文本及空 task 不产生空匹配。
+func TestSwarmMentionMatchesTaskTitle(t *testing.T) {
+	bees := []SwarmBee{
+		{Name: "Aria", Task: "附件路径持久化", ThreadID: "t1"},
+		{Name: "Bram", Task: "入口与草稿 UI", ThreadID: "t2"},
+		{Name: "Cora", Task: "", ThreadID: "t3"},
+	}
+
+	text := "• 附件路径持久化：新增登记\n• 入口与草稿 UI：改造入口"
+	matches := matchSwarmMentions(text, bees)
+	if len(matches) != 2 {
+		t.Fatalf("expected 2 matches, got %d: %+v", len(matches), matches)
+	}
+	wantTitles := []struct {
+		threadID string
+		title    string
+	}{
+		{threadID: "t1", title: "附件路径持久化"},
+		{threadID: "t2", title: "入口与草稿 UI"},
+	}
+	for i, w := range wantTitles {
+		m := matches[i]
+		if m.Bee.ThreadID != w.threadID {
+			t.Fatalf("match[%d].Bee.ThreadID = %q, want %q", i, m.Bee.ThreadID, w.threadID)
+		}
+		if got := text[m.Start:m.End]; got != w.title {
+			t.Fatalf("text[%d:%d] = %q, want %q", m.Start, m.End, got, w.title)
+		}
+	}
+
+	lines := strings.Split(text, "\n")
+	for i, line := range lines {
+		pieces := splitLineByMentions(line, matchSwarmMentions(line, bees))
+		var beePieces []mentionPiece
+		for _, p := range pieces {
+			if p.isBee {
+				beePieces = append(beePieces, p)
+			}
+		}
+		if len(beePieces) != 1 {
+			t.Fatalf("line %d expected 1 bee piece, got %+v", i, pieces)
+		}
+		if beePieces[0].bee.ThreadID != wantTitles[i].threadID || beePieces[0].text != wantTitles[i].title {
+			t.Fatalf("line %d bee piece = %+v, want threadID=%q text=%q", i, beePieces[0], wantTitles[i].threadID, wantTitles[i].title)
+		}
+	}
+
+	emptyTaskBees := []SwarmBee{
+		{Name: "Cora", Task: "", ThreadID: "t3"},
+		{Name: "", Task: "   ", ThreadID: "t4"},
+	}
+	if emptyMatches := matchSwarmMentions("普通文本没有匹配", emptyTaskBees); len(emptyMatches) != 0 {
+		t.Fatalf("expected 0 matches for empty task bees, got %+v", emptyMatches)
+	}
+}
