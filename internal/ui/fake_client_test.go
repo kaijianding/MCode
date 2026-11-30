@@ -258,6 +258,8 @@ type FakeClient struct {
 	// swarmReports 按 bee ID 保存模拟的存档汇报全文。
 	swarmReports          map[string]string
 	swarmWatchers         map[int]func(string)
+	threadsWatchers       map[int]func([]string)
+	threadsWatcherSeq     int
 	nextSwarmWatcherID    int
 	stoppedBees           []string
 	stopAllCalls          []string
@@ -1820,6 +1822,37 @@ func (f *FakeClient) DeleteThread(threadID string) error {
 	f.archivedThreads = remArchived
 	delete(f.messages, threadID)
 	return nil
+}
+
+// WatchThreadsChanged 监听会话删除通知。
+func (f *FakeClient) WatchThreadsChanged(onRemoved func(threadIDs []string)) (stop func()) {
+	f.mu.Lock()
+	if f.threadsWatchers == nil {
+		f.threadsWatchers = make(map[int]func([]string))
+	}
+	f.threadsWatcherSeq++
+	id := f.threadsWatcherSeq
+	f.threadsWatchers[id] = onRemoved
+	f.mu.Unlock()
+
+	return func() {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		delete(f.threadsWatchers, id)
+	}
+}
+
+// TriggerThreadsRemoved 模拟后端广播 threads.changed 的删除通知。
+func (f *FakeClient) TriggerThreadsRemoved(ids ...string) {
+	f.mu.Lock()
+	callbacks := make([]func([]string), 0, len(f.threadsWatchers))
+	for _, fn := range f.threadsWatchers {
+		callbacks = append(callbacks, fn)
+	}
+	f.mu.Unlock()
+	for _, fn := range callbacks {
+		fn(ids)
+	}
 }
 
 func (f *FakeClient) RemoveProject(projectID string) error {

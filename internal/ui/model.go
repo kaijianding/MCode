@@ -437,6 +437,8 @@ type chatState struct {
 	continueDismissed map[string]string
 	stopQueueWatch    func()
 	stopBeesWatch     func()
+	// stopThreadsChangedWatch 注销全局会话删除监听（见 startThreadsChangedWatch）。
+	stopThreadsChangedWatch func()
 	// stopSummaryWatch 注销全局会话运行态监听（见 startThreadSummaryWatch）。
 	stopSummaryWatch func()
 	// summaryRefreshSeen 记录已因推送摘要触发过列表刷新的键（见 threadListStaleLocked）：
@@ -656,6 +658,9 @@ type chatState struct {
 	deleteModalOpen   bool
 	deleteThreadID    string
 	deleteThreadTitle string
+	// deletedThreads 记录本端删掉的会话（连同名下子代理），直到 threads.changed 确认已删。
+	// 删除钩子会先让编排管理器停掉子代理、推一帧编排状态，侧边栏据此把已删会话滤掉。
+	deletedThreads map[string]bool
 
 	removeProjModalOpen bool
 	removeProjID        string
@@ -802,8 +807,34 @@ func (s *chatState) init(c *ui.Context) {
 
 	s.startQueueWatch()
 	s.startSidebarBeesWatch()
+	s.startThreadsChangedWatch()
 	s.startThreadSummaryWatch()
 	s.loadProjects()
+}
+
+// startThreadsChangedWatch 订阅会话删除通知：侧边栏据此立刻清掉已删会话及其子代理，
+// 不必等下一次会话列表拉取。
+func (s *chatState) startThreadsChangedWatch() {
+	s.mu.Lock()
+	if s.stopThreadsChangedWatch != nil || s.client == nil || s.closed {
+		s.mu.Unlock()
+		return
+	}
+	s.mu.Unlock()
+
+	stop := s.client.WatchThreadsChanged(func(ids []string) {
+		s.confirmThreadsRemoved(ids)
+	})
+
+	s.mu.Lock()
+	if s.closed {
+		if stop != nil {
+			stop()
+		}
+	} else {
+		s.stopThreadsChangedWatch = stop
+	}
+	s.mu.Unlock()
 }
 
 // startQueueWatch 订阅消息队列变更，在回调中加锁更新 s.queue 并触发重绘。
@@ -3879,6 +3910,7 @@ func (s *chatState) confirmDelete() {
 // 停掉订阅，再从项目树与会话列表里移除它。
 // 自己拿 s.mu，调用时不要持有它。
 func (s *chatState) forgetDeletedThread(id string) {
+	s.markThreadRemoved(id)
 	s.mu.Lock()
 	if s.selectedThreadID == id {
 		s.selectedThreadID = ""
@@ -3892,6 +3924,36 @@ func (s *chatState) forgetDeletedThread(id string) {
 			s.watchStop = nil
 		}
 	}
+	s.dropThreadLocalLocked(id)
+	s.mu.Unlock()
+	inspectorDeleteSession(s, id)
+	closeThreadTerminals(s, id, true)
+	s.invalidate()
+}
+
+// markThreadRemoved 把会话连同它名下的子代理记为已删除，直到 threads.changed 确认。
+// 后端删除主会话时会先触发删除钩子（停掉子代理、推一帧编排状态），再广播删除通知；
+// 标记先于通知生效，侧边栏就不会在这中间把已删的子代理当普通会话显示出来。
+func (s *chatState) markThreadRemoved(id string) {
+	if id == "" {
+		return
+	}
+	s.mu.Lock()
+	if s.deletedThreads == nil {
+		s.deletedThreads = make(map[string]bool)
+	}
+	s.deletedThreads[id] = true
+	for _, th := range s.threads {
+		if th.ParentThreadID == id {
+			s.deletedThreads[th.ID] = true
+		}
+	}
+	s.mu.Unlock()
+	s.invalidate()
+}
+
+// dropThreadLocalLocked 从本地会话列表与项目树里移除指定会话。
+func (s *chatState) dropThreadLocalLocked(id string) {
 	for pid, list := range s.threadsByProj {
 		var filtered []Thread
 		for _, th := range list {
@@ -3910,9 +3972,50 @@ func (s *chatState) forgetDeletedThread(id string) {
 	s.threads = filtered
 	// 删掉了会话：待处理请求集合必须重算。
 	s.bumpThreadsRuntimeLocked()
+}
+
+// dropThreadsEverywhereLocked 把若干会话从会话列表与项目树里去掉（调用方需持有 s.mu）；
+// 被去掉的会话若是当前会话，退回空状态并停掉它的订阅。
+func (s *chatState) dropThreadsEverywhereLocked(ids []string, resetSelection bool) {
+	for _, id := range ids {
+		if id == "" {
+			continue
+		}
+		if resetSelection && s.selectedThreadID == id {
+			s.selectedThreadID = ""
+			stopStewardTaskWatchLocked(s)
+			s.messages = nil
+			s.messagesRev++
+			s.approvals = nil
+			s.threadUsage = ThreadUsage{Turns: make(map[int]TokenUsage)}
+			if s.watchStop != nil {
+				s.watchStop()
+				s.watchStop = nil
+			}
+		}
+		s.dropThreadLocalLocked(id)
+	}
+}
+
+// confirmThreadsRemoved 收到 threads.changed 后撤掉这些会话的删除标记，并把它们从本地的会话列表、
+// 项目树、右侧面板与终端里清掉。标记只用来挡住删除通知到达之前的那几帧，通知到了就以它为准。
+func (s *chatState) confirmThreadsRemoved(ids []string) {
+	s.mu.Lock()
+	for _, id := range ids {
+		delete(s.deletedThreads, id)
+	}
+	s.dropThreadsEverywhereLocked(ids, true)
+	if len(s.deletedThreads) == 0 {
+		s.deletedThreads = nil
+	}
 	s.mu.Unlock()
-	inspectorDeleteSession(s, id)
-	closeThreadTerminals(s, id, true)
+	for _, id := range ids {
+		if id == "" {
+			continue
+		}
+		inspectorDeleteSession(s, id)
+		closeThreadTerminals(s, id, true)
+	}
 	s.invalidate()
 }
 

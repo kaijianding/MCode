@@ -80,6 +80,7 @@ type Client struct {
 	kanbanWatchers     map[int]func()
 	automationWatchers map[int]func()
 	swarmWatchers      map[int]func(string)
+	threadsWatchers    map[int]func([]string)
 	// configWatchers 是配置变更订阅者（设置页刷新、读配置缓存失效）。
 	// 与上面的 watchers 共用 kanbanMu 与 nextWatchID。
 	configWatchers map[int]func()
@@ -181,6 +182,7 @@ func NewClient(b *remote.MemoryBackend) *Client {
 		backend:           b,
 		kanbanWatchers:    make(map[int]func()),
 		swarmWatchers:     make(map[int]func(string)),
+		threadsWatchers:   make(map[int]func([]string)),
 		swarmNotifyTimers: make(map[string]*time.Timer),
 		swarmBeeProgress:  make(map[string]swarmBeeProgress),
 	}

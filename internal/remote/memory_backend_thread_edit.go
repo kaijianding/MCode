@@ -1103,7 +1103,12 @@ func (b *MemoryBackend) cleanupThreadFiles(ctx context.Context, dataDir, threadI
 
 // DeleteThread 删除指定会话及其整个家族子会话：从叶子到根递归删除、触发删除钩子、清理临时定时器、中断运行轮次，并发出 threads.changed 通知。
 func (b *MemoryBackend) DeleteThread(ctx context.Context, threadID string) error {
-	return b.deleteThread(ctx, threadID, true, false, time.Time{})
+	removed, err := b.deleteThreads(ctx, threadID, true, false, time.Time{})
+	if err != nil {
+		return err
+	}
+	b.notifyThreadsRemoved(threadID, removed)
+	return nil
 }
 
 // DeleteArchivedThread 删除已归档/后台清理的会话：跳过 Nowledge 同步，且在会话不在内存缓存时仍回退删除 store 行与磁盘文件。
@@ -1117,29 +1122,58 @@ func archivedHelperEligible(isHelper, isArchived bool, updatedAt, idleBefore tim
 }
 
 func (b *MemoryBackend) deleteThread(ctx context.Context, threadID string, syncNowledge, fallbackToStore bool, idleBefore time.Time) error {
+	removed, err := b.deleteThreads(ctx, threadID, syncNowledge, fallbackToStore, idleBefore)
+	if err != nil {
+		return err
+	}
+	b.notifyThreadsRemoved(threadID, removed)
+	return nil
+}
+
+// notifyThreadsRemoved 广播被删会话的线程号。必须在删除钩子之后发出：
+// 宿主在钩子里停掉子代理时还会按该 lead 推送一次编排状态，前端要看到删除通知才能丢弃它。
+func (b *MemoryBackend) notifyThreadsRemoved(threadID string, removed []string) {
+	b.mu.Lock()
+	payload := wire.ThreadsChanged{RemovedThreadIDs: removed}
+	if payload.RemovedThreadIDs == nil {
+		payload.RemovedThreadIDs = []string{}
+	}
+	hub := b.hub
+	hook := b.threadsChangedHook
+	b.mu.Unlock()
+
+	if hub != nil {
+		hub.Notify(threadID, "threads.changed", payload)
+	}
+	if hook != nil {
+		hook(payload)
+	}
+}
+
+// deleteThreads 执行删除，返回从内存与存储里去掉的线程号（家族删除时为全部成员），不广播。
+func (b *MemoryBackend) deleteThreads(ctx context.Context, threadID string, syncNowledge, fallbackToStore bool, idleBefore time.Time) ([]string, error) {
 	b.mu.Lock()
 	td, ok := b.threads[threadID]
 	if !ok {
 		if !fallbackToStore {
 			b.mu.Unlock()
-			return store.ErrNotFound
+			return nil, store.ErrNotFound
 		}
 		s := b.store
 		delHook := b.threadDeletedHook
 		gitRunner := b.git
 		dataDir := b.dataDir
-		hook := b.threadsChangedHook
 		b.mu.Unlock()
 
 		if s == nil {
-			return store.ErrNotFound
+			return nil, store.ErrNotFound
 		}
 		th, err := s.GetThread(ctx, threadID)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if !idleBefore.IsZero() && !archivedHelperEligible(th.IsHelper, th.Archived, th.UpdatedAt, idleBefore) {
-			return store.ErrNotFound
+			return nil, store.ErrNotFound
 		}
 		if delHook != nil {
 			delHook(ctx, threadID)
@@ -1152,26 +1186,18 @@ func (b *MemoryBackend) deleteThread(ctx context.Context, threadID string, syncN
 			}
 		}
 		if err := s.DeleteThread(ctx, threadID); err != nil {
-			return err
+			return nil, err
 		}
 		b.cleanupThreadFiles(ctx, dataDir, threadID, th.SessionID)
 		b.forgetNowledgeSync(threadID)
-
-		payload := wire.ThreadsChanged{
-			RemovedThreadIDs: []string{threadID},
-		}
-		b.hub.Notify(threadID, "threads.changed", payload)
-		if hook != nil {
-			hook(payload)
-		}
-		return nil
+		return []string{threadID}, nil
 	}
 	if !idleBefore.IsZero() {
 		updatedAt, err := parseTime(td.summary.UpdatedAt)
 		isHelper := td.isHelper || td.summary.IsHelper
 		if err != nil || !archivedHelperEligible(isHelper, td.summary.IsArchived, updatedAt, idleBefore) {
 			b.mu.Unlock()
-			return store.ErrNotFound
+			return nil, store.ErrNotFound
 		}
 	}
 	familyIDs := b.familyThreadIDsLocked(threadID)
@@ -1271,7 +1297,7 @@ func (b *MemoryBackend) deleteThread(ctx context.Context, threadID string, syncN
 				}
 			}
 			if err := s.DeleteThread(ctx, targetID); err != nil && !errors.Is(err, store.ErrNotFound) {
-				return err
+				return nil, err
 			}
 		}
 		b.cleanupThreadFiles(ctx, dataDir, targetID, sessionID)
@@ -1281,19 +1307,7 @@ func (b *MemoryBackend) deleteThread(ctx context.Context, threadID string, syncN
 		removedIDs = append(removedIDs, targetID)
 	}
 
-	b.mu.Lock()
-	hook := b.threadsChangedHook
-	b.mu.Unlock()
-
-	payload := wire.ThreadsChanged{
-		RemovedThreadIDs: removedIDs,
-	}
-	b.hub.Notify(threadID, "threads.changed", payload)
-	if hook != nil {
-		hook(payload)
-	}
-
-	return nil
+	return removedIDs, nil
 }
 
 // RemoveProject 从内存与 store 中移除指定项目行，并清理其下属会话的磁盘文件。

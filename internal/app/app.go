@@ -1410,6 +1410,12 @@ func Open(opts Options) (*App, error) {
 	}
 
 	client := NewClient(backend)
+	// 会话删除后把被删的线程号转给界面订阅者，侧边栏据此清掉已删会话（含随主会话删掉的子代理）。
+	backend.SetThreadsChangedHook(func(tc wire.ThreadsChanged) {
+		if len(tc.RemovedThreadIDs) > 0 {
+			client.notifyThreadsRemoved(tc.RemovedThreadIDs)
+		}
+	})
 	watchDefaultProviderConfig(client, backend, opts.DataDir, opts.ProviderLocked)
 	// 用户在远程端主动确认的模型与编排选择写回同一份模型记忆，桌面下次新建会话据此初始化；
 	// 放在 NewClient 之后（且在远程服务启动前）才能读取内置「对话」项目 ID 并归一。

@@ -436,6 +436,8 @@ func (s *chatState) close() {
 	s.stopQueueWatch = nil
 	stopBees := s.stopBeesWatch
 	s.stopBeesWatch = nil
+	stopThreadsChanged := s.stopThreadsChangedWatch
+	s.stopThreadsChangedWatch = nil
 	stopSummary := s.stopSummaryWatch
 	s.stopSummaryWatch = nil
 	prevPreview := s.imagePreview
@@ -452,6 +454,9 @@ func (s *chatState) close() {
 	}
 	if stopBees != nil {
 		stopBees()
+	}
+	if stopThreadsChanged != nil {
+		stopThreadsChanged()
 	}
 	if stopSummary != nil {
 		stopSummary()
