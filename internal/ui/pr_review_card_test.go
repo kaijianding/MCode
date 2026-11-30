@@ -4,6 +4,7 @@ import (
 	"context"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 	"github.com/egoist/mygo/ui/editor"
 	"github.com/egoist/mygo/ui/markdown"
 	"mcode/internal/git"
+	"mcode/internal/testenv"
 )
 
 func TestPRReviewCardParseAndTitle(t *testing.T) {
@@ -644,5 +646,210 @@ func TestPRReviewCardActions(t *testing.T) {
 		if got := f.LastSentText(); got != "代码已更新，请按同样的要求和输出格式重新审查当前分支" {
 			t.Fatalf("复审指令 = %q", got)
 		}
+	})
+}
+
+func TestPRReviewCardFixPromptIntro(t *testing.T) {
+	entries := []indexedPRReviewItem{
+		{
+			index: 0,
+			item: prReviewItem{
+				Path:     "internal/a.go",
+				Line:     12,
+				Headline: "空指针风险",
+				Fix:      "增加 nil 检查",
+			},
+		},
+		{
+			index: 1,
+			item: prReviewItem{
+				Path:     "internal/b.go",
+				Line:     0,
+				Headline: "缺少锁保护",
+			},
+		},
+	}
+
+	for _, intro := range []string{
+		prReviewFixBlockingIntro,
+		prReviewFixAllIntro,
+		prReviewFixSelectedIntro,
+	} {
+		got := formatPRReviewFixPrompt(intro, entries)
+		want := intro + "\n" +
+			"1. internal/a.go:12：空指针风险（建议改法：增加 nil 检查）\n" +
+			"2. internal/b.go：缺少锁保护"
+		if got != want {
+			t.Fatalf("formatPRReviewFixPrompt(%q) =\n%s\n期望：\n%s", intro, got, want)
+		}
+	}
+}
+
+func TestPRReviewCardFixSelected(t *testing.T) {
+	resetRuntimeTheme(t)
+	setAppReduceMotion(t, true)
+
+	s, f, _ := reviewPRSetup(t)
+	raw := `{"verdict":"fix","reason":"需先处理阻塞项。","comments":[` +
+		`{"path":"internal/a.go","line":12,"severity":"blocking","headline":"空指针风险","impact":"可能触发 panic","fix":"增加 nil 检查"},` +
+		`{"path":"internal/b.go","line":24,"severity":"suggestion","headline":"补充错误日志","impact":"建议一影响","fix":"记录失败原因"},` +
+		`{"path":"internal/c.go","line":36,"severity":"suggestion","headline":"提取公共函数","impact":"建议二影响","fix":"抽成 helper"}` +
+		`]}`
+	source := "```pr-review\n" + raw + "\n```\n"
+
+	tt := ui.NewTester(func(c *ui.Context) {
+		ensureChatMarkdown(c, s)
+		ensureCodeBlockContainer(s)
+		markdown.View(c, source, &s.mdStaticOpts)
+	}, 900, 900)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
+	tt.Frame()
+
+	allText := strings.Join(tt.Texts(), "\n")
+	if !strings.Contains(allText, "修复阻塞项") || !strings.Contains(allText, "全部修复") {
+		t.Fatalf("有阻塞项和建议项时应同时显示「修复阻塞项」与「全部修复」：%v", tt.Texts())
+	}
+
+	// 勾选第 2 条（第一条建议项），不应触发展开。
+	if err := tt.Click("选择第 2 条"); err != nil {
+		t.Fatalf("点击选择第 2 条失败：%v", err)
+	}
+	tt.Frame()
+
+	allText = strings.Join(tt.Texts(), "\n")
+	if strings.Contains(allText, "建议一影响") {
+		t.Fatalf("点击勾选框不应触发建议项展开：%v", tt.Texts())
+	}
+	if !strings.Contains(allText, "修复已选项（1）") {
+		t.Fatalf("勾选后应显示「修复已选项（1）」：%v", tt.Texts())
+	}
+
+	if err := tt.Click("修复已选项（1）"); err != nil {
+		t.Fatalf("点击「修复已选项（1）」失败：%v", err)
+	}
+	tt.Frame()
+
+	waitReviewComments(t, func() bool { return f.SendCalls() >= 1 })
+	sent := f.LastSentText()
+	if !strings.HasPrefix(sent, prReviewFixSelectedIntro+"\n") {
+		t.Fatalf("修复已选项提示首行不符：%q", sent)
+	}
+	if !strings.Contains(sent, "internal/b.go:24") || strings.Contains(sent, "internal/a.go:12") || strings.Contains(sent, "internal/c.go:36") {
+		t.Fatalf("修复已选项提示内容应仅包含第 2 条：%q", sent)
+	}
+
+	// 验证第 2 条变为 prReviewStatusAgent 且 selected 被清除，其余两条仍为 pending。
+	for idx, wantStatus := range map[int]prReviewStatus{
+		0: prReviewStatusPending,
+		1: prReviewStatusAgent,
+		2: prReviewStatusPending,
+	} {
+		st, _ := getPRReviewItemState(prReviewItemStateKey{
+			chat:       s,
+			threadID:   "t1",
+			blockIndex: 1,
+			itemIndex:  idx,
+		}, idx == 0)
+		if st.status != wantStatus {
+			t.Fatalf("第 %d 条状态 = %v，期望 %v", idx+1, st.status, wantStatus)
+		}
+		if st.selected {
+			t.Fatalf("第 %d 条 selected 应为 false", idx+1)
+		}
+	}
+
+	allText = strings.Join(tt.Texts(), "\n")
+	if strings.Contains(allText, "修复已选项") {
+		t.Fatalf("修复完成后「修复已选项」按钮应消失：%v", tt.Texts())
+	}
+}
+
+func TestPRReviewCardMergeStartsFlow(t *testing.T) {
+	resetRuntimeTheme(t)
+	setAppReduceMotion(t, true)
+	testenv.TempHome(t)
+
+	fake := newComposerPRFlowFake()
+	allowFinish := make(chan struct{})
+	var closeOnce sync.Once
+	finishMerge := func() { closeOnce.Do(func() { close(allowFinish) }) }
+	t.Cleanup(finishMerge)
+
+	stepMergeReached := make(chan struct{})
+	fake.mergeFn = func(_ context.Context, _ string, _ int, _, _ string, onStep func(step string)) (string, error) {
+		if onStep != nil {
+			onStep("push")
+			onStep("merge")
+		}
+		close(stepMergeReached)
+		<-allowFinish
+		if onStep != nil {
+			onStep("sync")
+			onStep("cleanup")
+		}
+		return "", nil
+	}
+
+	s := newChatState(fake)
+	s.mu.Lock()
+	s.selectedThreadID = "t1"
+	s.projects = []Project{{ID: "p1", Path: "/workspace"}}
+	s.threads = []Thread{{ID: "t1", ProjectID: "p1"}}
+	s.mu.Unlock()
+	t.Cleanup(func() {
+		finishMerge()
+		composerPRBarMu.Lock()
+		delete(composerPRBarStates, s)
+		composerPRBarMu.Unlock()
+		s.close()
+	})
+
+	dp := getDiffPanelState(s)
+	diffPanelMu.Lock()
+	dp.scope = "pr"
+	dp.prNumber = 31
+	diffPanelMu.Unlock()
+
+	raw := `{"verdict":"merge","reason":"审查通过。","comments":[]}`
+	source := "```pr-review\n" + raw + "\n```\n"
+	tt := ui.NewTester(func(c *ui.Context) {
+		ensureChatMarkdown(c, s)
+		ensureCodeBlockContainer(s)
+		markdown.View(c, source, &s.mdStaticOpts)
+	}, 900, 700)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
+	tt.Frame()
+
+	if err := tt.Click("合并 PR"); err != nil {
+		t.Fatalf("点击「合并 PR」失败：%v", err)
+	}
+
+	select {
+	case <-stepMergeReached:
+	case <-time.After(2 * time.Second):
+		t.Fatal("点击卡片「合并 PR」后未进入合并流程")
+	}
+
+	snap := snapshotComposerPRThread(s, "t1")
+	if !snap.merging || snap.mergedNumber != 31 {
+		t.Fatalf("期望线程进入 merging 状态（PR #31），实际 = %+v", snap)
+	}
+	dlg := getGitPRDialogState(s)
+	dlg.mu.Lock()
+	dlgOpen := dlg.open
+	dlg.mu.Unlock()
+	if dlgOpen {
+		t.Fatal("点击卡片「合并 PR」不应打开 PR 弹窗")
+	}
+
+	calls := fake.recordedMergeCalls()
+	if len(calls) != 1 || calls[0].threadID != "t1" || calls[0].number != 31 || calls[0].method != "squash" || calls[0].from != "" {
+		t.Fatalf("GitPRMergeFlow 调用参数不符：%+v", calls)
+	}
+
+	finishMerge()
+	waitReviewComments(t, func() bool {
+		cur := snapshotComposerPRThread(s, "t1")
+		return cur.merged && !cur.merging
 	})
 }

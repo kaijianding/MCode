@@ -63,6 +63,7 @@ type prReviewItemUIState struct {
 	open     bool
 	openSet  bool
 	diffOpen bool
+	selected bool
 }
 
 var (
@@ -301,9 +302,16 @@ func formatPRReviewSingleFixPrompt(item prReviewItem) string {
 	return strings.TrimSpace(b.String())
 }
 
-func formatPRReviewBlockingFixPrompt(entries []indexedPRReviewItem) string {
+const (
+	prReviewFixBlockingIntro = "请修复以下阻塞合并的 PR 审查问题，完成后运行相关测试："
+	prReviewFixAllIntro      = "请修复以下 PR 审查问题，完成后运行相关测试："
+	prReviewFixSelectedIntro = "请修复以下选中的 PR 审查问题，完成后运行相关测试："
+)
+
+func formatPRReviewFixPrompt(intro string, entries []indexedPRReviewItem) string {
 	var b strings.Builder
-	b.WriteString("请修复以下阻塞合并的 PR 审查问题，完成后运行相关测试：\n")
+	b.WriteString(intro)
+	b.WriteByte('\n')
 	for n, entry := range entries {
 		fmt.Fprintf(&b, "%d. ", n+1)
 		if loc := prReviewLocationText(entry.item.Path, entry.item.Line); loc != "" {
@@ -316,6 +324,37 @@ func formatPRReviewBlockingFixPrompt(entries []indexedPRReviewItem) string {
 		b.WriteByte('\n')
 	}
 	return strings.TrimSpace(b.String())
+}
+
+func fixPRReviewEntries(c *ui.Context, s *chatState, cardKey prReviewCardStateKey, intro string, entries []indexedPRReviewItem) {
+	if len(entries) == 0 {
+		return
+	}
+	if s != nil {
+		s.sendTextOnly(formatPRReviewFixPrompt(intro, entries))
+	}
+	prReviewStateMu.Lock()
+	for _, entry := range entries {
+		k := prReviewItemStateKey{
+			chat:       cardKey.chat,
+			threadID:   cardKey.threadID,
+			blockIndex: cardKey.blockIndex,
+			itemIndex:  entry.index,
+		}
+		st := prReviewStates[k]
+		st.status = prReviewStatusAgent
+		st.selected = false
+		prReviewStates[k] = st
+	}
+	prReviewStateMu.Unlock()
+	if c != nil {
+		c.Invalidate()
+	}
+}
+
+func mergePRFromReviewCard(s *chatState, threadID string, prNumber int) {
+	snap := snapshotComposerPRThread(s, threadID)
+	startComposerPRMergeFlow(s, threadID, prNumber, snap.mergeMethod, "")
 }
 
 // 调用方持有 diffPanelMu。
@@ -535,47 +574,65 @@ func renderPRReviewIssueRow(
 				if headline == "" {
 					headline = prReviewLocationText(item.Path, item.Line)
 				}
-				toggleBtn := ui.ButtonBase(c.Key(itemKey+"-toggle")).
-					Label(headline).
+				ui.Row(c.Key(itemKey + "-title-row")).
 					FillWidth().
-					MinHeight(ControlSM).
-					Padding(Space0, Space1).
-					Radius(RadiusSM).
-					Justify(ui.Start).
 					AlignItems(ui.Center).
-					Gap(Space2).
-					Cursor(ui.CursorPointer).
-					Transition(motionFeedback(c))
-				if toggleBtn.Hovered() {
-					toggleBtn.Background(ThemeOverlayHover(c))
-				}
-				toggleBtn.OnClick(func() {
-					updatePRReviewItemState(stateKey, func(cur *prReviewItemUIState) {
-						cur.open = !itemOpen
-						cur.openSet = true
+					Gap(Space1).
+					Children(func() {
+						if st.status == prReviewStatusPending {
+							checked := st.selected
+							cb := ui.Checkbox(c.Key(itemKey+"-select"), &checked, "").
+								Label(fmt.Sprintf("选择第 %d 条", entry.index+1))
+							if cb.Changed() {
+								updatePRReviewItemState(stateKey, func(cur *prReviewItemUIState) {
+									cur.selected = checked
+								})
+								c.Invalidate()
+							}
+						}
+						toggleBtn := ui.ButtonBase(c.Key(itemKey+"-toggle")).
+							Label(headline).
+							Grow(1).
+							MinWidth(0).
+							MinHeight(ControlSM).
+							Padding(Space0, Space1).
+							Radius(RadiusSM).
+							Justify(ui.Start).
+							AlignItems(ui.Center).
+							Gap(Space2).
+							Cursor(ui.CursorPointer).
+							Transition(motionFeedback(c))
+						if toggleBtn.Hovered() {
+							toggleBtn.Background(ThemeOverlayHover(c))
+						}
+						toggleBtn.OnClick(func() {
+							updatePRReviewItemState(stateKey, func(cur *prReviewItemUIState) {
+								cur.open = !itemOpen
+								cur.openSet = true
+							})
+							c.Invalidate()
+						})
+						toggleBtn.Children(func() {
+							chevron := IconChevronRight()
+							if itemOpen {
+								chevron = IconChevronDown()
+							}
+							ui.Icon(c, chevron).Size(IconSM, IconSM).TextColor(ThemeTertiaryText(c)).Shrink(0)
+							headlineColor := ThemePrimaryText(c)
+							if st.status == prReviewStatusIgnored || st.status == prReviewStatusSent {
+								headlineColor = ThemeSecondaryText(c)
+							}
+							ui.Text(c, headline).
+								FontSize(scaledFont(TypeBody)).
+								LineHeight(1.45).
+								TextColor(headlineColor).
+								Grow(1).
+								MinWidth(0)
+							if st.status != prReviewStatusPending {
+								renderPRReviewStatusCapsule(c, itemKey+"-status", st.status)
+							}
+						})
 					})
-					c.Invalidate()
-				})
-				toggleBtn.Children(func() {
-					chevron := IconChevronRight()
-					if itemOpen {
-						chevron = IconChevronDown()
-					}
-					ui.Icon(c, chevron).Size(IconSM, IconSM).TextColor(ThemeTertiaryText(c)).Shrink(0)
-					headlineColor := ThemePrimaryText(c)
-					if st.status == prReviewStatusIgnored || st.status == prReviewStatusSent {
-						headlineColor = ThemeSecondaryText(c)
-					}
-					ui.Text(c, headline).
-						FontSize(scaledFont(TypeBody)).
-						LineHeight(1.45).
-						TextColor(headlineColor).
-						Grow(1).
-						MinWidth(0)
-					if st.status != prReviewStatusPending {
-						renderPRReviewStatusCapsule(c, itemKey+"-status", st.status)
-					}
-				})
 
 				if loc := prReviewLocationText(item.Path, item.Line); loc != "" {
 					ui.Row(c.Key(itemKey+"-loc-row")).
@@ -710,6 +767,7 @@ func renderPRReviewIssueRow(
 								}
 								updatePRReviewItemState(stateKey, func(cur *prReviewItemUIState) {
 									cur.status = prReviewStatusAgent
+									cur.selected = false
 								})
 								c.Invalidate()
 							},
@@ -737,6 +795,7 @@ func renderPRReviewIssueRow(
 							OnClick: func() {
 								updatePRReviewItemState(stateKey, func(cur *prReviewItemUIState) {
 									cur.status = prReviewStatusIgnored
+									cur.selected = false
 								})
 								if dp != nil {
 									diffPanelMu.Lock()
@@ -845,13 +904,16 @@ func renderPRReviewCard(c *ui.Context, s *chatState, b *markdown.CodeBlockView) 
 		firstBlockingIdx = blockingEntries[0].index
 	}
 
-	var pendingBlocking, pendingAll []indexedPRReviewItem
+	var pendingBlocking, pendingAll, pendingSelected []indexedPRReviewItem
 	for _, entry := range blockingEntries {
 		stateKey := prReviewItemStateKey{chat: s, threadID: threadID, blockIndex: b.Index, itemIndex: entry.index}
 		st, _ := getPRReviewItemState(stateKey, entry.index == firstBlockingIdx)
 		if st.status == prReviewStatusPending {
 			pendingBlocking = append(pendingBlocking, entry)
 			pendingAll = append(pendingAll, entry)
+			if st.selected {
+				pendingSelected = append(pendingSelected, entry)
+			}
 		}
 	}
 	for _, entry := range suggestionEntries {
@@ -859,6 +921,9 @@ func renderPRReviewCard(c *ui.Context, s *chatState, b *markdown.CodeBlockView) 
 		st, _ := getPRReviewItemState(stateKey, false)
 		if st.status == prReviewStatusPending {
 			pendingAll = append(pendingAll, entry)
+			if st.selected {
+				pendingSelected = append(pendingSelected, entry)
+			}
 		}
 	}
 
@@ -962,31 +1027,48 @@ func renderPRReviewCard(c *ui.Context, s *chatState, b *markdown.CodeBlockView) 
 				BorderWidth(Hairline, 0, 0, 0).
 				BorderColor(ThemeHairline(c)).
 				Children(func() {
-					if len(pendingBlocking) > 0 {
+					hasSelected := len(pendingSelected) > 0
+					if hasSelected {
 						Button(c, ButtonOpts{
-							Key:     key + "-fix-blocking",
-							Text:    "修复阻塞项",
+							Key:     key + "-fix-selected",
+							Text:    fmt.Sprintf("修复已选项（%d）", len(pendingSelected)),
 							Icon:    IconSparkles(),
 							Variant: ButtonPrimary,
 							Size:    ControlSM,
 							OnClick: func() {
-								if s != nil {
-									s.sendTextOnly(formatPRReviewBlockingFixPrompt(pendingBlocking))
-								}
-								prReviewStateMu.Lock()
-								for _, entry := range pendingBlocking {
-									k := prReviewItemStateKey{
-										chat:       cardKey.chat,
-										threadID:   cardKey.threadID,
-										blockIndex: cardKey.blockIndex,
-										itemIndex:  entry.index,
-									}
-									st := prReviewStates[k]
-									st.status = prReviewStatusAgent
-									prReviewStates[k] = st
-								}
-								prReviewStateMu.Unlock()
-								c.Invalidate()
+								fixPRReviewEntries(c, s, cardKey, prReviewFixSelectedIntro, pendingSelected)
+							},
+						})
+					}
+					if len(pendingBlocking) > 0 {
+						blockingVariant := ButtonPrimary
+						if hasSelected {
+							blockingVariant = ButtonSecondary
+						}
+						Button(c, ButtonOpts{
+							Key:     key + "-fix-blocking",
+							Text:    "修复阻塞项",
+							Icon:    IconSparkles(),
+							Variant: blockingVariant,
+							Size:    ControlSM,
+							OnClick: func() {
+								fixPRReviewEntries(c, s, cardKey, prReviewFixBlockingIntro, pendingBlocking)
+							},
+						})
+					}
+					if len(pendingAll) > 0 && len(pendingAll) != len(pendingBlocking) {
+						allVariant := ButtonSecondary
+						if !hasSelected && len(pendingBlocking) == 0 {
+							allVariant = ButtonPrimary
+						}
+						Button(c, ButtonOpts{
+							Key:     key + "-fix-all",
+							Text:    "全部修复",
+							Icon:    IconSparkles(),
+							Variant: allVariant,
+							Size:    ControlSM,
+							OnClick: func() {
+								fixPRReviewEntries(c, s, cardKey, prReviewFixAllIntro, pendingAll)
 							},
 						})
 					}
@@ -1022,20 +1104,21 @@ func renderPRReviewCard(c *ui.Context, s *chatState, b *markdown.CodeBlockView) 
 						})
 					}
 					if inPRScope {
+						snap := snapshotComposerPRThread(s, cardKey.threadID)
 						mergeVariant := ButtonSecondary
-						if len(pendingBlocking) == 0 {
+						if len(pendingAll) == 0 {
 							mergeVariant = ButtonPrimary
 						}
 						Button(c, ButtonOpts{
-							Key:     key + "-merge-pr",
-							Text:    "合并 PR",
-							Icon:    IconCheck(),
-							Variant: mergeVariant,
-							Size:    ControlSM,
+							Key:      key + "-merge-pr",
+							Text:     "合并 PR",
+							Icon:     IconCheck(),
+							Variant:  mergeVariant,
+							Size:     ControlSM,
+							Disabled: snap.state.Dirty || snap.merging,
+							Loading:  snap.merging,
 							OnClick: func() {
-								if s != nil {
-									s.openGitPRDialog()
-								}
+								mergePRFromReviewCard(s, cardKey.threadID, prNumber)
 							},
 						})
 					}
