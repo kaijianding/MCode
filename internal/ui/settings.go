@@ -12,6 +12,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
 	"mcode/internal/agent/prompt"
 	"mcode/internal/agentconf"
 	"mcode/internal/config"
@@ -201,9 +202,10 @@ type SettingsState struct {
 
 	// 设置页的多行文本输入走防抖落盘：textSavePending 表示还有改过但未落盘的文本，
 	// textSaveDue 是允许落盘的时间点（输入期间只改内存）。
-	textSavePending    bool
-	textSaveDue        time.Time
-	globalInstructions globalInstructionsState
+	textSavePending          bool
+	textSaveDue              time.Time
+	globalInstructions       globalInstructionsState
+	globalInstructionsEditor globalInstructionsEditorState
 	// globalShortcutDraft 是全局快捷键输入框的草稿指针（由 cfgMu 保护）：控件只改这里，
 	// 改动再在锁内写回 cfg，落盘交给设置页统一的文本防抖（E-06）。
 	// 用指针而不是 string，是为了让输入框每帧拿到的地址固定（textInput 按指针回写）。
@@ -462,6 +464,22 @@ type globalInstructionsState struct {
 	loaded, dirty bool
 }
 
+type globalInstructionsEditorState struct {
+	open    bool
+	state   *editor.State
+	base    string
+	confirm bool
+}
+
+func (s *SettingsState) globalInstructionsEditorModalOpen() bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.globalInstructionsEditor.open || s.globalInstructionsEditor.confirm
+}
+
 func (s *SettingsState) loadGlobalInstructions() error {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -556,6 +574,7 @@ func (s *SettingsState) Close() {
 	s.resetPendingPage = ""
 	s.shortcutResetConfirmOpen = false
 	s.sheetDiscardConfirmOpen = false
+	s.globalInstructionsEditor = globalInstructionsEditorState{}
 	s.mcpPage = nil
 	s.mcpCatalogPage = nil
 	s.swarmTiersPage = nil
@@ -572,6 +591,7 @@ func (s *SettingsState) Close() {
 		disposeEditor()
 	}
 	closeSettingsSheet(s)
+	modalDragReset(modalDragGlobalInstructionsEditor)
 
 	s.invalidate()
 }
@@ -1887,7 +1907,7 @@ func renderSettingsWindow(c *ui.Context, st *SettingsState) {
 		return
 	}
 	// shortcutResetConfirmOpen 仅在 shortcuts 二级面板打开时才渲染 DialogBase，无面板态仍需在此兜底拦截 Esc。
-	if !st.shortcutResetConfirmOpen && c.Shortcut(0, ui.KeyEscape) {
+	if !st.shortcutResetConfirmOpen && !st.globalInstructionsEditorModalOpen() && c.Shortcut(0, ui.KeyEscape) {
 		closeSettingsWindowForOwner(st.chat)
 	}
 	ui.Column(c.Key("settings-window-root")).Label("设置").Fill().Background(ThemeWindowBg(c)).Children(func() {
@@ -1922,6 +1942,7 @@ func renderSettingsWindow(c *ui.Context, st *SettingsState) {
 
 	renderSettingsResetConfirm(c, st)
 	renderAgyPrintModeConfirm(c, st)
+	renderGlobalInstructionsEditor(c, st)
 
 	// 跳转目标行如果本帧没被任何行消费（条件行、模板行未渲染），清掉它，
 	// 否则下一帧还会把用户拉回同一个位置。

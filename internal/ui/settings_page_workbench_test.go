@@ -695,3 +695,295 @@ func TestSettingsWorkbench_WorktreeSheetAndSourceControl(t *testing.T) {
 	}
 	waitFor(t, tt, func() bool { return !tt.HasText("确认删除") })
 }
+
+func TestGlobalInstructionsEditor_StackedLayoutAndInlineControls(t *testing.T) {
+	if !settingRowStacked(globalInstructionsControl{}) {
+		t.Fatal("globalInstructionsControl 必须走堆叠布局")
+	}
+
+	home := t.TempDir()
+	testenv.SetHome(t, home)
+	path := filepath.Join(home, ".agents", "AGENTS.md")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("初值"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	st := NewSettingsState(settingsTestDir(t), nil, nil)
+	st.Open()
+	st.selectSettingsPage("workbench")
+
+	tt := ui.NewTesterWith(func(c *ui.Context) {
+		renderSettingsWindow(c, st)
+	}, 1000, 800, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	tt.Frame()
+
+	exactTitleCount := 0
+	for _, txt := range tt.Texts() {
+		if txt == "AGENTS.md" {
+			exactTitleCount++
+		}
+	}
+	if exactTitleCount != 1 {
+		t.Fatalf("界面上 AGENTS.md 标题应只出现 1 次，实际 %d 次: %v", exactTitleCount, tt.Texts())
+	}
+	if _, dup := tt.AccessByRole(ui.RoleTextField, "AGENTS.md"); dup {
+		t.Fatal("行内输入框不应再使用重复的 AGENTS.md 无障碍标签")
+	}
+
+	titleInfo, ok := tt.Find("AGENTS.md")
+	if !ok {
+		t.Fatal("缺少 AGENTS.md 标题")
+	}
+	inputInfo, ok := tt.AccessByRole(ui.RoleTextField, "编辑AGENTS.md")
+	if !ok {
+		t.Fatal("缺少编辑AGENTS.md 输入框")
+	}
+	if inputInfo.Bounds.Y < titleInfo.Y+titleInfo.H {
+		t.Fatalf("输入框应位于标题下方：title=%+v input=%+v", titleInfo, inputInfo.Bounds)
+	}
+	cardInfo, ok := tt.Find("设置卡片 workbench.instructions")
+	if !ok || inputInfo.Bounds.W < cardInfo.W*0.8 {
+		t.Fatalf("输入框应占满卡片宽度：card=%+v input=%+v", cardInfo, inputInfo.Bounds)
+	}
+
+	wantPath := filepath.Join("~", ".agents", "AGENTS.md")
+	if !tt.HasText(wantPath) {
+		t.Fatalf("缺少缩写路径按钮 %q: %v", wantPath, tt.Texts())
+	}
+	if !tt.HasText("展开编辑") {
+		t.Fatalf("缺少展开编辑按钮: %v", tt.Texts())
+	}
+}
+
+func TestGlobalInstructionsEditor_SaveUpdatesDiskAndState(t *testing.T) {
+	home := t.TempDir()
+	testenv.SetHome(t, home)
+	path := filepath.Join(home, ".agents", "AGENTS.md")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("# 旧指令"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	st := NewSettingsState(settingsTestDir(t), nil, nil)
+	st.Open()
+	st.selectSettingsPage("workbench")
+
+	tt := ui.NewTesterWith(func(c *ui.Context) {
+		renderSettingsWindow(c, st)
+	}, 1200, 900, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	tt.Frame()
+
+	if err := tt.Click("展开编辑"); err != nil {
+		t.Fatalf("点击展开编辑失败: %v", err)
+	}
+	waitFor(t, tt, func() bool {
+		return st.globalInstructionsEditor.open && st.globalInstructionsEditor.state != nil && tt.HasText("保存")
+	})
+
+	if st.globalInstructionsEditor.base != "# 旧指令" {
+		t.Fatalf("base = %q，期望 %q", st.globalInstructionsEditor.base, "# 旧指令")
+	}
+	if got := st.globalInstructionsEditor.state.Buffer.String(); got != "# 旧指令" {
+		t.Fatalf("buffer = %q，期望 %q", got, "# 旧指令")
+	}
+
+	const nextText = "# 新指令\n- 保持简洁"
+	st.globalInstructionsEditor.state.Buffer.Set(nextText)
+	tt.Frame()
+	if !tt.HasText("未保存") {
+		t.Fatalf("修改后应显示未保存标记: %v", tt.Texts())
+	}
+
+	if err := tt.Click("保存"); err != nil {
+		t.Fatalf("点击保存失败: %v", err)
+	}
+	waitFor(t, tt, func() bool {
+		return !st.globalInstructions.dirty && st.globalInstructionsEditor.base == nextText
+	})
+
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != nextText {
+		t.Fatalf("磁盘内容 = %q，期望 %q", string(data), nextText)
+	}
+	if st.globalInstructions.value != nextText {
+		t.Fatalf("内存值 = %q，期望 %q", st.globalInstructions.value, nextText)
+	}
+	if tt.HasText("未保存") {
+		t.Fatalf("保存后应清除未保存标记: %v", tt.Texts())
+	}
+
+	// 关闭后若存在未落盘的行内修改，重新打开时应同步该草稿。
+	if err := tt.Click("取消"); err != nil {
+		t.Fatalf("点击取消失败: %v", err)
+	}
+	waitFor(t, tt, func() bool { return !st.globalInstructionsEditor.open })
+
+	st.globalInstructions.value = "行内草稿"
+	st.globalInstructions.dirty = true
+	if err := tt.Click("展开编辑"); err != nil {
+		t.Fatalf("再次点击展开编辑失败: %v", err)
+	}
+	waitFor(t, tt, func() bool { return st.globalInstructionsEditor.open })
+	if st.globalInstructionsEditor.base != "行内草稿" || st.globalInstructionsEditor.state.Buffer.String() != "行内草稿" {
+		t.Fatalf("打开弹窗未同步行内改动: base=%q buf=%q", st.globalInstructionsEditor.base, st.globalInstructionsEditor.state.Buffer.String())
+	}
+}
+
+func TestGlobalInstructionsEditor_CloseConfirmAndDiscard(t *testing.T) {
+	home := t.TempDir()
+	testenv.SetHome(t, home)
+	path := filepath.Join(home, ".agents", "AGENTS.md")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("初始内容"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	st := NewSettingsState(settingsTestDir(t), nil, nil)
+	st.Open()
+	st.selectSettingsPage("workbench")
+
+	tt := ui.NewTesterWith(func(c *ui.Context) {
+		renderSettingsWindow(c, st)
+	}, 1200, 900, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	tt.Frame()
+
+	if err := tt.Click("展开编辑"); err != nil {
+		t.Fatalf("点击展开编辑失败: %v", err)
+	}
+	waitFor(t, tt, func() bool { return st.globalInstructionsEditor.open })
+
+	st.globalInstructionsEditor.state.Buffer.Set("未保存改动")
+	tt.Frame()
+
+	if err := tt.Click("取消"); err != nil {
+		t.Fatalf("点击取消失败: %v", err)
+	}
+	waitFor(t, tt, func() bool {
+		return st.globalInstructionsEditor.confirm && tt.HasText("放弃未保存修改？")
+	})
+
+	if err := tt.Click("继续编辑"); err != nil {
+		t.Fatalf("点击继续编辑失败: %v", err)
+	}
+	waitFor(t, tt, func() bool {
+		return !st.globalInstructionsEditor.confirm && st.globalInstructionsEditor.open
+	})
+
+	tt.Key(0, ui.KeyEscape)
+	waitFor(t, tt, func() bool {
+		return st.globalInstructionsEditor.confirm && tt.HasText("放弃未保存修改？")
+	})
+	if !st.IsOpen() {
+		t.Fatal("弹出放弃确认时不应关闭设置窗口")
+	}
+
+	if err := tt.Click("放弃"); err != nil {
+		t.Fatalf("点击放弃失败: %v", err)
+	}
+	waitFor(t, tt, func() bool {
+		return !st.globalInstructionsEditor.open && !st.globalInstructionsEditor.confirm
+	})
+
+	if st.globalInstructions.value != "初始内容" {
+		t.Fatalf("放弃后内存值应保持不变，实际 %q", st.globalInstructions.value)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || string(data) != "初始内容" {
+		t.Fatalf("放弃后磁盘不应被改写: %q err=%v", string(data), err)
+	}
+	if !st.IsOpen() {
+		t.Fatal("放弃并关闭编辑器弹窗后设置窗口应保持打开")
+	}
+}
+
+func TestGlobalInstructionsEditor_CloseUnmodifiedDirectly(t *testing.T) {
+	home := t.TempDir()
+	testenv.SetHome(t, home)
+
+	st := NewSettingsState(settingsTestDir(t), nil, nil)
+	st.Open()
+	st.selectSettingsPage("workbench")
+
+	tt := ui.NewTesterWith(func(c *ui.Context) {
+		renderSettingsWindow(c, st)
+	}, 1200, 900, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	tt.Frame()
+
+	if err := tt.Click("展开编辑"); err != nil {
+		t.Fatalf("点击展开编辑失败: %v", err)
+	}
+	waitFor(t, tt, func() bool { return st.globalInstructionsEditor.open })
+
+	if err := tt.Click("取消"); err != nil {
+		t.Fatalf("点击取消失败: %v", err)
+	}
+	waitFor(t, tt, func() bool { return !st.globalInstructionsEditor.open })
+	if st.globalInstructionsEditor.confirm || tt.HasText("放弃未保存修改？") {
+		t.Fatal("无改动关闭不应进入确认状态")
+	}
+	if !st.IsOpen() {
+		t.Fatal("无改动关闭编辑器不应关闭设置窗口")
+	}
+
+	if err := tt.Click("展开编辑"); err != nil {
+		t.Fatalf("再次点击展开编辑失败: %v", err)
+	}
+	waitFor(t, tt, func() bool { return st.globalInstructionsEditor.open })
+
+	tt.Key(0, ui.KeyEscape)
+	waitFor(t, tt, func() bool { return !st.globalInstructionsEditor.open })
+	if st.globalInstructionsEditor.confirm || tt.HasText("放弃未保存修改？") {
+		t.Fatal("无改动按 Esc 关闭不应进入确认状态")
+	}
+	if !st.IsOpen() {
+		t.Fatal("无改动按 Esc 关闭编辑器不应关闭设置窗口")
+	}
+}
+
+func TestGlobalInstructionsEditor_MotionSettles(t *testing.T) {
+	setAppReduceMotion(t, false)
+	home := t.TempDir()
+	testenv.SetHome(t, home)
+
+	st := NewSettingsState(settingsTestDir(t), nil, nil)
+	st.Open()
+	st.selectSettingsPage("workbench")
+
+	tt := ui.NewTesterWith(func(c *ui.Context) {
+		renderSettingsWindow(c, st)
+	}, 1200, 900, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: false}})
+	tt.Frame()
+	if tt.FramePending() {
+		t.Fatal("静止状态下不应请求下一帧")
+	}
+
+	if err := tt.Click("展开编辑"); err != nil {
+		t.Fatalf("点击展开编辑失败: %v", err)
+	}
+	waitFor(t, tt, func() bool { return st.globalInstructionsEditor.open })
+	tt.Advance(DurSlow + 2*time.Second)
+	tt.Frame()
+	if tt.FramePending() {
+		t.Fatal("弹窗打开动画结束后不应继续请求下一帧")
+	}
+
+	if err := tt.Click("取消"); err != nil {
+		t.Fatalf("点击取消失败: %v", err)
+	}
+	waitFor(t, tt, func() bool { return !st.globalInstructionsEditor.open })
+	tt.Advance(DurSnap + 2*time.Second)
+	tt.Frame()
+	if tt.FramePending() {
+		t.Fatal("弹窗关闭动画结束后不应继续请求下一帧")
+	}
+}

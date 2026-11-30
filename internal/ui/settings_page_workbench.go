@@ -2,6 +2,8 @@ package mcodeui
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 
@@ -239,16 +241,70 @@ func (g globalInstructionsControl) render(c *ui.Context, st *SettingsState, s se
 }
 
 func (globalInstructionsControl) renderDisabled(c *ui.Context, st *SettingsState, s setting, disabled bool) {
-	old := st.globalInstructions.value
-	TextField(c, TextFieldProps{
-		Key: s.ID + "-area", Value: &st.globalInstructions.value, Label: s.Title,
-		Multiline: true, MinLines: 3, MaxLines: 12, FillWidth: true, Disabled: disabled,
-		OnChange: func(string) { st.globalInstructions.dirty = true; st.noteTextEdit() },
-	})
-	if !disabled && st.globalInstructions.value != old {
-		st.globalInstructions.dirty = true
-		st.noteTextEdit()
+	if st == nil {
+		return
 	}
+	path := st.globalInstructions.path
+	displayPath := formatDisplayPathHome(path)
+
+	ui.Column(c.Key(s.ID + "-stack")).FillWidth().Grow(1).Gap(Space2).Children(func() {
+		ui.Row(c.Key(s.ID + "-actions")).FillWidth().AlignItems(ui.Center).Gap(Space2).Children(func() {
+			ui.Spacer(c)
+			if displayPath != "" {
+				Button(c, ButtonOpts{
+					Key:     s.ID + "-path",
+					Text:    displayPath,
+					Icon:    IconFolderOpen(),
+					Variant: ButtonGhost,
+					Size:    ControlSM,
+					Tooltip: displayPath,
+					OnClick: func() { revealGlobalInstructionsPath(path) },
+				})
+			}
+			Button(c, ButtonOpts{
+				Key:      s.ID + "-expand",
+				Text:     "展开编辑",
+				Icon:     IconSquareArrowOutUpRight(),
+				Variant:  ButtonSecondary,
+				Size:     ControlSM,
+				Disabled: disabled,
+				OnClick:  func() { openGlobalInstructionsEditor(st) },
+			})
+		})
+
+		old := st.globalInstructions.value
+		TextField(c, TextFieldProps{
+			Key:         s.ID + "-area",
+			Value:       &st.globalInstructions.value,
+			Label:       "编辑" + s.Title,
+			Placeholder: "输入全局指令，对所有项目和会话生效…",
+			Multiline:   true,
+			MinLines:    6,
+			MaxLines:    20,
+			FillWidth:   true,
+			Disabled:    disabled,
+			OnChange: func(string) {
+				st.globalInstructions.dirty = true
+				st.noteTextEdit()
+			},
+		})
+		if !disabled && st.globalInstructions.value != old {
+			st.globalInstructions.dirty = true
+			st.noteTextEdit()
+		}
+	})
+}
+
+// revealGlobalInstructionsPath 在系统文件管理器中定位全局指令文件；文件不存在时定位到父目录。
+func revealGlobalInstructionsPath(path string) {
+	if path == "" {
+		return
+	}
+	target := path
+	if _, err := os.Stat(target); os.IsNotExist(err) {
+		target = filepath.Dir(target)
+	}
+	openItemInFinder(target)
 }
 
 func (globalInstructionsControl) reset(*config.Config) {}

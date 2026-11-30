@@ -716,6 +716,16 @@ func settingRowLocked(st *SettingsState, s setting) bool {
 	return st != nil && s.Lock != "" && st.isLocked(s.Lock)
 }
 
+// settingRowStacked 判断设置行控件是否采用标题与控件上下堆叠、控件全宽的布局。
+func settingRowStacked(ctl settingControl) bool {
+	switch ctl.(type) {
+	case textControl, textFuncControl, gitPatternsControl, globalInstructionsControl:
+		return true
+	default:
+		return false
+	}
+}
+
 // renderSettingsTreeSetting 画一行：锁定或条件禁用时统一禁用并在行尾加「锁定」徽标，
 // 运行时状态放在行下方，不当说明句写。
 func renderSettingsTreeSetting(c *ui.Context, st *SettingsState, s setting) {
@@ -733,11 +743,7 @@ func renderSettingsTreeSetting(c *ui.Context, st *SettingsState, s setting) {
 
 	locked := settingRowLocked(st, s)
 	disabled := locked || (s.Enabled != nil && !s.Enabled(st))
-	isStacked := false
-	switch s.Control.(type) {
-	case textControl, textFuncControl, gitPatternsControl:
-		isStacked = true
-	}
+	isStacked := settingRowStacked(s.Control)
 	link, isLink := s.Control.(linkControl)
 	var linkVal string
 	if isLink {
