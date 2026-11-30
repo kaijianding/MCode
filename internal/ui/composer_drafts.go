@@ -44,9 +44,10 @@ type composerDraftAttachmentRecord struct {
 	MimeType     string            `json:"mime_type"`
 	Size         int               `json:"size"`
 	ContextKind  string            `json:"context_kind,omitempty"`
+	ByPath       bool              `json:"by_path,omitempty"`
 	SourcePath   string            `json:"source_path,omitempty"`
 	InspectorRef *inspectorFileRef `json:"inspector_ref,omitempty"`
-	Blob         string            `json:"blob"`
+	Blob         string            `json:"blob,omitempty"`
 	data         []byte            // 锁内快照仅保留引用，锁外算 sha256 与写盘
 }
 
@@ -118,6 +119,15 @@ func saveComposerDrafts(m map[string]composerDraftRecord) error {
 		if len(rec.Attachments) > 0 {
 			atts := make([]composerDraftAttachmentRecord, 0, len(rec.Attachments))
 			for _, att := range rec.Attachments {
+				if att.ByPath {
+					if att.SourcePath == "" {
+						continue
+					}
+					att.Blob = ""
+					att.data = nil
+					atts = append(atts, att)
+					continue
+				}
 				if len(att.data) > 0 {
 					if !blobDirReady {
 						if err := os.MkdirAll(blobDir, 0o700); err != nil {
@@ -193,22 +203,60 @@ func applyComposerDrafts(s *chatState, drafts map[string]composerDraftRecord) {
 	blobDir := composerDraftAttachmentsDir()
 	restoredByThread := make(map[string][]restoredDraftAttachment)
 	for id, rec := range drafts {
-		if len(rec.Attachments) == 0 || blobDir == "" {
+		if len(rec.Attachments) == 0 {
 			continue
 		}
 		var list []restoredDraftAttachment
 		for _, attRec := range rec.Attachments {
-			if attRec.Blob == "" || filepath.Base(attRec.Blob) != attRec.Blob || attRec.Blob == "." || attRec.Blob == ".." {
+			var refCopy *inspectorFileRef
+			if attRec.InspectorRef != nil {
+				c := *attRec.InspectorRef
+				refCopy = &c
+			}
+			if attRec.ByPath {
+				if attRec.SourcePath == "" {
+					continue
+				}
+				info, err := os.Stat(attRec.SourcePath)
+				if err != nil {
+					continue
+				}
+				isDir := info.IsDir()
+				size := 0
+				if !isDir {
+					size = int(info.Size())
+				}
+				mime := attRec.MimeType
+				if isDir {
+					mime = directoryMimeType
+				} else if mime == "" {
+					mime = detectPathAttachmentMime(attRec.Name, false)
+				}
+				localID := nextLocalAttachmentID()
+				att := composerAttachment{
+					InspectorRef: refCopy,
+					LocalID:      localID,
+					Name:         attRec.Name,
+					MimeType:     mime,
+					Size:         size,
+					ByPath:       true,
+					Uploading:    true,
+					ContextKind:  attRec.ContextKind,
+					SourcePath:   attRec.SourcePath,
+				}
+				list = append(list, restoredDraftAttachment{
+					att:        att,
+					uploadName: att.uploadName(),
+					tokens:     0,
+				})
+				continue
+			}
+			if blobDir == "" || attRec.Blob == "" || filepath.Base(attRec.Blob) != attRec.Blob || attRec.Blob == "." || attRec.Blob == ".." {
 				continue
 			}
 			data, err := os.ReadFile(filepath.Join(blobDir, attRec.Blob))
 			if err != nil || len(data) == 0 {
 				continue
-			}
-			var refCopy *inspectorFileRef
-			if attRec.InspectorRef != nil {
-				c := *attRec.InspectorRef
-				refCopy = &c
 			}
 			localID := nextLocalAttachmentID()
 			mime := attRec.MimeType
@@ -271,14 +319,25 @@ func applyComposerDrafts(s *chatState, drafts map[string]composerDraftRecord) {
 	s.mu.Unlock()
 
 	for _, item := range uploads {
+		if item.att.ByPath {
+			s.startPathAttachmentRegister(item.att.LocalID, item.att.SourcePath, item.uploadName)
+			continue
+		}
 		s.startAttachmentUpload(item.att.LocalID, item.uploadName, item.att.MimeType, item.data)
 	}
 }
 
-// draftAttachments 保留已上传附件，以及需要在来源会话继续上传或重试的上下文引用。
+// draftAttachments 保留已上传附件、路径附件（未完成登记也可重新登记），以及需要在来源会话继续上传或重试的上下文引用。
 func draftAttachments(atts []composerAttachment) []composerAttachment {
 	var out []composerAttachment
 	for _, att := range atts {
+		if att.ByPath {
+			if att.SourcePath == "" {
+				continue
+			}
+			out = append(out, att)
+			continue
+		}
 		if att.InspectorRef == nil && (att.ID == "" || att.Uploading || att.Err != "") {
 			continue
 		}
@@ -322,17 +381,32 @@ func (s *chatState) snapshotDraftRecordsLocked() map[string]composerDraftRecord 
 		text := composeWithSnippets(d.Text, d.Snippets)
 		var atts []composerDraftAttachmentRecord
 		for _, att := range d.Attachments {
+			var refCopy *inspectorFileRef
+			if att.InspectorRef != nil {
+				c := *att.InspectorRef
+				refCopy = &c
+			}
+			if att.ByPath {
+				if att.SourcePath == "" {
+					continue
+				}
+				atts = append(atts, composerDraftAttachmentRecord{
+					Name:         att.Name,
+					MimeType:     att.MimeType,
+					Size:         att.Size,
+					ContextKind:  att.ContextKind,
+					ByPath:       true,
+					SourcePath:   att.SourcePath,
+					InspectorRef: refCopy,
+				})
+				continue
+			}
 			raw := att.RetryData
 			if len(raw) == 0 {
 				raw = att.Data
 			}
 			if len(raw) == 0 {
 				continue
-			}
-			var refCopy *inspectorFileRef
-			if att.InspectorRef != nil {
-				c := *att.InspectorRef
-				refCopy = &c
 			}
 			atts = append(atts, composerDraftAttachmentRecord{
 				Name:         att.Name,

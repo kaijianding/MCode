@@ -30,20 +30,28 @@ func dragTreeToComposer(t *testing.T, tt *ui.Tester, s *chatState, name string) 
 }
 
 func TestFileTreeDragReference(t *testing.T) {
-	client := &inspectorContextClient{FakeClient: treeTestBase(), requests: make(chan inspectorUploadRequest, 8)}
+	client := &inspectorContextClient{
+		FakeClient:   treeTestBase(),
+		requests:     make(chan inspectorUploadRequest, 8),
+		pathRequests: make(chan inspectorPathRequest, 8),
+	}
 	s, tt := openFileTreeForTest(t, client)
 	t.Cleanup(s.close)
 	waitFor(t, tt, func() bool { return tt.HasText("a.txt") })
 	dragTreeToComposer(t, tt, s, "a.txt")
-	req := inspectorUpload(t, client)
-	if req.name != "a.txt" || req.mime != "text/plain" || string(req.data) == "hello" {
-		t.Fatalf("拖动上传了文件正文或类型错误：%+v", req)
+	req := inspectorPathAttach(t, client)
+	wantPath := filepath.Join("/tmp/mcode-file-tree-test", "a.txt")
+	if req.path != wantPath || req.name != "a.txt" {
+		t.Fatalf("拖动路径附件参数错误：%+v", req)
+	}
+	if len(client.requests) != 0 {
+		t.Fatal("工作区拖动不应调用 UploadAttachment")
 	}
 	req.finish <- nil
 	waitFor(t, tt, func() bool {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		return len(s.attachments) == 1 && s.attachments[0].ID != "" && s.draft == ""
+		return len(s.attachments) == 1 && s.attachments[0].ID != "" && s.attachments[0].ByPath && s.draft == ""
 	})
 	if err := tt.Click("删除附件 a.txt"); err != nil {
 		t.Fatal(err)
@@ -56,7 +64,11 @@ func TestFileTreeDragReference(t *testing.T) {
 }
 
 func TestFileTreeMultiSelectionDropOrder(t *testing.T) {
-	client := &inspectorContextClient{FakeClient: treeTestBase(), requests: make(chan inspectorUploadRequest, 8)}
+	client := &inspectorContextClient{
+		FakeClient:   treeTestBase(),
+		requests:     make(chan inspectorUploadRequest, 8),
+		pathRequests: make(chan inspectorPathRequest, 8),
+	}
 	s, tt := openFileTreeForTest(t, client)
 	t.Cleanup(s.close)
 	waitFor(t, tt, func() bool { return tt.HasText("a.txt") })
@@ -73,7 +85,7 @@ func TestFileTreeMultiSelectionDropOrder(t *testing.T) {
 	tt.Frame()
 	dragTreeToComposer(t, tt, s, "sub")
 	for range 3 {
-		inspectorUpload(t, client).finish <- nil
+		inspectorPathAttach(t, client).finish <- nil
 	}
 	waitFor(t, tt, func() bool {
 		s.mu.Lock()
@@ -85,6 +97,9 @@ func TestFileTreeMultiSelectionDropOrder(t *testing.T) {
 	s.mu.Unlock()
 	if !slices.Equal(names, []string{"sub", "sub/b.go", "a.txt"}) {
 		t.Fatalf("多选引用未按树顺序添加：%v", names)
+	}
+	if len(client.requests) != 0 {
+		t.Fatal("多选工作区拖动不应调用 UploadAttachment")
 	}
 }
 
@@ -145,7 +160,11 @@ func TestFileManagerHeaderReferenceIncludesLines(t *testing.T) {
 }
 
 func TestComposerExternalFileDropUnchanged(t *testing.T) {
-	client := &inspectorContextClient{FakeClient: treeTestBase(), requests: make(chan inspectorUploadRequest, 8)}
+	client := &inspectorContextClient{
+		FakeClient:   treeTestBase(),
+		requests:     make(chan inspectorUploadRequest, 8),
+		pathRequests: make(chan inspectorPathRequest, 8),
+	}
 	s, tt := openFileTreeForTest(t, client)
 	t.Cleanup(s.close)
 	path := filepath.Join(t.TempDir(), "external.txt")
@@ -155,23 +174,26 @@ func TestComposerExternalFileDropUnchanged(t *testing.T) {
 	if !tt.DropFiles(550, 180, path) {
 		t.Fatal("聊天区未接收系统文件")
 	}
-	req := inspectorUpload(t, client)
-	if req.name != "external.txt" || string(req.data) != "外部文件正文" {
-		t.Fatalf("系统文件未走原上传链路：%+v", req)
+	req := inspectorPathAttach(t, client)
+	if req.path != path || req.name != "external.txt" {
+		t.Fatalf("系统文本文件未走路径附件：%+v", req)
 	}
-	req.finish <- errors.New("外部上传失败")
+	if len(client.requests) != 0 {
+		t.Fatal("系统文本文件不应走 UploadAttachment")
+	}
+	req.finish <- errors.New("外部登记失败")
 	waitFor(t, tt, func() bool {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		return len(s.attachments) == 1 && s.attachments[0].Err != "" && s.attachments[0].InspectorRef == nil
+		return len(s.attachments) == 1 && s.attachments[0].Err != "" && s.attachments[0].InspectorRef == nil && s.attachments[0].ByPath
 	})
 	tt.Advance(DurSheet + 50*time.Millisecond)
 	if err := tt.Click("重试上传 external.txt"); err != nil {
 		t.Fatal(err)
 	}
-	retry := inspectorUpload(t, client)
-	if string(retry.data) != string(req.data) || retry.mime != req.mime {
-		t.Fatal("系统文件重试未保留原数据")
+	retry := inspectorPathAttach(t, client)
+	if retry.path != req.path || retry.name != req.name {
+		t.Fatal("系统文件重试未保留原路径")
 	}
 	retry.finish <- nil
 	waitFor(t, tt, func() bool {

@@ -3,7 +3,6 @@ package mcodeui
 import (
 	"os"
 	"path/filepath"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -12,8 +11,6 @@ import (
 
 func TestRenderCacheP1AttachNoSyncReadDirAndHitbox(t *testing.T) {
 	testenv.TempHome(t)
-	clearAttachmentDirCache()
-	t.Cleanup(clearAttachmentDirCache)
 
 	tmpDir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(tmpDir, "b.txt"), []byte("b"), 0o644); err != nil {
@@ -23,70 +20,17 @@ func TestRenderCacheP1AttachNoSyncReadDirAndHitbox(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	var readDirCalls atomic.Int64
-	gate := make(chan struct{})
-	oldReadDir := attachmentReadDir
-	attachmentReadDir = func(name string) ([]os.DirEntry, error) {
-		readDirCalls.Add(1)
-		<-gate
-		return oldReadDir(name)
-	}
-	t.Cleanup(func() {
-		attachmentReadDir = oldReadDir
-	})
-
 	s := newChatState(NewFakeClient())
 	t.Cleanup(s.close)
 
-	// 首次冷缓存调用不能阻塞在同步 os.ReadDir 上，应立即返回并仅在后台扫描。
-	res, fresh, done := getCachedAttachmentDir(s, tmpDir)
-	if fresh || len(res.files) != 0 || done == nil {
-		t.Fatalf("expected cold miss with async scan channel, got fresh=%v files=%v done=%v", fresh, res.files, done)
-	}
-	close(gate)
-
-	select {
-	case <-done:
-	case <-time.After(3 * time.Second):
-		t.Fatal("timed out waiting for async directory scan")
-	}
-
-	if got := readDirCalls.Load(); got != 1 {
-		t.Fatalf("expected 1 os.ReadDir call after initial scan, got %d", got)
-	}
-
-	// TTL 内再次读取与 addAttachmentFiles 均命中缓存，不再重复扫盘。
-	res2, fresh2, done2 := getCachedAttachmentDir(s, tmpDir)
-	if !fresh2 || done2 != nil || len(res2.files) != 2 {
-		t.Fatalf("expected cache hit with 2 sorted files, got fresh=%v done=%v files=%v", fresh2, done2, res2.files)
-	}
-	if filepath.Base(res2.files[0]) != "a.txt" || filepath.Base(res2.files[1]) != "b.txt" {
-		t.Fatalf("unexpected sorted file order: %v", res2.files)
-	}
+	// 文件夹直接作为单个路径附件添加，不再递归扫描目录。
 	s.addAttachmentFiles([]string{tmpDir})
-	waitAttachmentFiles(t, s, 2, "")
-	if got := readDirCalls.Load(); got != 1 {
-		t.Fatalf("cache hit should not re-scan directory, got %d os.ReadDir calls", got)
-	}
-
-	// 模拟 TTL 过期后，允许后台重新扫盘刷新缓存。
-	attachmentDirCacheMu.Lock()
-	entry := attachmentDirCache[tmpDir]
-	entry.lastScan = time.Now().Add(-attachmentDirCacheTTL - time.Second)
-	attachmentDirCache[tmpDir] = entry
-	attachmentDirCacheMu.Unlock()
-
-	_, fresh3, done3 := getCachedAttachmentDir(s, tmpDir)
-	if fresh3 || done3 == nil {
-		t.Fatalf("expected expired cache entry to trigger background refresh, got fresh=%v done=%v", fresh3, done3)
-	}
-	select {
-	case <-done3:
-	case <-time.After(3 * time.Second):
-		t.Fatal("timed out waiting for expired directory refresh")
-	}
-	if got := readDirCalls.Load(); got != 2 {
-		t.Fatalf("expected 2 os.ReadDir calls after TTL expiry, got %d", got)
+	waitAttachmentFiles(t, s, 1, "")
+	s.mu.Lock()
+	gotDir := s.attachments[0]
+	s.mu.Unlock()
+	if !gotDir.ByPath || gotDir.SourcePath != tmpDir || gotDir.MimeType != directoryMimeType {
+		t.Fatalf("expected folder path attachment, got %+v", gotDir)
 	}
 
 	// 验证附件删除与重试按钮热区尺寸均升级到 ControlSM 及以上（inline 与 overlay 两种形态）。

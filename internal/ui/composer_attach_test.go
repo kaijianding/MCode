@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"image"
 	"image/color"
 	"image/png"
@@ -275,7 +274,7 @@ func TestAttachment_ExceedTotalSize(t *testing.T) {
 	}
 }
 
-// waitAttachmentFiles 等待 readAttachmentFiles 的后台读盘完成：附件数达到 want，
+// waitAttachmentFiles 等待 addAttachmentFiles 的后台处理完成：附件数达到 want，
 // 且（noticePart 非空时）拒绝提示包含该片段。
 func waitAttachmentFiles(t *testing.T, s *chatState, want int, noticePart string) {
 	t.Helper()
@@ -295,30 +294,17 @@ func waitAttachmentFiles(t *testing.T, s *chatState, want int, noticePart string
 	t.Fatalf("后台读盘未完成：期望 %d 个附件，实际 %d 个，提示 %q", want, count, s.attachmentNotice())
 }
 
-// 场景 6：addAttachmentFiles 传入临时目录时递归展开目录、跳过隐藏文件并按名称排序。
+// 场景 6：addAttachmentFiles 传入临时目录时作为单个路径附件添加，不再递归展开。
 func TestAttachment_AddFiles_DirectoryExpansion(t *testing.T) {
 	testenv.TempHome(t)
 	tmpDir := t.TempDir()
 
-	// 创建测试目录结构：
-	// tmpDir/
-	//   b.txt
-	//   a.txt
-	//   .hidden.txt (应跳过)
-	//   sub/
-	//     c.go
-	//     .subhidden/ (应跳过)
-	//       d.go
 	if err := os.WriteFile(filepath.Join(tmpDir, "b.txt"), []byte("content b"), 0644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(tmpDir, "a.txt"), []byte("content a"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(tmpDir, ".hidden.txt"), []byte("hidden"), 0644); err != nil {
-		t.Fatal(err)
-	}
-
 	subDir := filepath.Join(tmpDir, "sub")
 	if err := os.MkdirAll(subDir, 0755); err != nil {
 		t.Fatal(err)
@@ -327,33 +313,19 @@ func TestAttachment_AddFiles_DirectoryExpansion(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	hiddenSub := filepath.Join(subDir, ".subhidden")
-	if err := os.MkdirAll(hiddenSub, 0755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(hiddenSub, "d.go"), []byte("package hidden"), 0644); err != nil {
-		t.Fatal(err)
-	}
-
 	fake := NewFakeClient()
 	s := newChatState(fake)
 	s.addAttachmentFiles([]string{tmpDir})
-	// 读盘与解码在后台协程完成（见 readAttachmentFiles）。
-	waitAttachmentFiles(t, s, 3, "")
+	waitAttachmentFiles(t, s, 1, "")
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if len(s.attachments) != 3 {
-		t.Fatalf("expected 3 attachments from expanded directory, got %d", len(s.attachments))
+	if len(s.attachments) != 1 {
+		t.Fatalf("expected 1 folder path attachment, got %d", len(s.attachments))
 	}
-
-	// 验证按排序展开且未包含隐藏文件
-	names := []string{s.attachments[0].Name, s.attachments[1].Name, s.attachments[2].Name}
-	expected := []string{"a.txt", "b.txt", "c.go"}
-	for i, exp := range expected {
-		if names[i] != exp {
-			t.Errorf("attachment[%d] expected name %s, got %s", i, exp, names[i])
-		}
+	att := s.attachments[0]
+	if !att.ByPath || att.SourcePath != tmpDir || att.Name != filepath.Base(tmpDir) || att.MimeType != directoryMimeType || att.Size != 0 {
+		t.Fatalf("unexpected folder attachment: %+v", att)
 	}
 }
 
@@ -732,32 +704,6 @@ func TestAttachmentTotalLimitAndBoundedFileRead(t *testing.T) {
 	notice := s.attachmentNotice()
 	if len(s.attachments) != 0 || !strings.Contains(notice, "20MB") {
 		t.Fatalf("oversized file not rejected or notice missing 20MB: %q", notice)
-	}
-}
-
-// 目录枚举封顶：拖入超过 attachmentScanLimit 个文件的目录时只枚举前 attachmentScanLimit 个，
-// 并在提示里说明结果被截断，避免遍历整棵树后拼出上千条拒绝项。
-func TestAttachment_AddFiles_ScanLimit(t *testing.T) {
-	testenv.TempHome(t)
-	tmpDir := t.TempDir()
-	for i := 0; i < attachmentScanLimit+5; i++ {
-		name := filepath.Join(tmpDir, fmt.Sprintf("f%04d.txt", i))
-		if err := os.WriteFile(name, []byte("x"), 0644); err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	files, _, truncated := collectFilesFromPath(tmpDir)
-	if len(files) != attachmentScanLimit || !truncated {
-		t.Fatalf("expected %d files and truncated=true, got %d/%v", attachmentScanLimit, len(files), truncated)
-	}
-
-	s := newChatState(NewFakeClient())
-	s.addAttachmentFiles([]string{tmpDir})
-	waitAttachmentFiles(t, s, config.DefaultComposerAttachmentLimit, "500")
-	notice := s.attachmentNotice()
-	if !strings.Contains(notice, "只处理前") {
-		t.Fatalf("expected truncation notice, got %q", notice)
 	}
 }
 

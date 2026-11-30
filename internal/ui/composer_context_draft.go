@@ -110,7 +110,10 @@ func contextSourceLabel(kind string, isImage bool) string {
 }
 
 func contextAttachmentSourceLabel(a composerAttachment) string {
-	isImage := isAllowedImageMime(a.MimeType)
+	if a.ByPath && isDirectoryMime(a.MimeType) {
+		return "文件夹"
+	}
+	isImage := !a.ByPath && a.InspectorRef == nil && isAllowedImageMime(a.MimeType)
 	kind := a.ContextKind
 	if kind == "" {
 		kind = classifyContextAttachment(a.Name, a.MimeType, a.InspectorRef)
@@ -398,8 +401,8 @@ func renderContextDraftBadge(c *ui.Context, key, label string) {
 }
 
 func renderContextDraftAttachmentItem(c *ui.Context, s *chatState, st *composerContextDraftState, snap contextDraftSnapshot, a composerAttachment, sending bool) {
-	isImage := isAllowedImageMime(a.MimeType)
-	hasPreview := !isImage && a.PreviewText != ""
+	isImage := !a.ByPath && a.InspectorRef == nil && isAllowedImageMime(a.MimeType)
+	hasPreview := !isImage && !a.ByPath && a.PreviewText != ""
 	truncated := hasPreview && a.Size > composerPreviewTextLimit
 	expanded := snap.expandedLocalID == a.LocalID
 	editing := snap.editingLocalID == a.LocalID
@@ -411,6 +414,8 @@ func renderContextDraftAttachmentItem(c *ui.Context, s *chatState, st *composerC
 		stats = "上传中"
 	case a.Err != "":
 		stats = "上传失败"
+	case a.ByPath && isDirectoryMime(a.MimeType):
+		stats = "文件夹"
 	case hasPreview:
 		stats = formatContextTextStats(a.PreviewText)
 		if truncated {
@@ -521,7 +526,7 @@ func renderContextDraftAttachmentItem(c *ui.Context, s *chatState, st *composerC
 								s.invalidate()
 							},
 						})
-						if !truncated {
+						if !a.ByPath && !truncated {
 							Button(c, ButtonOpts{
 								Key:      itemKey + "-edit",
 								Text:     "编辑",

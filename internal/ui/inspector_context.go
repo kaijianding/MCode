@@ -3,6 +3,8 @@ package mcodeui
 import (
 	"fmt"
 	"io/fs"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -90,8 +92,12 @@ func (s *chatState) addInspectorFileRefs(refs []inspectorFileRef) {
 		for _, part := range strings.Split(ref.Path, "/") {
 			protected = protected || part == ".git"
 		}
+		isDir := false
 		fileManagerMu.Lock()
 		if st.tree != nil {
+			if entry, exists := st.tree.entries[ref.Path]; exists {
+				isDir = entry.IsDir
+			}
 			for path := ref.Path; path != ""; path = fileManagerParentPath(path) {
 				protected = protected || st.tree.entries[path].Protected
 			}
@@ -105,7 +111,15 @@ func (s *chatState) addInspectorFileRefs(refs []inspectorFileRef) {
 		if ref.First > 0 {
 			name += fmt.Sprintf(":%d-%d", ref.First, ref.Last)
 		}
-		content := inspectorRefContent(ref.Path, ref.First, ref.Last)
-		s.addAttachmentToThread(ref.ThreadID, name, "text/plain", []byte(content), &ref)
+		absPath := filepath.Join(root, filepath.FromSlash(ref.Path))
+		size := 0
+		if info, err := os.Stat(absPath); err == nil {
+			isDir = info.IsDir()
+			if !isDir {
+				size = int(info.Size())
+			}
+		}
+		refCopy := ref
+		s.addPathAttachmentToThreadWithInfo(ref.ThreadID, absPath, name, isDir, size, &refCopy)
 	}
 }

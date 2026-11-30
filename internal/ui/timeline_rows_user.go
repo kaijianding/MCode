@@ -96,6 +96,9 @@ func toggleUserMessageExpanded(s *chatState, msgID string) {
 
 // isImageMedia 判断媒体是否为图片。
 func isImageMedia(media MessageMedia) bool {
+	if isDirectoryMime(media.MimeType) {
+		return false
+	}
 	if isAllowedImageMime(media.MimeType) || strings.HasPrefix(strings.ToLower(media.MimeType), "image/") {
 		return true
 	}
@@ -267,6 +270,11 @@ func renderUserMessageFileCapsule(c *ui.Context, s *chatState, threadID string, 
 	prefetchTimelineAttachmentRef(s, threadID, m.ID, med)
 	ref := cachedTimelineAttachmentRef(threadID, m.ID, med.ID)
 	name := timelineFileCapsuleDisplayName(med, ref)
+	isDir := med.Path != "" && isDirectoryMime(med.MimeType)
+	label := "预览附件 " + name
+	if isDir {
+		label = "打开文件夹 " + name
+	}
 	row := ui.Row(c.Key(fmt.Sprintf("msg-user-attach-%s-%d", m.ID, idx))).
 		Gap(Space2).
 		Padding(Space0, Space3, Space0, Space3).
@@ -274,15 +282,23 @@ func renderUserMessageFileCapsule(c *ui.Context, s *chatState, threadID string, 
 		Background(ThemeHover(c)).
 		Border(1, ThemeBorder(c)).
 		AlignItems(ui.Center).
-		Label("预览附件 " + name).
+		Label(label).
 		Tooltip(name).
 		Cursor(ui.CursorPointer).
 		OnClick(func() {
+			if isDir {
+				openTimelinePathAttachment(s, med.Path, fileManagerOpenDefault)
+				return
+			}
 			openTimelineAttachmentPreview(s, threadID, m, idx)
 		}).
 		ContextMenu(timelineFileCapsuleMenu(c, s, threadID, m, med))
 	row.Children(func() {
-		ui.Icon(c, IconFile()).Size(11, 11).TextColor(ThemeSecondaryText(c))
+		icon := IconFile()
+		if isDir {
+			icon = IconFolder()
+		}
+		ui.Icon(c, icon).Size(11, 11).TextColor(ThemeSecondaryText(c))
 		ui.Text(c, truncateAttachmentName(name, 18)).
 			FontSize(scaledFont(TypeFootnote)).
 			TextColor(ThemePrimaryText(c))

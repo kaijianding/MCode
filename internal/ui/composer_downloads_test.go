@@ -222,7 +222,7 @@ func TestRenderDownloadsPanel_ClickItemAndFooter(t *testing.T) {
 		t.Fatalf("expected onDone to be called 1 time, got %d", doneCalls)
 	}
 
-	// 读盘与解码在后台协程完成（addAttachmentFiles → readAttachmentFiles）。
+	// 读盘与解码在后台协程完成（addAttachmentFiles）。
 	waitAttachmentFiles(t, s, 1, "")
 
 	s.mu.Lock()

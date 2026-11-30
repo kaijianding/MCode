@@ -72,6 +72,7 @@ type attachPreviewItem struct {
 
 	// 待发附件标识
 	LocalID      string
+	ByPath       bool
 	SnippetID    int
 	InspectorRef *inspectorFileRef
 
@@ -471,6 +472,7 @@ func buildComposerPreviewItem(a composerAttachment) attachPreviewItem {
 		Size:         a.Size,
 		SourcePath:   a.SourcePath,
 		LocalID:      a.LocalID,
+		ByPath:       a.ByPath,
 		InspectorRef: a.InspectorRef,
 		Text:         text,
 		Lines:        lines,
@@ -519,6 +521,9 @@ func openAttachmentPreviewForComposer(s *chatState, focusLocalID string, focusSn
 		items = append(items, buildSnippetPreviewItem(sn))
 	}
 	for _, a := range atts {
+		if a.ByPath && isDirectoryMime(a.MimeType) {
+			continue
+		}
 		if focusLocalID != "" && a.LocalID == focusLocalID {
 			focusIdx = len(items)
 		}
@@ -582,16 +587,20 @@ func openTimelineAttachmentPreview(s *chatState, threadID string, m Message, foc
 		ref := cachedTimelineAttachmentRef(threadID, m.ID, med.ID)
 		name := timelineFileCapsuleDisplayName(med, ref)
 		kind := classifyAttachPreviewKind(name, med.MimeType, "", false, ref != nil && ref.ok)
+		if med.Path != "" && isDirectoryMime(med.MimeType) {
+			kind = attachPreviewBinary
+		}
 		items = append(items, attachPreviewItem{
-			Kind:      kind,
-			Name:      name,
-			MimeType:  med.MimeType,
-			Ext:       attachmentDisplayExt(name),
-			ThreadID:  threadID,
-			MessageID: m.ID,
-			Media:     med,
-			ParsedRef: ref,
-			ReadOnly:  true,
+			Kind:       kind,
+			Name:       name,
+			MimeType:   med.MimeType,
+			Ext:        attachmentDisplayExt(name),
+			SourcePath: med.Path,
+			ThreadID:   threadID,
+			MessageID:  m.ID,
+			Media:      med,
+			ParsedRef:  ref,
+			ReadOnly:   true,
 		})
 	}
 
@@ -687,6 +696,10 @@ func ensureAttachmentPreviewItemReady(s *chatState, st *attachmentPreviewState, 
 	}
 	item := st.items[idx]
 	if item.ReadOnly {
+		if item.Media.Path != "" && isDirectoryMime(item.Media.MimeType) {
+			st.mu.Unlock()
+			return
+		}
 		if item.Kind == attachPreviewImage {
 			st.mu.Unlock()
 			prefetchMessageMedia(s.uiServices(), s, item.ThreadID, item.MessageID, item.Media.ID, "full")
@@ -708,6 +721,25 @@ func ensureAttachmentPreviewItemReady(s *chatState, st *attachmentPreviewState, 
 		st.mu.Unlock()
 		go loadSentAttachmentPreview(s, st, gen, idx, item)
 		return
+	}
+
+	if item.ByPath && item.SourcePath != "" && !item.Loading && item.LoadErr == "" {
+		switch item.Kind {
+		case attachPreviewCode, attachPreviewMarkdown, attachPreviewLog:
+			if item.Text == "" && len(item.Lines) == 0 {
+				st.items[idx].Loading = true
+				st.mu.Unlock()
+				go loadPendingTextPreview(s, st, gen, idx, item)
+				return
+			}
+		case attachPreviewImage:
+			if item.ImageSrc == nil {
+				st.items[idx].Loading = true
+				st.mu.Unlock()
+				go loadPendingImagePreview(s, st, gen, idx, item)
+				return
+			}
+		}
 	}
 
 	if item.Kind == attachPreviewArchive && !item.Loading && !item.ArchiveLoaded && item.LoadErr == "" {
@@ -784,13 +816,140 @@ func setAttachmentPreviewArchiveError(s *chatState, st *attachmentPreviewState, 
 	s.invalidate()
 }
 
-func loadSentAttachmentPreview(s *chatState, st *attachmentPreviewState, gen uint64, idx int, item attachPreviewItem) {
-	mimeType, data, err := readTimelineAttachmentFull(s, item.ThreadID, item.MessageID, item.Media.ID)
-	if err != nil {
+func loadPendingTextPreview(s *chatState, st *attachmentPreviewState, gen uint64, idx int, item attachPreviewItem) {
+	setErr := func(reason string) {
 		st.mu.Lock()
 		if st.open && st.generation == gen && idx < len(st.items) {
 			st.items[idx].Loading = false
-			st.items[idx].LoadErr = shortMediaError(err)
+			st.items[idx].LoadErr = reason
+		}
+		st.mu.Unlock()
+		s.invalidate()
+	}
+
+	f, err := os.Open(item.SourcePath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			setErr("文件已不存在")
+			return
+		}
+		setErr(shortMediaError(err))
+		return
+	}
+	data, readErr := io.ReadAll(io.LimitReader(f, composerPreviewTextLimit+1))
+	f.Close()
+	if readErr != nil {
+		setErr(shortMediaError(readErr))
+		return
+	}
+
+	truncated := false
+	sample := data
+	if len(sample) > composerPreviewTextLimit {
+		truncated = true
+		sample = sample[:composerPreviewTextLimit]
+		for trimmed := 0; len(sample) > 0 && !utf8.Valid(sample); trimmed++ {
+			if trimmed >= utf8.UTFMax {
+				sample = nil
+				break
+			}
+			sample = sample[:len(sample)-1]
+		}
+	} else if !utf8.Valid(sample) {
+		sample = nil
+	}
+
+	text := ""
+	if len(sample) > 0 {
+		text = string(sample)
+	}
+	kind := classifyAttachPreviewKind(item.Name, item.MimeType, text, false, item.InspectorRef != nil)
+	var lines []string
+	var errCount int
+	if text != "" && (kind == attachPreviewCode || kind == attachPreviewLog || kind == attachPreviewMarkdown) {
+		lines = strings.Split(text, "\n")
+		if kind == attachPreviewLog {
+			errCount = countLogErrorLines(lines)
+		}
+	}
+
+	st.mu.Lock()
+	if st.open && st.generation == gen && idx < len(st.items) {
+		cur := &st.items[idx]
+		cur.Loading = false
+		cur.LoadErr = ""
+		cur.Kind = kind
+		cur.Text = text
+		cur.Lines = lines
+		cur.ErrorCount = errCount
+		cur.Truncated = cur.Truncated || truncated
+	}
+	st.mu.Unlock()
+	s.invalidate()
+}
+
+func loadPendingImagePreview(s *chatState, st *attachmentPreviewState, gen uint64, idx int, item attachPreviewItem) {
+	setErr := func(reason string) {
+		st.mu.Lock()
+		if st.open && st.generation == gen && idx < len(st.items) {
+			st.items[idx].Loading = false
+			st.items[idx].LoadErr = reason
+		}
+		st.mu.Unlock()
+		s.invalidate()
+	}
+
+	f, err := os.Open(item.SourcePath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			setErr("文件已不存在")
+			return
+		}
+		setErr(shortMediaError(err))
+		return
+	}
+	data, readErr := io.ReadAll(io.LimitReader(f, attachmentThumbDecodeLimit+1))
+	f.Close()
+	if readErr != nil {
+		setErr(shortMediaError(readErr))
+		return
+	}
+	if len(data) == 0 || len(data) > attachmentThumbDecodeLimit {
+		setErr("无法读取图片内容")
+		return
+	}
+	mimeType := detectImageMime(item.Name, data)
+	if mimeType == "" {
+		mimeType = item.MimeType
+	}
+	img := decodeAttachmentImage(mimeType, data)
+	if img == nil {
+		setErr("无法解码图片")
+		return
+	}
+	bmp := ui.NewBitmap(img)
+	st.mu.Lock()
+	if st.open && st.generation == gen && idx < len(st.items) {
+		st.items[idx].Loading = false
+		st.items[idx].LoadErr = ""
+		st.items[idx].ImageSrc = bmp
+	}
+	st.mu.Unlock()
+	s.invalidate()
+}
+
+func loadSentAttachmentPreview(s *chatState, st *attachmentPreviewState, gen uint64, idx int, item attachPreviewItem) {
+	mimeType, data, err := readTimelineAttachmentFull(s, item.ThreadID, item.MessageID, item.Media.ID)
+	if err != nil {
+		errMsg := shortMediaError(err)
+		if isTimelineMissingFileError(err) {
+			errMsg = "文件已不存在"
+			s.setToast("文件已不存在")
+		}
+		st.mu.Lock()
+		if st.open && st.generation == gen && idx < len(st.items) {
+			st.items[idx].Loading = false
+			st.items[idx].LoadErr = errMsg
 		}
 		st.mu.Unlock()
 		s.invalidate()
@@ -1354,7 +1513,7 @@ func renderAttachPreviewCode(c *ui.Context, s *chatState, st *attachmentPreviewS
 			AlignItems(ui.Center).
 			Children(func() {
 				hint := fmt.Sprintf("%s · %s", item.Ext, attachPreviewSizeLabel(item))
-				if !snap.readOnly && len(lines) > 0 {
+				if !snap.readOnly && !item.ByPath && len(lines) > 0 {
 					hint += " · 点击行号选起始行，Shift+点击选结束行"
 				}
 				ui.Text(c, hint).
@@ -1436,7 +1595,7 @@ func renderAttachPreviewCode(c *ui.Context, s *chatState, st *attachmentPreviewS
 	})
 
 	renderAttachPreviewFooter(c, s, func() {
-		if !snap.readOnly && hasSel && len(lines) > 0 {
+		if !snap.readOnly && !item.ByPath && hasSel && len(lines) > 0 {
 			Button(c, ButtonOpts{
 				Key:      "attach-preview-trim-lines",
 				Text:     fmt.Sprintf("只附带第 %d–%d 行", lo, hi),
@@ -1462,7 +1621,7 @@ func renderAttachPreviewCode(c *ui.Context, s *chatState, st *attachmentPreviewS
 
 func renderAttachPreviewMarkdown(c *ui.Context, s *chatState, st *attachmentPreviewState, bodyWrap ui.Element, snap attachPreviewSnapshot, item attachPreviewItem, sending bool) {
 	fontFam, codeSz := attachPreviewCodeFontForState(s)
-	editable := !snap.readOnly && !item.Truncated && item.LocalID != "" && !sending
+	editable := !snap.readOnly && !item.ByPath && !item.Truncated && item.LocalID != "" && !sending
 
 	toggleLabel := "查看原文"
 	if snap.mdRawMode {
@@ -1707,7 +1866,7 @@ func renderAttachPreviewLog(c *ui.Context, s *chatState, st *attachmentPreviewSt
 	})
 
 	renderAttachPreviewFooter(c, s, func() {
-		if !snap.readOnly && item.ErrorCount > 0 {
+		if !snap.readOnly && !item.ByPath && item.ErrorCount > 0 {
 			Button(c, ButtonOpts{
 				Key:      "attach-preview-keep-err",
 				Text:     "只留报错前后 50 行",
@@ -1793,7 +1952,13 @@ func renderAttachPreviewSnippet(c *ui.Context, s *chatState, st *attachmentPrevi
 }
 
 func attachPreviewCanOpenSent(s *chatState, item attachPreviewItem) bool {
-	if !item.ReadOnly || item.ThreadID == "" || item.MessageID == "" || item.Media.ID == "" {
+	if !item.ReadOnly {
+		return false
+	}
+	if item.Media.Path != "" {
+		return true
+	}
+	if item.ThreadID == "" || item.MessageID == "" || item.Media.ID == "" {
 		return false
 	}
 	_, ok := timelineMediaReader(s)
@@ -1802,6 +1967,10 @@ func attachPreviewCanOpenSent(s *chatState, item attachPreviewItem) bool {
 
 func attachPreviewOpenDocumentAction(s *chatState, item attachPreviewItem, fn func(string) error) {
 	if item.ReadOnly {
+		if item.Media.Path != "" {
+			openTimelinePathAttachment(s, item.Media.Path, fn)
+			return
+		}
 		openTimelineAttachmentTemp(s, item.ThreadID, item.MessageID, item.Media, fn)
 		return
 	}

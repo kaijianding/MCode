@@ -43,6 +43,9 @@ func timelineAttachmentRefKey(threadID, messageID, mediaID string) string {
 }
 
 func isPotentialInspectorRefMedia(med MessageMedia) bool {
+	if med.Path != "" {
+		return false
+	}
 	mimeType := strings.ToLower(strings.TrimSpace(med.MimeType))
 	return strings.HasPrefix(mimeType, "text/plain") && strings.HasSuffix(strings.ToLower(strings.TrimSpace(med.Name)), ".txt")
 }
@@ -229,19 +232,86 @@ func buildTimelineRefCapsuleMenu(c *ui.Context, menu *ui.Menu, s *chatState, thr
 	}
 }
 
+func isTimelineMissingFileError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		return true
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "原文件已不存在") || strings.Contains(msg, "文件已不存在")
+}
+
+func timelineReadErrorToast(err error) string {
+	if isTimelineMissingFileError(err) {
+		return "文件已不存在"
+	}
+	return "读取附件失败：" + shortMediaError(err)
+}
+
+func openTimelinePathAttachment(s *chatState, path string, openFn func(string) error) {
+	if s == nil || path == "" || openFn == nil {
+		return
+	}
+	go func() {
+		if _, err := os.Stat(path); err != nil {
+			if os.IsNotExist(err) {
+				s.setToast("文件已不存在")
+			} else {
+				s.setToast("打开附件失败：" + shortMediaError(err))
+			}
+			return
+		}
+		if err := openFn(path); err != nil {
+			s.setToast("打开附件失败：" + shortMediaError(err))
+		}
+	}()
+}
+
 func buildTimelineMediaCapsuleMenu(c *ui.Context, menu *ui.Menu, s *chatState, threadID, messageID string, med MessageMedia) {
 	_, hasReader := timelineMediaReader(s)
 	canRead := hasReader && threadID != "" && messageID != "" && med.ID != ""
+	isPath := med.Path != ""
+	isDir := isPath && isDirectoryMime(med.MimeType)
+
+	if isDir {
+		if menu.Item("打开").Chosen() {
+			openTimelinePathAttachment(s, med.Path, fileManagerOpenDefault)
+		}
+		if menu.Item(revealInFileManagerLabel()).Chosen() {
+			openTimelinePathAttachment(s, med.Path, func(p string) error {
+				attachPreviewRevealItem(p)
+				return nil
+			})
+		}
+		menu.Separator()
+		if menu.Item("复制路径").Chosen() {
+			c.WriteClipboard(med.Path)
+			s.setToast("已复制路径")
+		}
+		if menu.Item("复制文件名").Disabled(med.Name == "").Chosen() {
+			c.WriteClipboard(med.Name)
+			s.setToast("已复制文件名")
+		}
+		return
+	}
 
 	if fileManagerGOOS == "darwin" {
-		if menu.Item("快速查看").Disabled(!canRead).Chosen() {
-			openTimelineAttachmentTemp(s, threadID, messageID, med, fileManagerPreviewItem)
+		if menu.Item("快速查看").Disabled(!canRead && !isPath).Chosen() {
+			if isPath {
+				openTimelinePathAttachment(s, med.Path, fileManagerPreviewItem)
+			} else {
+				openTimelineAttachmentTemp(s, threadID, messageID, med, fileManagerPreviewItem)
+			}
 		}
 	}
-	if menu.Item("用默认应用打开").Disabled(!canRead).Chosen() {
-		openTimelineAttachmentTemp(s, threadID, messageID, med, func(p string) error {
-			return mygo.Shell.OpenPath(p)
-		})
+	if menu.Item("用默认应用打开").Disabled(!canRead && !isPath).Chosen() {
+		if isPath {
+			openTimelinePathAttachment(s, med.Path, fileManagerOpenDefault)
+		} else {
+			openTimelineAttachmentTemp(s, threadID, messageID, med, fileManagerOpenDefault)
+		}
 	}
 
 	menu.Separator()
@@ -253,6 +323,16 @@ func buildTimelineMediaCapsuleMenu(c *ui.Context, menu *ui.Menu, s *chatState, t
 	}
 
 	menu.Separator()
+	if isPath && menu.Item(revealInFileManagerLabel()).Chosen() {
+		openTimelinePathAttachment(s, med.Path, func(p string) error {
+			attachPreviewRevealItem(p)
+			return nil
+		})
+	}
+	if isPath && menu.Item("复制路径").Chosen() {
+		c.WriteClipboard(med.Path)
+		s.setToast("已复制路径")
+	}
 	if menu.Item("复制文件名").Disabled(med.Name == "").Chosen() {
 		c.WriteClipboard(med.Name)
 		s.setToast("已复制文件名")
@@ -289,7 +369,7 @@ func openTimelineAttachmentTemp(s *chatState, threadID, messageID string, med Me
 	go func() {
 		_, data, err := readTimelineAttachmentFull(s, threadID, messageID, med.ID)
 		if err != nil {
-			s.setToast("读取附件失败：" + shortMediaError(err))
+			s.setToast(timelineReadErrorToast(err))
 			return
 		}
 		dir := filepath.Join(os.TempDir(), "mcode-attachments", safeID)
@@ -326,7 +406,7 @@ func saveTimelineAttachment(s *chatState, threadID, messageID string, med Messag
 	go func() {
 		_, data, err := readTimelineAttachmentFull(s, threadID, messageID, med.ID)
 		if err != nil {
-			s.setToast("读取附件失败：" + shortMediaError(err))
+			s.setToast(timelineReadErrorToast(err))
 			return
 		}
 		defaultPath := defaultName
@@ -356,7 +436,7 @@ func sendTimelineAttachmentToComposer(s *chatState, threadID, messageID string, 
 	go func() {
 		mimeType, data, err := readTimelineAttachmentFull(s, threadID, messageID, med.ID)
 		if err != nil {
-			s.setToast("读取附件失败：" + shortMediaError(err))
+			s.setToast(timelineReadErrorToast(err))
 			return
 		}
 		if strings.TrimSpace(mimeType) == "" {

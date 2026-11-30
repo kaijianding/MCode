@@ -13,7 +13,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -93,6 +92,12 @@ func attachmentPreviewData(mime string, data []byte) []byte {
 	return data
 }
 
+const directoryMimeType = "inode/directory"
+
+func isDirectoryMime(mime string) bool {
+	return strings.EqualFold(strings.TrimSpace(mime), directoryMimeType)
+}
+
 type composerAttachment struct {
 	// InspectorRef 让引用去重，并在切换会话时保留尚未完成的上传。
 	InspectorRef *inspectorFileRef
@@ -101,6 +106,7 @@ type composerAttachment struct {
 	MimeType     string
 	Size         int
 	ID           string // 后端上传成功后回填
+	ByPath       bool   // 路径附件：仅向后端登记原始绝对路径，不上传字节
 	Uploading    bool
 	Err          string
 	// Progress 是上传进度（0~1）。上传走单次 RPC，客户端拿不到中间进度，因此生产环境通常为 0：
@@ -121,8 +127,8 @@ type composerAttachment struct {
 }
 
 func (a composerAttachment) uploadName() string {
-	// 后端按名称保留扩展名，图片后缀会让 provider 把引用文本误判成图片。
-	if a.InspectorRef != nil && filepath.Ext(a.Name) != ".txt" {
+	// 后端按名称保留扩展名，图片后缀会让 provider 把引用文本误判成图片；路径附件保持原名。
+	if !a.ByPath && a.InspectorRef != nil && filepath.Ext(a.Name) != ".txt" {
 		return a.Name + ".txt"
 	}
 	return a.Name
@@ -363,6 +369,37 @@ func fallbackAttachmentMime(ext string, data []byte, guessByExt bool) string {
 	return "application/octet-stream"
 }
 
+// detectPathAttachmentMime 根据文件名与是否为文件夹判定路径附件的 MIME，不读取文件内容。
+func detectPathAttachmentMime(name string, isDir bool) string {
+	if isDir {
+		return directoryMimeType
+	}
+	cleanName := stripLineRangeSuffix(strings.TrimSpace(name))
+	ext := strings.ToLower(filepath.Ext(cleanName))
+	if ext == ".pdf" {
+		return "application/pdf"
+	}
+	if ext == ".md" || ext == ".markdown" {
+		return "text/markdown"
+	}
+	if defaultMime, exists := commonCodeAndTextExts[ext]; exists {
+		if m := mime.TypeByExtension(ext); m != "" {
+			if trimmed := strings.TrimSpace(strings.Split(m, ";")[0]); trimmed != "" {
+				return trimmed
+			}
+		}
+		return defaultMime
+	}
+	if ext != "" {
+		if m := mime.TypeByExtension(ext); m != "" {
+			if trimmed := strings.TrimSpace(strings.Split(m, ";")[0]); trimmed != "" {
+				return trimmed
+			}
+		}
+	}
+	return "application/octet-stream"
+}
+
 // attachmentUploadTimeout 是单次附件上传的 RPC 超时上限；包级变量便于测试缩短验证超时收尾。
 var attachmentUploadTimeout = 2 * time.Minute
 
@@ -448,31 +485,38 @@ func (s *chatState) startAttachmentUpload(locID, attName, attMime string, attDat
 	go s.uploadAttachmentTaskGen(locID, attName, attMime, attData, gen)
 }
 
+// startPathAttachmentRegister 登记路径附件的最新代次并异步调用 AttachPath。
+func (s *chatState) startPathAttachmentRegister(locID, absPath, attName string) {
+	gen := atomic.AddUint64(&attachmentUploadSeq, 1)
+	attachmentUploadGen.Store(locID, gen)
+	go s.attachPathTaskGen(locID, absPath, attName, gen)
+}
+
 // uploadAttachmentTask 异步向后端上传附件并更新附件状态。
 func (s *chatState) uploadAttachmentTask(locID, attName, attMime string, attData []byte) {
 	s.uploadAttachmentTaskGen(locID, attName, attMime, attData, 0)
 }
 
-func (s *chatState) uploadAttachmentTaskGen(locID, attName, attMime string, attData []byte, gen uint64) {
-	ctx := context.WithValue(context.Background(), "local_upload", true)
-	ctx, cancel := context.WithTimeout(ctx, attachmentUploadTimeout)
-	defer cancel()
-	res, err := s.client.UploadAttachment(ctx, attName, attMime, attData)
-	if gen != 0 {
-		if v, ok := attachmentUploadGen.Load(locID); ok {
-			if cur, ok := v.(uint64); ok && cur != gen {
-				return
-			}
+func isStaleAttachmentGen(locID string, gen uint64) bool {
+	if gen == 0 {
+		return false
+	}
+	if v, ok := attachmentUploadGen.Load(locID); ok {
+		if cur, ok := v.(uint64); ok && cur != gen {
+			return true
 		}
+	}
+	return false
+}
+
+func (s *chatState) finishAttachmentTask(locID string, gen uint64, res Attachment, err error) {
+	if isStaleAttachmentGen(locID, gen) {
+		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if gen != 0 {
-		if v, ok := attachmentUploadGen.Load(locID); ok {
-			if cur, ok := v.(uint64); ok && cur != gen {
-				return
-			}
-		}
+	if isStaleAttachmentGen(locID, gen) {
+		return
 	}
 	update := func(atts []composerAttachment) {
 		for i := range atts {
@@ -500,6 +544,22 @@ func (s *chatState) uploadAttachmentTaskGen(locID, attName, attMime string, attD
 	s.invalidate()
 }
 
+func (s *chatState) uploadAttachmentTaskGen(locID, attName, attMime string, attData []byte, gen uint64) {
+	ctx := context.WithValue(context.Background(), "local_upload", true)
+	ctx, cancel := context.WithTimeout(ctx, attachmentUploadTimeout)
+	defer cancel()
+	res, err := s.client.UploadAttachment(ctx, attName, attMime, attData)
+	s.finishAttachmentTask(locID, gen, res, err)
+}
+
+func (s *chatState) attachPathTaskGen(locID, absPath, attName string, gen uint64) {
+	ctx := context.WithValue(context.Background(), "local_upload", true)
+	ctx, cancel := context.WithTimeout(ctx, attachmentUploadTimeout)
+	defer cancel()
+	res, err := s.client.AttachPath(ctx, absPath, attName)
+	s.finishAttachmentTask(locID, gen, res, err)
+}
+
 // addAttachment 校验并向输入框添加一个附件，通过后异步触发上传。
 func (s *chatState) addAttachment(name, mime string, data []byte) bool {
 	s.mu.Lock()
@@ -516,6 +576,10 @@ func (s *chatState) addAttachmentToThread(threadID, name, mime string, data []by
 
 // addAttachmentToThreadID 与 addAttachmentToThread 相同，并额外返回本地附件 ID。
 func (s *chatState) addAttachmentToThreadID(threadID, name, mime string, data []byte, ref *inspectorFileRef) (string, bool) {
+	return s.addUploadedAttachmentToThread(threadID, name, mime, data, ref, "")
+}
+
+func (s *chatState) addUploadedAttachmentToThread(threadID, name, mime string, data []byte, ref *inspectorFileRef, sourcePath string) (string, bool) {
 	if len(data) == 0 {
 		s.setAttachmentNotice(fmt.Sprintf("已忽略 %s：内容为空", name))
 		return "", false
@@ -572,7 +636,9 @@ func (s *chatState) addAttachmentToThreadID(threadID, name, mime string, data []
 
 	var totalSize int
 	for _, a := range atts {
-		totalSize += a.Size
+		if !a.ByPath {
+			totalSize += a.Size
+		}
 	}
 	if totalSize+len(data) > maxTotalAttachmentBytes {
 		s.mu.Unlock()
@@ -593,6 +659,7 @@ func (s *chatState) addAttachmentToThreadID(threadID, name, mime string, data []
 		RetryData:    data,
 		ContextKind:  classifyContextAttachment(name, mime, ref),
 		PreviewText:  snapshotAttachmentPreviewText(name, mime, data, ref),
+		SourcePath:   sourcePath,
 	}
 	atts = append(atts, att)
 	if threadID == s.selectedThreadID {
@@ -612,6 +679,102 @@ func (s *chatState) addAttachmentToThreadID(threadID, name, mime string, data []
 	go s.retainProvisionalThread(threadID)
 	s.startAttachmentUpload(localID, att.uploadName(), mime, data)
 	return localID, true
+}
+
+// addPathAttachmentToThread 登记本机文件或文件夹的路径附件，跳过 20MB/50MB 大小限制，异步调用 AttachPath。
+func (s *chatState) addPathAttachmentToThread(threadID, absPath, name string, ref *inspectorFileRef) bool {
+	if s == nil || strings.TrimSpace(absPath) == "" {
+		return false
+	}
+	if abs, err := filepath.Abs(absPath); err == nil {
+		absPath = abs
+	}
+	isDir := false
+	size := 0
+	if info, err := os.Stat(absPath); err == nil {
+		isDir = info.IsDir()
+		if !isDir {
+			size = int(info.Size())
+		}
+	}
+	return s.addPathAttachmentToThreadWithInfo(threadID, absPath, name, isDir, size, ref)
+}
+
+func (s *chatState) addPathAttachmentToThreadWithInfo(threadID, absPath, name string, isDir bool, size int, ref *inspectorFileRef) bool {
+	if s == nil || strings.TrimSpace(absPath) == "" {
+		return false
+	}
+	if abs, err := filepath.Abs(absPath); err == nil {
+		absPath = abs
+	}
+	if strings.TrimSpace(name) == "" {
+		name = filepath.Base(absPath)
+	}
+	if isDir {
+		size = 0
+	}
+	mimeType := detectPathAttachmentMime(name, isDir)
+
+	limit := s.attachmentLimit()
+	s.mu.Lock()
+	atts := s.attachments
+	if threadID != s.selectedThreadID {
+		atts = s.drafts[threadID].Attachments
+	}
+	for _, att := range atts {
+		if ref != nil {
+			if att.InspectorRef != nil && *att.InspectorRef == *ref {
+				s.mu.Unlock()
+				return false
+			}
+			// 同一文件无行范围时也与外部路径附件去重。
+			if ref.First == 0 && att.ByPath && att.InspectorRef == nil && att.SourcePath == absPath {
+				s.mu.Unlock()
+				return false
+			}
+			continue
+		}
+		if att.ByPath && att.SourcePath == absPath && (att.InspectorRef == nil || att.InspectorRef.First == 0) {
+			s.mu.Unlock()
+			return false
+		}
+	}
+	if len(atts) >= limit {
+		s.mu.Unlock()
+		s.setAttachmentNotice(fmt.Sprintf("已忽略 %s：超过最多 %d 个附件上限", name, limit))
+		return false
+	}
+
+	localID := nextLocalAttachmentID()
+	att := composerAttachment{
+		InspectorRef: ref,
+		LocalID:      localID,
+		Name:         name,
+		MimeType:     mimeType,
+		Size:         size,
+		ByPath:       true,
+		Uploading:    true,
+		ContextKind:  classifyContextAttachment(name, mimeType, ref),
+		SourcePath:   absPath,
+	}
+	atts = append(atts, att)
+	if threadID == s.selectedThreadID {
+		s.attachments = atts
+	} else {
+		if s.drafts == nil {
+			s.drafts = make(map[string]composerDraft)
+		}
+		draft := s.drafts[threadID]
+		draft.Attachments = atts
+		s.drafts[threadID] = draft
+	}
+	s.mu.Unlock()
+	attachmentTokenCache.Store(localID, 0)
+	s.invalidate()
+
+	go s.retainProvisionalThread(threadID)
+	s.startPathAttachmentRegister(localID, absPath, att.uploadName())
+	return true
 }
 
 // threadAttachmentsLocked 返回指定会话当前持有的附件列表；调用方需持有 s.mu。
@@ -676,11 +839,12 @@ func (s *chatState) removeAttachment(localID string) {
 	s.invalidate()
 }
 
-// retryAttachment 清除失败状态并复用 uploadAttachmentTask 重新上传同一附件。
-// 原始字节优先取 RetryData（失败时保留），图片附件退回 Data；都没有数据时返回 false。
+// retryAttachment 清除失败状态并重新上传或重新登记路径附件。
+// 字节上传优先取 RetryData（失败时保留），图片附件退回 Data；路径附件直接复用 SourcePath 重调 AttachPath。
 func (s *chatState) retryAttachment(localID string) bool {
 	s.mu.Lock()
-	var name, mime string
+	var name, mime, sourcePath string
+	var byPath bool
 	var data []byte
 	found := false
 	for i := range s.attachments {
@@ -689,6 +853,19 @@ func (s *chatState) retryAttachment(localID string) bool {
 		}
 		a := &s.attachments[i]
 		if a.Err == "" || a.Uploading {
+			break
+		}
+		if a.ByPath {
+			if a.SourcePath == "" {
+				break
+			}
+			byPath = true
+			sourcePath = a.SourcePath
+			name = a.uploadName()
+			a.Err = ""
+			a.Uploading = true
+			a.Progress = 0
+			found = true
 			break
 		}
 		data = a.RetryData
@@ -710,6 +887,10 @@ func (s *chatState) retryAttachment(localID string) bool {
 		return false
 	}
 	s.invalidate()
+	if byPath {
+		s.startPathAttachmentRegister(localID, sourcePath, name)
+		return true
+	}
 	s.startAttachmentUpload(localID, name, mime, data)
 	return true
 }
@@ -733,7 +914,9 @@ func (s *chatState) updateTextAttachment(localID, newText string) bool {
 	targetIdx := -1
 	var totalSize int
 	for i := range s.attachments {
-		totalSize += s.attachments[i].Size
+		if !s.attachments[i].ByPath {
+			totalSize += s.attachments[i].Size
+		}
 		if s.attachments[i].LocalID == localID {
 			targetIdx = i
 		}
@@ -743,7 +926,7 @@ func (s *chatState) updateTextAttachment(localID, newText string) bool {
 		return false
 	}
 	target := &s.attachments[targetIdx]
-	if isAllowedImageMime(target.MimeType) || target.Size > composerPreviewTextLimit {
+	if target.ByPath || isAllowedImageMime(target.MimeType) || target.Size > composerPreviewTextLimit {
 		s.mu.Unlock()
 		return false
 	}
@@ -782,7 +965,7 @@ func (s *chatState) updateTextAttachment(localID, newText string) bool {
 }
 
 func isMergeableTextAttachment(a composerAttachment) bool {
-	if isAllowedImageMime(a.MimeType) || a.PreviewText == "" || a.Size > composerPreviewTextLimit {
+	if a.ByPath || isAllowedImageMime(a.MimeType) || a.PreviewText == "" || a.Size > composerPreviewTextLimit {
 		return false
 	}
 	return !a.Uploading && a.Err == "" && a.ID != ""
@@ -842,7 +1025,9 @@ func (s *chatState) mergeContextAttachments(localIDs []string) bool {
 			continue
 		}
 		kept = append(kept, a)
-		keptSize += a.Size
+		if !a.ByPath {
+			keptSize += a.Size
+		}
 	}
 	if len(selected) < 2 {
 		s.mu.Unlock()
@@ -933,330 +1118,106 @@ func (s *chatState) clearContextDrafts() {
 	s.invalidate()
 }
 
-// attachmentScanLimit 限制一次拖拽/粘贴里目录递归枚举的文件数。拖入大目录时先遍历整棵树再逐个拒绝
-// 会长时间占住 UI 线程，因此枚举到这个数量就停，并在提示里说明结果被截断。
-const attachmentScanLimit = 500
-
-// attachmentScan 累积一次目录递归枚举的结果。
-type attachmentScan struct {
-	files      []string
-	unreadable []string
-	truncated  bool
-}
-
-// collectFilesFromPath 递归遍历指定路径，跳过隐藏文件和目录，返回普通文件列表与不可读项；
-// 枚举满 attachmentScanLimit 个文件即停止，并通过 truncated 告知调用方结果被截断。
-func collectFilesFromPath(p string) (files []string, unreadable []string, truncated bool) {
-	var scan attachmentScan
-	scan.walk(p)
-	return scan.files, scan.unreadable, scan.truncated
-}
-
-// walk 递归收集单个路径，隐藏文件与隐藏目录一律跳过。
-func (sc *attachmentScan) walk(p string) {
-	info, err := os.Lstat(p)
-	if err != nil {
-		sc.unreadable = append(sc.unreadable, filepath.Base(p))
-		return
-	}
-	// 跳过隐藏文件或隐藏目录
-	if strings.HasPrefix(filepath.Base(p), ".") {
-		return
-	}
-	if info.IsDir() {
-		entries, err := attachmentReadDir(p)
-		if err != nil {
-			sc.unreadable = append(sc.unreadable, filepath.Base(p))
-			return
-		}
-		sort.Slice(entries, func(i, j int) bool {
-			return entries[i].Name() < entries[j].Name()
-		})
-		for _, entry := range entries {
-			if strings.HasPrefix(entry.Name(), ".") {
-				continue
-			}
-			// 还有待访问的条目却已到上限，说明结果被截断
-			if len(sc.files) >= attachmentScanLimit {
-				sc.truncated = true
-				return
-			}
-			sc.walk(filepath.Join(p, entry.Name()))
-		}
-		return
-	}
-	if !info.Mode().IsRegular() {
-		sc.unreadable = append(sc.unreadable, filepath.Base(p))
-		return
-	}
-	sc.files = append(sc.files, p)
-}
-
-const attachmentDirCacheTTL = 5 * time.Second
-
-type attachmentDirScanResult struct {
-	files      []string
-	unreadable []string
-	truncated  bool
-}
-
-type attachmentDirCacheEntry struct {
-	path     string
-	res      attachmentDirScanResult
-	lastScan time.Time
-	scanning bool
-	done     chan struct{}
-}
-
-var (
-	attachmentDirCacheMu  sync.Mutex
-	attachmentDirCache    = make(map[string]attachmentDirCacheEntry)
-	attachmentDirCacheGen uint64
-	attachmentDirScanFn   = collectFilesFromPath
-	attachmentReadDir     = os.ReadDir
-)
-
-func clearAttachmentDirCache() {
-	attachmentDirCacheMu.Lock()
-	defer attachmentDirCacheMu.Unlock()
-	attachmentDirCache = make(map[string]attachmentDirCacheEntry)
-	attachmentDirCacheGen++
-}
-
-func cloneAttachmentDirResult(res attachmentDirScanResult) attachmentDirScanResult {
-	return attachmentDirScanResult{
-		files:      append([]string(nil), res.files...),
-		unreadable: append([]string(nil), res.unreadable...),
-		truncated:  res.truncated,
-	}
-}
-
-// getCachedAttachmentDir 只读取内存中的目录扫描缓存（5 秒 TTL）；
-// 未命中或已过期时不阻塞调用线程，仅派发一次后台 goroutine 扫描并排序，完成后写回缓存并调用 s.invalidate()。
-func getCachedAttachmentDir(s *chatState, p string) (attachmentDirScanResult, bool, <-chan struct{}) {
-	now := time.Now()
-	attachmentDirCacheMu.Lock()
-	entry, ok := attachmentDirCache[p]
-	fresh := ok && entry.path == p && !entry.lastScan.IsZero() && now.Sub(entry.lastScan) < attachmentDirCacheTTL
-	var res attachmentDirScanResult
-	if ok && entry.path == p && !entry.lastScan.IsZero() {
-		res = cloneAttachmentDirResult(entry.res)
-	}
-	if !fresh && !entry.scanning {
-		ch := make(chan struct{})
-		entry.path = p
-		entry.scanning = true
-		entry.done = ch
-		attachmentDirCache[p] = entry
-		gen := attachmentDirCacheGen
-		scanFn := attachmentDirScanFn
-		go func() {
-			files, unreadable, truncated := scanFn(p)
-			scanned := attachmentDirScanResult{
-				files:      files,
-				unreadable: unreadable,
-				truncated:  truncated,
-			}
-			attachmentDirCacheMu.Lock()
-			if attachmentDirCacheGen == gen {
-				cur := attachmentDirCache[p]
-				cur.path = p
-				cur.res = scanned
-				cur.lastScan = time.Now()
-				cur.scanning = false
-				cur.done = nil
-				attachmentDirCache[p] = cur
-			}
-			attachmentDirCacheMu.Unlock()
-			close(ch)
-			if s != nil {
-				s.invalidate()
-			}
-		}()
-	}
-	done := entry.done
-	attachmentDirCacheMu.Unlock()
-	return res, fresh, done
-}
-
-// addAttachmentFiles 读取外部文件并批量添加为附件（支持目录递归展开并跳过隐藏文件）。
-// 目录扫描命中 5 秒缓存时直接读取缓存切片，未命中或过期时由后台协程完成目录枚举与读盘解码，
-// 避免在渲染或交互帧内同步调用 os.ReadDir 卡住界面。
+// addAttachmentFiles 在后台协程检查每个外部路径：
+// 文件夹与非图片普通文件直接登记为路径附件，图片文件保持读取字节并上传。
 func (s *chatState) addAttachmentFiles(paths []string) {
-	if len(paths) == 0 {
+	if s == nil || len(paths) == 0 {
 		return
 	}
-	results := make([]attachmentDirScanResult, len(paths))
-	dones := make([]<-chan struct{}, len(paths))
-	allFresh := true
-	for i, p := range paths {
-		res, fresh, done := getCachedAttachmentDir(s, p)
-		results[i] = res
-		dones[i] = done
-		if !fresh {
-			allFresh = false
-		}
-	}
-	if allFresh {
-		s.enqueueAttachmentScanResults(paths, results, true)
-		return
-	}
-	pathsCopy := append([]string(nil), paths...)
-	go func() {
-		for i, p := range pathsCopy {
-			if dones[i] != nil {
-				<-dones[i]
-			}
-			res, fresh, done := getCachedAttachmentDir(s, p)
-			if !fresh && done != nil {
-				<-done
-				res, _, _ = getCachedAttachmentDir(s, p)
-			}
-			results[i] = res
-		}
-		s.enqueueAttachmentScanResults(pathsCopy, results, false)
-	}()
-}
-
-func (s *chatState) enqueueAttachmentScanResults(paths []string, results []attachmentDirScanResult, asyncRead bool) {
-	limit := s.attachmentLimit()
-	var allFiles []string
-	var rejected []rejectedAttachment
-
-	for i, p := range paths {
-		res := results[i]
-		for _, u := range res.unreadable {
-			rejected = append(rejected, rejectedAttachment{name: u, reason: "无法读取文件"})
-		}
-		if res.truncated {
-			rejected = append(rejected, rejectedAttachment{
-				name:   "目录 " + filepath.Base(p),
-				reason: fmt.Sprintf("文件过多，只处理前 %d 个", attachmentScanLimit),
-			})
-		}
-		allFiles = append(allFiles, res.files...)
-	}
-
 	s.mu.Lock()
-	currentCount := len(s.attachments)
+	threadID := s.selectedThreadID
 	s.mu.Unlock()
-
-	room := limit - currentCount
-	if room < 0 {
-		room = 0
-	}
-
-	// 超出可用数量上限的部分直接标记丢弃；只报剩余数量，避免拖入大目录时拼出上千条文件名。
-	if len(allFiles) > room {
-		rejected = append(rejected, rejectedAttachment{
-			name:   fmt.Sprintf("另有 %d 个文件", len(allFiles)-room),
-			reason: fmt.Sprintf("超过最多 %d 个附件上限", limit),
-		})
-		allFiles = allFiles[:room]
-	}
-
-	if len(allFiles) == 0 && len(rejected) == 0 {
-		return
-	}
-	if asyncRead {
-		go s.readAttachmentFiles(allFiles, rejected)
-		return
-	}
-	s.readAttachmentFiles(allFiles, rejected)
+	pathsCopy := append([]string(nil), paths...)
+	go s.processAttachmentFiles(threadID, pathsCopy)
 }
 
-// readAttachmentFiles 在后台读取并解码候选文件，逐个加入附件；结束后提示被拒绝的文件。
-func (s *chatState) readAttachmentFiles(paths []string, rejected []rejectedAttachment) {
-	limit := s.attachmentLimit()
+func (s *chatState) processAttachmentFiles(threadID string, paths []string) {
+	var rejected []rejectedAttachment
 	for _, p := range paths {
-		f, err := os.Open(p)
-		if err != nil {
-			rejected = append(rejected, rejectedAttachment{name: filepath.Base(p), reason: "无法读取文件"})
+		if strings.TrimSpace(p) == "" {
 			continue
 		}
-		info, err := f.Stat()
-		if err != nil || !info.Mode().IsRegular() {
-			f.Close()
-			rejected = append(rejected, rejectedAttachment{name: filepath.Base(p), reason: "无法读取文件"})
+		absPath := p
+		if abs, err := filepath.Abs(p); err == nil {
+			absPath = abs
+		}
+		name := filepath.Base(absPath)
+		info, err := os.Stat(absPath)
+		if err != nil {
+			rejected = append(rejected, rejectedAttachment{name: name, reason: "无法读取文件"})
 			continue
 		}
-		// 避免阻塞 UI 或耗尽内存，仅读取单文件上限加 1 字节
-		data, err := io.ReadAll(io.LimitReader(f, int64(maxAttachmentBytes+1)))
-		f.Close()
-		if err != nil {
-			rejected = append(rejected, rejectedAttachment{name: filepath.Base(p), reason: "无法读取文件"})
+		if info.IsDir() {
+			s.addPathAttachmentToThreadWithInfo(threadID, absPath, name, true, 0, nil)
+			continue
+		}
+		if !info.Mode().IsRegular() {
+			rejected = append(rejected, rejectedAttachment{name: name, reason: "无法读取文件"})
 			continue
 		}
 
-		name := filepath.Base(p)
+		imgMime := detectImageMime(name, nil)
+		if imgMime == "" {
+			if info.Size() > 0 {
+				f, openErr := os.Open(absPath)
+				if openErr != nil {
+					rejected = append(rejected, rejectedAttachment{name: name, reason: "无法读取文件"})
+					continue
+				}
+				var head [512]byte
+				n, readErr := io.ReadFull(f, head[:])
+				if readErr != nil && readErr != io.EOF && readErr != io.ErrUnexpectedEOF {
+					f.Close()
+					rejected = append(rejected, rejectedAttachment{name: name, reason: "无法读取文件"})
+					continue
+				}
+				imgMime = detectImageMime(name, head[:n])
+				if imgMime != "" {
+					if info.Size() > int64(maxAttachmentBytes) {
+						f.Close()
+						rejected = append(rejected, rejectedAttachment{name: name, reason: "超过单个 20MB 上限"})
+						continue
+					}
+					data, err := io.ReadAll(io.LimitReader(io.MultiReader(bytes.NewReader(head[:n]), f), int64(maxAttachmentBytes+1)))
+					f.Close()
+					if err != nil {
+						rejected = append(rejected, rejectedAttachment{name: name, reason: "无法读取文件"})
+						continue
+					}
+					if len(data) > maxAttachmentBytes {
+						rejected = append(rejected, rejectedAttachment{name: name, reason: "超过单个 20MB 上限"})
+						continue
+					}
+					s.addUploadedAttachmentToThread(threadID, name, imgMime, data, nil, absPath)
+					continue
+				}
+				f.Close()
+			}
+			s.addPathAttachmentToThreadWithInfo(threadID, absPath, name, false, int(info.Size()), nil)
+			continue
+		}
+
+		// 已知图片扩展名：在读满前先检查文件大小，避免把超大图片读入内存。
+		if info.Size() > int64(maxAttachmentBytes) {
+			rejected = append(rejected, rejectedAttachment{name: name, reason: "超过单个 20MB 上限"})
+			continue
+		}
+		f, openErr := os.Open(absPath)
+		if openErr != nil {
+			rejected = append(rejected, rejectedAttachment{name: name, reason: "无法读取文件"})
+			continue
+		}
+		data, readErr := io.ReadAll(io.LimitReader(f, int64(maxAttachmentBytes+1)))
+		f.Close()
+		if readErr != nil {
+			rejected = append(rejected, rejectedAttachment{name: name, reason: "无法读取文件"})
+			continue
+		}
 		if len(data) > maxAttachmentBytes {
 			rejected = append(rejected, rejectedAttachment{name: name, reason: "超过单个 20MB 上限"})
 			continue
 		}
-
-		mime, ok := detectAttachmentMime(name, data)
-		if !ok || mime == "" {
-			rejected = append(rejected, rejectedAttachment{name: name, reason: "不支持的文件类型"})
-			continue
-		}
-
-		// TIFF 转换为 PNG
-		if mime == "image/tiff" || strings.ToLower(filepath.Ext(name)) == ".tiff" || strings.ToLower(filepath.Ext(name)) == ".tif" {
-			img, err := tiff.Decode(bytes.NewReader(data))
-			if err == nil {
-				var buf bytes.Buffer
-				if err := png.Encode(&buf, img); err == nil {
-					data = buf.Bytes()
-					mime = "image/png"
-					ext := filepath.Ext(name)
-					name = strings.TrimSuffix(name, ext) + ".png"
-				}
-			}
-		}
-
-		s.mu.Lock()
-		if len(s.attachments) >= limit {
-			s.mu.Unlock()
-			rejected = append(rejected, rejectedAttachment{name: name, reason: fmt.Sprintf("超过最多 %d 个附件上限", limit)})
-			continue
-		}
-
-		var totalSize int
-		for _, a := range s.attachments {
-			totalSize += a.Size
-		}
-		if totalSize+len(data) > maxTotalAttachmentBytes {
-			s.mu.Unlock()
-			rejected = append(rejected, rejectedAttachment{name: name, reason: "超过总计 50MB 上限"})
-			continue
-		}
-
-		localID := nextLocalAttachmentID()
-		sourcePath := p
-		if abs, absErr := filepath.Abs(p); absErr == nil {
-			sourcePath = abs
-		}
-		att := composerAttachment{
-			LocalID:     localID,
-			Name:        name,
-			MimeType:    mime,
-			Size:        len(data),
-			Uploading:   true,
-			Thumb:       attachmentThumbnail(mime, data),
-			Data:        attachmentPreviewData(mime, data),
-			RetryData:   data,
-			ContextKind: classifyContextAttachment(name, mime, nil),
-			PreviewText: snapshotAttachmentPreviewText(name, mime, data, nil),
-			SourcePath:  sourcePath,
-		}
-		s.attachments = append(s.attachments, att)
-		threadID := s.selectedThreadID
-		s.mu.Unlock()
-		go s.retainProvisionalThread(threadID)
-		attachmentTokenCache.Store(localID, estimateAttachmentTokens(mime, data, len(data)))
-		s.invalidate()
-
-		s.startAttachmentUpload(localID, name, mime, data)
+		s.addUploadedAttachmentToThread(threadID, name, imgMime, data, nil, absPath)
 	}
 
 	if len(rejected) > 0 {
@@ -1462,8 +1423,11 @@ func isCJKRune(r rune) bool {
 		unicode.Is(unicode.Katakana, r) || unicode.Is(unicode.Hangul, r)
 }
 
-// attachmentTokensFor 返回单个附件的 token 估算值；优先取缓存，未命中时按 MIME 与大小回退估算。
+// attachmentTokensFor 返回单个附件的 token 估算值；路径附件不计 token，其余优先取缓存，未命中时按 MIME 与大小回退估算。
 func attachmentTokensFor(att composerAttachment) int {
+	if att.ByPath {
+		return 0
+	}
 	if v, ok := attachmentTokenCache.Load(att.LocalID); ok {
 		if n, ok := v.(int); ok {
 			return n
@@ -1493,6 +1457,7 @@ type attCategory int
 
 const (
 	categoryImage attCategory = iota
+	categoryDir
 	categoryPDF
 	categoryMDText
 	categoryCode
@@ -1501,6 +1466,9 @@ const (
 )
 
 func classifyAttachment(name, mime string) (attCategory, string) {
+	if isDirectoryMime(mime) {
+		return categoryDir, "DIR"
+	}
 	ext := strings.ToLower(filepath.Ext(stripLineRangeSuffix(name)))
 	if isAllowedImageMime(mime) || ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".gif" || ext == ".webp" || ext == ".tiff" || ext == ".tif" {
 		return categoryImage, "IMG"
@@ -1812,12 +1780,18 @@ func renderImageAttachmentCard(c *ui.Context, s *chatState, a composerAttachment
 }
 
 // openComposerAttachmentPreview 打开附件预览：
-// 图片保持放大浮层（点击时只解码一次并存进浮层状态），非图片打开分类预览弹窗。
+// 文件夹调用系统文件管理器显示；图片保持放大浮层；非图片打开分类预览弹窗。
 func openComposerAttachmentPreview(s *chatState, a composerAttachment) {
 	if s == nil {
 		return
 	}
-	if a.InspectorRef == nil && isAllowedImageMime(a.MimeType) {
+	if a.ByPath && isDirectoryMime(a.MimeType) {
+		if a.SourcePath != "" {
+			attachPreviewRevealItem(a.SourcePath)
+		}
+		return
+	}
+	if !a.ByPath && a.InspectorRef == nil && isAllowedImageMime(a.MimeType) {
 		var src ui.ImageSource
 		if img := decodeAttachmentImage(a.MimeType, a.Data); img != nil {
 			src = ui.NewBitmap(img)
@@ -1851,6 +1825,9 @@ func categoryColor(c *ui.Context, cat attCategory) ui.Color {
 // attachmentExtBadgeInfo 返回附件的分类、显示类型标与色标颜色，带后缀的文件也保留类型标。
 func attachmentExtBadgeInfo(c *ui.Context, a composerAttachment) (attCategory, string, ui.Color) {
 	cat, tag := classifyAttachment(a.Name, a.MimeType)
+	if cat == categoryDir {
+		return cat, tag, ThemeSecondaryText(c)
+	}
 	if a.InspectorRef != nil {
 		cat = categoryMDText
 	}
@@ -1976,7 +1953,14 @@ func renderFileAttachmentChip(c *ui.Context, s *chatState, a composerAttachment,
 				if a.Uploading {
 					renderAttachmentSpinner(c, "composer-attach-spinner-"+a.LocalID, IconSM, ThemeAccent(c), "上传中")
 				}
-				renderAttachmentExtBadge(c, "composer-attach-badge-"+a.LocalID, cat, tag, catCol)
+				if cat == categoryDir {
+					ui.Icon(c, IconFolder()).
+						Size(IconSM, IconSM).
+						TextColor(ThemeSecondaryText(c)).
+						Shrink(0)
+				} else {
+					renderAttachmentExtBadge(c, "composer-attach-badge-"+a.LocalID, cat, tag, catCol)
+				}
 
 				nameColor := ThemePrimaryText(c)
 				if a.Err != "" {
@@ -2072,13 +2056,16 @@ func estimateAttachItemWidth(item attachTrayItem) float32 {
 	}
 	a := item.attachment
 	cat, tag := classifyAttachment(a.Name, a.MimeType)
-	if cat == categoryImage {
+	if !a.ByPath && a.InspectorRef == nil && cat == categoryImage {
 		return composerAttachThumbSize
 	}
 	if tag == "" {
 		tag = "FILE"
 	}
 	badgeW := float32(utf8.RuneCountInString(tag))*6.5 + Space1*2
+	if cat == categoryDir {
+		badgeW = IconSM
+	}
 	nameW := float32(utf8.RuneCountInString(a.Name)) * 7
 	rightW := ControlSM
 	if a.Err != "" {
@@ -2350,7 +2337,14 @@ func renderAttachmentManageModal(c *ui.Context, s *chatState) {
 										Border(Hairline, ThemeHairline(c)).
 										AlignItems(ui.Center).
 										Children(func() {
-											renderAttachmentExtBadge(c, rowKey+"-badge", cat, tag, catCol)
+											if cat == categoryDir {
+												ui.Icon(c, IconFolder()).
+													Size(IconSM, IconSM).
+													TextColor(ThemeSecondaryText(c)).
+													Shrink(0)
+											} else {
+												renderAttachmentExtBadge(c, rowKey+"-badge", cat, tag, catCol)
+											}
 											ui.Column(c.Key(rowKey + "-meta")).
 												Grow(1).
 												MinWidth(0).
@@ -2589,7 +2583,7 @@ func renderAttachments(c *ui.Context, s *chatState) {
 							} else {
 								a := it.attachment
 								cat, _ := classifyAttachment(a.Name, a.MimeType)
-								if a.InspectorRef == nil && cat == categoryImage {
+								if !a.ByPath && a.InspectorRef == nil && cat == categoryImage {
 									el = renderImageAttachmentCard(c, s, a, sending)
 								} else {
 									el = renderFileAttachmentChip(c, s, a, sending)
