@@ -584,3 +584,99 @@ func TestSidebarBeeRowFlat(t *testing.T) {
 		}
 	})
 }
+
+// TestCrossProjectBeesAttachToLeadInSnapshot 验证跨项目子代理在侧栏快照中挂载到父会话所在项目，
+// 且不影响孤儿、派生会话、批量操作原始列表与筛选视图。
+func TestCrossProjectBeesAttachToLeadInSnapshot(t *testing.T) {
+	now := time.Now()
+	lead := Thread{ID: "lead-a", ProjectID: "A", Title: "主会话 A", UpdatedAt: now.Add(-time.Minute)}
+	crossBee := Thread{ID: "bee-cross", ProjectID: "B", Title: "Aspen: 跨项目子任务", ParentThreadID: "lead-a", IsHelper: true, UpdatedAt: now.Add(-30 * time.Second)}
+	normalB := Thread{ID: "plain-b", ProjectID: "B", Title: "B 普通会话", UpdatedAt: now.Add(-2 * time.Minute)}
+	orphanBee := Thread{ID: "bee-orphan", ProjectID: "B", Title: "Birch: 孤儿任务", ParentThreadID: "missing-lead", IsHelper: true, UpdatedAt: now.Add(-10 * time.Second)}
+	forked := Thread{ID: "fork-b", ProjectID: "B", Title: "派生会话", ForkedFromThreadID: "bee-cross", UpdatedAt: now.Add(-20 * time.Second)}
+
+	s := &chatState{
+		projects: []Project{{ID: "A", Name: "项目 A"}, {ID: "B", Name: "项目 B"}},
+		threadsByProj: map[string][]Thread{
+			"A": {lead},
+			"B": {crossBee, normalB, orphanBee, forked},
+		},
+		threads: []Thread{lead, crossBee, normalB, orphanBee, forked},
+	}
+	t.Cleanup(func() { releaseChatUIState(s) })
+
+	hasID := func(list []Thread, id string) bool {
+		for _, th := range list {
+			if th.ID == id {
+				return true
+			}
+		}
+		return false
+	}
+	assertTopB := func(label string, list []Thread) {
+		t.Helper()
+		if len(list) != 3 {
+			t.Fatalf("%s: projTopThreads[B] 长度期望 3，实际 %d: %+v", label, len(list), list)
+		}
+		if hasID(list, "bee-cross") {
+			t.Fatalf("%s: projTopThreads[B] 不应包含跨项目子代理 bee-cross", label)
+		}
+		for _, wantID := range []string{"plain-b", "bee-orphan", "fork-b"} {
+			if !hasID(list, wantID) {
+				t.Fatalf("%s: projTopThreads[B] 缺少 %s", label, wantID)
+			}
+		}
+	}
+
+	snap := s.buildSidebarSnapshot(s.currentSidebarSnapshotKey(now), now)
+	assertTopB("全量快照", snap.projTopThreads["B"])
+
+	aBees := snap.projBeesByParent["A"]["lead-a"]
+	if len(aBees) != 1 || aBees[0].ID != "bee-cross" {
+		t.Fatalf("projBeesByParent[A][lead-a] 期望只含 bee-cross，实际 %+v", aBees)
+	}
+	if !hasID(snap.bulkThreadsByProj["B"], "bee-cross") || len(snap.bulkThreadsByProj["B"]) != 4 {
+		t.Fatalf("bulkThreadsByProj[B] 应保留移动前全部会话，实际 %+v", snap.bulkThreadsByProj["B"])
+	}
+	origB := s.threadsByProj["B"]
+	if len(origB) != 4 || origB[0].ID != "bee-cross" || origB[1].ID != "plain-b" || origB[2].ID != "bee-orphan" || origB[3].ID != "fork-b" {
+		t.Fatalf("入参 s.threadsByProj[B] 不应被修改，实际 %+v", origB)
+	}
+
+	s.sidebarFilter = sidebarFilterActive24h
+	filteredSnap := s.buildSidebarSnapshot(s.currentSidebarSnapshotKey(now), now)
+	assertTopB("24h 筛选快照", filteredSnap.projTopThreads["B"])
+	if got := filteredSnap.projBeesByParent["A"]["lead-a"]; len(got) != 1 || got[0].ID != "bee-cross" {
+		t.Fatalf("24h 筛选快照中 projBeesByParent[A][lead-a] 期望只含 bee-cross，实际 %+v", got)
+	}
+}
+
+// TestCrossProjectBeesRefreshReloadsBeeProject 验证 refreshBeeThreads 会同时重拉 lead 与跨项目 bee 所在项目。
+func TestCrossProjectBeesRefreshReloadsBeeProject(t *testing.T) {
+	now := time.Now()
+	projects := []Project{{ID: "A", Name: "项目 A"}, {ID: "B", Name: "项目 B"}}
+	lead := Thread{ID: "lead-a", ProjectID: "A", Title: "主会话 A", UpdatedAt: now}
+	bee := Thread{ID: "bee-b", ProjectID: "B", Title: "Aspen: 跨项目子任务", ParentThreadID: "lead-a", IsHelper: true, UpdatedAt: now}
+
+	fake := NewFakeClient()
+	fake.SetProjectsAndThreads(projects, map[string][]Thread{
+		"A": {lead},
+		"B": {bee},
+	})
+
+	s := newChatState(fake)
+	s.projects = projects
+	s.threadsByProj["A"] = []Thread{lead}
+	s.threadsByProj["B"] = []Thread{bee}
+	s.threads = []Thread{lead, bee}
+	t.Cleanup(func() {
+		resetBeeThreadsRefresh(s)
+		releaseChatUIState(s)
+	})
+
+	s.refreshBeeThreads(lead.ID)
+
+	waitThreadSync(t, "refreshBeeThreads 同时拉取项目 A 与项目 B", func() bool {
+		return fake.ThreadsCalls("A") == 1 && fake.ThreadsCalls("B") == 1
+	})
+}

@@ -915,12 +915,14 @@ func (s *chatState) buildSidebarSnapshot(key sidebarSnapshotKey, now time.Time) 
 	// 都按同一个条件收窄，避免筛选器只影响一个常年为空的段。
 	// bulkThreadsByProj 保留过滤前的会话，项目右键菜单的批量操作仍覆盖项目全部会话。
 	bulkThreadsByProj := threadsByProj
+	threadsByProj = attachCrossProjectBees(threadsByProj)
 	if key.filter != sidebarFilterAll {
 		threads = s.filterSidebarThreads(threads, key.filter, now, s.threadStillBusy)
-		threadsByProj = make(map[string][]Thread, len(bulkThreadsByProj))
-		for pid, list := range bulkThreadsByProj {
-			threadsByProj[pid] = s.filterSidebarThreads(list, key.filter, now, s.threadStillBusy)
+		filteredByProj := make(map[string][]Thread, len(threadsByProj))
+		for pid, list := range threadsByProj {
+			filteredByProj[pid] = s.filterSidebarThreads(list, key.filter, now, s.threadStillBusy)
 		}
+		threadsByProj = filteredByProj
 	}
 
 	// 按保存的项目顺序渲染，未在顺序中的项目按原顺序追加到末尾。

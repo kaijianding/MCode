@@ -203,6 +203,75 @@ func MergeSwarmStateBees(listBees []Thread, swarmBees []SwarmBee, leadThreadID, 
 	return OrderSwarmBees(res)
 }
 
+// attachCrossProjectBees 将跨项目派发的子代理从所在项目列表移除并追加到父会话所在项目，避免在子代理项目中单独成行。
+func attachCrossProjectBees(threadsByProj map[string][]Thread) map[string][]Thread {
+	if len(threadsByProj) <= 1 {
+		return threadsByProj
+	}
+	projByThreadID := make(map[string]string)
+	for pid, list := range threadsByProj {
+		for _, th := range list {
+			if th.ID != "" {
+				projByThreadID[th.ID] = pid
+			}
+		}
+	}
+	crossParentProj := func(pid string, th Thread) (string, bool) {
+		if !th.IsHelper || th.ParentThreadID == "" {
+			return "", false
+		}
+		parentPID, ok := projByThreadID[th.ParentThreadID]
+		if !ok || parentPID == pid {
+			return "", false
+		}
+		return parentPID, true
+	}
+	hasMove := false
+	for pid, list := range threadsByProj {
+		for _, th := range list {
+			if _, move := crossParentProj(pid, th); move {
+				hasMove = true
+				break
+			}
+		}
+		if hasMove {
+			break
+		}
+	}
+	if !hasMove {
+		return threadsByProj
+	}
+
+	pids := make([]string, 0, len(threadsByProj))
+	for pid := range threadsByProj {
+		pids = append(pids, pid)
+	}
+	sort.Strings(pids)
+
+	out := make(map[string][]Thread, len(threadsByProj))
+	appended := make(map[string][]Thread)
+	for _, pid := range pids {
+		list := threadsByProj[pid]
+		kept := make([]Thread, 0, len(list))
+		for _, th := range list {
+			if parentPID, move := crossParentProj(pid, th); move {
+				appended[parentPID] = append(appended[parentPID], th)
+				continue
+			}
+			kept = append(kept, th)
+		}
+		out[pid] = kept
+	}
+	for parentPID, bees := range appended {
+		dst := out[parentPID]
+		merged := make([]Thread, len(dst)+len(bees))
+		copy(merged, dst)
+		copy(merged[len(dst):], bees)
+		out[parentPID] = merged
+	}
+	return out
+}
+
 // GroupThreadsByParent 将会话列表分为顶层会话列表与每个父会话挂载的子会话列表。
 // 子列表只装 bee 子代理；派生会话（ForkedFromThreadID 非空）是独立会话，
 // 始终留在顶层，不挂到来源会话下面。
@@ -458,22 +527,36 @@ func (s *chatState) refreshBeeThreads(leadThreadID string) {
 		s.mu.Unlock()
 		return
 	}
-	projectID := ""
+	leadProjectID := ""
+	var beeProjectIDs []string
 	for _, th := range s.threads {
 		if th.ID == leadThreadID {
-			projectID = th.ProjectID
-			break
+			leadProjectID = th.ProjectID
+		}
+		if th.ParentThreadID == leadThreadID && th.ProjectID != "" {
+			beeProjectIDs = append(beeProjectIDs, th.ProjectID)
 		}
 	}
 	s.mu.Unlock()
-	if projectID == "" {
+	if leadProjectID == "" {
 		return
 	}
-	key := beeThreadsRefreshKey{state: s, projectID: projectID}
-	if !throttleBeeThreadsRefresh(key, s) {
-		return
+	targets := make([]string, 0, 1+len(beeProjectIDs))
+	seen := map[string]bool{leadProjectID: true}
+	targets = append(targets, leadProjectID)
+	for _, pid := range beeProjectIDs {
+		if seen[pid] {
+			continue
+		}
+		seen[pid] = true
+		targets = append(targets, pid)
 	}
-	s.loadThreads(projectID, false)
+	for _, pid := range targets {
+		key := beeThreadsRefreshKey{state: s, projectID: pid}
+		if throttleBeeThreadsRefresh(key, s) {
+			s.loadThreads(pid, false)
+		}
+	}
 }
 
 // beeThreadsRefreshKey 标识一份“被 Swarm 事件驱动的项目会话列表刷新”。
