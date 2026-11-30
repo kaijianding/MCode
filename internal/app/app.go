@@ -506,6 +506,9 @@ func Open(opts Options) (*App, error) {
 		return nil, fmt.Errorf("attach store: %w", err)
 	}
 	startuptrace.Mark("AttachStore done")
+	if strings.TrimSpace(opts.DataDir) != "" {
+		pruneWorktreeProjects(context.Background(), backend, filepath.Join(opts.DataDir, "worktrees"))
+	}
 
 	var gitRunner *git.Runner
 	if _, err := exec.LookPath("git"); err == nil {

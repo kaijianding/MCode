@@ -2042,3 +2042,72 @@ func TestTurnInteractionMode_PlanGateAndStaticPolicy(t *testing.T) {
 		})
 	}
 }
+
+func TestResolveSwarmProjectWorktreeMapsToMainProject(t *testing.T) {
+	ctx := context.Background()
+	root := swarmRepo(t)
+	wtPath := filepath.Join(t.TempDir(), "wt-test")
+	cmd := exec.Command("git", "worktree", "add", "-b", "wt-test", wtPath)
+	cmd.Dir = root
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git worktree add: %v: %s", err, out)
+	}
+
+	hub := remote.NewStreamHub(remote.StreamHubOptions{})
+	defer hub.Close()
+	b := remote.NewMemoryBackend(hub)
+	defer b.Close()
+	b.AddProject(wire.ProjectSummary{ID: "root", Name: "Root", Path: root})
+
+	before, err := b.ListProjects(ctx)
+	if err != nil {
+		t.Fatalf("list projects before: %v", err)
+	}
+	id, dir, ok := resolveSwarmProject(b)(ctx, wtPath)
+	if !ok || id != "root" || dir != wtPath {
+		t.Fatalf("worktree project resolution: got (%q, %q, %v), want (%q, %q, true)", id, dir, ok, "root", wtPath)
+	}
+	after, err := b.ListProjects(ctx)
+	if err != nil {
+		t.Fatalf("list projects after: %v", err)
+	}
+	if len(after.Projects) != len(before.Projects) {
+		t.Fatalf("project count changed: got %d, want %d", len(after.Projects), len(before.Projects))
+	}
+}
+
+func TestPruneWorktreeProjects(t *testing.T) {
+	ctx := context.Background()
+	worktreesDir := t.TempDir()
+	dirA := filepath.Join(worktreesDir, "a")
+	dirB := filepath.Join(worktreesDir, "b")
+	dirC := t.TempDir()
+	for _, d := range []string{dirA, dirB} {
+		if err := os.MkdirAll(d, 0755); err != nil {
+			t.Fatalf("mkdir %s: %v", d, err)
+		}
+	}
+
+	hub := remote.NewStreamHub(remote.StreamHubOptions{})
+	defer hub.Close()
+	b := remote.NewMemoryBackend(hub)
+	defer b.Close()
+	b.AddProject(wire.ProjectSummary{ID: "pa", Name: "A", Path: dirA})
+	b.AddProject(wire.ProjectSummary{ID: "pb", Name: "B", Path: dirB})
+	b.AddProject(wire.ProjectSummary{ID: "pc", Name: "C", Path: dirC})
+	b.AddThread(wire.ThreadSummary{ID: "tb", ProjectID: "pb", Provider: "noop"}, nil)
+
+	pruneWorktreeProjects(ctx, b, worktreesDir)
+
+	list, err := b.ListProjects(ctx)
+	if err != nil {
+		t.Fatalf("list projects: %v", err)
+	}
+	got := make(map[string]bool, len(list.Projects))
+	for _, p := range list.Projects {
+		got[p.ID] = true
+	}
+	if len(got) != 2 || !got["pb"] || !got["pc"] || got["pa"] {
+		t.Fatalf("unexpected projects after prune: %+v", list.Projects)
+	}
+}

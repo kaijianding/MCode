@@ -24,17 +24,22 @@ func (b *MemoryBackend) AddProject(p wire.ProjectSummary) {
 	s := b.store
 	b.mu.Unlock()
 
-	if s != nil {
-		pCtx, pCancel := persistCtx()
-		defer pCancel()
-		if err := s.UpsertProject(pCtx, projectToStore(p)); err != nil {
-			log.Printf("store upsert project %s error: %v", p.ID, err)
-		}
+	persistProject(s, p)
+}
+
+func persistProject(s *store.Store, p wire.ProjectSummary) {
+	if s == nil {
+		return
+	}
+	pCtx, pCancel := persistCtx()
+	defer pCancel()
+	if err := s.UpsertProject(pCtx, projectToStore(p)); err != nil {
+		log.Printf("store upsert project %s error: %v", p.ID, err)
 	}
 }
 
 // AddProjectPath 把路径转换为绝对路径并 Clean，路径必须是已存在的目录，否则返回错误；
-// 如果已有项目的 Path 相同，直接返回该项目；否则新建项目，ID 用 newUUID()，Name 用目录的 base 名，调用 AddProject 并返回。
+// 如果已有项目的 Path 相同，直接返回该项目；否则在同一临界区内新建并写入项目，锁外持久化后返回。
 func (b *MemoryBackend) AddProjectPath(ctx context.Context, path string) (wire.ProjectSummary, error) {
 	absPath, err := filepath.Abs(path)
 	if err != nil {
@@ -57,17 +62,18 @@ func (b *MemoryBackend) AddProjectPath(ctx context.Context, path string) (wire.P
 			return p, nil
 		}
 	}
-	b.mu.Unlock()
-
-	name := filepath.Base(cleanPath)
 	proj := wire.ProjectSummary{
 		ID:          newUUID(),
-		Name:        name,
+		Name:        filepath.Base(cleanPath),
 		Path:        cleanPath,
 		IsExpanded:  true,
 		ThreadCount: 0,
 	}
-	b.AddProject(proj)
+	b.projects[proj.ID] = proj
+	s := b.store
+	b.mu.Unlock()
+
+	persistProject(s, proj)
 	return proj, nil
 }
 

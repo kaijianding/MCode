@@ -281,7 +281,20 @@ func resolveSwarmProject(backend *remote.MemoryBackend) func(ctx context.Context
 			return "", "", false
 		}
 		for dir := cleanRef; ; dir = filepath.Dir(dir) {
-			if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
+			if info, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
+				if !info.IsDir() {
+					if mainRoot, ok := worktreeMainRoot(dir); ok {
+						normMain := canonicalProjectPath(mainRoot)
+						for _, p := range pList.Projects {
+							if strings.TrimSpace(p.Path) == "" {
+								continue
+							}
+							if canonicalProjectPath(p.Path) == normMain {
+								return p.ID, dir, true
+							}
+						}
+					}
+				}
 				p, err := backend.AddProjectPath(ctx, dir)
 				if err == nil {
 					return p.ID, p.Path, true
@@ -293,6 +306,108 @@ func resolveSwarmProject(backend *remote.MemoryBackend) func(ctx context.Context
 			}
 		}
 		return "", "", false
+	}
+}
+
+// worktreeMainRoot 从 git worktree 的 .git 文件解析主仓库根目录。
+// 依次读取 .git 中的 gitdir 与 <gitdir>/commondir，任何一步失败都返回 false。
+func worktreeMainRoot(dir string) (string, bool) {
+	gitPath := filepath.Join(dir, ".git")
+	info, err := os.Stat(gitPath)
+	if err != nil || info.IsDir() {
+		return "", false
+	}
+	data, err := os.ReadFile(gitPath)
+	if err != nil {
+		return "", false
+	}
+	firstLine := strings.TrimSpace(strings.SplitN(string(data), "\n", 2)[0])
+	gitdirRaw, ok := strings.CutPrefix(firstLine, "gitdir:")
+	if !ok {
+		return "", false
+	}
+	gitdir := strings.TrimSpace(gitdirRaw)
+	if gitdir == "" {
+		return "", false
+	}
+	if !filepath.IsAbs(gitdir) {
+		gitdir = filepath.Join(dir, gitdir)
+	}
+	gitdir = filepath.Clean(gitdir)
+
+	commonData, err := os.ReadFile(filepath.Join(gitdir, "commondir"))
+	if err != nil {
+		return "", false
+	}
+	common := strings.TrimSpace(strings.SplitN(string(commonData), "\n", 2)[0])
+	if common == "" {
+		return "", false
+	}
+	if !filepath.IsAbs(common) {
+		common = filepath.Join(gitdir, common)
+	}
+	common = filepath.Clean(common)
+	return filepath.Dir(common), true
+}
+
+func canonicalProjectPath(p string) string {
+	clean := filepath.Clean(p)
+	if resolved, err := filepath.EvalSymlinks(clean); err == nil {
+		return filepath.Clean(resolved)
+	}
+	return clean
+}
+
+// pruneWorktreeProjects 清理位于 worktreesDir 下且没有任何会话（含归档）的残留 worktree 项目。
+func pruneWorktreeProjects(ctx context.Context, backend *remote.MemoryBackend, worktreesDir string) {
+	if backend == nil || strings.TrimSpace(worktreesDir) == "" {
+		return
+	}
+	pList, err := backend.ListProjects(ctx)
+	if err != nil {
+		log.Printf("prune worktree projects: list projects: %v", err)
+		return
+	}
+	cleanWT := filepath.Clean(worktreesDir)
+	resolvedWT := resolveSymlinkPrefix(cleanWT)
+	for _, p := range pList.Projects {
+		if p.ThreadCount != 0 || strings.TrimSpace(p.Path) == "" {
+			continue
+		}
+		cleanPath := filepath.Clean(p.Path)
+		if !isPathWithin(cleanWT, cleanPath) && !isPathWithin(resolvedWT, resolveSymlinkPrefix(cleanPath)) {
+			continue
+		}
+		if err := backend.RemoveProject(ctx, p.ID); err != nil {
+			log.Printf("prune worktree project %s (%s): %v", p.ID, p.Path, err)
+		}
+	}
+}
+
+func isPathWithin(base, target string) bool {
+	rel, err := filepath.Rel(base, target)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+func resolveSymlinkPrefix(p string) string {
+	clean := filepath.Clean(p)
+	var tail []string
+	cur := clean
+	for {
+		if resolved, err := filepath.EvalSymlinks(cur); err == nil {
+			parts := make([]string, 0, 1+len(tail))
+			parts = append(parts, resolved)
+			for i := len(tail) - 1; i >= 0; i-- {
+				parts = append(parts, tail[i])
+			}
+			return filepath.Clean(filepath.Join(parts...))
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return clean
+		}
+		tail = append(tail, filepath.Base(cur))
+		cur = parent
 	}
 }
 
