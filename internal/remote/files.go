@@ -36,6 +36,7 @@ func (b *MemoryBackend) threadWorkspaceRoot(threadID string) (string, error) {
 		}
 	}
 	rawPath := td.workDir
+	var projPath string
 	if rawPath == "" {
 		proj, ok := b.projects[td.summary.ProjectID]
 		if !ok {
@@ -45,9 +46,20 @@ func (b *MemoryBackend) threadWorkspaceRoot(threadID string) (string, error) {
 				Message: fmt.Sprintf("project %s not found", td.summary.ProjectID),
 			}
 		}
-		rawPath = proj.Path
+		projPath = proj.Path
+		rawPath = b.projectWorkDirLocked(td)
+		if rawPath == "" {
+			rawPath = projPath
+		}
 	}
 	b.mu.Unlock()
+
+	if projPath != "" && rawPath != projPath {
+		// CreateThread 不会提前创建按日目录，首次运行前目录不存在时退回项目根目录以免文件管理器报错。
+		if _, err := os.Stat(rawPath); os.IsNotExist(err) {
+			rawPath = projPath
+		}
+	}
 
 	rawPath = strings.TrimSpace(rawPath)
 	if rawPath == "" {

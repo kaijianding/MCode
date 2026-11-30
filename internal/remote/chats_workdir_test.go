@@ -703,3 +703,80 @@ func TestMoveThreadKeepsDescendantWorkDir(t *testing.T) {
 		t.Fatalf("重载后子会话 sessionID = %q, want %q", reloadedSess, "child-sess")
 	}
 }
+
+func TestFilesChatsDayWorkDir(t *testing.T) {
+	ctx := context.Background()
+	hub := NewStreamHub(StreamHubOptions{Interval: 10 * time.Millisecond})
+	defer hub.Close()
+
+	backend := NewMemoryBackend(hub)
+	defer backend.Close()
+
+	chatsPath := t.TempDir()
+	normalPath := t.TempDir()
+	chatsProjID := newUUID()
+	normalProjID := newUUID()
+	backend.AddProject(wire.ProjectSummary{ID: chatsProjID, Name: "对话", Path: chatsPath})
+	backend.AddProject(wire.ProjectSummary{ID: normalProjID, Name: "普通项目", Path: normalPath})
+	backend.SetChatsProjectID(chatsProjID)
+
+	chatsRes, err := backend.CreateThread(ctx, wire.ThreadCreateParams{ProjectID: chatsProjID, ActionID: newUUID()})
+	if err != nil {
+		t.Fatalf("CreateThread(chats) failed: %v", err)
+	}
+	normalRes, err := backend.CreateThread(ctx, wire.ThreadCreateParams{ProjectID: normalProjID, ActionID: newUUID()})
+	if err != nil {
+		t.Fatalf("CreateThread(normal) failed: %v", err)
+	}
+
+	// (a) 日期目录尚未创建时，FilesList 应退回项目根目录并成功返回。
+	emptyList, err := backend.FilesList(ctx, wire.RemoteFilesListParams{ThreadID: chatsRes.ThreadID})
+	if err != nil {
+		t.Fatalf("日期目录不存在时 FilesList 失败: %v", err)
+	}
+	if len(emptyList.Entries) != 0 {
+		t.Fatalf("期望空项目根目录无条目，got %+v", emptyList.Entries)
+	}
+
+	// (b) 写入按日目录下的文件后，FilesRead 与 FilesList 均以日期目录为根。
+	dayDir := filepath.Join(chatsPath, time.Now().Local().Format("2006-01-02"))
+	scriptDir := filepath.Join(dayDir, "netcatty-sshrc")
+	if err := os.MkdirAll(scriptDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	wantText := "console.log('hello');\n"
+	if err := os.WriteFile(filepath.Join(scriptDir, "a.js"), []byte(wantText), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	readRes, err := backend.FilesRead(ctx, wire.RemoteFilesReadParams{
+		ThreadID: chatsRes.ThreadID,
+		Path:     "netcatty-sshrc/a.js",
+	})
+	if err != nil {
+		t.Fatalf("FilesRead(netcatty-sshrc/a.js) 失败: %v", err)
+	}
+	if readRes.Kind != wire.RemoteFileContentKindText || readRes.Text == nil || *readRes.Text != wantText {
+		t.Fatalf("FilesRead 内容不符: kind=%q text=%v want=%q", readRes.Kind, readRes.Text, wantText)
+	}
+
+	dayList, err := backend.FilesList(ctx, wire.RemoteFilesListParams{ThreadID: chatsRes.ThreadID})
+	if err != nil {
+		t.Fatalf("日期目录存在时 FilesList 失败: %v", err)
+	}
+	if len(dayList.Entries) != 1 || dayList.Entries[0].Name != "netcatty-sshrc" || dayList.Entries[0].Kind != wire.RemoteFileEntryKindDirectory {
+		t.Fatalf("FilesList 根目录期望列出 netcatty-sshrc 目录，got %+v", dayList.Entries)
+	}
+
+	// (c) 普通项目会话的 FilesList 根目录仍是项目 Path。
+	if err := os.WriteFile(filepath.Join(normalPath, "readme.txt"), []byte("normal"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	normalList, err := backend.FilesList(ctx, wire.RemoteFilesListParams{ThreadID: normalRes.ThreadID})
+	if err != nil {
+		t.Fatalf("普通项目 FilesList 失败: %v", err)
+	}
+	if len(normalList.Entries) != 1 || normalList.Entries[0].Name != "readme.txt" {
+		t.Fatalf("普通项目 FilesList 期望列出 readme.txt，got %+v", normalList.Entries)
+	}
+}
