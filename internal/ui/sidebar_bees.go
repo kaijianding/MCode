@@ -792,7 +792,8 @@ func renderSidebarBeeSubRow(c *ui.Context, s *chatState, o sidebarThreadRowOptio
 		return
 	}
 
-	// 无外框缩进头像行：头像与操作胶囊内联排列，右侧空白处可点击或键盘聚焦收起子会话。
+	// 无外框缩进头像行：头像与行尾胶囊内联排列，行尾只放一枚，
+	// 有被自动隐藏的子代理时是「+N」，否则是「收起子会话」。
 	row := ui.Row(c.Key("bee-subrow-"+o.projectID+"-"+parentID)).
 		Margin(0, ListInset, Space1, ListInset+o.indent+Space3+Space2).
 		Gap(Space2).
@@ -817,6 +818,7 @@ func renderSidebarBeeSubRow(c *ui.Context, s *chatState, o sidebarThreadRowOptio
 					renderSidebarBeeActionChip(c, s, "bee-expand-btn-"+o.projectID+"-"+parentID, expandLabel, expandLabel, "显示全部子代理", func() {
 						SetBeeShowAll(parentID, true)
 					})
+					return
 				}
 				renderSidebarBeeActionChip(c, s, "bee-fold-btn-"+o.projectID+"-"+parentID, "收起子会话", "收起子会话", "收起子会话", func() {
 					SetBeeFolded(parentID, true)
