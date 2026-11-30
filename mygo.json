@@ -1,7 +1,7 @@
 {
   "name": "MCode",
   "identifier": "com.miniers.mcode",
-  "version": "0.2.38",
+  "version": "0.2.39",
   "icon": "internal/assets/icon.png",
   "main": "./cmd/mcode",
   "updates": {
