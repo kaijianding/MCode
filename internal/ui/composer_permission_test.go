@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"mcode/internal/config"
 	"mcode/internal/testenv"
 )
 
@@ -87,4 +88,29 @@ func TestComposerPermissionCombo(t *testing.T) {
 		_, ok := tt.Find("计划")
 		return ok
 	})
+}
+
+func TestThreadRuntimeModeFallsBackToSettings(t *testing.T) {
+	dataDir := settingsTestDir(t)
+	cfg := config.Defaults()
+	cfg.Permissions.Mode = config.ModeFullAccess
+	if err := config.Save(dataDir, cfg); err != nil {
+		t.Fatalf("config.Save 失败: %v", err)
+	}
+
+	s, _ := buildRoot(NewFakeClient(), WithSettings(dataDir, nil))
+	t.Cleanup(s.close)
+
+	if got := s.threadRuntimeMode("nonexistent"); got != config.ModeFullAccess {
+		t.Fatalf("threadRuntimeMode(nonexistent) = %q, want %q", got, config.ModeFullAccess)
+	}
+
+	// 启动参数锁定时优先返回 launchMode。
+	locked := map[string]bool{"mode": true}
+	sLocked, _ := buildRoot(NewFakeClient(), WithSettings(dataDir, locked), WithLaunchMode(config.ModeSupervised))
+	t.Cleanup(sLocked.close)
+
+	if got := sLocked.threadRuntimeMode("nonexistent"); got != config.ModeSupervised {
+		t.Fatalf("locked threadRuntimeMode(nonexistent) = %q, want %q", got, config.ModeSupervised)
+	}
 }

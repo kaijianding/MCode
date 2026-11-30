@@ -1271,6 +1271,7 @@ func Open(opts Options) (*App, error) {
 			}
 		}
 	}
+	backend.SetDefaultRuntimeMode(permMode)
 
 	autoSvc = automation.New(automation.Options{
 		Store:     dbStore,
@@ -2403,6 +2404,7 @@ func watchDefaultProviderConfig(client *Client, backend *remote.MemoryBackend, d
 		}
 		config.ApplyEnv(&c, os.LookupEnv)
 		client.SyncDefaultProvider(c.Models.Provider)
+		client.SyncDefaultPermissionMode(c.Permissions.Mode)
 	})
 }
 

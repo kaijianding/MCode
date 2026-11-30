@@ -286,6 +286,16 @@ func (a *threadApprover) Interact(ctx context.Context, req harness.ApprovalReque
 		return harness.ApprovalResponse{Decision: harness.DecisionAllow}, nil
 	}
 
+	// 会话已切到 fullAccess（且后端未全局锁定只读、当前也不处于 plan 交互模式）时，
+	// 实时放行普通非敏感工具审批，使轮内切换权限立即生效，不必等到下一轮。
+	if td.summary.RuntimeMode == string(harness.ModeFullAccess) &&
+		a.b.harnessMode != harness.ModeReadOnly && a.b.harnessMode != "readonly" &&
+		turnInteractionModeLocked(td) != "plan" &&
+		fullAccessAutoAllow(kind, req) {
+		a.b.mu.Unlock()
+		return harness.ApprovalResponse{Decision: harness.DecisionAllow}, nil
+	}
+
 	var candidate *pendingRequest
 	var candidateID string
 	var latestTime time.Time
@@ -720,6 +730,25 @@ func readOnlyAutoAllow(kind harness.RequestKind, req harness.ApprovalRequest) bo
 	return req.Sensitive == "" && (req.ReadOnly ||
 		(kind == harness.RequestKindCommand && isSafeReadOnlyCommand(approvalCommand(req))) ||
 		(kind == harness.RequestKindTool && mcp.ReadOnlyTool(req.ToolName, req.Input)))
+}
+
+// fullAccessAutoAllow 判断非敏感请求在 fullAccess 模式下是否应直接放行：
+// 仅普通工具类审批（命令、文件修改、工具、提交、权限）可直接放行；
+// 提问与计划审批等需要用户决定的交互类请求，以及 Sensitive 非空的请求仍挂起等待用户。
+func fullAccessAutoAllow(kind harness.RequestKind, req harness.ApprovalRequest) bool {
+	if req.Sensitive != "" {
+		return false
+	}
+	switch kind {
+	case harness.RequestKindCommand,
+		harness.RequestKindFileChange,
+		harness.RequestKindTool,
+		harness.RequestKindCommit,
+		harness.RequestKindPermissions:
+		return true
+	default:
+		return false
+	}
 }
 
 // approvalCommand 取出命令类请求的真实命令文本：优先输入里的 command 字段，

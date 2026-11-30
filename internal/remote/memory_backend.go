@@ -1405,6 +1405,13 @@ func (b *MemoryBackend) SetHarness(h harness.Harness, workDir string, mode harne
 	b.harnessMode = mode
 }
 
+// SetDefaultRuntimeMode 设置新建会话的默认权限模式。
+func (b *MemoryBackend) SetDefaultRuntimeMode(mode harness.PermissionMode) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.harnessMode = mode
+}
+
 func isValidRuntimeMode(mode string) bool {
 	switch harness.NormalizeMode(mode) {
 	case string(harness.ModeReadOnly), "supervised", "auto", "fullAccess":

@@ -1025,6 +1025,14 @@ func (b *MemoryBackend) startTurnLocked(td *memoryThread, text string, kind ...s
 	return st
 }
 
+// turnInteractionModeLocked 返回会话本轮生效的交互模式；调用方必须持有 b.mu。
+func turnInteractionModeLocked(td *memoryThread) string {
+	if td.activeTurn != nil && td.activeTurn.interactionMode != "" {
+		return normalizeInteractionMode(td.activeTurn.interactionMode)
+	}
+	return normalizeInteractionMode(td.summary.InteractionMode)
+}
+
 // TurnInteractionMode 返回会话本轮生效的交互模式：有进行中的回合且其交互模式非空时，
 // 返回规范化后的本轮交互模式；否则返回规范化后的会话摘要交互模式；会话不存在返回 "build"。
 func (b *MemoryBackend) TurnInteractionMode(threadID string) string {
@@ -1034,10 +1042,7 @@ func (b *MemoryBackend) TurnInteractionMode(threadID string) string {
 	if !ok {
 		return "build"
 	}
-	if td.activeTurn != nil && td.activeTurn.interactionMode != "" {
-		return normalizeInteractionMode(td.activeTurn.interactionMode)
-	}
-	return normalizeInteractionMode(td.summary.InteractionMode)
+	return turnInteractionModeLocked(td)
 }
 
 // setActiveTurnInteractionMode 在回合进行中更新本轮的交互模式；会话不存在或无进行中回合时不操作。

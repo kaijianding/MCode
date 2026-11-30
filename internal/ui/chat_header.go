@@ -1340,16 +1340,30 @@ func closeProjectActionMenus(hs *chatHeaderState, keep string) {
 	}
 }
 
-// threadRuntimeMode 返回指定会话当前的权限档位，未设置或找不到时按 composer 的默认档位处理。
+// threadRuntimeMode 返回指定会话当前的权限档位，未设置或找不到时回落到设置里的默认权限档位。
 func (s *chatState) threadRuntimeMode(threadID string) string {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	for _, th := range s.threads {
 		if th.ID == threadID {
 			if th.RuntimeMode != "" {
-				return th.RuntimeMode
+				mode := th.RuntimeMode
+				s.mu.Unlock()
+				return mode
 			}
 			break
+		}
+	}
+	s.mu.Unlock()
+
+	if st := getChatSettings(s); st != nil {
+		if mode := strings.TrimSpace(st.launchPermissionMode()); mode != "" {
+			return mode
+		}
+		st.cfgMu.Lock()
+		mode := strings.TrimSpace(st.cfg.Permissions.Mode)
+		st.cfgMu.Unlock()
+		if mode != "" {
+			return mode
 		}
 	}
 	return "auto"

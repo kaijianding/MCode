@@ -72,6 +72,57 @@ func TestRuntimeMode_DefaultMode(t *testing.T) {
 	}
 }
 
+func TestSetDefaultRuntimeMode(t *testing.T) {
+	ctx := context.Background()
+
+	hub := NewStreamHub(StreamHubOptions{})
+	defer hub.Close()
+	b := NewMemoryBackend(hub)
+	b.AddProject(wire.ProjectSummary{ID: "p1", Name: "Proj1", Path: t.TempDir()})
+
+	// 未调 SetHarness 时设置默认档位为 fullAccess，新建会话应跟随该档位。
+	b.SetDefaultRuntimeMode(harness.ModeFullAccess)
+	res1, err := b.CreateThread(ctx, wire.ThreadCreateParams{
+		ProjectID: "p1",
+		ActionID:  "a1",
+	})
+	if err != nil {
+		t.Fatalf("CreateThread 1 failed: %v", err)
+	}
+	th1, err := b.GetThread(ctx, res1.ThreadID)
+	if err != nil {
+		t.Fatalf("GetThread 1 failed: %v", err)
+	}
+	if th1.RuntimeMode != "fullAccess" {
+		t.Fatalf("expected thread 1 runtimeMode 'fullAccess', got %q", th1.RuntimeMode)
+	}
+
+	// 运行中改回 auto，仅影响之后的新建会话，已有会话保持不变。
+	b.SetDefaultRuntimeMode(harness.ModeAuto)
+	res2, err := b.CreateThread(ctx, wire.ThreadCreateParams{
+		ProjectID: "p1",
+		ActionID:  "a2",
+	})
+	if err != nil {
+		t.Fatalf("CreateThread 2 failed: %v", err)
+	}
+	th2, err := b.GetThread(ctx, res2.ThreadID)
+	if err != nil {
+		t.Fatalf("GetThread 2 failed: %v", err)
+	}
+	if th2.RuntimeMode != "auto" {
+		t.Fatalf("expected thread 2 runtimeMode 'auto', got %q", th2.RuntimeMode)
+	}
+
+	th1After, err := b.GetThread(ctx, res1.ThreadID)
+	if err != nil {
+		t.Fatalf("GetThread 1 after update failed: %v", err)
+	}
+	if th1After.RuntimeMode != "fullAccess" {
+		t.Fatalf("expected existing thread 1 runtimeMode to remain 'fullAccess', got %q", th1After.RuntimeMode)
+	}
+}
+
 func TestRuntimeMode_LegacyThread(t *testing.T) {
 	for _, mode := range []string{"autoAcceptEdits", "agent"} {
 		t.Run(mode, func(t *testing.T) {

@@ -511,6 +511,7 @@ func (b *MemoryBackend) UpdateThread(ctx context.Context, params wire.ThreadUpda
 		cascadedDormantAt *time.Time
 	)
 
+	prevRuntimeMode := td.summary.RuntimeMode
 	if params.Title != nil && *params.Title != "" && *params.Title != td.summary.Title {
 		td.summary.Title = *params.Title
 		titleChanged = true
@@ -676,6 +677,39 @@ func (b *MemoryBackend) UpdateThread(ctx context.Context, params wire.ThreadUpda
 		td.summary.Account = targetAccount
 	}
 
+	var (
+		autoAllowed  []*preparedRequestResponse
+		staleCleared *stalePendingUpdate
+	)
+	if runtimeModeChanged &&
+		prevRuntimeMode != string(harness.ModeFullAccess) &&
+		td.summary.RuntimeMode == string(harness.ModeFullAccess) &&
+		b.harnessMode != harness.ModeReadOnly && b.harnessMode != "readonly" &&
+		turnInteractionModeLocked(td) != "plan" &&
+		len(td.pending) > 0 {
+		optAllow := "allow"
+		for requestID, pr := range td.pending {
+			if pr.handled && pr.req.DeliveryError == nil {
+				continue
+			}
+			if !fullAccessAutoAllow(harness.RequestKind(pr.req.Kind), harness.ApprovalRequest{Sensitive: derefString(pr.req.Reason)}) {
+				continue
+			}
+			prep, stale, rpcErr := b.prepareRespondRequestLocked(td, wire.RequestsRespondParams{
+				ThreadID:  params.ThreadID,
+				RunID:     pr.req.RunID,
+				RequestID: requestID,
+				OptionID:  &optAllow,
+			}, nil, false)
+			if stale != nil {
+				staleCleared = stale
+			}
+			if rpcErr == nil && prep != nil {
+				autoAllowed = append(autoAllowed, prep)
+			}
+		}
+	}
+
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	if titleChanged || runtimeModeChanged || providerChanged || modelChanged || effortChanged || accountChanged || beesAccountChanged || pinnedChanged || archivedChanged || dormantChanged || unreadChanged {
 		td.summary.UpdatedAt = now
@@ -717,6 +751,31 @@ func (b *MemoryBackend) UpdateThread(ctx context.Context, params wire.ThreadUpda
 	}
 	if dormantChanged {
 		b.persistThreadLifecycle(params.ThreadID, currentSummary.IsDormant, currentDormantAt, currentSummary.IsProvisional, currentSummary.HasUnread)
+	}
+
+	if staleCleared != nil {
+		b.hub.Notify(params.ThreadID, "requests.changed", wire.RequestsChangedParams{
+			ThreadID: params.ThreadID,
+			Requests: staleCleared.pending,
+		})
+	}
+	for _, prep := range autoAllowed {
+		if _, err := b.finishRespondRequest(ctx, prep); err != nil {
+			log.Printf("auto-allow pending request %s on fullAccess switch failed: %v", prep.requestID, err)
+		} else if !prep.confirmsDelivery && prep.done != nil {
+			// 非送达确认模式下 Interact 自己清理 td.pending，等 done 关闭确保返回前卡片已撤下。
+			select {
+			case <-prep.done:
+			case <-ctx.Done():
+			}
+		}
+	}
+	if len(autoAllowed) > 0 {
+		b.mu.Lock()
+		if td, ok := b.threads[params.ThreadID]; ok {
+			currentSummary = b.summaryForPublishLocked(td)
+		}
+		b.mu.Unlock()
 	}
 
 	for _, sum := range cascadedArchived {

@@ -40,6 +40,28 @@ func (b *MemoryBackend) ListRequests(ctx context.Context, threadID string) (wire
 	}, nil
 }
 
+type preparedRequestResponse struct {
+	threadID         string
+	requestID        string
+	kind             string
+	confirmsDelivery bool
+	questionReq      wire.RemoteRequest
+	optID            string
+	isSkip           bool
+	answers          map[string][]string
+	pr               *pendingRequest
+	ack              chan error
+	deliveryAck      chan error
+	done             chan struct{}
+	providerCtx      context.Context
+	timeout          time.Duration
+}
+
+type stalePendingUpdate struct {
+	summary wire.ThreadSummary
+	pending []wire.RemoteRequest
+}
+
 // RespondRequest 答复指定会话中的待处理审批请求。
 func (b *MemoryBackend) RespondRequest(ctx context.Context, params wire.RequestsRespondParams) (wire.RequestsRespondResult, error) {
 	// Answers 非空时解析为 {"<questionID>": ["值"]}，解析失败返回 InvalidParams
@@ -66,25 +88,37 @@ func (b *MemoryBackend) RespondRequest(ctx context.Context, params wire.Requests
 	}
 
 	b.mu.Lock()
-	locked := true
-	defer func() {
-		if locked {
-			b.mu.Unlock()
-		}
-	}()
-
 	td, ok := b.threads[params.ThreadID]
 	if !ok {
+		b.mu.Unlock()
 		return wire.RequestsRespondResult{}, &wire.RPCError{
 			Code:    wire.ErrCodeResourceNotFound,
 			Message: fmt.Sprintf("thread %s not found", params.ThreadID),
 		}
 	}
+	prep, stale, rpcErr := b.prepareRespondRequestLocked(td, params, answers, hasAnswers)
+	b.mu.Unlock()
 
+	if stale != nil {
+		b.hub.Publish(params.ThreadID, nil, nil, stale.summary)
+		b.hub.Notify(params.ThreadID, "requests.changed", wire.RequestsChangedParams{
+			ThreadID: params.ThreadID,
+			Requests: stale.pending,
+		})
+	}
+	if rpcErr != nil {
+		return wire.RequestsRespondResult{}, rpcErr
+	}
+	return b.finishRespondRequest(ctx, prep)
+}
+
+// prepareRespondRequestLocked 在持有 b.mu 的前提下校验待处理请求并做非阻塞投递；
+// 真正等待确认、送达回执、删卡与广播由锁外的 finishRespondRequest 完成。
+func (b *MemoryBackend) prepareRespondRequestLocked(td *memoryThread, params wire.RequestsRespondParams, answers map[string][]string, hasAnswers bool) (*preparedRequestResponse, *stalePendingUpdate, *wire.RPCError) {
 	pr, ok := td.pending[params.RequestID]
 	if !ok {
 		// 已处理的请求会从 pending 移除，重复答复（如另一台设备已处理）统一返回 -32010。
-		return wire.RequestsRespondResult{}, &wire.RPCError{
+		return nil, nil, &wire.RPCError{
 			Code:    wire.ErrCodeRequestAlreadyHandled,
 			Message: "request not found or already handled",
 		}
@@ -114,30 +148,23 @@ func (b *MemoryBackend) RespondRequest(ctx context.Context, params wire.Requests
 			for _, p := range td.pending {
 				stalePending = append(stalePending, p.req)
 			}
-			locked = false
-			b.mu.Unlock()
-
-			b.hub.Publish(params.ThreadID, nil, nil, staleSummary)
-			b.hub.Notify(params.ThreadID, "requests.changed", wire.RequestsChangedParams{
-				ThreadID: params.ThreadID,
-				Requests: stalePending,
-			})
-
-			return wire.RequestsRespondResult{}, &wire.RPCError{
+			return nil, &stalePendingUpdate{
+				summary: staleSummary,
+				pending: stalePending,
+			}, &wire.RPCError{
 				Code:    wire.ErrCodeRequestExpired,
 				Message: "request is already resolved or stale",
 			}
 		}
-
 	} else if pr.handled {
-		return wire.RequestsRespondResult{}, &wire.RPCError{
+		return nil, nil, &wire.RPCError{
 			Code:    wire.ErrCodeRequestAlreadyHandled,
 			Message: "request not found or already handled",
 		}
 	}
 
 	if (params.RunID != "" && params.RunID != pr.req.RunID) || (pr.ctx != nil && pr.ctx.Err() != nil) {
-		return wire.RequestsRespondResult{}, &wire.RPCError{Code: wire.ErrCodeOperationRejected, Message: "request is no longer deliverable"}
+		return nil, nil, &wire.RPCError{Code: wire.ErrCodeOperationRejected, Message: "request is no longer deliverable"}
 	}
 
 	kind := pr.req.Kind
@@ -147,7 +174,7 @@ func (b *MemoryBackend) RespondRequest(ctx context.Context, params wire.Requests
 
 	// 仅提问与计划类请求接受 answers
 	if hasAnswers && kind != string(harness.RequestKindQuestion) && kind != string(harness.RequestKindPlan) {
-		return wire.RequestsRespondResult{}, &wire.RPCError{
+		return nil, nil, &wire.RPCError{
 			Code:    wire.ErrCodeOperationRejected,
 			Message: fmt.Sprintf("answers are not supported for %s requests", kind),
 		}
@@ -161,19 +188,19 @@ func (b *MemoryBackend) RespondRequest(ctx context.Context, params wire.Requests
 	switch kind {
 	case string(harness.RequestKindQuestion):
 		if (optID != "" && optID != "deny") || (hasAnswers && (optID != "" || isSkip)) {
-			return wire.RequestsRespondResult{}, &wire.RPCError{Code: wire.InvalidParams, Message: "questions require answers or skip"}
+			return nil, nil, &wire.RPCError{Code: wire.InvalidParams, Message: "questions require answers or skip"}
 		}
 		if !isSkip && optID != "deny" {
 			if err := validateQuestionAnswers(pr.req.Questions, answers); err != nil {
-				return wire.RequestsRespondResult{}, &wire.RPCError{Code: wire.InvalidParams, Message: err.Error()}
+				return nil, nil, &wire.RPCError{Code: wire.InvalidParams, Message: err.Error()}
 			}
 		}
 	case string(harness.RequestKindPlan):
 		if optID == "allow_always" || (isSkip && (optID != "" || hasAnswers)) || (!isSkip && optID == "" && !hasAnswers) {
-			return wire.RequestsRespondResult{}, &wire.RPCError{Code: wire.InvalidParams, Message: "plans require approval or rejection"}
+			return nil, nil, &wire.RPCError{Code: wire.InvalidParams, Message: "plans require approval or rejection"}
 		}
 		if hasAnswers && (optID == "allow" || len(answers) != 1 || len(answers["feedback"]) != 1 || strings.TrimSpace(answers["feedback"][0]) == "") {
-			return wire.RequestsRespondResult{}, &wire.RPCError{Code: wire.InvalidParams, Message: "plan answers must contain rejection feedback"}
+			return nil, nil, &wire.RPCError{Code: wire.InvalidParams, Message: "plan answers must contain rejection feedback"}
 		}
 	}
 
@@ -182,21 +209,37 @@ func (b *MemoryBackend) RespondRequest(ctx context.Context, params wire.Requests
 	select {
 	case pr.resCh <- approvalResponse{optionID: optID, skip: isSkip, answers: answers, ack: ack}:
 	default:
-		return wire.RequestsRespondResult{}, &wire.RPCError{Code: wire.ErrCodeOperationRejected, Message: "request response queue is full"}
+		return nil, nil, &wire.RPCError{Code: wire.ErrCodeOperationRejected, Message: "request response queue is full"}
 	}
 	pr.req.DeliveryError = nil
 	pr.deliveryAck = deliveryAck
 	pr.awaitingAck = confirmsDelivery
 	pr.respondedAt = time.Now()
 	pr.handled = true
-	done, providerCtx := pr.done, pr.ctx
-	timeout := b.approvalDeliveryTimeout
 
-	locked = false
-	b.mu.Unlock()
+	return &preparedRequestResponse{
+		threadID:         params.ThreadID,
+		requestID:        params.RequestID,
+		kind:             kind,
+		confirmsDelivery: confirmsDelivery,
+		questionReq:      questionReq,
+		optID:            optID,
+		isSkip:           isSkip,
+		answers:          answers,
+		pr:               pr,
+		ack:              ack,
+		deliveryAck:      deliveryAck,
+		done:             pr.done,
+		providerCtx:      pr.ctx,
+		timeout:          b.approvalDeliveryTimeout,
+	}, nil, nil
+}
 
+// finishRespondRequest 在锁外等待审批响应被接收与送达确认，并完成清卡、落盘与广播。
+func (b *MemoryBackend) finishRespondRequest(ctx context.Context, prep *preparedRequestResponse) (wire.RequestsRespondResult, error) {
 	var timeoutCh chan struct{}
-	if confirmsDelivery {
+	if prep.confirmsDelivery {
+		timeout := prep.timeout
 		if timeout <= 0 {
 			timeout = 5 * time.Second
 		}
@@ -204,15 +247,15 @@ func (b *MemoryBackend) RespondRequest(ctx context.Context, params wire.Requests
 		stopTimer := b.scheduleAfter(timeout, func() { close(timeoutCh) })
 		defer stopTimer()
 	}
-	if done != nil {
+	if prep.done != nil {
 		select {
-		case err := <-ack:
+		case err := <-prep.ack:
 			if err != nil {
 				return wire.RequestsRespondResult{}, &wire.RPCError{Code: wire.ErrCodeOperationRejected, Message: "request response was not received"}
 			}
-		case <-done:
+		case <-prep.done:
 			select {
-			case err := <-ack:
+			case err := <-prep.ack:
 				if err != nil {
 					return wire.RequestsRespondResult{}, err
 				}
@@ -220,7 +263,7 @@ func (b *MemoryBackend) RespondRequest(ctx context.Context, params wire.Requests
 				return wire.RequestsRespondResult{}, &wire.RPCError{Code: wire.ErrCodeOperationRejected, Message: "request ended before response was received"}
 			}
 		case <-ctx.Done():
-			if !confirmsDelivery {
+			if !prep.confirmsDelivery {
 				return wire.RequestsRespondResult{}, ctx.Err()
 			}
 		case <-timeoutCh:
@@ -228,17 +271,17 @@ func (b *MemoryBackend) RespondRequest(ctx context.Context, params wire.Requests
 	}
 
 	// confirmsDelivery 为 false 时，行为与现在完全一致（Interact 已在收到答复后完成卡片清理与广播）
-	if !confirmsDelivery {
+	if !prep.confirmsDelivery {
 		// 交互类请求的答复已交给 Provider，写进会话历史，前端重启后仍能回放。
-		if kind == string(harness.RequestKindQuestion) {
-			b.appendQuestionAnswer(params.ThreadID, questionReq, answers, isSkip || optID == "deny")
-		} else if kind == string(harness.RequestKindPlan) {
-			b.appendPlanDecision(params.ThreadID, questionReq, optID, answers)
+		if prep.kind == string(harness.RequestKindQuestion) {
+			b.appendQuestionAnswer(prep.threadID, prep.questionReq, prep.answers, prep.isSkip || prep.optID == "deny")
+		} else if prep.kind == string(harness.RequestKindPlan) {
+			b.appendPlanDecision(prep.threadID, prep.questionReq, prep.optID, prep.answers)
 		}
 		return wire.RequestsRespondResult{
-			ThreadID:  params.ThreadID,
-			RequestID: params.RequestID,
-			Kind:      kind,
+			ThreadID:  prep.threadID,
+			RequestID: prep.requestID,
+			Kind:      prep.kind,
 			Status:    wire.RequestStatusAccepted,
 		}, nil
 	}
@@ -248,19 +291,19 @@ func (b *MemoryBackend) RespondRequest(ctx context.Context, params wire.Requests
 	var failReason string
 
 	var prCtxDone <-chan struct{}
-	if providerCtx != nil {
-		prCtxDone = providerCtx.Done()
+	if prep.providerCtx != nil {
+		prCtxDone = prep.providerCtx.Done()
 	}
 
 	select {
-	case err := <-deliveryAck:
+	case err := <-prep.deliveryAck:
 		if err != nil {
 			failed = true
 			failReason = err.Error()
 		}
 	case <-timeoutCh:
 		select {
-		case err := <-deliveryAck:
+		case err := <-prep.deliveryAck:
 			if err != nil {
 				failed = true
 				failReason = err.Error()
@@ -271,7 +314,7 @@ func (b *MemoryBackend) RespondRequest(ctx context.Context, params wire.Requests
 		}
 	case <-prCtxDone:
 		select {
-		case err := <-deliveryAck:
+		case err := <-prep.deliveryAck:
 			if err != nil {
 				failed = true
 				failReason = err.Error()
@@ -282,7 +325,7 @@ func (b *MemoryBackend) RespondRequest(ctx context.Context, params wire.Requests
 		}
 	case <-ctx.Done():
 		select {
-		case err := <-deliveryAck:
+		case err := <-prep.deliveryAck:
 			if err != nil {
 				failed = true
 				failReason = err.Error()
@@ -297,15 +340,15 @@ func (b *MemoryBackend) RespondRequest(ctx context.Context, params wire.Requests
 		// 送达失败或超时：不移除这条请求，在 pendingRequest 上记录 deliveryError 文本，发布请求变化通知
 		b.mu.Lock()
 		// Provider 可能已经重新等待同一请求，旧答复不能覆盖新的送达状态。
-		if pr.done == done && pr.deliveryAck == deliveryAck {
-			pr.awaitingAck = false
+		if prep.pr.done == prep.done && prep.pr.deliveryAck == prep.deliveryAck {
+			prep.pr.awaitingAck = false
 			errText := failReason
-			pr.req.DeliveryError = &errText
+			prep.pr.req.DeliveryError = &errText
 		}
 		now := time.Now().UTC().Format(time.RFC3339Nano)
 		var failPending []wire.RemoteRequest
 		var failSummary wire.ThreadSummary
-		if td, ok := b.threads[params.ThreadID]; ok {
+		if td, ok := b.threads[prep.threadID]; ok {
 			td.summary.UpdatedAt = now
 			failSummary = b.summaryForPublishLocked(td)
 			failPending = make([]wire.RemoteRequest, 0, len(td.pending))
@@ -316,9 +359,9 @@ func (b *MemoryBackend) RespondRequest(ctx context.Context, params wire.Requests
 		b.mu.Unlock()
 
 		if failSummary.ID != "" {
-			b.hub.Publish(params.ThreadID, nil, nil, failSummary)
-			b.hub.Notify(params.ThreadID, "requests.changed", wire.RequestsChangedParams{
-				ThreadID: params.ThreadID,
+			b.hub.Publish(prep.threadID, nil, nil, failSummary)
+			b.hub.Notify(prep.threadID, "requests.changed", wire.RequestsChangedParams{
+				ThreadID: prep.threadID,
 				Requests: failPending,
 			})
 		}
@@ -330,26 +373,26 @@ func (b *MemoryBackend) RespondRequest(ctx context.Context, params wire.Requests
 	}
 
 	// 送达成功：维持现有成功路径，从 td.pending 中移除卡片，更新 summary，发布广播并返回 accepted
-	interactive := kind == string(harness.RequestKindPlan) || kind == string(harness.RequestKindQuestion)
+	interactive := prep.kind == string(harness.RequestKindPlan) || prep.kind == string(harness.RequestKindQuestion)
 	var persistAllowKey string
 	b.mu.Lock()
-	if pr.done != done || pr.deliveryAck != deliveryAck {
+	if prep.pr.done != prep.done || prep.pr.deliveryAck != prep.deliveryAck {
 		b.mu.Unlock()
 		return wire.RequestsRespondResult{}, &wire.RPCError{Code: wire.ErrCodeOperationRejected, Message: "request response was superseded"}
 	}
-	pr.awaitingAck = false
-	if done != nil {
+	prep.pr.awaitingAck = false
+	if prep.done != nil {
 		select {
-		case <-done:
+		case <-prep.done:
 		default:
-			close(done)
+			close(prep.done)
 		}
 	}
-	td, ok = b.threads[params.ThreadID]
+	td, ok := b.threads[prep.threadID]
 	var cleanupPending []wire.RemoteRequest
 	var cleanupSummary wire.ThreadSummary
 	if ok {
-		delete(td.pending, params.RequestID)
+		delete(td.pending, prep.requestID)
 		if len(td.pending) == 0 {
 			td.summary.HasPendingRequest = false
 			if td.summary.IsRunning {
@@ -358,14 +401,14 @@ func (b *MemoryBackend) RespondRequest(ctx context.Context, params wire.Requests
 				td.summary.Attention = "ready"
 			}
 		}
-		if optID == "allow_always" && !interactive && pr.allowKey != "" {
+		if prep.optID == "allow_always" && !interactive && prep.pr.allowKey != "" {
 			if td.alwaysAllow == nil {
 				td.alwaysAllow = make(map[string]bool)
 			}
-			td.alwaysAllow[pr.allowKey] = true
+			td.alwaysAllow[prep.pr.allowKey] = true
 		}
-		if shouldPersistAlwaysAllow(harness.RequestKind(kind), false, interactive, optID, pr.allowKey) {
-			persistAllowKey = pr.allowKey
+		if shouldPersistAlwaysAllow(harness.RequestKind(prep.kind), false, interactive, prep.optID, prep.pr.allowKey) {
+			persistAllowKey = prep.pr.allowKey
 		}
 		now := time.Now().UTC().Format(time.RFC3339Nano)
 		td.summary.UpdatedAt = now
@@ -379,31 +422,31 @@ func (b *MemoryBackend) RespondRequest(ctx context.Context, params wire.Requests
 	b.mu.Unlock()
 
 	if persistAllowKey != "" {
-		project := b.alwaysAllowProjectKey(params.ThreadID)
+		project := b.alwaysAllowProjectKey(prep.threadID)
 		if err := b.alwaysAllowStore().Add(project, persistAllowKey); err != nil {
 			log.Printf("persist always-allow key for %s failed: %v", project, err)
 		}
 	}
 
 	if cleanupSummary.ID != "" {
-		b.hub.Publish(params.ThreadID, nil, nil, cleanupSummary)
-		b.hub.Notify(params.ThreadID, "requests.changed", wire.RequestsChangedParams{
-			ThreadID: params.ThreadID,
+		b.hub.Publish(prep.threadID, nil, nil, cleanupSummary)
+		b.hub.Notify(prep.threadID, "requests.changed", wire.RequestsChangedParams{
+			ThreadID: prep.threadID,
 			Requests: cleanupPending,
 		})
 	}
 
 	// 送达确认路径：确认答复已经交给 Provider 之后再写交互记录。
-	if kind == string(harness.RequestKindQuestion) {
-		b.appendQuestionAnswer(params.ThreadID, questionReq, answers, isSkip || optID == "deny")
-	} else if kind == string(harness.RequestKindPlan) {
-		b.appendPlanDecision(params.ThreadID, questionReq, optID, answers)
+	if prep.kind == string(harness.RequestKindQuestion) {
+		b.appendQuestionAnswer(prep.threadID, prep.questionReq, prep.answers, prep.isSkip || prep.optID == "deny")
+	} else if prep.kind == string(harness.RequestKindPlan) {
+		b.appendPlanDecision(prep.threadID, prep.questionReq, prep.optID, prep.answers)
 	}
 
 	return wire.RequestsRespondResult{
-		ThreadID:  params.ThreadID,
-		RequestID: params.RequestID,
-		Kind:      kind,
+		ThreadID:  prep.threadID,
+		RequestID: prep.requestID,
+		Kind:      prep.kind,
 		Status:    wire.RequestStatusAccepted,
 	}, nil
 }

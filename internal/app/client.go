@@ -21,6 +21,7 @@ import (
 	"mcode/internal/automation"
 	"mcode/internal/config"
 	"mcode/internal/git"
+	"mcode/internal/harness"
 	"mcode/internal/kanban"
 	"mcode/internal/mcp"
 	"mcode/internal/nmem"
@@ -551,6 +552,22 @@ func (c *Client) SyncDefaultProvider(provider string) {
 	if fn != nil {
 		fn(provider)
 	}
+}
+
+// SyncDefaultPermissionMode 将非空且合法的默认权限模式同步到后端；空白或解析失败时不生效。
+func (c *Client) SyncDefaultPermissionMode(mode string) {
+	if c == nil || c.backend == nil {
+		return
+	}
+	mode = strings.TrimSpace(mode)
+	if mode == "" {
+		return
+	}
+	parsed, err := harness.ParseMode(mode)
+	if err != nil {
+		return
+	}
+	c.backend.SetDefaultRuntimeMode(parsed)
 }
 
 // notifyConfigChanged 通知所有配置订阅者：配置文件已被改写（远程设置、档位写入等）。

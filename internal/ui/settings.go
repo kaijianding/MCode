@@ -753,6 +753,9 @@ func (s *SettingsState) saveSnapshot(cfg, base config.Config) bool {
 		if syncer, ok := s.chat.client.(interface{ SyncDefaultProvider(string) }); ok {
 			syncer.SyncDefaultProvider(cfg.Models.Provider)
 		}
+		if syncer, ok := s.chat.client.(interface{ SyncDefaultPermissionMode(string) }); ok {
+			syncer.SyncDefaultPermissionMode(cfg.Permissions.Mode)
+		}
 	}
 	return true
 }
