@@ -554,3 +554,23 @@ func TestLeadPolicyReportStyleCoversFindings(t *testing.T) {
 		}
 	}
 }
+
+func TestLeadPolicyReportStyleUsesTaskTitle(t *testing.T) {
+	t.Parallel()
+	for _, plansOnly := range []bool{false, true} {
+		for _, mode := range []string{"off", "ai", "human"} {
+			for _, delegateTool := range []bool{false, true} {
+				got := LeadPolicy(plansOnly, mode, delegateTool)
+				if !strings.Contains(got, "starts with its task title") {
+					t.Fatalf("plansOnly=%v mode=%s delegateTool=%v 策略缺少任务标题开头要求:\n%s", plansOnly, mode, delegateTool, got)
+				}
+				if !strings.Contains(got, "Never write bee names") {
+					t.Fatalf("plansOnly=%v mode=%s delegateTool=%v 策略缺少禁止写 bee 名字要求:\n%s", plansOnly, mode, delegateTool, got)
+				}
+				if strings.Contains(got, "its name and what it changed") {
+					t.Fatalf("plansOnly=%v mode=%s delegateTool=%v 策略仍包含旧文本:\n%s", plansOnly, mode, delegateTool, got)
+				}
+			}
+		}
+	}
+}
