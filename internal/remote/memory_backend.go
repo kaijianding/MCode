@@ -257,11 +257,14 @@ type MemoryBackend struct {
 	// scriptRuns 保存最近的脚本运行结果，只在内存里供 scripts.runStatus 查询，不写回会话时间线。
 	scriptRuns scriptRunStore
 
-	actionJournalID     string
-	queueChangedHook    func(wire.ThreadsQueueSnapshot)
-	queueListeners      map[int]func(wire.ThreadsQueueSnapshot)
-	nextQueueListenerID int
-	threadsChangedHook  func(wire.ThreadsChanged)
+	actionJournalID         string
+	queueChangedHook        func(wire.ThreadsQueueSnapshot)
+	queueListeners          map[int]func(wire.ThreadsQueueSnapshot)
+	nextQueueListenerID     int
+	threadsChangedHook      func(wire.ThreadsChanged)
+	threadsChangedBase      func(wire.ThreadsChanged)
+	threadsChangedListeners map[int]func(wire.ThreadsChanged)
+	nextThreadsListenerID   int
 
 	harnesses       map[string]harness.Harness
 	defaultProvider string

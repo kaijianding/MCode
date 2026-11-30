@@ -30,7 +30,10 @@ type Dispatcher struct {
 	swarm                 SwarmService
 	swarmExtras           SwarmRemoteExtras
 	push                  *WebPushService
+	listenerMu            sync.Mutex
+	closed                bool
 	removeThreadsListener func()
+	removeThreadsHook     func()
 	swarmNotifyMu         sync.Mutex
 	swarmNotifyTimers     map[string]*time.Timer
 	swarmNotifyInterval   time.Duration
@@ -72,16 +75,53 @@ func VAPIDSubjectFor(tlsDomain string, ln net.Listener) string {
 
 // SetPush 设置 Dispatcher 使用的 WebPush 服务实例。
 func (d *Dispatcher) SetPush(p *WebPushService) {
+	d.listenerMu.Lock()
+	oldRemove := d.removeThreadsListener
+	d.removeThreadsListener = nil
 	d.push = p
-	if p != nil && d.backend != nil {
+	closed := d.closed
+	d.listenerMu.Unlock()
+
+	if oldRemove != nil {
+		oldRemove()
+	}
+
+	if !closed && p != nil && d.backend != nil {
 		// 出错结束的会话只在 threads.changed 里体现，监听它补一条错误推送。
 		if listener, ok := d.backend.(interface {
 			AddThreadsChangedListener(func(wire.ThreadsChanged)) func()
 		}); ok {
-			d.removeThreadsListener = listener.AddThreadsChangedListener(func(tc wire.ThreadsChanged) {
+			remove := listener.AddThreadsChangedListener(func(tc wire.ThreadsChanged) {
 				p.HandleThreadsChanged(tc.Threads)
 			})
+			d.listenerMu.Lock()
+			if !d.closed && d.push == p {
+				d.removeThreadsListener = remove
+				remove = nil
+			}
+			d.listenerMu.Unlock()
+			if remove != nil {
+				remove()
+			}
 		}
+	}
+}
+
+// Close 注销 Dispatcher 在后端上注册的会话列表监听回调，可重复调用。
+func (d *Dispatcher) Close() {
+	d.listenerMu.Lock()
+	d.closed = true
+	removeHook := d.removeThreadsHook
+	d.removeThreadsHook = nil
+	removePush := d.removeThreadsListener
+	d.removeThreadsListener = nil
+	d.listenerMu.Unlock()
+
+	if removeHook != nil {
+		removeHook()
+	}
+	if removePush != nil {
+		removePush()
 	}
 }
 
@@ -109,10 +149,10 @@ func NewDispatcher(auth Authenticator, backend Backend) *Dispatcher {
 	if ops, ok := backend.(ThreadOpsBackend); ok {
 		ops.SetQueueChangedHook(d.notifyQueueChanged)
 	}
-	if notifier, ok := backend.(interface {
-		SetThreadsChangedHook(func(wire.ThreadsChanged))
+	if listener, ok := backend.(interface {
+		AddThreadsChangedListener(func(wire.ThreadsChanged)) func()
 	}); ok {
-		notifier.SetThreadsChangedHook(d.broadcastThreadsChanged)
+		d.removeThreadsHook = listener.AddThreadsChangedListener(d.broadcastThreadsChanged)
 	}
 	return d
 }

@@ -12,7 +12,9 @@ import (
 	"mcode/internal/store"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -994,32 +996,66 @@ func (b *MemoryBackend) SetThreadFastMode(ctx context.Context, threadID string, 
 	return currentSummary, nil
 }
 
-// SetThreadsChangedHook 设置会话列表变动的监听回调函数。
+// SetThreadsChangedHook 设置会话列表变动的基础钩子函数（不影响已注册的监听器）。
 func (b *MemoryBackend) SetThreadsChangedHook(fn func(wire.ThreadsChanged)) {
 	b.mu.Lock()
-	b.threadsChangedHook = fn
+	b.threadsChangedBase = fn
+	b.rebuildThreadsChangedHookLocked()
 	b.mu.Unlock()
 }
 
-// AddThreadsChangedListener 追加一个会话列表变动监听（不覆盖已有钩子），返回注销函数。
+// AddThreadsChangedListener 追加一个会话列表变动监听（不覆盖已有钩子与其他监听），返回幂等注销函数。
 func (b *MemoryBackend) AddThreadsChangedListener(fn func(wire.ThreadsChanged)) (remove func()) {
 	if fn == nil {
 		return func() {}
 	}
 	b.mu.Lock()
-	prev := b.threadsChangedHook
-	b.threadsChangedHook = func(tc wire.ThreadsChanged) {
-		if prev != nil {
-			prev(tc)
-		}
-		fn(tc)
+	if b.threadsChangedListeners == nil {
+		b.threadsChangedListeners = make(map[int]func(wire.ThreadsChanged))
 	}
+	id := b.nextThreadsListenerID
+	b.nextThreadsListenerID++
+	b.threadsChangedListeners[id] = fn
+	b.rebuildThreadsChangedHookLocked()
 	b.mu.Unlock()
+
+	var once sync.Once
 	return func() {
-		b.mu.Lock()
-		defer b.mu.Unlock()
-		if b.threadsChangedHook != nil {
-			b.threadsChangedHook = prev
+		once.Do(func() {
+			b.mu.Lock()
+			delete(b.threadsChangedListeners, id)
+			b.rebuildThreadsChangedHookLocked()
+			b.mu.Unlock()
+		})
+	}
+}
+
+// rebuildThreadsChangedHookLocked 用基础钩子与按 id 升序排列的全部监听重新组合 threadsChangedHook。
+// 调用方必须持有 b.mu。
+func (b *MemoryBackend) rebuildThreadsChangedHookLocked() {
+	if b.threadsChangedBase == nil && len(b.threadsChangedListeners) == 0 {
+		b.threadsChangedHook = nil
+		return
+	}
+	base := b.threadsChangedBase
+	var listeners []func(wire.ThreadsChanged)
+	if len(b.threadsChangedListeners) > 0 {
+		ids := make([]int, 0, len(b.threadsChangedListeners))
+		for id := range b.threadsChangedListeners {
+			ids = append(ids, id)
+		}
+		sort.Ints(ids)
+		listeners = make([]func(wire.ThreadsChanged), 0, len(ids))
+		for _, id := range ids {
+			listeners = append(listeners, b.threadsChangedListeners[id])
+		}
+	}
+	b.threadsChangedHook = func(tc wire.ThreadsChanged) {
+		if base != nil {
+			base(tc)
+		}
+		for _, fn := range listeners {
+			fn(tc)
 		}
 	}
 }

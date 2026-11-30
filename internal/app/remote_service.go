@@ -459,6 +459,7 @@ func (s *RemoteService) Stop(ctx context.Context) error {
 	tlsMgr := s.tlsMgr
 	tlsSrv := s.tlsSrv
 	tlsLn, tlsDone := s.tlsLn, s.tlsDone
+	dispatcher := s.dispatcher
 	s.dispatcher = nil
 	s.srv = nil
 	s.ln = nil
@@ -482,6 +483,9 @@ func (s *RemoteService) Stop(ctx context.Context) error {
 
 	if pushUnobserve != nil {
 		pushUnobserve()
+	}
+	if dispatcher != nil {
+		dispatcher.Close()
 	}
 
 	// tsnet 收尾可能吃掉调用方仅有的 ctx 预算（见 app.go 里 Stop 的 2 秒超时），

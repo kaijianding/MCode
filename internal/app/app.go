@@ -1411,7 +1411,7 @@ func Open(opts Options) (*App, error) {
 
 	client := NewClient(backend)
 	// 会话删除后把被删的线程号转给界面订阅者，侧边栏据此清掉已删会话（含随主会话删掉的子代理）。
-	backend.SetThreadsChangedHook(func(tc wire.ThreadsChanged) {
+	backend.AddThreadsChangedListener(func(tc wire.ThreadsChanged) {
 		if len(tc.RemovedThreadIDs) > 0 {
 			client.notifyThreadsRemoved(tc.RemovedThreadIDs)
 		}

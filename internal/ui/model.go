@@ -659,9 +659,6 @@ type chatState struct {
 	deleteModalOpen   bool
 	deleteThreadID    string
 	deleteThreadTitle string
-	// deletedThreads 记录本端删掉的会话（连同名下子代理），直到 threads.changed 确认已删。
-	// 删除钩子会先让编排管理器停掉子代理、推一帧编排状态，侧边栏据此把已删会话滤掉。
-	deletedThreads map[string]bool
 
 	removeProjModalOpen bool
 	removeProjID        string
@@ -3908,50 +3905,58 @@ func (s *chatState) confirmDelete() {
 	}()
 }
 
-// forgetDeletedThread 清掉被删会话在本地的痕迹：它是当前会话时退回空状态、
-// 停掉订阅，再从项目树与会话列表里移除它。
+// forgetDeletedThread 清掉被删会话及其全部后代在本地的痕迹：当前选中会话属于其中时
+// 退回空状态并停掉订阅，再从项目树、会话列表、右侧面板与终端里移除它们。
 // 自己拿 s.mu，调用时不要持有它。
 func (s *chatState) forgetDeletedThread(id string) {
-	s.markThreadRemoved(id)
-	s.mu.Lock()
-	if s.selectedThreadID == id {
-		s.selectedThreadID = ""
-		stopStewardTaskWatchLocked(s)
-		s.messages = nil
-		s.messagesRev++
-		s.approvals = nil
-		s.threadUsage = ThreadUsage{Turns: make(map[int]TokenUsage)}
-		if s.watchStop != nil {
-			s.watchStop()
-			s.watchStop = nil
-		}
-	}
-	s.dropThreadLocalLocked(id)
-	s.mu.Unlock()
-	inspectorDeleteSession(s, id)
-	closeThreadTerminals(s, id, true)
-	s.invalidate()
-}
-
-// markThreadRemoved 把会话连同它名下的子代理记为已删除，直到 threads.changed 确认。
-// 后端删除主会话时会先触发删除钩子（停掉子代理、推一帧编排状态），再广播删除通知；
-// 标记先于通知生效，侧边栏就不会在这中间把已删的子代理当普通会话显示出来。
-func (s *chatState) markThreadRemoved(id string) {
 	if id == "" {
 		return
 	}
 	s.mu.Lock()
-	if s.deletedThreads == nil {
-		s.deletedThreads = make(map[string]bool)
+	ids := s.collectThreadFamilyLocked(id)
+	s.dropThreadsEverywhereLocked(ids, true)
+	s.mu.Unlock()
+	for _, tid := range ids {
+		inspectorDeleteSession(s, tid)
+		closeThreadTerminals(s, tid, true)
 	}
-	s.deletedThreads[id] = true
+	s.invalidate()
+}
+
+// collectThreadFamilyLocked 返回 rootID 及其在 s.threads 和 s.threadsByProj 中
+// 沿 ParentThreadID 递归可达的全部会话 ID（含 rootID 本身，去重并防环）。
+// 调用方需持有 s.mu。
+func (s *chatState) collectThreadFamilyLocked(rootID string) []string {
+	if rootID == "" {
+		return nil
+	}
+	children := make(map[string][]string)
+	addEdge := func(th Thread) {
+		if th.ID == "" || th.ParentThreadID == "" {
+			return
+		}
+		children[th.ParentThreadID] = append(children[th.ParentThreadID], th.ID)
+	}
 	for _, th := range s.threads {
-		if th.ParentThreadID == id {
-			s.deletedThreads[th.ID] = true
+		addEdge(th)
+	}
+	for _, list := range s.threadsByProj {
+		for _, th := range list {
+			addEdge(th)
 		}
 	}
-	s.mu.Unlock()
-	s.invalidate()
+
+	seen := map[string]bool{rootID: true}
+	ids := []string{rootID}
+	for i := 0; i < len(ids); i++ {
+		for _, childID := range children[ids[i]] {
+			if !seen[childID] {
+				seen[childID] = true
+				ids = append(ids, childID)
+			}
+		}
+	}
+	return ids
 }
 
 // dropThreadLocalLocked 从本地会话列表与项目树里移除指定会话。
@@ -3999,17 +4004,11 @@ func (s *chatState) dropThreadsEverywhereLocked(ids []string, resetSelection boo
 	}
 }
 
-// confirmThreadsRemoved 收到 threads.changed 后撤掉这些会话的删除标记，并把它们从本地的会话列表、
-// 项目树、右侧面板与终端里清掉。标记只用来挡住删除通知到达之前的那几帧，通知到了就以它为准。
+// confirmThreadsRemoved 收到 threads.changed 后，把这些会话从本地的会话列表、
+// 项目树、右侧面板与终端里清掉。
 func (s *chatState) confirmThreadsRemoved(ids []string) {
 	s.mu.Lock()
-	for _, id := range ids {
-		delete(s.deletedThreads, id)
-	}
 	s.dropThreadsEverywhereLocked(ids, true)
-	if len(s.deletedThreads) == 0 {
-		s.deletedThreads = nil
-	}
 	s.mu.Unlock()
 	for _, id := range ids {
 		if id == "" {

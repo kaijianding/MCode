@@ -23,7 +23,7 @@ func TestDeleteLeadSessionNotifiesUIOfRemovedBees(t *testing.T) {
 	defer backend.Close()
 	// 生产装配把 threads.changed 的删除通知转给客户端订阅者（见 SetupApp），这里照搬。
 	client := NewClient(backend)
-	backend.SetThreadsChangedHook(func(tc wire.ThreadsChanged) {
+	backend.AddThreadsChangedListener(func(tc wire.ThreadsChanged) {
 		if len(tc.RemovedThreadIDs) > 0 {
 			client.notifyThreadsRemoved(tc.RemovedThreadIDs)
 		}
@@ -60,5 +60,54 @@ func TestDeleteLeadSessionNotifiesUIOfRemovedBees(t *testing.T) {
 	}
 	if !reflect.DeepEqual(notified, hookOrder) {
 		t.Fatalf("删除通知应包含钩子处理过的全部线程号，notified=%v hookOrder=%v", notified, hookOrder)
+	}
+}
+
+func TestThreadsRemovedReachUIAfterDispatcherStarts(t *testing.T) {
+	testenv.TempHome(t)
+	ctx := context.Background()
+	hub := remote.NewStreamHub(remote.StreamHubOptions{})
+	defer hub.Close()
+	backend := remote.NewMemoryBackend(hub)
+	defer backend.Close()
+
+	client := NewClient(backend)
+	backend.AddThreadsChangedListener(func(tc wire.ThreadsChanged) {
+		if len(tc.RemovedThreadIDs) > 0 {
+			client.notifyThreadsRemoved(tc.RemovedThreadIDs)
+		}
+	})
+	backend.AddProject(wire.ProjectSummary{ID: "p1", Name: "P1"})
+
+	var notified []string
+	stop := client.WatchThreadsChanged(func(ids []string) {
+		notified = append(notified, ids...)
+	})
+	defer stop()
+
+	th1, err := backend.CreateThread(ctx, wire.ThreadCreateParams{ProjectID: "p1"})
+	if err != nil {
+		t.Fatalf("CreateThread th1: %v", err)
+	}
+	th2, err := backend.CreateThread(ctx, wire.ThreadCreateParams{ProjectID: "p1"})
+	if err != nil {
+		t.Fatalf("CreateThread th2: %v", err)
+	}
+
+	d := remote.NewDispatcher(nil, backend)
+	if err := client.DeleteThread(th1.ThreadID); err != nil {
+		t.Fatalf("DeleteThread th1: %v", err)
+	}
+	if !reflect.DeepEqual(notified, []string{th1.ThreadID}) {
+		t.Fatalf("dispatcher 启动后删除通知未送达订阅者，got=%v want=%v", notified, []string{th1.ThreadID})
+	}
+
+	d.Close()
+	if err := client.DeleteThread(th2.ThreadID); err != nil {
+		t.Fatalf("DeleteThread th2: %v", err)
+	}
+	want := []string{th1.ThreadID, th2.ThreadID}
+	if !reflect.DeepEqual(notified, want) {
+		t.Fatalf("dispatcher 关闭后删除通知未送达订阅者，got=%v want=%v", notified, want)
 	}
 }
