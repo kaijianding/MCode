@@ -956,6 +956,8 @@ func resetSwarmQuestionPopFor(leadID string) {
 	for key := range swarmPulseTime {
 		if strings.HasPrefix(key, leadID+"|") {
 			delete(swarmPulseTime, key)
+			delete(swarmPulseSeq, key)
+			delete(swarmPulseGlow, key)
 		}
 	}
 }
@@ -1603,4 +1605,126 @@ func TestSwarmFloatShowsClearedKeptOpenBee(t *testing.T) {
 	if !tt.HasText("Dune") {
 		t.Fatalf("浮窗渲染应显示子线程名 Dune，texts=%v", tt.Texts())
 	}
+}
+
+// TestSwarmFloatPulseGlow 验证打开子代理浮窗时外边框光效在脉冲期内请求重绘、
+// 越过 swarmPulseDuration 后停止重绘，且在 reduceMotion 开启时不请求光效下一帧。
+func TestSwarmFloatPulseGlow(t *testing.T) {
+	setup := func(t *testing.T, leadID string) *chatState {
+		t.Helper()
+		resetSwarmAutoHideFor(leadID)
+		resetSwarmQuestionPopFor(leadID)
+		s := newChatState(NewFakeClient())
+		s.selectedThreadID = leadID
+		bees := []SwarmBee{
+			{ThreadID: "h-birch", Name: "Birch", Task: "核查浮窗光效", Status: "completed"},
+		}
+		hp := getSwarmPanelState(s)
+		swarmPanelMu.Lock()
+		hp.loaded = true
+		hp.loadedFor = leadID
+		hp.setStateLocked(SwarmState{
+			Available:    true,
+			Enabled:      true,
+			LeadThreadID: leadID,
+			Bees:         bees,
+		})
+		swarmPanelMu.Unlock()
+		t.Cleanup(func() {
+			closeEmbeddedBees(s)
+			s.close()
+			resetSwarmAutoHideFor(leadID)
+			resetSwarmQuestionPopFor(leadID)
+			swarmFloatMu.Lock()
+			delete(swarmFloatPanelDismissed, leadID)
+			delete(swarmFloatDismissedBees, leadID)
+			delete(swarmFloatForced, leadID)
+			delete(swarmFloatForcedHadBees, leadID)
+			delete(swarmBeeKeptOpen, leadID)
+			swarmFloatMu.Unlock()
+		})
+		return s
+	}
+
+	t.Run("脉冲期内重绘并在结束后停止", func(t *testing.T) {
+		prevReduce := appReduceMotion.Swap(false)
+		t.Cleanup(func() { appReduceMotion.Store(prevReduce) })
+
+		const leadID = "lead-pulse-glow-normal"
+		s := setup(t, leadID)
+		openSwarmFloatForBee(leadID, "h-birch")
+
+		builds := 0
+		tt := ui.NewTester(func(c *ui.Context) {
+			builds++
+			renderSwarmBeeFloats(c, s)
+		}, 1600, 900)
+		tt.Frame()
+		// p.After 走 repaintAt 定时器，不经由 FramePending 请求整窗重建。
+		if tt.FramePending() {
+			t.Fatal("打开浮窗后不应触发整窗帧循环")
+		}
+
+		beforeBuilds := builds
+		frame0 := cloneImage(tt.Image())
+		tt.Advance(375 * time.Millisecond)
+		if builds != beforeBuilds {
+			t.Fatalf("光效局部重绘不应重建组件树：%d -> %d", beforeBuilds, builds)
+		}
+		if !bandDiffers(frame0, tt.Image(), frame0.Bounds()) {
+			t.Fatal("光效期间推进时钟后边框像素应发生变化")
+		}
+
+		tt.Advance(swarmPulseDuration)
+		if tt.FramePending() {
+			t.Fatal("越过 swarmPulseDuration 后 FramePending() 应为 false")
+		}
+		swarmFloatMu.Lock()
+		glowDone := swarmPulseGlow[leadID+"|h-birch"].done
+		swarmFloatMu.Unlock()
+		if !glowDone {
+			t.Fatal("越过 swarmPulseDuration 后光效状态应标记为 done")
+		}
+
+		settled := cloneImage(tt.Image())
+		afterBuilds := builds
+		tt.Advance(500 * time.Millisecond)
+		if builds != afterBuilds || bandDiffers(settled, tt.Image(), settled.Bounds()) {
+			t.Fatal("越过 swarmPulseDuration 后不应继续重绘")
+		}
+
+		tt.Frame()
+		// 脉冲结束后重建视图时，卡片边框从强调色向常规边框做 DurBase 颜色过渡，推进后应完全静止。
+		tt.Advance(DurBase + 50*time.Millisecond)
+		if tt.FramePending() {
+			t.Fatal("光效及边框过渡结束后 FramePending() 应为 false")
+		}
+		afterRebuild := cloneImage(tt.Image())
+		tt.Advance(500 * time.Millisecond)
+		if bandDiffers(afterRebuild, tt.Image(), afterRebuild.Bounds()) {
+			t.Fatal("光效结束后重建组件树也不应重启光效重绘")
+		}
+	})
+
+	t.Run("减少动效开启时不因光效重绘", func(t *testing.T) {
+		prevReduce := appReduceMotion.Swap(true)
+		t.Cleanup(func() { appReduceMotion.Store(prevReduce) })
+
+		const leadID = "lead-pulse-glow-reduced"
+		s := setup(t, leadID)
+		openSwarmFloatForBee(leadID, "h-birch")
+
+		tt := ui.NewTester(func(c *ui.Context) {
+			renderSwarmBeeFloats(c, s)
+		}, 1600, 900)
+		tt.Frame()
+		if tt.FramePending() {
+			t.Fatal("开启 reduceMotion 时不应因光效请求下一帧")
+		}
+		frame0 := cloneImage(tt.Image())
+		tt.Advance(500 * time.Millisecond)
+		if tt.FramePending() || bandDiffers(frame0, tt.Image(), frame0.Bounds()) {
+			t.Fatal("开启 reduceMotion 后推进时钟不应绘制或重绘光效")
+		}
+	})
 }

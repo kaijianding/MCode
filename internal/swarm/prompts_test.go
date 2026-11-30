@@ -574,3 +574,21 @@ func TestLeadPolicyReportStyleUsesTaskTitle(t *testing.T) {
 		}
 	}
 }
+
+func TestLeadPolicyDelegateToolWritesFirst(t *testing.T) {
+	t.Parallel()
+	for _, plansOnly := range []bool{false, true} {
+		enabled := LeadPolicy(plansOnly, "off", true)
+		if !strings.Contains(enabled, "Write what you tell the user first; then, at the end of your reply, call swarm_delegate") {
+			t.Fatalf("plansOnly=%v delegateTool=true 缺少先写正文再派发提示:\n%s", plansOnly, enabled)
+		}
+		if strings.Contains(enabled, "As soon as each brief is ready") {
+			t.Fatalf("plansOnly=%v delegateTool=true 不应再包含旧提示:\n%s", plansOnly, enabled)
+		}
+
+		disabled := LeadPolicy(plansOnly, "off", false)
+		if strings.Contains(disabled, "Write what you tell the user first") {
+			t.Fatalf("plansOnly=%v delegateTool=false 不应包含工具派发提示:\n%s", plansOnly, disabled)
+		}
+	}
+}

@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
+
+	"mcode/internal/testenv"
 )
 
 // TestStripSwarmFence_Closed 测试闭合的 swarm 代码块被完整剥离，多余空行被规整。
@@ -552,5 +554,98 @@ func TestSwarmMentionMatchesTaskTitle(t *testing.T) {
 	}
 	if emptyMatches := matchSwarmMentions("普通文本没有匹配", emptyTaskBees); len(emptyMatches) != 0 {
 		t.Fatalf("expected 0 matches for empty task bees, got %+v", emptyMatches)
+	}
+}
+
+// TestSwarmMentionClickOpensFloat 验证点击正文里渲染的子代理任务标签时打开应用内浮窗，
+// 不触发独立窗口打开器，并记录选中项与脉冲起点。
+func TestSwarmMentionClickOpensFloat(t *testing.T) {
+	testenv.TempHome(t)
+	const leadID = "lead-mention-opens-float"
+	const beeID = "bee-mention-1"
+	const beeTask = "核查浮窗脉冲光效"
+
+	s := newChatState(NewFakeClient())
+	t.Cleanup(s.close)
+	s.selectedThreadID = leadID
+	hp := getSwarmPanelState(s)
+	swarmPanelMu.Lock()
+	hp.loaded = true
+	hp.loadedFor = leadID
+	hp.setStateLocked(SwarmState{
+		LeadThreadID: leadID,
+		Available:    true,
+		Enabled:      true,
+		Bees: []SwarmBee{{
+			ThreadID: beeID,
+			Name:     "Birch",
+			Task:     beeTask,
+			Status:   "completed",
+		}},
+	})
+	swarmPanelMu.Unlock()
+
+	t.Cleanup(func() {
+		swarmFloatMu.Lock()
+		delete(swarmFloatPanelDismissed, leadID)
+		delete(swarmFloatDismissedBees, leadID)
+		delete(swarmFloatForced, leadID)
+		delete(swarmFloatForcedHadBees, leadID)
+		delete(swarmSelectedBeeID, leadID)
+		delete(swarmBeeKeptOpen, leadID)
+		delete(swarmBeeAutoHideHandled, leadID)
+		delete(swarmBeeDoneSince, leadID)
+		delete(swarmBeeSeenActive, leadID)
+		for key, timer := range swarmPulseTimers {
+			if strings.HasPrefix(key, leadID+"|") {
+				if timer != nil {
+					timer.Stop()
+				}
+				delete(swarmPulseTimers, key)
+			}
+		}
+		for key := range swarmPulseTime {
+			if strings.HasPrefix(key, leadID+"|") {
+				delete(swarmPulseTime, key)
+				delete(swarmPulseSeq, key)
+				delete(swarmPulseGlow, key)
+			}
+		}
+		swarmFloatMu.Unlock()
+	})
+
+	oldOpener := beeWindowOpener
+	t.Cleanup(func() { beeWindowOpener = oldOpener })
+	popped := 0
+	beeWindowOpener = func(parent *chatState, id string) {
+		popped++
+	}
+
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c.Key("mention-click-shell")).Fill().Padding(10).Children(func() {
+			renderAssistantContentWithMentions(c, s, Message{
+				ID:   "m-mention-float",
+				Role: "assistant",
+				Text: "进展请查看 " + beeTask + " 的汇报。",
+			}, false, "")
+		})
+	}, 800, 200)
+	tt.Frame()
+
+	if err := tt.Click(beeTask); err != nil {
+		t.Fatalf("点击子代理任务标签失败: %v, texts=%v", err, tt.Texts())
+	}
+	if popped != 0 {
+		t.Fatalf("点击正文子代理标签不应调用 beeWindowOpener，got %d 次", popped)
+	}
+	swarmFloatMu.Lock()
+	selected := swarmSelectedBeeID[leadID]
+	_, pulsed := swarmPulseTime[leadID+"|"+beeID]
+	swarmFloatMu.Unlock()
+	if selected != beeID {
+		t.Fatalf("swarmSelectedBeeID[%q] = %q, want %q", leadID, selected, beeID)
+	}
+	if !pulsed {
+		t.Fatalf("swarmPulseTime 应包含键 %q", leadID+"|"+beeID)
 	}
 }

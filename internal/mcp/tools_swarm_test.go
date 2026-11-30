@@ -284,3 +284,19 @@ func TestSwarmDelegateRejectsEntriesWithoutPrompt(t *testing.T) {
 		t.Fatal("参数无效时不应调用钩子")
 	}
 }
+
+func TestSwarmDelegateDescriptionWritesFirst(t *testing.T) {
+	t.Parallel()
+	srv, _, _ := setupTestMCP(t)
+
+	tool, ok := srv.registry.Get(swarmDelegateToolName)
+	if !ok {
+		t.Fatal("swarm_delegate 应始终注册在 registry 中")
+	}
+	if !strings.Contains(tool.Description, "Write your message to the user first and call this at the end of your reply") {
+		t.Fatalf("swarm_delegate Description 缺少先写正文提示: %q", tool.Description)
+	}
+	if strings.Contains(tool.Description, "as soon as a brief is ready") {
+		t.Fatalf("swarm_delegate Description 不应再包含旧提示: %q", tool.Description)
+	}
+}

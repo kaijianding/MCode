@@ -427,7 +427,7 @@ func (slot mentionIconSlot) paint(p *ui.Painter) {
 
 // renderSwarmMentionInline 把 bee 名字建成段落里的行内文字：名字前是 12pt 的行内对象占位
 // （U+FFFC，按对象宽度占位、行会绕开它折行），名字本身仍是专属人设颜色加粗、悬停时叠加
-// 主题悬停底色、Tooltip 与点击弹出独立窗口，与前后正文连排、一起折行。
+// 主题悬停底色、Tooltip 与点击打开子代理浮窗，与前后正文连排、一起折行。
 // 段落里只放得下文本元素，图标画不进来：返回占位元素，段落用 DrawOver 把头像叠画在它的字框里。
 func renderSwarmMentionInline(c *ui.Context, s *chatState, key string, bee SwarmBee, label string) mentionIconSlot {
 	persona := findSwarmPersona(bee.Name)
@@ -438,24 +438,27 @@ func renderSwarmMentionInline(c *ui.Context, s *chatState, key string, bee Swarm
 
 	open := func() {
 		if s != nil && bee.ThreadID != "" {
-			s.popOutSwarmBee(bee.ThreadID)
+			leadID := s.swarmTargetLeadID()
+			openSwarmFloatForBee(leadID, bee.ThreadID)
+			markSwarmFailedBeeSeen(s, leadID, bee)
+			s.invalidate()
 		}
 	}
 
-	// 占位元素自己的文字是对象替换符，只有它的对象宽高算进段落；点图标与点文字一样弹出窗口。
+	// 占位元素自己的文字是对象替换符，只有它的对象宽高算进段落；点图标与点文字一样打开浮窗。
 	size := swarmMentionIconSize()
 	slot := ui.RichText(c.Key(key+"-icon"), ui.Span{
 		Text:         "\uFFFC",
 		ObjectWidth:  size,
 		ObjectHeight: size,
-	}).Tooltip("在独立窗口中打开").OnClick(open)
+	}).Tooltip("打开浮窗").OnClick(open)
 
 	name := ui.Text(c.Key(key), label).
 		FontWeight(700).
 		TextColor(color).
 		Radius(RadiusSM).
 		PaddingX(Space0).
-		Tooltip("在独立窗口中打开").
+		Tooltip("打开浮窗").
 		OnClick(open)
 	if name.Hovered() {
 		name.Background(ThemeHover(c))

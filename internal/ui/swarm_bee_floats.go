@@ -3,6 +3,7 @@ package mcodeui
 import (
 	"fmt"
 	"maps"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -24,7 +25,8 @@ const (
 	swarmGripInset    float32 = 24
 	swarmRestDuration         = 180 * time.Millisecond
 	// swarmPulseDuration 是浮窗被打开/选中后的激活脉冲时长：这期间卡片边框用强调色。
-	swarmPulseDuration = 1500 * time.Millisecond
+	swarmPulseDuration      = 1500 * time.Millisecond
+	swarmPulseFrameInterval = 33 * time.Millisecond
 )
 
 // swarmLiveResize 是正在拖拽调整的面板尺寸：松手前只在内存里，松手后写入配置。
@@ -62,15 +64,26 @@ var (
 	swarmAutoPopsOverride = make(map[string]bool)
 	// swarmPulseTime 记录每个子代理浮窗的激活脉冲起点，键为「主会话|子线程」。
 	// swarmPulseTimers 是脉冲到点的重绘唤醒，避免强调色边框要等下一帧事件才褪回。
-	swarmPulseTime   = make(map[string]time.Time)
-	swarmPulseTimers = make(map[string]*time.Timer)
+	swarmPulseTime    = make(map[string]time.Time)
+	swarmPulseSeq     = make(map[string]uint64)
+	swarmPulseNextSeq uint64
+	swarmPulseGlow    = make(map[string]swarmPulseGlowState)
+	swarmPulseTimers  = make(map[string]*time.Timer)
 )
 
-// swarmBeePulsing 报告某个子代理浮窗是否还在激活脉冲期内（刚被打开或选中）。
+// swarmPulseGlowState 记录单次激活脉冲在绘制时钟（p.Now）上的起点与完成状态。
+type swarmPulseGlowState struct {
+	pulseSince time.Time
+	seq        uint64
+	startAt    time.Time
+	done       bool
+}
+
+// swarmBeePulseInfo 报告某个子代理浮窗是否还在激活脉冲期内（刚被打开或选中），并返回该次脉冲的序号与起点。
 // 脉冲到期时排一次重绘唤醒，让强调色边框自动褪回常规颜色。
-func swarmBeePulsing(s *chatState, leadID, threadID string) bool {
+func swarmBeePulseInfo(s *chatState, leadID, threadID string) (bool, uint64, time.Time) {
 	if leadID == "" || threadID == "" {
-		return false
+		return false, 0, time.Time{}
 	}
 	key := leadID + "|" + threadID
 	now := time.Now()
@@ -78,13 +91,29 @@ func swarmBeePulsing(s *chatState, leadID, threadID string) bool {
 	since, ok := swarmPulseTime[key]
 	if !ok {
 		swarmFloatMu.Unlock()
-		return false
+		return false, 0, time.Time{}
+	}
+	seq := swarmPulseSeq[key]
+	if glow, hasGlow := swarmPulseGlow[key]; hasGlow && glow.done && glow.seq == seq && glow.pulseSince.Equal(since) {
+		delete(swarmPulseTime, key)
+		delete(swarmPulseSeq, key)
+		delete(swarmPulseGlow, key)
+		if timer, pending := swarmPulseTimers[key]; pending {
+			if timer != nil {
+				timer.Stop()
+			}
+			delete(swarmPulseTimers, key)
+		}
+		swarmFloatMu.Unlock()
+		return false, 0, time.Time{}
 	}
 	left := swarmPulseDuration - now.Sub(since)
 	if left <= 0 {
 		delete(swarmPulseTime, key)
+		delete(swarmPulseSeq, key)
+		delete(swarmPulseGlow, key)
 		swarmFloatMu.Unlock()
-		return false
+		return false, 0, time.Time{}
 	}
 	if _, pending := swarmPulseTimers[key]; !pending && s != nil {
 		swarmPulseTimers[key] = time.AfterFunc(left, func() {
@@ -100,7 +129,93 @@ func swarmBeePulsing(s *chatState, leadID, threadID string) bool {
 		})
 	}
 	swarmFloatMu.Unlock()
-	return true
+	return true, seq, since
+}
+
+// swarmBeePulsing 报告某个子代理浮窗是否还在激活脉冲期内（刚被打开或选中）。
+func swarmBeePulsing(s *chatState, leadID, threadID string) bool {
+	pulsing, _, _ := swarmBeePulseInfo(s, leadID, threadID)
+	return pulsing
+}
+
+// swarmPulseGlowAlpha 计算脉冲进度 t∈[0,1] 的光环强度：呼吸两次后平滑淡出到 0。
+func swarmPulseGlowAlpha(t float32) float32 {
+	if t <= 0 {
+		return 0.25
+	}
+	if t >= 1 {
+		return 0
+	}
+	wave := float32(0.5 - 0.5*math.Cos(4*math.Pi*float64(t)))
+	env := float32(1)
+	if t > 0.75 {
+		env = (1 - t) / 0.25
+	}
+	return 0.25*env + 0.75*wave*(1-0.2*t)
+}
+
+// paintSwarmPulseGlow 在卡片外边框画一圈人设色光环；进度按 p.Now() 计算，
+// 到点后标记完成且不再调用 p.After，保证真机与无头测试都能在约 1.5s 后停止重绘。
+func paintSwarmPulseGlow(p *ui.Painter, r ui.Rect, pulseKey, beeName string, seq uint64, pulseSince time.Time) {
+	now := p.Now()
+	swarmFloatMu.Lock()
+	st, ok := swarmPulseGlow[pulseKey]
+	if !ok || st.seq != seq || !st.pulseSince.Equal(pulseSince) {
+		st = swarmPulseGlowState{
+			pulseSince: pulseSince,
+			seq:        seq,
+			startAt:    now,
+		}
+		swarmPulseGlow[pulseKey] = st
+	}
+	swarmFloatMu.Unlock()
+
+	if st.done {
+		return
+	}
+	elapsed := now.Sub(st.startAt)
+	if elapsed < 0 {
+		elapsed = 0
+	}
+	if elapsed >= swarmPulseDuration {
+		swarmFloatMu.Lock()
+		if cur, exists := swarmPulseGlow[pulseKey]; exists && cur.seq == seq && cur.pulseSince.Equal(pulseSince) {
+			cur.done = true
+			swarmPulseGlow[pulseKey] = cur
+		}
+		swarmFloatMu.Unlock()
+		return
+	}
+
+	t := float32(elapsed) / float32(swarmPulseDuration)
+	intensity := swarmPulseGlowAlpha(t)
+	if intensity > 0 {
+		// 从内到外叠画多层同心圆角描边模拟外发光，圆角与卡片 RadiusLG 保持同心。
+		layers := [3]struct {
+			spread float32
+			width  float32
+			alpha  float32
+		}{
+			{spread: 1, width: 1.5, alpha: 0.75 * intensity},
+			{spread: 3.5, width: 2.5, alpha: 0.42 * intensity},
+			{spread: 6.5, width: 3.0, alpha: 0.18 * intensity},
+		}
+		for _, l := range layers {
+			rect := ui.Rect{
+				X: r.X - l.spread,
+				Y: r.Y - l.spread,
+				W: r.W + 2*l.spread,
+				H: r.H + 2*l.spread,
+			}
+			p.Stroke(rect, swarmDoneGlowColor(beeName, l.alpha), RadiusLG+l.spread, l.width)
+		}
+	}
+
+	step := swarmPulseFrameInterval
+	if rem := swarmPulseDuration - elapsed; rem < step {
+		step = rem
+	}
+	p.After(step)
 }
 
 // swarmMenuFlag 返回某个面板子代理菜单的开合状态指针。
@@ -655,6 +770,8 @@ func openSwarmFloatForBee(leadID, threadID string) {
 	swarmSelectedBeeID[leadID] = id
 	// 记录激活脉冲：选中后的 1.5 秒内，该子线程的卡片边框用强调色提示点击已生效。
 	swarmPulseTime[leadID+"|"+id] = time.Now()
+	swarmPulseNextSeq++
+	swarmPulseSeq[leadID+"|"+id] = swarmPulseNextSeq
 	swarmFloatMu.Unlock()
 }
 
@@ -680,6 +797,8 @@ func revealSwarmFloatForBee(leadID, threadID string) {
 	swarmSelectedBeeID[leadID] = id
 	// 记录激活脉冲：选中后的 1.5 秒内，该子线程的卡片边框用强调色提示点击已生效。
 	swarmPulseTime[leadID+"|"+id] = time.Now()
+	swarmPulseNextSeq++
+	swarmPulseSeq[leadID+"|"+id] = swarmPulseNextSeq
 	swarmFloatMu.Unlock()
 }
 
@@ -1056,7 +1175,13 @@ func renderSwarmPanelCard(c *ui.Context, s *chatState, f swarmFloatFrame, id pan
 			borderColor = ThemeBorder(c).Mix(ThemeSuccess(c), 0.42)
 		}
 	}
-	if cur != nil && swarmBeePulsing(s, f.leadID, cur.ThreadID) {
+	pulsing := false
+	var pulseSeq uint64
+	var pulseSince time.Time
+	if cur != nil {
+		pulsing, pulseSeq, pulseSince = swarmBeePulseInfo(s, f.leadID, cur.ThreadID)
+	}
+	if pulsing {
 		borderColor = ThemeAccent(c)
 	}
 
@@ -1068,6 +1193,13 @@ func renderSwarmPanelCard(c *ui.Context, s *chatState, f swarmFloatFrame, id pan
 		Background(ThemeSurface(c)).
 		BorderWidth(Hairline).
 		BorderColor(borderColor), ElevFloat)
+	if pulsing && !reduceMotion(c) {
+		pulseKey := f.leadID + "|" + cur.ThreadID
+		beeName := cur.Name
+		card.DrawOver(func(p *ui.Painter, r ui.Rect) {
+			paintSwarmPulseGlow(p, r, pulseKey, beeName, pulseSeq, pulseSince)
+		})
+	}
 	// 收起或关闭时轻微下沉并淡出，不再瞬间消失。必须显式写 Colors: true：
 	// 三项全不设时 mygo 会同时做位置与尺寸插值，和下面 AnimateWith 的停靠滑动、拖拽缩放打架。
 	card.Transition(motionTransition(c, ui.ElementTransition{

@@ -98,7 +98,7 @@ func (r *Registry) registerSwarmTools(s *Server) {
 		Name: swarmDelegateToolName,
 		// Claude Code 默认延迟加载 MCP 工具，lead 会误以为工具不可用而退回 swarm 代码块。
 		Meta: map[string]any{"anthropic/alwaysLoad": true},
-		Description: "Hand work to helper agents (bees). Each entry starts a bee right away, so call it as soon as a brief is ready and order entries by start time. " +
+		Description: "Hand work to helper agents (bees). Each entry starts a bee right away. Write your message to the user first and call this at the end of your reply; order entries by start time. " +
 			"Entries have the same fields as an entry of the ```swarm block, and unlike the block a prompt here may contain code fences. " +
 			"The result says how many bees were started and why any were not. " +
 			"Use this for work that changes files: every bee gets its own worktree, review and merge. For read-only investigation use the subagent tool instead.",
