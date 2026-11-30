@@ -1932,6 +1932,94 @@ func TestReadOnlyHelperAllowsAgyRunCommand(t *testing.T) {
 	}
 }
 
+// TestReadOnlyHelperAllowsMagpieSearchTools 覆盖只读档 helper 对 magpie_search MCP 工具的判定：
+// 三种前缀写法的 web_search / web_fetch 应直接放行，同服务其他工具与 Sensitive 非空请求应被拒绝。
+func TestReadOnlyHelperAllowsMagpieSearchTools(t *testing.T) {
+	hub := NewStreamHub(StreamHubOptions{Interval: 5 * time.Millisecond})
+	defer hub.Close()
+	backend := NewMemoryBackend(hub)
+	defer backend.Close()
+
+	ctx := context.Background()
+	threadID := "00000000-0000-0000-0000-0000000000a5"
+	backend.AddThread(wire.ThreadSummary{
+		ID:          threadID,
+		Title:       "Magpie Search Read-only Thread",
+		RuntimeMode: "readonly",
+	}, nil)
+	backend.SetThreadRelation(threadID, "00000000-0000-0000-0000-000000000001", true)
+
+	type checkCase struct {
+		name      string
+		toolName  string
+		sensitive string
+		want      harness.Decision
+		decision  harness.Decision
+		err       error
+	}
+	cases := []checkCase{
+		{name: "mcp__prefix", toolName: "mcp__magpie_search__web_fetch", want: harness.DecisionAllow},
+		{name: "mcp_prefix", toolName: "mcp_magpie_search_web_search", want: harness.DecisionAllow},
+		{name: "slash_prefix", toolName: "magpie_search/web_fetch", want: harness.DecisionAllow},
+		{name: "other_tool", toolName: "mcp__magpie_search__other", want: harness.DecisionDeny},
+		{name: "sensitive", toolName: "mcp__magpie_search__web_fetch", sensitive: "credentials", want: harness.DecisionDeny},
+	}
+
+	doneCh := make(chan struct{})
+	mock := &mockHarness{
+		runFunc: func(ctx context.Context, turn harness.Turn, emit func(harness.Event)) error {
+			defer close(doneCh)
+			for i := range cases {
+				cases[i].decision, cases[i].err = turn.Approver.Approve(ctx, harness.ApprovalRequest{
+					Kind:      harness.RequestKindTool,
+					ToolName:  cases[i].toolName,
+					Sensitive: cases[i].sensitive,
+				})
+			}
+			return nil
+		},
+	}
+	backend.SetHarness(mock, "/workspace", harness.ModeAgent)
+
+	conn := newMockStreamConn()
+	var requestNotified bool
+	conn.notifyFn = func(method string, params any) error {
+		if method == "requests.changed" {
+			requestNotified = true
+		}
+		return nil
+	}
+	if _, err := backend.Subscribe(ctx, conn, wire.SubscribeParams{ThreadID: threadID}); err != nil {
+		t.Fatalf("Subscribe failed: %v", err)
+	}
+
+	if _, err := backend.SendMessage(ctx, wire.SendMessageParams{
+		ThreadID: threadID,
+		Text:     "执行任务",
+		ActionID: "00000000-0000-0000-0000-0000000000a6",
+	}); err != nil {
+		t.Fatalf("SendMessage failed: %v", err)
+	}
+
+	select {
+	case <-doneCh:
+	case <-time.After(2 * time.Second):
+		t.Fatal("turn execution timed out")
+	}
+
+	for _, tc := range cases {
+		if tc.err != nil {
+			t.Fatalf("%s 审批不应返回错误: %v", tc.name, tc.err)
+		}
+		if tc.decision != tc.want {
+			t.Errorf("%s (%s, sensitive=%q) 期望 %v，得到 %v", tc.name, tc.toolName, tc.sensitive, tc.want, tc.decision)
+		}
+	}
+	if requestNotified {
+		t.Error("只读档放行/拒绝都不应向前端推送 requests.changed")
+	}
+}
+
 // TestThreadApproverReadOnlyHelperAllowsReadRequest 覆盖只读档 helper 对 ReadOnly 请求的处理：
 // 普通源码文件 ReadOnly=true 放行，ReadOnly=false 拒绝，凭证路径即使 ReadOnly=true 仍拒绝。
 func TestThreadApproverReadOnlyHelperAllowsReadRequest(t *testing.T) {

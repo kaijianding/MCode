@@ -725,11 +725,26 @@ func isSafeReadOnlyCommand(cmd string) bool {
 	return gate.OnlyReadsOrGoChecks(cmd)
 }
 
-// readOnlyAutoAllow 判断非敏感请求是否只读取信息：只读标记、只读 shell 命令与 mcode 自带只读 MCP 工具都不改动任何东西。
+// isReadOnlyMagpieSearchTool 判断工具名是否属于只读联网服务 magpie_search 的 web_search 或 web_fetch。
+func isReadOnlyMagpieSearchTool(name string) bool {
+	for _, prefix := range []string{
+		"mcp__magpie_search__",
+		"mcp_magpie_search_",
+		"magpie_search/",
+	} {
+		if strings.HasPrefix(name, prefix) {
+			tool := strings.TrimPrefix(name, prefix)
+			return tool == "web_search" || tool == "web_fetch"
+		}
+	}
+	return false
+}
+
+// readOnlyAutoAllow 判断非敏感请求是否只读取信息：只读标记、只读 shell 命令、mcode 自带只读 MCP 工具与 magpie_search 只读联网工具都不改动任何东西。
 func readOnlyAutoAllow(kind harness.RequestKind, req harness.ApprovalRequest) bool {
 	return req.Sensitive == "" && (req.ReadOnly ||
 		(kind == harness.RequestKindCommand && isSafeReadOnlyCommand(approvalCommand(req))) ||
-		(kind == harness.RequestKindTool && mcp.ReadOnlyTool(req.ToolName, req.Input)))
+		(kind == harness.RequestKindTool && (mcp.ReadOnlyTool(req.ToolName, req.Input) || isReadOnlyMagpieSearchTool(req.ToolName))))
 }
 
 // fullAccessAutoAllow 判断非敏感请求在 fullAccess 模式下是否应直接放行：

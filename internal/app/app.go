@@ -2326,7 +2326,7 @@ func registerExtraProviders(backend *remote.MemoryBackend, cfg config.Config, da
 			Router:             r,
 			ModelsEnv:          modelsEnv,
 			BuiltinMCP:         mcpInjection.Builtin,
-			ExternalMCP:        mcpInjection.External,
+			ExternalMCP:        agyExternalMCP(mcpInjection.External, cfg, secrets),
 		})
 		agyHarnessPtr.Store(h)
 		agyHarness = h

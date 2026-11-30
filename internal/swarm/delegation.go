@@ -996,7 +996,7 @@ func beeWorkRulesFor(cfg BeeConfig, hasAcceptance bool) string {
 	rules = append(rules,
 		"- 只做这项任务，不扩大范围。",
 		"- 看外部仓库的代码、文档或提交历史时，用 mcode 的 repo_git 工具（repo 填 github.com/owner/repo，args 填如 [\"log\",\"--oneline\",\"a..b\"] 或 [\"show\",\"<rev>:<路径>\"]），不要 git clone，也不要用 curl 调 GitHub API。",
-		"- 查文档或网页信息时，可以用 web_fetch、web_search 等联网工具或 curl（必须带 -m 超时）；只读不写，不向外部服务提交、发布或上传内容，不发送密钥或用户信息。",
+		"- 查文档或网页信息时，先用你实际可用的联网工具（如 web_search、web_fetch、search_web，或 mcp__magpie_search__ 开头的工具）；没有能抓取网页正文的工具时再用 curl（必须带 -m 超时）；只读不写，不向外部服务提交、发布或上传内容，不发送密钥或用户信息。",
 		"- 不执行 git commit、push、branch、stash、reset、checkout。",
 	)
 	if cfg.Interactive && !cfg.ReadOnly {

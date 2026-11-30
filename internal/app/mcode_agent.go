@@ -313,8 +313,7 @@ func mcodeEngineOptions(kind harness.Kind, cfg config.Config, secrets config.Sec
 			if endpoint, ok := magpieSearchEndpoint(ctx, kind, turn, current, store); ok {
 				duplicate := false
 				for _, server := range servers {
-					serverURL, _, _ := strings.Cut(server.URL, "?")
-					if server.Name == endpoint.Name || strings.TrimRight(serverURL, "/") == endpoint.URL {
+					if isSameMCPEndpoint(server.Name, server.URL, endpoint) {
 						duplicate = true
 						break
 					}
@@ -350,6 +349,10 @@ func magpieSearchEndpoint(ctx context.Context, kind harness.Kind, turn harness.T
 			}
 		}
 	}
+	return magpieSearchEndpointForTarget(target)
+}
+
+func magpieSearchEndpointForTarget(target magpieinject.Target) (harness.MCPEndpoint, bool) {
 	if target.APIKey == "" {
 		return harness.MCPEndpoint{}, false
 	}
@@ -359,6 +362,43 @@ func magpieSearchEndpoint(ctx context.Context, kind harness.Kind, turn harness.T
 	}
 	u, _ := url.Parse(base)
 	return harness.MCPEndpoint{Name: "magpie_search", URL: u.Scheme + "://" + u.Host + "/mcp/magpie/web-search", Token: target.APIKey}, true
+}
+
+func isSameMCPEndpoint(name, rawURL string, target harness.MCPEndpoint) bool {
+	baseURL, _, _ := strings.Cut(rawURL, "?")
+	return name == target.Name || strings.TrimRight(baseURL, "/") == target.URL
+}
+
+// agyExternalMCP 包装 agy 的外部 MCP 解析函数，在未重复时追加 Magpie 的 magpie_search 端点。
+func agyExternalMCP(external func(workDir, threadID string) []harness.MCPEndpoint, cfg config.Config, secrets config.SecretStore) func(workDir, threadID string) []harness.MCPEndpoint {
+	return func(workDir, threadID string) []harness.MCPEndpoint {
+		var endpoints []harness.MCPEndpoint
+		if external != nil {
+			endpoints = external(workDir, threadID)
+		}
+		current := mcodeCurrentConfig(cfg, secrets)
+		store := mcodeCurrentSecrets(secrets)
+		var endpoint harness.MCPEndpoint
+		var ok bool
+		for _, target := range apisource.MagpieTargets(current, store) {
+			if target.APIKey == "" {
+				continue
+			}
+			endpoint, ok = magpieSearchEndpointForTarget(target)
+			break
+		}
+		if !ok {
+			return endpoints
+		}
+		for _, existing := range endpoints {
+			if isSameMCPEndpoint(existing.Name, existing.URL, endpoint) {
+				return endpoints
+			}
+		}
+		out := make([]harness.MCPEndpoint, len(endpoints), len(endpoints)+1)
+		copy(out, endpoints)
+		return append(out, endpoint)
+	}
 }
 
 // buildMcodeHarness 构造内置 mcode agent harness。
