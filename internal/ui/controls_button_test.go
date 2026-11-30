@@ -177,3 +177,33 @@ func TestButtonDisabledTooltip(t *testing.T) {
 		t.Fatal("禁用按钮触发了点击")
 	}
 }
+
+func TestButtonForegroundMuted(t *testing.T) {
+	primary := ui.Color{R: 255, G: 255, B: 255, A: 255}
+	secondary := ui.Color{R: 160, G: 160, B: 160, A: 255}
+	tertiary := ui.Color{R: 100, G: 100, B: 100, A: 255}
+	onAccent := ui.Color{R: 250, G: 250, B: 255, A: 255}
+	danger := ui.Color{R: 240, G: 80, B: 80, A: 255}
+
+	tests := []struct {
+		name     string
+		variant  ButtonVariant
+		muted    bool
+		disabled bool
+		want     ui.Color
+	}{
+		{name: "ghost muted", variant: ButtonGhost, muted: true, want: secondary},
+		{name: "ghost normal", variant: ButtonGhost, muted: false, want: primary},
+		{name: "muted disabled", variant: ButtonGhost, muted: true, disabled: true, want: tertiary},
+		{name: "primary muted", variant: ButtonPrimary, muted: true, want: onAccent},
+		{name: "danger muted", variant: ButtonDanger, muted: true, want: danger},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := buttonForeground(tc.variant, tc.muted, tc.disabled, primary, secondary, tertiary, onAccent, danger)
+			if got != tc.want {
+				t.Errorf("buttonForeground(%v, %v, %v) = %v, want %v", tc.variant, tc.muted, tc.disabled, got, tc.want)
+			}
+		})
+	}
+}

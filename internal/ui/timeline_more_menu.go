@@ -15,6 +15,7 @@ func renderMessageMoreButton(c *ui.Context, s *chatState, m Message) {
 		Tooltip: "更多",
 		Variant: ButtonGhost,
 		Size:    ControlSM,
+		Muted:   true,
 	})
 	btn.Menu(messageContextMenu(c, s, m))
 }

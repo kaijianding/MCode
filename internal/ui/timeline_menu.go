@@ -561,6 +561,7 @@ func renderSendToParentButton(c *ui.Context, s *chatState, m Message, leadID str
 		Tooltip: "发送回父会话",
 		Variant: ButtonGhost,
 		Size:    ControlSM,
+		Muted:   true,
 		OnClick: func() {
 			s.sendToParentThread(leadID, m)
 		},
@@ -582,6 +583,7 @@ func renderEditMessageButton(c *ui.Context, s *chatState, m Message) {
 		Tooltip: "修改这条提问",
 		Variant: ButtonGhost,
 		Size:    ControlSM,
+		Muted:   true,
 		OnClick: func() {
 			startInlineEdit(s, m)
 		},
@@ -611,6 +613,7 @@ func renderBranchActionButton(c *ui.Context, s *chatState, m Message) {
 		Tooltip: "从这条回复分支新会话",
 		Variant: ButtonGhost,
 		Size:    ControlSM,
+		Muted:   true,
 		OnClick: func() {
 			*open = true
 			s.invalidate()

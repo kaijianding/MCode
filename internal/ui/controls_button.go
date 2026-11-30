@@ -18,6 +18,7 @@ type ButtonOpts struct {
 	Label    string
 	Variant  ButtonVariant
 	Size     float32
+	Muted    bool // 前景用次要文字色，用于消息操作栏这类淡色按钮
 	Disabled bool
 	Loading  bool
 	OnClick  func()
@@ -32,6 +33,7 @@ type IconButtonProps struct {
 	Label    string // 必填；为空时依次使用 Tooltip 和「按钮」。
 	Size     float32
 	Variant  ButtonVariant
+	Muted    bool // 前景用次要文字色，用于消息操作栏这类淡色按钮
 	Active   bool
 	Disabled bool
 	Loading  bool
@@ -142,6 +144,22 @@ func buttonBackground(variant ButtonVariant, active, windowActive bool, hover, p
 	return bg.Mix(buttonOverlay(bg, colors.overlayHover), hover).Mix(buttonOverlay(bg, colors.overlayPressed), press)
 }
 
+func buttonForeground(variant ButtonVariant, muted, disabled bool, primary, secondary, tertiary, onAccent, danger ui.Color) ui.Color {
+	if disabled {
+		return tertiary
+	}
+	switch variant {
+	case ButtonPrimary:
+		return onAccent
+	case ButtonDanger:
+		return danger
+	}
+	if muted {
+		return secondary
+	}
+	return primary
+}
+
 func Button(c *ui.Context, p ButtonOpts) ui.Element {
 	return renderButton(c, p, false, false)
 }
@@ -155,7 +173,7 @@ func IconButton(c *ui.Context, p IconButtonProps) ui.Element {
 	}
 	return renderButton(c, ButtonOpts{
 		Key: p.Key, Icon: p.Icon, Label: p.Label, Size: p.Size,
-		Variant: p.Variant, Disabled: p.Disabled, Loading: p.Loading,
+		Variant: p.Variant, Muted: p.Muted, Disabled: p.Disabled, Loading: p.Loading,
 		OnClick: p.OnClick, Tooltip: p.Tooltip,
 	}, true, p.Active)
 }
@@ -204,13 +222,11 @@ func renderButton(c *ui.Context, p ButtonOpts, iconOnly, active bool) ui.Element
 			b.OnClick(p.OnClick)
 		}
 
-		fg := ThemePrimaryText(c)
-		switch p.Variant {
-		case ButtonPrimary:
-			fg = ThemeOnAccent(c)
-		case ButtonDanger:
-			fg = ThemeDanger(c)
-		}
+		fg := buttonForeground(
+			p.Variant, p.Muted, p.Disabled,
+			ThemePrimaryText(c), ThemeSecondaryText(c), ThemeTertiaryText(c),
+			ThemeOnAccent(c), ThemeDanger(c),
+		)
 		hoverTarget, pressTarget := float32(0), float32(0)
 		if !disabled && b.Hovered() {
 			hoverTarget = 1
@@ -225,9 +241,6 @@ func renderButton(c *ui.Context, p ButtonOpts, iconOnly, active bool) ui.Element
 			tertiary: ThemeTertiaryText(c), overlaySelected: ThemeOverlaySelected(c),
 			overlayHover: ThemeOverlayHover(c), overlayPressed: ThemeOverlayPressed(c), danger: ThemeDanger(c),
 		})
-		if p.Disabled {
-			fg = ThemeTertiaryText(c)
-		}
 		b.Background(bg)
 		if p.Variant == ButtonSecondary {
 			b.Border(1, ThemeBorder(c))
