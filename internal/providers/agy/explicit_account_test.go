@@ -82,11 +82,7 @@ func TestExplicitAccount_PrintModeEnvAndNoFailover(t *testing.T) {
 				"acc-explicit": {"--gemini_dir=/mock/isolated/home/.gemini"},
 			},
 		}
-		h := New(Options{
-			Binary:  exe,
-			Channel: func() string { return ChannelPrintMode },
-			Router:  router,
-		})
+		h := newPrintModeTestHarness(exe, Options{Router: router})
 		turn := harness.Turn{
 			ThreadID: "th-1",
 			Account:  "acc-explicit",
@@ -113,11 +109,7 @@ func TestExplicitAccount_PrintModeEnvAndNoFailover(t *testing.T) {
 			allowSwitch:  true, // 非 strict 亲和性下，仍禁止显式账号自动换号
 			displayNames: map[string]string{"acc-locked": "锁定测试号"},
 		}
-		h := New(Options{
-			Binary:  exe,
-			Channel: func() string { return ChannelPrintMode },
-			Router:  router,
-		})
+		h := newPrintModeTestHarness(exe, Options{Router: router})
 		turn := harness.Turn{
 			ThreadID: "th-2",
 			Account:  "acc-locked",
@@ -143,11 +135,7 @@ func TestExplicitAccount_PrintModeEnvAndNoFailover(t *testing.T) {
 	t.Run("route_explicit_error_stops_immediately", func(t *testing.T) {
 		wantErr := errors.New("agy: 指定的账号「停用账号」已停用")
 		router := &explicitAccountTestRouter{explicitErr: wantErr}
-		h := New(Options{
-			Binary:  exe,
-			Channel: func() string { return ChannelPrintMode },
-			Router:  router,
-		})
+		h := newPrintModeTestHarness(exe, Options{Router: router})
 		err := h.Run(context.Background(), harness.Turn{
 			ThreadID: "th-3",
 			Account:  "acc-disabled",

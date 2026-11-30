@@ -16,31 +16,33 @@ import (
 )
 
 const (
-	ChannelAuto      = ""
 	ChannelACP       = "acp"
 	ChannelPrintMode = "printmode"
 	MinACPVersion    = "1.5.8"
 )
 
-// 个人账号包装 print mode 不受官方支持，检测失败时优先走 ACP。
-func selectChannel(setting, installedVersion string) string {
-	if setting == ChannelPrintMode {
-		return ChannelPrintMode
-	}
-	version := cliupdate.ParseVersion(installedVersion)
-	if version != "" && cliupdate.CompareVersions(version, MinACPVersion) < 0 {
-		return ChannelPrintMode
-	}
-	return ChannelACP
+// ACPSupported 判断已安装的 agy 版本是否支持 ACP；版本号为空或无法解析时按支持处理。
+func ACPSupported(installed string) bool {
+	v := cliupdate.ParseVersion(installed)
+	return v == "" || cliupdate.CompareVersions(v, MinACPVersion) >= 0
 }
 
-func (h *Harness) channel(ctx context.Context) string {
-	setting := ChannelAuto
-	if h.opts.Channel != nil {
-		setting = h.opts.Channel()
+// 个人账号包装 print mode 不受官方支持：支持 ACP 或检测失败时一律走 ACP；
+// 版本确定低于 1.5.8 时，只有用户确认过封号风险才走单次输出。
+func selectChannel(printModeConfirmed bool, installedVersion string) (string, error) {
+	if ACPSupported(installedVersion) {
+		return ChannelACP, nil
 	}
-	if setting == ChannelPrintMode {
-		return ChannelPrintMode
+	if printModeConfirmed {
+		return ChannelPrintMode, nil
+	}
+	return "", fmt.Errorf("agy %s 不支持 ACP（需要 1.5.8 以上）。请更新 agy，或在「设置 → 模型 → agy → 连接方式」确认风险后使用单次输出", cliupdate.ParseVersion(installedVersion))
+}
+
+func (h *Harness) channel(ctx context.Context) (string, error) {
+	confirmed := false
+	if h.opts.PrintModeConfirmed != nil {
+		confirmed = h.opts.PrintModeConfirmed()
 	}
 	bin := resolveBinary(h.opts.Binary)
 	if path, err := loginenv.LookPath(bin); err == nil {
@@ -64,7 +66,7 @@ func (h *Harness) channel(ctx context.Context) string {
 			h.versions[bin] = version
 		}
 	}
-	return selectChannel(setting, version)
+	return selectChannel(confirmed, version)
 }
 
 // ResetVersionCache 在 CLI 更新后清除版本缓存。

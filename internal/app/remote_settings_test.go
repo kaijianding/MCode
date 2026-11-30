@@ -588,23 +588,29 @@ func TestRemoteSettingsAgyChannel(t *testing.T) {
 	if err != nil {
 		t.Fatalf("读取失败: %v", err)
 	}
-	if got, ok := snapshot.Values[key]; !ok || string(got) != `""` {
+	if got, ok := snapshot.Values[key]; !ok || string(got) != `"acp"` {
 		t.Fatalf("默认通道快照 = %s, 存在 = %v", got, ok)
 	}
-	for _, value := range []string{"acp", "printmode", ""} {
-		written, err := svc.Set(context.Background(), remoteSettingsValues(t, map[string]any{key: value}))
-		if err != nil {
-			t.Fatalf("写入 %q 失败: %v", value, err)
-		}
-		if got := loadRemoteSettingsTestConfig(t, client.dataDir).Providers.Agy.AgyChannel; got != value {
-			t.Fatalf("通道 = %q, 期望 %q", got, value)
-		}
-		var got string
-		if err := json.Unmarshal(written.Values[key], &got); err != nil || got != value {
-			t.Fatalf("通道快照 = %s, 期望 %q", written.Values[key], value)
-		}
+	if err := config.Update(client.dataDir, func(cfg *config.Config) error {
+		cfg.Providers.Agy.AgyPrintModeConfirmed = true
+		return nil
+	}); err != nil {
+		t.Fatalf("更新配置失败: %v", err)
 	}
-	if _, err := svc.Set(context.Background(), remoteSettingsValues(t, map[string]any{key: "invalid"})); err == nil {
-		t.Fatal("非法通道应报错")
+	snapshot, err = svc.Get(context.Background())
+	if err != nil {
+		t.Fatalf("读取失败: %v", err)
+	}
+	if got, ok := snapshot.Values[key]; !ok || string(got) != `"printmode"` {
+		t.Fatalf("已确认时通道快照 = %s, 存在 = %v", got, ok)
+	}
+	for _, value := range []string{"acp", "printmode", "", "invalid"} {
+		_, err := svc.Set(context.Background(), remoteSettingsValues(t, map[string]any{key: value}))
+		if err == nil || !strings.Contains(err.Error(), "agy 单次输出的风险只能在桌面端确认") {
+			t.Fatalf("写入 %q 应报错，实际 err = %v", value, err)
+		}
+		if !loadRemoteSettingsTestConfig(t, client.dataDir).Providers.Agy.AgyPrintModeConfirmed {
+			t.Fatalf("写入 %q 不应修改配置", value)
+		}
 	}
 }

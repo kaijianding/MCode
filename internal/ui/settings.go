@@ -1921,6 +1921,7 @@ func renderSettingsWindow(c *ui.Context, st *SettingsState) {
 	}
 
 	renderSettingsResetConfirm(c, st)
+	renderAgyPrintModeConfirm(c, st)
 
 	// 跳转目标行如果本帧没被任何行消费（条件行、模板行未渲染），清掉它，
 	// 否则下一帧还会把用户拉回同一个位置。

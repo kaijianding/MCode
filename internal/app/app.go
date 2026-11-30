@@ -2321,12 +2321,12 @@ func registerExtraProviders(backend *remote.MemoryBackend, cfg config.Config, da
 		}
 
 		h := agy.New(agy.Options{
-			Channel:     agyChannelReader(dataDir),
-			Binary:      bin,
-			Router:      r,
-			ModelsEnv:   modelsEnv,
-			BuiltinMCP:  mcpInjection.Builtin,
-			ExternalMCP: mcpInjection.External,
+			PrintModeConfirmed: agyPrintModeConfirmedReader(dataDir),
+			Binary:             bin,
+			Router:             r,
+			ModelsEnv:          modelsEnv,
+			BuiltinMCP:         mcpInjection.Builtin,
+			ExternalMCP:        mcpInjection.External,
 		})
 		agyHarnessPtr.Store(h)
 		agyHarness = h
@@ -2523,13 +2523,13 @@ func derefDraftString(p *string) string {
 	return *p
 }
 
-func agyChannelReader(dataDir string) func() string {
+func agyPrintModeConfirmedReader(dataDir string) func() bool {
 	client := &Client{dataDir: dataDir}
-	return func() string {
+	return func() bool {
 		cfg, ok := client.loadConfig()
 		if !ok {
-			return ""
+			return false
 		}
-		return cfg.Providers.Agy.AgyChannel
+		return cfg.Providers.Agy.AgyPrintModeConfirmed
 	}
 }

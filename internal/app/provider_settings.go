@@ -111,7 +111,7 @@ func buildProviderSetting(cfg config.Config, secrets config.SecretStore, spec pr
 	case "agy":
 		s.Enabled = cfg.Providers.Agy.Enabled
 		s.Bin = cfg.Providers.Agy.Bin
-		s.AgyChannel = cfg.Providers.Agy.AgyChannel
+		s.AgyPrintModeConfirmed = cfg.Providers.Agy.AgyPrintModeConfirmed
 	case "copilot":
 		s.Enabled = cfg.Providers.Copilot.Enabled
 		s.Bin = cfg.Providers.Copilot.Bin
@@ -165,7 +165,7 @@ func buildProviderSetting(cfg config.Config, secrets config.SecretStore, spec pr
 func applyProviderSetting(cfg *config.Config, id string, s mcodeui.ProviderSetting) {
 	switch id {
 	case "agy":
-		cfg.Providers.Agy.AgyChannel = s.AgyChannel
+		cfg.Providers.Agy.AgyPrintModeConfirmed = s.AgyPrintModeConfirmed
 	case "copilot":
 		cfg.Providers.Copilot.Enabled = s.Enabled
 		cfg.Providers.Copilot.Bin = strings.TrimSpace(s.Bin)

@@ -130,7 +130,7 @@ func settingsSnapshotFromConfig(cfg config.Config) (wire.SettingsSnapshot, error
 		remote.SettingsKeyGitAutoFetch:                       cfg.SourceControl.AutoFetchEnabled(),
 		remote.SettingsKeyModelsProvider:                     cfg.Models.Provider,
 		remote.SettingsKeyPermissionsMode:                    cfg.Permissions.Mode,
-		remote.SettingsKeyProvidersAgyChannel:                cfg.Providers.Agy.AgyChannel,
+		remote.SettingsKeyProvidersAgyChannel:                agyChannelSnapshotValue(cfg.Providers.Agy.AgyPrintModeConfirmed),
 		remote.SettingsKeySessionAutoCollapseReasoning:       cfg.Session.AutoCollapseReasoningEnabled(),
 		remote.SettingsKeySessionPinSentMessage:              cfg.Session.PinSentMessageEnabled(),
 		remote.SettingsKeySessionInsertIntoRunningTurn:       cfg.Session.InsertIntoRunningTurn,
@@ -191,6 +191,14 @@ func settingsSnapshotFromConfig(cfg config.Config) (wire.SettingsSnapshot, error
 	}, nil
 }
 
+// agyChannelSnapshotValue 把桌面端确认状态映射为远程设置快照里的只读通道名。
+func agyChannelSnapshotValue(confirmed bool) string {
+	if confirmed {
+		return "printmode"
+	}
+	return "acp"
+}
+
 // orchestrationWorkspaceMode 返回生效的工作空间模式：空串按 worktree 处理，与桌面选择器的默认值一致。
 func orchestrationWorkspaceMode(mode string) string {
 	if mode == "" {
@@ -248,15 +256,7 @@ func applySettingsValue(cfg *config.Config, key string, raw json.RawMessage) err
 		return nil
 
 	case remote.SettingsKeyProvidersAgyChannel:
-		value, err := decodeSettingsString(key, raw)
-		if err != nil {
-			return err
-		}
-		if value != "" && value != "acp" && value != "printmode" {
-			return settingsValueError(key, "可选空字符串、acp、printmode，收到 "+strconv.Quote(value))
-		}
-		cfg.Providers.Agy.AgyChannel = value
-		return nil
+		return settingsValueError(key, "agy 单次输出的风险只能在桌面端确认")
 
 	case remote.SettingsKeySessionAutoCollapseReasoning:
 		value, err := decodeSettingsBool(key, raw)

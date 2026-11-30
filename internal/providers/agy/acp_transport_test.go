@@ -17,21 +17,65 @@ import (
 
 	"mcode/internal/harness"
 	"mcode/internal/providers/acp"
+	"mcode/internal/providers/loginenv"
 	"mcode/internal/providers/multiaccount"
 )
 
+func TestAgyACPSupported(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		version string
+		want    bool
+	}{
+		{"1.5.7", false},
+		{"agy 1.4.9", false},
+		{"1.5.0", false},
+		{"1.5.8", true},
+		{"1.6.0", true},
+		{"v1.5.8-beta", true},
+		{"1.10.0", true},
+		{"", true},
+		{"unknown", true},
+	} {
+		if got := ACPSupported(tc.version); got != tc.want {
+			t.Errorf("ACPSupported(%q) = %v, want %v", tc.version, got, tc.want)
+		}
+	}
+}
+
 func TestAgyChannelSelect(t *testing.T) {
 	t.Parallel()
-	for _, tc := range []struct{ setting, version, want string }{
-		{ChannelAuto, "1.5.7", ChannelPrintMode}, {ChannelAuto, "1.5.8", ChannelACP}, {ChannelAuto, "1.6.0", ChannelACP},
-		{ChannelAuto, "", ChannelACP}, {ChannelAuto, "unknown", ChannelACP},
-		{ChannelACP, "1.5.7", ChannelPrintMode}, {ChannelACP, "", ChannelACP}, {ChannelACP, "invalid", ChannelACP},
-		{ChannelACP, "v1.5.8-beta", ChannelACP}, {ChannelACP, "1.10.0", ChannelACP},
-		{ChannelPrintMode, "1.5.8", ChannelPrintMode}, {ChannelPrintMode, "", ChannelPrintMode},
-		{"other", "1.5.8", ChannelACP}, {"other", "", ChannelACP}, {"other", "1.5.7", ChannelPrintMode},
+	for _, tc := range []struct {
+		confirmed bool
+		version   string
+		want      string
+		wantErr   bool
+	}{
+		{true, "1.5.8", ChannelACP, false},
+		{true, "1.6.0", ChannelACP, false},
+		{false, "1.5.8", ChannelACP, false},
+		{false, "", ChannelACP, false},
+		{true, "", ChannelACP, false},
+		{false, "unknown", ChannelACP, false},
+		{false, "1.5.0", "", true},
+		{false, "agy 1.4.9", "", true},
+		{true, "1.5.0", ChannelPrintMode, false},
+		{true, "1.5.7", ChannelPrintMode, false},
+		{true, "v1.5.8-beta", ChannelACP, false},
 	} {
-		t.Run(tc.setting+"/"+tc.version, func(t *testing.T) {
-			if got := selectChannel(tc.setting, tc.version); got != tc.want {
+		name := fmt.Sprintf("confirmed=%v/%s", tc.confirmed, tc.version)
+		t.Run(name, func(t *testing.T) {
+			got, err := selectChannel(tc.confirmed, tc.version)
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("selectChannel(%v, %q) err = %v, wantErr=%v", tc.confirmed, tc.version, err, tc.wantErr)
+			}
+			if tc.wantErr {
+				if !strings.Contains(err.Error(), "不支持 ACP") {
+					t.Fatalf("unexpected error: %v", err)
+				}
+				return
+			}
+			if got != tc.want {
 				t.Fatalf("got %s, want %s", got, tc.want)
 			}
 		})
@@ -40,8 +84,46 @@ func TestAgyChannelSelect(t *testing.T) {
 
 func TestAgyChannelUnknownVersionPrefersACP(t *testing.T) {
 	t.Parallel()
-	if got := selectChannel(ChannelAuto, ""); got != ChannelACP {
-		t.Fatalf("got %s, want %s", got, ChannelACP)
+	got, err := selectChannel(false, "")
+	if err != nil || got != ChannelACP {
+		t.Fatalf("got (%s, %v), want (%s, nil)", got, err, ChannelACP)
+	}
+}
+
+func TestAgyPrintModeRequiresConfirm(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatalf("os.Executable: %v", err)
+	}
+	recordFile := filepath.Join(t.TempDir(), "record.json")
+	t.Setenv(fakeAgyEnv, "require_confirm")
+	t.Setenv("MCODE_TEST_AGY_RECORD_FILE", recordFile)
+
+	h := New(Options{Binary: exe})
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	err = h.Run(ctx, harness.Turn{Prompt: "hello", Mode: harness.ModeSupervised}, nil)
+	if err == nil || !strings.Contains(err.Error(), "不支持 ACP") {
+		t.Fatalf("Run err = %v, want 不支持 ACP", err)
+	}
+
+	data, err := os.ReadFile(recordFile)
+	if err != nil {
+		t.Fatalf("read record file: %v", err)
+	}
+	var records []fakeInvocationRecord
+	if err := json.Unmarshal(data, &records); err != nil {
+		t.Fatalf("unmarshal records: %v", err)
+	}
+	if len(records) != 1 || !reflect.DeepEqual(records[0].Args, []string{"--version"}) {
+		t.Fatalf("expected only --version probe, got %+v", records)
+	}
+	for _, rec := range records {
+		for _, arg := range rec.Args {
+			if arg == "stream-json" {
+				t.Fatalf("unexpected stream-json invocation: %+v", records)
+			}
+		}
 	}
 }
 
@@ -290,7 +372,7 @@ func TestAgyACPVersionCache(t *testing.T) {
 	if err := os.WriteFile(bin, []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
-	h := New(Options{Binary: bin})
+	h := New(Options{Binary: bin, PrintModeConfirmed: func() bool { return true }})
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	var wg sync.WaitGroup
@@ -298,8 +380,8 @@ func TestAgyACPVersionCache(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if got := h.channel(ctx); got != ChannelACP {
-				t.Errorf("channel = %s", got)
+			if got, err := h.channel(ctx); err != nil || got != ChannelACP {
+				t.Errorf("channel = (%s, %v)", got, err)
 			}
 		}()
 	}
@@ -315,8 +397,8 @@ func TestAgyACPVersionCache(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.ResetVersionCache()
-	if got := h.channel(ctx); got != ChannelPrintMode {
-		t.Fatalf("after reset = %s", got)
+	if got, err := h.channel(ctx); err != nil || got != ChannelPrintMode {
+		t.Fatalf("after reset = (%s, %v)", got, err)
 	}
 	data, err = os.ReadFile(count)
 	if err != nil {
@@ -602,7 +684,14 @@ func TestAgyThreadAffinityKey(t *testing.T) {
 						turn.Env = []string{fakeAgyEnv + "=acp_transport"}
 						err = h.runACP(ctx, turn, nil)
 					} else {
-						h.opts.Channel = func() string { return ChannelPrintMode }
+						bin := resolveBinary(h.opts.Binary)
+						if path, lookupErr := loginenv.LookPath(bin); lookupErr == nil {
+							bin = path
+						}
+						h.versionMu.Lock()
+						h.versions = map[string]string{bin: "1.5.0"}
+						h.versionMu.Unlock()
+						h.opts.PrintModeConfirmed = func() bool { return true }
 						turn.Env = []string{fakeAgyEnv + "=normal"}
 						err = h.Run(ctx, turn, nil)
 					}

@@ -101,8 +101,13 @@ func TestAgyRunNoSynthesizedPlanApproval(t *testing.T) {
 			dir := t.TempDir()
 			planPath := filepath.Join(dir, "implementation_plan.md")
 			recordPath := filepath.Join(dir, "records.json")
-			h := New(Options{Binary: exe, Channel: func() string { return tc.channel }})
-			h.versions = map[string]string{exe: MinACPVersion}
+			var h *Harness
+			if tc.channel == ChannelPrintMode {
+				h = newPrintModeTestHarness(exe, Options{})
+			} else {
+				h = New(Options{Binary: exe})
+				h.versions = map[string]string{exe: MinACPVersion}
+			}
 			t.Cleanup(func() { _ = h.Close() })
 			turn := harness.Turn{
 				ThreadID:        "agy-plan",
@@ -231,12 +236,15 @@ func TestAgyPlanArtifact(t *testing.T) {
 			if err := os.WriteFile(imagePath, []byte("image fixture"), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			channel, fakeMode := ChannelACP, "acp_transport"
+			fakeMode := "acp_transport"
+			var h *Harness
 			if tc.printMode {
-				channel, fakeMode = ChannelPrintMode, "plan_approval"
+				fakeMode = "plan_approval"
+				h = newPrintModeTestHarness(exe, Options{})
+			} else {
+				h = New(Options{Binary: exe})
+				h.versions = map[string]string{exe: MinACPVersion}
 			}
-			h := New(Options{Binary: exe, Channel: func() string { return channel }})
-			h.versions = map[string]string{exe: MinACPVersion}
 			t.Cleanup(func() { _ = h.Close() })
 			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 			defer cancel()

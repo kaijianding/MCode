@@ -1,20 +1,10 @@
 package mcodeui
 
-import "testing"
+import (
+	"testing"
 
-func TestAgyChannelNeedsUpdate(t *testing.T) {
-	for _, tc := range []struct {
-		setting, version string
-		want             bool
-	}{
-		{"", "1.5.7", true}, {"acp", "agy 1.4.9", true}, {"printmode", "1.5.7", false},
-		{"", "1.5.8", false}, {"acp", "1.6.0", false}, {"acp", "", false}, {"acp", "unknown", false},
-	} {
-		if got := agyChannelNeedsUpdate(tc.setting, tc.version); got != tc.want {
-			t.Errorf("setting %q version %q: got %v", tc.setting, tc.version, got)
-		}
-	}
-}
+	"github.com/egoist/mygo/ui"
+)
 
 func TestAgyChannelSearchIndex(t *testing.T) {
 	for query, id := range map[string]string{"PrintMode": "row-agy-channel", "需要 1.5.8 以上": "row-agy-channel-update"} {
@@ -41,4 +31,46 @@ func TestAgyProviderSheetHasChannelSection(t *testing.T) {
 		}
 	}
 	t.Fatal("缺少通道节")
+}
+
+func TestAgyChannelRowRendersConfirmOnlyWhenUnsupported(t *testing.T) {
+	fake := NewFakeClient()
+	fake.providerSettings = []ProviderSetting{{ID: "agy", Name: "agy", Kind: "cli", Enabled: true}}
+	st := NewSettingsState(settingsTestDir(t), nil, newChatState(fake))
+	st.mu.Lock()
+	st.providerRows.loaded = true
+	st.providerRows.settings = map[string]ProviderSetting{
+		"agy": {ID: "agy", Name: "agy", Kind: "cli", Enabled: true},
+	}
+	st.providerRows.versions = map[string]ProviderVersionInfo{
+		"agy": {Provider: "agy", Installed: "1.5.0"},
+	}
+	st.mu.Unlock()
+
+	tt := ui.NewTester(func(c *ui.Context) {
+		renderAgyChannelRow(c, st, false)
+		renderAgyPrintModeConfirm(c, st)
+	}, 900, 600)
+	tt.Frame()
+	if !tt.HasText("使用单次输出") || !tt.HasText("需要 1.5.8 以上") {
+		t.Fatalf("1.5.0 未确认应显示「使用单次输出」与更新行：%v", tt.Texts())
+	}
+
+	clickWhenSettled(t, tt, "使用单次输出")
+	waitFor(t, tt, func() bool {
+		return tt.HasText("使用单次输出？") && tt.HasText("我了解风险，继续使用")
+	})
+	clickWhenSettled(t, tt, "我了解风险，继续使用")
+	waitFor(t, tt, func() bool { return tt.HasText("单次输出") && tt.HasText("撤销") })
+	if tt.HasText("使用单次输出") {
+		t.Fatalf("已确认后不应再显示「使用单次输出」：%v", tt.Texts())
+	}
+
+	st.mu.Lock()
+	st.providerRows.versions["agy"] = ProviderVersionInfo{Provider: "agy", Installed: "1.6.0"}
+	st.mu.Unlock()
+	tt.Frame()
+	if !tt.HasText("ACP") || tt.HasText("使用单次输出") || tt.HasText("需要 1.5.8 以上") {
+		t.Fatalf("1.6.0 支持 ACP 时只应显示 ACP：%v", tt.Texts())
+	}
 }

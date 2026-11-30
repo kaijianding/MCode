@@ -113,9 +113,9 @@ func explicitAccountRateLimitError(router Router, accountID string, resetAt time
 }
 
 type Options struct {
-	Channel func() string
-	Binary  string
-	Router  Router
+	PrintModeConfirmed func() bool
+	Binary             string
+	Router             Router
 	// ModelsEnv 返回模型目录查询所需的账号环境，不触发会话路由。
 	ModelsEnv func() (env []string, args []string, err error)
 	// BuiltinMCP 是本轮要注入的内置 MCP 端点（mcode），未配置时为空。
@@ -627,7 +627,14 @@ func planArtifactContent(input json.RawMessage) (string, bool) {
 }
 
 func (h *Harness) runRound(ctx context.Context, turn harness.Turn, emit func(harness.Event)) error {
-	if turn.Attach || h.acp.HasResidentProcess(turn.ThreadID) || h.channel(ctx) == ChannelACP {
+	if turn.Attach || h.acp.HasResidentProcess(turn.ThreadID) {
+		return h.runACP(ctx, turn, emit)
+	}
+	ch, err := h.channel(ctx)
+	if err != nil {
+		return err
+	}
+	if ch == ChannelACP {
 		return h.runACP(ctx, turn, emit)
 	}
 	bin := h.opts.Binary

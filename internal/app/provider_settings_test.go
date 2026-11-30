@@ -556,43 +556,53 @@ func TestRegisterExtraProviders_McodeAlias(t *testing.T) {
 	}
 }
 
-func TestAgyChannelSettingRoundTrip(t *testing.T) {
+func TestAgyPrintModeSettingRoundTrip(t *testing.T) {
 	spec, ok := providerSettingSpecByID("agy")
 	if !ok {
 		t.Fatal("agy spec missing")
 	}
-	for _, channel := range []string{"acp", "printmode", ""} {
+	for _, confirmed := range []bool{true, false} {
 		cfg := config.Config{}
 		cfg.Providers.Agy.Enabled = true
 		cfg.Providers.Agy.Bin = "agy-custom"
-		applyProviderSetting(&cfg, "agy", mcodeui.ProviderSetting{AgyChannel: channel})
+		applyProviderSetting(&cfg, "agy", mcodeui.ProviderSetting{AgyPrintModeConfirmed: confirmed})
 		got := buildProviderSetting(cfg, nil, spec)
-		if got.AgyChannel != channel || !got.Enabled || got.Bin != "agy-custom" {
+		if got.AgyPrintModeConfirmed != confirmed || !got.Enabled || got.Bin != "agy-custom" {
 			t.Fatalf("setting = %+v", got)
 		}
 	}
 }
 
-func TestAgyChannelReaderUsesCurrentConfig(t *testing.T) {
+func TestAgyPrintModeConfirmedReaderUsesCurrentConfig(t *testing.T) {
 	dir := t.TempDir()
-	read := agyChannelReader(dir)
-	for _, channel := range []string{"acp", "printmode", ""} {
-		if err := config.Update(dir, func(cfg *config.Config) error { cfg.Providers.Agy.AgyChannel = channel; return nil }); err != nil {
+	read := agyPrintModeConfirmedReader(dir)
+	for _, confirmed := range []bool{true, false} {
+		if err := config.Update(dir, func(cfg *config.Config) error { cfg.Providers.Agy.AgyPrintModeConfirmed = confirmed; return nil }); err != nil {
 			t.Fatal(err)
 		}
-		if got := read(); got != channel {
-			t.Fatalf("got %q, want %q", got, channel)
+		if got := read(); got != confirmed {
+			t.Fatalf("got %v, want %v", got, confirmed)
 		}
 	}
 }
 
-func TestAgyChannelReaderConfigFailure(t *testing.T) {
+func TestAgyPrintModeConfirmedReaderConfigFailure(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "not-a-directory")
 	if err := os.WriteFile(file, []byte("x"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if got := agyChannelReader(file)(); got != "" {
-		t.Fatalf("got %q, want automatic channel", got)
+	if got := agyPrintModeConfirmedReader(file)(); got {
+		t.Fatalf("got %v, want false", got)
+	}
+}
+
+func TestAgyPrintModeLegacyChannelIgnored(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(`{"providers":{"agy":{"agyChannel":"printmode"}}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got := agyPrintModeConfirmedReader(dir)(); got {
+		t.Fatal("旧配置 agyChannel=printmode 不应视为已确认单次输出风险")
 	}
 }
 
@@ -604,7 +614,7 @@ type agyCacheResetHarness struct {
 func (*agyCacheResetHarness) Kind() harness.Kind   { return harness.Kind("agy") }
 func (h *agyCacheResetHarness) ResetVersionCache() { h.resets++ }
 
-func TestAgyChannelUpdateResetsVersionCache(t *testing.T) {
+func TestAgyPrintModeUpdateResetsVersionCache(t *testing.T) {
 	backend := remote.NewMemoryBackend(nil)
 	h := &agyCacheResetHarness{}
 	backend.RegisterHarness(h)

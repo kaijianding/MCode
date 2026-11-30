@@ -15,9 +15,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/fsutil"
-	"mcode/internal/providers/agy"
 	"mcode/internal/providers/agy/accounts"
-	"mcode/internal/providers/cliupdate"
 )
 
 type providerListEntry struct {
@@ -61,6 +59,9 @@ type providerRowsState struct {
 
 	// showUninstalled 表示「未安装」分组是否展开；默认折叠成一行，搜索时强制展开。
 	showUninstalled bool
+
+	// agyPrintModeConfirmOpen 控制低版本 agy 启用单次输出的风险确认弹窗。
+	agyPrintModeConfirmOpen bool
 }
 
 // providerLoginStateReader 是 Provider 登录态的可选能力：Client 接口不强制要求，
@@ -2257,48 +2258,4 @@ func renderNativeProviderBinInput(c *ui.Context, st *SettingsState, bin, key, la
 			st.flushTextSave(true)
 		},
 	})
-}
-
-func agyChannelNeedsUpdate(setting, installed string) bool {
-	if setting != agy.ChannelAuto && setting != agy.ChannelACP {
-		return false
-	}
-	version := cliupdate.ParseVersion(installed)
-	return version != "" && cliupdate.CompareVersions(version, agy.MinACPVersion) < 0
-}
-
-func renderAgyChannelRow(c *ui.Context, st *SettingsState, locked bool) {
-	st.mu.Lock()
-	setting := st.providerRows.settings["agy"]
-	_, loaded := st.providerRows.settings["agy"]
-	saving := st.providerRows.saving["agy"]
-	version := st.providerRows.versions["agy"].Installed
-	saveErr := st.providerRows.saveErr["agy"]
-	st.mu.Unlock()
-	values := []string{agy.ChannelAuto, agy.ChannelACP, agy.ChannelPrintMode}
-	selected := 0
-	for i, value := range values {
-		if setting.AgyChannel == value {
-			selected = i
-		}
-	}
-	disabled := locked || saving || !loaded
-	renderSettingRow(c, "row-agy-channel", "连接方式", func() {
-		Segmented(c, "agy-channel", &selected, []Segment{{Label: "自动", Disabled: disabled}, {Label: "ACP", Disabled: disabled}, {Label: "单次输出", Disabled: disabled}}, func(i int) {
-			saveProviderRowSetting(st, "agy", func(s *ProviderSetting) { s.AgyChannel = values[i] })
-		})
-	})
-	if agyChannelNeedsUpdate(setting.AgyChannel, version) {
-		renderSettingRow(c, "row-agy-channel-update", "需要 1.5.8 以上", func() {
-			_, available := providerTerminalCommand(st, "agy", "update")
-			btn := ui.ButtonBase(c.Key("btn-agy-channel-update")).Label("更新").Disabled(!available).Radius(RadiusSM).Padding(settingsPillPadX, Space4).Background(ThemeHover(c))
-			if btn.Clicked() && available {
-				launchProviderTerminalAction(st, "agy", "update")
-			}
-			btn.Children(func() { ui.Text(c, "更新").FontSize(uiFont(TypeBody)).TextColor(ThemeAccent(c)) })
-		})
-	}
-	if saveErr != "" {
-		ui.Text(c, saveErr).FontSize(uiFont(TypeFootnote)).TextColor(ThemeDanger(c))
-	}
 }
