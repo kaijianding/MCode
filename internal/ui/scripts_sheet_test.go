@@ -355,3 +355,148 @@ func TestScriptsSheetOpenThreadFlowUnchanged(t *testing.T) {
 		t.Fatalf("主窗口切换会话后应关闭弹窗: open=%v inSettings=%v", open, inSettings)
 	}
 }
+
+func TestScriptsSheetAccordionAndReorder(t *testing.T) {
+	testenv.TempHome(t)
+	setAppReduceMotion(t, false)
+	client := newScriptsSheetRecordingClient()
+	if err := client.FakeClient.SetProjectScripts(context.Background(), "t-proj", []ProjectScript{
+		{ID: "s1", Name: "lint", Command: "go vet ./...", RunOnWorktreeCreate: true},
+		{ID: "s2", Name: "test", Command: "go test ./..."},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s := newChatState(client)
+	t.Cleanup(s.close)
+	t.Cleanup(func() { modalDragReset(modalDragScriptsSheet) })
+
+	s.mu.Lock()
+	s.threadsByProj = map[string][]Thread{
+		"p1": {{ID: "t-proj", ProjectID: "p1", UpdatedAt: time.Now()}},
+	}
+	s.mu.Unlock()
+
+	if !openScriptsSheetForProject(s, "p1") {
+		t.Fatal("应打开项目脚本弹窗")
+	}
+	st := getScriptsSheetState(s)
+	gitPaneWait(t, func() bool {
+		st.mu.Lock()
+		defer st.mu.Unlock()
+		return !st.loading && len(st.rows) == 2
+	})
+
+	tt := ui.NewTester(func(c *ui.Context) { renderSettingsScriptsSheet(c, s) }, 1000, 800)
+	tt.Advance(DurSlow + 100*time.Millisecond)
+	tt.Frame()
+
+	if !tt.HasText("lint") || !tt.HasText("go vet ./...") || !tt.HasText("test") || !tt.HasText("go test ./...") {
+		t.Fatalf("收起态应显示脚本名称和命令: %v", tt.Texts())
+	}
+	if tt.HasText("新建 worktree 时运行") {
+		t.Fatalf("默认应为收起态，不应展开编辑区: %v", tt.Texts())
+	}
+
+	// 点击第一行展开编辑。
+	if err := tt.Click("lint"); err != nil {
+		t.Fatalf("点击第一行失败: %v", err)
+	}
+	tt.Frame()
+	if !tt.HasText("新建 worktree 时运行") || !tt.HasText("脚本名称") {
+		t.Fatalf("点击后应展开第一行编辑区: %v", tt.Texts())
+	}
+	tt.Advance(DurBase + 100*time.Millisecond)
+	tt.Frame()
+	if tt.FramePending() {
+		t.Fatal("展开动画结束后不应继续请求下一帧")
+	}
+
+	// 点击第二行，同一时间只展开一行（等待旧行收起过渡完成）。
+	if err := tt.Click("test"); err != nil {
+		t.Fatalf("点击第二行失败: %v", err)
+	}
+	st.mu.Lock()
+	gotExpanded := st.expandedLocalID
+	wantExpanded := st.rows[1].localID
+	st.mu.Unlock()
+	if gotExpanded != wantExpanded {
+		t.Fatalf("手风琴状态应切到第二行 %q，实际 %q", wantExpanded, gotExpanded)
+	}
+	tt.Advance(DurBase + 100*time.Millisecond)
+	tt.Frame()
+	if tt.FramePending() {
+		t.Fatal("切换展开行动画结束后不应继续请求下一帧")
+	}
+	if got := countExactText(tt.Texts(), "新建 worktree 时运行"); got != 1 {
+		t.Fatalf("手风琴同一时间应只展开一行，实际开关数量=%d", got)
+	}
+
+	// 拖动第一行把手上第二行，验证顺序改变。
+	from, ok := tt.Find("拖动排序 lint")
+	if !ok {
+		t.Fatalf("找不到第一行拖动把手: %v", tt.Texts())
+	}
+	to, ok := tt.Find("拖动排序 test")
+	if !ok {
+		t.Fatalf("找不到第二行拖动把手: %v", tt.Texts())
+	}
+	fx, fy := from.X+from.W/2, from.Y+from.H/2
+	tx, ty := to.X+to.W/2, to.Y+to.H/2
+	tt.Press(fx, fy)
+	for step := 1; step <= 4; step++ {
+		frac := float32(step) / 4
+		tt.Move(fx+(tx-fx)*frac, fy+(ty-fy)*frac)
+	}
+	tt.Release(tx, ty)
+	tt.Frame()
+
+	st.mu.Lock()
+	var order []string
+	for _, r := range st.rows {
+		order = append(order, r.name)
+	}
+	st.mu.Unlock()
+	if !slices.Equal(order, []string{"test", "lint"}) {
+		t.Fatalf("拖动后顺序应变为 [test lint]，实际 %v", order)
+	}
+
+	// 点击添加脚本，应新增一行、自动展开并聚焦名称输入框。
+	if err := tt.Click("添加脚本"); err != nil {
+		t.Fatalf("点击添加脚本失败: %v", err)
+	}
+	tt.Frame()
+	if !tt.HasText("新建脚本") {
+		t.Fatalf("添加后应显示新建脚本行: %v", tt.Texts())
+	}
+	if !tt.Focused("脚本名称") {
+		t.Fatal("添加脚本后应自动聚焦名称输入框")
+	}
+	tt.Advance(DurSlow + 100*time.Millisecond)
+	tt.Frame()
+	if tt.FramePending() {
+		t.Fatal("添加展开动画结束后不应继续请求下一帧")
+	}
+
+	if err := tt.Click("脚本命令"); err != nil {
+		t.Fatalf("点击脚本命令输入框失败: %v", err)
+	}
+	tt.Type("echo ok")
+	tt.Frame()
+
+	if err := tt.Click("保存脚本"); err != nil {
+		t.Fatalf("点击保存脚本失败: %v", err)
+	}
+	gitPaneWait(t, func() bool {
+		st.mu.Lock()
+		defer st.mu.Unlock()
+		return !st.saving && !st.open
+	})
+
+	saved, err := client.FakeClient.ProjectScripts(context.Background(), "t-proj")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(saved) != 3 || saved[0].Name != "test" || saved[1].Name != "lint" || saved[2].Name != "新建脚本" || saved[2].Command != "echo ok" {
+		t.Fatalf("拖动并添加后保存的脚本顺序或内容异常: %+v", saved)
+	}
+}

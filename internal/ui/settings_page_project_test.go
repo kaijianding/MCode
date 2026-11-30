@@ -98,7 +98,7 @@ func TestSettingsProjectPage_SwitchFlushesDraftAndLoadsTarget(t *testing.T) {
 	waitFor(t, tt, func() bool { return st.formatCommand == "gofmt -w ./..." && st.formatDirty })
 
 	// 在防抖窗口内直接切到 ProjectB，旧项目草稿必须立即写盘且 B 显示 B 的值。
-	if err := tt.Click("ProjectA"); err != nil {
+	if err := tt.Click("切换项目"); err != nil {
 		t.Fatalf("打开项目选择器失败: %v", err)
 	}
 	tt.Frame()
@@ -134,8 +134,8 @@ func TestSettingsProjectPage_NonAIModeDisablesReviewCheckAndJumpsToSwarm(t *test
 			tt := ui.NewTester(func(c *ui.Context) { renderSettingsDetail(c, st) }, 1000, 1600)
 			tt.Frame()
 
-			if !tt.HasText("去编排开启 AI 审查 →") {
-				t.Fatalf("%s 档应显示「去编排开启 AI 审查 →」按钮: %v", mode, tt.Texts())
+			if !tt.HasText("未开启") || !tt.HasText("去开启") {
+				t.Fatalf("%s 档应显示「未开启」标签与「去开启」按钮: %v", mode, tt.Texts())
 			}
 
 			// 审查检查命令输入框处于禁用态，尝试点击并输入不应改动状态。
@@ -146,8 +146,8 @@ func TestSettingsProjectPage_NonAIModeDisablesReviewCheckAndJumpsToSwarm(t *test
 				t.Fatalf("非 AI 审查档下输入框应禁用，实际写入了 %q", st.reviewCheckCommand)
 			}
 
-			if err := tt.Click("去编排开启 AI 审查 →"); err != nil {
-				t.Fatalf("点击「去编排开启 AI 审查 →」失败: %v", err)
+			if err := tt.Click("去开启"); err != nil {
+				t.Fatalf("点击「去开启」失败: %v", err)
 			}
 			tt.Frame()
 			if st.currentPage != "swarm" {
@@ -222,7 +222,7 @@ func TestSettingsProjectPage_SwitchAnimationSettles(t *testing.T) {
 		return ps.loaded && confReady
 	})
 
-	if err := tt.Click("ProjectA"); err != nil {
+	if err := tt.Click("切换项目"); err != nil {
 		t.Fatalf("打开项目选择器失败: %v", err)
 	}
 	tt.Frame()
@@ -415,7 +415,7 @@ func TestSettingsProjectPage_SwitchProjectAndToggleSkillWritesSelected(t *testin
 		return tt.HasText("skill-alpha")
 	})
 
-	if err := tt.Click("ProjectA"); err != nil {
+	if err := tt.Click("切换项目"); err != nil {
 		t.Fatalf("打开项目选择器失败: %v", err)
 	}
 	tt.Frame()
@@ -474,7 +474,7 @@ func TestSettingsProjectPage_ScriptsSectionAndSheet(t *testing.T) {
 
 		tt := ui.NewTester(func(c *ui.Context) { renderSettingsWindow(c, st) }, 1000, 1600)
 		waitFor(t, tt, func() bool {
-			return tt.HasText("项目脚本") && tt.HasText("编辑脚本…")
+			return tt.HasText("项目脚本") && tt.HasText("编辑脚本…") && tt.HasText("lint") && tt.HasText("go vet ./...")
 		})
 		if err := tt.Click("编辑脚本…"); err != nil {
 			t.Fatalf("点击编辑脚本失败: %v", err)
@@ -485,6 +485,47 @@ func TestSettingsProjectPage_ScriptsSectionAndSheet(t *testing.T) {
 		if got := countExactText(tt.Texts(), "保存脚本"); got != 1 {
 			t.Fatalf("脚本弹窗在设置窗口应只渲染一次，实际保存脚本按钮数量=%d", got)
 		}
+	})
+
+	t.Run("有会话但无脚本时显示空状态并在保存后刷新预览", func(t *testing.T) {
+		testenv.TempHome(t)
+		dataDir := settingsTestDir(t)
+		fc := NewFakeClient()
+		chat := newChatState(fc)
+		t.Cleanup(chat.close)
+		chat.projects = []Project{{ID: "proj-empty-sc", Name: "EmptyScriptsProj", Path: t.TempDir()}}
+		chat.threadsByProj = map[string][]Thread{
+			"proj-empty-sc": {{ID: "th-empty-sc", ProjectID: "proj-empty-sc", UpdatedAt: time.Now()}},
+		}
+		st := NewSettingsState(dataDir, nil, chat)
+		st.open = true
+		st.currentPage = "project"
+
+		tt := ui.NewTester(func(c *ui.Context) { renderSettingsWindow(c, st) }, 1000, 1600)
+		waitFor(t, tt, func() bool {
+			return tt.HasText("暂无项目脚本") && tt.HasText("编辑脚本…")
+		})
+		if err := tt.Click("编辑脚本…"); err != nil {
+			t.Fatalf("点击编辑脚本失败: %v", err)
+		}
+		waitFor(t, tt, func() bool {
+			return tt.HasText("添加脚本")
+		})
+		if err := tt.Click("添加脚本"); err != nil {
+			t.Fatalf("点击添加脚本失败: %v", err)
+		}
+		tt.Frame()
+		if err := tt.Click("脚本命令"); err != nil {
+			t.Fatalf("点击脚本命令输入框失败: %v", err)
+		}
+		tt.Type("make test")
+		tt.Frame()
+		if err := tt.Click("保存脚本"); err != nil {
+			t.Fatalf("点击保存脚本失败: %v", err)
+		}
+		waitFor(t, tt, func() bool {
+			return tt.HasText("新建脚本") && tt.HasText("make test")
+		})
 	})
 
 	t.Run("内联设置模式下只渲染一次", func(t *testing.T) {
@@ -523,4 +564,89 @@ func TestSettingsProjectPage_ScriptsSectionAndSheet(t *testing.T) {
 			t.Fatalf("内联设置模式下脚本弹窗应只渲染一次，实际保存脚本按钮数量=%d", got)
 		}
 	})
+}
+
+func TestSettingsProjectPageHeader(t *testing.T) {
+	testenv.TempHome(t)
+	setAppReduceMotion(t, false)
+	origSkills, origMCP := scanSkills, scanMCP
+	t.Cleanup(func() { scanSkills, scanMCP = origSkills, origMCP })
+	scanSkills = func(agentconf.Options) ([]agentconf.Skill, error) { return nil, nil }
+	scanMCP = func(agentconf.Options) ([]agentconf.MCPServer, error) { return nil, nil }
+
+	dataDir := settingsTestDir(t)
+	dirA := t.TempDir()
+	dirB := t.TempDir()
+
+	fc := NewFakeClient()
+	fc.SetMemorySpaces([]MemorySpace{{ID: "default", Name: "Default"}})
+	chat := newChatState(fc)
+	t.Cleanup(chat.close)
+	chat.projects = []Project{
+		{ID: "proj-a", Name: "AlphaProj", Path: dirA},
+		{ID: "proj-b", Name: "BetaProj", Path: dirB},
+	}
+	chat.selectedThreadID = "th-a"
+	chat.threads = []Thread{
+		{ID: "th-a", ProjectID: "proj-a", UpdatedAt: time.Now()},
+		{ID: "th-b", ProjectID: "proj-b", UpdatedAt: time.Now()},
+	}
+	hs := getChatHeaderState(chat)
+	chatHeaderMu.Lock()
+	hs.git["th-a"] = GitState{WorkDir: dirA, Branch: "feat/header"}
+	chatHeaderMu.Unlock()
+
+	st := NewSettingsState(dataDir, nil, chat)
+	st.open = true
+	st.currentPage = "project"
+
+	tt := ui.NewTester(func(c *ui.Context) { renderPageProject(c, st) }, 1000, 1600)
+	waitFor(t, tt, func() bool {
+		ps := getNowledgeSpacePageState(st)
+		st.mu.Lock()
+		confReady := st.agentConfLoaded && !st.agentConfLoading && st.agentConfProjectDir == dirA
+		st.mu.Unlock()
+		return ps.loaded && confReady
+	})
+
+	if !tt.HasText("AlphaProj") || !tt.HasText("feat/header") || !tt.HasText(dirA) {
+		t.Fatalf("信息头应显示项目名、缓存分支和路径，实际文本：%v", tt.Texts())
+	}
+
+	// 点「切换项目」打开浮层，推进时钟到浮层动画结束并断言不再重绘。
+	if err := tt.Click("切换项目"); err != nil {
+		t.Fatalf("点击切换项目失败: %v", err)
+	}
+	tt.Frame()
+	if !tt.HasText("BetaProj") || !tt.HasText(dirB) {
+		t.Fatalf("浮层应列出所有项目，实际文本：%v", tt.Texts())
+	}
+	tt.Advance(DurBase + 50*time.Millisecond)
+	tt.Frame()
+	if tt.FramePending() {
+		t.Fatal("浮层升起动画结束后不应继续请求下一帧")
+	}
+
+	// 点击浮层中的 BetaProj 切换项目，等待异步扫描和过渡动画完成。
+	if err := tt.Click("BetaProj"); err != nil {
+		t.Fatalf("点击浮层项目 BetaProj 失败: %v", err)
+	}
+	waitFor(t, tt, func() bool {
+		st.mu.Lock()
+		confReady := !st.agentConfLoading && st.agentConfProjectDir == dirB
+		st.mu.Unlock()
+		return st.currentProjectDir() == dirB && confReady
+	})
+	if !tt.HasText("BetaProj") || !tt.HasText(dirB) {
+		t.Fatalf("切换后信息头应显示 BetaProj 和路径，实际文本：%v", tt.Texts())
+	}
+	if tt.HasText("feat/header") {
+		t.Fatalf("无缓存分支的 BetaProj 不应显示旧分支：%v", tt.Texts())
+	}
+
+	tt.Advance(DurBase + 50*time.Millisecond)
+	tt.Frame()
+	if tt.FramePending() {
+		t.Fatal("切换项目与浮层收起动画结束后不应继续请求下一帧")
+	}
 }

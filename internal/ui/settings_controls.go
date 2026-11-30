@@ -706,29 +706,3 @@ func (cc customControl) render(c *ui.Context, st *SettingsState, s setting) {
 	}
 	renderSettingRow(c, s.ID, s.Title, func() { cc.renderFn(c, st) })
 }
-
-// settingsAccentLinkButton 渲染设置行头部的强调色跳转按钮。
-func settingsAccentLinkButton(c *ui.Context, key, text string, onClick func()) {
-	btn := ui.ButtonBase(c.Key(key)).
-		Label(text).
-		Height(ControlXS).
-		PaddingX(Space2).
-		Radius(RadiusSM).
-		AlignItems(ui.Center).
-		Cursor(ui.CursorPointer)
-	if btn.Hovered() {
-		btn.Background(ThemeAccentSubtle(c))
-	}
-	focusRing(c, btn)
-	scale := motionPressScale(c, btn, "button-press-scale", btn.Pressed())
-	btn.Scale(scale, scale)
-	if btn.Clicked() && onClick != nil {
-		onClick()
-	}
-	btn.Children(func() {
-		ui.Text(c, text).
-			FontSize(uiFont(TypeFootnote)).
-			FontWeight(500).
-			TextColor(ThemeAccent(c))
-	})
-}

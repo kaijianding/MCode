@@ -745,6 +745,9 @@ func renderSettingsTreeSetting(c *ui.Context, st *SettingsState, s setting) {
 	case projectMemorySpaceControl:
 		ctl.render(c, st, s)
 		return
+	case projectScriptsControl:
+		ctl.render(c, st, s)
+		return
 	}
 
 	locked := settingRowLocked(st, s)

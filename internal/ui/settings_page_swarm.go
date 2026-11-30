@@ -1321,8 +1321,16 @@ func (ctrl swarmProjectCommandControl) renderDisabled(c *ui.Context, st *Setting
 				if disabled || (ctrl.spec.requiresAIReview && !aiEnabled) {
 					ui.Row(c.Key(s.ID + "-header-right")).AlignItems(ui.Center).Gap(Space2).Children(func() {
 						if ctrl.spec.requiresAIReview && !aiEnabled {
-							settingsAccentLinkButton(c, s.ID+"-goto-swarm", "去编排开启 AI 审查 →", func() {
-								st.selectSettingsPage("swarm")
+							settingBadge(c, s.ID+"-ai-off", "未开启")
+							Button(c, ButtonOpts{
+								Key:     s.ID + "-goto-swarm",
+								Text:    "去开启",
+								Label:   "去开启",
+								Variant: ButtonGhost,
+								Size:    ControlXS,
+								OnClick: func() {
+									st.selectSettingsPage("swarm")
+								},
 							})
 						}
 						if disabled {

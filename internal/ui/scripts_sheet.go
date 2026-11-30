@@ -9,25 +9,30 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// 脚本编辑弹窗：一份可增删的脚本列表，逐行编辑名称、命令与
-// 「新建 worktree 时运行」开关，保存后刷新标题栏「执行命令」菜单。
+// 脚本编辑弹窗：一份可增删、可手风琴展开、可拖拽排序的脚本列表，
+// 逐行编辑名称、命令与「新建 worktree 时运行」开关，保存后刷新标题栏「执行命令」菜单及项目设置预览。
 //
 // 这里编辑的是 mcode 自己的项目级存储（remote.ProjectScript，按项目 ID 保存在数据目录），
 // 不再读写工作区 package.json；package.json 的 scripts 仍在执行命令菜单里只读展示。
 
-// scriptsSheetRow 是弹窗里的一行脚本；用指针存行，编辑中的输入框绑定不会因增删行失效。
 const (
-	// scriptsSheetMinHeight 是脚本弹窗在窗口很矮时保留的最小高度。
-	scriptsSheetMinHeight float32 = 320
-	// scriptsSheetChromeHeight 是脚本弹窗标题与底部按钮占用的总高度。
-	scriptsSheetChromeHeight float32 = 120
-	// scriptsSheetListMinHeight 是脚本列表在窗口很矮时保留的最小高度。
-	scriptsSheetListMinHeight float32 = 140
-	// scriptsSheetListChromeHeight 是列表之外所有区块占用的总高度。
-	scriptsSheetListChromeHeight float32 = 360
+	// scriptsSheetDefaultWidth 是脚本弹窗的默认宽度。
+	scriptsSheetDefaultWidth float32 = 560
+	// scriptsSheetMinHeight 是脚本弹窗贴合内容时的最小高度。
+	scriptsSheetMinHeight float32 = 220
+	// scriptsSheetMaxHeight 是脚本弹窗随内容增高时的高度上限。
+	scriptsSheetMaxHeight float32 = 620
+	// scriptsSheetRowMinHeight 是收起态脚本行的最小高度。
+	scriptsSheetRowMinHeight float32 = 48
+	// scriptsSheetAddRowHeight 是列表末尾「添加脚本」行的高度。
+	scriptsSheetAddRowHeight float32 = 40
+	// scriptsSheetDragHandleWidth 是行首拖拽把手的固定宽度。
+	scriptsSheetDragHandleWidth float32 = 18
 )
 
+// scriptsSheetRow 是弹窗里的一行脚本；用指针存行，编辑中的输入框绑定不会因增删排序失效。
 type scriptsSheetRow struct {
+	localID     string
 	id          string
 	name        string
 	command     string
@@ -35,19 +40,46 @@ type scriptsSheetRow struct {
 	runOnCreate bool
 }
 
-// scriptsSheetState 维护脚本编辑弹窗的状态，按 chatState 附加（同 revertDialogState）。
+type scriptsSheetRowErr struct {
+	name    string
+	command string
+}
+
+type projectScriptsPreview struct {
+	threadID string
+	loading  bool
+	loaded   bool
+	err      string
+	scripts  []ProjectScript
+	onUpdate func()
+}
+
+// scriptsSheetState 维护脚本编辑弹窗和项目设置页脚本预览/项目选择器的状态，按 chatState 附加。
 type scriptsSheetState struct {
-	mu             sync.Mutex
-	open           bool
-	inSettings     bool
-	loading        bool
-	threadID       string
-	dir            string
-	rows           []*scriptsSheetRow
-	initial        []scriptsSheetRow
-	confirmDiscard bool
-	saving         bool
-	err            string
+	mu                sync.Mutex
+	open              bool
+	inSettings        bool
+	loading           bool
+	threadID          string
+	projectID         string
+	dir               string
+	rows              []*scriptsSheetRow
+	initial           []scriptsSheetRow
+	nextRowSeq        uint64
+	expandedLocalID   string
+	focusNameLocalID  string
+	draggingLocalID   string
+	dropBeforeLocalID string
+	confirmDiscard    bool
+	saving            bool
+	err               string
+
+	measuredHeadH    float32
+	measuredContentH float32
+	measuredFooterH  float32
+
+	projectPickerOpen bool
+	previewByProject  map[string]*projectScriptsPreview
 }
 
 var (
@@ -67,6 +99,26 @@ func getScriptsSheetState(s *chatState) *scriptsSheetState {
 	return st
 }
 
+func (st *scriptsSheetState) nextLocalIDLocked() string {
+	st.nextRowSeq++
+	return fmt.Sprintf("script-row-%d", st.nextRowSeq)
+}
+
+func ensureScriptsRowLocalIDLocked(st *scriptsSheetState, r *scriptsSheetRow) string {
+	if r == nil {
+		return ""
+	}
+	if r.localID == "" {
+		r.localID = st.nextLocalIDLocked()
+	}
+	return r.localID
+}
+
+func projectPickerOpenPtr(s *chatState) *bool {
+	st := getScriptsSheetState(s)
+	return &st.projectPickerOpen
+}
+
 func invalidateScriptsSheet(s *chatState, inSettings bool) {
 	if s == nil {
 		return
@@ -81,6 +133,9 @@ func invalidateScriptsSheet(s *chatState, inSettings bool) {
 
 // latestProjectThreadID 返回指定项目最近更新的会话 ID；找不到时返回空串。
 func latestProjectThreadID(s *chatState, projectID string) string {
+	if s == nil || projectID == "" {
+		return ""
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var best *Thread
@@ -107,9 +162,137 @@ func latestProjectThreadID(s *chatState, projectID string) string {
 	return best.ID
 }
 
+// projectIDForThread 查找给定会话所属的项目 ID。
+func projectIDForThread(s *chatState, threadID string) string {
+	if s == nil || threadID == "" {
+		return ""
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for pid, list := range s.threadsByProj {
+		for i := range list {
+			if list[i].ID == threadID {
+				return pid
+			}
+		}
+	}
+	for i := range s.threads {
+		if s.threads[i].ID == threadID {
+			return s.threads[i].ProjectID
+		}
+	}
+	return ""
+}
+
+// cachedProjectBranch 返回 chatState 已缓存的指定项目当前 Git 分支名；不发起 git 调用。
+func cachedProjectBranch(s *chatState, projectID string) string {
+	if s == nil || projectID == "" {
+		return ""
+	}
+	s.mu.Lock()
+	selectedID := s.selectedThreadID
+	selectedProjID := chatCurrentThreadProjectIDLocked(s)
+	s.mu.Unlock()
+	if selectedID != "" && selectedProjID == projectID {
+		if branch := strings.TrimSpace(s.headerGitState(selectedID).Branch); branch != "" {
+			return branch
+		}
+	}
+	if tid := latestProjectThreadID(s, projectID); tid != "" {
+		if branch := strings.TrimSpace(s.headerGitState(tid).Branch); branch != "" {
+			return branch
+		}
+	}
+	return ""
+}
+
+// ensureProjectScriptsPreview 按项目异步拉取脚本预览并缓存；只在打开、切换或强制刷新时发起一次请求。
+func ensureProjectScriptsPreview(s *chatState, projectID string, force bool, onUpdate func()) (scripts []ProjectScript, loading bool, errText string) {
+	if s == nil || projectID == "" {
+		return nil, false, ""
+	}
+	threadID := latestProjectThreadID(s, projectID)
+	if threadID == "" {
+		return nil, false, ""
+	}
+
+	st := getScriptsSheetState(s)
+	st.mu.Lock()
+	if st.previewByProject == nil {
+		st.previewByProject = make(map[string]*projectScriptsPreview)
+	}
+	prev := st.previewByProject[projectID]
+	if prev == nil {
+		prev = &projectScriptsPreview{}
+		st.previewByProject[projectID] = prev
+	}
+	if onUpdate != nil {
+		prev.onUpdate = onUpdate
+	}
+	needFetch := force || prev.threadID != threadID || (!prev.loaded && !prev.loading)
+	if !needFetch || s.client == nil {
+		scripts = append([]ProjectScript(nil), prev.scripts...)
+		loading = prev.loading
+		errText = prev.err
+		st.mu.Unlock()
+		return scripts, loading, errText
+	}
+	if prev.loading && prev.threadID == threadID && !force {
+		scripts = append([]ProjectScript(nil), prev.scripts...)
+		loading = prev.loading
+		errText = prev.err
+		st.mu.Unlock()
+		return scripts, loading, errText
+	}
+	prev.threadID = threadID
+	prev.loading = true
+	prev.err = ""
+	loading = true
+	scripts = append([]ProjectScript(nil), prev.scripts...)
+	st.mu.Unlock()
+
+	go func(tid string) {
+		fetched, err := s.client.ProjectScripts(context.Background(), tid)
+		st.mu.Lock()
+		cur := st.previewByProject[projectID]
+		var cb func()
+		if cur != nil && cur.threadID == tid {
+			cur.loading = false
+			cur.loaded = true
+			if err != nil {
+				cur.err = "读取项目脚本失败: " + err.Error()
+			} else {
+				cur.err = ""
+				cur.scripts = append([]ProjectScript(nil), fetched...)
+			}
+			cb = cur.onUpdate
+		}
+		st.mu.Unlock()
+		if cb != nil {
+			cb()
+		}
+		invalidateScriptsSheet(s, true)
+	}(threadID)
+
+	return scripts, loading, ""
+}
+
+func refreshProjectScriptsPreviewAfterSave(s *chatState, projectID, threadID string) {
+	if s == nil {
+		return
+	}
+	if projectID == "" {
+		projectID = projectIDForThread(s, threadID)
+	}
+	if projectID == "" {
+		return
+	}
+	ensureProjectScriptsPreview(s, projectID, true, nil)
+}
+
 // openScriptsSheet 打开脚本编辑弹窗，并在后台加载当前会话所属项目的项目级脚本。
 func openScriptsSheet(s *chatState, threadID string) {
-	openScriptsSheetTarget(s, threadID, false)
+	openScriptsSheetTarget(s, threadID, projectIDForThread(s, threadID), false)
 }
 
 // openScriptsSheetForProject 从设置页按项目打开脚本编辑弹窗；找不到该项目的会话时返回 false。
@@ -121,10 +304,10 @@ func openScriptsSheetForProject(s *chatState, projectID string) bool {
 	if threadID == "" {
 		return false
 	}
-	return openScriptsSheetTarget(s, threadID, true)
+	return openScriptsSheetTarget(s, threadID, projectID, true)
 }
 
-func openScriptsSheetTarget(s *chatState, threadID string, inSettings bool) bool {
+func openScriptsSheetTarget(s *chatState, threadID, projectID string, inSettings bool) bool {
 	if s == nil || threadID == "" {
 		return false
 	}
@@ -140,12 +323,20 @@ func openScriptsSheetTarget(s *chatState, threadID string, inSettings bool) bool
 	st.inSettings = inSettings
 	st.loading = true
 	st.threadID = threadID
+	st.projectID = projectID
 	st.dir = dir
 	st.rows = nil
 	st.initial = nil
+	st.expandedLocalID = ""
+	st.focusNameLocalID = ""
+	st.draggingLocalID = ""
+	st.dropBeforeLocalID = ""
 	st.confirmDiscard = false
 	st.saving = false
 	st.err = ""
+	st.measuredHeadH = 0
+	st.measuredContentH = 0
+	st.measuredFooterH = 0
 	st.mu.Unlock()
 	invalidateScriptsSheet(s, inSettings)
 
@@ -167,6 +358,7 @@ func openScriptsSheetTarget(s *chatState, threadID string, inSettings bool) bool
 		rows := make([]*scriptsSheetRow, len(scripts))
 		for i, p := range scripts {
 			rows[i] = &scriptsSheetRow{
+				localID:     st.nextLocalIDLocked(),
 				id:          p.ID,
 				name:        p.Name,
 				command:     p.Command,
@@ -190,9 +382,18 @@ func snapshotScriptsSheetRows(rows []*scriptsSheetRow) []scriptsSheetRow {
 	for i, r := range rows {
 		if r != nil {
 			snap[i] = *r
+			snap[i].localID = ""
 		}
 	}
 	return snap
+}
+
+func scriptsSheetRowEquals(a, b scriptsSheetRow) bool {
+	return a.id == b.id &&
+		a.name == b.name &&
+		a.command == b.command &&
+		a.symbol == b.symbol &&
+		a.runOnCreate == b.runOnCreate
 }
 
 func scriptsSheetDirtyLocked(st *scriptsSheetState) bool {
@@ -200,7 +401,7 @@ func scriptsSheetDirtyLocked(st *scriptsSheetState) bool {
 		return true
 	}
 	for i, r := range st.rows {
-		if r == nil || *r != st.initial[i] {
+		if r == nil || !scriptsSheetRowEquals(*r, st.initial[i]) {
 			return true
 		}
 	}
@@ -218,11 +419,19 @@ func forceCloseScriptsSheet(s *chatState) {
 	st.open = false
 	st.inSettings = false
 	st.loading = false
+	st.projectID = ""
 	st.rows = nil
 	st.initial = nil
+	st.expandedLocalID = ""
+	st.focusNameLocalID = ""
+	st.draggingLocalID = ""
+	st.dropBeforeLocalID = ""
 	st.confirmDiscard = false
 	st.saving = false
 	st.err = ""
+	st.measuredHeadH = 0
+	st.measuredContentH = 0
+	st.measuredFooterH = 0
 	st.mu.Unlock()
 	modalDragReset(modalDragScriptsSheet)
 	invalidateScriptsSheet(s, inSettings)
@@ -250,11 +459,14 @@ func closeScriptsSheet(s *chatState) {
 	forceCloseScriptsSheet(s)
 }
 
-// addScriptsSheetRow 在列表末尾追加一行空脚本。
+// addScriptsSheetRow 在列表末尾追加一行新脚本并自动展开、聚焦名称输入框。
 func addScriptsSheetRow(s *chatState) {
 	st := getScriptsSheetState(s)
 	st.mu.Lock()
-	st.rows = append(st.rows, &scriptsSheetRow{name: "新建脚本"})
+	localID := st.nextLocalIDLocked()
+	st.rows = append(st.rows, &scriptsSheetRow{localID: localID, name: "新建脚本"})
+	st.expandedLocalID = localID
+	st.focusNameLocalID = localID
 	inSettings := st.inSettings
 	st.mu.Unlock()
 	invalidateScriptsSheet(s, inSettings)
@@ -271,32 +483,120 @@ func removeScriptsSheetRow(s *chatState, row *scriptsSheetRow) {
 		}
 	}
 	st.rows = kept
+	if row != nil {
+		if st.expandedLocalID == row.localID {
+			st.expandedLocalID = ""
+		}
+		if st.focusNameLocalID == row.localID {
+			st.focusNameLocalID = ""
+		}
+	}
 	inSettings := st.inSettings
 	st.mu.Unlock()
 	invalidateScriptsSheet(s, inSettings)
 }
 
-// scriptsSheetValidation 返回不能保存的原因：名称与命令都不能为空、名称不能重复。
-// 任一脚本缺少命令时保存按钮保持禁用（并说明缺什么）。
-func scriptsSheetValidation(rows []*scriptsSheetRow) string {
-	seen := make(map[string]bool, len(rows))
-	for _, r := range rows {
-		name := strings.TrimSpace(r.name)
-		if name == "" {
-			return "脚本名称不能为空"
-		}
-		if strings.TrimSpace(r.command) == "" {
-			return "每个脚本都需要命令"
-		}
-		if seen[name] {
-			return "脚本名称不能重复"
-		}
-		seen[name] = true
+// toggleScriptsSheetRow 切换手风琴展开行：同一时间只展开一行。
+func toggleScriptsSheetRow(s *chatState, localID string) {
+	if s == nil || localID == "" {
+		return
 	}
-	return ""
+	st := getScriptsSheetState(s)
+	st.mu.Lock()
+	if st.expandedLocalID == localID {
+		st.expandedLocalID = ""
+	} else {
+		st.expandedLocalID = localID
+	}
+	inSettings := st.inSettings
+	st.mu.Unlock()
+	invalidateScriptsSheet(s, inSettings)
 }
 
-// saveScriptsSheet 把弹窗里的列表写回 mcode 的项目级存储，并刷新标题栏菜单。
+// moveScriptsSheetRow 把 draggedID 移动到 targetID 所在位置。
+func moveScriptsSheetRow(s *chatState, draggedID, targetID string) {
+	if s == nil || draggedID == "" || targetID == "" || draggedID == targetID {
+		return
+	}
+	st := getScriptsSheetState(s)
+	st.mu.Lock()
+	from, to := -1, -1
+	for i, r := range st.rows {
+		id := ensureScriptsRowLocalIDLocked(st, r)
+		if id == draggedID {
+			from = i
+		}
+		if id == targetID {
+			to = i
+		}
+	}
+	if from < 0 || to < 0 || from == to {
+		st.mu.Unlock()
+		return
+	}
+	moved := st.rows[from]
+	without := make([]*scriptsSheetRow, 0, len(st.rows)-1)
+	without = append(without, st.rows[:from]...)
+	without = append(without, st.rows[from+1:]...)
+	next := make([]*scriptsSheetRow, 0, len(st.rows))
+	next = append(next, without[:to]...)
+	next = append(next, moved)
+	next = append(next, without[to:]...)
+	st.rows = next
+	inSettings := st.inSettings
+	st.mu.Unlock()
+	invalidateScriptsSheet(s, inSettings)
+}
+
+func scriptsSheetRowIndexByLocalIDLocked(st *scriptsSheetState, localID string) int {
+	for i, r := range st.rows {
+		if r != nil && r.localID == localID {
+			return i
+		}
+	}
+	return -1
+}
+
+// scriptsSheetRowValidation 返回逐行校验错误和汇总提示。
+func scriptsSheetRowValidation(rows []*scriptsSheetRow) ([]scriptsSheetRowErr, string) {
+	errs := make([]scriptsSheetRowErr, len(rows))
+	seen := make(map[string]bool, len(rows))
+	summary := ""
+	for i, r := range rows {
+		if r == nil {
+			continue
+		}
+		name := strings.TrimSpace(r.name)
+		if name == "" {
+			errs[i].name = "脚本名称不能为空"
+			if summary == "" {
+				summary = "脚本名称不能为空"
+			}
+		} else if seen[name] {
+			errs[i].name = "脚本名称不能重复"
+			if summary == "" {
+				summary = "脚本名称不能重复"
+			}
+		} else {
+			seen[name] = true
+		}
+		if strings.TrimSpace(r.command) == "" {
+			errs[i].command = "请输入执行命令"
+			if summary == "" {
+				summary = "每个脚本都需要命令"
+			}
+		}
+	}
+	return errs, summary
+}
+
+// scriptsSheetValidation 返回不能保存的原因：名称与命令都不能为空、名称不能重复。
+func scriptsSheetValidation(rows []*scriptsSheetRow) string {
+	_, summary := scriptsSheetRowValidation(rows)
+	return summary
+}
+
+// saveScriptsSheet 把弹窗里的列表写回 mcode 的项目级存储，并刷新标题栏菜单与项目页脚本预览。
 func saveScriptsSheet(s *chatState) {
 	st := getScriptsSheetState(s)
 	st.mu.Lock()
@@ -323,6 +623,7 @@ func saveScriptsSheet(s *chatState) {
 		}
 	}
 	threadID := st.threadID
+	projectID := st.projectID
 	st.saving = true
 	st.err = ""
 	st.mu.Unlock()
@@ -341,9 +642,17 @@ func saveScriptsSheet(s *chatState) {
 		}
 		st.open = false
 		st.inSettings = false
+		st.projectID = ""
 		st.rows = nil
 		st.initial = nil
+		st.expandedLocalID = ""
+		st.focusNameLocalID = ""
+		st.draggingLocalID = ""
+		st.dropBeforeLocalID = ""
 		st.confirmDiscard = false
+		st.measuredHeadH = 0
+		st.measuredContentH = 0
+		st.measuredFooterH = 0
 		st.mu.Unlock()
 		modalDragReset(modalDragScriptsSheet)
 		s.setToast(fmt.Sprintf("已保存 %d 个项目脚本", len(scripts)))
@@ -352,8 +661,9 @@ func saveScriptsSheet(s *chatState) {
 				invalidateSettingsWindow(cs)
 			}
 		}
-		// 复用标题栏脚本的加载入口刷新菜单里的脚本列表。
+		// 复用标题栏脚本的加载入口刷新菜单里的脚本列表，并同步刷新设置页脚本预览。
 		s.loadHeaderScripts(threadID)
+		refreshProjectScriptsPreviewAfterSave(s, projectID, threadID)
 	}()
 }
 
@@ -398,16 +708,31 @@ func scriptsSheetInSettingsOpen(s *chatState) bool {
 	return st.open && st.inSettings
 }
 
+func scriptsSheetHeightDiffers(a, b float32) bool {
+	return a-b > 0.5 || b-a > 0.5
+}
+
+func scriptsSheetMonoFont(s *chatState) string {
+	return branchPopoverMonoFont(s)
+}
+
 func renderScriptsSheetBody(c *ui.Context, s *chatState, st *scriptsSheetState, inSettings bool) {
 	st.mu.Lock()
 	open := st.open
 	loading := st.loading
-	rows := st.rows
+	rows := append([]*scriptsSheetRow(nil), st.rows...)
+	for _, r := range rows {
+		ensureScriptsRowLocalIDLocked(st, r)
+	}
+	dirty := scriptsSheetDirtyLocked(st)
 	confirmDiscard := st.confirmDiscard
 	saving := st.saving
 	errText := st.err
 	threadID := st.threadID
+	expandedLocalID := st.expandedLocalID
+	prevHeadH, prevContentH, prevFooterH := st.measuredHeadH, st.measuredContentH, st.measuredFooterH
 	st.mu.Unlock()
+
 	if !open {
 		RenderConfirmDialog(c, ConfirmDialog{Key: "scripts-sheet-discard-confirm", Open: false})
 		modalDragReset(modalDragScriptsSheet)
@@ -425,98 +750,209 @@ func renderScriptsSheetBody(c *ui.Context, s *chatState, st *scriptsSheetState, 
 	}
 
 	winWidth, winHeight := c.Size()
-	width, height := modalResizeSize(modalDragScriptsSheet, 620, max(scriptsSheetMinHeight, winHeight-scriptsSheetChromeHeight), 360, 240, winWidth, winHeight)
-	note := scriptsSheetValidation(rows)
-	Sheet(c, SheetProps{Key: modalDragScriptsSheet, PanelKey: "scripts-sheet", PanelLabel: "scripts-sheet", CardKey: "scripts-sheet-card", Label: "scripts-sheet-card", Open: &open, Width: width, Height: height}, func() {
-		ui.Column(c).FillWidth().Grow(1).Padding(Space6).Gap(Space4).Children(func() {
-			// 标题行同时是弹窗的拖拽把手。
-			modalDragHandle(c, modalDragScriptsSheet, ui.Row(c.Key("scripts-sheet-header")).
-				FillWidth().
-				AlignItems(ui.Center).
-				Children(func() {
-					ui.Column(c.Key("scripts-sheet-header-text")).Gap(Space0).Grow(1).Children(func() {
-						ui.Text(c, "项目脚本").
-							FontSize(uiFont(TypeTitle)).
-							FontWeight(600).
-							TextColor(ThemePrimaryText(c))
-					})
-					Button(c.Key("scripts-sheet-header-cancel"), ButtonOpts{
-						Text:  "取消",
-						Label: "取消脚本编辑",
-						OnClick: func() {
-							closeScriptsSheet(s)
-						},
-						Variant: ButtonSecondary,
-					})
-				}))
+	maxH := min(scriptsSheetMaxHeight, max(scriptsSheetMinHeight, winHeight-modalDragPanelInset))
+	width, height := modalResizeSize(modalDragScriptsSheet, scriptsSheetDefaultWidth, min(scriptsSheetMinHeight, maxH), 360, scriptsSheetMinHeight, winWidth, winHeight)
+	if !modalResizeUserHeight(modalDragScriptsSheet) && prevHeadH > 0 && prevContentH > 0 && prevFooterH > 0 {
+		height = max(scriptsSheetMinHeight, min(prevHeadH+prevContentH+prevFooterH, maxH))
+	}
 
-			if loading {
-				ui.Text(c, "正在加载项目脚本…").
-					FontSize(uiFont(TypeFootnote)).
-					TextColor(ThemeSecondaryText(c))
-			} else if len(rows) == 0 {
-				ui.Text(c, "还没有脚本，点「添加脚本」新建一个。").
-					FontSize(uiFont(TypeFootnote)).
-					TextColor(ThemeSecondaryText(c))
-			}
+	rowErrs, note := scriptsSheetRowValidation(rows)
+	var headHeight, contentHeight, footerHeight float32
+	sortableScope := fmt.Sprintf("scripts-sheet-%p", st)
+
+	Sheet(c, SheetProps{Key: modalDragScriptsSheet, PanelKey: "scripts-sheet", PanelLabel: "scripts-sheet", CardKey: "scripts-sheet-card", Label: "scripts-sheet-card", Open: &open, Width: width, Height: height}, func() {
+		ui.Column(c).FillWidth().Grow(1).MinHeight(0).Children(func() {
+			// 标题行同时是弹窗的拖拽把手；头部不放「取消」。
+			head := modalDragHandle(c, modalDragScriptsSheet, ui.Row(c.Key("scripts-sheet-header")).
+				FillWidth().
+				Padding(Space4, Space5).
+				AlignItems(ui.Center).
+				Shrink(0).
+				Children(func() {
+					ui.Text(c, "项目脚本").
+						FontSize(uiFont(TypeTitle)).
+						FontWeight(600).
+						TextColor(ThemePrimaryText(c)).
+						Grow(1).
+						SingleLine()
+				}))
+			ui.Box(c.Key("scripts-sheet-head-rule")).Height(Hairline).Background(ThemeHairline(c)).Shrink(0)
+			headHeight = head.Bounds().H + Hairline
 
 			ui.Scroll(c.Key("scripts-sheet-scroll")).
 				FillWidth().
 				Grow(1).
 				MinHeight(0).
 				Children(func() {
-					ui.Column(c.Key("scripts-sheet-list")).
+					content := ui.Column(c.Key("scripts-sheet-content")).
 						FillWidth().
-						Gap(Space3).
-						Children(func() {
-							for i, row := range rows {
-								renderScriptsSheetRow(c, s, i, row)
+						Padding(Space4, Space5).
+						Gap(Space3)
+					content.Children(func() {
+						if loading {
+							ui.Row(c.Key("scripts-sheet-loading-wrap")).
+								FillWidth().
+								Padding(Space4, 0).
+								AlignItems(ui.Center).
+								Children(func() {
+									LoadingIndicator(c, "scripts-sheet-loading", "正在读取", IconSM, ThemeSecondaryText(c))
+								})
+							return
+						}
+						if len(rows) == 0 {
+							ui.Column(c.Key("scripts-sheet-empty-card")).
+								FillWidth().
+								Radius(RadiusMD).
+								Border(Hairline, ThemeBorder(c)).
+								Children(func() {
+									EmptyState(c, EmptyStateProps{
+										Key:     "scripts-sheet-empty",
+										Icon:    IconTerminal(),
+										Title:   "还没有项目脚本",
+										Compact: true,
+										Action: func() {
+											Button(c.Key("scripts-sheet-add"), ButtonOpts{
+												Icon:    IconPlus(),
+												Text:    "添加脚本",
+												Label:   "添加脚本",
+												Variant: ButtonSecondary,
+												Size:    ControlSM,
+												OnClick: func() {
+													addScriptsSheetRow(s)
+												},
+											})
+										},
+									}).FillWidth().Padding(Space6, Space4)
+								})
+							return
+						}
+
+						listBox := ui.Column(c.Key("scripts-sheet-list")).
+							FillWidth().
+							Radius(RadiusMD).
+							Background(ThemeSurface(c)).
+							Border(Hairline, ThemeHairline(c)).
+							Clip()
+						if _, draggedID := SortableTarget(listBox, sortableScope, ""); draggedID != "" {
+							st.mu.Lock()
+							before := st.dropBeforeLocalID
+							st.dropBeforeLocalID = ""
+							st.draggingLocalID = ""
+							st.mu.Unlock()
+							if before != "" && before != draggedID {
+								moveScriptsSheetRow(s, draggedID, before)
 							}
+						}
+						listBox.Children(func() {
+							for i, row := range rows {
+								if i > 0 {
+									ui.Box(c.Key("scripts-sheet-divider-" + row.localID)).
+										Height(Hairline).
+										FillWidth().
+										Background(ThemeHairline(c))
+								}
+								renderScriptsSheetRow(c, s, st, sortableScope, row, rowErrs[i], row.localID == expandedLocalID)
+							}
+							ui.Box(c.Key("scripts-sheet-add-divider")).
+								Height(Hairline).
+								FillWidth().
+								Background(ThemeHairline(c))
+							addRow := ui.ButtonBase(c.Key("scripts-sheet-add")).
+								FillWidth().
+								Height(scriptsSheetAddRowHeight).
+								Padding(0, Space4).
+								Gap(Space2).
+								AlignItems(ui.Center).
+								Justify(ui.Start).
+								Label("添加脚本").
+								Cursor(ui.CursorPointer)
+							addFg := ThemeSecondaryText(c)
+							if addRow.Hovered() {
+								addRow.Background(ThemeHover(c))
+								addFg = ThemeAccent(c)
+							}
+							focusRing(c, addRow)
+							addRow.OnClick(func() {
+								addScriptsSheetRow(s)
+							})
+							addRow.Children(func() {
+								ui.Icon(c, IconPlus()).Size(IconSM, IconSM).TextColor(addFg)
+								ui.Text(c, "添加脚本").FontSize(uiFont(TypeFootnote)).FontWeight(500).TextColor(addFg)
+							})
 						})
+					})
+					contentHeight = content.Bounds().H
 				})
 
-			if errText != "" {
-				ui.Text(c, errText).
-					FontSize(uiFont(TypeFootnote)).
-					TextColor(ThemeDanger(c))
-			} else if note != "" {
-				ui.Text(c, note).
-					FontSize(uiFont(TypeFootnote)).
-					TextColor(ThemeSecondaryText(c))
-			}
-
-			ui.Row(c.Key("scripts-sheet-footer")).
+			ui.Box(c.Key("scripts-sheet-footer-rule")).Height(Hairline).Background(ThemeHairline(c)).Shrink(0)
+			footer := ui.Row(c.Key("scripts-sheet-footer")).
 				FillWidth().
+				Padding(Space3, Space5).
 				AlignItems(ui.Center).
 				Gap(Space3).
-				Children(func() {
-					Button(c.Key("scripts-sheet-add"), ButtonOpts{
-						Icon:  IconPlus(),
-						Text:  "添加脚本",
-						Label: "添加脚本",
-						OnClick: func() {
-							addScriptsSheetRow(s)
-						},
-						Variant: ButtonSecondary,
-					})
-					ui.Box(c.Key("scripts-sheet-footer-spacer")).Grow(1)
-					saveText := "保存"
-					if saving {
-						saveText = "保存中…"
-					}
-					Button(c.Key("scripts-sheet-save"), ButtonOpts{
-						Text:     saveText,
-						Label:    "保存脚本",
-						Disabled: saving || loading || (len(rows) > 0 && note != ""),
-						OnClick: func() {
-							saveScriptsSheet(s)
-						},
-						Variant: ButtonPrimary,
-					})
+				Shrink(0)
+			footer.Children(func() {
+				statusText := fmt.Sprintf("%d 个脚本", len(rows))
+				statusColor := ThemeTertiaryText(c)
+				switch {
+				case errText != "":
+					statusText = errText
+					statusColor = ThemeDanger(c)
+				case note != "":
+					statusText = note
+					statusColor = ThemeDanger(c)
+				case dirty:
+					statusText = "有未保存修改"
+					statusColor = ThemeWarning(c)
+				}
+				ui.Text(c, statusText).
+					FontSize(uiFont(TypeFootnote)).
+					TextColor(statusColor).
+					Grow(1).
+					MinWidth(0).
+					SingleLine()
+
+				Button(c.Key("scripts-sheet-cancel"), ButtonOpts{
+					Text:    "取消",
+					Label:   "取消脚本编辑",
+					Variant: ButtonSecondary,
+					OnClick: func() {
+						closeScriptsSheet(s)
+					},
 				})
+				saveText := "保存"
+				if saving {
+					saveText = "保存中…"
+				}
+				Button(c.Key("scripts-sheet-save"), ButtonOpts{
+					Text:     saveText,
+					Label:    "保存脚本",
+					Disabled: saving || loading || (len(rows) > 0 && note != ""),
+					Variant:  ButtonPrimary,
+					OnClick: func() {
+						saveScriptsSheet(s)
+					},
+				})
+			})
+			footerHeight = Hairline + footer.Bounds().H
 		})
-		modalResizeGrips(c, modalDragScriptsSheet, width, height)
+		modalResizeGripsMin(c, modalDragScriptsSheet, width, height, 360, scriptsSheetMinHeight)
 	})
+
+	st.mu.Lock()
+	stillOpen := st.open
+	measureChanged := stillOpen && (scriptsSheetHeightDiffers(st.measuredHeadH, headHeight) ||
+		scriptsSheetHeightDiffers(st.measuredContentH, contentHeight) ||
+		scriptsSheetHeightDiffers(st.measuredFooterH, footerHeight))
+	if stillOpen {
+		st.measuredHeadH = headHeight
+		st.measuredContentH = contentHeight
+		st.measuredFooterH = footerHeight
+	}
+	st.mu.Unlock()
+	if measureChanged && !modalResizeUserHeight(modalDragScriptsSheet) {
+		c.Invalidate()
+	}
 
 	if !open && !confirmDiscard {
 		closeScriptsSheet(s)
@@ -543,65 +979,253 @@ func renderScriptsSheetBody(c *ui.Context, s *chatState, st *scriptsSheetState, 
 	})
 }
 
-// renderScriptsSheetRow 渲染脚本弹窗里的一行：名称、删除按钮、命令输入与「新建 worktree 时运行」开关。
-func renderScriptsSheetRow(c *ui.Context, s *chatState, idx int, row *scriptsSheetRow) {
-	ui.Column(c.Key(fmt.Sprintf("scripts-sheet-row-%d", idx))).
+func renderScriptsDropIndicator(c *ui.Context, key string) {
+	ui.Box(c.Key(key)).
 		FillWidth().
-		Padding(Space3).
+		Height(Space0).
+		Background(ThemeAccent(c))
+}
+
+func renderScriptsSheetTextInput(c *ui.Context, key string, value *string, label, placeholder, monoFont string, autoFocus bool) {
+	row := ui.Row(c.Key(key+"-wrap")).
+		FillWidth().
+		Height(ControlMD).
 		Radius(RadiusMD).
-		Gap(Space2).
-		Background(ThemeSurface(c)).
-		BorderWidth(Hairline).
-		BorderColor(ThemeBorder(c)).
-		Children(func() {
-			ui.Row(c.Key(fmt.Sprintf("scripts-sheet-row-head-%d", idx))).
-				FillWidth().
-				AlignItems(ui.Center).
-				Gap(Space2).
-				Children(func() {
-					ui.TextInput(c.Key(fmt.Sprintf("scripts-sheet-name-%d", idx)), &row.name).
-						Label("脚本名称").
-						Placeholder("名称").
-						FontSize(uiFont(TypeBody)).
-						Grow(1)
-					IconButton(c, IconButtonProps{
-						Key:   fmt.Sprintf("scripts-sheet-remove-%d", idx),
-						Icon:  IconTrash2(),
-						Label: "删除脚本",
-						OnClick: func() {
-							removeScriptsSheetRow(s, row)
-						},
-						Variant: ButtonGhost,
-						Size:    ControlSM,
-					})
-				})
+		Padding(0, Space3).
+		AlignItems(ui.Center).
+		Background(ThemeSurfaceRaised(c))
 
-			ui.TextInput(c.Key(fmt.Sprintf("scripts-sheet-command-%d", idx)), &row.command).
-				Label("脚本命令").
-				Placeholder("命令，例如 npm run dev").
-				FontSize(uiFont(TypeFootnote)).
-				FillWidth()
+	var inputEl ui.Element
+	row.Children(func() {
+		in := ui.TextInput(c.Key(key), value).
+			Placeholder(placeholder).
+			PlaceholderColor(ThemeTertiaryText(c)).
+			TextColor(ThemePrimaryText(c)).
+			BorderWidth(0).
+			Background(ui.Transparent).
+			Padding(0).
+			Grow(1)
+		if monoFont != "" {
+			in.Font(monoFont).FontSize(uiFont(TypeCode))
+		} else {
+			in.FontSize(uiFont(TypeBody))
+		}
+		if label != "" {
+			in.Label(label)
+		}
+		if row.Clicked() || autoFocus {
+			in.Focus()
+		}
+		if autoFocus {
+			in.AutoFocus()
+		}
+		inputEl = in
+	})
+	row.Border(Hairline, inputBorderColor(inputEl.Focused(), row.Hovered(), false, windowActiveFor(c), inputColors{
+		border: ThemeBorder(c),
+		strong: ThemeOverlay(c, 0.22),
+		accent: ThemeAccent(c),
+	}))
+}
 
-			ui.Row(c.Key(fmt.Sprintf("scripts-sheet-row-flags-%d", idx))).
-				FillWidth().
-				AlignItems(ui.Center).
-				Gap(Space2).
-				Children(func() {
-					cb := ui.Checkbox(c.Key(fmt.Sprintf("scripts-sheet-run-on-create-%d", idx)), &row.runOnCreate, "新建 worktree 时运行")
-					if cb.Changed() {
-						// 复选框已改写 row.runOnCreate，这里只要让弹窗重绘一次。
-						st := getScriptsSheetState(s)
-						st.mu.Lock()
-						inSettings := st.inSettings
-						st.mu.Unlock()
-						invalidateScriptsSheet(s, inSettings)
-					}
-				})
+// renderScriptsSheetRow 渲染脚本弹窗里的一行：收起态为把手 + 名称/等宽命令 + hover 删除按钮，点击展开手风琴编辑。
+func renderScriptsSheetRow(c *ui.Context, s *chatState, st *scriptsSheetState, sortableScope string, row *scriptsSheetRow, rowErr scriptsSheetRowErr, expanded bool) {
+	if row == nil {
+		return
+	}
+	localID := row.localID
+	monoFont := scriptsSheetMonoFont(s)
+	hasErr := rowErr.name != "" || rowErr.command != ""
 
-			if strings.TrimSpace(row.command) == "" {
-				ui.Text(c, "缺少命令").
-					FontSize(uiFont(TypeCaption)).
-					TextColor(ThemeDanger(c))
+	item := ui.Column(c.Key("scripts-sheet-row-" + localID)).FillWidth()
+	draggedID, droppedID := SortableTarget(item, sortableScope, localID)
+	dropTarget := draggedID != ""
+	var dragFrom, dragTo int
+	if dropTarget {
+		st.mu.Lock()
+		st.dropBeforeLocalID = localID
+		dragFrom = scriptsSheetRowIndexByLocalIDLocked(st, draggedID)
+		dragTo = scriptsSheetRowIndexByLocalIDLocked(st, localID)
+		st.mu.Unlock()
+	}
+	if droppedID != "" {
+		st.mu.Lock()
+		st.dropBeforeLocalID = ""
+		st.draggingLocalID = ""
+		st.mu.Unlock()
+		moveScriptsSheetRow(s, droppedID, localID)
+	}
+
+	item.Children(func() {
+		if dropTarget && dragFrom > dragTo {
+			renderScriptsDropIndicator(c, "scripts-sheet-drop-top-"+localID)
+		}
+
+		summary := ui.Row(c.Key("scripts-sheet-row-summary-"+localID)).
+			FillWidth().
+			MinHeight(scriptsSheetRowMinHeight).
+			Padding(Space3, Space4).
+			Gap(Space3).
+			AlignItems(ui.Center).
+			Cursor(ui.CursorPointer)
+		if expanded || summary.Hovered() {
+			summary.Background(ThemeHover(c))
+		}
+
+		var childHandledClick bool
+		var gripHovered, gripDragging bool
+		summary.Children(func() {
+			gripLabel := "拖动排序"
+			if strings.TrimSpace(row.name) != "" {
+				gripLabel = "拖动排序 " + strings.TrimSpace(row.name)
 			}
+			grip := ui.Row(c.Key("scripts-sheet-grip-" + localID)).
+				Width(scriptsSheetDragHandleWidth).
+				Height(ControlSM).
+				Justify(ui.Center).
+				AlignItems(ui.Center).
+				Cursor(ui.CursorGrab).
+				Label(gripLabel).
+				Tooltip("拖动排序").
+				Shrink(0)
+			SortableSource(grip, sortableScope, localID)
+			gripHovered = grip.Hovered()
+			gripDragging = grip.Dragging()
+			if gripDragging {
+				st.mu.Lock()
+				st.draggingLocalID = localID
+				st.mu.Unlock()
+			}
+			gripColor := ThemeTertiaryText(c)
+			if gripHovered || expanded || summary.Hovered() {
+				gripColor = ThemeSecondaryText(c)
+			}
+			grip.Children(func() {
+				ui.Icon(c, iconQueueGrip).Size(IconSM, IconSM).TextColor(gripColor)
+			})
+
+			ui.Column(c.Key("scripts-sheet-row-main-" + localID)).
+				Grow(1).
+				MinWidth(0).
+				Gap(Space0).
+				Children(func() {
+					ui.Row(c.Key("scripts-sheet-row-top-" + localID)).
+						FillWidth().
+						AlignItems(ui.Center).
+						Gap(Space2).
+						Children(func() {
+							displayName := strings.TrimSpace(row.name)
+							if displayName == "" {
+								displayName = "未命名脚本"
+							}
+							ui.Text(c, displayName).
+								FontSize(uiFont(TypeBody)).
+								FontWeight(500).
+								TextColor(ThemePrimaryText(c)).
+								SingleLine()
+							if row.runOnCreate {
+								Badge(c, "scripts-sheet-wt-"+localID, "worktree 时运行", ToneAccent)
+							}
+							if hasErr {
+								Badge(c, "scripts-sheet-err-badge-"+localID, "待完善", ToneDanger)
+							}
+						})
+					displayCmd := strings.TrimSpace(row.command)
+					cmdColor := ThemeSecondaryText(c)
+					if displayCmd == "" {
+						displayCmd = "未填写命令"
+						cmdColor = ThemeTertiaryText(c)
+					}
+					ui.Text(c, displayCmd).
+						Font(monoFont).
+						FontSize(uiFont(TypeCode)).
+						TextColor(cmdColor).
+						SingleLine()
+				})
+
+			ui.Row(c.Key("scripts-sheet-row-actions-" + localID)).
+				AlignItems(ui.Center).
+				Gap(Space1).
+				Shrink(0).
+				Children(func() {
+					if summary.Hovered() || expanded {
+						delBtn := IconButton(c, IconButtonProps{
+							Key:     "scripts-sheet-remove-" + localID,
+							Icon:    IconTrash2(),
+							Label:   "删除脚本",
+							Tooltip: "删除脚本",
+							OnClick: func() {
+								childHandledClick = true
+								removeScriptsSheetRow(s, row)
+							},
+							Variant: ButtonDanger,
+							Size:    ControlSM,
+						})
+						if delBtn.Hovered() || delBtn.Pressed() {
+							childHandledClick = true
+						}
+					}
+					chevIcon := IconChevronRight()
+					if expanded {
+						chevIcon = IconChevronDown()
+					}
+					ui.Icon(c, chevIcon).Size(IconSM, IconSM).TextColor(ThemeTertiaryText(c))
+				})
 		})
+
+		if summary.Clicked() && !childHandledClick && !gripHovered && !gripDragging {
+			toggleScriptsSheetRow(s, localID)
+		}
+
+		if expanded {
+			st.mu.Lock()
+			focusName := st.focusNameLocalID == localID
+			if focusName {
+				st.focusNameLocalID = ""
+			}
+			inSettings := st.inSettings
+			st.mu.Unlock()
+
+			ui.Column(c.Key("scripts-sheet-editor-"+localID)).
+				FillWidth().
+				Padding(Space3, Space4, Space4, Space4).
+				Gap(Space3).
+				Background(ThemeSurfaceCanvas(c)).
+				BorderWidth(Hairline, 0, 0, 0).
+				BorderColor(ThemeHairline(c)).
+				Transition(motionCollapse(c)).
+				Children(func() {
+					ui.Column(c.Key("scripts-sheet-name-group-" + localID)).FillWidth().Gap(Space1).Children(func() {
+						ui.Text(c, "脚本名称").FontSize(uiFont(TypeFootnote)).FontWeight(500).TextColor(ThemeSecondaryText(c))
+						renderScriptsSheetTextInput(c, "scripts-sheet-name-"+localID, &row.name, "脚本名称", "例如：变更检查", "", focusName)
+						if rowErr.name != "" {
+							ui.Text(c, rowErr.name).FontSize(uiFont(TypeCaption)).TextColor(ThemeDanger(c))
+						}
+					})
+					ui.Column(c.Key("scripts-sheet-cmd-group-" + localID)).FillWidth().Gap(Space1).Children(func() {
+						ui.Text(c, "执行命令").FontSize(uiFont(TypeFootnote)).FontWeight(500).TextColor(ThemeSecondaryText(c))
+						renderScriptsSheetTextInput(c, "scripts-sheet-command-"+localID, &row.command, "脚本命令", "例如：bash scripts/check.sh --changed", monoFont, false)
+						if rowErr.command != "" {
+							ui.Text(c, rowErr.command).FontSize(uiFont(TypeCaption)).TextColor(ThemeDanger(c))
+						}
+					})
+					ui.Row(c.Key("scripts-sheet-row-flags-"+localID)).
+						FillWidth().
+						Padding(Space1, 0, 0, 0).
+						AlignItems(ui.Center).
+						Justify(ui.SpaceBetween).
+						Gap(Space3).
+						Children(func() {
+							ui.Text(c, "新建 worktree 时运行").FontSize(uiFont(TypeBody)).TextColor(ThemePrimaryText(c))
+							Switch(c, "scripts-sheet-run-on-create-"+localID, &row.runOnCreate, "切换新建 worktree 时运行", func(bool) {
+								invalidateScriptsSheet(s, inSettings)
+							})
+						})
+				})
+		}
+
+		if dropTarget && dragFrom < dragTo {
+			renderScriptsDropIndicator(c, "scripts-sheet-drop-bottom-"+localID)
+		}
+	})
 }
