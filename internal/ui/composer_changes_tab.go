@@ -201,7 +201,7 @@ func renderThreadChangesTabFloating(c *ui.Context, s *chatState, add, del, files
 				Padding(Space0, Space3).
 				Border(Hairline, ThemeBorder(c)).
 				OnClick(func() {
-					s.toggleDiffPanel()
+					s.toggleGitTabScope("session")
 				})
 			// 改动 tab 在停靠悬浮态下铺不透明 ThemeSurface 底，悬停时叠加 ThemeHover；Hero 模式维持透明底。
 			composerFloatingTabBg(c, tab, tab.Hovered(), floating)

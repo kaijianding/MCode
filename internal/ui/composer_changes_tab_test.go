@@ -219,3 +219,40 @@ func TestThreadChangeStatsRunEndDuringLoad(t *testing.T) {
 	add, del, files, ok := threadChangeStatsFor(s, "t1")
 	t.Fatalf("第二次 DiffStats 后统计 = %d/%d/%d ok=%v，期望 5/1/2 true", add, del, files, ok)
 }
+
+// TestThreadChangesTabOpensSessionScope 验证点击已完成会话的改动统计胶囊会打开「会话」范围，
+// 再次点击则关闭右栏。
+func TestThreadChangesTabOpensSessionScope(t *testing.T) {
+	testenv.TempHome(t)
+	fake := NewFakeClient()
+	fake.SetReviewSnapshot("t1", "session", "", "", ReviewSnapshot{
+		Scope: "session",
+		Files: []ReviewFile{{Path: "pkg/math.go", Status: "M"}},
+	})
+	fake.SetThreadDiffStats("t1", ThreadDiffStats{Files: 2, Additions: 3, Deletions: 1})
+
+	s, view := buildRoot(fake)
+	t.Cleanup(s.close)
+	tt := ui.NewTester(view, 1000, 700)
+
+	waitChatReady(t, tt)
+
+	waitFor(t, tt, func() bool {
+		return tt.HasText("2 个文件") && tt.HasText("+3") && tt.HasText("-1")
+	})
+
+	if err := tt.Click("2 个文件"); err != nil {
+		t.Fatalf("点击 2 个文件胶囊失败: %v", err)
+	}
+	waitFor(t, tt, func() bool {
+		dp := getDiffPanelState(s)
+		return dp != nil && inspectorPaneOpen(s, sidePaneGitID) && gitPaneCurrentScope(dp) == "session" && tt.HasText("pkg/math.go")
+	})
+
+	if err := tt.Click("2 个文件"); err != nil {
+		t.Fatalf("再次点击 2 个文件胶囊失败: %v", err)
+	}
+	waitFor(t, tt, func() bool {
+		return !inspectorPaneOpen(s, sidePaneGitID)
+	})
+}
