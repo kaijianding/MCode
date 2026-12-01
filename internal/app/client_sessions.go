@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"os"
 	"path/filepath"
@@ -242,6 +243,10 @@ func (c *Client) SendWithAttachments(ctx context.Context, threadID, text string,
 		Attachments: attachmentIDs,
 	})
 	if err != nil {
+		var rpcErr *wire.RPCError
+		if errors.As(err, &rpcErr) && rpcErr.Code == wire.ErrCodeResourceNotFound && strings.HasPrefix(rpcErr.Message, "attachment ") {
+			return false, fmt.Errorf("%w: %s", mcodeui.ErrAttachmentExpired, rpcErr.Message)
+		}
 		return false, err
 	}
 	return res.DelegatedThreadID != nil, nil

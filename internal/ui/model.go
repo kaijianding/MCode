@@ -2,6 +2,7 @@ package mcodeui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -2494,6 +2495,12 @@ func (s *chatState) sendMessage(text string) {
 		delegated := false
 		if len(attachmentIDs) > 0 {
 			delegated, err = s.client.SendWithAttachments(ctx, tid, sendText, attachmentIDs)
+			if errors.Is(err, ErrAttachmentExpired) {
+				if newIDs, ok := s.reuploadExpiredAttachments(ctx, tid, attachmentIDs); ok {
+					attachmentIDs = newIDs
+					delegated, err = s.client.SendWithAttachments(ctx, tid, sendText, attachmentIDs)
+				}
+			}
 		} else {
 			delegated, err = s.client.Send(ctx, tid, sendText)
 		}
@@ -2509,6 +2516,106 @@ func (s *chatState) sendMessage(text string) {
 		}
 		s.invalidate()
 	}()
+}
+
+type attachmentReuploadSpec struct {
+	oldID      string
+	name       string
+	mimeType   string
+	byPath     bool
+	sourcePath string
+	data       []byte
+}
+
+// reuploadExpiredAttachments 在附件过期时按原顺序重新上传或重新登记路径附件，
+// 全部成功后同步替换 s.attachments 与对应草稿中的附件 ID；任一项缺少可用数据源或上传失败即放弃重试。
+func (s *chatState) reuploadExpiredAttachments(ctx context.Context, tid string, attachmentIDs []string) ([]string, bool) {
+	s.mu.Lock()
+	source := s.attachments
+	if s.selectedThreadID != tid {
+		source = s.drafts[tid].Attachments
+	}
+	specs := make([]attachmentReuploadSpec, 0, len(attachmentIDs))
+	for _, id := range attachmentIDs {
+		var matched *composerAttachment
+		for i := range source {
+			if source[i].ID == id {
+				matched = &source[i]
+				break
+			}
+		}
+		if matched == nil {
+			s.mu.Unlock()
+			return nil, false
+		}
+		if matched.ByPath {
+			if matched.SourcePath == "" {
+				s.mu.Unlock()
+				return nil, false
+			}
+			specs = append(specs, attachmentReuploadSpec{
+				oldID:      id,
+				name:       matched.uploadName(),
+				byPath:     true,
+				sourcePath: matched.SourcePath,
+			})
+			continue
+		}
+		data := matched.RetryData
+		if len(data) == 0 {
+			data = matched.Data
+		}
+		if len(data) == 0 {
+			s.mu.Unlock()
+			return nil, false
+		}
+		specs = append(specs, attachmentReuploadSpec{
+			oldID:    id,
+			name:     matched.uploadName(),
+			mimeType: matched.MimeType,
+			data:     data,
+		})
+	}
+	s.mu.Unlock()
+
+	uploadCtx := context.WithValue(ctx, "local_upload", true)
+	newIDs := make([]string, len(specs))
+	for i, spec := range specs {
+		var (
+			att   Attachment
+			upErr error
+		)
+		if spec.byPath {
+			att, upErr = s.client.AttachPath(uploadCtx, spec.sourcePath, spec.name)
+		} else {
+			att, upErr = s.client.UploadAttachment(uploadCtx, spec.name, spec.mimeType, spec.data)
+		}
+		if upErr != nil || att.ID == "" {
+			return nil, false
+		}
+		newIDs[i] = att.ID
+	}
+
+	s.mu.Lock()
+	replaceIDs := func(atts []composerAttachment) {
+		for i, spec := range specs {
+			for j := range atts {
+				if atts[j].ID == spec.oldID {
+					atts[j].ID = newIDs[i]
+					break
+				}
+			}
+		}
+	}
+	if s.selectedThreadID == tid {
+		replaceIDs(s.attachments)
+	}
+	if draft, ok := s.drafts[tid]; ok {
+		replaceIDs(draft.Attachments)
+		s.drafts[tid] = draft
+	}
+	s.mu.Unlock()
+	return newIDs, true
 }
 
 // sendTextOnly 在后台 goroutine 中向当前会话发送纯文本，不读取也不清空输入框草稿与附件。

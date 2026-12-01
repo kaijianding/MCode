@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
@@ -632,6 +633,116 @@ func TestAttachmentFailedSendKeepsDraft(t *testing.T) {
 	defer s.mu.Unlock()
 	if s.draft != "不要丢失" || len(s.attachments) != 1 || s.attachments[0].ID != "att-1" {
 		t.Fatalf("failed send lost draft or attachment: %q, %+v", s.draft, s.attachments)
+	}
+}
+
+type expiredRetrySendClient struct {
+	*FakeClient
+	expiredRemaining int
+}
+
+func (c *expiredRetrySendClient) SendWithAttachments(ctx context.Context, threadID, text string, attachmentIDs []string) (bool, error) {
+	c.mu.Lock()
+	if c.expiredRemaining > 0 {
+		c.expiredRemaining--
+		c.sendWithAttachCalls = append(c.sendWithAttachCalls, sentWithAttachmentsCall{
+			ThreadID:      threadID,
+			Text:          text,
+			AttachmentIDs: append([]string(nil), attachmentIDs...),
+		})
+		c.mu.Unlock()
+		return false, fmt.Errorf("%w: attachment %s not found or expired", ErrAttachmentExpired, strings.Join(attachmentIDs, ","))
+	}
+	c.mu.Unlock()
+	return c.FakeClient.SendWithAttachments(ctx, threadID, text, attachmentIDs)
+}
+
+func TestAttachmentExpiredSendReuploadsAndRetries(t *testing.T) {
+	testenv.TempHome(t)
+	fake := NewFakeClient()
+	client := &expiredRetrySendClient{FakeClient: fake, expiredRemaining: 1}
+	s := newChatState(client)
+	s.draft = "重传后发送"
+	s.attachments = []composerAttachment{{
+		LocalID:   "local-1",
+		ID:        "att-expired",
+		Name:      "test.png",
+		MimeType:  "image/png",
+		RetryData: []byte("png-bytes"),
+	}}
+	tt := composerTester(s)
+	tt.Key(0, ui.KeyEnter)
+	waitFor(t, tt, func() bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return !s.sending && s.sentDraft == nil && s.draft == "" && len(s.attachments) == 0
+	})
+
+	s.mu.Lock()
+	toast := s.toastMessage
+	s.mu.Unlock()
+	if toast != "" {
+		t.Fatalf("unexpected toast after retry success: %q", toast)
+	}
+
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+	if len(fake.uploadCalls) != 1 {
+		t.Fatalf("expected 1 reupload call, got %d", len(fake.uploadCalls))
+	}
+	if len(fake.sendWithAttachCalls) != 2 {
+		t.Fatalf("expected 2 sendWithAttach calls, got %d", len(fake.sendWithAttachCalls))
+	}
+	first := fake.sendWithAttachCalls[0]
+	second := fake.sendWithAttachCalls[1]
+	if len(first.AttachmentIDs) != 1 || first.AttachmentIDs[0] != "att-expired" {
+		t.Fatalf("unexpected first send attachment IDs: %v", first.AttachmentIDs)
+	}
+	if len(second.AttachmentIDs) != 1 || second.AttachmentIDs[0] != "att-1" {
+		t.Fatalf("expected retry send with new attachment ID att-1, got %v", second.AttachmentIDs)
+	}
+}
+
+func TestAttachmentExpiredSendNoRetryWithoutDataOrPath(t *testing.T) {
+	testenv.TempHome(t)
+	fake := NewFakeClient()
+	client := &expiredRetrySendClient{FakeClient: fake, expiredRemaining: 1}
+	s := newChatState(client)
+	s.draft = "不要丢失"
+	s.attachments = []composerAttachment{{
+		LocalID:  "local-1",
+		ID:       "att-expired",
+		Name:     "test.png",
+		MimeType: "image/png",
+	}}
+	tt := composerTester(s)
+	tt.Key(0, ui.KeyEnter)
+	waitFor(t, tt, func() bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return !s.sending && s.toastMessage != ""
+	})
+
+	s.mu.Lock()
+	draft := s.draft
+	atts := append([]composerAttachment(nil), s.attachments...)
+	toast := s.toastMessage
+	s.mu.Unlock()
+
+	if !strings.Contains(toast, "发送消息失败") {
+		t.Fatalf("expected failure toast prefix, got %q", toast)
+	}
+	if draft != "不要丢失" || len(atts) != 1 || atts[0].ID != "att-expired" {
+		t.Fatalf("expected draft and attachment kept, got draft=%q atts=%+v", draft, atts)
+	}
+
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+	if len(fake.uploadCalls) != 0 || len(fake.attachPathCalls) != 0 {
+		t.Fatalf("expected no reupload calls, got upload=%d attachPath=%d", len(fake.uploadCalls), len(fake.attachPathCalls))
+	}
+	if len(fake.sendWithAttachCalls) != 1 {
+		t.Fatalf("expected 1 sendWithAttach call, got %d", len(fake.sendWithAttachCalls))
 	}
 }
 

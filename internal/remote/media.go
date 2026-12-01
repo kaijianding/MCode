@@ -789,12 +789,14 @@ func (b *MemoryBackend) AttachmentsUpload(ctx context.Context, params wire.Attac
 		baseDir = b.attachments.ensureTempDir()
 	}
 
-	// 按设备 ID 分子目录存储暂存附件；若无法取得设备 ID（如脱机测试），退回到原根目录 attachments/
+	// 按设备 ID 分子目录存储暂存附件；本机上传不绑定远程设备，若无法取得设备 ID（如脱机测试），退回到原根目录 attachments/
 	var deviceID string
-	if b.attachments != nil {
-		deviceID = b.attachments.resolveDeviceID(ctx)
-	} else {
-		deviceID = DeviceIDFromContext(ctx)
+	if !isLocalUpload(ctx) {
+		if b.attachments != nil {
+			deviceID = b.attachments.resolveDeviceID(ctx)
+		} else {
+			deviceID = DeviceIDFromContext(ctx)
+		}
 	}
 
 	var attachmentsDir string

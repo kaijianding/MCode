@@ -1270,3 +1270,112 @@ func TestMedia_LegacyMediaFileWithoutExt(t *testing.T) {
 		t.Fatalf("ThreadsMediaRead thumb on legacy path failed: %v", err)
 	}
 }
+
+// 本机上传的附件不绑定已认证远程设备；远程连接切换后仍可引用，非本机上传仍受设备隔离限制。
+func TestMedia_LocalUploadIgnoresRemoteDevice(t *testing.T) {
+	hub := NewStreamHub(StreamHubOptions{})
+	defer hub.Close()
+
+	b := NewMemoryBackend(hub)
+	defer b.Close()
+	dataDir := t.TempDir()
+	b.SetDataDir(dataDir)
+	b.RegisterHarness(&fakeMediaHarness{})
+
+	d := NewDispatcher(&fakeAuth{}, b)
+	defer d.Close()
+	b.SetAttachmentsDispatcher(d)
+
+	connA := &fakeConn{info: ClientInfo{Authenticated: true, DeviceID: "device-A", Label: "A"}}
+	d.addAuthedConn(connA)
+
+	pngBytes := makeTestPNG(16, 16)
+	b64Data := base64.StdEncoding.EncodeToString(pngBytes)
+
+	localRes, err := b.AttachmentsUpload(WithLocalUpload(context.Background()), wire.AttachmentsUploadParams{
+		Name: "local.png",
+		Data: b64Data,
+	})
+	if err != nil {
+		t.Fatalf("local upload failed: %v", err)
+	}
+	localRec, ok := b.attachments.get(localRes.AttachmentID)
+	if !ok {
+		t.Fatalf("local attachment record missing")
+	}
+	if localRec.deviceID != "" {
+		t.Fatalf("expected empty deviceID for local upload, got %q", localRec.deviceID)
+	}
+	if dir := filepath.Dir(localRec.path); dir != filepath.Join(dataDir, "attachments") {
+		t.Fatalf("expected local upload under root attachments dir, got %q", dir)
+	}
+
+	remoteRes, err := b.AttachmentsUpload(context.Background(), wire.AttachmentsUploadParams{
+		Name: "remote-a.png",
+		Data: b64Data,
+	})
+	if err != nil {
+		t.Fatalf("remote upload failed: %v", err)
+	}
+	remoteRec, ok := b.attachments.get(remoteRes.AttachmentID)
+	if !ok {
+		t.Fatalf("remote attachment record missing")
+	}
+	if remoteRec.deviceID != "device-A" {
+		t.Fatalf("expected device-A for remote upload, got %q", remoteRec.deviceID)
+	}
+
+	// 将已认证远程连接从设备 A 切换为设备 B
+	d.RemoveConn(connA)
+	connB := &fakeConn{info: ClientInfo{Authenticated: true, DeviceID: "device-B", Label: "B"}}
+	d.addAuthedConn(connB)
+
+	// 本机上传附件在设备 B 下 pinAttachments 与发送均可正常引用
+	pinned, err := b.attachments.pinAttachments([]string{localRes.AttachmentID})
+	if err != nil || len(pinned) != 1 || pinned[0].ID != localRes.AttachmentID {
+		t.Fatalf("expected pinAttachments to succeed for local upload, got pinned=%+v err=%v", pinned, err)
+	}
+	b.attachments.unpin(localRes.AttachmentID)
+
+	if _, err := b.attachments.pinAttachments([]string{remoteRes.AttachmentID}); err == nil {
+		t.Fatalf("expected pinAttachments to reject device-A attachment for device-B")
+	} else if rpcErr, ok := err.(*wire.RPCError); !ok || rpcErr.Code != wire.ErrCodeResourceNotFound {
+		t.Fatalf("expected ErrCodeResourceNotFound for cross-device pin, got %v", err)
+	}
+
+	projID := newUUID()
+	b.AddProject(wire.ProjectSummary{ID: projID, Name: "local-upload-device", Path: t.TempDir()})
+	thRes, err := b.CreateThread(context.Background(), wire.ThreadCreateParams{
+		ProjectID: projID,
+		ActionID:  newUUID(),
+	})
+	if err != nil {
+		t.Fatalf("CreateThread failed: %v", err)
+	}
+
+	if _, err := b.SendMessage(context.Background(), wire.SendMessageParams{
+		ThreadID:    thRes.ThreadID,
+		Text:        "本机上传附件发送",
+		ActionID:    newUUID(),
+		Attachments: []string{localRes.AttachmentID},
+	}); err != nil {
+		t.Fatalf("SendMessage with local upload failed after device switch: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dataDir, "media", thRes.ThreadID, localRes.AttachmentID+".png")); err != nil {
+		t.Fatalf("expected copied local attachment in media dir: %v", err)
+	}
+
+	// 设备 A 上传的远程附件在设备 B 调用发送时仍应被拒
+	_, err = b.SendMessage(context.Background(), wire.SendMessageParams{
+		ThreadID:    thRes.ThreadID,
+		Text:        "跨设备远程附件发送",
+		ActionID:    newUUID(),
+		Attachments: []string{remoteRes.AttachmentID},
+	})
+	if err == nil {
+		t.Fatalf("expected SendMessage to reject device-A attachment under device-B")
+	}
+	if rpcErr, ok := err.(*wire.RPCError); !ok || rpcErr.Code != wire.ErrCodeResourceNotFound {
+		t.Fatalf("expected ErrCodeResourceNotFound for cross-device send, got %v", err)
+	}
+}
