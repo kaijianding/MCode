@@ -673,6 +673,55 @@ func TestPaletteFooterShowsKeyHintsAndResultCount(t *testing.T) {
 	})
 }
 
+// 验证数据未变化时静止渲染命中缓存，会话列表变化并 invalidate 后缓存刷新。
+func TestPaletteCacheRefreshesOnThreadChange(t *testing.T) {
+	fake := NewFakeClient()
+	state := newChatState(fake)
+	t.Cleanup(state.close)
+	tt := ui.NewTester(func(c *ui.Context) {
+		state.init(c)
+		if c.Shortcut(ui.Cmd, ui.KeyK) {
+			togglePalette(state)
+		}
+		renderCommandPalette(c, state)
+	}, 1000, 700)
+
+	tt.Frame()
+	waitFor(t, tt, func() bool {
+		state.mu.Lock()
+		defer state.mu.Unlock()
+		return len(state.projects) > 0 &&
+			state.catalogAppliedSeq > 0 &&
+			state.selectedThreadID != "" &&
+			state.timelineLoadingThread == ""
+	})
+
+	tt.Key(ui.Cmd, ui.KeyK)
+	waitFor(t, tt, func() bool { return tt.HasText("esc 关闭") })
+
+	before := paletteVisibleBuildCount.Load()
+	for i := 0; i < 5; i++ {
+		tt.Frame()
+	}
+	if got := paletteVisibleBuildCount.Load(); got != before {
+		t.Fatalf("静止渲染多帧后缓存应命中，期望 buildCount=%d，实际 %d", before, got)
+	}
+
+	state.mu.Lock()
+	state.threads = append(state.threads, Thread{ID: "t-new", ProjectID: "p1", Title: "缓存新会话"})
+	state.mu.Unlock()
+	state.invalidate()
+
+	waitFor(t, tt, func() bool { return tt.HasText("缓存新会话") })
+
+	p := getPaletteState(state)
+	cached := paletteCachedVisibleItems(state, p, p.query)
+	fresh := paletteVisibleItems(state, p, p.query)
+	if len(cached) != len(fresh) {
+		t.Fatalf("缓存刷新后条目数 = %d，期望 %d", len(cached), len(fresh))
+	}
+}
+
 type paletteSearchProbeClient struct {
 	*FakeClient
 	boardCalls atomic.Int32

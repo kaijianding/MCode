@@ -52,6 +52,7 @@ type paletteState struct {
 	// 候选列表缓存：只在面板打开、query 变化或消息搜索结果到达时重算。
 	cachedItems []paletteItem
 	cachedQuery string
+	cachedGen   uint64
 	cacheValid  bool
 
 	// 任务、目标与自动化内存缓存（受 paletteMu 保护，避免与后台 goroutine 竞态）。
@@ -873,7 +874,7 @@ func paletteVisibleItems(s *chatState, p *paletteState, query string) []paletteI
 	return merged
 }
 
-// paletteCachedVisibleItems 返回缓存的可见条目，仅在缓存失效、任务缓存更新或 query 变化时重算。
+// paletteCachedVisibleItems 返回缓存的可见条目，仅在缓存失效、任务缓存更新、数据变化（经 invalidate）或 query 变化时重算。
 func paletteCachedVisibleItems(s *chatState, p *paletteState, query string) []paletteItem {
 	if p == nil {
 		return nil
@@ -881,10 +882,15 @@ func paletteCachedVisibleItems(s *chatState, p *paletteState, query string) []pa
 	paletteMu.Lock()
 	ver := p.taskCacheVer
 	paletteMu.Unlock()
-	if !p.cacheValid || p.cachedQuery != query || p.cachedTaskVer != ver {
+	var gen uint64
+	if s != nil {
+		gen = s.invalidateGen.Load()
+	}
+	if !p.cacheValid || p.cachedQuery != query || p.cachedTaskVer != ver || p.cachedGen != gen {
 		p.cachedItems = paletteVisibleItems(s, p, query)
 		p.cachedQuery = query
 		p.cachedTaskVer = ver
+		p.cachedGen = gen
 		p.cacheValid = true
 	}
 	return p.cachedItems
