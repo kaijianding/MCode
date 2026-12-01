@@ -206,18 +206,21 @@ func TestBrowserConsoleAttachmentSanitizesUntrustedContent(t *testing.T) {
 	if !previewConsoleAddToConversation(s, "t1", snap) {
 		t.Fatal("添加失败")
 	}
-	req := inspectorUpload(t, client)
-	text := string(req.data)
-	if req.name != "console.txt" || req.mime != "text/plain" || strings.Count(text, "</untrusted-annotations") != 1 || strings.Contains(text, "\x00") || !strings.Contains(text, "untrusted_annotations") {
+	if len(client.requests) != 0 {
+		t.Fatal("添加控制台日志时不应立即上传")
+	}
+	waitInspectorContext(t, s, func() bool { return len(s.attachments) == 1 })
+	s.mu.Lock()
+	att := s.attachments[0]
+	draft := s.draft
+	s.mu.Unlock()
+	text := string(att.RetryData)
+	if att.Name != "console.txt" || att.MimeType != "text/plain" || strings.Count(text, "</untrusted-annotations") != 1 || strings.Contains(text, "\x00") || !strings.Contains(text, "untrusted_annotations") {
 		t.Fatalf("附件未清洗：%q", text)
 	}
-	req.finish <- nil
-	waitInspectorContext(t, s, func() bool { return len(s.attachments) == 1 && s.attachments[0].ID != "" })
-	s.mu.Lock()
-	if s.draft != "保留正文" {
+	if draft != "保留正文" {
 		t.Error("正文被改变")
 	}
-	s.mu.Unlock()
 	client.mu.Lock()
 	if len(client.sendCalls) != 0 || len(client.sendWithAttachCalls) != 0 {
 		t.Error("触发了发送")
@@ -246,11 +249,12 @@ func TestBrowserConsoleAttachmentRetainsOriginThread(t *testing.T) {
 	if !previewConsoleAddToConversation(s, "t1", snap) {
 		t.Fatal("原会话附件添加失败")
 	}
-	req := inspectorUpload(t, client)
-	req.finish <- nil
+	if len(client.requests) != 0 {
+		t.Fatal("添加控制台日志时不应立即上传")
+	}
 	waitInspectorContext(t, s, func() bool {
 		atts := s.drafts["t1"].Attachments
-		return len(atts) == 1 && atts[0].ID != ""
+		return len(atts) == 1
 	})
 	s.mu.Lock()
 	if len(s.attachments) != 0 || s.draft != "当前会话正文" {
@@ -395,9 +399,10 @@ func TestBrowserConsoleDrawerFiltersCopyAndAdd(t *testing.T) {
 	if err := tester.Click("添加到对话"); err != nil {
 		t.Fatal(err)
 	}
-	req := inspectorUpload(t, client)
-	req.finish <- nil
-	waitInspectorContext(t, s, func() bool { return len(s.attachments) == 1 && s.attachments[0].ID != "" })
+	if len(client.requests) != 0 {
+		t.Fatal("添加到对话时不应立即上传")
+	}
+	waitInspectorContext(t, s, func() bool { return len(s.attachments) == 1 })
 }
 
 func shortPreviewConsolePoll(t *testing.T) {

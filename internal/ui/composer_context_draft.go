@@ -410,8 +410,6 @@ func renderContextDraftAttachmentItem(c *ui.Context, s *chatState, st *composerC
 
 	var stats string
 	switch {
-	case a.Uploading:
-		stats = "上传中"
 	case a.Err != "":
 		stats = "上传失败"
 	case a.ByPath && isDirectoryMime(a.MimeType):
@@ -483,17 +481,6 @@ func renderContextDraftAttachmentItem(c *ui.Context, s *chatState, st *composerC
 						})
 					_ = titleCol
 
-					if a.Err != "" {
-						Button(c, ButtonOpts{
-							Key:      itemKey + "-retry",
-							Text:     "重试",
-							Label:    "重试 " + a.Name,
-							Size:     ControlSM,
-							Variant:  ButtonGhost,
-							Disabled: sending,
-							OnClick:  func() { s.retryAttachment(a.LocalID) },
-						})
-					}
 					if isImage {
 						Button(c, ButtonOpts{
 							Key:     itemKey + "-zoom",

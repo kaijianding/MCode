@@ -196,6 +196,14 @@ func TestUIReview30MediaReadTimeoutAndNonBlocking(t *testing.T) {
 func TestUIReview30ReviewCommentAttachRetryEnabledAfterFailure(t *testing.T) {
 	s, client, dp, key, content := reviewCommentsSetup(t)
 	addReviewTestComment(t, dp, key, content, editor.DiffLineRange{Side: editor.DiffNew, Start: 1, End: 1}, "重试评论")
+	failFirst := true
+	client.get = func(ctx context.Context, tid, scope, turn, path string) (ReviewSnapshot, error) {
+		if failFirst {
+			failFirst = false
+			return ReviewSnapshot{}, errors.New("读取失败")
+		}
+		return client.FakeClient.ReviewGet(ctx, tid, scope, turn, path)
+	}
 
 	tt := ui.NewTesterWith(func(c *ui.Context) {
 		renderReviewCommentsAction(c, s, dp, "t1")
@@ -210,36 +218,29 @@ func TestUIReview30ReviewCommentAttachRetryEnabledAfterFailure(t *testing.T) {
 	if err := tt.Click("添加到对话 1"); err != nil {
 		t.Fatalf("点击添加到对话失败: %v", err)
 	}
-	req := receiveReviewCommentUpload(t, client)
-	req.finish <- errors.New("上传失败")
 
 	waitReviewComments(t, func() bool {
-		s.mu.Lock()
-		failed := len(s.attachments) == 1 && s.attachments[0].Err != ""
-		s.mu.Unlock()
 		diffPanelMu.Lock()
 		batchDone := !dp.commentBatch
 		diffPanelMu.Unlock()
-		return failed && batchDone
+		return batchDone && s.attachmentNotice() != ""
 	})
 
 	tt.Frame()
 	btn, ok = tt.Access("添加到对话 1")
 	if !ok || btn.Disabled {
-		t.Fatalf("上传失败后「添加到对话」按钮应恢复可点: ok=%v disabled=%v", ok, btn.Disabled)
+		t.Fatalf("失败后「添加到对话」按钮应恢复可点: ok=%v disabled=%v", ok, btn.Disabled)
 	}
 	diffPanelMu.Lock()
 	attachID := dp.comments[0].attachmentID
 	diffPanelMu.Unlock()
 	if attachID != "" {
-		t.Fatalf("上传失败后 attachmentID 应清空，实际为 %q", attachID)
+		t.Fatalf("失败后 attachmentID 应清空，实际为 %q", attachID)
 	}
 
 	if err := tt.Click("添加到对话 1"); err != nil {
 		t.Fatalf("重试点击添加到对话失败: %v", err)
 	}
-	retryReq := receiveReviewCommentUpload(t, client)
-	retryReq.finish <- nil
 	waitReviewCommentsAdded(t, s, dp, "t1", 1)
 }
 

@@ -31,7 +31,7 @@ func waitAttachmentsUploaded(t *testing.T, s *chatState, wantCount int) {
 		ok := len(s.attachments) == wantCount
 		if ok {
 			for _, a := range s.attachments {
-				if a.Uploading || a.Err != "" || a.ID == "" {
+				if a.Err != "" {
 					ok = false
 					break
 				}
@@ -177,10 +177,6 @@ func TestComposerContextDraftEditReuploadAndRemove(t *testing.T) {
 	}
 	waitAttachmentsUploaded(t, s, 2)
 
-	s.mu.Lock()
-	oldID := s.attachments[0].ID
-	s.mu.Unlock()
-
 	tt := composerTester(s)
 	waitFor(t, tt, func() bool {
 		_, ok := tt.Find("打开上下文草稿区")
@@ -211,18 +207,16 @@ func TestComposerContextDraftEditReuploadAndRemove(t *testing.T) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		return len(s.attachments) == 2 &&
-			!s.attachments[0].Uploading &&
-			s.attachments[0].ID != "" &&
-			s.attachments[0].ID != oldID &&
-			s.attachments[0].PreviewText == "修改后的审阅意见"
+			s.attachments[0].PreviewText == "修改后的审阅意见" &&
+			string(s.attachments[0].RetryData) == "修改后的审阅意见"
 	})
 
 	fake.mu.Lock()
-	lastUpload := fake.uploadCalls[len(fake.uploadCalls)-1]
-	fake.mu.Unlock()
-	if string(lastUpload.Data) != "修改后的审阅意见" {
-		t.Fatalf("重新上传的数据不正确: %q", string(lastUpload.Data))
+	if len(fake.uploadCalls) != 0 {
+		fake.mu.Unlock()
+		t.Fatalf("编辑保存时不应立即上传，got %d", len(fake.uploadCalls))
 	}
+	fake.mu.Unlock()
 
 	if err := tt.Click("移除 console.txt"); err != nil {
 		t.Fatalf("点击移除失败: %v", err)
@@ -276,7 +270,7 @@ func TestComposerContextDraftMergeAndClear(t *testing.T) {
 			return false
 		}
 		for _, a := range s.attachments {
-			if a.Uploading || a.ID == "" {
+			if a.Err != "" {
 				return false
 			}
 		}

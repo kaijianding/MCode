@@ -188,14 +188,12 @@ func pruneComposerDraftAttachmentBlobs(blobDir string, usedBlobs map[string]bool
 }
 
 type restoredDraftAttachment struct {
-	att        composerAttachment
-	data       []byte
-	uploadName string
-	tokens     int
+	att    composerAttachment
+	tokens int
 }
 
 // applyComposerDrafts 把持久化的草稿文本与附件填入 state，窗口构建时调用一次。
-// 恢复的附件在释放锁后重新发起上传，避免复用重启前已失效的后端附件 ID。
+// 恢复的附件保留本地路径或原始字节，待发送时再上传。
 func applyComposerDrafts(s *chatState, drafts map[string]composerDraftRecord) {
 	if s == nil || len(drafts) == 0 {
 		return
@@ -240,14 +238,12 @@ func applyComposerDrafts(s *chatState, drafts map[string]composerDraftRecord) {
 					MimeType:     mime,
 					Size:         size,
 					ByPath:       true,
-					Uploading:    true,
 					ContextKind:  attRec.ContextKind,
 					SourcePath:   attRec.SourcePath,
 				}
 				list = append(list, restoredDraftAttachment{
-					att:        att,
-					uploadName: att.uploadName(),
-					tokens:     0,
+					att:    att,
+					tokens: 0,
 				})
 				continue
 			}
@@ -266,7 +262,6 @@ func applyComposerDrafts(s *chatState, drafts map[string]composerDraftRecord) {
 				Name:         attRec.Name,
 				MimeType:     mime,
 				Size:         len(data),
-				Uploading:    true,
 				Thumb:        attachmentThumbnail(mime, data),
 				Data:         attachmentPreviewData(mime, data),
 				RetryData:    data,
@@ -275,10 +270,8 @@ func applyComposerDrafts(s *chatState, drafts map[string]composerDraftRecord) {
 				SourcePath:   attRec.SourcePath,
 			}
 			list = append(list, restoredDraftAttachment{
-				att:        att,
-				data:       data,
-				uploadName: att.uploadName(),
-				tokens:     estimateAttachmentTokens(mime, data, len(data)),
+				att:    att,
+				tokens: estimateAttachmentTokens(mime, data, len(data)),
 			})
 		}
 		if len(list) > 0 {
@@ -286,9 +279,7 @@ func applyComposerDrafts(s *chatState, drafts map[string]composerDraftRecord) {
 		}
 	}
 
-	var uploads []restoredDraftAttachment
 	s.mu.Lock()
-	hasClient := s.client != nil
 	if s.drafts == nil {
 		s.drafts = make(map[string]composerDraft)
 	}
@@ -303,31 +294,17 @@ func applyComposerDrafts(s *chatState, drafts map[string]composerDraftRecord) {
 			atts := make([]composerAttachment, 0, len(restored))
 			for _, item := range restored {
 				att := item.att
-				if !hasClient {
-					att.Uploading = false
-				}
 				atts = append(atts, att)
 				attachmentTokenCache.Store(att.LocalID, item.tokens)
-				if hasClient {
-					uploads = append(uploads, item)
-				}
 			}
 			entry.Attachments = atts
 		}
 		s.drafts[id] = entry
 	}
 	s.mu.Unlock()
-
-	for _, item := range uploads {
-		if item.att.ByPath {
-			s.startPathAttachmentRegister(item.att.LocalID, item.att.SourcePath, item.uploadName)
-			continue
-		}
-		s.startAttachmentUpload(item.att.LocalID, item.uploadName, item.att.MimeType, item.data)
-	}
 }
 
-// draftAttachments 保留已上传附件、路径附件（未完成登记也可重新登记），以及需要在来源会话继续上传或重试的上下文引用。
+// draftAttachments 保留有本地数据、路径或后端 ID 的附件。
 func draftAttachments(atts []composerAttachment) []composerAttachment {
 	var out []composerAttachment
 	for _, att := range atts {
@@ -338,7 +315,7 @@ func draftAttachments(atts []composerAttachment) []composerAttachment {
 			out = append(out, att)
 			continue
 		}
-		if att.InspectorRef == nil && (att.ID == "" || att.Uploading || att.Err != "") {
+		if len(att.RetryData) == 0 && len(att.Data) == 0 && att.SourcePath == "" && att.ID == "" {
 			continue
 		}
 		out = append(out, att)

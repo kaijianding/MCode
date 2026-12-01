@@ -2,7 +2,6 @@ package mcodeui
 
 import (
 	"fmt"
-	"image"
 	"regexp"
 	"strconv"
 	"testing"
@@ -136,11 +135,7 @@ func TestAttachTrayFileChipBadgeNameSizeAndCrossfade(t *testing.T) {
 		t.Fatalf("悬停交叉淡入不应改变胶囊宽度: before=%.1f after=%.1f", chipBefore.W, chipAfter.W)
 	}
 
-	// 悬停失败胶囊：重试按钮左移让出 ×，宽度不变，且 × 可点击移除。
-	retryBefore, ok := tt.Find("重试上传 failed.go")
-	if !ok {
-		t.Fatal("找不到重试上传 failed.go")
-	}
+	// 悬停失败胶囊：宽度不变，且 × 可点击移除。
 	tt.Move(errBefore.X+errBefore.W/2, errBefore.Y+errBefore.H/2)
 	tt.Advance(DurFast + 20*time.Millisecond)
 	tt.Frame()
@@ -150,13 +145,6 @@ func TestAttachTrayFileChipBadgeNameSizeAndCrossfade(t *testing.T) {
 	}
 	if errAfter.W != errBefore.W {
 		t.Fatalf("悬停失败胶囊不应改变宽度: before=%.1f after=%.1f", errBefore.W, errAfter.W)
-	}
-	retryAfter, ok := tt.Find("重试上传 failed.go")
-	if !ok {
-		t.Fatal("悬停后找不到重试上传 failed.go")
-	}
-	if retryAfter.X >= retryBefore.X {
-		t.Fatalf("悬停失败胶囊时重试按钮应左移让出 ×: before.X=%.1f after.X=%.1f", retryBefore.X, retryAfter.X)
 	}
 	if err := tt.Click("删除附件 failed.go"); err != nil {
 		t.Fatalf("点击悬停后的删除按钮失败: %v", err)
@@ -325,109 +313,22 @@ func TestAttachTraySendBlockHint(t *testing.T) {
 
 	s.mu.Lock()
 	s.attachments = []composerAttachment{{
-		LocalID:   "blk-1",
-		Name:      "shot.png",
-		MimeType:  "image/png",
-		Uploading: true,
+		LocalID:  "blk-1",
+		Name:     "shot.png",
+		MimeType: "image/png",
+		Err:      "上传超时",
 	}}
 	s.mu.Unlock()
 
 	tt := composerTester(s)
-	waitFor(t, tt, func() bool { return tt.HasText("附件上传中") })
-
-	// 失败态优先显示失败原因。
-	s.mu.Lock()
-	s.attachments[0].Uploading = false
-	s.attachments[0].Err = "上传超时"
-	s.mu.Unlock()
-	s.invalidate()
 	waitFor(t, tt, func() bool { return tt.HasText("有附件上传失败") })
 
-	// 上传完成后阻塞提示消失。
+	// 清除错误后阻塞提示消失。
 	s.mu.Lock()
 	s.attachments[0].Err = ""
-	s.attachments[0].ID = "att-ok"
 	s.mu.Unlock()
 	s.invalidate()
 	waitFor(t, tt, func() bool {
-		return !tt.HasText("有附件上传失败") && !tt.HasText("附件上传中")
+		return !tt.HasText("有附件上传失败")
 	})
-}
-
-func TestAttachTrayUploadSpinnerStopsAfterFinish(t *testing.T) {
-	testenv.TempHome(t)
-	setAppReduceMotion(t, false)
-	s := newChatState(NewFakeClient())
-	t.Cleanup(s.close)
-
-	s.mu.Lock()
-	s.attachments = []composerAttachment{
-		{
-			LocalID:   "spin-img",
-			Name:      "shot.png",
-			MimeType:  "image/png",
-			Uploading: true,
-			Thumb:     attachmentThumbnail("image/png", testPNGBytes(t)),
-		},
-		{
-			LocalID:   "spin-file",
-			Name:      "main.go",
-			MimeType:  "text/plain",
-			Size:      1024,
-			Uploading: true,
-		},
-	}
-	s.mu.Unlock()
-
-	s.selectedThreadID = "t1"
-	s.threads = []Thread{{ID: "t1"}}
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		renderComposer(c, s)
-	}, 900, 500, ui.TesterOptions{
-		Now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
-	})
-	waitFor(t, tt, func() bool { return tt.HasText("main.go") })
-	imgRect, okImg := tt.Find("放大预览 shot.png")
-	chipRect, okChip := tt.Find("附件 main.go")
-	if !okImg || !okChip {
-		t.Fatalf("找不到上传中的附件区域: img=%v chip=%v", okImg, okChip)
-	}
-	toPixelRect := func(r ui.Rect) image.Rectangle {
-		return image.Rect(int(r.X), int(r.Y), int(r.X+r.W)+1, int(r.Y+r.H)+1)
-	}
-	before := cloneImage(tt.Image())
-	tt.Advance(100 * time.Millisecond)
-	if !bandDiffers(before, tt.Image(), toPixelRect(imgRect)) {
-		t.Fatal("图片上传中转圈应持续驱动重绘")
-	}
-	if !bandDiffers(before, tt.Image(), toPixelRect(chipRect)) {
-		t.Fatal("文件上传中转圈应持续驱动重绘")
-	}
-
-	// 上传结束：卸载转圈，推进时钟后不应继续请求下一帧，且附件区域画面不再变化。
-	s.mu.Lock()
-	for i := range s.attachments {
-		s.attachments[i].Uploading = false
-		s.attachments[i].ID = fmt.Sprintf("att-%d", i+1)
-	}
-	s.mu.Unlock()
-	s.invalidate()
-	tt.Frame()
-	tt.Advance(2 * time.Second)
-	tt.Frame()
-
-	if tt.FramePending() {
-		t.Fatal("上传结束后推进时钟不应再请求下一帧")
-	}
-	settled := cloneImage(tt.Image())
-	tt.Advance(200 * time.Millisecond)
-	if tt.FramePending() {
-		t.Fatal("上传结束静止后仍请求下一帧")
-	}
-	if bandDiffers(settled, tt.Image(), toPixelRect(imgRect)) {
-		t.Fatal("上传结束后图片附件区域不应继续重绘")
-	}
-	if bandDiffers(settled, tt.Image(), toPixelRect(chipRect)) {
-		t.Fatal("上传结束后文件附件区域不应继续重绘")
-	}
 }

@@ -308,7 +308,7 @@ func TestFileManagerPreviewTextAndMention(t *testing.T) {
 	waitFor(t, tt, func() bool {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		return s.draft == "" && len(s.attachments) == 1 && s.attachments[0].Name == "a.txt" && s.attachments[0].ID != ""
+		return s.draft == "" && len(s.attachments) == 1 && s.attachments[0].Name == "a.txt" && s.attachments[0].ByPath && s.attachments[0].SourcePath != ""
 	})
 
 	// 返回按钮回到目录列表。

@@ -1395,35 +1395,6 @@ func TestClient_SendWithAttachments(t *testing.T) {
 	}
 }
 
-func TestClient_SendWithAttachmentsExpiredMapsSentinel(t *testing.T) {
-	ctx := context.Background()
-	app, err := Open(Options{
-		DataDir:  t.TempDir(),
-		Provider: "memory",
-		WorkDir:  t.TempDir(),
-		Mode:     "agent",
-	})
-	if err != nil {
-		t.Fatalf("Open failed: %v", err)
-	}
-	defer app.Close()
-
-	client := app.Client()
-	projects, err := client.Projects(ctx)
-	if err != nil || len(projects) == 0 {
-		t.Fatalf("Projects failed: %v", err)
-	}
-	threadID, err := client.CreateThread(ctx, projects[0].ID, "")
-	if err != nil {
-		t.Fatalf("CreateThread failed: %v", err)
-	}
-
-	_, err = client.SendWithAttachments(ctx, threadID, "hello with expired attachment", []string{"non-existent-attachment-uuid"})
-	if !errors.Is(err, mcodeui.ErrAttachmentExpired) {
-		t.Fatalf("expected errors.Is(err, mcodeui.ErrAttachmentExpired), got: %v", err)
-	}
-}
-
 func TestClient_UploadAttachment(t *testing.T) {
 	dataDir := t.TempDir()
 	workDir := t.TempDir()

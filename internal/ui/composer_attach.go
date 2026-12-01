@@ -2,7 +2,6 @@ package mcodeui
 
 import (
 	"bytes"
-	"context"
 	"fmt"
 	"image"
 	"image/gif"
@@ -34,19 +33,12 @@ const (
 const (
 	// composerAttachThumbSize 是图片附件方形缩略图的边长。
 	composerAttachThumbSize float32 = 48
-	// composerAttachOverlayIconSize 是缩略图上重试角标的图标边长。
-	composerAttachOverlayIconSize float32 = 10
-	// composerAttachInlineIconSize 是附件胶囊里重试图标的边长。
-	composerAttachInlineIconSize float32 = 11
 	// composerAttachErrorBorder 是附件出错时卡片的描边宽度，比发丝线更醒目。
 	composerAttachErrorBorder float32 = 2
 )
 
 // 图片上的遮罩必须与主题无关：压在照片上的永远是黑色遮罩，换成 ThemeOverlay 在深色主题下会变白。
-var (
-	composerAttachScrim = ui.Color{}.Alpha(0.55) // 缩略图上 × 按钮与重试按钮的底
-	composerAttachDim   = ui.Color{}.Alpha(0.2)  // 上传中整卡压暗 20%
-)
+var composerAttachScrim = ui.Color{}.Alpha(0.55) // 缩略图上 × 按钮的底
 
 // attachmentThumbDecodeLimit 限制参与解码的图片字节数，避免大图拖慢输入框。
 const attachmentThumbDecodeLimit = 16 * 1024 * 1024
@@ -105,9 +97,8 @@ type composerAttachment struct {
 	Name         string
 	MimeType     string
 	Size         int
-	ID           string // 后端上传成功后回填
-	ByPath       bool   // 路径附件：仅向后端登记原始绝对路径，不上传字节
-	Uploading    bool
+	ID           string // 排队消息退回输入框或历史附件的后端 ID
+	ByPath       bool   // 路径附件：发送时向后端登记原始绝对路径，不上传字节
 	Err          string
 	// Progress 是上传进度（0~1）。上传走单次 RPC，客户端拿不到中间进度，因此生产环境通常为 0：
 	// 0 表示进度未知，卡片显示不定进度；大于 0 时显示百分比。
@@ -473,94 +464,7 @@ func snapshotAttachmentPreviewText(name, mime string, data []byte, ref *inspecto
 	return string(sample)
 }
 
-var (
-	attachmentUploadSeq uint64
-	attachmentUploadGen sync.Map // map[string]uint64
-)
-
-// startAttachmentUpload 登记单条附件的最新上传代次并启动异步上传，避免旧上传覆盖编辑后的新上传结果。
-func (s *chatState) startAttachmentUpload(locID, attName, attMime string, attData []byte) {
-	gen := atomic.AddUint64(&attachmentUploadSeq, 1)
-	attachmentUploadGen.Store(locID, gen)
-	go s.uploadAttachmentTaskGen(locID, attName, attMime, attData, gen)
-}
-
-// startPathAttachmentRegister 登记路径附件的最新代次并异步调用 AttachPath。
-func (s *chatState) startPathAttachmentRegister(locID, absPath, attName string) {
-	gen := atomic.AddUint64(&attachmentUploadSeq, 1)
-	attachmentUploadGen.Store(locID, gen)
-	go s.attachPathTaskGen(locID, absPath, attName, gen)
-}
-
-// uploadAttachmentTask 异步向后端上传附件并更新附件状态。
-func (s *chatState) uploadAttachmentTask(locID, attName, attMime string, attData []byte) {
-	s.uploadAttachmentTaskGen(locID, attName, attMime, attData, 0)
-}
-
-func isStaleAttachmentGen(locID string, gen uint64) bool {
-	if gen == 0 {
-		return false
-	}
-	if v, ok := attachmentUploadGen.Load(locID); ok {
-		if cur, ok := v.(uint64); ok && cur != gen {
-			return true
-		}
-	}
-	return false
-}
-
-func (s *chatState) finishAttachmentTask(locID string, gen uint64, res Attachment, err error) {
-	if isStaleAttachmentGen(locID, gen) {
-		return
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if isStaleAttachmentGen(locID, gen) {
-		return
-	}
-	update := func(atts []composerAttachment) {
-		for i := range atts {
-			if atts[i].LocalID != locID {
-				continue
-			}
-			atts[i].Uploading = false
-			if err != nil {
-				atts[i].Err = err.Error()
-			} else {
-				atts[i].Err = ""
-				atts[i].ID = res.ID
-			}
-			break
-		}
-	}
-	update(s.attachments)
-	update(s.editStashAttachments)
-	for _, draft := range s.drafts {
-		update(draft.Attachments)
-	}
-	if err != nil {
-		s.toastMessage = "附件上传失败: " + err.Error()
-	}
-	s.invalidate()
-}
-
-func (s *chatState) uploadAttachmentTaskGen(locID, attName, attMime string, attData []byte, gen uint64) {
-	ctx := context.WithValue(context.Background(), "local_upload", true)
-	ctx, cancel := context.WithTimeout(ctx, attachmentUploadTimeout)
-	defer cancel()
-	res, err := s.client.UploadAttachment(ctx, attName, attMime, attData)
-	s.finishAttachmentTask(locID, gen, res, err)
-}
-
-func (s *chatState) attachPathTaskGen(locID, absPath, attName string, gen uint64) {
-	ctx := context.WithValue(context.Background(), "local_upload", true)
-	ctx, cancel := context.WithTimeout(ctx, attachmentUploadTimeout)
-	defer cancel()
-	res, err := s.client.AttachPath(ctx, absPath, attName)
-	s.finishAttachmentTask(locID, gen, res, err)
-}
-
-// addAttachment 校验并向输入框添加一个附件，通过后异步触发上传。
+// addAttachment 校验并向输入框添加一个本地附件，等待发送时上传。
 func (s *chatState) addAttachment(name, mime string, data []byte) bool {
 	s.mu.Lock()
 	threadID := s.selectedThreadID
@@ -653,7 +557,6 @@ func (s *chatState) addUploadedAttachmentToThread(threadID, name, mime string, d
 		Name:         name,
 		MimeType:     mime,
 		Size:         len(data),
-		Uploading:    true,
 		Thumb:        attachmentThumbnail(mime, data),
 		Data:         attachmentPreviewData(mime, data),
 		RetryData:    data,
@@ -677,7 +580,6 @@ func (s *chatState) addUploadedAttachmentToThread(threadID, name, mime string, d
 	s.invalidate()
 
 	go s.retainProvisionalThread(threadID)
-	s.startAttachmentUpload(localID, att.uploadName(), mime, data)
 	return localID, true
 }
 
@@ -753,7 +655,6 @@ func (s *chatState) addPathAttachmentToThreadWithInfo(threadID, absPath, name st
 		MimeType:     mimeType,
 		Size:         size,
 		ByPath:       true,
-		Uploading:    true,
 		ContextKind:  classifyContextAttachment(name, mimeType, ref),
 		SourcePath:   absPath,
 	}
@@ -773,7 +674,6 @@ func (s *chatState) addPathAttachmentToThreadWithInfo(threadID, absPath, name st
 	s.invalidate()
 
 	go s.retainProvisionalThread(threadID)
-	s.startPathAttachmentRegister(localID, absPath, att.uploadName())
 	return true
 }
 
@@ -807,7 +707,6 @@ func (s *chatState) removeThreadAttachmentsLocked(threadID string, localIDs, upl
 		for _, att := range atts {
 			if dropLocal[att.LocalID] || (att.ID != "" && dropUploaded[att.ID]) {
 				attachmentTokenCache.Delete(att.LocalID)
-				attachmentUploadGen.Delete(att.LocalID)
 				continue
 			}
 			kept = append(kept, att)
@@ -832,70 +731,13 @@ func (s *chatState) removeAttachment(localID string) {
 		if a.LocalID == localID {
 			s.attachments = append(s.attachments[:i], s.attachments[i+1:]...)
 			attachmentTokenCache.Delete(localID)
-			attachmentUploadGen.Delete(localID)
 			break
 		}
 	}
 	s.invalidate()
 }
 
-// retryAttachment 清除失败状态并重新上传或重新登记路径附件。
-// 字节上传优先取 RetryData（失败时保留），图片附件退回 Data；路径附件直接复用 SourcePath 重调 AttachPath。
-func (s *chatState) retryAttachment(localID string) bool {
-	s.mu.Lock()
-	var name, mime, sourcePath string
-	var byPath bool
-	var data []byte
-	found := false
-	for i := range s.attachments {
-		if s.attachments[i].LocalID != localID {
-			continue
-		}
-		a := &s.attachments[i]
-		if a.Err == "" || a.Uploading {
-			break
-		}
-		if a.ByPath {
-			if a.SourcePath == "" {
-				break
-			}
-			byPath = true
-			sourcePath = a.SourcePath
-			name = a.uploadName()
-			a.Err = ""
-			a.Uploading = true
-			a.Progress = 0
-			found = true
-			break
-		}
-		data = a.RetryData
-		if data == nil {
-			data = a.Data
-		}
-		if len(data) == 0 {
-			break
-		}
-		a.Err = ""
-		a.Uploading = true
-		a.Progress = 0
-		name, mime = a.uploadName(), a.MimeType
-		found = true
-		break
-	}
-	s.mu.Unlock()
-	if !found {
-		return false
-	}
-	s.invalidate()
-	if byPath {
-		s.startPathAttachmentRegister(localID, sourcePath, name)
-		return true
-	}
-	s.startAttachmentUpload(localID, name, mime, data)
-	return true
-}
-
-// updateTextAttachment 更新指定文本附件的正文快照，并异步重新上传以替换其服务端 ID。
+// updateTextAttachment 更新指定文本附件的正文快照，供发送时上传最新内容。
 func (s *chatState) updateTextAttachment(localID, newText string) bool {
 	if s == nil || localID == "" || len(newText) == 0 {
 		return false
@@ -944,14 +786,13 @@ func (s *chatState) updateTextAttachment(localID, newText string) bool {
 	target.PreviewText = newText
 	target.Size = len(data)
 	target.ID = ""
-	target.Uploading = true
 	target.Err = ""
 	target.Progress = 0
 	target.RetryData = data
 	if target.ContextKind == "" {
 		target.ContextKind = classifyContextAttachment(target.Name, target.MimeType, target.InspectorRef)
 	}
-	uploadName, mime := target.uploadName(), target.MimeType
+	mime := target.MimeType
 	if mime == "" {
 		mime = "text/plain"
 		target.MimeType = mime
@@ -960,7 +801,6 @@ func (s *chatState) updateTextAttachment(localID, newText string) bool {
 
 	attachmentTokenCache.Store(localID, estimateAttachmentTokens(mime, data, len(data)))
 	s.invalidate()
-	s.startAttachmentUpload(localID, uploadName, mime, data)
 	return true
 }
 
@@ -968,7 +808,7 @@ func isMergeableTextAttachment(a composerAttachment) bool {
 	if a.ByPath || isAllowedImageMime(a.MimeType) || a.PreviewText == "" || a.Size > composerPreviewTextLimit {
 		return false
 	}
-	return !a.Uploading && a.Err == "" && a.ID != ""
+	return a.Err == ""
 }
 
 func formatMergedContextSection(a composerAttachment) string {
@@ -1053,7 +893,6 @@ func (s *chatState) mergeContextAttachments(localIDs []string) bool {
 
 	for _, a := range selected {
 		attachmentTokenCache.Delete(a.LocalID)
-		attachmentUploadGen.Delete(a.LocalID)
 	}
 	newLocalID := nextLocalAttachmentID()
 	mergedAtt := composerAttachment{
@@ -1061,7 +900,6 @@ func (s *chatState) mergeContextAttachments(localIDs []string) bool {
 		Name:        "上下文草稿.txt",
 		MimeType:    "text/plain",
 		Size:        len(mergedBytes),
-		Uploading:   true,
 		RetryData:   mergedBytes,
 		ContextKind: contextKindText,
 		PreviewText: snapshotAttachmentPreviewText("上下文草稿.txt", "text/plain", mergedBytes, nil),
@@ -1073,7 +911,6 @@ func (s *chatState) mergeContextAttachments(localIDs []string) bool {
 	attachmentTokenCache.Store(newLocalID, estimateAttachmentTokens("text/plain", mergedBytes, len(mergedBytes)))
 	s.invalidate()
 	go s.retainProvisionalThread(threadID)
-	s.startAttachmentUpload(newLocalID, mergedAtt.uploadName(), "text/plain", mergedBytes)
 	return true
 }
 
@@ -1089,7 +926,6 @@ func (s *chatState) clearContextDrafts() {
 	}
 	for _, a := range s.attachments {
 		attachmentTokenCache.Delete(a.LocalID)
-		attachmentUploadGen.Delete(a.LocalID)
 	}
 	s.attachments = nil
 	hadSnippets := len(s.snippets) > 0
@@ -1597,46 +1433,6 @@ func renderAttachmentRemoveButton(c *ui.Context, s *chatState, a composerAttachm
 	return btn
 }
 
-// renderAttachmentRetryButton 在失败附件上渲染重试按钮：
-// overlay 为 true 时居中叠在图片缩略图遮罩上，为 false 时内联在胶囊右侧。
-// 点击清掉 Err 并复用首次上传路径重新上传，悬停提示给出失败原因。
-func renderAttachmentRetryButton(c *ui.Context, s *chatState, a composerAttachment, overlay bool) ui.Element {
-	btn := ui.ButtonBase(c.Key("composer-attach-retry-" + a.LocalID)).
-		Label("重试上传 " + a.Name).
-		Tooltip(a.Err).
-		OnClick(func() {
-			s.retryAttachment(a.LocalID)
-		})
-	focusRing(c, btn)
-	scale := motionPressScale(c, btn, "button-press-scale", btn.Pressed())
-	btn.Scale(scale, scale)
-	if overlay {
-		bg := composerAttachScrim
-		if btn.Hovered() {
-			bg = ThemeDanger(c)
-		}
-		btn.Size(ControlSM, ControlSM).
-			Radius(RadiusPill).
-			Border(Hairline, ThemeOnAccent(c).Alpha(0.28)).
-			Background(bg).
-			Children(func() {
-				ui.Icon(c, IconRefreshCw()).Size(composerAttachOverlayIconSize, composerAttachOverlayIconSize).TextColor(ThemeOnAccent(c))
-			})
-		return btn
-	}
-	bg := ui.Transparent
-	if btn.Hovered() {
-		bg = ThemeSelected(c)
-	}
-	btn.Size(ControlSM, ControlSM).
-		Radius(RadiusXS).
-		Background(bg).
-		Children(func() {
-			ui.Icon(c, IconRefreshCw()).Size(composerAttachInlineIconSize, composerAttachInlineIconSize).TextColor(ThemeDanger(c))
-		})
-	return btn
-}
-
 // renderAttachmentUploadBar 渲染图片卡片底部的 3px 上传进度条：
 // 拿得到进度（Progress > 0）时画 accent 进度段；拿不到时画不定进度轨道。
 func renderAttachmentUploadBar(c *ui.Context, a composerAttachment) {
@@ -1676,8 +1472,7 @@ func renderAttachmentUploadBar(c *ui.Context, a composerAttachment) {
 	})
 }
 
-// renderImageAttachmentCard 渲染图片附件卡片：常驻 1px 描边，
-// 上传中显示压暗遮罩、居中轻量转圈和 3px 底边进度条；失败显示红色描边和居中重试按钮。
+// renderImageAttachmentCard 渲染图片附件卡片：常驻 1px 描边，失败时显示红色描边。
 func renderImageAttachmentCard(c *ui.Context, s *chatState, a composerAttachment, sending bool) ui.Element {
 	tip := a.Name
 	if a.Err != "" {
@@ -1738,37 +1533,6 @@ func renderImageAttachmentCard(c *ui.Context, s *chatState, a composerAttachment
 					})
 				} else {
 					ui.Icon(c, IconPaperclip()).Size(IconSM, IconSM).TextColor(ThemeSecondaryText(c))
-				}
-
-				// 上传中：整卡压暗、居中轻量转圈，底部显示 3px 进度条。
-				if a.Uploading {
-					ui.Box(c.Key("composer-attach-uploading-" + a.LocalID)).
-						Absolute().
-						Left(0).
-						Top(0).
-						Right(0).
-						Bottom(0).
-						Background(composerAttachDim).
-						Center().
-						Children(func() {
-							renderAttachmentSpinner(c, "composer-attach-spinner-"+a.LocalID, IconSM, ThemeOnAccent(c), "上传中")
-						})
-					renderAttachmentUploadBar(c, a)
-				}
-
-				// 上传失败：居中显示重试按钮，悬停提示错误原因。
-				if a.Err != "" {
-					ui.Box(c.Key("composer-attach-err-overlay-" + a.LocalID)).
-						Absolute().
-						Left(0).
-						Top(0).
-						Right(0).
-						Bottom(0).
-						Background(composerAttachScrim).
-						Center().
-						Children(func() {
-							renderAttachmentRetryButton(c, s, a, true)
-						})
 				}
 			})
 
@@ -1923,14 +1687,6 @@ func renderFileAttachmentChip(c *ui.Context, s *chatState, a composerAttachment,
 	}
 	focusRing(c, card)
 	scale := motionPressScale(c, card, "button-press-scale", card.Pressed())
-	if a.InspectorRef != nil && !reduceMotion(c) {
-		refScale := float32(1)
-		if a.Uploading {
-			refScale = 0.97
-		}
-		refScale = card.AnimateTo("reference-ready", refScale, springSnappy)
-		scale *= refScale
-	}
 	card.Scale(scale, scale)
 
 	reveal := hovered || card.FocusWithin()
@@ -1950,9 +1706,6 @@ func renderFileAttachmentChip(c *ui.Context, s *chatState, a composerAttachment,
 			Gap(Space2).
 			AlignItems(ui.Center).
 			Children(func() {
-				if a.Uploading {
-					renderAttachmentSpinner(c, "composer-attach-spinner-"+a.LocalID, IconSM, ThemeAccent(c), "上传中")
-				}
 				if cat == categoryDir {
 					ui.Icon(c, IconFolder()).
 						Size(IconSM, IconSM).
@@ -1998,20 +1751,12 @@ func renderFileAttachmentChip(c *ui.Context, s *chatState, a composerAttachment,
 										MinWidth(0).
 										Shrink(1)
 								})
-							// 先放 × 再放重试按钮：平时 × 不可见且不接收输入，重试按钮同层覆盖在最前；悬停时重试左移让出 ×。
 							ui.Box(c.Key("composer-attach-err-actions-"+a.LocalID)).
 								Size(ControlSM, ControlSM).
 								AlignItems(ui.Center).
 								Justify(ui.Center).
 								Children(func() {
 									renderAttachmentRemoveButton(c, s, a, sending, false, reveal, fade)
-									retryBtn := renderAttachmentRetryButton(c, s, a, false).
-										Absolute().
-										Top(0).
-										Right(0)
-									if fade > 0 {
-										retryBtn.Translate(-fade*shift, 0)
-									}
 								})
 						})
 					return
@@ -2073,11 +1818,7 @@ func estimateAttachItemWidth(item attachTrayItem) float32 {
 	} else if a.Size > 0 && a.InspectorRef == nil {
 		rightW = max(ControlSM, float32(len(formatFileSize(int64(a.Size))))*6.5)
 	}
-	extra := float32(0)
-	if a.Uploading {
-		extra = IconSM + Space2
-	}
-	w := Space2*2 + extra + badgeW + Space2 + nameW + Space2 + rightW
+	w := Space2*2 + badgeW + Space2 + nameW + Space2 + rightW
 	if w > composerFileChipMaxWidth {
 		w = composerFileChipMaxWidth
 	}
@@ -2322,8 +2063,6 @@ func renderAttachmentManageModal(c *ui.Context, s *chatState) {
 									switch {
 									case a.Err != "":
 										sub = a.Err
-									case a.Uploading:
-										sub = "上传中"
 									case a.Size > 0:
 										sub = formatFileSize(int64(a.Size))
 									}
@@ -2368,19 +2107,6 @@ func renderAttachmentManageModal(c *ui.Context, s *chatState) {
 															Ellipsis("…")
 													}
 												})
-											if a.Err != "" {
-												Button(c, ButtonOpts{
-													Key:      rowKey + "-retry",
-													Text:     "重试",
-													Label:    "管理弹窗重试 " + a.Name,
-													Size:     ControlSM,
-													Variant:  ButtonSecondary,
-													Disabled: sending,
-													OnClick: func() {
-														s.retryAttachment(a.LocalID)
-													},
-												})
-											}
 											Button(c, ButtonOpts{
 												Key:      rowKey + "-remove",
 												Text:     "移除",

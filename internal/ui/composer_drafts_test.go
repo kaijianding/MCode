@@ -82,23 +82,23 @@ func TestComposerDraftsStashTakeClear(t *testing.T) {
 	s := newChatState(NewFakeClient())
 	t.Cleanup(s.close)
 
-	uploaded := composerAttachment{LocalID: "loc-1", ID: "up-1", Name: "a.txt"}
-	uploading := composerAttachment{LocalID: "loc-2", Uploading: true}
-	failed := composerAttachment{LocalID: "loc-3", ID: "up-3", Err: "boom"}
+	withID := composerAttachment{LocalID: "loc-1", ID: "up-1", Name: "a.txt"}
+	empty := composerAttachment{LocalID: "loc-2", Name: "empty.txt"}
+	withData := composerAttachment{LocalID: "loc-3", RetryData: []byte("data"), Err: "boom", Name: "c.txt"}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	// 空白文本且没有已上传附件：不留下条目
-	s.stashDraftLocked("t1", "   ", []composerAttachment{uploading, failed}, nil)
+	// 空白文本且没有有效附件：不留下条目
+	s.stashDraftLocked("t1", "   ", []composerAttachment{empty}, nil)
 	if _, ok := s.drafts["t1"]; ok {
 		t.Fatalf("空草稿不应留下条目: %+v", s.drafts["t1"])
 	}
-	// 文本 + 附件：只保留已上传成功的附件
-	s.stashDraftLocked("t1", "草稿A", []composerAttachment{uploaded, uploading, failed}, nil)
+	// 文本 + 附件：只保留有本地数据、路径或后端 ID 的附件
+	s.stashDraftLocked("t1", "草稿A", []composerAttachment{withID, empty, withData}, nil)
 	entry := s.drafts["t1"]
-	if entry.Text != "草稿A" || len(entry.Attachments) != 1 || entry.Attachments[0].ID != "up-1" {
-		t.Fatalf("stashDraftLocked = %+v, want 文本 + 仅 up-1", entry)
+	if entry.Text != "草稿A" || len(entry.Attachments) != 2 || entry.Attachments[0].ID != "up-1" || entry.Attachments[1].LocalID != "loc-3" {
+		t.Fatalf("stashDraftLocked = %+v, want 文本 + up-1 与 loc-3", entry)
 	}
 	// 已有草稿后清空文本且没有附件：删除条目
 	s.stashDraftLocked("t1", "", nil, nil)
@@ -106,7 +106,7 @@ func TestComposerDraftsStashTakeClear(t *testing.T) {
 		t.Fatal("清空后不应保留条目")
 	}
 	// take 返回附件切片拷贝，缺失条目返回零值
-	s.stashDraftLocked("t2", "草稿B", []composerAttachment{uploaded}, nil)
+	s.stashDraftLocked("t2", "草稿B", []composerAttachment{withID}, nil)
 	d := s.takeDraftLocked("t2")
 	if d.Text != "草稿B" || len(d.Attachments) != 1 {
 		t.Fatalf("takeDraftLocked = %+v", d)
@@ -337,17 +337,12 @@ func TestComposerDraftAttachmentsSurviveRestart(t *testing.T) {
 		t.Cleanup(s2.close)
 		applyComposerDrafts(s2, loadComposerDrafts())
 
-		deadline := time.Now().Add(2 * time.Second)
-		for time.Now().Before(deadline) {
-			s2.mu.Lock()
-			atts := s2.drafts["t-restart"].Attachments
-			ready := len(atts) == 2 && !atts[0].Uploading && !atts[1].Uploading && atts[0].ID != "" && atts[1].ID != ""
-			s2.mu.Unlock()
-			if ready {
-				break
-			}
-			time.Sleep(10 * time.Millisecond)
+		fake2.mu.Lock()
+		if len(fake2.uploadCalls) != 0 {
+			fake2.mu.Unlock()
+			t.Fatalf("重启恢复草稿时不应立即上传，got %d", len(fake2.uploadCalls))
 		}
+		fake2.mu.Unlock()
 
 		s2.mu.Lock()
 		restored := s2.drafts["t-restart"]
@@ -362,8 +357,8 @@ func TestComposerDraftAttachmentsSurviveRestart(t *testing.T) {
 		if attTxt.Name != "pasted.txt" || attTxt.MimeType != "text/plain" || attTxt.Size != len(textBytes) || !bytes.Equal(attTxt.RetryData, textBytes) {
 			t.Fatalf("restored text attachment mismatch: %+v", attTxt)
 		}
-		if attTxt.ID == "" || attTxt.ID == "old-up-txt" || attTxt.Uploading {
-			t.Fatalf("text attachment should re-upload to a fresh ID, got ID=%q uploading=%v", attTxt.ID, attTxt.Uploading)
+		if attTxt.ID != "" {
+			t.Fatalf("restored text attachment should not carry old ID, got %q", attTxt.ID)
 		}
 		attPNG := restored.Attachments[1]
 		if attPNG.Name != "shot.png" || attPNG.MimeType != "image/png" || attPNG.Size != len(pngBytes) || !bytes.Equal(attPNG.RetryData, pngBytes) || !bytes.Equal(attPNG.Data, pngBytes) {
@@ -372,12 +367,42 @@ func TestComposerDraftAttachmentsSurviveRestart(t *testing.T) {
 		if attPNG.Thumb == nil {
 			t.Fatal("restored png Thumb should not be nil")
 		}
-		if attPNG.ID == "" || attPNG.ID == "old-up-png" || attPNG.Uploading {
-			t.Fatalf("png attachment should re-upload to a fresh ID, got ID=%q uploading=%v", attPNG.ID, attPNG.Uploading)
+		if attPNG.ID != "" {
+			t.Fatalf("restored png attachment should not carry old ID, got %q", attPNG.ID)
+		}
+
+		// 发送恢复后的草稿应上传获取新 ID。
+		s2.selectThread("t-restart")
+		s2.sendMessage("草稿正文")
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			fake2.mu.Lock()
+			sent := len(fake2.sendWithAttachCalls)
+			fake2.mu.Unlock()
+			s2.mu.Lock()
+			sending := s2.sending
+			s2.mu.Unlock()
+			if sent == 1 && !sending {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		fake2.mu.Lock()
+		if len(fake2.uploadCalls) != 2 || len(fake2.sendWithAttachCalls) != 1 {
+			fake2.mu.Unlock()
+			t.Fatalf("expected 2 uploads & 1 send after sending restored draft, got upload=%d send=%d", len(fake2.uploadCalls), len(fake2.sendWithAttachCalls))
+		}
+		sentIDs := fake2.sendWithAttachCalls[0].AttachmentIDs
+		fake2.mu.Unlock()
+		if len(sentIDs) != 2 || sentIDs[0] == "old-up-txt" || sentIDs[1] == "old-up-png" {
+			t.Fatalf("expected fresh IDs on send, got %v", sentIDs)
 		}
 
 		// 删除附件并重新落盘后，孤立的 blob 文件应被清理。
-		s2.selectThread("t-restart")
+		s2.mu.Lock()
+		s2.sentDraft = nil
+		s2.draft = ""
+		s2.mu.Unlock()
 		s2.clearContextDrafts()
 		s2.flushComposerDrafts()
 		entries, err := os.ReadDir(blobDir)

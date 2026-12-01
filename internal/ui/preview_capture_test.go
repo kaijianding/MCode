@@ -43,11 +43,18 @@ func TestBrowserScreenshotAddsPNGAttachment(t *testing.T) {
 	tab.owner.activeTabID = tab.tabID
 	previewMu.Unlock()
 	previewCaptureScreenshot(s, tab)
-	req := inspectorUpload(t, client)
-	if req.mime != "image/png" || !bytes.HasPrefix(req.data, []byte("\x89PNG")) {
-		t.Fatalf("截图附件错误: %s %q", req.mime, req.name)
+	waitInspectorContext(t, s, func() bool {
+		return len(s.attachments) == 1 && s.toastMessage == "截图已添加"
+	})
+	if len(client.requests) != 0 {
+		t.Fatal("添加截图附件时不应立即上传")
 	}
-	req.finish <- nil
+	s.mu.Lock()
+	att := s.attachments[0]
+	s.mu.Unlock()
+	if att.MimeType != "image/png" || !bytes.HasPrefix(att.RetryData, []byte("\x89PNG")) {
+		t.Fatalf("截图附件错误: %s %q", att.MimeType, att.Name)
+	}
 }
 
 func TestBrowserScreenshotRejectsStalePageAndOversize(t *testing.T) {

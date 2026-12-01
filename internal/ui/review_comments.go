@@ -430,7 +430,7 @@ func reconcileReviewCommentAttachments(s *chatState, dp *diffPanelState, threadI
 		}
 		if comment.attachmentID != "" {
 			att, ok := states[comment.attachmentID]
-			if ok && !att.Uploading && att.Err == "" && att.ID != "" {
+			if ok && att.Err == "" {
 				comment.added = true
 				comment.failedAttachmentID = ""
 			} else if !ok {
@@ -445,7 +445,7 @@ func reconcileReviewCommentAttachments(s *chatState, dp *diffPanelState, threadI
 			att, ok := states[comment.failedAttachmentID]
 			if !ok {
 				comment.failedAttachmentID = ""
-			} else if !att.Uploading && att.Err == "" && att.ID != "" {
+			} else if att.Err == "" {
 				comment.added = true
 				comment.failedAttachmentID = ""
 			}

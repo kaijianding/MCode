@@ -240,7 +240,7 @@ func TestAttachPreviewPendingCodeSelectAndTrim(t *testing.T) {
 	waitFor(t, tt, func() bool {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		return len(s.attachments) == 1 && !s.attachments[0].Uploading && s.attachments[0].Name == "hello.go:2-4"
+		return len(s.attachments) == 1 && s.attachments[0].Name == "hello.go:2-4"
 	})
 
 	s.mu.Lock()
@@ -577,7 +577,7 @@ func TestAttachPreviewArchivePendingExtractAndMotion(t *testing.T) {
 	waitFor(t, tt, func() bool {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		return len(s.attachments) == 2 && !s.attachments[1].Uploading && !tt.HasText("已选 1 个文件")
+		return len(s.attachments) == 2 && !tt.HasText("已选 1 个文件")
 	})
 
 	s.mu.Lock()
@@ -589,17 +589,15 @@ func TestAttachPreviewArchivePendingExtractAndMotion(t *testing.T) {
 	if extracted.PreviewText != string(mainGoBody) {
 		t.Fatalf("extracted PreviewText = %q, want %q", extracted.PreviewText, string(mainGoBody))
 	}
+	if string(extracted.RetryData) != string(mainGoBody) {
+		t.Fatalf("extracted RetryData = %q, want %q", string(extracted.RetryData), string(mainGoBody))
+	}
 
 	fake.mu.Lock()
-	var uploadedBody []byte
-	for _, call := range fake.uploadCalls {
-		if call.Name == "main.go" {
-			uploadedBody = append([]byte(nil), call.Data...)
-		}
-	}
+	uploadCount := len(fake.uploadCalls)
 	fake.mu.Unlock()
-	if string(uploadedBody) != string(mainGoBody) {
-		t.Fatalf("uploaded content = %q, want %q", string(uploadedBody), string(mainGoBody))
+	if uploadCount != 0 {
+		t.Fatalf("expected 0 uploadCalls before send, got %d", uploadCount)
 	}
 
 	if _, ok := tt.Find("关闭预览"); !ok {

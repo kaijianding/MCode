@@ -2292,24 +2292,26 @@ func (s *chatState) addProject(path string) {
 	}()
 }
 
-// prepareOutgoingMessageLocked 校验发送/入队/转向消息的前置条件并收集就绪附件，调用方需持有 s.mu。
-func (s *chatState) prepareOutgoingMessageLocked(text string) (threadID string, attachmentIDs []string, ok bool) {
+// prepareOutgoingMessageLocked 校验发送/入队/转向消息的前置条件并收集本地附件 ID，调用方需持有 s.mu。
+func (s *chatState) prepareOutgoingMessageLocked(text string) (threadID string, localIDs []string, ok bool) {
 	tid := s.selectedThreadID
 	if s.sending || s.sentDraft != nil || tid == "" || s.composerPrefsSaving[tid] {
 		return "", nil, false
 	}
-	for _, att := range s.attachments {
-		if att.Uploading || att.Err != "" || att.ID == "" {
-			return "", nil, false
-		}
-		attachmentIDs = append(attachmentIDs, att.ID)
-	}
-	if strings.TrimSpace(text) == "" && len(attachmentIDs) == 0 {
+	if strings.TrimSpace(text) == "" && len(s.attachments) == 0 {
 		return "", nil, false
+	}
+	localIDs = make([]string, len(s.attachments))
+	for i := range s.attachments {
+		if s.attachments[i].LocalID == "" {
+			s.attachments[i].LocalID = nextLocalAttachmentID()
+		}
+		s.attachments[i].Err = ""
+		localIDs[i] = s.attachments[i].LocalID
 	}
 	s.sending = true
 	s.scrollToEnd = true
-	return tid, attachmentIDs, true
+	return tid, localIDs, true
 }
 
 // markThreadUserMessageLocked 记录用户刚发出的一条消息时间并立即重排会话列表，
@@ -2406,7 +2408,7 @@ func (s *chatState) markThreadIdleLocked(threadID string) {
 
 // finishOutgoingMessageLocked 在消息发送、入队或转向完成后更新本地状态与草稿/附件，调用方需持有 s.mu。
 // delegated 为 true 表示消息被交给子线程处理，本会话不会开始新一轮，因此不做乐观运行中标记。
-func (s *chatState) finishOutgoingMessageLocked(tid, text string, attachmentIDs []string, delegated bool, err error, failPrefix string) {
+func (s *chatState) finishOutgoingMessageLocked(tid, text string, localIDs []string, delegated bool, err error, failPrefix string) {
 	s.sending = false
 	if err == nil {
 		s.markThreadRetainedLocked(tid)
@@ -2421,17 +2423,10 @@ func (s *chatState) finishOutgoingMessageLocked(tid, text string, attachmentIDs 
 		if s.selectedThreadID == tid {
 			s.sentDraft = &text
 		}
-		// 发送成功后清掉该会话草稿，重启不再回填已发送的内容。
+		// 发送成功后先按 localIDs 移除临时附件与 token 缓存，再清掉该会话草稿。
+		s.removeThreadAttachmentsLocked(tid, localIDs, nil)
 		s.clearDraftLocked(tid)
 		s.sendingThreadMentions = nil
-		for _, id := range attachmentIDs {
-			for i, att := range s.attachments {
-				if att.ID == id {
-					s.attachments = append(s.attachments[:i], s.attachments[i+1:]...)
-					break
-				}
-			}
-		}
 	} else {
 		// 发送失败：回滚乐观运行中标记，避免界面一直停在“回复中”。
 		s.clearThreadRunningOptimisticallyLocked(tid, true)
@@ -2451,12 +2446,12 @@ func (s *chatState) finishOutgoingMessageLocked(tid, text string, attachmentIDs 
 	}
 }
 
-// sendMessage 在后台 goroutine 中向当前会话发送文本与已上传附件。
+// sendMessage 在后台 goroutine 中上传待发附件并向当前会话发送消息。
 func (s *chatState) sendMessage(text string) {
 	s.mu.Lock()
 	// 粘贴卡片接在正文后面一起发出；text 仍是输入框原文，供发送后按 sentDraft 清空输入框。
 	outgoing, snippetIDs := s.outgoingTextLocked(text)
-	tid, attachmentIDs, ok := s.prepareOutgoingMessageLocked(outgoing)
+	tid, localIDs, ok := s.prepareOutgoingMessageLocked(outgoing)
 	mentions := append([]ThreadMention(nil), s.draftThreadMentions...)
 	if ok {
 		// 引用胶囊只消费一次；发送被拒绝时保留，发送失败时随草稿一起回滚。
@@ -2479,7 +2474,15 @@ func (s *chatState) sendMessage(text string) {
 		ctx := context.Background()
 		if err := s.prepareProvisionalSend(tid); err != nil {
 			s.mu.Lock()
-			s.finishOutgoingMessageLocked(tid, text, attachmentIDs, false, err, "发送消息失败")
+			s.finishOutgoingMessageLocked(tid, text, localIDs, false, err, "发送消息失败")
+			s.mu.Unlock()
+			s.invalidate()
+			return
+		}
+		attachmentIDs, err := s.uploadPendingAttachments(ctx, tid, localIDs)
+		if err != nil {
+			s.mu.Lock()
+			s.finishOutgoingMessageLocked(tid, text, localIDs, false, err, "发送消息失败")
 			s.mu.Unlock()
 			s.invalidate()
 			return
@@ -2491,21 +2494,14 @@ func (s *chatState) sendMessage(text string) {
 				return s.client.History(ctx, id)
 			})
 		}
-		var err error
 		delegated := false
 		if len(attachmentIDs) > 0 {
 			delegated, err = s.client.SendWithAttachments(ctx, tid, sendText, attachmentIDs)
-			if errors.Is(err, ErrAttachmentExpired) {
-				if newIDs, ok := s.reuploadExpiredAttachments(ctx, tid, attachmentIDs); ok {
-					attachmentIDs = newIDs
-					delegated, err = s.client.SendWithAttachments(ctx, tid, sendText, attachmentIDs)
-				}
-			}
 		} else {
 			delegated, err = s.client.Send(ctx, tid, sendText)
 		}
 		s.mu.Lock()
-		s.finishOutgoingMessageLocked(tid, text, attachmentIDs, delegated, err, "发送消息失败")
+		s.finishOutgoingMessageLocked(tid, text, localIDs, delegated, err, "发送消息失败")
 		if err == nil {
 			s.dropSnippetsLocked(snippetIDs)
 		}
@@ -2518,104 +2514,140 @@ func (s *chatState) sendMessage(text string) {
 	}()
 }
 
-type attachmentReuploadSpec struct {
-	oldID      string
+type pendingAttachmentUploadSpec struct {
+	localID    string
+	found      bool
 	name       string
 	mimeType   string
 	byPath     bool
 	sourcePath string
 	data       []byte
+	existingID string
 }
 
-// reuploadExpiredAttachments 在附件过期时按原顺序重新上传或重新登记路径附件，
-// 全部成功后同步替换 s.attachments 与对应草稿中的附件 ID；任一项缺少可用数据源或上传失败即放弃重试。
-func (s *chatState) reuploadExpiredAttachments(ctx context.Context, tid string, attachmentIDs []string) ([]string, bool) {
+// uploadPendingAttachments 按 localIDs 顺序在发送时上传或登记本地附件并返回后端 ID 列表，不回写 composerAttachment.ID。
+func (s *chatState) uploadPendingAttachments(ctx context.Context, tid string, localIDs []string) ([]string, error) {
+	if len(localIDs) == 0 {
+		return nil, nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
 	s.mu.Lock()
+	client := s.client
 	source := s.attachments
 	if s.selectedThreadID != tid {
 		source = s.drafts[tid].Attachments
 	}
-	specs := make([]attachmentReuploadSpec, 0, len(attachmentIDs))
-	for _, id := range attachmentIDs {
-		var matched *composerAttachment
-		for i := range source {
-			if source[i].ID == id {
-				matched = &source[i]
-				break
-			}
+	byLocal := make(map[string]composerAttachment, len(source))
+	for _, att := range source {
+		if att.LocalID != "" {
+			byLocal[att.LocalID] = att
 		}
-		if matched == nil {
-			s.mu.Unlock()
-			return nil, false
-		}
-		if matched.ByPath {
-			if matched.SourcePath == "" {
-				s.mu.Unlock()
-				return nil, false
-			}
-			specs = append(specs, attachmentReuploadSpec{
-				oldID:      id,
-				name:       matched.uploadName(),
-				byPath:     true,
-				sourcePath: matched.SourcePath,
-			})
+	}
+	specs := make([]pendingAttachmentUploadSpec, len(localIDs))
+	for i, localID := range localIDs {
+		att, ok := byLocal[localID]
+		if !ok {
+			specs[i] = pendingAttachmentUploadSpec{localID: localID}
 			continue
 		}
-		data := matched.RetryData
-		if len(data) == 0 {
-			data = matched.Data
-		}
-		if len(data) == 0 {
-			s.mu.Unlock()
-			return nil, false
-		}
-		specs = append(specs, attachmentReuploadSpec{
-			oldID:    id,
-			name:     matched.uploadName(),
-			mimeType: matched.MimeType,
-			data:     data,
-		})
-	}
-	s.mu.Unlock()
-
-	uploadCtx := context.WithValue(ctx, "local_upload", true)
-	newIDs := make([]string, len(specs))
-	for i, spec := range specs {
-		var (
-			att   Attachment
-			upErr error
-		)
-		if spec.byPath {
-			att, upErr = s.client.AttachPath(uploadCtx, spec.sourcePath, spec.name)
-		} else {
-			att, upErr = s.client.UploadAttachment(uploadCtx, spec.name, spec.mimeType, spec.data)
-		}
-		if upErr != nil || att.ID == "" {
-			return nil, false
-		}
-		newIDs[i] = att.ID
-	}
-
-	s.mu.Lock()
-	replaceIDs := func(atts []composerAttachment) {
-		for i, spec := range specs {
-			for j := range atts {
-				if atts[j].ID == spec.oldID {
-					atts[j].ID = newIDs[i]
-					break
-				}
+		var data []byte
+		if !att.ByPath {
+			data = att.RetryData
+			if len(data) == 0 {
+				data = att.Data
 			}
 		}
-	}
-	if s.selectedThreadID == tid {
-		replaceIDs(s.attachments)
-	}
-	if draft, ok := s.drafts[tid]; ok {
-		replaceIDs(draft.Attachments)
-		s.drafts[tid] = draft
+		specs[i] = pendingAttachmentUploadSpec{
+			localID:    localID,
+			found:      true,
+			name:       att.uploadName(),
+			mimeType:   att.MimeType,
+			byPath:     att.ByPath,
+			sourcePath: att.SourcePath,
+			data:       data,
+			existingID: att.ID,
+		}
 	}
 	s.mu.Unlock()
-	return newIDs, true
+
+	setErr := func(localID, errMsg string) {
+		if localID == "" {
+			return
+		}
+		s.mu.Lock()
+		update := func(atts []composerAttachment) bool {
+			for i := range atts {
+				if atts[i].LocalID == localID {
+					atts[i].Err = errMsg
+					return true
+				}
+			}
+			return false
+		}
+		if s.selectedThreadID == tid {
+			update(s.attachments)
+		} else if draft, ok := s.drafts[tid]; ok {
+			if update(draft.Attachments) {
+				s.drafts[tid] = draft
+			}
+		}
+		s.mu.Unlock()
+	}
+
+	uploadOne := func(spec pendingAttachmentUploadSpec) (string, error) {
+		uploadCtx := context.WithValue(ctx, "local_upload", true)
+		uploadCtx, cancel := context.WithTimeout(uploadCtx, attachmentUploadTimeout)
+		defer cancel()
+
+		var (
+			res Attachment
+			err error
+		)
+		if spec.byPath {
+			if spec.sourcePath == "" {
+				return "", errors.New("缺少文件路径")
+			}
+			res, err = client.AttachPath(uploadCtx, spec.sourcePath, spec.name)
+		} else {
+			res, err = client.UploadAttachment(uploadCtx, spec.name, spec.mimeType, spec.data)
+		}
+		if err != nil {
+			return "", err
+		}
+		if res.ID == "" {
+			return "", errors.New("未返回附件 ID")
+		}
+		return res.ID, nil
+	}
+
+	ids := make([]string, len(specs))
+	for i, spec := range specs {
+		if !spec.found {
+			return nil, errors.New("附件上传失败: 附件已不存在")
+		}
+		if !spec.byPath && len(spec.data) == 0 && spec.existingID != "" {
+			ids[i] = spec.existingID
+			continue
+		}
+		if client == nil {
+			setErr(spec.localID, "客户端不可用")
+			return nil, errors.New("附件上传失败: 客户端不可用")
+		}
+		if !spec.byPath && len(spec.data) == 0 {
+			setErr(spec.localID, "缺少附件数据")
+			return nil, fmt.Errorf("附件上传失败: %s 缺少附件数据", spec.name)
+		}
+		id, err := uploadOne(spec)
+		if err != nil {
+			setErr(spec.localID, err.Error())
+			return nil, fmt.Errorf("附件上传失败: %w", err)
+		}
+		ids[i] = id
+	}
+	return ids, nil
 }
 
 // sendTextOnly 在后台 goroutine 中向当前会话发送纯文本，不读取也不清空输入框草稿与附件。
@@ -3275,7 +3307,7 @@ func (s *chatState) steerMessage(text string) {
 		return
 	}
 	outgoing, snippetIDs := s.outgoingTextLocked(text)
-	tid, attachmentIDs, ok := s.prepareOutgoingMessageLocked(outgoing)
+	tid, localIDs, ok := s.prepareOutgoingMessageLocked(outgoing)
 	s.mu.Unlock()
 	if !ok {
 		return
@@ -3283,9 +3315,12 @@ func (s *chatState) steerMessage(text string) {
 
 	go func() {
 		ctx := context.Background()
-		err := sender.InterruptAndSend(ctx, tid, outgoing, attachmentIDs)
+		attachmentIDs, err := s.uploadPendingAttachments(ctx, tid, localIDs)
+		if err == nil {
+			err = sender.InterruptAndSend(ctx, tid, outgoing, attachmentIDs)
+		}
 		s.mu.Lock()
-		s.finishOutgoingMessageLocked(tid, text, attachmentIDs, false, err, "转向消息失败")
+		s.finishOutgoingMessageLocked(tid, text, localIDs, false, err, "转向消息失败")
 		if err == nil {
 			s.dropSnippetsLocked(snippetIDs)
 		}
@@ -3300,12 +3335,12 @@ func (s *chatState) steerMessage(text string) {
 
 const continuePrompt = "Pick up from the point where you stopped and see the task through."
 
-// enqueueMessage 在后台 goroutine 中向当前会话排队发送文本与已上传附件。
+// enqueueMessage 在后台 goroutine 中上传附件并向当前会话排队发送消息。
 // 前置检查与 sendMessage 相同；调用 client.Enqueue 成功后清空草稿和附件，复用 sentDraft 机制。
 func (s *chatState) enqueueMessage(text string) {
 	s.mu.Lock()
 	outgoing, snippetIDs := s.outgoingTextLocked(text)
-	tid, attachmentIDs, ok := s.prepareOutgoingMessageLocked(outgoing)
+	tid, localIDs, ok := s.prepareOutgoingMessageLocked(outgoing)
 	s.mu.Unlock()
 	if !ok {
 		return
@@ -3313,9 +3348,12 @@ func (s *chatState) enqueueMessage(text string) {
 
 	go func() {
 		ctx := context.Background()
-		err := s.client.Enqueue(ctx, tid, outgoing, attachmentIDs)
+		attachmentIDs, err := s.uploadPendingAttachments(ctx, tid, localIDs)
+		if err == nil {
+			err = s.client.Enqueue(ctx, tid, outgoing, attachmentIDs)
+		}
 		s.mu.Lock()
-		s.finishOutgoingMessageLocked(tid, text, attachmentIDs, false, err, "加入队列失败")
+		s.finishOutgoingMessageLocked(tid, text, localIDs, false, err, "加入队列失败")
 		if err == nil {
 			s.dropSnippetsLocked(snippetIDs)
 		}
@@ -3335,7 +3373,7 @@ func (s *chatState) enqueueMessage(text string) {
 func (s *chatState) injectMessage(text string) {
 	s.mu.Lock()
 	outgoing, snippetIDs := s.outgoingTextLocked(text)
-	tid, attachmentIDs, ok := s.prepareOutgoingMessageLocked(outgoing)
+	tid, localIDs, ok := s.prepareOutgoingMessageLocked(outgoing)
 	s.mu.Unlock()
 	if !ok {
 		return
@@ -3343,15 +3381,17 @@ func (s *chatState) injectMessage(text string) {
 
 	go func() {
 		ctx := context.Background()
-		var err error
+		attachmentIDs, err := s.uploadPendingAttachments(ctx, tid, localIDs)
 		delegated := false
-		if len(attachmentIDs) > 0 {
-			delegated, err = s.client.SendWithAttachments(ctx, tid, outgoing, attachmentIDs)
-		} else {
-			delegated, err = s.client.Send(ctx, tid, outgoing)
+		if err == nil {
+			if len(attachmentIDs) > 0 {
+				delegated, err = s.client.SendWithAttachments(ctx, tid, outgoing, attachmentIDs)
+			} else {
+				delegated, err = s.client.Send(ctx, tid, outgoing)
+			}
 		}
 		s.mu.Lock()
-		s.finishOutgoingMessageLocked(tid, text, attachmentIDs, delegated, err, "插入当前回合失败")
+		s.finishOutgoingMessageLocked(tid, text, localIDs, delegated, err, "插入当前回合失败")
 		if err == nil {
 			s.dropSnippetsLocked(snippetIDs)
 		}
@@ -3371,13 +3411,6 @@ func (s *chatState) beginEditQueued(followUpID string) {
 	tid := s.selectedThreadID
 	if tid == "" || followUpID == "" || s.sending {
 		return
-	}
-	for _, att := range s.attachments {
-		if att.Uploading {
-			s.toastMessage = "请等待附件上传完成后再编辑排队消息"
-			s.invalidate()
-			return
-		}
 	}
 	var target *QueuedFollowUp
 	for i := range s.queue[tid] {
@@ -3478,20 +3511,20 @@ func (s *chatState) saveQueuedEdit(text string) {
 		s.invalidate()
 		return
 	}
-	var attachmentIDs []string
-	for _, att := range s.attachments {
-		if att.Uploading || att.Err != "" || att.ID == "" {
-			s.mu.Unlock()
-			return
-		}
-		attachmentIDs = append(attachmentIDs, att.ID)
-	}
 	editor, supportsAttachments := s.client.(queueAttachmentEditor)
-	if len(attachmentIDs) > 0 && !supportsAttachments {
+	if len(s.attachments) > 0 && !supportsAttachments {
 		s.toastMessage = "当前客户端不支持保存排队附件"
 		s.mu.Unlock()
 		s.invalidate()
 		return
+	}
+	localIDs := make([]string, len(s.attachments))
+	for i := range s.attachments {
+		if s.attachments[i].LocalID == "" {
+			s.attachments[i].LocalID = nextLocalAttachmentID()
+		}
+		s.attachments[i].Err = ""
+		localIDs[i] = s.attachments[i].LocalID
 	}
 	generation := s.editGeneration
 	s.sending = true
@@ -3499,11 +3532,13 @@ func (s *chatState) saveQueuedEdit(text string) {
 
 	go func() {
 		ctx := context.Background()
-		var err error
-		if supportsAttachments {
-			err = editor.UpdateQueuedWithAttachments(ctx, tid, followUpID, text, attachmentIDs)
-		} else {
-			err = updater.UpdateQueued(ctx, tid, followUpID, text)
+		attachmentIDs, err := s.uploadPendingAttachments(ctx, tid, localIDs)
+		if err == nil {
+			if supportsAttachments {
+				err = editor.UpdateQueuedWithAttachments(ctx, tid, followUpID, text, attachmentIDs)
+			} else {
+				err = updater.UpdateQueued(ctx, tid, followUpID, text)
+			}
 		}
 
 		s.mu.Lock()

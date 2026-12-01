@@ -33,7 +33,7 @@ func TestRenderCacheP1AttachNoSyncReadDirAndHitbox(t *testing.T) {
 		t.Fatalf("expected folder path attachment, got %+v", gotDir)
 	}
 
-	// 验证附件删除与重试按钮热区尺寸均升级到 ControlSM 及以上（inline 与 overlay 两种形态）。
+	// 验证附件删除按钮热区尺寸均升级到 ControlSM 及以上（inline 与 overlay 两种形态）。
 	s.mu.Lock()
 	s.attachments = []composerAttachment{
 		{
@@ -58,9 +58,7 @@ func TestRenderCacheP1AttachNoSyncReadDirAndHitbox(t *testing.T) {
 	tt := composerTester(s)
 	for _, label := range []string{
 		"删除附件 fail.txt",
-		"重试上传 fail.txt",
 		"删除附件 fail.png",
-		"重试上传 fail.png",
 	} {
 		waitFor(t, tt, func() bool {
 			_, ok := tt.Find(label)

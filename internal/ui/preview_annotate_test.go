@@ -122,11 +122,15 @@ func TestBrowserAnnotationAddsAttachmentNotDraftOrSend(t *testing.T) {
 	previewCommitAnnotationEdits(s, snap.token, snap.annotations, 0, false)
 	previewSendAnnotations(s, snap.token)
 	waitPreviewAnnotationSend(t, st)
-	req := inspectorUpload(t, client)
-	if req.mime != "text/plain" || !strings.Contains(string(req.data), "本帧输入的评论") {
-		t.Fatalf("标注附件缺少评论: %+v", req)
+	if len(client.requests) != 0 {
+		t.Fatal("添加标注时不应立即上传")
 	}
-	req.finish <- nil
+	s.mu.Lock()
+	if len(s.attachments) != 1 || s.attachments[0].Name != "浏览器标注.txt" || s.attachments[0].MimeType != "text/plain" || !strings.Contains(string(s.attachments[0].RetryData), "本帧输入的评论") {
+		s.mu.Unlock()
+		t.Fatalf("标注附件缺少评论或属性错误: %+v", s.attachments)
+	}
+	s.mu.Unlock()
 	client.mu.Lock()
 	if len(client.sendCalls) != 0 || len(client.sendWithAttachCalls) != 0 {
 		client.mu.Unlock()
@@ -434,12 +438,11 @@ func TestBrowserAnnotationSendAttachesMarkedScreenshot(t *testing.T) {
 			if !failed && (atts[1].Name != "浏览器标注.png" || atts[1].MimeType != "image/png") {
 				t.Fatalf("缺少编号截图: %+v", atts)
 			}
-			for range want {
-				req := inspectorUpload(t, client)
-				if req.mime == "text/plain" && (!strings.Contains(string(req.data), "1. selector=#app") || !strings.Contains(string(req.data), "评论：改为蓝色")) {
-					t.Fatalf("文本不完整: %s", req.data)
-				}
-				req.finish <- nil
+			if len(client.requests) != 0 {
+				t.Fatal("添加标注时不应立即上传")
+			}
+			if !strings.Contains(string(atts[0].RetryData), "1. selector=#app") || !strings.Contains(string(atts[0].RetryData), "评论：改为蓝色") {
+				t.Fatalf("文本不完整: %s", atts[0].RetryData)
 			}
 			if draft != "保留正文" {
 				t.Fatal("正文被改动")
@@ -746,12 +749,13 @@ func TestBrowserAnnotationSendDrainsLastClick(t *testing.T) {
 	previewMu.Unlock()
 	previewSendAnnotations(s, token)
 	waitPreviewAnnotationSend(t, tab)
-	for range 2 {
-		req := inspectorUpload(t, client)
-		if req.mime == "text/plain" && (!strings.Contains(string(req.data), "1. selector=#first") || !strings.Contains(string(req.data), "2. selector=#last")) {
-			t.Fatalf("发送前未读取最后一次点击: %s", req.data)
-		}
-		req.finish <- nil
+	if len(client.requests) != 0 {
+		t.Fatal("添加标注时不应立即上传")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.attachments) != 2 || !strings.Contains(string(s.attachments[0].RetryData), "1. selector=#first") || !strings.Contains(string(s.attachments[0].RetryData), "2. selector=#last") {
+		t.Fatalf("发送前未读取最后一次点击: %+v", s.attachments)
 	}
 }
 
@@ -868,7 +872,13 @@ func TestPreviewAnnotateSendNow(t *testing.T) {
 		s, client := inspectorContextSetup(t)
 		tab, _ := browserAttachTestPage(s, "https://example.test")
 		page := &screenshotTestPage{data: screenshotPNG(t)}
-		page.eval = func(string) (any, error) { return nil, nil }
+		page.eval = func(script string) (any, error) {
+			if strings.Contains(script, "clearMarks") {
+				// 附件已写入原会话草稿后切换活动会话：只保留在原会话草稿中，不触发上传或发送。
+				s.selectThread("t2")
+			}
+			return nil, nil
+		}
 		previewMu.Lock()
 		tab.page, tab.visible, tab.annotating = page, true, true
 		tab.annotations = []previewAnnotation{{id: 1, PageID: 1, Selector: "#btn"}}
@@ -876,26 +886,17 @@ func TestPreviewAnnotateSendNow(t *testing.T) {
 		previewMu.Unlock()
 
 		previewSubmitAnnotations(s, token, true)
-		req1 := inspectorUpload(t, client)
-		req2 := inspectorUpload(t, client)
-
-		// 附件已添加到原会话、上传完成前切换活动会话：不再触发发送，提示保留「标注已添加」。
-		s.mu.Lock()
-		s.selectedThreadID = "t2"
-		s.mu.Unlock()
-		req1.finish <- nil
-		req2.finish <- nil
 		waitPreviewAnnotationSend(t, tab)
 
 		client.mu.Lock()
 		sentCount := len(client.sendCalls) + len(client.sendWithAttachCalls)
 		client.mu.Unlock()
-		if sentCount != 0 {
-			t.Fatalf("非当前活动会话不应触发发送，实际发送 %d 次", sentCount)
+		if sentCount != 0 || len(client.requests) != 0 {
+			t.Fatalf("非当前活动会话不应触发上传或发送，实际 sent=%d upload=%d", sentCount, len(client.requests))
 		}
 		s.mu.Lock()
 		toast := s.toastMessage
-		attCount := len(s.attachments)
+		attCount := len(s.drafts["t1"].Attachments)
 		s.mu.Unlock()
 		if toast != "标注已添加" || attCount != 2 {
 			t.Fatalf("非当前会话降级为仅添加状态错误: toast=%q atts=%d", toast, attCount)
@@ -913,14 +914,18 @@ func TestPreviewAnnotateSendNow(t *testing.T) {
 
 		previewSubmitAnnotations(s, token, false)
 		waitPreviewAnnotationSend(t, tab)
-		req := inspectorUpload(t, client)
-		req.finish <- nil
 
 		client.mu.Lock()
 		sentCount := len(client.sendCalls) + len(client.sendWithAttachCalls)
 		client.mu.Unlock()
-		if sentCount != 0 {
-			t.Fatalf("send=false 不应触发发送，实际发送 %d 次", sentCount)
+		if sentCount != 0 || len(client.requests) != 0 {
+			t.Fatalf("send=false 不应触发上传或发送，实际 sent=%d upload=%d", sentCount, len(client.requests))
+		}
+		s.mu.Lock()
+		attCount := len(s.attachments)
+		s.mu.Unlock()
+		if attCount != 1 {
+			t.Fatalf("send=false 应保留 1 个本地附件，got %d", attCount)
 		}
 	})
 

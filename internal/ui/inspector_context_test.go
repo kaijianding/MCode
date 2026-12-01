@@ -3,7 +3,6 @@ package mcodeui
 import (
 	"context"
 	"errors"
-	"fmt"
 	"path/filepath"
 	"testing"
 	"time"
@@ -123,19 +122,13 @@ func TestInspectorContextAddsWithoutSending(t *testing.T) {
 	_, root, _ := getSelectedThreadDirs(s)
 	ref := inspectorFileReference(s, "t1", "assets/picture.png", 2, 4)
 	s.addInspectorFileRefs([]inspectorFileRef{ref})
-	req := inspectorPathAttach(t, client)
 	wantPath := filepath.Join(root, "assets", "picture.png")
-	if req.path != wantPath || req.name != "assets/picture.png:2-4" {
-		t.Fatalf("路径附件请求 = %+v, want path=%q name=%q", req, wantPath, "assets/picture.png:2-4")
+	if len(client.pathRequests) != 0 || len(client.requests) != 0 {
+		t.Fatal("工作区引用添加时不应调用 AttachPath 或 UploadAttachment")
 	}
-	if len(client.requests) != 0 {
-		t.Fatal("工作区引用不应调用 UploadAttachment")
-	}
-	req.finish <- nil
-	waitInspectorContext(t, s, func() bool { return len(s.attachments) == 1 && s.attachments[0].ID != "" })
 	s.mu.Lock()
-	if s.draft != "保留正文" || !s.attachments[0].ByPath || s.attachments[0].SourcePath != wantPath || attachmentTokensFor(s.attachments[0]) != 0 {
-		t.Errorf("引用状态错误：draft=%q att=%+v tokens=%d", s.draft, s.attachments[0], attachmentTokensFor(s.attachments[0]))
+	if len(s.attachments) != 1 || s.draft != "保留正文" || !s.attachments[0].ByPath || s.attachments[0].SourcePath != wantPath || s.attachments[0].Name != "assets/picture.png:2-4" || attachmentTokensFor(s.attachments[0]) != 0 {
+		t.Errorf("引用状态错误：draft=%q atts=%+v", s.draft, s.attachments)
 	}
 	s.mu.Unlock()
 	client.mu.Lock()
@@ -150,8 +143,19 @@ func TestInspectorContextImagePathUploadsAsText(t *testing.T) {
 	_, root, _ := getSelectedThreadDirs(s)
 	ref := inspectorFileReference(s, "t1", "assets/picture.png", 0, 0)
 	s.addInspectorFileRefs([]inspectorFileRef{ref})
-	req := inspectorPathAttach(t, client)
 	wantPath := filepath.Join(root, "assets", "picture.png")
+	if len(client.pathRequests) != 0 || len(client.requests) != 0 {
+		t.Fatal("工作区图片引用添加时不应上传或登记")
+	}
+	s.mu.Lock()
+	if len(s.attachments) != 1 || s.attachments[0].Name != "assets/picture.png" || !s.attachments[0].ByPath || s.attachments[0].SourcePath != wantPath {
+		s.mu.Unlock()
+		t.Fatalf("引用属性错误：%+v", s.attachments)
+	}
+	s.mu.Unlock()
+
+	s.sendMessage("发送图片路径")
+	req := inspectorPathAttach(t, client)
 	if req.path != wantPath || req.name != "assets/picture.png" {
 		t.Fatalf("图片路径引用参数错误：%+v", req)
 	}
@@ -159,38 +163,24 @@ func TestInspectorContextImagePathUploadsAsText(t *testing.T) {
 		t.Fatal("工作区图片引用不应走字节上传")
 	}
 	req.finish <- nil
-	waitInspectorContext(t, s, func() bool { return len(s.attachments) == 1 && s.attachments[0].ID != "" })
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.attachments[0].Name != "assets/picture.png" || !s.attachments[0].ByPath || s.attachments[0].SourcePath != wantPath {
-		t.Fatalf("引用属性错误：%+v", s.attachments[0])
-	}
+	waitInspectorContext(t, s, func() bool { return !s.sending && len(s.attachments) == 0 })
 }
 
 func TestInspectorContextStaysInOriginThread(t *testing.T) {
-	for _, returnBeforeUpload := range []bool{false, true} {
-		t.Run(fmt.Sprint(returnBeforeUpload), func(t *testing.T) {
-			s, client := inspectorContextSetup(t)
-			ref := inspectorFileReference(s, "t1", "a.txt", 0, 0)
-			s.addInspectorFileRefs([]inspectorFileRef{ref})
-			req := inspectorPathAttach(t, client)
-			s.selectThread("t2")
-			if returnBeforeUpload {
-				s.selectThread("t1")
-			}
-			req.finish <- nil
-			if returnBeforeUpload {
-				waitInspectorContext(t, s, func() bool { return len(s.attachments) == 1 && s.attachments[0].ID != "" })
-				s.selectThread("t2")
-			}
-			waitInspectorContext(t, s, func() bool {
-				atts := s.drafts["t1"].Attachments
-				return len(atts) == 1 && atts[0].ID != "" && !atts[0].Uploading && len(s.attachments) == 0
-			})
-			s.selectThread("t1")
-			waitInspectorContext(t, s, func() bool { return len(s.attachments) == 1 && s.attachments[0].ID != "" })
-		})
-	}
+	s, client := inspectorContextSetup(t)
+	ref := inspectorFileReference(s, "t1", "a.txt", 0, 0)
+	s.addInspectorFileRefs([]inspectorFileRef{ref})
+	s.selectThread("t2")
+	waitInspectorContext(t, s, func() bool {
+		atts := s.drafts["t1"].Attachments
+		return len(atts) == 1 && atts[0].ByPath && len(s.attachments) == 0
+	})
+	s.selectThread("t1")
+	waitInspectorContext(t, s, func() bool { return len(s.attachments) == 1 })
+	s.sendMessage("发送原会话引用")
+	req := inspectorPathAttach(t, client)
+	req.finish <- nil
+	waitInspectorContext(t, s, func() bool { return !s.sending && len(s.attachments) == 0 })
 }
 
 func TestInspectorContextFailureKeepsSource(t *testing.T) {
@@ -200,12 +190,13 @@ func TestInspectorContextFailureKeepsSource(t *testing.T) {
 	st.tree.selection.Add("a.txt")
 	fileManagerMu.Unlock()
 	s.addInspectorFileRefs([]inspectorFileRef{inspectorFileReference(s, "t1", "a.txt", 0, 0)})
-	req := inspectorPathAttach(t, client)
 	s.selectThread("t2")
+	s.selectThread("t1")
+	s.sendMessage("触发登记失败")
+	req := inspectorPathAttach(t, client)
 	req.finish <- errors.New("登记失败")
 	waitInspectorContext(t, s, func() bool {
-		atts := s.drafts["t1"].Attachments
-		return len(atts) == 1 && atts[0].Err != "" && atts[0].ByPath && atts[0].SourcePath != "" && len(s.attachments) == 0
+		return !s.sending && len(s.attachments) == 1 && s.attachments[0].Err != "" && s.attachments[0].ByPath && s.attachments[0].SourcePath != ""
 	})
 	fileManagerMu.Lock()
 	selected := st.tree.selection.Has("a.txt")
@@ -213,19 +204,14 @@ func TestInspectorContextFailureKeepsSource(t *testing.T) {
 	if !selected {
 		t.Fatal("失败清除了来源选择")
 	}
-	s.selectThread("t1")
-	s.mu.Lock()
-	localID := s.attachments[0].LocalID
-	s.mu.Unlock()
-	if !s.retryAttachment(localID) {
-		t.Fatal("引用不能重试")
-	}
+	// 再次发送会清除 Err 并重调 AttachPath。
+	s.sendMessage("重发")
 	retry := inspectorPathAttach(t, client)
 	if retry.path != req.path || retry.name != req.name {
-		t.Fatal("重试改变了路径引用")
+		t.Fatal("重发改变了路径引用")
 	}
 	retry.finish <- nil
-	waitInspectorContext(t, s, func() bool { return s.attachments[0].ID != "" && s.attachments[0].Err == "" })
+	waitInspectorContext(t, s, func() bool { return !s.sending && len(s.attachments) == 0 })
 }
 
 func TestInspectorContextRespectsAttachmentLimits(t *testing.T) {
@@ -242,13 +228,12 @@ func TestInspectorContextRespectsAttachmentLimits(t *testing.T) {
 	})
 
 	t.Run("TotalBytesDoNotBlockPathRef", func(t *testing.T) {
-		s, client := inspectorContextSetup(t)
+		s, _ := inspectorContextSetup(t)
 		s.mu.Lock()
 		s.attachments = []composerAttachment{{LocalID: "existing", Size: maxTotalAttachmentBytes}}
 		s.mu.Unlock()
 		s.addInspectorFileRefs([]inspectorFileRef{inspectorFileReference(s, "t1", "a.txt", 0, 0)})
-		inspectorPathAttach(t, client).finish <- nil
-		waitInspectorContext(t, s, func() bool { return len(s.attachments) == 2 && s.attachments[1].ID != "" })
+		waitInspectorContext(t, s, func() bool { return len(s.attachments) == 2 && s.attachments[1].ByPath })
 	})
 }
 
@@ -256,18 +241,15 @@ func TestInspectorContextDeduplicates(t *testing.T) {
 	s, client := inspectorContextSetup(t)
 	ref := inspectorFileReference(s, "t1", "a.txt", 0, 0)
 	s.addInspectorFileRefs([]inspectorFileRef{ref, ref})
-	req := inspectorPathAttach(t, client)
 	s.addInspectorFileRefs([]inspectorFileRef{ref})
-	req.finish <- nil
-	waitInspectorContext(t, s, func() bool { return len(s.attachments) == 1 && s.attachments[0].ID != "" })
+	waitInspectorContext(t, s, func() bool { return len(s.attachments) == 1 })
 	s.addInspectorFileRefs([]inspectorFileRef{ref})
 	ranged := ref
 	ranged.First, ranged.Last = 1, 2
 	s.addInspectorFileRefs([]inspectorFileRef{ranged})
-	inspectorPathAttach(t, client).finish <- nil
-	waitInspectorContext(t, s, func() bool { return len(s.attachments) == 2 && s.attachments[1].ID != "" })
+	waitInspectorContext(t, s, func() bool { return len(s.attachments) == 2 })
 	if len(client.pathRequests) != 0 || len(client.requests) != 0 {
-		t.Fatal("重复引用触发了额外请求")
+		t.Fatal("添加重复引用触发了额外请求")
 	}
 }
 

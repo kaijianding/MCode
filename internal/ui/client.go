@@ -28,9 +28,6 @@ type ContextDoc struct {
 // ErrContextConflict 表示保存时 CAS 哈希不一致。
 var ErrContextConflict = errors.New("mcodeui: context doc conflict")
 
-// ErrAttachmentExpired 表示已上传附件在后端不存在或已过期，需要重新上传。
-var ErrAttachmentExpired = errors.New("attachment expired")
-
 // MemoryProposal 是一条记忆提议：先落在本地收件箱，用户确认后才写入 Nowledge Mem。
 // 字段与 store.MemoryProposal 一致；Source 取 agent / distill / user，Status 取 pending / accepted / rejected。
 type MemoryProposal struct {

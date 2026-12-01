@@ -729,22 +729,14 @@ func renderComposer(c *ui.Context, s *chatState) {
 		s.disarmComposerDockPromote(currentThreadID)
 	}
 
-	hasUploadedAttachment := false
-	hasUploadingAttachment := false
+	hasAttachment := len(s.attachments) > 0 || len(s.snippets) > 0
 	hasFailedAttachment := false
 	for _, att := range s.attachments {
 		if att.Err != "" {
 			hasFailedAttachment = true
-			hasUploadingAttachment = true
-		} else if att.Uploading || att.ID == "" {
-			hasUploadingAttachment = true
-		}
-		if att.ID != "" {
-			hasUploadedAttachment = true
+			break
 		}
 	}
-	// 粘贴卡片和已上传附件一样算作可发送的内容。
-	hasUploadedAttachment = hasUploadedAttachment || len(s.snippets) > 0
 	s.mu.Unlock()
 
 	// 切换会话时退出历史导航，避免把上一个会话的输入回填到新会话
@@ -781,7 +773,7 @@ func renderComposer(c *ui.Context, s *chatState) {
 	}
 
 	trimmedDraft := strings.TrimSpace(s.draft)
-	hasContent := (trimmedDraft != "" || hasUploadedAttachment)
+	hasContent := (trimmedDraft != "" || hasAttachment)
 	isEditingQueued := s.editingQueuedID() != ""
 	isSteward := currentThreadID != "" && currentThreadID == s.stewardThreadID()
 	canShowContinue, continueKind := shouldShowContinuePill(continueState)
@@ -1159,21 +1151,17 @@ func renderComposer(c *ui.Context, s *chatState) {
 								text := strings.TrimSpace(k.Text())
 
 								s.mu.Lock()
-								hasUploaded := false
-								hasUploading := false
+								hasAttachmentNow := len(s.attachments) > 0 || len(s.snippets) > 0
+								hasFailed := false
 								for _, att := range s.attachments {
-									if att.Uploading || att.Err != "" || att.ID == "" {
-										hasUploading = true
-									}
-									if att.ID != "" {
-										hasUploaded = true
+									if att.Err != "" {
+										hasFailed = true
+										break
 									}
 								}
-								// 粘贴卡片和已上传附件一样算作可发送的内容。
-								hasUploaded = hasUploaded || len(s.snippets) > 0
 								s.mu.Unlock()
 
-								hasContentNow := (text != "" || hasUploaded)
+								hasContentNow := (text != "" || hasAttachmentNow)
 								if s.editingQueuedID() != "" {
 									if !isSendingDisabled {
 										s.saveQueuedEdit(text)
@@ -1182,13 +1170,13 @@ func renderComposer(c *ui.Context, s *chatState) {
 								}
 								if isRunning {
 									// 运行中总是入队
-									if hasContentNow && !hasUploading && !isSendingDisabled {
+									if hasContentNow && !hasFailed && !isSendingDisabled {
 										s.enqueueMessage(text)
 									}
 									return true
 								}
 								// 空闲时等同发送
-								if hasContentNow && !hasUploading && !isSendingDisabled {
+								if hasContentNow && !hasFailed && !isSendingDisabled {
 									if s.sendDraft(currentThreadID, text) {
 										k.SetText("")
 									}
@@ -1223,25 +1211,21 @@ func renderComposer(c *ui.Context, s *chatState) {
 								}
 
 								s.mu.Lock()
-								hasUploaded := false
-								hasUploading := false
+								hasAttachmentNow := len(s.attachments) > 0 || len(s.snippets) > 0
+								hasFailed := false
 								for _, att := range s.attachments {
-									if att.Uploading || att.Err != "" || att.ID == "" {
-										hasUploading = true
-									}
-									if att.ID != "" {
-										hasUploaded = true
+									if att.Err != "" {
+										hasFailed = true
+										break
 									}
 								}
-								// 粘贴卡片和已上传附件一样算作可发送的内容。
-								hasUploaded = hasUploaded || len(s.snippets) > 0
 								s.mu.Unlock()
 
-								hasContentNow := (text != "" || hasUploaded)
+								hasContentNow := (text != "" || hasAttachmentNow)
 
 								if isRunning {
 									// 运行中有内容时：根据运行中发送状态决定插入当前回合 (inject)、转向 (steer) 或排队 (queue)
-									if hasContentNow && !hasUploading && !isSendingDisabled {
+									if hasContentNow && !hasFailed && !isSendingDisabled {
 										runState := runningSendDraftState(isRunning, hasContentNow, canContinue, s.queueWhileRunningEnabled(), s.insertIntoRunningTurnEnabled(), false)
 										if runState == sendStateInject {
 											s.injectMessage(text)
@@ -1255,10 +1239,10 @@ func renderComposer(c *ui.Context, s *chatState) {
 								}
 
 								// 空闲状态
-								if hasUploading {
+								if hasFailed {
 									return true
 								}
-								if (text == "" && !hasUploaded) || isSendingDisabled {
+								if (text == "" && !hasAttachmentNow) || isSendingDisabled {
 									return false
 								}
 								if s.sendDraft(currentThreadID, text) {
@@ -1323,27 +1307,15 @@ func renderComposer(c *ui.Context, s *chatState) {
 						}
 
 						if sendState != sendStateStop && sendState != sendStateContinue && sendState != sendStateSaveEdit {
-							var blockHint string
-							var blockDanger bool
 							if hasFailedAttachment {
-								blockHint = "有附件上传失败"
-								blockDanger = true
-							} else if hasUploadingAttachment {
-								blockHint = "附件上传中"
-							}
-							if blockHint != "" {
-								hintColor := ThemeWarning(c)
-								if blockDanger {
-									hintColor = ThemeDanger(c)
-								}
 								ui.Row(c.Key("composer-send-block-hint")).
 									Transition(motionCapsule(c)).
 									Padding(0, Space1).
 									AlignItems(ui.Center).
 									Children(func() {
-										ui.Text(c, blockHint).
+										ui.Text(c, "有附件上传失败").
 											FontSize(uiFont(TypeCaption)).
-											TextColor(hintColor).
+											TextColor(ThemeDanger(c)).
 											SingleLine()
 									})
 							}
@@ -1371,10 +1343,10 @@ func renderComposer(c *ui.Context, s *chatState) {
 						case sendStateQueue:
 							sendBtnLabel = "排队"
 							sendBtnTooltip = "排队"
-							sendBtnDisabled = hasUploadingAttachment || isSendingDisabled || s.isComposing
+							sendBtnDisabled = hasFailedAttachment || isSendingDisabled || s.isComposing
 							sendBtnAction = func() {
 								text := strings.TrimSpace(s.draft)
-								if (text != "" || hasUploadedAttachment) && !hasUploadingAttachment && !isSendingDisabled {
+								if (text != "" || hasAttachment) && !hasFailedAttachment && !isSendingDisabled {
 									s.enqueueMessage(text)
 								}
 							}
@@ -1382,10 +1354,10 @@ func renderComposer(c *ui.Context, s *chatState) {
 						case sendStateSteer:
 							sendBtnLabel = "转向"
 							sendBtnTooltip = "转向"
-							sendBtnDisabled = hasUploadingAttachment || isSendingDisabled || s.isComposing
+							sendBtnDisabled = hasFailedAttachment || isSendingDisabled || s.isComposing
 							sendBtnAction = func() {
 								text := strings.TrimSpace(s.draft)
-								if (text != "" || hasUploadedAttachment) && !hasUploadingAttachment && !isSendingDisabled {
+								if (text != "" || hasAttachment) && !hasFailedAttachment && !isSendingDisabled {
 									s.steerMessage(text)
 								}
 							}
@@ -1393,10 +1365,10 @@ func renderComposer(c *ui.Context, s *chatState) {
 						case sendStateInject:
 							sendBtnLabel = "插入"
 							sendBtnTooltip = "插入当前回合（服务商不支持时排队）"
-							sendBtnDisabled = hasUploadingAttachment || isSendingDisabled || s.isComposing
+							sendBtnDisabled = hasFailedAttachment || isSendingDisabled || s.isComposing
 							sendBtnAction = func() {
 								text := strings.TrimSpace(s.draft)
-								if (text != "" || hasUploadedAttachment) && !hasUploadingAttachment && !isSendingDisabled {
+								if (text != "" || hasAttachment) && !hasFailedAttachment && !isSendingDisabled {
 									s.injectMessage(text)
 								}
 							}
@@ -1420,7 +1392,7 @@ func renderComposer(c *ui.Context, s *chatState) {
 
 						default: // sendStateSend
 							trimmed := strings.TrimSpace(s.draft)
-							canSend := (trimmed != "" || hasUploadedAttachment) && !hasUploadingAttachment && !isSendingDisabled && !s.isComposing
+							canSend := (trimmed != "" || hasAttachment) && !hasFailedAttachment && !isSendingDisabled && !s.isComposing
 							if planFeedbackMode {
 								canSend = trimmed != "" && !isSendingDisabled && !s.isComposing
 							}
@@ -1433,7 +1405,7 @@ func renderComposer(c *ui.Context, s *chatState) {
 									return
 								}
 								text = strings.TrimSpace(text)
-								if (text != "" || hasUploadedAttachment) && !hasUploadingAttachment && !isSendingDisabled {
+								if (text != "" || hasAttachment) && !hasFailedAttachment && !isSendingDisabled {
 									s.sendDraft(currentThreadID, text)
 								}
 							}

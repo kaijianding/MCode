@@ -55,12 +55,18 @@ func TestGitDiffSelectionToConversation(t *testing.T) {
 	if !addGitDiffSelectionToConversation(s, key, gitDiffFixture(t), sel) {
 		t.Fatal("添加失败")
 	}
-	gitPaneWait(t, func() bool { f.mu.Lock(); defer f.mu.Unlock(); return len(f.uploadCalls) > 0 })
+	gitPaneWait(t, func() bool { s.mu.Lock(); defer s.mu.Unlock(); return len(s.attachments) == 1 })
 	f.mu.Lock()
-	call := f.uploadCalls[0]
+	if len(f.uploadCalls) != 0 {
+		f.mu.Unlock()
+		t.Fatalf("添加时不应该立即上传，got %d", len(f.uploadCalls))
+	}
 	f.mu.Unlock()
-	if call.Name != "a.go:11-12.txt" || !strings.Contains(string(call.Data), "new\nplus") {
-		t.Fatalf("附件 = %+v", call)
+	s.mu.Lock()
+	att := s.attachments[0]
+	s.mu.Unlock()
+	if att.uploadName() != "a.go:11-12.txt" || !strings.Contains(string(att.RetryData), "new\nplus") {
+		t.Fatalf("附件 = %+v", att)
 	}
 	key.threadID = "other"
 	if addGitDiffSelectionToConversation(s, key, gitDiffFixture(t), sel) {

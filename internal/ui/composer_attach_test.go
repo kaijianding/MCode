@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"image"
 	"image/color"
 	"image/png"
@@ -20,7 +19,7 @@ import (
 	"mcode/internal/testenv"
 )
 
-// 场景 1：正常添加图片与非图片附件并成功异步上传回填 ID。
+// 场景 1：正常添加图片附件仅保存在本地草稿，不立即上传。
 func TestAttachment_AddSuccess(t *testing.T) {
 	testenv.TempHome(t)
 	fake := NewFakeClient()
@@ -37,33 +36,20 @@ func TestAttachment_AddSuccess(t *testing.T) {
 		s.mu.Unlock()
 		t.Fatalf("expected 1 attachment, got %d", len(s.attachments))
 	}
+	att := s.attachments[0]
 	s.mu.Unlock()
 
-	// 等待异步上传完成
-	deadline := time.Now().Add(2 * time.Second)
-	var uploadedID string
-	for time.Now().Before(deadline) {
-		s.mu.Lock()
-		if len(s.attachments) > 0 && !s.attachments[0].Uploading && s.attachments[0].ID != "" {
-			uploadedID = s.attachments[0].ID
-			s.mu.Unlock()
-			break
-		}
-		s.mu.Unlock()
-		time.Sleep(10 * time.Millisecond)
+	if att.ID != "" {
+		t.Fatalf("expected empty attachment ID before send, got %q", att.ID)
 	}
-
-	if uploadedID == "" {
-		t.Fatalf("attachment was not uploaded successfully")
+	if !bytes.Equal(att.RetryData, data) {
+		t.Fatalf("expected RetryData preserved locally")
 	}
 
 	fake.mu.Lock()
 	defer fake.mu.Unlock()
-	if len(fake.uploadCalls) != 1 {
-		t.Fatalf("expected 1 upload call, got %d", len(fake.uploadCalls))
-	}
-	if fake.uploadCalls[0].Name != "photo.png" {
-		t.Fatalf("expected uploaded name photo.png, got %s", fake.uploadCalls[0].Name)
+	if len(fake.uploadCalls) != 0 || len(fake.attachPathCalls) != 0 {
+		t.Fatalf("expected no upload/attachPath call on add, got upload=%d attachPath=%d", len(fake.uploadCalls), len(fake.attachPathCalls))
 	}
 }
 
@@ -571,10 +557,10 @@ func TestAttachment_SendWithAttachmentsAndClear(t *testing.T) {
 	s := newChatState(fake)
 	s.selectedThreadID = "t1"
 
-	// 模拟已存在两个已成功上传的附件
+	// 模拟已存在两个仅含 ID 的附件（例如排队退回）
 	s.attachments = []composerAttachment{
-		{LocalID: "loc-1", Name: "img1.png", ID: "att-1", Uploading: false},
-		{LocalID: "loc-2", Name: "img2.png", ID: "att-2", Uploading: false},
+		{LocalID: "loc-1", Name: "img1.png", ID: "att-1"},
+		{LocalID: "loc-2", Name: "img2.png", ID: "att-2"},
 	}
 
 	s.sendMessage("查看这两张图")
@@ -636,87 +622,178 @@ func TestAttachmentFailedSendKeepsDraft(t *testing.T) {
 	}
 }
 
-type expiredRetrySendClient struct {
+type uploadOnceFailClient struct {
 	*FakeClient
-	expiredRemaining int
+	failRemaining int
+	errBeforeSend string
+	state         *chatState
 }
 
-func (c *expiredRetrySendClient) SendWithAttachments(ctx context.Context, threadID, text string, attachmentIDs []string) (bool, error) {
+func (c *uploadOnceFailClient) UploadAttachment(ctx context.Context, name, mimeType string, data []byte) (Attachment, error) {
 	c.mu.Lock()
-	if c.expiredRemaining > 0 {
-		c.expiredRemaining--
-		c.sendWithAttachCalls = append(c.sendWithAttachCalls, sentWithAttachmentsCall{
-			ThreadID:      threadID,
-			Text:          text,
-			AttachmentIDs: append([]string(nil), attachmentIDs...),
-		})
+	if c.failRemaining > 0 {
+		c.failRemaining--
 		c.mu.Unlock()
-		return false, fmt.Errorf("%w: attachment %s not found or expired", ErrAttachmentExpired, strings.Join(attachmentIDs, ","))
+		return Attachment{}, errors.New("upload boom")
 	}
 	c.mu.Unlock()
+	return c.FakeClient.UploadAttachment(ctx, name, mimeType, data)
+}
+
+func (c *uploadOnceFailClient) SendWithAttachments(ctx context.Context, threadID, text string, attachmentIDs []string) (bool, error) {
+	if c.state != nil {
+		c.state.mu.Lock()
+		if len(c.state.attachments) > 0 {
+			c.errBeforeSend = c.state.attachments[0].Err
+		}
+		c.state.mu.Unlock()
+	}
 	return c.FakeClient.SendWithAttachments(ctx, threadID, text, attachmentIDs)
 }
 
-func TestAttachmentExpiredSendReuploadsAndRetries(t *testing.T) {
+func TestAttachmentUploadsOnSend(t *testing.T) {
 	testenv.TempHome(t)
 	fake := NewFakeClient()
-	client := &expiredRetrySendClient{FakeClient: fake, expiredRemaining: 1}
-	s := newChatState(client)
-	s.draft = "重传后发送"
-	s.attachments = []composerAttachment{{
-		LocalID:   "local-1",
-		ID:        "att-expired",
-		Name:      "test.png",
-		MimeType:  "image/png",
-		RetryData: []byte("png-bytes"),
-	}}
-	tt := composerTester(s)
-	tt.Key(0, ui.KeyEnter)
-	waitFor(t, tt, func() bool {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		return !s.sending && s.sentDraft == nil && s.draft == "" && len(s.attachments) == 0
-	})
+	s := newChatState(fake)
+	t.Cleanup(s.close)
+	s.selectedThreadID = "t1"
+	s.threads = []Thread{{ID: "t1"}}
 
-	s.mu.Lock()
-	toast := s.toastMessage
-	s.mu.Unlock()
-	if toast != "" {
-		t.Fatalf("unexpected toast after retry success: %q", toast)
+	pngData := []byte{0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A}
+	if !s.addAttachment("shot.png", "image/png", pngData) {
+		t.Fatal("addAttachment failed")
+	}
+	path := filepath.Join(t.TempDir(), "notes.txt")
+	if err := os.WriteFile(path, []byte("hello"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !s.addPathAttachmentToThread("t1", path, "notes.txt", nil) {
+		t.Fatal("addPathAttachmentToThread failed")
 	}
 
 	fake.mu.Lock()
+	if len(fake.uploadCalls) != 0 || len(fake.attachPathCalls) != 0 {
+		fake.mu.Unlock()
+		t.Fatalf("添加附件时不应上传，got upload=%d attachPath=%d", len(fake.uploadCalls), len(fake.attachPathCalls))
+	}
+	fake.mu.Unlock()
+
+	s.mu.Lock()
+	s.draft = "发送两个附件"
+	s.mu.Unlock()
+	s.sendMessage("发送两个附件")
+
+	tt := ui.NewTester(func(c *ui.Context) {}, 100, 100)
+	waitFor(t, tt, func() bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return !s.sending && len(s.attachments) == 0 && s.sentDraft != nil
+	})
+	s.mu.Lock()
+	s.draft = ""
+	s.sentDraft = nil
+	s.mu.Unlock()
+
+	fake.mu.Lock()
 	defer fake.mu.Unlock()
-	if len(fake.uploadCalls) != 1 {
-		t.Fatalf("expected 1 reupload call, got %d", len(fake.uploadCalls))
+	if len(fake.uploadCalls) != 1 || len(fake.attachPathCalls) != 1 {
+		t.Fatalf("发送后应各上传/登记一次，got upload=%d attachPath=%d", len(fake.uploadCalls), len(fake.attachPathCalls))
 	}
-	if len(fake.sendWithAttachCalls) != 2 {
-		t.Fatalf("expected 2 sendWithAttach calls, got %d", len(fake.sendWithAttachCalls))
+	if len(fake.sendWithAttachCalls) != 1 {
+		t.Fatalf("expected 1 SendWithAttachments call, got %d", len(fake.sendWithAttachCalls))
 	}
-	first := fake.sendWithAttachCalls[0]
-	second := fake.sendWithAttachCalls[1]
-	if len(first.AttachmentIDs) != 1 || first.AttachmentIDs[0] != "att-expired" {
-		t.Fatalf("unexpected first send attachment IDs: %v", first.AttachmentIDs)
-	}
-	if len(second.AttachmentIDs) != 1 || second.AttachmentIDs[0] != "att-1" {
-		t.Fatalf("expected retry send with new attachment ID att-1, got %v", second.AttachmentIDs)
+	gotIDs := fake.sendWithAttachCalls[0].AttachmentIDs
+	if len(gotIDs) != 2 || gotIDs[0] == "" || gotIDs[1] == "" {
+		t.Fatalf("unexpected sent attachment IDs: %v", gotIDs)
 	}
 }
 
-func TestAttachmentExpiredSendNoRetryWithoutDataOrPath(t *testing.T) {
+func TestAttachmentUploadFailureOnSendKeepsDraft(t *testing.T) {
 	testenv.TempHome(t)
 	fake := NewFakeClient()
-	client := &expiredRetrySendClient{FakeClient: fake, expiredRemaining: 1}
+	client := &uploadOnceFailClient{FakeClient: fake, failRemaining: 1}
 	s := newChatState(client)
-	s.draft = "不要丢失"
-	s.attachments = []composerAttachment{{
-		LocalID:  "local-1",
-		ID:       "att-expired",
-		Name:     "test.png",
-		MimeType: "image/png",
-	}}
-	tt := composerTester(s)
-	tt.Key(0, ui.KeyEnter)
+	client.state = s
+	t.Cleanup(s.close)
+	s.selectedThreadID = "t1"
+	s.threads = []Thread{{ID: "t1"}}
+
+	pngData := []byte{0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A}
+	if !s.addAttachment("fail.png", "image/png", pngData) {
+		t.Fatal("addAttachment failed")
+	}
+	s.mu.Lock()
+	s.draft = "草稿保留"
+	s.mu.Unlock()
+
+	s.sendMessage("草稿保留")
+	tt := ui.NewTester(func(c *ui.Context) {}, 100, 100)
+	waitFor(t, tt, func() bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return !s.sending && s.toastMessage != ""
+	})
+
+	fake.mu.Lock()
+	sentCount := len(fake.sendWithAttachCalls) + len(fake.sendCalls)
+	fake.mu.Unlock()
+	if sentCount != 0 {
+		t.Fatalf("上传失败不应调用发送，got %d", sentCount)
+	}
+
+	s.mu.Lock()
+	toast := s.toastMessage
+	draft := s.draft
+	atts := append([]composerAttachment(nil), s.attachments...)
+	s.mu.Unlock()
+	if !strings.HasPrefix(toast, "发送消息失败") || !strings.Contains(toast, "附件上传失败") {
+		t.Fatalf("unexpected toast: %q", toast)
+	}
+	if draft != "草稿保留" || len(atts) != 1 || atts[0].Err == "" {
+		t.Fatalf("expected draft & failed attachment kept, got draft=%q atts=%+v", draft, atts)
+	}
+
+	// 再次发送成功后 Err 清空、附件发出并移除。
+	s.sendMessage("草稿保留")
+	waitFor(t, tt, func() bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return !s.sending && len(s.attachments) == 0 && s.sentDraft != nil
+	})
+	if client.errBeforeSend != "" {
+		t.Fatalf("expected Err cleared before resend, got %q", client.errBeforeSend)
+	}
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+	if len(fake.sendWithAttachCalls) != 1 {
+		t.Fatalf("expected 1 SendWithAttachments call on resend, got %d", len(fake.sendWithAttachCalls))
+	}
+}
+
+func TestAttachmentResendUploadsFresh(t *testing.T) {
+	testenv.TempHome(t)
+	fake := NewFakeClient()
+	client := &uploadOnceFailClient{FakeClient: fake, failRemaining: 0}
+	failSend := &struct {
+		*uploadOnceFailClient
+		failSend bool
+	}{uploadOnceFailClient: client, failSend: true}
+	_ = failSend
+
+	// 使用 failingSendOnFirstClient 模拟首次 SendWithAttachments 失败，再重发时重新上传新 ID。
+	firstFailClient := &resendFreshClient{FakeClient: fake, failSendRemaining: 1}
+	s := newChatState(firstFailClient)
+	t.Cleanup(s.close)
+	s.selectedThreadID = "t1"
+	s.threads = []Thread{{ID: "t1"}}
+
+	pngData := []byte{0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A}
+	if !s.addAttachment("fresh.png", "image/png", pngData) {
+		t.Fatal("addAttachment failed")
+	}
+
+	tt := ui.NewTester(func(c *ui.Context) {}, 100, 100)
+	s.sendMessage("第一次发送")
 	waitFor(t, tt, func() bool {
 		s.mu.Lock()
 		defer s.mu.Unlock()
@@ -724,43 +801,53 @@ func TestAttachmentExpiredSendNoRetryWithoutDataOrPath(t *testing.T) {
 	})
 
 	s.mu.Lock()
-	draft := s.draft
-	atts := append([]composerAttachment(nil), s.attachments...)
-	toast := s.toastMessage
+	if len(s.attachments) != 1 || s.attachments[0].ID != "" {
+		s.mu.Unlock()
+		t.Fatalf("发送失败后不应缓存旧附件 ID，got %+v", s.attachments)
+	}
 	s.mu.Unlock()
 
-	if !strings.Contains(toast, "发送消息失败") {
-		t.Fatalf("expected failure toast prefix, got %q", toast)
-	}
-	if draft != "不要丢失" || len(atts) != 1 || atts[0].ID != "att-expired" {
-		t.Fatalf("expected draft and attachment kept, got draft=%q atts=%+v", draft, atts)
-	}
+	s.sendMessage("第二次发送")
+	waitFor(t, tt, func() bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return !s.sending && len(s.attachments) == 0 && s.sentDraft != nil
+	})
 
 	fake.mu.Lock()
 	defer fake.mu.Unlock()
-	if len(fake.uploadCalls) != 0 || len(fake.attachPathCalls) != 0 {
-		t.Fatalf("expected no reupload calls, got upload=%d attachPath=%d", len(fake.uploadCalls), len(fake.attachPathCalls))
+	if len(fake.uploadCalls) != 2 {
+		t.Fatalf("expected 2 fresh upload calls, got %d", len(fake.uploadCalls))
 	}
-	if len(fake.sendWithAttachCalls) != 1 {
-		t.Fatalf("expected 1 sendWithAttach call, got %d", len(fake.sendWithAttachCalls))
+	if len(fake.sendWithAttachCalls) != 2 {
+		t.Fatalf("expected 2 SendWithAttachments calls, got %d", len(fake.sendWithAttachCalls))
+	}
+	firstID := fake.sendWithAttachCalls[0].AttachmentIDs[0]
+	secondID := fake.sendWithAttachCalls[1].AttachmentIDs[0]
+	if firstID == "" || secondID == "" || firstID == secondID {
+		t.Fatalf("expected fresh attachment ID on resend, got first=%q second=%q", firstID, secondID)
 	}
 }
 
-func TestAttachmentSendBlockedUntilAllReady(t *testing.T) {
-	testenv.TempHome(t)
-	for _, att := range []composerAttachment{
-		{LocalID: "uploading", Uploading: true},
-		{LocalID: "failed", Err: "offline"},
-	} {
-		fake := NewFakeClient()
-		s := newChatState(fake)
-		s.selectedThreadID = "t1"
-		s.attachments = []composerAttachment{{ID: "ready"}, att}
-		s.sendMessage("图片")
-		if s.sending || len(s.attachments) != 2 {
-			t.Fatal("send accepted an incomplete attachment set")
-		}
+type resendFreshClient struct {
+	*FakeClient
+	failSendRemaining int
+}
+
+func (c *resendFreshClient) SendWithAttachments(ctx context.Context, threadID, text string, attachmentIDs []string) (bool, error) {
+	c.mu.Lock()
+	if c.failSendRemaining > 0 {
+		c.failSendRemaining--
+		c.sendWithAttachCalls = append(c.sendWithAttachCalls, sentWithAttachmentsCall{
+			ThreadID:      threadID,
+			Text:          text,
+			AttachmentIDs: append([]string(nil), attachmentIDs...),
+		})
+		c.mu.Unlock()
+		return false, errors.New("send failed")
 	}
+	c.mu.Unlock()
+	return c.FakeClient.SendWithAttachments(ctx, threadID, text, attachmentIDs)
 }
 
 func TestAttachmentOnlySendAndRemoveUI(t *testing.T) {

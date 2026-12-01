@@ -818,82 +818,6 @@ func previewAnnotationSendDecision(send bool, threadID, activeThreadID, draft st
 	}
 }
 
-func (s *chatState) waitThreadAttachmentsReady(threadID string) (active bool, ready bool) {
-	deadline := time.Now().Add(attachmentUploadTimeout + 5*time.Second)
-	for {
-		s.mu.Lock()
-		if s.closed || s.selectedThreadID != threadID {
-			s.mu.Unlock()
-			return false, false
-		}
-		uploading, failed := false, false
-		for _, att := range s.attachments {
-			if att.Uploading {
-				uploading = true
-				break
-			}
-			if att.Err != "" || att.ID == "" {
-				failed = true
-			}
-		}
-		s.mu.Unlock()
-		if !uploading {
-			return true, !failed
-		}
-		if time.Now().After(deadline) {
-			return true, false
-		}
-		// 上传以秒计，50ms 足够及时，避免频繁抢 s.mu。
-		time.Sleep(50 * time.Millisecond)
-	}
-}
-
-func (s *chatState) waitThreadAttachmentsByLocalIDs(threadID string, localIDs []string) ([]string, bool) {
-	deadline := time.Now().Add(attachmentUploadTimeout + 5*time.Second)
-	for {
-		s.mu.Lock()
-		if s.closed {
-			s.mu.Unlock()
-			return nil, false
-		}
-		atts := s.threadAttachmentsLocked(threadID)
-		byLocal := make(map[string]composerAttachment, len(atts))
-		for _, att := range atts {
-			byLocal[att.LocalID] = att
-		}
-		uploading, failed := false, false
-		attachmentIDs := make([]string, 0, len(localIDs))
-		for _, lid := range localIDs {
-			att, ok := byLocal[lid]
-			if !ok {
-				failed = true
-				break
-			}
-			if att.Uploading {
-				uploading = true
-				break
-			}
-			if att.Err != "" || att.ID == "" {
-				failed = true
-				break
-			}
-			attachmentIDs = append(attachmentIDs, att.ID)
-		}
-		s.mu.Unlock()
-		if failed {
-			return nil, false
-		}
-		if !uploading {
-			return attachmentIDs, true
-		}
-		if time.Now().After(deadline) {
-			return nil, false
-		}
-		// 上传以秒计，50ms 足够及时，避免频繁抢 s.mu。
-		time.Sleep(50 * time.Millisecond)
-	}
-}
-
 func (s *chatState) sendToTargetThread(threadID, text string, attachmentIDs []string) error {
 	if s == nil || s.client == nil || threadID == "" {
 		return errors.New("会话不可用")
@@ -1146,15 +1070,12 @@ func previewSubmitAnnotationsInternal(s *chatState, token previewPageToken, send
 			return
 		}
 		if directSend {
-			attachmentIDs, ready := s.waitThreadAttachmentsByLocalIDs(targetThreadID, addedLocalIDs)
-			if !ready {
+			attachmentIDs, err := s.uploadPendingAttachments(context.Background(), targetThreadID, addedLocalIDs)
+			if err != nil {
 				s.mu.Lock()
 				s.removeThreadAttachmentsLocked(targetThreadID, addedLocalIDs, nil)
-				existingToast := s.toastMessage
 				s.mu.Unlock()
-				if existingToast == "" {
-					s.setToast("标注上传失败")
-				}
+				s.setToast("标注上传失败: " + err.Error())
 				return
 			}
 			if err := s.sendToTargetThread(targetThreadID, strings.TrimSpace(feedbackText), attachmentIDs); err != nil {
@@ -1164,6 +1085,9 @@ func previewSubmitAnnotationsInternal(s *chatState, token previewPageToken, send
 				s.setToast("发送失败: " + err.Error())
 				return
 			}
+			s.mu.Lock()
+			s.removeThreadAttachmentsLocked(targetThreadID, addedLocalIDs, nil)
+			s.mu.Unlock()
 			if pendingLeadID != "" {
 				pendingSent = true
 				markSwarmFloatPendingSent(pendingLeadID)
@@ -1180,24 +1104,21 @@ func previewSubmitAnnotationsInternal(s *chatState, token previewPageToken, send
 			s.setToast(toast)
 			return
 		}
-		activeThread, ready := s.waitThreadAttachmentsReady(ownerThreadID)
 		s.mu.Lock()
 		if s.closed {
 			s.mu.Unlock()
 			return
 		}
+		activeThread := s.selectedThreadID == ownerThreadID
 		activeID, draft := s.selectedThreadID, s.draft
-		existingToast := s.toastMessage
 		s.mu.Unlock()
 		plan := previewAnnotationSendDecision(true, ownerThreadID, activeID, draft, len(items), captureErr)
 		if !plan.shouldSend {
 			s.setToast(plan.toast)
 			return
 		}
-		if !activeThread || !ready {
-			if existingToast == "" {
-				s.setToast("标注已添加")
-			}
+		if !activeThread {
+			s.setToast("标注已添加")
 			return
 		}
 		s.sendDraft(ownerThreadID, plan.draftText)

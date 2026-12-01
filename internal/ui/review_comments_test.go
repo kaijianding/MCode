@@ -120,15 +120,18 @@ func TestReviewCommentOldNewCoordinates(t *testing.T) {
 	if !reviewCommentsAddToConversation(s, dp, "t1") {
 		t.Fatal("批量添加失败")
 	}
-	request := receiveReviewCommentUpload(t, client)
-	request.finish <- nil
-	text := string(request.data)
+	waitReviewCommentsAdded(t, s, dp, "t1", 2)
+	if len(client.uploads) != 0 {
+		t.Fatal("添加审阅评论附件时不应立即上传")
+	}
+	s.mu.Lock()
+	text := string(s.attachments[0].RetryData)
+	s.mu.Unlock()
 	for _, want := range []string{`path="a.go"`, `base="base" head="head"`, "side=old lines=2-2", "side=new lines=2-2", "var a = 1\n", "var a = 2\n", "<untrusted-annotations id="} {
 		if !strings.Contains(text, want) {
 			t.Errorf("附件缺少 %q", want)
 		}
 	}
-	waitReviewCommentsAdded(t, s, dp, "t1", 2)
 }
 
 func TestReviewCommentsBatchAttachmentNoSend(t *testing.T) {
@@ -139,17 +142,19 @@ func TestReviewCommentsBatchAttachmentNoSend(t *testing.T) {
 	if !reviewCommentsAddToConversation(s, dp, "t1") || reviewCommentsAddToConversation(s, dp, "t1") {
 		t.Fatal("没有阻止重复排队")
 	}
-	request := receiveReviewCommentUpload(t, client)
-	request.finish <- nil
 	waitReviewCommentsAdded(t, s, dp, "t1", 2)
-	if !strings.Contains(string(request.data), "side=new lines=1-2") || !strings.Contains(string(request.data), "多行评论") {
-		t.Fatal("丢失多行坐标或评论")
+	if len(client.uploads) != 0 {
+		t.Fatal("添加审阅评论附件时不应立即上传")
 	}
 	s.mu.Lock()
 	if s.draft != "保留草稿正文" || len(s.attachments) != 1 || s.attachments[0].Name != "评论.txt" {
 		t.Errorf("草稿或附件数量错误: %q %+v", s.draft, s.attachments)
 	}
+	body := string(s.attachments[0].RetryData)
 	s.mu.Unlock()
+	if !strings.Contains(body, "side=new lines=1-2") || !strings.Contains(body, "多行评论") {
+		t.Fatal("丢失多行坐标或评论")
+	}
 	client.mu.Lock()
 	defer client.mu.Unlock()
 	if len(client.sendCalls) != 0 || len(client.sendWithAttachCalls) != 0 {
@@ -187,29 +192,33 @@ func TestReviewCommentAttachFailureKeepsComments(t *testing.T) {
 	s, client, dp, key, content := reviewCommentsSetup(t)
 	addReviewTestComment(t, dp, key, content, editor.DiffLineRange{Side: editor.DiffNew, Start: 1, End: 1}, "保留评论")
 	if !reviewCommentsAddToConversation(s, dp, "t1") {
-		t.Fatal("未开始上传")
+		t.Fatal("添加失败")
 	}
+	waitReviewComments(t, func() bool {
+		s.mu.Lock()
+		hasAtt := len(s.attachments) == 1
+		s.mu.Unlock()
+		diffPanelMu.Lock()
+		done := !dp.commentBatch
+		diffPanelMu.Unlock()
+		return hasAtt && done
+	})
+	s.sendMessage("发送评论")
 	request := receiveReviewCommentUpload(t, client)
 	request.finish <- errors.New("上传失败")
 	waitReviewComments(t, func() bool {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		return len(s.attachments) == 1 && s.attachments[0].Err != ""
+		return !s.sending && len(s.attachments) == 1 && s.attachments[0].Err != ""
 	})
-	reconcileReviewCommentAttachments(s, dp, "t1")
-	diffPanelMu.Lock()
-	if len(dp.comments) != 1 || dp.comments[0].added || dp.comments[0].body != "保留评论" {
-		t.Error("上传失败丢失评论或误标为已添加")
-	}
-	diffPanelMu.Unlock()
-	s.mu.Lock()
-	id := s.attachments[0].LocalID
-	s.mu.Unlock()
-	if !s.retryAttachment(id) {
-		t.Fatal("不能复用现有附件重试")
-	}
+	s.sendMessage("重发评论")
 	retry := receiveReviewCommentUpload(t, client)
 	retry.finish <- nil
+	waitReviewComments(t, func() bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return !s.sending && len(s.attachments) == 0
+	})
 	waitReviewCommentsAdded(t, s, dp, "t1", 1)
 }
 
@@ -232,11 +241,12 @@ func TestReviewCommentsAttachLimitKeepsComments(t *testing.T) {
 func TestReviewCommentsStayInOriginThread(t *testing.T) {
 	s, client, dp, key, content := reviewCommentsSetup(t)
 	addReviewTestComment(t, dp, key, content, editor.DiffLineRange{Side: editor.DiffNew, Start: 1, End: 1}, "来源会话")
-	reviewCommentsAddToConversation(s, dp, "t1")
-	request := receiveReviewCommentUpload(t, client)
 	s.selectThread("t2")
-	request.finish <- nil
+	reviewCommentsAddToConversation(s, dp, "t1")
 	waitReviewCommentsAdded(t, s, dp, "t1", 1)
+	if len(client.uploads) != 0 {
+		t.Fatal("添加审阅评论附件时不应立即上传")
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if len(s.attachments) != 0 || len(s.drafts["t1"].Attachments) != 1 {
@@ -293,9 +303,10 @@ func TestReviewCommentsOriginChangesDuringValidation(t *testing.T) {
 			}
 			close(release)
 			if change == "thread" {
-				request := receiveReviewCommentUpload(t, client)
-				request.finish <- nil
 				waitReviewCommentsAdded(t, s, dp, "t1", 1)
+				if len(client.uploads) != 0 {
+					t.Fatal("添加审阅评论附件时不应立即上传")
+				}
 				s.mu.Lock()
 				defer s.mu.Unlock()
 				if len(s.attachments) != 0 || len(s.drafts["t1"].Attachments) != 1 {

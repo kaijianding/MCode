@@ -37,9 +37,11 @@ func TestComposerPathAttachment_AddFilesFolderTextAndPNG(t *testing.T) {
 	fake := NewFakeClient()
 	s := newChatState(fake)
 	t.Cleanup(s.close)
+	s.selectedThreadID = "t1"
+	s.threads = []Thread{{ID: "t1"}}
 
 	s.addAttachmentFiles([]string{folderPath, txtPath, pngPath})
-	waitAttachmentsUploaded(t, s, 3)
+	waitAttachmentFiles(t, s, 3, "")
 
 	s.mu.Lock()
 	atts := append([]composerAttachment(nil), s.attachments...)
@@ -68,6 +70,25 @@ func TestComposerPathAttachment_AddFilesFolderTextAndPNG(t *testing.T) {
 	pngAtt := atts[2]
 	if pngAtt.ByPath || pngAtt.MimeType != "image/png" || len(pngAtt.RetryData) == 0 || pngAtt.SourcePath != pngPath {
 		t.Fatalf("unexpected png attachment: %+v", pngAtt)
+	}
+
+	fake.mu.Lock()
+	if len(fake.attachPathCalls) != 0 || len(fake.uploadCalls) != 0 {
+		fake.mu.Unlock()
+		t.Fatalf("添加时不应上传或登记路径，got attachPath=%d upload=%d", len(fake.attachPathCalls), len(fake.uploadCalls))
+	}
+	fake.mu.Unlock()
+
+	s.sendMessage("发送路径与图片")
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		fake.mu.Lock()
+		sent := len(fake.sendWithAttachCalls)
+		fake.mu.Unlock()
+		if sent > 0 {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 
 	fake.mu.Lock()
@@ -105,9 +126,11 @@ func TestComposerPathAttachment_LargeNonImageFile(t *testing.T) {
 	fake := NewFakeClient()
 	s := newChatState(fake)
 	t.Cleanup(s.close)
+	s.selectedThreadID = "t1"
+	s.threads = []Thread{{ID: "t1"}}
 
 	s.addAttachmentFiles([]string{largePath})
-	waitAttachmentsUploaded(t, s, 1)
+	waitAttachmentFiles(t, s, 1, "")
 
 	s.mu.Lock()
 	att := s.attachments[0]
@@ -119,11 +142,30 @@ func TestComposerPathAttachment_LargeNonImageFile(t *testing.T) {
 		t.Fatalf("unexpected rejection notice for large non-image file: %q", notice)
 	}
 
-	// 路径附件不计入 50MB 上传上限，后续小图片仍可上传。
+	// 路径附件不计入 50MB 上传上限，后续小图片仍可添加。
 	if !s.addAttachment("small.png", "image/png", makeDraftTestPNG(t)) {
 		t.Fatal("small png should not be blocked by path attachment size")
 	}
-	waitAttachmentsUploaded(t, s, 2)
+	waitAttachmentFiles(t, s, 2, "")
+
+	fake.mu.Lock()
+	if len(fake.attachPathCalls) != 0 || len(fake.uploadCalls) != 0 {
+		fake.mu.Unlock()
+		t.Fatalf("添加时不应上传或登记路径，got attachPath=%d upload=%d", len(fake.attachPathCalls), len(fake.uploadCalls))
+	}
+	fake.mu.Unlock()
+
+	s.sendMessage("发送大路径文件")
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		fake.mu.Lock()
+		sent := len(fake.sendWithAttachCalls)
+		fake.mu.Unlock()
+		if sent > 0 {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 
 	fake.mu.Lock()
 	defer fake.mu.Unlock()
@@ -142,19 +184,12 @@ func TestComposerPathAttachment_WorkspaceDragRef(t *testing.T) {
 	ref := inspectorFileReference(s, "t1", "src/main.go", 10, 20)
 	s.addInspectorFileRefs([]inspectorFileRef{ref})
 
-	req := inspectorPathAttach(t, client)
 	wantPath := filepath.Join(root, "src", "main.go")
-	if req.path != wantPath || req.name != "src/main.go:10-20" {
-		t.Fatalf("unexpected workspace AttachPath args: %+v", req)
+	if len(client.pathRequests) != 0 || len(client.requests) != 0 {
+		t.Fatal("workspace drag ref must not upload or register on add")
 	}
-	if len(client.requests) != 0 {
-		t.Fatal("workspace drag ref must not call UploadAttachment")
-	}
-	req.finish <- nil
 
-	waitInspectorContext(t, s, func() bool { return len(s.attachments) == 1 && s.attachments[0].ID != "" })
-
-	// 同一引用重复拖入只保留一个附件，不再发起第二次 AttachPath。
+	// 同一引用重复拖入只保留一个附件。
 	s.addInspectorFileRefs([]inspectorFileRef{ref})
 	s.mu.Lock()
 	count := len(s.attachments)
@@ -163,9 +198,17 @@ func TestComposerPathAttachment_WorkspaceDragRef(t *testing.T) {
 	if count != 1 || !att.ByPath || att.SourcePath != wantPath || att.Name != "src/main.go:10-20" {
 		t.Fatalf("unexpected attachment state after duplicate drag: count=%d att=%+v", count, att)
 	}
-	if len(client.pathRequests) != 0 || len(client.requests) != 0 {
-		t.Fatal("duplicate workspace drag ref triggered extra requests")
+
+	s.sendMessage("发送工作区引用")
+	req := inspectorPathAttach(t, client)
+	if req.path != wantPath || req.name != "src/main.go:10-20" {
+		t.Fatalf("unexpected workspace AttachPath args: %+v", req)
 	}
+	if len(client.requests) != 0 {
+		t.Fatal("workspace drag ref must not call UploadAttachment")
+	}
+	req.finish <- nil
+	waitInspectorContext(t, s, func() bool { return !s.sending && len(s.attachments) == 0 })
 }
 
 func TestComposerPathAttachment_DraftSurvivesRestart(t *testing.T) {
@@ -210,7 +253,6 @@ func TestComposerPathAttachment_DraftSurvivesRestart(t *testing.T) {
 			MimeType:   "text/plain",
 			Size:       10,
 			ByPath:     true,
-			Uploading:  true, // 未完成登记的路径附件在 stash/flush 时也应保留
 			SourcePath: goneFile,
 		},
 	}
@@ -233,17 +275,12 @@ func TestComposerPathAttachment_DraftSurvivesRestart(t *testing.T) {
 	t.Cleanup(s2.close)
 	applyComposerDrafts(s2, loadComposerDrafts())
 
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		s2.mu.Lock()
-		atts := s2.drafts["t-path-draft"].Attachments
-		ready := len(atts) == 1 && !atts[0].Uploading && atts[0].ID != ""
-		s2.mu.Unlock()
-		if ready {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
+	fake2.mu.Lock()
+	if len(fake2.attachPathCalls) != 0 || len(fake2.uploadCalls) != 0 {
+		fake2.mu.Unlock()
+		t.Fatalf("path attachment restore must not register or upload before send, got attachPath=%d upload=%d", len(fake2.attachPathCalls), len(fake2.uploadCalls))
 	}
+	fake2.mu.Unlock()
 
 	s2.mu.Lock()
 	restored := s2.drafts["t-path-draft"]
@@ -255,17 +292,33 @@ func TestComposerPathAttachment_DraftSurvivesRestart(t *testing.T) {
 	if !att.ByPath || att.SourcePath != keepFile || att.Name != "keep.go:1-1" || att.InspectorRef == nil || att.InspectorRef.First != 1 {
 		t.Fatalf("unexpected restored path attachment: %+v", att)
 	}
-	if att.ID == "" || att.ID == "old-keep" {
-		t.Fatalf("expected fresh attachment ID after re-register, got %q", att.ID)
+	if att.ID != "" {
+		t.Fatalf("restored path attachment should not carry old ID, got %q", att.ID)
+	}
+
+	s2.selectThread("t-path-draft")
+	s2.sendMessage("含路径附件草稿")
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		fake2.mu.Lock()
+		sent := len(fake2.sendWithAttachCalls)
+		fake2.mu.Unlock()
+		if sent > 0 {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 
 	fake2.mu.Lock()
 	defer fake2.mu.Unlock()
 	if len(fake2.attachPathCalls) != 1 || fake2.attachPathCalls[0].Path != keepFile || fake2.attachPathCalls[0].Name != "keep.go:1-1" {
-		t.Fatalf("expected 1 AttachPath call on restore, got %+v", fake2.attachPathCalls)
+		t.Fatalf("expected 1 AttachPath call on send, got %+v", fake2.attachPathCalls)
 	}
 	if len(fake2.uploadCalls) != 0 {
-		t.Fatalf("path attachment restore must not call UploadAttachment, got %+v", fake2.uploadCalls)
+		t.Fatalf("path attachment send must not call UploadAttachment, got %+v", fake2.uploadCalls)
+	}
+	if len(fake2.sendWithAttachCalls) != 1 || fake2.sendWithAttachCalls[0].AttachmentIDs[0] == "old-keep" {
+		t.Fatalf("expected fresh ID on send, got %+v", fake2.sendWithAttachCalls)
 	}
 }
 
@@ -295,7 +348,7 @@ func TestComposerPathAttachment_PreviewReadOnlyAndFolderCard(t *testing.T) {
 	s.threads = []Thread{{ID: "t1"}}
 
 	s.addAttachmentFiles([]string{folderPath, mdPath})
-	waitAttachmentsUploaded(t, s, 2)
+	waitAttachmentFiles(t, s, 2, "")
 
 	tt := composerTester(s)
 	waitFor(t, tt, func() bool {

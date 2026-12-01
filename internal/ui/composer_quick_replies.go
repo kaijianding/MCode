@@ -102,10 +102,8 @@ func (s *chatState) quickRepliesVisible() bool {
 	if s.closed || s.sending || len(s.messages) == 0 || strings.TrimSpace(s.draft) != "" {
 		return false
 	}
-	for _, att := range s.attachments {
-		if att.ID != "" || att.Uploading || att.Err != "" {
-			return false
-		}
+	if len(s.attachments) > 0 {
+		return false
 	}
 	threadID := s.selectedThreadID
 	if threadID == "" {
