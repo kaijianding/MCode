@@ -660,10 +660,10 @@ func TestPaletteFooterShowsKeyHintsAndResultCount(t *testing.T) {
 	}
 
 	p := getPaletteState(state)
-	want := fmt.Sprintf("%d 项结果", len(paletteVisibleItems(state, p, p.query)))
-	if !tt.HasText(want) {
-		t.Fatalf("页脚应显示 %q，当前文本：%q", want, tt.Texts())
-	}
+	waitFor(t, tt, func() bool {
+		want := fmt.Sprintf("%d 项结果", len(paletteVisibleItems(state, p, p.query)))
+		return tt.HasText(want)
+	})
 
 	// 输入查询后计数跟随可见结果变化。
 	tt.Type("测试会话2")
