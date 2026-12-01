@@ -152,7 +152,7 @@ type Bee struct {
 	TargetWorkDir string `json:"targetWorkDir"`
 	Reported      bool   `json:"reported"`
 	// AutoStopped 表示由看门狗或运行时长上限自动停止，这类 bee 不参与续跑探测。
-	AutoStopped bool `json:"auto_stopped"`
+	AutoStopped bool `json:"autoStopped"`
 	// 合并前审查的进度与产物：ReviewState 为空表示未进入审查，其余字段记录审查会话与补丁。
 	ReviewState     ReviewState `json:"reviewState,omitempty"`
 	ReviewReason    string      `json:"reviewReason,omitempty"`

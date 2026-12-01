@@ -16,6 +16,9 @@ printf '%s %s\n' "$(basename "$0")" "$*" >> "$CHECK_LOG"
 if [[ "${1:-}" == "list" ]]; then
     if [[ "$*" == *"-f "* ]]; then
         printf 'mcode/internal/a 1\nmcode/internal/ui 1\nmcode/scripts 0\nmcode/build.noindex/stage0/seed 1\nmcode/dist/darwin-arm64/mcode.app/Contents/Resources 1\n'
+        if [[ -n "${CHECK_EXTRA_PKGS:-}" ]]; then
+            printf '%s\n' "$CHECK_EXTRA_PKGS"
+        fi
     else
         printf 'mcode/internal/a\nmcode/internal/ui\nmcode/build.noindex/stage0/seed\nmcode/dist/darwin-arm64/mcode.app/Contents/Resources\n'
     fi
@@ -48,8 +51,10 @@ if [[ "${1:-}" == "test" ]]; then
         exit 0
     fi
     if [[ -n "$run_pattern" && -n "${CHECK_UI_FAIL:-}" && "$run_pattern" == *"$CHECK_UI_FAIL"* ]]; then
-        echo "FAIL: $CHECK_UI_FAIL"
-        exit 1
+        if [[ -z "${CHECK_FAIL_PKG:-}" || " $* " == *" $CHECK_FAIL_PKG "* ]]; then
+            echo "FAIL: $CHECK_UI_FAIL"
+            exit 1
+        fi
     fi
 fi
 exit 0
@@ -313,7 +318,7 @@ func TestCheckScriptGoTestTimeout(t *testing.T) {
 	}
 	for _, want := range []string{
 		`go test -timeout 300s $COUNT_FLAG "${test_pkgs[@]}"`,
-		`go test -timeout 300s $COUNT_FLAG -run "^(${ui_shards[$i]})$" ./internal/ui`,
+		`go test -timeout 300s $COUNT_FLAG -run "^(${shards[$i]})$" "$pkg_path"`,
 	} {
 		if !strings.Contains(string(data), want) {
 			t.Fatalf("check.sh 缺少预期超时配置 %q", want)
@@ -610,5 +615,110 @@ func TestCheckScriptFullUsesCount1(t *testing.T) {
 				t.Fatalf("预期 5 条 go test 执行调用 (1 非 UI + 4 UI 分片)，实际 %d:\n%s", testCalls, strings.Join(lines, "\n"))
 			}
 		})
+	}
+}
+
+func TestCheckScriptShardsAppAndRemoteTests(t *testing.T) {
+	t.Parallel()
+	extraPkgs := "mcode/internal/app 1\nmcode/internal/remote 1"
+
+	f := newCheckFixture(t)
+	output, lines, err := f.run(t, map[string]string{
+		"CHECK_EXTRA_PKGS": extraPkgs,
+		"MCODE_UI_SHARDS":  "4",
+	})
+	if err != nil {
+		t.Fatalf("check.sh 应当成功退出: %v\n%s\n%s", err, output, strings.Join(lines, "\n"))
+	}
+
+	var unshardedLines []string
+	shardCounts := map[string]int{}
+	listCounts := map[string]int{}
+	for _, line := range lines {
+		if !strings.HasPrefix(line, "go test ") {
+			continue
+		}
+		matchedSharded := false
+		for _, pkgPath := range []string{"./internal/ui", "./internal/app", "./internal/remote"} {
+			if strings.Contains(line, pkgPath) {
+				matchedSharded = true
+				if strings.Contains(line, " -list ") {
+					listCounts[pkgPath]++
+				} else {
+					shardCounts[pkgPath]++
+					_ = extractShardPattern(t, line)
+				}
+				break
+			}
+		}
+		if !matchedSharded {
+			unshardedLines = append(unshardedLines, line)
+		}
+	}
+
+	if len(unshardedLines) != 1 {
+		t.Fatalf("预期恰好 1 条未分片包 go test 调用，实际 %d: %v", len(unshardedLines), unshardedLines)
+	}
+	for _, excluded := range []string{"mcode/internal/ui", "mcode/internal/app", "mcode/internal/remote"} {
+		if strings.Contains(unshardedLines[0], excluded) {
+			t.Fatalf("未分片包 go test 不应包含 %s: %s", excluded, unshardedLines[0])
+		}
+	}
+	for _, pkgPath := range []string{"./internal/app", "./internal/remote"} {
+		if listCounts[pkgPath] != 1 {
+			t.Fatalf("%s 预期 1 次 -list 调用，实际 %d", pkgPath, listCounts[pkgPath])
+		}
+		if shardCounts[pkgPath] != 3 {
+			t.Fatalf("%s 默认预期 3 个分片，实际 %d", pkgPath, shardCounts[pkgPath])
+		}
+	}
+	for _, want := range []string{
+		"ok  \tmcode/internal/ui (4 shards, 5 tests)",
+		"ok  \tmcode/internal/app (3 shards, 5 tests)",
+		"ok  \tmcode/internal/remote (3 shards, 5 tests)",
+	} {
+		if !strings.Contains(output, want) {
+			t.Fatalf("输出缺少分片汇总 %q:\n%s", want, output)
+		}
+	}
+
+	fOverride := newCheckFixture(t)
+	overrideOut, _, overrideErr := fOverride.run(t, map[string]string{
+		"CHECK_EXTRA_PKGS":   extraPkgs,
+		"MCODE_UI_SHARDS":    "4",
+		"MCODE_OTHER_SHARDS": "2",
+	})
+	if overrideErr != nil {
+		t.Fatalf("设置 MCODE_OTHER_SHARDS=2 时应当成功: %v\n%s", overrideErr, overrideOut)
+	}
+	for _, want := range []string{
+		"ok  \tmcode/internal/app (2 shards, 5 tests)",
+		"ok  \tmcode/internal/remote (2 shards, 5 tests)",
+	} {
+		if !strings.Contains(overrideOut, want) {
+			t.Fatalf("输出缺少覆盖分片数汇总 %q:\n%s", want, overrideOut)
+		}
+	}
+
+	fBad := newCheckFixture(t)
+	badOut, _, badErr := fBad.run(t, map[string]string{
+		"MCODE_OTHER_SHARDS": "0",
+	})
+	if badErr == nil {
+		t.Fatalf("MCODE_OTHER_SHARDS=0 时应当非零退出:\n%s", badOut)
+	}
+
+	fFail := newCheckFixture(t)
+	failOut, _, failErr := fFail.run(t, map[string]string{
+		"CHECK_EXTRA_PKGS": extraPkgs,
+		"MCODE_UI_SHARDS":  "4",
+		"CHECK_UI_FAIL":    "TestBeta",
+		"CHECK_FAIL_PKG":   "./internal/app",
+	})
+	if failErr == nil {
+		t.Fatalf("internal/app 分片失败时应当非零退出:\n%s", failOut)
+	}
+	if !strings.Contains(failOut, "==> internal/app 分片") || !strings.Contains(failOut, "FAIL: TestBeta") {
+		t.Fatalf("internal/app 分片失败时应打印对应包分片日志:\n%s", failOut)
 	}
 }

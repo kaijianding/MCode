@@ -680,12 +680,12 @@ type paletteSearchProbeClient struct {
 }
 
 func (c *paletteSearchProbeClient) KanbanBoard(ctx context.Context, projectID string) (KanbanBoard, error) {
-	c.boardCalls.Add(1)
+	defer c.boardCalls.Add(1)
 	return c.FakeClient.KanbanBoard(ctx, projectID)
 }
 
 func (c *paletteSearchProbeClient) Automations(ctx context.Context, projectID string) ([]Automation, error) {
-	c.autoCalls.Add(1)
+	defer c.autoCalls.Add(1)
 	return c.FakeClient.Automations(ctx, projectID)
 }
 
@@ -741,20 +741,28 @@ func TestPaletteSearchesTasksGoalsAndAutomations(t *testing.T) {
 
 	waitFor(t, tt, func() bool {
 		state.mu.Lock()
-		defer state.mu.Unlock()
-		return len(state.projects) > 0
+		projects := len(state.projects)
+		selected := state.selectedThreadID
+		state.mu.Unlock()
+		return projects > 0 && selected != "" && probe.boardCalls.Load() >= 1
 	})
 
-	tt.Key(ui.Cmd, ui.KeyK)
+	openPaletteAndWait := func(wantText string) {
+		t.Helper()
+		boardBefore := probe.boardCalls.Load()
+		autoBefore := probe.autoCalls.Load()
+		tt.Key(ui.Cmd, ui.KeyK)
+		waitFor(t, tt, func() bool {
+			return probe.boardCalls.Load() >= boardBefore+1 &&
+				probe.autoCalls.Load() >= autoBefore+1 &&
+				tt.HasText(wantText)
+		})
+	}
+
+	openPaletteAndWait("代码审阅任务")
 	if _, ok := tt.Find("搜索会话、任务、自动化、项目或消息"); !ok {
 		t.Fatalf("命令面板占位文案不正确：%v", tt.Texts())
 	}
-
-	waitFor(t, tt, func() bool {
-		return probe.boardCalls.Load() >= 1 &&
-			probe.autoCalls.Load() >= 1 &&
-			tt.HasText("代码审阅任务")
-	})
 
 	boardCallsBefore := probe.boardCalls.Load()
 	autoCallsBefore := probe.autoCalls.Load()
@@ -831,8 +839,7 @@ func TestPaletteSearchesTasksGoalsAndAutomations(t *testing.T) {
 	}
 
 	// 2. 回车选中目标条目
-	tt.Key(ui.Cmd, ui.KeyK)
-	waitFor(t, tt, func() bool { return tt.HasText("重构架构目标") })
+	openPaletteAndWait("重构架构目标")
 	tt.Type("方案待审")
 	tt.Frame()
 	if !tt.HasText("重构架构目标") {
@@ -849,8 +856,7 @@ func TestPaletteSearchesTasksGoalsAndAutomations(t *testing.T) {
 	}
 
 	// 3. 点击选中自动化条目
-	tt.Key(ui.Cmd, ui.KeyK)
-	waitFor(t, tt, func() bool { return tt.HasText("夜间巡检自动化") })
+	openPaletteAndWait("夜间巡检自动化")
 	tt.Type("夜间巡检自动化")
 	tt.Frame()
 	if !tt.HasText("上次失败") {
@@ -870,8 +876,7 @@ func TestPaletteSearchesTasksGoalsAndAutomations(t *testing.T) {
 	}
 
 	// 连续执行 buildPaletteItems 与多帧渲染、输入过滤，断言客户端调用次数零增长。
-	tt.Key(ui.Cmd, ui.KeyK)
-	waitFor(t, tt, func() bool { return tt.HasText("代码审阅任务") })
+	openPaletteAndWait("代码审阅任务")
 	bCalls := probe.boardCalls.Load()
 	aCalls := probe.autoCalls.Load()
 	for i := 0; i < 3; i++ {

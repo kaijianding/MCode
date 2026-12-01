@@ -2,6 +2,7 @@ package swarm
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -664,5 +665,20 @@ func TestBeeCloneKeepsEmptySlicesNonNil(t *testing.T) {
 				t.Fatalf("再次 clone 后 ConflictFiles 仍应为非 nil 空切片，实际: %#v", second.ConflictFiles)
 			}
 		})
+	}
+}
+
+func TestBeeAutoStoppedJSONTag(t *testing.T) {
+	t.Parallel()
+	data, err := json.Marshal(Bee{AutoStopped: true})
+	if err != nil {
+		t.Fatalf("json.Marshal 失败: %v", err)
+	}
+	got := string(data)
+	if !strings.Contains(got, `"autoStopped":true`) {
+		t.Fatalf("序列化结果应包含 %q，实际: %s", `"autoStopped":true`, got)
+	}
+	if strings.Contains(got, "auto_stopped") {
+		t.Fatalf("序列化结果不应包含 auto_stopped，实际: %s", got)
 	}
 }

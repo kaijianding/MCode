@@ -112,6 +112,7 @@ type Bridge struct {
 
 	mu                sync.Mutex
 	ready             bool
+	readyCh           chan struct{}
 	cmd               *exec.Cmd
 	stdin             io.WriteCloser
 	procCancel        context.CancelFunc
@@ -229,12 +230,14 @@ func (b *Bridge) Start(ctx context.Context) error {
 	_ = procattr.BindToParent(cmd)
 
 	doneCh := make(chan struct{})
+	readyCh := make(chan struct{})
 	waitDone := make(chan struct{})
 	readDone := make(chan struct{})
 	stderrDone := make(chan struct{})
 
 	b.mu.Lock()
 	b.ready = false
+	b.readyCh = readyCh
 	b.cmd = cmd
 	b.stdin = stdin
 	b.procCancel = procCancel
@@ -251,7 +254,7 @@ func (b *Bridge) Start(ctx context.Context) error {
 	b.mu.Unlock()
 
 	go b.stderrLoop(stderr, stderrDone)
-	go b.readLoop(stdout, doneCh, readDone)
+	go b.readLoop(procCtx, stdout, doneCh, readyCh, readDone)
 	go b.waitLoop(cmd, waitDone)
 
 	helloParams := map[string]any{
@@ -300,6 +303,7 @@ func (b *Bridge) Start(ctx context.Context) error {
 	default:
 		b.features = features
 		b.ready = true
+		close(readyCh)
 		b.mu.Unlock()
 	}
 
@@ -732,7 +736,7 @@ func (b *Bridge) stderrLoop(r io.Reader, stderrDone chan struct{}) {
 	}
 }
 
-func (b *Bridge) readLoop(r io.Reader, doneCh, readDone chan struct{}) {
+func (b *Bridge) readLoop(ctx context.Context, r io.Reader, doneCh, readyCh, readDone chan struct{}) {
 	defer func() {
 		b.mu.Lock()
 		b.ready = false
@@ -751,7 +755,7 @@ func (b *Bridge) readLoop(r io.Reader, doneCh, readDone chan struct{}) {
 			return
 		}
 		if len(line) > 0 {
-			b.handleLine(line)
+			b.handleLine(ctx, line, readyCh, doneCh)
 		}
 		if err != nil {
 			if !errors.Is(err, io.EOF) {
@@ -762,7 +766,7 @@ func (b *Bridge) readLoop(r io.Reader, doneCh, readDone chan struct{}) {
 	}
 }
 
-func (b *Bridge) handleLine(raw []byte) {
+func (b *Bridge) handleLine(ctx context.Context, raw []byte, readyCh, doneCh <-chan struct{}) {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 {
 		return
@@ -778,7 +782,7 @@ func (b *Bridge) handleLine(raw []byte) {
 			go b.handleRequest(msg)
 			return
 		}
-		b.handleNotification(msg.Method, msg.Params)
+		b.handleNotification(ctx, msg.Method, msg.Params, readyCh, doneCh)
 		return
 	}
 
@@ -816,7 +820,7 @@ func (b *Bridge) handleLine(raw []byte) {
 	ch <- rpcResponse{result: msg.Result}
 }
 
-func (b *Bridge) handleNotification(method string, params json.RawMessage) {
+func (b *Bridge) handleNotification(ctx context.Context, method string, params json.RawMessage, readyCh, doneCh <-chan struct{}) {
 	switch method {
 	case "bridge.state":
 		var p struct {
@@ -826,7 +830,7 @@ func (b *Bridge) handleNotification(method string, params json.RawMessage) {
 			b.logf("openartifact: 桥接状态变更: %s", p.State)
 		}
 	case "bridge.reattached":
-		go b.handleReattached(params)
+		go b.handleReattached(ctx, params, readyCh, doneCh)
 	default:
 		// 忽略未知通知（如未订阅的 event 扩展字段）。
 	}
@@ -917,7 +921,7 @@ func (b *Bridge) openURLWithTimeout(threadID, targetURL string) bool {
 	}
 }
 
-func (b *Bridge) handleReattached(params json.RawMessage) {
+func (b *Bridge) handleReattached(ctx context.Context, params json.RawMessage, readyCh, doneCh <-chan struct{}) {
 	var p struct {
 		Params struct {
 			Session   string `json:"session"`
@@ -931,6 +935,26 @@ func (b *Bridge) handleReattached(params json.RawMessage) {
 	}
 	if len(p.Inbox) == 0 {
 		return
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	// bridge.reattached 可能在 Start 完成 hello 握手并置位 b.ready 前到达，需等待就绪后再投递。
+	if readyCh != nil {
+		select {
+		case <-readyCh:
+		case <-doneCh:
+			return
+		case <-ctx.Done():
+			return
+		}
+	}
+	select {
+	case <-doneCh:
+		return
+	case <-ctx.Done():
+		return
+	default:
 	}
 	b.deliverInbox(p.Params.Session, p.Params.Workspace, p.Inbox)
 }

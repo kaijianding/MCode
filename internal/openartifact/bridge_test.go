@@ -280,6 +280,40 @@ func TestBridgeReattachedInboxAndReturn(t *testing.T) {
 	}
 }
 
+func TestBridgeReattachedBeforeReadyWaitsForReady(t *testing.T) {
+	host := &fakeHost{failWakeText: "return-me"}
+	b, _, _ := newHelperBridge(t, "reattached-before-ready", host)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := b.Start(ctx); err != nil {
+		t.Fatalf("Start 失败: %v", err)
+	}
+	defer func() { _ = b.Close() }()
+
+	raw, err := b.CallTool(ctx, "thread-1", "/tmp/proj", "Artifact", json.RawMessage(`{"action":"verify_return"}`))
+	if err != nil {
+		t.Fatalf("CallTool 失败: %v", err)
+	}
+	var got struct {
+		ReturnedCount int      `json:"returnedCount"`
+		ReturnedTexts []string `json:"returnedTexts"`
+	}
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatalf("解析结果失败: %v", err)
+	}
+	if got.ReturnedCount != 1 || !reflect.DeepEqual(got.ReturnedTexts, []string{"return-me"}) {
+		t.Fatalf("inbox.return 内容异常: %+v", got)
+	}
+
+	host.mu.Lock()
+	wakeCount := len(host.wakeCalls)
+	host.mu.Unlock()
+	if wakeCount != 2 {
+		t.Fatalf("DeliverWake 调用次数 = %d，期望 2", wakeCount)
+	}
+}
+
 func TestBridgeProcessExitAndRestart(t *testing.T) {
 	host := &fakeHost{openResult: true}
 	b, _, _ := newHelperBridge(t, "exit-on-call", host)
@@ -489,6 +523,26 @@ func runHelperBridge(mode string, in io.Reader, out io.Writer) {
 								"method":  "bridge.state",
 								"params":  map[string]string{"state": "connected"},
 							})
+							sendReattached := func() {
+								writeLine(map[string]any{
+									"jsonrpc": "2.0",
+									"method":  "bridge.reattached",
+									"params": map[string]any{
+										"params": map[string]any{
+											"session":   "thread-1",
+											"workspace": "/tmp/proj",
+										},
+										"inbox": []any{
+											map[string]any{"kind": "wake", "text": "deliver-ok", "at": "2026-11-26T00:00:00Z"},
+											map[string]any{"kind": "wake", "text": "return-me", "at": "2026-11-26T00:00:01Z"},
+										},
+									},
+								})
+							}
+							if mode == "reattached-before-ready" {
+								sendReattached()
+								time.Sleep(50 * time.Millisecond)
+							}
 							writeLine(map[string]any{
 								"jsonrpc": "2.0",
 								"id":      msg.ID,
@@ -500,22 +554,7 @@ func runHelperBridge(mode string, in io.Reader, out io.Writer) {
 								},
 							})
 							if mode == "reattached" {
-								go func() {
-									writeLine(map[string]any{
-										"jsonrpc": "2.0",
-										"method":  "bridge.reattached",
-										"params": map[string]any{
-											"params": map[string]any{
-												"session":   "thread-1",
-												"workspace": "/tmp/proj",
-											},
-											"inbox": []any{
-												map[string]any{"kind": "wake", "text": "deliver-ok", "at": "2026-11-26T00:00:00Z"},
-												map[string]any{"kind": "wake", "text": "return-me", "at": "2026-11-26T00:00:01Z"},
-											},
-										},
-									})
-								}()
+								go sendReattached()
 							}
 
 						case "tools.list":

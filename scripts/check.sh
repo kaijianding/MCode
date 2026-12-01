@@ -50,7 +50,7 @@ should_run_web_checks() {
     return 1
 }
 
-# 解析 internal/ui 分片数：显式指定 MCODE_UI_SHARDS 时校验正整数，否则按 ncpu/2 并在 [4, 6] 间钳制（避免与非 UI 测试、Web 检查三路并发时过度超卖 CPU）。
+# 解析 internal/ui 分片数：显式指定 MCODE_UI_SHARDS 时校验正整数，否则按 ncpu/2 并在 [4, 6] 间钳制（避免与未分片包、internal/app 与 internal/remote 各 3 片分片及 Web 检查并发时过度超卖 CPU）。
 resolve_ui_shards() {
     if [[ -n "${MCODE_UI_SHARDS:-}" ]]; then
         if ! [[ "$MCODE_UI_SHARDS" =~ ^[1-9][0-9]*$ ]]; then
@@ -80,6 +80,21 @@ resolve_ui_shards() {
 }
 
 UI_SHARD_COUNT="$(resolve_ui_shards)"
+
+# 解析 internal/app 与 internal/remote 分片数：默认 3 片，显式指定 MCODE_OTHER_SHARDS 时校验正整数。
+resolve_other_shards() {
+    if [[ -n "${MCODE_OTHER_SHARDS:-}" ]]; then
+        if ! [[ "$MCODE_OTHER_SHARDS" =~ ^[1-9][0-9]*$ ]]; then
+            echo "错误: MCODE_OTHER_SHARDS 必须为正整数: $MCODE_OTHER_SHARDS" >&2
+            exit 1
+        fi
+        printf '%s' "$MCODE_OTHER_SHARDS"
+        return 0
+    fi
+    printf '%s' "3"
+}
+
+OTHER_SHARD_COUNT="$(resolve_other_shards)"
 
 echo "==> 收集待检查包"
 # build.noindex 是被 git 忽略的打包产物目录，应用包的 Contents/Resources 里带 .go 文件，
@@ -130,96 +145,137 @@ bash scripts/check-deps.sh
 echo "==> go test & 前端检查"
 test_pkgs=()
 has_ui=0
+has_app=0
+has_remote=0
 for pkg in "${pkgs[@]}"; do
-    if [[ "$pkg" == "mcode/internal/ui" ]]; then
+    case "$pkg" in
+    mcode/internal/ui)
         has_ui=1
-    else
+        ;;
+    mcode/internal/app)
+        has_app=1
+        ;;
+    mcode/internal/remote)
+        has_remote=1
+        ;;
+    *)
         test_pkgs+=("$pkg")
-    fi
+        ;;
+    esac
 done
 
 run_tmp="$(mktemp -d)"
 trap 'rm -rf "${run_tmp:-}"' EXIT
+
+run_sharded_pkg() {
+    local pkg_path="$1"
+    local import_path="$2"
+    local shard_count="$3"
+    local log_prefix="$4"
+    local pkg_label="${pkg_path#./}"
+
+    if [[ $RACE -eq 1 ]]; then
+        echo "==> go test -race -list $pkg_path"
+    else
+        echo "==> go test -list $pkg_path"
+    fi
+    local test_list
+    test_list="$(CGO_ENABLED=0 go test -list . "$pkg_path")"
+    local shards=()
+    local i
+    for (( i = 0; i < shard_count; i++ )); do
+        shards+=("")
+    done
+    local idx=0
+    local name shard
+    while IFS= read -r name; do
+        if [[ -z "$name" ]]; then
+            continue
+        fi
+        shard=$((idx % shard_count))
+        if [[ -z "${shards[$shard]}" ]]; then
+            shards[$shard]="$name"
+        else
+            shards[$shard]="${shards[$shard]}|$name"
+        fi
+        idx=$((idx + 1))
+    done < <(printf '%s\n' "$test_list" | grep -E '^(Test|Example|Fuzz)' || true)
+
+    local pids=()
+    local logs=()
+    local log_file
+    for (( i = 0; i < shard_count; i++ )); do
+        if [[ -z "${shards[$i]}" ]]; then
+            continue
+        fi
+        log_file="$run_tmp/${log_prefix}-shard-$i.log"
+        logs[$i]="$log_file"
+        (
+            if [[ $RACE -eq 1 ]]; then
+                env -u CGO_ENABLED go test -race -timeout 300s $COUNT_FLAG -run "^(${shards[$i]})$" "$pkg_path"
+            else
+                CGO_ENABLED=0 go test -timeout 300s $COUNT_FLAG -run "^(${shards[$i]})$" "$pkg_path"
+            fi
+        ) >"$log_file" 2>&1 &
+        pids[$i]=$!
+    done
+
+    local shard_failed=0
+    for (( i = 0; i < shard_count; i++ )); do
+        if [[ -z "${pids[$i]:-}" ]]; then
+            continue
+        fi
+        if ! wait "${pids[$i]}"; then
+            shard_failed=1
+            echo "==> ${pkg_label} 分片 $((i + 1)) 失败:" >&2
+            cat "${logs[$i]}" >&2
+        fi
+    done
+    if [[ $shard_failed -ne 0 ]]; then
+        return 1
+    fi
+    echo "ok  	${import_path} (${shard_count} shards, $idx tests)"
+}
 
 test_pkgs_pid=""
 test_pkgs_log="$run_tmp/test-pkgs.log"
 if [[ ${#test_pkgs[@]} -gt 0 ]]; then
     (
         if [[ $RACE -eq 1 ]]; then
-            echo "==> go test -race (非 UI 包)"
+            echo "==> go test -race (未分片包)"
             # race 检测需要 cgo，前面已用 CGO_ENABLED=0 校验过无 cgo 依赖，这里直接跑 race 一轮。
             env -u CGO_ENABLED go test -race -timeout 300s $COUNT_FLAG "${test_pkgs[@]}"
         else
-            echo "==> go test (非 UI 包)"
+            echo "==> go test (未分片包)"
             CGO_ENABLED=0 go test -timeout 300s $COUNT_FLAG "${test_pkgs[@]}"
         fi
     ) >"$test_pkgs_log" 2>&1 &
     test_pkgs_pid=$!
 fi
 
-ui_lane_pid=""
-ui_lane_log="$run_tmp/ui-lane.log"
-if [[ $has_ui -eq 1 ]]; then
+sharded_lane_pids=()
+sharded_lane_logs=()
+start_sharded_lane() {
+    local pkg_path="$1"
+    local import_path="$2"
+    local shard_count="$3"
+    local log_prefix="$4"
+    local lane_log="$run_tmp/${log_prefix}-lane.log"
     (
-        if [[ $RACE -eq 1 ]]; then
-            echo "==> go test -race -list ./internal/ui"
-        else
-            echo "==> go test -list ./internal/ui"
-        fi
-        ui_list="$(CGO_ENABLED=0 go test -list . ./internal/ui)"
-        ui_shards=()
-        for (( i = 0; i < UI_SHARD_COUNT; i++ )); do
-            ui_shards+=("")
-        done
-        ui_idx=0
-        while IFS= read -r name; do
-            if [[ -z "$name" ]]; then
-                continue
-            fi
-            shard=$((ui_idx % UI_SHARD_COUNT))
-            if [[ -z "${ui_shards[$shard]}" ]]; then
-                ui_shards[$shard]="$name"
-            else
-                ui_shards[$shard]="${ui_shards[$shard]}|$name"
-            fi
-            ui_idx=$((ui_idx + 1))
-        done < <(printf '%s\n' "$ui_list" | grep -E '^(Test|Example|Fuzz)' || true)
+        run_sharded_pkg "$pkg_path" "$import_path" "$shard_count" "$log_prefix"
+    ) >"$lane_log" 2>&1 &
+    sharded_lane_pids+=("$!")
+    sharded_lane_logs+=("$lane_log")
+}
 
-        ui_pids=()
-        ui_logs=()
-        for (( i = 0; i < UI_SHARD_COUNT; i++ )); do
-            if [[ -z "${ui_shards[$i]}" ]]; then
-                continue
-            fi
-            log_file="$run_tmp/ui-shard-$i.log"
-            ui_logs[$i]="$log_file"
-            (
-                if [[ $RACE -eq 1 ]]; then
-                    env -u CGO_ENABLED go test -race -timeout 300s $COUNT_FLAG -run "^(${ui_shards[$i]})$" ./internal/ui
-                else
-                    CGO_ENABLED=0 go test -timeout 300s $COUNT_FLAG -run "^(${ui_shards[$i]})$" ./internal/ui
-                fi
-            ) >"$log_file" 2>&1 &
-            ui_pids[$i]=$!
-        done
-
-        ui_failed=0
-        for (( i = 0; i < UI_SHARD_COUNT; i++ )); do
-            if [[ -z "${ui_pids[$i]:-}" ]]; then
-                continue
-            fi
-            if ! wait "${ui_pids[$i]}"; then
-                ui_failed=1
-                echo "==> internal/ui 分片 $((i + 1)) 失败:" >&2
-                cat "${ui_logs[$i]}" >&2
-            fi
-        done
-        if [[ $ui_failed -ne 0 ]]; then
-            exit 1
-        fi
-        echo "ok  	mcode/internal/ui (${UI_SHARD_COUNT} shards, $ui_idx tests)"
-    ) >"$ui_lane_log" 2>&1 &
-    ui_lane_pid=$!
+if [[ $has_ui -eq 1 ]]; then
+    start_sharded_lane "./internal/ui" "mcode/internal/ui" "$UI_SHARD_COUNT" "ui"
+fi
+if [[ $has_app -eq 1 ]]; then
+    start_sharded_lane "./internal/app" "mcode/internal/app" "$OTHER_SHARD_COUNT" "app"
+fi
+if [[ $has_remote -eq 1 ]]; then
+    start_sharded_lane "./internal/remote" "mcode/internal/remote" "$OTHER_SHARD_COUNT" "remote"
 fi
 
 web_lane_pid=""
@@ -249,18 +305,18 @@ if [[ -n "$test_pkgs_pid" ]]; then
         cat "$test_pkgs_log"
     else
         failed=1
-        echo "==> 非 UI 包测试失败:" >&2
+        echo "==> 未分片包测试失败:" >&2
         cat "$test_pkgs_log" >&2
     fi
 fi
-if [[ -n "$ui_lane_pid" ]]; then
-    if wait "$ui_lane_pid"; then
-        cat "$ui_lane_log"
+for (( i = 0; i < ${#sharded_lane_pids[@]}; i++ )); do
+    if wait "${sharded_lane_pids[$i]}"; then
+        cat "${sharded_lane_logs[$i]}"
     else
         failed=1
-        cat "$ui_lane_log" >&2
+        cat "${sharded_lane_logs[$i]}" >&2
     fi
-fi
+done
 if [[ -n "$web_lane_pid" ]]; then
     if wait "$web_lane_pid"; then
         cat "$web_lane_log"

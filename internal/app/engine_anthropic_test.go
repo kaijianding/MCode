@@ -88,6 +88,8 @@ func TestAnthropicEngineHarness_UsesLegacyKey(t *testing.T) {
 // 带 anthropic/ 前缀的模型要按旧引擎的规则去掉前缀；空模型回落到默认模型。
 func TestResolveAnthropicClient_ModelIDs(t *testing.T) {
 	t.Setenv("ANTHROPIC_API_KEY", "")
+	setMcodeAgentRuntime("", nil)
+	t.Cleanup(func() { setMcodeAgentRuntime("", nil) })
 	secrets := config.NewMemorySecretStore()
 	if err := secrets.Set("mcode.anthropicApiKey", "sk-ant-legacy"); err != nil {
 		t.Fatalf("set secret: %v", err)
