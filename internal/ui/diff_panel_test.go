@@ -65,8 +65,11 @@ func TestDiffPanel_EmptyState(t *testing.T) {
 func TestDiffPanel_HeaderButton(t *testing.T) {
 	fake := NewFakeClient()
 	fake.SetThreadDiff("t1", "", ThreadDiff{Diff: diffTestPatch("hello.go", 1)})
-	tt := ui.NewTester(Root(legacyDiffClient{fake}), 1200, 700)
+	s, view := buildRoot(legacyDiffClient{fake})
+	t.Cleanup(s.close)
+	tt := ui.NewTester(view, 1200, 700)
 	waitFor(t, tt, func() bool { return tt.HasText("测试会话1") })
+	waitForThreadReady(t, tt, s)
 	tt.Key(ui.Cmd, ui.KeyD)
 	tt.Advance(DurSheet + 50*time.Millisecond)
 	waitFor(t, tt, func() bool { return tt.HasText("hello.go") })

@@ -308,10 +308,11 @@ func TestGitPREmptyStates(t *testing.T) {
 		waitGitPRDialog(t, s, func(st *gitPRDialogState) bool {
 			return !st.listLoading && len(f.queriesSnapshot()) == 3
 		})
-		tt.Advance(time.Second)
-		if !tt.HasText("Open PR") {
-			t.Fatalf("清除筛选后应重拉 open 列表: %v", tt.Texts())
+		queries := f.queriesSnapshot()
+		if len(queries) == 0 || queries[len(queries)-1].State != "" {
+			t.Fatalf("清除筛选后应重拉 open 列表，实际查询: %+v", queries)
 		}
+		waitFor(t, tt, func() bool { return tt.HasText("Open PR") })
 		st.mu.Lock()
 		cleared := st.query == "" && st.prState == "" && st.filterAuthor == "" && !st.hideDraft
 		st.mu.Unlock()
