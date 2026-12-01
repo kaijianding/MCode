@@ -2001,3 +2001,45 @@ func TestTrayQuotaPanelOpenRefreshesAgy(t *testing.T) {
 		}
 	})
 }
+
+func TestTrayQuotaPanelFlyoutDismissesOnOutsideClick(t *testing.T) {
+	oldRunOnMain := trayPanelRunOnMain
+	oldNewFlyout := trayPanelNewFlyout
+	var gotOpts mygo.FlyoutOptions
+	newFlyoutCalls := 0
+	trayPanelRunOnMain = func(fn func()) { fn() }
+	trayPanelNewFlyout = func(opts mygo.FlyoutOptions, onClosed func()) trayFlyoutWindow {
+		gotOpts = opts
+		newFlyoutCalls++
+		return &fakeTrayFlyoutWindow{onClosed: onClosed}
+	}
+	t.Cleanup(func() {
+		trayPanelRunOnMain = oldRunOnMain
+		trayPanelNewFlyout = oldNewFlyout
+	})
+
+	panel := NewTrayQuotaPanel(TrayQuotaPanelOptions{
+		Fetch: func(ctx context.Context) []TrayQuotaGroup {
+			return nil
+		},
+	})
+	defer panel.Stop()
+
+	panel.Toggle()
+
+	if newFlyoutCalls != 1 {
+		t.Fatalf("trayPanelNewFlyout 调用次数 = %d, want 1", newFlyoutCalls)
+	}
+	if !gotOpts.Focusable {
+		t.Fatalf("opts.Focusable = false, want true")
+	}
+	if gotOpts.Popover {
+		t.Fatalf("opts.Popover = true, want false")
+	}
+	if gotOpts.Vibrancy == mygo.VibrancyNone {
+		t.Fatalf("opts.Vibrancy = %v, want != mygo.VibrancyNone", gotOpts.Vibrancy)
+	}
+	if gotOpts.CornerRadius <= 0 {
+		t.Fatalf("opts.CornerRadius = %d, want > 0", gotOpts.CornerRadius)
+	}
+}

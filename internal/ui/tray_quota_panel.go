@@ -140,17 +140,19 @@ func (p *TrayQuotaPanel) Toggle() {
 		p.mu.Unlock()
 
 		var panel trayFlyoutWindow
+		// shortcut: mygo 的 Popover 模式在 macOS 上不监听应用外点击，故用普通 Focusable 浮窗；mygo 修复后可改回 Popover。
 		panel = trayPanelNewFlyout(mygo.FlyoutOptions{
-			Tray:      p.opts.Tray,
-			Placement: mygo.PlacementBottom,
-			Gap:       4,
-			Width:     trayQuotaPanelWidth,
-			Height:    480,
-			MaxHeight: 480,
-			Focusable: true,
-			Shadow:    true,
-			Popover:   true,
-			Content:   ui.View(p.renderView),
+			Tray:         p.opts.Tray,
+			Placement:    mygo.PlacementBottom,
+			Gap:          4,
+			Width:        trayQuotaPanelWidth,
+			Height:       480,
+			MaxHeight:    480,
+			Focusable:    true,
+			Shadow:       true,
+			Vibrancy:     mygo.VibrancyPopover,
+			CornerRadius: int(RadiusLG),
+			Content:      ui.View(p.renderView),
 		}, func() {
 			p.mu.Lock()
 			if p.panel == panel {
