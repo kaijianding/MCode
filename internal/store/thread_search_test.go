@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 )
@@ -108,5 +109,82 @@ func TestThreadSearchOffsetMultiPath(t *testing.T) {
 	}
 	if _, _, _, err := s.ThreadMessagesPage(ctx, nil, "off", 0, 10); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("empty paths should be not found: %v", err)
+	}
+}
+
+func TestThreadSearchMultiTerm(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s, projectID := newMessageSearchTestStore(t, "thread_search_multi_term.db")
+	for _, thread := range []Thread{
+		{ID: "a", ProjectID: projectID, Title: "A", Provider: "test"},
+		{ID: "b", ProjectID: projectID, Title: "B", Provider: "test"},
+		{ID: "c", ProjectID: projectID, Title: "C", Provider: "test"},
+		{ID: "d", ProjectID: projectID, Title: "D", Provider: "test"},
+	} {
+		if err := s.CreateThread(ctx, thread); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	now := time.Now().UTC()
+	// 前置超过 80 个 rune 的填充，确保只有选中本消息命中的词时摘录才会包含该词。
+	appendSearchMessage(t, s, "a1", "a", "user", "text", strings.Repeat("甲", 100)+" 记忆 "+strings.Repeat("乙", 100), now)
+	appendSearchMessage(t, s, "a2", "a", "assistant", "text", strings.Repeat("丙", 100)+" 后端 "+strings.Repeat("丁", 100), now.Add(time.Second))
+	appendSearchMessage(t, s, "b1", "b", "user", "text", "只含 记忆", now.Add(2*time.Second))
+	appendSearchMessage(t, s, "c1", "c", "user", "text", "字面量 50% 和 a_b 以及 MixedCase", now.Add(3*time.Second))
+	appendSearchMessage(t, s, "c2", "c", "assistant", "text", "t1 t2 t3 t4 t5 t6 t7 t8", now.Add(4*time.Second))
+	appendSearchMessage(t, s, "d1", "d", "user", "text", "通配符 50x 和 axb", now.Add(5*time.Second))
+
+	hits, err := s.SearchThreadMessages(ctx, []string{"/p1"}, "记忆 后端", 0)
+	if err != nil {
+		t.Fatalf("multi-term search: %v", err)
+	}
+	if len(hits) != 1 || hits[0].ThreadID != "a" {
+		t.Fatalf("expected only thread a, got %+v", hits)
+	}
+	if len(hits[0].Matches) != 2 {
+		t.Fatalf("expected 2 matches in thread a, got %+v", hits[0].Matches)
+	}
+	if hits[0].Matches[0].Seq != 2 || !strings.Contains(hits[0].Matches[0].Snippet, "后端") {
+		t.Fatalf("expected seq 2 snippet to contain 后端, got %+v", hits[0].Matches[0])
+	}
+	if hits[0].Matches[1].Seq != 1 || !strings.Contains(hits[0].Matches[1].Snippet, "记忆") {
+		t.Fatalf("expected seq 1 snippet to contain 记忆, got %+v", hits[0].Matches[1])
+	}
+
+	singleHits, err := s.SearchThreadMessages(ctx, []string{"/p1"}, "记忆", 0)
+	if err != nil {
+		t.Fatalf("single-term search: %v", err)
+	}
+	if len(singleHits) != 2 || singleHits[0].ThreadID != "b" || singleHits[1].ThreadID != "a" {
+		t.Fatalf("expected threads b and a, got %+v", singleHits)
+	}
+
+	literalHits, err := s.SearchThreadMessages(ctx, []string{"/p1"}, "50% a_b", 0)
+	if err != nil {
+		t.Fatalf("literal wildcard search: %v", err)
+	}
+	if len(literalHits) != 1 || literalHits[0].ThreadID != "c" {
+		t.Fatalf("expected only thread c for literal wildcards, got %+v", literalHits)
+	}
+	if !strings.Contains(literalHits[0].Matches[0].Snippet, "50%") {
+		t.Fatalf("expected snippet to contain 50%%, got %q", literalHits[0].Matches[0].Snippet)
+	}
+
+	caseHits, err := s.SearchThreadMessages(ctx, []string{"/p1"}, "mixedcase MIXEDCASE 50%", 0)
+	if err != nil {
+		t.Fatalf("case-insensitive search: %v", err)
+	}
+	if len(caseHits) != 1 || caseHits[0].ThreadID != "c" || !strings.Contains(caseHits[0].Matches[0].Snippet, "MixedCase") {
+		t.Fatalf("expected thread c MixedCase snippet, got %+v", caseHits)
+	}
+
+	cappedHits, err := s.SearchThreadMessages(ctx, []string{"/p1"}, "t1 t2 t3 t4 t5 t6 t7 t8 t9", 0)
+	if err != nil {
+		t.Fatalf("capped terms search: %v", err)
+	}
+	if len(cappedHits) != 1 || cappedHits[0].ThreadID != "c" {
+		t.Fatalf("expected thread c with 8-term cap, got %+v", cappedHits)
 	}
 }

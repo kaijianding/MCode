@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"os"
 	"sort"
 	"strings"
+	"unicode"
 
 	"mcode/internal/nmem"
 	"mcode/internal/projctx"
@@ -188,11 +190,147 @@ func matchAnyLabel(labels, want []string) bool {
 	return false
 }
 
+const (
+	bm25K1 = 1.2
+	bm25B  = 0.75
+)
+
+func isCJK(r rune) bool {
+	return unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Hangul)
+}
+
+// searchTerms 将文本转为检索词序列：先转小写并按非字母数字切段，再拆开 CJK 与非 CJK 片段；
+// 非 CJK 片段整段作一词，CJK 片段生成重叠二字组（单字保留）。
+func searchTerms(s string) []string {
+	var terms []string
+	var buf []rune
+	var bufCJK bool
+
+	flush := func() {
+		if len(buf) == 0 {
+			return
+		}
+		if !bufCJK || len(buf) == 1 {
+			terms = append(terms, string(buf))
+		} else {
+			for i := 0; i+1 < len(buf); i++ {
+				terms = append(terms, string(buf[i:i+2]))
+			}
+		}
+		buf = buf[:0]
+	}
+
+	for _, r := range strings.ToLower(s) {
+		if !unicode.IsLetter(r) && !unicode.IsDigit(r) {
+			flush()
+			continue
+		}
+		cjk := isCJK(r)
+		if len(buf) > 0 && cjk != bufCJK {
+			flush()
+		}
+		buf = append(buf, r)
+		bufCJK = cjk
+	}
+	flush()
+	return terms
+}
+
+func uniqueTerms(terms []string) []string {
+	if len(terms) <= 1 {
+		return terms
+	}
+	seen := make(map[string]struct{}, len(terms))
+	out := make([]string, 0, len(terms))
+	for _, t := range terms {
+		if _, ok := seen[t]; ok {
+			continue
+		}
+		seen[t] = struct{}{}
+		out = append(out, t)
+	}
+	return out
+}
+
+// rankBM25 按 BM25 对候选小节打分并降序排列；标题词计 3 次以抬高标题权重。
+func rankBM25(candidates []nmem.Memory, queryTerms []string) []nmem.Memory {
+	if len(candidates) == 0 || len(queryTerms) == 0 {
+		return nil
+	}
+	type docStats struct {
+		tf map[string]int
+		dl int
+	}
+	docs := make([]docStats, len(candidates))
+	df := make(map[string]int, len(queryTerms))
+	querySet := make(map[string]struct{}, len(queryTerms))
+	for _, t := range queryTerms {
+		querySet[t] = struct{}{}
+	}
+
+	totalLen := 0
+	for i, m := range candidates {
+		titleTerms := searchTerms(m.Title)
+		bodyTerms := searchTerms(m.Content)
+		dl := 3*len(titleTerms) + len(bodyTerms)
+		totalLen += dl
+
+		tf := make(map[string]int)
+		for _, t := range titleTerms {
+			if _, ok := querySet[t]; ok {
+				tf[t] += 3
+			}
+		}
+		for _, t := range bodyTerms {
+			if _, ok := querySet[t]; ok {
+				tf[t]++
+			}
+		}
+		for t := range tf {
+			df[t]++
+		}
+		docs[i] = docStats{tf: tf, dl: dl}
+	}
+
+	if totalLen == 0 {
+		return nil
+	}
+	n := float64(len(candidates))
+	avgdl := float64(totalLen) / n
+	idf := make(map[string]float64, len(queryTerms))
+	for _, t := range queryTerms {
+		d := float64(df[t])
+		idf[t] = math.Log(1 + (n-d+0.5)/(d+0.5))
+	}
+
+	var result []nmem.Memory
+	for i, m := range candidates {
+		if len(docs[i].tf) == 0 {
+			continue
+		}
+		norm := 1 - bm25B + bm25B*float64(docs[i].dl)/avgdl
+		var score float64
+		for _, t := range queryTerms {
+			freq := float64(docs[i].tf[t])
+			if freq == 0 {
+				continue
+			}
+			score += idf[t] * (freq * (bm25K1 + 1)) / (freq + bm25K1*norm)
+		}
+		if score > 0 {
+			m.Score = score
+			result = append(result, m)
+		}
+	}
+	sort.SliceStable(result, func(i, j int) bool { return result[i].Score > result[j].Score })
+	return result
+}
+
 // Search 在项目和全局标准文档中按关键词检索小节。
 func (d *Docs) Search(ctx context.Context, projectPath string, q nmem.SearchQuery) ([]nmem.Memory, error) {
-	words := strings.Fields(strings.ToLower(q.Query))
+	queryTerms := uniqueTerms(searchTerms(q.Query))
 	wantUnit := strings.ToLower(strings.TrimSpace(q.UnitType))
-	var result []nmem.Memory
+	var candidates []nmem.Memory
 	for _, scope := range []string{"project", "global"} {
 		if scope == "project" && strings.TrimSpace(projectPath) == "" {
 			continue
@@ -225,30 +363,14 @@ func (d *Docs) Search(ctx context.Context, projectPath string, q nmem.SearchQuer
 				if len(q.Labels) > 0 && !matchAnyLabel(m.Labels, q.Labels) {
 					continue
 				}
-				title, body := strings.ToLower(m.Title), strings.ToLower(m.Content)
-				matched, titleHits := 0, 0
-				for _, word := range words {
-					if strings.Contains(title, word) {
-						matched++
-						titleHits++
-					} else if strings.Contains(body, word) {
-						matched++
-					}
-				}
-				if len(words) > 0 && matched == 0 {
-					continue
-				}
-				if len(words) > 0 {
-					m.Score = float64(matched)/float64(len(words)) + 0.25*float64(titleHits)/float64(len(words))
-					if matched == len(words) {
-						m.Score += 1
-					}
-				}
-				result = append(result, m)
+				candidates = append(candidates, m)
 			}
 		}
 	}
-	sort.SliceStable(result, func(i, j int) bool { return result[i].Score > result[j].Score })
+	result := candidates
+	if len(queryTerms) > 0 {
+		result = rankBM25(candidates, queryTerms)
+	}
 	limit := q.Limit
 	if limit <= 0 {
 		limit = 10

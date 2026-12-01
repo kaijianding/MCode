@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"mcode/internal/config"
 	"mcode/internal/harness/policy"
@@ -1894,10 +1895,15 @@ func beeRecallNowledgeClient() *nmem.Client {
 	return beeRecallClient
 }
 
-// formatBeeRecall 把检索结果渲染成 Markdown 列表：单条摘要截断，整段超长时按 rune 截断。
+// formatBeeRecall 把检索结果渲染成 Markdown 列表：跳过已废弃记忆，单条摘要截断，按条装填 beeRecallMaxRunes 预算。
 func formatBeeRecall(memories []nmem.Memory) string {
 	var b strings.Builder
+	var item strings.Builder
+	totalRunes := 0
 	for _, mem := range memories {
+		if nmem.IsDeprecated(mem) {
+			continue
+		}
 		title := strings.TrimSpace(mem.Title)
 		if title == "" {
 			title = "未命名记忆"
@@ -1907,23 +1913,34 @@ func formatBeeRecall(memories []nmem.Memory) string {
 		if summary == "" {
 			continue
 		}
-		b.WriteString("- **")
-		b.WriteString(title)
-		b.WriteString("**")
+		item.Reset()
+		item.WriteString("- **")
+		item.WriteString(title)
+		item.WriteString("**")
 		if kind != "" {
-			b.WriteString("（")
-			b.WriteString(kind)
-			b.WriteString("）")
+			item.WriteString("（")
+			item.WriteString(kind)
+			item.WriteString("）")
 		}
-		b.WriteString("：")
-		b.WriteString(summary)
-		b.WriteString("\n")
+		item.WriteString("：")
+		item.WriteString(summary)
+		line := item.String()
+		lineRunes := utf8.RuneCountInString(line)
+		sepRunes := 0
+		if totalRunes > 0 {
+			sepRunes = 1
+		}
+		// 整条加入会超出预算时整条跳过，避免截断某条记忆留下半条内容，并继续尝试后续较短条目。
+		if totalRunes+sepRunes+lineRunes > beeRecallMaxRunes {
+			continue
+		}
+		if sepRunes > 0 {
+			b.WriteByte('\n')
+		}
+		b.WriteString(line)
+		totalRunes += sepRunes + lineRunes
 	}
-	out := []rune(strings.TrimSpace(b.String()))
-	if len(out) > beeRecallMaxRunes {
-		out = out[:beeRecallMaxRunes]
-	}
-	return string(out)
+	return strings.TrimSpace(b.String())
 }
 
 // beeRecallSummary 把记忆正文压成单行摘要并截断到 beeRecallItemRunes。

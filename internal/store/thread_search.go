@@ -34,11 +34,53 @@ func placeholders(n int) string {
 	return strings.Repeat("?, ", n-1) + "?"
 }
 
+const maxThreadSearchTerms = 8
+
+// splitThreadSearchTerms 将查询按空白切词并按小写去重，返回原词与对应小写词。
+func splitThreadSearchTerms(query string) ([]string, []string) {
+	fields := strings.Fields(query)
+	if len(fields) == 0 {
+		return nil, nil
+	}
+	seen := make(map[string]struct{}, len(fields))
+	capHint := min(len(fields), maxThreadSearchTerms)
+	terms := make([]string, 0, capHint)
+	lowerTerms := make([]string, 0, capHint)
+	for _, term := range fields {
+		lower := strings.ToLower(term)
+		if _, ok := seen[lower]; ok {
+			continue
+		}
+		seen[lower] = struct{}{}
+		terms = append(terms, term)
+		lowerTerms = append(lowerTerms, lower)
+		// 最多取前 8 个词，以限制 SQL 参数数量与扫描成本。
+		if len(terms) == maxThreadSearchTerms {
+			break
+		}
+	}
+	return terms, lowerTerms
+}
+
+// pickThreadSearchSnippetTerm 按查询词顺序选出在正文中首次出现的词（大小写不敏感），都不命中时退回第一个词。
+func pickThreadSearchSnippetTerm(body string, terms, lowerTerms []string) string {
+	if len(terms) == 1 {
+		return terms[0]
+	}
+	lowerBody := strings.ToLower(body)
+	for i, lt := range lowerTerms {
+		if strings.Contains(lowerBody, lt) {
+			return terms[i]
+		}
+	}
+	return terms[0]
+}
+
 // SearchThreadMessages searches unarchived project threads and groups matches by thread.
 // projectPaths 中的任意一个路径归属的项目都会被检索；为空时返回 nil。
 func (s *Store) SearchThreadMessages(ctx context.Context, projectPaths []string, query string, limit int) ([]ThreadSearchHit, error) {
-	q := strings.TrimSpace(query)
-	if q == "" || len(projectPaths) == 0 {
+	terms, lowerTerms := splitThreadSearchTerms(strings.TrimSpace(query))
+	if len(terms) == 0 || len(projectPaths) == 0 {
 		return nil, nil
 	}
 	if limit <= 0 {
@@ -46,6 +88,14 @@ func (s *Store) SearchThreadMessages(ctx context.Context, projectPaths []string,
 	}
 	if limit > 50 {
 		limit = 50
+	}
+	patterns := make([]string, len(terms))
+	havingParts := make([]string, len(terms))
+	whereParts := make([]string, len(terms))
+	for i, term := range terms {
+		patterns[i] = "%" + likeEscape(term) + "%"
+		havingParts[i] = `SUM(CASE WHEN b.text LIKE ? ESCAPE '\' THEN 1 ELSE 0 END) > 0`
+		whereParts[i] = `b.text LIKE ? ESCAPE '\'`
 	}
 	querySQL := `WITH bodies AS (
 		SELECT m.thread_id, m.seq, m.role, m.text, m.created_at
@@ -59,22 +109,27 @@ func (s *Store) SearchThreadMessages(ctx context.Context, projectPaths []string,
 	), selected AS (
 		SELECT t.id, t.title, COUNT(*) AS total, MAX(b.created_at) AS activity
 		FROM positioned b JOIN threads t ON t.id = b.thread_id
-		GROUP BY t.id HAVING SUM(CASE WHEN b.text LIKE ? ESCAPE '\' THEN 1 ELSE 0 END) > 0
+		GROUP BY t.id HAVING ` + strings.Join(havingParts, " AND ") + `
 		ORDER BY activity DESC, t.id LIMIT ?
 	), matches AS (
 		SELECT b.thread_id, b.seq, b.pos, b.role, b.text,
 		ROW_NUMBER() OVER (PARTITION BY b.thread_id ORDER BY b.seq DESC) AS rn
-		FROM positioned b WHERE b.text LIKE ? ESCAPE '\'
+		FROM positioned b WHERE ` + strings.Join(whereParts, " OR ") + `
 	)
 	SELECT s.id, s.title, s.total, s.activity, m.seq, m.pos, m.role, m.text
 	FROM selected s JOIN matches m ON m.thread_id = s.id AND m.rn <= 3
 	ORDER BY s.activity DESC, s.id, m.rn`
-	pattern := "%" + likeEscape(q) + "%"
-	args := make([]any, 0, len(projectPaths)+3)
+	args := make([]any, 0, len(projectPaths)+len(patterns)*2+1)
 	for _, p := range projectPaths {
 		args = append(args, p)
 	}
-	args = append(args, pattern, limit, pattern)
+	for _, pat := range patterns {
+		args = append(args, pat)
+	}
+	args = append(args, limit)
+	for _, pat := range patterns {
+		args = append(args, pat)
+	}
 	rows, err := s.db.QueryContext(ctx, querySQL, args...)
 	if err != nil {
 		return nil, fmt.Errorf("search thread messages: %w", err)
@@ -96,7 +151,8 @@ func (s *Store) SearchThreadMessages(ctx context.Context, projectPaths []string,
 			hits = append(hits, ThreadSearchHit{ThreadID: id, Title: title, MessageCount: count, LastActivity: at})
 		}
 		hit := &hits[len(hits)-1]
-		hit.Matches = append(hit.Matches, ThreadSearchMatch{Seq: seq, Offset: offset, Role: role, Snippet: messageSearchSnippet(body, q)})
+		snippetTerm := pickThreadSearchSnippetTerm(body, terms, lowerTerms)
+		hit.Matches = append(hit.Matches, ThreadSearchMatch{Seq: seq, Offset: offset, Role: role, Snippet: messageSearchSnippet(body, snippetTerm)})
 	}
 	return hits, rows.Err()
 }

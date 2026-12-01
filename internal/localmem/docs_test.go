@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -306,5 +307,81 @@ func TestDocsSearchWithoutGlobalHome(t *testing.T) {
 	hits, err := d.Search(context.Background(), project, nmem.SearchQuery{})
 	if err != nil || len(hits) != 1 || hits[0].ID != "project:notes#只项目" {
 		t.Fatalf("search: %#v %v", hits, err)
+	}
+}
+
+func TestDocsSearchTerms(t *testing.T) {
+	cases := []struct {
+		name string
+		in   string
+		want []string
+	}{
+		{name: "cjk_trigram", in: "子代理", want: []string{"子代", "代理"}},
+		{name: "cjk_single", in: "子", want: []string{"子"}},
+		{name: "ascii_words", in: "Go test timeout", want: []string{"go", "test", "timeout"}},
+		{name: "mixed_run", in: "go测试test2", want: []string{"go", "测试", "test2"}},
+		{name: "mixed_single_cjk", in: "go测test", want: []string{"go", "测", "test"}},
+		{name: "punctuation_split", in: "Alpha-Beta_123", want: []string{"alpha", "beta", "123"}},
+		{name: "only_punctuation", in: "  ---  ", want: nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := searchTerms(tc.in)
+			if !slices.Equal(got, tc.want) {
+				t.Fatalf("searchTerms(%q) = %#v, want %#v", tc.in, got, tc.want)
+			}
+		})
+	}
+	if got := uniqueTerms(searchTerms("记忆 记忆")); !slices.Equal(got, []string{"记忆"}) {
+		t.Fatalf("uniqueTerms = %#v, want [记忆]", got)
+	}
+}
+
+func TestDocsSearchRanking(t *testing.T) {
+	f := newDocsFixture(t)
+	subagent, _ := f.commit(t, store.MemoryProposal{
+		Title:   "子代理召回记忆",
+		Content: "子代理启动时从本地记忆检索上下文",
+	})
+	syncMem, _ := f.commit(t, store.MemoryProposal{
+		Title:   "会话同步到记忆后端",
+		Content: "记忆会在会话结束时同步到本地记忆库",
+	})
+	panel, _ := f.commit(t, store.MemoryProposal{
+		Title:   "记忆面板布局",
+		Content: "记忆面板展示记忆列表与记忆详情，支持记忆筛选",
+	})
+	goTest, _ := f.commit(t, store.MemoryProposal{
+		Title:   "go test timeout",
+		Content: "运行 go test 时设置 -timeout 120s，避免超时阻塞",
+	})
+
+	if hits, err := f.docs.Search(f.ctx, f.project, nmem.SearchQuery{Query: "子代理怎么召回"}); err != nil || len(hits) == 0 || hits[0].ID != subagent.RemoteMemoryID || hits[0].Score <= 0 {
+		t.Fatalf("无空格中文查询应命中子代理召回: %#v %v", hits, err)
+	}
+	if hits, err := f.docs.Search(f.ctx, f.project, nmem.SearchQuery{Query: "记忆 同步"}); err != nil || len(hits) < 2 || hits[0].ID != syncMem.RemoteMemoryID {
+		t.Fatalf("稀有词同步应排在第一: %#v %v", hits, err)
+	}
+	if hits, err := f.docs.Search(f.ctx, f.project, nmem.SearchQuery{Query: "go test 超时"}); err != nil || len(hits) == 0 || hits[0].ID != goTest.RemoteMemoryID {
+		t.Fatalf("中英混合查询应命中 go test: %#v %v", hits, err)
+	}
+	if hits, err := f.docs.Search(f.ctx, f.project, nmem.SearchQuery{Query: "Timeout"}); err != nil || len(hits) == 0 || hits[0].ID != goTest.RemoteMemoryID {
+		t.Fatalf("英文大小写不敏感查询应命中 go test: %#v %v", hits, err)
+	}
+	if hits, err := f.docs.Search(f.ctx, f.project, nmem.SearchQuery{Query: "完全无关量子计算"}); err != nil || len(hits) != 0 {
+		t.Fatalf("无关查询应返回 0 条: %#v %v", hits, err)
+	}
+	hits, err := f.docs.Search(f.ctx, f.project, nmem.SearchQuery{})
+	if err != nil || len(hits) != 4 {
+		t.Fatalf("空查询应返回全部 4 条: %#v %v", hits, err)
+	}
+	wantOrder := []string{subagent.RemoteMemoryID, syncMem.RemoteMemoryID, panel.RemoteMemoryID, goTest.RemoteMemoryID}
+	for i, wantID := range wantOrder {
+		if hits[i].ID != wantID || hits[i].Score != 0 {
+			t.Fatalf("空查询第 %d 条 = %#v, want id=%q score=0", i, hits[i], wantID)
+		}
+	}
+	if punct, err := f.docs.Search(f.ctx, f.project, nmem.SearchQuery{Query: "---"}); err != nil || len(punct) != 4 || punct[0].Score != 0 {
+		t.Fatalf("分词为空的查询应与空查询一致: %#v %v", punct, err)
 	}
 }
