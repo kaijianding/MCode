@@ -1182,12 +1182,14 @@ func renderCommandPalette(c *ui.Context, s *chatState) {
 							current := paletteCachedVisibleItems(s, p, k.Text())
 							if k.Key == ui.KeyUp {
 								p.move(-1, len(current))
-								s.invalidate()
+								// 选中项移动不是数据变化，不能递增 invalidateGen，否则候选缓存重算。
+								s.uiServices().Invalidate()
 								return true
 							}
 							if k.Key == ui.KeyDown {
 								p.move(1, len(current))
-								s.invalidate()
+								// 选中项移动不是数据变化，不能递增 invalidateGen，否则候选缓存重算。
+								s.uiServices().Invalidate()
 								return true
 							}
 							if k.Key == ui.KeyEnter {

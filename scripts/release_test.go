@@ -49,7 +49,7 @@ func releaseRepo(t *testing.T) (string, string) {
 	if err := os.WriteFile(filepath.Join(clone, "scripts", "release.sh"), script, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	checkStub := "#!/usr/bin/env bash\nexit \"${MCODE_RELEASE_TEST_CHECK_EXIT:-0}\"\n"
+	checkStub := "#!/usr/bin/env bash\necho release-check-marker >&2\nexit \"${MCODE_RELEASE_TEST_CHECK_EXIT:-0}\"\n"
 	if err := os.WriteFile(filepath.Join(clone, "scripts", "check.sh"), []byte(checkStub), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +79,18 @@ func runReleaseWithEnv(t *testing.T, dir string, extra []string, args ...string)
 	}
 	cmd := exec.Command("bash", append([]string{filepath.Join(dir, "scripts", "release.sh")}, args...)...)
 	cmd.Dir = dir
+	extraKeys := make(map[string]struct{}, len(extra))
+	for _, entry := range extra {
+		if k, _, ok := strings.Cut(entry, "="); ok {
+			extraKeys[k] = struct{}{}
+		}
+	}
 	for _, entry := range os.Environ() {
+		if k, _, ok := strings.Cut(entry, "="); ok {
+			if _, overridden := extraKeys[k]; overridden {
+				continue
+			}
+		}
 		if !strings.HasPrefix(entry, "MCODE_RELEASE_NOTES_CMD=") && !strings.HasPrefix(entry, "MCODE_RELEASE_AGENT=") && !strings.HasPrefix(entry, "MCODE_RELEASE_MODEL=") && !strings.HasPrefix(entry, "MCODE_RELEASE_TEST_CHECK_EXIT=") {
 			cmd.Env = append(cmd.Env, entry)
 		}
@@ -500,32 +511,49 @@ func TestReleaseRunsFullCheck(t *testing.T) {
 	t.Run("检查通过", func(t *testing.T) {
 		t.Parallel()
 		dir, _ := releaseRepo(t)
+		tmpDir := t.TempDir()
+		logPath := filepath.Join(tmpDir, "mcode-release-check.log")
 		notes := filepath.Join(t.TempDir(), "notes.md")
 		if err := os.WriteFile(notes, []byte("- 校验说明\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		out, err := runRelease(t, dir, "--dry-run", "--notes", notes)
+		out, err := runReleaseWithEnv(t, dir, []string{"MCODE_RELEASE_NOTES_CMD=false", "TMPDIR=" + tmpDir}, "--dry-run", "--notes", notes)
 		if err != nil {
 			t.Fatalf("试运行失败: %v\n%s", err, out)
 		}
 		if !strings.Contains(out, "==> 发版前全量检查") {
 			t.Fatalf("输出缺少全量检查提示: %s", out)
 		}
+		if _, err := os.Stat(logPath); !os.IsNotExist(err) {
+			t.Fatalf("检查通过不应保留日志文件 %s: %v", logPath, err)
+		}
 	})
 	t.Run("检查失败", func(t *testing.T) {
 		t.Parallel()
 		dir, remote := releaseRepo(t)
+		tmpDir := t.TempDir()
+		logPath := filepath.Join(tmpDir, "mcode-release-check.log")
 		notes := filepath.Join(t.TempDir(), "notes.md")
 		if err := os.WriteFile(notes, []byte("- 校验说明\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		before := releaseGit(t, dir, "rev-parse", "HEAD")
-		out, err := runReleaseWithEnv(t, dir, []string{"MCODE_RELEASE_NOTES_CMD=false", "MCODE_RELEASE_TEST_CHECK_EXIT=1"}, "--notes", notes)
+		out, err := runReleaseWithEnv(t, dir, []string{"MCODE_RELEASE_NOTES_CMD=false", "MCODE_RELEASE_TEST_CHECK_EXIT=1", "TMPDIR=" + tmpDir}, "--notes", notes)
 		if err == nil {
 			t.Fatalf("检查失败时应退出非 0: %s", out)
 		}
 		if !strings.Contains(out, "全量检查未通过") {
 			t.Fatalf("输出缺少失败提示: %s", out)
+		}
+		if !strings.Contains(out, "完整日志:") || !strings.Contains(out, logPath) {
+			t.Fatalf("输出缺少完整日志路径 %s: %s", logPath, out)
+		}
+		logData, err := os.ReadFile(logPath)
+		if err != nil {
+			t.Fatalf("读取检查失败日志失败: %v", err)
+		}
+		if !strings.Contains(string(logData), "release-check-marker") {
+			t.Fatalf("检查失败日志缺少标记内容: %s", logData)
 		}
 		if tags := releaseGit(t, dir, "tag", "-l"); tags != "" {
 			t.Fatalf("检查失败不应创建本地标签: %s", tags)

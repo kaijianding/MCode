@@ -48,14 +48,24 @@ func TestUIReview20PaletteFilterCache(t *testing.T) {
 	state := newChatState(fake)
 	t.Cleanup(state.close)
 
-	openPalette(state)
-	paletteVisibleBuildCount.Store(0)
-
 	tt := ui.NewTester(func(c *ui.Context) {
 		state.init(c)
 		state.applyWorkspaceUpdates()
 		renderCommandPalette(c, state)
 	}, 1000, 700)
+
+	tt.Frame()
+	waitFor(t, tt, func() bool {
+		state.mu.Lock()
+		defer state.mu.Unlock()
+		return len(state.projects) > 0 &&
+			state.catalogAppliedSeq > 0 &&
+			state.selectedThreadID != "" &&
+			state.timelineLoadingThread == ""
+	})
+
+	openPalette(state)
+	paletteVisibleBuildCount.Store(0)
 
 	for i := 0; i < 5; i++ {
 		tt.Frame()
