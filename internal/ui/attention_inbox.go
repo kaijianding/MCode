@@ -23,7 +23,7 @@ const (
 )
 
 // attentionInboxRefreshInterval 是订阅回调触发的刷新节流间隔：事件密集时每秒最多重新拉取一次。
-const attentionInboxRefreshInterval = time.Second
+var attentionInboxRefreshInterval = time.Second
 
 // attentionInboxPopoverMaxHeight 是浮层内列表的最大高度，超出后在浮层内滚动。
 const attentionInboxPopoverMaxHeight float32 = 360
@@ -149,14 +149,20 @@ func (s *chatState) refreshAttentionInbox() {
 
 // refreshAttentionInboxFromWatch 是订阅回调的刷新入口：事件在加载途中到达时记一次待刷新，
 // 避免节流或加载把变更丢掉。
-func (s *chatState) refreshAttentionInboxFromWatch() {
-	s.loadAttentionInbox(true)
+func (s *chatState) refreshAttentionInboxFromWatch(refreshInterval time.Duration) {
+	s.loadAttentionInboxWithInterval(true, refreshInterval)
 }
 
 // loadAttentionInbox 异步拉取未处理数量与列表，并通知界面重绘。
 // 刷新按 attentionInboxRefreshInterval 节流：节流窗口内到达的请求记为待刷新，
 // 窗口结束后由定时器补拉一次；queued 为 false 的渲染路径调用不会排队。
 func (s *chatState) loadAttentionInbox(queued bool) {
+	s.loadAttentionInboxWithInterval(queued, attentionInboxRefreshInterval)
+}
+
+// loadAttentionInboxWithInterval 使用调用前读取的节流间隔快照执行拉取，
+// 避免后台 goroutine 或定时器与测试清理并发读写包级变量。
+func (s *chatState) loadAttentionInboxWithInterval(queued bool, refreshInterval time.Duration) {
 	client, ok := s.attentionClient()
 	if !ok {
 		return
@@ -175,7 +181,7 @@ func (s *chatState) loadAttentionInbox(queued bool) {
 		return
 	}
 	if !st.fetchedAt.IsZero() {
-		if wait := attentionInboxRefreshInterval - time.Since(st.fetchedAt); wait > 0 {
+		if wait := refreshInterval - time.Since(st.fetchedAt); wait > 0 {
 			if queued {
 				st.pending = true
 				if st.retry == nil {
@@ -186,7 +192,7 @@ func (s *chatState) loadAttentionInbox(queued bool) {
 						st.pending = false
 						st.mu.Unlock()
 						if pending {
-							s.loadAttentionInbox(true)
+							s.loadAttentionInboxWithInterval(true, refreshInterval)
 						}
 					})
 				}
@@ -227,7 +233,7 @@ func (s *chatState) loadAttentionInbox(queued bool) {
 		s.invalidate()
 		if pending {
 			// 加载期间又来了变更：补拉一次，仍受节流窗口约束。
-			s.loadAttentionInbox(true)
+			s.loadAttentionInboxWithInterval(true, refreshInterval)
 		}
 	}()
 }
@@ -271,8 +277,9 @@ func (s *chatState) ensureAttentionWatch() {
 		old()
 	}
 
+	refreshInterval := attentionInboxRefreshInterval
 	stop := client.WatchAttention(func() {
-		s.refreshAttentionInboxFromWatch()
+		s.refreshAttentionInboxFromWatch(refreshInterval)
 	})
 
 	s.mu.Lock()
@@ -360,6 +367,7 @@ func (s *chatState) resolveAttentionItem(id string) {
 	st.mu.Unlock()
 	s.invalidate()
 
+	refreshInterval := attentionInboxRefreshInterval
 	go func() {
 		defer func() {
 			st.mu.Lock()
@@ -382,7 +390,7 @@ func (s *chatState) resolveAttentionItem(id string) {
 		st.mu.Lock()
 		st.fetchedAt = time.Time{}
 		st.mu.Unlock()
-		s.loadAttentionInbox(true)
+		s.loadAttentionInboxWithInterval(true, refreshInterval)
 	}()
 }
 

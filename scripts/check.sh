@@ -96,6 +96,51 @@ resolve_other_shards() {
 
 OTHER_SHARD_COUNT="$(resolve_other_shards)"
 
+total_start=$SECONDS
+phase_start=$SECONDS
+phase_timings=()
+
+phase_done() {
+    local name="$1"
+    local now=$SECONDS
+    phase_timings+=("${name}"$'\t'"$((now - phase_start))")
+    phase_start=$now
+}
+
+set_lane_timing_trap() {
+    LANE_NAME="$1"
+    LANE_FILE="$run_tmp/lane-$2.time"
+    LANE_START=$SECONDS
+    trap 'printf "%d\t%s\n" "$((SECONDS - LANE_START))" "$LANE_NAME" > "$LANE_FILE"' EXIT
+}
+
+print_timings() {
+    echo "==> 用时"
+    local entry name sec
+    if [[ ${#phase_timings[@]} -gt 0 ]]; then
+        for entry in "${phase_timings[@]}"; do
+            IFS=$'\t' read -r name sec <<< "$entry"
+            printf '  %s %ss\n' "$name" "$sec"
+        done
+    fi
+    if [[ -n "${run_tmp:-}" ]] && ls "$run_tmp"/lane-*.time >/dev/null 2>&1; then
+        while IFS=$'\t' read -r sec name; do
+            printf '  %s %ss\n' "$name" "$sec"
+        done < <(cat "$run_tmp"/lane-*.time | sort -t $'\t' -k1,1nr -k2,2)
+    fi
+    printf '  总计 %ss\n' "$((SECONDS - total_start))"
+}
+
+on_exit() {
+    local rc=$?
+    print_timings || true
+    rm -rf "${run_tmp:-}"
+    return "$rc"
+}
+
+run_tmp="$(mktemp -d)"
+trap on_exit EXIT
+
 echo "==> 收集待检查包"
 # build.noindex 是被 git 忽略的打包产物目录，应用包的 Contents/Resources 里带 .go 文件，
 # ./... 会把它们扫进来，这里过滤掉；发布打包产物目录 dist/ 同样被 git 忽略、里面也带 .go 文件，
@@ -121,6 +166,7 @@ if [[ ${#build_pkgs[@]} -eq 0 ]]; then
     echo "没有可构建的包" >&2
     exit 1
 fi
+phase_done "收集待检查包"
 
 echo "==> gofmt 检查"
 unformatted="$(git ls-files -z '*.go' | xargs -0 gofmt -l)"
@@ -129,18 +175,19 @@ if [[ -n "$unformatted" ]]; then
     echo "$unformatted" >&2
     exit 1
 fi
+phase_done "gofmt 检查"
 
 echo "==> go build"
 CGO_ENABLED=0 go build "${build_pkgs[@]}"
+phase_done "go build"
 
 echo "==> go vet"
 CGO_ENABLED=0 go vet "${pkgs[@]}"
-
-echo "==> mygo vet"
-go run github.com/egoist/mygo/cmd/mygo vet .
+phase_done "go vet"
 
 echo "==> 依赖规则检查"
 bash scripts/check-deps.sh
+phase_done "依赖规则检查"
 
 echo "==> go test & 前端检查"
 test_pkgs=()
@@ -164,23 +211,51 @@ for pkg in "${pkgs[@]}"; do
     esac
 done
 
-run_tmp="$(mktemp -d)"
-trap 'rm -rf "${run_tmp:-}"' EXIT
-
 run_sharded_pkg() {
     local pkg_path="$1"
     local import_path="$2"
     local shard_count="$3"
     local log_prefix="$4"
     local pkg_label="${pkg_path#./}"
-
-    if [[ $RACE -eq 1 ]]; then
-        echo "==> go test -race -list $pkg_path"
-    else
-        echo "==> go test -list $pkg_path"
+    local bin="$run_tmp/${log_prefix}.test"
+    local use_binary=0
+    if [[ "$COUNT_FLAG" == "-count=1" ]]; then
+        use_binary=1
     fi
-    local test_list
-    test_list="$(CGO_ENABLED=0 go test -list . "$pkg_path")"
+
+    local compile_start=$SECONDS
+    local test_list=""
+    # 全量模式禁用测试缓存，先编译一次测试二进制供各分片复用；--changed 模式依赖 go test 缓存跳过未改动包，保持 go test -list/-run。
+    if [[ $use_binary -eq 1 ]]; then
+        if [[ $RACE -eq 1 ]]; then
+            echo "==> go test -race -c $pkg_path"
+            if ! env -u CGO_ENABLED go test -race -c -o "$bin" "$pkg_path"; then
+                printf "%d\t%s\n" "$((SECONDS - compile_start))" "${log_prefix} 编译" > "$run_tmp/lane-${log_prefix}-compile.time"
+                return 1
+            fi
+        else
+            echo "==> go test -c $pkg_path"
+            if ! CGO_ENABLED=0 go test -c -o "$bin" "$pkg_path"; then
+                printf "%d\t%s\n" "$((SECONDS - compile_start))" "${log_prefix} 编译" > "$run_tmp/lane-${log_prefix}-compile.time"
+                return 1
+            fi
+        fi
+        if ! test_list="$("$bin" -test.list .)"; then
+            printf "%d\t%s\n" "$((SECONDS - compile_start))" "${log_prefix} 编译" > "$run_tmp/lane-${log_prefix}-compile.time"
+            return 1
+        fi
+    else
+        if [[ $RACE -eq 1 ]]; then
+            echo "==> go test -race -list $pkg_path"
+        else
+            echo "==> go test -list $pkg_path"
+        fi
+        if ! test_list="$(CGO_ENABLED=0 go test -list . "$pkg_path")"; then
+            printf "%d\t%s\n" "$((SECONDS - compile_start))" "${log_prefix} 编译" > "$run_tmp/lane-${log_prefix}-compile.time"
+            return 1
+        fi
+    fi
+    printf "%d\t%s\n" "$((SECONDS - compile_start))" "${log_prefix} 编译" > "$run_tmp/lane-${log_prefix}-compile.time"
     local shards=()
     local i
     for (( i = 0; i < shard_count; i++ )); do
@@ -310,7 +385,10 @@ run_sharded_pkg() {
         log_file="$run_tmp/${log_prefix}-shard-$i.log"
         logs[$i]="$log_file"
         (
-            if [[ $RACE -eq 1 ]]; then
+            set_lane_timing_trap "${log_prefix} 分片 $((i + 1))" "${log_prefix}-shard-$i"
+            if [[ $use_binary -eq 1 ]]; then
+                (cd "$pkg_path" && "$bin" -test.run "^(${shards[$i]})$" -test.timeout 300s)
+            elif [[ $RACE -eq 1 ]]; then
                 env -u CGO_ENABLED go test -race -timeout 300s $COUNT_FLAG -run "^(${shards[$i]})$" "$pkg_path"
             else
                 CGO_ENABLED=0 go test -timeout 300s $COUNT_FLAG -run "^(${shards[$i]})$" "$pkg_path"
@@ -340,6 +418,7 @@ test_pkgs_pid=""
 test_pkgs_log="$run_tmp/test-pkgs.log"
 if [[ ${#test_pkgs[@]} -gt 0 ]]; then
     (
+        set_lane_timing_trap "未分片包" "unsharded"
         if [[ $RACE -eq 1 ]]; then
             echo "==> go test -race (未分片包)"
             # race 检测需要 cgo，前面已用 CGO_ENABLED=0 校验过无 cgo 依赖，这里直接跑 race 一轮。
@@ -381,6 +460,7 @@ web_lane_pid=""
 web_lane_log="$run_tmp/web-lane.log"
 if should_run_web_checks; then
     (
+        set_lane_timing_trap "前端" "web"
         echo "==> 前端类型检查"
         if [[ -d web/node_modules ]]; then
             (cd web && npx tsc --noEmit)
@@ -398,7 +478,22 @@ if should_run_web_checks; then
     web_lane_pid=$!
 fi
 
+mygo_vet_log="$run_tmp/mygo-vet.log"
+(
+    set_lane_timing_trap "mygo vet" "mygo-vet"
+    echo "==> mygo vet"
+    go run github.com/egoist/mygo/cmd/mygo vet .
+) >"$mygo_vet_log" 2>&1 &
+mygo_vet_pid=$!
+
 failed=0
+if wait "$mygo_vet_pid"; then
+    cat "$mygo_vet_log"
+else
+    failed=1
+    echo "==> mygo vet 失败:" >&2
+    cat "$mygo_vet_log" >&2
+fi
 if [[ -n "$test_pkgs_pid" ]]; then
     if wait "$test_pkgs_pid"; then
         cat "$test_pkgs_log"

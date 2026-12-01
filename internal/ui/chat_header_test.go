@@ -340,7 +340,7 @@ func TestChatHeaderCopyTitle(t *testing.T) {
 func TestChatHeaderTitleContextMenuRename(t *testing.T) {
 	fake := NewFakeClient()
 	tt := ui.NewTester(Root(fake), 1000, 700)
-	waitFor(t, tt, func() bool { return tt.HasText("测试会话1") })
+	waitFor(t, tt, func() bool { return tt.HasText("会话标题拖动区") })
 
 	if err := tt.RightClick("会话标题拖动区"); err != nil {
 		t.Fatalf("right click title failed: %v", err)

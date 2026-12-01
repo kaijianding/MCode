@@ -522,6 +522,11 @@ func TestAttentionInboxStewardEntry(t *testing.T) {
 
 // 场景 8：标记已处理失败时条目放回原位、计数加回，浮层顶部给一句提示。
 func TestAttentionInboxResolveFailureRollsBack(t *testing.T) {
+	// 避免渲染触发的节流刷新在断言前清掉失败提示。
+	oldRefreshInterval := attentionInboxRefreshInterval
+	attentionInboxRefreshInterval = time.Hour
+	t.Cleanup(func() { attentionInboxRefreshInterval = oldRefreshInterval })
+
 	fake := newAttentionFakeClient(
 		attentionItem("a1", "thread_failed", "thread", "t1", "会话1出错", time.Minute),
 		attentionItem("a2", "thread_failed", "thread", "t1", "会话1再次出错", 2*time.Minute),
