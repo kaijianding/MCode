@@ -22,7 +22,7 @@ import (
 func TestChatHeaderRenameOnBlur(t *testing.T) {
 	fake := NewFakeClient()
 	tt := ui.NewTester(Root(fake), 1000, 700)
-	waitFor(t, tt, func() bool { return tt.HasText("测试会话1") })
+	waitChatReady(t, tt)
 	startHeaderTitleEdit(t, tt)
 	tt.Type("失焦标题")
 	if err := tt.Click("显示/隐藏侧边栏 " + shortcutDisplay("⌘B")); err != nil {
@@ -39,7 +39,7 @@ func TestChatHeaderRenameOnThreadSwitch(t *testing.T) {
 	fake.threads["p1"] = append(fake.threads["p1"], Thread{ID: "t2", ProjectID: "p1", Title: "第二个会话"})
 	s, root := buildRoot(fake)
 	tt := ui.NewTester(root, 1000, 700)
-	waitFor(t, tt, func() bool { return tt.HasText("测试会话1") })
+	waitChatReady(t, tt)
 	startHeaderTitleEdit(t, tt)
 	tt.Type("切换前的标题")
 	s.selectThread("t2")
@@ -127,7 +127,7 @@ func (failedHeaderClient) GitCommit(context.Context, string, string) error {
 func TestChatHeaderRenameFailureRollsBack(t *testing.T) {
 	s, root := buildRoot(failedHeaderClient{NewFakeClient()})
 	tt := ui.NewTester(root, 1000, 700)
-	waitFor(t, tt, func() bool { return tt.HasText("测试会话1") })
+	waitChatReady(t, tt)
 	startHeaderTitleEdit(t, tt)
 	tt.Type("失败的标题")
 	tt.Key(0, ui.KeyEnter)
@@ -208,7 +208,7 @@ func startHeaderTitleEditOf(t *testing.T, tt *ui.Tester, title string) {
 func TestChatHeaderRenameOnEnter(t *testing.T) {
 	fake := NewFakeClient()
 	tt := ui.NewTester(Root(fake), 1000, 700)
-	waitFor(t, tt, func() bool { return tt.HasText("测试会话1") })
+	waitChatReady(t, tt)
 
 	startHeaderTitleEdit(t, tt)
 	tt.Type("新标题")
@@ -228,7 +228,7 @@ func TestChatHeaderRenameOnEnter(t *testing.T) {
 func TestChatHeaderRenameEscapeCancels(t *testing.T) {
 	fake := NewFakeClient()
 	tt := ui.NewTester(Root(fake), 1000, 700)
-	waitFor(t, tt, func() bool { return tt.HasText("测试会话1") })
+	waitChatReady(t, tt)
 
 	startHeaderTitleEdit(t, tt)
 	tt.Type("不会提交")
@@ -305,7 +305,7 @@ func TestChatHeaderCopyTitle(t *testing.T) {
 	s, root := buildRoot(fake)
 	t.Cleanup(s.close)
 	tt := ui.NewTester(root, 1000, 700)
-	waitFor(t, tt, func() bool { return tt.HasText("测试会话1") })
+	waitChatReady(t, tt)
 
 	// 首帧之后标题栏还会异步补入 Git、用量、Swarm 等控件，布局未稳定就点击会按上一帧的坐标点空。
 	// 等标题拖动区的位置连续几帧不变再点（整包运行时其它用例的残留异步会放大这种抖动）。
@@ -760,7 +760,7 @@ func TestChatHeaderOmitsSessionTokenTotal(t *testing.T) {
 	fake := NewFakeClient()
 	fake.SetThreadUsage("t1", ThreadUsage{Total: TokenUsage{Input: 3700, Output: 956, Cached: 8400}})
 	tt := ui.NewTester(Root(fake), 1000, 700)
-	waitFor(t, tt, func() bool { return tt.HasText("测试会话1") })
+	waitChatReady(t, tt)
 	tt.Frame()
 	if tt.HasText("本会话 共") {
 		t.Fatalf("标题栏不应再显示会话总 token: %q", tt.Texts())

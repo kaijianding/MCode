@@ -372,7 +372,7 @@ func TestComposer_StopKeepsContinueThroughRunningUpdates(t *testing.T) {
 	s, view := buildRoot(fake)
 	t.Cleanup(s.close)
 	tt := ui.NewTester(view, 1000, 700)
-	waitFor(t, tt, func() bool { return tt.HasText("测试会话1") })
+	waitChatReady(t, tt)
 	fake.TriggerRunningUpdate("t1", true)
 	waitFor(t, tt, func() bool { return tt.HasText("停止") })
 	tt.Key(ui.Cmd, ui.KeyPeriod)
@@ -427,7 +427,7 @@ func TestComposer_ContinueFailureCanRetry(t *testing.T) {
 	s, view := buildRoot(fake)
 	t.Cleanup(s.close)
 	tt := ui.NewTester(view, 1000, 700)
-	waitFor(t, tt, func() bool { return tt.HasText("测试会话1") })
+	waitChatReady(t, tt)
 	s.mu.Lock()
 	s.interrupted["t1"] = true
 	s.mu.Unlock()
@@ -540,9 +540,7 @@ func TestComposer_IdleReturnSends(t *testing.T) {
 	fake := NewFakeClient()
 	tt := ui.NewTester(Root(fake), 1000, 700)
 
-	waitFor(t, tt, func() bool {
-		return tt.HasText("测试会话1")
-	})
+	waitChatReady(t, tt)
 
 	tt.Type("hello world")
 	tt.Key(0, ui.KeyEnter)
@@ -564,9 +562,7 @@ func TestComposer_RunningCmdReturnEnqueues(t *testing.T) {
 		setChatSettings(s, &SettingsState{cfg: cfg})
 	}), 1000, 700)
 
-	waitFor(t, tt, func() bool {
-		return tt.HasText("测试会话1")
-	})
+	waitChatReady(t, tt)
 
 	fake.TriggerRunningUpdate("t1", true)
 	// 运行中的提示已并入占位符：卡片顶部不再有独立的运行提示行。
@@ -647,9 +643,7 @@ func TestComposer_RunningStopKeyPeriod(t *testing.T) {
 	fake := NewFakeClient()
 	tt := ui.NewTester(Root(fake), 1000, 700)
 
-	waitFor(t, tt, func() bool {
-		return tt.HasText("测试会话1")
-	})
+	waitChatReady(t, tt)
 
 	fake.TriggerRunningUpdate("t1", true)
 	waitFor(t, tt, func() bool {
@@ -670,9 +664,7 @@ func TestComposer_InterruptedContinue(t *testing.T) {
 	fake := NewFakeClient()
 	tt := ui.NewTester(Root(fake), 1000, 700)
 
-	waitFor(t, tt, func() bool {
-		return tt.HasText("测试会话1")
-	})
+	waitChatReady(t, tt)
 
 	fake.TriggerRunningUpdate("t1", true)
 	waitFor(t, tt, func() bool {
@@ -719,9 +711,7 @@ func TestComposer_QueueBubbleActions(t *testing.T) {
 	fake := NewFakeClient()
 	tt := ui.NewTester(Root(fake), 1000, 700)
 
-	waitFor(t, tt, func() bool {
-		return tt.HasText("测试会话1")
-	})
+	waitChatReady(t, tt)
 
 	fake.setQueue("t1", []QueuedFollowUp{
 		{ID: "q1", Text: "follow up bubble", AttachmentCount: 2},
@@ -954,9 +944,7 @@ func TestComposer_SwarmBusyKeepsRunningState(t *testing.T) {
 	var state *chatState
 	tt := ui.NewTester(Root(fake, func(s *chatState) { state = s }), 1000, 700)
 
-	waitFor(t, tt, func() bool {
-		return tt.HasText("测试会话1")
-	})
+	waitChatReady(t, tt)
 	// 空闲时主按钮是「发送」。
 	waitFor(t, tt, func() bool {
 		_, ok := tt.Find("发送")

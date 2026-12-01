@@ -78,9 +78,7 @@ func TestRootSendKeyEnterSends(t *testing.T) {
 	}), 1000, 700)
 	clearSendKeyTestState(t, state)
 
-	waitFor(t, tt, func() bool {
-		return tt.HasText("测试会话1")
-	})
+	waitChatReady(t, tt)
 	fake.ResetCalls()
 
 	tt.Type("hello enter key")
@@ -112,9 +110,7 @@ func TestRootSendKeyShiftEnterSends(t *testing.T) {
 	}), 1000, 700)
 	clearSendKeyTestState(t, state)
 
-	waitFor(t, tt, func() bool {
-		return tt.HasText("测试会话1")
-	})
+	waitChatReady(t, tt)
 	fake.ResetCalls()
 
 	tt.Type("hello shift enter")

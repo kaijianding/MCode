@@ -20,7 +20,7 @@ func TestComposerRunningStewardDoesNotShowStop(t *testing.T) {
 			s, view := buildRoot(fake, WithInitialThread("t1"))
 			t.Cleanup(s.close)
 			tt := ui.NewTester(view, 1000, 700)
-			waitFor(t, tt, func() bool { return tt.HasText("测试会话1") })
+			waitChatReady(t, tt)
 			fake.TriggerRunningUpdate("t1", true)
 			waitFor(t, tt, func() bool {
 				s.mu.Lock()

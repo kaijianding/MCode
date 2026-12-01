@@ -80,7 +80,7 @@ func TestChatHeaderClickRenameAndCancel(t *testing.T) {
 	fake := NewFakeClient()
 	s, root := buildRoot(fake)
 	tt := ui.NewTester(root, 1000, 700)
-	waitFor(t, tt, func() bool { return tt.HasText("测试会话1") })
+	waitChatReady(t, tt)
 
 	area, ok := tt.Find("会话标题拖动区")
 	if !ok {
@@ -154,7 +154,7 @@ func TestChatHeaderThreadsLongTitle(t *testing.T) {
 	fake.threads["p1"] = append(fake.threads["p1"], Thread{ID: "t2", ProjectID: "p1", Title: title})
 	s, root := buildRoot(fake)
 	tt := ui.NewTester(root, 1200, 700)
-	waitFor(t, tt, func() bool { return tt.HasText("测试会话1") })
+	waitChatReady(t, tt)
 	s.toggleSidebar()
 	waitFor(t, tt, func() bool { _, ok := tt.Find("会话列表"); return ok })
 	if err := tt.Click("会话列表"); err != nil {

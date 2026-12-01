@@ -99,7 +99,7 @@ func openFileManagerForTest(t *testing.T) (*FakeClient, *chatState, *ui.Tester) 
 	})
 	s, root := buildRoot(fake)
 	tt := ui.NewTester(root, 1200, 700)
-	waitFor(t, tt, func() bool { return tt.HasText("测试会话1") })
+	waitChatReady(t, tt)
 	waitForThreadReady(t, tt, s)
 
 	tt.Key(ui.Cmd|ui.Shift, ui.KeyF)

@@ -114,9 +114,7 @@ func TestComposerModel_ShowCurrentModelName(t *testing.T) {
 
 	tt := ui.NewTester(Root(fake), 1000, 700)
 
-	waitFor(t, tt, func() bool {
-		return tt.HasText("测试会话1")
-	})
+	waitChatReady(t, tt)
 
 	// 验证显示当前模型名 "Claude 3.7 Sonnet"
 	waitFor(t, tt, func() bool {
@@ -163,9 +161,7 @@ func TestComposerModel_SwitchToOtherAgent(t *testing.T) {
 
 	tt := ui.NewTester(Root(fake), 1000, 700)
 
-	waitFor(t, tt, func() bool {
-		return tt.HasText("测试会话1")
-	})
+	waitChatReady(t, tt)
 
 	// 未指定模型时显示解析出的第一个模型名
 	waitFor(t, tt, func() bool {
@@ -255,9 +251,7 @@ func TestComposerModel_HasMessagesCannotSwitchAgent(t *testing.T) {
 
 	tt := ui.NewTester(Root(fake), 1000, 700)
 
-	waitFor(t, tt, func() bool {
-		return tt.HasText("测试会话1")
-	})
+	waitChatReady(t, tt)
 	waitFor(t, tt, func() bool {
 		return tt.HasText("你好已开始")
 	})
@@ -657,9 +651,7 @@ func TestComposerModel_ResetToDefault(t *testing.T) {
 	fake.SetProjectsAndThreads([]Project{{ID: "p1", Name: "mcode-test", Path: "/path/to/test"}}, map[string][]Thread{"p1": {th}})
 
 	tt := ui.NewTester(Root(fake), 1000, 700)
-	waitFor(t, tt, func() bool {
-		return tt.HasText("测试会话1")
-	})
+	waitChatReady(t, tt)
 
 	// 胶囊只显示模型短名，推理强度改由信号格呈现，不再拼在文字里。
 	waitFor(t, tt, func() bool {
@@ -720,9 +712,7 @@ func TestComposerModel_SwarmSideTabs(t *testing.T) {
 	fake.SetProjectsAndThreads([]Project{{ID: "p1", Name: "mcode-test", Path: "/path/to/test"}}, map[string][]Thread{"p1": {th}})
 
 	tt := ui.NewTester(Root(fake), 1000, 700)
-	waitFor(t, tt, func() bool {
-		return tt.HasText("测试会话1")
-	})
+	waitChatReady(t, tt)
 
 	// 点击胶囊展开 Popover
 	if err := tt.Click("选择模型"); err != nil {
@@ -766,9 +756,7 @@ func TestComposerModel_EffortsEmpty(t *testing.T) {
 	fake.SetProjectsAndThreads([]Project{{ID: "p1", Name: "mcode-test", Path: "/path/to/test"}}, map[string][]Thread{"p1": {th}})
 
 	tt := ui.NewTester(Root(fake), 1000, 700)
-	waitFor(t, tt, func() bool {
-		return tt.HasText("测试会话1")
-	})
+	waitChatReady(t, tt)
 
 	if err := tt.Click("选择模型"); err != nil {
 		t.Fatalf("click model trigger failed: %v", err)

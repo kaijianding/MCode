@@ -38,7 +38,7 @@ func newMCPMenuTestRoot(t *testing.T, provider string) (*FakeClient, *chatState,
 	state, view := buildRoot(fake)
 	t.Cleanup(state.close)
 	tt := ui.NewTester(view, 1000, 700)
-	waitFor(t, tt, func() bool { return tt.HasText("测试会话1") })
+	waitChatReady(t, tt)
 	return fake, state, tt
 }
 

@@ -48,6 +48,12 @@ func waitForThreadReady(t *testing.T, tt *ui.Tester, s *chatState) {
 	waitFor(t, tt, func() bool { return threadReady(s) })
 }
 
+// waitChatReady 等默认会话被选中、聊天头部渲染出来；只等侧栏会话名会在选中前就开始操作。
+func waitChatReady(t *testing.T, tt *ui.Tester) {
+	t.Helper()
+	waitFor(t, tt, func() bool { return tt.HasText("测试会话1") && tt.HasText("会话标题拖动区") })
+}
+
 // 场景 1：初始渲染能看到会话标题
 func TestRootInitialRenderTitle(t *testing.T) {
 	fake := NewFakeClient()
@@ -65,9 +71,7 @@ func TestRootCreateThread(t *testing.T) {
 	var state *chatState
 	tt := ui.NewTester(Root(fake, func(s *chatState) { state = s }), 1000, 700)
 
-	waitFor(t, tt, func() bool {
-		return tt.HasText("测试会话1")
-	})
+	waitChatReady(t, tt)
 
 	tt.Key(ui.Cmd, ui.KeyB)
 	tt.Advance(400 * time.Millisecond)
@@ -105,9 +109,7 @@ func TestRootSendOnEnter(t *testing.T) {
 	fake := NewFakeClient()
 	tt := ui.NewTester(Root(fake), 1000, 700)
 
-	waitFor(t, tt, func() bool {
-		return tt.HasText("测试会话1")
-	})
+	waitChatReady(t, tt)
 
 	tt.Type("hello from mcode")
 	tt.Key(0, ui.KeyEnter)
@@ -122,9 +124,7 @@ func TestRootComposeEnterDoesNotSend(t *testing.T) {
 	fake := NewFakeClient()
 	tt := ui.NewTester(Root(fake), 1000, 700)
 
-	waitFor(t, tt, func() bool {
-		return tt.HasText("测试会话1")
-	})
+	waitChatReady(t, tt)
 
 	fake.ResetCalls()
 
@@ -143,9 +143,7 @@ func TestRootApprovalRespond(t *testing.T) {
 	fake := NewFakeClient()
 	tt := ui.NewTester(Root(fake), 1000, 700)
 
-	waitFor(t, tt, func() bool {
-		return tt.HasText("测试会话1")
-	})
+	waitChatReady(t, tt)
 
 	appr := Approval{
 		ThreadID:  "t1",
@@ -177,9 +175,7 @@ func TestRootOnUpdateAssistantMessage(t *testing.T) {
 	fake := NewFakeClient()
 	tt := ui.NewTester(Root(fake), 1000, 700)
 
-	waitFor(t, tt, func() bool {
-		return tt.HasText("测试会话1")
-	})
+	waitChatReady(t, tt)
 
 	replyText := "这是助手的新回复消息"
 	update := ThreadUpdate{
@@ -207,9 +203,7 @@ func TestRootStreamingChineseRevealsPartially(t *testing.T) {
 	fake := NewFakeClient()
 	tt := ui.NewTester(Root(fake), 1000, 700)
 
-	waitFor(t, tt, func() bool {
-		return tt.HasText("测试会话1")
-	})
+	waitChatReady(t, tt)
 
 	chineseText := "秋天是一个收获的季节田野里金黄的稻谷随风起伏"
 	update := ThreadUpdate{
@@ -284,9 +278,7 @@ func TestRootStopButton(t *testing.T) {
 	fake := NewFakeClient()
 	tt := ui.NewTester(Root(fake), 1000, 700)
 
-	waitFor(t, tt, func() bool {
-		return tt.HasText("测试会话1")
-	})
+	waitChatReady(t, tt)
 
 	// 用 onUpdate 推送 IsRunning 为 true 的会话
 	updateRunning := ThreadUpdate{
@@ -626,7 +618,7 @@ func TestRootSidebarSlideAnimation(t *testing.T) {
 	t.Cleanup(state.close)
 	tt := ui.NewTester(view, 1000, 700)
 
-	waitFor(t, tt, func() bool { return tt.HasText("测试会话1") })
+	waitChatReady(t, tt)
 	if _, ok := tt.Find("新建会话 ⌘N"); ok {
 		t.Fatalf("初始（侧栏展开）不应显示新建会话按钮")
 	}
@@ -701,7 +693,7 @@ func TestRootSidebarSlideKeepsMainFullHeight(t *testing.T) {
 	t.Cleanup(state.close)
 	tt := ui.NewTester(view, 1000, 700)
 
-	waitFor(t, tt, func() bool { return tt.HasText("测试会话1") })
+	waitChatReady(t, tt)
 
 	assertMainFullHeight := func(phase string) {
 		t.Helper()

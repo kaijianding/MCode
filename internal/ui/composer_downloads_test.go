@@ -166,7 +166,7 @@ func TestComposerDownloadFlyout(t *testing.T) {
 	s, view := buildRoot(newStewardFakeClient("other"), WithInitialThread("t1"))
 	t.Cleanup(s.close)
 	host := ui.NewTester(func(c *ui.Context) { entry.services = c.Services(); view(c) }, 1000, 700)
-	waitFor(t, host, func() bool { return host.HasText("测试会话1") })
+	waitChatReady(t, host)
 	if err := host.Click("添加附件"); err != nil {
 		t.Fatal(err)
 	}

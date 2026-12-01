@@ -32,7 +32,7 @@ func TestModelPickerPersonaButton(t *testing.T) {
 		s, root := buildRoot(fake)
 		t.Cleanup(s.close)
 		tt := ui.NewTester(root, 1000, 700)
-		waitFor(t, tt, func() bool { return tt.HasText("测试会话1") })
+		waitChatReady(t, tt)
 		s.selectThread("t1")
 
 		waitFor(t, tt, func() bool {

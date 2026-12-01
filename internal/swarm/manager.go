@@ -1467,6 +1467,13 @@ func (m *Manager) getBaseCommit(ctx context.Context, dir, leadPrefix string, che
 	if !checkpointOnly && m.commitLandingEnabled(ctx, dir) {
 		return m.opts.Git.RevParse(ctx, dir, "HEAD")
 	}
+	// 工作区干净时 checkpoint 树等于 HEAD 树，直接返回 HEAD 省掉十来个 git 子进程。
+	// shortcut: assume-unchanged/skip-worktree 隐藏的工作区改动 status 看不到，不会进基线；有人遇到再改为对这类仓库始终走 checkpoint
+	if entries, err := m.opts.Git.ReadOnlyStatus(ctx, dir); err == nil && len(entries) == 0 {
+		if head, err := m.opts.Git.RevParse(ctx, dir, "HEAD"); err == nil && head != "" {
+			return head, nil
+		}
+	}
 	ref := fmt.Sprintf("refs/mcode/swarm-base/%s", leadPrefix)
 	c, err := m.opts.Git.CheckpointNormalized(ctx, dir, ref, "mcode swarm base checkpoint")
 	if err != nil {

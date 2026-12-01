@@ -159,7 +159,7 @@ func testDockMessages() []Message {
 func TestComposerHeroToDockSlidesDown(t *testing.T) {
 	var s *chatState
 	tt := ui.NewTester(Root(NewFakeClient(), func(cs *chatState) { s = cs }), 1000, 700)
-	waitFor(t, tt, func() bool { return s != nil && tt.HasText("测试会话1") })
+	waitChatReady(t, tt)
 	if err := tt.Click("测试会话1"); err != nil {
 		t.Fatalf("打开空会话失败: %v", err)
 	}

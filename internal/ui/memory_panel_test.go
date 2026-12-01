@@ -593,7 +593,7 @@ func TestMemoryHeaderEntryLabelLocalBackend(t *testing.T) {
 	t.Cleanup(s.close)
 
 	tt := ui.NewTester(view, 1200, 700)
-	waitFor(t, tt, func() bool { return tt.HasText("测试会话1") })
+	waitChatReady(t, tt)
 	if err := tt.Click("更多工具"); err != nil {
 		t.Fatal(err)
 	}

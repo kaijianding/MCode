@@ -25,7 +25,7 @@ func newReviewTester(t *testing.T, client Client) (*chatState, *ui.Tester, *diff
 	s, view := buildRoot(client)
 	t.Cleanup(s.close)
 	tt := ui.NewTester(view, 1200, 750)
-	waitFor(t, tt, func() bool { return tt.HasText("测试会话1") })
+	waitChatReady(t, tt)
 	tt.Key(ui.Cmd, ui.KeyD)
 	tt.Advance(DurSheet + 50*time.Millisecond)
 	dp := getDiffPanelState(s)

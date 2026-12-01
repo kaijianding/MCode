@@ -317,7 +317,7 @@ func TestPaletteAvailableInSettings(t *testing.T) {
 	tt := ui.NewTester(Root(fake, WithSettings(settingsTestDir(t), nil), func(s *chatState) {
 		state = s
 	}), 1000, 700)
-	waitFor(t, tt, func() bool { return tt.HasText("测试会话1") })
+	waitChatReady(t, tt)
 	st := getChatSettings(state)
 	if st == nil {
 		t.Fatal("settings state missing")

@@ -11,7 +11,7 @@ func TestSettingsWindowKeepsChatActions(t *testing.T) {
 	state, view := buildRoot(NewFakeClient(), WithSettings(settingsTestDir(t), nil))
 	t.Cleanup(state.close)
 	tt := ui.NewTester(view, 1000, 700)
-	waitFor(t, tt, func() bool { return tt.HasText("测试会话1") })
+	waitChatReady(t, tt)
 
 	st := getChatSettings(state)
 	st.Open()

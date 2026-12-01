@@ -153,7 +153,7 @@ func TestPopoverAnchorToggle_HeaderMoreMenu(t *testing.T) {
 	fake := NewFakeClient()
 	s, root := buildRoot(fake)
 	tt := ui.NewTester(root, 1200, 700)
-	waitFor(t, tt, func() bool { return tt.HasText("测试会话1") })
+	waitChatReady(t, tt)
 	waitFor(t, tt, func() bool {
 		_, ok := tt.Find("更多工具")
 		return ok

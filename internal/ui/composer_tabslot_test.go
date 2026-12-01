@@ -19,9 +19,7 @@ func TestComposerTabSlot_FollowUpQueue(t *testing.T) {
 	t.Cleanup(s.close)
 	tt := ui.NewTester(view, 1000, 700)
 
-	waitFor(t, tt, func() bool {
-		return tt.HasText("测试会话1")
-	})
+	waitChatReady(t, tt)
 
 	fake.setQueue("t1", []QueuedFollowUp{
 		{ID: "q1", Text: "第一条排队跟进"},

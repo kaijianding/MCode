@@ -18,7 +18,7 @@ func setupTerminalFindTester(t *testing.T) (*ui.Tester, *chatState, *terminalSta
 	t.Cleanup(state.close)
 
 	tt := ui.NewTester(view, 1200, 800)
-	waitFor(t, tt, func() bool { return tt.HasText("测试会话1") })
+	waitChatReady(t, tt)
 	return tt, state, getTerminalState(state)
 }
 

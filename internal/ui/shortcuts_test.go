@@ -202,7 +202,7 @@ func TestRootRunScriptLoadsCurrentThreadScripts(t *testing.T) {
 	state, root := buildRoot(fake)
 	t.Cleanup(func() { closeTerminals(state) })
 	tt := ui.NewTester(root, 1000, 700)
-	waitFor(t, tt, func() bool { return tt.HasText("测试会话1") })
+	waitChatReady(t, tt)
 	var command string
 	sendTerminal = func(_ *terminal.Terminal, data []byte) { command = string(data) }
 	tt.Key(ui.Cmd|ui.Alt, ui.KeyR)

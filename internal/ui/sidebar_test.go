@@ -96,9 +96,7 @@ func TestSidebarToggleCollapse(t *testing.T) {
 	state, view := buildRoot(fake)
 	tt := ui.NewTester(view, 1000, 700)
 
-	waitFor(t, tt, func() bool {
-		return tt.HasText("测试会话1")
-	})
+	waitChatReady(t, tt)
 
 	// 初始状态侧边栏未折叠
 	if state.sidebarCollapsed {

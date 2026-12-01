@@ -16,7 +16,7 @@ func TestComposer_EditingCmdReturnSavesWhileRunning(t *testing.T) {
 	s, view := buildRoot(fake)
 	t.Cleanup(s.close)
 	tt := ui.NewTester(view, 1000, 700)
-	waitFor(t, tt, func() bool { return tt.HasText("测试会话1") })
+	waitChatReady(t, tt)
 	fake.TriggerRunningUpdate("t1", true)
 	fake.setQueue("t1", []QueuedFollowUp{{ID: "q", Text: "queued"}})
 	s.beginEditQueued("q")

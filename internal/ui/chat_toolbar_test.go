@@ -15,7 +15,7 @@ func TestChatToolbarNewThreadButton(t *testing.T) {
 	fake := NewFakeClient()
 	var state *chatState
 	tt := ui.NewTester(Root(fake, func(s *chatState) { state = s }), 1000, 700)
-	waitFor(t, tt, func() bool { return tt.HasText("测试会话1") })
+	waitChatReady(t, tt)
 
 	newLabel := "新建会话 " + shortcutDisplay("⌘N")
 	if _, ok := tt.Find(newLabel); ok {
@@ -49,7 +49,7 @@ func TestChatToolbarThreadsPopover(t *testing.T) {
 	fake.threads["p1"] = append(fake.threads["p1"], Thread{ID: "t2", ProjectID: "p1", Title: "第二个会话"})
 	s, root := buildRoot(fake)
 	tt := ui.NewTester(root, 1000, 700)
-	waitFor(t, tt, func() bool { return tt.HasText("测试会话1") })
+	waitChatReady(t, tt)
 
 	// 侧栏展开时不渲染会话列表按钮
 	if _, ok := tt.Find("会话列表"); ok {
@@ -98,7 +98,7 @@ func TestChatThreadsPopoverSearch(t *testing.T) {
 	)
 	s, root := buildRoot(fake)
 	tt := ui.NewTester(root, 1000, 700)
-	waitFor(t, tt, func() bool { return tt.HasText("测试会话1") })
+	waitChatReady(t, tt)
 
 	s.toggleSidebar()
 	waitFor(t, tt, func() bool {
@@ -157,7 +157,7 @@ func TestChatToolbarAuxGroupButtons(t *testing.T) {
 	s, root := buildRoot(fake)
 	t.Cleanup(func() { closeTerminals(s) })
 	tt := ui.NewTester(root, 1200, 700)
-	waitFor(t, tt, func() bool { return tt.HasText("测试会话1") })
+	waitChatReady(t, tt)
 
 	// 项目文档：点击按钮打开，关闭直接调用头部动作，避免再次点击命中按钮提示层
 	if err := tt.Click("更多工具"); err != nil {

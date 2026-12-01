@@ -404,7 +404,7 @@ func TestComposerPlanBarAboveCard(t *testing.T) {
 	s, view := buildRoot(NewFakeClient())
 	t.Cleanup(s.close)
 	tt := ui.NewTester(view, 1000, 700)
-	waitFor(t, tt, func() bool { return tt.HasText("测试会话1") })
+	waitChatReady(t, tt)
 
 	s.mu.Lock()
 	s.selectedThreadID = "t1"

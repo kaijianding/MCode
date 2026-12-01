@@ -158,9 +158,7 @@ func TestQueueSteerHiddenForAttachmentItem(t *testing.T) {
 	fake := NewFakeClient()
 	tt := ui.NewTester(Root(fake), 1000, 700)
 
-	waitFor(t, tt, func() bool {
-		return tt.HasText("测试会话1")
-	})
+	waitChatReady(t, tt)
 
 	fake.TriggerRunningUpdate("t1", true)
 	fake.setQueue("t1", []QueuedFollowUp{

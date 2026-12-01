@@ -142,7 +142,7 @@ func TestMotionTimelineReducedDock(t *testing.T) {
 	var s *chatState
 	tester := ui.NewTesterWith(Root(NewFakeClient(), func(cs *chatState) { s = cs }), 1000, 700,
 		ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
-	waitFor(t, tester, func() bool { return s != nil && tester.HasText("测试会话1") })
+	waitChatReady(t, tester)
 	if err := tester.Click("测试会话1"); err != nil {
 		t.Fatalf("打开会话失败：%v", err)
 	}

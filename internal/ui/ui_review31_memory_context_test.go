@@ -64,7 +64,7 @@ func TestUIReview31_CreateDialogErrorsInsideCard(t *testing.T) {
 		t.Cleanup(s.close)
 
 		tt := ui.NewTester(view, 1000, 700)
-		waitFor(t, tt, func() bool { return tt.HasText("测试会话1") })
+		waitChatReady(t, tt)
 
 		tt.Key(ui.Cmd|ui.Shift, ui.KeyK)
 		waitFor(t, tt, func() bool {

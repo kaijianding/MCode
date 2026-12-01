@@ -385,7 +385,7 @@ func TestContextPanel_UIIntegration(t *testing.T) {
 	t.Cleanup(s.close)
 	tt := ui.NewTester(view, 1000, 700)
 
-	waitFor(t, tt, func() bool { return tt.HasText("测试会话1") })
+	waitChatReady(t, tt)
 	if _, ok := tt.Find("context-modal-card"); ok {
 		t.Fatal("context panel should be initially closed")
 	}
@@ -415,7 +415,7 @@ func TestContextPanel_ConflictBannerAndEditor(t *testing.T) {
 	t.Cleanup(s.close)
 	cp := getContextPanelState(s)
 	tt := ui.NewTester(view, 1400, 900)
-	waitFor(t, tt, func() bool { return tt.HasText("测试会话1") })
+	waitChatReady(t, tt)
 	tt.Key(ui.Cmd|ui.Shift, ui.KeyK)
 	waitFor(t, tt, func() bool { return tt.HasText("Notes") })
 	if err := tt.Click("Notes"); err != nil {
@@ -828,7 +828,7 @@ func TestContextModalSidebarNav(t *testing.T) {
 	t.Cleanup(s.close)
 	tt := ui.NewTester(view, 1200, 800)
 
-	waitFor(t, tt, func() bool { return tt.HasText("测试会话1") })
+	waitChatReady(t, tt)
 	tt.Key(ui.Cmd|ui.Shift, ui.KeyK)
 	waitFor(t, tt, func() bool {
 		_, open := tt.Find("context-modal-card")

@@ -53,7 +53,7 @@ func TestComposerRunningChangesCapsule(t *testing.T) {
 	s, view := buildRoot(fake)
 	t.Cleanup(s.close)
 	tt := ui.NewTester(view, 1000, 700)
-	waitFor(t, tt, func() bool { return tt.HasText("测试会话1") })
+	waitChatReady(t, tt)
 
 	dir := t.TempDir()
 	aPath := filepath.Join(dir, "a.go")
@@ -145,7 +145,7 @@ func TestComposerCapsulesShareOneRow(t *testing.T) {
 	s, view := buildRoot(fake)
 	t.Cleanup(s.close)
 	tt := ui.NewTester(view, 1000, 700)
-	waitFor(t, tt, func() bool { return tt.HasText("测试会话1") })
+	waitChatReady(t, tt)
 	waitForThreadReady(t, tt, s)
 
 	msgs := []Message{
@@ -195,7 +195,7 @@ func TestComposerCapsuleRowHiddenWhenEmpty(t *testing.T) {
 	s, view := buildRoot(fake)
 	t.Cleanup(s.close)
 	tt := ui.NewTester(view, 1000, 700)
-	waitFor(t, tt, func() bool { return tt.HasText("测试会话1") })
+	waitChatReady(t, tt)
 
 	s.mu.Lock()
 	s.selectedThreadID = "t1"
@@ -282,7 +282,7 @@ func TestComposerBackgroundTasksCapsuleOpensPanel(t *testing.T) {
 	s, view := buildRoot(fake)
 	t.Cleanup(s.close)
 	tt := ui.NewTester(view, 1000, 700)
-	waitFor(t, tt, func() bool { return tt.HasText("测试会话1") })
+	waitChatReady(t, tt)
 
 	s.mu.Lock()
 	s.selectedThreadID = "t1"
