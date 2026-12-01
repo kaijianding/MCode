@@ -50,4 +50,26 @@ func TestRenderHotPathAllocs(t *testing.T) {
 			t.Fatal("effectiveShortcutBindings 中缺少 new-thread")
 		}
 	})
+
+	t.Run("themeColor", func(t *testing.T) {
+		resetRuntimeTheme(t)
+		setAppReduceMotion(t, false)
+		var (
+			reduced = true
+			allocs  float64
+		)
+		ui.NewTester(func(c *ui.Context) {
+			reduced = reduceMotion(c)
+			_ = ThemeSurfaceCanvas(c)
+			allocs = testing.AllocsPerRun(100, func() {
+				_ = ThemeSurfaceCanvas(c)
+			})
+		}, 100, 100)
+		if reduced {
+			t.Fatal("reduceMotion 应关闭")
+		}
+		if allocs != 0 {
+			t.Fatalf("themeColor 每次调用分配 %.1f 次，期望 0 次", allocs)
+		}
+	})
 }

@@ -374,7 +374,8 @@ func paletteOf(c *ui.Context) themePalette {
 
 // 动画状态由窗口根节点持有，窗口关闭时随节点释放，不共享多窗口的过渡进度。
 // 调用点直接传入完整常量 key，避免每帧拼接 "app-theme/"+key 产生堆分配。
-func themeColor(c *ui.Context, key string, target ui.Color) ui.Color {
+// 参数用 any 是为了让调用点的常量在编译期装箱，避免每帧分配。
+func themeColor(c *ui.Context, key any, target ui.Color) ui.Color {
 	if c == nil || reduceMotion(c) {
 		return target
 	}
