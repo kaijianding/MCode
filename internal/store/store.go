@@ -841,14 +841,91 @@ func OpenWithOptions(path string, opts OpenOptions) (opened *Store, err error) {
 	return finalizeOpen(ctx, retryDB, filePath, backupPath, syncCheck, memory, primary, opts.SkipQuickCheck, hostLock)
 }
 
+type testDBTemplate struct {
+	main []byte
+	wal  []byte
+	shm  []byte
+}
+
+// 进程内只建一次已迁移空库模板，避免每个测试重复执行完整建表和迁移。
+var loadTestDBTemplate = sync.OnceValues(func() (testDBTemplate, error) {
+	tmpDir, err := os.MkdirTemp("", "mcode-store-template-*")
+	if err != nil {
+		return testDBTemplate{}, fmt.Errorf("create template dir: %w", err)
+	}
+	defer os.RemoveAll(tmpDir)
+
+	tmpPath := filepath.Join(tmpDir, "template.db")
+	s, err := OpenWithOptions(tmpPath, OpenOptions{
+		SkipQuickCheck: true,
+		FastSync:       true,
+	})
+	if err != nil {
+		return testDBTemplate{}, fmt.Errorf("open template db: %w", err)
+	}
+	if err := s.Close(); err != nil {
+		return testDBTemplate{}, fmt.Errorf("close template db: %w", err)
+	}
+
+	mainBytes, err := os.ReadFile(tmpPath)
+	if err != nil {
+		return testDBTemplate{}, fmt.Errorf("read template db: %w", err)
+	}
+	walBytes, err := os.ReadFile(tmpPath + "-wal")
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return testDBTemplate{}, fmt.Errorf("read template wal: %w", err)
+	}
+	shmBytes, err := os.ReadFile(tmpPath + "-shm")
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return testDBTemplate{}, fmt.Errorf("read template shm: %w", err)
+	}
+	return testDBTemplate{
+		main: mainBytes,
+		wal:  walBytes,
+		shm:  shmBytes,
+	}, nil
+})
+
+// OpenTestPath 以测试加速选项打开指定路径数据库；目标不存在时先复制已迁移空库模板以跳过建表开销，
+// 已存在时不覆盖，保留原数据供持久化重开验证。
+func OpenTestPath(path string) (*Store, error) {
+	cleanPath := strings.TrimPrefix(path, "file:")
+	filePath := physicalDBPath(cleanPath)
+	if !isMemoryDB(path, path) && filePath != "." {
+		_, err := os.Stat(filePath)
+		if errors.Is(err, os.ErrNotExist) {
+			tpl, tplErr := loadTestDBTemplate()
+			if tplErr != nil {
+				return nil, tplErr
+			}
+			if err := os.WriteFile(filePath, tpl.main, 0o600); err != nil {
+				return nil, fmt.Errorf("write test db template: %w", err)
+			}
+			if tpl.wal != nil {
+				if err := os.WriteFile(filePath+"-wal", tpl.wal, 0o600); err != nil {
+					return nil, fmt.Errorf("write test db wal template: %w", err)
+				}
+			}
+			if tpl.shm != nil {
+				if err := os.WriteFile(filePath+"-shm", tpl.shm, 0o600); err != nil {
+					return nil, fmt.Errorf("write test db shm template: %w", err)
+				}
+			}
+		} else if err != nil {
+			return nil, err
+		}
+	}
+	return OpenWithOptions(path, OpenOptions{
+		SkipQuickCheck: true,
+		FastSync:       true,
+	})
+}
+
 // OpenForTest 在临时目录中以测试加速选项（跳过 quick_check 并关闭同步落盘）打开数据库，
 // 并自动注册测试结束时的 Close 清理。
 func OpenForTest(t testing.TB) *Store {
 	t.Helper()
-	s, err := OpenWithOptions(filepath.Join(t.TempDir(), "test.db"), OpenOptions{
-		SkipQuickCheck: true,
-		FastSync:       true,
-	})
+	s, err := OpenTestPath(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatalf("OpenForTest: %v", err)
 	}

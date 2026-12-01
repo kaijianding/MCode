@@ -33,7 +33,7 @@ func TestFrontdeskHandoffSection(t *testing.T) {
 	if err := config.Save(dir, cfg); err != nil {
 		t.Fatal(err)
 	}
-	db, err := store.Open(filepath.Join(dir, "mcode.db"))
+	db, err := store.OpenTestPath(filepath.Join(dir, "mcode.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

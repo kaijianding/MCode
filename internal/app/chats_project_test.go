@@ -63,7 +63,7 @@ func TestChatsProjectOpenCreatesAndCachesID(t *testing.T) {
 func TestChatsProjectEnsureBuiltinIdempotent(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
-	db, err := store.Open(filepath.Join(dir, "test.db"))
+	db, err := store.OpenTestPath(filepath.Join(dir, "test.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +104,7 @@ func TestChatsProjectEnsureBuiltinIdempotent(t *testing.T) {
 func TestChatsProjectStewardBuiltinUnchanged(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
-	db, err := store.Open(filepath.Join(dir, "test.db"))
+	db, err := store.OpenTestPath(filepath.Join(dir, "test.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

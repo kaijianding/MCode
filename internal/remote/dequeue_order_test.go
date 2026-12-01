@@ -73,7 +73,7 @@ func probeDequeueCommit(t *testing.T, b *MemoryBackend, s *store.Store, threadID
 func newDequeueOrderBackend(t *testing.T, h *controlledTestHarness) (*MemoryBackend, *store.Store, string) {
 	t.Helper()
 	dir := t.TempDir()
-	s, err := store.Open(filepath.Join(dir, "dequeue_order.db"))
+	s, err := store.OpenTestPath(filepath.Join(dir, "dequeue_order.db"))
 	if err != nil {
 		t.Fatalf("打开 store 失败: %v", err)
 	}

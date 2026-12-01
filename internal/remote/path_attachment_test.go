@@ -253,7 +253,7 @@ func TestPathAttachment_QueueDequeueAndRestartRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	s, err := store.Open(dbPath)
+	s, err := store.OpenTestPath(dbPath)
 	if err != nil {
 		t.Fatalf("open store failed: %v", err)
 	}
@@ -421,7 +421,7 @@ func TestPathAttachment_ThreadsMediaRead(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	s, err := store.Open(dbPath)
+	s, err := store.OpenTestPath(dbPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -536,7 +536,7 @@ func TestPathAttachment_BranchThreadDoesNotCopy(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	s, err := store.Open(dbPath)
+	s, err := store.OpenTestPath(dbPath)
 	if err != nil {
 		t.Fatal(err)
 	}

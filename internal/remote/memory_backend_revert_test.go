@@ -38,7 +38,7 @@ func newRevertTestEnv(t *testing.T) (*MemoryBackend, *store.Store, *git.Runner, 
 	hub := NewStreamHub(StreamHubOptions{Interval: time.Hour})
 	t.Cleanup(hub.Close)
 
-	st, err := store.Open(filepath.Join(t.TempDir(), "revert.db"))
+	st, err := store.OpenTestPath(filepath.Join(t.TempDir(), "revert.db"))
 	if err != nil {
 		t.Fatalf("store.Open: %v", err)
 	}

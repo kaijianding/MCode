@@ -39,7 +39,7 @@ func (s *bootReconcileSessions) ListRequests(ctx context.Context, threadID strin
 // openBootTestAttention 用临时库构造真实的待处理事件服务。
 func openBootTestAttention(t *testing.T) *attention.Service {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "attention-boot.db"))
+	st, err := store.OpenTestPath(filepath.Join(t.TempDir(), "attention-boot.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}

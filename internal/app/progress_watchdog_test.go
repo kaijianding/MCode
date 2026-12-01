@@ -37,7 +37,7 @@ func newProgressTestWiring(t *testing.T, sessions sessionProgressSource) *attent
 // newProgressTestWiringWithDataDir 额外指定数据目录，供需要现读配置的巡检测试用。
 func newProgressTestWiringWithDataDir(t *testing.T, sessions sessionProgressSource, dataDir string) *attentionWiring {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "progress.db"))
+	st, err := store.OpenTestPath(filepath.Join(t.TempDir(), "progress.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}

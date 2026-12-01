@@ -239,7 +239,7 @@ func TestThreadTitle_PersistenceAcrossReload(t *testing.T) {
 	dbDir := t.TempDir()
 	dbPath := filepath.Join(dbDir, "mcode.db")
 
-	s1, err := store.Open(dbPath)
+	s1, err := store.OpenTestPath(dbPath)
 	if err != nil {
 		t.Fatalf("open store 1: %v", err)
 	}
@@ -315,7 +315,7 @@ func TestThreadTitle_PersistenceAcrossReload(t *testing.T) {
 	_ = s1.Close()
 
 	// 重新打开数据库和新 Backend，模拟服务重启
-	s2, err := store.Open(dbPath)
+	s2, err := store.OpenTestPath(dbPath)
 	if err != nil {
 		t.Fatalf("open store 2: %v", err)
 	}

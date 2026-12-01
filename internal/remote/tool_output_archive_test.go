@@ -82,7 +82,7 @@ func TestToolOutputArchive(t *testing.T) {
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				dir := t.TempDir()
-				s, err := store.Open(filepath.Join(dir, "mcode.db"))
+				s, err := store.OpenTestPath(filepath.Join(dir, "mcode.db"))
 				if err != nil {
 					t.Fatal(err)
 				}

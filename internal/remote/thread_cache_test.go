@@ -16,7 +16,7 @@ import (
 // 再次读取时按需从 store 完整回载。
 func TestThreadCache_EvictColdArchivedThreads(t *testing.T) {
 	ctx := context.Background()
-	s, err := store.Open(filepath.Join(t.TempDir(), "thread-cache.db"))
+	s, err := store.OpenTestPath(filepath.Join(t.TempDir(), "thread-cache.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -97,7 +97,7 @@ func TestThreadCache_EvictColdArchivedThreads(t *testing.T) {
 
 func TestSessionStatusKeepsMessagesEvicted(t *testing.T) {
 	ctx := context.Background()
-	s, err := store.Open(filepath.Join(t.TempDir(), "status.db"))
+	s, err := store.OpenTestPath(filepath.Join(t.TempDir(), "status.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,7 +150,7 @@ func TestSessionStatusKeepsMessagesEvicted(t *testing.T) {
 func setupThreadCacheTestBackend(t *testing.T, count int, clockStart time.Time) (*MemoryBackend, *StreamHub, *time.Time) {
 	t.Helper()
 	ctx := context.Background()
-	s, err := store.Open(filepath.Join(t.TempDir(), "thread-cache.db"))
+	s, err := store.OpenTestPath(filepath.Join(t.TempDir(), "thread-cache.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}

@@ -13,7 +13,7 @@ import (
 // 快速模式写入会话摘要与 store，并作为 Turn.FastMode/SpeedTier 下发给 harness；重载后仍可恢复。
 func TestSetThreadFastMode_AppliedToTurnAndPersist(t *testing.T) {
 	ctx := context.Background()
-	s, err := store.Open(filepath.Join(t.TempDir(), "fastmode.db"))
+	s, err := store.OpenTestPath(filepath.Join(t.TempDir(), "fastmode.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

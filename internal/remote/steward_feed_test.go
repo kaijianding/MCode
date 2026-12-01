@@ -20,7 +20,7 @@ func (d *testStewardDesk) Enqueue(_, messageID, text string, _ []string) {
 
 func TestStewardFeed(t *testing.T) {
 	ctx := context.Background()
-	db, err := store.Open(filepath.Join(t.TempDir(), "mcode.db"))
+	db, err := store.OpenTestPath(filepath.Join(t.TempDir(), "mcode.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +107,7 @@ func TestStewardFeed(t *testing.T) {
 
 func TestResetStewardFeedThreadArchivesHistory(t *testing.T) {
 	ctx := context.Background()
-	db, err := store.Open(filepath.Join(t.TempDir(), "mcode.db"))
+	db, err := store.OpenTestPath(filepath.Join(t.TempDir(), "mcode.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -151,7 +151,7 @@ func TestResetStewardFeedThreadArchivesHistory(t *testing.T) {
 
 func TestStewardConcurrentMarkRead(t *testing.T) {
 	ctx := context.Background()
-	db, err := store.Open(filepath.Join(t.TempDir(), "mcode.db"))
+	db, err := store.OpenTestPath(filepath.Join(t.TempDir(), "mcode.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -204,7 +204,7 @@ func TestStewardConcurrentMarkRead(t *testing.T) {
 
 func TestStewardUnreadInterleaved(t *testing.T) {
 	ctx := context.Background()
-	db, err := store.Open(filepath.Join(t.TempDir(), "mcode.db"))
+	db, err := store.OpenTestPath(filepath.Join(t.TempDir(), "mcode.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

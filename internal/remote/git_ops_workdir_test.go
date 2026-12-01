@@ -42,7 +42,7 @@ func setupGitWorkDirBackend(t *testing.T) (*MemoryBackend, *store.Store, string,
 	runGit("commit", "-m", "initial commit")
 	runGit("checkout", "-b", "main-test")
 
-	s, err := store.Open(filepath.Join(t.TempDir(), "workdir.db"))
+	s, err := store.OpenTestPath(filepath.Join(t.TempDir(), "workdir.db"))
 	if err != nil {
 		t.Fatalf("store.Open: %v", err)
 	}

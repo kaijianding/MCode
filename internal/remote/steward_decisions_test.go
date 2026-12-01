@@ -120,7 +120,7 @@ func TestStewardDecisionAnswer(t *testing.T) {
 
 func TestStewardDecisionsListRPC(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(filepath.Join(t.TempDir(), "decisions.db"))
+	st, err := store.OpenTestPath(filepath.Join(t.TempDir(), "decisions.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

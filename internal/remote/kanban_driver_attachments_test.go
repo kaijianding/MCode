@@ -17,7 +17,7 @@ func TestStartSessionAttachments(t *testing.T) {
 	for _, mode := range []string{"新附件", "源消息", "重复开工", "并发开工", "源文件丢失", "源消息丢失"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx := context.Background()
-			db, err := store.Open(filepath.Join(t.TempDir(), "attachments.db"))
+			db, err := store.OpenTestPath(filepath.Join(t.TempDir(), "attachments.db"))
 			if err != nil {
 				t.Fatal(err)
 			}

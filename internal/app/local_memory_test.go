@@ -54,7 +54,7 @@ func TestLocalMemoryWriteError(t *testing.T) {
 }
 
 func TestLocalMemoryCommit(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "memory.db"))
+	st, err := store.OpenTestPath(filepath.Join(t.TempDir(), "memory.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

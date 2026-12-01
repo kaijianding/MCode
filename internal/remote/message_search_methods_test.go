@@ -23,7 +23,7 @@ const (
 func searchTestRig(t *testing.T) (*Dispatcher, *recordingConn) {
 	t.Helper()
 	ctx := context.Background()
-	s, err := store.Open(filepath.Join(t.TempDir(), "search.db"))
+	s, err := store.OpenTestPath(filepath.Join(t.TempDir(), "search.db"))
 	if err != nil {
 		t.Fatalf("Open 失败: %v", err)
 	}

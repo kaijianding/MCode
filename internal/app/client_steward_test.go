@@ -34,7 +34,7 @@ func TestClientOpenStewardThreadEnsures(t *testing.T) {
 	if err := config.Save(dir, cfg); err != nil {
 		t.Fatal(err)
 	}
-	db, err := store.Open(filepath.Join(dir, "test.db"))
+	db, err := store.OpenTestPath(filepath.Join(dir, "test.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +107,7 @@ func TestClientResetStewardThreadCreatesNewThread(t *testing.T) {
 	if err := config.Save(dir, cfg); err != nil {
 		t.Fatal(err)
 	}
-	db, err := store.Open(filepath.Join(dir, "test.db"))
+	db, err := store.OpenTestPath(filepath.Join(dir, "test.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -165,7 +165,7 @@ func TestClientStewardIdentity(t *testing.T) {
 func TestClientStewardOpenDecisionCount(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
-	db, err := store.Open(filepath.Join(dir, "test.db"))
+	db, err := store.OpenTestPath(filepath.Join(dir, "test.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

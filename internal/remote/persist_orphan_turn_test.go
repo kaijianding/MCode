@@ -18,7 +18,7 @@ func TestAttachStoreFinalizesOrphanRunningTurn(t *testing.T) {
 	ctx := context.Background()
 	dbPath := filepath.Join(t.TempDir(), "mcode.db")
 
-	s1, err := store.Open(dbPath)
+	s1, err := store.OpenTestPath(dbPath)
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -43,7 +43,7 @@ func TestAttachStoreFinalizesOrphanRunningTurn(t *testing.T) {
 		t.Fatalf("close store: %v", err)
 	}
 
-	s2, err := store.Open(dbPath)
+	s2, err := store.OpenTestPath(dbPath)
 	if err != nil {
 		t.Fatalf("reopen store: %v", err)
 	}
@@ -121,7 +121,7 @@ func seedOrphanDB(t *testing.T, dbPath, turnID, turnStatus string, tools []store
 	ctx := context.Background()
 	now := time.Now().UTC()
 
-	s, err := store.Open(dbPath)
+	s, err := store.OpenTestPath(dbPath)
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -163,7 +163,7 @@ func seedOrphanDB(t *testing.T, dbPath, turnID, turnStatus string, tools []store
 func attachOrphanBackend(t *testing.T, dbPath string) (*store.Store, *MemoryBackend) {
 	t.Helper()
 	ctx := context.Background()
-	s, err := store.Open(dbPath)
+	s, err := store.OpenTestPath(dbPath)
 	if err != nil {
 		t.Fatalf("reopen store: %v", err)
 	}

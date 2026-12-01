@@ -184,7 +184,7 @@ func TestSetThreadComposerPrefs_AppliedToTurn(t *testing.T) {
 
 func TestComposerPrefs_PersistReloadAndFailure(t *testing.T) {
 	ctx := context.Background()
-	s, err := store.Open(filepath.Join(t.TempDir(), "prefs.db"))
+	s, err := store.OpenTestPath(filepath.Join(t.TempDir(), "prefs.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -284,7 +284,7 @@ func TestComposerPrefs_BeesAppliedBeforeFirstTurn(t *testing.T) {
 // 新建会话传入的 Coder 映射须落盘，并在重载后用于首个 Bee。
 func TestCreateThread_BeesOptionsPersistAndApply(t *testing.T) {
 	ctx := context.Background()
-	s, err := store.Open(filepath.Join(t.TempDir(), "models.db"))
+	s, err := store.OpenTestPath(filepath.Join(t.TempDir(), "models.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

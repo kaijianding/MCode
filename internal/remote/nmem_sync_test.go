@@ -156,7 +156,7 @@ func (f *nmemFake) importCalls() []map[string]any {
 // projectPath 为项目目录（可能需要是 git 仓库），threadID 为已有会话 ID。
 func newNmemTestBackend(t *testing.T, projectPath string) (*MemoryBackend, *store.Store) {
 	t.Helper()
-	s, err := store.Open(filepath.Join(t.TempDir(), "nmem.db"))
+	s, err := store.OpenTestPath(filepath.Join(t.TempDir(), "nmem.db"))
 	if err != nil {
 		t.Fatalf("store.Open: %v", err)
 	}
@@ -192,7 +192,7 @@ func nmemStorePath(t *testing.T) string {
 // 测试可能自己先关一次库再重开，所以兜底关闭忽略重复关闭的错误。
 func openNmemStoreAt(t *testing.T, path string) *store.Store {
 	t.Helper()
-	s, err := store.Open(path)
+	s, err := store.OpenTestPath(path)
 	if err != nil {
 		t.Fatalf("store.Open: %v", err)
 	}

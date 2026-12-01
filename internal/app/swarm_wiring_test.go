@@ -850,7 +850,7 @@ func TestSwarmPromptDecoratorSkipsUnregisteredHelperThread(t *testing.T) {
 func TestSwarmStoreAdapterReopenAndProjectResolution(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "mcode.db")
-	s, err := store.Open(path)
+	s, err := store.OpenTestPath(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -868,7 +868,7 @@ func TestSwarmStoreAdapterReopenAndProjectResolution(t *testing.T) {
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	s, err = store.Open(path)
+	s, err = store.OpenTestPath(path)
 	if err != nil {
 		t.Fatal(err)
 	}

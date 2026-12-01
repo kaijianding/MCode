@@ -112,7 +112,7 @@ func TestChatsDayWorkDir(t *testing.T) {
 
 func TestChatsDayWorkDirFromStore(t *testing.T) {
 	ctx := context.Background()
-	s, err := store.Open(filepath.Join(t.TempDir(), "chats.db"))
+	s, err := store.OpenTestPath(filepath.Join(t.TempDir(), "chats.db"))
 	if err != nil {
 		t.Fatalf("store.Open: %v", err)
 	}
@@ -188,7 +188,7 @@ func TestChatsDayWorkDirFromStore(t *testing.T) {
 
 func TestListProjectsKind(t *testing.T) {
 	ctx := context.Background()
-	s, err := store.Open(filepath.Join(t.TempDir(), "projects_kind.db"))
+	s, err := store.OpenTestPath(filepath.Join(t.TempDir(), "projects_kind.db"))
 	if err != nil {
 		t.Fatalf("store.Open: %v", err)
 	}
@@ -242,7 +242,7 @@ func TestListProjectsKind(t *testing.T) {
 func TestMoveThreadToProject(t *testing.T) {
 	ctx := context.Background()
 	dbPath := filepath.Join(t.TempDir(), "move_to_project.db")
-	s, err := store.Open(dbPath)
+	s, err := store.OpenTestPath(dbPath)
 	if err != nil {
 		t.Fatalf("store.Open: %v", err)
 	}
@@ -370,7 +370,7 @@ func TestMoveThreadToProject(t *testing.T) {
 
 func TestMoveThreadToProjectRejects(t *testing.T) {
 	ctx := context.Background()
-	s, err := store.Open(filepath.Join(t.TempDir(), "move_rejects.db"))
+	s, err := store.OpenTestPath(filepath.Join(t.TempDir(), "move_rejects.db"))
 	if err != nil {
 		t.Fatalf("store.Open: %v", err)
 	}
@@ -459,7 +459,7 @@ func TestMoveThreadToProjectRejects(t *testing.T) {
 
 func TestMoveThreadToProjectWithChildren(t *testing.T) {
 	ctx := context.Background()
-	s, err := store.Open(filepath.Join(t.TempDir(), "move_with_children.db"))
+	s, err := store.OpenTestPath(filepath.Join(t.TempDir(), "move_with_children.db"))
 	if err != nil {
 		t.Fatalf("store.Open: %v", err)
 	}
@@ -600,7 +600,7 @@ func TestMoveThreadToProjectWithChildren(t *testing.T) {
 
 func TestMoveThreadKeepsDescendantWorkDir(t *testing.T) {
 	ctx := context.Background()
-	s, err := store.Open(filepath.Join(t.TempDir(), "move_keeps_descendant_workdir.db"))
+	s, err := store.OpenTestPath(filepath.Join(t.TempDir(), "move_keeps_descendant_workdir.db"))
 	if err != nil {
 		t.Fatalf("store.Open: %v", err)
 	}

@@ -351,7 +351,7 @@ func TestMemoryBackend_GetDiffOnlySessionTouchedFiles(t *testing.T) {
 	runGit("add", "base.txt")
 	runGit("commit", "-m", "initial commit")
 
-	st, err := store.Open(filepath.Join(t.TempDir(), "turns.db"))
+	st, err := store.OpenTestPath(filepath.Join(t.TempDir(), "turns.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -578,7 +578,7 @@ func TestMemoryBackend_GetDiffStatOnlyNumStatError(t *testing.T) {
 	runGit("add", "base.txt")
 	runGit("commit", "-m", "initial commit")
 
-	st, err := store.Open(filepath.Join(t.TempDir(), "turns.db"))
+	st, err := store.OpenTestPath(filepath.Join(t.TempDir(), "turns.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -666,7 +666,7 @@ func TestMemoryBackend_GetDiffSessionRangeIgnoresOutOfSessionEdits(t *testing.T)
 	runGit("add", "base.txt")
 	runGit("commit", "-m", "initial commit")
 
-	st, err := store.Open(filepath.Join(t.TempDir(), "turns.db"))
+	st, err := store.OpenTestPath(filepath.Join(t.TempDir(), "turns.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -762,7 +762,7 @@ func TestMemoryBackend_GetDiffFallsBackToTurnNumStat(t *testing.T) {
 	runGit("add", "base.txt")
 	runGit("commit", "-m", "initial commit")
 
-	st, err := store.Open(filepath.Join(t.TempDir(), "turns.db"))
+	st, err := store.OpenTestPath(filepath.Join(t.TempDir(), "turns.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -939,7 +939,7 @@ func TestMemoryBackend_GetDiffReusesTurnPaths(t *testing.T) {
 		t.Fatalf("write git wrapper: %v", err)
 	}
 
-	st, err := store.Open(filepath.Join(t.TempDir(), "turns.db"))
+	st, err := store.OpenTestPath(filepath.Join(t.TempDir(), "turns.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}

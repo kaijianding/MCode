@@ -14,7 +14,7 @@ import (
 
 func TestBeeWorkDirPersistsAcrossReload(t *testing.T) {
 	ctx := context.Background()
-	s, err := store.Open(filepath.Join(t.TempDir(), "bee.db"))
+	s, err := store.OpenTestPath(filepath.Join(t.TempDir(), "bee.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

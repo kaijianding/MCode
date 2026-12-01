@@ -19,7 +19,7 @@ import (
 
 func TestAttachStoreCleansEmptyProvisionalThreads(t *testing.T) {
 	ctx := context.Background()
-	s, err := store.Open(filepath.Join(t.TempDir(), "mcode.db"))
+	s, err := store.OpenTestPath(filepath.Join(t.TempDir(), "mcode.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +67,7 @@ func TestPersist_SimulateAndReload(t *testing.T) {
 	dbDir := t.TempDir()
 	dbPath := filepath.Join(dbDir, "mcode.db")
 
-	s1, err := store.Open(dbPath)
+	s1, err := store.OpenTestPath(dbPath)
 	if err != nil {
 		t.Fatalf("open store 1: %v", err)
 	}
@@ -119,7 +119,7 @@ func TestPersist_SimulateAndReload(t *testing.T) {
 	_ = s1.Close()
 
 	// 重新打开数据库与新 Backend
-	s2, err := store.Open(dbPath)
+	s2, err := store.OpenTestPath(dbPath)
 	if err != nil {
 		t.Fatalf("open store 2: %v", err)
 	}
@@ -180,7 +180,7 @@ func TestPersist_SessionResumeAndReload(t *testing.T) {
 	dbDir := t.TempDir()
 	dbPath := filepath.Join(dbDir, "mcode.db")
 
-	s1, err := store.Open(dbPath)
+	s1, err := store.OpenTestPath(dbPath)
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -224,7 +224,7 @@ func TestPersist_SessionResumeAndReload(t *testing.T) {
 	_ = s1.Close()
 
 	// 重启验证 sessionID
-	s2, err := store.Open(dbPath)
+	s2, err := store.OpenTestPath(dbPath)
 	if err != nil {
 		t.Fatalf("open store 2: %v", err)
 	}
@@ -260,7 +260,7 @@ func TestPersist_CreateThread(t *testing.T) {
 	dbDir := t.TempDir()
 	dbPath := filepath.Join(dbDir, "mcode.db")
 
-	s1, err := store.Open(dbPath)
+	s1, err := store.OpenTestPath(dbPath)
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -317,7 +317,7 @@ func TestPersist_CreateThread(t *testing.T) {
 	hub1.Close()
 	_ = s1.Close()
 
-	s2, err := store.Open(dbPath)
+	s2, err := store.OpenTestPath(dbPath)
 	if err != nil {
 		t.Fatalf("open store 2: %v", err)
 	}
@@ -349,7 +349,7 @@ func TestPersist_MultipleProjectsReload(t *testing.T) {
 	dir1 := t.TempDir()
 	dir2 := t.TempDir()
 
-	s1, err := store.Open(dbPath)
+	s1, err := store.OpenTestPath(dbPath)
 	if err != nil {
 		t.Fatalf("open store 1: %v", err)
 	}
@@ -384,7 +384,7 @@ func TestPersist_MultipleProjectsReload(t *testing.T) {
 	_ = s1.Close()
 
 	// 重新打开数据库与新 Backend
-	s2, err := store.Open(dbPath)
+	s2, err := store.OpenTestPath(dbPath)
 	if err != nil {
 		t.Fatalf("open store 2: %v", err)
 	}
@@ -436,7 +436,7 @@ func TestPersist_LazyLoadMessages(t *testing.T) {
 	dbDir := t.TempDir()
 	dbPath := filepath.Join(dbDir, "lazy_load.db")
 
-	s, err := store.Open(dbPath)
+	s, err := store.OpenTestPath(dbPath)
 	if err != nil {
 		t.Fatalf("open store failed: %v", err)
 	}
@@ -621,7 +621,7 @@ func seedPersistStore(t *testing.T, ctx context.Context, name string) (*store.St
 
 func seedPersistStorePath(t *testing.T, ctx context.Context, name, path string) (*store.Store, string) {
 	t.Helper()
-	s, err := store.Open(path)
+	s, err := store.OpenTestPath(path)
 	if err != nil {
 		t.Fatalf("open store failed: %v", err)
 	}

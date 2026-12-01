@@ -168,7 +168,7 @@ func TestReviewRevertRejectsBusyStaleAndTraversal(t *testing.T) {
 }
 
 func TestReviewRevertDoesNotRewriteHistory(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "history.db"))
+	st, err := store.OpenTestPath(filepath.Join(t.TempDir(), "history.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

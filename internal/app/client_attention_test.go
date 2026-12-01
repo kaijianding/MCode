@@ -33,7 +33,7 @@ func newAttentionTestClient(t *testing.T, stewardEnabled bool) *Client {
 		t.Fatalf("写入配置失败: %v", err)
 	}
 
-	st, err := store.Open(filepath.Join(t.TempDir(), "attention.db"))
+	st, err := store.OpenTestPath(filepath.Join(t.TempDir(), "attention.db"))
 	if err != nil {
 		t.Fatalf("Open 失败: %v", err)
 	}
@@ -137,7 +137,7 @@ func TestAttentionActionCount(t *testing.T) {
 		t.Fatalf("未注入服务时应返回 0, nil，实际为 %d, %v", count, err)
 	}
 
-	st, err := store.Open(filepath.Join(t.TempDir(), "attention.db"))
+	st, err := store.OpenTestPath(filepath.Join(t.TempDir(), "attention.db"))
 	if err != nil {
 		t.Fatalf("Open 失败: %v", err)
 	}

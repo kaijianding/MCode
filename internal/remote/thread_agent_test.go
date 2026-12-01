@@ -364,7 +364,7 @@ func TestThreadAgent_PersistAndReloadModelAndProvider(t *testing.T) {
 	dbDir := t.TempDir()
 	dbPath := filepath.Join(dbDir, "mcode_agent.db")
 
-	s1, err := store.Open(dbPath)
+	s1, err := store.OpenTestPath(dbPath)
 	if err != nil {
 		t.Fatalf("open store 1: %v", err)
 	}
@@ -404,7 +404,7 @@ func TestThreadAgent_PersistAndReloadModelAndProvider(t *testing.T) {
 	_ = s1.Close()
 
 	// 重新打开数据库并由 backend2 恢复
-	s2, err := store.Open(dbPath)
+	s2, err := store.OpenTestPath(dbPath)
 	if err != nil {
 		t.Fatalf("open store 2: %v", err)
 	}

@@ -29,7 +29,7 @@ func newAskTraceBackend(t *testing.T) (*MemoryBackend, string) {
 	t.Helper()
 	testenv.TempHome(t)
 	dbPath := filepath.Join(t.TempDir(), "pending_asks.db")
-	s, err := store.Open(dbPath)
+	s, err := store.OpenTestPath(dbPath)
 	if err != nil {
 		t.Fatalf("打开 store 失败: %v", err)
 	}

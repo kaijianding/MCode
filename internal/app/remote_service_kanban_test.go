@@ -111,7 +111,7 @@ func waitWSNotification(t *testing.T, ctx context.Context, conn *websocket.Conn,
 func TestRemoteServiceKanbanWired(t *testing.T) {
 	ctx := context.Background()
 	dataDir := t.TempDir()
-	db, err := store.Open(filepath.Join(dataDir, "mcode.db"))
+	db, err := store.OpenTestPath(filepath.Join(dataDir, "mcode.db"))
 	if err != nil {
 		t.Fatalf("store.Open failed: %v", err)
 	}

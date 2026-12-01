@@ -90,7 +90,7 @@ func TestPersistMedia_MessageWithMediaReloadAndRead(t *testing.T) {
 	dataDir := t.TempDir()
 	dbPath := filepath.Join(dataDir, "mcode.db")
 
-	s, err := store.Open(dbPath)
+	s, err := store.OpenTestPath(dbPath)
 	if err != nil {
 		t.Fatalf("open store failed: %v", err)
 	}
@@ -228,7 +228,7 @@ func TestPersistMedia_BranchOrForwardContinuationRestore(t *testing.T) {
 	dataDir := t.TempDir()
 	dbPath := filepath.Join(dataDir, "mcode.db")
 
-	s, err := store.Open(dbPath)
+	s, err := store.OpenTestPath(dbPath)
 	if err != nil {
 		t.Fatalf("open store failed: %v", err)
 	}
@@ -344,7 +344,7 @@ func TestPersistMedia_QueueMessageWithAttachmentDequeued(t *testing.T) {
 	dataDir := t.TempDir()
 	dbPath := filepath.Join(dataDir, "mcode.db")
 
-	s, err := store.Open(dbPath)
+	s, err := store.OpenTestPath(dbPath)
 	if err != nil {
 		t.Fatalf("open store failed: %v", err)
 	}
@@ -469,7 +469,7 @@ func TestPersistMedia_QueuedAttachmentSurvivesExpiryAndRestart(t *testing.T) {
 	dataDir := t.TempDir()
 	dbPath := filepath.Join(dataDir, "mcode.db")
 
-	s, err := store.Open(dbPath)
+	s, err := store.OpenTestPath(dbPath)
 	if err != nil {
 		t.Fatalf("open store failed: %v", err)
 	}
@@ -606,7 +606,7 @@ func TestPersistMedia_QueuedAttachmentSurvivesExpiryAndRestart(t *testing.T) {
 func newQueuedMediaBackend(t *testing.T) (*MemoryBackend, *store.Store, string, string, *persistMediaTestHarness) {
 	t.Helper()
 	dir := t.TempDir()
-	s, err := store.Open(filepath.Join(dir, "mcode.db"))
+	s, err := store.OpenTestPath(filepath.Join(dir, "mcode.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

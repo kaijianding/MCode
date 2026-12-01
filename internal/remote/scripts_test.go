@@ -330,9 +330,14 @@ func TestScriptsRunStatus_StreamsOutputWhileRunning(t *testing.T) {
 	b, d, _, _, threadID := setupWorkspaceTestEnv(t)
 	conn := &fakeConn{info: ClientInfo{Authenticated: true}}
 
-	if err := b.SetProjectScripts(threadID, []ProjectScript{{Name: "streaming", Command: "echo first; sleep 2; echo second"}}); err != nil {
+	stopFile := filepath.Join(t.TempDir(), "stop")
+	// 路径中可能含单引号，按 POSIX sh 规则转义后再用单引号包住。
+	quotedStopFile := "'" + strings.ReplaceAll(stopFile, "'", `'\''`) + "'"
+	cmd := fmt.Sprintf("echo first; while [ ! -f %s ]; do sleep 0.02; done; echo second", quotedStopFile)
+	if err := b.SetProjectScripts(threadID, []ProjectScript{{Name: "streaming", Command: cmd}}); err != nil {
 		t.Fatalf("save project scripts: %v", err)
 	}
+	t.Cleanup(func() { _ = os.WriteFile(stopFile, nil, 0o600) })
 	stored, err := b.ProjectScripts(threadID)
 	if err != nil || len(stored) != 1 {
 		t.Fatalf("read project scripts: %v, %+v", err, stored)
@@ -365,8 +370,12 @@ func TestScriptsRunStatus_StreamsOutputWhileRunning(t *testing.T) {
 		}
 		if res.Status == "running" && strings.Contains(res.Output, "first") {
 			sawPartial = true
+			break
 		}
-		time.Sleep(50 * time.Millisecond)
+		time.Sleep(20 * time.Millisecond)
+	}
+	if err := os.WriteFile(stopFile, nil, 0o600); err != nil {
+		t.Fatalf("create stop file: %v", err)
 	}
 	if !sawPartial {
 		t.Errorf("expected to observe running status with partial output")

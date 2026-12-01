@@ -120,7 +120,7 @@ func TestAgentSessionIDClearedOnProviderSwitch(t *testing.T) {
 	hub := NewStreamHub(StreamHubOptions{Interval: 5 * time.Millisecond})
 	t.Cleanup(hub.Close)
 
-	st, err := store.Open(filepath.Join(t.TempDir(), "agent_session.db"))
+	st, err := store.OpenTestPath(filepath.Join(t.TempDir(), "agent_session.db"))
 	if err != nil {
 		t.Fatalf("store.Open failed: %v", err)
 	}

@@ -53,7 +53,7 @@ func newClientRevertEnv(t *testing.T) (*Client, *store.Store, *git.Runner, strin
 	hub := remote.NewStreamHub(remote.StreamHubOptions{Interval: time.Hour})
 	t.Cleanup(hub.Close)
 
-	st, err := store.Open(filepath.Join(t.TempDir(), "revert.db"))
+	st, err := store.OpenTestPath(filepath.Join(t.TempDir(), "revert.db"))
 	if err != nil {
 		t.Fatalf("store.Open: %v", err)
 	}

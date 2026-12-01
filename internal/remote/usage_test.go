@@ -88,7 +88,7 @@ func TestBackend_ThreadUsage_TwiceInTurnAndAcrossTurnsAndReload(t *testing.T) {
 	dbDir := t.TempDir()
 	dbPath := filepath.Join(dbDir, "mcode_usage.db")
 
-	s1, err := store.Open(dbPath)
+	s1, err := store.OpenTestPath(dbPath)
 	if err != nil {
 		t.Fatalf("open store 1: %v", err)
 	}
@@ -185,7 +185,7 @@ func TestBackend_ThreadUsage_TwiceInTurnAndAcrossTurnsAndReload(t *testing.T) {
 	hub1.Close()
 	_ = s1.Close()
 
-	s2, err := store.Open(dbPath)
+	s2, err := store.OpenTestPath(dbPath)
 	if err != nil {
 		t.Fatalf("open store 2: %v", err)
 	}
@@ -259,7 +259,7 @@ func TestBackend_TurnUsageKeepsRequestsWhenFinalUsageHasNone(t *testing.T) {
 	ctx := context.Background()
 	dbPath := filepath.Join(t.TempDir(), "mcode_usage_requests.db")
 
-	s1, err := store.Open(dbPath)
+	s1, err := store.OpenTestPath(dbPath)
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -303,7 +303,7 @@ func TestBackend_TurnUsageKeepsRequestsWhenFinalUsageHasNone(t *testing.T) {
 	hub1.Close()
 	_ = s1.Close()
 
-	s2, err := store.Open(dbPath)
+	s2, err := store.OpenTestPath(dbPath)
 	if err != nil {
 		t.Fatalf("open store 2: %v", err)
 	}

@@ -169,7 +169,7 @@ func TestTotalDurationAfterChildTurn(t *testing.T) {
 
 func TestMemoryBackend_AIDurationAttachStore(t *testing.T) {
 	ctx := context.Background()
-	s, err := store.Open(filepath.Join(t.TempDir(), "ai-duration.db"))
+	s, err := store.OpenTestPath(filepath.Join(t.TempDir(), "ai-duration.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -224,7 +224,7 @@ func TestMemoryBackend_AIDurationAttachStore(t *testing.T) {
 
 func TestTotalDurationAttachStore(t *testing.T) {
 	ctx := context.Background()
-	s, err := store.Open(filepath.Join(t.TempDir(), "total-duration.db"))
+	s, err := store.OpenTestPath(filepath.Join(t.TempDir(), "total-duration.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1384,7 +1384,7 @@ func TestMemoryBackend_UpdateThreadRunningOptions(t *testing.T) {
 			defer hub.Close()
 			backend := NewMemoryBackend(hub)
 			defer backend.Close()
-			st, err := store.Open(filepath.Join(t.TempDir(), "thread.db"))
+			st, err := store.OpenTestPath(filepath.Join(t.TempDir(), "thread.db"))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1451,7 +1451,7 @@ func TestMemoryBackend_UpdateThreadPinnedAndArchived(t *testing.T) {
 
 	// 打开真实 store 验证持久化写穿
 	dbPath := filepath.Join(t.TempDir(), "remote_pin_archive.db")
-	st, err := store.Open(dbPath)
+	st, err := store.OpenTestPath(dbPath)
 	if err != nil {
 		t.Fatalf("store.Open: %v", err)
 	}
@@ -1546,7 +1546,7 @@ func TestMemoryBackend_DeleteThread(t *testing.T) {
 	backend := NewMemoryBackend(hub)
 
 	dbPath := filepath.Join(t.TempDir(), "remote_delete_thread.db")
-	st, err := store.Open(dbPath)
+	st, err := store.OpenTestPath(dbPath)
 	if err != nil {
 		t.Fatalf("store.Open: %v", err)
 	}
@@ -1613,7 +1613,7 @@ func TestMemoryBackend_RemoveProject(t *testing.T) {
 	backend := NewMemoryBackend(hub)
 
 	dbPath := filepath.Join(t.TempDir(), "remote_remove_proj.db")
-	st, err := store.Open(dbPath)
+	st, err := store.OpenTestPath(dbPath)
 	if err != nil {
 		t.Fatalf("store.Open: %v", err)
 	}
@@ -1739,7 +1739,7 @@ func TestDeleteThreadRemovesThreadFiles(t *testing.T) {
 	dataDir := t.TempDir()
 	backend.SetDataDir(dataDir)
 
-	st, err := store.Open(filepath.Join(t.TempDir(), "delete_files.db"))
+	st, err := store.OpenTestPath(filepath.Join(t.TempDir(), "delete_files.db"))
 	if err != nil {
 		t.Fatalf("store.Open: %v", err)
 	}
@@ -1866,7 +1866,7 @@ func TestRemoveProjectRemovesThreadFiles(t *testing.T) {
 	dataDir := t.TempDir()
 	backend.SetDataDir(dataDir)
 
-	st, err := store.Open(filepath.Join(t.TempDir(), "remove_project_files.db"))
+	st, err := store.OpenTestPath(filepath.Join(t.TempDir(), "remove_project_files.db"))
 	if err != nil {
 		t.Fatalf("store.Open: %v", err)
 	}
@@ -2562,7 +2562,7 @@ func TestDeleteArchivedThreadSkipsUnarchived(t *testing.T) {
 	backend := NewMemoryBackend(hub)
 	defer backend.Close()
 
-	st, err := store.Open(filepath.Join(t.TempDir(), "delete_archived_check.db"))
+	st, err := store.OpenTestPath(filepath.Join(t.TempDir(), "delete_archived_check.db"))
 	if err != nil {
 		t.Fatalf("store.Open: %v", err)
 	}

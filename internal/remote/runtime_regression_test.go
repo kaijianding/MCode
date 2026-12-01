@@ -177,7 +177,7 @@ func TestRuntimeRegression_ProviderCrashRecoveryLogsCause(t *testing.T) {
 func TestRuntimeRegression_RecallThenSend(t *testing.T) {
 	testenv.TempHome(t)
 	ctx := context.Background()
-	s, err := store.Open(filepath.Join(t.TempDir(), "turns.db"))
+	s, err := store.OpenTestPath(filepath.Join(t.TempDir(), "turns.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -636,7 +636,7 @@ func (h *watchdogStateHarness) ForceStopTurn(turnID string) {
 func TestRuntimeRegression_WatchdogForcesProviderAtEightSeconds(t *testing.T) {
 	testenv.TempHome(t)
 	h := &watchdogStateHarness{started: make(chan struct{}), forced: make(chan string, 1), release: make(chan struct{})}
-	s, err := store.Open(filepath.Join(t.TempDir(), "watchdog.db"))
+	s, err := store.OpenTestPath(filepath.Join(t.TempDir(), "watchdog.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -779,7 +779,7 @@ func TestRuntimeRegression_PersistCheckpointFilesTokensAndError(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "existing.txt"), []byte("pre-existing change"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	s, err := store.Open(filepath.Join(t.TempDir(), "turns.db"))
+	s, err := store.OpenTestPath(filepath.Join(t.TempDir(), "turns.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

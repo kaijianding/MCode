@@ -179,7 +179,7 @@ func TestMemoryBackend_BackgroundTasksCountsRunningToolOnlyWhenIdle(t *testing.T
 // 计数缓存的匹配键只看消息集合，工具状态在原消息上改写，必须由改写处显式失效。
 func TestMemoryBackend_BackgroundRecoveryInvalidatesCount(t *testing.T) {
 	ctx := context.Background()
-	s, err := store.Open(filepath.Join(t.TempDir(), "background_recovery.db"))
+	s, err := store.OpenTestPath(filepath.Join(t.TempDir(), "background_recovery.db"))
 	if err != nil {
 		t.Fatalf("打开 store: %v", err)
 	}
@@ -297,7 +297,7 @@ func TestStreamHub_PublishNotifiesOnBackgroundTasksToggle(t *testing.T) {
 // 正文包含 residentExitToolNotice，其他会话不受影响。
 func TestFinalizeThreadBackgroundTasksClearsCount(t *testing.T) {
 	ctx := context.Background()
-	s, err := store.Open(filepath.Join(t.TempDir(), "test_bg_exit.db"))
+	s, err := store.OpenTestPath(filepath.Join(t.TempDir(), "test_bg_exit.db"))
 	if err != nil {
 		t.Fatalf("打开 store: %v", err)
 	}

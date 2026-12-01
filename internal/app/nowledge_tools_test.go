@@ -31,7 +31,7 @@ func TestCommitMemoryProposalRoutesByScopeAndTarget(t *testing.T) {
 	defer srv.Close()
 	cl := nmem.New(srv.URL, "nmem_test")
 
-	st, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
+	st, err := store.OpenTestPath(filepath.Join(t.TempDir(), "t.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

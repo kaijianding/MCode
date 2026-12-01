@@ -24,7 +24,7 @@ func newRemoteAttentionTestExt(t *testing.T, stewardEnabled bool) remoteAttentio
 		t.Fatalf("写入配置失败: %v", err)
 	}
 
-	st, err := store.Open(filepath.Join(t.TempDir(), "remote-attention.db"))
+	st, err := store.OpenTestPath(filepath.Join(t.TempDir(), "remote-attention.db"))
 	if err != nil {
 		t.Fatalf("Open 失败: %v", err)
 	}

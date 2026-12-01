@@ -73,7 +73,7 @@ func assertMCPDisabledEqual(t *testing.T, label string, got, want []string) {
 // 名单写穿到 store：同一个 store 新建 backend（模拟重启）后仍能从 store 还原。
 func TestSetThreadMCPDisabled_PersistsAcrossRestart(t *testing.T) {
 	ctx := context.Background()
-	s, err := store.Open(filepath.Join(t.TempDir(), "mcp_disabled.db"))
+	s, err := store.OpenTestPath(filepath.Join(t.TempDir(), "mcp_disabled.db"))
 	if err != nil {
 		t.Fatalf("打开 store: %v", err)
 	}
@@ -111,7 +111,7 @@ func TestSetThreadMCPDisabled_PersistsAcrossRestart(t *testing.T) {
 // 落盘失败必须返回错误且不改内存；用关闭 store 制造写入失败。
 func TestSetThreadMCPDisabled_StoreFailureKeepsMemory(t *testing.T) {
 	ctx := context.Background()
-	s, err := store.Open(filepath.Join(t.TempDir(), "mcp_disabled.db"))
+	s, err := store.OpenTestPath(filepath.Join(t.TempDir(), "mcp_disabled.db"))
 	if err != nil {
 		t.Fatalf("打开 store: %v", err)
 	}

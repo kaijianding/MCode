@@ -14,7 +14,7 @@ import (
 
 func TestMigrateLegacyInboxMemos(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(filepath.Join(t.TempDir(), "mcode.db"))
+	st, err := store.OpenTestPath(filepath.Join(t.TempDir(), "mcode.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +74,7 @@ func TestMigrateLegacyInboxKeepsMemoOnStoreFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	st, err := store.Open(filepath.Join(t.TempDir(), "mcode.db"))
+	st, err := store.OpenTestPath(filepath.Join(t.TempDir(), "mcode.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,7 +115,7 @@ func TestMigrateLegacyInboxRetryAfterDiscardFailure(t *testing.T) {
 	if _, err := svc.DraftMemo("正文", "标题"); err != nil {
 		t.Fatal(err)
 	}
-	st, err := store.Open(filepath.Join(t.TempDir(), "mcode.db"))
+	st, err := store.OpenTestPath(filepath.Join(t.TempDir(), "mcode.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -185,7 +185,7 @@ func TestMigrateLegacyInboxCancelledContext(t *testing.T) {
 	if _, err := svc.DraftMemo("正文", "标题"); err != nil {
 		t.Fatal(err)
 	}
-	st, err := store.Open(filepath.Join(t.TempDir(), "mcode.db"))
+	st, err := store.OpenTestPath(filepath.Join(t.TempDir(), "mcode.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -12,7 +12,7 @@ import (
 
 func TestPersistThreadUnreadUsesCurrentMemoryState(t *testing.T) {
 	ctx := context.Background()
-	s, err := store.Open(filepath.Join(t.TempDir(), "unread.db"))
+	s, err := store.OpenTestPath(filepath.Join(t.TempDir(), "unread.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

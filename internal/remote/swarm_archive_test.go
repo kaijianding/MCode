@@ -103,7 +103,7 @@ func TestArchiveBeeSession_Guards(t *testing.T) {
 // 归档必须写穿 store，重载后仍为已归档状态。
 func TestArchiveBeeSession_PersistsArchived(t *testing.T) {
 	ctx := context.Background()
-	s, err := store.Open(t.TempDir() + "/archive.db")
+	s, err := store.OpenTestPath(t.TempDir() + "/archive.db")
 	if err != nil {
 		t.Fatal(err)
 	}

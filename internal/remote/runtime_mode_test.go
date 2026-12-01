@@ -324,7 +324,7 @@ func TestRuntimeMode_InvalidParams(t *testing.T) {
 func TestRuntimeMode_StorePersistence(t *testing.T) {
 	ctx := context.Background()
 	dbPath := filepath.Join(t.TempDir(), "mcode_test.db")
-	s1, err := store.Open(dbPath)
+	s1, err := store.OpenTestPath(dbPath)
 	if err != nil {
 		t.Fatalf("open store 1: %v", err)
 	}
@@ -367,7 +367,7 @@ func TestRuntimeMode_StorePersistence(t *testing.T) {
 	_ = s1.Close()
 
 	// 重新打开数据库并用新 backend 挂载
-	s2, err := store.Open(dbPath)
+	s2, err := store.OpenTestPath(dbPath)
 	if err != nil {
 		t.Fatalf("open store 2: %v", err)
 	}

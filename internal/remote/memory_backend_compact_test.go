@@ -105,7 +105,7 @@ func TestCompactedEventUpdatesContextTokens(t *testing.T) {
 	ctx := context.Background()
 	project := t.TempDir()
 
-	st, err := store.Open(filepath.Join(t.TempDir(), "compact.db"))
+	st, err := store.OpenTestPath(filepath.Join(t.TempDir(), "compact.db"))
 	if err != nil {
 		t.Fatalf("store.Open: %v", err)
 	}

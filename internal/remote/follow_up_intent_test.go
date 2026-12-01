@@ -20,7 +20,7 @@ func TestFollowUpIntentInsertDegradeSurvivesReload(t *testing.T) {
 	hub := NewStreamHub(StreamHubOptions{Interval: 5 * time.Millisecond})
 	t.Cleanup(hub.Close)
 
-	st, err := store.Open(filepath.Join(t.TempDir(), "follow_up_intent.db"))
+	st, err := store.OpenTestPath(filepath.Join(t.TempDir(), "follow_up_intent.db"))
 	if err != nil {
 		t.Fatalf("打开 store 失败: %v", err)
 	}

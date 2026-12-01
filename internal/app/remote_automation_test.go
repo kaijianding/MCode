@@ -20,7 +20,7 @@ import (
 
 func TestAutomationClientUpdateAndSetEnabled(t *testing.T) {
 	ctx := context.Background()
-	db, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
+	db, err := store.OpenTestPath(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

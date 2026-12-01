@@ -27,7 +27,7 @@ func newRemoteSwarmReportEnv(t *testing.T) (remoteSwarmExt, *store.Store) {
 	backend := remote.NewMemoryBackend(hub)
 	t.Cleanup(backend.Close)
 
-	st, err := store.Open(filepath.Join(t.TempDir(), "swarm-report.db"))
+	st, err := store.OpenTestPath(filepath.Join(t.TempDir(), "swarm-report.db"))
 	if err != nil {
 		t.Fatalf("store.Open: %v", err)
 	}

@@ -64,7 +64,7 @@ func newLegacyCleanupWorktree(t *testing.T, runner *git.Runner, root, parent, na
 
 func newLegacyCleanupStore(t *testing.T) *store.Store {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "legacy-cleanup.db"))
+	st, err := store.OpenTestPath(filepath.Join(t.TempDir(), "legacy-cleanup.db"))
 	if err != nil {
 		t.Fatalf("store.Open: %v", err)
 	}

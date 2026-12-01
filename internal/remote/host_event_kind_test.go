@@ -18,7 +18,7 @@ func TestHostEventKindSurvivesQueueReload(t *testing.T) {
 	hub := NewStreamHub(StreamHubOptions{Interval: 5 * time.Millisecond})
 	t.Cleanup(hub.Close)
 
-	st, err := store.Open(filepath.Join(t.TempDir(), "host_event_kind.db"))
+	st, err := store.OpenTestPath(filepath.Join(t.TempDir(), "host_event_kind.db"))
 	if err != nil {
 		t.Fatalf("打开 store 失败: %v", err)
 	}

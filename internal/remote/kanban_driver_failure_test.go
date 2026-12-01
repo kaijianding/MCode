@@ -17,7 +17,7 @@ import (
 func TestSessionState_FailureReasonFromRecentTurnError(t *testing.T) {
 	ctx := context.Background()
 	dbPath := filepath.Join(t.TempDir(), "test.db")
-	s, err := store.Open(dbPath)
+	s, err := store.OpenTestPath(dbPath)
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -78,7 +78,7 @@ func TestSessionState_FailureReasonFromRecentTurnError(t *testing.T) {
 func TestSessionState_FailureReasonFallbackWhenNoError(t *testing.T) {
 	ctx := context.Background()
 	dbPath := filepath.Join(t.TempDir(), "test.db")
-	s, err := store.Open(dbPath)
+	s, err := store.OpenTestPath(dbPath)
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -159,7 +159,7 @@ func TestSessionStateRestartInterrupted(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "restart.db")
 	now := time.Now().UTC()
 
-	s1, err := store.Open(dbPath)
+	s1, err := store.OpenTestPath(dbPath)
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -183,7 +183,7 @@ func TestSessionStateRestartInterrupted(t *testing.T) {
 		t.Fatalf("close store: %v", err)
 	}
 
-	s2, err := store.Open(dbPath)
+	s2, err := store.OpenTestPath(dbPath)
 	if err != nil {
 		t.Fatalf("reopen store: %v", err)
 	}

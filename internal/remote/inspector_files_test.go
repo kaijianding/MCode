@@ -69,6 +69,14 @@ func writeInspectorPreviewTestFile(t *testing.T, root, rel, content string) stri
 	return target
 }
 
+func newInspectorPreviewTestClient(timeout time.Duration) *http.Client {
+	return &http.Client{
+		Timeout: timeout,
+		// 禁用 keep-alive，避免测试请求复用全局连接池导致服务端关闭等待连接变闲。
+		Transport: &http.Transport{DisableKeepAlives: true},
+	}
+}
+
 func fetchInspectorPreview(t *testing.T, target string, header http.Header) (*http.Response, []byte) {
 	t.Helper()
 	req, err := http.NewRequest(http.MethodGet, target, nil)
@@ -80,7 +88,7 @@ func fetchInspectorPreview(t *testing.T, target string, header http.Header) (*ht
 			req.Header.Add(key, value)
 		}
 	}
-	client := &http.Client{Timeout: inspectorPreviewTestTimeout}
+	client := newInspectorPreviewTestClient(inspectorPreviewTestTimeout)
 	resp, err := client.Do(req)
 	if err != nil {
 		t.Fatalf("请求 %s 失败: %v", target, err)
@@ -177,10 +185,11 @@ func TestInspectorPreviewTokenScopeAndRevocation(t *testing.T) {
 		t.Fatal(err)
 	}
 	req.Host = "attacker.example"
-	resp, err := (&http.Client{Timeout: inspectorPreviewTestTimeout}).Do(req)
+	resp, err := newInspectorPreviewTestClient(inspectorPreviewTestTimeout).Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
+	_, _ = io.Copy(io.Discard, resp.Body)
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("Host 不匹配状态=%d，期望 403", resp.StatusCode)
@@ -313,10 +322,11 @@ func TestInspectorPreviewHTMLResourcePolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp, err = (&http.Client{Timeout: inspectorPreviewTestTimeout}).Do(req)
+	resp, err = newInspectorPreviewTestClient(inspectorPreviewTestTimeout).Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
+	_, _ = io.Copy(io.Discard, resp.Body)
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusMethodNotAllowed {
 		t.Fatalf("POST 状态=%d，期望 405", resp.StatusCode)
@@ -342,7 +352,7 @@ func TestInspectorPreviewServerStopsOnBackendClose(t *testing.T) {
 	expectInspectorPreviewStatus(t, previewURL, http.StatusOK)
 
 	b.Close()
-	client := &http.Client{Timeout: 2 * time.Second}
+	client := newInspectorPreviewTestClient(2 * time.Second)
 	if resp, err := client.Get(previewURL); err == nil {
 		resp.Body.Close()
 		t.Fatal("后端关闭后本地内容服务仍在响应")

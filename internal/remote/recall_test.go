@@ -16,7 +16,7 @@ import (
 func TestRecallTurn_PersistsRemovalAndRebuildsContext(t *testing.T) {
 	testenv.TempHome(t)
 	ctx := context.Background()
-	db, err := store.Open(filepath.Join(t.TempDir(), "mcode.db"))
+	db, err := store.OpenTestPath(filepath.Join(t.TempDir(), "mcode.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

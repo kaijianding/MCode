@@ -90,7 +90,7 @@ func TestAttachStoreReconcilesAskAndDeliveryOnce(t *testing.T) {
 	ctx := context.Background()
 	dbPath := filepath.Join(t.TempDir(), "mcode.db")
 
-	s, err := store.Open(dbPath)
+	s, err := store.OpenTestPath(dbPath)
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -181,7 +181,7 @@ func TestAttachStoreReconcileSkipsNoticeWhenThreadMissing(t *testing.T) {
 	ctx := context.Background()
 	dbPath := filepath.Join(t.TempDir(), "mcode.db")
 
-	s1, err := store.Open(dbPath)
+	s1, err := store.OpenTestPath(dbPath)
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -218,7 +218,7 @@ func TestAttachStoreReconcileSkipsNoticeWhenThreadMissing(t *testing.T) {
 		t.Fatalf("close raw db: %v", err)
 	}
 
-	s2, err := store.Open(dbPath)
+	s2, err := store.OpenTestPath(dbPath)
 	if err != nil {
 		t.Fatalf("reopen store: %v", err)
 	}

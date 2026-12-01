@@ -1246,7 +1246,7 @@ func TestThreadOps_BranchThread_InheritsModelAndSwarm(t *testing.T) {
 // C-ST-07：冷会话（消息已被内存淘汰、仍在 store 中）转发时应先回载历史，而不是当成空会话拒绝。
 func TestThreadOps_ForwardThread_ColdEvictedThread(t *testing.T) {
 	ctx := context.Background()
-	s, err := store.Open(filepath.Join(t.TempDir(), "forward-cold.db"))
+	s, err := store.OpenTestPath(filepath.Join(t.TempDir(), "forward-cold.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -1436,7 +1436,7 @@ func TestThreadOps_StoreReloadQueueAndSortOrder(t *testing.T) {
 	dbDir := t.TempDir()
 	dbPath := filepath.Join(dbDir, "ops_test.db")
 
-	s1, err := store.Open(dbPath)
+	s1, err := store.OpenTestPath(dbPath)
 	if err != nil {
 		t.Fatalf("open store 1: %v", err)
 	}
@@ -1475,7 +1475,7 @@ func TestThreadOps_StoreReloadQueueAndSortOrder(t *testing.T) {
 	_ = s1.Close()
 
 	// 重新打开并加载到新 backend
-	s2, err := store.Open(dbPath)
+	s2, err := store.OpenTestPath(dbPath)
 	if err != nil {
 		t.Fatalf("open store 2: %v", err)
 	}

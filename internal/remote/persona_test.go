@@ -22,7 +22,7 @@ type personaTestRig struct {
 func newPersonaTestRig(t *testing.T) *personaTestRig {
 	t.Helper()
 	ctx := context.Background()
-	st, err := store.Open(filepath.Join(t.TempDir(), "persona.db"))
+	st, err := store.OpenTestPath(filepath.Join(t.TempDir(), "persona.db"))
 	if err != nil {
 		t.Fatalf("store.Open 失败: %v", err)
 	}

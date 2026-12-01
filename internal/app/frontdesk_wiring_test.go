@@ -22,7 +22,7 @@ import (
 
 func TestFrontdeskTaskAndMigration(t *testing.T) {
 	ctx := context.Background()
-	db, err := store.Open(filepath.Join(t.TempDir(), "mcode.db"))
+	db, err := store.OpenTestPath(filepath.Join(t.TempDir(), "mcode.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,7 +137,7 @@ func TestFrontdeskTaskAndMigration(t *testing.T) {
 func TestFrontdeskReceiverEnabledAtRuntime(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
-	db, err := store.Open(filepath.Join(dir, "test.db"))
+	db, err := store.OpenTestPath(filepath.Join(dir, "test.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,7 +168,7 @@ func TestWireFrontdeskDisabledDoesNotCreateProject(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
 	disableStewardForTest(t, dir)
-	db, err := store.Open(filepath.Join(dir, "test.db"))
+	db, err := store.OpenTestPath(filepath.Join(dir, "test.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -228,7 +228,7 @@ func TestFrontdeskResultRouting(t *testing.T) {
 	if err := config.Save(dir, cfg); err != nil {
 		t.Fatal(err)
 	}
-	db, err := store.Open(filepath.Join(dir, "test.db"))
+	db, err := store.OpenTestPath(filepath.Join(dir, "test.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -325,7 +325,7 @@ func TestFrontdeskQuietWindowKeepsResult(t *testing.T) {
 	if err := config.Save(dir, cfg); err != nil {
 		t.Fatal(err)
 	}
-	db, err := store.Open(filepath.Join(dir, "test.db"))
+	db, err := store.OpenTestPath(filepath.Join(dir, "test.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -407,7 +407,7 @@ func TestFrontdeskAmendTaskRecordsMessages(t *testing.T) {
 func newFrontdeskAdapterFixture(t *testing.T) (*store.Store, *remote.MemoryBackend, *frontdeskServices) {
 	t.Helper()
 	ctx := context.Background()
-	db, err := store.Open(filepath.Join(t.TempDir(), "mcode.db"))
+	db, err := store.OpenTestPath(filepath.Join(t.TempDir(), "mcode.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -473,7 +473,7 @@ func TestFrontdeskAmendInProgressTask(t *testing.T) {
 func TestFrontdeskAmendDeliveredDespiteRevisionConflict(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "mcode.db")
-	db, err := store.Open(path)
+	db, err := store.OpenTestPath(path)
 	if err != nil {
 		t.Fatal(err)
 	}

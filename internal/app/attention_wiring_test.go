@@ -26,7 +26,7 @@ func TestHandleAutomationRunStewardResult(t *testing.T) {
 	if err := config.Save(dir, cfg); err != nil {
 		t.Fatal(err)
 	}
-	db, err := store.Open(filepath.Join(dir, "test.db"))
+	db, err := store.OpenTestPath(filepath.Join(dir, "test.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +86,7 @@ type attentionTestRig struct {
 // newAttentionTestRig 用临时库构造待处理事件服务与接线，启动订阅并在测试结束时停止。
 func newAttentionTestRig(t *testing.T, boards ...*kanban.Service) *attentionTestRig {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "attention.db"))
+	st, err := store.OpenTestPath(filepath.Join(t.TempDir(), "attention.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -766,7 +766,7 @@ func TestDiffMergeReviewPending(t *testing.T) {
 // 重启后补发：两个新的接线实例各观察同一个待审查 bee 一次，去重键相同，最终只落一条记录。
 func TestAttentionWiringMergeReviewRestartDedup(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(filepath.Join(t.TempDir(), "attention.db"))
+	st, err := store.OpenTestPath(filepath.Join(t.TempDir(), "attention.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -1141,7 +1141,7 @@ func TestHandleAutomationRunStoppedNotifyOnce(t *testing.T) {
 // 进入待定稿时记录一条 attention 并通知一次、重复观察同一状态不重复通知、离开待定稿后清除。
 func TestAttentionDesignAwaitingFinalize(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(filepath.Join(t.TempDir(), "attention.db"))
+	st, err := store.OpenTestPath(filepath.Join(t.TempDir(), "attention.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}

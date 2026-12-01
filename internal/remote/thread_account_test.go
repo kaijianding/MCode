@@ -19,7 +19,7 @@ import (
 func setupThreadAccountBackend(t *testing.T) (*MemoryBackend, *store.Store, string, string) {
 	t.Helper()
 	ctx := context.Background()
-	s, err := store.Open(filepath.Join(t.TempDir(), "account.db"))
+	s, err := store.OpenTestPath(filepath.Join(t.TempDir(), "account.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}

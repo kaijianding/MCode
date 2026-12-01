@@ -322,7 +322,7 @@ func TestRuntimeState_Recall(t *testing.T) {
 	defer backend.Close()
 
 	dbPath := filepath.Join(t.TempDir(), "recall.db")
-	st, err := store.Open(dbPath)
+	st, err := store.OpenTestPath(dbPath)
 	if err != nil {
 		t.Fatalf("store.Open failed: %v", err)
 	}
@@ -542,7 +542,7 @@ func TestRuntimeState_Store_ListTurns(t *testing.T) {
 	defer backend.Close()
 
 	dbPath := filepath.Join(t.TempDir(), "turns_test.db")
-	st, err := store.Open(dbPath)
+	st, err := store.OpenTestPath(dbPath)
 	if err != nil {
 		t.Fatalf("store.Open failed: %v", err)
 	}

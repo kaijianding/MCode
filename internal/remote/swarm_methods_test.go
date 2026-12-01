@@ -686,7 +686,7 @@ func TestSwarmMethods_SwarmThreadContext(t *testing.T) {
 func TestSwarmMethods_SetThreadBeeTiers(t *testing.T) {
 	ctx := context.Background()
 	dbPath := filepath.Join(t.TempDir(), "tiers.db")
-	s, err := store.Open(dbPath)
+	s, err := store.OpenTestPath(dbPath)
 	if err != nil {
 		t.Fatalf("store.Open failed: %v", err)
 	}
@@ -763,7 +763,7 @@ func TestSwarmMethods_SetThreadBeeTiers(t *testing.T) {
 func TestSwarmMethods_ChangingPairClearsBeeTiers(t *testing.T) {
 	ctx := context.Background()
 	dbPath := filepath.Join(t.TempDir(), "pair_clear.db")
-	s, err := store.Open(dbPath)
+	s, err := store.OpenTestPath(dbPath)
 	if err != nil {
 		t.Fatalf("store.Open failed: %v", err)
 	}

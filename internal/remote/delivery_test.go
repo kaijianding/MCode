@@ -94,7 +94,7 @@ func newDeliveryTestBackend(t *testing.T, h harness.Harness) (*MemoryBackend, *s
 	t.Helper()
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "delivery.db")
-	s, err := store.Open(dbPath)
+	s, err := store.OpenTestPath(dbPath)
 	if err != nil {
 		t.Fatalf("打开 store 失败: %v", err)
 	}

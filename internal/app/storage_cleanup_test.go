@@ -37,7 +37,7 @@ func setupStorageTestEnv(t *testing.T) (dir string, db *store.Store, backend *re
 
 	dbPath := filepath.Join(dir, "mcode.db")
 	var err error
-	db, err = store.Open(dbPath)
+	db, err = store.OpenTestPath(dbPath)
 	if err != nil {
 		t.Fatalf("store.Open: %v", err)
 	}

@@ -20,7 +20,7 @@ func TestStartSessionPublishesInitializedChild(t *testing.T) {
 	b := NewMemoryBackend(hub)
 	defer b.Close()
 	b.SetHarness(&mockHarness{kind: "claude"}, t.TempDir(), harness.ModeFullAccess)
-	st, err := store.Open(filepath.Join(t.TempDir(), "thread.db"))
+	st, err := store.OpenTestPath(filepath.Join(t.TempDir(), "thread.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
