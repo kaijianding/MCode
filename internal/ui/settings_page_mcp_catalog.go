@@ -465,7 +465,7 @@ func addMCPCatalogEntry(st *SettingsState, catSt *mcpCatalogUIState, entry agent
 	catSt.mu.Unlock()
 
 	st.markSaved()
-	st.loadAgentConf(st.currentProjectDir())
+	st.rescanAfterWrite("")
 
 	// 目录声明了登录方式时自动发起登录：device 走设备流，auto/loopback 走授权码 + PKCE。
 	// 登录与工具探测并发是已知现象：登录会作废登录态缓存，探测可能先拿到 401，

@@ -27,12 +27,23 @@ type settingsPage struct {
 // Module 为同页多模块时的模块分组名；相邻可见分节的 Module 变化时渲染模块分隔。
 // Collapsed 为真时默认收起成可点击标题行，点击或搜索定位其中行时展开。
 type settingsSection struct {
-	ID        string
-	Title     string
-	Module    string
-	Collapsed bool
-	Rows      []setting
-	Visible   func(st *SettingsState) bool
+	ID           string
+	Title        string
+	TitleFunc    func(st *SettingsState) string
+	HeaderAction func(c *ui.Context, st *SettingsState)
+	Module       string
+	Collapsed    bool
+	Rows         []setting
+	Visible      func(st *SettingsState) bool
+}
+
+func settingsSectionTitle(st *SettingsState, section settingsSection) string {
+	if section.TitleFunc != nil && st != nil {
+		if title := section.TitleFunc(st); title != "" {
+			return title
+		}
+	}
+	return section.Title
 }
 
 // withSettingsModule 批量复制分节并设置模块分组名。
@@ -253,7 +264,7 @@ func renderSettingsTreePage(c *ui.Context, st *SettingsState, p settingsPage) {
 			if len(rows) == 0 {
 				continue
 			}
-			renderSettingsTreeSectionRows(c, st, section, section.Title, rows)
+			renderSettingsTreeSectionRows(c, st, section, settingsSectionTitle(st, section), rows)
 		}
 	})
 }
@@ -393,13 +404,33 @@ func renderSettingsTreeSheet(c *ui.Context, st *SettingsState, sh settingsSheet)
 // 标题不做吸顶：详情区的行定位（ScrollIntoView）会把目标行对到滚动区顶边，
 // 吸顶标题会盖住它对不齐的那一段，而 mygo 没有 scroll-padding 之类的避让机制。
 func renderSettingsSection(c *ui.Context, key string, title string, content func()) {
+	renderSettingsSectionWithAction(c, key, title, nil, content)
+}
+
+func renderSettingsSectionHeading(c *ui.Context, key any, title string) {
+	SectionHeading(c, key, title).
+		FontSize(uiFont(TypeFootnote)).
+		FontWeight(600).
+		TextColor(ThemeSecondaryText(c)).
+		Margin(0, 0, 0, Space3)
+}
+
+func renderSettingsSectionWithAction(c *ui.Context, key string, title string, headerAction func(), content func()) {
 	ui.Column(c.Key(key)).Gap(settingsSectionTitleGap).Children(func() {
 		if title != "" {
-			SectionHeading(c, nil, title).
-				FontSize(uiFont(TypeFootnote)).
-				FontWeight(600).
-				TextColor(ThemeSecondaryText(c)).
-				Margin(0, 0, 0, Space3)
+			if headerAction != nil {
+				ui.Row(c.Key(key + "-head")).
+					FillWidth().
+					AlignItems(ui.Center).
+					Gap(Space2).
+					Children(func() {
+						renderSettingsSectionHeading(c, nil, title)
+						ui.Spacer(c)
+						headerAction()
+					})
+			} else {
+				renderSettingsSectionHeading(c, nil, title)
+			}
 		}
 		SectionCard(c, key+"-card", "", content).Label("设置卡片 " + key)
 	})
@@ -692,7 +723,26 @@ func renderSettingsTreeSectionRows(c *ui.Context, st *SettingsState, section set
 		renderCollapsedSettingsSection(c, st, section, title, rows)
 		return
 	}
-	renderSettingsSection(c, section.ID, title, func() {
+	var headerAction func()
+	if section.HeaderAction != nil && st != nil {
+		headerAction = func() {
+			section.HeaderAction(c, st)
+		}
+	} else if section.ID == "project.skills" && st != nil {
+		headerAction = func() {
+			Button(c, ButtonOpts{
+				Key:     "btn-project-skills-view-in-extensions",
+				Text:    "在扩展页集中看 →",
+				Label:   "在扩展页集中看 →",
+				Variant: ButtonGhost,
+				Size:    ControlXS,
+				OnClick: func() {
+					jumpProjectSkillsToExtensions(st)
+				},
+			})
+		}
+	}
+	renderSettingsSectionWithAction(c, section.ID, title, headerAction, func() {
 		for i, s := range rows {
 			if i > 0 {
 				renderSettingsDivider(c, section.ID+"-divider-"+s.ID)
@@ -708,7 +758,7 @@ func renderSettingsTreeSection(c *ui.Context, st *SettingsState, section setting
 	if len(rows) == 0 {
 		return
 	}
-	renderSettingsTreeSectionRows(c, st, section, section.Title, rows)
+	renderSettingsTreeSectionRows(c, st, section, settingsSectionTitle(st, section), rows)
 }
 
 // settingRowLocked 判断一行是否被命令行参数锁定；st 为空时不锁定。

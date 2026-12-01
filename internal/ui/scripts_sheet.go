@@ -3,6 +3,7 @@ package mcodeui
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"sync"
 
@@ -22,6 +23,12 @@ const (
 	scriptsSheetMinHeight float32 = 220
 	// scriptsSheetMaxHeight 是脚本弹窗随内容增高时的高度上限。
 	scriptsSheetMaxHeight float32 = 620
+	// scriptsSheetWindowHeightInset 是脚本弹窗高度相对窗口高度保留的边距。
+	scriptsSheetWindowHeightInset float32 = 48
+	// scriptsSheetEmptyIconBoxSize 是空态图标盒的固定尺寸。
+	scriptsSheetEmptyIconBoxSize float32 = 38
+	// scriptsSheetDragHandleRestOpacity 是拖动把手平时静止态的透明度。
+	scriptsSheetDragHandleRestOpacity float32 = 0.55
 	// scriptsSheetRowMinHeight 是收起态脚本行的最小高度。
 	scriptsSheetRowMinHeight float32 = 48
 	// scriptsSheetAddRowHeight 是列表末尾「添加脚本」行的高度。
@@ -716,6 +723,27 @@ func scriptsSheetMonoFont(s *chatState) string {
 	return branchPopoverMonoFont(s)
 }
 
+func scriptsSheetProjectName(s *chatState, projectID, dir string) string {
+	if s != nil && projectID != "" {
+		s.mu.Lock()
+		for _, p := range s.projects {
+			if p.ID == projectID {
+				name := strings.TrimSpace(p.Name)
+				if name == "" && p.Path != "" {
+					name = filepath.Base(p.Path)
+				}
+				s.mu.Unlock()
+				return name
+			}
+		}
+		s.mu.Unlock()
+	}
+	if dir != "" {
+		return filepath.Base(dir)
+	}
+	return ""
+}
+
 func renderScriptsSheetBody(c *ui.Context, s *chatState, st *scriptsSheetState, inSettings bool) {
 	st.mu.Lock()
 	open := st.open
@@ -729,6 +757,8 @@ func renderScriptsSheetBody(c *ui.Context, s *chatState, st *scriptsSheetState, 
 	saving := st.saving
 	errText := st.err
 	threadID := st.threadID
+	projectID := st.projectID
+	dir := st.dir
 	expandedLocalID := st.expandedLocalID
 	prevHeadH, prevContentH, prevFooterH := st.measuredHeadH, st.measuredContentH, st.measuredFooterH
 	st.mu.Unlock()
@@ -750,7 +780,7 @@ func renderScriptsSheetBody(c *ui.Context, s *chatState, st *scriptsSheetState, 
 	}
 
 	winWidth, winHeight := c.Size()
-	maxH := min(scriptsSheetMaxHeight, max(scriptsSheetMinHeight, winHeight-modalDragPanelInset))
+	maxH := min(scriptsSheetMaxHeight, max(scriptsSheetMinHeight, winHeight-scriptsSheetWindowHeightInset))
 	width, height := modalResizeSize(modalDragScriptsSheet, scriptsSheetDefaultWidth, min(scriptsSheetMinHeight, maxH), 360, scriptsSheetMinHeight, winWidth, winHeight)
 	if !modalResizeUserHeight(modalDragScriptsSheet) && prevHeadH > 0 && prevContentH > 0 && prevFooterH > 0 {
 		height = max(scriptsSheetMinHeight, min(prevHeadH+prevContentH+prevFooterH, maxH))
@@ -759,22 +789,43 @@ func renderScriptsSheetBody(c *ui.Context, s *chatState, st *scriptsSheetState, 
 	rowErrs, note := scriptsSheetRowValidation(rows)
 	var headHeight, contentHeight, footerHeight float32
 	sortableScope := fmt.Sprintf("scripts-sheet-%p", st)
+	projectName := scriptsSheetProjectName(s, projectID, dir)
 
 	Sheet(c, SheetProps{Key: modalDragScriptsSheet, PanelKey: "scripts-sheet", PanelLabel: "scripts-sheet", CardKey: "scripts-sheet-card", Label: "scripts-sheet-card", Open: &open, Width: width, Height: height}, func() {
 		ui.Column(c).FillWidth().Grow(1).MinHeight(0).Children(func() {
-			// 标题行同时是弹窗的拖拽把手；头部不放「取消」。
+			// 标题行同时是弹窗的拖拽把手。
 			head := modalDragHandle(c, modalDragScriptsSheet, ui.Row(c.Key("scripts-sheet-header")).
 				FillWidth().
 				Padding(Space4, Space5).
 				AlignItems(ui.Center).
+				Gap(Space3).
 				Shrink(0).
 				Children(func() {
-					ui.Text(c, "项目脚本").
-						FontSize(uiFont(TypeTitle)).
-						FontWeight(600).
-						TextColor(ThemePrimaryText(c)).
+					ui.Row(c.Key("scripts-sheet-header-left")).
 						Grow(1).
-						SingleLine()
+						MinWidth(0).
+						AlignItems(ui.Center).
+						Gap(Space2).
+						Children(func() {
+							ui.Text(c, "项目脚本").
+								FontSize(uiFont(TypeTitle)).
+								FontWeight(600).
+								TextColor(ThemePrimaryText(c)).
+								SingleLine()
+							if projectName != "" {
+								Badge(c, "scripts-sheet-project-badge", projectName, ToneNeutral)
+							}
+						})
+					IconButton(c, IconButtonProps{
+						Key:     "scripts-sheet-close",
+						Icon:    IconX(),
+						Label:   "关闭",
+						Size:    ControlSM,
+						Variant: ButtonGhost,
+						OnClick: func() {
+							closeScriptsSheet(s)
+						},
+					}).Shrink(0)
 				}))
 			ui.Box(c.Key("scripts-sheet-head-rule")).Height(Hairline).Background(ThemeHairline(c)).Shrink(0)
 			headHeight = head.Bounds().H + Hairline
@@ -802,27 +853,36 @@ func renderScriptsSheetBody(c *ui.Context, s *chatState, st *scriptsSheetState, 
 						if len(rows) == 0 {
 							ui.Column(c.Key("scripts-sheet-empty-card")).
 								FillWidth().
+								Padding(Space7, Space5).
 								Radius(RadiusMD).
 								Border(Hairline, ThemeBorder(c)).
+								BorderStyle(ui.BorderDashed).
+								AlignItems(ui.Center).
+								Gap(Space3).
 								Children(func() {
-									EmptyState(c, EmptyStateProps{
-										Key:     "scripts-sheet-empty",
-										Icon:    IconTerminal(),
-										Title:   "还没有项目脚本",
-										Compact: true,
-										Action: func() {
-											Button(c.Key("scripts-sheet-add"), ButtonOpts{
-												Icon:    IconPlus(),
-												Text:    "添加脚本",
-												Label:   "添加脚本",
-												Variant: ButtonSecondary,
-												Size:    ControlSM,
-												OnClick: func() {
-													addScriptsSheetRow(s)
-												},
-											})
+									ui.Row(c.Key("scripts-sheet-empty-icon")).
+										Size(scriptsSheetEmptyIconBoxSize, scriptsSheetEmptyIconBoxSize).
+										Radius(RadiusMD).
+										Background(ThemeHover(c)).
+										Justify(ui.Center).
+										AlignItems(ui.Center).
+										Children(func() {
+											ui.Icon(c, IconTerminal()).Size(IconLG, IconLG).TextColor(ThemeTertiaryText(c))
+										})
+									ui.Text(c, "还没有项目脚本").
+										FontSize(uiFont(TypeBody)).
+										FontWeight(500).
+										TextColor(ThemeSecondaryText(c))
+									Button(c.Key("scripts-sheet-add"), ButtonOpts{
+										Icon:    IconPlus(),
+										Text:    "添加脚本",
+										Label:   "添加脚本",
+										Variant: ButtonSecondary,
+										Size:    ControlSM,
+										OnClick: func() {
+											addScriptsSheetRow(s)
 										},
-									}).FillWidth().Padding(Space6, Space4)
+									})
 								})
 							return
 						}
@@ -964,7 +1024,7 @@ func renderScriptsSheetBody(c *ui.Context, s *chatState, st *scriptsSheetState, 
 		Title:           "放弃未保存修改？",
 		Body:            "脚本配置有尚未保存的修改，放弃后将丢失这些更改。",
 		ConfirmLabel:    "放弃修改",
-		CancelLabel:     "取消",
+		CancelLabel:     "继续编辑",
 		CancelAutoFocus: true,
 		OnConfirm: func() {
 			forceCloseScriptsSheet(s)
@@ -1039,13 +1099,10 @@ func renderScriptsSheetRow(c *ui.Context, s *chatState, st *scriptsSheetState, s
 
 	item := ui.Column(c.Key("scripts-sheet-row-" + localID)).FillWidth()
 	draggedID, droppedID := SortableTarget(item, sortableScope, localID)
-	dropTarget := draggedID != ""
-	var dragFrom, dragTo int
+	dropTarget := draggedID != "" && draggedID != localID
 	if dropTarget {
 		st.mu.Lock()
 		st.dropBeforeLocalID = localID
-		dragFrom = scriptsSheetRowIndexByLocalIDLocked(st, draggedID)
-		dragTo = scriptsSheetRowIndexByLocalIDLocked(st, localID)
 		st.mu.Unlock()
 	}
 	if droppedID != "" {
@@ -1055,9 +1112,12 @@ func renderScriptsSheetRow(c *ui.Context, s *chatState, st *scriptsSheetState, s
 		st.mu.Unlock()
 		moveScriptsSheetRow(s, droppedID, localID)
 	}
+	st.mu.Lock()
+	wasDragging := st.draggingLocalID == localID
+	st.mu.Unlock()
 
 	item.Children(func() {
-		if dropTarget && dragFrom > dragTo {
+		if dropTarget {
 			renderScriptsDropIndicator(c, "scripts-sheet-drop-top-"+localID)
 		}
 
@@ -1095,10 +1155,18 @@ func renderScriptsSheetRow(c *ui.Context, s *chatState, st *scriptsSheetState, s
 				st.mu.Lock()
 				st.draggingLocalID = localID
 				st.mu.Unlock()
+			} else if wasDragging {
+				st.mu.Lock()
+				if st.draggingLocalID == localID {
+					st.draggingLocalID = ""
+				}
+				st.mu.Unlock()
 			}
 			gripColor := ThemeTertiaryText(c)
 			if gripHovered || expanded || summary.Hovered() {
 				gripColor = ThemeSecondaryText(c)
+			} else {
+				grip.Opacity(scriptsSheetDragHandleRestOpacity)
 			}
 			grip.Children(func() {
 				ui.Icon(c, iconQueueGrip).Size(IconSM, IconSM).TextColor(gripColor)
@@ -1148,23 +1216,44 @@ func renderScriptsSheetRow(c *ui.Context, s *chatState, st *scriptsSheetState, s
 				Gap(Space1).
 				Shrink(0).
 				Children(func() {
-					if summary.Hovered() || expanded {
-						delBtn := IconButton(c, IconButtonProps{
-							Key:     "scripts-sheet-remove-" + localID,
-							Icon:    IconTrash2(),
-							Label:   "删除脚本",
-							Tooltip: "删除脚本",
-							OnClick: func() {
-								childHandledClick = true
-								removeScriptsSheetRow(s, row)
-							},
-							Variant: ButtonDanger,
-							Size:    ControlSM,
+					showDelete := summary.Hovered() || summary.FocusWithin() || expanded
+					delWrap := ui.Box(c.Key("scripts-sheet-remove-wrap-"+localID)).
+						Size(ControlSM, ControlSM).
+						Shrink(0)
+					if !showDelete {
+						delWrap.Opacity(0)
+					}
+					delWrap.Children(func() {
+						delBtn := ui.ButtonBase(c.Key("scripts-sheet-remove-"+localID)).
+							Size(ControlSM, ControlSM).
+							Radius(RadiusSM).
+							Center().
+							Label("删除脚本").
+							Tooltip("删除脚本").
+							Cursor(ui.CursorPointer)
+						fg := ThemeSecondaryText(c)
+						bg := ui.Transparent
+						switch {
+						case delBtn.Pressed():
+							bg = ThemeDanger(c).Alpha(dangerPressAlpha)
+							fg = ThemeDanger(c)
+						case delBtn.Hovered():
+							bg = ThemeDanger(c).Alpha(dangerHoverAlpha)
+							fg = ThemeDanger(c)
+						}
+						delBtn.Background(bg)
+						focusRing(c, delBtn)
+						delBtn.OnClick(func() {
+							childHandledClick = true
+							removeScriptsSheetRow(s, row)
+						})
+						delBtn.Children(func() {
+							ui.Icon(c, IconTrash2()).Size(IconSM, IconSM).TextColor(fg)
 						})
 						if delBtn.Hovered() || delBtn.Pressed() {
 							childHandledClick = true
 						}
-					}
+					})
 					chevIcon := IconChevronRight()
 					if expanded {
 						chevIcon = IconChevronDown()
@@ -1172,6 +1261,10 @@ func renderScriptsSheetRow(c *ui.Context, s *chatState, st *scriptsSheetState, s
 					ui.Icon(c, chevIcon).Size(IconSM, IconSM).TextColor(ThemeTertiaryText(c))
 				})
 		})
+
+		if gripDragging {
+			item.Opacity(KanbanDragSourceOpacity)
+		}
 
 		if summary.Clicked() && !childHandledClick && !gripHovered && !gripDragging {
 			toggleScriptsSheetRow(s, localID)
@@ -1222,10 +1315,6 @@ func renderScriptsSheetRow(c *ui.Context, s *chatState, st *scriptsSheetState, s
 							})
 						})
 				})
-		}
-
-		if dropTarget && dragFrom < dragTo {
-			renderScriptsDropIndicator(c, "scripts-sheet-drop-bottom-"+localID)
 		}
 	})
 }

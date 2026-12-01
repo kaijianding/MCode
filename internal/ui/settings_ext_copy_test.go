@@ -138,8 +138,8 @@ func TestSkillSearchMatchesDescription(t *testing.T) {
 	}
 }
 
-// TestSkillBadgesDeduplicatedByGroup 覆盖：分组标题已表达的作用域徽标不再重复显示，
-// 主行显示行内 Agent 徽标（插件成员显示「Agent · 插件」）；点开行菜单 ··· 后列出成员路径与 Agent 徽标，
+// TestSkillBadgesDeduplicatedByGroup 覆盖：作用域不单独作为徽标而是写进副标题（插件成员显示「作用域 · Agent · 插件」），
+// Agent 徽标收进「Agent (1/1)」按钮，没有项目目录的项目技能不显示；点开行菜单 ··· 后列出成员路径与 Agent 徽标，
 // 且同一时刻最多开一个行菜单。
 func TestSkillBadgesDeduplicatedByGroup(t *testing.T) {
 	testenv.TempHome(t)
@@ -153,14 +153,14 @@ func TestSkillBadgesDeduplicatedByGroup(t *testing.T) {
 
 	tt := ui.NewTester(func(c *ui.Context) { renderSkillsContent(c, st) }, 1000, 2000)
 
-	// 分组标题已表达作用域，主行不显示重复的作用域徽标；扩展页只展示全局与外部技能。
+	// 作用域不单独做成徽标而是写进副标题；技能页默认「全部范围」，没有项目目录的项目技能不显示。
 	for _, hidden := range []string{"全局", "项目", "外部", "项目技能 (1)", "p-skill"} {
 		if _, ok := tt.Find(hidden); ok {
 			t.Fatalf("扩展页不应渲染 %q；全部文本=%v", hidden, tt.Texts())
 		}
 	}
-	// 主行保留行内 Agent 徽标，插件成员显示「Cursor · 插件」。
-	for _, want := range []string{"全局技能 (2)", "Claude", "Cursor · 插件"} {
+	// 作用域与 Agent 摘要写进副标题；Agent 徽标收进「Agent (1/1)」按钮。
+	for _, want := range []string{"全局技能 (2)", "全局 · Claude", "全局 · Cursor · 插件", "Agent (1/1)"} {
 		if _, ok := tt.Find(want); !ok {
 			t.Fatalf("缺少 %q；全部文本=%v", want, tt.Texts())
 		}
@@ -192,10 +192,10 @@ func TestSkillBadgesDeduplicatedByGroup(t *testing.T) {
 		t.Fatalf("切换行菜单后上一行的路径不应继续显示；全部文本=%v", tt.Texts())
 	}
 
-	// 项目技能只在项目页渲染：保留 Codex 徽标与行菜单路径。
+	// 项目技能只在项目页渲染：保留 Codex 摘要、Agent (1/1) 按钮与行菜单路径。
 	projTT := ui.NewTester(func(c *ui.Context) { renderProjectSkillsBody(c, st) }, 1000, 2000)
-	if !projTT.HasText("p-skill") || !projTT.HasText("Codex") {
-		t.Fatalf("项目技能列表缺少 p-skill 或 Codex 徽标；全部文本=%v", projTT.Texts())
+	if !projTT.HasText("p-skill") || !projTT.HasText("Codex") || !projTT.HasText("Agent (1/1)") {
+		t.Fatalf("项目技能列表缺少 p-skill、Codex 或 Agent 按钮；全部文本=%v", projTT.Texts())
 	}
 	if projTT.HasText("g-skill") || projTT.HasText("e-skill") {
 		t.Fatalf("项目技能列表不应包含全局或外部技能；全部文本=%v", projTT.Texts())

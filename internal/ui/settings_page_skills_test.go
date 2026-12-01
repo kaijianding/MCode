@@ -251,8 +251,8 @@ func TestSkills_SingleCard(t *testing.T) {
 		{Agent: "claude", Scope: "global", Name: "global-skill", Enabled: true},
 		{Scope: "external", Name: "external-skill", Enabled: true},
 	}
-	tt := ui.NewTester(func(c *ui.Context) { renderSettingsTreeSection(c, st, sectionSkills, false) }, 1000, 2000)
-	for _, text := range []string{"设置卡片 skills.list", "全局技能 (2)", "2 个技能", "技能更多操作"} {
+	tt := ui.NewTester(func(c *ui.Context) { renderPageExtensions(c, st) }, 1000, 2000)
+	for _, text := range []string{"设置卡片 skills.list", "全局技能 (2)", "导入", "全部范围"} {
 		if _, ok := tt.Find(text); !ok {
 			t.Fatalf("缺少 %q", text)
 		}
@@ -260,32 +260,6 @@ func TestSkills_SingleCard(t *testing.T) {
 	for _, removed := range []string{"项目技能 (1)", "project-skill", "Claude 全局技能 (1)", "外部与插件技能 (1)"} {
 		if tt.HasText(removed) {
 			t.Fatalf("扩展页技能列表不应再出现 %q", removed)
-		}
-	}
-	for _, hidden := range []string{"打开目录", "重新扫描"} {
-		if tt.HasText(hidden) {
-			t.Fatalf("顶栏收起态不应直接出现 %q", hidden)
-		}
-	}
-	if err := tt.Click("技能更多操作"); err != nil {
-		t.Fatalf("点击顶栏更多菜单失败: %v", err)
-	}
-	tt.Advance(motionPop + 60*time.Millisecond)
-	tt.Frame()
-	for _, item := range []string{"打开目录", "重新扫描"} {
-		if !tt.HasText(item) {
-			t.Fatalf("顶栏菜单缺少 %q", item)
-		}
-	}
-	// 关闭顶栏浮层后再测试搜索框输入。
-	if err := tt.Click("技能更多操作"); err != nil {
-		t.Fatalf("再次点击顶栏更多菜单失败: %v", err)
-	}
-	tt.Advance(motionPop + 60*time.Millisecond)
-	tt.Frame()
-	for _, label := range []string{"设置卡片 sec-skills-project", "设置卡片 sec-skills-external", "sec-skills-global-claude-card"} {
-		if _, ok := tt.Find(label); ok {
-			t.Fatalf("不应存在嵌套卡片 %q", label)
 		}
 	}
 	if err := tt.Click("搜索技能"); err != nil {
@@ -546,7 +520,7 @@ func TestRenderSkillListShowsInjectBadge(t *testing.T) {
 	tt := ui.NewTester(func(c *ui.Context) { renderPageExtensions(c, st) }, 1000, 2000)
 
 	waitFor(t, tt, func() bool {
-		return tt.HasText("mcode 注入") && tt.HasText("Agent 自行加载") && tt.HasText("injected-skill")
+		return tt.HasText("mcode 注入") && !tt.HasText("Agent 自行加载") && tt.HasText("injected-skill")
 	})
 	if tt.HasText("标记为\"mcode 注入\"的技能会进入提示词") {
 		t.Fatalf("技能页不应显示旧说明")
@@ -586,7 +560,7 @@ func TestSettingsPageSkills_SearchFiltersByTitle(t *testing.T) {
 	if tt.HasText("first-skill") || tt.HasText("second-skill") {
 		t.Fatalf("无匹配时不应列出技能: %v", tt.Texts())
 	}
-	if !tt.HasText("无匹配的技能") {
+	if !tt.HasText("无匹配的全局技能") {
 		t.Fatalf("无匹配时应给空态提示: %v", tt.Texts())
 	}
 }
@@ -699,18 +673,10 @@ func TestSettingsPageSkills_Narrow640NoOverflow(t *testing.T) {
 	assertUIReview25DetailBounds(t, tt, 640, "设置卡片 skills.list")
 }
 
-// TestSkillsRowMenu 覆盖技能列表行瘦身与 ··· 菜单：主行只留名称、徽标与启停开关，
-// 路径/在访达中显示/移到废纸篓收进行菜单，打开目录/重新扫描收进顶栏菜单，同一时刻最多开一个行菜单。
+// TestSkillsRowMenu 覆盖技能列表行瘦身与 ··· 菜单：主行只留名称、副标题摘要与启停开关，
+// 路径/在访达中显示/移到废纸篓收进行菜单，同一时刻最多开一个行菜单。
 func TestSkillsRowMenu(t *testing.T) {
 	testenv.TempHome(t)
-	origScanSkills := scanSkills
-	origScanMCP := scanMCP
-	t.Cleanup(func() {
-		scanSkills = origScanSkills
-		scanMCP = origScanMCP
-	})
-
-	var rescanCount atomic.Int32
 	skill1 := agentconf.Skill{
 		Agent:   "claude",
 		Scope:   "global",
@@ -726,19 +692,14 @@ func TestSkillsRowMenu(t *testing.T) {
 		Path:    "/tmp/skills/menu-skill-two/SKILL.md",
 		Enabled: true,
 	}
-	scanSkills = func(agentconf.Options) ([]agentconf.Skill, error) {
-		rescanCount.Add(1)
-		return []agentconf.Skill{skill1, skill2}, nil
-	}
-	scanMCP = func(agentconf.Options) ([]agentconf.MCPServer, error) { return nil, nil }
 
 	st := NewSettingsState(settingsTestDir(t), nil, nil)
 	st.agentConfLoaded = true
 	st.skills = []agentconf.Skill{skill1, skill2}
 	tt := ui.NewTester(func(c *ui.Context) { renderSkillsContent(c, st) }, 1000, 900)
 
-	// 主行不直接露出路径、访达入口、移到废纸篓以及顶栏二级操作。
-	for _, hidden := range []string{skill1.Path, skill2.Path, revealInFileManagerLabel() + " · Claude", "移到废纸篓 · Claude", "打开目录", "重新扫描"} {
+	// 主行不直接露出路径、访达入口、移到废纸篓。
+	for _, hidden := range []string{skill1.Path, skill2.Path, revealInFileManagerLabel() + " · Claude", "移到废纸篓 · Claude"} {
 		if tt.HasText(hidden) {
 			t.Fatalf("未展开菜单时不应出现 %q", hidden)
 		}
@@ -796,24 +757,6 @@ func TestSkillsRowMenu(t *testing.T) {
 	if tt.HasText(skill2.Path) {
 		t.Fatalf("再次点击后第二行菜单应关闭")
 	}
-
-	// 点击顶栏 ···：显示「打开目录」「重新扫描」，并可触发重新扫描。
-	if err := tt.Click("技能更多操作"); err != nil {
-		t.Fatalf("点击顶栏更多菜单失败: %v", err)
-	}
-	tt.Advance(motionPop + 60*time.Millisecond)
-	tt.Frame()
-	for _, want := range []string{"打开目录", "重新扫描"} {
-		if !tt.HasText(want) {
-			t.Fatalf("顶栏菜单缺少 %q，当前文本=%v", want, tt.Texts())
-		}
-	}
-	if err := tt.Click("重新扫描"); err != nil {
-		t.Fatalf("点击重新扫描失败: %v", err)
-	}
-	waitFor(t, tt, func() bool {
-		return rescanCount.Load() == 1 && !tt.HasText("重新扫描")
-	})
 }
 
 func TestMergeSkills(t *testing.T) {
@@ -856,44 +799,90 @@ func TestMergeSkills(t *testing.T) {
 
 func TestSkillAgentBadgeTogglesOnlyThatAgent(t *testing.T) {
 	testenv.TempHome(t)
-	dataDir := settingsTestDir(t)
-	st := NewSettingsState(dataDir, nil, nil)
-	st.agentConfLoaded = true
+	origScanSkills, origScanMCP := scanSkills, scanMCP
+	t.Cleanup(func() {
+		scanSkills = origScanSkills
+		scanMCP = origScanMCP
+	})
 
+	dataDir := settingsTestDir(t)
 	claudeSkill := agentconf.Skill{Agent: "claude", Scope: "global", Name: "brainstorming", Digest: "abcd1234", Path: "/tmp/claude/brainstorming/SKILL.md", Enabled: true}
 	codexSkill := agentconf.Skill{Agent: "codex", Scope: "global", Name: "brainstorming", Digest: "abcd1234", Path: "/tmp/codex/brainstorming/SKILL.md", Enabled: true}
-	st.skills = []agentconf.Skill{claudeSkill, codexSkill}
+	baseSkills := []agentconf.Skill{claudeSkill, codexSkill}
+	scanSkills = func(opts agentconf.Options) ([]agentconf.Skill, error) {
+		out := make([]agentconf.Skill, len(baseSkills))
+		for i, sk := range baseSkills {
+			sk.Enabled = agentconf.IsSkillActive(opts, sk)
+			sk.Disabled = !sk.Enabled
+			out[i] = sk
+		}
+		return out, nil
+	}
+	scanMCP = func(agentconf.Options) ([]agentconf.MCPServer, error) { return nil, nil }
+
+	st := NewSettingsState(dataDir, nil, nil)
+	st.agentConfLoaded = true
+	st.skills = append([]agentconf.Skill(nil), baseSkills...)
 
 	tt := ui.NewTester(func(c *ui.Context) { renderSkillsContent(c, st) }, 1000, 800)
 
+	if !tt.HasText("Agent (2/2)") {
+		t.Fatalf("技能行缺少 Agent (2/2) 幽灵按钮: %v", tt.Texts())
+	}
+	if err := tt.Click("Agent「brainstorming」"); err != nil {
+		t.Fatalf("打开 Agent 浮层失败: %v", err)
+	}
+	tt.Advance(motionPop + 60*time.Millisecond)
+	tt.Frame()
+
 	if err := tt.Click("Codex：已启用「brainstorming」"); err != nil {
-		t.Fatalf("点击 Codex 徽标失败: %v", err)
+		t.Fatalf("点击 Codex 浮层项失败: %v", err)
 	}
 
 	opts := agentconf.Options{DataDir: dataDir}
-	if agentconf.IsSkillActive(opts, codexSkill) {
-		t.Fatal("点击 Codex 徽标后 Codex 成员应变为停用")
-	}
+	waitFor(t, tt, func() bool {
+		st.mu.Lock()
+		loading := st.agentConfLoading
+		st.mu.Unlock()
+		return !loading && !agentconf.IsSkillActive(opts, codexSkill) && tt.HasText("Agent (1/2)")
+	})
 	if !agentconf.IsSkillActive(opts, claudeSkill) {
-		t.Fatal("点击 Codex 徽标不应影响 Claude 成员")
+		t.Fatal("点击 Codex 浮层项不应影响 Claude 成员")
 	}
 	if _, ok := tt.Find("Codex：已停用「brainstorming」"); !ok {
-		t.Fatal("Codex 徽标应更新为已停用标签")
+		t.Fatal("Codex 浮层项应更新为已停用标签")
 	}
 	if _, ok := tt.Find("Claude：已启用「brainstorming」"); !ok {
-		t.Fatal("Claude 徽标应保持已启用标签")
+		t.Fatal("Claude 浮层项应保持已启用标签")
 	}
 }
 
 func TestSkillRowToggleAffectsAllMembers(t *testing.T) {
 	testenv.TempHome(t)
-	dataDir := settingsTestDir(t)
-	st := NewSettingsState(dataDir, nil, nil)
-	st.agentConfLoaded = true
+	origScanSkills, origScanMCP := scanSkills, scanMCP
+	t.Cleanup(func() {
+		scanSkills = origScanSkills
+		scanMCP = origScanMCP
+	})
 
+	dataDir := settingsTestDir(t)
 	claudeSkill := agentconf.Skill{Agent: "claude", Scope: "global", Name: "row-toggle-skill", Digest: "d1", Path: "/tmp/claude/row-toggle-skill/SKILL.md", Enabled: true}
 	codexSkill := agentconf.Skill{Agent: "codex", Scope: "global", Name: "row-toggle-skill", Digest: "d1", Path: "/tmp/codex/row-toggle-skill/SKILL.md", Enabled: true}
-	st.skills = []agentconf.Skill{claudeSkill, codexSkill}
+	baseSkills := []agentconf.Skill{claudeSkill, codexSkill}
+	scanSkills = func(opts agentconf.Options) ([]agentconf.Skill, error) {
+		out := make([]agentconf.Skill, len(baseSkills))
+		for i, sk := range baseSkills {
+			sk.Enabled = agentconf.IsSkillActive(opts, sk)
+			sk.Disabled = !sk.Enabled
+			out[i] = sk
+		}
+		return out, nil
+	}
+	scanMCP = func(agentconf.Options) ([]agentconf.MCPServer, error) { return nil, nil }
+
+	st := NewSettingsState(dataDir, nil, nil)
+	st.agentConfLoaded = true
+	st.skills = append([]agentconf.Skill(nil), baseSkills...)
 
 	tt := ui.NewTester(func(c *ui.Context) { renderSkillsContent(c, st) }, 1000, 800)
 
@@ -901,122 +890,175 @@ func TestSkillRowToggleAffectsAllMembers(t *testing.T) {
 		t.Fatalf("点击整行开关失败: %v", err)
 	}
 	opts := agentconf.Options{DataDir: dataDir}
-	if agentconf.IsSkillActive(opts, claudeSkill) || agentconf.IsSkillActive(opts, codexSkill) {
-		t.Fatal("整行关闭后所有成员均应停用")
-	}
+	waitFor(t, tt, func() bool {
+		st.mu.Lock()
+		loading := st.agentConfLoading
+		st.mu.Unlock()
+		return !loading && !agentconf.IsSkillActive(opts, claudeSkill) && !agentconf.IsSkillActive(opts, codexSkill)
+	})
 
 	if err := tt.Click("切换row-toggle-skill"); err != nil {
 		t.Fatalf("再次点击整行开关失败: %v", err)
 	}
-	if !agentconf.IsSkillActive(opts, claudeSkill) || !agentconf.IsSkillActive(opts, codexSkill) {
-		t.Fatal("整行开启后所有成员均应启用")
-	}
+	waitFor(t, tt, func() bool {
+		st.mu.Lock()
+		loading := st.agentConfLoading
+		st.mu.Unlock()
+		return !loading && agentconf.IsSkillActive(opts, claudeSkill) && agentconf.IsSkillActive(opts, codexSkill)
+	})
 }
 
-func TestSkillAgentFilterBatchOnlyThatAgent(t *testing.T) {
+func TestSkillBatchEnableOnlyThatAgent(t *testing.T) {
 	testenv.TempHome(t)
-	dataDir := settingsTestDir(t)
-	st := NewSettingsState(dataDir, nil, nil)
-	st.agentConfLoaded = true
+	origScanSkills, origScanMCP := scanSkills, scanMCP
+	t.Cleanup(func() {
+		scanSkills = origScanSkills
+		scanMCP = origScanMCP
+	})
 
+	dataDir := settingsTestDir(t)
 	sharedClaude := agentconf.Skill{Agent: "claude", Scope: "global", Name: "shared-skill", Digest: "s1", Path: "/tmp/claude/shared-skill/SKILL.md", Enabled: true}
 	sharedCodex := agentconf.Skill{Agent: "codex", Scope: "global", Name: "shared-skill", Digest: "s1", Path: "/tmp/codex/shared-skill/SKILL.md", Enabled: true}
 	onlyClaude := agentconf.Skill{Agent: "claude", Scope: "global", Name: "claude-only-skill", Digest: "c1", Path: "/tmp/claude/claude-only-skill/SKILL.md", Enabled: true}
-	st.skills = []agentconf.Skill{sharedClaude, sharedCodex, onlyClaude}
+	baseSkills := []agentconf.Skill{sharedClaude, sharedCodex, onlyClaude}
+	scanSkills = func(opts agentconf.Options) ([]agentconf.Skill, error) {
+		out := make([]agentconf.Skill, len(baseSkills))
+		for i, sk := range baseSkills {
+			sk.Enabled = agentconf.IsSkillActive(opts, sk)
+			sk.Disabled = !sk.Enabled
+			out[i] = sk
+		}
+		return out, nil
+	}
+	scanMCP = func(agentconf.Options) ([]agentconf.MCPServer, error) { return nil, nil }
 
-	tt := ui.NewTester(func(c *ui.Context) { renderSkillsContent(c, st) }, 1000, 800)
+	st := NewSettingsState(dataDir, nil, nil)
+	st.agentConfLoaded = true
+	st.skills = append([]agentconf.Skill(nil), baseSkills...)
 
-	if tt.HasText("全部开启") || tt.HasText("全部禁用") {
-		t.Fatal("选中「全部」时不应显示批量按钮")
-	}
-	if !tt.HasText("shared-skill") || !tt.HasText("claude-only-skill") {
-		t.Fatalf("「全部」筛选时应显示全部技能: %v", tt.Texts())
-	}
-
-	if err := tt.Click("筛选 Agent"); err != nil {
-		t.Fatalf("点击 Agent 筛选按钮失败: %v", err)
-	}
-	tt.Advance(motionPop + 60*time.Millisecond)
-	tt.Frame()
-
-	if err := tt.Click("筛选：Codex"); err != nil {
-		t.Fatalf("选择 Codex 筛选失败: %v", err)
-	}
-	tt.Advance(motionPop + 60*time.Millisecond)
-	tt.Frame()
-
-	if !tt.HasText("shared-skill") || tt.HasText("claude-only-skill") {
-		t.Fatalf("筛选 Codex 后结果不正确: %v", tt.Texts())
-	}
-	if !tt.HasText("全部开启") || !tt.HasText("全部禁用") {
-		t.Fatal("选中特定 Agent 时应显示批量按钮")
-	}
-
-	if err := tt.Click("全部禁用"); err != nil {
-		t.Fatalf("点击「全部禁用」失败: %v", err)
-	}
 	opts := agentconf.Options{DataDir: dataDir}
+	setSkillsEnabledIn(st, "", []agentconf.Skill{sharedCodex}, false)
 	if agentconf.IsSkillActive(opts, sharedCodex) {
-		t.Fatal("Codex 成员应被批量禁用")
+		t.Fatal("批量禁用 Codex 成员后应为停用")
 	}
 	if !agentconf.IsSkillActive(opts, sharedClaude) || !agentconf.IsSkillActive(opts, onlyClaude) {
 		t.Fatal("批量禁用 Codex 不应影响 Claude 成员")
 	}
 
-	if err := tt.Click("全部开启"); err != nil {
-		t.Fatalf("点击「全部开启」失败: %v", err)
-	}
+	setSkillsEnabledIn(st, "", []agentconf.Skill{sharedCodex}, true)
 	if !agentconf.IsSkillActive(opts, sharedCodex) {
-		t.Fatal("点击「全部开启」后 Codex 成员应恢复启用")
+		t.Fatal("批量开启 Codex 成员后应恢复启用")
 	}
 }
 
 func TestSkillBadgeAnimationSettles(t *testing.T) {
+	stubSkills := func(t *testing.T, dataDir string, base []agentconf.Skill) {
+		origScanSkills, origScanMCP := scanSkills, scanMCP
+		t.Cleanup(func() {
+			scanSkills = origScanSkills
+			scanMCP = origScanMCP
+		})
+		scanSkills = func(opts agentconf.Options) ([]agentconf.Skill, error) {
+			out := make([]agentconf.Skill, len(base))
+			for i, sk := range base {
+				if sk.Disabled {
+					out[i] = sk
+					continue
+				}
+				sk.Enabled = agentconf.IsSkillActive(opts, sk)
+				sk.Disabled = !sk.Enabled
+				out[i] = sk
+			}
+			return out, nil
+		}
+		scanMCP = func(agentconf.Options) ([]agentconf.MCPServer, error) { return nil, nil }
+	}
+
 	t.Run("正常动效结束后不再请求下一帧", func(t *testing.T) {
 		setAppReduceMotion(t, false)
 		testenv.TempHome(t)
-		st := NewSettingsState(settingsTestDir(t), nil, nil)
-		st.agentConfLoaded = true
-		st.skills = []agentconf.Skill{
+		dataDir := settingsTestDir(t)
+		base := []agentconf.Skill{
 			{Agent: "claude", Scope: "global", Name: "anim-skill", Digest: "a1", Enabled: true},
 			{Agent: "codex", Scope: "global", Name: "anim-skill", Digest: "a1", Enabled: false, Disabled: true},
 			{Agent: "cursor", Scope: "global", Name: "anim-skill", Digest: "a1", Enabled: false, Disabled: true},
 		}
+		_ = agentconf.SetSkillEnabled(agentconf.Options{DataDir: dataDir}, base[1], false)
+		_ = agentconf.SetSkillEnabled(agentconf.Options{DataDir: dataDir}, base[2], false)
+		stubSkills(t, dataDir, base)
+
+		st := NewSettingsState(dataDir, nil, nil)
+		st.agentConfLoaded = true
+		st.skills = append([]agentconf.Skill(nil), base...)
 
 		tt := ui.NewTester(func(c *ui.Context) { renderSkillsContent(c, st) }, 1000, 600)
 		tt.Frame()
 
-		if err := tt.Click("Codex：已停用「anim-skill」"); err != nil {
-			t.Fatalf("点击 Codex 徽标失败: %v", err)
+		if err := tt.Click("Agent「anim-skill」"); err != nil {
+			t.Fatalf("打开 Agent 浮层失败: %v", err)
 		}
-		tt.Advance(DurSnap + 50*time.Millisecond)
+		tt.Advance(motionPop + 60*time.Millisecond)
 		tt.Frame()
 		if tt.FramePending() {
-			t.Fatal("徽标过渡结束后不应继续请求下一帧")
+			t.Fatal("Agent 浮层展开后不应继续请求下一帧")
+		}
+
+		if err := tt.Click("Codex：已停用「anim-skill」"); err != nil {
+			t.Fatalf("点击 Codex 浮层项失败: %v", err)
+		}
+		waitFor(t, tt, func() bool {
+			st.mu.Lock()
+			loading := st.agentConfLoading
+			st.mu.Unlock()
+			return !loading
+		})
+		tt.Advance(DurBase + 50*time.Millisecond)
+		tt.Frame()
+		if tt.FramePending() {
+			t.Fatal("Agent 浮层过渡结束后不应继续请求下一帧")
 		}
 	})
 
 	t.Run("ReduceMotion开启时立即到终点", func(t *testing.T) {
 		setAppReduceMotion(t, true)
 		testenv.TempHome(t)
-		st := NewSettingsState(settingsTestDir(t), nil, nil)
-		st.agentConfLoaded = true
-		st.skills = []agentconf.Skill{
+		dataDir := settingsTestDir(t)
+		base := []agentconf.Skill{
 			{Agent: "claude", Scope: "global", Name: "anim-skill", Digest: "a1", Enabled: true},
 			{Agent: "codex", Scope: "global", Name: "anim-skill", Digest: "a1", Enabled: false, Disabled: true},
 			{Agent: "cursor", Scope: "global", Name: "anim-skill", Digest: "a1", Enabled: false, Disabled: true},
 		}
+		_ = agentconf.SetSkillEnabled(agentconf.Options{DataDir: dataDir}, base[1], false)
+		_ = agentconf.SetSkillEnabled(agentconf.Options{DataDir: dataDir}, base[2], false)
+		stubSkills(t, dataDir, base)
+
+		st := NewSettingsState(dataDir, nil, nil)
+		st.agentConfLoaded = true
+		st.skills = append([]agentconf.Skill(nil), base...)
 
 		tt := ui.NewTesterWith(func(c *ui.Context) { renderSkillsContent(c, st) }, 1000, 600, ui.TesterOptions{
 			Preferences: ui.Preferences{ReduceMotion: true},
 		})
 		tt.Frame()
 
-		if err := tt.Click("Codex：已停用「anim-skill」"); err != nil {
-			t.Fatalf("点击 Codex 徽标失败: %v", err)
+		if err := tt.Click("Agent「anim-skill」"); err != nil {
+			t.Fatalf("打开 Agent 浮层失败: %v", err)
 		}
 		if tt.FramePending() {
-			t.Fatal("ReduceMotion 开启时切换徽标不应请求后续帧")
+			t.Fatal("ReduceMotion 开启时打开 Agent 浮层不应请求后续帧")
+		}
+		if err := tt.Click("Codex：已停用「anim-skill」"); err != nil {
+			t.Fatalf("点击 Codex 浮层项失败: %v", err)
+		}
+		waitFor(t, tt, func() bool {
+			st.mu.Lock()
+			loading := st.agentConfLoading
+			st.mu.Unlock()
+			return !loading
+		})
+		tt.Frame()
+		if tt.FramePending() {
+			t.Fatal("ReduceMotion 开启时切换 Agent 项不应请求后续帧")
 		}
 	})
 }

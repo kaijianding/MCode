@@ -172,6 +172,7 @@ var settingHints = map[string]string{
 	"row-nowledge-sync-threads":             "打开后，会话空闲时自动存入记忆库，供以后检索。",
 	"row-nowledge-sync-helper-threads":      "打开后，子代理的会话也存入记忆库。",
 	"row-nowledge-sync-automation-threads":  "打开后，自动化运行的会话也存入记忆库。",
+	"row-nowledge-project-spaces":           "管理各项目使用的记忆空间。选「自动匹配」时，按目录名匹配。",
 	"row-memory-space":                      "这个项目用哪个记忆空间。选「自动匹配」时，按目录名匹配。",
 	"row-project-scripts":                   "管理当前项目的常用脚本，可在新建工作树时自动运行。",
 	"block-project-skills":                  "管理当前项目目录内的项目级技能。",

@@ -11,7 +11,7 @@ func renderSkillsSearchBox(c *ui.Context, st *SettingsState, query *string) {
 		Key:         "input-skills-search",
 		Value:       query,
 		Label:       "搜索技能",
-		Placeholder: "搜索技能",
+		Placeholder: "搜索全局或项目技能…",
 		Grow:        true,
 		Clearable:   true,
 		ClearLabel:  "清除搜索",
@@ -23,6 +23,10 @@ func renderSkillsSearchBox(c *ui.Context, st *SettingsState, query *string) {
 
 // 技能开关写入 agentconf 而非 config.Config，失败时保留原值。
 func renderSkillToggle(c *ui.Context, st *SettingsState, key, title string, members []agentconf.Skill) {
+	renderSkillToggleIn(c, st, key, st.agentConfWriteOptions().ProjectDir, title, members)
+}
+
+func renderSkillToggleIn(c *ui.Context, st *SettingsState, key, projectDir, title string, members []agentconf.Skill) {
 	allEnabled := len(members) > 0
 	for _, sk := range members {
 		if !isSkillMemberEnabled(sk) {
@@ -32,6 +36,6 @@ func renderSkillToggle(c *ui.Context, st *SettingsState, key, title string, memb
 	}
 	toggleFunc(
 		func(*SettingsState) (bool, bool) { return allEnabled, false },
-		func(st *SettingsState, on bool) { setSkillsEnabled(st, members, on) },
+		func(st *SettingsState, on bool) { setSkillsEnabledIn(st, projectDir, members, on) },
 	).render(c, st, setting{ID: key, Title: title})
 }

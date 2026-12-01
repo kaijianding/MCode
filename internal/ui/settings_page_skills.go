@@ -19,18 +19,24 @@ type skillMemberLinkInfo struct {
 	realDir   string
 }
 
+const (
+	skillAgentMenuMinWidth float32 = 190
+	skillAgentMenuMaxWidth float32 = 280
+	skillAgentChevronSize  float32 = 12
+)
+
 type skillsPageState struct {
 	busy              bool
 	deleteSkill       *agentconf.Skill
 	deleteOpts        agentconf.Options
+	deleteProjectDir  string
 	deleteBrokenLinks int
-	// 浮层开合状态与筛选状态仅在 UI 线程读写（appPopover 关闭时会写回）。
-	agentFilter     string
-	agentFilterOpen bool
-	topMenuOpen     bool
-	rowMenuKey      string
-	rowMenuOpen     bool
-	rowMenuLinks    []skillMemberLinkInfo
+	// 浮层开合状态仅在 UI 线程读写（appPopover 关闭时会写回）。
+	rowMenuKey    string
+	rowMenuOpen   bool
+	rowMenuLinks  []skillMemberLinkInfo
+	agentMenuKey  string
+	agentMenuOpen bool
 }
 
 // 调用方持有 st.mu；状态跟随设置面板关闭释放。
@@ -58,9 +64,9 @@ func skillOperationBusy(st *SettingsState) bool {
 }
 
 func importSkillFolder(st *SettingsState) {
-	opts := st.agentConfWriteOptions()
+	opts := st.agentConfWriteOptionsFor("")
 	pick := pickSkillFolder
-	runSkillOperation(st, func() (bool, error) {
+	runSkillOperationFor(st, "", func() (bool, error) {
 		path, ok, err := pick()
 		if err != nil || !ok {
 			return false, err
@@ -71,6 +77,10 @@ func importSkillFolder(st *SettingsState) {
 }
 
 func runSkillOperation(st *SettingsState, operation func() (bool, error)) {
+	runSkillOperationFor(st, st.currentProjectDir(), operation)
+}
+
+func runSkillOperationFor(st *SettingsState, projectDir string, operation func() (bool, error)) {
 	st.mu.Lock()
 	page := getSkillsPageLocked(st)
 	if page.busy || st.agentConfLoading {
@@ -98,7 +108,7 @@ func runSkillOperation(st *SettingsState, operation func() (bool, error)) {
 			if err == nil {
 				resetSkillCache()
 			}
-			st.loadAgentConf(st.currentProjectDir())
+			st.rescanAfterWrite(projectDir)
 			if err != nil {
 				st.setAgentConfWriteErr(err.Error())
 			}
@@ -112,10 +122,12 @@ func renderSkillDeleteDialog(c *ui.Context, st *SettingsState) {
 	page := st.skillsPage
 	var skill *agentconf.Skill
 	var opts agentconf.Options
+	var projectDir string
 	var brokenLinks int
 	if page != nil {
 		skill = page.deleteSkill
 		opts = page.deleteOpts
+		projectDir = page.deleteProjectDir
 		brokenLinks = page.deleteBrokenLinks
 	}
 	st.mu.Unlock()
@@ -126,6 +138,7 @@ func renderSkillDeleteDialog(c *ui.Context, st *SettingsState) {
 	closeModal := func() {
 		st.mu.Lock()
 		page.deleteSkill = nil
+		page.deleteProjectDir = ""
 		page.deleteBrokenLinks = 0
 		st.mu.Unlock()
 		st.invalidate()
@@ -141,7 +154,7 @@ func renderSkillDeleteDialog(c *ui.Context, st *SettingsState) {
 		CancelLabel: "取消", CancelA11y: "取消删除技能",
 		OnConfirm: func() {
 			closeModal()
-			runSkillOperation(st, func() (bool, error) {
+			runSkillOperationFor(st, projectDir, func() (bool, error) {
 				return true, agentconf.DeleteSkill(opts, *skill)
 			})
 		},
@@ -320,52 +333,10 @@ func skillMatchesQuery(entry skillEntry, query string) bool {
 	return false
 }
 
-func entryMatchesAgent(entry skillEntry, agent string) bool {
-	if agent == "" {
-		return true
-	}
-	for _, m := range entry.Members {
-		if strings.EqualFold(strings.TrimSpace(m.Agent), agent) {
-			return true
-		}
-	}
-	return false
-}
-
-func collectSkillAgentOptions(skills []agentconf.Skill) []skillAgentOption {
-	opts := []skillAgentOption{{agent: "", label: "全部"}}
-	seen := make(map[string]bool)
-	for _, sk := range skills {
-		a := strings.ToLower(strings.TrimSpace(sk.Agent))
-		if a == "" || seen[a] {
-			continue
-		}
-		label := skillAgentLabel(a)
-		if label == "" {
-			continue
-		}
-		seen[a] = true
-		opts = append(opts, skillAgentOption{agent: a, label: label})
-	}
-	return opts
-}
-
-func collectGroupAgentMembers(entries []skillEntry, agent string) []agentconf.Skill {
-	var members []agentconf.Skill
-	for _, e := range entries {
-		for _, m := range e.Members {
-			if strings.EqualFold(strings.TrimSpace(m.Agent), agent) {
-				members = append(members, m)
-			}
-		}
-	}
-	return members
-}
-
-func filterSkillEntries(entries []skillEntry, query, agent string) []skillEntry {
+func filterSkillEntries(entries []skillEntry, query string) []skillEntry {
 	var out []skillEntry
 	for _, e := range entries {
-		if skillMatchesQuery(e, query) && entryMatchesAgent(e, agent) {
+		if skillMatchesQuery(e, query) {
 			out = append(out, e)
 		}
 	}
@@ -442,71 +413,165 @@ func filterSettingsSkillsByScope(skills []agentconf.Skill, scope string) []agent
 	return out
 }
 
+type projectSkillsSnapshotItem struct {
+	proj    Project
+	raw     []agentconf.Skill
+	entries []skillEntry
+	loaded  bool
+	loading bool
+	errMsg  string
+}
+
 func renderSkillsContent(c *ui.Context, st *SettingsState) {
 	snap := snapshotSkillsState(st)
 	page := snap.page
 
+	currentFilter, showGlobal, projsToShow, scopeLabels, labelToFilter, filterToLabel := extensionsScopeState(st)
+	for _, p := range projsToShow {
+		st.ensureProjectAgentConf(p.Path)
+	}
+
 	globalRaw := filterSettingsSkillsByScope(snap.skills, "global")
 	globalEntries := mergeSkills(globalRaw)
 
-	agentOptions := collectSkillAgentOptions(globalRaw)
-	if page.agentFilter != "" {
-		found := false
-		for _, opt := range agentOptions {
-			if opt.agent == page.agentFilter {
-				found = true
-				break
-			}
+	projSnaps := make([]projectSkillsSnapshotItem, 0, len(projsToShow))
+	anyProjLoading := false
+	for _, p := range projsToShow {
+		pRaw, pLoaded, pLoading, pErr := st.projectSkillsSnapshot(p.Path)
+		pEntries := mergeSkills(pRaw)
+		if pLoading && !pLoaded {
+			anyProjLoading = true
 		}
-		if !found {
-			page.agentFilter = ""
-		}
+		projSnaps = append(projSnaps, projectSkillsSnapshotItem{
+			proj:    p,
+			raw:     pRaw,
+			entries: pEntries,
+			loaded:  pLoaded,
+			loading: pLoading,
+			errMsg:  pErr,
+		})
 	}
+
+	st.mu.Lock()
+	jumpProjectID := st.extensionsJumpHighlightProjectID
+	jumpSeq := st.extensionsJumpHighlightSeq
+	st.mu.Unlock()
 
 	defer renderSkillDeleteDialog(c, st)
-	renderSkillsActions(c, st, page, len(globalEntries))
 
-	// 按全字段过滤，空值显示全部；SearchField 带 Grow: true，放在横向 Row 里占满行宽。
 	searchText := getSkillsSearchText(st)
-	ui.Row(c.Key("skills-search-row")).
-		FillWidth().
-		AlignItems(ui.Center).
-		Gap(Space2).
-		Margin(Space0, Space0, Space4, Space0).
-		Children(func() {
-			renderSkillsSearchBox(c, st, searchText)
-			renderSkillsAgentFilter(c, st, page, agentOptions)
-		})
 	searchQuery := strings.TrimSpace(*searchText)
 
-	if snap.loading || snap.operating {
-		// 扫描中用转圈代替说明句。
-		LoadingIndicator(c, "skills-loading", "", IconSM).Margin(Space3, settingsRowPadX, Space1, settingsRowPadX)
-	}
-	if snap.errMsg != "" {
-		ui.Text(c, snap.errMsg).
-			FontSize(uiFont(TypeBody)).
-			TextColor(ThemeDanger(c)).
-			Margin(Space3, settingsRowPadX, Space1, settingsRowPadX)
-	}
-	if snap.writeErr != "" {
-		ui.Text(c, snap.writeErr).
-			FontSize(uiFont(TypeBody)).
-			TextColor(ThemeDanger(c)).
-			Margin(Space3, settingsRowPadX, Space1, settingsRowPadX)
-	}
+	ui.Column(c.Key("skills-content")).FillWidth().Gap(settingsSectionGap).Children(func() {
+		// 工具栏：搜索框（占满剩余宽度）、范围 Select、「导入」。
+		ui.Row(c.Key("skills-search-row")).
+			FillWidth().
+			AlignItems(ui.Center).
+			Gap(Space2).
+			Children(func() {
+				renderSkillsSearchBox(c, st, searchText)
+				renderExtensionsScopeSelect(c, st, "sel-skills-scope", currentFilter, scopeLabels, labelToFilter, filterToLabel)
+				Button(c, ButtonOpts{
+					Key:      "btn-skills-import",
+					Text:     "导入",
+					Label:    "导入",
+					Variant:  ButtonSecondary,
+					Size:     ControlMD,
+					Disabled: skillOperationBusy(st),
+					OnClick: func() {
+						importSkillFolder(st)
+					},
+				})
+			})
 
-	filteredGlobal := filterSkillEntries(globalEntries, searchQuery, page.agentFilter)
+		if snap.loading || snap.operating || anyProjLoading {
+			LoadingIndicator(c, "skills-loading", "", IconSM)
+		}
+		if snap.errMsg != "" {
+			ui.Text(c, snap.errMsg).
+				FontSize(uiFont(TypeBody)).
+				TextColor(ThemeDanger(c))
+		}
+		if snap.writeErr != "" {
+			ui.Text(c, snap.writeErr).
+				FontSize(uiFont(TypeBody)).
+				TextColor(ThemeDanger(c))
+		}
 
-	if len(filteredGlobal) == 0 && !snap.loading {
-		renderSkillsEmpty(c, searchQuery != "" || page.agentFilter != "")
-		return
-	}
+		isFiltered := searchQuery != ""
+		if showGlobal {
+			filteredGlobal := filterSkillEntries(globalEntries, searchQuery)
+			globalTitle := fmt.Sprintf("全局技能 (%d)", len(filteredGlobal))
+			ui.Column(c.Key("sec-skills-global")).FillWidth().Gap(settingsSectionTitleGap).Children(func() {
+				renderSettingsSectionHeading(c, "sec-skills-global-title", globalTitle)
+				SectionCard(c, "skills.list-card", "", func() {
+					if len(filteredGlobal) == 0 && !snap.loading {
+						emptyTitle := "未发现技能"
+						if isFiltered {
+							emptyTitle = "无匹配的全局技能"
+						}
+						EmptyState(c, EmptyStateProps{
+							Key:     "skills-empty",
+							Icon:    IconSparkles(),
+							Title:   emptyTitle,
+							Compact: true,
+						}).FillWidth().Padding(Space5, settingsRowPadX)
+						return
+					}
+					if len(filteredGlobal) > 0 {
+						renderSkillList(c, st, page, "global", "", "全局", filteredGlobal)
+					}
+				}).Label("设置卡片 skills.list")
+			})
+		}
 
-	if len(filteredGlobal) > 0 {
-		renderSkillGroupSection(c, st, page, "global",
-			fmt.Sprintf("全局技能 (%d)", len(filteredGlobal)), filteredGlobal, page.agentFilter)
-	}
+		for _, ps := range projSnaps {
+			psVal := ps
+			filteredProj := filterSkillEntries(psVal.entries, searchQuery)
+			groupKey := "project-" + psVal.proj.ID
+			title := fmt.Sprintf("项目 · %s (%d)", psVal.proj.Name, len(filteredProj))
+			highlightActive := jumpProjectID != "" && jumpProjectID == psVal.proj.ID
+
+			ui.Column(c.Key("sec-skills-" + groupKey)).FillWidth().Gap(settingsSectionTitleGap).Children(func() {
+				renderSettingsSectionHeading(c, "sec-skills-"+groupKey+"-title", title)
+				renderHighlightableSectionCard(
+					c,
+					"sec-skills-"+groupKey+"-card",
+					"sec-skills-"+groupKey,
+					highlightActive,
+					jumpSeq,
+					func() { clearExtensionsJumpHighlight(st, psVal.proj.ID, jumpSeq) },
+					func() {
+						if psVal.loading && !psVal.loaded {
+							LoadingIndicator(c, "skills-loading-"+groupKey, "", IconSM).Margin(settingsRowPadY, settingsRowPadX)
+							return
+						}
+						if psVal.errMsg != "" {
+							ui.Text(c, psVal.errMsg).
+								FontSize(uiFont(TypeBody)).
+								TextColor(ThemeDanger(c)).
+								Margin(settingsRowPadY, settingsRowPadX)
+							return
+						}
+						if len(filteredProj) == 0 {
+							emptyTitle := "暂无项目技能"
+							if len(psVal.entries) > 0 && isFiltered {
+								emptyTitle = "无匹配的技能"
+							}
+							EmptyState(c, EmptyStateProps{
+								Key:     "skills-empty-" + groupKey,
+								Icon:    IconSparkles(),
+								Title:   emptyTitle,
+								Compact: true,
+							}).FillWidth().Padding(Space5, settingsRowPadX)
+							return
+						}
+						renderSkillList(c, st, page, groupKey, psVal.proj.Path, "项目 · "+psVal.proj.Name, filteredProj)
+					},
+				)
+			})
+		}
+	})
 }
 
 func renderProjectSkillsBody(c *ui.Context, st *SettingsState) {
@@ -514,13 +579,18 @@ func renderProjectSkillsBody(c *ui.Context, st *SettingsState) {
 	defer renderSkillDeleteDialog(c, st)
 
 	currentDir := st.currentProjectDir()
-	staleProject := currentDir != "" && snap.scannedDir != currentDir
+	projSkills, projLoaded, projLoading, projErr := st.projectSkillsSnapshot(currentDir)
+	staleProject := currentDir != "" && !projLoaded && snap.scannedDir != currentDir
 
-	if snap.loading || snap.operating || staleProject {
+	if snap.loading || snap.operating || projLoading || staleProject {
 		LoadingIndicator(c, "project-skills-loading", "", IconSM).Margin(Space3, settingsRowPadX, Space1, settingsRowPadX)
 	}
-	if snap.errMsg != "" {
-		ui.Text(c, snap.errMsg).
+	errMsg := snap.errMsg
+	if errMsg == "" {
+		errMsg = projErr
+	}
+	if errMsg != "" {
+		ui.Text(c, errMsg).
 			FontSize(uiFont(TypeBody)).
 			TextColor(ThemeDanger(c)).
 			Margin(Space3, settingsRowPadX, Space1, settingsRowPadX)
@@ -535,9 +605,9 @@ func renderProjectSkillsBody(c *ui.Context, st *SettingsState) {
 		return
 	}
 
-	projectEntries := mergeSkills(filterSettingsSkillsByScope(snap.skills, "project"))
+	projectEntries := mergeSkills(projSkills)
 	if len(projectEntries) == 0 {
-		if !snap.loading {
+		if !snap.loading && !projLoading {
 			ui.Row(c.Key("project-skills-empty")).
 				FillWidth().
 				MinHeight(settingsRowMinHeight).
@@ -554,61 +624,7 @@ func renderProjectSkillsBody(c *ui.Context, st *SettingsState) {
 		return
 	}
 
-	renderSkillList(c, st, snap.page, "project-page", projectEntries)
-}
-
-// renderSkillsAgentFilter 在搜索框行右侧渲染 Agent 筛选下拉按钮。
-func renderSkillsAgentFilter(c *ui.Context, st *SettingsState, page *skillsPageState, options []skillAgentOption) {
-	currentLabel := "全部"
-	for _, opt := range options {
-		if opt.agent == page.agentFilter {
-			currentLabel = opt.label
-			break
-		}
-	}
-	btn := Button(c.Key("btn-skills-agent-filter"), ButtonOpts{
-		Text:    currentLabel + " ▾",
-		Icon:    IconFilter(),
-		Label:   "筛选 Agent",
-		Tooltip: "按 Agent 筛选",
-		Variant: ButtonSecondary,
-		Size:    ControlMD,
-		OnClick: func() {
-			if togglePopoverOpen(&page.agentFilterOpen) {
-				page.topMenuOpen = false
-				page.rowMenuOpen = false
-				page.rowMenuLinks = nil
-			}
-			st.invalidate()
-		},
-	})
-	appPopover(c.Key("skills-agent-filter-popover"), btn, &page.agentFilterOpen, func() {
-		st.invalidate()
-	}, func() {
-		popoverCard(c, ui.Column(c.Key("skills-agent-filter-menu"))).
-			MinWidth(160).
-			Padding(Space1).
-			Gap(Space0).
-			FocusGroup(ui.Vertical).
-			Children(func() {
-				for _, opt := range options {
-					optVal := opt
-					isCurrent := page.agentFilter == optVal.agent
-					menuRow(c, menuRowProps{
-						Key:         "skills-agent-opt-" + optVal.agent,
-						Title:       optVal.label,
-						Label:       "筛选：" + optVal.label,
-						Checked:     isCurrent,
-						Highlighted: isCurrent,
-						OnClick: func() {
-							page.agentFilter = optVal.agent
-							page.agentFilterOpen = false
-							st.invalidate()
-						},
-					})
-				}
-			})
-	})
+	renderSkillList(c, st, snap.page, "project-page", currentDir, "", projectEntries)
 }
 
 // renderSkillGroupTitle 渲染卡片内的来源标题。
@@ -617,58 +633,15 @@ func renderSkillGroupTitle(c *ui.Context, title string) {
 		Margin(Space3, Space0, Space0, settingsRowPadX)
 }
 
-// renderSkillGroupSection 渲染分组标题（选中特定 Agent 时右侧带批量开关）和技能行。
-func renderSkillGroupSection(c *ui.Context, st *SettingsState, page *skillsPageState, key, title string, entries []skillEntry, selectedAgent string) {
-	ui.Column(c.Key("sec-skills-" + key)).Children(func() {
-		ui.Row(c.Key("sec-skills-"+key+"-header")).
-			FillWidth().
-			AlignItems(ui.Center).
-			Gap(Space3).
-			Padding(Space3, settingsRowPadX, Space0, settingsRowPadX).
-			Children(func() {
-				SectionHeading(c, "sec-skills-"+key+"-title", title).SingleLine()
-
-				if selectedAgent != "" {
-					batchMembers := collectGroupAgentMembers(entries, selectedAgent)
-					ui.Spacer(c)
-					renderSkillBatchButton(c, st, "sec-skills-"+key+"-btn-enable-all", "全部开启", batchMembers, true)
-					renderSkillBatchButton(c, st, "sec-skills-"+key+"-btn-disable-all", "全部禁用", batchMembers, false)
-				}
-			})
-
-		renderSkillList(c, st, page, key, entries)
-	})
-}
-
-// renderSkillBatchButton 渲染分组标题右侧的批量开关按钮，一次切换该组所有技能的启用状态。
-func renderSkillBatchButton(c *ui.Context, st *SettingsState, key, label string, list []agentconf.Skill, enabled bool) {
-	btn := ui.ButtonBase(c.Key(key)).
-		Label(label).
-		Tooltip(label).
-		Radius(RadiusSM).
-		Padding(settingsBadgePadY, Space3).
-		Background(ThemeOverlay(c, 0.06))
-	{
-		scale := motionPressScale(c, btn, "button-press-scale", btn.Pressed())
-		btn.Scale(scale, scale)
-	}
-	if btn.Hovered() {
-		btn.Background(ThemeHover(c))
-	}
-	if btn.Clicked() {
-		setSkillsEnabled(st, list, enabled)
-	}
-	btn.Children(func() {
-		ui.Text(c, label).
-			FontSize(uiFont(TypeFootnote)).
-			TextColor(ThemeSecondaryText(c))
-	})
-}
-
-// setSkillsEnabled 批量设置一组技能的启用状态：逐个复用单项开关的 SetSkillEnabled 持久化，
-// 只把写盘成功的条目同步进内存列表；有失败时保留原状态并把原因汇总到页面错误区（S-113）。
+// setSkillsEnabled 批量设置一组技能的启用状态：沿用默认写选项，供测试和单项目入口调用。
 func setSkillsEnabled(st *SettingsState, list []agentconf.Skill, enabled bool) {
-	opts := st.agentConfWriteOptions()
+	setSkillsEnabledIn(st, st.agentConfWriteOptions().ProjectDir, list, enabled)
+}
+
+// setSkillsEnabledIn 按指定项目目录批量设置一组技能的启用状态：逐个复用单项开关的 SetSkillEnabled 持久化，
+// 只把写盘成功的条目同步进内存列表；有失败时保留原状态并把原因汇总到页面错误区（S-113）。
+func setSkillsEnabledIn(st *SettingsState, projectDir string, list []agentconf.Skill, enabled bool) {
+	opts := st.agentConfWriteOptionsFor(projectDir)
 	changed := make([]agentconf.Skill, 0, len(list))
 	failed := 0
 	var firstErr error
@@ -686,14 +659,7 @@ func setSkillsEnabled(st *SettingsState, list []agentconf.Skill, enabled bool) {
 	if len(changed) > 0 {
 		resetSkillCache()
 		st.mu.Lock()
-		for _, sk := range changed {
-			for idx := range st.skills {
-				if sameSkill(st.skills[idx], sk) {
-					st.skills[idx].Enabled = enabled
-					st.skills[idx].Disabled = !enabled
-				}
-			}
-		}
+		updateSkillsEnabledInMemoryLocked(st, projectDir, changed, enabled)
 		st.mu.Unlock()
 	}
 
@@ -702,27 +668,51 @@ func setSkillsEnabled(st *SettingsState, list []agentconf.Skill, enabled bool) {
 	} else {
 		st.setAgentConfWriteErr("")
 	}
+	if len(changed) > 0 {
+		st.rescanAfterWrite(projectDir)
+	}
 }
 
-// applySkillEnabled 单个技能启停：写盘成功后才改内存列表，失败保留原状态并把原因写进页面错误区；
-// 开关的显示值每帧由 st.skills 重建，不写内存即等于回滚（S-113）。
+// applySkillEnabled 单个技能启停：沿用默认写选项。
 func applySkillEnabled(st *SettingsState, sk agentconf.Skill, enabled bool) {
-	if err := agentconf.SetSkillEnabled(st.agentConfWriteOptions(), sk, enabled); err != nil {
+	applySkillEnabledIn(st, st.agentConfWriteOptions().ProjectDir, sk, enabled)
+}
+
+// applySkillEnabledIn 按指定项目目录切换单个技能成员的启用状态：写盘成功后才改内存列表与项目缓存，并触发重扫。
+func applySkillEnabledIn(st *SettingsState, projectDir string, sk agentconf.Skill, enabled bool) {
+	if err := agentconf.SetSkillEnabled(st.agentConfWriteOptionsFor(projectDir), sk, enabled); err != nil {
 		st.setAgentConfWriteErr("切换技能「" + sk.Name + "」失败：" + err.Error())
 		return
 	}
 	resetSkillCache()
 
 	st.mu.Lock()
-	for idx := range st.skills {
-		if sameSkill(st.skills[idx], sk) {
-			st.skills[idx].Enabled = enabled
-			st.skills[idx].Disabled = !enabled
-		}
-	}
+	updateSkillsEnabledInMemoryLocked(st, projectDir, []agentconf.Skill{sk}, enabled)
 	st.mu.Unlock()
 
 	st.setAgentConfWriteErr("")
+	st.rescanAfterWrite(projectDir)
+}
+
+func updateSkillsEnabledInMemoryLocked(st *SettingsState, projectDir string, changed []agentconf.Skill, enabled bool) {
+	updateList := func(list []agentconf.Skill) {
+		for _, sk := range changed {
+			for idx := range list {
+				if sameSkill(list[idx], sk) {
+					list[idx].Enabled = enabled
+					list[idx].Disabled = !enabled
+				}
+			}
+		}
+	}
+	if projectDir == "" || st.agentConfProjectDir == projectDir {
+		updateList(st.skills)
+	}
+	if projectDir != "" {
+		if entry := st.projectAgentConf[projectDir]; entry != nil {
+			updateList(entry.skills)
+		}
+	}
 }
 
 // sameSkill 判断内存里的两条记录是否指向同一条技能：停用键按 Agent + 作用域 + 插件 + 名字生成，
@@ -795,56 +785,158 @@ func countSkillBrokenSymlinks(target agentconf.Skill, members []agentconf.Skill)
 	return count
 }
 
-// renderSkillAgentBadge 渲染成员的 Agent 行内徽标：启用为实色、停用为淡色，点击切换该成员启用状态。
-func renderSkillAgentBadge(c *ui.Context, st *SettingsState, key, skillName string, sk agentconf.Skill) {
-	agentText := skillMemberAgentLabel(sk)
-	if agentText == "" {
+// renderSkillAgentMenu 渲染技能行右侧「Agent (启用数/总数)」幽灵按钮及浮层，列出每个 Agent 的启停状态并支持单独切换。
+func renderSkillAgentMenu(c *ui.Context, st *SettingsState, page *skillsPageState, skillKey, projectDir string, entryVal skillEntry) {
+	total := len(entryVal.Members)
+	if total == 0 {
 		return
 	}
-	enabled := isSkillMemberEnabled(sk)
-	stateText := "已停用"
-	if enabled {
-		stateText = "已启用"
+	enabledCount := 0
+	for _, m := range entryVal.Members {
+		if isSkillMemberEnabled(m) {
+			enabledCount++
+		}
 	}
-	a11yLabel := fmt.Sprintf("%s：%s「%s」", agentText, stateText, skillName)
-	tooltip := agentText + " · " + stateText
-	if sk.Plugin != "" {
-		tooltip = fmt.Sprintf("%s（%s）· %s", agentText, sk.Plugin, stateText)
-	}
-
-	fg := ThemeTertiaryText(c)
-	bg := ThemeOverlay(c, OverlayFaint)
-	if enabled {
-		fg = ThemePrimaryText(c)
-		bg = ThemeOverlay(c, 0.09)
-	}
-
-	btn := ui.ButtonBase(c.Key(key)).
-		Label(a11yLabel).
-		Tooltip(tooltip).
-		Shrink(0).
-		Radius(RadiusXS).
+	btnText := fmt.Sprintf("Agent (%d/%d)", enabledCount, total)
+	btn := ui.ButtonBase(c.Key(skillKey+"-btn-agent")).
+		Height(ControlSM).
 		Padding(Space0, Space2).
-		Background(bg).
-		Transition(motionFeedback(c))
+		Radius(RadiusSM).
+		Gap(Space1).
+		AlignItems(ui.Center).
+		Label("Agent「" + entryVal.Name + "」").
+		Tooltip("按 Agent 独立控制").
+		Cursor(ui.CursorPointer)
+	hoverTarget, pressTarget := float32(0), float32(0)
 	if btn.Hovered() {
-		btn.Background(ThemeHover(c))
+		hoverTarget = 1
 	}
-	if btn.Clicked() {
-		applySkillEnabled(st, sk, !enabled)
+	if btn.Pressed() {
+		pressTarget = 1
 	}
+	hover := btn.AnimateTo("agent-btn-hover", hoverTarget, ui.Animation{Duration: animateDuration(c, DurSnap), Ease: EaseSnap})
+	press := btn.AnimateTo("agent-btn-press", pressTarget, ui.Animation{Duration: animateDuration(c, DurFast), Ease: EaseSnap})
+	bg := buttonBackground(ButtonGhost, page.agentMenuOpen && page.agentMenuKey == skillKey, windowActiveFor(c), hover, press, buttonColors{
+		accent: ThemeAccent(c), accentHover: ThemeAccentHover(c), accentPressed: ThemeAccentPressed(c),
+		tertiary: ThemeTertiaryText(c), overlaySelected: ThemeOverlaySelected(c),
+		overlayHover: ThemeOverlayHover(c), overlayPressed: ThemeOverlayPressed(c), danger: ThemeDanger(c),
+	})
+	btn.Background(bg)
+	focusRing(c, btn)
+	scale := motionPressScale(c, btn, "button-press-scale", btn.Pressed())
+	btn.Scale(scale, scale)
+	btn.OnClick(func() {
+		page.rowMenuOpen = false
+		page.rowMenuLinks = nil
+		if page.agentMenuKey == skillKey {
+			togglePopoverOpen(&page.agentMenuOpen)
+		} else {
+			page.agentMenuKey = skillKey
+			page.agentMenuOpen = true
+		}
+		st.invalidate()
+	})
 	btn.Children(func() {
-		ui.Text(c, agentText).
-			FontSize(uiFont(TypeCaption)).
-			TextColor(fg).
-			SingleLine().
-			Transition(motionFeedback(c))
+		ui.Text(c, btnText).
+			FontSize(uiFont(TypeFootnote)).
+			FontWeight(500).
+			TextColor(ThemeSecondaryText(c)).
+			SingleLine()
+		ui.Icon(c, IconChevronDown()).
+			Size(skillAgentChevronSize, skillAgentChevronSize).
+			TextColor(ThemeSecondaryText(c)).
+			Shrink(0)
+	})
+	if page.agentMenuKey != skillKey {
+		return
+	}
+	appPopover(c.Key(skillKey+"-agent-popover"), btn, &page.agentMenuOpen, func() {
+		st.invalidate()
+	}, func() {
+		popoverCard(c, ui.Column(c.Key(skillKey+"-agent-menu"))).
+			MinWidth(skillAgentMenuMinWidth).
+			MaxWidth(skillAgentMenuMaxWidth).
+			Padding(Space1).
+			Gap(Space0).
+			FocusGroup(ui.Vertical).
+			Children(func() {
+				for j, m := range entryVal.Members {
+					mVal := m
+					agentText := skillMemberAgentLabel(mVal)
+					if agentText == "" {
+						continue
+					}
+					enabled := isSkillMemberEnabled(mVal)
+					stateText := "已停用"
+					tone := ToneNeutral
+					if enabled {
+						stateText = "已启用"
+						tone = ToneSuccess
+					}
+					a11yLabel := fmt.Sprintf("%s：%s「%s」", agentText, stateText, entryVal.Name)
+					optKey := fmt.Sprintf("%s-agent-%d-%s-%s-%s", skillKey, j, mVal.Agent, mVal.Scope, mVal.Plugin)
+					optBtn := ui.ButtonBase(c.Key(optKey)).
+						Label(a11yLabel).
+						Padding(Space2, Space3).
+						Radius(RadiusSM).
+						FillWidth().
+						Justify(ui.SpaceBetween).
+						AlignItems(ui.Center).
+						Gap(Space3).
+						Cursor(ui.CursorPointer).
+						Transition(motionFeedback(c))
+					if optBtn.Hovered() {
+						optBtn.Background(ThemeHover(c))
+					}
+					focusRing(c, optBtn)
+					optBtn.OnClick(func() {
+						applySkillEnabledIn(st, projectDir, mVal, !enabled)
+					})
+					optBtn.Children(func() {
+						ui.Text(c, agentText).
+							FontSize(uiFont(TypeBody)).
+							TextColor(ThemePrimaryText(c)).
+							Grow(1).
+							Shrink(1).
+							MinWidth(0).
+							SingleLine().
+							Ellipsis("…")
+						Badge(c, optKey+"-state", stateText, tone)
+					})
+				}
+			})
 	})
 }
 
+// skillRowSubText 组装技能行副标题：依次用「 · 」连接作用域、「mcode 注入」（只在注入时显示）与各 Agent 状态摘要。
+func skillRowSubText(scopeLabel, projectDir, home string, members []agentconf.Skill) string {
+	var parts []string
+	if scopeLabel != "" {
+		parts = append(parts, scopeLabel)
+	}
+	if entryInjected(projectDir, home, members) {
+		parts = append(parts, "mcode 注入")
+	}
+	var agents []string
+	for _, m := range members {
+		lbl := skillMemberAgentLabel(m)
+		if lbl == "" {
+			continue
+		}
+		if !isSkillMemberEnabled(m) {
+			lbl += " (停用)"
+		}
+		agents = append(agents, lbl)
+	}
+	if len(agents) > 0 {
+		parts = append(parts, strings.Join(agents, " · "))
+	}
+	return strings.Join(parts, " · ")
+}
+
 // renderSkillList 渲染一组归并后的技能行（行间细分隔线）；项目与全局组共用。
-func renderSkillList(c *ui.Context, st *SettingsState, page *skillsPageState, groupKey string, entries []skillEntry) {
-	projectDir, home := st.injectedBase()
+func renderSkillList(c *ui.Context, st *SettingsState, page *skillsPageState, groupKey, projectDir, scopeLabel string, entries []skillEntry) {
+	opts := st.agentConfWriteOptionsFor(projectDir)
 	for i, entry := range entries {
 		if i > 0 {
 			renderSettingsDivider(c, fmt.Sprintf("div-skill-%s-%d", groupKey, i))
@@ -855,6 +947,7 @@ func renderSkillList(c *ui.Context, st *SettingsState, page *skillsPageState, gr
 			digest = entryVal.Members[0].Digest
 		}
 		skillKey := fmt.Sprintf("skill-%s-%s-%s-%d", groupKey, entryVal.Name, digest, i)
+		subText := skillRowSubText(scopeLabel, opts.ProjectDir, opts.Home, entryVal.Members)
 
 		ui.Row(c.Key(skillKey)).
 			FillWidth().
@@ -863,14 +956,12 @@ func renderSkillList(c *ui.Context, st *SettingsState, page *skillsPageState, gr
 			AlignItems(ui.Center).
 			Gap(Space3).
 			Children(func() {
-				// 左侧只留名称与注入徽标，窄窗下自动折行且长名称截断。
-				ui.Row(c.Key(skillKey + "-main")).
+				// 左侧展示技能名与精简状态摘要，窄窗下自动截断。
+				ui.Column(c.Key(skillKey + "-main")).
 					Grow(1).
 					Shrink(1).
 					MinWidth(0).
-					Wrap().
-					AlignItems(ui.Center).
-					Gap(Space2).
+					Gap(Space0).
 					Children(func() {
 						ui.Text(c, entryVal.Name).
 							FontSize(uiFont(TypeProse)).
@@ -881,37 +972,26 @@ func renderSkillList(c *ui.Context, st *SettingsState, page *skillsPageState, gr
 							SingleLine().
 							Ellipsis("…").
 							Tooltip(entryVal.Name)
-
-						// 注入状态按成员路径判定：任一成员落在注入目录之下即为「mcode 注入」。
-						if entryInjected(projectDir, home, entryVal.Members) {
-							settingBadge(c, skillKey+"-badge-inject", "mcode 注入")
-						} else {
-							settingBadge(c, skillKey+"-badge-inject", "Agent 自行加载")
+						if subText != "" {
+							ui.Text(c, subText).
+								FontSize(uiFont(TypeFootnote)).
+								TextColor(ThemeSecondaryText(c)).
+								Shrink(1).
+								MinWidth(0).
+								SingleLine().
+								Ellipsis("…")
 						}
 					})
 
 				settingRowRight(c, skillKey+"-actions", func() {
-					ui.Row(c.Key(skillKey + "-agents")).
-						MinWidth(0).
-						Shrink(1).
-						Wrap().
-						Justify(ui.End).
-						AlignItems(ui.Center).
-						Gap(Space1).
-						Children(func() {
-							for j, m := range entryVal.Members {
-								mVal := m
-								badgeKey := fmt.Sprintf("%s-agent-%d-%s-%s-%s", skillKey, j, mVal.Agent, mVal.Scope, mVal.Plugin)
-								renderSkillAgentBadge(c, st, badgeKey, entryVal.Name, mVal)
-							}
-						})
 					ui.Row(c.Key(skillKey + "-controls")).
 						Shrink(0).
 						AlignItems(ui.Center).
 						Gap(Space2).
 						Children(func() {
-							renderSkillRowMenu(c, st, page, skillKey, entryVal)
-							renderSkillToggle(c, st, skillKey, entryVal.Name, entryVal.Members)
+							renderSkillAgentMenu(c, st, page, skillKey, projectDir, entryVal)
+							renderSkillRowMenu(c, st, page, skillKey, projectDir, entryVal)
+							renderSkillToggleIn(c, st, skillKey, projectDir, entryVal.Name, entryVal.Members)
 						})
 				})
 			})
@@ -919,7 +999,7 @@ func renderSkillList(c *ui.Context, st *SettingsState, page *skillsPageState, gr
 }
 
 // renderSkillRowMenu 渲染技能行右侧 ··· 按钮及其浮层菜单（逐成员列出 Agent 来源、路径、真实目录、在访达中显示、移到废纸篓）。
-func renderSkillRowMenu(c *ui.Context, st *SettingsState, page *skillsPageState, skillKey string, entryVal skillEntry) {
+func renderSkillRowMenu(c *ui.Context, st *SettingsState, page *skillsPageState, skillKey, projectDir string, entryVal skillEntry) {
 	moreBtn := IconButton(c, IconButtonProps{
 		Key:     skillKey + "-btn-more",
 		Icon:    IconMoreHorizontal(),
@@ -928,8 +1008,7 @@ func renderSkillRowMenu(c *ui.Context, st *SettingsState, page *skillsPageState,
 		Variant: ButtonGhost,
 		Size:    ControlSM,
 		OnClick: func() {
-			page.topMenuOpen = false
-			page.agentFilterOpen = false
+			page.agentMenuOpen = false
 			if page.rowMenuKey == skillKey {
 				togglePopoverOpen(&page.rowMenuOpen)
 			} else {
@@ -1063,12 +1142,13 @@ func renderSkillRowMenu(c *ui.Context, st *SettingsState, page *skillsPageState,
 							OnClick: func() {
 								page.rowMenuOpen = false
 								page.rowMenuLinks = nil
-								opts := st.agentConfWriteOptions()
+								opts := st.agentConfWriteOptionsFor(projectDir)
 								broken := countSkillBrokenSymlinks(mVal, entryVal.Members)
 								st.mu.Lock()
 								p := getSkillsPageLocked(st)
 								p.deleteSkill = &mVal
 								p.deleteOpts = opts
+								p.deleteProjectDir = projectDir
 								p.deleteBrokenLinks = broken
 								st.mu.Unlock()
 								st.invalidate()
@@ -1078,92 +1158,4 @@ func renderSkillRowMenu(c *ui.Context, st *SettingsState, page *skillsPageState,
 				}
 			})
 	})
-}
-
-func renderSkillsActions(c *ui.Context, st *SettingsState, page *skillsPageState, count int) {
-	ui.Row(c.Key("skills-lead-actions")).
-		AlignItems(ui.Center).
-		Gap(settingsCompactPadX).
-		Padding(settingsRowPadY, settingsRowPadX).
-		Children(func() {
-			ui.Text(c, fmt.Sprintf("%d 个技能", count)).FontSize(uiFont(TypeBody)).TextColor(ThemePrimaryText(c))
-			ui.Spacer(c)
-
-			importBtn := ui.ButtonBase(c.Key("btn-skills-import")).
-				Label("导入").
-				Disabled(skillOperationBusy(st)).
-				Radius(RadiusSM).
-				Padding(settingsPillPadX, Space4).
-				Background(ThemeOverlay(c, 0.06))
-			{
-				scale := motionPressScale(c, importBtn, "button-press-scale", importBtn.Pressed())
-				importBtn.Scale(scale, scale)
-			}
-			if importBtn.Hovered() {
-				importBtn.Background(ThemeHover(c))
-			}
-			if importBtn.Clicked() {
-				importSkillFolder(st)
-			}
-			importBtn.Children(func() {
-				ui.Text(c, "导入").FontSize(uiFont(TypeBody)).TextColor(ThemePrimaryText(c))
-			})
-
-			moreBtn := IconButton(c, IconButtonProps{
-				Key:     "btn-skills-more",
-				Icon:    IconMoreHorizontal(),
-				Label:   "技能更多操作",
-				Tooltip: "更多操作",
-				Variant: ButtonGhost,
-				Size:    ControlSM,
-				OnClick: func() {
-					if togglePopoverOpen(&page.topMenuOpen) {
-						page.rowMenuOpen = false
-						page.rowMenuLinks = nil
-						page.agentFilterOpen = false
-					}
-					st.invalidate()
-				},
-			})
-			appPopover(c.Key("skills-top-more-popover"), moreBtn, &page.topMenuOpen, func() {
-				st.invalidate()
-			}, func() {
-				popoverCard(c, ui.Column(c.Key("skills-top-more-menu"))).
-					MinWidth(160).
-					Padding(Space1).
-					Gap(Space0).
-					FocusGroup(ui.Vertical).
-					Children(func() {
-						menuRow(c, menuRowProps{
-							Key:   "btn-skills-open-folder",
-							Icon:  IconFolderOpen(),
-							Title: "打开目录",
-							OnClick: func() {
-								page.topMenuOpen = false
-								st.invalidate()
-								openDirectoryPath(getGlobalSkillsDir())
-							},
-						})
-						menuRow(c, menuRowProps{
-							Key:      "btn-skills-rescan",
-							Icon:     IconRefreshCw(),
-							Title:    "重新扫描",
-							Disabled: skillOperationBusy(st),
-							OnClick: func() {
-								page.topMenuOpen = false
-								st.invalidate()
-								st.loadAgentConf(st.currentProjectDir())
-							},
-						})
-					})
-			})
-		})
-}
-
-func renderSkillsEmpty(c *ui.Context, isFiltered bool) {
-	title := "未发现技能"
-	if isFiltered {
-		title = "无匹配的技能"
-	}
-	EmptyState(c, EmptyStateProps{Key: "skills-empty", Title: title, Compact: true}).Margin(settingsRowPadY, settingsRowPadX)
 }

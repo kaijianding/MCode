@@ -202,11 +202,17 @@ func settingsTreeItemToItem(item settingsTreeItem) settingsItem {
 	if item.ID == "block-mcp-custom" {
 		item.Aliases = append(append([]string(nil), item.Aliases...), "Antigravity")
 	}
+	if item.ID == "row-project-scripts" && item.Title == "" {
+		item.Title = "项目脚本"
+	}
 	if item.ID == "block-project-skills" && item.Title == "" {
 		item.Title = "项目技能"
 	}
 	if item.ID == "block-project-mcp" && item.Title == "" {
 		item.Title = "项目 MCP 服务"
+	}
+	if item.ID == "row-nowledge-project-spaces" && item.Title == "" {
+		item.Title = "项目记忆空间"
 	}
 	if item.ID == "row-nowledge-sync-helper-threads" {
 		item.Aliases = append(append([]string(nil), item.Aliases...), "空闲")

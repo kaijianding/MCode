@@ -154,6 +154,11 @@ type SettingsState struct {
 	advancedOpen map[string]bool
 	// extensionsTab 记录扩展页顶部三段切换当前选中的页签，默认技能。
 	extensionsTab extensionsTab
+	// extensionsScopeFilter 记录扩展页技能、MCP 与记忆列表的范围筛选（""/"all" 为全部范围、"global" 为仅全局、其余为项目 ID）。
+	extensionsScopeFilter string
+	// extensionsJumpHighlightProjectID 记录从项目页跳转过来后需要短暂边框高亮的项目 ID；seq 递增以重播动效。
+	extensionsJumpHighlightProjectID string
+	extensionsJumpHighlightSeq       uint64
 
 	// numberDrafts 按行 id 保存数值行还没提交的输入文本（只在界面线程读写）。
 	// 逐位输入时中间值会越出区间（60..100 输入「7」），每帧按配置回填会把输入框
@@ -192,6 +197,7 @@ type SettingsState struct {
 	skills             []agentconf.Skill
 	mcpServers         []agentconf.MCPServer
 	agentConfLoading   bool
+	agentConfActiveDir string
 	agentConfReload    bool
 	agentConfReloadDir string
 	agentConfErr       string
@@ -201,6 +207,8 @@ type SettingsState struct {
 	agentConfProjectDir string
 	// agentConfWriteErr 单独保存技能启停写盘失败的原因（S-113），与扫描错误分开显示。
 	agentConfWriteErr string
+	// projectAgentConf 按项目目录分别缓存项目技能与项目 MCP 扫描结果，供扩展页多项目分组与项目页共用。
+	projectAgentConf map[string]*projectAgentConfCache
 
 	// 设置页的多行文本输入走防抖落盘：textSavePending 表示还有改过但未落盘的文本，
 	// textSaveDue 是允许落盘的时间点（输入期间只改内存）。
@@ -543,6 +551,9 @@ func (s *SettingsState) Open() {
 	s.open = true
 	s.projectPageSelectedID = ""
 	s.projectPageSwitchSeq = 0
+	s.extensionsScopeFilter = ""
+	s.extensionsJumpHighlightProjectID = ""
+	s.extensionsJumpHighlightSeq = 0
 	s.endpoints.failedAt = time.Time{}
 	s.currentPage = normalizeSettingsPageID(s.currentPage)
 	s.navSearch = ""
@@ -610,6 +621,9 @@ func (s *SettingsState) Close() {
 	s.storagePage = nil
 	s.projectPageSelectedID = ""
 	s.projectPageSwitchSeq = 0
+	s.extensionsScopeFilter = ""
+	s.extensionsJumpHighlightProjectID = ""
+	s.extensionsJumpHighlightSeq = 0
 	s.mu.Unlock()
 	if disposeEditor != nil {
 		disposeEditor()
@@ -1295,6 +1309,7 @@ func (s *SettingsState) switchSettingsPageLocked(id string) (bool, func()) {
 		s.openSheet = ""
 		s.sheetJumpRow = ""
 		s.sheetDiscardConfirmOpen = false
+		s.extensionsJumpHighlightProjectID = ""
 		s.detailScrollGen++
 	}
 	if jump := settingsLegacyPageJumpRow(id); jump != "" {
@@ -1866,8 +1881,9 @@ func renderSettingsDetail(c *ui.Context, st *SettingsState) {
 
 								if st.currentPage == "extensions" || st.currentPage == "models" {
 									st.mu.Lock()
-									refreshing := (st.currentPage == "models" && st.modelsRefreshing) || (st.currentPage == "extensions" && st.agentConfLoading)
+									modelsBusy := st.currentPage == "models" && st.modelsRefreshing
 									st.mu.Unlock()
+									refreshing := modelsBusy || (st.currentPage == "extensions" && st.anyAgentConfLoading())
 									refreshLabel := "刷新"
 									if refreshing {
 										refreshLabel = "刷新中…"
@@ -1897,7 +1913,7 @@ func renderSettingsDetail(c *ui.Context, st *SettingsState) {
 											loadCustomEndpoints(st)
 											st.loadPiMagpieEndpoints()
 										} else {
-											st.loadAgentConf(st.currentProjectDir())
+											st.refreshAllAgentConf()
 										}
 									}
 									refreshBtn.Children(func() {

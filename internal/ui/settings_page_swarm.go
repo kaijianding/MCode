@@ -1192,7 +1192,7 @@ type projectCommandSpec struct {
 
 var (
 	reviewCheckProjectSpec = projectCommandSpec{
-		placeholder:      "留空用全局默认",
+		placeholder:      "留空用全局默认（Go 项目自动运行 go build 和 go vet）",
 		requiresAIReview: true,
 		state: func(s *SettingsState) (*string, *bool, *string, *bool) {
 			return &s.reviewCheckCommand, &s.reviewCheckDirty, &s.reviewCheckErr, &s.reviewCheckSaved
@@ -1291,7 +1291,7 @@ func (ctrl swarmProjectCommandControl) renderDisabled(c *ui.Context, st *Setting
 
 	placeholder := ctrl.spec.placeholder
 	if ctrl.spec.requiresAIReview && !aiEnabled {
-		placeholder = "当前未开启「AI 审查」"
+		placeholder = "在「编排」开启 AI 审查后生效"
 	}
 
 	row := ui.Column(c.Key(s.ID)).
@@ -1299,6 +1299,9 @@ func (ctrl swarmProjectCommandControl) renderDisabled(c *ui.Context, st *Setting
 		Padding(settingsRowPadY, settingsRowPadX).
 		MinHeight(settingsRowMinHeight).
 		Gap(Space2)
+	if disabled || !aiEnabled {
+		row.Opacity(settingsRowDisabledOpacity)
+	}
 	applySettingsRowFocus(c, row, s.ID).Children(func() {
 		ui.Row(c.Key(s.ID + "-header")).
 			FillWidth().
@@ -1311,9 +1314,6 @@ func (ctrl swarmProjectCommandControl) renderDisabled(c *ui.Context, st *Setting
 					FontWeight(400).
 					TextColor(ThemePrimaryText(c)).
 					SingleLine()
-				if disabled || !aiEnabled {
-					titleEl.Opacity(settingsRowDisabledOpacity)
-				}
 				if h := settingHint(s.ID); h != "" {
 					titleEl.Tooltip(h)
 				}
@@ -1321,11 +1321,11 @@ func (ctrl swarmProjectCommandControl) renderDisabled(c *ui.Context, st *Setting
 				if disabled || (ctrl.spec.requiresAIReview && !aiEnabled) {
 					ui.Row(c.Key(s.ID + "-header-right")).AlignItems(ui.Center).Gap(Space2).Children(func() {
 						if ctrl.spec.requiresAIReview && !aiEnabled {
-							settingBadge(c, s.ID+"-ai-off", "未开启")
+							settingBadge(c, s.ID+"-ai-off", "未开启 AI 审查")
 							Button(c, ButtonOpts{
 								Key:     s.ID + "-goto-swarm",
-								Text:    "去开启",
-								Label:   "去开启",
+								Text:    "前往开启",
+								Label:   "前往开启",
 								Variant: ButtonGhost,
 								Size:    ControlXS,
 								OnClick: func() {

@@ -200,12 +200,12 @@ func TestScriptsSheetUnsavedConfirm(t *testing.T) {
 	if !open || !confirmDiscard {
 		t.Fatalf("脏表单应触发确认框: open=%v confirmDiscard=%v", open, confirmDiscard)
 	}
-	if !tt.HasText("放弃未保存修改？") || !tt.Focused("取消") {
-		t.Fatal("未显示放弃确认弹窗或默认焦点不在取消")
+	if !tt.HasText("放弃未保存修改？") || !tt.Focused("继续编辑") {
+		t.Fatal("未显示放弃确认弹窗或默认焦点不在继续编辑")
 	}
 
-	// 点确认框「取消」应保留编辑状态并返回脚本弹窗。
-	if err := tt.Click("取消"); err != nil {
+	// 点确认框「继续编辑」应保留编辑状态并返回脚本弹窗。
+	if err := tt.Click("继续编辑"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()

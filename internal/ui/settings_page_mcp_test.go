@@ -618,15 +618,13 @@ func TestMCPCustomSourceBadge(t *testing.T) {
 	}
 	tt := newThreadDefaultsTestTester(t, dataDir)
 	waitFor(t, tt, func() bool { return tt.HasText("badge-server") })
-	found := false
 	for _, text := range tt.Texts() {
-		if text == "custom" {
-			t.Fatal("徽章不应显示 custom")
+		if text == "custom" || strings.HasPrefix(text, "custom ·") {
+			t.Fatalf("副标题不应显示 custom: %q", text)
 		}
-		found = found || text == "mcode"
 	}
-	if !found {
-		t.Fatal("未显示 mcode 徽章")
+	if !tt.HasText("mcode · 全局") {
+		t.Fatalf("未在副标题显示 mcode · 全局: %v", tt.Texts())
 	}
 	for _, agent := range []string{"custom", "CUSTOM", "mcode", "MCode", "claude", "codex"} {
 		want := agent

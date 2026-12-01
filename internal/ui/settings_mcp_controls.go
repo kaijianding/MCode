@@ -57,6 +57,10 @@ func mcpFormTextField(field func(*mcpPageUIState) *string) (func(*SettingsState)
 // renderMCPNewThreadDefaultRow 渲染「新会话默认启用」开关行，
 // 关掉的服务在新建会话时默认关闭；只读来源不会注入会话，不调用本函数。
 func renderMCPNewThreadDefaultRow(c *ui.Context, st *SettingsState, uiSt *mcpPageUIState, srv agentconf.MCPServer, key string) {
+	renderMCPNewThreadDefaultRowIn(c, st, uiSt, st.agentConfWriteOptions().ProjectDir, srv, key)
+}
+
+func renderMCPNewThreadDefaultRowIn(c *ui.Context, st *SettingsState, uiSt *mcpPageUIState, projectDir string, srv agentconf.MCPServer, key string) {
 	// 渲染路径只读缓存快照，避免逐帧读盘。
 	uiSt.mu.Lock()
 	enabled := !uiSt.newThreadDisabled[key]
@@ -75,7 +79,7 @@ func renderMCPNewThreadDefaultRow(c *ui.Context, st *SettingsState, uiSt *mcpPag
 		toggleFunc(
 			func(*SettingsState) (bool, bool) { return enabled, false },
 			func(st *SettingsState, on bool) {
-				opts := st.agentConfWriteOptions()
+				opts := st.agentConfWriteOptionsFor(projectDir)
 				uiSt.mu.Lock()
 				prevOff, hadKey := uiSt.newThreadDisabled[key]
 				hadMap := uiSt.newThreadDisabled != nil
@@ -234,6 +238,7 @@ func renderMCPFormActions(c *ui.Context, st *SettingsState, uiSt *mcpPageUIState
 		uiSt.formError = ""
 		uiSt.editingServer = ""
 		uiSt.editingScope = ""
+		uiSt.editingProjectDir = ""
 		uiSt.nameInput = ""
 		uiSt.transportInput = ""
 		uiSt.commandInput = ""
@@ -301,6 +306,7 @@ func saveMCPCustomForm(st *SettingsState, uiSt *mcpPageUIState) {
 	argsVal := uiSt.argsInput
 	editingNameVal := uiSt.editingServer
 	editingScopeVal := uiSt.editingScope
+	editingProjectDirVal := uiSt.editingProjectDir
 	uiSt.mu.Unlock()
 
 	if trimmedName == "" {
@@ -372,8 +378,12 @@ func saveMCPCustomForm(st *SettingsState, uiSt *mcpPageUIState) {
 		Headers:   parseMCPHeaderLines(headersStrVal),
 	}
 
-	// 写盘目标与列表扫描同源：切项目后表单也不会把记录写进另一个项目的 .mcode 配置（J-07）。
-	opts := st.agentConfWriteOptions()
+	// 写盘目标与条目所属项目同源：编辑项目级服务时写进条目所属项目的目录；新建服务仍落全局配置。
+	writeProjectDir := ""
+	if editingNameVal != "" && strings.EqualFold(saveScope, "project") {
+		writeProjectDir = editingProjectDirVal
+	}
+	opts := st.agentConfWriteOptionsFor(writeProjectDir)
 
 	if err := agentconf.SaveMCPServer(opts, srv); err != nil {
 		uiSt.mu.Lock()
@@ -390,7 +400,7 @@ func saveMCPCustomForm(st *SettingsState, uiSt *mcpPageUIState) {
 			uiSt.mu.Lock()
 			uiSt.formError = fmt.Sprintf("新记录已保存，但迁移原名「%s」失败：%v", editingNameVal, err)
 			uiSt.mu.Unlock()
-			st.loadAgentConf(st.agentConfWriteOptions().ProjectDir)
+			st.rescanAfterWrite(writeProjectDir)
 			st.invalidate()
 			return
 		}
@@ -401,6 +411,7 @@ func saveMCPCustomForm(st *SettingsState, uiSt *mcpPageUIState) {
 	uiSt.formError = ""
 	uiSt.editingServer = ""
 	uiSt.editingScope = ""
+	uiSt.editingProjectDir = ""
 	uiSt.nameInput = ""
 	uiSt.transportInput = ""
 	uiSt.commandInput = ""
@@ -420,7 +431,7 @@ func saveMCPCustomForm(st *SettingsState, uiSt *mcpPageUIState) {
 	if editingNameVal == "" {
 		closeSettingsSheet(st)
 	}
-	st.loadAgentConf(st.agentConfWriteOptions().ProjectDir)
+	st.rescanAfterWrite(writeProjectDir)
 }
 
 // renderMCPServerRow 渲染单条 MCP 服务详情卡片内容：顶部启用开关、默认折叠的策略行、状态徽标与操作。
@@ -436,15 +447,32 @@ func renderMCPServerRow(
 	staticAuth map[string]bool,
 	isCustom bool,
 ) {
+	renderMCPServerRowIn(c, st, uiSt, st.agentConfWriteOptions().ProjectDir, srv, index, client, authBusy, authErr, staticAuth, isCustom)
+}
+
+func renderMCPServerRowIn(
+	c *ui.Context,
+	st *SettingsState,
+	uiSt *mcpPageUIState,
+	projectDir string,
+	srv agentconf.MCPServer,
+	index int,
+	client Client,
+	authBusy map[string]bool,
+	authErr map[string]string,
+	staticAuth map[string]bool,
+	isCustom bool,
+) {
 	srvVal := srv
 	// 逐帧拼接的 key 用直接拼接代替 fmt.Sprintf，减少每帧的格式化开销。
 	mcpKey := "mcp-" + srvVal.Agent + "-" + srvVal.Scope + "-" + srvVal.Name + "-" + strconv.Itoa(index)
 
 	uiSt.mu.Lock()
 	serverKey := mcp.EndpointKey(srvVal.Agent, srvVal.Scope, srvVal.Name)
-	isExpanded := uiSt.expandedServers[serverKey]
-	advExpanded := uiSt.detailAdvancedExpanded[serverKey]
-	tools := uiSt.toolsCache[serverKey]
+	probeKey := mcpProbeKey(projectDir, srvVal)
+	isExpanded := uiSt.expandedServers[probeKey]
+	advExpanded := uiSt.detailAdvancedExpanded[probeKey]
+	tools := uiSt.toolsCache[probeKey]
 	disabledFlags := uiSt.disabledTools[srvVal.Name]
 	autoApproveFlags := uiSt.autoApproveTools[srvVal.Name]
 	uiSt.mu.Unlock()
@@ -468,7 +496,7 @@ func renderMCPServerRow(
 			toggleFunc(
 				func(*SettingsState) (bool, bool) { return enabled, false },
 				func(st *SettingsState, newEnabled bool) {
-					toggleMCPServerEnabled(st, uiSt, srvVal, newEnabled, false)
+					toggleMCPServerEnabledIn(st, uiSt, projectDir, srvVal, newEnabled, false)
 				},
 			).render(c, st, setting{ID: mcpKey + "-sw", Title: "启用 " + srvVal.Name})
 		})
@@ -492,7 +520,7 @@ func renderMCPServerRow(
 			if uiSt.detailAdvancedExpanded == nil {
 				uiSt.detailAdvancedExpanded = make(map[string]bool)
 			}
-			uiSt.detailAdvancedExpanded[serverKey] = !advExpanded
+			uiSt.detailAdvancedExpanded[probeKey] = !advExpanded
 			uiSt.mu.Unlock()
 			st.invalidate()
 		}
@@ -524,7 +552,7 @@ func renderMCPServerRow(
 				Transition(motionCollapse(c)).
 				Children(func() {
 					renderSettingsDivider(c, mcpKey+"-div-adv-top")
-					renderMCPNewThreadDefaultRow(c, st, uiSt, srvVal, serverKey)
+					renderMCPNewThreadDefaultRowIn(c, st, uiSt, projectDir, srvVal, serverKey)
 					renderSettingsDivider(c, mcpKey+"-div-tools-available")
 
 					SettingRow(c, mcpKey+"-row-tools-available", "全部工具可用", func() {
@@ -768,13 +796,13 @@ func renderMCPServerRow(
 					focusRing(c, toolsToggleBtn)
 					if toolsToggleBtn.Clicked() {
 						uiSt.mu.Lock()
-						newExp := !uiSt.expandedServers[serverKey]
-						uiSt.expandedServers[serverKey] = newExp
+						newExp := !uiSt.expandedServers[probeKey]
+						uiSt.expandedServers[probeKey] = newExp
 						uiSt.mu.Unlock()
 						st.invalidate()
 
 						if newExp {
-							startMCPToolProbe(st, uiSt, srvVal)
+							startMCPToolProbeIn(st, uiSt, projectDir, srvVal)
 						}
 					}
 					toolsToggleBtn.Children(func() {
@@ -805,8 +833,7 @@ func renderMCPServerRow(
 							// 列表扫描不带凭据，编辑前按 Agent/Scope/Name 重新读一次带凭据的完整配置，
 							// 否则敏感环境变量与 Authorization 头回填为空，保存时会把凭据库里的值覆盖掉。
 							editSrv := srvVal
-							// 扫描参数与列表同源，切项目后带回凭据的也是当前展示的那一份（J-07）。
-							credOpts := st.agentConfWriteOptions()
+							credOpts := st.agentConfWriteOptionsFor(projectDir)
 							credOpts.WithCredentials = true
 							if fullList, err := scanMCP(credOpts); err == nil {
 								for _, cand := range fullList {
@@ -820,6 +847,7 @@ func renderMCPServerRow(
 							uiSt.isFormOpen = true
 							uiSt.editingServer = srvVal.Name
 							uiSt.editingScope = srvVal.Scope
+							uiSt.editingProjectDir = projectDir
 							uiSt.nameInput = srvVal.Name
 							uiSt.transportInput = editSrv.Transport
 							if uiSt.transportInput == "" {
@@ -969,11 +997,15 @@ func renderMCPServerRow(
 
 // renderMCPServerToolsSection 在详情卡片下方渲染工具明细列表。
 func renderMCPServerToolsSection(c *ui.Context, st *SettingsState, uiSt *mcpPageUIState, srv agentconf.MCPServer, index int) {
+	renderMCPServerToolsSectionIn(c, st, uiSt, st.agentConfWriteOptions().ProjectDir, srv, index)
+}
+
+func renderMCPServerToolsSectionIn(c *ui.Context, st *SettingsState, uiSt *mcpPageUIState, projectDir string, srv agentconf.MCPServer, index int) {
 	srvVal := srv
 	mcpKey := "mcp-" + srvVal.Agent + "-" + srvVal.Scope + "-" + srvVal.Name + "-" + strconv.Itoa(index)
 
 	uiSt.mu.Lock()
-	serverKey := mcp.EndpointKey(srvVal.Agent, srvVal.Scope, srvVal.Name)
+	serverKey := mcpProbeKey(projectDir, srvVal)
 	tools, toolsProbed := uiSt.toolsCache[serverKey]
 	isLoadingTools := uiSt.toolsLoading[serverKey]
 	toolsErr := uiSt.toolsErr[serverKey]
@@ -1087,7 +1119,7 @@ func renderMCPServerToolsSection(c *ui.Context, st *SettingsState, uiSt *mcpPage
 							focusRing(c, retryBtn)
 							if retryBtn.Clicked() {
 								resetMCPToolProbe(uiSt, serverKey)
-								startMCPToolProbe(st, uiSt, srvVal)
+								startMCPToolProbeIn(st, uiSt, projectDir, srvVal)
 								st.invalidate()
 							}
 							retryBtn.Children(func() {

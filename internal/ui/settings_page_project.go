@@ -8,10 +8,12 @@ import (
 )
 
 const (
-	projectHeroAvatarSize  float32 = 36
-	projectPopoverMinWidth float32 = 240
-	projectPopoverMaxWidth float32 = 380
-	projectPopoverMaxH     float32 = 320
+	projectHeroAvatarSize     float32 = 36
+	projectHeroAvatarIconSize float32 = 18
+	projectBranchIconSize     float32 = 11
+	projectPopoverMinWidth    float32 = 240
+	projectPopoverMaxWidth    float32 = 380
+	projectPopoverMaxH        float32 = 320
 )
 
 var pageProject = settingsPage{
@@ -59,21 +61,23 @@ var pageProject = settingsPage{
 			},
 		},
 		{
-			ID:      "project.scripts",
-			Title:   "项目脚本",
-			Visible: projectHasThreads,
+			ID:           "project.scripts",
+			Title:        "项目脚本",
+			TitleFunc:    projectScriptsSectionTitle,
+			HeaderAction: renderProjectScriptsHeaderAction,
+			Visible:      projectHasThreads,
 			Rows: []setting{
 				{
 					ID:      "row-project-scripts",
-					Title:   "项目脚本",
-					Aliases: []string{"脚本", "启动脚本", "worktree", "scripts", "编辑脚本"},
+					Aliases: []string{"项目脚本", "脚本", "启动脚本", "worktree", "scripts", "编辑脚本"},
 					Control: projectScriptsControl{},
 				},
 			},
 		},
 		{
-			ID:    "project.skills",
-			Title: "项目技能",
+			ID:        "project.skills",
+			Title:     "项目技能",
+			TitleFunc: projectSkillsSectionTitle,
 			Rows: []setting{
 				{
 					ID:      "block-project-skills",
@@ -83,8 +87,9 @@ var pageProject = settingsPage{
 			},
 		},
 		{
-			ID:    "project.mcp",
-			Title: "项目 MCP 服务",
+			ID:        "project.mcp",
+			Title:     "项目 MCP 服务",
+			TitleFunc: projectMCPSectionTitle,
 			Rows: []setting{
 				{
 					ID:      "block-project-mcp",
@@ -216,6 +221,14 @@ func renderProjectInfoHeader(c *ui.Context, st *SettingsState, chat *chatState, 
 		displayName = selected.Path
 	}
 
+	var currentThreadProjID string
+	if chat != nil {
+		chat.mu.Lock()
+		currentThreadProjID = chatCurrentThreadProjectIDLocked(chat)
+		chat.mu.Unlock()
+	}
+	isCurrentSession := currentThreadProjID != "" && selected.ID == currentThreadProjID
+
 	openPtr := projectPickerOpenPtr(chat)
 	_, _, idToLabel := projectPickerOptions(projects)
 
@@ -226,154 +239,186 @@ func renderProjectInfoHeader(c *ui.Context, st *SettingsState, chat *chatState, 
 		Background(ThemeSurfaceCard(c)).
 		Border(Hairline, ThemeHairline(c)).
 		AlignItems(ui.Center).
-		Gap(Space3).
+		Gap(Space4).
 		Children(func() {
-			ui.Row(c.Key("project-info-avatar")).
-				Size(projectHeroAvatarSize, projectHeroAvatarSize).
-				Radius(RadiusMD).
-				Background(ThemeHover(c)).
-				Border(Hairline, ThemeHairline(c)).
-				Justify(ui.Center).
+			ui.Row(c.Key("project-info-left")).
+				Grow(1).
+				MinWidth(0).
 				AlignItems(ui.Center).
-				Shrink(0).
+				Gap(Space3).
 				Children(func() {
-					ui.Icon(c, IconFolder()).Size(IconMD, IconMD).TextColor(ThemeAccent(c))
-				})
+					ui.Row(c.Key("project-info-avatar")).
+						Size(projectHeroAvatarSize, projectHeroAvatarSize).
+						Radius(RadiusMD).
+						Background(ThemeAccentSubtle(c)).
+						Justify(ui.Center).
+						AlignItems(ui.Center).
+						Shrink(0).
+						Children(func() {
+							ui.Icon(c, IconFolder()).Size(projectHeroAvatarIconSize, projectHeroAvatarIconSize).TextColor(ThemeAccent(c))
+						})
 
-			ui.Column(c.Key("project-info-meta")).Grow(1).MinWidth(0).Gap(Space1).Children(func() {
-				ui.Row(c.Key("project-info-title-row")).
-					FillWidth().
-					AlignItems(ui.Center).
-					Gap(Space2).
-					Children(func() {
+					ui.Column(c.Key("project-info-meta")).Grow(1).MinWidth(0).Gap(Space1).Children(func() {
 						ui.Text(c, displayName).
 							FontSize(uiFont(TypeTitle)).
 							FontWeight(600).
 							TextColor(ThemePrimaryText(c)).
-							SingleLine().
-							Shrink(1)
+							SingleLine()
 
-						pickerBtn := Button(c.Key("btn-project-picker"), ButtonOpts{
-							Text:    "切换项目",
-							Label:   "切换项目",
-							Icon:    IconChevronDown(),
-							Variant: ButtonSecondary,
-							Size:    ControlSM,
-							OnClick: func() {
-								togglePopoverOpen(openPtr)
-								st.invalidate()
-							},
-						})
-
-						appPopover(c.Key("project-picker-popover"), pickerBtn, openPtr, func() {
-							st.invalidate()
-						}, func() {
-							popoverCard(c, ui.Column(c.Key("project-picker-menu"))).
-								MinWidth(projectPopoverMinWidth).
-								MaxWidth(projectPopoverMaxWidth).
-								Padding(Space1).
-								Gap(Space0).
-								FocusGroup(ui.Vertical).
-								Children(func() {
-									ui.Scroll(c.Key("project-picker-scroll")).
-										FillWidth().
-										MaxHeight(projectPopoverMaxH).
+						ui.Row(c.Key("project-info-sub-row")).
+							FillWidth().
+							AlignItems(ui.Center).
+							Gap(Space2).
+							Children(func() {
+								if branch != "" {
+									ui.Row(c.Key("project-info-branch")).
+										AlignItems(ui.Center).
+										Gap(Space1).
+										Padding(Space0, Space2).
+										Radius(RadiusXS).
+										Background(ThemeHover(c)).
+										Shrink(0).
 										Children(func() {
-											ui.Column(c.Key("project-picker-list")).FillWidth().Gap(Space0).Children(func() {
-												for _, p := range projects {
-													proj := p
-													isSelected := proj.ID == selected.ID
-													optLabel := idToLabel[proj.ID]
-													optBranch := cachedProjectBranch(chat, proj.ID)
-
-													opt := ui.ButtonBase(c.Key("project-picker-opt-"+proj.ID)).
-														FillWidth().
-														Radius(RadiusMD).
-														Padding(Space2, Space3).
-														Gap(Space2).
-														AlignItems(ui.Center).
-														Label(optLabel).
-														Cursor(ui.CursorPointer)
-													if isSelected {
-														opt.Background(ThemeSelected(c))
-													} else if opt.Hovered() {
-														opt.Background(ThemeHover(c))
-													}
-													focusRing(c, opt)
-													opt.OnClick(func() {
-														*openPtr = false
-														switchProjectPageSelection(st, chat, selected.ID, proj.ID)
-													})
-													opt.Children(func() {
-														ui.Column(c.Key("project-picker-opt-main-" + proj.ID)).
-															Grow(1).
-															MinWidth(0).
-															Gap(Space0).
-															Children(func() {
-																ui.Row(c.Key("project-picker-opt-top-" + proj.ID)).
-																	FillWidth().
-																	AlignItems(ui.Center).
-																	Gap(Space2).
-																	Children(func() {
-																		name := strings.TrimSpace(proj.Name)
-																		if name == "" {
-																			name = proj.Path
-																		}
-																		ui.Text(c, name).
-																			FontSize(uiFont(TypeBody)).
-																			FontWeight(500).
-																			TextColor(ThemePrimaryText(c)).
-																			SingleLine()
-																		if optBranch != "" {
-																			Badge(c, "project-picker-opt-branch-"+proj.ID, optBranch, ToneNeutral)
-																		}
-																	})
-																ui.Text(c, proj.Path).
-																	Font(monoFont).
-																	FontSize(uiFont(TypeCaption)).
-																	TextColor(ThemeTertiaryText(c)).
-																	SingleLine()
-															})
-														if isSelected {
-															ui.Icon(c, IconCheck()).Size(IconSM, IconSM).TextColor(ThemeAccent(c)).Shrink(0)
-														}
-													})
-												}
-											})
+											ui.Icon(c, IconGitBranch()).Size(projectBranchIconSize, projectBranchIconSize).TextColor(ThemeTertiaryText(c))
+											ui.Text(c, branch).
+												Font(monoFont).
+												FontSize(uiFont(TypeCaption)).
+												TextColor(ThemeSecondaryText(c)).
+												SingleLine()
 										})
-								})
-						})
+								}
+								if isCurrentSession {
+									Badge(c, "project-info-current-session", "当前会话", ToneAccent)
+								}
+								ui.Text(c, selected.Path).
+									Font(monoFont).
+									FontSize(uiFont(TypeFootnote)).
+									TextColor(ThemeTertiaryText(c)).
+									SingleLine().
+									Grow(1).
+									MinWidth(0)
+							})
 					})
+				})
 
-				ui.Row(c.Key("project-info-sub-row")).
-					FillWidth().
-					AlignItems(ui.Center).
-					Gap(Space2).
+			pickerBtn := ui.ButtonBase(c.Key("btn-project-picker")).
+				Height(ControlMD).
+				Radius(RadiusMD).
+				PaddingX(Space3).
+				Gap(Space2).
+				AlignItems(ui.Center).
+				Shrink(0).
+				Label("切换项目").
+				Border(Hairline, ThemeBorder(c)).
+				Cursor(ui.CursorPointer)
+			hoverTarget, pressTarget := float32(0), float32(0)
+			if pickerBtn.Hovered() {
+				hoverTarget = 1
+			}
+			if pickerBtn.Pressed() {
+				pressTarget = 1
+			}
+			hover := pickerBtn.AnimateTo("button-hover", hoverTarget, ui.Animation{Duration: animateDuration(c, DurSnap), Ease: EaseSnap})
+			press := pickerBtn.AnimateTo("button-press", pressTarget, ui.Animation{Duration: animateDuration(c, DurFast), Ease: EaseSnap})
+			pickerBtn.Background(buttonBackground(ButtonSecondary, openPtr != nil && *openPtr, windowActiveFor(c), hover, press, buttonColors{
+				accent: ThemeAccent(c), accentHover: ThemeAccentHover(c), accentPressed: ThemeAccentPressed(c),
+				tertiary: ThemeTertiaryText(c), overlaySelected: ThemeOverlaySelected(c),
+				overlayHover: ThemeOverlayHover(c), overlayPressed: ThemeOverlayPressed(c), danger: ThemeDanger(c),
+			}))
+			focusRing(c, pickerBtn)
+			scale := motionPressScale(c, pickerBtn, "button-press-scale", pickerBtn.Pressed())
+			pickerBtn.Scale(scale, scale)
+			pickerBtn.OnClick(func() {
+				togglePopoverOpen(openPtr)
+				st.invalidate()
+			})
+			pickerBtn.Children(func() {
+				ui.Text(c, "切换项目").FontSize(uiFont(TypeFootnote)).TextColor(ThemePrimaryText(c)).SingleLine()
+				ui.Icon(c, IconChevronDown()).Size(IconSM, IconSM).TextColor(ThemeSecondaryText(c)).Shrink(0)
+			})
+
+			anchoredPopover(c, pickerBtn, anchoredPopoverProps{
+				Key:       "project-picker-popover",
+				Open:      openPtr,
+				Align:     BelowEnd,
+				OnDismiss: func() { st.invalidate() },
+			}, func(_ ui.Element) {
+				popoverCard(c, ui.Column(c.Key("project-picker-menu"))).
+					MinWidth(projectPopoverMinWidth).
+					MaxWidth(projectPopoverMaxWidth).
+					Padding(Space1).
+					Gap(Space0).
+					FocusGroup(ui.Vertical).
 					Children(func() {
-						if branch != "" {
-							ui.Row(c.Key("project-info-branch")).
-								AlignItems(ui.Center).
-								Gap(Space1).
-								Padding(Space0, Space2).
-								Radius(RadiusXS).
-								Background(ThemeHover(c)).
-								Shrink(0).
-								Children(func() {
-									ui.Icon(c, IconGitBranch()).Size(IconSM, IconSM).TextColor(ThemeTertiaryText(c))
-									ui.Text(c, branch).
-										Font(monoFont).
-										FontSize(uiFont(TypeCaption)).
-										TextColor(ThemeSecondaryText(c)).
-										SingleLine()
+						ui.Scroll(c.Key("project-picker-scroll")).
+							FillWidth().
+							MaxHeight(projectPopoverMaxH).
+							Children(func() {
+								ui.Column(c.Key("project-picker-list")).FillWidth().Gap(Space0).Children(func() {
+									for _, p := range projects {
+										proj := p
+										isSelected := proj.ID == selected.ID
+										optLabel := idToLabel[proj.ID]
+										optBranch := cachedProjectBranch(chat, proj.ID)
+
+										opt := ui.ButtonBase(c.Key("project-picker-opt-"+proj.ID)).
+											FillWidth().
+											Radius(RadiusMD).
+											Padding(Space2, Space3).
+											Gap(Space2).
+											AlignItems(ui.Center).
+											Label(optLabel).
+											Cursor(ui.CursorPointer)
+										if isSelected {
+											opt.Background(ThemeSelected(c))
+										} else if opt.Hovered() {
+											opt.Background(ThemeHover(c))
+										}
+										focusRing(c, opt)
+										opt.OnClick(func() {
+											*openPtr = false
+											switchProjectPageSelection(st, chat, selected.ID, proj.ID)
+										})
+										opt.Children(func() {
+											ui.Column(c.Key("project-picker-opt-main-" + proj.ID)).
+												Grow(1).
+												MinWidth(0).
+												Gap(Space0).
+												Children(func() {
+													ui.Row(c.Key("project-picker-opt-top-" + proj.ID)).
+														FillWidth().
+														AlignItems(ui.Center).
+														Gap(Space2).
+														Children(func() {
+															name := strings.TrimSpace(proj.Name)
+															if name == "" {
+																name = proj.Path
+															}
+															ui.Text(c, name).
+																FontSize(uiFont(TypeBody)).
+																FontWeight(500).
+																TextColor(ThemePrimaryText(c)).
+																SingleLine()
+															if optBranch != "" {
+																Badge(c, "project-picker-opt-branch-"+proj.ID, optBranch, ToneNeutral)
+															}
+															if currentThreadProjID != "" && proj.ID == currentThreadProjID {
+																Badge(c, "project-picker-opt-current-"+proj.ID, "当前", ToneAccent)
+															}
+														})
+													ui.Text(c, proj.Path).
+														Font(monoFont).
+														FontSize(uiFont(TypeCaption)).
+														TextColor(ThemeTertiaryText(c)).
+														SingleLine()
+												})
+											if isSelected {
+												ui.Icon(c, IconCheck()).Size(IconSM, IconSM).TextColor(ThemeAccent(c)).Shrink(0)
+											}
+										})
+									}
 								})
-						}
-						ui.Text(c, selected.Path).
-							Font(monoFont).
-							FontSize(uiFont(TypeFootnote)).
-							TextColor(ThemeSecondaryText(c)).
-							SingleLine().
-							Grow(1).
-							MinWidth(0)
+							})
 					})
 			})
 		})
@@ -404,7 +449,7 @@ func renderPageProject(c *ui.Context, st *SettingsState) {
 		content := ui.Column(c.Key("project-page-content")).FillWidth().Gap(settingsSectionGap)
 		if switchSeq > 0 {
 			if alpha := motionEnter(c, content, fmt.Sprintf("project-switch-%d", switchSeq), 0); alpha < 1 {
-				content.Opacity(alpha)
+				content.Opacity(alpha).Translate(0, (1-alpha)*motionRiseOffset)
 			}
 		}
 		content.Children(func() {
@@ -480,6 +525,74 @@ func projectHasThreads(st *SettingsState) bool {
 	return chatProjectHasThreadsLocked(chat, projectID)
 }
 
+func formatProjectCountTitle(base string, count int) string {
+	if count <= 0 {
+		return base
+	}
+	return fmt.Sprintf("%s (%d)", base, count)
+}
+
+func projectScriptsSectionTitle(st *SettingsState) string {
+	_, selected, _, ok := projectPageSelection(st)
+	if !ok {
+		return "项目脚本"
+	}
+	st.mu.Lock()
+	chat := st.chat
+	st.mu.Unlock()
+	scripts, _, _ := ensureProjectScriptsPreview(chat, selected.ID, false, func() { st.invalidate() })
+	return formatProjectCountTitle("项目脚本", len(scripts))
+}
+
+func projectSkillsSectionTitle(st *SettingsState) string {
+	currentDir := st.currentProjectDir()
+	projSkills, projLoaded, _, _ := st.projectSkillsSnapshot(currentDir)
+	st.mu.Lock()
+	scannedDir := st.agentConfProjectDir
+	st.mu.Unlock()
+	if currentDir != "" && !projLoaded && scannedDir != currentDir {
+		return "项目技能"
+	}
+	return formatProjectCountTitle("项目技能", len(mergeSkills(projSkills)))
+}
+
+func projectMCPSectionTitle(st *SettingsState) string {
+	currentDir := st.currentProjectDir()
+	projServers, _, projLoaded, _, _ := st.projectMCPSnapshot(currentDir)
+	st.mu.Lock()
+	scannedDir := st.agentConfProjectDir
+	st.mu.Unlock()
+	if currentDir != "" && !projLoaded && scannedDir != currentDir {
+		return "项目 MCP 服务"
+	}
+	return formatProjectCountTitle("项目 MCP 服务", len(projServers))
+}
+
+func renderProjectScriptsHeaderAction(c *ui.Context, st *SettingsState) {
+	_, selected, _, ok := projectPageSelection(st)
+	if !ok {
+		return
+	}
+	st.mu.Lock()
+	chat := st.chat
+	st.mu.Unlock()
+	scripts, _, _ := ensureProjectScriptsPreview(chat, selected.ID, false, func() { st.invalidate() })
+	btnText := "添加脚本…"
+	if len(scripts) > 0 {
+		btnText = "编辑脚本…"
+	}
+	Button(c, ButtonOpts{
+		Key:     "btn-project-scripts-header",
+		Text:    btnText,
+		Label:   btnText,
+		Variant: ButtonSecondary,
+		Size:    ControlSM,
+		OnClick: func() {
+			openScriptsSheetForProject(chat, selected.ID)
+		},
+	})
+}
+
 type projectScriptsControl struct{}
 
 func (projectScriptsControl) render(c *ui.Context, st *SettingsState, s setting) {
@@ -540,22 +653,30 @@ func renderProjectScriptsControl(c *ui.Context, st *SettingsState, rowID string)
 			return
 		}
 		if len(scripts) == 0 {
-			EmptyState(c, EmptyStateProps{
-				Key:     "project-scripts-empty",
-				Icon:    IconTerminal(),
-				Title:   "暂无项目脚本",
-				Compact: true,
-				Action: func() {
+			ui.Row(c.Key("project-scripts-empty")).
+				FillWidth().
+				Padding(Space5, settingsRowPadX).
+				AlignItems(ui.Center).
+				Justify(ui.SpaceBetween).
+				Gap(Space3).
+				Children(func() {
+					ui.Row(c.Key("project-scripts-empty-left")).
+						AlignItems(ui.Center).
+						Gap(Space3).
+						Children(func() {
+							ui.Icon(c, IconTerminal()).Size(IconMD, IconMD).TextColor(ThemeTertiaryText(c))
+							ui.Text(c, "暂无项目脚本").FontSize(uiFont(TypeFootnote)).TextColor(ThemeTertiaryText(c))
+						})
 					Button(c, ButtonOpts{
-						Key:     "btn-project-edit-scripts",
-						Text:    "编辑脚本…",
-						Label:   "编辑脚本…",
+						Key:     "btn-project-add-script-empty",
+						Icon:    IconPlus(),
+						Text:    "添加",
+						Label:   "添加",
 						Variant: ButtonSecondary,
 						Size:    ControlSM,
 						OnClick: openEditor,
 					})
-				},
-			}).FillWidth().Padding(Space5, settingsRowPadX)
+				})
 			return
 		}
 
@@ -567,51 +688,48 @@ func renderProjectScriptsControl(c *ui.Context, st *SettingsState, rowID string)
 			if name == "" {
 				name = "未命名脚本"
 			}
-			ui.Column(c.Key(fmt.Sprintf("project-script-row-%d", i))).
+			rowBtn := ui.ButtonBase(c.Key(fmt.Sprintf("project-script-row-%d", i))).
 				FillWidth().
 				Padding(settingsRowPadY, settingsRowPadX).
 				MinHeight(settingsRowMinHeight).
-				Gap(Space0).
-				Children(func() {
-					ui.Row(c.Key(fmt.Sprintf("project-script-top-%d", i))).
-						FillWidth().
-						AlignItems(ui.Center).
-						Gap(Space2).
-						Children(func() {
-							ui.Text(c, name).
-								FontSize(uiFont(TypeBody)).
-								FontWeight(500).
-								TextColor(ThemePrimaryText(c)).
-								SingleLine()
-							if sc.RunOnWorktreeCreate {
-								Badge(c, fmt.Sprintf("project-script-wt-%d", i), "worktree 时运行", ToneAccent)
-							}
-						})
-					ui.Text(c, sc.Command).
-						Font(monoFont).
-						FontSize(uiFont(TypeCode)).
-						TextColor(ThemeSecondaryText(c)).
-						SingleLine()
-				})
-		}
-
-		renderSettingsDivider(c, "project-script-divider-edit")
-		ui.Row(c.Key("project-scripts-edit-row")).
-			FillWidth().
-			Padding(settingsRowPadY, settingsRowPadX).
-			MinHeight(settingsRowMinHeight).
-			AlignItems(ui.Center).
-			Justify(ui.End).
-			Children(func() {
-				Button(c, ButtonOpts{
-					Key:     "btn-project-edit-scripts",
-					Text:    "编辑脚本…",
-					Label:   "编辑脚本…",
-					Variant: ButtonSecondary,
-					Size:    ControlSM,
-					OnClick: openEditor,
-				})
+				AlignItems(ui.Center).
+				Gap(Space4).
+				Label(name).
+				Cursor(ui.CursorPointer)
+			if rowBtn.Hovered() {
+				rowBtn.Background(ThemeHover(c))
+			}
+			focusRing(c, rowBtn)
+			rowBtn.OnClick(openEditor)
+			rowBtn.Children(func() {
+				ui.Column(c.Key(fmt.Sprintf("project-script-left-%d", i))).
+					Grow(1).
+					MinWidth(0).
+					Gap(Space0).
+					Children(func() {
+						ui.Row(c.Key(fmt.Sprintf("project-script-top-%d", i))).
+							FillWidth().
+							AlignItems(ui.Center).
+							Gap(Space2).
+							Children(func() {
+								ui.Text(c, name).
+									FontSize(uiFont(TypeBody)).
+									FontWeight(500).
+									TextColor(ThemePrimaryText(c)).
+									SingleLine()
+								if sc.RunOnWorktreeCreate {
+									Badge(c, fmt.Sprintf("project-script-wt-%d", i), "worktree 时运行", ToneAccent)
+								}
+							})
+						ui.Text(c, sc.Command).
+							Font(monoFont).
+							FontSize(uiFont(TypeCode)).
+							TextColor(ThemeSecondaryText(c)).
+							SingleLine()
+					})
+				ui.Icon(c, IconChevronRight()).Size(IconSM, IconSM).TextColor(ThemeTertiaryText(c)).Shrink(0)
 			})
+		}
 	})
 }
 
@@ -662,8 +780,8 @@ func (projectMemorySpaceControl) render(c *ui.Context, st *SettingsState, s sett
 					FontWeight(400).
 					TextColor(ThemePrimaryText(c)).
 					Tooltip(settingHint(s.ID))
+				LoadingIndicator(c, "memory-space-loading", "正在匹配记忆空间…", IconSM, ThemeSecondaryText(c))
 			})
-			LoadingIndicator(c, nil, "正在读取", IconSM, ThemeSecondaryText(c))
 			return
 		}
 		if !hasSelected {

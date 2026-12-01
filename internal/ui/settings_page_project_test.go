@@ -134,8 +134,8 @@ func TestSettingsProjectPage_NonAIModeDisablesReviewCheckAndJumpsToSwarm(t *test
 			tt := ui.NewTester(func(c *ui.Context) { renderSettingsDetail(c, st) }, 1000, 1600)
 			tt.Frame()
 
-			if !tt.HasText("未开启") || !tt.HasText("去开启") {
-				t.Fatalf("%s 档应显示「未开启」标签与「去开启」按钮: %v", mode, tt.Texts())
+			if !tt.HasText("未开启 AI 审查") || !tt.HasText("前往开启") {
+				t.Fatalf("%s 档应显示「未开启 AI 审查」标签与「前往开启」按钮: %v", mode, tt.Texts())
 			}
 
 			// 审查检查命令输入框处于禁用态，尝试点击并输入不应改动状态。
@@ -146,8 +146,8 @@ func TestSettingsProjectPage_NonAIModeDisablesReviewCheckAndJumpsToSwarm(t *test
 				t.Fatalf("非 AI 审查档下输入框应禁用，实际写入了 %q", st.reviewCheckCommand)
 			}
 
-			if err := tt.Click("去开启"); err != nil {
-				t.Fatalf("点击「去开启」失败: %v", err)
+			if err := tt.Click("前往开启"); err != nil {
+				t.Fatalf("点击「前往开启」失败: %v", err)
 			}
 			tt.Frame()
 			if st.currentPage != "swarm" {
@@ -371,18 +371,53 @@ func TestSettingsProjectPage_ScopeSeparationAndMCPDetail(t *testing.T) {
 		t.Fatalf("关闭 MCP 详情失败: %v", err)
 	}
 
-	// 切到扩展页：技能页签与 MCP 页签只留全局，不再出现项目技能与项目 MCP。
+	// 切到扩展页：默认「全部范围」能看到项目技能和项目 MCP；选「仅全局」后看不到项目技能和项目 MCP。
 	st.selectSettingsPage("extensions")
-	waitFor(t, tt, func() bool { return tt.HasText("global-only-skill") })
-	if tt.HasText("proj-only-skill") || tt.HasText("项目技能") {
-		t.Fatalf("扩展页技能页签不应显示项目技能：%v", tt.Texts())
+	waitFor(t, tt, func() bool {
+		return tt.HasText("global-only-skill") && tt.HasText("proj-only-skill")
+	})
+	if err := tt.Click("全部范围"); err != nil {
+		t.Fatalf("打开技能范围筛选下拉框失败: %v", err)
 	}
+	tt.Frame()
+	if err := tt.Click("仅全局"); err != nil {
+		t.Fatalf("技能页签选择仅全局失败: %v", err)
+	}
+	tt.Frame()
+	if !tt.HasText("global-only-skill") {
+		t.Fatalf("技能页签选仅全局后缺少全局技能：%v", tt.Texts())
+	}
+	if tt.HasText("proj-only-skill") {
+		t.Fatalf("技能页签选仅全局后不应显示项目技能：%v", tt.Texts())
+	}
+	if err := tt.Click("仅全局"); err != nil {
+		t.Fatalf("打开技能范围筛选下拉框失败: %v", err)
+	}
+	tt.Frame()
+	if err := tt.Click("全部范围"); err != nil {
+		t.Fatalf("切回全部范围失败: %v", err)
+	}
+	tt.Frame()
+
 	if err := tt.Click("MCP 服务"); err != nil {
 		t.Fatalf("切换 MCP 页签失败: %v", err)
 	}
-	waitFor(t, tt, func() bool { return tt.HasText("global-mcp-srv") })
+	waitFor(t, tt, func() bool {
+		return tt.HasText("global-mcp-srv") && tt.HasText("proj-mcp-srv")
+	})
+	if err := tt.Click("全部范围"); err != nil {
+		t.Fatalf("打开 MCP 范围筛选下拉框失败: %v", err)
+	}
+	tt.Frame()
+	if err := tt.Click("仅全局"); err != nil {
+		t.Fatalf("MCP 页签选择仅全局失败: %v", err)
+	}
+	tt.Frame()
+	if !tt.HasText("global-mcp-srv") {
+		t.Fatalf("MCP 页签选仅全局后缺少全局 MCP：%v", tt.Texts())
+	}
 	if tt.HasText("proj-mcp-srv") {
-		t.Fatalf("扩展页 MCP 页签不应显示项目 MCP：%v", tt.Texts())
+		t.Fatalf("MCP 页签选仅全局后不应显示项目 MCP：%v", tt.Texts())
 	}
 }
 
@@ -503,10 +538,10 @@ func TestSettingsProjectPage_ScriptsSectionAndSheet(t *testing.T) {
 
 		tt := ui.NewTester(func(c *ui.Context) { renderSettingsWindow(c, st) }, 1000, 1600)
 		waitFor(t, tt, func() bool {
-			return tt.HasText("暂无项目脚本") && tt.HasText("编辑脚本…")
+			return tt.HasText("暂无项目脚本") && tt.HasText("添加脚本…")
 		})
-		if err := tt.Click("编辑脚本…"); err != nil {
-			t.Fatalf("点击编辑脚本失败: %v", err)
+		if err := tt.Click("添加脚本…"); err != nil {
+			t.Fatalf("点击添加脚本失败: %v", err)
 		}
 		waitFor(t, tt, func() bool {
 			return tt.HasText("添加脚本")
@@ -532,6 +567,13 @@ func TestSettingsProjectPage_ScriptsSectionAndSheet(t *testing.T) {
 		testenv.TempHome(t)
 		dataDir := settingsTestDir(t)
 		fc := NewFakeClient()
+		projDir := t.TempDir()
+		fc.mu.Lock()
+		fc.projects = []Project{{ID: "proj-inline", Name: "InlineProj", Path: projDir}}
+		fc.threads = map[string][]Thread{
+			"proj-inline": {{ID: "th-inline", ProjectID: "proj-inline", UpdatedAt: time.Now()}},
+		}
+		fc.mu.Unlock()
 		if err := fc.SetProjectScripts(context.Background(), "th-inline", []ProjectScript{
 			{ID: "sc-inline", Name: "lint", Command: "go vet ./..."},
 		}); err != nil {
@@ -539,7 +581,7 @@ func TestSettingsProjectPage_ScriptsSectionAndSheet(t *testing.T) {
 		}
 		tt := ui.NewTester(Root(fc, WithSettings(dataDir, nil), func(s *chatState) {
 			s.mu.Lock()
-			s.projects = []Project{{ID: "proj-inline", Name: "InlineProj", Path: t.TempDir()}}
+			s.projects = []Project{{ID: "proj-inline", Name: "InlineProj", Path: projDir}}
 			s.threadsByProj = map[string][]Thread{
 				"proj-inline": {{ID: "th-inline", ProjectID: "proj-inline", UpdatedAt: time.Now()}},
 			}
@@ -648,5 +690,80 @@ func TestSettingsProjectPageHeader(t *testing.T) {
 	tt.Frame()
 	if tt.FramePending() {
 		t.Fatal("切换项目与浮层收起动画结束后不应继续请求下一帧")
+	}
+}
+
+func TestProjectPageDesignFidelity(t *testing.T) {
+	testenv.TempHome(t)
+	dataDir := settingsTestDir(t)
+	dirA := t.TempDir()
+	dirB := t.TempDir()
+
+	writeTestProjectSkill(t, dirA, "fidelity-skill")
+	memSecrets := config.NewMemorySecretStore()
+	agentconf.SetSecretStore(memSecrets)
+	t.Cleanup(func() { agentconf.SetSecretStore(config.NewMemorySecretStore()) })
+	if err := agentconf.SaveMCPServer(agentconf.Options{DataDir: dataDir, ProjectDir: dirA}, agentconf.MCPServer{
+		Agent: "custom", Scope: "project", Name: "fidelity-mcp", Transport: "stdio", Command: "echo",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	fc := NewFakeClient()
+	fc.SetMemorySpaces([]MemorySpace{{ID: "default", Name: "Default"}})
+	if err := fc.SetProjectScripts(context.Background(), "th-a", []ProjectScript{
+		{ID: "s1", Name: "check", Command: "go vet ./..."},
+		{ID: "s2", Name: "test", Command: "go test ./...", RunOnWorktreeCreate: true},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	chat := newChatState(fc)
+	t.Cleanup(chat.close)
+	chat.projects = []Project{
+		{ID: "proj-a", Name: "AlphaProj", Path: dirA},
+		{ID: "proj-b", Name: "BetaProj", Path: dirB},
+	}
+	chat.selectedThreadID = "th-a"
+	chat.threadsByProj = map[string][]Thread{
+		"proj-a": {{ID: "th-a", ProjectID: "proj-a", UpdatedAt: time.Now()}},
+		"proj-b": {{ID: "th-b", ProjectID: "proj-b", UpdatedAt: time.Now()}},
+	}
+	chat.threads = []Thread{
+		{ID: "th-a", ProjectID: "proj-a", UpdatedAt: time.Now()},
+		{ID: "th-b", ProjectID: "proj-b", UpdatedAt: time.Now()},
+	}
+
+	st := NewSettingsState(dataDir, nil, chat)
+	st.cfg.Orchestration.ReviewMode = config.ReviewModeOff
+	st.open = true
+	st.currentPage = "project"
+
+	tt := ui.NewTester(func(c *ui.Context) { renderPageProject(c, st) }, 1000, 2000)
+	waitFor(t, tt, func() bool {
+		return tt.HasText("项目脚本 (2)") && tt.HasText("项目技能 (1)") && tt.HasText("项目 MCP 服务 (1)")
+	})
+
+	for _, want := range []string{"切换项目", "当前会话", "未开启 AI 审查", "前往开启", "编辑脚本…", "worktree 时运行"} {
+		if !tt.HasText(want) {
+			t.Fatalf("项目页缺少 %q: %v", want, tt.Texts())
+		}
+	}
+
+	if err := tt.Click("切换项目"); err != nil {
+		t.Fatalf("打开项目选择器失败: %v", err)
+	}
+	tt.Frame()
+	if err := tt.Click("BetaProj"); err != nil {
+		t.Fatalf("切换到 BetaProj 失败: %v", err)
+	}
+	waitFor(t, tt, func() bool {
+		return st.currentProjectDir() == dirB && tt.HasText("暂无项目脚本")
+	})
+	if tt.HasText("当前会话") {
+		t.Fatalf("非当前会话项目不应显示「当前会话」: %v", tt.Texts())
+	}
+	if !tt.HasText("项目脚本") || tt.HasText("项目脚本 (0)") {
+		t.Fatalf("空脚本分组标题不应显示 (0): %v", tt.Texts())
 	}
 }

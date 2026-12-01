@@ -500,3 +500,101 @@ func TestScriptsSheetAccordionAndReorder(t *testing.T) {
 		t.Fatalf("拖动并添加后保存的脚本顺序或内容异常: %+v", saved)
 	}
 }
+
+func TestScriptsSheetDesignFidelity(t *testing.T) {
+	testenv.TempHome(t)
+	setAppReduceMotion(t, false)
+	client := newScriptsSheetRecordingClient()
+	if err := client.FakeClient.SetProjectScripts(context.Background(), "t-proj", []ProjectScript{
+		{ID: "s1", Name: "lint", Command: "go vet ./..."},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s := newChatState(client)
+	t.Cleanup(s.close)
+	t.Cleanup(func() { modalDragReset(modalDragScriptsSheet) })
+
+	s.mu.Lock()
+	s.projects = []Project{{ID: "p1", Name: "MCode", Path: "/repo/mcode"}}
+	s.threadsByProj = map[string][]Thread{
+		"p1": {{ID: "t-proj", ProjectID: "p1", UpdatedAt: time.Now()}},
+	}
+	s.mu.Unlock()
+
+	if !openScriptsSheetForProject(s, "p1") {
+		t.Fatal("应打开项目脚本弹窗")
+	}
+	st := getScriptsSheetState(s)
+	gitPaneWait(t, func() bool {
+		st.mu.Lock()
+		defer st.mu.Unlock()
+		return !st.loading && len(st.rows) == 1
+	})
+
+	tt := ui.NewTester(func(c *ui.Context) { renderSettingsScriptsSheet(c, s) }, 1000, 800)
+	tt.Advance(DurSlow + 100*time.Millisecond)
+	tt.Frame()
+
+	if !tt.HasText("MCode") {
+		t.Fatalf("弹窗头部应显示项目名徽标 MCode: %v", tt.Texts())
+	}
+
+	// 展开第一行，验证标签与动画收尾。
+	if err := tt.Click("lint"); err != nil {
+		t.Fatalf("点击脚本行失败: %v", err)
+	}
+	tt.Frame()
+	if !tt.HasText("脚本名称") || !tt.HasText("执行命令") {
+		t.Fatalf("展开后应显示「脚本名称」和「执行命令」标签: %v", tt.Texts())
+	}
+	tt.Advance(DurSlow + 100*time.Millisecond)
+	tt.Frame()
+	if tt.FramePending() {
+		t.Fatal("展开动画结束后不应继续请求下一帧")
+	}
+
+	// 添加新脚本后自动聚焦名称输入框，先填命令验证底栏显示「有未保存修改」。
+	if err := tt.Click("添加脚本"); err != nil {
+		t.Fatalf("点击添加脚本失败: %v", err)
+	}
+	tt.Frame()
+	if err := tt.Click("脚本命令"); err != nil {
+		t.Fatalf("点击命令输入框失败: %v", err)
+	}
+	tt.Type("go test ./...")
+	tt.Frame()
+	if !tt.HasText("有未保存修改") {
+		t.Fatalf("有合法修改时底栏应显示「有未保存修改」: %v", tt.Texts())
+	}
+
+	// 清空名称后应显示「脚本名称不能为空」，且点击「保存脚本」被禁用不触发保存。
+	st.mu.Lock()
+	st.rows[1].name = ""
+	st.mu.Unlock()
+	tt.Frame()
+	if !tt.HasText("脚本名称不能为空") {
+		t.Fatalf("名称留空时应显示「脚本名称不能为空」: %v", tt.Texts())
+	}
+	_ = tt.Click("保存脚本")
+	tt.Frame()
+	if calls := client.projectScriptSetCalls(); len(calls) != 0 {
+		t.Fatalf("存在校验错误时保存按钮应禁用，不应写入: %v", calls)
+	}
+
+	// 关闭未保存弹窗时，确认框应显示「继续编辑」。
+	if err := tt.Click("取消脚本编辑"); err != nil {
+		t.Fatalf("点击取消失败: %v", err)
+	}
+	tt.Frame()
+	if !tt.HasText("放弃未保存修改？") || !tt.HasText("继续编辑") {
+		t.Fatalf("确认框应显示「放弃未保存修改？」与「继续编辑」: %v", tt.Texts())
+	}
+	if err := tt.Click("继续编辑"); err != nil {
+		t.Fatalf("点击继续编辑失败: %v", err)
+	}
+	tt.Advance(DurSlow + 100*time.Millisecond)
+	tt.Frame()
+	if tt.FramePending() {
+		t.Fatal("关闭确认框后动画结束不应继续请求下一帧")
+	}
+}

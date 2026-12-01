@@ -348,7 +348,7 @@ func TestNowledgeSettings_SearchFindsRows(t *testing.T) {
 	}
 }
 
-// TestSettingsPageNowledge_Tree 验证扩展页记忆分段保留记忆主区，项目记忆空间和高级项已移出。
+// TestSettingsPageNowledge_Tree 验证扩展页记忆分段保留记忆主区与项目记忆空间，高级项仍由高级设置组装。
 func TestSettingsPageNowledge_Tree(t *testing.T) {
 	fc := NewFakeClient()
 	fc.SetMemorySpaces([]MemorySpace{{ID: "default", Name: "Default"}, {ID: "mcode", Name: "mcode"}})
@@ -360,12 +360,13 @@ func TestSettingsPageNowledge_Tree(t *testing.T) {
 	if !tt.HasText("记忆") {
 		t.Fatalf("缺少节标题「记忆」: %v", tt.Texts())
 	}
-	// 进阶项交由高级页组装，项目记忆空间已迁到项目页。
-	if tt.HasText("Working Memory 字数上限") {
-		t.Fatal("扩展页不应显示高级项")
+	if !tt.HasText("项目记忆空间") {
+		t.Fatalf("缺少节标题「项目记忆空间」: %v", tt.Texts())
 	}
-	if tt.HasText("项目记忆空间") {
-		t.Fatal("扩展页不应再显示项目记忆空间")
+	waitFor(t, tt, func() bool { return tt.HasText("自动匹配：mcode") })
+	// 进阶项交由 advancedMemory 组装。
+	if tt.HasText("Working Memory 字数上限") {
+		t.Fatal("主区不应显示高级项")
 	}
 	if !tt.HasText("记忆后端") {
 		t.Fatalf("缺少主区行: %v", tt.Texts())
@@ -450,4 +451,81 @@ func TestSettingsSectionCollapsed_MemoryAdvanced(t *testing.T) {
 	if tt.FramePending() {
 		t.Fatal("搜索自动展开动画完成后不应继续请求下一帧")
 	}
+}
+
+// TestNowledgeSpaceSettings_ExtensionsAndProjectShareOverrides 验证扩展页「项目记忆空间」与项目页共用同一份 overrides，
+// 在任一处修改后另一处立即同步。
+func TestNowledgeSpaceSettings_ExtensionsAndProjectShareOverrides(t *testing.T) {
+	fc := NewFakeClient()
+	fc.SetMemorySpaces([]MemorySpace{
+		{ID: "default", Name: "Default"},
+		{ID: "alpha", Name: "alpha"},
+		{ID: "beta", Name: "beta"},
+	})
+	dirA := t.TempDir()
+	dirB := t.TempDir()
+	s := newChatState(fc)
+	t.Cleanup(s.close)
+	s.projects = []Project{
+		{ID: "proj-a", Name: "ProjectA", Path: dirA},
+		{ID: "proj-b", Name: "ProjectB", Path: dirB},
+	}
+
+	st := NewSettingsState(settingsTestDir(t), nil, s)
+	st.open = true
+	st.currentPage = "extensions"
+	st.extensionsTab = extensionsTabMemory
+	st.agentConfLoaded = true
+
+	tt := ui.NewTester(func(c *ui.Context) { renderSettingsDetail(c, st) }, 1000, 2400)
+	waitFor(t, tt, func() bool {
+		return tt.HasText("项目记忆空间") && tt.HasText("ProjectA") && tt.HasText("ProjectB") && tt.HasText("未匹配，使用默认空间")
+	})
+
+	// 1. 在扩展页修改 ProjectB 的空间为 beta。
+	if err := tt.Click("记忆空间 ProjectB"); err != nil {
+		t.Fatalf("打开 ProjectB 记忆空间下拉框失败: %v", err)
+	}
+	tt.Frame()
+	if err := tt.Click("beta"); err != nil {
+		t.Fatalf("选择 beta 失败: %v", err)
+	}
+	waitFor(t, tt, func() bool {
+		st.mu.Lock()
+		got := st.cfg.Memory.SpaceFor(dirB)
+		st.mu.Unlock()
+		return got == "beta" && tt.HasText("手动指定：beta")
+	})
+
+	// 2. 切到项目页并选中 ProjectB，应看到同一份 override。
+	st.selectSettingsPage("project")
+	st.mu.Lock()
+	st.projectPageSelectedID = "proj-b"
+	st.mu.Unlock()
+	waitFor(t, tt, func() bool {
+		return tt.HasText("Nowledge 记忆空间") && tt.HasText("手动指定：beta")
+	})
+
+	// 3. 在项目页修改 ProjectB 的空间为 alpha，切回扩展页应立即同步。
+	if err := tt.Click("beta"); err != nil {
+		t.Fatalf("打开项目页记忆空间下拉框失败: %v", err)
+	}
+	tt.Frame()
+	if err := tt.Click("alpha"); err != nil {
+		t.Fatalf("在项目页选择 alpha 失败: %v", err)
+	}
+	waitFor(t, tt, func() bool {
+		st.mu.Lock()
+		got := st.cfg.Memory.SpaceFor(dirB)
+		st.mu.Unlock()
+		return got == "alpha" && tt.HasText("手动指定：alpha")
+	})
+
+	st.selectSettingsPage("extensions")
+	st.mu.Lock()
+	st.extensionsTab = extensionsTabMemory
+	st.mu.Unlock()
+	waitFor(t, tt, func() bool {
+		return tt.HasText("项目记忆空间") && tt.HasText("手动指定：alpha")
+	})
 }

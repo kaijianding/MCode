@@ -1,6 +1,7 @@
 package mcodeui
 
 import (
+	"fmt"
 	"os"
 	"strings"
 	"sync"
@@ -79,6 +80,81 @@ func (s *SettingsState) currentProjectDir() string {
 	return ""
 }
 
+type projectAgentConfCache struct {
+	skills     []agentconf.Skill
+	mcpServers []agentconf.MCPServer
+	staticAuth map[string]bool
+	loading    bool
+	loaded     bool
+	reload     bool
+	err        string
+}
+
+func filterStaticAuthByScope(src map[string]bool, scope string) map[string]bool {
+	out := make(map[string]bool)
+	needle := ":" + strings.ToLower(scope) + ":"
+	for k, v := range src {
+		if v && strings.Contains(strings.ToLower(k), needle) {
+			out[k] = true
+		}
+	}
+	return out
+}
+
+func replaceProjectSkills(all []agentconf.Skill, projectSkills []agentconf.Skill) []agentconf.Skill {
+	out := make([]agentconf.Skill, 0, len(all)+len(projectSkills))
+	for _, sk := range all {
+		if !strings.EqualFold(sk.Scope, "project") {
+			out = append(out, sk)
+		}
+	}
+	out = append(out, projectSkills...)
+	return out
+}
+
+func replaceProjectMCPServers(all []agentconf.MCPServer, projectMCPs []agentconf.MCPServer) []agentconf.MCPServer {
+	out := make([]agentconf.MCPServer, 0, len(all)+len(projectMCPs))
+	for _, srv := range all {
+		if !strings.EqualFold(srv.Scope, "project") {
+			out = append(out, srv)
+		}
+	}
+	out = append(out, projectMCPs...)
+	return out
+}
+
+func replaceProjectStaticAuth(all map[string]bool, projectAuth map[string]bool) map[string]bool {
+	out := make(map[string]bool, len(all)+len(projectAuth))
+	for k, v := range all {
+		if v && !strings.Contains(strings.ToLower(k), ":project:") {
+			out[k] = true
+		}
+	}
+	for k, v := range projectAuth {
+		if v {
+			out[k] = true
+		}
+	}
+	return out
+}
+
+// projects 返回当前会话列表所属的全部项目快照。
+func (s *SettingsState) projects() []Project {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	chat := s.chat
+	s.mu.Unlock()
+	if chat == nil {
+		return nil
+	}
+	chat.mu.Lock()
+	out := append([]Project(nil), chat.projects...)
+	chat.mu.Unlock()
+	return out
+}
+
 // loadAgentConf 异步加载当前环境与项目的 Skills 和 MCP 服务配置。
 // projectDir 会被记下来（agentConfProjectDir），页面展示的条目与后续写盘都以它为准。
 func (s *SettingsState) loadAgentConf(projectDir string) {
@@ -90,6 +166,7 @@ func (s *SettingsState) loadAgentConf(projectDir string) {
 		return
 	}
 	s.agentConfLoading = true
+	s.agentConfActiveDir = projectDir
 	s.agentConfReload = false
 	s.agentConfReloadDir = ""
 	s.agentConfErr = ""
@@ -117,6 +194,7 @@ func (s *SettingsState) loadAgentConf(projectDir string) {
 
 		s.mu.Lock()
 		s.agentConfLoading = false
+		s.agentConfActiveDir = ""
 		s.agentConfLoaded = true
 		reload := s.agentConfReload
 		reloadDir := s.agentConfReloadDir
@@ -138,13 +216,419 @@ func (s *SettingsState) loadAgentConf(projectDir string) {
 			s.mcpServers = mcps
 			s.mcpStaticAuth = staticAuth
 		}
+		projReload := false
+		if projectDir != "" {
+			if s.projectAgentConf == nil {
+				s.projectAgentConf = make(map[string]*projectAgentConfCache)
+			}
+			entry := s.projectAgentConf[projectDir]
+			if entry == nil {
+				entry = &projectAgentConfCache{}
+				s.projectAgentConf[projectDir] = entry
+			}
+			entry.loading = false
+			entry.loaded = true
+			if errSkills != nil {
+				entry.err = errSkills.Error()
+			} else if errMCP != nil {
+				entry.err = errMCP.Error()
+			} else {
+				entry.err = ""
+			}
+			if errSkills == nil {
+				entry.skills = filterSettingsSkillsByScope(skills, "project")
+			}
+			if errMCP == nil {
+				entry.mcpServers = filterMCPServersByScope(mcps, "project")
+				entry.staticAuth = filterStaticAuthByScope(staticAuth, "project")
+			}
+			projReload = entry.reload && (!reload || reloadDir != projectDir)
+			entry.reload = false
+		}
 		s.mu.Unlock()
 
 		s.invalidate()
 		if reload {
 			s.loadAgentConf(reloadDir)
 		}
+		if projReload {
+			s.loadProjectAgentConf(projectDir)
+		}
 	}()
+}
+
+// loadProjectAgentConf 异步扫描指定项目目录的项目技能与项目 MCP 服务并写入按目录缓存。
+// 若该目录同时是「项目」页当前选中目录，会同步刷新 agentConf，保持两页数据一致。
+func (s *SettingsState) loadProjectAgentConf(projectDir string) {
+	if s == nil || projectDir == "" {
+		return
+	}
+	s.mu.Lock()
+	if s.agentConfLoading && s.agentConfActiveDir == projectDir {
+		s.agentConfReload = true
+		s.agentConfReloadDir = projectDir
+		s.mu.Unlock()
+		return
+	}
+	if s.projectAgentConf == nil {
+		s.projectAgentConf = make(map[string]*projectAgentConfCache)
+	}
+	entry := s.projectAgentConf[projectDir]
+	if entry == nil {
+		entry = &projectAgentConfCache{}
+		s.projectAgentConf[projectDir] = entry
+	}
+	if entry.loading {
+		entry.reload = true
+		s.mu.Unlock()
+		return
+	}
+	entry.loading = true
+	entry.reload = false
+	entry.err = ""
+	dataDir := s.dataDir
+	s.mu.Unlock()
+	s.invalidate()
+
+	go func() {
+		home, _ := os.UserHomeDir()
+		opts := agentconf.Options{
+			Home:       home,
+			ProjectDir: projectDir,
+			DataDir:    dataDir,
+		}
+
+		skills, errSkills := scanSkills(opts)
+		mcps, errMCP := scanMCP(opts)
+		staticAuth := map[string]bool{}
+		if errMCP == nil {
+			staticAuth = scanStaticAuth(opts)
+		}
+
+		currentDir := s.currentProjectDir()
+
+		s.mu.Lock()
+		entry.loading = false
+		entry.loaded = true
+		if errSkills != nil {
+			entry.err = errSkills.Error()
+		} else if errMCP != nil {
+			entry.err = errMCP.Error()
+		} else {
+			entry.err = ""
+		}
+		projSkills := filterSettingsSkillsByScope(skills, "project")
+		projMCPs := filterMCPServersByScope(mcps, "project")
+		projStaticAuth := filterStaticAuthByScope(staticAuth, "project")
+		if errSkills == nil {
+			entry.skills = projSkills
+		}
+		if errMCP == nil {
+			entry.mcpServers = projMCPs
+			entry.staticAuth = projStaticAuth
+		}
+		if (currentDir == projectDir && !s.agentConfLoading) || (s.agentConfLoaded && s.agentConfProjectDir == projectDir) {
+			s.agentConfLoaded = true
+			s.agentConfProjectDir = projectDir
+			if errSkills == nil {
+				s.skills = replaceProjectSkills(s.skills, projSkills)
+			}
+			if errMCP == nil {
+				s.mcpServers = replaceProjectMCPServers(s.mcpServers, projMCPs)
+				s.mcpStaticAuth = replaceProjectStaticAuth(s.mcpStaticAuth, projStaticAuth)
+			}
+		}
+		needReload := entry.reload
+		entry.reload = false
+		s.mu.Unlock()
+
+		s.invalidate()
+		if needReload {
+			s.loadProjectAgentConf(projectDir)
+		}
+	}()
+}
+
+// ensureProjectAgentConf 仅在指定项目尚未扫描且未在扫描中时触发一次异步扫描，避免渲染期每帧重扫。
+func (s *SettingsState) ensureProjectAgentConf(projectDir string) {
+	if s == nil || projectDir == "" {
+		return
+	}
+	s.mu.Lock()
+	if s.projectAgentConf == nil {
+		s.projectAgentConf = make(map[string]*projectAgentConfCache)
+	}
+	entry := s.projectAgentConf[projectDir]
+	if (s.agentConfLoading && s.agentConfActiveDir == projectDir) ||
+		(s.agentConfLoaded && s.agentConfProjectDir == projectDir && entry == nil) {
+		s.mu.Unlock()
+		return
+	}
+	if entry != nil && (entry.loading || entry.loaded) {
+		s.mu.Unlock()
+		return
+	}
+	s.mu.Unlock()
+	s.loadProjectAgentConf(projectDir)
+}
+
+// refreshAllAgentConf 手动刷新全局与全部已知项目的技能与 MCP 扫描缓存。
+func (s *SettingsState) refreshAllAgentConf() {
+	if s == nil {
+		return
+	}
+	curDir := s.currentProjectDir()
+	s.loadAgentConf(curDir)
+	for _, p := range s.projects() {
+		if p.Path == "" || p.Path == curDir {
+			continue
+		}
+		s.loadProjectAgentConf(p.Path)
+	}
+}
+
+// anyAgentConfLoading 判断全局或任意项目的技能/MCP 是否仍在后台扫描中。
+func (s *SettingsState) anyAgentConfLoading() bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.agentConfLoading {
+		return true
+	}
+	for _, entry := range s.projectAgentConf {
+		if entry != nil && entry.loading {
+			return true
+		}
+	}
+	return false
+}
+
+// rescanAfterWrite 在写盘成功后异步重扫对应目录；若该目录正是当前选中项目目录，同时刷新 agentConf。
+func (s *SettingsState) rescanAfterWrite(projectDir string) {
+	if s == nil {
+		return
+	}
+	curDir := s.currentProjectDir()
+	if projectDir == "" {
+		s.loadAgentConf(curDir)
+		return
+	}
+	if projectDir == curDir {
+		s.loadAgentConf(projectDir)
+		return
+	}
+	s.loadProjectAgentConf(projectDir)
+}
+
+func (s *SettingsState) projectSkillsSnapshot(projectDir string) (skills []agentconf.Skill, loaded, loading bool, errMsg string) {
+	if s == nil {
+		return nil, false, false, ""
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if projectDir != "" {
+		if entry := s.projectAgentConf[projectDir]; entry != nil {
+			out := make([]agentconf.Skill, len(entry.skills))
+			copy(out, entry.skills)
+			return out, entry.loaded, entry.loading, entry.err
+		}
+		if s.agentConfLoading && s.agentConfActiveDir == projectDir {
+			return nil, false, true, ""
+		}
+	}
+	if s.agentConfLoaded && (projectDir == "" || s.agentConfProjectDir == projectDir) {
+		out := filterSettingsSkillsByScope(s.skills, "project")
+		return out, true, s.agentConfLoading, s.agentConfErr
+	}
+	return nil, false, s.agentConfLoading && s.agentConfActiveDir == projectDir, ""
+}
+
+func (s *SettingsState) projectMCPSnapshot(projectDir string) (servers []agentconf.MCPServer, staticAuth map[string]bool, loaded, loading bool, errMsg string) {
+	if s == nil {
+		return nil, nil, false, false, ""
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if projectDir != "" {
+		if entry := s.projectAgentConf[projectDir]; entry != nil {
+			out := make([]agentconf.MCPServer, len(entry.mcpServers))
+			copy(out, entry.mcpServers)
+			auth := make(map[string]bool, len(entry.staticAuth))
+			for k, v := range entry.staticAuth {
+				auth[k] = v
+			}
+			return out, auth, entry.loaded, entry.loading, entry.err
+		}
+		if s.agentConfLoading && s.agentConfActiveDir == projectDir {
+			return nil, nil, false, true, ""
+		}
+	}
+	if s.agentConfLoaded && (projectDir == "" || s.agentConfProjectDir == projectDir) {
+		out := filterMCPServersByScope(s.mcpServers, "project")
+		auth := make(map[string]bool, len(s.mcpStaticAuth))
+		for k, v := range s.mcpStaticAuth {
+			auth[k] = v
+		}
+		return out, auth, true, s.agentConfLoading, s.agentConfErr
+	}
+	return nil, nil, false, s.agentConfLoading && s.agentConfActiveDir == projectDir, ""
+}
+
+const (
+	extensionsScopeAll                 = "all"
+	extensionsScopeGlobal              = "global"
+	extensionsScopeSelectWidth float32 = 158
+)
+
+func extensionsScopeState(st *SettingsState) (currentFilter string, showGlobal bool, projsToShow []Project, labels []string, labelToFilter map[string]string, filterToLabel map[string]string) {
+	projects := st.projects()
+	nameCounts := make(map[string]int, len(projects))
+	for _, p := range projects {
+		nameCounts[p.Name]++
+	}
+
+	labels = make([]string, 0, len(projects)+2)
+	labelToFilter = make(map[string]string, len(projects)+2)
+	filterToLabel = make(map[string]string, len(projects)+2)
+
+	labels = append(labels, "全部范围", "仅全局")
+	labelToFilter["全部范围"] = extensionsScopeAll
+	labelToFilter["仅全局"] = extensionsScopeGlobal
+	filterToLabel[extensionsScopeAll] = "全部范围"
+	filterToLabel[extensionsScopeGlobal] = "仅全局"
+
+	for _, p := range projects {
+		label := "项目 · " + p.Name
+		if nameCounts[p.Name] > 1 || p.Name == "" {
+			label = fmt.Sprintf("项目 · %s (%s)", p.Name, p.Path)
+		}
+		if _, exists := labelToFilter[label]; exists {
+			label = fmt.Sprintf("%s (%s)", label, p.ID)
+		}
+		labels = append(labels, label)
+		labelToFilter[label] = p.ID
+		filterToLabel[p.ID] = label
+	}
+
+	currentFilter = extensionsScopeAll
+	if st != nil {
+		st.mu.Lock()
+		raw := st.extensionsScopeFilter
+		st.mu.Unlock()
+		if raw == extensionsScopeGlobal {
+			currentFilter = extensionsScopeGlobal
+		} else if raw != "" && raw != extensionsScopeAll {
+			for _, p := range projects {
+				if p.ID == raw {
+					currentFilter = p.ID
+					break
+				}
+			}
+		}
+	}
+
+	showGlobal = currentFilter == extensionsScopeAll || currentFilter == extensionsScopeGlobal
+	for _, p := range projects {
+		if currentFilter == extensionsScopeAll || currentFilter == p.ID {
+			projsToShow = append(projsToShow, p)
+		}
+	}
+	return currentFilter, showGlobal, projsToShow, labels, labelToFilter, filterToLabel
+}
+
+func renderExtensionsScopeSelect(c *ui.Context, st *SettingsState, key, currentFilter string, labels []string, labelToFilter, filterToLabel map[string]string) {
+	current := filterToLabel[currentFilter]
+	if current == "" {
+		current = "全部范围"
+	}
+	initial := current
+	sel := ui.Select(c.Key(key), &current, labels).
+		Label("按范围筛选").
+		Width(extensionsScopeSelectWidth).
+		MinWidth(96).
+		MaxWidth(extensionsScopeSelectWidth).
+		Shrink(1)
+	if sel.Changed() && current != initial {
+		if next, ok := labelToFilter[current]; ok && next != currentFilter {
+			st.mu.Lock()
+			st.extensionsScopeFilter = next
+			st.extensionsJumpHighlightProjectID = ""
+			st.mu.Unlock()
+			st.invalidate()
+		}
+	}
+}
+
+func jumpProjectSkillsToExtensions(st *SettingsState) {
+	if st == nil {
+		return
+	}
+	projectID := resolveProjectPageID(st)
+	st.selectSettingsPage("extensions")
+	st.mu.Lock()
+	st.extensionsTab = extensionsTabSkills
+	if projectID != "" {
+		st.extensionsScopeFilter = projectID
+		st.extensionsJumpHighlightProjectID = projectID
+		st.extensionsJumpHighlightSeq++
+	} else {
+		st.extensionsScopeFilter = extensionsScopeAll
+		st.extensionsJumpHighlightProjectID = ""
+	}
+	st.mu.Unlock()
+	st.invalidate()
+}
+
+func clearExtensionsJumpHighlight(st *SettingsState, projectID string, seq uint64) {
+	if st == nil || projectID == "" {
+		return
+	}
+	st.mu.Lock()
+	if st.extensionsJumpHighlightProjectID == projectID && st.extensionsJumpHighlightSeq == seq {
+		st.extensionsJumpHighlightProjectID = ""
+	}
+	st.mu.Unlock()
+}
+
+func renderHighlightableSectionCard(c *ui.Context, key, label string, highlightActive bool, seq uint64, onSettled func(), body func()) {
+	card := ui.Column(c.Key(key)).
+		FillWidth().
+		Radius(RadiusLG).
+		Background(ThemeSurfaceCard(c)).
+		Label("设置卡片 " + label)
+	if highlightActive {
+		if reduceMotion(c) {
+			card.Border(Hairline, ThemeHairline(c))
+			if onSettled != nil {
+				onSettled()
+			}
+		} else {
+			progress := card.Keyframes(
+				fmt.Sprintf("ext-jump-highlight-%s-%d", label, seq),
+				[]ui.Keyframe{
+					{Value: 1},
+					{At: DurBase, Value: 0, Ease: EaseOut},
+				},
+			)
+			if progress > 0 {
+				card.Border(Hairline, ThemeHairline(c).Mix(ThemeAccent(c), progress))
+			} else {
+				card.Border(Hairline, ThemeHairline(c))
+				if onSettled != nil {
+					onSettled()
+				}
+			}
+		}
+	} else {
+		card.Border(Hairline, ThemeHairline(c))
+	}
+	card.Children(func() {
+		if body != nil {
+			body()
+		}
+	})
 }
 
 // ensureAgentConfCurrent 在扫描时的项目目录与当前项目不一致（或尚未扫过）时重扫技能与 MCP，
@@ -167,6 +651,15 @@ func (s *SettingsState) ensureAgentConfCurrent() {
 func (s *SettingsState) agentConfWriteOptions() agentconf.Options {
 	s.mu.Lock()
 	dataDir, projectDir := s.dataDir, s.agentConfProjectDir
+	s.mu.Unlock()
+	home, _ := os.UserHomeDir()
+	return agentconf.Options{Home: home, ProjectDir: projectDir, DataDir: dataDir}
+}
+
+// agentConfWriteOptionsFor 返回指定项目目录的写配置参数，用于多项目视图把改动写回条目所属项目。
+func (s *SettingsState) agentConfWriteOptionsFor(projectDir string) agentconf.Options {
+	s.mu.Lock()
+	dataDir := s.dataDir
 	s.mu.Unlock()
 	home, _ := os.UserHomeDir()
 	return agentconf.Options{Home: home, ProjectDir: projectDir, DataDir: dataDir}

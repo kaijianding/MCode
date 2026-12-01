@@ -141,6 +141,7 @@ func setExtensionsTab(st *SettingsState, tab extensionsTab) {
 	st.mu.Lock()
 	changed := st.extensionsTab != tab
 	st.extensionsTab = tab
+	st.extensionsJumpHighlightProjectID = ""
 	if targetTab, ok := extensionsTabForRowID(st.jumpToItemID); ok && targetTab != tab {
 		st.jumpToItemID = ""
 	}
@@ -165,8 +166,13 @@ func renderPageExtensions(c *ui.Context, st *SettingsState) {
 			setExtensionsTab(st, extensionsTab(next))
 		}).FillWidth()
 
-		page := pageExtensions
-		page.Sections = extensionsTabSections(tab)
-		renderSettingsTreePage(c, st, page)
+		switch tab {
+		case extensionsTabMCP:
+			renderExtensionsMCPTab(c, st)
+		case extensionsTabMemory:
+			renderExtensionsMemoryTab(c, st)
+		default:
+			renderSkillsContent(c, st)
+		}
 	})
 }
