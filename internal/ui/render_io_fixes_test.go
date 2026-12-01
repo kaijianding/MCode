@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
 
@@ -231,6 +232,124 @@ func TestToolOutputExpandTruncated(t *testing.T) {
 				}
 				if lines := strings.Count(txt, "\n") + 1; lines > toolOutputExpandedMaxLines {
 					t.Fatalf("展开后渲染文本行数 %d 超过上限 %d", lines, toolOutputExpandedMaxLines)
+				}
+			}
+		})
+	}
+}
+
+func TestToolOutputExpandLongUnbrokenLine(t *testing.T) {
+	s := newChatState(NewFakeClient())
+	t.Cleanup(s.close)
+	m := Message{
+		ID:   "expand-long-unbroken",
+		Role: "tool",
+		Text: strings.Repeat("a", 500_000),
+	}
+
+	tt := ui.NewTester(func(c *ui.Context) {
+		s.setUIServices(c.Services())
+		renderToolDetail(c, s, m)
+	}, 800, 600)
+
+	if !tt.HasText("展开全部") {
+		t.Fatalf("超长输出折叠时应显示「展开全部」，got %q", tt.Texts())
+	}
+	clickText(t, tt, "展开全部")
+	waitFor(t, tt, func() bool {
+		return tt.HasText(toolOutputTruncatedNotice)
+	})
+}
+
+func TestBreakLongRuns(t *testing.T) {
+	cases := []struct {
+		name            string
+		input           string
+		maxRun          int
+		want            string
+		wantZeroAlloc   bool
+		checkStripEqual bool
+	}{
+		{
+			name:            "empty",
+			input:           "",
+			maxRun:          4,
+			want:            "",
+			wantZeroAlloc:   true,
+			checkStripEqual: true,
+		},
+		{
+			name:            "no_long_run",
+			input:           "short text",
+			maxRun:          10,
+			want:            "short text",
+			wantZeroAlloc:   true,
+			checkStripEqual: true,
+		},
+		{
+			name:            "exact_max_run",
+			input:           "abcd",
+			maxRun:          4,
+			want:            "abcd",
+			wantZeroAlloc:   true,
+			checkStripEqual: true,
+		},
+		{
+			name:            "exceeds_max_run",
+			input:           "abcdefghij",
+			maxRun:          4,
+			want:            "abcd\nefgh\nij",
+			checkStripEqual: true,
+		},
+		{
+			name:            "multibyte_cjk_not_split",
+			input:           "你好世界啊",
+			maxRun:          4,
+			want:            "你好世界\n啊",
+			checkStripEqual: true,
+		},
+		{
+			name:            "multibyte_emoji_not_split",
+			input:           "😀😁😂😃😄",
+			maxRun:          2,
+			want:            "😀😁\n😂😃\n😄",
+			checkStripEqual: true,
+		},
+		{
+			name:          "spaces_and_newlines_reset_count_unchanged",
+			input:         "abcd efg\nhijk\tlmno",
+			maxRun:        4,
+			want:          "abcd efg\nhijk\tlmno",
+			wantZeroAlloc: true,
+		},
+		{
+			name:   "spaces_and_newlines_reset_count_partial_break",
+			input:  "abcd efg\nhijklm",
+			maxRun: 4,
+			want:   "abcd efg\nhijk\nlm",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := breakLongRuns(tc.input, tc.maxRun)
+			if got != tc.want {
+				t.Fatalf("breakLongRuns(%q, %d) = %q, want %q", tc.input, tc.maxRun, got, tc.want)
+			}
+			if !utf8.ValidString(got) {
+				t.Fatalf("breakLongRuns(%q, %d) 产生非法 UTF-8", tc.input, tc.maxRun)
+			}
+			if tc.checkStripEqual && strings.ReplaceAll(got, "\n", "") != tc.input {
+				t.Fatalf("去掉换行后与原文不一致: got %q, want %q", strings.ReplaceAll(got, "\n", ""), tc.input)
+			}
+			if tc.wantZeroAlloc {
+				allocs := testing.AllocsPerRun(50, func() {
+					if res := breakLongRuns(tc.input, tc.maxRun); len(res) != len(tc.input) {
+						t.Fatalf("unexpected len: %d", len(res))
+					}
+				})
+				if allocs != 0 {
+					t.Fatalf("无超长连续段时应零分配，got %.1f 次", allocs)
 				}
 			}
 		})
