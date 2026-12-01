@@ -187,19 +187,118 @@ run_sharded_pkg() {
         shards+=("")
     done
     local idx=0
-    local name shard
-    while IFS= read -r name; do
-        if [[ -z "$name" ]]; then
+    local weights_file=""
+    if [[ -f "$ROOT_DIR/scripts/test_weights.txt" ]]; then
+        weights_file="$ROOT_DIR/scripts/test_weights.txt"
+    fi
+    # shortcut: 权重表是静态快照，测试耗时大变后按文件头命令重新生成
+    # 按静态权重降序做贪心 LPT 分片，未收录测试使用默认权重 0.05。
+    local shard_idx shard_tests
+    while IFS=$'\t' read -r shard_idx shard_tests; do
+        if [[ "$shard_idx" == "TOTAL" ]]; then
+            idx="$shard_tests"
             continue
         fi
-        shard=$((idx % shard_count))
-        if [[ -z "${shards[$shard]}" ]]; then
-            shards[$shard]="$name"
-        else
-            shards[$shard]="${shards[$shard]}|$name"
-        fi
-        idx=$((idx + 1))
-    done < <(printf '%s\n' "$test_list" | grep -E '^(Test|Example|Fuzz)' || true)
+        shards[$shard_idx]="$shard_tests"
+    done < <(printf '%s\n' "$test_list" | awk -v pkg_path="$pkg_path" -v shard_count="$shard_count" -v weights_file="$weights_file" '
+        function msort(left, right,    ms_mid, ms_i, ms_j, ms_k) {
+            if (left >= right) {
+                return
+            }
+            ms_mid = int((left + right) / 2)
+            msort(left, ms_mid)
+            msort(ms_mid + 1, right)
+            for (ms_k = left; ms_k <= right; ms_k++) {
+                tmp_name[ms_k] = names[ms_k]
+                tmp_w[ms_k] = w[ms_k]
+            }
+            ms_i = left
+            ms_j = ms_mid + 1
+            ms_k = left
+            while (ms_i <= ms_mid && ms_j <= right) {
+                if (tmp_w[ms_i] >= tmp_w[ms_j]) {
+                    names[ms_k] = tmp_name[ms_i]
+                    w[ms_k] = tmp_w[ms_i]
+                    ms_i++
+                } else {
+                    names[ms_k] = tmp_name[ms_j]
+                    w[ms_k] = tmp_w[ms_j]
+                    ms_j++
+                }
+                ms_k++
+            }
+            while (ms_i <= ms_mid) {
+                names[ms_k] = tmp_name[ms_i]
+                w[ms_k] = tmp_w[ms_i]
+                ms_i++
+                ms_k++
+            }
+            while (ms_j <= right) {
+                names[ms_k] = tmp_name[ms_j]
+                w[ms_k] = tmp_w[ms_j]
+                ms_j++
+                ms_k++
+            }
+        }
+        BEGIN {
+            if (weights_file != "") {
+                while ((getline line < weights_file) > 0) {
+                    gsub(/\r$/, "", line)
+                    sub(/^[ \t]+/, "", line)
+                    if (line == "" || substr(line, 1, 1) == "#") {
+                        continue
+                    }
+                    m = split(line, parts, /[ \t]+/)
+                    if (m >= 3 && parts[1] == pkg_path) {
+                        weight[parts[2]] = parts[3] + 0
+                    }
+                }
+                close(weights_file)
+            }
+            n = 0
+        }
+        {
+            gsub(/\r$/, "", $0)
+            if ($0 ~ /^(Test|Example|Fuzz)/) {
+                split($0, fields, /[ \t]+/)
+                tname = fields[1]
+                if (tname != "") {
+                    n++
+                    names[n] = tname
+                    w[n] = (tname in weight) ? weight[tname] : 0.05
+                }
+            }
+        }
+        END {
+            if (n > 1) {
+                msort(1, n)
+            }
+            for (s = 0; s < shard_count; s++) {
+                load[s] = 0
+                shard_tests[s] = ""
+            }
+            for (k = 1; k <= n; k++) {
+                best = 0
+                min_load = load[0]
+                for (s = 1; s < shard_count; s++) {
+                    if (load[s] < min_load) {
+                        min_load = load[s]
+                        best = s
+                    }
+                }
+                load[best] += w[k]
+                if (shard_tests[best] == "") {
+                    shard_tests[best] = names[k]
+                } else {
+                    shard_tests[best] = shard_tests[best] "|" names[k]
+                }
+            }
+            printf "TOTAL\t%d\n", n
+            for (s = 0; s < shard_count; s++) {
+                printf "%d\t%s\n", s, shard_tests[s]
+            }
+        }
+    ')
 
     local pids=()
     local logs=()

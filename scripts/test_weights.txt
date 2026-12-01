@@ -1,0 +1,67 @@
+# 各分片包顶层测试的串行实测耗时（秒），格式: <包路径> <顶层测试名> <秒数>
+# 重新生成: for p in ./internal/ui ./internal/app ./internal/remote; do CGO_ENABLED=0 go test -count=1 -json "$p" | jq -r --arg p "$p" 'select(.Action=="pass" and .Test!=null and (.Test|contains("/")|not) and .Elapsed>=0.5) | "\($p) \(.Test) \(.Elapsed)"'; done | sort -k1,1 -k3,3nr
+
+./internal/ui TestToolOutputExpandTruncated 5.28
+./internal/ui TestSettingsThemesPickerDragInPanel 3.02
+./internal/ui TestComposerTagRunDeletesWhole 2.89
+./internal/ui TestDiffWorktreeResolvedNoReload 2.67
+./internal/ui TestBrowserServerProbeChangesInvalidateWithoutTicks 2.00
+./internal/ui TestComposerDockFloatsOverTimeline 1.88
+./internal/ui TestChatHeaderActionsStayTopRightWithInspectorOnWindows 1.75
+./internal/ui TestComposerModel_BeesModel 1.73
+./internal/ui TestSettingsExtra_ShortcutsCustomizeAndReset 1.63
+./internal/ui TestChatHeaderOpenInMenu 1.52
+./internal/ui TestMCPDetailCollapsed 1.45
+./internal/ui TestComposerHeroToDockSlidesDown 1.40
+./internal/ui TestFileTreeWatcherStopsWhenHidden 1.29
+./internal/ui TestUIReview17_SwarmPairAndCommitRefreshRace 1.29
+./internal/ui TestAutomationWorkspace_Create 1.25
+./internal/ui TestComposerBeeTiers_RenderAndPick 1.20
+./internal/ui TestChatJumpToLatestButton 1.16
+./internal/ui TestUIReview15_ShortcutsResetAllConfirmDialog 1.07
+./internal/ui TestFileTreeWatcherRefreshPreservesSelection 1.02
+./internal/ui TestAttentionInboxWatchRefreshesCount 1.00
+./internal/ui TestComposerBeeTiers_SingleTierReset 1.00
+./internal/ui TestReviewContentCacheBoundedAndInvalidated 1.00
+
+./internal/app TestTurnInteractionMode_PlanGateAndStaticPolicy 3.01
+./internal/app TestGitPRCleanupWorktreeSwitchesThreads 2.78
+./internal/app TestSwarmChatDispatchMergeReportAndQueuedFollowUp 2.61
+./internal/app TestSwarmSystemPolicyRouting 2.53
+./internal/app TestSwarmChatReviewBeforeReportAndQueuedFollowUp 2.49
+./internal/app TestGitPRMergeFlow 2.34
+./internal/app TestRemoteServiceRevokeDuringPushInitialization 1.98
+./internal/app TestReviewRevertHunkConversion 1.91
+./internal/app TestClient 1.74
+./internal/app TestGitPRStartReview 1.51
+./internal/app TestSwarmSystemPolicyDisabledAndBee 1.35
+./internal/app TestSwarmLeadPromptDecoratorNoticeLifecycle 0.96
+./internal/app TestCleanupLegacyHydraWorktrees 0.80
+./internal/app TestSwarmPromptDecoratorSkipsUnregisteredHelperThread 0.76
+./internal/app TestDelegateToolFollowsSetting 0.74
+./internal/app TestClient_PreviewAndExecuteRevert 0.73
+./internal/app TestRunLegacyHydraCleanupOnceKeepsThreadWorktreePaths 0.68
+./internal/app TestGitCommitDiffRootAndOrdinaryCommit 0.67
+./internal/app TestSwarmDirectMessageRoutingEnabled 0.67
+./internal/app TestSwarmLeadPrefaceDecoratorAppendsTierSection 0.66
+
+./internal/remote TestReviewRevertRejectsBusyStaleAndTraversal 3.40
+./internal/remote TestScriptsRunStatus_StreamsOutputWhileRunning 2.02
+./internal/remote TestInspectorPreviewHTMLResourcePolicy 2.00
+./internal/remote TestMemoryBackend_GetDiffWorkflow 1.76
+./internal/remote TestMemoryBackend_GetDiffReusesTurnPaths 1.75
+./internal/remote TestStartSessionAttachments 1.52
+./internal/remote TestReviewScopeTurnSessionUncommitted 1.52
+./internal/remote TestWorktreeMoveLocations 1.46
+./internal/remote TestMemoryBackend_GetDiffFallsBackToTurnNumStat 1.15
+./internal/remote TestReviewSnapshotFullTextAndLimits 1.08
+./internal/remote TestReviewRevertDoesNotRewriteHistory 0.91
+./internal/remote TestMemoryBackend_GetDiffSessionRangeIgnoresOutOfSessionEdits 0.91
+./internal/remote TestReviewGetPRFileUsesSavedRefs 0.78
+./internal/remote TestThreadApproverPlanReadOnlyAutoAllow 0.77
+./internal/remote TestMemoryBackend_ExecuteTurnRevert 0.77
+./internal/remote TestMemoryBackend_GetDiffStatOnlyRename 0.76
+./internal/remote TestReviewRevertConcurrentRequests 0.74
+./internal/remote TestReviewPathMustBeInScope 0.74
+./internal/remote TestReviewRenameDeleteSymlinkAndNetChanges 0.72
+./internal/remote TestMemoryBackend_GetDiffOnlySessionTouchedFiles 0.70

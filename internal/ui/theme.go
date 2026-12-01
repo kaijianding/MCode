@@ -234,12 +234,14 @@ func paletteFields(p *themePalette) map[string]*ui.Color {
 
 func paletteFromColors(colors map[string]string) themePalette {
 	var p themePalette
+	// 循环内 p 的地址不变，预先构造字段映射表避免每个 key 重复分配 map。
+	fields := paletteFields(&p)
 	for key, value := range colors {
 		if key == "accent" && value == config.ThemeAccentSystem {
 			p.AccentSystem = true
 			continue
 		}
-		if field := paletteFields(&p)[key]; field != nil {
+		if field := fields[key]; field != nil {
 			if color, ok := parseThemeColor(value); ok {
 				*field = color
 			}
@@ -327,12 +329,14 @@ func resolvePalette(cfg config.AppearanceConfig, id string) themePalette {
 	}
 	colors, _ := config.BuiltinThemeColors(paletteID)
 	p := paletteFromColors(colors)
+	// 循环内 p 的地址不变，预先构造字段映射表避免每个 key 重复分配 map。
+	fields := paletteFields(&p)
 	for key, value := range def.Colors {
 		if key == "accent" && value == config.ThemeAccentSystem {
 			p.AccentSystem = true
 			continue
 		}
-		if field := paletteFields(&p)[key]; field != nil {
+		if field := fields[key]; field != nil {
 			if color, ok := parseThemeColor(value); ok {
 				*field = color
 			}
@@ -369,19 +373,28 @@ func paletteOf(c *ui.Context) themePalette {
 }
 
 // 动画状态由窗口根节点持有，窗口关闭时随节点释放，不共享多窗口的过渡进度。
+// 调用点直接传入完整常量 key，避免每帧拼接 "app-theme/"+key 产生堆分配。
 func themeColor(c *ui.Context, key string, target ui.Color) ui.Color {
 	if c == nil || reduceMotion(c) {
 		return target
 	}
-	return c.Root().AnimateColor("app-theme/"+key, target, ui.Animation{Duration: motionFast, Ease: motionEaseStandard})
+	return c.Root().AnimateColor(key, target, ui.Animation{Duration: motionFast, Ease: motionEaseStandard})
 }
 
-func ThemeSurfaceCanvas(c *ui.Context) ui.Color { return themeColor(c, "Canvas", paletteOf(c).Canvas) }
-func ThemeSurfaceMain(c *ui.Context) ui.Color   { return themeColor(c, "Main", paletteOf(c).Main) }
-func ThemeSurfaceCard(c *ui.Context) ui.Color   { return themeColor(c, "Card", paletteOf(c).Card) }
-func ThemeSurfaceRaised(c *ui.Context) ui.Color { return themeColor(c, "Raised", paletteOf(c).Raised) }
+func ThemeSurfaceCanvas(c *ui.Context) ui.Color {
+	return themeColor(c, "app-theme/Canvas", paletteOf(c).Canvas)
+}
+func ThemeSurfaceMain(c *ui.Context) ui.Color {
+	return themeColor(c, "app-theme/Main", paletteOf(c).Main)
+}
+func ThemeSurfaceCard(c *ui.Context) ui.Color {
+	return themeColor(c, "app-theme/Card", paletteOf(c).Card)
+}
+func ThemeSurfaceRaised(c *ui.Context) ui.Color {
+	return themeColor(c, "app-theme/Raised", paletteOf(c).Raised)
+}
 func ThemeSurfacePopover(c *ui.Context) ui.Color {
-	return themeColor(c, "Popover", paletteOf(c).Popover)
+	return themeColor(c, "app-theme/Popover", paletteOf(c).Popover)
 }
 func ThemeOverlayHover(c *ui.Context) ui.Color    { return ThemeOverlay(c, 0.05) }
 func ThemeOverlaySelected(c *ui.Context) ui.Color { return ThemeOverlay(c, 0.10) }
@@ -474,7 +487,9 @@ func ThemeOverlay(c *ui.Context, opacity float32) ui.Color {
 }
 
 // ThemePrimaryText 返回当前模式的主文本色。
-func ThemePrimaryText(c *ui.Context) ui.Color { return themeColor(c, "Text", paletteOf(c).Text) }
+func ThemePrimaryText(c *ui.Context) ui.Color {
+	return themeColor(c, "app-theme/Text", paletteOf(c).Text)
+}
 
 // ThemeCodeText 返回 Markdown 行内代码的文字色。
 // 不走主题过渡：这两个值被 Markdown 主题缓存（mdOpts.Theme）逐帧比较，
@@ -569,7 +584,7 @@ func newCodeEditorTheme(c *ui.Context) *editor.Theme {
 
 // ThemeSecondaryText 返回当前模式的次要文本色。
 func ThemeSecondaryText(c *ui.Context) ui.Color {
-	return themeColor(c, "TextSecondary", paletteOf(c).TextSecondary)
+	return themeColor(c, "app-theme/TextSecondary", paletteOf(c).TextSecondary)
 }
 
 // ThemeAccent 返回当前模式的强调色 (#0A84FF 深色 / #0062CC 浅色)。
@@ -577,31 +592,39 @@ func ThemeAccent(c *ui.Context) ui.Color {
 	p := paletteOf(c)
 	if p.AccentSystem && c != nil {
 		if accent := c.Preferences().Accent; accent.A != 0 {
-			return themeColor(c, "Accent", accent)
+			return themeColor(c, "app-theme/Accent", accent)
 		}
 	}
-	return themeColor(c, "Accent", p.Accent)
+	return themeColor(c, "app-theme/Accent", p.Accent)
 }
 
 // ThemeDanger 返回当前模式的危险色。
-func ThemeDanger(c *ui.Context) ui.Color { return themeColor(c, "Danger", paletteOf(c).Danger) }
+func ThemeDanger(c *ui.Context) ui.Color {
+	return themeColor(c, "app-theme/Danger", paletteOf(c).Danger)
+}
 
 // ThemeWarning 返回当前模式的警告/审批等待色 (#A85500 / #FF9F0A)。
-func ThemeWarning(c *ui.Context) ui.Color { return themeColor(c, "Warning", paletteOf(c).Warning) }
+func ThemeWarning(c *ui.Context) ui.Color {
+	return themeColor(c, "app-theme/Warning", paletteOf(c).Warning)
+}
 
 // ThemeSuccess 返回当前模式的成功/完成色。
-func ThemeSuccess(c *ui.Context) ui.Color { return themeColor(c, "Success", paletteOf(c).Success) }
+func ThemeSuccess(c *ui.Context) ui.Color {
+	return themeColor(c, "app-theme/Success", paletteOf(c).Success)
+}
 
 // ThemeCaution 返回当前模式的配额黄色档色 (#8A6700 / #E8C15A)：配额使用过半但尚未进入警告。
-func ThemeCaution(c *ui.Context) ui.Color { return themeColor(c, "Caution", paletteOf(c).Caution) }
+func ThemeCaution(c *ui.Context) ui.Color {
+	return themeColor(c, "app-theme/Caution", paletteOf(c).Caution)
+}
 
 // ThemeTertiaryText 返回当前模式的三级文本色 (58% 浅色 / 38% 深色)，用于低优先级的辅助读数。
 func ThemeTertiaryText(c *ui.Context) ui.Color {
-	return themeColor(c, "TextTertiary", paletteOf(c).TextTertiary)
+	return themeColor(c, "app-theme/TextTertiary", paletteOf(c).TextTertiary)
 }
 
 // ThemePlan 返回当前模式的 Plan 模式高亮紫色 (#8A2BB8 / #BF5AF2)。
-func ThemePlan(c *ui.Context) ui.Color { return themeColor(c, "Plan", paletteOf(c).Plan) }
+func ThemePlan(c *ui.Context) ui.Color { return themeColor(c, "app-theme/Plan", paletteOf(c).Plan) }
 
 // ThemeWindowBg 返回当前模式的窗口底色。
 func ThemeWindowBg(c *ui.Context) ui.Color {
@@ -625,10 +648,14 @@ func ThemeHover(c *ui.Context) ui.Color { return ThemeOverlay(c, 0.08) }
 func ThemeSelected(c *ui.Context) ui.Color { return ThemeOverlay(c, 0.12) }
 
 // ThemeDivider 返回当前模式的分隔线颜色 (22%)。
-func ThemeDivider(c *ui.Context) ui.Color { return themeColor(c, "Divider", paletteOf(c).Divider) }
+func ThemeDivider(c *ui.Context) ui.Color {
+	return themeColor(c, "app-theme/Divider", paletteOf(c).Divider)
+}
 
 // ThemeBorder 返回当前模式的边框颜色 (14%)。
-func ThemeBorder(c *ui.Context) ui.Color { return themeColor(c, "Border", paletteOf(c).Border) }
+func ThemeBorder(c *ui.Context) ui.Color {
+	return themeColor(c, "app-theme/Border", paletteOf(c).Border)
+}
 
 // effortBrandColor 返回推理强度最高档使用的 Provider 品牌色（集中原先散落在
 // effort_slider.go 的硬编码映射）：

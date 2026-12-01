@@ -1008,8 +1008,8 @@ type settingsNavDef struct {
 	keywords []string
 }
 
-// settingsPages 定义设置面板的导航项。
-func settingsPages() []settingsNavDef {
+// settingsPages 定义设置面板的导航项；结果仅依赖常量与包级图标变量，缓存以避免渲染期重复分配。
+var settingsPages = sync.OnceValue(func() []settingsNavDef {
 	return []settingsNavDef{
 		{
 			id:    "general",
@@ -1153,7 +1153,7 @@ func settingsPages() []settingsNavDef {
 		},
 		{id: "about", title: "关于", icon: IconInfo(), keywords: []string{"version", "license", "关于", "版本", "update", "changelog", "更新", "更新日志", "检查更新", "诊断", "数据目录"}},
 	}
-}
+})
 
 // normalizeSettingsPageID 将旧页面 ID 映射到当前页面。
 func normalizeSettingsPageID(id string) string {

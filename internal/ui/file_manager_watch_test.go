@@ -239,11 +239,33 @@ func TestFileTreeWatcherStopsWhenHidden(t *testing.T) {
 	waitFor(t, tt, func() bool { return tt.HasText("a.txt") })
 	waitFor(t, tt, func() bool { return client.generationCalls("t1") >= 1 })
 
+	st := getFileManagerState(s)
+	w := fileWatchStateForTest(t, st)
+	waitFor(t, tt, func() bool {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		return !w.inFlight
+	})
+
 	inspectorClose(s)
 	tt.Frame()
+	w.mu.Lock()
+	stillVisible := w.visible
+	hasTimer := w.timer != nil
+	hasCancel := w.cancel != nil
+	inFlight := w.inFlight
+	w.mu.Unlock()
+	if stillVisible || hasTimer || hasCancel || inFlight {
+		t.Fatalf("隐藏后监听未停止：visible=%v timer=%v cancel=%v inFlight=%v",
+			stillVisible, hasTimer, hasCancel, inFlight)
+	}
+
 	hiddenCalls := client.generationCalls("t1")
-	deadline := time.Now().Add(1200 * time.Millisecond)
-	for time.Now().Before(deadline) {
+	// 回拨上次检查时间，确保若隐藏后仍在轮询，下一帧就会立即触发而非等满 1s。
+	w.mu.Lock()
+	w.lastCheck = time.Now().Add(-2 * fileTreeWatchInterval)
+	w.mu.Unlock()
+	for i := 0; i < 5; i++ {
 		tt.Frame()
 		time.Sleep(10 * time.Millisecond)
 	}
@@ -251,6 +273,10 @@ func TestFileTreeWatcherStopsWhenHidden(t *testing.T) {
 		t.Fatalf("隐藏后仍在检查：%d -> %d", hiddenCalls, got)
 	}
 
+	// 置回当前时间，验证重新显示会清空上次检查时间并立即补检，而非受间隔节流。
+	w.mu.Lock()
+	w.lastCheck = time.Now()
+	w.mu.Unlock()
 	inspectorSelect(s, sidePaneFileID, false)
 	waitFor(t, tt, func() bool { return client.generationCalls("t1") > hiddenCalls })
 }

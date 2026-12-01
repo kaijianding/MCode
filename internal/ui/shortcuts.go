@@ -130,8 +130,11 @@ var shortcutOverridesMu sync.RWMutex
 // shortcutOverrides 保存当前生效的快捷键覆盖（快捷键 id -> 按键规格字符串）。
 var shortcutOverrides map[string]string
 
+// effectiveShortcutBindingsList 保存应用覆盖后的有效绑定表，避免渲染与按键匹配每帧重建切片。
+var effectiveShortcutBindingsList = effectiveShortcutBindingsFor(nil)
+
 // registeredShortcutsList 保存每帧注册的应用快捷键绑定，由有效绑定动态生成。
-var registeredShortcutsList = registeredShortcutsFrom(effectiveShortcutBindingsFor(nil))
+var registeredShortcutsList = registeredShortcutsFrom(effectiveShortcutBindingsList)
 
 // setShortcutOverrides 应用配置中的快捷键覆盖并重建注册表（须在 UI 线程或测试中调用）。
 // 传入空表表示恢复全部默认键位。
@@ -146,7 +149,8 @@ func setShortcutOverrides(m map[string]string) {
 
 	shortcutOverridesMu.Lock()
 	shortcutOverrides = overrides
-	registeredShortcutsList = registeredShortcutsFrom(effectiveShortcutBindingsFor(overrides))
+	effectiveShortcutBindingsList = effectiveShortcutBindingsFor(overrides)
+	registeredShortcutsList = registeredShortcutsFrom(effectiveShortcutBindingsList)
 	shortcutOverridesMu.Unlock()
 
 	// 设置页输入框跟随已应用的覆盖，避免展示过期内容。
@@ -164,8 +168,12 @@ func shortcutOverridesSnapshot() map[string]string {
 }
 
 // effectiveShortcutBindings 返回应用覆盖后的有效绑定表（解析失败的覆盖忽略并回退默认）。
+// 返回共享缓存切片，调用方不得修改元素或依赖底层数组做 append。
 func effectiveShortcutBindings() []shortcutBinding {
-	return effectiveShortcutBindingsFor(shortcutOverridesSnapshot())
+	shortcutOverridesMu.RLock()
+	list := effectiveShortcutBindingsList
+	shortcutOverridesMu.RUnlock()
+	return list
 }
 
 // effectiveShortcutBindingsFor 按给定覆盖表构建有效绑定表。

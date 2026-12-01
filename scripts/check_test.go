@@ -47,7 +47,11 @@ if [[ "${1:-}" == "test" ]]; then
         esac
     done
     if [[ $list_mode -eq 1 ]]; then
-        printf 'TestAlpha\nTestBeta\nTestGamma\nTestDelta\nTestEpsilon\nBenchmarkUI\nok  \tmcode/internal/ui\t0.001s\n'
+        if [[ -n "${CHECK_TEST_LIST:-}" ]]; then
+            printf '%s\n' "$CHECK_TEST_LIST"
+        else
+            printf 'TestAlpha\nTestBeta\nTestGamma\nTestDelta\nTestEpsilon\nBenchmarkUI\nok  \tmcode/internal/ui\t0.001s\n'
+        fi
         exit 0
     fi
     if [[ -n "$run_pattern" && -n "${CHECK_UI_FAIL:-}" && "$run_pattern" == *"$CHECK_UI_FAIL"* ]]; then
@@ -720,5 +724,99 @@ func TestCheckScriptShardsAppAndRemoteTests(t *testing.T) {
 	}
 	if !strings.Contains(failOut, "==> internal/app 分片") || !strings.Contains(failOut, "FAIL: TestBeta") {
 		t.Fatalf("internal/app 分片失败时应打印对应包分片日志:\n%s", failOut)
+	}
+}
+
+func TestCheckWeightedShards(t *testing.T) {
+	t.Parallel()
+	f := newCheckFixture(t)
+	weights := strings.Join([]string{
+		"# 注释与空行应当忽略",
+		"",
+		"./internal/ui TestHeavyA 5.00",
+		"./internal/ui TestHeavyB 4.00",
+		"./internal/ui TestHeavyC 3.00",
+		"./internal/ui TestMedA 2.00",
+		"./internal/ui TestMedB 1.50",
+		"./internal/ui TestStaleRemoved 9.99",
+		"./internal/app TestLight1 99.00",
+	}, "\n") + "\n"
+	if err := os.WriteFile(filepath.Join(f.root, "scripts", "test_weights.txt"), []byte(weights), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	testList := strings.Join([]string{
+		"TestLight1",
+		"TestHeavyC",
+		"TestLight2",
+		"TestHeavyA",
+		"TestMedB",
+		"TestHeavyB",
+		"TestMedA",
+		"TestLight3",
+		"BenchmarkUI",
+		"ok  \tmcode/internal/ui\t0.001s",
+	}, "\n")
+
+	output, lines, err := f.run(t, map[string]string{
+		"MCODE_UI_SHARDS": "3",
+		"CHECK_TEST_LIST": testList,
+	})
+	if err != nil {
+		t.Fatalf("check.sh 应当成功退出: %v\n%s\n%s", err, output, strings.Join(lines, "\n"))
+	}
+
+	var shardPatterns []string
+	for _, line := range lines {
+		if strings.HasPrefix(line, "go test ") && strings.Contains(line, "./internal/ui") && !strings.Contains(line, " -list ") {
+			shardPatterns = append(shardPatterns, extractShardPattern(t, line))
+		}
+	}
+	if len(shardPatterns) != 3 {
+		t.Fatalf("预期 3 个 UI 分片调用，实际 %d: %v", len(shardPatterns), shardPatterns)
+	}
+
+	counts := map[string]int{}
+	shardOf := map[string]int{}
+	for idx, pat := range shardPatterns {
+		if !strings.HasPrefix(pat, "^(") || !strings.HasSuffix(pat, ")$") {
+			t.Fatalf("分片 -run 格式异常: %s", pat)
+		}
+		inner := strings.TrimSuffix(strings.TrimPrefix(pat, "^("), ")$")
+		for _, name := range strings.Split(inner, "|") {
+			counts[name]++
+			shardOf[name] = idx
+		}
+	}
+
+	wantTests := []string{
+		"TestHeavyA", "TestHeavyB", "TestHeavyC",
+		"TestMedA", "TestMedB",
+		"TestLight1", "TestLight2", "TestLight3",
+	}
+	for _, name := range wantTests {
+		if counts[name] != 1 {
+			t.Fatalf("测试 %s 应恰好出现在 1 个分片中，实际 %d 次 (patterns=%v)", name, counts[name], shardPatterns)
+		}
+	}
+	for _, ignored := range []string{"TestStaleRemoved", "BenchmarkUI"} {
+		if counts[ignored] != 0 {
+			t.Fatalf("%s 不应出现在任何分片中 (patterns=%v)", ignored, shardPatterns)
+		}
+	}
+
+	heavyShards := map[int]string{}
+	for _, name := range []string{"TestHeavyA", "TestHeavyB", "TestHeavyC"} {
+		s := shardOf[name]
+		if prev, dup := heavyShards[s]; dup {
+			t.Fatalf("重测试 %s 与 %s 分到了同一分片 %d (patterns=%v)", prev, name, s, shardPatterns)
+		}
+		heavyShards[s] = name
+	}
+	if shardOf["TestMedA"] != shardOf["TestHeavyC"] {
+		t.Fatalf("TestMedA 应补入最轻重测试 TestHeavyC 所在分片 (patterns=%v)", shardPatterns)
+	}
+	if !strings.Contains(output, "ok  \tmcode/internal/ui (3 shards, 8 tests)") {
+		t.Fatalf("输出缺少 UI 分片汇总行:\n%s", output)
 	}
 }

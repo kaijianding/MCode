@@ -193,6 +193,11 @@ func testContext(t *testing.T) context.Context {
 }
 
 func TestBrowserServerProbeChangesInvalidateWithoutTicks(t *testing.T) {
+	// 启动探活前缩短间隔并在测试结束恢复，避免后台协程并发读写。
+	prevInterval := browserServerProbeInterval
+	browserServerProbeInterval = 20 * time.Millisecond
+	t.Cleanup(func() { browserServerProbeInterval = prevInterval })
+
 	var requests atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
@@ -211,18 +216,25 @@ func TestBrowserServerProbeChangesInvalidateWithoutTicks(t *testing.T) {
 	tester.Frame()
 	tester.Advance(time.Second)
 	deadline := time.Now().Add(3 * time.Second)
-	for requests.Load() < 2 {
-		// 第一次结果变化允许一次重绘，后续相同结果必须静止。
+	for !tester.HasText(srv.URL) {
+		// 第一次结果变化允许一次重绘，先把候选渲染与入场动画推进完。
 		if tester.FramePending() {
 			tester.Advance(time.Second)
 		}
+		if time.Now().After(deadline) {
+			t.Fatal("探测结果变化没有 invalidate")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	stableTarget := max(int32(2), requests.Load()+1)
+	for requests.Load() < stableTarget {
 		if time.Now().After(deadline) {
 			t.Fatal("后台探测没有继续")
 		}
 		time.Sleep(time.Millisecond)
 	}
-	if !tester.HasText(srv.URL) {
-		t.Fatal("探测结果变化没有 invalidate")
+	if tester.FramePending() {
+		t.Fatal("稳定探测结果仍请求帧")
 	}
 	tester.Advance(3 * browserServerProbeInterval)
 	if tester.FramePending() {

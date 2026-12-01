@@ -212,7 +212,8 @@ func renderChat(c *ui.Context, s *chatState) {
 			// 聚合并组织时间线渲染项（连续工具调用合并为汇总组，并插入已裁决的计划历史态）；
 			// 拼装结果按会话/消息版本/展开状态/计划指纹缓存，静止时直接复用上一帧的那份。
 			timelineItems := s.assembledTimelineItemsWithQuestions(curResolvedPlans, curAnsweredQuestions)
-			timelineItems = attachPendingPlanItems(slices.Clone(timelineItems), curApprovals, selectedID)
+			// 用 slices.Clip 封住容量而非整片克隆，后续 append 会另辟新切片而不写坏缓存数组。
+			timelineItems = attachPendingPlanItems(slices.Clip(timelineItems), curApprovals, selectedID)
 			// 回合已结束但仍有后台任务在跑时，在最后一条回复下方贴一条等待条：会话不是在空闲，
 			// 而是在等这些任务。放在会话总用量之前，让它紧贴最后一条回复。
 			if waitData := backgroundTasksFor(s, selectedID); shouldShowBackgroundWait(isRunning, waitData) {

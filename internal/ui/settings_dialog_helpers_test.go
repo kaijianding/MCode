@@ -15,12 +15,13 @@ func settingsRevealInDetail(t *testing.T, tt *ui.Tester, label string) {
 	t.Helper()
 	var previous ui.Rect
 	var previousFound bool
+	// 循环内只做滚动，窗口尺寸不变，提到循环外避免每轮拷贝整帧像素。
+	window := tt.Image().Bounds()
 	for i := 0; i < 80; i++ {
 		detail, ok := tt.Find("设置详情列")
 		if !ok {
 			t.Fatalf("找不到设置详情列: %v", tt.Texts())
 		}
-		window := tt.Image().Bounds()
 		viewport := ui.Rect{
 			X: max(detail.X, float32(window.Min.X)),
 			Y: max(detail.Y, float32(window.Min.Y)),

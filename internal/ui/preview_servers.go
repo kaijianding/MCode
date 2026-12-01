@@ -18,9 +18,11 @@ const (
 	browserServerOutputMaxBytes = 16 << 10
 	browserServerMaxCandidates  = 24
 	browserServerProbeTimeout   = 800 * time.Millisecond
-	browserServerProbeInterval  = 2 * time.Second
 	browserServerExpiry         = 2 * time.Minute
 )
+
+// 测试会缩短探测周期以避免真实长等待，保持包级变量并在启动后台协程前读取快照。
+var browserServerProbeInterval = 2 * time.Second
 
 type browserServerCandidate struct {
 	threadID, workspace, url, source string
@@ -207,6 +209,7 @@ func browserServerDiscoveryTick(c *ui.Context, s *chatState, threadID string) {
 	ctx, cancel := context.WithCancel(context.Background())
 	d.cancel = cancel
 	generation := d.generation
+	interval := browserServerProbeInterval
 	d.mu.Unlock()
 	go func() {
 		defer cancel()
@@ -254,7 +257,7 @@ func browserServerDiscoveryTick(c *ui.Context, s *chatState, threadID string) {
 					s.invalidate()
 				}
 			}
-			timer := time.NewTimer(browserServerProbeInterval)
+			timer := time.NewTimer(interval)
 			select {
 			case <-ctx.Done():
 				timer.Stop()
