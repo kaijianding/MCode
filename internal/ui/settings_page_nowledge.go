@@ -187,13 +187,14 @@ type nowledgeSpaceLoadResult struct {
 // nowledgeSpacePageState 是「项目记忆空间」区块的页面状态，只在 UI 线程读写；
 // 后台 goroutine 只往 load 通道写结果。
 type nowledgeSpacePageState struct {
-	spaces      []MemorySpace
-	resolutions map[string]MemorySpaceResolution
-	resolveErrs map[string]string
-	loaded      bool
-	load        chan nowledgeSpaceLoadResult
-	loadSince   time.Time
-	loadErr     string
+	spaces       []MemorySpace
+	resolutions  map[string]MemorySpaceResolution
+	resolveErrs  map[string]string
+	loaded       bool
+	load         chan nowledgeSpaceLoadResult
+	loadSince    time.Time
+	loadErr      string
+	autoExpanded bool
 }
 
 func newNowledgeSpacePageState() nowledgeSpacePageState {
@@ -267,7 +268,7 @@ func renderNowledgeSpaceList(c *ui.Context, st *SettingsState) {
 
 	syncNowledgeSpaceState(st, ps, client, projects, overrides)
 
-	_, _, filteredProjects, _, _, _ := extensionsScopeState(st)
+	currentFilter, _, filteredProjects, _, _, _ := extensionsScopeState(st)
 	if len(projects) > 0 {
 		projects = filteredProjects
 	}
@@ -304,11 +305,97 @@ func renderNowledgeSpaceList(c *ui.Context, st *SettingsState) {
 			ui.Text(c, "还没有项目").FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c)).Margin(settingsRowPadY, settingsRowPadX)
 			return
 		}
-		for i, p := range projects {
-			renderNowledgeSpaceRow(c, st, ps, i, p, overrides)
-			if i != len(projects)-1 {
-				renderSettingsDivider(c, fmt.Sprintf("div-rgfwhs-tmoxl-%d", i))
+		if currentFilter != extensionsScopeAll {
+			for i, p := range projects {
+				renderNowledgeSpaceRow(c, st, ps, i, p, overrides)
+				if i != len(projects)-1 {
+					renderSettingsDivider(c, fmt.Sprintf("div-rgfwhs-tmoxl-%d", i))
+				}
 			}
+			return
+		}
+		type indexedProject struct {
+			origIndex int
+			proj      Project
+		}
+		var manual, auto []indexedProject
+		for i, p := range projects {
+			if strings.TrimSpace(overrides[p.Path]) != "" {
+				manual = append(manual, indexedProject{origIndex: i, proj: p})
+			} else {
+				auto = append(auto, indexedProject{origIndex: i, proj: p})
+			}
+		}
+		for idx, item := range manual {
+			renderNowledgeSpaceRow(c, st, ps, item.origIndex, item.proj, overrides)
+			if idx != len(manual)-1 || len(auto) > 0 {
+				renderSettingsDivider(c, fmt.Sprintf("div-rgfwhs-tmoxl-%d", item.origIndex))
+			}
+		}
+		if len(auto) == 0 {
+			return
+		}
+		autoTitle := fmt.Sprintf("自动匹配 (%d)", len(auto))
+		expanded := ps.autoExpanded
+		header := ui.ButtonBase(c.Key("row-memory-space-auto-toggle")).
+			FillWidth().
+			MinHeight(settingsRowMinHeight).
+			Padding(settingsRowPadY, settingsRowPadX).
+			AlignItems(ui.Center).
+			Gap(Space4).
+			Label(autoTitle).
+			Expanded(expanded).
+			Cursor(ui.CursorPointer)
+		if len(manual) == 0 && !expanded {
+			header.Radius(RadiusLG)
+		}
+		if header.Hovered() {
+			header.Background(ThemeHover(c))
+		}
+		focusRing(c, header)
+		header.OnClick(func() {
+			ps.autoExpanded = !ps.autoExpanded
+			if st != nil {
+				st.invalidate()
+			}
+		})
+		header.Children(func() {
+			ui.Text(c, autoTitle).
+				FontSize(uiFont(TypeBody)).
+				FontWeight(400).
+				TextColor(ThemePrimaryText(c)).
+				Grow(1).
+				MinWidth(0).
+				SingleLine()
+			chevron := ui.Icon(c.Key("row-memory-space-auto-chevron"), IconChevronRight()).
+				Size(IconSM, IconSM).
+				TextColor(ThemeSecondaryText(c)).
+				Shrink(0)
+			targetAngle := float32(0)
+			if expanded {
+				targetAngle = 90
+			}
+			if reduceMotion(c) {
+				chevron.Jump("row-memory-space-auto-chevron", targetAngle)
+				chevron.Rotate(targetAngle)
+			} else {
+				chevron.Rotate(chevron.AnimateTo("row-memory-space-auto-chevron", targetAngle, ui.Animation{Duration: DurFast, Ease: EaseSnap}))
+			}
+		})
+		if expanded {
+			ui.Column(c.Key("row-memory-space-auto-body")).
+				FillWidth().
+				BorderWidth(Hairline, 0, 0, 0).
+				BorderColor(ThemeHairline(c)).
+				Transition(motionCollapse(c)).
+				Children(func() {
+					for idx, item := range auto {
+						if idx > 0 {
+							renderSettingsDivider(c, fmt.Sprintf("div-rgfwhs-tmoxl-%d", item.origIndex))
+						}
+						renderNowledgeSpaceRow(c, st, ps, item.origIndex, item.proj, overrides)
+					}
+				})
 		}
 	})
 }

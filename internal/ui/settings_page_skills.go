@@ -484,7 +484,7 @@ func renderSkillsContent(c *ui.Context, st *SettingsState) {
 				})
 			})
 
-		if snap.loading || snap.operating || anyProjLoading {
+		if snap.loading || snap.operating || (anyProjLoading && currentFilter != extensionsScopeAll) {
 			LoadingIndicator(c, "skills-loading", "", IconSM)
 		}
 		if snap.errMsg != "" {
@@ -528,6 +528,14 @@ func renderSkillsContent(c *ui.Context, st *SettingsState) {
 		for _, ps := range projSnaps {
 			psVal := ps
 			filteredProj := filterSkillEntries(psVal.entries, searchQuery)
+			if currentFilter == extensionsScopeAll {
+				if psVal.loading && !psVal.loaded {
+					continue
+				}
+				if len(filteredProj) == 0 && psVal.errMsg == "" {
+					continue
+				}
+			}
 			groupKey := "project-" + psVal.proj.ID
 			title := fmt.Sprintf("项目 · %s (%d)", psVal.proj.Name, len(filteredProj))
 			highlightActive := jumpProjectID != "" && jumpProjectID == psVal.proj.ID
@@ -558,18 +566,27 @@ func renderSkillsContent(c *ui.Context, st *SettingsState) {
 							if len(psVal.entries) > 0 && isFiltered {
 								emptyTitle = "无匹配的技能"
 							}
-							EmptyState(c, EmptyStateProps{
-								Key:     "skills-empty-" + groupKey,
-								Icon:    IconSparkles(),
-								Title:   emptyTitle,
-								Compact: true,
-							}).FillWidth().Padding(Space5, settingsRowPadX)
+							ui.Row(c.Key("skills-empty-"+groupKey)).
+								FillWidth().
+								MinHeight(settingsRowMinHeight).
+								Padding(settingsRowPadY, settingsRowPadX).
+								AlignItems(ui.Center).
+								Children(func() {
+									EmptyState(c, EmptyStateProps{
+										Key:     "skills-empty-state-" + groupKey,
+										Title:   emptyTitle,
+										Compact: true,
+									})
+								})
 							return
 						}
 						renderSkillList(c, st, page, groupKey, psVal.proj.Path, "项目 · "+psVal.proj.Name, filteredProj)
 					},
 				)
 			})
+		}
+		if currentFilter == extensionsScopeAll && anyProjLoading {
+			LoadingIndicator(c, "skills-projects-loading", "正在扫描项目…", IconSM, ThemeSecondaryText(c)).Padding(settingsRowPadY, settingsRowPadX)
 		}
 	})
 }

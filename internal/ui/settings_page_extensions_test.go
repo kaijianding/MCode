@@ -399,9 +399,10 @@ func TestSettingsExtensionsScopeFilter(t *testing.T) {
 
 	tt := ui.NewTester(func(c *ui.Context) { renderSettingsDetail(c, st) }, 1000, 4000)
 
-	// 默认「全部范围」：显示全局分组和每个项目的分组，作用域写在行副标题里，空项目显示 EmptyState。
+	// 默认「全部范围」：显示全局分组和有内容的项目分组，隐藏空项目分组，作用域写在行副标题里。
 	waitFor(t, tt, func() bool {
-		return tt.HasText("全局技能 (1)") &&
+		return !st.anyAgentConfLoading() &&
+			tt.HasText("全局技能 (1)") &&
 			tt.HasText("global-ext-skill") &&
 			tt.HasText("全局 · Claude") &&
 			tt.HasText("项目 · ProjectA (1)") &&
@@ -409,10 +410,11 @@ func TestSettingsExtensionsScopeFilter(t *testing.T) {
 			tt.HasText("项目 · ProjectA · Claude") &&
 			tt.HasText("项目 · ProjectB (1)") &&
 			tt.HasText("skill-beta") &&
-			tt.HasText("项目 · ProjectB · Claude") &&
-			tt.HasText("项目 · ProjectEmpty (0)") &&
-			tt.HasText("暂无项目技能")
+			tt.HasText("项目 · ProjectB · Claude")
 	})
+	if tt.HasText("项目 · ProjectEmpty (0)") || tt.HasText("暂无项目技能") {
+		t.Fatalf("全部范围下不应显示空项目分组或空态: %v", tt.Texts())
+	}
 
 	// 选「仅全局」后，只剩全局分组。
 	if err := tt.Click("全部范围"); err != nil {
@@ -682,4 +684,95 @@ func TestProjectSkillsJumpToExtensions(t *testing.T) {
 			t.Fatalf("ReduceMotion 开启时不应保留高亮目标，实际 %q", st.extensionsJumpHighlightProjectID)
 		}
 	})
+}
+
+func TestExtensionsAllScopeHidesEmptyProjects(t *testing.T) {
+	home := testenv.TempHome(t)
+	dataDir := settingsTestDir(t)
+	dirSkill := t.TempDir()
+	dirMCP := t.TempDir()
+	dirEmpty := t.TempDir()
+
+	writeTestProjectSkill(t, dirSkill, "proj-only-skill")
+	if err := agentconf.SaveMCPServer(agentconf.Options{Home: home, ProjectDir: dirMCP, DataDir: dataDir}, agentconf.MCPServer{
+		Agent: "custom", Scope: "project", Name: "proj-only-mcp", Transport: "stdio", Command: "echo",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	fc := NewFakeClient()
+	chat := newChatState(fc)
+	t.Cleanup(chat.close)
+	chat.projects = []Project{
+		{ID: "proj-skill", Name: "SkillProj", Path: dirSkill},
+		{ID: "proj-mcp", Name: "MCPProj", Path: dirMCP},
+		{ID: "proj-empty", Name: "EmptyProj", Path: dirEmpty},
+	}
+
+	st := NewSettingsState(dataDir, nil, chat)
+	st.open = true
+	st.currentPage = "extensions"
+
+	tt := ui.NewTester(func(c *ui.Context) { renderSettingsDetail(c, st) }, 1000, 4000)
+
+	// 技能页签：全部范围只显示有技能的项目分组，隐藏空项目和正在扫描提示。
+	waitFor(t, tt, func() bool {
+		return !st.anyAgentConfLoading() &&
+			tt.HasText("项目 · SkillProj (1)") &&
+			tt.HasText("proj-only-skill")
+	})
+	for _, hidden := range []string{"项目 · MCPProj (0)", "项目 · EmptyProj (0)", "暂无项目技能", "正在扫描项目…"} {
+		if tt.HasText(hidden) {
+			t.Fatalf("全部范围下技能页签不应显示 %q: %v", hidden, tt.Texts())
+		}
+	}
+
+	// 切到空项目：显示该项目分组和紧凑单行空态。
+	if err := tt.Click("按范围筛选"); err != nil {
+		t.Fatalf("打开技能范围筛选失败: %v", err)
+	}
+	tt.Frame()
+	if err := tt.Click("项目 · EmptyProj"); err != nil {
+		t.Fatalf("选择 EmptyProj 失败: %v", err)
+	}
+	tt.Frame()
+	if !tt.HasText("项目 · EmptyProj (0)") || !tt.HasText("暂无项目技能") {
+		t.Fatalf("单项目筛选后应显示 EmptyProj 分组与紧凑空态: %v", tt.Texts())
+	}
+
+	// 切回全部范围，再到 MCP 页签：只显示有 MCP 的项目分组，隐藏空项目和「暂无项目级 MCP 服务」。
+	if err := tt.Click("按范围筛选"); err != nil {
+		t.Fatalf("打开技能范围筛选失败: %v", err)
+	}
+	tt.Frame()
+	if err := tt.Click("全部范围"); err != nil {
+		t.Fatalf("切回全部范围失败: %v", err)
+	}
+	tt.Frame()
+	if err := tt.Click("MCP 服务"); err != nil {
+		t.Fatalf("切到 MCP 页签失败: %v", err)
+	}
+	waitFor(t, tt, func() bool {
+		return !st.anyAgentConfLoading() &&
+			tt.HasText("项目 · MCPProj (1)") &&
+			tt.HasText("proj-only-mcp")
+	})
+	for _, hidden := range []string{"项目 · SkillProj (0)", "项目 · EmptyProj (0)", "暂无项目级 MCP 服务", "正在扫描项目…"} {
+		if tt.HasText(hidden) {
+			t.Fatalf("全部范围下 MCP 页签不应显示 %q: %v", hidden, tt.Texts())
+		}
+	}
+
+	// MCP 切到空项目：显示该项目分组和紧凑单行空态。
+	if err := tt.Click("按范围筛选"); err != nil {
+		t.Fatalf("打开 MCP 范围筛选失败: %v", err)
+	}
+	tt.Frame()
+	if err := tt.Click("项目 · EmptyProj"); err != nil {
+		t.Fatalf("MCP 选择 EmptyProj 失败: %v", err)
+	}
+	tt.Frame()
+	if !tt.HasText("项目 · EmptyProj (0)") || !tt.HasText("暂无项目级 MCP 服务") {
+		t.Fatalf("单项目筛选后应显示 EmptyProj 分组与紧凑空态: %v", tt.Texts())
+	}
 }

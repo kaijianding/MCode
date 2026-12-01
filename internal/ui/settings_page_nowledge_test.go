@@ -363,6 +363,10 @@ func TestSettingsPageNowledge_Tree(t *testing.T) {
 	if !tt.HasText("项目记忆空间") {
 		t.Fatalf("缺少节标题「项目记忆空间」: %v", tt.Texts())
 	}
+	waitFor(t, tt, func() bool { return tt.HasText("自动匹配 (1)") })
+	if err := tt.Click("自动匹配 (1)"); err != nil {
+		t.Fatalf("展开自动匹配失败: %v", err)
+	}
 	waitFor(t, tt, func() bool { return tt.HasText("自动匹配：mcode") })
 	// 进阶项交由 advancedMemory 组装。
 	if tt.HasText("Working Memory 字数上限") {
@@ -479,7 +483,13 @@ func TestNowledgeSpaceSettings_ExtensionsAndProjectShareOverrides(t *testing.T) 
 
 	tt := ui.NewTester(func(c *ui.Context) { renderSettingsDetail(c, st) }, 1000, 2400)
 	waitFor(t, tt, func() bool {
-		return tt.HasText("项目记忆空间") && tt.HasText("ProjectA") && tt.HasText("ProjectB") && tt.HasText("未匹配，使用默认空间")
+		return tt.HasText("项目记忆空间") && tt.HasText("自动匹配 (2)")
+	})
+	if err := tt.Click("自动匹配 (2)"); err != nil {
+		t.Fatalf("展开自动匹配失败: %v", err)
+	}
+	waitFor(t, tt, func() bool {
+		return tt.HasText("ProjectA") && tt.HasText("ProjectB") && tt.HasText("未匹配，使用默认空间")
 	})
 
 	// 1. 在扩展页修改 ProjectB 的空间为 beta。
@@ -528,4 +538,82 @@ func TestNowledgeSpaceSettings_ExtensionsAndProjectShareOverrides(t *testing.T) 
 	waitFor(t, tt, func() bool {
 		return tt.HasText("项目记忆空间") && tt.HasText("手动指定：alpha")
 	})
+}
+
+func TestNowledgeSpaceAllScopeFoldsAutoProjects(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		reduced bool
+	}{
+		{"normal", false},
+		{"reduced", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			setAppReduceMotion(t, tc.reduced)
+			fc := NewFakeClient()
+			fc.SetMemorySpaces([]MemorySpace{
+				{ID: "default", Name: "Default"},
+				{ID: "team", Name: "team"},
+				{ID: "mcode", Name: "mcode"},
+			})
+			s := newChatState(fc)
+			t.Cleanup(s.close)
+			s.projects = []Project{
+				{ID: "p-manual", Name: "ManualProj", Path: "/repo/manual"},
+				{ID: "p-auto-1", Name: "AutoProj1", Path: "/repo/mcode"},
+				{ID: "p-auto-2", Name: "AutoProj2", Path: "/repo/auto2"},
+			}
+
+			st := NewSettingsState(settingsTestDir(t), nil, s)
+			st.setProjectSpaceOverride("/repo/manual", "team")
+			st.open = true
+			st.currentPage = "extensions"
+			st.extensionsTab = extensionsTabMemory
+
+			tt := ui.NewTesterWith(func(c *ui.Context) { renderSettingsDetail(c, st) }, 1000, 2400, ui.TesterOptions{
+				Preferences: ui.Preferences{ReduceMotion: tc.reduced},
+			})
+			waitFor(t, tt, func() bool {
+				return tt.HasText("项目记忆空间 (3)") && tt.HasText("ManualProj") && tt.HasText("自动匹配 (2)")
+			})
+			tt.Frame()
+			if tt.FramePending() {
+				t.Fatal("初始静止时不应请求下一帧")
+			}
+			if !tt.HasText("手动指定：team") {
+				t.Fatalf("缺少手动指定项目行: %v", tt.Texts())
+			}
+			if tt.HasText("AutoProj1") || tt.HasText("AutoProj2") {
+				t.Fatalf("默认折叠时不应显示自动匹配项目名: %v", tt.Texts())
+			}
+
+			if err := tt.Click("自动匹配 (2)"); err != nil {
+				t.Fatalf("点击展开自动匹配失败: %v", err)
+			}
+			if !tc.reduced {
+				tt.Advance(DurBase + time.Second)
+			}
+			tt.Frame()
+			if tt.FramePending() {
+				t.Fatal("展开动画完成后不应继续请求下一帧")
+			}
+			if !tt.HasText("AutoProj1") || !tt.HasText("AutoProj2") || !tt.HasText("自动匹配：mcode") {
+				t.Fatalf("展开后应显示两个自动匹配项目: %v", tt.Texts())
+			}
+
+			if err := tt.Click("自动匹配 (2)"); err != nil {
+				t.Fatalf("点击收起自动匹配失败: %v", err)
+			}
+			if !tc.reduced {
+				tt.Advance(DurBase + time.Second)
+			}
+			tt.Frame()
+			if tt.FramePending() {
+				t.Fatal("收起动画完成后不应继续请求下一帧")
+			}
+			if tt.HasText("AutoProj1") || tt.HasText("AutoProj2") {
+				t.Fatalf("收起后不应继续显示自动匹配项目名: %v", tt.Texts())
+			}
+		})
+	}
 }

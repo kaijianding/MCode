@@ -624,10 +624,14 @@ func renderExtensionsMCPContent(c *ui.Context, st *SettingsState, snap mcpSnapsh
 
 	globalServers := filterMCPServersByScope(allServers, "global")
 	projSnaps := make([]projectMCPSnapshotItem, 0, len(projsToShow))
+	anyProjLoading := false
 	for _, p := range projsToShow {
 		pServers, pStaticAuth, pLoaded, pLoading, pErr := st.projectMCPSnapshot(p.Path)
 		if pLoaded && len(pServers) > 0 {
 			mcpPrefetchAuthState(st, uiSt, pServers, snap.client)
+		}
+		if pLoading && !pLoaded {
+			anyProjLoading = true
 		}
 		projSnaps = append(projSnaps, projectMCPSnapshotItem{
 			proj:       p,
@@ -727,6 +731,14 @@ func renderExtensionsMCPContent(c *ui.Context, st *SettingsState, snap mcpSnapsh
 
 	for _, ps := range projSnaps {
 		psVal := ps
+		if currentFilter == extensionsScopeAll {
+			if psVal.loading && !psVal.loaded {
+				continue
+			}
+			if len(psVal.servers) == 0 && psVal.errMsg == "" {
+				continue
+			}
+		}
 		ui.Column(c.Key("sec-mcp-proj-" + psVal.proj.ID)).FillWidth().Gap(settingsSectionTitleGap).Children(func() {
 			renderSettingsSectionHeading(c, "sec-mcp-proj-title-"+psVal.proj.ID, fmt.Sprintf("项目 · %s (%d)", psVal.proj.Name, len(psVal.servers)))
 			SectionCard(c, "sec-mcp-proj-"+psVal.proj.ID+"-card", "", func() {
@@ -739,17 +751,26 @@ func renderExtensionsMCPContent(c *ui.Context, st *SettingsState, snap mcpSnapsh
 					return
 				}
 				if len(psVal.servers) == 0 {
-					EmptyState(c, EmptyStateProps{
-						Key:     "mcp-empty-" + psVal.proj.ID,
-						Icon:    IconNetwork(),
-						Title:   "暂无项目级 MCP 服务",
-						Compact: true,
-					}).FillWidth().Padding(Space5, settingsRowPadX)
+					ui.Row(c.Key("mcp-empty-"+psVal.proj.ID)).
+						FillWidth().
+						MinHeight(settingsRowMinHeight).
+						Padding(settingsRowPadY, settingsRowPadX).
+						AlignItems(ui.Center).
+						Children(func() {
+							EmptyState(c, EmptyStateProps{
+								Key:     "mcp-empty-state-" + psVal.proj.ID,
+								Title:   "暂无项目级 MCP 服务",
+								Compact: true,
+							})
+						})
 					return
 				}
 				renderMCPServerList(c, st, snap, psVal.staticAuth, "project-"+psVal.proj.ID, psVal.proj.Path, "项目 · "+psVal.proj.Name, psVal.servers, false)
 			}).Label("设置卡片 sec-mcp-project-" + psVal.proj.ID)
 		})
+	}
+	if currentFilter == extensionsScopeAll && anyProjLoading {
+		LoadingIndicator(c, "mcp-projects-loading", "正在扫描项目…", IconSM, ThemeSecondaryText(c)).Padding(settingsRowPadY, settingsRowPadX)
 	}
 }
 
