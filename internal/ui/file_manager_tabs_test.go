@@ -455,7 +455,7 @@ func TestFileManagerMergedHeader(t *testing.T) {
 	s, root := buildRoot(fake)
 	defer s.close()
 	tt := ui.NewTester(root, 1500, 700)
-	waitFor(t, tt, func() bool { return tt.HasText("测试会话1") })
+	waitFor(t, tt, func() bool { return threadReady(s) && tt.HasText("测试会话1") })
 
 	tt.Key(ui.Cmd|ui.Shift, ui.KeyF)
 	waitFor(t, tt, func() bool { return isFileManagerOpen(s) })
