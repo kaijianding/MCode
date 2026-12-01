@@ -2206,3 +2206,90 @@ func TestChatHeaderNarrowMoreGitItems(t *testing.T) {
 		t.Fatalf("窄窗更多菜单「Git 面板 (main)」缺少快捷键说明 %q: %v", shortcutDisplay("⇧⌘G"), tt.Texts())
 	}
 }
+
+func TestChatHeaderPopoverAboveSwarmFloats(t *testing.T) {
+	testenv.TempHome(t)
+	stubTerminals(t)
+
+	fake := newGitFakeClient()
+	fake.SetScripts([]Script{{Name: "script-overlap-check", Command: "npm run check", Runner: "npm"}})
+	fake.SetSwarmState("t1", SwarmState{
+		Available:    true,
+		Enabled:      true,
+		LeadThreadID: "t1",
+		Bees: []SwarmBee{
+			{ThreadID: "h-birch", Name: "Birch", Task: "实现浮窗卡片", Status: "running", Activity: "编写代码中"},
+		},
+	})
+
+	s, root := buildRoot(fake)
+	s.mu.Lock()
+	s.sidebarCollapsed = true
+	s.mu.Unlock()
+
+	swarmFloatMu.Lock()
+	swarmTeamDock["t1"] = cornerTopTrailing
+	swarmBeeSeenActive["t1"] = map[string]bool{"h-birch": true}
+	swarmFloatMu.Unlock()
+	t.Cleanup(func() {
+		swarmFloatMu.Lock()
+		delete(swarmTeamDock, "t1")
+		delete(swarmFloatPanelDismissed, "t1")
+		delete(swarmFloatDismissedBees, "t1")
+		delete(swarmBeeDoneSince, "t1")
+		delete(swarmBeeAutoHideHandled, "t1")
+		delete(swarmBeeSeenActive, "t1")
+		delete(swarmBeeKeptOpen, "t1")
+		swarmFloatMu.Unlock()
+		closeEmbeddedBees(s)
+		closeTerminals(s)
+		s.close()
+	})
+
+	tt := ui.NewTesterWith(root, 1000, 700, ui.TesterOptions{
+		Preferences: ui.Preferences{ReduceMotion: true},
+	})
+	waitFor(t, tt, func() bool {
+		_, hasScripts := tt.Find("运行项目脚本")
+		_, hasFloat := tt.Find("子代理列表，共 1 个")
+		return hasScripts && hasFloat && tt.HasText("Birch")
+	})
+
+	if err := tt.Click("运行项目脚本"); err != nil {
+		t.Fatalf("打开脚本菜单失败: %v", err)
+	}
+	waitFor(t, tt, func() bool {
+		_, ok := tt.AccessByRole(ui.RoleButton, "script-overlap-check")
+		return ok
+	})
+
+	itemInfo, ok := tt.AccessByRole(ui.RoleButton, "script-overlap-check")
+	if !ok {
+		t.Fatal("找不到脚本菜单项 script-overlap-check")
+	}
+	floatRect, ok := tt.Find("子代理列表，共 1 个")
+	if !ok {
+		t.Fatal("找不到子代理浮窗顶栏")
+	}
+
+	interLeft := max(itemInfo.Bounds.X, floatRect.X)
+	interTop := max(itemInfo.Bounds.Y, floatRect.Y)
+	interRight := min(itemInfo.Bounds.X+itemInfo.Bounds.W, floatRect.X+floatRect.W)
+	interBottom := min(itemInfo.Bounds.Y+itemInfo.Bounds.H, floatRect.Y+floatRect.H)
+	if interRight <= interLeft || interBottom <= interTop {
+		t.Fatalf("脚本菜单项与子代理浮窗未重叠: item=%+v float=%+v", itemInfo.Bounds, floatRect)
+	}
+
+	hitX := (interLeft + interRight) / 2
+	hitY := (interTop + interBottom) / 2
+	tt.ClickAt(hitX, hitY)
+	tt.Frame()
+
+	termSt := getTerminalState(s)
+	terminalMu.Lock()
+	termVisible := termSt != nil && termSt.visible
+	terminalMu.Unlock()
+	if !termVisible {
+		t.Fatalf("点击重叠点 (%v, %v) 未命中脚本菜单项（仍被子代理浮窗遮挡）", hitX, hitY)
+	}
+}

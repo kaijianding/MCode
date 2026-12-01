@@ -185,13 +185,13 @@ func renderChat(c *ui.Context, s *chatState) {
 	}
 	ui.Row(c.Key("steward-chat-layout")).Grow(1).FillHeight().Children(func() {
 		ui.Column(c.Key("chat-main")).Grow(1).MinWidth(0).FillHeight().Children(func() {
+			// 子代理面板停靠在聊天列两侧：先算出它们让出的宽度，再渲染面板（先于头部构建，避免浮窗覆盖标题栏下拉菜单）
+			swarmReserve := swarmFloatReserve(c, s)
+			renderSwarmBeeFloats(c, s)
+
 			// 会话头部：显示会话标题与项目动作
 			renderChatHeader(c, s, selectedID, curUsage, sidebarVisibleProgress(s))
 			renderStewardTaskBand(c, s, selectedID)
-
-			// 子代理面板停靠在聊天列两侧：先算出它们让出的宽度，再渲染面板
-			swarmReserve := swarmFloatReserve(c, s)
-			renderSwarmBeeFloats(c, s)
 
 			// 计算当前会话的运行中状态与正在输出的消息 ID（决定时间线的“回复中”指示与流式光标）
 			var liveID string
