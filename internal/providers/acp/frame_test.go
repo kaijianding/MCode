@@ -245,10 +245,16 @@ func TestCloseFailsPendingCalls(t *testing.T) {
 func TestCallKeepsResponseAtClose(t *testing.T) {
 	t.Parallel()
 	clientR, serverW := io.Pipe()
-	conn := NewConn(clientR, io.Discard)
+	serverR, clientW := io.Pipe()
+	defer serverR.Close()
+	conn := NewConn(clientR, clientW)
 	defer conn.Close()
 
 	go func() {
+		if _, err := bufio.NewReader(serverR).ReadString('\n'); err != nil {
+			_ = serverW.Close()
+			return
+		}
 		// 响应先落盘，再立刻关闭写端
 		_, _ = fmt.Fprint(serverW, `{"jsonrpc":"2.0","id":1,"result":{"ok":true}}`+"\n")
 		_ = serverW.Close()
