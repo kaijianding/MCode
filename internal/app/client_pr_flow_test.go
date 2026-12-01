@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"os"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -15,15 +14,9 @@ import (
 
 func setupPRFlowEnv(t *testing.T, number int, headBranch string) (*Client, string, string, string, string) {
 	t.Helper()
-	c, mainRoot, threadID := branchClient(t)
+	c, mainRoot, threadID, bare := branchClientWithOrigin(t, "HEAD:refs/heads/"+headBranch)
 	c.dataDir = t.TempDir()
 	ctx := context.Background()
-
-	bare := filepath.Join(t.TempDir(), "origin.git")
-	branchGit(t, mainRoot, "init", "--bare", bare)
-	branchGit(t, mainRoot, "remote", "add", "origin", bare)
-	base := branchGit(t, mainRoot, "branch", "--show-current")
-	branchGit(t, mainRoot, "push", "origin", "HEAD:refs/heads/"+base, "HEAD:refs/heads/"+headBranch)
 
 	wtPath := prWorktreePath(c.dataDir, mainRoot, number)
 	if err := c.gitRunner().PRCheckoutWorktree(ctx, mainRoot, wtPath, git.ForgeGitHub, number, headBranch, false); err != nil {

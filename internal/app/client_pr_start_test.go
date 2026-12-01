@@ -17,14 +17,10 @@ func TestGitPRStartReview(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("正常创建审查会话并发送指令", func(t *testing.T) {
-		c, mainRoot, threadID := branchClient(t)
+		c, mainRoot, threadID, _ := branchClientWithOrigin(t, "HEAD:refs/heads/feat-review")
 		c.dataDir = t.TempDir()
 
-		bare := filepath.Join(t.TempDir(), "origin.git")
-		branchGit(t, mainRoot, "init", "--bare", bare)
-		branchGit(t, mainRoot, "remote", "add", "origin", bare)
 		base := branchGit(t, mainRoot, "branch", "--show-current")
-		branchGit(t, mainRoot, "push", "origin", "HEAD:refs/heads/"+base, "HEAD:refs/heads/feat-review")
 
 		origDetail := gitPRDetailFunc
 		origCheckout := gitPRCheckoutWorktreeFunc

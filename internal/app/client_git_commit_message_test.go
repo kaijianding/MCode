@@ -12,27 +12,7 @@ import (
 
 func initCommitMessageDiffRepo(t *testing.T, ctx context.Context) string {
 	t.Helper()
-	dir := t.TempDir()
-	run := func(args ...string) {
-		t.Helper()
-		cmd := exec.CommandContext(ctx, "git", args...)
-		cmd.Dir = dir
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v\n%s", args, err, out)
-		}
-	}
-	run("init")
-	run("config", "user.name", "Test")
-	run("config", "user.email", "test@example.com")
-	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("a0\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "b.txt"), []byte("b0\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	run("add", "a.txt", "b.txt")
-	run("commit", "-m", "init")
-	return dir
+	return commitMessageRepoTpl.copyForTest(t)
 }
 
 func TestCommitMessageDiffStagedOnly(t *testing.T) {

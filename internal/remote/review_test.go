@@ -32,17 +32,18 @@ type reviewFixture struct {
 
 func newReviewFixture(t *testing.T, born bool) *reviewFixture {
 	t.Helper()
+	name := "review-unborn"
+	if born {
+		name = "review-born"
+	}
+	return newReviewFixtureAt(t, reviewRepoDir(t, name, born, false))
+}
+
+func newReviewFixtureAt(t *testing.T, root string) *reviewFixture {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	t.Cleanup(cancel)
-	f := &reviewFixture{t: t, root: t.TempDir(), ctx: ctx}
-	f.git("init")
-	f.git("config", "user.name", "review")
-	f.git("config", "user.email", "review@localhost")
-	if born {
-		f.write("a.go", "package old\n")
-		f.git("add", "--", ".")
-		f.git("commit", "-m", "base")
-	}
+	f := &reviewFixture{t: t, root: root, ctx: ctx}
 	hub := NewStreamHub(StreamHubOptions{Interval: 10 * time.Millisecond})
 	t.Cleanup(hub.Close)
 	f.b = NewMemoryBackend(hub)

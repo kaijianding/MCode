@@ -186,30 +186,53 @@ func TestToolDiffStatCached(t *testing.T) {
 }
 
 func TestToolOutputExpandTruncated(t *testing.T) {
-	s := newChatState(NewFakeClient())
-	t.Cleanup(s.close)
-	text := strings.Repeat("a", 500_000)
-	m := Message{ID: "expand-trunc-1", Role: "tool", Text: text}
-
-	tt := ui.NewTester(func(c *ui.Context) {
-		s.setUIServices(c.Services())
-		renderToolDetail(c, s, m)
-	}, 800, 600)
-
-	if !tt.HasText("展开全部") {
-		t.Fatalf("超长输出折叠时应显示「展开全部」，got %q", tt.Texts())
+	// 构造刚好超过折叠阈值与展开上限的最小载荷：
+	// 1) 字节上限用例采用带空格的多行文本，避免单行无空格在 CoreText 逐行断词与校验路径上耗时数秒；
+	// 2) 行数上限用例采用短行多行文本，单独覆盖行数截断。
+	wordLine := strings.Repeat("aaaaaaaa ", 110) + "\n"
+	byteTarget := toolOutputExpandedMaxBytes + 1024
+	byteLines := (byteTarget + len(wordLine) - 1) / len(wordLine)
+	cases := []struct {
+		name string
+		text string
+	}{
+		{
+			name: "bytes",
+			text: strings.Repeat(wordLine, byteLines)[:byteTarget],
+		},
+		{
+			name: "lines",
+			text: strings.Repeat("a\n", toolOutputExpandedMaxLines+10),
+		},
 	}
-	clickText(t, tt, "展开全部")
-	waitFor(t, tt, func() bool {
-		return tt.HasText(toolOutputTruncatedNotice)
-	})
 
-	for _, txt := range tt.Texts() {
-		if len(txt) > toolOutputExpandedMaxBytes {
-			t.Fatalf("展开后渲染文本字节数 %d 超过上限 %d", len(txt), toolOutputExpandedMaxBytes)
-		}
-		if lines := strings.Count(txt, "\n") + 1; lines > toolOutputExpandedMaxLines {
-			t.Fatalf("展开后渲染文本行数 %d 超过上限 %d", lines, toolOutputExpandedMaxLines)
-		}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newChatState(NewFakeClient())
+			t.Cleanup(s.close)
+			m := Message{ID: "expand-trunc-" + tc.name, Role: "tool", Text: tc.text}
+
+			tt := ui.NewTester(func(c *ui.Context) {
+				s.setUIServices(c.Services())
+				renderToolDetail(c, s, m)
+			}, 800, 600)
+
+			if !tt.HasText("展开全部") {
+				t.Fatalf("超长输出折叠时应显示「展开全部」，got %q", tt.Texts())
+			}
+			clickText(t, tt, "展开全部")
+			waitFor(t, tt, func() bool {
+				return tt.HasText(toolOutputTruncatedNotice)
+			})
+
+			for _, txt := range tt.Texts() {
+				if len(txt) > toolOutputExpandedMaxBytes {
+					t.Fatalf("展开后渲染文本字节数 %d 超过上限 %d", len(txt), toolOutputExpandedMaxBytes)
+				}
+				if lines := strings.Count(txt, "\n") + 1; lines > toolOutputExpandedMaxLines {
+					t.Fatalf("展开后渲染文本行数 %d 超过上限 %d", lines, toolOutputExpandedMaxLines)
+				}
+			}
+		})
 	}
 }

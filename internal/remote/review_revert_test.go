@@ -21,11 +21,8 @@ const reviewRevertNew = "one\nTWO\nthree\nFOUR\nfive\n"
 
 func newReviewRevertFixture(t *testing.T) *reviewFixture {
 	t.Helper()
-	f := newReviewFixture(t, true)
+	f := newReviewFixtureAt(t, reviewRepoDir(t, "review-revert", true, true))
 	f.b.dataDir = t.TempDir()
-	f.write("a.go", reviewRevertOld)
-	f.git("add", "--", "a.go")
-	f.git("commit", "-m", "hunk base")
 	f.write("a.go", reviewRevertNew)
 	return f
 }

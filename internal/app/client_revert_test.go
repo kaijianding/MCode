@@ -22,6 +22,12 @@ import (
 // internal/remote/memory_backend_revert_test.go 的 newRevertTestEnv）。
 func newClientRevertEnv(t *testing.T) (*Client, *store.Store, *git.Runner, string) {
 	t.Helper()
+	return newClientRevertEnvFrom(t, emptyRepoTpl)
+}
+
+// newClientRevertEnvFrom 与 newClientRevertEnv 相同，但仓库取自模板拷贝（见 git_template_test.go）。
+func newClientRevertEnvFrom(t *testing.T, tpl *gitTemplate) (*Client, *store.Store, *git.Runner, string) {
+	t.Helper()
 	testenv.TempHome(t)
 
 	gitBin, err := exec.LookPath("git")
@@ -29,24 +35,7 @@ func newClientRevertEnv(t *testing.T) (*Client, *store.Store, *git.Runner, strin
 		t.Skip("git 可执行文件在 PATH 中未找到，跳过测试")
 	}
 
-	repoDir := filepath.Join(t.TempDir(), "repo")
-	if err := os.MkdirAll(repoDir, 0o755); err != nil {
-		t.Fatalf("mkdir repo: %v", err)
-	}
-	if out, err := exec.Command(gitBin, "init", repoDir).CombinedOutput(); err != nil {
-		t.Fatalf("git init: %v: %s", err, out)
-	}
-	for _, args := range [][]string{
-		{"config", "user.name", "mcode tests"},
-		{"config", "user.email", "mcode-tests@example.invalid"},
-		{"config", "core.autocrlf", "false"},
-	} {
-		cmd := exec.Command(gitBin, args...)
-		cmd.Dir = repoDir
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v: %s", args, err, out)
-		}
-	}
+	repoDir := filepath.Join(tpl.copyForTest(t), "repo")
 
 	runner := git.NewRunner(gitBin, 4)
 

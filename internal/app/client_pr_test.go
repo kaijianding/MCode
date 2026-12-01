@@ -22,14 +22,10 @@ func TestGitPRCleanupWorktreeSwitchesThreads(t *testing.T) {
 	}
 	for _, running := range []bool{false, true} {
 		t.Run(map[bool]string{false: "空闲会话切回主仓库", true: "运行中保留工作区"}[running], func(t *testing.T) {
-			c, root, first := branchClient(t)
+			c, root, first, _ := branchClientWithOrigin(t, "HEAD:refs/heads/pr-head", "HEAD:refs/pull/1/head")
 			c.dataDir = t.TempDir()
 			ctx := context.Background()
-			bare := filepath.Join(t.TempDir(), "origin.git")
-			branchGit(t, root, "init", "--bare", bare)
-			branchGit(t, root, "remote", "add", "origin", bare)
 			base := branchGit(t, root, "branch", "--show-current")
-			branchGit(t, root, "push", "origin", "HEAD:refs/heads/"+base, "HEAD:refs/heads/pr-head", "HEAD:refs/pull/1/head")
 
 			// 仅平台探测使用 GitHub 地址，所有实际 Git 操作仍访问本地裸仓库。
 			gitBin, err := exec.LookPath("git")

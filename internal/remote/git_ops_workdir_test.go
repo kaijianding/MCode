@@ -21,7 +21,7 @@ func setupGitWorkDirBackend(t *testing.T) (*MemoryBackend, *store.Store, string,
 		t.Skip("git 可执行文件在 PATH 中未找到，跳过测试")
 	}
 
-	repoDir := t.TempDir()
+	repoDir := gitOpsRepoDir(t)
 	runGit := func(args ...string) string {
 		cmd := exec.Command(gitBin, args...)
 		cmd.Dir = repoDir
@@ -32,15 +32,6 @@ func setupGitWorkDirBackend(t *testing.T) (*MemoryBackend, *store.Store, string,
 		}
 		return strings.TrimSpace(string(out))
 	}
-	runGit("init")
-	runGit("config", "user.name", "test-user")
-	runGit("config", "user.email", "test@localhost")
-	if err := os.WriteFile(filepath.Join(repoDir, "base.txt"), []byte("baseline\n"), 0644); err != nil {
-		t.Fatalf("write base.txt: %v", err)
-	}
-	runGit("add", "base.txt")
-	runGit("commit", "-m", "initial commit")
-	runGit("checkout", "-b", "main-test")
 
 	s, err := store.OpenTestPath(filepath.Join(t.TempDir(), "workdir.db"))
 	if err != nil {

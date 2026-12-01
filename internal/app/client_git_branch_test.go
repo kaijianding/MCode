@@ -22,14 +22,30 @@ func branchGit(t *testing.T, dir string, args ...string) string {
 	return strings.TrimSpace(string(out))
 }
 
+// branchClient 返回已提交 file.txt 的仓库（模板拷贝，见 git_template_test.go）和其上的一个会话。
 func branchClient(t *testing.T) (*Client, string, string) {
 	t.Helper()
-	client, _, _, root := newClientRevertEnv(t)
-	branchGit(t, root, "config", "user.name", "测试")
-	branchGit(t, root, "config", "user.email", "test@example.com")
-	writeRevertRepoFile(t, root, "file.txt", "base\n")
-	branchGit(t, root, "add", "file.txt")
-	branchGit(t, root, "commit", "-m", "base")
+	client, root, threadID := branchClientFrom(t, baseRepoTpl)
+	return client, root, threadID
+}
+
+// branchClientWithOrigin 在 branchClient 之上带一个本地裸远端 origin，已推送当前分支；
+// refspecs 是还需推送的引用，如 "HEAD:refs/heads/feat"。返回值末位是裸仓路径。
+func branchClientWithOrigin(t *testing.T, refspecs ...string) (*Client, string, string, string) {
+	t.Helper()
+	client, root, threadID := branchClientFrom(t, originRepoTpl)
+	bare := filepath.Join(filepath.Dir(root), "origin.git")
+	// 模板里的 remote url 指向模板目录，拷贝后必须改写。
+	branchGit(t, root, "remote", "set-url", "origin", bare)
+	if len(refspecs) > 0 {
+		branchGit(t, root, append([]string{"push", "origin"}, refspecs...)...)
+	}
+	return client, root, threadID, bare
+}
+
+func branchClientFrom(t *testing.T, tpl *gitTemplate) (*Client, string, string) {
+	t.Helper()
+	client, _, _, root := newClientRevertEnvFrom(t, tpl)
 	thread, err := client.backend.CreateThread(context.Background(), wire.ThreadCreateParams{ProjectID: "p1"})
 	if err != nil {
 		t.Fatal(err)

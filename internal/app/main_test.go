@@ -32,6 +32,7 @@ func TestMain(m *testing.M) {
 
 	code := m.Run()
 
+	removeGitTemplates()
 	if err == nil {
 		_ = os.RemoveAll(root)
 	}
