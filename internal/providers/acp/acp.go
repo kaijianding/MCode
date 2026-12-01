@@ -2276,7 +2276,8 @@ func (h *Harness) runRound(ctx context.Context, turn harness.Turn, emit func(har
 	}
 
 	cancelledPrompt := agyPrompt && ctx.Err() != nil
-	if h.opts.HoldBackgroundTasks && promptErr == nil && agyErr == nil &&
+	// 被取消的一次性会话（Swarm bee）不会再有下一轮，保留常驻进程只会让它的后台任务一直显示运行中。
+	if h.opts.HoldBackgroundTasks && promptErr == nil && agyErr == nil && !(cancelledPrompt && turn.Transient) &&
 		(cancelledPrompt || ctx.Err() == nil) && h.holdProcess(p, turn.ThreadID, cancelledPrompt) {
 		p.transcriptPath, p.transcriptSize = agyTranscriptPosition(p, sid)
 		if h.opts.Agent == AgentAgy {

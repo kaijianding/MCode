@@ -2,6 +2,7 @@ package mcodeui
 
 import (
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -32,6 +33,19 @@ func waitFor(t *testing.T, tt *ui.Tester, cond func() bool) {
 	if !cond() {
 		t.Fatalf("condition not met within deadline, current texts: %q", tt.Texts())
 	}
+}
+
+// threadReady 判断当前是否已选中会话且历史消息加载完成。
+func threadReady(s *chatState) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.selectedThreadID != "" && s.timelineLoadingThread == ""
+}
+
+// waitForThreadReady 等待选中会话及其历史消息加载完成。
+func waitForThreadReady(t *testing.T, tt *ui.Tester, s *chatState) {
+	t.Helper()
+	waitFor(t, tt, func() bool { return threadReady(s) })
 }
 
 // 场景 1：初始渲染能看到会话标题
@@ -865,4 +879,32 @@ func TestRootSidebarStatePersisted(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatalf("切换后应把 sidebar_hidden 写入 ui-state.json, got %+v", loadUIState())
+}
+
+// TestThreadReadyWaitsForHistory 验证 threadReady 会等待选定会话的 History 返回后才为 true。
+func TestThreadReadyWaitsForHistory(t *testing.T) {
+	testenv.TempHome(t)
+	fake := NewFakeClient()
+	gate := make(chan struct{})
+	var closeOnce sync.Once
+	closeGate := func() { closeOnce.Do(func() { close(gate) }) }
+	fake.SetHistoryGate(gate)
+
+	s, view := buildRoot(fake)
+	t.Cleanup(s.close)
+	t.Cleanup(closeGate)
+	tt := ui.NewTester(view, 1000, 700)
+
+	waitFor(t, tt, func() bool {
+		return tt.HasText("测试会话1") && len(fake.HistoryCalls()) > 0
+	})
+	if threadReady(s) {
+		t.Fatalf("History 未返回时 threadReady 应为 false")
+	}
+
+	closeGate()
+	waitForThreadReady(t, tt, s)
+	if !threadReady(s) {
+		t.Fatalf("History 返回后 threadReady 应为 true")
+	}
 }

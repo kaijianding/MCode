@@ -234,6 +234,7 @@ type FakeClient struct {
 	retainThreadErr         error
 	demoteEmptyThreadErr    error
 	historyCalls            []string
+	historyGate             chan struct{}
 	diffCalls               []string
 	diffStats               map[string]ThreadDiffStats
 	diffStatsCalls          []string
@@ -796,10 +797,27 @@ func (f *FakeClient) ThreadsCalls(projectID string) int {
 	return f.threadsCalls[projectID]
 }
 
-func (f *FakeClient) History(ctx context.Context, threadID string) ([]Message, error) {
+// SetHistoryGate 设置 History 阻塞等待的闸门通道；传 nil 表示不阻塞。
+func (f *FakeClient) SetHistoryGate(gate chan struct{}) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.historyGate = gate
+}
+
+func (f *FakeClient) History(ctx context.Context, threadID string) ([]Message, error) {
+	f.mu.Lock()
 	f.historyCalls = append(f.historyCalls, threadID)
+	gate := f.historyGate
+	f.mu.Unlock()
+	if gate != nil {
+		select {
+		case <-gate:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	list := f.messages[threadID]
 	res := make([]Message, len(list))
 	copy(res, list)

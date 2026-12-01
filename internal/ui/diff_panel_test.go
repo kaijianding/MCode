@@ -91,6 +91,7 @@ func openDiffPanelWithPatch(t *testing.T, path, patch string) (*chatState, *ui.T
 	t.Cleanup(s.close)
 	tt := ui.NewTester(view, 1000, 700)
 	waitFor(t, tt, func() bool { return tt.HasText("测试会话1") })
+	waitForThreadReady(t, tt, s)
 	tt.Key(ui.Cmd, ui.KeyD)
 	tt.Advance(DurSheet + 50*time.Millisecond)
 	dp := getDiffPanelState(s)

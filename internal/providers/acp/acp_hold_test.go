@@ -78,6 +78,31 @@ func TestAgyCancelWaitsForPrompt(t *testing.T) {
 	}
 }
 
+func TestAgyCancelTransientKillsProcess(t *testing.T) {
+	f := newACPHoldFixture(t, "feature_agy_cancel")
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	turn := f.turn
+	turn.Mode = harness.ModeSupervised
+	turn.Transient = true
+	turn.Approver = agyCancelApprover{cancel: cancel}
+	var pid int
+	err := f.h.Run(ctx, turn, func(event harness.Event) {
+		if event.Type == harness.EventSession {
+			pid = f.h.ProcessRootPIDs(turn.ThreadID)[0]
+		}
+	})
+	if !errors.Is(err, context.Canceled) || pid == 0 {
+		t.Fatalf("Run = %v, pid = %d", err, pid)
+	}
+	if len(featureParams(f.messages(t), "session/cancel")) != 1 {
+		t.Fatal("agent did not receive exactly one session/cancel")
+	}
+	if f.h.HasResidentProcess(turn.ThreadID) || len(f.h.ProcessRootPIDs(turn.ThreadID)) != 0 || testProcessAlive(pid) {
+		t.Fatal("cancelled transient turn kept the process")
+	}
+}
+
 func TestAgyCancelKillsAfterTimeout(t *testing.T) {
 	previous := agyCancelWait
 	agyCancelWait = 200 * time.Millisecond

@@ -146,6 +146,7 @@ func TestComposerCapsulesShareOneRow(t *testing.T) {
 	t.Cleanup(s.close)
 	tt := ui.NewTester(view, 1000, 700)
 	waitFor(t, tt, func() bool { return tt.HasText("测试会话1") })
+	waitForThreadReady(t, tt, s)
 
 	msgs := []Message{
 		{ID: "m1", Role: "user", Text: "开始", TurnIndex: 1},
