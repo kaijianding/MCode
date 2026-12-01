@@ -846,6 +846,28 @@ func holdSwarmAutoBee(leadID, threadID string) {
 	swarmFloatMu.Unlock()
 }
 
+// dismissSwarmFloatBee 手动关闭浮窗中的单个子代理卡片；最后一个也关闭时整体隐藏浮窗。
+func dismissSwarmFloatBee(leadID, threadID string, bees []SwarmBee) {
+	id := strings.TrimSpace(threadID)
+	if leadID == "" || id == "" {
+		return
+	}
+	swarmFloatMu.Lock()
+	for _, m := range []map[string]map[string]bool{swarmBeeKeptOpen, swarmAutoForced, swarmAutoHeld} {
+		if sub := m[leadID]; sub != nil {
+			delete(sub, id)
+			if len(sub) == 0 {
+				delete(m, leadID)
+			}
+		}
+	}
+	swarmFloatMu.Unlock()
+
+	if swarmAutoDismissBees(leadID, bees, []string{id}) {
+		dismissSwarmFloatPanel(leadID, bees)
+	}
+}
+
 // releaseSwarmAutoHeld 解除子代理的放回锁定，并将其弹出为独立浮窗。
 func releaseSwarmAutoHeld(leadID, threadID string) {
 	if leadID == "" || threadID == "" {
@@ -1441,6 +1463,20 @@ func renderSwarmPanelStrip(c *ui.Context, s *chatState, f swarmFloatFrame, id pa
 						s.invalidate()
 					},
 				})
+				if !isTeam {
+					IconButton(c, IconButtonProps{
+						Key:     "swarm-strip-dismiss",
+						Icon:    IconX(),
+						Label:   "关闭 " + cur.Name,
+						Tooltip: "关闭",
+						Size:    ControlSM,
+						Variant: ButtonGhost,
+						OnClick: func() {
+							dismissSwarmFloatBee(f.leadID, cur.ThreadID, f.bees)
+							s.invalidate()
+						},
+					})
+				}
 			})
 		})
 }

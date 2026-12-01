@@ -1728,3 +1728,150 @@ func TestSwarmFloatPulseGlow(t *testing.T) {
 		}
 	})
 }
+
+// TestDismissSwarmFloatBee 验证手动关闭单个独立子代理卡片的行为、全部关闭时整体隐藏浮窗、
+// 关闭后不再被 trackSwarmAutoHide 重新放回，以及独立卡片关闭按钮的点击交互。
+func TestDismissSwarmFloatBee(t *testing.T) {
+	cleanLead := func(leadID string) {
+		resetSwarmAutoHideFor(leadID)
+		resetSwarmQuestionPopFor(leadID)
+		swarmFloatMu.Lock()
+		delete(swarmAutoHeld, leadID)
+		delete(swarmAutoForced, leadID)
+		delete(swarmSelectedBeeID, leadID)
+		delete(swarmAutoPopsOverride, leadID)
+		prefix := leadID + "|"
+		for k := range swarmPulseTime {
+			if strings.HasPrefix(k, prefix) {
+				delete(swarmPulseTime, k)
+			}
+		}
+		for k := range swarmPulseSeq {
+			if strings.HasPrefix(k, prefix) {
+				delete(swarmPulseSeq, k)
+			}
+		}
+		for k := range swarmPulseGlow {
+			if strings.HasPrefix(k, prefix) {
+				delete(swarmPulseGlow, k)
+			}
+		}
+		for k, tm := range swarmPulseTimers {
+			if strings.HasPrefix(k, prefix) {
+				tm.Stop()
+				delete(swarmPulseTimers, k)
+			}
+		}
+		swarmFloatMu.Unlock()
+	}
+
+	t.Run("关闭其中一只已点开的子代理时保留另一只且不整体关闭浮窗", func(t *testing.T) {
+		const leadID = "lead-dismiss-bee-partial"
+		cleanLead(leadID)
+		t.Cleanup(func() { cleanLead(leadID) })
+
+		bees := []SwarmBee{
+			{ThreadID: "h-alpha", Name: "Alpha", Status: "completed"},
+			{ThreadID: "h-beta", Name: "Beta", Status: "completed"},
+		}
+		openSwarmFloatForBee(leadID, "h-beta")
+		dismissSwarmFloatBee(leadID, "h-beta", bees)
+
+		visible := swarmVisibleBees(leadID, bees)
+		if len(visible) != 1 || visible[0].ThreadID != "h-alpha" {
+			t.Fatalf("关闭 Beta 后应只剩 Alpha 可见，got=%v", visible)
+		}
+		swarmFloatMu.Lock()
+		keptBeta := swarmBeeKeptOpen[leadID]["h-beta"]
+		panelDismissed := swarmFloatPanelDismissed[leadID]
+		swarmFloatMu.Unlock()
+		if keptBeta {
+			t.Fatal("关闭 Beta 后 swarmBeeKeptOpen 不应再包含 Beta")
+		}
+		if panelDismissed {
+			t.Fatal("仍有可见子代理时不应整体关闭浮窗")
+		}
+	})
+
+	t.Run("只剩最后一只可见时关闭会整体隐藏浮窗并清除强制显示", func(t *testing.T) {
+		const leadID = "lead-dismiss-bee-last"
+		cleanLead(leadID)
+		t.Cleanup(func() { cleanLead(leadID) })
+
+		bees := []SwarmBee{
+			{ThreadID: "h-beta", Name: "Beta", Status: "completed"},
+		}
+		openSwarmFloatForBee(leadID, "h-beta")
+		dismissSwarmFloatBee(leadID, "h-beta", bees)
+
+		if visible := swarmVisibleBees(leadID, bees); len(visible) != 0 {
+			t.Fatalf("最后一只关闭后不应再有可见子代理，got=%v", visible)
+		}
+		swarmFloatMu.Lock()
+		panelDismissed := swarmFloatPanelDismissed[leadID]
+		forced := swarmFloatForced[leadID]
+		swarmFloatMu.Unlock()
+		if !panelDismissed {
+			t.Fatal("最后一只关闭后 swarmFloatPanelDismissed 应为 true")
+		}
+		if forced {
+			t.Fatal("最后一只关闭后 swarmFloatForced 应为 false")
+		}
+	})
+
+	t.Run("关闭后在终态再次调用 trackSwarmAutoHide 不会重新出现", func(t *testing.T) {
+		const leadID = "lead-dismiss-bee-stay-hidden"
+		cleanLead(leadID)
+		s := newChatState(NewFakeClient())
+		t.Cleanup(func() {
+			closeEmbeddedBees(s)
+			s.close()
+			cleanLead(leadID)
+		})
+
+		bees := []SwarmBee{
+			{ThreadID: "h-alpha", Name: "Alpha", Status: "completed"},
+			{ThreadID: "h-beta", Name: "Beta", Status: "completed"},
+		}
+		openSwarmFloatForBee(leadID, "h-beta")
+		dismissSwarmFloatBee(leadID, "h-beta", bees)
+		trackSwarmAutoHide(s, leadID, bees)
+
+		for _, b := range swarmVisibleBees(leadID, bees) {
+			if b.ThreadID == "h-beta" {
+				t.Fatal("关闭后 Beta 仍为已完成状态，trackSwarmAutoHide 不应把它放回可见列表")
+			}
+		}
+	})
+
+	t.Run("单独弹出卡片可找到并点击关闭按钮", func(t *testing.T) {
+		s := newFloatTestState(t)
+		withFloatSettings(t, s, func(st *SettingsState) { st.cfg.Orchestration.AutoPopsBees = true })
+		t.Cleanup(func() { cleanLead("lead-thread-1") })
+
+		tt := ui.NewTester(func(c *ui.Context) {
+			renderSwarmBeeFloats(c, s)
+		}, 1800, 900)
+		tt.Frame()
+
+		if _, ok := tt.Find("关闭 Isle"); !ok {
+			t.Fatal("单独弹出的 Isle 卡片顶栏应有 Label 为「关闭 Isle」的按钮")
+		}
+		if err := tt.Click("关闭 Isle"); err != nil {
+			t.Fatalf("点击「关闭 Isle」失败: %v", err)
+		}
+		tt.Frame()
+		tt.Advance(DurBase + 50*time.Millisecond)
+		tt.Frame()
+
+		if _, ok := tt.Find("关闭 Isle"); ok {
+			t.Fatal("点击关闭后 Isle 卡片按钮应消失")
+		}
+		if tt.HasText("Isle") {
+			t.Fatal("点击关闭后 Isle 卡片文本应消失")
+		}
+		if !tt.HasText("Birch") {
+			t.Fatal("关闭独立卡片 Isle 后团队面板 Birch 应保持显示")
+		}
+	})
+}
