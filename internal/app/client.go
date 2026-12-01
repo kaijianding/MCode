@@ -498,6 +498,14 @@ func (c *Client) AgyRefreshQuota(ctx context.Context, id string) error {
 	return c.agy.RefreshQuota(ctx, id)
 }
 
+// AgyRefreshRecentQuota 只刷新正在用或近期用过的有效账号额度，供自动刷新使用。
+func (c *Client) AgyRefreshRecentQuota(ctx context.Context) error {
+	if c.agy == nil {
+		return errors.New("agy accounts are not configured")
+	}
+	return c.agy.RefreshRecentQuota(ctx)
+}
+
 // AgyDefaultAccountID 获取当前默认生效账号 ID，未配置 agy 时返回空串。
 func (c *Client) AgyDefaultAccountID() string {
 	if c.agy == nil {

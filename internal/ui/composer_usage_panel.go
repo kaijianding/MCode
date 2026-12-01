@@ -449,7 +449,7 @@ func (s *chatState) loadComposerQuotaForProvider(provider, threadID, model strin
 // composerQuotaRefreshTimeout 是手动刷新额度的超时：网关要重新向厂商读取，比普通读取慢得多。
 const composerQuotaRefreshTimeout = 30 * time.Second
 
-// composerAgyOpenRefreshTimeout 是打开 agy 额度弹层时触发刷新全部账号额度的超时时间。
+// composerAgyOpenRefreshTimeout 是打开 agy 额度弹层或手动刷新全部 agy 账号额度时的超时时间。
 const composerAgyOpenRefreshTimeout = 60 * time.Second
 
 // composerQuotaRefreshing 返回某 provider 是否正在让网关重读额度。
@@ -521,18 +521,22 @@ func (s *chatState) startComposerQuotaRefresh(provider, threadID, model string, 
 // 读取（直连 provider 是空操作），再重新拉额度与余额。刷新期间按钮显示「刷新中…」并忽略
 // 重复点击；刷新失败写进额度错误提示，但不阻止随后的读取。
 func (s *chatState) refreshComposerQuotaForProvider(provider, threadID, model string) {
-	s.startComposerQuotaRefresh(provider, threadID, model, composerQuotaRefreshTimeout, true, func(ctx context.Context) error {
+	timeout := composerQuotaRefreshTimeout
+	if strings.TrimSpace(provider) == "agy" {
+		timeout = composerAgyOpenRefreshTimeout
+	}
+	s.startComposerQuotaRefresh(provider, threadID, model, timeout, true, func(ctx context.Context) error {
 		return s.client.RefreshProviderQuota(ctx, provider)
 	})
 }
 
-// refreshComposerAgyQuotaOnOpen 在打开 agy 额度弹层时后台刷新全部 agy 账号额度。
+// refreshComposerAgyQuotaOnOpen 在打开 agy 额度弹层时后台刷新近期用过的 agy 账号额度。
 func (s *chatState) refreshComposerAgyQuotaOnOpen(provider, threadID, model string) {
 	if strings.TrimSpace(provider) != "agy" {
 		return
 	}
 	s.startComposerQuotaRefresh(provider, threadID, model, composerAgyOpenRefreshTimeout, false, func(ctx context.Context) error {
-		return s.client.AgyRefreshQuota(ctx, "")
+		return s.client.AgyRefreshRecentQuota(ctx)
 	})
 }
 

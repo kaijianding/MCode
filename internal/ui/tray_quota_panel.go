@@ -126,7 +126,7 @@ func (p *TrayQuotaPanel) Stop() {
 
 // Toggle 打开或关闭面板：面板开着就关，关着就用 NewFlyout 打开。
 // 打开时先显示缓存数据，如果缓存超过 1 分钟或为空就调用 Refresh(false)；
-// 若当前包含 agy 区块，同时异步触发 AgyRefreshQuota 并在完成后重拉数据。
+// 若当前包含 agy 区块，同时异步触发 AgyRefreshRecentQuota（只刷近期用过的账号）并在完成后重拉数据。
 func (p *TrayQuotaPanel) Toggle() {
 	trayPanelRunOnMain(func() {
 		p.mu.Lock()
@@ -221,7 +221,7 @@ func (p *TrayQuotaPanel) isStopped() bool {
 	}
 }
 
-// refreshAgyOnOpen 在打开包含 agy 的托盘面板时异步触发 AgyRefreshQuota，完成后强制重拉面板数据。
+// refreshAgyOnOpen 在打开包含 agy 的托盘面板时异步触发 AgyRefreshRecentQuota（只刷近期用过的账号），完成后强制重拉面板数据。
 func (p *TrayQuotaPanel) refreshAgyOnOpen() {
 	if p.opts.RefreshAgyQuota == nil || p.isStopped() {
 		return

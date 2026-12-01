@@ -78,7 +78,7 @@ func (st *SettingsState) loadAgy(refreshQuota bool) {
 	}
 
 	if refreshQuota {
-		st.refreshAgyQuota()
+		st.refreshAgyQuota(false)
 	}
 
 	st.mu.Lock()
@@ -148,8 +148,8 @@ func (st *SettingsState) loadAgy(refreshQuota bool) {
 	}()
 }
 
-// refreshAgyQuota 顶部手动触发全局额度刷新。
-func (st *SettingsState) refreshAgyQuota() {
+// refreshAgyQuota 刷新额度：all 为 true（手动点按钮）刷新全部有效账号，false（打开页面）只刷近期用过的。
+func (st *SettingsState) refreshAgyQuota(all bool) {
 	client := st.agyClient()
 	if client == nil {
 		return
@@ -166,7 +166,12 @@ func (st *SettingsState) refreshAgyQuota() {
 	st.invalidate()
 
 	go func() {
-		err := st.refreshAgyQuotaAll(client)
+		var err error
+		if all {
+			err = st.refreshAgyQuotaAll(client)
+		} else {
+			err = client.AgyRefreshRecentQuota(context.Background())
+		}
 		updatedAccs, listErr := client.AgyAccounts()
 		if err == nil {
 			err = listErr
@@ -273,7 +278,7 @@ func renderAgyRefreshQuota(c *ui.Context, st *SettingsState) {
 				refreshQuotaBtn.Background(ThemeHover(c))
 			}
 			if refreshQuotaBtn.Clicked() && !refreshBusy {
-				st.refreshAgyQuota()
+				st.refreshAgyQuota(true)
 			}
 			refreshQuotaBtn.Children(func() {
 				label := "刷新额度"

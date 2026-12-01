@@ -257,13 +257,19 @@ func (c *Client) codexMagpieEndpoint(ctx context.Context, threadID string) (base
 
 // RefreshProviderQuota 让 Magpie 网关重新向厂商读取指定提供方的额度卡片。
 // 经 Magpie 端点的提供方需要这一步：网关平时只自动重读首选账号，手动刷新才能把非首选账号
-// 也拉一遍；直连提供方的额度每次都由 ProviderQuota 直接读取，这里按空操作处理。
+// 也拉一遍；agy 手动刷新全部有效账号；其余直连提供方的额度每次都由 ProviderQuota 直接读取，这里按空操作处理。
 func (c *Client) RefreshProviderQuota(ctx context.Context, provider string) error {
 	provider = strings.TrimSpace(provider)
 	// claude 线程指向 Magpie 网关时，额度来自网关缓存的 claude 卡片，需要网关重读。
 	if provider == "claude" {
 		if _, err := claude.RefreshGatewayQuotas(ctx); err != nil {
 			return err
+		}
+		return nil
+	}
+	if provider == "agy" {
+		if c.agy != nil {
+			return c.agy.RefreshQuota(ctx, "")
 		}
 		return nil
 	}

@@ -12,6 +12,9 @@ import (
 	"mcode/internal/providers/agy/quota"
 )
 
+// quotaRecentUse 是「近期用过」的窗口：自动批量刷新只覆盖窗口内用过或正在用的账号。
+const quotaRecentUse = 24 * time.Hour
+
 var (
 	quotaBatchWaitMin     = 800 * time.Millisecond
 	quotaBatchWaitMax     = 2500 * time.Millisecond
@@ -56,14 +59,33 @@ func (m *Manager) StartQuotaPoller(ctx context.Context) <-chan struct{} {
 }
 
 // QuotaUse 跟踪实际运行的子进程，不把已结束但仍绑定的历史会话计为活跃。
+// 开始与结束时都记录 LastUsedAt；两把锁分开持有、从不嵌套（同 Remove）。
 func (m *Manager) QuotaUse(id string) func() {
 	m.lastRefreshMu.Lock()
 	m.activeQuota[id]++
 	m.lastRefreshMu.Unlock()
+	m.touchLastUsed(id)
 	return func() {
 		m.lastRefreshMu.Lock()
 		m.activeQuota[id]--
 		m.lastRefreshMu.Unlock()
+		m.touchLastUsed(id)
+	}
+}
+
+// touchLastUsed 把账号 LastUsedAt 设为当前时间并落盘；账号不在索引里时什么也不做。
+func (m *Manager) touchLastUsed(id string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i := range m.index.Accounts {
+		if m.index.Accounts[i].ID != id {
+			continue
+		}
+		m.index.Accounts[i].LastUsedAt = m.opts.Now().UTC().Format(time.RFC3339)
+		if err := m.saveIndexLocked(); err != nil {
+			log.Printf("agy: save last used for %s: %v", id, err)
+		}
+		return
 	}
 }
 
@@ -92,44 +114,71 @@ func (m *Manager) RefreshQuota(ctx context.Context, id string) error {
 	return m.refreshQuotaWithMode(ctx, id, true)
 }
 
+// RefreshRecentQuota 与 RefreshQuota(ctx, "") 相同，但只刷新正在用或 quotaRecentUse 内用过的有效账号，供自动刷新使用。
+func (m *Manager) RefreshRecentQuota(ctx context.Context) error {
+	return m.refreshAllQuota(ctx, true, true)
+}
+
 func (m *Manager) refreshQuotaWithMode(ctx context.Context, id string, spawn bool) error {
 	if id == "" {
-		m.mu.Lock()
-		var targetIDs []string
-		for _, acc := range m.index.Accounts {
-			if acc.Status != StatusDisabled && acc.Status != StatusForbidden {
-				targetIDs = append(targetIDs, acc.ID)
-			}
-		}
-		m.mu.Unlock()
-
-		var errs []error
-		for i, accID := range targetIDs {
-			if i > 0 && quotaBatchWaitMax > 0 {
-				waitRange := quotaBatchWaitMax - quotaBatchWaitMin
-				var wait time.Duration
-				if waitRange > 0 {
-					wait = quotaBatchWaitMin + time.Duration(rand.Int63n(int64(waitRange)))
-				} else {
-					wait = quotaBatchWaitMin
-				}
-				select {
-				case <-ctx.Done():
-					return ctx.Err()
-				case <-time.After(wait):
-				}
-			}
-			if err := m.refreshQuotaWithMode(ctx, accID, spawn); err != nil {
-				// 宿主没登录 agy（没有 token 文件，系统凭据也读不到）是常态，不必每轮记一条错误。
-				if accID != SystemAccountID || !errors.Is(err, fs.ErrNotExist) {
-					log.Printf("agy: refresh quota for %s: %v", accID, err)
-				}
-				errs = append(errs, fmt.Errorf("%s: %w", accID, err))
-			}
-		}
-		return errors.Join(errs...)
+		return m.refreshAllQuota(ctx, spawn, false)
 	}
+	return m.refreshOneQuota(ctx, id, spawn)
+}
 
+func (m *Manager) refreshAllQuota(ctx context.Context, spawn, recentOnly bool) error {
+	now := m.opts.Now()
+	m.lastRefreshMu.Lock()
+	inUse := make(map[string]bool, len(m.activeQuota))
+	for id, n := range m.activeQuota {
+		inUse[id] = n > 0
+	}
+	m.lastRefreshMu.Unlock()
+
+	m.mu.Lock()
+	var targetIDs []string
+	for _, acc := range m.index.Accounts {
+		if acc.Status == StatusDisabled || acc.Status == StatusForbidden {
+			continue
+		}
+		if recentOnly && !inUse[acc.ID] {
+			t, err := time.Parse(time.RFC3339, acc.LastUsedAt)
+			if err != nil || now.Sub(t) > quotaRecentUse {
+				continue
+			}
+		}
+		targetIDs = append(targetIDs, acc.ID)
+	}
+	m.mu.Unlock()
+
+	var errs []error
+	for i, accID := range targetIDs {
+		if i > 0 && quotaBatchWaitMax > 0 {
+			waitRange := quotaBatchWaitMax - quotaBatchWaitMin
+			var wait time.Duration
+			if waitRange > 0 {
+				wait = quotaBatchWaitMin + time.Duration(rand.Int63n(int64(waitRange)))
+			} else {
+				wait = quotaBatchWaitMin
+			}
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(wait):
+			}
+		}
+		if err := m.refreshQuotaWithMode(ctx, accID, spawn); err != nil {
+			// 宿主没登录 agy（没有 token 文件，系统凭据也读不到）是常态，不必每轮记一条错误。
+			if accID != SystemAccountID || !errors.Is(err, fs.ErrNotExist) {
+				log.Printf("agy: refresh quota for %s: %v", accID, err)
+			}
+			errs = append(errs, fmt.Errorf("%s: %w", accID, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func (m *Manager) refreshOneQuota(ctx context.Context, id string, spawn bool) error {
 	// 删除检查优先于防抖，避免向已删除账号返回成功。
 	m.mu.Lock()
 	_, exists := m.findAccountLocked(id)

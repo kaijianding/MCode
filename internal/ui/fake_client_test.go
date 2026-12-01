@@ -3282,6 +3282,11 @@ func (f *FakeClient) AgyRefreshQuota(ctx context.Context, id string) error {
 	return err
 }
 
+// AgyRefreshRecentQuota 模拟自动刷新近期账号额度；与 AgyRefreshQuota(ctx, "") 共用记录。
+func (f *FakeClient) AgyRefreshRecentQuota(ctx context.Context) error {
+	return f.AgyRefreshQuota(ctx, "")
+}
+
 // AgyRefreshQuotaCalls 返回 AgyRefreshQuota 收到的账号 ID 列表（测试用）。
 func (f *FakeClient) AgyRefreshQuotaCalls() []string {
 	f.mu.Lock()

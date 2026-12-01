@@ -41,6 +41,7 @@ type Account struct {
 	QuotaReadAt   string                `json:"quotaReadAt"`
 	QuotaStale    bool                  `json:"quotaStale"`
 	AddedAt       string                `json:"addedAt"`
+	LastUsedAt    string                `json:"lastUsedAt,omitempty"`
 	CoolingUntil  time.Time             `json:"-"`
 }
 

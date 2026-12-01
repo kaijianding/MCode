@@ -94,7 +94,7 @@ func setupNative(hub *remote.StreamHub, client *app.Client, dataDir string, cfg 
 					return toUITrayQuotaGroups(client.TrayQuotaGroups(ctx))
 				},
 				RefreshAgyQuota: func(ctx context.Context) error {
-					return client.AgyRefreshQuota(ctx, "")
+					return client.AgyRefreshRecentQuota(ctx)
 				},
 				OnShowWindow: showWindow,
 				OnQuit:       quit,
