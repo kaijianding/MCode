@@ -810,6 +810,7 @@ func (h *Harness) runRound(ctx context.Context, turn harness.Turn, emit func(har
 	type startedTool struct {
 		id      string
 		command string
+		started time.Time
 	}
 	pendingTools := make(map[string]pendingTool)
 	startedTools := make(map[string]bool)
@@ -1365,7 +1366,7 @@ func (h *Harness) runRound(ctx context.Context, turn harness.Turn, emit func(har
 			if h.opts.HoldBackgroundTasks && commandTool {
 				var raw struct{ CommandLine string }
 				_ = json.Unmarshal(u.RawInput, &raw)
-				toolStartOrder = append(toolStartOrder, startedTool{id: u.ToolCallID, command: raw.CommandLine})
+				toolStartOrder = append(toolStartOrder, startedTool{id: u.ToolCallID, command: raw.CommandLine, started: time.Now()})
 			}
 			if readPath != "" {
 				pendingOrder = append(pendingOrder, u.ToolCallID)
@@ -1853,12 +1854,24 @@ func (h *Harness) runRound(ctx context.Context, turn harness.Turn, emit func(har
 		if path != transcriptPath {
 			offset = 0
 		}
-		h.backgroundTaskTranscriptStarts(p, path, offset, func(description string) string {
+		h.backgroundTaskTranscriptStarts(p, path, offset, func(description string, created time.Time) string {
 			if description != "" {
 				for index := len(toolStartOrder) - 1; index >= 0; index-- {
 					tool := toolStartOrder[index]
 					if tool.id != "" && tool.command == description {
 						return tool.id
+					}
+				}
+			}
+			if fallback != "" && !created.IsZero() {
+				for index := len(toolStartOrder) - 1; index >= 0; index-- {
+					tool := toolStartOrder[index]
+					if tool.id == fallback {
+						// 更早的后台步骤（如 schedule 定时器）不能回退绑到之后才开始的命令。
+						if !tool.started.IsZero() && created.Before(tool.started.Truncate(time.Second)) {
+							return ""
+						}
+						break
 					}
 				}
 			}

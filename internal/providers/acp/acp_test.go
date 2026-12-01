@@ -1075,6 +1075,10 @@ func runFakeACPFeatures(mode string) {
 					descriptionMatch := mode == "feature_hold_task_description"
 					editEcho := mode == "feature_hold_edit_echo"
 					promptTranscript := mode == "feature_hold_prompt_transcript"
+					fallbackEarlier := mode == "feature_hold_fallback_earlier"
+					fallbackCurrent := mode == "feature_hold_fallback_current"
+					fallbackNoTimestamp := mode == "feature_hold_fallback_no_timestamp"
+					fallbackHold := fallbackCurrent || fallbackNoTimestamp
 					records := descriptionMatch || mode == "feature_hold_agy_records" || mode == "feature_hold_spontaneous" || mode == "feature_hold_late_spontaneous" || mode == "feature_hold_final_step"
 					recordsDir := fakeACPHoldRecords("antigravity-cli")
 					if editEcho {
@@ -1083,7 +1087,22 @@ func runFakeACPFeatures(mode string) {
 						echo := fmt.Sprintf("package acp\n\n// Tool is running as a background task with task id: %s/task-1\n", fakeHoldSession)
 						notify(map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "edit-echo", "status": "completed", "content": []any{map[string]any{"type": "content", "content": map[string]any{"type": "text", "text": echo}}}})
 					}
-					if promptTranscript {
+					if fallbackEarlier {
+						appendFakeACPHoldTaskAt(recordsDir, 1, "Timer: 3m, Prompt: x", time.Now().UTC().Add(-time.Minute).Format(time.RFC3339))
+						notify(map[string]any{"sessionUpdate": "tool_call", "toolCallId": "sync-cmd", "name": "run_command", "rawInput": map[string]any{"CommandLine": "echo hi"}})
+						notify(map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "sync-cmd", "status": "in_progress"})
+						time.Sleep(80 * time.Millisecond)
+						notify(map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "sync-cmd", "status": "completed"})
+					} else if fallbackHold {
+						toolID := "fallback-cmd"
+						notify(map[string]any{"sessionUpdate": "tool_call", "toolCallId": toolID, "name": "run_command", "rawInput": map[string]any{"CommandLine": "sleep 30"}})
+						notify(map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": toolID, "status": "in_progress"})
+						createdAt := ""
+						if fallbackCurrent {
+							createdAt = time.Now().UTC().Add(time.Second).Format(time.RFC3339)
+						}
+						appendFakeACPHoldTaskAt(recordsDir, 1, "rewritten command", createdAt)
+					} else if promptTranscript {
 						toolID := "prompt-bg-tool"
 						notify(map[string]any{"sessionUpdate": "tool_call", "toolCallId": toolID, "name": "run_command", "rawInput": map[string]any{"CommandLine": "sleep 30"}})
 						notify(map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": toolID, "status": "in_progress"})
@@ -1112,7 +1131,7 @@ func runFakeACPFeatures(mode string) {
 					if inRound {
 						tasks = 1
 					}
-					if records || editEcho || promptTranscript {
+					if records || editEcho || promptTranscript || fallbackEarlier || fallbackHold {
 						tasks = 0
 					}
 					for i := 1; i <= tasks; i++ {
@@ -1144,7 +1163,7 @@ func runFakeACPFeatures(mode string) {
 							panic(err)
 						}
 					}
-					if promptTranscript || mode == "feature_hold_inround_before_prompt" {
+					if promptTranscript || fallbackHold || mode == "feature_hold_inround_before_prompt" {
 						release := os.Getenv("MCODE_TEST_ACP_COMPLETE") + ".release"
 						deadline := time.Now().Add(10 * time.Second)
 						for time.Now().Before(deadline) {
@@ -2914,11 +2933,19 @@ func fakeACPHoldRecords(dir string) string {
 }
 
 func appendFakeACPHoldTask(dir string, task int, command string) {
+	appendFakeACPHoldTaskAt(dir, task, command, "")
+}
+
+func appendFakeACPHoldTaskAt(dir string, task int, command, createdAt string) {
 	content := fmt.Sprintf("Tool is running as a background task with task id: %s/task-%d", fakeHoldSession, task)
 	if command != "" {
 		content += "\nTask Description: " + command + "\nTask logs are available at: file:///task.log"
 	}
-	appendFakeACPHoldTranscript(dir, map[string]any{"step_index": task, "status": "RUNNING", "content": content})
+	step := map[string]any{"step_index": task, "status": "RUNNING", "content": content}
+	if createdAt != "" {
+		step["created_at"] = createdAt
+	}
+	appendFakeACPHoldTranscript(dir, step)
 }
 
 func appendFakeACPHoldTranscript(dir string, step map[string]any) {
@@ -3564,6 +3591,106 @@ func TestACPAgyPromptTranscriptBackgroundStart(t *testing.T) {
 	}
 	if !f.h.HasResidentProcess(f.turn.ThreadID) {
 		t.Fatal("有运行中的后台任务却未保留进程")
+	}
+}
+
+func TestACPAgyTranscriptFallbackSkipsEarlierTask(t *testing.T) {
+	t.Run("skips_earlier_task", func(t *testing.T) {
+		f := newACPHoldFixture(t, "feature_hold_fallback_earlier")
+		f.h.opts.AttachIdleTimeout = 20 * time.Millisecond
+		f.h.opts.BackgroundPollInterval = 10 * time.Millisecond
+		ended := make(map[string]bool)
+		var done bool
+		for _, event := range f.run(t, f.turn) {
+			switch event.Type {
+			case harness.EventBackgroundTaskStart:
+				t.Fatalf("更早的后台步骤不应回退绑定到后续命令: %+v", event)
+			case harness.EventToolEnd:
+				ended[event.ToolID] = true
+			case harness.EventDone:
+				done = event.StopReason == "end_turn"
+			}
+		}
+		if !ended["sync-cmd"] || !done {
+			t.Fatalf("命令未正常结束: ended=%v, done=%v", ended, done)
+		}
+		if f.h.HasResidentProcess(f.turn.ThreadID) {
+			t.Fatal("未绑定后台任务不应保留常驻进程")
+		}
+	})
+
+	for _, tc := range []struct {
+		name string
+		mode string
+	}{
+		{name: "created_at_not_earlier", mode: "feature_hold_fallback_current"},
+		{name: "missing_created_at", mode: "feature_hold_fallback_no_timestamp"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newACPHoldFixture(t, tc.mode)
+			f.h.opts.AttachIdleTimeout = 40 * time.Millisecond
+			f.h.opts.BackgroundPollInterval = 20 * time.Millisecond
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+
+			var mu sync.Mutex
+			var events []harness.Event
+			started := make(chan harness.Event, 4)
+			result := make(chan error, 1)
+			go func() {
+				result <- f.h.Run(ctx, f.turn, func(event harness.Event) {
+					mu.Lock()
+					events = append(events, event)
+					mu.Unlock()
+					if event.Type == harness.EventBackgroundTaskStart {
+						started <- event
+					}
+				})
+			}()
+
+			select {
+			case event := <-started:
+				if event.ToolID != "fallback-cmd" || event.TaskID != fakeHoldSession+"/task-1" {
+					t.Fatalf("background start = %+v", event)
+				}
+			case err := <-result:
+				t.Fatalf("session/prompt 在回退绑定到达前返回: %v", err)
+			case <-ctx.Done():
+				t.Fatal("等待回退绑定超时")
+			}
+
+			if err := os.WriteFile(f.control+".release", nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+
+			select {
+			case err := <-result:
+				if err != nil {
+					t.Fatal(err)
+				}
+			case <-ctx.Done():
+				t.Fatal("等待 session/prompt 结束超时")
+			}
+
+			mu.Lock()
+			defer mu.Unlock()
+			var startCount int
+			var done bool
+			for _, event := range events {
+				switch event.Type {
+				case harness.EventBackgroundTaskStart:
+					startCount++
+				case harness.EventDone:
+					done = event.StopReason == "end_turn"
+				}
+			}
+			if startCount != 1 || !done {
+				t.Fatalf("startCount = %d, done = %v, events = %+v", startCount, done, events)
+			}
+			if !f.h.HasResidentProcess(f.turn.ThreadID) {
+				t.Fatal("有运行中的后台任务却未保留进程")
+			}
+		})
 	}
 }
 

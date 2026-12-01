@@ -472,6 +472,7 @@ type agyTranscriptStep struct {
 	Content   string            `json:"content"`
 	Type      string            `json:"type"`
 	Status    string            `json:"status"`
+	CreatedAt string            `json:"created_at"`
 	ToolCalls []json.RawMessage `json:"tool_calls"`
 }
 
@@ -504,7 +505,7 @@ func readAgyTranscript(path string, offset int64, visit func(agyTranscriptStep))
 	}
 }
 
-func (h *Harness) backgroundTaskTranscriptStarts(p *acpProcess, path string, offset int64, resolveTool func(string) string, emit func(harness.Event)) {
+func (h *Harness) backgroundTaskTranscriptStarts(p *acpProcess, path string, offset int64, resolveTool func(description string, created time.Time) string, emit func(harness.Event)) {
 	readAgyTranscript(path, offset, func(step agyTranscriptStep) {
 		if !backgroundTaskPattern.MatchString(step.Content) {
 			return
@@ -516,7 +517,8 @@ func (h *Harness) backgroundTaskTranscriptStarts(p *acpProcess, path string, off
 				break
 			}
 		}
-		if toolID := resolveTool(description); toolID != "" {
+		created, _ := time.Parse(time.RFC3339Nano, step.CreatedAt)
+		if toolID := resolveTool(description, created); toolID != "" {
 			h.backgroundTaskStarts(p, toolID, []string{step.Content}, emit)
 		}
 	})
