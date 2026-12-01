@@ -212,6 +212,7 @@ func TestRemoteServiceKanbanWired(t *testing.T) {
 		t.Fatal("expected non-nil dispatcher while running")
 	}
 
+	_ = conn.Close(websocket.StatusNormalClosure, "")
 	if err := rs.Stop(context.Background()); err != nil {
 		t.Fatalf("Stop failed: %v", err)
 	}

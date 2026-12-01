@@ -480,3 +480,189 @@ func TestSharedBeeReactivate(t *testing.T) {
 		t.Fatalf("第二次汇报应包含最新输出，实际:\n%s", reports[1])
 	}
 }
+
+// TestWatchdogStoppedBeeNotReactivated 验证被看门狗自动停止且已汇报的 bee，
+// 即使底层会话仍报告 Running=true，也不会被续跑探测重新激活或重复汇报。
+func TestWatchdogStoppedBeeNotReactivated(t *testing.T) {
+	t.Parallel()
+	runner, dir := initTestRepo(t)
+	ctx := context.Background()
+	clock := newTestClock()
+	driver := newFakeDriver()
+
+	var reportMu sync.Mutex
+	var reports []string
+	mgr := NewManager(Options{
+		Git:         runner,
+		Driver:      driver,
+		WorktreeDir: t.TempDir(),
+		Now:         clock.Now,
+		StopSession: func(ctx context.Context, threadID string) error { return nil },
+		OnReport: func(leadThreadID, message string) error {
+			reportMu.Lock()
+			reports = append(reports, message)
+			reportMu.Unlock()
+			return nil
+		},
+	})
+
+	const leadID = "lead-watchdog-no-reactivate"
+	bees, err := mgr.Dispatch(ctx, DispatchRequest{
+		LeadThreadID: leadID,
+		ProjectID:    "proj-1",
+		LeadWorkDir:  dir,
+		Bees:         []BeeSpec{{Name: "Pine", Task: "task", Prompt: "prompt"}},
+	})
+	if err != nil {
+		t.Fatalf("Dispatch 失败: %v", err)
+	}
+	beeThreadID := bees[0].ThreadID
+	if bees[0].WorktreePath == "" {
+		t.Fatalf("期望 bee 拥有 WorktreePath")
+	}
+
+	// 首次 Tick 建立进度快照，随后推进超过无改动看门狗阈值触发自动停止并完成首次汇报。
+	mgr.Tick(ctx)
+	clock.Advance(16 * time.Minute)
+	mgr.Tick(ctx)
+
+	got := beeByThread(t, mgr, leadID, beeThreadID)
+	if got.Status != StatusFailed || !got.AutoStopped || !got.Reported {
+		t.Fatalf("看门狗停止后应为 failed、AutoStopped=true 且 Reported=true，实际: %+v", got)
+	}
+	reportMu.Lock()
+	if len(reports) != 1 {
+		reportMu.Unlock()
+		t.Fatalf("首次自动停止应汇报 1 次，实际 %d 次", len(reports))
+	}
+	reportMu.Unlock()
+
+	// 驱动仍持续返回 Running=true；推进超过两倍续跑探测间隔并多次 Tick。
+	for i := 0; i < 3; i++ {
+		clock.Advance(reactivateProbeInterval)
+		mgr.Tick(ctx)
+	}
+
+	got = beeByThread(t, mgr, leadID, beeThreadID)
+	if got.Status != StatusFailed {
+		t.Fatalf("看门狗停止的 bee 不应被续跑探测重新激活，实际状态: %s", got.Status)
+	}
+	if !got.Reported || !got.AutoStopped {
+		t.Fatalf("Reported 与 AutoStopped 应保持为 true，实际: %+v", got)
+	}
+	reportMu.Lock()
+	reportCount := len(reports)
+	reportMu.Unlock()
+	if reportCount != 1 {
+		t.Fatalf("OnReport 不应被再次调用，期望 1 次，实际 %d 次", reportCount)
+	}
+}
+
+// TestReactivatedBeeRestartsRunClock 验证非自动停止的已完成已汇报 bee 被重新激活时，
+// StartedAt 会重置为激活时刻，后续 Tick 不会立即命中 runTimeout 分支。
+func TestReactivatedBeeRestartsRunClock(t *testing.T) {
+	t.Parallel()
+	runner, dir := initTestRepo(t)
+	ctx := context.Background()
+	clock := newTestClock()
+	driver := newFakeDriver()
+
+	mgr := NewManager(Options{
+		Git:         runner,
+		Driver:      driver,
+		WorktreeDir: t.TempDir(),
+		Now:         clock.Now,
+		StopSession: func(ctx context.Context, threadID string) error { return nil },
+		OnReport:    func(leadThreadID, message string) error { return nil },
+	})
+
+	const leadID = "lead-reactivate-clock"
+	bees, err := mgr.Dispatch(ctx, DispatchRequest{
+		LeadThreadID: leadID,
+		ProjectID:    "proj-1",
+		LeadWorkDir:  dir,
+		Bees:         []BeeSpec{{Name: "Oak", Task: "task", Prompt: "prompt"}},
+	})
+	if err != nil {
+		t.Fatalf("Dispatch 失败: %v", err)
+	}
+	beeThreadID := bees[0].ThreadID
+
+	driver.setSessionState(beeThreadID, kanban.SessionState{
+		Running:           false,
+		LastAssistantText: "第一轮完成",
+	})
+	mgr.Tick(ctx)
+
+	got := beeByThread(t, mgr, leadID, beeThreadID)
+	if got.Status != StatusCompleted || !got.Reported || got.AutoStopped {
+		t.Fatalf("第一轮应已完成、已汇报且 AutoStopped=false，实际: %+v", got)
+	}
+
+	mgr.mu.Lock()
+	mgr.leads[leadID].bees[0].StartedAt = clock.Now().Add(-2 * time.Hour)
+	mgr.mu.Unlock()
+
+	driver.setSessionState(beeThreadID, kanban.SessionState{
+		Running:           true,
+		LastAssistantText: "第一轮完成",
+	})
+	clock.Advance(reactivateProbeInterval)
+	mgr.Tick(ctx)
+	if mid := beeByThread(t, mgr, leadID, beeThreadID); mid.Status != StatusCompleted {
+		t.Fatalf("首次探测不应立即激活，实际状态: %s", mid.Status)
+	}
+
+	clock.Advance(reactivateProbeInterval)
+	activatedAt := clock.Now()
+	mgr.Tick(ctx)
+
+	got = beeByThread(t, mgr, leadID, beeThreadID)
+	if got.Status != StatusRunning {
+		t.Fatalf("二次探测后应回到 StatusRunning，实际: %s", got.Status)
+	}
+	if !got.StartedAt.Equal(activatedAt) {
+		t.Fatalf("重新激活后 StartedAt 应等于 %v，实际 %v", activatedAt, got.StartedAt)
+	}
+
+	clock.Advance(10 * time.Second)
+	mgr.Tick(ctx)
+	got = beeByThread(t, mgr, leadID, beeThreadID)
+	if got.Status != StatusRunning {
+		t.Fatalf("重置计时后再次 Tick 不应命中 runTimeout 停止，实际状态: %s (%s)", got.Status, got.Summary)
+	}
+}
+
+// TestBeeCloneKeepsEmptySlicesNonNil 验证 Bee.clone 对 nil 与空切片都返回非 nil 的空切片，且重复 clone 仍保持非 nil。
+func TestBeeCloneKeepsEmptySlicesNonNil(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name  string
+		files []string
+	}{
+		{name: "nil", files: nil},
+		{name: "empty", files: []string{}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			orig := Bee{
+				ChangedFiles:  tc.files,
+				ConflictFiles: tc.files,
+			}
+			first := orig.clone()
+			if first.ChangedFiles == nil || len(first.ChangedFiles) != 0 {
+				t.Fatalf("首次 clone 后 ChangedFiles 应为非 nil 空切片，实际: %#v", first.ChangedFiles)
+			}
+			if first.ConflictFiles == nil || len(first.ConflictFiles) != 0 {
+				t.Fatalf("首次 clone 后 ConflictFiles 应为非 nil 空切片，实际: %#v", first.ConflictFiles)
+			}
+			second := first.clone()
+			if second.ChangedFiles == nil || len(second.ChangedFiles) != 0 {
+				t.Fatalf("再次 clone 后 ChangedFiles 仍应为非 nil 空切片，实际: %#v", second.ChangedFiles)
+			}
+			if second.ConflictFiles == nil || len(second.ConflictFiles) != 0 {
+				t.Fatalf("再次 clone 后 ConflictFiles 仍应为非 nil 空切片，实际: %#v", second.ConflictFiles)
+			}
+		})
+	}
+}

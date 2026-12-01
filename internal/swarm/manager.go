@@ -2936,6 +2936,7 @@ func (m *Manager) Tick(ctx context.Context) {
 			}
 			if stopMessage != "" {
 				bee.Status = StatusFailed
+				bee.AutoStopped = true
 				bee.FinishedAt = &now
 				bee.Summary = stopMessage
 				if err == nil && strings.TrimSpace(st.LastAssistantText) != "" {
@@ -3295,10 +3296,14 @@ func (m *Manager) Tick(ctx context.Context) {
 }
 
 // isReactivateCandidate 判断 bee 是否允许纳入续跑探测：
-// 已汇报的已结束 bee 与之前一致；未汇报时仅放开已完成且不在待审、待合、待验收、驳回或已丢弃状态的 bee，
+// 已汇报的已结束 bee 与之前一致，但由看门狗或运行时长上限自动停止的 bee 不参与探测；
+// 未汇报时仅放开已完成且不在待审、待合、待验收、驳回或已丢弃状态的 bee，
 // 避免误激活失败、停止、中断或仍在审查/验收流程里的 bee。
 func isReactivateCandidate(h Bee) bool {
 	if h.Status == StatusRunning || h.PendingMerge {
+		return false
+	}
+	if h.AutoStopped {
 		return false
 	}
 	if h.WorktreePath == "" && !h.SharedWorkspace && !h.SharedNoGit {
@@ -3605,6 +3610,9 @@ func (m *Manager) resetBeeForNewRoundLocked(bee *Bee, now time.Time) {
 	bee.MergeDiscarded = false
 	bee.MergeWaitSince = nil
 	bee.ThinkingMinutes = 0
+	bee.StartedAt = now
+	bee.WaitedFor = 0
+	bee.AutoStopped = false
 	bee.FinishedAt = nil
 	bee.LastProgressAt = now
 	delete(m.beeProgress, bee.ThreadID)

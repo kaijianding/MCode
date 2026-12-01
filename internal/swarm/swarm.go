@@ -151,6 +151,8 @@ type Bee struct {
 	ProjectID     string `json:"projectId"`
 	TargetWorkDir string `json:"targetWorkDir"`
 	Reported      bool   `json:"reported"`
+	// AutoStopped 表示由看门狗或运行时长上限自动停止，这类 bee 不参与续跑探测。
+	AutoStopped bool `json:"auto_stopped"`
 	// 合并前审查的进度与产物：ReviewState 为空表示未进入审查，其余字段记录审查会话与补丁。
 	ReviewState     ReviewState `json:"reviewState,omitempty"`
 	ReviewReason    string      `json:"reviewReason,omitempty"`
@@ -539,15 +541,7 @@ func (h Bee) clone() Bee {
 		}
 		cp.Credibility = &c
 	}
-	if h.ConflictFiles != nil {
-		cp.ConflictFiles = append([]string(nil), h.ConflictFiles...)
-	} else {
-		cp.ConflictFiles = []string{}
-	}
-	if h.ChangedFiles != nil {
-		cp.ChangedFiles = append([]string(nil), h.ChangedFiles...)
-	} else {
-		cp.ChangedFiles = []string{}
-	}
+	cp.ConflictFiles = append([]string{}, h.ConflictFiles...)
+	cp.ChangedFiles = append([]string{}, h.ChangedFiles...)
 	return cp
 }
