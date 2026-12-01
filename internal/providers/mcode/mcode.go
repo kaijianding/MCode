@@ -10,6 +10,7 @@ import (
 	"runtime/debug"
 	"strings"
 	"sync"
+	"time"
 
 	"mcode/internal/agent"
 	"mcode/internal/agent/gate"
@@ -19,6 +20,7 @@ import (
 	"mcode/internal/agent/shell"
 	"mcode/internal/agent/tools"
 	"mcode/internal/harness"
+	"mcode/internal/snapshot"
 )
 
 // Options 配置内置 agent harness。
@@ -55,6 +57,8 @@ type Options struct {
 	// CostUSD 返回本轮费用（美元），参数是模型引用与本轮用量；
 	// 返回假表示不填费用。可以为 nil。
 	CostUSD func(model string, usage harness.Usage) (float64, bool)
+	// SnapshotDir 是写前写后内容快照的目录；为空时不做快照。
+	SnapshotDir string
 }
 
 // Harness 驱动内置 coding agent。
@@ -276,9 +280,35 @@ func (h *Harness) Run(ctx context.Context, turn harness.Turn, emit func(harness.
 		emitEvent(emit, event)
 	}
 	defer func() { h.unregisterRun(sessionID) }()
+	// 快照写失败只记日志，不影响写文件本身。
+	env := tools.Env{WorkDir: turn.WorkDir, AdditionalDirs: turn.AdditionalDirs, ReadOnlyDirs: turn.ReadOnlyDirs, Sandbox: bashSandbox(turn), Mode: turn.Mode, ExtraEnv: extraEnv}
+	if snaps := snapshot.New(h.opts.SnapshotDir); snaps != nil {
+		env.Snapshot = func(data []byte) (string, bool) {
+			hash, tooLarge, err := snaps.Put(data)
+			if err != nil {
+				log.Printf("mcode: 保存文件快照失败：%v", err)
+				return "", false
+			}
+			return hash, tooLarge
+		}
+		inner := runEmit
+		runEmit = func(event harness.Event) {
+			if event.Type == harness.EventFileChange && turn.ThreadID != "" &&
+				(event.BeforeHash != "" || event.AfterHash != "" || event.Created || event.TooLarge) {
+				if err := snaps.Append(turn.ThreadID, snapshot.Record{
+					TurnID: turn.ID, ToolCallID: event.ToolID, Path: event.Path,
+					Before: event.BeforeHash, After: event.AfterHash, Created: event.Created, TooLarge: event.TooLarge,
+					Time: time.Now().UnixMilli(),
+				}); err != nil {
+					log.Printf("mcode: 记录文件快照索引失败：%v", err)
+				}
+			}
+			inner(event)
+		}
+	}
 	agentOpts := agent.Options{
 		Client: client, Model: modelID, Effort: turn.Effort, System: system, Tools: toolset,
-		Env:  tools.Env{WorkDir: turn.WorkDir, AdditionalDirs: turn.AdditionalDirs, ReadOnlyDirs: turn.ReadOnlyDirs, Sandbox: bashSandbox(turn), Mode: turn.Mode, ExtraEnv: extraEnv},
+		Env:  env,
 		Mode: turn.Mode, Plan: turn.InteractionMode == "plan", HardLocked: turn.HardLocked, HardLockOverride: turn.HardLockOverride, Approver: turn.Approver, Gate: h.gateFor(turn.ThreadID),
 		Store: store, SessionID: turn.SessionID, MaxRounds: h.opts.MaxRounds, ContextWindow: contextWindow,
 		BlockCompaction: h.opts.BlockCompaction != nil && h.opts.BlockCompaction(),

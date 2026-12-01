@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"reflect"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -98,8 +99,12 @@ func TestRunCancelIsolatesBackgroundThreads(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("后台工具调用超时")
 	}
+	const prefix = "Started background job "
+	if !strings.HasPrefix(output, prefix) {
+		t.Fatalf("无法读取后台任务 ID：%q", output)
+	}
 	var id string
-	if _, err := fmt.Sscanf(output, "Started background job %s", &id); err != nil {
+	if _, err := fmt.Sscanf(strings.TrimPrefix(output, prefix), "%s", &id); err != nil {
 		t.Fatalf("无法读取后台任务 ID：%q：%v", output, err)
 	}
 	select {

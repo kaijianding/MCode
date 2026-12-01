@@ -16,6 +16,7 @@ import (
 	"mcode/internal/agent/sandbox"
 	"mcode/internal/agent/tools"
 	"mcode/internal/harness"
+	"mcode/internal/snapshot"
 )
 
 type fakeClient struct {
@@ -608,5 +609,51 @@ func TestRunRecoversToolPanic(t *testing.T) {
 	}
 	if err := h.Run(context.Background(), harness.Turn{Prompt: "again", Mode: harness.ModeFullAccess}, nil); err != nil {
 		t.Fatalf("panic 之后重新 Run() error = %v", err)
+	}
+}
+
+func TestSnapshotIndexRecordedForTurn(t *testing.T) {
+	work, snaps := t.TempDir(), t.TempDir()
+	path := filepath.Join(work, "a.txt")
+	if err := os.WriteFile(path, []byte("old\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	client := &fakeClient{responses: []*llm.Response{
+		toolCall("write", "call-1", `{"path":"a.txt","content":"new\n"}`), answer(),
+	}}
+	h := harnessFor(client, Options{SnapshotDir: snaps})
+	turn := harness.Turn{ID: "turn-1", ThreadID: "thread-1", WorkDir: work, Mode: harness.ModeFullAccess}
+	if err := h.Run(context.Background(), turn, nil); err != nil {
+		t.Fatal(err)
+	}
+	records, err := snapshot.New(snaps).Records("thread-1")
+	if err != nil || len(records) != 1 {
+		t.Fatalf("Records() = %+v, %v", records, err)
+	}
+	r := records[0]
+	// 工具会解析符号链接（macOS 的 /var -> /private/var），按真实路径比较。
+	wantPath, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.TurnID != "turn-1" || r.ToolCallID != "call-1" || r.Path != wantPath || r.Created || r.TooLarge || r.Before == "" || r.After == "" {
+		t.Fatalf("record = %+v", r)
+	}
+	for hash, want := range map[string]string{r.Before: "old\n", r.After: "new\n"} {
+		if _, err := os.Stat(filepath.Join(snaps, "blobs", hash)); err != nil {
+			t.Fatalf("blob %s: %v", hash, err)
+		}
+		if got, err := snapshot.New(snaps).Get(hash); err != nil || string(got) != want {
+			t.Fatalf("Get(%s) = %q, %v, want %q", hash, got, err, want)
+		}
+	}
+
+	// 没有 ThreadID 时不写索引。
+	client.responses = []*llm.Response{toolCall("write", "call-2", `{"path":"b.txt","content":"x"}`), answer()}
+	if err := h.Run(context.Background(), harness.Turn{ID: "turn-2", WorkDir: work, Mode: harness.ModeFullAccess}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if entries, _ := os.ReadDir(filepath.Join(snaps, "threads")); len(entries) != 1 {
+		t.Fatalf("threads 目录有 %d 项，want 1", len(entries))
 	}
 }

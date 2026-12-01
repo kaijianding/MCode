@@ -235,14 +235,15 @@ func applyPatch(ctx context.Context, env Env, raw json.RawMessage) (Result, erro
 	changes := make([]FileChange, 0, len(results))
 	for i, r := range results {
 		p := targets[i].path
+		c := FileChange{Path: p, Patch: unifiedDiff(p, r.Original, r.Updated)}
 		if r.MoveTo != "" {
-			changes = append(changes, FileChange{
+			c = FileChange{
 				Path:  targets[i].move,
 				Patch: unifiedDiff(p, r.Original, "") + unifiedDiff(targets[i].move, "", r.Updated),
-			})
-			continue
+			}
 		}
-		changes = append(changes, FileChange{Path: p, Patch: unifiedDiff(p, r.Original, r.Updated)})
+		env.fillSnapshot(&c, r.Original, r.Updated, r.Added, r.Deleted)
+		changes = append(changes, c)
 	}
 	return Result{Text: text.String(), Changes: changes}, nil
 }

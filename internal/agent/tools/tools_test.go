@@ -141,3 +141,80 @@ func TestFindGitIgnore(t *testing.T) {
 		t.Fatal(r.Text)
 	}
 }
+
+func TestSnapshotWriteEditPatch(t *testing.T) {
+	root := t.TempDir()
+	blobs := map[string]string{}
+	snap := func(data []byte) (string, bool) {
+		h := "h" + string(rune('0'+len(blobs)))
+		blobs[h] = string(data)
+		return h, false
+	}
+	env := Env{WorkDir: root, Snapshot: snap}
+	check := func(label string, c *FileChange, before, after string, created bool) {
+		t.Helper()
+		if c == nil {
+			t.Fatalf("%s: 没有 Change", label)
+		}
+		if c.Created != created || c.TooLarge {
+			t.Fatalf("%s: Created=%v TooLarge=%v", label, c.Created, c.TooLarge)
+		}
+		if created && c.Before != "" || !created && blobs[c.Before] != before {
+			t.Fatalf("%s: Before=%q(%q), want %q", label, c.Before, blobs[c.Before], before)
+		}
+		if blobs[c.After] != after {
+			t.Fatalf("%s: After=%q(%q), want %q", label, c.After, blobs[c.After], after)
+		}
+	}
+	file := filepath.Join(root, "a.txt")
+	// CodingTools 不含 apply_patch，直接用 ApplyPatchTool。
+	applyPatch := func(env Env, input string) Result {
+		t.Helper()
+		args, _ := json.Marshal(map[string]string{"input": input})
+		r, e := ApplyPatchTool().Run(context.Background(), env, args)
+		if e != nil {
+			t.Fatal(e)
+		}
+		return r
+	}
+
+	r := runTool(t, env, "write", map[string]any{"path": "a.txt", "content": "one\n"})
+	check("write 新建", r.Change, "", "one\n", true)
+
+	r = runTool(t, env, "write", map[string]any{"path": "a.txt", "content": "two\n"})
+	check("write 覆盖", r.Change, "one\n", "two\n", false)
+
+	r = runTool(t, env, "edit", map[string]any{"path": "a.txt", "edits": []map[string]string{{"oldText": "two", "newText": "three"}}})
+	check("edit", r.Change, "two\n", "three\n", false)
+
+	r = applyPatch(env, "*** Begin Patch\n*** Update File: a.txt\n@@\n-three\n+four\n*** Add File: b.txt\n+new\n*** End Patch")
+	if r.IsError || len(r.Changes) != 2 {
+		t.Fatalf("apply_patch: %+v", r)
+	}
+	check("patch 更新", &r.Changes[0], "three\n", "four\n", false)
+	check("patch 新增", &r.Changes[1], "", "new\n", true)
+
+	r = applyPatch(env, "*** Begin Patch\n*** Delete File: b.txt\n*** End Patch")
+	if r.IsError || len(r.Changes) != 1 {
+		t.Fatalf("apply_patch delete: %+v", r)
+	}
+	if c := r.Changes[0]; c.Created || blobs[c.Before] != "new\n" || c.After != "" {
+		t.Fatalf("patch 删除: %+v", c)
+	}
+
+	// 超限：两个哈希都留空。
+	large := Env{WorkDir: root, Snapshot: func([]byte) (string, bool) { return "", true }}
+	r = runTool(t, large, "write", map[string]any{"path": "a.txt", "content": "x"})
+	if c := r.Change; c == nil || !c.TooLarge || c.Before != "" || c.After != "" {
+		t.Fatalf("超限: %+v", c)
+	}
+
+	// Snapshot 为 nil：不填任何快照字段，内容照常写入。
+	r = runTool(t, Env{WorkDir: root}, "write", map[string]any{"path": "c.txt", "content": "plain"})
+	if c := r.Change; c == nil || c.Before != "" || c.After != "" || c.Created || c.TooLarge {
+		t.Fatalf("nil Snapshot: %+v", c)
+	}
+	if data, _ := os.ReadFile(file); string(data) != "x" {
+		t.Fatalf("a.txt = %q", data)
+	}
+}

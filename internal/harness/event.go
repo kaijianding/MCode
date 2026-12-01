@@ -85,6 +85,13 @@ type Event struct {
 	ErrKind    string          `json:"err_kind,omitempty"` // EventError 的失败类别（见 ErrKind* 常量），判不准时留空
 	StopReason string          `json:"stop_reason,omitempty"`
 
+	// BeforeHash / AfterHash 是 EventFileChange 的写前、写后内容快照哈希（内置引擎的写文件工具填写，
+	// 其他 provider 留空）；Created 表示文件原先不存在，TooLarge 表示内容超限、未存快照。
+	BeforeHash string `json:"before_hash,omitempty"`
+	AfterHash  string `json:"after_hash,omitempty"`
+	Created    bool   `json:"created,omitempty"`
+	TooLarge   bool   `json:"too_large,omitempty"`
+
 	// TaskID / TaskStatus 只用于后台任务事件：TaskID 是 provider 分配的后台任务 id；
 	// TaskStatus 只在 EventBackgroundTaskEnd 上有意义，是 provider 原样上报的结束状态。
 	TaskID     string `json:"task_id,omitempty"`
@@ -111,6 +118,8 @@ const (
 	ErrKindContextExhausted = "context_exhausted"
 	// ErrKindMaxTurns 达到单轮最大轮数上限。
 	ErrKindMaxTurns = "max_turns"
+	// ErrKindToolLoop 同一个工具调用连续失败达到上限，已中止本轮。
+	ErrKindToolLoop = "tool_loop"
 	// ErrKindCancelled 本轮被用户或客户端中止（terminal_reason 为 aborted_*）。
 	ErrKindCancelled = "cancelled"
 	// ErrKindAPIError 其他接口/服务端失败，是判不出具体类别时的兜底。

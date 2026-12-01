@@ -23,19 +23,46 @@ type Env struct {
 	Mode         harness.PermissionMode
 	ExtraEnv     []string
 	OnOutput     func(chunk string)
+	// Snapshot 保存一份文件内容并返回内容哈希；超过大小上限时 tooLarge 为真且不存内容。
+	// 为 nil 时写文件工具不做快照。
+	Snapshot func(data []byte) (hash string, tooLarge bool)
 }
 
 // FileChange 描述文件修改及其差异。
 type FileChange struct {
 	Path  string
 	Patch string
+	// Before / After 是写前、写后内容的快照哈希；Env.Snapshot 为 nil、文件原先不存在（Created）
+	// 或写后文件被删除时对应一侧为空。TooLarge 表示内容超限，两个哈希都留空。
+	Before, After string
+	Created       bool
+	TooLarge      bool
+}
+
+// fillSnapshot 在 Env.Snapshot 非空时给 c 填写前写后快照；created 表示文件原先不存在，deleted 表示写后文件不存在。
+func (env Env) fillSnapshot(c *FileChange, before, after string, created, deleted bool) {
+	if env.Snapshot == nil {
+		return
+	}
+	c.Created = created
+	if !created {
+		c.Before, c.TooLarge = env.Snapshot([]byte(before))
+	}
+	if !deleted && !c.TooLarge {
+		c.After, c.TooLarge = env.Snapshot([]byte(after))
+	}
+	if c.TooLarge {
+		c.Before, c.After = "", ""
+	}
 }
 
 // Result 保存工具输出和可选的文件修改。
 type Result struct {
-	Text    string
-	IsError bool
-	Change  *FileChange
+	Text string
+	// ModelText 非空时代替 Text 发给模型（已脱敏、包框），Text 保持原文供界面显示。
+	ModelText string
+	IsError   bool
+	Change    *FileChange
 	// Changes 是一次修改多个文件时的逐文件变更；非空时取代 Change。
 	Changes []FileChange
 }
@@ -236,6 +263,7 @@ func writeFile(ctx context.Context, env Env, raw json.RawMessage) (Result, error
 	if e != nil && !os.IsNotExist(e) {
 		return failure(e)
 	}
+	created := e != nil
 	if e = os.MkdirAll(filepath.Dir(p), 0755); e != nil {
 		return failure(e)
 	}
@@ -249,7 +277,9 @@ func writeFile(ctx context.Context, env Env, raw json.RawMessage) (Result, error
 	if e = writeFileAtomic(p, []byte(*a.Content), mode); e != nil {
 		return failure(e)
 	}
-	return Result{Text: "File written.", Change: &FileChange{Path: p, Patch: unifiedDiff(p, string(old), *a.Content)}}, nil
+	change := &FileChange{Path: p, Patch: unifiedDiff(p, string(old), *a.Content)}
+	env.fillSnapshot(change, string(old), *a.Content, created, false)
+	return Result{Text: "File written.", Change: change}, nil
 }
 func listDir(ctx context.Context, env Env, raw json.RawMessage) (Result, error) {
 	var a struct {

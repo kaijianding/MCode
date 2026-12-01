@@ -92,7 +92,16 @@ func (b *MemoryBackend) ReviewGet(ctx context.Context, p wire.ThreadsReviewGetPa
 		result.Unavailable = reason
 		return result, nil
 	}
+	// 非 Git 目录没有 checkpoint，内置引擎的写前写后快照可以代替。
+	fromSnapshots := func() (wire.ThreadsReviewGetResult, bool) {
+		r, ok := b.snapshotTurnReview(p, state.workDir)
+		r.Running = ok && state.running && r.TurnID == state.runningTurnID
+		return r, ok
+	}
 	if state.git == nil {
+		if r, ok := fromSnapshots(); ok {
+			return r, nil
+		}
 		return unavailable("git is not available")
 	}
 	if state.workDir == "" {
@@ -101,6 +110,9 @@ func (b *MemoryBackend) ReviewGet(ctx context.Context, p wire.ThreadsReviewGetPa
 	root, err := state.git.RepoRoot(ctx, state.workDir)
 	if err != nil {
 		if errors.Is(err, git.ErrNotRepo) {
+			if r, ok := fromSnapshots(); ok {
+				return r, nil
+			}
 			return unavailable(git.ErrNotRepo.Error())
 		}
 		return unavailable("not a git repository: " + err.Error())

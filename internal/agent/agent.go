@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -18,6 +19,7 @@ import (
 	"mcode/internal/agent/session"
 	"mcode/internal/agent/tools"
 	"mcode/internal/harness"
+	"mcode/internal/redact"
 )
 
 var (
@@ -82,6 +84,7 @@ func Run(ctx context.Context, opts Options, prompt string, images []llm.Part) (r
 	// contextTokens/contextMeasured 记录最近一次用量对应的上下文大小和消息数量，之后的消息按字符估算。
 	var contextTokens, contextMeasured int
 	var pending []llm.ToolCall
+	failures := make(map[string]int)
 	var usage harness.Usage
 	var stopReason string
 	var emitMu sync.Mutex
@@ -454,6 +457,7 @@ func Run(ctx context.Context, opts Options, prompt string, images []llm.Part) (r
 			}
 			return nil
 		}
+		toolLoop := false
 		for i := 0; i < len(response.Message.ToolCalls); {
 			if ctx.Err() != nil {
 				return ctx.Err()
@@ -492,12 +496,15 @@ func Run(ctx context.Context, opts Options, prompt string, images []llm.Part) (r
 				if ctx.Err() != nil {
 					return ctx.Err()
 				}
-				if err := appendMessage(toolMessage(call.ID, result.Text, result.IsError)); err != nil {
+				if trackToolFailure(failures, call, &result) {
+					toolLoop = true
+				}
+				if err := appendMessage(toolMessage(call.ID, toolModelText(result), result.IsError)); err != nil {
 					return fail(err)
 				}
 				pending = pending[1:]
 				emit(harness.Event{Type: harness.EventToolEnd, ToolID: call.ID, ToolName: call.Name, Output: result.Text, IsError: result.IsError})
-				emitChanges(emit, result)
+				emitChanges(emit, call.ID, result)
 				i++
 				continue
 			}
@@ -527,14 +534,22 @@ func Run(ctx context.Context, opts Options, prompt string, images []llm.Part) (r
 			}
 			for index, item := range batch {
 				result := results[index]
-				if err := appendMessage(toolMessage(item.call.ID, result.Text, result.IsError)); err != nil {
+				if trackToolFailure(failures, item.call, &result) {
+					toolLoop = true
+				}
+				if err := appendMessage(toolMessage(item.call.ID, toolModelText(result), result.IsError)); err != nil {
 					return fail(err)
 				}
 				pending = pending[1:]
 				emit(harness.Event{Type: harness.EventToolEnd, ToolID: item.call.ID, ToolName: item.call.Name, Output: result.Text, IsError: result.IsError})
-				emitChanges(emit, result)
+				emitChanges(emit, item.call.ID, result)
 			}
 			i += len(batch)
+		}
+		if toolLoop {
+			err := errors.New("同一个工具调用连续失败 4 次，已停止")
+			emit(harness.Event{Type: harness.EventError, Err: err.Error(), ErrKind: harness.ErrKindToolLoop})
+			return err
 		}
 	}
 	err := fmt.Errorf("agent: maximum rounds reached (%d)", opts.MaxRounds)
@@ -543,16 +558,24 @@ func Run(ctx context.Context, opts Options, prompt string, images []llm.Part) (r
 }
 
 // emitChanges 为一组文件变更逐个发送 EventFileChange；没有逐文件变更时发送单条 Change。
-func emitChanges(emit func(harness.Event), result tools.Result) {
-	if len(result.Changes) > 0 {
-		for _, change := range result.Changes {
-			emit(harness.Event{Type: harness.EventFileChange, Path: change.Path, Patch: change.Patch})
-		}
-		return
+func emitChanges(emit func(harness.Event), toolID string, result tools.Result) {
+	changes := result.Changes
+	if len(changes) == 0 && result.Change != nil {
+		changes = []tools.FileChange{*result.Change}
 	}
-	if result.Change != nil {
-		emit(harness.Event{Type: harness.EventFileChange, Path: result.Change.Path, Patch: result.Change.Patch})
+	for _, c := range changes {
+		emit(harness.Event{
+			Type: harness.EventFileChange, ToolID: toolID, Path: c.Path, Patch: c.Patch,
+			BeforeHash: c.Before, AfterHash: c.After, Created: c.Created, TooLarge: c.TooLarge,
+		})
 	}
+}
+
+func toolModelText(result tools.Result) string {
+	if result.ModelText != "" {
+		return result.ModelText
+	}
+	return result.Text
 }
 
 func toolMessage(id, text string, isError bool) llm.Message {
@@ -571,7 +594,84 @@ func retryable(err error) bool {
 	return errors.As(err, &netErr)
 }
 
-const maxParallelTools = 8
+const (
+	maxParallelTools         = 8
+	toolFailureWarnThreshold = 2
+	toolFailureStopThreshold = 4
+)
+
+var untrustedFrameEscaper = strings.NewReplacer(
+	"</untrusted-data", `<\/untrusted-data`,
+	"<untrusted-data", `<\untrusted-data`,
+)
+
+// toolCallKey 生成「工具名 + 规范化参数」的计数键。
+func toolCallKey(call llm.ToolCall) string {
+	var buf bytes.Buffer
+	if err := json.Compact(&buf, call.Arguments); err == nil {
+		return call.Name + "\x00" + buf.String()
+	}
+	return call.Name + "\x00" + string(call.Arguments)
+}
+
+// trackToolFailure 更新连续失败计数；达到警告阈值时追加提示，达到熔断阈值时返回 true。
+func trackToolFailure(failures map[string]int, call llm.ToolCall, result *tools.Result) bool {
+	key := toolCallKey(call)
+	if !result.IsError {
+		delete(failures, key)
+		return false
+	}
+	failures[key]++
+	count := failures[key]
+	if count >= toolFailureWarnThreshold {
+		warning := fmt.Sprintf("\n\n[mcode] This exact call (same tool, same input) has now failed %d times this turn. Do not run it again unchanged: read the error, check your assumptions, and change approach.", count)
+		result.Text += warning
+		if result.ModelText != "" {
+			result.ModelText += warning
+		}
+	}
+	return count >= toolFailureStopThreshold
+}
+
+// shouldRedactToolResult 判断工具输出是否需要做凭证脱敏。
+// read、grep、find、ls 不脱敏：模型会拿读到的原文做 edit，脱敏会导致匹配失败。
+func shouldRedactToolResult(name string) bool {
+	switch name {
+	case "bash", "bash_output", "web_fetch", "mcode_mcp_call":
+		return true
+	default:
+		return strings.HasPrefix(name, "mcp__")
+	}
+}
+
+// shouldWrapToolResult 判断工具输出是否需要包入不可信内容隔离框。
+func shouldWrapToolResult(name string) bool {
+	switch name {
+	case "read", "grep", "find", "ls":
+		return true
+	default:
+		return shouldRedactToolResult(name)
+	}
+}
+
+// sanitizeToolResult 对外部工具执行结果按工具类别脱敏并用 <untrusted-data> 包框，结果写入 ModelText 而不改动 Text。
+func sanitizeToolResult(name string, result tools.Result) tools.Result {
+	redactOut := shouldRedactToolResult(name)
+	wrapOut := shouldWrapToolResult(name)
+	if !redactOut && !wrapOut {
+		return result
+	}
+	text := result.Text
+	if redactOut {
+		text = redact.Secrets(text)
+	}
+	if wrapOut {
+		escaped := untrustedFrameEscaper.Replace(text)
+		text = fmt.Sprintf("<untrusted-data source=%q>\n%s\n</untrusted-data>", name, escaped)
+	}
+	result.ModelText = text
+	return result
+}
 
 // toolRun 是一次已经解析好工具和门禁判定的调用。
 type toolRun struct {
@@ -637,9 +737,9 @@ func executeTool(ctx context.Context, opts Options, call llm.ToolCall, tool *too
 	}
 	result, err := tool.Run(ctx, opts.Env, call.Arguments)
 	if err != nil {
-		return tools.Result{Text: err.Error(), IsError: true}
+		result = tools.Result{Text: err.Error(), IsError: true}
 	}
-	return result
+	return sanitizeToolResult(call.Name, result)
 }
 
 func runTool(ctx context.Context, opts Options, call llm.ToolCall) tools.Result {

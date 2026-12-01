@@ -910,8 +910,8 @@ func renderTimelineReview(c *ui.Context, s *chatState, m Message) {
 }
 
 // toolInputFileDiff 用这次调用的入参（Edit 的 old/new、Write 的 content）合成单文件 diff，
-// 供拿不到文件版本（如不在 git 仓库）时显示；公共首尾行作上下文。
-// shortcut: 行号相对片段本身，Write 覆盖旧文件时只显示新增；要真实行号需在写入前保存文件快照。
+// 供拿不到文件版本时显示；公共首尾行作上下文。内置引擎在非 git 目录走写前写后快照，不经此回退。
+// shortcut: 该回退只用于外部 provider，行号相对片段本身，Write 覆盖旧文件时只显示新增。
 func toolInputFileDiff(m Message) []git.FileDiff {
 	paths := toolEditedPaths(m)
 	if len(paths) != 1 {

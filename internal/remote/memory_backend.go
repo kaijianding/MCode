@@ -1825,6 +1825,8 @@ type turnRevertTarget struct {
 	base   string
 	finish string
 	turns  []store.Turn
+	// snapshot 为真表示非 Git 目录，用文件快照还原：runner、base、finish 为空，root 是工作目录。
+	snapshot bool
 }
 
 // isLostSessionError 检查错误文本是否匹配会话失效特征（不区分大小写）。

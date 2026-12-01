@@ -36,6 +36,17 @@ var mcodeAgentRuntime = struct {
 	secrets config.SecretStore
 }{}
 
+var mcodePromptDates sync.Map
+
+// shortcut: 只存内存，重启后按重启当天重新记；需要跨重启稳定时改为读会话创建时间。
+func mcodePromptDate(threadID string, now time.Time) time.Time {
+	if threadID == "" {
+		return now
+	}
+	v, _ := mcodePromptDates.LoadOrStore(threadID, now)
+	return v.(time.Time)
+}
+
 // setMcodeAgentRuntime 更新 mcode 运行时的数据目录与凭据存储。
 func setMcodeAgentRuntime(dataDir string, secrets config.SecretStore) {
 	mcodeAgentRuntime.Lock()
@@ -282,14 +293,16 @@ func registerShellSecrets(cfg config.Config, secrets config.SecretStore) {
 // API Key 类来源与 mcode 本身共用同一个会话存储目录：会话 ID 由引擎随机生成，
 // 不同来源之间不会互相覆盖。
 func mcodeEngineOptions(kind harness.Kind, cfg config.Config, secrets config.SecretStore, dataDir string, mcpInjection providerMCP) providermcode.Options {
-	storeDir := ""
+	storeDir, snapshotDir := "", ""
 	if dataDir != "" {
 		storeDir = filepath.Join(dataDir, "mcode", "sessions")
+		snapshotDir = filepath.Join(dataDir, "snapshots")
 	}
 	setMcodeAgentRuntime(dataDir, secrets)
 	return providermcode.Options{
-		StoreDir:  storeDir,
-		MaxRounds: 0,
+		StoreDir:    storeDir,
+		SnapshotDir: snapshotDir,
+		MaxRounds:   0,
 		BlockCompaction: func() bool {
 			return mcodeCurrentConfig(cfg, secrets).Providers.Mcode.McodeBlockCompaction
 		},
@@ -298,7 +311,7 @@ func mcodeEngineOptions(kind harness.Kind, cfg config.Config, secrets config.Sec
 			return prompt.Build(prompt.Options{
 				WorkDir: turn.WorkDir, AdditionalDirs: turn.AdditionalDirs,
 				HomeDir: home, GlobalDir: filepath.Join(home, ".agents"),
-				ToolNames: toolNames, Skills: mcodeSkills(home, turn.WorkDir, dataDir), Now: time.Now(),
+				ToolNames: toolNames, Skills: mcodeSkills(home, turn.WorkDir, dataDir), Now: mcodePromptDate(turn.ThreadID, time.Now()),
 			})
 		},
 		ExtraTools: func(ctx context.Context, turn harness.Turn) []tools.Tool {

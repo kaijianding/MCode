@@ -61,9 +61,6 @@ func (b *MemoryBackend) resolveTurnRevert(ctx context.Context, threadID, turnID 
 	s := b.store
 	b.mu.Unlock()
 
-	if runner == nil {
-		return nil, errors.New("git 不可用，无法撤销")
-	}
 	if s == nil {
 		return nil, errors.New("store 不可用，无法撤销")
 	}
@@ -72,12 +69,18 @@ func (b *MemoryBackend) resolveTurnRevert(ctx context.Context, threadID, turnID 
 	if !ok || workDir == "" {
 		return nil, fmt.Errorf("thread %s work dir not found", threadID)
 	}
-	root, err := runner.RepoRoot(ctx, workDir)
-	if err != nil {
-		return nil, fmt.Errorf("resolve repo root for thread %s: %w", threadID, err)
-	}
-	if root == "" {
-		return nil, fmt.Errorf("thread %s work dir is not a git repository", threadID)
+	// 没有 git 执行器或工作目录不在仓库中时，走快照路径，此时 root 就是 workDir。
+	// shortcut: 只还原内置引擎写工具的改动，shell 与外部 provider 的修改不追踪；需要时再接入工作区扫描。
+	useSnapshot := runner == nil
+	root := workDir
+	if !useSnapshot {
+		var err error
+		root, err = runner.RepoRoot(ctx, workDir)
+		if errors.Is(err, git.ErrNotRepo) || (err == nil && root == "") {
+			useSnapshot, root = true, workDir
+		} else if err != nil {
+			return nil, fmt.Errorf("resolve repo root for thread %s: %w", threadID, err)
+		}
 	}
 
 	// 撤销会还原工作区文件：同一工作区还有别的会话在跑，或有子代理正在把改动合并进来时，
@@ -94,6 +97,14 @@ func (b *MemoryBackend) resolveTurnRevert(ctx context.Context, threadID, turnID 
 		if reason := busyCheck(threadID, root); reason != "" {
 			return nil, errors.New(reason)
 		}
+	}
+
+	if useSnapshot {
+		turns, err := s.ListTurns(ctx, threadID)
+		if err != nil {
+			return nil, fmt.Errorf("list turns for thread %s: %w", threadID, err)
+		}
+		return &turnRevertTarget{root: root, turns: turns, snapshot: true}, nil
 	}
 
 	target := &turnRevertTarget{runner: runner, root: root}
@@ -147,7 +158,40 @@ func (b *MemoryBackend) PreviewTurnRevert(ctx context.Context, threadID, turnID 
 	if err != nil {
 		return nil, err
 	}
+	if target.snapshot {
+		ids, _ := rollbackTurnIDs(target.turns, turnID)
+		preview, _, err := b.snapshotRevertPlan(threadID, target.root, idSet(ids))
+		return preview, err
+	}
 	return target.runner.PreviewRestore(ctx, target.root, target.base, target.finish)
+}
+
+// rollbackTurnIDs 返回目标轮及其之后的所有轮次 ID（turns 已按 TurnIndex 升序）与目标轮的 TurnIndex；找不到目标轮时索引为 -1。
+func rollbackTurnIDs(turns []store.Turn, turnID string) ([]string, int) {
+	targetIndex := -1
+	for _, t := range turns {
+		if t.ID == turnID {
+			targetIndex = t.TurnIndex
+			break
+		}
+	}
+	var ids []string
+	if targetIndex >= 0 {
+		for _, t := range turns {
+			if t.TurnIndex >= targetIndex {
+				ids = append(ids, t.ID)
+			}
+		}
+	}
+	return ids, targetIndex
+}
+
+func idSet(ids []string) map[string]bool {
+	set := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		set[id] = true
+	}
+	return set
 }
 
 // ExecuteTurnRevert 执行撤销指定轮次及其之后所有轮次的代码变更，并同步回滚历史。
@@ -159,27 +203,29 @@ func (b *MemoryBackend) ExecuteTurnRevert(ctx context.Context, threadID, turnID 
 		return nil, err
 	}
 
-	preview, err := target.runner.ExecuteRevert(ctx, target.root, target.base, target.finish)
-	if err != nil {
-		return nil, err
+	var preview *git.RestorePreview
+	if target.snapshot {
+		ids, _ := rollbackTurnIDs(target.turns, turnID)
+		var restores []snapshotRestore
+		preview, restores, err = b.snapshotRevertPlan(threadID, target.root, idSet(ids))
+		if err != nil {
+			return nil, err
+		}
+		if err := applySnapshotRestores(target.root, preview, restores); err != nil {
+			return preview, err
+		}
+	} else {
+		preview, err = target.runner.ExecuteRevert(ctx, target.root, target.base, target.finish)
+		if err != nil {
+			return nil, err
+		}
 	}
+	return b.rollbackTurnHistory(ctx, threadID, turnID, target.turns, preview)
+}
 
-	// 目标轮及其之后的所有轮次（ListTurns 已按 TurnIndex 升序）
-	var rollbackIDs []string
-	targetIndex := -1
-	for _, t := range target.turns {
-		if t.ID == turnID {
-			targetIndex = t.TurnIndex
-			break
-		}
-	}
-	if targetIndex >= 0 {
-		for _, t := range target.turns {
-			if t.TurnIndex >= targetIndex {
-				rollbackIDs = append(rollbackIDs, t.ID)
-			}
-		}
-	}
+// rollbackTurnHistory 在文件还原之后回滚历史：把目标轮及其之后的轮次标为撤回，删除这些轮次的消息与用量，并清空 provider 会话。
+func (b *MemoryBackend) rollbackTurnHistory(ctx context.Context, threadID, turnID string, turns []store.Turn, preview *git.RestorePreview) (*git.RestorePreview, error) {
+	rollbackIDs, targetIndex := rollbackTurnIDs(turns, turnID)
 
 	for _, id := range rollbackIDs {
 		if err := b.store.RecallTurn(ctx, threadID, id); err != nil {
