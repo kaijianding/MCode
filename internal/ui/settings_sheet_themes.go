@@ -191,7 +191,8 @@ func renderThemeTiles(c *ui.Context, st *SettingsState, page *themesSheetState) 
 		for _, id := range ids {
 			renderThemeListItem(c, st, page, id)
 		}
-		trigger := ui.ButtonBase(c.Key("theme-add-menu")).Label("添加主题").Radius(RadiusMD).Cursor(ui.CursorPointer).OnClick(func() { page.menuOpen = true })
+		// 两个菜单共用 trigger 作锚点，不能同时打开（mygo#2634）
+		trigger := ui.ButtonBase(c.Key("theme-add-menu")).Label("添加主题").Radius(RadiusMD).Cursor(ui.CursorPointer).OnClick(func() { page.menuOpen = true; page.piMenuOpen = false })
 		if trigger.Hovered() {
 			trigger.Background(ThemeHover(c))
 		}

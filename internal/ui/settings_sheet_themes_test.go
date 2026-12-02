@@ -152,6 +152,44 @@ func TestThemesSheet_BuiltinAndAdd(t *testing.T) {
 	}
 }
 
+func TestThemeAddMenuClosesPiMenu(t *testing.T) {
+	prev := piThemeDir
+	piThemeDir = func() string { return t.TempDir() }
+	prevBuiltin := piBuiltinThemePaths
+	piBuiltinThemePaths = func() []string { return nil }
+	t.Cleanup(func() {
+		piThemeDir = prev
+		piBuiltinThemePaths = prevBuiltin
+	})
+
+	st, tt := newThemesTester(t)
+	if err := tt.Click("添加主题"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("导入pi主题"); err != nil {
+		t.Fatal(err)
+	}
+	page := getThemesSheetState(st)
+	if !page.piMenuOpen {
+		t.Fatal("导入 pi 主题后 piMenuOpen 应为 true")
+	}
+	if err := tt.Click("添加主题"); err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		tt.Frame()
+	}
+	if _, ok := tt.Find("新增"); !ok {
+		t.Fatal("点击添加主题后未显示新增按钮")
+	}
+	if page.piMenuOpen {
+		t.Fatal("点击添加主题后 piMenuOpen 应已关闭")
+	}
+	if tt.HasText("没有主题") {
+		t.Fatal("点击添加主题后 pi 主题列表仍显示")
+	}
+}
+
 func TestThemesSheet_ExportImport(t *testing.T) {
 	st, tt := newThemesTester(t)
 	mutateTheme(st, func(a *config.AppearanceConfig) {
