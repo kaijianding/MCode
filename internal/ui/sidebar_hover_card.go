@@ -130,11 +130,19 @@ func renderSidebarHoverCard(c *ui.Context, s *chatState, row ui.Element, hovered
 	if s == nil || thVal.ID == "" {
 		return
 	}
+	ws := getWorktreeUIState(s)
+	ws.mu.Lock()
+	showMoveToProject := ws.moveToProjectOpen && ws.moveToProjectThreadID == thVal.ID
+	ws.mu.Unlock()
+	if showMoveToProject {
+		// shortcut: mygo#2634 同一锚点不能同时打开两个浮层，上游修复后删除这段判断
+		hovered = false
+	}
 	open, wait := sidebarHover.observe(c, c.Now(), thVal.ID, o.projectID, hovered)
-	if wait > 0 {
+	if wait > 0 && !showMoveToProject {
 		c.After(wait)
 	}
-	if !open {
+	if showMoveToProject || !open {
 		return
 	}
 

@@ -113,6 +113,66 @@ func TestSidebarHoverCardAppearsAfterDelay(t *testing.T) {
 	}
 }
 
+func TestSidebarHoverCardHiddenWhileMoveToProjectOpen(t *testing.T) {
+	resetSidebarHoverCardForTest()
+	testenv.TempHome(t)
+	fake := NewFakeClient()
+	fake.SetChatsProjectID("chats-builtin")
+	fake.SetProjectsAndThreads(
+		[]Project{
+			{ID: "chats-builtin", Name: "对话"},
+			{ID: "p1", Name: "普通项目"},
+			{ID: "p2", Name: "其他项目"},
+		},
+		map[string][]Thread{
+			"chats-builtin": {{
+				ID:        "c1",
+				ProjectID: "chats-builtin",
+				Title:     "对话会话",
+				Provider:  "claude",
+				Model:     "claude-3-7-sonnet",
+				UpdatedAt: time.Now().Add(-2 * time.Hour),
+			}},
+		},
+	)
+	state, view := buildRoot(fake)
+	t.Cleanup(state.close)
+	tt := ui.NewTester(view, 1000, 700)
+	waitFor(t, tt, func() bool { return tt.HasText("对话会话") })
+
+	if err := tt.RightClick("对话会话"); err != nil {
+		t.Fatalf("RightClick 对话会话失败: %v", err)
+	}
+	tt.Frame()
+	if err := tt.ChooseMenuItem("移到项目…"); err != nil {
+		t.Fatalf("ChooseMenuItem 移到项目… 失败: %v", err)
+	}
+	waitFor(t, tt, func() bool {
+		_, ok := tt.Find("移到项目")
+		return ok && tt.Focused("搜索项目")
+	})
+
+	hoverRow(t, tt, "对话会话")
+	tt.Advance(sidebarHoverCardWarmup + 50*time.Millisecond)
+	tt.Frame()
+	if tt.HasText("最近活动") || tt.HasText("Claude · claude-3-7-sonnet") {
+		t.Fatalf("hover card should not show while move-to-project popover is open, texts: %q", tt.Texts())
+	}
+
+	tt.Key(0, ui.KeyEscape)
+	waitFor(t, tt, func() bool {
+		_, ok := tt.Find("移到项目")
+		return !ok
+	})
+
+	hoverRow(t, tt, "对话会话")
+	tt.Advance(sidebarHoverCardWarmup + 50*time.Millisecond)
+	tt.Frame()
+	if !tt.HasText("最近活动") || !tt.HasText("Claude · claude-3-7-sonnet") {
+		t.Fatalf("expected hover card after closing move-to-project popover, texts: %q", tt.Texts())
+	}
+}
+
 func TestSidebarHoverCardAIDurationAndContext(t *testing.T) {
 	resetSidebarHoverCardForTest()
 	fake := NewFakeClient()
