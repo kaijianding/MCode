@@ -28,10 +28,11 @@ type journalEntry struct {
 }
 
 type threadState struct {
-	runID       string
-	sequence    int
-	subscribers map[Conn]struct{}
-	journal     []journalEntry
+	runID        string
+	sequence     int
+	subscribers  map[Conn]struct{}
+	journal      []journalEntry
+	journalBytes int
 
 	// 待发缓冲状态
 	hasPending    bool
@@ -314,6 +315,7 @@ func (h *StreamHub) beginRunLocked(threadID string) string {
 	st.runID = newUUID()
 	st.sequence = 0
 	st.journal = nil
+	st.journalBytes = 0
 	return st.runID
 }
 
@@ -422,11 +424,18 @@ func (h *StreamHub) Flush(threadID string) {
 			frameSize = maxThreadEventFrameBytes + 1
 		}
 		st.journal = append(st.journal, journalEntry{event: ev, frameSize: frameSize})
-		if len(st.journal) > maxThreadEventJournal {
-			excess := len(st.journal) - maxThreadEventJournal
-			copy(st.journal, st.journal[excess:])
-			clear(st.journal[maxThreadEventJournal:])
-			st.journal = st.journal[:maxThreadEventJournal]
+		st.journalBytes += frameSize
+		// SubscribeFrom 不会补发超过 maxThreadEventFrameBytes 的事件，更早的条目永远用不到。
+		drop := 0
+		for drop < len(st.journal) && (len(st.journal)-drop > maxThreadEventJournal || st.journalBytes > maxThreadEventFrameBytes) {
+			st.journalBytes -= st.journal[drop].frameSize
+			drop++
+		}
+		if drop > 0 {
+			remain := len(st.journal) - drop
+			copy(st.journal, st.journal[drop:])
+			clear(st.journal[remain:])
+			st.journal = st.journal[:remain]
 		}
 
 		// 清空待发缓冲

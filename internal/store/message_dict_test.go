@@ -298,3 +298,137 @@ func TestMessageDictReloadsFromDatabase(t *testing.T) {
 	}
 	t.Fatal("重新 Open 后没读到 dict-msg")
 }
+
+// 释放编码器后内存缓存清空，且再次编码与解码仍能正常工作；RunBeeMessageRetention 返回后也必须释放两类编码器。
+// 依赖包级编码器与字典注册表，不能并行。
+func TestReleaseMessageEncoders(t *testing.T) {
+	ctx := context.Background()
+	defer func() {
+		releaseMessageEncoders()
+		resetMessageZstdDictsForTest()
+	}()
+
+	t.Run("release_and_reencode", func(t *testing.T) {
+		releaseMessageEncoders()
+		resetMessageZstdDictsForTest()
+
+		s := openMessageDictTestStore(t, "")
+		defer s.Close()
+		seedMessageDictThread(t, s, "t-release")
+		for i := 0; i < 660; i++ {
+			appendMessageDictSample(t, s, "t-release", fmt.Sprintf("rel-%03d", i), messageDictTestSample(i))
+		}
+		if err := s.ensureMessageDict(ctx); err != nil {
+			t.Fatalf("ensureMessageDict 失败: %v", err)
+		}
+		dictID := atomic.LoadUint32(&s.zstdDictID)
+		if dictID == 0 {
+			t.Fatal("样本充足时应训练出字典")
+		}
+
+		sample := messageDictTestSample(88888)
+		if _, _, err := encodeMessageContent(sample, "", 0); err != nil {
+			t.Fatalf("无字典编码失败: %v", err)
+		}
+		if _, _, err := encodeMessageContent(sample, "", dictID); err != nil {
+			t.Fatalf("带字典编码失败: %v", err)
+		}
+
+		messageZstdMu.Lock()
+		plainCached := messageZstdEncoder != nil
+		messageZstdMu.Unlock()
+		if !plainCached {
+			t.Fatal("无字典编码后 messageZstdEncoder 应已缓存")
+		}
+
+		messageDictEncoderMu.Lock()
+		dictCached := messageDictEncoders[dictID] != nil
+		messageDictEncoderMu.Unlock()
+		if !dictCached {
+			t.Fatalf("带字典编码后 messageDictEncoders[%d] 应已缓存", dictID)
+		}
+
+		releaseMessageEncoders()
+
+		messageZstdMu.Lock()
+		plainCleared := messageZstdEncoder == nil
+		messageZstdMu.Unlock()
+		if !plainCleared {
+			t.Fatal("releaseMessageEncoders 后 messageZstdEncoder 应为 nil")
+		}
+
+		messageDictEncoderMu.Lock()
+		dictCount := len(messageDictEncoders)
+		messageDictEncoderMu.Unlock()
+		if dictCount != 0 {
+			t.Fatalf("releaseMessageEncoders 后 messageDictEncoders 应为空，实际长度 %d", dictCount)
+		}
+
+		// 释放后再次编码仍能按需重建，且能解码还原原文。
+		for _, id := range []uint32{0, dictID} {
+			encoded, _, err := encodeMessageContent(sample, "", id)
+			if err != nil {
+				t.Fatalf("释放后 dictID=%d 再次编码失败: %v", id, err)
+			}
+			decoded, _, err := decodeMessageContent(messageEncodingZstd, encoded, nil)
+			if err != nil {
+				t.Fatalf("释放后 dictID=%d 解码失败: %v", id, err)
+			}
+			if decoded != sample {
+				t.Fatalf("释放后 dictID=%d 往返不一致", id)
+			}
+		}
+	})
+
+	t.Run("retention_releases_encoders", func(t *testing.T) {
+		releaseMessageEncoders()
+		resetMessageZstdDictsForTest()
+
+		s := openMessageDictTestStore(t, "")
+		defer s.Close()
+		seedMessageDictThread(t, s, "t-retention-release")
+		old := messageDictTestNow.Add(-31 * 24 * time.Hour)
+		for i := 0; i < 660; i++ {
+			if _, err := s.AppendMessage(ctx, Message{
+				ID:        fmt.Sprintf("ret-%03d", i),
+				ThreadID:  "t-retention-release",
+				Role:      "tool",
+				Kind:      "tool",
+				Text:      messageDictTestSample(i),
+				TurnIndex: 1,
+				CreatedAt: old,
+			}); err != nil {
+				t.Fatalf("AppendMessage 失败: %v", err)
+			}
+		}
+
+		rep, err := s.RunBeeMessageRetention(ctx, BeeRetentionConfig{
+			Now:        messageDictTestNow,
+			BatchRows:  1000,
+			BatchPause: time.Millisecond,
+		})
+		if err != nil {
+			t.Fatalf("RunBeeMessageRetention 失败: %v", err)
+		}
+		if rep.MessagesCompressed == 0 {
+			t.Fatal("RunBeeMessageRetention 应至少压缩 1 条消息")
+		}
+		if atomic.LoadUint32(&s.zstdDictID) == 0 {
+			t.Fatal("RunBeeMessageRetention 应已训练并启用字典")
+		}
+
+		messageZstdMu.Lock()
+		plainCleared := messageZstdEncoder == nil
+		messageZstdMu.Unlock()
+		if !plainCleared {
+			t.Fatal("RunBeeMessageRetention 返回后 messageZstdEncoder 应已释放")
+		}
+
+		messageDictEncoderMu.Lock()
+		dictCount := len(messageDictEncoders)
+		messageDictEncoderMu.Unlock()
+		if dictCount != 0 {
+			t.Fatalf("RunBeeMessageRetention 返回后 messageDictEncoders 应已释放，实际长度 %d", dictCount)
+		}
+	})
+}

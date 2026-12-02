@@ -155,6 +155,8 @@ type beeRetentionCandidate struct {
 
 // RunBeeMessageRetention 执行一轮消息保留（无损压缩 + bee 有损清理）；可被 ctx 中断，重复执行幂等。
 func (s *Store) RunBeeMessageRetention(ctx context.Context, cfg BeeRetentionConfig) (BeeRetentionReport, error) {
+	// 编码器常驻约 17–21MB，批处理每天只跑一次。
+	defer releaseMessageEncoders()
 	cfg = cfg.withDefaults()
 	rep := BeeRetentionReport{Skipped: map[string]int{}}
 

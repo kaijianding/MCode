@@ -36,9 +36,8 @@ const (
 // 带字典的编码器与解码器由 message_dict.go 管理（注册表 + 编码器缓存）。
 // zstd.Encoder.EncodeAll 与 zstd.Decoder.DecodeAll 都允许并发调用。
 var (
-	messageZstdOnce    sync.Once
+	messageZstdMu      sync.Mutex
 	messageZstdEncoder *zstd.Encoder
-	messageZstdEncErr  error
 )
 
 // messageContentDecodeError 表示某条消息的压缩正文解不开。
@@ -58,13 +57,20 @@ func (e *messageContentDecodeError) Unwrap() error { return e.Err }
 // zstdMessageEncoder 懒初始化包级 zstd 编码器。
 // 并发度 1：只做 EncodeAll（内存 buffered 模式），不需要异步流水线，也避免多开编码器占内存。
 func zstdMessageEncoder() (*zstd.Encoder, error) {
-	messageZstdOnce.Do(func() {
-		messageZstdEncoder, messageZstdEncErr = zstd.NewWriter(nil,
-			zstd.WithEncoderLevel(zstd.SpeedBetterCompression),
-			zstd.WithEncoderConcurrency(1),
-		)
-	})
-	return messageZstdEncoder, messageZstdEncErr
+	messageZstdMu.Lock()
+	defer messageZstdMu.Unlock()
+	if messageZstdEncoder != nil {
+		return messageZstdEncoder, nil
+	}
+	enc, err := zstd.NewWriter(nil,
+		zstd.WithEncoderLevel(zstd.SpeedBetterCompression),
+		zstd.WithEncoderConcurrency(1),
+	)
+	if err != nil {
+		return nil, err
+	}
+	messageZstdEncoder = enc
+	return enc, nil
 }
 
 // encodeMessageContent 用 zstd 压缩正文；dictID 为 0 表示不带字典，非 0 时使用已加载的共享字典。

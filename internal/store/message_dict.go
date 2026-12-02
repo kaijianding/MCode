@@ -365,6 +365,18 @@ func (s *Store) ensureMessageDict(ctx context.Context) error {
 	return nil
 }
 
+// releaseMessageEncoders 释放包级无字典和带字典编码器，批处理结束后交给 GC 回收。
+// 不调用 Close：其他 goroutine 可能正在用已取得的编码器做 EncodeAll，只丢弃引用、交给 GC。
+func releaseMessageEncoders() {
+	messageZstdMu.Lock()
+	messageZstdEncoder = nil
+	messageZstdMu.Unlock()
+
+	messageDictEncoderMu.Lock()
+	messageDictEncoders = map[uint32]*zstd.Encoder{}
+	messageDictEncoderMu.Unlock()
+}
+
 // resetMessageZstdDictsForTest 清空内存里的字典注册表与编码器缓存，模拟进程重启。
 // 只供测试使用；库里的字典不受影响，重新 Open 后会再加载回来。
 func resetMessageZstdDictsForTest() {

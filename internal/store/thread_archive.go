@@ -337,6 +337,8 @@ func (s *Store) coldArchiveCandidates(ctx context.Context, cfg ColdArchiveConfig
 
 // RunColdArchive 执行一轮冷归档；一个会话一个事务，可被 ctx 中断，重复执行幂等。
 func (s *Store) RunColdArchive(ctx context.Context, cfg ColdArchiveConfig) (ColdArchiveReport, error) {
+	// 编码器常驻约 17–21MB，批处理每天只跑一次。
+	defer releaseMessageEncoders()
 	cfg = cfg.withDefaults()
 	var rep ColdArchiveReport
 

@@ -551,3 +551,87 @@ func TestStreamHubReplayTotalBytesLimit(t *testing.T) {
 		t.Fatalf("expected ok=true for events [2, 3] within limit, got ok=%v runID=%s seq=%d len=%d", ok, curRunID, seq, len(replay))
 	}
 }
+
+func TestStreamHubJournalByteBudget(t *testing.T) {
+	hub := NewStreamHub(StreamHubOptions{Interval: time.Hour})
+	defer hub.Close()
+
+	snapshotJournal := func(threadID string) (count, journalBytes, actualBytes int) {
+		hub.mu.Lock()
+		defer hub.mu.Unlock()
+		st := hub.threads[threadID]
+		for _, entry := range st.journal {
+			actualBytes += entry.frameSize
+		}
+		return len(st.journal), st.journalBytes, actualBytes
+	}
+
+	// 1. 大消息场景：按帧字节预算裁剪头部，journalBytes 与实际总和一致。
+	threadID := "00000000-0000-0000-0000-000000000104"
+	runID := hub.BeginRun(threadID)
+	summary := wire.ThreadSummary{ID: threadID, Title: "Journal Byte Budget"}
+
+	chunk := strings.Repeat("a", 100*1024)
+	const totalLarge = 20
+	for i := 1; i <= totalLarge; i++ {
+		hub.Publish(threadID, []wire.ThreadMessage{{ID: fmt.Sprintf("m%d", i), Text: chunk}}, nil, summary)
+		hub.Flush(threadID)
+	}
+
+	count, journalBytes, actualBytes := snapshotJournal(threadID)
+	if journalBytes != actualBytes {
+		t.Fatalf("journalBytes mismatch: got %d, want %d", journalBytes, actualBytes)
+	}
+	if actualBytes > maxThreadEventFrameBytes {
+		t.Fatalf("journal frameSize sum %d exceeds limit %d", actualBytes, maxThreadEventFrameBytes)
+	}
+	if count == 0 || count >= 10 {
+		t.Fatalf("expected journal count to be trimmed well below %d, got %d", totalLarge, count)
+	}
+
+	curRunID, seq, replay, ok := hub.SubscribeFrom(newMockStreamConn(), threadID, runID, totalLarge-1)
+	if !ok || curRunID != runID || seq != totalLarge || len(replay) != 1 {
+		t.Fatalf("expected ok=true for latest event, got ok=%v runID=%s seq=%d len=%d", ok, curRunID, seq, len(replay))
+	}
+	if replay[0].Sequence != totalLarge || len(replay[0].Payload.Messages) != 1 || replay[0].Payload.Messages[0].ID != "m20" || replay[0].Payload.Messages[0].Text != chunk {
+		t.Fatalf("unexpected latest replay event: %+v", replay[0])
+	}
+
+	_, seq, replay, ok = hub.SubscribeFrom(newMockStreamConn(), threadID, runID, 1)
+	if ok || seq != totalLarge || replay != nil {
+		t.Fatalf("expected ok=false when requesting all events after earliest, got ok=%v seq=%d len=%d", ok, seq, len(replay))
+	}
+
+	// 2. 小消息场景：总字节未超限时，512 条上限仍生效。
+	smallThreadID := "00000000-0000-0000-0000-000000000105"
+	smallRunID := hub.BeginRun(smallThreadID)
+	smallSummary := wire.ThreadSummary{ID: smallThreadID, Title: "Journal Count Limit"}
+	const totalSmall = 600
+	for i := 1; i <= totalSmall; i++ {
+		hub.Publish(smallThreadID, []wire.ThreadMessage{{ID: fmt.Sprintf("s%d", i), Text: fmt.Sprintf("small-%d", i)}}, nil, smallSummary)
+		hub.Flush(smallThreadID)
+	}
+
+	smallCount, smallJournalBytes, smallActualBytes := snapshotJournal(smallThreadID)
+	if smallCount != maxThreadEventJournal {
+		t.Fatalf("expected journal count %d, got %d", maxThreadEventJournal, smallCount)
+	}
+	if smallJournalBytes != smallActualBytes {
+		t.Fatalf("small journalBytes mismatch: got %d, want %d", smallJournalBytes, smallActualBytes)
+	}
+	if smallActualBytes > maxThreadEventFrameBytes {
+		t.Fatalf("small journal bytes %d exceed limit %d", smallActualBytes, maxThreadEventFrameBytes)
+	}
+
+	evictedAfter := totalSmall - maxThreadEventJournal - 1
+	_, seq, replay, ok = hub.SubscribeFrom(newMockStreamConn(), smallThreadID, smallRunID, evictedAfter)
+	if ok || seq != totalSmall || replay != nil {
+		t.Fatalf("expected ok=false for evicted seq after=%d, got ok=%v seq=%d len=%d", evictedAfter, ok, seq, len(replay))
+	}
+
+	boundaryAfter := totalSmall - maxThreadEventJournal
+	_, seq, replay, ok = hub.SubscribeFrom(newMockStreamConn(), smallThreadID, smallRunID, boundaryAfter)
+	if !ok || seq != totalSmall || len(replay) != maxThreadEventJournal || replay[0].Sequence != boundaryAfter+1 || replay[len(replay)-1].Sequence != totalSmall {
+		t.Fatalf("expected %d replay events [%d..%d], got ok=%v seq=%d len=%d", maxThreadEventJournal, boundaryAfter+1, totalSmall, ok, seq, len(replay))
+	}
+}
