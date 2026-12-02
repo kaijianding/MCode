@@ -698,18 +698,18 @@ func TestQuietChosenRowColor(t *testing.T) {
 	fileManagerMu.Lock()
 	var gotColor, gotText ui.Color
 	if st.tree != nil {
-		gotColor = st.tree.outline.List.ChosenColor
-		gotText = st.tree.outline.List.ChosenText
+		gotColor = st.tree.outline.List.SelectionColor
+		gotText = st.tree.outline.List.SelectionTextColor
 	}
 	fileManagerMu.Unlock()
 	if gotColor == (ui.Color{}) {
-		t.Fatal("文件树 ListState.ChosenColor 为零值")
+		t.Fatal("文件树 ListState.SelectionColor 为零值")
 	}
 	if gotColor != wantColor {
-		t.Fatalf("文件树 ListState.ChosenColor = %v, want %v", gotColor, wantColor)
+		t.Fatalf("文件树 ListState.SelectionColor = %v, want %v", gotColor, wantColor)
 	}
 	if gotText != wantText {
-		t.Fatalf("文件树 ListState.ChosenText = %v, want %v", gotText, wantText)
+		t.Fatalf("文件树 ListState.SelectionTextColor = %v, want %v", gotText, wantText)
 	}
 
 	gs, gps, gh, gclient := gitHistoryTestState(t)
@@ -722,13 +722,13 @@ func TestQuietChosenRowColor(t *testing.T) {
 	}, 500, 320)
 	gitHistoryWaitLoaded(t, gh)
 	gtt.Frame()
-	if gh.list.ChosenColor == (ui.Color{}) {
-		t.Fatal("Git 历史 ListState.ChosenColor 为零值")
+	if gh.list.SelectionColor == (ui.Color{}) {
+		t.Fatal("Git 历史 ListState.SelectionColor 为零值")
 	}
-	if gh.list.ChosenColor != gitWantColor {
-		t.Fatalf("Git 历史 ListState.ChosenColor = %v, want %v", gh.list.ChosenColor, gitWantColor)
+	if gh.list.SelectionColor != gitWantColor {
+		t.Fatalf("Git 历史 ListState.SelectionColor = %v, want %v", gh.list.SelectionColor, gitWantColor)
 	}
-	if gh.list.ChosenText != gitWantText {
-		t.Fatalf("Git 历史 ListState.ChosenText = %v, want %v", gh.list.ChosenText, gitWantText)
+	if gh.list.SelectionTextColor != gitWantText {
+		t.Fatalf("Git 历史 ListState.SelectionTextColor = %v, want %v", gh.list.SelectionTextColor, gitWantText)
 	}
 }

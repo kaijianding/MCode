@@ -1350,8 +1350,8 @@ func applyQuietChosen(c *ui.Context, list *ui.ListState) {
 	if list == nil {
 		return
 	}
-	list.ChosenColor = ThemeSelected(c)
-	list.ChosenText = ThemePrimaryText(c)
+	list.SelectionColor = ThemeSelected(c)
+	list.SelectionTextColor = ThemePrimaryText(c)
 }
 
 // renderFileManagerTree 渲染虚拟文件树。children 回调只读缓存，目录加载在构建前触发。
