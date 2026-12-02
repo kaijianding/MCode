@@ -59,6 +59,10 @@ type Options struct {
 	Host Host
 	// Logf 记录 stderr 与诊断日志；为空时丢弃日志。
 	Logf func(string, ...any)
+	// CLIVersion 指定 @open-artifact/cli 的版本；为空时使用内置的 CLIVersion。
+	CLIVersion string
+	// CommandFactory 非空时替代默认的 npx 命令，仅供测试注入假桥接进程。
+	CommandFactory func(ctx context.Context) (*exec.Cmd, error)
 }
 
 // ToolDefinition 描述 tools.list 返回的单个工具定义。
@@ -168,13 +172,20 @@ func New(opts Options) *Bridge {
 		sessionWorkspaces: make(map[string]string),
 	}
 	b.cmdFactory = b.defaultCommand
+	if opts.CommandFactory != nil {
+		b.cmdFactory = opts.CommandFactory
+	}
 	return b
 }
 
 func (b *Bridge) defaultCommand(ctx context.Context) (*exec.Cmd, error) {
 	env := buildEnv(b.opts.Env, b.opts.NodeBinDir)
 	bin := resolveCommandInEnv("npx", env)
-	args := []string{"-y", "@open-artifact/cli@" + CLIVersion, "harness", "--stdio", "--harness", HarnessName}
+	version := b.opts.CLIVersion
+	if version == "" {
+		version = CLIVersion
+	}
+	args := []string{"-y", "@open-artifact/cli@" + version, "harness", "--stdio", "--harness", HarnessName}
 	cmd := procattr.TerminateOnCancel(procattr.HideWindow(exec.CommandContext(ctx, bin, args...)))
 	if env != nil {
 		cmd.Env = env

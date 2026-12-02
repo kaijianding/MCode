@@ -583,6 +583,9 @@ type Config struct {
 // OpenArtifactConfig 控制 open-artifact 桥接集成设置。
 type OpenArtifactConfig struct {
 	Enabled bool `json:"enabled"` // 是否启用 open-artifact 桥接，默认关闭
+	Prewarm bool `json:"prewarm"` // 启动应用时是否后台预热桥接进程，默认关闭（关闭时首次使用才启动）
+	// Version 是用户手动更新后选定的 @open-artifact/cli 版本；为空表示使用内置版本。
+	Version string `json:"version,omitempty"`
 }
 
 // AutoCheckUpdateEnabled 返回是否自动检查应用更新，nil 视为开启。
@@ -2500,6 +2503,7 @@ func Defaults() Config {
 		},
 		OpenArtifact: OpenArtifactConfig{
 			Enabled: false,
+			Prewarm: false,
 		},
 	}
 }

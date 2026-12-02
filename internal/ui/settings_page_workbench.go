@@ -205,10 +205,22 @@ var pageWorkbench = settingsPage{
 					Control: openArtifactEnabledControl{},
 				},
 				{
+					ID:      "row-artifact-prewarm",
+					Title:   "后台预热",
+					Aliases: []string{"artifact", "open-artifact", "预热", "prewarm", "白板", "幻灯片", "交付物"},
+					Control: openArtifactPrewarmControl{},
+				},
+				{
 					ID:      "row-artifact-node",
 					Title:   "Node",
 					Aliases: []string{"artifact", "open-artifact", "node", "白板", "幻灯片", "交付物"},
 					Control: openArtifactNodeControl{},
+				},
+				{
+					ID:      "row-artifact-version",
+					Title:   "版本",
+					Aliases: []string{"artifact", "open-artifact", "更新", "检查更新", "version", "白板", "幻灯片", "交付物"},
+					Control: openArtifactVersionControl{},
 				},
 				{
 					ID:      "row-artifact-home",

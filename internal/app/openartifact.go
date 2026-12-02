@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -21,17 +22,42 @@ import (
 
 const openArtifactCallTimeout = 30 * time.Second
 
+// errOpenArtifactStopped 表示功能未启用或已关闭，等待启动的调用方据此返回。
+var errOpenArtifactStopped = fmt.Errorf("openartifact: 功能未启用或已关闭: %w", openartifact.ErrNotReady)
+
 type openArtifactState struct {
-	mu             sync.Mutex
-	bridge         *openartifact.Bridge
-	startCancel    context.CancelFunc
-	starting       bool
+	mu          sync.Mutex
+	bridge      *openartifact.Bridge
+	startCancel context.CancelFunc
+	starting    bool
+	// done 在 starting 期间非空，本次启动结束（就绪、失败或被 stop）时关闭，供等待方阻塞。
+	done chan struct{}
+	// active 表示功能已启用（activate 后、stop 前）；未启用时不得懒启动桥接进程。
+	active         bool
 	closed         bool
 	gen            uint64
 	err            error
 	skill          string
 	toolNames      []string
 	removeListener func()
+	// version 是当前有效的 @open-artifact/cli 版本；为空时按内置版本处理。
+	version string
+	// updateMu 串行化手动更新。
+	updateMu sync.Mutex
+
+	// 以下三个字段是测试缝，生产环境为空。
+	commandFactory func(ctx context.Context) (*exec.Cmd, error)
+	detectNode     func(ctx context.Context, runtimesDir string) noderuntime.Status
+	latestVersion  func(ctx context.Context, nodeBinDir string, env []string) (string, error)
+}
+
+// finishStartLocked 结束本次启动并唤醒所有等待方；调用方必须持有 mu。
+func (s *openArtifactState) finishStartLocked() {
+	s.starting = false
+	if s.done != nil {
+		close(s.done)
+		s.done = nil
+	}
 }
 
 type openArtifactHost struct {
@@ -84,8 +110,10 @@ func (a *App) SetOpenArtifactEnabled(enabled bool) error {
 	if strings.TrimSpace(a.dataDir) == "" {
 		return errors.New("openartifact: 数据目录未配置")
 	}
+	var snapshot config.Config
 	if err := config.Update(a.dataDir, func(cfg *config.Config) error {
 		cfg.OpenArtifact.Enabled = enabled
+		snapshot = *cfg
 		return nil
 	}); err != nil {
 		return err
@@ -94,11 +122,169 @@ func (a *App) SetOpenArtifactEnabled(enabled bool) error {
 		a.client.notifyConfigChanged()
 	}
 	if enabled {
-		a.startOpenArtifact()
+		a.activateOpenArtifact(snapshot)
 	} else {
 		a.stopOpenArtifact()
 	}
 	return nil
+}
+
+// SetOpenArtifactPrewarm 保存「启动时预热」开关；开启且功能已启用时立即后台预热。
+// 关闭预热不会终止正在运行的进程。
+func (a *App) SetOpenArtifactPrewarm(enabled bool) error {
+	if strings.TrimSpace(a.dataDir) == "" {
+		return errors.New("openartifact: 数据目录未配置")
+	}
+	var featureOn bool
+	if err := config.Update(a.dataDir, func(cfg *config.Config) error {
+		cfg.OpenArtifact.Prewarm = enabled
+		featureOn = cfg.OpenArtifact.Enabled
+		return nil
+	}); err != nil {
+		return err
+	}
+	if a.client != nil {
+		a.client.notifyConfigChanged()
+	}
+	if enabled && featureOn {
+		a.startOpenArtifact()
+	}
+	return nil
+}
+
+// OpenArtifactVersion 返回当前有效的 @open-artifact/cli 版本。
+func (a *App) OpenArtifactVersion() string {
+	a.oa.mu.Lock()
+	defer a.oa.mu.Unlock()
+	return a.openArtifactVersionLocked()
+}
+
+// OpenArtifactStarting 返回桥接进程当前是否正在启动。
+func (a *App) OpenArtifactStarting() bool {
+	a.oa.mu.Lock()
+	defer a.oa.mu.Unlock()
+	return a.oa.starting
+}
+
+func (a *App) openArtifactVersionLocked() string {
+	if a.oa.version == "" {
+		return openartifact.CLIVersion
+	}
+	return a.oa.version
+}
+
+// openArtifactCachePath 返回工具定义与 skill 的缓存文件路径；数据目录为空时返回空串。
+func (a *App) openArtifactCachePath() string {
+	if strings.TrimSpace(a.dataDir) == "" {
+		return ""
+	}
+	return filepath.Join(a.dataDir, "open-artifact", "cache.json")
+}
+
+// activateOpenArtifact 按配置同步有效版本，并在功能启用时激活：
+// 有当前版本的有效缓存就直接用缓存注册工具与 skill，不启动进程（Prewarm 开启时再后台预热）；
+// 没有有效缓存时启动进程，以填充缓存。
+func (a *App) activateOpenArtifact(cfg config.Config) {
+	version := openartifact.EffectiveCLIVersion(cfg.OpenArtifact.Version)
+	var cache openartifact.Cache
+	cacheOK := false
+	if cfg.OpenArtifact.Enabled {
+		if path := a.openArtifactCachePath(); path != "" {
+			if c, ok := openartifact.LoadCache(path); ok && c.Version == version && len(c.Tools) > 0 {
+				cache, cacheOK = c, true
+			}
+		}
+	}
+
+	a.oa.mu.Lock()
+	defer a.oa.mu.Unlock()
+	if a.oa.closed {
+		return
+	}
+	a.oa.version = version
+	if !cfg.OpenArtifact.Enabled {
+		return
+	}
+	a.oa.active = true
+	if cacheOK {
+		a.unregisterOpenArtifactToolsLocked()
+		a.oa.toolNames = a.registerOpenArtifactToolsLocked(cache.Tools)
+		a.oa.skill = cache.Skill
+	}
+	if !cacheOK || cfg.OpenArtifact.Prewarm {
+		a.beginOpenArtifactStartLocked()
+	}
+}
+
+// UpdateOpenArtifact 查询 npm 上的最新 @open-artifact/cli 版本；更新的话切换过去并重启桥接。
+// 新版本启动失败时回退配置并按旧版本重新激活。等待上限由 ctx 决定。
+func (a *App) UpdateOpenArtifact(ctx context.Context) (version string, updated bool, err error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if strings.TrimSpace(a.dataDir) == "" {
+		return "", false, errors.New("openartifact: 数据目录未配置")
+	}
+	a.oa.updateMu.Lock()
+	defer a.oa.updateMu.Unlock()
+
+	current := a.OpenArtifactVersion()
+	st := a.detectOpenArtifactNode(ctx, a.openArtifactRuntimesDir())
+	if !st.OK {
+		return current, false, fmt.Errorf("openartifact: 未找到可用的 Node.js（需要 >= %s）", noderuntime.MinVersion)
+	}
+	query := a.oa.latestVersion
+	if query == nil {
+		query = openartifact.LatestCLIVersion
+	}
+	latest, err := query(ctx, noderuntime.BinDir(st), loginenv.Environ())
+	if err != nil {
+		return current, false, err
+	}
+	if !openartifact.IsNewerVersion(latest, current) {
+		return current, false, nil
+	}
+
+	var snapshot config.Config
+	var prevConfigured string // 回退用：配置里原本的版本，可能为空
+	if err := config.Update(a.dataDir, func(cfg *config.Config) error {
+		prevConfigured = cfg.OpenArtifact.Version
+		cfg.OpenArtifact.Version = latest
+		snapshot = *cfg
+		return nil
+	}); err != nil {
+		return current, false, err
+	}
+	if a.client != nil {
+		a.client.notifyConfigChanged()
+	}
+	a.stopOpenArtifact()
+	a.activateOpenArtifact(snapshot)
+	if !snapshot.OpenArtifact.Enabled {
+		return latest, true, nil
+	}
+	if _, startErr := a.ensureOpenArtifactBridge(ctx); startErr != nil {
+		var restored config.Config
+		if revertErr := config.Update(a.dataDir, func(cfg *config.Config) error {
+			// 用户在等待期间改过版本时不覆盖。
+			if cfg.OpenArtifact.Version == latest {
+				cfg.OpenArtifact.Version = prevConfigured
+			}
+			restored = *cfg
+			return nil
+		}); revertErr != nil {
+			log.Printf("openartifact: 回退版本配置失败: %v", revertErr)
+			restored = snapshot
+			restored.OpenArtifact.Version = prevConfigured
+		}
+		if a.client != nil {
+			a.client.notifyConfigChanged()
+		}
+		a.stopOpenArtifact()
+		a.activateOpenArtifact(restored)
+		return current, false, fmt.Errorf("openartifact: 更新到 %s 失败，已保持 %s: %w", latest, current, startErr)
+	}
+	return latest, true, nil
 }
 
 // OpenArtifactState 返回 open-artifact 桥接当前是否就绪以及最近一次启动错误。
@@ -118,13 +304,64 @@ func (a *App) OpenArtifactHomeURL(ctx context.Context) (string, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	a.oa.mu.Lock()
-	bridge := a.oa.bridge
-	a.oa.mu.Unlock()
-	if bridge == nil || !bridge.Ready() {
-		return "", openartifact.ErrNotReady
+	bridge, err := a.ensureOpenArtifactBridge(ctx)
+	if err != nil {
+		return "", err
 	}
 	return bridge.HomeURL(ctx)
+}
+
+// ensureOpenArtifactBridge 返回就绪的桥接；没有就绪桥接时触发启动并等待本次启动结束。
+// 并发调用共用同一次启动；stop、close 或 ctx 取消时立即返回错误。
+func (a *App) ensureOpenArtifactBridge(ctx context.Context) (*openartifact.Bridge, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	a.oa.mu.Lock()
+	if a.oa.closed || !a.oa.active {
+		a.oa.mu.Unlock()
+		return nil, errOpenArtifactStopped
+	}
+	done := a.beginOpenArtifactStartLocked()
+	a.oa.mu.Unlock()
+
+	if done != nil {
+		select {
+		case <-done:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+
+	a.oa.mu.Lock()
+	bridge, lastErr, stopped := a.oa.bridge, a.oa.err, a.oa.closed || !a.oa.active
+	a.oa.mu.Unlock()
+	switch {
+	case bridge != nil && bridge.Ready():
+		return bridge, nil
+	case stopped:
+		return nil, errOpenArtifactStopped
+	case lastErr != nil:
+		return nil, lastErr
+	default:
+		return nil, openartifact.ErrNotReady
+	}
+}
+
+// callOpenArtifactTool 是注册到 MCP 的工具入口：按需启动桥接后转发调用。
+func (a *App) callOpenArtifactTool(ctx context.Context, threadID, cwd, name string, args json.RawMessage) (json.RawMessage, error) {
+	bridge, err := a.ensureOpenArtifactBridge(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return bridge.CallTool(ctx, threadID, cwd, name, args)
+}
+
+func (a *App) detectOpenArtifactNode(ctx context.Context, runtimesDir string) noderuntime.Status {
+	if a.oa.detectNode != nil {
+		return a.oa.detectNode(ctx, runtimesDir)
+	}
+	return noderuntime.Detect(ctx, runtimesDir)
 }
 
 // OpenArtifactSkill 返回当前缓存的 open-artifact 入口 skill 正文；未就绪时返回空串。
@@ -147,13 +384,27 @@ func (a *App) OpenArtifactTypes() []openartifact.ArtifactType {
 
 func (a *App) startOpenArtifact() {
 	a.oa.mu.Lock()
-	if a.oa.closed {
-		a.oa.mu.Unlock()
-		return
+	a.beginOpenArtifactStartLocked()
+	a.oa.mu.Unlock()
+}
+
+// beginOpenArtifactStartLocked 在需要时启动桥接，返回本次启动的完成通道；
+// 功能未启用、已关闭或已有就绪桥接时返回 nil。调用方必须持有 mu。
+func (a *App) beginOpenArtifactStartLocked() <-chan struct{} {
+	if a.oa.closed || !a.oa.active {
+		return nil
 	}
-	if a.oa.starting || (a.oa.bridge != nil && a.oa.bridge.Ready()) {
-		a.oa.mu.Unlock()
-		return
+	if a.oa.starting {
+		return a.oa.done
+	}
+	var stale *openartifact.Bridge
+	if a.oa.bridge != nil {
+		if a.oa.bridge.Ready() {
+			return nil
+		}
+		// 进程已退出的旧桥接，重启前释放。
+		stale = a.oa.bridge
+		a.oa.bridge = nil
 	}
 	if a.oa.startCancel != nil {
 		a.oa.startCancel()
@@ -163,17 +414,25 @@ func (a *App) startOpenArtifact() {
 	ctx, cancel := context.WithCancel(context.Background())
 	a.oa.startCancel = cancel
 	a.oa.starting = true
+	a.oa.done = make(chan struct{})
 	a.oa.err = nil
 	runtimesDir := a.openArtifactRuntimesDir()
-	a.oa.mu.Unlock()
+	version := a.openArtifactVersionLocked()
+	done := a.oa.done
 
-	go a.runOpenArtifactStart(ctx, cancel, gen, runtimesDir)
+	go func() {
+		if stale != nil {
+			_ = stale.Close()
+		}
+		a.runOpenArtifactStart(ctx, cancel, gen, runtimesDir, version)
+	}()
+	return done
 }
 
-func (a *App) runOpenArtifactStart(ctx context.Context, cancel context.CancelFunc, gen uint64, runtimesDir string) {
+func (a *App) runOpenArtifactStart(ctx context.Context, cancel context.CancelFunc, gen uint64, runtimesDir, version string) {
 	defer cancel()
 
-	st := noderuntime.Detect(ctx, runtimesDir)
+	st := a.detectOpenArtifactNode(ctx, runtimesDir)
 	if ctx.Err() != nil {
 		a.finishOpenArtifactStartErr(gen, nil, nil)
 		return
@@ -190,11 +449,17 @@ func (a *App) runOpenArtifactStart(ctx context.Context, cancel context.CancelFun
 		Env:        loginenv.Environ(),
 		Host:       openArtifactHost{app: a},
 		Logf:       log.Printf,
+
+		CLIVersion:     version,
+		CommandFactory: a.oa.commandFactory,
 	})
 
 	a.oa.mu.Lock()
 	if a.oa.gen != gen || a.oa.closed || ctx.Err() != nil {
-		a.oa.starting = false
+		// gen 不同说明 stop 已收尾或新一轮启动已接手，此时不能动 starting 与 done。
+		if a.oa.gen == gen {
+			a.oa.finishStartLocked()
+		}
 		a.oa.mu.Unlock()
 		return
 	}
@@ -240,7 +505,7 @@ func (a *App) finishOpenArtifactStartErr(gen uint64, bridge *openartifact.Bridge
 	if !a.oa.closed && err != nil {
 		a.oa.err = err
 	}
-	a.oa.starting = false
+	a.oa.finishStartLocked()
 }
 
 func (a *App) applyOpenArtifactStartResult(gen uint64, ctxErr error, bridge *openartifact.Bridge, tools []openartifact.ToolDefinition, skillText string, skillErr error) {
@@ -249,7 +514,9 @@ func (a *App) applyOpenArtifactStartResult(gen uint64, ctxErr error, bridge *ope
 		if bridge != nil && a.oa.bridge == bridge {
 			a.oa.bridge = nil
 		}
-		a.oa.starting = false
+		if a.oa.gen == gen {
+			a.oa.finishStartLocked()
+		}
 		a.oa.mu.Unlock()
 		if bridge != nil {
 			_ = bridge.Close()
@@ -260,32 +527,46 @@ func (a *App) applyOpenArtifactStartResult(gen uint64, ctxErr error, bridge *ope
 	if bridge != nil {
 		a.oa.bridge = bridge
 	}
-	a.oa.toolNames = a.registerOpenArtifactToolsLocked(bridge, tools)
+	// 先注销旧工具，再注册进程实际返回的工具，避免新版本移除的工具残留。
+	a.unregisterOpenArtifactToolsLocked()
+	a.oa.toolNames = a.registerOpenArtifactToolsLocked(tools)
+	cachePath := ""
 	if skillErr == nil {
 		a.oa.skill = skillText
+		cachePath = a.openArtifactCachePath()
 	} else {
 		a.oa.err = skillErr
 	}
-	a.oa.starting = false
+	cache := openartifact.Cache{Version: a.openArtifactVersionLocked(), Tools: tools, Skill: skillText}
+	a.oa.finishStartLocked()
 	a.oa.mu.Unlock()
+	if cachePath != "" {
+		if err := openartifact.SaveCache(cachePath, cache); err != nil {
+			log.Printf("openartifact: 写入工具缓存失败: %v", err)
+		}
+	}
 }
 
-func (a *App) registerOpenArtifactToolsLocked(bridge *openartifact.Bridge, tools []openartifact.ToolDefinition) []string {
+func (a *App) unregisterOpenArtifactToolsLocked() {
+	if a.mcp != nil {
+		for _, name := range a.oa.toolNames {
+			a.mcp.UnregisterTool(name)
+		}
+	}
+	a.oa.toolNames = nil
+}
+
+// registerOpenArtifactToolsLocked 注册工具；调用闭包不绑定具体桥接，调用时再按需启动。
+func (a *App) registerOpenArtifactToolsLocked(tools []openartifact.ToolDefinition) []string {
 	if a.mcp == nil {
 		return nil
-	}
-	var call mcp.OpenArtifactCallFunc
-	if bridge != nil {
-		call = func(ctx context.Context, threadID, cwd, name string, args json.RawMessage) (json.RawMessage, error) {
-			return bridge.CallTool(ctx, threadID, cwd, name, args)
-		}
 	}
 	names := make([]string, 0, len(tools))
 	for _, def := range tools {
 		if strings.TrimSpace(def.Name) == "" {
 			continue
 		}
-		a.mcp.RegisterTool(mcp.OpenArtifactToolDefinition(def, call))
+		a.mcp.RegisterTool(mcp.OpenArtifactToolDefinition(def, a.callOpenArtifactTool))
 		names = append(names, def.Name)
 	}
 	return names
@@ -307,7 +588,8 @@ func (a *App) stopOpenArtifactInternal(closing bool) {
 	a.oa.gen++
 	cancel := a.oa.startCancel
 	a.oa.startCancel = nil
-	a.oa.starting = false
+	a.oa.active = false
+	a.oa.finishStartLocked()
 	bridge := a.oa.bridge
 	a.oa.bridge = nil
 	a.oa.err = nil

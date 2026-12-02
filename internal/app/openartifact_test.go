@@ -1,19 +1,28 @@
 package app
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"mcode/internal/config"
 	"mcode/internal/mcp"
 	"mcode/internal/openartifact"
+	"mcode/internal/openartifact/noderuntime"
 	"mcode/internal/remote"
 	"mcode/internal/remote/wire"
+	"mcode/internal/store"
 )
 
 func TestOpenArtifactHostDeliverWake(t *testing.T) {
@@ -198,4 +207,492 @@ func mcpHasTool(t *testing.T, srv *mcp.Server, target string) bool {
 		}
 	}
 	return false
+}
+
+// ---- 懒启动、缓存、预热、手动更新 ----
+
+// TestOpenArtifactHelperProcess 作为假 open-artifact harness 子进程运行，行为由环境变量控制。
+func TestOpenArtifactHelperProcess(t *testing.T) {
+	if os.Getenv("GO_WANT_OA_APP_HELPER") != "1" {
+		return
+	}
+	if p := os.Getenv("OA_HELPER_STARTLOG"); p != "" {
+		if f, err := os.OpenFile(p, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644); err == nil {
+			_, _ = f.WriteString("start\n")
+			_ = f.Close()
+		}
+	}
+	if os.Getenv("OA_HELPER_MODE") == "exit" {
+		os.Exit(1)
+	}
+	delay, _ := time.ParseDuration(os.Getenv("OA_HELPER_DELAY"))
+	var wmu sync.Mutex
+	reply := func(id json.RawMessage, result any) {
+		data, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": id, "result": result})
+		wmu.Lock()
+		_, _ = os.Stdout.Write(append(data, '\n'))
+		wmu.Unlock()
+	}
+	sc := bufio.NewScanner(os.Stdin)
+	sc.Buffer(make([]byte, 1<<20), 1<<20)
+	for sc.Scan() {
+		var msg struct {
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
+		}
+		if json.Unmarshal(sc.Bytes(), &msg) != nil || msg.Method == "" {
+			continue
+		}
+		switch msg.Method {
+		case "hello":
+			// 异步延迟回复，保证 stdin 关闭后进程能立刻退出。
+			go func(id json.RawMessage) {
+				time.Sleep(delay)
+				reply(id, map[string]any{"protocol": 1, "features": []string{}})
+			}(msg.ID)
+		case "tools.list":
+			reply(msg.ID, map[string]any{"tools": []any{
+				map[string]any{"name": "Artifact", "description": "live", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"action": map[string]any{"type": "string"}}}},
+			}})
+		case "skill.get":
+			reply(msg.ID, map[string]any{"body": "live-skill"})
+		case "session.attach":
+			reply(msg.ID, map[string]any{"key": "k", "inbox": []any{}})
+		case "tools.call":
+			reply(msg.ID, map[string]any{"ok": true})
+		default:
+			reply(msg.ID, map[string]any{})
+		}
+	}
+	os.Exit(0)
+}
+
+type openArtifactFixture struct {
+	a        *App
+	srv      *mcp.Server
+	dataDir  string
+	startLog string
+}
+
+func (f *openArtifactFixture) starts(t *testing.T) int {
+	t.Helper()
+	data, err := os.ReadFile(f.startLog)
+	if err != nil {
+		return 0
+	}
+	return strings.Count(string(data), "start\n")
+}
+
+func (f *openArtifactFixture) writeCache(t *testing.T, version string) {
+	t.Helper()
+	err := openartifact.SaveCache(f.a.openArtifactCachePath(), openartifact.Cache{
+		Version: version,
+		Tools: []openartifact.ToolDefinition{
+			{Name: "Artifact", Description: "cached", InputSchema: json.RawMessage(`{"type":"object","properties":{"action":{"type":"string"}}}`)},
+		},
+		Skill: "cached-skill",
+	})
+	if err != nil {
+		t.Fatalf("写缓存失败: %v", err)
+	}
+}
+
+func (f *openArtifactFixture) config(t *testing.T) config.Config {
+	t.Helper()
+	cfg, err := config.Load(f.dataDir)
+	if err != nil {
+		t.Fatalf("config.Load 失败: %v", err)
+	}
+	return cfg
+}
+
+func (f *openArtifactFixture) callArtifact(t *testing.T) (string, bool) {
+	t.Helper()
+	body, _ := json.Marshal(map[string]any{
+		"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+		"params": map[string]any{"name": "Artifact", "arguments": map[string]any{"action": "list"}},
+	})
+	req := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(mcp.WorkDirHeader, t.TempDir())
+	rec := httptest.NewRecorder()
+	f.srv.ServeThread(rec, req, "thread-oa")
+	var res struct {
+		Result struct {
+			IsError bool `json:"isError"`
+			Content []struct {
+				Text string `json:"text"`
+			} `json:"content"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
+		t.Fatalf("解析 tools/call 响应失败: %v: %s", err, rec.Body.String())
+	}
+	text := ""
+	if len(res.Result.Content) > 0 {
+		text = res.Result.Content[0].Text
+	}
+	return text, res.Result.IsError
+}
+
+// waitFor 轮询等待条件成立；仅用于断言后台 goroutine 的最终状态。
+func waitFor(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("等待超时: %s", what)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func newOpenArtifactFixture(t *testing.T, mut func(*config.Config), helperEnv ...string) *openArtifactFixture {
+	t.Helper()
+	dataDir := t.TempDir()
+	cfg := config.Defaults()
+	cfg.OpenArtifact.Enabled = true
+	if mut != nil {
+		mut(&cfg)
+	}
+	if err := config.Save(dataDir, cfg); err != nil {
+		t.Fatalf("config.Save 失败: %v", err)
+	}
+	// MCP 调用需要能把会话解析到项目，因此登记一个项目和会话。
+	st, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatalf("打开测试数据库失败: %v", err)
+	}
+	t.Cleanup(func() { st.Close() })
+	if err := st.UpsertProject(context.Background(), store.Project{ID: "proj-oa", Name: "oa", Path: t.TempDir()}); err != nil {
+		t.Fatalf("插入测试项目失败: %v", err)
+	}
+	if err := st.CreateThread(context.Background(), store.Thread{ID: "thread-oa", ProjectID: "proj-oa", Title: "oa", Provider: "memory"}); err != nil {
+		t.Fatalf("登记测试会话失败: %v", err)
+	}
+	srv := mcp.New(mcp.Options{Store: st})
+	f := &openArtifactFixture{a: &App{dataDir: dataDir, mcp: srv}, srv: srv, dataDir: dataDir, startLog: filepath.Join(t.TempDir(), "starts.log")}
+	f.a.oa.detectNode = func(context.Context, string) noderuntime.Status { return noderuntime.Status{OK: true} }
+	f.a.oa.commandFactory = func(ctx context.Context) (*exec.Cmd, error) {
+		cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestOpenArtifactHelperProcess$")
+		cmd.Env = append(os.Environ(), "GO_WANT_OA_APP_HELPER=1", "OA_HELPER_STARTLOG="+f.startLog)
+		cmd.Env = append(cmd.Env, helperEnv...)
+		return cmd, nil
+	}
+	t.Cleanup(f.a.closeOpenArtifact)
+	return f
+}
+
+func TestOpenArtifactActivateWithValidCacheDoesNotStartProcess(t *testing.T) {
+	f := newOpenArtifactFixture(t, nil)
+	f.writeCache(t, openartifact.CLIVersion)
+
+	f.a.activateOpenArtifact(f.config(t))
+
+	if !mcpHasTool(t, f.srv, "Artifact") {
+		t.Fatal("有有效缓存时应注册缓存里的工具")
+	}
+	if f.a.OpenArtifactSkill() != "cached-skill" {
+		t.Fatalf("skill 应取自缓存, 实际 %q", f.a.OpenArtifactSkill())
+	}
+	if f.a.OpenArtifactStarting() {
+		t.Fatal("Prewarm=false 且有缓存时不应启动进程")
+	}
+	if ready, _ := f.a.OpenArtifactState(); ready {
+		t.Fatal("进程不应就绪")
+	}
+	if n := f.starts(t); n != 0 {
+		t.Fatalf("不应启动进程, 实际启动 %d 次", n)
+	}
+}
+
+func TestOpenArtifactLazyStartOnToolCallStartsOnce(t *testing.T) {
+	f := newOpenArtifactFixture(t, nil, "OA_HELPER_DELAY=300ms")
+	f.writeCache(t, openartifact.CLIVersion)
+	f.a.activateOpenArtifact(f.config(t))
+
+	var wg sync.WaitGroup
+	type result struct {
+		text    string
+		isError bool
+	}
+	results := make([]result, 2)
+	for i := range results {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			text, isErr := f.callArtifact(t)
+			results[i] = result{text, isErr}
+		}()
+	}
+	wg.Wait()
+
+	for i, r := range results {
+		if r.isError || !strings.Contains(r.text, `"ok":true`) {
+			t.Fatalf("第 %d 次调用应成功: %+v", i, r)
+		}
+	}
+	if n := f.starts(t); n != 1 {
+		t.Fatalf("并发调用只应启动 1 次进程, 实际 %d 次", n)
+	}
+	// 进程就绪后再调用不再启动。
+	if _, isErr := f.callArtifact(t); isErr {
+		t.Fatal("就绪后调用应成功")
+	}
+	if n := f.starts(t); n != 1 {
+		t.Fatalf("就绪后不应再启动, 实际 %d 次", n)
+	}
+}
+
+func TestOpenArtifactActivateWithoutCacheStartsAndWritesCache(t *testing.T) {
+	f := newOpenArtifactFixture(t, nil)
+
+	f.a.activateOpenArtifact(f.config(t))
+	waitFor(t, "桥接就绪", func() bool { ready, _ := f.a.OpenArtifactState(); return ready })
+
+	waitFor(t, "缓存写出", func() bool { _, ok := openartifact.LoadCache(f.a.openArtifactCachePath()); return ok })
+	c, _ := openartifact.LoadCache(f.a.openArtifactCachePath())
+	if c.Version != openartifact.CLIVersion || c.Skill != "live-skill" || len(c.Tools) != 1 || c.Tools[0].Name != "Artifact" {
+		t.Fatalf("缓存内容不符: %+v", c)
+	}
+	if filepath.Base(filepath.Dir(f.a.openArtifactCachePath())) != "open-artifact" {
+		t.Fatalf("缓存路径应在 open-artifact 目录下: %s", f.a.openArtifactCachePath())
+	}
+	if f.a.OpenArtifactSkill() != "live-skill" {
+		t.Fatalf("skill 应取自进程, 实际 %q", f.a.OpenArtifactSkill())
+	}
+}
+
+func TestOpenArtifactCacheVersionMismatchIsIgnored(t *testing.T) {
+	f := newOpenArtifactFixture(t, nil)
+	f.writeCache(t, "0.0.1")
+
+	f.a.activateOpenArtifact(f.config(t))
+	waitFor(t, "桥接就绪", func() bool { ready, _ := f.a.OpenArtifactState(); return ready })
+
+	if n := f.starts(t); n != 1 {
+		t.Fatalf("缓存版本不符应视为无效并启动进程, 实际启动 %d 次", n)
+	}
+	waitFor(t, "缓存按有效版本刷新", func() bool {
+		c, ok := openartifact.LoadCache(f.a.openArtifactCachePath())
+		return ok && c.Version == openartifact.CLIVersion
+	})
+	if f.a.OpenArtifactSkill() != "live-skill" {
+		t.Fatalf("不应使用过期缓存的 skill, 实际 %q", f.a.OpenArtifactSkill())
+	}
+}
+
+func TestOpenArtifactPrewarmStartsOnActivate(t *testing.T) {
+	f := newOpenArtifactFixture(t, func(cfg *config.Config) { cfg.OpenArtifact.Prewarm = true })
+	f.writeCache(t, openartifact.CLIVersion)
+
+	f.a.activateOpenArtifact(f.config(t))
+	if f.a.OpenArtifactSkill() != "cached-skill" {
+		t.Fatal("预热开启时仍应先用缓存注册 skill")
+	}
+	waitFor(t, "桥接就绪", func() bool { ready, _ := f.a.OpenArtifactState(); return ready })
+	if n := f.starts(t); n != 1 {
+		t.Fatalf("Prewarm=true 应启动 1 次进程, 实际 %d 次", n)
+	}
+}
+
+func TestOpenArtifactSetPrewarmStartsWhenEnabled(t *testing.T) {
+	f := newOpenArtifactFixture(t, nil)
+	f.writeCache(t, openartifact.CLIVersion)
+	f.a.activateOpenArtifact(f.config(t))
+	if f.starts(t) != 0 {
+		t.Fatal("激活后不应启动进程")
+	}
+
+	if err := f.a.SetOpenArtifactPrewarm(true); err != nil {
+		t.Fatalf("SetOpenArtifactPrewarm(true) 失败: %v", err)
+	}
+	if !f.config(t).OpenArtifact.Prewarm {
+		t.Fatal("Prewarm 应已写入配置")
+	}
+	waitFor(t, "桥接就绪", func() bool { ready, _ := f.a.OpenArtifactState(); return ready })
+
+	if err := f.a.SetOpenArtifactPrewarm(false); err != nil {
+		t.Fatalf("SetOpenArtifactPrewarm(false) 失败: %v", err)
+	}
+	if f.config(t).OpenArtifact.Prewarm {
+		t.Fatal("Prewarm 应已关闭")
+	}
+	if ready, _ := f.a.OpenArtifactState(); !ready {
+		t.Fatal("关闭预热不应终止运行中的进程")
+	}
+}
+
+func TestOpenArtifactEnsureWaiterReturnsWhenStopped(t *testing.T) {
+	// 进程握手被延迟，等待方阻塞在 ensure 上；此时 stop 必须唤醒它。
+	f := newOpenArtifactFixture(t, nil, "OA_HELPER_DELAY=5s")
+	f.writeCache(t, openartifact.CLIVersion)
+	f.a.activateOpenArtifact(f.config(t))
+
+	errCh := make(chan error, 1)
+	go func() {
+		_, err := f.a.ensureOpenArtifactBridge(context.Background())
+		errCh <- err
+	}()
+	waitFor(t, "进入启动中", f.a.OpenArtifactStarting)
+
+	f.a.stopOpenArtifact()
+	select {
+	case err := <-errCh:
+		if !errors.Is(err, openartifact.ErrNotReady) {
+			t.Fatalf("stop 后等待方应返回 ErrNotReady, 实际 %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("stop 后等待方仍被阻塞")
+	}
+
+	// stop 之后新的调用不得再拉起进程。
+	startsBefore := f.starts(t)
+	if _, err := f.a.ensureOpenArtifactBridge(context.Background()); err == nil {
+		t.Fatal("功能已停止时 ensure 应返回错误")
+	}
+	if f.starts(t) != startsBefore {
+		t.Fatal("功能已停止时不应启动进程")
+	}
+}
+
+func TestOpenArtifactEnsureWaiterReturnsOnClose(t *testing.T) {
+	f := newOpenArtifactFixture(t, nil, "OA_HELPER_DELAY=5s")
+	f.writeCache(t, openartifact.CLIVersion)
+	f.a.activateOpenArtifact(f.config(t))
+
+	errCh := make(chan error, 1)
+	go func() {
+		_, err := f.a.ensureOpenArtifactBridge(context.Background())
+		errCh <- err
+	}()
+	waitFor(t, "进入启动中", f.a.OpenArtifactStarting)
+
+	f.a.closeOpenArtifact()
+	select {
+	case err := <-errCh:
+		if err == nil {
+			t.Fatal("close 后等待方应返回错误")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("close 后等待方仍被阻塞")
+	}
+}
+
+func TestOpenArtifactEnsureHonorsContextCancel(t *testing.T) {
+	f := newOpenArtifactFixture(t, nil, "OA_HELPER_DELAY=5s")
+	f.writeCache(t, openartifact.CLIVersion)
+	f.a.activateOpenArtifact(f.config(t))
+
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	if _, err := f.a.ensureOpenArtifactBridge(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("ctx 超时应返回 DeadlineExceeded, 实际 %v", err)
+	}
+}
+
+func TestOpenArtifactEnsureReportsStartFailure(t *testing.T) {
+	f := newOpenArtifactFixture(t, nil, "OA_HELPER_MODE=exit")
+	f.writeCache(t, openartifact.CLIVersion)
+	f.a.activateOpenArtifact(f.config(t))
+
+	if _, err := f.a.ensureOpenArtifactBridge(context.Background()); err == nil {
+		t.Fatal("进程启动失败时 ensure 应返回错误")
+	}
+	if f.a.OpenArtifactStarting() {
+		t.Fatal("启动失败后 starting 应复位")
+	}
+	if _, isErr := f.callArtifact(t); !isErr {
+		t.Fatal("桥接不可用时工具调用应返回错误")
+	}
+}
+
+func TestOpenArtifactUpdateNoNewerVersion(t *testing.T) {
+	f := newOpenArtifactFixture(t, nil)
+	f.writeCache(t, openartifact.CLIVersion)
+	f.a.activateOpenArtifact(f.config(t))
+	f.a.oa.latestVersion = func(context.Context, string, []string) (string, error) { return openartifact.CLIVersion, nil }
+
+	version, updated, err := f.a.UpdateOpenArtifact(context.Background())
+	if err != nil || updated || version != openartifact.CLIVersion {
+		t.Fatalf("得到 (%q, %v, %v), 期望 (%q, false, nil)", version, updated, err, openartifact.CLIVersion)
+	}
+	if f.config(t).OpenArtifact.Version != "" {
+		t.Fatal("没有更新时不应写入配置版本")
+	}
+	if f.starts(t) != 0 {
+		t.Fatal("没有更新时不应重启进程")
+	}
+}
+
+func TestOpenArtifactUpdateSuccessWritesConfigAndCache(t *testing.T) {
+	f := newOpenArtifactFixture(t, nil)
+	f.writeCache(t, openartifact.CLIVersion)
+	f.a.activateOpenArtifact(f.config(t))
+	f.a.oa.latestVersion = func(context.Context, string, []string) (string, error) { return "99.0.0", nil }
+
+	version, updated, err := f.a.UpdateOpenArtifact(context.Background())
+	if err != nil || !updated || version != "99.0.0" {
+		t.Fatalf("得到 (%q, %v, %v), 期望 (99.0.0, true, nil)", version, updated, err)
+	}
+	if got := f.config(t).OpenArtifact.Version; got != "99.0.0" {
+		t.Fatalf("配置版本应为 99.0.0, 实际 %q", got)
+	}
+	if f.a.OpenArtifactVersion() != "99.0.0" {
+		t.Fatalf("有效版本应为 99.0.0, 实际 %q", f.a.OpenArtifactVersion())
+	}
+	waitFor(t, "缓存刷新为新版本", func() bool {
+		c, ok := openartifact.LoadCache(f.a.openArtifactCachePath())
+		return ok && c.Version == "99.0.0"
+	})
+}
+
+func TestOpenArtifactUpdateFailureRollsBackConfig(t *testing.T) {
+	// 先用 CLIVersion 的缓存激活；更新到新版本后，进程启动失败。
+	f := newOpenArtifactFixture(t, nil, "OA_HELPER_MODE=exit")
+	f.writeCache(t, openartifact.CLIVersion)
+	f.a.activateOpenArtifact(f.config(t))
+	f.a.oa.latestVersion = func(context.Context, string, []string) (string, error) { return "99.0.0", nil }
+
+	version, updated, err := f.a.UpdateOpenArtifact(context.Background())
+	if err == nil || updated {
+		t.Fatalf("启动失败应返回错误且 updated=false, 实际 (%q, %v, %v)", version, updated, err)
+	}
+	if version != openartifact.CLIVersion {
+		t.Fatalf("失败时应返回旧版本 %q, 实际 %q", openartifact.CLIVersion, version)
+	}
+	if got := f.config(t).OpenArtifact.Version; got != "" {
+		t.Fatalf("配置版本应回退为空, 实际 %q", got)
+	}
+	if f.a.OpenArtifactVersion() != openartifact.CLIVersion {
+		t.Fatalf("有效版本应回到内置版本, 实际 %q", f.a.OpenArtifactVersion())
+	}
+	if f.a.OpenArtifactSkill() != "cached-skill" {
+		t.Fatalf("应按旧版本缓存重新激活, skill=%q", f.a.OpenArtifactSkill())
+	}
+	if !mcpHasTool(t, f.srv, "Artifact") {
+		t.Fatal("回退后应重新注册旧版本缓存里的工具")
+	}
+}
+
+func TestOpenArtifactUpdateWhenFeatureDisabledOnlyWritesConfig(t *testing.T) {
+	f := newOpenArtifactFixture(t, func(cfg *config.Config) { cfg.OpenArtifact.Enabled = false })
+	f.a.activateOpenArtifact(f.config(t))
+	f.a.oa.latestVersion = func(context.Context, string, []string) (string, error) { return "99.0.0", nil }
+
+	version, updated, err := f.a.UpdateOpenArtifact(context.Background())
+	if err != nil || !updated || version != "99.0.0" {
+		t.Fatalf("得到 (%q, %v, %v), 期望 (99.0.0, true, nil)", version, updated, err)
+	}
+	if f.config(t).OpenArtifact.Version != "99.0.0" || f.starts(t) != 0 {
+		t.Fatal("功能未启用时只应写配置、不启动进程")
+	}
+}
+
+func TestOpenArtifactUpdateRequiresNode(t *testing.T) {
+	f := newOpenArtifactFixture(t, nil)
+	f.a.oa.detectNode = func(context.Context, string) noderuntime.Status { return noderuntime.Status{} }
+	if _, updated, err := f.a.UpdateOpenArtifact(context.Background()); err == nil || updated {
+		t.Fatalf("Node 不可用时应返回错误, 实际 updated=%v err=%v", updated, err)
+	}
 }

@@ -14,6 +14,10 @@ type openArtifactProvider interface {
 	OpenArtifactNodeStatus(ctx context.Context) noderuntime.Status
 	DownloadOpenArtifactNode(ctx context.Context, progress func(done, total int64)) (noderuntime.Status, error)
 	SetOpenArtifactEnabled(enabled bool) error
+	SetOpenArtifactPrewarm(enabled bool) error
+	OpenArtifactVersion() string
+	OpenArtifactStarting() bool
+	UpdateOpenArtifact(ctx context.Context) (version string, updated bool, err error)
 	OpenArtifactState() (ready bool, err error)
 	OpenArtifactHomeURL(ctx context.Context) (string, error)
 	OpenArtifactTypes() []openartifact.ArtifactType
@@ -75,6 +79,42 @@ func (c *Client) SetOpenArtifactEnabled(enabled bool) error {
 		return openartifact.ErrNotReady
 	}
 	return provider.SetOpenArtifactEnabled(enabled)
+}
+
+// SetOpenArtifactPrewarm 保存「启动时预热」开关。
+func (c *Client) SetOpenArtifactPrewarm(enabled bool) error {
+	provider := c.openArtifactService()
+	if provider == nil {
+		return openartifact.ErrNotReady
+	}
+	return provider.SetOpenArtifactPrewarm(enabled)
+}
+
+// OpenArtifactVersion 返回当前有效的 @open-artifact/cli 版本。
+func (c *Client) OpenArtifactVersion() string {
+	provider := c.openArtifactService()
+	if provider == nil {
+		return openartifact.CLIVersion
+	}
+	return provider.OpenArtifactVersion()
+}
+
+// OpenArtifactStarting 返回桥接进程当前是否正在启动。
+func (c *Client) OpenArtifactStarting() bool {
+	provider := c.openArtifactService()
+	if provider == nil {
+		return false
+	}
+	return provider.OpenArtifactStarting()
+}
+
+// UpdateOpenArtifact 查询并更新 @open-artifact/cli 版本，返回最终版本与是否发生了更新。
+func (c *Client) UpdateOpenArtifact(ctx context.Context) (string, bool, error) {
+	provider := c.openArtifactService()
+	if provider == nil {
+		return "", false, openartifact.ErrNotReady
+	}
+	return provider.UpdateOpenArtifact(ctx)
 }
 
 // OpenArtifactState 返回 open-artifact 桥接当前是否就绪及最近一次错误。

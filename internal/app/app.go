@@ -1629,9 +1629,7 @@ func Open(opts Options) (*App, error) {
 	appInstance.oa.removeListener = backend.AddThreadsChangedListener(appInstance.handleOpenArtifactThreadsChanged)
 	appInstance.oa.mu.Unlock()
 	client.SetOpenArtifact(appInstance)
-	if cfg.OpenArtifact.Enabled {
-		appInstance.startOpenArtifact()
-	}
+	appInstance.activateOpenArtifact(cfg)
 	if agyAccountsMgr != nil {
 		ctx, cancel := context.WithCancel(context.Background())
 		appInstance.quotaCancel = cancel

@@ -21,6 +21,10 @@ type OpenArtifactClient interface {
 	OpenArtifactNodeStatus(ctx context.Context) noderuntime.Status
 	DownloadOpenArtifactNode(ctx context.Context, progress func(done, total int64)) (noderuntime.Status, error)
 	SetOpenArtifactEnabled(enabled bool) error
+	SetOpenArtifactPrewarm(enabled bool) error
+	OpenArtifactVersion() string
+	OpenArtifactStarting() bool
+	UpdateOpenArtifact(ctx context.Context) (version string, updated bool, err error)
 	OpenArtifactState() (ready bool, err error)
 	OpenArtifactHomeURL(ctx context.Context) (string, error)
 	OpenArtifactTypes() []openartifact.ArtifactType
@@ -51,10 +55,17 @@ var openArtifactUI struct {
 
 	toggleBusy  bool
 	toggleErr   string
+	prewarmBusy bool
+	prewarmErr  string
 	bridgeReady bool
 	bridgeErr   string
 	stateLoaded bool
 	pollGen     uint64
+
+	version        string
+	updating       bool
+	updateUpToDate bool
+	updateErr      string
 
 	openingHome bool
 	homeErr     string
@@ -75,10 +86,16 @@ func resetOpenArtifactUIForTest() {
 	openArtifactUI.downloadErr = ""
 	openArtifactUI.toggleBusy = false
 	openArtifactUI.toggleErr = ""
+	openArtifactUI.prewarmBusy = false
+	openArtifactUI.prewarmErr = ""
 	openArtifactUI.bridgeReady = false
 	openArtifactUI.bridgeErr = ""
 	openArtifactUI.stateLoaded = false
 	openArtifactUI.pollGen++
+	openArtifactUI.version = ""
+	openArtifactUI.updating = false
+	openArtifactUI.updateUpToDate = false
+	openArtifactUI.updateErr = ""
 	openArtifactUI.openingHome = false
 	openArtifactUI.homeErr = ""
 	openArtifactUI.mu.Unlock()
@@ -138,10 +155,16 @@ func ensureOpenArtifactLoaded(st *SettingsState) {
 		openArtifactUI.downloadErr = ""
 		openArtifactUI.toggleBusy = false
 		openArtifactUI.toggleErr = ""
+		openArtifactUI.prewarmBusy = false
+		openArtifactUI.prewarmErr = ""
 		openArtifactUI.bridgeReady = false
 		openArtifactUI.bridgeErr = ""
 		openArtifactUI.stateLoaded = false
 		openArtifactUI.pollGen++
+		openArtifactUI.version = ""
+		openArtifactUI.updating = false
+		openArtifactUI.updateUpToDate = false
+		openArtifactUI.updateErr = ""
 		openArtifactUI.openingHome = false
 		openArtifactUI.homeErr = ""
 	} else {
@@ -165,12 +188,25 @@ func ensureOpenArtifactLoaded(st *SettingsState) {
 	}
 }
 
+func applyOpenArtifactStateLocked(ready bool, stateErr error) bool {
+	errText := ""
+	if stateErr != nil {
+		errText = stateErr.Error()
+	}
+	changed := openArtifactUI.bridgeReady != ready || openArtifactUI.bridgeErr != errText
+	openArtifactUI.stateLoaded = true
+	openArtifactUI.bridgeReady = ready
+	openArtifactUI.bridgeErr = errText
+	return changed
+}
+
 func loadOpenArtifactStatus(st *SettingsState, client OpenArtifactClient) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
 	status := client.OpenArtifactNodeStatus(ctx)
 	ready, stateErr := client.OpenArtifactState()
+	version := client.OpenArtifactVersion()
 
 	openArtifactUI.mu.Lock()
 	if openArtifactUI.owner != st || !sameOpenArtifactClient(openArtifactUI.client, client) {
@@ -180,13 +216,8 @@ func loadOpenArtifactStatus(st *SettingsState, client OpenArtifactClient) {
 	openArtifactUI.nodeLoaded = true
 	openArtifactUI.nodeLoading = false
 	openArtifactUI.nodeStatus = status
-	openArtifactUI.stateLoaded = true
-	openArtifactUI.bridgeReady = ready
-	if stateErr != nil {
-		openArtifactUI.bridgeErr = stateErr.Error()
-	} else {
-		openArtifactUI.bridgeErr = ""
-	}
+	openArtifactUI.version = version
+	applyOpenArtifactStateLocked(ready, stateErr)
 	openArtifactUI.mu.Unlock()
 
 	st.invalidate()
@@ -252,17 +283,87 @@ func setOpenArtifactEnabled(st *SettingsState, enabled bool) {
 			return
 		}
 		openArtifactUI.toggleBusy = false
-		openArtifactUI.stateLoaded = true
-		openArtifactUI.bridgeReady = ready
-		if stateErr != nil {
-			openArtifactUI.bridgeErr = stateErr.Error()
-		} else {
-			openArtifactUI.bridgeErr = ""
-		}
+		applyOpenArtifactStateLocked(ready, stateErr)
 		openArtifactUI.mu.Unlock()
 		st.invalidate()
 
-		if enabled && !ready && stateErr == nil {
+		if enabled && !ready && stateErr == nil && client.OpenArtifactStarting() {
+			pollOpenArtifactState(st, client, pollGen)
+		}
+	}()
+}
+
+func setOpenArtifactPrewarm(st *SettingsState, enabled bool) {
+	if st == nil {
+		return
+	}
+	client, ok := openArtifactClient(st)
+	if !ok {
+		return
+	}
+
+	st.cfgMu.Lock()
+	featureEnabled := st.cfg.OpenArtifact.Enabled
+	st.cfgMu.Unlock()
+	if !featureEnabled {
+		return
+	}
+
+	openArtifactUI.mu.Lock()
+	if openArtifactUI.prewarmBusy {
+		openArtifactUI.mu.Unlock()
+		return
+	}
+	openArtifactUI.prewarmBusy = true
+	openArtifactUI.prewarmErr = ""
+	var pollGen uint64
+	if enabled {
+		openArtifactUI.pollGen++
+		pollGen = openArtifactUI.pollGen
+	}
+	openArtifactUI.mu.Unlock()
+
+	// 同步写入设置草稿和 base，避免开关弹回或在保存其他草稿时把磁盘配置覆盖回去。
+	st.mu.Lock()
+	st.cfgMu.Lock()
+	prev := st.cfg.OpenArtifact.Prewarm
+	st.cfg.OpenArtifact.Prewarm = enabled
+	st.base.OpenArtifact.Prewarm = enabled
+	st.cfgMu.Unlock()
+	st.mu.Unlock()
+	st.invalidate()
+
+	go func() {
+		if err := client.SetOpenArtifactPrewarm(enabled); err != nil {
+			st.mu.Lock()
+			st.cfgMu.Lock()
+			st.cfg.OpenArtifact.Prewarm = prev
+			st.base.OpenArtifact.Prewarm = prev
+			st.cfgMu.Unlock()
+			st.mu.Unlock()
+
+			openArtifactUI.mu.Lock()
+			if openArtifactUI.owner == st && sameOpenArtifactClient(openArtifactUI.client, client) {
+				openArtifactUI.prewarmBusy = false
+				openArtifactUI.prewarmErr = err.Error()
+			}
+			openArtifactUI.mu.Unlock()
+			st.invalidate()
+			return
+		}
+
+		ready, stateErr := client.OpenArtifactState()
+		openArtifactUI.mu.Lock()
+		if openArtifactUI.owner != st || !sameOpenArtifactClient(openArtifactUI.client, client) {
+			openArtifactUI.mu.Unlock()
+			return
+		}
+		openArtifactUI.prewarmBusy = false
+		applyOpenArtifactStateLocked(ready, stateErr)
+		openArtifactUI.mu.Unlock()
+		st.invalidate()
+
+		if enabled && !ready && stateErr == nil && client.OpenArtifactStarting() {
 			pollOpenArtifactState(st, client, pollGen)
 		}
 	}()
@@ -289,27 +390,21 @@ func pollOpenArtifactState(st *SettingsState, client OpenArtifactClient, pollGen
 			return
 		}
 
+		starting := client.OpenArtifactStarting()
 		ready, stateErr := client.OpenArtifactState()
-		errText := ""
-		if stateErr != nil {
-			errText = stateErr.Error()
-		}
 
 		openArtifactUI.mu.Lock()
 		if openArtifactUI.owner != st || !sameOpenArtifactClient(openArtifactUI.client, client) || openArtifactUI.pollGen != pollGen {
 			openArtifactUI.mu.Unlock()
 			return
 		}
-		changed := openArtifactUI.bridgeReady != ready || openArtifactUI.bridgeErr != errText
-		openArtifactUI.stateLoaded = true
-		openArtifactUI.bridgeReady = ready
-		openArtifactUI.bridgeErr = errText
+		changed := applyOpenArtifactStateLocked(ready, stateErr)
 		openArtifactUI.mu.Unlock()
 
 		if changed {
 			st.invalidate()
 		}
-		if ready || stateErr != nil {
+		if ready || stateErr != nil || !starting {
 			return
 		}
 	}
@@ -398,13 +493,7 @@ func startOpenArtifactNodeDownload(st *SettingsState) {
 			openArtifactUI.mu.Unlock()
 			return
 		}
-		openArtifactUI.stateLoaded = true
-		openArtifactUI.bridgeReady = ready
-		if stateErr != nil {
-			openArtifactUI.bridgeErr = stateErr.Error()
-		} else {
-			openArtifactUI.bridgeErr = ""
-		}
+		applyOpenArtifactStateLocked(ready, stateErr)
 		openArtifactUI.mu.Unlock()
 		st.invalidate()
 
@@ -424,19 +513,13 @@ func startOpenArtifactNodeDownload(st *SettingsState) {
 				openArtifactUI.mu.Unlock()
 				return
 			}
-			openArtifactUI.stateLoaded = true
-			openArtifactUI.bridgeReady = ready
-			if stateErr != nil {
-				openArtifactUI.bridgeErr = stateErr.Error()
-			} else {
-				openArtifactUI.bridgeErr = ""
-			}
+			applyOpenArtifactStateLocked(ready, stateErr)
 			openArtifactUI.pollGen++
 			pollGen := openArtifactUI.pollGen
 			openArtifactUI.mu.Unlock()
 			st.invalidate()
 
-			if !ready && stateErr == nil {
+			if !ready && stateErr == nil && client.OpenArtifactStarting() {
 				pollOpenArtifactState(st, client, pollGen)
 			}
 		}
@@ -461,8 +544,12 @@ func openOpenArtifactHome(st *SettingsState) {
 		return
 	}
 
+	st.cfgMu.Lock()
+	enabled := st.cfg.OpenArtifact.Enabled
+	st.cfgMu.Unlock()
+
 	openArtifactUI.mu.Lock()
-	if openArtifactUI.openingHome || !openArtifactUI.bridgeReady {
+	if openArtifactUI.openingHome || !enabled || !openArtifactUI.nodeStatus.OK {
 		openArtifactUI.mu.Unlock()
 		return
 	}
@@ -472,7 +559,7 @@ func openOpenArtifactHome(st *SettingsState) {
 	st.invalidate()
 
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 		homeURL, err := client.OpenArtifactHomeURL(ctx)
 		cancel()
 
@@ -481,11 +568,19 @@ func openOpenArtifactHome(st *SettingsState) {
 			err = errors.New("openartifact: 未获取到主页地址")
 		}
 
+		var ready bool
+		var stateErr error
+		if err == nil {
+			ready, stateErr = client.OpenArtifactState()
+		}
+
 		openArtifactUI.mu.Lock()
 		if openArtifactUI.owner == st && sameOpenArtifactClient(openArtifactUI.client, client) {
 			openArtifactUI.openingHome = false
 			if err != nil {
 				openArtifactUI.homeErr = err.Error()
+			} else {
+				applyOpenArtifactStateLocked(ready, stateErr)
 			}
 		}
 		openArtifactUI.mu.Unlock()
@@ -508,6 +603,69 @@ func openOpenArtifactHome(st *SettingsState) {
 	}()
 }
 
+func checkOpenArtifactUpdate(st *SettingsState) {
+	if st == nil {
+		return
+	}
+	client, ok := openArtifactClient(st)
+	if !ok {
+		return
+	}
+
+	openArtifactUI.mu.Lock()
+	if openArtifactUI.updating || !openArtifactUI.nodeStatus.OK {
+		openArtifactUI.mu.Unlock()
+		return
+	}
+	openArtifactUI.updating = true
+	openArtifactUI.updateUpToDate = false
+	openArtifactUI.updateErr = ""
+	openArtifactUI.mu.Unlock()
+	st.invalidate()
+
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+		version, updated, err := client.UpdateOpenArtifact(ctx)
+		cancel()
+
+		ready, stateErr := client.OpenArtifactState()
+		if strings.TrimSpace(version) == "" {
+			version = client.OpenArtifactVersion()
+		}
+
+		openArtifactUI.mu.Lock()
+		if openArtifactUI.owner == st && sameOpenArtifactClient(openArtifactUI.client, client) {
+			openArtifactUI.updating = false
+			if strings.TrimSpace(version) != "" {
+				openArtifactUI.version = version
+			}
+			if err != nil {
+				openArtifactUI.updateUpToDate = false
+				openArtifactUI.updateErr = err.Error()
+			} else {
+				openArtifactUI.updateErr = ""
+				openArtifactUI.updateUpToDate = !updated
+			}
+			applyOpenArtifactStateLocked(ready, stateErr)
+		}
+		openArtifactUI.mu.Unlock()
+		st.invalidate()
+	}()
+}
+
+func renderOpenArtifactErrorText(c *ui.Context, errText string) {
+	if errText == "" {
+		return
+	}
+	ui.Text(c, errText).
+		FontSize(uiFont(TypeFootnote)).
+		TextColor(ThemeDanger(c)).
+		SingleLine().
+		Shrink(1).
+		MinWidth(0).
+		Tooltip(errText)
+}
+
 type openArtifactEnabledControl struct{}
 
 func (openArtifactEnabledControl) render(c *ui.Context, st *SettingsState, s setting) {
@@ -528,15 +686,7 @@ func (openArtifactEnabledControl) render(c *ui.Context, st *SettingsState, s set
 	}
 	openArtifactUI.mu.Unlock()
 
-	if errText != "" {
-		ui.Text(c, errText).
-			FontSize(uiFont(TypeFootnote)).
-			TextColor(ThemeDanger(c)).
-			SingleLine().
-			Shrink(1).
-			MinWidth(0).
-			Tooltip(errText)
-	}
+	renderOpenArtifactErrorText(c, errText)
 
 	label := "切换" + s.Title
 	if busy {
@@ -546,6 +696,37 @@ func (openArtifactEnabledControl) render(c *ui.Context, st *SettingsState, s set
 	val := enabled
 	Switch(c, s.ID+"-switch", &val, label, func(next bool) {
 		setOpenArtifactEnabled(st, next)
+	})
+}
+
+type openArtifactPrewarmControl struct{}
+
+func (openArtifactPrewarmControl) render(c *ui.Context, st *SettingsState, s setting) {
+	ensureOpenArtifactLoaded(st)
+
+	var featureEnabled, prewarm bool
+	if st != nil {
+		st.cfgMu.Lock()
+		featureEnabled = st.cfg.OpenArtifact.Enabled
+		prewarm = st.cfg.OpenArtifact.Prewarm
+		st.cfgMu.Unlock()
+	}
+
+	openArtifactUI.mu.Lock()
+	busy := openArtifactUI.prewarmBusy
+	errText := openArtifactUI.prewarmErr
+	openArtifactUI.mu.Unlock()
+
+	renderOpenArtifactErrorText(c, errText)
+
+	label := "切换" + s.Title
+	if busy || !featureEnabled {
+		SwitchDisabled(c, s.ID+"-switch", prewarm, label)
+		return
+	}
+	val := prewarm
+	Switch(c, s.ID+"-switch", &val, label, func(next bool) {
+		setOpenArtifactPrewarm(st, next)
 	})
 }
 
@@ -623,15 +804,7 @@ func (openArtifactNodeControl) render(c *ui.Context, st *SettingsState, s settin
 		FontSize(uiFont(TypeFootnote)).
 		TextColor(ThemeSecondaryText(c)).
 		SingleLine()
-	if downloadErr != "" {
-		ui.Text(c, downloadErr).
-			FontSize(uiFont(TypeFootnote)).
-			TextColor(ThemeDanger(c)).
-			SingleLine().
-			Shrink(1).
-			MinWidth(0).
-			Tooltip(downloadErr)
-	}
+	renderOpenArtifactErrorText(c, downloadErr)
 	Button(c, ButtonOpts{
 		Key:     "btn-artifact-download-node",
 		Text:    "下载 Node",
@@ -640,26 +813,66 @@ func (openArtifactNodeControl) render(c *ui.Context, st *SettingsState, s settin
 	})
 }
 
+type openArtifactVersionControl struct{}
+
+func (openArtifactVersionControl) render(c *ui.Context, st *SettingsState, s setting) {
+	ensureOpenArtifactLoaded(st)
+
+	openArtifactUI.mu.Lock()
+	nodeOK := openArtifactUI.nodeStatus.OK
+	version := openArtifactUI.version
+	updating := openArtifactUI.updating
+	upToDate := openArtifactUI.updateUpToDate
+	updateErr := openArtifactUI.updateErr
+	openArtifactUI.mu.Unlock()
+
+	if ver := strings.TrimPrefix(strings.TrimSpace(version), "v"); ver != "" {
+		ui.Text(c, "v"+ver).
+			FontSize(uiFont(TypeFootnote)).
+			TextColor(ThemeSecondaryText(c)).
+			SingleLine()
+	}
+	if upToDate && updateErr == "" && !updating {
+		ui.Text(c, "已是最新").
+			FontSize(uiFont(TypeFootnote)).
+			TextColor(ThemeSecondaryText(c)).
+			SingleLine()
+	}
+	renderOpenArtifactErrorText(c, updateErr)
+
+	label := "检查更新"
+	if updating {
+		label = "检查中…"
+	}
+	Button(c, ButtonOpts{
+		Key:      "btn-artifact-check-update",
+		Text:     label,
+		Variant:  ButtonSecondary,
+		Disabled: !nodeOK || updating,
+		Loading:  updating,
+		OnClick:  func() { checkOpenArtifactUpdate(st) },
+	})
+}
+
 type openArtifactHomeControl struct{}
 
 func (openArtifactHomeControl) render(c *ui.Context, st *SettingsState, s setting) {
 	ensureOpenArtifactLoaded(st)
 
+	var enabled bool
+	if st != nil {
+		st.cfgMu.Lock()
+		enabled = st.cfg.OpenArtifact.Enabled
+		st.cfgMu.Unlock()
+	}
+
 	openArtifactUI.mu.Lock()
-	ready := openArtifactUI.bridgeReady
+	nodeOK := openArtifactUI.nodeStatus.OK
 	opening := openArtifactUI.openingHome
 	homeErr := openArtifactUI.homeErr
 	openArtifactUI.mu.Unlock()
 
-	if homeErr != "" {
-		ui.Text(c, homeErr).
-			FontSize(uiFont(TypeFootnote)).
-			TextColor(ThemeDanger(c)).
-			SingleLine().
-			Shrink(1).
-			MinWidth(0).
-			Tooltip(homeErr)
-	}
+	renderOpenArtifactErrorText(c, homeErr)
 
 	label := "打开主页"
 	if opening {
@@ -669,7 +882,7 @@ func (openArtifactHomeControl) render(c *ui.Context, st *SettingsState, s settin
 		Key:      "btn-artifact-open-home",
 		Text:     label,
 		Variant:  ButtonSecondary,
-		Disabled: !ready || opening,
+		Disabled: !enabled || !nodeOK || opening,
 		Loading:  opening,
 		OnClick:  func() { openOpenArtifactHome(st) },
 	})
