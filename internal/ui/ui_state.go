@@ -109,7 +109,7 @@ const legacySidePaneDiffID = "diff"
 
 func normalizeInspectorPreference(pref InspectorPreference) InspectorPreference {
 	switch pref.Active {
-	case sidePaneFileID, sidePaneGitID, sidePanePreviewID:
+	case sidePaneFileID, sidePaneGitID, sidePanePreviewID, sidePaneArtifactsID:
 	case legacySidePaneDiffID:
 		pref.Active = sidePaneGitID
 	default:

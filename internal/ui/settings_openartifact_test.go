@@ -53,6 +53,13 @@ type fakeOpenArtifactClient struct {
 	openErr       error
 	themeCalls    []openArtifactThemeCall
 	artifactTypes []openartifact.ArtifactType
+	enabled       bool
+}
+
+func (f *fakeOpenArtifactClient) OpenArtifactEnabled() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.enabled
 }
 
 func (f *fakeOpenArtifactClient) OpenArtifactNodeStatus(context.Context) noderuntime.Status {

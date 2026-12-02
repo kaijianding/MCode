@@ -282,6 +282,8 @@ type chatState struct {
 	mu           sync.Mutex
 	windowActive atomic.Bool
 	inspector    inspectorState
+	// artifacts 是右栏「作品」面板的状态，由自身的 mu 保护。
+	artifacts artifactsPaneState
 
 	client Client
 	// services 由 servicesMu 单独保护，不要直接读写，统一走 uiServices / setUIServices。

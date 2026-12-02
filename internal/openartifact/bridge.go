@@ -44,6 +44,9 @@ const (
 const ProfileRules = "用用户使用的语言写 artifact 里的文字和给用户的回复；用户写中文时用简体中文。\n" +
 	"mcode 会在右侧浏览器自动打开 artifact；不要让用户手动打开链接或访问 Open Artifact 主页。"
 
+// subscribeTimeout 是 hello 后订阅 daemon 事件的等待上限。
+const subscribeTimeout = 5 * time.Second
+
 // ErrNotReady 表示桥接进程未启动、已关闭或已退出。
 var ErrNotReady = errors.New("openartifact: 桥接进程未就绪")
 
@@ -65,6 +68,9 @@ type Options struct {
 	Host Host
 	// Logf 记录 stderr 与诊断日志；为空时丢弃日志。
 	Logf func(string, ...any)
+	// ArtifactsChanged 在 daemon 推送 artifacts/changed 事件时被调用（作品增删改）；为空时忽略。
+	// 在读取循环里同步调用，实现必须立即返回。
+	ArtifactsChanged func()
 	// CLIVersion 指定 @open-artifact/cli 的版本；为空时使用内置的 CLIVersion。
 	CLIVersion string
 	// CommandFactory 非空时替代默认的 npx 命令，仅供测试注入假桥接进程。
@@ -332,6 +338,12 @@ func (b *Bridge) Start(ctx context.Context) error {
 		b.mu.Unlock()
 	}
 
+	// 订阅 daemon 事件（artifacts/changed）；失败只记日志，不影响启动。
+	subCtx, cancel := context.WithTimeout(ctx, subscribeTimeout)
+	defer cancel()
+	if _, err := b.call(subCtx, false, "subscribe", map[string]any{"on": true}); err != nil {
+		b.logf("openartifact: 订阅事件失败: %v", err)
+	}
 	return nil
 }
 
@@ -858,8 +870,16 @@ func (b *Bridge) handleNotification(ctx context.Context, method string, params j
 		}
 	case "bridge.reattached":
 		go b.handleReattached(ctx, params, readyCh, doneCh)
+	case "event":
+		// params 是 daemon 的 HarnessEvent：{type, ...}；这里只关心作品变化。
+		var ev struct {
+			Type string `json:"type"`
+		}
+		if err := json.Unmarshal(params, &ev); err == nil && ev.Type == "artifacts/changed" && b.opts.ArtifactsChanged != nil {
+			b.opts.ArtifactsChanged()
+		}
 	default:
-		// 忽略未知通知（如未订阅的 event 扩展字段）。
+		// 忽略未知通知。
 	}
 }
 

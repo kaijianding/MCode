@@ -23,6 +23,7 @@ type openArtifactProvider interface {
 	OpenArtifactOpen(ctx context.Context, threadID, artifactID string) error
 	SetOpenArtifactTheme(dark bool, accentHex string)
 	OpenArtifactTypes() []openartifact.ArtifactType
+	OpenArtifactEnabled() bool
 }
 
 var _ mcodeui.OpenArtifactClient = (*Client)(nil)
@@ -162,4 +163,13 @@ func (c *Client) OpenArtifactTypes() []openartifact.ArtifactType {
 		return nil
 	}
 	return provider.OpenArtifactTypes()
+}
+
+// OpenArtifactEnabled 返回 OpenArtifact 是否启用（读内存，可在渲染时调用）。
+func (c *Client) OpenArtifactEnabled() bool {
+	provider := c.openArtifactService()
+	if provider == nil {
+		return false
+	}
+	return provider.OpenArtifactEnabled()
 }

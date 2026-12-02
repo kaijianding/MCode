@@ -469,6 +469,7 @@ func runHelperBridge(mode string, in io.Reader, out io.Writer) {
 	var reattachOnce sync.Once
 	var helloRaw json.RawMessage
 	var shellCommands []json.RawMessage
+	var subscribeCalls []bool
 
 	callHost := func(method string, params any) rpcMessage {
 		mu.Lock()
@@ -692,6 +693,20 @@ func runHelperBridge(mode string, in io.Reader, out io.Writer) {
 								"result":  map[string]any{"ok": true, "returned": len(ir.Messages)},
 							})
 
+						case "subscribe":
+							var sp struct {
+								On bool `json:"on"`
+							}
+							_ = json.Unmarshal(msg.Params, &sp)
+							mu.Lock()
+							subscribeCalls = append(subscribeCalls, sp.On)
+							mu.Unlock()
+							if mode == "subscribe-error" {
+								writeLine(map[string]any{"jsonrpc": "2.0", "id": msg.ID, "error": map[string]any{"code": -32000, "message": "boom"}})
+							} else {
+								writeLine(map[string]any{"jsonrpc": "2.0", "id": msg.ID, "result": map[string]any{"ok": true}})
+							}
+
 						case "tools.call":
 							var tc struct {
 								Name      string `json:"name"`
@@ -797,6 +812,15 @@ func runHelperBridge(mode string, in io.Reader, out io.Writer) {
 									r := callHost("shell.event", map[string]any{"view": view, "session": nil, "event": event})
 									writeLine(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"reply": r.Result}})
 								}(msg.ID, tc.Arguments.View, tc.Arguments.Event)
+							case "subscribe_calls":
+								mu.Lock()
+								calls := append([]bool(nil), subscribeCalls...)
+								mu.Unlock()
+								writeLine(map[string]any{"jsonrpc": "2.0", "id": msg.ID, "result": map[string]any{"calls": calls}})
+							case "emit_event":
+								// 先发 event 通知再应答：宿主按序读取，应答返回时通知已处理完。
+								writeLine(map[string]any{"jsonrpc": "2.0", "method": "event", "params": tc.Arguments.Event})
+								writeLine(map[string]any{"jsonrpc": "2.0", "id": msg.ID, "result": map[string]any{"ok": true}})
 							case "commands":
 								mu.Lock()
 								cmds := append([]json.RawMessage(nil), shellCommands...)
@@ -1125,5 +1149,76 @@ func TestViewOpen(t *testing.T) {
 	b2, ctx2 := startHelper(t, "no-view-open", &fakeHost{})
 	if _, err := b2.ViewOpen(ctx2, "art-7"); err == nil || !strings.Contains(err.Error(), "view.open") {
 		t.Fatalf("缺少 view.open 应返回明确错误: %v", err)
+	}
+}
+
+func subscribeCalls(t *testing.T, ctx context.Context, b *Bridge) []bool {
+	t.Helper()
+	var res struct {
+		Calls []bool `json:"calls"`
+	}
+	if err := json.Unmarshal(helperCall(t, ctx, b, `{"action":"subscribe_calls"}`), &res); err != nil {
+		t.Fatalf("解析 subscribe 记录失败: %v", err)
+	}
+	return res.Calls
+}
+
+func TestBridgeSubscribeAfterHello(t *testing.T) {
+	b, ctx := startHelper(t, "basic", &fakeHost{})
+	if got := subscribeCalls(t, ctx, b); !reflect.DeepEqual(got, []bool{true}) {
+		t.Fatalf("hello 后应订阅一次 subscribe{on:true}, 实际 %v", got)
+	}
+}
+
+func TestBridgeSubscribeFailureDoesNotBlockStart(t *testing.T) {
+	b, logs, logMu := newHelperBridge(t, "subscribe-error", &fakeHost{})
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := b.Start(ctx); err != nil {
+		t.Fatalf("subscribe 失败不应影响 Start: %v", err)
+	}
+	defer func() { _ = b.Close() }()
+	if !b.Ready() {
+		t.Fatal("subscribe 失败后桥接仍应就绪")
+	}
+	logMu.Lock()
+	joined := strings.Join(*logs, "\n")
+	logMu.Unlock()
+	if !strings.Contains(joined, "订阅事件失败") {
+		t.Fatalf("应记录订阅失败日志: %q", joined)
+	}
+}
+
+func TestBridgeArtifactsChangedCallsBack(t *testing.T) {
+	var mu sync.Mutex
+	calls := 0
+	b, _, _ := newHelperBridge(t, "basic", &fakeHost{})
+	b.opts.ArtifactsChanged = func() { mu.Lock(); calls++; mu.Unlock() }
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := b.Start(ctx); err != nil {
+		t.Fatalf("Start 失败: %v", err)
+	}
+	defer func() { _ = b.Close() }()
+	count := func() int { mu.Lock(); defer mu.Unlock(); return calls }
+
+	helperCall(t, ctx, b, `{"action":"emit_event","event":{"type":"artifacts/changed","id":"a1"}}`)
+	if n := count(); n != 1 {
+		t.Fatalf("artifacts/changed 应回调一次, 实际 %d", n)
+	}
+	// 其它 type、缺 type、非对象载荷都不回调。
+	for _, ev := range []string{`{"type":"artifacts/other","id":"a1"}`, `{"type":"session/status"}`, `{"id":"a1"}`, `"artifacts/changed"`} {
+		helperCall(t, ctx, b, fmt.Sprintf(`{"action":"emit_event","event":%s}`, ev))
+	}
+	if n := count(); n != 1 {
+		t.Fatalf("其它事件不应回调, 实际 %d", n)
+	}
+}
+
+func TestBridgeArtifactsChangedWithoutCallbackIsIgnored(t *testing.T) {
+	b, ctx := startHelper(t, "basic", &fakeHost{})
+	helperCall(t, ctx, b, `{"action":"emit_event","event":{"type":"artifacts/changed","id":"a1"}}`)
+	if !b.Ready() {
+		t.Fatal("未设置回调时收到事件不应影响桥接")
 	}
 }

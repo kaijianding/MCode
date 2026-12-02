@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"mcode/internal/testenv"
@@ -320,7 +321,7 @@ func TestSidePaneWidthPersistSkippedWithoutPersistence(t *testing.T) {
 
 // 保证注册表覆盖三个面板且顺序即优先级。
 func TestSidePanesRegistryOrder(t *testing.T) {
-	want := []string{sidePaneFileID, sidePaneGitID, sidePanePreviewID}
+	want := []string{sidePaneFileID, sidePaneGitID, sidePaneArtifactsID, sidePanePreviewID}
 	if len(sidePanes) != len(want) {
 		t.Fatalf("注册表应包含 %d 个面板, got %d", len(want), len(sidePanes))
 	}
@@ -346,7 +347,7 @@ func TestSidePanesRegistryOrder(t *testing.T) {
 	}
 }
 
-// 注册表里每个面板都要带齐开关入口的注册信息，且动作 id 必须在快捷键表里找得到，
+// 注册表里每个面板都要带齐开关入口的注册信息；设了默认快捷键的面板，动作 id 必须在快捷键表里找得到，
 // 否则菜单 Accelerator 会退化成 fallback、快捷键也触发不到该面板。
 func TestSidePaneEntryPointRegistry(t *testing.T) {
 	shortcutIDs := make(map[string]bool)
@@ -355,9 +356,18 @@ func TestSidePaneEntryPointRegistry(t *testing.T) {
 	}
 	for i := range sidePanes {
 		p := &sidePanes[i]
-		if p.actionID == "" || p.menuLabel == "" || p.menuAccel == "" ||
+		if p.actionID == "" || p.menuLabel == "" ||
 			p.paletteID == "" || p.paletteTitle == "" || p.toggle == nil {
 			t.Fatalf("面板 %q 的开关入口注册信息不完整: %+v", p.id, p)
+		}
+		if p.id == sidePaneArtifactsID {
+			if p.menuAccel != "" || shortcutIDs[p.actionID] {
+				t.Fatalf("面板 %q 不应设默认快捷键: accel=%q inDefaults=%v", p.id, p.menuAccel, shortcutIDs[p.actionID])
+			}
+			continue
+		}
+		if p.menuAccel == "" {
+			t.Fatalf("面板 %q 缺少 menuAccel: %+v", p.id, p)
 		}
 		if !shortcutIDs[p.actionID] {
 			t.Fatalf("面板 %q 的 actionID %q 不在 shortcutDefaults 中", p.id, p.actionID)
@@ -374,6 +384,7 @@ func TestSidePaneByAction(t *testing.T) {
 		"toggle-file-manager": sidePaneFileID,
 		"toggle-preview":      sidePanePreviewID,
 		"toggle-git-pane":     sidePaneGitID,
+		"toggle-artifacts":    sidePaneArtifactsID,
 	}
 	for actionID, wantID := range cases {
 		p := sidePaneByAction(actionID)
@@ -394,15 +405,15 @@ func TestSidePaneByAction(t *testing.T) {
 
 // 注册表生成的命令面板项数量与 id/标题/kind 必须与注册表一致，且 run 真的能开关面板。
 func TestSidePanePaletteItems(t *testing.T) {
-	items := sidePanePaletteItems()
-	if len(items) != len(sidePanes)+1 {
-		t.Fatalf("命令面板项应有 %d 条, got %d", len(sidePanes)+1, len(items))
-	}
 	s := sidePaneTestState(t)
 	defer s.close()
+	panes := visibleSidePanes(s)
+	items := sidePanePaletteItems(s)
+	if len(items) != len(panes)+1 {
+		t.Fatalf("命令面板项应有 %d 条, got %d", len(panes)+1, len(items))
+	}
 
-	for i := range sidePanes {
-		p := &sidePanes[i]
+	for i, p := range panes {
 		it := items[i]
 		title := "显示/隐藏" + p.title
 		if p.id == sidePaneGitID {
@@ -424,12 +435,17 @@ func TestSidePanePaletteItems(t *testing.T) {
 
 // 注册表生成的菜单项数量与标签、点击派发的动作 id 都要与注册表一致。
 func TestSidePaneMenuItems(t *testing.T) {
+	s := sidePaneTestState(t)
+	defer s.close()
+	window := &mygo.Window{}
+	registerChatWindow(window, s)
+	defer unregisterChatWindow(window)
+	panes := visibleSidePanes(s)
 	items := sidePaneMenuItems()
-	if len(items) != len(sidePanes) {
-		t.Fatalf("菜单项应有 %d 条, got %d", len(sidePanes), len(items))
+	if len(items) != len(panes) {
+		t.Fatalf("菜单项应有 %d 条, got %d", len(panes), len(items))
 	}
-	for i := range sidePanes {
-		p := &sidePanes[i]
+	for i, p := range panes {
 		it := items[i]
 		label := "显示/隐藏" + p.title
 		if p.id == sidePaneGitID {

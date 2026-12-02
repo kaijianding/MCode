@@ -343,7 +343,7 @@ func buildRoot(client Client, opts ...Option) (*chatState, func(c *ui.Context)) 
 					}
 				case "find-in-thread":
 					// 终端、网页预览或文件预览聚焦时优先打开对应搜索条；否则打开会话内查找条（由 chat_find.go 渲染）。
-					if !openTerminalSearchIfFocused(state) && !openPreviewFindIfFocused(state) && !openFileManagerFindIfFocused(state) {
+					if !openTerminalSearchIfFocused(state) && !openPreviewFindIfFocused(state) && !openFileManagerFindIfFocused(state) && !openArtifactsSearchIfFocused(state) {
 						state.openChatFind()
 					}
 				case "toggle-sidebar":

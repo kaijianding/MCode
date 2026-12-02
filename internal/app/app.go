@@ -137,6 +137,10 @@ type App struct {
 	automationSleep *remote.SleepGuard
 	// OpenPreviewNewTab 在指定会话所在桌面窗口的右侧浏览器新标签页打开 URL；由装配层接入。
 	OpenPreviewNewTab func(threadID, url string) error
+	// OnOpenArtifactsChanged 在 daemon 推送作品变化（artifacts/changed）时调用，供右栏「作品」刷新；由装配层接入，须立即返回。
+	OnOpenArtifactsChanged func()
+	// OnOpenArtifactEnabledChanged 在 OpenArtifact 启用状态被设置页修改后调用，供右栏增减「作品」页签；由装配层接入。
+	OnOpenArtifactEnabledChanged func()
 	// openArtifactDeliverWake 供测试替身拦截 wake.deliver 到 SendHostEvent 的调用。
 	openArtifactDeliverWake func(ctx context.Context, threadID, text string) error
 	oa                      openArtifactState
@@ -1620,6 +1624,9 @@ func Open(opts Options) (*App, error) {
 		// automationSleep 与 autoSvc 同时创建，这里只做保存，清理时统一 Stop。
 		automationSleep:   autoSleep,
 		OpenPreviewNewTab: mcodeui.OpenPreviewURLInNewTabForThread,
+
+		OnOpenArtifactsChanged:       mcodeui.NotifyOpenArtifactsChanged,
+		OnOpenArtifactEnabledChanged: mcodeui.NotifyOpenArtifactEnabledChanged,
 	}
 	appInstanceMu.Unlock()
 	migrateOwned = false

@@ -244,7 +244,7 @@ func renderChat(c *ui.Context, s *chatState) {
 			// 终端、网页预览或文件预览聚焦时优先打开对应的搜索条；其余场景打开会话内查找。
 			// 注册表里该条目不进每帧注册集合，与 ⌘K、⌘B 的做法一致，避免被 dispatchActiveShortcut 抢占。
 			if mods, key, ok := shortcutBindingFor("find-in-thread"); ok && c.Shortcut(mods, key) {
-				if !openTerminalSearchIfFocused(s) && !openPreviewFindIfFocused(s) && !openFileManagerFindIfFocused(s) {
+				if !openTerminalSearchIfFocused(s) && !openPreviewFindIfFocused(s) && !openFileManagerFindIfFocused(s) && !openArtifactsSearchIfFocused(s) {
 					s.openChatFind()
 				}
 			}

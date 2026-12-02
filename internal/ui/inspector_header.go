@@ -33,24 +33,27 @@ func renderInspectorHeader(c *ui.Context, s *chatState, st *inspectorSessionStat
 	type selection struct {
 		index  int
 		active string
+		panes  int
 	}
 	s.mu.Lock()
 	active := st.Active
 	s.mu.Unlock()
 	selectionState := ui.Local(header, "inspector-selection", func() selection { return selection{} })
-	if selectionState.active != active {
-		selectionState.active = active
-		for i := range sidePanes {
-			if sidePanes[i].id == active {
+	// 页签按可见面板的下标选中：「作品」被隐藏时下标不能按 sidePanes 对齐。
+	panes := visibleSidePanes(s)
+	if selectionState.active != active || selectionState.panes != len(panes) {
+		selectionState.active, selectionState.panes = active, len(panes)
+		for i := range panes {
+			if panes[i].id == active {
 				selectionState.index = i
 				break
 			}
 		}
 	}
 	header.Children(func() {
-		tabs := ui.TabsBase(c.Key("inspector-tabs"), &selectionState.index, len(sidePanes))
+		tabs := ui.TabsBase(c.Key("inspector-tabs"), &selectionState.index, len(panes))
 		tabs.List.Grow(1).Shrink(1).MinWidth(0).ClipX().Children(func() {
-			for i, pane := range sidePanes {
+			for i, pane := range panes {
 				tab := tabs.Tab(i).Height(height).Padding(0, Space4).Gap(Space2).AlignItems(ui.Center).Label(pane.title).MinWidth(0).Shrink(1)
 				focusRing(c, tab)
 				s.mu.Lock()
@@ -85,8 +88,8 @@ func renderInspectorHeader(c *ui.Context, s *chatState, st *inspectorSessionStat
 		s.mu.Lock()
 		curActive := st.Active
 		s.mu.Unlock()
-		if selectionState.index >= 0 && selectionState.index < len(sidePanes) && sidePanes[selectionState.index].id != curActive {
-			nextID := sidePanes[selectionState.index].id
+		if selectionState.index >= 0 && selectionState.index < len(panes) && panes[selectionState.index].id != curActive {
+			nextID := panes[selectionState.index].id
 			selectionState.active = nextID
 			s.mu.Lock()
 			hasBadge := st.follow != nil && st.follow.badges[nextID] > 0

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -46,6 +47,8 @@ type openArtifactState struct {
 	version string
 	// updateMu 串行化手动更新。
 	updateMu sync.Mutex
+	// enabled 是内存里的 cfg.OpenArtifact.Enabled：启动与 activate 时按配置同步，设置页修改后更新，界面渲染时直接读，不碰文件。
+	enabled atomic.Bool
 
 	// theme 是界面最近一次上报的主题；themeMu 串行化「读取已保存主题并下发」，避免快速切换时旧值覆盖新值。
 	theme   openArtifactTheme
@@ -154,7 +157,16 @@ func (a *App) SetOpenArtifactEnabled(enabled bool) error {
 	} else {
 		a.stopOpenArtifact()
 	}
+	a.oa.enabled.Store(enabled)
+	if fn := a.OnOpenArtifactEnabledChanged; fn != nil {
+		fn()
+	}
 	return nil
+}
+
+// OpenArtifactEnabled 返回 OpenArtifact 是否启用；读内存里已加载的配置，不读文件，可在渲染时调用。
+func (a *App) OpenArtifactEnabled() bool {
+	return a.oa.enabled.Load()
 }
 
 // SetOpenArtifactPrewarm 保存「启动时预热」开关；开启且功能已启用时立即后台预热。
@@ -213,6 +225,7 @@ func (a *App) openArtifactCachePath() string {
 // 有当前版本的有效缓存就直接用缓存注册工具与 skill，不启动进程（Prewarm 开启时再后台预热）；
 // 没有有效缓存时启动进程，以填充缓存。
 func (a *App) activateOpenArtifact(cfg config.Config) {
+	a.oa.enabled.Store(cfg.OpenArtifact.Enabled)
 	version := openartifact.EffectiveCLIVersion(cfg.OpenArtifact.Version)
 	var cache openartifact.Cache
 	cacheOK := false
@@ -544,6 +557,12 @@ func (a *App) runOpenArtifactStart(ctx context.Context, cancel context.CancelFun
 		Env:        loginenv.Environ(),
 		Host:       openArtifactHost{app: a},
 		Logf:       log.Printf,
+		// 每次事件时才读回调字段，桥接重启后仍有效。
+		ArtifactsChanged: func() {
+			if fn := a.OnOpenArtifactsChanged; fn != nil {
+				fn()
+			}
+		},
 
 		CLIVersion:     version,
 		CommandFactory: a.oa.commandFactory,

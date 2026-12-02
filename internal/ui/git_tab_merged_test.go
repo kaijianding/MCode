@@ -31,9 +31,9 @@ func (f *gitTabMergedFakeClient) GitHeadPushed(context.Context, string) (bool, e
 	return false, nil
 }
 
-func TestGitTabMerged_RegistryHasThreeTabs(t *testing.T) {
-	wantIDs := []string{sidePaneFileID, sidePaneGitID, sidePanePreviewID}
-	wantTitles := []string{"文件", "Git", "浏览器"}
+func TestGitTabMerged_RegistryHasFourTabs(t *testing.T) {
+	wantIDs := []string{sidePaneFileID, sidePaneGitID, sidePaneArtifactsID, sidePanePreviewID}
+	wantTitles := []string{"文件", "Git", "作品", "浏览器"}
 	if len(sidePanes) != len(wantIDs) {
 		t.Fatalf("右栏应只有 %d 个 Tab，实际 %d 个", len(wantIDs), len(sidePanes))
 	}

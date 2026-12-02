@@ -97,10 +97,10 @@ type paletteItem struct {
 
 // sidePanePaletteItems 由 side_pane.go 的注册表生成右侧分栏面板的命令面板开关项。
 // 循环变量先拷贝到局部变量，避免所有 run 闭包捕获同一个值。
-func sidePanePaletteItems() []paletteItem {
-	items := make([]paletteItem, 0, len(sidePanes))
-	for i := range sidePanes {
-		p := &sidePanes[i]
+func sidePanePaletteItems(s *chatState) []paletteItem {
+	panes := visibleSidePanes(s)
+	items := make([]paletteItem, 0, len(panes)+1)
+	for _, p := range panes {
 		toggle := p.toggle
 		title := "显示/隐藏" + p.title
 		if p.id == sidePaneGitID {
@@ -416,7 +416,7 @@ func buildPaletteItems(s *chatState) []paletteItem {
 	items = append(items, stewardPaletteItems(s)...)
 
 	// 右侧分栏面板（改动、文件管理、网页预览）的开关项由 side_pane.go 的注册表生成。
-	items = append(items, sidePanePaletteItems()...)
+	items = append(items, sidePanePaletteItems(s)...)
 	items = append(items, paletteItem{
 		id:         "cmd-toggle-diff",
 		shortcutID: "toggle-diff",

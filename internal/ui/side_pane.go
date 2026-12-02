@@ -13,6 +13,8 @@ const (
 	sidePaneFileID    = "file"
 	sidePanePreviewID = "preview"
 	sidePaneGitID     = "git"
+	// sidePaneArtifactsID 是「作品」面板：只在 OpenArtifact 启用时出现在页签栏、菜单和命令面板里。
+	sidePaneArtifactsID = "artifacts"
 )
 
 // sidePane 只描述目的和旧入口；开关、选择和宽度由 Inspector 拥有。
@@ -31,6 +33,9 @@ type sidePane struct {
 	menuAccel    string
 	paletteID    string
 	paletteTitle string
+
+	// requiresOpenArtifact 为 true 时，面板只在 OpenArtifact 启用时可见。
+	requiresOpenArtifact bool
 }
 
 // sidePanes 的顺序就是顶部目的标签顺序。
@@ -60,12 +65,32 @@ func init() {
 			paletteID: "cmd-toggle-git-pane", paletteTitle: "显示/隐藏 Git 面板",
 		},
 		{
+			id: sidePaneArtifactsID, title: "作品", splitKey: "chat-inspector-split",
+			render: renderArtifactsPane, actionID: "toggle-artifacts", toggle: toggleArtifactsPane,
+			menuLabel: "显示/隐藏作品",
+			paletteID: "cmd-toggle-artifacts", paletteTitle: "显示/隐藏作品面板",
+			requiresOpenArtifact: true,
+		},
+		{
 			id: sidePanePreviewID, title: "浏览器", splitKey: "chat-inspector-split",
 			render: renderPreviewPanel, actionID: "toggle-preview", toggle: togglePreview,
 			menuLabel: "显示/隐藏网页预览", menuAccel: "Shift+CmdOrCtrl+B",
 			paletteID: "cmd-open-preview", paletteTitle: "打开 Web 预览",
 		},
 	}
+}
+
+// visibleSidePanes 返回当前应显示的面板（页签栏顺序）：OpenArtifact 未启用时剔除「作品」。
+// 启用状态只读内存，渲染时可以调用。
+func visibleSidePanes(s *chatState) []*sidePane {
+	enabled := s.openArtifactEnabled()
+	out := make([]*sidePane, 0, len(sidePanes))
+	for i := range sidePanes {
+		if p := &sidePanes[i]; enabled || !p.requiresOpenArtifact {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // sidePaneByAction 按快捷键/菜单动作 id 取注册表中的面板，未知 id 返回 nil。
@@ -522,6 +547,7 @@ func renderInspectorBody(c *ui.Context, s *chatState, width float32, topAligned 
 	if st == nil {
 		return
 	}
+	inspectorFallbackHiddenPane(s, st)
 	renderInspectorHeader(c, s, st, topAligned)
 	s.mu.Lock()
 	open := st.Open
@@ -610,4 +636,25 @@ func releaseSidePanePreferences(s *chatState) {
 	sidePanePrefsMu.Lock()
 	delete(sidePanePrefs, s)
 	sidePanePrefsMu.Unlock()
+}
+
+// inspectorFallbackHiddenPane 在当前面板已不可见（OpenArtifact 被关闭，或持久化的偏好停在「作品」）时退回「文件」页签；
+// 只改 Active，不改变右栏的开合。
+func inspectorFallbackHiddenPane(s *chatState, st *inspectorSessionState) {
+	if s.openArtifactEnabled() {
+		return
+	}
+	s.mu.Lock()
+	hidden := st.Active == sidePaneArtifactsID
+	if hidden {
+		st.Active = sidePaneFileID
+		st.generation++
+	}
+	s.mu.Unlock()
+	if !hidden {
+		return
+	}
+	inspectorSyncVisibility(st)
+	inspectorRemember(s)
+	s.invalidate()
 }

@@ -251,6 +251,15 @@ func TestOpenArtifactHelperProcess(t *testing.T) {
 				time.Sleep(delay)
 				reply(id, map[string]any{"protocol": 1, "features": []string{"inbox.return", "shell.command", "shell.event", "view.open"}})
 			}(msg.ID)
+		case "subscribe":
+			reply(msg.ID, map[string]any{"ok": true})
+			// OA_HELPER_EMIT_CHANGED=1 时，订阅成功后推一条 artifacts/changed 事件。
+			if os.Getenv("OA_HELPER_EMIT_CHANGED") == "1" {
+				data, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "method": "event", "params": map[string]any{"type": "artifacts/changed", "id": "a1"}})
+				wmu.Lock()
+				_, _ = os.Stdout.Write(append(data, '\n'))
+				wmu.Unlock()
+			}
 		case "shell.command":
 			if p := os.Getenv("OA_HELPER_CMDLOG"); p != "" {
 				if f, err := os.OpenFile(p, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644); err == nil {
@@ -879,6 +888,7 @@ type fakeOpenArtifactProvider struct {
 	themeCalled int
 	themeDark   bool
 	themeAccent string
+	enabled     bool
 }
 
 func (f *fakeOpenArtifactProvider) OpenArtifactNodeStatus(context.Context) noderuntime.Status {
@@ -910,6 +920,7 @@ func (f *fakeOpenArtifactProvider) SetOpenArtifactTheme(dark bool, accentHex str
 	f.themeAccent = accentHex
 }
 func (f *fakeOpenArtifactProvider) OpenArtifactTypes() []openartifact.ArtifactType { return nil }
+func (f *fakeOpenArtifactProvider) OpenArtifactEnabled() bool                      { return f.enabled }
 
 func TestClientOpenArtifactProviderNil(t *testing.T) {
 	for _, c := range []*Client{nil, {}} {
@@ -940,4 +951,92 @@ func TestClientOpenArtifactProviderNil(t *testing.T) {
 	if p.themeCalled != 1 || !p.themeDark || p.themeAccent != "#0a84ff" {
 		t.Fatalf("SetOpenArtifactTheme 转发异常: %+v", p)
 	}
+}
+
+func TestOpenArtifactEnabledFollowsConfigAndSetter(t *testing.T) {
+	f := newOpenArtifactFixture(t, nil)
+	if f.a.OpenArtifactEnabled() {
+		t.Fatal("尚未激活时应为未启用")
+	}
+	f.writeCache(t, openartifact.CLIVersion)
+	f.a.activateOpenArtifact(f.config(t))
+	if !f.a.OpenArtifactEnabled() {
+		t.Fatal("按已启用配置激活后应为启用")
+	}
+
+	changed := 0
+	f.a.OnOpenArtifactEnabledChanged = func() { changed++ }
+	if err := f.a.SetOpenArtifactEnabled(false); err != nil {
+		t.Fatalf("SetOpenArtifactEnabled(false) 失败: %v", err)
+	}
+	if f.a.OpenArtifactEnabled() || changed != 1 {
+		t.Fatalf("关闭后应为未启用且回调一次: enabled=%v changed=%d", f.a.OpenArtifactEnabled(), changed)
+	}
+	if err := f.a.SetOpenArtifactEnabled(true); err != nil {
+		t.Fatalf("SetOpenArtifactEnabled(true) 失败: %v", err)
+	}
+	if !f.a.OpenArtifactEnabled() || changed != 2 {
+		t.Fatalf("开启后应为启用且回调两次: enabled=%v changed=%d", f.a.OpenArtifactEnabled(), changed)
+	}
+}
+
+func TestOpenArtifactEnabledNotChangedOnSaveFailure(t *testing.T) {
+	a := &App{}
+	changed := false
+	a.OnOpenArtifactEnabledChanged = func() { changed = true }
+	if err := a.SetOpenArtifactEnabled(true); err == nil {
+		t.Fatal("数据目录未配置时应返回错误")
+	}
+	if a.OpenArtifactEnabled() || changed {
+		t.Fatal("保存失败时不得更新启用状态或触发回调")
+	}
+}
+
+func TestOpenArtifactEnabledClientForwarding(t *testing.T) {
+	var nilClient *Client
+	if nilClient.OpenArtifactEnabled() || (&Client{}).OpenArtifactEnabled() {
+		t.Fatal("provider 为 nil 时应返回 false")
+	}
+	c := &Client{}
+	p := &fakeOpenArtifactProvider{enabled: true}
+	c.SetOpenArtifact(p)
+	defer c.SetOpenArtifact(nil)
+	if !c.OpenArtifactEnabled() {
+		t.Fatal("应透传 provider 的启用状态")
+	}
+}
+
+func TestOpenArtifactArtifactsChangedCallback(t *testing.T) {
+	got := make(chan struct{}, 4)
+	f := newOpenArtifactFixture(t, nil, "OA_HELPER_EMIT_CHANGED=1")
+	f.a.OnOpenArtifactsChanged = func() { got <- struct{}{} }
+	f.a.activateOpenArtifact(f.config(t))
+	select {
+	case <-got:
+	case <-time.After(5 * time.Second):
+		t.Fatal("daemon 推送 artifacts/changed 后应调用 OnOpenArtifactsChanged")
+	}
+	if ready, _ := f.a.OpenArtifactState(); !ready {
+		t.Fatal("桥接应已就绪")
+	}
+}
+
+func TestOpenArtifactArtifactsChangedSurvivesBridgeRestart(t *testing.T) {
+	got := make(chan struct{}, 8)
+	// Prewarm=true：第二次激活有缓存时仍会启动进程。
+	f := newOpenArtifactFixture(t, func(cfg *config.Config) { cfg.OpenArtifact.Prewarm = true }, "OA_HELPER_EMIT_CHANGED=1")
+	f.a.OnOpenArtifactsChanged = func() { got <- struct{}{} }
+	f.a.activateOpenArtifact(f.config(t))
+	wait := func(what string) {
+		t.Helper()
+		select {
+		case <-got:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%s: 应收到作品变化回调", what)
+		}
+	}
+	wait("首次启动")
+	f.a.stopOpenArtifact()
+	f.a.activateOpenArtifact(f.config(t))
+	wait("重启后")
 }

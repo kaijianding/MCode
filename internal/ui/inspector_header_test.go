@@ -63,8 +63,8 @@ func TestInspectorEntryRouting(t *testing.T) {
 	registerChatWindow(window, s)
 	defer unregisterChatWindow(window)
 	menu := sidePaneMenuItems()
-	palette := sidePanePaletteItems()
-	for i, pane := range sidePanes {
+	palette := sidePanePaletteItems(s)
+	for i, pane := range visibleSidePanes(s) {
 		menuLabel, paletteTitle := "显示/隐藏"+pane.title, "显示/隐藏"+pane.title
 		if pane.id == sidePaneGitID {
 			menuLabel, paletteTitle = pane.menuLabel, pane.paletteTitle
@@ -75,7 +75,7 @@ func TestInspectorEntryRouting(t *testing.T) {
 		inspectorClose(s)
 		menu[i].Click(nil, nil)
 		menuID, _, ok := s.popPendingAction()
-		if !ok || sidePaneByAction(menuID) != &sidePanes[i] {
+		if !ok || sidePaneByAction(menuID) != pane {
 			t.Fatalf("菜单路由错误：%s", pane.id)
 		}
 		sidePaneByAction(menuID).toggle(s)
@@ -93,7 +93,7 @@ func TestInspectorEntryRouting(t *testing.T) {
 			t.Fatalf("快捷键未绑定：%s", pane.actionID)
 		}
 		id, _, ok := matchShortcut(mods, key)
-		if !ok || sidePaneByAction(id) != &sidePanes[i] {
+		if !ok || sidePaneByAction(id) != pane {
 			t.Fatalf("快捷键路由错误：%s", pane.id)
 		}
 		sidePaneByAction(id).toggle(s)

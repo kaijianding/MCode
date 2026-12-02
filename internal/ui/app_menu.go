@@ -440,6 +440,10 @@ func sidePaneMenuItems() []*mygo.MenuItem {
 	items := make([]*mygo.MenuItem, 0, len(sidePanes))
 	for i := range sidePanes {
 		p := &sidePanes[i]
+		// 原生菜单不属于任何窗口，启用状态取自 syncOpenArtifactPaneEnabled 维护的全局镜像。
+		if p.requiresOpenArtifact && !openArtifactPaneEnabled.Load() {
+			continue
+		}
 		id := p.actionID
 		label := "显示/隐藏" + p.title
 		if p.id == sidePaneGitID {

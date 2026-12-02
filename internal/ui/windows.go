@@ -108,6 +108,7 @@ func registerChatWindow(win *mygo.Window, state *chatState) {
 	chatWindowsMu.Lock()
 	chatWindows[win] = state
 	chatWindowsMu.Unlock()
+	syncOpenArtifactPaneEnabled(state)
 }
 
 // unregisterChatWindow 在窗口关闭后清除登记，避免留下已关闭的状态。

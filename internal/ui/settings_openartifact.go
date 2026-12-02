@@ -29,6 +29,8 @@ type OpenArtifactClient interface {
 	OpenArtifactOpen(ctx context.Context, threadID, artifactID string) error
 	SetOpenArtifactTheme(dark bool, accentHex string)
 	OpenArtifactTypes() []openartifact.ArtifactType
+	// OpenArtifactEnabled 返回是否启用；只读内存，可在渲染时调用。
+	OpenArtifactEnabled() bool
 }
 
 var openArtifactUI struct {

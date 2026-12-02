@@ -23,6 +23,12 @@ const (
 type ArtifactSummary struct {
 	ID, Title, Type, Thumbnail, Project, Root string
 	UpdatedAt                                 time.Time
+	// ViewURL 是作品的 Shell 页面地址（<daemon>/a/<id>）；旧版 daemon 不返回时为空。
+	ViewURL string
+	// OwnerSession 是 owner.session：创建或持有该作品的会话 id（mcode 握手时以线程 id 作为 session）；无 owner 时为空。
+	OwnerSession string
+	// Working 为 true 表示 owner 会话当前这一轮正在处理该作品（owner.working）；旧版 daemon 不返回该字段，视为 false。
+	Working bool
 }
 
 // ListArtifacts 从 daemon 读取全部作品（GET <origin>/api/open-artifact.artifacts）。
@@ -64,7 +70,12 @@ func fetchArtifacts(ctx context.Context, origin string) ([]ArtifactSummary, erro
 			Thumbnail *string `json:"thumbnail"`
 			Project   *string `json:"project"`
 			Root      string  `json:"root"`
+			ViewURL   string  `json:"view_url"`
 			UpdatedAt string  `json:"updatedAt"`
+			Owner     *struct {
+				Session *string `json:"session"`
+				Working bool    `json:"working"`
+			} `json:"owner"`
 		} `json:"artifacts"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, libraryMaxBytes)).Decode(&res); err != nil {
@@ -75,7 +86,7 @@ func fetchArtifacts(ctx context.Context, origin string) ([]ArtifactSummary, erro
 		if a.ID == "" {
 			continue
 		}
-		s := ArtifactSummary{ID: a.ID, Title: a.Title, Type: a.Type, Root: a.Root}
+		s := ArtifactSummary{ID: a.ID, Title: a.Title, Type: a.Type, Root: a.Root, ViewURL: a.ViewURL}
 		if a.Thumbnail != nil {
 			s.Thumbnail = *a.Thumbnail
 		}
@@ -83,6 +94,12 @@ func fetchArtifacts(ctx context.Context, origin string) ([]ArtifactSummary, erro
 			s.Project = *a.Project
 		}
 		s.UpdatedAt, _ = time.Parse(time.RFC3339, a.UpdatedAt)
+		if a.Owner != nil {
+			if a.Owner.Session != nil {
+				s.OwnerSession = *a.Owner.Session
+			}
+			s.Working = a.Owner.Working
+		}
 		out = append(out, s)
 	}
 	return out, nil
