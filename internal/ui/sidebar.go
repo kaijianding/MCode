@@ -752,25 +752,26 @@ func (k sidebarSnapshotKey) equal(other sidebarSnapshotKey) bool {
 // sidebarSnapshot 缓存侧栏每帧共用的只读派生数据；仅在 invalidateGen 或关键维度变化时重建。
 // 切片与 map 均为只读快照，渲染代码不得原地修改。
 type sidebarSnapshot struct {
-	key                 sidebarSnapshotKey
-	projects            []Project
-	missingPaths        map[string]bool
-	providers           []ProviderInfo
-	threads             []Thread
-	threadsByProj       map[string][]Thread
-	bulkThreadsByProj   map[string][]Thread
-	collapsed           map[string]bool
-	projectNames        map[string]string
-	draftThreads        map[string]bool
-	chatsTopThreads     []Thread
-	chatsRecentThreads  []Thread
-	chatsEarlierThreads []Thread
-	chatsBeesByParent   map[string][]Thread
-	projTopThreads      map[string][]Thread
-	projBeesByParent    map[string]map[string][]Thread
-	activityGroups      []activityGroup
-	activityMinute      time.Time
-	activityCached      bool
+	key                        sidebarSnapshotKey
+	projects                   []Project
+	missingPaths               map[string]bool
+	providers                  []ProviderInfo
+	threads                    []Thread
+	threadsByProj              map[string][]Thread
+	bulkThreadsByProj          map[string][]Thread
+	collapsed                  map[string]bool
+	projectNames               map[string]string
+	draftThreads               map[string]bool
+	chatsTopThreads            []Thread
+	chatsRecentThreads         []Thread
+	chatsEarlierActiveThreads  []Thread
+	chatsEarlierDormantThreads []Thread
+	chatsBeesByParent          map[string][]Thread
+	projTopThreads             map[string][]Thread
+	projBeesByParent           map[string]map[string][]Thread
+	activityGroups             []activityGroup
+	activityMinute             time.Time
+	activityCached             bool
 }
 
 func composerDraftNonEmpty(d composerDraft) bool {
@@ -942,12 +943,13 @@ func (s *chatState) buildSidebarSnapshot(key sidebarSnapshotKey, now time.Time) 
 
 	var chatsTopThreads []Thread
 	var chatsRecentThreads []Thread
-	var chatsEarlierThreads []Thread
+	var chatsEarlierActiveThreads []Thread
+	var chatsEarlierDormantThreads []Thread
 	var chatsBeesByParent map[string][]Thread
 	if key.chatsProjID != "" {
 		chatsTopThreads, chatsBeesByParent = GroupThreadsByParent(threadsByProj[key.chatsProjID])
 		chatsTopThreads = SortThreads(chatsTopThreads)
-		chatsRecentThreads, chatsEarlierThreads = splitChatsThreadsByDay(chatsTopThreads, key.today)
+		chatsRecentThreads, chatsEarlierActiveThreads, chatsEarlierDormantThreads = splitChatsThreadsByDay(chatsTopThreads, key.today)
 	}
 	projTopThreads := make(map[string][]Thread, len(projects))
 	projBeesByParent := make(map[string]map[string][]Thread, len(projects))
@@ -958,34 +960,36 @@ func (s *chatState) buildSidebarSnapshot(key sidebarSnapshotKey, now time.Time) 
 	}
 
 	return &sidebarSnapshot{
-		key:                 key,
-		projects:            projects,
-		missingPaths:        missingPaths,
-		providers:           providers,
-		threads:             threads,
-		threadsByProj:       threadsByProj,
-		bulkThreadsByProj:   bulkThreadsByProj,
-		collapsed:           collapsed,
-		projectNames:        projectNames,
-		draftThreads:        draftThreads,
-		chatsTopThreads:     chatsTopThreads,
-		chatsRecentThreads:  chatsRecentThreads,
-		chatsEarlierThreads: chatsEarlierThreads,
-		chatsBeesByParent:   chatsBeesByParent,
-		projTopThreads:      projTopThreads,
-		projBeesByParent:    projBeesByParent,
+		key:                        key,
+		projects:                   projects,
+		missingPaths:               missingPaths,
+		providers:                  providers,
+		threads:                    threads,
+		threadsByProj:              threadsByProj,
+		bulkThreadsByProj:          bulkThreadsByProj,
+		collapsed:                  collapsed,
+		projectNames:               projectNames,
+		draftThreads:               draftThreads,
+		chatsTopThreads:            chatsTopThreads,
+		chatsRecentThreads:         chatsRecentThreads,
+		chatsEarlierActiveThreads:  chatsEarlierActiveThreads,
+		chatsEarlierDormantThreads: chatsEarlierDormantThreads,
+		chatsBeesByParent:          chatsBeesByParent,
+		projTopThreads:             projTopThreads,
+		projBeesByParent:           projBeesByParent,
 	}
 }
 
-// splitChatsThreadsByDay 把已排序的临时会话顶层列表拆为平铺区（recent）与折叠区（earlier），
+// splitChatsThreadsByDay 把已排序的临时会话顶层列表拆为平铺区（recent）、
+// 折叠区非休眠（earlierActive）与折叠区已休眠（earlierDormant），
 // 保持原顺序，不做排序。
-func splitChatsThreadsByDay(topThs []Thread, today time.Time) (recent, earlier []Thread) {
+func splitChatsThreadsByDay(topThs []Thread, today time.Time) (recent, earlierActive, earlierDormant []Thread) {
 	if len(topThs) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	for _, th := range topThs {
 		if th.Dormant {
-			earlier = append(earlier, th)
+			earlierDormant = append(earlierDormant, th)
 			continue
 		}
 		at := threadActivityTime(th)
@@ -993,9 +997,9 @@ func splitChatsThreadsByDay(topThs []Thread, today time.Time) (recent, earlier [
 			recent = append(recent, th)
 			continue
 		}
-		earlier = append(earlier, th)
+		earlierActive = append(earlierActive, th)
 	}
-	return recent, earlier
+	return recent, earlierActive, earlierDormant
 }
 
 // filterOutFocusZone 剔除已进入顶部聚焦区的会话，未命中任何聚焦会话时直接返回原切片。

@@ -189,7 +189,8 @@ func renderSidebarChatsSection(
 	isSearching := threadsFilter != nil
 	var topThs []Thread
 	var recentThs []Thread
-	var earlierThs []Thread
+	var earlierActiveThs []Thread
+	var earlierDormantThs []Thread
 	var beesByParent map[string][]Thread
 	if isSearching {
 		rawThreads := withoutProvisional(threadsFilter)
@@ -198,10 +199,11 @@ func renderSidebarChatsSection(
 		topThs = SortThreads(topThs)
 	} else {
 		if resolvedTop != nil {
-			recentThs, earlierThs = splitChatsThreadsByDay(resolvedTop, snap.key.today)
+			recentThs, earlierActiveThs, earlierDormantThs = splitChatsThreadsByDay(resolvedTop, snap.key.today)
 		} else {
 			recentThs = snap.chatsRecentThreads
-			earlierThs = snap.chatsEarlierThreads
+			earlierActiveThs = snap.chatsEarlierActiveThreads
+			earlierDormantThs = snap.chatsEarlierDormantThreads
 		}
 		if resolvedBees != nil {
 			beesByParent = resolvedBees
@@ -210,22 +212,31 @@ func renderSidebarChatsSection(
 		}
 		if focusZoneActive && len(stateGroups) > 0 {
 			recentThs = filterOutFocusZone(recentThs, stateGroups)
-			earlierThs = filterOutFocusZone(earlierThs, stateGroups)
+			earlierActiveThs = filterOutFocusZone(earlierActiveThs, stateGroups)
+			earlierDormantThs = filterOutFocusZone(earlierDormantThs, stateGroups)
 		}
 		if selectedID != "" {
-			for i, th := range earlierThs {
-				if th.ID == selectedID {
+			promoteSelected := func(ths []Thread) ([]Thread, bool) {
+				for i, th := range ths {
+					if th.ID != selectedID {
+						continue
+					}
 					recentWithSel := make([]Thread, len(recentThs)+1)
 					copy(recentWithSel, recentThs)
 					recentWithSel[len(recentThs)] = th
 					recentThs = recentWithSel
 
-					restEarlier := make([]Thread, 0, len(earlierThs)-1)
-					restEarlier = append(restEarlier, earlierThs[:i]...)
-					restEarlier = append(restEarlier, earlierThs[i+1:]...)
-					earlierThs = restEarlier
-					break
+					rest := make([]Thread, 0, len(ths)-1)
+					rest = append(rest, ths[:i]...)
+					rest = append(rest, ths[i+1:]...)
+					return rest, true
 				}
+				return ths, false
+			}
+			var promoted bool
+			earlierActiveThs, promoted = promoteSelected(earlierActiveThs)
+			if !promoted {
+				earlierDormantThs, _ = promoteSelected(earlierDormantThs)
 			}
 		}
 	}
@@ -233,7 +244,7 @@ func renderSidebarChatsSection(
 	filter := snap.key.filter
 	totalCount := len(topThs)
 	if !isSearching {
-		totalCount = len(recentThs) + len(earlierThs)
+		totalCount = len(recentThs) + len(earlierActiveThs) + len(earlierDormantThs)
 	}
 	if (isSearching || filter != sidebarFilterAll) && totalCount == 0 {
 		return
@@ -361,7 +372,8 @@ func renderSidebarChatsSection(
 			renderChatRow(th, th.Dormant)
 		}
 
-		if len(earlierThs) > 0 {
+		earlierCount := len(earlierActiveThs) + len(earlierDormantThs)
+		if earlierCount > 0 {
 			s.mu.Lock()
 			earlierOpen := s.chatsEarlierOpen
 			s.mu.Unlock()
@@ -373,7 +385,7 @@ func renderSidebarChatsSection(
 			renderSidebarFoldRow(
 				c, m,
 				"chats-earlier-toggle",
-				fmt.Sprintf("更早（%d）", len(earlierThs)),
+				fmt.Sprintf("更早（%d）", earlierCount),
 				earlierLabel,
 				earlierOpen,
 				func() {
@@ -385,15 +397,6 @@ func renderSidebarChatsSection(
 			)
 
 			motionUnfoldBody(c, "chats-earlier-body", earlierOpen, func() {
-				var earlierActiveThs, earlierDormantThs []Thread
-				for _, th := range earlierThs {
-					if th.Dormant {
-						earlierDormantThs = append(earlierDormantThs, th)
-					} else {
-						earlierActiveThs = append(earlierActiveThs, th)
-					}
-				}
-
 				if len(earlierActiveThs) > 0 {
 					s.mu.Lock()
 					threadLimit := s.visibleThreadsProj[chatsProjID]

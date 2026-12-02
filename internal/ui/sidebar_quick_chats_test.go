@@ -483,8 +483,8 @@ func TestSidebarQuickChatsDayRollover(t *testing.T) {
 	}
 
 	snap1 := state.sidebarSnapshotForFrame(day1)
-	if len(snap1.chatsRecentThreads) != 2 || len(snap1.chatsEarlierThreads) != 0 {
-		t.Fatalf("跨零点前会话应全部留在 recent: recent=%d earlier=%d", len(snap1.chatsRecentThreads), len(snap1.chatsEarlierThreads))
+	if len(snap1.chatsRecentThreads) != 2 || len(snap1.chatsEarlierActiveThreads) != 0 {
+		t.Fatalf("跨零点前会话应全部留在 recent: recent=%d earlierActive=%d", len(snap1.chatsRecentThreads), len(snap1.chatsEarlierActiveThreads))
 	}
 
 	beforeBuilds := sidebarSnapshotBuilds.Load()
@@ -495,7 +495,83 @@ func TestSidebarQuickChatsDayRollover(t *testing.T) {
 	if len(snap2.chatsRecentThreads) != 1 || snap2.chatsRecentThreads[0].ID != "c-pinned" {
 		t.Fatalf("跨零点后置顶旧会话应留在 recent: %+v", snap2.chatsRecentThreads)
 	}
-	if len(snap2.chatsEarlierThreads) != 1 || snap2.chatsEarlierThreads[0].ID != "c-yesterday" {
-		t.Fatalf("跨零点后昨天的会话应归入 earlier: %+v", snap2.chatsEarlierThreads)
+	if len(snap2.chatsEarlierActiveThreads) != 1 || snap2.chatsEarlierActiveThreads[0].ID != "c-yesterday" {
+		t.Fatalf("跨零点后昨天的会话应归入 earlierActive: %+v", snap2.chatsEarlierActiveThreads)
+	}
+}
+
+func TestSplitChatsThreadsByDay(t *testing.T) {
+	today := time.Date(2026, 12, 2, 0, 0, 0, 0, time.Local)
+	todayTime := time.Date(2026, 12, 2, 10, 0, 0, 0, time.Local)
+	yesterdayTime := time.Date(2026, 12, 1, 18, 0, 0, 0, time.Local)
+	oldTime := time.Date(2026, 11, 20, 12, 0, 0, 0, time.Local)
+
+	collectIDs := func(ths []Thread) []string {
+		ids := make([]string, len(ths))
+		for i, th := range ths {
+			ids[i] = th.ID
+		}
+		return ids
+	}
+	equalIDs := func(got, want []string) bool {
+		if len(got) != len(want) {
+			return false
+		}
+		for i := range got {
+			if got[i] != want[i] {
+				return false
+			}
+		}
+		return true
+	}
+
+	cases := []struct {
+		name               string
+		input              []Thread
+		wantRecent         []string
+		wantEarlierActive  []string
+		wantEarlierDormant []string
+	}{
+		{
+			name: "覆盖今天、昨天、置顶旧会话、零值时间、已休眠与今天已休眠且保持顺序",
+			input: []Thread{
+				{ID: "pinned-old", Pinned: true, UpdatedAt: oldTime},
+				{ID: "today-dormant", Dormant: true, UpdatedAt: todayTime},
+				{ID: "today-active", UpdatedAt: todayTime},
+				{ID: "zero-time"},
+				{ID: "yesterday-active", UpdatedAt: yesterdayTime},
+				{ID: "old-dormant", Dormant: true, UpdatedAt: oldTime},
+				{ID: "old-active", UpdatedAt: oldTime},
+			},
+			wantRecent:         []string{"pinned-old", "today-active", "zero-time"},
+			wantEarlierActive:  []string{"yesterday-active", "old-active"},
+			wantEarlierDormant: []string{"today-dormant", "old-dormant"},
+		},
+		{
+			name:               "空切片返回三组均为空",
+			input:              nil,
+			wantRecent:         nil,
+			wantEarlierActive:  nil,
+			wantEarlierDormant: nil,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			recent, earlierActive, earlierDormant := splitChatsThreadsByDay(tc.input, today)
+			gotRecent := collectIDs(recent)
+			gotEarlierActive := collectIDs(earlierActive)
+			gotEarlierDormant := collectIDs(earlierDormant)
+
+			if !equalIDs(gotRecent, tc.wantRecent) {
+				t.Fatalf("recent 不匹配: got=%v want=%v", gotRecent, tc.wantRecent)
+			}
+			if !equalIDs(gotEarlierActive, tc.wantEarlierActive) {
+				t.Fatalf("earlierActive 不匹配: got=%v want=%v", gotEarlierActive, tc.wantEarlierActive)
+			}
+			if !equalIDs(gotEarlierDormant, tc.wantEarlierDormant) {
+				t.Fatalf("earlierDormant 不匹配: got=%v want=%v", gotEarlierDormant, tc.wantEarlierDormant)
+			}
+		})
 	}
 }
