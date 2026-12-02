@@ -71,8 +71,9 @@ func TestSessionAlertDetector_ApprovalOnce(t *testing.T) {
 	if !ok {
 		t.Fatalf("expected alert for second new approval request")
 	}
-	if alert2.Body != reqTitle2 {
-		t.Errorf("expected body %s, got %s", reqTitle2, alert2.Body)
+	wantBody := "代码重构任务 · " + reqTitle2
+	if alert2.Body != wantBody {
+		t.Errorf("expected body %s, got %s", wantBody, alert2.Body)
 	}
 }
 
@@ -108,8 +109,9 @@ func TestSessionAlertDetector_FirstQuestionAlerts(t *testing.T) {
 	if alert.ThreadID != threadID {
 		t.Errorf("expected threadID %s, got %s", threadID, alert.ThreadID)
 	}
-	if alert.Body != reqTitle {
-		t.Errorf("expected body %q, got %q", reqTitle, alert.Body)
+	wantBody := "主会话任务 · " + reqTitle
+	if alert.Body != wantBody {
+		t.Errorf("expected body %q, got %q", wantBody, alert.Body)
 	}
 }
 
@@ -164,8 +166,9 @@ func TestSessionAlertDetector_HelperFirstQuestionAlerts(t *testing.T) {
 			if alert.Kind != SessionAlertApproval {
 				t.Errorf("expected kind %s, got %s", SessionAlertApproval, alert.Kind)
 			}
-			if alert.Body != reqTitle {
-				t.Errorf("expected body %q, got %q", reqTitle, alert.Body)
+			wantBody := tc.summary.Title + " · " + reqTitle
+			if alert.Body != wantBody {
+				t.Errorf("expected body %q, got %q", wantBody, alert.Body)
 			}
 		})
 	}
@@ -805,11 +808,12 @@ func TestSessionAlertDetector_QuotaAlertWithoutResetTime(t *testing.T) {
 // TestSessionAlertDetector_FailedWithoutQuota 验证普通错误或缺少错误原文时仍产出 failed 提醒。
 func TestSessionAlertDetector_FailedWithoutQuota(t *testing.T) {
 	for _, tc := range []struct {
-		name    string
-		errText string
+		name     string
+		errText  string
+		wantBody string
 	}{
-		{"普通错误", "network timeout"},
-		{"无错误原文", ""},
+		{"普通错误", "network timeout", "构建任务 · network timeout"},
+		{"无错误原文", "", "构建任务"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d := NewSessionAlertDetector()
@@ -830,11 +834,196 @@ func TestSessionAlertDetector_FailedWithoutQuota(t *testing.T) {
 			if alert.Title != "会话出错" {
 				t.Errorf("expected title '会话出错', got %s", alert.Title)
 			}
-			if alert.Body != "构建任务" {
-				t.Errorf("expected body '构建任务', got %s", alert.Body)
+			if alert.Body != tc.wantBody {
+				t.Errorf("expected body %q, got %q", tc.wantBody, alert.Body)
 			}
 			if alert.Tag != "failed:"+threadID {
 				t.Errorf("expected tag failed:%s, got %s", threadID, alert.Tag)
+			}
+		})
+	}
+}
+
+// TestApprovalAlertTextByKind 验证不同审批类型的提醒标题与正文拼装规则。
+func TestApprovalAlertTextByKind(t *testing.T) {
+	strPtr := func(s string) *string { return &s }
+
+	cases := []struct {
+		name        string
+		threadTitle string
+		req         wire.RemoteRequest
+		wantTitle   string
+		wantBody    string
+	}{
+		{
+			name:        "plan 去掉首行井号和空白",
+			threadTitle: "会话标题",
+			req: wire.RemoteRequest{
+				RequestID: "req-plan",
+				Kind:      string(harness.RequestKindPlan),
+				Title:     strPtr("ExitPlanMode"),
+				Detail:    strPtr("# 重构登录\n\n步骤…"),
+			},
+			wantTitle: "计划待确认",
+			wantBody:  "会话标题 · 重构登录",
+		},
+		{
+			name:        "question 默认标题提问时置空",
+			threadTitle: "会话标题",
+			req: wire.RemoteRequest{
+				RequestID: "req-q-default",
+				Kind:      string(harness.RequestKindQuestion),
+				Title:     strPtr("提问"),
+			},
+			wantTitle: "有问题待回答",
+			wantBody:  "会话标题",
+		},
+		{
+			name:        "question 具体标题拼接",
+			threadTitle: "会话标题",
+			req: wire.RemoteRequest{
+				RequestID: "req-q-specific",
+				Kind:      string(harness.RequestKindQuestion),
+				Title:     strPtr("部署环境"),
+			},
+			wantTitle: "有问题待回答",
+			wantBody:  "会话标题 · 部署环境",
+		},
+		{
+			name:        "command 取首行非空命令",
+			threadTitle: "会话标题",
+			req: wire.RemoteRequest{
+				RequestID: "req-cmd",
+				Kind:      string(harness.RequestKindCommand),
+				Title:     strPtr("Bash"),
+				Detail:    strPtr("\n  git status --short\necho ok"),
+			},
+			wantTitle: "命令待批准",
+			wantBody:  "会话标题 · git status --short",
+		},
+		{
+			name:        "fileChange 取文件名",
+			threadTitle: "会话标题",
+			req: wire.RemoteRequest{
+				RequestID: "req-file",
+				Kind:      string(harness.RequestKindFileChange),
+				Title:     strPtr("/a/b/c.go"),
+			},
+			wantTitle: "文件修改待批准",
+			wantBody:  "会话标题 · c.go",
+		},
+		{
+			name:        "tool 格式化 MCP 工具名",
+			threadTitle: "会话标题",
+			req: wire.RemoteRequest{
+				RequestID: "req-mcp",
+				Kind:      string(harness.RequestKindTool),
+				Title:     strPtr("mcp__srv__do"),
+			},
+			wantTitle: "需要你的审批",
+			wantBody:  "会话标题 · srv · do",
+		},
+		{
+			name:        "会话标题为空时正文只剩 detail",
+			threadTitle: "",
+			req: wire.RemoteRequest{
+				RequestID: "req-no-thread",
+				Kind:      string(harness.RequestKindPlan),
+				Title:     strPtr("ExitPlanMode"),
+				Detail:    strPtr("# 重构登录\n\n步骤…"),
+			},
+			wantTitle: "计划待确认",
+			wantBody:  "重构登录",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			d := NewSessionAlertDetector()
+			threadID := "thread-kind"
+			d.Observe(threadID, "thread.summary", wire.ThreadSummary{
+				ID:                threadID,
+				Title:             tc.threadTitle,
+				IsRunning:         true,
+				HasPendingRequest: false,
+			})
+			req := tc.req
+			req.ThreadID = threadID
+			alert, ok := d.Observe(threadID, "requests.changed", wire.RequestsChangedParams{
+				ThreadID: threadID,
+				Requests: []wire.RemoteRequest{req},
+			})
+			if !ok {
+				t.Fatalf("expected approval alert, got ok=false")
+			}
+			if alert.Kind != SessionAlertApproval {
+				t.Errorf("expected kind %s, got %s", SessionAlertApproval, alert.Kind)
+			}
+			if alert.Title != tc.wantTitle {
+				t.Errorf("expected title %q, got %q", tc.wantTitle, alert.Title)
+			}
+			if alert.Body != tc.wantBody {
+				t.Errorf("expected body %q, got %q", tc.wantBody, alert.Body)
+			}
+			if alert.Tag != "approval:"+threadID {
+				t.Errorf("expected tag approval:%s, got %s", threadID, alert.Tag)
+			}
+		})
+	}
+}
+
+// TestFailedAlertIncludesError 验证会话出错提醒包含错误首行并截断过长文本。
+func TestFailedAlertIncludesError(t *testing.T) {
+	longErr := strings.Repeat("错", 70) + "\nsecond line"
+	cases := []struct {
+		name        string
+		threadTitle string
+		errText     string
+		wantBody    string
+	}{
+		{
+			name:        "多行错误取首非空行",
+			threadTitle: "会话标题",
+			errText:     "\n   错误首行\n堆栈第二行",
+			wantBody:    "会话标题 · 错误首行",
+		},
+		{
+			name:        "超长错误截断到 60 字以内",
+			threadTitle: "会话标题",
+			errText:     longErr,
+			wantBody:    "会话标题 · " + strings.Repeat("错", maxFailedAlertErrorRunes-1) + "…",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			d := NewSessionAlertDetector()
+			threadID := "thread-fail"
+			d.Observe(threadID, "thread.summary", wire.ThreadSummary{
+				ID:        threadID,
+				Title:     tc.threadTitle,
+				IsRunning: true,
+			})
+			alert, ok := d.Observe(threadID, "thread.summary", wire.ThreadSummary{
+				ID:            threadID,
+				Title:         tc.threadTitle,
+				Attention:     "failed",
+				LastErrorText: tc.errText,
+			})
+			if !ok {
+				t.Fatalf("expected failed alert, got ok=false")
+			}
+			if alert.Kind != SessionAlertFailed {
+				t.Errorf("expected kind %s, got %s", SessionAlertFailed, alert.Kind)
+			}
+			if alert.Title != "会话出错" {
+				t.Errorf("expected title '会话出错', got %q", alert.Title)
+			}
+			if alert.Body != tc.wantBody {
+				t.Errorf("expected body %q, got %q", tc.wantBody, alert.Body)
+			}
+			if gotRunes := len([]rune(strings.TrimPrefix(alert.Body, tc.threadTitle+" · "))); gotRunes > maxFailedAlertErrorRunes {
+				t.Errorf("expected error part <= %d runes, got %d", maxFailedAlertErrorRunes, gotRunes)
 			}
 		})
 	}

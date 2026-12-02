@@ -507,7 +507,7 @@ projectInitialized:
 				http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
 				return
 			}
-			sent, err := pushSvc.SendTest(r.Context(), "mcode-server", "测试推送：手机能收到这条通知，说明推送链路已经打通。")
+			sent, err := pushSvc.SendTest(r.Context(), "mcode", "测试推送：手机能收到这条通知，说明推送链路已经打通。")
 			w.Header().Set("Content-Type", "application/json")
 			if err != nil {
 				w.WriteHeader(http.StatusInternalServerError)
