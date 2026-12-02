@@ -97,7 +97,7 @@ fi
 
 echo '==> 发版前全量检查'
 CHECK_TMP="${TMPDIR:-/tmp}"
-CHECK_LOG="${CHECK_TMP%/}/mcode-release-check.log"
+CHECK_LOG="$(mktemp "${CHECK_TMP%/}/mcode-release-check.XXXXXX")"
 if ! bash "$ROOT_DIR/scripts/check.sh" 2>&1 | tee "$CHECK_LOG"; then
     echo '错误: 全量检查未通过，已停止发版' >&2
     echo "完整日志: $CHECK_LOG" >&2

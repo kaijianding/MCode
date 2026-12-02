@@ -513,6 +513,9 @@ func TestReleaseRunsFullCheck(t *testing.T) {
 		dir, _ := releaseRepo(t)
 		tmpDir := t.TempDir()
 		logPath := filepath.Join(tmpDir, "mcode-release-check.log")
+		if err := os.WriteFile(logPath, []byte("other run\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
 		notes := filepath.Join(t.TempDir(), "notes.md")
 		if err := os.WriteFile(notes, []byte("- 校验说明\n"), 0o644); err != nil {
 			t.Fatal(err)
@@ -524,15 +527,22 @@ func TestReleaseRunsFullCheck(t *testing.T) {
 		if !strings.Contains(out, "==> 发版前全量检查") {
 			t.Fatalf("输出缺少全量检查提示: %s", out)
 		}
-		if _, err := os.Stat(logPath); !os.IsNotExist(err) {
-			t.Fatalf("检查通过不应保留日志文件 %s: %v", logPath, err)
+		data, err := os.ReadFile(logPath)
+		if err != nil || string(data) != "other run\n" {
+			t.Fatalf("已有日志文件被修改或删除: %q, %v", data, err)
+		}
+		matches, err := filepath.Glob(filepath.Join(tmpDir, "mcode-release-check.*"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(matches) != 1 || matches[0] != logPath {
+			t.Fatalf("检查通过存在多余日志文件: %v", matches)
 		}
 	})
 	t.Run("检查失败", func(t *testing.T) {
 		t.Parallel()
 		dir, remote := releaseRepo(t)
 		tmpDir := t.TempDir()
-		logPath := filepath.Join(tmpDir, "mcode-release-check.log")
 		notes := filepath.Join(t.TempDir(), "notes.md")
 		if err := os.WriteFile(notes, []byte("- 校验说明\n"), 0o644); err != nil {
 			t.Fatal(err)
@@ -545,8 +555,14 @@ func TestReleaseRunsFullCheck(t *testing.T) {
 		if !strings.Contains(out, "全量检查未通过") {
 			t.Fatalf("输出缺少失败提示: %s", out)
 		}
-		if !strings.Contains(out, "完整日志:") || !strings.Contains(out, logPath) {
-			t.Fatalf("输出缺少完整日志路径 %s: %s", logPath, out)
+		_, after, ok := strings.Cut(out, "完整日志: ")
+		if !ok {
+			t.Fatalf("输出缺少完整日志路径: %s", out)
+		}
+		logLine, _, _ := strings.Cut(after, "\n")
+		logPath := strings.TrimSpace(logLine)
+		if filepath.Dir(logPath) != tmpDir || !strings.HasPrefix(filepath.Base(logPath), "mcode-release-check.") {
+			t.Fatalf("完整日志路径不符合预期 %q (tmpDir=%q): %s", logPath, tmpDir, out)
 		}
 		logData, err := os.ReadFile(logPath)
 		if err != nil {

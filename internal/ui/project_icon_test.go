@@ -314,13 +314,16 @@ func TestProjectIconSidebarRowDrawsImage(t *testing.T) {
 
 	waitFor(t, tt, hasIcon)
 	setEnabled(false)
-	waitFor(t, tt, func() bool { return !hasIcon() })
-	state.mu.Lock()
-	cached := len(state.projectIcons)
-	state.mu.Unlock()
-	if cached != 0 {
-		t.Fatalf("关闭开关后应清空缓存，仍有 %d 项", cached)
-	}
+	// 缓存由后台 goroutine 异步清空，因此与图标消失一起等待。
+	waitFor(t, tt, func() bool {
+		if hasIcon() {
+			return false
+		}
+		state.mu.Lock()
+		cached := len(state.projectIcons)
+		state.mu.Unlock()
+		return cached == 0
+	})
 	setEnabled(true)
 	waitFor(t, tt, hasIcon)
 }
