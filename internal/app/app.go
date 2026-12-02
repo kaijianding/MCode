@@ -1634,6 +1634,7 @@ func Open(opts Options) (*App, error) {
 	backend.SetExtraGuidance(appInstance.OpenArtifactSkill)
 	appInstance.oa.mu.Lock()
 	appInstance.oa.removeListener = backend.AddThreadsChangedListener(appInstance.handleOpenArtifactThreadsChanged)
+	appInstance.oa.removeObserver = hub.AddObserver(appInstance.observeOpenArtifactThread)
 	appInstance.oa.mu.Unlock()
 	client.SetOpenArtifact(appInstance)
 	appInstance.activateOpenArtifact(cfg)

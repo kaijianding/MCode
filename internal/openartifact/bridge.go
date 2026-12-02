@@ -126,20 +126,22 @@ type Bridge struct {
 	lifecycleMu sync.Mutex
 	writeMu     sync.Mutex
 
-	mu                sync.Mutex
-	ready             bool
-	readyCh           chan struct{}
-	cmd               *exec.Cmd
-	stdin             io.WriteCloser
-	procCancel        context.CancelFunc
-	doneCh            chan struct{}
-	waitDone          chan struct{}
-	waitErr           error
-	readDone          chan struct{}
-	stderrDone        chan struct{}
-	pending           map[string]chan rpcResponse
-	features          map[string]bool
-	attached          map[string]bool
+	mu         sync.Mutex
+	ready      bool
+	readyCh    chan struct{}
+	cmd        *exec.Cmd
+	stdin      io.WriteCloser
+	procCancel context.CancelFunc
+	doneCh     chan struct{}
+	waitDone   chan struct{}
+	waitErr    error
+	readDone   chan struct{}
+	stderrDone chan struct{}
+	pending    map[string]chan rpcResponse
+	features   map[string]bool
+	attached   map[string]bool
+	// known 是 threadID → cwd 的已附着记录；与 attached 不同，桥接重启时保留，用于重新附着。
+	known             map[string]string
 	attaching         map[string]chan struct{}
 	sessionWorkspaces map[string]string
 	// views 是已发 shell_hello、尚未 close 的顶层视图；theme 是最近一次设置的主题。
@@ -185,6 +187,7 @@ func New(opts Options) *Bridge {
 		pending:           make(map[string]chan rpcResponse),
 		features:          make(map[string]bool),
 		attached:          make(map[string]bool),
+		known:             make(map[string]string),
 		attaching:         make(map[string]chan struct{}),
 		sessionWorkspaces: make(map[string]string),
 		views:             make(map[string]bool),
@@ -293,7 +296,8 @@ func (b *Bridge) Start(ctx context.Context) error {
 		"caps": map[string]any{
 			"agentName": HarnessName,
 			"tools":     "native",
-			"wake":      map[string]any{},
+			// resume：会话未附着时，daemon 只把消息投递给声明了 wake.resume 的同 harness 连接，否则进收件箱。
+			"wake": map[string]any{"resume": true},
 			// embed:"view"：页面在宿主的顶层视图（webview）里打开，host.open 带 embed_url，宿主须处理 shell.event 与 shell.command。
 			"open": map[string]any{"embed": "view", "origins": []string{}},
 		},
@@ -344,7 +348,49 @@ func (b *Bridge) Start(ctx context.Context) error {
 	if _, err := b.call(subCtx, false, "subscribe", map[string]any{"on": true}); err != nil {
 		b.logf("openartifact: 订阅事件失败: %v", err)
 	}
+
+	// 重启后 daemon 侧会话全部离线，后台把之前附着过的会话重新附着。
+	go b.reattachKnown(procCtx)
 	return nil
+}
+
+// reattachKnown 逐个重新附着重启前附着过的会话；失败只记日志。
+func (b *Bridge) reattachKnown(ctx context.Context) {
+	b.mu.Lock()
+	sessions := make(map[string]string, len(b.known))
+	for threadID, cwd := range b.known {
+		sessions[threadID] = cwd
+	}
+	b.mu.Unlock()
+
+	for threadID, cwd := range sessions {
+		if ctx.Err() != nil {
+			return
+		}
+		if err := b.ensureAttached(ctx, threadID, cwd); err != nil {
+			b.logf("openartifact: 重新附着会话 %s 失败: %v", threadID, err)
+			continue
+		}
+		// 附着期间若被 Detach，撤销这次附着。
+		b.mu.Lock()
+		_, still := b.known[threadID]
+		b.mu.Unlock()
+		if !still {
+			if err := b.Detach(ctx, threadID); err != nil {
+				b.logf("openartifact: 撤销已分离会话 %s 的附着失败: %v", threadID, err)
+			}
+		}
+	}
+}
+
+// remember 记录会话已附着，桥接重启后据此重新附着。
+func (b *Bridge) remember(threadID, cwd string) {
+	if threadID == "" || cwd == "" {
+		return
+	}
+	b.mu.Lock()
+	b.known[threadID] = cwd
+	b.mu.Unlock()
 }
 
 // Close 关闭桥接 stdin 并等待进程退出；超时后触发取消与强杀。
@@ -473,6 +519,7 @@ func (b *Bridge) CallTool(ctx context.Context, threadID, cwd, name string, args 
 		if err := b.ensureAttached(ctx, threadID, cwd); err != nil {
 			return nil, err
 		}
+		b.remember(threadID, cwd)
 	}
 
 	trimmedArgs := bytes.TrimSpace(args)
@@ -501,11 +548,30 @@ func (b *Bridge) SessionStatus(ctx context.Context, threadID, status string) err
 	return err
 }
 
+// SetSessionStatus 先确保会话已附着（daemon 按附着判定在线），再上报 running / idle。
+func (b *Bridge) SetSessionStatus(ctx context.Context, threadID, cwd, status string) error {
+	if status != "running" && status != "idle" {
+		return fmt.Errorf("openartifact: 非法会话状态 %q", status)
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := b.ensureAttached(ctx, threadID, cwd); err != nil {
+		return err
+	}
+	b.remember(threadID, cwd)
+	return b.SessionStatus(ctx, threadID, status)
+}
+
 // Detach 调用 session.detach 分离会话并清除本地附着记录。
 func (b *Bridge) Detach(ctx context.Context, threadID string) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	// 先忘记：即便桥接未就绪、detach 调用失败，重启后也不再重新附着。
+	b.mu.Lock()
+	delete(b.known, threadID)
+	b.mu.Unlock()
 	cwd := b.workspaceFor(threadID)
 	params := buildSessionParams(threadID, cwd)
 	if _, err := b.call(ctx, true, "session.detach", params); err != nil {

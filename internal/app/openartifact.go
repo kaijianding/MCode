@@ -43,12 +43,21 @@ type openArtifactState struct {
 	skill          string
 	toolNames      []string
 	removeListener func()
+	// removeObserver 注销挂在 StreamHub 上的线程运行状态观察者。
+	removeObserver func()
 	// version 是当前有效的 @open-artifact/cli 版本；为空时按内置版本处理。
 	version string
 	// updateMu 串行化手动更新。
 	updateMu sync.Mutex
 	// enabled 是内存里的 cfg.OpenArtifact.Enabled：启动与 activate 时按配置同步，设置页修改后更新，界面渲染时直接读，不碰文件。
 	enabled atomic.Bool
+
+	// statusMu 保护以下三张表：running 记线程最近一次观察到的运行态（缺省即空闲），
+	// pendingStatus 是待上报的最新状态，statusBusy 标记该线程已有后台上报循环，保证同一线程按序上报。
+	statusMu      sync.Mutex
+	running       map[string]bool
+	pendingStatus map[string]string
+	statusBusy    map[string]bool
 
 	// theme 是界面最近一次上报的主题；themeMu 串行化「读取已保存主题并下发」，避免快速切换时旧值覆盖新值。
 	theme   openArtifactTheme
@@ -712,15 +721,20 @@ func (a *App) stopOpenArtifactInternal(closing bool) {
 	a.oa.skill = ""
 	toolNames := a.oa.toolNames
 	a.oa.toolNames = nil
-	var removeListener func()
+	var removeListener, removeObserver func()
 	if closing {
 		removeListener = a.oa.removeListener
 		a.oa.removeListener = nil
+		removeObserver = a.oa.removeObserver
+		a.oa.removeObserver = nil
 	}
 	a.oa.mu.Unlock()
 
 	if removeListener != nil {
 		removeListener()
+	}
+	if removeObserver != nil {
+		removeObserver()
 	}
 	if cancel != nil {
 		cancel()
@@ -795,4 +809,81 @@ func (a *App) detachOpenArtifactThread(threadID string) {
 			log.Printf("openartifact: detach 会话失败 (%s): %v", tid, err)
 		}
 	}(bridge, threadID)
+}
+
+// observeOpenArtifactThread 是 StreamHub 观察者：线程运行态真正切换时，把 running / idle 上报给 daemon，
+// daemon 才会把会话当作在线并立即投递消息。必须立即返回，上报在后台按线程串行进行。
+func (a *App) observeOpenArtifactThread(_ string, method string, params any) {
+	if method != "thread.summary" {
+		return
+	}
+	sum, ok := params.(wire.ThreadSummary)
+	if !ok || sum.ID == "" {
+		return
+	}
+	status := "idle"
+	if sum.IsRunning {
+		status = "running"
+	}
+
+	s := &a.oa
+	s.statusMu.Lock()
+	if s.running[sum.ID] == sum.IsRunning {
+		s.statusMu.Unlock()
+		return
+	}
+	if s.running == nil {
+		s.running = make(map[string]bool)
+		s.pendingStatus = make(map[string]string)
+		s.statusBusy = make(map[string]bool)
+	}
+	if sum.IsRunning {
+		s.running[sum.ID] = true
+	} else {
+		delete(s.running, sum.ID) // 缺省即空闲，表不会随线程数增长
+	}
+	s.pendingStatus[sum.ID] = status
+	start := !s.statusBusy[sum.ID]
+	s.statusBusy[sum.ID] = true
+	s.statusMu.Unlock()
+
+	if start {
+		go a.drainOpenArtifactStatus(sum.ID)
+	}
+}
+
+// drainOpenArtifactStatus 逐个上报该线程待发的最新状态，直到没有新的为止；期间的中间状态被合并。
+func (a *App) drainOpenArtifactStatus(threadID string) {
+	s := &a.oa
+	for {
+		s.statusMu.Lock()
+		status, ok := s.pendingStatus[threadID]
+		if !ok {
+			delete(s.statusBusy, threadID)
+			s.statusMu.Unlock()
+			return
+		}
+		delete(s.pendingStatus, threadID)
+		s.statusMu.Unlock()
+		a.reportOpenArtifactStatus(threadID, status)
+	}
+}
+
+// reportOpenArtifactStatus 只在桥接已存在且就绪时上报，不会为此启动桥接。
+func (a *App) reportOpenArtifactStatus(threadID, status string) {
+	a.oa.mu.Lock()
+	bridge, closed := a.oa.bridge, a.oa.closed
+	a.oa.mu.Unlock()
+	if closed || bridge == nil || !bridge.Ready() || a.backend == nil {
+		return
+	}
+	cwd, ok := a.backend.ThreadWorkDir(threadID)
+	if !ok || cwd == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := bridge.SetSessionStatus(ctx, threadID, cwd, status); err != nil && !errors.Is(err, openartifact.ErrNotReady) {
+		log.Printf("openartifact: 上报会话状态失败 (%s, %s): %v", threadID, status, err)
+	}
 }

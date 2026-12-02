@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -470,6 +471,7 @@ func runHelperBridge(mode string, in io.Reader, out io.Writer) {
 	var helloRaw json.RawMessage
 	var shellCommands []json.RawMessage
 	var subscribeCalls []bool
+	var rpcLog []string
 
 	callHost := func(method string, params any) rpcMessage {
 		mu.Lock()
@@ -506,6 +508,27 @@ func runHelperBridge(mode string, in io.Reader, out io.Writer) {
 							ch <- msg
 						}
 					} else if msg.Method != "" {
+						switch msg.Method {
+						case "hello", "session.attach", "session.status", "session.detach":
+							var lp struct {
+								Session string `json:"session"`
+								Status  string `json:"status"`
+							}
+							_ = json.Unmarshal(msg.Params, &lp)
+							// 只记 hello 与带会话名的调用；仅 workspace 的附着不记。
+							if msg.Method == "hello" || lp.Session != "" {
+								entry := msg.Method
+								if lp.Session != "" {
+									entry += ":" + lp.Session
+								}
+								if lp.Status != "" {
+									entry += ":" + lp.Status
+								}
+								mu.Lock()
+								rpcLog = append(rpcLog, entry)
+								mu.Unlock()
+							}
+						}
 						switch msg.Method {
 						case "hello":
 							var hp struct {
@@ -721,7 +744,7 @@ func runHelperBridge(mode string, in io.Reader, out io.Writer) {
 								} `json:"caller"`
 							}
 							_ = json.Unmarshal(msg.Params, &tc)
-							if tc.Caller.Session == "" || tc.Caller.Workspace == "" {
+							if (tc.Caller.Session == "" || tc.Caller.Workspace == "") && tc.Arguments.Action != "rpc_log" {
 								writeLine(map[string]any{
 									"jsonrpc": "2.0",
 									"id":      msg.ID,
@@ -812,6 +835,11 @@ func runHelperBridge(mode string, in io.Reader, out io.Writer) {
 									r := callHost("shell.event", map[string]any{"view": view, "session": nil, "event": event})
 									writeLine(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"reply": r.Result}})
 								}(msg.ID, tc.Arguments.View, tc.Arguments.Event)
+							case "rpc_log":
+								mu.Lock()
+								entries := append([]string(nil), rpcLog...)
+								mu.Unlock()
+								writeLine(map[string]any{"jsonrpc": "2.0", "id": msg.ID, "result": map[string]any{"log": entries}})
 							case "subscribe_calls":
 								mu.Lock()
 								calls := append([]bool(nil), subscribeCalls...)
@@ -1220,5 +1248,122 @@ func TestBridgeArtifactsChangedWithoutCallbackIsIgnored(t *testing.T) {
 	helperCall(t, ctx, b, `{"action":"emit_event","event":{"type":"artifacts/changed","id":"a1"}}`)
 	if !b.Ready() {
 		t.Fatal("未设置回调时收到事件不应影响桥接")
+	}
+}
+
+// helperRPCLog 返回假进程收到的 hello / session.* 调用记录（按序）。
+// 只用 workspace 调用（无 threadID），它的附着不会进记录。
+func helperRPCLog(t *testing.T, ctx context.Context, b *Bridge) []string {
+	t.Helper()
+	raw, err := b.CallTool(ctx, "", "/tmp/proj", "Artifact", json.RawMessage(`{"action":"rpc_log"}`))
+	if err != nil {
+		t.Fatalf("rpc_log 失败: %v", err)
+	}
+	var res struct {
+		Log []string `json:"log"`
+	}
+	if err := json.Unmarshal(raw, &res); err != nil {
+		t.Fatal(err)
+	}
+	return res.Log
+}
+
+func TestBridgeHelloWakeResume(t *testing.T) {
+	b, ctx := startHelper(t, "basic", &fakeHost{})
+	var res struct {
+		Hello struct {
+			Caps struct {
+				Wake map[string]any `json:"wake"`
+			} `json:"caps"`
+		} `json:"hello"`
+	}
+	if err := json.Unmarshal(helperCall(t, ctx, b, `{"action":"hello_params"}`), &res); err != nil {
+		t.Fatal(err)
+	}
+	if res.Hello.Caps.Wake["resume"] != true {
+		t.Fatalf("caps.wake.resume = %v，期望 true", res.Hello.Caps.Wake["resume"])
+	}
+}
+
+func TestBridgeReattachAfterRestart(t *testing.T) {
+	b, ctx := startHelper(t, "basic", &fakeHost{})
+	helperCall(t, ctx, b, `{"action":"list"}`) // 附着 thread-1
+	if _, err := b.CallTool(ctx, "thread-2", "/tmp/proj2", "Artifact", json.RawMessage(`{"action":"list"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Detach(ctx, "thread-2"); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := b.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Start(ctx); err != nil {
+		t.Fatalf("重启失败: %v", err)
+	}
+
+	waitFor(t, "重启后重新附着 thread-1", func() bool {
+		return slices.Contains(helperRPCLog(t, ctx, b), "session.attach:thread-1")
+	})
+	log := helperRPCLog(t, ctx, b)
+	if log[0] != "hello" {
+		t.Fatalf("新进程应先收到 hello: %v", log)
+	}
+	if slices.Contains(log, "session.attach:thread-2") {
+		t.Fatalf("已 Detach 的会话不应重新附着: %v", log)
+	}
+}
+
+func TestBridgeDetachWhileNotReadyForgetsSession(t *testing.T) {
+	b, ctx := startHelper(t, "basic", &fakeHost{})
+	helperCall(t, ctx, b, `{"action":"list"}`)
+	if err := b.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Detach(ctx, "thread-1"); err == nil {
+		t.Fatal("桥接未就绪时 Detach 应返回错误")
+	}
+	if err := b.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(100 * time.Millisecond)
+	if slices.Contains(helperRPCLog(t, ctx, b), "session.attach:thread-1") {
+		t.Fatal("Detach 后不应重新附着")
+	}
+}
+
+func TestBridgeSetSessionStatusAttachesFirst(t *testing.T) {
+	b, ctx := startHelper(t, "basic", &fakeHost{})
+	if err := b.SetSessionStatus(ctx, "thread-1", "/tmp/proj", "running"); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.SetSessionStatus(ctx, "thread-1", "/tmp/proj", "idle"); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"hello", "session.attach:thread-1", "session.status:thread-1:running", "session.status:thread-1:idle"}
+	if got := helperRPCLog(t, ctx, b); !reflect.DeepEqual(got, want) {
+		t.Fatalf("rpc 记录 = %v，期望 %v", got, want)
+	}
+}
+
+func TestBridgeSetSessionStatusAlreadyAttached(t *testing.T) {
+	b, ctx := startHelper(t, "basic", &fakeHost{})
+	helperCall(t, ctx, b, `{"action":"list"}`)
+	if err := b.SetSessionStatus(ctx, "thread-1", "/tmp/proj", "running"); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"hello", "session.attach:thread-1", "session.status:thread-1:running"}
+	if got := helperRPCLog(t, ctx, b); !reflect.DeepEqual(got, want) {
+		t.Fatalf("rpc 记录 = %v，期望 %v", got, want)
+	}
+}
+
+func TestBridgeSetSessionStatusRejectsInvalid(t *testing.T) {
+	b, ctx := startHelper(t, "basic", &fakeHost{})
+	if err := b.SetSessionStatus(ctx, "thread-1", "/tmp/proj", "sleeping"); err == nil {
+		t.Fatal("非法 status 应返回错误")
+	}
+	if got := helperRPCLog(t, ctx, b); !reflect.DeepEqual(got, []string{"hello"}) {
+		t.Fatalf("非法 status 不应触发 attach/status: %v", got)
 	}
 }

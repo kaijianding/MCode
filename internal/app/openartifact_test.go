@@ -295,6 +295,19 @@ func TestOpenArtifactHelperProcess(t *testing.T) {
 			reply(msg.ID, map[string]any{"key": "k", "inbox": []any{}})
 		case "tools.call":
 			reply(msg.ID, map[string]any{"ok": true})
+		case "session.status":
+			if p := os.Getenv("OA_HELPER_STATUSLOG"); p != "" {
+				var sp struct {
+					Session string `json:"session"`
+					Status  string `json:"status"`
+				}
+				_ = json.Unmarshal(msg.Params, &sp)
+				if f, err := os.OpenFile(p, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644); err == nil {
+					_, _ = f.WriteString(sp.Session + ":" + sp.Status + "\n")
+					_ = f.Close()
+				}
+			}
+			reply(msg.ID, map[string]any{"ok": true})
 		default:
 			reply(msg.ID, map[string]any{})
 		}
@@ -1039,4 +1052,121 @@ func TestOpenArtifactArtifactsChangedSurvivesBridgeRestart(t *testing.T) {
 	f.a.stopOpenArtifact()
 	f.a.activateOpenArtifact(f.config(t))
 	wait("重启后")
+}
+
+// ---- 线程运行态上报 ----
+
+type openArtifactStatusFixture struct {
+	*openArtifactFixture
+	hub       *remote.StreamHub
+	statusLog string
+}
+
+func newOpenArtifactStatusFixture(t *testing.T) *openArtifactStatusFixture {
+	t.Helper()
+	statusLog := filepath.Join(t.TempDir(), "status.log")
+	f := newOpenArtifactFixture(t, nil, "OA_HELPER_STATUSLOG="+statusLog)
+	f.writeCache(t, openartifact.CLIVersion)
+	hub := remote.NewStreamHub(remote.StreamHubOptions{})
+	backend := remote.NewMemoryBackend(hub)
+	t.Cleanup(backend.Close)
+	backend.AddProject(wire.ProjectSummary{ID: "proj-st", Name: "st", Path: t.TempDir()})
+	backend.AddThread(wire.ThreadSummary{ID: "thread-st", ProjectID: "proj-st", Title: "st"}, nil)
+	f.a.backend = backend
+	remove := hub.AddObserver(f.a.observeOpenArtifactThread)
+	t.Cleanup(remove)
+	f.a.activateOpenArtifact(f.config(t))
+	return &openArtifactStatusFixture{openArtifactFixture: f, hub: hub, statusLog: statusLog}
+}
+
+func (f *openArtifactStatusFixture) publish(running bool) {
+	f.hub.Publish("thread-st", nil, nil, wire.ThreadSummary{ID: "thread-st", IsRunning: running})
+}
+
+func (f *openArtifactStatusFixture) statuses() []string {
+	data, _ := os.ReadFile(f.statusLog)
+	return strings.Fields(string(data))
+}
+
+func (f *openArtifactStatusFixture) waitStatuses(t *testing.T, want ...string) {
+	t.Helper()
+	waitFor(t, "上报 "+strings.Join(want, ","), func() bool { return len(f.statuses()) >= len(want) })
+	if got := f.statuses(); strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("上报记录 = %v，期望 %v", got, want)
+	}
+}
+
+func (f *openArtifactStatusFixture) waitIdle(t *testing.T) {
+	t.Helper()
+	waitFor(t, "后台上报循环结束", func() bool {
+		f.a.oa.statusMu.Lock()
+		defer f.a.oa.statusMu.Unlock()
+		return len(f.a.oa.statusBusy) == 0
+	})
+}
+
+func TestOpenArtifactSessionStatusReportsTransitionsOnce(t *testing.T) {
+	f := newOpenArtifactStatusFixture(t)
+	if _, err := f.a.ensureOpenArtifactBridge(context.Background()); err != nil {
+		t.Fatalf("启动桥接失败: %v", err)
+	}
+
+	f.publish(true)
+	f.waitStatuses(t, "thread-st:running")
+	f.waitIdle(t)
+	// 同状态重复事件（hub 在 SwarmBusy 等字段变化时也会再发）不应重复上报。
+	f.publish(true)
+	f.hub.Publish("thread-st", nil, nil, wire.ThreadSummary{ID: "thread-st", IsRunning: true, SwarmBusy: true})
+	f.waitIdle(t)
+	f.waitStatuses(t, "thread-st:running")
+
+	f.publish(false)
+	f.waitStatuses(t, "thread-st:running", "thread-st:idle")
+	f.waitIdle(t)
+	f.publish(false)
+	f.waitIdle(t)
+	f.waitStatuses(t, "thread-st:running", "thread-st:idle")
+}
+
+func TestOpenArtifactSessionStatusFirstIdleIsNotReported(t *testing.T) {
+	f := newOpenArtifactStatusFixture(t)
+	if _, err := f.a.ensureOpenArtifactBridge(context.Background()); err != nil {
+		t.Fatalf("启动桥接失败: %v", err)
+	}
+	f.publish(false)
+	f.waitIdle(t)
+	if got := f.statuses(); len(got) != 0 {
+		t.Fatalf("从未运行过的线程不应上报: %v", got)
+	}
+}
+
+func TestOpenArtifactSessionStatusSkipsWhenBridgeNotReady(t *testing.T) {
+	f := newOpenArtifactStatusFixture(t)
+	// 有缓存的 activate 不启动进程，桥接此时不存在。
+	f.publish(true)
+	f.waitIdle(t)
+	f.publish(false)
+	f.waitIdle(t)
+	if n := f.starts(t); n != 0 {
+		t.Fatalf("上报状态不应启动桥接，实际启动 %d 次", n)
+	}
+	if got := f.statuses(); len(got) != 0 {
+		t.Fatalf("桥接未就绪时不应上报: %v", got)
+	}
+}
+
+func TestOpenArtifactSessionStatusFinalStateWinsUnderRapidToggles(t *testing.T) {
+	f := newOpenArtifactStatusFixture(t)
+	if _, err := f.a.ensureOpenArtifactBridge(context.Background()); err != nil {
+		t.Fatalf("启动桥接失败: %v", err)
+	}
+	for range 20 {
+		f.publish(true)
+		f.publish(false)
+	}
+	f.waitIdle(t)
+	got := f.statuses()
+	if len(got) == 0 || got[len(got)-1] != "thread-st:idle" {
+		t.Fatalf("最后一次上报应为 idle: %v", got)
+	}
 }
