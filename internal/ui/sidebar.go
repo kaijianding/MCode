@@ -1667,6 +1667,10 @@ func renderSidebar(c *ui.Context, s *chatState) {
 						c.WriteClipboard(pVal.Path)
 						s.setToast("已复制路径")
 					}
+					m.Separator()
+					if m.Item("项目设置…").Chosen() {
+						openProjectSettings(s, pVal.ID)
+					}
 
 					appendSidebarBulkMenuItems(m, c, s, pVal.ID, allThs)
 

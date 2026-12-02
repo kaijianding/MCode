@@ -89,6 +89,23 @@ func openProviderSettings(owner *chatState, providerID string) {
 	openProviderSheet(st, kind, providerID)
 }
 
+// openProjectSettings 打开项目设置页面并选中指定项目。
+func openProjectSettings(owner *chatState, projectID string) {
+	if owner == nil || projectID == "" || getChatSettings(owner) == nil {
+		return
+	}
+	openSettingsWindow(owner, "project")
+	st := currentSettingsWindowState()
+	if st == nil {
+		st = getChatSettings(owner)
+	}
+	if st == nil {
+		return
+	}
+	closeSettingsSheet(st)
+	switchProjectPageSelection(st, owner, resolveProjectPageID(st), projectID)
+}
+
 // openSettingsWindowHeadless 供没有主事件循环的测试使用。
 func openSettingsWindowHeadless(owner *chatState, page string) *mygo.Window {
 	st := getChatSettings(owner)
