@@ -161,6 +161,14 @@ export const SETTINGS_ITEMS: SettingsItemDef[] = [
     title: '简洁 AI 回复',
     settingsKey: 'session.concise_replies_enabled'
   },
+  {
+    id: 'row-reply-language',
+    page: 'conversation',
+    section: '回复',
+    title: 'AI 回复语言',
+    aliases: ['语言', '中文', '英文', 'language', 'English'],
+    settingsKey: 'session.reply_language'
+  },
   // ---- 会话：权限 ----
   {
     id: 'row-mode',

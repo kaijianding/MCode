@@ -614,3 +614,43 @@ func TestRemoteSettingsAgyChannel(t *testing.T) {
 		}
 	}
 }
+
+func TestReplyLanguageRemoteSettingsRoundTrip(t *testing.T) {
+	client := newRemoteSettingsTestClient(t, nil)
+	svc := remoteSettingsService{client: client}
+	ctx := context.Background()
+	key := remote.SettingsKeySessionReplyLanguage
+
+	snapshot, err := svc.Get(ctx)
+	if err != nil {
+		t.Fatalf("读取默认设置失败: %v", err)
+	}
+	if got := string(snapshot.Values[key]); got != `"zh-CN"` {
+		t.Fatalf("默认回复语言 = %s, 期望 \"zh-CN\"", got)
+	}
+
+	for _, lang := range []string{config.ReplyLanguageEn, config.ReplyLanguageOff, config.ReplyLanguageZhCN} {
+		written, err := svc.Set(ctx, remoteSettingsValues(t, map[string]any{key: lang}))
+		if err != nil {
+			t.Fatalf("写入 %q 失败: %v", lang, err)
+		}
+		if got := string(written.Values[key]); got != strconv.Quote(lang) {
+			t.Fatalf("快照回复语言 = %s, 期望 %s", got, strconv.Quote(lang))
+		}
+		cfg := loadRemoteSettingsTestConfig(t, client.dataDir)
+		if cfg.Session.ReplyLanguageValue() != lang {
+			t.Fatalf("配置回复语言 = %q, 期望 %q", cfg.Session.ReplyLanguageValue(), lang)
+		}
+	}
+
+	for _, bad := range []any{"fr", "", 123} {
+		if _, err := svc.Set(ctx, remoteSettingsValues(t, map[string]any{key: bad})); err == nil {
+			t.Fatalf("非法回复语言 %v 应报错", bad)
+		} else if !strings.Contains(err.Error(), key) {
+			t.Fatalf("错误文案未带键名: %v", err)
+		}
+	}
+	if got := loadRemoteSettingsTestConfig(t, client.dataDir).Session.ReplyLanguageValue(); got != config.ReplyLanguageZhCN {
+		t.Fatalf("非法写入后配置被修改: %q", got)
+	}
+}

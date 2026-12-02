@@ -22,6 +22,21 @@ const ConciseRepliesPrompt = `[简洁回复与专注执行引导]
 // ReplyLanguageReminder 放在每轮消息末尾，离模型最近，防止长会话漂移成英文。
 const ReplyLanguageReminder = "[回复语言] 写给用户的全部文字都用简体中文，包括调用工具前的说明句和最终汇报；代码、命令、标识符、路径和日志保持原文。"
 
+const replyLanguageReminderEn = "[Reply language] Write all text for the user in English, including notes before tool calls and the final report. Keep code, commands, identifiers, paths and logs as they are."
+
+// ReplyLanguagePrompt 返回对应语言的回复提醒。
+// 追加在每轮末尾：离模型最近，防止长会话被英文策略和工具输出带偏。
+func ReplyLanguagePrompt(lang string) string {
+	switch lang {
+	case "zh-CN":
+		return ReplyLanguageReminder
+	case "en":
+		return replyLanguageReminderEn
+	default:
+		return ""
+	}
+}
+
 // AutoContinueMessage 是额度恢复后自动续跑会话时发送的跟进提示词。
 const AutoContinueMessage = "Your usage quota is available again. Pick up from the last step you completed and carry the task through to the end."
 

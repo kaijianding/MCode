@@ -135,6 +135,7 @@ func settingsSnapshotFromConfig(cfg config.Config) (wire.SettingsSnapshot, error
 		remote.SettingsKeySessionPinSentMessage:              cfg.Session.PinSentMessageEnabled(),
 		remote.SettingsKeySessionInsertIntoRunningTurn:       cfg.Session.InsertIntoRunningTurn,
 		remote.SettingsKeySessionConciseRepliesEnabled:       cfg.Session.ConciseReplies(),
+		remote.SettingsKeySessionReplyLanguage:               cfg.Session.ReplyLanguageValue(),
 		remote.SettingsKeyOrchestrationEnabled:               cfg.Orchestration.IsEnabled(),
 		remote.SettingsKeyOrchestrationAutoDelegate:          cfg.Orchestration.AutoDelegateEnabled(),
 		remote.SettingsKeyOrchestrationMaxBees:               cfg.Orchestration.MaxBees,
@@ -213,6 +214,9 @@ var settingsWorkspaceModes = []string{config.WorkspaceModeWorktree, config.Works
 // settingsReviewModes 是 orchestration.review_mode 允许的取值。
 var settingsReviewModes = []string{config.ReviewModeOff, config.ReviewModeAI, config.ReviewModeHuman}
 
+// settingsReplyLanguages 是 session.reply_language 允许的取值。
+var settingsReplyLanguages = []string{config.ReplyLanguageZhCN, config.ReplyLanguageEn, config.ReplyLanguageOff}
+
 // applySettingsValues 按键名升序逐个写：出错时错误文案稳定，便于客户端定位。
 func applySettingsValues(cfg *config.Config, values map[string]json.RawMessage) error {
 	keys := make([]string, 0, len(values))
@@ -288,6 +292,17 @@ func applySettingsValue(cfg *config.Config, key string, raw json.RawMessage) err
 			return err
 		}
 		cfg.Session.ConciseRepliesEnabled = &value
+		return nil
+
+	case remote.SettingsKeySessionReplyLanguage:
+		value, err := decodeSettingsString(key, raw)
+		if err != nil {
+			return err
+		}
+		if !containsString(settingsReplyLanguages, value) {
+			return settingsValueError(key, "可选 "+strings.Join(settingsReplyLanguages, "、")+"，收到 "+strconv.Quote(value))
+		}
+		cfg.Session.ReplyLanguage = &value
 		return nil
 
 	case remote.SettingsKeySessionCompactSuggestPercent, remote.SettingsKeySessionCompactSuggestMaxK:

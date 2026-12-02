@@ -50,6 +50,12 @@ const REVIEW_MODE_OPTIONS: SelectOption[] = [
   { value: 'human', label: '人工审查' }
 ];
 
+const REPLY_LANGUAGE_OPTIONS: SelectOption[] = [
+  { value: 'zh-CN', label: '简体中文' },
+  { value: 'en', label: 'English' },
+  { value: 'off', label: '不提醒' }
+];
+
 const asString = (value: RemoteSettingsValue | undefined, fallback = ''): string =>
   typeof value === 'string' ? value : fallback;
 
@@ -356,6 +362,17 @@ export const SettingsForm: React.FC<SettingsFormProps> = ({
           error={errors['session.concise_replies_enabled']}
           onChange={(next) => void commit('session.concise_replies_enabled', next)}
         />
+        {hasKey('session.reply_language') && (
+          <ChoiceField
+            itemID="row-reply-language"
+            label="AI 回复语言"
+            value={asString(values['session.reply_language'], 'zh-CN')}
+            options={REPLY_LANGUAGE_OPTIONS}
+            disabled={busy}
+            error={errors['session.reply_language']}
+            onChange={(next) => void commit('session.reply_language', next)}
+          />
+        )}
       </SettingsSection>
       {compactSettings.some(({ key }) => hasKey(key)) && (
         <SettingsSection title="上下文压缩">

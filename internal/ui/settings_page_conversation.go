@@ -97,6 +97,19 @@ var pageConversation = settingsPage{
 					Aliases: []string{"简洁", "精简", "回复", "提示词", "注释", "concise", "verbose"},
 					Control: toggle(ptr(func(c *config.Config) **bool { return &c.Session.ConciseRepliesEnabled }, false)),
 				},
+				{
+					ID:      "row-reply-language",
+					Title:   "AI 回复语言",
+					Aliases: []string{"语言", "中文", "英文", "language", "English"},
+					Control: choice(
+						ptr(func(c *config.Config) **string { return &c.Session.ReplyLanguage }, config.ReplyLanguageZhCN),
+						[]choiceOption{
+							{Value: config.ReplyLanguageZhCN, Label: "简体中文"},
+							{Value: config.ReplyLanguageEn, Label: "English"},
+							{Value: config.ReplyLanguageOff, Label: "不提醒"},
+						},
+					),
+				},
 			},
 		},
 		{

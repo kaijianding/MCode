@@ -96,6 +96,11 @@ const (
 	ComposerSendKeyEnter      = "enter"
 	ComposerSendKeyShiftEnter = "shift_enter"
 
+	// AI 回复语言提醒常量：zh-CN 为简体中文，en 为英文，off 为不提醒。
+	ReplyLanguageZhCN = "zh-CN"
+	ReplyLanguageEn   = "en"
+	ReplyLanguageOff  = "off"
+
 	// 按比例档的内容宽度百分比：默认 85，范围 60..100。
 	DefaultContentWidthPercent = 85
 	MinContentWidthPercent     = 60
@@ -546,6 +551,10 @@ func boolPtr(b bool) *bool {
 	return &b
 }
 
+func stringPtr(s string) *string {
+	return &s
+}
+
 // Config 对应 <data>/config.json。敏感项（API key 等）不在此处存储。
 type Config struct {
 	AutoCheckUpdate *bool               `json:"autoCheckUpdate,omitempty"` // 自动检查应用更新，nil 视为开启
@@ -606,19 +615,20 @@ func (c *Config) UnmarshalJSON(data []byte) error {
 
 // SessionConfig 会话行为设置。
 type SessionConfig struct {
-	ShowReasoning           *bool  `json:"show_reasoning,omitempty"`            // 显示思考过程，nil 视为开启
-	AutoCollapseReasoning   *bool  `json:"auto_collapse_reasoning,omitempty"`   // 思考内容自动折叠，nil 视为开启
-	PinSentMessage          *bool  `json:"pin_sent_message,omitempty"`          // 发送后把消息置顶到时间线顶部，nil 视为关闭
-	ConciseRepliesEnabled   *bool  `json:"concise_replies_enabled,omitempty"`   // 简洁回复引导，nil 视为关闭
-	QueueWhileRunning       bool   `json:"queue_while_running"`                 // 运行中插入消息，默认 true
-	InsertIntoRunningTurn   bool   `json:"insert_into_running_turn"`            // 运行中的消息插入当前回合（Provider 支持中途注入时），不支持则排队；默认 true
-	AutoContinueAfterLimit  bool   `json:"auto_continue_after_limit"`           // 额度用尽后自动等待续跑，默认 false
-	AskCompactBeforeResume  *bool  `json:"ask_compact_before_resume,omitempty"` // 恢复旧会话前询问压缩上下文，nil 视为开启
-	CompactSuggestPercent   int    `json:"compact_suggest_percent,omitempty"`   // 压缩建议阈值占上下文窗口的百分比，0 视为默认 70，范围 10..95
-	CompactSuggestMaxK      int    `json:"compact_suggest_max_k,omitempty"`     // 压缩建议阈值上限（千 tokens），窗口未知时也用它；0 视为默认 140，范围 10..1000
-	ComposerAttachmentLimit int    `json:"composer_attachment_limit,omitempty"` // 单条消息附件数量上限，0 或负数视为默认 10，范围 1..20
-	ComposerSendKey         string `json:"composer_send_key,omitempty"`         // 发送消息快捷键：enter | shift_enter，默认 enter（Enter 发送，Shift+Enter 换行）
-	SkillsInjectsPrompt     *bool  `json:"skills_injects_prompt,omitempty"`     // 技能规则注入提示词，nil 视为开启
+	ShowReasoning           *bool   `json:"show_reasoning,omitempty"`            // 显示思考过程，nil 视为开启
+	AutoCollapseReasoning   *bool   `json:"auto_collapse_reasoning,omitempty"`   // 思考内容自动折叠，nil 视为开启
+	PinSentMessage          *bool   `json:"pin_sent_message,omitempty"`          // 发送后把消息置顶到时间线顶部，nil 视为关闭
+	ConciseRepliesEnabled   *bool   `json:"concise_replies_enabled,omitempty"`   // 简洁回复引导，nil 视为关闭
+	ReplyLanguage           *string `json:"reply_language,omitempty"`            // AI 回复语言提醒：zh-CN | en | off，nil 视为 zh-CN
+	QueueWhileRunning       bool    `json:"queue_while_running"`                 // 运行中插入消息，默认 true
+	InsertIntoRunningTurn   bool    `json:"insert_into_running_turn"`            // 运行中的消息插入当前回合（Provider 支持中途注入时），不支持则排队；默认 true
+	AutoContinueAfterLimit  bool    `json:"auto_continue_after_limit"`           // 额度用尽后自动等待续跑，默认 false
+	AskCompactBeforeResume  *bool   `json:"ask_compact_before_resume,omitempty"` // 恢复旧会话前询问压缩上下文，nil 视为开启
+	CompactSuggestPercent   int     `json:"compact_suggest_percent,omitempty"`   // 压缩建议阈值占上下文窗口的百分比，0 视为默认 70，范围 10..95
+	CompactSuggestMaxK      int     `json:"compact_suggest_max_k,omitempty"`     // 压缩建议阈值上限（千 tokens），窗口未知时也用它；0 视为默认 140，范围 10..1000
+	ComposerAttachmentLimit int     `json:"composer_attachment_limit,omitempty"` // 单条消息附件数量上限，0 或负数视为默认 10，范围 1..20
+	ComposerSendKey         string  `json:"composer_send_key,omitempty"`         // 发送消息快捷键：enter | shift_enter，默认 enter（Enter 发送，Shift+Enter 换行）
+	SkillsInjectsPrompt     *bool   `json:"skills_injects_prompt,omitempty"`     // 技能规则注入提示词，nil 视为开启
 }
 
 // PermissionsConfig 权限设置。
@@ -842,6 +852,19 @@ func (s SessionConfig) ConciseReplies() bool {
 		return false
 	}
 	return *s.ConciseRepliesEnabled
+}
+
+// ReplyLanguageValue 返回生效的 AI 回复语言设置，nil 或未知值返回 "zh-CN"。
+func (s SessionConfig) ReplyLanguageValue() string {
+	if s.ReplyLanguage == nil {
+		return ReplyLanguageZhCN
+	}
+	switch *s.ReplyLanguage {
+	case ReplyLanguageZhCN, ReplyLanguageEn, ReplyLanguageOff:
+		return *s.ReplyLanguage
+	default:
+		return ReplyLanguageZhCN
+	}
 }
 
 // AppearanceConfig 外观设置。
@@ -2341,6 +2364,7 @@ func Defaults() Config {
 			AutoCollapseReasoning:   boolPtr(true),
 			PinSentMessage:          boolPtr(false),
 			ConciseRepliesEnabled:   boolPtr(false),
+			ReplyLanguage:           stringPtr(ReplyLanguageZhCN),
 			QueueWhileRunning:       true,
 			InsertIntoRunningTurn:   true,
 			AutoContinueAfterLimit:  false,

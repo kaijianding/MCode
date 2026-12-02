@@ -719,3 +719,95 @@ func TestReplyLanguageReminderAppended(t *testing.T) {
 		t.Fatal("expected stored user message for ordinary turn")
 	}
 }
+
+// TestReplyLanguagePromptAppended 验证按 session.reply_language 设置在末尾追加对应提醒，/compact 轮次不追加。
+func TestReplyLanguagePromptAppended(t *testing.T) {
+	testenv.TempHome(t)
+	project := t.TempDir()
+
+	hub := NewStreamHub(StreamHubOptions{Interval: 10 * time.Millisecond})
+	defer hub.Close()
+
+	backend := NewMemoryBackend(hub)
+	defer backend.Close()
+
+	mock := &mockHarness{
+		kind: "mock",
+		runFunc: func(ctx context.Context, turn harness.Turn, emit func(harness.Event)) error {
+			emit(harness.Event{Type: harness.EventText, Text: "ok"})
+			emit(harness.Event{Type: harness.EventDone, StopReason: "completed"})
+			return nil
+		},
+	}
+	backend.SetHarness(mock, project, harness.ModeAgent)
+	backend.SetGuidanceBuilder(func(string) string { return "" })
+
+	var replyLang *string
+	backend.SetGeneralSettingsFunc(func() config.Config {
+		return config.Config{Session: config.SessionConfig{ReplyLanguage: replyLang}}
+	})
+
+	thID := "thread-reply-language-setting"
+	backend.AddThread(wire.ThreadSummary{
+		ID:       thID,
+		Title:    "Reply Language Setting Test",
+		Provider: "mock",
+	}, nil)
+
+	ctx := context.Background()
+	send := func(text string) string {
+		t.Helper()
+		before := len(mock.getTurnCalls())
+		if _, err := backend.SendMessage(ctx, wire.SendMessageParams{
+			ThreadID: thID,
+			Text:     text,
+		}); err != nil {
+			t.Fatalf("SendMessage(%q) failed: %v", text, err)
+		}
+		waitThreadIdle(t, backend, ctx, thID)
+		calls := mock.getTurnCalls()
+		if len(calls) != before+1 {
+			t.Fatalf("expected %d harness calls, got %d", before+1, len(calls))
+		}
+		return calls[before].Prompt
+	}
+
+	zhReminder := ReplyLanguagePrompt(config.ReplyLanguageZhCN)
+	enReminder := ReplyLanguagePrompt(config.ReplyLanguageEn)
+
+	// 1. 默认配置（nil）：以中文提醒结尾，且用户文本在它前面。
+	userText := "请分析当前模块的实现"
+	defaultPrompt := send(userText)
+	if !strings.HasSuffix(defaultPrompt, "\n\n"+zhReminder) {
+		t.Fatalf("default prompt should end with zh-CN reminder, got %q", defaultPrompt)
+	}
+	if uIdx, rIdx := strings.Index(defaultPrompt, userText), strings.Index(defaultPrompt, zhReminder); uIdx < 0 || rIdx < 0 || uIdx >= rIdx {
+		t.Fatalf("user text should precede zh-CN reminder, got %q", defaultPrompt)
+	}
+
+	// 2. 设为 "en"：以英文提醒结尾。
+	en := config.ReplyLanguageEn
+	replyLang = &en
+	enPrompt := send("Analyze current module")
+	if !strings.HasSuffix(enPrompt, "\n\n"+enReminder) {
+		t.Fatalf("en prompt should end with en reminder, got %q", enPrompt)
+	}
+	if strings.Contains(enPrompt, zhReminder) {
+		t.Fatalf("en prompt must not include zh-CN reminder, got %q", enPrompt)
+	}
+
+	// 3. 设为 "off"：不含任何提醒。
+	off := config.ReplyLanguageOff
+	replyLang = &off
+	offPrompt := send("Turn with reminder off")
+	if strings.Contains(offPrompt, zhReminder) || strings.Contains(offPrompt, enReminder) {
+		t.Fatalf("off prompt must not include any reply language reminder, got %q", offPrompt)
+	}
+
+	// 4. /compact 轮次：即使恢复默认中文也不含提醒。
+	replyLang = nil
+	compactPrompt := send("  /compact  ")
+	if compactPrompt != compactCommandText || strings.Contains(compactPrompt, zhReminder) || strings.Contains(compactPrompt, enReminder) {
+		t.Fatalf("compact prompt must not include any reminder, got %q", compactPrompt)
+	}
+}

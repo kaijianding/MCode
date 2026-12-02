@@ -1938,6 +1938,24 @@ func TestSessionComposerSendKey(t *testing.T) {
 	}
 }
 
+func TestReplyLanguageValue(t *testing.T) {
+	if got := (SessionConfig{}).ReplyLanguageValue(); got != ReplyLanguageZhCN {
+		t.Fatalf("nil ReplyLanguage = %q, want %q", got, ReplyLanguageZhCN)
+	}
+	for _, unknown := range []string{"", "fr", "ZH-CN", "auto"} {
+		v := unknown
+		if got := (SessionConfig{ReplyLanguage: &v}).ReplyLanguageValue(); got != ReplyLanguageZhCN {
+			t.Fatalf("unknown ReplyLanguage(%q) = %q, want %q", unknown, got, ReplyLanguageZhCN)
+		}
+	}
+	for _, valid := range []string{ReplyLanguageZhCN, ReplyLanguageEn, ReplyLanguageOff} {
+		v := valid
+		if got := (SessionConfig{ReplyLanguage: &v}).ReplyLanguageValue(); got != valid {
+			t.Fatalf("valid ReplyLanguage(%q) = %q, want %q", valid, got, valid)
+		}
+	}
+}
+
 // 外观的内容宽度：空值（旧配置没有这一项）归一化为标准，wide / full 原样保留且能通过校验，
 // 非法值归一化后被改成标准，未经归一化的非法值被 Validate 拒绝。
 func TestAppearanceContentWidth(t *testing.T) {
