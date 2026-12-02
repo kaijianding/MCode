@@ -50,7 +50,9 @@ type SessionAlert struct {
 	ThreadID string
 	Title    string
 	Body     string
-	Tag      string
+	// Detail 是不含会话标题的具体内容，供已有独立标题的收件箱条目使用。
+	Detail string
+	Tag    string
 }
 
 // SessionAlertDetector 负责对会话流式事件进行有状态判定，检测审批与完成提醒。
@@ -167,12 +169,13 @@ func (d *SessionAlertDetector) Observe(threadID, method string, params any) (Ses
 		d.mu.Unlock()
 
 		if newReq != nil {
-			title, body := approvalAlertContent(threadTitle, *newReq)
+			title, detail := approvalAlertContent(*newReq)
 			return SessionAlert{
 				Kind:     SessionAlertApproval,
 				ThreadID: threadID,
 				Title:    title,
-				Body:     body,
+				Body:     joinAlertBody(threadTitle, detail),
+				Detail:   detail,
 				Tag:      "approval:" + threadID,
 			}, true
 		}
@@ -230,7 +233,7 @@ func (d *SessionAlertDetector) Observe(threadID, method string, params any) (Ses
 			kind := SessionAlertDone
 			title := "会话已完成"
 			tag := "done:" + threadID
-			body := summary.Title
+			detail := ""
 			if summary.Attention == "failed" {
 				kind = SessionAlertFailed
 				title = "会话出错"
@@ -241,18 +244,18 @@ func (d *SessionAlertDetector) Observe(threadID, method string, params any) (Ses
 					title = "额度已用完"
 					tag = "quota:" + threadID
 					if resetsAt, _, hasReset := parseResetTime(summary.LastErrorText, d.nowTime()); hasReset {
-						body = quotaAlertBody(summary.Title, resetsAt)
+						detail = quotaAlertDetail(resetsAt)
 					}
 				} else {
-					errLine := truncateRunes(firstNonEmptyLine(summary.LastErrorText), maxFailedAlertErrorRunes)
-					body = joinAlertBody(summary.Title, errLine)
+					detail = truncateRunes(firstNonEmptyLine(summary.LastErrorText), maxFailedAlertErrorRunes)
 				}
 			}
 			return SessionAlert{
 				Kind:     kind,
 				ThreadID: threadID,
 				Title:    title,
-				Body:     body,
+				Body:     joinAlertBody(summary.Title, detail),
+				Detail:   detail,
 				Tag:      tag,
 			}, true
 		}
@@ -270,13 +273,6 @@ func joinAlertBody(parts ...string) string {
 		}
 	}
 	return strings.Join(nonEmpty, " · ")
-}
-
-func derefAlertString(p *string) string {
-	if p == nil {
-		return ""
-	}
-	return *p
 }
 
 // firstNonEmptyLine 返回文本中第一个非空行，并去掉该行首尾空白。
@@ -301,37 +297,36 @@ func formatAlertToolName(name string) string {
 	return name
 }
 
-// approvalAlertContent 按请求种类生成审批提醒的标题和正文。
-func approvalAlertContent(threadTitle string, req wire.RemoteRequest) (title, body string) {
-	var detail string
+// approvalAlertContent 按请求种类生成审批提醒的标题和不含会话标题的具体内容。
+func approvalAlertContent(req wire.RemoteRequest) (title, detail string) {
 	switch req.Kind {
 	case string(harness.RequestKindPlan):
 		title = "计划待确认"
-		detail = strings.TrimSpace(strings.TrimLeft(firstNonEmptyLine(derefAlertString(req.Detail)), "#"))
+		detail = strings.TrimSpace(strings.TrimLeft(firstNonEmptyLine(derefString(req.Detail)), "#"))
 	case string(harness.RequestKindQuestion):
 		title = "有问题待回答"
-		detail = derefAlertString(req.Title)
+		detail = derefString(req.Title)
 		if detail == "提问" {
 			detail = ""
 		}
 	case string(harness.RequestKindCommand):
 		title = "命令待批准"
-		detail = firstNonEmptyLine(derefAlertString(req.Detail))
+		detail = firstNonEmptyLine(derefString(req.Detail))
 	case string(harness.RequestKindFileChange):
 		title = "文件修改待批准"
-		if rawPath := derefAlertString(req.Title); rawPath != "" {
+		if rawPath := derefString(req.Title); rawPath != "" {
 			detail = path.Base(rawPath)
 		}
 	default:
 		title = "需要你的审批"
-		detail = formatAlertToolName(derefAlertString(req.Title))
+		detail = formatAlertToolName(derefString(req.Title))
 	}
-	return title, joinAlertBody(threadTitle, detail)
+	return title, detail
 }
 
-// quotaAlertBody 拼出额度提醒正文：标题后附上预计恢复的本地时刻。
-func quotaAlertBody(title string, resetsAt time.Time) string {
-	return joinAlertBody(title, "预计 "+resetsAt.Format("15:04")+" 恢复")
+// quotaAlertDetail 生成额度提醒的恢复时刻说明（不含会话标题）。
+func quotaAlertDetail(resetsAt time.Time) string {
+	return "预计 " + resetsAt.Format("15:04") + " 恢复"
 }
 
 // CheckStalled 巡检所有运行中的会话，返回「长时间没有新进展」的提醒。
@@ -373,12 +368,13 @@ func (d *SessionAlertDetector) CheckStalled(after time.Duration) []SessionAlert 
 		d.stalledHistory[threadID] = append(history, now)
 		d.stalledAlerted[threadID] = true
 
-		body := joinAlertBody(summary.Title, fmt.Sprintf("已 %d 分钟没有新进展", minutes))
+		detail := fmt.Sprintf("已 %d 分钟没有新进展", minutes)
 		alerts = append(alerts, SessionAlert{
 			Kind:     SessionAlertStalled,
 			ThreadID: threadID,
 			Title:    "会话可能卡住了",
-			Body:     body,
+			Body:     joinAlertBody(summary.Title, detail),
+			Detail:   detail,
 			Tag:      "stalled:" + threadID,
 		})
 	}
@@ -408,12 +404,13 @@ func (d *SessionAlertDetector) CheckBackgroundLinger(after time.Duration) []Sess
 		}
 		d.backgroundAlerted[threadID] = true
 
-		body := joinAlertBody(summary.Title, fmt.Sprintf("回合已结束，%d 个后台任务仍在运行", summary.BackgroundTasks))
+		detail := fmt.Sprintf("回合已结束，%d 个后台任务仍在运行", summary.BackgroundTasks)
 		alerts = append(alerts, SessionAlert{
 			Kind:     SessionAlertBackgroundLinger,
 			ThreadID: threadID,
 			Title:    "后台任务仍在运行",
-			Body:     body,
+			Body:     joinAlertBody(summary.Title, detail),
+			Detail:   detail,
 			Tag:      "bg-linger:" + threadID,
 		})
 	}

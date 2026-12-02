@@ -248,6 +248,9 @@ func TestSessionAlertDetector_Done(t *testing.T) {
 	if alert.Body != "静态分析" {
 		t.Errorf("expected body '静态分析', got %s", alert.Body)
 	}
+	if alert.Detail != "" {
+		t.Errorf("expected empty detail, got %q", alert.Detail)
+	}
 	if alert.Tag != "done:"+threadID {
 		t.Errorf("expected tag done:%s, got %s", threadID, alert.Tag)
 	}
@@ -599,6 +602,9 @@ func TestSessionAlertDetector_StalledAlerts(t *testing.T) {
 	if alert.Body != "长任务 · 已 10 分钟没有新进展" {
 		t.Errorf("unexpected body: %s", alert.Body)
 	}
+	if alert.Detail != "已 10 分钟没有新进展" {
+		t.Errorf("unexpected detail: %q", alert.Detail)
+	}
 	if alert.Tag != "stalled:t-1" {
 		t.Errorf("expected tag stalled:t-1, got %s", alert.Tag)
 	}
@@ -779,6 +785,9 @@ func TestSessionAlertDetector_QuotaAlert(t *testing.T) {
 	if alert.Body != "迁移任务 · 预计 15:30 恢复" {
 		t.Errorf("unexpected body: %s", alert.Body)
 	}
+	if alert.Detail != "预计 15:30 恢复" {
+		t.Errorf("unexpected detail: %q", alert.Detail)
+	}
 }
 
 // TestSessionAlertDetector_QuotaAlertWithoutResetTime 验证解析不出恢复时间时正文只保留会话标题。
@@ -802,6 +811,9 @@ func TestSessionAlertDetector_QuotaAlertWithoutResetTime(t *testing.T) {
 	}
 	if alert.Body != "配额任务" {
 		t.Errorf("expected body '配额任务', got %s", alert.Body)
+	}
+	if alert.Detail != "" {
+		t.Errorf("expected empty detail, got %q", alert.Detail)
 	}
 }
 
@@ -844,7 +856,7 @@ func TestSessionAlertDetector_FailedWithoutQuota(t *testing.T) {
 	}
 }
 
-// TestApprovalAlertTextByKind 验证不同审批类型的提醒标题与正文拼装规则。
+// TestApprovalAlertTextByKind 验证不同审批类型的提醒标题、正文与不含会话标题的详情拼装规则。
 func TestApprovalAlertTextByKind(t *testing.T) {
 	strPtr := func(s string) *string { return &s }
 
@@ -854,6 +866,7 @@ func TestApprovalAlertTextByKind(t *testing.T) {
 		req         wire.RemoteRequest
 		wantTitle   string
 		wantBody    string
+		wantDetail  string
 	}{
 		{
 			name:        "plan 去掉首行井号和空白",
@@ -864,8 +877,9 @@ func TestApprovalAlertTextByKind(t *testing.T) {
 				Title:     strPtr("ExitPlanMode"),
 				Detail:    strPtr("# 重构登录\n\n步骤…"),
 			},
-			wantTitle: "计划待确认",
-			wantBody:  "会话标题 · 重构登录",
+			wantTitle:  "计划待确认",
+			wantBody:   "会话标题 · 重构登录",
+			wantDetail: "重构登录",
 		},
 		{
 			name:        "question 默认标题提问时置空",
@@ -875,8 +889,9 @@ func TestApprovalAlertTextByKind(t *testing.T) {
 				Kind:      string(harness.RequestKindQuestion),
 				Title:     strPtr("提问"),
 			},
-			wantTitle: "有问题待回答",
-			wantBody:  "会话标题",
+			wantTitle:  "有问题待回答",
+			wantBody:   "会话标题",
+			wantDetail: "",
 		},
 		{
 			name:        "question 具体标题拼接",
@@ -886,8 +901,9 @@ func TestApprovalAlertTextByKind(t *testing.T) {
 				Kind:      string(harness.RequestKindQuestion),
 				Title:     strPtr("部署环境"),
 			},
-			wantTitle: "有问题待回答",
-			wantBody:  "会话标题 · 部署环境",
+			wantTitle:  "有问题待回答",
+			wantBody:   "会话标题 · 部署环境",
+			wantDetail: "部署环境",
 		},
 		{
 			name:        "command 取首行非空命令",
@@ -898,8 +914,9 @@ func TestApprovalAlertTextByKind(t *testing.T) {
 				Title:     strPtr("Bash"),
 				Detail:    strPtr("\n  git status --short\necho ok"),
 			},
-			wantTitle: "命令待批准",
-			wantBody:  "会话标题 · git status --short",
+			wantTitle:  "命令待批准",
+			wantBody:   "会话标题 · git status --short",
+			wantDetail: "git status --short",
 		},
 		{
 			name:        "fileChange 取文件名",
@@ -909,8 +926,9 @@ func TestApprovalAlertTextByKind(t *testing.T) {
 				Kind:      string(harness.RequestKindFileChange),
 				Title:     strPtr("/a/b/c.go"),
 			},
-			wantTitle: "文件修改待批准",
-			wantBody:  "会话标题 · c.go",
+			wantTitle:  "文件修改待批准",
+			wantBody:   "会话标题 · c.go",
+			wantDetail: "c.go",
 		},
 		{
 			name:        "tool 格式化 MCP 工具名",
@@ -920,8 +938,9 @@ func TestApprovalAlertTextByKind(t *testing.T) {
 				Kind:      string(harness.RequestKindTool),
 				Title:     strPtr("mcp__srv__do"),
 			},
-			wantTitle: "需要你的审批",
-			wantBody:  "会话标题 · srv · do",
+			wantTitle:  "需要你的审批",
+			wantBody:   "会话标题 · srv · do",
+			wantDetail: "srv · do",
 		},
 		{
 			name:        "会话标题为空时正文只剩 detail",
@@ -932,8 +951,9 @@ func TestApprovalAlertTextByKind(t *testing.T) {
 				Title:     strPtr("ExitPlanMode"),
 				Detail:    strPtr("# 重构登录\n\n步骤…"),
 			},
-			wantTitle: "计划待确认",
-			wantBody:  "重构登录",
+			wantTitle:  "计划待确认",
+			wantBody:   "重构登录",
+			wantDetail: "重构登录",
 		},
 	}
 
@@ -965,6 +985,9 @@ func TestApprovalAlertTextByKind(t *testing.T) {
 			if alert.Body != tc.wantBody {
 				t.Errorf("expected body %q, got %q", tc.wantBody, alert.Body)
 			}
+			if alert.Detail != tc.wantDetail {
+				t.Errorf("expected detail %q, got %q", tc.wantDetail, alert.Detail)
+			}
 			if alert.Tag != "approval:"+threadID {
 				t.Errorf("expected tag approval:%s, got %s", threadID, alert.Tag)
 			}
@@ -975,23 +998,27 @@ func TestApprovalAlertTextByKind(t *testing.T) {
 // TestFailedAlertIncludesError 验证会话出错提醒包含错误首行并截断过长文本。
 func TestFailedAlertIncludesError(t *testing.T) {
 	longErr := strings.Repeat("错", 70) + "\nsecond line"
+	truncatedErr := strings.Repeat("错", maxFailedAlertErrorRunes-1) + "…"
 	cases := []struct {
 		name        string
 		threadTitle string
 		errText     string
 		wantBody    string
+		wantDetail  string
 	}{
 		{
 			name:        "多行错误取首非空行",
 			threadTitle: "会话标题",
 			errText:     "\n   错误首行\n堆栈第二行",
 			wantBody:    "会话标题 · 错误首行",
+			wantDetail:  "错误首行",
 		},
 		{
 			name:        "超长错误截断到 60 字以内",
 			threadTitle: "会话标题",
 			errText:     longErr,
-			wantBody:    "会话标题 · " + strings.Repeat("错", maxFailedAlertErrorRunes-1) + "…",
+			wantBody:    "会话标题 · " + truncatedErr,
+			wantDetail:  truncatedErr,
 		},
 	}
 
@@ -1021,6 +1048,9 @@ func TestFailedAlertIncludesError(t *testing.T) {
 			}
 			if alert.Body != tc.wantBody {
 				t.Errorf("expected body %q, got %q", tc.wantBody, alert.Body)
+			}
+			if alert.Detail != tc.wantDetail {
+				t.Errorf("expected detail %q, got %q", tc.wantDetail, alert.Detail)
 			}
 			if gotRunes := len([]rune(strings.TrimPrefix(alert.Body, tc.threadTitle+" · "))); gotRunes > maxFailedAlertErrorRunes {
 				t.Errorf("expected error part <= %d runes, got %d", maxFailedAlertErrorRunes, gotRunes)

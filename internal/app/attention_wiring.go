@@ -351,7 +351,7 @@ func (w *attentionWiring) trackThreadSummaryLocked(threadID string, summary wire
 }
 
 // alertJobsLocked 把一条会话提醒映射成待处理事件写入任务：Title 用会话标题，
-// Detail 用提醒正文；done 提醒不单独记事件，只消解卡住与审批。
+// Detail 优先用不含会话标题的提醒详情（为空时退回提醒正文）；done 提醒不单独记事件，只消解卡住与审批。
 func (w *attentionWiring) alertJobsLocked(alert remote.SessionAlert) []func() {
 	var kind attention.Kind
 	switch alert.Kind {
@@ -375,6 +375,10 @@ func (w *attentionWiring) alertJobsLocked(alert remote.SessionAlert) []func() {
 	if title == "" {
 		title = alert.Body
 	}
+	detail := alert.Detail
+	if detail == "" {
+		detail = alert.Body
+	}
 	enteredAt, ok := state.entered[kind]
 	if !ok {
 		enteredAt = w.nowTime()
@@ -387,7 +391,7 @@ func (w *attentionWiring) alertJobsLocked(alert remote.SessionAlert) []func() {
 		ProjectID:   state.projectID,
 		ThreadID:    alert.ThreadID,
 		Title:       title,
-		Detail:      alert.Body,
+		Detail:      detail,
 		EnteredAt:   enteredAt,
 	}
 	return []func(){func() { w.record(input) }}
