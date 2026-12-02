@@ -108,7 +108,7 @@ func TestPersonaTagPrefixAppliedToTurnPrompt(t *testing.T) {
 	if !strings.HasPrefix(turn.Prompt, wantPrefix) {
 		t.Fatalf("Turn.Prompt 未以人设前缀开头: %q", turn.Prompt)
 	}
-	if !strings.HasSuffix(turn.Prompt, "原始提示词") || strings.Count(turn.Prompt, "[[persona:") != 1 {
+	if !strings.HasSuffix(turn.Prompt, "原始提示词\n\n"+ReplyLanguageReminder) || strings.Count(turn.Prompt, "[[persona:") != 1 {
 		t.Fatalf("原始提示词未完整保留在前缀之后或被重复注入: %q", turn.Prompt)
 	}
 	if gotProvider != "mock" || gotModel != "sonnet" || gotPersona != "reviewer" {
@@ -142,7 +142,7 @@ func TestPersonaTagNotApplied(t *testing.T) {
 
 	// 对照组：未设置人设的会话，作为“改动前”的基准 Prompt。
 	control := rig.sendTurn(t, rig.newThread(t, "sonnet"), text)
-	if strings.Contains(control.Prompt, "[[persona:") || !strings.HasSuffix(control.Prompt, text) {
+	if strings.Contains(control.Prompt, "[[persona:") || !strings.HasSuffix(control.Prompt, text+"\n\n"+ReplyLanguageReminder) {
 		t.Fatalf("对照轮不应带人设前缀: %q", control.Prompt)
 	}
 

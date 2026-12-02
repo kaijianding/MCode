@@ -79,16 +79,16 @@ func TestMemoryBackend_InjectsGuidanceOnFirstTurnOnly(t *testing.T) {
 	if strings.Index(first, "<project_context>") > strings.Index(first, "第一条消息") {
 		t.Fatalf("project context should precede the user text, got %q", first)
 	}
-	if !strings.HasSuffix(first, "第一条消息") {
-		t.Fatalf("user text should stay at the end of the first prompt, got %q", first)
+	if !strings.HasSuffix(first, "第一条消息\n\n"+ReplyLanguageReminder) {
+		t.Fatalf("user text and reply language reminder should stay at the end of the first prompt, got %q", first)
 	}
 
 	second := calls[1].Prompt
 	if strings.Contains(second, "<project_context>") {
 		t.Fatalf("second prompt should not repeat the project context, got %q", second)
 	}
-	if !strings.HasSuffix(second, "第二条消息") {
-		t.Fatalf("second prompt should end with the plain user text, got %q", second)
+	if !strings.HasSuffix(second, "第二条消息\n\n"+ReplyLanguageReminder) {
+		t.Fatalf("second prompt should end with the user text and reply language reminder, got %q", second)
 	}
 }
 

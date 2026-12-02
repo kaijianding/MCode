@@ -11,6 +11,7 @@ import (
 	"mcode/internal/config"
 	"mcode/internal/harness"
 	"mcode/internal/remote/wire"
+	"mcode/internal/testenv"
 )
 
 // boolPtr 是测试辅助函数。
@@ -631,5 +632,90 @@ func TestCompactSuggestionThreshold(t *testing.T) {
 				t.Errorf("SessionConfig{}.CompactSuggestThreshold(%d) = %d, want %d", tc.window, got, tc.want)
 			}
 		})
+	}
+}
+
+// TestReplyLanguageReminderAppended 验证普通轮次在 prompt 末尾追加 ReplyLanguageReminder 且排在用户文本之后，/compact 轮次不追加。
+func TestReplyLanguageReminderAppended(t *testing.T) {
+	testenv.TempHome(t)
+	project := t.TempDir()
+
+	hub := NewStreamHub(StreamHubOptions{Interval: 10 * time.Millisecond})
+	defer hub.Close()
+
+	backend := NewMemoryBackend(hub)
+	defer backend.Close()
+
+	mock := &mockHarness{
+		kind: "mock",
+		runFunc: func(ctx context.Context, turn harness.Turn, emit func(harness.Event)) error {
+			emit(harness.Event{Type: harness.EventText, Text: "好的"})
+			emit(harness.Event{Type: harness.EventDone, StopReason: "completed"})
+			return nil
+		},
+	}
+	backend.SetHarness(mock, project, harness.ModeAgent)
+	backend.SetGuidanceBuilder(func(string) string { return "" })
+
+	thID := "thread-reply-language-reminder"
+	backend.AddThread(wire.ThreadSummary{
+		ID:       thID,
+		Title:    "Reply Language Reminder Test",
+		Provider: "mock",
+	}, nil)
+
+	ctx := context.Background()
+	userText := "请分析当前模块的实现"
+	if _, err := backend.SendMessage(ctx, wire.SendMessageParams{
+		ThreadID: thID,
+		Text:     userText,
+	}); err != nil {
+		t.Fatalf("SendMessage ordinary failed: %v", err)
+	}
+	waitThreadIdle(t, backend, ctx, thID)
+
+	if _, err := backend.SendMessage(ctx, wire.SendMessageParams{
+		ThreadID: thID,
+		Text:     "  /compact  ",
+	}); err != nil {
+		t.Fatalf("SendMessage compact failed: %v", err)
+	}
+	waitThreadIdle(t, backend, ctx, thID)
+
+	calls := mock.getTurnCalls()
+	if len(calls) != 2 {
+		t.Fatalf("expected 2 harness calls, got %d", len(calls))
+	}
+
+	ordinary := calls[0].Prompt
+	if !strings.HasSuffix(ordinary, "\n\n"+ReplyLanguageReminder) {
+		t.Fatalf("ordinary prompt should end with ReplyLanguageReminder, got %q", ordinary)
+	}
+	userIdx := strings.Index(ordinary, userText)
+	remIdx := strings.Index(ordinary, ReplyLanguageReminder)
+	if userIdx < 0 || remIdx < 0 || userIdx >= remIdx {
+		t.Fatalf("user text should precede ReplyLanguageReminder, got %q", ordinary)
+	}
+
+	compactPrompt := calls[1].Prompt
+	if compactPrompt != compactCommandText || strings.Contains(compactPrompt, ReplyLanguageReminder) {
+		t.Fatalf("compact prompt must not include ReplyLanguageReminder, got %q", compactPrompt)
+	}
+
+	hist, err := backend.ThreadHistory(ctx, wire.HistoryParams{ThreadID: thID})
+	if err != nil {
+		t.Fatalf("ThreadHistory failed: %v", err)
+	}
+	var foundUser bool
+	for _, msg := range hist.Messages {
+		if msg.Role == "user" && msg.TurnIndex == 0 {
+			foundUser = true
+			if msg.Text != userText {
+				t.Fatalf("stored user message should keep original text %q, got %q", userText, msg.Text)
+			}
+		}
+	}
+	if !foundUser {
+		t.Fatal("expected stored user message for ordinary turn")
 	}
 }

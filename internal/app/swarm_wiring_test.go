@@ -537,8 +537,9 @@ func TestSwarmLeadPrefaceDecoratorAppendsTierSection(t *testing.T) {
 	if !strings.Contains(captured, swarm.LeadPolicy(false, "off", false)+"\n\n"+sec) {
 		t.Fatalf("前言未正确注入档位段落:\ngot:\n%s\nwant:\n%s", captured, swarm.LeadPolicy(false, "off", false)+"\n\n"+sec)
 	}
-	if !strings.HasSuffix(captured, "\n\n---\n\nuser prompt") {
-		t.Fatalf("前言未以预期 prompt 结尾:\ngot:\n%s\nwant:\n%s", captured, "\n\n---\n\nuser prompt")
+	wantSuffix := "\n\n---\n\nuser prompt\n\n" + remote.ReplyLanguageReminder
+	if !strings.HasSuffix(captured, wantSuffix) {
+		t.Fatalf("前言未以预期 prompt 结尾:\ngot:\n%s\nwant:\n%s", captured, wantSuffix)
 	}
 
 	// 当 Tiers 为空时，不追加档位段落
@@ -568,8 +569,9 @@ func TestSwarmLeadPrefaceDecoratorAppendsTierSection(t *testing.T) {
 	if strings.Contains(capturedNoTiers, "Bee tiers:") {
 		t.Fatalf("无档位时前言不应包含档位段落:\ngot:\n%s\nunwanted:\n%s", capturedNoTiers, "Bee tiers:")
 	}
-	if !strings.HasSuffix(capturedNoTiers, "\n\n---\n\nuser prompt 2") {
-		t.Fatalf("无档位时前言未以预期 prompt 结尾:\ngot:\n%s\nwant:\n%s", capturedNoTiers, "\n\n---\n\nuser prompt 2")
+	wantSuffixNoTiers := "\n\n---\n\nuser prompt 2\n\n" + remote.ReplyLanguageReminder
+	if !strings.HasSuffix(capturedNoTiers, wantSuffixNoTiers) {
+		t.Fatalf("无档位时前言未以预期 prompt 结尾:\ngot:\n%s\nwant:\n%s", capturedNoTiers, wantSuffixNoTiers)
 	}
 }
 

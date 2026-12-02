@@ -145,7 +145,7 @@ func (b *MemoryBackend) runHarness(runCtx context.Context, threadID string, turn
 	// attachTurnID 指向本轮时，说明这一轮要接住常驻进程自发跑出的一段输出（不发用户帧）。
 	attachTurn := td.attachTurnID == turnID
 	// 原生 /compact 必须原样送到 Provider：本轮用户文本去掉首尾空白后恰为该命令时，下面所有装饰
-	// （人设前缀、mention/continuation/plan 前缀、附件说明、guidance、decorator、ConciseRepliesPrompt）
+	// （人设前缀、mention/continuation/plan 前缀、附件说明、guidance、decorator、ConciseRepliesPrompt、ReplyLanguageReminder）
 	// 一律跳过，否则 Provider 认不出这个斜杠命令。
 	compactOnly := strings.TrimSpace(userText) == compactCommandText
 	// 本轮快速模式与速率档位取自会话摘要，与 effort 一样在启动锁内固定。
@@ -445,6 +445,9 @@ func (b *MemoryBackend) runHarness(runCtx context.Context, threadID string, turn
 	}
 	if !compactOnly && b.generalSettings().Session.ConciseReplies() {
 		harnessPrompt = ConciseRepliesPrompt + "\n\n" + harnessPrompt
+	}
+	if !compactOnly && !attachTurn {
+		harnessPrompt = harnessPrompt + "\n\n" + ReplyLanguageReminder
 	}
 
 	var (

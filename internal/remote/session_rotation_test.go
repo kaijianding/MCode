@@ -86,8 +86,8 @@ func assertResumed(t *testing.T, second harness.Turn) {
 	if strings.Contains(second.Prompt, "[mcode: recent conversation]") || strings.Contains(second.Prompt, rotationGuidance) {
 		t.Fatalf("续接轮次不应带最近对话或重复 guidance, got %q", second.Prompt)
 	}
-	if !strings.HasSuffix(second.Prompt, "第二条消息") {
-		t.Fatalf("续接轮次应以用户文本结尾, got %q", second.Prompt)
+	if !strings.HasSuffix(second.Prompt, "第二条消息\n\n"+ReplyLanguageReminder) {
+		t.Fatalf("续接轮次应以用户文本与回复语言提醒结尾, got %q", second.Prompt)
 	}
 }
 
@@ -150,8 +150,8 @@ func TestSessionRotation_TrueStartsFreshSession(t *testing.T) {
 	if !strings.Contains(prompt, "User: 第一条消息") || !strings.Contains(prompt, "Assistant: 第 1 轮回复") {
 		t.Fatalf("最近对话应保留原文, got %q", prompt)
 	}
-	if !strings.HasSuffix(prompt, "第二条消息") {
-		t.Fatalf("换新轮次应以用户文本结尾, got %q", prompt)
+	if !strings.HasSuffix(prompt, "第二条消息\n\n"+ReplyLanguageReminder) {
+		t.Fatalf("换新轮次应以用户文本与回复语言提醒结尾, got %q", prompt)
 	}
 
 	th, err := st.GetThread(context.Background(), threadID)

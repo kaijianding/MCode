@@ -87,8 +87,8 @@ func TestSessionHandoff_OnMissingSession(t *testing.T) {
 	if !strings.Contains(prompts[1], "第一轮问题") {
 		t.Fatalf("handoff missing prior history: %q", prompts[1])
 	}
-	if !strings.HasSuffix(prompts[1], "第二轮问题") {
-		t.Fatalf("handoff should precede current prompt: %q", prompts[1])
+	if !strings.HasSuffix(prompts[1], "第二轮问题\n\n"+ReplyLanguageReminder) {
+		t.Fatalf("handoff should precede current prompt and reply language reminder: %q", prompts[1])
 	}
 
 	// 会话被重建后不再交接。
@@ -112,8 +112,9 @@ func TestSessionHandoff_SkippedWhenSessionAlive(t *testing.T) {
 	if len(prompts) != 2 {
 		t.Fatalf("got %d turns, want 2", len(prompts))
 	}
-	if prompt := prompts[1]; strings.Contains(prompt, handoffMarker) || prompt != "第二轮问题" {
-		t.Fatalf("second prompt = %q, want plain prompt", prompt)
+	wantPrompt := "第二轮问题\n\n" + ReplyLanguageReminder
+	if prompt := prompts[1]; strings.Contains(prompt, handoffMarker) || prompt != wantPrompt {
+		t.Fatalf("second prompt = %q, want %q", prompt, wantPrompt)
 	}
 }
 
@@ -142,7 +143,8 @@ func TestSessionHandoff_IgnoredWithoutChecker(t *testing.T) {
 	if len(prompts) != 2 {
 		t.Fatalf("got %d turns, want 2", len(prompts))
 	}
-	if prompt := prompts[1]; strings.Contains(prompt, handoffMarker) || prompt != "第二轮问题" {
-		t.Fatalf("second prompt = %q, want plain prompt", prompt)
+	wantPrompt := "第二轮问题\n\n" + ReplyLanguageReminder
+	if prompt := prompts[1]; strings.Contains(prompt, handoffMarker) || prompt != wantPrompt {
+		t.Fatalf("second prompt = %q, want %q", prompt, wantPrompt)
 	}
 }

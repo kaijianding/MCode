@@ -305,8 +305,9 @@ func TestThreadTitle_PersistenceAcrossReload(t *testing.T) {
 	if calls[0].Mode != harness.ModeAuto {
 		t.Errorf("expected ModeAuto, got %v", calls[0].Mode)
 	}
-	if calls[0].Prompt != sentText {
-		t.Errorf("expected prompt %q, got %q", sentText, calls[0].Prompt)
+	wantPrompt := sentText + "\n\n" + ReplyLanguageReminder
+	if calls[0].Prompt != wantPrompt {
+		t.Errorf("expected prompt %q, got %q", wantPrompt, calls[0].Prompt)
 	}
 
 	// 关闭第一组实例

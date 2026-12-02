@@ -195,8 +195,8 @@ func TestSplitSessionEndToEnd(t *testing.T) {
 	if !strings.Contains(third.Prompt, rotationGuidance) {
 		t.Fatalf("分割后首轮应重新注入 guidance")
 	}
-	if !strings.HasSuffix(third.Prompt, "第三条消息") {
-		t.Fatalf("分割后首轮应以用户文本结尾, got %q", third.Prompt)
+	if !strings.HasSuffix(third.Prompt, "第三条消息\n\n"+ReplyLanguageReminder) {
+		t.Fatalf("分割后首轮应以用户文本与回复语言提醒结尾, got %q", third.Prompt)
 	}
 	if strings.Contains(third.Prompt, "第一条消息") || strings.Contains(third.Prompt, "第二条消息") {
 		t.Fatalf("分割后首轮不应带分割线以上的历史, got %q", third.Prompt)
@@ -245,8 +245,8 @@ func TestSplitSessionEndToEnd(t *testing.T) {
 	if strings.Contains(fourth.Prompt, "第一条消息") || strings.Contains(fourth.Prompt, "第二条消息") {
 		t.Fatalf("补上下文不应回放分割线以上的历史, got %q", fourth.Prompt)
 	}
-	if !strings.HasSuffix(fourth.Prompt, "第四条消息") {
-		t.Fatalf("第四轮应以本轮用户文本结尾, got %q", fourth.Prompt)
+	if !strings.HasSuffix(fourth.Prompt, "第四条消息\n\n"+ReplyLanguageReminder) {
+		t.Fatalf("第四轮应以本轮用户文本与回复语言提醒结尾, got %q", fourth.Prompt)
 	}
 
 	mu.Lock()
