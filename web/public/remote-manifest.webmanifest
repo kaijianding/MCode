@@ -1,6 +1,6 @@
 {
-  "name": "mcode 移动看板",
-  "short_name": "mcode 看板",
+  "name": "mcode",
+  "short_name": "mcode",
   "description": "mcode 远程控制与任务审查移动看板",
   "id": "/",
   "buildID": "1.0.0",
