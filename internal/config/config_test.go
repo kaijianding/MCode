@@ -3739,3 +3739,54 @@ func TestLogRetentionDays(t *testing.T) {
 		})
 	}
 }
+
+func TestOpenArtifactHandoverDefaultsWhenMissing(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(ConfigPath(dir), []byte(`{"open_artifact":{"enabled":true}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(dir)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.OpenArtifact.HandoverIdleMinutes != DefaultOpenArtifactHandoverIdleMinutes || cfg.OpenArtifact.HandoverMinContextK != DefaultOpenArtifactHandoverMinContextK {
+		t.Fatalf("缺省应取默认值: %+v", cfg.OpenArtifact)
+	}
+	// 显式 0 表示不转交，不能被默认值覆盖。
+	if err := os.WriteFile(ConfigPath(dir), []byte(`{"open_artifact":{"handover_idle_minutes":0}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if cfg, err = Load(dir); err != nil || cfg.OpenArtifact.HandoverIdleMinutes != 0 {
+		t.Fatalf("显式 0 应保留: %+v err=%v", cfg.OpenArtifact, err)
+	}
+}
+
+func TestOpenArtifactHandoverClampAndValidate(t *testing.T) {
+	for _, tc := range []struct{ idle, ctxK, wantIdle, wantCtxK int }{
+		{-5, 0, 0, DefaultOpenArtifactHandoverMinContextK},
+		{99999, 1, MaxOpenArtifactHandoverIdleMinutes, MinOpenArtifactHandoverMinContextK},
+		{30, 99999, 30, MaxOpenArtifactHandoverMinContextK},
+	} {
+		cfg := Defaults()
+		cfg.OpenArtifact.HandoverIdleMinutes, cfg.OpenArtifact.HandoverMinContextK = tc.idle, tc.ctxK
+		cfg = Normalize(cfg)
+		if cfg.OpenArtifact.HandoverIdleMinutes != tc.wantIdle || cfg.OpenArtifact.HandoverMinContextK != tc.wantCtxK {
+			t.Errorf("Normalize(%d,%d) = %d,%d, want %d,%d", tc.idle, tc.ctxK, cfg.OpenArtifact.HandoverIdleMinutes, cfg.OpenArtifact.HandoverMinContextK, tc.wantIdle, tc.wantCtxK)
+		}
+		if err := Validate(cfg); err != nil {
+			t.Errorf("钳制后 Validate 应通过: %v", err)
+		}
+	}
+	for _, mutate := range []func(*Config){
+		func(c *Config) { c.OpenArtifact.HandoverIdleMinutes = -1 },
+		func(c *Config) { c.OpenArtifact.HandoverIdleMinutes = MaxOpenArtifactHandoverIdleMinutes + 1 },
+		func(c *Config) { c.OpenArtifact.HandoverMinContextK = MinOpenArtifactHandoverMinContextK - 1 },
+		func(c *Config) { c.OpenArtifact.HandoverMinContextK = MaxOpenArtifactHandoverMinContextK + 1 },
+	} {
+		cfg := Defaults()
+		mutate(&cfg)
+		if Validate(cfg) == nil {
+			t.Errorf("越界值应校验失败: %+v", cfg.OpenArtifact)
+		}
+	}
+}

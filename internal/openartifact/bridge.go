@@ -42,7 +42,8 @@ const (
 
 // ProfileRules 是 hello 里 profile.rules 上报的规则，daemon 会写进给 agent 的说明（上限 4000 字符）。
 const ProfileRules = "用用户使用的语言写 artifact 里的文字和给用户的回复；用户写中文时用简体中文。\n" +
-	"mcode 会在右侧浏览器自动打开 artifact；不要让用户手动打开链接或访问 Open Artifact 主页。"
+	"mcode 会在右侧浏览器自动打开 artifact；不要让用户手动打开链接或访问 Open Artifact 主页。\n" +
+	"收到作品页发来的消息时，先用 Artifact 的 read 读取该作品当前内容再动手。"
 
 // subscribeTimeout 是 hello 后订阅 daemon 事件的等待上限。
 const subscribeTimeout = 5 * time.Second
@@ -50,9 +51,18 @@ const subscribeTimeout = 5 * time.Second
 // ErrNotReady 表示桥接进程未启动、已关闭或已退出。
 var ErrNotReady = errors.New("openartifact: 桥接进程未就绪")
 
+// WakeRequest 是 wake.deliver 交给宿主的一条消息；ArtifactID 为空表示来源不是作品页（如重投递的收件箱消息），宿主不得转交。
+type WakeRequest struct {
+	ThreadID      string
+	Text          string
+	ArtifactID    string
+	ArtifactTitle string
+}
+
 // Host 定义 open-artifact 桥接回调给宿主的能力。
 type Host interface {
-	DeliverWake(threadID, text string) error
+	// DeliverWake 投递一条消息；session 非空表示宿主改交给了该新会话，daemon 会据此把作品 owner 转过去。
+	DeliverWake(req WakeRequest) (session string, err error)
 	OpenURL(threadID, url string) bool
 	// OpenExternal 用系统浏览器打开 http/https 链接；返回是否已交给系统。
 	OpenExternal(url string) bool
@@ -953,18 +963,27 @@ func (b *Bridge) handleRequest(msg rpcMessage) {
 	switch msg.Method {
 	case "wake.deliver":
 		var p struct {
-			Session string `json:"session"`
-			Text    string `json:"text"`
+			Session    string `json:"session"`
+			Text       string `json:"text"`
+			ArtifactID string `json:"artifactId"`
+			Source     struct {
+				Title string `json:"title"`
+			} `json:"source"`
 		}
 		if err := json.Unmarshal(msg.Params, &p); err != nil {
 			b.sendError(msg.ID, -32602, "invalid_argument", "无效的 wake.deliver 参数")
 			return
 		}
-		status := "failed"
-		if err := b.deliverWakeWithTimeout(p.Session, p.Text); err == nil {
-			status = "queued"
+		session, err := b.deliverWakeWithTimeout(WakeRequest{ThreadID: p.Session, Text: p.Text, ArtifactID: p.ArtifactID, ArtifactTitle: p.Source.Title})
+		if err != nil {
+			b.sendResult(msg.ID, map[string]string{"status": "failed"})
+			break
 		}
-		b.sendResult(msg.ID, map[string]string{"status": status})
+		result := map[string]string{"status": "queued"}
+		if session != "" && session != p.Session {
+			result["session"] = session
+		}
+		b.sendResult(msg.ID, result)
 
 	case "host.open":
 		var p struct {
@@ -1006,26 +1025,31 @@ func (b *Bridge) handleRequest(msg rpcMessage) {
 	}
 }
 
-func (b *Bridge) deliverWakeWithTimeout(threadID, text string) error {
-	if b.opts.Host == nil || threadID == "" {
-		return errors.New("openartifact: 缺少宿主或会话标识")
+func (b *Bridge) deliverWakeWithTimeout(req WakeRequest) (string, error) {
+	if b.opts.Host == nil || req.ThreadID == "" {
+		return "", errors.New("openartifact: 缺少宿主或会话标识")
 	}
 	timeout := b.replyTimeout
 	if timeout <= 0 {
 		timeout = defaultReplyTimeout
 	}
-	done := make(chan error, 1)
+	type result struct {
+		session string
+		err     error
+	}
+	done := make(chan result, 1)
 	go func() {
-		done <- b.opts.Host.DeliverWake(threadID, text)
+		session, err := b.opts.Host.DeliverWake(req)
+		done <- result{session, err}
 	}()
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
 	select {
-	case err := <-done:
-		return err
+	case r := <-done:
+		return r.session, r.err
 	case <-timer.C:
-		b.logf("openartifact: DeliverWake 超时 (%s)", threadID)
-		return errors.New("openartifact: DeliverWake 超时")
+		b.logf("openartifact: DeliverWake 超时 (%s)", req.ThreadID)
+		return "", errors.New("openartifact: DeliverWake 超时")
 	}
 }
 
@@ -1105,7 +1129,8 @@ func (b *Bridge) deliverInbox(threadID, cwd string, inbox []json.RawMessage) {
 		if targetSession == "" {
 			targetSession = threadID
 		}
-		if err := b.deliverWakeWithTimeout(targetSession, item.Text); err != nil {
+		// 收件箱重投递不带作品信息：宿主不会转交，也没有渠道把新 owner 告诉 daemon。
+		if _, err := b.deliverWakeWithTimeout(WakeRequest{ThreadID: targetSession, Text: item.Text}); err != nil {
 			undelivered = append(undelivered, rawMsg)
 		}
 	}

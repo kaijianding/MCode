@@ -25,6 +25,8 @@ type ArtifactSummary struct {
 	UpdatedAt                                 time.Time
 	// ViewURL 是作品的 Shell 页面地址（<daemon>/a/<id>）；旧版 daemon 不返回时为空。
 	ViewURL string
+	// OwnerHarness 是 owner.harness：创建或持有该作品的宿主标识（如 "mcode"）；无 owner 时为空。
+	OwnerHarness string
 	// OwnerSession 是 owner.session：创建或持有该作品的会话 id（mcode 握手时以线程 id 作为 session）；无 owner 时为空。
 	OwnerSession string
 	// Working 为 true 表示 owner 会话当前这一轮正在处理该作品（owner.working）；旧版 daemon 不返回该字段，视为 false。
@@ -73,6 +75,7 @@ func fetchArtifacts(ctx context.Context, origin string) ([]ArtifactSummary, erro
 			ViewURL   string  `json:"view_url"`
 			UpdatedAt string  `json:"updatedAt"`
 			Owner     *struct {
+				Harness *string `json:"harness"`
 				Session *string `json:"session"`
 				Working bool    `json:"working"`
 			} `json:"owner"`
@@ -95,6 +98,9 @@ func fetchArtifacts(ctx context.Context, origin string) ([]ArtifactSummary, erro
 		}
 		s.UpdatedAt, _ = time.Parse(time.RFC3339, a.UpdatedAt)
 		if a.Owner != nil {
+			if a.Owner.Harness != nil {
+				s.OwnerHarness = *a.Owner.Harness
+			}
 			if a.Owner.Session != nil {
 				s.OwnerSession = *a.Owner.Session
 			}

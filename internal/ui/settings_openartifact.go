@@ -587,6 +587,13 @@ func renderOpenArtifactErrorText(c *ui.Context, errText string) {
 		Tooltip(errText)
 }
 
+// openArtifactFeatureEnabled 供设置行判断 OpenArtifact 是否启用，未启用时该行禁用。
+func openArtifactFeatureEnabled(st *SettingsState) bool {
+	st.cfgMu.Lock()
+	defer st.cfgMu.Unlock()
+	return st.cfg.OpenArtifact.Enabled
+}
+
 type openArtifactEnabledControl struct{}
 
 func (openArtifactEnabledControl) render(c *ui.Context, st *SettingsState, s setting) {

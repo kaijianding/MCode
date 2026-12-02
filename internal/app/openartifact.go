@@ -16,6 +16,7 @@ import (
 	"github.com/egoist/mygo"
 
 	"mcode/internal/config"
+	"mcode/internal/kanban"
 	"mcode/internal/mcp"
 	"mcode/internal/openartifact"
 	"mcode/internal/openartifact/noderuntime"
@@ -64,6 +65,7 @@ type openArtifactState struct {
 	themeMu sync.Mutex
 
 	// 以下字段是测试缝，生产环境为空。
+	wakeBackend    openArtifactWakeBackend
 	openExternal   func(url string) error
 	commandFactory func(ctx context.Context) (*exec.Cmd, error)
 	detectNode     func(ctx context.Context, runtimesDir string) noderuntime.Status
@@ -89,11 +91,11 @@ type openArtifactHost struct {
 	app *App
 }
 
-func (h openArtifactHost) DeliverWake(threadID, text string) error {
+func (h openArtifactHost) DeliverWake(req openartifact.WakeRequest) (string, error) {
 	if h.app == nil {
-		return errors.New("openartifact: 应用实例不可用")
+		return "", errors.New("openartifact: 应用实例不可用")
 	}
-	return h.app.deliverOpenArtifactWake(context.Background(), threadID, text)
+	return h.app.deliverOpenArtifactWake(context.Background(), req)
 }
 
 func (h openArtifactHost) OpenURL(threadID, targetURL string) bool {
@@ -597,6 +599,7 @@ func (a *App) runOpenArtifactStart(ctx context.Context, cancel context.CancelFun
 	}
 
 	a.applyOpenArtifactTheme(bridge)
+	go a.attachOpenArtifactOwners(bridge)
 
 	listCtx, listCancel := context.WithTimeout(ctx, openArtifactCallTimeout)
 	tools, err := bridge.ListTools(listCtx)
@@ -749,17 +752,138 @@ func (a *App) stopOpenArtifactInternal(closing bool) {
 	}
 }
 
-func (a *App) deliverOpenArtifactWake(ctx context.Context, threadID, text string) error {
+// openArtifactWakeBackend 是作品消息投递用到的后端能力；*remote.MemoryBackend 实现它，测试可替换。
+type openArtifactWakeBackend interface {
+	GetThread(ctx context.Context, threadID string) (wire.ThreadSummary, error)
+	ThreadWorkDir(threadID string) (string, bool)
+	StartSession(ctx context.Context, req kanban.SessionRequest) (string, error)
+	SendHostEvent(ctx context.Context, threadID, text string) error
+	AppendNotice(threadID, text string) error
+}
+
+func (a *App) openArtifactWakeBackend() openArtifactWakeBackend {
+	if a.oa.wakeBackend != nil {
+		return a.oa.wakeBackend
+	}
+	if a.backend == nil {
+		return nil
+	}
+	return a.backend
+}
+
+// deliverOpenArtifactWake 把作品页消息送进线程；原线程上下文很大且已冷（提示缓存失效）时，
+// 改在同项目新开线程接手，返回新线程 id，daemon 据此把作品 owner 转过去。
+func (a *App) deliverOpenArtifactWake(ctx context.Context, req openartifact.WakeRequest) (string, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if a.openArtifactDeliverWake != nil {
-		return a.openArtifactDeliverWake(ctx, threadID, text)
+	be := a.openArtifactWakeBackend()
+	if be == nil {
+		return "", errors.New("openartifact: 后端不可用")
 	}
-	if a.backend == nil {
-		return errors.New("openartifact: 后端不可用")
+	// 取不到或已归档的线程不转交，照旧送原线程（不存在时由 SendHostEvent 报错，消息进收件箱）。
+	if req.ArtifactID != "" {
+		if sum, err := be.GetThread(ctx, req.ThreadID); err == nil && !sum.IsArchived && a.openArtifactShouldHandover(sum) {
+			if session := a.handoverOpenArtifactWake(ctx, be, sum, req); session != "" {
+				return session, nil
+			}
+		}
 	}
-	return a.backend.SendHostEvent(ctx, threadID, text)
+	return "", be.SendHostEvent(ctx, req.ThreadID, req.Text)
+}
+
+// openArtifactShouldHandover 按设置页当前值判断；配置读不出来时不转交。
+func (a *App) openArtifactShouldHandover(sum wire.ThreadSummary) bool {
+	if strings.TrimSpace(a.dataDir) == "" {
+		return false
+	}
+	cfg, err := config.Load(a.dataDir)
+	if err != nil {
+		return false
+	}
+	return shouldHandoverOpenArtifactWake(sum, time.Now(), cfg.OpenArtifact.HandoverIdleMinutes, cfg.OpenArtifact.HandoverMinContextK)
+}
+
+// shouldHandoverOpenArtifactWake：线程不在运行、上下文达到 minContextK 千 token，且距最近活动超过 idleMinutes 分钟。
+// idleMinutes 为 0 表示不转交；时间解析失败按不转交处理。
+func shouldHandoverOpenArtifactWake(sum wire.ThreadSummary, now time.Time, idleMinutes, minContextK int) bool {
+	if idleMinutes <= 0 || sum.IsRunning || sum.ContextUsedTokens < int64(minContextK)*1000 {
+		return false
+	}
+	last, err := time.Parse(time.RFC3339, sum.UpdatedAt)
+	if err != nil {
+		return false
+	}
+	if sum.LastUserMessageAt != nil && *sum.LastUserMessageAt != "" {
+		t, err := time.Parse(time.RFC3339, *sum.LastUserMessageAt)
+		if err != nil {
+			return false
+		}
+		if t.After(last) {
+			last = t
+		}
+	}
+	return now.Sub(last) > time.Duration(idleMinutes)*time.Minute
+}
+
+// handoverOpenArtifactWake 在原线程的项目里新开线程接手消息，返回新线程 id；
+// 新建或投递失败返回空串，调用方退回原线程，不丢消息。
+func (a *App) handoverOpenArtifactWake(ctx context.Context, be openArtifactWakeBackend, orig wire.ThreadSummary, req openartifact.WakeRequest) string {
+	title := strings.TrimSpace(req.ArtifactTitle)
+	if title == "" {
+		title = req.ArtifactID
+	}
+	origTitle := strings.TrimSpace(orig.Title)
+	if origTitle == "" {
+		origTitle = orig.ID
+	}
+	sr := kanban.SessionRequest{ProjectID: orig.ProjectID, Title: "作品：" + title, Provider: orig.Provider}
+	sr.WorkDir, _ = be.ThreadWorkDir(orig.ID)
+	if orig.Model != nil {
+		sr.Model = *orig.Model
+	}
+	newID, err := be.StartSession(ctx, sr)
+	if err != nil {
+		log.Printf("openartifact: 转新会话失败，改送原会话 (%s): %v", orig.ID, err)
+		return ""
+	}
+	intro := fmt.Sprintf("这个作品 open-artifact://artifact/%s 由会话 %s 创建，你在新会话里接手。先用 Artifact read 读取当前内容。\n\n%s", req.ArtifactID, origTitle, req.Text)
+	if err := be.SendHostEvent(ctx, newID, intro); err != nil {
+		log.Printf("openartifact: 新会话投递失败，改送原会话 (%s -> %s): %v", orig.ID, newID, err)
+		return ""
+	}
+	if err := be.AppendNotice(orig.ID, fmt.Sprintf("作品「%s」的新消息已转到新会话「%s」", title, sr.Title)); err != nil {
+		log.Printf("openartifact: 写入转交提示失败 (%s): %v", orig.ID, err)
+	}
+	a.registerOpenArtifactThread(newID)
+	return newID
+}
+
+// registerOpenArtifactThread 经状态上报队列让 daemon 登记新线程（附着并上报当前运行态），与观察者的上报按序合并。
+func (a *App) registerOpenArtifactThread(threadID string) {
+	s := &a.oa
+	s.statusMu.Lock()
+	status := "idle"
+	if s.running[threadID] {
+		status = "running"
+	}
+	start := s.queueStatusLocked(threadID, status)
+	s.statusMu.Unlock()
+	if start {
+		go a.drainOpenArtifactStatus(threadID)
+	}
+}
+
+// queueStatusLocked 记下线程待上报的最新状态；返回 true 表示调用方要启动上报循环。调用方须持有 statusMu。
+func (s *openArtifactState) queueStatusLocked(threadID, status string) bool {
+	if s.pendingStatus == nil {
+		s.pendingStatus = make(map[string]string)
+		s.statusBusy = make(map[string]bool)
+	}
+	s.pendingStatus[threadID] = status
+	start := !s.statusBusy[threadID]
+	s.statusBusy[threadID] = true
+	return start
 }
 
 func (a *App) openOpenArtifactURL(threadID, targetURL string) bool {
@@ -834,17 +958,13 @@ func (a *App) observeOpenArtifactThread(_ string, method string, params any) {
 	}
 	if s.running == nil {
 		s.running = make(map[string]bool)
-		s.pendingStatus = make(map[string]string)
-		s.statusBusy = make(map[string]bool)
 	}
 	if sum.IsRunning {
 		s.running[sum.ID] = true
 	} else {
 		delete(s.running, sum.ID) // 缺省即空闲，表不会随线程数增长
 	}
-	s.pendingStatus[sum.ID] = status
-	start := !s.statusBusy[sum.ID]
-	s.statusBusy[sum.ID] = true
+	start := s.queueStatusLocked(sum.ID, status)
 	s.statusMu.Unlock()
 
 	if start {
@@ -885,5 +1005,68 @@ func (a *App) reportOpenArtifactStatus(threadID, status string) {
 	defer cancel()
 	if err := bridge.SetSessionStatus(ctx, threadID, cwd, status); err != nil && !errors.Is(err, openartifact.ErrNotReady) {
 		log.Printf("openartifact: 上报会话状态失败 (%s, %s): %v", threadID, status, err)
+	}
+}
+
+// attachOpenArtifactOwners 在桥接就绪后把 owner 为 mcode 且对应线程仍存在的历史作品会话登记到 daemon；
+// 运行态读 statusMu 保护的 running 表（缺省即 idle），避免历史作品在作品页显示离线。
+func (a *App) attachOpenArtifactOwners(bridge *openartifact.Bridge) {
+	if a == nil || bridge == nil || !bridge.Ready() || a.backend == nil {
+		return
+	}
+	a.oa.mu.Lock()
+	closed := a.oa.closed
+	a.oa.mu.Unlock()
+	if closed {
+		return
+	}
+
+	listCtx, cancel := context.WithTimeout(context.Background(), openArtifactCallTimeout)
+	items, err := bridge.ListArtifacts(listCtx)
+	cancel()
+	if err != nil {
+		if !errors.Is(err, openartifact.ErrNotReady) {
+			log.Printf("openartifact: 读取作品列表失败: %v", err)
+		}
+		return
+	}
+
+	seen := make(map[string]bool)
+	for _, it := range items {
+		session := strings.TrimSpace(it.OwnerSession)
+		if it.OwnerHarness != "mcode" || session == "" || seen[session] {
+			continue
+		}
+		seen[session] = true
+
+		a.oa.mu.Lock()
+		closed = a.oa.closed
+		curBridge := a.oa.bridge
+		a.oa.mu.Unlock()
+		if closed || (curBridge != nil && curBridge != bridge) || !bridge.Ready() {
+			return
+		}
+
+		cwd, ok := a.backend.ThreadWorkDir(session)
+		if !ok || cwd == "" {
+			continue
+		}
+		a.oa.statusMu.Lock()
+		running := a.oa.running[session]
+		a.oa.statusMu.Unlock()
+		status := "idle"
+		if running {
+			status = "running"
+		}
+
+		callCtx, callCancel := context.WithTimeout(context.Background(), openArtifactCallTimeout)
+		err := bridge.SetSessionStatus(callCtx, session, cwd, status)
+		callCancel()
+		if err != nil {
+			if errors.Is(err, openartifact.ErrNotReady) {
+				return
+			}
+			log.Printf("openartifact: 登记作品会话状态失败 (%s, %s): %v", session, status, err)
+		}
 	}
 }

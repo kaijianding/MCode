@@ -141,9 +141,7 @@ type App struct {
 	OnOpenArtifactsChanged func()
 	// OnOpenArtifactEnabledChanged 在 OpenArtifact 启用状态被设置页修改后调用，供右栏增减「作品」页签；由装配层接入。
 	OnOpenArtifactEnabledChanged func()
-	// openArtifactDeliverWake 供测试替身拦截 wake.deliver 到 SendHostEvent 的调用。
-	openArtifactDeliverWake func(ctx context.Context, threadID, text string) error
-	oa                      openArtifactState
+	oa                           openArtifactState
 }
 
 // Client 获取界面层 Client 适配器实例。

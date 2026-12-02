@@ -121,7 +121,7 @@ func TestListArtifactsOwnerNull(t *testing.T) {
 		t.Fatalf("fetchArtifacts = %+v, %v", items, err)
 	}
 	for _, it := range items {
-		if it.OwnerSession != "" || it.Working {
+		if it.OwnerHarness != "" || it.OwnerSession != "" || it.Working {
 			t.Fatalf("owner 为 null 或缺省时应为空: %+v", it)
 		}
 	}
@@ -131,7 +131,7 @@ func TestListArtifactsOwnerSession(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"artifacts":[
 			{"id":"a1","root":"/r","owner":{"harness":"mcode","session":"thread-1","workspace":"/w","live":true,"status":"running"}},
-			{"id":"a2","root":"/r","owner":{"harness":"mcode","session":null,"workspace":"/w","live":false,"status":"offline"}}]}`))
+			{"id":"a2","root":"/r","owner":{"harness":"claude","session":null,"workspace":"/w","live":false,"status":"offline"}}]}`))
 	}))
 	defer srv.Close()
 	items, err := fetchArtifacts(context.Background(), srv.URL)
@@ -139,10 +139,10 @@ func TestListArtifactsOwnerSession(t *testing.T) {
 		t.Fatalf("fetchArtifacts = %+v, %v", items, err)
 	}
 	// 旧版 daemon 不返回 working：status 为 running 也不算修改中。
-	if items[0].OwnerSession != "thread-1" || items[0].Working {
+	if items[0].OwnerHarness != "mcode" || items[0].OwnerSession != "thread-1" || items[0].Working {
 		t.Fatalf("a1 = %+v", items[0])
 	}
-	if items[1].OwnerSession != "" || items[1].Working {
+	if items[1].OwnerHarness != "claude" || items[1].OwnerSession != "" || items[1].Working {
 		t.Fatalf("a2 = %+v", items[1])
 	}
 }
@@ -160,6 +160,9 @@ func TestListArtifactsOwnerWorking(t *testing.T) {
 	}
 	if items[0].ViewURL != "http://127.0.0.1:4800/a/a1" || items[1].ViewURL != "" {
 		t.Fatalf("view_url = %q, %q", items[0].ViewURL, items[1].ViewURL)
+	}
+	if items[0].OwnerHarness != "mcode" || items[1].OwnerHarness != "mcode" {
+		t.Fatalf("ownerHarness = %q, %q", items[0].OwnerHarness, items[1].OwnerHarness)
 	}
 	if !items[0].Working || items[1].Working {
 		t.Fatalf("working = %v, %v", items[0].Working, items[1].Working)

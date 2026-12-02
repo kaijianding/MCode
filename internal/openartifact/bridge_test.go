@@ -31,12 +31,16 @@ type fakeHost struct {
 	wakeBlockCh  chan struct{}
 	openBlockCh  chan struct{}
 	failWakeText string
-	externalURLs []string
+	// handoverSession 非空时，文本含 "handover" 的消息被宿主改交给该新会话。
+	handoverSession string
+	externalURLs    []string
 }
 
 type wakeCall struct {
-	threadID string
-	text     string
+	threadID      string
+	text          string
+	artifactID    string
+	artifactTitle string
 }
 
 type openCall struct {
@@ -44,17 +48,20 @@ type openCall struct {
 	url      string
 }
 
-func (h *fakeHost) DeliverWake(threadID, text string) error {
+func (h *fakeHost) DeliverWake(req WakeRequest) (string, error) {
 	if h.wakeBlockCh != nil {
 		<-h.wakeBlockCh
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.wakeCalls = append(h.wakeCalls, wakeCall{threadID: threadID, text: text})
-	if h.failWakeText != "" && strings.Contains(text, h.failWakeText) {
-		return errors.New("deliver failed")
+	h.wakeCalls = append(h.wakeCalls, wakeCall{threadID: req.ThreadID, text: req.Text, artifactID: req.ArtifactID, artifactTitle: req.ArtifactTitle})
+	if h.failWakeText != "" && strings.Contains(req.Text, h.failWakeText) {
+		return "", errors.New("deliver failed")
 	}
-	return h.wakeErr
+	if h.handoverSession != "" && strings.Contains(req.Text, "handover") {
+		return h.handoverSession, nil
+	}
+	return "", h.wakeErr
 }
 
 func (h *fakeHost) OpenURL(threadID, url string) bool {
@@ -223,6 +230,47 @@ func TestBridgeWakeDeliver(t *testing.T) {
 	const wantFence = "<<<UNTRUSTED-DATA-nonce123>>>\n请检查页面\n<<<END-UNTRUSTED-DATA-nonce123>>>"
 	if host.wakeCalls[0].threadID != "thread-1" || host.wakeCalls[0].text != wantFence {
 		t.Fatalf("DeliverWake 参数被改动: %+v", host.wakeCalls[0])
+	}
+}
+
+func TestBridgeWakeDeliverArtifactAndHandover(t *testing.T) {
+	host := &fakeHost{handoverSession: "thread-new", failWakeText: "should-fail"}
+	b, _, _ := newHelperBridge(t, "wake-deliver", host)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := b.Start(ctx); err != nil {
+		t.Fatalf("Start 失败: %v", err)
+	}
+	defer func() { _ = b.Close() }()
+
+	raw, err := b.CallTool(ctx, "thread-1", "/tmp/proj", "Artifact", json.RawMessage(`{"action":"trigger_wake_handover"}`))
+	if err != nil {
+		t.Fatalf("CallTool 失败: %v", err)
+	}
+	var got struct {
+		Plain, Handover, Failed map[string]any
+	}
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatalf("解析结果失败: %v", err)
+	}
+	if got.Plain["status"] != "queued" || got.Plain["session"] != nil {
+		t.Fatalf("普通投递应只回 queued，不带 session: %v", got.Plain)
+	}
+	if got.Handover["status"] != "queued" || got.Handover["session"] != "thread-new" {
+		t.Fatalf("转交应回 queued 与新 session: %v", got.Handover)
+	}
+	if got.Failed["status"] != "failed" || got.Failed["session"] != nil {
+		t.Fatalf("出错应回 failed 且不带 session: %v", got.Failed)
+	}
+
+	host.mu.Lock()
+	defer host.mu.Unlock()
+	if len(host.wakeCalls) != 3 {
+		t.Fatalf("DeliverWake 调用次数 = %d，期望 3", len(host.wakeCalls))
+	}
+	if c := host.wakeCalls[0]; c.artifactID != "a1" || c.artifactTitle != "季度报告" {
+		t.Fatalf("应带上作品 id 与标题: %+v", c)
 	}
 }
 
@@ -782,6 +830,27 @@ func runHelperBridge(mode string, in io.Reader, out io.Writer) {
 										"jsonrpc": "2.0",
 										"id":      id,
 										"result":  map[string]any{"okStatus": s1.Status, "failStatus": s2.Status},
+									})
+								}(msg.ID)
+							case "trigger_wake_handover":
+								go func(id json.RawMessage) {
+									call := func(text string) map[string]any {
+										r := callHost("wake.deliver", map[string]any{
+											"session":    "thread-1",
+											"workspace":  "/tmp/proj",
+											"artifact":   "open-artifact://artifact/a1",
+											"artifactId": "a1",
+											"text":       text,
+											"source":     map[string]any{"title": "季度报告"},
+										})
+										var m map[string]any
+										_ = json.Unmarshal(r.Result, &m)
+										return m
+									}
+									writeLine(map[string]any{
+										"jsonrpc": "2.0",
+										"id":      id,
+										"result":  map[string]any{"Plain": call("plain"), "Handover": call("handover"), "Failed": call("should-fail")},
 									})
 								}(msg.ID)
 							case "publish":

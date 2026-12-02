@@ -244,6 +244,8 @@ row row-artifact-enabled 启用
 row row-artifact-prewarm 后台预热
 row row-artifact-node Node
 row row-artifact-version 版本
+row row-artifact-handover-idle 转新会话：空闲超过
+row row-artifact-handover-context 转新会话：上下文超过
 section advanced.workbench 高级
 row row-context-inject-budget 注入字符上限
 row row-terminal-scrollback-lines 回滚行数

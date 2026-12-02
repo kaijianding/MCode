@@ -127,11 +127,17 @@ const (
 	DefaultContextInjectMaxCharacters = 32000
 	MinContextInjectMaxCharacters     = 4000
 	MaxContextInjectMaxCharacters     = 128000
-	KanbanViewKanban                  = "kanban"
-	KanbanViewList                    = "list"
-	DefaultEditorFontSize             = 12
-	MinEditorFontSize                 = 10
-	MaxEditorFontSize                 = 18
+	// OpenArtifact 作品消息转新会话的阈值：原会话空闲超过 HandoverIdleMinutes 分钟（0 表示不转）且上下文达到 HandoverMinContextK 千 token 时才转。
+	DefaultOpenArtifactHandoverIdleMinutes = 60
+	MaxOpenArtifactHandoverIdleMinutes     = 1440
+	DefaultOpenArtifactHandoverMinContextK = 100
+	MinOpenArtifactHandoverMinContextK     = 10
+	MaxOpenArtifactHandoverMinContextK     = 2000
+	KanbanViewKanban                       = "kanban"
+	KanbanViewList                         = "list"
+	DefaultEditorFontSize                  = 12
+	MinEditorFontSize                      = 10
+	MaxEditorFontSize                      = 18
 
 	// Nowledge Mem 记忆注入默认值及范围。
 	DefaultWorkingMemoryMaxCharacters = 8000
@@ -586,6 +592,10 @@ type OpenArtifactConfig struct {
 	Prewarm bool `json:"prewarm"` // 启动应用时是否后台预热桥接进程，默认关闭（关闭时首次使用才启动）
 	// Version 是用户手动更新后选定的 @open-artifact/cli 版本；为空表示使用内置版本。
 	Version string `json:"version,omitempty"`
+	// HandoverIdleMinutes：作品消息到达时，原会话空闲超过这么多分钟（且上下文够大）就转给同项目的新会话；0 表示不转，默认 60，范围 0..1440。
+	HandoverIdleMinutes int `json:"handover_idle_minutes"`
+	// HandoverMinContextK：原会话上下文达到这么多千 token 才转，默认 100，范围 10..2000。
+	HandoverMinContextK int `json:"handover_min_context_k"`
 }
 
 // AutoCheckUpdateEnabled 返回是否自动检查应用更新，nil 视为开启。
@@ -1939,6 +1949,12 @@ func Normalize(cfg Config) Config {
 		cfg.Workbench.ContextInjectMaxCharacters = MaxContextInjectMaxCharacters
 	}
 
+	cfg.OpenArtifact.HandoverIdleMinutes = min(max(cfg.OpenArtifact.HandoverIdleMinutes, 0), MaxOpenArtifactHandoverIdleMinutes)
+	if cfg.OpenArtifact.HandoverMinContextK <= 0 {
+		cfg.OpenArtifact.HandoverMinContextK = DefaultOpenArtifactHandoverMinContextK
+	}
+	cfg.OpenArtifact.HandoverMinContextK = min(max(cfg.OpenArtifact.HandoverMinContextK, MinOpenArtifactHandoverMinContextK), MaxOpenArtifactHandoverMinContextK)
+
 	switch cfg.Workbench.KanbanDefaultView {
 	case KanbanViewKanban, KanbanViewList:
 	default:
@@ -2502,8 +2518,10 @@ func Defaults() Config {
 			SyncThreads:                boolPtr(true),
 		},
 		OpenArtifact: OpenArtifactConfig{
-			Enabled: false,
-			Prewarm: false,
+			Enabled:             false,
+			Prewarm:             false,
+			HandoverIdleMinutes: DefaultOpenArtifactHandoverIdleMinutes,
+			HandoverMinContextK: DefaultOpenArtifactHandoverMinContextK,
 		},
 	}
 }
@@ -2651,6 +2669,13 @@ func Validate(cfg Config) error {
 
 	if cfg.Workbench.ContextInjectMaxCharacters < MinContextInjectMaxCharacters || cfg.Workbench.ContextInjectMaxCharacters > MaxContextInjectMaxCharacters {
 		return fmt.Errorf("workbench.context_inject_max_characters %d must be between %d and %d", cfg.Workbench.ContextInjectMaxCharacters, MinContextInjectMaxCharacters, MaxContextInjectMaxCharacters)
+	}
+
+	if cfg.OpenArtifact.HandoverIdleMinutes < 0 || cfg.OpenArtifact.HandoverIdleMinutes > MaxOpenArtifactHandoverIdleMinutes {
+		return fmt.Errorf("open_artifact.handover_idle_minutes %d must be between 0 and %d", cfg.OpenArtifact.HandoverIdleMinutes, MaxOpenArtifactHandoverIdleMinutes)
+	}
+	if cfg.OpenArtifact.HandoverMinContextK < MinOpenArtifactHandoverMinContextK || cfg.OpenArtifact.HandoverMinContextK > MaxOpenArtifactHandoverMinContextK {
+		return fmt.Errorf("open_artifact.handover_min_context_k %d must be between %d and %d", cfg.OpenArtifact.HandoverMinContextK, MinOpenArtifactHandoverMinContextK, MaxOpenArtifactHandoverMinContextK)
 	}
 
 	switch cfg.Workbench.KanbanDefaultView {
