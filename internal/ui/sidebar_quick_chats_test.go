@@ -288,3 +288,214 @@ func TestSidebarQuickChatsHiddenWhenFilterEmpty(t *testing.T) {
 		t.Fatalf("普通项目命中的「项目运行」仍应显示: %q", tt.Texts())
 	}
 }
+
+// TestSidebarQuickChatsEarlierFold 验证临时会话段默认只平铺今天与置顶会话，
+// 其余收进「更早（2）」默认收起，点开后非休眠旧会话可见、已休眠会话收在子折叠行里。
+func TestSidebarQuickChatsEarlierFold(t *testing.T) {
+	now := time.Now()
+	tt, _ := buildSidebarQuickChatsFixture(t,
+		[]Thread{
+			{ID: "c-today", ProjectID: "chats-builtin", Title: "今天会话", UpdatedAt: now},
+			{ID: "c-3d", ProjectID: "chats-builtin", Title: "三天前会话", UpdatedAt: now.Add(-3 * 24 * time.Hour)},
+			{ID: "c-pinned-old", ProjectID: "chats-builtin", Title: "置顶旧会话", Pinned: true, UpdatedAt: now.Add(-10 * 24 * time.Hour)},
+			{ID: "c-dormant", ProjectID: "chats-builtin", Title: "休眠会话", Dormant: true, UpdatedAt: now.Add(-10 * 24 * time.Hour)},
+		},
+		[]Thread{
+			{ID: "t1", ProjectID: "p1", Title: "项目会话", UpdatedAt: now.Add(-time.Minute)},
+		},
+	)
+
+	if _, ok := tt.Find("打开会话 今天会话"); !ok {
+		t.Fatalf("默认应可见今天会话: %q", tt.Texts())
+	}
+	if _, ok := tt.Find("打开会话 置顶旧会话"); !ok {
+		t.Fatalf("默认应可见置顶旧会话: %q", tt.Texts())
+	}
+	if _, ok := tt.Find("打开会话 三天前会话"); ok {
+		t.Fatalf("默认收起时不应显示三天前会话: %q", tt.Texts())
+	}
+	if _, ok := tt.Find("打开会话 休眠会话"); ok {
+		t.Fatalf("默认收起时不应显示休眠会话: %q", tt.Texts())
+	}
+	if !tt.HasText("更早（2）") {
+		t.Fatalf("默认应显示「更早（2）」折叠行: %q", tt.Texts())
+	}
+
+	if err := tt.Click("展开更早的临时会话"); err != nil {
+		t.Fatalf("点击展开更早的临时会话失败: %v", err)
+	}
+	tt.Frame()
+
+	if _, ok := tt.Find("打开会话 三天前会话"); !ok {
+		t.Fatalf("展开更早后应显示三天前会话: %q", tt.Texts())
+	}
+	if !tt.HasText("已休眠会话（1）") {
+		t.Fatalf("展开更早后应显示「已休眠会话（1）」子折叠行: %q", tt.Texts())
+	}
+	if _, ok := tt.Find("打开会话 休眠会话"); ok {
+		t.Fatalf("未展开已休眠子折叠行时不应直接显示休眠会话: %q", tt.Texts())
+	}
+
+	if err := tt.Click("展开已休眠会话"); err != nil {
+		t.Fatalf("点击展开已休眠会话失败: %v", err)
+	}
+	tt.Frame()
+
+	if _, ok := tt.Find("打开会话 休眠会话"); !ok {
+		t.Fatalf("展开已休眠子折叠行后应显示休眠会话: %q", tt.Texts())
+	}
+}
+
+// TestSidebarQuickChatsSelectedEarlierVisible 验证选中一条旧会话后，即使「更早」处于收起状态它仍可见。
+func TestSidebarQuickChatsSelectedEarlierVisible(t *testing.T) {
+	now := time.Now()
+	tt, state := buildSidebarQuickChatsFixture(t,
+		[]Thread{
+			{ID: "c-today", ProjectID: "chats-builtin", Title: "今天会话", UpdatedAt: now},
+			{ID: "c-old-sel", ProjectID: "chats-builtin", Title: "选中旧会话", UpdatedAt: now.Add(-3 * 24 * time.Hour)},
+			{ID: "c-old-other", ProjectID: "chats-builtin", Title: "其他旧会话", UpdatedAt: now.Add(-4 * 24 * time.Hour)},
+		},
+		[]Thread{
+			{ID: "t1", ProjectID: "p1", Title: "项目会话", UpdatedAt: now.Add(-time.Minute)},
+		},
+	)
+
+	if err := tt.Click("展开更早的临时会话"); err != nil {
+		t.Fatalf("点击展开更早失败: %v", err)
+	}
+	tt.Frame()
+	if err := tt.Click("选中旧会话"); err != nil {
+		t.Fatalf("点击选中旧会话失败: %v", err)
+	}
+	waitFor(t, tt, func() bool {
+		return selectedThreadIDOf(state) == "c-old-sel"
+	})
+
+	if err := tt.Click("收起更早的临时会话"); err != nil {
+		t.Fatalf("点击收起更早失败: %v", err)
+	}
+	tt.Frame()
+
+	if _, ok := tt.Find("打开会话 选中旧会话"); !ok {
+		t.Fatalf("更早收起时已选中的旧会话仍应可见: %q", tt.Texts())
+	}
+	if _, ok := tt.Find("打开会话 其他旧会话"); ok {
+		t.Fatalf("更早收起时未选中的其他旧会话不应显示: %q", tt.Texts())
+	}
+}
+
+// TestSidebarQuickChatsHeaderBulkMenu 验证「临时会话」标题行右键菜单提供整理、标已读、归档休眠会话，
+// 选择归档休眠会话后调用 BulkArchive 并支持撤销。
+func TestSidebarQuickChatsHeaderBulkMenu(t *testing.T) {
+	testenv.TempHome(t)
+	setAppReduceMotion(t, true)
+	resetSidebarStateGroupLatch()
+	resetSidebarHoverCardForTest()
+	t.Cleanup(func() {
+		resetSidebarStateGroupLatch()
+		resetSidebarHoverCardForTest()
+	})
+
+	now := time.Now()
+	fake := NewFakeClient()
+	fake.SetChatsProjectID("chats-builtin")
+	fake.SetProjectsAndThreads(
+		[]Project{
+			{ID: "chats-builtin", Name: "内置对话"},
+			{ID: "p1", Name: "普通项目", Path: "/tmp/mcode-quick-chats-bulk"},
+		},
+		map[string][]Thread{
+			"chats-builtin": {
+				{ID: "c1", ProjectID: "chats-builtin", Title: "未读临时会话", HasUnread: true, UpdatedAt: now},
+				{ID: "c2", ProjectID: "chats-builtin", Title: "休眠临时会话", Dormant: true, UpdatedAt: now.Add(-10 * 24 * time.Hour)},
+			},
+			"p1": {
+				{ID: "t1", ProjectID: "p1", Title: "项目会话", UpdatedAt: now.Add(-time.Minute)},
+			},
+		},
+	)
+
+	state, view := buildRoot(fake)
+	t.Cleanup(state.close)
+	tt := ui.NewTesterWith(view, 1000, 700, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	waitFor(t, tt, func() bool {
+		return tt.HasText("临时会话") && tt.HasText("未读临时会话")
+	})
+
+	if err := tt.RightClick("临时会话"); err != nil {
+		t.Fatalf("右键点击临时会话标题行失败: %v", err)
+	}
+	tt.Frame()
+
+	menu := tt.Menu()
+	for _, want := range []string{"整理会话…", "全部标记为已读", "归档休眠会话（1）"} {
+		found := false
+		for _, item := range menu {
+			if item == want {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("临时会话标题行右键菜单应包含 %q，got: %v", want, menu)
+		}
+	}
+
+	if err := tt.ChooseMenuItem("归档休眠会话（1）"); err != nil {
+		t.Fatalf("选择「归档休眠会话（1）」失败: %v", err)
+	}
+
+	waitFor(t, tt, func() bool {
+		calls := fake.BulkArchiveCalls()
+		return len(calls) == 1 &&
+			calls[0].ProjectID == "chats-builtin" &&
+			tt.HasText("已归档 1 个会话") &&
+			tt.HasText("撤销")
+	})
+}
+
+// TestSidebarQuickChatsDayRollover 验证跨零点前后 currentSidebarSnapshotKey 不相等，
+// 重建快照后会把昨天的未置顶会话归入 earlier。
+func TestSidebarQuickChatsDayRollover(t *testing.T) {
+	testenv.TempHome(t)
+	day1 := time.Date(2026, 12, 1, 23, 59, 0, 0, time.Local)
+	day2 := time.Date(2026, 12, 2, 0, 1, 0, 0, time.Local)
+
+	fake := NewFakeClient()
+	fake.SetChatsProjectID("chats-builtin")
+	state := newChatState(fake)
+	t.Cleanup(state.close)
+
+	state.mu.Lock()
+	state.projects = []Project{{ID: "chats-builtin", Name: "内置对话"}}
+	state.threadsByProj = map[string][]Thread{
+		"chats-builtin": {
+			{ID: "c-yesterday", ProjectID: "chats-builtin", Title: "昨天会话", UpdatedAt: time.Date(2026, 12, 1, 12, 0, 0, 0, time.Local)},
+			{ID: "c-pinned", ProjectID: "chats-builtin", Title: "置顶旧会话", Pinned: true, UpdatedAt: time.Date(2026, 11, 20, 12, 0, 0, 0, time.Local)},
+		},
+	}
+	state.mu.Unlock()
+
+	k1 := state.currentSidebarSnapshotKey(day1)
+	k2 := state.currentSidebarSnapshotKey(day2)
+	if k1.equal(k2) {
+		t.Fatalf("跨零点前后 currentSidebarSnapshotKey 不应相等: k1=%+v k2=%+v", k1, k2)
+	}
+
+	snap1 := state.sidebarSnapshotForFrame(day1)
+	if len(snap1.chatsRecentThreads) != 2 || len(snap1.chatsEarlierThreads) != 0 {
+		t.Fatalf("跨零点前会话应全部留在 recent: recent=%d earlier=%d", len(snap1.chatsRecentThreads), len(snap1.chatsEarlierThreads))
+	}
+
+	beforeBuilds := sidebarSnapshotBuilds.Load()
+	snap2 := state.sidebarSnapshotForFrame(day2)
+	if sidebarSnapshotBuilds.Load() <= beforeBuilds {
+		t.Fatal("跨零点后 sidebarSnapshotForFrame 应重建快照")
+	}
+	if len(snap2.chatsRecentThreads) != 1 || snap2.chatsRecentThreads[0].ID != "c-pinned" {
+		t.Fatalf("跨零点后置顶旧会话应留在 recent: %+v", snap2.chatsRecentThreads)
+	}
+	if len(snap2.chatsEarlierThreads) != 1 || snap2.chatsEarlierThreads[0].ID != "c-yesterday" {
+		t.Fatalf("跨零点后昨天的会话应归入 earlier: %+v", snap2.chatsEarlierThreads)
+	}
+}

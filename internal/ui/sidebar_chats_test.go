@@ -7,6 +7,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"mcode/internal/config"
 	"mcode/internal/testenv"
 )
 
@@ -861,6 +862,15 @@ func TestFilterSidebarThreads(t *testing.T) {
 
 // TestChatsSidebarFilterMenu 验证过滤按钮在「+」左侧打开下拉框，选择条件后列表即时收窄。
 func TestChatsSidebarFilterMenu(t *testing.T) {
+	dataDir := settingsTestDir(t)
+	t.Setenv("MCODE_DATA", dataDir)
+	t.Cleanup(waitUIStateWrites)
+	cfg := config.Defaults()
+	off := 0
+	cfg.Archive.SidebarAutoDormantDays = &off
+	if err := config.Save(dataDir, cfg); err != nil {
+		t.Fatal(err)
+	}
 	testenv.TempHome(t)
 	fake := NewFakeClient()
 	fake.SetChatsProjectID("chats-builtin")
@@ -884,7 +894,15 @@ func TestChatsSidebarFilterMenu(t *testing.T) {
 
 	waitFor(t, tt, func() bool {
 		return tt.HasText("运行对话") && tt.HasText("等待对话") && tt.HasText("今日对话") &&
-			tt.HasText("陈旧对话") && tt.HasText("远古对话")
+			tt.HasText("更早（2）")
+	})
+	if err := tt.Click("展开更早的临时会话"); err != nil {
+		t.Fatalf("展开更早临时会话失败: %v", err)
+	}
+	tt.Advance(motionUnfold + time.Second)
+	tt.Frame()
+	waitFor(t, tt, func() bool {
+		return tt.HasText("陈旧对话") && tt.HasText("远古对话")
 	})
 
 	choose := func(label string) {

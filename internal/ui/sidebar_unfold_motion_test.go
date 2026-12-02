@@ -305,6 +305,103 @@ func TestUnfoldMotionSidebarQuickChats(t *testing.T) {
 	assertUnfoldProgressBetween(t, "临时会话区", pStart.Y, pMid.Y, pEnd.Y, tt)
 }
 
+func TestUnfoldMotionSidebarQuickChatsEarlier(t *testing.T) {
+	setupChats := func(now time.Time) func(*FakeClient) {
+		return func(fake *FakeClient) {
+			fake.SetChatsProjectID("chats-builtin")
+			fake.SetProjectsAndThreads(
+				[]Project{
+					{ID: "chats-builtin", Name: "内置对话"},
+					{ID: "p1", Name: "普通项目", Path: "/tmp/p1"},
+				},
+				map[string][]Thread{
+					"chats-builtin": {
+						{ID: "c1", ProjectID: "chats-builtin", Title: "闲聊一号", UpdatedAt: now},
+						{ID: "c2", ProjectID: "chats-builtin", Title: "旧闲聊", UpdatedAt: now.Add(-3 * 24 * time.Hour)},
+					},
+					"p1": {
+						{ID: "t1", ProjectID: "p1", Title: "项目会话", UpdatedAt: now.Add(-2 * time.Minute)},
+					},
+				},
+			)
+		}
+	}
+
+	t.Run("animated", func(t *testing.T) {
+		now := time.Now()
+		_, tt := newSidebarUnfoldMotionTester(t, false, setupChats(now))
+
+		waitFor(t, tt, func() bool {
+			return tt.HasText("临时会话") && tt.HasText("闲聊一号") && tt.HasText("更早（1）") && tt.HasText("普通项目")
+		})
+		settleSidebarUnfoldMotion(tt)
+		if _, ok := tt.Find("打开会话 旧闲聊"); ok {
+			t.Fatalf("默认收起时不应对外渲染旧闲聊: %q", tt.Texts())
+		}
+
+		if err := tt.Click("展开更早的临时会话"); err != nil {
+			t.Fatalf("点击展开更早的临时会话失败: %v", err)
+		}
+		tt.Frame()
+		tt.Frame()
+		pStart, ok := tt.Find("收起项目 普通项目")
+		if !ok {
+			t.Fatalf("找不到普通项目标题行: %q", tt.Texts())
+		}
+
+		tt.Advance(motionUnfold / 2)
+		tt.Frame()
+		pMid, ok := tt.Find("收起项目 普通项目")
+		if !ok {
+			t.Fatalf("半程找不到普通项目标题行: %q", tt.Texts())
+		}
+
+		settleSidebarUnfoldMotion(tt)
+		pEnd, ok := tt.Find("收起项目 普通项目")
+		if !ok {
+			t.Fatalf("结束找不到普通项目标题行: %q", tt.Texts())
+		}
+		if _, ok := tt.Find("打开会话 旧闲聊"); !ok {
+			t.Fatalf("展开更早后应渲染旧闲聊: %q", tt.Texts())
+		}
+
+		assertUnfoldProgressBetween(t, "临时会话更早折叠组", pStart.Y, pMid.Y, pEnd.Y, tt)
+	})
+
+	t.Run("reduce_motion", func(t *testing.T) {
+		now := time.Now()
+		_, tt := newSidebarUnfoldMotionTester(t, true, setupChats(now))
+
+		waitFor(t, tt, func() bool {
+			return tt.HasText("更早（1）") && tt.HasText("普通项目")
+		})
+
+		if err := tt.Click("展开更早的临时会话"); err != nil {
+			t.Fatalf("点击展开更早的临时会话失败: %v", err)
+		}
+		tt.Frame()
+		if !tt.HasText("旧闲聊") {
+			t.Fatalf("减少动效开启时展开后首帧应立即显示旧闲聊: %q", tt.Texts())
+		}
+		if tt.FramePending() {
+			t.Fatal("减少动效开启时展开后不应请求过渡帧")
+		}
+
+		pFirst, ok := tt.Find("收起项目 普通项目")
+		if !ok {
+			t.Fatalf("找不到普通项目标题行: %q", tt.Texts())
+		}
+		settleSidebarUnfoldMotion(tt)
+		pSettled, ok := tt.Find("收起项目 普通项目")
+		if !ok {
+			t.Fatalf("稳态找不到普通项目标题行: %q", tt.Texts())
+		}
+		if math.Abs(float64(pFirst.Y-pSettled.Y)) > 0.5 {
+			t.Fatalf("减少动效开启时首帧应即为最终布局: first=%v settled=%v", pFirst.Y, pSettled.Y)
+		}
+	})
+}
+
 func TestUnfoldMotionSidebarReducedMotion(t *testing.T) {
 	now := time.Now()
 	_, tt := newSidebarUnfoldMotionTester(t, true, func(fake *FakeClient) {

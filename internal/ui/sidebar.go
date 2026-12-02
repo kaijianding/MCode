@@ -735,6 +735,7 @@ type sidebarSnapshotKey struct {
 	projectOrder  []string
 	stewardThread string
 	chatsProjID   string
+	today         time.Time
 	nowMinute     time.Time
 }
 
@@ -743,6 +744,7 @@ func (k sidebarSnapshotKey) equal(other sidebarSnapshotKey) bool {
 		k.filter == other.filter &&
 		k.stewardThread == other.stewardThread &&
 		k.chatsProjID == other.chatsProjID &&
+		k.today.Equal(other.today) &&
 		k.nowMinute.Equal(other.nowMinute) &&
 		slices.Equal(k.projectOrder, other.projectOrder)
 }
@@ -750,23 +752,25 @@ func (k sidebarSnapshotKey) equal(other sidebarSnapshotKey) bool {
 // sidebarSnapshot 缓存侧栏每帧共用的只读派生数据；仅在 invalidateGen 或关键维度变化时重建。
 // 切片与 map 均为只读快照，渲染代码不得原地修改。
 type sidebarSnapshot struct {
-	key               sidebarSnapshotKey
-	projects          []Project
-	missingPaths      map[string]bool
-	providers         []ProviderInfo
-	threads           []Thread
-	threadsByProj     map[string][]Thread
-	bulkThreadsByProj map[string][]Thread
-	collapsed         map[string]bool
-	projectNames      map[string]string
-	draftThreads      map[string]bool
-	chatsTopThreads   []Thread
-	chatsBeesByParent map[string][]Thread
-	projTopThreads    map[string][]Thread
-	projBeesByParent  map[string]map[string][]Thread
-	activityGroups    []activityGroup
-	activityMinute    time.Time
-	activityCached    bool
+	key                 sidebarSnapshotKey
+	projects            []Project
+	missingPaths        map[string]bool
+	providers           []ProviderInfo
+	threads             []Thread
+	threadsByProj       map[string][]Thread
+	bulkThreadsByProj   map[string][]Thread
+	collapsed           map[string]bool
+	projectNames        map[string]string
+	draftThreads        map[string]bool
+	chatsTopThreads     []Thread
+	chatsRecentThreads  []Thread
+	chatsEarlierThreads []Thread
+	chatsBeesByParent   map[string][]Thread
+	projTopThreads      map[string][]Thread
+	projBeesByParent    map[string]map[string][]Thread
+	activityGroups      []activityGroup
+	activityMinute      time.Time
+	activityCached      bool
 }
 
 func composerDraftNonEmpty(d composerDraft) bool {
@@ -858,6 +862,7 @@ func (s *chatState) currentSidebarSnapshotKey(now time.Time) sidebarSnapshotKey 
 		projectOrder:  sidebarProjectOrder(s),
 		stewardThread: s.stewardThreadID(),
 		chatsProjID:   s.chatsProjectID(),
+		today:         startOfLocalDay(now),
 		nowMinute:     nowMinute,
 	}
 }
@@ -936,10 +941,13 @@ func (s *chatState) buildSidebarSnapshot(key sidebarSnapshotKey, now time.Time) 
 	}
 
 	var chatsTopThreads []Thread
+	var chatsRecentThreads []Thread
+	var chatsEarlierThreads []Thread
 	var chatsBeesByParent map[string][]Thread
 	if key.chatsProjID != "" {
 		chatsTopThreads, chatsBeesByParent = GroupThreadsByParent(threadsByProj[key.chatsProjID])
 		chatsTopThreads = SortThreads(chatsTopThreads)
+		chatsRecentThreads, chatsEarlierThreads = splitChatsThreadsByDay(chatsTopThreads, key.today)
 	}
 	projTopThreads := make(map[string][]Thread, len(projects))
 	projBeesByParent := make(map[string]map[string][]Thread, len(projects))
@@ -950,20 +958,244 @@ func (s *chatState) buildSidebarSnapshot(key sidebarSnapshotKey, now time.Time) 
 	}
 
 	return &sidebarSnapshot{
-		key:               key,
-		projects:          projects,
-		missingPaths:      missingPaths,
-		providers:         providers,
-		threads:           threads,
-		threadsByProj:     threadsByProj,
-		bulkThreadsByProj: bulkThreadsByProj,
-		collapsed:         collapsed,
-		projectNames:      projectNames,
-		draftThreads:      draftThreads,
-		chatsTopThreads:   chatsTopThreads,
-		chatsBeesByParent: chatsBeesByParent,
-		projTopThreads:    projTopThreads,
-		projBeesByParent:  projBeesByParent,
+		key:                 key,
+		projects:            projects,
+		missingPaths:        missingPaths,
+		providers:           providers,
+		threads:             threads,
+		threadsByProj:       threadsByProj,
+		bulkThreadsByProj:   bulkThreadsByProj,
+		collapsed:           collapsed,
+		projectNames:        projectNames,
+		draftThreads:        draftThreads,
+		chatsTopThreads:     chatsTopThreads,
+		chatsRecentThreads:  chatsRecentThreads,
+		chatsEarlierThreads: chatsEarlierThreads,
+		chatsBeesByParent:   chatsBeesByParent,
+		projTopThreads:      projTopThreads,
+		projBeesByParent:    projBeesByParent,
+	}
+}
+
+// splitChatsThreadsByDay 把已排序的临时会话顶层列表拆为平铺区（recent）与折叠区（earlier），
+// 保持原顺序，不做排序。
+func splitChatsThreadsByDay(topThs []Thread, today time.Time) (recent, earlier []Thread) {
+	if len(topThs) == 0 {
+		return nil, nil
+	}
+	for _, th := range topThs {
+		if th.Dormant {
+			earlier = append(earlier, th)
+			continue
+		}
+		at := threadActivityTime(th)
+		if th.Pinned || at.IsZero() || !at.Before(today) {
+			recent = append(recent, th)
+			continue
+		}
+		earlier = append(earlier, th)
+	}
+	return recent, earlier
+}
+
+// filterOutFocusZone 剔除已进入顶部聚焦区的会话，未命中任何聚焦会话时直接返回原切片。
+func filterOutFocusZone(ths []Thread, stateGroups map[string]sidebarStateGroup) []Thread {
+	if len(ths) == 0 || len(stateGroups) == 0 {
+		return ths
+	}
+	hasFocused := false
+	for _, th := range ths {
+		if stateGroups[th.ID] != sidebarStateGroupNone {
+			hasFocused = true
+			break
+		}
+	}
+	if !hasFocused {
+		return ths
+	}
+	out := make([]Thread, 0, len(ths))
+	for _, th := range ths {
+		if stateGroups[th.ID] == sidebarStateGroupNone {
+			out = append(out, th)
+		}
+	}
+	return out
+}
+
+// renderSidebarFoldRow 渲染侧栏内的次级折叠行（如「已休眠会话（N）」「更早（N）」）。
+func renderSidebarFoldRow(c *ui.Context, m sidebarMetrics, key, label, accessibleLabel string, open bool, onToggle func()) {
+	secondaryText := ThemeSecondaryText(c)
+	hoverBg := ThemeHover(c)
+
+	row := ui.Row(c.Key(key)).
+		Height(m.rowHeight).
+		Padding(m.padY, m.padX).
+		Margin(1, ListInset, 1, ListInset+m.folderIndent).
+		Gap(Space2).
+		AlignItems(ui.Center).
+		Radius(RowCornerRadius).
+		Label(accessibleLabel).
+		Focusable().
+		KeepFocus()
+
+	if row.Hovered() {
+		row.Background(hoverBg)
+	}
+	focusRing(c, row)
+
+	if row.Clicked() && onToggle != nil {
+		onToggle()
+	}
+
+	row.Children(func() {
+		chevronIcon := IconChevronRight()
+		if open {
+			chevronIcon = IconChevronDown()
+		}
+		ui.Icon(c, chevronIcon).
+			Size(10, 10).
+			TextColor(secondaryText)
+
+		ui.Text(c, label).
+			FontSize(sidebarFont(FontSizeDormantTitle)).
+			TextColor(secondaryText).
+			Grow(1).
+			SingleLine()
+	})
+}
+
+// renderSidebarThreadLimitBar 渲染超过默认展示条数时的「加载更多」「收起」操作栏。
+func renderSidebarThreadLimitBar(c *ui.Context, s *chatState, m sidebarMetrics, projectID string, threadLimit, hiddenThs int) {
+	// 分页栏文字左边缘要与会话标题文字对齐：会话行是「状态图标 14 + Gap 8」之后再放标题
+	// （见 renderSidebarThreadRow），这里把同样的偏移追加到左内边距上。
+	limitBar := ui.Row(c.Key("thread-limit-"+projectID)).
+		Height(m.rowHeight).
+		Padding(m.padY, m.padX+sidebarThreadTitleOffset).
+		Margin(1, ListInset, 1, ListInset+m.folderIndent).
+		Gap(Space4).
+		AlignItems(ui.Center).
+		Radius(RowCornerRadius)
+
+	limitBar.Children(func() {
+		barButton := func(key, label string, onClick func()) {
+			Button(c.Key(key), ButtonOpts{
+				Text:    label,
+				Label:   label,
+				Variant: ButtonGhost,
+				Size:    ControlXS,
+				OnClick: onClick,
+			})
+		}
+
+		// 还有没展示的会话：只给一个「加载更多」
+		if hiddenThs > 0 {
+			barButton("thread-more-"+projectID, "加载更多", func() {
+				s.mu.Lock()
+				if s.visibleThreadsProj == nil {
+					s.visibleThreadsProj = make(map[string]int)
+				}
+				s.visibleThreadsProj[projectID] = threadLimit + sidebarThreadPageStep
+				s.threadPageEnterProj = projectID
+				s.threadPageEnterAt = time.Now()
+				s.mu.Unlock()
+				s.invalidate()
+			})
+		}
+
+		// 已展开过（展示条数超过默认值）时在「加载更多」右侧提供「收起」，全部显示完只剩它
+		if threadLimit > sidebarThreadPageInit {
+			barButton("thread-fold-"+projectID, "收起", func() {
+				s.mu.Lock()
+				delete(s.visibleThreadsProj, projectID)
+				s.mu.Unlock()
+				s.invalidate()
+			})
+		}
+	})
+}
+
+// appendSidebarBulkMenuItems 向项目或临时会话标题行的右键菜单追加批量整理与撤销菜单项。
+func appendSidebarBulkMenuItems(m *ui.Menu, c *ui.Context, s *chatState, projectID string, allThs []Thread) {
+	// 整理会话…
+	if m.Item("整理会话…").Chosen() {
+		s.mu.Lock()
+		s.bulkPopoverProjectID = projectID
+		s.bulkRangeDays = 7
+		s.bulkIncludePinned = false
+		s.bulkIncludeDormant = false
+		s.mu.Unlock()
+		s.invalidate()
+	}
+
+	// 收集该项目内未读会话与已休眠未归档会话。
+	// 这里按原始 HasUnread 收集：仍在跑的会话界面上虽不显示未读点
+	// （见 hasThreadUnread），用户主动点「全部标记为已读」时也应一并清掉，
+	// 否则忙完后又冒出一个没人点过的未读点。
+	var unreadIDs []string
+	var dormantIDs []string
+	for _, th := range allThs {
+		if th.HasUnread {
+			unreadIDs = append(unreadIDs, th.ID)
+		}
+		if th.Dormant && !th.IsRunning && !th.SwarmBusy {
+			dormantIDs = append(dormantIDs, th.ID)
+		}
+	}
+
+	if len(unreadIDs) > 0 {
+		if m.Item("全部标记为已读").Chosen() {
+			s.bulkMarkRead(projectID, unreadIDs)
+		}
+	}
+
+	if len(dormantIDs) > 0 {
+		archiveLabel := fmt.Sprintf("归档休眠会话（%d）", len(dormantIDs))
+		if m.Item(archiveLabel).Chosen() {
+			s.bulkArchive(projectID, dormantIDs)
+		}
+	}
+
+	// 右键菜单在 lastBulk 有效期内追加撤销菜单项
+	s.mu.Lock()
+	lb := s.lastBulk
+	s.mu.Unlock()
+	if lb != nil && lb.projectID == projectID && time.Since(lb.at) <= 10*time.Second {
+		var undoTitle string
+		switch lb.kind {
+		case "archive":
+			undoTitle = fmt.Sprintf("撤销归档 %d 个会话", lb.count)
+		case "dormant":
+			undoTitle = fmt.Sprintf("撤销休眠 %d 个会话", lb.count)
+		default:
+			undoTitle = fmt.Sprintf("撤销标为已读 %d 个会话", lb.count)
+		}
+		if m.Item(undoTitle).Chosen() {
+			s.undoLastBulk()
+		}
+	}
+}
+
+// mountSidebarBulkPopover 挂载整理会话浮窗 Popover 并锚定在标题行上。
+func mountSidebarBulkPopover(c *ui.Context, s *chatState, anchor ui.Element, projectID string) {
+	s.mu.Lock()
+	wasBulkPopoverOpen := s.bulkPopoverProjectID == projectID
+	s.mu.Unlock()
+	bulkPopoverOpen := wasBulkPopoverOpen
+	appPopover(c.Key("bulk-popover-"+projectID), anchor, &bulkPopoverOpen, func() {
+		s.mu.Lock()
+		if s.bulkPopoverProjectID == projectID {
+			s.bulkPopoverProjectID = ""
+		}
+		s.mu.Unlock()
+	}, func() {
+		renderBulkPopover(c, s, projectID)
+	})
+	if bulkPopoverOpen != wasBulkPopoverOpen {
+		s.mu.Lock()
+		if s.bulkPopoverProjectID == projectID {
+			s.bulkPopoverProjectID = ""
+		}
+		s.mu.Unlock()
 	}
 }
 
@@ -1061,7 +1293,6 @@ func renderSidebar(c *ui.Context, s *chatState) {
 
 	s.mu.Lock()
 	selectedID := s.selectedThreadID
-	bulkPopoverProjID := s.bulkPopoverProjectID
 	if s.newThreadProvider == "" {
 		s.newThreadProvider = defaultNewThreadProvider(s.providers, newThreadProviderContext{threads: s.threads, stewardThreadID: s.stewardThreadID()})
 	}
@@ -1379,63 +1610,7 @@ func renderSidebar(c *ui.Context, s *chatState) {
 						s.setToast("已复制路径")
 					}
 
-					// 步骤 1：整理会话…
-					if m.Item("整理会话…").Chosen() {
-						s.mu.Lock()
-						s.bulkPopoverProjectID = pVal.ID
-						s.bulkRangeDays = 7
-						s.bulkIncludePinned = false
-						s.bulkIncludeDormant = false
-						s.mu.Unlock()
-						s.invalidate()
-					}
-
-					// 收集该项目内未读会话与已休眠未归档会话。
-					// 这里按原始 HasUnread 收集：仍在跑的会话界面上虽不显示未读点
-					// （见 hasThreadUnread），用户主动点「全部标记为已读」时也应一并清掉，
-					// 否则忙完后又冒出一个没人点过的未读点。
-					var unreadIDs []string
-					var dormantIDs []string
-					for _, th := range allThs {
-						if th.HasUnread {
-							unreadIDs = append(unreadIDs, th.ID)
-						}
-						if th.Dormant && !th.IsRunning && !th.SwarmBusy {
-							dormantIDs = append(dormantIDs, th.ID)
-						}
-					}
-
-					if len(unreadIDs) > 0 {
-						if m.Item("全部标记为已读").Chosen() {
-							s.bulkMarkRead(pVal.ID, unreadIDs)
-						}
-					}
-
-					if len(dormantIDs) > 0 {
-						archiveLabel := fmt.Sprintf("归档休眠会话（%d）", len(dormantIDs))
-						if m.Item(archiveLabel).Chosen() {
-							s.bulkArchive(pVal.ID, dormantIDs)
-						}
-					}
-
-					// 步骤 3：项目右键菜单在 lastBulk 有效期内追加撤销菜单项
-					s.mu.Lock()
-					lb := s.lastBulk
-					s.mu.Unlock()
-					if lb != nil && lb.projectID == pVal.ID && time.Since(lb.at) <= 10*time.Second {
-						var undoTitle string
-						switch lb.kind {
-						case "archive":
-							undoTitle = fmt.Sprintf("撤销归档 %d 个会话", lb.count)
-						case "dormant":
-							undoTitle = fmt.Sprintf("撤销休眠 %d 个会话", lb.count)
-						default:
-							undoTitle = fmt.Sprintf("撤销标为已读 %d 个会话", lb.count)
-						}
-						if m.Item(undoTitle).Chosen() {
-							s.undoLastBulk()
-						}
-					}
+					appendSidebarBulkMenuItems(m, c, s, pVal.ID, allThs)
 
 					m.Separator()
 					if m.Item("从侧边栏移除…").Chosen() {
@@ -1465,25 +1640,7 @@ func renderSidebar(c *ui.Context, s *chatState) {
 					}
 				})
 
-				// 挂载整理浮窗 Popover（锚定在 headerRow）；弹窗被点外部/按 Esc 关闭时一并清掉项目标记。
-				wasBulkPopoverOpen := bulkPopoverProjID == pVal.ID
-				bulkPopoverOpen := wasBulkPopoverOpen
-				appPopover(c.Key("bulk-popover-"+pVal.ID), headerRow, &bulkPopoverOpen, func() {
-					s.mu.Lock()
-					if s.bulkPopoverProjectID == pVal.ID {
-						s.bulkPopoverProjectID = ""
-					}
-					s.mu.Unlock()
-				}, func() {
-					renderBulkPopover(c, s, pVal.ID)
-				})
-				if bulkPopoverOpen != wasBulkPopoverOpen {
-					s.mu.Lock()
-					if s.bulkPopoverProjectID == pVal.ID {
-						s.bulkPopoverProjectID = ""
-					}
-					s.mu.Unlock()
-				}
+				mountSidebarBulkPopover(c, s, headerRow, pVal.ID)
 
 				headerRow.Children(func() {
 					projToggleLabel := "展开项目"
@@ -1673,53 +1830,7 @@ func renderSidebar(c *ui.Context, s *chatState) {
 						// 搜索时不分页（结果本身就是筛选后的全集），只有默认状态下超过一页才给操作栏；
 						// 分页只覆盖其余会话，等你处理会话始终全量显示。
 						if lowerQuery == "" && len(restThs) > sidebarThreadPageInit {
-							// 分页栏文字左边缘要与会话标题文字对齐：会话行是「状态图标 14 + Gap 8」之后再放标题
-							// （见 renderSidebarThreadRow），这里把同样的偏移追加到左内边距上。
-							limitBar := ui.Row(c.Key("thread-limit-"+pVal.ID)).
-								Height(threadRowHeight).
-								Padding(threadPadY, threadPadX+sidebarThreadTitleOffset).
-								Margin(1, ListInset, 1, ListInset+folderIndent).
-								Gap(Space4).
-								AlignItems(ui.Center).
-								Radius(RowCornerRadius)
-
-							limitBar.Children(func() {
-								// 分页文字按钮收口为 Button（保留原文案与无障碍标签，统一提供焦点环与按压动效）
-								barButton := func(key, label string, onClick func()) {
-									Button(c.Key(key), ButtonOpts{
-										Text:    label,
-										Label:   label,
-										Variant: ButtonGhost,
-										Size:    ControlXS,
-										OnClick: onClick,
-									})
-								}
-
-								// 还有没展示的会话：只给一个「加载更多」
-								if hiddenThs > 0 {
-									barButton("thread-more-"+pVal.ID, "加载更多", func() {
-										s.mu.Lock()
-										if s.visibleThreadsProj == nil {
-											s.visibleThreadsProj = make(map[string]int)
-										}
-										s.visibleThreadsProj[pVal.ID] = threadLimit + sidebarThreadPageStep
-										s.threadPageEnterProj = pVal.ID
-										s.threadPageEnterAt = time.Now()
-										s.mu.Unlock()
-										s.invalidate()
-									})
-								}
-
-								// 已展开过（展示条数超过默认值）时在「加载更多」右侧提供「收起」，全部显示完只剩它
-								if threadLimit > sidebarThreadPageInit {
-									barButton("thread-fold-"+pVal.ID, "收起", func() {
-										s.mu.Lock()
-										delete(s.visibleThreadsProj, pVal.ID)
-										s.mu.Unlock()
-										s.invalidate()
-									})
-								}
-							})
+							renderSidebarThreadLimitBar(c, s, m, pVal.ID, threadLimit, hiddenThs)
 						}
 
 						// 2. 已休眠会话折叠分组「已休眠会话（N）」
@@ -1732,47 +1843,26 @@ func renderSidebar(c *ui.Context, s *chatState) {
 							if isDormantOpen {
 								dormantGroupLabel = "收起已休眠会话"
 							}
-							dormantGroupRow := ui.Row(c.Key("dormant-group-"+pVal.ID)).
-								Height(threadRowHeight).
-								Padding(threadPadY, threadPadX).
-								Margin(1, ListInset, 1, ListInset+folderIndent).
-								Gap(Space2).
-								AlignItems(ui.Center).
-								Radius(RowCornerRadius).
-								Label(dormantGroupLabel).
-								Focusable().
-								KeepFocus()
-
-							if dormantGroupRow.Hovered() {
-								dormantGroupRow.Background(hoverBg)
-							}
-							focusRing(c, dormantGroupRow)
-
-							if dormantGroupRow.Clicked() && lowerQuery == "" {
-								s.mu.Lock()
-								if s.expandedDormantProj == nil {
-									s.expandedDormantProj = make(map[string]bool)
+							var toggleDormant func()
+							if lowerQuery == "" {
+								toggleDormant = func() {
+									s.mu.Lock()
+									if s.expandedDormantProj == nil {
+										s.expandedDormantProj = make(map[string]bool)
+									}
+									s.expandedDormantProj[pVal.ID] = !isDormantOpen
+									s.mu.Unlock()
+									s.invalidate()
 								}
-								s.expandedDormantProj[pVal.ID] = !isDormantOpen
-								s.mu.Unlock()
-								s.invalidate()
 							}
-
-							dormantGroupRow.Children(func() {
-								chevronIcon := IconChevronRight()
-								if isDormantOpen {
-									chevronIcon = IconChevronDown()
-								}
-								ui.Icon(c, chevronIcon).
-									Size(10, 10).
-									TextColor(secondaryText)
-
-								ui.Text(c, fmt.Sprintf("已休眠会话（%d）", len(dormantThs))).
-									FontSize(sidebarFont(FontSizeDormantTitle)).
-									TextColor(secondaryText).
-									Grow(1).
-									SingleLine()
-							})
+							renderSidebarFoldRow(
+								c, m,
+								"dormant-group-"+pVal.ID,
+								fmt.Sprintf("已休眠会话（%d）", len(dormantThs)),
+								dormantGroupLabel,
+								isDormantOpen,
+								toggleDormant,
+							)
 
 							motionUnfoldBody(c, "dormant-group-body-"+pVal.ID, isDormantOpen, func() {
 								for _, th := range dormantThs {

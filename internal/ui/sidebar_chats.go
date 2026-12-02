@@ -1,6 +1,7 @@
 package mcodeui
 
 import (
+	"fmt"
 	"strconv"
 	"time"
 
@@ -164,7 +165,7 @@ func (s *chatState) filterSidebarThreads(threads []Thread, filter sidebarThreadF
 }
 
 // renderSidebarChatsSection 渲染侧栏的「临时会话」一级行：气泡图标、标题、计数与常驻「+」按钮，
-// 下方按最近活动平铺该项目的顶层会话；threadsFilter 非 nil 时只列传入的会话（搜索态过滤结果），
+// 下方平铺置顶与今天有活动的会话，其余收进「更早（N）」折叠行；threadsFilter 非 nil 时只列传入的会话（搜索态过滤结果），
 // 为 nil 时直接复用侧栏快照里算好的对话会话；focusZoneActive 为真时剔除已进入顶部聚焦区的会话。
 // 非「全部」过滤且无命中会话时整段不渲染；聚焦区开启且本段会话全进聚焦区时仍保留标题行与分隔线。
 // chatsProjectID 为空时整段不渲染。
@@ -185,18 +186,22 @@ func renderSidebarChatsSection(
 	}
 
 	providers := snap.providers
+	isSearching := threadsFilter != nil
 	var topThs []Thread
+	var recentThs []Thread
+	var earlierThs []Thread
 	var beesByParent map[string][]Thread
-	if threadsFilter != nil {
+	if isSearching {
 		rawThreads := withoutProvisional(threadsFilter)
 		rawThreads = s.filterSidebarThreads(rawThreads, s.sidebarFilter, time.Now(), s.threadStillBusy)
 		topThs, beesByParent = GroupThreadsByParent(rawThreads)
 		topThs = SortThreads(topThs)
 	} else {
 		if resolvedTop != nil {
-			topThs = resolvedTop
+			recentThs, earlierThs = splitChatsThreadsByDay(resolvedTop, snap.key.today)
 		} else {
-			topThs = snap.chatsTopThreads
+			recentThs = snap.chatsRecentThreads
+			earlierThs = snap.chatsEarlierThreads
 		}
 		if resolvedBees != nil {
 			beesByParent = resolvedBees
@@ -204,19 +209,33 @@ func renderSidebarChatsSection(
 			beesByParent = snap.chatsBeesByParent
 		}
 		if focusZoneActive && len(stateGroups) > 0 {
-			filtered := make([]Thread, 0, len(topThs))
-			for _, th := range topThs {
-				if stateGroups[th.ID] == sidebarStateGroupNone {
-					filtered = append(filtered, th)
+			recentThs = filterOutFocusZone(recentThs, stateGroups)
+			earlierThs = filterOutFocusZone(earlierThs, stateGroups)
+		}
+		if selectedID != "" {
+			for i, th := range earlierThs {
+				if th.ID == selectedID {
+					recentWithSel := make([]Thread, len(recentThs)+1)
+					copy(recentWithSel, recentThs)
+					recentWithSel[len(recentThs)] = th
+					recentThs = recentWithSel
+
+					restEarlier := make([]Thread, 0, len(earlierThs)-1)
+					restEarlier = append(restEarlier, earlierThs[:i]...)
+					restEarlier = append(restEarlier, earlierThs[i+1:]...)
+					earlierThs = restEarlier
+					break
 				}
 			}
-			topThs = filtered
 		}
 	}
 
 	filter := snap.key.filter
-	isSearching := threadsFilter != nil
-	if (isSearching || filter != sidebarFilterAll) && len(topThs) == 0 {
+	totalCount := len(topThs)
+	if !isSearching {
+		totalCount = len(recentThs) + len(earlierThs)
+	}
+	if (isSearching || filter != sidebarFilterAll) && totalCount == 0 {
 		return
 	}
 
@@ -226,7 +245,17 @@ func renderSidebarChatsSection(
 	canCollapse := !isSearching && filter == sidebarFilterAll
 	isCollapsed := snap.collapsed[chatsProjID] && canCollapse
 
-	// 一级标题行：气泡图标 + 「临时会话」（与项目标题行同字号字重），右侧是会话计数与常驻「+」图标按钮，不挂载项目右键菜单。
+	createChatsThread := func() {
+		s.mu.Lock()
+		if s.newThreadProvider == "" {
+			s.newThreadProvider = defaultNewThreadProvider(s.providers, newThreadProviderContext{threads: s.threads, stewardThreadID: s.stewardThreadID()})
+		}
+		s.mu.Unlock()
+		s.closeWorkspace()
+		s.createThread(chatsProjID)
+	}
+
+	// 一级标题行：气泡图标 + 「临时会话」（与项目标题行同字号字重），右侧是会话计数与常驻「+」图标按钮。
 	headerRow := ui.Row(c.Key("chats-section-header")).
 		Height(m.rowHeight).
 		Padding(0, m.padX).
@@ -237,6 +266,15 @@ func renderSidebarChatsSection(
 	if headerRow.Hovered() {
 		headerRow.Background(ThemeOverlayHover(c))
 	}
+
+	headerRow.ContextMenu(func(menu *ui.Menu) {
+		if menu.Item("新建对话").Chosen() {
+			createChatsThread()
+		}
+		appendSidebarBulkMenuItems(menu, c, s, chatsProjID, snap.bulkThreadsByProj[chatsProjID])
+	})
+
+	mountSidebarBulkPopover(c, s, headerRow, chatsProjID)
 
 	headerRow.Children(func() {
 		toggleLabel := "展开临时会话"
@@ -276,8 +314,8 @@ func renderSidebarChatsSection(
 				SingleLine()
 		})
 
-		if len(topThs) > 0 {
-			ui.Text(c, "("+strconv.Itoa(len(topThs))+")").
+		if totalCount > 0 {
+			ui.Text(c, "("+strconv.Itoa(totalCount)+")").
 				FontSize(sidebarFont(TypeCaption)).
 				TextColor(ThemeTertiaryText(c)).
 				Margin(0, Space1, 0, 0)
@@ -288,27 +326,19 @@ func renderSidebarChatsSection(
 			Size:    ControlMD,
 			Variant: ButtonGhost,
 			Label:   "新建对话",
-			OnClick: func() {
-				s.mu.Lock()
-				if s.newThreadProvider == "" {
-					s.newThreadProvider = defaultNewThreadProvider(s.providers, newThreadProviderContext{threads: s.threads, stewardThreadID: s.stewardThreadID()})
-				}
-				s.mu.Unlock()
-				s.closeWorkspace()
-				s.createThread(chatsProjID)
-			},
+			OnClick: createChatsThread,
 		})
 	})
 
 	motionUnfoldBody(c, "chats-section-body", !isCollapsed, func() {
-		for _, th := range topThs {
+		renderChatRow := func(th Thread, isDormant bool) {
 			renderSidebarThreadRow(c, s, sidebarThreadRowOptions{
 				projectID:      chatsProjID,
 				thread:         th,
 				bees:           beesByParent[th.ID],
 				allBees:        allBeesByParent[th.ID],
 				hiddenBeeCount: hiddenBeeCountByParent[th.ID],
-				dormant:        th.Dormant,
+				dormant:        isDormant,
 				selected:       th.ID == selectedID,
 				rowHeight:      m.rowHeight,
 				padY:           m.padY,
@@ -317,6 +347,111 @@ func renderSidebarChatsSection(
 				compact:        m.compact,
 				providers:      providers,
 				latchHover:     focusZoneActive,
+			})
+		}
+
+		if isSearching {
+			for _, th := range topThs {
+				renderChatRow(th, th.Dormant)
+			}
+			return
+		}
+
+		for _, th := range recentThs {
+			renderChatRow(th, th.Dormant)
+		}
+
+		if len(earlierThs) > 0 {
+			s.mu.Lock()
+			earlierOpen := s.chatsEarlierOpen
+			s.mu.Unlock()
+
+			earlierLabel := "展开更早的临时会话"
+			if earlierOpen {
+				earlierLabel = "收起更早的临时会话"
+			}
+			renderSidebarFoldRow(
+				c, m,
+				"chats-earlier-toggle",
+				fmt.Sprintf("更早（%d）", len(earlierThs)),
+				earlierLabel,
+				earlierOpen,
+				func() {
+					s.mu.Lock()
+					s.chatsEarlierOpen = !earlierOpen
+					s.mu.Unlock()
+					s.invalidate()
+				},
+			)
+
+			motionUnfoldBody(c, "chats-earlier-body", earlierOpen, func() {
+				var earlierActiveThs, earlierDormantThs []Thread
+				for _, th := range earlierThs {
+					if th.Dormant {
+						earlierDormantThs = append(earlierDormantThs, th)
+					} else {
+						earlierActiveThs = append(earlierActiveThs, th)
+					}
+				}
+
+				if len(earlierActiveThs) > 0 {
+					s.mu.Lock()
+					threadLimit := s.visibleThreadsProj[chatsProjID]
+					pageEnter := s.threadPageEnterProj == chatsProjID &&
+						!s.threadPageEnterAt.IsZero() &&
+						time.Since(s.threadPageEnterAt) < 2*DurBase
+					s.mu.Unlock()
+					if threadLimit <= 0 {
+						threadLimit = sidebarThreadPageInit
+					}
+					visibleThs, hiddenThs := visibleThreadWindow(earlierActiveThs, threadLimit, selectedID, false)
+					for _, th := range visibleThs {
+						enterCol := ui.Column(c.Key("thread-enter-" + th.ID)).
+							FillWidth()
+						if pageEnter {
+							enterCol.Transition(motionCollapse(c))
+						}
+						enterCol.Children(func() {
+							renderChatRow(th, false)
+						})
+					}
+					if len(earlierActiveThs) > sidebarThreadPageInit {
+						renderSidebarThreadLimitBar(c, s, m, chatsProjID, threadLimit, hiddenThs)
+					}
+				}
+
+				if len(earlierDormantThs) > 0 {
+					s.mu.Lock()
+					isDormantOpen := s.expandedDormantProj[chatsProjID]
+					s.mu.Unlock()
+
+					dormantGroupLabel := "展开已休眠会话"
+					if isDormantOpen {
+						dormantGroupLabel = "收起已休眠会话"
+					}
+					renderSidebarFoldRow(
+						c, m,
+						"dormant-group-"+chatsProjID,
+						fmt.Sprintf("已休眠会话（%d）", len(earlierDormantThs)),
+						dormantGroupLabel,
+						isDormantOpen,
+						func() {
+							s.mu.Lock()
+							if s.expandedDormantProj == nil {
+								s.expandedDormantProj = make(map[string]bool)
+							}
+							s.expandedDormantProj[chatsProjID] = !isDormantOpen
+							s.mu.Unlock()
+							s.invalidate()
+						},
+					)
+
+					motionUnfoldBody(c, "dormant-group-body-"+chatsProjID, isDormantOpen, func() {
+						for _, th := range earlierDormantThs {
+							renderChatRow(th, true)
+						}
+					})
+				}
 			})
 		}
 	})
