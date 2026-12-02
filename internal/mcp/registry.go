@@ -73,6 +73,7 @@ func newRegistry(s *Server) *Registry {
 	r.registerPlanTools(s)
 	r.registerDesignTools(s)
 	r.registerMemoryTools(s)
+	r.registerDesignSystemTools(s)
 	r.registerPreviewTools(s)
 	return r
 }

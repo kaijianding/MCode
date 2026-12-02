@@ -126,6 +126,19 @@ func TestBuiltinDesignMockupUXChecklist(t *testing.T) {
 	}
 }
 
+func TestBuiltinDesignData(t *testing.T) {
+	fsys, err := DesignData()
+	if err != nil {
+		t.Fatalf("DesignData: %v", err)
+	}
+	for _, name := range []string{"products.csv", "colors.csv", "styles.csv", "typography.csv", "ui-reasoning.csv"} {
+		data, err := fs.ReadFile(fsys, name)
+		if err != nil || len(data) == 0 {
+			t.Errorf("read %s: len=%d err=%v", name, len(data), err)
+		}
+	}
+}
+
 func TestBuiltinDesignMockupDesignData(t *testing.T) {
 	t.Cleanup(func() { projctx.SetBuiltinSkillsDir("") })
 
@@ -160,8 +173,10 @@ func TestBuiltinDesignMockupDesignData(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read embedded SKILL.md: %v", err)
 	}
-	if !strings.Contains(string(skillData), "references/design-data/products.csv") {
-		t.Fatalf("embedded SKILL.md does not reference references/design-data/products.csv")
+	for _, want := range []string{"design_system", "references/design-data/"} {
+		if !strings.Contains(string(skillData), want) {
+			t.Fatalf("embedded SKILL.md does not mention %q", want)
+		}
 	}
 
 	if err := fs.WalkDir(skillsFS, "skills", func(path string, d fs.DirEntry, walkErr error) error {

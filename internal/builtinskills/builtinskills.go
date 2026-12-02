@@ -17,6 +17,11 @@ const dirName = "builtin-skills"
 //go:embed skills
 var skillsFS embed.FS
 
+// DesignData 返回设计技能内置的设计数据（CSV）目录，供 design_system 工具直接读取。
+func DesignData() (fs.FS, error) {
+	return fs.Sub(skillsFS, "skills/design-mockup/references/design-data")
+}
+
 // Dir 返回数据目录下内置技能根目录路径；dataDir 为空时返回空串。
 func Dir(dataDir string) string {
 	if strings.TrimSpace(dataDir) == "" {

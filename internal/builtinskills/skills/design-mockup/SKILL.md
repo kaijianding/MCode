@@ -21,10 +21,8 @@ description: 做 UI 设计或界面方案时使用：产出可交互、高还原
    - 一个问题只问一件事，一句不超过 30 字。
 4. 不画 ASCII 线稿。UI 方案写成 HTML 文件，放在 `.mcode/design/<主题>.html`（该目录不进 git），一个方案一个文件；同一方案的多个状态或视口并排放在同一个文件里。
 5. 先找项目真实的设计 token：CSS 变量文件、Tailwind 配置、主题文件或组件库样式。能引用就用相对路径 `<link>` 引用，只能抄值时照原值抄，不自造颜色、字号、间距、圆角。项目没有 token 时，在文件顶部用 CSS 变量集中定义一套：
-   - 这些 CSV 不整表读取，只用 `grep` 取需要的行。
-   - 先 `grep -i '<关键词>' references/design-data/products.csv | head -3`，选最接近的一行，记下第 2 列产品类型名和 `Primary Style Recommendation` 里的第一个风格名。
-   - 按产品类型名精确取行：`grep -F ',<产品类型名>,' references/design-data/colors.csv references/design-data/ui-reasoning.csv`，得到整套配色（写成 CSS 变量）和取舍规则。
-   - 按风格名精确取行：`grep '^[0-9]*,<风格名>,' references/design-data/styles.csv`；字体按 `ui-reasoning.csv` 的 `Typography_Mood` 关键词 `grep -i '<关键词>' references/design-data/typography.csv | head -3`。
+   - 把需求译成英文关键词（产品类型加 2 到 4 个特征词）调用 `design_system` 工具，把返回的 CSS 变量放在文件顶部，风格、字体和要避免的做法照着做。
+   - 工具不可用时，用 `grep` 在 `references/design-data/` 下按产品类型精确取行（先查 products.csv，再按产品类型名查 colors.csv 与 ui-reasoning.csv），不整表读取。
    - 字体只写字体名，后面必须跟系统字体兜底（如 `system-ui, -apple-system, sans-serif`），不用 `@import`、不加远程字体链接。
    - 项目已有设计 token 时不用这些数据，只用项目的 token。
 6. 交互用原生 JS 写在同文件的 `<script>` 里（展开收起、选中、悬停、状态切换）。不引用外链 CDN、远程字体，不发网络请求，预览的 CSP 会拦截；图标用内联 SVG。
