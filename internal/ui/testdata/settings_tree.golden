@@ -39,6 +39,7 @@ row row-compact-suggest-percent 建议压缩比例
 row row-compact-suggest-max 建议压缩上限
 row row-bee-message-retention 自动压缩历史消息
 row row-archived-bee-cleanup 自动删除已归档子代理会话
+row row-log-retention 日志保留天数
 page extensions
 section skills.list 技能
 row block-skills 

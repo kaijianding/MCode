@@ -839,8 +839,8 @@ func TestSwarmPromptDecoratorSkipsUnregisteredHelperThread(t *testing.T) {
 	}
 
 	const text = "helper first prompt"
-	if got := stripWorkspaceSnapshot(capture("helper", text)); got != text {
-		t.Fatalf("未登记的辅助会话 prompt 应保持原文，实际:\n%s", got)
+	if got := stripWorkspaceSnapshot(capture("helper", text)); got != text+"\n\n"+remote.ReplyLanguageReminder {
+		t.Fatalf("未登记的辅助会话 prompt 应只带回复语言提醒，实际:\n%s", got)
 	}
 
 	got := stripWorkspaceSnapshot(capture("plain", "plain first prompt"))

@@ -75,7 +75,7 @@ func TestSwarmHooks_TurnFinishedHook(t *testing.T) {
 		if !call.completed {
 			t.Errorf("expected completed=true, got false")
 		}
-		expectedText := "reply to: please do task"
+		expectedText := "reply to: please do task\n\n" + ReplyLanguageReminder
 		if call.assistantText != expectedText {
 			t.Errorf("expected assistantText %q, got %q", expectedText, call.assistantText)
 		}
