@@ -296,6 +296,14 @@ type chatState struct {
 	projectPathCheckSeq   uint64
 	projectPathsWasActive bool
 	projectPathFocusHook  bool
+	// projectIcons 是项目图标缓存（项目 ID -> 已解码图片，没有图标则无键）；
+	// projectIconsOn 是上次刷新时的开关值，projectIconEdit 是每个项目的手动改动计数，
+	// projectIconManual 标记有手动图标的项目，projectIconErr 是项目设置页里选图失败的提示。
+	projectIcons          map[string]ui.ImageSource
+	projectIconsOn        bool
+	projectIconEdit       map[string]uint64
+	projectIconManual     map[string]bool
+	projectIconErr        map[string]string
 	threadsByProj         map[string][]Thread // 每个项目的会话列表
 	providerBinaries      map[string]string   // CLI 可执行文件路径缓存，空串表示解析不到
 	providerBinaryBusy    map[string]bool     // 正在解析可执行文件路径的 provider

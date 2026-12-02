@@ -12,6 +12,7 @@ row row-conversation-density 界面密度
 row row-content-width 内容宽度
 row row-content-width-percent 比例宽度
 row row-sidebar-compact 紧凑侧边栏
+row row-sidebar-project-icons 项目图标
 row row-motion 动效
 section appearance.fonts 字体
 row row-code-font 代码字体
@@ -100,6 +101,8 @@ row row-models-add
 section sec-providers 供应商
 row row-providers-list 
 page project
+section project.icon 
+row row-project-icon 项目图标
 section project.commands 子代理完成时检查
 row row-swarm-format-command 合并前格式化
 row row-swarm-review-check-command 审查检查命令

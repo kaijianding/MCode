@@ -28,6 +28,7 @@ var settingHints = map[string]string{
 	"row-content-width":         "限制会话消息列的最大宽度。",
 	"row-content-width-percent": "内容宽度选「按比例」时，消息列占会话区域的百分比。",
 	"row-sidebar-compact":       "打开后，侧边栏的行高和间距变小。",
+	"row-sidebar-project-icons": "在侧边栏用项目自己的图标代替文件夹图标。关闭后，全部显示文件夹图标。",
 	"row-motion":                "关闭后，界面不播放过渡动画，终端光标不闪烁。",
 	"row-code-font":             "代码块和行内代码使用的字体。留空时，使用系统等宽字体。",
 	"row-theme-accent-system":   "打开后，强调色使用系统设置的颜色。",
@@ -84,6 +85,7 @@ var settingHints = map[string]string{
 	"row-sc-clone-ignored-patterns": "要复制到新工作树的目录或文件，用逗号分隔。",
 
 	// 编排
+	"row-project-icon":                "为这个项目选一张图片作为图标。没有选时，自动使用项目里的 favicon 或 logo。",
 	"row-swarm-enabled":               "打开后，主代理可以把任务拆给多个子代理同时做。",
 	"row-swarm-workspace-mode":        "子代理在独立副本里改代码，还是直接改当前工作区。",
 	"row-swarm-retry-failed":          "子代理出错时，先在原会话里继续。仍然失败，就新建子代理重做一次。",

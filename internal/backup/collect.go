@@ -91,7 +91,7 @@ type bkSecret struct {
 	Value   string `json:"value"`
 }
 
-var bkRoots = []string{"config.json", "ui-state.json", "mcp.json", "mcp_tool_policy.json", "skills.json", "skills-projects", "always_allow.json", "remote/project-scripts.json", "remote/script-favorites.json", "review-checks", "agentcfg"}
+var bkRoots = []string{"config.json", "ui-state.json", "mcp.json", "mcp_tool_policy.json", "skills.json", "skills-projects", "always_allow.json", "remote/project-scripts.json", "remote/script-favorites.json", "review-checks", "agentcfg", "project-icons"}
 
 func bkAllowed(p string, history bool) bool {
 	if p == "db/mcode.db" || p == "secrets.json" {
@@ -119,7 +119,7 @@ func bkAllowed(p string, history bool) bool {
 			return true
 		}
 		switch root {
-		case "skills-projects", "review-checks", "agentcfg", "goals", "media":
+		case "skills-projects", "review-checks", "agentcfg", "project-icons", "goals", "media":
 			if strings.HasPrefix(p, root+"/") {
 				return true
 			}

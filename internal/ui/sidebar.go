@@ -643,6 +643,7 @@ var projectPathMissing = func(path string) bool {
 }
 
 func refreshProjectPathStatus(s *chatState) {
+	iconsOn := projectIconsEnabled(s)
 	s.mu.Lock()
 	paths := make(map[string]string, len(s.projects))
 	for _, p := range s.projects {
@@ -658,20 +659,44 @@ func refreshProjectPathStatus(s *chatState) {
 			}
 		}
 	}
-	refresh := changed || (active && !s.projectPathsWasActive)
+	// 图标开关变化（设置页、恢复默认或远程改配置）也触发一次刷新：开启时查找，关闭时清空缓存。
+	refresh := changed || (active && !s.projectPathsWasActive) || iconsOn != s.projectIconsOn
 	s.projectPathsWasActive = active
 	if !refresh {
 		s.mu.Unlock()
 		return
 	}
+	s.projectIconsOn = iconsOn
 	s.projectPathsChecked = paths
 	s.projectPathCheckSeq++
 	seq := s.projectPathCheckSeq
+	edits := make(map[string]uint64, len(s.projectIconEdit))
+	for id, n := range s.projectIconEdit {
+		edits[id] = n
+	}
 	s.mu.Unlock()
 	go func() {
 		missing := make(map[string]bool, len(paths))
 		for id, path := range paths {
 			missing[id] = projectPathMissing(path)
+		}
+		manual := make(map[string]bool)
+		for id := range paths {
+			if manualProjectIconFile(id) != "" {
+				manual[id] = true
+			}
+		}
+		var icons map[string]ui.ImageSource
+		if iconsOn {
+			icons = make(map[string]ui.ImageSource, len(paths))
+			for id, path := range paths {
+				if missing[id] {
+					continue
+				}
+				if src := loadProjectIcon(resolveProjectIconFile(id, path)); src != nil {
+					icons[id] = src
+				}
+			}
 		}
 		s.mu.Lock()
 		if s.projectPathCheckSeq != seq || s.closed {
@@ -679,6 +704,27 @@ func refreshProjectPathStatus(s *chatState) {
 			return
 		}
 		s.projectPathsMissing = missing
+		// 刷新期间手动改过图标的项目，保留当前缓存，由它自己的重载写入最终结果。
+		for id, n := range s.projectIconEdit {
+			if edits[id] == n {
+				continue
+			}
+			if s.projectIconManual[id] {
+				manual[id] = true
+			} else {
+				delete(manual, id)
+			}
+			if icons == nil {
+				continue
+			}
+			if cur, ok := s.projectIcons[id]; ok {
+				icons[id] = cur
+			} else {
+				delete(icons, id)
+			}
+		}
+		s.projectIcons = icons
+		s.projectIconManual = manual
 		s.mu.Unlock()
 		s.invalidate()
 	}()
@@ -755,6 +801,7 @@ type sidebarSnapshot struct {
 	key                        sidebarSnapshotKey
 	projects                   []Project
 	missingPaths               map[string]bool
+	projectIcons               map[string]ui.ImageSource
 	providers                  []ProviderInfo
 	threads                    []Thread
 	threadsByProj              map[string][]Thread
@@ -889,6 +936,10 @@ func (s *chatState) buildSidebarSnapshot(key sidebarSnapshotKey, now time.Time) 
 	for id, missing := range s.projectPathsMissing {
 		missingPaths[id] = missing
 	}
+	projectIcons := make(map[string]ui.ImageSource, len(s.projectIcons))
+	for id, src := range s.projectIcons {
+		projectIcons[id] = src
+	}
 
 	providers := make([]ProviderInfo, len(s.providers))
 	copy(providers, s.providers)
@@ -963,6 +1014,7 @@ func (s *chatState) buildSidebarSnapshot(key sidebarSnapshotKey, now time.Time) 
 		key:                        key,
 		projects:                   projects,
 		missingPaths:               missingPaths,
+		projectIcons:               projectIcons,
 		providers:                  providers,
 		threads:                    threads,
 		threadsByProj:              threadsByProj,
@@ -1306,6 +1358,8 @@ func renderSidebar(c *ui.Context, s *chatState) {
 	snap := s.sidebarSnapshotForFrame(now)
 	projects := snap.projects
 	missingPaths := snap.missingPaths
+	projectIcons := snap.projectIcons
+	showProjectIcons := projectIconsEnabled(s)
 	providers := snap.providers
 	threads := snap.threads
 	threadsByProj := snap.threadsByProj
@@ -1697,6 +1751,11 @@ func renderSidebar(c *ui.Context, s *chatState) {
 						// 文件夹图标：折叠且有非休眠运行中会话时显示点阵运行图标，保持 12×12 尺寸不变。
 						if projectRunning {
 							renderRunningGlyph(c, "proj-run-"+pVal.ID, 12, ThemeAccent(c))
+						} else if icon := projectIcons[pVal.ID]; showProjectIcons && icon != nil {
+							img := ui.Image(c, icon).Size(12, 12).Fit(ui.Contain)
+							if !projectActive {
+								img.Opacity(0.5)
+							}
 						} else {
 							folderIcon := IconFolderOpen()
 							if isCollapsed {

@@ -10,10 +10,12 @@ import (
 const (
 	projectHeroAvatarSize     float32 = 36
 	projectHeroAvatarIconSize float32 = 18
-	projectBranchIconSize     float32 = 11
-	projectPopoverMinWidth    float32 = 240
-	projectPopoverMaxWidth    float32 = 380
-	projectPopoverMaxH        float32 = 320
+	// 项目图标图片比文件夹图标略大，仍留出头像容器的内边距。
+	projectHeroAvatarImageSize float32 = 24
+	projectBranchIconSize      float32 = 11
+	projectPopoverMinWidth     float32 = 240
+	projectPopoverMaxWidth     float32 = 380
+	projectPopoverMaxH         float32 = 320
 )
 
 var pageProject = settingsPage{
@@ -22,6 +24,17 @@ var pageProject = settingsPage{
 	Icon:     IconFolder(),
 	Keywords: []string{"project", "projects", "项目", "格式化", "检查", "命令", "记忆空间", "nowledge", "space", "脚本", "scripts", "技能", "skills", "mcp"},
 	Sections: []settingsSection{
+		{
+			ID: "project.icon",
+			Rows: []setting{
+				{
+					ID:      "row-project-icon",
+					Title:   "项目图标",
+					Aliases: []string{"图标", "头像", "favicon", "logo", "图片", "侧边栏"},
+					Control: custom(renderProjectIconRow),
+				},
+			},
+		},
 		{
 			ID:    "project.commands",
 			Title: "子代理完成时检查",
@@ -255,6 +268,10 @@ func renderProjectInfoHeader(c *ui.Context, st *SettingsState, chat *chatState, 
 						AlignItems(ui.Center).
 						Shrink(0).
 						Children(func() {
+							if icon := projectIconOf(chat, selected.ID); icon != nil {
+								ui.Image(c, icon).Size(projectHeroAvatarImageSize, projectHeroAvatarImageSize).Fit(ui.Contain)
+								return
+							}
 							ui.Icon(c, IconFolder()).Size(projectHeroAvatarIconSize, projectHeroAvatarIconSize).TextColor(ThemeAccent(c))
 						})
 

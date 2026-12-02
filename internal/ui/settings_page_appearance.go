@@ -166,6 +166,12 @@ var appearanceThemeSection = settingsSection{
 			Control: toggle(val(func(c *config.Config) *bool { return &c.Appearance.SidebarCompact }, false)),
 		},
 		{
+			ID:      "row-sidebar-project-icons",
+			Title:   "项目图标",
+			Aliases: []string{"图标", "项目", "favicon", "logo", "侧边栏"},
+			Control: toggle(val(func(c *config.Config) *bool { return &c.Appearance.ProjectIcons }, true)),
+		},
+		{
 			ID: "row-motion", Title: "动效", Aliases: []string{"动画", "减少动效", "过渡", "ReduceMotion"}, Lock: "motion", Control: motionControl{},
 		},
 	},

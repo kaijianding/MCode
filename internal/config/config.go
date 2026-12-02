@@ -876,6 +876,7 @@ type AppearanceConfig struct {
 	ContentWidth        string     `json:"content_width"`         // 对话内容宽度：standard | wide | full（按比例），默认 standard
 	ContentWidthPercent int        `json:"content_width_percent"` // 按比例档的内容宽度百分比，60..100，默认 85
 	SidebarCompact      bool       `json:"sidebar_compact"`       // 侧边栏紧凑密度，默认 false
+	ProjectIcons        bool       `json:"project_icons"`         // 侧边栏显示项目图标，默认 true
 	ReduceMotion        bool       `json:"reduce_motion"`         // 关闭动效，默认 false（显示动效）
 }
 
@@ -2402,6 +2403,7 @@ func Defaults() Config {
 			ContentWidth:        ContentWidthStandard,
 			ContentWidthPercent: DefaultContentWidthPercent,
 			SidebarCompact:      false,
+			ProjectIcons:        true,
 			ReduceMotion:        false,
 		},
 		Providers: ProvidersConfig{
