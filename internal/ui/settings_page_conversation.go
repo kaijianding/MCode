@@ -53,6 +53,12 @@ var advancedConversation = settingsSection{
 			Aliases: []string{"子代理", "bee", "归档", "删除", "30 天", "空间"},
 			Control: toggle(ptr(func(c *config.Config) **bool { return &c.Retention.ArchivedBees }, true)),
 		},
+		{
+			ID:      "row-log-retention",
+			Title:   "日志保留天数",
+			Aliases: []string{"日志", "汇报", "自动化", "决策", "保留", "删除", "空间", "90 天"},
+			Control: logRetentionControl{},
+		},
 	},
 }
 
@@ -183,4 +189,49 @@ func init() { settingsTreePageDefs = append(settingsTreePageDefs, pageConversati
 // renderPageConversation 渲染会话页；渲染器只认页面树，保留这个入口给既有调用方。
 func renderPageConversation(c *ui.Context, st *SettingsState) {
 	renderSettingsTreePage(c, st, pageConversation)
+}
+
+type logRetentionControl struct{}
+
+func (logRetentionControl) render(c *ui.Context, st *SettingsState, _ setting) {
+	renderLogRetentionControl(c, st)
+}
+
+func (logRetentionControl) reset(cfg *config.Config) {
+	cfg.Retention.LogDays = nil
+}
+
+func renderLogRetentionControl(c *ui.Context, st *SettingsState) {
+	st.cfgMu.Lock()
+	days := st.cfg.Retention.LogRetentionDays()
+	st.cfgMu.Unlock()
+
+	options := []string{"关闭", "30 天", "90 天", "180 天", "365 天"}
+	curOpt := "关闭"
+	if days > 0 {
+		curOpt = fmt.Sprintf("%d 天", days)
+		known := false
+		for _, opt := range options {
+			if opt == curOpt {
+				known = true
+				break
+			}
+		}
+		if !known {
+			options = append(options, curOpt)
+		}
+	}
+	sel := ui.Select(c.Key("sel-log-retention-days"), &curOpt, options).
+		Label("日志保留天数").Width(settingsFieldWidth)
+	if sel.Changed() {
+		val := 0
+		if curOpt != "关闭" {
+			fmt.Sscanf(curOpt, "%d", &val)
+		}
+		if val != days {
+			commitSettingsControl(st, func(cfg *config.Config) {
+				cfg.Retention.LogDays = &val
+			})
+		}
+	}
 }

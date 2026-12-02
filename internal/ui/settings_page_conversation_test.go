@@ -141,3 +141,43 @@ func TestSettingsPageConversation_Tree(t *testing.T) {
 		t.Fatalf("开关关闭后未写入 config.json: %+v", saved.Session)
 	}
 }
+
+func TestLogRetentionControl(t *testing.T) {
+	dataDir := settingsTestDir(t)
+	st := NewSettingsState(dataDir, nil, nil)
+	tt := conversationSheetsTester(st)
+
+	if !tt.HasText("90 天") {
+		t.Fatalf("默认 90 天未显示: %v", tt.Texts())
+	}
+
+	if err := tt.Click("90 天"); err != nil {
+		t.Fatalf("点击默认选项失败: %v", err)
+	}
+	if err := tt.Click("30 天"); err != nil {
+		t.Fatalf("选择 30 天失败: %v", err)
+	}
+	waitFor(t, tt, func() bool {
+		return st.cfg.Retention.LogDays != nil && *st.cfg.Retention.LogDays == 30
+	})
+	settingsSaveWriters.Wait()
+	cfg, err := config.Load(dataDir)
+	if err != nil || cfg.Retention.LogDays == nil || *cfg.Retention.LogDays != 30 {
+		t.Fatalf("30 天未持久化: %v, %+v", err, cfg.Retention)
+	}
+
+	if err := tt.Click("30 天"); err != nil {
+		t.Fatalf("点击 30 天失败: %v", err)
+	}
+	if err := tt.Click("关闭"); err != nil {
+		t.Fatalf("选择关闭失败: %v", err)
+	}
+	waitFor(t, tt, func() bool {
+		return st.cfg.Retention.LogDays != nil && *st.cfg.Retention.LogDays == 0
+	})
+	settingsSaveWriters.Wait()
+	cfg, err = config.Load(dataDir)
+	if err != nil || cfg.Retention.LogDays == nil || *cfg.Retention.LogDays != 0 {
+		t.Fatalf("关闭未持久化: %v, %+v", err, cfg.Retention)
+	}
+}

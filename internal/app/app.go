@@ -1731,6 +1731,24 @@ func Open(opts Options) (*App, error) {
 					}
 				}
 
+				if ctx.Err() == nil {
+					if days := cfg.Retention.LogRetentionDays(); days > 0 {
+						report, err := dbStore.PruneLogs(ctx, time.Now().UTC().Add(-time.Duration(days)*24*time.Hour))
+						if err != nil {
+							if ctx.Err() != nil {
+								return err
+							}
+							log.Printf("日志清理: 执行失败: %v", err)
+							if firstErr == nil {
+								firstErr = err
+							}
+						} else {
+							log.Printf("日志清理: 汇报 %d、待处理事件 %d、总管决策 %d、自动化运行 %d",
+								report.SwarmReports, report.AttentionEvents, report.StewardDecisions, report.AutomationRuns)
+						}
+					}
+				}
+
 				// 压缩/删除消息只腾出 freelist，接着把空闲页还给文件系统，文件才会真的变小。
 				if ctx.Err() == nil {
 					reclaimed, err := dbStore.ReclaimFreePages(ctx, 0, 0)

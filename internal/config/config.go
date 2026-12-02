@@ -201,6 +201,9 @@ const (
 
 	// 总管的默认名字，用户没设昵称时用它。
 	DefaultStewardName = "总管"
+
+	// DefaultLogRetentionDays 是日志类记录的默认保留天数。
+	DefaultLogRetentionDays = 90
 )
 
 // 文字缩放范围，单位为百分比。
@@ -666,6 +669,8 @@ type RetentionConfig struct {
 	ColdArchive *bool `json:"cold_archive,omitempty"`
 	// ArchivedBees 表示是否自动删除已归档且超期静默的 bee 子代理会话，nil 视为开启。
 	ArchivedBees *bool `json:"archived_bees,omitempty"`
+	// LogDays 表示日志类记录（子代理汇报、待处理事件、总管决策、自动化运行）保留天数，nil 视为 90，0 表示不清理。
+	LogDays *int `json:"log_days,omitempty"`
 }
 
 // BeeMessagesEnabled 返回是否执行 bee 子代理会话消息保留任务，nil 视为开启。
@@ -690,6 +695,17 @@ func (r RetentionConfig) ArchivedBeesEnabled() bool {
 		return true
 	}
 	return *r.ArchivedBees
+}
+
+// LogRetentionDays 返回日志类记录保留天数：nil 返回 DefaultLogRetentionDays，负数返回 0，其余原样返回。
+func (r RetentionConfig) LogRetentionDays() int {
+	if r.LogDays == nil {
+		return DefaultLogRetentionDays
+	}
+	if *r.LogDays < 0 {
+		return 0
+	}
+	return *r.LogDays
 }
 
 // SkillsInjectPromptEnabled 返回是否注入技能规则到提示词，nil 时默认开启。

@@ -3699,3 +3699,25 @@ func TestStewardModelEffortRoundTrip(t *testing.T) {
 		t.Errorf("Load 后 Steward.TaskEffort = %q, 期望 \"max\"", reloaded.Orchestration.Steward.TaskEffort)
 	}
 }
+
+func TestLogRetentionDays(t *testing.T) {
+	days := func(v int) *int { return &v }
+	tests := []struct {
+		name string
+		in   *int
+		want int
+	}{
+		{name: "nil 默认 90 天", in: nil, want: DefaultLogRetentionDays},
+		{name: "0 表示不清理", in: days(0), want: 0},
+		{name: "负数视为 0", in: days(-5), want: 0},
+		{name: "正数返回原值", in: days(30), want: 30},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			r := RetentionConfig{LogDays: tc.in}
+			if got := r.LogRetentionDays(); got != tc.want {
+				t.Errorf("LogRetentionDays() = %d, want %d", got, tc.want)
+			}
+		})
+	}
+}
