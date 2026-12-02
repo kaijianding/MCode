@@ -23,8 +23,8 @@ import (
 )
 
 const (
-	// CLIVersion 固定 @open-artifact/cli 的版本，避免 npx 拉取未验证的升级。
-	CLIVersion = "0.16.2"
+	// CLIVersion 是内置最低版本；能力按 hello 返回的 features 判断，不比较版本号。
+	CLIVersion = "0.19.3"
 	// HarnessName 是 mcode 向 open-artifact 声明的 harness 名称。
 	HarnessName = "mcode"
 
@@ -40,6 +40,10 @@ const (
 	inboxReturnBatchLimit = 500
 )
 
+// ProfileRules 是 hello 里 profile.rules 上报的规则，daemon 会写进给 agent 的说明（上限 4000 字符）。
+const ProfileRules = "用用户使用的语言写 artifact 里的文字和给用户的回复；用户写中文时用简体中文。\n" +
+	"mcode 会在右侧浏览器自动打开 artifact；不要让用户手动打开链接或访问 Open Artifact 主页。"
+
 // ErrNotReady 表示桥接进程未启动、已关闭或已退出。
 var ErrNotReady = errors.New("openartifact: 桥接进程未就绪")
 
@@ -47,6 +51,8 @@ var ErrNotReady = errors.New("openartifact: 桥接进程未就绪")
 type Host interface {
 	DeliverWake(threadID, text string) error
 	OpenURL(threadID, url string) bool
+	// OpenExternal 用系统浏览器打开 http/https 链接；返回是否已交给系统。
+	OpenExternal(url string) bool
 }
 
 // Options 配置 Bridge 的运行环境与宿主回调。
@@ -130,6 +136,11 @@ type Bridge struct {
 	attached          map[string]bool
 	attaching         map[string]chan struct{}
 	sessionWorkspaces map[string]string
+	// views 是已发 shell_hello、尚未 close 的顶层视图；theme 是最近一次设置的主题。
+	views map[string]bool
+	theme *hostTheme
+	// helloMu 串行化 host_hello 的发送，保证后发的主题不被先发的覆盖。
+	helloMu sync.Mutex
 }
 
 type rpcResponse struct {
@@ -170,6 +181,7 @@ func New(opts Options) *Bridge {
 		attached:          make(map[string]bool),
 		attaching:         make(map[string]chan struct{}),
 		sessionWorkspaces: make(map[string]string),
+		views:             make(map[string]bool),
 	}
 	b.cmdFactory = b.defaultCommand
 	if opts.CommandFactory != nil {
@@ -262,6 +274,7 @@ func (b *Bridge) Start(ctx context.Context) error {
 	b.attached = make(map[string]bool)
 	b.attaching = make(map[string]chan struct{})
 	b.sessionWorkspaces = make(map[string]string)
+	b.views = make(map[string]bool)
 	b.mu.Unlock()
 
 	go b.stderrLoop(stderr, stderrDone)
@@ -275,9 +288,10 @@ func (b *Bridge) Start(ctx context.Context) error {
 			"agentName": HarnessName,
 			"tools":     "native",
 			"wake":      map[string]any{},
-			// 依据 docs/spec/embed.md:14：声明 embed:"view" 后宿主必须处理 shell.event 与 shell.command，故此处用 true。
-			"open": true,
+			// embed:"view"：页面在宿主的顶层视图（webview）里打开，host.open 带 embed_url，宿主须处理 shell.event 与 shell.command。
+			"open": map[string]any{"embed": "view", "origins": []string{}},
 		},
+		"profile": map[string]any{"title": HarnessName, "rules": ProfileRules},
 	}
 
 	rawHello, err := b.call(ctx, false, "hello", helloParams)
@@ -343,6 +357,7 @@ func (b *Bridge) closeLocked() error {
 	b.procCancel = nil
 	b.attached = make(map[string]bool)
 	b.sessionWorkspaces = make(map[string]string)
+	b.views = make(map[string]bool)
 	b.mu.Unlock()
 
 	if cmd == nil && stdin == nil {
@@ -752,6 +767,7 @@ func (b *Bridge) readLoop(ctx context.Context, r io.Reader, doneCh, readyCh, rea
 		b.mu.Lock()
 		b.ready = false
 		b.stdin = nil
+		b.views = make(map[string]bool)
 		b.mu.Unlock()
 		close(doneCh)
 		b.failAllPending(ErrNotReady)
@@ -866,20 +882,38 @@ func (b *Bridge) handleRequest(msg rpcMessage) {
 
 	case "host.open":
 		var p struct {
-			Session string `json:"session"`
-			URL     string `json:"url"`
-			ViewURL string `json:"view_url"`
+			Session  string `json:"session"`
+			URL      string `json:"url"`
+			ViewURL  string `json:"view_url"`
+			EmbedURL string `json:"embed_url"`
 		}
 		if err := json.Unmarshal(msg.Params, &p); err != nil {
 			b.sendError(msg.ID, -32602, "invalid_argument", "无效的 host.open 参数")
 			return
 		}
-		target := p.ViewURL
+		// embed_url 带一次性 oa_view 票据，顶层视图只有用它才能收到 shell.command。
+		target := p.EmbedURL
+		if target == "" {
+			target = p.ViewURL
+		}
 		if target == "" {
 			target = p.URL
 		}
 		opened := b.openURLWithTimeout(p.Session, target)
 		b.sendResult(msg.ID, map[string]bool{"opened": opened})
+
+	case "shell.event":
+		var p struct {
+			View  string          `json:"view"`
+			Event json.RawMessage `json:"event"`
+		}
+		if err := json.Unmarshal(msg.Params, &p); err != nil {
+			b.sendError(msg.ID, -32602, "invalid_argument", "无效的 shell.event 参数")
+			return
+		}
+		// 先回 ok 再处理：处理中要回调 daemon（shell.command），不能占着这次应答。
+		b.sendResult(msg.ID, map[string]bool{"ok": true})
+		b.handleShellEvent(p.View, p.Event)
 
 	default:
 		b.sendError(msg.ID, -32601, "method_not_found", fmt.Sprintf("未知方法: %s", msg.Method))

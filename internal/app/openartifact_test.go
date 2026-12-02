@@ -239,6 +239,7 @@ func TestOpenArtifactHelperProcess(t *testing.T) {
 		var msg struct {
 			ID     json.RawMessage `json:"id"`
 			Method string          `json:"method"`
+			Params json.RawMessage `json:"params"`
 		}
 		if json.Unmarshal(sc.Bytes(), &msg) != nil || msg.Method == "" {
 			continue
@@ -248,9 +249,34 @@ func TestOpenArtifactHelperProcess(t *testing.T) {
 			// 异步延迟回复，保证 stdin 关闭后进程能立刻退出。
 			go func(id json.RawMessage) {
 				time.Sleep(delay)
-				reply(id, map[string]any{"protocol": 1, "features": []string{}})
+				reply(id, map[string]any{"protocol": 1, "features": []string{"inbox.return", "shell.command", "shell.event", "view.open"}})
 			}(msg.ID)
+		case "shell.command":
+			if p := os.Getenv("OA_HELPER_CMDLOG"); p != "" {
+				if f, err := os.OpenFile(p, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644); err == nil {
+					_, _ = f.Write(append(append([]byte(nil), msg.Params...), '\n'))
+					_ = f.Close()
+				}
+			}
+			reply(msg.ID, map[string]any{"ok": true})
+		case "embed.origins":
+			reply(msg.ID, map[string]any{"entries": []any{map[string]any{"origin": os.Getenv("OA_HELPER_ORIGIN"), "kind": "daemon"}}})
+		case "view.open":
+			var vp struct {
+				URL string `json:"url"`
+			}
+			_ = json.Unmarshal(msg.Params, &vp)
+			id := strings.TrimPrefix(vp.URL, "open-artifact://artifact/")
+			reply(msg.ID, map[string]any{"url": vp.URL, "view_url": "http://127.0.0.1:4800/a/" + id, "embed_url": "http://127.0.0.1:4800/a/" + id + "?oa_view=t1"})
 		case "tools.list":
+			// OA_HELPER_VIEW 非空时，假 daemon 在宿主就绪后（tools.list 只会在就绪后发出）告诉它这个视图里的 Shell 已加载。
+			if view := os.Getenv("OA_HELPER_VIEW"); view != "" {
+				data, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": "d1", "method": "shell.event",
+					"params": map[string]any{"view": view, "session": nil, "event": map[string]any{"openArtifact": "shell_hello"}}})
+				wmu.Lock()
+				_, _ = os.Stdout.Write(append(data, '\n'))
+				wmu.Unlock()
+			}
 			reply(msg.ID, map[string]any{"tools": []any{
 				map[string]any{"name": "Artifact", "description": "live", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"action": map[string]any{"type": "string"}}}},
 			}})
@@ -694,5 +720,224 @@ func TestOpenArtifactUpdateRequiresNode(t *testing.T) {
 	f.a.oa.detectNode = func(context.Context, string) noderuntime.Status { return noderuntime.Status{} }
 	if _, updated, err := f.a.UpdateOpenArtifact(context.Background()); err == nil || updated {
 		t.Fatalf("Node 不可用时应返回错误, 实际 updated=%v err=%v", updated, err)
+	}
+}
+
+// ---- 作品列表、打开、主题、说明裁剪 ----
+
+func TestOpenArtifactListFiltersByWorkspace(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"artifacts":[
+			{"id":"old","title":"旧","root":"/w/p/old","project":"/w/p","updatedAt":"2026-12-01T01:00:00Z"},
+			{"id":"new","title":"新","root":"/w/p/new","project":"/w/p","updatedAt":"2026-12-01T02:00:00Z"},
+			{"id":"other","title":"别处","root":"/w/q/x","project":"/w/q","updatedAt":"2026-12-01T03:00:00Z"}]}`))
+	}))
+	defer srv.Close()
+	f := newOpenArtifactFixture(t, nil, "OA_HELPER_ORIGIN="+srv.URL)
+	f.writeCache(t, openartifact.CLIVersion)
+	f.a.activateOpenArtifact(f.config(t))
+
+	got, err := f.a.OpenArtifactList(context.Background(), "/w/p")
+	if err != nil {
+		t.Fatalf("OpenArtifactList 失败: %v", err)
+	}
+	if len(got) != 2 || got[0].ID != "new" || got[1].ID != "old" {
+		t.Fatalf("应只含 /w/p 的作品并按更新时间降序: %+v", got)
+	}
+	if all, err := f.a.OpenArtifactList(context.Background(), ""); err != nil || len(all) != 3 {
+		t.Fatalf("cwd 为空应返回全部: %+v, %v", all, err)
+	}
+}
+
+func TestOpenArtifactListAndOpenRequireEnabled(t *testing.T) {
+	a := &App{}
+	if _, err := a.OpenArtifactList(context.Background(), "/w"); !errors.Is(err, openartifact.ErrNotReady) {
+		t.Fatalf("未启用时 OpenArtifactList 应返回 ErrNotReady，实际 %v", err)
+	}
+	if err := a.OpenArtifactOpen(context.Background(), "t1", "a1"); !errors.Is(err, openartifact.ErrNotReady) {
+		t.Fatalf("未启用时 OpenArtifactOpen 应返回 ErrNotReady，实际 %v", err)
+	}
+}
+
+func TestOpenArtifactOpenUsesPreviewTab(t *testing.T) {
+	f := newOpenArtifactFixture(t, nil)
+	f.writeCache(t, openartifact.CLIVersion)
+	f.a.activateOpenArtifact(f.config(t))
+
+	if err := f.a.OpenArtifactOpen(context.Background(), "t1", "a/b"); err == nil {
+		t.Fatal("非法作品 ID 应被拒绝")
+	}
+	if err := f.a.OpenArtifactOpen(context.Background(), "t1", "art-9"); err == nil {
+		t.Fatal("未注入 OpenPreviewNewTab 时应返回错误")
+	}
+	var gotThread, gotURL string
+	f.a.OpenPreviewNewTab = func(threadID, url string) error {
+		gotThread, gotURL = threadID, url
+		return nil
+	}
+	if err := f.a.OpenArtifactOpen(context.Background(), "t1", "art-9"); err != nil {
+		t.Fatalf("OpenArtifactOpen 失败: %v", err)
+	}
+	if gotThread != "t1" || gotURL != "http://127.0.0.1:4800/a/art-9?oa_view=t1" {
+		t.Fatalf("应带票据的 embed_url 打开预览标签页: thread=%q url=%q", gotThread, gotURL)
+	}
+}
+
+// readThemes 读取假 daemon 记录的 shell.command，返回每条的 theme.scheme（无主题为空串）。
+func readThemes(t *testing.T, path string) []string {
+	t.Helper()
+	data, _ := os.ReadFile(path)
+	var out []string
+	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+		if line == "" {
+			continue
+		}
+		var c struct {
+			Command struct {
+				Theme struct {
+					Scheme string `json:"scheme"`
+					Accent string `json:"accent"`
+				} `json:"theme"`
+			} `json:"command"`
+		}
+		if err := json.Unmarshal([]byte(line), &c); err != nil {
+			t.Fatalf("解析 shell.command 记录失败: %v: %s", err, line)
+		}
+		out = append(out, c.Command.Theme.Scheme+c.Command.Theme.Accent)
+	}
+	return out
+}
+
+func TestOpenArtifactThemeSavedBeforeStartIsAppliedOnStart(t *testing.T) {
+	cmdLog := filepath.Join(t.TempDir(), "cmd.log")
+	f := newOpenArtifactFixture(t, nil, "OA_HELPER_VIEW=v1", "OA_HELPER_CMDLOG="+cmdLog)
+	f.a.SetOpenArtifactTheme(true, "#112233") // 桥接尚不存在：只保存
+	f.a.activateOpenArtifact(f.config(t))     // 没有缓存：启动进程
+
+	// 假 daemon 在启动流程后期报 shell_hello；启动流程里的 SetTheme 必须让 host_hello 带上主题。
+	waitFor(t, "最终 host_hello 带主题", func() bool {
+		themes := readThemes(t, cmdLog)
+		return len(themes) > 0 && themes[len(themes)-1] == "dark#112233"
+	})
+}
+
+func TestOpenArtifactThemeChangeResendsToReadyBridge(t *testing.T) {
+	cmdLog := filepath.Join(t.TempDir(), "cmd.log")
+	f := newOpenArtifactFixture(t, nil, "OA_HELPER_VIEW=v1", "OA_HELPER_CMDLOG="+cmdLog)
+	f.a.activateOpenArtifact(f.config(t))
+	waitFor(t, "首条 host_hello", func() bool { return len(readThemes(t, cmdLog)) == 1 })
+
+	f.a.SetOpenArtifactTheme(false, "")
+	waitFor(t, "切到浅色后重发", func() bool {
+		themes := readThemes(t, cmdLog)
+		return len(themes) == 2 && themes[1] == "light"
+	})
+	f.a.SetOpenArtifactTheme(false, "") // 未变化不重发
+	f.a.SetOpenArtifactTheme(true, "not-a-color")
+	time.Sleep(100 * time.Millisecond)
+	if n := len(readThemes(t, cmdLog)); n != 2 {
+		t.Fatalf("主题未变化或非法时不应重发，命令数 = %d", n)
+	}
+}
+
+func TestOpenArtifactSkillTrimsNewTypeButTypesKeepGrid(t *testing.T) {
+	a := &App{}
+	a.oa.skill = "# Make\n\n## A new type: `/open-artifact new-type`\n\nask for new-type.\n\n## Installed types\n\n- `slides`: Slides (deck). Decks.\n"
+	if got := a.OpenArtifactSkill(); strings.Contains(got, "new-type") || !strings.Contains(got, "## Installed types") {
+		t.Fatalf("给 agent 的说明应去掉「做新类型」段: %q", got)
+	}
+	types := a.OpenArtifactTypes()
+	if len(types) != 1 || types[0].ID != "slides" {
+		t.Fatalf("类型网格应从未裁剪的原文解析: %+v", types)
+	}
+}
+
+func TestOpenArtifactHostOpenExternal(t *testing.T) {
+	a := &App{}
+	host := openArtifactHost{app: a}
+	var got string
+	a.oa.openExternal = func(url string) error { got = url; return nil }
+	if !host.OpenExternal("https://example.com/x") || got != "https://example.com/x" {
+		t.Fatalf("OpenExternal 应交给系统打开: ok, got=%q", got)
+	}
+	a.oa.openExternal = func(string) error { return errors.New("no browser") }
+	if host.OpenExternal("https://example.com/x") {
+		t.Fatal("系统打开失败时应返回 false")
+	}
+	if (openArtifactHost{}).OpenExternal("https://example.com") {
+		t.Fatal("没有应用实例时应返回 false")
+	}
+}
+
+type fakeOpenArtifactProvider struct {
+	listItems   []openartifact.ArtifactSummary
+	listErr     error
+	listCwd     string
+	openErr     error
+	openThread  string
+	openArtID   string
+	themeCalled int
+	themeDark   bool
+	themeAccent string
+}
+
+func (f *fakeOpenArtifactProvider) OpenArtifactNodeStatus(context.Context) noderuntime.Status {
+	return noderuntime.Status{}
+}
+func (f *fakeOpenArtifactProvider) DownloadOpenArtifactNode(context.Context, func(done, total int64)) (noderuntime.Status, error) {
+	return noderuntime.Status{}, nil
+}
+func (f *fakeOpenArtifactProvider) SetOpenArtifactEnabled(bool) error { return nil }
+func (f *fakeOpenArtifactProvider) SetOpenArtifactPrewarm(bool) error { return nil }
+func (f *fakeOpenArtifactProvider) OpenArtifactVersion() string       { return "" }
+func (f *fakeOpenArtifactProvider) OpenArtifactStarting() bool        { return false }
+func (f *fakeOpenArtifactProvider) UpdateOpenArtifact(context.Context) (string, bool, error) {
+	return "", false, nil
+}
+func (f *fakeOpenArtifactProvider) OpenArtifactState() (bool, error) { return false, nil }
+func (f *fakeOpenArtifactProvider) OpenArtifactList(_ context.Context, cwd string) ([]openartifact.ArtifactSummary, error) {
+	f.listCwd = cwd
+	return f.listItems, f.listErr
+}
+func (f *fakeOpenArtifactProvider) OpenArtifactOpen(_ context.Context, threadID, artifactID string) error {
+	f.openThread = threadID
+	f.openArtID = artifactID
+	return f.openErr
+}
+func (f *fakeOpenArtifactProvider) SetOpenArtifactTheme(dark bool, accentHex string) {
+	f.themeCalled++
+	f.themeDark = dark
+	f.themeAccent = accentHex
+}
+func (f *fakeOpenArtifactProvider) OpenArtifactTypes() []openartifact.ArtifactType { return nil }
+
+func TestClientOpenArtifactProviderNil(t *testing.T) {
+	for _, c := range []*Client{nil, {}} {
+		if _, err := c.OpenArtifactList(context.Background(), ""); !errors.Is(err, openartifact.ErrNotReady) {
+			t.Fatalf("provider 为 nil 时 OpenArtifactList 应返回 ErrNotReady，实际 %v", err)
+		}
+		if err := c.OpenArtifactOpen(context.Background(), "t1", "a1"); !errors.Is(err, openartifact.ErrNotReady) {
+			t.Fatalf("provider 为 nil 时 OpenArtifactOpen 应返回 ErrNotReady，实际 %v", err)
+		}
+		c.SetOpenArtifactTheme(true, "#112233")
+	}
+
+	c := &Client{}
+	p := &fakeOpenArtifactProvider{
+		listItems: []openartifact.ArtifactSummary{{ID: "a1", Title: "作品"}},
+	}
+	c.SetOpenArtifact(p)
+	defer c.SetOpenArtifact(nil)
+
+	items, err := c.OpenArtifactList(context.Background(), "/repo")
+	if err != nil || len(items) != 1 || p.listCwd != "/repo" {
+		t.Fatalf("OpenArtifactList 转发异常: items=%+v err=%v cwd=%q", items, err, p.listCwd)
+	}
+	if err := c.OpenArtifactOpen(context.Background(), "t1", "a1"); err != nil || p.openThread != "t1" || p.openArtID != "a1" {
+		t.Fatalf("OpenArtifactOpen 转发异常: err=%v thread=%q art=%q", err, p.openThread, p.openArtID)
+	}
+	c.SetOpenArtifactTheme(true, "#0a84ff")
+	if p.themeCalled != 1 || !p.themeDark || p.themeAccent != "#0a84ff" {
+		t.Fatalf("SetOpenArtifactTheme 转发异常: %+v", p)
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -959,21 +960,35 @@ func (s *chatState) handleCompletionKey(key ui.Key, mods ui.Modifiers) (newText 
 	if s.completionKind == completionSlash && s.completionArtifactGrid {
 		switch {
 		case key == ui.KeyLeft && mods == 0:
-			s.moveArtifactGridLocked(-1, 0)
+			if s.artifactRecentSelected < 0 {
+				s.moveArtifactGridLocked(-1, 0)
+			}
 			return "", true
 		case key == ui.KeyRight && mods == 0:
-			s.moveArtifactGridLocked(1, 0)
+			if s.artifactRecentSelected < 0 {
+				s.moveArtifactGridLocked(1, 0)
+			}
 			return "", true
 		case key == ui.KeyUp && mods == 0:
-			s.moveArtifactGridLocked(0, -1)
+			s.moveArtifactSelectionLocked(0, -1)
 			return "", true
 		case key == ui.KeyDown && mods == 0:
-			s.moveArtifactGridLocked(0, 1)
+			s.moveArtifactSelectionLocked(0, 1)
 			return "", true
 		case key == ui.KeyBackspace && mods == 0:
 			s.exitArtifactGridLocked()
 			return "", true
 		case key == ui.KeyEnter && mods == 0:
+			if s.artifactRecentSelected >= 0 && s.artifactRecentSelected < len(s.artifactRecent) {
+				art := s.artifactRecent[s.artifactRecentSelected]
+				tid := s.completionThreadID
+				if tid == "" {
+					tid = s.selectedThreadID
+				}
+				s.clearDraftAndCompletionLocked()
+				s.openRecentArtifact(tid, art.ID)
+				return "", true
+			}
 			return s.confirmArtifactGridLocked(), true
 		case key == ui.KeyTab && mods == 0:
 			return "", true
@@ -1289,9 +1304,8 @@ func (s *chatState) runLocalSlashCommand(threadID, draft string) bool {
 	}
 }
 
-// clearDraftAndCompletion 清空输入框草稿、引用胶囊及当前补全浮层。
-func (s *chatState) clearDraftAndCompletion() {
-	s.mu.Lock()
+// clearDraftAndCompletionLocked 清空输入框草稿、引用胶囊及当前补全浮层；调用方需持有 s.mu。
+func (s *chatState) clearDraftAndCompletionLocked() {
 	s.draft = ""
 	s.draftText = richtext.NewText("")
 	s.draftThreadMentions = nil
@@ -1303,6 +1317,13 @@ func (s *chatState) clearDraftAndCompletion() {
 	s.completionSkillDraftScope = ""
 	s.resetArtifactGridLocked()
 	s.resetMentionStateLocked()
+	s.mentionSeq++
+}
+
+// clearDraftAndCompletion 清空输入框草稿、引用胶囊及当前补全浮层。
+func (s *chatState) clearDraftAndCompletion() {
+	s.mu.Lock()
+	s.clearDraftAndCompletionLocked()
 	s.mu.Unlock()
 	s.invalidate()
 }
@@ -1712,8 +1733,10 @@ func renderCompletionMenu(c *ui.Context, s *chatState, card ui.Element) {
 		s.composerView.lastArtifactGrid = artifactGrid
 		if artifactGrid {
 			s.artifactGridSnap = append(s.artifactGridSnap[:0], s.artifactGridItems...)
+			s.artifactRecentSnap = append(s.artifactRecentSnap[:0], s.artifactRecent...)
 		} else {
 			s.artifactGridSnap = s.artifactGridSnap[:0]
+			s.artifactRecentSnap = s.artifactRecentSnap[:0]
 		}
 		if len(s.completionItems) > 0 {
 			s.completionSnap = append(s.completionSnap[:0], s.completionItems...)
@@ -1749,6 +1772,8 @@ func renderCompletionMenu(c *ui.Context, s *chatState, card ui.Element) {
 	selected := s.completionSelected
 	gridItems := append([]artifactGridItem(nil), s.artifactGridSnap...)
 	gridSelected := s.artifactGridSelected
+	recentItems := append([]openartifact.ArtifactSummary(nil), s.artifactRecentSnap...)
+	recentSelected := s.artifactRecentSelected
 	scrollSelection := s.completionScrollSelection
 	prevPointerOn := s.completionPointerOn
 	prevPointerX := s.completionPointerX
@@ -1766,6 +1791,7 @@ func renderCompletionMenu(c *ui.Context, s *chatState, card ui.Element) {
 		s.mu.Lock()
 		s.completionScrollSelection = false
 		s.completionPointerOn = false
+		s.artifactRecentSnap = nil
 		s.mu.Unlock()
 		s.composerView.skillScopeIndicatorReady = false
 		s.composerView.mentionTabIndicatorReady = false
@@ -1797,13 +1823,17 @@ func renderCompletionMenu(c *ui.Context, s *chatState, card ui.Element) {
 	} else if isArtifactGrid {
 		gridRows := (len(gridItems) + 2) / 3
 		headH := ControlSM + 2*Space1 + Hairline
+		recentH := float32(0)
+		if recentCount := min(len(recentItems), artifactRecentLimit); recentCount > 0 {
+			recentH = ControlSM + Space1 + float32(recentCount)*RowHeight + float32(recentCount-1)*Space0 + Hairline + 4
+		}
 		gridBodyH := Space2
 		if gridRows > 0 {
 			gridBodyH = 2*Space2 + float32(gridRows)*ControlLG + float32(gridRows-1)*Space1
 		}
 		skipH := RowHeight + Space2
 		footerH := composerCompleteFooterH + Hairline
-		fullH = headH + gridBodyH + skipH + footerH + 2*Hairline + 4
+		fullH = headH + recentH + gridBodyH + skipH + footerH + 2*Hairline + 4
 	} else {
 		// 行高约 27pt、行距 2pt、内边距 4pt×2、边框 1pt×2，略高估即可；行数封顶后由 Scroll 内部滚动。
 		rows = len(items)
@@ -1868,6 +1898,7 @@ func renderCompletionMenu(c *ui.Context, s *chatState, card ui.Element) {
 			s.mu.Lock()
 			s.completionSnap = nil
 			s.artifactGridSnap = nil
+			s.artifactRecentSnap = nil
 			s.completionScrollSelection = false
 			s.completionPointerOn = false
 			s.mu.Unlock()
@@ -1913,6 +1944,7 @@ func renderCompletionMenu(c *ui.Context, s *chatState, card ui.Element) {
 		}
 		col.Children(func() {
 			hoveredIdx := -1
+			hoveredRecentIdx := -1
 			if isMention {
 				leafCount := 0
 				for _, it := range items {
@@ -1936,7 +1968,7 @@ func renderCompletionMenu(c *ui.Context, s *chatState, card ui.Element) {
 				renderMentionBody(c, s, threadID, width, items, reasons, selected, scrollSelection, mentionTab, mentionQuery, mentionErr, loading, mentionDirAnim, mentionDirAnimRun, draft, &hoveredIdx)
 				renderCompletionFooter(c, completionMention, false)
 			} else if isArtifactGrid {
-				renderArtifactGrid(c, s, width, gridItems, gridSelected, draft, &hoveredIdx)
+				renderArtifactGrid(c, s, width, gridItems, gridSelected, recentItems, recentSelected, draft, &hoveredIdx, &hoveredRecentIdx)
 				renderCompletionFooter(c, completionSlash, true)
 			} else {
 				if showHeader {
@@ -2138,13 +2170,20 @@ func renderCompletionMenu(c *ui.Context, s *chatState, card ui.Element) {
 				s.completionPointerX = px
 				s.completionPointerY = py
 				// 仅在指针实际进入或移动时按悬停切换选中，防止静止悬停在滚动或键盘导航时抢回选中。
-				if visible && pointerMoved && hoveredIdx >= 0 {
+				if visible && pointerMoved {
 					if isArtifactGrid {
-						if hoveredIdx != s.artifactGridSelected {
+						if hoveredRecentIdx >= 0 {
+							if hoveredRecentIdx != s.artifactRecentSelected || s.artifactGridSelected != -1 {
+								s.artifactRecentSelected = hoveredRecentIdx
+								s.artifactGridSelected = -1
+								needInvalidate = true
+							}
+						} else if hoveredIdx >= 0 && (hoveredIdx != s.artifactGridSelected || s.artifactRecentSelected >= 0) {
+							s.artifactRecentSelected = -1
 							s.artifactGridSelected = hoveredIdx
 							needInvalidate = true
 						}
-					} else if hoveredIdx != s.completionSelected {
+					} else if hoveredIdx >= 0 && hoveredIdx != s.completionSelected {
 						s.completionSelected = hoveredIdx
 						s.completionScrollSelection = false
 						if isMention {
@@ -2350,22 +2389,80 @@ func isOpenArtifactCommandItem(item completionItem) bool {
 	return strings.EqualFold(strings.TrimPrefix(strings.TrimSpace(item.Insert), "/"), "open-artifact")
 }
 
+const artifactRecentLimit = 5
+
 func (s *chatState) resetArtifactGridLocked() {
 	s.completionArtifactGrid = false
 	s.artifactGridItems = nil
 	s.artifactGridSelected = 0
+	s.artifactRecent = nil
+	s.artifactRecentSelected = -1
+	s.artifactRecentSeq++
 }
 
 func (s *chatState) enterArtifactGridLocked() {
+	var oa OpenArtifactClient
 	var types []openartifact.ArtifactType
-	if oa, ok := s.client.(OpenArtifactClient); ok {
+	if client, ok := s.client.(OpenArtifactClient); ok {
+		oa = client
 		types = oa.OpenArtifactTypes()
 	}
 	s.completionArtifactGrid = true
 	s.artifactGridItems = buildArtifactGridItems(types)
 	s.artifactGridSelected = 0
+	s.artifactRecent = nil
+	s.artifactRecentSelected = -1
+	s.artifactRecentSeq++
+	seq := s.artifactRecentSeq
 	s.completionPointerOn = false
 	noteCompletionSubLevel(completionSlash, "artifact-grid")
+	if oa == nil {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		items, err := oa.OpenArtifactList(ctx, "")
+		cancel()
+		if err != nil || len(items) == 0 {
+			return
+		}
+		if len(items) > artifactRecentLimit {
+			items = items[:artifactRecentLimit]
+		}
+		recent := append([]openartifact.ArtifactSummary(nil), items...)
+		s.mu.Lock()
+		if s.closed || !s.completionArtifactGrid || s.artifactRecentSeq != seq {
+			s.mu.Unlock()
+			return
+		}
+		s.artifactRecent = recent
+		s.mu.Unlock()
+		s.invalidate()
+	}()
+}
+
+func (s *chatState) openRecentArtifact(threadID, artifactID string) {
+	oa, ok := s.client.(OpenArtifactClient)
+	if !ok || strings.TrimSpace(artifactID) == "" {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		err := oa.OpenArtifactOpen(ctx, threadID, artifactID)
+		cancel()
+		if err != nil {
+			s.setToast("打开作品失败: " + err.Error())
+		}
+	}()
+}
+
+func artifactRecentTypeLabel(typeID string, gridItems []artifactGridItem) string {
+	for _, it := range gridItems {
+		if strings.EqualFold(it.ID, typeID) && it.Label != "" {
+			return it.Label
+		}
+	}
+	return typeID
 }
 
 func (s *chatState) exitArtifactGridLocked() {
@@ -2442,6 +2539,38 @@ func (s *chatState) expandArtifactTagsLocked(text string) string {
 	return out
 }
 
+func (s *chatState) moveArtifactSelectionLocked(dx, dy int) {
+	recentCount := min(len(s.artifactRecent), artifactRecentLimit)
+	if s.artifactRecentSelected >= 0 {
+		if recentCount == 0 {
+			s.artifactRecentSelected = -1
+			s.artifactGridSelected = 0
+		} else if dy < 0 {
+			if s.artifactRecentSelected > 0 {
+				s.artifactRecentSelected--
+			}
+			return
+		} else if dy > 0 {
+			if s.artifactRecentSelected+1 < recentCount {
+				s.artifactRecentSelected++
+				return
+			}
+			s.artifactRecentSelected = -1
+			s.artifactGridSelected = 0
+			return
+		} else {
+			return
+		}
+	}
+	total := len(s.artifactGridItems)
+	if dy < 0 && recentCount > 0 && (total == 0 || s.artifactGridSelected < 3) {
+		s.artifactRecentSelected = recentCount - 1
+		s.artifactGridSelected = -1
+		return
+	}
+	s.moveArtifactGridLocked(dx, dy)
+}
+
 func (s *chatState) moveArtifactGridLocked(dx, dy int) {
 	total := len(s.artifactGridItems)
 	if total == 0 {
@@ -2484,7 +2613,10 @@ func (s *chatState) moveArtifactGridLocked(dx, dy int) {
 	}
 }
 
-func renderArtifactGrid(c *ui.Context, s *chatState, width float32, items []artifactGridItem, selected int, draft string, hoveredIdx *int) {
+func renderArtifactGrid(c *ui.Context, s *chatState, width float32, items []artifactGridItem, selected int, recentItems []openartifact.ArtifactSummary, recentSelected int, draft string, hoveredIdx, hoveredRecentIdx *int) {
+	if len(recentItems) > artifactRecentLimit {
+		recentItems = recentItems[:artifactRecentLimit]
+	}
 	ui.Column(c.Key("composer-artifact-grid")).FillWidth().Gap(0).Children(func() {
 		ui.Row(c.Key("composer-artifact-grid-head")).
 			FillWidth().
@@ -2520,6 +2652,117 @@ func renderArtifactGrid(c *ui.Context, s *chatState, width float32, items []arti
 					TextColor(ThemePrimaryText(c))
 			})
 		ui.Box(c.Key("composer-artifact-grid-divider")).FillWidth().Height(Hairline).Background(ThemeBorder(c))
+
+		if len(recentItems) > 0 {
+			ui.Column(c.Key("composer-artifact-recent")).
+				FillWidth().
+				Gap(0).
+				Transition(motionCollapse(c)).
+				Children(func() {
+					ui.Row(c.Key("composer-artifact-recent-head")).
+						FillWidth().
+						Padding(Space1, Space3).
+						AlignItems(ui.Center).
+						Children(func() {
+							ui.Text(c, "最近作品").
+								FontSize(uiFont(TypeCaption)).
+								FontWeight(weightFor(c, 600)).
+								TextColor(ThemeTertiaryText(c))
+						})
+					ui.Column(c.Key("composer-artifact-recent-list")).
+						FillWidth().
+						Padding(0, Space2, Space1, Space2).
+						Gap(Space0).
+						Children(func() {
+							for i, it := range recentItems {
+								idx := i
+								art := it
+								active := idx == recentSelected
+								title := strings.TrimSpace(art.Title)
+								if title == "" {
+									title = art.ID
+								}
+								typeLabel := artifactRecentTypeLabel(art.Type, items)
+								relTime := formatRelativeTime(art.UpdatedAt)
+								row := ui.Row(c.Key(fmt.Sprintf("composer-artifact-recent-%d", idx))).
+									Label(title).
+									FillWidth().
+									Height(RowHeight).
+									Padding(0, Space2).
+									Radius(RadiusSM).
+									AlignItems(ui.Center).
+									Gap(Space2).
+									Cursor(ui.CursorPointer).
+									Transition(motionFeedback(c)).
+									OnClick(func() {
+										var tid string
+										clicked := false
+										s.mu.Lock()
+										if s.draft == draft && s.completionKind == completionSlash && s.completionArtifactGrid {
+											tid = s.completionThreadID
+											if tid == "" {
+												tid = s.selectedThreadID
+											}
+											s.clearDraftAndCompletionLocked()
+											clicked = true
+										}
+										s.mu.Unlock()
+										if clicked {
+											s.openRecentArtifact(tid, art.ID)
+										}
+										s.invalidate()
+									})
+								if row.Hovered() {
+									*hoveredRecentIdx = idx
+								}
+								if active {
+									row.Background(ThemeOverlaySelected(c))
+								} else if row.Hovered() {
+									row.Background(ThemeHover(c))
+								}
+								iconColor := ThemeSecondaryText(c)
+								if active {
+									iconColor = ThemeAccent(c)
+								}
+								row.Children(func() {
+									ui.Icon(c, artifactTypeIcon(strings.ToLower(strings.TrimSpace(art.Type)))).
+										Size(IconSM, IconSM).
+										TextColor(iconColor).
+										Shrink(0)
+									ui.Text(c, title).
+										FontSize(uiFont(TypeBody)).
+										TextColor(ThemePrimaryText(c)).
+										SingleLine().
+										Ellipsis("…").
+										Shrink(1).
+										MinWidth(0)
+									ui.Spacer(c)
+									if typeLabel != "" {
+										ui.Row(c.Key(fmt.Sprintf("composer-artifact-recent-type-%d", idx))).
+											Padding(0, Space1).
+											Radius(RadiusXS).
+											Background(ThemeHover(c).Alpha(0.6)).
+											Shrink(0).
+											Children(func() {
+												ui.Text(c, typeLabel).
+													FontSize(uiFont(TypeCaption)).
+													TextColor(ThemeSecondaryText(c)).
+													SingleLine()
+											})
+									}
+									if relTime != "" {
+										ui.Text(c, relTime).
+											FontSize(uiFont(TypeCaption)).
+											TextColor(ThemeTertiaryText(c)).
+											SingleLine().
+											Shrink(0)
+									}
+								})
+							}
+						})
+					ui.Box(c.Key("composer-artifact-recent-divider")).FillWidth().Height(Hairline).Background(ThemeBorder(c))
+				})
+		}
 
 		tileW := (width - 2*Hairline - 2*Space2 - 2*Space1) / 3
 		if len(items) > 0 {

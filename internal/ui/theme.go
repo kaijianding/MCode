@@ -1,8 +1,10 @@
 package mcodeui
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 
 	"github.com/egoist/mygo/ui"
@@ -289,6 +291,7 @@ func derivePalette(p *themePalette) {
 type resolvedTheme struct {
 	light, dark           themePalette
 	fixed                 *themePalette
+	fixedDark             bool
 	lightFonts, darkFonts themeFonts
 	fixedFonts            *themeFonts
 }
@@ -353,12 +356,128 @@ func setActiveTheme(cfg config.AppearanceConfig) {
 		lightFonts: resolveThemeFonts(cfg, config.ThemeLight), darkFonts: resolveThemeFonts(cfg, config.ThemeDark),
 	}
 	if cfg.Theme != config.ThemeSystem && cfg.Theme != "" {
-		if _, ok := cfg.ThemeByID(cfg.Theme); ok {
+		if def, ok := cfg.ThemeByID(cfg.Theme); ok {
 			palette, fonts := resolvePalette(cfg, cfg.Theme), resolveThemeFonts(cfg, cfg.Theme)
+			base := def.Base
+			if !config.IsBuiltinTheme(base) {
+				base = config.ThemeDark
+			}
 			next.fixed, next.fixedFonts = &palette, &fonts
+			next.fixedDark = base != config.ThemeLight && base != config.ThemeColorfulLight
 		}
 	}
 	activeTheme.Store(next)
+	syncOpenArtifactThemeFromResolved(next)
+}
+
+var openArtifactThemeSync struct {
+	mu        sync.Mutex
+	client    OpenArtifactClient
+	sysAccent ui.Color
+	hasSys    bool
+	sent      bool
+	lastDark  bool
+	lastHex   string
+}
+
+func resetOpenArtifactThemeSyncForTest() {
+	openArtifactThemeSync.mu.Lock()
+	openArtifactThemeSync.client = nil
+	openArtifactThemeSync.sysAccent = ui.Color{}
+	openArtifactThemeSync.hasSys = false
+	openArtifactThemeSync.sent = false
+	openArtifactThemeSync.lastDark = false
+	openArtifactThemeSync.lastHex = ""
+	openArtifactThemeSync.mu.Unlock()
+}
+
+func openArtifactAccentHex(color ui.Color) string {
+	if color.A == 0 {
+		return ""
+	}
+	return fmt.Sprintf("#%02x%02x%02x", color.R, color.G, color.B)
+}
+
+func registerOpenArtifactThemeClient(c *ui.Context, client OpenArtifactClient) {
+	openArtifactThemeSync.mu.Lock()
+	if !sameOpenArtifactClient(openArtifactThemeSync.client, client) {
+		openArtifactThemeSync.client = client
+		openArtifactThemeSync.sent = false
+	}
+	openArtifactThemeSync.mu.Unlock()
+	if c != nil && c.Theme() != nil {
+		syncOpenArtifactThemeFromContext(c, c.Theme().Dark)
+		return
+	}
+	syncOpenArtifactThemeFromResolved(activeTheme.Load())
+}
+
+func syncOpenArtifactThemeValues(dark bool, accentHex string) {
+	openArtifactThemeSync.mu.Lock()
+	client := openArtifactThemeSync.client
+	if client == nil || (openArtifactThemeSync.sent && openArtifactThemeSync.lastDark == dark && openArtifactThemeSync.lastHex == accentHex) {
+		openArtifactThemeSync.mu.Unlock()
+		return
+	}
+	openArtifactThemeSync.sent = true
+	openArtifactThemeSync.lastDark = dark
+	openArtifactThemeSync.lastHex = accentHex
+	openArtifactThemeSync.mu.Unlock()
+	client.SetOpenArtifactTheme(dark, accentHex)
+}
+
+func syncOpenArtifactThemeFromResolved(theme *resolvedTheme) {
+	if theme == nil {
+		return
+	}
+	dark := themeDark.Load()
+	var p themePalette
+	if theme.fixed != nil {
+		dark = theme.fixedDark
+		p = *theme.fixed
+	} else if dark {
+		p = theme.dark
+	} else {
+		p = theme.light
+	}
+	accent := p.Accent
+	if p.AccentSystem {
+		openArtifactThemeSync.mu.Lock()
+		if openArtifactThemeSync.hasSys && openArtifactThemeSync.sysAccent.A != 0 {
+			accent = openArtifactThemeSync.sysAccent
+		}
+		openArtifactThemeSync.mu.Unlock()
+	}
+	syncOpenArtifactThemeValues(dark, openArtifactAccentHex(accent))
+}
+
+func syncOpenArtifactThemeFromContext(c *ui.Context, baseDark bool) {
+	theme := activeTheme.Load()
+	if theme == nil {
+		return
+	}
+	dark := baseDark
+	var p themePalette
+	if theme.fixed != nil {
+		dark = theme.fixedDark
+		p = *theme.fixed
+	} else if dark {
+		p = theme.dark
+	} else {
+		p = theme.light
+	}
+	accent := p.Accent
+	if c != nil {
+		sysAccent := c.Preferences().Accent
+		openArtifactThemeSync.mu.Lock()
+		openArtifactThemeSync.sysAccent = sysAccent
+		openArtifactThemeSync.hasSys = true
+		openArtifactThemeSync.mu.Unlock()
+		if p.AccentSystem && sysAccent.A != 0 {
+			accent = sysAccent
+		}
+	}
+	syncOpenArtifactThemeValues(dark, openArtifactAccentHex(accent))
 }
 
 func paletteOf(c *ui.Context) themePalette {
@@ -470,6 +589,7 @@ func applyAppTheme(c *ui.Context) {
 		theme := nativeTheme(*base, colors, highContrast)
 		appThemeCache.base, appThemeCache.colors, appThemeCache.highContrast, appThemeCache.theme = *base, colors, highContrast, &theme
 	}
+	syncOpenArtifactThemeFromContext(c, base.Dark)
 	c.SetTheme(appThemeCache.theme)
 }
 

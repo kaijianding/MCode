@@ -19,7 +19,9 @@ type openArtifactProvider interface {
 	OpenArtifactStarting() bool
 	UpdateOpenArtifact(ctx context.Context) (version string, updated bool, err error)
 	OpenArtifactState() (ready bool, err error)
-	OpenArtifactHomeURL(ctx context.Context) (string, error)
+	OpenArtifactList(ctx context.Context, cwd string) ([]openartifact.ArtifactSummary, error)
+	OpenArtifactOpen(ctx context.Context, threadID, artifactID string) error
+	SetOpenArtifactTheme(dark bool, accentHex string)
 	OpenArtifactTypes() []openartifact.ArtifactType
 }
 
@@ -126,13 +128,31 @@ func (c *Client) OpenArtifactState() (ready bool, err error) {
 	return provider.OpenArtifactState()
 }
 
-// OpenArtifactHomeURL 返回已连接 open-artifact daemon 的主页地址。
-func (c *Client) OpenArtifactHomeURL(ctx context.Context) (string, error) {
+// OpenArtifactList 返回与 cwd 相关的作品列表；cwd 为空时返回全部。
+func (c *Client) OpenArtifactList(ctx context.Context, cwd string) ([]openartifact.ArtifactSummary, error) {
 	provider := c.openArtifactService()
 	if provider == nil {
-		return "", openartifact.ErrNotReady
+		return nil, openartifact.ErrNotReady
 	}
-	return provider.OpenArtifactHomeURL(ctx)
+	return provider.OpenArtifactList(ctx, cwd)
+}
+
+// OpenArtifactOpen 在会话所在窗口的右侧浏览器新标签页打开一个作品。
+func (c *Client) OpenArtifactOpen(ctx context.Context, threadID, artifactID string) error {
+	provider := c.openArtifactService()
+	if provider == nil {
+		return openartifact.ErrNotReady
+	}
+	return provider.OpenArtifactOpen(ctx, threadID, artifactID)
+}
+
+// SetOpenArtifactTheme 把界面明暗与强调色（#rrggbb 或空）同步给 open-artifact。
+func (c *Client) SetOpenArtifactTheme(dark bool, accentHex string) {
+	provider := c.openArtifactService()
+	if provider == nil {
+		return
+	}
+	provider.SetOpenArtifactTheme(dark, accentHex)
 }
 
 // OpenArtifactTypes 返回当前已安装的 open-artifact 交付物类型列表。

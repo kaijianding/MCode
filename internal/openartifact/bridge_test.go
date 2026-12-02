@@ -16,6 +16,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"mcode/internal/procattr"
 )
@@ -29,6 +30,7 @@ type fakeHost struct {
 	wakeBlockCh  chan struct{}
 	openBlockCh  chan struct{}
 	failWakeText string
+	externalURLs []string
 }
 
 type wakeCall struct {
@@ -62,6 +64,13 @@ func (h *fakeHost) OpenURL(threadID, url string) bool {
 	defer h.mu.Unlock()
 	h.openCalls = append(h.openCalls, openCall{threadID: threadID, url: url})
 	return h.openResult
+}
+
+func (h *fakeHost) OpenExternal(url string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.externalURLs = append(h.externalURLs, url)
+	return true
 }
 
 func newHelperBridge(t *testing.T, mode string, host Host, extraEnv ...string) (*Bridge, *[]string, *sync.Mutex) {
@@ -458,6 +467,8 @@ func runHelperBridge(mode string, in io.Reader, out io.Writer) {
 	var returnedMsgs []json.RawMessage
 	reattachDone := make(chan struct{})
 	var reattachOnce sync.Once
+	var helloRaw json.RawMessage
+	var shellCommands []json.RawMessage
 
 	callHost := func(method string, params any) rpcMessage {
 		mu.Lock()
@@ -503,11 +514,22 @@ func runHelperBridge(mode string, in io.Reader, out io.Writer) {
 									AgentName string          `json:"agentName"`
 									Tools     string          `json:"tools"`
 									Wake      json.RawMessage `json:"wake"`
-									Open      any             `json:"open"`
+									Open      struct {
+										Embed   string   `json:"embed"`
+										Origins []string `json:"origins"`
+									} `json:"open"`
 								} `json:"caps"`
+								Profile struct {
+									Title string `json:"title"`
+									Rules string `json:"rules"`
+								} `json:"profile"`
 							}
 							_ = json.Unmarshal(msg.Params, &hp)
-							if hp.Harness != HarnessName || hp.Token != "" || hp.Caps.AgentName != "mcode" || hp.Caps.Tools != "native" || len(hp.Caps.Wake) == 0 || hp.Caps.Open != true {
+							mu.Lock()
+							helloRaw = append(json.RawMessage(nil), msg.Params...)
+							mu.Unlock()
+							if hp.Harness != HarnessName || hp.Token != "" || hp.Caps.AgentName != "mcode" || hp.Caps.Tools != "native" || len(hp.Caps.Wake) == 0 ||
+								hp.Caps.Open.Embed != "view" || hp.Caps.Open.Origins == nil || hp.Profile.Title != "mcode" || hp.Profile.Rules == "" {
 								writeLine(map[string]any{
 									"jsonrpc": "2.0",
 									"id":      msg.ID,
@@ -543,6 +565,13 @@ func runHelperBridge(mode string, in io.Reader, out io.Writer) {
 								sendReattached()
 								time.Sleep(50 * time.Millisecond)
 							}
+							features := []string{"skill.get", "inbox.return", "hello.profile", "shell.command", "shell.event", "view.open"}
+							switch mode {
+							case "no-shell-features":
+								features = []string{"skill.get", "inbox.return"}
+							case "no-view-open":
+								features = []string{"skill.get", "inbox.return", "shell.command", "shell.event"}
+							}
 							writeLine(map[string]any{
 								"jsonrpc": "2.0",
 								"id":      msg.ID,
@@ -550,12 +579,48 @@ func runHelperBridge(mode string, in io.Reader, out io.Writer) {
 									"protocol":   1,
 									"daemon":     "0.16.2",
 									"connection": "conn-1",
-									"features":   []string{"skill.get", "inbox.return"},
+									"features":   features,
 								},
 							})
 							if mode == "reattached" {
 								go sendReattached()
 							}
+
+						case "shell.command":
+							var sc struct {
+								View string `json:"view"`
+							}
+							_ = json.Unmarshal(msg.Params, &sc)
+							if sc.View == "gone" {
+								writeLine(map[string]any{
+									"jsonrpc": "2.0",
+									"id":      msg.ID,
+									"error":   map[string]any{"code": -32000, "message": "no such view", "data": map[string]any{"code": "not_found"}},
+								})
+								continue
+							}
+							mu.Lock()
+							shellCommands = append(shellCommands, append(json.RawMessage(nil), msg.Params...))
+							mu.Unlock()
+							writeLine(map[string]any{"jsonrpc": "2.0", "id": msg.ID, "result": map[string]any{"ok": true}})
+
+						case "embed.origins":
+							writeLine(map[string]any{"jsonrpc": "2.0", "id": msg.ID, "result": map[string]any{"entries": []any{
+								map[string]any{"origin": "app://mcode", "kind": "host"},
+								map[string]any{"origin": os.Getenv("OPENARTIFACT_HELPER_ORIGIN") + "/", "kind": "daemon"},
+							}}})
+
+						case "view.open":
+							var vp struct {
+								URL string `json:"url"`
+							}
+							_ = json.Unmarshal(msg.Params, &vp)
+							res := map[string]any{"url": vp.URL, "view_url": "http://127.0.0.1:4800/a/art-7", "title": "T"}
+							if !strings.HasSuffix(vp.URL, "/plain") {
+								res["view"] = "v-ticket"
+								res["embed_url"] = "http://127.0.0.1:4800/a/art-7?oa_view=v-ticket"
+							}
+							writeLine(map[string]any{"jsonrpc": "2.0", "id": msg.ID, "result": res})
 
 						case "tools.list":
 							writeLine(map[string]any{
@@ -631,7 +696,9 @@ func runHelperBridge(mode string, in io.Reader, out io.Writer) {
 							var tc struct {
 								Name      string `json:"name"`
 								Arguments struct {
-									Action string `json:"action"`
+									Action string          `json:"action"`
+									View   string          `json:"view"`
+									Event  json.RawMessage `json:"event"`
 								} `json:"arguments"`
 								Caller struct {
 									Session   string `json:"session"`
@@ -709,6 +776,32 @@ func runHelperBridge(mode string, in io.Reader, out io.Writer) {
 										},
 									})
 								}(msg.ID)
+							case "publish_embed":
+								go func(id json.RawMessage) {
+									r := callHost("host.open", map[string]any{
+										"session":   "thread-9",
+										"url":       "open-artifact://artifact/art-1",
+										"view_url":  "http://127.0.0.1:4800/a/art-1",
+										"view":      "v1",
+										"embed_url": "http://127.0.0.1:4800/a/art-1?oa_view=v1",
+									})
+									writeLine(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"opened": string(r.Result)}})
+								}(msg.ID)
+							case "hello_params":
+								mu.Lock()
+								raw := helloRaw
+								mu.Unlock()
+								writeLine(map[string]any{"jsonrpc": "2.0", "id": msg.ID, "result": map[string]any{"hello": raw}})
+							case "shell_event":
+								go func(id json.RawMessage, view string, event json.RawMessage) {
+									r := callHost("shell.event", map[string]any{"view": view, "session": nil, "event": event})
+									writeLine(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"reply": r.Result}})
+								}(msg.ID, tc.Arguments.View, tc.Arguments.Event)
+							case "commands":
+								mu.Lock()
+								cmds := append([]json.RawMessage(nil), shellCommands...)
+								mu.Unlock()
+								writeLine(map[string]any{"jsonrpc": "2.0", "id": msg.ID, "result": map[string]any{"commands": cmds}})
 							case "verify_return":
 								go func(id json.RawMessage) {
 									select {
@@ -754,5 +847,283 @@ func runHelperBridge(mode string, in io.Reader, out io.Writer) {
 			}
 			return
 		}
+	}
+}
+
+func startHelper(t *testing.T, mode string, host Host) (*Bridge, context.Context) {
+	t.Helper()
+	b, _, _ := newHelperBridge(t, mode, host)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	t.Cleanup(cancel)
+	if err := b.Start(ctx); err != nil {
+		t.Fatalf("Start 失败: %v", err)
+	}
+	t.Cleanup(func() { _ = b.Close() })
+	return b, ctx
+}
+
+func helperCall(t *testing.T, ctx context.Context, b *Bridge, args string) json.RawMessage {
+	t.Helper()
+	raw, err := b.CallTool(ctx, "thread-1", "/tmp/proj", "Artifact", json.RawMessage(args))
+	if err != nil {
+		t.Fatalf("CallTool(%s) 失败: %v", args, err)
+	}
+	return raw
+}
+
+// sendShellEvent 让假进程以 daemon 身份向宿主发一个 shell.event，返回宿主的应答。
+func sendShellEvent(t *testing.T, ctx context.Context, b *Bridge, view, event string) string {
+	t.Helper()
+	raw := helperCall(t, ctx, b, fmt.Sprintf(`{"action":"shell_event","view":%q,"event":%s}`, view, event))
+	var res struct {
+		Reply json.RawMessage `json:"reply"`
+	}
+	if err := json.Unmarshal(raw, &res); err != nil {
+		t.Fatalf("解析 shell.event 应答失败: %v", err)
+	}
+	return string(res.Reply)
+}
+
+type shellCommand struct {
+	View    string `json:"view"`
+	Command struct {
+		OpenArtifact string          `json:"openArtifact"`
+		Caps         map[string]bool `json:"caps"`
+		Theme        map[string]any  `json:"theme"`
+	} `json:"command"`
+}
+
+func shellCommands(t *testing.T, ctx context.Context, b *Bridge) []shellCommand {
+	t.Helper()
+	var res struct {
+		Commands []shellCommand `json:"commands"`
+	}
+	if err := json.Unmarshal(helperCall(t, ctx, b, `{"action":"commands"}`), &res); err != nil {
+		t.Fatalf("解析 shell.command 记录失败: %v", err)
+	}
+	return res.Commands
+}
+
+func waitShellCommands(t *testing.T, ctx context.Context, b *Bridge, n int) []shellCommand {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		cmds := shellCommands(t, ctx, b)
+		if len(cmds) >= n {
+			return cmds
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("等待 %d 条 shell.command 超时，当前 %d 条", n, len(cmds))
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func waitFor(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("等待超时: %s", what)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func viewCount(b *Bridge) int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return len(b.views)
+}
+
+func TestHelloDeclaresEmbedViewAndProfile(t *testing.T) {
+	b, ctx := startHelper(t, "basic", &fakeHost{})
+	var res struct {
+		Hello struct {
+			Caps struct {
+				Open map[string]any `json:"open"`
+			} `json:"caps"`
+			Profile map[string]string `json:"profile"`
+		} `json:"hello"`
+	}
+	if err := json.Unmarshal(helperCall(t, ctx, b, `{"action":"hello_params"}`), &res); err != nil {
+		t.Fatal(err)
+	}
+	if res.Hello.Caps.Open["embed"] != "view" {
+		t.Fatalf("caps.open.embed = %v，期望 view", res.Hello.Caps.Open["embed"])
+	}
+	if origins, ok := res.Hello.Caps.Open["origins"].([]any); !ok || len(origins) != 0 {
+		t.Fatalf("caps.open.origins = %v，期望空数组", res.Hello.Caps.Open["origins"])
+	}
+	if res.Hello.Profile["title"] != "mcode" || res.Hello.Profile["rules"] != ProfileRules {
+		t.Fatalf("profile 不符: %+v", res.Hello.Profile)
+	}
+}
+
+func TestHelloProfileRulesWithinLimit(t *testing.T) {
+	n := utf8.RuneCountInString(ProfileRules)
+	if n == 0 || n > 4000 {
+		t.Fatalf("ProfileRules 长度 %d，需在 1..4000 之间", n)
+	}
+}
+
+func TestHostOpenPrefersEmbedURL(t *testing.T) {
+	host := &fakeHost{openResult: true}
+	b, ctx := startHelper(t, "host-open", host)
+	helperCall(t, ctx, b, `{"action":"publish_embed"}`)
+	host.mu.Lock()
+	defer host.mu.Unlock()
+	if len(host.openCalls) != 1 || host.openCalls[0].url != "http://127.0.0.1:4800/a/art-1?oa_view=v1" {
+		t.Fatalf("host.open 应打开 embed_url: %+v", host.openCalls)
+	}
+}
+
+func TestShellHelloSendsHostHelloWithoutThemeThenWithTheme(t *testing.T) {
+	b, ctx := startHelper(t, "basic", &fakeHost{})
+	if got := sendShellEvent(t, ctx, b, "v1", `{"openArtifact":"shell_hello","version":"0.19.3","protocol":1,"artifact":"a1","id":"a1","title":"t","type":"page"}`); got != `{"ok":true}` {
+		t.Fatalf("shell.event 应答 = %s", got)
+	}
+	cmds := waitShellCommands(t, ctx, b, 1)
+	c := cmds[0]
+	if c.View != "v1" || c.Command.OpenArtifact != "host_hello" || !c.Command.Caps["switcher"] || !c.Command.Caps["toolbar"] || c.Command.Theme != nil {
+		t.Fatalf("host_hello 不符: %+v", c)
+	}
+
+	if err := b.SetTheme(ctx, "dark", "#AABBCC"); err != nil {
+		t.Fatalf("SetTheme 失败: %v", err)
+	}
+	cmds = shellCommands(t, ctx, b)
+	if len(cmds) != 2 || cmds[1].Command.Theme["scheme"] != "dark" || cmds[1].Command.Theme["accent"] != "#aabbcc" {
+		t.Fatalf("SetTheme 应向活动视图重发带主题的 host_hello: %+v", cmds)
+	}
+
+	sendShellEvent(t, ctx, b, "v2", `{"openArtifact":"shell_hello"}`)
+	cmds = waitShellCommands(t, ctx, b, 3)
+	if cmds[2].View != "v2" || cmds[2].Command.Theme["scheme"] != "dark" {
+		t.Fatalf("新视图的 host_hello 应带已保存的主题: %+v", cmds[2])
+	}
+}
+
+func TestShellSetThemeSkipsUnchangedAndResendsToAllViews(t *testing.T) {
+	b, ctx := startHelper(t, "basic", &fakeHost{})
+	sendShellEvent(t, ctx, b, "v1", `{"openArtifact":"shell_hello"}`)
+	sendShellEvent(t, ctx, b, "v2", `{"openArtifact":"shell_hello"}`)
+	waitShellCommands(t, ctx, b, 2)
+
+	if err := b.SetTheme(ctx, "light", ""); err != nil {
+		t.Fatal(err)
+	}
+	cmds := shellCommands(t, ctx, b)
+	if len(cmds) != 4 {
+		t.Fatalf("两个视图都应重发，命令数 = %d，期望 4", len(cmds))
+	}
+	if cmds[3].Command.Theme["scheme"] != "light" || cmds[3].Command.Theme["accent"] != nil {
+		t.Fatalf("无 accent 时不应带 accent: %+v", cmds[3].Command.Theme)
+	}
+	if err := b.SetTheme(ctx, "light", ""); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(shellCommands(t, ctx, b)); n != 4 {
+		t.Fatalf("主题未变化不应重发，命令数 = %d", n)
+	}
+}
+
+func TestShellCloseStopsSending(t *testing.T) {
+	b, ctx := startHelper(t, "basic", &fakeHost{})
+	sendShellEvent(t, ctx, b, "v1", `{"openArtifact":"shell_hello"}`)
+	waitShellCommands(t, ctx, b, 1)
+	if got := sendShellEvent(t, ctx, b, "v1", `{"openArtifact":"close"}`); got != `{"ok":true}` {
+		t.Fatalf("close 应答 = %s", got)
+	}
+	waitFor(t, "close 后移除视图", func() bool { return viewCount(b) == 0 })
+	if err := b.SetTheme(ctx, "dark", ""); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(shellCommands(t, ctx, b)); n != 1 {
+		t.Fatalf("close 后不应再发送，命令数 = %d", n)
+	}
+}
+
+func TestShellUnknownEventAndGoneViewDoNotBreak(t *testing.T) {
+	b, ctx := startHelper(t, "basic", &fakeHost{})
+	if got := sendShellEvent(t, ctx, b, "v1", `{"openArtifact":"place","artifact":"a","hash":"#1"}`); got != `{"ok":true}` {
+		t.Fatalf("未知事件应答 = %s", got)
+	}
+	if viewCount(b) != 0 {
+		t.Fatal("其他事件不应登记视图")
+	}
+	// daemon 说视图已不存在（not_found）：从活动视图移除。
+	sendShellEvent(t, ctx, b, "gone", `{"openArtifact":"shell_hello"}`)
+	waitFor(t, "not_found 后移除视图", func() bool { return viewCount(b) == 0 })
+}
+
+func TestShellOpenExternalOnlyHTTP(t *testing.T) {
+	host := &fakeHost{}
+	b, ctx := startHelper(t, "basic", host)
+	for _, u := range []string{"javascript:alert(1)", "file:///etc/passwd", "ftp://x/y", "https://example.com/doc"} {
+		sendShellEvent(t, ctx, b, "v1", fmt.Sprintf(`{"openArtifact":"open_external","url":%q}`, u))
+	}
+	waitFor(t, "OpenExternal 被调用", func() bool {
+		host.mu.Lock()
+		defer host.mu.Unlock()
+		return len(host.externalURLs) >= 1
+	})
+	time.Sleep(50 * time.Millisecond)
+	host.mu.Lock()
+	defer host.mu.Unlock()
+	if len(host.externalURLs) != 1 || host.externalURLs[0] != "https://example.com/doc" {
+		t.Fatalf("只应打开 http/https 链接: %v", host.externalURLs)
+	}
+}
+
+func TestShellSetThemeValidationAndMissingFeature(t *testing.T) {
+	b := New(Options{})
+	for _, c := range [][2]string{{"", ""}, {"blue", ""}, {"dark", "red"}, {"dark", "#12345"}, {"dark", "#12345g"}} {
+		if err := b.SetTheme(context.Background(), c[0], c[1]); err == nil {
+			t.Fatalf("SetTheme(%q,%q) 应返回错误", c[0], c[1])
+		}
+	}
+
+	b2, ctx := startHelper(t, "no-shell-features", &fakeHost{})
+	sendShellEvent(t, ctx, b2, "v1", `{"openArtifact":"shell_hello"}`)
+	waitFor(t, "登记视图", func() bool { return viewCount(b2) == 1 })
+	err := b2.SetTheme(ctx, "dark", "")
+	if err == nil || !strings.Contains(err.Error(), "shell.command") {
+		t.Fatalf("缺少 shell.command 应返回明确错误: %v", err)
+	}
+	if n := len(shellCommands(t, ctx, b2)); n != 0 {
+		t.Fatalf("缺少功能时不应发送: %d", n)
+	}
+}
+
+func TestShellCloseBridgeClearsViews(t *testing.T) {
+	b, ctx := startHelper(t, "basic", &fakeHost{})
+	sendShellEvent(t, ctx, b, "v1", `{"openArtifact":"shell_hello"}`)
+	waitFor(t, "登记视图", func() bool { return viewCount(b) == 1 })
+	_ = b.Close()
+	if viewCount(b) != 0 {
+		t.Fatal("Close 后应清空活动视图")
+	}
+}
+
+func TestViewOpen(t *testing.T) {
+	b, ctx := startHelper(t, "basic", &fakeHost{})
+	got, err := b.ViewOpen(ctx, "art-7")
+	if err != nil || got != "http://127.0.0.1:4800/a/art-7?oa_view=v-ticket" {
+		t.Fatalf("ViewOpen = %q, %v，期望 embed_url", got, err)
+	}
+	got, err = b.ViewOpen(ctx, "plain")
+	if err != nil || got != "http://127.0.0.1:4800/a/art-7" {
+		t.Fatalf("无 embed_url 时应回退 view_url: %q, %v", got, err)
+	}
+	for _, id := range []string{"", "  ", "a/b", "a?x=1", "a#b"} {
+		if _, err := b.ViewOpen(ctx, id); err == nil {
+			t.Fatalf("ViewOpen(%q) 应被拒绝", id)
+		}
+	}
+
+	b2, ctx2 := startHelper(t, "no-view-open", &fakeHost{})
+	if _, err := b2.ViewOpen(ctx2, "art-7"); err == nil || !strings.Contains(err.Error(), "view.open") {
+		t.Fatalf("缺少 view.open 应返回明确错误: %v", err)
 	}
 }

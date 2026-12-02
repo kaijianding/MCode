@@ -9,13 +9,12 @@ import (
 	"sync"
 	"time"
 
-	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/openartifact"
 	"mcode/internal/openartifact/noderuntime"
 )
 
-// OpenArtifactClient 提供 open-artifact 的 Node 运行时管理、桥接启停与主页查询能力。
+// OpenArtifactClient 提供 open-artifact 的 Node 运行时管理、桥接启停、作品查询打开与主题同步能力。
 // 由 internal/app 的 Client 实现；界面通过类型断言获取，未实现时不显示「Artifact」分组。
 type OpenArtifactClient interface {
 	OpenArtifactNodeStatus(ctx context.Context) noderuntime.Status
@@ -26,16 +25,11 @@ type OpenArtifactClient interface {
 	OpenArtifactStarting() bool
 	UpdateOpenArtifact(ctx context.Context) (version string, updated bool, err error)
 	OpenArtifactState() (ready bool, err error)
-	OpenArtifactHomeURL(ctx context.Context) (string, error)
+	OpenArtifactList(ctx context.Context, cwd string) ([]openartifact.ArtifactSummary, error)
+	OpenArtifactOpen(ctx context.Context, threadID, artifactID string) error
+	SetOpenArtifactTheme(dark bool, accentHex string)
 	OpenArtifactTypes() []openartifact.ArtifactType
 }
-
-var (
-	openArtifactRunOnMain        = mygo.RunOnMain
-	openArtifactActiveChatWindow = activeChatWindow
-	openArtifactPreviewNewTab    = openPreviewURLInNewTab
-	openArtifactOpenExternalURL  = openExternalURL
-)
 
 var openArtifactUI struct {
 	mu sync.Mutex
@@ -66,9 +60,6 @@ var openArtifactUI struct {
 	updating       bool
 	updateUpToDate bool
 	updateErr      string
-
-	openingHome bool
-	homeErr     string
 }
 
 func resetOpenArtifactUIForTest() {
@@ -96,8 +87,6 @@ func resetOpenArtifactUIForTest() {
 	openArtifactUI.updating = false
 	openArtifactUI.updateUpToDate = false
 	openArtifactUI.updateErr = ""
-	openArtifactUI.openingHome = false
-	openArtifactUI.homeErr = ""
 	openArtifactUI.mu.Unlock()
 	if cancel != nil {
 		cancel()
@@ -165,8 +154,6 @@ func ensureOpenArtifactLoaded(st *SettingsState) {
 		openArtifactUI.updating = false
 		openArtifactUI.updateUpToDate = false
 		openArtifactUI.updateErr = ""
-		openArtifactUI.openingHome = false
-		openArtifactUI.homeErr = ""
 	} else {
 		if openArtifactUI.lastOpen && !isOpen && !openArtifactUI.downloading {
 			openArtifactUI.nodeLoaded = false
@@ -535,74 +522,6 @@ func cancelOpenArtifactNodeDownload() {
 	}
 }
 
-func openOpenArtifactHome(st *SettingsState) {
-	if st == nil {
-		return
-	}
-	client, ok := openArtifactClient(st)
-	if !ok {
-		return
-	}
-
-	st.cfgMu.Lock()
-	enabled := st.cfg.OpenArtifact.Enabled
-	st.cfgMu.Unlock()
-
-	openArtifactUI.mu.Lock()
-	if openArtifactUI.openingHome || !enabled || !openArtifactUI.nodeStatus.OK {
-		openArtifactUI.mu.Unlock()
-		return
-	}
-	openArtifactUI.openingHome = true
-	openArtifactUI.homeErr = ""
-	openArtifactUI.mu.Unlock()
-	st.invalidate()
-
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
-		homeURL, err := client.OpenArtifactHomeURL(ctx)
-		cancel()
-
-		homeURL = strings.TrimSpace(homeURL)
-		if err == nil && homeURL == "" {
-			err = errors.New("openartifact: 未获取到主页地址")
-		}
-
-		var ready bool
-		var stateErr error
-		if err == nil {
-			ready, stateErr = client.OpenArtifactState()
-		}
-
-		openArtifactUI.mu.Lock()
-		if openArtifactUI.owner == st && sameOpenArtifactClient(openArtifactUI.client, client) {
-			openArtifactUI.openingHome = false
-			if err != nil {
-				openArtifactUI.homeErr = err.Error()
-			} else {
-				applyOpenArtifactStateLocked(ready, stateErr)
-			}
-		}
-		openArtifactUI.mu.Unlock()
-		st.invalidate()
-
-		if err != nil {
-			return
-		}
-		if win, chat := openArtifactActiveChatWindow(); win != nil && chat != nil && !chat.isClosed() {
-			openArtifactRunOnMain(func() {
-				if chat.isClosed() {
-					openArtifactOpenExternalURL(homeURL)
-					return
-				}
-				openArtifactPreviewNewTab(chat, homeURL)
-			})
-			return
-		}
-		openArtifactOpenExternalURL(homeURL)
-	}()
-}
-
 func checkOpenArtifactUpdate(st *SettingsState) {
 	if st == nil {
 		return
@@ -851,39 +770,5 @@ func (openArtifactVersionControl) render(c *ui.Context, st *SettingsState, s set
 		Disabled: !nodeOK || updating,
 		Loading:  updating,
 		OnClick:  func() { checkOpenArtifactUpdate(st) },
-	})
-}
-
-type openArtifactHomeControl struct{}
-
-func (openArtifactHomeControl) render(c *ui.Context, st *SettingsState, s setting) {
-	ensureOpenArtifactLoaded(st)
-
-	var enabled bool
-	if st != nil {
-		st.cfgMu.Lock()
-		enabled = st.cfg.OpenArtifact.Enabled
-		st.cfgMu.Unlock()
-	}
-
-	openArtifactUI.mu.Lock()
-	nodeOK := openArtifactUI.nodeStatus.OK
-	opening := openArtifactUI.openingHome
-	homeErr := openArtifactUI.homeErr
-	openArtifactUI.mu.Unlock()
-
-	renderOpenArtifactErrorText(c, homeErr)
-
-	label := "打开主页"
-	if opening {
-		label = "打开中…"
-	}
-	Button(c, ButtonOpts{
-		Key:      "btn-artifact-open-home",
-		Text:     label,
-		Variant:  ButtonSecondary,
-		Disabled: !enabled || !nodeOK || opening,
-		Loading:  opening,
-		OnClick:  func() { openOpenArtifactHome(st) },
 	})
 }

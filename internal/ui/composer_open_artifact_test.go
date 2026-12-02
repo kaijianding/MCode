@@ -1,12 +1,15 @@
 package mcodeui
 
 import (
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
 	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/config"
 	"mcode/internal/openartifact"
 )
 
@@ -310,5 +313,227 @@ func TestSlashCompletionOpenArtifactFirst(t *testing.T) {
 	clearItems := slashCompletionItems(cmds, "clear")
 	if len(clearItems) == 0 || clearItems[0].Label != "/clear" {
 		t.Fatalf("slashCompletionItems(cmds, \"clear\") = %+v, want first Label /clear", clearItems)
+	}
+}
+
+func TestComposerOpenArtifactRecentList(t *testing.T) {
+	setAppReduceMotion(t, true)
+	now := time.Now()
+
+	t.Run("caps at 5 and maps type labels", func(t *testing.T) {
+		client := newOpenArtifactComposerClient()
+		types := []string{"slides", "data", "whiteboard", "custom-type", "slides", "data", "whiteboard"}
+		for i := 0; i < 7; i++ {
+			client.listItems = append(client.listItems, openartifact.ArtifactSummary{
+				ID:        fmt.Sprintf("art-%d", i+1),
+				Title:     fmt.Sprintf("作品 %d", i+1),
+				Type:      types[i],
+				UpdatedAt: now.Add(-time.Duration(i+2) * time.Minute),
+			})
+		}
+		s := newChatState(client)
+		tt := composerTester(s)
+
+		tt.Type("/交付物")
+		waitFor(t, tt, func() bool { return tt.HasText("/open-artifact") })
+		tt.Key(0, ui.KeyEnter)
+		waitFor(t, tt, func() bool { return tt.HasText("最近作品") && tt.HasText("作品 1") })
+
+		for i := 1; i <= 5; i++ {
+			if !tt.HasText(fmt.Sprintf("作品 %d", i)) {
+				t.Fatalf("应渲染前 5 个作品，缺少 作品 %d，Texts=%v", i, tt.Texts())
+			}
+		}
+		for i := 6; i <= 7; i++ {
+			if tt.HasText(fmt.Sprintf("作品 %d", i)) {
+				t.Fatalf("不应渲染超过 5 个作品，出现了 作品 %d，Texts=%v", i, tt.Texts())
+			}
+		}
+		for _, want := range []string{"幻灯片", "看板", "白板", "custom-type", "2分钟前"} {
+			if !tt.HasText(want) {
+				t.Fatalf("最近作品列表缺少 %q，Texts=%v", want, tt.Texts())
+			}
+		}
+	})
+
+	t.Run("error hides recent section", func(t *testing.T) {
+		client := newOpenArtifactComposerClient()
+		client.listErr = errors.New("daemon unavailable")
+		s := newChatState(client)
+		tt := composerTester(s)
+
+		tt.Type("/交付物")
+		waitFor(t, tt, func() bool { return tt.HasText("/open-artifact") })
+		tt.Key(0, ui.KeyEnter)
+		waitFor(t, tt, func() bool { return client.listCalls.Load() == 1 })
+		tt.Frame()
+
+		if tt.HasText("最近作品") {
+			t.Fatalf("OpenArtifactList 出错时不应渲染「最近作品」，Texts=%v", tt.Texts())
+		}
+		for _, want := range []string{"看板", "幻灯片", "白板"} {
+			if !tt.HasText(want) {
+				t.Fatalf("类型网格应保持原样，缺少 %q，Texts=%v", want, tt.Texts())
+			}
+		}
+	})
+}
+
+func TestComposerOpenArtifactRecentClickOpensAndCloses(t *testing.T) {
+	setAppReduceMotion(t, true)
+	client := newOpenArtifactComposerClient()
+	client.listItems = []openartifact.ArtifactSummary{
+		{ID: "art-1", Title: "季度汇报", Type: "slides", UpdatedAt: time.Now().Add(-5 * time.Minute)},
+		{ID: "art-2", Title: "架构白板", Type: "whiteboard", UpdatedAt: time.Now().Add(-10 * time.Minute)},
+	}
+	s := newChatState(client)
+	tt := composerTester(s)
+
+	tt.Type("/交付物")
+	waitFor(t, tt, func() bool { return tt.HasText("/open-artifact") })
+	tt.Key(0, ui.KeyEnter)
+	waitFor(t, tt, func() bool { return tt.HasText("季度汇报") && tt.HasText("架构白板") })
+
+	if err := tt.Click("架构白板"); err != nil {
+		t.Fatalf("点击最近作品行失败: %v", err)
+	}
+	waitFor(t, tt, func() bool { return len(client.recordedOpenCalls()) == 1 })
+	calls := client.recordedOpenCalls()
+	if calls[0].threadID != "t1" || calls[0].artifactID != "art-2" {
+		t.Fatalf("OpenArtifactOpen 参数 = %+v, want threadID=t1 artifactID=art-2", calls[0])
+	}
+	s.mu.Lock()
+	closed := !s.completionArtifactGrid && s.completionKind == completionNone
+	draft := s.draft
+	s.mu.Unlock()
+	if !closed || draft != "" {
+		t.Fatalf("点击后应关闭弹层并清空草稿: closed=%v draft=%q", closed, draft)
+	}
+}
+
+func TestComposerOpenArtifactRecentKeyboardOpens(t *testing.T) {
+	setAppReduceMotion(t, true)
+	client := newOpenArtifactComposerClient()
+	client.listItems = []openartifact.ArtifactSummary{
+		{ID: "art-1", Title: "季度汇报", Type: "slides", UpdatedAt: time.Now().Add(-5 * time.Minute)},
+		{ID: "art-2", Title: "架构白板", Type: "whiteboard", UpdatedAt: time.Now().Add(-10 * time.Minute)},
+	}
+	client.openErr = errors.New("open boom")
+	s := newChatState(client)
+	tt := composerTester(s)
+
+	tt.Type("/交付物")
+	waitFor(t, tt, func() bool { return tt.HasText("/open-artifact") })
+	tt.Key(0, ui.KeyEnter)
+	waitFor(t, tt, func() bool { return tt.HasText("季度汇报") })
+
+	tt.Key(0, ui.KeyUp)
+	tt.Key(0, ui.KeyUp)
+	tt.Key(0, ui.KeyEnter)
+	waitFor(t, tt, func() bool {
+		if len(client.recordedOpenCalls()) != 1 {
+			return false
+		}
+		s.mu.Lock()
+		toast := s.toastMessage
+		s.mu.Unlock()
+		return strings.Contains(toast, "open boom")
+	})
+	calls := client.recordedOpenCalls()
+	if calls[0].threadID != "t1" || calls[0].artifactID != "art-1" {
+		t.Fatalf("键盘打开参数 = %+v, want threadID=t1 artifactID=art-1", calls[0])
+	}
+}
+
+func TestComposerOpenArtifactRecentAnimationSettles(t *testing.T) {
+	setAppReduceMotion(t, false)
+	client := newOpenArtifactComposerClient()
+	client.listItems = []openartifact.ArtifactSummary{
+		{ID: "art-1", Title: "季度汇报", Type: "slides", UpdatedAt: time.Now().Add(-3 * time.Minute)},
+	}
+	s := newChatState(client)
+	tt := composerTester(s)
+
+	tt.Type("/交付物")
+	waitFor(t, tt, func() bool { return tt.HasText("/open-artifact") })
+	tt.Advance(DurBase + 50*time.Millisecond)
+	tt.Frame()
+
+	tt.Key(0, ui.KeyEnter)
+	waitFor(t, tt, func() bool { return tt.HasText("最近作品") && tt.HasText("季度汇报") })
+	tt.Advance(DurFast + DurBase + 50*time.Millisecond)
+	tt.Frame()
+	if tt.FramePending() {
+		t.Fatal("最近作品列表出现动画结束后不应继续请求下一帧")
+	}
+}
+
+func TestOpenArtifactThemeSyncDeduplicatesAndUpdates(t *testing.T) {
+	resetOpenArtifactThemeSyncForTest()
+	t.Cleanup(resetOpenArtifactThemeSyncForTest)
+	prevDark := themeDark.Load()
+	t.Cleanup(func() {
+		setActiveTheme(config.AppearanceConfig{})
+		themeDark.Store(prevDark)
+	})
+
+	client := newOpenArtifactComposerClient()
+	registerOpenArtifactThemeClient(nil, client)
+
+	// 注册时上报一次初始主题，随后连续两次相同 (dark, accent) 不重复上报。
+	initial := client.recordedThemeCalls()
+	if len(initial) != 1 {
+		t.Fatalf("初始注册应同步 1 次主题，实际 = %d", len(initial))
+	}
+	syncOpenArtifactThemeValues(false, "#123456")
+	syncOpenArtifactThemeValues(false, "#123456")
+	calls := client.recordedThemeCalls()
+	if len(calls) != 2 || calls[1] != (openArtifactThemeCall{dark: false, accent: "#123456"}) {
+		t.Fatalf("相同 (dark, accent) 连续上报两次应只调用 1 次，实际 = %+v", calls)
+	}
+	syncOpenArtifactThemeValues(true, "#abcdef")
+	calls = client.recordedThemeCalls()
+	if len(calls) != 3 || calls[2] != (openArtifactThemeCall{dark: true, accent: "#abcdef"}) {
+		t.Fatalf("值变化后应再次上报，实际 = %+v", calls)
+	}
+
+	// 验证应用启动后通过 buildRoot 注册 client 并随系统外观变化同步。
+	resetOpenArtifactThemeSyncForTest()
+	setActiveTheme(config.AppearanceConfig{
+		Theme: config.ThemeSystem,
+		Themes: []config.ThemeDef{
+			{ID: config.ThemeLight, Base: config.ThemeLight, Colors: map[string]string{"accent": config.ThemeAccentSystem}},
+			{ID: config.ThemeDark, Base: config.ThemeDark, Colors: map[string]string{"accent": config.ThemeAccentSystem}},
+		},
+	})
+	client2 := newOpenArtifactComposerClient()
+	s, view := buildRoot(client2)
+	t.Cleanup(s.close)
+	tt := ui.NewTester(view, 900, 600)
+	// ui.NewTester 在构造时已以默认系统外观执行首帧；重复渲染不重发。
+	tt.Frame()
+	tt.Frame()
+	calls = client2.recordedThemeCalls()
+	if len(calls) != 1 || calls[0] != (openArtifactThemeCall{dark: false, accent: "#0062cc"}) {
+		t.Fatalf("启动后多帧渲染只应同步 1 次，实际 = %+v", calls)
+	}
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true, Accent: ui.Hex("#112233")})
+	tt.Frame()
+	tt.Frame()
+	calls = client2.recordedThemeCalls()
+	if len(calls) != 2 || calls[1] != (openArtifactThemeCall{dark: false, accent: "#112233"}) {
+		t.Fatalf("系统强调色变化后应同步 1 次，实际 = %+v", calls)
+	}
+	tt.SetDark(true)
+	tt.Frame()
+	calls = client2.recordedThemeCalls()
+	if len(calls) != 3 || calls[2] != (openArtifactThemeCall{dark: true, accent: "#112233"}) {
+		t.Fatalf("系统明暗变化后应同步新主题，实际 = %+v", calls)
+	}
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true, Accent: ui.Hex("#445566")})
+	tt.Frame()
+	calls = client2.recordedThemeCalls()
+	if len(calls) != 4 || calls[3] != (openArtifactThemeCall{dark: true, accent: "#445566"}) {
+		t.Fatalf("系统外观变化后应同步新主题，实际 = %+v", calls)
 	}
 }

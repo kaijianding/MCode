@@ -222,12 +222,6 @@ var pageWorkbench = settingsPage{
 					Aliases: []string{"artifact", "open-artifact", "更新", "检查更新", "version", "白板", "幻灯片", "交付物"},
 					Control: openArtifactVersionControl{},
 				},
-				{
-					ID:      "row-artifact-home",
-					Title:   "主页",
-					Aliases: []string{"artifact", "open-artifact", "打开主页", "白板", "幻灯片", "交付物"},
-					Control: openArtifactHomeControl{},
-				},
 			},
 		},
 	},

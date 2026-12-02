@@ -8,12 +8,21 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/config"
 	"mcode/internal/openartifact"
 	"mcode/internal/openartifact/noderuntime"
 )
+
+type openArtifactOpenCall struct {
+	threadID   string
+	artifactID string
+}
+
+type openArtifactThemeCall struct {
+	dark   bool
+	accent string
+}
 
 type fakeOpenArtifactClient struct {
 	*FakeClient
@@ -37,9 +46,12 @@ type fakeOpenArtifactClient struct {
 	ready         bool
 	stateErr      error
 	stateCalls    atomic.Int32
-	homeURL       string
-	homeErr       error
-	homeURLCalls  atomic.Int32
+	listItems     []openartifact.ArtifactSummary
+	listErr       error
+	listCalls     atomic.Int32
+	openCalls     []openArtifactOpenCall
+	openErr       error
+	themeCalls    []openArtifactThemeCall
 	artifactTypes []openartifact.ArtifactType
 }
 
@@ -128,11 +140,37 @@ func (f *fakeOpenArtifactClient) OpenArtifactState() (bool, error) {
 	return f.ready, f.stateErr
 }
 
-func (f *fakeOpenArtifactClient) OpenArtifactHomeURL(context.Context) (string, error) {
-	f.homeURLCalls.Add(1)
+func (f *fakeOpenArtifactClient) OpenArtifactList(context.Context, string) ([]openartifact.ArtifactSummary, error) {
+	f.listCalls.Add(1)
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.homeURL, f.homeErr
+	return append([]openartifact.ArtifactSummary(nil), f.listItems...), f.listErr
+}
+
+func (f *fakeOpenArtifactClient) OpenArtifactOpen(_ context.Context, threadID, artifactID string) error {
+	f.mu.Lock()
+	f.openCalls = append(f.openCalls, openArtifactOpenCall{threadID: threadID, artifactID: artifactID})
+	err := f.openErr
+	f.mu.Unlock()
+	return err
+}
+
+func (f *fakeOpenArtifactClient) SetOpenArtifactTheme(dark bool, accentHex string) {
+	f.mu.Lock()
+	f.themeCalls = append(f.themeCalls, openArtifactThemeCall{dark: dark, accent: accentHex})
+	f.mu.Unlock()
+}
+
+func (f *fakeOpenArtifactClient) recordedOpenCalls() []openArtifactOpenCall {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]openArtifactOpenCall(nil), f.openCalls...)
+}
+
+func (f *fakeOpenArtifactClient) recordedThemeCalls() []openArtifactThemeCall {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]openArtifactThemeCall(nil), f.themeCalls...)
 }
 
 func (f *fakeOpenArtifactClient) OpenArtifactTypes() []openartifact.ArtifactType {
@@ -164,12 +202,12 @@ func TestSettingsOpenArtifact_HiddenWhenClientUnsupported(t *testing.T) {
 	st := newOpenArtifactTestState(t, NewFakeClient())
 	tt := ui.NewTester(func(c *ui.Context) { renderPageWorkbench(c, st) }, 1000, 4000)
 	tt.Frame()
-	if tt.HasText("Artifact") || tt.HasText("打开主页") || tt.HasText("下载 Node") {
+	if tt.HasText("Artifact") || tt.HasText("下载 Node") {
 		t.Fatalf("未实现 OpenArtifactClient 时不应渲染 Artifact 分组: %v", tt.Texts())
 	}
 
 	items := settingsItems()
-	for _, id := range []string{"row-artifact-enabled", "row-artifact-prewarm", "row-artifact-node", "row-artifact-version", "row-artifact-home"} {
+	for _, id := range []string{"row-artifact-enabled", "row-artifact-prewarm", "row-artifact-node", "row-artifact-version"} {
 		var found bool
 		for _, item := range items {
 			if item.ID == id {
@@ -367,101 +405,21 @@ func TestSettingsOpenArtifact_ToggleSyncsDraftAndShowsBridgeError(t *testing.T) 
 	waitFor(t, tt, func() bool { return tt.HasText("bridge start failed") })
 }
 
-func TestSettingsOpenArtifact_OpenHomeButtonStateAndRouting(t *testing.T) {
-	oldRunOnMain := openArtifactRunOnMain
-	oldActiveWin := openArtifactActiveChatWindow
-	oldPreviewTab := openArtifactPreviewNewTab
-	oldExternal := openArtifactOpenExternalURL
-	t.Cleanup(func() {
-		openArtifactRunOnMain = oldRunOnMain
-		openArtifactActiveChatWindow = oldActiveWin
-		openArtifactPreviewNewTab = oldPreviewTab
-		openArtifactOpenExternalURL = oldExternal
-	})
-
+func TestOpenArtifactSettingsNoHomeRow(t *testing.T) {
 	client := &fakeOpenArtifactClient{
 		FakeClient: NewFakeClient(),
 		nodeStatus: noderuntime.Status{Path: "/usr/local/bin/node", Version: "22.18.0", OK: true},
-		ready:      false,
-		homeURL:    "http://127.0.0.1:4800/",
 	}
 	st := newOpenArtifactTestState(t, client)
 	tt := ui.NewTester(func(c *ui.Context) { renderPageWorkbench(c, st) }, 1000, 4000)
 	waitFor(t, tt, func() bool { return tt.HasText("v22.18.0") })
-
-	// 功能未启用时「打开主页」应禁用。
-	info, ok := tt.AccessByRole(ui.RoleButton, "打开主页")
-	if !ok || !info.Disabled {
-		t.Fatalf("未启用时「打开主页」应禁用: info=%+v ok=%v", info, ok)
+	if tt.HasText("主页") || tt.HasText("打开主页") {
+		t.Fatalf("设置页不应再渲染「主页」行: %v", tt.Texts())
 	}
-
-	// 功能启用且 Node 可用时，即使 bridgeReady=false 也应可点，点击会调用 OpenArtifactHomeURL。
-	st.cfgMu.Lock()
-	st.cfg.OpenArtifact.Enabled = true
-	st.cfgMu.Unlock()
-
-	mainRan := make(chan struct{}, 1)
-	var gotTabChat *chatState
-	var gotTabURL string
-	var gotExternalURL string
-	win := &mygo.Window{}
-	activeChat := newChatState(client)
-	openArtifactActiveChatWindow = func() (*mygo.Window, *chatState) { return win, activeChat }
-	openArtifactRunOnMain = func(fn func()) {
-		fn()
-		select {
-		case mainRan <- struct{}{}:
-		default:
+	for _, item := range settingsItems() {
+		if item.ID == "row-artifact-home" {
+			t.Fatal("settingsItems 中不应再包含 row-artifact-home")
 		}
-	}
-	openArtifactPreviewNewTab = func(s *chatState, raw string) {
-		gotTabChat = s
-		gotTabURL = raw
-	}
-	openArtifactOpenExternalURL = func(raw string) {
-		gotExternalURL = raw
-	}
-
-	tt.Frame()
-	waitFor(t, tt, func() bool {
-		btn, exists := tt.AccessByRole(ui.RoleButton, "打开主页")
-		return exists && !btn.Disabled
-	})
-	if err := tt.Click("打开主页"); err != nil {
-		t.Fatalf("点击打开主页失败: %v", err)
-	}
-	select {
-	case <-mainRan:
-	case <-time.After(2 * time.Second):
-		t.Fatal("未在主线程打开右侧浏览器新标签")
-	}
-	if client.homeURLCalls.Load() != 1 {
-		t.Fatalf("期望调用 1 次 OpenArtifactHomeURL，实际 = %d", client.homeURLCalls.Load())
-	}
-	if gotTabChat != activeChat || gotTabURL != "http://127.0.0.1:4800/" || gotExternalURL != "" {
-		t.Fatalf("窗口打开参数错误: chat=%v url=%q external=%q", gotTabChat == activeChat, gotTabURL, gotExternalURL)
-	}
-
-	// 无聊天窗口时退回系统浏览器打开。
-	extDone := make(chan string, 1)
-	openArtifactActiveChatWindow = func() (*mygo.Window, *chatState) { return nil, nil }
-	openArtifactOpenExternalURL = func(raw string) {
-		extDone <- raw
-	}
-	waitFor(t, tt, func() bool {
-		btn, exists := tt.AccessByRole(ui.RoleButton, "打开主页")
-		return exists && !btn.Disabled
-	})
-	if err := tt.Click("打开主页"); err != nil {
-		t.Fatalf("无窗口时点击打开主页失败: %v", err)
-	}
-	select {
-	case got := <-extDone:
-		if got != "http://127.0.0.1:4800/" {
-			t.Fatalf("系统浏览器打开地址 = %q", got)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("无聊天窗口时未调用系统浏览器打开函数")
 	}
 }
 

@@ -19,6 +19,7 @@ import (
 	"github.com/egoist/mygo/ui/markdown/parser"
 	"github.com/egoist/mygo/ui/richtext"
 	"mcode/internal/config"
+	"mcode/internal/openartifact"
 	"mcode/internal/startuptrace"
 )
 
@@ -589,6 +590,10 @@ type chatState struct {
 	artifactGridItems      []artifactGridItem
 	artifactGridSnap       []artifactGridItem
 	artifactGridSelected   int
+	artifactRecent         []openartifact.ArtifactSummary
+	artifactRecentSnap     []openartifact.ArtifactSummary
+	artifactRecentSelected int
+	artifactRecentSeq      uint64
 	commandsCache          map[string][]SlashCommand
 	mentionSeq             uint64
 	mentionTab             string
@@ -696,40 +701,41 @@ type chatState struct {
 
 func newChatState(client Client) *chatState {
 	s := &chatState{
-		client:                client,
-		threadsByProj:         make(map[string][]Thread),
-		collapsedProj:         make(map[string]bool),
-		expandedDormantProj:   make(map[string]bool),
-		visibleThreadsProj:    make(map[string]int),
-		bulkRangeDays:         7,
-		expandedReasoning:     make(map[string]bool),
-		expandedTool:          make(map[string]bool),
-		expandedCommandSteps:  make(map[string]bool),
-		mermaidShowSource:     make(map[string]bool),
-		revealedMsgs:          make(map[string]bool),
-		streamedRevealMsgs:    make(map[string]struct{}),
-		seenMsgIDs:            make(map[string]struct{}),
-		streamedMsgIDs:        make(map[string]struct{}),
-		timelineUnread:        timelineUnreadState{anchors: make(map[string]timelineUnreadAnchor)},
-		threadUsage:           ThreadUsage{Turns: make(map[int]TokenUsage)},
-		sidebarWidth:          SidebarDefaultWidth,
-		commandsCache:         make(map[string][]SlashCommand),
-		mentionPreviewCache:   make(map[string]*mentionItemPreview),
-		completionCaret:       -1,
-		completionCaretTarget: -1,
-		queue:                 make(map[string][]QueuedFollowUp),
-		interrupted:           make(map[string]bool),
-		continueDismissed:     make(map[string]string),
-		optimisticRunning:     make(map[string]bool),
-		turnFinished:          make(map[string]string),
-		drafts:                make(map[string]composerDraft),
-		modelPrefCache:        make(map[string]ModelPreference),
-		modelPrefLoading:      make(map[string]bool),
-		resolvedPlans:         make(map[string][]resolvedPlan),
-		answeredQuestions:     make(map[string][]answeredQuestion),
-		collapsedPlans:        make(map[string]bool),
-		planDetailsOpen:       make(map[string]bool),
-		stewardTaskSeen:       make(map[string]time.Time),
+		client:                 client,
+		threadsByProj:          make(map[string][]Thread),
+		collapsedProj:          make(map[string]bool),
+		expandedDormantProj:    make(map[string]bool),
+		visibleThreadsProj:     make(map[string]int),
+		bulkRangeDays:          7,
+		expandedReasoning:      make(map[string]bool),
+		expandedTool:           make(map[string]bool),
+		expandedCommandSteps:   make(map[string]bool),
+		mermaidShowSource:      make(map[string]bool),
+		revealedMsgs:           make(map[string]bool),
+		streamedRevealMsgs:     make(map[string]struct{}),
+		seenMsgIDs:             make(map[string]struct{}),
+		streamedMsgIDs:         make(map[string]struct{}),
+		timelineUnread:         timelineUnreadState{anchors: make(map[string]timelineUnreadAnchor)},
+		threadUsage:            ThreadUsage{Turns: make(map[int]TokenUsage)},
+		sidebarWidth:           SidebarDefaultWidth,
+		commandsCache:          make(map[string][]SlashCommand),
+		mentionPreviewCache:    make(map[string]*mentionItemPreview),
+		completionCaret:        -1,
+		completionCaretTarget:  -1,
+		artifactRecentSelected: -1,
+		queue:                  make(map[string][]QueuedFollowUp),
+		interrupted:            make(map[string]bool),
+		continueDismissed:      make(map[string]string),
+		optimisticRunning:      make(map[string]bool),
+		turnFinished:           make(map[string]string),
+		drafts:                 make(map[string]composerDraft),
+		modelPrefCache:         make(map[string]ModelPreference),
+		modelPrefLoading:       make(map[string]bool),
+		resolvedPlans:          make(map[string][]resolvedPlan),
+		answeredQuestions:      make(map[string][]answeredQuestion),
+		collapsedPlans:         make(map[string]bool),
+		planDetailsOpen:        make(map[string]bool),
+		stewardTaskSeen:        make(map[string]time.Time),
 	}
 	s.windowActive.Store(true)
 	s.inspector.Persist = func(tid string, st *inspectorSessionState) { inspectorPersistSession(s, tid, st) }
@@ -812,7 +818,12 @@ func (s *chatState) init(c *ui.Context) {
 	}
 	s.initialized = true
 	s.setUIServices(c.Services())
+	client := s.client
 	s.mu.Unlock()
+
+	if oa, ok := client.(OpenArtifactClient); ok {
+		registerOpenArtifactThemeClient(c, oa)
+	}
 
 	s.startQueueWatch()
 	s.startSidebarBeesWatch()

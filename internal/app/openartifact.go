@@ -12,6 +12,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/egoist/mygo"
+
 	"mcode/internal/config"
 	"mcode/internal/mcp"
 	"mcode/internal/openartifact"
@@ -45,7 +47,12 @@ type openArtifactState struct {
 	// updateMu 串行化手动更新。
 	updateMu sync.Mutex
 
-	// 以下三个字段是测试缝，生产环境为空。
+	// theme 是界面最近一次上报的主题；themeMu 串行化「读取已保存主题并下发」，避免快速切换时旧值覆盖新值。
+	theme   openArtifactTheme
+	themeMu sync.Mutex
+
+	// 以下字段是测试缝，生产环境为空。
+	openExternal   func(url string) error
 	commandFactory func(ctx context.Context) (*exec.Cmd, error)
 	detectNode     func(ctx context.Context, runtimesDir string) noderuntime.Status
 	latestVersion  func(ctx context.Context, nodeBinDir string, env []string) (string, error)
@@ -58,6 +65,12 @@ func (s *openArtifactState) finishStartLocked() {
 		close(s.done)
 		s.done = nil
 	}
+}
+
+type openArtifactTheme struct {
+	set    bool
+	dark   bool
+	accent string
 }
 
 type openArtifactHost struct {
@@ -76,6 +89,21 @@ func (h openArtifactHost) OpenURL(threadID, targetURL string) bool {
 		return false
 	}
 	return h.app.openOpenArtifactURL(threadID, targetURL)
+}
+
+func (h openArtifactHost) OpenExternal(targetURL string) bool {
+	if h.app == nil {
+		return false
+	}
+	open := h.app.oa.openExternal
+	if open == nil {
+		open = mygo.Shell.OpenExternal
+	}
+	if err := open(targetURL); err != nil {
+		log.Printf("openartifact: 打开系统浏览器失败: %v", err)
+		return false
+	}
+	return true
 }
 
 func (a *App) openArtifactRuntimesDir() string {
@@ -299,16 +327,78 @@ func (a *App) OpenArtifactState() (ready bool, err error) {
 	return false, lastErr
 }
 
-// OpenArtifactHomeURL 返回当前已连接 open-artifact daemon 的主页地址。
-func (a *App) OpenArtifactHomeURL(ctx context.Context) (string, error) {
+// OpenArtifactList 返回与 cwd 相关的作品，按更新时间降序；cwd 为空时返回全部。
+func (a *App) OpenArtifactList(ctx context.Context, cwd string) ([]openartifact.ArtifactSummary, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	bridge, err := a.ensureOpenArtifactBridge(ctx)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	return bridge.HomeURL(ctx)
+	items, err := bridge.ListArtifacts(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return openartifact.FilterArtifactsForWorkspace(items, cwd), nil
+}
+
+// OpenArtifactOpen 在会话所在窗口的右侧浏览器新标签页打开一个作品。
+func (a *App) OpenArtifactOpen(ctx context.Context, threadID, artifactID string) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	bridge, err := a.ensureOpenArtifactBridge(ctx)
+	if err != nil {
+		return err
+	}
+	target, err := bridge.ViewOpen(ctx, artifactID)
+	if err != nil {
+		return err
+	}
+	open := a.OpenPreviewNewTab
+	if open == nil {
+		return errors.New("openartifact: 预览标签页不可用")
+	}
+	return open(threadID, target)
+}
+
+// SetOpenArtifactTheme 保存界面主题（accentHex 为 #rrggbb 或空）；桥接就绪时立即下发，
+// 桥接稍后启动或重启时在启动流程里下发。失败只记日志。
+func (a *App) SetOpenArtifactTheme(dark bool, accentHex string) {
+	a.oa.mu.Lock()
+	if a.oa.closed {
+		a.oa.mu.Unlock()
+		return
+	}
+	a.oa.theme = openArtifactTheme{set: true, dark: dark, accent: accentHex}
+	bridge := a.oa.bridge
+	a.oa.mu.Unlock()
+	if bridge == nil || !bridge.Ready() {
+		return
+	}
+	go a.applyOpenArtifactTheme(bridge)
+}
+
+// applyOpenArtifactTheme 把已保存的主题下发给桥接；没有保存过主题时不做事。
+func (a *App) applyOpenArtifactTheme(bridge *openartifact.Bridge) {
+	a.oa.themeMu.Lock()
+	defer a.oa.themeMu.Unlock()
+	a.oa.mu.Lock()
+	theme := a.oa.theme
+	a.oa.mu.Unlock()
+	if !theme.set {
+		return
+	}
+	scheme := "light"
+	if theme.dark {
+		scheme = "dark"
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), openArtifactCallTimeout)
+	defer cancel()
+	if err := bridge.SetTheme(ctx, scheme, theme.accent); err != nil {
+		log.Printf("openartifact: 设置主题失败: %v", err)
+	}
 }
 
 // ensureOpenArtifactBridge 返回就绪的桥接；没有就绪桥接时触发启动并等待本次启动结束。
@@ -364,8 +454,13 @@ func (a *App) detectOpenArtifactNode(ctx context.Context, runtimesDir string) no
 	return noderuntime.Detect(ctx, runtimesDir)
 }
 
-// OpenArtifactSkill 返回当前缓存的 open-artifact 入口 skill 正文；未就绪时返回空串。
+// OpenArtifactSkill 返回给 agent 的入口 skill 正文（去掉「做新类型」一段）；未就绪时返回空串。
 func (a *App) OpenArtifactSkill() string {
+	return openartifact.TrimSkillForGuidance(a.openArtifactSkillRaw())
+}
+
+// openArtifactSkillRaw 返回未裁剪的入口 skill 原文，类型网格从它解析。
+func (a *App) openArtifactSkillRaw() string {
 	a.oa.mu.Lock()
 	defer a.oa.mu.Unlock()
 	if a.oa.closed {
@@ -379,7 +474,7 @@ func (a *App) OpenArtifactTypes() []openartifact.ArtifactType {
 	if a == nil {
 		return nil
 	}
-	return openartifact.ParseInstalledTypes(a.OpenArtifactSkill())
+	return openartifact.ParseInstalledTypes(a.openArtifactSkillRaw())
 }
 
 func (a *App) startOpenArtifact() {
@@ -472,6 +567,8 @@ func (a *App) runOpenArtifactStart(ctx context.Context, cancel context.CancelFun
 		a.finishOpenArtifactStartErr(gen, bridge, err)
 		return
 	}
+
+	a.applyOpenArtifactTheme(bridge)
 
 	listCtx, listCancel := context.WithTimeout(ctx, openArtifactCallTimeout)
 	tools, err := bridge.ListTools(listCtx)

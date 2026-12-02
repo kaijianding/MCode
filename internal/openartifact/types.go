@@ -59,3 +59,20 @@ func ParseInstalledTypes(skill string) []ArtifactType {
 	}
 	return types
 }
+
+// TrimSkillForGuidance 删去入口 skill 里以 `## A new type` 开头的二级标题段（到下一个 `## ` 或文末）：
+// mcode 不给 agent 讲「做新类型」。类型网格仍应从未裁剪的原文用 ParseInstalledTypes 解析。
+func TrimSkillForGuidance(skill string) string {
+	lines := strings.SplitAfter(skill, "\n")
+	var b strings.Builder
+	skipping := false
+	for _, line := range lines {
+		if strings.HasPrefix(line, "## ") {
+			skipping = strings.HasPrefix(line, "## A new type")
+		}
+		if !skipping {
+			b.WriteString(line)
+		}
+	}
+	return b.String()
+}
