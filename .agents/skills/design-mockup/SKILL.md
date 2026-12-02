@@ -23,5 +23,6 @@ description: 为 mcode 做 UI 设计时使用：产出可交互、高还原的 H
 5. 样式只用真实 token：`<link rel="stylesheet" href="../../web/src/tokens.css">`，颜色、字号、间距、圆角、阴影都取 `--mc-*` 变量；深色在 `<html>` 上加 `class="dark"`。token 源头是 `internal/ui/tokens.go` 与 `internal/ui/theme.go`，不自造数值。
 6. 交互用原生 JS 写在同文件的 `<script>` 里（展开收起、选中、悬停、状态切换）。不引用外链 CDN、远程字体，不发网络请求，预览的 CSP 会拦截；图标用内联 SVG，可从 `internal/ui/icons_assets/` 复制。
 7. 遵守项目 UI 规则：不加标语、辅助说明和次要标签；弹窗与浮层见 AGENTS.md 第 8 条；动效时长参照 `internal/ui/tokens.go`。
-8. 写完或改完调用 mcode 的 `preview_open` 工具打开设计稿（改稿后再次调用 `preview_open` 打开同一文件，预览会刷新）；工具不可用时在回复里用反引号给出文件路径，用户点击即可预览。用户可用标注圈选元素回传修改意见。打开后结束本轮，等用户回复。
-9. 架构图、流程图、状态机用 ```mermaid 代码块，不画 ASCII 框图。
+8. 打开预览前，按 `internal/builtinskills/skills/design-mockup/references/ux-checklist.md` 逐条自查设计稿，不符合的先改；清单与本技能其他规则冲突时以本技能为准。
+9. 写完或改完调用 mcode 的 `preview_open` 工具打开设计稿（改稿后再次调用 `preview_open` 打开同一文件，预览会刷新）；工具不可用时在回复里用反引号给出文件路径，用户点击即可预览。用户可用标注圈选元素回传修改意见。打开后结束本轮，等用户回复。
+10. 架构图、流程图、状态机用 ```mermaid 代码块，不画 ASCII 框图。

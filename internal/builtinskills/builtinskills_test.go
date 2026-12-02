@@ -2,6 +2,7 @@ package builtinskills
 
 import (
 	"bytes"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -92,5 +93,86 @@ func TestBuiltinDesignMockupFrontmatter(t *testing.T) {
 	}
 	if name != "design-mockup" {
 		t.Fatalf("frontmatter name = %q, want %q", name, "design-mockup")
+	}
+}
+
+func TestBuiltinDesignMockupUXChecklist(t *testing.T) {
+	t.Cleanup(func() { projctx.SetBuiltinSkillsDir("") })
+
+	dataDir := t.TempDir()
+	if err := Install(dataDir); err != nil {
+		t.Fatalf("Install: %v", err)
+	}
+
+	target := filepath.Join(Dir(dataDir), "design-mockup", "references", "ux-checklist.md")
+	got, err := os.ReadFile(target)
+	if err != nil {
+		t.Fatalf("read installed ux-checklist.md: %v", err)
+	}
+	want, err := skillsFS.ReadFile("skills/design-mockup/references/ux-checklist.md")
+	if err != nil {
+		t.Fatalf("read embedded ux-checklist.md: %v", err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Fatalf("installed ux-checklist.md mismatch:\ngot:\n%s\nwant:\n%s", got, want)
+	}
+
+	skillData, err := skillsFS.ReadFile("skills/design-mockup/SKILL.md")
+	if err != nil {
+		t.Fatalf("read embedded SKILL.md: %v", err)
+	}
+	if !strings.Contains(string(skillData), "references/ux-checklist.md") {
+		t.Fatalf("embedded SKILL.md does not reference references/ux-checklist.md")
+	}
+}
+
+func TestBuiltinDesignMockupDesignData(t *testing.T) {
+	t.Cleanup(func() { projctx.SetBuiltinSkillsDir("") })
+
+	dataDir := t.TempDir()
+	if err := Install(dataDir); err != nil {
+		t.Fatalf("Install: %v", err)
+	}
+
+	csvFiles := []string{
+		"products.csv",
+		"colors.csv",
+		"styles.csv",
+		"typography.csv",
+		"ui-reasoning.csv",
+	}
+	for _, name := range csvFiles {
+		target := filepath.Join(Dir(dataDir), "design-mockup", "references", "design-data", name)
+		got, err := os.ReadFile(target)
+		if err != nil {
+			t.Fatalf("read installed %s: %v", name, err)
+		}
+		want, err := skillsFS.ReadFile("skills/design-mockup/references/design-data/" + name)
+		if err != nil {
+			t.Fatalf("read embedded %s: %v", name, err)
+		}
+		if !bytes.Equal(got, want) {
+			t.Fatalf("installed %s mismatch", name)
+		}
+	}
+
+	skillData, err := skillsFS.ReadFile("skills/design-mockup/SKILL.md")
+	if err != nil {
+		t.Fatalf("read embedded SKILL.md: %v", err)
+	}
+	if !strings.Contains(string(skillData), "references/design-data/products.csv") {
+		t.Fatalf("embedded SKILL.md does not reference references/design-data/products.csv")
+	}
+
+	if err := fs.WalkDir(skillsFS, "skills", func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if !d.IsDir() && d.Name() == "google-fonts.csv" {
+			t.Fatalf("unexpected google-fonts.csv in embedded skills at %s", path)
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("walk embedded skills: %v", err)
 	}
 }
