@@ -116,6 +116,7 @@ func newFunnelManager(t *testing.T, fake *funnelFake) (*Manager, string) {
 			return []string{"internal/feature.go"}, true
 		},
 	})
+	t.Cleanup(m.Stop)
 	m.SetSettingsFunc(func() Settings {
 		return Settings{
 			Enabled: true, AutoDelegate: true, WorkspaceMode: "worktree",
@@ -196,7 +197,8 @@ func waitFunnel(t *testing.T, m *Manager, leadID, threadID string, cond func(Bee
 
 func waitFunnelIndex(t *testing.T, m *Manager, leadID string, index int, cond func(Bee) bool) Bee {
 	t.Helper()
-	deadline := time.Now().Add(slowOS(6 * time.Second))
+	// 仅作等待上限：全量检查并发时 git 落地可能超过 6 秒，正常情况下约 1 秒即返回。
+	deadline := time.Now().Add(slowOS(30 * time.Second))
 	for time.Now().Before(deadline) {
 		for _, b := range m.State(leadID).Bees {
 			if b.Index == index && cond(b) {
