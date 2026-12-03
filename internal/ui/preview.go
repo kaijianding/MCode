@@ -947,6 +947,15 @@ func renderPreviewPanel(c *ui.Context, s *chatState) {
 						Padding(0).
 						MinWidth(0).
 						Grow(1)
+					in.Bind(&st.addressInput)
+					if snap.addressFocusPending {
+						st.addressInput.SelectAll(c)
+						previewMu.Lock()
+						if current := previewStateForTokenLocked(s, snap.token); current != nil {
+							current.addressFocusPending = false
+						}
+						previewMu.Unlock()
+					}
 					addrFocused = in.Focused()
 					if addr != snap.addr || addrFocused != snap.addressEditing {
 						previewMu.Lock()
@@ -1228,6 +1237,11 @@ func renderPreviewPanel(c *ui.Context, s *chatState) {
 	}
 	if snap.findOpen && panel.Shortcut(0, ui.KeyEscape) {
 		handlePreviewFindKey(s, 0, ui.KeyEscape)
+	}
+	for _, sc := range browserPanelShortcuts {
+		if panel.Shortcut(sc.mods, sc.key) {
+			handleBrowserShortcut(s, sc.mods, sc.key)
+		}
 	}
 }
 

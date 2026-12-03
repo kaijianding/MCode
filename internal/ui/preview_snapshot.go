@@ -74,6 +74,7 @@ type previewSnapshot struct {
 	findIndex                        int
 	findTotal                        int
 	findFocusPending                 bool
+	addressFocusPending              bool
 }
 
 func previewFeedbackThreadIDLocked(st *browserTab, ownerThreadID string) string {
@@ -113,15 +114,16 @@ func previewSnapshotLocked(st *browserTab) previewSnapshot {
 		consoleFilter: st.consoleFilter, consoleSelected: selected, consoleResetSeq: st.consoleResetSeq,
 		annotations: append([]previewAnnotation(nil), st.annotations...), annotSending: st.annotSending, annotFocus: st.annotFocus,
 		annotPageHover: st.annotPageHover, annotCollapsed: st.annotCollapsed,
-		feedbackThreadID: previewFeedbackThreadIDLocked(st, ""),
-		feedbackText:     st.feedbackText,
-		feedbackSending:  st.feedbackSending,
-		designPick:       previewDesignPickClone(st.designPick),
-		findOpen:         st.findOpen,
-		findQuery:        st.findQuery,
-		findIndex:        st.findIndex,
-		findTotal:        st.findTotal,
-		findFocusPending: st.findFocusPending,
+		feedbackThreadID:    previewFeedbackThreadIDLocked(st, ""),
+		feedbackText:        st.feedbackText,
+		feedbackSending:     st.feedbackSending,
+		designPick:          previewDesignPickClone(st.designPick),
+		findOpen:            st.findOpen,
+		findQuery:           st.findQuery,
+		findIndex:           st.findIndex,
+		findTotal:           st.findTotal,
+		findFocusPending:    st.findFocusPending,
+		addressFocusPending: st.addressFocusPending,
 	}
 }
 

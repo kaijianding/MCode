@@ -82,6 +82,8 @@ type browserTab struct {
 	findRevision                uint64
 	findFocusPending            bool
 	findOps                     previewAnnotationOps
+	addressFocusPending         bool
+	addressInput                ui.Handle
 	pollDone                    chan struct{}
 	pollCancel                  context.CancelFunc
 }
@@ -327,27 +329,128 @@ func browserNavigateHistory(s *chatState, tab *browserTab, forward bool) {
 }
 
 func browserReloadOrStop(s *chatState, tab *browserTab) {
+	browserReloadOrStopWith(s, tab, true)
+}
+
+func browserReload(s *chatState, tab *browserTab) {
+	browserReloadOrStopWith(s, tab, false)
+}
+
+func browserReloadOrStopWith(s *chatState, tab *browserTab, allowStop bool) {
+	if tab == nil {
+		return
+	}
 	previewMu.Lock()
+	hasContent := tab.url != "" || tab.html != ""
 	page, ok := tab.page.(browserHistoryPage)
 	loading := tab.loading
 	token := previewPageTokenLocked(tab)
-	tab.webFailed = false
+	if hasContent {
+		tab.webFailed = false
+	}
 	previewMu.Unlock()
+	if !hasContent {
+		return
+	}
 	if ok {
-		if loading {
+		if allowStop && loading {
 			page.Stop()
 		} else {
 			page.Reload()
 		}
 		previewMu.Lock()
 		if current := previewStateForTokenLocked(s, token); current != nil {
-			current.loading = !loading
+			current.loading = !(allowStop && loading)
 		}
 		previewMu.Unlock()
 	} else if !ensureWebView(s, tab) {
 		loadPreviewPage(s, tab)
 	}
 	s.invalidate()
+}
+
+func browserFocusAddressBar(s *chatState, tab *browserTab) {
+	if s == nil || tab == nil {
+		return
+	}
+	previewMu.Lock()
+	tab.addressFocusPending = true
+	previewMu.Unlock()
+	s.invalidate()
+}
+
+func browserStepTab(s *chatState, tab *browserTab, delta int) {
+	if s == nil || tab == nil || tab.owner == nil {
+		return
+	}
+	st := tab.owner
+	previewMu.Lock()
+	n := len(st.tabs)
+	if n <= 1 {
+		previewMu.Unlock()
+		return
+	}
+	idx := 0
+	for i, item := range st.tabs {
+		if item.tabID == st.activeTabID {
+			idx = i
+			break
+		}
+	}
+	targetID := st.tabs[((idx+delta)%n+n)%n].tabID
+	previewMu.Unlock()
+	browserActivateTab(s, st, targetID)
+}
+
+var browserPanelShortcuts = []struct {
+	mods ui.Modifiers
+	key  ui.Key
+}{
+	{ui.Cmd, ui.KeyR},
+	{ui.Cmd, ui.KeyBracketLeft},
+	{ui.Cmd, ui.KeyBracketRight},
+	{ui.Cmd, ui.KeyL},
+	{ui.Cmd, ui.KeyT},
+	{ui.Cmd | ui.Shift, ui.KeyBracketLeft},
+	{ui.Cmd | ui.Shift, ui.KeyBracketRight},
+}
+
+// handleBrowserShortcut 处理浏览器预览面板的键盘快捷键（⌘W 由原生菜单接入 browserCloseFromMenu，不在此重复处理）。
+func handleBrowserShortcut(s *chatState, mods ui.Modifiers, key ui.Key) bool {
+	if s == nil {
+		return false
+	}
+	tab := getPreviewState(s)
+	if tab == nil {
+		return false
+	}
+	switch {
+	case mods == ui.Cmd && key == ui.KeyR:
+		browserReload(s, tab)
+		return true
+	case mods == ui.Cmd && key == ui.KeyBracketLeft:
+		browserNavigateHistory(s, tab, false)
+		return true
+	case mods == ui.Cmd && key == ui.KeyBracketRight:
+		browserNavigateHistory(s, tab, true)
+		return true
+	case mods == ui.Cmd && key == ui.KeyL:
+		browserFocusAddressBar(s, tab)
+		return true
+	case mods == ui.Cmd && key == ui.KeyT:
+		if created := browserNewTab(s); created != nil {
+			browserFocusAddressBar(s, created)
+		}
+		return true
+	case mods == ui.Cmd|ui.Shift && key == ui.KeyBracketLeft:
+		browserStepTab(s, tab, -1)
+		return true
+	case mods == ui.Cmd|ui.Shift && key == ui.KeyBracketRight:
+		browserStepTab(s, tab, 1)
+		return true
+	default:
+		return false
+	}
 }
 
 func renderBrowserHistory(c *ui.Context, s *chatState, tab *browserTab, snap previewSnapshot) {

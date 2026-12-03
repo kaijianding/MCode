@@ -106,6 +106,16 @@ var shortcutDefaultsOnce = sync.OnceValue(func() []appShortcut {
 		{id: "file-tree-clear-selection", title: "收起多选选区", titleKey: "sideScFileTreeClearSel", group: "文件树", groupKey: "sideScGroupFileTree", keys: "Esc"},
 		{id: "file-tree-rename", title: "重命名", titleKey: "sideScFileTreeRename", group: "文件树", groupKey: "sideScGroupFileTree", keys: "F2"},
 		{id: "file-tree-trash", title: "移到废纸篓", titleKey: "sideScFileTreeTrash", group: "文件树", groupKey: "sideScGroupFileTree", keys: "⌘⌫"},
+
+		// 浏览器（仅预览面板聚焦时生效，不全局注册以免抢占输入框与全局键位）
+		{id: "browser-reload", title: "Reload", titleKey: "sideScBrowserReload", group: "Browser", groupKey: "sideScGroupBrowser", keys: "⌘R"},
+		{id: "browser-back", title: "Back", titleKey: "sideScBrowserBack", group: "Browser", groupKey: "sideScGroupBrowser", keys: "⌘["},
+		{id: "browser-forward", title: "Forward", titleKey: "sideScBrowserForward", group: "Browser", groupKey: "sideScGroupBrowser", keys: "⌘]"},
+		{id: "browser-focus-address", title: "Focus Address Bar", titleKey: "sideScBrowserFocusAddress", group: "Browser", groupKey: "sideScGroupBrowser", keys: "⌘L"},
+		{id: "browser-new-tab", title: "New Tab", titleKey: "sideScBrowserNewTab", group: "Browser", groupKey: "sideScGroupBrowser", keys: "⌘T"},
+		{id: "browser-close-tab", title: "Close Tab", titleKey: "sideScBrowserCloseTab", group: "Browser", groupKey: "sideScGroupBrowser", keys: "⌘W"},
+		{id: "browser-switch-tab", title: "Previous/Next Tab", titleKey: "sideScBrowserSwitchTab", group: "Browser", groupKey: "sideScGroupBrowser", keys: "⇧⌘[ / ⇧⌘]"},
+		{id: "browser-find", title: "Find in Page", titleKey: "sideScBrowserFind", group: "Browser", groupKey: "sideScGroupBrowser", keys: previewFindShortcutLabel()},
 	}
 })
 
