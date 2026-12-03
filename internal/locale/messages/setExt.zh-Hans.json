@@ -1,8 +1,11 @@
 {
   "setExtAboutAutoUpdate": "自动检查更新",
+  "setExtAboutCLI": "命令行工具",
+  "setExtAboutCLIInstalled": "已安装到 {path}",
   "setExtAboutCheckUpdate": "检查更新",
   "setExtAboutDataDir": "数据目录",
   "setExtAboutExportDiag": "导出诊断日志",
+  "setExtAboutInstallCLI": "安装 mcode 命令",
   "setExtAboutSecApp": "关于 MCode",
   "setExtAboutSecChangelog": "更新日志",
   "setExtAboutVersion": "版本号",

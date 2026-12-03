@@ -202,6 +202,7 @@ var settingsLegacyItemDefs = []settingsItem{
 	{ID: "row-about-update", Page: "about", SectionKey: "setCoreIdxSecAboutMCode", TitleKey: "setCoreIdxRowAboutUpdate", AliasKeys: []string{"setCoreAliasUpdate", "setCoreAliasNewVersion"}},
 	{ID: "row-about-auto-update", Page: "about", SectionKey: "setCoreIdxSecAboutMCode", TitleKey: "setCoreIdxRowAboutAutoUpdate", AliasKeys: []string{"setCoreAliasUpdate", "setCoreAliasNewVersion"}},
 	{ID: "row-about-diag", Page: "about", SectionKey: "setCoreIdxSecAboutMCode", TitleKey: "setCoreIdxRowAboutDiag", AliasKeys: []string{"setCoreAliasLogs", "setCoreAliasDiagnostics", "setCoreAliasFeedback"}},
+	{ID: "row-about-cli", Page: "about", SectionKey: "setCoreIdxSecAboutMCode", TitleKey: "setExtAboutCLI", Aliases: []string{"mcode", "cli", "PATH"}, AliasKeys: []string{"setExtCLI", "setCoreThemeFontTerminal"}},
 
 	// ---- MCP 旧搜索入口 ----
 	{ID: "block-mcp-catalog", Page: "extensions", Sheet: "mcp-add", SectionKey: "setCoreIdxSecMCPServices", TitleKey: "setCoreIdxRowMCPPreset", AliasKeys: []string{"setCoreIdxRowPreset", "commonAdd", "setCoreAliasAddServer"}, Block: true},
@@ -338,6 +339,9 @@ func matchSettingsItems(query string) []settingsItemHit {
 
 // settingsItemVisible 保留手写索引，并按声明树检查页面及面板行的当前可见性。
 func settingsItemVisible(st *SettingsState, item settingsItem) bool {
+	if item.ID == "row-about-cli" {
+		return aboutCLIExecutable() != ""
+	}
 	check := func(sections []settingsSection, inSheet bool) (bool, bool) {
 		for _, section := range sections {
 			for _, row := range section.Rows {

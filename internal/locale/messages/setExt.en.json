@@ -1,8 +1,11 @@
 {
   "setExtAboutAutoUpdate": "Check for Updates Automatically",
+  "setExtAboutCLI": "Command line tool",
+  "setExtAboutCLIInstalled": "Installed to {path}",
   "setExtAboutCheckUpdate": "Check for Updates",
   "setExtAboutDataDir": "Data Directory",
   "setExtAboutExportDiag": "Export Diagnostic Logs",
+  "setExtAboutInstallCLI": "Install mcode command",
   "setExtAboutSecApp": "About MCode",
   "setExtAboutSecChangelog": "Changelog",
   "setExtAboutVersion": "Version",

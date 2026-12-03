@@ -5,10 +5,12 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/clishim"
 	"mcode/internal/datadir"
 )
 
@@ -473,5 +475,119 @@ func TestUIReview14_AboutButtonsAndChangelogA11y(t *testing.T) {
 	exportInfo, ok := tt.AccessByRole(ui.RoleButton, "导出…")
 	if !ok || !exportInfo.Disabled {
 		t.Fatalf("导出诊断日志进行中按钮应禁用: %+v ok=%v", exportInfo, ok)
+	}
+}
+
+func TestAboutCLIInstall(t *testing.T) {
+	resetAboutPageStateForTest()
+	t.Cleanup(resetAboutPageStateForTest)
+
+	oldExe := aboutCLIExecutable
+	oldInstall := aboutInstallCLI
+	t.Cleanup(func() {
+		aboutCLIExecutable = oldExe
+		aboutInstallCLI = oldInstall
+	})
+
+	const fakeExe = "/Applications/MCode.app/Contents/MacOS/MCode"
+	aboutCLIExecutable = func() string { return fakeExe }
+
+	var (
+		mu      sync.Mutex
+		gotExe  string
+		retPath string
+		retErr  error
+		gate    chan struct{}
+		called  = make(chan struct{}, 4)
+	)
+	aboutInstallCLI = func(exe string) (string, error) {
+		mu.Lock()
+		gotExe = exe
+		g := gate
+		p, e := retPath, retErr
+		mu.Unlock()
+		if g != nil {
+			<-g
+		}
+		called <- struct{}{}
+		return p, e
+	}
+
+	st := NewSettingsState(settingsTestDir(t), nil, newChatState(&fakeUpdateClient{FakeClient: NewFakeClient(), version: "1.0.0"}))
+	tt := ui.NewTester(func(c *ui.Context) { renderPageAbout(c, st) }, 1000, 4000)
+
+	waitFor(t, tt, func() bool {
+		return tt.HasText("命令行工具") && tt.HasText("安装 mcode 命令")
+	})
+
+	clickInstall := func() {
+		btn, ok := tt.AccessByRole(ui.RoleButton, "安装 mcode 命令")
+		if !ok {
+			t.Fatalf("找不到安装 mcode 命令按钮: %v", tt.Texts())
+		}
+		tt.ClickAt(btn.Bounds.X+btn.Bounds.W/2, btn.Bounds.Y+btn.Bounds.H/2)
+	}
+
+	// 1. 进行中禁用按钮，成功后显示安装路径。
+	const installedPath = "/Users/alice/.local/bin/mcode"
+	gateCh := make(chan struct{})
+	mu.Lock()
+	retPath, retErr, gate = installedPath, nil, gateCh
+	mu.Unlock()
+
+	clickInstall()
+	waitFor(t, tt, func() bool {
+		btn, ok := tt.AccessByRole(ui.RoleButton, "安装 mcode 命令")
+		return ok && btn.Disabled
+	})
+	close(gateCh)
+	<-called
+
+	waitFor(t, tt, func() bool {
+		btn, ok := tt.AccessByRole(ui.RoleButton, "安装 mcode 命令")
+		return ok && !btn.Disabled && tt.HasText("已安装到 "+installedPath)
+	})
+	mu.Lock()
+	if gotExe != fakeExe {
+		mu.Unlock()
+		t.Fatalf("传入的 exe = %q, want %q", gotExe, fakeExe)
+	}
+	mu.Unlock()
+
+	// 2. 取消授权时不显示错误文字，且清空上一次状态。
+	mu.Lock()
+	retPath, retErr, gate = "", clishim.ErrCanceled, nil
+	mu.Unlock()
+
+	clickInstall()
+	<-called
+	waitFor(t, tt, func() bool {
+		globalAboutState.mu.Lock()
+		installing := globalAboutState.installingCLI
+		msg := globalAboutState.cliMsg
+		errText := globalAboutState.cliErr
+		globalAboutState.mu.Unlock()
+		return !installing && msg == "" && errText == "" && !tt.HasText("已安装到 "+installedPath)
+	})
+	if tt.HasText(clishim.ErrCanceled.Error()) {
+		t.Fatalf("取消授权不应显示错误文本: %v", tt.Texts())
+	}
+
+	// 3. 其他错误时显示错误文字。
+	mu.Lock()
+	retPath, retErr, gate = "", errors.New("permission denied"), nil
+	mu.Unlock()
+
+	clickInstall()
+	<-called
+	waitFor(t, tt, func() bool {
+		return tt.HasText("permission denied")
+	})
+
+	if aboutFooterRowVisible("row-about-cli", true, true, false) {
+		t.Fatal("hasCLI 为 false 时应隐藏命令行工具行")
+	}
+	if !aboutFooterRowVisible("row-about-cli", false, false, true) {
+		t.Fatal("hasCLI 为 true 时应显示命令行工具行")
 	}
 }

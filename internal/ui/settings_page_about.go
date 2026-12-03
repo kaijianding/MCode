@@ -64,11 +64,12 @@ type appDiagnosticsClient interface {
 type aboutPageState struct {
 	mu sync.Mutex
 
-	// loaded/version/hasUpdate/hasDiag 是数据入口取好的快照，渲染只读这些字段。
+	// loaded/version/hasUpdate/hasDiag/hasCLI 是数据入口取好的快照，渲染只读这些字段。
 	loaded    bool
 	version   string
 	hasUpdate bool
 	hasDiag   bool
+	hasCLI    bool
 
 	checking   bool
 	done       bool
@@ -81,6 +82,11 @@ type aboutPageState struct {
 	exporting bool
 	diagMsg   string
 	diagErr   string
+
+	// 命令行工具安装状态。
+	installingCLI bool
+	cliMsg        string
+	cliErr        string
 
 	dataDirTarget  string
 	dataDirConfirm bool
@@ -97,6 +103,7 @@ func resetAboutPageStateForTest() {
 	globalAboutState.version = ""
 	globalAboutState.hasUpdate = false
 	globalAboutState.hasDiag = false
+	globalAboutState.hasCLI = false
 	globalAboutState.checking = false
 	globalAboutState.done = false
 	globalAboutState.status = AppUpdateStatus{}
@@ -106,6 +113,9 @@ func resetAboutPageStateForTest() {
 	globalAboutState.exporting = false
 	globalAboutState.diagMsg = ""
 	globalAboutState.diagErr = ""
+	globalAboutState.installingCLI = false
+	globalAboutState.cliMsg = ""
+	globalAboutState.cliErr = ""
 	globalAboutState.dataDirTarget = ""
 	globalAboutState.dataDirConfirm = false
 	globalAboutState.dataDirErr = ""
@@ -164,6 +174,7 @@ func loadAboutPageData(st *SettingsState) {
 	globalAboutState.version = version
 	globalAboutState.hasUpdate = updater != nil
 	globalAboutState.hasDiag = diagnostics != nil
+	globalAboutState.hasCLI = aboutCLIExecutable() != ""
 	globalAboutState.mu.Unlock()
 }
 
@@ -285,23 +296,26 @@ func renderAboutChangelog(c *ui.Context, st *SettingsState) {
 	})
 }
 
-// aboutFooterRows 是关于页底部的四行声明：版本号与数据目录常驻，
-// 「检查更新」「导出诊断日志」只在客户端支持对应能力时出现。
+// aboutFooterRows 是关于页底部的六行声明：版本号与数据目录常驻，
+// 其余项只在客户端或运行环境支持对应能力时出现。
 var aboutFooterRows = []setting{
 	{ID: "row-about-version", TitleKey: "setExtAboutVersion", Control: custom(renderAboutVersionValue)},
 	{ID: "row-about-update", TitleKey: "setExtAboutCheckUpdate", Control: custom(renderAboutUpdateControls)},
 	{ID: "row-about-auto-update", TitleKey: "setExtAboutAutoUpdate", Control: toggle(ptr(func(c *config.Config) **bool { return &c.AutoCheckUpdate }, true))},
 	{ID: "row-about-diag", TitleKey: "setExtAboutExportDiag", Control: custom(renderAboutDiagnosticsControls)},
+	{ID: "row-about-cli", TitleKey: "setExtAboutCLI", Aliases: []string{"mcode", "cli", "PATH"}, AliasKeys: []string{"setExtCLI", "setCoreThemeFontTerminal"}, Control: custom(renderAboutCLIControls)},
 	{ID: "row-about-datadir", TitleKey: "setExtAboutDataDir", Control: custom(renderAboutDataDirValue)},
 }
 
 // aboutFooterRowVisible 报告一行在当前能力快照下是否出现。
-func aboutFooterRowVisible(id string, hasUpdate, hasDiag bool) bool {
+func aboutFooterRowVisible(id string, hasUpdate, hasDiag, hasCLI bool) bool {
 	switch id {
 	case "row-about-update", "row-about-auto-update":
 		return hasUpdate
 	case "row-about-diag":
 		return hasDiag
+	case "row-about-cli":
+		return hasCLI
 	}
 	return true
 }
@@ -315,6 +329,8 @@ func aboutRowDivider(id string) string {
 		return "div-about-auto-update"
 	case "row-about-diag":
 		return "div-about-diag"
+	case "row-about-cli":
+		return "div-about-cli"
 	case "row-about-datadir":
 		return "div-about-1"
 	}
@@ -327,10 +343,11 @@ func renderAboutFooter(c *ui.Context, st *SettingsState) {
 	globalAboutState.mu.Lock()
 	hasUpdate := globalAboutState.hasUpdate
 	hasDiag := globalAboutState.hasDiag
+	hasCLI := globalAboutState.hasCLI
 	globalAboutState.mu.Unlock()
 
 	for _, s := range aboutFooterRows {
-		if !aboutFooterRowVisible(s.ID, hasUpdate, hasDiag) {
+		if !aboutFooterRowVisible(s.ID, hasUpdate, hasDiag, hasCLI) {
 			continue
 		}
 		if key := aboutRowDivider(s.ID); key != "" {
@@ -591,4 +608,34 @@ func runDiagnosticsExport(st *SettingsState, client appDiagnosticsClient) {
 	if st != nil {
 		st.invalidate()
 	}
+}
+
+// renderAboutCLIControls 渲染「命令行工具」行的状态文本与安装按钮，只读快照。
+func renderAboutCLIControls(c *ui.Context, st *SettingsState) {
+	globalAboutState.mu.Lock()
+	installing := globalAboutState.installingCLI
+	cliMsg := globalAboutState.cliMsg
+	cliErr := globalAboutState.cliErr
+	globalAboutState.mu.Unlock()
+
+	ui.Row(c.Key("row-about-cli-controls")).
+		AlignItems(ui.Center).
+		Gap(Space3).
+		Children(func() {
+			switch {
+			case cliErr != "":
+				ui.Text(c, cliErr).FontSize(uiFont(TypeFootnote)).TextColor(ThemeDanger(c))
+			case cliMsg != "":
+				ui.Text(c, cliMsg).FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c)).SingleLine().Shrink(1).MinWidth(0).Tooltip(cliMsg)
+			}
+
+			Button(c, ButtonOpts{
+				Key:      "btn-about-install-cli",
+				Text:     locale.T("setExtAboutInstallCLI"),
+				Variant:  ButtonSecondary,
+				Disabled: installing,
+				Loading:  installing,
+				OnClick:  func() { startAboutCLIInstall(st) },
+			})
+		})
 }
