@@ -28,6 +28,16 @@ const planFormatGuide = `计划先写给用户读，再写给执行者读。用 
 ## 怎么验证：用户能亲手做的步骤，写成 - [ ] 清单。
 ## 执行细节：放在最后。文件与行号、代码改动、测试、命令、子任务分工都写在这一节，界面默认折叠这一节。`
 
+const planFormatGuideEn = `Write the plan for the user first, then for the implementer. Use markdown in the order below, omitting empty sections:
+# Title: one sentence describing the user-visible outcome
+Under the title, summarize what will change in one sentence.
+## What you will see: for each item write "Now -> After", using UI labels without file paths, function names, or commands.
+## Trade-offs: for decisions with trade-offs, ask the user first with the question tool, 2 to 4 options per question, putting the recommended option first and marking it (recommended); write the plan after the user answers, and record only what the user chose in this section. Only when no question tool is available, list numbered options in this section, putting the recommended option first and marking it (recommended). Do not ask anything that can be determined from the requirements or code.
+## Out of scope: list what will explicitly not be done.
+## How to verify: steps the user can try by hand, written as a - [ ] checklist.
+## Implementation details
+Put this section last, with the exact heading "## Implementation details" on its own line (the UI collapses this section by default). Include file paths and line numbers, code changes, tests, commands, and subtask breakdown here.`
+
 // finishTurnEarly 收尾轮末早退分支：仅当该线程没有其他轮次在跑时恢复空闲，
 // 并按正常路径的条件启动下一条排队消息，避免 IsRunning 永久卡在 true、跟进队列永不出队。
 func (b *MemoryBackend) finishTurnEarly(td *memoryThread, threadID, turnID string, turnIndex int, isNormal, isInterrupted bool) {
@@ -343,14 +353,23 @@ func (b *MemoryBackend) runHarness(runCtx context.Context, threadID string, turn
 	if !compactOnly && continuationText != "" {
 		harnessPrompt = continuationText + "\n\n" + harnessPrompt
 	}
+	sessionCfg := b.generalSettings().Session
+	en := sessionCfg.RepliesInEnglish()
 	if !compactOnly && interactionMode == "plan" {
 		planPrefix := "当前为 Plan 模式：仅分析并制定计划，不修改文件、不执行写操作、不派发会改文件的子任务。"
+		exitPlanNote := "计划写完后调用 mcode MCP 的 exit_plan_mode 工具并把完整计划放在 plan 参数里提交审批，获批后直接开始实施。"
+		guide := planFormatGuide
+		if en {
+			planPrefix = "Plan mode is active: analyze and write a plan only; do not modify files, run write operations, or dispatch subtasks that modify files."
+			exitPlanNote = " After writing the plan, call the mcode MCP server's exit_plan_mode tool with the full plan in the plan parameter for approval, and start implementing directly once approved."
+			guide = planFormatGuideEn
+		}
 		if usesHostPlanExit(turnProvider) {
 			if reporter, ok := h.(harness.HostToolsReporter); ok && reporter.HostToolsAvailable() {
-				planPrefix += "计划写完后调用 mcode MCP 的 exit_plan_mode 工具并把完整计划放在 plan 参数里提交审批，获批后直接开始实施。"
+				planPrefix += exitPlanNote
 			}
 		}
-		planPrefix += "\n" + planFormatGuide
+		planPrefix += "\n" + guide
 		harnessPrompt = planPrefix + "\n\n" + harnessPrompt
 	}
 	if dataDir == "" && b.attachments != nil {
@@ -364,7 +383,15 @@ func (b *MemoryBackend) runHarness(runCtx context.Context, threadID string, turn
 	if !compactOnly && len(imagePaths) > 0 {
 		seenDirs := make(map[string]bool)
 		var filePrompt strings.Builder
-		filePrompt.WriteString("\n\n用户附带了以下本地文件附件，可使用文件读取工具查看：")
+		attachHeader := "\n\n用户附带了以下本地文件附件，可使用文件读取工具查看："
+		attachSep := "："
+		folderSuffix := "（文件夹）"
+		if en {
+			attachHeader = "\n\nThe user attached these local files; read them with your file tools:"
+			attachSep = ": "
+			folderSuffix = " (folder)"
+		}
+		filePrompt.WriteString(attachHeader)
 		for i, filePath := range imagePaths {
 			// 非本会话 media 目录下的路径即为路径附件，需要把文件所在目录或文件夹本身放行给 provider。
 			isPathAttachment := sessionMediaDir == "" || !isPathWithinDir(sessionMediaDir, filePath)
@@ -391,11 +418,11 @@ func (b *MemoryBackend) runHarness(runCtx context.Context, threadID string, turn
 			}
 			if name != "" {
 				filePrompt.WriteString(name)
-				filePrompt.WriteString("：")
+				filePrompt.WriteString(attachSep)
 			}
 			filePrompt.WriteString(filePath)
 			if isDir {
-				filePrompt.WriteString("（文件夹）")
+				filePrompt.WriteString(folderSuffix)
 			}
 		}
 		harnessPrompt += filePrompt.String()
@@ -443,9 +470,8 @@ func (b *MemoryBackend) runHarness(runCtx context.Context, threadID string, turn
 	if !compactOnly && !attachTurn && decorator != nil {
 		harnessPrompt = decorator(threadID, harnessPrompt)
 	}
-	sessionCfg := b.generalSettings().Session
 	if !compactOnly && sessionCfg.ConciseReplies() {
-		harnessPrompt = ConciseRepliesPrompt + "\n\n" + harnessPrompt
+		harnessPrompt = conciseRepliesPrompt(en) + "\n\n" + harnessPrompt
 	}
 	if !compactOnly && !attachTurn {
 		if langPrompt := ReplyLanguagePrompt(sessionCfg.ReplyLanguageValue()); langPrompt != "" {

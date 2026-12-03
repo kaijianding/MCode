@@ -533,7 +533,7 @@ func Open(opts Options) (*App, error) {
 				return "", errors.New(locale.T("appFeatureDisabled"))
 			}
 			provider, model, effort := textgenModelSelection(cfg)
-			prompt := textgen.CommitMessagePrompt("", diff, cfg.SourceControl.CommitInstructions)
+			prompt := textgen.CommitMessagePrompt("", diff, cfg.SourceControl.CommitInstructions, cfg.Session.RepliesInEnglish())
 			ctx = withTextgenGlobalSelection(ctx, cfg)
 			out, err := generateText(ctx, cfg, secrets, provider, model, effort, prompt)
 			if err != nil {

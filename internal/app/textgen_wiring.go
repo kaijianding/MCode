@@ -198,7 +198,7 @@ func generateAutoTitle(ctx context.Context, dataDir string, in autoTitleInput) (
 	// 模型未配置或调用失败时由调用方静默回退到原标题。
 	provider, model, effort := textgenModelSelection(cfg)
 
-	prompt := textgen.TitlePromptWithAttachments(in.firstUserMsg, in.firstReply, in.attachments)
+	prompt := textgen.TitlePromptWithAttachments(in.firstUserMsg, in.firstReply, in.attachments, cfg.Session.RepliesInEnglish())
 	genCtx, cancel := context.WithTimeout(ctx, 65*time.Second)
 	defer cancel()
 

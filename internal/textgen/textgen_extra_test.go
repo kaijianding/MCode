@@ -10,18 +10,18 @@ import (
 )
 
 func TestTitlePromptWithAttachments(t *testing.T) {
-	p := TitlePromptWithAttachments("", "", []string{"/tmp/x/a.png", "dir/b.go"})
+	p := TitlePromptWithAttachments("", "", []string{"/tmp/x/a.png", "dir/b.go"}, false)
 	if !strings.Contains(p, "Task with attachments: a.png, b.go") {
 		t.Errorf("missing attachment text: %s", p)
 	}
 	if strings.Contains(p, "/tmp/x") {
 		t.Errorf("should only use base names: %s", p)
 	}
-	p = TitlePromptWithAttachments("修复登录", "", []string{"a.png"})
+	p = TitlePromptWithAttachments("修复登录", "", []string{"a.png"}, false)
 	if strings.Contains(p, "Task with attachments") || !strings.Contains(p, "修复登录") {
 		t.Errorf("user text should win: %s", p)
 	}
-	if TitlePrompt("hi", "ok") != TitlePromptWithAttachments("hi", "ok", nil) {
+	if TitlePrompt("hi", "ok", false) != TitlePromptWithAttachments("hi", "ok", nil, false) {
 		t.Error("TitlePrompt should equal nil-attachment variant")
 	}
 }
@@ -75,10 +75,10 @@ func TestBranchNameFallbackAndPrefix(t *testing.T) {
 }
 
 func TestCommitMessageTruncatesAndFails(t *testing.T) {
-	if _, err := CommitMessage(context.Background(), "bogus", "", "stat", strings.Repeat("x", 20000), ""); err == nil {
+	if _, err := CommitMessage(context.Background(), "bogus", "", "stat", strings.Repeat("x", 20000), "", false); err == nil {
 		t.Error("expected error for unsupported provider")
 	}
-	msg, err := CommitMessage(context.Background(), "memory", "", "stat", "patch", "")
+	msg, err := CommitMessage(context.Background(), "memory", "", "stat", "patch", "", false)
 	if err != nil || msg == "" {
 		t.Errorf("msg=%q err=%v", msg, err)
 	}

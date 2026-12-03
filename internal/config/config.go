@@ -13,6 +13,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/google/uuid"
+
+	"mcode/internal/locale"
 )
 
 // Version 是当前支持的 config.json 结构版本。
@@ -878,6 +880,18 @@ func (s SessionConfig) ReplyLanguageValue() string {
 		return *s.ReplyLanguage
 	default:
 		return ReplyLanguageUI
+	}
+}
+
+// RepliesInEnglish 返回发给模型的内置提示词是否应使用英文版本。
+func (s SessionConfig) RepliesInEnglish() bool {
+	switch s.ReplyLanguageValue() {
+	case ReplyLanguageEn:
+		return true
+	case ReplyLanguageZhCN:
+		return false
+	default:
+		return !strings.HasPrefix(locale.Current(), "zh")
 	}
 }
 

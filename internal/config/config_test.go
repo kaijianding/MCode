@@ -15,6 +15,7 @@ import (
 	"github.com/egoist/mygo"
 
 	"mcode/internal/harness"
+	"mcode/internal/locale"
 )
 
 func TestSessionAttachmentLimit(t *testing.T) {
@@ -1953,6 +1954,45 @@ func TestReplyLanguageValue(t *testing.T) {
 		if got := (SessionConfig{ReplyLanguage: &v}).ReplyLanguageValue(); got != valid {
 			t.Fatalf("valid ReplyLanguage(%q) = %q, want %q", valid, got, valid)
 		}
+	}
+}
+
+func TestRepliesInEnglish(t *testing.T) {
+	prev := locale.Current()
+	t.Cleanup(func() {
+		locale.SetLocaleFunc(func() string { return prev })
+	})
+
+	cases := []struct {
+		uiLocale string
+		lang     string
+		want     bool
+	}{
+		{"zh-Hans", ReplyLanguageUI, false},
+		{"zh-Hans", ReplyLanguageZhCN, false},
+		{"zh-Hans", ReplyLanguageEn, true},
+		{"zh-Hans", ReplyLanguageOff, false},
+		{"en", ReplyLanguageUI, true},
+		{"en", ReplyLanguageZhCN, false},
+		{"en", ReplyLanguageEn, true},
+		{"en", ReplyLanguageOff, true},
+	}
+
+	for _, tc := range cases {
+		locale.SetLocaleFunc(func() string { return tc.uiLocale })
+		v := tc.lang
+		if got := (SessionConfig{ReplyLanguage: &v}).RepliesInEnglish(); got != tc.want {
+			t.Fatalf("RepliesInEnglish(lang=%q, ui=%q) = %v, want %v", tc.lang, tc.uiLocale, got, tc.want)
+		}
+	}
+
+	locale.SetLocaleFunc(func() string { return "zh-Hans" })
+	if got := (SessionConfig{}).RepliesInEnglish(); got {
+		t.Fatal("nil ReplyLanguage under zh-Hans = true, want false")
+	}
+	locale.SetLocaleFunc(func() string { return "en" })
+	if got := (SessionConfig{}).RepliesInEnglish(); !got {
+		t.Fatal("nil ReplyLanguage under en = false, want true")
 	}
 }
 

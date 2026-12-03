@@ -392,18 +392,18 @@ func BranchName(ctx context.Context, provider, model, taskText string, binaryPat
 }
 
 // CommitMessage 根据 diff 生成提交信息；patch 截断到 12000 字节（按 UTF-8 字符边界）。
-func CommitMessage(ctx context.Context, provider, model, diffStat, diffPatch, instructions string, binaryPath ...string) (string, error) {
+func CommitMessage(ctx context.Context, provider, model, diffStat, diffPatch, instructions string, en bool, binaryPath ...string) (string, error) {
 	opts := Options{Provider: provider, Model: model}
 	if len(binaryPath) > 0 {
 		opts.BinaryPath = binaryPath[0]
 	}
-	return CommitMessageWithOptions(ctx, opts, diffStat, diffPatch, instructions)
+	return CommitMessageWithOptions(ctx, opts, diffStat, diffPatch, instructions, en)
 }
 
 // CommitMessageWithOptions 与 CommitMessage 相同，但可以透传额外环境变量、扩展等参数。
-func CommitMessageWithOptions(ctx context.Context, opts Options, diffStat, diffPatch, instructions string) (string, error) {
+func CommitMessageWithOptions(ctx context.Context, opts Options, diffStat, diffPatch, instructions string, en bool) (string, error) {
 	diffPatch = truncateUTF8(diffPatch, 12000)
-	out, err := GenerateWithOptions(ctx, opts, CommitMessagePrompt(diffStat, diffPatch, instructions))
+	out, err := GenerateWithOptions(ctx, opts, CommitMessagePrompt(diffStat, diffPatch, instructions, en))
 	if err != nil {
 		return "", err
 	}

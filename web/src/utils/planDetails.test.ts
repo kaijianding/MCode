@@ -66,3 +66,34 @@ assert.deepEqual(
     details: '细节第一行\n细节第二行'
   }
 );
+
+// 6. 英文标题正常拆分，围栏内不拆分，大小写不匹配不拆分
+assert.deepEqual(
+  splitPlanDetails('\n## Overview\n\nStep 1\n\n  ## Implementation details  \n\nDetail A\nDetail B\n\n'),
+  {
+    summary: '## Overview\n\nStep 1',
+    details: 'Detail A\nDetail B'
+  }
+);
+
+const englishInFence = [
+  '## Overview',
+  '```markdown',
+  '## Implementation details',
+  'In fence',
+  '```',
+  '~~~md',
+  '## Implementation details',
+  '~~~',
+  'Continue'
+].join('\n');
+assert.deepEqual(splitPlanDetails(englishInFence), {
+  summary: englishInFence,
+  details: ''
+});
+
+const englishWrongCase = '## Overview\n\n## implementation details\n\nDetail A\n';
+assert.deepEqual(splitPlanDetails(englishWrongCase), {
+  summary: englishWrongCase,
+  details: ''
+});

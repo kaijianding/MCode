@@ -265,7 +265,7 @@ func TestPromptsTruncateOnRuneBoundary(t *testing.T) {
 	mixed := "x" + strings.Repeat("中a", 5000)
 	stat := "y" + strings.Repeat("中文", 2000)
 
-	prompt := CommitMessagePrompt(stat, mixed, "")
+	prompt := CommitMessagePrompt(stat, mixed, "", false)
 	if !utf8.ValidString(prompt) {
 		t.Fatalf("CommitMessagePrompt 产生了非法 UTF-8")
 	}
@@ -273,7 +273,7 @@ func TestPromptsTruncateOnRuneBoundary(t *testing.T) {
 		t.Errorf("CommitMessagePrompt 过长: %d", len(prompt))
 	}
 
-	title := TitlePromptWithAttachments(mixed, mixed, nil)
+	title := TitlePromptWithAttachments(mixed, mixed, nil, false)
 	if !utf8.ValidString(title) {
 		t.Fatalf("TitlePromptWithAttachments 产生了非法 UTF-8")
 	}

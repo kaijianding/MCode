@@ -63,6 +63,50 @@ func TestSplitPlanDetails(t *testing.T) {
 	}
 }
 
+func TestSplitPlanDetailsEnglishHeading(t *testing.T) {
+	cases := []struct {
+		name        string
+		plan        string
+		wantSummary string
+		wantDetails string
+	}{
+		{
+			name:        "英文标题能拆分",
+			plan:        "# Overview\n\nSummary text.\n\n  ## Implementation details  \n\n1. Step one\n2. Step two\n",
+			wantSummary: "# Overview\n\nSummary text.",
+			wantDetails: "1. Step one\n2. Step two",
+		},
+		{
+			name:        "英文标题在代码围栏内不拆分",
+			plan:        "# Overview\n\n```markdown\n## Implementation details\nExample\n```\n\n~~~md\n## Implementation details\n~~~\n\nTail",
+			wantSummary: "# Overview\n\n```markdown\n## Implementation details\nExample\n```\n\n~~~md\n## Implementation details\n~~~\n\nTail",
+			wantDetails: "",
+		},
+		{
+			name:        "英文标题大小写不匹配时不拆分",
+			plan:        "# Overview\n\n## implementation details\n\n1. Step one\n",
+			wantSummary: "# Overview\n\n## implementation details\n\n1. Step one\n",
+			wantDetails: "",
+		},
+		{
+			name:        "中文标题照旧能拆分",
+			plan:        "# 整体思路\n\n摘要说明。\n\n## 执行细节\n\n1. 第一步\n",
+			wantSummary: "# 整体思路\n\n摘要说明。",
+			wantDetails: "1. 第一步",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			gotSummary, gotDetails := splitPlanDetails(tc.plan)
+			if gotSummary != tc.wantSummary || gotDetails != tc.wantDetails {
+				t.Fatalf("splitPlanDetails() = (%q, %q), want (%q, %q)",
+					gotSummary, gotDetails, tc.wantSummary, tc.wantDetails)
+			}
+		})
+	}
+}
+
 func TestPlanMarkdownExecutionDetailsFold(t *testing.T) {
 	plan := "# 整体思路\n\n这是计划摘要文字。\n\n## 执行细节\n\n这里是默认收起的执行细节正文。"
 

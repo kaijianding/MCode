@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -30,7 +31,7 @@ func TestCheapestModel(t *testing.T) {
 }
 
 func TestTitlePrompt(t *testing.T) {
-	prompt := TitlePrompt("请帮我重构 internal/config 包", "好的，我已经分析了 config 包结构")
+	prompt := TitlePrompt("请帮我重构 internal/config 包", "好的，我已经分析了 config 包结构", false)
 	if !strings.Contains(prompt, "重构 internal/config 包") {
 		t.Errorf("prompt missing user message: %s", prompt)
 	}
@@ -43,14 +44,14 @@ func TestTitlePrompt(t *testing.T) {
 
 	// 验证超长文本截断
 	longUser := strings.Repeat("用户输入", 1000)
-	longPrompt := TitlePrompt(longUser, "")
+	longPrompt := TitlePrompt(longUser, "", false)
 	if len(longPrompt) > 5000 {
 		t.Errorf("long prompt not truncated properly: len=%d", len(longPrompt))
 	}
 }
 
 func TestCommitMessagePrompt(t *testing.T) {
-	prompt := CommitMessagePrompt("1 file changed, 10 insertions(+)", "diff --git a/foo.go b/foo.go", "遵守 Conventional Commits")
+	prompt := CommitMessagePrompt("1 file changed, 10 insertions(+)", "diff --git a/foo.go b/foo.go", "遵守 Conventional Commits", false)
 	if !strings.Contains(prompt, "1 file changed") {
 		t.Errorf("prompt missing diffStat: %s", prompt)
 	}
@@ -272,15 +273,79 @@ func TestGeneratePiUsesStdinAndFlags(t *testing.T) {
 }
 
 func TestPRDescriptionPrompt(t *testing.T) {
-	prompt := PRDescriptionPrompt("feat: 新功能", "1 file changed", "diff --git a/a b/a", "自定义规范")
+	prompt := PRDescriptionPrompt("feat: 新功能", "1 file changed", "diff --git a/a b/a", "自定义规范", false)
 	for _, want := range []string{"feat: 新功能", "1 file changed", "diff --git", "自定义规范", "72", "Markdown", "语言跟随提交信息"} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("缺少 %q", want)
 		}
 	}
 	long := strings.Repeat("界", 5000)
-	prompt = PRDescriptionPrompt(long, long, long, "")
+	prompt = PRDescriptionPrompt(long, long, long, "", false)
 	if !utf8.ValidString(prompt) || len(prompt) > 28000 {
 		t.Fatalf("截断错误，长度 %d", len(prompt))
+	}
+}
+
+func containsHan(s string) bool {
+	for _, r := range s {
+		if unicode.Is(unicode.Han, r) {
+			return true
+		}
+	}
+	return false
+}
+
+func TestPromptsEnglish(t *testing.T) {
+	titleEn := TitlePrompt("Refactor config package", "Done refactoring", true)
+	if !strings.Contains(titleEn, "8 English words") || !strings.Contains(titleEn, "Title:") {
+		t.Errorf("TitlePrompt(en) missing expected English rules: %s", titleEn)
+	}
+	if containsHan(titleEn) {
+		t.Errorf("TitlePrompt(en) contains Han characters: %s", titleEn)
+	}
+	titleZh := TitlePrompt("Refactor config package", "Done refactoring", false)
+	if !strings.Contains(titleZh, "请为下面的编程对话生成一个简明扼要的中文标题") || !strings.Contains(titleZh, "用户请求：") {
+		t.Errorf("TitlePrompt(zh) changed unexpectedly: %s", titleZh)
+	}
+
+	titleAttachEn := TitlePromptWithAttachments("Add tests", "Added unit tests", []string{"/tmp/a.go"}, true)
+	if !strings.Contains(titleAttachEn, "8 English words") || containsHan(titleAttachEn) {
+		t.Errorf("TitlePromptWithAttachments(en) unexpected: %s", titleAttachEn)
+	}
+	titleAttachZh := TitlePromptWithAttachments("Add tests", "Added unit tests", []string{"/tmp/a.go"}, false)
+	if !strings.Contains(titleAttachZh, "助手答复：") {
+		t.Errorf("TitlePromptWithAttachments(zh) changed unexpectedly: %s", titleAttachZh)
+	}
+
+	commitEn := CommitMessagePrompt("1 file changed", "diff --git a/a b/a", "Use conventional commits", true)
+	if !strings.Contains(commitEn, "User instructions:") || !strings.Contains(commitEn, "Changed files summary:") || !strings.Contains(commitEn, "Diff details:") {
+		t.Errorf("CommitMessagePrompt(en) missing English sections: %s", commitEn)
+	}
+	if containsHan(commitEn) {
+		t.Errorf("CommitMessagePrompt(en) contains Han characters: %s", commitEn)
+	}
+	commitZh := CommitMessagePrompt("1 file changed", "diff --git a/a b/a", "Use conventional commits", false)
+	for _, want := range []string{"请根据以下代码改动撰写符合规范的 Git 提交信息", "用户补充规范：", "改动文件概览：", "Diff 详情："} {
+		if !strings.Contains(commitZh, want) {
+			t.Errorf("CommitMessagePrompt(zh) missing %q: %s", want, commitZh)
+		}
+	}
+
+	prEn := PRDescriptionPrompt("feat: add support", "1 file changed", "diff --git a/a b/a", "Keep concise", true)
+	if !strings.Contains(prEn, "Commit history:") || !strings.Contains(prEn, "Changed files summary:") || !strings.Contains(prEn, "Diff details:") {
+		t.Errorf("PRDescriptionPrompt(en) missing English sections: %s", prEn)
+	}
+	if containsHan(prEn) {
+		t.Errorf("PRDescriptionPrompt(en) contains Han characters: %s", prEn)
+	}
+	prZh := PRDescriptionPrompt("feat: add support", "1 file changed", "diff --git a/a b/a", "Keep concise", false)
+	for _, want := range []string{"请根据提交记录和代码改动撰写 PR 描述", "提交记录：", "改动文件概览：", "Diff 详情："} {
+		if !strings.Contains(prZh, want) {
+			t.Errorf("PRDescriptionPrompt(zh) missing %q: %s", want, prZh)
+		}
+	}
+
+	if got := CleanTitle("TITLE: Fix login bug"); got != "Fix login bug" {
+		t.Errorf("CleanTitle(TITLE:) = %q, want %q", got, "Fix login bug")
 	}
 }

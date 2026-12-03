@@ -215,7 +215,7 @@ func (c *Client) GenerateCommitMessage(ctx context.Context, threadID string) (st
 	// 与会话标题自动生成共用同一套模型选择。
 	provider, model, effort := textgenModelSelection(cfg)
 
-	prompt := textgen.CommitMessagePrompt(diffStat, diffPatch, cfg.SourceControl.CommitInstructions)
+	prompt := textgen.CommitMessagePrompt(diffStat, diffPatch, cfg.SourceControl.CommitInstructions, cfg.Session.RepliesInEnglish())
 	ctx = withThreadTextgenNotice(ctx, c.backend, threadID)
 	ctx = withTextgenGlobalSelection(ctx, cfg)
 	out, err := generateText(ctx, cfg, c.textgenSecrets(), provider, model, effort, prompt)
@@ -251,7 +251,7 @@ func (c *Client) GeneratePRDescription(ctx context.Context, threadID string) (st
 		return "", err
 	}
 	provider, model, effort := textgenModelSelection(cfg)
-	prompt := textgen.PRDescriptionPrompt(commits, stat, patch, cfg.SourceControl.CommitInstructions)
+	prompt := textgen.PRDescriptionPrompt(commits, stat, patch, cfg.SourceControl.CommitInstructions, cfg.Session.RepliesInEnglish())
 	ctx = withThreadTextgenNotice(ctx, c.backend, threadID)
 	ctx = withTextgenGlobalSelection(ctx, cfg)
 	out, err := generateText(ctx, cfg, c.textgenSecrets(), provider, model, effort, prompt)

@@ -19,6 +19,20 @@ const ConciseRepliesPrompt = `[简洁回复与专注执行引导]
 对于前端 UI 工作，遵循既有的组件、排版与配色，保持实用结构与真实内容，兼顾无障碍与加载、空状态和错误展示。
 复用证据，查阅相关内容并批量查找，避免重复扫描与回显大段日志。执行必要的校验，简练绝不代表偷工减料。一次性汇报变更、受影响的文件与关键限制。用户要求与项目规范优先。`
 
+const conciseRepliesPromptEn = `[Concise replies and focused execution]
+Give the shortest complete answer, focused on results. Use plain, natural language; skip pleasantries, empty openers, repeated summaries, and filler closings. Keep key details, facts, uncertainties, blockers, and necessary verification conclusions.
+Make focused changes and reuse existing patterns. Comment only non-obvious reasons, constraints, or pitfalls; do not add narrative chatter or speculative TODOs. Preserve existing documentation and avoid unrelated cleanup, refactoring, and abstractions.
+For frontend UI work, follow existing components, typography, and colors, keep practical structure and real content, and cover accessibility as well as loading, empty, and error states.
+Reuse evidence, inspect relevant code and batch searches, and avoid repeated scans or echoing large logs. Run necessary checks; brevity never means cutting corners. Report changes, affected files, and key limits once. User requests and project rules take precedence.`
+
+// conciseRepliesPrompt 根据语言开关返回简洁回复引导提示词。
+func conciseRepliesPrompt(en bool) string {
+	if en {
+		return conciseRepliesPromptEn
+	}
+	return ConciseRepliesPrompt
+}
+
 // ReplyLanguageReminder 放在每轮消息末尾，离模型最近，防止长会话漂移成英文。
 const ReplyLanguageReminder = "[回复语言] 写给用户的全部文字都用简体中文，包括调用工具前的说明句和最终汇报；代码、命令、标识符、路径和日志保持原文。"
 

@@ -23,24 +23,35 @@ func truncateUTF8(s string, maxBytes int) string {
 }
 
 // TitlePrompt 构造会话标题生成的提示词。
-// 要求标题不超过 30 个字，不加标点和引号。
-func TitlePrompt(firstUserMsg, firstReply string) string {
-	return TitlePromptWithAttachments(firstUserMsg, firstReply, nil)
+// 要求中文标题不超过 30 个字（英文不超过 8 个词），不加标点和引号。
+func TitlePrompt(firstUserMsg, firstReply string, en bool) string {
+	return TitlePromptWithAttachments(firstUserMsg, firstReply, nil, en)
 }
 
 // TitlePromptWithAttachments 在 TitlePrompt 基础上感知附件：
 // 用户文本为空但有附件时，以 "Task with attachments: a.png, b.go" 作为请求文本（仅取文件 base name）。
-func TitlePromptWithAttachments(firstUserMsg, firstReply string, attachments []string) string {
+func TitlePromptWithAttachments(firstUserMsg, firstReply string, attachments []string, en bool) string {
 	var sb strings.Builder
-	sb.WriteString("请为下面的编程对话生成一个简明扼要的中文标题，便于用户日后快速识别与回顾。\n")
-	sb.WriteString("规则：\n")
-	sb.WriteString("- 严格控制在 30 个汉字以内\n")
-	sb.WriteString("- 严禁包含任何标点符号（如逗号、句号、冒号、感叹号、问号等）\n")
-	sb.WriteString("- 严禁包含任何引号、书名号或特殊符号（如 \" ' ` 《 》 【 】 等）\n")
-	sb.WriteString("- 概括核心任务与操作对象，禁止照抄整句话，禁止输出“标题：”等前缀\n")
-	sb.WriteString("- 严禁输出解释、说明或问句，直接输出标题本身\n\n")
+	if en {
+		sb.WriteString("Generate a concise English title for the programming conversation below so the user can recognize and revisit it quickly.\n")
+		sb.WriteString("Rules:\n")
+		sb.WriteString("- Keep it to at most 8 English words\n")
+		sb.WriteString("- Do not include any punctuation (such as commas, periods, colons, exclamation marks, or question marks)\n")
+		sb.WriteString("- Do not include any quotes, brackets, or special symbols (such as \" ' ` < > [ ])\n")
+		sb.WriteString("- Summarize the core task and target; do not copy a full sentence verbatim, and do not output prefixes like Title:\n")
+		sb.WriteString("- Output only the title itself, with no explanation, commentary, or questions\n\n")
+		sb.WriteString("User request:\n")
+	} else {
+		sb.WriteString("请为下面的编程对话生成一个简明扼要的中文标题，便于用户日后快速识别与回顾。\n")
+		sb.WriteString("规则：\n")
+		sb.WriteString("- 严格控制在 30 个汉字以内\n")
+		sb.WriteString("- 严禁包含任何标点符号（如逗号、句号、冒号、感叹号、问号等）\n")
+		sb.WriteString("- 严禁包含任何引号、书名号或特殊符号（如 \" ' ` 《 》 【 】 等）\n")
+		sb.WriteString("- 概括核心任务与操作对象，禁止照抄整句话，禁止输出“标题：”等前缀\n")
+		sb.WriteString("- 严禁输出解释、说明或问句，直接输出标题本身\n\n")
+		sb.WriteString("用户请求：\n")
+	}
 
-	sb.WriteString("用户请求：\n")
 	userMsg := strings.TrimSpace(firstUserMsg)
 	if userMsg == "" {
 		var names []string
@@ -60,7 +71,11 @@ func TitlePromptWithAttachments(firstUserMsg, firstReply string, attachments []s
 
 	reply := strings.TrimSpace(firstReply)
 	if reply != "" {
-		sb.WriteString("\n\n助手答复：\n")
+		if en {
+			sb.WriteString("\n\nAssistant reply:\n")
+		} else {
+			sb.WriteString("\n\n助手答复：\n")
+		}
 		if len(reply) > 2000 {
 			reply = truncateUTF8(reply, 2000)
 		}
@@ -72,30 +87,51 @@ func TitlePromptWithAttachments(firstUserMsg, firstReply string, attachments []s
 
 // CommitMessagePrompt 构造 Git 提交信息的提示词。
 // 要求第一行不超过 72 个字符，patch 截断到 12k 字节（回退到完整 UTF-8 字符边界）。
-func CommitMessagePrompt(diffStat, diffPatch, instructions string) string {
+func CommitMessagePrompt(diffStat, diffPatch, instructions string, en bool) string {
 	var sb strings.Builder
-	sb.WriteString("请根据以下代码改动撰写符合规范的 Git 提交信息（Commit Message）。\n")
-	sb.WriteString("规则：\n")
-	sb.WriteString("- 第一行必须是简明扼要的主题行，使用祈使语气，不超过 72 个字符，末尾不加句号\n")
-	sb.WriteString("- 若改动包含多项重要细节，可空一行后附带要点列表（使用 '-' 引导短句）\n")
-	sb.WriteString("- 只输出提交信息正文，严禁使用代码块围栏（```）包裹，严禁包含多余解释\n")
-	sb.WriteString("- 直接给出提交信息本身，不要输出思考过程、写作计划、自检或「最终输出如下」之类的引导语\n")
+	if en {
+		sb.WriteString("Write a compliant Git commit message based on the code changes below.\n")
+		sb.WriteString("Rules:\n")
+		sb.WriteString("- The first line must be a concise subject line in the imperative mood, at most 72 characters, with no trailing period\n")
+		sb.WriteString("- If the change includes multiple important details, leave a blank line and add a bulleted list (using '-' for short phrases)\n")
+		sb.WriteString("- Output only the commit message body; do not wrap it in code fences (```) or include extra explanation\n")
+		sb.WriteString("- Output the commit message directly without thought process, writing plan, self-check, or lead-in phrases like \"Final output:\"\n")
+	} else {
+		sb.WriteString("请根据以下代码改动撰写符合规范的 Git 提交信息（Commit Message）。\n")
+		sb.WriteString("规则：\n")
+		sb.WriteString("- 第一行必须是简明扼要的主题行，使用祈使语气，不超过 72 个字符，末尾不加句号\n")
+		sb.WriteString("- 若改动包含多项重要细节，可空一行后附带要点列表（使用 '-' 引导短句）\n")
+		sb.WriteString("- 只输出提交信息正文，严禁使用代码块围栏（```）包裹，严禁包含多余解释\n")
+		sb.WriteString("- 直接给出提交信息本身，不要输出思考过程、写作计划、自检或「最终输出如下」之类的引导语\n")
+	}
 
 	inst := strings.TrimSpace(instructions)
 	if inst != "" {
-		sb.WriteString("\n用户补充规范：\n")
+		if en {
+			sb.WriteString("\nUser instructions:\n")
+		} else {
+			sb.WriteString("\n用户补充规范：\n")
+		}
 		sb.WriteString(inst)
 		sb.WriteString("\n")
 	}
 
-	sb.WriteString("\n改动文件概览：\n")
+	if en {
+		sb.WriteString("\nChanged files summary:\n")
+	} else {
+		sb.WriteString("\n改动文件概览：\n")
+	}
 	stat := strings.TrimSpace(diffStat)
 	if len(stat) > 3000 {
 		stat = truncateUTF8(stat, 3000)
 	}
 	sb.WriteString(stat)
 
-	sb.WriteString("\n\nDiff 详情：\n")
+	if en {
+		sb.WriteString("\n\nDiff details:\n")
+	} else {
+		sb.WriteString("\n\nDiff 详情：\n")
+	}
 	patch := strings.TrimSpace(diffPatch)
 	if len(patch) > 12000 {
 		patch = truncateUTF8(patch, 12000)
@@ -106,18 +142,31 @@ func CommitMessagePrompt(diffStat, diffPatch, instructions string) string {
 }
 
 // PRDescriptionPrompt 根据分支提交和差异构造 PR 描述提示词。
-func PRDescriptionPrompt(commits, diffStat, diffPatch, instructions string) string {
+func PRDescriptionPrompt(commits, diffStat, diffPatch, instructions string, en bool) string {
 	var sb strings.Builder
-	sb.WriteString("请根据提交记录和代码改动撰写 PR 描述。\n规则：\n")
-	sb.WriteString("- 第一行为 PR 标题，不超过 72 个字符，末尾不加句号\n")
-	sb.WriteString("- 空一行后用 Markdown 列表列出改动要点\n")
-	sb.WriteString("- 语言跟随提交信息，只输出标题和正文，不要代码围栏或解释\n")
-	if inst := strings.TrimSpace(instructions); inst != "" {
-		sb.WriteString("\n用户补充规范：\n" + inst + "\n")
+	if en {
+		sb.WriteString("Write a PR description based on the commit history and code changes below.\nRules:\n")
+		sb.WriteString("- The first line is the PR title, at most 72 characters, with no trailing period\n")
+		sb.WriteString("- Leave a blank line, then list key changes as a Markdown bullet list\n")
+		sb.WriteString("- Follow the language of the commits; output only the title and body, with no code fences or explanation\n")
+		if inst := strings.TrimSpace(instructions); inst != "" {
+			sb.WriteString("\nUser instructions:\n" + inst + "\n")
+		}
+		sb.WriteString("\nCommit history:\n" + truncateUTF8(strings.TrimSpace(commits), 12000))
+		sb.WriteString("\n\nChanged files summary:\n" + truncateUTF8(strings.TrimSpace(diffStat), 3000))
+		sb.WriteString("\n\nDiff details:\n" + truncateUTF8(strings.TrimSpace(diffPatch), 12000))
+	} else {
+		sb.WriteString("请根据提交记录和代码改动撰写 PR 描述。\n规则：\n")
+		sb.WriteString("- 第一行为 PR 标题，不超过 72 个字符，末尾不加句号\n")
+		sb.WriteString("- 空一行后用 Markdown 列表列出改动要点\n")
+		sb.WriteString("- 语言跟随提交信息，只输出标题和正文，不要代码围栏或解释\n")
+		if inst := strings.TrimSpace(instructions); inst != "" {
+			sb.WriteString("\n用户补充规范：\n" + inst + "\n")
+		}
+		sb.WriteString("\n提交记录：\n" + truncateUTF8(strings.TrimSpace(commits), 12000))
+		sb.WriteString("\n\n改动文件概览：\n" + truncateUTF8(strings.TrimSpace(diffStat), 3000))
+		sb.WriteString("\n\nDiff 详情：\n" + truncateUTF8(strings.TrimSpace(diffPatch), 12000))
 	}
-	sb.WriteString("\n提交记录：\n" + truncateUTF8(strings.TrimSpace(commits), 12000))
-	sb.WriteString("\n\n改动文件概览：\n" + truncateUTF8(strings.TrimSpace(diffStat), 3000))
-	sb.WriteString("\n\nDiff 详情：\n" + truncateUTF8(strings.TrimSpace(diffPatch), 12000))
 	return sb.String()
 }
 

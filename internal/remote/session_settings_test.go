@@ -3,10 +3,13 @@ package remote
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+	"unicode"
 
 	"mcode/internal/config"
 	"mcode/internal/harness"
@@ -846,5 +849,134 @@ func TestReplyLanguagePromptFollowsLocale(t *testing.T) {
 	}
 	if got := ReplyLanguagePrompt(config.ReplyLanguageOff); got != "" {
 		t.Fatalf("ReplyLanguagePrompt(off) under en = %q, want empty", got)
+	}
+}
+
+func containsHan(s string) bool {
+	for _, r := range s {
+		if unicode.Is(unicode.Han, r) {
+			return true
+		}
+	}
+	return false
+}
+
+// TestPromptsFollowReplyLanguage 验证简洁回复引导、Plan 前缀/格式与附件引导语随回复语言切换。
+func TestPromptsFollowReplyLanguage(t *testing.T) {
+	testenv.TempHome(t)
+	project := t.TempDir()
+	attachDirRoot := t.TempDir()
+	attachFile := filepath.Join(attachDirRoot, "notes.txt")
+	if err := os.WriteFile(attachFile, []byte("hello"), 0600); err != nil {
+		t.Fatalf("write attachFile: %v", err)
+	}
+	attachFolder := filepath.Join(attachDirRoot, "docs")
+	if err := os.MkdirAll(attachFolder, 0755); err != nil {
+		t.Fatalf("mkdir attachFolder: %v", err)
+	}
+
+	hub := NewStreamHub(StreamHubOptions{Interval: 10 * time.Millisecond})
+	defer hub.Close()
+
+	backend := NewMemoryBackend(hub)
+	defer backend.Close()
+	backend.SetDataDir(t.TempDir())
+
+	h := &planExitTestHarness{
+		hostTools: true,
+		mockHarness: mockHarness{
+			kind: "vibe",
+			runFunc: func(ctx context.Context, turn harness.Turn, emit func(harness.Event)) error {
+				emit(harness.Event{Type: harness.EventText, Text: "ok"})
+				emit(harness.Event{Type: harness.EventDone, StopReason: "completed"})
+				return nil
+			},
+		},
+	}
+	backend.SetHarness(h, project, harness.ModeAgent)
+	backend.SetGuidanceBuilder(func(string) string { return "" })
+
+	replyLang := config.ReplyLanguageEn
+	backend.SetGeneralSettingsFunc(func() config.Config {
+		return config.Config{Session: config.SessionConfig{
+			ConciseRepliesEnabled: testBoolPtr(true),
+			ReplyLanguage:         &replyLang,
+		}}
+	})
+
+	thID := "thread-prompts-follow-reply-lang"
+	backend.AddThread(wire.ThreadSummary{
+		ID:              thID,
+		Title:           "Prompts Follow Reply Language",
+		Provider:        "vibe",
+		InteractionMode: "plan",
+	}, nil)
+
+	ctx := context.Background()
+	localCtx := WithLocalUpload(ctx)
+	sendPlanWithAttachments := func(text string) string {
+		t.Helper()
+		attFile, err := backend.RegisterPathAttachment(localCtx, attachFile, "")
+		if err != nil {
+			t.Fatalf("RegisterPathAttachment file failed: %v", err)
+		}
+		attDir, err := backend.RegisterPathAttachment(localCtx, attachFolder, "")
+		if err != nil {
+			t.Fatalf("RegisterPathAttachment dir failed: %v", err)
+		}
+		before := len(h.getTurnCalls())
+		if _, err := backend.SendMessage(ctx, wire.SendMessageParams{
+			ThreadID:    thID,
+			Text:        text,
+			Attachments: []string{attFile.AttachmentID, attDir.AttachmentID},
+		}); err != nil {
+			t.Fatalf("SendMessage failed: %v", err)
+		}
+		waitThreadIdle(t, backend, ctx, thID)
+		calls := h.getTurnCalls()
+		if len(calls) != before+1 {
+			t.Fatalf("expected %d turn calls, got %d", before+1, len(calls))
+		}
+		return calls[before].Prompt
+	}
+
+	enPrompt := sendPlanWithAttachments("Create a plan for this feature")
+	for _, want := range []string{
+		"[Concise replies and focused execution]",
+		"Plan mode is active:",
+		"exit_plan_mode",
+		"## What you will see",
+		"## Trade-offs",
+		"## Out of scope",
+		"## How to verify",
+		"\n## Implementation details\n",
+		"(recommended)",
+		"The user attached these local files; read them with your file tools:",
+		" (folder)",
+	} {
+		if !strings.Contains(enPrompt, want) {
+			t.Errorf("en prompt missing %q, got:\n%s", want, enPrompt)
+		}
+	}
+	if containsHan(enPrompt) {
+		t.Errorf("en prompt built-in sections must not contain Han characters, got:\n%s", enPrompt)
+	}
+
+	replyLang = config.ReplyLanguageZhCN
+	zhPrompt := sendPlanWithAttachments("Plan in Chinese")
+	for _, want := range []string{
+		ConciseRepliesPrompt,
+		"当前为 Plan 模式：",
+		"exit_plan_mode",
+		"## 执行细节",
+		"用户附带了以下本地文件附件，可使用文件读取工具查看：",
+		"（文件夹）",
+	} {
+		if !strings.Contains(zhPrompt, want) {
+			t.Errorf("zh-CN prompt missing %q, got:\n%s", want, zhPrompt)
+		}
+	}
+	if strings.Contains(zhPrompt, "## Implementation details") || strings.Contains(zhPrompt, "The user attached these local files") {
+		t.Errorf("zh-CN prompt must not contain English built-in sections, got:\n%s", zhPrompt)
 	}
 }

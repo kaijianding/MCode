@@ -54,7 +54,7 @@ func planTitle(plan string) string {
 	return locale.T("miscModePlan")
 }
 
-// splitPlanDetails 按首个独占一行的「## 执行细节」（跳过代码围栏内）将计划拆分为摘要与执行细节。
+// splitPlanDetails 按首个独占一行的「## 执行细节」或「## Implementation details」（跳过代码围栏内）将计划拆分为摘要与执行细节。
 // 找不到时原样返回 plan 与空字符串。
 func splitPlanDetails(plan string) (summary, details string) {
 	norm := strings.ReplaceAll(plan, "\r\n", "\n")
@@ -70,7 +70,7 @@ func splitPlanDetails(plan string) (summary, details string) {
 		if fence != 0 {
 			continue
 		}
-		if line == "## 执行细节" {
+		if line == "## 执行细节" || line == "## Implementation details" {
 			return strings.TrimSpace(strings.Join(lines[:i], "\n")),
 				strings.TrimSpace(strings.Join(lines[i+1:], "\n"))
 		}

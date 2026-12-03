@@ -1,6 +1,6 @@
-// 计划执行细节拆分：独占一行的「## 执行细节」从该行到文末默认收起，仅展示上半部分。
+// 计划执行细节拆分：独占一行的「## 执行细节」或「## Implementation details」从该行到文末默认收起，仅展示上半部分。
 
-const PLAN_DETAILS_HEADING = '## 执行细节';
+const PLAN_DETAILS_HEADINGS = new Set(['## 执行细节', '## Implementation details']);
 
 /** 代码块围栏行的标记（``` 或 ~~~），不是围栏行时返回空串。 */
 function fenceMarker(trimmed: string): string {
@@ -16,7 +16,7 @@ export interface PlanDetailsSplit {
 }
 
 /**
- * 将计划正文按首个围栏外的「## 执行细节」标题行拆分为 summary 和 details。
+ * 将计划正文按首个围栏外的「## 执行细节」或「## Implementation details」标题行拆分为 summary 和 details。
  * 找不到该标题行时原样返回 `{ summary: plan, details: '' }`。
  */
 export function splitPlanDetails(plan: string): PlanDetailsSplit {
@@ -32,7 +32,7 @@ export function splitPlanDetails(plan: string): PlanDetailsSplit {
       continue;
     }
     if (fence) continue;
-    if (trimmed === PLAN_DETAILS_HEADING) {
+    if (PLAN_DETAILS_HEADINGS.has(trimmed)) {
       return {
         summary: lines.slice(0, i).join('\n').trim(),
         details: lines.slice(i + 1).join('\n').trim()
