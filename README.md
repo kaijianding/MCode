@@ -1,115 +1,122 @@
 # MCode
 
-MCode 是原生桌面 AI 编码工作台。
+English · [简体中文](README.zh-CN.md)
 
-它在一个窗口内统一管理多工具会话、跨 Agent 编排、看板目标、定时自动化与手机远程控制。
+MCode is a native desktop AI coding workbench.
+
+It brings multi-tool sessions, cross-agent orchestration, Kanban goals, scheduled automation, and mobile remote control together in one window.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/hero-dark.png">
-  <img src="docs/images/hero-light.png" alt="MCode 主窗口" width="100%">
+  <img src="docs/images/hero-light.png" alt="MCode Main Window" width="100%">
 </picture>
 
-## 核心特色
+## Core Features
 
-| 特色 | 带来的价值 |
+| Feature | Value |
 | :--- | :--- |
-| 跨 Agent 编排 | 按任务档位混编模型与工具，互不踩文件，验收审查后再合入 |
-| 多工具统一与可控会话 | 统一接入主力 CLI、ACP 与模型 API，支持多账号切换、插队与撤回 |
-| MoCo · 总管与「待你处理」 | 总管只统筹调度且先拦截高危操作，所有待办审批集中在一处确认 |
-| 看板目标与定时自动化 | 大需求自动拆解执行并验收合并，定时任务按计划运行且阻止系统休眠 |
-| 原生桌面工作台 | 长会话与多线程并发保持流畅，代码审阅、终端与全文搜索都在同一窗口 |
-| 手机远程控制 | 离开电脑也能用手机同步操作会话与看板，支持离线推送并直接回复审批 |
+| Cross-Agent Orchestration | Mix models and tools by task tier with isolated workspaces, automated checks, and staged review before merge |
+| Unified Tools & Controlled Sessions | Connect major CLIs, ACP tools, and model APIs with multi-account routing, queuing, revert, and language controls |
+| MoCo Steward & Attention Inbox | Steward schedules tasks and gates risky operations while all pending approvals land in one inbox |
+| Kanban Goals & Scheduled Automation | Break large goals into dependency-ordered tasks with isolated execution, and run scheduled jobs with sleep prevention |
+| Native Desktop Workbench | Smooth rendering for long threads and concurrent sessions, with Git review, artifacts, terminal, and full-text search |
+| Mobile Remote Control | Operate sessions and Kanban boards from your phone with offline push notifications and inline approval replies |
 
-## 跨 Agent 编排
+## Cross-Agent Orchestration
 
-MCode 支持多模型与多工具协同作业，并全程隔离文件写入。
+MCode coordinates multiple models and coding tools while keeping file writes isolated.
 
-<img src="docs/images/swarm.png" alt="编排与子代理" width="100%">
+<img src="docs/images/swarm.png" alt="Orchestration and Subagents" width="100%">
 
-- **按档位混编与跨项目派发**：内置只读、杂活、执行、攻坚、设计 5 个档位。主代理按档位混用不同模型与工具，并支持跨项目派出子代理。
-- **不踩文件的并行隔离**：相同路径的任务自动排队。不同路径的任务在各自隔离区并行运行。
-- **自动验收与分级审查**：子代理完成后自动运行验收命令，未通过时自动返工。你可以选择 AI 分级审查或人工批准后再合入。
-- **交互式设计定稿**：设计类子代理直接预览 HTML 设计稿，并按你的反馈修改后定稿。
-- **浮窗盯进度与重启保护**：独立浮窗实时显示子代理进度。应用意外重启时，MCode 不合入未完成的半成品。
+- **Tiered Routing & Cross-Project Dispatch**: Includes five built-in tiers (`read`, `chore`, `edit`, `deep`, `design`). The lead agent mixes models and tools per tier, remembers orchestration choices per project, and dispatches subagents across projects.
+- **Conflict-Free Parallel Isolation**: Tasks touching the same path queue automatically; tasks on different paths run in parallel inside isolated workspaces.
+- **Automated Checks & Tiered Review**: Verification commands run automatically when subagents finish and trigger rework on failure. Choose AI review or human approval before merging.
+- **`/goal` Mode**: Requests prefixed with `/goal` bypass delegation round caps, bee count limits, and total duration budgets; regular messages restore configured limits.
+- **Interactive Mockup Finalization**: Design subagents preview live HTML mockups, iterate on your feedback, and finalize changes directly.
+- **Floating Progress & Restart Safety**: Dedicated floating cards track live subagent progress, and incomplete work is never merged after an unexpected restart.
 
-<img src="docs/images/swarm-floats.png" alt="子代理浮窗" width="100%">
+<img src="docs/images/swarm-floats.png" alt="Subagent Floating Cards" width="100%">
 
-<img src="docs/images/swarm-bee.png" alt="子代理会话" width="100%">
+<img src="docs/images/swarm-bee.png" alt="Subagent Session" width="100%">
 
-完整配置项与机制见 [docs/reference.md](docs/reference.md)。
+See [docs/reference.md](docs/reference.md) (Chinese) for full configuration and specifications.
 
-## 多工具统一与可控会话
+## Unified Tools & Controlled Sessions
 
-MCode 在同一工作台接入多类 AI 编码工具与模型来源：
+MCode connects multiple coding tools and model providers in a single workbench:
 
-- **主力 CLI**：Claude Code、Codex、Antigravity
-- **其他 CLI**：Copilot、Pi、OMP、Command Code
-- **ACP 工具**：Cline、Cursor、OpenCode、Grok、Devin、Mistral Vibe、Factory Droid
-- **内置引擎与 API**：内置引擎、Anthropic、OpenAI、DeepSeek、Z.ai、Meta、自定义端点与 Magpie 网关
+- **Primary CLIs**: Claude Code, Codex, Antigravity
+- **Other CLIs**: Copilot, Pi, OMP, Command Code
+- **ACP Tools**: Cline, Cursor, OpenCode, Grok, Devin, Mistral Vibe, Factory Droid
+- **Built-in Engine & APIs**: Built-in engine, Anthropic, OpenAI, DeepSeek, Z.ai, Meta, custom endpoints, and Magpie gateway
 
-会话与账号具备以下控制能力：
+Session and account controls include:
 
-- **多账号路由与用量监控**：支持 6 种多账号路由策略与限额冷却。面板集中展示各工具额度、余额与会话费用。
-- **插队与队列调整**：运行中随时插队或调整待发队列，支持立即发送、插队、重排、编辑与删除。
-- **撤回与异常恢复**：支持撤回回合与按检查点回退文件。会话失效或网络波动时，MCode 自动恢复并重试。
+- **Multi-Account Routing & Usage Tracking**: Supports six routing strategies with quota cooldowns, displaying quotas, balances, and session costs in one panel.
+- **Steer & Queue Management**: Steer active runs or reorder, edit, delete, and promote queued messages at any time.
+- **Revert & Recovery**: Revert turns and roll back files to checkpoints, with automatic session recovery and retries across transient network failures.
+- **Plan Mode with Question Cards**: Trade-offs in Plan mode prompt structured question cards (recommended option first) before drafting the plan, then submit for approval via `exit_plan_mode` with execution details collapsed by default.
+- **AI Reply Language**: Configurable as Match interface language, Simplified Chinese, English, or Off, appending a per-turn reply language reminder and matching built-in prompts.
+- **Tool Output Redaction & Loop Guard**: External tool outputs automatically redact credentials and wrap results in `<untrusted-data>` delimiters for the model; identical failing tool calls warn after 2 consecutive failures and stop at 4.
 
-## MoCo · 总管与「待你处理」
+## MoCo Steward & Attention Inbox
 
-<img src="docs/images/steward.png" alt="MoCo · 总管" width="100%">
+<img src="docs/images/steward.png" alt="MoCo Steward" width="100%">
 
-MoCo · 总管只读状态并调度看板任务，不直接改代码或推送远端。
+MoCo Steward reads workspace state and schedules Kanban tasks without directly editing code or pushing to remotes.
 
-触发高危操作时，总管先弹出决策卡请求确认。
+When a risky operation is triggered, Steward presents a decision card for confirmation first.
 
-「待你处理」收件箱集中呈现 5 类待决事件：
+The Attention Inbox aggregates five pending event types in one place:
 
-- 会话待审批
-- 看板待审批
-- 看板待验收
-- 目标规划异常
-- 设计稿待确认
+- Session approval requests
+- Kanban approval requests
+- Kanban review requests
+- Goal planning failures
+- Mockup finalization requests
 
-## 看板目标与定时自动化
+## Kanban Goals & Scheduled Automation
 
-<img src="docs/images/kanban.png" alt="看板" width="100%">
+<img src="docs/images/kanban.png" alt="Kanban Board" width="100%">
 
-<img src="docs/images/automation.png" alt="自动化" width="100%">
+<img src="docs/images/automation.png" alt="Scheduled Automation" width="100%">
 
-把大需求建为目标后，规划器将其拆解为有依赖关系的看板任务。
+Create a Goal for large requirements and let the planner decompose it into dependency-linked Kanban tasks.
 
-每个任务在独立工作区执行，通过验收后合并。
+Each task runs in an isolated workspace and merges only after passing verification.
 
-定时自动化按计划周期运行并评估结束条件，运行期间自动阻止系统休眠。
+Scheduled automations run on cron schedules, evaluate stop conditions, and prevent system sleep while active.
 
-## 原生桌面工作台
+## Native Desktop Workbench
 
-<img src="docs/images/git.png" alt="Git 与 PR" width="100%">
+<img src="docs/images/git.png" alt="Git and PR Review" width="100%">
 
-<img src="docs/images/search.png" alt="跨会话搜索" width="100%">
+<img src="docs/images/search.png" alt="Cross-Session Search" width="100%">
 
-- **流畅渲染**：客户端采用纯 Go 与 GPU 原生界面绘制，长会话与多线程并发保持流畅。
-- **代码审阅与工具集成**：内置统一 Git 与 PR 审阅面板，并集成终端、文件浏览、Mermaid 图表与网页预览。
-- **跨会话全文搜索**：在命令面板快速检索所有历史会话中的任意消息并定位跳转。
-- **知识与安全能力**：内置项目文档、长期记忆审批、MCP 工具代理与加密配置备份。
+- **Smooth Rendering & Bilingual UI**: Built in pure Go with GPU-native UI rendering for responsive long threads and parallel work. Both desktop and web remote interfaces support Simplified Chinese, English, and system language, and the sidebar supports auto-discovered or custom project icons.
+- **Code Review & Integrated Tools**: Unified Git and PR review panel (with multi-select batch fixes and in-card merge), integrated terminal, file manager with in-place text editing and keyboard shortcuts, Mermaid diagrams, and web preview.
+- **Artifacts Tab & Built-in Browser**: Integrates Open Artifact with a right-panel Artifacts tab to browse and open project artifacts with automatic theme sync. The built-in browser supports `⌘R` reload, `⌘[` / `⌘]` back/forward, `⌘L` focus address bar, `⌘T` / `⌘W` / `⇧⌘[` / `⇧⌘]` tab controls, and `⌘F` find-in-page.
+- **Cross-Session Full-Text Search**: Search messages across all historical sessions from the command palette and jump straight to matches.
+- **Knowledge, Retention & Security**: Built-in project docs, memory proposal approval, MCP tool proxy, encrypted config backup, and configurable log retention (90 days by default; set to 0 to keep forever).
 
-## 手机远程控制
+## Mobile Remote Control
 
-<img src="docs/images/remote-web.png" alt="手机远程控制" width="320">
+<img src="docs/images/remote-web.png" alt="Mobile Remote Control" width="320">
 
-用手机浏览器直连桌面端，支持局域网、TLS 与 Tailscale 访问。
+Connect directly from a mobile browser over LAN, TLS, or Tailscale.
 
-手机端同步操作以下内容：
+Operate the following features from mobile in sync with desktop:
 
-- 会话与编排
-- 设计稿预览与定稿
-- 看板与 Git
-- 实时日志
+- Sessions and orchestration
+- Mockup preview and finalization
+- Kanban boards and Git
+- Live logs
 
-开启离线推送后，你可以直接在通知里回复审批。
+With offline push enabled, you can reply to approval requests directly from notifications.
 
-## 安装
+## Installation
 
-### Homebrew（macOS）
+### Homebrew (macOS)
 
 ```sh
 brew tap miniers/tap
@@ -117,42 +124,42 @@ brew trust miniers/tap
 brew install --cask miniers/tap/mcode
 ```
 
-更新用 `brew upgrade --cask mcode`。
+Update with `brew upgrade --cask mcode`.
 
-### Release 下载
+### Release Downloads
 
-前往 [MCode 发布页](https://github.com/miniers/MCode/releases/latest) 下载安装包：
+Download installers from the [MCode Releases](https://github.com/miniers/MCode/releases/latest) page:
 
-- **macOS**：下载 `mcode-<版本>-arm64.dmg`（Apple 芯片）或 `mcode-<版本>-amd64.dmg`（Intel 芯片），打开后把 MCode 拖入「应用程序」。
-- **Windows**：下载 `mcode-setup-<版本>-amd64.exe`。
+- **macOS**: Download `mcode-<version>-arm64.dmg` (Apple Silicon) or `mcode-<version>-amd64.dmg` (Intel), open it, and drag MCode into Applications.
+- **Windows**: Download `mcode-setup-<version>-amd64.exe`.
 
-## 快速开始与平台
+## Quick Start & Platforms
 
-- **平台支持**：macOS 14.0+ 为主要支持平台；Windows 尽力支持。
-- **配置与使用**：新用户配置与使用见 [docs/user-guide.md](docs/user-guide.md)；AI Agent 自动安装与配置见 [docs/agent-install.md](docs/agent-install.md)。
-- **本地开发**：运行 `go tool mygo dev`（要求 Go 1.27.3），全量检查运行 `scripts/check.sh`，日常检查可加 `--changed` 复用测试缓存并在 `web/` 无改动时跳过前端检查。完整开发与发布手册见 [docs/reference.md](docs/reference.md)。
+- **Platform Support**: macOS 14.0+ is the primary platform; Windows is best-effort.
+- **Setup & Usage**: See [docs/user-guide.md](docs/user-guide.md) (Chinese) for installation and setup, and [docs/agent-install.md](docs/agent-install.md) (Chinese) for automated agent setup.
+- **Local Development**: Run `go tool mygo dev` (requires Go 1.27.3). Run `scripts/check.sh` for full checks, or pass `--changed` to reuse test cache and skip frontend checks when `web/` is unchanged. See [docs/reference.md](docs/reference.md) (Chinese) for the full developer and release guide.
 
-## 文档
+## Documentation
 
-| 文档路径 | 说明 |
+| Path | Description |
 | :--- | :--- |
-| [docs/user-guide.md](docs/user-guide.md) | 新用户指南：包含安装、配置智能体与对接 Magpie 网关 |
-| [docs/agent-install.md](docs/agent-install.md) | 供 AI Agent 自动执行的安装与配置步骤 |
-| [docs/reference.md](docs/reference.md) | MCode 技术参考：包含术语、子系统规格、目录结构与开发发布流程 |
-| [docs/dev/README.md](docs/dev/README.md) | 开发文档（基于 `v0.1.158` 整理；与代码不一致时以代码为准） |
-| [docs/remote-control-protocol.md](docs/remote-control-protocol.md) | 远程控制协议说明，包含离线推送 |
-| [docs/remote-control.schema.json](docs/remote-control.schema.json) | 远程控制协议的 JSON-RPC 2.0 Schema 契约 |
-| [docs/THIRD_PARTY_NOTICES.md](docs/THIRD_PARTY_NOTICES.md) | 第三方组件与资源许可清单 |
-| [CHANGELOG.md](CHANGELOG.md) | 版本更新日志与发布正文 |
+| [docs/user-guide.md](docs/user-guide.md) | New user guide: installation, agent setup, and Magpie gateway configuration (Chinese) |
+| [docs/agent-install.md](docs/agent-install.md) | Installation and setup steps for AI agents (Chinese) |
+| [docs/reference.md](docs/reference.md) | Technical reference: glossary, subsystem specs, layout, and dev/release workflow (Chinese) |
+| [docs/dev/README.md](docs/dev/README.md) | Developer docs (based on `v0.1.158`; code wins if anything differs) (Chinese) |
+| [docs/remote-control-protocol.md](docs/remote-control-protocol.md) | Remote control protocol specification including offline push (Chinese) |
+| [docs/remote-control.schema.json](docs/remote-control.schema.json) | JSON-RPC 2.0 Schema contract for remote control |
+| [docs/THIRD_PARTY_NOTICES.md](docs/THIRD_PARTY_NOTICES.md) | Third-party component and asset license notices |
+| [CHANGELOG.md](CHANGELOG.md) | Release changelog (Chinese) |
 
-## 致谢
+## Acknowledgements
 
-MCode 的开发灵感来自 Droppy Code。Droppy Code 将多个 AI 编码会话集中到同一桌面窗口。
+MCode was inspired by Droppy Code, which brought multiple AI coding sessions into a single desktop window.
 
-MCode 在此思路上构建独立实现，并重点优化长会话与多会话并发场景下的性能。
+MCode is an independent implementation built around that idea, focused on performance for long threads and concurrent sessions.
 
-MCode 不包含 Droppy Code 的源代码或资源。
+MCode contains no source code or assets from Droppy Code.
 
-## 许可证
+## License
 
-本项目以 [Apache License 2.0](LICENSE) 授权。版权归属见 [NOTICE](NOTICE)。第三方组件与资源的许可证见 [docs/THIRD_PARTY_NOTICES.md](docs/THIRD_PARTY_NOTICES.md)。
+Licensed under the [Apache License 2.0](LICENSE). See [NOTICE](NOTICE) for copyright attribution and [docs/THIRD_PARTY_NOTICES.md](docs/THIRD_PARTY_NOTICES.md) for third-party notices.

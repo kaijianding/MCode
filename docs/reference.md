@@ -1,6 +1,6 @@
 # MCode 技术参考
 
-本文记录 MCode 的术语、子系统规格、目录结构与开发发布流程。产品概览见 [README.md](../README.md)。
+本文记录 MCode 的术语、子系统规格、目录结构与开发发布流程。产品概览见 [README.zh-CN.md](../README.zh-CN.md)。
 
 ## 术语
 

@@ -96,12 +96,7 @@ Provider 的契约测试放在各自的包里（如 `internal/providers/codex`�
 
 ## 已知差异
 
-文档和代码有出入的地方，读旧文档时注意：
-
-| 位置 | 问题 |
-|---|---|
-| 根目录 `README.md`「编排」段 | 仍让用户设置 `general.swarm_send_to_bees`。这个键已由配置迁移改为 `orchestration.always_bees` |
-| 根目录 `README.md` | 能力列表和目录结构未提到总管和收件箱 |
+暂无。
 
 ## 平台
 
