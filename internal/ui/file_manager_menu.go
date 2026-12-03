@@ -111,12 +111,10 @@ func fileManagerEntryMenu(c *ui.Context, s *chatState, threadID string, entry Fi
 				s.addInspectorFileRefs(batchPayload.refs())
 			}
 			if m.Item(locale.T("sideFileCopyPath")).Disabled(len(absPaths) == 0).Chosen() {
-				c.WriteClipboard(fileManagerJoinClipboardPaths(absPaths))
-				s.setToast(locale.T("sideFileCopiedPathsCount", "count", len(absPaths)))
+				fileManagerCopyPathsToClipboard(c, s, absPaths, false)
 			}
 			if m.Item(locale.T("sideFileCopyRelPath")).Disabled(len(allPaths) == 0).Chosen() {
-				c.WriteClipboard(fileManagerJoinClipboardPaths(allPaths))
-				s.setToast(locale.T("sideFileCopiedRelPathsCount", "count", len(allPaths)))
+				fileManagerCopyPathsToClipboard(c, s, allPaths, true)
 			}
 			if _, ok := fileOpsClient(s); ok {
 				m.Separator()
@@ -192,12 +190,10 @@ func fileManagerEntryMenu(c *ui.Context, s *chatState, threadID string, entry Fi
 			s.addInspectorFileRefs(payload.refs())
 		}
 		if m.Item(locale.T("sideFileCopyPath")).Disabled(abs == "").Chosen() {
-			c.WriteClipboard(abs)
-			s.setToast(locale.T("sideFileCopiedPath"))
+			fileManagerCopyPathsToClipboard(c, s, []string{abs}, false)
 		}
 		if m.Item(locale.T("sideFileCopyRelPath")).Chosen() {
-			c.WriteClipboard(entry.Path)
-			s.setToast(locale.T("sideFileCopiedRelPath"))
+			fileManagerCopyPathsToClipboard(c, s, []string{entry.Path}, true)
 		}
 
 		// Git
@@ -296,12 +292,10 @@ func fileManagerTabMenu(c *ui.Context, s *chatState, snap fileManagerPanelSnapsh
 
 		abs := fileManagerWorkspacePath(s, fileManagerThreadID(s), tab.path)
 		if m.Item(locale.T("sideFileCopyPath")).Disabled(abs == "").Chosen() {
-			c.WriteClipboard(abs)
-			s.setToast(locale.T("sideFileCopiedPath"))
+			fileManagerCopyPathsToClipboard(c, s, []string{abs}, false)
 		}
 		if m.Item(locale.T("sideFileCopyRelPath")).Chosen() {
-			c.WriteClipboard(tab.path)
-			s.setToast(locale.T("sideFileCopiedRelPath"))
+			fileManagerCopyPathsToClipboard(c, s, []string{tab.path}, true)
 		}
 		if fileManagerLocalPath(abs) {
 			if m.Item(revealInFileManagerLabel()).Chosen() {
@@ -315,7 +309,7 @@ func fileManagerTabMenu(c *ui.Context, s *chatState, snap fileManagerPanelSnapsh
 // 客户端不支持文件操作时只留刷新。
 func fileManagerDirMenu(c *ui.Context, s *chatState) func(*ui.Menu) {
 	return func(m *ui.Menu) {
-		threadID, dir := fileManagerLocation(s)
+		_, dir := fileManagerLocation(s)
 		if _, ok := fileOpsClient(s); ok {
 			if m.Item(locale.T("sideFileNewFileEllipsis")).Chosen() {
 				openFileManagerNewDialog(s, dir, false)
@@ -326,7 +320,7 @@ func fileManagerDirMenu(c *ui.Context, s *chatState) func(*ui.Menu) {
 			m.Separator()
 		}
 		if m.Item(locale.T("sideFileRefresh")).Chosen() {
-			s.loadFileManagerDir(threadID, dir)
+			fileManagerRefresh(s)
 		}
 	}
 }

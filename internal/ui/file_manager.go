@@ -45,14 +45,16 @@ type fileManagerState struct {
 	dir      string // 树的当前目录：新建入口与目录菜单使用
 	err      string // 根目录读取错误
 
-	query           string
-	searchGen       int
-	searching       bool
-	searchResults   []FileMatch
-	searchTruncated bool
-	searchErr       string
-	searchSelected  int
-	searchReveal    bool
+	query              string
+	searchGen          int
+	searching          bool
+	searchResults      []FileMatch
+	searchTruncated    bool
+	searchErr          string
+	searchSelected     int
+	searchReveal       bool
+	searchFocusPending bool
+	panelFocused       bool
 
 	// 预览 tab 与拆分状态：拆分时第一栏固定为 splitAnchor，第二栏为 splitSide；
 	// splitVertical 为 true 表示上下分栏，false（默认）表示左右分栏，取消拆分后保留这个偏好。
@@ -229,6 +231,7 @@ func fileManagerResetForThreadLocked(st *fileManagerState, threadID string) {
 	st.previewFocusPath = ""
 	st.previewFocusPrefix = ""
 	st.pendingFindKey = ""
+	st.panelFocused = false
 	st.ops = fileManagerOpsDialog{}
 	st.rename = fileManagerInlineRename{}
 	st.discardConfirm = fileManagerDiscardConfirm{}
@@ -239,6 +242,7 @@ func fileManagerResetForThreadLocked(st *fileManagerState, threadID string) {
 	st.searchErr = ""
 	st.searchSelected = 0
 	st.searchReveal = false
+	st.searchFocusPending = false
 	st.searching = false
 	// 新会话的树从空缓存开始；若刚由会话偏好初始化且未加载数据，保留其恢复字段与排序设置。
 	var seeded *fileTreeState
@@ -398,7 +402,7 @@ func renderFileManagerPanel(c *ui.Context, s *chatState) {
 		fileManagerMu.Unlock()
 	}
 
-	inspectorFollowSurface(c, s, threadID, "file-manager-panel").
+	panel := inspectorFollowSurface(c, s, threadID, "file-manager-panel").
 		Fill().
 		Background(ThemeWindowBg(c)).
 		BorderWidth(0, 0, 0, Hairline).
@@ -439,6 +443,25 @@ func renderFileManagerPanel(c *ui.Context, s *chatState) {
 					})
 			}
 		})
+
+	panelFocused := panel.FocusWithin()
+	fileManagerMu.Lock()
+	st.panelFocused = panelFocused
+	fileManagerMu.Unlock()
+	if !fileManagerOpsOpen(s) {
+		if panel.Shortcut(ui.Cmd, ui.KeyF) {
+			fileManagerFocusSearch(s)
+		}
+		if panel.Shortcut(ui.Cmd, ui.KeyR) {
+			fileManagerRefresh(s)
+		}
+		if panel.Shortcut(ui.Cmd|ui.Shift, ui.KeyBracketLeft) {
+			fileManagerStepTab(s, -1)
+		}
+		if panel.Shortcut(ui.Cmd|ui.Shift, ui.KeyBracketRight) {
+			fileManagerStepTab(s, 1)
+		}
+	}
 
 	// 写操作弹窗与未保存丢弃确认弹窗挂在面板末尾：DialogBase 自己挂到 overlay root，不受面板裁剪影响。
 	renderFileManagerOpsDialog(c, s)

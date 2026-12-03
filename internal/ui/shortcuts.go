@@ -102,10 +102,16 @@ var shortcutDefaultsOnce = sync.OnceValue(func() []appShortcut {
 		{id: "add-project", title: "添加项目", titleKey: "sideScAddProject", group: "窗口", groupKey: "sideScGroupWindow", keys: "⇧⌘O", mods: ui.Cmd | ui.Shift, key: ui.KeyO, bound: true, customizable: true, registered: true},
 
 		// 文件树（仅树拥有焦点时生效，不全局注册以免抢占搜索框与编辑器键位）
+		{id: "file-tree-open", title: "Open", titleKey: "sideScFileTreeOpen", group: "文件树", groupKey: "sideScGroupFileTree", keys: "↩"},
 		{id: "file-tree-select-all", title: "全选可见文件", titleKey: "sideScFileTreeSelectAll", group: "文件树", groupKey: "sideScGroupFileTree", keys: "⌘A"},
 		{id: "file-tree-clear-selection", title: "收起多选选区", titleKey: "sideScFileTreeClearSel", group: "文件树", groupKey: "sideScGroupFileTree", keys: "Esc"},
 		{id: "file-tree-rename", title: "重命名", titleKey: "sideScFileTreeRename", group: "文件树", groupKey: "sideScGroupFileTree", keys: "F2"},
 		{id: "file-tree-trash", title: "移到废纸篓", titleKey: "sideScFileTreeTrash", group: "文件树", groupKey: "sideScGroupFileTree", keys: "⌘⌫"},
+		{id: "file-tree-search", title: "Search Files", titleKey: "sideScFileTreeSearch", group: "文件树", groupKey: "sideScGroupFileTree", keys: "⌘F"},
+		{id: "file-tree-refresh", title: "Refresh", titleKey: "sideScFileTreeRefresh", group: "文件树", groupKey: "sideScGroupFileTree", keys: "⌘R"},
+		{id: "file-tree-copy-path", title: "Copy Path", titleKey: "sideScFileTreeCopyPath", group: "文件树", groupKey: "sideScGroupFileTree", keys: "⌥⌘C"},
+		{id: "file-tree-copy-rel-path", title: "Copy Relative Path", titleKey: "sideScFileTreeCopyRelPath", group: "文件树", groupKey: "sideScGroupFileTree", keys: "⇧⌥⌘C"},
+		{id: "file-tree-switch-tab", title: "Previous/Next Tab", titleKey: "sideScFileTreeSwitchTab", group: "文件树", groupKey: "sideScGroupFileTree", keys: "⇧⌘[ / ⇧⌘]"},
 
 		// 浏览器（仅预览面板聚焦时生效，不全局注册以免抢占输入框与全局键位）
 		{id: "browser-reload", title: "Reload", titleKey: "sideScBrowserReload", group: "Browser", groupKey: "sideScGroupBrowser", keys: "⌘R"},

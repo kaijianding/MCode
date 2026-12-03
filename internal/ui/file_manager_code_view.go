@@ -402,7 +402,8 @@ func (s *chatState) openFileManagerTabFind(tab fileManagerTabSnapshot, keyPrefix
 	return true
 }
 
-// openFileManagerFindIfFocused 在右栏文件预览区域当前拥有焦点时打开对应栏位的查找条。
+// openFileManagerFindIfFocused 在右栏文件预览或文件面板当前拥有焦点时打开查找：
+// 可搜索预览栏优先打开行内查找条，其余焦点位置聚焦文件面板搜索框。
 func openFileManagerFindIfFocused(s *chatState) bool {
 	if s == nil || !isFileManagerOpen(s) {
 		return false
@@ -414,17 +415,18 @@ func openFileManagerFindIfFocused(s *chatState) bool {
 	fileManagerMu.Lock()
 	path := st.previewFocusPath
 	prefix := st.previewFocusPrefix
-	if path == "" || prefix == "" {
-		fileManagerMu.Unlock()
-		return false
-	}
+	panelFocused := st.panelFocused
 	snap := fileManagerSnapshotLocked(st)
 	fileManagerMu.Unlock()
-	tab, ok := snap.tabByPath(path)
-	if !ok {
-		return false
+	if path != "" && prefix != "" {
+		if tab, ok := snap.tabByPath(path); ok {
+			return s.openFileManagerTabFind(tab, prefix)
+		}
 	}
-	return s.openFileManagerTabFind(tab, prefix)
+	if panelFocused {
+		return fileManagerFocusSearch(s)
+	}
+	return false
 }
 
 // pruneFileManagerCodeViews 删除 st 窗口本帧不再渲染的缓存项：关掉的 tab 与不再显示该 tab 的栏位。

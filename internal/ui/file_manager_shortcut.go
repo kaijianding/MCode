@@ -1,5 +1,12 @@
 package mcodeui
 
+import (
+	"slices"
+
+	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
+)
+
 // fileManagerHasClosableTab 报告文件面板当前是否有可关闭的预览标签页。
 // 面板没打开或没有激活的 tab 时没有可关的内容。
 func fileManagerHasClosableTab(s *chatState) bool {
@@ -92,4 +99,150 @@ func fileManagerQuickLookSelected(s *chatState) bool {
 	}
 	_ = fileManagerPreviewItem(abs)
 	return true
+}
+
+// fileManagerFocusSearch 请求聚焦文件面板搜索框；搜索栏被隐藏时先展开导航。
+func fileManagerFocusSearch(s *chatState) bool {
+	st := getFileManagerState(s)
+	if st == nil {
+		return false
+	}
+	fileManagerMu.Lock()
+	hasActive := st.active != "" && st.findTabLocked(st.active) != nil
+	if hasActive {
+		if st.width < fileTreeSplitMinWidth {
+			st.showList = true
+		} else {
+			st.treeNavOpen = true
+		}
+	}
+	st.searchFocusPending = true
+	fileManagerMu.Unlock()
+	s.invalidate()
+	return true
+}
+
+// fileManagerRefresh 刷新文件树当前目录，与目录菜单「刷新」共用同一逻辑。
+func fileManagerRefresh(s *chatState) bool {
+	if s == nil || getFileManagerState(s) == nil {
+		return false
+	}
+	threadID, dir := fileManagerLocation(s)
+	s.loadFileManagerDir(threadID, dir)
+	return true
+}
+
+// fileManagerStepTab 按 delta 切换到上一个或下一个预览标签页（循环）；没有可切标签页时不做任何事。
+func fileManagerStepTab(s *chatState, delta int) bool {
+	st := getFileManagerState(s)
+	if st == nil || delta == 0 {
+		return false
+	}
+	fileManagerMu.Lock()
+	n := len(st.tabs)
+	if n == 0 {
+		fileManagerMu.Unlock()
+		return false
+	}
+	if n == 1 {
+		target := ""
+		if st.active == "" {
+			target = st.tabs[0].path
+		}
+		fileManagerMu.Unlock()
+		if target != "" {
+			s.activateFileManagerTab(target)
+			return true
+		}
+		return false
+	}
+	idx := 0
+	for i, tab := range st.tabs {
+		if tab.path == st.active {
+			idx = i
+			break
+		}
+	}
+	target := st.tabs[((idx+delta)%n+n)%n].path
+	fileManagerMu.Unlock()
+	s.activateFileManagerTab(target)
+	return true
+}
+
+// fileTreeCopyPathsTargets 返回文件树当前选中项的相对路径与工作区绝对路径列表（按树显示顺序）。
+func fileTreeCopyPathsTargets(s *chatState) (threadID string, relPaths []string, absPaths []string) {
+	st := getFileManagerState(s)
+	if st == nil {
+		return "", nil, nil
+	}
+	fileManagerMu.Lock()
+	threadID = st.threadID
+	tree := st.tree
+	if tree == nil || st.query != "" {
+		fileManagerMu.Unlock()
+		return threadID, nil, nil
+	}
+	outline, selection, _, _ := fileTreeActiveViewsLocked(tree)
+	for row := 0; row < outline.Rows(); row++ {
+		path := outline.Item(row)
+		if selection.Has(path) {
+			relPaths = append(relPaths, path)
+		}
+	}
+	if len(relPaths) == 0 && outline.Rows() == 0 && selection.Len() > 0 {
+		for path := range selection.All() {
+			relPaths = append(relPaths, path)
+		}
+		slices.Sort(relPaths)
+	}
+	if len(relPaths) == 0 {
+		if path, _, ok := fileTreeFocusedPathLocked(tree); ok {
+			relPaths = []string{path}
+		}
+	}
+	fileManagerMu.Unlock()
+
+	absPaths = make([]string, 0, len(relPaths))
+	for _, rel := range relPaths {
+		if abs := fileManagerWorkspacePath(s, threadID, rel); abs != "" {
+			absPaths = append(absPaths, abs)
+		}
+	}
+	return threadID, relPaths, absPaths
+}
+
+// fileManagerTreeSelectedCopyPaths 返回文件树当前选中项用于复制的绝对或相对路径列表。
+func fileManagerTreeSelectedCopyPaths(s *chatState, relative bool) []string {
+	_, relPaths, absPaths := fileTreeCopyPathsTargets(s)
+	if relative {
+		return relPaths
+	}
+	return absPaths
+}
+
+// fileManagerCopyPathsToClipboard 把一组路径写入剪贴板并弹出与菜单一致的提示。
+func fileManagerCopyPathsToClipboard(c *ui.Context, s *chatState, paths []string, relative bool) bool {
+	if c == nil || s == nil || len(paths) == 0 {
+		return false
+	}
+	c.WriteClipboard(fileManagerJoinClipboardPaths(paths))
+	if len(paths) == 1 {
+		if relative {
+			s.setToast(locale.T("sideFileCopiedRelPath"))
+		} else {
+			s.setToast(locale.T("sideFileCopiedPath"))
+		}
+		return true
+	}
+	if relative {
+		s.setToast(locale.T("sideFileCopiedRelPathsCount", "count", len(paths)))
+	} else {
+		s.setToast(locale.T("sideFileCopiedPathsCount", "count", len(paths)))
+	}
+	return true
+}
+
+// fileManagerCopyTreeSelectedPaths 复制文件树当前选中项的绝对或相对路径到剪贴板并提示。
+func fileManagerCopyTreeSelectedPaths(c *ui.Context, s *chatState, relative bool) bool {
+	return fileManagerCopyPathsToClipboard(c, s, fileManagerTreeSelectedCopyPaths(s, relative), relative)
 }

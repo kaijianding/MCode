@@ -1152,6 +1152,13 @@ func renderFileManagerNavigation(c *ui.Context, s *chatState, threadID, workDir 
 
 // renderFileManagerTreeHeader 渲染导航顶部：搜索框与新建入口。
 func renderFileManagerTreeHeader(c *ui.Context, s *chatState, query *string, threadID string) {
+	focusSearch := false
+	if st := getFileManagerState(s); st != nil {
+		fileManagerMu.Lock()
+		focusSearch = st.searchFocusPending
+		st.searchFocusPending = false
+		fileManagerMu.Unlock()
+	}
 	ui.Row(c.Key("file-manager-tree-header")).
 		FillWidth().
 		Height(fileManagerHeaderHeight).
@@ -1163,7 +1170,7 @@ func renderFileManagerTreeHeader(c *ui.Context, s *chatState, query *string, thr
 		Children(func() {
 			SearchField(c, TextFieldProps{
 				Key: "file-manager-search-input", Value: query, Label: locale.T("sideFileSearchLabel"), Placeholder: locale.T("sideFileSearchPlaceholder"),
-				Grow: true, Clearable: true, ClearLabel: locale.T("sideFileClearSearch"),
+				Grow: true, Clearable: true, ClearLabel: locale.T("sideFileClearSearch"), Focused: focusSearch,
 				OnChange: func(value string) { s.fileManagerSearch(threadID, value) },
 				OnKeyDown: func(k ui.TextKey) bool {
 					return handleFileManagerSearchKey(s, threadID, k)
@@ -1722,6 +1729,12 @@ func renderFileManagerTree(c *ui.Context, s *chatState, threadID string) {
 			if treeEl.Shortcut(0, ui.KeyF2) {
 				s.fileTreeStartInlineRenameFocused()
 			}
+			if treeEl.Shortcut(ui.Cmd|ui.Alt, ui.KeyC) {
+				fileManagerCopyTreeSelectedPaths(c, s, false)
+			}
+			if treeEl.Shortcut(ui.Cmd|ui.Alt|ui.Shift, ui.KeyC) {
+				fileManagerCopyTreeSelectedPaths(c, s, true)
+			}
 		}
 	}
 
@@ -1964,17 +1977,7 @@ func renderFileTreeSelectionBar(c *ui.Context, s *chatState, threadID string, co
 					}
 				})
 				renderBarBtn("file-tree-sel-copy", locale.T("sideFileCopyPath"), locale.T("sideFileCopyPath"), IconCopy(), false, false, func() {
-					allPaths, _, _ := fileTreeSelectionPaths(s)
-					absPaths := make([]string, 0, len(allPaths))
-					for _, rel := range allPaths {
-						if abs := fileManagerWorkspacePath(s, threadID, rel); abs != "" {
-							absPaths = append(absPaths, abs)
-						}
-					}
-					if len(absPaths) > 0 {
-						c.WriteClipboard(fileManagerJoinClipboardPaths(absPaths))
-						s.setToast(locale.T("sideFileCopiedPathsCount", "count", len(absPaths)))
-					}
+					fileManagerCopyTreeSelectedPaths(c, s, false)
 				})
 				trashLabel := trashActionLabel()
 				renderBarBtn("file-tree-sel-trash", trashLabel, trashLabel+" ("+shortcutDisplay("⌘⌫")+")", IconTrash2(), true, hasProtected || !canEdit, func() {
