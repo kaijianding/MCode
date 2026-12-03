@@ -1,5 +1,9 @@
 import React from 'react';
 import { createPortal } from 'react-dom';
+import { msg } from '../i18n';
+import { useMessages } from '../i18n/LanguageProvider';
+import { commonMessages } from '../i18n/messages/common';
+import { filesMessages } from '../i18n/messages/files';
 import type {
   RemoteMediaRef,
   RemoteThreadsMediaReadParams,
@@ -107,11 +111,11 @@ function classifyFailure(err: unknown): MediaFailure {
   return 'error';
 }
 
-function failureText(failure: MediaFailure, variant: 'thumb' | 'full'): string {
-  if (failure === 'notFound') return '图片已不可用';
-  if (failure === 'unavailable') return '该图片无法显示';
-  if (failure === 'tooLarge') return variant === 'full' ? '原图较大，请在 Mac 上查看原图' : '图片过大，无法预览';
-  return variant === 'full' ? '原图加载失败' : '加载失败';
+function failureText(failure: MediaFailure, variant: 'thumb' | 'full', t = msg(filesMessages)): string {
+  if (failure === 'notFound') return t.imageNotFound;
+  if (failure === 'unavailable') return t.imageUnavailable;
+  if (failure === 'tooLarge') return variant === 'full' ? t.imageTooLargeFull : t.imageTooLargeThumb;
+  return variant === 'full' ? t.fullImageLoadFailed : t.loadFailed;
 }
 
 function tileBox(media: RemoteMediaRef, size: 'compact' | 'large'): { width: number; aspectRatio: number } {
@@ -129,13 +133,16 @@ function mediaKey(threadID: string, messageID: string, mediaID: string, variant:
   return `${threadID}:${messageID}:${mediaID}:${variant}`;
 }
 
-const Spinner: React.FC = () => (
-  <span
-    className="inline-block w-4 h-4 border-2 border-[var(--primary)] border-t-transparent rounded-full animate-spin"
-    role="status"
-    aria-label="加载中"
-  />
-);
+const Spinner: React.FC = () => {
+  const t = useMessages(commonMessages);
+  return (
+    <span
+      className="inline-block w-4 h-4 border-2 border-[var(--primary)] border-t-transparent rounded-full animate-spin"
+      role="status"
+      aria-label={t.loading}
+    />
+  );
+};
 
 /** 浏览器能直接解码的图片扩展名；mimeType 缺失时用来判断当成图片还是文件附件 */
 const IMAGE_EXTENSIONS = ['.png', '.jpg', '.jpeg', '.gif', '.webp', '.heic', '.heif', '.avif', '.bmp'];
@@ -186,6 +193,7 @@ interface FileCapsuleProps {
 
 /** 非图片附件：文件图标 + 原名，点击读取完整内容后触发下载（对应桌面端 renderUserMessageFileCapsule） */
 const FileCapsule: React.FC<FileCapsuleProps> = ({ threadID, messageID, media, readThreadMedia }) => {
+  const t = useMessages(filesMessages);
   const cleared = media.byteCount === 0;
   const tooLarge = media.byteCount > MAX_FULL_BYTES;
   const [phase, setPhase] = React.useState<CapsulePhase>('idle');
@@ -204,10 +212,10 @@ const FileCapsule: React.FC<FileCapsuleProps> = ({ threadID, messageID, media, r
   const disabled = cleared || tooLarge || downloading;
 
   let hint = '';
-  if (cleared) hint = '已清理';
-  else if (tooLarge) hint = '文件较大，请在 Mac 上下载';
-  else if (downloading) hint = percent === null ? '正在下载…' : `正在下载 ${percent}%`;
-  else if (phase === 'done') hint = '已开始下载';
+  if (cleared) hint = t.clearedLabel;
+  else if (tooLarge) hint = t.fileTooLargeOnMac;
+  else if (downloading) hint = t.downloadingPercent(percent);
+  else if (phase === 'done') hint = t.downloadStarted;
   else hint = note ?? meta;
 
   const startDownload = async () => {
@@ -236,7 +244,7 @@ const FileCapsule: React.FC<FileCapsuleProps> = ({ threadID, messageID, media, r
       const blob = new Blob([new Uint8Array(bytes)], {
         type: result.mimeType || media.mimeType || 'application/octet-stream'
       });
-      saveBlob(blob, media.name || '附件');
+      saveBlob(blob, media.name || t.attachmentFallback);
       if (!mountedRef.current) return;
       setPhase('done');
     } catch (err) {
@@ -245,12 +253,12 @@ const FileCapsule: React.FC<FileCapsuleProps> = ({ threadID, messageID, media, r
       setPhase('error');
       setNote(
         err instanceof MediaUnsupportedTypeError
-          ? '该文件类型无法下载'
+          ? t.fileTypeCannotDownload
           : failure === 'notFound'
-          ? '文件已不可用'
+          ? t.fileUnavailable
           : failure === 'tooLarge'
-          ? '文件较大，请在 Mac 上下载'
-          : '下载失败，点按重试'
+          ? t.fileTooLargeOnMac
+          : t.downloadFailedRetry
       );
     }
   };
@@ -260,15 +268,15 @@ const FileCapsule: React.FC<FileCapsuleProps> = ({ threadID, messageID, media, r
       type="button"
       onClick={() => void startDownload()}
       disabled={disabled}
-      title={`${media.name}${hint ? `（${hint}）` : ''}`}
-      aria-label={`${media.name || '附件'}，${hint || '点击下载'}`}
+      title={t.fileTitleWithHint(media.name, hint)}
+      aria-label={t.fileAriaWithHint(media.name || t.attachmentFallback, hint || t.clickToDownload)}
       className={`flex max-w-[248px] min-w-0 items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--card-alt,var(--card))] px-2.5 py-1.5 text-left transition active:scale-[0.98] ${disabled ? 'opacity-60' : ''}`}
     >
       <DocumentTextIcon className="h-4 w-4 shrink-0 text-[var(--foreground-muted)]" />
       <span className="min-w-0 flex-1">
-        <span className="block truncate text-mc-body leading-[18px] text-[var(--foreground)]">{media.name || '附件'}</span>
+        <span className="block truncate text-mc-body leading-[18px] text-[var(--foreground)]">{media.name || t.attachmentFallback}</span>
         <span className="block truncate text-mc-caption leading-[15px] text-[var(--foreground-muted)]">
-          {hint || '附件'}
+          {hint || t.attachmentFallback}
         </span>
       </span>
       {downloading ? (
@@ -290,6 +298,8 @@ interface MediaTileProps {
 }
 
 const MediaTile: React.FC<MediaTileProps> = ({ threadID, messageID, media, size, readThreadMedia, onOpen }) => {
+  const t = useMessages(filesMessages);
+  const tc = useMessages(commonMessages);
   const key = mediaKey(threadID, messageID, media.id, 'thumb');
   const cleared = media.byteCount === 0;
   const [src, setSrc] = React.useState<string | null>(() => (cleared ? null : cacheGet(key) ?? null));
@@ -372,7 +382,7 @@ const MediaTile: React.FC<MediaTileProps> = ({ threadID, messageID, media, size,
         <button
           type="button"
           onClick={() => onOpen(entry)}
-          aria-label={`查看图片 ${media.name}`}
+          aria-label={t.viewImageAria(media.name)}
           className="absolute inset-0 h-full w-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]"
         >
           <img src={src} alt={media.name} draggable={false} className="h-full w-full object-cover" />
@@ -380,19 +390,19 @@ const MediaTile: React.FC<MediaTileProps> = ({ threadID, messageID, media, size,
       ) : (
         <div className="absolute inset-0 flex flex-col items-center justify-center gap-1 p-1.5 text-center text-mc-caption leading-tight text-[var(--foreground-muted)]">
           {cleared ? (
-            <span>已清理</span>
+            <span>{t.clearedLabel}</span>
           ) : failure ? (
             <>
-              <span>{failureText(failure, 'thumb')}</span>
+              <span>{failureText(failure, 'thumb', t)}</span>
               {failure !== 'notFound' && failure !== 'unavailable' && (
                 <button
                   type="button"
                   onClick={() => setFailure(null)}
-                  aria-label={`重试加载图片 ${media.name}`}
+                  aria-label={t.retryImageAria(media.name)}
                   className="inline-flex min-h-[28px] items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--card)] px-2 text-mc-caption text-[var(--foreground)] active:scale-95"
                 >
                   <ArrowPathIcon className="w-3 h-3" />
-                  <span>重试</span>
+                  <span>{tc.retry}</span>
                 </button>
               )}
             </>
@@ -417,6 +427,8 @@ interface ViewerContentProps {
 
 /** 单张图片的加载与展示：按条目 key 重新挂载，切走时旧请求随卸载取消 */
 const ViewerContent: React.FC<ViewerContentProps> = ({ item, index, total, onClose, onNavigate }) => {
+  const t = useMessages(filesMessages);
+  const tc = useMessages(commonMessages);
   const fullKey = mediaKey(item.threadID, item.messageID, item.media.id, 'full');
   const [fullSrc, setFullSrc] = React.useState<string | null>(() => cacheGet(fullKey) ?? null);
   const [phase, setPhase] = React.useState<ViewerPhase>(() => {
@@ -474,10 +486,10 @@ const ViewerContent: React.FC<ViewerContentProps> = ({ item, index, total, onClo
   const canRetry = phase === 'error';
   const note =
     phase === 'unsupported'
-      ? '浏览器不支持原图格式，已显示缩略图'
+      ? t.originalUnsupportedUsingThumb
       : phase === 'loading' || phase === 'done'
       ? null
-      : failureText(phase, 'full');
+      : failureText(phase, 'full', t);
 
   const displaySrc = fullSrc ?? item.thumbSrc;
   const showNav = total > 1;
@@ -500,7 +512,7 @@ const ViewerContent: React.FC<ViewerContentProps> = ({ item, index, total, onClo
         <span className="truncate">{item.media.name}</span>
         {showNav && (
           <span className="shrink-0 rounded-full bg-white/10 px-2 py-0.5 tabular-nums">
-            {`第 ${index + 1} / 共 ${total} 张`}
+            {t.galleryCounter(index + 1, total)}
           </span>
         )}
       </div>
@@ -508,7 +520,7 @@ const ViewerContent: React.FC<ViewerContentProps> = ({ item, index, total, onClo
         ref={closeRef}
         type="button"
         onClick={onClose}
-        aria-label="关闭图片预览"
+        aria-label={t.closeImagePreviewAria}
         className="absolute flex h-10 w-10 items-center justify-center rounded-full bg-white/15 text-white backdrop-blur hover:bg-white/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
         style={{ top: 'calc(env(safe-area-inset-top, 0px) + 8px)', right: 'calc(env(safe-area-inset-right, 0px) + 12px)' }}
       >
@@ -520,7 +532,7 @@ const ViewerContent: React.FC<ViewerContentProps> = ({ item, index, total, onClo
         <button
           type="button"
           onClick={() => onNavigate(index - 1)}
-          aria-label="上一张"
+          aria-label={t.prevImageAria}
           className="absolute left-2 top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full bg-white/15 text-white backdrop-blur hover:bg-white/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
           style={{ marginLeft: 'env(safe-area-inset-left, 0px)' }}
         >
@@ -531,7 +543,7 @@ const ViewerContent: React.FC<ViewerContentProps> = ({ item, index, total, onClo
         <button
           type="button"
           onClick={() => onNavigate(index + 1)}
-          aria-label="下一张"
+          aria-label={t.nextImageAria}
           className="absolute right-2 top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full bg-white/15 text-white backdrop-blur hover:bg-white/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
           style={{ marginRight: 'env(safe-area-inset-right, 0px)' }}
         >
@@ -548,7 +560,7 @@ const ViewerContent: React.FC<ViewerContentProps> = ({ item, index, total, onClo
             {phase === 'loading' ? (
               <>
                 <span className="inline-block w-3 h-3 border-2 border-white/80 border-t-transparent rounded-full animate-spin" />
-                <span>{percent === null ? '正在加载原图…' : `正在加载原图 ${percent}%`}</span>
+                <span>{t.loadingOriginalImage(percent)}</span>
               </>
             ) : (
               <span>{note}</span>
@@ -561,11 +573,11 @@ const ViewerContent: React.FC<ViewerContentProps> = ({ item, index, total, onClo
                 setProgress(null);
                 setPhase('loading');
               }}
-              aria-label="重试加载原图"
+              aria-label={t.retryOriginalImageAria}
               className="inline-flex min-h-[32px] items-center gap-1 rounded-full bg-white/15 px-3 text-xs text-white hover:bg-white/25 active:scale-95"
             >
               <ArrowPathIcon className="w-3.5 h-3.5" />
-              <span>重试</span>
+              <span>{tc.retry}</span>
             </button>
           )}
         </div>
@@ -582,6 +594,7 @@ interface MediaViewerProps {
 
 /** 大图浮层：打开时从画廊注册表取同会话的图片定位当前项，支持按钮、方向键与触屏滑动翻页 */
 const MediaViewer: React.FC<MediaViewerProps> = ({ item, onClose }) => {
+  const t = useMessages(filesMessages);
   // 列表只在打开时取一次：排序由注册表负责，翻页只在这份快照里移动
   const [gallery] = React.useState<GalleryItem[]>(() => {
     const listed = getThreadGallery(item.threadID);
@@ -645,7 +658,7 @@ const MediaViewer: React.FC<MediaViewerProps> = ({ item, onClose }) => {
     <SheetFrame
       onRequestClose={onClose}
       size="bare"
-      ariaLabel={`图片预览 ${current.media.name}`}
+      ariaLabel={t.imagePreviewAria(current.media.name)}
       layerStyle={{ zIndex: 100, padding: 0, background: '#000', alignItems: 'center', justifyContent: 'center' }}
       cardClassName="relative flex h-full w-full items-center justify-center outline-none"
     >

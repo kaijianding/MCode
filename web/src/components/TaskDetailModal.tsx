@@ -20,6 +20,10 @@ import {
   XMarkIcon
 } from './Icons';
 import { MarkdownView } from './MarkdownView';
+import { msg } from '../i18n';
+import { useMessages } from '../i18n/LanguageProvider';
+import { commonMessages } from '../i18n/messages/common';
+import { componentsMessages } from '../i18n/messages/components';
 import { formatRelativeTime } from '../utils/date';
 import {
   goalStatusClass,
@@ -49,10 +53,13 @@ interface GoalDetailModalProps {
   onOpenReviewThread?: (threadID: string) => void;
 }
 
-function actionErrorMessage(error: unknown): string {
-  const message = error instanceof Error ? error.message : '操作失败';
-  if (message.includes('状态待确认')) return `请求超时，结果待确认。${message}`;
-  if (message.includes('版本冲突')) return `两端状态已变化，已刷新看板。${message}`;
+function actionErrorMessage(
+  error: unknown,
+  t = msg(componentsMessages)
+): string {
+  const message = error instanceof Error ? error.message : t.actionFailed;
+  if (message.includes('状态待确认')) return t.statusPendingConfirm(message);
+  if (message.includes('版本冲突')) return t.versionConflict(message);
   return message;
 }
 
@@ -88,7 +95,7 @@ function SheetFrame({
   children: React.ReactNode;
   footer?: React.ReactNode;
 }) {
-
+  const tc = useMessages(commonMessages);
 
   return (
     <SharedSheetFrame onRequestClose={onClose} size="bare" cardClassName="settings-sheet flex flex-col outline-none w-full max-w-full min-w-0 overflow-x-hidden" ariaLabel={title}>
@@ -98,7 +105,7 @@ function SheetFrame({
             <p className="eyebrow truncate">{eyebrow}</p>
             <h2 className="mt-1 break-words [overflow-wrap:anywhere] text-headline font-bold text-foreground">{title}</h2>
           </div>
-          <button type="button" onClick={onClose} aria-label="关闭" title="关闭" className="icon-button shrink-0">
+          <button type="button" onClick={onClose} aria-label={tc.close} title={tc.close} className="icon-button shrink-0">
             <XMarkIcon className="h-4 w-4" />
           </button>
         </div>
@@ -116,6 +123,8 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
   onOpenReviewThread,
   onOpenGoal
 }) => {
+  const t = useMessages(componentsMessages);
+  const tc = useMessages(commonMessages);
   const {
     connectionState,
     activeActionTaskID,
@@ -140,9 +149,9 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
         taskRejectFeedbackPrefills.set(task.id, { feedback: prefill.feedback, autoOpen: false });
         setConfirmState({
           isOpen: true,
-          title: '退回并留下反馈',
-          message: '退回会把任务交还给执行流程。若两端状态冲突，反馈会保留，刷新后可重新提交。',
-          confirmLabel: '退回任务',
+          title: t.rejectWithFeedbackTitle,
+          message: t.rejectWithFeedbackMessage,
+          confirmLabel: t.rejectTaskConfirmLabel,
           confirmVariant: 'danger',
           withFeedbackInput: true,
           action: async (feedback) => {
@@ -191,7 +200,7 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
       return true;
     } catch (error) {
       setConfirmState((previous) => ({ ...previous, isOpen: false }));
-      setErrorMessage(actionErrorMessage(error));
+      setErrorMessage(actionErrorMessage(error, t));
       await refreshAfterConflict();
       return false;
     }
@@ -200,9 +209,9 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
   const handleStart = () => {
     setConfirmState({
       isOpen: true,
-      title: '启动任务确认',
-      message: `确定启动「${task.title}」吗？启动只会请求 Mac 执行，不会在手机端编辑计划。`,
-      confirmLabel: '启动',
+      title: t.startTaskTitle,
+      message: t.startTaskMessage(task.title),
+      confirmLabel: t.startButton,
       confirmVariant: 'primary',
       action: async () => {
         await runConfirmed(() => startTask(task.id, task.revision));
@@ -215,7 +224,7 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
     try {
       await reviewTask(task.id, 'requestReview', undefined, task.revision);
     } catch (error) {
-      setErrorMessage(actionErrorMessage(error));
+      setErrorMessage(actionErrorMessage(error, t));
       await refreshAfterConflict();
     }
   };
@@ -223,9 +232,9 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
   const handleApprove = () => {
     setConfirmState({
       isOpen: true,
-      title: '验收通过确认',
-      message: `确定验收通过「${task.title}」吗？验收只改变任务状态，不合并或推送代码。`,
-      confirmLabel: '验收通过',
+      title: t.approveTaskTitle,
+      message: t.approveTaskMessage(task.title),
+      confirmLabel: t.approvePassConfirmLabel,
       confirmVariant: 'success',
       action: async () => {
         await runConfirmed(() => reviewTask(task.id, 'accept', undefined, task.revision));
@@ -236,9 +245,9 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
   const handleReject = () => {
     setConfirmState({
       isOpen: true,
-      title: '退回并留下反馈',
-      message: '退回会把任务交还给执行流程。若两端状态冲突，反馈会保留，刷新后可重新提交。',
-      confirmLabel: '退回任务',
+      title: t.rejectWithFeedbackTitle,
+      message: t.rejectWithFeedbackMessage,
+      confirmLabel: t.rejectTaskConfirmLabel,
       confirmVariant: 'danger',
       withFeedbackInput: true,
       action: async (feedback) => {
@@ -257,7 +266,7 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
     try {
       await moveTask(task.id, status, task.revision);
     } catch (error) {
-      setErrorMessage(actionErrorMessage(error));
+      setErrorMessage(actionErrorMessage(error, t));
       await refreshAfterConflict();
     }
   };
@@ -265,9 +274,9 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
   const handleCancel = () => {
     setConfirmState({
       isOpen: true,
-      title: '取消任务？',
-      message: `取消「${task.title}」会中断它正在执行的会话。`,
-      confirmLabel: '取消任务',
+      title: t.cancelTaskTitle,
+      message: t.cancelTaskMessage(task.title),
+      confirmLabel: t.cancelTaskButton,
       confirmVariant: 'danger',
       action: async () => { await runConfirmed(() => moveTask(task.id, 'cancelled', task.revision)); }
     });
@@ -279,7 +288,7 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
       if (action === 'retry') await retryGoalTask(task.id, task.revision);
       else await skipGoalTask(task.id, task.revision);
     } catch (error) {
-      setErrorMessage(actionErrorMessage(error));
+      setErrorMessage(actionErrorMessage(error, t));
       await refreshAfterConflict();
     }
   };
@@ -290,42 +299,42 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
 
   return (
     <>
-      <SheetFrame title={task.title} eyebrow="任务详情" onClose={onClose} footer={(
+      <SheetFrame title={task.title} eyebrow={t.taskDetailEyebrow} onClose={onClose} footer={(
         <div className="flex flex-wrap items-center justify-end gap-2 min-w-0 max-w-full">
           {canCancelTask(task.status) && (
             <button type="button" disabled={isActionDisabled} onClick={handleCancel} className="secondary-button text-danger" data-host-actionable="true">
-              取消任务
+              {t.cancelTaskButton}
             </button>
           )}
           {task.canStart && (
             <button type="button" disabled={isActionDisabled || task.blocked} onClick={handleStart} className="primary-button" data-host-actionable="true">
-              <PlayIcon className="h-4 w-4" />启动
+              <PlayIcon className="h-4 w-4" />{t.startButton}
             </button>
           )}
           {task.canReview && (
             <button type="button" disabled={isActionDisabled} onClick={() => void handleRequestReview()} className="secondary-button text-warning" data-host-actionable="true">
-              <EyeIcon className="h-4 w-4" />请求复审
+              <EyeIcon className="h-4 w-4" />{t.requestReviewButton}
             </button>
           )}
           {task.canApprove && (
             <>
-              <button type="button" disabled={isActionDisabled} onClick={handleReject} className="secondary-button text-danger" data-host-actionable="true"><XMarkIcon className="h-4 w-4" />退回</button>
-              <button type="button" disabled={isActionDisabled} onClick={handleApprove} className="primary-button" data-host-actionable="true"><CheckCircleIcon className="h-4 w-4" />验收</button>
+              <button type="button" disabled={isActionDisabled} onClick={handleReject} className="secondary-button text-danger" data-host-actionable="true"><XMarkIcon className="h-4 w-4" />{t.rejectShortButton}</button>
+              <button type="button" disabled={isActionDisabled} onClick={handleApprove} className="primary-button" data-host-actionable="true"><CheckCircleIcon className="h-4 w-4" />{t.approveShortButton}</button>
             </>
           )}
           {task.status === 'rejected' && task.goalID && (
             <>
-              <button type="button" disabled={isActionDisabled} onClick={() => void handleGoalTaskAction('retry')} className="primary-button" data-host-actionable="true"><PlayIcon className="h-4 w-4" />重试</button>
-              <button type="button" disabled={isActionDisabled} onClick={() => void handleGoalTaskAction('skip')} className="secondary-button" data-host-actionable="true">跳过</button>
+              <button type="button" disabled={isActionDisabled} onClick={() => void handleGoalTaskAction('retry')} className="primary-button" data-host-actionable="true"><PlayIcon className="h-4 w-4" />{tc.retry}</button>
+              <button type="button" disabled={isActionDisabled} onClick={() => void handleGoalTaskAction('skip')} className="secondary-button" data-host-actionable="true">{t.skipQuestion}</button>
             </>
           )}
-          {isBusy && <span className="text-xs text-status-running">{actionLoadingText || '处理中…'}</span>}
+          {isBusy && <span className="text-xs text-status-running">{actionLoadingText || t.processingEllipsis}</span>}
         </div>
       )}>
         {(isDisconnected || isSyncing) && (
           <div className="floating-status" role="status">
             <div className={`floating-status__pill${isDisconnected ? ' floating-status__pill--warning' : ''}`}>
-              {isDisconnected ? <><ExclamationTriangleIcon className="h-4 w-4 shrink-0" /><span>当前连接已断开，写入操作已禁用。</span></> : <><span className="loading-spinner loading-spinner--small shrink-0" /><span>正在同步最新状态，请稍候再操作。</span></>}
+              {isDisconnected ? <><ExclamationTriangleIcon className="h-4 w-4 shrink-0" /><span>{t.disconnectedWriteDisabled}</span></> : <><span className="loading-spinner loading-spinner--small shrink-0" /><span>{t.syncingLatestWait}</span></>}
             </div>
           </div>
         )}
@@ -336,59 +345,59 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
             <span className={`thread-status ${taskStatusToneClass(task)}`.trim()}>{taskStatusLabel(task.status)}</span>
             {isStewardOrigin(task.origin) && (
               <span className="shrink-0 rounded bg-[var(--mc-accent-subtle)] px-1.5 py-0.5 text-micro font-medium text-[var(--primary)]">
-                总管
+                {t.stewardBadge}
               </span>
             )}
             {projectName && <span className="truncate max-w-[200px]">{projectName}</span>}
-            <span>更新于 {formatRelativeTime(task.updatedAt)}</span>
-            {task.blocked && <span className="inline-flex items-center gap-1 text-warning"><LockIcon className="h-3.5 w-3.5 shrink-0" />等待 {Math.max(task.dependsOn.length, 1)} 项依赖</span>}
+            <span>{t.updatedAtRelative(formatRelativeTime(task.updatedAt))}</span>
+            {task.blocked && <span className="inline-flex items-center gap-1 text-warning"><LockIcon className="h-3.5 w-3.5 shrink-0" />{t.waitingDependencies(Math.max(task.dependsOn.length, 1))}</span>}
           </div>
 
           <section className="space-y-2 min-w-0" aria-labelledby="task-summary-title">
-            <div className="flex items-center gap-1.5 text-xs font-semibold text-muted"><DocumentTextIcon className="h-4 w-4 shrink-0" /><h3 id="task-summary-title">摘要与说明</h3></div>
-            <div className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] rounded-xl border border-border bg-card-alt p-3.5 text-sm leading-relaxed text-foreground min-w-0">{task.notes || '暂无额外说明。'}</div>
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-muted"><DocumentTextIcon className="h-4 w-4 shrink-0" /><h3 id="task-summary-title">{t.summaryAndNotesHeading}</h3></div>
+            <div className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] rounded-xl border border-border bg-card-alt p-3.5 text-sm leading-relaxed text-foreground min-w-0">{task.notes || t.noExtraNotes}</div>
           </section>
 
           {(task.acceptanceCriteria || (task.rejectCount ?? 0) > 0) && (
             <section className="space-y-2 min-w-0" aria-labelledby="task-acceptance-title">
-              <div className="flex items-center gap-1.5 text-xs font-semibold text-muted"><CheckCircleIcon className="h-4 w-4 shrink-0" /><h3 id="task-acceptance-title">验收标准</h3></div>
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-muted"><CheckCircleIcon className="h-4 w-4 shrink-0" /><h3 id="task-acceptance-title">{t.acceptanceCriteriaHeading}</h3></div>
               <div className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] rounded-xl border border-border bg-card-alt p-3.5 text-sm leading-relaxed text-foreground min-w-0">
-                {task.acceptanceCriteria || '未填写验收标准。'}
+                {task.acceptanceCriteria || t.noAcceptanceCriteria}
               </div>
               {(task.rejectCount ?? 0) > 0 && (
-                <p className="text-xs text-danger">已打回 {task.rejectCount} 次</p>
+                <p className="text-xs text-danger">{t.rejectedTimes(task.rejectCount ?? 0)}</p>
               )}
             </section>
           )}
 
           {(task.reviewSummary || task.reviewFeedback || task.lastFailureReason) && (
             <section className="space-y-2 min-w-0" aria-labelledby="task-feedback-title">
-              <div className="flex items-center gap-1.5 text-xs font-semibold text-muted"><SparklesIcon className="h-4 w-4 shrink-0" /><h3 id="task-feedback-title">执行与反馈</h3></div>
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-muted"><SparklesIcon className="h-4 w-4 shrink-0" /><h3 id="task-feedback-title">{t.executionAndFeedbackHeading}</h3></div>
               {task.reviewSummary && <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] rounded-xl border border-primary/20 bg-primary/5 p-3 text-sm text-foreground min-w-0">{task.reviewSummary}</p>}
               {task.reviewFeedback && <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] rounded-xl border border-warning/20 bg-warning/5 p-3 text-sm text-foreground min-w-0">{task.reviewFeedback}</p>}
-              {task.lastFailureReason && <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] rounded-xl border border-danger/20 bg-danger/5 p-3 text-sm text-danger min-w-0">失败原因：{task.lastFailureReason}</p>}
+              {task.lastFailureReason && <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] rounded-xl border border-danger/20 bg-danger/5 p-3 text-sm text-danger min-w-0">{t.failureReasonPrefix(task.lastFailureReason)}</p>}
             </section>
           )}
 
           {(task.threadID || task.reviewThreadID || task.goalID) && (
             <section className="flex flex-wrap items-center gap-2 border-y border-border py-3 min-w-0">
-              {task.threadID && onOpenThread && <button type="button" className="secondary-button" onClick={() => onOpenThread(task.threadID!)}><CodeBracketIcon className="h-4 w-4" />打开执行会话</button>}
-              {task.reviewThreadID && onOpenReviewThread && <button type="button" className="secondary-button" onClick={() => onOpenReviewThread(task.reviewThreadID!)}><EyeIcon className="h-4 w-4" />打开审阅会话</button>}
-              {task.goalID && onOpenGoal && <button type="button" className="secondary-button" onClick={() => onOpenGoal(task.goalID!)}><SparklesIcon className="h-4 w-4" />打开目标</button>}
+              {task.threadID && onOpenThread && <button type="button" className="secondary-button" onClick={() => onOpenThread(task.threadID!)}><CodeBracketIcon className="h-4 w-4" />{t.openExecutionChat}</button>}
+              {task.reviewThreadID && onOpenReviewThread && <button type="button" className="secondary-button" onClick={() => onOpenReviewThread(task.reviewThreadID!)}><EyeIcon className="h-4 w-4" />{t.openReviewChat}</button>}
+              {task.goalID && onOpenGoal && <button type="button" className="secondary-button" onClick={() => onOpenGoal(task.goalID!)}><SparklesIcon className="h-4 w-4" />{t.openGoal}</button>}
             </section>
           )}
 
-          {task.dependsOn.length > 0 && <section className="space-y-2 min-w-0"><h3 className="text-xs font-semibold text-muted">依赖阻塞</h3><p className="text-sm text-muted">此任务等待 {task.dependsOn.length} 项任务完成；手机端不编辑依赖关系。</p></section>}
+          {task.dependsOn.length > 0 && <section className="space-y-2 min-w-0"><h3 className="text-xs font-semibold text-muted">{t.blockedByDependenciesHeading}</h3><p className="text-sm text-muted">{t.blockedByDependenciesDesc(task.dependsOn.length)}</p></section>}
 
           <section className="space-y-2 min-w-0 max-w-full w-full overflow-hidden">
             <button type="button" className="secondary-button w-full justify-between" onClick={() => setShowDiff((value) => !value)}>
               <span className="inline-flex items-center gap-2"><CodeBracketIcon className="h-4 w-4 text-primary" />Diff</span>
-              <span>{showDiff ? '收起' : '查看'}</span>
+              <span>{showDiff ? t.collapseLabel : t.viewLabel}</span>
             </button>
             {showDiff && <DiffViewer taskID={task.id} defaultCollapsedWhenOver={200} />}
           </section>
 
-          {task.canMove && <section className="space-y-2 border-t border-border pt-4 min-w-0"><h3 className="text-xs font-semibold text-muted">移动到</h3><div className="flex flex-wrap gap-2">{availableMoveTargets.map((status) => <button key={status} type="button" disabled={isActionDisabled} onClick={() => void handleMove(status)} className="secondary-button" data-host-actionable="true"><ChevronRightIcon className="h-3.5 w-3.5" />{taskStatusLabel(status)}</button>)}</div></section>}
+          {task.canMove && <section className="space-y-2 border-t border-border pt-4 min-w-0"><h3 className="text-xs font-semibold text-muted">{t.moveToHeading}</h3><div className="flex flex-wrap gap-2">{availableMoveTargets.map((status) => <button key={status} type="button" disabled={isActionDisabled} onClick={() => void handleMove(status)} className="secondary-button" data-host-actionable="true"><ChevronRightIcon className="h-3.5 w-3.5" />{taskStatusLabel(status)}</button>)}</div></section>}
         </div>
       </SheetFrame>
       <ConfirmDialog
@@ -416,6 +425,8 @@ export const GoalDetailModal: React.FC<GoalDetailModalProps> = ({
   onOpenThread,
   onOpenReviewThread
 }) => {
+  const t = useMessages(componentsMessages);
+  const tc = useMessages(commonMessages);
   const {
     connectionState,
     activeActionTaskID,
@@ -450,7 +461,7 @@ export const GoalDetailModal: React.FC<GoalDetailModalProps> = ({
       await action();
       return true;
     } catch (error) {
-      setErrorMessage(actionErrorMessage(error));
+      setErrorMessage(actionErrorMessage(error, t));
       await refreshBoard().catch(() => undefined);
       return false;
     }
@@ -458,7 +469,7 @@ export const GoalDetailModal: React.FC<GoalDetailModalProps> = ({
 
   const handleStart = () => {
     if (goal.status === 'plan_review' && !previewAcknowledged) {
-      setErrorMessage('请先阅读只读计划预览与依赖，再启动目标。');
+      setErrorMessage(t.readPlanBeforeStartError);
       return;
     }
     void runGoalAction(() => startGoal(goal.id, goal.revision));
@@ -466,7 +477,7 @@ export const GoalDetailModal: React.FC<GoalDetailModalProps> = ({
 
   const handleReplan = () => {
     if (!feedback.trim()) {
-      setErrorMessage('请先填写重规划反馈。');
+      setErrorMessage(t.fillReplanFeedbackError);
       return;
     }
     void runGoalAction(() => replanGoal(goal.id, feedback.trim(), goal.revision)).then((succeeded) => {
@@ -481,56 +492,56 @@ export const GoalDetailModal: React.FC<GoalDetailModalProps> = ({
 
   return (
     <>
-      <SheetFrame title={goal.title} eyebrow="目标详情" onClose={onClose} footer={(
+      <SheetFrame title={goal.title} eyebrow={t.goalDetailEyebrow} onClose={onClose} footer={(
         <div className="flex flex-wrap items-center justify-end gap-2 min-w-0 max-w-full">
           {goal.planThreadID && onOpenThread && (
             <button
               type="button"
               className="secondary-button"
               onClick={() => onOpenThread(goal.planThreadID!)}
-              title="可以在这里询问进度、追加任务"
+              title={t.goalChatTooltip}
             >
               <MessageIcon className="h-4 w-4" />
-              {goal.status === 'planning' || goal.status === 'plan_failed' ? '规划对话' : 'Goal 对话'}
+              {goal.status === 'planning' || goal.status === 'plan_failed' ? t.planningChatButton : t.goalChatButton}
             </button>
           )}
-          {goal.status === 'plan_review' || goal.status === 'paused' ? <button type="button" disabled={disabled || (goal.status === 'plan_review' && !previewAcknowledged)} onClick={handleStart} className="primary-button" data-host-actionable="true"><PlayIcon className="h-4 w-4" />{goal.status === 'paused' ? '继续' : '启动'}</button> : null}
-          {goal.status === 'running' && <button type="button" disabled={disabled} onClick={() => void runGoalAction(() => pauseGoal(goal.id, goal.revision))} className="secondary-button" data-host-actionable="true"><EyeIcon className="h-4 w-4" />暂停</button>}
-          {(goal.status === 'plan_failed' || goal.status === 'plan_review') && <button type="button" disabled={disabled || !feedback.trim()} onClick={handleReplan} className="secondary-button" data-host-actionable="true"><SparklesIcon className="h-4 w-4" />重新规划</button>}
-          {!['completed', 'cancelled'].includes(goal.status) && <button type="button" disabled={disabled} onClick={() => setCancelOpen(true)} className="secondary-button text-danger" data-host-actionable="true"><XMarkIcon className="h-4 w-4" />取消</button>}
-          {isBusy && <span className="text-xs text-status-running">{actionLoadingText || '处理中…'}</span>}
+          {goal.status === 'plan_review' || goal.status === 'paused' ? <button type="button" disabled={disabled || (goal.status === 'plan_review' && !previewAcknowledged)} onClick={handleStart} className="primary-button" data-host-actionable="true"><PlayIcon className="h-4 w-4" />{goal.status === 'paused' ? t.resumeButton : t.startButton}</button> : null}
+          {goal.status === 'running' && <button type="button" disabled={disabled} onClick={() => void runGoalAction(() => pauseGoal(goal.id, goal.revision))} className="secondary-button" data-host-actionable="true"><EyeIcon className="h-4 w-4" />{t.pauseButton}</button>}
+          {(goal.status === 'plan_failed' || goal.status === 'plan_review') && <button type="button" disabled={disabled || !feedback.trim()} onClick={handleReplan} className="secondary-button" data-host-actionable="true"><SparklesIcon className="h-4 w-4" />{t.replanButton}</button>}
+          {!['completed', 'cancelled'].includes(goal.status) && <button type="button" disabled={disabled} onClick={() => setCancelOpen(true)} className="secondary-button text-danger" data-host-actionable="true"><XMarkIcon className="h-4 w-4" />{tc.cancel}</button>}
+          {isBusy && <span className="text-xs text-status-running">{actionLoadingText || t.processingEllipsis}</span>}
         </div>
       )}>
         <div className="space-y-5 min-w-0 max-w-full w-full overflow-x-hidden">
           {errorMessage && <div className="inline-alert inline-alert--danger min-w-0 break-words" role="alert"><ExclamationTriangleIcon className="h-4 w-4 shrink-0" /><span className="min-w-0 break-words [overflow-wrap:anywhere]">{errorMessage}</span></div>}
-          {isDisconnected && <div className="inline-alert inline-alert--warning min-w-0 break-words" role="status"><ExclamationTriangleIcon className="h-4 w-4 shrink-0" /><span>当前连接已断开，写入操作已禁用。</span></div>}
+          {isDisconnected && <div className="inline-alert inline-alert--warning min-w-0 break-words" role="status"><ExclamationTriangleIcon className="h-4 w-4 shrink-0" /><span>{t.disconnectedWriteDisabled}</span></div>}
           <div className="flex flex-wrap items-center gap-2 text-xs text-muted min-w-0">
             <span className={`thread-status ${goalStatusClass(goal.status)}`.trim()}>{goalStatusLabel(goal.status)}</span>
             {isStewardOrigin(goal.owner) && (
               <span className="shrink-0 rounded bg-[var(--mc-accent-subtle)] px-1.5 py-0.5 text-micro font-medium text-[var(--primary)]">
-                总管
+                {t.stewardBadge}
               </span>
             )}
             {projectName && <span className="truncate max-w-[200px]">{projectName}</span>}
-            <span>{goal.progress.done}/{goal.progress.total} 完成</span>
-            {goal.progress.failed > 0 && <span className="text-danger">失败 {goal.progress.failed}</span>}
-            {goal.progress.blocked > 0 && <span className="text-warning">依赖阻塞 {goal.progress.blocked}</span>}
-            {goal.progress.waitingOnYou > 0 && <span>待你处理 {goal.progress.waitingOnYou}</span>}
+            <span>{t.goalDoneProgress(goal.progress.done, goal.progress.total)}</span>
+            {goal.progress.failed > 0 && <span className="text-danger">{t.goalFailedProgress(goal.progress.failed)}</span>}
+            {goal.progress.blocked > 0 && <span className="text-warning">{t.goalBlockedProgress(goal.progress.blocked)}</span>}
+            {goal.progress.waitingOnYou > 0 && <span>{t.goalWaitingProgress(goal.progress.waitingOnYou)}</span>}
           </div>
 
           <section className="space-y-2 min-w-0">
-            <h3 className="text-xs font-semibold text-muted">目标策略</h3>
+            <h3 className="text-xs font-semibold text-muted">{t.goalPolicyHeading}</h3>
             <div className="rounded-xl border border-primary/20 bg-primary/5 p-3 text-sm leading-relaxed text-foreground break-words [overflow-wrap:anywhere] min-w-0">
-              {goal.policy.maxConcurrency === 1 ? '串行执行' : `最多同时执行 ${goal.policy.maxConcurrency} 项`} · {goal.policy.previewPlan ? '先预览计划' : '直接执行'} · {goal.policy.autoAccept ? '自动验收：完成后自动标记完成' : '需人工验收：完成后进入待审阅'} · 最多 {goal.policy.maxAttempts} 次尝试
+              {goal.policy.maxConcurrency === 1 ? t.goalSerial : t.goalMaxConcurrency(goal.policy.maxConcurrency)} · {goal.policy.previewPlan ? t.goalPreviewPlanFirst : t.goalExecuteDirectly} · {goal.policy.autoAccept ? t.goalAutoAccept : t.goalManualAccept} · {t.goalMaxAttempts(goal.policy.maxAttempts)}
             </div>
           </section>
 
           <section className="space-y-2 min-w-0">
-            <h3 className="text-xs font-semibold text-muted">目标描述</h3>
+            <h3 className="text-xs font-semibold text-muted">{t.goalDescriptionHeading}</h3>
             <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] rounded-xl border border-border bg-card-alt p-3.5 text-sm leading-relaxed text-foreground min-w-0">{goal.prompt}</p>
             {stalled && (
               <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-sm text-warning min-w-0">
-                卡住了：有任务失败或在等你处理，没有可运行的任务
+                {t.goalStalledMessage}
               </p>
             )}
             {goal.statusReason && <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-sm text-muted min-w-0">{goal.statusReason}</p>}
@@ -539,20 +550,20 @@ export const GoalDetailModal: React.FC<GoalDetailModalProps> = ({
 
           {goal.status === 'plan_review' && (
             <section className="space-y-3 rounded-xl border border-primary/25 bg-primary/5 p-3.5 min-w-0" aria-labelledby="goal-preview-title">
-              <div><h3 id="goal-preview-title" className="text-sm font-semibold text-foreground">只读计划预览</h3><p className="mt-1 text-xs text-muted">查看任务与依赖后才能启动；计划内容不在手机端逐项编辑。</p></div>
+              <div><h3 id="goal-preview-title" className="text-sm font-semibold text-foreground">{t.readonlyPlanPreviewHeading}</h3><p className="mt-1 text-xs text-muted">{t.readonlyPlanPreviewHint}</p></div>
               <div className="space-y-2 min-w-0">
-                {goalTasks.length === 0 && <p className="text-xs text-muted">当前快照尚未返回计划任务。</p>}
-                {goalTasks.map((task) => <button key={task.id} type="button" className="flex w-full items-center justify-between gap-3 border-b border-border-subtle py-2 text-left last:border-0 min-w-0" onClick={() => onOpenTask(task)}><span className="min-w-0 truncate text-sm text-foreground">{task.title}</span><span className="shrink-0 text-micro text-muted">{task.dependsOn.length ? `依赖 ${task.dependsOn.length} 项` : '无依赖'}</span></button>)}
+                {goalTasks.length === 0 && <p className="text-xs text-muted">{t.noPlanTasksReturned}</p>}
+                {goalTasks.map((task) => <button key={task.id} type="button" className="flex w-full items-center justify-between gap-3 border-b border-border-subtle py-2 text-left last:border-0 min-w-0" onClick={() => onOpenTask(task)}><span className="min-w-0 truncate text-sm text-foreground">{task.title}</span><span className="shrink-0 text-micro text-muted">{task.dependsOn.length ? t.dependenciesCount(task.dependsOn.length) : t.noDependencies}</span></button>)}
               </div>
-              <label className="flex items-start gap-2 text-xs text-foreground min-w-0"><input type="checkbox" checked={previewAcknowledged} onChange={(event) => setPreviewAcknowledged(event.target.checked)} className="shrink-0 mt-0.5" /><span>我已阅读当前计划与依赖。</span></label>
+              <label className="flex items-start gap-2 text-xs text-foreground min-w-0"><input type="checkbox" checked={previewAcknowledged} onChange={(event) => setPreviewAcknowledged(event.target.checked)} className="shrink-0 mt-0.5" /><span>{t.acknowledgePlanAndDeps}</span></label>
             </section>
           )}
 
-          {(goal.status === 'plan_failed' || goal.status === 'plan_review') && <section className="space-y-2 min-w-0"><label htmlFor="goal-replan-feedback" className="text-xs font-semibold text-muted">规划反馈</label><textarea id="goal-replan-feedback" value={feedback} onChange={(event) => setFeedback(event.target.value)} className="pairing-input min-h-24 resize-y w-full min-w-0" placeholder="告诉 Mac 需要如何调整规划" disabled={disabled} /></section>}
+          {(goal.status === 'plan_failed' || goal.status === 'plan_review') && <section className="space-y-2 min-w-0"><label htmlFor="goal-replan-feedback" className="text-xs font-semibold text-muted">{t.replanFeedbackLabel}</label><textarea id="goal-replan-feedback" value={feedback} onChange={(event) => setFeedback(event.target.value)} className="pairing-input min-h-24 resize-y w-full min-w-0" placeholder={t.replanFeedbackPlaceholder} disabled={disabled} /></section>}
 
           {hasOutputs && (
             <section className="space-y-2 min-w-0">
-              <h3 className="text-xs font-semibold text-muted">产出</h3>
+              <h3 className="text-xs font-semibold text-muted">{t.outputsHeading}</h3>
               <div className="space-y-3 min-w-0">
                 {goalTasks.map((task) => {
                   if (!task.reviewSummary?.trim()) return null;
@@ -585,7 +596,7 @@ export const GoalDetailModal: React.FC<GoalDetailModalProps> = ({
                               onClick={() => onOpenThread(task.threadID!)}
                             >
                               <CodeBracketIcon className="h-3.5 w-3.5" />
-                              <span>打开会话</span>
+                              <span>{t.openChatButton}</span>
                             </button>
                           )}
                           {onOpenReviewThread && (
@@ -595,7 +606,7 @@ export const GoalDetailModal: React.FC<GoalDetailModalProps> = ({
                               onClick={() => onOpenReviewThread(task.threadID!)}
                             >
                               <EyeIcon className="h-3.5 w-3.5" />
-                              <span>查看改动</span>
+                              <span>{t.viewChangesButton}</span>
                             </button>
                           )}
                         </div>
@@ -608,16 +619,16 @@ export const GoalDetailModal: React.FC<GoalDetailModalProps> = ({
           )}
 
           <section className="space-y-2 min-w-0">
-            <h3 className="text-xs font-semibold text-muted">目标任务</h3>
-            {goalTasks.length === 0 ? <p className="text-sm text-muted">暂无任务快照。</p> : goalTasks.map((task) => <button key={task.id} type="button" className="flex w-full items-center justify-between gap-3 border-b border-border-subtle py-3 text-left last:border-0 min-w-0" onClick={() => onOpenTask(task)}><span className="min-w-0 truncate text-sm text-foreground">{task.title}</span><span className={`shrink-0 text-xs font-medium ${taskStatusToneClass(task) || 'text-muted'}`}>{taskStatusLabel(task.status)}{task.lastFailureReason ? ' · 失败' : ''}</span></button>)}
+            <h3 className="text-xs font-semibold text-muted">{t.goalTasksHeading}</h3>
+            {goalTasks.length === 0 ? <p className="text-sm text-muted">{t.noTaskSnapshot}</p> : goalTasks.map((task) => <button key={task.id} type="button" className="flex w-full items-center justify-between gap-3 border-b border-border-subtle py-3 text-left last:border-0 min-w-0" onClick={() => onOpenTask(task)}><span className="min-w-0 truncate text-sm text-foreground">{task.title}</span><span className={`shrink-0 text-xs font-medium ${taskStatusToneClass(task) || 'text-muted'}`}>{taskStatusLabel(task.status)}{task.lastFailureReason ? t.failedSuffix : ''}</span></button>)}
           </section>
         </div>
       </SheetFrame>
       <ConfirmDialog
         isOpen={cancelOpen}
-        title="取消目标？"
-        message="取消会中断正在运行的任务，并使目标进入终态。此操作需要 Mac 确认，不会自动重放。"
-        confirmLabel="确认取消"
+        title={t.cancelGoalTitle}
+        message={t.cancelGoalMessage}
+        confirmLabel={t.confirmCancelGoal}
         confirmVariant="danger"
         isLoading={isBusy}
         onConfirm={() => void handleCancel()}

@@ -1,4 +1,6 @@
 import React from 'react';
+import { useMessages } from '../i18n/LanguageProvider';
+import { filesMessages } from '../i18n/messages/files';
 import { CodeBlock } from './MarkdownView';
 import { loadMermaid } from '../utils/lazyMermaid';
 
@@ -43,6 +45,7 @@ export function MermaidBlock({ content }: { content: string }) {
   const [rendered, setRendered] = React.useState<RenderedDiagram | null>(null);
   const [failed, setFailed] = React.useState(false);
   const [showSource, setShowSource] = React.useState(false);
+  const t = useMessages(filesMessages);
   const containerRef = React.useRef<HTMLDivElement>(null);
 
   React.useEffect(() => {
@@ -91,7 +94,7 @@ export function MermaidBlock({ content }: { content: string }) {
   return (
     <div className="min-w-0 space-y-2">
       <button type="button" className="secondary-button touch-hit-44 text-mc-footnote" onClick={() => setShowSource((value) => !value)}>
-        {showSource ? '查看图表' : '查看源码'}
+        {showSource ? t.viewDiagram : t.viewSource}
       </button>
       {showSource ? <CodeBlock content={content} language="mermaid" /> : (
         <div

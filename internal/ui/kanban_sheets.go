@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
 )
 
 // openKanbanNewTaskSheet 打开新建任务弹窗。
@@ -92,7 +93,7 @@ func kanbanProjectDisplayName(p Project) string {
 	if name := strings.TrimSpace(p.Name); name != "" {
 		return name
 	}
-	return "未命名项目"
+	return locale.T("swmUnnamedProject")
 }
 
 // kanbanProjectListOptions 把项目列表转换成下拉可选行：过滤掉路径为空的项目
@@ -148,7 +149,7 @@ func kanbanSheetProjectPicker(c *ui.Context, s *chatState, projectID string, onS
 	kanbanModalMu.Unlock()
 	nextOpen := !open
 
-	name := "选择项目"
+	name := locale.T("swmSelectProject")
 	for _, opt := range opts {
 		if opt.ID == projectID {
 			name = opt.Name
@@ -158,7 +159,7 @@ func kanbanSheetProjectPicker(c *ui.Context, s *chatState, projectID string, onS
 
 	ui.Column(c.Key("kanban-sheet-project")).Gap(Space1).Children(func() {
 		btn := ui.ButtonBase(c.Key("kanban-sheet-project-toggle")).
-			Label("项目").
+			Label(locale.T("swmProject")).
 			FillWidth().
 			Height(ControlMD).
 			Padding(0, Space3).
@@ -209,9 +210,9 @@ func kanbanSheetProjectPicker(c *ui.Context, s *chatState, projectID string, onS
 				Children(func() {
 					searchList(c, searchListProps{
 						Key:         "kanban-sheet-project",
-						Label:       "搜索项目",
-						Placeholder: "选择项目…",
-						Empty:       "无匹配项目",
+						Label:       locale.T("swmSearchProjects"),
+						Placeholder: locale.T("swmSelectProjectPlaceholder"),
+						Empty:       locale.T("swmNoMatchingProjects"),
 						Items:       items,
 						State:       &kst.pickerList,
 						OnSelect: func(id string) {
@@ -258,13 +259,13 @@ func renderKanbanNewTaskSheet(c *ui.Context, s *chatState) {
 				FillWidth().
 				AlignItems(ui.Center).
 				Children(func() {
-					ui.Text(c, "新建任务").
+					ui.Text(c, locale.T("swmKanbanNewTask")).
 						FontSize(uiFont(TypeTitle)).
 						FontWeight(600).
 						TextColor(ThemePrimaryText(c)).
 						Grow(1)
 					Button(c.Key("kanban-new-task-cancel"), ButtonOpts{
-						Text:    "取消",
+						Text:    locale.T("commonCancel"),
 						Label:   "kanban-new-task-cancel",
 						Variant: ButtonSecondary,
 						OnClick: func() {
@@ -277,10 +278,11 @@ func renderKanbanNewTaskSheet(c *ui.Context, s *chatState) {
 				ui.Column(c.Key("kanban-new-task-fields")).FillWidth().Gap(Space5).Children(func() {
 					// 任务标题（可留空，由备注自动生成标题）
 					ui.Column(c.Key("kanban-new-task-title-field")).FillWidth().Gap(Space2).Children(func() {
-						kanbanSheetLabel(c, "任务标题", "任务标题")
+						taskTitle := locale.T("swmKanbanTaskTitle")
+						kanbanSheetLabel(c, taskTitle, taskTitle)
 						input := ui.TextInput(c.Key("kanban-new-task-title"), &ks.newTaskTitle).
 							Label("kanban-new-task-title").
-							Placeholder("可选：留空则用备注自动生成标题").
+							Placeholder(locale.T("swmKanbanTitlePlaceholder")).
 							FillWidth().
 							AutoFocus()
 						if input.Changed() {
@@ -292,7 +294,8 @@ func renderKanbanNewTaskSheet(c *ui.Context, s *chatState) {
 
 					// 项目
 					ui.Column(c.Key("kanban-new-task-project-field")).FillWidth().Gap(Space2).Children(func() {
-						kanbanSheetLabel(c, "项目", "项目")
+						projLabel := locale.T("swmProject")
+						kanbanSheetLabel(c, projLabel, projLabel)
 						kanbanSheetProjectPicker(c, s, projectID, func(id string) {
 							kanbanMu.Lock()
 							ks.newTaskProjectID = id
@@ -304,7 +307,8 @@ func renderKanbanNewTaskSheet(c *ui.Context, s *chatState) {
 
 					// 需求与备注（多行）
 					ui.Column(c.Key("kanban-new-task-notes-field")).FillWidth().Gap(Space2).Children(func() {
-						kanbanSheetLabel(c, "需求与备注", "需求与备注")
+						notesLabel := locale.T("swmKanbanNotesLabel")
+						kanbanSheetLabel(c, notesLabel, notesLabel)
 						input := ui.TextArea(c.Key("kanban-new-task-notes"), &ks.newTaskNotes).
 							Label("kanban-new-task-notes").
 							Lines(4, 6).
@@ -327,9 +331,10 @@ func renderKanbanNewTaskSheet(c *ui.Context, s *chatState) {
 						ui.Text(c, errMsg).TextColor(ThemeDanger(c))
 					}
 					ui.Box(c.Key("kanban-new-task-footer-spacer")).Grow(1)
+					saveTask := locale.T("swmKanbanSaveTask")
 					Button(c.Key("kanban-new-task-save"), ButtonOpts{
-						Text:     "保存任务",
-						Label:    "保存任务",
+						Text:     saveTask,
+						Label:    saveTask,
 						Variant:  ButtonPrimary,
 						Disabled: busy || (strings.TrimSpace(title) == "" && strings.TrimSpace(notes) == ""),
 						OnClick: func() {
@@ -359,7 +364,7 @@ func submitKanbanNewTask(s *chatState) {
 	kanbanMu.Unlock()
 
 	if projectID == "" {
-		s.setToast("请选择项目")
+		s.setToast(locale.T("swmToastSelectProject"))
 		return
 	}
 	if title == "" {
@@ -373,7 +378,7 @@ func submitKanbanNewTask(s *chatState) {
 		}
 		title = strings.TrimSpace(string(runes))
 		if title == "" {
-			title = "未命名任务"
+			title = locale.T("swmUnnamedTask")
 		}
 	}
 
@@ -413,13 +418,13 @@ func renderKanbanNewGoalSheet(c *ui.Context, s *chatState) {
 				Gap(Space4).
 				Children(func() {
 					ui.Column(c.Key("kanban-new-goal-header-text")).Grow(1).Gap(Space1).Children(func() {
-						ui.Text(c, "新建目标").
+						ui.Text(c, locale.T("swmKanbanNewGoal")).
 							FontSize(uiFont(TypePageTitle)).
 							FontWeight(600).
 							TextColor(ThemePrimaryText(c))
 					})
 					Button(c.Key("kanban-new-goal-cancel"), ButtonOpts{
-						Text:    "取消",
+						Text:    locale.T("commonCancel"),
 						Label:   "kanban-new-goal-cancel",
 						Variant: ButtonSecondary,
 						OnClick: func() {
@@ -441,7 +446,7 @@ func renderKanbanNewGoalSheet(c *ui.Context, s *chatState) {
 						Children(func() {
 							input := ui.TextArea(c.Key("kanban-new-goal-prompt"), &ks.newGoalPrompt).
 								Label("kanban-new-goal-prompt").
-								Placeholder("例如：为设置页加上深色模式，并补上测试").
+								Placeholder(locale.T("swmGoalPromptPlaceholder")).
 								FontSize(uiFont(TypeProse)).
 								Lines(5, 9).
 								FillWidth().
@@ -479,9 +484,10 @@ func renderKanbanNewGoalSheet(c *ui.Context, s *chatState) {
 						ui.Text(c, errMsg).TextColor(ThemeDanger(c))
 					}
 					ui.Box(c).Grow(1)
+					planGoal := locale.T("swmGoalPlanAction")
 					Button(c.Key("kanban-new-goal-create"), ButtonOpts{
-						Text:     "规划目标",
-						Label:    "规划目标",
+						Text:     planGoal,
+						Label:    planGoal,
 						Variant:  ButtonPrimary,
 						Size:     ControlLG,
 						Disabled: !canCreate,
@@ -527,11 +533,11 @@ func submitKanbanNewGoal(s *chatState) {
 	kanbanMu.Unlock()
 
 	if projectID == "" {
-		s.setToast("请选择项目")
+		s.setToast(locale.T("swmToastSelectProject"))
 		return
 	}
 	if prompt == "" {
-		s.setToast("目标 Prompt 不能为空")
+		s.setToast(locale.T("swmToastGoalPromptEmpty"))
 		return
 	}
 

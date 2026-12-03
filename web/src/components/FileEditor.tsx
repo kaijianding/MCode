@@ -3,6 +3,9 @@
 // 单文件上限与宿主一致（512 KiB），超限时禁用保存。
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useMessages } from '../i18n/LanguageProvider';
+import { commonMessages } from '../i18n/messages/common';
+import { filesMessages } from '../i18n/messages/files';
 import {
   filesWriteErrorText,
   isFileWriteConflict,
@@ -57,6 +60,8 @@ export const FileEditor: React.FC<FileEditorProps> = ({
   onSaved,
   reload
 }) => {
+  const t = useMessages(filesMessages);
+  const tc = useMessages(commonMessages);
   const { write } = useRemoteFilesWriteApi();
 
   // baseline 是磁盘上的内容：content 与它不同即为未保存改动。
@@ -133,11 +138,11 @@ export const FileEditor: React.FC<FileEditorProps> = ({
       setHash(next.hash);
       setConflict(false);
     } catch (err) {
-      setError(err instanceof Error ? err.message : '重新载入失败，请稍后重试');
+      setError(err instanceof Error ? err.message : t.reloadFailedRetry);
     } finally {
       setReloading(false);
     }
-  }, [path, reload, reloading, saving]);
+  }, [path, reload, reloading, saving, t]);
 
   // Tab 在 textarea 里默认会切走焦点：拦下来插入制表符，保留文件里的缩进风格。
   const handleKeyDown = useCallback(
@@ -170,7 +175,7 @@ export const FileEditor: React.FC<FileEditorProps> = ({
               dirty ? 'text-amber-600 dark:text-amber-400' : 'text-[var(--foreground-muted)]'
             }`}
           >
-            {dirty ? '有未保存改动' : '与磁盘一致'}
+            {dirty ? t.unsavedChangesBadge : t.syncedWithDiskBadge}
           </span>
           <span className="text-mc-caption text-[var(--foreground-muted)] font-mono shrink-0">
             {formatBytes(contentBytes)}
@@ -183,7 +188,7 @@ export const FileEditor: React.FC<FileEditorProps> = ({
             disabled={saving}
             className="secondary-button text-xs py-1 px-2.5"
           >
-            返回预览
+            {t.backToPreview}
           </button>
           <button
             type="button"
@@ -192,7 +197,7 @@ export const FileEditor: React.FC<FileEditorProps> = ({
             className="primary-button text-xs py-1 px-2.5 inline-flex items-center gap-1 disabled:opacity-50"
           >
             {saving && <ArrowPathIcon className="w-3 h-3 animate-spin" />}
-            <span>{saving ? '保存中…' : '保存'}</span>
+            <span>{saving ? t.saving : tc.save}</span>
           </button>
         </div>
       </div>
@@ -203,9 +208,9 @@ export const FileEditor: React.FC<FileEditorProps> = ({
           className="shrink-0 p-2.5 rounded-xl border border-[var(--border)] bg-[var(--card)] text-xs space-y-2"
           role="alert"
         >
-          <p className="font-semibold text-[var(--foreground)]">文件已在别处被修改</p>
+          <p className="font-semibold text-[var(--foreground)]">{t.fileModifiedElsewhereTitle}</p>
           <p className="text-[var(--foreground-muted)]">
-            磁盘内容与读取时不一致，保存已取消。可以重新载入磁盘版本（放弃我的改动），或仍然用当前内容覆盖。
+            {t.fileModifiedElsewhereDesc}
           </p>
           <div className="flex items-center gap-1.5 flex-wrap">
             <button
@@ -214,7 +219,7 @@ export const FileEditor: React.FC<FileEditorProps> = ({
               disabled={reloading || saving}
               className="secondary-button text-xs py-1 px-2.5"
             >
-              {reloading ? '正在重新载入…' : '重新载入（放弃我的改动）'}
+              {reloading ? t.reloading : t.reloadDiscardMine}
             </button>
             <button
               type="button"
@@ -222,7 +227,7 @@ export const FileEditor: React.FC<FileEditorProps> = ({
               disabled={reloading || saving}
               className="settings-action settings-action--danger settings-inline-button text-xs"
             >
-              仍然覆盖
+              {t.overwriteAnyway}
             </button>
           </div>
         </div>
@@ -233,14 +238,14 @@ export const FileEditor: React.FC<FileEditorProps> = ({
           className="shrink-0 p-2.5 rounded-xl border border-[var(--danger-border,var(--border))] bg-[var(--card)] text-xs"
           role="alert"
         >
-          <p className="font-semibold text-[var(--danger-foreground)]">保存失败</p>
+          <p className="font-semibold text-[var(--danger-foreground)]">{t.saveFailedTitle}</p>
           <p className="text-[var(--foreground-muted)] break-words">{error}</p>
         </div>
       )}
 
       {overLimit && (
         <div className="shrink-0 p-2.5 rounded-xl border border-[var(--border)] bg-[var(--card)] text-xs text-[var(--foreground-muted)]">
-          内容已超过单文件保存上限 512 KiB（当前 {formatBytes(contentBytes)}），保存已禁用，请删减后再试。
+          {t.overEditableLimitNotice(formatBytes(contentBytes))}
         </div>
       )}
 
@@ -252,15 +257,15 @@ export const FileEditor: React.FC<FileEditorProps> = ({
         spellCheck={false}
         autoCapitalize="off"
         autoCorrect="off"
-        aria-label={`编辑 ${fileName}`}
+        aria-label={t.editFileAria(fileName)}
         className="flex-1 min-h-[200px] w-full resize-none rounded-xl border border-[var(--border)] bg-[var(--user-bubble)] p-2.5 font-mono text-xs leading-5 text-[var(--foreground)] outline-none focus:border-[var(--primary)]"
       />
 
       <ConfirmDialog
         isOpen={confirmOverwrite}
-        title="仍然覆盖？"
-        message={`「${fileName}」在磁盘上已被改过，覆盖会丢弃磁盘上的那部分改动，且无法撤销。`}
-        confirmLabel="覆盖保存"
+        title={t.overwriteConfirmTitle}
+        message={t.overwriteConfirmMessage(fileName)}
+        confirmLabel={t.overwriteConfirmButton}
         confirmVariant="danger"
         isLoading={saving}
         onConfirm={handleOverwrite}

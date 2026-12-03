@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 	"mcode/internal/git"
+	"mcode/internal/locale"
 )
 
 // PR 只读查看弹窗：左列是当前仓库开放的 PR/MR 列表，右侧是选中项的详情。
@@ -258,7 +259,7 @@ func (s *chatState) fetchGitPRList() {
 	if !ok {
 		st.mu.Lock()
 		st.listLoading = false
-		st.listErr = "当前客户端不支持读取 PR 列表"
+		st.listErr = locale.T("gitPRListUnsupported")
 		st.mu.Unlock()
 		s.invalidate()
 		return
@@ -310,7 +311,7 @@ func (s *chatState) fetchGitPRList() {
 		st.listLoading = false
 		autoSelect := 0
 		if err != nil {
-			st.listErr = "读取 PR 列表失败: " + err.Error()
+			st.listErr = locale.T("gitPRListFailed", "err", err.Error())
 		} else {
 			st.prs = prs
 			st.listErr = ""
@@ -388,13 +389,13 @@ func gitPRMergeBlocked(detail git.PRDetail) bool {
 func gitPRSuccessToast(kind string) string {
 	switch kind {
 	case "approve":
-		return "已批准"
+		return locale.T("gitPRApproved")
 	case "comment":
-		return "已提交评论"
+		return locale.T("gitPRCommentSubmitted")
 	case "request-changes":
-		return "已要求修改"
+		return locale.T("gitPRChangesRequestedDone")
 	case "merge":
-		return "已合并"
+		return locale.T("gitPRMerged")
 	default:
 		return ""
 	}
@@ -426,7 +427,7 @@ func (s *chatState) runGitPRAction(kind, method string) {
 				if err != nil {
 					s.setToast(err.Error())
 				} else if reason != "" {
-					s.setToast(fmt.Sprintf("已保留 PR #%d 的工作区：%s", number, reason))
+					s.setToast(locale.T("gitPRWorktreeKept", "number", number, "reason", reason))
 				}
 			}()
 		}
@@ -488,7 +489,7 @@ func (s *chatState) runGitPRResolve() {
 		newID := ""
 		if err == nil {
 			prompt := fmt.Sprintf("这个 worktree 正在把 origin/%s 合并进 PR #%d 的分支 %s，出现了冲突。请逐个解决冲突文件，保持双方意图，跑相关测试，然后完成合并提交。不要推送。", detail.BaseBranch, number, detail.HeadBranch)
-			newID, err = s.createGitPRThread(threadID, number, path, fmt.Sprintf("解决 PR #%d 冲突", number), prompt)
+			newID, err = s.createGitPRThread(threadID, number, path, locale.T("gitPRResolveThreadTitle", "number", number), prompt)
 		}
 		s.finishGitPRThreadAction(st, seq, number, newID, err)
 	}()
@@ -526,7 +527,7 @@ func (s *chatState) runGitPRCheckoutThread(kind string) {
 		if err == nil {
 			title, prompt := fmt.Sprintf("PR #%d", number), ""
 			if kind == "ai-review" {
-				title = fmt.Sprintf("审查 PR #%d", number)
+				title = locale.T("gitPRReviewThreadTitle", "number", number)
 				prompt = fmt.Sprintf(GitPRAIReviewPrompt, number, detail.Title, detail.BaseBranch, detail.BaseBranch, detail.BaseBranch)
 			}
 			newID, err = s.createGitPRThread(threadID, number, path, title, prompt)
@@ -587,7 +588,7 @@ func (s *chatState) notifyStaleGitPRThread(open bool, number int, newID string) 
 		s.selectThread(newID)
 		return
 	}
-	s.setToast(fmt.Sprintf("PR #%d 的会话已创建", number))
+	s.setToast(locale.T("gitPRChatCreated", "number", number))
 }
 
 // createGitPRThread 在 PR 所属项目新建普通会话，命名后切到 worktree，并按需发送首条消息。
@@ -596,7 +597,7 @@ func (s *chatState) createGitPRThread(threadID string, number int, path, title, 
 	th, ok := s.threadSnapshotLocked(threadID)
 	s.mu.Unlock()
 	if !ok || th.ProjectID == "" {
-		return "", fmt.Errorf("找不到 PR 所属项目")
+		return "", fmt.Errorf("%s", locale.T("gitPRProjectNotFound"))
 	}
 	opts := s.newThreadOptions(th.ProjectID)
 	opts.Provisional = false
@@ -616,7 +617,7 @@ func (s *chatState) createGitPRThread(threadID string, number int, path, title, 
 		if _, err := s.client.Send(context.Background(), id, prompt); err != nil {
 			// 会话已切入 PR worktree，删除会连带清理可能复用的 PR worktree 及其本地改动。
 			_ = s.refreshProjectThreads(context.Background(), th.ProjectID)
-			return id, fmt.Errorf("会话已创建，但首条消息发送失败：%w", err)
+			return id, fmt.Errorf("%s", locale.T("gitPRChatSendFailed", "err", err.Error()))
 		}
 	}
 	// 让新会话出现在侧栏；列表刷新失败不影响已经切过去的会话。
@@ -632,7 +633,7 @@ func (s *chatState) fetchGitPRDetail(number int, seq uint64) {
 		st.mu.Lock()
 		if st.detailSeq == seq {
 			st.detailLoading = false
-			st.detailErr = "当前客户端不支持读取 PR 详情"
+			st.detailErr = locale.T("gitPRDetailUnsupported")
 		}
 		st.mu.Unlock()
 		s.invalidate()
@@ -651,7 +652,7 @@ func (s *chatState) fetchGitPRDetail(number int, seq uint64) {
 		needConflicts := false
 		conflictBase := ""
 		if err != nil {
-			st.detailErr = "读取 PR 详情失败: " + err.Error()
+			st.detailErr = locale.T("gitPRDetailFailed", "err", err.Error())
 			st.resetConflictsLocked()
 		} else {
 			loaded := detail
@@ -680,7 +681,7 @@ func (s *chatState) fetchGitPRConflicts(number int, base string, detailSeq uint6
 		if st.detailSeq == detailSeq && st.selected == number {
 			st.conflictNumber = number
 			st.conflictLoading = false
-			st.conflictErr = "当前客户端不支持读取冲突文件"
+			st.conflictErr = locale.T("gitPRConflictsUnsupported")
 		}
 		st.mu.Unlock()
 		s.invalidate()
@@ -750,7 +751,7 @@ func renderGitPRWindow(c *ui.Context, s *chatState) {
 	contentH := max(0, winH-beeWindowStripHeight-2*Space5)
 
 	ui.Column(c.Key("git-pr-window-root")).
-		Label("PR 窗口").
+		Label(locale.T("gitPRWindow")).
 		Fill().
 		Background(ThemeWindowBg(c)).
 		Clip().
@@ -781,7 +782,7 @@ func renderGitPRWindow(c *ui.Context, s *chatState) {
 					IconButton(c, IconButtonProps{
 						Key:     "modal-git-pr-refresh",
 						Icon:    IconRefreshCw(),
-						Label:   "刷新",
+						Label:   locale.T("gitRefresh"),
 						Variant: ButtonGhost,
 						Loading: listLoading,
 						OnClick: func() { s.refreshGitPRList() },
@@ -795,7 +796,7 @@ func renderGitPRWindow(c *ui.Context, s *chatState) {
 				Padding(Space5).
 				Children(func() {
 					ui.Row(c.Key("modal-git-pr-body")).
-						Label("PR 内容区").
+						Label(locale.T("gitPRContentArea")).
 						FillWidth().
 						Gap(Space4).
 						AlignItems(ui.Start).
@@ -817,16 +818,16 @@ func renderGitPREmptyState(c *ui.Context, s *chatState, threadID string) {
 	repoURL := gitPRRemoteURL(s, threadID)
 	tip := ""
 	if repoURL == "" {
-		tip = "没有可用的远端仓库地址"
+		tip = locale.T("gitNoRemoteURL")
 	}
 	ui.Column(c.Key("modal-git-pr-empty")).FillWidth().Grow(1).Center().Children(func() {
 		EmptyState(c, EmptyStateProps{
 			Icon:  IconGitPullRequestCreate(),
-			Title: "没有开放的 PR",
+			Title: locale.T("gitPRNoneOpen"),
 			Action: func() {
 				Button(c, ButtonOpts{
 					Key:      "modal-git-pr-empty-create",
-					Text:     "创建 PR",
+					Text:     locale.T("gitCreatePR"),
 					Variant:  ButtonPrimary,
 					Disabled: repoURL == "",
 					Tooltip:  tip,
@@ -890,7 +891,7 @@ func renderGitPRListPane(c *ui.Context, s *chatState, prs []git.PRSummary, selec
 
 			switch {
 			case loading && len(prs) == 0:
-				ui.Column(c.Key("modal-git-pr-list-loading")).FillWidth().Label("正在读取 PR 列表…").Children(func() {
+				ui.Column(c.Key("modal-git-pr-list-loading")).FillWidth().Label(locale.T("gitPRLoadingList")).Children(func() {
 					renderSkeletonRows(c, "modal-git-pr-list-skeleton", 6, uiFont(TypeBody)+Space2, Space2)
 				})
 			case errText != "" && len(prs) == 0:
@@ -944,7 +945,7 @@ func renderGitPRListError(c *ui.Context, s *chatState, errText string) {
 				Grow(1)
 			Button(c, ButtonOpts{
 				Key:     "modal-git-pr-list-retry",
-				Text:    "重试",
+				Text:    locale.T("commonRetry"),
 				Variant: ButtonGhost,
 				Size:    ControlXS,
 				OnClick: func() { s.refreshGitPRList() },
@@ -955,11 +956,11 @@ func renderGitPRListError(c *ui.Context, s *chatState, errText string) {
 func gitPRCIIcon(c *ui.Context, checksState string) (*ui.SVG, ui.Color, string) {
 	switch gitPRCheckState(checksState) {
 	case "success":
-		return IconCircleCheck(), ThemeSuccess(c), "检查通过"
+		return IconCircleCheck(), ThemeSuccess(c), locale.T("gitPRChecksPassed")
 	case "failure":
-		return IconCircleX(), ThemeDanger(c), "检查失败"
+		return IconCircleX(), ThemeDanger(c), locale.T("gitPRChecksFailed")
 	case "pending":
-		return IconClock(), ThemeWarning(c), "检查进行中"
+		return IconClock(), ThemeWarning(c), locale.T("gitPRChecksPending")
 	default:
 		return nil, ui.Transparent, ""
 	}
@@ -980,7 +981,7 @@ func gitPRListSecondLine(pr git.PRSummary) string {
 func renderGitPRListRow(c *ui.Context, s *chatState, pr git.PRSummary, active bool) {
 	key := fmt.Sprintf("modal-git-pr-row-%d", pr.Number)
 	row := ui.ButtonBase(c.Key(key)).
-		Label(fmt.Sprintf("查看 PR #%d %s", pr.Number, pr.Title)).
+		Label(locale.T("gitPRViewItemAria", "number", pr.Number, "title", pr.Title)).
 		Padding(Space2, Space3).
 		Radius(RadiusMD).
 		FillWidth().
@@ -1049,9 +1050,9 @@ func renderGitPRListRow(c *ui.Context, s *chatState, pr git.PRSummary, active bo
 							MinWidth(0)
 						switch strings.ToUpper(strings.TrimSpace(pr.ReviewDecision)) {
 						case "APPROVED":
-							ui.Icon(c, IconUserRoundCheck()).Size(IconSM, IconSM).TextColor(ThemeSuccess(c)).Tooltip("已批准")
+							ui.Icon(c, IconUserRoundCheck()).Size(IconSM, IconSM).TextColor(ThemeSuccess(c)).Tooltip(locale.T("gitPRApproved"))
 						case "CHANGES_REQUESTED":
-							ui.Icon(c, IconPencilLine()).Size(IconSM, IconSM).TextColor(ThemeWarning(c)).Tooltip("需要修改")
+							ui.Icon(c, IconPencilLine()).Size(IconSM, IconSM).TextColor(ThemeWarning(c)).Tooltip(locale.T("gitPRChangesRequested"))
 						}
 					})
 			})
@@ -1101,7 +1102,7 @@ func renderGitPRDetailPane(c *ui.Context, s *chatState, detail *git.PRDetail, se
 			case selected == 0:
 				// 列表加载完成后会自动选中第一条；这里只在极短的过渡帧里留空。
 			case loading && detail == nil:
-				ui.Column(c.Key("modal-git-pr-detail-loading")).FillWidth().Label("正在读取 PR 详情…").Children(func() {
+				ui.Column(c.Key("modal-git-pr-detail-loading")).FillWidth().Label(locale.T("gitPRLoadingDetail")).Children(func() {
 					renderSkeletonRows(c, "modal-git-pr-detail-skeleton", 5, uiFont(TypeBody)+Space2, Space3)
 				})
 			case errText != "" && detail == nil:
@@ -1146,18 +1147,18 @@ func gitPRStatusKind(detail git.PRDetail, conflictFiles []string) (kind, tone, t
 	case state == "merged":
 		base := strings.TrimSpace(detail.BaseBranch)
 		if base == "" {
-			return "merged", "plan", "已合并"
+			return "merged", "plan", locale.T("gitPRMerged")
 		}
-		return "merged", "plan", "已合并到 " + base
+		return "merged", "plan", locale.T("gitPRMergedInto", "base", base)
 	case state == "closed":
-		return "closed", "neutral", "已关闭"
+		return "closed", "neutral", locale.T("gitPRClosed")
 	case detail.IsDraft:
-		return "draft", "neutral", "草稿"
+		return "draft", "neutral", locale.T("gitPRDraft")
 	case gitPRMergeBlocked(detail) || len(conflictFiles) > 0:
 		if len(conflictFiles) > 0 {
-			return "conflict", "danger", fmt.Sprintf("%d 个文件冲突", len(conflictFiles))
+			return "conflict", "danger", locale.T("gitPRConflictFilesCount", "count", len(conflictFiles))
 		}
-		return "conflict", "danger", "有冲突"
+		return "conflict", "danger", locale.T("gitPRHasConflicts")
 	}
 
 	failedCount, pendingCount := 0, 0
@@ -1170,19 +1171,19 @@ func gitPRStatusKind(detail git.PRDetail, conflictFiles []string) (kind, tone, t
 		}
 	}
 	if failedCount > 0 {
-		return "checks-failure", "danger", fmt.Sprintf("%d 项检查失败", failedCount)
+		return "checks-failure", "danger", locale.T("gitPRChecksFailedCount", "count", failedCount)
 	}
 	if pendingCount > 0 {
-		return "checks-pending", "neutral", fmt.Sprintf("%d 项检查进行中", pendingCount)
+		return "checks-pending", "neutral", locale.T("gitPRChecksPendingCount", "count", pendingCount)
 	}
 
 	switch strings.ToUpper(strings.TrimSpace(detail.ReviewDecision)) {
 	case "CHANGES_REQUESTED":
-		return "changes-requested", "danger", "需要修改"
+		return "changes-requested", "danger", locale.T("gitPRChangesRequested")
 	case "REVIEW_REQUIRED":
-		return "review-required", "neutral", "等待评审"
+		return "review-required", "neutral", locale.T("gitPRReviewRequired")
 	default:
-		return "ready", "success", "可以合并"
+		return "ready", "success", locale.T("gitPRReadyToMerge")
 	}
 }
 
@@ -1217,11 +1218,11 @@ func gitPRCurrentMergeMethod(method string) string {
 func gitPRMergeMethodShortLabel(method string) string {
 	switch gitPRCurrentMergeMethod(method) {
 	case "merge":
-		return "合并提交"
+		return locale.T("gitPRMergeCommit")
 	case "rebase":
-		return "变基合并"
+		return locale.T("gitPRRebaseMerge")
 	default:
-		return "Squash 合并"
+		return locale.T("gitPRSquashMerge")
 	}
 }
 
@@ -1290,7 +1291,7 @@ func renderGitPRDetail(c *ui.Context, s *chatState, detail git.PRDetail, content
 									aiTip := gitPRActionTip(busy, "ai-review", "")
 									Button(c, ButtonOpts{
 										Key:      "modal-git-pr-ai-review",
-										Text:     "AI 审查",
+										Text:     locale.T("gitPRAIReview"),
 										Icon:     IconSparkles(),
 										Variant:  ButtonSecondary,
 										Size:     ControlMD,
@@ -1307,8 +1308,8 @@ func renderGitPRDetail(c *ui.Context, s *chatState, detail git.PRDetail, content
 									IconButton(c, IconButtonProps{
 										Key:      "modal-git-pr-open-browser",
 										Icon:     IconExternalLink(),
-										Label:    "在浏览器打开",
-										Tooltip:  "在浏览器打开",
+										Label:    locale.T("gitOpenInBrowser"),
+										Tooltip:  locale.T("gitOpenInBrowser"),
 										Variant:  ButtonGhost,
 										Size:     ControlMD,
 										Disabled: detail.URL == "",
@@ -1317,8 +1318,8 @@ func renderGitPRDetail(c *ui.Context, s *chatState, detail git.PRDetail, content
 									moreTrigger := IconButton(c, IconButtonProps{
 										Key:     "modal-git-pr-more",
 										Icon:    IconMoreHorizontal(),
-										Label:   "更多操作",
-										Tooltip: "更多操作",
+										Label:   locale.T("gitMoreOps"),
+										Tooltip: locale.T("gitMoreOps"),
 										Variant: ButtonGhost,
 										Size:    ControlMD,
 										Active:  moreOpen,
@@ -1336,13 +1337,13 @@ func renderGitPRDetail(c *ui.Context, s *chatState, detail git.PRDetail, content
 										st.mu.Unlock()
 										s.invalidate()
 									}, func() {
-										popoverCard(c, ui.Column(c.Key("modal-git-pr-more-menu")).Width(176)).Padding(Space1).Gap(Space0).Children(func() {
+										popoverCard(c, ui.Column(c.Key("modal-git-pr-more-menu")).Width(216)).Padding(Space1).Gap(Space0).Children(func() {
 											checkoutDisabled := busy != "" || !canCheckout || !gitPRActionsVisible(detail)
 											checkoutTip := gitPRActionTip(busy, "checkout", "")
 											elCheckout := menuRow(c, menuRowProps{
 												Key:      "modal-git-pr-more-checkout",
 												Icon:     IconGitBranch(),
-												Title:    "检出到 worktree",
+												Title:    locale.T("gitPRCheckoutWorktree"),
 												Disabled: checkoutDisabled,
 												OnClick: func() {
 													st.mu.Lock()
@@ -1358,14 +1359,14 @@ func renderGitPRDetail(c *ui.Context, s *chatState, detail git.PRDetail, content
 											menuRow(c, menuRowProps{
 												Key:      "modal-git-pr-more-copy",
 												Icon:     IconCopy(),
-												Title:    "复制链接",
+												Title:    locale.T("gitCopyLink"),
 												Disabled: detail.URL == "",
 												OnClick: func() {
 													st.mu.Lock()
 													st.moreMenuOpen = false
 													st.mu.Unlock()
 													c.WriteClipboard(detail.URL)
-													s.setToast("已复制链接")
+													s.setToast(locale.T("gitCopiedLink"))
 													s.invalidate()
 												},
 											})
@@ -1386,9 +1387,9 @@ func renderGitPRDetail(c *ui.Context, s *chatState, detail git.PRDetail, content
 				})
 
 			// Tab 栏：概览与改动。
-			changesLabel := "改动"
+			changesLabel := locale.T("gitPRTabChanges")
 			if detail.ChangedFiles > 0 {
-				changesLabel = fmt.Sprintf("改动 %d", detail.ChangedFiles)
+				changesLabel = locale.T("gitPRTabChangesCount", "count", detail.ChangedFiles)
 			}
 			ui.Row(c.Key("modal-git-pr-tabs")).
 				FillWidth().
@@ -1401,7 +1402,7 @@ func renderGitPRDetail(c *ui.Context, s *chatState, detail git.PRDetail, content
 				Children(func() {
 					TabButton(c, TabButtonProps{
 						Key:    "modal-git-pr-tab-overview",
-						Label:  "概览",
+						Label:  locale.T("gitPROverview"),
 						Active: tab == "",
 					}, nil).OnClick(func() {
 						st.mu.Lock()
@@ -1644,7 +1645,7 @@ func renderGitPRStatusStrip(
 									if mergeConfirm != "" {
 										Button(c, ButtonOpts{
 											Key:      "modal-git-pr-merge-confirm",
-											Text:     "确认合并",
+											Text:     locale.T("gitPRConfirmMerge"),
 											Variant:  ButtonPrimary,
 											Size:     ControlSM,
 											Loading:  busy == "merge",
@@ -1654,7 +1655,7 @@ func renderGitPRStatusStrip(
 										})
 										Button(c, ButtonOpts{
 											Key:      "modal-git-pr-merge-cancel",
-											Text:     "取消",
+											Text:     locale.T("commonCancel"),
 											Variant:  ButtonSecondary,
 											Size:     ControlSM,
 											Disabled: busy != "",
@@ -1675,7 +1676,7 @@ func renderGitPRStatusStrip(
 									pendingChecks := kind == "checks-pending"
 									pendingTip := ""
 									if pendingChecks {
-										pendingTip = "检查进行中"
+										pendingTip = locale.T("gitPRChecksPending")
 									}
 									ui.Row(c.Key("modal-git-pr-merge-split")).AlignItems(ui.Center).Gap(1).Children(func() {
 										Button(c, ButtonOpts{
@@ -1696,8 +1697,8 @@ func renderGitPRStatusStrip(
 										caret := IconButton(c, IconButtonProps{
 											Key:      "modal-git-pr-merge-caret",
 											Icon:     IconChevronDown(),
-											Label:    "选择合并方式",
-											Tooltip:  "选择合并方式",
+											Label:    locale.T("gitPRSelectMergeMethod"),
+											Tooltip:  locale.T("gitPRSelectMergeMethod"),
 											Variant:  mergeVariant,
 											Size:     ControlSM,
 											Active:   mergeOpen,
@@ -1716,8 +1717,8 @@ func renderGitPRStatusStrip(
 											st.mu.Unlock()
 											s.invalidate()
 										}, func() {
-											popoverCard(c, ui.Column(c.Key("modal-git-pr-merge-menu")).Width(156)).Padding(Space1).Gap(Space0).Children(func() {
-												for _, item := range []struct{ label, method string }{{"Squash 合并", "squash"}, {"合并提交", "merge"}, {"变基合并", "rebase"}} {
+											popoverCard(c, ui.Column(c.Key("modal-git-pr-merge-menu")).Width(176)).Padding(Space1).Gap(Space0).Children(func() {
+												for _, item := range []struct{ label, method string }{{locale.T("gitPRSquashMerge"), "squash"}, {locale.T("gitPRMergeCommit"), "merge"}, {locale.T("gitPRRebaseMerge"), "rebase"}} {
 													methodVal := item.method
 													menuRow(c, menuRowProps{
 														Key:     "modal-git-pr-merge-" + methodVal,
@@ -1741,7 +1742,7 @@ func renderGitPRStatusStrip(
 									}
 									Button(c, ButtonOpts{
 										Key:      "modal-git-pr-start-review",
-										Text:     "开始评审",
+										Text:     locale.T("gitPRStartReview"),
 										Variant:  ButtonPrimary,
 										Size:     ControlSM,
 										Disabled: busy != "",
@@ -1760,11 +1761,11 @@ func renderGitPRStatusStrip(
 									}
 									resolveTip := ""
 									if detail.CrossRepo {
-										resolveTip = "来自 fork 的 PR 无法推回，请在网页上解决"
+										resolveTip = locale.T("gitPRForkConflictTip")
 									}
 									Button(c, ButtonOpts{
 										Key:      "modal-git-pr-resolve",
-										Text:     "解决冲突",
+										Text:     locale.T("gitResolveConflicts"),
 										Variant:  ButtonPrimary,
 										Size:     ControlSM,
 										Loading:  busy == "resolve",
@@ -1806,7 +1807,7 @@ func renderGitPRChecksCard(c *ui.Context, s *chatState, st *gitPRDialogState, de
 	if checksOpen {
 		chev = IconChevronDown()
 	}
-	summaryText := fmt.Sprintf("检查 %d/%d", passed, len(detail.Checks))
+	summaryText := locale.T("gitPRChecksRatio", "passed", passed, "total", len(detail.Checks))
 	ui.Column(c.Key("modal-git-pr-checks-card")).
 		FillWidth().
 		Radius(RadiusMD).
@@ -1895,7 +1896,7 @@ func openReviewPR(s *chatState, number int) {
 
 func gitPRActionTip(busy, self, reason string) string {
 	if busy != "" && busy != self {
-		return "正在执行其他操作，请稍候"
+		return locale.T("gitActionBusyWait")
 	}
 	return reason
 }
@@ -1903,11 +1904,11 @@ func gitPRActionTip(busy, self, reason string) string {
 func gitPRMergeMethodLabel(method string) string {
 	switch method {
 	case "squash":
-		return "Squash 合并（squash）"
+		return locale.T("gitPRSquashMergeDetail")
 	case "merge":
-		return "合并提交（merge）"
+		return locale.T("gitPRMergeCommitDetail")
 	case "rebase":
-		return "变基合并（rebase）"
+		return locale.T("gitPRRebaseMergeDetail")
 	default:
 		return method
 	}
@@ -1938,7 +1939,7 @@ func renderGitPRConflicts(c *ui.Context, s *chatState, detail git.PRDetail) {
 					TextColor(ThemeDanger(c)).
 					MaxLines(3)
 			default:
-				ui.Text(c, fmt.Sprintf("%d 个文件冲突", len(files))).
+				ui.Text(c, locale.T("gitPRConflictFilesCount", "count", len(files))).
 					FontSize(uiFont(TypeCaption)).
 					FontWeight(600).
 					TextColor(ThemeSecondaryText(c)).
@@ -1956,7 +1957,7 @@ func renderGitPRConflicts(c *ui.Context, s *chatState, detail git.PRDetail) {
 						Tooltip(path)
 				}
 				if rest := len(files) - len(shown); rest > 0 {
-					ui.Text(c, fmt.Sprintf("还有 %d 个", rest)).
+					ui.Text(c, locale.T("gitMoreCount", "count", rest)).
 						FontSize(uiFont(TypeCaption)).
 						TextColor(ThemeSecondaryText(c)).
 						SingleLine()
@@ -1987,7 +1988,7 @@ func gitPRCheckURLSafe(raw string) (string, bool) {
 func renderGitPRCheckRow(c *ui.Context, key string, check git.PRCheck) {
 	name := strings.TrimSpace(check.Name)
 	if name == "" {
-		name = "未命名检查"
+		name = locale.T("gitPRUnnamedCheck")
 	}
 	row := ui.Row(c.Key(key)).
 		FillWidth().
@@ -1997,7 +1998,7 @@ func renderGitPRCheckRow(c *ui.Context, key string, check git.PRCheck) {
 		Gap(Space3).
 		AlignItems(ui.Center)
 	if url, ok := gitPRCheckURLSafe(check.URL); ok {
-		row.Label("打开检查 " + name)
+		row.Label(locale.T("gitPROpenCheck", "name", name))
 		if row.Hovered() {
 			row.Background(ThemeHover(c))
 		}
@@ -2022,7 +2023,7 @@ func renderGitPRCheckRow(c *ui.Context, key string, check git.PRCheck) {
 func renderGitPRCommentRow(c *ui.Context, s *chatState, key string, comment git.PRComment) {
 	author := strings.TrimSpace(comment.Author)
 	if author == "" {
-		author = "匿名"
+		author = locale.T("gitAnonymous")
 	}
 	ui.Row(c.Key(key)).
 		FillWidth().
@@ -2073,19 +2074,19 @@ func renderGitPRCommentRow(c *ui.Context, s *chatState, key string, comment git.
 // gitPRStateLabel 返回状态标签文案：草稿优先，其次按归一化状态显示中文。
 func gitPRStateLabel(state string, draft bool) string {
 	if draft {
-		return "草稿"
+		return locale.T("gitPRDraft")
 	}
 	switch strings.ToLower(strings.TrimSpace(state)) {
 	case "open":
-		return "开放"
+		return locale.T("gitPROpen")
 	case "closed":
-		return "已关闭"
+		return locale.T("gitPRClosed")
 	case "merged":
-		return "已合并"
+		return locale.T("gitPRMerged")
 	case "locked":
-		return "已锁定"
+		return locale.T("gitPRLocked")
 	case "":
-		return "未知状态"
+		return locale.T("gitPRUnknownState")
 	}
 	return strings.TrimSpace(state)
 }
@@ -2094,37 +2095,37 @@ func gitPRStateLabel(state string, draft bool) string {
 func gitPRChecksLabel(state string) string {
 	switch strings.ToLower(strings.TrimSpace(state)) {
 	case "success":
-		return "检查通过"
+		return locale.T("gitPRChecksPassed")
 	case "failure":
-		return "检查失败"
+		return locale.T("gitPRChecksFailed")
 	case "pending":
-		return "检查进行中"
+		return locale.T("gitPRChecksPending")
 	case "none":
-		return "无检查"
+		return locale.T("gitPRChecksNone")
 	}
-	return "检查未知"
+	return locale.T("gitPRChecksUnknown")
 }
 
 // gitPRReviewLabel 返回评审结论的文案。
 func gitPRReviewLabel(decision string) string {
 	switch strings.ToUpper(strings.TrimSpace(decision)) {
 	case "APPROVED":
-		return "评审通过"
+		return locale.T("gitPRReviewApproved")
 	case "CHANGES_REQUESTED":
-		return "评审要求修改"
+		return locale.T("gitPRReviewChangesRequested")
 	case "REVIEW_REQUIRED":
-		return "等待评审"
+		return locale.T("gitPRReviewRequired")
 	case "":
-		return "暂无评审"
+		return locale.T("gitPRNoReviews")
 	}
-	return "评审未定"
+	return locale.T("gitPRReviewPending")
 }
 
 // gitPRChangeStats 拼出改动统计：「+120 · -8 · 5 个文件」。
 func gitPRChangeStats(additions, deletions, changedFiles int) string {
 	parts := []string{fmt.Sprintf("+%d", additions), fmt.Sprintf("-%d", deletions)}
 	if changedFiles > 0 {
-		parts = append(parts, fmt.Sprintf("%d 个文件", changedFiles))
+		parts = append(parts, locale.T("gitFilesCount", "count", changedFiles))
 	}
 	return strings.Join(parts, " · ")
 }
@@ -2141,7 +2142,7 @@ func gitPRUpdatedLabel(t time.Time) string {
 func gitPRMetaLine(summary git.PRSummary) string {
 	var parts []string
 	if author := strings.TrimSpace(summary.Author); author != "" {
-		parts = append(parts, "作者 "+author)
+		parts = append(parts, locale.T("gitPRAuthorBy", "author", author))
 	}
 	head := strings.TrimSpace(summary.HeadBranch)
 	base := strings.TrimSpace(summary.BaseBranch)
@@ -2154,7 +2155,7 @@ func gitPRMetaLine(summary git.PRSummary) string {
 		parts = append(parts, "→ "+base)
 	}
 	if rel := gitPRUpdatedLabel(summary.UpdatedAt); rel != "" {
-		parts = append(parts, "更新于 "+rel)
+		parts = append(parts, locale.T("gitPRUpdatedAt", "time", rel))
 	}
 	return strings.Join(parts, " · ")
 }

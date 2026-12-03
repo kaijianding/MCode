@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
 )
 
 // splitSessionNotice 是分割线的文案，也是后端写入的消息正文。
@@ -14,13 +15,17 @@ const splitSessionNotice = "已分割 · 以上历史不再进入上下文"
 func splitDividerText(text string) (title, detail string) {
 	text = strings.TrimSpace(text)
 	if text == "" {
-		return splitSessionNotice, ""
+		return locale.T("tlSplitSessionNotice"), ""
 	}
 	title, rest, found := strings.Cut(text, "\n")
-	if !found {
-		return strings.TrimSpace(title), ""
+	title = strings.TrimSpace(title)
+	if title == splitSessionNotice {
+		title = locale.T("tlSplitSessionNotice")
 	}
-	return strings.TrimSpace(title), strings.Join(strings.Fields(rest), " ")
+	if !found {
+		return title, ""
+	}
+	return title, strings.Join(strings.Fields(rest), " ")
 }
 
 // splitDividerRow 是左右两条淡色横线夹一段小字的那一行；单行与带说明两种排版共用。

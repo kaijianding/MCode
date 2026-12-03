@@ -13,14 +13,15 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/config"
+	"mcode/internal/locale"
 )
 
 // swarmPreset 表示单个 Swarm 协同配对预设组合。
 type swarmPreset struct {
-	ID      string
-	Title   string
-	Summary string
-	Pair    config.SwarmPair // 模板配置，ID 必须为空
+	ID          string
+	Title       string
+	SummaryFunc func() string
+	Pair        config.SwarmPair // 模板配置，ID 必须为空
 }
 
 // swarmPresetState 表示预设组合在当前系统环境下的就绪状态。
@@ -38,9 +39,9 @@ func swarmStringPtr(s string) *string {
 // swarmPresets 包含所有推荐的 Swarm 协同预设组合列表。
 var swarmPresets = []swarmPreset{
 	{
-		ID:      "claude-fable-opus",
-		Title:   "Fable 5.2 leads Opus 5.5",
-		Summary: "Fable 拆解需求、把关审查，Opus 按简报写代码。适合难度高、返工代价大的任务；两边的思考强度都能单独调。",
+		ID:          "claude-fable-opus",
+		Title:       "Fable 5.2 leads Opus 5.5",
+		SummaryFunc: func() string { return locale.T("setPageSwarmPresetSummary01") },
 		Pair: config.SwarmPair{
 			Name:           "Fable 5.2 leads Opus 5.5",
 			LeadProvider:   config.ProviderClaude,
@@ -50,9 +51,9 @@ var swarmPresets = []swarmPreset{
 		},
 	},
 	{
-		ID:      "claude-opus-gemini-hydrogen",
-		Title:   "Opus 5.5 leads Gemini 4 Hydrogen",
-		Summary: "Opus 写清楚每份简报，Gemini Hydrogen 多路并行落地。任务能拆成很多独立小块时最划算。",
+		ID:          "claude-opus-gemini-hydrogen",
+		Title:       "Opus 5.5 leads Gemini 4 Hydrogen",
+		SummaryFunc: func() string { return locale.T("setPageSwarmPresetSummary02") },
 		Pair: config.SwarmPair{
 			Name:           "Opus 5.5 leads Gemini 4 Hydrogen",
 			LeadProvider:   config.ProviderClaude,
@@ -64,9 +65,9 @@ var swarmPresets = []swarmPreset{
 		},
 	},
 	{
-		ID:      "claude-opus-haiku",
-		Title:   "Opus 5.5 leads Haiku 5.5",
-		Summary: "Opus 拆任务、做复核，Haiku 便宜又快，适合大量并行的小改动。",
+		ID:          "claude-opus-haiku",
+		Title:       "Opus 5.5 leads Haiku 5.5",
+		SummaryFunc: func() string { return locale.T("setPageSwarmPresetSummary03") },
 		Pair: config.SwarmPair{
 			Name:           "Opus 5.5 leads Haiku 5.5",
 			LeadProvider:   config.ProviderClaude,
@@ -78,9 +79,9 @@ var swarmPresets = []swarmPreset{
 		},
 	},
 	{
-		ID:      "claude-opus-deepseek",
-		Title:   "Opus 5.5 leads DeepSeek V4.1 Flash",
-		Summary: "方案和审查交给 Opus，体力活交给 DeepSeek V4.1 Flash，在质量和花费之间取个平衡。",
+		ID:          "claude-opus-deepseek",
+		Title:       "Opus 5.5 leads DeepSeek V4.1 Flash",
+		SummaryFunc: func() string { return locale.T("setPageSwarmPresetSummary04") },
 		Pair: config.SwarmPair{
 			Name:           "Opus 5.5 leads DeepSeek V4.1 Flash",
 			LeadProvider:   config.ProviderClaude,
@@ -92,9 +93,9 @@ var swarmPresets = []swarmPreset{
 		},
 	},
 	{
-		ID:      "claude-opus-glm",
-		Title:   "Opus 5.5 leads GLM-5.4",
-		Summary: "Opus 定方向，Z.ai 的 GLM-5.4 动手实现，适合预算有限又不想降低规划质量的场景。",
+		ID:          "claude-opus-glm",
+		Title:       "Opus 5.5 leads GLM-5.4",
+		SummaryFunc: func() string { return locale.T("setPageSwarmPresetSummary05") },
 		Pair: config.SwarmPair{
 			Name:           "Opus 5.5 leads GLM-5.4",
 			LeadProvider:   config.ProviderClaude,
@@ -106,9 +107,9 @@ var swarmPresets = []swarmPreset{
 		},
 	},
 	{
-		ID:      "claude-fable-composer",
-		Title:   "Fable 5.2 leads Composer 2.5",
-		Summary: "Fable 想清楚要改什么，Cursor Composer 快速把改动写进代码，追求出活速度时用。",
+		ID:          "claude-fable-composer",
+		Title:       "Fable 5.2 leads Composer 2.5",
+		SummaryFunc: func() string { return locale.T("setPageSwarmPresetSummary06") },
 		Pair: config.SwarmPair{
 			Name:           "Fable 5.2 leads Composer 2.5",
 			LeadProvider:   config.ProviderClaude,
@@ -119,9 +120,9 @@ var swarmPresets = []swarmPreset{
 		},
 	},
 	{
-		ID:      "astra-spark",
-		Title:   "Astra 6.2 leads Muse Spark 1.3 Contributor",
-		Summary: "Astra（high 档）负责拆分和协调，Muse Spark Contributor（medium 档）承担具体实现。",
+		ID:          "astra-spark",
+		Title:       "Astra 6.2 leads Muse Spark 1.3 Contributor",
+		SummaryFunc: func() string { return locale.T("setPageSwarmPresetSummary07") },
 		Pair: config.SwarmPair{
 			Name:           "Astra 6.2 leads Muse Spark 1.3 Contributor",
 			LeadProvider:   config.ProviderCodex,
@@ -133,9 +134,9 @@ var swarmPresets = []swarmPreset{
 		},
 	},
 	{
-		ID:      "astra-terra",
-		Title:   "Astra 6.2 leads Terra 6.1",
-		Summary: "只用 OpenAI 模型：Astra 规划和复核，Terra（medium 档）写日常代码。",
+		ID:          "astra-terra",
+		Title:       "Astra 6.2 leads Terra 6.1",
+		SummaryFunc: func() string { return locale.T("setPageSwarmPresetSummary08") },
 		Pair: config.SwarmPair{
 			Name:           "Astra 6.2 leads Terra 6.1",
 			LeadProvider:   config.ProviderCodex,
@@ -147,9 +148,9 @@ var swarmPresets = []swarmPreset{
 		},
 	},
 	{
-		ID:      "astra-sol",
-		Title:   "Astra 6.2 leads Sol 6.2",
-		Summary: "Astra 规划和复核，Sol（medium 档）啃逻辑较重的模块。",
+		ID:          "astra-sol",
+		Title:       "Astra 6.2 leads Sol 6.2",
+		SummaryFunc: func() string { return locale.T("setPageSwarmPresetSummary09") },
 		Pair: config.SwarmPair{
 			Name:           "Astra 6.2 leads Sol 6.2",
 			LeadProvider:   config.ProviderCodex,
@@ -161,9 +162,9 @@ var swarmPresets = []swarmPreset{
 		},
 	},
 	{
-		ID:      "sol-luna",
-		Title:   "Sol 6.2 leads Luna 6",
-		Summary: "Sol 拿技术方案，轻快的 Luna（medium 档）批量处理琐碎改动。",
+		ID:          "sol-luna",
+		Title:       "Sol 6.2 leads Luna 6",
+		SummaryFunc: func() string { return locale.T("setPageSwarmPresetSummary10") },
 		Pair: config.SwarmPair{
 			Name:           "Sol 6.2 leads Luna 6",
 			LeadProvider:   config.ProviderCodex,
@@ -175,9 +176,9 @@ var swarmPresets = []swarmPreset{
 		},
 	},
 	{
-		ID:      "astra-astra",
-		Title:   "Astra 6.2 high, Astra 6.2 medium",
-		Summary: "同一个 Astra 分两档：high 档想方案、做审查，medium 档写代码，风格前后一致。",
+		ID:          "astra-astra",
+		Title:       "Astra 6.2 high, Astra 6.2 medium",
+		SummaryFunc: func() string { return locale.T("setPageSwarmPresetSummary11") },
 		Pair: config.SwarmPair{
 			Name:           "Astra 6.2 high, Astra 6.2 medium",
 			LeadProvider:   config.ProviderCodex,
@@ -189,9 +190,9 @@ var swarmPresets = []swarmPreset{
 		},
 	},
 	{
-		ID:      "claude-opus-opus",
-		Title:   "Opus 5.5 max, Opus 5.5 medium",
-		Summary: "Opus 开到 max 档只用在规划和审查上，执行交给 medium 档的 Opus，省时也省额度。",
+		ID:          "claude-opus-opus",
+		Title:       "Opus 5.5 max, Opus 5.5 medium",
+		SummaryFunc: func() string { return locale.T("setPageSwarmPresetSummary12") },
 		Pair: config.SwarmPair{
 			Name:           "Opus 5.5 max, Opus 5.5 medium",
 			LeadProvider:   config.ProviderClaude,
@@ -203,9 +204,9 @@ var swarmPresets = []swarmPreset{
 		},
 	},
 	{
-		ID:      "claude-fable-fable",
-		Title:   "Fable 5.2 high, Fable 5.2 medium",
-		Summary: "全程用 Fable：主代理 high 档、子代理 medium 档，留给最棘手的问题。",
+		ID:          "claude-fable-fable",
+		Title:       "Fable 5.2 high, Fable 5.2 medium",
+		SummaryFunc: func() string { return locale.T("setPageSwarmPresetSummary13") },
 		Pair: config.SwarmPair{
 			Name:           "Fable 5.2 high, Fable 5.2 medium",
 			LeadProvider:   config.ProviderClaude,
@@ -217,9 +218,9 @@ var swarmPresets = []swarmPreset{
 		},
 	},
 	{
-		ID:      "gemini-carbon-hydrogen",
-		Title:   "Gemini 4 Carbon leads Gemini 4 Hydrogen",
-		Summary: "只用 Gemini：Carbon 深度推理和把关，Hydrogen 快速落地。",
+		ID:          "gemini-carbon-hydrogen",
+		Title:       "Gemini 4 Carbon leads Gemini 4 Hydrogen",
+		SummaryFunc: func() string { return locale.T("setPageSwarmPresetSummary14") },
 		Pair: config.SwarmPair{
 			Name:           "Gemini 4 Carbon leads Gemini 4 Hydrogen",
 			LeadProvider:   config.ProviderAgy,
@@ -236,21 +237,21 @@ var swarmPresets = []swarmPreset{
 func missingProviderDesc(providerID string) string {
 	switch providerID {
 	case config.ProviderCodex:
-		return "需要安装 Codex"
+		return locale.T("setPageSwarmNeedCodex")
 	case config.ProviderClaude:
-		return "需要配置 Claude"
+		return locale.T("setPageSwarmNeedClaude")
 	case config.ProviderAgy:
-		return "需要配置 agy"
+		return locale.T("setPageSwarmNeedAgy")
 	case "deepseek":
-		return "需要配置 DeepSeek"
+		return locale.T("setPageSwarmNeedDeepSeek")
 	case "zai":
-		return "需要配置 Z.ai"
+		return locale.T("setPageSwarmNeedZai")
 	case "cursor":
-		return "需要配置 Cursor"
+		return locale.T("setPageSwarmNeedCursor")
 	case "meta":
-		return "需要配置 Meta"
+		return locale.T("setPageSwarmNeedMeta")
 	default:
-		return "MCode 暂不支持 " + providerID
+		return locale.T("setPageSwarmUnsupportedProvider", "provider", providerID)
 	}
 }
 
@@ -344,7 +345,7 @@ func evaluateSwarmPresets(providers []ProviderInfo, existing []config.SwarmPair)
 			}
 			model, found := resolveSwarmPresetModel(provider.Models, *modelID)
 			if !found {
-				missing = appendMissingUnique(missing, fmt.Sprintf("缺少模型 %s", *modelID))
+				missing = appendMissingUnique(missing, locale.T("setPageSwarmMissingModel", "model", *modelID))
 				return
 			}
 			*modelID = model.ID
@@ -408,7 +409,7 @@ func renderPresetBadge(c *ui.Context, key string, text string, textColor ui.Colo
 func renderSwarmPresetsPanel(c *ui.Context, st *SettingsState, providers []ProviderInfo) {
 	uiSt := getSwarmUIState(st)
 	trigger := ui.ButtonBase(c.Key("swarm-preset-trigger-btn")).
-		Label("预设组合").
+		Label(locale.T("setPageSwarmPresets")).
 		Padding(settingsBadgePadY, settingsCompactPadX).
 		Radius(RadiusSM).
 		Background(ThemeOverlay(c, 0.08))
@@ -419,7 +420,7 @@ func renderSwarmPresetsPanel(c *ui.Context, st *SettingsState, providers []Provi
 
 	trigger.Children(func() {
 		ui.Row(c.Key("swarm-preset-trigger-row")).Gap(Space2).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "预设组合").
+			ui.Text(c, locale.T("setPageSwarmPresets")).
 				FontSize(uiFont(TypeFootnote)).
 				FontWeight(500).
 				TextColor(ThemePrimaryText(c))
@@ -452,19 +453,19 @@ func renderSwarmPresetsPanel(c *ui.Context, st *SettingsState, providers []Provi
 							Gap(Space0).
 							Grow(1).
 							Children(func() {
-								ui.Text(c, "编排预设组合").
+								ui.Text(c, locale.T("setPageSwarmPresetsTitle")).
 									FontSize(uiFont(TypeTitle)).
 									FontWeight(600).
 									TextColor(ThemePrimaryText(c))
 							})
 
 						closeBtn := ui.ButtonBase(c.Key("swarm-preset-close-btn")).
-							Label("关闭").
+							Label(locale.T("commonClose")).
 							Padding(settingsBadgePadY, settingsCompactPadX).
 							Radius(RadiusXS).
 							Background(ThemeOverlay(c, 0.05)).
 							Children(func() {
-								ui.Text(c, "关闭").
+								ui.Text(c, locale.T("commonClose")).
 									FontSize(uiFont(TypeFootnote)).
 									TextColor(ThemeSecondaryText(c))
 							})
@@ -516,14 +517,14 @@ func renderSwarmPresetsPanel(c *ui.Context, st *SettingsState, providers []Provi
 
 															if !item.Added {
 																if item.Ready {
-																	renderPresetBadge(c, rowKey+"-badge-ready", "就绪", ThemeSuccess(c), ThemeOverlay(c, 0.12))
+																	renderPresetBadge(c, rowKey+"-badge-ready", locale.T("setPageSwarmPresetReady"), ThemeSuccess(c), ThemeOverlay(c, 0.12))
 																} else {
-																	renderPresetBadge(c, rowKey+"-badge-waiting", "等待", ThemeSecondaryText(c), ThemeOverlay(c, 0.08))
+																	renderPresetBadge(c, rowKey+"-badge-waiting", locale.T("setPageSwarmPresetWaiting"), ThemeSecondaryText(c), ThemeOverlay(c, 0.08))
 																}
 															}
 														})
 
-													ui.Text(c, preset.Summary).
+													ui.Text(c, preset.SummaryFunc()).
 														FontSize(uiFont(TypeFootnote)).
 														TextColor(ThemeSecondaryText(c))
 
@@ -543,24 +544,24 @@ func renderSwarmPresetsPanel(c *ui.Context, st *SettingsState, providers []Provi
 
 											if item.Added {
 												ui.ButtonBase(c.Key(rowKey+"-btn-added")).
-													Label("已添加").
+													Label(locale.T("setPageSwarmPresetAdded")).
 													Padding(settingsBadgePadY, settingsCompactPadX).
 													Radius(RadiusSM).
 													Disabled(true).
 													Background(ThemeOverlay(c, 0.04)).
 													Children(func() {
-														ui.Text(c, "已添加").
+														ui.Text(c, locale.T("setPageSwarmPresetAdded")).
 															FontSize(uiFont(TypeFootnote)).
 															TextColor(ThemeSecondaryText(c))
 													})
 											} else if item.Ready {
 												addBtn := ui.ButtonBase(c.Key(rowKey+"-btn-add")).
-													Label("添加配对").
+													Label(locale.T("setPageSwarmAddPairBtn")).
 													Padding(settingsBadgePadY, settingsCompactPadX).
 													Radius(RadiusSM).
 													Background(ThemeAccent(c)).
 													Children(func() {
-														ui.Text(c, "添加配对").
+														ui.Text(c, locale.T("setPageSwarmAddPairBtn")).
 															FontSize(uiFont(TypeFootnote)).
 															FontWeight(500).
 															TextColor(ThemeOnAccent(c))

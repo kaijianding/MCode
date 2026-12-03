@@ -1,0 +1,20 @@
+{
+  "commonCancel": "取消",
+  "commonSave": "保存",
+  "commonRetry": "重试",
+  "commonClose": "关闭",
+  "commonDelete": "删除",
+  "commonCopy": "复制",
+  "commonCopied": "已复制",
+  "commonConfirm": "确认",
+  "commonOpen": "打开",
+  "commonEdit": "编辑",
+  "commonRename": "重命名",
+  "commonAdd": "添加",
+  "commonDone": "完成",
+  "commonSearch": "搜索",
+  "commonMore": "更多",
+  "commonLoading": "加载中…",
+  "commonSettings": "设置",
+  "commonSystem": "跟随系统"
+}

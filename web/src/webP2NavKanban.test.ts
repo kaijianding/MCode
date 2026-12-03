@@ -6,6 +6,7 @@ import { parseRoute } from './app/route';
 import { usesSplitLayout } from './utils/splitLayout';
 import { routeDepth } from './hooks/mobileNavTransition';
 import { headerMessages } from './i18n/messages/header';
+import { automationMessages } from './i18n/messages/automation';
 
 function readText(relativePath: string): string {
   return readFileSync(new URL(relativePath, import.meta.url), 'utf8');
@@ -52,7 +53,11 @@ assert.ok(automationSheetTsx.includes('projectID: string | null'), 'AutomationSh
 assert.ok(automationSheetTsx.includes('inline?: boolean'), 'AutomationSheet 应支持 inline 内联渲染模式');
 assert.ok(automationSheetTsx.includes('export const AutomationPanel'), 'AutomationSheet 应导出内联包装组件 AutomationPanel');
 assert.ok(automationSheetTsx.includes('projectID === null && availableProjects.length > 0'), 'AutomationSheet 应在全部项目下展示项目切换条');
-assert.ok(automationSheetTsx.includes('暂无可用项目'), 'AutomationSheet 应在无项目时展示清晰空态引导');
+assert.ok(
+  automationSheetTsx.includes('t.noAvailableProjects') &&
+    automationMessages['zh-Hans'].noAvailableProjects === '暂无可用项目',
+  'AutomationSheet 应在无项目时展示清晰空态引导'
+);
 assert.ok(automationSheetTsx.includes('--app-height'), 'AutomationSheet 弹窗模式应使用 --app-height');
 assert.ok(!automationSheetTsx.includes('max-h-[85dvh]'), 'AutomationSheet 不应再硬编码 max-h-[85dvh]');
 assert.ok(!automationSheetTsx.includes('🕒') && !automationSheetTsx.includes('📄'), 'AutomationSheet 不应包含原始 Emoji');

@@ -7,6 +7,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/config"
+	"mcode/internal/locale"
 )
 
 // modelPickerSideFromTab 把分段 ID 换算成侧别；空串按主导侧处理（与默认分段一致）。
@@ -122,7 +123,7 @@ func renderModelPickerListPage(c *ui.Context, p ModelPickerProps, state *ModelPi
 				if !p.ListOnly {
 					renderModelPickerBackButton(c, p.KeyPrefix, onBack)
 				}
-				SearchField(c, TextFieldProps{Key: p.KeyPrefix + "model-list-search", Value: &state.searchQuery, Label: "model-list-search-input", Placeholder: "搜索模型", FillWidth: true, AutoFocus: true, OnChange: func(string) { modelPickerInvalidate(p) }})
+				SearchField(c, TextFieldProps{Key: p.KeyPrefix + "model-list-search", Value: &state.searchQuery, Label: "model-list-search-input", Placeholder: locale.T("cmpSearchModelsPlaceholder"), FillWidth: true, AutoFocus: true, OnChange: func(string) { modelPickerInvalidate(p) }})
 			})
 		renderModelPickerListRegion(c, p, state, side, selection, query, providers, pinned, onPick)
 	})
@@ -277,7 +278,7 @@ func renderModelPickerGroupedList(c *ui.Context, p ModelPickerProps, state *Mode
 				} else {
 					onToggle = func() { toggleCard(modelPickerPinnedCardID, open) }
 				}
-				renderModelPickerCollapsibleCard(c, p.KeyPrefix+"pinned-group", "", "收藏", open,
+				renderModelPickerCollapsibleCard(c, p.KeyPrefix+"pinned-group", "", locale.T("cmpModelPinnedGroup"), open,
 					func() {
 						ui.Icon(c, IconByName("star-filled")).
 							Size(IconSM, IconSM).
@@ -360,9 +361,9 @@ func renderModelPickerGroupedList(c *ui.Context, p ModelPickerProps, state *Mode
 				)
 			}
 			if !renderedAny {
-				emptyText := "没有可用的模型"
+				emptyText := locale.T("cmpModelNoneAvailable")
 				if searching {
-					emptyText = "没有匹配的模型"
+					emptyText = locale.T("cmpModelNoneMatching")
 				}
 				ui.Text(c, emptyText).
 					FontSize(uiFont(TypeFootnote)).
@@ -378,9 +379,9 @@ func modelPickerQuotaDisplay(usedPercent float64) (text string, lowRemaining boo
 	used := int(math.Round(clamped))
 	remaining := 100 - used
 	if remaining <= 15 {
-		return fmt.Sprintf("剩 %d%%", remaining), true, fmt.Sprintf("配额即将用尽：已用 %d%%，剩余 %d%%", used, remaining)
+		return locale.T("cmpModelQuotaLeftShort", "pct", remaining), true, locale.T("cmpModelQuotaLowTip", "used", used, "left", remaining)
 	}
-	return fmt.Sprintf("%d%%", used), false, fmt.Sprintf("已用 %d%%，剩余 %d%%", used, remaining)
+	return fmt.Sprintf("%d%%", used), false, locale.T("cmpModelQuotaTip", "used", used, "left", remaining)
 }
 
 // renderModelPickerQuotaPercent 渲染供应商配额已用百分比；未提供回调或无数据时不渲染。
@@ -461,9 +462,9 @@ func renderModelPickerAgentHeader(c *ui.Context, key string, icon func(), title 
 		return
 	}
 
-	label := "折叠 " + title
+	label := locale.T("cmpCollapseGroup", "title", title)
 	if collapsed {
-		label = "展开 " + title
+		label = locale.T("cmpExpandGroup", "title", title)
 	}
 	btn := ui.ButtonBase(c.Key(key)).
 		Label(label).
@@ -491,15 +492,15 @@ func renderModelPickerAgentHeader(c *ui.Context, key string, icon func(), title 
 func renderModelPickerFollowLeadRow(c *ui.Context, p ModelPickerProps, state *ModelPickerState) {
 	selected := modelPickerSideInfo(p, ModelPickerSideBees).FollowsLead
 	disabled := p.Disabled || p.BeesDisabled
-	tip := "跟随主"
+	tip := locale.T("cmpFollowLeadShort")
 	if disabled {
 		tip = modelSideDisabledReason(p.Disabled, p.BeesDisabled)
 	}
 	row := menuRow(c, menuRowProps{
 		Key:         p.KeyPrefix + "follow-lead-row",
-		Label:       "跟随主",
+		Label:       locale.T("cmpFollowLeadShort"),
 		Icon:        IconByName("merge"),
-		Title:       "跟随主",
+		Title:       locale.T("cmpFollowLeadShort"),
 		Checked:     selected,
 		Disabled:    disabled,
 		Highlighted: !disabled && selected,
@@ -531,7 +532,7 @@ func renderModelPickerPairsSection(c *ui.Context, p ModelPickerProps, state *Mod
 	} else if p.SwarmOn {
 		curPair, hasCurPair = currentSwarmPairFor(p.Pairs, p.PairID, p.Selection.Provider, p.Selection.Model, p.Bees.Provider, p.Bees.Model)
 	}
-	renderProviderGroupHeader(c, p.KeyPrefix+"pair-group-header", "配对")
+	renderProviderGroupHeader(c, p.KeyPrefix+"pair-group-header", locale.T("cmpModelPairsGroup"))
 	for idx, pair := range p.Pairs {
 		pair := pair
 		selected := hasCurPair && curPair.ID == pair.ID
@@ -551,8 +552,8 @@ func renderModelPickerPairsSection(c *ui.Context, p ModelPickerProps, state *Mod
 // renderModelPickerBackButton 渲染搜索框左侧的返回按钮：回到该侧的推理强度卡片。
 func renderModelPickerBackButton(c *ui.Context, keyPrefix string, onBack func()) {
 	btn := ui.ButtonBase(c.Key(keyPrefix+"model-list-back")).
-		Label("返回").
-		Tooltip("返回").
+		Label(locale.T("cmpBack")).
+		Tooltip(locale.T("cmpBack")).
 		Size(ControlMD, ControlMD).
 		Radius(RadiusSM).
 		Shrink(0).
@@ -642,7 +643,7 @@ func renderModelPickerListRow(c *ui.Context, p ModelPickerProps, opt modelRowOpt
 		name = modelItem.ID
 	}
 	if name == "" {
-		name = "默认模型"
+		name = locale.T("cmpModelDefault")
 	}
 	if modelItem.IsDefault {
 		name = defaultModelRowDisplayName(prov, modelItem)
@@ -667,7 +668,7 @@ func renderModelPickerListRow(c *ui.Context, p ModelPickerProps, opt modelRowOpt
 	if opt.IsLocked {
 		tip := opt.LockedReason
 		if tip == "" {
-			tip = "仅可切换同一 Agent 的模型"
+			tip = locale.T("cmpModelSameAgentOnly")
 		}
 		btn.Disabled(true).Opacity(0.45).Background(ui.Transparent).Tooltip(tip)
 	} else {
@@ -697,7 +698,7 @@ func renderModelPickerListRow(c *ui.Context, p ModelPickerProps, opt modelRowOpt
 					Center().
 					Shrink(0)
 				if pinnedStar {
-					iconSlot.Label("已收藏").Tooltip("已收藏")
+					iconSlot.Label(locale.T("cmpModelPinned")).Tooltip(locale.T("cmpModelPinned"))
 				}
 				iconSlot.Children(func() {
 					// 收藏分组行已有供应商图标；普通分组内已收藏的模型在左侧图标槽显示星标。

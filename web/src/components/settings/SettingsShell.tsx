@@ -3,6 +3,9 @@ import { SheetFrame } from '../sheet/SheetFrame';
 // 具体每页的内容由调用方通过 renderPage 提供，这里不认识任何设置项。
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useLang, useMessages } from '../../i18n/LanguageProvider';
+import { commonMessages } from '../../i18n/messages/common';
+import { settingsSectionsMessages } from '../../i18n/messages/settingsSections';
 import { useSheetDrag } from '../../hooks/useSheetDrag';
 import {
   ChevronRightIcon,
@@ -16,10 +19,10 @@ import {
   XMarkIcon
 } from '../Icons';
 import {
-  SETTINGS_GROUPS,
-  SETTINGS_ITEMS,
-  SETTINGS_PAGES,
   findSettingsPage,
+  getSettingsGroups,
+  getSettingsItems,
+  getSettingsPages,
   matchSettingsItems
 } from './settingsIndex';
 import type { SettingsPageIcon } from './settingsIndex';
@@ -90,6 +93,9 @@ export const SettingsShell: React.FC<SettingsShellProps> = ({
   pageID: controlledPageID,
   onPageChange
 }) => {
+  const lang = useLang();
+  const t = useMessages(settingsSectionsMessages);
+  const tc = useMessages(commonMessages);
   const isWide = useIsWideScreen();
   // 受控时页 id 由宿主（#/settings/<id>）决定，非受控时留在组件内部。
   const [internalPageID, setInternalPageID] = useState<string | null>(null);
@@ -110,13 +116,14 @@ export const SettingsShell: React.FC<SettingsShellProps> = ({
   const focusTimer = useRef<number | null>(null);
   const previousViewKey = useRef<string | null>(null);
 
+  const groups = useMemo(() => getSettingsGroups(lang), [lang]);
   const pages = useMemo(
-    () => SETTINGS_PAGES.filter((page) => visiblePageIDs.includes(page.id)),
-    [visiblePageIDs]
+    () => getSettingsPages(lang).filter((page) => visiblePageIDs.includes(page.id)),
+    [lang, visiblePageIDs]
   );
   const items = useMemo(
-    () => SETTINGS_ITEMS.filter((item) => visibleItemIDs.includes(item.id)),
-    [visibleItemIDs]
+    () => getSettingsItems(lang).filter((item) => visibleItemIDs.includes(item.id)),
+    [lang, visibleItemIDs]
   );
   const isVisiblePage = useCallback(
     (id: string | null): id is string => Boolean(id) && pages.some((entry) => entry.id === id),
@@ -127,9 +134,9 @@ export const SettingsShell: React.FC<SettingsShellProps> = ({
   const fallbackPageID =
     (!isWide && isVisiblePage(lastPageID) ? lastPageID : null) ?? pages[0]?.id ?? null;
   const effectivePageID = requestedPageID ?? fallbackPageID;
-  const page = effectivePageID ? findSettingsPage(effectivePageID) : undefined;
+  const page = effectivePageID ? findSettingsPage(effectivePageID, lang) : undefined;
 
-  const hits = useMemo(() => matchSettingsItems(query, items), [query, items]);
+  const hits = useMemo(() => matchSettingsItems(query, items, lang), [query, items, lang]);
   const searching = query.trim().length > 0;
 
   // 窄屏记住当前页，下次打开设置直接回到这里。
@@ -233,8 +240,8 @@ export const SettingsShell: React.FC<SettingsShellProps> = ({
   };
 
   const nav = (
-    <nav className="settings-nav" aria-label="设置分类">
-      {SETTINGS_GROUPS.map((group) => {
+    <nav className="settings-nav" aria-label={t.settingsCategories}>
+      {groups.map((group) => {
         const groupPages = pages.filter((entry) => entry.group === group.id);
         if (groupPages.length === 0) return null;
         return (
@@ -268,7 +275,7 @@ export const SettingsShell: React.FC<SettingsShellProps> = ({
 
   // 窄屏分类 tab：按页面顺序排列，不显示分组标题，只有它自己能横向滑动。
   const tabs = (
-    <div className="settings-tabs" role="tablist" aria-label="设置分类">
+    <div className="settings-tabs" role="tablist" aria-label={t.settingsCategories}>
       {pages.map((entry) => {
         const Icon = entry.icon ? PAGE_ICONS[entry.icon] : null;
         const active = entry.id === effectivePageID;
@@ -294,7 +301,7 @@ export const SettingsShell: React.FC<SettingsShellProps> = ({
 
   const results = searching ? (
     hits.length === 0 ? (
-      <p className="settings-empty">没有匹配的设置</p>
+      <p className="settings-empty">{t.noMatchingSettings}</p>
     ) : (
       <div className="settings-results">
         {hits.map(({ item, rank }) => (
@@ -306,7 +313,7 @@ export const SettingsShell: React.FC<SettingsShellProps> = ({
           >
             <span className="settings-result__title">{item.title}</span>
             <span className="settings-result__meta">
-              {findSettingsPage(item.page)?.title ?? item.page} · {item.section}
+              {findSettingsPage(item.page, lang)?.title ?? item.page} · {item.section}
             </span>
           </button>
         ))}
@@ -328,8 +335,8 @@ export const SettingsShell: React.FC<SettingsShellProps> = ({
       type="button"
       className="icon-button settings-topbar-icon"
       onClick={onClose}
-      aria-label="关闭设置"
-      title="关闭"
+      aria-label={t.closeSettings}
+      title={tc.close}
     >
       <XMarkIcon className="h-4 w-4" />
     </button>
@@ -342,8 +349,8 @@ export const SettingsShell: React.FC<SettingsShellProps> = ({
         type="search"
         value={query}
         onChange={(event) => setQuery(event.target.value)}
-        placeholder="搜索设置"
-        aria-label="搜索设置"
+        placeholder={t.searchSettings}
+        aria-label={t.searchSettings}
       />
     </label>
   );
@@ -358,7 +365,7 @@ export const SettingsShell: React.FC<SettingsShellProps> = ({
       <div className="flex items-center justify-between gap-3">
         <div>
           <p className="eyebrow">mcode</p>
-          <h2 className="sheet-title">设置</h2>
+          <h2 className="sheet-title">{tc.settings}</h2>
         </div>
         {closeButton}
       </div>
@@ -376,23 +383,23 @@ export const SettingsShell: React.FC<SettingsShellProps> = ({
                 type="search"
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
-                placeholder="搜索设置"
-                aria-label="搜索设置"
+                placeholder={t.searchSettings}
+                aria-label={t.searchSettings}
               />
             </label>
             <button type="button" className="settings-topbar-cancel" onClick={cancelSearch}>
-              取消
+              {tc.cancel}
             </button>
           </>
         ) : (
           <>
-            <h2 className="settings-topbar-title">设置</h2>
+            <h2 className="settings-topbar-title">{tc.settings}</h2>
             <button
               type="button"
               className="icon-button settings-topbar-icon"
               onClick={() => setSearchOpen(true)}
-              aria-label="搜索设置"
-              title="搜索"
+              aria-label={t.searchSettings}
+              title={t.search}
             >
               <SearchIcon className="h-5 w-5" />
             </button>
@@ -405,7 +412,7 @@ export const SettingsShell: React.FC<SettingsShellProps> = ({
   );
 
   return (
-    <SheetFrame onRequestClose={onClose} size="bare" cardClassName={`settings-sheet settings-shell${isWide ? ' settings-shell--wide' : ' mobile-page'}`} cardRef={shellRef} ariaLabel="设置" onFocus={handleFocus}>
+    <SheetFrame onRequestClose={onClose} size="bare" cardClassName={`settings-sheet settings-shell${isWide ? ' settings-shell--wide' : ' mobile-page'}`} cardRef={shellRef} ariaLabel={tc.settings} onFocus={handleFocus}>
         <div ref={shellHandleRef} className={`settings-shell-head${scrolled ? ' is-scrolled' : ''}`}>{head}</div>
 
         <div className="settings-shell-body">
@@ -417,7 +424,7 @@ export const SettingsShell: React.FC<SettingsShellProps> = ({
           >
             {searching ? results : pageView}
             {!searching && !pageView ? (
-              <p className="settings-empty">这个 Mac 端暂时没有可调整的设置。</p>
+              <p className="settings-empty">{t.noAdjustableSettings}</p>
             ) : null}
           </div>
         </div>

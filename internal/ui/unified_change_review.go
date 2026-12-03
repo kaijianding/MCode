@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 	"mcode/internal/git"
+	"mcode/internal/locale"
 )
 
 const (
@@ -197,15 +198,15 @@ func changeReviewTotalStats(files []git.FileDiff) (adds, dels int) {
 func changeReviewStatusBadge(c *ui.Context, status string) (string, ui.Color) {
 	switch status {
 	case "added", "A":
-		return "新增", ThemeSuccess(c)
+		return locale.T("gitStatusAdded"), ThemeSuccess(c)
 	case "deleted", "D":
-		return "删除", ThemeDanger(c)
+		return locale.T("gitStatusDeleted"), ThemeDanger(c)
 	case "renamed", "R":
-		return "重命名", ThemeAccent(c)
+		return locale.T("gitStatusRenamed"), ThemeAccent(c)
 	case "copied", "C":
-		return "复制", ThemeAccent(c)
+		return locale.T("gitStatusCopied"), ThemeAccent(c)
 	case "modified", "M":
-		return "修改", ThemeWarning(c)
+		return locale.T("gitStatusModified"), ThemeWarning(c)
 	default:
 		return "", ThemeSecondaryText(c)
 	}
@@ -292,7 +293,7 @@ func renderChangeReviewDiff(c *ui.Context, keyPrefix string, st *changeReviewSta
 	if opts.Loading {
 		loadingText := opts.LoadingText
 		if loadingText == "" {
-			loadingText = "正在加载改动…"
+			loadingText = locale.T("gitLoadingChanges")
 		}
 		ui.Row(c.Key(keyPrefix+"-loading-row")).FillWidth().Padding(Space3, 0).Children(func() {
 			LoadingIndicator(c, keyPrefix+"-loading", loadingText, IconSM)
@@ -324,11 +325,11 @@ func renderChangeReviewDiff(c *ui.Context, keyPrefix string, st *changeReviewSta
 					}
 					retryLabel := opts.RetryLabel
 					if retryLabel == "" {
-						retryLabel = "重试"
+						retryLabel = locale.T("commonRetry")
 					}
 					Button(c, ButtonOpts{
 						Key:     retryKey,
-						Text:    "重试",
+						Text:    locale.T("commonRetry"),
 						Label:   retryLabel,
 						Variant: ButtonSecondary,
 						Size:    ControlSM,
@@ -342,7 +343,7 @@ func renderChangeReviewDiff(c *ui.Context, keyPrefix string, st *changeReviewSta
 	if len(opts.Files) == 0 {
 		emptyText := opts.EmptyText
 		if emptyText == "" {
-			emptyText = "无改动"
+			emptyText = locale.T("gitNoDiffChanges")
 		}
 		ui.Row(c.Key(keyPrefix+"-empty")).
 			FillWidth().
@@ -436,7 +437,7 @@ func renderChangeReviewDiff(c *ui.Context, keyPrefix string, st *changeReviewSta
 				Background(ThemeWarning(c).Alpha(0.12)).
 				Children(func() {
 					ui.Icon(c, IconOctagonAlert()).Size(IconSM, IconSM).TextColor(ThemeWarning(c)).Shrink(0)
-					ui.Text(c, "改动过多，已截断").
+					ui.Text(c, locale.T("gitDiffTruncated")).
 						FontSize(uiFont(TypeFootnote)).
 						TextColor(ThemeWarning(c)).
 						MinWidth(0).
@@ -453,7 +454,7 @@ func renderChangeReviewDiff(c *ui.Context, keyPrefix string, st *changeReviewSta
 			Gap(Space2).
 			Padding(Space1, 0).
 			Children(func() {
-				ui.Text(c, fmt.Sprintf("%d 个文件", len(opts.Files))).
+				ui.Text(c, locale.T("gitFilesCount", "count", len(opts.Files))).
 					FontSize(uiFont(TypeFootnote)).
 					FontWeight(500).
 					TextColor(ThemePrimaryText(c)).
@@ -478,7 +479,7 @@ func renderChangeReviewDiff(c *ui.Context, keyPrefix string, st *changeReviewSta
 						Shrink(0)
 				}
 				if opts.ShowReadToggle {
-					ui.Text(c, fmt.Sprintf("已查看 %d/%d", viewedCount, len(opts.Files))).
+					ui.Text(c, locale.T("gitViewedCount", "viewed", viewedCount, "total", len(opts.Files))).
 						FontSize(uiFont(TypeFootnote)).
 						TextColor(ThemeSecondaryText(c)).
 						SingleLine().
@@ -493,9 +494,9 @@ func renderChangeReviewDiff(c *ui.Context, keyPrefix string, st *changeReviewSta
 				}
 				Button(c, ButtonOpts{
 					Key:     keyPrefix + "-mode-unified",
-					Text:    "统一",
-					Label:   "统一",
-					Tooltip: "统一视图",
+					Text:    locale.T("gitDiffUnified"),
+					Label:   locale.T("gitDiffUnified"),
+					Tooltip: locale.T("gitDiffUnifiedTooltip"),
 					Variant: unifiedVariant,
 					Size:    ControlXS,
 					OnClick: func() {
@@ -505,14 +506,14 @@ func renderChangeReviewDiff(c *ui.Context, keyPrefix string, st *changeReviewSta
 						triggerInvalidate()
 					},
 				})
-				splitTooltip := "并排对比视图"
+				splitTooltip := locale.T("gitDiffSplitTooltip")
 				if availWidth < changeReviewSplitMinWidth {
-					splitTooltip = "并排对比（当前宽度不足，自动降级统一视图）"
+					splitTooltip = locale.T("gitDiffSplitNarrowTooltip")
 				}
 				Button(c, ButtonOpts{
 					Key:     keyPrefix + "-mode-split",
-					Text:    "并排",
-					Label:   "并排",
+					Text:    locale.T("gitDiffSplit"),
+					Label:   locale.T("gitDiffSplit"),
 					Tooltip: splitTooltip,
 					Variant: splitVariant,
 					Size:    ControlXS,
@@ -526,8 +527,8 @@ func renderChangeReviewDiff(c *ui.Context, keyPrefix string, st *changeReviewSta
 
 				Button(c, ButtonOpts{
 					Key:      keyPrefix + "-expand-all",
-					Text:     "全部展开",
-					Label:    "全部展开",
+					Text:     locale.T("gitExpandAll"),
+					Label:    locale.T("gitExpandAll"),
 					Variant:  ButtonGhost,
 					Size:     ControlXS,
 					Disabled: allExpanded,
@@ -545,8 +546,8 @@ func renderChangeReviewDiff(c *ui.Context, keyPrefix string, st *changeReviewSta
 				})
 				Button(c, ButtonOpts{
 					Key:      keyPrefix + "-collapse-all",
-					Text:     "全部收起",
-					Label:    "全部收起",
+					Text:     locale.T("gitCollapseAll"),
+					Label:    locale.T("gitCollapseAll"),
 					Variant:  ButtonGhost,
 					Size:     ControlXS,
 					Disabled: allCollapsed,
@@ -685,25 +686,25 @@ func renderChangeReviewDiff(c *ui.Context, keyPrefix string, st *changeReviewSta
 						switch {
 						case file.Binary:
 							ui.Row(c.Key(cardKey+"-binary")).FillWidth().Padding(Space3, Space4).Children(func() {
-								ui.Text(c, "二进制文件").
+								ui.Text(c, locale.T("gitBinaryFile")).
 									FontSize(uiFont(TypeFootnote)).
 									TextColor(ThemeSecondaryText(c))
 							})
 						case file.IsDeferred:
 							ui.Row(c.Key(cardKey+"-deferred")).FillWidth().Padding(Space3, Space4).Gap(Space2).AlignItems(ui.Center).Children(func() {
 								if isExpanding {
-									LoadingIndicator(c, cardKey+"-expanding", "正在展开改动…", IconSM)
+									LoadingIndicator(c, cardKey+"-expanding", locale.T("gitExpandingChanges"), IconSM)
 									return
 								}
-								ui.Text(c, "改动较大，已延迟展开").
+								ui.Text(c, locale.T("gitLargeDiffDeferred")).
 									FontSize(uiFont(TypeFootnote)).
 									TextColor(ThemeSecondaryText(c)).
 									Grow(1).
 									MinWidth(0)
 								Button(c, ButtonOpts{
 									Key:     cardKey + "-expand-btn",
-									Text:    "展开改动",
-									Label:   "展开改动",
+									Text:    locale.T("gitDiffExpand"),
+									Label:   locale.T("gitDiffExpand"),
 									Variant: ButtonSecondary,
 									Size:    ControlSM,
 									OnClick: func() {
@@ -713,7 +714,7 @@ func renderChangeReviewDiff(c *ui.Context, keyPrefix string, st *changeReviewSta
 							})
 						case len(file.Hunks) == 0:
 							ui.Row(c.Key(cardKey+"-no-hunks")).FillWidth().Padding(Space3, Space4).Children(func() {
-								ui.Text(c, "无内容改动").
+								ui.Text(c, locale.T("gitNoContentChanges")).
 									FontSize(uiFont(TypeFootnote)).
 									TextColor(ThemeSecondaryText(c))
 							})
@@ -817,7 +818,7 @@ func renderChangeReviewBanner(c *ui.Context, key string, opts changeReviewBanner
 						AlignItems(ui.Center).
 						Children(func() {
 							ui.Icon(c, IconTerminal()).Size(11, 11).TextColor(ThemeSecondaryText(c)).Shrink(0)
-							ui.Text(c, fmt.Sprintf("验收命令（%d 条）：%s", len(opts.AcceptanceBee.Acceptance), strings.Join(opts.AcceptanceBee.Acceptance, " · "))).
+							ui.Text(c, locale.T("gitAcceptanceCommands", "count", len(opts.AcceptanceBee.Acceptance), "commands", strings.Join(opts.AcceptanceBee.Acceptance, " · "))).
 								FontSize(uiFont(TypeCaption)).
 								TextColor(ThemeSecondaryText(c)).
 								Wrap().
@@ -894,7 +895,7 @@ func renderChangeReviewApprovalBar(c *ui.Context, key string, opts changeReviewA
 			if opts.Busy {
 				busyText := opts.BusyText
 				if busyText == "" {
-					busyText = "处理中…"
+					busyText = locale.T("gitProcessing")
 				}
 				busyKey := opts.BusyKey
 				if busyKey == "" {

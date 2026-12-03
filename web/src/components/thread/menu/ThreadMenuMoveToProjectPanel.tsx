@@ -1,6 +1,8 @@
 // 会话更多操作面板的「移到项目」子页：列出普通项目，把「对话」会话移入目标项目。
 
 import React, { useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import { useMessages } from '../../../i18n/LanguageProvider';
+import { threadMessages } from '../../../i18n/messages/thread';
 import type { RemoteProjectSummary } from '../../../types/contract';
 import type {
   RemoteThreadsMoveToProjectParams,
@@ -38,6 +40,7 @@ export function ThreadMenuMoveToProjectView({
   error,
   onSelectProject
 }: ThreadMenuMoveToProjectViewProps) {
+  const t = useMessages(threadMessages);
   const targetProjects = moveTargetProjects(projects);
   const isMoving = movingProjectID !== null;
 
@@ -49,7 +52,7 @@ export function ThreadMenuMoveToProjectView({
             key={project.id}
             icon={<FolderIcon className="h-4 w-4" />}
             label={project.name}
-            value={movingProjectID === project.id ? '移动中…' : undefined}
+            value={movingProjectID === project.id ? t.movingEllipsis : undefined}
             disabled={isMoving}
             onClick={() => onSelectProject(project.id)}
           />
@@ -74,6 +77,7 @@ export const ThreadMenuMoveToProjectPanel = React.forwardRef<
   ThreadMenuPageHandle,
   ThreadMenuMoveToProjectPanelProps
 >(function ThreadMenuMoveToProjectPanel({ threadID, projects, onCloseMenu }, ref) {
+  const t = useMessages(threadMessages);
   const { call } = useRemoteCall();
   const [movingProjectID, setMovingProjectID] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -100,12 +104,12 @@ export const ThreadMenuMoveToProjectPanel = React.forwardRef<
         onCloseMenu();
       } catch (err) {
         if (!mountedRef.current) return;
-        setError(err instanceof Error && err.message ? err.message : '移到项目失败');
+        setError(err instanceof Error && err.message ? err.message : t.moveToProjectFailed);
       } finally {
         if (mountedRef.current) setMovingProjectID(null);
       }
     },
-    [call, movingProjectID, onCloseMenu, threadID]
+    [call, movingProjectID, onCloseMenu, t, threadID]
   );
 
   return (

@@ -2,13 +2,67 @@ package mcodeui
 
 import (
 	"os"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/i18n"
 	"mcode/internal/config"
+	"mcode/internal/locale"
 )
 
+// appLocaleCalls 记录测试期间 setAppLocale 收到的语言：测试绝不能调用真实的
+// mygo.App.SetLocale，它会写入系统 defaults。
+var (
+	appLocaleCallsMu sync.Mutex
+	appLocaleCalls   []string
+)
+
+func recordedAppLocaleCalls() []string {
+	appLocaleCallsMu.Lock()
+	defer appLocaleCallsMu.Unlock()
+	return append([]string(nil), appLocaleCalls...)
+}
+
+// resetAppLanguageForTest 清空调用记录与已应用语言缓存，并在测试结束时再清一次。
+func resetAppLanguageForTest(t *testing.T) {
+	t.Helper()
+	reset := func() {
+		appLocaleCallsMu.Lock()
+		appLocaleCalls = nil
+		appLocaleCallsMu.Unlock()
+		appLanguage.mu.Lock()
+		appLanguage.set, appLanguage.tag = false, ""
+		appLanguage.mu.Unlock()
+	}
+	reset()
+	t.Cleanup(reset)
+}
+
+// testLocale 是测试里界面显示的语言。mygo 首次解析后会缓存语言，中途改 MYGO_LOCALE 不再生效，
+// 所以用 i18n.SetLocaleFunc 固定；需要英文的测试用 useTestLocale 切换。
+var testLocale atomic.Value
+
+func init() { testLocale.Store("zh-Hans") }
+
+// useTestLocale 把测试界面语言切到 tag，测试结束时恢复为 zh-Hans。
+func useTestLocale(t *testing.T, tag string) {
+	t.Helper()
+	testLocale.Store(tag)
+	t.Cleanup(func() { testLocale.Store("zh-Hans") })
+}
+
 func TestMain(m *testing.M) {
+	i18n.SetLocaleFunc(func() string { return testLocale.Load().(string) })
+	if got := locale.T("commonCancel"); got != "取消" {
+		panic("测试语言未固定为 zh-Hans：" + got)
+	}
+	setAppLocale = func(tag string) {
+		appLocaleCallsMu.Lock()
+		appLocaleCalls = append(appLocaleCalls, tag)
+		appLocaleCallsMu.Unlock()
+	}
 	applyThemeSource = func(mygo.ThemeSource) {}
 	// 测试使用内存密钥存储，避免访问本机钥匙串。
 	newStewardSecretStore = func() config.SecretStore { return config.NewMemorySecretStore() }

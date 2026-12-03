@@ -3,26 +3,27 @@ package mcodeui
 import (
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/config"
+	"mcode/internal/locale"
 )
 
 // colorSections 按显式键列表排列颜色行：每个键只属于一组，换顺序或加槽都不会让区间串位。
 // bases/titles 两张 map 必须覆盖这里与 config.ThemeColorKeys 的全部键。
 var colorSections = []themeColorSection{
-	{"强调", []string{"accent"}},
-	{"背景", []string{"canvas", "main", "card", "raised", "popover", "code_background", "table_header", "composer_background", "user_message_background", "quote_bar"}},
-	{"文字", []string{"text", "text_secondary", "text_tertiary", "code_text", "code_heading", "code_muted", "code_link", "code_strong", "quote_text"}},
-	{"状态", []string{"danger", "warning", "success", "caution", "plan"}},
-	{"线条", []string{"border", "divider"}},
+	{"强调", "setCoreThemeSecAccent", []string{"accent"}},
+	{"背景", "setCoreThemeSecBackground", []string{"canvas", "main", "card", "raised", "popover", "code_background", "table_header", "composer_background", "user_message_background", "quote_bar"}},
+	{"文字", "setCoreThemeSecText", []string{"text", "text_secondary", "text_tertiary", "code_text", "code_heading", "code_muted", "code_link", "code_strong", "quote_text"}},
+	{"状态", "setCoreThemeSecStatus", []string{"danger", "warning", "success", "caution", "plan"}},
+	{"线条", "setCoreThemeSecLines", []string{"border", "divider"}},
 }
 
-// themeColorSection 是颜色行的一个分组。
+// themeColorSection 是颜色行的一个分组；title 用作稳定分段键与测试标识，titleKey 用于展示文案。
 type themeColorSection struct {
-	title string
-	keys  []string
+	title    string
+	titleKey string
+	keys     []string
 }
 
-// themeColorTitles 是颜色行的显示标题。表头与代码角色的标题与按钮标签分开：
-// 输入框一项的键是 composer_background，标题不能由键推出。
+// themeColorTitles 是颜色行的中文显示标题（供静态比对测试）；界面显示通过 themeColorTitle 取 locale 文案。
 var themeColorTitles = map[string]string{
 	"canvas": "窗口", "main": "主区域", "card": "卡片", "raised": "浮起", "popover": "浮层", "code_background": "代码底色",
 	"composer_background": "输入框", "table_header": "表头", "text": "主文字", "text_secondary": "次要文字",
@@ -30,6 +31,27 @@ var themeColorTitles = map[string]string{
 	"success": "成功", "caution": "提醒", "plan": "Plan", "border": "边框", "divider": "分隔线", "code_heading": "标题",
 	"code_muted": "次要标记", "code_link": "链接", "code_strong": "粗体", "quote_text": "引用文字", "quote_bar": "引用竖线",
 	"user_message_background": "用户消息",
+}
+
+var themeColorTitleKeys = map[string]string{
+	"canvas": "setCoreThemeColorCanvas", "main": "setCoreThemeColorMain", "card": "setCoreThemeColorCard",
+	"raised": "setCoreThemeColorRaised", "popover": "setCoreThemeColorPopover", "code_background": "setCoreThemeColorCodeBackground",
+	"composer_background": "setCoreThemeColorComposerBackground", "table_header": "setCoreThemeColorTableHeader",
+	"text": "setCoreThemeColorText", "text_secondary": "setCoreThemeColorTextSecondary",
+	"text_tertiary": "setCoreThemeColorTextTertiary", "code_text": "setCoreThemeColorCodeText",
+	"accent": "setCoreThemeColorAccent", "danger": "setCoreThemeColorDanger", "warning": "setCoreThemeColorWarning",
+	"success": "setCoreThemeColorSuccess", "caution": "setCoreThemeColorCaution", "plan": "setCoreThemeColorPlan",
+	"border": "setCoreThemeColorBorder", "divider": "setCoreThemeColorDivider", "code_heading": "setCoreThemeColorCodeHeading",
+	"code_muted": "setCoreThemeColorCodeMuted", "code_link": "setCoreThemeColorCodeLink", "code_strong": "setCoreThemeColorCodeStrong",
+	"quote_text": "setCoreThemeColorQuoteText", "quote_bar": "setCoreThemeColorQuoteBar",
+	"user_message_background": "setCoreThemeColorUserMessageBg",
+}
+
+func themeColorTitle(key string) string {
+	if msgKey, ok := themeColorTitleKeys[key]; ok {
+		return locale.T(msgKey)
+	}
+	return themeColorTitles[key]
 }
 
 // themeColorBases 把 palette 按 colorSections 的键摊平，供颜色行显示与拾色面板取基准色。
@@ -57,8 +79,9 @@ func renderColorSectionRows(c *ui.Context, st *SettingsState, page *themesSheetS
 		if i > 0 {
 			renderSettingsDivider(c, "theme-divider-"+key)
 		}
-		renderThemeColorRow(c, themeColorRowPrefix+key, "theme-color-row-"+key, themeColorTitles[key], func() {
-			renderThemeColor(c, st, page, id, key, themeColorTitles[key], bases[key])
+		title := themeColorTitle(key)
+		renderThemeColorRow(c, themeColorRowPrefix+key, "theme-color-row-"+key, title, func() {
+			renderThemeColor(c, st, page, id, key, title, bases[key])
 		})
 	}
 }
@@ -85,7 +108,7 @@ func renderThemeColor(c *ui.Context, st *SettingsState, page *themesSheetState, 
 	renderThemeReset(c, "theme-reset-color-"+key, title, changed, func() { mutateTheme(st, func(a *config.AppearanceConfig) { a.ResetThemeColor(id, key) }) })
 	label := formatThemeColor(color)
 	if follows {
-		label = "系统"
+		label = locale.T("setCoreThemeColorSystemValue")
 	}
 	ui.Text(c, label).FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c))
 	// 颜色地址必须跨帧保留，供拾色面板持续写入；开关地址同样取自参数求值，
@@ -103,7 +126,7 @@ func renderThemeColor(c *ui.Context, st *SettingsState, page *themesSheetState, 
 		page.colorOpen[valueKey] = open
 	}
 	// 按钮与色块都取 Space6 并量在色块自身：行高由 SettingRowKeyedTall 的右侧控件决定，按钮始终落在行内。
-	trigger := ui.ButtonBase(c.Key("theme-color-"+id+"-"+key)).Label("编辑"+title).Disabled(follows).Size(Space6, Space6).Radius(RadiusXS).Cursor(ui.CursorPointer).OnClick(func() { *open = true })
+	trigger := ui.ButtonBase(c.Key("theme-color-"+id+"-"+key)).Label(locale.T("setCoreEditLabel", "title", title)).Disabled(follows).Size(Space6, Space6).Radius(RadiusXS).Cursor(ui.CursorPointer).OnClick(func() { *open = true })
 	if !follows && trigger.Hovered() {
 		trigger.Background(ThemeHover(c))
 	}

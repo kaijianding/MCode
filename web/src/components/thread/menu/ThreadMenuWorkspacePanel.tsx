@@ -2,6 +2,8 @@
 // worktreeOpen / worktreeNotice 由 ThreadMenuSheet 持有，因为 WorktreeMoveSheet 挂在外壳里。
 
 import React from 'react';
+import { useMessages } from '../../../i18n/LanguageProvider';
+import { threadMessages } from '../../../i18n/messages/thread';
 import type { RemoteComposerOptions, RemoteThreadSummary } from '../../../types/contract';
 import { GitBranchIcon } from '../../Icons';
 import { MenuRow } from './MenuRow';
@@ -33,6 +35,7 @@ export function ThreadMenuWorkspacePanel({
   worktreeNotice,
   setWorktreeNotice
 }: ThreadMenuWorkspacePanelProps) {
+  const t = useMessages(threadMessages);
   // 工作区模式只在首条消息发出前可改，已开始的会话只能看当前模式
   const currentMode =
     composerOptions.workspaceMode ?? (latestSummary.worktreeRequested ? 'worktree' : 'local');
@@ -41,7 +44,7 @@ export function ThreadMenuWorkspacePanel({
     <div className="mt-4">
       {latestSummary.lastUserMessageAt ? (
         <p className="text-mc-caption text-[var(--foreground-muted)]">
-          已开始的会话不能切换工作区（当前：{latestSummary.worktreeRequested ? 'Worktree' : '本地'}）
+          {t.workspaceLockedStarted(latestSummary.worktreeRequested ? t.workspaceWorktree : t.workspaceLocal)}
         </p>
       ) : (
         <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[var(--user-bubble)] border border-[var(--border)]">
@@ -59,7 +62,7 @@ export function ThreadMenuWorkspacePanel({
                     : 'text-[var(--foreground-muted)] hover:text-[var(--foreground)]'
                 }`}
               >
-                {mode === 'local' ? '本地' : 'Worktree'}
+                {mode === 'local' ? t.workspaceLocal : t.workspaceWorktree}
               </button>
             );
           })}
@@ -70,7 +73,7 @@ export function ThreadMenuWorkspacePanel({
         <div className="sheet-actions !mt-2">
           <MenuRow
             icon={<GitBranchIcon className="h-4 w-4" />}
-            label="移到 worktree"
+            label={t.moveToWorktree}
             onClick={() => {
               setWorktreeNotice(null);
               setWorktreeOpen(true);

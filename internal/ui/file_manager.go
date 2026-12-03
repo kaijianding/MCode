@@ -9,6 +9,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
+	"mcode/internal/locale"
 )
 
 // 文件管理面板的一次性尺寸：令牌刻度覆盖不到的档位，集中在这里避免散落成字面量。
@@ -416,7 +417,7 @@ func renderFileManagerPanel(c *ui.Context, s *chatState) {
 						if navOpen {
 							navWidth := fileTreeClampNavWidth(rawNavWidth, width)
 							navCol := ui.Column(c.Key("file-manager-nav-column")).
-								Label("文件导航").
+								Label(locale.T("sideFileNavLabel")).
 								Width(navWidth).
 								Shrink(0).
 								FillHeight().
@@ -462,15 +463,15 @@ func renderFileManagerSearchResults(c *ui.Context, s *chatState, searching bool,
 		return
 	}
 	if searching && len(results) == 0 {
-		LoadingIndicator(c, "file-manager-search-loading", "正在搜索…", IconSM).Margin(ui.Auto)
+		LoadingIndicator(c, "file-manager-search-loading", locale.T("sideFileSearching"), IconSM).Margin(ui.Auto)
 		return
 	}
 	if len(results) == 0 {
 		if truncated {
-			ui.Text(c, "搜索结果已截断").FontSize(uiFont(TypeFootnote)).TextColor(ThemeWarning(c)).Margin(ui.Auto)
+			ui.Text(c, locale.T("sideFileSearchTruncated")).FontSize(uiFont(TypeFootnote)).TextColor(ThemeWarning(c)).Margin(ui.Auto)
 			return
 		}
-		EmptyState(c, EmptyStateProps{Icon: iconFileSearch, Title: "没有匹配的文件", Compact: true}).Margin(ui.Auto)
+		EmptyState(c, EmptyStateProps{Icon: iconFileSearch, Title: locale.T("sideFileNoMatchingFiles"), Compact: true}).Margin(ui.Auto)
 		return
 	}
 
@@ -529,7 +530,7 @@ func renderFileManagerSearchResults(c *ui.Context, s *chatState, searching bool,
 				})
 			}
 			if truncated {
-				ui.Text(c, "搜索结果已截断").
+				ui.Text(c, locale.T("sideFileSearchTruncated")).
 					FontSize(uiFont(TypeFootnote)).
 					TextColor(ThemeWarning(c)).
 					Padding(Space2, Space1, 0, Space1)
@@ -627,7 +628,7 @@ func renderFileManagerRow(c *ui.Context, s *chatState, props fileManagerRowProps
 					borderColor = ThemeDanger(c)
 				}
 				in := ui.TextInput(c.Key(props.key+"-rename-input"), &st.rename.draft).
-					Label("重命名").
+					Label(locale.T("commonRename")).
 					FontSize(uiFont(TypeFootnote)).
 					TextColor(ThemePrimaryText(c)).
 					Background(ThemeSurfaceCard(c)).
@@ -764,8 +765,8 @@ func renderFileManagerRow(c *ui.Context, s *chatState, props fileManagerRowProps
 				Hidden(!showMore)
 			moreWrap.Children(func() {
 				more := ui.ButtonBase(c.Key(props.key+"-more")).
-					Label("更多操作").
-					Tooltip("更多操作").
+					Label(locale.T("sideSidebarMoreActions")).
+					Tooltip(locale.T("sideSidebarMoreActions")).
 					KeepFocus().
 					Radius(RadiusXS).
 					Padding(Hairline, Space1).
@@ -861,7 +862,7 @@ func renderFileManagerError(c *ui.Context, s *chatState, keyPrefix, errMsg strin
 			ui.Icon(c, IconOctagonAlert()).
 				Size(fileManagerIconAlert, fileManagerIconAlert).
 				TextColor(ThemeDanger(c).Alpha(0.6))
-			ui.Text(c, "无法读取").
+			ui.Text(c, locale.T("sideFileReadFailed")).
 				FontSize(uiFont(TypeBody)).
 				FontWeight(500).
 				TextColor(ThemePrimaryText(c))
@@ -874,7 +875,7 @@ func renderFileManagerError(c *ui.Context, s *chatState, keyPrefix, errMsg strin
 			if onRetry != nil {
 				Button(c, ButtonOpts{
 					Key:     keyPrefix + "file-manager-error-retry",
-					Text:    "重试",
+					Text:    locale.T("commonRetry"),
 					Variant: ButtonSecondary,
 					OnClick: onRetry,
 				})
@@ -894,8 +895,8 @@ func renderFileManagerPreviewToggle(c *ui.Context, key string, preview bool, onT
 		selected = 0
 	}
 	Segmented(c, key, &selected, []Segment{
-		{Label: "预览"},
-		{Label: "源码"},
+		{Label: locale.T("sideFileModePreview")},
+		{Label: locale.T("sideFileModeSource")},
 	}, func(idx int) {
 		onToggle(idx == 0)
 	}).Shrink(0)
@@ -920,7 +921,7 @@ func renderFileManagerFileBody(c *ui.Context, s *chatState, tab fileManagerTabSn
 			AlignItems(ui.Center).
 			Margin(ui.Auto).
 			Children(func() {
-				LoadingIndicator(c, nil, "正在读取文件…", IconSM)
+				LoadingIndicator(c, nil, locale.T("sideFileReading"), IconSM)
 			})
 		return
 	}
@@ -951,13 +952,13 @@ func renderFileManagerFileBody(c *ui.Context, s *chatState, tab fileManagerTabSn
 			Gap(Space3).
 			Margin(ui.Auto).
 			Children(func() {
-				ui.Text(c, "无法预览此文件").
+				ui.Text(c, locale.T("sideFileCannotPreview")).
 					FontSize(uiFont(TypeFootnote)).
 					TextColor(ThemeSecondaryText(c))
 				if tab.binaryLocal {
 					Button(c, ButtonOpts{
 						Key:     keyPrefix + "file-manager-binary-open",
-						Text:    "用默认应用打开",
+						Text:    locale.T("sideFileOpenDefault"),
 						Variant: ButtonSecondary,
 						Size:    ControlSM,
 						OnClick: func() {
@@ -976,7 +977,7 @@ func renderFileManagerFileBody(c *ui.Context, s *chatState, tab fileManagerTabSn
 		}
 		mdPreview := tab.mdPreview && isMarkdownPath(tab.path)
 		if mdPreview && tab.content == "" {
-			ui.Text(c, "空文件").
+			ui.Text(c, locale.T("sideFileEmptyFile")).
 				FontSize(uiFont(TypeFootnote)).
 				TextColor(ThemeSecondaryText(c)).
 				Margin(ui.Auto)
@@ -998,7 +999,7 @@ func renderFileManagerFileBody(c *ui.Context, s *chatState, tab fileManagerTabSn
 			inspectorFollowCodePreview(c, s, tab, keyPrefix)
 		}
 		if tab.limitReached {
-			ui.Text(c, "已达预览上限").
+			ui.Text(c, locale.T("sideFilePreviewLimitReached")).
 				FontSize(uiFont(TypeFootnote)).
 				TextColor(ThemeWarning(c)).
 				Padding(Space3, 0, 0, 0)
@@ -1007,7 +1008,7 @@ func renderFileManagerFileBody(c *ui.Context, s *chatState, tab fileManagerTabSn
 		if tab.hasMore {
 			Button(c, ButtonOpts{
 				Key:     keyPrefix + "file-manager-load-more",
-				Text:    "加载更多",
+				Text:    locale.T("sideFileLoadMore"),
 				Loading: tab.fileLoading,
 				Variant: ButtonSecondary,
 				OnClick: func() { s.loadMoreFileManagerTab(tab.path) },

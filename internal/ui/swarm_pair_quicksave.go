@@ -1,6 +1,10 @@
 package mcodeui
 
-import "strings"
+import (
+	"strings"
+
+	"mcode/internal/locale"
+)
 
 // swarmPairQuickSaveEffort 返回配对某一侧记录的推理强度；nil 或空串表示未指定。
 func swarmPairQuickSaveEffort(effort *string) string {
@@ -69,7 +73,7 @@ func swarmPairQuickSaveDefaultName(providers []ProviderInfo, lead, bees modelPic
 	beesName := strings.TrimSpace(modelShortDisplayName(providers, bees.Selection.Provider, bees.Selection.Model))
 	switch {
 	case leadName == "" && beesName == "":
-		return "模型配对"
+		return locale.T("swmModelPairs")
 	case beesName == "":
 		return leadName
 	case leadName == "":
@@ -176,30 +180,30 @@ func swarmPairFavToggle(p ModelPickerProps, lead, bees modelPickerSide) {
 	}
 	st := getChatSettings(chat)
 	if st == nil {
-		notify("设置尚未加载，无法保存配对")
+		notify(locale.T("swmPairErrSettingsNotLoaded"))
 		return
 	}
 	plan := swarmPairFavPlanFor(swarmPairQuickSaveSettingsPairs(st), p, lead, bees)
 	switch {
 	case plan.Matched:
 		if swarmPairDelete(st, plan.Pair.ID) {
-			notify("已取消配对 " + swarmPairTitle(plan.Pair, p.Providers))
+			notify(locale.T("swmPairRemoved", "title", swarmPairTitle(plan.Pair, p.Providers)))
 		} else if msg := swarmPairQuickSaveError(st); msg != "" {
-			notify("取消配对失败：" + msg)
+			notify(locale.T("swmPairErrRemove", "err", msg))
 		}
 	case plan.HasDup:
 		updated := swarmPairSave(st, plan.Duplicate, false)
 		if msg := swarmPairQuickSaveError(st); msg != "" {
-			notify("保存失败：" + msg)
+			notify(locale.T("swmPairErrSave", "err", msg))
 		} else {
-			notify("已更新配对 " + swarmPairTitle(updated, p.Providers))
+			notify(locale.T("swmPairUpdated", "title", swarmPairTitle(updated, p.Providers)))
 		}
 	default:
 		added := swarmPairSave(st, plan.Draft, true)
 		if msg := swarmPairQuickSaveError(st); msg != "" {
-			notify("保存失败：" + msg)
+			notify(locale.T("swmPairErrSave", "err", msg))
 		} else {
-			notify("已保存配对 " + swarmPairTitle(added, p.Providers))
+			notify(locale.T("swmPairSaved", "title", swarmPairTitle(added, p.Providers)))
 		}
 	}
 	// 设置页列表读同一份 st.cfg，保存或删除后即刻可见。

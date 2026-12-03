@@ -4,8 +4,10 @@ import (
 	"encoding/json"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/config"
+	"mcode/internal/locale"
 )
 
 type themeControl struct{}
@@ -23,12 +25,16 @@ func (themeControl) renderDisabled(c *ui.Context, st *SettingsState, s setting, 
 		}
 	}
 	ui.Column(c.Key(s.ID + "-choices")).Gap(Space2).AlignItems(ui.End).Children(func() {
-		Segmented(c, s.ID+"-seg", &selected, []Segment{{Label: "跟随系统", Disabled: disabled}, {Label: "浅色", Disabled: disabled}, {Label: "深色", Disabled: disabled}}, func(i int) {
+		Segmented(c, s.ID+"-seg", &selected, []Segment{
+			{Label: locale.T("commonSystem"), Disabled: disabled},
+			{Label: locale.T("setCoreThemeLight"), Disabled: disabled},
+			{Label: locale.T("setCoreThemeDark"), Disabled: disabled},
+		}, func(i int) {
 			commitSettingsControl(st, func(cfg *config.Config) { cfg.Appearance.Theme = ids[i] })
-		}).Label("主题")
+		}).Label(locale.T("setCoreRowTheme"))
 		ui.Row(c.Key(s.ID + "-custom")).Wrap().Gap(Space2).Children(func() {
 			for _, id := range builtinThemeOrder()[2:] {
-				Capsule(c, CapsuleProps{Key: id, Text: st.cfg.Appearance.ThemeDisplayName(id), Selected: st.cfg.Appearance.Theme == id, Interactive: !disabled, OnClick: func() {
+				Capsule(c, CapsuleProps{Key: id, Text: themeDisplayName(st.cfg.Appearance, id), Selected: st.cfg.Appearance.Theme == id, Interactive: !disabled, OnClick: func() {
 					commitSettingsControl(st, func(cfg *config.Config) { cfg.Appearance.Theme = id })
 				}}).Transition(motionFeedback(c))
 			}
@@ -37,12 +43,27 @@ func (themeControl) renderDisabled(c *ui.Context, st *SettingsState, s setting, 
 					continue
 				}
 				id := theme.ID
-				Capsule(c, CapsuleProps{Key: id, Text: st.cfg.Appearance.ThemeDisplayName(id), Selected: st.cfg.Appearance.Theme == id, Interactive: !disabled, OnClick: func() {
+				Capsule(c, CapsuleProps{Key: id, Text: themeDisplayName(st.cfg.Appearance, id), Selected: st.cfg.Appearance.Theme == id, Interactive: !disabled, OnClick: func() {
 					commitSettingsControl(st, func(cfg *config.Config) { cfg.Appearance.Theme = id })
 				}}).Transition(motionFeedback(c))
 			}
 		})
 	})
+}
+
+func themeDisplayName(a config.AppearanceConfig, id string) string {
+	switch id {
+	case config.ThemeLight:
+		return locale.T("setCoreThemeLight")
+	case config.ThemeDark:
+		return locale.T("setCoreThemeDark")
+	case config.ThemeColorfulLight:
+		return locale.T("setCoreThemeColorfulLight")
+	case config.ThemeColorfulDark:
+		return locale.T("setCoreThemeColorfulDark")
+	default:
+		return a.ThemeDisplayName(id)
+	}
 }
 
 func (themeControl) reset(cfg *config.Config) { cfg.Appearance.Theme = config.ThemeSystem }
@@ -103,91 +124,106 @@ func (motionControl) reset(cfg *config.Config) { cfg.Appearance.ReduceMotion = f
 
 // appearanceThemeSection 是主题、布局与主题编辑入口。
 var appearanceThemeSection = settingsSection{
-	ID:    "appearance.theme",
-	Title: "主题与排版",
+	ID:       "appearance.theme",
+	TitleKey: "setCoreSecAppearanceTheme",
 	Rows: []setting{
 		{
-			ID:      "row-theme",
-			Title:   "主题",
-			Aliases: []string{"深色", "浅色", "暗色", "亮色", "跟随系统", "配色", "夜间"},
-			Lock:    "theme",
-			Control: themeControl{},
-		},
-		{ID: "row-edit-themes", Title: "编辑主题", Aliases: []string{"自定义主题", "颜色", "字号"}, Control: link(func(st *SettingsState) string {
-			if st.cfg.Appearance.Theme == "" || st.cfg.Appearance.Theme == config.ThemeSystem {
-				return "跟随系统"
-			}
-			return st.cfg.Appearance.ThemeDisplayName(st.cfg.Appearance.Theme)
-		}, "themes")},
-		{
-			ID:      "row-conversation-density",
-			Title:   "界面密度",
-			Aliases: []string{"间距", "消息间距", "气泡", "紧凑", "舒适", "侧栏", "控件", "行高", "全窗口"},
-			Lock:    "conversation-density",
+			ID:       "row-language",
+			TitleKey: "settingsLanguageTitle",
+			Aliases:  []string{"语言", "界面语言", "Language"},
 			Control: choice(
-				val(func(c *config.Config) *string { return &c.Appearance.ConversationDensity }, config.DensityComfortable),
+				val(func(c *config.Config) *string { return &c.Appearance.Language }, config.LanguageSystem),
 				[]choiceOption{
-					{Value: config.DensityComfortable, Label: "舒适"},
-					{Value: config.DensityCompact, Label: "紧凑"},
+					{Value: config.LanguageSystem, LabelKey: "commonSystem"},
+					{Value: config.LanguageZhHans, Label: i18n.Autonym("zh-Hans")},
+					{Value: config.LanguageEn, Label: i18n.Autonym("en")},
 				},
 			),
 		},
 		{
-			ID:      "row-content-width",
-			Title:   "内容宽度",
-			Aliases: []string{"宽度", "时间线宽度", "输入框宽度", "宽屏", "最大宽度", "按比例", "标准", "宽"},
-			Lock:    "content-width",
+			ID:        "row-theme",
+			TitleKey:  "setCoreRowTheme",
+			AliasKeys: []string{"setCoreAliasDark", "setCoreAliasLight", "setCoreAliasDarkAlt", "setCoreAliasBright", "commonSystem", "setCoreAliasPalette", "setCoreAliasNight"},
+			Lock:      "theme",
+			Control:   themeControl{},
+		},
+		{ID: "row-edit-themes", TitleKey: "setCoreRowEditThemes", AliasKeys: []string{"setCoreAliasCustomTheme", "setCoreAliasColor", "setCoreThemeSecFontSize"}, Control: link(func(st *SettingsState) string {
+			if st.cfg.Appearance.Theme == "" || st.cfg.Appearance.Theme == config.ThemeSystem {
+				return locale.T("commonSystem")
+			}
+			return themeDisplayName(st.cfg.Appearance, st.cfg.Appearance.Theme)
+		}, "themes")},
+		{
+			ID:        "row-conversation-density",
+			TitleKey:  "setCoreRowDensity",
+			AliasKeys: []string{"setCoreAliasSpacing", "setCoreAliasMessageSpacing", "setCoreAliasBubble", "setCoreDensityCompact", "setCoreDensityComfortable", "setCoreThemeFontSidebar", "setCoreAliasControls", "setCoreAliasLineHeight", "setCoreAliasFullWindow"},
+			Lock:      "conversation-density",
+			Control: choice(
+				val(func(c *config.Config) *string { return &c.Appearance.ConversationDensity }, config.DensityComfortable),
+				[]choiceOption{
+					{Value: config.DensityComfortable, LabelKey: "setCoreDensityComfortable"},
+					{Value: config.DensityCompact, LabelKey: "setCoreDensityCompact"},
+				},
+			),
+		},
+		{
+			ID:        "row-content-width",
+			TitleKey:  "setCoreRowContentWidth",
+			AliasKeys: []string{"setCoreAliasWidth", "setCoreAliasTimelineWidth", "setCoreAliasComposerWidth", "setCoreAliasWidescreen", "setCoreAliasMaxWidth", "setCoreWidthProportional", "setCoreWidthStandard", "setCoreWidthWide"},
+			Lock:      "content-width",
 			Control: choice(
 				val(func(c *config.Config) *string { return &c.Appearance.ContentWidth }, config.ContentWidthStandard),
 				[]choiceOption{
-					{Value: config.ContentWidthStandard, Label: "标准"},
-					{Value: config.ContentWidthWide, Label: "宽"},
-					{Value: config.ContentWidthFull, Label: "按比例"},
+					{Value: config.ContentWidthStandard, LabelKey: "setCoreWidthStandard"},
+					{Value: config.ContentWidthWide, LabelKey: "setCoreWidthWide"},
+					{Value: config.ContentWidthFull, LabelKey: "setCoreWidthProportional"},
 				},
 			),
 		},
 		{
 			// 只有「按比例」档用得到百分比，其它档位这一行禁用。
-			ID:      "row-content-width-percent",
-			Title:   "比例宽度",
-			Aliases: []string{"内容宽度", "百分比", "比例", "窗口宽度", "最大宽度"},
-			Lock:    "content-width",
-			Enabled: func(st *SettingsState) bool { return st.cfg.Appearance.ContentWidth == config.ContentWidthFull },
+			ID:        "row-content-width-percent",
+			TitleKey:  "setCoreRowContentWidthPercent",
+			AliasKeys: []string{"setCoreRowContentWidth", "setCoreAliasPercentage", "setCoreAliasProportion", "setCoreAliasWindowWidth", "setCoreAliasMaxWidth"},
+			Lock:      "content-width",
+			Enabled:   func(st *SettingsState) bool { return st.cfg.Appearance.ContentWidth == config.ContentWidthFull },
 			Control: number(
 				val(func(c *config.Config) *int { return &c.Appearance.ContentWidthPercent }, config.DefaultContentWidthPercent),
 				"%", config.MinContentWidthPercent, config.MaxContentWidthPercent,
 			),
 		},
 		{
-			ID:      "row-sidebar-compact",
-			Title:   "紧凑侧边栏",
-			Aliases: []string{"侧边栏", "紧凑", "行高", "内边距", "截断", "单行", "会话标题"},
-			Lock:    "sidebar-compact",
-			Control: toggle(val(func(c *config.Config) *bool { return &c.Appearance.SidebarCompact }, false)),
+			ID:        "row-sidebar-compact",
+			TitleKey:  "setCoreRowSidebarCompact",
+			AliasKeys: []string{"setCoreAliasSidebar", "setCoreDensityCompact", "setCoreAliasLineHeight", "setCoreAliasPadding", "setCoreAliasTruncate", "setCoreAliasSingleLine", "setCoreAliasChatTitle"},
+			Lock:      "sidebar-compact",
+			Control:   toggle(val(func(c *config.Config) *bool { return &c.Appearance.SidebarCompact }, false)),
 		},
 		{
-			ID:      "row-sidebar-project-icons",
-			Title:   "项目图标",
-			Aliases: []string{"图标", "项目", "favicon", "logo", "侧边栏"},
-			Control: toggle(val(func(c *config.Config) *bool { return &c.Appearance.ProjectIcons }, true)),
+			ID:        "row-sidebar-project-icons",
+			TitleKey:  "setCoreRowProjectIcons",
+			Aliases:   []string{"favicon", "logo"},
+			AliasKeys: []string{"setCoreAliasIcon", "setCoreAliasProject", "setCoreAliasSidebar"},
+			Control:   toggle(val(func(c *config.Config) *bool { return &c.Appearance.ProjectIcons }, true)),
 		},
 		{
-			ID: "row-motion", Title: "动效", Aliases: []string{"动画", "减少动效", "过渡", "ReduceMotion"}, Lock: "motion", Control: motionControl{},
+			ID: "row-motion", TitleKey: "setCoreRowMotion", Aliases: []string{"ReduceMotion"}, AliasKeys: []string{"setCoreAliasAnimation", "setCoreAliasReduceMotion", "setCoreAliasTransition"}, Lock: "motion", Control: motionControl{},
 		},
 	},
 }
 
 // appearanceFontsSection 是代码字体设置。
 var appearanceFontsSection = settingsSection{
-	ID:    "appearance.fonts",
-	Title: "字体",
+	ID:       "appearance.fonts",
+	TitleKey: "setCoreSecAppearanceFonts",
 	Rows: []setting{
 		{
-			ID:      "row-code-font",
-			Title:   "代码字体",
-			Aliases: []string{"字体", "等宽", "代码块", "内联代码", "工具输出", "SF Mono", "Menlo", "JetBrains Mono", "monospace"},
-			Lock:    "code-font",
-			Control: text(val(func(c *config.Config) *string { return &c.Appearance.CodeFont }, ""), "系统默认"),
+			ID:        "row-code-font",
+			TitleKey:  "setCoreRowCodeFont",
+			Aliases:   []string{"SF Mono", "Menlo", "JetBrains Mono", "monospace"},
+			AliasKeys: []string{"setCoreSecAppearanceFonts", "setCoreAliasMonospace", "setCoreAliasCodeBlock", "setCoreAliasInlineCodeAlt", "setCoreAliasToolOutput"},
+			Lock:      "code-font",
+			Control:   textKey(val(func(c *config.Config) *string { return &c.Appearance.CodeFont }, ""), "setCoreCodeFontPlaceholder"),
 		},
 	},
 }
@@ -195,7 +231,7 @@ var appearanceFontsSection = settingsSection{
 // pageAppearance 是「外观」页：主题、排版与代码字体。
 var pageAppearance = settingsPage{
 	ID:       "appearance",
-	Title:    "外观",
+	TitleKey: "setCoreNavAppearance",
 	Icon:     IconPalette(),
 	Keywords: []string{"主题", "深色", "浅色", "文字大小", "字号", "字体", "缩放", "间距", "宽度", "侧边栏"},
 	Sections: []settingsSection{appearanceThemeSection, appearanceFontsSection},

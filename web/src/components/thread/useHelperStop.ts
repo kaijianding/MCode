@@ -1,6 +1,8 @@
 // 子代理停止：确认弹窗、停止动作幂等核对，以及运行中耗时计时。
 
 import { useCallback, useEffect, useState } from 'react';
+import { useMessages } from '../../i18n/LanguageProvider';
+import { threadMessages } from '../../i18n/messages/thread';
 import { RpcError } from '../../services/rpc';
 import { makeActionID } from '../../context/remoteGuards';
 import type { UseThreadSwarmResult } from '../../context/remoteSwarm';
@@ -23,6 +25,7 @@ export function useHelperStop({
   stopSwarmBee,
   checkThreadAction
 }: UseHelperStopParams) {
+  const t = useMessages(threadMessages);
   const [helperNowMs, setHelperNowMs] = useState(() => Date.now());
   useEffect(() => {
     if (swarmState?.bee?.status !== 'running') return;
@@ -78,11 +81,11 @@ export function useHelperStop({
           leadThreadID,
           beeThreadID,
           state: 'unknown',
-          error: `${err instanceof Error ? err.message : '网络异常'}；停止结果待确认，请核对状态`
+          error: t.stopResultUnconfirmed(err instanceof Error ? err.message : t.networkError)
         });
       }
     }
-  }, [swarmState?.bee?.threadID, swarmState?.leadThreadID, isConnected, refetchSwarm, stopSwarmBee, threadID]);
+  }, [swarmState?.bee?.threadID, swarmState?.leadThreadID, isConnected, refetchSwarm, stopSwarmBee, t, threadID]);
 
   const handleCheckHelperStop = useCallback(async () => {
     if (!helperStopAction || isCheckingHelperStop || !isConnected) return;
@@ -101,12 +104,12 @@ export function useHelperStop({
       setHelperStopAction((prev) => prev ? {
         ...prev,
         state: 'unknown',
-        error: `${err instanceof Error ? err.message : '核对状态失败'}；请稍后重试`
+        error: t.checkStatusRetryHint(err instanceof Error ? err.message : t.checkStatusFailed)
       } : null);
     } finally {
       setIsCheckingHelperStop(false);
     }
-  }, [checkThreadAction, helperStopAction, isCheckingHelperStop, isConnected, refetchSwarm]);
+  }, [checkThreadAction, helperStopAction, isCheckingHelperStop, isConnected, refetchSwarm, t]);
 
   return {
     helperNowMs,

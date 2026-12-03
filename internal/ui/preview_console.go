@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
 )
 
 type previewConsoleDrain struct {
@@ -216,7 +217,7 @@ func renderPreviewConsoleDrawer(c *ui.Context, s *chatState, st *browserTab, sna
 			ui.Row(c.Key("preview-console-header")).Height(ControlMD).AlignItems(ui.Center).Children(func() {
 				levels := []string{"", "log", "info", "debug", "warn", "error"}
 				segments := []Segment{
-					{Label: "全部"},
+					{Label: locale.T("sideChatsFilterAll")},
 					{Label: "log"},
 					{Label: "info"},
 					{Label: "debug"},
@@ -244,7 +245,7 @@ func renderPreviewConsoleDrawer(c *ui.Context, s *chatState, st *browserTab, sna
 			ui.Row(c.Key("preview-console-actions")).Height(ControlMD).Gap(Space2).Padding(0, Space2).AlignItems(ui.Center).Children(func() {
 				ui.Spacer(c)
 				selected := previewConsoleSelectedEntries(snap)
-				copyBtn := ui.ButtonBase(c.Key("preview-console-copy")).Label("复制").Disabled(len(selected) == 0)
+				copyBtn := ui.ButtonBase(c.Key("preview-console-copy")).Label(locale.T("commonCopy")).Disabled(len(selected) == 0)
 				copyBtnScale := motionPressScale(c, copyBtn, "button-press-scale", len(selected) != 0 && copyBtn.Pressed())
 				copyBtn.Scale(copyBtnScale, copyBtnScale)
 				if copyBtn.Clicked() {
@@ -253,10 +254,10 @@ func renderPreviewConsoleDrawer(c *ui.Context, s *chatState, st *browserTab, sna
 						lines = append(lines, entry.Time+" "+previewConsoleEntryLine(entry))
 					}
 					c.WriteClipboard(strings.Join(lines, "\n"))
-					s.setToast("已复制")
+					s.setToast(locale.T("commonCopied"))
 				}
-				copyBtn.Children(func() { ui.Text(c, "复制").FontSize(uiFont(TypeCaption)) })
-				add := ui.ButtonBase(c.Key("preview-console-add")).Label("添加到对话").Disabled(len(selected) == 0)
+				copyBtn.Children(func() { ui.Text(c, locale.T("commonCopy")).FontSize(uiFont(TypeCaption)) })
+				add := ui.ButtonBase(c.Key("preview-console-add")).Label(locale.T("sidePreviewAddToChat")).Disabled(len(selected) == 0)
 				addScale := motionPressScale(c, add, "button-press-scale", len(selected) != 0 && add.Pressed())
 				add.Scale(addScale, addScale)
 				s.mu.Lock()
@@ -264,17 +265,17 @@ func renderPreviewConsoleDrawer(c *ui.Context, s *chatState, st *browserTab, sna
 				s.mu.Unlock()
 				if add.Clicked() {
 					if !previewConsoleAddToConversation(s, threadID, snap) {
-						s.setToast("添加失败")
+						s.setToast(locale.T("sidePreviewConsoleAddFailed"))
 					}
 				}
-				add.Children(func() { ui.Text(c, "添加到对话").FontSize(uiFont(TypeCaption)) })
-				clear := ui.ButtonBase(c.Key("preview-console-clear")).Label("清空")
+				add.Children(func() { ui.Text(c, locale.T("sidePreviewAddToChat")).FontSize(uiFont(TypeCaption)) })
+				clear := ui.ButtonBase(c.Key("preview-console-clear")).Label(locale.T("sideFileClearShort"))
 				clearScale := motionPressScale(c, clear, "button-press-scale", clear.Pressed())
 				clear.Scale(clearScale, clearScale)
 				if clear.Clicked() {
 					clearPreviewConsoleErrors(s, st)
 				}
-				clear.Children(func() { ui.Text(c, "清空").FontSize(uiFont(TypeCaption)) })
+				clear.Children(func() { ui.Text(c, locale.T("sideFileClearShort")).FontSize(uiFont(TypeCaption)) })
 			})
 			visible := snap.consoleErrors
 			if snap.consoleFilter != "" {
@@ -314,7 +315,7 @@ func renderPreviewConsoleDrawer(c *ui.Context, s *chatState, st *browserTab, sna
 						Button(c, ButtonOpts{
 							Key:     fmt.Sprintf("preview-console-jump-%d-%d", snap.token.generation, entry.Sequence),
 							Text:    btnText,
-							Label:   "跳转到 " + tip,
+							Label:   locale.T("sidePreviewConsoleJumpTo", "target", tip),
 							Tooltip: tip,
 							Variant: ButtonGhost,
 							Size:    ControlSM,

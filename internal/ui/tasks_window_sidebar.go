@@ -5,6 +5,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/kanban"
+	"mcode/internal/locale"
 )
 
 func tasksNeedsAttention(task KanbanTask) bool {
@@ -48,14 +49,14 @@ func renderTasksWindowSidebar(c *ui.Context, s *chatState, ks *kanbanState, p ka
 	ui.Column(c.Key("tasks-sidebar")).Label("tasks-sidebar").Width(TasksSidebarWidth).FillHeight().Background(ThemeSidebarBg(c)).Padding(Space3).Gap(Space5).Children(func() {
 		ui.Box(c.Key("tasks-sidebar-titlebar")).Height(HeaderHeight).FillWidth().DragWindow()
 		ui.Column(c.Key("tasks-sidebar-destinations")).FillWidth().Children(func() {
-			tasksDestinationRow(c, s, destination, "attention", "待你处理", IconTray(), attentionBadgeCount)
-			tasksDestinationRow(c, s, destination, "tasks", "任务", IconColumns3(), 0)
-			tasksDestinationRow(c, s, destination, "automations", "自动化", IconByName("automation"), unread)
+			tasksDestinationRow(c, s, destination, "attention", locale.T("sideTaskNeedsYou"), IconTray(), attentionBadgeCount)
+			tasksDestinationRow(c, s, destination, "tasks", locale.T("sideFooterTasks"), IconColumns3(), 0)
+			tasksDestinationRow(c, s, destination, "automations", locale.T("sideFooterAutomations"), IconByName("automation"), unread)
 		})
 		_, height := c.Size()
 		ui.Column(c.Key("tasks-sidebar-projects")).MaxHeight(max(0, height/3)).FillWidth().Children(func() {
 			ui.Scroll(c.Key("tasks-sidebar-project-scroll")).Children(func() {
-				tasksSidebarRow(c, "tasks-sidebar-project-all", "全部项目", 0, p.scopeID == "", nil, func() { s.setKanbanScope("", true) })
+				tasksSidebarRow(c, "tasks-sidebar-project-all", locale.T("sideTasksAllProjects"), 0, p.scopeID == "", nil, func() { s.setKanbanScope("", true) })
 				s.mu.Lock()
 				projects := append([]Project(nil), s.projects...)
 				s.mu.Unlock()
@@ -69,13 +70,13 @@ func renderTasksWindowSidebar(c *ui.Context, s *chatState, ks *kanbanState, p ka
 			renderAutomationSidebarSection(c, s)
 		} else if p.destination == "tasks" {
 			ui.Column(c.Key("tasks-sidebar-views")).Grow(1).MinHeight(0).FillWidth().Children(func() {
-				tasksSidebarRow(c, "tasks-sidebar-all-tasks", "全部任务", 0, p.goalID == "" && viewFilter == "", nil, func() {
+				tasksSidebarRow(c, "tasks-sidebar-all-tasks", locale.T("sideTasksAllTasks"), 0, p.goalID == "" && viewFilter == "", nil, func() {
 					kanbanMu.Lock()
 					ks.goalID, ks.viewFilter = "", ""
 					kanbanMu.Unlock()
 					s.invalidate()
 				})
-				tasksSidebarRow(c, "tasks-sidebar-attention", "待你处理的任务", tasksAttentionCount(p.board), viewFilter == "attention", nil, func() {
+				tasksSidebarRow(c, "tasks-sidebar-attention", locale.T("sideTasksAttentionTasks"), tasksAttentionCount(p.board), viewFilter == "attention", nil, func() {
 					kanbanMu.Lock()
 					ks.goalID, ks.viewFilter = "", "attention"
 					kanbanMu.Unlock()
@@ -83,7 +84,7 @@ func renderTasksWindowSidebar(c *ui.Context, s *chatState, ks *kanbanState, p ka
 				})
 				if len(p.board.Goals) > 0 {
 					ui.Column(c.Key("tasks-sidebar-goals")).Grow(1).MinHeight(0).FillWidth().Padding(Space5, 0, 0, 0).Children(func() {
-						ui.Text(c, "目标").FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c))
+						ui.Text(c, locale.T("sideTasksSourceGoal")).FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c))
 						ui.Scroll(c.Key("tasks-sidebar-goals-scroll")).Label("tasks-sidebar-goals-scroll").Grow(1).MinHeight(0).FillWidth().Children(func() {
 							for _, goal := range p.board.Goals {
 								goal := goal
@@ -153,8 +154,8 @@ func tasksSidebarRow(c *ui.Context, key, title string, count int, selected bool,
 			IconButton(c, IconButtonProps{
 				Key:     key + "-confirm",
 				Icon:    IconOctagonAlert(),
-				Label:   "确认目标计划 " + title,
-				Tooltip: "确认目标计划",
+				Label:   locale.T("sideTasksConfirmGoalPlanNamed", "title", title),
+				Tooltip: locale.T("sideTasksConfirmGoalPlan"),
 				Size:    ControlSM,
 				Variant: ButtonGhost,
 				OnClick: confirm,

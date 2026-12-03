@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
 )
 
 const (
@@ -104,7 +105,7 @@ func backgroundTaskDisplayTitle(m Message) string {
 	verb = toolCallVerb(verb, m)
 	short := truncateRunes(toolChipShortTitle(m, verb, target), 40)
 	if short == "" {
-		return "后台任务"
+		return locale.T("tlBgTasks")
 	}
 	return short
 }
@@ -118,7 +119,7 @@ func backgroundBeeDisplayTitle(h SwarmBee) string { return swarmCapsuleName(h) }
 func backgroundTasksStatusText(name string, elapsed time.Duration, hasStart bool, more int) string {
 	name = truncateRunes(strings.TrimSpace(name), 24)
 	if name == "" {
-		name = "后台任务"
+		name = locale.T("tlBgTasks")
 	}
 	text := name
 	if hasStart {
@@ -179,7 +180,7 @@ func backgroundTasksTitle(tasks, commands, bees int) string {
 	if total <= 0 {
 		return ""
 	}
-	return fmt.Sprintf("后台任务 · %d 个运行中", total)
+	return locale.T("tlBgTasksRunningTitle", "count", total)
 }
 
 // backgroundTasksFor 按会话当前消息与 Swarm 状态算出后台任务浮层内容。
@@ -242,8 +243,8 @@ func renderBackgroundWaitBar(c *ui.Context, s *chatState, key string) ui.Element
 		afterNextSecond(c)
 	}
 	// 总数已经写在前面，状态文案不再带「+N」，避免重复计数。
-	text := fmt.Sprintf("等待 %d 个后台任务 · %s", data.total(),
-		backgroundTasksStatusText(name, elapsed, hasStart, 0))
+	text := locale.T("tlBgTasksWaitBar", "count", data.total(),
+		"status", backgroundTasksStatusText(name, elapsed, hasStart, 0))
 	return ui.Column(c.Key(key)).FillWidth().Gap(Space0).Children(func() {
 		btn := ui.ButtonBase(c.Key(key+"-button")).
 			FillWidth().
@@ -253,8 +254,8 @@ func renderBackgroundWaitBar(c *ui.Context, s *chatState, key string) ui.Element
 			AlignItems(ui.Center).
 			Justify(ui.Start).
 			Cursor(ui.CursorPointer).
-			Label("等待后台任务").
-			Tooltip("查看后台任务")
+			Label(locale.T("tlBgTasksWaitLabel")).
+			Tooltip(locale.T("tlBgTasksViewTooltip"))
 		focusRing(c, btn)
 		if btn.Hovered() {
 			btn.Background(ThemeHover(c).Alpha(0.5))
@@ -268,7 +269,7 @@ func renderBackgroundWaitBar(c *ui.Context, s *chatState, key string) ui.Element
 			s.invalidate()
 		}
 		btn.Children(func() {
-			renderShimmerTitle(c, key+"/shimmer", backgroundWaitShimmerLabel, true, func() ui.Element {
+			renderShimmerTitle(c, key+"/shimmer", locale.T("tlBgWaitShimmer"), true, func() ui.Element {
 				return ui.Row(c.Key(key + "/line")).Gap(Space2).AlignItems(ui.Center).Children(func() {
 					// 时钟图标与后台工具胶囊保持同一套语义：还在等它跑完。
 					ui.Icon(c, IconClock()).Size(11, 11).TextColor(ThemeAccent(c))
@@ -310,15 +311,15 @@ func renderBackgroundTasksPanel(c *ui.Context, s *chatState, key string, data ba
 				Children(func() {
 					// 浮层存在就说明至少有一项在跑，状态点与标题扫光常驻；减少动效时只显示静态标题。
 					ui.Box(c.Key(key+"/dot")).Size(6, 6).Radius(RadiusXS).Background(ThemeAccent(c))
-					renderShimmerTitle(c, key+"/shimmer", backgroundTasksShimmerLabel, true, func() ui.Element {
-						return ui.Text(c, "后台任务").FontSize(scaledFont(TypeFootnote)).FontWeight(600).TextColor(ThemePrimaryText(c))
+					renderShimmerTitle(c, key+"/shimmer", locale.T("tlBgTasksShimmer"), true, func() ui.Element {
+						return ui.Text(c, locale.T("tlBgTasks")).FontSize(scaledFont(TypeFootnote)).FontWeight(600).TextColor(ThemePrimaryText(c))
 					})
 					ui.Row(c.Key(key+"/count")).
 						Padding(Space0, Space2).
 						Radius(RadiusMD).
 						Background(ThemeHover(c).Alpha(0.6)).
 						Children(func() {
-							ui.Text(c, fmt.Sprintf("%d 个运行中", data.total())).
+							ui.Text(c, locale.T("tlBgTasksRunningCount", "count", data.total())).
 								FontSize(scaledFont(TypeCaption)).
 								TextColor(ThemeSecondaryText(c)).
 								SingleLine()
@@ -350,7 +351,7 @@ func renderBackgroundTasksPanel(c *ui.Context, s *chatState, key string, data ba
 				}
 				if rest := data.total() - shown; rest > 0 {
 					ui.Row(c.Key(key+"/more")).Padding(Space1, Space3).Children(func() {
-						ui.Text(c, fmt.Sprintf("还有 %d 个", rest)).
+						ui.Text(c, locale.T("tlMoreCount", "count", rest)).
 							FontSize(scaledFont(TypeCaption)).
 							TextColor(ThemeSecondaryText(c))
 					})
@@ -423,9 +424,9 @@ func stopBackgroundTask(s *chatState, threadID, messageID string) {
 		delete(v.backgroundTaskStopping, messageID)
 		if s.selectedThreadID == threadID {
 			if err != nil {
-				s.toastMessage = "停止后台任务失败: " + err.Error()
+				s.toastMessage = locale.T("tlBgTasksStopFailed", "err", err.Error())
 			} else if !stopped {
-				s.toastMessage = "未能停止后台任务"
+				s.toastMessage = locale.T("tlBgTasksStopNotStopped")
 			} else {
 				if v.backgroundTaskStopped == nil {
 					v.backgroundTaskStopped = make(map[string]time.Time)
@@ -520,8 +521,8 @@ func renderBackgroundTaskRow(c *ui.Context, s *chatState, key, threadID string, 
 			if canStop {
 				IconButton(c.Key(rowKey+"/stop"), IconButtonProps{
 					Icon:     IconStopFilled(),
-					Label:    "停止",
-					Tooltip:  "停止",
+					Label:    locale.T("tlStop"),
+					Tooltip:  locale.T("tlStop"),
 					Variant:  ButtonGhost,
 					Size:     ControlSM,
 					Disabled: stopping,
@@ -542,7 +543,7 @@ func renderBackgroundTaskRow(c *ui.Context, s *chatState, key, threadID string, 
 						v.backgroundTaskScroll.Y = math.MaxFloat32
 						v.backgroundTaskScrolledLog = log
 					}
-					ui.Scroll(c.Key(rowKey + "/log")).FillWidth().Label("后台任务日志 " + m.ID).MaxHeight(backgroundTaskLogMaxLines * scaledFont(TypeCaption) * backgroundTaskLogLineHeight).
+					ui.Scroll(c.Key(rowKey + "/log")).FillWidth().Label(locale.T("tlBgTasksLogLabel", "id", m.ID)).MaxHeight(backgroundTaskLogMaxLines * scaledFont(TypeCaption) * backgroundTaskLogLineHeight).
 						TrackScroll(&v.backgroundTaskScroll).Children(func() {
 						ui.Text(c, log).Font(terminalFontFamily()).FontSize(scaledFont(TypeCaption)).LineHeight(backgroundTaskLogLineHeight).TextColor(ThemeSecondaryText(c)).Selectable()
 					})
@@ -566,7 +567,7 @@ func renderBackgroundBeeRow(c *ui.Context, s *chatState, key string, index int, 
 	name := backgroundBeeDisplayTitle(h)
 	status := strings.TrimSpace(h.Activity)
 	if status == "" {
-		status = "运行中"
+		status = locale.T("tlRunning")
 	}
 	status = truncateRunes(status, 40)
 
@@ -613,7 +614,7 @@ func renderBackgroundBeeRow(c *ui.Context, s *chatState, key string, index int, 
 // backgroundTasksBeeLabel 返回子智能体行的按钮 Label：带上名字，屏幕阅读器与 Tester 都能唯一定位。
 // Swarm 在派发时会给重名子线程加序号后缀（如「Birch 2」），同一会话内名字不会重复。
 func backgroundTasksBeeLabel(name string) string {
-	return "打开子智能体 " + name + " 的浮窗"
+	return locale.T("tlBgTasksOpenBee", "name", name)
 }
 
 // renderShimmerTitle 在运行中的标题上绘制扫光，只重绘装饰层；停止或减少动效时直接显示标题。

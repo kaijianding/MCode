@@ -1,4 +1,6 @@
 import React from 'react';
+import { useMessages } from '../../i18n/LanguageProvider';
+import { threadMessages } from '../../i18n/messages/thread';
 import { useThreadChangeStats } from '../../hooks/useThreadChangeStats';
 import {
   formatChangeStatsAdditions,
@@ -22,6 +24,7 @@ export interface ThreadChangeStatsProps {
  * 零改动（files 为 0）时不渲染，与桌面端 composer.go 中 `files > 0` 的判断一致。
  */
 export const ThreadChangeStats: React.FC<ThreadChangeStatsProps> = ({ threadID, isRunning, onOpen }) => {
+  const t = useMessages(threadMessages);
   const { additions, deletions, files } = useThreadChangeStats(threadID, isRunning);
   if (!hasChangeStats({ additions, deletions, files })) return null;
 
@@ -34,8 +37,8 @@ export const ThreadChangeStats: React.FC<ThreadChangeStatsProps> = ({ threadID, 
     <button
       type="button"
       onClick={onOpen}
-      title="查看改动"
-      aria-label={`查看改动 ${summaryLabel}`}
+      title={t.viewChanges}
+      aria-label={t.viewChangesWithSummary(summaryLabel)}
       className="h-6 rounded-full px-2 inline-flex items-center gap-1.5 shrink-0 border border-[var(--border)] bg-[var(--card)] text-mc-caption font-medium text-[var(--foreground)] transition hover:bg-[var(--card-alt,var(--card))] active:scale-95"
     >
       <span>{fileCountLabel}</span>

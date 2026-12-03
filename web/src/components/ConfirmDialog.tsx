@@ -1,6 +1,9 @@
 // 触控安全确认弹窗：防误触二次确认与拒绝审查反馈填写
 
 import React, { useEffect, useRef, useState } from 'react';
+import { useMessages } from '../i18n/LanguageProvider';
+import { commonMessages } from '../i18n/messages/common';
+import { componentsMessages } from '../i18n/messages/components';
 
 interface ConfirmDialogProps {
   isOpen: boolean;
@@ -26,17 +29,21 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
   message,
   confirmLabel,
   confirmVariant = 'primary',
-  cancelLabel = '取消',
+  cancelLabel,
   isLoading = false,
   details,
   withFeedbackInput = false,
-  feedbackPlaceholder = '请输入审查修改意见或拒绝理由（可选）...',
+  feedbackPlaceholder,
   initialFeedback = '',
   onConfirm,
   onCancel
 }) => {
+  const t = useMessages(componentsMessages);
+  const tc = useMessages(commonMessages);
   const isNotice = confirmVariant === 'notice';
-  const resolvedConfirmLabel = confirmLabel ?? (isNotice ? '知道了' : '确认');
+  const resolvedConfirmLabel = confirmLabel ?? (isNotice ? t.gotIt : t.confirmDefault);
+  const resolvedCancelLabel = cancelLabel ?? tc.cancel;
+  const resolvedFeedbackPlaceholder = feedbackPlaceholder ?? t.feedbackPlaceholderDefault;
   const [feedback, setFeedback] = useState('');
   const dialogRef = useRef<HTMLDialogElement>(null);
 
@@ -121,13 +128,13 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
           {withFeedbackInput && (
             <div className="space-y-1.5 pt-1">
               <label className="block text-xs font-medium text-[var(--foreground)]">
-                修改建议反馈:
+                {t.feedbackLabel}
               </label>
               <textarea
-                aria-label="修改建议反馈"
+                aria-label={t.feedbackAria}
                 value={feedback}
                 onChange={(e) => setFeedback(e.target.value)}
-                placeholder={feedbackPlaceholder}
+                placeholder={resolvedFeedbackPlaceholder}
                 rows={3}
                 disabled={isLoading}
                 className="w-full rounded-lg border border-[var(--input-border)] bg-[var(--screen)] p-3 text-sm text-[var(--foreground)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)] disabled:opacity-50"
@@ -144,7 +151,7 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
               onClick={onCancel}
               className="min-h-[44px] px-4 py-2 text-sm font-medium text-[var(--foreground)] bg-[var(--card)] hover:bg-[var(--mc-overlay-hover)] active:bg-[var(--mc-overlay-pressed)] rounded-xl border border-[var(--border)] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)] disabled:opacity-50"
             >
-              {cancelLabel}
+              {resolvedCancelLabel}
             </button>
           )}
 

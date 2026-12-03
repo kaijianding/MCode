@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
+	"mcode/internal/locale"
 	"strings"
 	"time"
 )
@@ -58,7 +59,7 @@ func renderMessageItem(c *ui.Context, s *chatState, m Message, liveID, lastLiveI
 func renderContextCompactedDivider(c *ui.Context, m Message) ui.Element {
 	text := strings.TrimSpace(m.Text)
 	if text == "" {
-		text = contextCompactedNotice
+		text = locale.T("tlContextCompacted")
 	}
 	return ui.Row(c.Key("context-compacted-"+m.ID)).
 		FillWidth().
@@ -98,7 +99,7 @@ func messageActionBarVisible(rowHovered, copied bool) bool {
 func renderCopyMessageButton(c *ui.Context, s *chatState, m Message, key string) {
 	copied := copyFeedbackActive(key, time.Now())
 	CopyButton(c, CopyButtonProps{
-		Key: key, Label: "复制", Tooltip: "复制正文", Text: "复制", Copied: copied,
+		Key: key, Label: locale.T("commonCopy"), Tooltip: locale.T("tlCopyBodyTooltip"), Text: locale.T("commonCopy"), Copied: copied,
 		Value: func() string { return m.Text }, OnCopy: func() { markCopyFeedback(s, key) },
 	})
 }
@@ -211,7 +212,7 @@ func ensureCodeBlockContainer(s *chatState) {
 func renderCodeBlockContainer(c *ui.Context, s *chatState, b *markdown.CodeBlockView) {
 	lang := strings.TrimSpace(b.Language)
 	if lang == "" {
-		lang = "代码"
+		lang = locale.T("tlCodeFallback")
 	}
 	key := fmt.Sprintf("code-block-%d", b.Index)
 
@@ -236,11 +237,11 @@ func renderCodeBlockContainer(c *ui.Context, s *chatState, b *markdown.CodeBlock
 					copyKey := key + "-copy"
 					copied := copyFeedbackActive(copyKey, time.Now())
 					CopyButton(c, CopyButtonProps{
-						Key: copyKey, Label: "复制代码", Tooltip: "复制代码", Text: "复制",
+						Key: copyKey, Label: locale.T("tlCopyCode"), Tooltip: locale.T("tlCopyCode"), Text: locale.T("commonCopy"),
 						Copied: copied, Disabled: b.Open, Value: b.Code,
 						OnCopy: func() {
 							markCopyFeedback(s, copyKey)
-							s.setToast("已复制")
+							s.setToast(locale.T("commonCopied"))
 						},
 					})
 				})
@@ -267,7 +268,7 @@ func assistantMetaText(model string, duration time.Duration, at time.Time) strin
 // 不足 10 秒保留一位小数，其余区间复用 formatDuration。
 func formatShortDuration(d time.Duration) string {
 	if d > 0 && d < 10*time.Second {
-		return fmt.Sprintf("%.1fs", d.Seconds())
+		return locale.T("tlDurationSubSec", "s", fmt.Sprintf("%.1f", d.Seconds()))
 	}
 	return formatDuration(d)
 }
@@ -324,9 +325,9 @@ func renderAssistantHeader(c *ui.Context, s *chatState, m Message, revealed bool
 // reasoningHeaderLabel 返回思考行的标题文案：流式中显示「思考中…」，结束后显示「思考过程」。
 func reasoningHeaderLabel(streaming bool) string {
 	if streaming {
-		return "思考中…"
+		return locale.T("tlThinkingLive")
 	}
-	return "思考过程"
+	return locale.T("tlThinkingDone")
 }
 
 // reasoningMarkdownOptions 返回独立思考行（基准字号 12）的 Markdown 配置。
@@ -421,9 +422,9 @@ func renderReasoningMessage(c *ui.Context, s *chatState, m Message, liveID strin
 		chevronTarget = 90
 	}
 
-	thinkLabel := "展开思考过程"
+	thinkLabel := locale.T("tlThinkingExpand")
 	if open {
-		thinkLabel = "收起思考过程"
+		thinkLabel = locale.T("tlThinkingCollapse")
 	}
 
 	return ui.Column(c.Key("msg-reasoning-" + m.ID)).FillWidth().MaxWidth(timelineContentMaxWidth(s)).Gap(Space2).Children(func() {

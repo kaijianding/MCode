@@ -23,6 +23,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"golang.org/x/image/tiff"
 	_ "golang.org/x/image/webp"
+	"mcode/internal/locale"
 )
 
 const (
@@ -196,7 +197,7 @@ func formatRejectionNotice(rejected []rejectedAttachment) string {
 		return ""
 	}
 	if len(rejected) == 1 {
-		return fmt.Sprintf("已忽略 %s：%s", rejected[0].name, rejected[0].reason)
+		return locale.T("cmpAttachIgnoredOne", "name", rejected[0].name, "reason", rejected[0].reason)
 	}
 
 	var reasons []string
@@ -209,11 +210,13 @@ func formatRejectionNotice(rejected []rejectedAttachment) string {
 	}
 
 	var parts []string
+	nameSep := locale.T("cmpAttachIgnoredNamesSep")
+	groupSep := locale.T("cmpAttachIgnoredGroupsSep")
 	for _, reason := range reasons {
 		names := groups[reason]
-		parts = append(parts, fmt.Sprintf("%s：%s", strings.Join(names, "、"), reason))
+		parts = append(parts, locale.T("cmpAttachIgnoredGroup", "names", strings.Join(names, nameSep), "reason", reason))
 	}
-	return "已忽略 " + strings.Join(parts, "；")
+	return locale.T("cmpAttachIgnoredMany", "items", strings.Join(parts, groupSep))
 }
 
 // isAllowedImageMime 判断 MIME 类型是否为允许上传的图片类型。
@@ -485,7 +488,7 @@ func (s *chatState) addAttachmentToThreadID(threadID, name, mime string, data []
 
 func (s *chatState) addUploadedAttachmentToThread(threadID, name, mime string, data []byte, ref *inspectorFileRef, sourcePath string) (string, bool) {
 	if len(data) == 0 {
-		s.setAttachmentNotice(fmt.Sprintf("已忽略 %s：内容为空", name))
+		s.setAttachmentNotice(locale.T("cmpAttachIgnoredEmpty", "name", name))
 		return "", false
 	}
 
@@ -494,7 +497,7 @@ func (s *chatState) addUploadedAttachmentToThread(threadID, name, mime string, d
 		detectedMime, ok = detectAttachmentMime(name, data)
 	}
 	if !ok || detectedMime == "" {
-		s.setAttachmentNotice(fmt.Sprintf("已忽略 %s：不支持的文件类型", name))
+		s.setAttachmentNotice(locale.T("cmpAttachIgnoredUnsupported", "name", name))
 		return "", false
 	}
 	mime = detectedMime
@@ -514,7 +517,7 @@ func (s *chatState) addUploadedAttachmentToThread(threadID, name, mime string, d
 	}
 
 	if len(data) > maxAttachmentBytes {
-		s.setAttachmentNotice(fmt.Sprintf("已忽略 %s：超过单个 20MB 上限", name))
+		s.setAttachmentNotice(locale.T("cmpAttachIgnoredTooLarge", "name", name))
 		return "", false
 	}
 
@@ -534,7 +537,7 @@ func (s *chatState) addUploadedAttachmentToThread(threadID, name, mime string, d
 	}
 	if len(atts) >= limit {
 		s.mu.Unlock()
-		s.setAttachmentNotice(fmt.Sprintf("已忽略 %s：超过最多 %d 个附件上限", name, limit))
+		s.setAttachmentNotice(locale.T("cmpAttachIgnoredMaxCount", "name", name, "limit", limit))
 		return "", false
 	}
 
@@ -546,7 +549,7 @@ func (s *chatState) addUploadedAttachmentToThread(threadID, name, mime string, d
 	}
 	if totalSize+len(data) > maxTotalAttachmentBytes {
 		s.mu.Unlock()
-		s.setAttachmentNotice(fmt.Sprintf("已忽略 %s：超过总计 50MB 上限", name))
+		s.setAttachmentNotice(locale.T("cmpAttachIgnoredTotalLimit", "name", name))
 		return "", false
 	}
 
@@ -643,7 +646,7 @@ func (s *chatState) addPathAttachmentToThreadWithInfo(threadID, absPath, name st
 	}
 	if len(atts) >= limit {
 		s.mu.Unlock()
-		s.setAttachmentNotice(fmt.Sprintf("已忽略 %s：超过最多 %d 个附件上限", name, limit))
+		s.setAttachmentNotice(locale.T("cmpAttachIgnoredMaxCount", "name", name, "limit", limit))
 		return false
 	}
 
@@ -744,7 +747,7 @@ func (s *chatState) updateTextAttachment(localID, newText string) bool {
 	}
 	data := []byte(newText)
 	if len(data) > maxAttachmentBytes {
-		s.setAttachmentNotice(fmt.Sprintf("修改内容超过单个 20MB 上限"))
+		s.setAttachmentNotice(locale.T("cmpAttachEditExceedsFileLimit"))
 		return false
 	}
 
@@ -779,7 +782,7 @@ func (s *chatState) updateTextAttachment(localID, newText string) bool {
 	if totalSize-target.Size+len(data) > maxTotalAttachmentBytes {
 		name := target.Name
 		s.mu.Unlock()
-		s.setAttachmentNotice(fmt.Sprintf("已忽略 %s：超过总计 50MB 上限", name))
+		s.setAttachmentNotice(locale.T("cmpAttachIgnoredTotalLimit", "name", name))
 		return false
 	}
 
@@ -882,12 +885,12 @@ func (s *chatState) mergeContextAttachments(localIDs []string) bool {
 	mergedBytes := []byte(mergedText)
 	if len(mergedBytes) > maxAttachmentBytes {
 		s.mu.Unlock()
-		s.setAttachmentNotice("合并结果超过单个 20MB 上限")
+		s.setAttachmentNotice(locale.T("cmpAttachMergeExceedsFileLimit"))
 		return false
 	}
 	if keptSize+len(mergedBytes) > maxTotalAttachmentBytes {
 		s.mu.Unlock()
-		s.setAttachmentNotice("合并结果超过总计 50MB 上限")
+		s.setAttachmentNotice(locale.T("cmpAttachMergeExceedsTotalLimit"))
 		return false
 	}
 
@@ -980,7 +983,7 @@ func (s *chatState) processAttachmentFiles(threadID string, paths []string) {
 		name := filepath.Base(absPath)
 		info, err := os.Stat(absPath)
 		if err != nil {
-			rejected = append(rejected, rejectedAttachment{name: name, reason: "无法读取文件"})
+			rejected = append(rejected, rejectedAttachment{name: name, reason: locale.T("cmpAttachErrReadFile")})
 			continue
 		}
 		if info.IsDir() {
@@ -988,7 +991,7 @@ func (s *chatState) processAttachmentFiles(threadID string, paths []string) {
 			continue
 		}
 		if !info.Mode().IsRegular() {
-			rejected = append(rejected, rejectedAttachment{name: name, reason: "无法读取文件"})
+			rejected = append(rejected, rejectedAttachment{name: name, reason: locale.T("cmpAttachErrReadFile")})
 			continue
 		}
 
@@ -997,31 +1000,31 @@ func (s *chatState) processAttachmentFiles(threadID string, paths []string) {
 			if info.Size() > 0 {
 				f, openErr := os.Open(absPath)
 				if openErr != nil {
-					rejected = append(rejected, rejectedAttachment{name: name, reason: "无法读取文件"})
+					rejected = append(rejected, rejectedAttachment{name: name, reason: locale.T("cmpAttachErrReadFile")})
 					continue
 				}
 				var head [512]byte
 				n, readErr := io.ReadFull(f, head[:])
 				if readErr != nil && readErr != io.EOF && readErr != io.ErrUnexpectedEOF {
 					f.Close()
-					rejected = append(rejected, rejectedAttachment{name: name, reason: "无法读取文件"})
+					rejected = append(rejected, rejectedAttachment{name: name, reason: locale.T("cmpAttachErrReadFile")})
 					continue
 				}
 				imgMime = detectImageMime(name, head[:n])
 				if imgMime != "" {
 					if info.Size() > int64(maxAttachmentBytes) {
 						f.Close()
-						rejected = append(rejected, rejectedAttachment{name: name, reason: "超过单个 20MB 上限"})
+						rejected = append(rejected, rejectedAttachment{name: name, reason: locale.T("cmpAttachErrExceedsFileLimit")})
 						continue
 					}
 					data, err := io.ReadAll(io.LimitReader(io.MultiReader(bytes.NewReader(head[:n]), f), int64(maxAttachmentBytes+1)))
 					f.Close()
 					if err != nil {
-						rejected = append(rejected, rejectedAttachment{name: name, reason: "无法读取文件"})
+						rejected = append(rejected, rejectedAttachment{name: name, reason: locale.T("cmpAttachErrReadFile")})
 						continue
 					}
 					if len(data) > maxAttachmentBytes {
-						rejected = append(rejected, rejectedAttachment{name: name, reason: "超过单个 20MB 上限"})
+						rejected = append(rejected, rejectedAttachment{name: name, reason: locale.T("cmpAttachErrExceedsFileLimit")})
 						continue
 					}
 					s.addUploadedAttachmentToThread(threadID, name, imgMime, data, nil, absPath)
@@ -1035,22 +1038,22 @@ func (s *chatState) processAttachmentFiles(threadID string, paths []string) {
 
 		// 已知图片扩展名：在读满前先检查文件大小，避免把超大图片读入内存。
 		if info.Size() > int64(maxAttachmentBytes) {
-			rejected = append(rejected, rejectedAttachment{name: name, reason: "超过单个 20MB 上限"})
+			rejected = append(rejected, rejectedAttachment{name: name, reason: locale.T("cmpAttachErrExceedsFileLimit")})
 			continue
 		}
 		f, openErr := os.Open(absPath)
 		if openErr != nil {
-			rejected = append(rejected, rejectedAttachment{name: name, reason: "无法读取文件"})
+			rejected = append(rejected, rejectedAttachment{name: name, reason: locale.T("cmpAttachErrReadFile")})
 			continue
 		}
 		data, readErr := io.ReadAll(io.LimitReader(f, int64(maxAttachmentBytes+1)))
 		f.Close()
 		if readErr != nil {
-			rejected = append(rejected, rejectedAttachment{name: name, reason: "无法读取文件"})
+			rejected = append(rejected, rejectedAttachment{name: name, reason: locale.T("cmpAttachErrReadFile")})
 			continue
 		}
 		if len(data) > maxAttachmentBytes {
-			rejected = append(rejected, rejectedAttachment{name: name, reason: "超过单个 20MB 上限"})
+			rejected = append(rejected, rejectedAttachment{name: name, reason: locale.T("cmpAttachErrExceedsFileLimit")})
 			continue
 		}
 		s.addUploadedAttachmentToThread(threadID, name, imgMime, data, nil, absPath)
@@ -1285,8 +1288,9 @@ func attachmentTokenNotice(attTokens, usedTokens, limitTokens int64) string {
 	if float64(attTokens) <= float64(remaining)*0.8 {
 		return ""
 	}
-	return fmt.Sprintf("附件约 %s tokens，超过剩余上下文（%s）的 80%%，可能被截断或导致上下文溢出",
-		formatTokenCount(attTokens), formatTokenCount(remaining))
+	return locale.T("cmpAttachTokenWarning",
+		"tokens", formatTokenCount(int64(attTokens)),
+		"remaining", formatTokenCount(int64(remaining)))
 }
 
 type attCategory int
@@ -1366,7 +1370,7 @@ func renderAttachmentSpinner(c *ui.Context, key string, size float32, color ui.C
 // 平时透明、卡片悬停或按钮获得键盘焦点时淡入（透明时仍可点击与聚焦）。
 func renderAttachmentRemoveButton(c *ui.Context, s *chatState, a composerAttachment, sending, overlay, reveal bool, fade float32) ui.Element {
 	btn := ui.ButtonBase(c.Key("composer-attach-remove-" + a.LocalID)).
-		Label("删除附件 " + a.Name).
+		Label(locale.T("cmpAttachRemoveItem", "name", a.Name)).
 		Disabled(sending).
 		OnClick(func() {
 			s.removeAttachment(a.LocalID)
@@ -1453,7 +1457,7 @@ func renderAttachmentUploadBar(c *ui.Context, a composerAttachment) {
 		Height(railHeight)
 	if progress <= 0 {
 		// 上传是一次 RPC，拿不到中间进度：画不定比例填充条，并标为加载中供辅助功能识别。
-		bar.Label("加载中").
+		bar.Label(locale.T("cmpAttachLoading")).
 			Background(ThemeOnAccent(c).Alpha(0.25)).
 			Children(func() {
 				ui.Box(c.Key("composer-attach-progress-indet-" + a.LocalID)).
@@ -1466,7 +1470,7 @@ func renderAttachmentUploadBar(c *ui.Context, a composerAttachment) {
 	}
 	bar.Children(func() {
 		ProgressBar(c, ProgressBarProps{
-			Key: "composer-attach-progress-track-" + a.LocalID, Label: "上传进度", Ratio: progress, Height: railHeight,
+			Key: "composer-attach-progress-track-" + a.LocalID, Label: locale.T("cmpAttachUploadProgress"), Ratio: progress, Height: railHeight,
 			Track: ThemeOnAccent(c).Alpha(0.25), Fill: ThemeAccent(c),
 		}).Grow(1)
 	})
@@ -1512,14 +1516,14 @@ func renderImageAttachmentCard(c *ui.Context, s *chatState, a composerAttachment
 					// 点击缩略图放大：与消息内图片共用同一个浮层。× 删除按钮是后绘制的兄弟节点，
 					// 命中检测自顶向下，点 × 只删除附件不会触发这里的放大。
 					previewBtn := ui.ButtonBase(c.Key("composer-attach-preview-" + a.LocalID)).
-						Label("放大预览 " + a.Name).
+						Label(locale.T("cmpAttachZoomPreview", "name", a.Name)).
 						Padding(0).
 						Width(composerAttachThumbSize).
 						Height(composerAttachThumbSize).
 						Radius(RadiusMD).
 						Background(ui.Transparent).
 						Cursor(ui.CursorPointer).
-						Tooltip("点击放大\n" + tip)
+						Tooltip(locale.T("cmpAttachClickToZoomTip", "tip", tip))
 					scale := motionPressScale(c, previewBtn, "button-press-scale", previewBtn.Pressed())
 					previewBtn.Scale(scale, scale)
 					previewBtn.Children(func() {
@@ -1658,7 +1662,7 @@ func renderFileAttachmentChip(c *ui.Context, s *chatState, a composerAttachment,
 		tip = a.Name + "\n" + a.Err
 	}
 
-	label := "附件 " + a.Name
+	label := locale.T("cmpAttachCardLabel", "name", a.Name)
 
 	card := ui.ButtonBase(c.Key("composer-attach-"+a.LocalID)).
 		Label(label).
@@ -1920,7 +1924,7 @@ func renderAttachmentNoticeBar(c *ui.Context, key, closeLabel, text string, onCl
 				MinWidth(0)
 			closeBtn := ui.ButtonBase(c.Key(key+"-close")).
 				Label(closeLabel).
-				Tooltip("关闭提示").
+				Tooltip(locale.T("cmpAttachDismissNotice")).
 				Size(ControlXS, ControlXS).
 				Radius(RadiusXS).
 				OnClick(onClose)
@@ -1967,7 +1971,7 @@ func renderAttachmentManageModal(c *ui.Context, s *chatState) {
 		panel.MaxWidth(winW - Space8).MaxHeight(winH - Space8).Padding(0)
 
 		ui.Column(c.Key("composer-attach-manage-modal")).
-			Label("全部附件").
+			Label(locale.T("cmpAttachAll")).
 			Width(cardW).
 			Height(cardH).
 			Background(ThemeSurface(c)).
@@ -1984,7 +1988,7 @@ func renderAttachmentManageModal(c *ui.Context, s *chatState) {
 					BorderWidth(0, 0, Hairline, 0).
 					BorderColor(ThemeBorder(c)).
 					Children(func() {
-						ui.Text(c, fmt.Sprintf("全部附件（%d）", totalCount)).
+						ui.Text(c, locale.T("cmpAttachAllCount", "count", totalCount)).
 							FontSize(uiFont(TypeTitle)).
 							FontWeight(weightFor(c, 600)).
 							TextColor(ThemePrimaryText(c)).
@@ -1992,8 +1996,8 @@ func renderAttachmentManageModal(c *ui.Context, s *chatState) {
 						IconButton(c, IconButtonProps{
 							Key:     "composer-attach-manage-header-close",
 							Icon:    IconX(),
-							Label:   "关闭全部附件",
-							Tooltip: "关闭",
+							Label:   locale.T("cmpAttachCloseAll"),
+							Tooltip: locale.T("commonClose"),
 							Size:    ControlSM,
 							Variant: ButtonGhost,
 							OnClick: func() {
@@ -2026,7 +2030,7 @@ func renderAttachmentManageModal(c *ui.Context, s *chatState) {
 										Border(Hairline, ThemeHairline(c)).
 										AlignItems(ui.Center).
 										Children(func() {
-											renderAttachmentExtBadge(c, fmt.Sprintf("composer-attach-manage-sn-badge-%d", snVal.ID), categoryMDText, "长文本", ThemeSecondaryText(c))
+											renderAttachmentExtBadge(c, fmt.Sprintf("composer-attach-manage-sn-badge-%d", snVal.ID), categoryMDText, locale.T("cmpAttachBadgeLongText"), ThemeSecondaryText(c))
 											ui.Column(c.Key(fmt.Sprintf("composer-attach-manage-sn-meta-%d", snVal.ID))).
 												Grow(1).
 												MinWidth(0).
@@ -2045,8 +2049,8 @@ func renderAttachmentManageModal(c *ui.Context, s *chatState) {
 												})
 											Button(c, ButtonOpts{
 												Key:      fmt.Sprintf("composer-attach-manage-sn-del-%d", snVal.ID),
-												Text:     "移除",
-												Label:    "移除长文本 " + title,
+												Text:     locale.T("cmpRemove"),
+												Label:    locale.T("cmpAttachRemoveSnippet", "name", title),
 												Size:     ControlSM,
 												Variant:  ButtonDanger,
 												Disabled: sending,
@@ -2109,8 +2113,8 @@ func renderAttachmentManageModal(c *ui.Context, s *chatState) {
 												})
 											Button(c, ButtonOpts{
 												Key:      rowKey + "-remove",
-												Text:     "移除",
-												Label:    "移除 " + a.Name,
+												Text:     locale.T("cmpRemove"),
+												Label:    locale.T("cmpRemoveItem", "name", a.Name),
 												Size:     ControlSM,
 												Variant:  ButtonDanger,
 												Disabled: sending,
@@ -2134,8 +2138,8 @@ func renderAttachmentManageModal(c *ui.Context, s *chatState) {
 						ui.Box(c).Grow(1)
 						Button(c, ButtonOpts{
 							Key:      "composer-attach-manage-clear",
-							Text:     "清空全部",
-							Label:    "清空全部附件",
+							Text:     locale.T("cmpClearAll"),
+							Label:    locale.T("cmpAttachClearAllLabel"),
 							Size:     ControlSM,
 							Variant:  ButtonDanger,
 							Disabled: sending,
@@ -2148,8 +2152,8 @@ func renderAttachmentManageModal(c *ui.Context, s *chatState) {
 						})
 						Button(c, ButtonOpts{
 							Key:     "composer-attach-manage-done",
-							Text:    "完成",
-							Label:   "完成",
+							Text:    locale.T("commonDone"),
+							Label:   locale.T("commonDone"),
 							Size:    ControlSM,
 							Variant: ButtonPrimary,
 							OnClick: func() {
@@ -2226,7 +2230,7 @@ func renderAttachments(c *ui.Context, s *chatState) {
 		Children(func() {
 			// 附件 token 估算超限提示（实时计算，带 × 手动关闭）
 			if showTokenNotice {
-				renderAttachmentNoticeBar(c, "composer-attachment-token-notice", "关闭上下文提示", tokenNotice, func() {
+				renderAttachmentNoticeBar(c, "composer-attachment-token-notice", locale.T("cmpAttachDismissContextNotice"), tokenNotice, func() {
 					s.composerView.dismissedTokenNotice = tokenNotice
 					s.invalidate()
 				})
@@ -2234,7 +2238,7 @@ func renderAttachments(c *ui.Context, s *chatState) {
 
 			// 超限或类型错误提示细条（带 × 手动关闭，不再定时自动清除）
 			if notice != "" {
-				renderAttachmentNoticeBar(c, "composer-attachment-notice", "关闭附件提示", notice, func() {
+				renderAttachmentNoticeBar(c, "composer-attachment-notice", locale.T("cmpAttachDismissAttachNotice"), notice, func() {
 					s.clearAttachmentNotice()
 				})
 			}
@@ -2326,13 +2330,13 @@ func renderAttachments(c *ui.Context, s *chatState) {
 						if hiddenCount > 0 {
 							moreBtn := ui.ButtonBase(c.Key("composer-attachments-more")).
 								Transition(motionCapsule(c)).
-								Label(fmt.Sprintf("查看全部 %d 个附件", len(items))).
+								Label(locale.T("cmpAttachViewAllLabel", "count", len(items))).
 								Height(ControlLG).
 								Padding(0, Space3).
 								Radius(RadiusMD).
 								Border(Hairline, ThemeBorder(c)).
 								Cursor(ui.CursorPointer).
-								Tooltip("查看或管理全部附件").
+								Tooltip(locale.T("cmpAttachViewAllTip")).
 								OnClick(func() {
 									s.composerView.attachManageOpen = true
 									s.composerView.attachManageThreadID = currentThreadID
@@ -2347,7 +2351,7 @@ func renderAttachments(c *ui.Context, s *chatState) {
 							scale := motionPressScale(c, moreBtn, "button-press-scale", moreBtn.Pressed())
 							moreBtn.Scale(scale, scale)
 							moreBtn.Children(func() {
-								ui.Text(c, fmt.Sprintf("+%d 个", hiddenCount)).
+								ui.Text(c, locale.T("cmpAttachMoreCount", "count", hiddenCount)).
 									FontSize(uiFont(TypeFootnote)).
 									FontWeight(weightFor(c, 500)).
 									TextColor(ThemeSecondaryText(c)).
@@ -2357,11 +2361,11 @@ func renderAttachments(c *ui.Context, s *chatState) {
 
 						if showDraftBtn {
 							Button(c.Key("composer-context-draft-btn"), ButtonOpts{
-								Text:    "草稿区",
-								Label:   "打开上下文草稿区",
+								Text:    locale.T("cmpAttachDraftsBtn"),
+								Label:   locale.T("cmpAttachOpenDraftsLabel"),
 								Variant: ButtonSecondary,
 								Size:    ControlSM,
-								Tooltip: "预览、编辑或合并上下文草稿",
+								Tooltip: locale.T("cmpAttachOpenDraftsTip"),
 								OnClick: func() {
 									openComposerContextDraftModal(s, "")
 								},
@@ -2372,7 +2376,7 @@ func renderAttachments(c *ui.Context, s *chatState) {
 					if showClearBtn {
 						clearBtn := ui.ButtonBase(c.Key("composer-attachments-clear")).
 							Transition(motionCapsule(c)).
-							Label("清空附件").
+							Label(locale.T("cmpAttachClearLabel")).
 							Disabled(sending).
 							Height(ControlSM).
 							Padding(0, Space2).
@@ -2394,7 +2398,7 @@ func renderAttachments(c *ui.Context, s *chatState) {
 						scale := motionPressScale(c, clearBtn, "button-press-scale", !sending && clearBtn.Pressed())
 						clearBtn.Scale(scale, scale)
 						clearBtn.Children(func() {
-							ui.Text(c, "清空").
+							ui.Text(c, locale.T("cmpAttachClearText")).
 								FontSize(uiFont(TypeCaption)).
 								TextColor(fg).
 								SingleLine()

@@ -5,10 +5,12 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/apisource"
 	"mcode/internal/config"
 	"mcode/internal/frontdesk"
+	"mcode/internal/locale"
 )
 
 var (
@@ -49,6 +51,7 @@ func (st *SettingsState) stewardAutoLabel(catalog modelPickerCatalog, sel ModelS
 	stewardProvider := st.cfg.Orchestration.Steward.Provider
 	stewardModel := st.cfg.Orchestration.Steward.Model
 	st.cfgMu.Unlock()
+	add(i18n.Locale())
 	add(stewardProvider)
 	add(stewardModel)
 	for _, provider := range catalog.Providers {
@@ -154,7 +157,7 @@ func catalogModelSelection(providerID, model string, catalog modelPickerCatalog)
 
 func stewardModelEmptyLabel(cfg config.Config, catalog modelPickerCatalog, sel ModelSelection, secrets config.SecretStore) string {
 	if !swarmEmptySelection(sel) {
-		return "自动"
+		return locale.T("tlAuto")
 	}
 	var sources []apisource.Source
 	for _, src := range apisource.Resolve(cfg, secrets) {
@@ -173,7 +176,7 @@ func stewardModelEmptyLabel(cfg config.Config, catalog modelPickerCatalog, sel M
 	}
 	src, model, err := frontdesk.SelectSource(sources, secrets, sel.Provider, "")
 	if err != nil {
-		return "自动"
+		return locale.T("tlAuto")
 	}
 	return modelShortDisplayName(catalog.Providers, src.Kind, model)
 }
@@ -186,7 +189,7 @@ func renderStewardComposerModel(c *ui.Context, s *chatState) {
 	}
 	catalog := frontdeskModelPickerCatalog(settingsModelPickerCatalog(st), st.cfg)
 	sel := stewardModelSelection(st.cfg, catalog)
-	renderSwarmModelCapsuleCatalog(c, st, "composer-steward-model", "composer-steward-model", sel, st.stewardAutoLabel(catalog, sel), "选择前台模型", func(next ModelSelection) {
+	renderSwarmModelCapsuleCatalog(c, st, "composer-steward-model", "composer-steward-model", sel, st.stewardAutoLabel(catalog, sel), locale.T("tlStewardSelectFrontModel"), func(next ModelSelection) {
 		st.cfg.Orchestration.Steward.Provider = next.Provider
 		st.cfg.Orchestration.Steward.Model = next.Model
 		st.cfg.Orchestration.Steward.Effort = next.Effort

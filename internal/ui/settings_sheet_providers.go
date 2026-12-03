@@ -9,6 +9,7 @@ func init() {
 			Width:          720,
 			MinWidth:       settingsProviderSheetMinWidth,
 			Title:          "供应商",
+			TitleKey:       "setCoreSheetProvider",
 			BodyOwnsScroll: true,
 			FitContent:     true,
 			FooterVisible: func(st *SettingsState) bool {
@@ -26,9 +27,10 @@ func init() {
 			},
 		},
 		settingsSheet{
-			ID:    "provider-add",
-			Width: 720,
-			Title: "添加供应商",
+			ID:       "provider-add",
+			Width:    720,
+			Title:    "添加供应商",
+			TitleKey: "setCoreSheetProviderAdd",
 			Body: func(c *ui.Context, st *SettingsState) {
 				renderProviderAddSheetBody(c, st, cliProviderListEntries(st, modelsPageLibrary(c, st)))
 			},

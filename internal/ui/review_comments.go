@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 	"mcode/internal/git"
+	"mcode/internal/locale"
 )
 
 const reviewReadMarkerLimit = 1024
@@ -205,11 +206,11 @@ func configureReviewComments(c *ui.Context, s *chatState, dp *diffPanelState, ke
 				}
 			}, func() {
 				popoverCard(c, ui.Column(c.Key("review-comment-card"))).Width(reviewCommentPopoverWidth).Padding(Space3).Gap(Space2).Children(func() {
-					ui.TextArea(c.Key("review-comment-input"), &draft.body).Label("评论").FillWidth().Height(reviewCommentBodyHeight)
+					ui.TextArea(c.Key("review-comment-input"), &draft.body).Label(locale.T("gitComment")).FillWidth().Height(reviewCommentBodyHeight)
 					isEdit := draft.editID > 0
-					actionLabel := "添加"
+					actionLabel := locale.T("commonAdd")
 					if isEdit {
-						actionLabel = "保存"
+						actionLabel = locale.T("commonSave")
 					}
 					button := ui.ButtonBase(c.Key("review-comment-add")).Label(actionLabel).Disabled(strings.TrimSpace(draft.body) == "").Padding(Space2)
 					buttonScale := motionPressScale(c, button, "button-press-scale", strings.TrimSpace(draft.body) != "" && button.Pressed())
@@ -245,11 +246,11 @@ func renderReviewComment(c *ui.Context, s *chatState, dp *diffPanelState, commen
 		}
 		ui.Row(c.Key("header")).FillWidth().Height(ControlLG).Padding(Space2).Gap(Space2).AlignItems(ui.Center).Children(func() {
 			if comment.stale {
-				ui.Text(c, "过期").FontSize(uiFont(TypeCaption)).TextColor(ThemeWarning(c))
+				ui.Text(c, locale.T("gitCommentOutdated")).FontSize(uiFont(TypeCaption)).TextColor(ThemeWarning(c))
 			}
-			label := "展开评论"
+			label := locale.T("gitExpandComment")
 			if comment.expanded {
-				label = "收起评论"
+				label = locale.T("gitCollapseComment")
 			}
 			summary := ui.ButtonBase(c.Key("expand")).Label(label).Grow(1).MinWidth(0)
 			if summary.Clicked() {
@@ -271,7 +272,7 @@ func renderReviewComment(c *ui.Context, s *chatState, dp *diffPanelState, commen
 				if endLine > line {
 					lineText = fmt.Sprintf("L%d-%d", line, endLine)
 				}
-				jumpLabel := fmt.Sprintf("跳转到 %s:%d", comment.key.path, line)
+				jumpLabel := locale.T("gitJumpToLocation", "path", comment.key.path, "line", line)
 				Button(c, ButtonOpts{
 					Key:     "jump",
 					Text:    lineText,
@@ -296,8 +297,8 @@ func renderReviewComment(c *ui.Context, s *chatState, dp *diffPanelState, commen
 			if comment.confirmDelete {
 				Button(c, ButtonOpts{
 					Key:     "delete-confirm",
-					Text:    "确认删除",
-					Label:   "确认删除",
+					Text:    locale.T("gitConfirmDelete"),
+					Label:   locale.T("gitConfirmDelete"),
 					Variant: ButtonDanger,
 					Size:    ControlXS,
 					OnClick: func() {
@@ -309,8 +310,8 @@ func renderReviewComment(c *ui.Context, s *chatState, dp *diffPanelState, commen
 				})
 				Button(c, ButtonOpts{
 					Key:     "delete-cancel",
-					Text:    "取消",
-					Label:   "取消删除",
+					Text:    locale.T("commonCancel"),
+					Label:   locale.T("gitCancelDelete"),
 					Variant: ButtonGhost,
 					Size:    ControlXS,
 					OnClick: func() {
@@ -326,7 +327,7 @@ func renderReviewComment(c *ui.Context, s *chatState, dp *diffPanelState, commen
 					},
 				})
 			} else {
-				editButton := ui.ButtonBase(c.Key("edit")).Label("编辑").Padding(Space1)
+				editButton := ui.ButtonBase(c.Key("edit")).Label(locale.T("commonEdit")).Padding(Space1)
 				editScale := motionPressScale(c, editButton, "button-press-scale", editButton.Pressed())
 				editButton.Scale(editScale, editScale)
 				if editButton.Clicked() {
@@ -343,7 +344,7 @@ func renderReviewComment(c *ui.Context, s *chatState, dp *diffPanelState, commen
 				}
 				editButton.Children(func() { ui.Icon(c, IconPencilLine()).Size(IconSM, IconSM).TextColor(ThemeSecondaryText(c)) })
 
-				button := ui.ButtonBase(c.Key("delete")).Label("删除评论").Padding(Space1)
+				button := ui.ButtonBase(c.Key("delete")).Label(locale.T("gitDeleteComment")).Padding(Space1)
 				buttonScale := motionPressScale(c, button, "button-press-scale", button.Pressed())
 				button.Scale(buttonScale, buttonScale)
 				if button.Clicked() {
@@ -494,7 +495,7 @@ func reviewCommentsAddToConversation(s *chatState, dp *diffPanelState, threadID 
 				var err error
 				snapshot, err = getReview(ctx, client, threadID, key.scope, key.turnID, key.prNumber, key.path)
 				if err != nil {
-					s.setAttachmentNotice("无法读取评论对应的文件: " + err.Error())
+					s.setAttachmentNotice(locale.T("gitCommentReadFileFailed", "err", err.Error()))
 					return
 				}
 				checked[key] = snapshot
@@ -584,7 +585,7 @@ func reviewCommentsActionState(s *chatState, dp *diffPanelState, tid string) (co
 }
 
 func renderReviewCommentsActionButton(c *ui.Context, s *chatState, dp *diffPanelState, tid string, count, queueable int, busy bool) {
-	label := fmt.Sprintf("添加到对话 %d", count)
+	label := locale.T("gitAddCommentsToChatCount", "count", count)
 	Button(c, ButtonOpts{Key: "review-comments-attach", Text: label, Variant: ButtonSecondary, Size: ControlSM, Disabled: busy || queueable == 0, OnClick: func() { reviewCommentsAddToConversation(s, dp, tid) }})
 }
 
@@ -713,11 +714,11 @@ func startReviewPRAI(s *chatState, dp *diffPanelState, tid string) bool {
 		}
 		// 后端给了意见但一条都没落到 diff 上时不能静默，否则用户看不到任何反馈。
 		if len(comments) > 0 && len(drafts) == 0 {
-			dp.prAIErr, dp.prAIErrNumber = "AI 审查意见无法定位到 diff", number
+			dp.prAIErr, dp.prAIErrNumber = locale.T("gitPRAIReviewUnmapped"), number
 		}
 		diffPanelMu.Unlock()
 		if len(comments) == 0 {
-			s.setToast("AI 审查未发现问题")
+			s.setToast(locale.T("gitPRAIReviewNoIssues"))
 		}
 		s.invalidate()
 	}()
@@ -804,8 +805,8 @@ func renderReviewPRAction(c *ui.Context, s *chatState, dp *diffPanelState, tid s
 		TextField(c, TextFieldProps{
 			Key:         "review-pr-body",
 			Value:       &body,
-			Placeholder: "总评",
-			Label:       "总评",
+			Placeholder: locale.T("gitPRReviewSummaryPlaceholder"),
+			Label:       locale.T("gitPRReviewSummaryPlaceholder"),
 			Size:        ControlSM,
 			Grow:        true,
 			MinWidth:    120,
@@ -818,9 +819,9 @@ func renderReviewPRAction(c *ui.Context, s *chatState, dp *diffPanelState, tid s
 			},
 		})
 		if count > 0 {
-			ui.Text(c, fmt.Sprintf("%d 条评论", count)).FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c)).SingleLine().Shrink(0)
+			ui.Text(c, locale.T("gitReviewCommentsCount", "count", count)).FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c)).SingleLine().Shrink(0)
 		}
-		for _, action := range []struct{ event, title string }{{"comment", "评论"}, {"request-changes", "要求修改"}} {
+		for _, action := range []struct{ event, title string }{{"comment", locale.T("gitComment")}, {"request-changes", locale.T("gitRequestChanges")}} {
 			event := action.event
 			disabled := (busy != "" && (!current || busy != event)) || !canSubmit
 			Button(c, ButtonOpts{Key: "review-pr-" + event, Text: action.title, Variant: ButtonSecondary, Size: ControlSM, Loading: current && busy == event, Disabled: disabled, OnClick: func() { submitReviewPR(s, dp, tid, event) }})
@@ -828,7 +829,7 @@ func renderReviewPRAction(c *ui.Context, s *chatState, dp *diffPanelState, tid s
 		if confirmingApprove {
 			Button(c, ButtonOpts{
 				Key:      "review-pr-approve-confirm",
-				Text:     "确认批准",
+				Text:     locale.T("gitConfirmApprove"),
 				Variant:  ButtonPrimary,
 				Size:     ControlSM,
 				Loading:  current && busy == "approve",
@@ -837,7 +838,7 @@ func renderReviewPRAction(c *ui.Context, s *chatState, dp *diffPanelState, tid s
 			})
 			Button(c, ButtonOpts{
 				Key:      "review-pr-approve-cancel",
-				Text:     "取消",
+				Text:     locale.T("commonCancel"),
 				Variant:  ButtonGhost,
 				Size:     ControlSM,
 				Disabled: busy != "",
@@ -851,7 +852,7 @@ func renderReviewPRAction(c *ui.Context, s *chatState, dp *diffPanelState, tid s
 		} else {
 			Button(c, ButtonOpts{
 				Key:      "review-pr-approve",
-				Text:     "批准",
+				Text:     locale.T("gitApprove"),
 				Variant:  ButtonPrimary,
 				Size:     ControlSM,
 				Loading:  current && busy == "approve",
@@ -867,12 +868,12 @@ func renderReviewPRAction(c *ui.Context, s *chatState, dp *diffPanelState, tid s
 			})
 		}
 		if showLoading {
-			LoadingIndicator(c, "review-pr-ai-loading", "AI 审查中", IconSM)
+			LoadingIndicator(c, "review-pr-ai-loading", locale.T("gitPRAIReviewing"), IconSM)
 		}
 		if aiErr != "" {
 			ui.Text(c, aiErr).FontSize(uiFont(TypeCaption)).TextColor(ThemeDanger(c)).Shrink(1).MinWidth(0)
 			if ai {
-				Button(c, ButtonOpts{Key: "review-pr-ai-retry", Text: "重试", Variant: ButtonGhost, Size: ControlSM, Disabled: aiBusy != 0, OnClick: func() { startReviewPRAI(s, dp, tid) }})
+				Button(c, ButtonOpts{Key: "review-pr-ai-retry", Text: locale.T("commonRetry"), Variant: ButtonGhost, Size: ControlSM, Disabled: aiBusy != 0, OnClick: func() { startReviewPRAI(s, dp, tid) }})
 			}
 		}
 		if errText != "" {

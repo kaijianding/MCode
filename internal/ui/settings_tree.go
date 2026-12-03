@@ -8,6 +8,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/config"
+	"mcode/internal/locale"
 )
 
 const settingsRowTitleMinWidth float32 = 160
@@ -17,10 +18,18 @@ const settingsRowTitleMinWidth float32 = 160
 type settingsPage struct {
 	ID       string
 	Title    string
+	TitleKey string
 	Icon     *ui.SVG
 	Keywords []string
 	Sections []settingsSection
 	Load     func(st *SettingsState)
+}
+
+func (p settingsPage) resolvedTitle() string {
+	if p.TitleKey != "" {
+		return locale.T(p.TitleKey)
+	}
+	return p.Title
 }
 
 // settingsSection 是页面或面板里的一组行；Visible 非空时由渲染器判断是否渲染。
@@ -29,6 +38,7 @@ type settingsPage struct {
 type settingsSection struct {
 	ID           string
 	Title        string
+	TitleKey     string
 	TitleFunc    func(st *SettingsState) string
 	HeaderAction func(c *ui.Context, st *SettingsState)
 	Module       string
@@ -37,13 +47,20 @@ type settingsSection struct {
 	Visible      func(st *SettingsState) bool
 }
 
+func (s settingsSection) resolvedTitle() string {
+	if s.TitleKey != "" {
+		return locale.T(s.TitleKey)
+	}
+	return s.Title
+}
+
 func settingsSectionTitle(st *SettingsState, section settingsSection) string {
 	if section.TitleFunc != nil && st != nil {
 		if title := section.TitleFunc(st); title != "" {
 			return title
 		}
 	}
-	return section.Title
+	return section.resolvedTitle()
 }
 
 // withSettingsModule 批量复制分节并设置模块分组名。
@@ -59,14 +76,25 @@ func withSettingsModule(module string, sections ...settingsSection) []settingsSe
 // setting 是一行的唯一声明：标题、检索词、锁定键与控件。
 // Status 只在运行时值需要写出来时给出（锁定原因、未知档位），返回空串就不渲染。
 type setting struct {
-	ID      string
-	Title   string
-	Aliases []string
-	Lock    string
-	Control settingControl
-	Status  func(st *SettingsState, locked bool) string
-	Enabled func(st *SettingsState) bool
-	Visible func(st *SettingsState) bool
+	ID    string
+	Title string
+	// TitleKey 非空时标题取 locale.T(TitleKey)，随界面语言变化；Title 留空。
+	TitleKey  string
+	Aliases   []string
+	AliasKeys []string
+	Lock      string
+	Control   settingControl
+	Status    func(st *SettingsState, locked bool) string
+	Enabled   func(st *SettingsState) bool
+	Visible   func(st *SettingsState) bool
+}
+
+// resolved 返回标题已按当前界面语言取好的副本；包级声明在 init 时求值，只能记键，渲染与索引时才取文案。
+func (s setting) resolved() setting {
+	if s.TitleKey != "" {
+		s.Title = locale.T(s.TitleKey)
+	}
+	return s
 }
 
 func settingVisible(st *SettingsState, s setting) bool {
@@ -116,6 +144,7 @@ type settingsSheet struct {
 	Width    float32
 	ID       string
 	Title    string
+	TitleKey string
 	Sections []settingsSection
 	Body     func(c *ui.Context, st *SettingsState)
 	Load     func(st *SettingsState)
@@ -132,6 +161,13 @@ type settingsSheet struct {
 	MinWidth float32
 	// BodyOwnsScroll 为真时 Body 自己负责滚动，外壳不再包 ui.Scroll。
 	BodyOwnsScroll bool
+}
+
+func (sh settingsSheet) resolvedTitle() string {
+	if sh.TitleKey != "" {
+		return locale.T(sh.TitleKey)
+	}
+	return sh.Title
 }
 
 // settingsSheetMeasure 保存上一帧读取的布局高度与面板使用的高度。
@@ -202,12 +238,14 @@ func settingsTreeSheetOf(id string) (settingsSheet, bool) {
 
 // settingsTreeItem 是搜索索引与快照使用的一行派生条目。
 type settingsTreeItem struct {
-	ID      string
-	Title   string
-	Aliases []string
-	Page    string
-	Section string
-	Sheet   string
+	ID        string
+	Title     string
+	TitleKey  string
+	Aliases   []string
+	AliasKeys []string
+	Page      string
+	Section   string
+	Sheet     string
 }
 
 // settingsTreeItems 从注册表派生全部条目。
@@ -221,12 +259,15 @@ func deriveSettingsTreeItems(pages []settingsPage, sheets []settingsSheet) []set
 	for _, p := range pages {
 		for _, section := range p.Sections {
 			for _, s := range section.Rows {
+				s = s.resolved()
 				item := settingsTreeItem{
-					ID:      s.ID,
-					Title:   s.Title,
-					Aliases: s.Aliases,
-					Page:    p.ID,
-					Section: section.ID,
+					ID:        s.ID,
+					Title:     s.Title,
+					TitleKey:  s.TitleKey,
+					Aliases:   s.Aliases,
+					AliasKeys: s.AliasKeys,
+					Page:      p.ID,
+					Section:   section.ID,
 				}
 				if lc, ok := s.Control.(listControl); ok {
 					item.ID = lc.prefix
@@ -238,12 +279,15 @@ func deriveSettingsTreeItems(pages []settingsPage, sheets []settingsSheet) []set
 	for _, sh := range sheets {
 		for _, section := range sh.Sections {
 			for _, s := range section.Rows {
+				s = s.resolved()
 				item := settingsTreeItem{
-					ID:      s.ID,
-					Title:   s.Title,
-					Aliases: s.Aliases,
-					Section: section.ID,
-					Sheet:   sh.ID,
+					ID:        s.ID,
+					Title:     s.Title,
+					TitleKey:  s.TitleKey,
+					Aliases:   s.Aliases,
+					AliasKeys: s.AliasKeys,
+					Section:   section.ID,
+					Sheet:     sh.ID,
 				}
 				if lc, ok := s.Control.(listControl); ok {
 					item.ID = lc.prefix
@@ -308,8 +352,9 @@ func renderSettingsTreeSheet(c *ui.Context, st *SettingsState, sh settingsSheet)
 	}
 	var headHeight, contentHeight, footerHeight float32
 
+	shTitle := sh.resolvedTitle()
 	tr := settingsSheetTransition(c)
-	Sheet(c, SheetProps{Key: key, CardKey: "settings-sheet-card-" + sh.ID, Label: "设置面板 " + sh.Title, Open: &open, Width: width, Height: height, Transition: &tr}, func() {
+	Sheet(c, SheetProps{Key: key, CardKey: "settings-sheet-card-" + sh.ID, Label: locale.T("setCoreSheetLabel", "title", shTitle), Open: &open, Width: width, Height: height, Transition: &tr}, func() {
 		head := modalDragHandle(c, key, ui.Row(c.Key("settings-sheet-head-"+sh.ID)).
 			Padding(Space4, Space5).
 			AlignItems(ui.Center).
@@ -319,7 +364,7 @@ func renderSettingsTreeSheet(c *ui.Context, st *SettingsState, sh settingsSheet)
 			if sh.Header != nil {
 				sh.Header(c, st)
 			} else {
-				ui.Text(c, sh.Title).
+				ui.Text(c, shTitle).
 					FontSize(uiFont(TypeTitle)).
 					FontWeight(600).
 					TextColor(ThemePrimaryText(c)).
@@ -327,7 +372,7 @@ func renderSettingsTreeSheet(c *ui.Context, st *SettingsState, sh settingsSheet)
 					SingleLine()
 			}
 			IconButton(c, IconButtonProps{
-				Key: "settings-sheet-close-" + sh.ID, Icon: IconX(), Label: "关闭" + sh.Title,
+				Key: "settings-sheet-close-" + sh.ID, Icon: IconX(), Label: locale.T("setCoreSheetClose", "title", shTitle),
 				Size: ControlSM, Variant: ButtonGhost, OnClick: func() { requestCloseSettingsSheet(st) },
 			}).Shrink(0).Cursor(ui.CursorPointer)
 		})
@@ -369,7 +414,7 @@ func renderSettingsTreeSheet(c *ui.Context, st *SettingsState, sh settingsSheet)
 				Background(ThemeHairline(c)).
 				Shrink(0)
 			footer := ui.Row(c.Key("settings-sheet-footer-"+sh.ID)).
-				Label("面板操作栏 "+sh.Title).
+				Label(locale.T("setCoreSheetFooterLabel", "title", shTitle)).
 				Padding(Space4, Space5).
 				AlignItems(ui.Center).
 				Gap(Space4).
@@ -432,7 +477,7 @@ func renderSettingsSectionWithAction(c *ui.Context, key string, title string, he
 				renderSettingsSectionHeading(c, nil, title)
 			}
 		}
-		SectionCard(c, key+"-card", "", content).Label("设置卡片 " + key)
+		SectionCard(c, key+"-card", "", content).Label(locale.T("setCoreSectionCard", "key", key))
 	})
 }
 
@@ -714,7 +759,7 @@ func renderCollapsedSettingsSection(c *ui.Context, st *SettingsState, section se
 						}
 					})
 			}
-		}).Label("设置卡片 " + section.ID).Clip()
+		}).Label(locale.T("setCoreSectionCard", "key", section.ID)).Clip()
 	})
 }
 
@@ -730,10 +775,11 @@ func renderSettingsTreeSectionRows(c *ui.Context, st *SettingsState, section set
 		}
 	} else if section.ID == "project.skills" && st != nil {
 		headerAction = func() {
+			viewInExt := locale.T("setCoreViewInExtensions")
 			Button(c, ButtonOpts{
 				Key:     "btn-project-skills-view-in-extensions",
-				Text:    "在扩展页集中看 →",
-				Label:   "在扩展页集中看 →",
+				Text:    viewInExt,
+				Label:   viewInExt,
 				Variant: ButtonGhost,
 				Size:    ControlXS,
 				OnClick: func() {
@@ -779,6 +825,7 @@ func settingRowStacked(ctl settingControl) bool {
 // renderSettingsTreeSetting 画一行：锁定或条件禁用时统一禁用并在行尾加「锁定」徽标，
 // 运行时状态放在行下方，不当说明句写。
 func renderSettingsTreeSetting(c *ui.Context, st *SettingsState, s setting) {
+	s = s.resolved()
 	switch ctl := s.Control.(type) {
 	case listControl:
 		ctl.render(c, st, s)
@@ -824,7 +871,7 @@ func renderSettingsTreeSetting(c *ui.Context, st *SettingsState, s setting) {
 				s.Control.render(c, st, s)
 			}
 			if locked {
-				settingBadge(c, s.ID+"-locked", "锁定")
+				settingBadge(c, s.ID+"-locked", locale.T("setCoreLocked"))
 			}
 		})
 	}
@@ -1152,10 +1199,10 @@ func renderSettingsSheetDiscardConfirm(c *ui.Context, st *SettingsState) {
 		Key:          "modal-drag-settings-sheet-discard",
 		Open:         open,
 		Tone:         ConfirmDanger,
-		Title:        "放弃未保存修改？",
-		Body:         "当前表单还有尚未保存的修改，关闭面板后将丢失这些改动。",
-		ConfirmLabel: "放弃",
-		CancelLabel:  "继续编辑",
+		Title:        locale.T("setCoreDiscardChangesTitle"),
+		Body:         locale.T("setCoreDiscardChangesBody"),
+		ConfirmLabel: locale.T("setCoreDiscard"),
+		CancelLabel:  locale.T("setCoreKeepEditing"),
 		OnCancel: func() {
 			st.mu.Lock()
 			st.sheetDiscardConfirmOpen = false
@@ -1274,17 +1321,19 @@ func serializeSettingsTree(pages []settingsPage, sheets []settingsSheet) string 
 	for _, p := range pages {
 		fmt.Fprintf(&b, "page %s\n", p.ID)
 		for _, section := range p.Sections {
-			fmt.Fprintf(&b, "section %s %s\n", section.ID, section.Title)
+			fmt.Fprintf(&b, "section %s %s\n", section.ID, section.resolvedTitle())
 			for _, s := range section.Rows {
+				s = s.resolved()
 				fmt.Fprintf(&b, "row %s %s\n", s.ID, s.Title)
 			}
 		}
 	}
 	for _, sh := range sheets {
-		fmt.Fprintf(&b, "sheet %s %s\n", sh.ID, sh.Title)
+		fmt.Fprintf(&b, "sheet %s %s\n", sh.ID, sh.resolvedTitle())
 		for _, section := range sh.Sections {
-			fmt.Fprintf(&b, "section %s %s\n", section.ID, section.Title)
+			fmt.Fprintf(&b, "section %s %s\n", section.ID, section.resolvedTitle())
 			for _, s := range section.Rows {
+				s = s.resolved()
 				fmt.Fprintf(&b, "row %s %s\n", s.ID, s.Title)
 			}
 		}

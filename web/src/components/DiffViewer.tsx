@@ -1,6 +1,9 @@
 // Git 差异阅读组件，支持按文件组织、等宽行号、折叠、换行开关、行内评论与截断提示
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useSafeMessages } from './useSafeMessages';
+import { commonMessages } from '../i18n/messages/common';
+import { filesMessages } from '../i18n/messages/files';
 import { useRemoteStatic } from '../context/RemoteContext';
 import {
   parseFilesFromUnifiedDiff,
@@ -109,19 +112,21 @@ interface CommentEditorProps {
 
 // 行内评论输入框：草稿状态收敛在这里，打字只重渲染输入框本身
 function CommentEditor({ initialContent, lineLabel, onCancel, onSave }: CommentEditorProps) {
+  const t = useSafeMessages(filesMessages);
+  const tc = useSafeMessages(commonMessages);
   const [draft, setDraft] = useState(initialContent);
   const trimmed = draft.trim();
 
   return (
     <div className="ml-16 sm:ml-20 my-2 p-2.5 rounded-xl bg-[var(--card-alt)] border border-[var(--border)] shadow-md space-y-2">
       <div className="text-mc-caption text-[var(--foreground)] font-medium">
-        添加审阅意见 ·{' '}
+        {t.addReviewCommentPrefix}
         {lineLabel}
       </div>
       <textarea
         value={draft}
         onChange={(e) => setDraft(e.target.value)}
-        placeholder="输入针对此代码行的审阅建议..."
+        placeholder={t.commentPlaceholder}
         rows={2}
         className="w-full p-2 text-xs rounded-lg border border-[var(--input-border)] bg-[var(--card)] text-[var(--foreground)] outline-none focus-visible:border-[var(--primary)] resize-y"
       />
@@ -131,7 +136,7 @@ function CommentEditor({ initialContent, lineLabel, onCancel, onSave }: CommentE
           onClick={onCancel}
           className="min-h-[28px] px-2.5 rounded-lg text-xs text-[var(--foreground-muted)] hover:text-[var(--foreground)]"
         >
-          取消
+          {tc.cancel}
         </button>
         <button
           type="button"
@@ -141,7 +146,7 @@ function CommentEditor({ initialContent, lineLabel, onCancel, onSave }: CommentE
           }}
           className="min-h-[28px] px-3 rounded-lg text-xs font-semibold bg-[var(--primary)] text-[var(--mc-on-accent)] hover:opacity-90 disabled:opacity-40"
         >
-          保存评论
+          {t.saveComment}
         </button>
       </div>
     </div>
@@ -182,13 +187,15 @@ const DiffRow = React.memo(function DiffRow({
   onRevertHunk,
   canRevertHunk
 }: DiffRowProps) {
+  const t = useSafeMessages(filesMessages);
+  const tc = useSafeMessages(commonMessages);
   const rowClass = ROW_BASE_CLASS + (ROW_TYPE_CLASS[line.type] ?? ROW_TYPE_CLASS.context);
   const oldLineLabel = line.oldLineNumber != null ? String(line.oldLineNumber) : '';
   const newLineLabel = line.newLineNumber != null ? String(line.newLineNumber) : '';
   const contentClass = wrapLines ? LINE_CONTENT_WRAP_CLASS : LINE_CONTENT_NOWRAP_CLASS;
   const positionLabel = line.newLineNumber
-    ? `第 ${line.newLineNumber} 行`
-    : `旧第 ${line.oldLineNumber} 行`;
+    ? t.newLinePosition(line.newLineNumber)
+    : t.oldLinePosition(line.oldLineNumber ?? 0);
 
   return (
     <>
@@ -215,15 +222,15 @@ const DiffRow = React.memo(function DiffRow({
           <button
             key={`${hunk.startLine}:${hunk.lineCount}`}
             type="button"
-            title="撤销此块"
-            aria-label="撤销此块"
+            title={t.revertHunk}
+            aria-label={t.revertHunk}
             onClick={(event) => {
               event.stopPropagation();
               onRevertHunk(file, hunk.startLine, hunk.lineCount);
             }}
             className="ml-2 shrink-0 rounded px-1.5 py-0.5 text-mc-caption text-[var(--foreground-muted)] hover:bg-[var(--mc-overlay-hover)] hover:text-[var(--foreground)]"
           >
-            撤销此块
+            {t.revertHunk}
           </button>
         ))}
 
@@ -232,8 +239,8 @@ const DiffRow = React.memo(function DiffRow({
           <button
             type="button"
             onClick={() => onToggleComment(line.id)}
-            title="对此行发表评论"
-            aria-label="添加评论"
+            title={t.commentLineTitle}
+            aria-label={t.addCommentAria}
             className="ml-2 shrink-0 opacity-40 hover:opacity-100 group-hover:opacity-100 text-[var(--foreground-muted)] hover:text-[var(--primary)] px-1 py-0.5 rounded text-mc-caption transition"
           >
             {comment ? '💬' : '＋'}
@@ -245,14 +252,14 @@ const DiffRow = React.memo(function DiffRow({
       {comment && (
         <div className="ml-16 sm:ml-20 my-1.5 p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-[var(--foreground)] text-xs space-y-1">
           <div className="flex items-center justify-between text-mc-caption text-amber-700 dark:text-amber-400 font-medium">
-            <span>💬 评论 · {positionLabel}</span>
+            <span>{t.commentPrefix(positionLabel)}</span>
             {!isReadOnly && onDeleteComment && (
               <button
                 type="button"
                 onClick={() => onDeleteComment(comment.id)}
                 className="text-[var(--danger-foreground)] hover:underline text-mc-caption"
               >
-                删除
+                {tc.delete}
               </button>
             )}
           </div>
@@ -313,6 +320,7 @@ export const DiffViewer = React.memo(function DiffViewer({
   defaultCollapsedWhenOver = 400,
   initialCollapseAll = false
 }: DiffViewerProps) {
+  const t = useSafeMessages(filesMessages);
   const { getDiff } = useRemoteStatic();
   const [loading, setLoading] = useState<boolean>(Boolean(taskID));
   const [error, setError] = useState<string | null>(propFailureReason ?? null);
@@ -343,7 +351,7 @@ export const DiffViewer = React.memo(function DiffViewer({
       setTaskTruncated(Boolean(res.truncated));
     } catch (err) {
       if (fetchSeqRef.current !== seq) return;
-      setError(err instanceof Error ? err.message : '获取代码差异失败');
+      setError(err instanceof Error ? err.message : t.fetchDiffFailed);
     } finally {
       if (fetchSeqRef.current === seq) {
         setLoading(false);
@@ -502,7 +510,7 @@ export const DiffViewer = React.memo(function DiffViewer({
     return (
       <div className="flex flex-col items-center justify-center p-8 space-y-3 bg-[var(--card)] rounded-xl border border-[var(--border)]">
         <span className="w-6 h-6 border-2 border-[var(--border)] border-t-[var(--primary)] rounded-full animate-spin" />
-        <p className="text-xs text-[var(--foreground-muted)]">正在获取代码差异 (Diff)...</p>
+        <p className="text-xs text-[var(--foreground-muted)]">{t.loadingDiff}</p>
       </div>
     );
   }
@@ -512,7 +520,7 @@ export const DiffViewer = React.memo(function DiffViewer({
       <div className="p-4 bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/40 rounded-xl space-y-3">
         <div className="flex items-center gap-2 text-rose-600 dark:text-rose-400 text-sm font-medium">
           <ExclamationTriangleIcon className="w-4 h-4 shrink-0" />
-          <span>无法加载变更内容</span>
+          <span>{t.unableToLoadDiff}</span>
         </div>
         <p className="text-xs text-rose-600/80 dark:text-rose-400/80">{error}</p>
         <button
@@ -521,7 +529,7 @@ export const DiffViewer = React.memo(function DiffViewer({
           className="min-h-[44px] px-3 py-1.5 text-xs font-medium text-rose-700 dark:text-rose-300 bg-rose-100 dark:bg-rose-900/50 hover:bg-rose-200 rounded-lg inline-flex items-center gap-1.5 transition"
         >
           <ArrowPathIcon className="w-3.5 h-3.5" />
-          <span>重新获取</span>
+          <span>{t.refetch}</span>
         </button>
       </div>
     );
@@ -534,7 +542,7 @@ export const DiffViewer = React.memo(function DiffViewer({
           <>
             <div className="flex items-center justify-center gap-2 text-amber-700 dark:text-amber-400">
               <ExclamationTriangleIcon className="h-4 w-4" />
-              <span>服务端只返回了截断标记，当前内容不完整，不能作为完整审查依据。</span>
+              <span>{t.truncatedEmptyNotice}</span>
             </div>
             <button
               type="button"
@@ -542,11 +550,11 @@ export const DiffViewer = React.memo(function DiffViewer({
               className="secondary-button mx-auto"
               data-host-actionable="false"
             >
-              <ArrowPathIcon className="h-3.5 w-3.5" />重新获取
+              <ArrowPathIcon className="h-3.5 w-3.5" />{t.refetch}
             </button>
           </>
         ) : (
-          '当前范围暂无代码变更差异 (Diff)'
+          t.noDiffChanges
         )}
       </div>
     );
@@ -560,11 +568,11 @@ export const DiffViewer = React.memo(function DiffViewer({
           <ExclamationTriangleIcon className="w-4 h-4 shrink-0 mt-0.5" />
           <div className="min-w-0 flex-1 space-y-1">
             <div className="font-semibold text-xs">
-              内容不完整，不能作为完整审查依据
+              {t.incompleteContentTitle}
             </div>
             <div className="text-mc-caption opacity-90 leading-relaxed">
-              {effectiveTruncated && '差异内容超出单次传输限制 (512 KiB)，服务端已截断显示前部变更。完整内容请在 Mac 桌面端审查。'}
-              {effectiveMetadataTruncated && ' 文件列表或轮多元数据存在截断。'}
+              {effectiveTruncated && t.diffTruncatedDesc}
+              {effectiveMetadataTruncated && t.metadataTruncatedDesc}
             </div>
           </div>
         </div>
@@ -573,7 +581,7 @@ export const DiffViewer = React.memo(function DiffViewer({
       {/* 顶部工具栏与统计 */}
       <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)]">
         <div className="flex items-center gap-2 font-medium">
-          <span>{parsedFiles.length} 个文件</span>
+          <span>{t.filesCount(parsedFiles.length)}</span>
           <span className="text-emerald-600 dark:text-emerald-400">+{totalAdditions}</span>
           <span className="text-rose-600 dark:text-rose-400">-{totalDeletions}</span>
         </div>
@@ -584,14 +592,14 @@ export const DiffViewer = React.memo(function DiffViewer({
             onClick={() => setWrapLines((w) => !w)}
             className="min-h-[32px] px-2.5 py-1 rounded-lg text-xs font-medium border border-[var(--border)] bg-[var(--card-alt)] hover:bg-[var(--mc-overlay-hover)] transition"
           >
-            {wrapLines ? '自动换行: 开' : '自动换行: 关'}
+            {wrapLines ? t.wrapLinesOn : t.wrapLinesOff}
           </button>
           <button
             type="button"
             onClick={hasCollapsedFiles ? handleExpandAll : handleCollapseAll}
             className="min-h-[32px] px-2.5 py-1 rounded-lg text-xs font-medium border border-[var(--border)] bg-[var(--card-alt)] hover:bg-[var(--mc-overlay-hover)] transition"
           >
-            {hasCollapsedFiles ? '全部展开' : '全部折叠'}
+            {hasCollapsedFiles ? t.expandAll : t.collapseAll}
           </button>
         </div>
       </div>
@@ -650,22 +658,22 @@ export const DiffViewer = React.memo(function DiffViewer({
                   </span>
                   {file.status === 'added' && (
                     <span className="px-1.5 py-0.5 rounded text-mc-caption bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 shrink-0">
-                      新增
+                      {t.statusAdded}
                     </span>
                   )}
                   {file.status === 'deleted' && (
                     <span className="px-1.5 py-0.5 rounded text-mc-caption bg-rose-500/15 text-rose-700 dark:text-rose-400 shrink-0">
-                      删除
+                      {t.statusDeleted}
                     </span>
                   )}
                   {file.status === 'renamed' && (
                     <span className="px-1.5 py-0.5 rounded text-mc-caption bg-sky-500/15 text-sky-700 dark:text-sky-400 shrink-0">
-                      重命名
+                      {t.statusRenamed}
                     </span>
                   )}
                   {file.status === 'binary' && (
                     <span className="px-1.5 py-0.5 rounded text-mc-caption bg-amber-500/15 text-amber-700 dark:text-amber-400 shrink-0">
-                      二进制
+                      {t.statusBinary}
                     </span>
                   )}
                 </div>
@@ -677,7 +685,7 @@ export const DiffViewer = React.memo(function DiffViewer({
                       <span className="text-rose-600 dark:text-rose-400">-{file.deletionsCount}</span>
                     </>
                   )}
-                  <span>{isCollapsed ? '展开' : '折叠'}</span>
+                  <span>{isCollapsed ? t.expand : t.collapse}</span>
                 </div>
               </button>
 
@@ -686,19 +694,19 @@ export const DiffViewer = React.memo(function DiffViewer({
                 <div className="p-2 space-y-0.5">
                   {file.isBinary ? (
                     <div className="py-6 px-4 text-center text-xs text-[var(--foreground-muted)] bg-[var(--screen)] rounded">
-                      二进制文件差异，不提供文本行对比
+                      {t.binaryFileDiffNote}
                     </div>
                   ) : file.status === 'renamed' && !file.hasHunks ? (
                     <div className="py-6 px-4 text-center text-xs text-[var(--foreground-muted)] bg-[var(--screen)] rounded">
-                      文件已重命名，内容无改动
+                      {t.renamedNoChangesNote}
                     </div>
                   ) : file.status === 'mode_change' && !file.hasHunks ? (
                     <div className="py-6 px-4 text-center text-xs text-[var(--foreground-muted)] bg-[var(--screen)] rounded">
-                      文件权限/模式变更，无内容改动
+                      {t.modeChangeNoChangesNote}
                     </div>
                   ) : !file.hasHunks ? (
                     <div className="py-6 px-4 text-center text-xs text-[var(--foreground-muted)] bg-[var(--screen)] rounded">
-                      无具体代码行变更
+                      {t.noLineChangesNote}
                     </div>
                   ) : (
                     <div className="divide-y divide-[var(--border-subtle)]">
@@ -747,7 +755,7 @@ export const DiffViewer = React.memo(function DiffViewer({
                                 onClick={() => expandBlock(block.key)}
                                 className="w-full min-h-[32px] border-t border-[var(--border)] bg-[var(--card-alt)] py-1.5 text-center text-mc-caption text-[var(--primary)] hover:bg-[var(--mc-overlay-hover)] transition"
                               >
-                                {`展开本块（共 ${block.lines.length} 行，已显示前 ${BLOCK_PREVIEW_LINES} 行）`}
+                                {t.expandHunkLines(block.lines.length, BLOCK_PREVIEW_LINES)}
                               </button>
                             )}
                           </div>

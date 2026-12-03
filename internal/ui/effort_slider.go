@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
 )
 
 // effort 卡片固定画在模型选择浮层的深色面板上（见 visual_style_guard_test.go 的 fixedDarkSurfaceFiles），
@@ -144,21 +145,21 @@ func effortIndex(efforts []string, current, def string) int {
 func effortLabel(e string) string {
 	switch strings.ToLower(strings.TrimSpace(e)) {
 	case "off":
-		return "关闭"
+		return locale.T("cmpEffortOff")
 	case "minimal":
-		return "最低"
+		return locale.T("cmpEffortMinimal")
 	case "none":
-		return "无"
+		return locale.T("cmpEffortNone")
 	case "low":
-		return "低"
+		return locale.T("cmpEffortLow")
 	case "medium":
-		return "中"
+		return locale.T("cmpEffortMedium")
 	case "high":
-		return "高"
+		return locale.T("cmpEffortHigh")
 	case "xhigh", "extra-high", "extra_high", "extra high":
-		return "超高"
+		return locale.T("cmpEffortXHigh")
 	case "max", "ultra":
-		return "最大"
+		return locale.T("cmpEffortMax")
 	default:
 		return e
 	}
@@ -197,9 +198,9 @@ func effortThumbLabel(e string) string {
 // role 取 "lead" 或 "bees"；调用方应传入已回退到模型默认档位的 effort，
 // effort 仍为空时只显示角色名；bees 在 off 时返回“执行 · 关闭”。
 func swarmSideTabLabel(role string, effort string, off bool) string {
-	name := "子"
+	name := locale.T("cmpRoleBee")
 	if role == "lead" {
-		name = "主"
+		name = locale.T("cmpRoleLead")
 	}
 	effText := ""
 	if strings.TrimSpace(effort) != "" {
@@ -212,7 +213,7 @@ func swarmSideTabLabel(role string, effort string, off bool) string {
 		return name + " · " + effText
 	}
 	if off {
-		return name + " · 关闭"
+		return locale.T("cmpEffortRoleOff", "role", name)
 	}
 	if effText == "" {
 		return name
@@ -235,8 +236,8 @@ const effortResetButtonSize = float32(24)
 // 24x24、静止透明，悬停时白 10% 圆底，图标为次要色。
 func renderEffortResetButton(c *ui.Context, p EffortSliderCardProps) {
 	btn := ui.ButtonBase(c.Key(p.KeyPrefix+"effort-reset-btn")).
-		Label("重置强度与快速模式").
-		Tooltip(effortLockedTip(p, "重置")).
+		Label(locale.T("cmpEffortResetLabel")).
+		Tooltip(effortLockedTip(p, locale.T("cmpEffortReset"))).
 		Disabled(p.Disabled).
 		Size(effortResetButtonSize, effortResetButtonSize).
 		Radius(RadiusPill).
@@ -275,19 +276,19 @@ func renderPairFavButton(c *ui.Context, p EffortSliderCardProps) {
 		return
 	}
 	icon := IconStar()
-	label := "存为配对"
-	tip := "存为配对"
+	label := locale.T("cmpPairSave")
+	tip := locale.T("cmpPairSave")
 	color := ColorTextSecondaryDark.Alpha(0.65)
 	if fav.Matched {
 		icon = IconStarFilled()
-		label = "已保存为配对"
-		tip = "取消配对"
+		label = locale.T("cmpPairSaved")
+		tip = locale.T("cmpPairUnpair")
 		color = ColorAccentDark
 	}
 
 	btn := ui.ButtonBase(c.Key(p.KeyPrefix+"effort-pair-fav-btn")).
 		Label(label).
-		Value(map[bool]string{true: "已收藏", false: "未收藏"}[fav.Matched]).
+		Value(map[bool]string{true: locale.T("cmpModelPinned"), false: locale.T("cmpModelUnpinned")}[fav.Matched]).
 		Tooltip(tip).
 		Checked(fav.Matched).
 		Size(effortPairFavSize, effortPairFavSize).
@@ -391,14 +392,14 @@ func renderFastModeButton(c *ui.Context, p EffortSliderCardProps) {
 	if !p.SupportsFast {
 		return
 	}
-	state := "关闭"
+	state := locale.T("cmpEffortOff")
 	if p.FastMode {
-		state = "开启"
+		state = locale.T("cmpStateOn")
 	}
 	btn := ui.ButtonBase(c.Key(p.KeyPrefix+"fast-mode-btn")).
-		Label("快速模式").
+		Label(locale.T("cmpFastMode")).
 		Value(state).
-		Tooltip(effortLockedTip(p, "快速模式")).
+		Tooltip(effortLockedTip(p, locale.T("cmpFastMode"))).
 		Disabled(p.Disabled).
 		Checked(p.FastMode).
 		Size(effortCardButtonSize, effortCardButtonSize).
@@ -448,9 +449,9 @@ var swarmRosterColors = []ui.Color{
 func renderProviderRainbowAvatar(c *ui.Context, p EffortSliderCardProps) {
 	interactive := p.OnToggleSwarm != nil && !p.Disabled
 	btn := ui.ButtonBase(c.Key(p.KeyPrefix+"avatar-btn")).
-		Label("编排开关").
-		Value(map[bool]string{true: "开启", false: "关闭"}[p.SwarmOn]).
-		Tooltip(effortLockedTip(p, "编排")).
+		Label(locale.T("cmpSwarmToggle")).
+		Value(map[bool]string{true: locale.T("cmpStateOn"), false: locale.T("cmpEffortOff")}[p.SwarmOn]).
+		Tooltip(effortLockedTip(p, locale.T("cmpSwarm"))).
 		Disabled(p.Disabled).
 		Checked(p.SwarmOn).
 		Size(effortCardButtonSize, effortCardButtonSize).
@@ -764,7 +765,7 @@ func renderEffortSlider(c *ui.Context, p EffortSliderCardProps) {
 	value := float64(curIdx)
 	slider := ui.SliderBase(c.Key(p.KeyPrefix+"effort-slider"), &value, 0, float64(n-1)).
 		Step(1).
-		Label("推理强度").
+		Label(locale.T("cmpReasoningEffort")).
 		Value(thumbText).
 		Disabled(p.Disabled).
 		Height(effortThumbD).
@@ -896,7 +897,7 @@ func effortCardTitle(p EffortSliderCardProps) string {
 	if sub := strings.TrimSpace(p.Subtitle); sub != "" {
 		return sub
 	}
-	return "标准"
+	return locale.T("cmpEffortStandard")
 }
 
 // effortTitleColors 返回标题文字水平渐变起始与终止颜色：
@@ -963,7 +964,7 @@ func renderEffortTitle(c *ui.Context, p EffortSliderCardProps) {
 // renderEffortTitleWithStyle 按指定字号与字重渲染渐变或高对比模型名。
 func renderEffortTitleWithStyle(c *ui.Context, p EffortSliderCardProps, title string, fontSize float32, fontWeight int) {
 	if strings.TrimSpace(title) == "" {
-		title = "标准"
+		title = locale.T("cmpEffortStandard")
 	}
 	colors := effortTitleGradient(p)
 	if effortTrackEffect(effortIsMax(p), p.SupportsFast && p.FastMode, effortCardPaired(p)) == "plain" {
@@ -1013,9 +1014,9 @@ func effortTitleCaption(p EffortSliderCardProps) string {
 		return ""
 	}
 	if p.Disabled {
-		return effortLockedTip(p, "选择模型")
+		return effortLockedTip(p, locale.T("cmpSelectModel"))
 	}
-	return "选择模型"
+	return locale.T("cmpSelectModel")
 }
 
 // renderEffortTitleRow 渲染模型名标题行：14px 品牌图标 + 模型名 + 次要色“›”组成的标题按钮
@@ -1030,7 +1031,7 @@ func renderEffortTitleRow(c *ui.Context, p EffortSliderCardProps) {
 		Children(func() {
 			canOpen := p.OnOpenModelList != nil
 			titleBtn := ui.ButtonBase(c.Key(p.KeyPrefix+"title-btn")).
-				Label("选择其他模型").
+				Label(locale.T("cmpSelectOtherModel")).
 				Tooltip(effortTitleCaption(p)).
 				Disabled(p.Disabled || !canOpen).
 				Padding(Space0, Space2).
@@ -1189,7 +1190,7 @@ func renderEffortRosterToolbar(c *ui.Context, p EffortSliderCardProps) {
 
 func personaDisplayTitle(current string, personas []MagpiePersona) string {
 	if current == "" || current == personaNoneValue {
-		return "无人设"
+		return locale.T("cmpNoPersona")
 	}
 	for _, item := range personas {
 		if item.ID == current {
@@ -1199,16 +1200,16 @@ func personaDisplayTitle(current string, personas []MagpiePersona) string {
 			return item.ID
 		}
 	}
-	return "无人设"
+	return locale.T("cmpNoPersona")
 }
 
 func renderToolbarPersonaButton(c *ui.Context, p EffortSliderCardProps) {
-	personaActive := strings.TrimSpace(p.Persona) != "" && p.Persona != personaNoneValue && p.Persona != "无人设"
+	personaActive := strings.TrimSpace(p.Persona) != "" && p.Persona != personaNoneValue && p.Persona != "无人设" && p.Persona != locale.T("cmpNoPersona")
 	displayTitle := personaDisplayTitle(p.Persona, p.Personas)
 	btn := ui.ButtonBase(c.Key(p.KeyPrefix+"persona-btn")).
-		Label("人设").
+		Label(locale.T("cmpPersona")).
 		Value(displayTitle).
-		Tooltip(effortLockedTip(p, "人设："+displayTitle)).
+		Tooltip(effortLockedTip(p, locale.T("cmpPersonaTooltip", "title", displayTitle))).
 		Disabled(p.Disabled).
 		Checked(personaActive).
 		Size(effortToolbarBtnSize, effortToolbarBtnSize).
@@ -1262,7 +1263,7 @@ func renderToolbarPersonaButton(c *ui.Context, p EffortSliderCardProps) {
 			optionsCol = applyElevation(c, optionsCol.Width(156).Radius(RadiusMD).Background(ColorSurfacePopoverDark).Border(1, ColorBorderDark), ElevPopover)
 		}
 		optionsCol.Children(func() {
-			renderEffortPersonaOption(c, p, personaOpen, personaNoneValue, "无人设")
+			renderEffortPersonaOption(c, p, personaOpen, personaNoneValue, locale.T("cmpNoPersona"))
 			for _, item := range p.Personas {
 				if item.ID == "" || item.ID == personaNoneValue {
 					continue
@@ -1328,10 +1329,10 @@ func renderEffortPersonaOption(c *ui.Context, p EffortSliderCardProps, personaOp
 
 func renderEffortSwarmCapsule(c *ui.Context, p EffortSliderCardProps) {
 	interactive := p.OnToggleSwarm != nil && !p.Disabled
-	tip := "编排"
+	tip := locale.T("cmpSwarm")
 	btn := ui.ButtonBase(c.Key(p.KeyPrefix+"avatar-btn")).
-		Label("编排开关").
-		Value(map[bool]string{true: "开启", false: "关闭"}[p.SwarmOn]).
+		Label(locale.T("cmpSwarmToggle")).
+		Value(map[bool]string{true: locale.T("cmpStateOn"), false: locale.T("cmpEffortOff")}[p.SwarmOn]).
 		Tooltip(effortLockedTip(p, tip)).
 		Disabled(p.Disabled).
 		Checked(p.SwarmOn).
@@ -1388,7 +1389,7 @@ func renderEffortSwarmCapsule(c *ui.Context, p EffortSliderCardProps) {
 					badge.Children(func() {
 						ui.Icon(c, IconSwarm()).Size(effortSwarmIconSize, effortSwarmIconSize).TextColor(effortOnDark)
 					})
-					ui.Text(c, "编排").
+					ui.Text(c, locale.T("cmpSwarm")).
 						FontSize(uiFont(TypeFootnote)).
 						FontWeight(500).
 						TextColor(ColorTextPrimaryDark)
@@ -1397,7 +1398,7 @@ func renderEffortSwarmCapsule(c *ui.Context, p EffortSliderCardProps) {
 					badge.Children(func() {
 						ui.Icon(c, IconSwarm()).Size(effortSwarmIconSize, effortSwarmIconSize).TextColor(effortOnDark.Alpha(0.55))
 					})
-					ui.Text(c, "编排").
+					ui.Text(c, locale.T("cmpSwarm")).
 						FontSize(uiFont(TypeFootnote)).
 						FontWeight(500).
 						TextColor(ColorTextSecondaryDark)
@@ -1413,19 +1414,19 @@ func renderToolbarPairFavButton(c *ui.Context, p EffortSliderCardProps) {
 	}
 	canToggle := !p.Disabled && fav.OnToggle != nil
 	icon := IconStar()
-	label := "存为配对"
-	tip := "存为配对"
+	label := locale.T("cmpPairSave")
+	tip := locale.T("cmpPairSave")
 	iconColor := ColorTextSecondaryDark
 	if fav.Matched {
 		icon = IconStarFilled()
-		label = "已保存为配对"
-		tip = "取消配对"
+		label = locale.T("cmpPairSaved")
+		tip = locale.T("cmpPairUnpair")
 		iconColor = effortBoltYellow
 	}
 
 	btn := ui.ButtonBase(c.Key(p.KeyPrefix+"effort-pair-fav-btn")).
 		Label(label).
-		Value(map[bool]string{true: "已收藏", false: "未收藏"}[fav.Matched]).
+		Value(map[bool]string{true: locale.T("cmpModelPinned"), false: locale.T("cmpModelUnpinned")}[fav.Matched]).
 		Tooltip(effortLockedTip(p, tip)).
 		Disabled(p.Disabled || fav.OnToggle == nil).
 		Checked(fav.Matched).
@@ -1458,14 +1459,14 @@ func renderToolbarPairFavButton(c *ui.Context, p EffortSliderCardProps) {
 }
 
 func renderToolbarFastModeButton(c *ui.Context, p EffortSliderCardProps) {
-	state := "关闭"
+	state := locale.T("cmpEffortOff")
 	if p.FastMode {
-		state = "开启"
+		state = locale.T("cmpStateOn")
 	}
 	btn := ui.ButtonBase(c.Key(p.KeyPrefix+"fast-mode-btn")).
-		Label("快速模式").
+		Label(locale.T("cmpFastMode")).
 		Value(state).
-		Tooltip(effortLockedTip(p, "快速模式")).
+		Tooltip(effortLockedTip(p, locale.T("cmpFastMode"))).
 		Disabled(p.Disabled).
 		Checked(p.FastMode).
 		Size(effortToolbarBtnSize, effortToolbarBtnSize).
@@ -1500,8 +1501,8 @@ func renderToolbarFastModeButton(c *ui.Context, p EffortSliderCardProps) {
 
 func renderToolbarResetButton(c *ui.Context, p EffortSliderCardProps) {
 	btn := ui.ButtonBase(c.Key(p.KeyPrefix+"effort-reset-btn")).
-		Label("重置强度与快速模式").
-		Tooltip(effortLockedTip(p, "重置")).
+		Label(locale.T("cmpEffortResetLabel")).
+		Tooltip(effortLockedTip(p, locale.T("cmpEffortReset"))).
 		Disabled(p.Disabled).
 		Size(effortToolbarBtnSize, effortToolbarBtnSize).
 		Radius(RadiusMD).
@@ -1579,15 +1580,15 @@ func renderEffortRosterSlot(c *ui.Context, p EffortSliderCardProps, index int, s
 		var mainTip string
 		if slot.Active {
 			if slot.OnOpenList != nil {
-				mainLabel = "选择其他模型"
+				mainLabel = locale.T("cmpSelectOtherModel")
 				if slot.Disabled {
 					mainTip = strings.TrimSpace(slot.LockedTip)
 					if mainTip == "" {
-						mainTip = effortLockedTip(p, "选择模型")
+						mainTip = effortLockedTip(p, locale.T("cmpSelectModel"))
 					}
 				} else {
 					onMainClick = slot.OnOpenList
-					mainTip = "选择模型"
+					mainTip = locale.T("cmpSelectModel")
 				}
 			}
 		} else {
@@ -1673,7 +1674,7 @@ func renderEffortRosterSlot(c *ui.Context, p EffortSliderCardProps, index int, s
 					default:
 						title := strings.TrimSpace(slot.ModelTitle)
 						if title == "" {
-							title = "标准"
+							title = locale.T("cmpEffortStandard")
 						}
 						ui.Text(c, title).
 							FontSize(uiFont(TypeProse)).
@@ -1693,9 +1694,9 @@ func renderEffortRosterSlot(c *ui.Context, p EffortSliderCardProps, index int, s
 
 		if strings.TrimSpace(slot.EffortLabel) != "" || slot.OnOpenList != nil {
 			canOpen := slot.OnOpenList != nil && !slot.Disabled
-			trailLabel := "打开模型列表"
+			trailLabel := locale.T("cmpOpenModelList")
 			if strings.TrimSpace(slot.Role) != "" {
-				trailLabel = "选择" + slot.Role + "模型"
+				trailLabel = locale.T("cmpSelectRoleModel", "role", slot.Role)
 			} else if strings.TrimSpace(slot.EffortLabel) != "" {
 				trailLabel = slot.EffortLabel
 			}
@@ -1704,10 +1705,10 @@ func renderEffortRosterSlot(c *ui.Context, p EffortSliderCardProps, index int, s
 				if slot.Disabled {
 					trailTip = strings.TrimSpace(slot.LockedTip)
 					if trailTip == "" {
-						trailTip = effortLockedTip(p, "选择模型")
+						trailTip = effortLockedTip(p, locale.T("cmpSelectModel"))
 					}
 				} else {
-					trailTip = "选择模型"
+					trailTip = locale.T("cmpSelectModel")
 				}
 			}
 			trailBtn := ui.ButtonBase(c.Key(p.KeyPrefix+"roster-trail-"+rowKey)).

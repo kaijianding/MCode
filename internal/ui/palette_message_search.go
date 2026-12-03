@@ -4,6 +4,8 @@ import (
 	"context"
 	"strings"
 	"time"
+
+	"mcode/internal/locale"
 )
 
 // 命令面板里的跨会话消息正文搜索：查询串满足最短长度后防抖 200ms 后台搜一次，
@@ -143,7 +145,7 @@ func paletteMessageItems(p *paletteState, query string) []paletteItem {
 		// subtitle 是命中所属的会话标题，正文片段放在 title 上。
 		subtitle := h.ThreadTitle
 		if strings.TrimSpace(subtitle) == "" {
-			subtitle = "未命名会话"
+			subtitle = locale.T("sidePalUntitledChat")
 		}
 		threadID := h.ThreadID
 		messageID := h.MessageID

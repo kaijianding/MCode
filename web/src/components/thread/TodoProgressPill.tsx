@@ -4,6 +4,8 @@
 // 解析与进度统计在 utils/todoProgress.ts，时间线的待办摘要与这里共用同一份口径。
 
 import React from 'react';
+import { useMessages } from '../../i18n/LanguageProvider';
+import { threadMessages } from '../../i18n/messages/thread';
 import type { TodoItem, TodoSourceMessage, TodoStatus } from '../../utils/todoProgress';
 import { shouldShowTodoProgress, todoProgressText } from '../../utils/todoProgress';
 
@@ -18,12 +20,6 @@ const RING_SIZE = 16;
 const RING_STROKE = 2;
 const RING_RADIUS = (RING_SIZE - RING_STROKE) / 2;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
-
-const STATUS_LABEL: Record<TodoStatus, string> = {
-  completed: '已完成',
-  in_progress: '进行中',
-  pending: '待办'
-};
 
 const CheckIcon: React.FC = () => (
   <svg aria-hidden="true" viewBox="0 0 24 24" className="h-3 w-3" fill="none" strokeWidth="2.6" stroke="currentColor">
@@ -55,8 +51,15 @@ const StatusIcon: React.FC<{ status: TodoStatus; running: boolean }> = ({ status
 };
 
 const TodoRow: React.FC<{ item: TodoItem; index: number; running: boolean }> = ({ item, index, running }) => {
+  const t = useMessages(threadMessages);
   const completed = item.status === 'completed';
   const inProgress = item.status === 'in_progress';
+  const statusLabel =
+    item.status === 'completed'
+      ? t.todoCompleted
+      : item.status === 'in_progress'
+      ? t.todoInProgress
+      : t.todoPending;
   return (
     <li
       data-todo-index={index}
@@ -67,12 +70,13 @@ const TodoRow: React.FC<{ item: TodoItem; index: number; running: boolean }> = (
     >
       <StatusIcon status={item.status} running={running} />
       <span className={`min-w-0 break-words ${completed ? 'line-through opacity-75' : ''}`}>{item.text}</span>
-      <span className="sr-only">{STATUS_LABEL[item.status]}</span>
+      <span className="sr-only">{statusLabel}</span>
     </li>
   );
 };
 
 export const TodoProgressPill: React.FC<TodoProgressPillProps> = ({ messages, isRunning }) => {
+  const t = useMessages(threadMessages);
   const progress = React.useMemo(() => shouldShowTodoProgress(messages, isRunning), [messages, isRunning]);
   const [expanded, setExpanded] = React.useState(false);
 
@@ -92,8 +96,8 @@ export const TodoProgressPill: React.FC<TodoProgressPillProps> = ({ messages, is
         type="button"
         onClick={() => setExpanded((open) => !open)}
         aria-expanded={expanded}
-        aria-label={`待办进度 ${progress.done}/${progress.total}`}
-        title={expanded ? '收起待办清单' : '查看待办清单'}
+        aria-label={t.todoProgressAria(progress.done, progress.total)}
+        title={expanded ? t.collapseTodoList : t.viewTodoList}
         className="inline-flex min-h-[26px] max-w-[min(420px,100%)] items-center gap-1.5 rounded-full border border-border bg-card px-2.5 py-[3px] text-caption text-foreground transition hover:bg-user active:scale-95"
       >
         <svg
@@ -120,11 +124,11 @@ export const TodoProgressPill: React.FC<TodoProgressPillProps> = ({ messages, is
       {expanded && (
         <div
           role="dialog"
-          aria-label="待办清单"
+          aria-label={t.todoListTitle}
           className="absolute bottom-full left-0 z-30 mb-2 w-[min(360px,calc(100vw-32px))] overflow-hidden rounded-2xl border border-border bg-card shadow-xl"
         >
           <div className="flex items-center justify-between gap-2 border-b border-border px-3 py-2 text-caption text-muted">
-            <span className="font-medium">待办清单</span>
+            <span className="font-medium">{t.todoListTitle}</span>
             <span>
               {progress.done}/{progress.total}
             </span>

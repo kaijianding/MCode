@@ -6,6 +6,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 	"math"
+	"mcode/internal/locale"
 	"strings"
 	"sync"
 	"time"
@@ -16,21 +17,21 @@ import (
 // 拿不到耗时（时间戳缺失或不足 1 秒）时写「过程」。计数与完成明细改放 Tooltip 与展开体尾部。
 func turnWorkHeaderText(counts toolGroupCounts, elapsed string) string {
 	if elapsed == "" {
-		return "过程"
+		return locale.T("tlTurnWorkProcess")
 	}
-	return "用时 " + elapsed
+	return locale.T("tlTurnDuration", "duration", elapsed)
 }
 
 // turnHeaderRunningLabel 把运行中回合已处理的时长写成组头文案：与会话统计同一套整秒时分秒
 // （59s / 1m / 1h2m3s），主会话、子代理浮层与独立窗口共用，各自仍用自己线程的起点。
 func turnHeaderRunningLabel(elapsed time.Duration) string {
-	return "已处理 " + formatLiveStatsDuration(elapsed)
+	return locale.T("tlTurnProcessedDuration", "duration", formatLiveStatsDuration(elapsed))
 }
 
 // runningTurnHeaderLabel 返回运行态头此刻的文字：拿不到起始时刻时只写「已处理」，不编造数字。
 func runningTurnHeaderLabel(item timelineItem, now time.Time) string {
 	if item.workStartedAt.IsZero() {
-		return "已处理"
+		return locale.T("tlTurnProcessed")
 	}
 	return turnHeaderRunningLabel(now.Sub(item.workStartedAt))
 }
@@ -39,7 +40,7 @@ func runningTurnHeaderLabel(item timelineItem, now time.Time) string {
 // 静默回合只说巡视了几次、不需要处理；其余回合只留用时，唤醒原因与计数移到 Tooltip。
 func turnWorkHeaderLabel(item timelineItem, counts toolGroupCounts) string {
 	if item.workTaskSpan.ok {
-		return "任务用时 " + formatLiveStatsDuration(item.workTaskSpan.end.Sub(item.workTaskSpan.start))
+		return locale.T("tlTurnTaskDuration", "duration", formatLiveStatsDuration(item.workTaskSpan.end.Sub(item.workTaskSpan.start)))
 	}
 	return turnWorkHeaderText(counts, item.workElapsed)
 }
@@ -47,17 +48,17 @@ func turnWorkHeaderLabel(item timelineItem, counts toolGroupCounts) string {
 // turnWorkHeaderAccessLabel 拼出回合折叠组头的无障碍名称：说明这是一段工具调用过程、用时多少，
 // 以及点按后会展开还是收起。视觉文本仍由 headerText 提供，读屏用户靠它知道这行可点。
 func turnWorkHeaderAccessLabel(item timelineItem, open bool) string {
-	action := "点按展开"
+	action := locale.T("tlActionTapExpand")
 	if open {
-		action = "点按收起"
+		action = locale.T("tlActionTapCollapse")
 	}
 	if item.workTaskSpan.ok {
-		return "工具调用，任务用时 " + formatLiveStatsDuration(item.workTaskSpan.end.Sub(item.workTaskSpan.start)) + "，" + action
+		return locale.T("tlTurnWorkA11yTask", "duration", formatLiveStatsDuration(item.workTaskSpan.end.Sub(item.workTaskSpan.start)), "action", action)
 	}
 	if item.workElapsed != "" {
-		return "工具调用，用时 " + item.workElapsed + "，" + action
+		return locale.T("tlTurnWorkA11yElapsed", "duration", item.workElapsed, "action", action)
 	}
-	return "工具调用过程，" + action
+	return locale.T("tlTurnWorkA11yPlain", "action", action)
 }
 
 // turnWorkHeaderTooltip 拼出回合折叠头的 Tooltip：运行中给实时计时，结束后给过程计数、
@@ -65,9 +66,9 @@ func turnWorkHeaderAccessLabel(item timelineItem, open bool) string {
 func turnWorkHeaderTooltip(s *chatState, item timelineItem, counts toolGroupCounts, usage TokenUsage, hasUsage bool, now time.Time) string {
 	if item.workRunning {
 		if item.workStartedAt.IsZero() {
-			return "本回合正在处理"
+			return locale.T("tlTurnTooltipWorking")
 		}
-		return "本回合" + turnHeaderRunningLabel(now.Sub(item.workStartedAt))
+		return locale.T("tlTurnTooltipProgress", "label", turnHeaderRunningLabel(now.Sub(item.workStartedAt)))
 	}
 	parts := make([]string, 0, 2)
 	if summary := toolGroupSummaryText(counts); summary != "" {
@@ -176,9 +177,9 @@ func renderTurnWorkItem(c *ui.Context, s *chatState, item timelineItem, usage To
 	if running {
 		headerText = runningTurnHeaderLabel(item, c.Now())
 	}
-	btnLabel := "展开本回合的工作过程"
+	btnLabel := locale.T("tlTurnWorkExpand")
 	if open {
-		btnLabel = "收起本回合的工作过程"
+		btnLabel = locale.T("tlTurnWorkCollapse")
 	}
 	chevronTarget := float32(0)
 	if open {
@@ -232,11 +233,11 @@ func renderTurnWorkItem(c *ui.Context, s *chatState, item timelineItem, usage To
 				}
 				header.Children(func() {
 					if item.workAttention {
-						ui.Icon(c, IconAlertTriangle()).Size(IconSM, IconSM).Label("工具执行失败").TextColor(ThemeDanger(c))
+						ui.Icon(c, IconAlertTriangle()).Size(IconSM, IconSM).Label(locale.T("tlToolExecFailed")).TextColor(ThemeDanger(c))
 					}
 					if running {
 						// 运行中的头只扫一道光；本回合已有工具胶囊在扫光时让位，避免同一屏两处同步高光。
-						renderShimmerTitle(c, item.id+"/turn-header-shimmer", turnHeaderShimmerLabel,
+						renderShimmerTitle(c, item.id+"/turn-header-shimmer", locale.T("tlTurnHeaderShimmer"),
 							!runningTurnHasRunningTool(s, item), func() ui.Element {
 								return ui.Text(c, headerText).FontSize(scaledFont(TypeBody)).TextColor(textColor).SingleLine()
 							})
@@ -246,7 +247,7 @@ func renderTurnWorkItem(c *ui.Context, s *chatState, item timelineItem, usage To
 					}
 					renderTurnWorkHeaderText(c, item, counts, textColor)
 					if canToggleFold {
-						ui.Icon(c, IconChevronRight()).Size(IconSM, IconSM).Label("折叠箭头").TextColor(textColor).Rotate(rotation)
+						ui.Icon(c, IconChevronRight()).Size(IconSM, IconSM).Label(locale.T("tlCollapseArrow")).TextColor(textColor).Rotate(rotation)
 					}
 				})
 			}
@@ -280,11 +281,11 @@ func renderTurnChecklistToggle(c *ui.Context, s *chatState, m Message, items []t
 	expanded := s.todoCardExpanded(m, running)
 	done, total := todoProgress(items)
 	allDone := total > 0 && done == total
-	action := "展开"
+	action := locale.T("tlExpand")
 	if expanded {
-		action = "收起"
+		action = locale.T("tlCollapse")
 	}
-	label := fmt.Sprintf("%s步骤清单，已完成 %d/%d 步", action, done, total)
+	label := locale.T("tlChecklistA11y", "action", action, "done", done, "total", total)
 
 	btn := ui.Row(c.Key("turnwork-todo-toggle-"+m.ID)).
 		Gap(Space2).
@@ -541,7 +542,7 @@ func renderToolBeatReasoning(c *ui.Context, s *chatState, m Message, liveID stri
 					TextColor(ThemeSecondaryText(c)).
 					MaxLines(2).
 					Ellipsis("…")
-				renderToolBeatReasoningToggle(c, s, m, "展开")
+				renderToolBeatReasoningToggle(c, s, m, false)
 				return
 			}
 
@@ -553,14 +554,19 @@ func renderToolBeatReasoning(c *ui.Context, s *chatState, m Message, liveID stri
 				}
 			})
 			if long && !isLive && autoCollapse {
-				renderToolBeatReasoningToggle(c, s, m, "收起")
+				renderToolBeatReasoningToggle(c, s, m, true)
 			}
 		})
 }
 
 // renderToolBeatReasoningToggle 渲染思考叙事末尾的小号「展开」/「收起」文字按钮。
-func renderToolBeatReasoningToggle(c *ui.Context, s *chatState, m Message, text string) {
-	label := text + "思考"
+func renderToolBeatReasoningToggle(c *ui.Context, s *chatState, m Message, expanded bool) {
+	text := locale.T("tlExpand")
+	label := locale.T("tlToggleThinkingExpand")
+	if expanded {
+		text = locale.T("tlCollapse")
+		label = locale.T("tlToggleThinkingCollapse")
+	}
 	btn := ui.ButtonBase(c.Key("tool-beat-think-toggle-"+m.ID)).
 		Focusable().
 		Role(ui.RoleButton).

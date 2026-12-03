@@ -1,4 +1,7 @@
 import React from 'react';
+import { msg } from '../i18n';
+import { useMessages } from '../i18n/LanguageProvider';
+import { swarmMessages } from '../i18n/messages/swarm';
 import type { RemoteSwarmBee, RemoteSwarmState } from '../types/swarm';
 import { swarmReportHeadline, type SwarmEntryParsed, type SwarmReportSection } from '../utils/markdown';
 import { MarkdownView } from './MarkdownView';
@@ -23,15 +26,15 @@ function truncateTask(task: string): string {
   return chars.length > TASK_PREVIEW_LENGTH ? `${chars.slice(0, TASK_PREVIEW_LENGTH).join('')}…` : chars.join('');
 }
 
-function formatDuration(ms: number): string {
+function formatDuration(ms: number, t = msg(swarmMessages)): string {
   const totalSeconds = Math.max(0, Math.floor(ms / 1000));
   const seconds = totalSeconds % 60;
   const totalMinutes = Math.floor(totalSeconds / 60);
   if (totalMinutes >= 60) {
-    return `${Math.floor(totalMinutes / 60)}小时${totalMinutes % 60}分`;
+    return t.durationHourMin(Math.floor(totalMinutes / 60), totalMinutes % 60);
   }
-  if (totalMinutes > 0) return `${totalMinutes}分${seconds}秒`;
-  return `${seconds}秒`;
+  if (totalMinutes > 0) return t.durationMinSec(totalMinutes, seconds);
+  return t.durationSec(seconds);
 }
 
 export function beeDurationMs(bee: RemoteSwarmBee, nowMs: number): number | null {
@@ -149,18 +152,18 @@ export interface SwarmDispatchReportIndex {
   consumedReports: Record<string, boolean>;
 }
 
-/** 汇报胶囊的标题文字：`## 名字：任务 (状态)` 里的名字与状态组合成一句中文，已完成且带结论时优先显示结论首行 */
-function reportLabel(report: SwarmReportSection): string {
-  const name = report.name?.trim() || '子代理';
+/** 汇报胶囊的标题文字：`## 名字：任务 (状态)` 里的名字与状态组合成一句，已完成且带结论时优先显示结论首行 */
+function reportLabel(report: SwarmReportSection, t = msg(swarmMessages)): string {
+  const name = report.name?.trim() || t.beeGenericName;
   switch (report.status.trim()) {
     case '已完成':
-      return swarmReportHeadline(report.body) || `${name} 已完成工作`;
+      return swarmReportHeadline(report.body) || t.reportCompletedFallback(name);
     case '失败':
-      return `${name} 失败`;
+      return t.reportFailedFallback(name);
     case '已停止':
-      return `${name} 已停止`;
+      return t.reportStoppedFallback(name);
     case '运行中':
-      return `${name} 运行中`;
+      return t.reportRunningFallback(name);
     default:
       return report.task ? `${name} ${report.task}` : name;
   }
@@ -232,6 +235,7 @@ export const SwarmDispatchCapsules: React.FC<SwarmDispatchCapsulesProps> = ({
   onOpenBee,
   onOpenBees
 }) => {
+  const t = useMessages(swarmMessages);
   const bees = React.useMemo(() => swarmState?.bees ?? [], [swarmState]);
   const queued = swarmState?.queued ?? 0;
   const [expandedReports, setExpandedReports] = React.useState<Record<number, boolean>>({});
@@ -255,13 +259,13 @@ export const SwarmDispatchCapsules: React.FC<SwarmDispatchCapsulesProps> = ({
       {rows.map(({ entry, bee, reports }, index) => {
         // 派单 entry 常不写 name，但已按任务匹配到 bee：优先用 bee 真名，与后台任务行对得上
         const name = bee?.name?.trim() || entry.name?.trim() || '';
-        const displayName = name || '子代理';
+        const displayName = name || t.beeGenericName;
         // 头像与着色种子：有真名用真名，否则退回任务文本，同一 bee 两处颜色与首字一致
-        const tintSeed = name || entry.task?.trim() || '子代理';
+        const tintSeed = name || entry.task?.trim() || t.beeGenericName;
         const tint = pickByHash(tintSeed);
         const tier = entry.tier?.trim() ?? '';
         const durationMs = bee ? beeDurationMs(bee, nowMs) : null;
-        const duration = durationMs === null ? '' : formatDuration(durationMs);
+        const duration = durationMs === null ? '' : formatDuration(durationMs, t);
         const waiting = !bee && queued > 0;
         const latestReport = reports.length > 0 ? reports[reports.length - 1] : null;
         const reportHeadline =
@@ -300,9 +304,12 @@ export const SwarmDispatchCapsules: React.FC<SwarmDispatchCapsulesProps> = ({
               onClick={expandable ? toggleReports : openBee}
               title={entry.task}
               aria-expanded={expandable ? isOpen : undefined}
-              aria-label={`${displayName}：${entry.task}${duration ? ` · ${duration}` : ''}${
-                expandable ? (isOpen ? ' · 收起汇报' : ' · 展开汇报') : ''
-              }`}
+              aria-label={t.dispatchAria(
+                displayName,
+                entry.task,
+                duration,
+                expandable ? (isOpen ? t.collapseReportSuffix : t.expandReportSuffix) : ''
+              )}
               className={`${capsuleClass} ${dimmed ? 'opacity-60 grayscale' : ''}${
                 completed ? ' motion-reduce:transition-none' : ''
               }`}
@@ -314,7 +321,7 @@ export const SwarmDispatchCapsules: React.FC<SwarmDispatchCapsulesProps> = ({
               <span className="min-w-0 truncate text-[var(--foreground-muted)]">
                 {reportHeadline || truncateTask(entry.task)}
               </span>
-              {waiting && <span className="shrink-0 text-mc-caption text-[var(--foreground-muted)]">排队中</span>}
+              {waiting && <span className="shrink-0 text-mc-caption text-[var(--foreground-muted)]">{t.queuedBadge}</span>}
               {tier && (
                 <span
                   className={tierTagClass}
@@ -327,7 +334,7 @@ export const SwarmDispatchCapsules: React.FC<SwarmDispatchCapsulesProps> = ({
                 </span>
               )}
               {entry.readOnly && (
-                <span className="shrink-0 text-mc-caption" title="只读档：改动不落回项目" aria-label="只读档">
+                <span className="shrink-0 text-mc-caption" title={t.readOnlyTitle} aria-label={t.readOnlyTierLabel}>
                   🔒
                 </span>
               )}
@@ -335,7 +342,7 @@ export const SwarmDispatchCapsules: React.FC<SwarmDispatchCapsulesProps> = ({
                 <span className="shrink-0 text-mc-caption tabular-nums text-[var(--foreground-muted)]">{duration}</span>
               )}
               {expandable && (
-                <span className="shrink-0 text-mc-caption text-[var(--foreground-muted)]">{isOpen ? '收起' : '展开'}</span>
+                <span className="shrink-0 text-mc-caption text-[var(--foreground-muted)]">{isOpen ? t.collapse : t.expand}</span>
               )}
             </button>
 
@@ -343,11 +350,11 @@ export const SwarmDispatchCapsules: React.FC<SwarmDispatchCapsulesProps> = ({
               <div className="mt-1.5 min-w-0 max-w-full overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--card)] p-3 text-mc-body text-[var(--foreground)]">
                 {reports.map((report, sectionIndex) => (
                   <div key={`${report.name}-${sectionIndex}`} className={sectionIndex > 0 ? 'mt-2' : ''}>
-                    <p className="text-mc-caption font-medium text-[var(--foreground-muted)]">{reportLabel(report)}</p>
+                    <p className="text-mc-caption font-medium text-[var(--foreground-muted)]">{reportLabel(report, t)}</p>
                     {report.body.trim() ? (
                       <MarkdownView text={report.body} />
                     ) : (
-                      <p className="text-[var(--foreground-muted)]">（无报告内容）</p>
+                      <p className="text-[var(--foreground-muted)]">{t.noReportContent}</p>
                     )}
                   </div>
                 ))}
@@ -357,7 +364,7 @@ export const SwarmDispatchCapsules: React.FC<SwarmDispatchCapsulesProps> = ({
                     onClick={() => onOpenBee?.(bee.threadID)}
                     className="mt-2 min-h-[32px] rounded-lg border border-[var(--border)] bg-[var(--card)] px-2.5 text-xs font-medium text-[var(--foreground)] transition hover:bg-[var(--card-alt,var(--card))] active:scale-95"
                   >
-                    打开子线程
+                    {t.openBeeThread}
                   </button>
                 )}
               </div>
@@ -372,7 +379,7 @@ export const SwarmDispatchCapsules: React.FC<SwarmDispatchCapsulesProps> = ({
           role="status"
         >
           <span className="h-3 w-3 shrink-0 animate-spin rounded-full border-2 border-[var(--foreground-muted)] border-t-transparent" />
-          <span>{pendingCount > 0 ? `正在派发 ${pendingCount} 个子代理…` : '正在派发…'}</span>
+          <span>{pendingCount > 0 ? t.dispatchingCount(pendingCount) : t.dispatching}</span>
         </span>
       )}
     </div>
@@ -398,6 +405,7 @@ export const SwarmReportCapsules: React.FC<SwarmReportCapsulesProps> = ({
   swarmState = null,
   onOpenBee
 }) => {
+  const t = useMessages(swarmMessages);
   const [expanded, setExpanded] = React.useState<Record<string, boolean>>({});
   const bees = React.useMemo(() => swarmState?.bees ?? [], [swarmState]);
   const rows = React.useMemo(
@@ -412,7 +420,7 @@ export const SwarmReportCapsules: React.FC<SwarmReportCapsulesProps> = ({
       {rows.map(({ report, bee }, index) => {
         const key = swarmReportKey(report, index);
         const isOpen = Boolean(expanded[key]);
-        const displayName = report.name?.trim() || '子代理';
+        const displayName = report.name?.trim() || t.beeGenericName;
         const dotStatus = statusKeyOfReport(report.status) ?? bee?.status;
 
         return (
@@ -426,8 +434,8 @@ export const SwarmReportCapsules: React.FC<SwarmReportCapsulesProps> = ({
             >
               <SwarmAvatar name={displayName} tint={pickByHash(displayName)} />
               <StatusMark status={dotStatus} />
-              <span className="min-w-0 truncate font-medium">{reportLabel(report)}</span>
-              <span className="shrink-0 text-mc-caption text-[var(--foreground-muted)]">{isOpen ? '收起' : '展开'}</span>
+              <span className="min-w-0 truncate font-medium">{reportLabel(report, t)}</span>
+              <span className="shrink-0 text-mc-caption text-[var(--foreground-muted)]">{isOpen ? t.collapse : t.expand}</span>
             </button>
 
             {isOpen && (
@@ -435,7 +443,7 @@ export const SwarmReportCapsules: React.FC<SwarmReportCapsulesProps> = ({
                 {report.body.trim() ? (
                   <MarkdownView text={report.body} />
                 ) : (
-                  <p className="text-[var(--foreground-muted)]">（无报告内容）</p>
+                  <p className="text-[var(--foreground-muted)]">{t.noReportContent}</p>
                 )}
                 {bee && (
                   <button
@@ -443,7 +451,7 @@ export const SwarmReportCapsules: React.FC<SwarmReportCapsulesProps> = ({
                     onClick={() => onOpenBee?.(bee.threadID)}
                     className="mt-2 min-h-[32px] rounded-lg border border-[var(--border)] bg-[var(--card)] px-2.5 text-xs font-medium text-[var(--foreground)] transition hover:bg-[var(--card-alt,var(--card))] active:scale-95"
                   >
-                    打开子线程
+                    {t.openBeeThread}
                   </button>
                 )}
               </div>

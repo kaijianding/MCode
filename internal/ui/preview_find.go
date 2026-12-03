@@ -6,6 +6,7 @@ import (
 	"runtime"
 
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
 )
 
 const (
@@ -462,8 +463,8 @@ func renderPreviewFindBar(c *ui.Context, s *chatState, st *browserTab, snap prev
 				TextColor(ThemeSecondaryText(c)).
 				Shrink(0)
 			in := ui.TextInput(c.Key(fmt.Sprintf("preview-find-input-%p-%d", st.owner, st.tabID)), &query).
-				Label("页内查找").
-				Placeholder("页内查找").
+				Label(locale.T("sidePreviewFindInPage")).
+				Placeholder(locale.T("sidePreviewFindInPage")).
 				FontSize(uiFont(TypeFootnote)).
 				TextColor(ThemePrimaryText(c)).
 				PlaceholderColor(ThemeTertiaryText(c)).
@@ -512,8 +513,8 @@ func renderPreviewFindBar(c *ui.Context, s *chatState, st *browserTab, snap prev
 			IconButton(c, IconButtonProps{
 				Key:     "preview-find-prev-btn",
 				Icon:    IconArrowUp(),
-				Label:   "上一个匹配",
-				Tooltip: "上一个匹配 " + shortcutDisplay("⇧↩"),
+				Label:   locale.T("sidePreviewFindPrev"),
+				Tooltip: locale.T("sidePreviewFindPrevTip", "keys", shortcutDisplay("⇧↩")),
 				Size:    ControlSM,
 				Variant: ButtonGhost,
 				OnClick: func() {
@@ -523,8 +524,8 @@ func renderPreviewFindBar(c *ui.Context, s *chatState, st *browserTab, snap prev
 			IconButton(c, IconButtonProps{
 				Key:     "preview-find-next-btn",
 				Icon:    IconChevronDown(),
-				Label:   "下一个匹配",
-				Tooltip: "下一个匹配 " + shortcutDisplay("↩"),
+				Label:   locale.T("sidePreviewFindNext"),
+				Tooltip: locale.T("sidePreviewFindNextTip", "keys", shortcutDisplay("↩")),
 				Size:    ControlSM,
 				Variant: ButtonGhost,
 				OnClick: func() {
@@ -534,8 +535,8 @@ func renderPreviewFindBar(c *ui.Context, s *chatState, st *browserTab, snap prev
 			IconButton(c, IconButtonProps{
 				Key:     "preview-find-close-btn",
 				Icon:    IconX(),
-				Label:   "关闭查找",
-				Tooltip: "关闭查找 Esc",
+				Label:   locale.T("sidePreviewFindClose"),
+				Tooltip: locale.T("sidePreviewFindCloseTip"),
 				Size:    ControlSM,
 				Variant: ButtonGhost,
 				OnClick: func() {

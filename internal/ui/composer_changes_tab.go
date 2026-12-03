@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
 )
 
 // threadChangeStatsTTL 是空闲状态下改动统计缓存的刷新间隔。
@@ -192,10 +193,10 @@ func renderThreadChangesTabFloating(c *ui.Context, s *chatState, add, del, files
 		AlignItems(ui.Center).
 		PassThrough().
 		Children(func() {
-			tabText := fmt.Sprintf("%d 个文件", files)
+			tabText := locale.T("cmpFilesCount", "count", files)
 			tab := ui.ButtonBase(c.Key("composer-changes-tab")).
 				Label(tabText).
-				Tooltip("查看改动").
+				Tooltip(locale.T("cmpChangesTabTip")).
 				Height(ControlSM).
 				Radius(RadiusLG).
 				Padding(Space0, Space3).

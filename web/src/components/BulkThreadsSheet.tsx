@@ -3,6 +3,9 @@ import { SheetFrame } from './sheet/SheetFrame';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRemoteStatic } from '../context/RemoteContext';
+import { useMessages } from '../i18n/LanguageProvider';
+import { commonMessages } from '../i18n/messages/common';
+import { componentsMessages } from '../i18n/messages/components';
 import type {
   RemoteThreadsBulkArchiveParams,
   RemoteThreadsBulkArchiveResult,
@@ -72,29 +75,10 @@ export interface BulkThreadsSheetProps {
   onDone: (message: string, undoToken?: string, action?: BulkThreadsAction) => void;
 }
 
-const RANGE_OPTIONS: Array<{ days: number; label: string }> = [
-  { days: 1, label: '早于 1 天前' },
-  { days: 3, label: '早于 3 天前' },
-  { days: 7, label: '早于 7 天前' },
-  { days: 30, label: '早于 30 天前' }
-];
-
-const ACTION_OPTIONS: Array<{ value: BulkThreadsAction; label: string; hint: string }> = [
-  { value: 'archive', label: '归档', hint: '从列表隐藏，可在「已归档」里找回' },
-  { value: 'dormant', label: '标记为休眠', hint: '收进已休眠分组，仍保留在列表' },
-  { value: 'markRead', label: '标记已读', hint: '只清除未读标记，不改动会话' }
-];
-
 const ACTION_ICONS: Record<BulkThreadsAction, React.FC<{ className?: string }>> = {
   archive: ArchiveBoxIcon,
   dormant: CheckCircleIcon,
   markRead: EyeIcon
-};
-
-const ACTION_LABELS: Record<BulkThreadsAction, string> = {
-  archive: '归档',
-  dormant: '标记为休眠',
-  markRead: '标为已读'
 };
 
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
@@ -105,6 +89,24 @@ export const BulkThreadsSheet: React.FC<BulkThreadsSheetProps> = ({
   onClose,
   onDone
 }) => {
+  const t = useMessages(componentsMessages);
+  const tc = useMessages(commonMessages);
+  const rangeOptions = [
+    { days: 1, label: t.olderThanDays(1) },
+    { days: 3, label: t.olderThanDays(3) },
+    { days: 7, label: t.olderThanDays(7) },
+    { days: 30, label: t.olderThanDays(30) }
+  ];
+  const actionOptions: Array<{ value: BulkThreadsAction; label: string; hint: string }> = [
+    { value: 'archive', label: t.bulkActionArchive, hint: t.bulkActionArchiveHint },
+    { value: 'dormant', label: t.bulkActionDormant, hint: t.bulkActionDormantHint },
+    { value: 'markRead', label: t.bulkActionMarkRead, hint: t.bulkActionMarkReadHint }
+  ];
+  const actionLabels: Record<BulkThreadsAction, string> = {
+    archive: t.bulkActionArchive,
+    dormant: t.bulkActionDormant,
+    markRead: t.bulkActionMarkReadShort
+  };
   const api = useBulkThreadsApi();
 
   const [action, setAction] = useState<BulkThreadsAction>('archive');
@@ -135,7 +137,7 @@ export const BulkThreadsSheet: React.FC<BulkThreadsSheetProps> = ({
     if (!api) {
       setPreview(null);
       setPreviewLoading(false);
-      setPreviewError('当前连接未提供批量整理接口（threads.bulk.*）');
+      setPreviewError(t.bulkApiUnavailable);
       return;
     }
 
@@ -154,7 +156,7 @@ export const BulkThreadsSheet: React.FC<BulkThreadsSheetProps> = ({
         .catch((error: unknown) => {
           if (!mountedRef.current || requestId !== previewRequestRef.current) return;
           setPreview(null);
-          setPreviewError(error instanceof Error ? error.message : '统计可整理会话失败');
+          setPreviewError(error instanceof Error ? error.message : t.previewBulkFailed);
         })
         .finally(() => {
           if (!mountedRef.current || requestId !== previewRequestRef.current) return;
@@ -163,7 +165,7 @@ export const BulkThreadsSheet: React.FC<BulkThreadsSheetProps> = ({
     }, PREVIEW_DEBOUNCE_MS);
 
     return () => clearTimeout(timer);
-  }, [api, includePinned, includeDormant, projectID, rangeDays]);
+  }, [api, includePinned, includeDormant, projectID, rangeDays, t]);
 
   const affectedCount = preview?.threadIDs.length ?? 0;
   const skippedRunning = preview?.skippedRunning ?? 0;
@@ -171,11 +173,11 @@ export const BulkThreadsSheet: React.FC<BulkThreadsSheetProps> = ({
 
   const previewText = (() => {
     if (previewError) return previewError;
-    if (previewLoading) return '正在统计可整理的会话…';
-    if (!preview) return '选择筛选条件后统计可整理的会话';
-    if (affectedCount === 0) return '没有符合条件的会话';
-    const base = `将处理 ${affectedCount} 个会话`;
-    return skippedRunning > 0 ? `${base}，跳过 ${skippedRunning} 个运行中的会话` : base;
+    if (previewLoading) return t.calculatingBulkPreview;
+    if (!preview) return t.selectFilterToPreview;
+    if (affectedCount === 0) return t.noMatchingChats;
+    const base = t.willProcessChats(affectedCount);
+    return skippedRunning > 0 ? t.skippingRunningChats(base, skippedRunning) : base;
   })();
 
   const handleConfirm = useCallback(async () => {
@@ -188,25 +190,25 @@ export const BulkThreadsSheet: React.FC<BulkThreadsSheetProps> = ({
       if (action === 'archive') {
         const result = await api.archiveBulkThreads({ projectID, threadIDs });
         if (!mountedRef.current) return;
-        onDone(`已归档 ${result.threadIDs.length} 个会话`, result.undoToken, 'archive');
+        onDone(t.archivedChatsCount(result.threadIDs.length), result.undoToken, 'archive');
         return;
       }
       if (action === 'dormant') {
         const result = await api.markDormantBulkThreads({ projectID, threadIDs });
         if (!mountedRef.current) return;
-        onDone(`已休眠 ${result.threadIDs.length} 个会话`, result.undoToken, 'dormant');
+        onDone(t.dormantChatsCount(result.threadIDs.length), result.undoToken, 'dormant');
         return;
       }
       const result = await api.markBulkThreadsRead({ projectID, threadIDs });
       if (!mountedRef.current) return;
       // 标记已读不提供撤销，与桌面端 internal/ui/sidebar_bulk.go 一致。
-      onDone(`已将 ${result.threadIDs.length} 个会话标为已读`, undefined, 'markRead');
+      onDone(t.markedReadChatsCount(result.threadIDs.length), undefined, 'markRead');
     } catch (error) {
       if (!mountedRef.current) return;
       setSubmitting(false);
-      setSubmitError(error instanceof Error ? error.message : '批量整理失败');
+      setSubmitError(error instanceof Error ? error.message : t.bulkOrganizeFailed);
     }
-  }, [action, api, onDone, preview, projectID, submitting]);
+  }, [action, api, onDone, preview, projectID, submitting, t]);
 
   return (
     <SheetFrame onRequestClose={onClose} size="panel" labelledBy="bulk-threads-title">
@@ -214,19 +216,19 @@ export const BulkThreadsSheet: React.FC<BulkThreadsSheetProps> = ({
 
         <div className="mb-3 flex w-full min-w-0 shrink-0 items-start justify-between gap-3">
           <div className="min-w-0 flex-1">
-            <p className="eyebrow truncate">批量整理</p>
+            <p className="eyebrow truncate">{t.bulkOrganizeEyebrow}</p>
             <h2
               id="bulk-threads-title"
               className="mt-0.5 break-words [overflow-wrap:anywhere] text-headline font-bold text-[var(--foreground)]"
             >
-              整理会话
+              {t.organizeChatsTitle}
             </h2>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="关闭"
-            title="关闭"
+            aria-label={tc.close}
+            title={tc.close}
             className="icon-button shrink-0 min-h-[44px] min-w-[44px]"
           >
             <XMarkIcon className="h-4 w-4" />
@@ -245,9 +247,9 @@ export const BulkThreadsSheet: React.FC<BulkThreadsSheetProps> = ({
 
           {/* 动作单选 */}
           <div className="space-y-1.5">
-            <p className="settings-label">操作</p>
-            <div className="sheet-actions" role="radiogroup" aria-label="批量操作">
-              {ACTION_OPTIONS.map((option) => {
+            <p className="settings-label">{t.actionSectionLabel}</p>
+            <div className="sheet-actions" role="radiogroup" aria-label={t.bulkActionsAria}>
+              {actionOptions.map((option) => {
                 const Icon = ACTION_ICONS[option.value];
                 const selected = action === option.value;
                 return (
@@ -286,13 +288,13 @@ export const BulkThreadsSheet: React.FC<BulkThreadsSheetProps> = ({
 
           {/* 时间范围 */}
           <div className="space-y-1.5">
-            <p className="settings-label">最后活跃时间</p>
+            <p className="settings-label">{t.lastActiveLabel}</p>
             <div
               className="flex gap-1 rounded-mc-lg border border-[var(--border)] bg-[var(--screen)] p-0.5"
               role="group"
-              aria-label="最后活跃时间范围"
+              aria-label={t.lastActiveRangeAria}
             >
-              {RANGE_OPTIONS.map((option) => {
+              {rangeOptions.map((option) => {
                 const selected = rangeDays === option.days;
                 return (
                   <button
@@ -317,16 +319,16 @@ export const BulkThreadsSheet: React.FC<BulkThreadsSheetProps> = ({
           <div className="space-y-1.5">
             <div className="flex items-center justify-between gap-3 py-1">
               <div className="min-w-0">
-                <p className="text-xs font-semibold text-[var(--foreground)]">包含置顶</p>
+                <p className="text-xs font-semibold text-[var(--foreground)]">{t.includePinnedLabel}</p>
                 <p className="text-mc-caption leading-relaxed text-[var(--foreground-muted)]">
-                  置顶会话默认不动，开启后一并整理
+                  {t.includePinnedHint}
                 </p>
               </div>
               <button
                 type="button"
                 role="switch"
                 aria-checked={includePinned}
-                aria-label="切换包含置顶"
+                aria-label={t.toggleIncludePinnedAria}
                 onClick={() => setIncludePinned((value) => !value)}
                 className={`relative h-5 w-9 shrink-0 rounded-full transition ${
                   includePinned ? 'bg-mc-accent' : 'bg-[var(--border)]'
@@ -342,16 +344,16 @@ export const BulkThreadsSheet: React.FC<BulkThreadsSheetProps> = ({
 
             <div className="flex items-center justify-between gap-3 py-1">
               <div className="min-w-0">
-                <p className="text-xs font-semibold text-[var(--foreground)]">包含已休眠</p>
+                <p className="text-xs font-semibold text-[var(--foreground)]">{t.includeDormantLabel}</p>
                 <p className="text-mc-caption leading-relaxed text-[var(--foreground-muted)]">
-                  已休眠会话默认跳过，开启后一并整理
+                  {t.includeDormantHint}
                 </p>
               </div>
               <button
                 type="button"
                 role="switch"
                 aria-checked={includeDormant}
-                aria-label="切换包含已休眠"
+                aria-label={t.toggleIncludeDormantAria}
                 onClick={() => setIncludeDormant((value) => !value)}
                 className={`relative h-5 w-9 shrink-0 rounded-full transition ${
                   includeDormant ? 'bg-mc-accent' : 'bg-[var(--border)]'
@@ -377,7 +379,7 @@ export const BulkThreadsSheet: React.FC<BulkThreadsSheetProps> = ({
           </div>
 
           <p className="text-mc-caption leading-relaxed text-[var(--foreground-muted)]">
-            运行中的会话不会被整理；操作完成后可在提示条里撤销。
+            {t.bulkFooterNote}
           </p>
         </div>
 
@@ -387,7 +389,7 @@ export const BulkThreadsSheet: React.FC<BulkThreadsSheetProps> = ({
             onClick={onClose}
             className="secondary-button min-h-[44px] min-w-[72px]"
           >
-            取消
+            {tc.cancel}
           </button>
           <button
             type="button"
@@ -396,7 +398,7 @@ export const BulkThreadsSheet: React.FC<BulkThreadsSheetProps> = ({
             className="primary-button min-h-[44px] min-w-[96px] disabled:opacity-60"
           >
             {submitting && <span className="loading-spinner loading-spinner--small shrink-0" />}
-            {submitting ? '处理中…' : ACTION_LABELS[action]}
+            {submitting ? t.processingEllipsis : actionLabels[action]}
           </button>
         </div>
       </SheetFrame>

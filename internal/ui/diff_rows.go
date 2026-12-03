@@ -6,6 +6,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/git"
+	"mcode/internal/locale"
 )
 
 const diffLargeFileLineThreshold = 2000
@@ -72,7 +73,7 @@ func renderLegacyDiffFile(c *ui.Context, s *chatState, dp *diffPanelState, file 
 		}
 		ui.Column(c.Key("diff-file-body-" + path)).FillWidth().Transition(motionCollapse(c)).Children(func() {
 			if file.IsDeferred || diffFileLineCount(file) > diffLargeFileLineThreshold && !expanded {
-				Button(c, ButtonOpts{Key: "diff-expand-" + path, Text: "展开改动", Variant: ButtonSecondary, OnClick: func() {
+				Button(c, ButtonOpts{Key: "diff-expand-" + path, Text: locale.T("gitDiffExpand"), Variant: ButtonSecondary, OnClick: func() {
 					if file.IsDeferred {
 						expandDeferredDiffFile(s, dp, path, file)
 					} else {
@@ -95,7 +96,7 @@ func renderLegacyDiffFile(c *ui.Context, s *chatState, dp *diffPanelState, file 
 // 直接索引解析器已有的 hunk 和行，不复制或摊平整批项目代码。
 func renderLegacyPatch(c *ui.Context, dp *diffPanelState, path string, file git.FileDiff) {
 	if file.Binary {
-		renderDiffStatusState(c, "legacy-binary-"+path, IconFile(), "二进制文件", "", nil)
+		renderDiffStatusState(c, "legacy-binary-"+path, IconFile(), locale.T("gitBinaryFile"), "", nil)
 		return
 	}
 	if dp.patchLists == nil {
@@ -152,11 +153,11 @@ func renderPatchLine(c *ui.Context, line git.Line) {
 // 摘要直接使用 patch 自带的真实坐标；不再维护第二套折叠行模型。
 func renderPatchSummary(c *ui.Context, key string, file git.FileDiff) {
 	if file.Binary {
-		renderDiffStatusState(c, key+"-binary", IconFile(), "二进制文件", "", nil)
+		renderDiffStatusState(c, key+"-binary", IconFile(), locale.T("gitBinaryFile"), "", nil)
 		return
 	}
 	if file.IsDeferred {
-		renderDiffStatusState(c, key+"-deferred", IconFile(), "改动过多", "", nil)
+		renderDiffStatusState(c, key+"-deferred", IconFile(), locale.T("gitDiffTooLarge"), "", nil)
 		return
 	}
 	shown := 0
@@ -174,6 +175,6 @@ func renderPatchSummary(c *ui.Context, key string, file git.FileDiff) {
 		}
 	}
 	if remaining := diffFileLineCount(file) - shown; remaining > 0 {
-		ui.Text(c, fmt.Sprintf("已截断，还有 %d 行未显示", remaining)).FontSize(uiFont(TypeCaption)).TextColor(ThemeWarning(c))
+		ui.Text(c, locale.T("gitDiffLinesTruncated", "count", remaining)).FontSize(uiFont(TypeCaption)).TextColor(ThemeWarning(c))
 	}
 }

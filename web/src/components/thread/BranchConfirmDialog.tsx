@@ -2,6 +2,9 @@ import { SheetFrame } from '../sheet/SheetFrame';
 // 从回复分支确认弹窗：把到指定回复为止的对话带入一个新会话
 
 import React from 'react';
+import { useMessages } from '../../i18n/LanguageProvider';
+import { commonMessages } from '../../i18n/messages/common';
+import { threadMessages } from '../../i18n/messages/thread';
 
 export interface BranchConfirmDialogProps {
   isBranching: boolean;
@@ -18,6 +21,8 @@ export const BranchConfirmDialog = React.memo(function BranchConfirmDialog({
   setBranchError,
   handleConfirmBranch
 }: BranchConfirmDialogProps) {
+  const t = useMessages(threadMessages);
+  const c = useMessages(commonMessages);
   return (
     <SheetFrame
       size="menu"
@@ -32,10 +37,10 @@ export const BranchConfirmDialog = React.memo(function BranchConfirmDialog({
         <div className="sheet-handle" aria-hidden="true" />
         <div className="space-y-2">
           <h2 id="branch-confirm-title" className="sheet-title">
-            从这条回复分支？
+            {t.branchConfirmTitle}
           </h2>
           <p className="text-xs text-[var(--foreground-muted)]">
-            新会话将包含到这条回复为止的对话。
+            {t.branchConfirmDesc}
           </p>
         </div>
         {branchError && (
@@ -50,7 +55,7 @@ export const BranchConfirmDialog = React.memo(function BranchConfirmDialog({
             disabled={isBranching}
             className="flex-1 min-h-[44px] rounded-xl bg-[var(--primary)] text-white text-xs font-semibold disabled:opacity-40 transition active:scale-95"
           >
-            {isBranching ? '分支中…' : '分支'}
+            {isBranching ? t.branching : t.branch}
           </button>
           <button
             type="button"
@@ -61,7 +66,7 @@ export const BranchConfirmDialog = React.memo(function BranchConfirmDialog({
             disabled={isBranching}
             className="min-h-[44px] px-4 rounded-xl border border-[var(--border)] text-xs text-[var(--foreground-muted)] hover:bg-[var(--user-bubble)] transition active:scale-95"
           >
-            取消
+            {c.cancel}
           </button>
         </div>
     </SheetFrame>

@@ -1,4 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { useMessages } from '../../i18n/LanguageProvider';
+import { threadMessages } from '../../i18n/messages/thread';
 import type { RemoteForwardedContext } from '../../types/contract';
 import { parseForwardedTurns, splitForwardedTail, type ForwardedTurn } from '../../utils/forwardedContext';
 import { ChevronDownIcon, ChevronRightIcon } from '../Icons';
@@ -53,6 +55,7 @@ export const ForwardedContextSection: React.FC<ForwardedContextSectionProps> = (
   showHistory,
   onOpenOrigin
 }) => {
+  const t = useMessages(threadMessages);
   const [expanded, setExpanded] = useState(false);
 
   useEffect(() => {
@@ -92,7 +95,7 @@ export const ForwardedContextSection: React.FC<ForwardedContextSectionProps> = (
                 ) : (
                   <ChevronRightIcon className="w-3 h-3 shrink-0" />
                 )}
-                <span>更早 {parsed.earlierCount} 条</span>
+                <span>{t.earlierMessages(parsed.earlierCount)}</span>
               </button>
             </div>
           )}
@@ -118,18 +121,18 @@ export const ForwardedContextSection: React.FC<ForwardedContextSectionProps> = (
             <button
               type="button"
               onClick={() => onOpenOrigin(forkedFromThreadID)}
-              title="打开来源会话"
+              title={t.openOriginChat}
               className="max-w-[70%] shrink-0 truncate rounded-md px-1.5 py-0.5 text-[var(--primary)] transition hover:bg-[var(--user-bubble)] active:opacity-75"
             >
-              {isContinuation ? `继续自「${resolvedTitle}」` : `分叉自「${resolvedTitle}」`}
+              {isContinuation ? t.continuedFromTitle(resolvedTitle) : t.forkedFromTitle(resolvedTitle)}
             </button>
           ) : resolvedTitle ? (
             <span className="max-w-[70%] shrink-0 truncate px-1.5 py-0.5">
-              {isContinuation ? `继续自「${resolvedTitle}」` : `分叉自「${resolvedTitle}」`}
+              {isContinuation ? t.continuedFromTitle(resolvedTitle) : t.forkedFromTitle(resolvedTitle)}
             </span>
           ) : (
             <span className="shrink-0 px-1.5 py-0.5">
-              {isContinuation ? '继续自其它会话' : '分叉自其它会话'}
+              {isContinuation ? t.continuedFromOther : t.forkedFromOther}
             </span>
           )}
           <span className="h-px flex-1 bg-[var(--border)]" />

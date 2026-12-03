@@ -8,6 +8,7 @@ import (
 	"unicode"
 
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
 )
 
 // 会话内查找：聊天区右上角浮动的紧凑查找条（参考 synara 的 ThreadFindBar）。
@@ -690,8 +691,8 @@ func renderChatFindBar(c *ui.Context, s *chatState, threadID string, rev uint64,
 			ui.Icon(c, IconSearch()).Size(IconSM, IconSM).TextColor(ThemeSecondaryText(c))
 
 			in := ui.TextInput(c.Key("chat-find-input"), &f.query).
-				Label("在会话中查找").
-				Placeholder("在会话中查找").
+				Label(locale.T("cmpFindInChat")).
+				Placeholder(locale.T("cmpFindInChat")).
 				FontSize(uiFont(FontSizeCapsuleText)).
 				TextColor(ThemePrimaryText(c)).
 				Background(ui.Transparent).
@@ -770,8 +771,8 @@ func renderChatFindBar(c *ui.Context, s *chatState, threadID string, rev uint64,
 			// 上一个 / 下一个命中
 			IconButton(c.Key("chat-find-prev-btn"), IconButtonProps{
 				Icon:    IconArrowUp(),
-				Label:   "上一个匹配 " + shortcutDisplay("⇧↩"),
-				Tooltip: "上一个匹配 " + shortcutDisplay("⇧↩"),
+				Label:   locale.T("cmpFindPrevMatch", "key", shortcutDisplay("⇧↩")),
+				Tooltip: locale.T("cmpFindPrevMatch", "key", shortcutDisplay("⇧↩")),
 				Variant: ButtonGhost,
 				Size:    ControlSM,
 				OnClick: func() {
@@ -782,8 +783,8 @@ func renderChatFindBar(c *ui.Context, s *chatState, threadID string, rev uint64,
 
 			IconButton(c.Key("chat-find-next-btn"), IconButtonProps{
 				Icon:    IconChevronDown(),
-				Label:   "下一个匹配 " + shortcutDisplay("↩"),
-				Tooltip: "下一个匹配 " + shortcutDisplay("↩"),
+				Label:   locale.T("cmpFindNextMatch", "key", shortcutDisplay("↩")),
+				Tooltip: locale.T("cmpFindNextMatch", "key", shortcutDisplay("↩")),
 				Variant: ButtonGhost,
 				Size:    ControlSM,
 				OnClick: func() {
@@ -799,8 +800,8 @@ func renderChatFindBar(c *ui.Context, s *chatState, threadID string, rev uint64,
 			}
 			Button(c.Key("chat-find-case-btn"), ButtonOpts{
 				Text:    "Aa",
-				Label:   "区分大小写",
-				Tooltip: "区分大小写",
+				Label:   locale.T("cmpFindCaseSensitive"),
+				Tooltip: locale.T("cmpFindCaseSensitive"),
 				Variant: caseVariant,
 				Size:    ControlSM,
 				OnClick: func() {
@@ -812,7 +813,7 @@ func renderChatFindBar(c *ui.Context, s *chatState, threadID string, rev uint64,
 
 			IconButton(c.Key("chat-find-close-btn"), IconButtonProps{
 				Icon:  IconX(),
-				Label: "关闭查找 Esc",
+				Label: locale.T("cmpFindCloseEsc"),
 				OnClick: func() {
 					s.closeChatFind()
 				},

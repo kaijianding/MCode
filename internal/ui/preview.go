@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"mcode/internal/config"
+	"mcode/internal/locale"
 )
 
 const (
@@ -75,11 +76,11 @@ func previewViewportWidth(mode previewViewportMode) float32 {
 func previewViewportLabel(mode previewViewportMode) string {
 	switch mode {
 	case previewViewportTablet:
-		return "平板"
+		return locale.T("sidePreviewViewportTablet")
 	case previewViewportMobile:
-		return "手机"
+		return locale.T("sidePreviewViewportMobile")
 	default:
-		return "桌面"
+		return locale.T("sidePreviewViewportDesktop")
 	}
 }
 
@@ -424,12 +425,12 @@ func ensureWebView(s *chatState, st *browserTab) bool {
 		var err error
 		wv, err = newPreviewWebView(win, previewWebViewOptions(untrusted, capture))
 		if err != nil {
-			message = "创建 Web 视图失败: " + err.Error()
+			message = locale.T("sidePreviewCreateWebViewErr", "err", err.Error())
 		} else {
 			page = wv.Page()
 		}
 	} else {
-		message = "未关联宿主窗口，无法创建 Web 视图"
+		message = locale.T("sidePreviewNoHostWindow")
 	}
 	previewMu.Lock()
 	if previewStateForTokenLocked(s, token) == nil {
@@ -481,7 +482,7 @@ func loadPreviewPage(s *chatState, st *browserTab) {
 		if err := page.LoadURL(target); err != nil {
 			previewMu.Lock()
 			if current := previewStateForTokenLocked(s, token); current != nil {
-				current.err = "加载预览失败: " + err.Error()
+				current.err = locale.T("sidePreviewLoadErr", "err", err.Error())
 				current.loading = false
 			}
 			previewMu.Unlock()
@@ -502,7 +503,7 @@ func openPreviewURLForThread(s *chatState, previewThreadID, raw string) {
 	}
 	target := normalizePreviewURL(raw)
 	if target == "" {
-		s.setToast("请输入有效的 HTTP 或 HTTPS 地址")
+		s.setToast(locale.T("sidePreviewInvalidHTTPURL"))
 		return
 	}
 	st := getPreviewState(s)
@@ -591,7 +592,7 @@ func openPreviewLocalURL(s *chatState, threadID, raw string) {
 	}
 	target := normalizePreviewURL(raw)
 	if target == "" {
-		s.setToast("本地预览地址无效")
+		s.setToast(locale.T("sidePreviewInvalidLocalURL"))
 		return
 	}
 	st := getPreviewState(s)
@@ -936,8 +937,8 @@ func renderPreviewPanel(c *ui.Context, s *chatState) {
 					ui.Icon(c, IconGlobe()).Size(12, 12).TextColor(statusColor).Shrink(0)
 					addr := snap.addr
 					in := ui.TextInput(c.Key(fmt.Sprintf("preview-addr-input-%p-%d", st.owner, st.tabID)), &addr).
-						Label("地址").
-						Placeholder("输入地址").
+						Label(locale.T("sidePreviewAddressLabel")).
+						Placeholder(locale.T("sidePreviewAddressPlaceholder")).
 						PlaceholderColor(ThemeTertiaryText(c)).
 						FontSize(uiFont(TypeCaption)).
 						TextColor(ThemePrimaryText(c)).
@@ -983,8 +984,8 @@ func renderPreviewPanel(c *ui.Context, s *chatState) {
 						vpBtn := IconButton(c, IconButtonProps{
 							Key:     "preview-viewport-btn",
 							Icon:    previewViewportIcon(snap.viewport),
-							Label:   "视口尺寸",
-							Tooltip: "视口尺寸",
+							Label:   locale.T("sidePreviewViewportSize"),
+							Tooltip: locale.T("sidePreviewViewportSize"),
 							Size:    ControlSM,
 							Variant: ButtonGhost,
 							Active:  st.owner.viewportMenuOpen || snap.viewport != previewViewportDesktop,
@@ -1017,9 +1018,9 @@ func renderPreviewPanel(c *ui.Context, s *chatState) {
 						})
 
 						// 2. 标注模式
-						annotLabel := "选择元素"
+						annotLabel := locale.T("sidePreviewSelectElement")
 						if snap.annotating {
-							annotLabel = "退出选择"
+							annotLabel = locale.T("sidePreviewExitSelect")
 						}
 						renderPreviewBadgeButton(c, previewBadgeButtonProps{
 							Key:     "preview-annotate-btn",
@@ -1039,8 +1040,8 @@ func renderPreviewPanel(c *ui.Context, s *chatState) {
 							renderPreviewBadgeButton(c, previewBadgeButtonProps{
 								Key:     "preview-console-badge",
 								Icon:    IconTerminal(),
-								Label:   "控制台",
-								Tooltip: "展开或收起控制台",
+								Label:   locale.T("sidePreviewConsole"),
+								Tooltip: locale.T("sidePreviewConsoleTip"),
 								Count:   errorCount,
 								Active:  snap.consoleOpen,
 								Danger:  errorCount > 0,
@@ -1059,8 +1060,8 @@ func renderPreviewPanel(c *ui.Context, s *chatState) {
 						IconButton(c, IconButtonProps{
 							Key:     "preview-screenshot-btn",
 							Icon:    previewScreenshotIcon,
-							Label:   "截图",
-							Tooltip: "整页截图",
+							Label:   locale.T("sidePreviewScreenshot"),
+							Tooltip: locale.T("sidePreviewScreenshotTip"),
 							Size:    ControlSM,
 							Variant: ButtonGhost,
 							OnClick: func() { previewCaptureScreenshot(s, st) },
@@ -1071,8 +1072,8 @@ func renderPreviewPanel(c *ui.Context, s *chatState) {
 							IconButton(c, IconButtonProps{
 								Key:     "preview-find-btn",
 								Icon:    IconSearch(),
-								Label:   "页内查找",
-								Tooltip: "页内查找 " + previewFindShortcutLabel(),
+								Label:   locale.T("sidePreviewFindInPage"),
+								Tooltip: locale.T("sidePreviewFindInPageTip", "keys", previewFindShortcutLabel()),
 								Size:    ControlSM,
 								Variant: ButtonGhost,
 								Active:  snap.findOpen,
@@ -1084,8 +1085,8 @@ func renderPreviewPanel(c *ui.Context, s *chatState) {
 						menuBtn := IconButton(c, IconButtonProps{
 							Key:     "preview-capture-menu-btn",
 							Icon:    IconMoreHorizontal(),
-							Label:   "更多",
-							Tooltip: "更多",
+							Label:   locale.T("commonMore"),
+							Tooltip: locale.T("commonMore"),
 							Size:    ControlSM,
 							Variant: ButtonGhost,
 							Active:  st.owner.captureMenuOpen,
@@ -1095,7 +1096,7 @@ func renderPreviewPanel(c *ui.Context, s *chatState) {
 								}
 							},
 						}).Shrink(0)
-						appFlyoutPopover(c, "preview-capture-menu", menuBtn, &st.owner.captureMenuOpen, func() { st.owner.captureMenuOpen = false }, appFlyoutProps{Width: 180, Background: &background}, func(fc *ui.Context) {
+						appFlyoutPopover(c, "preview-capture-menu", menuBtn, &st.owner.captureMenuOpen, func() { st.owner.captureMenuOpen = false }, appFlyoutProps{Width: 216, Background: &background}, func(fc *ui.Context) {
 							card := ui.Column(fc.Key("preview-capture-menu-panel"))
 							if !native {
 								card = popoverCard(fc, card)
@@ -1104,7 +1105,7 @@ func renderPreviewPanel(c *ui.Context, s *chatState) {
 								menuRow(fc, menuRowProps{
 									Key:   "browser-new-tab",
 									Icon:  IconPlus(),
-									Title: "新建标签",
+									Title: locale.T("sidePreviewNewTab"),
 									OnClick: func() {
 										st.owner.captureMenuOpen = false
 										browserNewTab(s)
@@ -1114,7 +1115,7 @@ func renderPreviewPanel(c *ui.Context, s *chatState) {
 									menuRow(fc, menuRowProps{
 										Key:   "preview-open-external-btn",
 										Icon:  IconExternalLink(),
-										Title: "在系统浏览器打开",
+										Title: locale.T("sidePreviewOpenExternal"),
 										OnClick: func() {
 											st.owner.captureMenuOpen = false
 											fc.OpenURL(target)
@@ -1123,11 +1124,11 @@ func renderPreviewPanel(c *ui.Context, s *chatState) {
 									menuRow(fc, menuRowProps{
 										Key:   "preview-copy-url-btn",
 										Icon:  IconCopy(),
-										Title: "复制地址",
+										Title: locale.T("sidePreviewCopyURL"),
 										OnClick: func() {
 											st.owner.captureMenuOpen = false
 											fc.WriteClipboard(target)
-											s.setToast("已复制地址")
+											s.setToast(locale.T("sidePreviewCopiedURL"))
 										},
 									})
 								}
@@ -1136,7 +1137,7 @@ func renderPreviewPanel(c *ui.Context, s *chatState) {
 									menuRow(fc, menuRowProps{
 										Key:    "preview-clear-annotations-menu-btn",
 										Icon:   IconTrash2(),
-										Title:  "清空标注",
+										Title:  locale.T("sidePreviewClearAnnotations"),
 										Danger: true,
 										OnClick: func() {
 											st.owner.captureMenuOpen = false
@@ -1165,7 +1166,7 @@ func renderPreviewPanel(c *ui.Context, s *chatState) {
 						MinWidth(0)
 					Button(c, ButtonOpts{
 						Key:     "preview-retry-btn",
-						Text:    "重试",
+						Text:    locale.T("commonRetry"),
 						Size:    ControlXS,
 						Variant: ButtonSecondary,
 						OnClick: func() { browserReloadOrStop(s, st) },
@@ -1181,7 +1182,7 @@ func renderPreviewPanel(c *ui.Context, s *chatState) {
 				Children(func() {
 					msg := snap.err
 					if msg == "" {
-						msg = "未打开网页"
+						msg = locale.T("sidePreviewNoPageOpen")
 					}
 					if snap.url == "" && snap.html == "" {
 						ui.Column(c.Key("preview-server-candidates")).Gap(Space2).AlignItems(ui.Center).Children(func() {
@@ -1193,7 +1194,7 @@ func renderPreviewPanel(c *ui.Context, s *chatState) {
 							retryAction = func() {
 								Button(c, ButtonOpts{
 									Key:     "preview-empty-retry-btn",
-									Text:    "重试",
+									Text:    locale.T("commonRetry"),
 									Size:    ControlXS,
 									Variant: ButtonSecondary,
 									OnClick: func() { browserReloadOrStop(s, st) },

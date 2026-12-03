@@ -2,7 +2,6 @@ package mcodeui
 
 import (
 	"context"
-	"fmt"
 	"reflect"
 	"sort"
 	"strings"
@@ -10,9 +9,11 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 
 	"mcode/internal/config"
+	"mcode/internal/locale"
 )
 
 var (
@@ -49,11 +50,12 @@ type paletteState struct {
 	msgTimer     *time.Timer
 	msgSearching bool
 
-	// 候选列表缓存：只在面板打开、query 变化或消息搜索结果到达时重算。
-	cachedItems []paletteItem
-	cachedQuery string
-	cachedGen   uint64
-	cacheValid  bool
+	// 候选列表缓存：只在面板打开、query 变化、语言变化或消息搜索结果到达时重算。
+	cachedItems  []paletteItem
+	cachedQuery  string
+	cachedGen    uint64
+	cachedLocale string
+	cacheValid   bool
 
 	// 任务、目标与自动化内存缓存（受 paletteMu 保护，避免与后台 goroutine 竞态）。
 	cachedTasks       []KanbanTask
@@ -102,7 +104,7 @@ func sidePanePaletteItems(s *chatState) []paletteItem {
 	items := make([]paletteItem, 0, len(panes)+1)
 	for _, p := range panes {
 		toggle := p.toggle
-		title := "显示/隐藏" + p.title
+		title := locale.T("sidePalToggleSidePane", "title", p.title)
 		if p.id == sidePaneGitID {
 			title = p.paletteTitle
 		}
@@ -118,7 +120,7 @@ func sidePanePaletteItems(s *chatState) []paletteItem {
 			},
 		})
 	}
-	items = append(items, paletteItem{id: "cmd-toggle-inspector", shortcutID: "toggle-inspector", kind: "command", title: "显示/隐藏右栏", run: toggleInspector})
+	items = append(items, paletteItem{id: "cmd-toggle-inspector", shortcutID: "toggle-inspector", kind: "command", title: locale.T("sidePalToggleInspector"), run: toggleInspector})
 	return items
 }
 
@@ -213,17 +215,17 @@ func buildPaletteItems(s *chatState) []paletteItem {
 	items := make([]paletteItem, 0, 6)
 
 	for _, command := range []struct {
-		id, title, action string
+		id, titleKey, action string
 	}{
-		{"cmd-git-commit", "Git：提交", "commit"},
-		{"cmd-git-push", "Git：推送", "push"},
-		{"cmd-git-pull", "Git：拉取", "pull"},
-		{"cmd-git-fetch", "Git：抓取", "fetch"},
-		{"cmd-git-switch-branch", "Git：切换分支", "branch"},
-		{"cmd-git-history", "Git：历史", "history"},
+		{"cmd-git-commit", "sidePalGitCommit", "commit"},
+		{"cmd-git-push", "sidePalGitPush", "push"},
+		{"cmd-git-pull", "sidePalGitPull", "pull"},
+		{"cmd-git-fetch", "sidePalGitFetch", "fetch"},
+		{"cmd-git-switch-branch", "sidePalGitSwitchBranch", "branch"},
+		{"cmd-git-history", "sidePalGitHistory", "history"},
 	} {
 		command := command
-		items = append(items, paletteItem{id: command.id, kind: "command", title: command.title, run: func(cs *chatState) {
+		items = append(items, paletteItem{id: command.id, kind: "command", title: locale.T(command.titleKey), run: func(cs *chatState) {
 			if command.action == "commit" {
 				openReviewUncommitted(cs, "")
 				return
@@ -252,7 +254,7 @@ func buildPaletteItems(s *chatState) []paletteItem {
 			id:         "cmd-new-thread",
 			shortcutID: "new-thread",
 			kind:       "command",
-			title:      "新建会话",
+			title:      locale.T("sideProjNewChat"),
 			run: func(cs *chatState) {
 				cs.closeWorkspace()
 				cs.createNewThread()
@@ -262,7 +264,7 @@ func buildPaletteItems(s *chatState) []paletteItem {
 			id:         "cmd-add-project",
 			shortcutID: "add-project",
 			kind:       "command",
-			title:      "添加项目",
+			title:      locale.T("sideFooterAddProject"),
 			run: func(cs *chatState) {
 				cs.promptAddProject()
 			},
@@ -271,7 +273,7 @@ func buildPaletteItems(s *chatState) []paletteItem {
 			id:         "cmd-open-settings",
 			shortcutID: "open-settings",
 			kind:       "command",
-			title:      "打开设置",
+			title:      locale.T("sidePalOpenSettings"),
 			run: func(cs *chatState) {
 				openSettingsWindow(cs, "")
 			},
@@ -285,7 +287,7 @@ func buildPaletteItems(s *chatState) []paletteItem {
 		items = append(items, paletteItem{
 			id:       "cmd-settings-" + pageID,
 			kind:     "command",
-			title:    "设置：" + page.title,
+			title:    locale.T("sidePalSettingsPage", "title", page.title),
 			keywords: "设置 settings " + page.title + " " + strings.Join(page.keywords, " "),
 			run: func(cs *chatState) {
 				openSettingsWindow(cs, pageID)
@@ -296,13 +298,13 @@ func buildPaletteItems(s *chatState) []paletteItem {
 		paletteItem{
 			id:    "cmd-check-update",
 			kind:  "command",
-			title: "检查更新",
+			title: locale.T("sidePalCheckUpdate"),
 			run:   openAboutAndCheckUpdate,
 		},
 		paletteItem{
 			id:    "cmd-changelog",
 			kind:  "command",
-			title: "更新日志",
+			title: locale.T("sidePalChangelog"),
 			run: func(cs *chatState) {
 				if getChatSettings(cs) == nil {
 					return
@@ -319,7 +321,7 @@ func buildPaletteItems(s *chatState) []paletteItem {
 		paletteItem{
 			id:    "cmd-open-tasks",
 			kind:  "command",
-			title: "打开任务",
+			title: locale.T("sidePalOpenTasks"),
 			run: func(cs *chatState) {
 				cs.openTasksWindow("tasks")
 			},
@@ -327,7 +329,7 @@ func buildPaletteItems(s *chatState) []paletteItem {
 		paletteItem{
 			id:    "cmd-open-automations",
 			kind:  "command",
-			title: "打开自动化",
+			title: locale.T("sidePalOpenAutomations"),
 			run: func(cs *chatState) {
 				cs.openTasksWindow("automations")
 			},
@@ -336,25 +338,25 @@ func buildPaletteItems(s *chatState) []paletteItem {
 			id:         "cmd-toggle-terminal",
 			shortcutID: "toggle-terminal",
 			kind:       "command",
-			title:      "切换终端",
+			title:      locale.T("sidePalToggleTerminal"),
 			run: func(cs *chatState) {
 				toggleTerminal(cs)
 			},
 		},
 	)
 	items = append(items,
-		paletteItem{id: "cmd-toggle-sidebar", shortcutID: "toggle-sidebar", kind: "command", title: "显示/隐藏侧边栏", run: toggleSidebarPersisted},
-		paletteItem{id: "cmd-toggle-activity", shortcutID: "toggle-activity", kind: "command", title: "动态视图", run: func(cs *chatState) { cs.toggleActivityView() }},
-		paletteItem{id: "cmd-show-shortcuts", shortcutID: "show-shortcuts", kind: "command", title: "显示快捷键", run: func(cs *chatState) { cs.toggleShortcutHelp() }},
+		paletteItem{id: "cmd-toggle-sidebar", shortcutID: "toggle-sidebar", kind: "command", title: locale.T("sidePalToggleSidebar"), run: toggleSidebarPersisted},
+		paletteItem{id: "cmd-toggle-activity", shortcutID: "toggle-activity", kind: "command", title: locale.T("sidePalActivity"), run: func(cs *chatState) { cs.toggleActivityView() }},
+		paletteItem{id: "cmd-show-shortcuts", shortcutID: "show-shortcuts", kind: "command", title: locale.T("sidePalShowShortcuts"), run: func(cs *chatState) { cs.toggleShortcutHelp() }},
 	)
 	items = append(items,
-		paletteItem{id: "cmd-new-task", kind: "command", title: "新建任务", run: func(cs *chatState) {
+		paletteItem{id: "cmd-new-task", kind: "command", title: locale.T("sidePalNewTask"), run: func(cs *chatState) {
 			paletteWithTasksWindow(cs, "tasks", kanbanNewTaskAction)
 		}},
-		paletteItem{id: "cmd-new-goal", kind: "command", title: "新建目标", run: func(cs *chatState) {
+		paletteItem{id: "cmd-new-goal", kind: "command", title: locale.T("sidePalNewGoal"), run: func(cs *chatState) {
 			paletteWithTasksWindow(cs, "tasks", kanbanNewGoalAction)
 		}},
-		paletteItem{id: "cmd-toggle-kanban-view", kind: "command", title: "切换看板/列表", run: func(cs *chatState) {
+		paletteItem{id: "cmd-toggle-kanban-view", kind: "command", title: locale.T("sidePalToggleKanbanView"), run: func(cs *chatState) {
 			paletteWithTasksWindow(cs, "tasks", func(ts *chatState) {
 				ks := getKanbanState(ts)
 				kanbanMu.Lock()
@@ -366,12 +368,12 @@ func buildPaletteItems(s *chatState) []paletteItem {
 				kanbanMu.Unlock()
 			})
 		}},
-		paletteItem{id: "cmd-tasks-attention", kind: "command", title: "待你处理", run: func(cs *chatState) {
+		paletteItem{id: "cmd-tasks-attention", kind: "command", title: locale.T("sidePalNeedsYou"), run: func(cs *chatState) {
 			cs.openTasksWindowTarget(taskCenterTarget{Kind: "attention"})
 		}},
 	)
 	if automationCanCreate(s) {
-		items = append(items, paletteItem{id: "cmd-new-automation", kind: "command", title: "新建自动化", run: func(cs *chatState) {
+		items = append(items, paletteItem{id: "cmd-new-automation", kind: "command", title: locale.T("sidePalNewAutomation"), run: func(cs *chatState) {
 			paletteWithTasksWindow(cs, "automations", func(ts *chatState) {
 				ks := getKanbanState(ts)
 				kanbanMu.Lock()
@@ -397,7 +399,7 @@ func buildPaletteItems(s *chatState) []paletteItem {
 	}
 	kanbanKeyboardMu.Unlock()
 	if focused.ID != "" {
-		items = append(items, paletteItem{id: "cmd-task-detail", kind: "command", title: "打开任务详情", run: func(cs *chatState) {
+		items = append(items, paletteItem{id: "cmd-task-detail", kind: "command", title: locale.T("sidePalOpenTaskDetail"), run: func(cs *chatState) {
 			paletteWithTasksWindow(cs, "tasks", func(ts *chatState) { ts.openTaskDetail(focused) })
 		}})
 		actions := kanbanActions(focused, kanbanTaskBusy(getKanbanState(ts), focused.ID))
@@ -406,7 +408,7 @@ func buildPaletteItems(s *chatState) []paletteItem {
 				continue
 			}
 			target := opt.status
-			items = append(items, paletteItem{id: "cmd-task-move-" + target, kind: "command", title: "移到" + opt.label, run: func(cs *chatState) {
+			items = append(items, paletteItem{id: "cmd-task-move-" + target, kind: "command", title: locale.T("sidePalMoveTask", "label", opt.label), run: func(cs *chatState) {
 				paletteWithTasksWindow(cs, "tasks", func(ts *chatState) { ts.performKanbanTarget(focused, target) })
 			}})
 		}
@@ -421,7 +423,7 @@ func buildPaletteItems(s *chatState) []paletteItem {
 		id:         "cmd-toggle-diff",
 		shortcutID: "toggle-diff",
 		kind:       "command",
-		title:      "Git：本轮改动",
+		title:      locale.T("sidePalGitTurnChanges"),
 		run:        func(cs *chatState) { cs.toggleDiffPanel() },
 	})
 
@@ -436,16 +438,16 @@ func buildPaletteItems(s *chatState) []paletteItem {
 	}
 	s.mu.Unlock()
 	if selectedTID != "" {
-		pinTitle, dormantTitle := "置顶会话", "休眠会话"
+		pinTitle, dormantTitle := locale.T("sidePalPinChat"), locale.T("sidePalDormantChat")
 		if selectedThread.Pinned {
-			pinTitle = "取消置顶会话"
+			pinTitle = locale.T("sidePalUnpinChat")
 		}
 		if selectedThread.Dormant {
-			dormantTitle = "重新激活会话"
+			dormantTitle = locale.T("sidePalReactivateChat")
 		}
 		items = append(items,
 			paletteItem{id: "cmd-pin-thread", kind: "command", title: pinTitle, run: func(cs *chatState) { cs.setThreadPinned(selectedTID, !selectedThread.Pinned) }},
-			paletteItem{id: "cmd-archive-thread", shortcutID: "archive-thread", kind: "command", title: "归档会话", run: func(cs *chatState) { cs.archiveThreadWithUndo(selectedThread.ProjectID, selectedTID) }},
+			paletteItem{id: "cmd-archive-thread", shortcutID: "archive-thread", kind: "command", title: locale.T("sidePalArchiveChat"), run: func(cs *chatState) { cs.archiveThreadWithUndo(selectedThread.ProjectID, selectedTID) }},
 			paletteItem{id: "cmd-dormant-thread", shortcutID: "dormant-thread", kind: "command", title: dormantTitle, run: func(cs *chatState) {
 				if selectedThread.Dormant {
 					cs.setThreadDormant(selectedTID, false)
@@ -453,7 +455,7 @@ func buildPaletteItems(s *chatState) []paletteItem {
 					cs.markDormantWithUndo(selectedThread.ProjectID, selectedTID)
 				}
 			}},
-			paletteItem{id: "cmd-rename-thread", kind: "command", title: "重命名会话", run: func(cs *chatState) { cs.openRenameModal(selectedTID, selectedThread.Title) }},
+			paletteItem{id: "cmd-rename-thread", kind: "command", title: locale.T("sidePalRenameChat"), run: func(cs *chatState) { cs.openRenameModal(selectedTID, selectedThread.Title) }},
 		)
 	}
 
@@ -461,7 +463,7 @@ func buildPaletteItems(s *chatState) []paletteItem {
 		items = append(items, paletteItem{
 			id:    "cmd-open-thread-window",
 			kind:  "command",
-			title: "在新窗口打开当前会话",
+			title: locale.T("sidePalOpenInNewWindow"),
 			run: func(cs *chatState) {
 				cs.mu.Lock()
 				curTID := cs.selectedThreadID
@@ -479,7 +481,7 @@ func buildPaletteItems(s *chatState) []paletteItem {
 			id:         "cmd-forward-thread",
 			shortcutID: "forward-thread",
 			kind:       "command",
-			title:      "转发到新会话",
+			title:      locale.T("sideThreadForwardToNew"),
 			keywords:   "转发 继续 新会话 forward continue",
 			run: func(cs *chatState) {
 				cs.forwardSelectedThread()
@@ -510,7 +512,7 @@ func buildPaletteItems(s *chatState) []paletteItem {
 		tID := th.ID
 		title := th.Title
 		if title == "" {
-			title = "未命名会话"
+			title = locale.T("sidePalUntitledChat")
 		}
 		subtitle := projNames[th.ProjectID]
 		items = append(items, paletteItem{
@@ -610,7 +612,7 @@ func buildPaletteItems(s *chatState) []paletteItem {
 			kind:       "decision",
 			title:      title,
 			subtitle:   subtitle,
-			statusText: "待你处理",
+			statusText: locale.T("sidePalNeedsYou"),
 			statusColor: func(c *ui.Context) ui.Color {
 				return ThemeWarning(c)
 			},
@@ -784,7 +786,7 @@ func stewardPaletteItems(s *chatState) []paletteItem {
 	return []paletteItem{{
 		id:       "cmd-open-steward",
 		kind:     "command",
-		title:    "打开" + name,
+		title:    locale.T("sidePalOpenSteward", "name", name),
 		keywords: "总管 默默 steward 会话",
 		run: func(cs *chatState) {
 			cs.openStewardThread()
@@ -886,11 +888,13 @@ func paletteCachedVisibleItems(s *chatState, p *paletteState, query string) []pa
 	if s != nil {
 		gen = s.invalidateGen.Load()
 	}
-	if !p.cacheValid || p.cachedQuery != query || p.cachedTaskVer != ver || p.cachedGen != gen {
+	loc := i18n.Locale()
+	if !p.cacheValid || p.cachedQuery != query || p.cachedTaskVer != ver || p.cachedGen != gen || p.cachedLocale != loc {
 		p.cachedItems = paletteVisibleItems(s, p, query)
 		p.cachedQuery = query
 		p.cachedTaskVer = ver
 		p.cachedGen = gen
+		p.cachedLocale = loc
 		p.cacheValid = true
 	}
 	return p.cachedItems
@@ -1157,8 +1161,8 @@ func renderCommandPalette(c *ui.Context, s *chatState) {
 							TextColor(ThemeSecondaryText(c))
 
 						in := ui.TextInput(c.Key("palette-query-input"), &p.query).
-							Label("搜索会话、任务、自动化、项目或消息").
-							Placeholder("搜索会话、任务、自动化、项目或消息").
+							Label(locale.T("sidePalSearchPlaceholder")).
+							Placeholder(locale.T("sidePalSearchPlaceholder")).
 							FontSize(uiFont(TypeFootnote)).
 							TextColor(ThemePrimaryText(c)).
 							Background(ui.Transparent).
@@ -1211,12 +1215,12 @@ func renderCommandPalette(c *ui.Context, s *chatState) {
 						Padding(Space7, 0).
 						Justify(ui.Center).
 						Children(func() {
-							title := "没有匹配项"
+							title := locale.T("sidePalNoMatches")
 							color := ThemeSecondaryText(c)
 							if p.msgSearching {
-								title = "搜索中…"
+								title = locale.T("sidePalSearching")
 							} else if p.msgErr != "" {
-								title = "搜索失败：" + p.msgErr
+								title = locale.T("sidePalSearchFailed", "err", p.msgErr)
 								color = ThemeDanger(c)
 							}
 							ui.Text(c, title).
@@ -1270,22 +1274,22 @@ func renderCommandPalette(c *ui.Context, s *chatState) {
 											executePaletteSelection(s, filtered)
 										}
 
-										kindLabel := "命令"
+										kindLabel := locale.T("sidePalKindCommand")
 										switch item.kind {
 										case "thread":
-											kindLabel = "会话"
+											kindLabel = locale.T("sidePalKindChat")
 										case "decision":
-											kindLabel = "决策"
+											kindLabel = locale.T("sidePalKindDecision")
 										case "task":
-											kindLabel = "任务"
+											kindLabel = locale.T("sidePalKindTask")
 										case "goal":
-											kindLabel = "目标"
+											kindLabel = locale.T("sidePalKindGoal")
 										case "automation":
-											kindLabel = "自动化"
+											kindLabel = locale.T("sidePalKindAutomation")
 										case "project":
-											kindLabel = "项目"
+											kindLabel = locale.T("sidePalKindProject")
 										case "message":
-											kindLabel = "消息"
+											kindLabel = locale.T("sidePalKindMessage")
 										}
 
 										row.Children(func() {
@@ -1335,9 +1339,9 @@ func renderCommandPalette(c *ui.Context, s *chatState) {
 										})
 									}
 									if p.msgSearching {
-										renderPaletteStatusRow(c, "palette-msg-searching", "搜索中…", ThemeSecondaryText(c))
+										renderPaletteStatusRow(c, "palette-msg-searching", locale.T("sidePalSearching"), ThemeSecondaryText(c))
 									} else if p.msgErr != "" {
-										renderPaletteStatusRow(c, "palette-msg-error", "搜索失败："+p.msgErr, ThemeDanger(c))
+										renderPaletteStatusRow(c, "palette-msg-error", locale.T("sidePalSearchFailed", "err", p.msgErr), ThemeDanger(c))
 									}
 								})
 						})
@@ -1352,11 +1356,11 @@ func renderCommandPalette(c *ui.Context, s *chatState) {
 						AlignItems(ui.Center).
 						Gap(Space4).
 						Children(func() {
-							renderPaletteFooterHint(c, "palette-footer-nav", "↑↓", "选择")
-							renderPaletteFooterHint(c, "palette-footer-enter", "↵", "执行")
-							renderPaletteFooterHint(c, "palette-footer-esc", "esc", "关闭")
+							renderPaletteFooterHint(c, "palette-footer-nav", "↑↓", locale.T("sidePalFooterSelect"))
+							renderPaletteFooterHint(c, "palette-footer-enter", "↵", locale.T("sidePalFooterRun"))
+							renderPaletteFooterHint(c, "palette-footer-esc", "esc", locale.T("commonClose"))
 							ui.Spacer(c)
-							ui.Text(c, fmt.Sprintf("%d 项结果", len(filtered))).
+							ui.Text(c, locale.T("sidePalResultsCount", "count", len(filtered))).
 								FontSize(uiFont(TypeCaption)).
 								TextColor(ThemeSecondaryText(c))
 						})

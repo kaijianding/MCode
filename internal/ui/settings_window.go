@@ -5,6 +5,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
 )
 
 type settingsWindowEntry struct {
@@ -182,7 +183,7 @@ func openSettingsWindowNative(owner *chatState, page string) *mygo.Window {
 		}
 		entry = &settingsWindowEntry{owner: owner, state: st, visitors: map[*chatState]bool{owner: true}}
 		win = mygo.NewWindow(mygo.WindowOptions{
-			Title: "设置", Width: 960, Height: 680, MinWidth: 640, MinHeight: 420,
+			Title: locale.T("commonSettings"), Width: 960, Height: 680, MinWidth: 640, MinHeight: 420,
 			TitleBarStyle:        mygo.TitleBarHiddenInset,
 			TrafficLightPosition: &mygo.Point{X: 18, Y: 16},
 			TitleBarHeight:       hiddenTitleBarHeight(titleBarGOOS, int(HeaderHeight)),

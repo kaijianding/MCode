@@ -1,4 +1,6 @@
 import React from 'react';
+import { useMessages } from '../../i18n/LanguageProvider';
+import { composerPartsMessages } from '../../i18n/messages/composerParts';
 import { draftThreadMentionLabel, type DraftThreadMention } from '../../utils/threadMention';
 
 export interface ThreadMentionChipsProps {
@@ -19,12 +21,13 @@ export const ThreadMentionChips = React.memo(function ThreadMentionChips({
   onRemove,
   className
 }: ThreadMentionChipsProps) {
+  const t = useMessages(composerPartsMessages);
   if (mentions.length === 0) return null;
 
   return (
     <div className={`flex flex-wrap items-center gap-1.5 ${className ?? ''}`}>
       {mentions.map((mention) => {
-        const title = mention.title !== '' ? mention.title : '未命名会话';
+        const title = mention.title !== '' ? mention.title : t.untitledChat;
         return (
           <span
             key={mention.threadID}
@@ -36,8 +39,8 @@ export const ThreadMentionChips = React.memo(function ThreadMentionChips({
             <span className="min-w-0 truncate">{draftThreadMentionLabel(title)}</span>
             <button
               type="button"
-              title={`移除引用 ${title}`}
-              aria-label={`移除引用 ${title}`}
+              title={t.removeMentionAria(title)}
+              aria-label={t.removeMentionAria(title)}
               onClick={() => onRemove(mention.threadID)}
               className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-mc-caption leading-none text-[var(--foreground-muted)] transition hover:bg-[var(--user-bubble)] hover:text-[var(--foreground)] active:scale-95"
             >

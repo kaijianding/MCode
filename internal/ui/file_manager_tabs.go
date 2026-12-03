@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
 )
 
 const fileManagerReadTimeout = 30 * time.Second
@@ -405,7 +406,7 @@ func (s *chatState) readFileManagerTab(st *fileManagerState, tab *fileManagerTab
 		tab.reveal = false
 		tab.imageData = data
 		if decodeErr != nil || bmp == nil {
-			tab.fileErr = "图片解码失败：" + fmt.Sprint(decodeErr)
+			tab.fileErr = locale.T("sideFileImageDecodeFailed", "err", fmt.Sprint(decodeErr))
 			tab.imageBmp = nil
 		} else {
 			tab.imageBmp = bmp
@@ -463,7 +464,7 @@ func (s *chatState) loadMoreFileManagerTab(path string) {
 			}
 			fileManagerMu.Unlock()
 			if fallback {
-				s.setToast("加载更多失败：" + err.Error())
+				s.setToast(locale.T("sideFileLoadMoreFailed", "err", err.Error()))
 			}
 			s.invalidate()
 			return
@@ -1038,9 +1039,9 @@ func renderFileManagerDiscardDialog(c *ui.Context, s *chatState) {
 	body := ""
 	if dc.open {
 		if dc.mode == "single" {
-			body = fileManagerTabName(dc.path) + " 有未保存的修改，关闭将丢失这些修改。"
+			body = locale.T("sideFileDiscardSingleBody", "name", fileManagerTabName(dc.path))
 		} else {
-			body = "有文件存在未保存的修改，关闭将丢失这些修改。"
+			body = locale.T("sideFileDiscardMultiBody")
 		}
 	}
 	fileManagerMu.Unlock()
@@ -1052,10 +1053,10 @@ func renderFileManagerDiscardDialog(c *ui.Context, s *chatState) {
 		Key:             modalDragFileManagerDiscard,
 		Open:            true,
 		Tone:            ConfirmDanger,
-		Title:           "放弃未保存的修改？",
+		Title:           locale.T("sideFileDiscardTitle"),
 		Body:            body,
-		ConfirmLabel:    "放弃并关闭",
-		CancelLabel:     "取消",
+		ConfirmLabel:    locale.T("sideFileDiscardConfirm"),
+		CancelLabel:     locale.T("commonCancel"),
 		CancelAutoFocus: true,
 		OnConfirm:       func() { s.confirmDiscardFileManagerTabs() },
 		OnCancel:        func() { s.cancelDiscardFileManagerTabs() },

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
 )
 
 // 侧边栏会话行的悬停信息卡，以及紧凑模式下超长标题的跑马灯。
@@ -26,7 +27,7 @@ const (
 	// sidebarHoverCardWarm 是「温热」窗口：离开后 3 秒内回到同一行立即出卡，避免反复闪卡。
 	sidebarHoverCardWarm = 3 * time.Second
 	// sidebarHoverCardWidth 是卡片宽度。
-	sidebarHoverCardWidth float32 = 288
+	sidebarHoverCardWidth float32 = 312
 	// sidebarHoverCardIn 是卡片入场（右移 4px + 淡入）的时长。
 	sidebarHoverCardIn = 160 * time.Millisecond
 	// sidebarMarqueeDelay 是悬停后开始滚动的延迟。
@@ -167,7 +168,7 @@ func renderSidebarHoverCard(c *ui.Context, s *chatState, row ui.Element, hovered
 func renderSidebarHoverCardBody(c *ui.Context, s *chatState, thVal Thread) {
 	title := thVal.Title
 	if title == "" {
-		title = "新会话"
+		title = locale.T("sideThreadNew")
 	}
 	_, winH := c.Size()
 	ui.Scroll(c.Key("hover-card-title-scroll-" + thVal.ID)).FillWidth().MaxHeight(max(1, winH/3)).Children(func() {
@@ -182,20 +183,20 @@ func renderSidebarHoverCardBody(c *ui.Context, s *chatState, thVal Thread) {
 		if source == "" {
 			source = thVal.ForkedFromThreadID
 		}
-		label := "继续自"
+		label := locale.T("sideHoverContinuedFrom")
 		if thVal.ForkedFromMessageID != "" {
-			label = "分叉自"
+			label = locale.T("sideHoverForkedFrom")
 		}
 		hoverCardField(c, "hover-card-fork-"+thVal.ID, label, source)
 	}
 
 	if name := filepath.Base(s.projectPathByID(thVal.ProjectID)); name != "" && name != "." && name != string(filepath.Separator) {
-		hoverCardField(c, "hover-card-project-"+thVal.ID, "项目", name)
+		hoverCardField(c, "hover-card-project-"+thVal.ID, locale.T("sideHoverProject"), name)
 	}
 
 	worktree := s.aiWorktree(thVal.ID)
 	if worktree.Branch != "" {
-		hoverCardField(c, "hover-card-branch-"+thVal.ID, "分支", worktree.Branch)
+		hoverCardField(c, "hover-card-branch-"+thVal.ID, locale.T("sideHoverBranch"), worktree.Branch)
 	}
 	if worktree.Path != "" {
 		hoverCardField(c, "hover-card-worktree-"+thVal.ID, "Worktree", worktree.Path)
@@ -208,36 +209,28 @@ func renderSidebarHoverCardBody(c *ui.Context, s *chatState, thVal Thread) {
 	if thVal.Model != "" {
 		modelParts = append(modelParts, thVal.Model)
 	}
-	hoverCardField(c, "hover-card-model-"+thVal.ID, "模型", strings.Join(modelParts, " · "))
+	hoverCardField(c, "hover-card-model-"+thVal.ID, locale.T("sideHoverModel"), strings.Join(modelParts, " · "))
 
-	status := sidebarHoverCardStatus(s, thVal)
-	dot := StatusIdle
-	switch status {
-	case "运行中":
-		dot = StatusRunning
-	case "待审批":
-		dot = StatusAttention
-	case "失败":
-		dot = StatusError
-	}
+	statusKey, dot := sidebarHoverCardStatusInfo(s, thVal)
+	status := locale.T(statusKey)
 	ui.Row(c.Key("hover-card-status-" + thVal.ID)).FillWidth().Gap(Space3).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, "状态").FontSize(sidebarFont(FontSizeProjectName)).TextColor(ThemeSecondaryText(c)).MinWidth(52)
+		ui.Text(c, locale.T("sideHoverStatus")).FontSize(sidebarFont(FontSizeProjectName)).TextColor(ThemeSecondaryText(c)).MinWidth(76)
 		StatusDot(c, nil, dot, status)
 		ui.Text(c, status).FontSize(sidebarFont(FontSizeCallout)).TextColor(ThemePrimaryText(c)).SingleLine()
 	})
 	if thVal.AIDuration > 0 {
-		hoverCardField(c, "hover-card-ai-duration-"+thVal.ID, "AI 用时", formatLiveStatsDuration(thVal.AIDuration))
+		hoverCardField(c, "hover-card-ai-duration-"+thVal.ID, locale.T("sideHoverAITime"), formatLiveStatsDuration(thVal.AIDuration))
 	}
 	if thVal.TotalDuration > thVal.AIDuration && formatLiveStatsDuration(thVal.TotalDuration) != formatLiveStatsDuration(thVal.AIDuration) {
-		hoverCardField(c, "hover-card-total-duration-"+thVal.ID, "总用时", formatLiveStatsDuration(thVal.TotalDuration))
+		hoverCardField(c, "hover-card-total-duration-"+thVal.ID, locale.T("sideHoverTotalTime"), formatLiveStatsDuration(thVal.TotalDuration))
 	}
 	if thVal.ContextWindow > 0 && thVal.ContextUsedTokens > 0 {
 		pct := int(math.Round(contextUsagePercent(thVal.ContextUsedTokens, thVal.ContextWindow)))
-		hoverCardField(c, "hover-card-context-"+thVal.ID, "上下文", formatTokenCount(thVal.ContextUsedTokens)+" / "+formatTokenCount(thVal.ContextWindow)+fmt.Sprintf(" · %d%%", pct))
+		hoverCardField(c, "hover-card-context-"+thVal.ID, locale.T("sideHoverContext"), formatTokenCount(thVal.ContextUsedTokens)+" / "+formatTokenCount(thVal.ContextWindow)+fmt.Sprintf(" · %d%%", pct))
 	}
 
 	if activity := threadActivityTime(thVal); !activity.IsZero() {
-		hoverCardField(c, "hover-card-activity-"+thVal.ID, "最近活动", formatRelativeTime(activity))
+		hoverCardField(c, "hover-card-activity-"+thVal.ID, locale.T("sideHoverLastActive"), formatRelativeTime(activity))
 	}
 }
 
@@ -250,7 +243,7 @@ func hoverCardField(c *ui.Context, key, label, value string) {
 		ui.Text(c, label).
 			FontSize(sidebarFont(FontSizeProjectName)).
 			TextColor(ThemeSecondaryText(c)).
-			MinWidth(52)
+			MinWidth(76)
 		ui.Text(c, value).
 			FontSize(sidebarFont(FontSizeCallout)).
 			TextColor(ThemePrimaryText(c)).
@@ -259,19 +252,24 @@ func hoverCardField(c *ui.Context, key, label, value string) {
 	})
 }
 
+func sidebarHoverCardStatusInfo(s *chatState, thVal Thread) (string, Status) {
+	switch {
+	case s.threadStillBusy(thVal):
+		return "sideHoverStatusRunning", StatusRunning
+	case thVal.HasPendingRequest:
+		return "sideHoverStatusPending", StatusAttention
+	case s.threadTurnFinished(thVal.ID) == turnDoneKindFailed:
+		return "sideHoverStatusFailed", StatusError
+	default:
+		return "sideHoverStatusIdle", StatusIdle
+	}
+}
+
 // sidebarHoverCardStatus 返回会话当前状态的短文案：运行中 / 待审批 / 失败 / 空闲。
 // 运行与待审批优先于回合终态：仍在跑或等审批时，上一轮的结束状态已经没有意义。
 func sidebarHoverCardStatus(s *chatState, thVal Thread) string {
-	switch {
-	case s.threadStillBusy(thVal):
-		return "运行中"
-	case thVal.HasPendingRequest:
-		return "待审批"
-	case s.threadTurnFinished(thVal.ID) == turnDoneKindFailed:
-		return "失败"
-	default:
-		return "空闲"
-	}
+	key, _ := sidebarHoverCardStatusInfo(s, thVal)
+	return locale.T(key)
 }
 
 // sidebarMarqueeDuration 返回跑马灯单程时长：max(3.8s, 2.4s + 溢出px/30)。

@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { MutableRefObject } from 'react';
+import { useMessages } from '../../i18n/LanguageProvider';
+import { composerPartsMessages } from '../../i18n/messages/composerParts';
 import type { RemoteFileEntry } from '../../types/contract';
 import type { RemoteProviderListWithCatalog } from '../../context/remoteTypes';
 import type { DraftThreadMention } from '../../utils/threadMention';
@@ -25,6 +27,7 @@ export function useComposerCompletions({
   draft, threadID, selectedProjectID, commandScope, providers, isRunning, artifactSelected,
   textareaRef, onDraftChange, setDraftThreadMentions
 }: ComposerCompletionsArgs) {
+  const t = useMessages(composerPartsMessages);
   const { capabilities, commandSnapshots, searchThreadFiles, listThreadFiles, loadThreadCommands } = useRemoteStatic();
   const canMention = Boolean(
     threadID &&
@@ -79,15 +82,15 @@ export function useComposerCompletions({
       item: {
         key: `thread:${candidate.threadID}`,
         title: candidate.insert,
-        detail: candidate.detail ? `会话 · ${candidate.detail}` : '会话',
-        group: '会话',
+        detail: candidate.detail ? t.chatDetail(candidate.detail) : t.chatGroup,
+        group: t.chatGroup,
         icon: 'link' as const,
         kind: 'command' as const,
         insertText: ''
       },
       mention: { threadID: candidate.threadID, title: candidate.title } as DraftThreadMention
     }));
-  }, [threadMentionCandidates, triggerInfo]);
+  }, [t, threadMentionCandidates, triggerInfo]);
 
   // 进入输入区拉一次命令清单（已有新鲜缓存时直接复用）；scope 变化（草稿切 Provider/项目）重新拉。
   const [commandsFailed, setCommandsFailed] = useState(false);
@@ -204,7 +207,7 @@ export function useComposerCompletions({
           const filtered = entries.filter((entry) => !entry.protected)
             .sort((a, b) => Number(Boolean(a.ignored)) - Number(Boolean(b.ignored)))
             .slice(0, 8);
-          setFileSuggestions(filtered.map((entry) => ({ ...fileEntryToSuggestion(entry), group: '文件' })));
+          setFileSuggestions(filtered.map((entry) => ({ ...fileEntryToSuggestion(entry), group: t.filesGroup })));
           setSelectedSuggestionIndex(0);
         } catch {
           if (mentionGenRef.current === currentGen) {
@@ -217,7 +220,7 @@ export function useComposerCompletions({
         }
       }, 180);
     },
-    [canDelegate, canMention, canSkill, canSlash, capabilities, listThreadFiles, requestCommands, resetTrigger, searchThreadFiles, threadID]
+    [canDelegate, canMention, canSkill, canSlash, capabilities, listThreadFiles, requestCommands, resetTrigger, searchThreadFiles, t, threadID]
   );
 
   // 清理补全定时器及在途代际
@@ -280,9 +283,9 @@ export function useComposerCompletions({
   const showSuggestions = Boolean(triggerInfo) && (suggestionItems.length > 0 || Boolean(commandTriggerLoading));
   const suggestionFootnote = (triggerInfo?.trigger === '/' || triggerInfo?.trigger === '$') && commandSnapshot
     ? commandSnapshot.loading
-      ? 'Mac 正在读取命令列表，稍后会自动补全'
+      ? t.loadingCommands
       : commandSnapshot.error
-      ? '命令列表读取失败，仅显示内置命令'
+      ? t.loadCommandsFailed
       : suggestionItems[suggestionIndex]?.hint ?? null
     : null;
 

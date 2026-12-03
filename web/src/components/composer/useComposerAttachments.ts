@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useMessages } from '../../i18n/LanguageProvider';
+import { composerPartsMessages } from '../../i18n/messages/composerParts';
 import type { RemoteAttachmentUploadResult } from '../../types/contract';
 import { isImageFile } from '../../context/remoteImages';
 
@@ -28,6 +30,7 @@ export function useComposerAttachments({ attachmentsSupported, isUploadingAttach
   imagesUnsupported: boolean;
   onAddAttachments: (files: FileList | null) => void;
 }) {
+  const t = useMessages(composerPartsMessages);
   const [attachNotice, setAttachNotice] = useState<string | null>(null);
   const [isDraggingFiles, setIsDraggingFiles] = useState(false);
   const dragDepthRef = useRef(0);
@@ -43,7 +46,7 @@ export function useComposerAttachments({ attachmentsSupported, isUploadingAttach
       const picked = Array.from(files);
       const images = picked.filter(isImageFile);
       const others = picked.filter((file) => !isImageFile(file));
-      setAttachNotice(images.length > 0 ? '当前模型不支持图片，已跳过选中的图片' : null);
+      setAttachNotice(images.length > 0 ? t.imagesUnsupportedSkipped : null);
       if (others.length === 0) return;
       try {
         // FileList 不能直接构造，用 DataTransfer 把非图片文件重新打包交给上传
@@ -51,10 +54,10 @@ export function useComposerAttachments({ attachmentsSupported, isUploadingAttach
         others.forEach((file) => transfer.items.add(file));
         onAddAttachments(transfer.files);
       } catch {
-        setAttachNotice('当前浏览器不支持筛选附件，请只选择非图片文件');
+        setAttachNotice(t.browserCannotFilterAttachments);
       }
     },
-    [imagesUnsupported, onAddAttachments]
+    [imagesUnsupported, onAddAttachments, t]
   );
 
   const attachmentsAvailable =

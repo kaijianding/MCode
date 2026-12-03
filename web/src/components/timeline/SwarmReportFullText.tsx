@@ -4,6 +4,8 @@
 // 网页端拿不到结构化字段，只能按同样的前缀在汇报正文里识别。
 
 import React from 'react';
+import { useMessages } from '../../i18n/LanguageProvider';
+import { timelineMessages } from '../../i18n/messages/timeline';
 import type { RemoteSwarmReportApi } from '../../context/remoteSwarmReportApi';
 import {
   getCachedSwarmReportFull,
@@ -69,13 +71,13 @@ export interface SwarmReportFullItem {
 }
 
 /** 读取失败时的提示：存档里没有就直接显示宿主给的原文，其余按异常消息或通用文案兜底。 */
-function describeReportFullError(err: unknown): string {
+function describeReportFullError(err: unknown, t: (typeof timelineMessages)['zh-Hans']): string {
   // -32002 = 宿主找不到这份汇报的存档（internal/remote/wire/jsonrpc.go 的 ErrCodeResourceNotFound）
   if (err instanceof RpcError && err.code === -32002) {
-    return err.message || '找不到这条子代理的完整汇报';
+    return err.message || t.reportNotFound;
   }
   if (err instanceof Error && err.message) return err.message;
-  return '读取汇报全文失败，请稍后重试';
+  return t.reportLoadFailed;
 }
 
 interface SwarmReportFullRowProps {
@@ -92,6 +94,7 @@ const SwarmReportFullRow: React.FC<SwarmReportFullRowProps> = ({
   name,
   fetchReportFull
 }) => {
+  const t = useMessages(timelineMessages);
   const [text, setText] = React.useState<string>(() => getCachedSwarmReportFull(threadID, beeID) ?? '');
   const [loading, setLoading] = React.useState(false);
   const [notice, setNotice] = React.useState('');
@@ -109,20 +112,20 @@ const SwarmReportFullRow: React.FC<SwarmReportFullRowProps> = ({
     void Promise.resolve(fetchReportFull({ threadID, beeID }))
       .then((result) => {
         const full = typeof result?.text === 'string' ? result.text.trim() : '';
-        if (!full) throw new Error('存档里没有这份汇报的全文');
+        if (!full) throw new Error(t.reportEmptyInArchive);
         setCachedSwarmReportFull(threadID, beeID, full);
         if (!mountedRef.current) return;
         setText(full);
-        if (result.truncated) setNotice('全文超过了单次返回上限，这里只显示前一部分');
+        if (result.truncated) setNotice(t.reportPartialNotice);
       })
       .catch((err: unknown) => {
         if (!mountedRef.current) return;
-        setNotice(describeReportFullError(err));
+        setNotice(describeReportFullError(err, t));
       })
       .finally(() => {
         if (mountedRef.current) setLoading(false);
       });
-  }, [beeID, fetchReportFull, threadID]);
+  }, [beeID, fetchReportFull, t, threadID]);
 
   const collapse = React.useCallback(() => {
     setText('');
@@ -134,14 +137,14 @@ const SwarmReportFullRow: React.FC<SwarmReportFullRowProps> = ({
       <div className="min-w-0 max-w-full overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--card)] p-3 text-mc-body text-[var(--foreground)]">
         <div className="mb-1.5 flex items-center justify-between gap-2">
           <span className="text-mc-caption font-semibold text-[var(--foreground-muted)]">
-            {`${name} 的完整汇报`}
+            {t.fullReportTitle(name)}
           </span>
           <button
             type="button"
             onClick={collapse}
             className="min-h-[28px] shrink-0 rounded-full border border-[var(--border)] bg-[var(--card)] px-2.5 text-mc-caption font-medium text-[var(--foreground)] transition hover:bg-[var(--user-bubble)] active:scale-95"
           >
-            收起全文
+            {t.collapseFullReport}
           </button>
         </div>
         <MarkdownView text={text} />
@@ -157,12 +160,12 @@ const SwarmReportFullRow: React.FC<SwarmReportFullRowProps> = ({
           type="button"
           onClick={load}
           disabled={loading}
-          title="从宿主存档读取这份汇报的全文"
+          title={t.expandFullReportTitle}
           className="inline-flex min-h-[28px] shrink-0 items-center rounded-full border border-[var(--border)] bg-[var(--card)] px-2.5 text-mc-caption font-semibold text-[var(--foreground)] transition hover:bg-[var(--user-bubble)] active:scale-95 disabled:opacity-40"
         >
-          {loading ? '读取中…' : '展开全文'}
+          {loading ? t.loadingEllipsis : t.expandFullReport}
         </button>
-        <span className="text-mc-caption text-[var(--foreground-muted)]">{`${name} 的汇报被截断，仅显示开头一段`}</span>
+        <span className="text-mc-caption text-[var(--foreground-muted)]">{t.reportTruncatedHint(name)}</span>
       </div>
       {notice && <p className="text-mc-caption text-[var(--danger-foreground)]">{notice}</p>}
     </div>
@@ -180,6 +183,7 @@ export interface SwarmReportFullTextProps {
  * 没有截断的汇报也不渲染，所以不传新能力时行为与旧版完全一致。
  */
 export const SwarmReportFullText: React.FC<SwarmReportFullTextProps> = ({ threadID, items }) => {
+  const t = useMessages(timelineMessages);
   const { supportsReportFull, fetchReportFull } = useRemoteSwarmReportApi();
   if (!supportsReportFull) return null;
   const truncated = items.filter((item) => item.truncated && item.beeID);
@@ -192,7 +196,7 @@ export const SwarmReportFullText: React.FC<SwarmReportFullTextProps> = ({ thread
           key={`${item.beeID}:${item.report.name}`}
           threadID={threadID}
           beeID={item.beeID}
-          name={item.report.name?.trim() || '子代理'}
+          name={item.report.name?.trim() || t.beeFallback}
           fetchReportFull={fetchReportFull}
         />
       ))}

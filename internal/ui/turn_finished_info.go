@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"mcode/internal/locale"
 )
 
 // turnTopToolsLimit 是完成行 Tooltip 里常用工具排行的上限。
@@ -36,7 +38,7 @@ func collectTurnToolStats(msgs []Message, turnIndex int) turnToolStats {
 		st.calls++
 		name := toolMessageName(m)
 		if name == "" {
-			name = "未知工具"
+			name = locale.T("tlUnknownTool")
 		}
 		counts[name]++
 		if isFileEditTool(m) {
@@ -302,21 +304,21 @@ func formatTurnFinishedSummary(model string, stats turnToolStats, usage TokenUsa
 		parts = append(parts, name)
 	}
 	if duration >= time.Second {
-		parts = append(parts, "用时 "+formatShortDuration(duration))
+		parts = append(parts, locale.T("tlTurnDuration", "duration", formatShortDuration(duration)))
 	}
 	if stats.calls > 0 {
-		parts = append(parts, fmt.Sprintf("工具 %d", stats.calls))
+		parts = append(parts, locale.T("tlTurnToolsCount", "count", stats.calls))
 	}
 	if stats.changedFiles > 0 {
-		parts = append(parts, fmt.Sprintf("改动 %d 个文件", stats.changedFiles))
+		parts = append(parts, locale.T("tlTurnChangedFilesCount", "count", stats.changedFiles))
 	}
 	if usage.Output > 0 {
-		parts = append(parts, "输出 "+formatTokenCount(usage.Output))
+		parts = append(parts, locale.T("tlTurnOutputTokens", "count", formatTokenCount(usage.Output)))
 	}
 	if len(parts) == 0 {
 		return ""
 	}
-	return "已完成 · " + strings.Join(parts, " · ")
+	return locale.T("tlTurnFinishedPrefix", "summary", strings.Join(parts, " · "))
 }
 
 // formatTurnFinishedBlockTextWithInfo 在完成行主体文本后追加输出速度（能算得时），
@@ -334,7 +336,7 @@ func appendTurnEndClock(text string, end time.Time) string {
 	if text == "" || end.IsZero() {
 		return text
 	}
-	return text + " · 结束 " + end.Local().Format("01-02 15:04:05")
+	return locale.T("tlTurnEndClock", "text", text, "clock", end.Local().Format("01-02 15:04:05"))
 }
 
 // turnFinishedInfo 是完成行 Tooltip 的原始数据，交给纯函数拼文本，便于单元测试。
@@ -355,13 +357,13 @@ func formatTurnFinishedTooltip(info turnFinishedInfo) string {
 	if u.Input > 0 || u.Output > 0 || u.Cached > 0 {
 		parts := make([]string, 0, 3)
 		if u.Input > 0 {
-			parts = append(parts, "输入 "+formatTokenCount(u.Input))
+			parts = append(parts, locale.T("tlTurnTooltipInput", "count", formatTokenCount(u.Input)))
 		}
 		if u.Output > 0 {
-			parts = append(parts, "输出 "+formatTokenCount(u.Output))
+			parts = append(parts, locale.T("tlTurnTooltipOutput", "count", formatTokenCount(u.Output)))
 		}
 		if u.Cached > 0 {
-			parts = append(parts, "缓存 "+formatTokenCount(u.Cached))
+			parts = append(parts, locale.T("tlTurnTooltipCached", "count", formatTokenCount(u.Cached)))
 		}
 		lines = append(lines, strings.Join(parts, " · ")+" tokens")
 	}
@@ -370,10 +372,10 @@ func formatTurnFinishedTooltip(info turnFinishedInfo) string {
 	}
 	extra := make([]string, 0, 2)
 	if hit := turnCacheHitRate(u); hit != "" {
-		extra = append(extra, "缓存命中 "+hit)
+		extra = append(extra, locale.T("tlTurnTooltipCacheHit", "rate", hit))
 	}
 	if info.hasCost {
-		extra = append(extra, "估算 "+formatTurnCost(info.costUSD))
+		extra = append(extra, locale.T("tlTurnTooltipCostEst", "cost", formatTurnCost(info.costUSD)))
 	}
 	if len(extra) > 0 {
 		lines = append(lines, strings.Join(extra, " · "))
@@ -383,14 +385,14 @@ func formatTurnFinishedTooltip(info turnFinishedInfo) string {
 		for _, t := range info.stats.topTools {
 			parts = append(parts, fmt.Sprintf("%s×%d", t.Name, t.Count))
 		}
-		lines = append(lines, "工具 "+strings.Join(parts, " · "))
+		lines = append(lines, locale.T("tlTurnTooltipTools", "list", strings.Join(parts, " · ")))
 	}
 	times := make([]string, 0, 2)
 	if !info.start.IsZero() {
-		times = append(times, "开始 "+info.start.Local().Format("01-02 15:04:05"))
+		times = append(times, locale.T("tlTurnTooltipStart", "clock", info.start.Local().Format("01-02 15:04:05")))
 	}
 	if !info.end.IsZero() {
-		times = append(times, "结束 "+info.end.Local().Format("01-02 15:04:05"))
+		times = append(times, locale.T("tlTurnTooltipEnd", "clock", info.end.Local().Format("01-02 15:04:05")))
 	}
 	if len(times) > 0 {
 		lines = append(lines, strings.Join(times, " · "))

@@ -1,3 +1,5 @@
+import { msg } from '../../i18n';
+import { timelineMessages } from '../../i18n/messages/timeline';
 import type { ThreadMessage } from './projection';
 
 /**
@@ -113,11 +115,12 @@ export function toolSegmentOpen(
 
 /** 运行中的段折叠时的只读预览：最近几条工具调用的名字（对齐桌面端 toolGroupPreviewTools）。 */
 export function toolSegmentPreviewText(entries: ThreadMessage[], limit = 3): string {
+  const t = msg(timelineMessages);
   const names: string[] = [];
   for (let index = entries.length - 1; index >= 0 && names.length < limit; index -= 1) {
     const entry = entries[index];
     if (!isToolCallEntry(entry)) continue;
-    names.unshift((entry.toolName || '').trim() || '工具调用');
+    names.unshift((entry.toolName || '').trim() || t.toolCallFallback);
   }
   return names.join(' · ');
 }

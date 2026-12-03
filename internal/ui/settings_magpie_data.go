@@ -5,6 +5,8 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
+
+	"mcode/internal/locale"
 )
 
 // refreshMagpieGatewaySnapshots 刷新网关变更影响的快照和模型目录。
@@ -174,9 +176,9 @@ func renderMagpieGatewayListRow(c *ui.Context, st *SettingsState, gw CustomEndpo
 	status := magpieGatewayStatusOf(gw, endpoints)
 	pill := status
 	if status.Kind == magpieGatewayStatusDanger {
-		pill.Text = "连接失败"
+		pill.Text = locale.T("setExtConnectFailed")
 	}
-	row := ui.ButtonBase(c.Key("row-magpie-gateway-"+gw.ID)).Label("打开 "+gw.Name).FillWidth().
+	row := ui.ButtonBase(c.Key("row-magpie-gateway-"+gw.ID)).Label(locale.T("setExtOpenItem", "name", gw.Name)).FillWidth().
 		Padding(settingsRowPadY, settingsRowPadX).MinHeight(settingsRowMinHeight)
 	if row.Hovered() {
 		row.Background(ThemeHover(c))
@@ -235,26 +237,27 @@ func renderMagpieGatewaySheetBody(c *ui.Context, st *SettingsState, gatewayID st
 		confirm := st.endpoints.deleteConfirmID == gatewayID
 		st.mu.Unlock()
 		renderSettingsSection(c, "sec-magpie-gateway-operations", "", func() {
-			renderSettingRow(c, "row-magpie-gateway-enabled", "启用", func() {
+			renderSettingRow(c, "row-magpie-gateway-enabled", locale.T("setExtEnabled"), func() {
 				// 开关的无障碍标签带上网关名，行内标题保持「启用」。
-				enabledSetting := setting{ID: "row-magpie-gateway-enabled", Title: "启用 " + gateway.Name}
+				enabledSetting := setting{ID: "row-magpie-gateway-enabled", Title: locale.T("setExtEnableItem", "name", gateway.Name)}
 				toggleFunc(
 					func(*SettingsState) (bool, bool) { return gateway.Enabled, busy },
 					func(st *SettingsState, on bool) { toggleCustomEndpointEnabled(st, gateway, on) },
 				).render(c, st, enabledSetting)
 			})
 			renderSettingsDivider(c, "div-magpie-gateway-operations")
-			renderSettingRow(c, "row-magpie-gateway-operations", "管理", func() {
+			renderSettingRow(c, "row-magpie-gateway-operations", locale.T("setExtManage"), func() {
 				ui.Row(c.Key("magpie-sheet-operations")).Gap(settingsCompactPadX).Children(func() {
-					refresh := ui.ButtonBase(c.Key("magpie-sheet-refresh")).Label("刷新").Disabled(busy)
+					refreshLabel := locale.T("setExtRefresh")
+					refresh := ui.ButtonBase(c.Key("magpie-sheet-refresh")).Label(refreshLabel).Disabled(busy)
 					if refresh.Clicked() {
 						st.refreshPiMagpieEndpoints()
 						st.invalidate()
 					}
-					refresh.Children(func() { ui.Text(c, "刷新") })
-					label := "删除"
+					refresh.Children(func() { ui.Text(c, refreshLabel) })
+					label := locale.T("commonDelete")
 					if confirm {
-						label = "确认删除"
+						label = locale.T("setExtConfirmDelete")
 					}
 					del := ui.ButtonBase(c.Key("magpie-sheet-delete")).Label(label).Disabled(busy)
 					if del.Clicked() {
@@ -317,7 +320,7 @@ func renderMagpiePersonasSheetBody(c *ui.Context, st *SettingsState) {
 					closeCustomEndpointForm(st)
 					openCustomEndpointForm(st, &gw, endpointFormScopeMagpie)
 				} else {
-					st.endpoints.editErr = "请先保存或取消更改"
+					st.endpoints.editErr = locale.T("setExtMagpieSaveOrCancelFirst")
 				}
 				st.mu.Unlock()
 				st.invalidate()

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
 )
 
 func renderAutomationEditor(c *ui.Context, s *chatState, as *automationState, isNew bool, selectedID, formErr string, saving, confirmDelete bool, runningIDs, busyIDs map[string]bool, selectedUnread int, includeArchived, runsLoading bool, runsErr string, runs []AutomationRun, runRead map[string]time.Time, runArchived map[string]bool, openRunID string) {
@@ -20,7 +21,7 @@ func renderAutomationEditor(c *ui.Context, s *chatState, as *automationState, is
 		Children(func() {
 			title := as.name
 			if isNew {
-				title = "新建自动化"
+				title = locale.T("swmAutoNew")
 			}
 			ui.Text(c, title).
 				FontSize(uiFont(TypePageTitle)).
@@ -30,20 +31,20 @@ func renderAutomationEditor(c *ui.Context, s *chatState, as *automationState, is
 		})
 	if as.confirmRun {
 		ui.Row(c.Key("automation-confirm-run")).Gap(Space2).Wrap().Children(func() {
-			Button(c.Key("automation-save-run"), ButtonOpts{Text: "保存后运行", Label: "automation-save-run", Disabled: saving, OnClick: func() { as.confirmRun = false; as.runAfterSave = true; s.saveAutomation() }, Variant: ButtonPrimary})
-			Button(c.Key("automation-saved-run"), ButtonOpts{Text: "按已保存配置运行", Label: "automation-saved-run", Disabled: saving, OnClick: func() {
+			Button(c.Key("automation-save-run"), ButtonOpts{Text: locale.T("swmAutoSaveAndRun"), Label: "automation-save-run", Disabled: saving, OnClick: func() { as.confirmRun = false; as.runAfterSave = true; s.saveAutomation() }, Variant: ButtonPrimary})
+			Button(c.Key("automation-saved-run"), ButtonOpts{Text: locale.T("swmAutoRunSavedConfig"), Label: "automation-saved-run", Disabled: saving, OnClick: func() {
 				as.confirmRun = false
 				as.editorOpen = false
 				as.stopSchedulePreview()
 				s.runAutomationNow(selectedID)
 			}, Variant: ButtonSecondary})
-			Button(c.Key("automation-cancel-run"), ButtonOpts{Text: "取消", Label: "automation-cancel-run", OnClick: func() { as.confirmRun = false; s.invalidate() }, Variant: ButtonGhost})
+			Button(c.Key("automation-cancel-run"), ButtonOpts{Text: locale.T("commonCancel"), Label: "automation-cancel-run", OnClick: func() { as.confirmRun = false; s.invalidate() }, Variant: ButtonGhost})
 		})
 	}
 	if as.conflict {
 		ui.Row(c.Key("automation-conflict-banner")).FillWidth().Gap(Space2).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "数据已在别处被修改，请刷新后重试").TextColor(ThemeWarning(c)).Grow(1)
-			Button(c.Key("automation-conflict-refresh"), ButtonOpts{Text: "刷新", Label: "automation-conflict-refresh", Variant: ButtonPrimary, OnClick: func() {
+			ui.Text(c, locale.T("swmAutoConflictModified")).TextColor(ThemeWarning(c)).Grow(1)
+			Button(c.Key("automation-conflict-refresh"), ButtonOpts{Text: locale.T("swmRefresh"), Label: "automation-conflict-refresh", Variant: ButtonPrimary, OnClick: func() {
 				automationMu.Lock()
 				as.conflict = false
 				as.draftBaseline = as.draft()
@@ -87,7 +88,7 @@ func renderAutomationEditor(c *ui.Context, s *chatState, as *automationState, is
 						FillWidth().
 						Gap(Space1).
 						Children(func() {
-							ui.Text(c, "名称").
+							ui.Text(c, locale.T("swmAutoFieldName")).
 								FontSize(uiFont(TypeFootnote)).
 								FontWeight(500).
 								TextColor(ThemeSecondaryText(c))
@@ -101,7 +102,7 @@ func renderAutomationEditor(c *ui.Context, s *chatState, as *automationState, is
 						FillWidth().
 						Gap(Space1).
 						Children(func() {
-							ui.Text(c, "要执行的任务").
+							ui.Text(c, locale.T("swmAutoFieldTask")).
 								FontSize(uiFont(TypeFootnote)).
 								FontWeight(500).
 								TextColor(ThemeSecondaryText(c))
@@ -111,9 +112,9 @@ func renderAutomationEditor(c *ui.Context, s *chatState, as *automationState, is
 								FillWidth()
 						})
 
-					ui.Text(c, "计划").FontSize(uiFont(TypeBody)).FontWeight(500).TextColor(ThemePrimaryText(c))
+					ui.Text(c, locale.T("swmAutoSectionSchedule")).FontSize(uiFont(TypeBody)).FontWeight(500).TextColor(ThemePrimaryText(c))
 					renderAutomationScheduleFields(c, s, as)
-					ui.Text(c, "执行").FontSize(uiFont(TypeBody)).FontWeight(500).TextColor(ThemePrimaryText(c))
+					ui.Text(c, locale.T("swmAutoSectionExecution")).FontSize(uiFont(TypeBody)).FontWeight(500).TextColor(ThemePrimaryText(c))
 
 					// 模型与权限：只在每次运行新建会话时生效，心跳模式沿用原会话设置
 					heartbeat := as.runMode == "heartbeat"
@@ -130,7 +131,7 @@ func renderAutomationEditor(c *ui.Context, s *chatState, as *automationState, is
 								Gap(Space2).
 								AlignItems(ui.Center).
 								Children(func() {
-									ui.Text(c, "模型").
+									ui.Text(c, locale.T("swmAutoFieldModel")).
 										FontSize(uiFont(TypeFootnote)).
 										TextColor(ThemeSecondaryText(c))
 									followsDefault := strings.TrimSpace(as.provider) == "" && strings.TrimSpace(as.model) == ""
@@ -139,12 +140,12 @@ func renderAutomationEditor(c *ui.Context, s *chatState, as *automationState, is
 										Model:    as.model,
 										Effort:   as.effort,
 									}, s.invalidate)
-									capsule := "跟随默认"
+									capsule := locale.T("swmAutoPermDefault")
 									if !followsDefault {
 										capsule = modelShortDisplayName(providers, resolved.Provider, resolved.Model)
 									}
 									// 胶囊只显示短名，悬停提示补上模型全名与强度；跟随默认时只保留用途说明
-									tooltip := "每次运行新建会话使用的模型，跟随默认表示沿用默认模型"
+									tooltip := locale.T("swmAutoModelTooltip")
 									if !followsDefault {
 										tooltip = modelCapsuleFullNameTip(tooltip, providers, resolved)
 									}
@@ -156,7 +157,7 @@ func renderAutomationEditor(c *ui.Context, s *chatState, as *automationState, is
 										CapsuleLabel:   capsule,
 										NoEffortSignal: followsDefault,
 										Tooltip:        tooltip,
-										TriggerLabel:   "选择自动化的模型",
+										TriggerLabel:   locale.T("swmAutoSelectModelA11y"),
 										Disabled:       heartbeat,
 										OnPickModel: func(_ ModelPickerSide, prov ProviderInfo, m ModelInfo) {
 											automationMu.Lock()
@@ -189,22 +190,22 @@ func renderAutomationEditor(c *ui.Context, s *chatState, as *automationState, is
 								Gap(Space2).
 								AlignItems(ui.Center).
 								Children(func() {
-									ui.Text(c, "权限").
+									ui.Text(c, locale.T("swmAutoFieldPermission")).
 										FontSize(uiFont(TypeFootnote)).
 										TextColor(ThemeSecondaryText(c))
 									curLabel := automationRuntimeModeLabel(as.runtimeMode)
 									labels := make([]string, 0, len(automationRuntimeModeOptions))
 									for _, opt := range automationRuntimeModeOptions {
-										labels = append(labels, opt.Label)
+										labels = append(labels, locale.T(opt.LabelKey))
 									}
 									modeSel := ui.Select(c.Key("automation-runtime-mode-select"), &curLabel, labels).
-										Label("权限模式").
-										Width(150).
+										Label(locale.T("swmAutoPermModeA11y")).
+										MinWidth(150).
 										Disabled(heartbeat)
 									if modeSel.Changed() {
 										next := ""
 										for _, opt := range automationRuntimeModeOptions {
-											if opt.Label == curLabel {
+											if locale.T(opt.LabelKey) == curLabel {
 												next = opt.Value
 												break
 											}
@@ -218,9 +219,9 @@ func renderAutomationEditor(c *ui.Context, s *chatState, as *automationState, is
 								})
 						})
 
-					ui.Text(c, "停止与补跑").FontSize(uiFont(TypeBody)).FontWeight(500).TextColor(ThemePrimaryText(c))
+					ui.Text(c, locale.T("swmAutoSectionLimits")).FontSize(uiFont(TypeBody)).FontWeight(500).TextColor(ThemePrimaryText(c))
 					ui.Column(c.Key("form-stop-when-group")).FillWidth().Gap(Space1).Children(func() {
-						ui.Text(c, "达到条件").FontSize(uiFont(TypeFootnote)).FontWeight(500).TextColor(ThemeSecondaryText(c))
+						ui.Text(c, locale.T("swmAutoStopWhenField")).FontSize(uiFont(TypeFootnote)).FontWeight(500).TextColor(ThemeSecondaryText(c))
 						ui.TextInput(c.Key("automation-stop-when-input"), &as.stopWhen).Label("automation-stop-when-input").FillWidth()
 					})
 					ui.Row(c.Key("form-limits-row")).
@@ -234,7 +235,7 @@ func renderAutomationEditor(c *ui.Context, s *chatState, as *automationState, is
 								Gap(Space2).
 								AlignItems(ui.Center).
 								Children(func() {
-									ui.Text(c, "最多连续失败").
+									ui.Text(c, locale.T("swmAutoMaxConsecutiveFailures")).
 										FontSize(uiFont(TypeFootnote)).
 										TextColor(ThemeSecondaryText(c))
 									maxFailuresVal := 3.0
@@ -247,7 +248,7 @@ func renderAutomationEditor(c *ui.Context, s *chatState, as *automationState, is
 										maxFailuresVal = 10
 									}
 									failuresStepper := ui.Stepper(c.Key("automation-max-failures-stepper"), &maxFailuresVal, 1, 10, 1).
-										Label("最多连续失败次数")
+										Label(locale.T("swmAutoMaxConsecutiveFailuresA11y"))
 									if failuresStepper.Changed() {
 										next := strconv.Itoa(int(maxFailuresVal))
 										automationMu.Lock()
@@ -266,7 +267,7 @@ func renderAutomationEditor(c *ui.Context, s *chatState, as *automationState, is
 								Gap(Space2).
 								AlignItems(ui.Center).
 								Children(func() {
-									ui.Text(c, "最多运行次数").
+									ui.Text(c, locale.T("swmAutoMaxRunsField")).
 										FontSize(uiFont(TypeFootnote)).
 										TextColor(ThemeSecondaryText(c))
 									ui.TextInput(c.Key("automation-max-runs-input"), &as.maxRunsInput).
@@ -290,18 +291,20 @@ func renderAutomationEditor(c *ui.Context, s *chatState, as *automationState, is
 								automationMu.Unlock()
 								s.invalidate()
 							}
-							ui.Text(c, "错过后补跑一次").
+							ui.Text(c, locale.T("swmAutoCatchUpOnce")).
 								FontSize(uiFont(TypeFootnote)).
 								TextColor(ThemeSecondaryText(c))
 						})
 					if isNew {
-						choice := "创建并启用"
+						createEnable := locale.T("swmAutoCreateEnable")
+						createPaused := locale.T("swmAutoCreatePaused")
+						choice := createEnable
 						if !as.enabled {
-							choice = "创建为暂停"
+							choice = createPaused
 						}
 						ui.Row(c.Key("automation-create-mode-row")).Gap(Space2).AlignItems(ui.Center).Children(func() {
-							if ui.Select(c.Key("automation-create-mode"), &choice, []string{"创建并启用", "创建为暂停"}).Label("创建状态").Width(140).Changed() {
-								as.enabled = choice != "创建为暂停"
+							if ui.Select(c.Key("automation-create-mode"), &choice, []string{createEnable, createPaused}).Label(locale.T("swmAutoCreateStatusA11y")).MinWidth(140).Changed() {
+								as.enabled = choice != createPaused
 							}
 						})
 					}
@@ -310,10 +313,10 @@ func renderAutomationEditor(c *ui.Context, s *chatState, as *automationState, is
 		})
 	ui.Row(c.Key("automation-editor-footer")).FillWidth().Gap(Space2).AlignItems(ui.Center).Children(func() {
 		if !isNew {
-			Button(c.Key("automation-editor-run"), ButtonOpts{Text: "立即运行", Disabled: saving || runningIDs[selectedID], OnClick: func() { s.requestAutomationRun(selectedID) }, Variant: ButtonSecondary})
+			Button(c.Key("automation-editor-run"), ButtonOpts{Text: locale.T("swmAutoRunNow"), Disabled: saving || runningIDs[selectedID], OnClick: func() { s.requestAutomationRun(selectedID) }, Variant: ButtonSecondary})
 		}
 		ui.Box(c.Key("automation-editor-footer-spacer")).Grow(1)
-		Button(c.Key("automation-cancel"), ButtonOpts{Text: "取消", Label: "取消编辑", OnClick: func() {
+		Button(c.Key("automation-cancel"), ButtonOpts{Text: locale.T("commonCancel"), Label: locale.T("swmAutoCancelEditA11y"), OnClick: func() {
 			automationMu.Lock()
 			if as.dirty() {
 				as.confirmDiscard = true
@@ -323,11 +326,11 @@ func renderAutomationEditor(c *ui.Context, s *chatState, as *automationState, is
 			automationMu.Unlock()
 			s.invalidate()
 		}, Variant: ButtonSecondary})
-		label := "保存"
+		label := locale.T("commonSave")
 		if isNew {
-			label = "创建并启用"
+			label = locale.T("swmAutoCreateEnable")
 			if !as.enabled {
-				label = "创建为暂停"
+				label = locale.T("swmAutoCreatePaused")
 			}
 		}
 		Button(c.Key("automation-save"), ButtonOpts{Text: label, Label: "automation-save", Disabled: saving || strings.TrimSpace(as.name) == "" || strings.TrimSpace(as.prompt) == "", OnClick: func() { s.saveAutomation() }, Variant: ButtonPrimary})

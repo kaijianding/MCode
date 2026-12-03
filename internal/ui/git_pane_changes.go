@@ -13,6 +13,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/git"
+	"mcode/internal/locale"
 )
 
 type gitChangesClient interface {
@@ -63,7 +64,7 @@ type gitChangesGroup struct {
 }
 
 func gitChangesGroups(entries []git.StatusEntry) [3]gitChangesGroup {
-	groups := [3]gitChangesGroup{{name: "冲突"}, {name: "已暂存"}, {name: "更改"}}
+	groups := [3]gitChangesGroup{{name: locale.T("gitGroupConflicts")}, {name: locale.T("gitGroupStaged")}, {name: locale.T("gitGroupChanges")}}
 	for _, e := range entries {
 		if gitEntryConflicted(e) {
 			groups[0].entries = append(groups[0].entries, e)
@@ -81,12 +82,12 @@ func gitChangesGroups(entries []git.StatusEntry) [3]gitChangesGroup {
 
 func gitChangesCommitLabel(staged, changed int, amend bool) string {
 	if amend {
-		return "修改上次提交"
+		return locale.T("gitAmendCommit")
 	}
 	if staged > 0 {
-		return fmt.Sprintf("提交 %d 个文件", staged)
+		return locale.T("gitCommitFiles", "count", staged)
 	}
-	return fmt.Sprintf("提交全部 %d 个文件", changed)
+	return locale.T("gitCommitAllFiles", "count", changed)
 }
 
 func gitChangesCommitDisabled(message string, changes int, amend, busy bool) bool {
@@ -103,7 +104,7 @@ func gitChangesPaths(entries []git.StatusEntry) []string {
 
 func gitChangesIgnore(root, name string) error {
 	if root == "" || name == "" || strings.ContainsAny(name, "\r\n") {
-		return fmt.Errorf("无法忽略此路径")
+		return fmt.Errorf("%s", locale.T("gitIgnorePathError"))
 	}
 	file := filepath.Join(root, ".gitignore")
 	data, err := os.ReadFile(file)
@@ -175,9 +176,9 @@ func gitChangesDiscard(ps *gitPaneState, st *gitChangesState, client gitChangesC
 	gitChangesRun(ps, st, "discard:"+paths[0], func(ctx context.Context) error {
 		snap, err := client.GitDiscardFiles(ctx, threadID, paths)
 		if err == nil {
-			label := fmt.Sprintf("已丢弃 %d 个文件", len(paths))
+			label := locale.T("gitDiscardedFiles", "count", len(paths))
 			if len(paths) == 1 {
-				label = "已丢弃 " + path.Base(paths[0])
+				label = locale.T("gitDiscardedFile", "name", path.Base(paths[0]))
 			}
 			ps.showUndo(label, snap)
 		}
@@ -196,20 +197,20 @@ func gitFileMenu(m *ui.Menu, c *ui.Context, s *chatState, threadID string, ps *g
 	root := ps.state.WorkDir
 	ps.mu.Unlock()
 	conflicted := gitEntryConflicted(entry)
-	if onLineStage != nil && !conflicted && entry.Index != '?' && m.Item("逐行暂存…").Chosen() {
+	if onLineStage != nil && !conflicted && entry.Index != '?' && m.Item(locale.T("gitLineStagingDots")).Chosen() {
 		onLineStage()
 	}
-	if m.Item("文件历史").Chosen() {
+	if m.Item(locale.T("gitFileHistory")).Chosen() {
 		openGitFileHistory(ps, entry.Path)
 		inspectorSelect(s, sidePaneGitID, false)
 	}
 	blocked := entry.Index == '?' || entry.Index == 'D' || entry.Worktree == 'D'
-	if m.Item("逐行追溯").Disabled(blocked).Chosen() {
+	if m.Item(locale.T("gitBlame")).Disabled(blocked).Chosen() {
 		openGitBlame(ps, entry.Path)
 		inspectorSelect(s, sidePaneGitID, false)
 	}
 	m.Separator()
-	if m.Item("在编辑器打开").Disabled(entry.Worktree == 'D').Chosen() {
+	if m.Item(locale.T("gitOpenInEditor")).Disabled(entry.Worktree == 'D').Chosen() {
 		s.openFileAtLocation(fileJumpRequest{
 			Path:     entry.Path,
 			WorkDir:  root,
@@ -217,7 +218,7 @@ func gitFileMenu(m *ui.Menu, c *ui.Context, s *chatState, threadID string, ps *g
 			Target:   fileJumpBuiltIn,
 		})
 	}
-	if m.Item("在外部编辑器打开").Disabled(entry.Worktree == 'D').Chosen() {
+	if m.Item(locale.T("gitOpenInExternalEditor")).Disabled(entry.Worktree == 'D').Chosen() {
 		s.openFileAtLocation(fileJumpRequest{
 			Path:     entry.Path,
 			WorkDir:  root,
@@ -225,7 +226,7 @@ func gitFileMenu(m *ui.Menu, c *ui.Context, s *chatState, threadID string, ps *g
 			Target:   fileJumpExternal,
 		})
 	}
-	if m.Item("在文件面板中显示").Disabled(entry.Worktree == 'D').Chosen() {
+	if m.Item(locale.T("gitRevealInFiles")).Disabled(entry.Worktree == 'D').Chosen() {
 		inspectorSelect(s, sidePaneFileID, false)
 		dir := path.Dir(entry.Path)
 		if dir == "." {
@@ -234,10 +235,10 @@ func gitFileMenu(m *ui.Menu, c *ui.Context, s *chatState, threadID string, ps *g
 		s.fileTreeRevealDir(threadID, dir)
 		s.fileTreeSelect(entry.Path, 0)
 	}
-	if m.Item("复制路径").Chosen() {
+	if m.Item(locale.T("gitCopyPath")).Chosen() {
 		c.WriteClipboard(entry.Path)
 	}
-	if client != nil && m.Item("加入 .gitignore").Disabled(busy).Chosen() {
+	if client != nil && m.Item(locale.T("gitAddToGitignore")).Disabled(busy).Chosen() {
 		gitChangesRun(ps, st, "ignore:"+entry.Path, func(context.Context) error { return gitChangesIgnore(root, entry.Path) })
 	}
 }
@@ -407,7 +408,7 @@ func renderGitCommitComposerBody(c *ui.Context, s *chatState, threadID string, p
 				if len(sha) > 7 {
 					sha = sha[:7]
 				}
-				s.setToast("已提交 " + sha)
+				s.setToast(locale.T("gitCommittedSHA", "sha", sha))
 				if push {
 					s.gitChanged(threadID)
 					st.mu.Lock()
@@ -416,7 +417,7 @@ func renderGitCommitComposerBody(c *ui.Context, s *chatState, threadID string, p
 					s.invalidate()
 					err := s.client.GitPush(ctx, threadID)
 					if err == nil {
-						s.setToast("已推送")
+						s.setToast(locale.T("gitPushed"))
 					}
 					return err
 				}
@@ -449,27 +450,27 @@ func renderGitCommitComposerBody(c *ui.Context, s *chatState, threadID string, p
 	}
 	ui.Column(c.Key("git-changes-commit-card")).FillWidth().Shrink(0).Padding(Space3).Gap(Space2).BorderWidth(Hairline, 0, 0, 0).BorderColor(ThemeBorder(c)).Transition(motionCollapse(c)).Children(func() {
 		if amend {
-			chip := ui.ButtonBase(c.Key("git-changes-amend-chip")).Label("关闭修改上次提交").Tooltip("修改上次提交").Height(ControlSM).Padding(0, Space2).Gap(Space1).Radius(RadiusSM).AlignItems(ui.Center).Background(ThemeHover(c))
+			chip := ui.ButtonBase(c.Key("git-changes-amend-chip")).Label(locale.T("gitCloseAmendCommit")).Tooltip(locale.T("gitAmendCommit")).Height(ControlSM).Padding(0, Space2).Gap(Space1).Radius(RadiusSM).AlignItems(ui.Center).Background(ThemeHover(c))
 			if pushed {
-				chip.Tooltip("上次提交已推送，修改后需要强制推送")
+				chip.Tooltip(locale.T("gitAmendPushedTip"))
 			}
 			chip.OnClick(func() { st.mu.Lock(); st.amend = false; st.mu.Unlock() })
 			chip.Children(func() {
 				if pushed {
 					ui.Icon(c, IconAlertTriangle()).Size(IconSM, IconSM).TextColor(ThemeWarning(c))
 				}
-				ui.Text(c, "修改上次提交").FontSize(uiFont(TypeCaption))
+				ui.Text(c, locale.T("gitAmendCommit")).FontSize(uiFont(TypeCaption))
 				ui.Icon(c, IconX()).Size(IconSM, IconSM).TextColor(ThemeSecondaryText(c))
 			})
 		}
 		var area ui.Element
 		ui.Column(c.Key("git-changes-input-row")).FillWidth().Children(func() {
 			const messageRightPadding = ControlSM + Space3
-			placeholder := "提交信息"
+			placeholder := locale.T("gitCommitMessage")
 			if generating || autoGenerate {
-				placeholder = "正在生成…"
+				placeholder = locale.T("gitGenerating")
 			}
-			area = ui.TextArea(c.Key("git-changes-message"), &draft).Label("提交信息").Placeholder(placeholder).FontSize(uiFont(TypeBody)).FillWidth().MinWidth(0).Padding(Space2, messageRightPadding, Space2, Space3)
+			area = ui.TextArea(c.Key("git-changes-message"), &draft).Label(locale.T("gitCommitMessage")).Placeholder(placeholder).FontSize(uiFont(TypeBody)).FillWidth().MinWidth(0).Padding(Space2, messageRightPadding, Space2, Space3)
 			textWidth := area.Bounds().W - ControlSM - Space3*2
 			if textWidth <= 0 {
 				textWidth = max(ControlLG, width-Space8*2)
@@ -484,9 +485,9 @@ func renderGitCommitComposerBody(c *ui.Context, s *chatState, threadID string, p
 				st.mu.Unlock()
 				gitChangesDrafts.Store(state.WorkDir, draft)
 			})
-			aiLabel, aiIcon := "生成提交信息", IconSparkles()
+			aiLabel, aiIcon := locale.T("gitGenerateCommitMessage"), IconSparkles()
 			if generating || autoGenerate {
-				aiLabel, aiIcon = "取消生成", IconStopFilled()
+				aiLabel, aiIcon = locale.T("gitCancelGenerate"), IconStopFilled()
 			}
 			IconButton(c, IconButtonProps{Key: "git-changes-ai", Icon: aiIcon, Label: aiLabel, Tooltip: aiLabel, Variant: ButtonGhost, Size: ControlSM, Disabled: !generating && !autoGenerate && !isGenerateCommitMessageEnabled(s), OnClick: generate}).Absolute().Right(Space2).Bottom(Space2)
 		})
@@ -528,7 +529,7 @@ func renderGitCommitComposerBody(c *ui.Context, s *chatState, threadID string, p
 		})
 		label := gitChangesCommitLabel(len(groups[1].entries), len(groups[2].entries), amend)
 		if queued {
-			label = "生成后提交"
+			label = locale.T("gitCommitAfterGenerate")
 		}
 		disabled := (gitChangesCommitDisabled(draft, len(entries), amend, busy) && !(generating && strings.TrimSpace(draft) == "" && len(entries) > 0 && !busy)) || len(groups[0].entries) > 0 || syncing
 
@@ -537,13 +538,13 @@ func renderGitCommitComposerBody(c *ui.Context, s *chatState, threadID string, p
 			scale := motionPressScale(c, b, "git-changes-commit-press", !disabled && b.Pressed())
 			b.Scale(scale, scale)
 			if strings.TrimSpace(draft) == "" && !generating {
-				b.Tooltip("请输入提交信息")
+				b.Tooltip(locale.T("gitEnterCommitMessage"))
 			} else if len(entries) == 0 {
-				b.Tooltip("没有改动")
+				b.Tooltip(locale.T("gitNoChanges"))
 			} else if len(groups[0].entries) > 0 {
-				b.Tooltip("请先解决冲突")
+				b.Tooltip(locale.T("gitResolveConflictsFirst"))
 			} else if syncing {
-				b.Tooltip("Git 操作进行中")
+				b.Tooltip(locale.T("gitOpInProgress"))
 			}
 			b.OnClick(func() { commit(false) })
 			b.Children(func() {
@@ -559,7 +560,7 @@ func renderGitCommitComposerBody(c *ui.Context, s *chatState, threadID string, p
 					ui.Text(c, shortcutDisplay("⌘⏎")).FontSize(uiFont(TypeCaption)).TextColor(ThemeOnAccent(c).Alpha(0.7))
 				}
 			})
-			more := ui.ButtonBase(c.Key("git-changes-commit-more")).Label("提交选项").Height(ControlLG).Width(ControlLG).Radius(RadiusSM).Disabled(busy).Background(ThemeAccent(c)).Transition(motionFeedback(c))
+			more := ui.ButtonBase(c.Key("git-changes-commit-more")).Label(locale.T("gitCommitOptions")).Height(ControlLG).Width(ControlLG).Radius(RadiusSM).Disabled(busy).Background(ThemeAccent(c)).Transition(motionFeedback(c))
 			scale = motionPressScale(c, more, "git-changes-more-press", !busy && more.Pressed())
 			more.Scale(scale, scale)
 			if more.Hovered() && !busy {
@@ -577,15 +578,15 @@ func renderGitCommitComposerBody(c *ui.Context, s *chatState, threadID string, p
 				popoverCard(c, ui.Column(c.Key("git-changes-commit-menu"))).Padding(Space1).FocusGroup(ui.Vertical).Children(func() {
 					menuRow(c, menuRowProps{
 						Key:      "git-changes-commit-push",
-						Label:    "提交并推送",
-						Title:    "提交并推送",
+						Label:    locale.T("gitCommitAndPush"),
+						Title:    locale.T("gitCommitAndPush"),
 						Disabled: disabled,
 						OnClick:  func() { st.menu = false; commit(true) },
 					})
 					menuRow(c, menuRowProps{
 						Key:      "git-changes-commit-amend",
-						Label:    "修改上次提交",
-						Title:    "修改上次提交",
+						Label:    locale.T("gitAmendCommit"),
+						Title:    locale.T("gitAmendCommit"),
 						Disabled: busy,
 						OnClick: func() {
 							st.menu = false
@@ -621,9 +622,9 @@ func renderGitChangesDialogs(c *ui.Context, ps *gitPaneState, st *gitChangesStat
 		Key:             "git-changes-discard-confirm",
 		Open:            confirm,
 		Tone:            ConfirmDanger,
-		Title:           fmt.Sprintf("撤销全部 %d 个文件的改动？", len(groups[2].entries)),
-		ConfirmLabel:    "撤销",
-		CancelLabel:     "取消",
+		Title:           locale.T("gitDiscardAllConfirmTitle", "count", len(groups[2].entries)),
+		ConfirmLabel:    locale.T("gitDiscard"),
+		CancelLabel:     locale.T("commonCancel"),
 		CancelAutoFocus: true,
 		OnConfirm: func() {
 			st.mu.Lock()
@@ -640,13 +641,13 @@ func renderGitChangesDialogs(c *ui.Context, ps *gitPaneState, st *gitChangesStat
 	discardTitle := ""
 	discardBody := ""
 	if confirmPath != "" {
-		discardTitle = fmt.Sprintf("撤销 %s 的改动？", path.Base(confirmPath))
-		discardBody = fmt.Sprintf("将丢弃整个文件 %s 中暂存区以外的改动。", confirmPath)
+		discardTitle = locale.T("gitDiscardFileConfirmTitle", "name", path.Base(confirmPath))
+		discardBody = locale.T("gitDiscardFileConfirmBody", "path", confirmPath)
 	}
 	busy := gitPaneAgentBusy(ps.owner, threadID)
 	tip := ""
 	if busy {
-		tip = "Agent 正在修改此工作区"
+		tip = locale.T("gitAgentBusy")
 	}
 	RenderConfirmDialog(c, ConfirmDialog{
 		Key:             "git-changes-discard-file-confirm",
@@ -654,8 +655,8 @@ func renderGitChangesDialogs(c *ui.Context, ps *gitPaneState, st *gitChangesStat
 		Tone:            ConfirmDanger,
 		Title:           discardTitle,
 		Body:            discardBody,
-		ConfirmLabel:    "确认撤销",
-		CancelLabel:     "取消",
+		ConfirmLabel:    locale.T("gitConfirmDiscard"),
+		CancelLabel:     locale.T("commonCancel"),
 		CancelAutoFocus: true,
 		ConfirmDisabled: busy,
 		ConfirmTooltip:  tip,
@@ -681,9 +682,9 @@ func renderGitChangesDialogs(c *ui.Context, ps *gitPaneState, st *gitChangesStat
 		Key:             "git-changes-commit-confirm",
 		Open:            pendingCommit != nil,
 		Tone:            ConfirmSafe,
-		Title:           "Agent 仍在修改，仍要提交？",
-		ConfirmLabel:    "提交",
-		CancelLabel:     "取消",
+		Title:           locale.T("gitCommitWhileAgentBusyTitle"),
+		ConfirmLabel:    locale.T("gitCommit"),
+		CancelLabel:     locale.T("commonCancel"),
 		CancelAutoFocus: true,
 		OnConfirm: func() {
 			st.mu.Lock()

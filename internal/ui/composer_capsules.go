@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
 )
 
 // 输入区状态胶囊：后台任务、继续提示与运行中改动统一成同一行小胶囊。
@@ -55,7 +56,7 @@ func renderComposerCapsuleRow(c *ui.Context, s *chatState, capsules []composerCa
 		return
 	}
 	ui.Row(c.Key("composer-capsule-row")).
-		Label("输入区状态胶囊").
+		Label(locale.T("cmpCapsulesRegionLabel")).
 		Wrap().
 		Gap(composerCapsuleGap).
 		AlignItems(ui.Center).
@@ -281,7 +282,7 @@ func composerContinueCapsule(s *chatState, threadID string, kind continuePillKin
 		return composerCapsule{}, false
 	}
 	statusText, tooltipText := continuePillLabels(kind)
-	text := statusText + " · 继续"
+	text := locale.T("cmpCapsuleContinueSuffix", "status", statusText)
 	return composerCapsule{
 		Key:     "composer-continue-pill",
 		Label:   text,
@@ -290,7 +291,7 @@ func composerContinueCapsule(s *chatState, threadID string, kind continuePillKin
 		Text:    text,
 		OnClick: func() { s.continueLastTurn() },
 		// 关闭时同时写入忽略记录：这一轮不再提示，出现新消息后自动恢复。
-		DismissLabel: "关闭继续提示",
+		DismissLabel: locale.T("cmpCapsuleDismissContinue"),
 		OnDismiss:    func() { s.dismissContinuePill(threadID, lastMessageID) },
 	}, true
 }
@@ -312,8 +313,8 @@ func composerRunningChangesCapsule(s *chatState, threadID string) (composerCapsu
 	}
 	return composerCapsule{
 		Key:     "composer-running-changes-pill",
-		Label:   "运行中改动",
-		Tooltip: "查看本回合改动",
+		Label:   locale.T("cmpCapsuleRunningChanges"),
+		Tooltip: locale.T("cmpCapsuleViewTurnChanges"),
 		Icon:    IconFileDiff(),
 		Text:    summary.text(),
 		OnClick: func() { s.toggleDiffPanel() },
@@ -324,9 +325,9 @@ func composerRunningChangesCapsule(s *chatState, threadID string) (composerCapsu
 // 否则只说「改动中」，不给出不可信的数字。
 func (summary turnFileChangeSummary) text() string {
 	if !summary.StatsReady {
-		return "改动中"
+		return locale.T("cmpCapsuleEditing")
 	}
-	text := fmt.Sprintf("%d 个文件", summary.Files)
+	text := locale.T("cmpFilesCount", "count", summary.Files)
 	if summary.Adds > 0 {
 		text += fmt.Sprintf(" +%d", summary.Adds)
 	}

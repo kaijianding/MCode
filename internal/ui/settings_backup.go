@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/backup"
+	"mcode/internal/locale"
 )
 
 var (
@@ -20,10 +21,10 @@ var (
 	backupDiscard    = backup.DiscardPending
 	backupTakeResult = backup.TakeResult
 	backupSaveDialog = func(path string) (string, error) {
-		return mygo.Dialog.Save(mygo.SaveDialogOptions{Title: "备份", DefaultPath: path, ButtonLabel: "备份", Filters: []mygo.FileFilter{{Name: "mcode 备份", Extensions: []string{"mcodebackup"}}}, CreateDirectories: true})
+		return mygo.Dialog.Save(mygo.SaveDialogOptions{Title: locale.T("setExtBackupBtn"), DefaultPath: path, ButtonLabel: locale.T("setExtBackupBtn"), Filters: []mygo.FileFilter{{Name: locale.T("setExtBackupFilterName"), Extensions: []string{"mcodebackup"}}}, CreateDirectories: true})
 	}
 	backupOpenDialog = func() ([]string, error) {
-		return mygo.Dialog.Open(mygo.OpenDialogOptions{Title: "恢复", Filters: []mygo.FileFilter{{Name: "mcode 备份", Extensions: []string{"mcodebackup"}}}})
+		return mygo.Dialog.Open(mygo.OpenDialogOptions{Title: locale.T("setExtRestoreBtn"), Filters: []mygo.FileFilter{{Name: locale.T("setExtBackupFilterName"), Extensions: []string{"mcodebackup"}}}})
 	}
 	appRelaunch = func() {
 		relaunching.Store(true)
@@ -68,11 +69,11 @@ func renderBackupStartupResult(c *ui.Context, s *chatState) {
 	if errorText == "" && len(failures) == 0 {
 		return
 	}
-	title, detail := "部分密钥未恢复", backupFailureDetails(failures)
+	title, detail := locale.T("setExtBackupPartialSecretsTitle"), backupFailureDetails(failures)
 	if errorText != "" {
-		title, detail = "恢复失败，已还原", []string{errorText}
+		title, detail = locale.T("setExtBackupRestoreRevertedTitle"), []string{errorText}
 	}
-	RenderConfirmDialog(c, ConfirmDialog{Key: "backup-result", Open: true, Tone: ConfirmNotice, Title: title, Detail: detail, ConfirmLabel: "好", OnConfirm: func() {
+	RenderConfirmDialog(c, ConfirmDialog{Key: "backup-result", Open: true, Tone: ConfirmNotice, Title: title, Detail: detail, ConfirmLabel: locale.T("setExtOK"), OnConfirm: func() {
 		backupResultUI.mu.Lock()
 		backupResultUI.failures = nil
 		backupResultUI.errorText = ""
@@ -113,11 +114,11 @@ var backupPasswordDraft struct {
 func backupError(err error) string {
 	switch {
 	case errors.Is(err, backup.ErrWrongPassword):
-		return "密码错误或备份文件已损坏"
+		return locale.T("setExtBackupErrWrongPassword")
 	case errors.Is(err, backup.ErrInvalidArchive):
-		return "备份文件已损坏"
+		return locale.T("setExtBackupErrInvalidArchive")
 	case errors.Is(err, backup.ErrUnsupportedVersion):
-		return "备份来自更新版本的 mcode"
+		return locale.T("setExtBackupErrUnsupportedVersion")
 	default:
 		return err.Error()
 	}
@@ -155,7 +156,7 @@ func startBackup(st *SettingsState, password []byte, history bool) {
 		if err != nil {
 			backupUI.message, backupUI.messageErr = err.Error(), true
 		} else if path != "" {
-			backupUI.message, backupUI.messageErr = "已备份", false
+			backupUI.message, backupUI.messageErr = locale.T("setExtBackupSaved"), false
 		}
 		backupUI.mu.Unlock()
 		st.invalidate()
@@ -250,12 +251,12 @@ func renderBackupControl(c *ui.Context, st *SettingsState) {
 	backupUI.mu.Unlock()
 	ui.Row(c.Key("backup-controls")).AlignItems(ui.Center).Gap(Space3).Children(func() {
 		if message != "" {
-			isErr := messageErr || message != "已备份"
+			isErr := messageErr || message != locale.T("setExtBackupSaved")
 			ui.Text(c, message).FontSize(uiFont(TypeFootnote)).TextColor(backupResultColor(c, isErr)).SingleLine().Shrink(1).MinWidth(0).Tooltip(message)
 		}
-		label := "备份…"
+		label := locale.T("setExtBackupEllipsis")
 		if operation == "backup" {
-			label = "备份中…"
+			label = locale.T("setExtBackingUp")
 		}
 		Button(c.Key("backup-open"), ButtonOpts{Text: label, Variant: ButtonSecondary, Disabled: working, Loading: operation == "backup", OnClick: func() {
 			backupUI.mu.Lock()
@@ -276,13 +277,13 @@ func renderRestoreControl(c *ui.Context, st *SettingsState) {
 		if message != "" {
 			ui.Text(c, message).FontSize(uiFont(TypeFootnote)).TextColor(ThemeDanger(c))
 		}
-		label := "恢复…"
+		label := locale.T("setExtRestoreEllipsis")
 		if operation == "restore" {
-			label = "验证中…"
+			label = locale.T("setExtVerifying")
 		}
 		Button(c.Key("restore-open"), ButtonOpts{Text: label, Variant: ButtonSecondary, Disabled: working, Loading: operation == "open" || operation == "restore", OnClick: func() { chooseBackupRestore(st) }})
 	})
-	RenderConfirmDialog(c, ConfirmDialog{Key: "backup-restore-confirm", Open: confirm, Tone: ConfirmDanger, Title: "恢复并重启？", Body: "当前数据会被备份内容覆盖。", ConfirmLabel: "恢复并重启", CancelAutoFocus: true, OnConfirm: func() { finishBackupRestore(st, true) }, OnCancel: func() { finishBackupRestore(st, false) }})
+	RenderConfirmDialog(c, ConfirmDialog{Key: "backup-restore-confirm", Open: confirm, Tone: ConfirmDanger, Title: locale.T("setExtRestoreConfirmTitle"), Body: locale.T("setExtRestoreConfirmBody"), ConfirmLabel: locale.T("setExtRestoreConfirmBtn"), CancelAutoFocus: true, OnConfirm: func() { finishBackupRestore(st, true) }, OnCancel: func() { finishBackupRestore(st, false) }})
 }
 
 func renderBackupPasswordDialog(c *ui.Context, st *SettingsState) {
@@ -312,26 +313,27 @@ func renderBackupPasswordDialog(c *ui.Context, st *SettingsState) {
 	}
 	modalDragModal(c, "backup-password", &open, func() {
 		ui.Column(c.Key("backup-password-card")).Width(400).Background(ThemeSurface(c)).BorderColor(ThemeBorder(c)).BorderWidth(1).Radius(RadiusLG).Padding(Space5).Gap(Space4).Children(func() {
-			title := "设置备份密码"
+			title := locale.T("setExtBackupSetPasswordTitle")
 			if mode == "restore" {
-				title = "输入备份密码"
+				title = locale.T("setExtBackupEnterPasswordTitle")
 			}
 			modalDragHandle(c, "backup-password", ui.Row(c.Key("backup-password-title")).FillWidth().Children(func() { ui.Text(c, title).FontSize(uiFont(TypeTitle)).FontWeight(600).TextColor(ThemePrimaryText(c)) }))
-			TextField(c, TextFieldProps{Key: "backup-password-input", Value: &backupPasswordDraft.password, Placeholder: "密码", Password: true, FillWidth: true, AutoFocus: true, OnSubmit: func(string) { submit() }})
+			TextField(c, TextFieldProps{Key: "backup-password-input", Value: &backupPasswordDraft.password, Placeholder: locale.T("setExtPasswordPlaceholder"), Password: true, FillWidth: true, AutoFocus: true, OnSubmit: func(string) { submit() }})
 			if mode == "backup" {
-				TextField(c, TextFieldProps{Key: "backup-password-repeat", Value: &backupPasswordDraft.repeat, Placeholder: "确认密码", Password: true, FillWidth: true, OnSubmit: func(string) { submit() }})
+				TextField(c, TextFieldProps{Key: "backup-password-repeat", Value: &backupPasswordDraft.repeat, Placeholder: locale.T("setExtConfirmPasswordPlaceholder"), Password: true, FillWidth: true, OnSubmit: func(string) { submit() }})
 				if backupPasswordDraft.repeat != "" && backupPasswordDraft.password != backupPasswordDraft.repeat {
-					ui.Text(c, "两次密码不一致").FontSize(uiFont(TypeFootnote)).TextColor(ThemeDanger(c))
+					ui.Text(c, locale.T("setExtPasswordsDoNotMatch")).FontSize(uiFont(TypeFootnote)).TextColor(ThemeDanger(c))
 				}
+				includeHistoryLabel := locale.T("setExtBackupIncludeHistory")
 				ui.Row(c.Key("backup-history-row")).FillWidth().AlignItems(ui.Center).Children(func() {
-					ui.Text(c, "包含会话历史").Grow(1).TextColor(ThemePrimaryText(c)).Tooltip(settingHint("backup-include-history"))
-					Switch(c, "backup-history", &backupPasswordDraft.history, "包含会话历史", nil)
+					ui.Text(c, includeHistoryLabel).Grow(1).TextColor(ThemePrimaryText(c)).Tooltip(settingHint("backup-include-history"))
+					Switch(c, "backup-history", &backupPasswordDraft.history, includeHistoryLabel, nil)
 				})
 			}
 			valid := backupPasswordValid(mode, backupPasswordDraft.password, backupPasswordDraft.repeat)
 			ui.Row(c.Key("backup-password-actions")).FillWidth().Justify(ui.End).Gap(Space3).Children(func() {
-				Button(c.Key("backup-password-cancel"), ButtonOpts{Text: "取消", Variant: ButtonSecondary, OnClick: func() { open = false }})
-				Button(c.Key("backup-password-confirm"), ButtonOpts{Text: "确认", Variant: ButtonPrimary, Disabled: !valid, OnClick: submit})
+				Button(c.Key("backup-password-cancel"), ButtonOpts{Text: locale.T("commonCancel"), Variant: ButtonSecondary, OnClick: func() { open = false }})
+				Button(c.Key("backup-password-confirm"), ButtonOpts{Text: locale.T("commonConfirm"), Variant: ButtonPrimary, Disabled: !valid, OnClick: submit})
 			})
 		})
 	})

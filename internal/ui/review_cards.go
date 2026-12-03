@@ -2,13 +2,13 @@ package mcodeui
 
 import (
 	"context"
-	"fmt"
 	"path"
 	"slices"
 	"strconv"
 
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/git"
+	"mcode/internal/locale"
 )
 
 // reviewCardHeadHeight 是改动卡片吸顶文件头的高度。
@@ -57,7 +57,7 @@ func reviewCardNote(c *ui.Context, key, text string, retry func()) {
 	ui.Row(c.Key(key)).FillWidth().Padding(Space3, Space4).Gap(Space2).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, text).FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c)).Grow(1).Shrink(1).MinWidth(0)
 		if retry != nil {
-			Button(c, ButtonOpts{Key: key + "-retry", Text: "重试", Variant: ButtonGhost, Size: ControlSM, OnClick: retry})
+			Button(c, ButtonOpts{Key: key + "-retry", Text: locale.T("commonRetry"), Variant: ButtonGhost, Size: ControlSM, OnClick: retry})
 		}
 	})
 }
@@ -66,7 +66,7 @@ func reviewCardNote(c *ui.Context, key, text string, retry func()) {
 func reviewCardLoading(c *ui.Context, key string) {
 	ui.Row(c.Key(key)).FillWidth().Padding(Space3, Space4).Gap(Space2).AlignItems(ui.Center).Children(func() {
 		LoadingIndicator(c, key+"-spinner", "", IconSM)
-		ui.Text(c, "加载中").FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c))
+		ui.Text(c, locale.T("gitLoading")).FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c))
 	})
 }
 
@@ -246,7 +246,7 @@ func renderReviewCardHead(c *ui.Context, s *chatState, dp *diffPanelState, tid s
 			letter, color := gitStatusPresentation(c, reviewStatusCode(file.Status))
 			ui.Text(c, letter).Font("monospace").FontSize(uiFont(TypeCaption)).FontWeight(600).TextColor(color).Width(Space3).Shrink(0)
 			if threadTouched {
-				ui.Box(c.Key("review-thread-dot-"+file.Path)).Label("本线程改动:"+file.Path).Size(Space2, Space2).Radius(RadiusPill).Background(ThemeAccent(c)).Shrink(0)
+				ui.Box(c.Key("review-thread-dot-"+file.Path)).Label(locale.T("gitReviewChatChangeAria", "path", file.Path)).Size(Space2, Space2).Radius(RadiusPill).Background(ThemeAccent(c)).Shrink(0)
 			}
 			name := path.Base(file.Path)
 			nameColor := ThemePrimaryText(c)
@@ -267,7 +267,7 @@ func renderReviewCardHead(c *ui.Context, s *chatState, dp *diffPanelState, tid s
 		if g != nil {
 			g.renderFileAction(c, s, dp, file.Path, hovered)
 		}
-		more := IconButton(c, IconButtonProps{Key: "review-file-more-" + file.Path, Icon: IconMoreHorizontal(), Label: "更多操作", Variant: ButtonGhost, Size: ControlXS}).Menu(menu)
+		more := IconButton(c, IconButtonProps{Key: "review-file-more-" + file.Path, Icon: IconMoreHorizontal(), Label: locale.T("gitMoreOps"), Variant: ButtonGhost, Size: ControlXS}).Menu(menu)
 		if !hovered && !more.Focused() {
 			more.Opacity(0)
 		}
@@ -285,9 +285,9 @@ func renderReviewCardHead(c *ui.Context, s *chatState, dp *diffPanelState, tid s
 
 // renderReviewReadButton 是文件头末尾的「已查看」：未查看时只在悬停出现，已查看时常驻对勾。
 func renderReviewReadButton(c *ui.Context, filePath string, read, hovered bool, onClick func()) {
-	label := "标记为已查看"
+	label := locale.T("gitReviewMarkViewed")
 	if read {
-		label = "标记为未查看"
+		label = locale.T("gitReviewMarkUnviewed")
 	}
 	button := ui.ButtonBase(c.Key("review-read-"+filePath)).Label(label).Tooltip(label).Size(ControlXS, ControlXS).Radius(RadiusSM).Justify(ui.Center).AlignItems(ui.Center)
 	scale := motionPressScale(c, button, "button-press-scale", button.Pressed())
@@ -332,10 +332,10 @@ func reviewFileMenu(m *ui.Menu, c *ui.Context, s *chatState, dp *diffPanelState,
 	}
 	deleted := reviewStatusCode(file.Status) == 'D'
 	if !rh.dialog {
-		if m.Item("在编辑器打开").Disabled(deleted).Chosen() {
+		if m.Item(locale.T("gitOpenInEditor")).Disabled(deleted).Chosen() {
 			s.openFileManagerFileExternal(tid, file.Path)
 		}
-		if m.Item("在文件面板中显示").Disabled(deleted).Chosen() {
+		if m.Item(locale.T("gitRevealInFiles")).Disabled(deleted).Chosen() {
 			inspectorSelect(s, sidePaneFileID, false)
 			dir := path.Dir(file.Path)
 			if dir == "." {
@@ -345,7 +345,7 @@ func reviewFileMenu(m *ui.Menu, c *ui.Context, s *chatState, dp *diffPanelState,
 			s.fileTreeSelect(file.Path, 0)
 		}
 	}
-	if m.Item("复制路径").Chosen() {
+	if m.Item(locale.T("gitCopyPath")).Chosen() {
 		c.WriteClipboard(file.Path)
 	}
 }
@@ -442,9 +442,9 @@ func (g *reviewGit) renderStageBox(c *ui.Context, s *chatState, p string) {
 		return
 	}
 	all, partial := g.staged(p)
-	label := "暂存"
+	label := locale.T("gitStage")
 	if all {
-		label = "取消暂存"
+		label = locale.T("gitUnstage")
 	}
 	box := ui.ButtonBase(c.Key("review-stage-"+p)).Label(label).Tooltip(label).Size(ControlXS, ControlXS).Disabled(g.busy).Justify(ui.Center).AlignItems(ui.Center).Shrink(0)
 	if box.Clicked() {
@@ -482,7 +482,7 @@ func (g *reviewGit) renderFileAction(c *ui.Context, s *chatState, dp *diffPanelS
 		return
 	}
 	if gitEntryConflicted(e) {
-		Button(c, ButtonOpts{Key: "review-resolve-" + p, Text: "解决冲突", Variant: ButtonSecondary, Size: ControlXS, OnClick: func() {
+		Button(c, ButtonOpts{Key: "review-resolve-" + p, Text: locale.T("gitResolveConflicts"), Variant: ButtonSecondary, Size: ControlXS, OnClick: func() {
 			diffPanelMu.Lock()
 			dp.gitDetail = p
 			diffPanelMu.Unlock()
@@ -491,12 +491,12 @@ func (g *reviewGit) renderFileAction(c *ui.Context, s *chatState, dp *diffPanelS
 		return
 	}
 	agentBusy := gitPaneAgentBusy(s, g.ps.threadID)
-	tip := "撤销文件改动"
+	tip := locale.T("gitDiscardFileChanges")
 	if agentBusy {
-		tip = "Agent 正在修改此工作区"
+		tip = locale.T("gitAgentBusy")
 	}
 	key := "discard:" + p
-	b := IconButton(c, IconButtonProps{Key: "review-discard-" + p, Icon: iconRotateCcw, Label: "撤销文件改动", Tooltip: tip, Variant: ButtonGhost, Size: ControlXS, Disabled: g.busy || agentBusy, Loading: g.pending == key && g.pendingShown, OnClick: func() {
+	b := IconButton(c, IconButtonProps{Key: "review-discard-" + p, Icon: iconRotateCcw, Label: locale.T("gitDiscardFileChanges"), Tooltip: tip, Variant: ButtonGhost, Size: ControlXS, Disabled: g.busy || agentBusy, Loading: g.pending == key && g.pendingShown, OnClick: func() {
 		g.st.mu.Lock()
 		g.st.confirmDiscardPath = p
 		g.st.mu.Unlock()
@@ -553,10 +553,10 @@ func buildReviewHeaderMenuData(s *chatState, dp *diffPanelState, tid string, dat
 		viewItems: []reviewHeaderMenuItem{
 			{
 				key:      "split",
-				label:    "并排显示",
+				label:    locale.T("gitReviewSideBySide"),
 				checked:  split,
 				disabled: width < reviewWideWidth,
-				tooltip:  fmt.Sprintf("面板宽于 %d 时可用", int(reviewWideWidth)),
+				tooltip:  locale.T("gitReviewSideBySideTooltip", "width", int(reviewWideWidth)),
 				onClick: func() {
 					diffPanelMu.Lock()
 					dp.preferSplit = !split
@@ -566,7 +566,7 @@ func buildReviewHeaderMenuData(s *chatState, dp *diffPanelState, tid string, dat
 			},
 			{
 				key:      "expand-all",
-				label:    "全部展开",
+				label:    locale.T("gitExpandAll"),
 				disabled: len(files) == 0,
 				onClick: func() {
 					diffPanelMu.Lock()
@@ -579,7 +579,7 @@ func buildReviewHeaderMenuData(s *chatState, dp *diffPanelState, tid string, dat
 			},
 			{
 				key:      "collapse-all",
-				label:    "全部收起",
+				label:    locale.T("gitCollapseAll"),
 				disabled: len(files) == 0,
 				onClick: func() {
 					diffPanelMu.Lock()
@@ -595,7 +595,7 @@ func buildReviewHeaderMenuData(s *chatState, dp *diffPanelState, tid string, dat
 
 	if scope == "turn" && len(data.Turns) > 1 {
 		out.turns = append(out.turns, reviewHeaderTurnOption{
-			label:   "最新一轮",
+			label:   locale.T("gitLatestTurn"),
 			checked: turnID == "",
 			onClick: func() {
 				inspectorFollowPause(s, "")
@@ -606,7 +606,7 @@ func buildReviewHeaderMenuData(s *chatState, dp *diffPanelState, tid string, dat
 			t := data.Turns[i]
 			targetTurn := t.TurnID
 			out.turns = append(out.turns, reviewHeaderTurnOption{
-				label:   fmt.Sprintf("第 %d 轮", t.Index+1),
+				label:   locale.T("gitDiffTurnN", "n", t.Index+1),
 				checked: turnID == targetTurn,
 				onClick: func() {
 					inspectorFollowPause(s, "")
@@ -626,7 +626,7 @@ func buildReviewHeaderMenuData(s *chatState, dp *diffPanelState, tid string, dat
 	out.stageItems = []reviewHeaderMenuItem{
 		{
 			key:      "stage-all",
-			label:    "全部暂存",
+			label:    locale.T("gitStageAll"),
 			disabled: g.busy || len(groups[2].entries) == 0,
 			onClick: func() {
 				gitChangesRun(g.ps, g.st, "group:2", func(ctx context.Context) error {
@@ -636,7 +636,7 @@ func buildReviewHeaderMenuData(s *chatState, dp *diffPanelState, tid string, dat
 		},
 		{
 			key:      "unstage-all",
-			label:    "全部取消暂存",
+			label:    locale.T("gitUnstageAll"),
 			disabled: g.busy || len(groups[1].entries) == 0,
 			onClick: func() {
 				gitChangesRun(g.ps, g.st, "group:1", func(ctx context.Context) error {
@@ -647,7 +647,7 @@ func buildReviewHeaderMenuData(s *chatState, dp *diffPanelState, tid string, dat
 	}
 	out.discardAll = &reviewHeaderMenuItem{
 		key:      "discard-all",
-		label:    "全部撤销…",
+		label:    locale.T("gitDiscardAllDots"),
 		danger:   true,
 		disabled: g.busy || len(groups[2].entries) == 0 || gitPaneAgentBusy(s, tid),
 		onClick: func() {
@@ -677,7 +677,7 @@ func renderReviewHeaderMenu(m *ui.Menu, s *chatState, dp *diffPanelState, tid st
 	}
 	if len(menuData.turns) > 0 {
 		m.Separator()
-		m.Submenu("轮次", func(m *ui.Menu) {
+		m.Submenu(locale.T("gitTurns"), func(m *ui.Menu) {
 			for _, opt := range menuData.turns {
 				if m.Item(opt.label).Radio(opt.checked).Chosen() {
 					opt.onClick()

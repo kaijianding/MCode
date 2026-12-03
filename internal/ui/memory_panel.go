@@ -1,7 +1,6 @@
 package mcodeui
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -9,6 +8,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"mcode/internal/locale"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -325,7 +326,7 @@ func (s *chatState) reloadMemoryProposals() {
 		}
 		memoryPanelMu.Unlock()
 		if toastDelta > 0 {
-			s.setToast(fmt.Sprintf("收到 %d 条新记忆提议，可在记忆面板审批", toastDelta))
+			s.setToast(locale.T("sideMemoryNewProposalsToast", "count", toastDelta))
 		}
 		s.invalidate()
 	}()
@@ -379,7 +380,7 @@ func (s *chatState) refreshPendingMemoryCount(force bool) {
 		}
 		memoryPanelMu.Unlock()
 		if toastDelta > 0 {
-			s.setToast(fmt.Sprintf("收到 %d 条新记忆提议，可在记忆面板审批", toastDelta))
+			s.setToast(locale.T("sideMemoryNewProposalsToast", "count", toastDelta))
 		}
 		if err == nil {
 			s.invalidate()
@@ -537,7 +538,7 @@ func (s *chatState) condenseMemoryDraft() {
 		break
 	}
 	if title == "" && strings.TrimSpace(content) == "" {
-		st.condenseErr = "标题和内容都是空的，没有可精简的内容"
+		st.condenseErr = locale.T("sideMemoryCondenseEmptyErr")
 		memoryPanelMu.Unlock()
 		s.invalidate()
 		return
@@ -876,7 +877,7 @@ func (s *chatState) createMemoryProposal() {
 	}
 	if strings.TrimSpace(title) == "" {
 		memoryPanelMu.Lock()
-		st.err = "记忆标题不能为空"
+		st.err = locale.T("sideMemoryTitleEmptyErr")
 		memoryPanelMu.Unlock()
 		s.invalidate()
 		return
@@ -1155,9 +1156,9 @@ func (s *chatState) confirmForgetMemory(id string) {
 			st.allMemories = allItems
 			reloadWM = invalidateWorkingMemoryLocked(st)
 			if deleted {
-				st.searchNotice = "已删除这条记忆"
+				st.searchNotice = locale.T("sideMemoryDeletedNotice")
 			} else {
-				st.searchNotice = "服务端不支持删除，已标记为已废弃，之后不会再被检索到"
+				st.searchNotice = locale.T("sideMemoryDeprecatedNotice")
 			}
 		}
 		memoryPanelMu.Unlock()
@@ -1174,9 +1175,9 @@ var saveMemoryExportDialog func(defaultPath string) (string, error) = defaultSav
 // defaultSaveMemoryExportDialog 唤起原生保存对话框，只允许 Markdown；取消时路径为空。
 func defaultSaveMemoryExportDialog(defaultPath string) (string, error) {
 	path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
-		Title:       "导出记忆",
+		Title:       locale.T("sideMemoryExportTitle"),
 		DefaultPath: defaultPath,
-		ButtonLabel: "导出",
+		ButtonLabel: locale.T("sideMemoryExport"),
 		Filters: []mygo.FileFilter{
 			{Name: "Markdown", Extensions: []string{"md"}},
 		},
@@ -1236,7 +1237,7 @@ func (s *chatState) exportMemories() {
 
 		body, err := s.client.ExportMemories(p)
 		if err != nil {
-			setErr("导出失败: " + err.Error())
+			setErr(locale.T("sideMemoryExportFailed", "err", err.Error()))
 			return
 		}
 		saver := saveMemoryExportDialog
@@ -1245,7 +1246,7 @@ func (s *chatState) exportMemories() {
 		}
 		target, err := saver(filepath.Join(downloadsDir(), memoryExportFileName(time.Now())))
 		if err != nil {
-			setErr("导出失败: " + err.Error())
+			setErr(locale.T("sideMemoryExportFailed", "err", err.Error()))
 			return
 		}
 		if target == "" {
@@ -1255,15 +1256,15 @@ func (s *chatState) exportMemories() {
 		}
 		if dir := filepath.Dir(target); dir != "" {
 			if err := os.MkdirAll(dir, 0o755); err != nil {
-				setErr("导出失败: " + err.Error())
+				setErr(locale.T("sideMemoryExportFailed", "err", err.Error()))
 				return
 			}
 		}
 		if err := os.WriteFile(target, []byte(body), 0o644); err != nil {
-			setErr("导出失败: " + err.Error())
+			setErr(locale.T("sideMemoryExportFailed", "err", err.Error()))
 			return
 		}
-		setNotice("已导出到 " + target)
+		setNotice(locale.T("sideMemoryExportedTo", "path", target))
 	}(path)
 }
 
@@ -1383,7 +1384,7 @@ func (s *chatState) distillCurrentThread() {
 		if err != nil {
 			st.err = err.Error()
 		} else if added == 0 {
-			st.err = "这个会话没有提炼出新的记忆"
+			st.err = locale.T("sideMemoryDistillEmptyErr")
 		}
 		memoryPanelMu.Unlock()
 		if err == nil && added > 0 {

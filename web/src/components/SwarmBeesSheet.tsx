@@ -1,4 +1,7 @@
 import React, { forwardRef, useEffect, useImperativeHandle, useMemo, useState } from 'react';
+import { msg } from '../i18n';
+import { useMessages } from '../i18n/LanguageProvider';
+import { swarmMessages } from '../i18n/messages/swarm';
 import type { RemoteSwarmMergeDiffResult, RemoteProvider } from '../types/generated';
 import { modelDisplayName } from '../utils/modelLabel';
 import type { RemoteSwarmBee, RemoteSwarmState } from '../types/swarm';
@@ -39,51 +42,51 @@ interface SwarmBeesSheetProps {
 export type SwarmBeesSheetBodyProps = Omit<SwarmBeesSheetProps, 'isOpen'>;
 
 /** 合并状态标签；无合并状态时返回 null。 */
-function getMergeStateBadge(mergeState: RemoteSwarmBee['mergeState']): {
+function getMergeStateBadge(mergeState: RemoteSwarmBee['mergeState'], t = msg(swarmMessages)): {
   label: string;
   className: string;
 } | null {
   switch (mergeState) {
     case 'reviewing':
-      return { label: '审查中', className: 'bg-sky-100 dark:bg-sky-950/40 text-sky-700 dark:text-sky-400' };
+      return { label: t.mergeReviewing, className: 'bg-sky-100 dark:bg-sky-950/40 text-sky-700 dark:text-sky-400' };
     case 'rejected':
-      return { label: '审查未通过', className: 'bg-rose-100 dark:bg-rose-950/40 text-rose-700 dark:text-rose-400' };
+      return { label: t.mergeRejected, className: 'bg-rose-100 dark:bg-rose-950/40 text-rose-700 dark:text-rose-400' };
     case 'pending':
-      return { label: '待审查', className: 'bg-amber-100 dark:bg-amber-950/40 text-amber-700 dark:text-amber-400' };
+      return { label: t.mergePending, className: 'bg-amber-100 dark:bg-amber-950/40 text-amber-700 dark:text-amber-400' };
     case 'merged':
-      return { label: '已合并', className: 'bg-emerald-100 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400' };
+      return { label: t.mergeMerged, className: 'bg-emerald-100 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400' };
     case 'discarded':
-      return { label: '已放弃', className: 'bg-slate-100 dark:bg-zinc-800 text-slate-500 dark:text-zinc-400' };
+      return { label: t.mergeDiscarded, className: 'bg-slate-100 dark:bg-zinc-800 text-slate-500 dark:text-zinc-400' };
     case 'failed':
-      return { label: '合并失败', className: 'bg-rose-100 dark:bg-rose-950/40 text-rose-700 dark:text-rose-400' };
+      return { label: t.mergeFailed, className: 'bg-rose-100 dark:bg-rose-950/40 text-rose-700 dark:text-rose-400' };
     default:
       return null;
   }
 }
 
 /** 审查决定层徽标；旧数据没有 reviewLayer 时返回 null。 */
-function getReviewLayerBadge(reviewLayer: RemoteSwarmBee['reviewLayer']): {
+function getReviewLayerBadge(reviewLayer: RemoteSwarmBee['reviewLayer'], t = msg(swarmMessages)): {
   label: string;
   className: string;
 } | null {
   switch (reviewLayer) {
     case 'l0':
-      return { label: 'L0 检查', className: 'bg-slate-100 dark:bg-zinc-800 text-slate-600 dark:text-zinc-300' };
+      return { label: t.reviewLayerL0, className: 'bg-slate-100 dark:bg-zinc-800 text-slate-600 dark:text-zinc-300' };
     case 'l1':
-      return { label: 'L1 规则', className: 'bg-slate-100 dark:bg-zinc-800 text-slate-600 dark:text-zinc-300' };
+      return { label: t.reviewLayerL1, className: 'bg-slate-100 dark:bg-zinc-800 text-slate-600 dark:text-zinc-300' };
     case 'l2':
-      return { label: 'L2 模型', className: 'bg-sky-100 dark:bg-sky-950/40 text-sky-700 dark:text-sky-400' };
+      return { label: t.reviewLayerL2, className: 'bg-sky-100 dark:bg-sky-950/40 text-sky-700 dark:text-sky-400' };
     case 'l3':
-      return { label: 'L3 会话', className: 'bg-amber-100 dark:bg-amber-950/40 text-amber-700 dark:text-amber-400' };
+      return { label: t.reviewLayerL3, className: 'bg-amber-100 dark:bg-amber-950/40 text-amber-700 dark:text-amber-400' };
     case 'human':
-      return { label: '人工', className: 'bg-slate-100 dark:bg-zinc-800 text-slate-500 dark:text-zinc-400' };
+      return { label: t.reviewLayerHuman, className: 'bg-slate-100 dark:bg-zinc-800 text-slate-500 dark:text-zinc-400' };
     default:
       return null;
   }
 }
 
 /** 可信度徽章文案与展开清单；无统计数据时返回 null。 */
-function getCredibilitySummary(bee: RemoteSwarmBee): {
+function getCredibilitySummary(bee: RemoteSwarmBee, t = msg(swarmMessages)): {
   label: string;
   hasGaps: boolean;
   unverified: string[];
@@ -94,7 +97,7 @@ function getCredibilitySummary(bee: RemoteSwarmBee): {
   const unverified = credibility.unverified ?? [];
   const notRead = credibility.notRead ?? [];
   return {
-    label: `引用 ${credibility.cited} · 核实 ${credibility.verified}`,
+    label: t.credibilityLabel(credibility.cited, credibility.verified),
     hasGaps: unverified.length > 0 || notRead.length > 0,
     unverified,
     notRead
@@ -102,57 +105,57 @@ function getCredibilitySummary(bee: RemoteSwarmBee): {
 }
 
 /** 距离自动转交的剩余时间文案；无 autoForwardAt 或解析失败时返回 null。 */
-function getAutoForwardLabel(autoForwardAt: string | undefined, nowMs: number): string | null {
+function getAutoForwardLabel(autoForwardAt: string | undefined, nowMs: number, t = msg(swarmMessages)): string | null {
   if (!autoForwardAt) return null;
   const target = new Date(autoForwardAt).getTime();
   if (Number.isNaN(target)) return null;
   const seconds = Math.max(0, Math.ceil((target - nowMs) / 1000));
-  return seconds > 0 ? `${seconds} 秒后自动转交` : '即将自动转交';
+  return t.autoForwardCountdown(seconds);
 }
 
-function formatDurationSeconds(seconds: number): string {
-  if (seconds < 60) return `${seconds}秒`;
+function formatDurationSeconds(seconds: number, t = msg(swarmMessages)): string {
+  if (seconds < 60) return t.durationSec(seconds);
   const mins = Math.floor(seconds / 60);
   const remainingSecs = seconds % 60;
-  if (mins < 60) return `${mins}分${remainingSecs}秒`;
+  if (mins < 60) return t.durationMinSec(mins, remainingSecs);
   const hours = Math.floor(mins / 60);
   const remainingMins = mins % 60;
-  return `${hours}小时${remainingMins}分`;
+  return t.durationHourMin(hours, remainingMins);
 }
 
-function getBeeDuration(bee: RemoteSwarmBee, nowMs: number): string {
+function getBeeDuration(bee: RemoteSwarmBee, nowMs: number, t = msg(swarmMessages)): string {
   const durationMs = beeDurationMs(bee, nowMs);
   if (durationMs === null) return '';
-  const prefix = bee.status === 'running' ? '已耗时' : '耗时';
-  return `${prefix} ${formatDurationSeconds(Math.floor(durationMs / 1000))}`;
+  const formatted = formatDurationSeconds(Math.floor(durationMs / 1000), t);
+  return bee.status === 'running' ? t.beeElapsed(formatted) : t.beeDuration(formatted);
 }
 
-function getStatusBadge(bee: RemoteSwarmBee, nowMs: number): {
+function getStatusBadge(bee: RemoteSwarmBee, nowMs: number, t = msg(swarmMessages)): {
   label: string;
   className: string;
 } {
-  const durationText = getBeeDuration(bee, nowMs);
+  const durationText = getBeeDuration(bee, nowMs, t);
   const withDuration = (text: string) => (durationText ? `${text} · ${durationText}` : text);
 
   switch (bee.status) {
     case 'running':
       return {
-        label: withDuration('运行中'),
+        label: withDuration(t.statusRunning),
         className: 'text-sky-600 dark:text-sky-400 font-medium'
       };
     case 'failed':
       return {
-        label: withDuration('失败'),
+        label: withDuration(t.statusFailed),
         className: 'text-rose-600 dark:text-rose-400 font-medium'
       };
     case 'stopped':
       return {
-        label: withDuration('已停止'),
+        label: withDuration(t.statusStopped),
         className: 'text-slate-400 dark:text-zinc-500'
       };
     case 'completed':
       return {
-        label: withDuration('已完成'),
+        label: withDuration(t.statusCompleted),
         className: 'text-slate-500 dark:text-zinc-400'
       };
     default:
@@ -181,6 +184,7 @@ export const SwarmBeesSheetBody = forwardRef<ThreadMenuPageHandle, SwarmBeesShee
     },
     ref
   ) {
+    const t = useMessages(swarmMessages);
     const [nowMs, setNowMs] = useState(() => Date.now());
     const [expandedTasks, setExpandedTasks] = useState<Record<string, boolean>>({});
     const [expandedSummaries, setExpandedSummaries] = useState<Record<string, boolean>>({});
@@ -263,7 +267,7 @@ export const SwarmBeesSheetBody = forwardRef<ThreadMenuPageHandle, SwarmBeesShee
         setBatchConfirm(null);
       } catch (error) {
         setBatchConfirm(null);
-        setBatchError(error instanceof Error ? error.message : '批量操作失败，请稍后重试');
+        setBatchError(error instanceof Error ? error.message : t.batchErrorFallback);
       } finally {
         setIsBatchRunning(false);
       }
@@ -285,7 +289,7 @@ export const SwarmBeesSheetBody = forwardRef<ThreadMenuPageHandle, SwarmBeesShee
       } catch (error) {
         setBeeActionErrors((prev) => ({
           ...prev,
-          [bee.threadID]: error instanceof Error ? error.message : '转交失败，请稍后重试'
+          [bee.threadID]: error instanceof Error ? error.message : t.forwardErrorFallback
         }));
       } finally {
         setForwardingBeeID(null);
@@ -301,7 +305,7 @@ export const SwarmBeesSheetBody = forwardRef<ThreadMenuPageHandle, SwarmBeesShee
           {/* 进度总览：已完成数与排队数；只看 bees 会把纯排队误显示成已经结束 */}
           {(sortedBees.length > 0 || queuedCount > 0) && (
             <p className="mb-3 text-xs text-[var(--foreground-muted)]">
-              {`已完成 ${completedCount}/${sortedBees.length}${queuedCount > 0 ? `，${queuedCount} 个排队中` : ''}`}
+              {t.beesProgressSummary(completedCount, sortedBees.length, queuedCount)}
             </p>
           )}
 
@@ -309,7 +313,7 @@ export const SwarmBeesSheetBody = forwardRef<ThreadMenuPageHandle, SwarmBeesShee
           {awaitingAnswerCount > 0 && (
             <p className="mb-3 flex items-center gap-1.5 text-xs font-medium text-amber-600 dark:text-amber-400">
               <span className="grid h-4 w-4 place-items-center rounded-full bg-amber-500 text-mc-caption font-bold text-white shrink-0">?</span>
-              <span>{`${awaitingAnswerCount} 个子代理在等你回答`}</span>
+              <span>{t.awaitingAnswerCount(awaitingAnswerCount)}</span>
             </p>
           )}
 
@@ -326,7 +330,7 @@ export const SwarmBeesSheetBody = forwardRef<ThreadMenuPageHandle, SwarmBeesShee
                   disabled={isBatchRunning}
                   className="min-h-[36px] px-3 rounded-xl text-xs font-medium border border-rose-200 dark:border-rose-900/40 bg-rose-50 dark:bg-rose-950/20 hover:bg-rose-100 text-rose-600 dark:text-rose-400 disabled:opacity-45 transition"
                 >
-                  停止全部
+                  {t.stopAll}
                 </button>
               )}
               {showClearFinished && (
@@ -339,7 +343,7 @@ export const SwarmBeesSheetBody = forwardRef<ThreadMenuPageHandle, SwarmBeesShee
                   disabled={isBatchRunning}
                   className="min-h-[36px] px-3 rounded-xl text-xs font-medium border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 hover:bg-slate-50 dark:hover:bg-zinc-700 text-slate-700 dark:text-slate-200 disabled:opacity-45 transition"
                 >
-                  清除已完成
+                  {t.clearFinished}
                 </button>
               )}
             </div>
@@ -354,20 +358,20 @@ export const SwarmBeesSheetBody = forwardRef<ThreadMenuPageHandle, SwarmBeesShee
           {sortedBees.length === 0 ? (
             <div className="py-12 text-center text-xs text-slate-400 dark:text-zinc-500 space-y-2">
               <div className="text-2xl">🌱</div>
-              <p>{queuedCount > 0 ? `${queuedCount} 个排队中，等待启动` : '暂无子代理记录'}</p>
+              <p>{queuedCount > 0 ? t.queuedWaiting(queuedCount) : t.noBeesRecorded}</p>
             </div>
           ) : (
             <div className="space-y-3 pb-2">
               {sortedBees.map((bee) => {
-                const statusInfo = getStatusBadge(bee, nowMs);
+                const statusInfo = getStatusBadge(bee, nowMs, t);
                 const isTaskExpanded = Boolean(expandedTasks[bee.threadID]);
                 const isSummaryExpanded = Boolean(expandedSummaries[bee.threadID]);
                 const isCredibilityExpanded = Boolean(expandedCredibility[bee.threadID]);
-                const mergeStateInfo = getMergeStateBadge(bee.mergeState);
-                const reviewLayerInfo = getReviewLayerBadge(bee.reviewLayer);
-                const credibilityInfo = getCredibilitySummary(bee);
+                const mergeStateInfo = getMergeStateBadge(bee.mergeState, t);
+                const reviewLayerInfo = getReviewLayerBadge(bee.reviewLayer, t);
+                const credibilityInfo = getCredibilitySummary(bee, t);
                 const question = bee.pendingQuestion;
-                const autoForwardText = getAutoForwardLabel(question?.autoForwardAt, nowMs);
+                const autoForwardText = getAutoForwardLabel(question?.autoForwardAt, nowMs, t);
                 const conflictFiles = bee.conflictFiles ?? [];
                 const changedFileCount = bee.changedFiles?.length ?? 0;
 
@@ -383,10 +387,10 @@ export const SwarmBeesSheetBody = forwardRef<ThreadMenuPageHandle, SwarmBeesShee
                           type="button"
                           onClick={() => handleOpenThread(bee.threadID)}
                           className="flex items-center gap-1.5 min-w-0 font-semibold text-slate-800 dark:text-slate-100 cursor-pointer hover:underline text-left"
-                          title="点击打开会话时间线"
+                          title={t.openTimelineTitle}
                         >
                           <span className="w-2 h-2 rounded-full shrink-0 bg-sky-500" />
-                          <span className="truncate">{bee.name || `子代理 #${bee.index}`}</span>
+                          <span className="truncate">{bee.name || t.beeFallbackName(bee.index)}</span>
                           {bee.model && (
                             <span className="px-1.5 py-0.5 rounded text-mc-caption font-normal bg-slate-100 dark:bg-zinc-800 text-slate-500 dark:text-zinc-400 shrink-0">
                               {modelDisplayName(providers, bee.provider, bee.model)}
@@ -396,7 +400,7 @@ export const SwarmBeesSheetBody = forwardRef<ThreadMenuPageHandle, SwarmBeesShee
                       ) : (
                         <div className="flex items-center gap-1.5 min-w-0 font-semibold text-slate-800 dark:text-slate-100">
                           <span className="w-2 h-2 rounded-full shrink-0 bg-sky-500" />
-                          <span className="truncate">{bee.name || `子代理 #${bee.index}`}</span>
+                          <span className="truncate">{bee.name || t.beeFallbackName(bee.index)}</span>
                           {bee.model && (
                             <span className="px-1.5 py-0.5 rounded text-mc-caption font-normal bg-slate-100 dark:bg-zinc-800 text-slate-500 dark:text-zinc-400 shrink-0">
                               {modelDisplayName(providers, bee.provider, bee.model)}
@@ -419,26 +423,26 @@ export const SwarmBeesSheetBody = forwardRef<ThreadMenuPageHandle, SwarmBeesShee
                       {bee.readOnly && (
                         <span
                           className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-slate-100 dark:bg-zinc-800 text-slate-600 dark:text-zinc-300 shrink-0"
-                          title="只读档：改动不会落回项目"
+                          title={t.readOnlyTitle}
                         >
                           <LockIcon className="h-3 w-3" />
-                          只读
+                          {t.readOnlyBadge}
                         </span>
                       )}
                       {bee.shadowRepo && (
                         <span
                           className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-slate-100 dark:bg-zinc-800 text-slate-600 dark:text-zinc-300 shrink-0"
-                          title="项目不是 Git 仓库，改动保存在影子仓库中，合入时直接写成文件"
+                          title={t.shadowRepoTitle}
                         >
-                          影子仓库 · 非 Git 项目
+                          {t.shadowRepoBadge}
                         </span>
                       )}
                       {bee.sharedNoGit && (
                         <span
                           className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-slate-100 dark:bg-zinc-800 text-slate-600 dark:text-zinc-300 shrink-0"
-                          title={bee.sharedNoGitReason || '共享目录且无法隔离：子代理改动可能互相覆盖'}
+                          title={bee.sharedNoGitReason || t.sharedNoGitTitleFallback}
                         >
-                          共享目录 · 无隔离
+                          {t.sharedNoGitBadge}
                         </span>
                       )}
                       {mergeStateInfo && (
@@ -448,12 +452,12 @@ export const SwarmBeesSheetBody = forwardRef<ThreadMenuPageHandle, SwarmBeesShee
                       )}
                       {bee.awaitingFinalize && (
                         <span className="px-1.5 py-0.5 rounded font-medium shrink-0 bg-amber-100 dark:bg-amber-950/40 text-amber-700 dark:text-amber-400">
-                          待定稿
+                          {t.awaitingFinalize}
                         </span>
                       )}
                       {changedFileCount > 0 && (
                         <span className="text-slate-500 dark:text-zinc-400 shrink-0">
-                          {`${changedFileCount} 个文件 `}
+                          {t.changedFilesPrefix(changedFileCount)}
                           <span className="text-emerald-600 dark:text-emerald-400">{`+${bee.linesAdded ?? 0}`}</span>
                           <span className="text-rose-600 dark:text-rose-400">{` −${bee.linesDeleted ?? 0}`}</span>
                         </span>
@@ -463,9 +467,9 @@ export const SwarmBeesSheetBody = forwardRef<ThreadMenuPageHandle, SwarmBeesShee
                     {/* 冲突文件与合并错误（从独立字段读，不靠 summary 文字） */}
                     {conflictFiles.length > 0 && (
                       <p className="text-mc-caption text-rose-600 dark:text-rose-400 break-words [overflow-wrap:anywhere]">
-                        <span>冲突文件：</span>
-                        <span>{conflictFiles.slice(0, 5).join('、')}</span>
-                        {conflictFiles.length > 5 && <span>{` 等 ${conflictFiles.length} 个`}</span>}
+                        <span>{t.conflictFilesPrefix}</span>
+                        <span>{conflictFiles.slice(0, 5).join(t.listSeparator)}</span>
+                        {conflictFiles.length > 5 && <span>{t.moreItemsTotal(conflictFiles.length)}</span>}
                       </p>
                     )}
                     {bee.mergeError && (
@@ -479,9 +483,9 @@ export const SwarmBeesSheetBody = forwardRef<ThreadMenuPageHandle, SwarmBeesShee
                       <p
                         onClick={() => toggleTaskExpanded(bee.threadID)}
                         className={`cursor-pointer ${isTaskExpanded ? '' : 'line-clamp-2'} leading-relaxed`}
-                        title={isTaskExpanded ? '点击收起任务描述' : '点击展开全部任务描述'}
+                        title={isTaskExpanded ? t.collapseTaskTitle : t.expandTaskTitle}
                       >
-                        {bee.task || '（无任务说明）'}
+                        {bee.task || t.noTaskDescription}
                       </p>
                     </div>
 
@@ -495,7 +499,7 @@ export const SwarmBeesSheetBody = forwardRef<ThreadMenuPageHandle, SwarmBeesShee
 
                     {/* 元数据行：工具调用次数 / Token 数 */}
                     <div className="flex flex-wrap items-center gap-3 text-mc-caption text-slate-400 dark:text-zinc-500">
-                      <span>{bee.toolCalls} 次工具调用</span>
+                      <span>{t.toolCallsCount(bee.toolCalls)}</span>
                       {bee.tokens > 0 && <span>{bee.tokens.toLocaleString()} tokens</span>}
                       {credibilityInfo && (
                         <button
@@ -508,7 +512,7 @@ export const SwarmBeesSheetBody = forwardRef<ThreadMenuPageHandle, SwarmBeesShee
                               ? 'border-amber-300/70 dark:border-amber-900/50 bg-amber-50 dark:bg-amber-950/30 text-amber-700 dark:text-amber-400'
                               : 'border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800 text-slate-600 dark:text-zinc-300'
                           }`}
-                          title={credibilityInfo.hasGaps ? '存在未核实或未读条目，点击展开' : '可信度统计'}
+                          title={credibilityInfo.hasGaps ? t.credibilityHasGapsTitle : t.credibilityStatsTitle}
                         >
                           {credibilityInfo.label}
                         </button>
@@ -521,7 +525,7 @@ export const SwarmBeesSheetBody = forwardRef<ThreadMenuPageHandle, SwarmBeesShee
                         {credibilityInfo.unverified.length > 0 && (
                           <div className="space-y-0.5">
                             <p className="font-medium text-amber-700 dark:text-amber-400">
-                              {`未核实 ${credibilityInfo.unverified.length} 条`}
+                              {t.unverifiedCount(credibilityInfo.unverified.length)}
                             </p>
                             <ul className="list-disc pl-4 space-y-0.5 break-words [overflow-wrap:anywhere]">
                               {credibilityInfo.unverified.map((item, index) => (
@@ -533,7 +537,7 @@ export const SwarmBeesSheetBody = forwardRef<ThreadMenuPageHandle, SwarmBeesShee
                         {credibilityInfo.notRead.length > 0 && (
                           <div className="space-y-0.5">
                             <p className="font-medium text-amber-700 dark:text-amber-400">
-                              {`未读 ${credibilityInfo.notRead.length} 条`}
+                              {t.notReadCount(credibilityInfo.notRead.length)}
                             </p>
                             <ul className="list-disc pl-4 space-y-0.5 break-words [overflow-wrap:anywhere]">
                               {credibilityInfo.notRead.map((item, index) => (
@@ -543,7 +547,7 @@ export const SwarmBeesSheetBody = forwardRef<ThreadMenuPageHandle, SwarmBeesShee
                           </div>
                         )}
                         {!credibilityInfo.hasGaps && (
-                          <p className="text-slate-500 dark:text-zinc-400">没有未核实或未读条目。</p>
+                          <p className="text-slate-500 dark:text-zinc-400">{t.noCredibilityGaps}</p>
                         )}
                       </div>
                     )}
@@ -552,7 +556,7 @@ export const SwarmBeesSheetBody = forwardRef<ThreadMenuPageHandle, SwarmBeesShee
                     {question && (
                       <div className="space-y-1.5 p-2.5 rounded-xl border border-amber-200 dark:border-amber-900/40 bg-amber-50/70 dark:bg-amber-950/20 text-xs">
                         <p className="text-mc-caption font-semibold text-amber-700 dark:text-amber-400">
-                          {question.forwarded ? '提问已转交主线程' : '子代理在等你回答'}
+                          {question.forwarded ? t.questionForwarded : t.questionWaiting}
                         </p>
                         <p className="text-slate-700 dark:text-slate-200 leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
                           {question.prompt}
@@ -571,11 +575,11 @@ export const SwarmBeesSheetBody = forwardRef<ThreadMenuPageHandle, SwarmBeesShee
                             onClick={() => handleOpenThread(bee.threadID)}
                             className="min-h-[32px] px-3 rounded-xl text-xs font-medium bg-[var(--primary)] text-white active:scale-95 transition"
                           >
-                            去回答
+                            {t.goReply}
                           </button>
                           {question.forwarded ? (
                             <span className="min-h-[32px] inline-flex items-center px-3 rounded-xl border border-slate-200 dark:border-zinc-700 text-mc-caption font-medium text-slate-500 dark:text-zinc-400">
-                              已转交
+                              {t.forwarded}
                             </span>
                           ) : onForwardQuestion ? (
                             <button
@@ -584,7 +588,7 @@ export const SwarmBeesSheetBody = forwardRef<ThreadMenuPageHandle, SwarmBeesShee
                               disabled={forwardingBeeID === bee.threadID}
                               className="min-h-[32px] px-3 rounded-xl text-xs font-medium border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 hover:bg-slate-50 dark:hover:bg-zinc-700 text-slate-700 dark:text-slate-200 disabled:opacity-45 transition"
                             >
-                              {forwardingBeeID === bee.threadID ? '转交中…' : '交给主线程回答'}
+                              {forwardingBeeID === bee.threadID ? t.forwarding : t.forwardToMainThread}
                             </button>
                           ) : null}
                         </div>
@@ -604,7 +608,7 @@ export const SwarmBeesSheetBody = forwardRef<ThreadMenuPageHandle, SwarmBeesShee
                               isSummaryExpanded ? 'rotate-90' : ''
                             }`}
                           />
-                          <span>{isSummaryExpanded ? '收起总结' : '查看总结'}</span>
+                          <span>{isSummaryExpanded ? t.hideSummary : t.viewSummary}</span>
                         </button>
                         {isSummaryExpanded && (
                           <div className="mt-2 p-2.5 rounded-xl bg-slate-50 dark:bg-zinc-800/60 text-xs">
@@ -626,7 +630,7 @@ export const SwarmBeesSheetBody = forwardRef<ThreadMenuPageHandle, SwarmBeesShee
                               : 'min-h-[36px] px-3 rounded-xl text-xs font-medium border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 hover:bg-slate-50 dark:hover:bg-zinc-700 text-slate-700 dark:text-slate-200 transition'
                           }
                         >
-                          看稿
+                          {t.viewMockup}
                         </button>
                       )}
                       {bee.canOpen && (
@@ -635,7 +639,7 @@ export const SwarmBeesSheetBody = forwardRef<ThreadMenuPageHandle, SwarmBeesShee
                           onClick={() => handleOpenThread(bee.threadID)}
                           className="min-h-[36px] px-3 rounded-xl text-xs font-medium border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 hover:bg-slate-50 dark:hover:bg-zinc-700 text-slate-700 dark:text-slate-200 transition"
                         >
-                          打开会话
+                          {t.openChat}
                         </button>
                       )}
                       {bee.canStop && (
@@ -644,13 +648,13 @@ export const SwarmBeesSheetBody = forwardRef<ThreadMenuPageHandle, SwarmBeesShee
                           onClick={() => setStoppingBee(bee)}
                           className="min-h-[36px] px-3 rounded-xl text-xs font-medium border border-rose-200 dark:border-rose-900/40 bg-rose-50 dark:bg-rose-950/20 hover:bg-rose-100 text-rose-600 dark:text-rose-400 transition"
                         >
-                          停止
+                          {t.stop}
                         </button>
                       )}
                       {reviewLayerInfo && (
                         <span
                           className={`px-1.5 py-0.5 rounded text-mc-caption font-medium shrink-0 ${reviewLayerInfo.className}`}
-                          title="审查停在这一层"
+                          title={t.reviewStoppedAtLayerTitle}
                         >
                           {reviewLayerInfo.label}
                         </span>
@@ -661,7 +665,7 @@ export const SwarmBeesSheetBody = forwardRef<ThreadMenuPageHandle, SwarmBeesShee
                           onClick={() => setReviewBeeThreadID(bee.threadID)}
                           className="min-h-[36px] px-3 rounded-xl text-xs font-medium border border-amber-200 dark:border-amber-900/40 bg-amber-50 dark:bg-amber-950/20 hover:bg-amber-100 text-amber-700 dark:text-amber-400 transition"
                         >
-                          {bee.mergeState === 'rejected' ? '查看审查意见' : '审查改动'}
+                          {bee.mergeState === 'rejected' ? t.viewReviewFeedback : t.reviewChanges}
                         </button>
                       )}
                     </div>
@@ -674,7 +678,7 @@ export const SwarmBeesSheetBody = forwardRef<ThreadMenuPageHandle, SwarmBeesShee
 
         {/* 合并审查抽屉 */}
         {reviewBee && getMergeDiff && onApproveMerge && onDiscardMerge && (
-          <LazyBoundary label="正在加载合并审查…">
+          <LazyBoundary label={t.loadingMergeReview}>
             <SwarmMergeReviewSheet
               bee={reviewBee}
               onClose={() => setReviewBeeThreadID(null)}
@@ -693,9 +697,9 @@ export const SwarmBeesSheetBody = forwardRef<ThreadMenuPageHandle, SwarmBeesShee
         {/* 停止确认弹窗 */}
         <ConfirmDialog
           isOpen={Boolean(stoppingBee)}
-          title="停止子代理"
-          message={`确定要停止“${stoppingBee?.name || '当前子代理'}”的执行吗？已完成的工作将保留。`}
-          confirmLabel="停止"
+          title={t.stopBeeTitle}
+          message={t.stopBeeMessage(stoppingBee?.name || t.currentBeeFallback)}
+          confirmLabel={t.stop}
           confirmVariant="danger"
           isLoading={isStopping}
           onConfirm={() => void handleConfirmStop()}
@@ -707,13 +711,13 @@ export const SwarmBeesSheetBody = forwardRef<ThreadMenuPageHandle, SwarmBeesShee
         {/* 批量操作确认弹窗 */}
         <ConfirmDialog
           isOpen={batchConfirm !== null}
-          title={batchConfirm === 'stopAll' ? '停止全部子代理' : '清除已完成的子代理'}
+          title={batchConfirm === 'stopAll' ? t.stopAllTitle : t.clearFinishedTitle}
           message={
             batchConfirm === 'stopAll'
-              ? `确定要停止全部 ${runningCount + queuedCount} 个子代理吗？已完成的工作将保留。`
-              : `确定要把 ${finishedCount} 个已结束的子代理移出面板吗？它们的工作副本会被归还，运行中的子代理不受影响。`
+              ? t.stopAllMessage(runningCount + queuedCount)
+              : t.clearFinishedMessage(finishedCount)
           }
-          confirmLabel={batchConfirm === 'stopAll' ? '全部停止' : '清除'}
+          confirmLabel={batchConfirm === 'stopAll' ? t.stopAll : t.clear}
           confirmVariant={batchConfirm === 'stopAll' ? 'danger' : 'primary'}
           isLoading={isBatchRunning}
           onConfirm={() => void handleConfirmBatch()}

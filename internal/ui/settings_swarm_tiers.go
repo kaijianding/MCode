@@ -6,6 +6,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/config"
+	"mcode/internal/locale"
 )
 
 // swarmTiersUIState 维护 Bee 档位编辑弹层与草稿状态。
@@ -216,11 +217,11 @@ func swarmTierDeleteGuard(st *SettingsState, id string, draftReadOnly bool) (dis
 	}
 	switch {
 	case id == st.cfg.Orchestration.DefaultTier:
-		return true, "默认档位不可删除"
+		return true, locale.T("setPageTierCantDeleteDefault")
 	case !actualReadOnly && nonReadOnlyCount <= 1:
-		return true, "至少保留一个可写档位"
+		return true, locale.T("setPageTierKeepOneWritable")
 	}
-	return false, "删除档位"
+	return false, locale.T("setPageTierDeleteTooltip")
 }
 
 // renderSwarmTierEditorForm 渲染共享草稿。
@@ -232,9 +233,9 @@ func renderSwarmTierEditorForm(c *ui.Context, st *SettingsState, uiSt *swarmTier
 		Background(ThemeSurface(c)).
 		Radius(RadiusMD)
 	card.Children(func() {
-		formTitle := "编辑子代理档位"
+		formTitle := locale.T("setPageTierEditTitle")
 		if uiSt.isNew {
-			formTitle = "添加子代理档位"
+			formTitle = locale.T("setPageTierAddTitle")
 		}
 		// 标题按顶边对齐：按文本查找时取到的是单个字形行高的矩形，胶囊定位与滚动
 		// 都要求它从弹层顶边开始。
@@ -251,12 +252,12 @@ func renderSwarmTierEditorForm(c *ui.Context, st *SettingsState, uiSt *swarmTier
 		ui.Column(c.Key("field-tier-id-" + popKey)).
 			Gap(Space1).
 			Children(func() {
-				ui.Text(c, "档位 ID").
+				ui.Text(c, locale.T("setPageTierID")).
 					FontSize(uiFont(TypeFootnote)).
 					TextColor(ThemeSecondaryText(c))
 				TextField(c, TextFieldProps{
 					Key: "swarm-tier-id-" + popKey + "-input", Value: &uiSt.draft.ID,
-					Label: "编辑档位 ID", Placeholder: "英文小写标识，如 read / edit / deep",
+					Label: locale.T("setPageTierEditID"), Placeholder: locale.T("setPageTierIDPlaceholder"),
 					Disabled: !uiSt.isNew, FillWidth: true,
 					OnChange: func(text string) { uiSt.draft.ID = strings.ToLower(strings.TrimSpace(text)) },
 				})
@@ -266,12 +267,12 @@ func renderSwarmTierEditorForm(c *ui.Context, st *SettingsState, uiSt *swarmTier
 		ui.Column(c.Key("field-tier-name-" + popKey)).
 			Gap(Space1).
 			Children(func() {
-				ui.Text(c, "档位名称").
+				ui.Text(c, locale.T("setPageTierName")).
 					FontSize(uiFont(TypeFootnote)).
 					TextColor(ThemeSecondaryText(c))
 				TextField(c, TextFieldProps{
 					Key: "swarm-tier-name-" + popKey + "-input", Value: &uiSt.draft.Name,
-					Label: "编辑档位名称", Placeholder: "如：只读 / 执行 / 攻坚", FillWidth: true,
+					Label: locale.T("setPageTierEditName"), Placeholder: locale.T("setPageTierNamePlaceholder"), FillWidth: true,
 				})
 			})
 
@@ -279,15 +280,15 @@ func renderSwarmTierEditorForm(c *ui.Context, st *SettingsState, uiSt *swarmTier
 		ui.Column(c.Key("field-tier-desc-" + popKey)).
 			Gap(Space1).
 			Children(func() {
-				ui.Text(c, "用途说明").
+				ui.Text(c, locale.T("setPageTierPurpose")).
 					FontSize(uiFont(TypeFootnote)).
 					TextColor(ThemeSecondaryText(c)).
 					Tooltip(settingHint("swarm-tier-purpose"))
 				TextField(c, TextFieldProps{
 					Key:         "area-swarm-tier-desc-" + popKey,
 					Value:       &uiSt.draft.Description,
-					Label:       "用途说明",
-					Placeholder: "向主代理说明该档位的适用场景（展示给主代理）",
+					Label:       locale.T("setPageTierPurpose"),
+					Placeholder: locale.T("setPageTierPurposePlaceholder"),
 					Multiline:   true,
 					MinLines:    2,
 					MaxLines:    5,
@@ -300,16 +301,17 @@ func renderSwarmTierEditorForm(c *ui.Context, st *SettingsState, uiSt *swarmTier
 			AlignItems(ui.Center).
 			Justify(ui.SpaceBetween).
 			Children(func() {
-				ui.Text(c, "只读模式").
+				readOnlyTitle := locale.T("setPageTierReadOnly")
+				ui.Text(c, readOnlyTitle).
 					FontSize(uiFont(TypeFootnote)).
 					FontWeight(500).
 					TextColor(ThemePrimaryText(c)).
-					Tooltip("只读档子代理在独立工作树里运行，改动一律丢弃")
+					Tooltip(locale.T("setPageTierReadOnlyTip"))
 				toggleFunc(func(*SettingsState) (bool, bool) {
 					return uiSt.draft.ReadOnly, false
 				}, func(_ *SettingsState, on bool) {
 					uiSt.draft.ReadOnly = on
-				}).render(c, st, setting{ID: "swarm-tier-readonly-" + popKey, Title: "只读模式"})
+				}).render(c, st, setting{ID: "swarm-tier-readonly-" + popKey, Title: readOnlyTitle})
 			})
 
 		// 4.1 共享工作区与写入白名单（只读档没有写权限，不渲染）
@@ -318,38 +320,41 @@ func renderSwarmTierEditorForm(c *ui.Context, st *SettingsState, uiSt *swarmTier
 				AlignItems(ui.Center).
 				Justify(ui.SpaceBetween).
 				Children(func() {
-					ui.Text(c, "共享工作区").
+					sharedTitle := locale.T("setPageTierSharedWorkspace")
+					ui.Text(c, sharedTitle).
 						FontSize(uiFont(TypeFootnote)).
 						FontWeight(500).
 						TextColor(ThemePrimaryText(c)).
-						Tooltip("打开后，该档子代理直接在主工作区运行，不建独立工作树，也不走合并流程")
+						Tooltip(locale.T("setPageTierSharedWorkspaceTip"))
 					toggleFunc(func(*SettingsState) (bool, bool) {
 						return uiSt.draft.SharedWorkspace, false
 					}, func(_ *SettingsState, on bool) {
 						uiSt.draft.SharedWorkspace = on
-					}).render(c, st, setting{ID: "swarm-tier-shared-workspace-" + popKey, Title: "共享工作区"})
+					}).render(c, st, setting{ID: "swarm-tier-shared-workspace-" + popKey, Title: sharedTitle})
 				})
 
 			ui.Row(c.Key("row-swarm-tier-interactive-" + popKey)).
 				AlignItems(ui.Center).
 				Justify(ui.SpaceBetween).
 				Children(func() {
-					ui.Text(c, "可向用户提问").
+					interactiveTitle := locale.T("setPageTierInteractive")
+					ui.Text(c, interactiveTitle).
 						FontSize(uiFont(TypeFootnote)).
 						FontWeight(500).
 						TextColor(ThemePrimaryText(c)).
-						Tooltip("打开后，该档子代理可调用提问工具向用户确认细节，提问挂起等待用户回答，不自动代答也不自动转交")
+						Tooltip(locale.T("setPageTierInteractiveTip"))
 					toggleFunc(func(*SettingsState) (bool, bool) {
 						return uiSt.draft.Interactive, false
 					}, func(_ *SettingsState, on bool) {
 						uiSt.draft.Interactive = on
-					}).render(c, st, setting{ID: "swarm-tier-interactive-" + popKey, Title: "可向用户提问"})
+					}).render(c, st, setting{ID: "swarm-tier-interactive-" + popKey, Title: interactiveTitle})
 				})
 
 			ui.Column(c.Key("sec-tier-writepaths-" + popKey)).
 				Gap(Space1).
 				Children(func() {
-					ui.Text(c, "写入白名单").
+					writePathsTitle := locale.T("setPageTierWritePaths")
+					ui.Text(c, writePathsTitle).
 						FontSize(uiFont(TypeFootnote)).
 						FontWeight(500).
 						TextColor(ThemePrimaryText(c)).
@@ -357,8 +362,8 @@ func renderSwarmTierEditorForm(c *ui.Context, st *SettingsState, uiSt *swarmTier
 					TextField(c, TextFieldProps{
 						Key:         "area-swarm-tier-writepaths-" + popKey,
 						Value:       &uiSt.writePathsText,
-						Label:       "写入白名单",
-						Placeholder: "每行一个路径通配，留空表示不限制",
+						Label:       writePathsTitle,
+						Placeholder: locale.T("setPageTierWritePathsPlaceholder"),
 						Multiline:   true,
 						MinLines:    2,
 						MaxLines:    5,
@@ -372,7 +377,7 @@ func renderSwarmTierEditorForm(c *ui.Context, st *SettingsState, uiSt *swarmTier
 		ui.Column(c.Key("sec-tier-model-" + popKey)).
 			Gap(Space2).
 			Children(func() {
-				ui.Text(c, "模型配置").
+				ui.Text(c, locale.T("setPageTierModelConfig")).
 					FontSize(uiFont(TypeFootnote)).
 					FontWeight(600).
 					TextColor(ThemePrimaryText(c)).
@@ -400,8 +405,9 @@ func renderSwarmTierEditorForm(c *ui.Context, st *SettingsState, uiSt *swarmTier
 						renderModelPicker(c, catalog.apply(props))
 
 						if !swarmEmptySelection(tierSel) {
+							followChat := locale.T("setPageTierFollowChat")
 							btnClear := ui.ButtonBase(c.Key("btn-clear-tier-model-"+popKey)).
-								Label("跟随会话").
+								Label(followChat).
 								Padding(Space1, Space4).
 								Radius(RadiusSM).
 								Background(ui.Transparent)
@@ -420,7 +426,7 @@ func renderSwarmTierEditorForm(c *ui.Context, st *SettingsState, uiSt *swarmTier
 								st.invalidate()
 							}
 							btnClear.Children(func() {
-								ui.Text(c, "跟随会话").
+								ui.Text(c, followChat).
 									FontSize(uiFont(TypeFootnote)).
 									TextColor(ThemeSecondaryText(c))
 							})
@@ -432,15 +438,15 @@ func renderSwarmTierEditorForm(c *ui.Context, st *SettingsState, uiSt *swarmTier
 		ui.Column(c.Key("field-system-prompt-" + popKey)).
 			Gap(Space1).
 			Children(func() {
-				ui.Text(c, "档位要求 (可选)").
+				ui.Text(c, locale.T("setPageTierRequirementsOpt")).
 					FontSize(uiFont(TypeFootnote)).
 					TextColor(ThemeSecondaryText(c)).
 					Tooltip(settingHint("swarm-tier-requirements"))
 				TextField(c, TextFieldProps{
 					Key:         "area-swarm-tier-prompt-" + popKey,
 					Value:       &uiSt.draft.SystemPrompt,
-					Label:       "档位要求",
-					Placeholder: "写给该档位子代理的额外要求",
+					Label:       locale.T("setPageTierRequirements"),
+					Placeholder: locale.T("setPageTierRequirementsPlaceholder"),
 					Multiline:   true,
 					MinLines:    2,
 					MaxLines:    5,
@@ -474,7 +480,7 @@ func renderSwarmTierEditorForm(c *ui.Context, st *SettingsState, uiSt *swarmTier
 						deleteDisabled, deleteTooltip := swarmTierDeleteGuard(st, uiSt.draft.ID, uiSt.draft.ReadOnly)
 
 						btnDelete := ui.ButtonBase(c.Key("btn-tier-delete-"+popKey)).
-							Label("删除").
+							Label(locale.T("commonDelete")).
 							Tooltip(deleteTooltip).
 							Disabled(deleteDisabled).
 							Padding(Space1, Space4).
@@ -496,14 +502,14 @@ func renderSwarmTierEditorForm(c *ui.Context, st *SettingsState, uiSt *swarmTier
 							if deleteDisabled {
 								textColor = ThemeSecondaryText(c).Alpha(0.5)
 							}
-							ui.Text(c, "删除").FontSize(uiFont(TypeFootnote)).TextColor(textColor)
+							ui.Text(c, locale.T("commonDelete")).FontSize(uiFont(TypeFootnote)).TextColor(textColor)
 						})
 
 						if defaultTier, ok := defaultSwarmTier(uiSt.draft.ID); ok {
 							resetDisabled := swarmTierDraftIsDefault(uiSt.draft, uiSt.writePathsText)
 							btnReset := ui.ButtonBase(c.Key("btn-tier-reset-"+popKey)).
-								Label("重置").
-								Tooltip("恢复默认配置").
+								Label(locale.T("setPageReset")).
+								Tooltip(locale.T("setPageTierRestoreDefaultTip")).
 								Disabled(resetDisabled).
 								Padding(Space1, Space4).
 								Radius(RadiusSM).
@@ -526,7 +532,7 @@ func renderSwarmTierEditorForm(c *ui.Context, st *SettingsState, uiSt *swarmTier
 								if resetDisabled {
 									textColor = textColor.Alpha(0.5)
 								}
-								ui.Text(c, "重置").FontSize(uiFont(TypeFootnote)).TextColor(textColor)
+								ui.Text(c, locale.T("setPageReset")).FontSize(uiFont(TypeFootnote)).TextColor(textColor)
 							})
 						}
 					})
@@ -539,7 +545,7 @@ func renderSwarmTierEditorForm(c *ui.Context, st *SettingsState, uiSt *swarmTier
 					AlignItems(ui.Center).
 					Children(func() {
 						btnCancel := ui.ButtonBase(c.Key("btn-tier-cancel-"+popKey)).
-							Label("取消").
+							Label(locale.T("commonCancel")).
 							Padding(Space1, Space4).
 							Radius(RadiusSM).
 							Background(ThemeHover(c))
@@ -552,11 +558,11 @@ func renderSwarmTierEditorForm(c *ui.Context, st *SettingsState, uiSt *swarmTier
 							st.invalidate()
 						}
 						btnCancel.Children(func() {
-							ui.Text(c, "取消").FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c))
+							ui.Text(c, locale.T("commonCancel")).FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c))
 						})
 
 						btnSave := ui.ButtonBase(c.Key("btn-tier-save-"+popKey)).
-							Label("保存").
+							Label(locale.T("commonSave")).
 							Padding(Space1, Space4).
 							Radius(RadiusSM).
 							Background(ThemeAccent(c))
@@ -579,7 +585,7 @@ func renderSwarmTierEditorForm(c *ui.Context, st *SettingsState, uiSt *swarmTier
 							st.invalidate()
 						}
 						btnSave.Children(func() {
-							ui.Text(c, "保存").FontSize(uiFont(TypeFootnote)).TextColor(ThemeOnAccent(c))
+							ui.Text(c, locale.T("commonSave")).FontSize(uiFont(TypeFootnote)).TextColor(ThemeOnAccent(c))
 						})
 					})
 			})
@@ -594,17 +600,17 @@ func renderSwarmTierEditorForm(c *ui.Context, st *SettingsState, uiSt *swarmTier
 		Key:          "modal-drag-swarm-tier-delete",
 		Open:         confirmOpen,
 		Tone:         ConfirmDanger,
-		Title:        "删除档位「" + tierLabel + "」？",
-		Body:         "删除后将同时从模型配对的档位映射中移除此档位。",
-		ConfirmLabel: "删除",
-		ConfirmA11y:  "确认删除档位",
-		CancelLabel:  "取消",
-		CancelA11y:   "取消删除档位",
+		Title:        locale.T("setPageTierDeleteConfirmTitle", "tier", tierLabel),
+		Body:         locale.T("setPageTierDeleteConfirmBody"),
+		ConfirmLabel: locale.T("commonDelete"),
+		ConfirmA11y:  locale.T("setPageTierConfirmDeleteA11y"),
+		CancelLabel:  locale.T("commonCancel"),
+		CancelA11y:   locale.T("setPageTierCancelDeleteA11y"),
 		OnConfirm: func() {
 			id := uiSt.deleteConfirmID
 			uiSt.deleteConfirmID = ""
 			if !deleteTier(st, id) {
-				uiSt.saveError = "删除档位失败：至少保留一个可写档位"
+				uiSt.saveError = locale.T("setPageTierDeleteErrKeepWritable")
 			}
 			st.invalidate()
 		},
@@ -656,11 +662,12 @@ func renderSwarmTierRow(c *ui.Context, st *SettingsState, uiSt *swarmTiersUIStat
 									FontSize(uiFont(TypeCaption)).
 									TextColor(ThemeSecondaryText(c))
 								if config.BuiltinTierCustomized(tier) {
+									cust := locale.T("setPageTierCustomized")
 									ui.Box(c.Key("tier-customized-"+tier.ID)).
-										Size(Space2, Space2).Radius(RadiusPill).Background(ThemeAccent(c)).Label("已修改").Tooltip("已修改").Shrink(0)
+										Size(Space2, Space2).Radius(RadiusPill).Background(ThemeAccent(c)).Label(cust).Tooltip(cust).Shrink(0)
 								}
 								if tier.ReadOnly {
-									ui.Text(c, "只读").
+									ui.Text(c, locale.T("setPageTierReadOnlyBadge")).
 										FontSize(uiFont(TypeCaption)).
 										TextColor(ThemeSecondaryText(c)).
 										Padding(Hairline, Space1).
@@ -685,7 +692,7 @@ func renderSwarmTierRow(c *ui.Context, st *SettingsState, uiSt *swarmTiersUIStat
 						AlignItems(ui.Center).
 						Shrink(0).
 						Children(func() {
-							ui.Text(c, "跟随会话子代理模型").
+							ui.Text(c, locale.T("setPageTierFollowChatBee")).
 								FontSize(uiFont(TypeFootnote)).
 								Italic().
 								TextColor(ThemeSecondaryText(c))

@@ -1,5 +1,9 @@
 import { SheetFrame } from './sheet/SheetFrame';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { msg } from '../i18n';
+import { useMessages } from '../i18n/LanguageProvider';
+import { commonMessages } from '../i18n/messages/common';
+import { componentsMessages } from '../i18n/messages/components';
 import type {
   RemoteAttachmentUploadResult,
   RemoteComposerDraftDefaults,
@@ -111,13 +115,13 @@ export interface DraftSubmitSteps {
  * 草稿提交顺序：先创建会话拿到 threadID，再在发送首条消息前应用草稿人设。
  * 失败时抛出「切换人设失败：<原因>」，由外层保留草稿；重试时跳过已成功的步骤。
  */
-export async function executeDraftSubmit(steps: DraftSubmitSteps): Promise<void> {
+export async function executeDraftSubmit(steps: DraftSubmitSteps, t = msg(componentsMessages)): Promise<void> {
   let threadID = steps.existingThreadID;
   if (!threadID) {
     const action = await steps.create();
     steps.onCreateActionID(action.actionID);
     if (action.state !== 'accepted' || !action.threadID) {
-      if (action.state === 'failed') steps.onCreateFailed(action.error || '创建会话失败，草稿已保留');
+      if (action.state === 'failed') steps.onCreateFailed(action.error || t.createChatFailedDraftKept);
       return;
     }
     threadID = action.threadID;
@@ -134,7 +138,7 @@ export async function executeDraftSubmit(steps: DraftSubmitSteps): Promise<void>
       await steps.callRemote<RemoteThreadSummary>('threads.setPersona', params);
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error ?? '');
-      throw new Error(reason ? `切换人设失败：${reason}` : '切换人设失败');
+      throw new Error(t.switchPersonaFailed(reason));
     }
     steps.onPersonaApplied();
   }
@@ -142,6 +146,8 @@ export async function executeDraftSubmit(steps: DraftSubmitSteps): Promise<void>
 }
 
 export const ThreadDraftView: React.FC<ThreadDraftViewProps> = ({ project, onBack, onOpenThread }) => {
+  const t = useMessages(componentsMessages);
+  const tc = useMessages(commonMessages);
   const {
     connectionState,
     isSyncing,
@@ -335,7 +341,7 @@ export const ThreadDraftView: React.FC<ThreadDraftViewProps> = ({ project, onBac
     if (!attachmentsSupported || !files || files.length === 0 || isUploadingAttachment) return;
     const incoming = Array.from(files);
     if (attachmentsRef.current.length + incoming.length > attachmentLimit) {
-      setAttachmentError(`每条消息最多添加 ${attachmentLimit} 个附件`);
+      setAttachmentError(t.maxAttachmentsPerMessage(attachmentLimit));
       return;
     }
     setAttachmentError(null);
@@ -346,7 +352,7 @@ export const ThreadDraftView: React.FC<ThreadDraftViewProps> = ({ project, onBac
       for (const file of incoming) {
         const result = await uploadAttachment(file);
         totalBytes += result.byteCount;
-        if (totalBytes > 8 * 1024 * 1024) throw new Error('文件总大小不能超过 8 MiB');
+        if (totalBytes > 8 * 1024 * 1024) throw new Error(t.totalFileSizeLimit8MiB);
         if (isPreviewableImageFile(file)) {
           setAttachmentPreview(result.attachmentID, URL.createObjectURL(file));
         }
@@ -355,11 +361,11 @@ export const ThreadDraftView: React.FC<ThreadDraftViewProps> = ({ project, onBac
       setAttachments((previous) => [...previous, ...uploaded]);
     } catch (error) {
       releaseAttachmentPreviews(uploaded.map((attachment) => attachment.attachmentID));
-      setAttachmentError(error instanceof Error ? error.message : '附件上传失败');
+      setAttachmentError(error instanceof Error ? error.message : t.attachmentUploadFailed);
     } finally {
       setIsUploadingAttachment(false);
     }
-  }, [attachmentLimit, attachmentsSupported, isUploadingAttachment, releaseAttachmentPreviews, setAttachmentPreview, uploadAttachment]);
+  }, [attachmentLimit, attachmentsSupported, isUploadingAttachment, releaseAttachmentPreviews, setAttachmentPreview, t, uploadAttachment]);
 
   const removeAttachment = useCallback((attachmentID: string) => {
     setAttachments((previous) => previous.filter((attachment) => attachment.attachmentID !== attachmentID));
@@ -382,9 +388,9 @@ export const ThreadDraftView: React.FC<ThreadDraftViewProps> = ({ project, onBac
       setAttachments([]);
       onOpenThread(threadID);
     } else if (action.state === 'failed') {
-      setActionError(action.error || '发送失败，草稿已保留');
+      setActionError(action.error || t.sendFailedDraftKept);
     }
-  }, [attachmentsSupported, currentProject.id, loadThreads, onOpenThread, openThread, releaseAttachmentPreviews, sendThreadMessage]);
+  }, [attachmentsSupported, currentProject.id, loadThreads, onOpenThread, openThread, releaseAttachmentPreviews, sendThreadMessage, t]);
 
   const handleSend = useCallback(async () => {
     const text = draftRef.current;
@@ -427,14 +433,14 @@ export const ThreadDraftView: React.FC<ThreadDraftViewProps> = ({ project, onBac
           personaAppliedRef.current = true;
         },
         send: (threadID) => sendCreatedThread(threadID, text, uploadedAttachments)
-      });
+      }, t);
     } catch (error) {
-      setActionError(error instanceof Error ? error.message : '无法创建或发送会话，草稿已保留');
+      setActionError(error instanceof Error ? error.message : t.cannotCreateOrSendDraftKept);
     } finally {
       submitInFlightRef.current = false;
       setIsSubmitting(false);
     }
-  }, [call, canCreate, canSend, composerOptionsSupported, createAction, createThread, draftBase, createdThreadID, currentProject.id, isConnected, isSyncing, isUploadingAttachment, sendAction, sendCreatedThread]);
+  }, [call, canCreate, canSend, composerOptionsSupported, createAction, createThread, draftBase, createdThreadID, currentProject.id, isConnected, isSyncing, isUploadingAttachment, sendAction, sendCreatedThread, t]);
 
   const handleCheckAction = useCallback(async (action: RemoteThreadAction) => {
     if (!isConnected || checkingActionID) return;
@@ -452,31 +458,31 @@ export const ThreadDraftView: React.FC<ThreadDraftViewProps> = ({ project, onBac
         setAttachments([]);
         onOpenThread(updated.threadID);
       } else if (updated.state === 'failed') {
-        setActionError(updated.error || '动作未执行或已结算失败，草稿已保留');
+        setActionError(updated.error || t.actionNotExecutedDraftKept);
       }
     } catch (error) {
-      setActionError(error instanceof Error ? error.message : '查询动作结果失败');
+      setActionError(error instanceof Error ? error.message : t.checkActionFailed);
     } finally {
       setCheckingActionID(null);
     }
-  }, [checkThreadAction, checkingActionID, currentProject.id, isConnected, onOpenThread, releaseAttachmentPreviews]);
+  }, [checkThreadAction, checkingActionID, currentProject.id, isConnected, onOpenThread, releaseAttachmentPreviews, t]);
 
   const createNotice = createAction?.state === 'pending' || createAction?.state === 'unknown'
-    ? '创建结果待确认；确认前不会重复创建会话。'
+    ? t.createResultPending
     : createAction?.state === 'accepted' && !createdThreadID
-    ? '会话已创建，正在同步。'
+    ? t.chatCreatedSyncing
     : null;
   const sendNotice = sendAction && isUnresolved(sendAction)
-    ? '发送结果待确认；请查询结果，不会自动重放。'
+    ? t.sendResultPending
     : null;
   const blockedReason = !isConnected
-    ? '当前未连接到 Mac，发送已暂停'
+    ? t.disconnectedSendPaused
     : isSyncing
-    ? '正在同步最新状态，请稍候'
+    ? t.syncingLatestShort
     : !canCreate || !canSend
-    ? '当前 Mac 未声明完整的新建会话能力'
+    ? t.macMissingNewChatCap
     : isUploadingAttachment
-    ? '正在上传图片'
+    ? t.uploadingImages
     : createNotice || sendNotice
     ? createNotice || sendNotice
     : null;
@@ -498,14 +504,14 @@ export const ThreadDraftView: React.FC<ThreadDraftViewProps> = ({ project, onBac
           <button
             type="button"
             onClick={onBack}
-            aria-label="返回会话列表"
+            aria-label={t.backToChatListAria}
             className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-xl text-[var(--foreground-muted)] hover:text-[var(--foreground)] hover:bg-[var(--card-alt,var(--card))] transition"
           >
             <ChevronRightIcon className="h-5 w-5 rotate-180" />
           </button>
         )}
         <div className="min-w-0 flex-1">
-          <div className="truncate text-[16px] font-semibold text-[var(--foreground)]">新会话草稿</div>
+          <div className="truncate text-[16px] font-semibold text-[var(--foreground)]">{t.newChatDraftTitle}</div>
           <div className="truncate text-xs text-[var(--foreground-muted)]">{currentProject.name}</div>
         </div>
         {!isChatsDraft && (
@@ -513,9 +519,9 @@ export const ThreadDraftView: React.FC<ThreadDraftViewProps> = ({ project, onBac
             type="button"
             onClick={() => setWorkspaceSheetOpen(true)}
             className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs font-medium border border-[var(--border)] bg-[var(--user-bubble)] text-[var(--foreground)] hover:bg-[var(--card-alt,var(--card))] transition active:scale-95"
-            aria-label="选择工作区"
+            aria-label={t.selectWorkspaceAria}
           >
-            <span>工作区：{composerOptions.workspaceMode === 'worktree' ? 'Worktree' : composerOptions.workspaceMode === 'local' ? '本地' : '默认'}</span>
+            <span>{t.workspaceBadge(composerOptions.workspaceMode === 'worktree' ? 'Worktree' : composerOptions.workspaceMode === 'local' ? t.workspaceLocal : t.workspaceDefault)}</span>
           </button>
         )}
       </header>
@@ -523,10 +529,10 @@ export const ThreadDraftView: React.FC<ThreadDraftViewProps> = ({ project, onBac
       <div className="flex flex-1 min-h-0 items-center justify-center overflow-y-auto overflow-x-hidden p-4">
         <div className="w-full max-w-xl space-y-3">
           <div className="rounded-2xl border border-[var(--border)] bg-[var(--card)] p-4 shadow-sm text-[var(--foreground)]">
-            <h1 className="text-base font-semibold text-[var(--foreground)]">在 {currentProject.name} 开始对话</h1>
-            <p className="mt-1 text-xs text-[var(--foreground-muted)]">点击发送后才会在 Mac 创建会话。</p>
-            {providersLoading && <p className="mt-3 text-xs text-[var(--foreground-muted)]">正在读取 Provider 目录…</p>}
-            {providersError && <p className="mt-3 text-xs text-[var(--warning-foreground)]">Provider 目录读取失败，将使用宿主默认设置。</p>}
+            <h1 className="text-base font-semibold text-[var(--foreground)]">{t.startChatInProject(currentProject.name)}</h1>
+            <p className="mt-1 text-xs text-[var(--foreground-muted)]">{t.createOnSendHint}</p>
+            {providersLoading && <p className="mt-3 text-xs text-[var(--foreground-muted)]">{t.loadingProvidersCatalog}</p>}
+            {providersError && <p className="mt-3 text-xs text-[var(--warning-foreground)]">{t.loadProvidersCatalogFailed}</p>}
           </div>
           {(createNotice || sendNotice || actionError) && (
             <div className="rounded-xl border border-[var(--border)] bg-[var(--card)] px-3 py-2 text-xs text-[var(--warning-foreground)]" role="status">
@@ -541,7 +547,7 @@ export const ThreadDraftView: React.FC<ThreadDraftViewProps> = ({ project, onBac
                   disabled={checkingActionID === createAction.actionID}
                   className="mt-2 min-h-[32px] rounded-lg border border-[var(--border)] px-2.5 text-mc-caption font-medium disabled:opacity-45"
                 >
-                  {checkingActionID === createAction.actionID ? '查询中…' : '查询创建结果'}
+                  {checkingActionID === createAction.actionID ? t.checkingAction : t.checkCreateResult}
                 </button>
               )}
               {sendAction && isUnresolved(sendAction) && (
@@ -551,7 +557,7 @@ export const ThreadDraftView: React.FC<ThreadDraftViewProps> = ({ project, onBac
                   disabled={checkingActionID === sendAction.actionID}
                   className="mt-2 min-h-[32px] rounded-lg border border-[var(--border)] px-2.5 text-mc-caption font-medium disabled:opacity-45"
                 >
-                  {checkingActionID === sendAction.actionID ? '查询中…' : '查询发送结果'}
+                  {checkingActionID === sendAction.actionID ? t.checkingAction : t.checkSendResult}
                 </button>
               )}
             </div>
@@ -569,7 +575,7 @@ export const ThreadDraftView: React.FC<ThreadDraftViewProps> = ({ project, onBac
         attachments={attachments}
         attachmentPreviews={attachmentPreviews}
         isUploadingAttachment={isUploadingAttachment}
-        submitLabel="发送并创建"
+        submitLabel={t.sendAndCreate}
         quotaScope={quotaScope}
         composerOptions={composerOptionsSupported ? composerOptions : undefined}
         providers={providers}
@@ -578,7 +584,7 @@ export const ThreadDraftView: React.FC<ThreadDraftViewProps> = ({ project, onBac
           ? { projectID: currentProject.id, provider: composerOptions.provider }
           : undefined}
         composerOptionsDisabled={isSubmitting || Boolean(createdThreadID)}
-        composerOptionsMessage={!composerOptionsSupported ? '当前宿主未声明 composer options，将使用 Mac 默认设置。' : null}
+        composerOptionsMessage={!composerOptionsSupported ? t.composerOptionsUnsupportedNotice : null}
         draftPersona={draftPersona}
         onDraftPersonaChange={createdThreadID ? undefined : setDraftPersona}
         attachmentsSupported={attachmentsSupported}
@@ -612,26 +618,26 @@ export const ThreadDraftView: React.FC<ThreadDraftViewProps> = ({ project, onBac
             <div className="sheet-handle" aria-hidden="true" />
             <div className="flex items-start justify-between gap-3 mb-4">
               <div className="min-w-0">
-                <p className="eyebrow">设置</p>
-                <h2 id="draft-workspace-title" className="sheet-title">工作区模式</h2>
+                <p className="eyebrow">{tc.settings}</p>
+                <h2 id="draft-workspace-title" className="sheet-title">{t.workspaceModeTitle}</h2>
               </div>
               <button
                 type="button"
                 className="icon-button"
                 onClick={() => setWorkspaceSheetOpen(false)}
-                aria-label="关闭"
+                aria-label={tc.close}
               >
                 <XMarkIcon className="h-4 w-4" />
               </button>
             </div>
             <p className="text-xs text-[var(--foreground-muted)] mb-3">
-              选择新会话创建时使用的工作区环境。
+              {t.workspaceModeHelp}
             </p>
             <div className="sheet-actions">
               {(
                 [
-                  { mode: 'local', label: '本地 (Local)', desc: '直接在当前本地代码树中操作' },
-                  { mode: 'worktree', label: 'Worktree', desc: '使用独立的 Git 工作树隔离变更' }
+                  { mode: 'local', label: t.workspaceModeLocalTitle, desc: t.workspaceModeLocalDesc },
+                  { mode: 'worktree', label: 'Worktree', desc: t.workspaceModeWorktreeDesc }
                 ] as const
               ).map(({ mode, label, desc }) => {
                 const isSelected = composerOptions.workspaceMode === mode;

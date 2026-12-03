@@ -1,11 +1,11 @@
 package mcodeui
 
 import (
-	"fmt"
 	"strconv"
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
 )
 
 // chatsClient 是「对话」内置项目的可选客户端能力，只返回内置对话项目 ID。
@@ -38,18 +38,18 @@ const (
 	sidebarFilterActive30d
 )
 
-// sidebarThreadFilterOptions 是下拉框的展示顺序；label 同时用于按钮可访问名称与菜单项标题。
+// sidebarThreadFilterOptions 是下拉框的展示顺序；labelKey 同时用于按钮可访问名称与菜单项标题。
 var sidebarThreadFilterOptions = []struct {
-	key   string
-	label string
-	value sidebarThreadFilter
+	key      string
+	labelKey string
+	value    sidebarThreadFilter
 }{
-	{"all", "全部", sidebarFilterAll},
-	{"running", "运行中", sidebarFilterRunning},
-	{"waiting", "等待中", sidebarFilterWaiting},
-	{"24h", "最近 24 小时活跃", sidebarFilterActive24h},
-	{"7d", "最近 7 天活跃", sidebarFilterActive7d},
-	{"30d", "最近 30 天活跃", sidebarFilterActive30d},
+	{"all", "sideChatsFilterAll", sidebarFilterAll},
+	{"running", "sideChatsFilterRunning", sidebarFilterRunning},
+	{"waiting", "sideChatsFilterWaiting", sidebarFilterWaiting},
+	{"24h", "sideChatsFilter24h", sidebarFilterActive24h},
+	{"7d", "sideChatsFilter7d", sidebarFilterActive7d},
+	{"30d", "sideChatsFilter30d", sidebarFilterActive30d},
 }
 
 // sidebarFilterActiveWindow 返回活跃时间过滤窗口；非时间类过滤返回 0。
@@ -279,7 +279,7 @@ func renderSidebarChatsSection(
 	}
 
 	headerRow.ContextMenu(func(menu *ui.Menu) {
-		if menu.Item("新建对话").Chosen() {
+		if menu.Item(locale.T("sideChatsNewChat")).Chosen() {
 			createChatsThread()
 		}
 		appendSidebarBulkMenuItems(menu, c, s, chatsProjID, snap.bulkThreadsByProj[chatsProjID])
@@ -288,9 +288,9 @@ func renderSidebarChatsSection(
 	mountSidebarBulkPopover(c, s, headerRow, chatsProjID)
 
 	headerRow.Children(func() {
-		toggleLabel := "展开临时会话"
+		toggleLabel := locale.T("sideChatsExpand")
 		if !isCollapsed {
-			toggleLabel = "收起临时会话"
+			toggleLabel = locale.T("sideChatsCollapse")
 		}
 		titleArea := ui.Row(c.Key("chats-section-toggle")).
 			AlignItems(ui.Center).
@@ -317,7 +317,7 @@ func renderSidebarChatsSection(
 				Size(12, 12).
 				TextColor(ThemeSecondaryText(c))
 
-			ui.Text(c, "临时会话").
+			ui.Text(c, locale.T("sideChatsTitle")).
 				FontSize(sidebarFont(FontSizeThreadTitle)).
 				FontWeight(500).
 				TextColor(ThemePrimaryText(c)).
@@ -336,7 +336,7 @@ func renderSidebarChatsSection(
 			Icon:    IconPlus(),
 			Size:    ControlMD,
 			Variant: ButtonGhost,
-			Label:   "新建对话",
+			Label:   locale.T("sideChatsNewChat"),
 			OnClick: createChatsThread,
 		})
 	})
@@ -378,14 +378,14 @@ func renderSidebarChatsSection(
 			earlierOpen := s.chatsEarlierOpen
 			s.mu.Unlock()
 
-			earlierLabel := "展开更早的临时会话"
+			earlierLabel := locale.T("sideChatsExpandEarlier")
 			if earlierOpen {
-				earlierLabel = "收起更早的临时会话"
+				earlierLabel = locale.T("sideChatsCollapseEarlier")
 			}
 			renderSidebarFoldRow(
 				c, m,
 				"chats-earlier-toggle",
-				fmt.Sprintf("更早（%d）", earlierCount),
+				locale.T("sideChatsEarlierCount", "count", earlierCount),
 				earlierLabel,
 				earlierOpen,
 				func() {
@@ -428,14 +428,14 @@ func renderSidebarChatsSection(
 					isDormantOpen := s.expandedDormantProj[chatsProjID]
 					s.mu.Unlock()
 
-					dormantGroupLabel := "展开已休眠会话"
+					dormantGroupLabel := locale.T("sideProjExpandDormant")
 					if isDormantOpen {
-						dormantGroupLabel = "收起已休眠会话"
+						dormantGroupLabel = locale.T("sideProjCollapseDormant")
 					}
 					renderSidebarFoldRow(
 						c, m,
 						"dormant-group-"+chatsProjID,
-						fmt.Sprintf("已休眠会话（%d）", len(earlierDormantThs)),
+						locale.T("sideProjDormantGroupCount", "count", len(earlierDormantThs)),
 						dormantGroupLabel,
 						isDormantOpen,
 						func() {
@@ -477,8 +477,8 @@ func renderSidebarFilterControl(c *ui.Context, s *chatState) {
 		Icon:    IconFilter(),
 		Size:    ControlXS,
 		Variant: ButtonGhost,
-		Label:   "过滤对话",
-		Tooltip: "过滤对话 · " + sidebarFilterLabel(s.sidebarFilter),
+		Label:   locale.T("sideChatsFilterLabel"),
+		Tooltip: locale.T("sideChatsFilterTooltip", "filter", sidebarFilterLabel(s.sidebarFilter)),
 		Active:  s.sidebarFilter != sidebarFilterAll,
 		OnClick: func() { s.sidebarFilterOpen = true },
 	})
@@ -486,13 +486,14 @@ func renderSidebarFilterControl(c *ui.Context, s *chatState) {
 		popoverCard(c, ui.Column(c.Key("chats-filter-menu"))).
 			Padding(Space1).
 			Gap(Space0).
-			MinWidth(200).
+			MinWidth(210).
 			FocusGroup(ui.Vertical).
 			Children(func() {
 				current := s.sidebarFilter
 				for _, opt := range sidebarThreadFilterOptions {
 					opt := opt
 					isCurrent := current == opt.value
+					optLabel := locale.T(opt.labelKey)
 					var onClick func()
 					if !isCurrent {
 						onClick = func() {
@@ -503,8 +504,8 @@ func renderSidebarFilterControl(c *ui.Context, s *chatState) {
 					}
 					menuRow(c, menuRowProps{
 						Key:         "chats-filter-" + opt.key,
-						Label:       "过滤对话：" + opt.label,
-						Title:       opt.label,
+						Label:       locale.T("sideChatsFilterOptionLabel", "filter", optLabel),
+						Title:       optLabel,
 						Checked:     isCurrent,
 						Highlighted: isCurrent,
 						OnClick:     onClick,
@@ -518,8 +519,8 @@ func renderSidebarFilterControl(c *ui.Context, s *chatState) {
 func sidebarFilterLabel(filter sidebarThreadFilter) string {
 	for _, opt := range sidebarThreadFilterOptions {
 		if opt.value == filter {
-			return opt.label
+			return locale.T(opt.labelKey)
 		}
 	}
-	return sidebarThreadFilterOptions[0].label
+	return locale.T(sidebarThreadFilterOptions[0].labelKey)
 }

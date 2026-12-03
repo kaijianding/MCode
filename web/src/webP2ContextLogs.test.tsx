@@ -7,6 +7,8 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { LiveLogsPanel, isScrolledNearBottom } from './components/LiveLogsPanel';
 import { ProjectContextSheet } from './components/ProjectContextSheet';
 import { MenuPageChromeContext } from './components/thread/menu/menuPageChrome';
+import { componentsMessages } from './i18n/messages/components';
+import { threadListMessages } from './i18n/messages/threadList';
 import type { RemoteProjectSummary } from './types/contract';
 import type {
   RemoteContextListDocsResult,
@@ -28,21 +30,31 @@ assert.ok(contextSheetTsx.includes('pickableProjects(projects)'), 'ProjectContex
 assert.ok(contextSheetTsx.includes('text-base'), 'ProjectContextSheet 搜索框应使用 text-base 避免 iOS 缩放');
 assert.ok(contextSheetTsx.includes('mc-skeleton'), 'ProjectContextSheet 加载中应使用 mc-skeleton 骨架屏');
 assert.ok(contextSheetTsx.includes('<MarkdownView'), 'ProjectContextSheet 正文应复用 MarkdownView');
-assert.ok(contextSheetTsx.includes('内容已截断'), 'ProjectContextSheet 应包含截断提示');
+assert.ok(
+  contextSheetTsx.includes('t.contentTruncated') &&
+    componentsMessages['zh-Hans'].contentTruncated === '内容已截断',
+  'ProjectContextSheet 应包含截断提示'
+);
 assert.ok(!contextSheetTsx.includes('📚') && !contextSheetTsx.includes('📄'), 'ProjectContextSheet 不得包含原始 Emoji');
 
 const liveLogsTsx = readText('./components/LiveLogsPanel.tsx');
 assert.ok(liveLogsTsx.includes('<SheetFrame'), 'LiveLogsPanel 窄屏独立模式应复用 SheetFrame');
 assert.ok(liveLogsTsx.includes('menu-side-panel'), 'LiveLogsPanel 宽屏独立模式应复用 .menu-side-panel');
 assert.ok(liveLogsTsx.includes('font-mono text-mc-code select-text whitespace-pre-wrap break-all'), 'LiveLogsPanel 输出区应使用等宽语义样式');
-assert.ok(liveLogsTsx.includes('回到底部'), 'LiveLogsPanel 应提供回到底部控制按钮');
+assert.ok(
+  liveLogsTsx.includes('t.scrollToBottom') &&
+    componentsMessages['zh-Hans'].scrollToBottom === '回到底部',
+  'LiveLogsPanel 应提供回到底部控制按钮'
+);
 assert.ok(liveLogsTsx.includes('role="log"'), 'LiveLogsPanel 输出区应具备 role="log"');
 assert.ok(liveLogsTsx.includes('role="toolbar"'), 'LiveLogsPanel 流筛选栏应具备 role="toolbar"');
 assert.ok(!liveLogsTsx.includes('⏳') && !liveLogsTsx.includes('❌'), 'LiveLogsPanel 不得包含原始 Emoji');
 
 const threadListTsx = readText('./components/ThreadList.tsx');
 assert.ok(
-  threadListTsx.includes("supportsMethod('context.listDocs')") && threadListTsx.includes('项目文档'),
+  threadListTsx.includes("supportsMethod('context.listDocs')") &&
+    threadListTsx.includes('t.projectDocs') &&
+    threadListMessages['zh-Hans'].projectDocs === '项目文档',
   'ThreadList.tsx HomeMoreMenu 应包含受 context.listDocs 门控的「项目文档」入口'
 );
 assert.ok(threadListTsx.includes('<ProjectContextSheet'), 'ThreadList.tsx 应挂载独立 ProjectContextSheet');

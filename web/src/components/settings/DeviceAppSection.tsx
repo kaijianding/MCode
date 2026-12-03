@@ -1,6 +1,8 @@
 // 设置 › 此设备里的常驻入口：添加到主屏幕、推送通知。
 // 首页卡片关闭后，仍能从这里安装或开启通知。
 import React from 'react';
+import { useMessages } from '../../i18n/LanguageProvider';
+import { settingsSectionsMessages } from '../../i18n/messages/settingsSections';
 import { SettingsRow, SettingsSection } from './SettingsLayout';
 import { usePushSubscription } from '../../hooks/usePushSubscription';
 import { getInstallEnvironment, installHintText } from '../../utils/installHint';
@@ -11,6 +13,7 @@ export const INSTALL_SETTINGS_ITEM_ID = 'row-web-install';
 export const PUSH_SETTINGS_ITEM_ID = 'row-web-push';
 
 export const DeviceAppSection: React.FC = () => {
+  const t = useMessages(settingsSectionsMessages);
   const env = React.useMemo(getInstallEnvironment, []);
   const { body: installBody } = installHintText(env);
   const { supported, subscribed, permission, working, errorMessage, enable } = usePushSubscription();
@@ -25,21 +28,21 @@ export const DeviceAppSection: React.FC = () => {
   });
 
   return (
-    <SettingsSection title="主屏幕与通知">
+    <SettingsSection title={t.deviceAppSectionTitle}>
       <SettingsRow
         itemID={INSTALL_SETTINGS_ITEM_ID}
-        title="添加到主屏幕"
-        desc={env.standalone ? '已从主屏幕打开' : installBody}
-        control={env.standalone ? <span className="settings-row-desc">已添加</span> : undefined}
+        title={t.addToHomeScreen}
+        desc={env.standalone ? t.openedFromHomeScreen : installBody}
+        control={env.standalone ? <span className="settings-row-desc">{t.added}</span> : undefined}
       />
       <SettingsRow
         itemID={PUSH_SETTINGS_ITEM_ID}
-        title="推送通知"
+        title={t.pushNotifications}
         desc={pushRow.desc}
         error={errorMessage}
         control={
           pushRow.control === 'enabled' ? (
-            <span className="settings-row-desc">已开启</span>
+            <span className="settings-row-desc">{t.enabled}</span>
           ) : pushRow.control === 'button' ? (
             <button
               type="button"
@@ -47,7 +50,7 @@ export const DeviceAppSection: React.FC = () => {
               disabled={working}
               onClick={() => void enable()}
             >
-              {working ? '正在开启…' : '开启'}
+              {working ? t.enabling : t.enable}
             </button>
           ) : undefined
         }

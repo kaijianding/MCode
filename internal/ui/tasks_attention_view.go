@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
 )
 
 const (
@@ -116,8 +117,8 @@ func buildTaskCenterAttentionItems(s *chatState, board KanbanBoard, scopeID stri
 			ThreadID:       d.ThreadID,
 			Title:          title,
 			Subtitle:       strings.TrimSpace(d.Context),
-			SourceLabel:    "总管决策",
-			StatusLabel:    "待你处理",
+			SourceLabel:    locale.T("sideTasksStewardDecision"),
+			StatusLabel:    locale.T("sideTaskNeedsYou"),
 			StatusSemantic: semanticWarning,
 			FromSteward:    true,
 			Priority:       attentionPriorityDecision,
@@ -152,7 +153,7 @@ func buildTaskCenterAttentionItems(s *chatState, board KanbanBoard, scopeID stri
 			statusLabel = taskStatusLabel(task.Status)
 		}
 		if statusLabel == "" {
-			statusLabel = "待你处理"
+			statusLabel = locale.T("sideTaskNeedsYou")
 		}
 		sem := taskStatusSemantic(task.Status)
 		if sem == semanticNeutral {
@@ -171,7 +172,7 @@ func buildTaskCenterAttentionItems(s *chatState, board KanbanBoard, scopeID stri
 			ThreadID:       task.ThreadID,
 			Title:          title,
 			Subtitle:       subtitle,
-			SourceLabel:    "任务",
+			SourceLabel:    locale.T("sideTasksSourceTask"),
 			StatusLabel:    statusLabel,
 			StatusSemantic: sem,
 			FromSteward:    isStewardTaskOrigin(task.Origin),
@@ -213,7 +214,7 @@ func buildTaskCenterAttentionItems(s *chatState, board KanbanBoard, scopeID stri
 			ProjectName:    projNames[goal.ProjectID],
 			Title:          title,
 			Subtitle:       subtitle,
-			SourceLabel:    "目标",
+			SourceLabel:    locale.T("sideTasksSourceGoal"),
 			StatusLabel:    goalStatusLabel(goal.Status),
 			StatusSemantic: goalStatusSemantic(goal.Status),
 			Priority:       attentionPriorityKanban,
@@ -260,14 +261,14 @@ func buildTaskCenterAttentionItems(s *chatState, board KanbanBoard, scopeID stri
 		}
 		subtitle := strings.TrimSpace(a.StopReason)
 		if subtitle == "" && unread > 0 {
-			subtitle = fmt.Sprintf("%d 条未读运行", unread)
+			subtitle = locale.T("sideTasksUnreadRuns", "count", unread)
 		}
-		statusLabel := "有未读"
+		statusLabel := locale.T("sideTasksHasUnread")
 		sem := semanticAccent
 		if failed {
 			statusLabel, _ = automationRunStatusDict(a.LastRunStatus)
-			if statusLabel == "" || statusLabel == "未知" {
-				statusLabel = "失败"
+			if statusLabel == "" || statusLabel == locale.T("sideAutoRunUnknown") {
+				statusLabel = locale.T("sideTaskFailed")
 			}
 			sem = semanticDanger
 		}
@@ -280,7 +281,7 @@ func buildTaskCenterAttentionItems(s *chatState, board KanbanBoard, scopeID stri
 			ProjectName:    projNames[a.ProjectID],
 			Title:          title,
 			Subtitle:       subtitle,
-			SourceLabel:    "自动化",
+			SourceLabel:    locale.T("sideTasksSourceAuto"),
 			StatusLabel:    statusLabel,
 			StatusSemantic: sem,
 			FromSteward:    isStewardAutomationOrigin(a.Origin),
@@ -334,22 +335,22 @@ func buildTaskCenterAttentionItems(s *chatState, board KanbanBoard, scopeID stri
 
 		kind := "attention"
 		entityID := ev.ID
-		sourceLabel := "收件箱"
+		sourceLabel := locale.T("sideTasksSourceInbox")
 		if ev.SubjectType == "automation_run" && ev.SubjectID != "" {
 			kind = "automation_run"
 			entityID = ev.SubjectID
-			sourceLabel = "自动化"
+			sourceLabel = locale.T("sideTasksSourceAuto")
 		} else if ev.SubjectType == "automation" && ev.SubjectID != "" {
 			kind = "automation"
 			entityID = ev.SubjectID
-			sourceLabel = "自动化"
+			sourceLabel = locale.T("sideTasksSourceAuto")
 		}
 		title := strings.TrimSpace(ev.Title)
 		if title == "" {
 			title = attentionKindTitle(ev.Kind)
 		}
 		if title == "" {
-			title = "待处理事项"
+			title = locale.T("sideTasksAttentionTitle")
 		}
 		statusLabel := attentionKindTitle(ev.Kind)
 		items = append(items, taskCenterAttentionItem{
@@ -422,7 +423,7 @@ func renderTasksAttentionView(c *ui.Context, s *chatState, ks *kanbanState, p ka
 	if len(items) == 0 {
 		EmptyState(c, EmptyStateProps{
 			Key:     "tasks-attention-empty",
-			Title:   "没有待你处理的事项",
+			Title:   locale.T("sideTasksAttentionEmpty"),
 			Compact: true,
 		}).Fill().Center()
 		return
@@ -518,8 +519,8 @@ func renderTasksAttentionItemRow(c *ui.Context, s *chatState, ks *kanbanState, b
 			evID := item.AttentionEventID
 			Button(c, ButtonOpts{
 				Key:     "tasks-attention-resolve-" + item.Key,
-				Text:    "标记已处理",
-				Label:   "标记已处理 " + item.Title,
+				Text:    locale.T("sideTasksMarkHandled"),
+				Label:   locale.T("sideTasksMarkHandledNamed", "title", item.Title),
 				Size:    ControlXS,
 				Variant: ButtonSecondary,
 				OnClick: func() {
@@ -686,15 +687,15 @@ func renderStewardDecisionDetailContent(c *ui.Context, s *chatState, ks *kanbanS
 		renderTaskDetailDrawerHeader(c, taskDetailDrawerHeaderOpts{
 			Key:           "kanban-decision-detail-header",
 			OriginSteward: true,
-			StatusLabel:   "待你处理",
+			StatusLabel:   locale.T("sideTaskNeedsYou"),
 			StatusColor:   ThemeWarning(c),
-			Title:         "决策详情",
+			Title:         locale.T("sideTasksDecisionDetail"),
 			ProjectName:   projectName,
 			ThreadID:      decision.ThreadID,
 			OnOpenThread:  onOpenThread,
 			CloseKey:      "kanban-decision-detail-close",
-			CloseLabel:    "关闭决策详情",
-			CloseTooltip:  "关闭决策详情",
+			CloseLabel:    locale.T("sideTasksCloseDecisionDetail"),
+			CloseTooltip:  locale.T("sideTasksCloseDecisionDetail"),
 			OnClose: func() {
 				kanbanMu.Lock()
 				ks.detailDecisionID = ""
@@ -705,7 +706,7 @@ func renderStewardDecisionDetailContent(c *ui.Context, s *chatState, ks *kanbanS
 
 		if !found {
 			ui.Column(c.Key("kanban-decision-detail-empty-wrap")).Grow(1).FillWidth().Center().Padding(Space5).Children(func() {
-				renderTaskDetailDrawerEmpty(c, "kanban-decision-detail-empty", "决策已处理")
+				renderTaskDetailDrawerEmpty(c, "kanban-decision-detail-empty", locale.T("sideTasksDecisionHandled"))
 			})
 			return
 		}
@@ -797,8 +798,8 @@ func renderStewardDecisionDetailContent(c *ui.Context, s *chatState, ks *kanbanS
 				Children(func() {
 					Button(c, ButtonOpts{
 						Key:     "kanban-decision-open-thread",
-						Text:    "打开总管会话",
-						Label:   "打开总管会话",
+						Text:    locale.T("sideTasksOpenStewardChat"),
+						Label:   locale.T("sideTasksOpenStewardChat"),
 						Variant: ButtonSecondary,
 						Size:    ControlMD,
 						OnClick: func() {

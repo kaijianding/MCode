@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+
+	"mcode/internal/locale"
 )
 
 // piMagpieState 维护 pi 的 Magpie 端点加载与保存状态。
@@ -72,7 +74,7 @@ func (st *SettingsState) loadPiMagpieEndpoints() {
 			if generation == st.piMagpie.generation {
 				if err != nil {
 					if errors.Is(err, ErrNotImplemented) {
-						st.piMagpie.err = "暂不支持读取 Magpie 端点"
+						st.piMagpie.err = locale.T("setExtMagpieEndpointsUnsupported")
 					} else {
 						st.piMagpie.err = err.Error()
 					}
@@ -190,7 +192,7 @@ func (st *SettingsState) togglePiMagpieModel(endpointID, modelID string, selecte
 			if err != nil {
 				st.piMagpie.endpoints[i].Selected = prev
 				if errors.Is(err, ErrNotImplemented) {
-					st.piMagpie.saveErr[endpointID] = "暂不支持保存 Magpie 模型"
+					st.piMagpie.saveErr[endpointID] = locale.T("setExtMagpieModelsSaveUnsupported")
 				} else {
 					st.piMagpie.saveErr[endpointID] = err.Error()
 				}
@@ -238,7 +240,7 @@ func refreshCatalogProviders(st *SettingsState, client Client) {
 
 // magpieAgentOwnModelTitle 返回自身配置分组的标题：<agent> 自身配置。
 func magpieAgentOwnModelTitle(agent string) string {
-	return agent + " 自身配置"
+	return locale.T("setExtMagpieAgentOwnConfig", "agent", agent)
 }
 
 // magpieAgentMode 返回指定 agent 当前的 Magpie 使用方式；未加载时按运行时注入处理。
@@ -481,13 +483,13 @@ func filterPiModelGroups(groups []piModelGroup, queries ...string) []piModelGrou
 func renderMagpieAgentModels(c *ui.Context, st *SettingsState, lib *modelsLibraryView, catalog ProviderInfo, agent string) {
 	opts := magpieModelPanelOptions{}
 	if agent == "pi" {
-		opts.Footer = "已启用的模型会注入 mcode 内启动的 pi"
+		opts.Footer = locale.T("setExtMagpiePiFooter")
 	} else {
 		opts.ShowDefault = true
 		// 只有 claude 写全局配置时后端会给出各档位实际指向的模型；codex 只写一个默认模型。
 		opts.ShowTiers = agent == "claude"
 		if agent == "codex" {
-			opts.Footer = "写全局配置后，codex 使用这里选定的默认模型"
+			opts.Footer = locale.T("setExtMagpieCodexFooter")
 		}
 	}
 	renderMagpieModelPanel(c, st, lib, catalog, agent, opts)
@@ -495,8 +497,9 @@ func renderMagpieAgentModels(c *ui.Context, st *SettingsState, lib *modelsLibrar
 
 // renderMagpieRefreshButton 渲染端点卡片头部右侧的刷新按钮；刷新期间禁用并显示进度文案。
 func renderMagpieRefreshButton(c *ui.Context, st *SettingsState, agent, key string, loading bool) {
+	refreshLabel := locale.T("setExtRefresh")
 	btn := ui.ButtonBase(c.Key(key)).
-		Label("刷新").
+		Label(refreshLabel).
 		Radius(RadiusXS).
 		Padding(0, Space0)
 	{
@@ -510,9 +513,9 @@ func renderMagpieRefreshButton(c *ui.Context, st *SettingsState, agent, key stri
 		magpieLoadFor(st, agent)()
 	}
 	btn.Children(func() {
-		label := "刷新"
+		label := refreshLabel
 		if loading {
-			label = "正在刷新…"
+			label = locale.T("setExtRefreshing")
 		}
 		color := ThemeSecondaryText(c)
 		if btn.Hovered() && !loading {

@@ -1,4 +1,6 @@
 import React from 'react';
+import { useMessages } from '../../i18n/LanguageProvider';
+import { timelineMessages } from '../../i18n/messages/timeline';
 import type { TodoStatus } from '../../utils/todoProgress';
 import { CheckCircleIcon, ChevronRightIcon, CircleIcon } from '../Icons';
 import type { TurnChecklistData } from './projection';
@@ -55,6 +57,7 @@ export const TurnChecklistTrigger: React.FC<TurnChecklistTriggerProps> = ({
   open,
   onToggle
 }) => {
+  const t = useMessages(timelineMessages);
   const allCompleted = checklist.total > 0 && checklist.done >= checklist.total;
 
   return (
@@ -64,8 +67,8 @@ export const TurnChecklistTrigger: React.FC<TurnChecklistTriggerProps> = ({
       aria-expanded={open}
       aria-label={
         open
-          ? `收起步骤清单（已完成 ${checklist.done}/${checklist.total} 步）`
-          : `展开步骤清单（已完成 ${checklist.done}/${checklist.total} 步）`
+          ? t.collapseChecklistAria(checklist.done, checklist.total)
+          : t.expandChecklistAria(checklist.done, checklist.total)
       }
       onClick={(event) => {
         event.stopPropagation();
@@ -89,7 +92,7 @@ export const TurnChecklistTrigger: React.FC<TurnChecklistTriggerProps> = ({
         )}
       </span>
       <span className="tabular-nums whitespace-nowrap">
-        {checklist.done}/{checklist.total} 步
+        {t.checklistStepCount(checklist.done, checklist.total)}
       </span>
     </button>
   );
@@ -101,6 +104,7 @@ const ChecklistStepIcon: React.FC<{ status: TodoStatus; running: boolean }> = ({
   status,
   running
 }) => {
+  const t = useMessages(timelineMessages);
   if (status === 'completed') {
     return (
       <CheckCircleIcon className="h-[var(--mc-icon-sm)] w-[var(--mc-icon-sm)] text-[var(--mc-success)]" />
@@ -108,7 +112,7 @@ const ChecklistStepIcon: React.FC<{ status: TodoStatus; running: boolean }> = ({
   }
   if (status === 'in_progress') {
     if (running) {
-      return <RunningGlyph size={12} label="进行中" />;
+      return <RunningGlyph size={12} label={t.inProgress} />;
     }
     return (
       <span
@@ -133,7 +137,9 @@ export const TurnChecklistCard: React.FC<TurnChecklistCardProps> = ({
   checklist,
   open,
   running
-}) => (
+}) => {
+  const t = useMessages(timelineMessages);
+  return (
   <div
     data-turn-checklist-card="true"
     data-checklist-open={open ? 'true' : 'false'}
@@ -144,7 +150,7 @@ export const TurnChecklistCard: React.FC<TurnChecklistCardProps> = ({
     <div className="mc-turn-checklist-collapse__inner">
       <div className="pt-[var(--mc-space-2)]">
         <ul
-          aria-label="回合步骤清单"
+          aria-label={t.turnChecklistAria}
           className="space-y-[var(--mc-space-1)] rounded-[var(--mc-radius-lg)] border border-[var(--mc-hairline)] bg-[var(--mc-surface-main)] px-[var(--mc-space-4)] py-[var(--mc-space-3)]"
         >
           {checklist.items.map((item, index) => (
@@ -175,6 +181,7 @@ export const TurnChecklistCard: React.FC<TurnChecklistCardProps> = ({
       </div>
     </div>
   </div>
-);
+  );
+};
 
 TurnChecklistCard.displayName = 'TurnChecklistCard';

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"mcode/internal/git"
+	"mcode/internal/locale"
 )
 
 func (s *chatState) syncKanbanProject(projectID string) {
@@ -320,7 +321,7 @@ func (s *chatState) submitQuickAdd() {
 				ks.conflict = true
 				kanbanMu.Unlock()
 			} else {
-				s.setToast("创建任务失败: " + err.Error())
+				s.setToast(locale.T("swmKanbanErrCreate", "err", err.Error()))
 			}
 			s.invalidate()
 			return
@@ -357,7 +358,7 @@ func (s *chatState) updateKanbanTask(task KanbanTask, title, notes *string) {
 				ks.detailEditHadFocus = false
 			}
 			kanbanMu.Unlock()
-			s.setToast("更新任务失败：" + err.Error())
+			s.setToast(locale.T("swmKanbanErrUpdate", "err", err.Error()))
 			return
 		}
 		s.updateWorkspace(func() {
@@ -442,15 +443,15 @@ func (s *chatState) nudgeTaskAgent(task KanbanTask) {
 	client, ok := s.kanbanEditClient()
 	ks := getKanbanState(s)
 	if !ok || ks == nil {
-		s.setToast("当前版本的 Client 未提供提醒 Agent 的方法，已跳过")
+		s.setToast(locale.T("swmKanbanErrNoNudgeClient"))
 		return
 	}
 	go func() {
 		_, err := client.NudgeTask(context.Background(), task.ID, task.Revision)
 		if err != nil {
-			s.setToast("提醒 Agent 失败：" + err.Error())
+			s.setToast(locale.T("swmKanbanErrNudge", "err", err.Error()))
 		} else {
-			s.setToast("已提醒 Agent")
+			s.setToast(locale.T("swmKanbanNudgedToast"))
 		}
 		// 结果回来后收起救援菜单，避免菜单停留在已经过期的状态。
 		s.updateWorkspace(func() {
@@ -469,7 +470,7 @@ func (s *chatState) deleteKanbanTask(task KanbanTask) {
 	client, ok := s.kanbanEditClient()
 	ks := getKanbanState(s)
 	if !ok || ks == nil {
-		s.setToast("当前版本的 Client 未提供删除任务的方法，已跳过")
+		s.setToast(locale.T("swmKanbanErrNoDeleteClient"))
 		return
 	}
 	if !beginKanbanTask(ks, task.ID) {
@@ -478,7 +479,7 @@ func (s *chatState) deleteKanbanTask(task KanbanTask) {
 	go func() {
 		defer endKanbanTask(ks, task.ID)
 		if err := client.DeleteTask(context.Background(), task.ID, task.Revision); err != nil {
-			s.setToast("删除任务失败：" + err.Error())
+			s.setToast(locale.T("swmKanbanErrDelete", "err", err.Error()))
 			s.invalidate()
 			return
 		}
@@ -490,7 +491,7 @@ func (s *chatState) deleteKanbanTask(task KanbanTask) {
 			ks.rescueMenuTaskID = ""
 			kanbanMu.Unlock()
 		})
-		s.setToast("已删除任务")
+		s.setToast(locale.T("swmKanbanDeletedToast"))
 		s.refreshKanban()
 	}()
 }
@@ -518,7 +519,7 @@ func (s *chatState) interruptTask(task KanbanTask, status string) {
 				ks.conflict = true
 				kanbanMu.Unlock()
 			} else {
-				s.setToast("移动任务失败: " + err.Error())
+				s.setToast(locale.T("swmKanbanErrMove", "err", err.Error()))
 			}
 			s.invalidate()
 			return
@@ -552,7 +553,7 @@ func (s *chatState) cancelKanbanTask(taskID string, revision int) {
 				}
 				kanbanMu.Unlock()
 			} else {
-				s.setToast("取消任务失败: " + err.Error())
+				s.setToast(locale.T("swmKanbanErrCancel", "err", err.Error()))
 			}
 			s.refreshKanban()
 			s.invalidate()
@@ -618,7 +619,7 @@ func (s *chatState) moveTask(taskID, status string, revision int) {
 				ks.conflict = true
 				kanbanMu.Unlock()
 			} else {
-				s.setToast("移动任务失败: " + err.Error())
+				s.setToast(locale.T("swmKanbanErrMove", "err", err.Error()))
 			}
 			s.refreshKanban()
 			s.invalidate()
@@ -661,7 +662,7 @@ func (s *chatState) startTask(taskID string, revision int) {
 				ks.conflict = true
 				kanbanMu.Unlock()
 			} else {
-				s.setToast("启动任务失败: " + err.Error())
+				s.setToast(locale.T("swmKanbanErrStart", "err", err.Error()))
 			}
 			s.refreshKanban()
 			s.invalidate()
@@ -706,7 +707,7 @@ func (s *chatState) reviewTask(taskID, decision, feedback string, revision int) 
 					s.refreshKanban()
 				})
 			} else {
-				s.setToast("验收任务失败: " + err.Error())
+				s.setToast(locale.T("swmKanbanErrReview", "err", err.Error()))
 			}
 			s.invalidate()
 			return
@@ -741,7 +742,7 @@ func (s *chatState) reviewTask(taskID, decision, feedback string, revision int) 
 			kanbanMu.Unlock()
 		})
 		if decision == "accept" && updated.Status == "done" {
-			s.setToast("任务已完成")
+			s.setToast(locale.T("swmKanbanCompletedToast"))
 		}
 		s.refreshKanban()
 	}()
@@ -892,7 +893,7 @@ func (s *chatState) startGoal(goalID string, revision int) {
 				ks.conflict = true
 				kanbanMu.Unlock()
 			} else {
-				s.setToast("启动目标失败: " + err.Error())
+				s.setToast(locale.T("swmGoalErrStart", "err", err.Error()))
 			}
 			s.invalidate()
 			return
@@ -925,7 +926,7 @@ func (s *chatState) pauseGoal(goalID string, revision int) {
 				ks.conflict = true
 				kanbanMu.Unlock()
 			} else {
-				s.setToast("暂停目标失败: " + err.Error())
+				s.setToast(locale.T("swmGoalErrPause", "err", err.Error()))
 			}
 			s.invalidate()
 			return
@@ -958,7 +959,7 @@ func (s *chatState) cancelGoal(goalID string, revision int) {
 				ks.conflict = true
 				kanbanMu.Unlock()
 			} else {
-				s.setToast("取消目标失败: " + err.Error())
+				s.setToast(locale.T("swmGoalErrCancel", "err", err.Error()))
 			}
 			s.invalidate()
 			return
@@ -992,7 +993,7 @@ func (s *chatState) replanGoal(goalID, feedback string, revision int) {
 				ks.conflict = true
 				kanbanMu.Unlock()
 			} else {
-				s.setToast("重新规划目标失败: " + err.Error())
+				s.setToast(locale.T("swmGoalErrReplan", "err", err.Error()))
 			}
 			s.invalidate()
 			return

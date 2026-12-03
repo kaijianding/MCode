@@ -1,13 +1,13 @@
 package mcodeui
 
 import (
-	"fmt"
 	"strconv"
 	"strings"
 	"sync"
 	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
 )
 
 const (
@@ -93,25 +93,25 @@ func closeComposerContextDraftModal(s *chatState) {
 func contextSourceLabel(kind string, isImage bool) string {
 	switch kind {
 	case contextKindReview:
-		return "审阅评论"
+		return locale.T("cmpDraftKindReview")
 	case contextKindAnnotation:
-		return "浏览器标注"
+		return locale.T("cmpDraftKindAnnotation")
 	case contextKindConsole:
-		return "控制台日志"
+		return locale.T("cmpDraftKindConsole")
 	case contextKindSelection:
-		return "代码选区"
+		return locale.T("cmpDraftKindSelection")
 	case contextKindText:
-		return "文本附件"
+		return locale.T("cmpDraftKindText")
 	}
 	if isImage {
-		return "图片附件"
+		return locale.T("cmpDraftKindImage")
 	}
-	return "文本附件"
+	return locale.T("cmpDraftKindText")
 }
 
 func contextAttachmentSourceLabel(a composerAttachment) string {
 	if a.ByPath && isDirectoryMime(a.MimeType) {
-		return "文件夹"
+		return locale.T("cmpDraftKindFolder")
 	}
 	isImage := !a.ByPath && a.InspectorRef == nil && isAllowedImageMime(a.MimeType)
 	kind := a.ContextKind
@@ -119,7 +119,7 @@ func contextAttachmentSourceLabel(a composerAttachment) string {
 		kind = classifyContextAttachment(a.Name, a.MimeType, a.InspectorRef)
 	}
 	if kind == "" && !isImage && a.PreviewText == "" {
-		return "文件附件"
+		return locale.T("cmpDraftKindFile")
 	}
 	return contextSourceLabel(kind, isImage)
 }
@@ -156,7 +156,7 @@ func shouldShowContextDraftButton(attachments []composerAttachment, snippets []c
 func formatContextTextStats(text string) string {
 	runes := utf8.RuneCountInString(text)
 	lines := strings.Count(text, "\n") + 1
-	return fmt.Sprintf("%d 字 · %d 行", runes, lines)
+	return locale.T("cmpDraftCharsLines", "chars", runes, "lines", lines)
 }
 
 func (s *chatState) updateSnippet(id int, newText string) bool {
@@ -255,7 +255,7 @@ func renderComposerContextDraftModal(c *ui.Context, s *chatState) {
 		panel.MaxWidth(winW - Space8).MaxHeight(winH - Space8).Padding(0)
 
 		ui.Column(c.Key("composer-context-draft-modal")).
-			Label("上下文草稿区").
+			Label(locale.T("cmpDraftModalTitle")).
 			Width(cardW).
 			Height(cardH).
 			Background(ThemeSurface(c)).
@@ -273,19 +273,19 @@ func renderComposerContextDraftModal(c *ui.Context, s *chatState) {
 					BorderWidth(0, 0, Hairline, 0).
 					BorderColor(ThemeBorder(c)).
 					Children(func() {
-						ui.Text(c, "上下文草稿区").
+						ui.Text(c, locale.T("cmpDraftModalTitle")).
 							FontSize(uiFont(TypeTitle)).
 							FontWeight(600).
 							TextColor(ThemePrimaryText(c))
-						ui.Text(c, fmt.Sprintf("共 %d 项", totalCount)).
+						ui.Text(c, locale.T("cmpDraftTotalCount", "count", totalCount)).
 							FontSize(uiFont(TypeCaption)).
 							TextColor(ThemeSecondaryText(c)).
 							Grow(1)
 						IconButton(c, IconButtonProps{
 							Key:     "composer-context-draft-header-close",
 							Icon:    IconX(),
-							Label:   "关闭上下文草稿区",
-							Tooltip: "关闭",
+							Label:   locale.T("cmpDraftCloseModal"),
+							Tooltip: locale.T("commonClose"),
 							Size:    ControlSM,
 							Variant: ButtonGhost,
 							OnClick: func() { closeComposerContextDraftModal(s) },
@@ -305,7 +305,7 @@ func renderComposerContextDraftModal(c *ui.Context, s *chatState) {
 							Gap(Space3).
 							Children(func() {
 								if totalCount == 0 {
-									ui.Text(c, "暂无上下文草稿").
+									ui.Text(c, locale.T("cmpDraftEmpty")).
 										FontSize(uiFont(TypeFootnote)).
 										TextColor(ThemeSecondaryText(c))
 									return
@@ -331,8 +331,8 @@ func renderComposerContextDraftModal(c *ui.Context, s *chatState) {
 						if len(mergeableIDs) >= 2 {
 							Button(c, ButtonOpts{
 								Key:      "composer-context-draft-merge",
-								Text:     "合并为一份",
-								Label:    "合并为一份",
+								Text:     locale.T("cmpDraftMergeAll"),
+								Label:    locale.T("cmpDraftMergeAll"),
 								Size:     ControlSM,
 								Variant:  ButtonSecondary,
 								Disabled: sending,
@@ -359,8 +359,8 @@ func renderComposerContextDraftModal(c *ui.Context, s *chatState) {
 						if totalCount > 0 {
 							Button(c, ButtonOpts{
 								Key:      "composer-context-draft-clear",
-								Text:     "清空全部",
-								Label:    "清空全部",
+								Text:     locale.T("cmpClearAll"),
+								Label:    locale.T("cmpClearAll"),
 								Size:     ControlSM,
 								Variant:  ButtonDanger,
 								Disabled: sending,
@@ -372,8 +372,8 @@ func renderComposerContextDraftModal(c *ui.Context, s *chatState) {
 						}
 						Button(c, ButtonOpts{
 							Key:     "composer-context-draft-close",
-							Text:    "关闭",
-							Label:   "关闭",
+							Text:    locale.T("commonClose"),
+							Label:   locale.T("commonClose"),
 							Size:    ControlSM,
 							Variant: ButtonGhost,
 							OnClick: func() { closeComposerContextDraftModal(s) },
@@ -411,13 +411,13 @@ func renderContextDraftAttachmentItem(c *ui.Context, s *chatState, st *composerC
 	var stats string
 	switch {
 	case a.Err != "":
-		stats = "上传失败"
+		stats = locale.T("cmpDraftUploadFailed")
 	case a.ByPath && isDirectoryMime(a.MimeType):
-		stats = "文件夹"
+		stats = locale.T("cmpDraftKindFolder")
 	case hasPreview:
 		stats = formatContextTextStats(a.PreviewText)
 		if truncated {
-			stats += " · 只读预览"
+			stats = locale.T("cmpDraftStatsReadOnly", "stats", stats)
 		}
 	case a.Size > 0:
 		stats = formatFileSize(int64(a.Size))
@@ -439,12 +439,12 @@ func renderContextDraftAttachmentItem(c *ui.Context, s *chatState, st *composerC
 				Children(func() {
 					if isImage && a.Thumb != nil {
 						thumbBtn := ui.ButtonBase(c.Key(itemKey+"-thumb-btn")).
-							Label("放大预览 "+a.Name).
+							Label(locale.T("cmpAttachZoomPreview", "name", a.Name)).
 							Size(composerAttachThumbSize, composerAttachThumbSize).
 							Radius(RadiusSM).
 							Clip().
 							Cursor(ui.CursorPointer).
-							Tooltip("点击放大").
+							Tooltip(locale.T("cmpDraftClickToZoom")).
 							OnClick(func() { openComposerAttachmentPreview(s, a) })
 						focusRing(c, thumbBtn)
 						thumbBtn.Children(func() {
@@ -484,16 +484,16 @@ func renderContextDraftAttachmentItem(c *ui.Context, s *chatState, st *composerC
 					if isImage {
 						Button(c, ButtonOpts{
 							Key:     itemKey + "-zoom",
-							Text:    "预览",
-							Label:   "放大预览 " + a.Name,
+							Text:    locale.T("cmpPreview"),
+							Label:   locale.T("cmpAttachZoomPreview", "name", a.Name),
 							Size:    ControlSM,
 							Variant: ButtonGhost,
 							OnClick: func() { openComposerAttachmentPreview(s, a) },
 						})
 					} else if hasPreview {
-						toggleText := "展开"
+						toggleText := locale.T("cmpExpand")
 						if expanded {
-							toggleText = "收起"
+							toggleText = locale.T("cmpCollapse")
 						}
 						Button(c, ButtonOpts{
 							Key:     itemKey + "-toggle",
@@ -516,8 +516,8 @@ func renderContextDraftAttachmentItem(c *ui.Context, s *chatState, st *composerC
 						if !a.ByPath && !truncated {
 							Button(c, ButtonOpts{
 								Key:      itemKey + "-edit",
-								Text:     "编辑",
-								Label:    "编辑 " + a.Name,
+								Text:     locale.T("commonEdit"),
+								Label:    locale.T("cmpEditItem", "name", a.Name),
 								Size:     ControlSM,
 								Variant:  ButtonGhost,
 								Disabled: sending,
@@ -536,8 +536,8 @@ func renderContextDraftAttachmentItem(c *ui.Context, s *chatState, st *composerC
 					}
 					Button(c, ButtonOpts{
 						Key:      itemKey + "-remove",
-						Text:     "移除",
-						Label:    "移除 " + a.Name,
+						Text:     locale.T("cmpRemove"),
+						Label:    locale.T("cmpRemoveItem", "name", a.Name),
 						Size:     ControlSM,
 						Variant:  ButtonDanger,
 						Disabled: sending,
@@ -557,7 +557,7 @@ func renderContextDraftAttachmentItem(c *ui.Context, s *chatState, st *composerC
 				})
 
 			if editing {
-				renderContextDraftEditor(c, s, st, itemKey+"-editor", "编辑 "+a.Name, snap.editText, sending, func() {
+				renderContextDraftEditor(c, s, st, itemKey+"-editor", locale.T("cmpEditItem", "name", a.Name), snap.editText, sending, func() {
 					st.mu.Lock()
 					newText := st.editText
 					st.mu.Unlock()
@@ -581,7 +581,7 @@ func renderContextDraftAttachmentItem(c *ui.Context, s *chatState, st *composerC
 			motionUnfoldBody(c, itemKey+"-preview-unfold", expanded && hasPreview, func() {
 				ui.Column(c.Key(itemKey + "-preview-wrap")).FillWidth().Gap(Space2).Children(func() {
 					if truncated {
-						ui.Text(c, "内容超过 256KB，仅支持只读预览").
+						ui.Text(c, locale.T("cmpDraftTooLargeReadOnly")).
 							FontSize(uiFont(TypeCaption)).
 							TextColor(ThemeSecondaryText(c))
 					}
@@ -617,7 +617,7 @@ func renderContextDraftAttachmentItem(c *ui.Context, s *chatState, st *composerC
 func renderContextDraftSnippetItem(c *ui.Context, s *chatState, st *composerContextDraftState, snap contextDraftSnapshot, sn composerSnippet, sending bool) {
 	title := snippetChipTitle(sn.Text)
 	if title == "" {
-		title = "粘贴片段 #" + strconv.Itoa(sn.ID)
+		title = locale.T("cmpDraftSnippetNumbered", "id", sn.ID)
 	}
 	expanded := snap.expandedSnippetID == sn.ID
 	editing := snap.editingSnippetID == sn.ID
@@ -636,7 +636,7 @@ func renderContextDraftSnippetItem(c *ui.Context, s *chatState, st *composerCont
 				Gap(Space2).
 				AlignItems(ui.Center).
 				Children(func() {
-					renderContextDraftBadge(c, itemKey+"-badge", "粘贴片段")
+					renderContextDraftBadge(c, itemKey+"-badge", locale.T("cmpDraftSnippetBadge"))
 					ui.Column(c.Key(itemKey + "-meta")).
 						Grow(1).
 						MinWidth(0).
@@ -653,9 +653,9 @@ func renderContextDraftSnippetItem(c *ui.Context, s *chatState, st *composerCont
 								TextColor(ThemeSecondaryText(c)).
 								SingleLine()
 						})
-					toggleText := "展开"
+					toggleText := locale.T("cmpExpand")
 					if expanded {
-						toggleText = "收起"
+						toggleText = locale.T("cmpCollapse")
 					}
 					Button(c, ButtonOpts{
 						Key:     itemKey + "-toggle",
@@ -677,8 +677,8 @@ func renderContextDraftSnippetItem(c *ui.Context, s *chatState, st *composerCont
 					})
 					Button(c, ButtonOpts{
 						Key:      itemKey + "-edit",
-						Text:     "编辑",
-						Label:    "编辑 " + title,
+						Text:     locale.T("commonEdit"),
+						Label:    locale.T("cmpEditItem", "name", title),
 						Size:     ControlSM,
 						Variant:  ButtonGhost,
 						Disabled: sending,
@@ -695,8 +695,8 @@ func renderContextDraftSnippetItem(c *ui.Context, s *chatState, st *composerCont
 					})
 					Button(c, ButtonOpts{
 						Key:      itemKey + "-expand",
-						Text:     "放入输入框",
-						Label:    "放入输入框 " + title,
+						Text:     locale.T("cmpInsertIntoInput"),
+						Label:    locale.T("cmpInsertIntoInputItem", "name", title),
 						Size:     ControlSM,
 						Variant:  ButtonGhost,
 						Disabled: sending,
@@ -715,8 +715,8 @@ func renderContextDraftSnippetItem(c *ui.Context, s *chatState, st *composerCont
 					})
 					Button(c, ButtonOpts{
 						Key:      itemKey + "-remove",
-						Text:     "移除",
-						Label:    "移除 " + title,
+						Text:     locale.T("cmpRemove"),
+						Label:    locale.T("cmpRemoveItem", "name", title),
 						Size:     ControlSM,
 						Variant:  ButtonDanger,
 						Disabled: sending,
@@ -736,7 +736,7 @@ func renderContextDraftSnippetItem(c *ui.Context, s *chatState, st *composerCont
 				})
 
 			if editing {
-				renderContextDraftEditor(c, s, st, itemKey+"-editor", "编辑 "+title, snap.editText, sending, func() {
+				renderContextDraftEditor(c, s, st, itemKey+"-editor", locale.T("cmpEditItem", "name", title), snap.editText, sending, func() {
 					st.mu.Lock()
 					newText := st.editText
 					st.mu.Unlock()
@@ -812,16 +812,16 @@ func renderContextDraftEditor(c *ui.Context, s *chatState, st *composerContextDr
 				Children(func() {
 					Button(c, ButtonOpts{
 						Key:     key + "-cancel",
-						Text:    "取消",
-						Label:   "取消",
+						Text:    locale.T("commonCancel"),
+						Label:   locale.T("commonCancel"),
 						Size:    ControlSM,
 						Variant: ButtonGhost,
 						OnClick: onCancel,
 					})
 					Button(c, ButtonOpts{
 						Key:      key + "-save",
-						Text:     "保存",
-						Label:    "保存",
+						Text:     locale.T("commonSave"),
+						Label:    locale.T("commonSave"),
 						Size:     ControlSM,
 						Variant:  ButtonPrimary,
 						Disabled: sending || len(draft) == 0,

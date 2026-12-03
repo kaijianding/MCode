@@ -3,7 +3,7 @@ package mcodeui
 import "github.com/egoist/mygo/ui"
 
 var sheetMagpieGateway = settingsSheet{
-	ID: "magpie-gateway", Title: "Magpie 网关",
+	ID: "magpie-gateway", Title: "Magpie 网关", TitleKey: "setCoreSheetMagpieGateway",
 	Body: func(c *ui.Context, st *SettingsState) {
 		st.mu.Lock()
 		id := st.magpieHub.sheetGatewayID
@@ -14,7 +14,7 @@ var sheetMagpieGateway = settingsSheet{
 }
 
 var sheetMagpiePersonas = settingsSheet{
-	ID: "magpie-personas", Title: "人设",
+	ID: "magpie-personas", Title: "人设", TitleKey: "setCoreSheetMagpiePersonas",
 	Body:   renderMagpiePersonasSheetBody,
 	Footer: renderMagpiePersonasSheetFooter,
 }

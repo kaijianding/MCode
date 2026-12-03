@@ -4,6 +4,9 @@
 // 整个栈只有一层遮罩：窄屏是底部抽屉，宽屏主页是锚定在 ⋯ 按钮下的 popover、详情页是右侧栏。
 
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useMessages } from '../../i18n/LanguageProvider';
+import { commonMessages } from '../../i18n/messages/common';
+import { threadMessages } from '../../i18n/messages/thread';
 import type { RemoteComposerOptions, RemoteThreadSummary } from '../../types/contract';
 import type { RemoteSwarmState } from '../../types/swarm';
 import { useRemoteStatic } from '../../context/RemoteContext';
@@ -28,7 +31,6 @@ import { MenuStackView } from './menu/MenuStackView';
 import { MenuPageChromeContext } from './menu/menuPageChrome';
 import type { MenuPageChrome } from './menu/menuPageChrome';
 import {
-  MENU_PAGE_TITLES,
   isRoutablePage,
   pageSizeFor,
   routeForPage
@@ -56,13 +58,42 @@ import {
   MoonIcon, PencilIcon, PinIcon, PlayIcon, ServerIcon, SparklesIcon
 } from '../Icons';
 
-// 会话级编排模式在主页那一行上的短标签，与编排子页里的单选一一对应
-const SWARM_MODE_LABELS: Record<ThreadSwarmMode, string> = {
-  inherited: '跟随全局',
-  collaborative: '协同',
-  leadPlansOnly: '只规划',
-  alwaysBees: '直达'
-};
+function menuPageTitle(kind: ThreadMenuPageKind, t: (typeof threadMessages)['zh-Hans']): string {
+  switch (kind) {
+    case 'main':
+      return t.pageTitleMain;
+    case 'swarm':
+      return t.pageTitleSwarm;
+    case 'workspace':
+      return t.pageTitleWorkspace;
+    case 'export':
+      return t.pageTitleExport;
+    case 'agents':
+      return t.pageTitleAgents;
+    case 'review':
+      return t.pageTitleReview;
+    case 'git':
+      return t.pageTitleGit;
+    case 'scripts':
+      return t.pageTitleScripts;
+    case 'files':
+      return t.pageTitleFiles;
+    case 'context':
+      return t.pageTitleContext;
+    case 'logs':
+      return t.pageTitleLogs;
+    case 'mcp':
+      return t.pageTitleMcp;
+    case 'worktree':
+      return t.pageTitleWorktree;
+    case 'save-task':
+      return t.pageTitleSaveTask;
+    case 'forward':
+      return t.pageTitleForward;
+    case 'move-to-project':
+      return t.pageTitleMoveToProject;
+  }
+}
 
 // 快捷操作按钮：等宽方格，按下时轻微缩放；开关型操作按下后换成主色描边
 const QUICK_ACTION_CLASS =
@@ -179,6 +210,8 @@ export const ThreadMenuSheet = React.memo(function ThreadMenuSheet({
   menuButtonRef,
   renderExternalPage
 }: ThreadMenuSheetProps) {
+  const t = useMessages(threadMessages);
+  const c = useMessages(commonMessages);
   const { projects, providers, setThreadSwarmMode: setSwarmModeRpc } = useRemoteStatic();
   const supportsMethod = useRemoteMethodSupport();
   const threadID = latestSummary.id;
@@ -364,12 +397,12 @@ export const ThreadMenuSheet = React.memo(function ThreadMenuSheet({
         const updated = await setSwarmModeRpc({ threadID, mode, actionID: makeActionID() });
         setSwarmModeOverride(updated.swarmMode ?? mode);
       } catch (err) {
-        setSwarmModeError(err instanceof Error ? err.message : '设置工作模式失败');
+        setSwarmModeError(err instanceof Error ? err.message : t.setSwarmModeFailed);
       } finally {
         setIsSettingSwarmMode(false);
       }
     },
-    [swarmMode, isSettingSwarmMode, setSwarmModeRpc, threadID]
+    [swarmMode, isSettingSwarmMode, setSwarmModeRpc, t, threadID]
   );
 
   // 重新生成标题：菜单标题就地生效，列表与订阅推送随后覆盖
@@ -432,15 +465,15 @@ export const ThreadMenuSheet = React.memo(function ThreadMenuSheet({
         dismissTop();
         setExportNotice({
           kind: 'ok',
-          text: file.degraded ? `已导出 ${file.fileName}（内容过长，已按 150k 预算降级）` : `已导出 ${file.fileName}`
+          text: file.degraded ? t.exportSuccessDegraded(file.fileName) : t.exportSuccess(file.fileName)
         });
       } catch (err) {
-        setExportNotice({ kind: 'error', text: err instanceof Error ? err.message : '导出会话失败' });
+        setExportNotice({ kind: 'error', text: err instanceof Error ? err.message : t.exportFailed });
       } finally {
         setIsExporting(false);
       }
     },
-    [dismissTop, downloadExportFile, isExporting, latestSummary, loadFullHistory, providers, threadID]
+    [dismissTop, downloadExportFile, isExporting, latestSummary, loadFullHistory, providers, t, threadID]
   );
 
   const handleCopyThreadMarkdown = useCallback(async () => {
@@ -453,25 +486,25 @@ export const ThreadMenuSheet = React.memo(function ThreadMenuSheet({
       const { buildThreadExport } = await import('../../utils/threadExport');
       const file = buildThreadExport(latestSummary, messages, 'md', new Date(), providers);
       if (!navigator.clipboard?.writeText) {
-        throw new Error('当前浏览器环境不支持剪贴板写入');
+        throw new Error(t.clipboardUnsupported);
       }
       await navigator.clipboard.writeText(file.text);
       setExportNotice({
         kind: 'ok',
-        text: file.degraded ? '已复制会话 Markdown（内容过长，已按 150k 预算降级）' : '已复制会话 Markdown'
+        text: file.degraded ? t.copyMarkdownDegraded : t.copyMarkdownSuccess
       });
     } catch (err) {
-      setExportNotice({ kind: 'error', text: err instanceof Error ? err.message : '复制会话 Markdown 失败' });
+      setExportNotice({ kind: 'error', text: err instanceof Error ? err.message : t.copyMarkdownFailed });
     } finally {
       setIsCopyingMarkdown(false);
     }
-  }, [isCopyingMarkdown, latestSummary, loadFullHistory, providers, threadID]);
+  }, [isCopyingMarkdown, latestSummary, loadFullHistory, providers, t, threadID]);
 
   // 分组可见性：分组内没有任何条目时整组不渲染
   const workspaceLabel =
     (composerOptions.workspaceMode ?? (latestSummary.worktreeRequested ? 'worktree' : 'local')) === 'worktree'
-      ? 'Worktree'
-      : '本地';
+      ? t.workspaceWorktree
+      : t.workspaceLocal;
   const chatsProjectID = chatsProject(projects)?.id;
   const isChatsThread = Boolean(chatsProjectID && latestSummary.projectID === chatsProjectID);
   const showGitRow = gitSupported && !isChatsThread;
@@ -489,7 +522,13 @@ export const ThreadMenuSheet = React.memo(function ThreadMenuSheet({
     isChatsThread &&
     supportsMethod(REMOTE_THREADS_MOVE_TO_PROJECT_METHOD) &&
     moveTargetProjects(projects).length > 0;
-  const swarmModeLabel = !swarmAvailable ? '不可用' : !swarmEnabled ? '已关闭' : SWARM_MODE_LABELS[swarmMode];
+  const swarmModeShortLabel: Record<ThreadSwarmMode, string> = {
+    inherited: t.swarmModeShortInherited,
+    collaborative: t.swarmModeShortCollaborative,
+    leadPlansOnly: t.swarmModeShortLeadPlansOnly,
+    alwaysBees: t.swarmModeShortAlwaysBees
+  };
+  const swarmModeLabel = !swarmAvailable ? t.unavailable : !swarmEnabled ? t.disabled : swarmModeShortLabel[swarmMode];
   const busyExport = isExporting || isCopyingMarkdown;
 
   /** 栈内每页：注入页头上下文，渲染共享标题栏 + 页面内容。 */
@@ -514,7 +553,7 @@ export const ThreadMenuSheet = React.memo(function ThreadMenuSheet({
                   type="text"
                   value={renameDraft}
                   onChange={(e) => setRenameDraft(e.target.value)}
-                  placeholder="输入新标题"
+                  placeholder={t.newTitlePlaceholder}
                   autoFocus
                   className="w-full min-h-[42px] px-3 rounded-xl border border-[var(--input-border)] bg-[var(--card)] text-sm text-[var(--foreground)] outline-none focus:border-[var(--primary)]"
                   onKeyDown={(e) => {
@@ -533,14 +572,14 @@ export const ThreadMenuSheet = React.memo(function ThreadMenuSheet({
                     disabled={isUpdatingThread || !renameDraft.trim()}
                     className="flex-1 min-h-[40px] rounded-xl bg-[var(--primary)] text-white text-xs font-semibold disabled:opacity-40 transition active:scale-95"
                   >
-                    {isUpdatingThread ? '保存中…' : '保存'}
+                    {isUpdatingThread ? t.saving : c.save}
                   </button>
                   <button
                     type="button"
                     onClick={() => setIsRenaming(false)}
                     className="min-h-[40px] px-4 rounded-xl border border-[var(--border)] text-xs text-[var(--foreground-muted)] hover:bg-[var(--user-bubble)] transition active:scale-95"
                   >
-                    取消
+                    {c.cancel}
                   </button>
                 </div>
               </div>
@@ -558,7 +597,7 @@ export const ThreadMenuSheet = React.memo(function ThreadMenuSheet({
                     disabled={isUpdatingThread}
                   >
                     <PencilIcon className="h-5 w-5" />
-                    <span>重命名</span>
+                    <span>{t.rename}</span>
                   </button>
                   {regenerateTitleSupported && (
                     <button
@@ -566,11 +605,11 @@ export const ThreadMenuSheet = React.memo(function ThreadMenuSheet({
                       className={QUICK_ACTION_CLASS}
                       onClick={() => void regenerateTitle()}
                       disabled={isUpdatingThread || isRegeneratingTitle}
-                      aria-label="重新生成标题"
-                      title="重新生成标题"
+                      aria-label={t.regenerateTitleAria}
+                      title={t.regenerateTitleAria}
                     >
                       <ArrowPathIcon className="h-5 w-5" />
-                      <span>{isRegeneratingTitle ? '生成中…' : '重新生成'}</span>
+                      <span>{isRegeneratingTitle ? t.generating : t.regenerateShort}</span>
                     </button>
                   )}
                   <button
@@ -581,7 +620,7 @@ export const ThreadMenuSheet = React.memo(function ThreadMenuSheet({
                     aria-pressed={latestSummary.isPinned}
                   >
                     <PinIcon className="h-5 w-5" />
-                    <span>{latestSummary.isPinned ? '取消置顶' : '置顶'}</span>
+                    <span>{latestSummary.isPinned ? t.unpin : t.pin}</span>
                   </button>
                   <button
                     type="button"
@@ -591,7 +630,7 @@ export const ThreadMenuSheet = React.memo(function ThreadMenuSheet({
                     aria-pressed={latestSummary.isDormant}
                   >
                     <MoonIcon className="h-5 w-5" />
-                    <span>{latestSummary.isDormant ? '取消休眠' : '休眠'}</span>
+                    <span>{latestSummary.isDormant ? t.wakeUp : t.dormant}</span>
                   </button>
                 </div>
                 {regenerateTitleError && (
@@ -602,27 +641,27 @@ export const ThreadMenuSheet = React.memo(function ThreadMenuSheet({
 
                 {/* 打开：工作区内的各个面板入口，全部入栈 */}
                 {showOpenGroup && (
-                  <MenuGroup title="打开">
+                  <MenuGroup title={t.groupOpen}>
                     {swarmSupported && (
-                      <MenuRow icon={<ListBulletIcon className="h-4 w-4" />} label="子代理" badge={activeBeeCount} chevron onClick={() => pushPage({ kind: 'agents' })} />
+                      <MenuRow icon={<ListBulletIcon className="h-4 w-4" />} label={t.menuBees} badge={activeBeeCount} chevron onClick={() => pushPage({ kind: 'agents' })} />
                     )}
                     {reviewSupported && (
-                      <MenuRow icon={<EyeIcon className="h-4 w-4" />} label="审阅" chevron onClick={() => pushPage({ kind: 'review' })} />
+                      <MenuRow icon={<EyeIcon className="h-4 w-4" />} label={t.menuReview} chevron onClick={() => pushPage({ kind: 'review' })} />
                     )}
                     {showGitRow && (
-                      <MenuRow icon={<GitBranchIcon className="h-4 w-4" />} label="Git" chevron onClick={() => pushPage({ kind: 'git' })} />
+                      <MenuRow icon={<GitBranchIcon className="h-4 w-4" />} label={t.menuGit} chevron onClick={() => pushPage({ kind: 'git' })} />
                     )}
                     {scriptsSupported && (
-                      <MenuRow icon={<PlayIcon className="h-4 w-4" />} label="脚本" chevron onClick={() => pushPage({ kind: 'scripts' })} />
+                      <MenuRow icon={<PlayIcon className="h-4 w-4" />} label={t.menuScripts} chevron onClick={() => pushPage({ kind: 'scripts' })} />
                     )}
                     {filesSupported && (
-                      <MenuRow icon={<FolderIcon className="h-4 w-4" />} label="文件" chevron onClick={() => pushPage({ kind: 'files' })} />
+                      <MenuRow icon={<FolderIcon className="h-4 w-4" />} label={t.menuFiles} chevron onClick={() => pushPage({ kind: 'files' })} />
                     )}
                     {contextSupported && (
-                      <MenuRow icon={<BookOpenIcon className="h-4 w-4" />} label="项目文档" chevron onClick={() => pushPage({ kind: 'context' })} />
+                      <MenuRow icon={<BookOpenIcon className="h-4 w-4" />} label={t.menuProjectDocs} chevron onClick={() => pushPage({ kind: 'context' })} />
                     )}
                     {logsSupported && (
-                      <MenuRow icon={<CommandLineIcon className="h-4 w-4" />} label="实时日志" chevron onClick={() => pushPage({ kind: 'logs' })} />
+                      <MenuRow icon={<CommandLineIcon className="h-4 w-4" />} label={t.menuLiveLogs} chevron onClick={() => pushPage({ kind: 'logs' })} />
                     )}
                   </MenuGroup>
                 )}
@@ -630,7 +669,7 @@ export const ThreadMenuSheet = React.memo(function ThreadMenuSheet({
                 {/* 本会话设置：编排与工作区各占一个子页，MCP 服务器也是栈内一页 */}
                 {(showSwarmRow || showWorkspaceRow || showMcpRow) && (
                 <MenuGroup
-                  title="本会话设置"
+                  title={t.groupChatSettings}
                   footer={
                     worktreeNotice ? (
                       <p className={SUCCESS_NOTICE_CLASS} role="status">
@@ -640,20 +679,20 @@ export const ThreadMenuSheet = React.memo(function ThreadMenuSheet({
                   }
                 >
                   {showSwarmRow && (
-                    <MenuRow icon={<SparklesIcon className="h-4 w-4" />} label="编排" value={swarmModeLabel} chevron onClick={() => pushPage({ kind: 'swarm' })} />
+                    <MenuRow icon={<SparklesIcon className="h-4 w-4" />} label={t.menuSwarm} value={swarmModeLabel} chevron onClick={() => pushPage({ kind: 'swarm' })} />
                   )}
                   {showWorkspaceRow && (
-                    <MenuRow icon={<CodeBracketIcon className="h-4 w-4" />} label="工作区" value={workspaceLabel} chevron onClick={() => pushPage({ kind: 'workspace' })} />
+                    <MenuRow icon={<CodeBracketIcon className="h-4 w-4" />} label={t.menuWorkspace} value={workspaceLabel} chevron onClick={() => pushPage({ kind: 'workspace' })} />
                   )}
                   {showMcpRow && (
-                    <MenuRow icon={<ServerIcon className="h-4 w-4" />} label="MCP 服务器" chevron disabled={isUpdatingThread} onClick={() => pushPage({ kind: 'mcp' })} />
+                    <MenuRow icon={<ServerIcon className="h-4 w-4" />} label={t.mcpServersTitle} chevron disabled={isUpdatingThread} onClick={() => pushPage({ kind: 'mcp' })} />
                   )}
                 </MenuGroup>
                 )}
 
                 {/* 分享：把会话内容搬成看板任务、转发到新会话，或导出/复制 */}
                 <MenuGroup
-                  title="分享"
+                  title={t.groupShare}
                   footer={
                     exportNotice ? (
                       <p
@@ -668,7 +707,7 @@ export const ThreadMenuSheet = React.memo(function ThreadMenuSheet({
                   {showSaveTaskRow && (
                     <MenuRow
                       icon={<LayoutIcon className="h-4 w-4" />}
-                      label="存为看板任务"
+                      label={t.menuSaveAsTask}
                       disabled={isUpdatingThread || shareActionsBlocked}
                       onClick={() => {
                         handleOpenSaveTask();
@@ -679,7 +718,7 @@ export const ThreadMenuSheet = React.memo(function ThreadMenuSheet({
                   {showForwardRow && (
                     <MenuRow
                       icon={<ArrowUturnRightIcon className="h-4 w-4" />}
-                      label="转发到新会话"
+                      label={t.menuForwardToNewChat}
                       disabled={isUpdatingThread || shareActionsBlocked}
                       onClick={() => {
                         setForwardError(null);
@@ -690,7 +729,7 @@ export const ThreadMenuSheet = React.memo(function ThreadMenuSheet({
                   {showMoveToProjectRow && (
                     <MenuRow
                       icon={<FolderIcon className="h-4 w-4" />}
-                      label="移到项目…"
+                      label={t.menuMoveToProject}
                       chevron
                       disabled={isUpdatingThread}
                       onClick={() => pushPage({ kind: 'move-to-project' })}
@@ -698,14 +737,14 @@ export const ThreadMenuSheet = React.memo(function ThreadMenuSheet({
                   )}
                   <MenuRow
                     icon={<ArrowDownIcon className="h-4 w-4" />}
-                    label={isExporting ? '正在导出…' : '导出会话'}
+                    label={isExporting ? t.exporting : t.exportChat}
                     chevron
                     disabled={busyExport}
                     onClick={() => pushPage({ kind: 'export' })}
                   />
                   <MenuRow
                     icon={<DocumentTextIcon className="h-4 w-4" />}
-                    label={isCopyingMarkdown ? '正在复制…' : '复制为 Markdown'}
+                    label={isCopyingMarkdown ? t.copying : t.copyAsMarkdown}
                     disabled={busyExport}
                     onClick={() => void handleCopyThreadMarkdown()}
                   />
@@ -722,9 +761,9 @@ export const ThreadMenuSheet = React.memo(function ThreadMenuSheet({
                   }
                 >
                   {latestSummary.isArchived ? (
-                    <MenuRow icon={<ArchiveBoxIcon className="h-4 w-4" />} label="取消归档" disabled={isUpdatingThread} onClick={() => void handleUnarchive()} />
+                    <MenuRow icon={<ArchiveBoxIcon className="h-4 w-4" />} label={t.unarchive} disabled={isUpdatingThread} onClick={() => void handleUnarchive()} />
                   ) : (
-                    <MenuRow icon={<ArchiveBoxIcon className="h-4 w-4" />} label="归档" danger disabled={isUpdatingThread} onClick={() => void handleArchive()} />
+                    <MenuRow icon={<ArchiveBoxIcon className="h-4 w-4" />} label={t.archive} danger disabled={isUpdatingThread} onClick={() => void handleArchive()} />
                   )}
                 </MenuGroup>
               </>
@@ -801,7 +840,7 @@ export const ThreadMenuSheet = React.memo(function ThreadMenuSheet({
             ref={handleRefFor(page.id)}
             threadID={threadID}
             projectID={latestSummary.projectID}
-            threadTitle={displayTitle || '未命名会话'}
+            threadTitle={displayTitle || t.unnamedChat}
             onClose={dismissTop}
           />
         );
@@ -811,12 +850,12 @@ export const ThreadMenuSheet = React.memo(function ThreadMenuSheet({
           <WorktreeMoveSheetBody
             ref={handleRefFor(page.id)}
             threadID={threadID}
-            threadTitle={displayTitle || '未命名会话'}
+            threadTitle={displayTitle || t.unnamedChat}
             onClose={dismissTop}
             onExecuted={(result, transferred) => {
               dismissTop();
               setWorktreeNotice(
-                `已移到 worktree：${result.branch}${transferred ? ` · 转移 ${result.transferredFiles} 个文件` : ''}`
+                t.worktreeMovedNotice(result.branch, transferred, result.transferredFiles)
               );
             }}
           />
@@ -855,10 +894,10 @@ export const ThreadMenuSheet = React.memo(function ThreadMenuSheet({
             <MenuSheetHeader
               eyebrow={
                 isMain
-                  ? `${branchOrWorkspace || '当前工作区'} · ${workspaceLabel}`
-                  : displayTitle || '未命名会话'
+                  ? `${branchOrWorkspace || t.currentWorkspaceFallback} · ${workspaceLabel}`
+                  : displayTitle || t.unnamedChat
               }
-              title={isMain ? displayTitle || '未命名会话' : MENU_PAGE_TITLES[page.kind]}
+              title={isMain ? displayTitle || t.unnamedChat : menuPageTitle(page.kind, t)}
               labelledBy={`thread-menu-title-${page.id}`}
               leading={chrome.leading}
               onLeading={closeTop}

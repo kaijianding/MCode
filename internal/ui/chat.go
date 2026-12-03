@@ -3,7 +3,6 @@ package mcodeui
 import (
 	"bytes"
 	"context"
-	"fmt"
 	"image"
 	"math"
 	"slices"
@@ -16,6 +15,7 @@ import (
 	"github.com/egoist/mygo/ui/markdown"
 	"mcode/internal/assets"
 	"mcode/internal/config"
+	"mcode/internal/locale"
 )
 
 // TrafficLightInset 是侧边栏隐藏时聊天标题栏为窗口交通灯预留的左边距（78pt）。
@@ -168,11 +168,11 @@ func renderChat(c *ui.Context, s *chatState) {
 		ui.Column(c.Key("chat-empty")).Grow(1).FillHeight().Justify(ui.Center).AlignItems(ui.Center).Children(func() {
 			if !hasProjects {
 				fs := getSidebarFooterState(s)
-				btn := Button(c, ButtonOpts{Key: "chat-add-project", Text: "添加项目", Variant: ButtonPrimary, OnClick: func() { togglePopoverOpen(&fs.chatAddProjectOpen); s.invalidate() }})
+				btn := Button(c, ButtonOpts{Key: "chat-add-project", Text: locale.T("cmpChatAddProject"), Variant: ButtonPrimary, OnClick: func() { togglePopoverOpen(&fs.chatAddProjectOpen); s.invalidate() }})
 				appPopover(c.Key("chat-add-project-popover"), btn, &fs.chatAddProjectOpen, func() { fs.chatAddProjectOpen = false }, func() { renderAddProjectPopover(c, s) })
 			} else {
-				ui.Text(c, "选择或新建一个会话").TextColor(ThemeSecondaryText(c)).FontSize(TypePageTitle)
-				Button(c, ButtonOpts{Key: "chat-onboarding", Text: "新用户引导", Variant: ButtonSecondary, OnClick: func() { openOnboarding(s) }})
+				ui.Text(c, locale.T("cmpChatSelectOrNew")).TextColor(ThemeSecondaryText(c)).FontSize(TypePageTitle)
+				Button(c, ButtonOpts{Key: "chat-onboarding", Text: locale.T("cmpChatOnboarding"), Variant: ButtonSecondary, OnClick: func() { openOnboarding(s) }})
 			}
 		})
 		return
@@ -410,8 +410,8 @@ func renderChat(c *ui.Context, s *chatState) {
 						if shouldShowJumpToLatest(atEnd, -1) || unread > 0 {
 							ui.Overlay(c, func() {
 								// 悬停提示带上当前键位；离开底部后有新消息时，胶囊文字换成未读条数。
-								jumpLabel := shortcutTitleWithKey("jump-to-latest", "跳到最新")
-								text := "跳到最新"
+								jumpLabel := shortcutTitleWithKey("jump-to-latest", locale.T("cmpChatJumpToLatest"))
+								text := locale.T("cmpChatJumpToLatest")
 								if unread > 0 {
 									text = unreadJumpLabel(unread)
 								}
@@ -530,10 +530,10 @@ func (s *chatState) compactThread(threadID string) {
 		return
 	}
 	dismissCompactSuggestion(s, threadID)
-	s.setToast("正在压缩上下文…")
+	s.setToast(locale.T("cmpChatCompacting"))
 	go func() {
 		if _, err := s.client.Send(context.Background(), threadID, "/compact"); err != nil {
-			s.setToast("压缩失败: " + err.Error())
+			s.setToast(locale.T("cmpChatCompactFailed", "err", err.Error()))
 		}
 	}()
 }
@@ -579,13 +579,13 @@ func renderCompactSuggestionCard(c *ui.Context, s *chatState, threadID string) b
 			Padding(Space5).
 			Gap(Space4).
 			Children(func() {
-				ui.Text(c, "这个会话较长，继续之前要先压缩上下文吗？").
+				ui.Text(c, locale.T("cmpChatCompactPrompt")).
 					FontSize(TypeBody).
 					TextColor(ThemeSecondaryText(c))
 
 				ui.Row(c.Key("chat-compact-offer-actions")).Gap(Space3).Children(func() {
 					Button(c.Key("chat-compact-offer-dismiss-btn"), ButtonOpts{
-						Text:    "不用了",
+						Text:    locale.T("cmpChatNoThanks"),
 						Variant: ButtonSecondary,
 						Size:    ControlMD,
 						OnClick: func() {
@@ -595,7 +595,7 @@ func renderCompactSuggestionCard(c *ui.Context, s *chatState, threadID string) b
 					})
 					// 不压缩也可以直接转发到新会话（同样先记下忽略，切回本会话时不再弹压缩卡片）。
 					Button(c.Key("chat-compact-offer-forward-btn"), ButtonOpts{
-						Text:    "转发到新会话",
+						Text:    locale.T("cmpChatForwardToNew"),
 						Variant: ButtonSecondary,
 						Size:    ControlMD,
 						OnClick: func() {
@@ -604,7 +604,7 @@ func renderCompactSuggestionCard(c *ui.Context, s *chatState, threadID string) b
 						},
 					})
 					Button(c.Key("chat-compact-offer-accept-btn"), ButtonOpts{
-						Text:    "压缩",
+						Text:    locale.T("cmpChatCompact"),
 						Variant: ButtonPrimary,
 						Size:    ControlMD,
 						OnClick: func() {
@@ -658,13 +658,13 @@ func renderForwardSuggestionCard(c *ui.Context, s *chatState, threadID string, r
 			Padding(Space5).
 			Gap(Space4).
 			Children(func() {
-				ui.Text(c, fmt.Sprintf("上下文已用 %d%%，可以转发到新会话继续。", int(math.Round(contextUsagePercent(used, limit))))).
+				ui.Text(c, locale.T("cmpChatContextUsedForward", "pct", int(math.Round(contextUsagePercent(used, limit))))).
 					FontSize(TypeBody).
 					TextColor(ThemeSecondaryText(c))
 
 				ui.Row(c.Key("chat-forward-offer-actions")).Gap(Space3).Children(func() {
 					Button(c.Key("chat-forward-offer-dismiss-btn"), ButtonOpts{
-						Text:    "不用了",
+						Text:    locale.T("cmpChatNoThanks"),
 						Variant: ButtonSecondary,
 						Size:    ControlMD,
 						OnClick: func() {
@@ -673,7 +673,7 @@ func renderForwardSuggestionCard(c *ui.Context, s *chatState, threadID string, r
 						},
 					})
 					Button(c.Key("chat-forward-offer-accept-btn"), ButtonOpts{
-						Text:    "转发到新会话",
+						Text:    locale.T("cmpChatForwardToNew"),
 						Variant: ButtonPrimary,
 						Size:    ControlMD,
 						OnClick: func() {
@@ -776,21 +776,21 @@ func renderNewThreadPrompt(c *ui.Context, s *chatState, selectedID string) {
 				Margin(20, 0, 0, 0).
 				Children(func() {
 					if projectName == "" {
-						ui.Text(c, "要构建什么？").
+						ui.Text(c, locale.T("cmpChatWhatToBuild")).
 							FontSize(chatHeroFontSize).
 							TextColor(ThemePrimaryText(c)).
 							SingleLine()
 						return
 					}
 
-					ui.Text(c, "在 ").
+					ui.Text(c, locale.T("cmpChatBuildInPrefix")).
 						FontSize(chatHeroFontSize).
 						TextColor(ThemePrimaryText(c)).
 						SingleLine()
 
 					us := getChatUIState(s)
 					trigger := ui.ButtonBase(c.Key("chat-new-thread-project-btn")).
-						Label("切换项目").
+						Label(locale.T("cmpChatSwitchProject")).
 						Padding(0)
 					nameColor := ThemeSecondaryText(c)
 					{
@@ -823,7 +823,7 @@ func renderNewThreadPrompt(c *ui.Context, s *chatState, selectedID string) {
 						renderProjectChoicesPopover(c, s, projectID, native, host)
 					})
 
-					ui.Text(c, " 中构建什么？").
+					ui.Text(c, locale.T("cmpChatBuildInSuffix")).
 						FontSize(chatHeroFontSize).
 						TextColor(ThemePrimaryText(c)).
 						SingleLine()
@@ -849,13 +849,13 @@ func renderStewardEmptyPrompt(c *ui.Context, s *chatState) {
 					TextColor(ThemeSecondaryText(c).Alpha(0.55))
 			}
 
-			ui.Text(c, stewardName(nickname)+"在这儿").
+			ui.Text(c, locale.T("cmpChatStewardHere", "name", stewardName(nickname))).
 				FontSize(chatHeroFontSize).
 				TextColor(ThemePrimaryText(c)).
 				SingleLine().
 				Margin(20, 0, 0, 0)
 
-			ui.Text(c, "我能读代码、改代码、跑测试，也能替你盯着会话、看板和定时任务。").
+			ui.Text(c, locale.T("cmpChatStewardCapabilities")).
 				FontSize(TypeProse).
 				TextColor(ThemeSecondaryText(c)).
 				Wrap().
@@ -898,9 +898,9 @@ func renderProjectChoicesPopover(c *ui.Context, s *chatState, currentProjectID s
 		Children(func() {
 			searchList(c, searchListProps{
 				Key:         "chat-new-thread-project",
-				Label:       "搜索项目",
-				Placeholder: "选择项目…",
-				Empty:       "无匹配项目",
+				Label:       locale.T("cmpChatSearchProjects"),
+				Placeholder: locale.T("cmpChatSelectProjectPlaceholder"),
+				Empty:       locale.T("cmpChatNoMatchingProjects"),
 				Items:       items,
 				State:       listState,
 				OnSelect: func(id string) {
@@ -926,9 +926,9 @@ func renderProjectChoicesPopover(c *ui.Context, s *chatState, currentProjectID s
 
 			menuRow(c, menuRowProps{
 				Key:   "chat-new-thread-add-project-btn",
-				Label: "添加项目…",
+				Label: locale.T("cmpChatAddProjectEllipsis"),
 				Icon:  IconPlus(),
-				Title: "添加项目…",
+				Title: locale.T("cmpChatAddProjectEllipsis"),
 				OnClick: func() {
 					closeAppFlyoutPopover(host, "chat-new-thread-project-popover")
 					if us := getChatUIState(s); us != nil {
@@ -940,7 +940,7 @@ func renderProjectChoicesPopover(c *ui.Context, s *chatState, currentProjectID s
 			})
 
 			cloneBtn := ui.ButtonBase(c.Key("chat-new-thread-clone-github-btn")).
-				Label("从 GitHub 克隆…").
+				Label(locale.T("cmpChatCloneGitHub")).
 				Padding(Space2, Space3).
 				Radius(RadiusSM).
 				FillWidth()
@@ -965,7 +965,7 @@ func renderProjectChoicesPopover(c *ui.Context, s *chatState, currentProjectID s
 					AlignItems(ui.Center).
 					Children(func() {
 						ui.Icon(c, IconGitFork()).Size(14, 14).TextColor(ThemeSecondaryText(c))
-						ui.Text(c, "从 GitHub 克隆…").
+						ui.Text(c, locale.T("cmpChatCloneGitHub")).
 							FontSize(TypeBody).
 							TextColor(ThemePrimaryText(c)).
 							SingleLine()
@@ -978,7 +978,7 @@ func renderProjectChoicesPopover(c *ui.Context, s *chatState, currentProjectID s
 func toolSummary(text string) string {
 	text = strings.TrimSpace(text)
 	if text == "" {
-		return "工具调用"
+		return locale.T("cmpChatToolCall")
 	}
 	if idx := strings.IndexByte(text, '\n'); idx != -1 {
 		text = text[:idx]

@@ -5,6 +5,8 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
+
+	"mcode/internal/locale"
 )
 
 const (
@@ -28,48 +30,50 @@ var pageProject = settingsPage{
 			ID: "project.icon",
 			Rows: []setting{
 				{
-					ID:      "row-project-icon",
-					Title:   "项目图标",
-					Aliases: []string{"图标", "头像", "favicon", "logo", "图片", "侧边栏"},
-					Control: custom(renderProjectIconRow),
+					ID:       "row-project-icon",
+					TitleKey: "setExtProjectIcon",
+					Aliases:  []string{"图标", "头像", "favicon", "logo", "图片", "侧边栏"},
+					Control:  custom(renderProjectIconRow),
 				},
 			},
 		},
 		{
-			ID:    "project.commands",
-			Title: "子代理完成时检查",
+			ID:        "project.commands",
+			Title:     "子代理完成时检查",
+			TitleFunc: func(*SettingsState) string { return locale.T("setExtProjectSecCommands") },
 			Rows: []setting{
 				{
-					ID:      "row-swarm-format-command",
-					Title:   "合并前格式化",
-					Aliases: []string{"合并子代理改动前在其工作副本里运行的格式化命令。留空时 Go 项目会自动格式化改过的 .go 文件，其他项目不格式化。", "格式化", "合并前"},
-					Control: swarmProjectCommandControl{spec: formatProjectSpec},
+					ID:       "row-swarm-format-command",
+					TitleKey: "setExtSwarmFormatCmd",
+					Aliases:  []string{"合并子代理改动前在其工作副本里运行的格式化命令。留空时 Go 项目会自动格式化改过的 .go 文件，其他项目不格式化。", "格式化", "合并前"},
+					Control:  swarmProjectCommandControl{spec: formatProjectSpec},
 				},
 				{
-					ID:      "row-swarm-review-check-command",
-					Title:   "审查检查命令",
-					Lock:    "swarm-review-bees",
-					Aliases: []string{"检查命令", "构建检查", "驳回", "工作副本", "合并前在子代理工作副本里运行，失败直接驳回；留空用全局默认，全局也为空时 Go 项目自动跑 go build 和 go vet"},
-					Control: swarmProjectCommandControl{spec: reviewCheckProjectSpec},
+					ID:       "row-swarm-review-check-command",
+					TitleKey: "setExtSwarmReviewCheckCmd",
+					Lock:     "swarm-review-bees",
+					Aliases:  []string{"检查命令", "构建检查", "驳回", "工作副本", "合并前在子代理工作副本里运行，失败直接驳回；留空用全局默认，全局也为空时 Go 项目自动跑 go build 和 go vet"},
+					Control:  swarmProjectCommandControl{spec: reviewCheckProjectSpec},
 				},
 				{
-					ID:      "row-swarm-lead-check-command",
-					Title:   "合并后检查",
-					Aliases: []string{"主代理在最后一个子代理合并后要跑的命令，例如 bash scripts/check.sh --changed。留空表示保持现在的行为。", "合并后"},
-					Control: swarmProjectCommandControl{spec: leadCheckProjectSpec},
+					ID:       "row-swarm-lead-check-command",
+					TitleKey: "setExtSwarmLeadCheckCmd",
+					Aliases:  []string{"主代理在最后一个子代理合并后要跑的命令，例如 bash scripts/check.sh --changed。留空表示保持现在的行为。", "合并后"},
+					Control:  swarmProjectCommandControl{spec: leadCheckProjectSpec},
 				},
 			},
 		},
 		{
-			ID:      "project.memory",
-			Title:   "记忆空间",
-			Visible: memoryBackendNmem,
+			ID:        "project.memory",
+			Title:     "记忆空间",
+			TitleFunc: func(*SettingsState) string { return locale.T("setExtProjectSecMemory") },
+			Visible:   memoryBackendNmem,
 			Rows: []setting{
 				{
-					ID:      "row-memory-space",
-					Title:   "Nowledge 记忆空间",
-					Aliases: []string{"记忆空间", "项目记忆空间", "Nowledge", "自动匹配", "空间", "项目"},
-					Control: projectMemorySpaceControl{},
+					ID:       "row-memory-space",
+					TitleKey: "setExtProjectMemorySpace",
+					Aliases:  []string{"记忆空间", "项目记忆空间", "Nowledge", "自动匹配", "空间", "项目"},
+					Control:  projectMemorySpaceControl{},
 				},
 			},
 		},
@@ -305,7 +309,7 @@ func renderProjectInfoHeader(c *ui.Context, st *SettingsState, chat *chatState, 
 										})
 								}
 								if isCurrentSession {
-									Badge(c, "project-info-current-session", "当前会话", ToneAccent)
+									Badge(c, "project-info-current-session", locale.T("setExtCurrentChat"), ToneAccent)
 								}
 								ui.Text(c, selected.Path).
 									Font(monoFont).
@@ -318,6 +322,7 @@ func renderProjectInfoHeader(c *ui.Context, st *SettingsState, chat *chatState, 
 					})
 				})
 
+			switchProjLabel := locale.T("setExtSwitchProject")
 			pickerBtn := ui.ButtonBase(c.Key("btn-project-picker")).
 				Height(ControlMD).
 				Radius(RadiusMD).
@@ -325,7 +330,7 @@ func renderProjectInfoHeader(c *ui.Context, st *SettingsState, chat *chatState, 
 				Gap(Space2).
 				AlignItems(ui.Center).
 				Shrink(0).
-				Label("切换项目").
+				Label(switchProjLabel).
 				Border(Hairline, ThemeBorder(c)).
 				Cursor(ui.CursorPointer)
 			hoverTarget, pressTarget := float32(0), float32(0)
@@ -350,7 +355,7 @@ func renderProjectInfoHeader(c *ui.Context, st *SettingsState, chat *chatState, 
 				st.invalidate()
 			})
 			pickerBtn.Children(func() {
-				ui.Text(c, "切换项目").FontSize(uiFont(TypeFootnote)).TextColor(ThemePrimaryText(c)).SingleLine()
+				ui.Text(c, switchProjLabel).FontSize(uiFont(TypeFootnote)).TextColor(ThemePrimaryText(c)).SingleLine()
 				ui.Icon(c, IconChevronDown()).Size(IconSM, IconSM).TextColor(ThemeSecondaryText(c)).Shrink(0)
 			})
 
@@ -420,7 +425,7 @@ func renderProjectInfoHeader(c *ui.Context, st *SettingsState, chat *chatState, 
 																Badge(c, "project-picker-opt-branch-"+proj.ID, optBranch, ToneNeutral)
 															}
 															if currentThreadProjID != "" && proj.ID == currentThreadProjID {
-																Badge(c, "project-picker-opt-current-"+proj.ID, "当前", ToneAccent)
+																Badge(c, "project-picker-opt-current-"+proj.ID, locale.T("setExtCurrent"), ToneAccent)
 															}
 														})
 													ui.Text(c, proj.Path).
@@ -448,7 +453,7 @@ func renderPageProject(c *ui.Context, st *SettingsState) {
 			EmptyState(c, EmptyStateProps{
 				Key:   "project-empty",
 				Icon:  IconFolder(),
-				Title: "还没有项目",
+				Title: locale.T("setExtNoProjectsYet"),
 			}).FillWidth().Padding(Space8, Space5)
 		}).Label("设置卡片 project.empty")
 		return
@@ -552,13 +557,16 @@ func formatProjectCountTitle(base string, count int) string {
 func projectScriptsSectionTitle(st *SettingsState) string {
 	_, selected, _, ok := projectPageSelection(st)
 	if !ok {
-		return "项目脚本"
+		return locale.T("setExtProjectScripts")
 	}
 	st.mu.Lock()
 	chat := st.chat
 	st.mu.Unlock()
 	scripts, _, _ := ensureProjectScriptsPreview(chat, selected.ID, false, func() { st.invalidate() })
-	return formatProjectCountTitle("项目脚本", len(scripts))
+	if len(scripts) <= 0 {
+		return locale.T("setExtProjectScripts")
+	}
+	return locale.T("setExtProjectScriptsCount", "count", len(scripts))
 }
 
 func projectSkillsSectionTitle(st *SettingsState) string {
@@ -568,9 +576,13 @@ func projectSkillsSectionTitle(st *SettingsState) string {
 	scannedDir := st.agentConfProjectDir
 	st.mu.Unlock()
 	if currentDir != "" && !projLoaded && scannedDir != currentDir {
-		return "项目技能"
+		return locale.T("setExtProjectSkills")
 	}
-	return formatProjectCountTitle("项目技能", len(mergeSkills(projSkills)))
+	count := len(mergeSkills(projSkills))
+	if count <= 0 {
+		return locale.T("setExtProjectSkills")
+	}
+	return locale.T("setExtProjectSkillsCount", "count", count)
 }
 
 func projectMCPSectionTitle(st *SettingsState) string {
@@ -580,9 +592,12 @@ func projectMCPSectionTitle(st *SettingsState) string {
 	scannedDir := st.agentConfProjectDir
 	st.mu.Unlock()
 	if currentDir != "" && !projLoaded && scannedDir != currentDir {
-		return "项目 MCP 服务"
+		return locale.T("setExtProjectMCP")
 	}
-	return formatProjectCountTitle("项目 MCP 服务", len(projServers))
+	if len(projServers) <= 0 {
+		return locale.T("setExtProjectMCP")
+	}
+	return locale.T("setExtProjectMCPCount", "count", len(projServers))
 }
 
 func renderProjectScriptsHeaderAction(c *ui.Context, st *SettingsState) {
@@ -594,9 +609,9 @@ func renderProjectScriptsHeaderAction(c *ui.Context, st *SettingsState) {
 	chat := st.chat
 	st.mu.Unlock()
 	scripts, _, _ := ensureProjectScriptsPreview(chat, selected.ID, false, func() { st.invalidate() })
-	btnText := "添加脚本…"
+	btnText := locale.T("setExtProjectAddScript")
 	if len(scripts) > 0 {
-		btnText = "编辑脚本…"
+		btnText = locale.T("setExtProjectEditScripts")
 	}
 	Button(c, ButtonOpts{
 		Key:     "btn-project-scripts-header",
@@ -641,7 +656,7 @@ func renderProjectScriptsControl(c *ui.Context, st *SettingsState, rowID string)
 				MinHeight(settingsRowMinHeight).
 				AlignItems(ui.Center).
 				Children(func() {
-					LoadingIndicator(c, "project-scripts-loading", "正在读取", IconSM, ThemeSecondaryText(c))
+					LoadingIndicator(c, "project-scripts-loading", locale.T("setExtReading"), IconSM, ThemeSecondaryText(c))
 				})
 			return
 		}
@@ -658,10 +673,11 @@ func renderProjectScriptsControl(c *ui.Context, st *SettingsState, rowID string)
 						TextColor(ThemeDanger(c)).
 						Grow(1).
 						MinWidth(0)
+					editScriptsLabel := locale.T("setExtProjectEditScripts")
 					Button(c, ButtonOpts{
 						Key:     "btn-project-edit-scripts",
-						Text:    "编辑脚本…",
-						Label:   "编辑脚本…",
+						Text:    editScriptsLabel,
+						Label:   editScriptsLabel,
 						Variant: ButtonSecondary,
 						Size:    ControlSM,
 						OnClick: openEditor,
@@ -682,13 +698,14 @@ func renderProjectScriptsControl(c *ui.Context, st *SettingsState, rowID string)
 						Gap(Space3).
 						Children(func() {
 							ui.Icon(c, IconTerminal()).Size(IconMD, IconMD).TextColor(ThemeTertiaryText(c))
-							ui.Text(c, "暂无项目脚本").FontSize(uiFont(TypeFootnote)).TextColor(ThemeTertiaryText(c))
+							ui.Text(c, locale.T("setExtNoProjectScripts")).FontSize(uiFont(TypeFootnote)).TextColor(ThemeTertiaryText(c))
 						})
+					addLabel := locale.T("commonAdd")
 					Button(c, ButtonOpts{
 						Key:     "btn-project-add-script-empty",
 						Icon:    IconPlus(),
-						Text:    "添加",
-						Label:   "添加",
+						Text:    addLabel,
+						Label:   addLabel,
 						Variant: ButtonSecondary,
 						Size:    ControlSM,
 						OnClick: openEditor,
@@ -703,7 +720,7 @@ func renderProjectScriptsControl(c *ui.Context, st *SettingsState, rowID string)
 			}
 			name := strings.TrimSpace(sc.Name)
 			if name == "" {
-				name = "未命名脚本"
+				name = locale.T("setExtUnnamedScript")
 			}
 			rowBtn := ui.ButtonBase(c.Key(fmt.Sprintf("project-script-row-%d", i))).
 				FillWidth().
@@ -735,7 +752,7 @@ func renderProjectScriptsControl(c *ui.Context, st *SettingsState, rowID string)
 									TextColor(ThemePrimaryText(c)).
 									SingleLine()
 								if sc.RunOnWorktreeCreate {
-									Badge(c, fmt.Sprintf("project-script-wt-%d", i), "worktree 时运行", ToneAccent)
+									Badge(c, fmt.Sprintf("project-script-wt-%d", i), locale.T("setExtRunOnWorktreeCreate"), ToneAccent)
 								}
 							})
 						ui.Text(c, sc.Command).
@@ -778,7 +795,7 @@ func (projectMemorySpaceControl) render(c *ui.Context, st *SettingsState, s sett
 			ui.Text(c, ps.loadErr).FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c)).Grow(1)
 			Button(c, ButtonOpts{
 				Key:     "btn-nowledge-space-retry",
-				Text:    "重试",
+				Text:    locale.T("commonRetry"),
 				Variant: ButtonGhost,
 				Size:    ControlSM,
 				OnClick: func() {
@@ -790,19 +807,20 @@ func (projectMemorySpaceControl) render(c *ui.Context, st *SettingsState, s sett
 			})
 			return
 		}
+		rowTitle := s.resolved().Title
 		if !ps.loaded {
 			ui.Column(c.Key(s.ID + "-left")).Grow(1).MinWidth(0).Gap(settingsBadgePadY).Children(func() {
-				ui.Text(c, s.Title).
+				ui.Text(c, rowTitle).
 					FontSize(uiFont(TypeBody)).
 					FontWeight(400).
 					TextColor(ThemePrimaryText(c)).
 					Tooltip(settingHint(s.ID))
-				LoadingIndicator(c, "memory-space-loading", "正在匹配记忆空间…", IconSM, ThemeSecondaryText(c))
+				LoadingIndicator(c, "memory-space-loading", locale.T("setExtMatchingMemorySpace"), IconSM, ThemeSecondaryText(c))
 			})
 			return
 		}
 		if !hasSelected {
-			ui.Text(c, "还没有项目").FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c))
+			ui.Text(c, locale.T("setExtNoProjectsYet")).FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c))
 			return
 		}
 
@@ -813,15 +831,15 @@ func (projectMemorySpaceControl) render(c *ui.Context, st *SettingsState, s sett
 		}
 		subtitle := memorySpaceSubtitle(res)
 		if msg := ps.resolveErrs[selected.Path]; msg != "" {
-			subtitle = "解析失败：" + msg
+			subtitle = locale.T("setExtResolveFailed", "err", msg)
 		}
 
-		current := memorySpaceAutoChoice
+		current := memorySpaceAutoLabel()
 		if override != "" {
 			current = override
 		}
 		options := make([]string, 0, len(ps.spaces)+1)
-		options = append(options, memorySpaceAutoChoice)
+		options = append(options, memorySpaceAutoLabel())
 		for _, sp := range ps.spaces {
 			options = append(options, sp.Name)
 		}
@@ -834,7 +852,7 @@ func (projectMemorySpaceControl) render(c *ui.Context, st *SettingsState, s sett
 			MinWidth(0).
 			Gap(settingsBadgePadY).
 			Children(func() {
-				ui.Text(c, s.Title).
+				ui.Text(c, rowTitle).
 					FontSize(uiFont(TypeBody)).
 					FontWeight(400).
 					TextColor(ThemePrimaryText(c)).
@@ -850,7 +868,7 @@ func (projectMemorySpaceControl) render(c *ui.Context, st *SettingsState, s sett
 			Children(func() {
 				initial := current
 				sel := ui.Select(c.Key("sel-project-memory-space"), &current, options).
-					Label(s.Title).
+					Label(rowTitle).
 					Width(settingsFieldMediumWidth).
 					MinWidth(96).
 					MaxWidth(settingsFieldMediumWidth).

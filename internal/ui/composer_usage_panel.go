@@ -15,6 +15,7 @@ import (
 	"unicode"
 
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
 	"mcode/internal/providers/agy/quota"
 )
 
@@ -154,13 +155,13 @@ func formatComposerCreditsErr(err error) string {
 		return ""
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
-		return "余额读取超时"
+		return locale.T("cmpBalanceTimeout")
 	}
 	msg := strings.TrimSpace(err.Error())
 	if msg == "" {
-		return "余额读取失败"
+		return locale.T("cmpBalanceReadFailed")
 	}
-	return "余额读取失败: " + msg
+	return locale.T("cmpBalanceReadFailedWithErr", "err", msg)
 }
 
 // loadComposerCreditsForProvider 后台加载 provider 的余额：同一 provider 一分钟内不重复请求。
@@ -501,7 +502,7 @@ func (s *chatState) startComposerQuotaRefresh(provider, threadID, model string, 
 		s.mu.Lock()
 		delete(s.quotaRefreshingProviders, provider)
 		if err != nil && !errors.Is(err, ErrNotImplemented) {
-			s.quotaRefreshErrs[provider] = "刷新额度失败: " + err.Error()
+			s.quotaRefreshErrs[provider] = locale.T("cmpUsageRefreshFailed", "err", err.Error())
 		}
 		closed := s.closed
 		s.mu.Unlock()
@@ -772,7 +773,7 @@ func renderComposerCreditsRow(c *ui.Context, key string, credits ProviderCredits
 		AlignItems(ui.Center).
 		Gap(Space3).
 		Children(func() {
-			ui.Text(c, "余额").
+			ui.Text(c, locale.T("cmpBalance")).
 				FontSize(uiFont(TypeFootnote)).
 				TextColor(ThemeSecondaryText(c))
 			ui.Box(c.Key(key + "-spacer")).Grow(1)
@@ -782,7 +783,7 @@ func renderComposerCreditsRow(c *ui.Context, key string, credits ProviderCredits
 				TextColor(creditsAmountColor(c, credits)).
 				SingleLine()
 			if depleted {
-				ui.Text(c, "余额不足").
+				ui.Text(c, locale.T("cmpBalanceInsufficient")).
 					FontSize(uiFont(TypeCaption)).
 					TextColor(ThemeDanger(c)).
 					SingleLine()
@@ -813,7 +814,7 @@ func formatTurnCostUSD(cost float64) string {
 	if cost <= 0 {
 		return ""
 	}
-	return fmt.Sprintf("本轮费用 $%.4f", cost)
+	return locale.T("cmpUsageTurnCost", "cost", fmt.Sprintf("%.4f", cost))
 }
 
 // cacheHitRateText 计算缓存命中率文本（四舍五入到整数百分比，夹在 0–100 之间）；
@@ -828,7 +829,7 @@ func cacheHitRateText(input, cached int64) string {
 	} else if pct > 100 {
 		pct = 100
 	}
-	return fmt.Sprintf("（%d%%）", pct)
+	return locale.T("cmpUsageCacheHitPct", "pct", pct)
 }
 
 // latestTurnCostLocked 计算最新一轮的费用（美元）；调用方需持有 s.mu。
@@ -879,7 +880,7 @@ func renderUsagePanel(c *ui.Context, s *chatState, th *Thread) {
 		threadProvider = th.Provider
 	}
 	popoverCardShadow(ui.Column(c.Key("composer-usage-panel")).
-		Label("上下文用量面板").
+		Label(locale.T("cmpUsagePanelLabel")).
 		Width(clampPopoverWidth(c, usagePopoverWidth)).
 		Padding(Space4, Space5, Space4, Space5).
 		Gap(Space4).
@@ -909,7 +910,7 @@ func renderUsagePanel(c *ui.Context, s *chatState, th *Thread) {
 						FillWidth().
 						AlignItems(ui.Center).
 						Children(func() {
-							ui.Text(c, "上下文窗口").
+							ui.Text(c, locale.T("cmpUsageContextWindow")).
 								FontSize(uiFont(TypeBody)).
 								FontWeight(600).
 								TextColor(ThemePrimaryText(c))
@@ -959,14 +960,16 @@ func renderUsagePanel(c *ui.Context, s *chatState, th *Thread) {
 								}
 							})
 					} else {
-						ui.Text(c, "暂无上下文窗口数据").
+						ui.Text(c, locale.T("cmpUsageNoContextData")).
 							FontSize(uiFont(TypeFootnote)).
 							TextColor(ThemeSecondaryText(c))
 					}
 					if total.Input > 0 || total.Output > 0 || total.Cached > 0 {
-						ui.Text(c, fmt.Sprintf("输入 %s · 输出 %s · 缓存命中 %s%s",
-							formatTokenCount(total.Input), formatTokenCount(total.Output), formatTokenCount(total.Cached),
-							cacheHitRateText(total.Input, total.Cached))).
+						ui.Text(c, locale.T("cmpUsageTokensSummary",
+							"in", formatTokenCount(total.Input),
+							"out", formatTokenCount(total.Output),
+							"cached", formatTokenCount(total.Cached),
+							"rate", cacheHitRateText(total.Input, total.Cached))).
 							FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c))
 					}
 					if costLine := formatTurnCostUSD(costUSD); costLine != "" {
@@ -979,9 +982,9 @@ func renderUsagePanel(c *ui.Context, s *chatState, th *Thread) {
 							Height(Hairline).
 							Background(ThemeDivider(c))
 
-						btnLabel := "转发到新会话"
+						btnLabel := locale.T("cmpChatForwardToNew")
 						if forwarding {
-							btnLabel = "正在转发…"
+							btnLabel = locale.T("cmpUsageForwarding")
 						}
 						fwdBtn := ui.ButtonBase(c.Key("composer-usage-forward-btn")).
 							Label(btnLabel).
@@ -1157,6 +1160,7 @@ func composerQuotaGroupModels(provider, title string, windows []ProviderQuotaWin
 		for j := range models[i].Accounts {
 			account := &models[i].Accounts[j]
 			account.DisplayName = strings.TrimSuffix(account.DisplayName, " · 最近使用")
+			account.DisplayName = strings.TrimSuffix(account.DisplayName, locale.T("cmpUsageRecentlyUsedSuffix"))
 			account.DisplayName = quotaAccountDisplayName(account.DisplayName, strings.TrimPrefix(models[i].Provider, "magpie:"))
 			for _, window := range windowsByProvider[models[i].Provider] {
 				if window.Account == account.Account && window.Provider != "" {
@@ -1171,7 +1175,7 @@ func composerQuotaGroupModels(provider, title string, windows []ProviderQuotaWin
 			account.IsActive = account.Account == activeAccount && (activeAccount != "" || soleKnown)
 			account.IsRecent = recentAccount != "" && account.Account == recentAccount
 			if account.IsRecent {
-				account.DisplayName += " · 最近使用"
+				account.DisplayName += locale.T("cmpUsageRecentlyUsedSuffix")
 			}
 		}
 		slices.SortStableFunc(models[i].Accounts, func(a, b trayQuotaAccountModel) int {
@@ -1449,7 +1453,7 @@ func renderComposerQuotaStrip(c *ui.Context, s *chatState, th *Thread, tiers ...
 	}
 
 	viewport := ui.Row(c.Key("composer-quota-chip")).
-		Label("供应商额度").
+		Label(locale.T("cmpUsageProviderQuotaLabel")).
 		Gap(0).
 		AlignItems(ui.Center)
 
@@ -1479,11 +1483,11 @@ func renderComposerQuotaStrip(c *ui.Context, s *chatState, th *Thread, tiers ...
 						AlignItems(ui.Center).
 						Children(func() {
 							if tier >= composerChinIcons {
-								renderComposerQuotaRing(c, "loading", "额度", &quotaRingWindow{}, nil)
+								renderComposerQuotaRing(c, "loading", locale.T("cmpUsageLabel"), &quotaRingWindow{}, nil)
 								return
 							}
 							renderRunningGlyph(c, "quota-loading", usageStripSmallSize, ThemeSecondaryText(c))
-							ui.Text(c, "加载中…").
+							ui.Text(c, locale.T("commonLoading")).
 								FontSize(uiFont(FontSizeProjectName)).
 								FontWeight(500).
 								TextColor(ThemeSecondaryText(c))
@@ -1520,7 +1524,7 @@ func renderComposerQuotaStrip(c *ui.Context, s *chatState, th *Thread, tiers ...
 					}
 					if !rendered {
 						// 有窗口但都无法映射成短标签时，不能再显示「加载中…」。
-						ui.Text(c, "暂无额度数据").
+						ui.Text(c, locale.T("cmpUsageNoData")).
 							FontSize(uiFont(FontSizeProjectName)).
 							FontWeight(500).
 							TextColor(ThemeSecondaryText(c))
@@ -1534,14 +1538,14 @@ func renderComposerQuotaStrip(c *ui.Context, s *chatState, th *Thread, tiers ...
 // 注明是哪个账号，避免看成本机或其他账号；只有最近应答线索时明确说明它不是本会话确认的
 // 在用账号。无名分组（如 workbuddy 的 Credits）读数照常展示，只有窗口也为空时才提示账号未知。
 func quotaStripGroupTooltip(name string, plan quotaStripPlan) string {
-	tooltip := name + " 额度"
+	tooltip := locale.T("cmpUsageGroupTitle", "name", name)
 	switch {
 	case plan.account != "" && plan.recent:
-		tooltip += " · " + plan.account + " · 最近使用，非本会话确认"
+		tooltip = locale.T("cmpUsageGroupRecentTip", "name", name, "account", plan.account)
 	case plan.account != "":
-		tooltip += " · " + plan.account
+		tooltip = locale.T("cmpUsageGroupAccountTip", "name", name, "account", plan.account)
 	case len(plan.windows) == 0:
-		tooltip += " · 本会话账号未知"
+		tooltip = locale.T("cmpUsageGroupUnknownTip", "name", name)
 	}
 	return tooltip
 }
@@ -1763,7 +1767,7 @@ func selectComposerAgyAccount(s *chatState, th *Thread, provider, targetThreadID
 				}
 			}
 			s.mu.Unlock()
-			s.setToast("切换账号失败: " + err.Error())
+			s.setToast(locale.T("cmpUsageSwitchAccountFailed", "err", err.Error()))
 			s.invalidate()
 			return
 		}
@@ -1842,7 +1846,7 @@ func selectComposerBeesAccount(s *chatState, th *Thread, targetAccountID string)
 				}
 			}
 			s.mu.Unlock()
-			s.setToast("切换账号失败: " + err.Error())
+			s.setToast(locale.T("cmpUsageSwitchAccountFailed", "err", err.Error()))
 			s.invalidate()
 			return
 		}
@@ -1896,7 +1900,7 @@ func renderComposerQuotaProviderGroup(c *ui.Context, s *chatState, th *Thread, p
 			switch key {
 			case "5h":
 				minutes = 5 * quotaHourMinutes
-			case "周":
+			case locale.T("cmpUsagePeriodWeek"), "周":
 				minutes = quotaWeekMinutes
 			}
 			appendReadout(key, w.UsedPercent, minutes, 0, w.ResetsAt)
@@ -1940,9 +1944,9 @@ func renderComposerQuotaProviderGroup(c *ui.Context, s *chatState, th *Thread, p
 				}
 				continue
 			}
-			label := "额度"
+			label := locale.T("cmpUsageLabel")
 			if i > 0 {
-				label = fmt.Sprintf("额度%d", i+1)
+				label = locale.T("cmpUsageLabelIndexed", "index", i+1)
 			}
 			readouts = append(readouts, readout{label: label, used: math.Max(0, math.Min(100, w.UsedPercent)), resetsAt: w.ResetsAt, order: i})
 		}
@@ -1993,7 +1997,7 @@ func renderComposerQuotaProviderGroup(c *ui.Context, s *chatState, th *Thread, p
 		groupTooltip = strings.Join(parts, " · ")
 	}
 	group := ui.ButtonBase(c.Key("composer-quota-provider-"+keySuffix)).
-		Label("额度 "+s.providerDisplayName(provider)).
+		Label(locale.T("cmpUsageItemLabel", "name", s.providerDisplayName(provider))).
 		Tooltip(groupTooltip).
 		// 纵向与横向都取半格间距：额度条在输入框上方的行高里只占一行，保持紧凑。
 		Padding(Space0, Space0, Space0, Space0).
@@ -2040,7 +2044,7 @@ func renderComposerQuotaProviderGroup(c *ui.Context, s *chatState, th *Thread, p
 						MaxWidth(120)
 				}
 				if unknownAccount {
-					ui.Text(c, "额度未知").
+					ui.Text(c, locale.T("cmpUsageUnknown")).
 						FontSize(uiFont(FontSizeProjectName)).
 						FontWeight(500).
 						TextColor(ThemeSecondaryText(c)).
@@ -2197,7 +2201,7 @@ func agyQuotaStripWindowKey(label string) (string, bool) {
 	case quota.GroupGemini:
 		return "5h", true
 	case quota.GroupGemini + " 7d":
-		return "周", true
+		return locale.T("cmpUsagePeriodWeek"), true
 	default:
 		return "", false
 	}
@@ -2449,11 +2453,11 @@ func quotaStartsWithAny(text string, words []string) bool {
 func quotaPeriodLabel(minutes int) string {
 	switch minutes {
 	case quotaDayMinutes:
-		return "日"
+		return locale.T("cmpUsagePeriodDay")
 	case quotaWeekMinutes:
-		return "周"
+		return locale.T("cmpUsagePeriodWeek")
 	case quotaMonthMinutes:
-		return "月"
+		return locale.T("cmpUsagePeriodMonth")
 	}
 	if minutes > 0 && minutes%quotaDayMinutes == 0 {
 		return fmt.Sprintf("%dd", minutes/quotaDayMinutes)
@@ -2588,7 +2592,7 @@ func buildComposerQuotaAccountState(s *chatState, th *Thread, provider string, g
 
 func renderComposerQuotaRouteSeg(c *ui.Context, acct composerQuotaAccountState) {
 	track := ui.Row(c.Key("composer-quota-route-seg")).
-		Label("账号路由模式").
+		Label(locale.T("cmpUsageAccountRouting")).
 		Height(ControlSM).
 		Padding(Space0).
 		Gap(Space0).
@@ -2607,7 +2611,7 @@ func renderComposerQuotaRouteSeg(c *ui.Context, acct composerQuotaAccountState) 
 	}{
 		{
 			key:      "auto",
-			label:    "自动选号",
+			label:    locale.T("cmpUsageAutoAccount"),
 			selected: acct.currentAccountID == "",
 			onClick: func() {
 				if acct.locked || acct.currentAccountID == "" {
@@ -2618,7 +2622,7 @@ func renderComposerQuotaRouteSeg(c *ui.Context, acct composerQuotaAccountState) 
 		},
 		{
 			key:      "manual",
-			label:    "指定",
+			label:    locale.T("cmpUsagePinnedAccount"),
 			selected: acct.currentAccountID != "",
 			onClick: func() {
 				if acct.locked || acct.currentAccountID != "" {
@@ -2668,8 +2672,8 @@ func renderComposerQuotaRouteSeg(c *ui.Context, acct composerQuotaAccountState) 
 func renderComposerQuotaRefreshButton(c *ui.Context, s *chatState, provider string, g quotaStripGroup) {
 	refreshing := composerQuotaRefreshing(s, provider)
 	refresh := ui.ButtonBase(c.Key("composer-quota-refresh")).
-		Label("刷新额度").
-		Tooltip("刷新额度").
+		Label(locale.T("cmpUsageRefresh")).
+		Tooltip(locale.T("cmpUsageRefresh")).
 		Size(ControlSM, ControlSM).
 		Center().
 		Radius(RadiusSM).
@@ -2741,7 +2745,7 @@ func renderComposerQuotaPopover(c *ui.Context, s *chatState, th *Thread, provide
 	// 卡片外观（圆角、边框、Popover 阴影、背景）由外层 PopoverCard 统一提供，这里只排内容。
 	// 面板保留上下内边距，水平内边距由各行和列表提供；字号不随全局字号缩放。
 	panel := ui.Column(c.Key("composer-quota-popover-panel")).
-		Label("额度详情").
+		Label(locale.T("cmpUsageDetails")).
 		FillWidth().
 		Padding(Space4, 0).
 		Gap(Space4)
@@ -2833,7 +2837,7 @@ func renderComposerQuotaPopover(c *ui.Context, s *chatState, th *Thread, provide
 				listMax = max(listMax, 40)
 			}
 			list := ui.Scroll(c.Key("composer-quota-popover-scroll")).
-				Label("额度列表").
+				Label(locale.T("cmpUsageList")).
 				FillWidth().
 				Grow(1).
 				Shrink(1).
@@ -2865,13 +2869,13 @@ func renderComposerQuotaPopover(c *ui.Context, s *chatState, th *Thread, provide
 				AlignItems(ui.Center).
 				Children(func() {
 					renderRunningGlyph(c, "quota-popover-loading", IconSM, ThemeSecondaryText(c))
-					ui.Text(c, "正在加载额度…").
+					ui.Text(c, locale.T("cmpUsageLoading")).
 						FontSize(uiFont(FontSizeCallout)).
 						TextColor(ThemeSecondaryText(c))
 				})
 		default:
 			ui.Row(c.Key("composer-quota-popover-empty")).FillWidth().Padding(0, Space4).Children(func() {
-				ui.Text(c, "暂无额度数据").
+				ui.Text(c, locale.T("cmpUsageNoData")).
 					FontSize(uiFont(FontSizeCallout)).
 					TextColor(ThemeSecondaryText(c))
 			})

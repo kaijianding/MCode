@@ -13,6 +13,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/richtext"
+	"mcode/internal/locale"
 )
 
 const (
@@ -43,9 +44,9 @@ const (
 var mentionTabOrder = []string{mentionTabAll, mentionTabFile, mentionTabThread}
 
 var mentionTabSpecs = []scopeTabSpec{
-	{ID: mentionTabAll, Label: "全部"},
-	{ID: mentionTabFile, Label: "文件"},
-	{ID: mentionTabThread, Label: "会话"},
+	{ID: mentionTabAll, Key: "全部", LabelKey: "cmpScopeAll"},
+	{ID: mentionTabFile, Key: "文件", LabelKey: "cmpMentionTabFiles"},
+	{ID: mentionTabThread, Key: "会话", LabelKey: "cmpMentionTabChats"},
 }
 
 // mentionItemPreview 缓存右侧预览区读取到的文件或目录内容，按「会话 + 路径」索引。
@@ -502,11 +503,11 @@ func (s *chatState) rebuildMentionItemsLocked() {
 	switch tab {
 	case mentionTabAll:
 		if len(threadItems) > 0 {
-			out = append(out, completionItem{Label: "会话", Header: true})
+			out = append(out, completionItem{Label: locale.T("cmpMentionTabChats"), Header: true})
 			out = append(out, threadItems...)
 		}
 		if len(fileItems) > 0 {
-			label := "文件"
+			label := locale.T("cmpMentionTabFiles")
 			if dir != "" {
 				label = dir + "/"
 			}
@@ -641,7 +642,7 @@ func (s *chatState) projectNameForThreadLocked(threadID string) string {
 			}
 		}
 	}
-	return "工作区"
+	return locale.T("cmpMentionWorkspace")
 }
 
 // renderMentionBreadcrumbs 渲染方案 B 顶部固定高度的路径面包屑；「会话」页签下也保留同高度。
@@ -656,7 +657,7 @@ func renderMentionBreadcrumbs(c *ui.Context, s *chatState, tab, dir, rootName st
 			Clip().
 			Children(func() {
 				if tab == mentionTabThread {
-					ui.Text(c, "最近会话").
+					ui.Text(c, locale.T("cmpMentionRecentChats")).
 						FontSize(uiFont(TypeCaption)).
 						FontWeight(weightFor(c, 500)).
 						TextColor(ThemePrimaryText(c)).
@@ -962,7 +963,7 @@ func renderMentionListPane(
 			Gap(Space2).
 			Children(func() {
 				ui.Icon(c, IconAlertTriangle()).Size(IconMD, IconMD).TextColor(ThemeDanger(c))
-				ui.Text(c, "搜索出错").FontSize(uiFont(TypeFootnote)).TextColor(ThemeDanger(c))
+				ui.Text(c, locale.T("cmpMentionSearchError")).FontSize(uiFont(TypeFootnote)).TextColor(ThemeDanger(c))
 				ui.Text(c, errMsg).
 					FontSize(uiFont(TypeCaption)).
 					Font("monospace").
@@ -985,14 +986,14 @@ func renderMentionListPane(
 				} else {
 					renderRunningGlyph(c, "mention-loading-glyph", IconMD, ThemeSecondaryText(c))
 				}
-				ui.Text(c, "正在搜索工作区…").FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c))
+				ui.Text(c, locale.T("cmpMentionSearching")).FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c))
 			})
 		return
 	}
 	if len(items) == 0 {
-		emptyMsg := "没有匹配的文件"
+		emptyMsg := locale.T("cmpCompleteNoFileMatch")
 		if tab == mentionTabThread {
-			emptyMsg = "没有匹配的会话"
+			emptyMsg = locale.T("cmpCompleteNoChatMatch")
 		}
 		ui.Column(c.Key("mention-empty-state")).
 			FillWidth().
@@ -1057,7 +1058,7 @@ func renderMentionListPane(
 						FillWidth().
 						Padding(Space1, Space3).
 						Children(func() {
-							ui.Text(c, "正在加载…").
+							ui.Text(c, locale.T("cmpAttachReadingText")).
 								FontSize(uiFont(TypeFootnote)).
 								TextColor(ThemeSecondaryText(c))
 						})
@@ -1126,7 +1127,7 @@ func renderMentionRow(
 		ui.Icon(c, icon).Size(IconSM, IconSM).TextColor(iconColor)
 
 		if reason != "" {
-			ui.Text(c, "会话引用已失效 · "+reason).
+			ui.Text(c, locale.T("cmpMentionExpiredChat", "reason", reason)).
 				FontSize(uiFont(TypeBody)).
 				TextColor(ThemeSecondaryText(c)).
 				Shrink(0).
@@ -1262,9 +1263,9 @@ func renderMentionThreadPreview(c *ui.Context, s *chatState, item *completionIte
 	digest := mentionPreviewDigestOf(item.ThreadID)
 	switch {
 	case digest == nil || digest.loading:
-		ui.Text(c, "正在加载…").FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c))
+		ui.Text(c, locale.T("cmpAttachReadingText")).FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c))
 	case digest.err != "":
-		ui.Text(c, "加载失败："+digest.err).
+		ui.Text(c, locale.T("cmpLoadFailedWithErr", "err", digest.err)).
 			FontSize(uiFont(TypeFootnote)).
 			TextColor(ThemeDanger(c)).
 			MaxLines(4).
@@ -1272,7 +1273,7 @@ func renderMentionThreadPreview(c *ui.Context, s *chatState, item *completionIte
 	default:
 		summary := mentionThreadPreviewSummary(digest)
 		if summary == "" {
-			summary = "该会话还没有可展示的内容"
+			summary = locale.T("cmpMentionChatNoContent")
 		}
 		ui.Text(c, summary).
 			FontSize(uiFont(TypeFootnote)).
@@ -1308,20 +1309,20 @@ func mentionThreadPreviewSummary(d *mentionPreviewDigest) string {
 func renderMentionDirPreview(c *ui.Context, item *completionItem, preview *mentionItemPreview) {
 	meta := ""
 	if preview != nil && !preview.loading && preview.err == "" {
-		meta = strconv.Itoa(len(preview.dirEntries)) + " 项"
+		meta = locale.T("cmpItemsCount", "count", len(preview.dirEntries))
 	}
 	renderMentionItemPreviewHeader(c, IconFolderOpen(), item.Path+"/", meta, true)
 	switch {
 	case preview == nil || preview.loading:
-		ui.Text(c, "正在加载…").FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c))
+		ui.Text(c, locale.T("cmpAttachReadingText")).FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c))
 	case preview.err != "":
-		ui.Text(c, "加载失败："+preview.err).
+		ui.Text(c, locale.T("cmpLoadFailedWithErr", "err", preview.err)).
 			FontSize(uiFont(TypeFootnote)).
 			TextColor(ThemeDanger(c)).
 			MaxLines(4).
 			Ellipsis("…")
 	case len(preview.dirEntries) == 0:
-		ui.Text(c, "空目录").FontSize(uiFont(TypeFootnote)).TextColor(ThemeTertiaryText(c))
+		ui.Text(c, locale.T("cmpMentionEmptyDir")).FontSize(uiFont(TypeFootnote)).TextColor(ThemeTertiaryText(c))
 	default:
 		shown := preview.dirEntries
 		extra := 0
@@ -1356,7 +1357,7 @@ func renderMentionDirPreview(c *ui.Context, item *completionItem, preview *menti
 					})
 			}
 			if extra > 0 {
-				ui.Text(c, fmt.Sprintf("… 另有 %d 项", extra)).
+				ui.Text(c, locale.T("cmpMentionMoreItems", "count", extra)).
 					FontSize(uiFont(TypeCaption)).
 					Font("monospace").
 					TextColor(ThemeTertiaryText(c))
@@ -1380,33 +1381,33 @@ func renderMentionFilePreview(c *ui.Context, item *completionItem, preview *ment
 	} else if preview != nil && !preview.loading && preview.err == "" {
 		switch preview.kind {
 		case "binary":
-			meta = "二进制"
+			meta = locale.T("cmpMentionBinary")
 		case "image":
-			meta = "图片"
+			meta = locale.T("cmpMentionImage")
 		default:
 			if len(preview.lines) > 0 {
-				meta = strconv.Itoa(len(preview.lines)) + " 行"
+				meta = locale.T("cmpMentionLinesCount", "count", len(preview.lines))
 			}
 		}
 	}
 	renderMentionItemPreviewHeader(c, IconFile(), item.Path, meta, true)
 	switch {
 	case preview == nil || preview.loading:
-		ui.Text(c, "正在加载…").FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c))
+		ui.Text(c, locale.T("cmpAttachReadingText")).FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c))
 	case preview.err != "":
-		ui.Text(c, "加载失败："+preview.err).
+		ui.Text(c, locale.T("cmpLoadFailedWithErr", "err", preview.err)).
 			FontSize(uiFont(TypeFootnote)).
 			TextColor(ThemeDanger(c)).
 			MaxLines(4).
 			Ellipsis("…")
 	case preview.kind == "binary":
-		ui.Text(c, "二进制文件，无法文本预览").FontSize(uiFont(TypeFootnote)).TextColor(ThemeTertiaryText(c))
+		ui.Text(c, locale.T("cmpMentionBinaryNoPreview")).FontSize(uiFont(TypeFootnote)).TextColor(ThemeTertiaryText(c))
 	case preview.kind == "image":
-		ui.Text(c, "图片文件，无法文本预览").FontSize(uiFont(TypeFootnote)).TextColor(ThemeTertiaryText(c))
+		ui.Text(c, locale.T("cmpMentionImageNoPreview")).FontSize(uiFont(TypeFootnote)).TextColor(ThemeTertiaryText(c))
 	case preview.kind == "" && len(preview.lines) == 0 && preview.totalSize == 0 && preview.err == "":
 		// 客户端不支持或空响应时保持空白。
 	case len(preview.lines) == 0:
-		ui.Text(c, "空文件").FontSize(uiFont(TypeFootnote)).TextColor(ThemeTertiaryText(c))
+		ui.Text(c, locale.T("cmpMentionEmptyFile")).FontSize(uiFont(TypeFootnote)).TextColor(ThemeTertiaryText(c))
 	default:
 		ui.Column(c.Key("mention-preview-code")).FillWidth().Gap(0).Clip().Children(func() {
 			for i, line := range preview.lines {

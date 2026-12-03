@@ -1,10 +1,10 @@
 package mcodeui
 
 import (
-	"fmt"
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
 )
 
 // 派发占位胶囊：主代理正在流式输出派单块（三引号加 swarm 开头），或者派单块已经闭合、子代理却还没出现在
@@ -138,12 +138,12 @@ func swarmDispatchPlaceholder(s *chatState, liveID string) swarmDispatchPlacehol
 		return swarmDispatchPlaceholderView{}
 	}
 
-	text := swarmDispatchPendingText
+	text := locale.T("swmDispatchPending")
 	switch {
 	case queued > 0 && !streamingPending:
-		text = fmt.Sprintf("排队中 %d 个", queued)
+		text = locale.T("swmDispatchQueued", "count", queued)
 	case count > 0:
-		text = fmt.Sprintf("正在派发 %d 个子代理…", count)
+		text = locale.T("swmDispatchCount", "count", count)
 	}
 	return swarmDispatchPlaceholderView{Visible: true, Text: text}
 }

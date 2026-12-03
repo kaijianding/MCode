@@ -3,6 +3,9 @@ import { SheetFrame } from '../sheet/SheetFrame';
 // 对应桌面端 internal/ui/revert_dialog.go（openRevertPreview / confirmRevert）。
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useMessages } from '../../i18n/LanguageProvider';
+import { commonMessages } from '../../i18n/messages/common';
+import { threadMessages } from '../../i18n/messages/thread';
 import { useRemoteRevertApi } from '../../context/remoteRevertApi';
 import type {
   RemoteThreadsRevertApplyResult,
@@ -24,9 +27,6 @@ export interface RevertTurnSheetProps {
 // 预览里最多直接列出的文件数量，其余折叠成计数
 const MAX_LISTED_FILES = 12;
 
-/** 已保留文件的说明文案，与桌面 revert_dialog.go 一致 */
-const KEPT_REASON = '已保留（轮次结束后被修改过）';
-
 export const RevertTurnSheet: React.FC<RevertTurnSheetProps> = ({
   isOpen,
   threadID,
@@ -35,6 +35,8 @@ export const RevertTurnSheet: React.FC<RevertTurnSheetProps> = ({
   onClose,
   onReverted
 }) => {
+  const t = useMessages(threadMessages);
+  const c = useMessages(commonMessages);
   const { supported, preview: previewRevert, apply: applyRevert } = useRemoteRevertApi();
 
   const [preview, setPreview] = useState<RemoteThreadsRevertPreviewResult | null>(null);
@@ -49,7 +51,7 @@ export const RevertTurnSheet: React.FC<RevertTurnSheetProps> = ({
 
   const loadPreview = useCallback(async () => {
     if (!supported) {
-      setError('当前宿主不支持撤销回合改动');
+      setError(t.revertUnsupported);
       return;
     }
     const requestID = ++requestRef.current;
@@ -62,11 +64,11 @@ export const RevertTurnSheet: React.FC<RevertTurnSheetProps> = ({
     } catch (err) {
       if (!mountedRef.current || requestID !== requestRef.current) return;
       setPreview(null);
-      setError(err instanceof Error ? err.message : '加载撤销预览失败');
+      setError(err instanceof Error ? err.message : t.revertPreviewFailed);
     } finally {
       if (mountedRef.current && requestID === requestRef.current) setLoading(false);
     }
-  }, [previewRevert, supported, threadID, turnID]);
+  }, [previewRevert, supported, t, threadID, turnID]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -103,18 +105,18 @@ export const RevertTurnSheet: React.FC<RevertTurnSheetProps> = ({
       const result = await applyRevert(threadID, turnID);
       if (!mountedRef.current) return;
       if (!result.ok) {
-        setError('Mac 端没有还原任何文件，请稍后重试');
+        setError(t.revertNoFilesRestored);
         return;
       }
       setApplied(result);
       onReverted?.(result);
     } catch (err) {
       if (!mountedRef.current) return;
-      setError(err instanceof Error ? err.message : '撤销此轮改动失败');
+      setError(err instanceof Error ? err.message : t.revertApplyFailed);
     } finally {
       if (mountedRef.current) setExecuting(false);
     }
-  }, [applyRevert, executing, isRunning, onReverted, preview, threadID, turnID]);
+  }, [applyRevert, executing, isRunning, onReverted, preview, t, threadID, turnID]);
 
   if (!isOpen) return null;
 
@@ -129,20 +131,20 @@ export const RevertTurnSheet: React.FC<RevertTurnSheetProps> = ({
 
         <div className="flex shrink-0 items-start justify-between gap-3 min-w-0 w-full mb-3">
           <div className="min-w-0 flex-1">
-            <p className="eyebrow truncate">文件改动</p>
+            <p className="eyebrow truncate">{t.fileChangesEyebrow}</p>
             <h2 id="revert-sheet-title" className="mt-0.5 text-headline font-bold text-[var(--foreground)]">
-              撤销此轮改动
+              {t.revertTurnTitle}
             </h2>
             <p className="mt-1 text-xs text-[var(--foreground-muted)]">
-              把这一轮改过的文件还原到回合开始前的状态
+              {t.revertTurnDesc}
             </p>
           </div>
           <button
             type="button"
             onClick={requestClose}
             disabled={executing}
-            aria-label="关闭"
-            title="关闭"
+            aria-label={c.close}
+            title={c.close}
             className="icon-button shrink-0 min-h-[44px] min-w-[44px] disabled:opacity-40"
           >
             <XMarkIcon className="h-4 w-4" />
@@ -153,16 +155,15 @@ export const RevertTurnSheet: React.FC<RevertTurnSheetProps> = ({
           {loading && (
             <div className="empty-state">
               <span className="loading-spinner mb-1" />
-              <h2>正在读取改动范围</h2>
-              <p className="text-xs text-[var(--foreground-muted)]">正在对比这一轮的文件改动…</p>
+              <h2>{t.revertReadingTitle}</h2>
+              <p className="text-xs text-[var(--foreground-muted)]">{t.revertReadingDesc}</p>
             </div>
           )}
 
           {!loading && applied && (
             <div className="inline-alert" role="status">
               <span className="break-words select-text">
-                已还原 {applied.restorableCount} 个文件
-                {applied.keptCount > 0 ? `，保留 ${applied.keptCount} 个文件` : ''}
+                {t.revertAppliedSummary(applied.restorableCount, applied.keptCount)}
               </span>
             </div>
           )}
@@ -170,12 +171,12 @@ export const RevertTurnSheet: React.FC<RevertTurnSheetProps> = ({
           {!loading && !applied && preview && (
             <>
               <p className="text-xs font-semibold text-[var(--foreground)]">
-                将还原 {preview.restorableCount} 个文件，保留 {preview.keptCount} 个文件（共 {preview.total} 个）
+                {t.revertPreviewSummary(preview.restorableCount, preview.keptCount, preview.total)}
               </p>
 
               {restorableFiles.length > 0 && (
                 <div className="p-3 rounded-xl border border-[var(--border)] bg-[var(--card)] space-y-1.5">
-                  <p className="text-xs font-semibold text-[var(--foreground)]">将还原</p>
+                  <p className="text-xs font-semibold text-[var(--foreground)]">{t.willRestore}</p>
                   <ul className="space-y-1">
                     {restorableFiles.slice(0, MAX_LISTED_FILES).map((file) => (
                       <li key={file.path} className="flex items-start justify-between gap-2 min-w-0">
@@ -189,7 +190,7 @@ export const RevertTurnSheet: React.FC<RevertTurnSheetProps> = ({
                     ))}
                     {restorableFiles.length > MAX_LISTED_FILES && (
                       <li className="text-mc-caption text-[var(--foreground-muted)]">
-                        还有 {restorableFiles.length - MAX_LISTED_FILES} 个文件…
+                        {t.moreFiles(restorableFiles.length - MAX_LISTED_FILES)}
                       </li>
                     )}
                   </ul>
@@ -198,19 +199,19 @@ export const RevertTurnSheet: React.FC<RevertTurnSheetProps> = ({
 
               {keptFiles.length > 0 && (
                 <div className="p-3 rounded-xl border border-[var(--border)] bg-[var(--card)] space-y-1.5">
-                  <p className="text-xs font-semibold text-[var(--foreground)]">保留不动 · {keptFiles.length} 个</p>
+                  <p className="text-xs font-semibold text-[var(--foreground)]">{t.keptUnchangedCount(keptFiles.length)}</p>
                   <ul className="space-y-1">
                     {keptFiles.slice(0, MAX_LISTED_FILES).map((file) => (
                       <li key={file.path} className="min-w-0">
                         <span className="font-mono text-mc-caption text-[var(--foreground-muted)] break-all">
                           {file.path}
                         </span>
-                        <span className="block text-mc-caption text-[var(--foreground-muted)]">{KEPT_REASON}</span>
+                        <span className="block text-mc-caption text-[var(--foreground-muted)]">{t.revertKeptReason}</span>
                       </li>
                     ))}
                     {keptFiles.length > MAX_LISTED_FILES && (
                       <li className="text-mc-caption text-[var(--foreground-muted)]">
-                        还有 {keptFiles.length - MAX_LISTED_FILES} 个文件…
+                        {t.moreFiles(keptFiles.length - MAX_LISTED_FILES)}
                       </li>
                     )}
                   </ul>
@@ -219,7 +220,7 @@ export const RevertTurnSheet: React.FC<RevertTurnSheetProps> = ({
 
               {nothingToRevert && (
                 <p className="text-xs text-[var(--foreground-muted)] leading-relaxed">
-                  这一轮的文件改动都已被后续改动覆盖，没有可以还原的内容。
+                  {t.nothingToRevertDesc}
                 </p>
               )}
 
@@ -228,7 +229,7 @@ export const RevertTurnSheet: React.FC<RevertTurnSheetProps> = ({
                   <div className="flex items-start gap-2 min-w-0 flex-1">
                     <ExclamationTriangleIcon className="w-4 h-4 shrink-0 mt-0.5 text-[var(--warning-foreground)]" />
                     <span className="break-words select-text">
-                      会话正在运行，等这一轮结束后才能撤销改动。
+                      {t.revertBlockedRunning}
                     </span>
                   </div>
                 </div>
@@ -248,7 +249,7 @@ export const RevertTurnSheet: React.FC<RevertTurnSheetProps> = ({
                 disabled={busy}
                 className="inline-alert__action min-h-[44px] px-2 flex items-center"
               >
-                重试
+                {c.retry}
               </button>
             </div>
           )}
@@ -261,7 +262,7 @@ export const RevertTurnSheet: React.FC<RevertTurnSheetProps> = ({
             disabled={executing}
             className="min-h-[44px] px-3 rounded-xl text-xs font-medium border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] disabled:opacity-50 transition"
           >
-            {applied ? '完成' : '取消'}
+            {applied ? t.done : c.cancel}
           </button>
           {!applied && (
             <button
@@ -270,7 +271,7 @@ export const RevertTurnSheet: React.FC<RevertTurnSheetProps> = ({
               disabled={busy || isRunning || nothingToRevert || !preview}
               className="primary-button min-h-[44px] min-w-[88px] disabled:opacity-50"
             >
-              {executing ? '撤销中…' : '撤销此轮改动'}
+              {executing ? t.reverting : t.revertTurnTitle}
             </button>
           )}
         </div>

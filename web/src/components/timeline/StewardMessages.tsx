@@ -1,4 +1,6 @@
 import React from 'react';
+import { useMessages } from '../../i18n/LanguageProvider';
+import { timelineMessages } from '../../i18n/messages/timeline';
 import type { ThreadMessage } from './projection';
 import type { TaskItem } from '../../types/contract';
 import { StewardTaskCard } from './StewardTaskCard';
@@ -147,6 +149,7 @@ export interface StewardDecisionCardProps {
 }
 
 export const StewardDecisionCard: React.FC<StewardDecisionCardProps> = ({ message, answer, onSend, onAnswer }) => {
+  const t = useMessages(timelineMessages);
   const [error, setError] = React.useState('');
   const [submitting, setSubmitting] = React.useState(false);
   const [submitted, setSubmitted] = React.useState<string>();
@@ -163,7 +166,7 @@ export const StewardDecisionCard: React.FC<StewardDecisionCardProps> = ({ messag
     void submitDecisionAnswer(submittingRef, answered,
       () => sendDecisionAnswer(decision.id, key, onAnswer, onSend),
       () => setSubmitted(key),
-      (err) => setError(err instanceof Error ? err.message : '回答失败'),
+      (err) => setError(err instanceof Error ? err.message : t.answerFailed),
       () => setSubmitting(false));
   };
 
@@ -175,7 +178,7 @@ export const StewardDecisionCard: React.FC<StewardDecisionCardProps> = ({ messag
       </div>
       {answered ? (
         <p className="text-sm text-[var(--foreground-muted)]">
-          {selected === '忽略' ? '已忽略' : `已选 ${selected}${selectedOption ? ` · ${selectedOption.text}` : ''}`}
+          {selected === '忽略' ? t.ignored : t.selectedAnswer(selected, selectedOption?.text)}
         </p>
       ) : (
         <div className="flex min-w-0 flex-col gap-2">
@@ -189,7 +192,7 @@ export const StewardDecisionCard: React.FC<StewardDecisionCardProps> = ({ messag
             >
               <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{option.key} {option.text}</span>
               {option.key === decision.recommended && (
-                <span className="shrink-0 text-xs text-[var(--foreground-muted)]">推荐</span>
+                <span className="shrink-0 text-xs text-[var(--foreground-muted)]">{t.recommended}</span>
               )}
             </button>
           ))}
@@ -199,7 +202,7 @@ export const StewardDecisionCard: React.FC<StewardDecisionCardProps> = ({ messag
             onClick={() => send('忽略')}
             className="mt-1 min-h-[32px] self-start rounded-lg px-2.5 text-sm text-[var(--foreground-muted)] transition motion-reduce:transition-none hover:bg-[var(--card-alt,var(--card))] disabled:cursor-not-allowed disabled:opacity-60"
           >
-            忽略
+            {t.ignore}
           </button>
           {error && <p role="alert" className="text-sm text-[var(--foreground-muted)]">{error}</p>}
         </div>
@@ -216,6 +219,7 @@ export interface StewardResultMessageProps {
 }
 
 export const StewardResultMessage: React.FC<StewardResultMessageProps> = ({ message, onOpenThread, onOpenTask, task }) => {
+  const t = useMessages(timelineMessages);
   const result = parseStewardResult(message.text);
   if (!result) return null;
   const threadID = task?.threadID || result.thread?.trim() || null;
@@ -223,7 +227,7 @@ export const StewardResultMessage: React.FC<StewardResultMessageProps> = ({ mess
   return (
     <div className="mb-4 min-w-0 max-w-full text-sm leading-relaxed text-[var(--foreground)]">
       <p>
-        {result.title}{result.status === 'failed' ? ' 没能完成：' : '：'}{result.summary}
+        {t.stewardResultLine(result.title, result.status, result.summary)}
       </p>
       {canOpenCard && (
         <div className="mt-1">

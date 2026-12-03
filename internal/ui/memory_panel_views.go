@@ -5,6 +5,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"mcode/internal/locale"
+
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 )
@@ -206,7 +208,7 @@ func renderMemoryHeader(c *ui.Context, s *chatState) {
 			ui.Column(c.Key("memory-header-titles")).
 				Justify(ui.Center).
 				Children(func() {
-					ui.Text(c, "记忆").
+					ui.Text(c, locale.T("sideMemoryTitle")).
 						FontSize(uiFont(TypeProse)).
 						FontWeight(600).
 						TextColor(ThemePrimaryText(c))
@@ -216,7 +218,7 @@ func renderMemoryHeader(c *ui.Context, s *chatState) {
 
 			Button(c.Key("memory-refresh-btn"), ButtonOpts{
 				Icon: IconRefreshCw(),
-				Text: "刷新",
+				Text: locale.T("sideFileRefresh"),
 				OnClick: func() {
 					s.reloadMemoryProposals()
 					s.refreshPendingMemoryCount(true)
@@ -234,7 +236,7 @@ func renderMemoryHeader(c *ui.Context, s *chatState) {
 			})
 
 			Button(c.Key("memory-done-btn"), ButtonOpts{
-				Text:    "完成",
+				Text:    locale.T("commonDone"),
 				Variant: ButtonPrimary,
 				OnClick: func() { s.closeMemoryPanel() },
 			})
@@ -256,8 +258,8 @@ func renderMemoryTabs(c *ui.Context, s *chatState) {
 		BorderWidth(0, 0, Hairline, 0).
 		BorderColor(ThemeBorder(c)).
 		Children(func() {
-			renderMemoryTabButton(c, s, memoryTabPending, "待审", snap.tab == memoryTabPending, snap.pendingCount)
-			renderMemoryTabButton(c, s, memoryTabSearch, "全部记忆", snap.tab == memoryTabSearch, allCount)
+			renderMemoryTabButton(c, s, memoryTabPending, locale.T("sideMemoryTabPending"), snap.tab == memoryTabPending, snap.pendingCount)
+			renderMemoryTabButton(c, s, memoryTabSearch, locale.T("sideMemoryTabAll"), snap.tab == memoryTabSearch, allCount)
 			if snap.backend != "local" {
 				renderMemoryTabButton(c, s, memoryTabWorking, "Working Memory", snap.tab == memoryTabWorking, 0)
 			}
@@ -309,7 +311,7 @@ func renderMemoryErrorBanner(c *ui.Context, s *chatState, key, msg string) {
 		Key:      "memory-error-banner-" + key,
 		Tone:     ToneDanger,
 		Text:     msg,
-		Action:   "忽略",
+		Action:   locale.T("sideMemoryDismiss"),
 		OnAction: func() { s.dismissMemoryPanelError() },
 	})
 }
@@ -337,7 +339,7 @@ func renderMemoryPendingTab(c *ui.Context, s *chatState, snap memoryPanelSnapsho
 						LoadingIndicator(c, "memory-pending-loading", "", IconMD)
 						return
 					}
-					EmptyState(c, EmptyStateProps{Icon: IconBrain(), Title: "暂无待审记忆", Description: "Agent 通过 memory_propose 提交提议后，会在这里等待你接受或拒绝。"})
+					EmptyState(c, EmptyStateProps{Icon: IconBrain(), Title: locale.T("sideMemoryNoPendingTitle"), Description: locale.T("sideMemoryNoPendingDesc")})
 				})
 		} else if ms != nil {
 			ms.pendingList.Key = func(i int) any { return snap.proposals[i].ID }
@@ -359,14 +361,14 @@ func renderMemoryPendingTab(c *ui.Context, s *chatState, snap memoryPanelSnapsho
 			BorderWidth(Hairline, 0, 0, 0).
 			BorderColor(ThemeBorder(c)).
 			Children(func() {
-				ui.Text(c, "待审 "+strconv.Itoa(len(snap.proposals))+" 条").
+				ui.Text(c, locale.T("sideMemoryPendingCount", "count", len(snap.proposals))).
 					FontSize(uiFont(TypeCaption)).
 					TextColor(ThemeSecondaryText(c))
 				ui.Spacer(c)
 				if snap.backend != "local" {
-					distillText := "提炼本会话"
+					distillText := locale.T("sideMemoryDistillThread")
 					if snap.distilling {
-						distillText = "提炼中…"
+						distillText = locale.T("sideMemoryDistilling")
 					}
 					Button(c.Key("memory-distill-btn"), ButtonOpts{
 						Icon:     IconSparkles(),
@@ -378,7 +380,7 @@ func renderMemoryPendingTab(c *ui.Context, s *chatState, snap memoryPanelSnapsho
 				}
 				Button(c.Key("memory-new-btn"), ButtonOpts{
 					Icon:    IconPlus(),
-					Text:    "新建记忆",
+					Text:    locale.T("sideMemoryNew"),
 					Variant: ButtonPrimary,
 					OnClick: func() { s.requestCreateMemoryProposal() },
 				})
@@ -439,12 +441,12 @@ func renderMemoryProposalCard(c *ui.Context, s *chatState, snap memoryPanelSnaps
 				AlignItems(ui.Center).
 				Children(func() {
 					memoryChip(c, memoryUnitTypeLabel(p.UnitType))
-					memoryChip(c, "重要度 "+formatImportance(p.Importance))
+					memoryChip(c, locale.T("sideMemoryImportanceValue", "value", formatImportance(p.Importance)))
 					memoryChip(c, memorySourceLabel(p.Source))
 					threadText, threadLabel := memoryThreadChip(p.ThreadID)
 					memoryChipLabel(c, threadText, threadLabel)
 					if p.TargetMemoryID != "" {
-						memoryChip(c, "改写已有记忆")
+						memoryChip(c, locale.T("sideMemoryOverwriteBadge"))
 					}
 				})
 
@@ -469,15 +471,15 @@ func renderMemoryProposalCard(c *ui.Context, s *chatState, snap memoryPanelSnaps
 							Banner(c, BannerProps{
 								Key:  "memory-edit-target-hint-" + p.ID,
 								Tone: ToneWarning,
-								Text: "接受后会用当前标题和内容覆盖已有记忆，建议先点「AI 合并精简」",
+								Text: locale.T("sideMemoryOverwriteHint"),
 							})
 						}
 						ui.TextInput(c.Key("memory-edit-title-"+p.ID), &title).
-							Label("标题").
+							Label(locale.T("sideMemoryFieldTitle")).
 							FillWidth().
 							OnChange(func() { s.setMemoryEdit("title", title) })
 						ui.TextArea(c.Key("memory-edit-content-"+p.ID), &content).
-							Label("内容").
+							Label(locale.T("sideMemoryFieldContent")).
 							Height(memoryEditTextAreaHeight).
 							FillWidth().
 							FontSize(uiFont(TypeFootnote)).
@@ -496,11 +498,11 @@ func renderMemoryProposalCard(c *ui.Context, s *chatState, snap memoryPanelSnaps
 								if contentRunes > 600 {
 									countColor = ThemeWarning(c)
 								}
-								ui.Text(c, strconv.Itoa(contentRunes)+" 字").
+								ui.Text(c, locale.T("sideMemoryCharCount", "count", contentRunes)).
 									FontSize(uiFont(TypeCaption)).
 									TextColor(countColor)
 								if contentRunes > 600 {
-									ui.Text(c, "建议精简到 600 字以内：检索摘要只取前 400 字").
+									ui.Text(c, locale.T("sideMemoryCharLimitHint")).
 										FontSize(uiFont(TypeCaption)).
 										TextColor(ThemeWarning(c))
 								}
@@ -508,9 +510,9 @@ func renderMemoryProposalCard(c *ui.Context, s *chatState, snap memoryPanelSnaps
 								if snap.condensing {
 									LoadingIndicator(c, nil, "", IconSM)
 								}
-								condenseText := "AI 精简"
+								condenseText := locale.T("sideMemoryAICondense")
 								if p.TargetMemoryID != "" {
-									condenseText = "AI 合并精简"
+									condenseText = locale.T("sideMemoryAIMergeCondense")
 								}
 								Button(c.Key("memory-edit-condense-"+p.ID), ButtonOpts{
 									Text:     condenseText,
@@ -524,7 +526,7 @@ func renderMemoryProposalCard(c *ui.Context, s *chatState, snap memoryPanelSnaps
 								}
 							})
 						ui.Column(c.Key("memory-edit-unit-" + p.ID)).FillWidth().Gap(Space2).Children(func() {
-							ui.Text(c, "类型").FontSize(uiFont(TypeCaption)).TextColor(ThemeSecondaryText(c))
+							ui.Text(c, locale.T("sideMemoryFieldType")).FontSize(uiFont(TypeCaption)).TextColor(ThemeSecondaryText(c))
 							ui.Row(c.Key("memory-edit-unit-options-" + p.ID)).
 								FillWidth().
 								Wrap().
@@ -559,7 +561,7 @@ func renderMemoryProposalCard(c *ui.Context, s *chatState, snap memoryPanelSnaps
 								GapY(Space1).
 								AlignItems(ui.Center).
 								Children(func() {
-									ui.Text(c, "标签").FontSize(uiFont(TypeCaption)).TextColor(ThemeSecondaryText(c))
+									ui.Text(c, locale.T("sideMemoryFieldTags")).FontSize(uiFont(TypeCaption)).TextColor(ThemeSecondaryText(c))
 									for _, label := range p.Labels {
 										memoryChip(c, label)
 									}
@@ -573,20 +575,20 @@ func renderMemoryProposalCard(c *ui.Context, s *chatState, snap memoryPanelSnaps
 							AlignItems(ui.Center).
 							Children(func() {
 								ui.TextInput(c.Key("memory-edit-importance-"+p.ID), &importance).
-									Label("重要度 (0~1)").
+									Label(locale.T("sideMemoryImportanceLabel")).
 									Placeholder("0.5").
 									Width(140).
 									Shrink(0).
 									OnChange(func() { s.setMemoryEdit("importance", importance) })
 								ui.Spacer(c).Grow(1).Shrink(1).MinWidth(0)
 								Button(c.Key("memory-edit-save-"+p.ID), ButtonOpts{
-									Text:     "保存修改",
+									Text:     locale.T("sideMemorySaveEdits"),
 									Variant:  ButtonPrimary,
 									Disabled: busy,
 									OnClick:  func() { s.saveMemoryProposalEdits() },
 								}).Shrink(0)
 								Button(c.Key("memory-edit-collapse-"+p.ID), ButtonOpts{
-									Text:    "收起",
+									Text:    locale.T("sideSidebarCollapse"),
 									OnClick: func() { s.toggleMemoryProposalExpand(p.ID) },
 									Variant: ButtonSecondary,
 								}).Shrink(0)
@@ -597,7 +599,7 @@ func renderMemoryProposalCard(c *ui.Context, s *chatState, snap memoryPanelSnaps
 				})
 			})
 			if !expanded {
-				contextBaseButton(c, "memory-proposal-summary-"+p.ID, "展开编辑："+p.Title).
+				contextBaseButton(c, "memory-proposal-summary-"+p.ID, locale.T("sideMemoryExpandEdit", "title", p.Title)).
 					FillWidth().
 					AlignItems(ui.Start).
 					OnClick(func() { s.toggleMemoryProposalExpand(p.ID) }).
@@ -620,15 +622,15 @@ func renderMemoryProposalCard(c *ui.Context, s *chatState, snap memoryPanelSnaps
 				AlignItems(ui.Center).
 				Children(func() {
 					if p.TargetMemoryID == "" {
-						ui.Text(c, "写入到").FontSize(uiFont(TypeCaption)).Shrink(0).TextColor(ThemeSecondaryText(c))
-						renderMemoryScopeOption(c, s, p, memoryScopeProject, "当前项目", busy)
-						renderMemoryScopeOption(c, s, p, memoryScopeGlobal, "全局", busy)
+						ui.Text(c, locale.T("sideMemoryWriteTo")).FontSize(uiFont(TypeCaption)).Shrink(0).TextColor(ThemeSecondaryText(c))
+						renderMemoryScopeOption(c, s, p, memoryScopeProject, locale.T("sideMemoryScopeProject"), busy)
+						renderMemoryScopeOption(c, s, p, memoryScopeGlobal, locale.T("sideMemoryScopeGlobal"), busy)
 					}
 					ui.Spacer(c).Grow(1).Shrink(1).MinWidth(0)
 
-					editText := "查看 / 编辑"
+					editText := locale.T("sideMemoryViewEdit")
 					if expanded {
-						editText = "收起"
+						editText = locale.T("sideSidebarCollapse")
 					}
 					Button(c.Key("memory-proposal-edit-"+p.ID), ButtonOpts{
 						Text:    editText,
@@ -640,14 +642,14 @@ func renderMemoryProposalCard(c *ui.Context, s *chatState, snap memoryPanelSnaps
 					}
 					Button(c.Key("memory-proposal-reject-"+p.ID), ButtonOpts{
 						Icon:     IconX(),
-						Text:     "拒绝",
+						Text:     locale.T("sideMemoryReject"),
 						Variant:  ButtonDanger,
 						Disabled: busy,
 						OnClick:  func() { s.rejectMemoryProposal(p.ID) },
 					}).Shrink(0)
 					Button(c.Key("memory-proposal-accept-"+p.ID), ButtonOpts{
 						Icon:     IconCheck(),
-						Text:     "接受并写入",
+						Text:     locale.T("sideMemoryAcceptWrite"),
 						Variant:  ButtonPrimary,
 						Disabled: busy,
 						OnClick:  func() { s.acceptMemoryProposal(p.ID) },
@@ -663,7 +665,7 @@ func renderMemorySimilarBlock(c *ui.Context, s *chatState, snap memoryPanelSnaps
 		return
 	}
 	ui.Column(c.Key("memory-similar-" + p.ID)).FillWidth().Gap(Space2).Children(func() {
-		ui.Text(c, "相似的已有记忆").FontSize(uiFont(TypeCaption)).FontWeight(600).TextColor(ThemeSecondaryText(c))
+		ui.Text(c, locale.T("sideMemorySimilarTitle")).FontSize(uiFont(TypeCaption)).FontWeight(600).TextColor(ThemeSecondaryText(c))
 		switch {
 		case snap.similarLoading:
 			ui.Row(c.Key("memory-similar-loading-" + p.ID)).
@@ -671,12 +673,12 @@ func renderMemorySimilarBlock(c *ui.Context, s *chatState, snap memoryPanelSnaps
 				Gap(Space2).
 				AlignItems(ui.Center).
 				Children(func() {
-					LoadingIndicator(c, nil, "正在检索相似记忆…", IconSM).Grow(1).Shrink(1).MinWidth(0)
+					LoadingIndicator(c, nil, locale.T("sideMemorySearchingSimilar"), IconSM).Grow(1).Shrink(1).MinWidth(0)
 				})
 		case snap.similarErr != "":
 			ui.Text(c, snap.similarErr).FontSize(uiFont(TypeCaption)).FillWidth().TextColor(ThemeDanger(c))
 		case len(snap.similarItems) == 0:
-			ui.Text(c, "没有找到相似记忆").FontSize(uiFont(TypeCaption)).FillWidth().TextColor(ThemeSecondaryText(c))
+			ui.Text(c, locale.T("sideMemoryNoSimilar")).FontSize(uiFont(TypeCaption)).FillWidth().TextColor(ThemeSecondaryText(c))
 		default:
 			for _, item := range snap.similarItems {
 				renderMemorySimilarItem(c, s, p, item, busy)
@@ -734,13 +736,13 @@ func renderMemorySimilarItem(c *ui.Context, s *chatState, p MemoryProposal, item
 				AlignItems(ui.End).
 				Children(func() {
 					if selected {
-						ui.Text(c, "已选为合并目标").
+						ui.Text(c, locale.T("sideMemorySelectedMergeTarget")).
 							FontSize(uiFont(TypeCaption)).
 							SingleLine().
 							Shrink(0).
 							TextColor(ThemeAccent(c))
 						Button(c.Key("memory-similar-clear-"+p.ID+"-"+item.ID), ButtonOpts{
-							Text:     "取消合并",
+							Text:     locale.T("sideMemoryCancelMerge"),
 							Size:     ControlSM,
 							Disabled: busy,
 							OnClick:  func() { s.setMemoryProposalTarget(p.ID, "") },
@@ -749,7 +751,7 @@ func renderMemorySimilarItem(c *ui.Context, s *chatState, p MemoryProposal, item
 						return
 					}
 					Button(c.Key("memory-similar-target-"+p.ID+"-"+item.ID), ButtonOpts{
-						Text:     "合并到这条",
+						Text:     locale.T("sideMemoryMergeIntoThis"),
 						Size:     ControlSM,
 						Disabled: busy,
 						OnClick:  func() { s.setMemoryProposalTarget(p.ID, item.ID) },
@@ -796,27 +798,27 @@ func memoryChipLabel(c *ui.Context, text, label string) {
 func memoryUnitTypeLabel(unit string) string {
 	switch strings.TrimSpace(unit) {
 	case "fact":
-		return "事实"
+		return locale.T("sideMemoryUnitFact")
 	case "insight":
-		return "洞见"
+		return locale.T("sideMemoryUnitInsight")
 	case "preference":
-		return "偏好"
+		return locale.T("sideMemoryUnitPreference")
 	case "decision":
-		return "决策"
+		return locale.T("sideMemoryUnitDecision")
 	case "plan":
-		return "计划"
+		return locale.T("sideMemoryUnitPlan")
 	case "procedure":
-		return "流程"
+		return locale.T("sideMemoryUnitProcedure")
 	case "learning":
-		return "经验"
+		return locale.T("sideMemoryUnitLearning")
 	case "context":
-		return "背景"
+		return locale.T("sideMemoryUnitContext")
 	case "event":
-		return "事件"
+		return locale.T("sideMemoryUnitEvent")
 	case "digest":
-		return "汇总"
+		return locale.T("sideMemoryUnitSummary")
 	case "":
-		return "未分类"
+		return locale.T("sideMemoryUnitUncategorized")
 	default:
 		return unit
 	}
@@ -826,15 +828,15 @@ func memoryUnitTypeLabel(unit string) string {
 func memorySourceLabel(source string) string {
 	switch strings.TrimSpace(source) {
 	case "agent":
-		return "来自 Agent"
+		return locale.T("sideMemorySourceAgent")
 	case "user":
-		return "我手动创建"
+		return locale.T("sideMemorySourceUser")
 	case "distill":
-		return "会话提炼"
+		return locale.T("sideMemorySourceDistill")
 	case "inbox-migration":
-		return "旧收件箱迁移"
+		return locale.T("sideMemorySourceMigration")
 	case "":
-		return "未知来源"
+		return locale.T("sideMemorySourceUnknown")
 	default:
 		return source
 	}
@@ -844,13 +846,15 @@ func memorySourceLabel(source string) string {
 func memoryThreadChip(threadID string) (text, label string) {
 	id := strings.TrimSpace(threadID)
 	if id == "" {
-		return "无线程", "无线程"
+		msg := locale.T("sideMemoryNoThread")
+		return msg, msg
 	}
 	runes := []rune(id)
 	if len(runes) <= 8 {
-		return "线程 " + id, "线程 " + id
+		msg := locale.T("sideMemoryThreadID", "id", id)
+		return msg, msg
 	}
-	return "线程 " + string(runes[:8]), "线程 " + id
+	return locale.T("sideMemoryThreadID", "id", string(runes[:8])), locale.T("sideMemoryThreadID", "id", id)
 }
 
 // renderMemoryCreateDialog 渲染「新建记忆」表单（来源记为用户，仍需接受后才写入）。
@@ -868,11 +872,11 @@ func renderMemoryCreateDialog(c *ui.Context, s *chatState, snap memoryPanelSnaps
 			Gap(Space4).
 			Children(func() {
 				modalDragHandle(c, modalDragMemoryCreate, ui.Row(c.Key("memory-create-title-row")).FillWidth().Children(func() {
-					ui.Text(c, "新建记忆").FontSize(uiFont(TypeTitle)).FontWeight(600).TextColor(ThemePrimaryText(c))
+					ui.Text(c, locale.T("sideMemoryNew")).FontSize(uiFont(TypeTitle)).FontWeight(600).TextColor(ThemePrimaryText(c))
 				}))
-				TextField(c, TextFieldProps{Key: "memory-new-title", Value: &title, Label: "标题", Placeholder: "部署只用 make deploy", FillWidth: true, AutoFocus: true, OnChange: func(value string) { s.setMemoryNewField("title", value) }})
+				TextField(c, TextFieldProps{Key: "memory-new-title", Value: &title, Label: locale.T("sideMemoryFieldTitle"), Placeholder: locale.T("sideMemoryNewTitlePlaceholder"), FillWidth: true, AutoFocus: true, OnChange: func(value string) { s.setMemoryNewField("title", value) }})
 				ui.TextArea(c.Key("memory-new-content"), &content).
-					Label("内容").
+					Label(locale.T("sideMemoryFieldContent")).
 					Height(max(40, height-330)).
 					FillWidth().
 					FontSize(uiFont(TypeFootnote)).
@@ -880,13 +884,13 @@ func renderMemoryCreateDialog(c *ui.Context, s *chatState, snap memoryPanelSnaps
 					LineHeight(1.4).
 					TextColor(ThemePrimaryText(c)).
 					OnChange(func() { s.setMemoryNewField("content", content) })
-				TextField(c, TextFieldProps{Key: "memory-new-unit", Value: &unit, Label: "类型", Placeholder: "fact / insight / preference", FillWidth: true, OnChange: func(value string) { s.setMemoryNewField("unit", value) }})
+				TextField(c, TextFieldProps{Key: "memory-new-unit", Value: &unit, Label: locale.T("sideMemoryFieldType"), Placeholder: "fact / insight / preference", FillWidth: true, OnChange: func(value string) { s.setMemoryNewField("unit", value) }})
 				if snap.err != "" {
 					ui.Text(c, snap.err).FontSize(uiFont(TypeFootnote)).TextColor(ThemeDanger(c)).FillWidth()
 				}
 				FormActions(c, "memory-create-actions", func() {
 					Button(c.Key("memory-create-cancel-btn"), ButtonOpts{
-						Text: "取消",
+						Text: locale.T("commonCancel"),
 						OnClick: func() {
 							modalDragReset(modalDragMemoryCreate)
 							s.cancelCreateMemoryProposal()
@@ -894,7 +898,7 @@ func renderMemoryCreateDialog(c *ui.Context, s *chatState, snap memoryPanelSnaps
 						Variant: ButtonSecondary,
 					})
 					Button(c.Key("memory-create-confirm-btn"), ButtonOpts{
-						Text:    "加入待审",
+						Text:    locale.T("sideMemoryAddToPending"),
 						Variant: ButtonPrimary,
 						OnClick: func() {
 							modalDragReset(modalDragMemoryCreate)
@@ -928,29 +932,29 @@ func renderMemorySearchTab(c *ui.Context, s *chatState, snap memoryPanelSnapshot
 				SearchField(c, TextFieldProps{
 					Key:         "memory-search-input",
 					Value:       &query,
-					Label:       "搜索记忆",
-					Placeholder: "过滤或搜索记忆（默认按日期倒序列出全部）",
+					Label:       locale.T("sideMemorySearchLabel"),
+					Placeholder: locale.T("sideMemorySearchPlaceholder"),
 					Clearable:   true,
-					ClearLabel:  "清空",
+					ClearLabel:  locale.T("sideFileClearShort"),
 					Grow:        true,
 					OnChange:    func(value string) { s.editMemorySearchQuery(value) },
 					OnSubmit:    func(string) { s.searchMemories() },
 				})
 				Button(c.Key("memory-search-btn"), ButtonOpts{
 					Icon:    IconSearch(),
-					Text:    "搜索",
-					Label:   "执行搜索",
+					Text:    locale.T("commonSearch"),
+					Label:   locale.T("sideMemoryRunSearch"),
 					Variant: ButtonSecondary,
 					OnClick: func() { s.searchMemories() },
 				})
-				exportText := "导出"
+				exportText := locale.T("sideMemoryExport")
 				if snap.exporting {
-					exportText = "导出中…"
+					exportText = locale.T("sideMemoryExporting")
 				}
 				Button(c.Key("memory-search-export-btn"), ButtonOpts{
 					Icon:     IconFile(),
 					Text:     exportText,
-					Label:    "导出记忆",
+					Label:    locale.T("sideMemoryExportTitle"),
 					Disabled: snap.exporting,
 					OnClick:  func() { s.exportMemories() },
 					Variant:  ButtonSecondary,
@@ -983,10 +987,10 @@ func renderMemorySearchTab(c *ui.Context, s *chatState, snap memoryPanelSnapshot
 		}
 
 		isLoading := snap.allLoading
-		loadingText := "正在加载记忆…"
+		loadingText := locale.T("sideMemoryLoadingList")
 		if snap.searched {
 			isLoading = snap.searchLoading
-			loadingText = "正在检索…"
+			loadingText = locale.T("sideMemorySearchingList")
 		}
 		if isLoading {
 			ui.Column(c.Key("memory-search-loading")).
@@ -1022,9 +1026,9 @@ func renderMemorySearchTab(c *ui.Context, s *chatState, snap memoryPanelSnapshot
 		if ms == nil {
 			return
 		}
-		countText := "共 " + strconv.Itoa(len(items)) + " 条 · 按日期倒序"
+		countText := locale.T("sideMemoryTotalCount", "count", len(items))
 		if snap.searched {
-			countText = "匹配 " + strconv.Itoa(len(items)) + " 条"
+			countText = locale.T("sideMemoryMatchedCount", "count", len(items))
 		}
 		ui.Row(c.Key("memory-search-count")).
 			FillWidth().
@@ -1047,29 +1051,29 @@ func renderMemorySearchTab(c *ui.Context, s *chatState, snap memoryPanelSnapshot
 // memorySearchEmptyTitle 按是否已搜索给出空态标题。
 func memorySearchEmptyTitle(snap memoryPanelSnapshot) string {
 	if snap.searched {
-		return "没有找到匹配的记忆"
+		return locale.T("sideMemorySearchEmptyTitle")
 	}
-	return "当前项目还没有记忆"
+	return locale.T("sideMemoryProjectEmptyTitle")
 }
 
 // memorySearchEmptyDesc 按是否已搜索与后端类型给出空态说明。
 func memorySearchEmptyDesc(snap memoryPanelSnapshot) string {
 	if snap.searched {
-		return "清空关键字即可恢复按日期倒序查看全部记忆。"
+		return locale.T("sideMemorySearchEmptyDesc")
 	}
 	if snap.backend == "local" {
-		return "当前项目下暂无已写入的记忆。"
+		return locale.T("sideMemoryLocalEmptyDesc")
 	}
-	return "当前项目对应空间下暂无已写入的记忆。"
+	return locale.T("sideMemoryRemoteEmptyDesc")
 }
 
 // renderMemoryItemCard 渲染一条记忆卡片：标题、元信息与两行正文预览，支持两步确认「忘掉」。
 func renderMemoryItemCard(c *ui.Context, s *chatState, snap memoryPanelSnapshot, item MemoryItem) {
 	confirming := snap.forgetConfirmID == item.ID
 	forgetting := snap.forgettingID == item.ID
-	forgetText := "忘掉"
+	forgetText := locale.T("sideMemoryForget")
 	if confirming {
-		forgetText = "确认忘掉"
+		forgetText = locale.T("sideMemoryConfirmForget")
 	}
 	ui.Column(c.Key("memory-item-card-" + item.ID)).
 		FillWidth().
@@ -1097,8 +1101,8 @@ func renderMemoryItemCard(c *ui.Context, s *chatState, snap memoryPanelSnapshot,
 					}
 					if confirming {
 						Button(c.Key("memory-item-forget-cancel-"+item.ID), ButtonOpts{
-							Text:     "取消",
-							Label:    "取消忘掉记忆：" + item.Title,
+							Text:     locale.T("commonCancel"),
+							Label:    locale.T("sideMemoryCancelForgetLabel", "title", item.Title),
 							Size:     ControlSM,
 							Disabled: forgetting || snap.forgettingID != "",
 							OnClick:  func() { s.cancelForgetMemory() },
@@ -1108,7 +1112,7 @@ func renderMemoryItemCard(c *ui.Context, s *chatState, snap memoryPanelSnapshot,
 					Button(c.Key("memory-item-forget-"+item.ID), ButtonOpts{
 						Icon:     IconTrash2(),
 						Text:     forgetText,
-						Label:    "忘掉记忆：" + item.Title,
+						Label:    locale.T("sideMemoryForgetLabel", "title", item.Title),
 						Variant:  ButtonDanger,
 						Size:     ControlSM,
 						Disabled: forgetting || snap.forgettingID != "",
@@ -1123,7 +1127,7 @@ func renderMemoryItemCard(c *ui.Context, s *chatState, snap memoryPanelSnapshot,
 				AlignItems(ui.Center).
 				Children(func() {
 					memoryChip(c, memoryUnitTypeLabel(item.UnitType))
-					memoryChip(c, "重要度 "+formatImportance(item.Importance))
+					memoryChip(c, locale.T("sideMemoryImportanceValue", "value", formatImportance(item.Importance)))
 					if !item.CreatedAt.IsZero() {
 						ui.Text(c, item.CreatedAt.Format("2006-01-02 15:04")).
 							FontSize(uiFont(TypeCaption)).
@@ -1150,13 +1154,13 @@ func renderMemoryWorkingTab(c *ui.Context, s *chatState, snap memoryPanelSnapsho
 			AlignItems(ui.Center).
 			Children(func() {
 				ui.Icon(c, IconSparkles()).Size(IconSM, IconSM).TextColor(ThemeAccent(c))
-				ui.Text(c, "今日 Working Memory（只读）").
+				ui.Text(c, locale.T("sideMemoryWorkingReadOnly")).
 					FontSize(uiFont(TypeCaption)).
 					TextColor(ThemeSecondaryText(c))
 				ui.Spacer(c)
 				Button(c.Key("memory-working-refresh-btn"), ButtonOpts{
 					Icon:    IconRefreshCw(),
-					Text:    "刷新",
+					Text:    locale.T("sideFileRefresh"),
 					OnClick: func() { s.reloadWorkingMemory() },
 					Variant: ButtonSecondary,
 				})
@@ -1182,7 +1186,7 @@ func renderMemoryWorkingTab(c *ui.Context, s *chatState, snap memoryPanelSnapsho
 			EmptyState(c, EmptyStateProps{
 				Key:   "memory-working-empty",
 				Icon:  IconNotebook(),
-				Title: "今天还没有 Working Memory",
+				Title: locale.T("sideMemoryWorkingEmpty"),
 			}).Grow(1).FillWidth().Justify(ui.Center)
 			return
 		}

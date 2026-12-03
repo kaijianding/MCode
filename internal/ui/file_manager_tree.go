@@ -2,7 +2,6 @@ package mcodeui
 
 import (
 	"context"
-	"fmt"
 	"math"
 	"path"
 	"sort"
@@ -10,6 +9,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
 )
 
 // 文件树与内容并排所需的最小右栏宽度，以及树导航的默认宽度与调整范围。
@@ -994,14 +994,14 @@ func (s *chatState) setFileTreeHideIgnored(hide bool) {
 // fileManagerMoreMenu 构建树顶部的「···」更多操作菜单。
 func fileManagerMoreMenu(s *chatState, threadID string, hasActive, hasOpen, hideIgnored bool) func(*ui.Menu) {
 	return func(m *ui.Menu) {
-		if m.Item("定位当前文件").Disabled(!hasActive).Chosen() {
+		if m.Item(locale.T("sideFileRevealCurrent")).Disabled(!hasActive).Chosen() {
 			s.fileTreeRevealActiveFile(threadID)
 		}
-		if m.Item("全部折叠").Disabled(!hasOpen).Chosen() {
+		if m.Item(locale.T("sideFileCollapseAll")).Disabled(!hasOpen).Chosen() {
 			s.fileTreeCollapseAll()
 		}
 		m.Separator()
-		if m.Item("显示忽略的文件").Checked(!hideIgnored).Chosen() {
+		if m.Item(locale.T("sideFileShowIgnored")).Checked(!hideIgnored).Chosen() {
 			s.setFileTreeHideIgnored(!hideIgnored)
 		}
 	}
@@ -1016,7 +1016,7 @@ func renderFileManagerNavHandle(c *ui.Context, s *chatState, panelWidth float32,
 		Shrink(0).
 		Focusable().
 		Role(ui.RoleSplitter).
-		Label(fileTreeNavHandleLabel).
+		Label(locale.T("sideFileNavResizeHandle")).
 		Cursor(ui.CursorResizeEW)
 
 	hovered := handle.Hovered()
@@ -1109,7 +1109,7 @@ func renderFileManagerNavigation(c *ui.Context, s *chatState, threadID, workDir 
 			renderFileManagerTreeHeader(c, s, queryPtr, threadID)
 
 			if workDir == "" {
-				EmptyState(c, EmptyStateProps{Icon: IconFolder(), Title: "未选择工作区"}).Margin(ui.Auto)
+				EmptyState(c, EmptyStateProps{Icon: IconFolder(), Title: locale.T("sideFileNoWorkspace")}).Margin(ui.Auto)
 				return
 			}
 			if query != "" {
@@ -1125,24 +1125,24 @@ func renderFileManagerNavigation(c *ui.Context, s *chatState, threadID, workDir 
 
 			switch {
 			case onlyChanged && rootCount == 0 && !gitLoaded && !gitTried:
-				LoadingIndicator(c, "file-manager-only-changed-loading", "正在读取改动…", IconSM).Margin(ui.Auto)
+				LoadingIndicator(c, "file-manager-only-changed-loading", locale.T("sideFileLoadingChanges"), IconSM).Margin(ui.Auto)
 			case onlyChanged && gitErr != "":
 				renderFileManagerError(c, s, "", gitErr, func() { fileTreeRefreshGit(s, threadID) })
 			case onlyChanged && rootCount == 0:
-				EmptyState(c, EmptyStateProps{Icon: IconFileDiff(), Title: "没有改动", Compact: true}).Margin(ui.Auto)
+				EmptyState(c, EmptyStateProps{Icon: IconFileDiff(), Title: locale.T("sideFileNoChanges"), Compact: true}).Margin(ui.Auto)
 			case !onlyChanged && rootErr != "" && rootCount == 0:
 				renderFileManagerError(c, s, "", rootErr, func() {
 					fileTreeInvalidate(s, threadID, []string{""})
 				})
 			case !onlyChanged && rootLoading && rootCount == 0:
-				LoadingIndicator(c, "file-manager-loading", "正在读取目录…", IconSM).Margin(ui.Auto)
+				LoadingIndicator(c, "file-manager-loading", locale.T("sideFileLoadingDir"), IconSM).Margin(ui.Auto)
 			case rootCount == 0:
-				EmptyState(c, EmptyStateProps{Icon: IconFolder(), Title: "空目录", Compact: true}).Margin(ui.Auto)
+				EmptyState(c, EmptyStateProps{Icon: IconFolder(), Title: locale.T("sideFileEmptyDir"), Compact: true}).Margin(ui.Auto)
 			default:
 				renderFileManagerTree(c, s, threadID)
 			}
 			if !onlyChanged && rootTruncated && rootErr == "" {
-				ui.Text(c, "目录条目已截断（仅显示前 1000 个条目）").
+				ui.Text(c, locale.T("sideFileDirTruncated")).
 					FontSize(uiFont(TypeFootnote)).
 					TextColor(ThemeWarning(c)).
 					Padding(Space2, Space3, Space3, Space3)
@@ -1162,8 +1162,8 @@ func renderFileManagerTreeHeader(c *ui.Context, s *chatState, query *string, thr
 		Gap(Space1).
 		Children(func() {
 			SearchField(c, TextFieldProps{
-				Key: "file-manager-search-input", Value: query, Label: "搜索文件", Placeholder: "搜索文件…",
-				Grow: true, Clearable: true, ClearLabel: "清除搜索",
+				Key: "file-manager-search-input", Value: query, Label: locale.T("sideFileSearchLabel"), Placeholder: locale.T("sideFileSearchPlaceholder"),
+				Grow: true, Clearable: true, ClearLabel: locale.T("sideFileClearSearch"),
 				OnChange: func(value string) { s.fileManagerSearch(threadID, value) },
 				OnKeyDown: func(k ui.TextKey) bool {
 					return handleFileManagerSearchKey(s, threadID, k)
@@ -1171,8 +1171,8 @@ func renderFileManagerTreeHeader(c *ui.Context, s *chatState, query *string, thr
 			}).MinWidth(0)
 			if _, ok := fileOpsClient(s); ok {
 				newBtn := ui.ButtonBase(c.Key("file-manager-new-btn")).
-					Label("新建文件或文件夹").
-					Tooltip("新建").
+					Label(locale.T("sideFileNewA11y")).
+					Tooltip(locale.T("sideFileNewTooltip")).
 					Size(ControlSM, ControlSM).
 					Radius(RadiusSM).
 					Center().
@@ -1193,8 +1193,8 @@ func renderFileManagerTreeHeader(c *ui.Context, s *chatState, query *string, thr
 				onlyBtn := ui.ButtonBase(c.Key("file-manager-only-changed"))
 				onlyBtnScale := motionPressScale(c, onlyBtn, "button-press-scale", onlyBtn.Pressed())
 				onlyBtn.Scale(onlyBtnScale, onlyBtnScale)
-				onlyBtn.Label("只看改动").
-					Tooltip("只看改动").
+				onlyBtn.Label(locale.T("sideFileOnlyChanged")).
+					Tooltip(locale.T("sideFileOnlyChanged")).
 					Size(ControlSM, ControlSM).
 					Radius(RadiusSM).
 					Center().
@@ -1219,8 +1219,8 @@ func renderFileManagerTreeHeader(c *ui.Context, s *chatState, query *string, thr
 				sortCfg := fileTreeCurrentSort(getFileManagerState(s))
 				sortActive := !sortCfg.isDefault()
 				sortBtn := ui.ButtonBase(c.Key("file-manager-sort")).
-					Label("排序").
-					Tooltip("排序").
+					Label(locale.T("sideFileSort")).
+					Tooltip(locale.T("sideFileSort")).
 					Size(ControlSM, ControlSM).
 					Radius(RadiusSM).
 					Center().
@@ -1257,8 +1257,8 @@ func renderFileManagerTreeHeader(c *ui.Context, s *chatState, query *string, thr
 				}
 				moreActive := hideIgnored
 				moreBtn := ui.ButtonBase(c.Key("file-manager-more")).
-					Label("更多").
-					Tooltip("更多").
+					Label(locale.T("commonMore")).
+					Tooltip(locale.T("commonMore")).
 					Size(ControlSM, ControlSM).
 					Radius(RadiusSM).
 					Center().
@@ -1888,9 +1888,9 @@ func fileTreeOpenSelected(s *chatState, threadID string) bool {
 
 // renderFileTreeSelectionBar 渲染文件树底部的浮动多选操作条。
 func renderFileTreeSelectionBar(c *ui.Context, s *chatState, threadID string, count int, totalSize int64, hasDir, hasProtected, canEdit bool) {
-	summary := fmt.Sprintf("%d 项", count)
+	summary := locale.T("sideFileSelSummary", "count", count)
 	if !hasDir {
-		summary = fmt.Sprintf("%d 项 · %s", count, formatFileSize(totalSize))
+		summary = locale.T("sideFileSelSummarySize", "count", count, "size", formatFileSize(totalSize))
 	}
 
 	bar := ui.Row(c.Key("file-tree-selection-bar")).
@@ -1958,12 +1958,12 @@ func renderFileTreeSelectionBar(c *ui.Context, s *chatState, threadID string, co
 			AlignItems(ui.Center).
 			Gap(Space0).
 			Children(func() {
-				renderBarBtn("file-tree-sel-ref", "引用", "引用到输入框", IconPaperclip(), false, false, func() {
+				renderBarBtn("file-tree-sel-ref", locale.T("sideFileRefShort"), locale.T("sideFileReferenceToInput"), IconPaperclip(), false, false, func() {
 					if payload, ok := fileTreeSelectionDragReference(s, threadID); ok {
 						s.addInspectorFileRefs(payload.refs())
 					}
 				})
-				renderBarBtn("file-tree-sel-copy", "复制路径", "复制路径", IconCopy(), false, false, func() {
+				renderBarBtn("file-tree-sel-copy", locale.T("sideFileCopyPath"), locale.T("sideFileCopyPath"), IconCopy(), false, false, func() {
 					allPaths, _, _ := fileTreeSelectionPaths(s)
 					absPaths := make([]string, 0, len(allPaths))
 					for _, rel := range allPaths {
@@ -1973,14 +1973,14 @@ func renderFileTreeSelectionBar(c *ui.Context, s *chatState, threadID string, co
 					}
 					if len(absPaths) > 0 {
 						c.WriteClipboard(fileManagerJoinClipboardPaths(absPaths))
-						s.setToast(fmt.Sprintf("已复制 %d 条路径", len(absPaths)))
+						s.setToast(locale.T("sideFileCopiedPathsCount", "count", len(absPaths)))
 					}
 				})
 				trashLabel := trashActionLabel()
 				renderBarBtn("file-tree-sel-trash", trashLabel, trashLabel+" ("+shortcutDisplay("⌘⌫")+")", IconTrash2(), true, hasProtected || !canEdit, func() {
 					s.fileTreeTrashSelection()
 				})
-				renderBarBtn("file-tree-sel-clear", "清空", "清空选择 (Esc)", IconX(), false, false, func() {
+				renderBarBtn("file-tree-sel-clear", locale.T("sideFileClearShort"), locale.T("sideFileClearSelTip"), IconX(), false, false, func() {
 					s.fileTreeCollapseSelection()
 				})
 			})

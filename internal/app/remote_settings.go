@@ -136,6 +136,7 @@ func settingsSnapshotFromConfig(cfg config.Config) (wire.SettingsSnapshot, error
 		remote.SettingsKeySessionInsertIntoRunningTurn:       cfg.Session.InsertIntoRunningTurn,
 		remote.SettingsKeySessionConciseRepliesEnabled:       cfg.Session.ConciseReplies(),
 		remote.SettingsKeySessionReplyLanguage:               cfg.Session.ReplyLanguageValue(),
+		remote.SettingsKeyAppearanceLanguage:                 cfg.Appearance.LanguageValue(),
 		remote.SettingsKeyOrchestrationEnabled:               cfg.Orchestration.IsEnabled(),
 		remote.SettingsKeyOrchestrationAutoDelegate:          cfg.Orchestration.AutoDelegateEnabled(),
 		remote.SettingsKeyOrchestrationMaxBees:               cfg.Orchestration.MaxBees,
@@ -303,6 +304,17 @@ func applySettingsValue(cfg *config.Config, key string, raw json.RawMessage) err
 			return settingsValueError(key, "可选 "+strings.Join(settingsReplyLanguages, "、")+"，收到 "+strconv.Quote(value))
 		}
 		cfg.Session.ReplyLanguage = &value
+		return nil
+
+	case remote.SettingsKeyAppearanceLanguage:
+		value, err := decodeSettingsString(key, raw)
+		if err != nil {
+			return err
+		}
+		if value != config.LanguageSystem && value != config.LanguageZhHans && value != config.LanguageEn {
+			return settingsValueError(key, `可选 ""（跟随系统）、`+config.LanguageZhHans+"、"+config.LanguageEn+"，收到 "+strconv.Quote(value))
+		}
+		cfg.Appearance.Language = value
 		return nil
 
 	case remote.SettingsKeySessionCompactSuggestPercent, remote.SettingsKeySessionCompactSuggestMaxK:

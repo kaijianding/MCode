@@ -1,4 +1,6 @@
 import React from 'react';
+import { useMessages } from '../../i18n/LanguageProvider';
+import { timelineMessages } from '../../i18n/messages/timeline';
 import { CheckCircleIcon, EllipsisHorizontalIcon } from '../Icons';
 import type { QuestionAnswerRecord } from '../../utils/questionAnswer';
 
@@ -10,31 +12,32 @@ interface QuestionAnswerCardProps {
 }
 
 export const QuestionAnswerCard: React.FC<QuestionAnswerCardProps> = ({ record }) => {
+  const t = useMessages(timelineMessages);
   return (
     <div className="mb-4 min-w-0 space-y-2.5 rounded-2xl border border-[var(--border)] bg-[var(--card)] p-3.5 text-[var(--foreground)]">
       {record.skipped ? (
         <div className="flex items-center gap-2 text-mc-body text-[var(--foreground-muted)]">
           <EllipsisHorizontalIcon className="h-3.5 w-3.5 shrink-0" />
-          <span>已跳过</span>
+          <span>{t.skipped}</span>
         </div>
       ) : (
         <>
           <div className="flex items-center gap-2">
             <CheckCircleIcon className="h-3.5 w-3.5 shrink-0 text-[var(--primary)]" />
-            <span className="text-mc-body font-semibold">提问</span>
+            <span className="text-mc-body font-semibold">{t.questionTitle}</span>
           </div>
           {record.items.map((item, index) => (
             <div key={`${index}-${item.question}`} className="min-w-0 space-y-1">
               <div className="flex items-start gap-2 text-mc-body">
-                <span className="shrink-0 font-semibold text-[var(--foreground-muted)]">问</span>
+                <span className="shrink-0 font-semibold text-[var(--foreground-muted)]">{t.questionLabel}</span>
                 <span className="min-w-0 break-words text-[var(--foreground-muted)]">
-                  {item.question || '（无题目）'}
+                  {item.question || t.noQuestionText}
                 </span>
               </div>
               <div className="flex items-start gap-2 text-mc-body">
-                <span className="shrink-0 font-semibold text-[var(--primary)]">答</span>
+                <span className="shrink-0 font-semibold text-[var(--primary)]">{t.answerLabel}</span>
                 {item.answers.length === 0 ? (
-                  <span className="min-w-0 italic text-[var(--foreground-muted)]">未回答</span>
+                  <span className="min-w-0 italic text-[var(--foreground-muted)]">{t.unanswered}</span>
                 ) : item.answers.length === 1 ? (
                   <span className="min-w-0 break-words">{item.answers[0]}</span>
                 ) : (

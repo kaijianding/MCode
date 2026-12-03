@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
 )
 
 // usageState 是用量数据的展示状态：正常、未登录、不支持、出错、数据过期。
@@ -96,11 +97,11 @@ func usageStatusForData(errText string, hasData bool, refreshedAt, now time.Time
 	if text := strings.TrimSpace(errText); text != "" {
 		switch {
 		case isUsageAuthError(text):
-			return usageStatus{State: usageStateNeedsAuth, Detail: text, Message: usageAuthHint}
+			return usageStatus{State: usageStateNeedsAuth, Detail: text, Message: locale.T("sideUsageAuthHint")}
 		case isUsageUnsupportedError(text):
-			return usageStatus{State: usageStateUnsupported, Detail: text, Message: usageUnsupportedHint}
+			return usageStatus{State: usageStateUnsupported, Detail: text, Message: locale.T("sideUsageUnsupportedHint")}
 		default:
-			return usageStatus{State: usageStateError, Detail: text, Message: "加载额度失败: " + text}
+			return usageStatus{State: usageStateError, Detail: text, Message: locale.T("sideUsageLoadFailed", "err", text)}
 		}
 	}
 	if hasData && !refreshedAt.IsZero() && !now.IsZero() && now.Sub(refreshedAt) > usageStaleAfter {
@@ -209,10 +210,10 @@ func renderUsageStatusLine(c *ui.Context, st usageStatus, fontSize float32, targ
 			target := targets[0]
 			Button(c, ButtonOpts{
 				Key:     "usage-status-settings",
-				Text:    "打开供应商设置",
+				Text:    locale.T("sideUsageOpenProviderSettings"),
 				Variant: ButtonSecondary,
 				Size:    ControlSM,
-				Label:   "打开供应商设置",
+				Label:   locale.T("sideUsageOpenProviderSettings"),
 				OnClick: func() { openProviderSettings(target.owner, target.provider) },
 			})
 		})
@@ -227,11 +228,11 @@ func renderUsageStatusLine(c *ui.Context, st usageStatus, fontSize float32, targ
 func usageStatusStripLabel(st usageStatus) string {
 	switch st.State {
 	case usageStateNeedsAuth:
-		return "需登录"
+		return locale.T("sideUsageStripNeedsAuth")
 	case usageStateUnsupported:
-		return "不支持额度"
+		return locale.T("sideUsageStripUnsupported")
 	case usageStateError:
-		return "额度不可用"
+		return locale.T("sideUsageStripUnavailable")
 	default:
 		return ""
 	}

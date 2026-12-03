@@ -2,20 +2,23 @@ package mcodeui
 
 import (
 	"github.com/egoist/mygo/ui"
+
 	"mcode/internal/config"
 	"mcode/internal/git"
+	"mcode/internal/locale"
 )
 
 // advancedSourceControl 是版本控制的高级设置。
 var advancedSourceControl = settingsSection{
-	ID:    "advanced.sourceControl",
-	Title: "版本控制高级",
+	ID:        "advanced.sourceControl",
+	Title:     "版本控制高级",
+	TitleFunc: func(*SettingsState) string { return locale.T("setExtScSecAdvanced") },
 	Rows: []setting{
 		{
-			ID:      "row-sc-init-submodules",
-			Title:   "新建工作树时初始化子模块",
-			Aliases: []string{"工作树", "子模块", "submodule", "worktree", "默认"},
-			Lock:    "init-submodules",
+			ID:       "row-sc-init-submodules",
+			TitleKey: "setExtScInitSubmodules",
+			Aliases:  []string{"工作树", "子模块", "submodule", "worktree", "默认"},
+			Lock:     "init-submodules",
 			Control: gitToggleControl{
 				b: ptr(func(c *config.Config) **bool { return &c.SourceControl.InitSubmodules }, true),
 				sync: func(cfg *config.Config) {
@@ -24,11 +27,11 @@ var advancedSourceControl = settingsSection{
 			},
 		},
 		{
-			ID:      "row-sc-clone-ignored",
-			Title:   "新建工作树时克隆依赖目录",
-			Aliases: []string{"工作树", "克隆", "依赖", "node_modules", "worktree", "APFS", "复制", "忽略"},
-			Lock:    "clone-ignored-on-worktree",
-			Enabled: func(st *SettingsState) bool { return git.CloneIgnoredSupported() },
+			ID:       "row-sc-clone-ignored",
+			TitleKey: "setExtScCloneIgnored",
+			Aliases:  []string{"工作树", "克隆", "依赖", "node_modules", "worktree", "APFS", "复制", "忽略"},
+			Lock:     "clone-ignored-on-worktree",
+			Enabled:  func(st *SettingsState) bool { return git.CloneIgnoredSupported() },
 			Control: gitToggleControl{
 				b: ptr(func(c *config.Config) **bool { return &c.SourceControl.CloneIgnoredOnWorktree }, true),
 				sync: func(cfg *config.Config) {
@@ -37,10 +40,10 @@ var advancedSourceControl = settingsSection{
 			},
 		},
 		{
-			ID:      "row-sc-clone-ignored-patterns",
-			Title:   "复制的目录名单",
-			Aliases: []string{"工作树", "克隆", "目录", "glob", "node_modules", "逗号", "通配"},
-			Lock:    "clone-ignored-on-worktree",
+			ID:       "row-sc-clone-ignored-patterns",
+			TitleKey: "setExtScClonePatterns",
+			Aliases:  []string{"工作树", "克隆", "目录", "glob", "node_modules", "逗号", "通配"},
+			Lock:     "clone-ignored-on-worktree",
 			Enabled: func(st *SettingsState) bool {
 				return git.CloneIgnoredSupported() && st.cfg.SourceControl.CloneIgnoredOnWorktreeEnabled()
 			},
@@ -61,27 +64,28 @@ var pageSourceControl = settingsPage{
 	},
 	Sections: []settingsSection{
 		{
-			ID:    "sourceControl.commit",
-			Title: "提交信息生成",
+			ID:        "sourceControl.commit",
+			Title:     "提交信息生成",
+			TitleFunc: func(*SettingsState) string { return locale.T("setExtScSecCommit") },
 			Rows: []setting{
 				{
-					ID:      "row-sc-generate-commit-msg",
-					Title:   "自动生成提交信息",
-					Aliases: []string{"提交", "commit", "utility", "模型"},
-					Lock:    "generate-commit-message",
-					Control: toggle(ptr(func(c *config.Config) **bool { return &c.SourceControl.GenerateCommitMessage }, true)),
+					ID:       "row-sc-generate-commit-msg",
+					TitleKey: "setExtScGenerateCommitMsg",
+					Aliases:  []string{"提交", "commit", "utility", "模型"},
+					Lock:     "generate-commit-message",
+					Control:  toggle(ptr(func(c *config.Config) **bool { return &c.SourceControl.GenerateCommitMessage }, true)),
 				},
 				{
-					ID:      "row-sc-commit-instructions",
-					Title:   "提交信息附加说明",
-					Aliases: []string{"提交", "commit", "规范", "指令", "prompt"},
-					Lock:    "commit-instructions",
-					Control: commitInstructionsControl{},
+					ID:       "row-sc-commit-instructions",
+					TitleKey: "setExtScCommitInstructions",
+					Aliases:  []string{"提交", "commit", "规范", "指令", "prompt"},
+					Lock:     "commit-instructions",
+					Control:  commitInstructionsControl{},
 				},
 				{
-					ID:      "row-sc-commit-model",
-					Title:   "生成提交信息与会话标题的模型",
-					Aliases: []string{"模型", "model", "utility", "会话标题", "提交"},
+					ID:       "row-sc-commit-model",
+					TitleKey: "setExtScCommitModel",
+					Aliases:  []string{"模型", "model", "utility", "会话标题", "提交"},
 					Control: resettableCustomControl{
 						renderFn: func(c *ui.Context, st *SettingsState, s setting) {
 							catalog := settingsModelPickerCatalog(st)
@@ -94,7 +98,7 @@ var pageSourceControl = settingsPage{
 								ScopeKey:     "sc-commit",
 								Selection:    sel,
 								CapsuleLabel: modelShortDisplayName(providers, sel.Provider, sel.Model),
-								Tooltip:      modelCapsuleFullNameTip("生成提交信息与会话标题的模型", providers, sel),
+								Tooltip:      modelCapsuleFullNameTip(s.resolved().Title, providers, sel),
 								OnPickModel: func(_ ModelPickerSide, prov ProviderInfo, m ModelInfo) {
 									saveCommitMessageModel(st, ModelSelection{Provider: prov.ID, Model: m.ID, Effort: sel.Effort, Fast: sel.Fast})
 								},
@@ -118,66 +122,68 @@ var pageSourceControl = settingsPage{
 			},
 		},
 		{
-			ID:    "sourceControl.worktrees",
-			Title: "工作区与工作树",
+			ID:        "sourceControl.worktrees",
+			Title:     "工作区与工作树",
+			TitleFunc: func(*SettingsState) string { return locale.T("setExtScSecWorktrees") },
 			Rows: []setting{
 				{
-					ID:      "row-sc-default-workspace-mode",
-					Title:   "默认工作区模式",
-					Aliases: []string{"工作区", "工作树", "worktree", "local", "本地", "独立", "新会话", "形态", "目录"},
-					Lock:    "default-workspace-mode",
+					ID:       "row-sc-default-workspace-mode",
+					TitleKey: "setExtScDefaultWorkspaceMode",
+					Aliases:  []string{"工作区", "工作树", "worktree", "local", "本地", "独立", "新会话", "形态", "目录"},
+					Lock:     "default-workspace-mode",
 					Control: choice(val(func(c *config.Config) *string { return &c.SourceControl.DefaultWorkspaceMode }, config.WorkspaceModeLocal), []choiceOption{
-						{Value: config.WorkspaceModeLocal, Label: "本地工作区"},
-						{Value: config.WorkspaceModeWorktree, Label: "独立工作树"},
+						{Value: config.WorkspaceModeLocal, LabelKey: "setExtScModeLocal"},
+						{Value: config.WorkspaceModeWorktree, LabelKey: "setExtScModeWorktree"},
 					}),
 				},
 				{
-					ID:      "row-sc-worktree-location",
-					Title:   "工作树位置",
-					Aliases: []string{"工作树", "worktree", "目录", "数据目录", "项目内"},
-					Lock:    "worktree-location",
+					ID:       "row-sc-worktree-location",
+					TitleKey: "setExtScWorktreeLocation",
+					Aliases:  []string{"工作树", "worktree", "目录", "数据目录", "项目内"},
+					Lock:     "worktree-location",
 					Control: choice(val(func(c *config.Config) *string { return &c.SourceControl.WorktreeLocation }, config.WorktreeLocationCentral), []choiceOption{
-						{Value: config.WorktreeLocationCentral, Label: "数据目录"},
-						{Value: config.WorktreeLocationProject, Label: "项目内"},
+						{Value: config.WorktreeLocationCentral, LabelKey: "setExtScLocCentral"},
+						{Value: config.WorktreeLocationProject, LabelKey: "setExtScLocProject"},
 					}),
 				},
 				{
-					ID:      "row-sc-auto-cleanup-delete",
-					Title:   "删除会话时自动清理工作树",
-					Aliases: []string{"工作树", "删除", "清理", "cleanup", "会话", "分支", "移除"},
-					Lock:    "auto-cleanup-worktrees-on-delete",
-					Control: toggle(ptr(func(c *config.Config) **bool { return &c.SourceControl.AutoCleanupWorktreesOnDelete }, true)),
+					ID:       "row-sc-auto-cleanup-delete",
+					TitleKey: "setExtScAutoCleanupDelete",
+					Aliases:  []string{"工作树", "删除", "清理", "cleanup", "会话", "分支", "移除"},
+					Lock:     "auto-cleanup-worktrees-on-delete",
+					Control:  toggle(ptr(func(c *config.Config) **bool { return &c.SourceControl.AutoCleanupWorktreesOnDelete }, true)),
 				},
 				{
-					ID:      "row-sc-auto-cleanup-merged",
-					Title:   "自动清理已合并的工作树",
-					Aliases: []string{"工作树", "合并", "清理", "merged", "cleanup", "分支", "任务"},
-					Lock:    "auto-cleanup-merged-worktrees",
-					Control: toggle(ptr(func(c *config.Config) **bool { return &c.SourceControl.AutoCleanupMergedWorktrees }, true)),
+					ID:       "row-sc-auto-cleanup-merged",
+					TitleKey: "setExtScAutoCleanupMerged",
+					Aliases:  []string{"工作树", "合并", "清理", "merged", "cleanup", "分支", "任务"},
+					Lock:     "auto-cleanup-merged-worktrees",
+					Control:  toggle(ptr(func(c *config.Config) **bool { return &c.SourceControl.AutoCleanupMergedWorktrees }, true)),
 				},
 				{
-					ID:      "row-sc-worktree-cleanup",
-					Title:   "Worktree 清理",
-					Aliases: []string{"工作树", "清理", "worktree"},
-					Control: link(worktreeCleanupCount, "worktree"),
+					ID:       "row-sc-worktree-cleanup",
+					TitleKey: "setExtScWorktreeCleanup",
+					Aliases:  []string{"工作树", "清理", "worktree"},
+					Control:  link(worktreeCleanupCount, "worktree"),
 				},
 			},
 		},
 		{
-			ID:    "sourceControl.toolbar",
-			Title: "工具栏",
+			ID:        "sourceControl.toolbar",
+			Title:     "工具栏",
+			TitleFunc: func(*SettingsState) string { return locale.T("setExtScSecToolbar") },
 			Rows: []setting{
 				{
-					ID:      "row-sc-show-change-badge",
-					Title:   "显示改动数角标",
-					Aliases: []string{"角标", "徽标", "badge", "改动数", "Git 按钮", "数量"},
-					Control: toggle(ptr(func(c *config.Config) **bool { return &c.SourceControl.ShowChangeBadge }, true)),
+					ID:       "row-sc-show-change-badge",
+					TitleKey: "setExtScShowChangeBadge",
+					Aliases:  []string{"角标", "徽标", "badge", "改动数", "Git 按钮", "数量"},
+					Control:  toggle(ptr(func(c *config.Config) **bool { return &c.SourceControl.ShowChangeBadge }, true)),
 				},
 				{
-					ID:      "row-sc-auto-fetch",
-					Title:   "自动抓取",
-					Aliases: []string{"fetch", "抓取", "远端", "同步", "git"},
-					Control: toggle(ptr(func(c *config.Config) **bool { return &c.SourceControl.AutoFetch }, true)),
+					ID:       "row-sc-auto-fetch",
+					TitleKey: "setExtScAutoFetch",
+					Aliases:  []string{"fetch", "抓取", "远端", "同步", "git"},
+					Control:  toggle(ptr(func(c *config.Config) **bool { return &c.SourceControl.AutoFetch }, true)),
 				},
 			},
 		},
@@ -210,7 +216,7 @@ func (commitInstructionsControl) renderDisabled(c *ui.Context, st *SettingsState
 	TextField(c, TextFieldProps{
 		Key:         s.ID + "-area",
 		Value:       &draft,
-		Label:       s.Title,
+		Label:       s.resolved().Title,
 		Placeholder: "Conventional Commits",
 		Multiline:   true,
 		MinLines:    3,

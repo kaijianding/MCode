@@ -9,6 +9,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"mcode/internal/locale"
 )
 
 const (
@@ -19,10 +21,10 @@ const (
 func boundPreviewPNG(data []byte) ([]byte, error) {
 	cfg, err := png.DecodeConfig(bytes.NewReader(data))
 	if err != nil {
-		return nil, fmt.Errorf("截图不是有效 PNG: %w", err)
+		return nil, fmt.Errorf("%s: %w", locale.T("sidePreviewPNGInvalid"), err)
 	}
 	if cfg.Width <= 0 || cfg.Height <= 0 {
-		return nil, fmt.Errorf("截图尺寸无效")
+		return nil, fmt.Errorf("%s", locale.T("sidePreviewPNGSizeInvalid"))
 	}
 	pixels := int64(cfg.Width) * int64(cfg.Height)
 	if pixels <= previewCaptureMaxPixels && len(data) <= previewCaptureMaxBytes {
@@ -37,7 +39,7 @@ func boundPreviewPNG(data []byte) ([]byte, error) {
 	}
 	img, err := png.Decode(bytes.NewReader(data))
 	if err != nil {
-		return nil, fmt.Errorf("无法缩小截图: %w", err)
+		return nil, fmt.Errorf("%s: %w", locale.T("sidePreviewPNGDownscaleFailed"), err)
 	}
 	w, h := max(1, int(float64(cfg.Width)*scale)), max(1, int(float64(cfg.Height)*scale))
 	out := image.NewRGBA(image.Rect(0, 0, w, h))
@@ -51,7 +53,7 @@ func boundPreviewPNG(data []byte) ([]byte, error) {
 		return nil, err
 	}
 	if int64(w)*int64(h) > previewCaptureMaxPixels || b.Len() > previewCaptureMaxBytes {
-		return nil, fmt.Errorf("截图超过大小上限")
+		return nil, fmt.Errorf("%s", locale.T("sidePreviewPNGSizeLimit"))
 	}
 	return b.Bytes(), nil
 }
@@ -59,20 +61,20 @@ func boundPreviewPNG(data []byte) ([]byte, error) {
 // previewCropPNG crops a viewport PNG by CSS coordinates and optionally scales its longest edge to maxEdge.
 func previewCropPNG(data []byte, viewportW, x, y, w, h float64, maxEdge int) ([]byte, error) {
 	if !(viewportW > 0) || math.IsInf(viewportW, 0) {
-		return nil, fmt.Errorf("视口宽度无效")
+		return nil, fmt.Errorf("%s", locale.T("sidePreviewViewportInvalid"))
 	}
 	if !(w > 0 && h > 0) || math.IsNaN(x) || math.IsNaN(y) || math.IsInf(x, 0) || math.IsInf(y, 0) || math.IsInf(w, 0) || math.IsInf(h, 0) {
-		return nil, fmt.Errorf("裁切区域无效")
+		return nil, fmt.Errorf("%s", locale.T("sidePreviewCropInvalid"))
 	}
 	cfg, err := png.DecodeConfig(bytes.NewReader(data))
 	if err != nil {
-		return nil, fmt.Errorf("截图不是有效 PNG: %w", err)
+		return nil, fmt.Errorf("%s: %w", locale.T("sidePreviewPNGInvalid"), err)
 	}
 	if cfg.Width <= 0 || cfg.Height <= 0 {
-		return nil, fmt.Errorf("截图尺寸无效")
+		return nil, fmt.Errorf("%s", locale.T("sidePreviewPNGSizeInvalid"))
 	}
 	if int64(cfg.Width)*int64(cfg.Height) > previewCaptureMaxPixels {
-		return nil, fmt.Errorf("截图超过像素上限")
+		return nil, fmt.Errorf("%s", locale.T("sidePreviewPNGPixelLimit"))
 	}
 
 	scale := float64(cfg.Width) / viewportW
@@ -81,13 +83,13 @@ func previewCropPNG(data []byte, viewportW, x, y, w, h float64, maxEdge int) ([]
 	fx1 := math.Min(float64(cfg.Width), math.Round((x+w)*scale))
 	fy1 := math.Min(float64(cfg.Height), math.Round((y+h)*scale))
 	if fx1 <= fx0 || fy1 <= fy0 {
-		return nil, fmt.Errorf("裁切区域超出图片范围")
+		return nil, fmt.Errorf("%s", locale.T("sidePreviewCropOutOfBounds"))
 	}
 	cropRect := image.Rect(int(fx0), int(fy0), int(fx1), int(fy1))
 
 	img, err := png.Decode(bytes.NewReader(data))
 	if err != nil {
-		return nil, fmt.Errorf("无法解码截图: %w", err)
+		return nil, fmt.Errorf("%s: %w", locale.T("sidePreviewPNGDecodeFailed"), err)
 	}
 
 	cropW, cropH := cropRect.Dx(), cropRect.Dy()
@@ -120,7 +122,7 @@ func previewCropPNG(data []byte, viewportW, x, y, w, h float64, maxEdge int) ([]
 }
 
 func previewCaptureName(rawURL string, now time.Time) string {
-	host := "页面"
+	host := locale.T("sidePreviewCapturePageFallback")
 	if u, err := url.Parse(rawURL); err == nil && u.Hostname() != "" {
 		host = strings.NewReplacer(":", "-", "/", "-").Replace(u.Hostname())
 	}
@@ -150,7 +152,7 @@ func previewCaptureScreenshot(s *chatState, st *browserTab) {
 	previewMu.Unlock()
 	capture, ok := page.(previewCapturePage)
 	if !active || !ok {
-		s.setToast("截图失败：页面未就绪")
+		s.setToast(locale.T("sidePreviewCaptureToastNotReady"))
 		return
 	}
 	go func() {
@@ -159,13 +161,13 @@ func previewCaptureScreenshot(s *chatState, st *browserTab) {
 			data, err = boundPreviewPNG(data)
 		}
 		if err != nil || !previewCaptureValid(s, token, threadID, page) {
-			s.setToast("截图失败：页面已变化或截图无效")
+			s.setToast(locale.T("sidePreviewCaptureToastInvalid"))
 			return
 		}
 		if !s.addAttachmentToThread(threadID, previewCaptureName(rawURL, time.Now()), "image/png", data, nil) {
-			s.setToast("截图失败：无法添加附件")
+			s.setToast(locale.T("sidePreviewCaptureToastAttachFailed"))
 			return
 		}
-		s.setToast("截图已添加")
+		s.setToast(locale.T("sidePreviewCaptureToastAdded"))
 	}()
 }

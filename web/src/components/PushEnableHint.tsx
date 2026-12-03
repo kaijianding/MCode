@@ -1,8 +1,11 @@
 import React, { useState } from 'react';
+import { useMessages } from '../i18n/LanguageProvider';
+import { componentsMessages } from '../i18n/messages/components';
 import { XMarkIcon } from './Icons';
 import { usePushSubscription } from '../hooks/usePushSubscription';
 
 export const PushEnableHint: React.FC = () => {
+  const t = useMessages(componentsMessages);
   const { supported, subscribed, permission, working, errorMessage, enable } = usePushSubscription({
     syncExisting: true
   });
@@ -36,8 +39,8 @@ export const PushEnableHint: React.FC = () => {
   return (
     <aside className="entry-hint" role="note">
       <div className="entry-hint-content min-w-0 flex-1">
-        <strong className="entry-hint-title">开启通知</strong>
-        <p className="entry-hint-body">会话等待你处理或运行结束时，在这台设备上收到通知。</p>
+        <strong className="entry-hint-title">{t.enableNotificationsTitle}</strong>
+        <p className="entry-hint-body">{t.enableNotificationsBody}</p>
         {errorMessage && <p className="entry-hint-error">{errorMessage}</p>}
         <button
           type="button"
@@ -45,13 +48,13 @@ export const PushEnableHint: React.FC = () => {
           disabled={working}
           onClick={() => void enable()}
         >
-          {working ? '正在开启…' : '开启'}
+          {working ? t.enablingNotifications : t.enableAction}
         </button>
       </div>
       <button
         type="button"
         className="entry-hint-close"
-        aria-label="关闭提示"
+        aria-label={t.dismissHintAria}
         onClick={handleDismiss}
       >
         <XMarkIcon className="w-4 h-4" />

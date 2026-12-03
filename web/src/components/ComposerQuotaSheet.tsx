@@ -2,6 +2,10 @@ import { SheetFrame } from './sheet/SheetFrame';
 // 移动端输入框额度详情底部弹层组件（点击额度条中某个 provider 组打开）
 
 import React, { useEffect, useState } from 'react';
+import { msg } from '../i18n';
+import { useSafeMessages } from './useSafeMessages';
+import { commonMessages } from '../i18n/messages/common';
+import { componentsMessages } from '../i18n/messages/components';
 import type { RemoteProvider } from '../types/generated';
 import type { RemoteQuotaBudget, RemoteQuotaWindow } from '../types/quota';
 import { providerDisplayName } from '../utils/modelLabel';
@@ -93,26 +97,35 @@ export function formatQuotaPercent(value: number): string {
 }
 
 /** 与桌面端 formatTrayQuotaBalance 一致：四舍五入到两位小数，输出「剩余 12.3 credits」。 */
-export function formatQuotaBalance(balance: number, unit?: string | null): string {
+export function formatQuotaBalance(
+  balance: number,
+  unit?: string | null,
+  t = msg(componentsMessages)
+): string {
   if (!Number.isFinite(balance)) return '';
   const value = String(Math.round(balance * 100) / 100);
   const cleanUnit = (unit ?? '').trim();
-  return cleanUnit ? `剩余 ${value} ${cleanUnit}` : `剩余 ${value}`;
+  return t.remainingWithUnit(value, cleanUnit);
 }
 
 /** 与桌面端 formatQuotaReadAge 一致：读取时间转成「刚刚 / 3 分钟前 / 2 小时前 / 1月2日 15:04」。 */
-export function formatQuotaReadAge(readAt?: string | null, now: number = Date.now()): string {
+export function formatQuotaReadAge(
+  readAt?: string | null,
+  now: number = Date.now(),
+  t = msg(componentsMessages)
+): string {
   const raw = (readAt ?? '').trim();
   if (!raw) return '';
   const readMs = new Date(raw).getTime();
   if (!Number.isFinite(readMs)) return '';
-  if (readMs >= now) return '刚刚';
+  if (readMs >= now) return t.justNow;
   const age = now - readMs;
-  if (age < 60 * 1000) return '刚刚';
-  if (age < 60 * 60 * 1000) return `${Math.floor(age / (60 * 1000))} 分钟前`;
-  if (age < 24 * 60 * 60 * 1000) return `${Math.floor(age / (60 * 60 * 1000))} 小时前`;
+  if (age < 60 * 1000) return t.justNow;
+  if (age < 60 * 60 * 1000) return t.minutesAgo(Math.floor(age / (60 * 1000)));
+  if (age < 24 * 60 * 60 * 1000) return t.hoursAgo(Math.floor(age / (60 * 60 * 1000)));
   const at = new Date(readMs);
-  return `${at.getMonth() + 1}月${at.getDate()}日 ${pad2(at.getHours())}:${pad2(at.getMinutes())}`;
+  const time = `${pad2(at.getHours())}:${pad2(at.getMinutes())}`;
+  return t.monthDayTime(at.getMonth() + 1, at.getDate(), time);
 }
 
 /** 一个额度窗口该显示什么：要么百分比，要么一段文字（不含进度条）。 */
@@ -125,16 +138,19 @@ export type QuotaWindowContent =
  * text 为 true 只显示 display 文字；余额窗口（用量为 0）显示「剩余 x unit」；unlimited 显示「不限量」。
  * 这三类都不看 usedPercent、不画进度条，因此不能被当成「没有额度」丢掉。
  */
-export function quotaWindowContent(quotaWindow: RemoteQuotaWindow): QuotaWindowContent {
+export function quotaWindowContent(
+  quotaWindow: RemoteQuotaWindow,
+  t = msg(componentsMessages)
+): QuotaWindowContent {
   if (quotaWindow.text === true) {
     const display = (quotaWindow.display ?? '').trim();
-    return { kind: 'text', text: display || (quotaWindow.title ?? '').trim() || '额度' };
+    return { kind: 'text', text: display || (quotaWindow.title ?? '').trim() || t.quotaDefaultLabel };
   }
   const usedPercent = clampPercent(quotaWindow.usedPercent);
   if (typeof quotaWindow.balance === 'number' && usedPercent === 0) {
-    return { kind: 'balance', text: formatQuotaBalance(quotaWindow.balance, quotaWindow.unit) };
+    return { kind: 'balance', text: formatQuotaBalance(quotaWindow.balance, quotaWindow.unit, t) };
   }
-  if (quotaWindow.unlimited === true) return { kind: 'unlimited', text: '不限量' };
+  if (quotaWindow.unlimited === true) return { kind: 'unlimited', text: t.unlimitedQuota };
   return { kind: 'percent', usedPercent };
 }
 
@@ -517,7 +533,11 @@ function detailRightToneClass(tone: QuotaStatusTone): string {
   return 'text-[var(--mc-text-secondary)]';
 }
 
-function renderQuotaBar(usedPercent: number, paceLayout: QuotaBarLayout | null) {
+function renderQuotaBar(
+  usedPercent: number,
+  paceLayout: QuotaBarLayout | null,
+  t = msg(componentsMessages)
+) {
   const color = usageColor(usedPercent);
   const fillWidth = paceLayout ? paceLayout.normalPercent + paceLayout.overPercent : clampPercent(usedPercent);
   return (
@@ -532,7 +552,7 @@ function renderQuotaBar(usedPercent: number, paceLayout: QuotaBarLayout | null) 
       {paceLayout !== null && (
         <span
           data-testid="quota-pace-marker"
-          title={`时间已过 ${Math.round(paceLayout.markerPercent)}%`}
+          title={t.timeElapsedTitle(Math.round(paceLayout.markerPercent))}
           className="absolute top-0 bottom-0 w-[1.5px] -translate-x-1/2 bg-[var(--mc-text-primary)] opacity-75"
           style={{
             left: `calc(min(max(${paceLayout.markerPercent}%, 0.75px), 100% - 0.75px))`
@@ -603,6 +623,8 @@ export const ComposerQuotaSheetContent: React.FC<ComposerQuotaSheetContentProps>
   noReadingsOpen,
   onToggleNoReadings
 }) => {
+  const t = useSafeMessages(componentsMessages);
+  const tc = useSafeMessages(commonMessages);
   if (!provider) return null;
 
   const providerBudgets = budgets.filter(
@@ -656,7 +678,7 @@ export const ComposerQuotaSheetContent: React.FC<ComposerQuotaSheetContentProps>
       (groupBudgets.find((b) => (b.account ?? '').trim())?.account ?? '').trim() ||
       (rawWindows.find((w) => (w.account ?? '').trim())?.account ?? '').trim() ||
       groupAccountID;
-    const displayName = stripProviderPrefix(rawAccountName, provider, providerName) || (groupOrder.length > 1 ? '默认账号' : '');
+    const displayName = stripProviderPrefix(rawAccountName, provider, providerName) || (groupOrder.length > 1 ? t.defaultAccount : '');
     const isActive =
       groupBudgets.some((b) => b.active === true) ||
       (Boolean(activeAccount) && (rawAccountName === activeAccount || displayName === activeAccount));
@@ -677,7 +699,7 @@ export const ComposerQuotaSheetContent: React.FC<ComposerQuotaSheetContentProps>
         groupNoReadings.push(nr);
         continue;
       }
-      const content = quotaWindowContent(quotaWindow);
+      const content = quotaWindowContent(quotaWindow, t);
       const noBar = content.kind !== 'percent';
       const usedPercent = content.kind === 'percent' ? content.usedPercent : 0;
       const { shortLabel, sortMinutes, minutes } = resolveWindowPeriod(quotaWindow);
@@ -734,7 +756,7 @@ export const ComposerQuotaSheetContent: React.FC<ComposerQuotaSheetContentProps>
   const cols = tableMode ? deriveQuotaColumns(accounts) : [];
   const hasAnyStatus = tableMode && accounts.some((acc) => acc.detail.compact !== '');
   const hasWarnOrDanger = tableMode && accounts.some((acc) => acc.detail.tone !== 'normal');
-  const statusColHead = hasWarnOrDanger ? '状态' : '重置';
+  const statusColHead = hasWarnOrDanger ? t.statusHeader : t.resetHeader;
   const showStatusCol = hasAnyStatus || cols.length > 0;
 
   const tableGridClass =
@@ -776,7 +798,7 @@ export const ComposerQuotaSheetContent: React.FC<ComposerQuotaSheetContentProps>
           {canSelectAccount && (
             <div
               role="group"
-              aria-label="账号路由模式"
+              aria-label={t.accountRoutingModeAria}
               className={`inline-flex h-mc-control-sm shrink-0 items-center gap-[1px] rounded-mc-pill bg-[var(--mc-overlay-hover)] p-[2px]${
                 locked ? ' opacity-55' : ''
               }`}
@@ -795,7 +817,7 @@ export const ComposerQuotaSheetContent: React.FC<ComposerQuotaSheetContentProps>
                     : 'text-[var(--mc-text-tertiary)] enabled:hover:text-[var(--mc-text-secondary)]'
                 }`}
               >
-                自动选号
+                {t.autoRouteAccount}
               </button>
               <button
                 type="button"
@@ -812,7 +834,7 @@ export const ComposerQuotaSheetContent: React.FC<ComposerQuotaSheetContentProps>
                     : 'text-[var(--mc-text-tertiary)] enabled:hover:text-[var(--mc-text-secondary)]'
                 }`}
               >
-                指定
+                {t.manualAccount}
               </button>
             </div>
           )}
@@ -820,8 +842,8 @@ export const ComposerQuotaSheetContent: React.FC<ComposerQuotaSheetContentProps>
             type="button"
             onClick={onRefresh}
             disabled={refreshing}
-            aria-label="刷新额度"
-            title="刷新额度"
+            aria-label={t.refreshQuotaAria}
+            title={t.refreshQuotaAria}
             className="inline-flex h-mc-control-sm w-mc-control-sm shrink-0 items-center justify-center rounded-mc-sm text-[var(--mc-text-secondary)] transition-colors duration-mc-fast motion-reduce:transition-none enabled:hover:bg-[var(--mc-overlay-hover)] enabled:hover:text-[var(--mc-text-primary)] disabled:opacity-50"
           >
             <ArrowPathIcon
@@ -833,8 +855,8 @@ export const ComposerQuotaSheetContent: React.FC<ComposerQuotaSheetContentProps>
           <button
             type="button"
             onClick={onClose}
-            aria-label="关闭"
-            title="关闭"
+            aria-label={tc.close}
+            title={tc.close}
             className="icon-button shrink-0"
           >
             <XMarkIcon className="h-4 w-4" />
@@ -847,7 +869,7 @@ export const ComposerQuotaSheetContent: React.FC<ComposerQuotaSheetContentProps>
           {/* 预付费余额 */}
           {credits && (
             <div className="flex items-center justify-between gap-2 px-1 text-mc-footnote">
-              <span className="shrink-0 text-[var(--mc-text-secondary)]">余额</span>
+              <span className="shrink-0 text-[var(--mc-text-secondary)]">{t.creditsBalance}</span>
               <span className="min-w-0 truncate tabular-nums font-medium text-[var(--mc-text-primary)]">
                 {credits.amount}
               </span>
@@ -858,7 +880,7 @@ export const ComposerQuotaSheetContent: React.FC<ComposerQuotaSheetContentProps>
             <>
               {unavailable && (
                 <p className="rounded-mc-md bg-[color-mix(in_srgb,var(--mc-warning)_10%,transparent)] px-3 py-1.5 text-mc-footnote text-[var(--mc-warning)]">
-                  部分账号额度不可用
+                  {t.partialAccountsUnavailable}
                 </p>
               )}
 
@@ -925,14 +947,14 @@ export const ComposerQuotaSheetContent: React.FC<ComposerQuotaSheetContentProps>
               {tableMode && (
                 <div
                   role={canSelectAccount ? 'radiogroup' : undefined}
-                  aria-label={canSelectAccount ? (role === 'bees' ? '子代理账号' : '账号') : undefined}
+                  aria-label={canSelectAccount ? (role === 'bees' ? t.beeAccountsAria : t.accountsAria) : undefined}
                   className="flex flex-col gap-0.5"
                 >
                   {cols.length > 0 && (
                     <div className="flex h-5 items-center px-2 text-mc-caption font-medium text-[var(--mc-text-tertiary)] select-none">
                       {canSelectAccount && <span className="w-6 shrink-0" aria-hidden="true" />}
                       <div className={`grid min-w-0 flex-1 items-center ${tableGridClass}`}>
-                        <span className="truncate">账号</span>
+                        <span className="truncate">{t.accountColHead}</span>
                         {cols.map((col) => (
                           <span key={col.shortLabel} className="truncate">
                             {col.shortLabel}
@@ -974,7 +996,7 @@ export const ComposerQuotaSheetContent: React.FC<ComposerQuotaSheetContentProps>
                               role="radio"
                               aria-checked={isSelected}
                               disabled={optionDisabled}
-                              aria-label={`选择账号 ${acc.displayName}`}
+                              aria-label={t.selectAccountAria(acc.displayName)}
                               onClick={() => handleSelectAccount(acc.accountID)}
                               className="flex h-7 w-6 shrink-0 items-center justify-start bg-transparent disabled:cursor-not-allowed"
                             >
@@ -1015,7 +1037,7 @@ export const ComposerQuotaSheetContent: React.FC<ComposerQuotaSheetContentProps>
                               {isRadio && currentAccountID === '' && acc.isActive && (
                                 <span className="inline-flex h-4 shrink-0 items-center gap-1 whitespace-nowrap rounded-mc-pill bg-[var(--mc-accent-subtle)] px-1.5 text-[10px] font-medium text-[var(--mc-accent)]">
                                   <span aria-hidden="true" className="h-1 w-1 rounded-full bg-current" />
-                                  在用
+                                  {t.activeAccountBadge}
                                 </span>
                               )}
                               {!isRadio && multiAccount && acc.plan && (
@@ -1120,7 +1142,7 @@ export const ComposerQuotaSheetContent: React.FC<ComposerQuotaSheetContentProps>
                         noReadingsOpen ? 'rotate-90' : ''
                       }`}
                     />
-                    <span>{groupNoReadings.length} 项无读数</span>
+                    <span>{t.noReadingsCount(groupNoReadings.length)}</span>
                   </button>
                   <div
                     aria-hidden={!noReadingsOpen}
@@ -1158,12 +1180,12 @@ export const ComposerQuotaSheetContent: React.FC<ComposerQuotaSheetContentProps>
           ) : loading ? (
             <div className="flex items-center gap-1.5 text-mc-footnote text-[var(--mc-text-secondary)]">
               <span className="h-3 w-3 shrink-0 animate-spin rounded-full border-2 border-[var(--mc-text-secondary)] border-t-transparent motion-reduce:animate-none" />
-              <span>正在加载额度…</span>
+              <span>{t.loadingQuota}</span>
             </div>
           ) : unavailable ? (
-            <p className="text-mc-footnote text-[var(--mc-warning)]">额度不可用</p>
+            <p className="text-mc-footnote text-[var(--mc-warning)]">{t.quotaUnavailable}</p>
           ) : (
-            <p className="text-mc-footnote text-[var(--mc-text-tertiary)]">暂无额度数据</p>
+            <p className="text-mc-footnote text-[var(--mc-text-tertiary)]">{t.noQuotaData}</p>
           )}
         </div>
       </div>
@@ -1188,6 +1210,7 @@ export const ComposerQuotaSheet: React.FC<ComposerQuotaSheetProps> = ({
   onRefresh,
   now
 }) => {
+  const t = useSafeMessages(componentsMessages);
   const [expandedRowKey, setExpandedRowKey] = useState<string | null>(null);
   const [noReadingsOpen, setNoReadingsOpen] = useState(false);
 
@@ -1212,7 +1235,7 @@ export const ComposerQuotaSheet: React.FC<ComposerQuotaSheetProps> = ({
       onRequestClose={onClose}
       size="bare"
       cardClassName="settings-sheet flex flex-col max-h-[calc(var(--app-height,100dvh)*0.92)] outline-none w-full max-w-full min-w-0 overflow-x-hidden"
-      ariaLabel={`${providerName} 额度`}
+      ariaLabel={t.providerQuotaAria(providerName)}
     >
       <ComposerQuotaSheetContent
         onClose={onClose}

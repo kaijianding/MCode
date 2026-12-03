@@ -4,9 +4,10 @@ import "github.com/egoist/mygo/ui"
 
 // sheetShortcuts 是「快捷键」面板：各功能分组的快捷键表放在面板里，页面只留一行入口。
 var sheetShortcuts = settingsSheet{
-	Width: 720,
-	ID:    "shortcuts",
-	Title: "快捷键",
+	Width:    720,
+	ID:       "shortcuts",
+	Title:    "快捷键",
+	TitleKey: "setCoreSheetShortcuts",
 	Body: func(c *ui.Context, st *SettingsState) {
 		renderShortcutTable(c, st, "")
 	},

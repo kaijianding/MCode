@@ -10,6 +10,9 @@ import {
   type GitExtCaller,
   type RemoteGitStashEntry
 } from '../context/remoteGitApi';
+import { useLang, useMessages } from '../i18n/LanguageProvider';
+import { commonMessages } from '../i18n/messages/common';
+import { gitPanelsMessages } from '../i18n/messages/gitPanels';
 import { ConfirmDialog } from './ConfirmDialog';
 import { ArrowDownIcon, ArrowPathIcon, ExclamationTriangleIcon, PlusIcon } from './Icons';
 
@@ -23,11 +26,11 @@ export interface GitStashPanelProps {
 }
 
 /** 把 RFC3339 时间显示成短格式，解析不到时退回原文。 */
-function gitExtFormatTime(value?: string): string {
+function gitExtFormatTime(value: string | undefined, locale: string): string {
   if (!value) return '';
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleString('zh-CN', {
+  return date.toLocaleString(locale, {
     month: '2-digit',
     day: '2-digit',
     hour: '2-digit',
@@ -41,6 +44,10 @@ export const GitStashPanel: React.FC<GitStashPanelProps> = ({
   onWorkspaceChanged,
   refreshToken = 0
 }) => {
+  const t = useMessages(gitPanelsMessages);
+  const tc = useMessages(commonMessages);
+  const lang = useLang();
+  const locale = lang === 'en' ? 'en-US' : 'zh-CN';
   const [entries, setEntries] = useState<RemoteGitStashEntry[]>([]);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -75,14 +82,14 @@ export const GitStashPanel: React.FC<GitStashPanelProps> = ({
       .catch((err: unknown) => {
         if (!mountedRef.current || reqId !== reqIdRef.current) return;
         setEntries([]);
-        setLoadError(err instanceof Error ? err.message : '读取贮藏列表失败');
+        setLoadError(err instanceof Error ? err.message : t.loadStashFailed);
       })
       .finally(() => {
         if (mountedRef.current && reqId === reqIdRef.current) {
           setLoading(false);
         }
       });
-  }, [call, refreshToken, reloadToken, threadID]);
+  }, [call, refreshToken, reloadToken, t, threadID]);
 
   const reload = useCallback(() => {
     setReloadToken((prev) => prev + 1);
@@ -101,13 +108,13 @@ export const GitStashPanel: React.FC<GitStashPanelProps> = ({
       onWorkspaceChanged();
     } catch (err) {
       if (!mountedRef.current) return;
-      setActionError(err instanceof Error ? err.message : '贮藏当前改动失败');
+      setActionError(err instanceof Error ? err.message : t.stashChangesFailed);
     } finally {
       if (mountedRef.current) {
         setBusyKey(null);
       }
     }
-  }, [busyKey, call, onWorkspaceChanged, pushMessage, reload, threadID]);
+  }, [busyKey, call, onWorkspaceChanged, pushMessage, reload, t, threadID]);
 
   // 恢复最近一条贮藏（恢复后该记录从列表移除）
   const handlePop = useCallback(async () => {
@@ -121,13 +128,13 @@ export const GitStashPanel: React.FC<GitStashPanelProps> = ({
       onWorkspaceChanged();
     } catch (err) {
       if (!mountedRef.current) return;
-      setActionError(err instanceof Error ? err.message : '恢复贮藏失败');
+      setActionError(err instanceof Error ? err.message : t.popStashFailed);
     } finally {
       if (mountedRef.current) {
         setBusyKey(null);
       }
     }
-  }, [busyKey, call, onWorkspaceChanged, reload, threadID]);
+  }, [busyKey, call, onWorkspaceChanged, reload, t, threadID]);
 
   // 应用指定序号的贮藏，记录保留
   const handleApply = useCallback(async (entry: RemoteGitStashEntry) => {
@@ -141,13 +148,13 @@ export const GitStashPanel: React.FC<GitStashPanelProps> = ({
       onWorkspaceChanged();
     } catch (err) {
       if (!mountedRef.current) return;
-      setActionError(err instanceof Error ? err.message : '应用贮藏失败');
+      setActionError(err instanceof Error ? err.message : t.applyStashFailed);
     } finally {
       if (mountedRef.current) {
         setBusyKey(null);
       }
     }
-  }, [busyKey, call, onWorkspaceChanged, reload, threadID]);
+  }, [busyKey, call, onWorkspaceChanged, reload, t, threadID]);
 
   // 删除指定序号的贮藏记录（确认弹窗里点确认后执行）
   const handleDrop = useCallback(async () => {
@@ -162,13 +169,13 @@ export const GitStashPanel: React.FC<GitStashPanelProps> = ({
       reload();
     } catch (err) {
       if (!mountedRef.current) return;
-      setActionError(err instanceof Error ? err.message : '删除贮藏记录失败');
+      setActionError(err instanceof Error ? err.message : t.dropStashFailed);
     } finally {
       if (mountedRef.current) {
         setBusyKey(null);
       }
     }
-  }, [busyKey, call, pendingDrop, reload, threadID]);
+  }, [busyKey, call, pendingDrop, reload, t, threadID]);
 
   const busy = busyKey !== null;
 
@@ -176,7 +183,7 @@ export const GitStashPanel: React.FC<GitStashPanelProps> = ({
     <div className="space-y-3">
       {/* 贮藏当前改动 */}
       <div className="p-3.5 rounded-xl border border-[var(--border)] bg-[var(--card)] space-y-2">
-        <span className="block text-xs font-semibold text-[var(--foreground)]">贮藏当前改动</span>
+        <span className="block text-xs font-semibold text-[var(--foreground)]">{t.stashCurrentChanges}</span>
         <input
           type="text"
           value={pushMessage}
@@ -184,7 +191,7 @@ export const GitStashPanel: React.FC<GitStashPanelProps> = ({
             setPushMessage(event.target.value);
             setActionError(null);
           }}
-          placeholder="贮藏说明（可选），例如 before rebase"
+          placeholder={t.stashMessagePlaceholder}
           disabled={busy}
           className="w-full min-h-[44px] rounded-lg border border-[var(--input-border)] bg-[var(--card)] px-2.5 text-xs text-[var(--foreground)] outline-none focus:border-[var(--primary)]"
         />
@@ -197,17 +204,17 @@ export const GitStashPanel: React.FC<GitStashPanelProps> = ({
           {busyKey === 'push' ? (
             <>
               <span className="loading-spinner loading-spinner--small shrink-0" />
-              <span>贮藏中...</span>
+              <span>{t.stashing}</span>
             </>
           ) : (
             <>
               <PlusIcon className="w-4 h-4" />
-              <span>贮藏当前改动</span>
+              <span>{t.stashCurrentChanges}</span>
             </>
           )}
         </button>
         <p className="text-mc-caption text-[var(--foreground-muted)] leading-relaxed">
-          贮藏会把工作区未提交的改动收起来，工作区回到干净状态，之后可应用或恢复。
+          {t.stashHelpText}
         </p>
       </div>
 
@@ -232,7 +239,7 @@ export const GitStashPanel: React.FC<GitStashPanelProps> = ({
             disabled={loading}
             className="inline-alert__action min-h-[44px] px-2 flex items-center"
           >
-            重试
+            {tc.retry}
           </button>
         </div>
       )}
@@ -240,16 +247,16 @@ export const GitStashPanel: React.FC<GitStashPanelProps> = ({
       {loading && entries.length === 0 && (
         <div className="empty-state">
           <span className="loading-spinner mb-1" />
-          <h2>正在读取贮藏列表</h2>
-          <p className="text-xs text-[var(--foreground-muted)]">正在与 Mac 宿主通信...</p>
+          <h2>{t.loadingStashListHeading}</h2>
+          <p className="text-xs text-[var(--foreground-muted)]">{t.communicatingWithMac}</p>
         </div>
       )}
 
       {!loading && !loadError && entries.length === 0 && (
         <div className="empty-state">
-          <h2>暂无贮藏记录</h2>
+          <h2>{t.noStashesHeading}</h2>
           <p className="text-xs text-[var(--foreground-muted)]">
-            贮藏当前改动后，记录会出现在这里。
+            {t.noStashesDesc}
           </p>
         </div>
       )}
@@ -258,21 +265,21 @@ export const GitStashPanel: React.FC<GitStashPanelProps> = ({
         <div className="space-y-1.5">
           <div className="flex items-center justify-between gap-2 px-0.5">
             <span className="text-xs font-semibold text-[var(--foreground)]">
-              贮藏记录 ({entries.length})
+              {t.stashEntriesCount(entries.length)}
             </span>
             <button
               type="button"
               onClick={() => void handlePop()}
               disabled={busy}
               className="secondary-button min-h-[44px] px-2.5 text-xs"
-              title="恢复最新一条贮藏，并从贮藏列表删除"
+              title={t.popLatestTitle}
             >
               {busyKey === 'pop' ? (
                 <span className="loading-spinner loading-spinner--small shrink-0" />
               ) : (
                 <ArrowDownIcon className="w-3.5 h-3.5" />
               )}
-              <span>恢复最新</span>
+              <span>{t.popLatest}</span>
             </button>
           </div>
 
@@ -289,7 +296,7 @@ export const GitStashPanel: React.FC<GitStashPanelProps> = ({
                   <span className="select-text block font-mono text-mc-caption text-[var(--foreground-muted)] break-all">
                     {entry.ref}
                     {entry.branch ? ` · ${entry.branch}` : ''}
-                    {entry.createdAt ? ` · ${gitExtFormatTime(entry.createdAt)}` : ''}
+                    {entry.createdAt ? ` · ${gitExtFormatTime(entry.createdAt, locale)}` : ''}
                   </span>
                 </div>
                 <div className="flex items-center gap-1.5">
@@ -298,23 +305,23 @@ export const GitStashPanel: React.FC<GitStashPanelProps> = ({
                     onClick={() => void handleApply(entry)}
                     disabled={busy}
                     className="secondary-button min-h-[44px] px-2.5 text-xs"
-                    title="应用这条贮藏，记录保留"
+                    title={t.applyStashTitle}
                   >
                     {busyKey === `apply-${entry.index}` ? (
                       <span className="loading-spinner loading-spinner--small shrink-0" />
                     ) : (
                       <ArrowPathIcon className="w-3.5 h-3.5" />
                     )}
-                    <span>应用</span>
+                    <span>{t.apply}</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => setPendingDrop(entry)}
                     disabled={busy}
                     className="secondary-button min-h-[44px] px-2.5 text-xs text-[var(--danger-foreground)]"
-                    title="删除这条贮藏记录"
+                    title={t.dropStashTitle}
                   >
-                    <span>删除</span>
+                    <span>{tc.delete}</span>
                   </button>
                 </div>
               </li>
@@ -325,13 +332,13 @@ export const GitStashPanel: React.FC<GitStashPanelProps> = ({
 
       <ConfirmDialog
         isOpen={pendingDrop !== null}
-        title="删除贮藏记录"
+        title={t.dropStashDialogTitle}
         message={
           pendingDrop
-            ? `确认删除 ${pendingDrop.ref}${pendingDrop.message ? `（${pendingDrop.message}）` : ''}？删除后无法恢复，工作区不受影响。`
+            ? t.dropStashDialogMessage(pendingDrop.ref, pendingDrop.message)
             : ''
         }
-        confirmLabel="删除"
+        confirmLabel={tc.delete}
         confirmVariant="danger"
         isLoading={pendingDrop !== null && busyKey === `drop-${pendingDrop.index}`}
         onConfirm={() => void handleDrop()}

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
 )
 
 type stewardResult struct {
@@ -51,7 +52,7 @@ func renderStewardResult(c *ui.Context, s *chatState, m Message, liveID, lastLiv
 
 	text := result.Title + "：" + result.Summary
 	if result.Status == "failed" {
-		text = "没能完成「" + result.Title + "」：" + result.Summary
+		text = locale.T("tlStewardTaskFailed", "title", result.Title, "summary", result.Summary)
 	} else if result.Owner {
 		text = result.Summary
 	}
@@ -70,7 +71,7 @@ func renderStewardResult(c *ui.Context, s *chatState, m Message, liveID, lastLiv
 						renderStewardTaskChip(c, s, "steward-result-open-"+m.ID, task)
 					} else {
 						Button(c.Key("steward-result-open-"+m.ID), ButtonOpts{
-							Text:    "打开任务",
+							Text:    locale.T("tlStewardOpenTask"),
 							Variant: ButtonSecondary,
 							Size:    ControlMD,
 							OnClick: func() {
@@ -226,20 +227,20 @@ func renderStewardTaskBand(c *ui.Context, s *chatState, selectedID string) {
 	}
 	label := kanbanStatusBadge(task)
 	if label == "" {
-		label = "未知状态"
+		label = locale.T("tlStewardUnknownStatus")
 	}
 	reason := strings.TrimSpace(snapshot.ResultSummary)
 	if snapshot.Status == "waiting" {
 		if reason == "" {
 			switch snapshot.WaitKind {
 			case "human":
-				reason = "待你处理"
+				reason = locale.T("tlStewardWaitHuman")
 			case "machine":
-				reason = "等待条件满足"
+				reason = locale.T("tlStewardWaitMachine")
 			case "children":
-				reason = "等待子任务"
+				reason = locale.T("tlStewardWaitChildren")
 			default:
-				reason = "等待中"
+				reason = locale.T("tlStewardWaiting")
 			}
 		}
 		if at := stewardWakeLocalTime(snapshot.WakeAt); at != "" {
@@ -269,7 +270,7 @@ func renderStewardTaskBand(c *ui.Context, s *chatState, selectedID string) {
 		}
 		if canCancel {
 			Button(c.Key("steward-task-cancel-"+snapshot.ID), ButtonOpts{
-				Text:     "取消任务",
+				Text:     locale.T("tlStewardCancelTask"),
 				Variant:  ButtonSecondary,
 				Size:     ControlSM,
 				Disabled: busy,

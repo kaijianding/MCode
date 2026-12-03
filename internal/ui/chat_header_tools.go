@@ -1,13 +1,13 @@
 package mcodeui
 
 import (
-	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/config"
+	"mcode/internal/locale"
 )
 
 // headerScriptsState 维护标题栏脚本菜单的交互状态，只在 UI 线程读写（按 chatState 附加）。
@@ -59,7 +59,7 @@ func renderHeaderScriptsMenuButton(c *ui.Context, s *chatState, threadID string)
 
 	trigger := IconButton(c.Key("chat-header-scripts-btn-unified"), IconButtonProps{
 		Icon:   IconPlay(),
-		Label:  "运行项目脚本",
+		Label:  locale.T("cmpToolsRunScript"),
 		Active: hs.scriptsMenuOpen,
 		OnClick: func() {
 			togglePopoverOpen(&hs.scriptsMenuOpen)
@@ -127,7 +127,7 @@ func renderHeaderScriptsMenuRows(c *ui.Context, s *chatState, threadID string, c
 		FocusGroup(ui.Vertical).
 		Children(func() {
 			if loaded && len(scripts) == 0 {
-				ui.Text(c, "暂无可用脚本").
+				ui.Text(c, locale.T("cmpToolsNoScripts")).
 					FontSize(uiFont(TypeFootnote)).
 					TextColor(ThemeSecondaryText(c)).
 					Padding(Space1, Space3)
@@ -170,10 +170,10 @@ func renderHeaderScriptsMenuRows(c *ui.Context, s *chatState, threadID string, c
 			}
 
 			// 只有项目脚本能在弹窗里编辑，package.json 脚本只读展示。
-			label := "添加脚本…"
+			label := locale.T("cmpToolsAddScript")
 			for _, sc := range scripts {
 				if sc.Kind == "project" {
-					label = "编辑脚本…"
+					label = locale.T("cmpToolsEditScript")
 					break
 				}
 			}
@@ -194,7 +194,7 @@ func renderHeaderScriptsMenuRows(c *ui.Context, s *chatState, threadID string, c
 
 // renderHeaderScriptsExpandRow 渲染脚本菜单的「全部脚本（n）」折叠行；点击只展开/收起，不关闭菜单。
 func renderHeaderScriptsExpandRow(c *ui.Context, s *chatState, mn *headerScriptsState, total int) {
-	label := "全部脚本（" + strconv.Itoa(total) + "）"
+	label := locale.T("cmpToolsAllScriptsCount", "count", total)
 	more := ui.ButtonBase(c.Key("chat-header-script-toggle-all")).
 		Label(label).
 		Padding(Space2, Space3).
@@ -380,7 +380,7 @@ func cachedOpenInAppsFresh(s *chatState, wb config.WorkbenchConfig) ([]openInApp
 
 func (s *chatState) openInWithApp(app openInApp, dir string) {
 	if err := openInWithApp(app, dir); err != nil {
-		s.setToast("打开失败: " + err.Error())
+		s.setToast(locale.T("cmpToolsOpenFailed", "err", err.Error()))
 	}
 }
 
@@ -416,7 +416,7 @@ func renderHeaderOpenInButton(c *ui.Context, s *chatState, threadID string) {
 
 	trigger := IconButton(c.Key("chat-header-open-in-btn-unified"), IconButtonProps{
 		Icon:   IconSquareArrowOutUpRight(),
-		Label:  "在其它应用中打开",
+		Label:  locale.T("cmpToolsOpenInOtherApp"),
 		Active: hs.openInMenuOpen,
 		OnClick: func() {
 			togglePopoverOpen(&hs.openInMenuOpen)
@@ -475,15 +475,15 @@ func renderHeaderOpenInMenuRows(c *ui.Context, s *chatState, dir string, closeMe
 	// 终端读取 General.TerminalShell 配置的终端应用，空则默认 Terminal。
 	menuRow(c, menuRowProps{
 		Key:   "chat-header-open-in-unified-terminal",
-		Label: "在终端中打开",
+		Label: locale.T("cmpToolsOpenInTerminal"),
 		Icon:  IconTerminal(),
-		Title: "在终端中打开",
+		Title: locale.T("cmpToolsOpenInTerminal"),
 		OnClick: func() {
 			if closeMenu != nil {
 				closeMenu()
 			}
 			if err := openDirInExternalTerminal(dir, getTerminalConfiguredShell(s)); err != nil {
-				s.setToast("打开终端失败: " + err.Error())
+				s.setToast(locale.T("cmpToolsOpenTerminalFailed", "err", err.Error()))
 			}
 			s.invalidate()
 		},
@@ -511,23 +511,23 @@ func renderHeaderOpenInMenuRows(c *ui.Context, s *chatState, dir string, closeMe
 		Margin(4, 4, 4, 4)
 	menuRow(c, menuRowProps{
 		Key:   "chat-header-open-in-unified-copy-path",
-		Label: "复制路径",
+		Label: locale.T("cmpToolsCopyPath"),
 		Icon:  IconCopy(),
-		Title: "复制路径",
+		Title: locale.T("cmpToolsCopyPath"),
 		OnClick: func() {
 			if closeMenu != nil {
 				closeMenu()
 			}
 			c.WriteClipboard(dir)
-			s.setToast("已复制路径")
+			s.setToast(locale.T("cmpToolsCopiedPath"))
 			s.invalidate()
 		},
 	})
 	menuRow(c, menuRowProps{
 		Key:     "chat-header-open-in-unified-custom",
-		Label:   "自定义…",
+		Label:   locale.T("cmpToolsCustomize"),
 		Icon:    IconSettings(),
-		Title:   "自定义…",
+		Title:   locale.T("cmpToolsCustomize"),
 		OnClick: openSettings,
 	})
 }

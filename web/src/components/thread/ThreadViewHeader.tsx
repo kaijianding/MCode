@@ -1,6 +1,8 @@
 // 会话头部：返回键、标题、副标题（项目 · 分支/工作区）、搜索与合并后的 ⋯ 菜单入口
 
 import React from 'react';
+import { useMessages } from '../../i18n/LanguageProvider';
+import { threadMessages } from '../../i18n/messages/thread';
 import type { ConnectionState, RemoteThreadSummary } from '../../types/contract';
 import type { RemoteSwarmState } from '../../types/swarm';
 import { ChevronRightIcon, EllipsisHorizontalIcon, SearchIcon } from '../Icons';
@@ -68,6 +70,7 @@ export const ThreadViewHeader = React.memo(function ThreadViewHeader({
   isRunning,
   onOpenChanges
 }: ThreadViewHeaderProps) {
+  const t = useMessages(threadMessages);
   // 排队中的子代理也算未结束，⋯ 上的指示点与角标不能漏掉它们
   const runningBeeCount = swarmState?.bees?.filter((h) => h.status === 'running').length ?? 0;
   const activeBeeCount = runningBeeCount + (swarmState?.queued ?? 0);
@@ -89,16 +92,16 @@ export const ThreadViewHeader = React.memo(function ThreadViewHeader({
         <button
           type="button"
           onClick={onBack}
-          aria-label="返回会话列表"
+          aria-label={t.backToChats}
           className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center gap-0.5 -ml-1.5 px-2 rounded-xl text-xs font-medium text-[var(--foreground)] hover:bg-[var(--user-bubble)] transition active:scale-95"
         >
           <ChevronRightIcon className="w-4 h-4 rotate-180" />
-          <span>会话</span>
+          <span>{t.chatsTitle}</span>
         </button>
       )}
       <div className="min-w-0 flex-1">
         <div className="text-[16px] sm:text-mc-page-title font-semibold text-[var(--foreground)] truncate leading-tight">
-          {latestSummary.title || '未命名会话'}
+          {latestSummary.title || t.unnamedChat}
         </div>
         <div className="min-w-0 flex items-center gap-2 text-mc-footnote text-[var(--foreground-muted)] leading-normal">
           <span className="flex-1 min-w-0 truncate">{subtitle}</span>
@@ -108,7 +111,7 @@ export const ThreadViewHeader = React.memo(function ThreadViewHeader({
               <button
                 type="button"
                 onClick={() => void reconnect()}
-                aria-label={connectionState === 'reconnecting' ? '正在重连' : '未连接，点击重连'}
+                aria-label={connectionState === 'reconnecting' ? t.reconnectingAria : t.disconnectedAria}
                 className="shrink-0 inline-flex items-center gap-1.5 text-mc-caption sm:text-mc-footnote text-[var(--danger-foreground)] hover:underline active:opacity-75 -my-0.5 py-0.5 px-1 -mx-1 rounded"
               >
                 <span
@@ -119,7 +122,7 @@ export const ThreadViewHeader = React.memo(function ThreadViewHeader({
                   }`}
                 />
                 <span className="tabular-nums">
-                  {connectionState === 'reconnecting' ? '正在重连…' : '未连接 · 点击重连'}
+                  {connectionState === 'reconnecting' ? t.reconnecting : t.disconnectedTapReconnect}
                 </span>
               </button>
             ) : swarmState?.isBee ? (
@@ -157,11 +160,13 @@ export const ThreadViewHeader = React.memo(function ThreadViewHeader({
                 <span>
                   {isThreadBusy(latestSummary)
                     ? latestSummary.isRunning
-                      ? `运行中 ${Math.floor(turnElapsedSeconds / 60)}:${(turnElapsedSeconds % 60).toString().padStart(2, '0')}`
-                      : '运行中'
+                      ? t.runningElapsed(
+                          `${Math.floor(turnElapsedSeconds / 60)}:${(turnElapsedSeconds % 60).toString().padStart(2, '0')}`
+                        )
+                      : t.running
                     : backgroundWait > 0
                       ? backgroundWaitStatusText(backgroundWait)
-                      : '正在同步…'}
+                      : t.syncing}
                 </span>
               </span>
             )
@@ -173,7 +178,7 @@ export const ThreadViewHeader = React.memo(function ThreadViewHeader({
       <button
         type="button"
         onClick={onToggleFind}
-        aria-label="在会话内查找"
+        aria-label={t.findInChat}
         aria-expanded={findOpen}
         className={`min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-xl transition active:scale-95 ${
           findOpen
@@ -198,10 +203,10 @@ export const ThreadViewHeader = React.memo(function ThreadViewHeader({
         }}
         aria-label={
           swarmState?.isBee
-            ? '子代理操作'
+            ? t.beeActions
             : activeBeeCount > 0
-              ? `会话操作，${activeBeeCount} 个子代理进行中`
-              : '会话操作'
+              ? t.chatActionsWithBees(activeBeeCount)
+              : t.chatActions
         }
         aria-expanded={swarmState?.isBee ? Boolean(beeMenuOpen) : undefined}
         className="relative min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-xl text-[var(--foreground-muted)] hover:bg-[var(--user-bubble)] hover:text-[var(--foreground)] transition active:scale-95"

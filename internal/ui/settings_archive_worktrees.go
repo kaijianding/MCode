@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"mcode/internal/git"
+	"mcode/internal/locale"
 )
 
 // archiveWorktreeItem 描述归档页「Worktree 清理」区块中的一条扫描结果。
@@ -194,7 +195,7 @@ func fetchArchiveWorktreesWorker(st *SettingsState, client Client) {
 // （后端对每个仓库只做一遍 git 扫描），这里不再逐项目重复扫描。
 func scanProjectWorktrees(client Client, dataDir string) ([]archiveWorktreeItem, error) {
 	if client == nil {
-		return nil, fmt.Errorf("客户端不可用")
+		return nil, fmt.Errorf("%s", locale.T("setExtClientUnavailable"))
 	}
 	// 扫描本身不再需要 git 执行器，但清理逻辑依赖这里设置的受管 worktree 基目录。
 	_ = archiveWorktreeGitRunner(dataDir)
@@ -204,12 +205,12 @@ func scanProjectWorktrees(client Client, dataDir string) ([]archiveWorktreeItem,
 	infos, err := client.ScanWorktrees(ctx)
 	if err != nil {
 		if ctx.Err() != nil {
-			return nil, fmt.Errorf("扫描超时（超过 %d 秒），请稍后重试", int(archiveWorktreeScanTimeout.Seconds()))
+			return nil, fmt.Errorf("%s", locale.T("setExtWorktreeScanTimeout", "seconds", int(archiveWorktreeScanTimeout.Seconds())))
 		}
-		return nil, fmt.Errorf("扫描 Worktree 失败: %w", err)
+		return nil, fmt.Errorf("%s: %w", locale.T("setExtWorktreeScanErrPrefix"), err)
 	}
 	if ctx.Err() != nil {
-		return nil, fmt.Errorf("扫描超时（超过 %d 秒），请稍后重试", int(archiveWorktreeScanTimeout.Seconds()))
+		return nil, fmt.Errorf("%s", locale.T("setExtWorktreeScanTimeout", "seconds", int(archiveWorktreeScanTimeout.Seconds())))
 	}
 	items := make([]archiveWorktreeItem, 0, len(infos))
 	seen := make(map[string]bool, len(infos))
@@ -295,11 +296,11 @@ func purgeArchiveWorktrees(st *SettingsState, targets []archiveWorktreeItem, all
 		globalArchiveWorktreeState.resultFailed = failed
 		switch {
 		case len(failed) == 0:
-			globalArchiveWorktreeState.resultText = fmt.Sprintf("已清理 %d 个 Worktree，回收约 %s 磁盘空间", removed, formatFileSize(freed))
+			globalArchiveWorktreeState.resultText = locale.T("setExtWorktreePurgeOk", "count", removed, "size", formatFileSize(freed))
 		case removed == 0:
-			globalArchiveWorktreeState.resultText = fmt.Sprintf("清理失败：%d 个 Worktree 未被删除", len(failed))
+			globalArchiveWorktreeState.resultText = locale.T("setExtWorktreePurgeFail", "count", len(failed))
 		default:
-			globalArchiveWorktreeState.resultText = fmt.Sprintf("已清理 %d 个 Worktree（回收约 %s），%d 个失败", removed, formatFileSize(freed), len(failed))
+			globalArchiveWorktreeState.resultText = locale.T("setExtWorktreePurgePartial", "removed", removed, "size", formatFileSize(freed), "failed", len(failed))
 		}
 		globalArchiveWorktreeState.mu.Unlock()
 		if st != nil {
@@ -324,7 +325,7 @@ func closeArchiveWorktreeConfirm(st *SettingsState) {
 // renderArchiveWorktreeSection 渲染归档页「Worktree 清理」区块：
 // 列出各项目遗留的 worktree（含孤立目录、已合入、有未提交改动），勾选后确认清理。
 func renderArchiveWorktreeSection(c *ui.Context, st *SettingsState) {
-	renderArchiveWorktreeSectionWithTitle(c, st, "Worktree 清理")
+	renderArchiveWorktreeSectionWithTitle(c, st, locale.T("setExtWorktreeCleanup"))
 }
 
 // renderArchiveWorktreeSectionWithTitle 渲染「Worktree 清理」区块，允许按入口控制是否显示卡片外小标题。
@@ -363,7 +364,7 @@ func renderArchiveWorktreeSectionWithTitle(c *ui.Context, st *SettingsState, tit
 			Children(func() {
 				Button(c.Key("btn-archive-wt-scan"), ButtonOpts{
 					Icon:     IconRefreshCw(),
-					Text:     "扫描",
+					Text:     locale.T("setExtScan"),
 					Variant:  ButtonSecondary,
 					Size:     ControlMD,
 					Disabled: scanning || purging,
@@ -371,7 +372,7 @@ func renderArchiveWorktreeSectionWithTitle(c *ui.Context, st *SettingsState, tit
 				})
 				Button(c.Key("btn-archive-wt-purge"), ButtonOpts{
 					Icon:     IconTrash2(),
-					Text:     "清理所选",
+					Text:     locale.T("setExtWorktreePurgeSelected"),
 					Variant:  ButtonDanger,
 					Size:     ControlMD,
 					Disabled: scanning || purging || len(selectedItems) == 0,
@@ -391,7 +392,7 @@ func renderArchiveWorktreeSectionWithTitle(c *ui.Context, st *SettingsState, tit
 
 		switch {
 		case client == nil:
-			ui.Text(c, "客户端不可用，无法扫描 Worktree。").
+			ui.Text(c, locale.T("setExtWorktreeClientUnavailable")).
 				FontSize(uiFont(TypeBody)).
 				TextColor(ThemeSecondaryText(c)).
 				Padding(settingsCompactPadX, Space5)
@@ -401,7 +402,7 @@ func renderArchiveWorktreeSectionWithTitle(c *ui.Context, st *SettingsState, tit
 				Gap(Space2).
 				AlignItems(ui.Center).
 				Children(func() {
-					LoadingIndicator(c, nil, "正在扫描 Worktree…", IconSM)
+					LoadingIndicator(c, nil, locale.T("setExtWorktreeScanning"), IconSM)
 				})
 		case scanErr != "":
 			ui.Row(c.Key("archive-wt-scan-error")).
@@ -409,19 +410,19 @@ func renderArchiveWorktreeSectionWithTitle(c *ui.Context, st *SettingsState, tit
 				Gap(Space3).
 				AlignItems(ui.Center).
 				Children(func() {
-					ui.Text(c, "扫描失败："+scanErr).
+					ui.Text(c, locale.T("setExtWorktreeScanFailed", "err", scanErr)).
 						FontSize(uiFont(TypeBody)).
 						TextColor(ThemeDanger(c)).
 						Grow(1)
 					Button(c.Key("btn-archive-wt-retry"), ButtonOpts{
-						Text:    "重试",
+						Text:    locale.T("commonRetry"),
 						Variant: ButtonSecondary,
 						Size:    ControlMD,
 						OnClick: func() { loadArchiveWorktrees(st) },
 					})
 				})
 		case len(items) == 0:
-			ui.Text(c, "没有发现遗留的 Worktree。").
+			ui.Text(c, locale.T("setExtWorktreeEmpty")).
 				FontSize(uiFont(TypeBody)).
 				TextColor(ThemeSecondaryText(c)).
 				Padding(settingsCompactPadX, Space5)
@@ -450,7 +451,7 @@ func renderArchiveWorktreeSectionWithTitle(c *ui.Context, st *SettingsState, tit
 				Gap(Space2).
 				AlignItems(ui.Center).
 				Children(func() {
-					LoadingIndicator(c, nil, "正在清理所选 Worktree…", IconSM)
+					LoadingIndicator(c, nil, locale.T("setExtWorktreePurging"), IconSM)
 				})
 		}
 
@@ -519,7 +520,7 @@ func renderArchiveWorktreeRow(c *ui.Context, st *SettingsState, it archiveWorktr
 					SingleLine()
 				branch := it.Branch
 				if branch == "" {
-					branch = "（未关联分支）"
+					branch = locale.T("setExtWorktreeNoBranch")
 				}
 				ui.Text(c, branch).
 					FontSize(uiFont(TypeCaption)).
@@ -532,16 +533,16 @@ func renderArchiveWorktreeRow(c *ui.Context, st *SettingsState, it archiveWorktr
 				TextColor(ThemeSecondaryText(c))
 
 			if it.InUse {
-				renderWorktreeTag(c, key+"-tag-inuse", "使用中", ThemeDanger(c))
+				renderWorktreeTag(c, key+"-tag-inuse", locale.T("setExtWorktreeInUse"), ThemeDanger(c))
 			}
 			if archiveWtItemDirty(it) {
-				renderWorktreeTag(c, key+"-tag-dirty", "有未提交改动", ThemeWarning(c))
+				renderWorktreeTag(c, key+"-tag-dirty", locale.T("setExtWorktreeDirty"), ThemeWarning(c))
 			}
 			if it.Orphan {
-				renderWorktreeTag(c, key+"-tag-orphan", "孤立", ThemeSecondaryText(c))
+				renderWorktreeTag(c, key+"-tag-orphan", locale.T("setExtWorktreeOrphan"), ThemeSecondaryText(c))
 			}
 			if it.Merged {
-				renderWorktreeTag(c, key+"-tag-merged", "已合入", ThemeAccent(c))
+				renderWorktreeTag(c, key+"-tag-merged", locale.T("setExtWorktreeMerged"), ThemeAccent(c))
 			}
 		})
 }
@@ -558,11 +559,11 @@ func renderArchiveWorktreeConfirmModal(c *ui.Context, st *SettingsState, targets
 	for _, it := range targets {
 		branch := it.Branch
 		if branch == "" {
-			branch = "（未关联分支）"
+			branch = locale.T("setExtWorktreeNoBranch")
 		}
 		line := fmt.Sprintf("%s · %s · %s", it.Path, branch, formatFileSize(it.SizeBytes))
 		if archiveWtItemDirty(it) {
-			line += "（有未提交改动）"
+			line += locale.T("setExtWorktreeDirtyParen")
 		}
 		detail = append(detail, line)
 	}
@@ -572,11 +573,11 @@ func renderArchiveWorktreeConfirmModal(c *ui.Context, st *SettingsState, targets
 		Open:            true,
 		Tone:            ConfirmDanger,
 		CancelAutoFocus: true,
-		Title:           "清理 Worktree",
-		Body:            fmt.Sprintf("将彻底删除以下 %d 个 Worktree，共约 %s，目录删除后无法恢复：", len(targets), formatFileSize(archiveWtTotalSize(targets))),
+		Title:           locale.T("setExtWorktreeConfirmTitle"),
+		Body:            locale.T("setExtWorktreeConfirmBody", "count", len(targets), "size", formatFileSize(archiveWtTotalSize(targets))),
 		Detail:          detail,
-		ConfirmLabel:    "确认删除",
-		CancelLabel:     "取消",
+		ConfirmLabel:    locale.T("setExtConfirmDelete"),
+		CancelLabel:     locale.T("commonCancel"),
 		ConfirmDisabled: !archiveWtCanConfirm(targets, *dirtyConfirmed),
 		// 含未提交改动时必须先勾选确认，否则确认按钮保持禁用。
 		Footer: func() {
@@ -590,7 +591,7 @@ func renderArchiveWorktreeConfirmModal(c *ui.Context, st *SettingsState, targets
 				Gap(Space2).
 				Background(ThemeDanger(c).Alpha(0.12)).
 				Children(func() {
-					ui.Text(c, fmt.Sprintf("其中 %d 个存在未提交改动，删除后这些改动将无法恢复：", len(dirtyItems))).
+					ui.Text(c, locale.T("setExtWorktreeDirtyCount", "count", len(dirtyItems))).
 						FontSize(uiFont(TypeFootnote)).
 						FontWeight(600).
 						TextColor(ThemeDanger(c))
@@ -604,7 +605,7 @@ func renderArchiveWorktreeConfirmModal(c *ui.Context, st *SettingsState, targets
 						Gap(Space2).
 						AlignItems(ui.Center).
 						Children(func() {
-							cb := ui.Checkbox(c.Key("modal-archive-wt-dirty-confirm"), dirtyConfirmed, "我确认丢弃这些未提交改动")
+							cb := ui.Checkbox(c.Key("modal-archive-wt-dirty-confirm"), dirtyConfirmed, locale.T("setExtWorktreeConfirmDirty"))
 							if cb.Changed() && st != nil {
 								st.invalidate()
 							}

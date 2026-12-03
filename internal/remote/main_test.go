@@ -6,9 +6,17 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/egoist/mygo/i18n"
+	"mcode/internal/locale"
 )
 
 func TestMain(m *testing.M) {
+	// 界面文案固定为 zh-Hans：mygo 会缓存首次解析的语言，所以用 SetLocaleFunc 而不是环境变量。
+	i18n.SetLocaleFunc(func() string { return "zh-Hans" })
+	if got := locale.T("commonCancel"); got != "取消" {
+		panic("测试语言未固定为 zh-Hans：" + got)
+	}
 	simulatedReplyStepDelay = time.Millisecond
 
 	// handoff 预览默认调用模型生成分支名（最长 8 秒）；测试统一替换为空返回值，

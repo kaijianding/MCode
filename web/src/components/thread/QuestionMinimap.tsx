@@ -7,6 +7,9 @@ import { SheetFrame } from '../sheet/SheetFrame';
 
 import React from 'react';
 import { createPortal } from 'react-dom';
+import { useMessages } from '../../i18n/LanguageProvider';
+import { commonMessages } from '../../i18n/messages/common';
+import { threadMessages } from '../../i18n/messages/thread';
 import type { ThreadMessage } from '../ThreadTimeline';
 import { isHiddenTimelineMessage } from '../ThreadTimeline';
 import { formatRelativeTime } from '../../utils/date';
@@ -143,6 +146,8 @@ export interface QuestionMinimapProps {
 }
 
 export const QuestionMinimap: React.FC<QuestionMinimapProps> = ({ data, containerRef, onJump }) => {
+  const t = useMessages(threadMessages);
+  const c = useMessages(commonMessages);
   const entries = data.entries;
   const canHover = useHoverCapable();
   const frameRef = React.useRef<HTMLDivElement | null>(null);
@@ -246,8 +251,8 @@ export const QuestionMinimap: React.FC<QuestionMinimapProps> = ({ data, containe
     const color = isActive ? 'var(--primary)' : isHovered ? 'var(--foreground)' : 'var(--foreground-muted)';
     const opacity = isActive ? 1 : isHovered ? 0.9 : 0.34;
     const label = isPlus
-      ? `跳到更早的 ${row.plus} 条提问中的第 1 条`
-      : `跳到第 ${row.entry.ordinal} 条提问`;
+      ? t.jumpToFirstOfEarlierQuestions(row.plus)
+      : t.jumpToQuestion(row.entry.ordinal);
     const tick = (
       <span
         aria-hidden="true"
@@ -266,7 +271,7 @@ export const QuestionMinimap: React.FC<QuestionMinimapProps> = ({ data, containe
           <button
             type="button"
             aria-label={label}
-            title={isPlus ? `更早的 ${row.plus} 条提问` : row.entry.text}
+            title={isPlus ? t.earlierQuestionsTitle(row.plus) : row.entry.text}
             onMouseEnter={() => setHovered(rowIndex)}
             onMouseLeave={() => { if (!dragRef.current) setHovered((previous) => (previous === rowIndex ? null : previous)); }}
             onFocus={() => setHovered(rowIndex)}
@@ -316,7 +321,7 @@ export const QuestionMinimap: React.FC<QuestionMinimapProps> = ({ data, containe
       >
         <div
           role="navigation"
-          aria-label="提问导航"
+          aria-label={t.questionMinimapAria}
           data-question-minimap="true"
           className="pointer-events-auto relative w-5"
           style={{ height: railHeight, touchAction: 'none' }}
@@ -368,7 +373,7 @@ export const QuestionMinimap: React.FC<QuestionMinimapProps> = ({ data, containe
           {!canHover && (
             <button
               type="button"
-              aria-label={`查看 ${entries.length} 条提问`}
+              aria-label={t.viewQuestionsAria(entries.length)}
               onClick={() => setListOpen(true)}
               className="absolute inset-0 z-10 rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-primary"
             />
@@ -379,16 +384,16 @@ export const QuestionMinimap: React.FC<QuestionMinimapProps> = ({ data, containe
       {listOpen &&
         typeof document !== 'undefined' &&
         createPortal(
-          <SheetFrame onRequestClose={() => setListOpen(false)} size="bare" cardClassName="settings-sheet" ariaLabel="提问列表">
+          <SheetFrame onRequestClose={() => setListOpen(false)} size="bare" cardClassName="settings-sheet" ariaLabel={t.questionListTitle}>
               <div className="sheet-handle" />
               <div className="mb-2 flex items-center justify-between gap-2">
-                <div className="text-footnote font-semibold text-foreground">提问列表</div>
+                <div className="text-footnote font-semibold text-foreground">{t.questionListTitle}</div>
                 <button
                   type="button"
                   onClick={() => setListOpen(false)}
                   className="rounded-full px-2 py-1 text-caption text-muted hover:bg-user"
                 >
-                  关闭
+                  {c.close}
                 </button>
               </div>
               <ul className="max-h-[60vh] space-y-1 overflow-y-auto overflow-x-hidden">

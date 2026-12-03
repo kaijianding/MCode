@@ -14,10 +14,12 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 
 	"mcode/internal/config"
 	"mcode/internal/harness"
+	"mcode/internal/locale"
 	"mcode/internal/providers/loginenv"
 )
 
@@ -186,6 +188,7 @@ type sidebarSearchCacheKey struct {
 	projectsFP   uint64
 	threadsFP    sidebarThreadsFingerprint
 	dayUnix      int64
+	locale       string
 }
 
 type sidebarSearchState struct {
@@ -329,17 +332,17 @@ func formatRelativeTimeAt(t, now time.Time) string {
 	}
 	diff := now.Sub(t)
 	if diff < time.Minute {
-		return "刚刚"
+		return locale.T("sideTimeJustNow")
 	}
 	if diff < time.Hour {
-		return fmt.Sprintf("%d分钟前", int(diff.Minutes()))
+		return locale.T("sideTimeMinutesAgo", "count", int(diff.Minutes()))
 	}
 	if diff < 24*time.Hour {
-		return fmt.Sprintf("%d小时前", int(diff.Hours()))
+		return locale.T("sideTimeHoursAgo", "count", int(diff.Hours()))
 	}
 	days := int(diff.Hours() / 24)
 	if days < 7 {
-		return fmt.Sprintf("%d天前", days)
+		return locale.T("sideTimeDaysAgo", "count", days)
 	}
 	return t.Format("01-02")
 }
@@ -512,6 +515,7 @@ func computeSidebarSearchResults(
 		projectsFP:   computeProjectsFingerprint(projects),
 		threadsFP:    computeThreadsByProjFingerprint(chatsProjID, projects, threadsByProj),
 		dayUnix:      dayUnix,
+		locale:       i18n.Locale(),
 	}
 	if s != nil {
 		sidebarMu.Lock()
@@ -818,6 +822,7 @@ type sidebarSnapshot struct {
 	projBeesByParent           map[string]map[string][]Thread
 	activityGroups             []activityGroup
 	activityMinute             time.Time
+	activityLocale             string
 	activityCached             bool
 }
 
@@ -889,11 +894,13 @@ func (snap *sidebarSnapshot) ensureActivityGroups(now time.Time) []activityGroup
 		return nil
 	}
 	minute := now.Truncate(time.Minute)
-	if snap.activityCached && snap.activityMinute.Equal(minute) {
+	loc := i18n.Locale()
+	if snap.activityCached && snap.activityMinute.Equal(minute) && snap.activityLocale == loc {
 		return snap.activityGroups
 	}
 	snap.activityGroups = groupThreadsByActivity(snap.threads, now)
 	snap.activityMinute = minute
+	snap.activityLocale = loc
 	snap.activityCached = true
 	return snap.activityGroups
 }
@@ -1145,7 +1152,7 @@ func renderSidebarThreadLimitBar(c *ui.Context, s *chatState, m sidebarMetrics, 
 
 		// 还有没展示的会话：只给一个「加载更多」
 		if hiddenThs > 0 {
-			barButton("thread-more-"+projectID, "加载更多", func() {
+			barButton("thread-more-"+projectID, locale.T("sideSidebarLoadMore"), func() {
 				s.mu.Lock()
 				if s.visibleThreadsProj == nil {
 					s.visibleThreadsProj = make(map[string]int)
@@ -1160,7 +1167,7 @@ func renderSidebarThreadLimitBar(c *ui.Context, s *chatState, m sidebarMetrics, 
 
 		// 已展开过（展示条数超过默认值）时在「加载更多」右侧提供「收起」，全部显示完只剩它
 		if threadLimit > sidebarThreadPageInit {
-			barButton("thread-fold-"+projectID, "收起", func() {
+			barButton("thread-fold-"+projectID, locale.T("sideSidebarCollapse"), func() {
 				s.mu.Lock()
 				delete(s.visibleThreadsProj, projectID)
 				s.mu.Unlock()
@@ -1173,7 +1180,7 @@ func renderSidebarThreadLimitBar(c *ui.Context, s *chatState, m sidebarMetrics, 
 // appendSidebarBulkMenuItems 向项目或临时会话标题行的右键菜单追加批量整理与撤销菜单项。
 func appendSidebarBulkMenuItems(m *ui.Menu, c *ui.Context, s *chatState, projectID string, allThs []Thread) {
 	// 整理会话…
-	if m.Item("整理会话…").Chosen() {
+	if m.Item(locale.T("sideBulkMenuOrganize")).Chosen() {
 		s.mu.Lock()
 		s.bulkPopoverProjectID = projectID
 		s.bulkRangeDays = 7
@@ -1199,13 +1206,13 @@ func appendSidebarBulkMenuItems(m *ui.Menu, c *ui.Context, s *chatState, project
 	}
 
 	if len(unreadIDs) > 0 {
-		if m.Item("全部标记为已读").Chosen() {
+		if m.Item(locale.T("sideBulkMenuMarkAllRead")).Chosen() {
 			s.bulkMarkRead(projectID, unreadIDs)
 		}
 	}
 
 	if len(dormantIDs) > 0 {
-		archiveLabel := fmt.Sprintf("归档休眠会话（%d）", len(dormantIDs))
+		archiveLabel := locale.T("sideBulkMenuArchiveDormant", "count", len(dormantIDs))
 		if m.Item(archiveLabel).Chosen() {
 			s.bulkArchive(projectID, dormantIDs)
 		}
@@ -1219,11 +1226,11 @@ func appendSidebarBulkMenuItems(m *ui.Menu, c *ui.Context, s *chatState, project
 		var undoTitle string
 		switch lb.kind {
 		case "archive":
-			undoTitle = fmt.Sprintf("撤销归档 %d 个会话", lb.count)
+			undoTitle = locale.T("sideBulkUndoArchive", "count", lb.count)
 		case "dormant":
-			undoTitle = fmt.Sprintf("撤销休眠 %d 个会话", lb.count)
+			undoTitle = locale.T("sideBulkUndoDormant", "count", lb.count)
 		default:
-			undoTitle = fmt.Sprintf("撤销标为已读 %d 个会话", lb.count)
+			undoTitle = locale.T("sideBulkUndoRead", "count", lb.count)
 		}
 		if m.Item(undoTitle).Chosen() {
 			s.undoLastBulk()
@@ -1466,8 +1473,8 @@ func renderSidebar(c *ui.Context, s *chatState) {
 			// 右侧内嵌过滤与动态视图按钮，搜索框占满整行。
 			SearchField(c.Key("sidebar-search-field"), TextFieldProps{
 				Value:       searchQueryPtr,
-				Placeholder: "搜索对话...",
-				Label:       "搜索对话...",
+				Placeholder: locale.T("sideSidebarSearchPlaceholder"),
+				Label:       locale.T("sideSidebarSearchPlaceholder"),
 				Clearable:   true,
 				Focused:     searchFocused,
 				OnChange: func(val string) {
@@ -1485,9 +1492,9 @@ func renderSidebar(c *ui.Context, s *chatState) {
 					renderSidebarFilterControl(c, s)
 					// 动态视图开关：铃铛图标按钮（开启时用强调色高亮底），与 ⌥⌘U 共用入口
 					activityOn := s.activityViewEnabled()
-					activityTip := "开启动态视图 (" + shortcutDisplay("⌥⌘U") + ")"
+					activityTip := locale.T("sideActivityEnableTip", "keys", shortcutDisplay("⌥⌘U"))
 					if activityOn {
-						activityTip = "关闭动态视图 (" + shortcutDisplay("⌥⌘U") + ")"
+						activityTip = locale.T("sideActivityDisableTip", "keys", shortcutDisplay("⌥⌘U"))
 					}
 					IconButton(c.Key("sidebar-activity-btn"), IconButtonProps{
 						Icon:    IconBell(),
@@ -1500,7 +1507,7 @@ func renderSidebar(c *ui.Context, s *chatState) {
 						},
 					})
 				},
-			}).Grow(1).Label("侧栏搜索框")
+			}).Grow(1).Label(locale.T("sideSidebarSearchBoxLabel"))
 		})
 
 		// 回落态（搜索/过滤/动态视图）没有顶部聚焦区，总管段留在列表上方保持可达；
@@ -1539,7 +1546,15 @@ func renderSidebar(c *ui.Context, s *chatState) {
 						return
 					}
 					for gi, group := range groups {
-						renderActivityGroupHeader(c, group.Title, gi == 0, threadPadX)
+						title := group.Title
+						if group.TitleKey != "" {
+							title = locale.T(group.TitleKey)
+						}
+						keyID := group.TitleKey
+						if keyID == "" {
+							keyID = title
+						}
+						renderActivityGroupHeader(c, title, keyID, gi == 0, threadPadX)
 						for _, th := range group.Threads {
 							renderSidebarThreadRow(c, s, sidebarThreadRowOptions{
 								projectID: th.ProjectID, thread: th, selected: th.ID == selectedID,
@@ -1592,7 +1607,7 @@ func renderSidebar(c *ui.Context, s *chatState) {
 
 			if len(projects) == 0 {
 				if lowerQuery == "" {
-					EmptyState(c, EmptyStateProps{Title: "暂无项目", Compact: true}).Padding(Space5, Space5)
+					EmptyState(c, EmptyStateProps{Title: locale.T("sideSidebarNoProjects"), Compact: true}).Padding(Space5, Space5)
 				}
 				return
 			}
@@ -1638,24 +1653,24 @@ func renderSidebar(c *ui.Context, s *chatState) {
 				}
 
 				headerRow.ContextMenu(func(m *ui.Menu) {
-					if m.Item("新建会话").Chosen() {
+					if m.Item(locale.T("sideProjNewChat")).Chosen() {
 						s.closeWorkspace()
 						s.createThread(pVal.ID)
 					}
-					if m.Item("在 Worktree 中新建会话").Chosen() {
+					if m.Item(locale.T("sideProjNewChatInWorktree")).Chosen() {
 						s.closeWorkspace()
 						s.createThreadInWorktree(pVal.ID)
 					}
-					if m.Item("Worktree 管理…").Chosen() {
+					if m.Item(locale.T("sideProjWorktreeManageMenu")).Chosen() {
 						s.openWorktreeManage(pVal.ID, pVal.Path)
 					}
 					// 外部应用唤起：默认编辑器取打开方式列表首位可用应用，终端读 General.TerminalShell。
-					if m.Item("在默认编辑器中打开").Chosen() {
+					if m.Item(locale.T("sideProjOpenInEditor")).Chosen() {
 						openInDefaultEditor(s, pVal.Path)
 					}
-					if m.Item("在终端中打开").Chosen() {
+					if m.Item(locale.T("sideProjOpenInTerminal")).Chosen() {
 						if err := openDirInExternalTerminal(pVal.Path, getTerminalConfiguredShell(s)); err != nil {
-							s.setToast("打开终端失败: " + err.Error())
+							s.setToast(locale.T("sideProjOpenTerminalFailed", "err", err.Error()))
 						}
 					}
 					if m.Item(revealInFileManagerLabel()).Chosen() {
@@ -1663,19 +1678,19 @@ func renderSidebar(c *ui.Context, s *chatState) {
 							mygo.Shell.ShowItemInFolder(pVal.Path)
 						}
 					}
-					if m.Item("复制路径").Chosen() {
+					if m.Item(locale.T("sideProjCopyPath")).Chosen() {
 						c.WriteClipboard(pVal.Path)
-						s.setToast("已复制路径")
+						s.setToast(locale.T("sideProjCopiedPath"))
 					}
 					m.Separator()
-					if m.Item("项目设置…").Chosen() {
+					if m.Item(locale.T("sideProjSettings")).Chosen() {
 						openProjectSettings(s, pVal.ID)
 					}
 
 					appendSidebarBulkMenuItems(m, c, s, pVal.ID, allThs)
 
 					m.Separator()
-					if m.Item("从侧边栏移除…").Chosen() {
+					if m.Item(locale.T("sideProjRemoveFromSidebar")).Chosen() {
 						// E-01：删除前确认关闭时跳过确认框，直接移除。
 						if confirmBeforeDeleting(s) {
 							s.openRemoveProjectModal(pVal.ID, pVal.Name)
@@ -1687,16 +1702,16 @@ func renderSidebar(c *ui.Context, s *chatState) {
 					// 项目激活状态切换；有覆盖时提供恢复全局默认的入口。
 					m.Separator()
 					if isProjectActive(s, pVal.ID) {
-						if m.Item("停用项目").Chosen() {
+						if m.Item(locale.T("sideProjDeactivate")).Chosen() {
 							setProjectActive(s, pVal.ID, false)
 						}
 					} else {
-						if m.Item("激活项目").Chosen() {
+						if m.Item(locale.T("sideProjActivate")).Chosen() {
 							setProjectActive(s, pVal.ID, true)
 						}
 					}
 					if hasProjectActivationOverride(s, pVal.ID) {
-						if m.Item("遵循全局设置").Chosen() {
+						if m.Item(locale.T("sideProjFollowGlobal")).Chosen() {
 							clearProjectActivationOverride(s, pVal.ID)
 						}
 					}
@@ -1705,12 +1720,16 @@ func renderSidebar(c *ui.Context, s *chatState) {
 				mountSidebarBulkPopover(c, s, headerRow, pVal.ID)
 
 				headerRow.Children(func() {
-					projToggleLabel := "展开项目"
+					projToggleLabel := locale.T("sideProjExpand")
 					if !isCollapsed {
-						projToggleLabel = "收起项目"
+						projToggleLabel = locale.T("sideProjCollapse")
 					}
 					if projName := pVal.Name; projName != "" {
-						projToggleLabel += " " + projName
+						if isCollapsed {
+							projToggleLabel = locale.T("sideProjExpandNamed", "name", projName)
+						} else {
+							projToggleLabel = locale.T("sideProjCollapseNamed", "name", projName)
+						}
 					}
 					titleArea := ui.Row(c.Key("proj-toggle-" + pVal.ID)).
 						AlignItems(ui.Center).
@@ -1724,7 +1743,7 @@ func renderSidebar(c *ui.Context, s *chatState) {
 
 					// 标题区悬停显示项目绝对路径
 					if missingPaths[pVal.ID] {
-						titleArea.Tooltip("路径失效 · " + pVal.Path)
+						titleArea.Tooltip(locale.T("sideProjMissingPathTip", "path", pVal.Path))
 					} else if pVal.Path != "" {
 						titleArea.Tooltip(pVal.Path)
 					}
@@ -1772,7 +1791,7 @@ func renderSidebar(c *ui.Context, s *chatState) {
 
 						name := pVal.Name
 						if name == "" {
-							name = "未命名项目"
+							name = locale.T("sideProjUnnamed")
 						}
 						ui.Text(c, name).
 							FontSize(sidebarFont(FontSizeThreadTitle)).
@@ -1794,7 +1813,7 @@ func renderSidebar(c *ui.Context, s *chatState) {
 						Icon:    IconPlus(),
 						Size:    ControlMD,
 						Variant: ButtonGhost,
-						Label:   "在此项目中新建会话",
+						Label:   locale.T("sideProjNewChatHere"),
 						OnClick: func() {
 							s.mu.Lock()
 							if s.newThreadProvider == "" {
@@ -1851,9 +1870,9 @@ func renderSidebar(c *ui.Context, s *chatState) {
 					}
 
 					if len(activeThs) == 0 && len(dormantThs) == 0 {
-						emptyTip := "暂无会话"
+						emptyTip := locale.T("sideProjNoChats")
 						if lowerQuery != "" && !strings.Contains(strings.ToLower(pVal.Name), lowerQuery) {
-							emptyTip = "无匹配会话"
+							emptyTip = locale.T("sideProjNoMatchingChats")
 						}
 						ui.Text(c, emptyTip).
 							TextColor(secondaryText).
@@ -1906,9 +1925,9 @@ func renderSidebar(c *ui.Context, s *chatState) {
 							isDormantOpen := s.expandedDormantProj[pVal.ID] || lowerQuery != ""
 							s.mu.Unlock()
 
-							dormantGroupLabel := "展开已休眠会话"
+							dormantGroupLabel := locale.T("sideProjExpandDormant")
 							if isDormantOpen {
-								dormantGroupLabel = "收起已休眠会话"
+								dormantGroupLabel = locale.T("sideProjCollapseDormant")
 							}
 							var toggleDormant func()
 							if lowerQuery == "" {
@@ -1925,7 +1944,7 @@ func renderSidebar(c *ui.Context, s *chatState) {
 							renderSidebarFoldRow(
 								c, m,
 								"dormant-group-"+pVal.ID,
-								fmt.Sprintf("已休眠会话（%d）", len(dormantThs)),
+								locale.T("sideProjDormantGroupCount", "count", len(dormantThs)),
 								dormantGroupLabel,
 								isDormantOpen,
 								toggleDormant,
@@ -1956,9 +1975,9 @@ func renderSidebar(c *ui.Context, s *chatState) {
 				}
 				if len(dormantProjects) > 0 {
 					dormantProjectsOpen := isSidebarDormantProjectsOpen(s)
-					toggleLabel := "展开更多项目"
+					toggleLabel := locale.T("sideSidebarExpandMoreProjects")
 					if dormantProjectsOpen {
-						toggleLabel = "收起更多项目"
+						toggleLabel = locale.T("sideSidebarCollapseMoreProjects")
 					}
 					toggleRow := ui.Row(c.Key("sidebar-dormant-projects-toggle")).
 						Height(threadRowHeight).
@@ -1986,7 +2005,7 @@ func renderSidebar(c *ui.Context, s *chatState) {
 						ui.Icon(c, chevronIcon).
 							Size(10, 10).
 							TextColor(secondaryText)
-						ui.Text(c, fmt.Sprintf("更多项目 (%d)", len(dormantProjects))).
+						ui.Text(c, locale.T("sideSidebarMoreProjectsCount", "count", len(dormantProjects))).
 							FontSize(sidebarFont(FontSizeDormantTitle)).
 							TextColor(secondaryText).
 							Grow(1).
@@ -2010,7 +2029,7 @@ func renderSidebar(c *ui.Context, s *chatState) {
 
 			// 过滤把「对话」段和所有项目会话都收窄掉时，明确告诉用户列表为空的原因。
 			if filter != sidebarFilterAll && !renderedProject && len(threadsByProj[chatsProjID]) == 0 {
-				EmptyState(c, EmptyStateProps{Title: "没有符合过滤的会话", Compact: true}).Padding(Space1, sidebarEmptyPadX)
+				EmptyState(c, EmptyStateProps{Title: locale.T("sideSidebarNoFilteredChats"), Compact: true}).Padding(Space1, sidebarEmptyPadX)
 			}
 		})
 
@@ -2146,9 +2165,9 @@ func renderSidebarThreadRow(c *ui.Context, s *chatState, o sidebarThreadRowOptio
 	aiWorktree := s.aiWorktreePath(thVal.ID)
 
 	// 会话行：根据紧凑模式自适应高度、缩进与内边距；选中时浅底，悬停或搜索高亮时 6% 遮罩
-	rowLabel := "打开会话"
+	rowLabel := locale.T("sideThreadOpen")
 	if thVal.Title != "" {
-		rowLabel = "打开会话 " + thVal.Title
+		rowLabel = locale.T("sideThreadOpenNamed", "title", thVal.Title)
 	}
 	row := ui.Row(c.Key("th-"+o.projectID+"-"+thVal.ID)).
 		MinHeight(o.rowHeight).
@@ -2227,7 +2246,7 @@ func renderSidebarThreadRow(c *ui.Context, s *chatState, o sidebarThreadRowOptio
 		// 会话标题：紧凑模式单行展示，常规模式最多两行，已休眠/已归档使用次要灰度色（12pt），活跃选中时 500 Medium（13pt）
 		title := thVal.Title
 		if title == "" {
-			title = "新会话"
+			title = locale.T("sideThreadNew")
 		}
 		// 紧凑模式单行：超长标题在悬停时跑马灯横向滚动。常规模式仍是两行截断，
 		// 换成单行滚动会让行高在悬停瞬间跳变。
@@ -2300,8 +2319,8 @@ func renderSidebarThreadRow(c *ui.Context, s *chatState, o sidebarThreadRowOptio
 			ui.Icon(c, IconSquarePen()).
 				Size(11, 11).
 				TextColor(accent.Alpha(0.75)).
-				Label("草稿").
-				Tooltip("有未发送草稿")
+				Label(locale.T("sideThreadDraft")).
+				Tooltip(locale.T("sideThreadDraftTooltip"))
 		}
 
 		// 状态内容始终占位，悬停或聚焦操作覆盖在行尾，避免标题宽度跳变与行高撑大。
@@ -2380,18 +2399,18 @@ func sidebarRunningLabel(th Thread, now time.Time) string {
 		start = th.UpdatedAt
 	}
 	if start.IsZero() {
-		return "运行中"
+		return locale.T("sideThreadRunning")
 	}
 	diff := now.Sub(start)
 	switch {
 	case diff < time.Minute:
-		return "运行中"
+		return locale.T("sideThreadRunning")
 	case diff < time.Hour:
-		return fmt.Sprintf("运行 %d 分钟", int(diff.Minutes()))
+		return locale.T("sideThreadRunningMin", "count", int(diff.Minutes()))
 	case diff < 24*time.Hour:
-		return fmt.Sprintf("运行 %d 小时", int(diff.Hours()))
+		return locale.T("sideThreadRunningHour", "count", int(diff.Hours()))
 	default:
-		return fmt.Sprintf("运行 %d 天", int(diff.Hours()/24))
+		return locale.T("sideThreadRunningDay", "count", int(diff.Hours()/24))
 	}
 }
 
@@ -2405,12 +2424,12 @@ func renderSidebarStatusSlot(c *ui.Context, s *chatState, thVal Thread, secondar
 			Margin(0, 2, 0, 2).
 			Gap(Space1).
 			AlignItems(ui.Center).
-			Label("等你审批").
+			Label(locale.T("sideThreadNeedsApproval")).
 			Children(func() {
 				ui.Icon(c, IconAlertTriangle()).
 					Size(12, 12).
 					TextColor(ThemeWarning(c))
-				ui.Text(c, "等你审批").
+				ui.Text(c, locale.T("sideThreadNeedsApproval")).
 					FontSize(sidebarFont(FontSizeRelativeTime)).
 					TextColor(ThemeWarning(c)).
 					SingleLine()
@@ -2423,16 +2442,16 @@ func renderSidebarStatusSlot(c *ui.Context, s *chatState, thVal Thread, secondar
 			SingleLine()
 	case sidebarStatusWaiting:
 		// 回合已结束但仍有后台任务在跑：强调色时钟加「后台 N」，与运行中的时长文案区分开。
-		label := "后台"
+		label := locale.T("sideThreadBg")
 		if thVal.BackgroundTasks > 1 {
-			label = fmt.Sprintf("后台 %d", thVal.BackgroundTasks)
+			label = locale.T("sideThreadBgCount", "count", thVal.BackgroundTasks)
 		}
 		ui.Row(c.Key("waiting-bg-"+thVal.ID)).
 			Margin(0, 2, 0, 2).
 			Gap(Space1).
 			AlignItems(ui.Center).
-			Label("等待后台任务").
-			Tooltip(fmt.Sprintf("等待 %d 个后台任务，完成后自动继续", thVal.BackgroundTasks)).
+			Label(locale.T("sideThreadWaitingBgLabel")).
+			Tooltip(locale.T("sideThreadWaitingBgTip", "count", thVal.BackgroundTasks)).
 			Children(func() {
 				ui.Icon(c, IconClock()).
 					Size(11, 11).
@@ -2559,29 +2578,29 @@ func agentResumeCommand(provider, binary, sessionID string) string {
 func threadContextMenu(c *ui.Context, s *chatState, projectID string, thVal Thread) func(*ui.Menu) {
 	return func(m *ui.Menu) {
 		// 第一组：主操作，最常用的转发与新窗口打开。
-		if m.Item("转发到新会话").Chosen() {
+		if m.Item(locale.T("sideThreadForwardToNew")).Chosen() {
 			s.forwardThread(projectID, thVal.ID)
 		}
 		if s.openThreadWindow != nil {
-			if m.Item("在新窗口打开").Chosen() {
+			if m.Item(locale.T("sideThreadOpenInNewWindow")).Chosen() {
 				s.openThreadWindow(thVal.ID)
 			}
 		}
 		m.Separator()
 		// 第二组：会话自身的属性变更（重命名、置顶、休眠、迁入 Worktree）。
-		if m.Item("重命名…").Chosen() {
+		if m.Item(locale.T("sideThreadRenameEllipsis")).Chosen() {
 			s.openRenameModal(thVal.ID, thVal.Title)
 		}
-		pinLabel := "置顶"
+		pinLabel := locale.T("sideThreadPin")
 		if thVal.Pinned {
-			pinLabel = "取消置顶"
+			pinLabel = locale.T("sideThreadUnpin")
 		}
 		if m.Item(pinLabel).Chosen() {
 			s.setThreadPinned(thVal.ID, !thVal.Pinned)
 		}
-		dormantLabel := "标记休眠"
+		dormantLabel := locale.T("sideThreadMarkDormant")
 		if thVal.Dormant {
-			dormantLabel = "重新激活"
+			dormantLabel = locale.T("sideThreadReactivate")
 		}
 		if m.Item(dormantLabel).Chosen() {
 			if thVal.Dormant {
@@ -2593,20 +2612,20 @@ func threadContextMenu(c *ui.Context, s *chatState, projectID string, thVal Thre
 			}
 		}
 		if chatsID := s.chatsProjectID(); chatsID != "" && projectID == chatsID {
-			if m.Item("移到项目…").Chosen() {
+			if m.Item(locale.T("sideThreadMoveToProjectEllipsis")).Chosen() {
 				s.openMoveToProjectModal(thVal.ID)
 			}
 		} else {
-			if m.Item("迁入 Worktree…").Chosen() {
+			if m.Item(locale.T("sideThreadMoveToWorktreeEllipsis")).Chosen() {
 				s.openWorktreeMove(thVal.ID)
 			}
 		}
 		m.Separator()
 		// 第三组：导出与复制类（不改动会话本身）。
-		if m.Item("导出会话…").Chosen() {
+		if m.Item(locale.T("sideThreadExportEllipsis")).Chosen() {
 			s.exportThread(thVal.ID)
 		}
-		if m.Item("复制为 Markdown").Chosen() {
+		if m.Item(locale.T("sideThreadCopyMarkdown")).Chosen() {
 			s.copyThreadMarkdown(c, thVal.ID)
 		}
 		// 会话目录：存在 AI worktree 时用 worktree 路径，否则用项目路径。
@@ -2614,9 +2633,9 @@ func threadContextMenu(c *ui.Context, s *chatState, projectID string, thVal Thre
 		if threadDir == "" {
 			threadDir = s.projectPathByID(projectID)
 		}
-		if m.Item("复制会话 ID").Chosen() {
+		if m.Item(locale.T("sideThreadCopyID")).Chosen() {
 			c.WriteClipboard(thVal.ID)
-			s.setToast("已复制会话 ID")
+			s.setToast(locale.T("sideThreadCopiedID"))
 		}
 		// The item is registered only when this agent has a resume template.
 		// The template does not change between the collect pass and the click
@@ -2627,18 +2646,18 @@ func threadContextMenu(c *ui.Context, s *chatState, projectID string, thVal Thre
 		if harness.ResumeTemplate(resumeProvider) != "" {
 			resumeBinary := s.providerBinaryFor(resumeProvider)
 			resume := harness.FormatResumeCommandIn(threadDir, resumeProvider, resumeBinary, resumeSessionID, false)
-			if m.Item("复制 Resume 命令").Disabled(resume == "").Chosen() {
+			if m.Item(locale.T("sideThreadCopyResume")).Disabled(resume == "").Chosen() {
 				if _, _, kind := loginenv.CommandShell(""); strings.Contains(kind, "PowerShell") {
 					resume = harness.FormatResumeCommandIn(threadDir, resumeProvider, resumeBinary, resumeSessionID, true)
 				}
 				c.WriteClipboard(resume)
-				s.setToast("已复制 Resume 命令")
+				s.setToast(locale.T("sideThreadCopiedResume"))
 			}
 		}
 		if threadDir != "" {
-			if m.Item("复制路径").Chosen() {
+			if m.Item(locale.T("sideProjCopyPath")).Chosen() {
 				c.WriteClipboard(threadDir)
-				s.setToast("已复制路径")
+				s.setToast(locale.T("sideProjCopiedPath"))
 			}
 			if m.Item(revealInFileManagerLabel()).Chosen() {
 				mygo.Shell.ShowItemInFolder(threadDir)
@@ -2646,11 +2665,11 @@ func threadContextMenu(c *ui.Context, s *chatState, projectID string, thVal Thre
 		}
 		m.Separator()
 		// 第四组：危险操作，放在最后。
-		if m.Item("归档").Chosen() {
+		if m.Item(locale.T("sideThreadArchive")).Chosen() {
 			// 单条归档也返回撤销令牌，可从撤销条撤销。
 			s.archiveThreadWithUndo(projectID, thVal.ID)
 		}
-		if m.Item("删除…").Danger().Chosen() {
+		if m.Item(locale.T("sideThreadDeleteEllipsis")).Danger().Chosen() {
 			// E-01：删除前确认关闭时跳过确认框，直接删除。
 			if confirmBeforeDeleting(s) {
 				s.openDeleteModal(thVal.ID, thVal.Title)
@@ -2670,8 +2689,8 @@ func renderThreadRowHoverActions(c *ui.Context, s *chatState, o sidebarThreadRow
 		Icon:    IconMoreHorizontal(),
 		Size:    ControlSM,
 		Variant: ButtonGhost,
-		Label:   "更多操作",
-		Tooltip: "更多操作",
+		Label:   locale.T("sideSidebarMoreActions"),
+		Tooltip: locale.T("sideSidebarMoreActions"),
 	}).Menu(threadContextMenu(c, s, o.projectID, thVal))
 }
 
@@ -2714,14 +2733,14 @@ func renderRenameThreadModal(c *ui.Context, s *chatState) {
 			Children(func() {
 				// 标题行同时是弹窗的拖拽把手。
 				modalDragHandle(c, modalDragRenameThread, ui.Row(c.Key("modal-rename-title-row")).FillWidth().Children(func() {
-					ui.Text(c, "重命名会话").
+					ui.Text(c, locale.T("sideThreadRenameTitle")).
 						FontSize(sidebarFont(TypeTitle)).
 						FontWeight(600).
 						TextColor(ThemePrimaryText(c))
 				}))
 
 				in := ui.TextInput(c.Key("modal-rename-input"), &s.renameThreadTitle).
-					Placeholder("输入会话标题...").
+					Placeholder(locale.T("sideThreadRenamePlaceholder")).
 					FontSize(sidebarFont(TypeBody)).
 					TextColor(ThemePrimaryText(c)).
 					Background(ThemeHover(c).Alpha(0.25)).
@@ -2752,7 +2771,7 @@ func renderRenameThreadModal(c *ui.Context, s *chatState) {
 					Gap(Space3).
 					Children(func() {
 						Button(c.Key("modal-rename-cancel-btn"), ButtonOpts{
-							Text:    "取消",
+							Text:    locale.T("commonCancel"),
 							Variant: ButtonSecondary,
 							OnClick: func() {
 								s.closeRenameModal()
@@ -2761,7 +2780,7 @@ func renderRenameThreadModal(c *ui.Context, s *chatState) {
 
 						canSave := strings.TrimSpace(title) != ""
 						Button(c.Key("modal-rename-confirm-btn"), ButtonOpts{
-							Text:     "确定",
+							Text:     locale.T("sideThreadConfirm"),
 							Variant:  ButtonPrimary,
 							Disabled: !canSave,
 							OnClick: func() {
@@ -2823,17 +2842,17 @@ func renderDeleteThreadModal(c *ui.Context, s *chatState) {
 	title := s.deleteThreadTitle
 	s.mu.Unlock()
 
-	desc := "删除后无法恢复，确定要删除此会话吗？"
+	desc := locale.T("sideThreadDeleteDesc")
 	if title != "" {
-		desc = fmt.Sprintf("删除后无法恢复，确定要删除会话 %q 吗？", title)
+		desc = locale.T("sideThreadDeleteDescNamed", "title", fmt.Sprintf("%q", title))
 	}
 	RenderConfirmDialog(c, ConfirmDialog{
 		Key:          modalDragDeleteThread,
 		Open:         open,
 		Tone:         ConfirmDanger,
-		Title:        "删除会话",
+		Title:        locale.T("sideThreadDeleteTitle"),
 		Body:         desc,
-		ConfirmLabel: "删除",
+		ConfirmLabel: locale.T("commonDelete"),
 		// 确认与取消都沿用原有语义：confirmDelete 内部会先关闭弹窗再异步删除。
 		OnConfirm: func() { s.confirmDelete() },
 		OnCancel:  func() { s.closeDeleteModal() },
@@ -2846,17 +2865,17 @@ func renderRemoveProjectModal(c *ui.Context, s *chatState) {
 	name := s.removeProjName
 	s.mu.Unlock()
 
-	desc := "该项目的会话记录会一并从 mcode 中删除，磁盘上的文件不会被删除。"
+	desc := locale.T("sideProjRemoveModalDesc")
 	if name != "" {
-		desc = fmt.Sprintf("确定移除项目 %q 吗？该项目的会话记录会一并从 mcode 中删除，磁盘上的文件不会被删除。", name)
+		desc = locale.T("sideProjRemoveModalDescNamed", "name", fmt.Sprintf("%q", name))
 	}
 	RenderConfirmDialog(c, ConfirmDialog{
 		Key:          modalDragRemoveProject,
 		Open:         open,
 		Tone:         ConfirmDanger,
-		Title:        "移除项目",
+		Title:        locale.T("sideProjRemoveModalTitle"),
 		Body:         desc,
-		ConfirmLabel: "移除",
+		ConfirmLabel: locale.T("sideProjRemoveConfirm"),
 		OnConfirm:    func() { s.confirmRemoveProject() },
 		OnCancel:     func() { s.closeRemoveProjectModal() },
 	})
@@ -2868,7 +2887,7 @@ func (s *chatState) forwardThread(projectID, threadID string) {
 	if s.forwardInflight[threadID] {
 		// 同一会话已在转发中，直接忽略本次触发。
 		s.mu.Unlock()
-		s.setToast("正在转发…")
+		s.setToast(locale.T("sideThreadForwarding"))
 		return
 	}
 	if s.forwardInflight == nil {
@@ -2878,7 +2897,7 @@ func (s *chatState) forwardThread(projectID, threadID string) {
 	s.mu.Unlock()
 	s.invalidate()
 	go func() {
-		s.setToast("正在转发…")
+		s.setToast(locale.T("sideThreadForwarding"))
 		// defer 在 goroutine 退出时执行，与下面的持锁段、selectThread 天然错开，不会重入。
 		defer func() {
 			s.mu.Lock()
@@ -2889,7 +2908,7 @@ func (s *chatState) forwardThread(projectID, threadID string) {
 		ctx := context.Background()
 		newThreadID, err := s.client.ForwardThread(ctx, threadID)
 		if err != nil {
-			s.setToast("转发会话失败: " + err.Error())
+			s.setToast(locale.T("sideThreadForwardFailed", "err", err.Error()))
 			return
 		}
 		if projectID != "" {
@@ -2969,11 +2988,11 @@ func (s *chatState) setThreadDormant(id string, dormant bool) {
 func (s *chatState) setThreadDormantWithSound(id string, dormant bool, sound bool) {
 	go func() {
 		if err := s.client.SetThreadDormant(id, dormant); err != nil {
-			action := "标记休眠"
-			if !dormant {
-				action = "重新激活"
+			if dormant {
+				s.setToast(locale.T("sideThreadDormantFailed", "err", err.Error()))
+			} else {
+				s.setToast(locale.T("sideThreadReactivateFailed", "err", err.Error()))
 			}
-			s.setToast(action + "失败: " + err.Error())
 			return
 		}
 		s.mu.Lock()
@@ -3135,7 +3154,7 @@ func (s *chatState) cleanSafeWorktrees() {
 			s.invalidate()
 			return
 		}
-		s.setToast(fmt.Sprintf("已清理 %d 个 Worktree", n))
+		s.setToast(locale.T("sideWorktreeCleaned", "count", n))
 		s.scanWorktrees()
 		if n > 0 {
 			s.mu.Lock()
@@ -3198,7 +3217,7 @@ func (s *chatState) submitWorktreeMove() {
 			return
 		}
 		s.closeWorktreeMove()
-		s.setToast("已迁入 Worktree")
+		s.setToast(locale.T("sideWorktreeMoved"))
 		s.mu.Lock()
 		var projectID string
 		for _, th := range s.threads {
@@ -3255,7 +3274,7 @@ func renderWorktreeManageModal(c *ui.Context, s *chatState) {
 			Children(func() {
 				// 标题行同时是弹窗的拖拽把手。
 				modalDragHandle(c, modalDragWorktreeManage, ui.Row(c.Key("modal-worktree-title-row")).FillWidth().Children(func() {
-					ui.Text(c, "Worktree 管理").
+					ui.Text(c, locale.T("sideWorktreeManageTitle")).
 						FontSize(sidebarFont(TypeTitle)).
 						FontWeight(600).
 						TextColor(ThemePrimaryText(c))
@@ -3268,7 +3287,7 @@ func renderWorktreeManageModal(c *ui.Context, s *chatState) {
 						AlignItems(ui.Center).
 						Children(func() {
 							LoadingIndicator(c, nil, "", IconSM, ThemeAccent(c))
-							ui.Text(c, "扫描中…").
+							ui.Text(c, locale.T("sideWorktreeScanning")).
 								FontSize(sidebarFont(TypeBody)).
 								TextColor(ThemeSecondaryText(c))
 						})
@@ -3281,7 +3300,7 @@ func renderWorktreeManageModal(c *ui.Context, s *chatState) {
 								FontSize(sidebarFont(TypeBody)).
 								TextColor(ThemeDanger(c))
 							Button(c.Key("modal-worktree-retry-btn"), ButtonOpts{
-								Text:    "重试",
+								Text:    locale.T("commonRetry"),
 								Variant: ButtonSecondary,
 								OnClick: func() {
 									s.scanWorktrees()
@@ -3289,7 +3308,7 @@ func renderWorktreeManageModal(c *ui.Context, s *chatState) {
 							})
 						})
 				case len(items) == 0:
-					ui.Text(c, "没有额外的 Worktree").
+					ui.Text(c, locale.T("sideWorktreeNone")).
 						FontSize(sidebarFont(TypeBody)).
 						TextColor(ThemeSecondaryText(c))
 				default:
@@ -3311,14 +3330,14 @@ func renderWorktreeManageModal(c *ui.Context, s *chatState) {
 					Gap(Space3).
 					Children(func() {
 						Button(c.Key("modal-worktree-close-btn"), ButtonOpts{
-							Text:    "关闭",
+							Text:    locale.T("commonClose"),
 							Variant: ButtonSecondary,
 							OnClick: func() {
 								closeManage()
 							},
 						})
 						Button(c.Key("modal-worktree-clean-btn"), ButtonOpts{
-							Text:     "清理安全的 Worktree",
+							Text:     locale.T("sideWorktreeCleanSafe"),
 							Variant:  ButtonPrimary,
 							Disabled: scanning,
 							Loading:  cleaning,
@@ -3356,14 +3375,14 @@ func renderWorktreeRow(c *ui.Context, it WorktreeInfo) {
 			ui.Text(c, formatFileSize(it.SizeBytes)).
 				FontSize(sidebarFont(TypeCaption)).
 				TextColor(ThemeSecondaryText(c))
-			ui.Text(c, strconv.Itoa(it.AgeDays)+" 天").
+			ui.Text(c, locale.T("sideWorktreeAgeDays", "days", it.AgeDays)).
 				FontSize(sidebarFont(TypeCaption)).
 				TextColor(ThemeSecondaryText(c))
 			if it.Merged {
-				renderWorktreeTag(c, key+"-merged", "已合入", ThemeAccent(c))
+				renderWorktreeTag(c, key+"-merged", locale.T("sideWorktreeMerged"), ThemeAccent(c))
 			}
 			if it.Active {
-				renderWorktreeTag(c, key+"-active", "使用中", ThemeDanger(c))
+				renderWorktreeTag(c, key+"-active", locale.T("sideWorktreeActive"), ThemeDanger(c))
 			}
 		})
 }
@@ -3408,14 +3427,14 @@ func renderWorktreeMoveModal(c *ui.Context, s *chatState) {
 			Children(func() {
 				// 标题行同时是弹窗的拖拽把手。
 				modalDragHandle(c, modalDragWorktreeMove, ui.Row(c.Key("modal-worktree-move-title-row")).FillWidth().Children(func() {
-					ui.Text(c, "迁入 Worktree").
+					ui.Text(c, locale.T("sideWorktreeMoveTitle")).
 						FontSize(sidebarFont(TypeTitle)).
 						FontWeight(600).
 						TextColor(ThemePrimaryText(c))
 				}))
 
 				in := ui.TextInput(c.Key("modal-worktree-move-input"), &ws.moveBranch).
-					Placeholder("留空自动生成").
+					Placeholder(locale.T("sideWorktreeMovePlaceholder")).
 					FontSize(sidebarFont(TypeBody)).
 					TextColor(ThemePrimaryText(c)).
 					Background(ThemeHover(c).Alpha(0.25)).
@@ -3441,8 +3460,8 @@ func renderWorktreeMoveModal(c *ui.Context, s *chatState) {
 					Gap(Space2).
 					AlignItems(ui.Center).
 					Children(func() {
-						ui.Toggle(c.Key("modal-worktree-move-transfer-check"), &ws.moveTransfer, "同时迁移未提交的改动")
-						ui.Text(c, "同时迁移未提交的改动").
+						ui.Toggle(c.Key("modal-worktree-move-transfer-check"), &ws.moveTransfer, locale.T("sideWorktreeMoveTransfer"))
+						ui.Text(c, locale.T("sideWorktreeMoveTransfer")).
 							FontSize(sidebarFont(TypeBody)).
 							TextColor(ThemePrimaryText(c))
 					})
@@ -3453,14 +3472,14 @@ func renderWorktreeMoveModal(c *ui.Context, s *chatState) {
 					Gap(Space3).
 					Children(func() {
 						Button(c.Key("modal-worktree-move-cancel-btn"), ButtonOpts{
-							Text:    "取消",
+							Text:    locale.T("commonCancel"),
 							Variant: ButtonSecondary,
 							OnClick: func() {
 								s.closeWorktreeMove()
 							},
 						})
 						Button(c.Key("modal-worktree-move-confirm-btn"), ButtonOpts{
-							Text:    "迁入",
+							Text:    locale.T("sideWorktreeMoveConfirm"),
 							Variant: ButtonPrimary,
 							Loading: moving,
 							OnClick: func() {
@@ -3575,16 +3594,16 @@ func renderMoveToProjectPopover(c *ui.Context, s *chatState, threadID string, an
 
 	appPopover(c.Key("move-to-project-popover-"+threadID), anchor, &open, s.closeMoveToProjectModal, func() {
 		popoverCard(c, ui.Column(c.Key("move-to-project-content"))).
-			Label("移到项目").
+			Label(locale.T("sideThreadMoveToProject")).
 			Width(320).
 			Padding(Space2).
 			Gap(Space1).
 			Children(func() {
 				searchList(c, searchListProps{
 					Key:         "move-to-project",
-					Label:       "搜索项目",
-					Placeholder: "移到项目…",
-					Empty:       "无匹配项目",
+					Label:       locale.T("sideThreadSearchProject"),
+					Placeholder: locale.T("sideThreadMoveToProjectPlaceholder"),
+					Empty:       locale.T("sideThreadNoMatchingProject"),
 					Items:       items,
 					State:       &ws.moveToProjectList,
 					Disabled:    moving,

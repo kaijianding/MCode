@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 	"mcode/internal/git"
+	"mcode/internal/locale"
 )
 
 type reviewHunkActionState struct {
@@ -79,7 +80,7 @@ func configureReviewHunkActions(c *ui.Context, s *chatState, dp *diffPanelState,
 		pending := state.pending
 		state.mu.Unlock()
 		bar.Children(func() {
-			btn := ui.ButtonBase(c.Key(fmt.Sprintf("review-revert-hunk-%d", a.Index))).Label("撤销此块").Padding(Space1, Space2).Radius(RadiusXS).Disabled(pending)
+			btn := ui.ButtonBase(c.Key(fmt.Sprintf("review-revert-hunk-%d", a.Index))).Label(locale.T("gitRevertHunk")).Padding(Space1, Space2).Radius(RadiusXS).Disabled(pending)
 			btnScale := motionPressScale(c, btn, "button-press-scale", !pending && btn.Pressed())
 			btn.Scale(btnScale, btnScale)
 			btn.Children(func() { ui.Icon(c, iconRotateCcw).Size(IconSM, IconSM) })
@@ -110,7 +111,7 @@ func configureReviewHunkActions(c *ui.Context, s *chatState, dp *diffPanelState,
 		open, pending, actionErr := state.open, state.pending, state.err
 		state.mu.Unlock()
 		start, count := hunk.NewStart+1, hunk.NewEnd-hunk.NewStart
-		RenderConfirmDialog(c, ConfirmDialog{Key: fmt.Sprintf("review-revert-confirm-%p-%d", view, index), Open: open, Title: "撤销此块？", ConfirmLabel: "撤销", CancelLabel: "取消", CancelAutoFocus: true, ConfirmDisabled: pending,
+		RenderConfirmDialog(c, ConfirmDialog{Key: fmt.Sprintf("review-revert-confirm-%p-%d", view, index), Open: open, Title: locale.T("gitRevertHunkConfirmTitle"), ConfirmLabel: locale.T("gitRevertHunkConfirm"), CancelLabel: locale.T("commonCancel"), CancelAutoFocus: true, ConfirmDisabled: pending,
 			OnCancel: func() { state.mu.Lock(); state.open = false; state.mu.Unlock() },
 			OnConfirm: func() {
 				hash, err := reviewHunkHash(content.NewText, start, count)

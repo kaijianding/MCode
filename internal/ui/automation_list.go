@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
 )
 
 type automationListProps struct {
@@ -28,7 +29,7 @@ func automationListIcon(c *ui.Context, fields automationVisualRow) (*ui.SVG, ui.
 		return IconLoader(), ThemeAccent(c)
 	case fields.Kind == "failed":
 		return IconCircleX(), ThemeDanger(c)
-	case fields.Plan == "已完成":
+	case fields.Plan == locale.T("swmAutoCompleted"):
 		return IconCircleCheck(), ThemeSuccess(c)
 	case fields.Plan != "":
 		return IconCircleSmall(), ThemeSecondaryText(c)
@@ -50,7 +51,7 @@ func renderAutomationList(c *ui.Context, p automationListProps) {
 		ui.Column(c.Key("automation-items-col")).FillWidth().Padding(0, Space3).Children(func() {
 			for index, a := range p.Visible {
 				fields := automationVisualRowFields(a, p.ProjectNames[a.ProjectID], p.ScopeID, p.RunningIDs[a.ID], p.Now)
-				row := ui.Column(c.Key("automation-item-"+a.ID)).Focusable().Label("自动化项 "+a.Name).Transition(motionListItem(c)).FillWidth().MinWidth(0).Padding(Space4, Space4).Radius(RadiusSM).Gap(Space1)
+				row := ui.Column(c.Key("automation-item-"+a.ID)).Focusable().Label(locale.T("swmAutoItemA11y", "name", a.Name)).Transition(motionListItem(c)).FillWidth().MinWidth(0).Padding(Space4, Space4).Radius(RadiusSM).Gap(Space1)
 				if p.KeyboardFocusID != nil && *p.KeyboardFocusID == a.ID {
 					row.Focus()
 					*p.KeyboardFocusID = ""
@@ -95,7 +96,7 @@ func renderAutomationList(c *ui.Context, p automationListProps) {
 							renderStewardOriginBadge(c, "automation-origin-"+a.ID)
 						}
 						if p.Unread[a.ID] > 0 {
-							ui.Box(c.Key("automation-unread-dot-"+a.ID)).Size(Space2, Space2).Radius(RadiusPill).Background(ThemeAccent(c)).Label("未读").Shrink(0)
+							ui.Box(c.Key("automation-unread-dot-"+a.ID)).Size(Space2, Space2).Radius(RadiusPill).Background(ThemeAccent(c)).Label(locale.T("swmAutoUnread")).Shrink(0)
 						}
 					})
 					ui.Text(c, fields.Schedule).FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c)).FillWidth().MinWidth(0).SingleLine().Ellipsis("…")

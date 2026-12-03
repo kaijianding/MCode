@@ -7,6 +7,8 @@ import (
 	"strings"
 	"sync"
 
+	"mcode/internal/locale"
+
 	"github.com/egoist/mygo/ui"
 )
 
@@ -17,7 +19,9 @@ import (
 type appShortcut struct {
 	id           string
 	title        string
+	titleKey     string
 	group        string
+	groupKey     string
 	keys         string
 	mods         ui.Modifiers
 	key          ui.Key
@@ -55,53 +59,53 @@ func shortcutDefaults() []appShortcut {
 var shortcutDefaultsOnce = sync.OnceValue(func() []appShortcut {
 	return []appShortcut{
 		// 会话组
-		{id: "new-thread", title: "新建会话", group: "会话", keys: "⌘N", mods: ui.Cmd, key: ui.KeyN, bound: true, customizable: true, registered: true},
-		{id: "new-worktree-thread", title: "在 Worktree 新建会话", group: "会话", keys: "⌥⌘N", mods: ui.Cmd | ui.Alt, key: ui.KeyN, bound: true, customizable: true, registered: true},
-		{id: "stop-reply", title: "停止当前回复", group: "会话", keys: "⌘.", mods: ui.Cmd, key: ui.KeyPeriod, bound: true}, // composer.go 写死 ⌘.，改键不会生效，故不开放自定义
-		{id: "queue-message", title: "运行中加入队列", group: "会话", keys: "⌘↩"},
-		{id: "send-message", title: "发送消息", group: "会话", keys: "↩"},
-		{id: "new-line", title: "换行", group: "会话", keys: "⇧↩"},
-		{id: "approve-request", title: "批准待处理审批", group: "会话", keys: "⌘↩"},
-		{id: "toggle-plan-mode", title: "切换 Build/Plan 模式", group: "会话", keys: "⇧⌘P", mods: ui.Cmd | ui.Shift, key: ui.KeyP, bound: true, customizable: true, registered: true},
-		{id: "previous-thread", title: "上一会话", group: "会话", keys: "⌥⌘↑", mods: ui.Cmd | ui.Alt, key: ui.KeyUp, bound: true, customizable: true, registered: true},
-		{id: "next-thread", title: "下一会话", group: "会话", keys: "⌥⌘↓", mods: ui.Cmd | ui.Alt, key: ui.KeyDown, bound: true, customizable: true, registered: true},
+		{id: "new-thread", title: "新建会话", titleKey: "sideScNewThread", group: "会话", groupKey: "sideScGroupChat", keys: "⌘N", mods: ui.Cmd, key: ui.KeyN, bound: true, customizable: true, registered: true},
+		{id: "new-worktree-thread", title: "在 Worktree 新建会话", titleKey: "sideScNewWorktreeThread", group: "会话", groupKey: "sideScGroupChat", keys: "⌥⌘N", mods: ui.Cmd | ui.Alt, key: ui.KeyN, bound: true, customizable: true, registered: true},
+		{id: "stop-reply", title: "停止当前回复", titleKey: "sideScStopReply", group: "会话", groupKey: "sideScGroupChat", keys: "⌘.", mods: ui.Cmd, key: ui.KeyPeriod, bound: true}, // composer.go 写死 ⌘.，改键不会生效，故不开放自定义
+		{id: "queue-message", title: "运行中加入队列", titleKey: "sideScQueueMessage", group: "会话", groupKey: "sideScGroupChat", keys: "⌘↩"},
+		{id: "send-message", title: "发送消息", titleKey: "sideScSendMessage", group: "会话", groupKey: "sideScGroupChat", keys: "↩"},
+		{id: "new-line", title: "换行", titleKey: "sideScNewLine", group: "会话", groupKey: "sideScGroupChat", keys: "⇧↩"},
+		{id: "approve-request", title: "批准待处理审批", titleKey: "sideScApproveRequest", group: "会话", groupKey: "sideScGroupChat", keys: "⌘↩"},
+		{id: "toggle-plan-mode", title: "切换 Build/Plan 模式", titleKey: "sideScTogglePlanMode", group: "会话", groupKey: "sideScGroupChat", keys: "⇧⌘P", mods: ui.Cmd | ui.Shift, key: ui.KeyP, bound: true, customizable: true, registered: true},
+		{id: "previous-thread", title: "上一会话", titleKey: "sideScPrevThread", group: "会话", groupKey: "sideScGroupChat", keys: "⌥⌘↑", mods: ui.Cmd | ui.Alt, key: ui.KeyUp, bound: true, customizable: true, registered: true},
+		{id: "next-thread", title: "下一会话", titleKey: "sideScNextThread", group: "会话", groupKey: "sideScGroupChat", keys: "⌥⌘↓", mods: ui.Cmd | ui.Alt, key: ui.KeyDown, bound: true, customizable: true, registered: true},
 		// ⌘↓ 与上一/下一会话同键不同修饰键，不与既有绑定冲突；待处理收件箱用未被占用的 ⇧⌘I。
-		{id: "jump-to-latest", title: "跳到最新", group: "会话", keys: "⌘↓", mods: ui.Cmd, key: ui.KeyDown, bound: true, customizable: true, registered: true},
-		{id: "open-attention-inbox", title: "打开待处理收件箱", group: "会话", keys: "⇧⌘I", mods: ui.Cmd | ui.Shift, key: ui.KeyI, bound: true, customizable: true, registered: true},
+		{id: "jump-to-latest", title: "跳到最新", titleKey: "sideScJumpToLatest", group: "会话", groupKey: "sideScGroupChat", keys: "⌘↓", mods: ui.Cmd, key: ui.KeyDown, bound: true, customizable: true, registered: true},
+		{id: "open-attention-inbox", title: "打开待处理收件箱", titleKey: "sideScOpenAttentionInbox", group: "会话", groupKey: "sideScGroupChat", keys: "⇧⌘I", mods: ui.Cmd | ui.Shift, key: ui.KeyI, bound: true, customizable: true, registered: true},
 		// ⌘⇧S 已被休眠会话占用，打开总管改用 ⇧⌘T。
-		{id: "steward-start-topic", title: "打开总管", group: "会话", keys: "⇧⌘T", mods: ui.Cmd | ui.Shift, key: ui.KeyT, bound: true, customizable: true, registered: true},
-		{id: "forward-thread", title: "转发到新会话", group: "会话", keys: "⇧⌘D", mods: ui.Cmd | ui.Shift, key: ui.KeyD, bound: true, customizable: true, registered: true},
-		{id: "run-script", title: "运行脚本", group: "会话", keys: "⌥⌘R", mods: ui.Cmd | ui.Alt, key: ui.KeyR, bound: true, customizable: true, registered: true},
-		{id: "select-thread-1-9", title: "直达第 N 个会话", group: "会话", keys: "⌘1…9"},
-		{id: "dormant-thread", title: "休眠/重新激活会话", group: "会话", keys: "⇧⌘S", mods: ui.Cmd | ui.Shift, key: ui.KeyS, bound: true, customizable: true, registered: true},
+		{id: "steward-start-topic", title: "打开总管", titleKey: "sideScStewardStartTopic", group: "会话", groupKey: "sideScGroupChat", keys: "⇧⌘T", mods: ui.Cmd | ui.Shift, key: ui.KeyT, bound: true, customizable: true, registered: true},
+		{id: "forward-thread", title: "转发到新会话", titleKey: "sideScForwardThread", group: "会话", groupKey: "sideScGroupChat", keys: "⇧⌘D", mods: ui.Cmd | ui.Shift, key: ui.KeyD, bound: true, customizable: true, registered: true},
+		{id: "run-script", title: "运行脚本", titleKey: "sideScRunScript", group: "会话", groupKey: "sideScGroupChat", keys: "⌥⌘R", mods: ui.Cmd | ui.Alt, key: ui.KeyR, bound: true, customizable: true, registered: true},
+		{id: "select-thread-1-9", title: "直达第 N 个会话", titleKey: "sideScSelectThread19", group: "会话", groupKey: "sideScGroupChat", keys: "⌘1…9"},
+		{id: "dormant-thread", title: "休眠/重新激活会话", titleKey: "sideScDormantThread", group: "会话", groupKey: "sideScGroupChat", keys: "⇧⌘S", mods: ui.Cmd | ui.Shift, key: ui.KeyS, bound: true, customizable: true, registered: true},
 		// ⌘W 由「文件」菜单的自定义「关闭」项占用：文件面板有预览 tab 时关当前 tab，
 		// 否则关窗口；归档仍用 ⌃⌘A。
-		{id: "archive-thread", title: "归档会话", group: "会话", keys: "⌃⌘A", mods: archiveThreadMods(), key: ui.KeyA, bound: true, customizable: true, registered: true},
+		{id: "archive-thread", title: "归档会话", titleKey: "sideScArchiveThread", group: "会话", groupKey: "sideScGroupChat", keys: "⌃⌘A", mods: archiveThreadMods(), key: ui.KeyA, bound: true, customizable: true, registered: true},
 		// ⌘F 默认未被占用（⇧⌘F 归文件面板）；与 ⌘K、⌘B 一样不进每帧注册集合，
 		// 由 chat.go 按有效绑定直接检测，避免被 dispatchActiveShortcut 每帧抢占。
-		{id: "find-in-thread", title: "会话内查找", group: "会话", keys: "⌘F", mods: ui.Cmd, key: ui.KeyF, bound: true, customizable: true},
+		{id: "find-in-thread", title: "会话内查找", titleKey: "sideScFindInThread", group: "会话", groupKey: "sideScGroupChat", keys: "⌘F", mods: ui.Cmd, key: ui.KeyF, bound: true, customizable: true},
 
 		// 窗口组
-		{id: "toggle-sidebar", title: "显示/隐藏侧边栏", group: "窗口", keys: "⌘B", mods: ui.Cmd, key: ui.KeyB, bound: true, customizable: true},
-		{id: "command-palette", title: "命令面板", group: "窗口", keys: "⌘K", mods: ui.Cmd, key: ui.KeyK, bound: true, customizable: true},
-		{id: "show-shortcuts", title: "显示快捷键", group: "窗口", keys: "⌘/", mods: ui.Cmd, key: ui.KeySlash, bound: true, customizable: true, registered: true},
-		{id: "open-settings", title: "打开设置", group: "窗口", keys: "⌘,", mods: ui.Cmd, key: ui.KeyComma, bound: true, customizable: true, registered: true},
-		{id: "close-settings", title: "关闭设置", group: "窗口", keys: "Esc"},
-		{id: "toggle-diff", title: "Git：本轮改动", group: "窗口", keys: "⌘D", mods: ui.Cmd, key: ui.KeyD, bound: true, customizable: true, registered: true},
-		{id: "toggle-git-pane", title: "显示/隐藏 Git", group: "窗口", keys: "⇧⌘G", mods: ui.Cmd | ui.Shift, key: ui.KeyG, bound: true, customizable: true, registered: true},
-		{id: "toggle-inspector", title: "显示/隐藏右栏", group: "窗口", keys: "⌥⌘B", mods: ui.Cmd | ui.Alt, key: ui.KeyB, bound: true, customizable: true, registered: true},
-		{id: "toggle-context", title: "项目文档", group: "窗口", keys: "⇧⌘K", mods: ui.Cmd | ui.Shift, key: ui.KeyK, bound: true, registered: true},
-		{id: "toggle-terminal", title: "显示/隐藏终端", group: "窗口", keys: "⌘J", mods: ui.Cmd, key: ui.KeyJ, bound: true, customizable: true, registered: true},
-		{id: "toggle-preview", title: "显示/隐藏浏览器", group: "窗口", keys: "⇧⌘B", mods: ui.Cmd | ui.Shift, key: ui.KeyB, bound: true, customizable: true, registered: true},
-		{id: "toggle-file-manager", title: "显示/隐藏文件", group: "窗口", keys: "⇧⌘F", mods: ui.Cmd | ui.Shift, key: ui.KeyF, bound: true, customizable: true, registered: true},
-		{id: "toggle-activity", title: "动态视图", group: "窗口", keys: "⌥⌘U", mods: ui.Cmd | ui.Alt, key: ui.KeyU, bound: true, customizable: true, registered: true},
-		{id: "add-project", title: "添加项目", group: "窗口", keys: "⇧⌘O", mods: ui.Cmd | ui.Shift, key: ui.KeyO, bound: true, customizable: true, registered: true},
+		{id: "toggle-sidebar", title: "显示/隐藏侧边栏", titleKey: "sideScToggleSidebar", group: "窗口", groupKey: "sideScGroupWindow", keys: "⌘B", mods: ui.Cmd, key: ui.KeyB, bound: true, customizable: true},
+		{id: "command-palette", title: "命令面板", titleKey: "sideScCommandPalette", group: "窗口", groupKey: "sideScGroupWindow", keys: "⌘K", mods: ui.Cmd, key: ui.KeyK, bound: true, customizable: true},
+		{id: "show-shortcuts", title: "显示快捷键", titleKey: "sideScShowShortcuts", group: "窗口", groupKey: "sideScGroupWindow", keys: "⌘/", mods: ui.Cmd, key: ui.KeySlash, bound: true, customizable: true, registered: true},
+		{id: "open-settings", title: "打开设置", titleKey: "sideScOpenSettings", group: "窗口", groupKey: "sideScGroupWindow", keys: "⌘,", mods: ui.Cmd, key: ui.KeyComma, bound: true, customizable: true, registered: true},
+		{id: "close-settings", title: "关闭设置", titleKey: "sideScCloseSettings", group: "窗口", groupKey: "sideScGroupWindow", keys: "Esc"},
+		{id: "toggle-diff", title: "Git：本轮改动", titleKey: "sideScToggleDiff", group: "窗口", groupKey: "sideScGroupWindow", keys: "⌘D", mods: ui.Cmd, key: ui.KeyD, bound: true, customizable: true, registered: true},
+		{id: "toggle-git-pane", title: "显示/隐藏 Git", titleKey: "sideScToggleGitPane", group: "窗口", groupKey: "sideScGroupWindow", keys: "⇧⌘G", mods: ui.Cmd | ui.Shift, key: ui.KeyG, bound: true, customizable: true, registered: true},
+		{id: "toggle-inspector", title: "显示/隐藏右栏", titleKey: "sideScToggleInspector", group: "窗口", groupKey: "sideScGroupWindow", keys: "⌥⌘B", mods: ui.Cmd | ui.Alt, key: ui.KeyB, bound: true, customizable: true, registered: true},
+		{id: "toggle-context", title: "项目文档", titleKey: "sideScToggleContext", group: "窗口", groupKey: "sideScGroupWindow", keys: "⇧⌘K", mods: ui.Cmd | ui.Shift, key: ui.KeyK, bound: true, registered: true},
+		{id: "toggle-terminal", title: "显示/隐藏终端", titleKey: "sideScToggleTerminal", group: "窗口", groupKey: "sideScGroupWindow", keys: "⌘J", mods: ui.Cmd, key: ui.KeyJ, bound: true, customizable: true, registered: true},
+		{id: "toggle-preview", title: "显示/隐藏浏览器", titleKey: "sideScTogglePreview", group: "窗口", groupKey: "sideScGroupWindow", keys: "⇧⌘B", mods: ui.Cmd | ui.Shift, key: ui.KeyB, bound: true, customizable: true, registered: true},
+		{id: "toggle-file-manager", title: "显示/隐藏文件", titleKey: "sideScToggleFileManager", group: "窗口", groupKey: "sideScGroupWindow", keys: "⇧⌘F", mods: ui.Cmd | ui.Shift, key: ui.KeyF, bound: true, customizable: true, registered: true},
+		{id: "toggle-activity", title: "动态视图", titleKey: "sideScToggleActivity", group: "窗口", groupKey: "sideScGroupWindow", keys: "⌥⌘U", mods: ui.Cmd | ui.Alt, key: ui.KeyU, bound: true, customizable: true, registered: true},
+		{id: "add-project", title: "添加项目", titleKey: "sideScAddProject", group: "窗口", groupKey: "sideScGroupWindow", keys: "⇧⌘O", mods: ui.Cmd | ui.Shift, key: ui.KeyO, bound: true, customizable: true, registered: true},
 
 		// 文件树（仅树拥有焦点时生效，不全局注册以免抢占搜索框与编辑器键位）
-		{id: "file-tree-select-all", title: "全选可见文件", group: "文件树", keys: "⌘A"},
-		{id: "file-tree-clear-selection", title: "收起多选选区", group: "文件树", keys: "Esc"},
-		{id: "file-tree-rename", title: "重命名", group: "文件树", keys: "F2"},
-		{id: "file-tree-trash", title: "移到废纸篓", group: "文件树", keys: "⌘⌫"},
+		{id: "file-tree-select-all", title: "全选可见文件", titleKey: "sideScFileTreeSelectAll", group: "文件树", groupKey: "sideScGroupFileTree", keys: "⌘A"},
+		{id: "file-tree-clear-selection", title: "收起多选选区", titleKey: "sideScFileTreeClearSel", group: "文件树", groupKey: "sideScGroupFileTree", keys: "Esc"},
+		{id: "file-tree-rename", title: "重命名", titleKey: "sideScFileTreeRename", group: "文件树", groupKey: "sideScGroupFileTree", keys: "F2"},
+		{id: "file-tree-trash", title: "移到废纸篓", titleKey: "sideScFileTreeTrash", group: "文件树", groupKey: "sideScGroupFileTree", keys: "⌘⌫"},
 	}
 })
 
@@ -237,6 +241,12 @@ func appShortcuts() []appShortcut {
 	overrides := shortcutOverridesSnapshot()
 	list := slices.Clone(shortcutDefaults())
 	for i := range list {
+		if list[i].titleKey != "" {
+			list[i].title = locale.T(list[i].titleKey)
+		}
+		if list[i].groupKey != "" {
+			list[i].group = locale.T(list[i].groupKey)
+		}
 		if !list[i].bound {
 			if mods, key, err := parseShortcutSpec(overrides[list[i].id]); list[i].customizable && err == nil {
 				list[i].keys = formatShortcutKeys(mods, key)
@@ -337,14 +347,17 @@ func containsShortcutID(ids []string, id string) bool {
 func shortcutTitle(id string) string {
 	for _, sc := range shortcutDefaults() {
 		if sc.id == id {
+			if sc.titleKey != "" {
+				return locale.T(sc.titleKey)
+			}
 			return sc.title
 		}
 	}
 	switch id {
 	case "select-thread-n":
-		return "直达第 N 个会话"
+		return locale.T("sideScSelectThread19")
 	case "close-or-escape":
-		return "关闭/退出"
+		return locale.T("sideScCloseOrEscape")
 	}
 	return id
 }
@@ -352,7 +365,7 @@ func shortcutTitle(id string) string {
 // shortcutTitleWithKey 返回带当前有效键位的提示文案，如「跳到最新（⌘↓）」；未绑定时只返回 title。
 func shortcutTitleWithKey(id, title string) string {
 	if mods, key, ok := shortcutBindingFor(id); ok {
-		return title + "（" + formatShortcutKeys(mods, key) + "）"
+		return locale.T("sideShortcutTitleWithKey", "title", title, "keys", formatShortcutKeys(mods, key))
 	}
 	return title
 }
@@ -419,7 +432,7 @@ func parseShortcutSpecReserved(spec string) (ui.Modifiers, ui.Key, error) {
 		if strings.EqualFold(strings.TrimSpace(token), "tab") {
 			return ui.KeyTab, nil
 		}
-		return ui.KeyUnknown, fmt.Errorf("不支持的按键：%s", token)
+		return ui.KeyUnknown, fmt.Errorf("%s", locale.T("sideScErrUnsupportedKey", "token", token))
 	})
 }
 
@@ -427,7 +440,7 @@ func parseShortcutSpecReserved(spec string) (ui.Modifiers, ui.Key, error) {
 func parseShortcutSpecWith(spec string, parseKey func(string) (ui.Key, error)) (ui.Modifiers, ui.Key, error) {
 	raw := strings.TrimSpace(spec)
 	if raw == "" {
-		return 0, ui.KeyUnknown, fmt.Errorf("快捷键不能为空")
+		return 0, ui.KeyUnknown, fmt.Errorf("%s", locale.T("sideScErrEmpty"))
 	}
 
 	var mods ui.Modifiers
@@ -447,7 +460,7 @@ func parseShortcutSpecWith(spec string, parseKey func(string) (ui.Key, error)) (
 	}
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
-		return 0, ui.KeyUnknown, fmt.Errorf("快捷键缺少按键")
+		return 0, ui.KeyUnknown, fmt.Errorf("%s", locale.T("sideScErrMissingKey"))
 	}
 
 	parts := strings.Split(raw, "+")
@@ -468,7 +481,7 @@ func parseShortcutSpecWith(spec string, parseKey func(string) (ui.Key, error)) (
 		case "shift":
 			mods |= ui.Shift
 		default:
-			return 0, ui.KeyUnknown, fmt.Errorf("未知修饰键：%s", part)
+			return 0, ui.KeyUnknown, fmt.Errorf("%s", locale.T("sideScErrUnknownMod", "mod", part))
 		}
 	}
 
@@ -518,7 +531,7 @@ func normalizeShortcutSpec(spec string) string {
 func parseShortcutKey(token string) (ui.Key, error) {
 	name := strings.TrimSpace(token)
 	if name == "" {
-		return ui.KeyUnknown, fmt.Errorf("快捷键缺少按键")
+		return ui.KeyUnknown, fmt.Errorf("%s", locale.T("sideScErrMissingKey"))
 	}
 	if len(name) == 1 {
 		switch r := name[0]; {
@@ -574,7 +587,7 @@ func parseShortcutKey(token string) (ui.Key, error) {
 	case "↩":
 		return ui.KeyEnter, nil
 	}
-	return ui.KeyUnknown, fmt.Errorf("不支持的按键：%s", token)
+	return ui.KeyUnknown, fmt.Errorf("%s", locale.T("sideScErrUnsupportedKey", "token", token))
 }
 
 // formatShortcutKeys 将修饰键与按键格式化为展示文案：macOS 为符号形式（如 ⇧⌘P），其他平台见 shortcutDisplay。

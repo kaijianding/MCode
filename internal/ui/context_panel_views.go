@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 
 	"mcode/internal/config"
+	"mcode/internal/locale"
 	"mcode/internal/projctx"
 
 	"github.com/egoist/mygo/ui"
@@ -222,9 +223,9 @@ func renderContextHeader(c *ui.Context, s *chatState) {
 			ui.Column(c.Key("context-header-titles")).
 				Justify(ui.Center).
 				Children(func() {
-					title := "项目文档"
+					title := locale.T("cmpHeaderProjectDocs")
 					if snap.global {
-						title = "全局记忆"
+						title = locale.T("cmpCtxGlobalMemory")
 					}
 					ui.Text(c, title).
 						FontSize(uiFont(TypeProse)).
@@ -240,16 +241,16 @@ func renderContextHeader(c *ui.Context, s *chatState) {
 					index = 1
 				}
 				Segmented(c, "context-layer-switch", &index, []Segment{
-					{Label: "项目"},
-					{Label: "全局"},
+					{Label: locale.T("cmpScopeProject")},
+					{Label: locale.T("cmpScopeGlobal")},
 				}, func(idx int) {
 					s.switchContextLayer(idx == 1)
-				}).Label("文档层级").Shrink(0)
+				}).Label(locale.T("cmpCtxTierLabel")).Shrink(0)
 			}
 
 			Button(c.Key("context-open-finder-btn"), ButtonOpts{
 				Icon:     IconFolderOpen(),
-				Text:     "在" + openInFileManagerName() + "中打开",
+				Text:     locale.T("cmpCtxOpenInFileManager", "name", openInFileManagerName()),
 				Disabled: snap.path == "",
 				OnClick: func() {
 					if snap.path != "" {
@@ -260,7 +261,7 @@ func renderContextHeader(c *ui.Context, s *chatState) {
 			})
 
 			Button(c.Key("context-done-btn"), ButtonOpts{
-				Text:    "完成",
+				Text:    locale.T("commonDone"),
 				OnClick: func() { s.completeContextPanel() },
 				Variant: ButtonPrimary,
 			})
@@ -293,12 +294,12 @@ func renderContextNav(c *ui.Context, s *chatState) {
 						FillWidth().
 						Gap(Space4).
 						Children(func() {
-							renderContextNavGroup(c, s, snap, "standard", "标准文档", standard, "当前未关联项目")
-							emptyCustom := "暂无自定义文档"
+							renderContextNavGroup(c, s, snap, "standard", locale.T("cmpCtxStandardDocs"), standard, locale.T("cmpCtxNoProjectLinked"))
+							emptyCustom := locale.T("cmpCtxNoCustomDocs")
 							if snap.path == "" {
 								emptyCustom = "—"
 							}
-							renderContextNavGroup(c, s, snap, "custom", "自定义文档", customs, emptyCustom)
+							renderContextNavGroup(c, s, snap, "custom", locale.T("cmpCtxCustomDocs"), customs, emptyCustom)
 						})
 				})
 
@@ -309,11 +310,11 @@ func renderContextNav(c *ui.Context, s *chatState) {
 				BorderWidth(Hairline, 0, 0, 0).
 				BorderColor(ThemeHairline(c)).
 				Children(func() {
-					newBtn := contextBaseButton(c, "context-nav-new-doc-btn", "新建自定义文档").
+					newBtn := contextBaseButton(c, "context-nav-new-doc-btn", locale.T("cmpCtxNewCustomDoc")).
 						FillWidth().
 						Height(ControlLG).
 						Padding(0, Space2).
-						Tooltip("新建自定义文档")
+						Tooltip(locale.T("cmpCtxNewCustomDoc"))
 					hoverTarget := float32(0)
 					if snap.path != "" {
 						newBtn = newBtn.Cursor(ui.CursorPointer)
@@ -339,7 +340,7 @@ func renderContextNav(c *ui.Context, s *chatState) {
 					}
 					newBtn.Children(func() {
 						ui.Icon(c, IconPlus()).Size(IconSM, IconSM).Shrink(0).TextColor(ThemeAccent(c))
-						ui.Text(c, "新建自定义文档").
+						ui.Text(c, locale.T("cmpCtxNewCustomDoc")).
 							FontSize(uiFont(TypeBody)).
 							FontWeight(weightFor(c, 500)).
 							SingleLine().
@@ -480,7 +481,7 @@ func renderContextNavRow(c *ui.Context, s *chatState, snap contextPanelSnapshot,
 				Center().
 				Shrink(0).
 				Children(func() {
-					ui.Text(c, "模板").
+					ui.Text(c, locale.T("cmpCtxTemplates")).
 						FontSize(uiFont(TypeMicro)).
 						TextColor(ThemeTertiaryText(c))
 				})
@@ -495,8 +496,8 @@ func renderContextModeSwitch(c *ui.Context, s *chatState, editing bool) {
 		index = 0
 	}
 	Segmented(c, "context-mode-switch", &index, []Segment{
-		{Label: "编辑"},
-		{Label: "预览"},
+		{Label: locale.T("commonEdit")},
+		{Label: locale.T("cmpPreview")},
 	}, func(idx int) {
 		cp := getContextPanelState(s)
 		if cp != nil {
@@ -505,7 +506,7 @@ func renderContextModeSwitch(c *ui.Context, s *chatState, editing bool) {
 			contextPanelMu.Unlock()
 		}
 		s.invalidate()
-	}).Label("编辑或预览").Shrink(0)
+	}).Label(locale.T("cmpCtxEditOrPreview")).Shrink(0)
 }
 
 // renderContextConflictBanner 渲染并发冲突横幅（danger 12% 背景）。
@@ -515,7 +516,7 @@ func renderContextConflictBanner(c *ui.Context, s *chatState, conflict bool) {
 	}
 	msg := snapshotContextPanel(s).conflictMsg
 	if msg == "" {
-		msg = "文件已被外部修改，存在并发冲突"
+		msg = locale.T("cmpCtxConflictMsg")
 	}
 	ui.Row(c.Key("context-conflict-banner")).
 		FillWidth().
@@ -528,12 +529,12 @@ func renderContextConflictBanner(c *ui.Context, s *chatState, conflict bool) {
 			ui.Text(c, msg).FontSize(uiFont(TypeFootnote)).TextColor(ThemeDanger(c)).MinWidth(0).Shrink(1)
 			ui.Spacer(c)
 			Button(c.Key("context-reload-btn"), ButtonOpts{
-				Text:    "从磁盘重新加载",
+				Text:    locale.T("cmpCtxReloadFromDisk"),
 				OnClick: func() { s.reloadContextDoc() },
 				Variant: ButtonSecondary,
 			}).Shrink(0)
 			Button(c.Key("context-overwrite-btn"), ButtonOpts{
-				Text:    "覆盖磁盘",
+				Text:    locale.T("cmpCtxOverwriteDisk"),
 				OnClick: func() { s.overwriteContextDoc() },
 				Variant: ButtonDanger,
 			}).Shrink(0)
@@ -546,7 +547,7 @@ func renderContextErrorBanner(c *ui.Context, s *chatState, errMsg string) {
 		Key:      "context-error-banner",
 		Tone:     ToneDanger,
 		Text:     errMsg,
-		Action:   "忽略",
+		Action:   locale.T("cmpCtxIgnore"),
 		OnAction: func() { s.dismissContextError() },
 	})
 }
@@ -556,7 +557,7 @@ func renderContextDocView(c *ui.Context, s *chatState) {
 	snap := snapshotContextPanel(s)
 	if snap.selected == "" {
 		ui.Column(c.Key("context-doc-empty")).Grow(1).MinWidth(0).FillHeight().Center().Children(func() {
-			ui.Text(c, "选择一篇文档").TextColor(ThemeSecondaryText(c))
+			ui.Text(c, locale.T("cmpCtxSelectDoc")).TextColor(ThemeSecondaryText(c))
 		})
 		if snap.creating {
 			renderContextCreateDialog(c, s, snap.newName)
@@ -569,7 +570,7 @@ func renderContextDocView(c *ui.Context, s *chatState) {
 			Name:     projctx.TitleOf(snap.selected),
 			File:     snap.selected,
 			Title:    projctx.TitleOf(snap.selected),
-			Subtitle: "自定义文档 · docs/",
+			Subtitle: locale.T("cmpCtxCustomDocsSubtitle"),
 			Icon:     projctx.IconFile,
 		}
 	}
@@ -585,7 +586,7 @@ func renderContextDocView(c *ui.Context, s *chatState) {
 		ui.Column(c.Key("context-doc-body")).Grow(1).MinHeight(0).FillWidth().Padding(contextModalPadding).Children(func() {
 			if snap.editing {
 				ta := ui.TextArea(c.Key("context-editor-textarea-"+doc.File), &draft).
-					Label("项目文档内容").
+					Label(locale.T("cmpCtxContentLabel")).
 					Grow(1).
 					FillWidth().
 					FontSize(uiFont(TypeFootnote)).
@@ -780,7 +781,7 @@ func renderContextDocDetails(c *ui.Context, s *chatState, snap contextPanelSnaps
 			if snap.showSaved {
 				Capsule(c, CapsuleProps{
 					Key:  "context-saved-badge",
-					Text: "已保存",
+					Text: locale.T("cmpCtxSaved"),
 					Icon: IconCheck(),
 					Tone: ToneSuccess,
 					Size: ControlXS,
@@ -789,7 +790,7 @@ func renderContextDocDetails(c *ui.Context, s *chatState, snap contextPanelSnaps
 
 			IconButton(c.Key("context-open-editor-btn"), IconButtonProps{
 				Icon:  IconSquarePen(),
-				Label: "在编辑器中打开",
+				Label: locale.T("cmpCtxOpenInEditor"),
 				OnClick: func() {
 					if filePath != "" {
 						openContextDocInEditor(s, filePath)
@@ -804,7 +805,7 @@ func renderContextDocDetails(c *ui.Context, s *chatState, snap contextPanelSnaps
 
 			renderContextModeSwitch(c, s, snap.editing)
 
-			b := contextBaseButton(c, "context-save-btn", "保存").
+			b := contextBaseButton(c, "context-save-btn", locale.T("commonSave")).
 				Height(ControlSM).
 				Padding(0, Space4).
 				Shrink(0).
@@ -816,7 +817,7 @@ func renderContextDocDetails(c *ui.Context, s *chatState, snap contextPanelSnaps
 			}
 			b.Children(func() {
 				ui.Icon(c, IconCheck()).Size(IconSM, IconSM).TextColor(saveText)
-				ui.Text(c, "保存").FontSize(uiFont(TypeFootnote)).TextColor(saveText)
+				ui.Text(c, locale.T("commonSave")).FontSize(uiFont(TypeFootnote)).TextColor(saveText)
 			})
 		})
 }
@@ -828,11 +829,11 @@ func renderContextLeaveConfirm(c *ui.Context, s *chatState) {
 		Key:          modalDragContextLeave,
 		Open:         true,
 		Tone:         ConfirmSafe,
-		Title:        "保存这次编辑？",
-		Body:         "有未保存的修改，要先保存吗？",
-		ConfirmLabel: "保存并离开",
-		ExtraLabel:   "放弃",
-		CancelLabel:  "取消",
+		Title:        locale.T("cmpCtxSavePromptTitle"),
+		Body:         locale.T("cmpCtxSavePromptBody"),
+		ConfirmLabel: locale.T("cmpCtxSaveAndLeave"),
+		ExtraLabel:   locale.T("cmpCtxDiscard"),
+		CancelLabel:  locale.T("commonCancel"),
 		OnConfirm:    func() { s.resolveContextLeave(true) },
 		OnExtra:      func() { s.resolveContextLeave(false) },
 		OnCancel:     func() { s.cancelContextLeave() },
@@ -856,9 +857,9 @@ func renderContextCreateDialog(c *ui.Context, s *chatState, initial string) {
 			Children(func() {
 				// 标题行同时是弹窗的拖拽把手。
 				modalDragHandle(c, modalDragContextCreate, ui.Row(c.Key("context-create-title-row")).FillWidth().Children(func() {
-					ui.Text(c, "新建自定义文档").FontSize(uiFont(TypeTitle)).FontWeight(600).TextColor(ThemePrimaryText(c))
+					ui.Text(c, locale.T("cmpCtxNewCustomDoc")).FontSize(uiFont(TypeTitle)).FontWeight(600).TextColor(ThemePrimaryText(c))
 				}))
-				TextField(c, TextFieldProps{Key: "context-new-name", Value: &name, Label: "文档名称", Placeholder: "api-spec.md", FillWidth: true, AutoFocus: true, OnChange: func(value string) {
+				TextField(c, TextFieldProps{Key: "context-new-name", Value: &name, Label: locale.T("cmpCtxDocNameLabel"), Placeholder: "api-spec.md", FillWidth: true, AutoFocus: true, OnChange: func(value string) {
 					cp := getContextPanelState(s)
 					if cp == nil {
 						return
@@ -872,7 +873,7 @@ func renderContextCreateDialog(c *ui.Context, s *chatState, initial string) {
 				}
 				FormActions(c, "context-create-actions", func() {
 					Button(c.Key("context-create-cancel-btn"), ButtonOpts{
-						Text: "取消",
+						Text: locale.T("commonCancel"),
 						OnClick: func() {
 							modalDragReset(modalDragContextCreate)
 							s.cancelCreateContextDoc()
@@ -880,7 +881,7 @@ func renderContextCreateDialog(c *ui.Context, s *chatState, initial string) {
 						Variant: ButtonSecondary,
 					})
 					Button(c.Key("context-create-confirm-btn"), ButtonOpts{
-						Text: "创建",
+						Text: locale.T("cmpCtxCreate"),
 						OnClick: func() {
 							modalDragReset(modalDragContextCreate)
 							s.createContextDoc()

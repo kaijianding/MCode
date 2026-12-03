@@ -1,5 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRemoteStatic } from '../context/RemoteContext';
+import { msg } from '../i18n';
+import { useMessages } from '../i18n/LanguageProvider';
+import { componentsMessages } from '../i18n/messages/components';
 import type { ComposerQuotaScope, RemoteQuotaBudget } from '../types/quota';
 import {
   FALLBACK_SORT_MINUTES,
@@ -74,11 +77,14 @@ function windowScopeRank(title: string): number {
  * 纯文本、余额、不限量窗口不参与百分比排序（排到最后），但必须保留：它们不能被当成
  *「没有额度」而消失。全部被过滤时兜底取前两条窗口，标签为「额度」「额度2」。
  */
-export function stripReadouts(budget: RemoteQuotaBudget): QuotaReadout[] {
+export function stripReadouts(
+  budget: RemoteQuotaBudget,
+  t = msg(componentsMessages)
+): QuotaReadout[] {
   const candidates: Array<QuotaReadout & { minutes: number; scope: number; order: number }> = [];
   budget.windows.forEach((quotaWindow, order) => {
     if (isAuxiliaryWindow(quotaWindow)) return;
-    const content = quotaWindowContent(quotaWindow);
+    const content = quotaWindowContent(quotaWindow, t);
     const periodLabel = periodShortLabel(quotaWindow.period);
     const minutes = periodMinutes(quotaWindow.period);
     if (content.kind === 'percent') {
@@ -124,8 +130,8 @@ export function stripReadouts(budget: RemoteQuotaBudget): QuotaReadout[] {
   if (readouts.length > 0) return readouts;
 
   return budget.windows.slice(0, 2).map((quotaWindow, index) => {
-    const content = quotaWindowContent(quotaWindow);
-    const label = index === 0 ? '额度' : `额度${index + 1}`;
+    const content = quotaWindowContent(quotaWindow, t);
+    const label = index === 0 ? t.quotaDefaultLabel : t.quotaIndexedLabel(index + 1);
     return content.kind === 'percent'
       ? { label, usedPercent: content.usedPercent }
       : { label, usedPercent: null, text: content.text };
@@ -198,6 +204,7 @@ export const ComposerQuotaBar: React.FC<ComposerQuotaBarProps> = ({
   onAccountError,
   floating = false
 }) => {
+  const t = useMessages(componentsMessages);
   const { connectionState, capabilities, providers, getComposerQuota, updateThread } = useRemoteStatic();
   const threadID = scope.threadID;
   const projectID = scope.projectID;
@@ -312,10 +319,10 @@ export const ComposerQuotaBar: React.FC<ComposerQuotaBarProps> = ({
         loadQuota();
       } catch (err) {
         const detail = err instanceof Error ? err.message : String(err);
-        onAccountError?.(detail ? `切换账号失败: ${detail}` : '切换账号失败');
+        onAccountError?.(t.switchAccountFailed(detail));
       }
     },
-    [loadQuota, onAccountError, scope.threadID, sheetRole, updateThread]
+    [loadQuota, onAccountError, scope.threadID, sheetRole, t, updateThread]
   );
 
   if (groups.length === 0 && !sheetGroup) return null;
@@ -326,7 +333,7 @@ export const ComposerQuotaBar: React.FC<ComposerQuotaBarProps> = ({
         <div className={quotaStripClass(floating)}>
           {groups.map((group, groupIndex) => {
             const unknown = group.budget.state === 'unknown' || group.budget.state === 'attention';
-            const readouts = unknown || group.budget.state === 'credits' ? [] : stripReadouts(group.budget);
+            const readouts = unknown || group.budget.state === 'credits' ? [] : stripReadouts(group.budget, t);
             const accountSuffix = group.budget.account ? ` · ${group.budget.account}` : '';
             return (
               <React.Fragment key={group.key}>
@@ -336,8 +343,8 @@ export const ComposerQuotaBar: React.FC<ComposerQuotaBarProps> = ({
                 <button
                   type="button"
                   onClick={() => setSheetGroupKey(group.key)}
-                  title={`${group.providerName} 额度${accountSuffix}${unknown ? ' · 不可用' : ''}`}
-                  aria-label={`查看 ${group.providerName} 额度详情${accountSuffix}`}
+                  title={t.quotaChipTitle(group.providerName, accountSuffix, unknown)}
+                  aria-label={t.viewQuotaDetailsAria(group.providerName, accountSuffix)}
                   className={`flex shrink-0 items-center gap-1.5 rounded-mc-xs px-1 py-0.5 transition ${
                     group.budget.state === 'stale' ? 'opacity-50' : ''
                   } ${sheetGroupKey === group.key ? 'bg-[var(--border)]' : ''}`}
@@ -346,7 +353,7 @@ export const ComposerQuotaBar: React.FC<ComposerQuotaBarProps> = ({
                   {group.budget.state === 'credits' ? (
                     <span className="tabular-nums text-mc-caption leading-none font-medium">{group.budget.amount}</span>
                   ) : unknown ? (
-                    <span className="text-mc-caption leading-none opacity-80">不可用</span>
+                    <span className="text-mc-caption leading-none opacity-80">{t.unavailableLabel}</span>
                   ) : (
                     readouts.map((readout) => {
                       if (readout.usedPercent === null) {
@@ -370,7 +377,7 @@ export const ComposerQuotaBar: React.FC<ComposerQuotaBarProps> = ({
                         <span
                           key={readout.label}
                           role="group"
-                          aria-label={`${group.providerName} ${readout.label} 已用 ${percentText}%`}
+                          aria-label={t.quotaUsedAria(group.providerName, readout.label, percentText)}
                           className="flex items-center gap-1"
                         >
                           <span className="text-mc-caption leading-none opacity-80">{readout.label}</span>

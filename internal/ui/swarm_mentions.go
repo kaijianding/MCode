@@ -10,6 +10,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
+	"mcode/internal/locale"
 	"mcode/internal/swarm"
 )
 
@@ -446,19 +447,20 @@ func renderSwarmMentionInline(c *ui.Context, s *chatState, key string, bee Swarm
 	}
 
 	// 占位元素自己的文字是对象替换符，只有它的对象宽高算进段落；点图标与点文字一样打开浮窗。
+	openFloatTip := locale.T("swmOpenFloat")
 	size := swarmMentionIconSize()
 	slot := ui.RichText(c.Key(key+"-icon"), ui.Span{
 		Text:         "\uFFFC",
 		ObjectWidth:  size,
 		ObjectHeight: size,
-	}).Tooltip("打开浮窗").OnClick(open)
+	}).Tooltip(openFloatTip).OnClick(open)
 
 	name := ui.Text(c.Key(key), label).
 		FontWeight(700).
 		TextColor(color).
 		Radius(RadiusSM).
 		PaddingX(Space0).
-		Tooltip("打开浮窗").
+		Tooltip(openFloatTip).
 		OnClick(open)
 	if name.Hovered() {
 		name.Background(ThemeHover(c))

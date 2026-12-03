@@ -1,5 +1,7 @@
 import { useState } from 'react';
 import { createPortal } from 'react-dom';
+import { useMessages } from '../../i18n/LanguageProvider';
+import { composerPartsMessages } from '../../i18n/messages/composerParts';
 import type { RemoteAttachmentUploadResult } from '../../types/contract';
 import { PlusIcon, XMarkIcon } from '../Icons';
 import { SheetFrame } from '../sheet/SheetFrame';
@@ -17,11 +19,12 @@ export function AttachmentPreviewOverlay({ url, name, onClose }: {
   name: string;
   onClose: () => void;
 }) {
+  const t = useMessages(composerPartsMessages);
   const dialog = (
     <SheetFrame
       onRequestClose={onClose}
       size="bare"
-      ariaLabel={`图片预览 ${name}`}
+      ariaLabel={t.imagePreviewAria(name)}
       layerClassName="fixed inset-0"
       layerStyle={{ zIndex: 100, padding: 0, background: '#000', alignItems: 'center', justifyContent: 'center' }}
       cardClassName="relative flex h-full w-full items-center justify-center outline-none"
@@ -36,7 +39,7 @@ export function AttachmentPreviewOverlay({ url, name, onClose }: {
         <button
           type="button"
           onClick={onClose}
-          aria-label="关闭图片预览"
+          aria-label={t.closeImagePreview}
           className="absolute flex h-10 w-10 items-center justify-center rounded-full bg-white/15 text-white backdrop-blur hover:bg-white/25"
           style={{
             top: 'calc(env(safe-area-inset-top, 0px) + 8px)',
@@ -64,18 +67,19 @@ export function ComposerAttachmentStrip({
   attachmentPreviews,
   onRemoveAttachment
 }: ComposerAttachmentStripProps) {
+  const t = useMessages(composerPartsMessages);
   const [preview, setPreview] = useState<{ url: string; name: string } | null>(null);
   if (attachments.length === 0) return null;
   return (
     <>
-      <div className="flex gap-2 overflow-x-auto pb-2 px-1" aria-label="已添加附件">
+      <div className="flex gap-2 overflow-x-auto pb-2 px-1" aria-label={t.attachedFilesAria}>
         {attachments.map((attachment) => {
           const previewURL = attachmentPreviews?.[attachment.attachmentID];
           const size = formatByteCount(attachment.byteCount);
           return (
             <div
               key={attachment.attachmentID}
-              title={size ? `${attachment.name}（${size}）` : attachment.name}
+              title={size ? t.attachmentTitleWithSize(attachment.name, size) : attachment.name}
               className="relative shrink-0 rounded-xl border border-[var(--border)] overflow-hidden bg-[var(--user-bubble)] flex items-center justify-center group"
               style={previewURL ? { width: 48, height: 48 } : { minWidth: 56, maxWidth: 168, height: 48 }}
             >
@@ -83,7 +87,7 @@ export function ComposerAttachmentStrip({
                 <button
                   type="button"
                   onClick={() => setPreview({ url: previewURL, name: attachment.name })}
-                  aria-label={`预览附件 ${attachment.name}`}
+                  aria-label={t.previewAttachmentAria(attachment.name)}
                   className="h-full w-full"
                 >
                   <img
@@ -96,10 +100,10 @@ export function ComposerAttachmentStrip({
               ) : (
                 <span className="min-w-0 px-1.5 py-1 text-left">
                   <span className="block truncate text-mc-caption leading-[14px] text-[var(--foreground)]">
-                    {attachment.name || '附件'}
+                    {attachment.name || t.attachmentFallback}
                   </span>
                   <span className="block truncate text-mc-caption leading-[13px] text-[var(--foreground-muted)]">
-                    {size || '附件'}
+                    {size || t.attachmentFallback}
                   </span>
                 </span>
               )}
@@ -110,7 +114,7 @@ export function ComposerAttachmentStrip({
                   event.stopPropagation();
                   onRemoveAttachment(attachment.attachmentID);
                 }}
-                aria-label={`移除附件 ${attachment.name}`}
+                aria-label={t.removeAttachmentAria(attachment.name)}
                 className="absolute top-0.5 right-0.5 w-4 h-4 rounded-full bg-black/60 text-white flex items-center justify-center text-mc-caption hover:bg-black"
               >
                 ×
@@ -134,6 +138,7 @@ export interface ComposerAttachButtonProps {
 
 /** 附件入口：只留加号的正方形图标按钮，文字说明交给 title 与 aria-label */
 export function ComposerAttachButton({ disabled, title, onPicked }: ComposerAttachButtonProps) {
+  const t = useMessages(composerPartsMessages);
   return (
     <label
       title={title}
@@ -144,7 +149,7 @@ export function ComposerAttachButton({ disabled, title, onPicked }: ComposerAtta
         type="file"
         multiple
         disabled={disabled}
-        aria-label="添加附件"
+        aria-label={t.addAttachment}
         onChange={(event) => {
           onPicked(event.target.files);
           event.currentTarget.value = '';

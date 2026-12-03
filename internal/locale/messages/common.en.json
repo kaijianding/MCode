@@ -1,0 +1,20 @@
+{
+  "commonCancel": "Cancel",
+  "commonSave": "Save",
+  "commonRetry": "Retry",
+  "commonClose": "Close",
+  "commonDelete": "Delete",
+  "commonCopy": "Copy",
+  "commonCopied": "Copied",
+  "commonConfirm": "Confirm",
+  "commonOpen": "Open",
+  "commonEdit": "Edit",
+  "commonRename": "Rename",
+  "commonAdd": "Add",
+  "commonDone": "Done",
+  "commonSearch": "Search",
+  "commonMore": "More",
+  "commonLoading": "Loading…",
+  "commonSettings": "Settings",
+  "commonSystem": "System"
+}

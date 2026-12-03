@@ -9,6 +9,10 @@ import {
   type GitExtCaller,
   type RemoteGitChangedFile
 } from '../context/remoteGitApi';
+import { msg } from '../i18n';
+import { useMessages } from '../i18n/LanguageProvider';
+import { commonMessages } from '../i18n/messages/common';
+import { gitPanelsMessages } from '../i18n/messages/gitPanels';
 import { ConfirmDialog } from './ConfirmDialog';
 import {
   CheckCircleIcon,
@@ -46,26 +50,26 @@ const OWN_BUSY_KEYS = new Set([
 ]);
 
 /** 把 git 状态字母翻成简短中文说明。 */
-function gitExtStatusLabel(status: string): string {
+function gitExtStatusLabel(status: string, t = msg(gitPanelsMessages)): string {
   switch (status.trim().toUpperCase()) {
     case 'M':
-      return '修改';
+      return t.statusModified;
     case 'A':
-      return '新增';
+      return t.statusAdded;
     case 'D':
-      return '删除';
+      return t.statusDeleted;
     case 'R':
-      return '重命名';
+      return t.statusRenamed;
     case 'C':
-      return '复制';
+      return t.statusCopied;
     case 'U':
-      return '冲突';
+      return t.statusConflicted;
     case '?':
-      return '未跟踪';
+      return t.statusUntracked;
     case 'T':
-      return '类型变更';
+      return t.statusTypeChanged;
     default:
-      return status.trim() || '改动';
+      return status.trim() || t.statusChangedFallback;
   }
 }
 
@@ -96,6 +100,8 @@ export const GitCommitPanel: React.FC<GitCommitPanelProps> = ({
   busyKey: externalBusyKey = null,
   onBusyChange
 }) => {
+  const t = useMessages(gitPanelsMessages);
+  const tc = useMessages(commonMessages);
   const [files, setFiles] = useState<RemoteGitChangedFile[]>([]);
   const [selected, setSelected] = useState<string[]>([]);
   const [message, setMessage] = useState('');
@@ -153,14 +159,14 @@ export const GitCommitPanel: React.FC<GitCommitPanelProps> = ({
         if (!mountedRef.current || reqId !== reqIdRef.current) return;
         setFiles([]);
         setSelected([]);
-        setLoadError(err instanceof Error ? err.message : '读取改动文件失败');
+        setLoadError(err instanceof Error ? err.message : t.loadChangedFilesFailed);
       })
       .finally(() => {
         if (mountedRef.current && reqId === reqIdRef.current) {
           setLoading(false);
         }
       });
-  }, [call, refreshToken, reloadToken, threadID]);
+  }, [call, refreshToken, reloadToken, t, threadID]);
 
   const toggleFile = useCallback((path: string) => {
     setSubmitError(null);
@@ -202,17 +208,17 @@ export const GitCommitPanel: React.FC<GitCommitPanelProps> = ({
         // 提交已经成功，只有推送失败：单独提示并允许重试推送
         setPushError(result.pushError);
       } else {
-        setNotice(withPush ? '已提交并推送' : '已提交');
+        setNotice(withPush ? t.committedAndPushed : t.committed);
       }
     } catch (err) {
       if (!mountedRef.current) return;
-      setSubmitError(err instanceof Error ? err.message : '提交所选改动失败');
+      setSubmitError(err instanceof Error ? err.message : t.commitSelectedFailed);
     } finally {
       if (mountedRef.current) {
         setBusy(null);
       }
     }
-  }, [busy, call, canPush, message, onCommitted, pushAfter, selected, setBusy, threadID]);
+  }, [busy, call, canPush, message, onCommitted, pushAfter, selected, setBusy, t, threadID]);
 
   // 重试推送：提交已经在本地成功，只补一次推送
   const handleRetryPush = useCallback(async () => {
@@ -223,17 +229,17 @@ export const GitCommitPanel: React.FC<GitCommitPanelProps> = ({
     try {
       await pushGitBranch(call, threadID);
       if (!mountedRef.current) return;
-      setNotice('推送成功');
+      setNotice(t.pushSucceeded);
       onCommitted();
     } catch (err) {
       if (!mountedRef.current) return;
-      setPushError(err instanceof Error ? err.message : '推送失败');
+      setPushError(err instanceof Error ? err.message : t.pushFailed);
     } finally {
       if (mountedRef.current) {
         setBusy(null);
       }
     }
-  }, [busy, call, onCommitted, setBusy, threadID]);
+  }, [busy, call, onCommitted, setBusy, t, threadID]);
 
   const doGenerate = useCallback(async () => {
     if (busy) return;
@@ -245,21 +251,21 @@ export const GitCommitPanel: React.FC<GitCommitPanelProps> = ({
       const result = await generateGitCommitMessage(call, threadID);
       if (!mountedRef.current) return;
       if (result.message.trim() === '') {
-        setSubmitError('AI 没有生成提交信息，请手动填写');
+        setSubmitError(t.aiCommitEmpty);
         return;
       }
       setMessage(result.message);
     } catch (err) {
       if (!mountedRef.current) return;
       setSubmitError(
-        `生成提交信息失败：${err instanceof Error ? err.message : '未知错误'}`
+        t.generateCommitFailed(err instanceof Error ? err.message : t.unknownError)
       );
     } finally {
       if (mountedRef.current) {
         setBusy(null);
       }
     }
-  }, [busy, call, setBusy, threadID]);
+  }, [busy, call, setBusy, t, threadID]);
 
   // 已有提交信息时先确认是否覆盖，避免冲掉手写内容
   const requestGenerate = useCallback(() => {
@@ -275,7 +281,7 @@ export const GitCommitPanel: React.FC<GitCommitPanelProps> = ({
     <div className="p-3.5 rounded-xl border border-[var(--border)] bg-[var(--card)] space-y-3">
       <div className="flex items-center justify-between gap-2 min-w-0">
         <span className="text-xs font-semibold text-[var(--foreground)] truncate">
-          分文件提交
+          {t.commitSelectedHeading}
         </span>
         <div className="flex items-center gap-1.5 shrink-0">
           <button
@@ -284,7 +290,7 @@ export const GitCommitPanel: React.FC<GitCommitPanelProps> = ({
             disabled={loading || files.length === 0}
             className="secondary-button min-h-[44px] px-2.5 text-xs"
           >
-            全选
+            {t.selectAll}
           </button>
           <button
             type="button"
@@ -292,7 +298,7 @@ export const GitCommitPanel: React.FC<GitCommitPanelProps> = ({
             disabled={loading || selected.length === 0}
             className="secondary-button min-h-[44px] px-2.5 text-xs"
           >
-            全不选
+            {t.selectNone}
           </button>
         </div>
       </div>
@@ -309,7 +315,7 @@ export const GitCommitPanel: React.FC<GitCommitPanelProps> = ({
             disabled={loading}
             className="inline-alert__action min-h-[44px] px-2 flex items-center"
           >
-            重试
+            {tc.retry}
           </button>
         </div>
       )}
@@ -317,13 +323,13 @@ export const GitCommitPanel: React.FC<GitCommitPanelProps> = ({
       {!loadError && loading && files.length === 0 && (
         <div className="flex items-center gap-2 py-1.5 text-xs text-[var(--foreground-muted)]">
           <span className="loading-spinner loading-spinner--small shrink-0" />
-          <span>正在读取改动文件...</span>
+          <span>{t.loadingChangedFiles}</span>
         </div>
       )}
 
       {!loadError && !loading && files.length === 0 && (
         <div className="p-3 rounded-lg border border-[var(--border)] bg-[var(--screen)] text-xs text-[var(--foreground-muted)] text-center">
-          没有可提交的改动
+          {t.noChangesToCommit}
         </div>
       )}
 
@@ -354,7 +360,7 @@ export const GitCommitPanel: React.FC<GitCommitPanelProps> = ({
                     <span
                       className={`inline-block px-1.5 py-0.5 rounded text-mc-caption font-semibold ${gitExtStatusClass(file.status)}`}
                     >
-                      {gitExtStatusLabel(file.status)}
+                      {gitExtStatusLabel(file.status, t)}
                     </span>
                   </span>
                 </label>
@@ -370,7 +376,7 @@ export const GitCommitPanel: React.FC<GitCommitPanelProps> = ({
             htmlFor="git-commit-message"
             className="block text-xs text-[var(--foreground-muted)] truncate"
           >
-            提交信息
+            {t.commitMessageLabel}
           </label>
           {canGenerateMessage && (
             <button
@@ -378,17 +384,17 @@ export const GitCommitPanel: React.FC<GitCommitPanelProps> = ({
               onClick={requestGenerate}
               disabled={busy || files.length === 0}
               className="secondary-button min-h-[44px] px-2.5 text-xs shrink-0"
-              title="用这些改动写一条提交信息"
+              title={t.generateCommitTooltip}
             >
               {generating ? (
                 <>
                   <span className="loading-spinner loading-spinner--small shrink-0" />
-                  <span>生成中...</span>
+                  <span>{t.generatingCommit}</span>
                 </>
               ) : (
                 <>
                   <SparklesIcon className="w-4 h-4" />
-                  <span>AI 帮我写</span>
+                  <span>{t.aiGenerateCommit}</span>
                 </>
               )}
             </button>
@@ -402,7 +408,7 @@ export const GitCommitPanel: React.FC<GitCommitPanelProps> = ({
             setSubmitError(null);
           }}
           rows={3}
-          placeholder="填写这次提交的说明..."
+          placeholder={t.commitMessagePlaceholder}
           disabled={submitting || generating}
           className="w-full resize-y rounded-lg border border-[var(--input-border)] bg-[var(--card)] p-2.5 text-xs leading-relaxed text-[var(--foreground)] outline-none focus:border-[var(--primary)]"
         />
@@ -421,7 +427,7 @@ export const GitCommitPanel: React.FC<GitCommitPanelProps> = ({
             disabled={busy}
             className="h-4 w-4 shrink-0 accent-[var(--primary)]"
           />
-          <span className="text-xs text-[var(--foreground)]">提交后推送到远程仓库</span>
+          <span className="text-xs text-[var(--foreground)]">{t.pushAfterCommit}</span>
         </label>
       )}
 
@@ -440,7 +446,7 @@ export const GitCommitPanel: React.FC<GitCommitPanelProps> = ({
           <div className="flex items-start gap-2 min-w-0 flex-1">
             <ExclamationTriangleIcon className="w-4 h-4 shrink-0 mt-0.5 text-[var(--danger-foreground)]" />
             <span className="break-words select-text">
-              已提交，推送失败：{pushError}
+              {t.committedPushFailedPrefix(pushError)}
             </span>
           </div>
           <button
@@ -449,7 +455,7 @@ export const GitCommitPanel: React.FC<GitCommitPanelProps> = ({
             disabled={busy}
             className="inline-alert__action min-h-[44px] px-2 flex items-center"
           >
-            {retryingPush ? '推送中...' : '重试推送'}
+            {retryingPush ? t.pushing : t.retryPush}
           </button>
         </div>
       )}
@@ -465,7 +471,7 @@ export const GitCommitPanel: React.FC<GitCommitPanelProps> = ({
 
       <div className="flex items-center justify-between gap-2 min-w-0">
         <span className="text-xs text-[var(--foreground-muted)] truncate">
-          已选 {selected.length} / {files.length} 个文件
+          {t.selectedFilesCount(selected.length, files.length)}
         </span>
         <button
           type="button"
@@ -476,12 +482,12 @@ export const GitCommitPanel: React.FC<GitCommitPanelProps> = ({
           {submitting ? (
             <>
               <span className="loading-spinner loading-spinner--small shrink-0" />
-              <span>{localBusy === COMMIT_PUSH_BUSY_KEY ? '提交并推送中...' : '提交中...'}</span>
+              <span>{localBusy === COMMIT_PUSH_BUSY_KEY ? t.committingAndPushing : t.committing}</span>
             </>
           ) : (
             <>
               <CheckCircleIcon className="w-4 h-4" />
-              <span>{canPush && pushAfter ? '提交并推送' : '提交所选'}</span>
+              <span>{canPush && pushAfter ? t.commitAndPush : t.commitSelected}</span>
             </>
           )}
         </button>
@@ -489,15 +495,15 @@ export const GitCommitPanel: React.FC<GitCommitPanelProps> = ({
 
       {message.trim() === '' && selected.length > 0 && !busy && (
         <p className="text-mc-caption text-[var(--foreground-muted)] leading-relaxed">
-          填写提交信息后才能提交，提交只包含勾选的改动。
+          {t.commitRequiredHint}
         </p>
       )}
 
       <ConfirmDialog
         isOpen={pendingGenerateConfirm}
-        title="覆盖提交信息"
-        message="提交信息框已有内容，用 AI 生成的内容替换吗？"
-        confirmLabel="覆盖"
+        title={t.overwriteCommitTitle}
+        message={t.overwriteCommitMessage}
+        confirmLabel={t.overwriteConfirmLabel}
         isLoading={generating}
         onConfirm={() => void doGenerate()}
         onCancel={() => setPendingGenerateConfirm(false)}

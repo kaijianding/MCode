@@ -26,6 +26,9 @@ import { GitStashPanel } from './GitStashPanel';
 import { GitPRPanel } from './GitPRPanel';
 import { useMenuPageChrome } from './thread/menu/menuPageChrome';
 import type { ThreadMenuPageHandle } from './thread/menu/menuPages';
+import { useMessages } from '../i18n/LanguageProvider';
+import { commonMessages } from '../i18n/messages/common';
+import { gitMessages } from '../i18n/messages/git';
 
 /** 本抽屉自己发起的远程同步占用键，与子面板的占用键区分开。 */
 const SYNC_PUSH_KEY = 'sync-push';
@@ -33,12 +36,6 @@ const SYNC_PULL_KEY = 'sync-pull';
 const SYNC_FETCH_KEY = 'sync-fetch';
 
 type GitRemoteSyncAction = 'push' | 'pull' | 'fetch';
-
-const GIT_SYNC_LABELS: Record<GitRemoteSyncAction, string> = {
-  push: '推送',
-  pull: '拉取',
-  fetch: '抓取'
-};
 
 /** 内容体：供菜单页面栈使用；不含遮罩、卡片与标题栏。 */
 export interface GitStatusSheetBodyProps {
@@ -76,10 +73,13 @@ const GitStatusSection: React.FC<GitStatusSectionProps> = ({
   error,
   onRetry,
   initAction
-}) => (
+}) => {
+  const t = useMessages(gitMessages);
+  const c = useMessages(commonMessages);
+  return (
   <div className="space-y-3">
     <div className="flex items-center justify-between text-xs text-[var(--foreground-muted)] px-0.5">
-      <span className="font-semibold text-[var(--foreground)]">工作区状态</span>
+      <span className="font-semibold text-[var(--foreground)]">{t.workspaceStatus}</span>
     </div>
 
     {/* 状态错误提示及单独重试 */}
@@ -95,7 +95,7 @@ const GitStatusSection: React.FC<GitStatusSectionProps> = ({
           disabled={loading}
           className="inline-alert__action min-h-[44px] px-2 flex items-center"
         >
-          重试
+          {c.retry}
         </button>
       </div>
     )}
@@ -104,7 +104,7 @@ const GitStatusSection: React.FC<GitStatusSectionProps> = ({
     {loading && result && (
       <div className="flex items-center gap-2 py-1.5 px-3 rounded-lg bg-[var(--border)]/40 text-xs text-[var(--foreground-muted)]">
         <span className="loading-spinner loading-spinner--small shrink-0" />
-        <span>正在刷新工作区状态...</span>
+        <span>{t.refreshingStatus}</span>
       </div>
     )}
 
@@ -112,9 +112,9 @@ const GitStatusSection: React.FC<GitStatusSectionProps> = ({
     {loading && !result && (
       <div className="empty-state">
         <span className="loading-spinner mb-1" />
-        <h2>正在读取 Git 状态</h2>
+        <h2>{t.readingStatusTitle}</h2>
         <p className="text-xs text-[var(--foreground-muted)]">
-          正在与 Mac 宿主通信获取工作区状态...
+          {t.readingStatusDesc}
         </p>
       </div>
     )}
@@ -125,9 +125,9 @@ const GitStatusSection: React.FC<GitStatusSectionProps> = ({
         <div className="empty-state__icon">
           <BranchIcon className="w-6 h-6" />
         </div>
-        <h2>暂无 Git 状态数据</h2>
+        <h2>{t.noStatusData}</h2>
         <button type="button" onClick={onRetry} className="primary-button min-h-[44px]">
-          读取状态
+          {t.readStatus}
         </button>
       </div>
     )}
@@ -140,9 +140,9 @@ const GitStatusSection: React.FC<GitStatusSectionProps> = ({
             <div className="mx-auto w-10 h-10 rounded-full flex items-center justify-center bg-[var(--border)]/50 text-[var(--foreground-muted)]">
               <ExclamationTriangleIcon className="w-5 h-5 text-amber-500" />
             </div>
-            <h3 className="text-sm font-bold text-[var(--foreground)]">当前工作区不是 Git 仓库</h3>
+            <h3 className="text-sm font-bold text-[var(--foreground)]">{t.notGitRepoTitle}</h3>
             <p className="text-xs text-[var(--foreground-muted)] leading-relaxed">
-              当前会话关联的工作目录未包含 Git 元数据目录，未初始化版本控制。
+              {t.notGitRepoDesc}
             </p>
             {initAction}
           </div>
@@ -153,22 +153,22 @@ const GitStatusSection: React.FC<GitStatusSectionProps> = ({
               {/* 当前分支与上游分支 */}
               <div className="flex flex-col gap-2">
                 <div className="flex items-center justify-between gap-2 min-w-0">
-                  <span className="text-xs text-[var(--foreground-muted)] shrink-0">当前分支</span>
+                  <span className="text-xs text-[var(--foreground-muted)] shrink-0">{t.currentBranch}</span>
                   <span className="select-text font-mono text-xs font-bold text-[var(--foreground)] truncate">
-                    {result.branch || '游离 HEAD (detached HEAD)'}
+                    {result.branch || t.detachedHeadFull}
                   </span>
                 </div>
 
                 <div className="flex items-center justify-between gap-2 min-w-0">
-                  <span className="text-xs text-[var(--foreground-muted)] shrink-0">上游追踪</span>
+                  <span className="text-xs text-[var(--foreground-muted)] shrink-0">{t.upstreamTracking}</span>
                   <span className="select-text font-mono text-xs text-[var(--foreground-muted)] truncate">
-                    {result.upstream || '未设置上游'}
+                    {result.upstream || t.noUpstream}
                   </span>
                 </div>
 
                 {result.defaultBranch && (
                   <div className="flex items-center justify-between gap-2 min-w-0">
-                    <span className="text-xs text-[var(--foreground-muted)] shrink-0">默认分支</span>
+                    <span className="text-xs text-[var(--foreground-muted)] shrink-0">{t.defaultBranch}</span>
                     <span className="select-text font-mono text-xs text-[var(--foreground-muted)] truncate">
                       {result.defaultBranch}
                     </span>
@@ -185,10 +185,10 @@ const GitStatusSection: React.FC<GitStatusSectionProps> = ({
                         ? 'text-sky-600 dark:text-sky-400'
                         : 'text-[var(--foreground-muted)]'
                     }`}
-                    title="领先上游提交数"
+                    title={t.aheadTitle}
                   >
                     <ArrowUpIcon className="w-3.5 h-3.5" />
-                    <span>领先 {result.ahead}</span>
+                    <span>{t.aheadCount(result.ahead)}</span>
                   </span>
 
                   <span
@@ -197,10 +197,10 @@ const GitStatusSection: React.FC<GitStatusSectionProps> = ({
                         ? 'text-amber-600 dark:text-amber-400'
                         : 'text-[var(--foreground-muted)]'
                     }`}
-                    title="落后上游提交数"
+                    title={t.behindTitle}
                   >
                     <ArrowDownIcon className="w-3.5 h-3.5" />
-                    <span>落后 {result.behind}</span>
+                    <span>{t.behindCount(result.behind)}</span>
                   </span>
                 </div>
 
@@ -208,12 +208,12 @@ const GitStatusSection: React.FC<GitStatusSectionProps> = ({
                   {result.isClean ? (
                     <span className="flex items-center gap-1 text-emerald-600 dark:text-emerald-400">
                       <CheckCircleIcon className="w-4 h-4" />
-                      <span>工作区干净</span>
+                      <span>{t.workspaceClean}</span>
                     </span>
                   ) : (
                     <span className="flex items-center gap-1 text-amber-600 dark:text-amber-400">
                       <ExclamationTriangleIcon className="w-4 h-4" />
-                      <span>存在未提交改动</span>
+                      <span>{t.uncommittedChanges}</span>
                     </span>
                   )}
                 </div>
@@ -226,7 +226,7 @@ const GitStatusSection: React.FC<GitStatusSectionProps> = ({
                 <div className="flex items-start gap-2 min-w-0">
                   <ExclamationTriangleIcon className="w-4 h-4 shrink-0 mt-0.5 text-[var(--warning-foreground)]" />
                   <span className="text-xs">
-                    改动文件列表已截断：当前仅展示部分文件摘要，不作为全部改动数。
+                    {t.statusTruncated}
                   </span>
                 </div>
               </div>
@@ -236,12 +236,12 @@ const GitStatusSection: React.FC<GitStatusSectionProps> = ({
             <div className="space-y-1.5">
               <div className="flex items-center justify-between text-xs text-[var(--foreground-muted)] px-0.5">
                 <span className="font-semibold text-[var(--foreground)]">
-                  已修改文件 ({result.modifiedFiles.length})
+                  {t.modifiedFilesTitle(result.modifiedFiles.length)}
                 </span>
               </div>
               {result.modifiedFiles.length === 0 ? (
                 <div className="p-3 rounded-lg border border-[var(--border)] bg-[var(--card)] text-xs text-[var(--foreground-muted)] text-center">
-                  无修改文件
+                  {t.noModifiedFiles}
                 </div>
               ) : (
                 <div className="space-y-1">
@@ -261,12 +261,12 @@ const GitStatusSection: React.FC<GitStatusSectionProps> = ({
             <div className="space-y-1.5">
               <div className="flex items-center justify-between text-xs text-[var(--foreground-muted)] px-0.5">
                 <span className="font-semibold text-[var(--foreground)]">
-                  未跟踪文件 ({result.untrackedFiles.length})
+                  {t.untrackedFilesTitle(result.untrackedFiles.length)}
                 </span>
               </div>
               {result.untrackedFiles.length === 0 ? (
                 <div className="p-3 rounded-lg border border-[var(--border)] bg-[var(--card)] text-xs text-[var(--foreground-muted)] text-center">
-                  无未跟踪文件
+                  {t.noUntrackedFiles}
                 </div>
               ) : (
                 <div className="space-y-1">
@@ -286,7 +286,8 @@ const GitStatusSection: React.FC<GitStatusSectionProps> = ({
       </>
     )}
   </div>
-);
+  );
+};
 
 interface GitBranchesSectionProps {
   result: RemoteGitBranchesResult | null;
@@ -307,17 +308,20 @@ const GitBranchesSection: React.FC<GitBranchesSectionProps> = ({
   currentBranchFallback,
   onRetry,
   onManageBranches
-}) => (
+}) => {
+  const t = useMessages(gitMessages);
+  const c = useMessages(commonMessages);
+  return (
   <div className="space-y-3">
     <div className="flex items-center justify-between gap-2 text-xs text-[var(--foreground-muted)] px-0.5">
-      <span className="font-semibold text-[var(--foreground)]">分支列表</span>
+      <span className="font-semibold text-[var(--foreground)]">{t.branchListTitle}</span>
       {onManageBranches && (
         <button
           type="button"
           onClick={onManageBranches}
           className="secondary-button min-h-[44px] px-2.5 text-xs shrink-0"
         >
-          管理分支
+          {t.manageBranches}
         </button>
       )}
     </div>
@@ -335,7 +339,7 @@ const GitBranchesSection: React.FC<GitBranchesSectionProps> = ({
           disabled={loading}
           className="inline-alert__action min-h-[44px] px-2 flex items-center"
         >
-          重试
+          {c.retry}
         </button>
       </div>
     )}
@@ -344,7 +348,7 @@ const GitBranchesSection: React.FC<GitBranchesSectionProps> = ({
     {loading && result && (
       <div className="flex items-center gap-2 py-1.5 px-3 rounded-lg bg-[var(--border)]/40 text-xs text-[var(--foreground-muted)]">
         <span className="loading-spinner loading-spinner--small shrink-0" />
-        <span>正在刷新分支列表...</span>
+        <span>{t.refreshingBranches}</span>
       </div>
     )}
 
@@ -352,8 +356,8 @@ const GitBranchesSection: React.FC<GitBranchesSectionProps> = ({
     {loading && !result && (
       <div className="empty-state">
         <span className="loading-spinner mb-1" />
-        <h2>正在读取分支列表</h2>
-        <p className="text-xs text-[var(--foreground-muted)]">正在获取本地分支与远程分支...</p>
+        <h2>{t.readingBranchesTitle}</h2>
+        <p className="text-xs text-[var(--foreground-muted)]">{t.readingBranchesDesc}</p>
       </div>
     )}
 
@@ -363,9 +367,9 @@ const GitBranchesSection: React.FC<GitBranchesSectionProps> = ({
         <div className="empty-state__icon">
           <BranchIcon className="w-6 h-6" />
         </div>
-        <h2>暂无分支数据</h2>
+        <h2>{t.noBranchesData}</h2>
         <button type="button" onClick={onRetry} className="primary-button min-h-[44px]">
-          读取分支
+          {t.readBranches}
         </button>
       </div>
     )}
@@ -378,9 +382,9 @@ const GitBranchesSection: React.FC<GitBranchesSectionProps> = ({
             <div className="mx-auto w-10 h-10 rounded-full flex items-center justify-center bg-[var(--border)]/50 text-[var(--foreground-muted)]">
               <ExclamationTriangleIcon className="w-5 h-5 text-amber-500" />
             </div>
-            <h3 className="text-sm font-bold text-[var(--foreground)]">当前工作区不是 Git 仓库</h3>
+            <h3 className="text-sm font-bold text-[var(--foreground)]">{t.notGitRepoTitle}</h3>
             <p className="text-xs text-[var(--foreground-muted)] leading-relaxed">
-              当前会话关联的工作目录不是 Git 仓库，无法列出分支。
+              {t.notGitRepoBranchesDesc}
             </p>
           </div>
         ) : (
@@ -391,7 +395,7 @@ const GitBranchesSection: React.FC<GitBranchesSectionProps> = ({
                 <div className="flex items-start gap-2 min-w-0">
                   <ExclamationTriangleIcon className="w-4 h-4 shrink-0 mt-0.5 text-[var(--warning-foreground)]" />
                   <span className="text-xs">
-                    分支列表已截断：分支数量较多，仅展示部分返回结果。
+                    {t.branchesTruncated}
                   </span>
                 </div>
               </div>
@@ -401,12 +405,12 @@ const GitBranchesSection: React.FC<GitBranchesSectionProps> = ({
             <div className="space-y-1.5">
               <div className="flex items-center justify-between text-xs text-[var(--foreground-muted)] px-0.5">
                 <span className="font-semibold text-[var(--foreground)]">
-                  本地分支 ({result.local.length})
+                  {t.localBranchesTitle(result.local.length)}
                 </span>
               </div>
               {result.local.length === 0 ? (
                 <div className="p-3 rounded-lg border border-[var(--border)] bg-[var(--card)] text-xs text-[var(--foreground-muted)] text-center">
-                  暂无本地分支
+                  {t.noLocalBranches}
                 </div>
               ) : (
                 <div className="space-y-1">
@@ -441,7 +445,7 @@ const GitBranchesSection: React.FC<GitBranchesSectionProps> = ({
                         </div>
                         {isCurrent && (
                           <span className="px-2 py-0.5 rounded text-mc-caption font-semibold bg-[var(--primary)] text-white shrink-0">
-                            当前
+                            {t.currentTag}
                           </span>
                         )}
                       </div>
@@ -455,12 +459,12 @@ const GitBranchesSection: React.FC<GitBranchesSectionProps> = ({
             <div className="space-y-1.5">
               <div className="flex items-center justify-between text-xs text-[var(--foreground-muted)] px-0.5">
                 <span className="font-semibold text-[var(--foreground)]">
-                  远程分支 ({result.remote.length})
+                  {t.remoteBranchesTitle(result.remote.length)}
                 </span>
               </div>
               {result.remote.length === 0 ? (
                 <div className="p-3 rounded-lg border border-[var(--border)] bg-[var(--card)] text-xs text-[var(--foreground-muted)] text-center">
-                  暂无远程分支
+                  {t.noRemoteBranches}
                 </div>
               ) : (
                 <div className="space-y-1">
@@ -481,11 +485,11 @@ const GitBranchesSection: React.FC<GitBranchesSectionProps> = ({
 
             {/* 写操作说明：宿主支持分支操作时只提示仍有边界的能力 */}
             <div className="p-3 rounded-xl border border-[var(--border)] bg-[var(--screen)] text-xs text-[var(--foreground-muted)] space-y-1">
-              <p className="font-semibold text-[var(--foreground)]">查看与提交</p>
+              <p className="font-semibold text-[var(--foreground)]">{t.viewAndCommitTitle}</p>
               <p className="leading-relaxed">
                 {onManageBranches
-                  ? '移动端支持切换、新建与合并分支，以及分文件提交与贮藏；推送、拉取与抓取在状态区操作。'
-                  : '移动端支持查看分支、分文件提交与贮藏。分支切换、新建、推送等操作需在 Mac 桌面端完成。'}
+                  ? t.viewAndCommitWithBranches
+                  : t.viewAndCommitReadonlyBranches}
               </p>
             </div>
           </div>
@@ -493,10 +497,13 @@ const GitBranchesSection: React.FC<GitBranchesSectionProps> = ({
       </>
     )}
   </div>
-);
+  );
+};
 
 export const GitStatusSheetBody = React.forwardRef<ThreadMenuPageHandle, GitStatusSheetBodyProps>(
   function GitStatusSheetBody({ onClose, threadID }, ref) {
+  const t = useMessages(gitMessages);
+  const c = useMessages(commonMessages);
   const {
     capabilities,
     connectionState,
@@ -570,12 +577,12 @@ export const GitStatusSheetBody = React.forwardRef<ThreadMenuPageHandle, GitStat
   // 读取 Git 状态，使用代际防止慢响应串会话
   const fetchStatus = useCallback(async () => {
     if (!hasGitFeature || !hasStatusMethod) {
-      setStatusError('当前宿主未声明 Git 状态能力 (git.readonly / git.status)');
+      setStatusError(t.statusCapabilityMissing);
       return;
     }
 
     if (!isConnected) {
-      setStatusError(`未连接到 Mac 宿主（当前连接：${connectionMessage || connectionState}）`);
+      setStatusError(t.hostDisconnected(connectionMessage || connectionState));
       return;
     }
 
@@ -589,7 +596,7 @@ export const GitStatusSheetBody = React.forwardRef<ThreadMenuPageHandle, GitStat
       setStatusResult(result);
     } catch (err) {
       if (!mountedRef.current || reqId !== statusReqIdRef.current) return;
-      setStatusError(err instanceof Error ? err.message : '获取 Git 状态失败');
+      setStatusError(err instanceof Error ? err.message : t.fetchStatusFailed);
     } finally {
       if (mountedRef.current && reqId === statusReqIdRef.current) {
         setStatusLoading(false);
@@ -602,18 +609,19 @@ export const GitStatusSheetBody = React.forwardRef<ThreadMenuPageHandle, GitStat
     hasGitFeature,
     hasStatusMethod,
     isConnected,
+    t,
     threadID
   ]);
 
   // 读取 Git 分支，使用独立代际允许单项重试
   const fetchBranches = useCallback(async () => {
     if (!hasGitFeature || !hasBranchesMethod) {
-      setBranchesError('当前宿主未声明 Git 分支能力 (git.readonly / git.branches)');
+      setBranchesError(t.branchesCapabilityMissing);
       return;
     }
 
     if (!isConnected) {
-      setBranchesError(`未连接到 Mac 宿主（当前连接：${connectionMessage || connectionState}）`);
+      setBranchesError(t.hostDisconnected(connectionMessage || connectionState));
       return;
     }
 
@@ -627,7 +635,7 @@ export const GitStatusSheetBody = React.forwardRef<ThreadMenuPageHandle, GitStat
       setBranchesResult(result);
     } catch (err) {
       if (!mountedRef.current || reqId !== branchesReqIdRef.current) return;
-      setBranchesError(err instanceof Error ? err.message : '获取 Git 分支失败');
+      setBranchesError(err instanceof Error ? err.message : t.fetchBranchesFailed);
     } finally {
       if (mountedRef.current && reqId === branchesReqIdRef.current) {
         setBranchesLoading(false);
@@ -640,6 +648,7 @@ export const GitStatusSheetBody = React.forwardRef<ThreadMenuPageHandle, GitStat
     hasBranchesMethod,
     hasGitFeature,
     isConnected,
+    t,
     threadID
   ]);
 
@@ -656,6 +665,8 @@ export const GitStatusSheetBody = React.forwardRef<ThreadMenuPageHandle, GitStat
       if (writeBusyKey !== null) return;
       const busyKey =
         action === 'push' ? SYNC_PUSH_KEY : action === 'pull' ? SYNC_PULL_KEY : SYNC_FETCH_KEY;
+      const actionLabel =
+        action === 'push' ? t.syncPush : action === 'pull' ? t.syncPull : t.syncFetch;
       setWriteBusyKey(busyKey);
       setSyncError(null);
       setSyncNotice(null);
@@ -670,22 +681,22 @@ export const GitStatusSheetBody = React.forwardRef<ThreadMenuPageHandle, GitStat
         if (!mountedRef.current) return;
         setSyncNotice(
           action === 'push'
-            ? '已推送到远程'
+            ? t.syncPushSuccess
             : action === 'pull'
-              ? '已拉取远程提交（快进）'
-              : '已抓取远程更新'
+              ? t.syncPullSuccess
+              : t.syncFetchSuccess
         );
         handleRefreshAll();
       } catch (err) {
         if (!mountedRef.current) return;
         setSyncError(
-          `${GIT_SYNC_LABELS[action]}失败：${err instanceof Error ? err.message : '未知错误'}`
+          t.syncFailed(actionLabel, err instanceof Error ? err.message : t.unknownError)
         );
       } finally {
         if (mountedRef.current) setWriteBusyKey(null);
       }
     },
-    [call, handleRefreshAll, threadID, writeBusyKey]
+    [call, handleRefreshAll, t, threadID, writeBusyKey]
   );
 
   // 打开分支子页时重新拉取分支，避免展示陈旧列表
@@ -706,7 +717,7 @@ export const GitStatusSheetBody = React.forwardRef<ThreadMenuPageHandle, GitStat
       await call('git.init', { threadID });
       handleRefreshAll();
     } catch (err) {
-      setSyncError(err instanceof Error ? err.message : '初始化 Git 失败');
+      setSyncError(err instanceof Error ? err.message : t.initGitFailed);
     } finally {
       setInitOpen(false);
       setWriteBusyKey(null);
@@ -735,8 +746,8 @@ export const GitStatusSheetBody = React.forwardRef<ThreadMenuPageHandle, GitStat
         type="button"
         onClick={handleRefreshAll}
         disabled={statusLoading || branchesLoading}
-        aria-label="刷新 Git 数据"
-        title="刷新 Git 数据"
+        aria-label={t.refreshGitData}
+        title={t.refreshGitData}
         className="icon-button shrink-0 min-h-[44px] min-w-[44px]"
       >
         <ArrowPathIcon
@@ -747,7 +758,7 @@ export const GitStatusSheetBody = React.forwardRef<ThreadMenuPageHandle, GitStat
       </button>
     );
     return () => setTrailing?.(null);
-  }, [branchesLoading, handleRefreshAll, setTrailing, statusLoading]);
+  }, [branchesLoading, handleRefreshAll, setTrailing, statusLoading, t.refreshGitData]);
 
   // 断连时作废旧请求并清除加载态，避免并发风暴
   useEffect(() => {
@@ -775,7 +786,7 @@ export const GitStatusSheetBody = React.forwardRef<ThreadMenuPageHandle, GitStat
     <div className="flex flex-col flex-1 min-h-0 min-w-0">
         {/* 分区切换选项卡：宿主未支持贮藏与 PR 时不显示，整体退回只读视图 */}
         {showTabBar && (
-          <div className="shrink-0 mb-3" role="tablist" aria-label="Git 面板分区">
+          <div className="shrink-0 mb-3" role="tablist" aria-label={t.gitTabsAriaLabel}>
             <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl border border-[var(--border)] bg-[var(--screen)]">
               <button
                 type="button"
@@ -788,7 +799,7 @@ export const GitStatusSheetBody = React.forwardRef<ThreadMenuPageHandle, GitStat
                     : 'text-[var(--foreground-muted)] hover:text-[var(--foreground)]'
                 }`}
               >
-                <span>变更</span>
+                <span>{t.tabChanges}</span>
                 {changesCount > 0 && (
                   <span className="px-1.5 py-0.5 rounded-full text-mc-caption bg-amber-500/15 text-amber-600 dark:text-amber-400 font-medium">
                     {changesCount}
@@ -807,7 +818,7 @@ export const GitStatusSheetBody = React.forwardRef<ThreadMenuPageHandle, GitStat
                       : 'text-[var(--foreground-muted)] hover:text-[var(--foreground)]'
                   }`}
                 >
-                  贮藏
+                  {t.tabStash}
                 </button>
               )}
               {canPR && (
@@ -860,15 +871,15 @@ export const GitStatusSheetBody = React.forwardRef<ThreadMenuPageHandle, GitStat
                   onRetry={() => void fetchStatus()}
                   initAction={canInit && (
                     <button type="button" className="secondary-button touch-hit-44" disabled={!isConnected || threadRunning || Boolean(writeBusyKey)} onClick={() => setInitOpen(true)}>
-                      初始化 Git
+                      {t.initGit}
                     </button>
                   )}
                 />
                 <ConfirmDialog
                   isOpen={initOpen}
-                  title="初始化 Git？"
-                  message="在当前会话目录创建 Git 仓库。"
-                  confirmLabel="初始化 Git"
+                  title={t.initGitConfirmTitle}
+                  message={t.initGitConfirmMessage}
+                  confirmLabel={t.initGit}
                   isLoading={writeBusyKey === 'init'}
                   onConfirm={() => void initRepository()}
                   onCancel={() => setInitOpen(false)}
@@ -879,15 +890,15 @@ export const GitStatusSheetBody = React.forwardRef<ThreadMenuPageHandle, GitStat
                   <div className="p-3.5 rounded-xl border border-[var(--border)] bg-[var(--card)] space-y-2.5">
                     <div className="flex items-center justify-between gap-2 min-w-0">
                       <span className="text-xs font-semibold text-[var(--foreground)] shrink-0">
-                        远程同步
+                        {t.remoteSyncTitle}
                       </span>
                       <span className="min-w-0 text-mc-caption text-[var(--foreground-muted)] truncate">
                         <span className="select-text font-mono">
-                          {repoStatus.branch || '游离 HEAD'}
+                          {repoStatus.branch || t.detachedHead}
                         </span>
                         {hasUpstream
-                          ? ` · 领先 ${repoStatus.ahead} / 落后 ${repoStatus.behind}`
-                          : ' · 未设置上游'}
+                          ? t.syncAheadBehind(repoStatus.ahead, repoStatus.behind)
+                          : t.syncNoUpstream}
                       </span>
                     </div>
 
@@ -904,7 +915,7 @@ export const GitStatusSheetBody = React.forwardRef<ThreadMenuPageHandle, GitStat
                           ) : (
                             <ArrowPathIcon className="w-3.5 h-3.5 shrink-0" />
                           )}
-                          <span>{writeBusyKey === SYNC_FETCH_KEY ? '抓取中' : '抓取'}</span>
+                          <span>{writeBusyKey === SYNC_FETCH_KEY ? t.syncFetching : t.syncFetch}</span>
                         </button>
                       )}
                       {canPull && (
@@ -919,7 +930,7 @@ export const GitStatusSheetBody = React.forwardRef<ThreadMenuPageHandle, GitStat
                           ) : (
                             <ArrowDownIcon className="w-3.5 h-3.5 shrink-0" />
                           )}
-                          <span>{writeBusyKey === SYNC_PULL_KEY ? '拉取中' : '拉取'}</span>
+                          <span>{writeBusyKey === SYNC_PULL_KEY ? t.syncPulling : t.syncPull}</span>
                         </button>
                       )}
                       {canPush && (
@@ -934,26 +945,26 @@ export const GitStatusSheetBody = React.forwardRef<ThreadMenuPageHandle, GitStat
                           ) : (
                             <ArrowUpIcon className="w-3.5 h-3.5 shrink-0" />
                           )}
-                          <span>{writeBusyKey === SYNC_PUSH_KEY ? '推送中' : '推送'}</span>
+                          <span>{writeBusyKey === SYNC_PUSH_KEY ? t.syncPushing : t.syncPush}</span>
                         </button>
                       )}
                     </div>
 
                     {canPull && !hasUpstream && (
                       <p className="text-mc-caption leading-relaxed text-[var(--foreground-muted)]">
-                        当前分支还没有上游分支：先推送一次建立跟踪，之后才能快进拉取。
+                        {t.pullNeedsUpstreamHint}
                       </p>
                     )}
                     {canPull && hasUpstream && !fastForwardReady && (
                       <p className="text-mc-caption leading-relaxed text-[var(--foreground-muted)]">
                         {repoStatus.ahead > 0
-                          ? '本地有未推送的提交，需要先推送才能快进拉取。'
-                          : '没有需要拉取的远程提交。'}
+                          ? t.pullNeedsPushHint
+                          : t.pullUpToDateHint}
                       </p>
                     )}
                     {canPull && threadRunning && (
                       <p className="text-mc-caption leading-relaxed text-[var(--foreground-muted)]">
-                        会话运行中，拉取会改写工作区，请先停止当前运行。
+                        {t.pullThreadRunningHint}
                       </p>
                     )}
 
@@ -1033,10 +1044,10 @@ export const GitStatusSheetBody = React.forwardRef<ThreadMenuPageHandle, GitStat
           <div className="text-xs text-[var(--foreground-muted)] truncate min-w-0 flex-1">
             {statusResult?.isRepository ? (
               <span className="truncate">
-                {statusResult.branch ? `分支: ${statusResult.branch}` : '游离 HEAD'}
+                {statusResult.branch ? t.footerBranch(statusResult.branch) : t.detachedHead}
               </span>
             ) : (
-              <span>{showTabBar || canCommit || showSyncActions ? 'Git 面板' : '只读面板'}</span>
+              <span>{showTabBar || canCommit || showSyncActions ? t.footerGitPanel : t.footerReadonlyPanel}</span>
             )}
           </div>
           <div className="flex items-center gap-2 shrink-0">
@@ -1049,14 +1060,14 @@ export const GitStatusSheetBody = React.forwardRef<ThreadMenuPageHandle, GitStat
               <ArrowPathIcon
                 className={`h-4 w-4 ${statusLoading || branchesLoading ? 'animate-spin' : ''}`}
               />
-              <span>刷新</span>
+              <span>{t.refresh}</span>
             </button>
             <button
               type="button"
               onClick={onClose}
               className="primary-button min-h-[44px] min-w-[72px]"
             >
-              关闭
+              {c.close}
             </button>
           </div>
         </div>

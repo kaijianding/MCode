@@ -4,6 +4,9 @@
 import React, { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import '../styles/skeleton.css';
 import { useRemoteStatic } from '../context/RemoteContext';
+import { useSafeMessages } from './useSafeMessages';
+import { commonMessages } from '../i18n/messages/common';
+import { componentsMessages } from '../i18n/messages/components';
 import { useProjectContextDocs } from '../hooks/useProjectContextDocs';
 import type { RemoteContextDocSummary } from '../types/generated';
 import { pickableProjects } from '../utils/builtinProjects';
@@ -40,9 +43,10 @@ function matchesDocQuery(doc: RemoteContextDocSummary, needle: string): boolean 
 }
 
 function ContextDocSkeleton({ lines = 5 }: { lines?: number }) {
+  const t = useSafeMessages(componentsMessages);
   return (
     <div className="mc-skeleton gap-mc-3 py-mc-2" role="status" aria-live="polite" aria-busy="true">
-      <span className="mc-skeleton-label">正在加载文档…</span>
+      <span className="mc-skeleton-label">{t.loadingDocs}</span>
       {Array.from({ length: lines }, (_, index) => (
         <div
           key={index}
@@ -56,6 +60,8 @@ function ContextDocSkeleton({ lines = 5 }: { lines?: number }) {
 
 export const ProjectContextSheet = React.forwardRef<ThreadMenuPageHandle, ProjectContextSheetProps>(
   function ProjectContextSheet({ projectID, embedded = false, isOpen = true, onClose }, ref) {
+    const t = useSafeMessages(componentsMessages);
+    const tc = useSafeMessages(commonMessages);
     const { projects, connectionState } = useRemoteStatic();
     const chrome = useMenuPageChrome();
     const wide = useIsWideSheet();
@@ -157,13 +163,13 @@ export const ProjectContextSheet = React.forwardRef<ThreadMenuPageHandle, Projec
           className="icon-button"
           onClick={refresh}
           disabled={!effectiveProjectID || !supported || loadingList || loadingDoc}
-          aria-label="刷新项目文档"
-          title="刷新"
+          aria-label={t.refreshProjectDocsAria}
+          title={t.refreshTitle}
         >
           <ArrowPathIcon className={`h-4 w-4 ${loadingList || loadingDoc ? 'animate-spin' : ''}`} />
         </button>
       ),
-      [effectiveProjectID, loadingDoc, loadingList, refresh, supported]
+      [effectiveProjectID, loadingDoc, loadingList, refresh, supported, t]
     );
 
     // 嵌入 ThreadMenuSheet 时，把刷新按钮挂载到共享标题栏右侧，避免重复标题栏。
@@ -204,7 +210,7 @@ export const ProjectContextSheet = React.forwardRef<ThreadMenuPageHandle, Projec
 
     const projectSwitcher =
       projectID === null && availableProjects.length > 0 ? (
-        <div className="filter-row !mt-0 py-1 shrink-0" role="toolbar" aria-label="选择项目查看文档">
+        <div className="filter-row !mt-0 py-1 shrink-0" role="toolbar" aria-label={t.selectProjectDocsAria}>
           {availableProjects.map((project) => {
             const selected = effectiveProjectID === project.id;
             return (
@@ -255,7 +261,7 @@ export const ProjectContextSheet = React.forwardRef<ThreadMenuPageHandle, Projec
           <span className="flex shrink-0 items-center gap-1.5">
             {!item.exists && (
               <span className="rounded-mc-sm bg-[var(--mc-overlay-hover)] px-1.5 py-0.5 text-mc-caption text-[var(--mc-text-secondary)]">
-                未创建
+                {t.notCreatedBadge}
               </span>
             )}
             <ChevronRightIcon className="h-3.5 w-3.5 text-[var(--mc-text-tertiary)]" aria-hidden="true" />
@@ -272,8 +278,8 @@ export const ProjectContextSheet = React.forwardRef<ThreadMenuPageHandle, Projec
             type="search"
             value={searchQuery}
             onChange={(event) => setSearchQuery(event.target.value)}
-            placeholder="搜索文档"
-            aria-label="搜索项目文档"
+            placeholder={t.searchDocsPlaceholder}
+            aria-label={t.searchProjectDocsAria}
             className="text-base"
             autoComplete="off"
           />
@@ -281,7 +287,7 @@ export const ProjectContextSheet = React.forwardRef<ThreadMenuPageHandle, Projec
             <button
               type="button"
               className="search-field__clear touch-hit-44"
-              aria-label="清除文档搜索"
+              aria-label={t.clearDocSearchAria}
               onClick={() => setSearchQuery('')}
             >
               <XMarkIcon className="h-3.5 w-3.5" />
@@ -297,14 +303,14 @@ export const ProjectContextSheet = React.forwardRef<ThreadMenuPageHandle, Projec
               <div className="empty-state__icon">
                 <BookOpenIcon className="h-6 w-6" aria-hidden="true" />
               </div>
-              <h2>{needle ? '没有匹配的文档' : '暂无项目文档'}</h2>
+              <h2>{needle ? t.noMatchingDocs : t.noProjectDocs}</h2>
             </div>
           ) : (
             <>
               {standardDocs.length > 0 && (
-                <section aria-label="标准文档" className="space-y-1">
+                <section aria-label={t.standardDocsGroup} className="space-y-1">
                   <p className="px-1 text-mc-caption font-semibold uppercase tracking-wide text-[var(--mc-text-tertiary)]">
-                    标准文档
+                    {t.standardDocsGroup}
                   </p>
                   <div className="space-y-0.5">
                     {standardDocs.map(renderDocRow)}
@@ -312,9 +318,9 @@ export const ProjectContextSheet = React.forwardRef<ThreadMenuPageHandle, Projec
                 </section>
               )}
               {projectDocs.length > 0 && (
-                <section aria-label="项目文档" className="space-y-1">
+                <section aria-label={t.projectDocsGroup} className="space-y-1">
                   <p className="px-1 text-mc-caption font-semibold uppercase tracking-wide text-[var(--mc-text-tertiary)]">
-                    项目文档
+                    {t.projectDocsGroup}
                   </p>
                   <div className="space-y-0.5">
                     {projectDocs.map(renderDocRow)}
@@ -339,14 +345,14 @@ export const ProjectContextSheet = React.forwardRef<ThreadMenuPageHandle, Projec
                 type="button"
                 onClick={() => setMobileViewingDoc(false)}
                 className="secondary-button min-h-[36px] touch-hit-44 px-2.5 text-mc-footnote shrink-0"
-                aria-label="返回文档列表"
+                aria-label={t.backToDocListAria}
               >
                 <ChevronRightIcon className="h-4 w-4 rotate-180" aria-hidden="true" />
-                <span>列表</span>
+                <span>{t.docListLabel}</span>
               </button>
             )}
             <h3 className="truncate text-mc-title font-semibold text-[var(--mc-text-primary)]">
-              {activeTitle || '选择文档'}
+              {activeTitle || t.selectDocFallback}
             </h3>
           </div>
           {canCopyDoc && (
@@ -354,15 +360,15 @@ export const ProjectContextSheet = React.forwardRef<ThreadMenuPageHandle, Projec
               type="button"
               onClick={() => void handleCopyDoc()}
               className="secondary-button min-h-[36px] touch-hit-44 px-3 text-mc-footnote shrink-0"
-              aria-label={copied ? '已复制文档' : '复制文档内容'}
+              aria-label={copied ? t.copiedDocAria : t.copyDocAria}
             >
               {copied ? (
                 <>
                   <CheckCircleIcon className="h-3.5 w-3.5 text-[var(--mc-success)]" aria-hidden="true" />
-                  <span>已复制</span>
+                  <span>{tc.copied}</span>
                 </>
               ) : (
-                <span>复制</span>
+                <span>{t.copyLabel}</span>
               )}
             </button>
           )}
@@ -372,7 +378,7 @@ export const ProjectContextSheet = React.forwardRef<ThreadMenuPageHandle, Projec
           <select
             value=""
             className="settings-input shrink-0"
-            aria-label="跳转到章节"
+            aria-label={t.jumpToHeadingAria}
             onChange={(event) => {
               if (!event.target.value) return;
               const heading = headings[Number(event.target.value)];
@@ -380,7 +386,7 @@ export const ProjectContextSheet = React.forwardRef<ThreadMenuPageHandle, Projec
               heading?.scrollIntoView({ block: 'start' });
             }}
           >
-            <option value="" disabled>跳转到章节</option>
+            <option value="" disabled>{t.jumpToHeadingAria}</option>
             {headings.map((heading, index) => <option key={index} value={index}>{heading.textContent}</option>)}
           </select>
         )}
@@ -390,7 +396,7 @@ export const ProjectContextSheet = React.forwardRef<ThreadMenuPageHandle, Projec
             role="status"
             className="shrink-0 rounded-mc-md border border-[var(--mc-border)] bg-[var(--mc-surface-card)] px-3 py-1.5 text-mc-caption text-[var(--mc-warning)]"
           >
-            内容已截断
+            {t.contentTruncated}
           </div>
         )}
 
@@ -400,7 +406,7 @@ export const ProjectContextSheet = React.forwardRef<ThreadMenuPageHandle, Projec
               <div className="empty-state__icon">
                 <BookOpenIcon className="h-6 w-6" aria-hidden="true" />
               </div>
-              <h2>选择文档开始阅读</h2>
+              <h2>{t.selectDocToRead}</h2>
             </div>
           ) : loadingDoc && !doc ? (
             <ContextDocSkeleton lines={6} />
@@ -409,7 +415,7 @@ export const ProjectContextSheet = React.forwardRef<ThreadMenuPageHandle, Projec
               <div className="empty-state__icon">
                 <DocumentTextIcon className="h-6 w-6" aria-hidden="true" />
               </div>
-              <h2>尚未创建</h2>
+              <h2>{t.notCreatedYetHeading}</h2>
               <p>{doc.name}</p>
             </div>
           ) : selectedSummary && !selectedSummary.exists && !doc ? (
@@ -417,7 +423,7 @@ export const ProjectContextSheet = React.forwardRef<ThreadMenuPageHandle, Projec
               <div className="empty-state__icon">
                 <DocumentTextIcon className="h-6 w-6" aria-hidden="true" />
               </div>
-              <h2>尚未创建</h2>
+              <h2>{t.notCreatedYetHeading}</h2>
               <p>{selectedSummary.name}</p>
             </div>
           ) : doc ? (
@@ -431,14 +437,14 @@ export const ProjectContextSheet = React.forwardRef<ThreadMenuPageHandle, Projec
       <div className="flex min-h-0 flex-1 flex-col gap-mc-3">
         {!hasOuterMenuHeader && (
           <MenuSheetHeader
-            eyebrow={activeProject?.name ?? '项目知识库'}
-            title="项目文档"
+            eyebrow={activeProject?.name ?? t.projectKnowledgeBaseEyebrow}
+            title={t.projectDocsTitle}
             labelledBy="project-context-title"
             leading={onClose ? 'close' : 'none'}
             onLeading={() => onClose?.()}
             trailing={refreshButton}
             showHandle={!embedded && !wide}
-            closeLabel="关闭项目文档"
+            closeLabel={t.closeProjectDocsAria}
           />
         )}
 
@@ -448,7 +454,7 @@ export const ProjectContextSheet = React.forwardRef<ThreadMenuPageHandle, Projec
           <div className="inline-alert inline-alert--danger !my-0 shrink-0" role="alert">
             <span className="min-w-0 select-text break-words">{error}</span>
             <button type="button" className="inline-alert__action touch-hit-44" onClick={refresh}>
-              重试
+              {tc.retry}
             </button>
           </div>
         )}
@@ -458,14 +464,14 @@ export const ProjectContextSheet = React.forwardRef<ThreadMenuPageHandle, Projec
             <div className="empty-state__icon">
               <BookOpenIcon className="h-6 w-6" aria-hidden="true" />
             </div>
-            <h2>当前 Mac 暂不支持项目文档</h2>
+            <h2>{t.docsNotSupported}</h2>
           </div>
         ) : !effectiveProjectID ? (
           <div className="empty-state">
             <div className="empty-state__icon">
               <BookOpenIcon className="h-6 w-6" aria-hidden="true" />
             </div>
-            <h2>暂无可用项目</h2>
+            <h2>{t.noAvailableProjects}</h2>
           </div>
         ) : splitPane ? (
           <div className="grid min-h-0 flex-1 grid-cols-[240px_minmax(0,1fr)] gap-4 pt-1">

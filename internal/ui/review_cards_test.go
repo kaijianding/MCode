@@ -132,7 +132,7 @@ func TestReviewCardsCollapsedByDefault(t *testing.T) {
 	})
 	tt.Advance(DurSlow)
 	tt.Frame()
-	if !tt.HasText("New text") {
+	if !tt.HasText("新文本") {
 		t.Fatal("展开后没有渲染 diff 正文")
 	}
 	total, paths := reads()
@@ -142,7 +142,7 @@ func TestReviewCardsCollapsedByDefault(t *testing.T) {
 	clickText(t, tt, "a.go")
 	tt.Advance(DurSlow)
 	tt.Frame()
-	if tt.HasText("New text") {
+	if tt.HasText("新文本") {
 		t.Fatal("再次点击文件头应收起正文")
 	}
 	if total, paths := reads(); total != 1 || paths["a.go"] != 1 {
@@ -152,7 +152,7 @@ func TestReviewCardsCollapsedByDefault(t *testing.T) {
 	tt.Key(0, ui.KeyEnter)
 	tt.Advance(DurSlow)
 	tt.Frame()
-	if !tt.HasText("New text") {
+	if !tt.HasText("新文本") {
 		t.Fatal("Enter 应展开当前文件")
 	}
 	if total, paths := reads(); total != 1 || paths["a.go"] != 1 {
@@ -161,7 +161,7 @@ func TestReviewCardsCollapsedByDefault(t *testing.T) {
 	tt.Key(0, ui.KeyEnter)
 	tt.Advance(DurSlow)
 	tt.Frame()
-	if tt.HasText("New text") {
+	if tt.HasText("新文本") {
 		t.Fatal("再次 Enter 应收起当前文件")
 	}
 	tt.Advance(DurSlow)

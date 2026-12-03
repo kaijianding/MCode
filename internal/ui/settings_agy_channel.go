@@ -2,6 +2,8 @@ package mcodeui
 
 import (
 	"github.com/egoist/mygo/ui"
+
+	"mcode/internal/locale"
 	"mcode/internal/providers/agy"
 )
 
@@ -15,7 +17,7 @@ func renderAgyChannelRow(c *ui.Context, st *SettingsState, locked bool) {
 	st.mu.Unlock()
 	disabled := locked || saving || !loaded
 	acpSupported := agy.ACPSupported(version)
-	renderSettingRow(c, "row-agy-channel", "连接方式", func() {
+	renderSettingRow(c, "row-agy-channel", locale.T("setExtAgyConnectionMethod"), func() {
 		if acpSupported {
 			ui.Text(c, "ACP").FontSize(uiFont(TypeBody)).TextColor(ThemeSecondaryText(c))
 			return
@@ -25,10 +27,10 @@ func renderAgyChannelRow(c *ui.Context, st *SettingsState, locked bool) {
 				AlignItems(ui.Center).
 				Gap(Space3).
 				Children(func() {
-					ui.Text(c, "单次输出").FontSize(uiFont(TypeBody)).TextColor(ThemeSecondaryText(c))
+					ui.Text(c, locale.T("setExtAgyPrintMode")).FontSize(uiFont(TypeBody)).TextColor(ThemeSecondaryText(c))
 					Button(c, ButtonOpts{
 						Key:      "btn-agy-printmode-revoke",
-						Text:     "撤销",
+						Text:     locale.T("setExtRevoke"),
 						Variant:  ButtonSecondary,
 						Size:     ControlSM,
 						Disabled: disabled,
@@ -41,7 +43,7 @@ func renderAgyChannelRow(c *ui.Context, st *SettingsState, locked bool) {
 		}
 		Button(c, ButtonOpts{
 			Key:      "btn-agy-printmode-enable",
-			Text:     "使用单次输出",
+			Text:     locale.T("setExtAgyUsePrintMode"),
 			Variant:  ButtonDanger,
 			Size:     ControlSM,
 			Disabled: disabled,
@@ -54,13 +56,14 @@ func renderAgyChannelRow(c *ui.Context, st *SettingsState, locked bool) {
 		})
 	})
 	if !acpSupported {
-		renderSettingRow(c, "row-agy-channel-update", "需要 1.5.8 以上", func() {
+		renderSettingRow(c, "row-agy-channel-update", locale.T("setExtAgyRequiresVersion"), func() {
 			_, available := providerTerminalCommand(st, "agy", "update")
-			btn := ui.ButtonBase(c.Key("btn-agy-channel-update")).Label("更新").Disabled(!available).Radius(RadiusSM).Padding(settingsPillPadX, Space4).Background(ThemeHover(c))
+			updateLabel := locale.T("setExtUpdate")
+			btn := ui.ButtonBase(c.Key("btn-agy-channel-update")).Label(updateLabel).Disabled(!available).Radius(RadiusSM).Padding(settingsPillPadX, Space4).Background(ThemeHover(c))
 			if btn.Clicked() && available {
 				launchProviderTerminalAction(st, "agy", "update")
 			}
-			btn.Children(func() { ui.Text(c, "更新").FontSize(uiFont(TypeBody)).TextColor(ThemeAccent(c)) })
+			btn.Children(func() { ui.Text(c, updateLabel).FontSize(uiFont(TypeBody)).TextColor(ThemeAccent(c)) })
 		})
 	}
 	if saveErr != "" {
@@ -80,10 +83,10 @@ func renderAgyPrintModeConfirm(c *ui.Context, st *SettingsState) {
 		Key:             "agy-printmode-confirm",
 		Open:            open,
 		Tone:            ConfirmDanger,
-		Title:           "使用单次输出？",
-		Body:            "当前 agy 版本不支持 ACP。单次输出方式可能不符合 Google 的使用规则，账号有被封禁的风险。建议先更新 agy 到 1.5.8 以上。",
-		ConfirmLabel:    "我了解风险，继续使用",
-		CancelLabel:     "取消",
+		Title:           locale.T("setExtAgyPrintModeConfirmTitle"),
+		Body:            locale.T("setExtAgyPrintModeConfirmBody"),
+		ConfirmLabel:    locale.T("setExtAgyPrintModeConfirmBtn"),
+		CancelLabel:     locale.T("commonCancel"),
 		CancelAutoFocus: true,
 		OnConfirm: func() {
 			st.mu.Lock()

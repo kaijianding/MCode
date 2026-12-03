@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui/markdown"
 	"github.com/egoist/mygo/ui/markdown/parser"
 	"mcode/internal/config"
+	"mcode/internal/locale"
 )
 
 // 子线程汇报正文（「工作汇报」）的 Markdown 配置：按基准字号缓存，
@@ -286,7 +287,7 @@ func renderSwarmReportSplitMarkdown(c *ui.Context, detailKey, text string, rende
 	detailOpen := swarmReportDetailOpen[detailKey]
 	swarmFloatMu.Unlock()
 
-	renderDetailFold(c, detailKey, "详情", detailOpen, func(next bool) {
+	renderDetailFold(c, detailKey, locale.T("swmDetails"), detailOpen, func(next bool) {
 		swarmFloatMu.Lock()
 		swarmReportDetailOpen[detailKey] = next
 		swarmFloatMu.Unlock()

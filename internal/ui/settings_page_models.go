@@ -11,6 +11,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/config"
+	"mcode/internal/locale"
 )
 
 // modelsPageLoadTimeout 是模型页单次加载的上限：超时后放弃等待并允许重试，
@@ -112,7 +113,7 @@ func (st *SettingsState) refreshModels() {
 		if err != nil {
 			st.modelsRefreshErr = err.Error()
 		} else {
-			st.toastMessage = "模型列表已刷新"
+			st.toastMessage = locale.T("setExtModelsRefreshedToast")
 		}
 		st.mu.Unlock()
 		st.invalidate()
@@ -198,11 +199,11 @@ func (ps *modelsPageState) changePin(st *SettingsState, client Client, pin Model
 		}
 		return func() {
 			if err != nil {
-				action := "移除"
 				if adding {
-					action = "添加"
+					ps.opErr = locale.T("setExtModelAddErr", "err", err.Error())
+				} else {
+					ps.opErr = locale.T("setExtModelRemoveErr", "err", err.Error())
 				}
-				ps.opErr = action + "模型失败：" + err.Error()
 				return
 			}
 			if changed {
@@ -223,7 +224,7 @@ func (ps *modelsPageState) changePin(st *SettingsState, client Client, pin Model
 			}
 			if version == ps.pinsVersion {
 				if loadErr != nil {
-					ps.loadErr = "加载模型失败：" + loadErr.Error()
+					ps.loadErr = locale.T("setExtModelsLoadErr", "err", loadErr.Error())
 				} else {
 					ps.pins = pins
 					ps.limit = config.MaxModelListLimit
@@ -468,10 +469,10 @@ func pinPickerProviders(providers []ProviderInfo, pin ModelPin) []ProviderInfo {
 func modelPinSummary(providers []ProviderInfo, pin ModelPin, pref ModelPreference) string {
 	parts := []string{modelPinAgentName(providers, pin)}
 	if pref.Effort != nil && *pref.Effort != "" {
-		parts = append(parts, "推理强度 "+effortLabel(*pref.Effort))
+		parts = append(parts, locale.T("setExtModelEffortPrefix", "effort", effortLabel(*pref.Effort)))
 	}
 	if pref.FastMode {
-		parts = append(parts, "快速模式")
+		parts = append(parts, locale.T("setExtFastMode"))
 	}
 	return strings.Join(parts, " · ")
 }
@@ -559,11 +560,11 @@ type modelsLibraryView struct {
 var pageModels = settingsPage{
 	ID: "models", Title: "模型与供应商", Icon: IconSlidersHorizontal(),
 	Sections: []settingsSection{
-		{ID: "sec-models-pinned", Title: "收藏模型", Rows: []setting{
+		{ID: "sec-models-pinned", Title: "收藏模型", TitleFunc: func(*SettingsState) string { return locale.T("setExtModelsSecPinned") }, Rows: []setting{
 			{ID: "row-models-pinned", Aliases: []string{"收藏", "模型", "model", "pinned"}, Control: customFullWidth(renderPinnedModels)},
 			{ID: "row-models-add", Aliases: []string{"添加收藏", "添加模型", "add model"}, Control: custom(renderAddModelPin)},
 		}},
-		{ID: "sec-providers", Title: "供应商", Rows: []setting{
+		{ID: "sec-providers", Title: "供应商", TitleFunc: func(*SettingsState) string { return locale.T("setExtModelsSecProviders") }, Rows: []setting{
 			{ID: "row-providers-list", Aliases: []string{"供应商", "provider", "模型"}, Control: customFullWidth(func(c *ui.Context, st *SettingsState) {
 				renderProvidersCard(c, st, modelsPageLibrary(c, st))
 			})},
@@ -578,7 +579,7 @@ func renderAddModelPin(c *ui.Context, st *SettingsState) {
 	ps, client := lib.ps, lib.client
 	const key = "models-add-pin"
 	// 外层自定义行已经提供 settingsRowPadX，按钮不再叠加水平内边距。
-	btn := ui.ButtonBase(c.Key(key+"-button")).Label("添加收藏").Padding(Space4, 0).Radius(RadiusSM).Cursor(ui.CursorPointer)
+	btn := ui.ButtonBase(c.Key(key+"-button")).Label(locale.T("setExtAddPin")).Padding(Space4, 0).Radius(RadiusSM).Cursor(ui.CursorPointer)
 	if btn.Hovered() {
 		btn.Background(ThemeHover(c))
 	}
@@ -593,7 +594,9 @@ func renderAddModelPin(c *ui.Context, st *SettingsState) {
 		}
 		st.invalidate()
 	})
-	btn.Children(func() { ui.Text(c, "+ 添加收藏").FontSize(uiFont(TypeFootnote)).TextColor(ThemeAccent(c)) })
+	btn.Children(func() {
+		ui.Text(c, locale.T("setExtAddPinBtn")).FontSize(uiFont(TypeFootnote)).TextColor(ThemeAccent(c))
+	})
 	st.mu.Lock()
 	cfg := st.cfg
 	providerRows := make(map[string]ProviderSetting, len(st.providerRows.settings))
@@ -622,7 +625,7 @@ func renderAddModelPin(c *ui.Context, st *SettingsState) {
 			items = append(items, item)
 		}
 	}
-	renderModelPickerPopoverWithNotice(c, st, ps, key, btn, items, "暂无可添加的模型", providerModelLimitHint(ps), func(item modelPickerItem, checked bool) {
+	renderModelPickerPopoverWithNotice(c, st, ps, key, btn, items, locale.T("setExtNoModelsToAdd"), providerModelLimitHint(ps), func(item modelPickerItem, checked bool) {
 		pin := pins[item.Key]
 		if checked {
 			magpieAddModelPin(st, ps, client, pin)
@@ -653,7 +656,7 @@ func renderPinnedModels(c *ui.Context, st *SettingsState) {
 		status.Children(func() {
 			if loadErrText != "" {
 				ui.Text(c, loadErrText).FontSize(uiFont(TypeFootnote)).TextColor(ThemeDanger(c))
-				ui.Button(c.Key("models-retry"), "重新加载").OnClick(func() {
+				ui.Button(c.Key("models-retry"), locale.T("setExtReload")).OnClick(func() {
 					ps.loaded = false
 					ps.loadErr = ""
 					ps.catalogErr = ""
@@ -679,7 +682,7 @@ func renderPinnedModels(c *ui.Context, st *SettingsState) {
 	if len(ps.pins) == 0 {
 		EmptyState(c, EmptyStateProps{
 			Key:     "row-models-none",
-			Title:   "尚未选择模型",
+			Title:   locale.T("setExtNoPinnedModels"),
 			Compact: true,
 		}).FillWidth().Padding(settingsRowPadY, settingsRowPadX)
 	} else {
@@ -742,8 +745,8 @@ func renderPinnedModelRow(c *ui.Context, st *SettingsState, ps *modelsPageState,
 		AlignItems(ui.Center).
 		Children(func() {
 			handle := ui.Row(c.Key("handle-"+pinKey)).
-				Label("拖动排序 "+accessibleName).
-				Tooltip("拖拽排序").
+				Label(locale.T("setExtDragReorderItem", "name", accessibleName)).
+				Tooltip(locale.T("setExtDragReorder")).
 				Size(ControlSM, ControlSM).
 				AlignItems(ui.Center).
 				Justify(ui.Center).
@@ -881,7 +884,7 @@ func renderPinnedModelRow(c *ui.Context, st *SettingsState, ps *modelsPageState,
 
 			// 3. 减号移除按钮
 			btnRemove := ui.ButtonBase(c.Key("models-pin-remove-"+pinKey)).
-				Label("移除收藏 "+accessibleName).
+				Label(locale.T("setExtRemovePinItem", "name", accessibleName)).
 				Size(ControlSM, ControlSM).
 				AlignItems(ui.Center).
 				Justify(ui.Center).
@@ -946,7 +949,7 @@ func renderProviderModelSearchBox(c *ui.Context, st *SettingsState, id string, q
 		Key:         "input-provider-models-search-" + id,
 		Value:       query,
 		Label:       "input-provider-models-search-" + id,
-		Placeholder: "搜索模型名称或 ID",
+		Placeholder: locale.T("setExtSearchModelsPlaceholder"),
 		Clearable:   true,
 		ClearLabel:  "clear-provider-models-search-" + id,
 		Grow:        true,
@@ -1015,9 +1018,9 @@ func providerModelPickerItems(ps *modelsPageState, client Client, p ProviderInfo
 			checked := modelPinPresent(ps.pins, pin)
 			section := ""
 			if hasSecondary {
-				section = "主模型"
+				section = locale.T("setExtModelPrimary")
 				if m.Secondary {
-					section = "次要模型"
+					section = locale.T("setExtModelSecondary")
 				}
 			}
 			items = append(items, modelPickerItem{
@@ -1039,7 +1042,7 @@ func providerModelLimitHint(ps *modelsPageState) string {
 	if ps.limit <= 0 || len(ps.pins) < ps.limit {
 		return ""
 	}
-	return fmt.Sprintf("收藏模型已达上限（%d 个），先移除一些再添加", ps.limit)
+	return locale.T("setExtModelPinLimitHint", "limit", ps.limit)
 }
 
 // formatModelCost 将 API 参考价格式化为「API 参考价 $输入/$输出 每百万 token」，c 为 nil 时返回空串。
@@ -1048,7 +1051,7 @@ func formatModelCost(c *ModelCost) string {
 		return ""
 	}
 	trim := func(v float64) string { return strconv.FormatFloat(v, 'f', -1, 64) }
-	return "API 参考价 $" + trim(c.Input) + "/$" + trim(c.Output) + " 每百万 token"
+	return locale.T("setExtModelAPICost", "in", trim(c.Input), "out", trim(c.Output))
 }
 
 // providerModelRowExtras 是模型行的可选附加行为：leading 渲染在行首（名称列之前），
@@ -1130,7 +1133,7 @@ func renderProviderModelRowExt(c *ui.Context, st *SettingsState, ps *modelsPageS
 				canRemove := !busy && ps.canEdit() && ps.loadErr == "" && client != nil
 				btnAdded := ui.ButtonBase(c.Key("models-added-"+pinKey)).
 					Label("models-added-"+pinKey).
-					Size(settingsModelPickerWidth, ControlSM).
+					Size(max(settingsModelPickerWidth, 84), ControlSM).
 					Padding(0, Space2).
 					AlignItems(ui.Center).
 					Justify(ui.End).
@@ -1167,7 +1170,7 @@ func renderProviderModelRowExt(c *ui.Context, st *SettingsState, ps *modelsPageS
 						ui.Icon(c, iconMinusCircle).
 							Size(IconSM, IconSM).
 							TextColor(ThemeDanger(c))
-						ui.Text(c, "移除").
+						ui.Text(c, locale.T("setExtRemove")).
 							FontSize(uiFont(TypeFootnote)).
 							TextColor(ThemeDanger(c))
 						return
@@ -1175,7 +1178,7 @@ func renderProviderModelRowExt(c *ui.Context, st *SettingsState, ps *modelsPageS
 					ui.Icon(c, IconCheck()).
 						Size(IconSM, IconSM).
 						TextColor(ThemeSecondaryText(c))
-					ui.Text(c, "已收藏").
+					ui.Text(c, locale.T("setExtPinned")).
 						FontSize(uiFont(TypeFootnote)).
 						TextColor(ThemeSecondaryText(c))
 				})
@@ -1210,7 +1213,7 @@ func renderProviderModelRowExt(c *ui.Context, st *SettingsState, ps *modelsPageS
 						}
 						if extras.beforeAdd != nil {
 							if err := extras.beforeAdd(); err != nil {
-								ps.opErr = "添加模型失败：" + err.Error()
+								ps.opErr = locale.T("setExtModelAddErr", "err", err.Error())
 								st.invalidate()
 								return
 							}

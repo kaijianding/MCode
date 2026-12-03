@@ -2,6 +2,10 @@
 // 字段与校验对齐桌面端脚本编辑弹窗（名称与命令非空、名称不重名），叠在脚本抽屉之上显示。
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { msg } from '../i18n';
+import { useMessages } from '../i18n/LanguageProvider';
+import { automationMessages } from '../i18n/messages/automation';
+import { commonMessages } from '../i18n/messages/common';
 import { ExclamationTriangleIcon, XMarkIcon } from './Icons';
 import { SheetFrame } from './sheet/SheetFrame';
 
@@ -30,12 +34,12 @@ export interface ScriptEditFormProps {
 const NAME_MAX_LENGTH = 256;
 const SYMBOL_MAX_LENGTH = 8;
 
-/** 校验表单：返回空串表示可保存，否则是中文原因（与桌面端文案一致）。 */
-export function validateScriptDraft(draft: ScriptDraft, otherNames: string[]): string {
+/** 校验表单：返回空串表示可保存，否则是错误原因（与桌面端文案一致）。 */
+export function validateScriptDraft(draft: ScriptDraft, otherNames: string[], t = msg(automationMessages)): string {
   const name = draft.name.trim();
-  if (!name) return '脚本名称不能为空';
-  if (otherNames.some((item) => item.trim() === name)) return '脚本名称不能重复';
-  if (!draft.command.trim()) return '每个脚本都需要命令';
+  if (!name) return t.scriptNameRequired;
+  if (otherNames.some((item) => item.trim() === name)) return t.scriptNameDuplicate;
+  if (!draft.command.trim()) return t.scriptCommandRequired;
   return '';
 }
 
@@ -48,6 +52,8 @@ export const ScriptEditForm: React.FC<ScriptEditFormProps> = ({
   onSubmit,
   onCancel
 }) => {
+  const t = useMessages(automationMessages);
+  const tc = useMessages(commonMessages);
   const [name, setName] = useState(initial.name);
   const [command, setCommand] = useState(initial.command);
   const [symbol, setSymbol] = useState(initial.symbol);
@@ -67,7 +73,7 @@ export const ScriptEditForm: React.FC<ScriptEditFormProps> = ({
     symbol,
     runOnWorktreeCreate
   };
-  const validation = validateScriptDraft(draft, otherNames);
+  const validation = validateScriptDraft(draft, otherNames, t);
   const showValidation = touched && validation !== '';
   const canSubmit = !saving && validation === '';
 
@@ -80,7 +86,7 @@ export const ScriptEditForm: React.FC<ScriptEditFormProps> = ({
       symbol,
       runOnWorktreeCreate
     };
-    if (saving || validateScriptDraft(next, otherNames) !== '') return;
+    if (saving || validateScriptDraft(next, otherNames, t) !== '') return;
     onSubmit({
       ...(initial.id ? { id: initial.id } : {}),
       name: name.trim(),
@@ -88,7 +94,7 @@ export const ScriptEditForm: React.FC<ScriptEditFormProps> = ({
       symbol: symbol.trim(),
       runOnWorktreeCreate
     });
-  }, [command, initial.id, name, onSubmit, otherNames, runOnWorktreeCreate, saving, symbol]);
+  }, [command, initial.id, name, onSubmit, otherNames, runOnWorktreeCreate, saving, symbol, t]);
 
   return (
     <SheetFrame
@@ -105,17 +111,17 @@ export const ScriptEditForm: React.FC<ScriptEditFormProps> = ({
 
         <div className="mb-3 flex w-full min-w-0 shrink-0 items-start justify-between gap-3">
           <div className="min-w-0 flex-1">
-            <p className="eyebrow truncate">项目脚本</p>
+            <p className="eyebrow truncate">{t.projectScriptsEyebrow}</p>
             <h2 id="script-edit-title" className="sheet-title mt-0.5">
-              {mode === 'create' ? '新建脚本' : '编辑脚本'}
+              {mode === 'create' ? t.newScriptTitle : t.editScriptTitle}
             </h2>
           </div>
           <button
             type="button"
             onClick={onCancel}
             disabled={saving}
-            aria-label="关闭"
-            title="关闭"
+            aria-label={tc.close}
+            title={tc.close}
             className="icon-button shrink-0 min-h-[44px] min-w-[44px]"
           >
             <XMarkIcon className="h-4 w-4" />
@@ -124,7 +130,7 @@ export const ScriptEditForm: React.FC<ScriptEditFormProps> = ({
 
         <div className="min-h-0 w-full min-w-0 flex-1 space-y-2 overflow-y-auto overflow-x-hidden pr-0.5">
           <label htmlFor="script-edit-name" className="block text-xs font-semibold text-[var(--foreground)]">
-            脚本名称
+            {t.scriptNameLabel}
           </label>
           <input
             id="script-edit-name"
@@ -136,14 +142,14 @@ export const ScriptEditForm: React.FC<ScriptEditFormProps> = ({
             maxLength={NAME_MAX_LENGTH}
             onChange={(event) => setName(event.target.value)}
             onBlur={() => setTouched(true)}
-            placeholder="例如 测试"
+            placeholder={t.scriptNamePlaceholder}
             disabled={saving}
             aria-invalid={showValidation}
             className="w-full min-h-[44px] rounded-lg border border-[var(--input-border)] bg-[var(--card)] px-2.5 text-xs text-[var(--foreground)] outline-none focus:border-[var(--primary)]"
           />
 
           <label htmlFor="script-edit-command" className="block text-xs font-semibold text-[var(--foreground)]">
-            命令
+            {t.scriptCommandLabel}
           </label>
           <textarea
             id="script-edit-command"
@@ -152,17 +158,17 @@ export const ScriptEditForm: React.FC<ScriptEditFormProps> = ({
             spellCheck={false}
             onChange={(event) => setCommand(event.target.value)}
             onBlur={() => setTouched(true)}
-            placeholder="例如 go test ./..."
+            placeholder={t.scriptCommandPlaceholder}
             disabled={saving}
             aria-invalid={showValidation}
             className="w-full min-h-[88px] resize-y rounded-lg border border-[var(--input-border)] bg-[var(--card)] px-2.5 py-2 font-mono text-xs leading-relaxed text-[var(--foreground)] outline-none focus:border-[var(--primary)]"
           />
           <p className="text-mc-caption text-[var(--foreground-muted)] leading-relaxed">
-            命令在 Mac 端该项目的根目录执行，支持多行。
+            {t.scriptCommandHint}
           </p>
 
           <label htmlFor="script-edit-symbol" className="block text-xs font-semibold text-[var(--foreground)]">
-            图标符号（可选）
+            {t.scriptSymbolLabel}
           </label>
           <input
             id="script-edit-symbol"
@@ -172,12 +178,12 @@ export const ScriptEditForm: React.FC<ScriptEditFormProps> = ({
             spellCheck={false}
             maxLength={SYMBOL_MAX_LENGTH}
             onChange={(event) => setSymbol(event.target.value)}
-            placeholder="例如 ⚡ 或 ▶"
+            placeholder={t.scriptSymbolPlaceholder}
             disabled={saving}
             className="w-full min-h-[44px] rounded-lg border border-[var(--input-border)] bg-[var(--card)] px-2.5 text-xs text-[var(--foreground)] outline-none focus:border-[var(--primary)]"
           />
           <p className="text-mc-caption text-[var(--foreground-muted)] leading-relaxed">
-            只用于在 Mac 端脚本菜单里区分脚本，留空即不显示图标。
+            {t.scriptSymbolHint}
           </p>
 
           <label
@@ -192,7 +198,7 @@ export const ScriptEditForm: React.FC<ScriptEditFormProps> = ({
               disabled={saving}
               className="h-4 w-4 shrink-0"
             />
-            <span className="min-w-0 break-words">创建 worktree 时自动运行</span>
+            <span className="min-w-0 break-words">{t.runOnWorktreeCreateLabel}</span>
           </label>
 
           {showValidation && (
@@ -221,7 +227,7 @@ export const ScriptEditForm: React.FC<ScriptEditFormProps> = ({
             disabled={saving}
             className="secondary-button min-h-[44px]"
           >
-            取消
+            {tc.cancel}
           </button>
           <button
             type="button"
@@ -232,10 +238,10 @@ export const ScriptEditForm: React.FC<ScriptEditFormProps> = ({
             {saving ? (
               <>
                 <span className="loading-spinner loading-spinner--small shrink-0" />
-                <span>保存中...</span>
+                <span>{t.savingDots}</span>
               </>
             ) : (
-              <span>保存</span>
+              <span>{tc.save}</span>
             )}
           </button>
         </div>

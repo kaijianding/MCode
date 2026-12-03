@@ -3,10 +3,11 @@ package mcodeui
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
+
+	"mcode/internal/locale"
 )
 
 // agent 的 magpie 使用方式：inject 只在启动的会话里注入，global 写进 agent 的全局配置。
@@ -96,7 +97,7 @@ func (st *SettingsState) loadAgentMagpie(agent string) {
 			if generation == state.generation {
 				if err != nil {
 					if errors.Is(err, ErrNotImplemented) {
-						state.err = "暂不支持读取 Magpie 设置"
+						state.err = locale.T("setExtMagpieSettingsUnsupported")
 					} else {
 						state.err = err.Error()
 					}
@@ -179,7 +180,7 @@ func (st *SettingsState) toggleAgentMagpieModel(agent, endpointID, modelID strin
 			if err != nil {
 				state.setting.Endpoints[i].Selected = prev
 				if errors.Is(err, ErrNotImplemented) {
-					state.saveErr[endpointID] = "暂不支持保存 Magpie 模型"
+					state.saveErr[endpointID] = locale.T("setExtMagpieModelsSaveUnsupported")
 				} else {
 					state.saveErr[endpointID] = err.Error()
 				}
@@ -251,7 +252,7 @@ func (st *SettingsState) setAgentMagpieEndpointModels(agent, endpointID string, 
 		state.modelSaving[endpointID] = false
 		if err != nil {
 			if errors.Is(err, ErrNotImplemented) {
-				state.matrixErr = "暂不支持保存 Magpie 模型"
+				state.matrixErr = locale.T("setExtMagpieModelsSaveUnsupported")
 			} else {
 				state.matrixErr = err.Error()
 			}
@@ -307,7 +308,7 @@ func (st *SettingsState) setAgentMagpieMode(agent, mode string) {
 		if err != nil {
 			state.setting.Mode = prev
 			if errors.Is(err, ErrNotImplemented) {
-				state.modeErr = "暂不支持切换 Magpie 使用方式"
+				state.modeErr = locale.T("setExtMagpieModeUnsupported")
 			} else {
 				state.modeErr = err.Error()
 			}
@@ -349,7 +350,7 @@ func (st *SettingsState) setAgentMagpieDefault(agent, endpointID, modelID string
 			state.setting.DefaultEndpointID = prevEndpointID
 			state.setting.DefaultModel = prevModelID
 			if errors.Is(err, ErrNotImplemented) {
-				state.defaultErr = "暂不支持保存默认模型"
+				state.defaultErr = locale.T("setExtMagpieDefaultModelUnsupported")
 			} else {
 				state.defaultErr = err.Error()
 			}
@@ -390,7 +391,7 @@ func (st *SettingsState) runAgentMagpieGlobalAction(agent, action string) {
 		state := st.agentMagpieFor(agent)
 		if err != nil {
 			if errors.Is(err, ErrNotImplemented) {
-				state.globalErr = "暂不支持修改全局配置"
+				state.globalErr = locale.T("setExtMagpieGlobalUnsupported")
 			} else {
 				state.globalErr = err.Error()
 			}
@@ -527,11 +528,11 @@ func magpieAgentRouteValue(st *SettingsState, agent string) (value string, known
 	}
 	switch mode {
 	case agentMagpieModeGlobal:
-		return "全局", true
+		return locale.T("setExtMagpieRouteGlobal"), true
 	case agentMagpieModeInject:
-		return "仅 mcode", true
+		return locale.T("setExtMagpieRouteMcode"), true
 	}
-	return "直连", true
+	return locale.T("setExtMagpieRouteDirect"), true
 }
 
 // magpieAgentRouteControl 在 Magpie 页内编辑路由和默认模型。
@@ -558,7 +559,7 @@ func (r magpieAgentRouteControl) render(c *ui.Context, st *SettingsState, s sett
 			magpieAgentRouteChoice(r.agent).render(c, st, setting{ID: s.ID + "-choice", Title: magpieAgentRouteLabel(s.Title)})
 		})
 		if !loaded && !known {
-			ui.Text(c, "正在加载…").FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c))
+			ui.Text(c, locale.T("setExtLoadingEllipsis")).FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c))
 		}
 		if loaded {
 			renderMagpieAgentDefaultPicker(c, st, r.agent, endpoints, snapshot)
@@ -598,10 +599,10 @@ func renderMagpieAgentRouteExtras(c *ui.Context, st *SettingsState, agent string
 	st.mu.Unlock()
 
 	if modeErr != "" {
-		renderAgentMagpieNotice(c, agent+"-route-save-err", "切换路由失败: "+modeErr, ThemeDanger(c))
+		renderAgentMagpieNotice(c, agent+"-route-save-err", locale.T("setExtMagpieRouteSwitchErr", "err", modeErr), ThemeDanger(c))
 	}
 	if loadErr != "" {
-		renderAgentMagpieNotice(c, agent+"-route-load-err", "加载 Magpie 设置失败: "+loadErr, ThemeDanger(c))
+		renderAgentMagpieNotice(c, agent+"-route-load-err", locale.T("setExtMagpieLoadErr", "err", loadErr), ThemeDanger(c))
 	}
 	if known && agentMagpieModeOf(setting) == agentMagpieModeGlobal {
 		renderAgentMagpieGlobalStatus(c, st, agent, setting.Global, globalErr)
@@ -609,7 +610,7 @@ func renderMagpieAgentRouteExtras(c *ui.Context, st *SettingsState, agent string
 	body, detail := agentMagpieGlobalConfirmCopy(setting)
 	RenderConfirmDialog(c, ConfirmDialog{
 		Key: "agent-magpie-route-global-" + agent, Open: confirmOpen, Tone: ConfirmSafe,
-		Title: "切换到写全局配置？", Body: body, Detail: detail, ConfirmLabel: "写入全局配置",
+		Title: locale.T("setExtMagpieGlobalConfirmTitle"), Body: body, Detail: detail, ConfirmLabel: locale.T("setExtMagpieGlobalConfirmBtn"),
 		OnConfirm: func() {
 			st.setAgentMagpieConfirm(agent, false)
 			// 确认框可能与勾选变化交错：没有勾选时写全局配置没有意义。
@@ -625,7 +626,7 @@ func renderMagpieAgentRouteExtras(c *ui.Context, st *SettingsState, agent string
 // magpieAgentRouteChoice 按智能体能力提供路由选项：保存未完成前整段禁用，
 // 没有任何 Magpie 勾选时只能选直连。
 func magpieAgentRouteChoice(agent string) choiceFuncControl {
-	options := []string{"直连", "仅 mcode", "全局"}
+	options := []string{locale.T("setExtMagpieRouteDirect"), locale.T("setExtMagpieRouteMcode"), locale.T("setExtMagpieRouteGlobal")}
 	needsModels := func(idx int) bool { return idx > 0 }
 	return choiceFunc(options,
 		func(st *SettingsState) (int, bool) {
@@ -649,12 +650,12 @@ func magpieAgentRouteChoice(agent string) choiceFuncControl {
 			if needsModels(idx) && !magpieAgentRouteHasModels(st, agent) {
 				return
 			}
-			switch options[idx] {
-			case "直连":
+			switch idx {
+			case 0:
 				st.setAgentMagpieMode(agent, agentMagpieModeOff)
-			case "全局":
+			case 2:
 				st.setAgentMagpieConfirm(agent, true)
-			case "仅 mcode":
+			case 1:
 				st.setAgentMagpieMode(agent, agentMagpieModeInject)
 			}
 		}).withItemDisabled(func(st *SettingsState, idx int) bool {
@@ -676,37 +677,39 @@ func magpieAgentRouteRow(agent string) setting {
 
 func magpieAgentRouteDescription(agent string, snapshot AgentMagpieSetting, known, saving bool) string {
 	if saving {
-		return "正在切换路由…"
+		return locale.T("setExtMagpieRouteSwitching")
 	}
 	if !known {
-		return "正在加载路由…"
+		return locale.T("setExtMagpieRouteLoading")
 	}
 	title := magpieAgentTitle(agent)
 	switch agentMagpieModeOf(snapshot) {
 	case agentMagpieModeOff:
-		return "使用 " + title + " 自身的登录与配置"
+		return locale.T("setExtMagpieRouteDescOwn", "title", title)
 	case agentMagpieModeGlobal:
 		path := strings.TrimSpace(snapshot.Global.Path)
 		if path == "" {
-			path = title + " 全局配置"
+			path = locale.T("setExtMagpieGlobalConfigName", "title", title)
 		}
-		return "已写入 " + path + "，mcode 外启动的 " + title + " 也经 Magpie"
+		return locale.T("setExtMagpieRouteDescGlobal", "path", path, "title", title)
 	default:
 		switch agent {
 		case "claude":
-			return "在 mcode 中选用 Magpie 模型时经网关；不改 ~/.claude 配置"
+			return locale.T("setExtMagpieRouteDescClaude")
 		case "pi":
-			return "mcode 启动的 pi 可用 Magpie 模型；不改 pi 自身配置"
+			return locale.T("setExtMagpieRouteDescPi")
 		case "codex":
-			return "使用 Codex 自身的登录与配置"
+			return locale.T("setExtMagpieRouteDescCodex")
 		default:
-			return "使用 " + title + " 自身的登录与配置"
+			return locale.T("setExtMagpieRouteDescOwn", "title", title)
 		}
 	}
 }
 
 // magpieAgentRouteLabel 返回路由分段的无障碍名：带上行标题，避免四行分段同名。
-func magpieAgentRouteLabel(title string) string { return title + " 路由" }
+func magpieAgentRouteLabel(title string) string {
+	return locale.T("setExtMagpieRouteLabel", "title", title)
+}
 
 // magpieAgentTitle 返回各 agent 在 Magpie 页的行标题。
 func magpieAgentTitle(agent string) string {
@@ -724,7 +727,7 @@ func magpieAgentTitle(agent string) string {
 func agentMagpieGlobalConfirmCopy(setting AgentMagpieSetting) (string, []string) {
 	path := strings.TrimSpace(setting.Global.Path)
 	if path == "" {
-		path = "该 agent 的全局配置文件"
+		path = locale.T("setExtMagpieAgentGlobalConfigFile")
 	}
 	endpoint := ""
 	for _, ep := range setting.Endpoints {
@@ -734,20 +737,20 @@ func agentMagpieGlobalConfirmCopy(setting AgentMagpieSetting) (string, []string)
 		}
 	}
 	if endpoint == "" {
-		endpoint = "该 Magpie 端点"
+		endpoint = locale.T("setExtMagpieThisEndpoint")
 	}
-	body := fmt.Sprintf("写全局配置会把 %s 的 API Key 以明文写入 %s。", endpoint, path)
-	authDetail := "Claude Code 会改用该 key，退出 claude.ai 登录"
+	body := locale.T("setExtMagpieGlobalConfirmBody", "endpoint", endpoint, "path", path)
+	authDetail := locale.T("setExtMagpieGlobalAuthClaude")
 	switch setting.Agent {
 	case "pi":
-		authDetail = "mcode 内外的 pi 都会改用该 key 与 Magpie provider，不再使用原来的登录"
+		authDetail = locale.T("setExtMagpieGlobalAuthPi")
 	case "codex":
-		authDetail = "Codex 会改用该 key 与 mcode-magpie provider，不再使用 ChatGPT 登录"
+		authDetail = locale.T("setExtMagpieGlobalAuthCodex")
 	}
 	detail := []string{
-		fmt.Sprintf("会把该端点的 API Key 以明文写入 %s", path),
+		locale.T("setExtMagpieGlobalDetailKey", "path", path),
 		authDetail,
-		"关闭写全局配置时会恢复原配置，期间手改的字段不会被覆盖",
+		locale.T("setExtMagpieGlobalDetailRestore"),
 	}
 	return body, detail
 }
@@ -760,23 +763,23 @@ func renderAgentMagpieGlobalStatus(c *ui.Context, st *SettingsState, agent strin
 	statusColor := ThemeSecondaryText(c)
 	switch state {
 	case "drifted":
-		statusText = "配置被改动"
-		if drifted := strings.Join(g.Drifted, "、"); drifted != "" {
-			statusText += "：" + drifted
+		statusText = locale.T("setExtMagpieGlobalDrifted")
+		if drifted := strings.Join(g.Drifted, locale.T("setExtListSep")); drifted != "" {
+			statusText = locale.T("setExtMagpieGlobalDriftedFields", "fields", drifted)
 		}
 		statusColor = ThemeWarning(c)
 	case "kept":
-		statusText = "已保留当前配置；关闭时不会恢复原配置"
+		statusText = locale.T("setExtMagpieGlobalKept")
 	case "missing":
-		statusText = "配置文件不存在"
+		statusText = locale.T("setExtMagpieGlobalMissing")
 		if path != "" {
-			statusText += "：" + path
+			statusText = locale.T("setExtMagpieGlobalMissingPath", "path", path)
 		}
 		statusColor = ThemeWarning(c)
 	case "error":
 		statusText = g.Err
 		if statusText == "" {
-			statusText = "写全局配置失败"
+			statusText = locale.T("setExtMagpieGlobalWriteErr")
 		}
 		statusColor = ThemeDanger(c)
 	}
@@ -788,7 +791,7 @@ func renderAgentMagpieGlobalStatus(c *ui.Context, st *SettingsState, agent strin
 			Padding(Space0, settingsRowPadX)
 	}
 	if actionErr != "" {
-		ui.Text(c, "操作失败: "+actionErr).
+		ui.Text(c, locale.T("setExtActionFailed", "err", actionErr)).
 			FontSize(uiFont(TypeFootnote)).
 			TextColor(ThemeDanger(c)).
 			Padding(Space0, settingsRowPadX)
@@ -800,8 +803,9 @@ func renderAgentMagpieGlobalStatus(c *ui.Context, st *SettingsState, agent strin
 			Gap(Space3).
 			AlignItems(ui.Center).
 			Children(func() {
+				reapplyLabel := locale.T("setExtMagpieGlobalReapply")
 				reapply := ui.ButtonBase(c.Key("btn-agent-magpie-reapply-"+agent)).
-					Label("重新写入").
+					Label(reapplyLabel).
 					Radius(RadiusSM).
 					Padding(Space1, Space4)
 				{
@@ -815,13 +819,14 @@ func renderAgentMagpieGlobalStatus(c *ui.Context, st *SettingsState, agent strin
 					st.runAgentMagpieGlobalAction(agent, "reapply")
 				}
 				reapply.Children(func() {
-					ui.Text(c, "重新写入").
+					ui.Text(c, reapplyLabel).
 						FontSize(uiFont(TypeFootnote)).
 						TextColor(ThemeAccent(c))
 				})
 
+				keepLabel := locale.T("setExtMagpieGlobalKeep")
 				keep := ui.ButtonBase(c.Key("btn-agent-magpie-keep-"+agent)).
-					Label("保留我的修改").
+					Label(keepLabel).
 					Radius(RadiusSM).
 					Padding(Space1, Space4).
 					Background(ThemeHover(c))
@@ -836,7 +841,7 @@ func renderAgentMagpieGlobalStatus(c *ui.Context, st *SettingsState, agent strin
 					st.runAgentMagpieGlobalAction(agent, "keep")
 				}
 				keep.Children(func() {
-					ui.Text(c, "保留我的修改").
+					ui.Text(c, keepLabel).
 						FontSize(uiFont(TypeFootnote)).
 						TextColor(ThemePrimaryText(c))
 				})
@@ -844,7 +849,7 @@ func renderAgentMagpieGlobalStatus(c *ui.Context, st *SettingsState, agent strin
 	}
 
 	if managed := strings.TrimSpace(g.ManagedPath); managed != "" {
-		ui.Text(c, "系统管理员配置可能覆盖本设置："+managed).
+		ui.Text(c, locale.T("setExtMagpieGlobalManaged", "path", managed)).
 			FontSize(uiFont(TypeFootnote)).
 			TextColor(ThemeWarning(c)).
 			Padding(Space0, settingsRowPadX)

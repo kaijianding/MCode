@@ -17,6 +17,10 @@ import {
 import { DirectoryPicker } from './DirectoryPicker';
 import { SheetFrame } from './sheet/SheetFrame';
 import { ExclamationTriangleIcon, PlusIcon, XMarkIcon } from './Icons';
+import { msg } from '../i18n';
+import { useMessages } from '../i18n/LanguageProvider';
+import { commonMessages } from '../i18n/messages/common';
+import { componentsMessages } from '../i18n/messages/components';
 
 export interface AddProjectSheetProps {
   onClose: () => void;
@@ -36,34 +40,36 @@ type BrowseTarget = 'local' | 'clone-parent';
  * 前端做与宿主同口径的基本校验：只接受 https:// 与 git@host:path 两种形式。
  * 返回空串表示合法，否则是可直接展示的中文原因。
  */
-function validateGitURL(raw: string): string {
+function validateGitURL(raw: string, t = msg(componentsMessages)): string {
   const value = raw.trim();
-  if (!value) return '请填写仓库地址';
-  if (/\s/.test(value)) return '仓库地址不能包含空白字符';
+  if (!value) return t.repoUrlRequired;
+  if (/\s/.test(value)) return t.repoUrlNoWhitespace;
   if (value.startsWith('https://')) {
-    return value.length > 'https://'.length ? '' : '克隆地址缺少主机与仓库路径';
+    return value.length > 'https://'.length ? '' : t.cloneUrlMissingPath;
   }
   if (value.startsWith('git@')) {
     const rest = value.slice('git@'.length);
     const colon = rest.indexOf(':');
     if (colon <= 0 || colon === rest.length - 1) {
-      return 'git@ 地址必须写成 git@host:owner/repo.git';
+      return t.gitAtUrlFormat;
     }
     return '';
   }
-  return '只支持 https:// 或 git@ 形式的 Git 地址';
+  return t.repoUrlSupportedProtocols;
 }
 
 /** 校验显示名：留空表示由宿主从地址推导；非空时只允许字母、数字和 . _ - +。 */
-function validateCloneName(raw: string): string {
+function validateCloneName(raw: string, t = msg(componentsMessages)): string {
   const value = raw.trim();
   if (!value) return '';
-  if (value === '.' || value === '..') return '显示名不合法';
-  if (!/^[A-Za-z0-9._+-]+$/.test(value)) return '显示名只能包含字母、数字和 . _ - +';
+  if (value === '.' || value === '..') return t.cloneNameInvalid;
+  if (!/^[A-Za-z0-9._+-]+$/.test(value)) return t.cloneNameAllowedChars;
   return '';
 }
 
 export const AddProjectSheet: React.FC<AddProjectSheetProps> = ({ onClose, onAdded }) => {
+  const t = useMessages(componentsMessages);
+  const tc = useMessages(commonMessages);
   const { call, supportsMethod } = useRemoteCall();
   const [mode, setMode] = useState<AddMode>('local');
 
@@ -139,7 +145,7 @@ export const AddProjectSheet: React.FC<AddProjectSheetProps> = ({ onClose, onAdd
         .catch((err: unknown) => {
           if (cancelled || requestRef.current !== requestId) return;
           setValidation(null);
-          setError(err instanceof Error ? err.message : '校验路径失败');
+          setError(err instanceof Error ? err.message : t.validatePathFailed);
         })
         .finally(() => {
           if (cancelled || requestRef.current !== requestId) return;
@@ -150,11 +156,11 @@ export const AddProjectSheet: React.FC<AddProjectSheetProps> = ({ onClose, onAdd
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [call, mode, path]);
+  }, [call, mode, path, t]);
 
   const canAdd = mode === 'local' && validation?.ok === true && !checking && !busy;
-  const urlError = url.trim() ? validateGitURL(url) : '';
-  const nameError = validateCloneName(name);
+  const urlError = url.trim() ? validateGitURL(url, t) : '';
+  const nameError = validateCloneName(name, t);
   const canSubmitClone = canClone && !busy && url.trim() !== '' && urlError === '' && nameError === '';
 
   const handleAddLocal = useCallback(async () => {
@@ -166,11 +172,11 @@ export const AddProjectSheet: React.FC<AddProjectSheetProps> = ({ onClose, onAdd
       onAdded(project);
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : '添加项目失败');
+      setError(err instanceof Error ? err.message : t.addProjectFailed);
     } finally {
       setAdding(false);
     }
-  }, [call, canAdd, onAdded, onClose, path]);
+  }, [call, canAdd, onAdded, onClose, path, t]);
 
   const handleClone = useCallback(async () => {
     if (!canSubmitClone) return;
@@ -186,11 +192,11 @@ export const AddProjectSheet: React.FC<AddProjectSheetProps> = ({ onClose, onAdd
       onClose();
     } catch (err) {
       // 宿主回的是中文原因（地址不合法、目录已存在、git 报错首行），原样展示。
-      setError(err instanceof Error ? err.message : '克隆项目失败');
+      setError(err instanceof Error ? err.message : t.cloneProjectFailed);
     } finally {
       setCloning(false);
     }
-  }, [canSubmitClone, call, name, onAdded, onClose, parentPath, url]);
+  }, [canSubmitClone, call, name, onAdded, onClose, parentPath, t, url]);
 
   const handleBrowseSelect = useCallback((picked: string) => {
     if (browseTarget === 'clone-parent') setParentPath(picked);
@@ -199,9 +205,9 @@ export const AddProjectSheet: React.FC<AddProjectSheetProps> = ({ onClose, onAdd
   }, [browseTarget]);
 
   const localHint = checking
-    ? '正在检查路径...'
+    ? t.checkingPath
     : validation?.ok
-      ? `将添加：${validation.normalizedPath}`
+      ? t.willAddPath(validation.normalizedPath)
       : (validation?.reason ?? '');
 
   return (
@@ -212,7 +218,7 @@ export const AddProjectSheet: React.FC<AddProjectSheetProps> = ({ onClose, onAdd
       layerChildren={browseTarget !== null && (
         <DirectoryPicker
           isOpen
-          title={browseTarget === 'local' ? '选择项目目录' : '选择存放目录'}
+          title={browseTarget === 'local' ? t.chooseProjectDirectory : t.chooseParentDirectory}
           initialPath={browseTarget === 'local' ? path : parentPath}
           onCancel={() => setBrowseTarget(null)}
           onSelect={handleBrowseSelect}
@@ -223,9 +229,9 @@ export const AddProjectSheet: React.FC<AddProjectSheetProps> = ({ onClose, onAdd
 
         <div className="mb-3 flex w-full min-w-0 shrink-0 items-start justify-between gap-3">
           <div className="min-w-0 flex-1">
-            <p className="eyebrow truncate">项目</p>
+            <p className="eyebrow truncate">{t.projectEyebrow}</p>
             <h2 id="add-project-title" className="sheet-title mt-0.5">
-              添加项目
+              {t.addProjectTitle}
             </h2>
           </div>
           <button
@@ -233,8 +239,8 @@ export const AddProjectSheet: React.FC<AddProjectSheetProps> = ({ onClose, onAdd
             type="button"
             onClick={requestClose}
             disabled={busy}
-            aria-label="关闭"
-            title="关闭"
+            aria-label={tc.close}
+            title={tc.close}
             className="icon-button shrink-0 min-h-[44px] min-w-[44px]"
           >
             <XMarkIcon className="h-4 w-4" />
@@ -243,7 +249,7 @@ export const AddProjectSheet: React.FC<AddProjectSheetProps> = ({ onClose, onAdd
 
         <div
           role="tablist"
-          aria-label="添加方式"
+          aria-label={t.addMethodAria}
           className="mb-3 flex w-full min-w-0 shrink-0 gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--screen)] p-1"
         >
           <button
@@ -261,7 +267,7 @@ export const AddProjectSheet: React.FC<AddProjectSheetProps> = ({ onClose, onAdd
                 : 'text-[var(--foreground-muted)]'
             }`}
           >
-            本机文件夹
+            {t.localFolderTab}
           </button>
           {canClone && (
             <button
@@ -279,7 +285,7 @@ export const AddProjectSheet: React.FC<AddProjectSheetProps> = ({ onClose, onAdd
                   : 'text-[var(--foreground-muted)]'
               }`}
             >
-              从 Git 克隆
+              {t.cloneFromGitTab}
             </button>
           )}
         </div>
@@ -288,7 +294,7 @@ export const AddProjectSheet: React.FC<AddProjectSheetProps> = ({ onClose, onAdd
           {mode === 'local' ? (
             <>
               <label htmlFor="add-project-path" className="block text-xs font-semibold text-[var(--foreground)]">
-                Mac 上的目录路径
+                {t.macDirectoryPathLabel}
               </label>
               <div className="flex w-full min-w-0 items-center gap-1.5">
                 <input
@@ -317,7 +323,7 @@ export const AddProjectSheet: React.FC<AddProjectSheetProps> = ({ onClose, onAdd
                     disabled={busy}
                     className="secondary-button shrink-0 min-h-[44px] px-2.5 text-xs"
                   >
-                    浏览…
+                    {t.browseEllipsis}
                   </button>
                 )}
               </div>
@@ -338,13 +344,13 @@ export const AddProjectSheet: React.FC<AddProjectSheetProps> = ({ onClose, onAdd
               </p>
 
               <p className="text-mc-caption text-[var(--foreground-muted)] leading-relaxed">
-                只能添加 Mac 上已存在的目录；路径为绝对路径，开头的 ~ 会展开为当前用户主目录。
+                {t.localDirectoryHelp}
               </p>
             </>
           ) : (
             <>
               <label htmlFor="add-project-url" className="block text-xs font-semibold text-[var(--foreground)]">
-                仓库地址
+                {t.repoUrlLabel}
               </label>
               <input
                 id="add-project-url"
@@ -359,7 +365,7 @@ export const AddProjectSheet: React.FC<AddProjectSheetProps> = ({ onClose, onAdd
                   event.preventDefault();
                   void handleClone();
                 }}
-                placeholder="https://github.com/owner/repo.git 或 git@github.com:owner/repo.git"
+                placeholder={t.repoUrlPlaceholder}
                 disabled={busy}
                 aria-invalid={urlError !== ''}
                 aria-describedby="add-project-url-hint"
@@ -373,14 +379,14 @@ export const AddProjectSheet: React.FC<AddProjectSheetProps> = ({ onClose, onAdd
                   urlError ? 'text-[var(--danger-foreground)]' : 'text-[var(--foreground-muted)]'
                 }`}
               >
-                {urlError || '支持 https:// 或 git@host:owner/repo.git 形式的地址。'}
+                {urlError || t.repoUrlHint}
               </p>
 
               <label
                 htmlFor="add-project-parent"
                 className="block text-xs font-semibold text-[var(--foreground)]"
               >
-                存放目录（可选）
+                {t.parentDirectoryOptionalLabel}
               </label>
               <div className="flex w-full min-w-0 items-center gap-1.5">
                 <input
@@ -391,7 +397,7 @@ export const AddProjectSheet: React.FC<AddProjectSheetProps> = ({ onClose, onAdd
                   spellCheck={false}
                   inputMode="text"
                   onChange={(event) => setParentPath(event.target.value)}
-                  placeholder="留空则克隆到用户主目录"
+                  placeholder={t.parentDirectoryPlaceholder}
                   disabled={busy}
                   className="min-w-0 flex-1 min-h-[44px] rounded-lg border border-[var(--input-border)] bg-[var(--card)] px-2.5 text-xs font-mono text-[var(--foreground)] outline-none focus:border-[var(--primary)]"
                 />
@@ -402,7 +408,7 @@ export const AddProjectSheet: React.FC<AddProjectSheetProps> = ({ onClose, onAdd
                     disabled={busy}
                     className="secondary-button shrink-0 min-h-[44px] px-2.5 text-xs"
                   >
-                    浏览…
+                    {t.browseEllipsis}
                   </button>
                 )}
               </div>
@@ -411,7 +417,7 @@ export const AddProjectSheet: React.FC<AddProjectSheetProps> = ({ onClose, onAdd
                 htmlFor="add-project-name"
                 className="block text-xs font-semibold text-[var(--foreground)]"
               >
-                显示名（可选）
+                {t.displayNameOptionalLabel}
               </label>
               <input
                 id="add-project-name"
@@ -421,7 +427,7 @@ export const AddProjectSheet: React.FC<AddProjectSheetProps> = ({ onClose, onAdd
                 spellCheck={false}
                 inputMode="text"
                 onChange={(event) => setName(event.target.value)}
-                placeholder="留空则用仓库名"
+                placeholder={t.displayNamePlaceholder}
                 disabled={busy}
                 aria-invalid={nameError !== ''}
                 aria-describedby="add-project-name-hint"
@@ -435,11 +441,11 @@ export const AddProjectSheet: React.FC<AddProjectSheetProps> = ({ onClose, onAdd
                   nameError ? 'text-[var(--danger-foreground)]' : 'text-[var(--foreground-muted)]'
                 }`}
               >
-                {nameError || '同时用作克隆出来的目录名，只能包含字母、数字和 . _ - +。'}
+                {nameError || t.displayNameHint}
               </p>
 
               <p className="text-mc-caption text-[var(--foreground-muted)] leading-relaxed">
-                克隆在 Mac 端执行，大仓库可能需要几分钟；目标目录已存在时会失败。
+                {t.cloneHelpText}
               </p>
 
               {cloning && (
@@ -449,7 +455,7 @@ export const AddProjectSheet: React.FC<AddProjectSheetProps> = ({ onClose, onAdd
                   className="flex items-center gap-2 rounded-lg bg-[var(--border)]/40 px-2.5 py-2 text-mc-caption text-[var(--foreground-muted)]"
                 >
                   <span className="loading-spinner loading-spinner--small shrink-0" />
-                  <span>正在克隆…请保持页面打开，最多等待 10 分钟。</span>
+                  <span>{t.cloningKeepOpen}</span>
                 </p>
               )}
             </>
@@ -472,7 +478,7 @@ export const AddProjectSheet: React.FC<AddProjectSheetProps> = ({ onClose, onAdd
             disabled={busy}
             className="secondary-button min-h-[44px]"
           >
-            取消
+            {tc.cancel}
           </button>
           {mode === 'local' ? (
             <button
@@ -484,12 +490,12 @@ export const AddProjectSheet: React.FC<AddProjectSheetProps> = ({ onClose, onAdd
               {adding ? (
                 <>
                   <span className="loading-spinner loading-spinner--small shrink-0" />
-                  <span>添加中...</span>
+                  <span>{t.adding}</span>
                 </>
               ) : (
                 <>
                   <PlusIcon className="w-4 h-4" />
-                  <span>添加</span>
+                  <span>{t.addButton}</span>
                 </>
               )}
             </button>
@@ -503,12 +509,12 @@ export const AddProjectSheet: React.FC<AddProjectSheetProps> = ({ onClose, onAdd
               {cloning ? (
                 <>
                   <span className="loading-spinner loading-spinner--small shrink-0" />
-                  <span>正在克隆...</span>
+                  <span>{t.cloning}</span>
                 </>
               ) : (
                 <>
                   <PlusIcon className="w-4 h-4" />
-                  <span>克隆并添加</span>
+                  <span>{t.cloneAndAdd}</span>
                 </>
               )}
             </button>

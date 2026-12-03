@@ -1,4 +1,6 @@
 import React, { useEffect, useRef } from 'react';
+import { useMessages } from '../i18n/LanguageProvider';
+import { componentsMessages } from '../i18n/messages/components';
 import type { SuggestionItem, SuggestionTrigger } from '../utils/slashCommands';
 import { CodeBracketIcon, DocumentTextIcon } from './Icons';
 
@@ -16,12 +18,12 @@ export interface CommandSuggestionsProps {
   footnote?: string | null;
 }
 
-const HEADINGS: Record<SuggestionTrigger, { title: string; loading: string; empty: string; label: string }> = {
-  '@': { title: '工作区文件建议 (@)', loading: '搜索中…', empty: '未找到匹配的工作区文件', label: '工作区文件建议' },
-  '/': { title: '命令 (/)', loading: '加载中…', empty: '没有匹配的命令', label: '斜杠命令建议' },
-  '$': { title: '技能 ($)', loading: '加载中…', empty: '没有匹配的技能', label: '技能建议' },
-  '#': { title: '委派给其他模型 (#)', loading: '加载中…', empty: '没有匹配的模型', label: '模型委派建议' }
-};
+const HEADING_KEYS = {
+  '@': 'at',
+  '/': 'slash',
+  '$': 'dollar',
+  '#': 'hash'
+} as const;
 
 type IconProps = { className?: string };
 
@@ -107,7 +109,15 @@ export const CommandSuggestions: React.FC<CommandSuggestionsProps> = ({
   isLoading = false,
   footnote
 }) => {
-  const heading = HEADINGS[trigger];
+  const t = useMessages(componentsMessages);
+  const headings: Record<SuggestionTrigger, { title: string; loading: string; empty: string; label: string }> = {
+    '@': { title: t.atTitle, loading: t.atLoading, empty: t.atEmpty, label: t.atLabel },
+    '/': { title: t.slashTitle, loading: t.slashLoading, empty: t.slashEmpty, label: t.slashLabel },
+    '$': { title: t.dollarTitle, loading: t.dollarLoading, empty: t.dollarEmpty, label: t.dollarLabel },
+    '#': { title: t.hashTitle, loading: t.hashLoading, empty: t.hashEmpty, label: t.hashLabel }
+  };
+  void HEADING_KEYS;
+  const heading = headings[trigger];
   const activeRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     activeRef.current?.scrollIntoView?.({ block: 'nearest' });
@@ -124,7 +134,7 @@ export const CommandSuggestions: React.FC<CommandSuggestionsProps> = ({
             type="button"
             onClick={onClose}
             className="text-[var(--foreground-muted)] hover:text-[var(--foreground)] text-xs"
-            aria-label="关闭建议"
+            aria-label={t.closeSuggestionsAria}
           >
             Esc
           </button>

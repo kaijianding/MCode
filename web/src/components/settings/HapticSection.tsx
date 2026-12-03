@@ -1,5 +1,7 @@
 // 外观页里的「触感反馈」开关（W-18）：只对支持 Vibration API 的 Android 生效。
 import React from 'react';
+import { useMessages } from '../../i18n/LanguageProvider';
+import { settingsSectionsMessages } from '../../i18n/messages/settingsSections';
 import { SettingsRow, SettingsSection, SettingsSwitch } from './SettingsLayout';
 import { getStoredHapticsEnabled, setStoredHapticsEnabled } from '../../services/storage';
 import { haptic } from '../../utils/haptic';
@@ -8,6 +10,7 @@ import { haptic } from '../../utils/haptic';
 export const HAPTIC_SETTINGS_ITEM_ID = 'row-web-haptics';
 
 export const HapticSection: React.FC = () => {
+  const t = useMessages(settingsSectionsMessages);
   const [enabled, setEnabled] = React.useState(getStoredHapticsEnabled);
 
   const toggle = (next: boolean) => {
@@ -18,11 +21,11 @@ export const HapticSection: React.FC = () => {
   };
 
   return (
-    <SettingsSection title="反馈">
+    <SettingsSection title={t.hapticSectionTitle}>
       <SettingsRow
         itemID={HAPTIC_SETTINGS_ITEM_ID}
-        title="触感反馈"
-        control={<SettingsSwitch checked={enabled} onChange={toggle} label="触感反馈" />}
+        title={t.hapticTitle}
+        control={<SettingsSwitch checked={enabled} onChange={toggle} label={t.hapticTitle} />}
       />
     </SettingsSection>
   );

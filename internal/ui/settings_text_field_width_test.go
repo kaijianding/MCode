@@ -107,6 +107,7 @@ func TestSettingsClonePatternsFillsRow(t *testing.T) {
 	disabledRow := cloneRow
 	disabledRow.ID = "row-sc-clone-ignored-patterns-disabled"
 	disabledRow.Title = "复制的目录名单（禁用）"
+	disabledRow.TitleKey = ""
 	disabledRow.Enabled = func(*SettingsState) bool { return false }
 
 	tt := ui.NewTester(func(c *ui.Context) {
@@ -118,22 +119,23 @@ func TestSettingsClonePatternsFillsRow(t *testing.T) {
 	tt.Frame()
 
 	for _, row := range []setting{cloneRow, disabledRow} {
-		titleRect, ok := tt.Find(row.Title)
+		title := row.resolved().Title
+		titleRect, ok := tt.Find(title)
 		if !ok {
-			t.Fatalf("找不到标题 %q", row.Title)
+			t.Fatalf("找不到标题 %q", title)
 		}
-		inputRect, ok := tt.Find("编辑" + row.Title)
+		inputRect, ok := tt.Find("编辑" + title)
 		if !ok {
-			t.Fatalf("找不到输入框 %q", "编辑"+row.Title)
+			t.Fatalf("找不到输入框 %q", "编辑"+title)
 		}
 		if inputRect.Y < titleRect.Y+titleRect.H {
-			t.Fatalf("%s 标题不在输入框上方: title=%+v input=%+v", row.Title, titleRect, inputRect)
+			t.Fatalf("%s 标题不在输入框上方: title=%+v input=%+v", title, titleRect, inputRect)
 		}
 		if inputRect.W <= settingsTextFieldWidth {
-			t.Fatalf("%s 输入框宽度 = %v，期望大于 %v", row.Title, inputRect.W, settingsTextFieldWidth)
+			t.Fatalf("%s 输入框宽度 = %v，期望大于 %v", title, inputRect.W, settingsTextFieldWidth)
 		}
 		if inputRect.X+inputRect.W > windowW {
-			t.Fatalf("%s 输入框超出 %dpt 窗口右边界: %+v", row.Title, windowW, inputRect)
+			t.Fatalf("%s 输入框超出 %dpt 窗口右边界: %+v", title, windowW, inputRect)
 		}
 	}
 }

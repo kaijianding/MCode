@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+
+	"mcode/internal/locale"
 )
 
 type planLimit struct {
@@ -34,7 +36,7 @@ func formatLimitReset(now, resetsAt time.Time) string {
 		return ""
 	}
 	if !resetsAt.After(now) {
-		return "即将重置"
+		return locale.T("setExtLimitResetSoon")
 	}
 
 	loc := now.Location()
@@ -49,20 +51,28 @@ func formatLimitReset(now, resetsAt time.Time) string {
 		hours := int(totalSeconds / 3600)
 		minutes := int((totalSeconds % 3600) / 60)
 		if hours > 0 {
-			return fmt.Sprintf("%d 小时 %d 分钟后重置", hours, minutes)
+			return locale.T("setExtLimitResetHourMin", "hours", hours, "minutes", minutes)
 		}
 		if minutes < 1 {
 			minutes = 1
 		}
-		return fmt.Sprintf("%d 分钟后重置", minutes)
+		return locale.T("setExtLimitResetMin", "minutes", minutes)
 	}
 
 	if diff < 7*24*time.Hour {
-		weekdays := [...]string{"周日", "周一", "周二", "周三", "周四", "周五", "周六"}
-		return fmt.Sprintf("%s %s 重置", weekdays[rAt.Weekday()], rAt.Format("15:04"))
+		weekdays := [...]string{
+			locale.T("setExtWeekdaySun"),
+			locale.T("setExtWeekdayMon"),
+			locale.T("setExtWeekdayTue"),
+			locale.T("setExtWeekdayWed"),
+			locale.T("setExtWeekdayThu"),
+			locale.T("setExtWeekdayFri"),
+			locale.T("setExtWeekdaySat"),
+		}
+		return locale.T("setExtLimitResetWeekday", "weekday", weekdays[rAt.Weekday()], "time", rAt.Format("15:04"))
 	}
 
-	return rAt.Format("1月2日") + " 重置"
+	return locale.T("setExtLimitResetDate", "date", rAt.Format(locale.T("setExtLimitResetDateFmt")))
 }
 
 // renderPlanLimitsView 渲染方案用量限额面板组件。
@@ -77,7 +87,7 @@ func renderPlanLimitsView(c *ui.Context, key, planName string, limits []planLimi
 		return
 	}
 
-	headerText := "方案用量限额"
+	headerText := locale.T("setExtPlanLimitsTitle")
 	if planName != "" {
 		headerText += " · " + planName
 	}
@@ -182,7 +192,7 @@ func renderPlanLimitsView(c *ui.Context, key, planName string, limits []planLimi
 					AlignItems(ui.Center).
 					Gap(Space2).
 					Children(func() {
-						ui.Text(c, "储存的重置次数").
+						ui.Text(c, locale.T("setExtPlanBankedResets")).
 							FontSize(uiFont(TypeBody)).
 							TextColor(ThemePrimaryText(c))
 						ui.Text(c, fmt.Sprintf("%d", bankedResets)).

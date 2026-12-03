@@ -3,8 +3,10 @@ package mcodeui
 import (
 	"fmt"
 
+	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/config"
+	"mcode/internal/locale"
 )
 
 func askCompactOnResumeVisible(st *SettingsState) bool {
@@ -18,46 +20,47 @@ func askCompactOnResumeVisible(st *SettingsState) bool {
 
 // advancedConversation 是会话页的高级设置。
 var advancedConversation = settingsSection{
-	ID:    "advanced.conversation",
-	Title: "高级",
+	ID:        "advanced.conversation",
+	Title:     "高级",
+	TitleFunc: func(*SettingsState) string { return locale.T("setPageAdvanced") },
 	Rows: []setting{
 		{
-			ID:      "row-ask-compact-before-resume",
-			Title:   "恢复旧会话前询问压缩",
-			Aliases: []string{"压缩", "上下文", "旧会话", "继续", "恢复", "长时间未活动"},
-			Control: toggle(ptr(func(c *config.Config) **bool { return &c.Session.AskCompactBeforeResume }, true)),
+			ID:       "row-ask-compact-before-resume",
+			TitleKey: "setPageConvAskCompactResume",
+			Aliases:  []string{"压缩", "上下文", "旧会话", "继续", "恢复", "长时间未活动"},
+			Control:  toggle(ptr(func(c *config.Config) **bool { return &c.Session.AskCompactBeforeResume }, true)),
 		},
 		{
-			ID:      "row-compact-suggest-percent",
-			Title:   "建议压缩比例",
-			Aliases: []string{"压缩", "上下文", "阈值", "比例", "上限", "tokens", "compact"},
-			Visible: askCompactOnResumeVisible,
-			Control: number(val(func(c *config.Config) *int { return &c.Session.CompactSuggestPercent }, config.DefaultCompactSuggestPercent), "%", config.MinCompactSuggestPercent, config.MaxCompactSuggestPercent),
+			ID:       "row-compact-suggest-percent",
+			TitleKey: "setPageConvCompactPercent",
+			Aliases:  []string{"压缩", "上下文", "阈值", "比例", "上限", "tokens", "compact"},
+			Visible:  askCompactOnResumeVisible,
+			Control:  number(val(func(c *config.Config) *int { return &c.Session.CompactSuggestPercent }, config.DefaultCompactSuggestPercent), "%", config.MinCompactSuggestPercent, config.MaxCompactSuggestPercent),
 		},
 		{
-			ID:      "row-compact-suggest-max",
-			Title:   "建议压缩上限",
-			Aliases: []string{"压缩", "上下文", "阈值", "比例", "上限", "tokens", "compact"},
-			Visible: askCompactOnResumeVisible,
-			Control: number(val(func(c *config.Config) *int { return &c.Session.CompactSuggestMaxK }, config.DefaultCompactSuggestMaxK), "k tokens", config.MinCompactSuggestMaxK, config.MaxCompactSuggestMaxK),
+			ID:       "row-compact-suggest-max",
+			TitleKey: "setPageConvCompactMax",
+			Aliases:  []string{"压缩", "上下文", "阈值", "比例", "上限", "tokens", "compact"},
+			Visible:  askCompactOnResumeVisible,
+			Control:  number(val(func(c *config.Config) *int { return &c.Session.CompactSuggestMaxK }, config.DefaultCompactSuggestMaxK), "k tokens", config.MinCompactSuggestMaxK, config.MaxCompactSuggestMaxK),
 		},
 		{
-			ID:      "row-bee-message-retention",
-			Title:   "自动压缩历史消息",
-			Aliases: []string{"压缩 30 天前的子代理消息", "保留", "压缩", "子代理", "bee", "30 天", "工具输出", "思考", "不可恢复", "主会话"},
-			Control: toggle(ptr(func(c *config.Config) **bool { return &c.Retention.BeeMessages }, true)),
+			ID:       "row-bee-message-retention",
+			TitleKey: "setPageConvBeeRetention",
+			Aliases:  []string{"压缩 30 天前的子代理消息", "保留", "压缩", "子代理", "bee", "30 天", "工具输出", "思考", "不可恢复", "主会话"},
+			Control:  toggle(ptr(func(c *config.Config) **bool { return &c.Retention.BeeMessages }, true)),
 		},
 		{
-			ID:      "row-archived-bee-cleanup",
-			Title:   "自动删除已归档子代理会话",
-			Aliases: []string{"子代理", "bee", "归档", "删除", "30 天", "空间"},
-			Control: toggle(ptr(func(c *config.Config) **bool { return &c.Retention.ArchivedBees }, true)),
+			ID:       "row-archived-bee-cleanup",
+			TitleKey: "setPageConvArchivedBeeCleanup",
+			Aliases:  []string{"子代理", "bee", "归档", "删除", "30 天", "空间"},
+			Control:  toggle(ptr(func(c *config.Config) **bool { return &c.Retention.ArchivedBees }, true)),
 		},
 		{
-			ID:      "row-log-retention",
-			Title:   "日志保留天数",
-			Aliases: []string{"日志", "汇报", "自动化", "决策", "保留", "删除", "空间", "90 天"},
-			Control: logRetentionControl{},
+			ID:       "row-log-retention",
+			TitleKey: "setPageConvLogRetention",
+			Aliases:  []string{"日志", "汇报", "自动化", "决策", "保留", "删除", "空间", "90 天"},
+			Control:  logRetentionControl{},
 		},
 	},
 }
@@ -75,51 +78,53 @@ var pageConversation = settingsPage{
 	},
 	Sections: []settingsSection{
 		{
-			ID:    "conversation.reply",
-			Title: "回复与思考",
+			ID:        "conversation.reply",
+			Title:     "回复与思考",
+			TitleFunc: func(*SettingsState) string { return locale.T("setPageConvSecReply") },
 			Rows: []setting{
 				{
-					ID:      "row-show-reasoning",
-					Title:   "显示思考过程",
-					Aliases: []string{"思考", "思考过程", "步骤", "展开", "推理", "thinking"},
-					Control: toggle(ptr(func(c *config.Config) **bool { return &c.Session.ShowReasoning }, true)),
+					ID:       "row-show-reasoning",
+					TitleKey: "setPageConvShowReasoning",
+					Aliases:  []string{"思考", "思考过程", "步骤", "展开", "推理", "thinking"},
+					Control:  toggle(ptr(func(c *config.Config) **bool { return &c.Session.ShowReasoning }, true)),
 				},
 				{
-					ID:      "row-auto-collapse-reasoning",
-					Title:   "自动折叠思考过程",
-					Aliases: []string{"折叠", "思考", "收起", "展开", "自动", "thinking"},
+					ID:       "row-auto-collapse-reasoning",
+					TitleKey: "setPageConvAutoCollapseReasoning",
+					Aliases:  []string{"折叠", "思考", "收起", "展开", "自动", "thinking"},
 					// 字段是 *bool，choice 只绑定字符串；不新增控件能力前保留开关。
 					Control: toggle(ptr(func(c *config.Config) **bool { return &c.Session.AutoCollapseReasoning }, true)),
 				},
 				{
-					ID:      "row-concise-replies",
-					Title:   "简洁 AI 回复",
-					Aliases: []string{"简洁", "精简", "回复", "提示词", "注释", "concise", "verbose"},
-					Control: toggle(ptr(func(c *config.Config) **bool { return &c.Session.ConciseRepliesEnabled }, false)),
+					ID:       "row-concise-replies",
+					TitleKey: "setPageConvConciseReplies",
+					Aliases:  []string{"简洁", "精简", "回复", "提示词", "注释", "concise", "verbose"},
+					Control:  toggle(ptr(func(c *config.Config) **bool { return &c.Session.ConciseRepliesEnabled }, false)),
 				},
 				{
-					ID:      "row-reply-language",
-					Title:   "AI 回复语言",
-					Aliases: []string{"语言", "中文", "英文", "language", "English"},
+					ID:       "row-reply-language",
+					TitleKey: "setPageConvReplyLanguage",
+					Aliases:  []string{"语言", "中文", "英文", "language", "English"},
 					Control: choice(
 						ptr(func(c *config.Config) **string { return &c.Session.ReplyLanguage }, config.ReplyLanguageZhCN),
 						[]choiceOption{
-							{Value: config.ReplyLanguageZhCN, Label: "简体中文"},
+							{Value: config.ReplyLanguageZhCN, Label: i18n.Autonym("zh-Hans")},
 							{Value: config.ReplyLanguageEn, Label: "English"},
-							{Value: config.ReplyLanguageOff, Label: "不提醒"},
+							{Value: config.ReplyLanguageOff, LabelKey: "setPageConvReplyLangOff"},
 						},
 					),
 				},
 			},
 		},
 		{
-			ID:    "conversation.messages",
-			Title: "消息与排队",
+			ID:        "conversation.messages",
+			Title:     "消息与排队",
+			TitleFunc: func(*SettingsState) string { return locale.T("setPageConvSecMessages") },
 			Rows: []setting{
 				{
-					ID:      "row-composer-send-key",
-					Title:   "发送消息快捷键",
-					Aliases: []string{"回车", "换行", "快捷键", "Shift", "Enter", "发送"},
+					ID:       "row-composer-send-key",
+					TitleKey: "setPageConvSendKey",
+					Aliases:  []string{"回车", "换行", "快捷键", "Shift", "Enter", "发送"},
 					Control: choice(
 						val(func(c *config.Config) *string { return &c.Session.ComposerSendKey }, config.ComposerSendKeyEnter),
 						[]choiceOption{
@@ -129,66 +134,68 @@ var pageConversation = settingsPage{
 					),
 				},
 				{
-					ID:      "row-queue-while-running",
-					Title:   "运行中排队消息",
-					Aliases: []string{"排队", "队列", "回车", "中断", "轮次", "queue"},
-					Control: toggle(val(func(c *config.Config) *bool { return &c.Session.QueueWhileRunning }, true)),
+					ID:       "row-queue-while-running",
+					TitleKey: "setPageConvQueueWhileRunning",
+					Aliases:  []string{"排队", "队列", "回车", "中断", "轮次", "queue"},
+					Control:  toggle(val(func(c *config.Config) *bool { return &c.Session.QueueWhileRunning }, true)),
 				},
 				{
-					ID:      "row-insert-into-running-turn",
-					Title:   "新消息插入当前回合",
-					Aliases: []string{"排队", "插入", "回合", "注入", "服务商", "insert", "turn"},
-					Control: toggle(val(func(c *config.Config) *bool { return &c.Session.InsertIntoRunningTurn }, true)),
+					ID:       "row-insert-into-running-turn",
+					TitleKey: "setPageConvInsertTurn",
+					Aliases:  []string{"排队", "插入", "回合", "注入", "服务商", "insert", "turn"},
+					Control:  toggle(val(func(c *config.Config) *bool { return &c.Session.InsertIntoRunningTurn }, true)),
 				},
 				{
-					ID:      "row-pin-sent-message",
-					Title:   "发送后置顶消息",
-					Aliases: []string{"置顶", "滚动", "发送", "时间线", "跟随", "pin"},
-					Control: toggle(ptr(func(c *config.Config) **bool { return &c.Session.PinSentMessage }, false)),
+					ID:       "row-pin-sent-message",
+					TitleKey: "setPageConvPinSent",
+					Aliases:  []string{"置顶", "滚动", "发送", "时间线", "跟随", "pin"},
+					Control:  toggle(ptr(func(c *config.Config) **bool { return &c.Session.PinSentMessage }, false)),
 				},
 				{
-					ID:      "row-auto-continue-after-limit",
-					Title:   "用尽限额后自动继续",
-					Aliases: []string{"额度", "限额", "配额", "续跑", "自动", "limit"},
-					Control: toggle(val(func(c *config.Config) *bool { return &c.Session.AutoContinueAfterLimit }, false)),
+					ID:       "row-auto-continue-after-limit",
+					TitleKey: "setPageConvAutoContinue",
+					Aliases:  []string{"额度", "限额", "配额", "续跑", "自动", "limit"},
+					Control:  toggle(val(func(c *config.Config) *bool { return &c.Session.AutoContinueAfterLimit }, false)),
 				},
 				{
-					ID:      "row-composer-attachment-limit",
-					Title:   "附件数量上限",
-					Aliases: []string{"附件", "图片", "文件", "数量", "上限", "attachment"},
-					Control: number(val(func(c *config.Config) *int { return &c.Session.ComposerAttachmentLimit }, config.DefaultComposerAttachmentLimit), "个", 1, config.MaxComposerAttachmentLimit),
+					ID:       "row-composer-attachment-limit",
+					TitleKey: "setPageConvAttachmentLimit",
+					Aliases:  []string{"附件", "图片", "文件", "数量", "上限", "attachment"},
+					Control:  localizedNumber(val(func(c *config.Config) *int { return &c.Session.ComposerAttachmentLimit }, config.DefaultComposerAttachmentLimit), func() string { return locale.T("setPageConvUnitItems") }, 1, config.MaxComposerAttachmentLimit),
 				},
 				{
-					ID:      "row-quick-replies",
-					Title:   "快捷回复",
-					Aliases: []string{"快捷回复", "常用回复", "常用语", "短语", "quick", "reply", "replies", "canned", "snippet", "template"},
+					ID:       "row-quick-replies",
+					Title:    "快捷回复",
+					TitleKey: "setPageConvQuickReplies",
+					Aliases:  []string{"快捷回复", "常用回复", "常用语", "短语", "quick", "reply", "replies", "canned", "snippet", "template"},
 					Control: link(func(st *SettingsState) string {
-						return fmt.Sprintf("%d 个", len(st.cfg.QuickReplies))
+						return locale.T("setPageCountItems", "count", len(st.cfg.QuickReplies))
 					}, "quick-replies"),
 				},
 			},
 		},
 		{
-			ID:    "conversation.retention",
-			Title: "保留与归档",
+			ID:        "conversation.retention",
+			Title:     "保留与归档",
+			TitleFunc: func(*SettingsState) string { return locale.T("setPageConvSecRetention") },
 			Rows: []setting{
 				{
-					ID:      "row-auto-dormant-days",
-					Title:   "无消息多少天后自动休眠",
-					Aliases: []string{"自动休眠", "天数", "归档"},
-					Control: autoDormantControl{},
+					ID:       "row-auto-dormant-days",
+					TitleKey: "setPageConvAutoDormantDays",
+					Aliases:  []string{"自动休眠", "天数", "归档"},
+					Control:  autoDormantControl{},
 				},
 				{
-					ID:      "row-archive",
-					Title:   "已归档会话",
-					Aliases: []string{"归档", "恢复", "删除"},
-					Control: link(archiveCountLabel, "archive"),
+					ID:       "row-archive",
+					TitleKey: "setPageConvArchivedChats",
+					Aliases:  []string{"归档", "恢复", "删除"},
+					Control:  link(archiveCountLabel, "archive"),
 				},
 				{
-					ID:      "row-confirm-delete",
-					Title:   "删除会话前确认",
-					Aliases: []string{"删除", "确认", "弹窗", "删除会话"},
-					Control: toggle(val(func(c *config.Config) *bool { return &c.Archive.ConfirmBeforeDeleting }, true)),
+					ID:       "row-confirm-delete",
+					TitleKey: "setPageConvConfirmDelete",
+					Aliases:  []string{"删除", "确认", "弹窗", "删除会话"},
+					Control:  toggle(val(func(c *config.Config) *bool { return &c.Archive.ConfirmBeforeDeleting }, true)),
 				},
 			},
 		},
@@ -219,10 +226,17 @@ func renderLogRetentionControl(c *ui.Context, st *SettingsState) {
 	days := st.cfg.Retention.LogRetentionDays()
 	st.cfgMu.Unlock()
 
-	options := []string{"关闭", "30 天", "90 天", "180 天", "365 天"}
-	curOpt := "关闭"
+	offLabel := locale.T("setPageOff")
+	options := []string{
+		offLabel,
+		locale.T("setPageDaysCount", "count", 30),
+		locale.T("setPageDaysCount", "count", 90),
+		locale.T("setPageDaysCount", "count", 180),
+		locale.T("setPageDaysCount", "count", 365),
+	}
+	curOpt := offLabel
 	if days > 0 {
-		curOpt = fmt.Sprintf("%d 天", days)
+		curOpt = locale.T("setPageDaysCount", "count", days)
 		known := false
 		for _, opt := range options {
 			if opt == curOpt {
@@ -235,10 +249,10 @@ func renderLogRetentionControl(c *ui.Context, st *SettingsState) {
 		}
 	}
 	sel := ui.Select(c.Key("sel-log-retention-days"), &curOpt, options).
-		Label("日志保留天数").Width(settingsFieldWidth)
+		Label(locale.T("setPageConvLogRetention")).MinWidth(settingsFieldWidth).MaxWidth(180)
 	if sel.Changed() {
 		val := 0
-		if curOpt != "关闭" {
+		if curOpt != offLabel {
 			fmt.Sscanf(curOpt, "%d", &val)
 		}
 		if val != days {

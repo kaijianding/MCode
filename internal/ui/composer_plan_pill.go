@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
 )
 
 // planPillBuilds 仅用于测试观测 buildPlanPillView 的实际构建次数。
@@ -450,7 +451,7 @@ func buildPlanOpItem(m Message) planOpItem {
 		name = verb
 	}
 	if name == "" {
-		name = "工具"
+		name = locale.T("cmpPlanToolFallback")
 	}
 	return planOpItem{
 		Name:     name,
@@ -568,7 +569,7 @@ func renderPlanBarHead(c *ui.Context, s *chatState, view planPillView) {
 	v := &s.composerView
 	open := v.planPillOpen
 	head := ui.ButtonBase(c.Key("composer-plan-bar-head")).
-		Label(fmt.Sprintf("待办进度 %d/%d", view.Done, view.Total)).
+		Label(locale.T("cmpPlanProgress", "done", view.Done, "total", view.Total)).
 		FillWidth().
 		Height(ControlLG).
 		Padding(0, Space3, 0, Space4).
@@ -618,7 +619,7 @@ func renderPlanBarHead(c *ui.Context, s *chatState, view planPillView) {
 					Shrink(0)
 				current := view.Current
 				if view.Complete {
-					current = "全部完成"
+					current = locale.T("cmpPlanAllDone")
 				}
 				ui.Text(c, current).
 					FontSize(uiFont(TypeFootnote)).

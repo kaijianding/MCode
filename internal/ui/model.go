@@ -19,6 +19,7 @@ import (
 	"github.com/egoist/mygo/ui/markdown/parser"
 	"github.com/egoist/mygo/ui/richtext"
 	"mcode/internal/config"
+	"mcode/internal/locale"
 	"mcode/internal/openartifact"
 	"mcode/internal/startuptrace"
 )
@@ -753,7 +754,7 @@ func newChatState(client Client) *chatState {
 			ui.Column(c).AlignSelf(ui.Stretch).Children(func() {
 				ui.Row(c).AlignItems(ui.Center).Justify(ui.End).Padding(0, 0, Space1, 0).Children(func() {
 					Button(c, ButtonOpts{
-						Text:    "预览",
+						Text:    locale.T("cmpPreview"),
 						Label:   label,
 						Size:    ControlXS,
 						Variant: ButtonSecondary,
@@ -766,7 +767,7 @@ func newChatState(client Client) *chatState {
 			})
 		}
 	}
-	htmlCodeRenderer := previewCodeRenderer("预览 HTML", false, func(code string) {
+	htmlCodeRenderer := previewCodeRenderer(locale.T("cmpPreviewHTML"), false, func(code string) {
 		openPreviewHTML(s, code)
 	})
 	mermaidCodeRenderer := func(c *ui.Context, b *markdown.CodeBlockView) {
@@ -998,7 +999,7 @@ func (s *chatState) refreshProviders() {
 		defer cancel()
 		providers, err := s.client.RefreshProviders(ctx)
 		if err != nil {
-			s.setToast("刷新模型目录失败: " + err.Error())
+			s.setToast(locale.T("cmpErrRefreshModels", "err", err.Error()))
 		}
 		if err == nil || providers != nil {
 			s.applyProviderCatalog(seq, providers, getChatSettings(s))
@@ -1218,7 +1219,7 @@ func (s *chatState) loadProjects() {
 		projects, err := s.client.Projects(ctx)
 		if err != nil {
 			close(threadsLoaded)
-			s.setToast("获取项目失败: " + err.Error())
+			s.setToast(locale.T("cmpErrFetchProjects", "err", err.Error()))
 			return
 		}
 
@@ -1309,7 +1310,7 @@ func (s *chatState) loadThreads(projectID string, autoSelect bool) {
 		ctx := context.Background()
 		threads, err := s.client.Threads(ctx, projectID)
 		if err != nil {
-			s.setToast("获取会话列表失败: " + err.Error())
+			s.setToast(locale.T("cmpErrFetchChats", "err", err.Error()))
 			return
 		}
 
@@ -1610,7 +1611,7 @@ func (s *chatState) selectThreadState(threadID string, knownEmpty bool, expected
 	if readProjectID != "" {
 		go func() {
 			if err := s.client.BulkMarkRead(context.Background(), readProjectID, []string{threadID}); err != nil {
-				s.setToast("标记已读失败: " + err.Error())
+				s.setToast(locale.T("cmpErrMarkRead", "err", err.Error()))
 			}
 		}()
 	}
@@ -1665,13 +1666,13 @@ func (s *chatState) selectThreadState(threadID string, knownEmpty bool, expected
 			}
 			var loadError string
 			if hErr != nil {
-				loadError = "加载历史消息失败: " + hErr.Error()
+				loadError = locale.T("cmpErrLoadHistory", "err", hErr.Error())
 			}
 			if aErr != nil {
 				if loadError != "" {
-					loadError += "；"
+					loadError += locale.T("cmpSemicolonSep")
 				}
-				loadError += "加载审批请求失败: " + aErr.Error()
+				loadError += locale.T("cmpErrLoadApprovals", "err", aErr.Error())
 			}
 			if loadError != "" {
 				if s.timelineLoadErrors == nil {
@@ -1974,7 +1975,7 @@ func (s *chatState) onWatchUpdate(update ThreadUpdate) {
 	if readProjectID != "" {
 		go func() {
 			if err := s.client.BulkMarkRead(context.Background(), readProjectID, []string{update.ThreadID}); err != nil {
-				s.setToast("标记已读失败: " + err.Error())
+				s.setToast(locale.T("cmpErrMarkRead", "err", err.Error()))
 			}
 		}()
 	}
@@ -2028,7 +2029,7 @@ func (s *chatState) reloadMessagesAfterResync(threadID string) {
 			stale := s.closed || s.resyncSeq != seq || s.selectedThreadID != tid
 			s.mu.Unlock()
 			if !stale {
-				s.setToast("重新同步消息失败: " + err.Error())
+				s.setToast(locale.T("cmpErrResyncMessages", "err", err.Error()))
 			}
 			return
 		}
@@ -2230,7 +2231,7 @@ func (s *chatState) createNewThread() {
 	s.mu.Unlock()
 
 	if targetProjectID == "" {
-		s.setToast("新建会话失败: 尚未加载到有效项目")
+		s.setToast(locale.T("cmpErrNewChatNoProject"))
 		return
 	}
 
@@ -2240,7 +2241,7 @@ func (s *chatState) createNewThread() {
 // defaultPickFolder 调用系统对话框让用户选取文件夹。
 func defaultPickFolder() (string, bool, error) {
 	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
-		Title:             "选择项目目录",
+		Title:             locale.T("cmpSelectProjectFolder"),
 		Directory:         true,
 		CreateDirectories: true, // 选择框里带「新建文件夹」，可直接把新建的空目录当项目
 	})
@@ -2279,7 +2280,7 @@ func (s *chatState) promptAddProject() {
 		}
 
 		if err != nil {
-			s.setToast("打开目录选择框失败: " + err.Error())
+			s.setToast(locale.T("cmpErrOpenFolderPicker", "err", err.Error()))
 			return
 		}
 		if !ok || path == "" {
@@ -2297,7 +2298,7 @@ func (s *chatState) addProject(path string) {
 		ctx := context.Background()
 		proj, err := s.client.AddProject(ctx, path)
 		if err != nil {
-			s.setToast("添加项目失败: " + err.Error())
+			s.setToast(locale.T("cmpErrAddProject", "err", err.Error()))
 			return
 		}
 
@@ -2496,7 +2497,7 @@ func (s *chatState) sendMessage(text string) {
 		ctx := context.Background()
 		if err := s.prepareProvisionalSend(tid); err != nil {
 			s.mu.Lock()
-			s.finishOutgoingMessageLocked(tid, text, localIDs, false, err, "发送消息失败")
+			s.finishOutgoingMessageLocked(tid, text, localIDs, false, err, locale.T("cmpErrSendMessage"))
 			s.mu.Unlock()
 			s.invalidate()
 			return
@@ -2504,7 +2505,7 @@ func (s *chatState) sendMessage(text string) {
 		attachmentIDs, err := s.uploadPendingAttachments(ctx, tid, localIDs)
 		if err != nil {
 			s.mu.Lock()
-			s.finishOutgoingMessageLocked(tid, text, localIDs, false, err, "发送消息失败")
+			s.finishOutgoingMessageLocked(tid, text, localIDs, false, err, locale.T("cmpErrSendMessage"))
 			s.mu.Unlock()
 			s.invalidate()
 			return
@@ -2523,7 +2524,7 @@ func (s *chatState) sendMessage(text string) {
 			delegated, err = s.client.Send(ctx, tid, sendText)
 		}
 		s.mu.Lock()
-		s.finishOutgoingMessageLocked(tid, text, localIDs, delegated, err, "发送消息失败")
+		s.finishOutgoingMessageLocked(tid, text, localIDs, delegated, err, locale.T("cmpErrSendMessage"))
 		if err == nil {
 			s.dropSnippetsLocked(snippetIDs)
 		}
@@ -2630,7 +2631,7 @@ func (s *chatState) uploadPendingAttachments(ctx context.Context, tid string, lo
 		)
 		if spec.byPath {
 			if spec.sourcePath == "" {
-				return "", errors.New("缺少文件路径")
+				return "", errors.New(locale.T("cmpErrAttachMissingPath"))
 			}
 			res, err = client.AttachPath(uploadCtx, spec.sourcePath, spec.name)
 		} else {
@@ -2640,7 +2641,7 @@ func (s *chatState) uploadPendingAttachments(ctx context.Context, tid string, lo
 			return "", err
 		}
 		if res.ID == "" {
-			return "", errors.New("未返回附件 ID")
+			return "", errors.New(locale.T("cmpErrAttachNoID"))
 		}
 		return res.ID, nil
 	}
@@ -2648,24 +2649,24 @@ func (s *chatState) uploadPendingAttachments(ctx context.Context, tid string, lo
 	ids := make([]string, len(specs))
 	for i, spec := range specs {
 		if !spec.found {
-			return nil, errors.New("附件上传失败: 附件已不存在")
+			return nil, errors.New(locale.T("cmpErrAttachUploadMissing"))
 		}
 		if !spec.byPath && len(spec.data) == 0 && spec.existingID != "" {
 			ids[i] = spec.existingID
 			continue
 		}
 		if client == nil {
-			setErr(spec.localID, "客户端不可用")
-			return nil, errors.New("附件上传失败: 客户端不可用")
+			setErr(spec.localID, locale.T("cmpErrClientUnavailable"))
+			return nil, errors.New(locale.T("cmpErrAttachUploadClientUnavailable"))
 		}
 		if !spec.byPath && len(spec.data) == 0 {
-			setErr(spec.localID, "缺少附件数据")
-			return nil, fmt.Errorf("附件上传失败: %s 缺少附件数据", spec.name)
+			setErr(spec.localID, locale.T("cmpErrAttachMissingData"))
+			return nil, errors.New(locale.T("cmpErrAttachUploadMissingData", "name", spec.name))
 		}
 		id, err := uploadOne(spec)
 		if err != nil {
 			setErr(spec.localID, err.Error())
-			return nil, fmt.Errorf("附件上传失败: %w", err)
+			return nil, fmt.Errorf("%s: %w", locale.T("cmpErrAttachUploadPrefix"), err)
 		}
 		ids[i] = id
 	}
@@ -2711,7 +2712,7 @@ func (s *chatState) sendTextOnly(text string) {
 			// 发送失败：回滚乐观运行中标记，避免界面一直停在“回复中”。
 			s.clearThreadRunningOptimisticallyLocked(tid, true)
 			s.disarmComposerDockPromote(tid)
-			s.toastMessage = "发送消息失败: " + err.Error()
+			s.toastMessage = locale.T("cmpErrSendMessageWithErr", "err", err.Error())
 		}
 		s.mu.Unlock()
 		s.invalidate()
@@ -2891,7 +2892,7 @@ func (s *chatState) respondApproval(a Approval, optionID string) {
 					s.recordResolvedPlan(a, optionID == "allow" || optionID == "approve")
 				}
 			} else {
-				s.toastMessage = "审批操作失败: " + err.Error()
+				s.toastMessage = locale.T("cmpErrApprovalFailed", "err", err.Error())
 			}
 		} else {
 			s.removeApprovalLocked(a.RequestID)
@@ -2940,7 +2941,7 @@ func (s *chatState) respondAnswers(a Approval, optionID string, answers map[stri
 				}
 				s.recordAnsweredQuestion(a, answers, skip)
 			} else {
-				s.toastMessage = "审批操作失败: " + err.Error()
+				s.toastMessage = locale.T("cmpErrApprovalFailed", "err", err.Error())
 			}
 		} else {
 			s.removeApprovalLocked(a.RequestID)
@@ -3088,7 +3089,7 @@ func (s *chatState) stopCurrent(tryRecall bool) {
 			cancel()
 			if err != nil {
 				s.mu.Lock()
-				s.toastMessage = "停止子代理失败: " + err.Error()
+				s.toastMessage = locale.T("cmpErrStopBeeFailed", "err", err.Error())
 				s.mu.Unlock()
 			} else {
 				s.refreshSwarm()
@@ -3113,7 +3114,7 @@ func (s *chatState) stopCurrent(tryRecall bool) {
 				s.stoppingSince = time.Time{}
 			}
 			if err != nil {
-				s.toastMessage = "停止失败: " + err.Error()
+				s.toastMessage = locale.T("cmpErrStopFailed", "err", err.Error())
 			} else if retracted {
 				delete(s.interrupted, tid)
 				s.pendingDraftFill = &prompt
@@ -3176,11 +3177,11 @@ func (s *chatState) killRunningCommand(messageID string) {
 		if s.selectedThreadID == tid && s.watchSeq == seq {
 			switch {
 			case err != nil:
-				toast = "终止命令失败: " + err.Error()
+				toast = locale.T("cmpErrKillCmdFailed", "err", err.Error())
 			case killed > 0:
-				toast = fmt.Sprintf("已终止 %d 个进程，AI 会收到命令失败的结果", killed)
+				toast = locale.T("cmpCmdKilledCount", "count", killed)
 			default:
-				toast = "没有找到正在运行的命令进程"
+				toast = locale.T("cmpCmdNoneRunning")
 			}
 		}
 		s.mu.Unlock()
@@ -3325,7 +3326,7 @@ func (s *chatState) steerMessage(text string) {
 	sender, ok := s.client.(steerSender)
 	if !ok {
 		s.mu.Unlock()
-		s.setToast("当前客户端不支持转向消息")
+		s.setToast(locale.T("cmpErrSteerUnsupported"))
 		return
 	}
 	outgoing, snippetIDs := s.outgoingTextLocked(text)
@@ -3342,7 +3343,7 @@ func (s *chatState) steerMessage(text string) {
 			err = sender.InterruptAndSend(ctx, tid, outgoing, attachmentIDs)
 		}
 		s.mu.Lock()
-		s.finishOutgoingMessageLocked(tid, text, localIDs, false, err, "转向消息失败")
+		s.finishOutgoingMessageLocked(tid, text, localIDs, false, err, locale.T("cmpErrSteerFailed"))
 		if err == nil {
 			s.dropSnippetsLocked(snippetIDs)
 		}
@@ -3375,7 +3376,7 @@ func (s *chatState) enqueueMessage(text string) {
 			err = s.client.Enqueue(ctx, tid, outgoing, attachmentIDs)
 		}
 		s.mu.Lock()
-		s.finishOutgoingMessageLocked(tid, text, localIDs, false, err, "加入队列失败")
+		s.finishOutgoingMessageLocked(tid, text, localIDs, false, err, locale.T("cmpErrQueueAddFailed"))
 		if err == nil {
 			s.dropSnippetsLocked(snippetIDs)
 		}
@@ -3413,7 +3414,7 @@ func (s *chatState) injectMessage(text string) {
 			}
 		}
 		s.mu.Lock()
-		s.finishOutgoingMessageLocked(tid, text, localIDs, delegated, err, "插入当前回合失败")
+		s.finishOutgoingMessageLocked(tid, text, localIDs, delegated, err, locale.T("cmpErrQueueInjectFailed"))
 		if err == nil {
 			s.dropSnippetsLocked(snippetIDs)
 		}
@@ -3446,7 +3447,7 @@ func (s *chatState) beginEditQueued(followUpID string) {
 	}
 	editor, supportsAttachments := s.client.(queueAttachmentEditor)
 	if target.AttachmentCount > 0 && !supportsAttachments {
-		s.toastMessage = "当前客户端不支持编辑带附件的排队消息"
+		s.toastMessage = locale.T("cmpErrQueueEditAttachUnsupported")
 		s.invalidate()
 		return
 	}
@@ -3477,7 +3478,7 @@ func (s *chatState) beginEditQueued(followUpID string) {
 					stash := s.editStashDraft
 					s.clearEditingStateLocked()
 					s.pendingDraftFill = &stash
-					s.toastMessage = "加载排队附件失败: " + err.Error()
+					s.toastMessage = locale.T("cmpErrQueueLoadAttachFailed", "err", err.Error())
 				} else {
 					for _, att := range attachments {
 						s.attachments = append(s.attachments, composerAttachment{
@@ -3528,14 +3529,14 @@ func (s *chatState) saveQueuedEdit(text string) {
 	}
 	updater, ok := s.client.(queueUpdater)
 	if !ok {
-		s.toastMessage = "当前客户端不支持编辑排队消息"
+		s.toastMessage = locale.T("cmpErrQueueEditUnsupported")
 		s.mu.Unlock()
 		s.invalidate()
 		return
 	}
 	editor, supportsAttachments := s.client.(queueAttachmentEditor)
 	if len(s.attachments) > 0 && !supportsAttachments {
-		s.toastMessage = "当前客户端不支持保存排队附件"
+		s.toastMessage = locale.T("cmpErrQueueSaveAttachUnsupported")
 		s.mu.Unlock()
 		s.invalidate()
 		return
@@ -3576,7 +3577,7 @@ func (s *chatState) saveQueuedEdit(text string) {
 			s.pendingDraftFill = &p
 			s.pendingDraftFillIfEmpty = false
 		} else {
-			s.toastMessage = "保存排队消息失败: " + err.Error()
+			s.toastMessage = locale.T("cmpErrQueueSaveFailed", "err", err.Error())
 		}
 		s.mu.Unlock()
 		s.invalidate()
@@ -3608,7 +3609,7 @@ func (s *chatState) consumePendingDraftFillLocked() (string, bool) {
 	onlyEmpty := s.pendingDraftFillIfEmpty
 	s.pendingDraftFillIfEmpty = false
 	if onlyEmpty && s.draft != "" {
-		s.toastMessage = "已撤回，原输入框内容保留"
+		s.toastMessage = locale.T("cmpQueueDeletedKeptDraft")
 		return "", false
 	}
 	return text, true
@@ -3645,7 +3646,7 @@ func (s *chatState) clearQueue() {
 
 	if len(ids) == 0 {
 		if skippedSystem > 0 {
-			s.setToast("系统消息不可撤回，已保留")
+			s.setToast(locale.T("cmpQueueSystemKept"))
 		}
 		return
 	}
@@ -3655,7 +3656,7 @@ func (s *chatState) clearQueue() {
 		for i, id := range ids {
 			if err := s.client.RemoveQueued(ctx, tid, id); err != nil {
 				s.restoreQueuedFromSnapshot(tid, removed[i], snapshot)
-				s.setToast("清空排队消息失败: " + err.Error())
+				s.setToast(locale.T("cmpErrQueueClearFailed", "err", err.Error()))
 			} else {
 				s.finishRemovingQueued(tid, id)
 			}
@@ -3669,7 +3670,7 @@ func (s *chatState) clearQueue() {
 func (s *chatState) recallAllQueued() {
 	// editingQueuedID 会自己加锁，必须在持有 s.mu 之前调用。
 	if s.editingQueuedID() != "" {
-		s.setToast("正在编辑排队消息，请先取消编辑再全部退回")
+		s.setToast(locale.T("cmpQueueFinishEditFirst"))
 		return
 	}
 
@@ -3728,7 +3729,7 @@ func (s *chatState) recallAllQueued() {
 				attachments, err := editor.QueuedAttachments(ctx, tid, item.ID)
 				if err != nil {
 					s.restoreQueuedFromSnapshot(tid, item, items)
-					s.setToast("退回排队消息失败: " + err.Error())
+					s.setToast(locale.T("cmpErrQueueRecallFailed", "err", err.Error()))
 					failed = true
 					continue
 				}
@@ -3748,13 +3749,13 @@ func (s *chatState) recallAllQueued() {
 			s.mu.Unlock()
 			if !fits {
 				s.restoreQueuedFromSnapshot(tid, item, items)
-				s.setToast(fmt.Sprintf("退回后附件将超过 %d 个上限", limit))
+				s.setToast(locale.T("cmpQueueRecallAttachLimit", "limit", limit))
 				failed = true
 				continue
 			}
 			if err := s.client.RemoveQueued(ctx, tid, item.ID); err != nil {
 				s.restoreQueuedFromSnapshot(tid, item, items)
-				s.setToast("退回排队消息失败: " + err.Error())
+				s.setToast(locale.T("cmpErrQueueRecallFailed", "err", err.Error()))
 				failed = true
 				continue
 			}
@@ -3781,9 +3782,9 @@ func (s *chatState) recallAllQueued() {
 		if failed {
 			return
 		}
-		message := fmt.Sprintf("已退回 %d 条排队消息", len(texts))
+		message := locale.T("cmpQueueRecalledCount", "count", len(texts))
 		if skippedSystem > 0 {
-			message += "，系统消息已保留"
+			message = locale.T("cmpQueueRecalledCountWithSystem", "count", len(texts))
 		}
 		s.setToast(message)
 	}()
@@ -3816,7 +3817,7 @@ func (s *chatState) continueLastTurn() {
 		s.mu.Lock()
 		s.sending = false
 		if err != nil {
-			s.toastMessage = "继续执行失败: " + err.Error()
+			s.toastMessage = locale.T("cmpErrContinueFailed", "err", err.Error())
 		} else {
 			delete(s.interrupted, tid)
 			// 发送成功：乐观置为运行中，界面立即显示“回复中”；消息交给子线程时不标记。
@@ -3842,7 +3843,7 @@ func (s *chatState) removeQueued(id string) {
 	go func() {
 		if err := s.client.RemoveQueued(context.Background(), tid, id); err != nil {
 			s.restoreQueued(tid, item, index)
-			s.setToast("删除排队消息失败: " + err.Error())
+			s.setToast(locale.T("cmpErrQueueDeleteFailed", "err", err.Error()))
 		} else {
 			s.finishRemovingQueued(tid, id)
 		}
@@ -3861,7 +3862,7 @@ func (s *chatState) sendQueuedNow(id string) {
 	go func() {
 		ctx := context.Background()
 		if err := s.client.SendQueuedNow(ctx, tid, id); err != nil {
-			s.setToast("立即发送失败: " + err.Error())
+			s.setToast(locale.T("cmpErrSendNowFailed", "err", err.Error()))
 			return
 		}
 		// 立即发送会让空闲会话重新进入运行，这里乐观置位，界面立即显示“回复中”。
@@ -3938,7 +3939,7 @@ func (s *chatState) submitRename() {
 
 	go func() {
 		if err := s.client.RenameThread(id, title); err != nil {
-			s.setToast("重命名失败: " + err.Error())
+			s.setToast(locale.T("cmpHeaderRenameFailed", "err", err.Error()))
 			return
 		}
 		s.mu.Lock()
@@ -3963,7 +3964,7 @@ func (s *chatState) submitRename() {
 func (s *chatState) setThreadPinned(id string, pinned bool) {
 	go func() {
 		if err := s.client.SetThreadPinned(id, pinned); err != nil {
-			s.setToast("设置置顶失败: " + err.Error())
+			s.setToast(locale.T("cmpErrSetPinnedFailed", "err", err.Error()))
 			return
 		}
 		s.mu.Lock()
@@ -3990,7 +3991,7 @@ func (s *chatState) setThreadPinned(id string, pinned bool) {
 func (s *chatState) archiveThread(id string) {
 	go func() {
 		if err := s.client.SetThreadArchived(id, true); err != nil {
-			s.setToast("归档失败: " + err.Error())
+			s.setToast(locale.T("cmpErrArchiveFailed", "err", err.Error()))
 			return
 		}
 		s.mu.Lock()
@@ -4062,7 +4063,7 @@ func (s *chatState) confirmDelete() {
 
 	go func() {
 		if err := s.client.DeleteThread(id); err != nil {
-			s.setToast("删除失败: " + err.Error())
+			s.setToast(locale.T("cmpErrDeleteFailed", "err", err.Error()))
 			return
 		}
 		s.forgetDeletedThread(id)
@@ -4216,7 +4217,7 @@ func (s *chatState) confirmRemoveProject() {
 
 	go func() {
 		if err := s.client.RemoveProject(pid); err != nil {
-			s.setToast("移除项目失败: " + err.Error())
+			s.setToast(locale.T("cmpErrRemoveProjectFailed", "err", err.Error()))
 			return
 		}
 		s.mu.Lock()
@@ -4296,7 +4297,7 @@ func (s *chatState) loadModelPreference(pin ModelPin) {
 		}
 		s.mu.Unlock()
 		if err != nil {
-			s.setToast("读取模型偏好失败: " + err.Error())
+			s.setToast(locale.T("cmpErrReadModelPrefsFailed", "err", err.Error()))
 		}
 		s.invalidate()
 	}()
@@ -4427,7 +4428,7 @@ func (s *chatState) writeModelPreference(pin ModelPin, prev, done chan struct{},
 			}
 		}
 		if err != nil {
-			s.setToast("更新模型偏好失败: " + err.Error())
+			s.setToast(locale.T("cmpErrUpdateModelPrefsFailed", "err", err.Error()))
 		}
 		s.invalidate()
 	}()
@@ -4534,7 +4535,7 @@ func (s *chatState) syncSelectedThreadFastMode(pin ModelPin, fast bool) {
 		return
 	}
 	if err := s.client.SetThreadFastMode(threadID, fast, ""); err != nil {
-		s.setToast("设置会话快速模式失败: " + err.Error())
+		s.setToast(locale.T("cmpErrSetFastModeFailed", "err", err.Error()))
 		return
 	}
 	s.mu.Lock()
@@ -4555,7 +4556,7 @@ func (s *chatState) toggleThreadFastMode(threadID string, cur bool) {
 		return
 	}
 	if err := s.client.SetThreadFastMode(threadID, next, ""); err != nil {
-		s.setToast("设置会话快速模式失败: " + err.Error())
+		s.setToast(locale.T("cmpErrSetFastModeFailed", "err", err.Error()))
 		return
 	}
 	s.mu.Lock()
@@ -4583,7 +4584,7 @@ func (s *chatState) resetThreadFastMode(threadID string) {
 		return
 	}
 	if err := s.client.SetThreadFastMode(threadID, false, ""); err != nil {
-		s.setToast("重置快速模式失败: " + err.Error())
+		s.setToast(locale.T("cmpErrResetFastModeFailed", "err", err.Error()))
 		return
 	}
 	s.mu.Lock()
@@ -4601,7 +4602,7 @@ func (s *chatState) resetModelPreference(threadID, tab string, pin ModelPin) {
 			} else {
 				p.Effort = ""
 			}
-		}, "重置偏好设置失败")
+		}, locale.T("cmpErrResetPrefsFailed"))
 	}
 
 	// 会话的快速模式与速率档位不在 composer 偏好里，必须单独写回后端并同步本地列表，

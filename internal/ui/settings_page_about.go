@@ -13,6 +13,7 @@ import (
 	"github.com/egoist/mygo/ui/markdown"
 	"mcode/internal/config"
 	"mcode/internal/datadir"
+	"mcode/internal/locale"
 )
 
 // AppUpdateStatus 描述一次更新检查的结果。
@@ -42,7 +43,7 @@ func updateAvailable(client any) bool {
 }
 
 func renderUpdateDot(c *ui.Context, key string, appearing bool) ui.Element {
-	dot := renderUnreadDot(c, key).Label("有新版本")
+	dot := renderUnreadDot(c, key).Label(locale.T("setExtUpdateAvailableLabel"))
 	progress := float32(1)
 	if !reduceMotion(c) {
 		if appearing {
@@ -231,8 +232,8 @@ func openExternalURL(url string) {
 var pageAbout = settingsPage{
 	ID: "about", Title: "关于", Icon: IconInfo(),
 	Sections: []settingsSection{
-		{ID: "about.app", Title: "关于 MCode", Rows: []setting{{ID: "row-about-app", Control: customFullWidth(renderAboutFooter)}}},
-		{ID: "about.changelog", Title: "更新日志", Rows: []setting{{ID: "row-about-changelog", Control: customFullWidth(renderAboutChangelog)}}},
+		{ID: "about.app", Title: "关于 MCode", TitleFunc: func(*SettingsState) string { return locale.T("setExtAboutSecApp") }, Rows: []setting{{ID: "row-about-app", Control: customFullWidth(renderAboutFooter)}}},
+		{ID: "about.changelog", Title: "更新日志", TitleFunc: func(*SettingsState) string { return locale.T("setExtAboutSecChangelog") }, Rows: []setting{{ID: "row-about-changelog", Control: customFullWidth(renderAboutChangelog)}}},
 	},
 }
 
@@ -247,7 +248,7 @@ func renderAboutChangelog(c *ui.Context, st *SettingsState) {
 		for _, version := range changelogVersions() {
 			expanded := aboutChangelogExpanded[version.Version]
 			header := ui.ButtonBase(c.Key("about-changelog-header-"+version.Version)).
-				Label("版本 "+version.Version).
+				Label(locale.T("setExtAboutVersionA11y", "version", version.Version)).
 				Expanded(expanded).
 				Padding(settingsRowPadY, settingsRowPadX).
 				Radius(RadiusLG)
@@ -287,11 +288,11 @@ func renderAboutChangelog(c *ui.Context, st *SettingsState) {
 // aboutFooterRows 是关于页底部的四行声明：版本号与数据目录常驻，
 // 「检查更新」「导出诊断日志」只在客户端支持对应能力时出现。
 var aboutFooterRows = []setting{
-	{ID: "row-about-version", Title: "版本号", Control: custom(renderAboutVersionValue)},
-	{ID: "row-about-update", Title: "检查更新", Control: custom(renderAboutUpdateControls)},
-	{ID: "row-about-auto-update", Title: "自动检查更新", Control: toggle(ptr(func(c *config.Config) **bool { return &c.AutoCheckUpdate }, true))},
-	{ID: "row-about-diag", Title: "导出诊断日志", Control: custom(renderAboutDiagnosticsControls)},
-	{ID: "row-about-datadir", Title: "数据目录", Control: custom(renderAboutDataDirValue)},
+	{ID: "row-about-version", TitleKey: "setExtAboutVersion", Control: custom(renderAboutVersionValue)},
+	{ID: "row-about-update", TitleKey: "setExtAboutCheckUpdate", Control: custom(renderAboutUpdateControls)},
+	{ID: "row-about-auto-update", TitleKey: "setExtAboutAutoUpdate", Control: toggle(ptr(func(c *config.Config) **bool { return &c.AutoCheckUpdate }, true))},
+	{ID: "row-about-diag", TitleKey: "setExtAboutExportDiag", Control: custom(renderAboutDiagnosticsControls)},
+	{ID: "row-about-datadir", TitleKey: "setExtAboutDataDir", Control: custom(renderAboutDataDirValue)},
 }
 
 // aboutFooterRowVisible 报告一行在当前能力快照下是否出现。
@@ -349,7 +350,7 @@ func renderAboutDataDirValue(c *ui.Context, st *SettingsState) {
 		if migrationErr != nil {
 			ui.Column(c.Key("about-data-dir-path")).Grow(1).Gap(Space1).Children(func() {
 				ui.Text(c, st.dataDir).FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c)).SingleLine()
-				ui.Text(c, "迁移失败："+migrationErr.Error()).FontSize(uiFont(TypeFootnote)).TextColor(ThemeDanger(c)).FillWidth()
+				ui.Text(c, locale.T("setExtMigrationFailed", "err", migrationErr.Error())).FontSize(uiFont(TypeFootnote)).TextColor(ThemeDanger(c)).FillWidth()
 			})
 		} else {
 			ui.Text(c, st.dataDir).FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c)).SingleLine().Grow(1).Shrink(1).MinWidth(0).Tooltip(st.dataDir)
@@ -359,7 +360,7 @@ func renderAboutDataDirValue(c *ui.Context, st *SettingsState) {
 		}
 		Button(c, ButtonOpts{
 			Key:     "btn-about-change-data-dir",
-			Text:    "更改…",
+			Text:    locale.T("setExtChangeEllipsis"),
 			Variant: ButtonSecondary,
 			OnClick: func() { startAboutDataDirChange(st) },
 		})
@@ -374,9 +375,9 @@ func renderAboutDataDirValue(c *ui.Context, st *SettingsState) {
 		Key:          "about-data-dir-move",
 		Open:         open,
 		Tone:         ConfirmSafe,
-		Title:        "移动数据目录",
+		Title:        locale.T("setExtSheetDataDirMove"),
 		Body:         target,
-		ConfirmLabel: "移动并重启",
+		ConfirmLabel: locale.T("setExtSheetDataDirMoveBtn"),
 		Footer: func() {
 			if errMsg != "" {
 				ui.Text(c, errMsg).FontSize(uiFont(TypeFootnote)).TextColor(ThemeDanger(c))
@@ -450,15 +451,15 @@ func renderAboutUpdateControls(c *ui.Context, st *SettingsState) {
 		Children(func() {
 			switch {
 			case installing:
-				ui.Text(c, fmt.Sprintf("下载中 %.0f%%", progress*100)).FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c))
+				ui.Text(c, locale.T("setExtDownloadingPct", "pct", fmt.Sprintf("%.0f", progress*100))).FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c))
 			case checking:
-				ui.Text(c, "检查中…").FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c))
+				ui.Text(c, locale.T("setExtChecking")).FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c))
 			case errMsg != "":
 				ui.Text(c, errMsg).FontSize(uiFont(TypeFootnote)).TextColor(ThemeDanger(c))
 			case done && status.Available:
-				ui.Text(c, fmt.Sprintf("发现新版本 v%s", status.Latest)).FontSize(uiFont(TypeFootnote)).TextColor(ThemePrimaryText(c))
+				ui.Text(c, locale.T("setExtNewVersionFound", "version", status.Latest)).FontSize(uiFont(TypeFootnote)).TextColor(ThemePrimaryText(c))
 			case done:
-				ui.Text(c, "已是最新版本").FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c))
+				ui.Text(c, locale.T("setExtUpToDate")).FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c))
 			}
 
 			if installing {
@@ -467,7 +468,7 @@ func renderAboutUpdateControls(c *ui.Context, st *SettingsState) {
 			if done && status.Available && status.Installable && canInstall {
 				Button(c, ButtonOpts{
 					Key:      "btn-about-install-update",
-					Text:     "更新并重启",
+					Text:     locale.T("setExtUpdateAndRelaunch"),
 					Variant:  ButtonPrimary,
 					Disabled: checking,
 					OnClick:  func() { startAppUpdateInstall(st, installer) },
@@ -475,7 +476,7 @@ func renderAboutUpdateControls(c *ui.Context, st *SettingsState) {
 			} else if done && status.Available && status.URL != "" {
 				Button(c, ButtonOpts{
 					Key:     "btn-about-download",
-					Text:    "前往下载页",
+					Text:    locale.T("setExtOpenDownloadPage"),
 					Variant: ButtonSecondary,
 					OnClick: func() { openExternalURL(status.URL) },
 				})
@@ -483,7 +484,7 @@ func renderAboutUpdateControls(c *ui.Context, st *SettingsState) {
 
 			Button(c, ButtonOpts{
 				Key:      "btn-about-check-update",
-				Text:     "检查更新",
+				Text:     locale.T("setExtCheckUpdate"),
 				Variant:  ButtonSecondary,
 				Disabled: checking,
 				Loading:  checking,
@@ -506,7 +507,7 @@ func renderAboutDiagnosticsControls(c *ui.Context, st *SettingsState) {
 		Children(func() {
 			switch {
 			case exporting:
-				ui.Text(c, "导出中…").FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c))
+				ui.Text(c, locale.T("setExtExporting")).FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c))
 			case diagErr != "":
 				ui.Text(c, diagErr).FontSize(uiFont(TypeFootnote)).TextColor(ThemeDanger(c))
 			case diagMsg != "":
@@ -515,7 +516,7 @@ func renderAboutDiagnosticsControls(c *ui.Context, st *SettingsState) {
 
 			Button(c, ButtonOpts{
 				Key:      "btn-about-export-diag",
-				Text:     "导出…",
+				Text:     locale.T("setExtExportEllipsis"),
 				Variant:  ButtonSecondary,
 				Disabled: exporting,
 				Loading:  exporting,
@@ -535,11 +536,11 @@ var diagnosticsSaveDialog = defaultDiagnosticsSaveDialog
 // defaultDiagnosticsSaveDialog 唤起系统原生保存对话框，返回用户选择的路径；取消时路径为空。
 func defaultDiagnosticsSaveDialog(defaultPath string) (string, error) {
 	return mygo.Dialog.Save(mygo.SaveDialogOptions{
-		Title:       "导出诊断日志",
+		Title:       locale.T("setExtAboutExportDiag"),
 		DefaultPath: defaultPath,
-		ButtonLabel: "导出",
+		ButtonLabel: locale.T("setExtExport"),
 		Filters: []mygo.FileFilter{
-			{Name: "日志文件", Extensions: []string{"log"}},
+			{Name: locale.T("setExtExportFileFilter"), Extensions: []string{"log"}},
 		},
 		CreateDirectories: true,
 	})
@@ -582,7 +583,7 @@ func runDiagnosticsExport(st *SettingsState, client appDiagnosticsClient) {
 		globalAboutState.diagErr = err.Error()
 		globalAboutState.diagMsg = ""
 	} else if path != "" {
-		globalAboutState.diagMsg = "已导出到 " + path
+		globalAboutState.diagMsg = locale.T("setExtExportedTo", "path", path)
 		globalAboutState.diagErr = ""
 	}
 	globalAboutState.mu.Unlock()

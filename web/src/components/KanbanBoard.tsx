@@ -46,6 +46,10 @@ import {
   taskStatusLabel,
   taskStatusToneClass
 } from '../utils/taskStatus';
+import { msg } from '../i18n/index';
+import { useMessages } from '../i18n/LanguageProvider';
+import { commonMessages } from '../i18n/messages/common';
+import { kanbanMessages } from '../i18n/messages/kanban';
 
 const COLUMN_ORDER: KanbanDisplayColumn[] = [
   'needs_you',
@@ -53,18 +57,6 @@ const COLUMN_ORDER: KanbanDisplayColumn[] = [
   'in_progress',
   'todo',
   'done'
-];
-
-const KANBAN_FILTER_OPTIONS: readonly { value: KanbanStatusFilter; label: string }[] = [
-  { value: 'all', label: '全部' },
-  { value: 'needs_you', label: '待你处理' },
-  { value: 'review', label: '待审阅' }
-];
-
-const KANBAN_ORIGIN_OPTIONS: readonly { value: KanbanOriginFilter; label: string }[] = [
-  { value: 'all', label: '全部' },
-  { value: 'steward', label: '总管' },
-  { value: 'goal', label: '目标' }
 ];
 
 interface KanbanBoardProps {
@@ -110,7 +102,7 @@ function SectionHeading({ title, count, onClick, expanded = true }: {
   );
 }
 
-function taskStateLabel(task: TaskItem): string {
+function taskStateLabel(task: TaskItem, t = msg(kanbanMessages)): string {
   if (
     task.status === 'rejected' ||
     task.status === 'failed' ||
@@ -122,7 +114,7 @@ function taskStateLabel(task: TaskItem): string {
       ? kanbanColumnLabel('needs_you')
       : taskStatusLabel(task.status);
   }
-  if (task.blocked) return `等待 ${Math.max(task.dependsOn.length, 1)} 项`;
+  if (task.blocked) return t.waitingItems(Math.max(task.dependsOn.length, 1));
   return kanbanColumnLabel(task.displayColumn);
 }
 
@@ -187,6 +179,8 @@ const TaskRow: React.FC<TaskRowProps> = ({
   actionBusy = false,
   actionBusyText = null
 }) => {
+  const t = useMessages(kanbanMessages);
+  const c = useMessages(commonMessages);
   const { activeActionTaskID, actionLoadingText } = useRemoteStatic();
   const busy = actionBusy || activeActionTaskID === task.id;
   const busyText = actionBusy ? actionBusyText : actionLoadingText;
@@ -202,7 +196,7 @@ const TaskRow: React.FC<TaskRowProps> = ({
         <div className="flex items-start justify-between gap-2 min-w-0">
           <button
             type="button"
-            aria-label={`打开任务 ${task.title}`}
+            aria-label={t.openTaskAria(task.title)}
             onClick={onOpen}
             className="min-w-0 flex-1 rounded bg-transparent text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--primary)]"
           >
@@ -216,10 +210,10 @@ const TaskRow: React.FC<TaskRowProps> = ({
                 {task.lastFailureReason || task.attentionFlags.join(' · ')}
               </span>
             )}
-            {busy && <span className="mt-0.5 block text-label text-status-running">{busyText || '处理中…'}</span>}
+            {busy && <span className="mt-0.5 block text-label text-status-running">{busyText || t.processing}</span>}
           </button>
           <div className="flex items-center gap-1.5 shrink-0">
-            <span className={taskStateClass(task)}>{taskStateLabel(task)}</span>
+            <span className={taskStateClass(task)}>{taskStateLabel(task, t)}</span>
             {task.goalID && onOpenGoal && (
               <a
                 href={`#/goal/${encodeURIComponent(task.goalID)}`}
@@ -228,8 +222,8 @@ const TaskRow: React.FC<TaskRowProps> = ({
                   event.stopPropagation();
                   onOpenGoal();
                 }}
-                aria-label={`打开目标 ${goal?.title || task.goalID}`}
-                title="打开目标"
+                aria-label={t.openGoalAria(goal?.title || task.goalID)}
+                title={t.openGoalTitle}
               >
                 <SparklesIcon className="h-4 w-4" />
               </a>
@@ -242,8 +236,8 @@ const TaskRow: React.FC<TaskRowProps> = ({
                   event.stopPropagation();
                   onOpenThread(task.threadID!);
                 }}
-                aria-label="打开执行会话"
-                title="打开执行会话"
+                aria-label={t.openRunChat}
+                title={t.openRunChat}
               >
                 <CodeBracketIcon className="h-4 w-4" />
               </button>
@@ -256,9 +250,9 @@ const TaskRow: React.FC<TaskRowProps> = ({
                   event.stopPropagation();
                   onOpenActions();
                 }}
-                aria-label={`任务 ${task.title} 操作`}
+                aria-label={t.taskActionsAria(task.title)}
                 aria-haspopup="dialog"
-                title="任务操作"
+                title={t.taskActionsTitle}
                 data-host-actionable="true"
               >
                 <EllipsisHorizontalIcon className="h-4 w-4" />
@@ -269,11 +263,11 @@ const TaskRow: React.FC<TaskRowProps> = ({
         <div className="flex flex-wrap items-center gap-2 pt-1 text-micro text-muted">
           {isStewardOrigin(task.origin) && (
             <span className="shrink-0 rounded bg-[var(--mc-accent-subtle)] px-1.5 py-0.5 text-micro font-medium text-[var(--primary)]">
-              总管
+              {t.originSteward}
             </span>
           )}
-          <span>更新于 {formatRelativeTime(task.updatedAt)}</span>
-          {task.dependsOn.length > 0 && <span>依赖 {task.dependsOn.length} 项</span>}
+          <span>{t.updatedAt(formatRelativeTime(task.updatedAt))}</span>
+          {task.dependsOn.length > 0 && <span>{t.dependsOnCount(task.dependsOn.length)}</span>}
           {task.reviewThreadID && onOpenReviewThread && (
             <button
               type="button"
@@ -283,17 +277,17 @@ const TaskRow: React.FC<TaskRowProps> = ({
                 onOpenReviewThread(task.reviewThreadID!);
               }}
             >
-              打开审阅会话
+              {t.openReviewChat}
             </button>
           )}
           {task.status === 'rejected' && onRetry && (
             <button type="button" className="text-primary hover:underline" onClick={(event) => { event.stopPropagation(); onRetry(); }} data-host-actionable="true">
-              重试
+              {c.retry}
             </button>
           )}
           {task.status === 'rejected' && onSkip && (
             <button type="button" className="text-muted hover:underline" onClick={(event) => { event.stopPropagation(); onSkip(); }} data-host-actionable="true">
-              跳过
+              {t.skip}
             </button>
           )}
         </div>
@@ -312,6 +306,7 @@ interface GoalRowProps {
 }
 
 const GoalRow: React.FC<GoalRowProps> = ({ goal, menuOpen, onOpen, onOpenOutputs, onToggleMenu }) => {
+  const t = useMessages(kanbanMessages);
   const { activeActionTaskID, actionLoadingText } = useRemoteStatic();
   const busy = activeActionTaskID === goal.id;
   const progress = goal.progress;
@@ -331,32 +326,32 @@ const GoalRow: React.FC<GoalRowProps> = ({ goal, menuOpen, onOpen, onOpenOutputs
             <span className="truncate text-sm font-semibold text-foreground">{goal.title}</span>
             {isStewardOrigin(goal.owner) && (
               <span className="shrink-0 rounded bg-[var(--mc-accent-subtle)] px-1.5 py-0.5 text-micro font-medium text-[var(--primary)]">
-                总管
+                {t.originSteward}
               </span>
             )}
             <span className={`shrink-0 text-mc-caption font-medium ${goalStatusClass(goal.status)}`}>{status}</span>
-            {stalled && <span className="thread-status thread-status--warning shrink-0 text-mc-caption">卡住</span>}
+            {stalled && <span className="thread-status thread-status--warning shrink-0 text-mc-caption">{t.stalled}</span>}
           </div>
           <div className="mt-1 flex items-center gap-2 text-mc-caption text-muted">
-            <div className="h-1.5 min-w-20 flex-1 overflow-hidden rounded-full bg-border-subtle" aria-label={`目标进度 ${progress.done}/${progress.total}`}>
+            <div className="h-1.5 min-w-20 flex-1 overflow-hidden rounded-full bg-border-subtle" aria-label={t.goalProgressAria(progress.done, progress.total)}>
               <div className="h-full rounded-full bg-primary" style={{ width: `${Math.max(0, Math.min(1, progress.fraction)) * 100}%` }} />
             </div>
             <span className="shrink-0">{progress.done}/{progress.total}</span>
-            <span className="shrink-0">{goal.policy.autoAccept ? '自动验收' : '需人工验收'}</span>
+            <span className="shrink-0">{goal.policy.autoAccept ? t.autoAccept : t.manualAccept}</span>
           </div>
           {(progress.failed > 0 || progress.blocked > 0 || progress.waitingOnYou > 0) && (
             <p className="mt-1 text-mc-caption text-muted">
               {[
-                progress.failed > 0 ? `失败 ${progress.failed}` : null,
-                progress.blocked > 0 ? `依赖阻塞 ${progress.blocked}` : null,
-                progress.waitingOnYou > 0 ? `待你处理 ${progress.waitingOnYou}` : null
+                progress.failed > 0 ? t.goalFailedCount(progress.failed) : null,
+                progress.blocked > 0 ? t.goalBlockedCount(progress.blocked) : null,
+                progress.waitingOnYou > 0 ? t.goalWaitingCount(progress.waitingOnYou) : null
               ].filter(Boolean).join(' · ')}
             </p>
           )}
           {goal.status === 'plan_failed' && goal.statusReason && (
             <p className="mt-1 text-mc-caption text-danger">{goal.statusReason}</p>
           )}
-          {busy && <p className="mt-1 text-micro text-status-running">{actionLoadingText || '处理中…'}</p>}
+          {busy && <p className="mt-1 text-micro text-status-running">{actionLoadingText || t.processing}</p>}
         </button>
         <button
           type="button"
@@ -365,11 +360,11 @@ const GoalRow: React.FC<GoalRowProps> = ({ goal, menuOpen, onOpen, onOpenOutputs
             event.stopPropagation();
             onOpenOutputs();
           }}
-          aria-label={`目标 ${goal.title} 的目标产物`}
-          title="目标产物"
+          aria-label={t.goalOutputsAria(goal.title)}
+          title={t.goalOutputs}
           data-host-actionable="true"
         >
-          目标产物
+          {t.goalOutputs}
         </button>
         <button
           type="button"
@@ -378,9 +373,9 @@ const GoalRow: React.FC<GoalRowProps> = ({ goal, menuOpen, onOpen, onOpenOutputs
             event.stopPropagation();
             onToggleMenu();
           }}
-          aria-label={`目标 ${goal.title} 操作`}
+          aria-label={t.goalActionsAria(goal.title)}
           aria-expanded={menuOpen}
-          title="目标操作"
+          title={t.goalActions}
           data-host-actionable="true"
         >
           <EllipsisHorizontalIcon className="h-4 w-4" />
@@ -425,6 +420,8 @@ const GoalPlanReviewDialog: React.FC<GoalPlanReviewDialogProps> = ({
   onReplan,
   onClose
 }) => {
+  const t = useMessages(kanbanMessages);
+  const c = useMessages(commonMessages);
   const [replanOpen, setReplanOpen] = useState(false);
   const [feedback, setFeedback] = useState('');
   const layers = useMemo(() => planLayers(tasks), [tasks]);
@@ -476,17 +473,17 @@ const GoalPlanReviewDialog: React.FC<GoalPlanReviewDialogProps> = ({
   }, [tasks, layers]);
 
   return (
-    <SheetFrame onRequestClose={onClose} size="bare" cardClassName="settings-sheet flex flex-col outline-none w-full max-w-full min-w-0 overflow-x-hidden" ariaLabel="方案待审">
+    <SheetFrame onRequestClose={onClose} size="bare" cardClassName="settings-sheet flex flex-col outline-none w-full max-w-full min-w-0 overflow-x-hidden" ariaLabel={t.planReviewTitle}>
         <div className="sheet-handle shrink-0" aria-hidden="true" />
         <div className="flex shrink-0 items-start justify-between gap-3 min-w-0 w-full">
           <div className="min-w-0 flex-1">
-            <p className="eyebrow truncate">方案待审</p>
+            <p className="eyebrow truncate">{t.planReviewTitle}</p>
             <h2 className="mt-1 break-words [overflow-wrap:anywhere] text-headline font-bold text-foreground">{goal.title || goal.prompt}</h2>
             {(goal.planSummary || goal.statusReason) && (
               <p className="mt-1 whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-sm text-muted min-w-0">{goal.planSummary || goal.statusReason}</p>
             )}
           </div>
-          <button type="button" onClick={onClose} aria-label="关闭" title="关闭" className="icon-button shrink-0">
+          <button type="button" onClick={onClose} aria-label={c.close} title={c.close} className="icon-button shrink-0">
             <XMarkIcon className="h-4 w-4" />
           </button>
         </div>
@@ -494,15 +491,15 @@ const GoalPlanReviewDialog: React.FC<GoalPlanReviewDialogProps> = ({
         {error && (
           <div className="inline-alert inline-alert--danger shrink-0" role="alert">
             <span className="min-w-0 break-words">{error}</span>
-            <button type="button" className="inline-alert__action" onClick={onDismissError}>关闭</button>
+            <button type="button" className="inline-alert__action" onClick={onDismissError}>{c.close}</button>
           </div>
         )}
 
         <div className="mt-4 min-h-0 flex-1 overflow-y-auto overflow-x-hidden min-w-0 max-w-full w-full">
           {planning ? (
-            <div className="empty-state" role="status"><span className="loading-spinner" /><span>规划中，请稍候…</span></div>
+            <div className="empty-state" role="status"><span className="loading-spinner" /><span>{t.planningWait}</span></div>
           ) : tasks.length === 0 ? (
-            <p className="py-6 text-center text-sm text-muted">规划未产出任务</p>
+            <p className="py-6 text-center text-sm text-muted">{t.planNoTasks}</p>
           ) : (
             <div ref={containerRef} className="relative space-y-4">
               <svg className="pointer-events-none absolute inset-0 z-0 h-full w-full text-muted" aria-hidden="true">
@@ -520,7 +517,7 @@ const GoalPlanReviewDialog: React.FC<GoalPlanReviewDialogProps> = ({
               </svg>
               {layers.map((layer, layerIndex) => (
                 <section key={layerIndex} className="relative z-10 space-y-2">
-                  <p className="text-micro text-muted">第 {layerIndex + 1} 层 · {layer.length} 项</p>
+                  <p className="text-micro text-muted">{t.planLayerMeta(layerIndex + 1, layer.length)}</p>
                   <div className="space-y-2">
                     {layer.map((task) => {
                       const depLabels = task.dependsOn
@@ -541,7 +538,7 @@ const GoalPlanReviewDialog: React.FC<GoalPlanReviewDialogProps> = ({
                             type="button"
                             className="flex w-full items-center gap-2 text-left"
                             onClick={() => onOpenTask(task)}
-                            aria-label={`打开任务 ${task.title}`}
+                            aria-label={t.openTaskAria(task.title)}
                           >
                             <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-primary/15 text-mc-caption font-semibold text-primary">
                               {numbers.get(task.id)}
@@ -549,7 +546,7 @@ const GoalPlanReviewDialog: React.FC<GoalPlanReviewDialogProps> = ({
                             <span className="min-w-0 flex-1 text-sm text-foreground">{task.title}</span>
                           </button>
                           {depLabels.length > 0 && (
-                            <p className="mt-1 pl-7 text-micro text-muted">依赖：{depLabels.join('、')}</p>
+                            <p className="mt-1 pl-7 text-micro text-muted">{t.planDependencies(depLabels)}</p>
                           )}
                         </div>
                       );
@@ -564,10 +561,10 @@ const GoalPlanReviewDialog: React.FC<GoalPlanReviewDialogProps> = ({
         {replanOpen && (
           <div className="mt-3 shrink-0 space-y-2">
             <textarea
-              aria-label="打回反馈"
+              aria-label={t.replanFeedbackAria}
               value={feedback}
               onChange={(event) => setFeedback(event.target.value)}
-              placeholder="填写打回反馈与建议..."
+              placeholder={t.replanFeedbackPlaceholder}
               rows={2}
               disabled={busy}
               className="pairing-input min-h-16 resize-y min-w-0"
@@ -580,14 +577,14 @@ const GoalPlanReviewDialog: React.FC<GoalPlanReviewDialogProps> = ({
                 onClick={() => onReplan(feedback.trim())}
                 data-host-actionable="true"
               >
-                提交打回
+                {t.submitReplan}
               </button>
             </div>
           </div>
         )}
 
         <div className="mt-4 shrink-0 border-t border-border pt-3.5 flex flex-wrap items-center gap-2 min-w-0">
-          <span className="min-w-0 flex-1 text-micro text-muted">{tasks.length} 项任务 · {layers.length} 层</span>
+          <span className="min-w-0 flex-1 text-micro text-muted">{t.planSummaryMeta(tasks.length, layers.length)}</span>
           <button
             type="button"
             className="secondary-button"
@@ -595,14 +592,14 @@ const GoalPlanReviewDialog: React.FC<GoalPlanReviewDialogProps> = ({
             onClick={() => setReplanOpen((open) => !open)}
             data-host-actionable="true"
           >
-            打回重做
+            {t.replanAction}
           </button>
           <button type="button" className="secondary-button" onClick={onClose}>
-            稍后
+            {t.later}
           </button>
           {canStart && (
             <button type="button" className="primary-button" disabled={busy} onClick={onStart} data-host-actionable="true">
-              <PlayIcon className="h-4 w-4" />开始执行
+              <PlayIcon className="h-4 w-4" />{t.startExecution}
             </button>
           )}
         </div>
@@ -614,6 +611,18 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
   onSelectTask,
   onSelectGoal
 }) => {
+  const t = useMessages(kanbanMessages);
+  const c = useMessages(commonMessages);
+  const statusFilterOptions: readonly { value: KanbanStatusFilter; label: string }[] = [
+    { value: 'all', label: t.filterAll },
+    { value: 'needs_you', label: t.filterNeedsYou },
+    { value: 'review', label: t.filterReview }
+  ];
+  const originFilterOptions: readonly { value: KanbanOriginFilter; label: string }[] = [
+    { value: 'all', label: t.filterAll },
+    { value: 'steward', label: t.originSteward },
+    { value: 'goal', label: t.originGoal }
+  ];
   const {
     board,
     selectedProjectID,
@@ -760,7 +769,7 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
       if (action === 'pause') await pauseGoal(goal.id, goal.revision);
       if (action === 'replan') await replanGoal(goal.id, options?.feedback?.trim() ?? '', goal.revision);
     } catch (error) {
-      setGoalActionError(error instanceof Error ? error.message : '目标操作失败');
+      setGoalActionError(error instanceof Error ? error.message : t.goalActionFailed);
     }
   };
 
@@ -772,7 +781,7 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
     try {
       await cancelGoal(target.id, target.revision);
     } catch (error) {
-      setGoalActionError(error instanceof Error ? error.message : '取消目标失败');
+      setGoalActionError(error instanceof Error ? error.message : t.cancelGoalFailed);
     }
   };
 
@@ -780,34 +789,34 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
     if (error instanceof RpcError) {
       if (error.code === -32009) {
         await refreshBoard().catch(() => undefined);
-        return '看板已更新，已刷新，请重试';
+        return t.boardStaleRefresh;
       }
       if (error.code === -32000) {
         const raw = error.message || '';
         if (kind === 'delete' && raw.includes('invalid transition')) {
-          return '任务仍有执行中的会话，请先打断后再删除';
+          return t.deleteNeedsInterrupt;
         }
         if (raw.includes('follow-up')) {
-          return '当前 Mac 的执行驱动不支持催促';
+          return t.nudgeUnsupported;
         }
         if (raw.includes('does not support interrupt')) {
-          return '当前 Mac 的执行驱动不支持打断';
+          return t.interruptUnsupported;
         }
         if (kind === 'nudge' && raw.includes('invalid transition')) {
-          return '该任务当前没有可催促的执行会话';
+          return t.nudgeNoActiveChat;
         }
         if (kind === 'interrupt' && raw.includes('invalid transition')) {
-          return '任务当前状态不支持打断';
+          return t.interruptInvalidState;
         }
-        return raw || '操作被拒绝';
+        return raw || t.actionRejected;
       }
     }
-    return error instanceof Error ? error.message : '任务操作失败';
+    return error instanceof Error ? error.message : t.taskActionFailed;
   };
 
   const ensureTaskWritable = (): string | null => {
-    if (!isConnected) return '未与 Mac 桌面端建立连接，写入操作已禁用';
-    if (isSyncing) return '正在同步最新看板，请稍后重试';
+    if (!isConnected) return t.disconnectedReadonlyWriteBlocked;
+    if (isSyncing) return t.syncingWriteBlocked;
     return null;
   };
 
@@ -855,7 +864,7 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
 
   const nudgeTaskAction = async (task: TaskItem) => {
     setTaskMenuTaskID(null);
-    await runTaskCardAction(task, '正在提醒 Agent…', 'nudge', async () => {
+    await runTaskCardAction(task, t.nudgingAgent, 'nudge', async () => {
       await rescueTaskAction(task, 'nudge');
     });
   };
@@ -870,7 +879,7 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
     if (!target) return;
     // 确认弹窗可能开了一段时间，用看板里最新的任务对象拿最新修订号，减少无谓冲突。
     const latest = (board?.tasks ?? []).find((task) => task.id === target.task.id) ?? target.task;
-    const ok = await runTaskCardAction(latest, '正在打断任务…', 'interrupt', async () => {
+    const ok = await runTaskCardAction(latest, t.interruptingTask, 'interrupt', async () => {
       await rescueTaskAction(latest, target.complete ? 'complete' : 'interrupt');
     });
     // 失败时也关闭弹窗，把错误交给顶部提示条，避免错误被弹窗遮住。
@@ -888,13 +897,13 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
     if (!target) return;
     // 确认弹窗可能开了一段时间，用看板里最新的任务对象拿最新修订号，减少无谓冲突。
     const latest = (board?.tasks ?? []).find((task) => task.id === target.id) ?? target;
-    const ok = await runTaskCardAction(latest, '正在删除任务…', 'delete', async () => {
+    const ok = await runTaskCardAction(latest, t.deletingTask, 'delete', async () => {
       let revision = latest.revision;
       // 运行中的任务服务端会拒绝删除：先打断，再用打断返回的最新修订号删除。
       if (kanbanTaskNeedsInterrupt(latest)) {
         const interruptedRevision = await rescueTaskAction(latest, 'interrupt');
         revision = interruptedRevision ?? revision + 1;
-        setTaskActionBusyText('正在删除任务…');
+        setTaskActionBusyText(t.deletingTask);
       }
       const params: KanbanDeleteTaskParams = {
         taskID: latest.id,
@@ -909,14 +918,14 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
   };
 
   const quickAddTask = async (title: string) => {
-    if (!quickAddProjectID) throw new Error('请先选择项目后再添加任务');
+    if (!quickAddProjectID) throw new Error(t.selectProjectBeforeAdd);
     try {
       await createTask(quickAddProjectID, title);
     } catch (error) {
       // 与卡片操作同口径：修订号冲突时刷新看板并给出明确提示，避免输入被静默丢弃。
       if (error instanceof RpcError && error.code === -32009) {
         await refreshBoard().catch(() => undefined);
-        throw new Error('看板已更新，已刷新，请重试');
+        throw new Error(t.boardStaleRefresh);
       }
       throw error;
     }
@@ -927,7 +936,7 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
     try {
       await operation();
     } catch (error) {
-      setGoalActionError(error instanceof Error ? error.message : '任务操作失败');
+      setGoalActionError(error instanceof Error ? error.message : t.taskActionFailed);
     }
   };
 
@@ -967,7 +976,7 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
           {Array.from(grouped.entries()).map(([goalID, tasks]) => {
             const goal = goalMap.get(goalID)!;
             return (
-              <section key={goalID} className="pl-3" aria-label={`目标 ${goal.title}`}>
+              <section key={goalID} className="pl-3" aria-label={t.goalSectionAria(goal.title)}>
                 <GoalRow
                   goal={goal}
                   menuOpen={menuGoalID === goal.id}
@@ -996,16 +1005,16 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
         </div>
         <div className="kanban-column__body">
           {content === null ? (
-            <p className="px-3 py-3 text-xs text-muted">完成区已折叠</p>
+            <p className="px-3 py-3 text-xs text-muted">{t.doneCollapsed}</p>
           ) : (
             content
           )}
           {allTasks.length === 0 && (column !== 'done' || doneExpanded) && !(column === 'todo' && canCreateTask && quickAddProjectID) && (
-            <p className="kanban-column__empty">暂无任务</p>
+            <p className="kanban-column__empty">{t.noTasksInColumn}</p>
           )}
           {column === 'done' && doneExpanded && doneLimit < allTasks.length && (
             <button type="button" className="load-more-button" onClick={() => setDoneLimit((limit) => limit + 25)}>
-              加载更多完成任务 ({Math.min(25, allTasks.length - doneLimit)})
+              {t.loadMoreDone(Math.min(25, allTasks.length - doneLimit))}
             </button>
           )}
           {column === 'todo' && canCreateTask && quickAddProjectID && (
@@ -1022,26 +1031,26 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
         <div className="floating-status" role="status">
           <div className={`floating-status__pill ${isConnected ? 'floating-status__pill--warning' : 'floating-status__pill--danger'}`}>
             <ExclamationTriangleIcon className="h-4 w-4 shrink-0" />
-            {isConnected ? '正在同步最新看板，写入操作暂时禁用。' : (connectionMessage || '连接已断开，看板当前只读。')}
+            {isConnected ? t.syncingBanner : (connectionMessage || t.disconnectedBanner)}
           </div>
         </div>
       )}
       {goalActionError && (
         <div className="inline-alert inline-alert--danger" role="alert">
           <span className="min-w-0 break-words">{goalActionError}</span>
-          <button type="button" className="inline-alert__action" onClick={() => setGoalActionError(null)}>关闭</button>
+          <button type="button" className="inline-alert__action" onClick={() => setGoalActionError(null)}>{c.close}</button>
         </div>
       )}
       {taskActionError && (
         <div className="inline-alert inline-alert--danger" role="alert">
           <span className="min-w-0 break-words">{taskActionError}</span>
-          <button type="button" className="inline-alert__action" onClick={() => setTaskActionError(null)}>关闭</button>
+          <button type="button" className="inline-alert__action" onClick={() => setTaskActionError(null)}>{c.close}</button>
         </div>
       )}
       <div className="home-toolbar home-toolbar--board flex-col !items-stretch !gap-2">
         <div className="flex items-center justify-between gap-2.5">
           <p className="min-w-0 truncate text-xs text-muted">
-            {filteredTasks.length} 个任务 · {filteredGoals.length} 个目标
+            {t.boardCounts(filteredTasks.length, filteredGoals.length)}
           </p>
           <button
             type="button"
@@ -1049,7 +1058,7 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
             onClick={() => setGroupByGoal((value) => !value)}
             aria-pressed={groupByGoal}
           >
-            <SparklesIcon className="h-3.5 w-3.5" />按目标分组
+            <SparklesIcon className="h-3.5 w-3.5" />{t.groupByGoal}
           </button>
         </div>
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
@@ -1064,8 +1073,8 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
                   setSearchQuery('');
                 }
               }}
-              placeholder="筛选任务或目标"
-              aria-label="筛选任务或目标"
+              placeholder={t.searchPlaceholder}
+              aria-label={t.searchPlaceholder}
               className="text-base sm:text-sm"
               enterKeyHint="search"
               autoComplete="off"
@@ -1074,7 +1083,7 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
               <button
                 type="button"
                 className="search-field__clear touch-hit-44"
-                aria-label="清除搜索"
+                aria-label={t.clearSearch}
                 onClick={() => setSearchQuery('')}
               >
                 <XMarkIcon className="h-3.5 w-3.5" />
@@ -1082,8 +1091,8 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
             )}
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <div className="filter-row !mt-0" role="toolbar" aria-label="筛选任务状态">
-              {KANBAN_FILTER_OPTIONS.map((option) => {
+            <div className="filter-row !mt-0" role="toolbar" aria-label={t.filterStatusAria}>
+              {statusFilterOptions.map((option) => {
                 const selected = statusFilter === option.value;
                 return (
                   <button
@@ -1098,8 +1107,8 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
                 );
               })}
             </div>
-            <div className="filter-row !mt-0" role="toolbar" aria-label="筛选任务来源">
-              {KANBAN_ORIGIN_OPTIONS.map((option) => {
+            <div className="filter-row !mt-0" role="toolbar" aria-label={t.filterOriginAria}>
+              {originFilterOptions.map((option) => {
                 const selected = originFilter === option.value;
                 return (
                   <button
@@ -1120,25 +1129,25 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
 
       <div className="home-list__scroll kanban-scroll">
         {!board ? (
-          <div className="empty-state" role="status"><span className="loading-spinner" /><span>正在加载看板…</span></div>
+          <div className="empty-state" role="status"><span className="loading-spinner" /><span>{t.loadingBoard}</span></div>
         ) : filteredTasks.length === 0 && filteredGoals.length === 0 ? (
           hasActiveFilter ? (
             <div className="empty-state">
               <div className="empty-state__icon"><SearchIcon className="h-6 w-6" aria-hidden="true" /></div>
-              <h2>没有匹配的任务</h2>
+              <h2>{t.noMatchingTasks}</h2>
               <button
                 type="button"
                 className="secondary-button"
                 onClick={clearFilters}
               >
-                清除筛选
+                {t.clearFilters}
               </button>
             </div>
           ) : (
             <div className="empty-state">
               <div className="empty-state__icon"><CheckCircleIcon className="h-6 w-6" /></div>
-              <h2>{selectedProjectID ? '此项目暂无任务' : '还没有任务'}</h2>
-              <p>点右下角的 + 创建新任务或目标。</p>
+              <h2>{selectedProjectID ? t.noTasksInProject : t.noTasksYet}</h2>
+              <p>{t.emptyBoardHint}</p>
               {canCreateTask && quickAddProjectID && (
                 <div className="mt-3 w-full max-w-sm text-left">
                   <KanbanQuickAdd onSubmit={quickAddTask} />
@@ -1149,8 +1158,8 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
         ) : (
           <div className="thread-list kanban-board-body" aria-live="polite">
             {topGoals.length > 0 && (
-              <section className="kanban-goals" aria-label="目标">
-                <SectionHeading title="目标" count={topGoals.length} />
+              <section className="kanban-goals" aria-label={t.goalsSectionTitle}>
+                <SectionHeading title={t.goalsSectionTitle} count={topGoals.length} />
                 <div className="kanban-goals__list">
                   {topGoals.map((goal) => (
                     <GoalRow
@@ -1177,15 +1186,15 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
             <div className="sheet-handle" aria-hidden="true" />
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0">
-                <p className="eyebrow">目标操作</p>
+                <p className="eyebrow">{t.goalActions}</p>
                 <h2 id="goal-actions-title" className="sheet-title truncate">{menuGoal.title}</h2>
               </div>
               <button
                 type="button"
                 className="icon-button"
                 onClick={() => setMenuGoalID(null)}
-                aria-label="关闭目标菜单"
-                title="关闭"
+                aria-label={t.closeGoalMenu}
+                title={c.close}
               >
                 <XMarkIcon className="h-4 w-4" />
               </button>
@@ -1199,7 +1208,7 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
                   data-host-actionable="true"
                 >
                   <PlayIcon className="h-4 w-4" />
-                  <span>{menuGoal.status === 'paused' ? '继续' : '启动'}</span>
+                  <span>{menuGoal.status === 'paused' ? t.resumeGoal : t.startGoal}</span>
                 </button>
               )}
               {menuGoal.status === 'plan_review' && (
@@ -1210,7 +1219,7 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
                   data-host-actionable="true"
                 >
                   <EyeIcon className="h-4 w-4" />
-                  <span>审查规划</span>
+                  <span>{t.reviewPlan}</span>
                 </button>
               )}
               {menuGoal.status === 'running' && (
@@ -1221,7 +1230,7 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
                   data-host-actionable="true"
                 >
                   <EyeIcon className="h-4 w-4" />
-                  <span>暂停</span>
+                  <span>{t.pauseGoal}</span>
                 </button>
               )}
               {(menuGoal.status === 'plan_failed' || menuGoal.status === 'plan_review') && (
@@ -1232,7 +1241,7 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
                   data-host-actionable="true"
                 >
                   <SparklesIcon className="h-4 w-4" />
-                  <span>重新规划</span>
+                  <span>{t.replanGoal}</span>
                 </button>
               )}
               {!['completed', 'cancelled'].includes(menuGoal.status) && (
@@ -1243,7 +1252,7 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
                   data-host-actionable="true"
                 >
                   <XMarkIcon className="h-4 w-4" />
-                  <span>取消目标</span>
+                  <span>{t.cancelGoal}</span>
                 </button>
               )}
             </div>
@@ -1297,9 +1306,9 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
 
       <ConfirmDialog
         isOpen={Boolean(cancelGoalTarget)}
-        title="取消目标？"
-        message={cancelGoalTarget ? `取消「${cancelGoalTarget.title}」会中断正在运行的任务，且目标进入终态。` : ''}
-        confirmLabel="确认取消"
+        title={t.cancelGoalConfirmTitle}
+        message={cancelGoalTarget ? t.cancelGoalConfirmMessage(cancelGoalTarget.title) : ''}
+        confirmLabel={t.confirmCancelGoal}
         confirmVariant="danger"
         isLoading={Boolean(cancelGoalTarget && activeActionTaskID === cancelGoalTarget.id)}
         onConfirm={() => void cancelGoalAction()}
@@ -1308,15 +1317,15 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
 
       <ConfirmDialog
         isOpen={Boolean(deleteTarget)}
-        title={deleteTarget && kanbanTaskNeedsInterrupt(deleteTarget) ? '任务运行中，需先打断' : '删除任务？'}
+        title={deleteTarget && kanbanTaskNeedsInterrupt(deleteTarget) ? t.deleteRunningTaskTitle : t.deleteTaskConfirmTitle}
         message={
           deleteTarget
             ? kanbanTaskNeedsInterrupt(deleteTarget)
-              ? `「${deleteTarget.title}」正在运行，直接删除会被服务端拒绝。确认后将先打断执行并退回待办，再删除该任务，删除后不可撤销。`
-              : `删除「${deleteTarget.title}」后不可撤销。`
+              ? t.deleteRunningTaskMessage(deleteTarget.title)
+              : t.deleteTaskConfirmMessage(deleteTarget.title)
             : ''
         }
-        confirmLabel={deleteTarget && kanbanTaskNeedsInterrupt(deleteTarget) ? '打断并删除' : '确认删除'}
+        confirmLabel={deleteTarget && kanbanTaskNeedsInterrupt(deleteTarget) ? t.interruptAndDelete : t.confirmDeleteTask}
         confirmVariant="danger"
         isLoading={Boolean(deleteTarget && taskActionBusyID === deleteTarget.id)}
         onConfirm={() => void confirmDeleteTask()}
@@ -1325,9 +1334,9 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
 
       <ConfirmDialog
         isOpen={Boolean(interruptTarget)}
-        title={interruptTarget?.complete ? '中断并标记完成？' : '打断任务？'}
-        message={interruptTarget ? `中断「${interruptTarget.task.title}」的执行会话，并将任务${interruptTarget.complete ? '标记为完成' : '退回待办'}。` : ''}
-        confirmLabel={interruptTarget?.complete ? '中断并标记完成' : '打断并退回待办'}
+        title={interruptTarget?.complete ? t.interruptAndCompleteTitle : t.interruptTaskTitle}
+        message={interruptTarget ? t.interruptTaskMessage(interruptTarget.task.title, interruptTarget.complete) : ''}
+        confirmLabel={interruptTarget?.complete ? t.interruptAndCompleteConfirm : t.interruptAndReturnConfirm}
         confirmVariant="danger"
         isLoading={Boolean(interruptTarget && taskActionBusyID === interruptTarget.task.id)}
         onConfirm={() => void confirmInterruptTask()}

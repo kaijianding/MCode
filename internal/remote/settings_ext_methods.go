@@ -34,6 +34,7 @@ const (
 	SettingsKeySessionInsertIntoRunningTurn       = "session.insert_into_running_turn"
 	SettingsKeySessionConciseRepliesEnabled       = "session.concise_replies_enabled"
 	SettingsKeySessionReplyLanguage               = "session.reply_language"
+	SettingsKeyAppearanceLanguage                 = "appearance.language"
 	SettingsKeySessionCompactSuggestPercent       = "session.compact_suggest_percent"
 	SettingsKeySessionCompactSuggestMaxK          = "session.compact_suggest_max_k"
 	SettingsKeyGitAutoFetch                       = "source_control.auto_fetch"
@@ -88,6 +89,7 @@ var SettingsWritableKeys = []string{
 	SettingsKeySessionInsertIntoRunningTurn,
 	SettingsKeySessionConciseRepliesEnabled,
 	SettingsKeySessionReplyLanguage,
+	SettingsKeyAppearanceLanguage,
 	SettingsKeySessionCompactSuggestPercent,
 	SettingsKeySessionCompactSuggestMaxK,
 	SettingsKeyGitAutoFetch,

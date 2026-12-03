@@ -1,6 +1,8 @@
 // 主会话视角的子代理提问条：列出所有等待答复的子代理，可跳转回答或转交主线程。
 
 import React, { useEffect, useMemo, useState } from 'react';
+import { useMessages } from '../../i18n/LanguageProvider';
+import { threadMessages } from '../../i18n/messages/thread';
 import type { RemoteSwarmBee } from '../../types/swarm';
 import { ChevronRightIcon } from '../Icons';
 
@@ -15,12 +17,16 @@ interface SwarmQuestionBannerProps {
 const MAX_VISIBLE_ROWS = 3;
 
 /** 距离自动转交的剩余秒数文案；没有 autoForwardAt 或时间无法解析时返回 null。 */
-function autoForwardLabel(autoForwardAt: string | undefined, nowMs: number): string | null {
+function autoForwardLabel(
+  autoForwardAt: string | undefined,
+  nowMs: number,
+  t: (typeof threadMessages)['zh-Hans']
+): string | null {
   if (!autoForwardAt) return null;
   const target = new Date(autoForwardAt).getTime();
   if (Number.isNaN(target)) return null;
   const seconds = Math.max(0, Math.ceil((target - nowMs) / 1000));
-  return seconds > 0 ? `${seconds} 秒后自动转交` : '即将自动转交';
+  return seconds > 0 ? t.autoForwardSeconds(seconds) : t.autoForwardSoon;
 }
 
 export const SwarmQuestionBanner: React.FC<SwarmQuestionBannerProps> = ({
@@ -28,6 +34,7 @@ export const SwarmQuestionBanner: React.FC<SwarmQuestionBannerProps> = ({
   onAnswer,
   onForward
 }) => {
+  const t = useMessages(threadMessages);
   const pendingBees = useMemo(() => bees.filter((bee) => Boolean(bee.pendingQuestion)), [bees]);
   const hasAutoForward = pendingBees.some((bee) => Boolean(bee.pendingQuestion?.autoForwardAt));
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -48,30 +55,30 @@ export const SwarmQuestionBanner: React.FC<SwarmQuestionBannerProps> = ({
   return (
     <section
       role="status"
-      aria-label="子代理提问"
+      aria-label={t.beeQuestionAria}
       className="shrink-0 border-t border-[var(--border)] bg-[var(--card)] px-4 py-2 space-y-1.5"
     >
       <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--foreground)]">
         <span className="grid h-4 w-4 place-items-center rounded-full bg-[var(--primary)] text-mc-caption font-bold text-white">?</span>
-        <span>子代理在等你回答</span>
+        <span>{t.beeWaitingForAnswer}</span>
       </div>
       {visibleBees.map((bee) => {
         const question = bee.pendingQuestion!;
-        const countdown = autoForwardLabel(question.autoForwardAt, nowMs);
+        const countdown = autoForwardLabel(question.autoForwardAt, nowMs, t);
         return (
           <div
             key={bee.threadID}
             className="flex flex-wrap items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--card-alt,var(--card))] px-2.5 py-1.5 text-xs"
           >
             <span className="shrink-0 font-semibold text-[var(--foreground)]">
-              {bee.name || `子代理 #${bee.index}`}
+              {bee.name || t.beeFallbackWithIndex(bee.index)}
             </span>
             <span className="min-w-0 flex-1 basis-full truncate text-[var(--foreground-muted)] sm:basis-0" title={question.prompt}>
               {question.prompt}
             </span>
             {(countdown || question.forwarded) && (
               <span className="shrink-0 text-mc-caption text-[var(--foreground-muted)]">
-                {countdown ?? '已转交主线程'}
+                {countdown ?? t.forwardedToMainChat}
               </span>
             )}
             <div className="flex shrink-0 items-center gap-1.5">
@@ -80,12 +87,12 @@ export const SwarmQuestionBanner: React.FC<SwarmQuestionBannerProps> = ({
                 onClick={() => onAnswer(bee.threadID)}
                 className="inline-flex min-h-[28px] items-center gap-0.5 rounded-lg bg-[var(--primary)] px-2.5 font-medium text-white active:scale-95 transition"
               >
-                <span>去回答</span>
+                <span>{t.goAnswer}</span>
                 <ChevronRightIcon className="h-3 w-3" />
               </button>
               {question.forwarded ? (
                 <span className="inline-flex min-h-[28px] items-center rounded-lg border border-[var(--border)] px-2.5 text-mc-caption font-medium text-[var(--foreground-muted)]">
-                  已转交
+                  {t.forwardedBadge}
                 </span>
               ) : (
                 <button
@@ -93,7 +100,7 @@ export const SwarmQuestionBanner: React.FC<SwarmQuestionBannerProps> = ({
                   onClick={() => onForward(bee.threadID, question.requestID)}
                   className="min-h-[28px] rounded-lg border border-[var(--border)] bg-[var(--card)] px-2.5 font-medium text-[var(--foreground)] hover:bg-[var(--user-bubble)] active:scale-95 transition"
                 >
-                  交给主线程回答
+                  {t.forwardToMainChat}
                 </button>
               )}
             </div>
@@ -101,7 +108,7 @@ export const SwarmQuestionBanner: React.FC<SwarmQuestionBannerProps> = ({
         );
       })}
       {hiddenCount > 0 && (
-        <div className="text-mc-caption text-[var(--foreground-muted)]">还有 {hiddenCount} 个</div>
+        <div className="text-mc-caption text-[var(--foreground-muted)]">{t.moreCount(hiddenCount)}</div>
       )}
     </section>
   );

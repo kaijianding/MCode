@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
 )
 
 // fileManagerTabSnapshot 是渲染用的 tab 只读快照：渲染时不再读面板的活状态。
@@ -198,14 +199,14 @@ func renderFileManagerContent(c *ui.Context, s *chatState, snap fileManagerPanel
 // renderFileManagerNavToggle 渲染内容头部的导航按钮：窄栏是返回文件树，
 // 宽栏是展开或收起并排导航。只有图标，无障碍名称说明动作。
 func renderFileManagerNavToggle(c *ui.Context, s *chatState, narrow, navOpen bool) {
-	label := "返回文件树"
+	label := locale.T("sideFileBackToTree")
 	icon := IconArrowLeft()
 	action := func() { s.showFileManagerList() }
 	if !narrow {
 		if navOpen {
-			label = "收起文件导航"
+			label = locale.T("sideFileHideNav")
 		} else {
-			label = "展开文件导航"
+			label = locale.T("sideFileShowNav")
 		}
 		icon = IconPanelLeft()
 		action = func() {
@@ -425,8 +426,8 @@ func renderFileManagerHeaderActions(c *ui.Context, s *chatState, snap fileManage
 				IconButton(c, IconButtonProps{
 					Key:      "file-manager-header-save",
 					Icon:     IconCheck(),
-					Label:    "保存",
-					Tooltip:  "保存",
+					Label:    locale.T("commonSave"),
+					Tooltip:  locale.T("commonSave"),
 					Size:     ControlSM,
 					Variant:  ButtonGhost,
 					Disabled: activeTab.saving,
@@ -441,8 +442,8 @@ func renderFileManagerHeaderActions(c *ui.Context, s *chatState, snap fileManage
 				IconButton(c, IconButtonProps{
 					Key:     "file-manager-header-find",
 					Icon:    IconSearch(),
-					Label:   "搜索",
-					Tooltip: "搜索",
+					Label:   locale.T("commonSearch"),
+					Tooltip: locale.T("commonSearch"),
 					Size:    ControlSM,
 					Variant: ButtonGhost,
 					OnClick: func() {
@@ -454,8 +455,8 @@ func renderFileManagerHeaderActions(c *ui.Context, s *chatState, snap fileManage
 			IconButton(c, IconButtonProps{
 				Key:     "file-manager-open-external",
 				Icon:    IconSquareArrowOutUpRight(),
-				Label:   "在外部编辑器打开",
-				Tooltip: "在外部编辑器打开",
+				Label:   locale.T("sideFileOpenInExternalEditor"),
+				Tooltip: locale.T("sideFileOpenInExternalEditor"),
 				Size:    ControlSM,
 				Variant: ButtonGhost,
 				OnClick: func() {
@@ -470,8 +471,8 @@ func renderFileManagerHeaderActions(c *ui.Context, s *chatState, snap fileManage
 			IconButton(c, IconButtonProps{
 				Key:     "file-manager-header-mention",
 				Icon:    IconPaperclip(),
-				Label:   "引用到输入框",
-				Tooltip: "引用到输入框",
+				Label:   locale.T("sideFileReferenceToInput"),
+				Tooltip: locale.T("sideFileReferenceToInput"),
 				Size:    ControlSM,
 				Variant: ButtonGhost,
 				OnClick: func() {
@@ -486,9 +487,9 @@ func renderFileManagerHeaderActions(c *ui.Context, s *chatState, snap fileManage
 				Background(ThemeBorder(c)).
 				Shrink(0)
 
-			splitLabel := "拆分"
+			splitLabel := locale.T("sideFileSplit")
 			if snap.splitAnchor != "" {
-				splitLabel = "取消拆分"
+				splitLabel = locale.T("sideFileUnsplit")
 			}
 			IconButton(c, IconButtonProps{
 				Key:     "file-manager-split-btn",
@@ -508,10 +509,10 @@ func renderFileManagerHeaderActions(c *ui.Context, s *chatState, snap fileManage
 			})
 
 			if snap.splitAnchor != "" && !narrow {
-				directionLabel := "切换为上下分栏"
+				directionLabel := locale.T("sideFileSplitVertical")
 				directionIcon := IconFoldVertical()
 				if snap.splitVertical {
-					directionLabel = "切换为左右分栏"
+					directionLabel = locale.T("sideFileSplitHorizontal")
 					directionIcon = IconColumns3()
 				}
 				IconButton(c, IconButtonProps{
@@ -535,7 +536,7 @@ func renderFileManagerTabItem(c *ui.Context, s *chatState, snap fileManagerPanel
 	name := fileManagerTabName(tab.path)
 	tooltip := tab.path
 	if tab.temporary {
-		tooltip += "（预览中，双击固定）"
+		tooltip += locale.T("sideFilePreviewPinHint")
 	}
 	active := snap.active == tab.path
 	inOtherPane := snap.splitAnchor != "" && !active &&
@@ -580,15 +581,15 @@ func renderFileManagerTabItem(c *ui.Context, s *chatState, snap fileManagerPanel
 							Radius(RadiusPill).
 							Background(ThemeSecondaryText(c)).
 							Shrink(0).
-							Label("未保存")
+							Label(locale.T("sideFileUnsaved"))
 					}
 
 					closeBtn := ui.ButtonBase(c.Key("file-manager-tab-close-"+tab.path)).
 						Size(IconSM, IconSM).
 						Radius(RadiusSM).
 						Center().
-						Label("关闭 " + name).
-						Tooltip("关闭 " + name).
+						Label(locale.T("sideFileCloseTab", "name", name)).
+						Tooltip(locale.T("sideFileCloseTab", "name", name)).
 						Cursor(ui.CursorPointer)
 					closeBtnScale := motionPressScale(c, closeBtn, "button-press-scale", closeBtn.Pressed())
 					closeBtn.Scale(closeBtnScale, closeBtnScale)

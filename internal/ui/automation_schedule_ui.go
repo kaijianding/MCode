@@ -2,7 +2,6 @@ package mcodeui
 
 import (
 	"context"
-	"fmt"
 	"math"
 	"strconv"
 	"strings"
@@ -11,6 +10,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/automation"
+	"mcode/internal/locale"
 )
 
 var locationCache sync.Map
@@ -38,7 +38,7 @@ func automationScheduleFromDraft(as *automationState) (AutomationSchedule, map[s
 		var err error
 		loc, err = cachedLoadLocation(sch.Timezone)
 		if err != nil {
-			errs["timezone"] = "请输入有效的时区"
+			errs["timezone"] = locale.T("swmAutoSchedErrTimezone")
 			loc = time.Local
 		}
 	}
@@ -47,32 +47,32 @@ func automationScheduleFromDraft(as *automationState) (AutomationSchedule, map[s
 		value, err := strconv.ParseFloat(strings.TrimSpace(as.intervalInput), 64)
 		factor := 60.0
 		switch as.intervalUnit {
-		case "秒":
+		case "s", "秒", "seconds", locale.T("swmAutoUnitSeconds"):
 			factor = 1
-		case "小时":
+		case "h", "小时", "hours", locale.T("swmAutoUnitHours"):
 			factor = 3600
 		}
 		seconds := value * factor
 		if err != nil || math.IsNaN(seconds) || math.IsInf(seconds, 0) || seconds < 1 || seconds >= float64(math.MaxInt64/int64(time.Second)) {
-			errs["interval"] = "运行间隔必须大于 0"
+			errs["interval"] = locale.T("swmAutoSchedErrInterval")
 		} else {
 			sch.Seconds = int(math.Round(seconds))
 		}
 	case "daily", "weekdays", "weekly":
 		sch.TimeOfDay = strings.TrimSpace(as.timeOfDay)
 		if _, err := time.Parse("15:04", sch.TimeOfDay); err != nil {
-			errs["time"] = "请输入有效时间"
+			errs["time"] = locale.T("swmAutoSchedErrTime")
 		}
 		if sch.Type == "weekly" {
 			sch.DayOfWeek = as.dayOfWeek
 			if sch.DayOfWeek < 0 || sch.DayOfWeek > 6 {
-				errs["day"] = "请选择星期"
+				errs["day"] = locale.T("swmAutoSchedErrDay")
 			}
 		}
 	case "cron":
 		sch.Expression = strings.TrimSpace(as.cronExpr)
 		if err := (automation.Schedule{Type: "cron", Expression: sch.Expression}).Validate(); err != nil {
-			errs["cron"] = "请输入有效的 Cron 表达式"
+			errs["cron"] = locale.T("swmAutoSchedErrCron")
 		}
 	case "once":
 		text := strings.TrimSpace(as.onceDateStr)
@@ -81,7 +81,7 @@ func automationScheduleFromDraft(as *automationState) (AutomationSchedule, map[s
 			parsed, err = time.ParseInLocation("2006-01-02 15:04:05", text, loc)
 		}
 		if err != nil {
-			errs["once"] = "请输入有效的日期和时间"
+			errs["once"] = locale.T("swmAutoSchedErrOnce")
 		} else {
 			sch.Date = parsed
 			if as.schedule.Type == "once" && !as.schedule.Date.IsZero() && sch.Timezone == as.schedule.Timezone && text == as.schedule.Date.In(loc).Format("2006-01-02 15:04") {
@@ -89,7 +89,7 @@ func automationScheduleFromDraft(as *automationState) (AutomationSchedule, map[s
 			}
 		}
 	default:
-		errs["type"] = "请选择有效的调度类型"
+		errs["type"] = locale.T("swmAutoSchedErrType")
 	}
 	return sch, errs
 }
@@ -167,14 +167,20 @@ func automationShortTime(t, now time.Time) string {
 	y, m, d := t.Date()
 	ny, nm, nd := now.Date()
 	if y == ny && m == nm && d == nd {
-		return "今天 " + t.Format("15:04")
+		return locale.T("swmAutoTimeToday", "time", t.Format("15:04"))
 	}
 	ty, tm, td := now.AddDate(0, 0, 1).Date()
 	if y == ty && m == tm && d == td {
-		return "明天 " + t.Format("15:04")
+		return locale.T("swmAutoTimeTomorrow", "time", t.Format("15:04"))
 	}
-	days := []string{"周日", "周一", "周二", "周三", "周四", "周五", "周六"}
-	return fmt.Sprintf("%d月%d日 %s %s", m, d, days[t.Weekday()], t.Format("15:04"))
+	weekdayKeys := [7]string{"swmWeekday0", "swmWeekday1", "swmWeekday2", "swmWeekday3", "swmWeekday4", "swmWeekday5", "swmWeekday6"}
+	monthKeys := [12]string{"swmMonth1", "swmMonth2", "swmMonth3", "swmMonth4", "swmMonth5", "swmMonth6", "swmMonth7", "swmMonth8", "swmMonth9", "swmMonth10", "swmMonth11", "swmMonth12"}
+	return locale.T("swmAutoTimeDate",
+		"month", locale.T(monthKeys[int(m)-1]),
+		"day", d,
+		"weekday", locale.T(weekdayKeys[t.Weekday()]),
+		"time", t.Format("15:04"),
+	)
 }
 
 func automationTimeTypeIndex(kind string) int {
@@ -208,10 +214,10 @@ func automationScheduleText(sch AutomationSchedule) string {
 	if clock == "" {
 		clock = "09:00"
 	}
-	weeklyDay := "每周"
+	weeklyDay := locale.T("swmAutoSchedWeeklyDefault")
 	for _, d := range dayOfWeekOptions {
 		if d.day == sch.DayOfWeek {
-			weeklyDay = d.label
+			weeklyDay = locale.T(d.labelKey)
 			break
 		}
 	}
@@ -222,60 +228,82 @@ func automationScheduleText(sch AutomationSchedule) string {
 			seconds = 3600
 		}
 		if seconds%60 != 0 {
-			return fmt.Sprintf("每 %d 秒", seconds)
+			return locale.T("swmAutoSchedEverySeconds", "count", seconds)
 		}
 		minutes := seconds / 60
 		if minutes >= 60 && minutes%60 == 0 {
-			return fmt.Sprintf("每 %d 小时", minutes/60)
+			return locale.T("swmAutoSchedEveryHours", "count", minutes/60)
 		}
-		return fmt.Sprintf("每 %d 分钟", minutes)
+		return locale.T("swmAutoSchedEveryMinutes", "count", minutes)
 	case "daily":
-		return "每天 " + clock
+		return locale.T("swmAutoSchedDailyAt", "time", clock)
 	case "weekdays":
-		return "工作日 " + clock
+		return locale.T("swmAutoSchedWeekdaysAt", "time", clock)
 	case "weekly":
-		return weeklyDay + " " + clock
+		return locale.T("swmAutoSchedWeeklyAt", "weekday", weeklyDay, "time", clock)
 	case "cron":
 		if sch.Expression == "" {
-			return "Cron 调度"
+			return locale.T("swmAutoSchedCronDefault")
 		}
 		return "Cron " + sch.Expression
 	case "once":
 		if sch.Date.IsZero() {
-			return "单次运行"
+			return locale.T("swmAutoSchedOnceDefault")
 		}
-		return "单次 " + sch.Date.Local().Format("2006-01-02 15:04")
+		return locale.T("swmAutoSchedOnceAt", "datetime", sch.Date.Local().Format("2006-01-02 15:04"))
 	case "":
-		return "未设置调度"
+		return locale.T("swmAutoSchedUnset")
 	}
 	return sch.Type
 }
 
 // 调度类型定义
 var scheduleTypeOptions = []struct {
-	key   string
-	label string
+	key      string
+	labelKey string
 }{
-	{key: "daily", label: "每天"},
-	{key: "weekdays", label: "工作日"},
-	{key: "weekly", label: "每周"},
-	{key: "interval", label: "间隔"},
-	{key: "once", label: "单次"},
-	{key: "cron", label: "高级 Cron"},
+	{key: "daily", labelKey: "swmAutoSchedTypeDaily"},
+	{key: "weekdays", labelKey: "swmAutoSchedTypeWeekdays"},
+	{key: "weekly", labelKey: "swmAutoSchedTypeWeekly"},
+	{key: "interval", labelKey: "swmAutoSchedTypeInterval"},
+	{key: "once", labelKey: "swmAutoSchedTypeOnce"},
+	{key: "cron", labelKey: "swmAutoSchedTypeCron"},
 }
 
 // 星期几选项（周日开始）
 var dayOfWeekOptions = []struct {
-	day   int
-	label string
+	day      int
+	labelKey string
 }{
-	{day: 0, label: "周日"},
-	{day: 1, label: "周一"},
-	{day: 2, label: "周二"},
-	{day: 3, label: "周三"},
-	{day: 4, label: "周四"},
-	{day: 5, label: "周五"},
-	{day: 6, label: "周六"},
+	{day: 0, labelKey: "swmWeekdayFull0"},
+	{day: 1, labelKey: "swmWeekdayFull1"},
+	{day: 2, labelKey: "swmWeekdayFull2"},
+	{day: 3, labelKey: "swmWeekdayFull3"},
+	{day: 4, labelKey: "swmWeekdayFull4"},
+	{day: 5, labelKey: "swmWeekdayFull5"},
+	{day: 6, labelKey: "swmWeekdayFull6"},
+}
+
+func automationIntervalUnitKey(unit string) string {
+	switch unit {
+	case "s", "秒", "seconds", locale.T("swmAutoUnitSeconds"):
+		return "s"
+	case "h", "小时", "hours", locale.T("swmAutoUnitHours"):
+		return "h"
+	default:
+		return "m"
+	}
+}
+
+func automationIntervalUnitLabel(unit string) string {
+	switch automationIntervalUnitKey(unit) {
+	case "s":
+		return locale.T("swmAutoUnitSeconds")
+	case "h":
+		return locale.T("swmAutoUnitHours")
+	default:
+		return locale.T("swmAutoUnitMinutes")
+	}
 }
 
 // 间隔分钟档位：固定八档
@@ -297,16 +325,16 @@ func renderAutomationScheduleFields(c *ui.Context, s *chatState, as *automationS
 		Gap(Space2).
 		Children(func() {
 			typeLabels := make([]string, len(scheduleTypeOptions))
-			curType := "间隔"
+			curType := locale.T("swmAutoSchedTypeInterval")
 			for i, opt := range scheduleTypeOptions {
-				typeLabels[i] = opt.label
+				typeLabels[i] = locale.T(opt.labelKey)
 				if opt.key == as.scheduleType {
-					curType = opt.label
+					curType = typeLabels[i]
 				}
 			}
-			if ui.Select(c.Key("automation-sched-type-select"), &curType, typeLabels).Label("调度类型").Width(150).Changed() {
+			if ui.Select(c.Key("automation-sched-type-select"), &curType, typeLabels).Label(locale.T("swmAutoSchedTypeA11y")).MinWidth(150).Changed() {
 				for _, opt := range scheduleTypeOptions {
-					if opt.label == curType {
+					if locale.T(opt.labelKey) == curType {
 						as.switchScheduleType(opt.key)
 						break
 					}
@@ -322,11 +350,14 @@ func renderAutomationScheduleFields(c *ui.Context, s *chatState, as *automationS
 							Gap(Space1).
 							Children(func() {
 								ui.Row(c.Key("automation-interval-row")).Wrap().Gap(Space2).Children(func() {
-									ui.TextInput(c.Key("automation-interval-input"), &as.intervalInput).Label("运行间隔").Width(110)
+									ui.TextInput(c.Key("automation-interval-input"), &as.intervalInput).Label(locale.T("swmAutoIntervalA11y")).Width(110)
 									if as.intervalUnit == "" {
-										as.intervalUnit = "分钟"
+										as.intervalUnit = "m"
 									}
-									ui.Select(c.Key("automation-interval-unit"), &as.intervalUnit, []string{"秒", "分钟", "小时"}).Label("间隔单位").Width(100)
+									unitLabel := automationIntervalUnitLabel(as.intervalUnit)
+									if ui.Select(c.Key("automation-interval-unit"), &unitLabel, []string{locale.T("swmAutoUnitSeconds"), locale.T("swmAutoUnitMinutes"), locale.T("swmAutoUnitHours")}).Label(locale.T("swmAutoIntervalUnitA11y")).MinWidth(100).Changed() {
+										as.intervalUnit = automationIntervalUnitKey(unitLabel)
+									}
 								})
 								if msg := as.scheduleErrors["interval"]; msg != "" {
 									ui.Text(c, msg).TextColor(ThemeDanger(c)).FontSize(uiFont(TypeFootnote))
@@ -339,7 +370,7 @@ func renderAutomationScheduleFields(c *ui.Context, s *chatState, as *automationS
 							Gap(Space1).
 							Children(func() {
 								ui.TextInput(c.Key("automation-time-input"), &as.timeOfDay).
-									Placeholder("如 09:30").
+									Placeholder(locale.T("swmAutoTimePlaceholder")).
 									Label("automation-time-input").
 									FillWidth()
 								if msg := as.scheduleErrors["time"]; msg != "" {
@@ -356,16 +387,16 @@ func renderAutomationScheduleFields(c *ui.Context, s *chatState, as *automationS
 									Gap(Space1).
 									Children(func() {
 										labels := make([]string, len(dayOfWeekOptions))
-										day := "周一"
+										day := locale.T("swmWeekdayFull1")
 										for i, opt := range dayOfWeekOptions {
-											labels[i] = opt.label
+											labels[i] = locale.T(opt.labelKey)
 											if opt.day == as.dayOfWeek {
-												day = opt.label
+												day = labels[i]
 											}
 										}
-										if ui.Select(c.Key("automation-sched-day"), &day, labels).Label("星期几").Width(110).Changed() {
+										if ui.Select(c.Key("automation-sched-day"), &day, labels).Label(locale.T("swmAutoDayA11y")).MinWidth(110).Changed() {
 											for _, opt := range dayOfWeekOptions {
-												if opt.label == day {
+												if locale.T(opt.labelKey) == day {
 													as.dayOfWeek = opt.day
 													break
 												}
@@ -378,7 +409,7 @@ func renderAutomationScheduleFields(c *ui.Context, s *chatState, as *automationS
 									Gap(Space1).
 									Children(func() {
 										ui.TextInput(c.Key("automation-time-input"), &as.timeOfDay).
-											Placeholder("如 10:00").
+											Placeholder(locale.T("swmAutoWeeklyTimePlaceholder")).
 											Label("automation-time-input").
 											FillWidth()
 										if msg := as.scheduleErrors["time"]; msg != "" {
@@ -393,7 +424,7 @@ func renderAutomationScheduleFields(c *ui.Context, s *chatState, as *automationS
 							Gap(Space1).
 							Children(func() {
 								ui.TextInput(c.Key("automation-cron-input"), &as.cronExpr).
-									Placeholder("如 */15 * * * *").
+									Placeholder(locale.T("swmAutoCronPlaceholder")).
 									Label("automation-cron-input").
 									FillWidth()
 								if msg := as.scheduleErrors["cron"]; msg != "" {
@@ -407,7 +438,7 @@ func renderAutomationScheduleFields(c *ui.Context, s *chatState, as *automationS
 							Gap(Space1).
 							Children(func() {
 								ui.TextInput(c.Key("automation-once-input"), &as.onceDateStr).
-									Placeholder("如 2026-10-20 14:00").
+									Placeholder(locale.T("swmAutoOncePlaceholder")).
 									Label("automation-once-input").
 									FillWidth()
 								if msg := as.scheduleErrors["once"]; msg != "" {
@@ -418,8 +449,8 @@ func renderAutomationScheduleFields(c *ui.Context, s *chatState, as *automationS
 				})
 		})
 	ui.Row(c.Key("automation-timezone-row")).FillWidth().Gap(Space2).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, "时区").FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c))
-		ui.TextInput(c.Key("automation-timezone-input"), &as.timezone).Label("时区").Placeholder("时区（IANA）").Grow(1)
+		ui.Text(c, locale.T("swmAutoTimezone")).FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c))
+		ui.TextInput(c.Key("automation-timezone-input"), &as.timezone).Label(locale.T("swmAutoTimezone")).Placeholder(locale.T("swmAutoTimezonePlaceholder")).Grow(1)
 	})
 	if msg := as.scheduleErrors["timezone"]; msg != "" {
 		ui.Text(c, msg).TextColor(ThemeDanger(c)).FontSize(uiFont(TypeFootnote))
@@ -430,7 +461,7 @@ func renderAutomationScheduleFields(c *ui.Context, s *chatState, as *automationS
 	}
 	if as.previewVisible {
 		ui.Column(c.Key("automation-preview")).Gap(Space1).Transition(motionTransition(c, ui.ElementTransition{Duration: DurBase, Enter: &ui.Motion{Opacity: 0}})).Children(func() {
-			ui.Text(c, "预计运行").FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c))
+			ui.Text(c, locale.T("swmAutoNextRuns")).FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c))
 			loc := time.Local
 			if as.timezone != "" {
 				if zone, err := cachedLoadLocation(as.timezone); err == nil {
@@ -444,7 +475,7 @@ func renderAutomationScheduleFields(c *ui.Context, s *chatState, as *automationS
 				ui.Text(c, automationShortTime(t.In(loc), time.Now().In(loc))).FontSize(uiFont(TypeFootnote)).TextColor(ThemePrimaryText(c))
 			}
 			if len(as.preview.Times) == 0 && as.preview.Exhausted {
-				ui.Text(c, "没有即将到来的运行").FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c))
+				ui.Text(c, locale.T("swmAutoNoUpcomingRuns")).FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c))
 			}
 		})
 	}

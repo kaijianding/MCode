@@ -1,6 +1,9 @@
 // 移到 worktree 抽屉：先预览可移到 worktree 的条件与建议分支名，确认后调用 threads.worktree.execute
 
 import React, { useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import { useMessages } from '../../i18n/LanguageProvider';
+import { commonMessages } from '../../i18n/messages/common';
+import { threadMessages } from '../../i18n/messages/thread';
 import type { RuntimeWorktreeExecuteResult, RuntimeWorktreePreviewResult } from '../../types/generated';
 import { useRemoteStatic } from '../../context/RemoteContext';
 import { SheetFrame } from '../sheet/SheetFrame';
@@ -27,6 +30,8 @@ export const WorktreeMoveSheetBody = React.forwardRef<
   ThreadMenuPageHandle,
   Omit<WorktreeMoveSheetProps, 'isOpen'>
 >(function WorktreeMoveSheetBody({ threadID, threadTitle, onClose, onExecuted }, ref) {
+  const t = useMessages(threadMessages);
+  const c = useMessages(commonMessages);
   const {
     connectionState,
     connectionMessage,
@@ -53,7 +58,7 @@ export const WorktreeMoveSheetBody = React.forwardRef<
 
   const loadPreview = useCallback(async () => {
     if (!isConnected) {
-      setError(`未连接到 Mac 宿主（当前连接：${connectionMessage || connectionState}）`);
+      setError(t.notConnectedToMac(connectionMessage || connectionState));
       return;
     }
     const requestID = ++requestRef.current;
@@ -69,11 +74,11 @@ export const WorktreeMoveSheetBody = React.forwardRef<
     } catch (err) {
       if (!mountedRef.current || requestID !== requestRef.current) return;
       setPreview(null);
-      setError(err instanceof Error ? err.message : '读取 worktree 预览失败');
+      setError(err instanceof Error ? err.message : t.worktreePreviewFailed);
     } finally {
       if (mountedRef.current && requestID === requestRef.current) setLoading(false);
     }
-  }, [connectionMessage, connectionState, isConnected, previewWorktreeMove, threadID]);
+  }, [connectionMessage, connectionState, isConnected, previewWorktreeMove, t, threadID]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -99,11 +104,11 @@ export const WorktreeMoveSheetBody = React.forwardRef<
       setLimitedText(result.text || '');
     } catch (err) {
       if (!mountedRef.current) return;
-      setLimitError(err instanceof Error ? err.message : '生成精简交接提示词失败');
+      setLimitError(err instanceof Error ? err.message : t.handoffPromptFailed);
     } finally {
       if (mountedRef.current) setLimitingText(false);
     }
-  }, [limitProviderText, limitingText, threadID]);
+  }, [limitProviderText, limitingText, t, threadID]);
 
   const handleCopyLimitedText = useCallback(async () => {
     if (!limitedText) return;
@@ -111,9 +116,9 @@ export const WorktreeMoveSheetBody = React.forwardRef<
       await navigator.clipboard.writeText(limitedText);
       if (mountedRef.current) setCopied(true);
     } catch {
-      if (mountedRef.current) setLimitError('浏览器不允许写剪贴板，请手动选择文本复制');
+      if (mountedRef.current) setLimitError(t.clipboardNotAllowed);
     }
-  }, [limitedText]);
+  }, [limitedText, t]);
 
   const requestClose = useCallback(() => (executing ? false : true), [executing]);
 
@@ -138,11 +143,11 @@ export const WorktreeMoveSheetBody = React.forwardRef<
       onExecuted?.(result, transferFiles);
     } catch (err) {
       if (!mountedRef.current) return;
-      setError(err instanceof Error ? err.message : '移到 worktree 失败');
+      setError(err instanceof Error ? err.message : t.worktreeMoveFailed);
     } finally {
       if (mountedRef.current) setExecuting(false);
     }
-  }, [branch, executing, executeWorktreeMove, onExecuted, preview, threadID, transferFiles]);
+  }, [branch, executing, executeWorktreeMove, onExecuted, preview, t, threadID, transferFiles]);
 
   const eligible = Boolean(preview?.eligible);
   const pendingFiles = preview ? [...preview.files, ...preview.untracked] : [];
@@ -150,14 +155,14 @@ export const WorktreeMoveSheetBody = React.forwardRef<
 
   return (
     <div className="flex flex-col flex-1 min-h-0 min-w-0">
-      <p className="mb-3 shrink-0 text-xs text-[var(--foreground-muted)] truncate">{threadTitle || '未命名会话'}</p>
+      <p className="mb-3 shrink-0 text-xs text-[var(--foreground-muted)] truncate">{threadTitle || t.unnamedChat}</p>
 
       <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden min-w-0 max-w-full w-full pr-0.5 space-y-3">
           {loading && (
             <div className="empty-state">
               <span className="loading-spinner mb-1" />
-              <h2>正在检查工作区</h2>
-              <p className="text-xs text-[var(--foreground-muted)]">正在读取未提交改动与建议分支名…</p>
+              <h2>{t.checkingWorkspaceTitle}</h2>
+              <p className="text-xs text-[var(--foreground-muted)]">{t.checkingWorkspaceDesc}</p>
             </div>
           )}
 
@@ -167,12 +172,12 @@ export const WorktreeMoveSheetBody = React.forwardRef<
                 <div className="flex items-start gap-2 min-w-0 flex-1">
                   <ExclamationTriangleIcon className="w-4 h-4 shrink-0 mt-0.5 text-[var(--danger-foreground)]" />
                   <span className="break-words select-text">
-                    {preview.reason || '当前会话暂时无法移到 worktree'}
+                    {preview.reason || t.worktreeNotEligibleFallback}
                   </span>
                 </div>
               </div>
               <p className="text-xs text-[var(--foreground-muted)] leading-relaxed">
-                移到 worktree 要求会话未归档、没有运行中的轮次且队列为空；处理完再打开本页重新预览。
+                {t.worktreeEligibilityHint}
               </p>
             </>
           )}
@@ -180,26 +185,26 @@ export const WorktreeMoveSheetBody = React.forwardRef<
           {!loading && eligible && preview && (
             <>
               <label className="block space-y-1">
-                <span className="text-xs font-semibold text-[var(--foreground)]">分支名</span>
+                <span className="text-xs font-semibold text-[var(--foreground)]">{t.branchName}</span>
                 <input
                   type="text"
                   value={branch}
                   onChange={(event) => setBranch(event.target.value)}
-                  placeholder={preview.suggestedBranch || 'mcode/分支名'}
+                  placeholder={preview.suggestedBranch || t.branchPlaceholderFallback}
                   disabled={executing}
                   className={`${INPUT_CLASS} disabled:opacity-60`}
                 />
                 <span className="block text-mc-caption text-[var(--foreground-muted)] break-all">
-                  将创建于 {preview.worktreePath || '项目 worktrees 目录'}
+                  {t.willCreateAt(preview.worktreePath || t.projectWorktreesDirFallback)}
                 </span>
               </label>
 
               <div className="p-3 rounded-xl border border-[var(--border)] bg-[var(--card)] space-y-1.5">
                 <p className="text-xs font-semibold text-[var(--foreground)]">
-                  待转移改动 · {preview.files.length} 个已跟踪 / {preview.untracked.length} 个未跟踪
+                  {t.pendingChangesSummary(preview.files.length, preview.untracked.length)}
                 </p>
                 {pendingFiles.length === 0 ? (
-                  <p className="text-mc-caption text-[var(--foreground-muted)]">工作区干净，仅新建 Worktree 分支。</p>
+                  <p className="text-mc-caption text-[var(--foreground-muted)]">{t.workspaceCleanHint}</p>
                 ) : (
                   <ul className="space-y-0.5">
                     {pendingFiles.slice(0, MAX_LISTED_FILES).map((file) => (
@@ -209,7 +214,7 @@ export const WorktreeMoveSheetBody = React.forwardRef<
                     ))}
                     {pendingFiles.length > MAX_LISTED_FILES && (
                       <li className="text-mc-caption text-[var(--foreground-muted)]">
-                        还有 {pendingFiles.length - MAX_LISTED_FILES} 个文件…
+                        {t.moreFiles(pendingFiles.length - MAX_LISTED_FILES)}
                       </li>
                     )}
                   </ul>
@@ -218,16 +223,16 @@ export const WorktreeMoveSheetBody = React.forwardRef<
 
               <div className="flex items-center justify-between gap-3 py-1">
                 <div className="min-w-0">
-                  <p className="text-xs font-semibold text-[var(--foreground)]">转移未提交改动</p>
+                  <p className="text-xs font-semibold text-[var(--foreground)]">{t.transferUncommittedChanges}</p>
                   <p className="text-mc-caption text-[var(--foreground-muted)] leading-relaxed">
-                    关闭时只新建 Worktree，当前工作区的改动留在原处
+                    {t.transferChangesOffHint}
                   </p>
                 </div>
                 <button
                   type="button"
                   role="switch"
                   aria-checked={transferFiles}
-                  aria-label="切换转移未提交改动"
+                  aria-label={t.toggleTransferChangesAria}
                   disabled={executing || pendingFiles.length === 0}
                   onClick={() => setTransferFiles((previous) => !previous)}
                   className={`relative h-6 w-11 shrink-0 rounded-full transition disabled:opacity-40 ${
@@ -248,14 +253,14 @@ export const WorktreeMoveSheetBody = React.forwardRef<
           {!loading && (
             <div className="pt-2 border-t border-[var(--border)] space-y-2">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-[var(--foreground)]">精简交接提示词</span>
+                <span className="text-xs font-semibold text-[var(--foreground)]">{t.compactHandoffPrompt}</span>
                 <button
                   type="button"
                   onClick={() => void handleLimitText()}
                   disabled={busy || limitingText}
                   className="min-h-[36px] px-3 rounded-xl text-xs font-medium border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] disabled:opacity-50 transition"
                 >
-                  {limitingText ? '生成中…' : limitedText ? '重新生成' : '生成'}
+                  {limitingText ? t.generating : limitedText ? t.regenerate : t.generate}
                 </button>
               </div>
               {limitError && (
@@ -276,7 +281,7 @@ export const WorktreeMoveSheetBody = React.forwardRef<
                     onClick={() => void handleCopyLimitedText()}
                     className="min-h-[36px] px-3 rounded-xl text-xs font-medium border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] transition"
                   >
-                    {copied ? '已复制' : '复制提示词'}
+                    {copied ? c.copied : t.copyPrompt}
                   </button>
                 </>
               )}
@@ -295,7 +300,7 @@ export const WorktreeMoveSheetBody = React.forwardRef<
                 disabled={busy}
                 className="inline-alert__action min-h-[44px] px-2 flex items-center"
               >
-                重试
+                {c.retry}
               </button>
             </div>
           )}
@@ -308,7 +313,7 @@ export const WorktreeMoveSheetBody = React.forwardRef<
           disabled={executing}
           className="min-h-[44px] px-3 rounded-xl text-xs font-medium border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] disabled:opacity-50 transition"
         >
-          取消
+          {c.cancel}
         </button>
         <button
           type="button"
@@ -316,7 +321,7 @@ export const WorktreeMoveSheetBody = React.forwardRef<
           disabled={!eligible || busy}
           className="primary-button min-h-[44px] min-w-[88px] disabled:opacity-50"
         >
-          {executing ? '移动中…' : '移到 worktree'}
+          {executing ? t.movingEllipsis : t.moveToWorktree}
         </button>
       </div>
     </div>
@@ -331,6 +336,7 @@ export const WorktreeMoveSheet: React.FC<WorktreeMoveSheetProps> = ({
   onClose,
   onExecuted
 }) => {
+  const t = useMessages(threadMessages);
   const bodyRef = useRef<ThreadMenuPageHandle>(null);
 
   const requestClose = useCallback(() => {
@@ -348,8 +354,8 @@ export const WorktreeMoveSheet: React.FC<WorktreeMoveSheetProps> = ({
       closeOnEscape
     >
       <MenuSheetHeader
-        eyebrow="工作区"
-        title="移到 worktree"
+        eyebrow={t.workspaceTitle}
+        title={t.moveToWorktree}
         labelledBy="worktree-sheet-title"
         leading="close"
         onLeading={requestClose}

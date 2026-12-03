@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
 	"mcode/internal/providers/agy/accounts"
 	"mcode/internal/providers/agy/quota"
 	"mcode/internal/providers/multiaccount"
@@ -268,8 +269,9 @@ func renderAgyRefreshQuota(c *ui.Context, st *SettingsState) {
 		Children(func() {
 			ui.Spacer(c)
 
+			refreshLabel := locale.T("setExtAgyRefreshQuota")
 			refreshQuotaBtn := ui.ButtonBase(c.Key("agy-top-refresh-quota-btn")).
-				Label("刷新额度").
+				Label(refreshLabel).
 				Radius(RadiusSM).
 				Padding(Space1, Space4)
 			if refreshBusy {
@@ -281,9 +283,9 @@ func renderAgyRefreshQuota(c *ui.Context, st *SettingsState) {
 				st.refreshAgyQuota(true)
 			}
 			refreshQuotaBtn.Children(func() {
-				label := "刷新额度"
+				label := refreshLabel
 				if refreshBusy {
-					label = "正在刷新额度…"
+					label = locale.T("setExtAgyRefreshingQuota")
 				}
 				ui.Text(c, label).
 					FontSize(uiFont(TypeBody)).
@@ -292,7 +294,7 @@ func renderAgyRefreshQuota(c *ui.Context, st *SettingsState) {
 		})
 
 	if refreshErr != "" {
-		ui.Text(c, "刷新额度失败: "+refreshErr).
+		ui.Text(c, locale.T("setExtAgyRefreshQuotaErr", "err", refreshErr)).
 			FontSize(uiFont(TypeFootnote)).
 			TextColor(ThemeDanger(c)).
 			Margin(0, 0, Space1, 0)
@@ -335,12 +337,12 @@ func renderAgyAccountsSection(c *ui.Context, st *SettingsState) {
 	}
 
 	// 1. 账号列表部分
-	renderSettingsSection(c, "sec-agy-accounts", "账号", func() {
+	renderSettingsSection(c, "sec-agy-accounts", locale.T("setExtAgySecAccounts"), func() {
 		if loading && !loaded {
 			ui.Row(c.Key("agy-accounts-loading")).
 				Padding(settingsRowPadY, settingsRowPadX).
 				Children(func() {
-					ui.Text(c, "正在加载 agy 账号…").
+					ui.Text(c, locale.T("setExtAgyLoadingAccounts")).
 						FontSize(uiFont(TypeBody)).
 						TextColor(ThemeSecondaryText(c))
 				})
@@ -356,8 +358,9 @@ func renderAgyAccountsSection(c *ui.Context, st *SettingsState) {
 						FontSize(uiFont(TypeBody)).
 						TextColor(ThemeDanger(c))
 
+					retryLabel := locale.T("commonRetry")
 					retryBtn := ui.ButtonBase(c.Key("agy-retry-btn")).
-						Label("重试").
+						Label(retryLabel).
 						Radius(RadiusSM).
 						Padding(Space1, Space4)
 					if retryBtn.Hovered() {
@@ -367,7 +370,7 @@ func renderAgyAccountsSection(c *ui.Context, st *SettingsState) {
 						st.loadAgy(true)
 					}
 					retryBtn.Children(func() {
-						ui.Text(c, "重试").
+						ui.Text(c, retryLabel).
 							FontSize(uiFont(TypeBody)).
 							TextColor(ThemeAccent(c))
 					})
@@ -380,11 +383,11 @@ func renderAgyAccountsSection(c *ui.Context, st *SettingsState) {
 		if len(accs) == 0 {
 			EmptyState(c, EmptyStateProps{
 				Key:   "agy-accounts-empty",
-				Title: "还没有 agy 账号",
+				Title: locale.T("setExtAgyNoAccounts"),
 				Action: func() {
 					Button(c.Key("agy-empty-login-btn"), ButtonOpts{
-						Text:    "登录 agy 账号",
-						Label:   "添加账号",
+						Text:    locale.T("setExtAgyLoginAccount"),
+						Label:   locale.T("setExtAddAccount"),
 						Variant: ButtonSecondary,
 						OnClick: func() {
 							if client != nil {
@@ -440,12 +443,12 @@ func renderAgyAccountsSection(c *ui.Context, st *SettingsState) {
 
 							// 系统账号徽章
 							if isSystem {
-								Badge(c, accKey+"-badge-system", "系统", ToneNeutral)
+								Badge(c, accKey+"-badge-system", locale.T("setExtAgySystemBadge"), ToneNeutral)
 							}
 
 							// 默认账号徽章
 							if isDefault {
-								Badge(c, accKey+"-badge-default", "默认", ToneNeutral)
+								Badge(c, accKey+"-badge-default", locale.T("setExtDefault"), ToneNeutral)
 							}
 
 							// Tier 徽章
@@ -455,23 +458,23 @@ func renderAgyAccountsSection(c *ui.Context, st *SettingsState) {
 
 							// 状态徽章 (active/disabled/invalid/forbidden)
 							// 启用开关只写 On，关掉的账号 Status 仍是 active，所以这里以 On 为准显示「已停用」。
-							statusText, statusTone := "未知", ToneNeutral
+							statusText, statusTone := locale.T("setExtUnknown"), ToneNeutral
 							switch accVal.Status {
 							case accounts.StatusActive:
 								// 系统账号的凭证来自本机，本机没有凭证时不能算「正常」。
 								if isSystem && !localLogin {
-									statusText, statusTone = "未登录", ToneWarning
+									statusText, statusTone = locale.T("setExtNotSignedIn"), ToneWarning
 								} else if accVal.On {
-									statusText, statusTone = "正常", ToneSuccess
+									statusText, statusTone = locale.T("setExtAgyStatusActive"), ToneSuccess
 								} else {
-									statusText = "已停用"
+									statusText = locale.T("setExtDisabled")
 								}
 							case accounts.StatusDisabled:
-								statusText = "已停用"
+								statusText = locale.T("setExtDisabled")
 							case accounts.StatusInvalid:
-								statusText, statusTone = "凭证失效", ToneDanger
+								statusText, statusTone = locale.T("setExtAgyStatusInvalid"), ToneDanger
 							case accounts.StatusForbidden:
-								statusText, statusTone = "不可用", ToneDanger
+								statusText, statusTone = locale.T("setExtAgyStatusForbidden"), ToneDanger
 							default:
 								if accVal.Status != "" {
 									statusText = accVal.Status
@@ -513,11 +516,11 @@ func renderAgyAccountsSection(c *ui.Context, st *SettingsState) {
 								st.invalidate()
 							}(accVal.ID, on)
 						},
-					).render(c, st, setting{ID: accKey + "-enable", Title: "启用账号 " + displayName})
+					).render(c, st, setting{ID: accKey + "-enable", Title: locale.T("setExtAgyEnableAccountA11y", "name", displayName)})
 
 					// 系统账号在本机没有凭证时给出提示，避免把缺失的凭证当成正常状态。
 					if isSystem && !localLogin {
-						ui.Text(c, "本机未检测到 agy 登录凭证").
+						ui.Text(c, locale.T("setExtAgyNoLocalCreds")).
 							FontSize(uiFont(TypeFootnote)).
 							TextColor(ThemeWarning(c))
 					}
@@ -529,7 +532,7 @@ func renderAgyAccountsSection(c *ui.Context, st *SettingsState) {
 							TextColor(ThemeSecondaryText(c))
 					}
 					if accVal.CoolingUntil.After(now) {
-						ui.Text(c, "路由冷却中，至 "+accVal.CoolingUntil.Local().Format("15:04:05")).
+						ui.Text(c, locale.T("setExtAgyRoutingCoolingUntil", "time", accVal.CoolingUntil.Local().Format("15:04:05"))).
 							FontSize(uiFont(TypeFootnote)).
 							TextColor(ThemeDanger(c))
 					}
@@ -539,12 +542,12 @@ func renderAgyAccountsSection(c *ui.Context, st *SettingsState) {
 						Gap(Space1).
 						Children(func() {
 							if accVal.QuotaReadAt == "" {
-								ui.Text(c, "尚未拉取额度").
+								ui.Text(c, locale.T("setExtAgyQuotaNotFetched")).
 									FontSize(uiFont(TypeFootnote)).
 									TextColor(ThemeSecondaryText(c))
 							} else {
 								if accVal.QuotaStale {
-									ui.Text(c, "额度数据已过期").
+									ui.Text(c, locale.T("setExtAgyQuotaStale")).
 										FontSize(uiFont(TypeFootnote)).
 										TextColor(ThemeDanger(c))
 								}
@@ -555,7 +558,7 @@ func renderAgyAccountsSection(c *ui.Context, st *SettingsState) {
 									label string
 								}{
 									{quota.GroupGemini, "Gemini"},
-									{quota.GroupGemini + " 7d", "Gemini 周额度"},
+									{quota.GroupGemini + " 7d", locale.T("setExtAgyGeminiWeekly")},
 								}
 
 								for _, qk := range quotaKeys {
@@ -575,7 +578,7 @@ func renderAgyAccountsSection(c *ui.Context, st *SettingsState) {
 											if loc.Year() == now.Year() && loc.YearDay() == now.YearDay() {
 												resetStr = loc.Format("15:04")
 											} else {
-												resetStr = loc.Format("1月2日 15:04")
+												resetStr = loc.Format(locale.T("setExtDateTimeFmt"))
 											}
 											if qg.UsedPercent >= 100 && t.After(now) {
 												isCooling = true
@@ -592,20 +595,20 @@ func renderAgyAccountsSection(c *ui.Context, st *SettingsState) {
 												FontSize(uiFont(TypeFootnote)).
 												TextColor(ThemeSecondaryText(c))
 
-											usedText := fmt.Sprintf("已用 %.0f%%", qg.UsedPercent)
+											usedText := locale.T("setExtUsedPct", "pct", fmt.Sprintf("%.0f", qg.UsedPercent))
 											ui.Text(c, usedText).
 												FontSize(uiFont(TypeFootnote)).
 												FontWeight(500).
 												TextColor(ThemePrimaryText(c))
 
 											if resetStr != "" {
-												ui.Text(c, "(重置时间: "+resetStr+")").
+												ui.Text(c, locale.T("setExtAgyResetTimeParen", "time", resetStr)).
 													FontSize(uiFont(TypeCaption)).
 													TextColor(ThemeSecondaryText(c))
 											}
 
 											if isCooling {
-												ui.Text(c, fmt.Sprintf("冷却中，至 %s", coolingUntilStr)).
+												ui.Text(c, locale.T("setExtCoolingUntil", "time", coolingUntilStr)).
 													FontSize(uiFont(TypeCaption)).
 													FontWeight(500).
 													TextColor(ThemeDanger(c))
@@ -623,8 +626,9 @@ func renderAgyAccountsSection(c *ui.Context, st *SettingsState) {
 						Children(func() {
 							// 设为默认按钮（仅对非默认账号显示）
 							if !isDefault {
+								setDefaultLabel := locale.T("setExtSetDefault")
 								defBtn := ui.ButtonBase(c.Key(accKey+"-btn-setdefault")).
-									Label("设为默认").
+									Label(setDefaultLabel).
 									Radius(RadiusSM).
 									Padding(Space1, Space3)
 								if defBtn.Hovered() {
@@ -648,7 +652,7 @@ func renderAgyAccountsSection(c *ui.Context, st *SettingsState) {
 									}(accVal.ID)
 								}
 								defBtn.Children(func() {
-									ui.Text(c, "设为默认").
+									ui.Text(c, setDefaultLabel).
 										FontSize(uiFont(TypeFootnote)).
 										TextColor(ThemeAccent(c))
 								})
@@ -656,8 +660,9 @@ func renderAgyAccountsSection(c *ui.Context, st *SettingsState) {
 
 							// 重新登录：复用浏览器登录，系统账号的凭证来自宿主机，不提供。
 							if !isSystem {
+								reSignInLabel := locale.T("setExtReSignIn")
 								reloginBtn := ui.ButtonBase(c.Key(accKey+"-btn-relogin")).
-									Label("重新登录").
+									Label(reSignInLabel).
 									Radius(RadiusSM).
 									Padding(Space1, Space3)
 								if loginBrowserBusy {
@@ -672,7 +677,7 @@ func renderAgyAccountsSection(c *ui.Context, st *SettingsState) {
 									st.startBrowserLogin(accVal.ID)
 								}
 								reloginBtn.Children(func() {
-									ui.Text(c, "重新登录").
+									ui.Text(c, reSignInLabel).
 										FontSize(uiFont(TypeFootnote)).
 										TextColor(ThemeAccent(c))
 								})
@@ -683,19 +688,20 @@ func renderAgyAccountsSection(c *ui.Context, st *SettingsState) {
 							// 删除按钮处理
 							if isSystem {
 								// 系统账号不可删除：按钮禁用并文字提示
+								sysDelLabel := locale.T("setExtAgySystemCannotDelete")
 								delBtn := ui.ButtonBase(c.Key(accKey+"-btn-del-sys")).
-									Label("系统账号不可删除").
+									Label(sysDelLabel).
 									Radius(RadiusSM).
 									Padding(Space1, Space3).
 									Disabled(true)
 								delBtn.Children(func() {
-									ui.Text(c, "系统账号不可删除").
+									ui.Text(c, sysDelLabel).
 										FontSize(uiFont(TypeFootnote)).
 										TextColor(ThemeSecondaryText(c).Alpha(0.6))
 								})
 							} else if deleteConfirmID == accVal.ID {
 								// 二次确认态
-								confirmPrompt := "确定要删除此账号吗？"
+								confirmPrompt := locale.T("setExtAgyDeleteConfirm")
 								if deleteBoundInfo != "" {
 									confirmPrompt = deleteBoundInfo
 								}
@@ -704,8 +710,9 @@ func renderAgyAccountsSection(c *ui.Context, st *SettingsState) {
 									FontSize(uiFont(TypeFootnote)).
 									TextColor(ThemeDanger(c))
 
+								confirmDelLabel := locale.T("setExtConfirmDelete")
 								confirmBtn := ui.ButtonBase(c.Key("btn-del-confirm-"+accVal.ID)).
-									Label("确认删除").
+									Label(confirmDelLabel).
 									Radius(RadiusSM).
 									Padding(Space1, Space3).
 									Background(ThemeDanger(c).Alpha(0.15))
@@ -744,13 +751,14 @@ func renderAgyAccountsSection(c *ui.Context, st *SettingsState) {
 									}(accVal.ID)
 								}
 								confirmBtn.Children(func() {
-									ui.Text(c, "确认删除").
+									ui.Text(c, confirmDelLabel).
 										FontSize(uiFont(TypeFootnote)).
 										TextColor(ThemeDanger(c))
 								})
 
+								cancelLabel := locale.T("commonCancel")
 								cancelBtn := ui.ButtonBase(c.Key(accKey+"-btn-del-cancel")).
-									Label("取消").
+									Label(cancelLabel).
 									Radius(RadiusSM).
 									Padding(Space1, Space3)
 								if cancelBtn.Hovered() {
@@ -764,18 +772,18 @@ func renderAgyAccountsSection(c *ui.Context, st *SettingsState) {
 									st.invalidate()
 								}
 								cancelBtn.Children(func() {
-									ui.Text(c, "取消").
+									ui.Text(c, cancelLabel).
 										FontSize(uiFont(TypeFootnote)).
 										TextColor(ThemeSecondaryText(c))
 								})
 							} else if deleteBusyID == accVal.ID {
-								ui.Text(c, "正在删除…").
+								ui.Text(c, locale.T("setExtDeleting")).
 									FontSize(uiFont(TypeFootnote)).
 									TextColor(ThemeSecondaryText(c))
 							} else {
 								// 正常删除按钮
 								delBtn := ui.ButtonBase(c.Key("btn-del-"+accVal.ID)).
-									Label("删除账号 "+displayName).
+									Label(locale.T("setExtAgyDeleteAccountA11y", "name", displayName)).
 									Radius(RadiusSM).
 									Padding(Space1, Space3)
 								if delBtn.Hovered() {
@@ -783,9 +791,9 @@ func renderAgyAccountsSection(c *ui.Context, st *SettingsState) {
 								}
 								if delBtn.Clicked() && client != nil {
 									bound := client.AgyBoundConversations(accVal.ID)
-									prompt := "确定要删除此账号吗？"
+									prompt := locale.T("setExtAgyDeleteConfirm")
 									if len(bound) > 0 {
-										prompt = fmt.Sprintf("有 %d 个会话绑定在此账号，确定删除？", len(bound))
+										prompt = locale.T("setExtAgyDeleteConfirmBound", "count", len(bound))
 									}
 
 									st.mu.Lock()
@@ -798,7 +806,7 @@ func renderAgyAccountsSection(c *ui.Context, st *SettingsState) {
 									st.invalidate()
 								}
 								delBtn.Children(func() {
-									ui.Text(c, "删除").
+									ui.Text(c, locale.T("commonDelete")).
 										FontSize(uiFont(TypeFootnote)).
 										TextColor(ThemeDanger(c))
 								})
@@ -807,7 +815,7 @@ func renderAgyAccountsSection(c *ui.Context, st *SettingsState) {
 
 					// 行级错误显示
 					if errStr, ok := deleteErr[accVal.ID]; ok && errStr != "" {
-						ui.Text(c, "删除失败: "+errStr).
+						ui.Text(c, locale.T("setExtDeleteFailedColon", "err", errStr)).
 							FontSize(uiFont(TypeFootnote)).
 							TextColor(ThemeDanger(c))
 					}
@@ -826,13 +834,14 @@ func renderAgyAccountsSection(c *ui.Context, st *SettingsState) {
 
 // agyLoginSection 是「添加账号」卡片：浏览器一键登录入口。
 var agyLoginSection = settingsSection{
-	ID:    "sec-agy-login",
-	Title: "添加账号",
+	ID:        "sec-agy-login",
+	Title:     "添加账号",
+	TitleFunc: func(*SettingsState) string { return locale.T("setExtAgySecAddAccount") },
 	Rows: []setting{{
-		ID:      "row-agy-browser-login",
-		Title:   "浏览器授权登录",
-		Aliases: []string{"浏览器登录", "供应商", "登录", "账号", "浏览器"},
-		Control: customFullWidth(renderAgyBrowserLoginBody),
+		ID:       "row-agy-browser-login",
+		TitleKey: "setExtAgyBrowserAuthLogin",
+		Aliases:  []string{"浏览器登录", "供应商", "登录", "账号", "浏览器"},
+		Control:  customFullWidth(renderAgyBrowserLoginBody),
 	}},
 }
 
@@ -852,8 +861,9 @@ func renderAgyBrowserLoginBody(c *ui.Context, st *SettingsState) {
 				Gap(Space3).
 				AlignItems(ui.Center).
 				Children(func() {
+					browserLoginLabel := locale.T("setExtAgyBrowserLogin")
 					startBtn := ui.ButtonBase(c.Key("agy-btn-browser-start")).
-						Label("浏览器登录").
+						Label(browserLoginLabel).
 						Radius(RadiusSM).
 						Padding(Space2, Space4).
 						Background(ThemeAccent(c).Alpha(0.12))
@@ -866,9 +876,9 @@ func renderAgyBrowserLoginBody(c *ui.Context, st *SettingsState) {
 						st.startBrowserLogin("")
 					}
 					startBtn.Children(func() {
-						btnText := "浏览器登录"
+						btnText := browserLoginLabel
 						if busy {
-							btnText = "等待浏览器登录…"
+							btnText = locale.T("setExtAgyWaitingBrowserLogin")
 						}
 						ui.Text(c, btnText).
 							FontSize(uiFont(TypeBody)).
@@ -877,8 +887,9 @@ func renderAgyBrowserLoginBody(c *ui.Context, st *SettingsState) {
 					})
 
 					if busy {
+						cancelLabel := locale.T("commonCancel")
 						cancelBtn := ui.ButtonBase(c.Key("agy-btn-browser-cancel")).
-							Label("取消").
+							Label(cancelLabel).
 							Radius(RadiusSM).
 							Padding(Space2, Space4)
 						if cancelBtn.Hovered() {
@@ -897,7 +908,7 @@ func renderAgyBrowserLoginBody(c *ui.Context, st *SettingsState) {
 							st.invalidate()
 						}
 						cancelBtn.Children(func() {
-							ui.Text(c, "取消").
+							ui.Text(c, cancelLabel).
 								FontSize(uiFont(TypeBody)).
 								TextColor(ThemeSecondaryText(c))
 						})
@@ -920,7 +931,7 @@ func renderAgyCopyButton(c *ui.Context, st *SettingsState, key, text, label stri
 	copied := agyClipboardCopied(st, key)
 	shown := label
 	if copied {
-		shown = "已复制"
+		shown = locale.T("commonCopied")
 	}
 	CopyButton(c, CopyButtonProps{
 		Key: "agy-btn-copy-" + key, Label: label, Text: shown, Mode: CopyText, Copied: copied,
@@ -947,37 +958,40 @@ func agyClipboardCopied(st *SettingsState, key string) bool {
 
 // agyStrategySection 是调度策略分节。
 var agyStrategySection = settingsSection{
-	ID:    "sec-agy-strategy",
-	Title: "调度策略",
+	ID:        "sec-agy-strategy",
+	Title:     "调度策略",
+	TitleFunc: func(*SettingsState) string { return locale.T("setExtAgySecStrategy") },
 	Rows: []setting{{
-		ID:      "sec-agy-routing-strategy",
-		Title:   "调度策略",
-		Aliases: []string{"账号", "负载均衡", "轮换"},
-		Control: customFullWidth(renderAgyStrategyBody),
+		ID:       "sec-agy-routing-strategy",
+		TitleKey: "setExtAgySecStrategy",
+		Aliases:  []string{"账号", "负载均衡", "轮换"},
+		Control:  customFullWidth(renderAgyStrategyBody),
 	}},
 }
 
 // agyAffinitySection 是会话保持模式分节。
 var agyAffinitySection = settingsSection{
-	ID:    "sec-agy-affinity",
-	Title: "会话保持模式",
+	ID:        "sec-agy-affinity",
+	Title:     "会话保持模式",
+	TitleFunc: func(*SettingsState) string { return locale.T("setExtAgySecAffinity") },
 	Rows: []setting{{
-		ID:      "sec-agy-routing-affinity",
-		Title:   "会话保持模式",
-		Aliases: []string{"账号", "负载均衡", "会话"},
-		Control: customFullWidth(renderAgyAffinityBody),
+		ID:       "sec-agy-routing-affinity",
+		TitleKey: "setExtAgySecAffinity",
+		Aliases:  []string{"账号", "负载均衡", "会话"},
+		Control:  customFullWidth(renderAgyAffinityBody),
 	}},
 }
 
 // agyRoutingSection 是「调度」卡：配置保存失败的原因挂在对应开关行下方。
 var agyRoutingSection = settingsSection{
-	ID:    "sec-agy-routing",
-	Title: "调度",
+	ID:        "sec-agy-routing",
+	Title:     "调度",
+	TitleFunc: func(*SettingsState) string { return locale.T("setExtAgySecRouting") },
 	Rows: []setting{
 		{
-			ID:      "sec-agy-routing-sink",
-			Title:   "冷却后的账号排到最后",
-			Aliases: []string{"冷却账号", "账号", "额度", "队列", "冷却"},
+			ID:       "sec-agy-routing-sink",
+			TitleKey: "setExtAgySetSink",
+			Aliases:  []string{"冷却账号", "账号", "额度", "队列", "冷却"},
 			Control: toggleFunc(agyRoutingSinkValue, func(st *SettingsState, on bool) {
 				st.updateAgyRouting(func(cfg *multiaccount.Config) {
 					cfg.Sink = on
@@ -1005,7 +1019,7 @@ func agyRoutingStatus(st *SettingsState, _ bool) string {
 	if st.agy.routingErr == "" {
 		return ""
 	}
-	return "保存路由配置失败: " + st.agy.routingErr
+	return locale.T("setExtAgyRoutingSaveErr", "err", st.agy.routingErr)
 }
 
 // renderAgyStrategyBody 画调度策略选择器与当前策略的取舍说明。
@@ -1018,12 +1032,12 @@ func renderAgyStrategyBody(c *ui.Context, st *SettingsState) {
 		strategyStr = string(multiaccount.StrategySmart)
 	}
 	stratOptions := []visualPickerOption{
-		{value: string(multiaccount.StrategySmart), label: "智能调度", icon: IconBrain()},
-		{value: string(multiaccount.StrategyOrder), label: "序号优先", icon: IconListOrdered()},
-		{value: string(multiaccount.StrategyRotate), label: "轮询调度", icon: IconRepeat()},
-		{value: string(multiaccount.StrategyUsage), label: "低用量优先", icon: IconBatteryLow()},
-		{value: string(multiaccount.StrategyPace), label: "速率均摊", icon: IconEqual()},
-		{value: string(multiaccount.StrategyWeight), label: "加权轮询", icon: IconScale()},
+		{value: string(multiaccount.StrategySmart), label: locale.T("setExtAgyStratSmart"), icon: IconBrain()},
+		{value: string(multiaccount.StrategyOrder), label: locale.T("setExtAgyStratOrder"), icon: IconListOrdered()},
+		{value: string(multiaccount.StrategyRotate), label: locale.T("setExtAgyStratRotate"), icon: IconRepeat()},
+		{value: string(multiaccount.StrategyUsage), label: locale.T("setExtAgyStratUsage"), icon: IconBatteryLow()},
+		{value: string(multiaccount.StrategyPace), label: locale.T("setExtAgyStratPace"), icon: IconEqual()},
+		{value: string(multiaccount.StrategyWeight), label: locale.T("setExtAgyStratWeight"), icon: IconScale()},
 	}
 	ui.Column(c.Key("agy-strategy-control")).
 		FillWidth().
@@ -1047,9 +1061,9 @@ func renderAgyAffinityBody(c *ui.Context, st *SettingsState) {
 		affStr = string(multiaccount.AffinitySession)
 	}
 	affOptions := []visualPickerOption{
-		{value: string(multiaccount.AffinitySession), label: "会话内保持", icon: IconMagnet()},
-		{value: string(multiaccount.AffinityTurn), label: "每轮重选", icon: IconShuffle()},
-		{value: string(multiaccount.AffinityStrict), label: "严格绑定", icon: IconAnchor()},
+		{value: string(multiaccount.AffinitySession), label: locale.T("setExtAgyAffSession"), icon: IconMagnet()},
+		{value: string(multiaccount.AffinityTurn), label: locale.T("setExtAgyAffTurn"), icon: IconShuffle()},
+		{value: string(multiaccount.AffinityStrict), label: locale.T("setExtAgyAffStrict"), icon: IconAnchor()},
 	}
 	ui.Column(c.Key("agy-affinity-control")).
 		FillWidth().
@@ -1073,7 +1087,7 @@ func (st *SettingsState) noteAgyQuotaRefresh(accID string, err error) {
 	if st.agy.rowErr == nil {
 		st.agy.rowErr = make(map[string]string)
 	}
-	st.agy.rowErr[accID] = "账号已添加，额度拉取失败：" + err.Error()
+	st.agy.rowErr[accID] = locale.T("setExtAgyQuotaFetchAfterAddErr", "err", err.Error())
 	st.mu.Unlock()
 }
 
@@ -1149,7 +1163,7 @@ func agyProviderSheetSections(st *SettingsState) []providerSheetSection {
 	return []providerSheetSection{
 		{
 			ID:    "sec-agy-accounts",
-			Title: "账号",
+			Title: locale.T("setExtAgySecAccounts"),
 			Render: func(c *ui.Context, st *SettingsState) {
 				renderAgyRefreshQuota(c, st)
 				renderAgyAccountsSection(c, st)
@@ -1158,37 +1172,37 @@ func agyProviderSheetSections(st *SettingsState) []providerSheetSection {
 		},
 		{
 			ID:    "sec-agy-channel",
-			Title: "通道",
+			Title: locale.T("setExtAgySecChannel"),
 			Render: func(c *ui.Context, st *SettingsState) {
-				renderSettingsSection(c, "sec-agy-channel", "通道", func() {
+				renderSettingsSection(c, "sec-agy-channel", locale.T("setExtAgySecChannel"), func() {
 					renderAgyChannelRow(c, st, st.isLocked("agy-enabled"))
 				})
 			},
 		},
 		{
 			ID:    "sec-agy-strategy",
-			Title: "调度策略",
+			Title: locale.T("setExtAgySecStrategy"),
 			Render: func(c *ui.Context, st *SettingsState) {
 				renderSettingsTreeSection(c, st, agyStrategySection, true)
 			},
 		},
 		{
 			ID:    "sec-agy-affinity",
-			Title: "会话保持模式",
+			Title: locale.T("setExtAgySecAffinity"),
 			Render: func(c *ui.Context, st *SettingsState) {
 				renderSettingsTreeSection(c, st, agyAffinitySection, true)
 			},
 		},
 		{
 			ID:    "sec-agy-routing",
-			Title: "调度",
+			Title: locale.T("setExtAgySecRouting"),
 			Render: func(c *ui.Context, st *SettingsState) {
 				renderSettingsTreeSection(c, st, agyRoutingSection, true)
 			},
 		},
 		{
 			ID:    "sec-agy-advanced-login",
-			Title: "终端登录",
+			Title: locale.T("setExtAgySecTerminalLogin"),
 			Render: func(c *ui.Context, st *SettingsState) {
 				renderSettingsTreeSection(c, st, agyTerminalLoginSection, true)
 			},
@@ -1208,10 +1222,10 @@ var agyTerminalLoginSection = settingsSection{
 	ID:    "sec-agy-advanced-login",
 	Title: "",
 	Rows: []setting{{
-		ID:      "row-agy-terminal-login",
-		Title:   "终端登录（备用）",
-		Aliases: []string{"终端登录（备用）", "供应商", "登录", "账号", "终端", "回调"},
-		Control: customFullWidth(renderAgyTerminalLoginBody),
+		ID:       "row-agy-terminal-login",
+		TitleKey: "setExtAgyTerminalLogin",
+		Aliases:  []string{"终端登录（备用）", "供应商", "登录", "账号", "终端", "回调"},
+		Control:  customFullWidth(renderAgyTerminalLoginBody),
 	}},
 }
 
@@ -1248,8 +1262,9 @@ func renderAgyTerminalLoginBody(c *ui.Context, st *SettingsState) {
 		Gap(Space3).
 		FillWidth().
 		Children(func() {
+			termLoginLabel := locale.T("setExtAgyTerminalLogin")
 			startTermBtn := ui.ButtonBase(c.Key("agy-btn-terminal-start")).
-				Label("终端登录（备用）").
+				Label(termLoginLabel).
 				Radius(RadiusSM).
 				Padding(Space2, Space4).
 				Background(ThemeHover(c))
@@ -1273,7 +1288,7 @@ func renderAgyTerminalLoginBody(c *ui.Context, st *SettingsState) {
 				st.invalidate()
 			}
 			startTermBtn.Children(func() {
-				ui.Text(c, "终端登录（备用）").
+				ui.Text(c, termLoginLabel).
 					FontSize(uiFont(TypeBody)).
 					TextColor(ThemePrimaryText(c))
 			})
@@ -1292,10 +1307,11 @@ func renderAgyTerminalLoginBody(c *ui.Context, st *SettingsState) {
 							AlignItems(ui.Center).
 							Gap(Space3).
 							Children(func() {
-								renderAgyCopyButton(c, st, "terminal-cmd", fullCmd, "复制命令")
+								renderAgyCopyButton(c, st, "terminal-cmd", fullCmd, locale.T("setExtCopyCommand"))
 
+								completeLoginLabel := locale.T("setExtAgyCompleteLogin")
 								adoptBtn := ui.ButtonBase(c.Key("agy-btn-terminal-adopt")).
-									Label("我已完成登录").
+									Label(completeLoginLabel).
 									Radius(RadiusSM).
 									Padding(Space2, Space4).
 									Background(ThemeAccent(c).Alpha(0.12))
@@ -1333,13 +1349,13 @@ func renderAgyTerminalLoginBody(c *ui.Context, st *SettingsState) {
 									}(terminalLoginID)
 								}
 								adoptBtn.Children(func() {
-									ui.Text(c, "我已完成登录").
+									ui.Text(c, completeLoginLabel).
 										FontSize(uiFont(TypeBody)).
 										TextColor(ThemeAccent(c))
 								})
 
 								if terminalLoginBusy {
-									ui.Text(c, "正在校验登录状态…").
+									ui.Text(c, locale.T("setExtAgyVerifyingLogin")).
 										FontSize(uiFont(TypeFootnote)).
 										TextColor(ThemeSecondaryText(c))
 								}

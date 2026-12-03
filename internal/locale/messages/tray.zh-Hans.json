@@ -1,0 +1,7 @@
+{
+  "trayShowWindow": "显示窗口",
+  "trayOpenSettings": "设置…",
+  "trayCheckUpdate": "检查更新…",
+  "trayRunning": "{count, plural, other {正在运行 # 个会话}}",
+  "trayQuit": "退出 MCode"
+}

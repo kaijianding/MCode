@@ -5,6 +5,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
 )
 
 var (
@@ -483,7 +484,7 @@ func openOrFocusTasksWindow(client Client, onReuse func(*chatState), initOpt Opt
 		)
 		state, content := buildTasksRoot(client, allOpts...)
 		win = mygo.NewWindow(mygo.WindowOptions{
-			Title:                "任务",
+			Title:                locale.T("sideFooterTasks"),
 			Width:                1140,
 			Height:               720,
 			MinWidth:             840,

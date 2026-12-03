@@ -4,6 +4,9 @@ import { SheetFrame } from './sheet/SheetFrame';
 
 import React from 'react';
 import { createPortal } from 'react-dom';
+import { useMessages } from '../i18n/LanguageProvider';
+import { commonMessages } from '../i18n/messages/common';
+import { componentsMessages } from '../i18n/messages/components';
 import { XMarkIcon } from './Icons';
 import { PlanMarkdown } from './PlanMarkdown';
 
@@ -22,10 +25,12 @@ export interface PlanReaderSheetProps {
 export const PlanReaderSheet: React.FC<PlanReaderSheetProps> = ({
   title,
   text,
-  eyebrow = '计划确认',
+  eyebrow,
   actions,
   onClose
 }) => {
+  const t = useMessages(componentsMessages);
+  const tc = useMessages(commonMessages);
   const closeRef = React.useRef<HTMLButtonElement | null>(null);
 
   React.useEffect(() => {
@@ -38,20 +43,20 @@ export const PlanReaderSheet: React.FC<PlanReaderSheetProps> = ({
 
         <div className="mb-3 flex w-full min-w-0 shrink-0 items-start justify-between gap-3">
           <div className="min-w-0 flex-1">
-            <p className="eyebrow truncate">{eyebrow}</p>
+            <p className="eyebrow truncate">{eyebrow ?? t.planConfirmationEyebrow}</p>
             <h2
               id="plan-reader-title"
               className="mt-0.5 break-words [overflow-wrap:anywhere] text-headline font-bold text-[var(--foreground)]"
             >
-              {title || '完整计划'}
+              {title || t.fullPlanTitle}
             </h2>
           </div>
           <button
             ref={closeRef}
             type="button"
             onClick={onClose}
-            aria-label="关闭"
-            title="关闭"
+            aria-label={tc.close}
+            title={tc.close}
             className="icon-button shrink-0 min-h-[44px] min-w-[44px]"
           >
             <XMarkIcon className="h-4 w-4" />

@@ -4,6 +4,8 @@
 // - LazyBoundary：把上面两个和 Suspense 合成一层，调用处只写一个标签
 
 import React from 'react';
+import { useMessages } from '../i18n/LanguageProvider';
+import { componentsMessages } from '../i18n/messages/components';
 import '../styles/skeleton.css';
 import { SheetFrame } from './sheet/SheetFrame';
 
@@ -11,7 +13,8 @@ export interface LazyFallbackProps {
   label?: string;
 }
 
-export function LazyFallback({ label = '加载中…' }: LazyFallbackProps) {
+export function LazyFallback({ label }: LazyFallbackProps) {
+  const t = useMessages(componentsMessages);
   return (
     <div
       role="status"
@@ -19,7 +22,7 @@ export function LazyFallback({ label = '加载中…' }: LazyFallbackProps) {
       className="flex items-center justify-center gap-2 px-4 py-6 text-xs text-[var(--foreground-muted)] select-none"
     >
       <span className="h-3.5 w-3.5 shrink-0 animate-spin rounded-full border-2 border-[var(--foreground-muted)] border-t-transparent" />
-      <span>{label}</span>
+      <span>{label ?? t.loadingEllipsis}</span>
     </div>
   );
 }
@@ -84,7 +87,8 @@ function ThreadSkeleton() {
  * 抽屉懒加载占位：按浮层出现（遮罩和卡片），不占页面流，消息列表不会因首次打开抽屉被挤动。
  * onRequestClose 传空函数：占位期间点遮罩不做任何事，等真实抽屉挂载后接管。
  */
-export function LazySheetFallback({ label = '加载中…', size = 'panel' }: LazySheetFallbackProps) {
+export function LazySheetFallback({ label, size = 'panel' }: LazySheetFallbackProps) {
+  const t = useMessages(componentsMessages);
   return (
     <SheetFrame
       onRequestClose={() => {}}
@@ -97,18 +101,34 @@ export function LazySheetFallback({ label = '加载中…', size = 'panel' }: La
         className="flex flex-1 items-center justify-center gap-2 px-4 py-6 text-xs text-[var(--foreground-muted)] select-none"
       >
         <span className="h-3.5 w-3.5 shrink-0 animate-spin rounded-full border-2 border-[var(--foreground-muted)] border-t-transparent" />
-        <span>{label}</span>
+        <span>{label ?? t.loadingEllipsis}</span>
       </div>
     </SheetFrame>
   );
 }
 
 /** 整屏懒加载占位：会话页这类全屏视图用它，避免加载瞬间出现空白或露出别的视图。 */
-export function LazyScreenFallback({ label = '加载中…', variant = 'list' }: LazyScreenFallbackProps) {
+export function LazyScreenFallback({ label, variant = 'list' }: LazyScreenFallbackProps) {
+  const t = useMessages(componentsMessages);
   return (
     <div className="flex min-h-0 flex-1 flex-col" role="status" aria-live="polite" aria-busy="true">
-      <span className="mc-skeleton-label">{label}</span>
+      <span className="mc-skeleton-label">{label ?? t.loadingEllipsis}</span>
       {variant === 'thread' ? <ThreadSkeleton /> : <ListSkeleton />}
+    </div>
+  );
+}
+
+function LazyErrorFallbackNotice() {
+  const t = useMessages(componentsMessages);
+  return (
+    <div
+      role="alert"
+      className="flex flex-col items-center justify-center gap-2 px-4 py-6 text-xs text-[var(--danger-foreground)]"
+    >
+      <span>{t.loadFailed}</span>
+      <button type="button" className="secondary-button" onClick={() => window.location.reload()}>
+        {t.reloadPage}
+      </button>
     </div>
   );
 }
@@ -132,17 +152,7 @@ export class LazyErrorBoundary extends React.Component<LazyErrorBoundaryProps, L
   render() {
     if (this.state.failed) {
       // 断网或版本更新后旧 chunk 已不存在时，import() 会一直失败，只能整页重新加载。
-      return (
-        <div
-          role="alert"
-          className="flex flex-col items-center justify-center gap-2 px-4 py-6 text-xs text-[var(--danger-foreground)]"
-        >
-          <span>加载失败</span>
-          <button type="button" className="secondary-button" onClick={() => window.location.reload()}>
-            重新加载
-          </button>
-        </div>
-      );
+      return <LazyErrorFallbackNotice />;
     }
     return this.props.children;
   }

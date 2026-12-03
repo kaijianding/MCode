@@ -13,6 +13,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 	"mcode/internal/git"
+	"mcode/internal/locale"
 )
 
 // prReviewItem 表示 pr-review 代码块中的单条审查意见。
@@ -107,13 +108,13 @@ func isPRReviewCardBusy(key prReviewCardStateKey) bool {
 func prReviewVerdictLabel(verdict string) string {
 	switch verdict {
 	case "merge":
-		return "可直接合并"
+		return locale.T("gitPRVerdictMerge")
 	case "fix":
-		return "修复后合并"
+		return locale.T("gitPRVerdictFix")
 	case "comment":
-		return "需作者修改"
+		return locale.T("gitPRVerdictComment")
 	case "close":
-		return "不建议合并"
+		return locale.T("gitPRVerdictClose")
 	default:
 		return ""
 	}
@@ -216,11 +217,11 @@ func parsePRReview(raw string) (prReviewResult, bool) {
 func prReviewCountText(blockingCount, suggestionCount int) string {
 	switch {
 	case blockingCount > 0 && suggestionCount > 0:
-		return fmt.Sprintf("%d 阻塞 · %d 建议", blockingCount, suggestionCount)
+		return locale.T("gitPRReviewCountsBoth", "blocking", blockingCount, "suggestion", suggestionCount)
 	case blockingCount > 0:
-		return fmt.Sprintf("%d 阻塞", blockingCount)
+		return locale.T("gitPRReviewCountsBlocking", "count", blockingCount)
 	case suggestionCount > 0:
-		return fmt.Sprintf("%d 建议", suggestionCount)
+		return locale.T("gitPRReviewCountsSuggestion", "count", suggestionCount)
 	default:
 		return ""
 	}
@@ -274,15 +275,15 @@ func formatPRReviewCommentBody(item prReviewItem) string {
 	var parts []string
 	if headline != "" {
 		if item.Severity == "blocking" {
-			headline = "[阻塞] " + headline
+			headline = locale.T("gitPRReviewBlockingPrefix", "headline", headline)
 		}
 		parts = append(parts, headline)
 	}
 	if impact != "" {
-		parts = append(parts, "影响："+impact)
+		parts = append(parts, locale.T("gitPRReviewImpactPrefix", "impact", impact))
 	}
 	if fix != "" {
-		parts = append(parts, "建议："+fix)
+		parts = append(parts, locale.T("gitPRReviewFixPrefix", "fix", fix))
 	}
 	return strings.Join(parts, "\n\n")
 }
@@ -382,7 +383,7 @@ func submitPRReviewCardComments(s *chatState, dp *diffPanelState, tid string, pr
 	}
 	client, ok := s.client.(reviewPRClient)
 	if !ok {
-		s.setToast("PR 审查不可用")
+		s.setToast(locale.T("gitPRReviewUnavailable"))
 		return
 	}
 	prComments := make([]git.PRReviewComment, 0, len(targets))
@@ -402,7 +403,7 @@ func submitPRReviewCardComments(s *chatState, dp *diffPanelState, tid string, pr
 		validTargets = append(validTargets, entry)
 	}
 	if len(prComments) == 0 {
-		s.setToast("缺少有效的文件路径或行号，无法发送到 PR")
+		s.setToast(locale.T("gitPRReviewMissingLocation"))
 		return
 	}
 
@@ -436,7 +437,7 @@ func submitPRReviewCardComments(s *chatState, dp *diffPanelState, tid string, pr
 		}
 		prReviewStateMu.Unlock()
 		if err != nil {
-			s.setToast("发到 PR 失败：" + err.Error())
+			s.setToast(locale.T("gitPRReviewPublishFailed", "err", err.Error()))
 			return
 		}
 		rawItems := make([]prReviewItem, 0, len(validTargets))
@@ -446,18 +447,18 @@ func submitPRReviewCardComments(s *chatState, dp *diffPanelState, tid string, pr
 		diffPanelMu.Lock()
 		deleteMatchingPRReviewDraftsLocked(dp, rawItems)
 		diffPanelMu.Unlock()
-		s.setToast("已发到 PR")
+		s.setToast(locale.T("gitPRReviewSent"))
 	}()
 }
 
 func renderPRReviewStatusCapsule(c *ui.Context, key string, status prReviewStatus) {
 	switch status {
 	case prReviewStatusAgent:
-		Capsule(c, CapsuleProps{Key: key, Text: "已交给 agent", Tone: ToneAccent, Size: ControlXS})
+		Capsule(c, CapsuleProps{Key: key, Text: locale.T("gitPRReviewAssignedAgent"), Tone: ToneAccent, Size: ControlXS})
 	case prReviewStatusSent:
-		Capsule(c, CapsuleProps{Key: key, Text: "已发到 PR", Icon: IconCheck(), Tone: ToneSuccess, Size: ControlXS})
+		Capsule(c, CapsuleProps{Key: key, Text: locale.T("gitPRReviewSent"), Icon: IconCheck(), Tone: ToneSuccess, Size: ControlXS})
 	case prReviewStatusIgnored:
-		Capsule(c, CapsuleProps{Key: key, Text: "已忽略", Tone: ToneNeutral, Size: ControlXS})
+		Capsule(c, CapsuleProps{Key: key, Text: locale.T("gitPRReviewIgnored"), Tone: ToneNeutral, Size: ControlXS})
 	}
 }
 
@@ -469,12 +470,12 @@ func renderPRReviewPatchBlock(c *ui.Context, itemKey, patch, codeFont string, di
 		Background(ThemeSurfaceMain(c)).
 		Clip().
 		Children(func() {
-			toggleText := "展开"
+			toggleText := locale.T("gitExpand")
 			if diffOpen {
-				toggleText = "收起"
+				toggleText = locale.T("gitCollapse")
 			}
 			toggleBtn := ui.ButtonBase(c.Key(itemKey+"-patch-toggle")).
-				Label("参考改法").
+				Label(locale.T("gitPRReviewSuggestedFix")).
 				FillWidth().
 				MinHeight(ControlSM).
 				Padding(Space1, Space3).
@@ -486,7 +487,7 @@ func renderPRReviewPatchBlock(c *ui.Context, itemKey, patch, codeFont string, di
 				toggleBtn.Background(ThemeOverlayHover(c))
 			}
 			toggleBtn.Children(func() {
-				ui.Text(c, "参考改法").
+				ui.Text(c, locale.T("gitPRReviewSuggestedFix")).
 					FontSize(scaledFont(TypeCaption)).
 					TextColor(ThemeSecondaryText(c)).
 					Unselectable()
@@ -582,7 +583,7 @@ func renderPRReviewIssueRow(
 						if st.status == prReviewStatusPending {
 							checked := st.selected
 							cb := ui.Checkbox(c.Key(itemKey+"-select"), &checked, "").
-								Label(fmt.Sprintf("选择第 %d 条", entry.index+1))
+								Label(locale.T("gitPRReviewSelectItem", "n", entry.index+1))
 							if cb.Changed() {
 								updatePRReviewItemState(stateKey, func(cur *prReviewItemUIState) {
 									cur.selected = checked
@@ -687,7 +688,7 @@ func renderPRReviewIssueRow(
 						AlignItems(ui.Start).
 						Gap(Space3).
 						Children(func() {
-							ui.Text(c, "影响").
+							ui.Text(c, locale.T("gitPRReviewImpactLabel")).
 								FontSize(scaledFont(TypeFootnote)).
 								TextColor(ThemeTertiaryText(c)).
 								SingleLine().
@@ -708,7 +709,7 @@ func renderPRReviewIssueRow(
 						AlignItems(ui.Start).
 						Gap(Space3).
 						Children(func() {
-							ui.Text(c, "建议").
+							ui.Text(c, locale.T("gitPRReviewSuggestionLabel")).
 								FontSize(scaledFont(TypeFootnote)).
 								TextColor(ThemeTertiaryText(c)).
 								SingleLine().
@@ -741,8 +742,8 @@ func renderPRReviewIssueRow(
 						if st.status != prReviewStatusPending {
 							Button(c, ButtonOpts{
 								Key:     itemKey + "-restore",
-								Text:    "恢复",
-								Label:   fmt.Sprintf("恢复第 %d 条", entry.index+1),
+								Text:    locale.T("gitRestore"),
+								Label:   locale.T("gitPRReviewRestoreItem", "n", entry.index+1),
 								Variant: ButtonGhost,
 								Size:    ControlSM,
 								OnClick: func() {
@@ -756,8 +757,8 @@ func renderPRReviewIssueRow(
 						}
 						Button(c, ButtonOpts{
 							Key:     itemKey + "-agent-fix",
-							Text:    "让 agent 修复",
-							Label:   fmt.Sprintf("让 agent 修复第 %d 条", entry.index+1),
+							Text:    locale.T("gitPRReviewFixWithAgent"),
+							Label:   locale.T("gitPRReviewFixItemWithAgent", "n", entry.index+1),
 							Icon:    IconSparkles(),
 							Variant: ButtonSecondary,
 							Size:    ControlSM,
@@ -775,8 +776,8 @@ func renderPRReviewIssueRow(
 						if inPRScope {
 							Button(c, ButtonOpts{
 								Key:      itemKey + "-send-pr",
-								Text:     "发到 PR",
-								Label:    fmt.Sprintf("将第 %d 条发到 PR", entry.index+1),
+								Text:     locale.T("gitPRReviewSendToPR"),
+								Label:    locale.T("gitPRReviewSendItemToPR", "n", entry.index+1),
 								Icon:     IconSend(),
 								Variant:  ButtonGhost,
 								Size:     ControlSM,
@@ -788,8 +789,8 @@ func renderPRReviewIssueRow(
 						}
 						Button(c, ButtonOpts{
 							Key:     itemKey + "-ignore",
-							Text:    "忽略",
-							Label:   fmt.Sprintf("忽略第 %d 条", entry.index+1),
+							Text:    locale.T("gitPRReviewIgnore"),
+							Label:   locale.T("gitPRReviewIgnoreItem", "n", entry.index+1),
 							Variant: ButtonGhost,
 							Size:    ControlSM,
 							OnClick: func() {
@@ -969,7 +970,7 @@ func renderPRReviewCard(c *ui.Context, s *chatState, b *markdown.CodeBlockView) 
 											Size: ControlXS,
 										})
 									} else if len(res.Comments) == 0 {
-										ui.Text(c, "没有发现问题").
+										ui.Text(c, locale.T("gitPRReviewNoIssues")).
 											FontSize(scaledFont(TypeCaption)).
 											TextColor(ThemeSecondaryText(c)).
 											Unselectable()
@@ -984,12 +985,12 @@ func renderPRReviewCard(c *ui.Context, s *chatState, b *markdown.CodeBlockView) 
 							copyKey := key + "-copy"
 							copied := copyFeedbackActive(copyKey, time.Now())
 							CopyButton(c, CopyButtonProps{
-								Key: copyKey, Label: "复制代码", Tooltip: "复制代码", Text: "复制",
+								Key: copyKey, Label: locale.T("gitCopyCode"), Tooltip: locale.T("gitCopyCode"), Text: locale.T("commonCopy"),
 								Copied: copied, Disabled: b.Open, Value: b.Code,
 								OnCopy: func() {
 									markCopyFeedback(s, copyKey)
 									if s != nil {
-										s.setToast("已复制")
+										s.setToast(locale.T("commonCopied"))
 									}
 								},
 							})
@@ -1008,12 +1009,12 @@ func renderPRReviewCard(c *ui.Context, s *chatState, b *markdown.CodeBlockView) 
 
 			renderPRReviewIssueGroup(
 				c, s, dp, cardKey, key+"-blocking",
-				"阻塞合并", ThemeDanger(c), blockingEntries,
+				locale.T("gitPRReviewBlockingGroup"), ThemeDanger(c), blockingEntries,
 				firstBlockingIdx, inPRScope, prNumber, busy, codeFont,
 			)
 			renderPRReviewIssueGroup(
 				c, s, dp, cardKey, key+"-suggestion",
-				"建议修复", ThemeWarning(c), suggestionEntries,
+				locale.T("gitPRReviewSuggestionsGroup"), ThemeWarning(c), suggestionEntries,
 				firstBlockingIdx, inPRScope, prNumber, busy, codeFont,
 			)
 
@@ -1031,7 +1032,7 @@ func renderPRReviewCard(c *ui.Context, s *chatState, b *markdown.CodeBlockView) 
 					if hasSelected {
 						Button(c, ButtonOpts{
 							Key:     key + "-fix-selected",
-							Text:    fmt.Sprintf("修复已选项（%d）", len(pendingSelected)),
+							Text:    locale.T("gitPRReviewFixSelectedCount", "count", len(pendingSelected)),
 							Icon:    IconSparkles(),
 							Variant: ButtonPrimary,
 							Size:    ControlSM,
@@ -1047,7 +1048,7 @@ func renderPRReviewCard(c *ui.Context, s *chatState, b *markdown.CodeBlockView) 
 						}
 						Button(c, ButtonOpts{
 							Key:     key + "-fix-blocking",
-							Text:    "修复阻塞项",
+							Text:    locale.T("gitPRReviewFixBlocking"),
 							Icon:    IconSparkles(),
 							Variant: blockingVariant,
 							Size:    ControlSM,
@@ -1063,7 +1064,7 @@ func renderPRReviewCard(c *ui.Context, s *chatState, b *markdown.CodeBlockView) 
 						}
 						Button(c, ButtonOpts{
 							Key:     key + "-fix-all",
-							Text:    "全部修复",
+							Text:    locale.T("gitPRReviewFixAll"),
 							Icon:    IconSparkles(),
 							Variant: allVariant,
 							Size:    ControlSM,
@@ -1074,7 +1075,7 @@ func renderPRReviewCard(c *ui.Context, s *chatState, b *markdown.CodeBlockView) 
 					}
 					Button(c, ButtonOpts{
 						Key:     key + "-re-review",
-						Text:    "复审",
+						Text:    locale.T("gitPRReviewReReview"),
 						Icon:    IconRefreshCw(),
 						Variant: ButtonGhost,
 						Size:    ControlSM,
@@ -1092,8 +1093,8 @@ func renderPRReviewCard(c *ui.Context, s *chatState, b *markdown.CodeBlockView) 
 					if inPRScope && len(res.Comments) > 0 {
 						Button(c, ButtonOpts{
 							Key:      key + "-publish-all",
-							Text:     "发到 PR",
-							Label:    "发全部到 PR",
+							Text:     locale.T("gitPRReviewSendToPR"),
+							Label:    locale.T("gitPRReviewSendAllToPR"),
 							Icon:     IconSend(),
 							Variant:  ButtonSecondary,
 							Size:     ControlSM,
@@ -1111,7 +1112,7 @@ func renderPRReviewCard(c *ui.Context, s *chatState, b *markdown.CodeBlockView) 
 						}
 						Button(c, ButtonOpts{
 							Key:      key + "-merge-pr",
-							Text:     "合并 PR",
+							Text:     locale.T("gitPRReviewMergePR"),
 							Icon:     IconCheck(),
 							Variant:  mergeVariant,
 							Size:     ControlSM,

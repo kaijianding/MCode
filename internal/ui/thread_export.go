@@ -14,6 +14,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"mcode/internal/fsutil"
+	"mcode/internal/locale"
 )
 
 // 会话导出（/export 命令）：把会话元数据与消息写成 Markdown、HTML 或 JSON 文件。
@@ -519,9 +520,9 @@ var saveExportDialog func(defaultPath string) (string, error) = defaultSaveExpor
 // defaultSaveExportDialog 唤起系统原生保存对话框，返回用户选择的路径；取消时路径为空。
 func defaultSaveExportDialog(defaultPath string) (string, error) {
 	path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
-		Title:       "导出会话",
+		Title:       locale.T("tlExportDialogTitle"),
 		DefaultPath: defaultPath,
-		ButtonLabel: "导出",
+		ButtonLabel: locale.T("tlExportButton"),
 		Filters: []mygo.FileFilter{
 			{Name: "Markdown", Extensions: []string{"md"}},
 			{Name: "HTML", Extensions: []string{"html"}},
@@ -549,7 +550,7 @@ func (s *chatState) exportThread(threadID string) {
 	}
 	if id == "" {
 		s.mu.Unlock()
-		s.setToast("没有可导出的会话")
+		s.setToast(locale.T("tlExportNoChat"))
 		return
 	}
 	var thread Thread
@@ -569,20 +570,20 @@ func (s *chatState) exportThread(threadID string) {
 		thread = Thread{ID: id}
 	}
 
-	s.setToast("正在导出…")
+	s.setToast(locale.T("tlExportInProgress"))
 	go func() {
 		// 无论成功、取消还是失败，结束时都刷新一次界面。
 		defer s.invalidate()
 
 		if client == nil {
-			s.setToast("导出失败: 会话客户端未初始化")
+			s.setToast(locale.T("tlExportClientUninitialized"))
 			return
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), threadExportHistoryTimeout)
 		msgs, err := client.History(ctx, id)
 		cancel()
 		if err != nil {
-			s.setToast("导出失败: " + err.Error())
+			s.setToast(locale.T("tlExportFailed", "err", err.Error()))
 			return
 		}
 
@@ -593,7 +594,7 @@ func (s *chatState) exportThread(threadID string) {
 		defaultPath := filepath.Join(downloadsDir(), threadExportFileName(thread.Title, ".md"))
 		path, err := saver(defaultPath)
 		if err != nil {
-			s.setToast("导出失败: " + err.Error())
+			s.setToast(locale.T("tlExportFailed", "err", err.Error()))
 			return
 		}
 		if path == "" {
@@ -601,10 +602,10 @@ func (s *chatState) exportThread(threadID string) {
 		}
 
 		if err := writeThreadExport(path, thread, msgs, time.Now()); err != nil {
-			s.setToast("导出失败: " + err.Error())
+			s.setToast(locale.T("tlExportFailed", "err", err.Error()))
 			return
 		}
-		s.setToast("已导出到 " + path)
+		s.setToast(locale.T("tlExportSucceeded", "path", path))
 	}()
 }
 
@@ -641,7 +642,7 @@ func (s *chatState) copyThreadMarkdown(c *ui.Context, threadID string) {
 	}
 	if id == "" {
 		s.mu.Unlock()
-		s.setToast("没有可复制的会话")
+		s.setToast(locale.T("tlCopyNoChat"))
 		return
 	}
 	thread, msgs, needFetch := threadCopySource(id, s.selectedThreadID, s.threads, s.messages)
@@ -655,17 +656,17 @@ func (s *chatState) copyThreadMarkdown(c *ui.Context, threadID string) {
 		return
 	}
 
-	s.setToast("正在复制…")
+	s.setToast(locale.T("tlCopyInProgress"))
 	go func() {
 		if client == nil {
-			s.setToast("复制失败：会话客户端未初始化")
+			s.setToast(locale.T("tlCopyClientUninitialized"))
 			return
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), threadExportHistoryTimeout)
 		msgs, err := client.History(ctx, id)
 		cancel()
 		if err != nil {
-			s.setToast("复制失败：" + err.Error())
+			s.setToast(locale.T("tlCopyFailed", "err", err.Error()))
 			return
 		}
 		mygo.RunOnMain(func() {
@@ -680,8 +681,8 @@ func (s *chatState) writeThreadMarkdownClipboard(services ui.Services, thread Th
 	md, trimmed := buildThreadExportMarkdownBudgeted(thread, msgs, time.Now(), threadExportBudgetChars)
 	services.WriteClipboard(md)
 	if trimmed {
-		s.setToast("已复制会话 Markdown（内容过长，已按长度预算降级）")
+		s.setToast(locale.T("tlCopyChatMarkdownTrimmed"))
 		return
 	}
-	s.setToast("已复制会话 Markdown")
+	s.setToast(locale.T("tlCopyChatMarkdown"))
 }

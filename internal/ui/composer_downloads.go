@@ -11,6 +11,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
 )
 
 // downloadEntry 表示 ~/Downloads 目录中的单个文件条目。
@@ -156,7 +157,7 @@ var pickFilesDialog func() ([]string, bool, error) = defaultPickFiles
 
 func defaultPickFiles() ([]string, bool, error) {
 	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
-		Title:    "选择文件",
+		Title:    locale.T("cmpDownloadsSelectFile"),
 		Multiple: true,
 	})
 	if err != nil {
@@ -185,7 +186,7 @@ func promptChooseFiles(s *chatState) {
 		)
 		paths, ok, err = picker()
 		if err != nil {
-			s.setToast("选择文件失败: " + err.Error())
+			s.setToast(locale.T("cmpDownloadsSelectFailed", "err", err.Error()))
 			return
 		}
 		if !ok || len(paths) == 0 {
@@ -223,7 +224,7 @@ func renderDownloadsPanel(c *ui.Context, s *chatState, onDone func()) {
 	panel.Children(func() {
 		// 可折叠分组标题栏：带箭头，点击展开/收起列表。
 		hdrBtn := ui.ButtonBase(c.Key("composer-downloads-header-btn")).
-			Label("最近下载").
+			Label(locale.T("cmpDownloadsRecent")).
 			Expanded(expanded).
 			FillWidth().
 			Height(ControlSM).
@@ -236,7 +237,7 @@ func renderDownloadsPanel(c *ui.Context, s *chatState, onDone func()) {
 		composerHoverBg(c, hdrBtn, hdrBtn.Hovered())
 		focusRing(c, hdrBtn)
 		hdrBtn.Children(func() {
-			ui.Text(c, "最近下载").
+			ui.Text(c, locale.T("cmpDownloadsRecent")).
 				FontSize(uiFont(TypeCaption)).
 				FontWeight(weightFor(c, 500)).
 				TextColor(ThemeSecondaryText(c))
@@ -263,14 +264,14 @@ func renderDownloadsPanel(c *ui.Context, s *chatState, onDone func()) {
 		motionUnfoldBody(c, "composer-downloads-body", expanded, func() {
 			items, err := getCachedDownloads(s)
 			if err != nil {
-				ui.Text(c, "读取下载目录失败: "+err.Error()).
+				ui.Text(c, locale.T("cmpDownloadsReadFailed", "err", err.Error())).
 					FontSize(uiFont(TypeFootnote)).
 					TextColor(ThemeDanger(c)).
 					Padding(Space2, Space2, Space2, Space2)
 				return
 			}
 			if len(items) == 0 {
-				ui.Text(c, "下载目录中没有文件").
+				ui.Text(c, locale.T("cmpDownloadsEmpty")).
 					FontSize(uiFont(TypeFootnote)).
 					TextColor(ThemeSecondaryText(c)).
 					Padding(Space2, Space2, Space2, Space2)

@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"math"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -15,6 +14,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/richtext"
 	"mcode/internal/agentconf"
+	"mcode/internal/locale"
 	"mcode/internal/openartifact"
 )
 
@@ -68,15 +68,24 @@ var slashCommandAliases = map[string][]string{
 	"open-artifact": {"artifact", "交付物", "创建", "做", "生成"},
 }
 
-// slashCommandArgHints 斜杠命令的参数示例或说明，key 为命令名（不带 '/'）。
-var slashCommandArgHints = map[string]string{
-	"model":   "打开模型选择",
-	"effort":  "low | medium | high",
-	"export":  "导出为 Markdown/JSON",
-	"copy":    "复制会话 Markdown",
-	"plan":    "<任务描述>",
-	"compact": "[保留重点]",
-	"forward": "转发到新会话",
+// slashCommandArgHintKeys 斜杠命令参数示例或说明的文案键，key 为命令名（不带 '/'）。
+var slashCommandArgHintKeys = map[string]string{
+	"model":   "cmpSlashHintModel",
+	"export":  "cmpSlashHintExport",
+	"copy":    "cmpSlashHintCopy",
+	"plan":    "cmpSlashHintPlan",
+	"compact": "cmpSlashHintCompact",
+	"forward": "cmpSlashHintForward",
+}
+
+func slashCommandArgHint(name string) string {
+	if name == "effort" {
+		return "low | medium | high"
+	}
+	if key := slashCommandArgHintKeys[name]; key != "" {
+		return locale.T(key)
+	}
+	return ""
 }
 
 // detectCompletion 检测草稿末尾的补全触发符及参数。
@@ -261,11 +270,11 @@ func slashCompletionItems(cmds []SlashCommand, query string) []completionItem {
 			items = append(items, slashCommandsToItems([]SlashCommand{*openArtifactCmd}, "")...)
 		}
 		if len(localCmds) > 0 {
-			items = append(items, completionItem{Label: "本地操作", Header: true})
+			items = append(items, completionItem{Label: locale.T("cmpSlashGroupLocal"), Header: true})
 			items = append(items, slashCommandsToItems(localCmds, "")...)
 		}
 		if len(sessionCmds) > 0 {
-			items = append(items, completionItem{Label: "会话与 Provider", Header: true})
+			items = append(items, completionItem{Label: locale.T("cmpSlashGroupSession"), Header: true})
 			items = append(items, slashCommandsToItems(sessionCmds, "")...)
 		}
 		return items
@@ -284,7 +293,7 @@ func slashCommandsToItems(cmds []SlashCommand, query string) []completionItem {
 			name := strings.ToLower(cmd.Name)
 			if !strings.HasPrefix(name, q) && !strings.Contains(name, q) {
 				if alias := matchingAlias(cmd.Name, q); alias != "" {
-					detail += "（别名 /" + alias + "）"
+					detail += locale.T("cmpSlashAliasSuffix", "alias", alias)
 				}
 			}
 		}
@@ -297,7 +306,7 @@ func slashCommandsToItems(cmds []SlashCommand, query string) []completionItem {
 			Detail:      detail,
 			Description: cmd.Detail,
 			Insert:      "/" + cmd.Name,
-			Hint:        slashCommandArgHints[cmd.Name],
+			Hint:        slashCommandArgHint(cmd.Name),
 			Icon:        icon,
 		}
 	}
@@ -411,7 +420,7 @@ func completionThreadUnavailableLocked(s *chatState, item completionItem) string
 			return ""
 		}
 	}
-	return "该会话已不存在"
+	return locale.T("cmpCompleteChatMissing")
 }
 
 // completionThreadUnavailable 是渲染路径用的版本：自行加锁。
@@ -682,7 +691,7 @@ func (s *chatState) updateCompletion(threadID string) {
 				s.completionItems = items
 				s.ensureSelectableCompletionLocked()
 			} else {
-				s.toastMessage = "补全加载失败: " + err.Error()
+				s.toastMessage = locale.T("cmpCompleteLoadFailed", "err", err.Error())
 			}
 		}
 		s.mu.Unlock()
@@ -891,7 +900,7 @@ func expandDraftThreadMentions(text string, mentions []ThreadMention, titleOf fu
 		}
 		title := m.Title
 		if title == "" {
-			title = "未命名会话"
+			title = locale.T("cmpUntitledChat")
 		}
 		key := "@" + strings.Map(mentionTitleRune, title)
 		if _, seen := keys[key]; seen {
@@ -1352,14 +1361,14 @@ const composerCompletePreviewH = ControlMD + Hairline
 func completionEmptyLabel(kind completionKind, scope string) string {
 	switch kind {
 	case completionSkill:
-		return "没有匹配的技能"
+		return locale.T("cmpCompleteNoSkillMatch")
 	case completionMention:
 		if scope == "thread" {
-			return "没有匹配的会话"
+			return locale.T("cmpCompleteNoChatMatch")
 		}
-		return "没有匹配的文件"
+		return locale.T("cmpCompleteNoFileMatch")
 	default:
-		return "没有匹配的指令"
+		return locale.T("cmpCompleteNoCmdMatch")
 	}
 }
 
@@ -1383,13 +1392,13 @@ func completionItemIcon(kind completionKind, item completionItem) *ui.SVG {
 func completionSourceLabel(scope string) string {
 	switch strings.ToLower(strings.TrimSpace(scope)) {
 	case "project":
-		return "项目"
+		return locale.T("cmpScopeProject")
 	case "global":
-		return "全局"
+		return locale.T("cmpScopeGlobal")
 	case "external":
-		return "外部"
+		return locale.T("cmpScopeExternal")
 	case "builtin", "internal", "system":
-		return "内置"
+		return locale.T("cmpScopeBuiltin")
 	}
 	return ""
 }
@@ -1418,28 +1427,28 @@ func renderCompletionFooter(c *ui.Context, kind completionKind, artifactGrid boo
 			Gap(gap).
 			Children(func() {
 				if artifactGrid {
-					renderCompletionFooterHint(c, "composer-complete-footer-nav", "↑↓←→", "选择")
-					renderCompletionFooterHint(c, "composer-complete-footer-enter", "↵", "确认")
-					renderCompletionFooterHint(c, "composer-complete-footer-back", "⌫", "返回")
-					renderCompletionFooterHint(c, "composer-complete-footer-esc", "esc", "关闭")
+					renderCompletionFooterHint(c, "composer-complete-footer-nav", "↑↓←→", locale.T("cmpFooterSelect"))
+					renderCompletionFooterHint(c, "composer-complete-footer-enter", "↵", locale.T("commonConfirm"))
+					renderCompletionFooterHint(c, "composer-complete-footer-back", "⌫", locale.T("cmpBack"))
+					renderCompletionFooterHint(c, "composer-complete-footer-esc", "esc", locale.T("commonClose"))
 					return
 				}
-				renderCompletionFooterHint(c, "composer-complete-footer-nav", "↑↓", "选择")
+				renderCompletionFooterHint(c, "composer-complete-footer-nav", "↑↓", locale.T("cmpFooterSelect"))
 				switch kind {
 				case completionMention:
-					renderCompletionFooterHint(c, "composer-complete-footer-scope", "←→", "分类")
-					renderCompletionFooterHint(c, "composer-complete-footer-tab", "Tab", "插入")
-					renderCompletionFooterHint(c, "composer-complete-footer-enter", "↵", "打开/确认")
-					renderCompletionFooterHint(c, "composer-complete-footer-back", "⌫", "上级")
+					renderCompletionFooterHint(c, "composer-complete-footer-scope", "←→", locale.T("cmpFooterCategory"))
+					renderCompletionFooterHint(c, "composer-complete-footer-tab", "Tab", locale.T("cmpFooterInsert"))
+					renderCompletionFooterHint(c, "composer-complete-footer-enter", "↵", locale.T("cmpFooterOpenConfirm"))
+					renderCompletionFooterHint(c, "composer-complete-footer-back", "⌫", locale.T("cmpFooterParent"))
 				case completionSkill:
-					renderCompletionFooterHint(c, "composer-complete-footer-scope", "←→", "分类")
-					renderCompletionFooterHint(c, "composer-complete-footer-tab", "Tab", "补全")
-					renderCompletionFooterHint(c, "composer-complete-footer-enter", "↵", "确认")
+					renderCompletionFooterHint(c, "composer-complete-footer-scope", "←→", locale.T("cmpFooterCategory"))
+					renderCompletionFooterHint(c, "composer-complete-footer-tab", "Tab", locale.T("cmpFooterComplete"))
+					renderCompletionFooterHint(c, "composer-complete-footer-enter", "↵", locale.T("commonConfirm"))
 				default:
-					renderCompletionFooterHint(c, "composer-complete-footer-tab", "Tab", "补全")
-					renderCompletionFooterHint(c, "composer-complete-footer-enter", "↵", "确认")
+					renderCompletionFooterHint(c, "composer-complete-footer-tab", "Tab", locale.T("cmpFooterComplete"))
+					renderCompletionFooterHint(c, "composer-complete-footer-enter", "↵", locale.T("commonConfirm"))
 				}
-				renderCompletionFooterHint(c, "composer-complete-footer-esc", "esc", "关闭")
+				renderCompletionFooterHint(c, "composer-complete-footer-esc", "esc", locale.T("commonClose"))
 			})
 	})
 }
@@ -1516,15 +1525,16 @@ func consumeCopyThreadMarkdown() (string, bool) {
 }
 
 type scopeTabSpec struct {
-	ID    string
-	Label string
+	ID       string
+	Key      string
+	LabelKey string
 }
 
 var skillScopeTabSpecs = []scopeTabSpec{
-	{ID: "", Label: "全部"},
-	{ID: "project", Label: "项目"},
-	{ID: "global", Label: "全局"},
-	{ID: "external", Label: "外部"},
+	{ID: "", Key: "全部", LabelKey: "cmpScopeAll"},
+	{ID: "project", Key: "项目", LabelKey: "cmpScopeProject"},
+	{ID: "global", Key: "全局", LabelKey: "cmpScopeGlobal"},
+	{ID: "external", Key: "外部", LabelKey: "cmpScopeExternal"},
 }
 
 // renderCompletionScopeTabs 渲染补全浮层顶部的分段页签（'$' 与 '@' 共用）。
@@ -1561,9 +1571,14 @@ func renderCompletionScopeTabs(c *ui.Context, keyPrefix string, tabs []scopeTabS
 					tabEls := make([]ui.Element, len(tabs))
 					for i, tab := range tabs {
 						tabID := tab.ID
+						tabLabel := locale.T(tab.LabelKey)
+						keySuffix := tab.Key
+						if keySuffix == "" {
+							keySuffix = tab.ID
+						}
 						isSel := i == activeIdx
-						btn := ui.ButtonBase(c.Key(keyPrefix+"-"+tab.Label)).
-							Label(tab.Label).
+						btn := ui.ButtonBase(c.Key(keyPrefix+"-"+keySuffix)).
+							Label(tabLabel).
 							Height(ControlSM).
 							Padding(0, Space2).
 							Radius(RadiusXS).
@@ -1578,7 +1593,7 @@ func renderCompletionScopeTabs(c *ui.Context, keyPrefix string, tabs []scopeTabS
 							color = ThemePrimaryText(c)
 						}
 						btn.Children(func() {
-							text := ui.Text(c, tab.Label).
+							text := ui.Text(c, tabLabel).
 								FontSize(uiFont(TypeCaption)).
 								TextColor(color).
 								SingleLine()
@@ -1625,7 +1640,7 @@ func renderCompletionScopeTabs(c *ui.Context, keyPrefix string, tabs []scopeTabS
 
 // renderSkillScopeTabs 渲染 '$' 技能补全浮层顶部的来源分段标签：「全部」「项目」「全局」「外部」。
 func renderSkillScopeTabs(c *ui.Context, s *chatState, activeScope string, matchCount int) {
-	renderCompletionScopeTabs(c, "composer-skill-scope", skillScopeTabSpecs, activeScope, strconv.Itoa(matchCount)+" 项", &s.composerView.skillScopeIndicatorReady, func(id string) {
+	renderCompletionScopeTabs(c, "composer-skill-scope", skillScopeTabSpecs, activeScope, locale.T("cmpItemsCount", "count", matchCount), &s.composerView.skillScopeIndicatorReady, func(id string) {
 		s.mu.Lock()
 		if s.completionKind == completionSkill {
 			s.setSkillScopeLocked(id)
@@ -1658,13 +1673,13 @@ func completionPreviewText(kind completionKind, item completionItem) string {
 		cmdName := strings.TrimPrefix(item.Insert, "/")
 		hint := strings.TrimSpace(item.Hint)
 		if hint == "" {
-			hint = slashCommandArgHints[cmdName]
+			hint = slashCommandArgHint(cmdName)
 		}
 		if hint != "" {
-			parts = append(parts, "参数："+hint)
+			parts = append(parts, locale.T("cmpSlashParam", "hint", hint))
 		}
 		if aliases := slashCommandAliases[cmdName]; len(aliases) > 0 {
-			parts = append(parts, "别名：/"+strings.Join(aliases, " /"))
+			parts = append(parts, locale.T("cmpSlashAliases", "aliases", "/"+strings.Join(aliases, " /")))
 		}
 		return strings.Join(parts, "  ·  ")
 	}
@@ -1952,7 +1967,7 @@ func renderCompletionMenu(c *ui.Context, s *chatState, card ui.Element) {
 						leafCount++
 					}
 				}
-				countText := strconv.Itoa(leafCount) + " 项"
+				countText := locale.T("cmpItemsCount", "count", leafCount)
 				if (loading || mentionErr != "") && mentionTab != mentionTabThread {
 					countText = "—"
 				}
@@ -2042,7 +2057,7 @@ func renderCompletionMenu(c *ui.Context, s *chatState, card ui.Element) {
 							label := it.Label
 							if reason != "" {
 								// 失效行带上原因，便于定位；标题用次要色表示不可用。
-								label = "会话引用已失效 · " + reason
+								label = locale.T("cmpMentionExpiredChat", "reason", reason)
 							}
 							labelColor := ThemePrimaryText(c)
 							if reason != "" {
@@ -2109,7 +2124,7 @@ func renderCompletionMenu(c *ui.Context, s *chatState, card ui.Element) {
 						ui.Row(c.Key("composer-complete-loading")).
 							Padding(Space1, Space3).
 							Children(func() {
-								ui.Text(c, "正在加载…").
+								ui.Text(c, locale.T("cmpAttachReadingText")).
 									FontSize(uiFont(TypeFootnote)).
 									TextColor(ThemeSecondaryText(c))
 							})
@@ -2145,7 +2160,7 @@ func renderCompletionMenu(c *ui.Context, s *chatState, card ui.Element) {
 							Padding(Space1, Space3).
 							AlignItems(ui.Center).
 							Background(ThemeOverlay(c, OverlayFaint)).
-							Label("选中项说明").
+							Label(locale.T("cmpCompleteSelectedDesc")).
 							Children(func() {
 								if previewText != "" {
 									ui.Text(c, previewText).
@@ -2214,7 +2229,8 @@ func slashArgHintForDraft(draft string) (string, string, bool) {
 		return "", "", false
 	}
 	name := strings.ToLower(draft[1:spaceIdx])
-	hint, ok := slashCommandArgHints[name]
+	hint := slashCommandArgHint(name)
+	ok := hint != ""
 	if !ok || hint == "" {
 		return "", "", false
 	}
@@ -2324,6 +2340,7 @@ type artifactGridItem struct {
 	Icon  *ui.SVG
 }
 
+// artifactTypeLabels 保留给 scope 外的 artifacts_pane.go 使用；composer_complete.go 已改用 artifactTypeLabelKeys + locale.T。
 var artifactTypeLabels = map[string]string{
 	"data":          "看板",
 	"design":        "设计",
@@ -2334,6 +2351,18 @@ var artifactTypeLabels = map[string]string{
 	"sheets":        "表格",
 	"slides":        "幻灯片",
 	"whiteboard":    "白板",
+}
+
+var artifactTypeLabelKeys = map[string]string{
+	"data":          "cmpArtifactData",
+	"design":        "cmpArtifactDesign",
+	"design-system": "cmpArtifactDesignSystem",
+	"docs":          "cmpArtifactDocs",
+	"motion":        "cmpArtifactMotion",
+	"page":          "cmpArtifactPage",
+	"sheets":        "cmpArtifactSheets",
+	"slides":        "cmpArtifactSlides",
+	"whiteboard":    "cmpArtifactWhiteboard",
 }
 
 func artifactTypeIcon(id string) *ui.SVG {
@@ -2369,7 +2398,10 @@ func buildArtifactGridItems(types []openartifact.ArtifactType) []artifactGridIte
 			continue
 		}
 		key := strings.ToLower(id)
-		label := artifactTypeLabels[key]
+		var label string
+		if lk := artifactTypeLabelKeys[key]; lk != "" {
+			label = locale.T(lk)
+		}
 		if label == "" {
 			label = strings.TrimSpace(t.Name)
 		}
@@ -2451,7 +2483,7 @@ func (s *chatState) openRecentArtifact(threadID, artifactID string) {
 		err := oa.OpenArtifactOpen(ctx, threadID, artifactID)
 		cancel()
 		if err != nil {
-			s.setToast("打开作品失败: " + err.Error())
+			s.setToast(locale.T("cmpArtifactOpenFailed", "err", err.Error()))
 		}
 	}()
 }
@@ -2478,7 +2510,7 @@ func (s *chatState) exitArtifactGridLocked() {
 
 func (s *chatState) confirmArtifactGridLocked() string {
 	idx := s.artifactGridSelected
-	insert := "交付物"
+	insert := locale.T("cmpArtifactWord")
 	tag := "open-artifact"
 	if idx >= 0 && idx < len(s.artifactGridItems) {
 		item := s.artifactGridItems[idx]
@@ -2625,7 +2657,7 @@ func renderArtifactGrid(c *ui.Context, s *chatState, width float32, items []arti
 			Gap(Space2).
 			Children(func() {
 				backBtn := ui.ButtonBase(c.Key("composer-artifact-grid-back")).
-					Label("返回斜杠菜单").
+					Label(locale.T("cmpArtifactBackToSlash")).
 					Size(ControlSM, ControlSM).
 					Radius(RadiusSM).
 					Cursor(ui.CursorPointer).
@@ -2646,7 +2678,7 @@ func renderArtifactGrid(c *ui.Context, s *chatState, width float32, items []arti
 				backBtn.Children(func() {
 					ui.Icon(c, IconArrowLeft()).Size(IconSM, IconSM).TextColor(backColor)
 				})
-				ui.Text(c, "创建交付物").
+				ui.Text(c, locale.T("cmpArtifactCreateTitle")).
 					FontSize(uiFont(TypeFootnote)).
 					FontWeight(weightFor(c, 600)).
 					TextColor(ThemePrimaryText(c))
@@ -2664,7 +2696,7 @@ func renderArtifactGrid(c *ui.Context, s *chatState, width float32, items []arti
 						Padding(Space1, Space3).
 						AlignItems(ui.Center).
 						Children(func() {
-							ui.Text(c, "最近作品").
+							ui.Text(c, locale.T("cmpArtifactRecentTitle")).
 								FontSize(uiFont(TypeCaption)).
 								FontWeight(weightFor(c, 600)).
 								TextColor(ThemeTertiaryText(c))
@@ -2846,7 +2878,7 @@ func renderArtifactGrid(c *ui.Context, s *chatState, width float32, items []arti
 			Padding(skipPadTop, Space2, Space2, Space2).
 			Children(func() {
 				skipBtn := ui.Row(c.Key("composer-artifact-skip")).
-					Label("不指定类型，直接写需求").
+					Label(locale.T("cmpArtifactSkipType")).
 					FillWidth().
 					Height(RowHeight).
 					Padding(0, Space2).
@@ -2882,7 +2914,7 @@ func renderArtifactGrid(c *ui.Context, s *chatState, width float32, items []arti
 				}
 				skipBtn.Children(func() {
 					ui.Icon(c, IconSparkles()).Size(IconSM, IconSM).TextColor(iconColor).Shrink(0)
-					ui.Text(c, "不指定类型，直接写需求").
+					ui.Text(c, locale.T("cmpArtifactSkipType")).
 						FontSize(uiFont(TypeFootnote)).
 						TextColor(textColor).
 						SingleLine()

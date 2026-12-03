@@ -1,6 +1,9 @@
 // PR 审查报告卡片（Scheme A 单栏决策流 + 手风琴）与纯解析函数 parsePRReview。
 
 import React, { useState } from 'react';
+import { msg } from '../i18n';
+import { useMessages } from '../i18n/LanguageProvider';
+import { gitPanelsMessages } from '../i18n/messages/gitPanels';
 import { ChevronRightIcon } from './Icons';
 
 export type PRReviewVerdict = 'merge' | 'fix' | 'comment' | 'close';
@@ -31,13 +34,6 @@ export interface ParsedPRReview {
   blocking: PRReviewComment[];
   suggestions: PRReviewComment[];
 }
-
-const VERDICT_LABELS: Record<PRReviewVerdict, string> = {
-  merge: '可以合并',
-  fix: '修复后合并',
-  comment: '需作者修改',
-  close: '不建议合并'
-};
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -97,7 +93,7 @@ function parseCommentItem(rawItem: unknown): PRReviewComment | null {
 
   const body = typeof rawItem.body === 'string' ? rawItem.body.trim() : '';
   const explicitHeadline = typeof rawItem.headline === 'string' ? rawItem.headline.trim() : '';
-  const headline = explicitHeadline || firstNonEmptyLine(body) || path || '审查意见';
+  const headline = explicitHeadline || firstNonEmptyLine(body) || path || msg(gitPanelsMessages).reviewCommentFallbackHeadline;
 
   const impact = typeof rawItem.impact === 'string' ? rawItem.impact.trim() : '';
   const fix = typeof rawItem.fix === 'string' ? rawItem.fix.trim() : '';
@@ -169,9 +165,16 @@ export function parsePRReview(raw: string): ParsedPRReview | null {
     const { blocking, suggestions, comments } = groupComments(data);
     if (data.length > 0 && comments.length === 0) return null;
     const verdict = normalizeVerdict(undefined, blocking.length, comments.length);
+    const mt = msg(gitPanelsMessages);
+    const verdictLabels: Record<PRReviewVerdict, string> = {
+      merge: mt.verdictMerge,
+      fix: mt.verdictFix,
+      comment: mt.verdictComment,
+      close: mt.verdictClose
+    };
     return {
       verdict,
-      verdictLabel: VERDICT_LABELS[verdict],
+      verdictLabel: verdictLabels[verdict],
       reason: '',
       comments,
       blocking,
@@ -194,10 +197,17 @@ export function parsePRReview(raw: string): ParsedPRReview | null {
         ? data.summary.trim()
         : '';
   const verdict = normalizeVerdict(data.verdict, blocking.length, comments.length);
+  const mt = msg(gitPanelsMessages);
+  const verdictLabels: Record<PRReviewVerdict, string> = {
+    merge: mt.verdictMerge,
+    fix: mt.verdictFix,
+    comment: mt.verdictComment,
+    close: mt.verdictClose
+  };
 
   return {
     verdict,
-    verdictLabel: VERDICT_LABELS[verdict],
+    verdictLabel: verdictLabels[verdict],
     reason,
     comments,
     blocking,
@@ -242,21 +252,22 @@ function formatLocation(comment: PRReviewComment): string {
   return comment.line !== undefined ? `${comment.path}:${comment.line}` : comment.path;
 }
 
-function issueCountText(review: ParsedPRReview): string {
-  if (review.comments.length === 0) return '0 个问题';
+function issueCountText(review: ParsedPRReview, t = msg(gitPanelsMessages)): string {
+  if (review.comments.length === 0) return t.zeroIssues;
   if (review.blocking.length > 0 && review.suggestions.length > 0) {
-    return `${review.blocking.length} 阻塞 · ${review.suggestions.length} 建议`;
+    return t.blockingAndSuggestions(review.blocking.length, review.suggestions.length);
   }
   if (review.blocking.length > 0) {
-    return `${review.blocking.length} 个阻塞问题`;
+    return t.blockingCount(review.blocking.length);
   }
-  return `${review.suggestions.length} 条建议`;
+  return t.suggestionsCount(review.suggestions.length);
 }
 
 const PRReviewIssueRow: React.FC<{
   comment: PRReviewComment;
   defaultOpen?: boolean;
 }> = ({ comment, defaultOpen = false }) => {
+  const t = useMessages(gitPanelsMessages);
   const [open, setOpen] = useState(defaultOpen);
   const [diffOpen, setDiffOpen] = useState(false);
 
@@ -306,7 +317,7 @@ const PRReviewIssueRow: React.FC<{
                 <div className="grid grid-cols-[44px_1fr] gap-x-3 gap-y-1.5 text-mc-body">
                   {comment.impact && (
                     <>
-                      <span className="text-mc-footnote font-semibold text-mc-text-tertiary">影响</span>
+                      <span className="text-mc-footnote font-semibold text-mc-text-tertiary">{t.impactLabel}</span>
                       <span className="text-mc-text-secondary leading-relaxed select-text break-words">
                         {comment.impact}
                       </span>
@@ -314,7 +325,7 @@ const PRReviewIssueRow: React.FC<{
                   )}
                   {comment.fix && (
                     <>
-                      <span className="text-mc-footnote font-semibold text-mc-text-tertiary">建议</span>
+                      <span className="text-mc-footnote font-semibold text-mc-text-tertiary">{t.suggestionLabel}</span>
                       <span className="text-mc-text-secondary leading-relaxed select-text break-words">
                         {comment.fix}
                       </span>
@@ -338,8 +349,8 @@ const PRReviewIssueRow: React.FC<{
                     tabIndex={open ? undefined : -1}
                     className="w-full min-h-[36px] touch-hit-44 px-3 py-1.5 flex items-center justify-between text-mc-caption text-mc-text-secondary hover:bg-mc-overlay-hover hover:text-mc-text-primary transition-colors motion-reduce:transition-none"
                   >
-                    <span>参考改动片段</span>
-                    <span>{diffOpen ? '收起' : '展开'}</span>
+                    <span>{t.referencePatch}</span>
+                    <span>{diffOpen ? t.collapse : t.expand}</span>
                   </button>
                   <div
                     className={`pr-checks-collapse${diffOpen ? ' is-open border-t border-mc-hairline' : ''}`}
@@ -380,6 +391,13 @@ const PRReviewIssueRow: React.FC<{
 };
 
 export const PRReviewCard: React.FC<{ review: ParsedPRReview }> = ({ review }) => {
+  const t = useMessages(gitPanelsMessages);
+  const verdictLabels: Record<PRReviewVerdict, string> = {
+    merge: t.verdictMerge,
+    fix: t.verdictFix,
+    comment: t.verdictComment,
+    close: t.verdictClose
+  };
   const renderGroup = (
     title: string,
     dotColorClass: string,
@@ -423,10 +441,10 @@ export const PRReviewCard: React.FC<{ review: ParsedPRReview }> = ({ review }) =
             className="inline-flex items-center h-mc-control-xs px-2 rounded-mc-pill text-mc-caption font-semibold"
             style={verdictPillStyle(review.verdict)}
           >
-            {review.verdictLabel}
+            {verdictLabels[review.verdict] || review.verdictLabel}
           </span>
           <span className="text-mc-caption text-mc-text-secondary tabular-nums">
-            {issueCountText(review)}
+            {issueCountText(review, t)}
           </span>
         </div>
         {review.reason && (
@@ -438,12 +456,12 @@ export const PRReviewCard: React.FC<{ review: ParsedPRReview }> = ({ review }) =
 
       {review.comments.length === 0 ? (
         <div className="border-t border-mc-hairline px-4 py-3 text-mc-footnote text-mc-text-secondary">
-          无阻塞项与修改建议
+          {t.noBlockingOrSuggestions}
         </div>
       ) : (
         <>
-          {renderGroup('阻塞合并', 'bg-mc-danger', review.blocking, true)}
-          {renderGroup('建议修复', 'bg-mc-warning', review.suggestions, review.blocking.length === 0)}
+          {renderGroup(t.blockingMergeGroup, 'bg-mc-danger', review.blocking, true)}
+          {renderGroup(t.suggestedFixesGroup, 'bg-mc-warning', review.suggestions, review.blocking.length === 0)}
         </>
       )}
     </div>

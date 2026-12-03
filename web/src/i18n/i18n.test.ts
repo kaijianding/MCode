@@ -12,9 +12,24 @@ import { SettingsForm } from '../components/SettingsForm';
 import { getSettingsItems, matchSettingsItems } from '../components/settings/settingsIndex';
 import { getLang, msg, resolveLang, setLang } from './index';
 import { LanguageProvider } from './LanguageProvider';
+import { automationMessages } from './messages/automation';
 import { commonMessages } from './messages/common';
+import { componentsMessages } from './messages/components';
+import { composerMessages } from './messages/composer';
+import { composerPartsMessages } from './messages/composerParts';
+import { filesMessages } from './messages/files';
+import { gitMessages } from './messages/git';
+import { gitPanelsMessages } from './messages/gitPanels';
 import { headerMessages } from './messages/header';
+import { kanbanMessages } from './messages/kanban';
+import { memoryMessages } from './messages/memory';
 import { settingsMessages } from './messages/settings';
+import { settingsSectionsMessages } from './messages/settingsSections';
+import { swarmMessages } from './messages/swarm';
+import { threadMessages } from './messages/thread';
+import { threadListMessages } from './messages/threadList';
+import { threadViewMessages } from './messages/threadView';
+import { timelineMessages } from './messages/timeline';
 
 // 1. resolveLang 分支覆盖
 assert.equal(resolveLang('', 'en-US'), 'en');
@@ -40,9 +55,24 @@ try {
 
 // 3. 运行时遍历 messages 下所有模块，断言两种语言的键集合与值类型完全相同
 const messageModules = {
+  'automation.ts': automationMessages,
   'common.ts': commonMessages,
+  'components.ts': componentsMessages,
+  'composer.ts': composerMessages,
+  'composerParts.ts': composerPartsMessages,
+  'files.ts': filesMessages,
+  'git.ts': gitMessages,
+  'gitPanels.ts': gitPanelsMessages,
   'header.ts': headerMessages,
-  'settings.ts': settingsMessages
+  'kanban.ts': kanbanMessages,
+  'memory.ts': memoryMessages,
+  'settings.ts': settingsMessages,
+  'settingsSections.ts': settingsSectionsMessages,
+  'swarm.ts': swarmMessages,
+  'thread.ts': threadMessages,
+  'threadList.ts': threadListMessages,
+  'threadView.ts': threadViewMessages,
+  'timeline.ts': timelineMessages
 } as const;
 
 const messageFiles = readdirSync(new URL('./messages', import.meta.url))

@@ -2,6 +2,9 @@
 // 结构取自 ThreadMenuSheet 原头部；返回与关闭都由调用方决定语义（栈 pop 或关闭整个菜单）。
 
 import React from 'react';
+import { useLang } from '../../../i18n/LanguageProvider';
+import { commonMessages } from '../../../i18n/messages/common';
+import { threadMessages } from '../../../i18n/messages/thread';
 import { ChevronRightIcon, XMarkIcon } from '../../Icons';
 import type { MenuPageLeading } from './menuPageChrome';
 
@@ -30,8 +33,14 @@ export function MenuSheetHeader({
   onClose,
   trailing,
   showHandle = true,
-  closeLabel = '关闭菜单'
+  closeLabel
 }: MenuSheetHeaderProps) {
+  const lang = useLang();
+  // webP2ContextLogs.test.tsx 等测试会替换 React.useContext，非语言值时回落到 zh-Hans
+  const activeLang = lang === 'en' ? 'en' : 'zh-Hans';
+  const t = threadMessages[activeLang];
+  const c = commonMessages[activeLang];
+  const resolvedCloseLabel = closeLabel ?? t.closeMenu;
   const leadingAction = leading === 'close' ? onClose ?? onLeading : onLeading;
 
   return (
@@ -44,8 +53,8 @@ export function MenuSheetHeader({
               type="button"
               className="icon-button"
               onClick={leadingAction}
-              aria-label="返回上一页"
-              title="返回上一页"
+              aria-label={t.backToPreviousPage}
+              title={t.backToPreviousPage}
             >
               <ChevronRightIcon className="h-4 w-4 rotate-180" />
             </button>
@@ -55,8 +64,8 @@ export function MenuSheetHeader({
               type="button"
               className="icon-button"
               onClick={leadingAction}
-              aria-label={closeLabel}
-              title="关闭"
+              aria-label={resolvedCloseLabel}
+              title={c.close}
             >
               <XMarkIcon className="h-4 w-4" />
             </button>

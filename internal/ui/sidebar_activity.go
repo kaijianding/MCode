@@ -7,7 +7,9 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
 )
 
 // sidebarActivityState 保存侧边栏「动态视图」的开关状态，按 *chatState 附加
@@ -63,13 +65,19 @@ func (s *chatState) activityViewEnabled() bool {
 	return st.enabled
 }
 
-// activityGroupTitles 是动态视图的分组标题，按从新到旧的顺序。
-var activityGroupTitles = []string{"今天", "昨天", "过去 7 天", "更早"}
+// activityGroupTitleKeys 是动态视图的分组标题键，按从新到旧的顺序。
+var activityGroupTitleKeys = []string{
+	"sideActivityToday",
+	"sideActivityYesterday",
+	"sideActivityPast7Days",
+	"sideActivityEarlier",
+}
 
 // activityGroup 是动态视图里的一组会话。
 type activityGroup struct {
-	Title   string
-	Threads []Thread
+	TitleKey string
+	Title    string
+	Threads  []Thread
 }
 
 // startOfLocalDay 返回时间所在本地日历日的零点。
@@ -78,23 +86,27 @@ func startOfLocalDay(t time.Time) time.Time {
 	return time.Date(y, m, d, 0, 0, 0, 0, time.Local)
 }
 
-// activityGroupTitle 按本地日历日返回时间所属的动态视图分组标题。
-func activityGroupTitle(t, now time.Time) string {
+func activityGroupTitleKey(t, now time.Time) string {
 	if t.IsZero() {
-		return "更早"
+		return "sideActivityEarlier"
 	}
 	day := startOfLocalDay(t)
 	today := startOfLocalDay(now)
 	if !day.Before(today) {
-		return "今天"
+		return "sideActivityToday"
 	}
 	if !day.Before(today.AddDate(0, 0, -1)) {
-		return "昨天"
+		return "sideActivityYesterday"
 	}
 	if !day.Before(today.AddDate(0, 0, -6)) {
-		return "过去 7 天"
+		return "sideActivityPast7Days"
 	}
-	return "更早"
+	return "sideActivityEarlier"
+}
+
+// activityGroupTitle 按本地日历日返回时间所属的动态视图分组标题。
+func activityGroupTitle(t, now time.Time) string {
+	return locale.T(activityGroupTitleKey(t, now))
 }
 
 // isActivityHiddenHelper 判断会话是否为子代理（Swarm bee 等辅助会话）。
@@ -112,6 +124,7 @@ const activityGroupCacheMaxEntries = 32
 type activityGroupCacheKey struct {
 	fp      sidebarThreadsFingerprint
 	dayUnix int64
+	locale  string
 }
 
 type activityGroupCacheEntry struct {
@@ -136,6 +149,7 @@ func groupThreadsByActivity(threads []Thread, now time.Time) []activityGroup {
 	key := activityGroupCacheKey{
 		fp:      computeThreadsFingerprint(threads),
 		dayUnix: startOfLocalDay(now).Unix(),
+		locale:  i18n.Locale(),
 	}
 	activityGroupCacheMu.Lock()
 	for i := len(activityGroupCache) - 1; i >= 0; i-- {
@@ -147,7 +161,7 @@ func groupThreadsByActivity(threads []Thread, now time.Time) []activityGroup {
 	}
 	activityGroupCacheMu.Unlock()
 
-	buckets := make(map[string][]Thread, len(activityGroupTitles))
+	buckets := make(map[string][]Thread, len(activityGroupTitleKeys))
 	for _, th := range threads {
 		if isThreadDormantOrArchived(th) {
 			continue
@@ -155,19 +169,19 @@ func groupThreadsByActivity(threads []Thread, now time.Time) []activityGroup {
 		if isActivityHiddenHelper(th) {
 			continue
 		}
-		title := activityGroupTitle(th.UpdatedAt, now)
-		buckets[title] = append(buckets[title], th)
+		titleKey := activityGroupTitleKey(th.UpdatedAt, now)
+		buckets[titleKey] = append(buckets[titleKey], th)
 	}
-	groups := make([]activityGroup, 0, len(activityGroupTitles))
-	for _, title := range activityGroupTitles {
-		list := buckets[title]
+	groups := make([]activityGroup, 0, len(activityGroupTitleKeys))
+	for _, titleKey := range activityGroupTitleKeys {
+		list := buckets[titleKey]
 		if len(list) == 0 {
 			continue
 		}
 		sort.SliceStable(list, func(i, j int) bool {
 			return list[i].UpdatedAt.After(list[j].UpdatedAt)
 		})
-		groups = append(groups, activityGroup{Title: title, Threads: list})
+		groups = append(groups, activityGroup{TitleKey: titleKey, Title: locale.T(titleKey), Threads: list})
 	}
 	sidebarActivitySortBuilds.Add(1)
 
@@ -223,7 +237,7 @@ func renderSidebarNoResultsCard(c *ui.Context) {
 		AlignItems(ui.Center).
 		Children(func() {
 			EmptyState(c, EmptyStateProps{
-				Icon: IconSearch(), Title: "无结果",
+				Icon: IconSearch(), Title: locale.T("sideActivityNoResults"),
 			})
 		})
 }
@@ -266,12 +280,20 @@ func renderActivityThreadList(c *ui.Context, s *chatState, o sidebarActivityList
 			renderSidebarNoResultsCard(c)
 			return
 		}
-		EmptyState(c, EmptyStateProps{Title: "暂无会话", Compact: true}).Padding(Space1, sidebarEmptyPadX)
+		EmptyState(c, EmptyStateProps{Title: locale.T("sideActivityEmptyChats"), Compact: true}).Padding(Space1, sidebarEmptyPadX)
 		return
 	}
 
 	for gi, g := range groups {
-		renderActivityGroupHeader(c, g.Title, gi == 0, o.padX)
+		title := g.Title
+		if g.TitleKey != "" {
+			title = locale.T(g.TitleKey)
+		}
+		keyID := g.TitleKey
+		if keyID == "" {
+			keyID = title
+		}
+		renderActivityGroupHeader(c, title, keyID, gi == 0, o.padX)
 		for _, th := range g.Threads {
 			highlighted := o.query != "" &&
 				o.highlightIndex >= 0 && o.highlightIndex < len(o.matchingThreads) &&
@@ -293,12 +315,12 @@ func renderActivityThreadList(c *ui.Context, s *chatState, o sidebarActivityList
 }
 
 // renderActivityGroupHeader 渲染动态视图的小节标题（沿用次要色小号分组标题样式）。
-func renderActivityGroupHeader(c *ui.Context, title string, isFirst bool, padX float32) {
+func renderActivityGroupHeader(c *ui.Context, title, keyID string, isFirst bool, padX float32) {
 	top := Space4
 	if isFirst {
 		top = Space0
 	}
-	ui.Row(c.Key("activity-header-"+title)).
+	ui.Row(c.Key("activity-header-"+keyID)).
 		Padding(top, padX, Space1, padX).
 		AlignItems(ui.Center).
 		Children(func() {

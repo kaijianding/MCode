@@ -1,6 +1,9 @@
 package mcodeui
 
-import "github.com/egoist/mygo/ui"
+import (
+	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
+)
 
 // renderMessageMoreButton 渲染消息操作栏末尾的「⋯」更多按钮。
 //
@@ -11,8 +14,8 @@ import "github.com/egoist/mygo/ui"
 func renderMessageMoreButton(c *ui.Context, s *chatState, m Message) {
 	btn := IconButton(c.Key("msg-more-"+m.ID), IconButtonProps{
 		Icon:    IconMoreHorizontal(),
-		Label:   "更多",
-		Tooltip: "更多",
+		Label:   locale.T("commonMore"),
+		Tooltip: locale.T("commonMore"),
 		Variant: ButtonGhost,
 		Size:    ControlSM,
 		Muted:   true,

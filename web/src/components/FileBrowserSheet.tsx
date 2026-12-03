@@ -1,6 +1,9 @@
 // 移动端工作区文件树与安全预览抽屉组件（宿主提供 files.write 时支持内联编辑保存）
 
 import React, { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
+import { useMessages } from '../i18n/LanguageProvider';
+import { commonMessages } from '../i18n/messages/common';
+import { filesMessages } from '../i18n/messages/files';
 import type {
   RemoteFileEntry,
   RemoteFilesListResult,
@@ -119,6 +122,8 @@ export const FileBrowserSheetBody = React.forwardRef<ThreadMenuPageHandle, FileB
     { onClose, threadID, threadTitle, initialPath, onPathChange, onReference },
     ref
   ) {
+  const t = useMessages(filesMessages);
+  const tc = useMessages(commonMessages);
   const chrome = useMenuPageChrome();
   const {
     capabilities,
@@ -208,11 +213,11 @@ export const FileBrowserSheetBody = React.forwardRef<ThreadMenuPageHandle, FileB
   const loadDirectory = useCallback(
     async (subpath: string, reqId?: number) => {
       if (!hasFilesFeature || !hasListMethod) {
-        setDirectoryError('宿主未声明 files.read / files.list 能力');
+        setDirectoryError(t.filesCapabilityMissing);
         return;
       }
       if (!isConnected) {
-        setDirectoryError('未连接到 Mac，无法读取文件列表');
+        setDirectoryError(t.notConnectedFilesList);
         return;
       }
 
@@ -228,14 +233,14 @@ export const FileBrowserSheetBody = React.forwardRef<ThreadMenuPageHandle, FileB
         setDirectoryError(null);
       } catch (err) {
         if (requestIdRef.current !== id) return;
-        setDirectoryError(err instanceof Error ? err.message : '读取目录失败');
+        setDirectoryError(err instanceof Error ? err.message : t.loadDirectoryFailed);
       } finally {
         if (requestIdRef.current === id) {
           setDirectoryLoading(false);
         }
       }
     },
-    [hasFilesFeature, hasListMethod, isConnected, listThreadFiles, threadID]
+    [hasFilesFeature, hasListMethod, isConnected, listThreadFiles, t, threadID]
   );
 
   // 逐块读取并校验图片
@@ -249,7 +254,7 @@ export const FileBrowserSheetBody = React.forwardRef<ThreadMenuPageHandle, FileB
       }
 
       if (initialResult.totalBytes > MAX_IMAGE_BYTES) {
-        setFileError('图片大小超过 8 MiB 限制，不支持预览');
+        setFileError(t.imageOver8MiB);
         return;
       }
 
@@ -269,7 +274,7 @@ export const FileBrowserSheetBody = React.forwardRef<ThreadMenuPageHandle, FileB
         while (nextOffset != null && nextOffset < totalBytes) {
           if (fileRequestIdRef.current !== fileReqId) return;
           if (nextOffset <= currentOffset) {
-            throw new Error('图片读取偏移量异常');
+            throw new Error(t.imageOffsetError);
           }
           currentOffset = nextOffset;
 
@@ -277,10 +282,10 @@ export const FileBrowserSheetBody = React.forwardRef<ThreadMenuPageHandle, FileB
           if (fileRequestIdRef.current !== fileReqId) return;
 
           if (chunkResult.kind !== 'image' || !chunkResult.base64) {
-            throw new Error('读取图片分块失败');
+            throw new Error(t.imageChunkReadFailed);
           }
           if (chunkResult.totalBytes !== totalBytes || chunkResult.offset !== currentOffset) {
-            throw new Error('图片分块校验失败');
+            throw new Error(t.imageChunkVerifyFailed);
           }
 
           chunks.push(decodeBase64ToBytes(chunkResult.base64));
@@ -304,7 +309,7 @@ export const FileBrowserSheetBody = React.forwardRef<ThreadMenuPageHandle, FileB
       } catch (err) {
         if (fileRequestIdRef.current === fileReqId) {
           setImageSrc(null);
-          setFileError(err instanceof Error ? err.message : '加载图片失败');
+          setFileError(err instanceof Error ? err.message : t.loadImageFailed);
         }
       } finally {
         if (fileRequestIdRef.current === fileReqId) {
@@ -312,7 +317,7 @@ export const FileBrowserSheetBody = React.forwardRef<ThreadMenuPageHandle, FileB
         }
       }
     },
-    [readThreadFile, threadID]
+    [readThreadFile, t, threadID]
   );
 
   // 处理文件读取结果
@@ -361,11 +366,11 @@ export const FileBrowserSheetBody = React.forwardRef<ThreadMenuPageHandle, FileB
   const openFile = useCallback(
     async (filePath: string) => {
       if (!hasFilesFeature || !hasReadMethod) {
-        setFileError('宿主未声明 files.read 读文件能力');
+        setFileError(t.filesReadCapabilityMissing);
         return;
       }
       if (!isConnected) {
-        setFileError('未连接到 Mac，无法读取文件');
+        setFileError(t.notConnectedReadFile);
         return;
       }
 
@@ -387,7 +392,7 @@ export const FileBrowserSheetBody = React.forwardRef<ThreadMenuPageHandle, FileB
         handleFileReadResult(filePath, result, fileReqId);
       } catch (err) {
         if (fileRequestIdRef.current !== fileReqId) return;
-        setFileError(err instanceof Error ? err.message : '打开文件失败');
+        setFileError(err instanceof Error ? err.message : t.openFileFailed);
       } finally {
         if (fileRequestIdRef.current === fileReqId) {
           setFileLoading(false);
@@ -402,7 +407,8 @@ export const FileBrowserSheetBody = React.forwardRef<ThreadMenuPageHandle, FileB
       onPathChange,
       readThreadFile,
       threadID,
-      handleFileReadResult
+      handleFileReadResult,
+      t
     ]
   );
 
@@ -428,7 +434,7 @@ export const FileBrowserSheetBody = React.forwardRef<ThreadMenuPageHandle, FileB
       if (fileRequestIdRef.current !== fileReqId) return;
 
       if (result.kind !== 'text' || typeof result.text !== 'string') {
-        setFileError('读取文本分段失败');
+        setFileError(t.readTextChunkFailed);
         return;
       }
 
@@ -455,14 +461,14 @@ export const FileBrowserSheetBody = React.forwardRef<ThreadMenuPageHandle, FileB
       }
     } catch (err) {
       if (fileRequestIdRef.current === fileReqId) {
-        setFileError(err instanceof Error ? err.message : '加载更多文本失败');
+        setFileError(err instanceof Error ? err.message : t.loadMoreTextFailed);
       }
     } finally {
       if (fileRequestIdRef.current === fileReqId) {
         setFileLoadingMore(false);
       }
     }
-  }, [activeFile, fileNextOffset, fileLoadedBytes, readThreadFile, threadID]);
+  }, [activeFile, fileNextOffset, fileLoadedBytes, readThreadFile, t, threadID]);
 
   // 退出编辑：丢掉编辑态，回到只读预览
   const exitEditing = useCallback(() => {
@@ -574,7 +580,7 @@ export const FileBrowserSheetBody = React.forwardRef<ThreadMenuPageHandle, FileB
     async (filePath: string) => {
       const result = await readThreadFile(threadID, filePath, 0, MAX_TEXT_PREVIEW_BYTES);
       if (result.kind !== 'text' || typeof result.text !== 'string' || !result.hash) {
-        throw new Error('无法重新读取该文件（可能已被删除、不再是文本或超过 512 KiB）');
+        throw new Error(t.reloadEditorFileError);
       }
       setFileKind('text');
       setFileText(result.text);
@@ -586,7 +592,7 @@ export const FileBrowserSheetBody = React.forwardRef<ThreadMenuPageHandle, FileB
       setFileHash(result.hash);
       return { content: result.text, hash: result.hash };
     },
-    [readThreadFile, threadID]
+    [readThreadFile, t, threadID]
   );
 
   // 导航到指定目录
@@ -615,7 +621,7 @@ export const FileBrowserSheetBody = React.forwardRef<ThreadMenuPageHandle, FileB
   // 挂载时按 initialPath 恢复路径并加载
   useEffect(() => {
     if (!hasFilesFeature) {
-      setDirectoryError('宿主未声明 files.read 功能特性');
+      setDirectoryError(t.filesFeatureMissing);
       return;
     }
 
@@ -692,7 +698,7 @@ export const FileBrowserSheetBody = React.forwardRef<ThreadMenuPageHandle, FileB
 
       setCurrentPath(target);
       setActiveFile(null);
-      setDirectoryError(`无法打开路径 "${target}"`);
+      setDirectoryError(t.cannotOpenPath(target));
     };
 
     void initialize().finally(() => {
@@ -711,7 +717,8 @@ export const FileBrowserSheetBody = React.forwardRef<ThreadMenuPageHandle, FileB
     loadDirectory,
     handleFileReadResult,
     cleanupFileData,
-    clearSearchTimer
+    clearSearchTimer,
+    t
   ]);
 
   // 处理搜索输入变更（~200ms 防抖）
@@ -729,7 +736,7 @@ export const FileBrowserSheetBody = React.forwardRef<ThreadMenuPageHandle, FileB
     }
 
     if (!hasSearchMethod) {
-      setSearchError('宿主未声明 files.search 搜索方法');
+      setSearchError(t.filesSearchCapabilityMissing);
       return;
     }
 
@@ -745,7 +752,7 @@ export const FileBrowserSheetBody = React.forwardRef<ThreadMenuPageHandle, FileB
         setSearchError(null);
       } catch (err) {
         if (searchGenRef.current !== gen) return;
-        setSearchError(err instanceof Error ? err.message : '搜索文件失败');
+        setSearchError(err instanceof Error ? err.message : t.searchFilesFailed);
       } finally {
         if (searchGenRef.current === gen) {
           setSearchLoading(false);
@@ -767,7 +774,7 @@ export const FileBrowserSheetBody = React.forwardRef<ThreadMenuPageHandle, FileB
     } catch (err) {
       setNameOperation(null);
       setTrashPath(null);
-      setDirectoryError(err instanceof Error ? err.message : '文件操作失败');
+      setDirectoryError(err instanceof Error ? err.message : t.fileOperationFailed);
     } finally {
       setOperationBusy(false);
     }
@@ -778,7 +785,7 @@ export const FileBrowserSheetBody = React.forwardRef<ThreadMenuPageHandle, FileB
     const name = operationName.trim();
     if (!name || name.includes('/') || name === '.' || name === '..') {
       setNameOperation(null);
-      setDirectoryError(!name ? '名字不能为空' : name.includes('/') ? '名字不能包含斜杠' : '名字不能是 . 或 ..');
+      setDirectoryError(!name ? t.nameRequired : name.includes('/') ? t.nameNoSlash : t.nameNoDots);
       return;
     }
     const parent = nameOperation.kind === 'rename'
@@ -793,7 +800,7 @@ export const FileBrowserSheetBody = React.forwardRef<ThreadMenuPageHandle, FileB
   // 面包屑段落
   const breadcrumbs = useMemo(() => {
     const list: Array<{ name: string; path: string; isFile?: boolean }> = [
-      { name: '根目录', path: '' }
+      { name: t.rootDirectory, path: '' }
     ];
 
     const currentSegments = currentPath ? currentPath.split('/').filter(Boolean) : [];
@@ -854,12 +861,12 @@ export const FileBrowserSheetBody = React.forwardRef<ThreadMenuPageHandle, FileB
     >
       <div className="shrink-0 mb-2">
         <MenuSheetHeader
-          eyebrow={threadTitle ? `文件 · ${threadTitle}` : '工作区文件'}
-          title={activeFile ? activeFile.name : currentPath || '根目录'}
+          eyebrow={threadTitle ? t.filesWithThreadTitle(threadTitle) : t.workspaceFilesEyebrow}
+          title={activeFile ? activeFile.name : currentPath || t.rootDirectory}
           labelledBy={FILE_BROWSER_TITLE_ID}
           leading={chrome.leading !== 'none' ? chrome.leading : 'close'}
           onLeading={handleHeaderLeading}
-          closeLabel="关闭文件浏览"
+          closeLabel={t.closeFileBrowserAria}
           showHandle={false}
         />
       </div>
@@ -905,7 +912,7 @@ export const FileBrowserSheetBody = React.forwardRef<ThreadMenuPageHandle, FileB
                   className="secondary-button text-xs py-1 px-2.5 inline-flex items-center gap-1 shrink-0"
                 >
                   <ArrowLeftIcon className="w-3 h-3" />
-                  <span>返回目录</span>
+                  <span>{t.backToDirectory}</span>
                 </button>
                 {fileTotalBytes > 0 && (
                   <span className="text-mc-caption text-[var(--foreground-muted)] font-mono shrink-0">
@@ -920,9 +927,9 @@ export const FileBrowserSheetBody = React.forwardRef<ThreadMenuPageHandle, FileB
                     type="button"
                     onClick={startEditing}
                     className="secondary-button text-xs py-1 px-2.5 shrink-0"
-                    title="编辑这个文本文件并保存回工作区"
+                    title={t.editFileTitle}
                   >
-                    编辑
+                    {t.edit}
                   </button>
                 )}
                 {!editingFile && fileKind === 'text' && (activeFile.name.endsWith('.md') || activeFile.name.endsWith('.markdown')) && (
@@ -937,7 +944,7 @@ export const FileBrowserSheetBody = React.forwardRef<ThreadMenuPageHandle, FileB
                       }`}
                     >
                       <EyeIcon className="w-3 h-3" />
-                      <span>预览</span>
+                      <span>{t.preview}</span>
                     </button>
                     <button
                       type="button"
@@ -949,7 +956,7 @@ export const FileBrowserSheetBody = React.forwardRef<ThreadMenuPageHandle, FileB
                       }`}
                     >
                       <CodeBracketIcon className="w-3 h-3" />
-                      <span>源码</span>
+                      <span>{t.source}</span>
                     </button>
                   </div>
                 )}
@@ -959,9 +966,9 @@ export const FileBrowserSheetBody = React.forwardRef<ThreadMenuPageHandle, FileB
                     type="button"
                     onClick={() => handleReference(activeFile.path)}
                     className="primary-button text-xs py-1 px-2.5 shrink-0"
-                    title="将相对路径引用到当前会话草稿输入框"
+                    title={t.referenceToInputTitle}
                   >
-                    引用到输入框
+                    {t.referenceToInput}
                   </button>
                 )}
               </div>
@@ -987,13 +994,13 @@ export const FileBrowserSheetBody = React.forwardRef<ThreadMenuPageHandle, FileB
               {fileLoading && (
                 <div className="p-8 text-center text-xs text-[var(--foreground-muted)] space-y-2">
                   <ArrowPathIcon className="w-5 h-5 mx-auto animate-spin text-[var(--primary)]" />
-                  <p>正在读取文件内容…</p>
+                  <p>{t.loadingFileContent}</p>
                 </div>
               )}
 
               {fileError && !fileLoading && (
                 <div className="p-4 rounded-xl border border-[var(--danger-border,var(--border))] bg-[var(--card)] text-xs space-y-2">
-                  <p className="font-semibold text-[var(--danger-foreground)]">读取文件失败</p>
+                  <p className="font-semibold text-[var(--danger-foreground)]">{t.readFileFailedHeading}</p>
                   <p className="text-[var(--foreground-muted)]">{fileError}</p>
                   <button
                     type="button"
@@ -1001,7 +1008,7 @@ export const FileBrowserSheetBody = React.forwardRef<ThreadMenuPageHandle, FileB
                     className="secondary-button text-xs py-1 px-2.5 inline-flex items-center gap-1"
                   >
                     <ArrowPathIcon className="w-3 h-3" />
-                    <span>重试</span>
+                    <span>{tc.retry}</span>
                   </button>
                 </div>
               )}
@@ -1009,13 +1016,13 @@ export const FileBrowserSheetBody = React.forwardRef<ThreadMenuPageHandle, FileB
               {!fileLoading && !fileError && fileKind === 'binary' && (
                 <div className="p-8 text-center rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-2">
                   <DocumentTextIcon className="w-8 h-8 mx-auto text-[var(--foreground-muted)] opacity-60" />
-                  <p className="text-sm font-semibold text-[var(--foreground)]">二进制文件</p>
+                  <p className="text-sm font-semibold text-[var(--foreground)]">{t.binaryFileTitle}</p>
                   <p className="text-xs text-[var(--foreground-muted)]">
-                    该文件为二进制格式，暂不支持在移动端查看内容。
+                    {t.binaryFileDesc}
                   </p>
                   {fileTotalBytes > 0 && (
                     <p className="text-mc-caption text-[var(--foreground-muted)] font-mono">
-                      文件大小：{formatBytes(fileTotalBytes)}
+                      {t.fileSizeLabel(formatBytes(fileTotalBytes))}
                     </p>
                   )}
                 </div>
@@ -1026,7 +1033,7 @@ export const FileBrowserSheetBody = React.forwardRef<ThreadMenuPageHandle, FileB
                   {imageLoading && (
                     <div className="p-8 text-center text-xs text-[var(--foreground-muted)] space-y-2">
                       <ArrowPathIcon className="w-5 h-5 mx-auto animate-spin text-[var(--primary)]" />
-                      <p>正在分块加载图片…</p>
+                      <p>{t.loadingImageChunks}</p>
                     </div>
                   )}
                   {imageSrc && !imageLoading && (
@@ -1066,8 +1073,8 @@ export const FileBrowserSheetBody = React.forwardRef<ThreadMenuPageHandle, FileB
                   {fileTruncated && (
                     <div className="p-2.5 rounded-xl border border-[var(--border)] bg-[var(--card)] text-xs text-[var(--foreground-muted)]">
                       {fileLoadedBytes >= MAX_TEXT_PREVIEW_BYTES
-                        ? '已达到单文件文本预览上限 512 KiB，后续内容已截断。'
-                        : '宿主返回的文本内容已截断，无法完整预览。'}
+                        ? t.previewLimit512KiB
+                        : t.hostTextTruncated}
                     </div>
                   )}
 
@@ -1082,10 +1089,10 @@ export const FileBrowserSheetBody = React.forwardRef<ThreadMenuPageHandle, FileB
                         {fileLoadingMore ? (
                           <span className="inline-flex items-center gap-1.5">
                             <ArrowPathIcon className="w-3.5 h-3.5 animate-spin" />
-                            <span>加载中…</span>
+                            <span>{tc.loading}</span>
                           </span>
                         ) : (
-                          `加载更多内容 (${formatBytes(fileLoadedBytes)} / ${formatBytes(fileTotalBytes)})`
+                          t.loadMoreContent(formatBytes(fileLoadedBytes), formatBytes(fileTotalBytes))
                         )}
                       </button>
                     </div>
@@ -1100,15 +1107,15 @@ export const FileBrowserSheetBody = React.forwardRef<ThreadMenuPageHandle, FileB
           <div className="flex-1 min-h-0 flex flex-col min-w-0 max-w-full overflow-hidden space-y-2.5">
             {ops.supported.create && (
               <div className="flex gap-2">
-                <button type="button" disabled={operationBusy} className="secondary-button text-xs py-1 px-3" onClick={() => { setOperationName(''); setNameOperation({ kind: 'file', path: currentPath }); }}>新建文件</button>
-                <button type="button" disabled={operationBusy} className="secondary-button text-xs py-1 px-3" onClick={() => { setOperationName(''); setNameOperation({ kind: 'directory', path: currentPath }); }}>新建文件夹</button>
+                <button type="button" disabled={operationBusy} className="secondary-button text-xs py-1 px-3" onClick={() => { setOperationName(''); setNameOperation({ kind: 'file', path: currentPath }); }}>{t.newFile}</button>
+                <button type="button" disabled={operationBusy} className="secondary-button text-xs py-1 px-3" onClick={() => { setOperationName(''); setNameOperation({ kind: 'directory', path: currentPath }); }}>{t.newFolder}</button>
               </div>
             )}
             {nameOperation && (
               <form className="flex gap-2" onSubmit={(event) => { event.preventDefault(); submitNameOperation(); }} onKeyDown={(event) => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setNameOperation(null); } }}>
-                <input autoFocus aria-label={nameOperation.kind === 'rename' ? '新名称' : '名称'} value={operationName} onChange={(event) => setOperationName(event.target.value)} disabled={operationBusy} className="min-w-0 flex-1 bg-[var(--input-surface,var(--card))] border border-[var(--border)] rounded-xl px-3 py-1.5 text-xs text-[var(--foreground)]" />
-                <button type="submit" disabled={operationBusy} className="secondary-button text-xs py-1 px-3">{nameOperation.kind === 'rename' ? '重命名' : '创建'}</button>
-                <button type="button" disabled={operationBusy} className="secondary-button text-xs py-1 px-3" onClick={() => setNameOperation(null)}>取消</button>
+                <input autoFocus aria-label={nameOperation.kind === 'rename' ? t.newNameAria : t.nameAria} value={operationName} onChange={(event) => setOperationName(event.target.value)} disabled={operationBusy} className="min-w-0 flex-1 bg-[var(--input-surface,var(--card))] border border-[var(--border)] rounded-xl px-3 py-1.5 text-xs text-[var(--foreground)]" />
+                <button type="submit" disabled={operationBusy} className="secondary-button text-xs py-1 px-3">{nameOperation.kind === 'rename' ? t.rename : t.create}</button>
+                <button type="button" disabled={operationBusy} className="secondary-button text-xs py-1 px-3" onClick={() => setNameOperation(null)}>{tc.cancel}</button>
               </form>
             )}
             {/* 搜索框 */}
@@ -1118,7 +1125,7 @@ export const FileBrowserSheetBody = React.forwardRef<ThreadMenuPageHandle, FileB
                 type="text"
                 value={searchQuery}
                 onChange={(e) => handleSearchChange(e.target.value)}
-                placeholder="按文件名或相对路径搜索…"
+                placeholder={t.searchFilesPlaceholder}
                 className="w-full bg-[var(--input-surface,var(--card))] border border-[var(--border)] rounded-xl pl-9 pr-8 py-1.5 text-xs text-[var(--foreground)] placeholder:text-[var(--foreground-muted)] outline-none focus:border-[var(--primary)]"
               />
               {searchQuery && (
@@ -1126,7 +1133,7 @@ export const FileBrowserSheetBody = React.forwardRef<ThreadMenuPageHandle, FileB
                   type="button"
                   onClick={() => handleSearchChange('')}
                   className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--foreground-muted)] hover:text-[var(--foreground)]"
-                  aria-label="清空搜索"
+                  aria-label={t.clearSearchAria}
                 >
                   <XMarkIcon className="w-3.5 h-3.5" />
                 </button>
@@ -1136,7 +1143,7 @@ export const FileBrowserSheetBody = React.forwardRef<ThreadMenuPageHandle, FileB
             {/* 搜索或目录截断提示 */}
             {((isSearchActive && searchResults?.truncated) || (!isSearchActive && directoryTruncated)) && (
               <div className="shrink-0 px-3 py-1.5 rounded-xl border border-[var(--border)] bg-[var(--card)] text-mc-caption text-[var(--foreground-muted)]">
-                {isSearchActive ? '搜索结果已截断（仅显示部分前序条目）' : '目录条目已截断（仅显示前 1000 个条目）'}
+                {isSearchActive ? t.searchTruncatedNotice : t.directoryTruncatedNotice}
               </div>
             )}
 
@@ -1145,14 +1152,14 @@ export const FileBrowserSheetBody = React.forwardRef<ThreadMenuPageHandle, FileB
               {(directoryLoading || searchLoading) && (
                 <div className="p-8 text-center text-xs text-[var(--foreground-muted)] space-y-2">
                   <ArrowPathIcon className="w-5 h-5 mx-auto animate-spin text-[var(--primary)]" />
-                  <p>{isSearchActive ? '正在搜索文件…' : '正在读取目录…'}</p>
+                  <p>{isSearchActive ? t.searchingFiles : t.loadingDirectoryDots}</p>
                 </div>
               )}
 
               {(directoryError || searchError) && !(directoryLoading || searchLoading) && (
                 <div className="p-4 rounded-xl border border-[var(--danger-border,var(--border))] bg-[var(--card)] text-xs space-y-2">
                   <p className="font-semibold text-[var(--danger-foreground)]">
-                    {searchError ? '搜索失败' : '读取目录失败'}
+                    {searchError ? t.searchFailedHeading : t.loadDirectoryFailed}
                   </p>
                   <p className="text-[var(--foreground-muted)]">{searchError || directoryError}</p>
                   <button
@@ -1167,7 +1174,7 @@ export const FileBrowserSheetBody = React.forwardRef<ThreadMenuPageHandle, FileB
                     className="secondary-button text-xs py-1 px-2.5 inline-flex items-center gap-1"
                   >
                     <ArrowPathIcon className="w-3 h-3" />
-                    <span>重试</span>
+                    <span>{tc.retry}</span>
                   </button>
                 </div>
               )}
@@ -1175,7 +1182,7 @@ export const FileBrowserSheetBody = React.forwardRef<ThreadMenuPageHandle, FileB
               {!(directoryLoading || searchLoading) && !(directoryError || searchError) && displayedEntries.length === 0 && (
                 <div className="p-8 text-center text-xs text-[var(--foreground-muted)] space-y-2">
                   <DocumentTextIcon className="w-6 h-6 mx-auto opacity-50" />
-                  <p>{isSearchActive ? '未找到匹配的文件' : '此目录下没有文件'}</p>
+                  <p>{isSearchActive ? t.noMatchingFiles : t.noFilesInDir}</p>
                 </div>
               )}
 
@@ -1224,13 +1231,13 @@ export const FileBrowserSheetBody = React.forwardRef<ThreadMenuPageHandle, FileB
                         {isProtected && (
                           <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-mc-caption font-medium bg-amber-500/10 text-amber-600 dark:text-amber-400 shrink-0">
                             <LockIcon className="w-2.5 h-2.5" />
-                            <span>受保护</span>
+                            <span>{t.protectedBadge}</span>
                           </span>
                         )}
 
                         {isSymlink && (
                           <span className="px-1.5 py-0.5 rounded text-mc-caption font-medium bg-sky-500/10 text-sky-600 dark:text-sky-400 shrink-0">
-                            链接
+                            {t.symlinkBadge}
                           </span>
                         )}
                       </button>
@@ -1247,19 +1254,19 @@ export const FileBrowserSheetBody = React.forwardRef<ThreadMenuPageHandle, FileB
                             type="button"
                             onClick={() => handleReference(entry.path)}
                             className="text-mc-caption font-medium text-[var(--primary)] hover:underline px-1.5 py-0.5 rounded hover:bg-[var(--card-alt,var(--card))]"
-                            title={`引用 @${entry.path} 到输入框`}
+                            title={t.referenceAtTitle(entry.path)}
                           >
-                            @引用
+                            {t.atReference}
                           </button>
                         )}
 
                         {!isProtected && (ops.supported.rename || ops.supported.trash || (ops.supported.duplicate && entry.kind === 'file')) && (
                           <details className="relative">
-                            <summary aria-label={`${entry.name} 的操作`} className="cursor-pointer list-none px-2 py-1">···</summary>
+                            <summary aria-label={t.entryActionsAria(entry.name)} className="cursor-pointer list-none px-2 py-1">···</summary>
                             <div className="absolute right-0 z-10 w-36 rounded-xl border border-[var(--border)] bg-[var(--card)] shadow-lg p-1">
-                              {ops.supported.rename && <button type="button" disabled={operationBusy} className="block w-full text-left px-3 py-2 text-xs" onClick={(event) => { event.currentTarget.closest('details')?.removeAttribute('open'); setOperationName(entry.name); setNameOperation({ kind: 'rename', path: entry.path }); }}>重命名</button>}
-                              {ops.supported.duplicate && entry.kind === 'file' && <button type="button" disabled={operationBusy} className="block w-full text-left px-3 py-2 text-xs" onClick={(event) => { event.currentTarget.closest('details')?.removeAttribute('open'); void runOperation(() => ops.duplicate({ threadID, path: entry.path })); }}>复制一份</button>}
-                              {ops.supported.trash && <button type="button" disabled={operationBusy} className="block w-full text-left px-3 py-2 text-xs text-[var(--danger-foreground)]" onClick={(event) => { event.currentTarget.closest('details')?.removeAttribute('open'); setTrashPath(entry.path); }}>移到废纸篓</button>}
+                              {ops.supported.rename && <button type="button" disabled={operationBusy} className="block w-full text-left px-3 py-2 text-xs" onClick={(event) => { event.currentTarget.closest('details')?.removeAttribute('open'); setOperationName(entry.name); setNameOperation({ kind: 'rename', path: entry.path }); }}>{t.rename}</button>}
+                              {ops.supported.duplicate && entry.kind === 'file' && <button type="button" disabled={operationBusy} className="block w-full text-left px-3 py-2 text-xs" onClick={(event) => { event.currentTarget.closest('details')?.removeAttribute('open'); void runOperation(() => ops.duplicate({ threadID, path: entry.path })); }}>{t.duplicateFile}</button>}
+                              {ops.supported.trash && <button type="button" disabled={operationBusy} className="block w-full text-left px-3 py-2 text-xs text-[var(--danger-foreground)]" onClick={(event) => { event.currentTarget.closest('details')?.removeAttribute('open'); setTrashPath(entry.path); }}>{t.moveToTrash}</button>}
                             </div>
                           </details>
                         )}
@@ -1278,19 +1285,19 @@ export const FileBrowserSheetBody = React.forwardRef<ThreadMenuPageHandle, FileB
         <div className="mt-2 shrink-0 border-t border-[var(--border)] pt-2 pb-0 flex items-center justify-between text-xs text-[var(--foreground-muted)]">
           <span>
             {activeFile
-              ? `已加载 ${formatBytes(fileLoadedBytes)} / 共 ${formatBytes(fileTotalBytes)}`
-              : `共 ${displayedEntries.length} 项`}
+              ? t.loadedSummary(formatBytes(fileLoadedBytes), formatBytes(fileTotalBytes))
+              : t.itemCountSummary(displayedEntries.length)}
           </span>
           <button type="button" onClick={handleCloseIntent} className="secondary-button text-xs py-1 px-3">
-            关闭
+            {tc.close}
           </button>
         </div>
 
         <ConfirmDialog
           isOpen={trashPath !== null}
-          title="移到废纸篓"
-          message={`确定把 ${trashPath ?? ''} 移到废纸篓吗？`}
-          confirmLabel="移到废纸篓"
+          title={t.moveToTrash}
+          message={t.moveToTrashMessage(trashPath ?? '')}
+          confirmLabel={t.moveToTrash}
           confirmVariant="danger"
           isLoading={operationBusy}
           onConfirm={() => { if (trashPath) void runOperation(() => ops.trash({ threadID, path: trashPath })); }}
@@ -1298,17 +1305,17 @@ export const FileBrowserSheetBody = React.forwardRef<ThreadMenuPageHandle, FileB
         />
         <ConfirmDialog
           isOpen={discardPrompt !== null}
-          title="放弃未保存的修改？"
+          title={t.discardChangesTitle}
           message={
             discardPrompt === 'close'
-              ? '关闭文件浏览会丢弃当前编辑内容，此操作不可撤销。'
+              ? t.discardCloseMessage
               : discardPrompt === 'exit'
-                ? '返回目录会丢弃当前编辑内容，此操作不可撤销。'
-                : '返回预览会丢弃当前编辑内容，此操作不可撤销。'
+                ? t.discardExitMessage
+                : t.discardPreviewMessage
           }
-          confirmLabel="放弃修改"
+          confirmLabel={t.discardChangesConfirm}
           confirmVariant="danger"
-          cancelLabel="继续编辑"
+          cancelLabel={t.keepEditing}
           onConfirm={handleDiscardConfirm}
           onCancel={() => setDiscardPrompt(null)}
         />

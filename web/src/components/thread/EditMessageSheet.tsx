@@ -3,6 +3,9 @@ import { SheetFrame } from '../sheet/SheetFrame';
 // 发送失败时输入框里的文本保持不动（对应桌面 internal/ui/timeline_menu.go:321 submitInlineEdit）。
 
 import React, { useCallback, useEffect, useState } from 'react';
+import { useMessages } from '../../i18n/LanguageProvider';
+import { commonMessages } from '../../i18n/messages/common';
+import { threadMessages } from '../../i18n/messages/thread';
 import { ExclamationTriangleIcon, XMarkIcon } from '../Icons';
 
 export interface EditMessageSheetProps {
@@ -20,6 +23,8 @@ export const EditMessageSheet: React.FC<EditMessageSheetProps> = ({
   onSubmit,
   onClose
 }) => {
+  const t = useMessages(threadMessages);
+  const c = useMessages(commonMessages);
   const [text, setText] = useState(initialText);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -41,7 +46,7 @@ export const EditMessageSheet: React.FC<EditMessageSheetProps> = ({
     if (submitting) return;
     const trimmed = text.trim();
     if (!trimmed) {
-      setError('消息内容不能为空');
+      setError(t.messageEmptyError);
       return;
     }
     setSubmitting(true);
@@ -49,11 +54,11 @@ export const EditMessageSheet: React.FC<EditMessageSheetProps> = ({
     try {
       await onSubmit(trimmed);
     } catch (err) {
-      setError(err instanceof Error ? err.message : '编辑后重发失败');
+      setError(err instanceof Error ? err.message : t.editResendFailed);
     } finally {
       setSubmitting(false);
     }
-  }, [onSubmit, submitting, text]);
+  }, [onSubmit, submitting, t, text]);
 
   if (!isOpen) return null;
 
@@ -63,20 +68,20 @@ export const EditMessageSheet: React.FC<EditMessageSheetProps> = ({
 
         <div className="flex shrink-0 items-start justify-between gap-3 min-w-0 w-full mb-3">
           <div className="min-w-0 flex-1">
-            <p className="eyebrow truncate">消息</p>
+            <p className="eyebrow truncate">{t.messageEyebrow}</p>
             <h2 id="edit-message-sheet-title" className="mt-0.5 text-headline font-bold text-[var(--foreground)]">
-              编辑后重发
+              {t.editResendTitle}
             </h2>
             <p className="mt-1 text-xs text-[var(--foreground-muted)] leading-relaxed">
-              改后的文本会从这条消息之前最近的助手答复处分支出去发送；之前没有答复时新建会话。
+              {t.editResendDesc}
             </p>
           </div>
           <button
             type="button"
             onClick={requestClose}
             disabled={submitting}
-            aria-label="关闭"
-            title="关闭"
+            aria-label={c.close}
+            title={c.close}
             className="icon-button shrink-0 min-h-[44px] min-w-[44px] disabled:opacity-40"
           >
             <XMarkIcon className="h-4 w-4" />
@@ -85,13 +90,13 @@ export const EditMessageSheet: React.FC<EditMessageSheetProps> = ({
 
         <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden min-w-0 max-w-full w-full pr-0.5 space-y-3">
           <label className="block space-y-1">
-            <span className="text-xs font-semibold text-[var(--foreground)]">消息内容</span>
+            <span className="text-xs font-semibold text-[var(--foreground)]">{t.messageContent}</span>
             <textarea
               value={text}
               onChange={(event) => setText(event.target.value)}
               rows={8}
               disabled={submitting}
-              aria-label="编辑消息内容"
+              aria-label={t.editMessageContentAria}
               className="pairing-input min-h-32 resize-y w-full min-w-0 text-sm disabled:opacity-60"
             />
           </label>
@@ -113,7 +118,7 @@ export const EditMessageSheet: React.FC<EditMessageSheetProps> = ({
             disabled={submitting}
             className="min-h-[44px] px-3 rounded-xl text-xs font-medium border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] disabled:opacity-50 transition"
           >
-            取消
+            {c.cancel}
           </button>
           <button
             type="button"
@@ -121,7 +126,7 @@ export const EditMessageSheet: React.FC<EditMessageSheetProps> = ({
             disabled={submitting || text.trim().length === 0}
             className="primary-button min-h-[44px] min-w-[88px] disabled:opacity-50"
           >
-            {submitting ? '发送中…' : '保存并发送'}
+            {submitting ? t.sending : t.saveAndSend}
           </button>
         </div>
     </SheetFrame>

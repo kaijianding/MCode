@@ -2,8 +2,12 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom';
 import type { RemoteSwarmDesignChoice } from '../types/generated';
 import type { RemoteSwarmBee } from '../types/swarm';
+import { msg } from '../i18n';
+import { commonMessages } from '../i18n/messages/common';
+import { componentsMessages } from '../i18n/messages/components';
 import { ArrowPathIcon, XMarkIcon } from './Icons';
 import { SheetFrame } from './sheet/SheetFrame';
+import { useSafeMessages } from './useSafeMessages';
 
 const DESIGN_VIEWPORT_WIDTH = 1280;
 const WIDE_SCREEN_QUERY = '(min-width: 900px)';
@@ -38,9 +42,12 @@ export function formatDesignFileName(filePath: string): string {
 }
 
 /** 进度胶囊文案：有改选时显示「已改 X/Y」，全为推荐时显示「Y 项推荐」。 */
-export function formatDesignChoiceLabel(state: Pick<DesignPickState, 'changed' | 'choices'>): string {
+export function formatDesignChoiceLabel(
+  state: Pick<DesignPickState, 'changed' | 'choices'>,
+  t = msg(componentsMessages)
+): string {
   const total = state.choices.length;
-  return state.changed > 0 ? `已改 ${state.changed}/${total}` : `${total} 项推荐`;
+  return t.designChoicesChanged(state.changed, total);
 }
 
 /** 将最新点选状态映射为 RPC 所需的 choices 数组（上限 30 项）。 */
@@ -113,6 +120,8 @@ export const DesignPreviewOverlay: React.FC<DesignPreviewOverlayProps> = ({
   canSend = true,
   isConnected = true
 }) => {
+  const t = useSafeMessages(componentsMessages);
+  const tc = useSafeMessages(commonMessages);
   const files = useMemo(() => {
     const list = bee?.designFiles ? [...bee.designFiles] : [];
     if (activePath && !list.includes(activePath)) {
@@ -252,7 +261,7 @@ export const DesignPreviewOverlay: React.FC<DesignPreviewOverlayProps> = ({
     if (!currentPath) {
       setPreviewUrl(null);
       setLoading(false);
-      setLoadError('未指定设计稿路径');
+      setLoadError(t.designPathMissing);
       return;
     }
     if (!isConnected) {
@@ -279,7 +288,7 @@ export const DesignPreviewOverlay: React.FC<DesignPreviewOverlayProps> = ({
         if (cancelled || !mountedRef.current || requestId !== requestIdRef.current) return;
         setPreviewUrl(null);
         setLoading(false);
-        setLoadError(err instanceof Error ? err.message : '加载设计稿失败');
+        setLoadError(err instanceof Error ? err.message : t.loadDesignFailed);
       });
 
     return () => {
@@ -327,7 +336,7 @@ export const DesignPreviewOverlay: React.FC<DesignPreviewOverlayProps> = ({
     } catch (err) {
       if (!mountedRef.current) return;
       setPendingAction(null);
-      setActionError(err instanceof Error ? err.message : '发送失败');
+      setActionError(err instanceof Error ? err.message : t.sendFailed);
     }
   };
 
@@ -350,7 +359,7 @@ export const DesignPreviewOverlay: React.FC<DesignPreviewOverlayProps> = ({
     } catch (err) {
       if (!mountedRef.current) return;
       setPendingAction(null);
-      setActionError(err instanceof Error ? err.message : '定稿失败');
+      setActionError(err instanceof Error ? err.message : t.finalizeFailed);
     }
   };
 
@@ -394,11 +403,11 @@ export const DesignPreviewOverlay: React.FC<DesignPreviewOverlayProps> = ({
           }}
           className="flex shrink-0 items-center justify-between border-b font-semibold"
         >
-          <span>方案选择（已改 {pickState.changed}/{total}）</span>
+          <span>{t.designChoicesSummary(pickState.changed, total)}</span>
           <button
             type="button"
             onClick={() => setSummaryOpen(false)}
-            aria-label="关闭一览"
+            aria-label={t.closeSummaryAria}
             style={{
               width: 'var(--mc-control-xs)',
               height: 'var(--mc-control-xs)',
@@ -428,7 +437,7 @@ export const DesignPreviewOverlay: React.FC<DesignPreviewOverlayProps> = ({
                   postToPicker({ source: 'mcode-pick', type: 'scrollTo', question: choice.question });
                   setSummaryOpen(false);
                 }}
-                aria-label={`定位到第 ${idx + 1} 题：${choice.question}`}
+                aria-label={t.jumpToChoiceAria(idx, choice.question)}
                 style={{
                   fontSize: 'var(--mc-font-footnote)',
                   color: 'var(--mc-text-primary)',
@@ -442,7 +451,7 @@ export const DesignPreviewOverlay: React.FC<DesignPreviewOverlayProps> = ({
 
               <div
                 role="group"
-                aria-label={`${choice.question} 选项`}
+                aria-label={t.choiceOptionsAria(choice.question)}
                 style={{
                   padding: '2px',
                   borderRadius: 'var(--mc-radius-sm)',
@@ -459,7 +468,7 @@ export const DesignPreviewOverlay: React.FC<DesignPreviewOverlayProps> = ({
                       key={opt}
                       type="button"
                       aria-pressed={selected}
-                      aria-label={`${choice.question} 选择 ${opt}`}
+                      aria-label={t.selectChoiceOptionAria(choice.question, opt)}
                       onClick={() => {
                         postToPicker({
                           source: 'mcode-pick',
@@ -501,7 +510,7 @@ export const DesignPreviewOverlay: React.FC<DesignPreviewOverlayProps> = ({
       onRequestClose={onClose}
       closeOnEscape={!summaryOpen}
       size="bare"
-      ariaLabel={`设计稿预览 ${activeName}`}
+      ariaLabel={t.designPreviewAria(activeName)}
       layerClassName="fixed inset-0"
       layerStyle={{ zIndex: 100, padding: 0, alignItems: 'stretch', justifyContent: 'stretch' }}
       cardClassName="relative flex h-full w-full flex-col outline-none bg-[var(--mc-surface-main)] text-[var(--mc-text-primary)] animate-slideUp motion-reduce:animate-none"
@@ -523,7 +532,7 @@ export const DesignPreviewOverlay: React.FC<DesignPreviewOverlayProps> = ({
           <button
             type="button"
             onClick={onClose}
-            aria-label="关闭"
+            aria-label={tc.close}
             className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[var(--mc-text-secondary)] hover:bg-[var(--mc-overlay-hover)]"
           >
             <XMarkIcon className="h-4 w-4" />
@@ -533,7 +542,7 @@ export const DesignPreviewOverlay: React.FC<DesignPreviewOverlayProps> = ({
         {files.length > 1 && (
           <div
             role="tablist"
-            aria-label="设计稿列表"
+            aria-label={t.designListAria}
             className="no-scrollbar flex items-center gap-1.5 overflow-x-auto px-3 pb-2"
           >
             {files.map((file) => {
@@ -582,7 +591,7 @@ export const DesignPreviewOverlay: React.FC<DesignPreviewOverlayProps> = ({
                 className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-[var(--mc-surface-canvas)]"
               >
                 <span className="h-6 w-6 rounded-full border-2 border-[var(--mc-accent)]/30 border-t-[var(--mc-accent)] animate-spin motion-reduce:animate-none" />
-                <p className="text-mc-footnote text-[var(--mc-text-secondary)]">正在加载设计稿…</p>
+                <p className="text-mc-footnote text-[var(--mc-text-secondary)]">{t.loadingDesign}</p>
               </div>
             )}
           </>
@@ -593,7 +602,7 @@ export const DesignPreviewOverlay: React.FC<DesignPreviewOverlayProps> = ({
             </p>
             <button type="button" onClick={handleRetry} className="secondary-button">
               <ArrowPathIcon className="h-3.5 w-3.5" />
-              重试
+              {tc.retry}
             </button>
           </div>
         )}
@@ -629,7 +638,7 @@ export const DesignPreviewOverlay: React.FC<DesignPreviewOverlayProps> = ({
               ref={sheetRef}
               id={SUMMARY_DIALOG_ID}
               role="dialog"
-              aria-label="方案选择"
+              aria-label={t.designChoicesAria}
               aria-hidden={!summaryOpen}
               style={{
                 backgroundColor: 'var(--mc-surface-popover)',
@@ -683,8 +692,8 @@ export const DesignPreviewOverlay: React.FC<DesignPreviewOverlayProps> = ({
             value={feedback}
             onChange={(event) => setFeedback(event.target.value)}
             rows={1}
-            placeholder="输入意见"
-            aria-label="意见"
+            placeholder={t.feedbackInputPlaceholder}
+            aria-label={t.feedbackInputAria}
             disabled={isBusy}
             className="min-h-[40px] max-h-24 flex-1 min-w-0 resize-none rounded-[var(--mc-radius-md)] border border-[var(--mc-border)] bg-[var(--mc-surface-main)] px-3 py-2 text-mc-body text-[var(--mc-text-primary)] placeholder:text-[var(--mc-text-tertiary)] focus:border-[var(--mc-accent)] focus:outline-none disabled:opacity-45"
           />
@@ -694,7 +703,7 @@ export const DesignPreviewOverlay: React.FC<DesignPreviewOverlayProps> = ({
             disabled={isBusy || !canSend || !feedback.trim()}
             className="primary-button shrink-0 disabled:opacity-40"
           >
-            {pendingAction === 'send' ? '发送中…' : '发送'}
+            {pendingAction === 'send' ? t.sendingEllipsis : t.sendButton}
           </button>
 
           {showProgressCapsule && pickState && (
@@ -704,7 +713,7 @@ export const DesignPreviewOverlay: React.FC<DesignPreviewOverlayProps> = ({
                   ref={popoverRef}
                   id={SUMMARY_DIALOG_ID}
                   role="dialog"
-                  aria-label="方案选择"
+                  aria-label={t.designChoicesAria}
                   aria-hidden={!summaryOpen}
                   style={{
                     bottom: 'calc(100% + var(--mc-space-2))',
@@ -737,7 +746,7 @@ export const DesignPreviewOverlay: React.FC<DesignPreviewOverlayProps> = ({
                 aria-expanded={summaryOpen}
                 aria-haspopup="dialog"
                 aria-controls={SUMMARY_DIALOG_ID}
-                aria-label={`方案选择：${formatDesignChoiceLabel(pickState)}`}
+                aria-label={t.designChoicesButtonAria(formatDesignChoiceLabel(pickState, t))}
                 style={{
                   minHeight: '40px',
                   padding: '0 var(--mc-space-3)',
@@ -751,7 +760,7 @@ export const DesignPreviewOverlay: React.FC<DesignPreviewOverlayProps> = ({
                 }}
                 className="inline-flex shrink-0 items-center gap-[var(--mc-space-1)] border font-semibold tabular-nums whitespace-nowrap transition-colors hover:bg-[var(--mc-overlay-hover)]"
               >
-                <span>{formatDesignChoiceLabel(pickState)}</span>
+                <span>{formatDesignChoiceLabel(pickState, t)}</span>
                 <ChevronUpSmallIcon />
               </button>
             </div>
@@ -764,7 +773,7 @@ export const DesignPreviewOverlay: React.FC<DesignPreviewOverlayProps> = ({
               disabled={isBusy}
               className="inline-flex min-h-[40px] shrink-0 items-center justify-center rounded-[var(--mc-radius-md)] border border-[var(--mc-warning)] px-3.5 text-mc-body font-semibold text-[var(--mc-warning)] hover:bg-[var(--mc-overlay-hover)] disabled:opacity-40"
             >
-              {pendingAction === 'finalize' ? '定稿中…' : '定稿'}
+              {pendingAction === 'finalize' ? t.finalizingEllipsis : t.finalizeButton}
             </button>
           )}
 
@@ -787,14 +796,14 @@ export const DesignPreviewOverlay: React.FC<DesignPreviewOverlayProps> = ({
                 style={reducedMotion ? { animation: 'none' } : undefined}
                 className="h-3.5 w-3.5 rounded-full border-2 border-[var(--mc-text-tertiary)] border-t-[var(--mc-accent)] animate-spin motion-reduce:animate-none"
               />
-              <span>定稿中…</span>
+              <span>{t.finalizingEllipsis}</span>
             </span>
           )}
 
           {isFinalizeDone && (
             <span
               role="status"
-              aria-label="已定稿"
+              aria-label={t.finalizedAria}
               style={{
                 borderColor: 'var(--mc-success)',
                 backgroundColor: 'var(--mc-surface-main)',
@@ -805,7 +814,7 @@ export const DesignPreviewOverlay: React.FC<DesignPreviewOverlayProps> = ({
               }}
               className="inline-flex min-h-[40px] shrink-0 select-none items-center rounded-[var(--mc-radius-md)] border px-3.5 font-semibold whitespace-nowrap animate-fadeIn motion-reduce:animate-none"
             >
-              ✓ 已定稿
+              {t.finalizedLabel}
             </span>
           )}
         </div>

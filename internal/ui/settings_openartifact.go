@@ -3,13 +3,13 @@ package mcodeui
 import (
 	"context"
 	"errors"
-	"fmt"
 	"reflect"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
 	"mcode/internal/openartifact"
 	"mcode/internal/openartifact/noderuntime"
 )
@@ -616,7 +616,7 @@ func (openArtifactEnabledControl) render(c *ui.Context, st *SettingsState, s set
 
 	renderOpenArtifactErrorText(c, errText)
 
-	label := "切换" + s.Title
+	label := locale.T("setExtToggleItem", "title", s.resolved().Title)
 	if busy {
 		SwitchDisabled(c, s.ID+"-switch", enabled, label)
 		return
@@ -647,7 +647,7 @@ func (openArtifactPrewarmControl) render(c *ui.Context, st *SettingsState, s set
 
 	renderOpenArtifactErrorText(c, errText)
 
-	label := "切换" + s.Title
+	label := locale.T("setExtToggleItem", "title", s.resolved().Title)
 	if busy || !featureEnabled {
 		SwitchDisabled(c, s.ID+"-switch", prewarm, label)
 		return
@@ -672,14 +672,14 @@ func (openArtifactNodeControl) render(c *ui.Context, st *SettingsState, s settin
 	openArtifactUI.mu.Unlock()
 
 	if downloading {
-		ui.Text(c, fmt.Sprintf("下载中 %d%%", pct)).
+		ui.Text(c, locale.T("setExtDownloadingPct", "pct", pct)).
 			FontSize(uiFont(TypeFootnote)).
 			TextColor(ThemeSecondaryText(c)).
 			SingleLine()
 		ui.Column(c.Key("artifact-node-progress-wrap")).Width(96).Children(func() {
 			ProgressBar(c, ProgressBarProps{
 				Key:    "artifact-node-progress",
-				Label:  "下载 Node",
+				Label:  locale.T("setExtDownloadNode"),
 				Ratio:  float32(pct) / 100,
 				Height: Space0,
 				Track:  ThemeAccent(c).Alpha(0.22),
@@ -688,7 +688,7 @@ func (openArtifactNodeControl) render(c *ui.Context, st *SettingsState, s settin
 		})
 		Button(c, ButtonOpts{
 			Key:     "btn-artifact-cancel-download",
-			Text:    "取消",
+			Text:    locale.T("commonCancel"),
 			Variant: ButtonSecondary,
 			OnClick: cancelOpenArtifactNodeDownload,
 		})
@@ -696,7 +696,7 @@ func (openArtifactNodeControl) render(c *ui.Context, st *SettingsState, s settin
 	}
 
 	if !loaded {
-		ui.Text(c, "检测中…").
+		ui.Text(c, locale.T("setExtDetecting")).
 			FontSize(uiFont(TypeFootnote)).
 			TextColor(ThemeSecondaryText(c)).
 			SingleLine()
@@ -704,7 +704,7 @@ func (openArtifactNodeControl) render(c *ui.Context, st *SettingsState, s settin
 	}
 
 	if status.OK {
-		verText := "可用"
+		verText := locale.T("setExtAvailable")
 		if ver := strings.TrimPrefix(strings.TrimSpace(status.Version), "v"); ver != "" {
 			verText = "v" + ver
 		}
@@ -724,9 +724,9 @@ func (openArtifactNodeControl) render(c *ui.Context, st *SettingsState, s settin
 		return
 	}
 
-	statusText := fmt.Sprintf("未找到（需要 >= %s）", noderuntime.MinVersion)
+	statusText := locale.T("setExtNodeNotFound", "min", noderuntime.MinVersion)
 	if ver := strings.TrimPrefix(strings.TrimSpace(status.Version), "v"); ver != "" {
-		statusText = fmt.Sprintf("v%s（需要 >= %s）", ver, noderuntime.MinVersion)
+		statusText = locale.T("setExtNodeTooOld", "version", ver, "min", noderuntime.MinVersion)
 	}
 	ui.Text(c, statusText).
 		FontSize(uiFont(TypeFootnote)).
@@ -735,7 +735,7 @@ func (openArtifactNodeControl) render(c *ui.Context, st *SettingsState, s settin
 	renderOpenArtifactErrorText(c, downloadErr)
 	Button(c, ButtonOpts{
 		Key:     "btn-artifact-download-node",
-		Text:    "下载 Node",
+		Text:    locale.T("setExtDownloadNode"),
 		Variant: ButtonSecondary,
 		OnClick: func() { startOpenArtifactNodeDownload(st) },
 	})
@@ -761,16 +761,16 @@ func (openArtifactVersionControl) render(c *ui.Context, st *SettingsState, s set
 			SingleLine()
 	}
 	if upToDate && updateErr == "" && !updating {
-		ui.Text(c, "已是最新").
+		ui.Text(c, locale.T("setExtLatestShort")).
 			FontSize(uiFont(TypeFootnote)).
 			TextColor(ThemeSecondaryText(c)).
 			SingleLine()
 	}
 	renderOpenArtifactErrorText(c, updateErr)
 
-	label := "检查更新"
+	label := locale.T("setExtCheckUpdate")
 	if updating {
-		label = "检查中…"
+		label = locale.T("setExtChecking")
 	}
 	Button(c, ButtonOpts{
 		Key:      "btn-artifact-check-update",

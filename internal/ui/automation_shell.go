@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
 )
 
 type automationWorkspaceProps struct {
@@ -39,9 +40,13 @@ func renderAutomationSidebarSection(c *ui.Context, s *chatState) {
 		originFilter := as.originFilter
 		value := as.unreadOnly
 		automationMu.Unlock()
-		for i, label := range []string{"全部", "失败", "已暂停"} {
+		for i, item := range []struct{ keySuffix, label string }{
+			{"全部", locale.T("swmAll")},
+			{"失败", locale.T("swmAutoRunStatusFailed")},
+			{"已暂停", locale.T("swmAutoStatusPaused")},
+		} {
 			i := i
-			sidebarRow("automation-sidebar-"+label, label, label, filter == i, func() {
+			sidebarRow("automation-sidebar-"+item.keySuffix, item.label, item.label, filter == i, func() {
 				automationMu.Lock()
 				as.filter = i
 				automationMu.Unlock()
@@ -51,8 +56,8 @@ func renderAutomationSidebarSection(c *ui.Context, s *chatState) {
 			for _, opt := range []struct {
 				key, label, value string
 			}{
-				{key: "automation-origin-all", label: "全部来源", value: ""},
-				{key: "automation-origin-steward", label: "总管", value: "steward"},
+				{key: "automation-origin-all", label: locale.T("swmAutoOriginAll"), value: ""},
+				{key: "automation-origin-steward", label: locale.T("swmSteward"), value: "steward"},
 			} {
 				opt := opt
 				sidebarRow(opt.key, opt.label, opt.key, originFilter == opt.value, func() {
@@ -62,7 +67,7 @@ func renderAutomationSidebarSection(c *ui.Context, s *chatState) {
 				})
 			}
 		})
-		if ui.Switch(c.Key("automation-unread-filter"), &value).Label("未读").Changed() {
+		if ui.Switch(c.Key("automation-unread-filter"), &value).Label(locale.T("swmAutoUnread")).Changed() {
 			automationMu.Lock()
 			as.unreadOnly = value
 			automationMu.Unlock()
@@ -287,7 +292,7 @@ func renderAutomationScopedBody(c *ui.Context, s *chatState, p automationWorkspa
 		ui.Column(c.Key("automation-detail-col")).Fill().MinWidth(0).Gap(0).Children(func() {
 			if selected.ID == "" {
 				ui.Column(c.Key("automation-select-prompt-wrap")).Label("automation-select-prompt").Grow(1).FillWidth().Center().Padding(Space5).Children(func() {
-					renderTaskDetailDrawerEmpty(c, "automation-select-prompt", "未选择自动化")
+					renderTaskDetailDrawerEmpty(c, "automation-select-prompt", locale.T("swmAutoNoneSelected"))
 				})
 				return
 			}
@@ -295,11 +300,11 @@ func renderAutomationScopedBody(c *ui.Context, s *chatState, p automationWorkspa
 			var onClose func()
 			if narrow {
 				leading = func() {
-					Button(c.Key("automation-back"), ButtonOpts{Text: "← 自动化", Variant: ButtonGhost, Size: ControlSM, OnClick: closeNarrow})
+					Button(c.Key("automation-back"), ButtonOpts{Text: locale.T("swmAutoBack"), Variant: ButtonGhost, Size: ControlSM, OnClick: closeNarrow})
 				}
 				onClose = closeNarrow
 			}
-			statusText, statusKind := automationCardStatus(selected, runningIDs[selected.ID])
+			statusText, statusKind := automationLocalizedCardStatus(selected, runningIDs[selected.ID])
 			var statusColor ui.Color
 			if statusText != "" {
 				statusColor = automationCardStatusColor(c, statusKind)
@@ -318,15 +323,15 @@ func renderAutomationScopedBody(c *ui.Context, s *chatState, p automationWorkspa
 				ProjectName:   projectName,
 				ExtraActions: func() {
 					enabled := selected.Enabled
-					if ui.Switch(c.Key("automation-detail-toggle"), &enabled).Label("启用自动化").Disabled(busyIDs[selected.ID]).Changed() {
+					if ui.Switch(c.Key("automation-detail-toggle"), &enabled).Label(locale.T("swmAutoEnableA11y")).Disabled(busyIDs[selected.ID]).Changed() {
 						s.setAutomationEnabled(selected, enabled)
 					}
-					Button(c.Key("automation-detail-run"), ButtonOpts{Text: "立即运行", Label: "立即运行", Disabled: runningIDs[selected.ID] || busyIDs[selected.ID], Variant: ButtonSecondary, Size: ControlSM, OnClick: func() { s.requestAutomationRun(selected.ID) }})
-					more := IconButton(c.Key("automation-detail-more"), IconButtonProps{Icon: IconMoreHorizontal(), Label: "自动化更多操作", Variant: ButtonGhost, OnClick: func() { as.moreOpen = true }})
+					Button(c.Key("automation-detail-run"), ButtonOpts{Text: locale.T("swmAutoRunNow"), Label: locale.T("swmAutoRunNow"), Disabled: runningIDs[selected.ID] || busyIDs[selected.ID], Variant: ButtonSecondary, Size: ControlSM, OnClick: func() { s.requestAutomationRun(selected.ID) }})
+					more := IconButton(c.Key("automation-detail-more"), IconButtonProps{Icon: IconMoreHorizontal(), Label: locale.T("swmAutoMoreA11y"), Variant: ButtonGhost, OnClick: func() { as.moreOpen = true }})
 					appPopover(c, more, &as.moreOpen, nil, func() {
 						popoverCard(c, ui.Column(c.Key("automation-more-menu"))).Padding(Space2, Space2).Children(func() {
-							Button(c.Key("automation-copy"), ButtonOpts{Text: "复制", Label: "复制自动化", Variant: ButtonGhost, OnClick: func() { as.moreOpen = false; s.duplicateAutomation(selected) }})
-							Button(c.Key("automation-delete"), ButtonOpts{Text: "删除", Variant: ButtonDanger, OnClick: func() {
+							Button(c.Key("automation-copy"), ButtonOpts{Text: locale.T("commonCopy"), Label: locale.T("swmAutoCopyA11y"), Variant: ButtonGhost, OnClick: func() { as.moreOpen = false; s.duplicateAutomation(selected) }})
+							Button(c.Key("automation-delete"), ButtonOpts{Text: locale.T("commonDelete"), Variant: ButtonDanger, OnClick: func() {
 								as.moreOpen = false
 								automationMu.Lock()
 								as.confirmDelete = true
@@ -337,14 +342,14 @@ func renderAutomationScopedBody(c *ui.Context, s *chatState, p automationWorkspa
 					})
 				},
 				CloseKey:     "automation-detail-close",
-				CloseLabel:   "关闭自动化详情",
-				CloseTooltip: "关闭",
+				CloseLabel:   locale.T("swmAutoCloseDetailA11y"),
+				CloseTooltip: locale.T("commonClose"),
 				OnClose:      onClose,
 			})
 			ui.Column(c.Key("automation-detail-body")).Grow(1).FillWidth().MinHeight(0).Padding(0, Space5, Space5, Space5).Gap(Space3).Children(func() {
 				ui.Text(c, automationScheduleText(selected.Schedule)).FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c))
 				detailTabVal := detailTab
-				Segmented(c, "automation-detail-tabs", &detailTabVal, []Segment{{Label: "运行记录"}, {Label: "配置"}}, func(i int) {
+				Segmented(c, "automation-detail-tabs", &detailTabVal, []Segment{{Label: locale.T("swmAutoTabRuns")}, {Label: locale.T("swmAutoTabConfig")}}, func(i int) {
 					automationMu.Lock()
 					as.detailTab = i
 					automationMu.Unlock()
@@ -365,7 +370,7 @@ func renderAutomationScopedBody(c *ui.Context, s *chatState, p automationWorkspa
 						renderAutomationRunHistory(c, s, as, false, selected.ID, unreadCount, includeArchived, runsLoading, runsErr, runs, runRead, runArchived, openRunID)
 					})
 				} else {
-					Button(c.Key("automation-edit"), ButtonOpts{Text: "编辑", Variant: ButtonSecondary, OnClick: func() {
+					Button(c.Key("automation-edit"), ButtonOpts{Text: locale.T("commonEdit"), Variant: ButtonSecondary, OnClick: func() {
 						automationMu.Lock()
 						if !as.dirty() {
 							as.fillAutomation(selected)
@@ -386,18 +391,18 @@ func renderAutomationScopedBody(c *ui.Context, s *chatState, p automationWorkspa
 			ui.Text(c, hint).Key("automation-scheduler-hint").FontSize(uiFont(TypeFootnote)).TextColor(ThemeWarning(c))
 		}
 		if loading && len(autos) == 0 {
-			ui.Column(c.Key("automation-loading-box")).Fill().Center().Children(func() { LoadingIndicator(c, nil, "正在加载自动化…", IconMD) })
+			ui.Column(c.Key("automation-loading-box")).Fill().Center().Children(func() { LoadingIndicator(c, nil, locale.T("swmAutoLoading"), IconMD) })
 			return
 		}
 		if errMsg != "" && len(autos) == 0 {
 			ui.Column(c.Key("automation-error-box")).Fill().Center().Gap(Space2).Children(func() {
 				ui.Text(c, errMsg).TextColor(ThemeDanger(c))
-				Button(c.Key("automation-retry-btn"), ButtonOpts{Text: "重试", OnClick: func() { s.loadAutomations(p.ScopeID) }, Variant: ButtonSecondary})
+				Button(c.Key("automation-retry-btn"), ButtonOpts{Text: locale.T("commonRetry"), OnClick: func() { s.loadAutomations(p.ScopeID) }, Variant: ButtonSecondary})
 			})
 			return
 		}
 		if errMsg != "" {
-			ui.Text(c, "刷新失败: "+errMsg).TextColor(ThemeDanger(c))
+			ui.Text(c, locale.T("swmRefreshFailed", "err", errMsg)).TextColor(ThemeDanger(c))
 		}
 		if len(visible) == 0 {
 			filtered := strings.TrimSpace(p.SearchText) != "" || filter != 0 || originFilter != "" || unreadOnly
@@ -405,9 +410,9 @@ func renderAutomationScopedBody(c *ui.Context, s *chatState, p automationWorkspa
 				EmptyState(c, EmptyStateProps{
 					Key:   "automation-empty-full",
 					Icon:  IconSearch(),
-					Title: "无匹配结果",
+					Title: locale.T("swmNoMatches"),
 					Action: func() {
-						Button(c.Key("automation-clear-filter"), ButtonOpts{Text: "清除筛选", Variant: ButtonSecondary, OnClick: func() {
+						Button(c.Key("automation-clear-filter"), ButtonOpts{Text: locale.T("swmClearFilters"), Variant: ButtonSecondary, OnClick: func() {
 							automationMu.Lock()
 							as.filter = 0
 							as.originFilter = ""
@@ -421,16 +426,16 @@ func renderAutomationScopedBody(c *ui.Context, s *chatState, p automationWorkspa
 					},
 				}).Fill().Center()
 			} else {
-				label := "还没有自动化"
+				label := locale.T("swmAutoEmptyAll")
 				if p.ScopeID != "" {
-					label = "此项目没有自动化"
+					label = locale.T("swmAutoEmptyProject")
 				}
 				EmptyState(c, EmptyStateProps{
 					Key:   "automation-empty-full",
 					Icon:  IconCalendarClock(),
 					Title: label,
 					Action: func() {
-						button := Button(c.Key("automation-empty-create"), ButtonOpts{Text: "新建自动化", Disabled: !automationCanCreate(s), Variant: ButtonPrimary, OnClick: func() {
+						button := Button(c.Key("automation-empty-create"), ButtonOpts{Text: locale.T("swmAutoNew"), Disabled: !automationCanCreate(s), Variant: ButtonPrimary, OnClick: func() {
 							requestNewAutomation(s, p.ScopeID, func(onChosen func(string)) {
 								as.pendingProjectChoice = onChosen
 								as.chooseProjectOpen = true
@@ -459,9 +464,9 @@ func renderAutomationScopedBody(c *ui.Context, s *chatState, p automationWorkspa
 								Children(func() {
 									searchList(c, searchListProps{
 										Key:         "automation-choose-project",
-										Label:       "搜索项目",
-										Placeholder: "选择项目…",
-										Empty:       "无匹配项目",
+										Label:       locale.T("swmSearchProjects"),
+										Placeholder: locale.T("swmSelectProjectPlaceholder"),
+										Empty:       locale.T("swmNoMatchingProjects"),
 										Items:       items,
 										State:       as.projectListState(),
 										OnSelect: func(id string) {
@@ -555,9 +560,9 @@ func renderAutomationScopedBody(c *ui.Context, s *chatState, p automationWorkspa
 		Key:             "automation-discard-confirm",
 		Open:            discardOpen,
 		Tone:            ConfirmDanger,
-		Title:           "放弃未保存的修改？",
-		ConfirmLabel:    "放弃",
-		CancelLabel:     "继续编辑",
+		Title:           locale.T("swmAutoDiscardTitle"),
+		ConfirmLabel:    locale.T("swmDiscard"),
+		CancelLabel:     locale.T("swmContinueEditing"),
 		CancelAutoFocus: true,
 		OnConfirm: func() {
 			automationMu.Lock()
@@ -584,10 +589,10 @@ func renderAutomationScopedBody(c *ui.Context, s *chatState, p automationWorkspa
 		Key:          "automation-delete-confirm",
 		Open:         confirmDelete && selected.ID != "",
 		Tone:         ConfirmDanger,
-		Title:        "删除自动化？",
-		Body:         "此操作不可撤销",
-		ConfirmLabel: "删除",
-		CancelLabel:  "取消",
+		Title:        locale.T("swmAutoDeleteTitle"),
+		Body:         locale.T("swmActionIrreversible"),
+		ConfirmLabel: locale.T("commonDelete"),
+		CancelLabel:  locale.T("commonCancel"),
 		OnConfirm: func() {
 			automationMu.Lock()
 			as.confirmDelete = false

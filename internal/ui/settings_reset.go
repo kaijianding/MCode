@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
 )
 
 // settingsResetTarget 描述一个支持「恢复本页默认」的页面：确认框里的标题与分节。
@@ -91,14 +92,14 @@ func settingsResetTargetFor(page string, st *SettingsState) (settingsResetTarget
 		}
 		hasResettable = true
 		// 无标题分节（如编排页的「启用编排」）不进重置范围文案，避免出现空的顿号项。
-		if section.Title != "" {
-			sections = append(sections, section.Title)
+		if title := section.resolvedTitle(); title != "" {
+			sections = append(sections, title)
 		}
 	}
 	if !hasResettable {
 		return settingsResetTarget{}, false
 	}
-	return settingsResetTarget{title: p.Title, sections: sections}, true
+	return settingsResetTarget{title: p.resolvedTitle(), sections: sections}, true
 }
 
 // renderSettingsResetArea 在支持重置的页面底部（高级区之后）渲染「恢复本页默认」按钮，
@@ -121,8 +122,9 @@ func renderSettingsResetArea(c *ui.Context, st *SettingsState, page string) {
 		AlignItems(ui.Center).
 		Gap(Space4).
 		Children(func() {
+			resetText := locale.T("setCoreResetPageButton")
 			btn := ui.ButtonBase(c.Key("btn-settings-reset-"+page)).
-				Label("恢复本页默认").
+				Label(resetText).
 				Height(ControlMD).
 				PaddingX(Space4).
 				Radius(RadiusSM).
@@ -145,7 +147,7 @@ func renderSettingsResetArea(c *ui.Context, st *SettingsState, page string) {
 				st.invalidate()
 			}
 			btn.Children(func() {
-				ui.Text(c, "恢复本页默认").
+				ui.Text(c, resetText).
 					FontSize(uiFont(TypeFootnote)).
 					FontWeight(500).
 					TextColor(ThemePrimaryText(c))
@@ -168,14 +170,14 @@ func renderSettingsResetConfirm(c *ui.Context, st *SettingsState) {
 		Key:   "settings-reset-" + page,
 		Open:  true,
 		Tone:  ConfirmDanger,
-		Title: "恢复「" + target.title + "」页的默认设置？",
-		Body:  "只把本页对应的设置改回默认值，其他页不受影响。",
+		Title: locale.T("setCoreResetPageTitle", "title", target.title),
+		Body:  locale.T("setCoreResetPageBody"),
 		Detail: []string{
-			"重置范围：" + strings.Join(target.sections, "、"),
+			locale.T("setCoreResetPageDetail", "sections", strings.Join(target.sections, locale.T("setCoreWarningSep"))),
 		},
-		ConfirmLabel:    "恢复默认",
-		ConfirmA11y:     "确认恢复本页默认",
-		CancelLabel:     "取消",
+		ConfirmLabel:    locale.T("setCoreResetDefault"),
+		ConfirmA11y:     locale.T("setCoreResetPageConfirmA11y"),
+		CancelLabel:     locale.T("commonCancel"),
 		CancelAutoFocus: true,
 		OnConfirm:       func() { applySettingsPageReset(st, page) },
 		OnCancel: func() {

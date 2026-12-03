@@ -4,6 +4,7 @@ import (
 	"sync"
 
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
 )
 
 // 侧边栏折叠后，窗口左缘保留一条窄热区，向右拖拽即可把侧边栏拉回来。
@@ -64,8 +65,8 @@ func renderSidebarEdgeHandle(c *ui.Context, s *chatState) ui.Element {
 		Width(sidebarEdgeHandleWidth).
 		FillHeight().
 		Cursor(ui.CursorResizeEW).
-		Label("展开侧边栏").
-		Tooltip("向右拖拽展开侧边栏")
+		Label(locale.T("sideSidebarExpand")).
+		Tooltip(locale.T("sideSidebarDragToExpand"))
 
 	if dx, _, held := handle.Dragged(); held {
 		if edgeDragShouldExpand(accumulateEdgeDrag(s, dx)) {
@@ -89,7 +90,7 @@ func renderSidebarResizeHandle(c *ui.Context, s *chatState) {
 		Shrink(0).
 		Focusable().
 		Role(ui.RoleSplitter).
-		Label(sidebarResizeHandleLabel).
+		Label(locale.T("sideSidebarResizeHandle")).
 		Cursor(ui.CursorResizeEW)
 
 	hovered := handle.Hovered()

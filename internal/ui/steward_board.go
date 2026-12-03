@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
 )
 
 const (
@@ -247,7 +248,11 @@ func renderStewardBoardList(c *ui.Context, s *chatState, groups stewardGroups) {
 				if len(tasks) == 0 {
 					continue
 				}
-				name := [...]string{"待你处理", "进行中", "已完成"}[group]
+				name := [...]string{
+					locale.T("tlStewardGroupNeedsYou"),
+					locale.T("tlStewardGroupInProgress"),
+					locale.T("tlStewardGroupDone"),
+				}[group]
 				ui.Column(c.Key("steward-board-group-" + strconv.Itoa(group))).FillWidth().Children(func() {
 					header := ui.Row(c.Key("steward-board-title-"+strconv.Itoa(group))).FillWidth().AlignItems(ui.Center).Gap(Space2).Padding(Space2, Space2)
 					var chevronRotation float32
@@ -323,9 +328,9 @@ func renderStewardBoardBadge(c *ui.Context, s *chatState) {
 		return
 	}
 	count := len(groups[0]) + len(groups[1])
-	label := "总管任务"
+	label := locale.T("tlStewardTasks")
 	if count > 0 {
-		label = "总管任务 " + strconv.Itoa(count)
+		label = locale.T("tlStewardTasksCount", "count", count)
 	}
 	btn := ui.ButtonBase(c.Key("steward-board-badge")).Label(label).Padding(Space1, Space2).Radius(RadiusSM).OnClick(func() { s.stewardBoard.open = !s.stewardBoard.open })
 	focusRing(c, btn)

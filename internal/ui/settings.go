@@ -17,6 +17,7 @@ import (
 	"mcode/internal/agentconf"
 	"mcode/internal/config"
 	"mcode/internal/fsutil"
+	"mcode/internal/locale"
 	"mcode/internal/mcp"
 )
 
@@ -30,7 +31,7 @@ const (
 // 设置页局部控件尺寸与面板宽度：一次性布局尺寸，不进全局令牌。
 const (
 	settingsModelRowHeight     float32 = 58  // 模型行卡片高度
-	settingsModelPickerWidth   float32 = 72  // 模型选择按钮宽度
+	settingsModelPickerWidth   float32 = 96  // 模型选择按钮宽度（兼容英文 Starred/Remove 文案）
 	settingsQRCodeSize         float32 = 200 // 远程配对二维码边长
 	settingsPreviewTileW       float32 = 64  // 外观预览色块宽度
 	settingsPreviewTileH       float32 = 44  // 外观预览色块高度
@@ -312,7 +313,7 @@ func NewSettingsState(dataDir string, lockedKeys map[string]bool, chat *chatStat
 		// 读不出配置时先用默认值把界面撑起来，但把原因留给页面顶部的错误条：
 		// 否则用户只看到「设置像没生效」，分不清是没改到还是根本没读出来。
 		cfg = config.Defaults()
-		loadErr = "读取设置失败，当前显示默认值：" + err.Error()
+		loadErr = locale.T("setCoreLoadSettingsFailedDefaults", "error", err.Error())
 	}
 
 	st := &SettingsState{
@@ -373,7 +374,9 @@ func (s *SettingsState) handleConfigChanged() {
 	s.refreshFromDisk()
 	s.cfgMu.Lock()
 	setActiveTheme(s.cfg.Appearance)
+	appearance := s.cfg.Appearance
 	s.cfgMu.Unlock()
+	applyAppLanguage(appearance)
 }
 
 // resyncTextDraftsLocked 按当前 cfg 重设文本设置草稿与派生标记，避免重置或重读后输入框仍显示旧值。
@@ -473,11 +476,12 @@ func configWarningsText(warnings []string) string {
 		}
 		fields = append(fields, name)
 	}
-	text := strings.Join(fields, "、")
+	sep := locale.T("setCoreWarningSep")
+	text := strings.Join(fields, sep)
 	if len(fields) > maxFields {
-		text = strings.Join(fields[:maxFields], "、") + " 等"
+		return locale.T("setCoreConfigWarningsMany", "count", len(warnings), "fields", strings.Join(fields[:maxFields], sep))
 	}
-	return fmt.Sprintf("设置文件中有 %d 项非法值已重置为默认：%s", len(warnings), text)
+	return locale.T("setCoreConfigWarnings", "count", len(warnings), "fields", text)
 }
 
 // IsOpen 返回当前是否正展开设置面板。
@@ -563,7 +567,7 @@ func (s *SettingsState) Open() {
 	s.cfgMu.Lock()
 	if err != nil {
 		// 读不出来就保留上次的内存态，并把原因写进错误条，而不是静默沿用旧值。
-		s.errorMessage = "读取设置失败，显示的是上次读取到的设置：" + err.Error()
+		s.errorMessage = locale.T("setCoreLoadSettingsFailedPrevious", "error", err.Error())
 	} else {
 		s.cfg = cfg
 		s.base = cloneConfig(cfg)
@@ -804,8 +808,11 @@ func (s *SettingsState) saveSnapshot(cfg, base config.Config) bool {
 	s.base = cloneConfig(merged)
 	// 发布整份主题快照，颜色与区域字号在下一帧生效。
 	setActiveTheme(s.cfg.Appearance)
+	appearance := s.cfg.Appearance
 	s.noteErrorLocked("")
 	s.cfgMu.Unlock()
+	// 语言切换会让全窗重建，放在锁外应用。
+	applyAppLanguage(appearance)
 
 	if s.chat != nil {
 		if syncer, ok := s.chat.client.(interface{ SyncDefaultProvider(string) }); ok {
@@ -1003,19 +1010,37 @@ func latestUpdateStatus(client any) (AppUpdateStatus, bool) {
 type settingsNavDef struct {
 	id       string
 	title    string
+	titleKey string
 	group    string
+	groupKey string
 	icon     *ui.SVG
 	keywords []string
+}
+
+func (d settingsNavDef) displayTitle() string {
+	if d.titleKey != "" {
+		return locale.T(d.titleKey)
+	}
+	return d.title
+}
+
+func (d settingsNavDef) displayGroup() string {
+	if d.groupKey != "" {
+		return locale.T(d.groupKey)
+	}
+	return d.group
 }
 
 // settingsPages 定义设置面板的导航项；结果仅依赖常量与包级图标变量，缓存以避免渲染期重复分配。
 var settingsPages = sync.OnceValue(func() []settingsNavDef {
 	return []settingsNavDef{
 		{
-			id:    "general",
-			title: "通用",
-			group: "基础",
-			icon:  IconSettings(),
+			id:       "general",
+			title:    "通用",
+			titleKey: "setCoreNavGeneral",
+			group:    "基础",
+			groupKey: "setCoreNavGroupBasic",
+			icon:     IconSettings(),
 			keywords: []string{
 				"permissions", "notifications", "startup", "tray", "quit",
 				"sound", "chime", "icon", "icons", "权限", "通知", "提示音", "托盘", "启动", "退出",
@@ -1023,20 +1048,24 @@ var settingsPages = sync.OnceValue(func() []settingsNavDef {
 			},
 		},
 		{
-			id:    "appearance",
-			title: "外观",
-			group: "基础",
-			icon:  pageAppearance.Icon,
+			id:       "appearance",
+			title:    "外观",
+			titleKey: "setCoreNavAppearance",
+			group:    "基础",
+			groupKey: "setCoreNavGroupBasic",
+			icon:     pageAppearance.Icon,
 			keywords: []string{
 				"appearance", "theme", "dark", "light", "text", "size", "font", "zoom", "sidebar",
 				"主题", "深色", "浅色", "文字大小", "字号", "字体", "缩放", "间距", "宽度", "侧边栏",
 			},
 		},
 		{
-			id:    "remote",
-			title: "远程控制",
-			group: "基础",
-			icon:  IconSmartphone(),
+			id:       "remote",
+			title:    "远程控制",
+			titleKey: "setCoreNavRemote",
+			group:    "基础",
+			groupKey: "setCoreNavGroupBasic",
+			icon:     IconSmartphone(),
 			keywords: []string{
 				"remote", "mobile", "phone", "kanban", "pair", "qr", "qrcode", "lan",
 				"device", "devices", "rename", "revoke", "restart", "port", "access",
@@ -1046,10 +1075,12 @@ var settingsPages = sync.OnceValue(func() []settingsNavDef {
 			},
 		},
 		{
-			id:    "models",
-			title: "模型与供应商",
-			group: "模型与代理",
-			icon:  IconSlidersHorizontal(),
+			id:       "models",
+			title:    "模型与供应商",
+			titleKey: "setCoreNavModels",
+			group:    "模型与代理",
+			groupKey: "setCoreNavGroupModelsAgents",
+			icon:     IconSlidersHorizontal(),
 			keywords: []string{
 				"model", "effort", "reasoning", "fast", "slider", "picker", "providers", "provider",
 				"codex", "claude", "cursor", "opencode", "opencode zen", "opencode go", "zen",
@@ -1061,19 +1092,23 @@ var settingsPages = sync.OnceValue(func() []settingsNavDef {
 			},
 		},
 		{
-			id:    "magpie",
-			title: "Magpie",
-			group: "模型与代理",
-			icon:  pageMagpie.Icon,
+			id:       "magpie",
+			title:    "Magpie",
+			titleKey: "setCoreNavMagpie",
+			group:    "模型与代理",
+			groupKey: "setCoreNavGroupModelsAgents",
+			icon:     pageMagpie.Icon,
 			keywords: []string{
 				"magpie", "gateway", "网关", "persona", "人设", "route", "路由", "inject", "注入", "经 Magpie", "直连",
 			},
 		},
 		{
-			id:    "conversation",
-			title: "会话",
-			group: "模型与代理",
-			icon:  IconMessageSquarePlus(),
+			id:       "conversation",
+			title:    "会话",
+			titleKey: "setCoreNavConversation",
+			group:    "模型与代理",
+			groupKey: "setCoreNavGroupModelsAgents",
+			icon:     IconMessageSquarePlus(),
 			keywords: []string{
 				"conversation", "session", "chat", "thread", "reasoning", "thinking",
 				"compact", "concise", "concise-replies", "verbose", "comments", "replies",
@@ -1084,10 +1119,12 @@ var settingsPages = sync.OnceValue(func() []settingsNavDef {
 			},
 		},
 		{
-			id:    "swarm",
-			title: "编排",
-			group: "模型与代理",
-			icon:  IconSwarm(),
+			id:       "swarm",
+			title:    "编排",
+			titleKey: "setCoreNavSwarm",
+			group:    "模型与代理",
+			groupKey: "setCoreNavGroupModelsAgents",
+			icon:     IconSwarm(),
 			keywords: []string{
 				"swarm", "hydra", "bees", "heads", "subagents", "sub-agents", "agents", "team",
 				"orchestrator", "worker", "pair", "pairs", "parallel", "delegate", "queue",
@@ -1096,29 +1133,35 @@ var settingsPages = sync.OnceValue(func() []settingsNavDef {
 			},
 		},
 		{
-			id:    "steward",
-			title: "总管",
-			group: "模型与代理",
-			icon:  pageSteward.Icon,
+			id:       "steward",
+			title:    "总管",
+			titleKey: "setCoreNavSteward",
+			group:    "模型与代理",
+			groupKey: "setCoreNavGroupModelsAgents",
+			icon:     pageSteward.Icon,
 			keywords: []string{
 				"steward", "watchdog", "triage", "escalate", "dispatcher", "follow-up",
 				"默默", "总管", "昵称", "跟进者", "总调度", "待处理", "分诊", "值守", "moco", "看门狗", "安静时段", "免打扰",
 			},
 		},
 		{
-			id:    "project",
-			title: "项目",
-			group: "能力与工作区",
-			icon:  IconFolder(),
+			id:       "project",
+			title:    "项目",
+			titleKey: "setCoreNavProject",
+			group:    "能力与工作区",
+			groupKey: "setCoreNavGroupCapabilitiesWorkspace",
+			icon:     IconFolder(),
 			keywords: []string{
 				"project", "projects", "项目", "格式化", "检查", "命令", "记忆空间", "nowledge", "space",
 			},
 		},
 		{
-			id:    "extensions",
-			title: "扩展",
-			group: "能力与工作区",
-			icon:  IconSparkles(),
+			id:       "extensions",
+			title:    "扩展",
+			titleKey: "setCoreNavExtensions",
+			group:    "能力与工作区",
+			groupKey: "setCoreNavGroupCapabilitiesWorkspace",
+			icon:     IconSparkles(),
 			keywords: []string{
 				"skills", "skill.md", "prompts", "rules", "instructions", "custom skills", "workflows", "技能",
 				"mcp", "model context protocol", "servers", "tools", "connect", "integrations",
@@ -1127,10 +1170,12 @@ var settingsPages = sync.OnceValue(func() []settingsNavDef {
 			},
 		},
 		{
-			id:    "workbench",
-			title: "工作台",
-			group: "能力与工作区",
-			icon:  IconLayoutDashboard(),
+			id:       "workbench",
+			title:    "工作台",
+			titleKey: "setCoreNavWorkbench",
+			group:    "能力与工作区",
+			groupKey: "setCoreNavGroupCapabilitiesWorkspace",
+			icon:     IconLayoutDashboard(),
 			keywords: []string{
 				"workbench", "kanban", "board", "task", "tasks", "editor", "browser",
 				"preview", "console", "context", "knowledge", "inject", "injection",
@@ -1141,17 +1186,19 @@ var settingsPages = sync.OnceValue(func() []settingsNavDef {
 			},
 		},
 		{
-			id:    "sourceControl",
-			title: "版本与存储",
-			group: "能力与工作区",
-			icon:  pageSourceControl.Icon,
+			id:       "sourceControl",
+			title:    "版本与存储",
+			titleKey: "setCoreNavSourceControl",
+			group:    "能力与工作区",
+			groupKey: "setCoreNavGroupCapabilitiesWorkspace",
+			icon:     pageSourceControl.Icon,
 			keywords: []string{
 				"git", "commit", "titles", "text generation", "clone",
 				"repository", "repositories", "repo", "版本控制", "仓库", "分支", "worktree", "工作树",
 				"存储", "清理", "空间", "storage", "cleanup", "trash", "废纸篓", "日志", "补丁", "会话残留",
 			},
 		},
-		{id: "about", title: "关于", icon: IconInfo(), keywords: []string{"version", "license", "关于", "版本", "update", "changelog", "更新", "更新日志", "检查更新", "诊断", "数据目录"}},
+		{id: "about", title: "关于", titleKey: "setCoreNavAbout", icon: IconInfo(), keywords: []string{"version", "license", "关于", "版本", "update", "changelog", "更新", "更新日志", "检查更新", "诊断", "数据目录"}},
 	}
 })
 
@@ -1574,7 +1621,7 @@ func renderSettingsNavHits(c *ui.Context, st *SettingsState, hits []settingsItem
 		})
 	}
 	if more := len(hits) - len(shown); more > 0 {
-		ui.Text(c, fmt.Sprintf("还有 %d 项", more)).
+		ui.Text(c, locale.T("setCoreNavMoreHits", "count", more)).
 			FontSize(uiFont(TypeCaption)).
 			TextColor(ThemeSecondaryText(c)).
 			Padding(Space0, Space3, Space2, Space7)
@@ -1616,7 +1663,11 @@ func renderSettingsNav(c *ui.Context, st *SettingsState) {
 
 	var visible []settingsNavDef
 	for _, p := range pages {
-		matched := q == "" || strings.Contains(strings.ToLower(p.title), q) || strings.Contains(strings.ToLower(p.id), q)
+		matched := q == "" || strings.Contains(strings.ToLower(p.displayTitle()), q) || strings.Contains(strings.ToLower(p.id), q)
+		if !matched && p.titleKey != "" {
+			zh, en := bilingualLower(p.titleKey)
+			matched = strings.Contains(zh, q) || strings.Contains(en, q)
+		}
 		if !matched {
 			for _, kw := range p.keywords {
 				if strings.Contains(strings.ToLower(kw), q) {
@@ -1666,15 +1717,15 @@ func renderSettingsNav(c *ui.Context, st *SettingsState) {
 				SearchField(c, TextFieldProps{
 					Key:         "settings-nav-search-input",
 					Value:       &st.navSearch,
-					Label:       "搜索设置",
-					Placeholder: "搜索",
+					Label:       locale.T("setCoreSearchSettingsLabel"),
+					Placeholder: locale.T("commonSearch"),
 					Clearable:   true,
-					ClearLabel:  "清除搜索",
+					ClearLabel:  locale.T("setCoreClearSearch"),
 					Grow:        true,
 					OnChange: func(string) {
 						st.invalidate()
 					},
-				}).Label("搜索设置外框").Radius(RadiusSM).Background(ThemeSurfaceCard(c))
+				}).Label(locale.T("setCoreSearchSettingsBox")).Radius(RadiusSM).Background(ThemeSurfaceCard(c))
 			})
 
 		var aboutItem *settingsNavDef
@@ -1694,7 +1745,7 @@ func renderSettingsNav(c *ui.Context, st *SettingsState) {
 						topPad = Space2
 					}
 					ui.Row(c.Key("settings-nav-group-"+item.group)).AlignItems(ui.Center).Padding(topPad, Space3, Space1, Space3).Children(func() {
-						SectionHeading(c, nil, item.group).FontWeight(600).SingleLine()
+						SectionHeading(c, nil, item.displayGroup()).FontWeight(600).SingleLine()
 					})
 				}
 				previousGroup = item.group
@@ -1702,7 +1753,7 @@ func renderSettingsNav(c *ui.Context, st *SettingsState) {
 				renderSettingsNavItem(c, st, item, hitsByPage[item.id])
 			}
 			if len(visible) == 0 {
-				ui.Text(c, "无匹配结果").FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c)).Padding(Space4, Space3)
+				ui.Text(c, locale.T("setCoreNoMatchingResults")).FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c)).Padding(Space4, Space3)
 			}
 		})
 		if aboutItem != nil {
@@ -1735,7 +1786,7 @@ func renderSettingsNavItem(c *ui.Context, st *SettingsState, item settingsNavDef
 		Focusable().
 		KeepFocus().
 		Cursor(ui.CursorPointer).
-		Label(item.title)
+		Label(item.displayTitle())
 
 	hoverTarget, selTarget := float32(0), float32(0)
 	if isSelected {
@@ -1767,7 +1818,7 @@ func renderSettingsNavItem(c *ui.Context, st *SettingsState, item settingsNavDef
 		}
 		ui.Icon(c, item.icon).Size(IconMD, IconMD).TextColor(iconColor)
 
-		title := item.title
+		title := item.displayTitle()
 		connected := false
 		if item.id == "magpie" {
 			st.mu.Lock()
@@ -1787,7 +1838,7 @@ func renderSettingsNavItem(c *ui.Context, st *SettingsState, item settingsNavDef
 			tElem.TextColor(ThemeSecondaryText(c))
 		}
 		if connected {
-			ui.Box(c.Key("settings-nav-magpie-dot")).Size(Space2, Space2).Radius(RadiusPill).Background(ThemeSuccess(c)).Label("已连接").Shrink(0)
+			ui.Box(c.Key("settings-nav-magpie-dot")).Size(Space2, Space2).Radius(RadiusPill).Background(ThemeSuccess(c)).Label(locale.T("setCoreConnected")).Shrink(0)
 		}
 		if item.id == "about" {
 			available := updateAvailable(archiveClient(st))
@@ -1838,7 +1889,7 @@ func renderSettingsDetail(c *ui.Context, st *SettingsState) {
 		if errMsg != "" {
 			ui.Row(c.Key("settings-error-outer")).FillWidth().Justify(ui.Center).Padding(Space5, Space7, settingsVerticalPadding, Space7).Children(func() {
 				ui.Row(c.Key("settings-error-banner")).
-					Label("设置错误").
+					Label(locale.T("setCoreSettingsErrorLabel")).
 					MaxWidth(settingsContentMaxWidth).
 					FillWidth().
 					Padding(Space3, Space4).
@@ -1856,15 +1907,15 @@ func renderSettingsDetail(c *ui.Context, st *SettingsState) {
 		detailScroll.Children(func() {
 			ui.Row(c.Key("settings-detail-outer")).FillWidth().Justify(ui.Center).Padding(Space5, Space7, Space8, Space7).Children(func() {
 				ui.Column(c.Key("settings-detail-container")).
-					Label("设置详情列").
+					Label(locale.T("setCoreSettingsDetailLabel")).
 					MaxWidth(settingsContentMaxWidth).
 					FillWidth().
 					Gap(settingsSectionGap).
 					Children(func() {
-						title := "通用"
+						title := locale.T("setCoreNavGeneral")
 						for _, p := range settingsPages() {
 							if p.id == normalizeSettingsPageID(st.currentPage) {
-								title = p.title
+								title = p.displayTitle()
 								break
 							}
 						}
@@ -1884,9 +1935,9 @@ func renderSettingsDetail(c *ui.Context, st *SettingsState) {
 									modelsBusy := st.currentPage == "models" && st.modelsRefreshing
 									st.mu.Unlock()
 									refreshing := modelsBusy || (st.currentPage == "extensions" && st.anyAgentConfLoading())
-									refreshLabel := "刷新"
+									refreshLabel := locale.T("setCoreRefresh")
 									if refreshing {
-										refreshLabel = "刷新中…"
+										refreshLabel = locale.T("setCoreRefreshing")
 									}
 									refreshBtn := ui.ButtonBase(c.Key("settings-refresh-btn")).
 										Label(refreshLabel).
@@ -1975,7 +2026,7 @@ func renderSettingsWindow(c *ui.Context, st *SettingsState) {
 	if !st.shortcutResetConfirmOpen && !st.globalInstructionsEditorModalOpen() && !scriptsSheetInSettingsOpen(chat) && c.Shortcut(0, ui.KeyEscape) {
 		closeSettingsWindowForOwner(chat)
 	}
-	ui.Column(c.Key("settings-window-root")).Label("设置").Fill().Background(ThemeWindowBg(c)).Children(func() {
+	ui.Column(c.Key("settings-window-root")).Label(locale.T("commonSettings")).Fill().Background(ThemeWindowBg(c)).Children(func() {
 		titleInset := max(titleBarLeadingInset(c), titleBarTrailingInset(c))
 		ui.Row(c.Key("settings-window-titlebar")).FillWidth().Height(HeaderHeight).DragWindow().AlignItems(ui.Center).
 			Padding(settingsVerticalPadding, titleInset, settingsVerticalPadding, titleInset).Children(func() {
@@ -1984,7 +2035,7 @@ func renderSettingsWindow(c *ui.Context, st *SettingsState) {
 				ui.Row(c.Key("settings-saved-badge-wrap")).Transition(motionTransition(c, ui.ElementTransition{
 					Duration: DurSnap, ExitDuration: DurSnap, Enter: &ui.Motion{Opacity: 0}, Exit: &ui.Motion{Opacity: 0},
 				})).Children(func() {
-					Capsule(c, CapsuleProps{Key: "settings-saved-badge", Text: "已保存", Icon: IconCheck(), Tone: ToneSuccess, Size: ControlXS})
+					Capsule(c, CapsuleProps{Key: "settings-saved-badge", Text: locale.T("setCoreSaved"), Icon: IconCheck(), Tone: ToneSuccess, Size: ControlXS})
 				})
 			}
 			ui.Spacer(c)

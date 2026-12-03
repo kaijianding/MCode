@@ -1,3 +1,5 @@
+import { msg } from '../../i18n';
+import { timelineMessages } from '../../i18n/messages/timeline';
 import type { RemoteThreadHistoryPage, RemoteThreadMessage } from '../../types/contract';
 import type { RemoteSwarmBee, RemoteSwarmState } from '../../types/swarm';
 import { parseSwarmReport, splitSwarmFence, type SwarmEntryParsed, type SwarmReportSection } from '../../utils/markdown';
@@ -417,16 +419,17 @@ export function countWorkCategories(entries: ThreadMessage[]): WorkCategoryCount
   return counts;
 }
 
-/** 把分类计数拼成中文摘要，计数为 0 的类别省略（对齐桌面端 toolGroupSummaryText）。 */
+/** 把分类计数拼成摘要，计数为 0 的类别省略（对齐桌面端 toolGroupSummaryText）。 */
 export function workSummaryText(counts: WorkCategoryCounts): string {
+  const t = msg(timelineMessages);
   const parts: string[] = [];
-  if (counts.thoughts > 0) parts.push(`思考 ${counts.thoughts} 次`);
-  if (counts.commands > 0) parts.push(`运行 ${counts.commands} 条命令`);
-  if (counts.edits > 0) parts.push(`编辑 ${counts.edits} 个文件`);
-  if (counts.reads > 0) parts.push(`读取 ${counts.reads} 个文件`);
-  if (counts.searches > 0) parts.push(`搜索 ${counts.searches} 次`);
-  if (counts.others > 0) parts.push(`调用 ${counts.others} 个工具`);
-  if (parts.length === 0) return `已运行 ${counts.total} 个工具`;
+  if (counts.thoughts > 0) parts.push(t.summaryThoughts(counts.thoughts));
+  if (counts.commands > 0) parts.push(t.summaryCommands(counts.commands));
+  if (counts.edits > 0) parts.push(t.summaryEdits(counts.edits));
+  if (counts.reads > 0) parts.push(t.summaryReads(counts.reads));
+  if (counts.searches > 0) parts.push(t.summarySearches(counts.searches));
+  if (counts.others > 0) parts.push(t.summaryOthers(counts.others));
+  if (parts.length === 0) return t.summaryToolsFallback(counts.total);
   return parts.join(' · ');
 }
 
@@ -491,8 +494,9 @@ export function turnWorkHeaderLabel(
     ? end - start
     : running ? runningWorkElapsedMs(entries, nowMs) : workElapsedMs(entries);
   const elapsed = elapsedMs === null || elapsedMs <= 0 ? '' : formatTurnElapsedSeconds(elapsedMs);
-  if (running) return elapsed === '' ? '已处理' : `已处理 ${elapsed}`;
-  return elapsed === '' ? '用时' : `用时 ${elapsed}`;
+  const t = msg(timelineMessages);
+  if (running) return t.workRunningElapsed(elapsed);
+  return t.workCompletedElapsed(elapsed);
 }
 
 export interface TurnChecklistData {
@@ -539,19 +543,20 @@ function runningToolEntries(entries: ThreadMessage[]): ThreadMessage[] {
  * 运行中的段前置「工作中 · 」，并在末尾实时追加「· 正在运行 <命令片段>」，多条时给「等 N 条」。
  */
 export function toolSegmentHeaderText(entries: ThreadMessage[], running: boolean): string {
+  const t = msg(timelineMessages);
   const summary = workSummaryText(countWorkCategories(entries));
   if (running) {
     const runningTools = runningToolEntries(entries);
-    const base = `工作中 · ${summary}`;
+    const base = t.segmentWorking(summary);
     const last = runningTools[runningTools.length - 1];
     if (!last) return base;
     const snippet = commandSnippet(last.toolName, last.toolInput);
     if (!snippet) return base;
-    const suffix = runningTools.length > 1 ? ` 等 ${runningTools.length} 条` : '';
-    return `${base} · 正在运行 ${snippet}${suffix}`;
+    const suffix = runningTools.length > 1 ? t.segmentRunningSuffix(runningTools.length) : '';
+    return t.segmentRunning(base, snippet, suffix);
   }
   const elapsedMs = workElapsedMs(entries);
-  if (elapsedMs >= 1000) return `用时 ${formatShortDuration(elapsedMs)} · ${summary}`;
+  if (elapsedMs >= 1000) return t.segmentTook(formatShortDuration(elapsedMs), summary);
   return summary;
 }
 
@@ -850,48 +855,50 @@ export function buildTimelineItems(
 }
 
 function roleLabel(role: string): string {
+  const t = msg(timelineMessages);
   switch (role) {
     case 'user':
-      return '你';
+      return t.roleUser;
     case 'assistant':
-      return '助手';
+      return t.roleAssistant;
     case 'system':
-      return '系统';
+      return t.roleSystem;
     case 'tool':
-      return '工具';
+      return t.roleTool;
     default:
-      return role || '消息';
+      return role || t.roleFallback;
   }
 }
 
 export function messageKindLabel(message: ThreadMessage): string {
+  const t = msg(timelineMessages);
   switch (message.kind) {
     case 'user':
-      return '你';
+      return t.roleUser;
     case 'assistant':
-      return message.isFinalResponse ? '助手 · 答复' : '助手';
+      return message.isFinalResponse ? t.kindAssistantFinal : t.roleAssistant;
     case 'plan':
-      return '📋 实施计划';
+      return t.kindPlan;
     case 'todo':
-      return '☑️ 待办事项';
+      return t.kindTodo;
     case 'question_answer':
-      return '已答复的提问';
+      return t.kindQuestionAnswer;
     case 'warning':
-      return '⚠️ 警告提示';
+      return t.kindWarning;
     case 'error':
-      return '❌ 错误提示';
+      return t.kindError;
     case 'tool':
-      return '工具';
+      return t.roleTool;
     case 'thinking':
       return reasoningHeaderTitle(message.text || '', message.turnStatus === 'running');
     case 'info':
-      return '系统提示';
+      return t.kindInfo;
     case 'swarm_report':
-      return '子代理汇报';
+      return t.kindSwarmReport;
     case 'swarm_task':
-      return '主代理下达的任务';
+      return t.kindSwarmTask;
     case 'host_event':
-      return '宿主转来';
+      return t.kindHostEvent;
     default:
       return roleLabel(message.role);
   }

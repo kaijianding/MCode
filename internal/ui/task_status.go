@@ -1,6 +1,9 @@
 package mcodeui
 
-import "github.com/egoist/mygo/ui"
+import (
+	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
+)
 
 type semanticStatus int
 
@@ -32,15 +35,15 @@ func semanticStatusColor(c *ui.Context, status semanticStatus) ui.Color {
 func kanbanColumnLabel(col string) string {
 	switch col {
 	case "todo":
-		return "待办"
+		return locale.T("sideTaskTodo")
 	case "in_progress":
-		return "进行中"
+		return locale.T("sideTaskInProgress")
 	case "needs_you":
-		return "待你处理"
+		return locale.T("sideTaskNeedsYou")
 	case "review":
-		return "待审阅"
+		return locale.T("sideTaskReview")
 	case "done":
-		return "已完成"
+		return locale.T("sideTaskDone")
 	default:
 		return col
 	}
@@ -50,25 +53,25 @@ func kanbanColumnLabel(col string) string {
 func taskStatusLabel(status string) string {
 	switch status {
 	case "todo":
-		return "待办"
+		return locale.T("sideTaskTodo")
 	case "in_progress":
-		return "进行中"
+		return locale.T("sideTaskInProgress")
 	case "needs_approval":
-		return "待审批"
+		return locale.T("sideTaskNeedsApproval")
 	case "waiting":
-		return "等待中"
+		return locale.T("sideTaskWaiting")
 	case "review":
-		return "待审阅"
+		return locale.T("sideTaskReview")
 	case "done":
-		return "已完成"
+		return locale.T("sideTaskDone")
 	case "rejected":
-		return "已驳回"
+		return locale.T("sideTaskRejected")
 	case "failed":
-		return "失败"
+		return locale.T("sideTaskFailed")
 	case "cancelled":
-		return "已取消"
+		return locale.T("sideTaskCancelled")
 	case "needs_you":
-		return "待你处理"
+		return locale.T("sideTaskNeedsYou")
 	default:
 		return status
 	}
@@ -111,21 +114,21 @@ func taskStatusSemantic(status string) semanticStatus {
 func goalStatusLabel(status string) string {
 	switch status {
 	case "planning":
-		return "规划中"
+		return locale.T("sideGoalPlanning")
 	case "plan_failed":
-		return "规划失败"
+		return locale.T("sideGoalPlanFailed")
 	case "plan_review":
-		return "方案待审"
+		return locale.T("sideGoalPlanReview")
 	case "running":
-		return "进行中"
+		return locale.T("sideTaskInProgress")
 	case "paused":
-		return "已暂停"
+		return locale.T("sideGoalPaused")
 	case "completed":
-		return "已完成"
+		return locale.T("sideTaskDone")
 	case "cancelled":
-		return "已取消"
+		return locale.T("sideTaskCancelled")
 	default:
-		return "处理中"
+		return locale.T("sideGoalProcessing")
 	}
 }
 
@@ -151,17 +154,17 @@ func goalStatusSemantic(status string) semanticStatus {
 func automationRunStatusDict(status string) (label string, kind string) {
 	switch status {
 	case "running":
-		return "运行中", "running"
+		return locale.T("sideAutoRunRunning"), "running"
 	case "succeeded", "success", "completed":
-		return "成功", "succeeded"
+		return locale.T("sideAutoRunSucceeded"), "succeeded"
 	case "failed", "error":
-		return "失败", "failed"
+		return locale.T("sideTaskFailed"), "failed"
 	case "skipped":
-		return "已跳过", "stopped"
+		return locale.T("sideAutoRunSkipped"), "stopped"
 	case "stopped", "canceled", "cancelled":
-		return "已停止", "stopped"
+		return locale.T("sideAutoRunStopped"), "stopped"
 	case "":
-		return "未知", ""
+		return locale.T("sideAutoRunUnknown"), ""
 	default:
 		return status, ""
 	}
@@ -171,20 +174,20 @@ func automationRunStatusDict(status string) (label string, kind string) {
 func automationCardStatus(auto Automation, running bool) (text string, kind string) {
 	switch {
 	case running || auto.LastRunStatus == "running":
-		return "运行中", "running"
+		return locale.T("sideAutoRunRunning"), "running"
 	case auto.Status == "completed":
 		// 停止条件命中、迭代次数用尽或一次性调度跑完：任务已结束，不是暂停。
-		return "已完成", "succeeded"
+		return locale.T("sideTaskDone"), "succeeded"
 	case !auto.Enabled && auto.Status == "failed" && auto.ConsecutiveFailures > 0:
-		return "连续失败后暂停", "failed"
+		return locale.T("sideAutoPausedFailures"), "failed"
 	case !auto.Enabled:
-		return "已暂停", "paused"
+		return locale.T("sideGoalPaused"), "paused"
 	case auto.LastRunStatus == "failed":
-		return "上次失败", "failed"
+		return locale.T("sideAutoLastFailed"), "failed"
 	case auto.LastRunStatus == "succeeded":
-		return "上次成功", "succeeded"
+		return locale.T("sideAutoLastSucceeded"), "succeeded"
 	case auto.LastRunStatus == "stopped", auto.LastRunStatus == "canceled", auto.LastRunStatus == "cancelled":
-		return "已停止", "stopped"
+		return locale.T("sideAutoRunStopped"), "stopped"
 	}
 	return "", ""
 }
@@ -211,33 +214,33 @@ func automationCardStatusColor(c *ui.Context, kind string) ui.Color {
 func attentionKindTitle(kind string) string {
 	switch kind {
 	case "thread_stalled":
-		return "会话卡住"
+		return locale.T("sideAttnThreadStalled")
 	case "thread_failed":
-		return "会话出错"
+		return locale.T("sideAttnThreadFailed")
 	case "thread_quota":
-		return "额度用尽"
+		return locale.T("sideAttnThreadQuota")
 	case "thread_approval":
-		return "等待审批"
+		return locale.T("sideAttnThreadApproval")
 	case "kanban_failed":
-		return "看板失败"
+		return locale.T("sideAttnKanbanFailed")
 	case "kanban_needs_approval":
-		return "看板待审批"
+		return locale.T("sideAttnKanbanNeedsApproval")
 	case "kanban_review":
-		return "看板待验收"
+		return locale.T("sideAttnKanbanReview")
 	case "kanban_plan_failed":
-		return "规划失败"
+		return locale.T("sideAttnKanbanPlanFailed")
 	case "automation_failed":
-		return "自动化失败"
+		return locale.T("sideAttnAutoFailed")
 	case "automation_finished":
-		return "自动化完成"
+		return locale.T("sideAttnAutoFinished")
 	case "bee_failed":
-		return "子代理失败"
+		return locale.T("sideAttnBeeFailed")
 	case "merge_review_pending":
-		return "合并待审阅"
+		return locale.T("sideAttnMergeReview")
 	case "design_awaiting_finalize":
-		return "设计稿待确认"
+		return locale.T("sideAttnDesignFinalize")
 	case "thread_no_progress":
-		return "任务无进展"
+		return locale.T("sideAttnNoProgress")
 	default:
 		return kind
 	}
@@ -263,7 +266,7 @@ func renderStewardOriginBadge(c *ui.Context, key string) {
 		Background(ThemeHover(c)).
 		AlignItems(ui.Center).
 		Children(func() {
-			ui.Text(c, "总管").
+			ui.Text(c, locale.T("sideStewardBadge")).
 				FontSize(uiFont(TypeCaption)).
 				TextColor(ThemeSecondaryText(c)).
 				SingleLine()

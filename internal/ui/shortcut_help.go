@@ -1,11 +1,11 @@
 package mcodeui
 
 import (
-	"fmt"
 	"strings"
 	"sync"
 
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
 )
 
 const (
@@ -186,7 +186,7 @@ func renderShortcutHelp(c *ui.Context, s *chatState) {
 			BorderWidth(0, 0, Hairline, 0).
 			BorderColor(ThemeBorder(c)).
 			Children(func() {
-				ui.Text(c, "键盘快捷键").
+				ui.Text(c, locale.T("sideScHelpTitle")).
 					FontSize(uiFont(TypeTitle)).
 					FontWeight(600).
 					TextColor(ThemePrimaryText(c))
@@ -200,14 +200,14 @@ func renderShortcutHelp(c *ui.Context, s *chatState) {
 			Children(func() {
 				SearchField(c, TextFieldProps{
 					Key: "shortcut-help-search", Value: st.query,
-					Label: "搜索快捷键", Placeholder: "搜索快捷键", FillWidth: true,
+					Label: locale.T("sideScHelpSearch"), Placeholder: locale.T("sideScHelpSearch"), FillWidth: true,
 					Focused: st.focusPending,
 				})
 				st.focusPending = false
 
 				groups := filterShortcutHelpGroups(shortcutHelpGroups(list), *st.query)
 				if len(groups) == 0 {
-					ui.Text(c, "没有匹配的快捷键").
+					ui.Text(c, locale.T("sideScHelpEmpty")).
 						FontSize(uiFont(TypeFootnote)).
 						TextColor(ThemeSecondaryText(c))
 					return
@@ -237,15 +237,15 @@ func renderShortcutHelp(c *ui.Context, s *chatState) {
 			BorderWidth(Hairline, 0, 0, 0).
 			BorderColor(ThemeBorder(c)).
 			Children(func() {
-				ui.Text(c, fmt.Sprintf("共 %d 项", len(list))).
+				ui.Text(c, locale.T("sideScHelpCount", "count", len(list))).
 					FontSize(uiFont(TypeCaption)).
 					TextColor(ThemeSecondaryText(c))
 				// 没有设置状态时（如精简窗口/测试未注入设置）不渲染按钮，避免点了没反应。
 				if getChatSettings(s) != nil {
 					ui.Box(c.Key("shortcut-help-footer-spacer")).Grow(1)
 					Button(c.Key("shortcut-help-open-settings"), ButtonOpts{
-						Text:    "在设置中编辑",
-						Label:   "在设置中编辑快捷键",
+						Text:    locale.T("sideScHelpEditInSettings"),
+						Label:   locale.T("sideScHelpEditInSettingsLabel"),
 						Variant: ButtonSecondary,
 						OnClick: func() {
 							s.closeShortcutHelp()
@@ -304,7 +304,7 @@ func renderShortcutHelpRow(c *ui.Context, sc appShortcut, conflicts []string) {
 					Radius(RadiusXS).
 					Background(ThemeDanger(c).Alpha(0.14)).
 					Children(func() {
-						ui.Text(c, "冲突").
+						ui.Text(c, locale.T("sideScHelpConflict")).
 							FontSize(uiFont(TypeCaption)).
 							FontWeight(600).
 							TextColor(ThemeDanger(c))

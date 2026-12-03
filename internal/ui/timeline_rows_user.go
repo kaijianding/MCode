@@ -4,6 +4,7 @@ package mcodeui
 import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
 	"path/filepath"
 	"strings"
 	"time"
@@ -229,7 +230,7 @@ func renderUserMessageImagePlaceholder(c *ui.Context, s *chatState, m Message, i
 		card.
 			Background(ThemeDanger(c).Alpha(0.06)).
 			Border(1, ThemeDanger(c)).
-			Label("重试加载图片").
+			Label(locale.T("tlImageRetryLabel")).
 			Tooltip(tip).
 			Cursor(ui.CursorPointer).
 			OnClick(func() {
@@ -242,10 +243,10 @@ func renderUserMessageImagePlaceholder(c *ui.Context, s *chatState, m Message, i
 				Gap(Space0).
 				Children(func() {
 					ui.Icon(c, IconAlertTriangle()).Size(18, 18).TextColor(ThemeDanger(c))
-					ui.Text(c, "图片加载失败").
+					ui.Text(c, locale.T("tlImageLoadFailed")).
 						FontSize(scaledFont(TypeCaption)).
 						TextColor(ThemeDanger(c))
-					ui.Text(c, "点击重试").
+					ui.Text(c, locale.T("tlClickToRetry")).
 						FontSize(scaledFont(TypeCaption)).
 						TextColor(ThemeSecondaryText(c))
 				})
@@ -271,9 +272,9 @@ func renderUserMessageFileCapsule(c *ui.Context, s *chatState, threadID string, 
 	ref := cachedTimelineAttachmentRef(threadID, m.ID, med.ID)
 	name := timelineFileCapsuleDisplayName(med, ref)
 	isDir := med.Path != "" && isDirectoryMime(med.MimeType)
-	label := "预览附件 " + name
+	label := locale.T("tlPreviewAttachment", "name", name)
 	if isDir {
-		label = "打开文件夹 " + name
+		label = locale.T("tlOpenFolder", "name", name)
 	}
 	row := ui.Row(c.Key(fmt.Sprintf("msg-user-attach-%s-%d", m.ID, idx))).
 		Gap(Space2).
@@ -475,13 +476,13 @@ func renderUserMessage(c *ui.Context, s *chatState, m Message) ui.Element {
 // renderUserMessageToggle 渲染用户气泡内右下角的展开/收起胶囊：
 // 折叠态显示「展开 · 还有 N 行」（只因字数折叠时显示「展开全文」）加向下 chevron，展开态显示「收起」加向上 chevron。
 func renderUserMessageToggle(c *ui.Context, s *chatState, m Message, expanded bool, hiddenLines int) {
-	label := "展开全文"
+	label := locale.T("tlExpandFull")
 	var chevron float32 // 0 表示 chevron 向下，180 表示向上
 	if expanded {
-		label = "收起"
+		label = locale.T("tlCollapse")
 		chevron = 180
 	} else if hiddenLines > 0 {
-		label = fmt.Sprintf("展开 · 还有 %d 行", hiddenLines)
+		label = locale.T("tlExpandMoreLines", "count", hiddenLines)
 	}
 
 	btn := ui.ButtonBase(c.Key("msg-user-toggle-"+m.ID)).
@@ -510,8 +511,8 @@ func renderUserMessageToggle(c *ui.Context, s *chatState, m Message, expanded bo
 // renderUserMessageCollapseButton 渲染用户消息操作栏里的「收起」按钮，样式与 renderEditMessageButton 一致。
 func renderUserMessageCollapseButton(c *ui.Context, s *chatState, m Message) {
 	ui.ButtonBase(c.Key("msg-user-collapse-"+m.ID)).
-		Label("收起").
-		Tooltip("收起这条提问").
+		Label(locale.T("tlCollapse")).
+		Tooltip(locale.T("tlCollapsePromptTooltip")).
 		Padding(Space0, Space2).
 		Radius(RadiusXS).
 		Background(ThemeHover(c)).
@@ -521,7 +522,7 @@ func renderUserMessageCollapseButton(c *ui.Context, s *chatState, m Message) {
 		Children(func() {
 			ui.Row(c.Key("msg-user-collapse-row-" + m.ID)).Gap(Space1).AlignItems(ui.Center).Children(func() {
 				ui.Icon(c, IconChevronDown()).Size(11, 11).TextColor(ThemeSecondaryText(c)).Rotate(180)
-				ui.Text(c, "收起").FontSize(scaledFont(TypeCaption)).TextColor(ThemeSecondaryText(c))
+				ui.Text(c, locale.T("tlCollapse")).FontSize(scaledFont(TypeCaption)).TextColor(ThemeSecondaryText(c))
 			})
 		})
 }
@@ -561,12 +562,12 @@ func renderUserMessageInlineEdit(c *ui.Context, s *chatState, m Message, st *inl
 			})
 
 			ui.Row(c.Key("msg-user-edit-actions-" + m.ID)).Gap(Space3).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, "Esc 取消 · "+shortcutDisplay("⌘Enter")+" 发送").FontSize(scaledFont(TypeCaption)).TextColor(ThemeSecondaryText(c))
+				ui.Text(c, locale.T("tlInlineEditHint", "shortcut", shortcutDisplay("⌘Enter"))).FontSize(scaledFont(TypeCaption)).TextColor(ThemeSecondaryText(c))
 				ui.Spacer(c)
 				Button(c, ButtonOpts{
 					Key:     "msg-user-edit-cancel-" + m.ID,
-					Text:    "取消",
-					Label:   "取消编辑",
+					Text:    locale.T("commonCancel"),
+					Label:   locale.T("tlInlineEditCancelLabel"),
 					Variant: ButtonSecondary,
 					Size:    ControlMD,
 					OnClick: func() {
@@ -575,8 +576,8 @@ func renderUserMessageInlineEdit(c *ui.Context, s *chatState, m Message, st *inl
 				})
 				Button(c, ButtonOpts{
 					Key:     "msg-user-edit-send-" + m.ID,
-					Text:    "发送",
-					Label:   "发送编辑",
+					Text:    locale.T("tlSend"),
+					Label:   locale.T("tlInlineEditSendLabel"),
 					Variant: ButtonPrimary,
 					Size:    ControlMD,
 					OnClick: func() {

@@ -1,4 +1,6 @@
 import React, { useCallback, useRef, useState } from 'react';
+import { useSafeMessages } from './useSafeMessages';
+import { componentsMessages } from '../i18n/messages/components';
 import type { PickerRow, PickerSections } from '../utils/modelIndex';
 import { isImeComposing } from '../utils/ime';
 import { CheckCircleIcon, ChevronRightIcon, SearchIcon } from './Icons';
@@ -39,8 +41,10 @@ export const EffortTrack: React.FC<EffortTrackProps> = ({
   onChange,
   displayValue,
   defaultLabel,
-  label = '思考档位'
+  label
 }) => {
+  const t = useSafeMessages(componentsMessages);
+  const resolvedLabel = label ?? t.effortTrackLabel;
   const stopRefs = useRef<Array<HTMLButtonElement | null>>([]);
   // 档位节点：defaultLabel 存在时先放一个空字符串档位（交给 CLI 默认值）。
   const stops: Array<{
@@ -83,15 +87,15 @@ export const EffortTrack: React.FC<EffortTrackProps> = ({
   return (
     <div className="rounded-2xl border border-[var(--border)] bg-[var(--card)] p-3.5">
       <div className="flex items-center justify-between mb-2.5">
-        <span className="text-xs font-semibold text-[var(--foreground)]">{label}</span>
+        <span className="text-xs font-semibold text-[var(--foreground)]">{resolvedLabel}</span>
         <span className="text-xs font-bold text-[var(--primary)]">
-          {displayValue ?? (value ? formatEffortShortLabel(value) : '默认（CLI）')}
+          {displayValue ?? (value ? formatEffortShortLabel(value) : t.defaultCliLabel)}
         </span>
       </div>
       {stops.length > 0 ? (
         <div
           role="radiogroup"
-          aria-label={label}
+          aria-label={resolvedLabel}
           className="rounded-xl bg-[var(--screen)] p-1 flex flex-wrap sm:flex-nowrap gap-1"
         >
           {stops.map((stop, index) => {
@@ -105,7 +109,7 @@ export const EffortTrack: React.FC<EffortTrackProps> = ({
                 type="button"
                 role="radio"
                 aria-checked={isSelected}
-                aria-label={`思考档位: ${stop.label}`}
+                aria-label={t.effortOptionAria(stop.label)}
                 tabIndex={isSelected || (!hasSelected && index === 0) ? 0 : -1}
                 onClick={stop.select}
                 onKeyDown={(event) => handleStopKeyDown(event, index)}
@@ -121,7 +125,7 @@ export const EffortTrack: React.FC<EffortTrackProps> = ({
           })}
         </div>
       ) : (
-        <div className="py-4 text-center text-xs text-[var(--foreground-muted)]">该模型无思考档位选项</div>
+        <div className="py-4 text-center text-xs text-[var(--foreground-muted)]">{t.noEffortOptions}</div>
       )}
     </div>
   );
@@ -145,7 +149,9 @@ export interface ModelRosterCardProps {
 }
 
 /** 方案 B 双槽同屏配对卡：同卡展示主代理/子代理，点主体切换激活侧（再点进列表），点右侧箭头直接换模型。 */
-export const ModelRosterCard: React.FC<ModelRosterCardProps> = ({ slots }) => (
+export const ModelRosterCard: React.FC<ModelRosterCardProps> = ({ slots }) => {
+  const t = useSafeMessages(componentsMessages);
+  return (
   <div className="rounded-2xl border border-[var(--border)] bg-[var(--card)] overflow-hidden divide-y divide-[var(--border)]">
     {slots.map((slot) => (
       <div
@@ -200,8 +206,8 @@ export const ModelRosterCard: React.FC<ModelRosterCardProps> = ({ slots }) => (
           type="button"
           disabled={slot.disabled}
           onClick={slot.onOpenList}
-          aria-label={`更换${slot.role}模型`}
-          title={`更换${slot.role}模型`}
+          aria-label={t.switchRoleModelAria(slot.role)}
+          title={t.switchRoleModelAria(slot.role)}
           className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-[var(--foreground-muted)] touch-manipulation transition-colors hover:bg-[var(--user-bubble)] hover:text-[var(--foreground)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)] disabled:opacity-40"
         >
           <ChevronRightIcon className="w-4 h-4" />
@@ -209,7 +215,8 @@ export const ModelRosterCard: React.FC<ModelRosterCardProps> = ({ slots }) => (
       </div>
     ))}
   </div>
-);
+  );
+};
 
 /** 上下文窗口徽标：百万以上按百万取整，其余按千取整。 */
 function formatContextLimit(limit: number | undefined): string | null {
@@ -246,6 +253,7 @@ interface PanelRowProps {
 
 /** 选择器单行：整行可点，右侧显示上下文窗口与选中标记。 */
 const PanelRow: React.FC<PanelRowProps> = ({ row, selected, allowedProviderID, onSelect, onKeyDown }) => {
+  const t = useSafeMessages(componentsMessages);
   const context = formatContextLimit(row.model.contextLimit);
   const meta = [row.subtitle, row.reason].filter((part): part is string => Boolean(part)).join(' · ');
 
@@ -271,7 +279,7 @@ const PanelRow: React.FC<PanelRowProps> = ({ row, selected, allowedProviderID, o
           </span>
         )}
         {selected && (
-          <span role="img" aria-label="已选">
+          <span role="img" aria-label={t.selectedBadgeAria}>
             <CheckCircleIcon className="w-4 h-4 text-[var(--primary)]" />
           </span>
         )}
@@ -327,6 +335,7 @@ export const ModelPickerPanel: React.FC<ModelPickerPanelProps> = ({
   allowedProviderID,
   autoFocusSearch = false
 }) => {
+  const t = useSafeMessages(componentsMessages);
   const panelRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   // 全部模型默认收起（仅在存在收藏时），展开后保持；搜索时强制展开。
@@ -403,8 +412,8 @@ export const ModelPickerPanel: React.FC<ModelPickerPanelProps> = ({
           value={query}
           onChange={(event) => onQueryChange(event.target.value)}
           onKeyDown={handleSearchKeyDown}
-          placeholder="搜索模型或 Agent"
-          aria-label="搜索模型或 Agent"
+          placeholder={t.searchModelOrAgent}
+          aria-label={t.searchModelOrAgent}
           autoFocus={autoFocusSearch}
           autoComplete="off"
           enterKeyHint="search"
@@ -414,7 +423,7 @@ export const ModelPickerPanel: React.FC<ModelPickerPanelProps> = ({
 
       {!sections.searching && sections.current && (
         <div className="space-y-1">
-          <PanelHeading>当前</PanelHeading>
+          <PanelHeading>{t.currentSection}</PanelHeading>
           <PanelRow
             row={sections.current}
             allowedProviderID={allowedProviderID}
@@ -429,7 +438,7 @@ export const ModelPickerPanel: React.FC<ModelPickerPanelProps> = ({
 
       {sections.favorites.length > 0 && (
         <div className="space-y-1">
-          <PanelHeading>收藏</PanelHeading>
+          <PanelHeading>{t.favoritesSection}</PanelHeading>
           {sections.favorites.map((row) => (
             <PanelRow
               key={row.key}
@@ -451,7 +460,7 @@ export const ModelPickerPanel: React.FC<ModelPickerPanelProps> = ({
             aria-expanded={allExpanded}
             className="flex w-full items-center justify-between rounded-lg px-1 py-1.5 text-left"
           >
-            <span className="text-mc-caption font-semibold tracking-wide text-[var(--foreground-muted)]">全部模型</span>
+            <span className="text-mc-caption font-semibold tracking-wide text-[var(--foreground-muted)]">{t.allModelsSection}</span>
             <span className="flex shrink-0 items-center gap-1 text-xs text-[var(--foreground-muted)]">
               <span>{sections.agents.length}</span>
               <ChevronRightIcon
@@ -460,7 +469,7 @@ export const ModelPickerPanel: React.FC<ModelPickerPanelProps> = ({
             </span>
           </button>
         ) : (
-          <PanelHeading>全部模型</PanelHeading>
+          <PanelHeading>{t.allModelsSection}</PanelHeading>
         )}
 
         {allVisible && (
@@ -534,7 +543,7 @@ export const ModelPickerPanel: React.FC<ModelPickerPanelProps> = ({
                       aria-expanded={showSecondary}
                       className="w-full rounded-lg px-1 py-1 text-left text-xs font-semibold text-[var(--primary)] hover:underline"
                     >
-                      {showSecondary ? '收起' : `更多（${section.secondary.length}）`}
+                      {showSecondary ? t.collapseLabel : t.moreSecondaryModels(section.secondary.length)}
                     </button>
                   )}
                 </div>
@@ -542,7 +551,7 @@ export const ModelPickerPanel: React.FC<ModelPickerPanelProps> = ({
             })}
 
             {sections.searching && sections.agents.length === 0 && (
-              <div className="px-1 py-3 text-xs text-[var(--foreground-muted)]">没有匹配的模型</div>
+              <div className="px-1 py-3 text-xs text-[var(--foreground-muted)]">{t.noMatchingModels}</div>
             )}
           </div>
         )}

@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"mcode/internal/config"
+	"mcode/internal/locale"
 )
 
 // kanbanViewAutomations 是分段切换里的「自动化」视图，与看板 / 列表共用本地视图状态。
@@ -283,13 +284,13 @@ func renderTasksWindowHeader(c *ui.Context, s *chatState, ks *kanbanState, p kan
 		trailingPad += titleBarTrailingInset(c)
 	}
 	ui.Row(c.Key("tasks-window-toolbar")).Label("tasks-window-toolbar").FillWidth().Height(TasksToolbarHeight).Shrink(0).Padding(0, trailingPad, 0, Space5).AlignItems(ui.Center).Gap(Space4).BorderWidth(0, 0, Hairline, 0).BorderColor(ThemeBorder(c)).Children(func() {
-		title := "全部任务"
+		title := locale.T("swmKanbanAllTasks")
 		if p.destination == "automations" {
-			title = "自动化"
+			title = locale.T("swmAutomations")
 		} else if p.destination == "attention" {
-			title = "待你处理"
+			title = locale.T("swmKanbanColNeedsYou")
 		} else if ks.viewFilter == "attention" {
-			title = "待你处理"
+			title = locale.T("swmKanbanColNeedsYou")
 		} else if p.goalID != "" {
 			for _, goal := range p.board.Goals {
 				if goal.ID == p.goalID {
@@ -362,7 +363,7 @@ type kanbanModalBodyProps struct {
 
 func renderTasksAutomationCreate(c *ui.Context, s *chatState, scopeID string) {
 	as := getAutomationState(s)
-	button := Button(c.Key("tasks-new-automation"), ButtonOpts{Text: "新建", Label: "新建自动化", Disabled: !automationCanCreate(s), Variant: ButtonPrimary, OnClick: func() {
+	button := Button(c.Key("tasks-new-automation"), ButtonOpts{Text: locale.T("swmTasksNew"), Label: locale.T("swmAutoNewA11y"), Disabled: !automationCanCreate(s), Variant: ButtonPrimary, OnClick: func() {
 		requestNewAutomation(s, scopeID, func(onChosen func(string)) {
 			as.pendingProjectChoice = onChosen
 			as.chooseProjectOpen = true
@@ -385,9 +386,9 @@ func renderTasksAutomationCreate(c *ui.Context, s *chatState, scopeID string) {
 			Children(func() {
 				searchList(c, searchListProps{
 					Key:         "tasks-automation-project",
-					Label:       "搜索项目",
-					Placeholder: "选择项目…",
-					Empty:       "无匹配项目",
+					Label:       locale.T("swmSearchProjects"),
+					Placeholder: locale.T("swmSelectProjectPlaceholder"),
+					Empty:       locale.T("swmNoMatchingProjects"),
 					Items:       items,
 					State:       as.projectListState(),
 					OnSelect: func(id string) {
@@ -411,8 +412,8 @@ func renderTasksAutomationCreate(c *ui.Context, s *chatState, scopeID string) {
 
 func kanbanCreateMenu(c *ui.Context, s *chatState, ks *kanbanState) {
 	ui.Row(c.Key("kanban-create-menu")).AlignItems(ui.Center).Gap(Space0).Children(func() {
-		IconButton(c.Key("kanban-new-task-toggle"), IconButtonProps{Icon: IconPlus(), Label: "新建任务", OnClick: func() { kanbanNewTaskAction(s) }, Variant: ButtonSecondary})
-		btn := ui.ButtonBase(c.Key("kanban-create-toggle")).Label("新建菜单").Size(ControlSM, ControlSM).Center().OnClick(func() { kanbanMu.Lock(); ks.newMenuOpen = !ks.newMenuOpen; kanbanMu.Unlock(); s.invalidate() })
+		IconButton(c.Key("kanban-new-task-toggle"), IconButtonProps{Icon: IconPlus(), Label: locale.T("swmKanbanNewTask"), OnClick: func() { kanbanNewTaskAction(s) }, Variant: ButtonSecondary})
+		btn := ui.ButtonBase(c.Key("kanban-create-toggle")).Label(locale.T("swmKanbanNewMenuA11y")).Size(ControlSM, ControlSM).Center().OnClick(func() { kanbanMu.Lock(); ks.newMenuOpen = !ks.newMenuOpen; kanbanMu.Unlock(); s.invalidate() })
 		scale := motionPressScale(c, btn, "button-press-scale", btn.Pressed())
 		btn.Scale(scale, scale)
 		btn.Children(func() { ui.Icon(c, IconChevronDown()).Size(IconSM, IconSM).TextColor(ThemeSecondaryText(c)) })
@@ -423,7 +424,8 @@ func kanbanCreateMenu(c *ui.Context, s *chatState, ks *kanbanState) {
 			opened := true
 			anchoredMenu(c, "kanban-create-picker", btn, &opened, func() { kanbanMu.Lock(); ks.newMenuOpen = false; kanbanMu.Unlock(); s.invalidate() }, 180, 220, 200, func() {
 				popoverCard(c, ui.Column(c.Key("kanban-create-card")).Padding(Space1).Children(func() {
-					Button(c.Key("kanban-new-goal-toggle"), ButtonOpts{Text: "新建目标", Label: "新建目标", Variant: ButtonGhost, OnClick: func() { kanbanMu.Lock(); ks.newMenuOpen = false; kanbanMu.Unlock(); kanbanNewGoalAction(s) }})
+					newGoalLabel := locale.T("swmKanbanNewGoal")
+					Button(c.Key("kanban-new-goal-toggle"), ButtonOpts{Text: newGoalLabel, Label: newGoalLabel, Variant: ButtonGhost, OnClick: func() { kanbanMu.Lock(); ks.newMenuOpen = false; kanbanMu.Unlock(); kanbanNewGoalAction(s) }})
 				}))
 			})
 		}
@@ -443,9 +445,9 @@ func kanbanNewGoalAction(s *chatState) {
 // kanbanViewSwitch 渲染「看板 / 列表」两段切换。
 func kanbanViewSwitch(c *ui.Context, viewIdx *int) ui.Element {
 	return Segmented(c, "kanban-view-switch", viewIdx, []Segment{
-		{Label: "看板"},
-		{Label: "列表"},
-	}, nil).Label("看板视图").Shrink(0)
+		{Label: locale.T("swmKanbanViewBoard")},
+		{Label: locale.T("swmKanbanViewList")},
+	}, nil).Label(locale.T("swmKanbanViewSwitchA11y")).Shrink(0)
 }
 
 // kanbanSearchRow 渲染看板自有的小号搜索行：高 24、宽 140、1pt 细边框。
@@ -468,8 +470,8 @@ func kanbanSearchRow(c *ui.Context, s *chatState, ks *kanbanState, query *string
 		ui.Icon(c, IconSearch()).Size(IconSM, IconSM).TextColor(ThemeSecondaryText(c)).Shrink(0)
 
 		in := ui.TextInput(c.Key("kanban-search-input"), query).
-			Label("筛选任务").
-			Placeholder("筛选任务…").
+			Label(locale.T("swmKanbanFilterTasksA11y")).
+			Placeholder(locale.T("swmKanbanFilterTasksPlaceholder")).
 			FontSize(uiFont(TypeFootnote)).
 			TextColor(ThemePrimaryText(c)).
 			BorderWidth(0).
@@ -497,8 +499,8 @@ func kanbanSearchRow(c *ui.Context, s *chatState, ks *kanbanState, query *string
 				Size(IconSM, IconSM).
 				Radius(RadiusSM).
 				Center().
-				Label("清除搜索").
-				Tooltip("清除搜索").
+				Label(locale.T("swmClearSearch")).
+				Tooltip(locale.T("swmClearSearch")).
 				Cursor(ui.CursorPointer)
 			scale := motionPressScale(c, clear, "button-press-scale", clear.Pressed())
 			clear.Scale(scale, scale)
@@ -548,13 +550,13 @@ func renderKanbanModalBody(c *ui.Context, s *chatState, ks *kanbanState, p kanba
 						ui.Icon(c, IconOctagonAlert()).
 							Size(IconMD, IconMD).
 							TextColor(ThemeWarning(c))
-						ui.Text(c, "数据已在别处被修改，请刷新后重试").
+						ui.Text(c, locale.T("swmAutoConflictModified")).
 							FontSize(uiFont(TypeBody)).
 							FontWeight(500).
 							TextColor(ThemeWarning(c)).
 							Grow(1)
 						Button(c.Key("kanban-conflict-refresh"), ButtonOpts{
-							Text:  "刷新",
+							Text:  locale.T("swmRefresh"),
 							Label: "kanban-conflict-refresh",
 							OnClick: func() {
 								kanbanMu.Lock()
@@ -588,8 +590,9 @@ func renderKanbanModalBody(c *ui.Context, s *chatState, ks *kanbanState, p kanba
 
 			if p.errMsg != "" && (len(p.board.Tasks) > 0 || len(p.board.Goals) > 0) {
 				ui.Row(c.Key("kanban-refresh-error")).AlignItems(ui.Center).Gap(Space3).Children(func() {
-					ui.Text(c, "刷新失败").FontSize(uiFont(TypeFootnote)).TextColor(ThemeDanger(c))
-					Button(c.Key("kanban-refresh-retry"), ButtonOpts{Text: "重试", Label: "重试", Variant: ButtonGhost, OnClick: func() { s.loadKanban(p.scopeID) }})
+					ui.Text(c, locale.T("swmRefreshFailedTitle")).FontSize(uiFont(TypeFootnote)).TextColor(ThemeDanger(c))
+					retryLabel := locale.T("commonRetry")
+					Button(c.Key("kanban-refresh-retry"), ButtonOpts{Text: retryLabel, Label: retryLabel, Variant: ButtonGhost, OnClick: func() { s.loadKanban(p.scopeID) }})
 				})
 			}
 
@@ -607,7 +610,7 @@ func renderKanbanModalBody(c *ui.Context, s *chatState, ks *kanbanState, p kanba
 					if title == "" {
 						title = goal.Prompt
 					}
-					ui.ButtonBase(c.Key("tasks-attention-goal-" + goal.ID)).Label("确认目标计划 " + goal.ID).FillWidth().Height(RowHeight).AlignItems(ui.Center).Gap(Space3).OnClick(func() {
+					ui.ButtonBase(c.Key("tasks-attention-goal-" + goal.ID)).Label(locale.T("swmKanbanConfirmGoalPlanA11y", "id", goal.ID)).FillWidth().Height(RowHeight).AlignItems(ui.Center).Gap(Space3).OnClick(func() {
 						kanbanMu.Lock()
 						ks.goalID = goal.ID
 						ks.viewFilter = ""
@@ -629,7 +632,7 @@ func renderKanbanModalBody(c *ui.Context, s *chatState, ks *kanbanState, p kanba
 				if title == "" {
 					title = goal.Prompt
 				}
-				ui.ButtonBase(c.Key("kanban-selected-goal-" + goal.ID)).Label("目标详情 " + title).FillWidth().Height(ControlMD).Shrink(0).AlignItems(ui.Center).Transition(motionCollapse(c)).OnClick(func() { kanbanMu.Lock(); ks.goalDetailOpen = true; kanbanMu.Unlock(); s.invalidate() }).Children(func() {
+				ui.ButtonBase(c.Key("kanban-selected-goal-" + goal.ID)).Label(locale.T("swmGoalDetailA11y", "title", title)).FillWidth().Height(ControlMD).Shrink(0).AlignItems(ui.Center).Transition(motionCollapse(c)).OnClick(func() { kanbanMu.Lock(); ks.goalDetailOpen = true; kanbanMu.Unlock(); s.invalidate() }).Children(func() {
 					ui.Text(c, fmt.Sprintf("%s · %d/%d", title, goal.Done, goal.Total)).FontSize(uiFont(TypeBody)).TextColor(ThemePrimaryText(c))
 				})
 				break
@@ -644,7 +647,7 @@ func renderKanbanModalBody(c *ui.Context, s *chatState, ks *kanbanState, p kanba
 					Center().
 					Gap(Space3).
 					Children(func() {
-						LoadingIndicator(c, nil, "正在加载看板…", IconLG)
+						LoadingIndicator(c, nil, locale.T("swmKanbanLoading"), IconLG)
 					})
 				return
 			}
@@ -661,9 +664,10 @@ func renderKanbanModalBody(c *ui.Context, s *chatState, ks *kanbanState, p kanba
 						ui.Text(c, p.errMsg).
 							FontSize(uiFont(TypeBody)).
 							TextColor(ThemeDanger(c))
+						retryLabel := locale.T("commonRetry")
 						Button(c.Key("kanban-retry-btn"), ButtonOpts{
-							Text:  "重试",
-							Label: "重试",
+							Text:  retryLabel,
+							Label: retryLabel,
 							OnClick: func() {
 								s.loadKanban(p.scopeID)
 							},
@@ -677,8 +681,9 @@ func renderKanbanModalBody(c *ui.Context, s *chatState, ks *kanbanState, p kanba
 			hasProjects := len(s.projects) > 0
 			s.mu.Unlock()
 			if !hasProjects {
+				addProj := locale.T("swmAddProject")
 				ui.Column(c.Key("kanban-no-projects")).Fill().Center().Children(func() {
-					Button(c.Key("kanban-add-project"), ButtonOpts{Text: "添加项目", Label: "添加项目", Variant: ButtonPrimary, OnClick: s.promptAddProject})
+					Button(c.Key("kanban-add-project"), ButtonOpts{Text: addProj, Label: addProj, Variant: ButtonPrimary, OnClick: s.promptAddProject})
 				})
 				return
 			}
@@ -686,12 +691,12 @@ func renderKanbanModalBody(c *ui.Context, s *chatState, ks *kanbanState, p kanba
 				EmptyState(c, EmptyStateProps{
 					Key:   "kanban-empty-box",
 					Icon:  IconColumns3(),
-					Title: "还没有任务",
+					Title: locale.T("swmKanbanEmptyTitle"),
 					Action: func() {
 						Button(c.Key("kanban-empty-new-task"), ButtonOpts{
 							Icon:     IconPlus(),
-							Text:     "新建任务",
-							Label:    "空态新建任务",
+							Text:     locale.T("swmKanbanNewTask"),
+							Label:    locale.T("swmKanbanEmptyNewTaskA11y"),
 							Disabled: p.projectID == "",
 							OnClick: func() {
 								kanbanNewTaskAction(s)
@@ -711,9 +716,10 @@ func renderKanbanModalBody(c *ui.Context, s *chatState, ks *kanbanState, p kanba
 				EmptyState(c, EmptyStateProps{
 					Key:   "kanban-search-empty",
 					Icon:  IconSearch(),
-					Title: "未找到任务",
+					Title: locale.T("swmKanbanSearchEmptyTitle"),
 					Action: func() {
-						Button(c.Key("kanban-clear-filters"), ButtonOpts{Text: "清除筛选", Label: "清除筛选", Variant: ButtonSecondary, OnClick: func() {
+						clearLabel := locale.T("swmClearFilters")
+						Button(c.Key("kanban-clear-filters"), ButtonOpts{Text: clearLabel, Label: clearLabel, Variant: ButtonSecondary, OnClick: func() {
 							kanbanMu.Lock()
 							ks.searchText = ""
 							ks.goalID = ""
@@ -769,9 +775,9 @@ func renderKanbanOriginFilterBar(c *ui.Context, s *chatState, ks *kanbanState, o
 	options := []struct {
 		key, label, value string
 	}{
-		{key: "kanban-origin-all", label: "全部", value: ""},
-		{key: "kanban-origin-owner", label: "总管", value: "owner"},
-		{key: "kanban-origin-goal", label: "目标", value: "goal"},
+		{key: "kanban-origin-all", label: locale.T("swmAll"), value: ""},
+		{key: "kanban-origin-owner", label: locale.T("swmSteward"), value: "owner"},
+		{key: "kanban-origin-goal", label: locale.T("swmKanbanOriginGoal"), value: "goal"},
 	}
 	ui.Row(c.Key("kanban-origin-filter")).
 		FillWidth().

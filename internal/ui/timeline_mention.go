@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
 )
 
 // mentionSegment 表示用户正文按 @会话引用 切开后的一个片段：纯文本，或命中当前会话列表的引用。
@@ -216,7 +217,7 @@ func startMentionPreviewLoad(s *chatState, threadID string) {
 
 	client := s.client
 	go func() {
-		digest := &mentionPreviewDigest{err: "后端连接不可用"}
+		digest := &mentionPreviewDigest{err: locale.T("tlMentionBackendUnavailable")}
 		if client != nil {
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
@@ -255,11 +256,11 @@ func buildMentionPreviewDigest(msgs []Message) *mentionPreviewDigest {
 			if goalIndex < 0 {
 				goalIndex = len(entries)
 			}
-			entries = append(entries, mentionPreviewLine{role: "用户", text: text})
+			entries = append(entries, mentionPreviewLine{role: locale.T("tlRoleUser"), text: text})
 			continue
 		}
 		conclusionIndex = len(entries)
-		entries = append(entries, mentionPreviewLine{role: "助手", text: text})
+		entries = append(entries, mentionPreviewLine{role: locale.T("tlRoleAssistant"), text: text})
 	}
 
 	if goalIndex >= 0 {
@@ -320,11 +321,11 @@ func renderMentionPreview(c *ui.Context, s *chatState, anchor ui.Element, key st
 				renderMentionPreviewHeader(c, s, seg)
 				switch {
 				case !exists || (digest != nil && digest.missing):
-					ui.Text(c, "该会话已不存在").FontSize(scaledFont(TypeFootnote)).TextColor(ThemeSecondaryText(c))
+					ui.Text(c, locale.T("tlMentionChatMissing")).FontSize(scaledFont(TypeFootnote)).TextColor(ThemeSecondaryText(c))
 				case digest == nil || digest.loading:
 					renderSkeletonRows(c, "mention-preview-skeleton-"+key, 3, scaledFont(TypeCaption)+scaledFont(TypeFootnote)*1.45, Space3)
 				case digest.err != "":
-					ui.Text(c, "会话摘要读取失败："+digest.err).
+					ui.Text(c, locale.T("tlMentionLoadFailed", "err", digest.err)).
 						FontSize(scaledFont(TypeFootnote)).
 						LineHeight(1.4).
 						TextColor(ThemeDanger(c))
@@ -364,14 +365,14 @@ func renderMentionPreviewHeader(c *ui.Context, s *chatState, seg mentionSegment)
 // renderMentionPreviewBody 渲染三段式摘要正文：目标、近期对话与结论，超出高度上限时内部滚动。
 func renderMentionPreviewBody(c *ui.Context, key string, digest *mentionPreviewDigest, maxH float32) {
 	if strings.TrimSpace(digest.goal) == "" && strings.TrimSpace(digest.conclusion) == "" && len(digest.recent) == 0 {
-		ui.Text(c, "该会话还没有可展示的内容").FontSize(scaledFont(TypeFootnote)).TextColor(ThemeSecondaryText(c))
+		ui.Text(c, locale.T("tlMentionEmpty")).FontSize(scaledFont(TypeFootnote)).TextColor(ThemeSecondaryText(c))
 		return
 	}
 	ui.Scroll(c.Key("mention-preview-scroll-" + key)).FillWidth().MaxHeight(maxH).Children(func() {
 		ui.Column(c.Key("mention-preview-body-" + key)).FillWidth().Gap(Space3).Children(func() {
-			renderMentionPreviewSection(c, key+"-goal", "目标", digest.goal)
+			renderMentionPreviewSection(c, key+"-goal", locale.T("tlMentionGoal"), digest.goal)
 			if len(digest.recent) > 0 {
-				ui.Text(c, "近期对话").
+				ui.Text(c, locale.T("tlMentionRecent")).
 					FontSize(scaledFont(TypeCaption)).
 					FontWeight(600).
 					TextColor(ThemeAccent(c))
@@ -394,7 +395,7 @@ func renderMentionPreviewBody(c *ui.Context, key string, digest *mentionPreviewD
 					}
 				})
 			}
-			renderMentionPreviewSection(c, key+"-conclusion", "结论", digest.conclusion)
+			renderMentionPreviewSection(c, key+"-conclusion", locale.T("tlMentionConclusion"), digest.conclusion)
 		})
 	})
 }
@@ -420,7 +421,7 @@ func renderMentionPreviewSection(c *ui.Context, key, label, text string) {
 // renderMentionPreviewJump 渲染浮层底部的「跳转到该会话」按钮：切换会话并收起浮层。
 func renderMentionPreviewJump(c *ui.Context, s *chatState, key string, seg mentionSegment, onJumped func()) {
 	btn := ui.ButtonBase(c.Key("mention-preview-jump-"+key)).
-		Label("跳转到该会话").
+		Label(locale.T("tlMentionJump")).
 		Radius(RadiusSM).
 		Padding(Space1, Space3).
 		Background(ThemeAccent(c).Alpha(0.14))
@@ -434,7 +435,7 @@ func renderMentionPreviewJump(c *ui.Context, s *chatState, key string, seg menti
 		s.headerSelectThread(seg.ThreadID)
 	}
 	btn.Children(func() {
-		ui.Text(c, "跳转到该会话").
+		ui.Text(c, locale.T("tlMentionJump")).
 			FontSize(scaledFont(TypeFootnote)).
 			FontWeight(500).
 			TextColor(ThemeAccent(c))

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
 )
 
 var (
@@ -383,7 +384,7 @@ func (as *automationState) fillAutomation(auto Automation) {
 	} else {
 		as.intervalInput = "60"
 	}
-	as.intervalUnit = "分钟"
+	as.intervalUnit = "m"
 	as.timezone = auto.Schedule.Timezone
 	if auto.Schedule.TimeOfDay != "" {
 		as.timeOfDay = auto.Schedule.TimeOfDay
@@ -443,7 +444,7 @@ func (as *automationState) resetToNewAutomation(s *chatState) {
 	as.prompt = ""
 	as.scheduleType = "interval"
 	as.intervalInput = "60"
-	as.intervalUnit = "分钟"
+	as.intervalUnit = "m"
 	as.timezone = ""
 	as.timeOfDay = "09:00"
 	as.typeTimes = [3]string{"09:00", "09:00", "09:00"}
@@ -538,7 +539,7 @@ func (s *chatState) saveAutomation() {
 	if editorPID == "" || failuresErr != nil || maxFailures <= 0 || runsErr != nil || maxRuns < 0 || maxRuns > 1000 {
 		automationMu.Lock()
 		as.runAfterSave = false
-		as.formErr = "请选择项目，连续失败次数须为正整数，最大运行次数须为 0 到 1000 的整数"
+		as.formErr = locale.T("swmAutoErrFormInvalid")
 		automationMu.Unlock()
 		s.invalidate()
 		return
@@ -546,7 +547,7 @@ func (s *chatState) saveAutomation() {
 	if name == "" {
 		automationMu.Lock()
 		as.runAfterSave = false
-		as.formErr = "自动化名称不能为空"
+		as.formErr = locale.T("swmAutoErrNameEmpty")
 		automationMu.Unlock()
 		s.invalidate()
 		return
@@ -554,7 +555,7 @@ func (s *chatState) saveAutomation() {
 	if prompt == "" {
 		automationMu.Lock()
 		as.runAfterSave = false
-		as.formErr = "Prompt 不能为空"
+		as.formErr = locale.T("swmAutoErrPromptEmpty")
 		automationMu.Unlock()
 		s.invalidate()
 		return
@@ -661,7 +662,7 @@ func (s *chatState) saveAutomation() {
 					}
 					automationMu.Unlock()
 				} else {
-					s.setToast("保存自动化失败: " + err.Error())
+					s.setToast(locale.T("swmAutoErrSaveFailed", "err", err.Error()))
 				}
 				s.invalidate()
 				return
@@ -708,7 +709,7 @@ func (s *chatState) deleteAutomation(id string) {
 					as.conflict = true
 					automationMu.Unlock()
 				} else {
-					s.setToast("删除自动化失败: " + err.Error())
+					s.setToast(locale.T("swmAutoErrDeleteFailed", "err", err.Error()))
 				}
 				s.invalidate()
 				return
@@ -720,7 +721,7 @@ func (s *chatState) deleteAutomation(id string) {
 				as.isNew = false
 			}
 			automationMu.Unlock()
-			s.setToast("已删除自动化")
+			s.setToast(locale.T("swmAutoDeletedToast"))
 			s.loadAutomationList(curPID, false)
 		})
 	}()
@@ -742,7 +743,7 @@ func (s *chatState) runAutomationNow(id string) {
 	}
 	if hint := automationSchedulerHint(as.schedulerStatus); hint != "" {
 		automationMu.Unlock()
-		s.setToast(hint + "，无法立即运行")
+		s.setToast(locale.T("swmAutoErrSchedulerCannotRun", "hint", hint))
 		return
 	}
 	if as.runningIDs == nil {
@@ -781,18 +782,18 @@ func (s *chatState) runAutomationNow(id string) {
 					hint := automationSchedulerHint(as.schedulerStatus)
 					automationMu.Unlock()
 					if hint == "" {
-						hint = "定时任务已暂停：另一个 mcode 实例正在调度"
+						hint = locale.T("swmAutoSchedulerPassiveHeld")
 					}
-					s.setToast(hint + "，无法立即运行")
+					s.setToast(locale.T("swmAutoErrSchedulerCannotRun", "hint", hint))
 				} else {
-					s.setToast("运行自动化失败: " + err.Error())
+					s.setToast(locale.T("swmAutoErrRunFailed", "err", err.Error()))
 				}
 				s.loadAutomationList(projectID, false)
 				s.invalidate()
 				return
 			}
 			if run.Status == "failed" || run.Status == "error" {
-				s.setToast("运行自动化失败: " + run.Error)
+				s.setToast(locale.T("swmAutoErrRunFailed", "err", run.Error))
 			}
 			s.loadAutomationRuns(id)
 			s.loadAutomationList(projectID, false)
@@ -859,9 +860,9 @@ func (s *chatState) setAutomationEnabled(auto Automation, enabled bool) {
 					as.conflict = true
 					automationMu.Unlock()
 				} else if enabled {
-					s.setToast("恢复自动化失败: " + err.Error())
+					s.setToast(locale.T("swmAutoErrResumeFailed", "err", err.Error()))
 				} else {
-					s.setToast("暂停自动化失败: " + err.Error())
+					s.setToast(locale.T("swmAutoErrPauseFailed", "err", err.Error()))
 				}
 				s.invalidate()
 				return
@@ -904,7 +905,7 @@ func (s *chatState) duplicateAutomation(auto Automation) {
 	s.invalidate()
 
 	input := automationInputFrom(auto, false)
-	input.Name = auto.Name + " (副本)"
+	input.Name = locale.T("swmAutoDuplicateName", "name", auto.Name)
 	if strings.TrimSpace(auto.ProjectID) != "" {
 		input.ProjectID = auto.ProjectID
 	}
@@ -922,7 +923,7 @@ func (s *chatState) duplicateAutomation(auto Automation) {
 			as.saving = false
 			automationMu.Unlock()
 			if err != nil {
-				s.setToast("复制自动化失败: " + err.Error())
+				s.setToast(locale.T("swmAutoErrDuplicateFailed", "err", err.Error()))
 				s.invalidate()
 				return
 			}
@@ -933,7 +934,7 @@ func (s *chatState) duplicateAutomation(auto Automation) {
 			if sameProject {
 				as.selectAutomation(saved, s)
 			}
-			s.setToast("已复制自动化")
+			s.setToast(locale.T("swmAutoDuplicatedToast"))
 			s.loadAutomationList(projectID, false)
 		})
 	}(input)
@@ -963,20 +964,20 @@ func automationInputFrom(auto Automation, enabled bool) AutomationInput {
 	}
 }
 
-// automationRuntimeModeOption 是权限模式下拉的单个选项：Label 为界面文案，Value 为协议取值。
+// automationRuntimeModeOption 是权限模式下拉的单个选项：LabelKey 为文案键，Value 为协议取值。
 // Value 为空串表示跟随默认，与 automation.Spec.RuntimeMode 的取值语义一致。
 type automationRuntimeModeOption struct {
-	Label string
-	Value string
+	LabelKey string
+	Value    string
 }
 
 // automationRuntimeModeOptions 是权限模式下拉的全部选项，顺序即下拉顺序。
 var automationRuntimeModeOptions = []automationRuntimeModeOption{
-	{Label: "跟随默认", Value: ""},
-	{Label: "只读", Value: "readonly"},
-	{Label: "需审批", Value: "supervised"},
-	{Label: "自动", Value: "auto"},
-	{Label: "完全访问", Value: "fullAccess"},
+	{LabelKey: "swmAutoPermDefault", Value: ""},
+	{LabelKey: "swmAutoPermReadOnly", Value: "readonly"},
+	{LabelKey: "swmAutoPermSupervised", Value: "supervised"},
+	{LabelKey: "swmAutoPermAuto", Value: "auto"},
+	{LabelKey: "swmAutoPermFullAccess", Value: "fullAccess"},
 }
 
 // automationRuntimeModeLabel 把权限模式取值转成下拉文案；未知值回退到「跟随默认」。
@@ -986,23 +987,23 @@ func automationRuntimeModeLabel(value string) string {
 	}
 	for _, opt := range automationRuntimeModeOptions {
 		if opt.Value == value {
-			return opt.Label
+			return locale.T(opt.LabelKey)
 		}
 	}
-	return automationRuntimeModeOptions[0].Label
+	return locale.T(automationRuntimeModeOptions[0].LabelKey)
 }
 
 // automationSchedulerHint 把调度锁状态转成页面提示；active 或未知状态返回空串。
 func automationSchedulerHint(st AutomationSchedulerStatus) string {
 	switch st.State {
 	case AutomationSchedulerPassiveHeld:
-		return "定时任务已暂停：另一个 mcode 实例正在调度"
+		return locale.T("swmAutoSchedulerPassiveHeld")
 	case AutomationSchedulerPassiveError:
 		msg := st.Error
 		if msg == "" {
-			msg = "未知错误"
+			msg = locale.T("swmUnknownError")
 		}
-		return "定时任务已暂停：无法获取调度锁（" + msg + "）"
+		return locale.T("swmAutoSchedulerPassiveError", "err", msg)
 	}
 	return ""
 }

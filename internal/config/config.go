@@ -891,6 +891,23 @@ type AppearanceConfig struct {
 	SidebarCompact      bool       `json:"sidebar_compact"`       // 侧边栏紧凑密度，默认 false
 	ProjectIcons        bool       `json:"project_icons"`         // 侧边栏显示项目图标，默认 true
 	ReduceMotion        bool       `json:"reduce_motion"`         // 关闭动效，默认 false（显示动效）
+	Language            string     `json:"language,omitempty"`    // 界面语言：""（跟随系统）| zh-Hans | en
+}
+
+// 界面语言取值。
+const (
+	LanguageSystem = ""
+	LanguageZhHans = "zh-Hans"
+	LanguageEn     = "en"
+)
+
+// LanguageValue 返回归一化后的界面语言：未知值视为跟随系统。
+func (a AppearanceConfig) LanguageValue() string {
+	switch a.Language {
+	case LanguageZhHans, LanguageEn:
+		return a.Language
+	}
+	return LanguageSystem
 }
 
 // EffectiveContentWidthPercent 返回归一化后的按比例档内容宽度百分比：

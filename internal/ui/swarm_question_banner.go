@@ -2,12 +2,12 @@ package mcodeui
 
 import (
 	"context"
-	"fmt"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
 )
 
 // 子线程提问提示条：Swarm 子线程用 ask_user 提问时，在主线程输入框上方内联第一位待答 bee 的提问卡，
@@ -111,7 +111,7 @@ func renderSwarmQuestionBanner(c *ui.Context, s *chatState) {
 					}
 				}
 				if hidden > 0 {
-					ui.Text(c, fmt.Sprintf("另有 %d 个子线程在提问", hidden)).
+					ui.Text(c, locale.T("swmQuestionMoreBees", "count", hidden)).
 						FontSize(uiFont(TypeFootnote)).
 						TextColor(ThemeSecondaryText(c)).
 						Selectable()
@@ -256,7 +256,7 @@ func renderSwarmQuestionBannerInline(c *ui.Context, s *chatState, leadID string,
 	forwarded := h.PendingQuestion != nil && h.PendingQuestion.Forwarded
 	name := strings.TrimSpace(h.Name)
 	if name == "" {
-		name = "子线程"
+		name = locale.T("swmBeeThread")
 	}
 
 	child := beeChatState(s, h)
@@ -272,14 +272,14 @@ func renderSwarmQuestionBannerInline(c *ui.Context, s *chatState, leadID string,
 	}
 
 	ui.Column(c.Key(key)).FillWidth().MinWidth(0).Gap(Space2).Transition(motionListItem(c)).Children(func() {
-		renderSwarmQuestionBannerHeaderRow(c, s, leadID, h, accent, key, name+" 在提问", swarmQuestionBannerFullSummary(h), forwarding, forwarded)
+		renderSwarmQuestionBannerHeaderRow(c, s, leadID, h, accent, key, locale.T("swmQuestionAsking", "name", name), swarmQuestionBannerFullSummary(h), forwarding, forwarded)
 		if hasAppr {
 			ui.Column(c.Key(key + "-inline-card")).FillWidth().MinWidth(0).Transition(motionCollapse(c)).Children(func() {
 				renderQuestionCard(c, child, appr, responding)
 			})
 		}
 		if errText != "" {
-			ui.Text(c, "转交失败："+errText).
+			ui.Text(c, locale.T("swmQuestionErrForward", "err", errText)).
 				FontSize(uiFont(TypeCaption)).
 				TextColor(ThemeDanger(c)).
 				MaxLines(2)
@@ -304,7 +304,7 @@ func renderSwarmQuestionBannerRow(c *ui.Context, s *chatState, leadID string, h 
 	ui.Column(c.Key(key)).FillWidth().MinWidth(0).Gap(Space1).Transition(motionListItem(c)).Children(func() {
 		renderSwarmQuestionBannerHeaderRow(c, s, leadID, h, accent, key, summary, fullSummary, forwarding, forwarded)
 		if errText != "" {
-			ui.Text(c, "转交失败："+errText).
+			ui.Text(c, locale.T("swmQuestionErrForward", "err", errText)).
 				FontSize(uiFont(TypeCaption)).
 				TextColor(ThemeDanger(c)).
 				MaxLines(2)
@@ -333,7 +333,7 @@ func renderSwarmQuestionBannerHeaderRow(c *ui.Context, s *chatState, leadID stri
 				Gap(Space3).
 				AlignItems(ui.Center).
 				Children(func() {
-					ui.Box(c.Key(key + "-avatar-wrap")).Label(h.Name + " 头像").Shrink(0).Children(func() {
+					ui.Box(c.Key(key + "-avatar-wrap")).Label(locale.T("swmQuestionAvatarA11y", "name", h.Name)).Shrink(0).Children(func() {
 						renderSwarmGlyph(c, key+"-avatar", h, 22)
 					})
 					ui.Text(c, summary).
@@ -354,7 +354,7 @@ func renderSwarmQuestionBannerHeaderRow(c *ui.Context, s *chatState, leadID stri
 				AlignItems(ui.Center).
 				Children(func() {
 					if forwarded {
-						ui.Text(c, "已交给主线程，等待回答…").
+						ui.Text(c, locale.T("swmQuestionForwarded")).
 							MinWidth(0).
 							Shrink(1).
 							FontSize(uiFont(TypeFootnote)).
@@ -374,11 +374,11 @@ func renderSwarmQuestionBannerHeaderRow(c *ui.Context, s *chatState, leadID stri
 						}
 						Button(c, ButtonOpts{
 							Key:     key + "-forward",
-							Text:    "交给主线程回答",
+							Text:    locale.T("swmQuestionForwardBtn"),
 							Variant: ButtonSecondary,
 							Size:    ControlSM,
 							Loading: forwarding,
-							Tooltip: "把这个提问交给主线程代答",
+							Tooltip: locale.T("swmQuestionForwardTip"),
 							OnClick: func() {
 								forwardSwarmQuestion(s, leadID, h)
 							},
@@ -386,10 +386,10 @@ func renderSwarmQuestionBannerHeaderRow(c *ui.Context, s *chatState, leadID stri
 					}
 					Button(c, ButtonOpts{
 						Key:     key + "-open",
-						Text:    "去回答",
+						Text:    locale.T("swmQuestionAnswerBtn"),
 						Variant: ButtonPrimary,
 						Size:    ControlSM,
-						Tooltip: "打开该子线程浮窗自己回答",
+						Tooltip: locale.T("swmQuestionAnswerTip"),
 						OnClick: func() {
 							openSwarmFloatForBee(leadID, h.ThreadID)
 							markSwarmFailedBeeSeen(s, leadID, h)
@@ -415,16 +415,24 @@ func swarmBeesWithPendingQuestion(bees []SwarmBee) []SwarmBee {
 func swarmQuestionBannerFullSummary(h SwarmBee) string {
 	name := strings.TrimSpace(h.Name)
 	if name == "" {
-		name = "子线程"
+		name = locale.T("swmBeeThread")
 	}
-	text := name + " 在提问"
+	var text string
 	if q := h.PendingQuestion; q != nil {
-		if prompt := swarmQuestionPrompt(q); prompt != "" {
-			text += "：" + prompt
+		prompt := swarmQuestionPrompt(q)
+		n := len(q.Questions)
+		switch {
+		case prompt != "" && n > 1:
+			text = locale.T("swmQuestionAskingPromptCount", "name", name, "prompt", prompt, "count", n)
+		case prompt != "":
+			text = locale.T("swmQuestionAskingPrompt", "name", name, "prompt", prompt)
+		case n > 1:
+			text = locale.T("swmQuestionAskingCount", "name", name, "count", n)
+		default:
+			text = locale.T("swmQuestionAsking", "name", name)
 		}
-		if len(q.Questions) > 1 {
-			text += fmt.Sprintf("（共 %d 题）", len(q.Questions))
-		}
+	} else {
+		text = locale.T("swmQuestionAsking", "name", name)
 	}
 	return strings.Join(strings.Fields(text), " ")
 }
@@ -442,11 +450,11 @@ func swarmQuestionAutoForwardHint(q *SwarmBeeQuestion, now time.Time) string {
 	left := q.AutoForwardAt.Sub(now)
 	switch {
 	case left <= 0:
-		return "即将自动交给主线程"
+		return locale.T("swmQuestionAutoForwardSoon")
 	case left >= time.Minute:
-		return fmt.Sprintf("%d 分钟后自动交给主线程", int((left+time.Minute-1)/time.Minute))
+		return locale.T("swmQuestionAutoForwardMin", "count", int((left+time.Minute-1)/time.Minute))
 	default:
-		return fmt.Sprintf("%d 秒后自动交给主线程", int((left+time.Second-1)/time.Second))
+		return locale.T("swmQuestionAutoForwardSec", "count", int((left+time.Second-1)/time.Second))
 	}
 }
 

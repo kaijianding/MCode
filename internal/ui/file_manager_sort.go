@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
 )
 
 type fileSortField string
@@ -157,10 +158,10 @@ func fileManagerSortMenu(s *chatState, current fileTreeSort) func(*ui.Menu) {
 			field fileSortField
 			label string
 		}{
-			{field: fileSortName, label: "名称"},
-			{field: fileSortSize, label: "大小"},
-			{field: fileSortModTime, label: "修改时间"},
-			{field: fileSortType, label: "类型"},
+			{field: fileSortName, label: locale.T("sideFileSortName")},
+			{field: fileSortSize, label: locale.T("sideFileSortSize")},
+			{field: fileSortModTime, label: locale.T("sideFileSortModTime")},
+			{field: fileSortType, label: locale.T("sideFileSortType")},
 		}
 		for _, item := range fields {
 			if m.Item(item.label).Checked(current.Field == item.field).Chosen() {
@@ -170,18 +171,18 @@ func fileManagerSortMenu(s *chatState, current fileTreeSort) func(*ui.Menu) {
 			}
 		}
 		m.Separator()
-		if m.Item("升序").Checked(!current.Desc).Chosen() {
+		if m.Item(locale.T("sideFileSortAsc")).Checked(!current.Desc).Chosen() {
 			next := current
 			next.Desc = false
 			s.setFileTreeSort(next)
 		}
-		if m.Item("降序").Checked(current.Desc).Chosen() {
+		if m.Item(locale.T("sideFileSortDesc")).Checked(current.Desc).Chosen() {
 			next := current
 			next.Desc = true
 			s.setFileTreeSort(next)
 		}
 		m.Separator()
-		if m.Item("目录置顶").Checked(!current.DirsMixed).Chosen() {
+		if m.Item(locale.T("sideFileSortDirsTop")).Checked(!current.DirsMixed).Chosen() {
 			next := current
 			next.DirsMixed = !current.DirsMixed
 			s.setFileTreeSort(next)

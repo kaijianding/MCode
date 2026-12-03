@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
 )
 
 // swarmTierColor 按档位 ID 返回对应的视觉强调色。
@@ -77,7 +78,7 @@ func renderSwarmTierChipColored(c *ui.Context, key string, name string, col ui.C
 func swarmModelCapsuleText(providers []ProviderInfo, provider, model, effort string, fast bool) string {
 	model = strings.TrimSpace(model)
 	if model == "" {
-		return "跟随会话子代理模型"
+		return locale.T("swmFollowThreadBeeModel")
 	}
 	mInfo := findSwarmModelInfo(providers, provider, model)
 	dispName := mInfo.Name
@@ -89,7 +90,7 @@ func swarmModelCapsuleText(providers []ProviderInfo, provider, model, effort str
 		dispName = dispName + " · " + effortLabel(effort)
 	}
 	if fast {
-		dispName = dispName + " · 极速"
+		dispName = locale.T("swmModelFastSuffix", "name", dispName)
 	}
 	return dispName
 }

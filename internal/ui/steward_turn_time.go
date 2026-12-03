@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
 )
 
 // stewardTimeGap 是和上一个时间标签相隔多长才再显示一次的阈值。
@@ -52,13 +53,32 @@ func turnTimeLabel(at, now time.Time) string {
 	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.Local)
 	switch {
 	case date.Equal(today):
-		return "今天 " + at.Format("15:04")
+		return locale.T("tlTimeToday", "time", at.Format("15:04"))
 	case date.Equal(today.AddDate(0, 0, -1)):
-		return "昨天 " + at.Format("15:04")
+		return locale.T("tlTimeYesterday", "time", at.Format("15:04"))
 	case at.Year() == now.Year():
-		return at.Format("1月2日 15:04")
+		return locale.T("tlTimeMonthDay", "month", int(at.Month()), "monthName", at.Format("Jan"), "day", at.Day(), "time", at.Format("15:04"))
 	default:
-		return at.Format("2006年1月2日 15:04")
+		return locale.T("tlTimeYearMonthDay", "year", at.Year(), "month", int(at.Month()), "monthName", at.Format("Jan"), "day", at.Day(), "time", at.Format("15:04"))
+	}
+}
+
+func turnTimeWeekday(w time.Weekday) string {
+	switch w {
+	case time.Sunday:
+		return locale.T("tlWeekdaySun")
+	case time.Monday:
+		return locale.T("tlWeekdayMon")
+	case time.Tuesday:
+		return locale.T("tlWeekdayTue")
+	case time.Wednesday:
+		return locale.T("tlWeekdayWed")
+	case time.Thursday:
+		return locale.T("tlWeekdayThu")
+	case time.Friday:
+		return locale.T("tlWeekdayFri")
+	default:
+		return locale.T("tlWeekdaySat")
 	}
 }
 
@@ -68,8 +88,14 @@ func turnTimeTooltip(at time.Time) string {
 		return ""
 	}
 	at = at.In(time.Local)
-	weekdays := [...]string{"星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"}
-	return at.Format("2006年1月2日") + " " + weekdays[at.Weekday()] + " " + at.Format("15:04:05")
+	return locale.T("tlTimeFullTooltip",
+		"year", at.Year(),
+		"month", int(at.Month()),
+		"monthName", at.Format("Jan"),
+		"day", at.Day(),
+		"weekday", turnTimeWeekday(at.Weekday()),
+		"time", at.Format("15:04:05"),
+	)
 }
 
 // renderTurnTimeRow 渲染居中的日期时间小字，时间取分隔行记录的时刻，拿不到时不画。

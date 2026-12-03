@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
 )
 
 // answeredQuestion 记录一次已答复提问的历史态：每题的问题原文与用户答案。
@@ -284,7 +285,7 @@ func renderAnsweredQuestionCard(c *ui.Context, s *chatState, q answeredQuestion)
 			switch {
 			case q.Skip:
 				renderAnsweredQuestionHead(c, key, IconCircleEllipsis(), ThemeSecondaryText(c), func() {
-					ui.Text(c, "已跳过提问").FontSize(scaledFont(TypeBody)).TextColor(ThemeSecondaryText(c)).MaxLines(1).Ellipsis("…").MinWidth(0).Shrink(1).Selectable()
+					ui.Text(c, locale.T("tlQuestionSkipped")).FontSize(scaledFont(TypeBody)).TextColor(ThemeSecondaryText(c)).MaxLines(1).Ellipsis("…").MinWidth(0).Shrink(1).Selectable()
 				})
 			case many:
 				renderAnsweredQuestionToggle(c, s, key, id, len(q.Items), open)
@@ -303,7 +304,7 @@ func renderAnsweredQuestionCard(c *ui.Context, s *chatState, q answeredQuestion)
 				}
 				renderAnsweredQuestionHead(c, key, IconCircleCheck(), ThemeSuccess(c), func() {
 					if len(q.Items) == 0 {
-						ui.Text(c, "提问").FontSize(scaledFont(TypeBody)).TextColor(ThemePrimaryText(c)).Selectable()
+						ui.Text(c, locale.T("tlApprovalQuestion")).FontSize(scaledFont(TypeBody)).TextColor(ThemePrimaryText(c)).Selectable()
 						return
 					}
 					renderAnsweredQuestionSummary(c, key, item)
@@ -330,7 +331,7 @@ func renderAnsweredQuestionSummary(c *ui.Context, key string, item answeredQuest
 			ui.Text(c, item.Prompt).FontSize(scaledFont(TypeBody)).TextColor(ThemeSecondaryText(c)).MaxLines(1).Ellipsis("…").MinWidth(0).Shrink(1).Selectable()
 		}
 		if answer == "" {
-			ui.Text(c, "未回答").FontSize(scaledFont(TypeBody)).TextColor(ThemeTertiaryText(c)).Shrink(0)
+			ui.Text(c, locale.T("tlQuestionUnanswered")).FontSize(scaledFont(TypeBody)).TextColor(ThemeTertiaryText(c)).Shrink(0)
 			return
 		}
 		ui.Text(c, answer).FontSize(scaledFont(TypeBody)).TextColor(ThemePrimaryText(c)).MaxLines(1).Ellipsis("…").MinWidth(0).Shrink(1).Selectable()
@@ -339,7 +340,7 @@ func renderAnsweredQuestionSummary(c *ui.Context, key string, item answeredQuest
 
 // renderAnsweredQuestionToggle 渲染多题卡片的头：「N 个问题」与展开箭头，点击展开或收起。
 func renderAnsweredQuestionToggle(c *ui.Context, s *chatState, key, id string, n int, open bool) {
-	label := fmt.Sprintf("%d 个问题", n)
+	label := locale.T("tlQuestionCount", "count", n)
 	head := ui.ButtonBase(c.Key(key+"-head")).
 		Label(label).
 		Role(ui.RoleDisclosure).
@@ -371,6 +372,6 @@ func renderAnsweredQuestionEntry(c *ui.Context, cardID string, idx int, item ans
 			ui.Text(c, answer).FontSize(scaledFont(TypeBody)).TextColor(ThemePrimaryText(c)).MaxLines(answeredQuestionAnswerLimit).Ellipsis("…").Selectable()
 			return
 		}
-		ui.Text(c, "未回答").FontSize(scaledFont(TypeBody)).TextColor(ThemeTertiaryText(c))
+		ui.Text(c, locale.T("tlQuestionUnanswered")).FontSize(scaledFont(TypeBody)).TextColor(ThemeTertiaryText(c))
 	})
 }

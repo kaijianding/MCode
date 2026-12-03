@@ -1,4 +1,8 @@
 import React from 'react';
+import type { Lang } from '../../i18n';
+import { msg } from '../../i18n';
+import { useLang, useMessages } from '../../i18n/LanguageProvider';
+import { timelineMessages } from '../../i18n/messages/timeline';
 import { CommandActivityView } from './CommandActivityView';
 import type { CommandActivityState } from '../../utils/commandActivity';
 import { ChevronRightIcon, CodeBracketIcon } from '../Icons';
@@ -50,7 +54,7 @@ export interface BackgroundTasksRowProps {
 }
 
 /** 从工具输入里取命令短标题：description 优先，否则命令首行；截断到 max 个字符。 */
-export function commandSnippet(toolName?: string, toolInput?: string, max = 24): string {
+export function commandSnippet(toolName?: string, toolInput?: string, max = 24, lang?: Lang): string {
   const raw = (toolInput ?? '').trim();
   let text = '';
   if (raw !== '') {
@@ -81,16 +85,20 @@ export function commandSnippet(toolName?: string, toolInput?: string, max = 24):
   }
   // 命令可能带 heredoc 或多行脚本，组头只取首行
   text = text.split('\n')[0]?.trim() ?? '';
-  if (text === '') return (toolName ?? '').trim() || '命令';
+  if (text === '') {
+    const t = lang ? timelineMessages[lang] : msg(timelineMessages);
+    return (toolName ?? '').trim() || t.commandFallback;
+  }
   const runes = Array.from(text);
   return runes.length > max ? `${runes.slice(0, max).join('')}…` : text;
 }
 
 /** 聚合行文案：某一支为 0 就省略该段；两支都为 0 返回空串（调用方不渲染）。 */
-export function backgroundTasksLabel(commandCount: number, beeCount: number): string {
-  const parts = ['后台'];
-  if (commandCount > 0) parts.push(`${commandCount} 项任务`);
-  if (beeCount > 0) parts.push(`${beeCount} 个子智能体`);
+export function backgroundTasksLabel(commandCount: number, beeCount: number, lang?: Lang): string {
+  const t = lang ? timelineMessages[lang] : msg(timelineMessages);
+  const parts = [t.backgroundPrefix];
+  if (commandCount > 0) parts.push(t.backgroundTaskCount(commandCount));
+  if (beeCount > 0) parts.push(t.backgroundBeeCount(beeCount));
   return parts.length > 1 ? parts.join(' · ') : '';
 }
 
@@ -101,9 +109,11 @@ export function backgroundTasksLabel(commandCount: number, beeCount: number): st
 export function backgroundWaitTitle(
   total: number,
   leadName: string,
-  elapsedSeconds: number | null
+  elapsedSeconds: number | null,
+  lang?: Lang
 ): string {
-  const parts = [`等待 ${total} 个后台任务`];
+  const t = lang ? timelineMessages[lang] : msg(timelineMessages);
+  const parts = [t.waitingBackgroundTasks(total)];
   const name = leadName.trim();
   if (name !== '') parts.push(name);
   if (elapsedSeconds !== null) {
@@ -125,8 +135,9 @@ export function stopBackgroundTask(threadID: string, messageID: string, stop: (t
   return stop(threadID, messageID);
 }
 
-export function backgroundTaskStopLabel(status: BackgroundTaskCommand['status'], supported: boolean): string | null {
-  return supported && status === 'background' ? '停止' : null;
+export function backgroundTaskStopLabel(status: BackgroundTaskCommand['status'], supported: boolean, lang?: Lang): string | null {
+  const t = lang ? timelineMessages[lang] : msg(timelineMessages);
+  return supported && status === 'background' ? t.stop : null;
 }
 
 /** 最早启动的那条命令：优先按 startedAt，缺时间戳时退回第一条命令。 */
@@ -155,6 +166,8 @@ export const BackgroundTasksRow: React.FC<BackgroundTasksRowProps> = ({
   waiting = false,
   onOpenSwarmBee
 }) => {
+  const t = useMessages(timelineMessages);
+  const lang = useLang();
   const [expanded, setExpanded] = React.useState(false);
   const [expandedTaskID, setExpandedTaskID] = React.useState<string | null>(null);
   const [logText, setLogText] = React.useState('');
@@ -209,8 +222,8 @@ export const BackgroundTasksRow: React.FC<BackgroundTasksRowProps> = ({
   const elapsedSeconds =
     waiting && hasStartedAt ? Math.max(0, Math.floor((now - startedAtMs) / 1000)) : null;
   const label = waiting
-    ? backgroundWaitTitle(count, leadName, elapsedSeconds)
-    : backgroundTasksLabel(commands.length, bees.length);
+    ? backgroundWaitTitle(count, leadName, elapsedSeconds, lang)
+    : backgroundTasksLabel(commands.length, bees.length, lang);
 
   return (
     <div className="mb-4 min-w-0">
@@ -218,7 +231,7 @@ export const BackgroundTasksRow: React.FC<BackgroundTasksRowProps> = ({
         type="button"
         onClick={() => setExpanded((current) => !current)}
         aria-expanded={expanded}
-        aria-label={expanded ? `收起${label}` : `展开${label}`}
+        aria-label={expanded ? t.collapseItemAria(label) : t.expandItemAria(label)}
         className={`flex w-full min-h-[34px] items-center justify-between gap-2 rounded-xl border bg-[var(--card)] px-2.5 py-1.5 text-left text-mc-footnote text-[var(--foreground-muted)] transition hover:bg-[var(--card-alt,var(--card))] ${
           waiting ? 'border-[var(--primary)]/40' : 'border-[var(--border)]'
         }`}
@@ -264,9 +277,9 @@ export const BackgroundTasksRow: React.FC<BackgroundTasksRowProps> = ({
                 <CodeBracketIcon className="h-3.5 w-3.5 shrink-0" />
                 <span className="min-w-0 flex-1 truncate font-mono text-[var(--foreground)]">{command.snippet}</span>
                 {activity?.[command.id] && <span className="shrink-0 tabular-nums">{Math.round(activity[command.id].cpu)}%</span>}
-                <span className="shrink-0">{command.status === 'background' ? '后台' : '运行中'}</span>
+                <span className="shrink-0">{command.status === 'background' ? t.statusBackground : t.statusRunning}</span>
               </button>
-              {taskApi?.supported && backgroundTaskStopLabel(command.status, taskApi.supported) && threadID && (
+              {taskApi?.supported && backgroundTaskStopLabel(command.status, taskApi.supported, lang) && threadID && (
                 <>
                   <button
                     type="button"
@@ -288,8 +301,8 @@ export const BackgroundTasksRow: React.FC<BackgroundTasksRowProps> = ({
                         .finally(() => setStopping(null));
                     }}
                     className="shrink-0 text-[var(--danger-foreground)] disabled:opacity-50"
-                  >{stopping === command.id ? '停止中…' : backgroundTaskStopLabel(command.status, taskApi.supported)}</button>
-                  {stopFailure === command.id && <span className="shrink-0 text-[var(--danger-foreground)]">未能停止</span>}
+                  >{stopping === command.id ? t.stopping : backgroundTaskStopLabel(command.status, taskApi.supported, lang)}</button>
+                  {stopFailure === command.id && <span className="shrink-0 text-[var(--danger-foreground)]">{t.stopFailed}</span>}
                 </>
               )}
             </li>
@@ -305,7 +318,7 @@ export const BackgroundTasksRow: React.FC<BackgroundTasksRowProps> = ({
                 <SwarmAvatar name={bee.name} tint={pickByHash(bee.name)} />
                 <span className="shrink-0 font-medium text-[var(--foreground)]">{bee.name}</span>
                 <span className="min-w-0 flex-1 truncate">
-                  {(bee.activity ?? '').trim() || '运行中'}
+                  {(bee.activity ?? '').trim() || t.statusRunning}
                 </span>
               </>
             );
@@ -315,7 +328,7 @@ export const BackgroundTasksRow: React.FC<BackgroundTasksRowProps> = ({
                   <button
                     type="button"
                     onClick={() => onOpenSwarmBee(bee.threadID)}
-                    aria-label={`打开子智能体 ${bee.name}`}
+                    aria-label={t.openBeeAria(bee.name)}
                     className="flex w-full min-w-0 items-center gap-1.5 rounded-lg px-1 py-0.5 text-left transition hover:bg-[var(--card-alt,var(--card))]"
                   >
                     {beeContent}

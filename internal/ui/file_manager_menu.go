@@ -1,7 +1,6 @@
 package mcodeui
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -9,6 +8,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
 )
 
 var (
@@ -104,23 +104,23 @@ func fileManagerEntryMenu(c *ui.Context, s *chatState, threadID string, entry Fi
 				}
 			}
 
-			m.Item("打开").Disabled(true).Trailing("仅单选")
-			m.Item("重命名…").Disabled(true).Trailing("仅单选")
+			m.Item(locale.T("commonOpen")).Disabled(true).Trailing(locale.T("sideFileSingleSelectOnly"))
+			m.Item(locale.T("sideFileRenameEllipsis")).Disabled(true).Trailing(locale.T("sideFileSingleSelectOnly"))
 			m.Separator()
-			if m.Item("引用到输入框").Disabled(!canBatchRef).Chosen() {
+			if m.Item(locale.T("sideFileReferenceToInput")).Disabled(!canBatchRef).Chosen() {
 				s.addInspectorFileRefs(batchPayload.refs())
 			}
-			if m.Item("复制路径").Disabled(len(absPaths) == 0).Chosen() {
+			if m.Item(locale.T("sideFileCopyPath")).Disabled(len(absPaths) == 0).Chosen() {
 				c.WriteClipboard(fileManagerJoinClipboardPaths(absPaths))
-				s.setToast(fmt.Sprintf("已复制 %d 条路径", len(absPaths)))
+				s.setToast(locale.T("sideFileCopiedPathsCount", "count", len(absPaths)))
 			}
-			if m.Item("复制相对路径").Disabled(len(allPaths) == 0).Chosen() {
+			if m.Item(locale.T("sideFileCopyRelPath")).Disabled(len(allPaths) == 0).Chosen() {
 				c.WriteClipboard(fileManagerJoinClipboardPaths(allPaths))
-				s.setToast(fmt.Sprintf("已复制 %d 条相对路径", len(allPaths)))
+				s.setToast(locale.T("sideFileCopiedRelPathsCount", "count", len(allPaths)))
 			}
 			if _, ok := fileOpsClient(s); ok {
 				m.Separator()
-				if m.Item(trashActionLabel()+"…").Danger().Disabled(hasProtected || len(actionablePaths) == 0).Shortcut(ui.Cmd, ui.KeyBackspace).Chosen() {
+				if m.Item(trashActionMenuLabel()).Danger().Disabled(hasProtected || len(actionablePaths) == 0).Shortcut(ui.Cmd, ui.KeyBackspace).Chosen() {
 					openFileManagerBatchTrashDialog(s, actionablePaths)
 				}
 			}
@@ -144,17 +144,17 @@ func fileManagerEntryMenu(c *ui.Context, s *chatState, threadID string, entry Fi
 
 		// 打开
 		if entry.IsDir {
-			if m.Item("打开").Chosen() {
+			if m.Item(locale.T("commonOpen")).Chosen() {
 				s.loadFileManagerDir(threadID, entry.Path)
 			}
 		} else {
-			if m.Item("打开").Chosen() {
+			if m.Item(locale.T("commonOpen")).Chosen() {
 				s.openFileManagerFile(threadID, entry.Path, true)
 			}
-			if m.Item("在右侧分栏打开").Chosen() {
+			if m.Item(locale.T("sideFileOpenInSplit")).Chosen() {
 				openFileManagerInSplit(s, threadID, entry.Path)
 			}
-			if local && fileManagerGOOS == "darwin" && m.Item("快速查看").Chosen() {
+			if local && fileManagerGOOS == "darwin" && m.Item(locale.T("sideFileQuickLook")).Chosen() {
 				_ = fileManagerPreviewItem(abs)
 			}
 		}
@@ -167,14 +167,14 @@ func fileManagerEntryMenu(c *ui.Context, s *chatState, threadID string, entry Fi
 			}
 			sep = true
 			if !entry.IsDir {
-				if m.Item("在外部编辑器打开").Chosen() {
+				if m.Item(locale.T("sideFileOpenInExternalEditor")).Chosen() {
 					s.openFileAtLocation(fileJumpRequest{
 						Path:     abs,
 						ThreadID: threadID,
 						Target:   fileJumpExternal,
 					})
 				}
-				if m.Item("用默认应用打开").Chosen() {
+				if m.Item(locale.T("sideFileOpenDefault")).Chosen() {
 					_ = fileManagerOpenDefault(abs)
 				}
 			}
@@ -188,16 +188,16 @@ func fileManagerEntryMenu(c *ui.Context, s *chatState, threadID string, entry Fi
 			m.Separator()
 		}
 		sep = true
-		if m.Item("引用到输入框").Disabled(!canReference).Chosen() {
+		if m.Item(locale.T("sideFileReferenceToInput")).Disabled(!canReference).Chosen() {
 			s.addInspectorFileRefs(payload.refs())
 		}
-		if m.Item("复制路径").Disabled(abs == "").Chosen() {
+		if m.Item(locale.T("sideFileCopyPath")).Disabled(abs == "").Chosen() {
 			c.WriteClipboard(abs)
-			s.setToast("已复制路径")
+			s.setToast(locale.T("sideFileCopiedPath"))
 		}
-		if m.Item("复制相对路径").Chosen() {
+		if m.Item(locale.T("sideFileCopyRelPath")).Chosen() {
 			c.WriteClipboard(entry.Path)
-			s.setToast("已复制相对路径")
+			s.setToast(locale.T("sideFileCopiedRelPath"))
 		}
 
 		// Git
@@ -209,13 +209,13 @@ func fileManagerEntryMenu(c *ui.Context, s *chatState, threadID string, entry Fi
 			}
 			sep = true
 			if hasGitHistory {
-				if m.Item("文件历史").Chosen() {
+				if m.Item(locale.T("sideFileHistory")).Chosen() {
 					inspectorSelect(s, sidePaneGitID, false)
 					if ps := getGitPaneState(s); ps != nil {
 						openGitFileHistory(ps, rel)
 					}
 				}
-				if m.Item("逐行追溯").Chosen() {
+				if m.Item(locale.T("sideFileBlame")).Chosen() {
 					inspectorSelect(s, sidePaneGitID, false)
 					if ps := getGitPaneState(s); ps != nil {
 						openGitBlame(ps, rel)
@@ -223,11 +223,11 @@ func fileManagerEntryMenu(c *ui.Context, s *chatState, threadID string, entry Fi
 				}
 			}
 			if hasGitIgnore {
-				if m.Item("从 Git 中忽略").Chosen() {
+				if m.Item(locale.T("sideFileIgnoreInGit")).Chosen() {
 					if err := gitChangesIgnore(root, rel); err != nil {
-						s.setToast("加入 .gitignore 失败: " + err.Error())
+						s.setToast(locale.T("sideFileGitignoreFailed", "err", err.Error()))
 					} else {
-						s.setToast("已加入 .gitignore")
+						s.setToast(locale.T("sideFileGitignoreAdded"))
 					}
 				}
 			}
@@ -240,25 +240,25 @@ func fileManagerEntryMenu(c *ui.Context, s *chatState, threadID string, entry Fi
 			}
 			sep = true
 			if entry.IsDir {
-				if m.Item("在此新建文件…").Chosen() {
+				if m.Item(locale.T("sideFileNewFileHere")).Chosen() {
 					openFileManagerNewDialog(s, entry.Path, false)
 				}
-				if m.Item("在此新建文件夹…").Chosen() {
+				if m.Item(locale.T("sideFileNewFolderHere")).Chosen() {
 					openFileManagerNewDialog(s, entry.Path, true)
 				}
 			}
-			if m.Item("重命名…").Chosen() {
+			if m.Item(locale.T("sideFileRenameEllipsis")).Chosen() {
 				s.startFileManagerInlineRename(entry.Path)
 			}
 			if !entry.IsDir {
-				if m.Item("复制一份").Chosen() {
+				if m.Item(locale.T("sideFileDuplicate")).Chosen() {
 					s.duplicateFileManagerEntry(entry.Path)
 				}
 			}
 
 			// 危险
 			m.Separator()
-			if m.Item(trashActionLabel() + "…").Danger().Chosen() {
+			if m.Item(trashActionMenuLabel()).Danger().Chosen() {
 				openFileManagerTrashDialog(s, entry.Path)
 			}
 		}
@@ -275,33 +275,33 @@ func fileManagerTabMenu(c *ui.Context, s *chatState, snap fileManagerPanelSnapsh
 				lastIndex = i
 			}
 		}
-		if m.Item("关闭").Chosen() {
+		if m.Item(locale.T("commonClose")).Chosen() {
 			s.closeFileManagerTab(tab.path)
 		}
-		if m.Item("关闭其他").Chosen() {
+		if m.Item(locale.T("sideFileCloseOthers")).Chosen() {
 			s.closeOtherFileManagerTabs(tab.path)
 		}
-		if m.Item("关闭右侧").Disabled(lastIndex < 0 || lastIndex == len(snap.tabs)-1).Chosen() {
+		if m.Item(locale.T("sideFileCloseRight")).Disabled(lastIndex < 0 || lastIndex == len(snap.tabs)-1).Chosen() {
 			s.closeFileManagerTabsRightOf(tab.path)
 		}
-		if m.Item("全部关闭").Chosen() {
+		if m.Item(locale.T("sideFileCloseAll")).Chosen() {
 			s.closeAllFileManagerTabs()
 		}
 		m.Separator()
 		if tab.temporary {
-			if m.Item("固定").Chosen() {
+			if m.Item(locale.T("sideFilePin")).Chosen() {
 				s.pinFileManagerTab(tab.path)
 			}
 		}
 
 		abs := fileManagerWorkspacePath(s, fileManagerThreadID(s), tab.path)
-		if m.Item("复制路径").Disabled(abs == "").Chosen() {
+		if m.Item(locale.T("sideFileCopyPath")).Disabled(abs == "").Chosen() {
 			c.WriteClipboard(abs)
-			s.setToast("已复制路径")
+			s.setToast(locale.T("sideFileCopiedPath"))
 		}
-		if m.Item("复制相对路径").Chosen() {
+		if m.Item(locale.T("sideFileCopyRelPath")).Chosen() {
 			c.WriteClipboard(tab.path)
-			s.setToast("已复制相对路径")
+			s.setToast(locale.T("sideFileCopiedRelPath"))
 		}
 		if fileManagerLocalPath(abs) {
 			if m.Item(revealInFileManagerLabel()).Chosen() {
@@ -317,15 +317,15 @@ func fileManagerDirMenu(c *ui.Context, s *chatState) func(*ui.Menu) {
 	return func(m *ui.Menu) {
 		threadID, dir := fileManagerLocation(s)
 		if _, ok := fileOpsClient(s); ok {
-			if m.Item("新建文件…").Chosen() {
+			if m.Item(locale.T("sideFileNewFileEllipsis")).Chosen() {
 				openFileManagerNewDialog(s, dir, false)
 			}
-			if m.Item("新建文件夹…").Chosen() {
+			if m.Item(locale.T("sideFileNewFolderEllipsis")).Chosen() {
 				openFileManagerNewDialog(s, dir, true)
 			}
 			m.Separator()
 		}
-		if m.Item("刷新").Chosen() {
+		if m.Item(locale.T("sideFileRefresh")).Chosen() {
 			s.loadFileManagerDir(threadID, dir)
 		}
 	}

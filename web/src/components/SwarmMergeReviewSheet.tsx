@@ -2,19 +2,14 @@ import { SheetFrame } from './sheet/SheetFrame';
 // 子代理改动合并审查抽屉：查看待合入 diff，批准合并或放弃改动
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useMessages } from '../i18n/LanguageProvider';
+import { commonMessages } from '../i18n/messages/common';
+import { swarmMessages } from '../i18n/messages/swarm';
 import type { RemoteSwarmMergeDiffResult } from '../types/generated';
 import type { RemoteSwarmBee } from '../types/swarm';
 import { ConfirmDialog } from './ConfirmDialog';
 import { DiffViewer } from './DiffViewer';
 import { ArrowPathIcon, XMarkIcon } from './Icons';
-
-const REVIEW_LAYER_LABELS: Record<NonNullable<RemoteSwarmBee['reviewLayer']>, string> = {
-  l0: 'L0 检查',
-  l1: 'L1 规则',
-  l2: 'L2 模型',
-  l3: 'L3 会话',
-  human: '人工'
-};
 
 export interface SwarmMergeReviewSheetProps {
   /** 为空表示抽屉关闭 */
@@ -47,6 +42,8 @@ export const SwarmMergeReviewSheet: React.FC<SwarmMergeReviewSheetProps> = ({
   reviewTokens,
   reviewTokensEstimated
 }) => {
+  const t = useMessages(swarmMessages);
+  const tc = useMessages(commonMessages);
   const beeThreadID = bee?.threadID ?? null;
 
   const [loading, setLoading] = useState(false);
@@ -115,14 +112,14 @@ export const SwarmMergeReviewSheet: React.FC<SwarmMergeReviewSheetProps> = ({
         if (!mountedRef.current || requestId !== requestIdRef.current) return;
         // 后台刷新失败时保留已展示的缓存内容，只报错
         if (!silent) setDiffResult(null);
-        setLoadError(err instanceof Error ? err.message : '获取待合并改动失败');
+        setLoadError(err instanceof Error ? err.message : t.loadMergeDiffFailed);
       } finally {
         if (mountedRef.current && requestId === requestIdRef.current) {
           setLoading(false);
         }
       }
     },
-    [beeThreadID, requestDiff]
+    [beeThreadID, requestDiff, t]
   );
 
   // 打开/切换子代理时重置并拉取 diff
@@ -158,7 +155,7 @@ export const SwarmMergeReviewSheet: React.FC<SwarmMergeReviewSheetProps> = ({
     } catch (err) {
       if (!mountedRef.current) return;
       setPendingAction(null);
-      setActionError(err instanceof Error ? err.message : '批准合并失败，请稍后重试');
+      setActionError(err instanceof Error ? err.message : t.approveMergeFailed);
     }
   };
 
@@ -175,7 +172,7 @@ export const SwarmMergeReviewSheet: React.FC<SwarmMergeReviewSheetProps> = ({
     } catch (err) {
       if (!mountedRef.current) return;
       setPendingAction(null);
-      setActionError(err instanceof Error ? err.message : '放弃改动失败，请稍后重试');
+      setActionError(err instanceof Error ? err.message : t.discardMergeFailed);
     }
   };
 
@@ -194,31 +191,38 @@ export const SwarmMergeReviewSheet: React.FC<SwarmMergeReviewSheetProps> = ({
   // 取成 const 才能在按钮回调里保持非空收窄
   const reviewThreadID = (bee.reviewThreadId ?? '').trim();
   const layer = reviewLayer ?? bee.reviewLayer;
-  const layerLabel = layer ? REVIEW_LAYER_LABELS[layer] ?? '' : '';
+  const reviewLayerLabels: Record<NonNullable<RemoteSwarmBee['reviewLayer']>, string> = {
+    l0: t.reviewLayerL0,
+    l1: t.reviewLayerL1,
+    l2: t.reviewLayerL2,
+    l3: t.reviewLayerL3,
+    human: t.reviewLayerHuman
+  };
+  const layerLabel = layer ? reviewLayerLabels[layer] ?? '' : '';
   const concerns = (reviewConcerns ?? bee.reviewConcerns ?? [])
     .map((item) => item.trim())
     .filter((item) => item.length > 0)
     .slice(0, 10);
   const tokens = reviewTokens ?? bee.reviewTokens;
   const tokensEstimated = reviewTokensEstimated ?? bee.reviewTokensEstimated;
-  const approveLabel = bee.mergeState === 'failed' ? '重新尝试合并' : '批准合并';
+  const approveLabel = bee.mergeState === 'failed' ? t.retryMerge : t.approveMerge;
 
   return (
     <>
-      <SheetFrame onRequestClose={() => { if (!isBusy) onClose(); }} size="bare" cardClassName="settings-sheet flex flex-col max-h-[calc(var(--app-height,100dvh)*0.92)] outline-none w-full max-w-full min-w-0 overflow-x-hidden" ariaLabel="审查子代理改动">
+      <SheetFrame onRequestClose={() => { if (!isBusy) onClose(); }} size="bare" cardClassName="settings-sheet flex flex-col max-h-[calc(var(--app-height,100dvh)*0.92)] outline-none w-full max-w-full min-w-0 overflow-x-hidden" ariaLabel={t.reviewBeeChangesAria}>
           <div className="sheet-handle shrink-0" aria-hidden="true" />
 
           {/* 标题栏 */}
           <div className="flex shrink-0 items-start justify-between gap-3 min-w-0 w-full mb-3">
             <div className="min-w-0 flex-1">
-              <p className="eyebrow truncate">合并审查</p>
+              <p className="eyebrow truncate">{t.mergeReviewEyebrow}</p>
               <h2 className="mt-0.5 break-words [overflow-wrap:anywhere] text-headline font-bold text-[var(--foreground)]">
-                {bee.name || `子代理 #${bee.index}`} 的改动
+                {t.beeChangesHeading(bee.name || t.beeFallbackName(bee.index))}
               </h2>
               <p className="mt-1 text-mc-caption text-[var(--foreground-muted)]">
-                {`${bee.linesAdded ?? 0} 行新增 · ${bee.linesDeleted ?? 0} 行删除`}
-                {bee.tier ? ` · ${bee.tier} 档` : ''}
-                {bee.readOnly ? ' · 只读档（改动不落回项目）' : ''}
+                {t.diffLineStats(bee.linesAdded ?? 0, bee.linesDeleted ?? 0)}
+                {bee.tier ? t.tierSuffix(bee.tier) : ''}
+                {bee.readOnly ? t.readOnlyTierSuffix : ''}
                 {layerLabel ? ` · ${layerLabel}` : ''}
               </p>
             </div>
@@ -227,8 +231,8 @@ export const SwarmMergeReviewSheet: React.FC<SwarmMergeReviewSheetProps> = ({
               onClick={onClose}
               disabled={isBusy}
               className="icon-button shrink-0 disabled:opacity-40"
-              aria-label="关闭"
-              title="关闭"
+              aria-label={tc.close}
+              title={tc.close}
             >
               <XMarkIcon className="h-4 w-4" />
             </button>
@@ -240,14 +244,14 @@ export const SwarmMergeReviewSheet: React.FC<SwarmMergeReviewSheetProps> = ({
               role="alert"
               className="mb-3 shrink-0 min-w-0 rounded-xl border border-[var(--border)] bg-[var(--card-alt,var(--card))] px-3 py-2 space-y-1"
             >
-              <p className="text-mc-caption font-semibold text-[var(--danger-foreground)]">审查未通过</p>
+              <p className="text-mc-caption font-semibold text-[var(--danger-foreground)]">{t.mergeRejected}</p>
               {reviewReason && (
                 <p className="text-mc-caption leading-relaxed text-[var(--danger-foreground)] break-words [overflow-wrap:anywhere]">
                   {reviewReason}
                 </p>
               )}
               <p className="text-mc-caption leading-relaxed text-[var(--foreground-muted)]">
-                改动未合入，补丁已保留，可让主代理派子代理按审查意见返工
+                {t.reviewRejectedHint}
               </p>
             </div>
           )}
@@ -256,7 +260,7 @@ export const SwarmMergeReviewSheet: React.FC<SwarmMergeReviewSheetProps> = ({
               role="status"
               className="mb-3 shrink-0 min-w-0 rounded-xl border border-[var(--border)] bg-[var(--card-alt,var(--card))] px-3 py-2 space-y-1"
             >
-              <p className="text-mc-caption font-semibold text-[var(--foreground)]">审查模型意见：</p>
+              <p className="text-mc-caption font-semibold text-[var(--foreground)]">{t.reviewModelFeedback}</p>
               <p className="text-mc-caption leading-relaxed text-[var(--foreground-muted)] break-words [overflow-wrap:anywhere]">
                 {reviewReason}
               </p>
@@ -269,7 +273,7 @@ export const SwarmMergeReviewSheet: React.FC<SwarmMergeReviewSheetProps> = ({
             >
               {concerns.length > 0 && (
                 <>
-                  <p className="text-mc-caption font-semibold text-[var(--foreground)]">审查疑点：</p>
+                  <p className="text-mc-caption font-semibold text-[var(--foreground)]">{t.reviewConcernsHeading}</p>
                   <ul className="space-y-0.5">
                     {concerns.map((concern, index) => (
                       <li
@@ -284,7 +288,7 @@ export const SwarmMergeReviewSheet: React.FC<SwarmMergeReviewSheetProps> = ({
               )}
               {typeof tokens === 'number' && (
                 <p className="text-mc-caption leading-relaxed text-[var(--foreground-muted)]">
-                  {tokensEstimated ? `约 ${tokens} tokens` : `${tokens} tokens`}
+                  {tokensEstimated ? t.approxTokens(tokens) : t.exactTokens(tokens)}
                 </p>
               )}
             </div>
@@ -300,7 +304,7 @@ export const SwarmMergeReviewSheet: React.FC<SwarmMergeReviewSheetProps> = ({
                 disabled={isBusy}
                 className="secondary-button disabled:opacity-40"
               >
-                查看审查会话
+                {t.viewReviewChat}
               </button>
             </div>
           )}
@@ -312,7 +316,7 @@ export const SwarmMergeReviewSheet: React.FC<SwarmMergeReviewSheetProps> = ({
               className="mb-3 shrink-0 min-w-0 rounded-xl border border-[var(--warning-border,var(--border))] bg-[var(--card-alt,var(--card))] px-3 py-2 space-y-1"
             >
               <p className="text-mc-caption font-semibold text-[var(--warning-foreground,var(--foreground))]">
-                这些文件存在冲突：
+                {t.conflictFilesHeading}
               </p>
               <div className="flex flex-wrap gap-1.5">
                 {conflictFiles.slice(0, 8).map((file) => (
@@ -326,12 +330,12 @@ export const SwarmMergeReviewSheet: React.FC<SwarmMergeReviewSheetProps> = ({
                 ))}
                 {conflictFiles.length > 8 && (
                   <span className="px-2 py-0.5 text-mc-caption text-[var(--foreground-muted)]">
-                    {`等 ${conflictFiles.length} 个`}
+                    {t.moreItemsTotal(conflictFiles.length)}
                   </span>
                 )}
               </div>
               <p className="text-mc-caption leading-relaxed text-[var(--foreground-muted)]">
-                主工作区未改动，已交回子代理处理，处理完后可再次批准。
+                {t.conflictReturnedToBee}
               </p>
             </div>
           )}
@@ -340,7 +344,7 @@ export const SwarmMergeReviewSheet: React.FC<SwarmMergeReviewSheetProps> = ({
               role="alert"
               className="mb-3 shrink-0 min-w-0 rounded-xl border border-[var(--border)] bg-[var(--card-alt,var(--card))] px-3 py-2"
             >
-              <p className="text-mc-caption font-semibold text-[var(--danger-foreground)]">上次合并失败</p>
+              <p className="text-mc-caption font-semibold text-[var(--danger-foreground)]">{t.lastMergeFailed}</p>
               <p className="mt-0.5 text-mc-caption leading-relaxed text-[var(--danger-foreground)] break-words [overflow-wrap:anywhere]">
                 {bee.mergeError}
               </p>
@@ -351,7 +355,7 @@ export const SwarmMergeReviewSheet: React.FC<SwarmMergeReviewSheetProps> = ({
           {changedFiles.length > 0 && (
             <div className="shrink-0 mb-3 min-w-0">
               <p className="mb-1 text-mc-caption text-[var(--foreground-muted)]">
-                {`${changedFiles.length} 个文件待合入`}
+                {t.pendingFilesToMerge(changedFiles.length)}
               </p>
               <div className="flex flex-wrap gap-1.5">
                 {changedFiles.slice(0, 8).map((file) => (
@@ -365,7 +369,7 @@ export const SwarmMergeReviewSheet: React.FC<SwarmMergeReviewSheetProps> = ({
                 ))}
                 {changedFiles.length > 8 && (
                   <span className="px-2 py-0.5 text-mc-caption text-[var(--foreground-muted)]">
-                    {`等 ${changedFiles.length} 个`}
+                    {t.moreItemsTotal(changedFiles.length)}
                   </span>
                 )}
               </div>
@@ -377,7 +381,7 @@ export const SwarmMergeReviewSheet: React.FC<SwarmMergeReviewSheetProps> = ({
             {loading ? (
               <div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--card-alt,var(--card))] p-8">
                 <span className="w-6 h-6 border-2 border-[var(--primary)]/30 border-t-[var(--primary)] rounded-full animate-spin" />
-                <p className="text-xs text-[var(--foreground-muted)]">正在加载待合并改动…</p>
+                <p className="text-xs text-[var(--foreground-muted)]">{t.loadingPendingChanges}</p>
               </div>
             ) : loadError && !diffResult ? (
               <div className="space-y-3 rounded-xl border border-[var(--border)] bg-[var(--card-alt,var(--card))] p-4">
@@ -387,19 +391,19 @@ export const SwarmMergeReviewSheet: React.FC<SwarmMergeReviewSheetProps> = ({
                   onClick={handleRetryDiff}
                   className="secondary-button"
                 >
-                  <ArrowPathIcon className="h-3.5 w-3.5" />重试
+                  <ArrowPathIcon className="h-3.5 w-3.5" />{tc.retry}
                 </button>
               </div>
             ) : (
               <>
                 {diffResult && loadError && (
                   <p role="alert" className="mb-2 text-mc-caption text-[var(--danger-foreground)] break-words">
-                    刷新失败，以下为上次获取的结果：{loadError}
+                    {t.refreshFailedCached(loadError)}
                   </p>
                 )}
                 {diffResult?.truncated && (
                   <p className="mb-2 text-mc-caption text-[var(--warning-foreground,var(--foreground-muted))]">
-                    改动过大，已截断
+                    {t.diffTooLargeTruncated}
                   </p>
                 )}
                 <DiffViewer
@@ -427,7 +431,7 @@ export const SwarmMergeReviewSheet: React.FC<SwarmMergeReviewSheetProps> = ({
                 disabled={isBusy}
                 className="secondary-button disabled:opacity-40"
               >
-                关闭
+                {tc.close}
               </button>
               {!isRejected && (
                 <>
@@ -437,7 +441,7 @@ export const SwarmMergeReviewSheet: React.FC<SwarmMergeReviewSheetProps> = ({
                     disabled={isBusy || loading}
                     className="secondary-button text-[var(--danger-foreground)] disabled:opacity-40"
                   >
-                    {pendingAction === 'discard' ? '正在放弃…' : '放弃改动'}
+                    {pendingAction === 'discard' ? t.discarding : t.discardChanges}
                   </button>
                   <button
                     type="button"
@@ -445,7 +449,7 @@ export const SwarmMergeReviewSheet: React.FC<SwarmMergeReviewSheetProps> = ({
                     disabled={isBusy || loading}
                     className="primary-button disabled:opacity-40"
                   >
-                    {pendingAction === 'approve' ? '正在合并…' : approveLabel}
+                    {pendingAction === 'approve' ? t.merging : approveLabel}
                   </button>
                 </>
               )}
@@ -455,9 +459,9 @@ export const SwarmMergeReviewSheet: React.FC<SwarmMergeReviewSheetProps> = ({
 
       <ConfirmDialog
         isOpen={confirmDiscard}
-        title="放弃子代理改动"
-        message={`确定要放弃“${bee.name || '当前子代理'}”的全部改动吗？该操作不可撤销。`}
-        confirmLabel="放弃改动"
+        title={t.discardBeeChangesTitle}
+        message={t.discardBeeChangesMessage(bee.name || t.currentBeeFallback)}
+        confirmLabel={t.discardChanges}
         confirmVariant="danger"
         isLoading={pendingAction === 'discard'}
         onConfirm={() => void handleDiscard()}

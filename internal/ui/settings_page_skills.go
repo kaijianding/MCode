@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/agentconf"
+	"mcode/internal/locale"
 	"mcode/internal/projctx"
 )
 
@@ -49,7 +50,7 @@ func getSkillsPageLocked(st *SettingsState) *skillsPageState {
 
 var pickSkillFolder = func() (string, bool, error) {
 	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
-		Title: "选择技能文件夹", Directory: true,
+		Title: locale.T("setExtSkillsChooseFolder"), Directory: true,
 	})
 	if err != nil || len(paths) == 0 {
 		return "", false, err
@@ -143,15 +144,15 @@ func renderSkillDeleteDialog(c *ui.Context, st *SettingsState) {
 		st.mu.Unlock()
 		st.invalidate()
 	}
-	body := fmt.Sprintf("将把 %s 移到废纸篓。", skill.Name)
+	body := locale.T("setExtSkillsDeleteBody", "name", skill.Name)
 	if brokenLinks > 0 {
-		body += fmt.Sprintf("\n另有 %d 个 Agent 链接到此目录，删除后会失效。", brokenLinks)
+		body += locale.T("setExtSkillsDeleteBrokenLinks", "count", brokenLinks)
 	}
 	RenderConfirmDialog(c, ConfirmDialog{
 		Key: "skill-delete", Open: true, Tone: ConfirmDanger,
-		Title: "删除技能", Body: body,
-		ConfirmLabel: "移到废纸篓", ConfirmA11y: "确认删除技能",
-		CancelLabel: "取消", CancelA11y: "取消删除技能",
+		Title: locale.T("setExtSkillsDeleteTitle"), Body: body,
+		ConfirmLabel: locale.T("setExtMoveToTrash"), ConfirmA11y: locale.T("setExtSkillsDeleteConfirmA11y"),
+		CancelLabel: locale.T("commonCancel"), CancelA11y: locale.T("setExtSkillsDeleteCancelA11y"),
 		OnConfirm: func() {
 			closeModal()
 			runSkillOperationFor(st, projectDir, func() (bool, error) {
@@ -306,9 +307,9 @@ func skillMemberAgentLabel(sk agentconf.Skill) string {
 	label := skillAgentLabel(sk.Agent)
 	if sk.Plugin != "" {
 		if label != "" {
-			return label + " · 插件"
+			return locale.T("setExtPluginAgent", "agent", label)
 		}
-		return "插件"
+		return locale.T("setExtPlugin")
 	}
 	return label
 }
@@ -355,8 +356,9 @@ func getSkillsSearchText(st *SettingsState) *string {
 }
 
 var sectionSkills = settingsSection{
-	ID:    "skills.list",
-	Title: "技能",
+	ID:        "skills.list",
+	Title:     "技能",
+	TitleFunc: func(*SettingsState) string { return locale.T("setExtTabSkills") },
 	Rows: []setting{{
 		ID:      "block-skills",
 		Aliases: []string{"skill", "启用", "停用", "项目", "全局", "外部", "插件", "SKILL.md", "领域规则", "工作流", "提示词", "斜杠命令", "Claude", "Codex", "Cursor", "Antigravity", "自动发现", "搜索", "目录"},
@@ -471,10 +473,11 @@ func renderSkillsContent(c *ui.Context, st *SettingsState) {
 			Children(func() {
 				renderSkillsSearchBox(c, st, searchText)
 				renderExtensionsScopeSelect(c, st, "sel-skills-scope", currentFilter, scopeLabels, labelToFilter, filterToLabel)
+				importLabel := locale.T("setExtImport")
 				Button(c, ButtonOpts{
 					Key:      "btn-skills-import",
-					Text:     "导入",
-					Label:    "导入",
+					Text:     importLabel,
+					Label:    importLabel,
 					Variant:  ButtonSecondary,
 					Size:     ControlMD,
 					Disabled: skillOperationBusy(st),
@@ -501,14 +504,14 @@ func renderSkillsContent(c *ui.Context, st *SettingsState) {
 		isFiltered := searchQuery != ""
 		if showGlobal {
 			filteredGlobal := filterSkillEntries(globalEntries, searchQuery)
-			globalTitle := fmt.Sprintf("全局技能 (%d)", len(filteredGlobal))
+			globalTitle := locale.T("setExtSkillsGlobalCount", "count", len(filteredGlobal))
 			ui.Column(c.Key("sec-skills-global")).FillWidth().Gap(settingsSectionTitleGap).Children(func() {
 				renderSettingsSectionHeading(c, "sec-skills-global-title", globalTitle)
 				SectionCard(c, "skills.list-card", "", func() {
 					if len(filteredGlobal) == 0 && !snap.loading {
-						emptyTitle := "未发现技能"
+						emptyTitle := locale.T("setExtSkillsEmpty")
 						if isFiltered {
-							emptyTitle = "无匹配的全局技能"
+							emptyTitle = locale.T("setExtSkillsGlobalNoMatch")
 						}
 						EmptyState(c, EmptyStateProps{
 							Key:     "skills-empty",
@@ -519,7 +522,7 @@ func renderSkillsContent(c *ui.Context, st *SettingsState) {
 						return
 					}
 					if len(filteredGlobal) > 0 {
-						renderSkillList(c, st, page, "global", "", "全局", filteredGlobal)
+						renderSkillList(c, st, page, "global", "", locale.T("setExtScopeGlobal"), filteredGlobal)
 					}
 				}).Label("设置卡片 skills.list")
 			})
@@ -537,7 +540,7 @@ func renderSkillsContent(c *ui.Context, st *SettingsState) {
 				}
 			}
 			groupKey := "project-" + psVal.proj.ID
-			title := fmt.Sprintf("项目 · %s (%d)", psVal.proj.Name, len(filteredProj))
+			title := locale.T("setExtScopeProjectCount", "name", psVal.proj.Name, "count", len(filteredProj))
 			highlightActive := jumpProjectID != "" && jumpProjectID == psVal.proj.ID
 
 			ui.Column(c.Key("sec-skills-" + groupKey)).FillWidth().Gap(settingsSectionTitleGap).Children(func() {
@@ -562,9 +565,9 @@ func renderSkillsContent(c *ui.Context, st *SettingsState) {
 							return
 						}
 						if len(filteredProj) == 0 {
-							emptyTitle := "暂无项目技能"
+							emptyTitle := locale.T("setExtSkillsProjectEmpty")
 							if len(psVal.entries) > 0 && isFiltered {
-								emptyTitle = "无匹配的技能"
+								emptyTitle = locale.T("setExtSkillsNoMatch")
 							}
 							ui.Row(c.Key("skills-empty-"+groupKey)).
 								FillWidth().
@@ -580,13 +583,13 @@ func renderSkillsContent(c *ui.Context, st *SettingsState) {
 								})
 							return
 						}
-						renderSkillList(c, st, page, groupKey, psVal.proj.Path, "项目 · "+psVal.proj.Name, filteredProj)
+						renderSkillList(c, st, page, groupKey, psVal.proj.Path, locale.T("setExtScopeProject", "name", psVal.proj.Name), filteredProj)
 					},
 				)
 			})
 		}
 		if currentFilter == extensionsScopeAll && anyProjLoading {
-			LoadingIndicator(c, "skills-projects-loading", "正在扫描项目…", IconSM, ThemeSecondaryText(c)).Padding(settingsRowPadY, settingsRowPadX)
+			LoadingIndicator(c, "skills-projects-loading", locale.T("setExtScanningProjects"), IconSM, ThemeSecondaryText(c)).Padding(settingsRowPadY, settingsRowPadX)
 		}
 	})
 }
@@ -633,7 +636,7 @@ func renderProjectSkillsBody(c *ui.Context, st *SettingsState) {
 				Children(func() {
 					EmptyState(c, EmptyStateProps{
 						Key:     "project-skills-empty-state",
-						Title:   "此项目暂无项目技能",
+						Title:   locale.T("setExtSkillsThisProjectEmpty"),
 						Compact: true,
 					})
 				})
@@ -681,7 +684,7 @@ func setSkillsEnabledIn(st *SettingsState, projectDir string, list []agentconf.S
 	}
 
 	if failed > 0 {
-		st.setAgentConfWriteErr(fmt.Sprintf("%d 个技能切换失败：%v", failed, firstErr))
+		st.setAgentConfWriteErr(locale.T("setExtSkillsToggleManyErr", "count", failed, "err", firstErr.Error()))
 	} else {
 		st.setAgentConfWriteErr("")
 	}
@@ -698,7 +701,7 @@ func applySkillEnabled(st *SettingsState, sk agentconf.Skill, enabled bool) {
 // applySkillEnabledIn 按指定项目目录切换单个技能成员的启用状态：写盘成功后才改内存列表与项目缓存，并触发重扫。
 func applySkillEnabledIn(st *SettingsState, projectDir string, sk agentconf.Skill, enabled bool) {
 	if err := agentconf.SetSkillEnabled(st.agentConfWriteOptionsFor(projectDir), sk, enabled); err != nil {
-		st.setAgentConfWriteErr("切换技能「" + sk.Name + "」失败：" + err.Error())
+		st.setAgentConfWriteErr(locale.T("setExtSkillsToggleOneErr", "name", sk.Name, "err", err.Error()))
 		return
 	}
 	resetSkillCache()
@@ -814,15 +817,15 @@ func renderSkillAgentMenu(c *ui.Context, st *SettingsState, page *skillsPageStat
 			enabledCount++
 		}
 	}
-	btnText := fmt.Sprintf("Agent (%d/%d)", enabledCount, total)
+	btnText := locale.T("setExtSkillsAgentCount", "enabled", enabledCount, "total", total)
 	btn := ui.ButtonBase(c.Key(skillKey+"-btn-agent")).
 		Height(ControlSM).
 		Padding(Space0, Space2).
 		Radius(RadiusSM).
 		Gap(Space1).
 		AlignItems(ui.Center).
-		Label("Agent「" + entryVal.Name + "」").
-		Tooltip("按 Agent 独立控制").
+		Label(locale.T("setExtSkillsAgentMenuA11y", "name", entryVal.Name)).
+		Tooltip(locale.T("setExtSkillsAgentMenuTip")).
 		Cursor(ui.CursorPointer)
 	hoverTarget, pressTarget := float32(0), float32(0)
 	if btn.Hovered() {
@@ -884,13 +887,13 @@ func renderSkillAgentMenu(c *ui.Context, st *SettingsState, page *skillsPageStat
 						continue
 					}
 					enabled := isSkillMemberEnabled(mVal)
-					stateText := "已停用"
+					stateText := locale.T("setExtDisabled")
 					tone := ToneNeutral
 					if enabled {
-						stateText = "已启用"
+						stateText = locale.T("setExtEnabledState")
 						tone = ToneSuccess
 					}
-					a11yLabel := fmt.Sprintf("%s：%s「%s」", agentText, stateText, entryVal.Name)
+					a11yLabel := locale.T("setExtSkillsAgentItemA11y", "agent", agentText, "state", stateText, "name", entryVal.Name)
 					optKey := fmt.Sprintf("%s-agent-%d-%s-%s-%s", skillKey, j, mVal.Agent, mVal.Scope, mVal.Plugin)
 					optBtn := ui.ButtonBase(c.Key(optKey)).
 						Label(a11yLabel).
@@ -932,7 +935,7 @@ func skillRowSubText(scopeLabel, projectDir, home string, members []agentconf.Sk
 		parts = append(parts, scopeLabel)
 	}
 	if entryInjected(projectDir, home, members) {
-		parts = append(parts, "mcode 注入")
+		parts = append(parts, locale.T("setExtSkillsMcodeInjected"))
 	}
 	var agents []string
 	for _, m := range members {
@@ -941,7 +944,7 @@ func skillRowSubText(scopeLabel, projectDir, home string, members []agentconf.Sk
 			continue
 		}
 		if !isSkillMemberEnabled(m) {
-			lbl += " (停用)"
+			lbl = locale.T("setExtLabelDisabled", "label", lbl)
 		}
 		agents = append(agents, lbl)
 	}
@@ -1020,8 +1023,8 @@ func renderSkillRowMenu(c *ui.Context, st *SettingsState, page *skillsPageState,
 	moreBtn := IconButton(c, IconButtonProps{
 		Key:     skillKey + "-btn-more",
 		Icon:    IconMoreHorizontal(),
-		Label:   "更多操作「" + entryVal.Name + "」",
-		Tooltip: "更多操作",
+		Label:   locale.T("setExtMoreActionsItem", "name", entryVal.Name),
+		Tooltip: locale.T("setExtMoreActions"),
 		Variant: ButtonGhost,
 		Size:    ControlSM,
 		OnClick: func() {
@@ -1106,7 +1109,7 @@ func renderSkillRowMenu(c *ui.Context, st *SettingsState, page *skillsPageState,
 												FillWidth()
 										}
 										if hasLink {
-											ui.Text(c, "真实目录："+page.rowMenuLinks[j].realDir).
+											ui.Text(c, locale.T("setExtSkillsRealDir", "dir", page.rowMenuLinks[j].realDir)).
 												FontSize(uiFont(TypeCaption)).
 												TextColor(ThemeTertiaryText(c)).
 												FillWidth()
@@ -1141,11 +1144,11 @@ func renderSkillRowMenu(c *ui.Context, st *SettingsState, page *skillsPageState,
 					})
 
 					if mVal.Plugin == "" {
-						deleteTitle := "移到废纸篓"
+						deleteTitle := locale.T("setExtMoveToTrash")
 						if agentText != "" {
 							deleteTitle += " · " + agentText
 						}
-						deleteLabel := "删除技能「" + entryVal.Name + "」"
+						deleteLabel := locale.T("setExtSkillsDeleteA11y", "name", entryVal.Name)
 						if len(entryVal.Members) > 1 && agentText != "" {
 							deleteLabel += " · " + agentText
 						}

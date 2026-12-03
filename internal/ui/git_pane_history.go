@@ -14,6 +14,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 	"mcode/internal/git"
+	"mcode/internal/locale"
 )
 
 type gitHistoryClient interface {
@@ -406,7 +407,7 @@ func syncGitHistoryState(c *ui.Context, s *chatState, ps *gitPaneState, h *gitHi
 	h.mu.Unlock()
 	if clipboardMessage != nil {
 		c.WriteClipboard(*clipboardMessage)
-		s.setToast("已复制")
+		s.setToast(locale.T("commonCopied"))
 	}
 	ps.mu.Lock()
 	head, root, branch := ps.state.Head, ps.state.WorkDir, ps.state.Branch
@@ -465,7 +466,7 @@ func renderGitHistoryBlamePane(c *ui.Context, s *chatState, threadID string, ps 
 	if gitPaneBlameView != nil {
 		gitPaneBlameView(c, s, threadID, ps, blamePath, func(sha string) { openGitCommitDetail(ps, sha) })
 	} else {
-		renderGitPaneEmpty(c, "暂无提交", IconGitBranch())
+		renderGitPaneEmpty(c, locale.T("gitNoCommits"), IconGitBranch())
 	}
 }
 
@@ -484,7 +485,7 @@ func renderGitHistoryNarrowCommitPane(c *ui.Context, s *chatState, ps *gitPaneSt
 func renderGitPaneHistory(c *ui.Context, s *chatState, threadID string, ps *gitPaneState) {
 	client, ok := s.client.(gitHistoryClient)
 	if !ok {
-		renderGitPaneEmpty(c, "暂无提交", IconGitBranch())
+		renderGitPaneEmpty(c, locale.T("gitNoCommits"), IconGitBranch())
 		return
 	}
 	h := gitHistoryStateFor(ps)
@@ -516,7 +517,7 @@ func renderGitPaneHistory(c *ui.Context, s *chatState, threadID string, ps *gitP
 
 func gitHistoryBackBar(c *ui.Context, key string, title string, back func()) {
 	ui.Row(c.Key(key+"-bar")).FillWidth().Height(diffHeaderHeight).Gap(Space2).AlignItems(ui.Center).Padding(0, Space3).Shrink(0).Children(func() {
-		IconButton(c, IconButtonProps{Key: key, Icon: IconArrowLeft(), Label: "返回", Variant: ButtonGhost, Size: ControlSM, OnClick: back})
+		IconButton(c, IconButtonProps{Key: key, Icon: IconArrowLeft(), Label: locale.T("gitBack"), Variant: ButtonGhost, Size: ControlSM, OnClick: back})
 		if title != "" {
 			ui.Text(c, title).FontSize(uiFont(TypeFootnote)).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 		}
@@ -567,8 +568,8 @@ func renderGitHistorySearchField(c *ui.Context, ps *gitPaneState, h *gitHistoryS
 	SearchField(c, TextFieldProps{
 		Key:         "git-history-search",
 		Value:       &search,
-		Label:       "搜索提交",
-		Placeholder: "搜索提交",
+		Label:       locale.T("gitSearchCommits"),
+		Placeholder: locale.T("gitSearchCommits"),
 		Grow:        true,
 		AutoFocus:   true,
 		Size:        ControlMD,
@@ -585,8 +586,8 @@ func renderGitHistorySearchField(c *ui.Context, ps *gitPaneState, h *gitHistoryS
 
 func renderGitHistorySearchButton(c *ui.Context, ps *gitPaneState, h *gitHistoryState) {
 	b := ui.ButtonBase(c.Key("git-history-search-button")).
-		Label("搜索提交").
-		Tooltip("搜索提交 "+shortcutDisplay("⌘F")).
+		Label(locale.T("gitSearchCommits")).
+		Tooltip(locale.T("gitSearchCommitsShortcut", "shortcut", shortcutDisplay("⌘F"))).
 		Size(ControlMD, ControlMD).
 		Radius(RadiusSM).
 		Justify(ui.Center).
@@ -601,13 +602,13 @@ func renderGitHistorySearchButton(c *ui.Context, ps *gitPaneState, h *gitHistory
 }
 
 func renderGitHistoryScopeDropdown(c *ui.Context, ps *gitPaneState, h *gitHistoryState, all bool) {
-	label := "当前分支"
+	label := locale.T("gitCurrentBranch")
 	if all {
-		label = "所有分支"
+		label = locale.T("gitAllBranches")
 	}
 	b := ui.ButtonBase(c.Key("git-history-scope")).
 		Label(label).
-		Tooltip("筛选提交分支范围").
+		Tooltip(locale.T("gitFilterCommitBranchScope")).
 		Height(ControlMD).
 		Padding(0, Space2).
 		Radius(RadiusSM).
@@ -622,7 +623,7 @@ func renderGitHistoryScopeDropdown(c *ui.Context, ps *gitPaneState, h *gitHistor
 		ui.Icon(c, IconChevronDown()).Size(IconSM, IconSM).Shrink(0)
 	})
 	b.Menu(func(m *ui.Menu) {
-		for i, label := range []string{"当前分支", "所有分支"} {
+		for i, label := range []string{locale.T("gitCurrentBranch"), locale.T("gitAllBranches")} {
 			if m.Item(label).Chosen() {
 				h.mu.Lock()
 				h.opts.All = i == 1
@@ -639,7 +640,7 @@ func renderGitHistoryFileChip(c *ui.Context, ps *gitPaneState, h *gitHistoryStat
 		return
 	}
 	chip := ui.ButtonBase(c.Key("git-history-file-chip")).
-		Label("清除文件过滤").
+		Label(locale.T("gitClearFileFilter")).
 		Tooltip(path).
 		Height(ControlSM).
 		MaxWidth(TasksSearchWidth).
@@ -719,7 +720,7 @@ func renderGitHistoryRow(c *ui.Context, s *chatState, ps *gitPaneState, h *gitHi
 				timeText.Hidden(true)
 			}
 		}
-		more := IconButton(c, IconButtonProps{Key: "git-history-more-" + commit.SHA, Icon: IconMoreHorizontal(), Label: "提交操作", Tooltip: "提交操作", Variant: ButtonGhost, Size: ControlXS}).Menu(menu)
+		more := IconButton(c, IconButtonProps{Key: "git-history-more-" + commit.SHA, Icon: IconMoreHorizontal(), Label: locale.T("gitCommitActions"), Tooltip: locale.T("gitCommitActions"), Variant: ButtonGhost, Size: ControlXS}).Menu(menu)
 		if !hovered {
 			more.Hidden(true)
 		}
@@ -739,9 +740,9 @@ func renderGitHistoryList(c *ui.Context, s *chatState, ps *gitPaneState, h *gitH
 		if indicator {
 			LoadingIndicator(c, "git-history-loading", "", IconSM)
 		} else if !loading {
-			label := "暂无提交"
+			label := locale.T("gitNoCommits")
 			if query != "" {
-				label = "没有匹配的提交"
+				label = locale.T("gitNoMatchingCommits")
 			}
 			renderGitPaneEmpty(c, label, IconGitBranch())
 		}
@@ -815,7 +816,7 @@ func renderGitHistoryDetail(c *ui.Context, s *chatState, ps *gitPaneState, h *gi
 		ui.Column(c.Key("git-history-diff-body")).FillWidth().Grow(1).MinHeight(0).Children(func() {
 			for i, file := range files {
 				if file.Binary {
-					renderGitPaneEmpty(c, "二进制文件", IconFile())
+					renderGitPaneEmpty(c, locale.T("gitBinaryFile"), IconFile())
 					continue
 				}
 				view := h.diffViews[i]
@@ -851,9 +852,9 @@ func renderGitHistoryDetail(c *ui.Context, s *chatState, ps *gitPaneState, h *gi
 				_, fullHeight := cachedMeasureText(c, width, ui.Span{Text: body, Size: uiFont(TypeFootnote)})
 				_, lineHeight := cachedMeasureText(c, 0, ui.Span{Text: "字", Size: uiFont(TypeFootnote)})
 				if expanded || strings.Count(body, "\n") >= 6 || (width > 0 && fullHeight > lineHeight*6+Hairline) {
-					label := "展开"
+					label := locale.T("gitExpand")
 					if expanded {
-						label = "收起"
+						label = locale.T("gitCollapse")
 					}
 					Button(c, ButtonOpts{Key: "git-history-body-expand", Text: label, Variant: ButtonGhost, OnClick: func() { h.mu.Lock(); h.bodyExpanded = !h.bodyExpanded; h.mu.Unlock(); gitHistoryInvalidate(ps) }})
 				}
@@ -865,7 +866,7 @@ func renderGitHistoryDetail(c *ui.Context, s *chatState, ps *gitPaneState, h *gi
 				}
 				ui.Box(c).Size(ControlSM, ControlSM).Radius(RadiusPill).Background(ThemeHover(c)).AlignItems(ui.Center).Justify(ui.Center).Children(func() { ui.Text(c, strings.ToUpper(string(initial))).FontSize(uiFont(TypeCaption)) })
 				ui.Text(c, detail.Author+" · "+detail.AuthorTime.Local().Format("2006-01-02 15:04")+" ·").FontSize(uiFont(TypeCaption)).TextColor(ThemeSecondaryText(c))
-				CopyButton(c, CopyButtonProps{Key: "git-history-copy-sha", Label: "复制 SHA", Text: gitHistoryShortSHA(detail.SHA), Mode: CopyInline, Copied: copied, Value: func() string { return detail.SHA }, OnCopy: func() {
+				CopyButton(c, CopyButtonProps{Key: "git-history-copy-sha", Label: locale.T("gitCopySHA"), Text: gitHistoryShortSHA(detail.SHA), Mode: CopyInline, Copied: copied, Value: func() string { return detail.SHA }, OnCopy: func() {
 					h.mu.Lock()
 					h.copiedUntil = time.Now().Add(3 * DurBase)
 					h.mu.Unlock()
@@ -915,11 +916,11 @@ func gitHistoryShortSHA(sha string) string {
 
 func gitHistoryMenu(c *ui.Context, s *chatState, ps *gitPaneState, h *gitHistoryState, client gitHistoryClient, commit git.LogCommit) func(*ui.Menu) {
 	return func(m *ui.Menu) {
-		if m.Item("复制 SHA").Chosen() {
+		if m.Item(locale.T("gitCopySHA")).Chosen() {
 			c.WriteClipboard(commit.SHA)
-			s.setToast("已复制")
+			s.setToast(locale.T("commonCopied"))
 		}
-		if m.Item("复制信息").Chosen() {
+		if m.Item(locale.T("gitCopyMessage")).Chosen() {
 			go func() {
 				ctx, cancel, ok := gitHistoryContext(ps)
 				if !ok {
@@ -938,14 +939,14 @@ func gitHistoryMenu(c *ui.Context, s *chatState, ps *gitPaneState, h *gitHistory
 			}()
 		}
 		blocked, tip := gitHistoryWriteBlocked(s, ps, h, true)
-		item := m.Item("检出（分离 HEAD）").Disabled(blocked).Tooltip(tip)
+		item := m.Item(locale.T("gitCheckoutDetached")).Disabled(blocked).Tooltip(tip)
 		if item.Chosen() {
 			h.openConfirm(ps, "checkout", commit.SHA)
 		}
 		for _, kind := range []string{"branch", "tag"} {
-			label := "基于此新建分支…"
+			label := locale.T("gitNewBranchFromCommitDots")
 			if kind == "tag" {
-				label = "打标签…"
+				label = locale.T("gitCreateTagDots")
 			}
 			if m.Item(label).Disabled(gitHistoryBusy(ps, h)).Chosen() {
 				h.mu.Lock()
@@ -957,14 +958,14 @@ func gitHistoryMenu(c *ui.Context, s *chatState, ps *gitPaneState, h *gitHistory
 		if m.Item("cherry-pick").Disabled(blocked).Tooltip(tip).Chosen() {
 			h.openConfirm(ps, "cherry-pick", commit.SHA)
 		}
-		if m.Item("还原（revert）").Disabled(blocked).Tooltip(tip).Chosen() {
+		if m.Item(locale.T("gitRevertMenu")).Disabled(blocked).Tooltip(tip).Chosen() {
 			h.openConfirm(ps, "revert", commit.SHA)
 		}
-		if m.Item("让 AI 解释此提交").Chosen() {
+		if m.Item(locale.T("gitExplainCommitAI")).Chosen() {
 			s.applyQuickReply("解释提交 " + commit.SHA + "：" + commit.Subject)
 		}
-		m.Submenu("重置到此", func(sub *ui.Menu) {
-			for _, option := range []struct{ label, mode string }{{"保留改动（soft）", "soft"}, {"保留工作区（mixed）", "mixed"}, {"丢弃全部…（hard）", "hard"}} {
+		m.Submenu(locale.T("gitResetToHere"), func(sub *ui.Menu) {
+			for _, option := range []struct{ label, mode string }{{locale.T("gitResetSoftOption"), "soft"}, {locale.T("gitResetMixedOption"), "mixed"}, {locale.T("gitResetHardOption"), "hard"}} {
 				if sub.Item(option.label).Disabled(blocked).Tooltip(tip).Chosen() {
 					h.resetTo(ps, client, commit.SHA, option.mode)
 				}
@@ -984,13 +985,13 @@ func (h *gitHistoryState) isWriting() bool { h.mu.Lock(); defer h.mu.Unlock(); r
 
 func gitHistoryWriteBlocked(s *chatState, ps *gitPaneState, h *gitHistoryState, worktree bool) (bool, string) {
 	if worktree && gitPaneAgentBusy(s, ps.threadID) {
-		return true, "Agent 正在修改此工作区"
+		return true, locale.T("gitAgentBusy")
 	}
 	ps.mu.Lock()
 	syncing, disposed := ps.syncing, ps.disposed
 	ps.mu.Unlock()
 	if syncing || h.isWriting() {
-		return true, "Git 操作进行中"
+		return true, locale.T("gitOpInProgress")
 	}
 	return disposed, ""
 }
@@ -1086,39 +1087,39 @@ func renderGitHistoryDialog(c *ui.Context, s *chatState, ps *gitPaneState, h *gi
 	switch kind {
 	case "hard":
 		confirmTone = ConfirmDanger
-		confirmTitle = "重置到 " + short + " 并丢弃全部改动？"
-		confirmLabel = "丢弃并重置"
-		toast = "已重置"
+		confirmTitle = locale.T("gitResetHardConfirmTitle", "sha", short)
+		confirmLabel = locale.T("gitResetHardConfirmAction")
+		toast = locale.T("gitResetDone")
 		op = func(ctx context.Context) error { return client.GitReset(ctx, ps.threadID, sha, "hard") }
 	case "soft":
 		confirmTone = ConfirmSafe
-		confirmTitle = "重置到 " + short + "（soft）？"
-		confirmLabel = "重置"
-		toast = "已重置"
+		confirmTitle = locale.T("gitResetSoftConfirmTitle", "sha", short)
+		confirmLabel = locale.T("gitResetAction")
+		toast = locale.T("gitResetDone")
 		op = func(ctx context.Context) error { return client.GitReset(ctx, ps.threadID, sha, "soft") }
 	case "mixed":
 		confirmTone = ConfirmDanger
-		confirmTitle = "重置到 " + short + "（mixed）？"
-		confirmLabel = "重置"
-		toast = "已重置"
+		confirmTitle = locale.T("gitResetMixedConfirmTitle", "sha", short)
+		confirmLabel = locale.T("gitResetAction")
+		toast = locale.T("gitResetDone")
 		op = func(ctx context.Context) error { return client.GitReset(ctx, ps.threadID, sha, "mixed") }
 	case "checkout":
 		confirmTone = ConfirmDanger
-		confirmTitle = "检出 " + short + "（分离 HEAD）？"
-		confirmLabel = "检出"
-		toast = "已检出 " + short
+		confirmTitle = locale.T("gitCheckoutDetachedConfirmTitle", "sha", short)
+		confirmLabel = locale.T("gitCheckoutAction")
+		toast = locale.T("gitCheckedOutSHA", "sha", short)
 		op = func(ctx context.Context) error { return s.client.GitCheckout(ctx, ps.threadID, sha) }
 	case "cherry-pick":
 		confirmTone = ConfirmSafe
-		confirmTitle = "将提交 " + short + " cherry-pick 到当前分支？"
+		confirmTitle = locale.T("gitCherryPickConfirmTitle", "sha", short)
 		confirmLabel = "cherry-pick"
-		toast = "已 cherry-pick"
+		toast = locale.T("gitCherryPicked")
 		op = func(ctx context.Context) error { return client.GitCherryPick(ctx, ps.threadID, sha) }
 	case "revert":
 		confirmTone = ConfirmDanger
-		confirmTitle = "还原提交 " + short + "（revert）？"
-		confirmLabel = "还原"
-		toast = "已还原"
+		confirmTitle = locale.T("gitRevertConfirmTitle", "sha", short)
+		confirmLabel = locale.T("gitRevertAction")
+		toast = locale.T("gitReverted")
 		op = func(ctx context.Context) error { return client.GitRevertCommit(ctx, ps.threadID, sha) }
 	}
 	if op != nil {
@@ -1129,7 +1130,7 @@ func renderGitHistoryDialog(c *ui.Context, s *chatState, ps *gitPaneState, h *gi
 			Tone:            confirmTone,
 			Title:           confirmTitle,
 			ConfirmLabel:    confirmLabel,
-			CancelLabel:     "取消",
+			CancelLabel:     locale.T("commonCancel"),
 			CancelAutoFocus: true,
 			ConfirmDisabled: disabled,
 			ConfirmTooltip:  tip,
@@ -1143,25 +1144,25 @@ func renderGitHistoryDialog(c *ui.Context, s *chatState, ps *gitPaneState, h *gi
 	}
 	open := true
 	modalDragModal(c, "git-history-dialog", &open, func() {
-		title := "基于此新建分支"
+		title := locale.T("gitNewBranchFromCommitTitle")
 		if kind == "tag" {
-			title = "打标签"
+			title = locale.T("gitCreateTagTitle")
 		}
 		ui.Column(c.Key("git-history-dialog-card")).Width(KanbanDetailMinWidth).MaxWidth(KanbanDetailMaxWidth).Padding(Space5).Gap(Space4).Radius(RadiusLG).Background(ThemeSurface(c)).BorderWidth(Hairline).BorderColor(ThemeBorder(c)).Transition(motionDialog(c)).Children(func() {
 			ui.Text(c, title).FontSize(uiFont(TypeTitle)).TextColor(ThemePrimaryText(c))
-			TextField(c, TextFieldProps{Key: "git-history-name", Label: "名称", Value: &name, AutoFocus: true, FillWidth: true, OnChange: func(value string) { h.mu.Lock(); h.dialogName = value; h.mu.Unlock() }})
+			TextField(c, TextFieldProps{Key: "git-history-name", Label: locale.T("gitName"), Value: &name, AutoFocus: true, FillWidth: true, OnChange: func(value string) { h.mu.Lock(); h.dialogName = value; h.mu.Unlock() }})
 			ui.Row(c.Key("git-history-dialog-actions")).FillWidth().Justify(ui.End).Gap(Space2).Children(func() {
-				Button(c, ButtonOpts{Key: "git-history-dialog-cancel", Text: "取消", Variant: ButtonSecondary, OnClick: close})
+				Button(c, ButtonOpts{Key: "git-history-dialog-cancel", Text: locale.T("commonCancel"), Variant: ButtonSecondary, OnClick: close})
 				disabled, tip := gitHistoryWriteBlocked(s, ps, h, false)
 				if strings.TrimSpace(name) == "" {
 					disabled = true
-					tip = "请输入名称"
+					tip = locale.T("gitEnterName")
 				}
-				Button(c, ButtonOpts{Key: "git-history-dialog-confirm", Text: "创建", Variant: ButtonPrimary, Disabled: disabled, OnClick: func() {
+				Button(c, ButtonOpts{Key: "git-history-dialog-confirm", Text: locale.T("gitCreate"), Variant: ButtonPrimary, Disabled: disabled, OnClick: func() {
 					close()
-					toast := "已创建分支 " + strings.TrimSpace(name)
+					toast := locale.T("gitBranchCreated", "name", strings.TrimSpace(name))
 					if kind == "tag" {
-						toast = "已创建标签 " + strings.TrimSpace(name)
+						toast = locale.T("gitTagCreated", "name", strings.TrimSpace(name))
 					}
 					h.write(ps, client, false, toast, func(ctx context.Context) error {
 						if kind == "branch" {

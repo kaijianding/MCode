@@ -8,6 +8,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
 )
 
 // 非当前会话合计只保留四个原生页面；标签元数据不落盘。
@@ -350,11 +351,11 @@ func browserReloadOrStop(s *chatState, tab *browserTab) {
 }
 
 func renderBrowserHistory(c *ui.Context, s *chatState, tab *browserTab, snap previewSnapshot) {
-	IconButton(c, IconButtonProps{Key: "preview-back", Icon: IconArrowLeft(), Label: "后退", Tooltip: "后退", Size: ControlXS, Variant: ButtonGhost, Disabled: !snap.canGoBack, OnClick: func() { browserNavigateHistory(s, tab, false) }}).Shrink(0)
-	IconButton(c, IconButtonProps{Key: "preview-forward", Icon: IconArrowRight(), Label: "前进", Tooltip: "前进", Size: ControlXS, Variant: ButtonGhost, Disabled: !snap.canGoForward, OnClick: func() { browserNavigateHistory(s, tab, true) }}).Shrink(0)
-	label, icon := "刷新", IconRefreshCw()
+	IconButton(c, IconButtonProps{Key: "preview-back", Icon: IconArrowLeft(), Label: locale.T("sidePreviewTabBack"), Tooltip: locale.T("sidePreviewTabBack"), Size: ControlXS, Variant: ButtonGhost, Disabled: !snap.canGoBack, OnClick: func() { browserNavigateHistory(s, tab, false) }}).Shrink(0)
+	IconButton(c, IconButtonProps{Key: "preview-forward", Icon: IconArrowRight(), Label: locale.T("sidePreviewTabForward"), Tooltip: locale.T("sidePreviewTabForward"), Size: ControlXS, Variant: ButtonGhost, Disabled: !snap.canGoForward, OnClick: func() { browserNavigateHistory(s, tab, true) }}).Shrink(0)
+	label, icon := locale.T("sideFileRefresh"), IconRefreshCw()
 	if snap.loading {
-		label, icon = "停止", IconX()
+		label, icon = locale.T("sidePreviewTabStop"), IconX()
 	}
 	IconButton(c, IconButtonProps{Key: "preview-reload-btn", Icon: icon, Label: label, Tooltip: label, Size: ControlXS, Variant: ButtonGhost, Disabled: snap.url == "" && snap.html == "", OnClick: func() { browserReloadOrStop(s, tab) }}).Shrink(0)
 }
@@ -498,7 +499,7 @@ func renderBrowserTabs(c *ui.Context, s *chatState, st *previewState) {
 			title = tab.url
 		}
 		if title == "" {
-			title = "新标签"
+			title = locale.T("sidePreviewTabNew")
 		}
 		items = append(items, item{tab.tabID, title, tab.err != ""})
 		if tab.tabID == st.activeTabID {
@@ -586,8 +587,8 @@ func renderBrowserTabs(c *ui.Context, s *chatState, st *previewState) {
 					IconButton(c, IconButtonProps{
 						Key:     fmt.Sprintf("browser-close-%d", id),
 						Icon:    IconX(),
-						Label:   "关闭网页标签",
-						Tooltip: "关闭网页标签",
+						Label:   locale.T("sidePreviewTabClose"),
+						Tooltip: locale.T("sidePreviewTabClose"),
 						Size:    ControlXS,
 						Variant: ButtonGhost,
 						OnClick: func() { browserCloseTab(s, st, id) },
@@ -606,8 +607,8 @@ func renderBrowserTabs(c *ui.Context, s *chatState, st *previewState) {
 		IconButton(c, IconButtonProps{
 			Key:     "browser-tabs-new",
 			Icon:    IconPlus(),
-			Label:   "新建标签",
-			Tooltip: "新建标签",
+			Label:   locale.T("sidePreviewNewTab"),
+			Tooltip: locale.T("sidePreviewNewTab"),
 			Size:    ControlSM,
 			Variant: ButtonGhost,
 			OnClick: func() { browserNewTab(s) },

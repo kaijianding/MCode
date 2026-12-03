@@ -5,6 +5,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"mcode/internal/locale"
 )
 
 // errorRetryTarget 描述「重试」要重新发送的内容：错误之前最近一条用户消息的正文与附件。
@@ -60,7 +62,7 @@ func errorRetryMediaFits(size int) bool {
 func errorRetryMediaMeta(media MessageMedia, readMimeType string, data []byte) (string, string) {
 	name := strings.TrimSpace(media.Name)
 	if name == "" {
-		name = "附件"
+		name = locale.T("tlAttachment")
 	}
 	mimeType := strings.TrimSpace(readMimeType)
 	if mimeType == "" {

@@ -16,6 +16,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/git"
+	"mcode/internal/locale"
 )
 
 type gitPRBranchClient interface {
@@ -129,8 +130,8 @@ func renderChatHeaderTitle(c *ui.Context, s *chatState, th Thread) {
 
 	if editing {
 		in := ui.TextInput(c.Key("chat-header-title-input"), &hs.editTitle).
-			Label("会话标题").
-			Placeholder("输入会话标题...").
+			Label(locale.T("cmpHeaderChatTitle")).
+			Placeholder(locale.T("cmpHeaderChatTitlePlaceholder")).
 			FontSize(uiFont(TypeTitle)).
 			TextColor(ThemePrimaryText(c)).
 			Background(ThemeHover(c).Alpha(0.25)).
@@ -181,7 +182,7 @@ func renderChatHeaderTitle(c *ui.Context, s *chatState, th Thread) {
 	title := strings.TrimSpace(th.Title)
 	textColor := ThemePrimaryText(c)
 	if title == "" {
-		title = "未命名会话"
+		title = locale.T("cmpUntitledChat")
 		textColor = ThemeSecondaryText(c)
 	}
 
@@ -205,7 +206,7 @@ func renderChatHeaderTitle(c *ui.Context, s *chatState, th Thread) {
 	s.mu.Unlock()
 
 	titleArea := ui.Row(c.Key("chat-header-title-btn")).
-		Label("会话标题拖动区").
+		Label(locale.T("cmpHeaderDragArea")).
 		Grow(1).
 		Shrink(1).
 		MinWidth(0).
@@ -214,11 +215,11 @@ func renderChatHeaderTitle(c *ui.Context, s *chatState, th Thread) {
 		Padding(Space0, Space2).
 		DragWindow()
 	titleArea.ContextMenu(func(m *ui.Menu) {
-		if m.Item("复制名称").Chosen() {
+		if m.Item(locale.T("cmpHeaderCopyName")).Chosen() {
 			c.WriteClipboard(th.Title)
-			s.setToast("已复制会话名称")
+			s.setToast(locale.T("cmpHeaderCopiedName"))
 		}
-		if m.Item("在侧栏定位").Chosen() {
+		if m.Item(locale.T("cmpHeaderRevealInSidebar")).Chosen() {
 			s.mu.Lock()
 			collapsed := s.sidebarCollapsed
 			s.mu.Unlock()
@@ -227,12 +228,12 @@ func renderChatHeaderTitle(c *ui.Context, s *chatState, th Thread) {
 			}
 			s.selectThread(th.ID)
 		}
-		if m.Item("重命名").Chosen() {
+		if m.Item(locale.T("commonRename")).Chosen() {
 			startEditing()
 		}
 		if th.ID != "" && !stewardSelected(s, th.ID) && hasMessages {
 			m.Separator()
-			if m.Item("转发到新会话").
+			if m.Item(locale.T("cmpChatForwardToNew")).
 				Trailing(shortcutKeysDisplay("forward-thread", "⇧⌘D")).
 				Disabled(forwarding).
 				Chosen() {
@@ -276,7 +277,7 @@ func (s *chatState) headerParentThread() (Thread, bool) {
 		return Thread{}, false
 	}
 	if !ok {
-		found = Thread{ID: lead, Title: "主会话"}
+		found = Thread{ID: lead, Title: locale.T("cmpHeaderMainChat")}
 	}
 	return found, true
 }
@@ -288,8 +289,8 @@ func renderChatHeaderParentChip(c *ui.Context, s *chatState) {
 		return
 	}
 	chip := ui.ButtonBase(c.Key("chat-header-parent-chip")).
-		Label("返回主会话").
-		Tooltip("返回主会话").
+		Label(locale.T("cmpHeaderBackToMainChat")).
+		Tooltip(locale.T("cmpHeaderBackToMainChat")).
 		Gap(Space1).
 		Padding(Space1, Space3).
 		Radius(RadiusXL).
@@ -320,7 +321,7 @@ func renderChatHeaderParentChip(c *ui.Context, s *chatState) {
 func truncateParentThreadTitle(title string) string {
 	title = strings.TrimSpace(title)
 	if title == "" {
-		title = "主会话"
+		title = locale.T("cmpHeaderMainChat")
 	}
 	runes := []rune(title)
 	if len(runes) > 16 {
@@ -363,7 +364,7 @@ func (s *chatState) commitHeaderTitle(hs *chatHeaderState) {
 	go func() {
 		if err := s.client.RenameThread(id, title); err != nil {
 			s.setThreadTitle(id, orig)
-			s.setToast("重命名失败: " + err.Error())
+			s.setToast(locale.T("cmpHeaderRenameFailed", "err", err.Error()))
 		}
 		chatHeaderMu.Lock()
 		hs.renameBusy = false
@@ -726,7 +727,7 @@ func renderGitInitCapsule(c *ui.Context, s *chatState, hs *chatHeaderState, thre
 	disabled := initBusy || threadRunning
 
 	trigger := ui.ButtonBase(c.Key("chat-header-git-init-btn")).
-		Label("初始化 Git").
+		Label(locale.T("cmpHeaderInitGit")).
 		Height(ControlMD).
 		Padding(0, Space2).
 		Radius(RadiusMD).
@@ -743,7 +744,7 @@ func renderGitInitCapsule(c *ui.Context, s *chatState, hs *chatHeaderState, thre
 			togglePopoverOpen(&hs.initConfirmOpen)
 		})
 	} else if threadRunning {
-		trigger.Tooltip("会话运行中，暂不可初始化")
+		trigger.Tooltip(locale.T("cmpHeaderInitGitBusy"))
 	}
 
 	const initBtnBorderStrongOpacity = 0.22
@@ -772,16 +773,16 @@ func renderGitInitCapsule(c *ui.Context, s *chatState, hs *chatHeaderState, thre
 	trigger.Children(func() {
 		if initBusy {
 			LoadingIndicator(c, nil, "", IconSM, fg)
-			ui.Text(c, "正在初始化…").FontSize(uiFont(TypeFootnote)).FontWeight(500).TextColor(fg).SingleLine()
+			ui.Text(c, locale.T("cmpHeaderInitializing")).FontSize(uiFont(TypeFootnote)).FontWeight(500).TextColor(fg).SingleLine()
 		} else {
 			ui.Icon(c, IconGitBranch()).Size(IconSM, IconSM).TextColor(fg)
-			ui.Text(c, "初始化 Git").FontSize(uiFont(TypeFootnote)).FontWeight(500).TextColor(fg).SingleLine()
+			ui.Text(c, locale.T("cmpHeaderInitGit")).FontSize(uiFont(TypeFootnote)).FontWeight(500).TextColor(fg).SingleLine()
 		}
 	})
 
 	confirmTooltip := ""
 	if threadRunning {
-		confirmTooltip = "会话运行中，暂不可初始化"
+		confirmTooltip = locale.T("cmpHeaderInitGitBusy")
 	}
 	displayDir := formatDisplayPathHome(s.headerProjectDir(threadID))
 	monoFont := "monospace"
@@ -796,7 +797,7 @@ func renderGitInitCapsule(c *ui.Context, s *chatState, hs *chatHeaderState, thre
 			Padding(Space3).
 			Gap(Space3).
 			Children(func() {
-				ui.Text(c, "初始化 Git 仓库").
+				ui.Text(c, locale.T("cmpHeaderInitGitRepo")).
 					FontSize(uiFont(TypeBody)).
 					FontWeight(600).
 					TextColor(ThemePrimaryText(c))
@@ -826,7 +827,7 @@ func renderGitInitCapsule(c *ui.Context, s *chatState, hs *chatHeaderState, thre
 					Children(func() {
 						Button(c, ButtonOpts{
 							Key:     "chat-header-git-init-cancel-btn",
-							Text:    "取消",
+							Text:    locale.T("commonCancel"),
 							Variant: ButtonSecondary,
 							Size:    ControlSM,
 							OnClick: func() {
@@ -836,7 +837,7 @@ func renderGitInitCapsule(c *ui.Context, s *chatState, hs *chatHeaderState, thre
 						})
 						Button(c, ButtonOpts{
 							Key:      "chat-header-git-init-confirm-btn",
-							Text:     "确认初始化",
+							Text:     locale.T("cmpHeaderConfirmInit"),
 							Variant:  ButtonPrimary,
 							Size:     ControlSM,
 							Disabled: threadRunning,
@@ -928,7 +929,7 @@ func renderGitBranchCapsule(c *ui.Context, s *chatState, hs *chatHeaderState, th
 	}
 
 	capsule := ui.ButtonBase(c.Key("chat-header-git-capsule")).
-		Label("切换分支与同步").
+		Label(locale.T("cmpHeaderBranchSync")).
 		Height(ControlMD).
 		Padding(0, Space1, 0, Space2).
 		Radius(RadiusMD).
@@ -988,7 +989,7 @@ func renderGitBranchCapsule(c *ui.Context, s *chatState, hs *chatHeaderState, th
 				Background(ThemeOverlayHover(c)).
 				AlignItems(ui.Center).
 				Shrink(0).
-				Tooltip(fmt.Sprintf("%d 个未提交改动", st.Changes)).
+				Tooltip(locale.T("cmpHeaderUncommittedChanges", "count", st.Changes)).
 				Children(func() {
 					ui.Box(c.Key("chat-header-git-dirty-dot")).
 						Size(Space1, Space1).
@@ -1167,7 +1168,7 @@ func renderGitPushPRConfirm(c *ui.Context, s *chatState, st GitState) {
 		Gap(Space2).
 		Padding(Space0, Space3).
 		Children(func() {
-			ui.Text(c, "合并子代理改动（PR）？").
+			ui.Text(c, locale.T("cmpHeaderMergeBeePRPrompt")).
 				FontSize(uiFont(TypeFootnote)).
 				TextColor(ThemeSecondaryText(c))
 			ui.Row(c.Key("chat-header-push-pr-confirm-actions")).
@@ -1175,7 +1176,7 @@ func renderGitPushPRConfirm(c *ui.Context, s *chatState, st GitState) {
 				AlignItems(ui.Center).
 				Children(func() {
 					Button(c.Key("chat-header-push-pr-confirm-ok"), ButtonOpts{
-						Text:    "确认合并",
+						Text:    locale.T("cmpHeaderConfirmMerge"),
 						Loading: pushBusy,
 						OnClick: func() {
 							// bee 会话回到所属 lead，普通会话即当前会话
@@ -1188,7 +1189,7 @@ func renderGitPushPRConfirm(c *ui.Context, s *chatState, st GitState) {
 						Variant: ButtonPrimary,
 					})
 					Button(c.Key("chat-header-push-pr-confirm-cancel"), ButtonOpts{
-						Text:     "取消",
+						Text:     locale.T("commonCancel"),
 						Disabled: pushBusy,
 						OnClick: func() {
 							s.cancelPushPRConfirm()
@@ -1491,7 +1492,7 @@ func (s *chatState) setHeaderRuntimeMode(threadID, mode string) {
 				}
 			}
 			s.mu.Unlock()
-			s.setToast("设置权限模式失败: " + err.Error())
+			s.setToast(locale.T("cmpHeaderSetPermissionFailed", "err", err.Error()))
 			s.invalidate()
 		}
 	}()
@@ -1511,14 +1512,17 @@ var openInGOOS = runtime.GOOS
 // openInFileManagerName 返回系统文件管理器在打开方式菜单中的名称。
 func openInFileManagerName() string {
 	if openInGOOS == "windows" {
-		return "资源管理器"
+		return locale.T("cmpFileManagerExplorer")
 	}
-	return "访达"
+	return locale.T("cmpFileManagerFinder")
 }
 
 // revealInFileManagerLabel 返回「在系统文件管理器中定位」动作在当前平台的文案。
 func revealInFileManagerLabel() string {
-	return "在" + openInFileManagerName() + "中显示"
+	if openInGOOS == "windows" {
+		return locale.T("cmpRevealInExplorer")
+	}
+	return locale.T("cmpRevealInFinder")
 }
 
 // openInRunner 执行 open 命令，测试中可替换。
@@ -1684,10 +1688,10 @@ func (s *chatState) triggerManualPushPR(leadThreadID string) {
 		hs.pushConfirm = false
 		chatHeaderMu.Unlock()
 		if err != nil {
-			s.setToast("推送并创建 PR/MR 失败: " + err.Error())
+			s.setToast(locale.T("cmpHeaderPushPRFailed", "err", err.Error()))
 			s.invalidate()
 		} else {
-			s.setToast("已推送并创建 PR/MR")
+			s.setToast(locale.T("cmpHeaderPushPRDone"))
 			s.gitChanged(leadThreadID)
 		}
 	}()
@@ -1773,15 +1777,15 @@ func renderChatHeader(c *ui.Context, s *chatState, selectedID string, _ ThreadUs
 		ui.Row(c.Key("chat-header-left")).Gap(Space1).AlignItems(ui.Center).Grow(1).Shrink(1).MinWidth(0).ClipX().Children(func() {
 			renderChatHeaderParentChip(c, s)
 			IconButton(c, IconButtonProps{Key: "chat-header-toggle-sidebar-btn", Icon: IconPanelLeft(), Size: ControlMD, Variant: ButtonGhost,
-				Label: "显示/隐藏侧边栏 " + shortcutDisplay("⌘B"), OnClick: func() { toggleSidebarPersisted(s) }})
+				Label: locale.T("cmpHeaderToggleSidebar", "key", shortcutDisplay("⌘B")), OnClick: func() { toggleSidebarPersisted(s) }})
 			if sidebarCollapsed {
 				threadsBtn := IconButton(c, IconButtonProps{Key: "chat-header-threads-btn", Icon: IconChevronDown(), Size: ControlMD, Variant: ButtonGhost,
-					Label: "会话列表", Active: ts.threadsPopoverOpen, OnClick: func() { s.headerToggleThreadsPopover() }})
+					Label: locale.T("cmpHeaderChatList"), Active: ts.threadsPopoverOpen, OnClick: func() { s.headerToggleThreadsPopover() }})
 				PopoverCard(c, threadsBtn, PopoverProps{Key: "chat-header-threads-popover", Open: &ts.threadsPopoverOpen, Width: chatThreadsPopoverWidth}, func() {
 					renderChatThreadsPopover(c, s)
 				})
 				IconButton(c, IconButtonProps{Key: "chat-header-new-thread-btn", Icon: IconMessageSquarePlus(), Size: ControlMD, Variant: ButtonGhost,
-					Label: "新建会话 " + shortcutDisplay("⌘N"), OnClick: s.headerNewThread})
+					Label: locale.T("cmpHeaderNewChatWithKey", "key", shortcutDisplay("⌘N")), OnClick: s.headerNewThread})
 			}
 			renderSwarmHeaderButton(c, s)
 			if collapseLeft {
@@ -1807,8 +1811,8 @@ func renderChatHeader(c *ui.Context, s *chatState, selectedID string, _ ThreadUs
 							Icon:    IconMoreHorizontal(),
 							Size:    ControlMD,
 							Variant: ButtonGhost,
-							Label:   "更多头部操作",
-							Tooltip: "更多",
+							Label:   locale.T("cmpHeaderMoreActions"),
+							Tooltip: locale.T("commonMore"),
 							Active:  ts.morePopoverOpen,
 							OnClick: func() {
 								if togglePopoverOpen(&ts.morePopoverOpen) {
@@ -1832,7 +1836,7 @@ func renderChatHeader(c *ui.Context, s *chatState, selectedID string, _ ThreadUs
 				if stewardSelected(s, selectedID) {
 					nickname, _ := s.stewardIdentity()
 					IconButton(c, IconButtonProps{Key: "chat-header-steward-settings", Icon: IconSettings(), Size: ControlMD, Variant: ButtonGhost,
-						Label: stewardName(nickname) + "设置", OnClick: func() { openSettingsWindow(s, settingsPageSteward) }})
+						Label: locale.T("cmpHeaderStewardSettings", "name", stewardName(nickname)), OnClick: func() { openSettingsWindow(s, settingsPageSteward) }})
 				}
 				dotChanges := 0
 				if collapseLeft && gitOK {
@@ -1872,7 +1876,7 @@ func renderChatHeaderMorePopoverContent(
 			menuRow(c, menuRowProps{
 				Key:   "chat-header-more-back",
 				Icon:  IconArrowLeft(),
-				Title: "外部打开",
+				Title: locale.T("cmpHeaderOpenExternal"),
 				OnClick: func() {
 					hs.moreSubmenu = ""
 					s.invalidate()
@@ -1889,7 +1893,7 @@ func renderChatHeaderMorePopoverContent(
 			menuRow(c, menuRowProps{
 				Key:   "chat-header-more-back",
 				Icon:  IconArrowLeft(),
-				Title: "运行",
+				Title: locale.T("cmpHeaderRun"),
 				OnClick: func() {
 					hs.moreSubmenu = ""
 					s.invalidate()
@@ -1907,7 +1911,7 @@ func renderChatHeaderMorePopoverContent(
 			menuRow(c, menuRowProps{
 				Key:   "chat-header-more-back",
 				Icon:  IconArrowLeft(),
-				Title: "切换分支",
+				Title: locale.T("cmpHeaderSwitchBranch"),
 				OnClick: func() {
 					hs.moreSubmenu = ""
 					s.invalidate()
@@ -1922,7 +1926,7 @@ func renderChatHeaderMorePopoverContent(
 			menuRow(c, menuRowProps{
 				Key:      "chat-header-more-git-pane",
 				Icon:     IconGitBranch(),
-				Title:    fmt.Sprintf("Git 面板 (%s)", gitBranchLabel(gitST)),
+				Title:    locale.T("cmpHeaderGitPanel", "branch", gitBranchLabel(gitST)),
 				Trailing: shortcutDisplay("⇧⌘G"),
 				Checked:  inspectorPaneOpen(s, sidePaneGitID),
 				OnClick: func() {
@@ -1933,7 +1937,7 @@ func renderChatHeaderMorePopoverContent(
 			menuRow(c, menuRowProps{
 				Key:   "chat-header-more-branches",
 				Icon:  IconChevronDown(),
-				Title: "切换分支与同步",
+				Title: locale.T("cmpHeaderBranchSync"),
 				OnClick: func() {
 					hs.moreSubmenu = "branches"
 					s.loadGitState(selectedID)
@@ -1946,7 +1950,7 @@ func renderChatHeaderMorePopoverContent(
 			menuRow(c, menuRowProps{
 				Key:      "chat-header-more-git-init",
 				Icon:     IconGitBranch(),
-				Title:    "初始化 Git",
+				Title:    locale.T("cmpHeaderInitGit"),
 				Trailing: shortcutDisplay("⇧⌘G"),
 				Disabled: isGitInitBusy(s, selectedID) || s.isThreadRunning(selectedID),
 				OnClick: func() {
@@ -1960,7 +1964,7 @@ func renderChatHeaderMorePopoverContent(
 			menuRow(c, menuRowProps{
 				Key:   "chat-header-more-open-in",
 				Icon:  IconSquareArrowOutUpRight(),
-				Title: "外部打开",
+				Title: locale.T("cmpHeaderOpenExternal"),
 				OnClick: func() {
 					hs.moreSubmenu = "openin"
 					s.invalidate()
@@ -1971,7 +1975,7 @@ func renderChatHeaderMorePopoverContent(
 			menuRow(c, menuRowProps{
 				Key:   "chat-header-more-scripts",
 				Icon:  IconPlay(),
-				Title: "运行",
+				Title: locale.T("cmpHeaderRun"),
 				OnClick: func() {
 					hs.moreSubmenu = "scripts"
 					s.invalidate()
@@ -1988,7 +1992,7 @@ func renderChatHeaderMorePopoverContent(
 		menuRow(c, menuRowProps{
 			Key:     "chat-header-more-terminal",
 			Icon:    IconTerminal(),
-			Title:   "终端",
+			Title:   locale.T("cmpHeaderTerminal"),
 			Checked: terminalOpen,
 			OnClick: func() {
 				ts.morePopoverOpen = false
@@ -1999,7 +2003,7 @@ func renderChatHeaderMorePopoverContent(
 		gitMenuDivider(c)
 		menuRow(c, menuRowProps{
 			Key:   "chat-header-more-context",
-			Title: "项目文档",
+			Title: locale.T("cmpHeaderProjectDocs"),
 			OnClick: func() {
 				ts.morePopoverOpen = false
 				s.headerToggleContextPanel()
@@ -2138,8 +2142,8 @@ func renderChatHeaderAuxGroup(c *ui.Context, s *chatState) {
 				Icon:    IconTerminal(),
 				Size:    ControlMD,
 				Variant: ButtonGhost,
-				Label:   "终端",
-				Tooltip: shortcutTitleWithKey("toggle-terminal", "终端"),
+				Label:   locale.T("cmpHeaderTerminal"),
+				Tooltip: shortcutTitleWithKey("toggle-terminal", locale.T("cmpHeaderTerminal")),
 				Active:  terminalOpen,
 				OnClick: s.headerToggleTerminal,
 			})
@@ -2149,8 +2153,8 @@ func renderChatHeaderAuxGroup(c *ui.Context, s *chatState) {
 					Icon:    IconMoreHorizontal(),
 					Size:    ControlMD,
 					Variant: ButtonGhost,
-					Label:   "更多工具",
-					Tooltip: "更多",
+					Label:   locale.T("cmpHeaderMoreTools"),
+					Tooltip: locale.T("commonMore"),
 					Active:  hs.auxMenuOpen,
 					OnClick: func() { togglePopoverOpen(&hs.auxMenuOpen) },
 				})
@@ -2167,7 +2171,7 @@ func renderChatHeaderAuxGroup(c *ui.Context, s *chatState) {
 								OnClick:  func() { hs.auxMenuOpen = false; action() },
 							})
 						}
-						item("chat-header-context-btn", "项目文档", "", s.headerToggleContextPanel)
+						item("chat-header-context-btn", locale.T("cmpHeaderProjectDocs"), "", s.headerToggleContextPanel)
 						detail := ""
 						if pendingProposals > 0 {
 							detail = strconv.Itoa(pendingProposals)
@@ -2191,14 +2195,14 @@ func renderChatHeaderInspectorButton(c *ui.Context, s *chatState, changes int) {
 			Icon:    IconPanelRight(),
 			Size:    ControlMD,
 			Variant: ButtonGhost,
-			Label:   "右栏",
-			Tooltip: shortcutTitleWithKey("toggle-inspector", "右栏"),
+			Label:   locale.T("cmpHeaderRightSidebar"),
+			Tooltip: shortcutTitleWithKey("toggle-inspector", locale.T("cmpHeaderRightSidebar")),
 			Active:  inspectorOpen,
 			OnClick: func() { toggleInspector(s) },
 		})
 		if changes > 0 && gitChangeBadgeVisible(s) {
 			ui.Box(c.Key("chat-header-inspector-dot")).
-				Label(fmt.Sprintf("%d 个文件有改动", changes)).
+				Label(locale.T("cmpHeaderFilesChanged", "count", changes)).
 				Absolute().
 				Top(Space1).
 				Right(Space1).
@@ -2220,7 +2224,7 @@ func renderChatThreadsPopover(c *ui.Context, s *chatState) {
 	for _, th := range threads {
 		title := strings.TrimSpace(th.Title)
 		if title == "" {
-			title = "未命名会话"
+			title = locale.T("cmpUntitledChat")
 		}
 		items = append(items, searchListItem{
 			ID:       th.ID,
@@ -2235,9 +2239,9 @@ func renderChatThreadsPopover(c *ui.Context, s *chatState) {
 	ui.Column(c.Key("chat-header-threads-menu")).FillWidth().Gap(Space1).Children(func() {
 		searchList(c, searchListProps{
 			Key:         "chat-header-threads",
-			Label:       "搜索会话",
-			Placeholder: "搜索会话…",
-			Empty:       "无匹配会话",
+			Label:       locale.T("cmpHeaderSearchChats"),
+			Placeholder: locale.T("cmpHeaderSearchChatsPlaceholder"),
+			Empty:       locale.T("cmpHeaderNoMatchingChats"),
 			Items:       items,
 			State:       &ts.threadsList,
 			MaxHeight:   max(100, height-120),

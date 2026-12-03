@@ -1,12 +1,12 @@
 package mcodeui
 
 import (
-	"fmt"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
 )
 
 // 时间线迷你地图：时间线右缘的一根窄轨道，
@@ -134,18 +134,15 @@ func minimapTitle(msg Message) string {
 			images++
 		}
 	}
-	switch {
-	case images == 1:
-		return "1 张图片"
-	case images > 1:
-		return fmt.Sprintf("%d 张图片", images)
+	if images > 0 {
+		return locale.T("tlMinimapImageCount", "count", images)
 	}
 	if len(msg.Media) > 0 {
 		if name := strings.TrimSpace(msg.Media[0].Name); name != "" {
 			return name
 		}
 	}
-	return "消息"
+	return locale.T("tlMinimapFallbackTitle")
 }
 
 // minimapFirstWords 取文本前 limit 个空白分隔的词；词数超出时以省略号结尾。
@@ -339,7 +336,7 @@ func minimapRailSpacingInBudget(count int, maxHeight float32) float32 {
 // 标题与摘要常驻可见会让测试框架（ui.Tester 的 HasText/Texts）把刻度当成消息内容，
 // 截断后保留的刻度会干扰按消息正文断言的用例；正文只出现在悬停时的预览卡片里。
 func minimapTickLabel(entry minimapEntry) string {
-	return fmt.Sprintf("跳到第 %d 条提问", entry.Ordinal)
+	return locale.T("tlMinimapJumpTo", "n", entry.Ordinal)
 }
 
 // minimapTickTooltip 拼出刻度行的辅助说明：标题一行，摘要另起一行（摘要与标题相同时只显示标题）。
@@ -353,7 +350,7 @@ func minimapTickTooltip(entry minimapEntry) string {
 
 // minimapPlusLabel 返回「+N」格的辅助说明与悬停提示：被隐藏的更早提问条数。
 func minimapPlusLabel(hidden int) string {
-	return fmt.Sprintf("更早还有 %d 条", hidden)
+	return locale.T("tlMinimapEarlierMore", "count", hidden)
 }
 
 // renderTimelineMinimap 绘制迷你地图的刻度轨道：
@@ -393,7 +390,7 @@ func renderTimelineMinimap(c *ui.Context, s *chatState, entries []minimapEntry) 
 				Padding(0, minimapRailPadX).
 				Gap(0).
 				AlignItems(ui.End).
-				Label("会话时间线迷你地图")
+				Label(locale.T("tlMinimapLabel"))
 			// 悬停读的是上一帧的状态（mygo 的 Hovered 就是这样），本轮真正悬停的那根刻度
 			// 还要看行自己的 Hovered；两者只用来决定提亮程度与是否弹卡片。
 			railHovered := rail.Hovered()

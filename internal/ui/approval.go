@@ -13,6 +13,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"mcode/internal/git"
+	"mcode/internal/locale"
 )
 
 // 记录当前正在提交审批响应的按钮 key，使该按钮展示 Loading 而同卡其余按钮保持禁用。
@@ -477,23 +478,23 @@ func joinApprovalTitle(prefix, name string) string {
 func approvalCardTitle(a Approval) string {
 	switch a.Reason {
 	case "credential":
-		return joinApprovalTitle("读取凭证", a.Title)
+		return joinApprovalTitle(locale.T("tlApprovalReadCred"), a.Title)
 	case "controlPlane":
-		return joinApprovalTitle("改动 mcode 数据", a.Title)
+		return joinApprovalTitle(locale.T("tlApprovalEditMcodeData"), a.Title)
 	}
 	switch a.Kind {
 	case ApprovalKindCommand:
-		return joinApprovalTitle("执行命令", a.Title)
+		return joinApprovalTitle(locale.T("tlApprovalRunCmd"), a.Title)
 	case ApprovalKindFileChange:
-		return "修改文件"
+		return locale.T("tlApprovalModifyFile")
 	case ApprovalKindTool, ApprovalKindPermissions:
-		return joinApprovalTitle("调用工具", formatApprovalToolName(a.Title))
+		return joinApprovalTitle(locale.T("tlApprovalCallTool"), formatApprovalToolName(a.Title))
 	case ApprovalKindCommit:
-		return "提交代码"
+		return locale.T("tlApprovalCommitCode")
 	case ApprovalKindPlan:
-		return "计划"
+		return locale.T("tlApprovalPlan")
 	case ApprovalKindQuestion:
-		return "提问"
+		return locale.T("tlApprovalQuestion")
 	}
 	return a.Title
 }
@@ -517,20 +518,20 @@ func approvalIsOutsideWorkspace(reason string) bool {
 // approvalRiskBadge 按审批来源、类型与命令内容判定风险徽章标签、色调与高风险标记。
 func approvalRiskBadge(a Approval) (label string, tone Tone, highRisk bool) {
 	if a.Reason == "credential" || a.Reason == "controlPlane" || approvalIsOutsideWorkspace(a.Reason) {
-		return "高风险", ToneDanger, true
+		return locale.T("tlApprovalRiskHigh"), ToneDanger, true
 	}
 	if a.Kind == ApprovalKindCommand && highRiskCmdRe.MatchString(a.Detail) {
-		return "高风险", ToneDanger, true
+		return locale.T("tlApprovalRiskHigh"), ToneDanger, true
 	}
 	if a.Kind == ApprovalKindCommand && netInstallCmdRe.MatchString(a.Detail) {
-		return "联网/依赖", ToneWarning, false
+		return locale.T("tlApprovalRiskNet"), ToneWarning, false
 	}
 	if a.Kind == ApprovalKindFileChange {
-		return "写入文件", ToneWarning, false
+		return locale.T("tlApprovalRiskWrite"), ToneWarning, false
 	}
 	if a.Kind == ApprovalKindCommand && !strings.ContainsAny(a.Detail, "\r\n|><") &&
 		readOnlySimpleRe.MatchString(strings.Trim(a.Detail, " \t")) {
-		return "只读", ToneNeutral, false
+		return locale.T("tlApprovalRiskReadOnly"), ToneNeutral, false
 	}
 	return "", ToneNeutral, false
 }
@@ -856,7 +857,7 @@ func renderApproval(c *ui.Context, s *chatState) {
 			Children(func() {
 				if len(batch) >= 2 {
 					ui.Row(c.Key("approval-batch-row")).FillWidth().Wrap().Gap(Space2).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, fmt.Sprintf("%d 个待审批", len(batch))).
+						ui.Text(c, locale.T("tlApprovalPendingCount", "count", len(batch))).
 							Bold().
 							FontSize(uiFont(TypeBody)).
 							TextColor(ThemePrimaryText(c))
@@ -866,12 +867,12 @@ func renderApproval(c *ui.Context, s *chatState) {
 							allowLoading := responding && activeApprovalKey(s) == allowKey
 							Button(c, ButtonOpts{
 								Key:      allowKey,
-								Text:     "全部允许",
+								Text:     locale.T("tlApprovalAllowAll"),
 								Variant:  ButtonPrimary,
 								Size:     ControlSM,
 								Loading:  allowLoading,
 								Disabled: responding && !allowLoading,
-								Tooltip:  "全部允许",
+								Tooltip:  locale.T("tlApprovalAllowAll"),
 								OnClick: func() {
 									setActiveApprovalKey(s, allowKey)
 									for _, appr := range batch {
@@ -887,12 +888,12 @@ func renderApproval(c *ui.Context, s *chatState) {
 							declineLoading := responding && activeApprovalKey(s) == declineKey
 							Button(c, ButtonOpts{
 								Key:      declineKey,
-								Text:     "全部拒绝",
+								Text:     locale.T("tlApprovalDeclineAll"),
 								Variant:  ButtonSecondary,
 								Size:     ControlSM,
 								Loading:  declineLoading,
 								Disabled: responding && !declineLoading,
-								Tooltip:  "全部拒绝",
+								Tooltip:  locale.T("tlApprovalDeclineAll"),
 								OnClick: func() {
 									setActiveApprovalKey(s, declineKey)
 									for _, appr := range batch {
@@ -976,7 +977,7 @@ func renderApprovalCard(c *ui.Context, s *chatState, approval Approval, respondi
 	case ApprovalKindCommit:
 		renderTypedApprovalCard(c, s, approval, responding, IconGitBranch(), func() {
 			ui.Row(c.Key("approval-commit-prompt-" + id)).Children(func() {
-				ui.Text(c, commitApprovalPrompt).FontSize(uiFont(TypeBody)).TextColor(ThemePrimaryText(c)).Selectable()
+				ui.Text(c, locale.T("tlApprovalCommitPrompt")).FontSize(uiFont(TypeBody)).TextColor(ThemePrimaryText(c)).Selectable()
 			})
 			ui.Column(c.Key("approval-commit-" + id)).Children(func() {
 				renderApprovalCode(c, "approval-detail-"+id, approval.Detail)
@@ -1020,7 +1021,7 @@ func approvalDeliveryNotice(deliveryError string) string {
 	if reason == "" {
 		return ""
 	}
-	return "上次答复未送达：" + reason + "，可重新选择"
+	return locale.T("tlApprovalDeliveryFailed", "reason", reason)
 }
 
 // approvalAuxText 把审批原因与“上次答复未送达”提示合并成一条 Banner 文案。
@@ -1104,9 +1105,9 @@ func renderApprovalOptions(c *ui.Context, s *chatState, approval Approval, respo
 			var tooltip string
 			switch opt.Role {
 			case "approve":
-				tooltip = "批准 (" + shortcutDisplay("⌘↩") + " / " + shortcutDisplay("↩") + ")"
+				tooltip = locale.T("tlApprovalApproveTooltip", "cmdReturn", shortcutDisplay("⌘↩"), "returnKey", shortcutDisplay("↩"))
 				if shortcutHint != "" {
-					tooltip = fmt.Sprintf("批准 (%s / %s / %s)", shortcutDisplay("⌘↩"), shortcutDisplay("↩"), shortcutHint)
+					tooltip = locale.T("tlApprovalApproveTooltipHint", "cmdReturn", shortcutDisplay("⌘↩"), "returnKey", shortcutDisplay("↩"), "hint", shortcutHint)
 				}
 			case "decline":
 				tooltip = fmt.Sprintf("%s (Esc)", opt.Title)
@@ -1255,7 +1256,7 @@ func renderApprovalButton(c *ui.Context, key, label, tooltip string, primary, di
 
 // renderPlanCopyButton 渲染计划复制按钮。
 func renderPlanCopyButton(c *ui.Context, key, planText string) {
-	CopyButton(c, CopyButtonProps{Key: key, Label: "复制", Tooltip: "复制", Text: "复制", Value: func() string { return planText }})
+	CopyButton(c, CopyButtonProps{Key: key, Label: locale.T("commonCopy"), Tooltip: locale.T("commonCopy"), Text: locale.T("commonCopy"), Value: func() string { return planText }})
 }
 
 // renderPlanCard 只提供裁决操作，正文在时间线中阅读。
@@ -1279,12 +1280,12 @@ func renderPlanCard(c *ui.Context, s *chatState, approval Approval, responding b
 			ui.Spacer(c)
 			Button(c, ButtonOpts{
 				Key:      declineKey,
-				Text:     "驳回",
+				Text:     locale.T("tlApprovalReject"),
 				Variant:  ButtonSecondary,
 				Size:     ControlSM,
 				Loading:  declineLoading,
 				Disabled: responding && !declineLoading,
-				Tooltip:  "驳回 (Esc)",
+				Tooltip:  locale.T("tlApprovalRejectTooltip"),
 				OnClick: func() {
 					setActiveApprovalKey(s, declineKey)
 					s.declinePlanDraft(approval, false)
@@ -1292,12 +1293,12 @@ func renderPlanCard(c *ui.Context, s *chatState, approval Approval, responding b
 			})
 			Button(c, ButtonOpts{
 				Key:      approveKey,
-				Text:     "批准计划",
+				Text:     locale.T("tlApprovalApprovePlan"),
 				Variant:  ButtonPrimary,
 				Size:     ControlSM,
 				Loading:  approveLoading,
 				Disabled: responding && !approveLoading,
-				Tooltip:  "批准计划 (" + shortcutDisplay("⌘↩") + ")",
+				Tooltip:  locale.T("tlApprovalApprovePlanTooltip", "shortcut", shortcutDisplay("⌘↩")),
 				OnClick: func() {
 					if optID := findApprovalOption(approval, "approve"); optID != "" {
 						setActiveApprovalKey(s, approveKey)
@@ -1340,12 +1341,12 @@ func questionAnim(c *ui.Context, d time.Duration) ui.Animation {
 func questionChoiceA11yLabel(title, detail string, recommended bool) string {
 	parts := []string{title}
 	if recommended {
-		parts = append(parts, "推荐")
+		parts = append(parts, locale.T("tlApprovalRecommended"))
 	}
 	if detail != "" {
 		parts = append(parts, detail)
 	}
-	return strings.Join(parts, "，")
+	return strings.Join(parts, locale.T("tlApprovalA11ySep"))
 }
 
 // renderQuestionCard 渲染提问卡片（设计稿 A 版紧凑列表）：题目与进度、选项列表，底栏为补充要求、跳过与提交。
@@ -1392,11 +1393,11 @@ func renderQuestionCard(c *ui.Context, s *chatState, approval Approval, respondi
 				if showCustomNote {
 					Button(c, ButtonOpts{
 						Key:      "question-custom-note-" + id,
-						Text:     "补充要求",
+						Text:     locale.T("tlApprovalAddNote"),
 						Variant:  ButtonGhost,
 						Size:     ControlMD,
 						Disabled: responding,
-						Tooltip:  "在输入框补充要求",
+						Tooltip:  locale.T("tlApprovalAddNoteTooltip"),
 						OnClick: func() {
 							cancelQuestionAutoAdvance(s, id)
 							if s != nil {
@@ -1411,12 +1412,12 @@ func renderQuestionCard(c *ui.Context, s *chatState, approval Approval, respondi
 				ui.Spacer(c)
 				Button(c, ButtonOpts{
 					Key:      skipKey,
-					Text:     "跳过",
+					Text:     locale.T("tlApprovalSkip"),
 					Variant:  ButtonGhost,
 					Size:     ControlMD,
 					Loading:  skipLoading,
 					Disabled: responding && !skipLoading,
-					Tooltip:  "跳过提问 (Esc)",
+					Tooltip:  locale.T("tlApprovalSkipTooltip"),
 					OnClick: func() {
 						cancelQuestionAutoAdvance(s, id)
 						setActiveApprovalKey(s, skipKey)
@@ -1426,11 +1427,11 @@ func renderQuestionCard(c *ui.Context, s *chatState, approval Approval, respondi
 				if hasNext {
 					Button(c, ButtonOpts{
 						Key:      "question-next-" + id,
-						Text:     "下一题",
+						Text:     locale.T("tlApprovalNextQuestion"),
 						Variant:  ButtonPrimary,
 						Size:     ControlMD,
 						Disabled: responding,
-						Tooltip:  "下一题 (↩)",
+						Tooltip:  locale.T("tlApprovalNextQuestionTooltip"),
 						OnClick: func() {
 							cancelQuestionAutoAdvance(s, id)
 							s.mu.Lock()
@@ -1446,13 +1447,13 @@ func renderQuestionCard(c *ui.Context, s *chatState, approval Approval, respondi
 				}
 				submitKey := "question-submit-" + id
 				submitLoading := responding && activeApprovalKey(s) == submitKey
-				submitTooltip := "提交答案"
+				submitTooltip := locale.T("tlApprovalSubmitAnswers")
 				if unanswered == 0 && len(qs) > 0 {
-					submitTooltip = "提交答案 (↩)"
+					submitTooltip = locale.T("tlApprovalSubmitAnswersShortcut")
 				}
 				Button(c, ButtonOpts{
 					Key:      submitKey,
-					Text:     "提交",
+					Text:     locale.T("tlApprovalSubmit"),
 					Variant:  ButtonPrimary,
 					Size:     ControlMD,
 					Loading:  submitLoading,
@@ -1569,12 +1570,12 @@ func questionPickerLabel(q ApprovalQuestion, n int) string {
 		title = strings.Join(strings.Fields(q.Header), " ")
 	}
 	if title == "" {
-		return fmt.Sprintf("第 %d 题", n+1)
+		return locale.T("tlApprovalQuestionN", "n", n+1)
 	}
 	if r := []rune(title); len(r) > questionPickerTitleRunes {
 		title = string(r[:questionPickerTitleRunes]) + "…"
 	}
-	return fmt.Sprintf("第 %d 题：%s", n+1, title)
+	return locale.T("tlApprovalQuestionNTitle", "n", n+1, "title", title)
 }
 
 // renderQuestionProgress 渲染多题的进度触发器「2/5 ▾」，点开后在下方浮出题号格，点哪格跳哪题；提交中禁用。
@@ -1587,7 +1588,7 @@ func renderQuestionProgress(c *ui.Context, s *chatState, approval Approval, draf
 	open := draft.pickerOpen
 	accent := ThemeAccent(c)
 	trigger := ui.ButtonBase(c.Key("question-progress-"+id)).
-		Label(fmt.Sprintf("第 %d 题，共 %d 题", current+1, total)).
+		Label(locale.T("tlApprovalQuestionProgress", "current", current+1, "total", total)).
 		HasPopup(ui.PopupDialog).
 		Expanded(open).
 		Disabled(responding).
@@ -1637,7 +1638,7 @@ func renderQuestionPicker(c *ui.Context, s *chatState, approval Approval, draft 
 	maxHeight := float32(questionPickerRows)*ControlMD + float32(questionPickerRows-1)*Space1
 	popoverCard(c, ui.Column(c.Key("question-picker-card-"+id))).Padding(Space3).Children(func() {
 		ui.Scroll(c.Key("question-picker-scroll-" + id)).MaxHeight(maxHeight).Children(func() {
-			ui.Column(c.Key("question-picker-grid-" + id)).Width(gridWidth).Gap(Space1).Role(ui.RoleGroup).Label("题号").Children(func() {
+			ui.Column(c.Key("question-picker-grid-" + id)).Width(gridWidth).Gap(Space1).Role(ui.RoleGroup).Label(locale.T("tlApprovalQuestionPickerLabel")).Children(func() {
 				for start := 0; start < total; start += cols {
 					ui.Row(c.Key(fmt.Sprintf("question-picker-row-%s-%d", id, start/cols))).Gap(Space1).Children(func() {
 						for n := start; n < min(start+cols, total); n++ {
@@ -1756,7 +1757,7 @@ func renderQuestionSlot(c *ui.Context, key string, digit string, glyph *ui.SVG, 
 // 与 renderRecommendedBadge 的底色透明度和内边距不同，那个函数还被其他卡片使用，所以这里单独画。
 func renderQuestionRecommendedBadge(c *ui.Context, key string) {
 	ui.Row(c.Key(key)).Padding(0, Space2).Radius(RadiusXS).Background(ThemeAccentSubtle(c)).Shrink(0).Children(func() {
-		ui.Text(c, "推荐").FontSize(uiFont(TypeCaption)).TextColor(ThemeAccent(c))
+		ui.Text(c, locale.T("tlApprovalRecommended")).FontSize(uiFont(TypeCaption)).TextColor(ThemeAccent(c))
 	})
 }
 
@@ -1859,9 +1860,9 @@ func renderQuestionOtherRow(c *ui.Context, s *chatState, approval Approval, draf
 	id := approval.RequestID
 	q := approval.Questions[qi]
 	key := fmt.Sprintf("%s-%d", id, qi)
-	label := "其他"
+	label := locale.T("tlApprovalOther")
 	if len(q.Choices) == 0 {
-		label = "输入答案"
+		label = locale.T("tlApprovalEnterAnswer")
 	}
 	filled := strings.TrimSpace(draft.others[qi]) != ""
 
@@ -1912,7 +1913,7 @@ func renderQuestionOtherRow(c *ui.Context, s *chatState, approval Approval, draf
 // renderRecommendedBadge 渲染选项的「推荐」小胶囊：强调色文字配低透明度强调底色。
 func renderRecommendedBadge(c *ui.Context, key string) {
 	accent := ThemeAccent(c)
-	ui.Row(c.Key(key)).Padding(Hairline, Space2).Radius(RadiusXS).Background(accent.Alpha(0.15)).Shrink(0).Label("推荐").Children(func() {
-		ui.Text(c, "推荐").FontSize(uiFont(TypeCaption)).TextColor(accent)
+	ui.Row(c.Key(key)).Padding(Hairline, Space2).Radius(RadiusXS).Background(accent.Alpha(0.15)).Shrink(0).Label(locale.T("tlApprovalRecommended")).Children(func() {
+		ui.Text(c, locale.T("tlApprovalRecommended")).FontSize(uiFont(TypeCaption)).TextColor(accent)
 	})
 }

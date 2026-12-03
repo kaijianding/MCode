@@ -1,9 +1,14 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useRemoteCall } from '../../context/useRemoteCall';
+import { useMessages } from '../../i18n/LanguageProvider';
+import { commonMessages } from '../../i18n/messages/common';
+import { settingsSectionsMessages } from '../../i18n/messages/settingsSections';
 import type { RemoteSkillSummary, RemoteSkillsListResult } from '../../types/generated';
 import { SettingsSection } from './SettingsLayout';
 
 export function SkillsSettings({ projectID }: { projectID: string | null }) {
+  const t = useMessages(settingsSectionsMessages);
+  const tc = useMessages(commonMessages);
   const { call } = useRemoteCall();
   const [skills, setSkills] = useState<RemoteSkillSummary[] | null>(null);
   const [error, setError] = useState('');
@@ -17,9 +22,9 @@ export function SkillsSettings({ projectID }: { projectID: string | null }) {
     setError('');
     void call<RemoteSkillsListResult>('skills.list', projectID ? { projectID } : {})
       .then((result) => { if (active) setSkills(result.skills); })
-      .catch((err) => { if (active) setError(err instanceof Error ? err.message : '读取技能失败'); });
+      .catch((err) => { if (active) setError(err instanceof Error ? err.message : t.loadSkillsFailed); });
     return () => { active = false; };
-  }, [call, projectID, reload]);
+  }, [call, projectID, reload, t]);
 
   const agents = useMemo(() => [...new Set((skills ?? []).map((skill) => skill.agent))].filter(Boolean), [skills]);
   const selectedAgent = agents.includes(agent) ? agent : '';
@@ -42,21 +47,21 @@ export function SkillsSettings({ projectID }: { projectID: string | null }) {
   }, [query, selectedAgent, skills]);
 
   return (
-    <SettingsSection title="已安装技能">
+    <SettingsSection title={t.installedSkillsTitle}>
       <div data-settings-item="skills-list" className="settings-row flex flex-wrap items-center gap-2">
-        <input type="search" aria-label="搜索技能" placeholder="搜索技能" className="settings-input min-w-0 flex-1" value={query} onChange={(event) => setQuery(event.target.value)} />
-        <select aria-label="按 Agent 筛选技能" className="settings-input" value={selectedAgent} onChange={(event) => setAgent(event.target.value)}>
-          <option value="">全部 Agent</option>
+        <input type="search" aria-label={t.searchSkills} placeholder={t.searchSkills} className="settings-input min-w-0 flex-1" value={query} onChange={(event) => setQuery(event.target.value)} />
+        <select aria-label={t.filterSkillsByAgent} className="settings-input" value={selectedAgent} onChange={(event) => setAgent(event.target.value)}>
+          <option value="">{t.allAgents}</option>
           {agents.map((item) => <option key={item} value={item}>{item}</option>)}
         </select>
       </div>
       {error ? (
         <div className="settings-row" role="alert">
           <p className="settings-row-error">{error}</p>
-          <button type="button" className="secondary-button settings-inline-button" onClick={() => setReload((id) => id + 1)}>重试</button>
+          <button type="button" className="secondary-button settings-inline-button" onClick={() => setReload((id) => id + 1)}>{tc.retry}</button>
         </div>
       ) : !skills || visibleSkills.length === 0 ? (
-        <p className="settings-row settings-row-desc" role="status">{skills ? '没有匹配的技能' : '正在读取技能…'}</p>
+        <p className="settings-row settings-row-desc" role="status">{skills ? t.noMatchingSkills : t.loadingSkills}</p>
       ) : (
         <ul>
           {visibleSkills.map(([key, entry]) => (
@@ -66,8 +71,8 @@ export function SkillsSettings({ projectID }: { projectID: string | null }) {
                 {entry.skill.description && <p className="settings-row-desc break-words">{entry.skill.description}</p>}
                 <p className="settings-row-desc">
                   {[...entry.agents].filter(Boolean).join(' / ')}
-                  {entry.skill.scope === 'project' ? ' · 项目' : ''}
-                  {entry.disabled ? ' · 已停用' : ''}
+                  {entry.skill.scope === 'project' ? t.projectTag : ''}
+                  {entry.disabled ? t.disabledTag : ''}
                 </p>
               </div>
             </li>

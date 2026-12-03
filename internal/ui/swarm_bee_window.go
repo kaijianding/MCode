@@ -1,13 +1,13 @@
 package mcodeui
 
 import (
-	"fmt"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
 )
 
 // 子代理（bee）的系统级独立窗口：内容与聊天区右下角的 bee 浮窗面板一致（顶栏 + 主体 + 输入框），
@@ -184,7 +184,7 @@ func renderBeeWindow(c *ui.Context, parent *chatState, beeID string, child *chat
 			BorderColor(ThemeBorder(c)).
 			Children(func() {
 				if !found {
-					ui.Text(c, "子代理").FontSize(uiFont(TypeFootnote)).FontWeight(600).TextColor(ThemeSecondaryText(c)).SingleLine()
+					ui.Text(c, locale.T("swmBee")).FontSize(uiFont(TypeFootnote)).FontWeight(600).TextColor(ThemeSecondaryText(c)).SingleLine()
 					return
 				}
 				persona := findSwarmPersona(bee.Name)
@@ -211,7 +211,7 @@ func renderBeeWindow(c *ui.Context, parent *chatState, beeID string, child *chat
 					Justify(ui.Center).
 					AlignItems(ui.Center).
 					Children(func() {
-						ui.Text(c, "子代理已结束或不存在").FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c))
+						ui.Text(c, locale.T("swmBeeWindowMissing")).FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c))
 					})
 			default:
 				renderBeeTimeline(c, child, bee)
@@ -227,8 +227,12 @@ func acceptanceProgressText(b SwarmBee, elapsed time.Duration) (string, bool) {
 	if b.AcceptanceStep <= 0 || b.AcceptanceStep > len(b.Acceptance) {
 		return "", false
 	}
-	return fmt.Sprintf("验收 %d/%d · %s · %s", b.AcceptanceStep, len(b.Acceptance),
-		b.Acceptance[b.AcceptanceStep-1], formatDuration(elapsed)), true
+	return locale.T("swmAcceptanceProgress",
+		"step", b.AcceptanceStep,
+		"total", len(b.Acceptance),
+		"cmd", b.Acceptance[b.AcceptanceStep-1],
+		"elapsed", formatDuration(elapsed),
+	), true
 }
 
 // renderAcceptanceProgress 复用后台等待条的扫光组件，验收结束后卸载计时与扫光。
@@ -254,8 +258,8 @@ func renderAcceptanceProgress(c *ui.Context, b SwarmBee) ui.Element {
 	}
 	key := "bee-acceptance-" + b.ThreadID
 	return ui.Row(c.Key(key)).FillWidth().Padding(Space0, Space4).
-		Label("验收进度").Tooltip(strings.Join(commands, "\n")).Children(func() {
-		renderShimmerTitle(c, key+"/shimmer", "验收进度扫光", true, func() ui.Element {
+		Label(locale.T("swmAcceptanceProgressA11y")).Tooltip(strings.Join(commands, "\n")).Children(func() {
+		renderShimmerTitle(c, key+"/shimmer", locale.T("swmAcceptanceShimmerA11y"), true, func() ui.Element {
 			return ui.Row(c.Key(key + "/line")).FillWidth().Gap(Space2).AlignItems(ui.Center).Children(func() {
 				ui.Icon(c, IconClock()).Size(11, 11).TextColor(ThemeAccent(c))
 				ui.Text(c, text).Grow(1).MinWidth(0).FontSize(scaledFont(TypeFootnote)).
@@ -299,15 +303,15 @@ func beeWaitingBackground(status string, childRunning bool, background int) bool
 func beeStatusText(b SwarmBee, childRunning bool, background int) string {
 	if b.Status == "running" {
 		if background > 0 {
-			return fmt.Sprintf("正在工作 · 后台 %d 项", background)
+			return locale.T("swmBeeWorkingBg", "count", background)
 		}
-		return "正在工作"
+		return locale.T("swmBeeWorking")
 	}
 	if beeWaitingBackground(b.Status, childRunning, background) {
-		return fmt.Sprintf("等待后台 · %d 项", background)
+		return locale.T("swmBeeWaitingBg", "count", background)
 	}
 	if b.ReviewState == "running" {
-		return "审查中"
+		return locale.T("swmReviewRunning")
 	}
 	return swarmStatusLabel(MapSwarmBeeStatus(b))
 }
@@ -354,7 +358,7 @@ func findBeeForWindow(parent *chatState, beeID string) (SwarmBee, bool) {
 		}
 		name := strings.TrimSpace(th.Title)
 		if name == "" {
-			name = "子代理"
+			name = locale.T("swmBee")
 		}
 		provider := th.Provider
 		if provider == "" {
@@ -408,5 +412,5 @@ func beeWindowTitle(parent *chatState, bee SwarmBee) string {
 			return th.Title
 		}
 	}
-	return "子代理"
+	return locale.T("swmBee")
 }

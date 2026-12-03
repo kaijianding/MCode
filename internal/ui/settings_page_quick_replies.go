@@ -1,7 +1,6 @@
 package mcodeui
 
 import (
-	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -9,6 +8,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/config"
+	"mcode/internal/locale"
 )
 
 func init() {
@@ -219,7 +219,7 @@ func renderPageQuickReplies(c *ui.Context, st *SettingsState) {
 		renderSettingsSection(c, "sec-quick-replies", "", func() {
 			if len(rows) == 0 {
 				ui.Column(c.Key("quick-replies-empty")).Padding(settingsRowPadY, settingsRowPadX).Gap(Space1).Children(func() {
-					settingStatus(c, "quick-replies-empty-status", "还没有快捷回复。")
+					settingStatus(c, "quick-replies-empty-status", locale.T("setExtQuickRepliesEmpty"))
 				})
 			}
 			for i := range rows {
@@ -245,9 +245,9 @@ func quickReplyRowErr(errs []string, i int) string {
 // quickReplyActionLabel 生成行内图标按钮的读屏标签：有标题时带上标题，空标题时退回序号。
 func quickReplyActionLabel(action, title string, idx int) string {
 	if trimmed := strings.TrimSpace(title); trimmed != "" {
-		return action + " " + trimmed
+		return locale.T("setExtActionNamed", "action", action, "name", trimmed)
 	}
-	return fmt.Sprintf("%s第 %d 条", action, idx)
+	return locale.T("setExtActionIndexed", "action", action, "index", idx)
 }
 
 // renderQuickReplyRow 渲染一行快捷回复：标题、正文两个输入框，加上移/下移/删除按钮。
@@ -255,25 +255,25 @@ func renderQuickReplyRow(c *ui.Context, st *SettingsState, page *quickRepliesPag
 	idx := i + 1
 	ui.Column(c.Key("quick-replies-row-"+strconv.Itoa(i))).Padding(settingsRowPadY, settingsRowPadX).Gap(Space3).Children(func() {
 		ui.Column(c.Key("quick-reply-label-field-" + strconv.Itoa(i))).Gap(Space1).Children(func() {
-			ui.Text(c, "标题").FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c))
+			ui.Text(c, locale.T("setExtQuickReplyLabelField")).FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c))
 			textFunc(
 				func(*SettingsState) (string, bool) { return row.Label, false },
 				func(st *SettingsState, v string) {
 					row.Label = v
 					quickReplyTextChanged(st, page)
 				},
-				"按钮上的文字",
-			).render(c, st, setting{ID: "quick-reply-label-" + strconv.Itoa(i), Title: fmt.Sprintf("第 %d 条标题", idx)})
+				locale.T("setExtQuickReplyLabelPlaceholder"),
+			).render(c, st, setting{ID: "quick-reply-label-" + strconv.Itoa(i), Title: locale.T("setExtQuickReplyRowLabelA11y", "index", idx)})
 		})
 
 		ui.Column(c.Key("quick-reply-message-field-" + strconv.Itoa(i))).Gap(Space1).Children(func() {
-			ui.Text(c, "内容").FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c))
+			ui.Text(c, locale.T("setExtQuickReplyMessageField")).FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c))
 			msg := row.Message
 			TextField(c, TextFieldProps{
 				Key:         "quick-reply-message-" + strconv.Itoa(i) + "-input",
 				Value:       &msg,
-				Label:       fmt.Sprintf("编辑第 %d 条内容", idx),
-				Placeholder: "点击后填进输入框的内容",
+				Label:       locale.T("setExtQuickReplyRowMsgA11y", "index", idx),
+				Placeholder: locale.T("setExtQuickReplyMsgPlaceholder"),
 				Multiline:   true,
 				MinHeight:   72,
 				MinLines:    3,
@@ -291,13 +291,16 @@ func renderQuickReplyRow(c *ui.Context, st *SettingsState, page *quickRepliesPag
 		}
 
 		ui.Row(c.Key("quick-replies-row-actions-" + strconv.Itoa(i))).Gap(Space1).AlignItems(ui.Center).Children(func() {
-			quickReplyIconButton(c, "btn-quick-reply-up-"+strconv.Itoa(i), quickReplyActionLabel("上移", row.Label, idx), "上移", IconArrowUp(), false, i == 0, func() {
+			moveUpLabel := locale.T("setExtMoveUp")
+			quickReplyIconButton(c, "btn-quick-reply-up-"+strconv.Itoa(i), quickReplyActionLabel(moveUpLabel, row.Label, idx), moveUpLabel, IconArrowUp(), false, i == 0, func() {
 				moveQuickReplyRow(st, page, i, -1)
 			})
-			quickReplyIconButton(c, "btn-quick-reply-down-"+strconv.Itoa(i), quickReplyActionLabel("下移", row.Label, idx), "下移", IconMoveDown(), false, i >= total-1, func() {
+			moveDownLabel := locale.T("setExtMoveDown")
+			quickReplyIconButton(c, "btn-quick-reply-down-"+strconv.Itoa(i), quickReplyActionLabel(moveDownLabel, row.Label, idx), moveDownLabel, IconMoveDown(), false, i >= total-1, func() {
 				moveQuickReplyRow(st, page, i, 1)
 			})
-			quickReplyIconButton(c, "btn-quick-reply-delete-"+strconv.Itoa(i), quickReplyActionLabel("删除", row.Label, idx), "删除", IconTrash2(), true, false, func() {
+			delLabel := locale.T("commonDelete")
+			quickReplyIconButton(c, "btn-quick-reply-delete-"+strconv.Itoa(i), quickReplyActionLabel(delLabel, row.Label, idx), delLabel, IconTrash2(), true, false, func() {
 				requestDeleteQuickReply(st, page, i)
 			})
 		})
@@ -307,8 +310,9 @@ func renderQuickReplyRow(c *ui.Context, st *SettingsState, page *quickRepliesPag
 // renderQuickRepliesSheetFooter 渲染快捷回复面板底栏：左侧「添加一条」，右侧「完成」。
 func renderQuickRepliesSheetFooter(c *ui.Context, st *SettingsState) {
 	page := getQuickRepliesPage(st)
+	addLabel := locale.T("setExtQuickReplyAdd")
 	addBtn := ui.ButtonBase(c.Key("btn-quick-reply-add")).
-		Label("添加一条").
+		Label(addLabel).
 		Padding(settingsBadgePadY, settingsCompactPadX).
 		Radius(RadiusSM).
 		Border(Hairline, ThemeBorder(c)).
@@ -327,7 +331,7 @@ func renderQuickRepliesSheetFooter(c *ui.Context, st *SettingsState) {
 	addBtn.Children(func() {
 		ui.Row(c.Key("btn-quick-reply-add-row")).Gap(Space2).AlignItems(ui.Center).Children(func() {
 			ui.Icon(c, IconPlus()).Size(IconSM, IconSM).TextColor(ThemePrimaryText(c))
-			ui.Text(c, "添加一条").FontSize(uiFont(TypeFootnote)).TextColor(ThemePrimaryText(c))
+			ui.Text(c, addLabel).FontSize(uiFont(TypeFootnote)).TextColor(ThemePrimaryText(c))
 		})
 	})
 
@@ -335,7 +339,7 @@ func renderQuickRepliesSheetFooter(c *ui.Context, st *SettingsState) {
 
 	Button(c, ButtonOpts{
 		Key:     "btn-quick-replies-done",
-		Text:    "完成",
+		Text:    locale.T("commonDone"),
 		Variant: ButtonPrimary,
 		OnClick: func() { requestCloseSettingsSheet(st) },
 	})
@@ -344,7 +348,7 @@ func renderQuickRepliesSheetFooter(c *ui.Context, st *SettingsState) {
 // renderQuickReplyDeleteConfirm 渲染删除确认弹窗；deleteAt 越界（列表刚被改动）时按关闭处理。
 func renderQuickReplyDeleteConfirm(c *ui.Context, st *SettingsState, page *quickRepliesPageState, rows []*quickReplyRow, deleteAt int) {
 	open := deleteAt >= 0 && deleteAt < len(rows)
-	body := "删除这条快捷回复后不可恢复，确定继续？"
+	body := locale.T("setExtQuickReplyDeleteBody")
 	if open {
 		name := strings.TrimSpace(rows[deleteAt].Label)
 		if name == "" {
@@ -354,7 +358,7 @@ func renderQuickReplyDeleteConfirm(c *ui.Context, st *SettingsState, page *quick
 			name = string(runes[:20]) + "…"
 		}
 		if name != "" {
-			body = fmt.Sprintf("删除「%s」后不可恢复，确定继续？", name)
+			body = locale.T("setExtQuickReplyDeleteNamedBody", "name", name)
 		}
 	}
 	RenderConfirmDialog(c, ConfirmDialog{
@@ -362,11 +366,11 @@ func renderQuickReplyDeleteConfirm(c *ui.Context, st *SettingsState, page *quick
 		Open:            open,
 		Tone:            ConfirmDanger,
 		CancelAutoFocus: true,
-		Title:           "删除快捷回复",
+		Title:           locale.T("setExtQuickReplyDeleteTitle"),
 		Body:            body,
-		ConfirmLabel:    "删除",
-		ConfirmA11y:     "确认删除快捷回复",
-		CancelA11y:      "取消删除快捷回复",
+		ConfirmLabel:    locale.T("commonDelete"),
+		ConfirmA11y:     locale.T("setExtQuickReplyDeleteConfirmA11y"),
+		CancelA11y:      locale.T("setExtQuickReplyDeleteCancelA11y"),
 		OnConfirm:       func() { confirmDeleteQuickReply(st, page) },
 		OnCancel:        func() { cancelDeleteQuickReply(st, page) },
 	})

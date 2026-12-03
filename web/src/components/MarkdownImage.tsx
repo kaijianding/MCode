@@ -2,6 +2,9 @@
 // 其余（工作区外、超大、格式不支持、无会话、宿主未声明能力）一律回退成原来的链接并附一句说明。
 
 import React, { useEffect, useState } from 'react';
+import { msg } from '../i18n';
+import { useMessages } from '../i18n/LanguageProvider';
+import { filesMessages } from '../i18n/messages/files';
 import { useRemoteStatic } from '../context/RemoteContext';
 import { useMarkdownImageThreadID } from '../context/MarkdownImageContext';
 import { bytesToDataUrl, decodeBase64ToBytes } from '../utils/mediaChunks';
@@ -173,21 +176,21 @@ function loadWorkspaceImage(threadID: string, raw: string, readFile: ReadRemoteF
   return tracked;
 }
 
-function describeReadError(err: unknown): string {
+function describeReadError(err: unknown, t = msg(filesMessages)): string {
   const message = err instanceof Error ? err.message : '';
   if (/invalid relative path|escapes workspace|not found|no such file/i.test(message)) {
-    return '（不在当前会话的工作区内，仅显示链接）';
+    return t.imageOutsideWorkspaceNote;
   }
   if (/exceeds|too large/i.test(message)) {
-    return '（图片超过 8 MiB 上限，仅显示链接）';
+    return t.imageExceeds8MiBNote;
   }
   if (/not an image|unsupported image mime/i.test(message)) {
-    return '（该文件不是浏览器可显示的图片，仅显示链接）';
+    return t.imageNotDisplayableNote;
   }
   if (/未连接|未声明|not connected|not declared/i.test(message)) {
-    return '（宿主未开放工作区文件读取，仅显示链接）';
+    return t.hostFilesReadDisabledNote;
   }
-  return '（本地图片读取失败，仅显示链接）';
+  return t.localImageReadFailedNote;
 }
 
 export type ImageSourceKind = 'remote' | 'local' | 'other';
@@ -283,6 +286,7 @@ export interface MarkdownImageProps {
 }
 
 export const MarkdownImage = React.memo(function MarkdownImage({ src, alt, baseDir }: MarkdownImageProps) {
+  const t = useMessages(filesMessages);
   const rawInput = (src ?? '').trim();
   const { kind, src: rawSrc } = resolveMarkdownImageSource(rawInput, baseDir);
   const label = (alt ?? '').trim() || rawInput;
@@ -318,12 +322,12 @@ export const MarkdownImage = React.memo(function MarkdownImage({ src, alt, baseD
         if (!cancelled) setLocal({ key, status: 'ready', dataUrl });
       })
       .catch((err) => {
-        if (!cancelled) setLocal({ key, status: 'error', note: describeReadError(err) });
+        if (!cancelled) setLocal({ key, status: 'error', note: describeReadError(err, t) });
       });
     return () => {
       cancelled = true;
     };
-  }, [kind, threadID, rawSrc, canReadFiles, readThreadFile]);
+  }, [kind, threadID, rawSrc, canReadFiles, readThreadFile, t]);
 
   if (kind === 'other' || !rawSrc) {
     return <ImageFallbackLink href={rawSrc} label={label} />;
@@ -331,7 +335,7 @@ export const MarkdownImage = React.memo(function MarkdownImage({ src, alt, baseD
 
   if (kind === 'remote') {
     if (remoteFailed) {
-      return <ImageFallbackLink href={rawSrc} label={label} note="（图片加载失败，仅显示链接）" />;
+      return <ImageFallbackLink href={rawSrc} label={label} note={t.imageLoadFailedNote} />;
     }
     return (
       <a
@@ -354,17 +358,17 @@ export const MarkdownImage = React.memo(function MarkdownImage({ src, alt, baseD
   // 本地路径：只有在会话里、且宿主声明了 files.read 才可能读到内容
   if (!threadID) {
     return (
-      <ImageFallbackLink href={rawSrc} label={label} note="（仅在会话里内联显示本地图片，这里仅显示链接）" />
+      <ImageFallbackLink href={rawSrc} label={label} note={t.localImageChatOnlyNote} />
     );
   }
   if (!canReadFiles) {
-    return <ImageFallbackLink href={rawSrc} label={label} note="（宿主未开放工作区文件读取，仅显示链接）" />;
+    return <ImageFallbackLink href={rawSrc} label={label} note={t.hostFilesReadDisabledNote} />;
   }
   if (!local || local.key !== localKey || local.status === 'loading') {
     return (
       <span className="inline-flex max-w-full items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--user-bubble)] px-2.5 py-1.5 text-mc-caption text-[var(--foreground-muted)]">
         <span className="loading-spinner loading-spinner--small" aria-hidden="true" />
-        正在读取本地图片…
+        {t.loadingLocalImage}
       </span>
     );
   }

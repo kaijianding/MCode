@@ -115,6 +115,13 @@ func setupNative(hub *remote.StreamHub, client *app.Client, dataDir string, cfg 
 	}
 	startuptrace.Mark("tray ready")
 
+	// 界面语言变化后重建应用菜单；托盘菜单与提示同步刷新。
+	offLocale := mcodeui.WatchAppLocale(func() {
+		if tray != nil {
+			tray.Refresh()
+		}
+	})
+
 	var unregisterShortcut func()
 	if cfg.Shortcuts.GlobalShortcutEnabled && cfg.Shortcuts.GlobalShortcut != "" {
 		var err error
@@ -237,6 +244,7 @@ func setupNative(hub *remote.StreamHub, client *app.Client, dataDir string, cfg 
 		if offClick != nil {
 			offClick()
 		}
+		offLocale()
 		if offActivate != nil {
 			offActivate()
 		}

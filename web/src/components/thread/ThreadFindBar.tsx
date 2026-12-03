@@ -2,6 +2,8 @@
 // 计数是字级命中（一处命中一次），不再是「第几条消息」；定位由调用方通过 activeFindMatch 交给时间线滚动。
 
 import React, { useEffect, useRef } from 'react';
+import { useMessages } from '../../i18n/LanguageProvider';
+import { threadMessages } from '../../i18n/messages/thread';
 import { ArrowDownIcon, ArrowUpIcon, SearchIcon, XMarkIcon } from '../Icons';
 
 export interface ThreadFindBarProps {
@@ -30,6 +32,7 @@ export const ThreadFindBar: React.FC<ThreadFindBarProps> = ({
   caseSensitive = false,
   onCaseSensitiveChange
 }) => {
+  const t = useMessages(threadMessages);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   // 展开即聚焦并选中已有内容，方便直接改写关键词
@@ -49,7 +52,7 @@ export const ThreadFindBar: React.FC<ThreadFindBarProps> = ({
   }, [onClose]);
 
   const counter =
-    query.trim() === '' ? '' : total === 0 ? '无匹配' : `第 ${current} / ${total} 处`;
+    query.trim() === '' ? '' : total === 0 ? t.findNoMatch : t.findMatchCounter(current, total);
 
   return (
     <div
@@ -82,17 +85,17 @@ export const ThreadFindBar: React.FC<ThreadFindBarProps> = ({
                 onClose();
               }
             }}
-            placeholder="在会话内查找"
-            aria-label="在会话内查找"
+            placeholder={t.findInChat}
+            aria-label={t.findInChat}
             className="min-h-[32px] min-w-0 flex-1 bg-transparent text-xs text-[var(--foreground)] outline-none placeholder:text-[var(--foreground-muted)]"
           />
           {onCaseSensitiveChange && (
             <button
               type="button"
               onClick={() => onCaseSensitiveChange(!caseSensitive)}
-              aria-label="区分大小写"
+              aria-label={t.caseSensitive}
               aria-pressed={caseSensitive}
-              title="区分大小写"
+              title={t.caseSensitive}
               className={`inline-flex h-6 shrink-0 items-center justify-center rounded-md px-1.5 text-mc-caption font-medium transition active:scale-95 ${
                 caseSensitive
                   ? 'bg-[var(--user-bubble)] text-[var(--foreground)]'
@@ -110,7 +113,7 @@ export const ThreadFindBar: React.FC<ThreadFindBarProps> = ({
           type="button"
           onClick={onPrevious}
           disabled={total === 0}
-          aria-label="上一个匹配"
+          aria-label={t.previousMatch}
           className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[var(--foreground-muted)] hover:bg-[var(--user-bubble)] hover:text-[var(--foreground)] transition active:scale-95 disabled:opacity-40"
         >
           <ArrowUpIcon className="h-3.5 w-3.5" />
@@ -119,7 +122,7 @@ export const ThreadFindBar: React.FC<ThreadFindBarProps> = ({
           type="button"
           onClick={onNext}
           disabled={total === 0}
-          aria-label="下一个匹配"
+          aria-label={t.nextMatch}
           className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[var(--foreground-muted)] hover:bg-[var(--user-bubble)] hover:text-[var(--foreground)] transition active:scale-95 disabled:opacity-40"
         >
           <ArrowDownIcon className="h-3.5 w-3.5" />
@@ -127,7 +130,7 @@ export const ThreadFindBar: React.FC<ThreadFindBarProps> = ({
         <button
           type="button"
           onClick={onClose}
-          aria-label="关闭查找"
+          aria-label={t.closeFind}
           className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[var(--foreground-muted)] hover:bg-[var(--user-bubble)] hover:text-[var(--foreground)] transition active:scale-95"
         >
           <XMarkIcon className="h-4 w-4" />

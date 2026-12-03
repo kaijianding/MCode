@@ -9,6 +9,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/git"
+	"mcode/internal/locale"
 )
 
 // gitPRFilter 描述 PR 列表的本地过滤条件。
@@ -20,22 +21,38 @@ type gitPRFilter struct {
 	HideDraft bool
 }
 
-var gitPRViewOptions = []struct {
-	value string
-	label string
-}{
-	{value: git.PRViewMine, label: "我创建的"},
-	{value: git.PRViewReview, label: "待我评审"},
-	{value: git.PRViewAll, label: "全部开放"},
+var gitPRViewOptions = []string{
+	git.PRViewMine,
+	git.PRViewReview,
+	git.PRViewAll,
 }
 
-var gitPRStateOptions = []struct {
-	value string
-	label string
-}{
-	{value: "open", label: "开放"},
-	{value: "merged", label: "已合并"},
-	{value: "closed", label: "已关闭"},
+func gitPRViewOptionLabel(view string) string {
+	switch view {
+	case git.PRViewMine:
+		return locale.T("gitPRViewMine")
+	case git.PRViewReview:
+		return locale.T("gitPRViewReview")
+	default:
+		return locale.T("gitPRViewAll")
+	}
+}
+
+var gitPRStateOptions = []string{
+	"open",
+	"merged",
+	"closed",
+}
+
+func gitPRStateOptionLabel(state string) string {
+	switch state {
+	case "merged":
+		return locale.T("gitPRMerged")
+	case "closed":
+		return locale.T("gitPRClosed")
+	default:
+		return locale.T("gitPROpen")
+	}
 }
 
 // gitPRNormalizedState 把空状态归一化为 "open"。
@@ -145,8 +162,8 @@ func gitPRMatchesQuery(pr git.PRSummary, q string) bool {
 }
 
 func gitPRViewIndex(view string) int {
-	for i, opt := range gitPRViewOptions {
-		if opt.value == view {
+	for i, v := range gitPRViewOptions {
+		if v == view {
 			return i
 		}
 	}
@@ -155,8 +172,8 @@ func gitPRViewIndex(view string) int {
 
 func gitPRStateIndex(state string) int {
 	norm := gitPRNormalizedState(state)
-	for i, opt := range gitPRStateOptions {
-		if opt.value == norm {
+	for i, v := range gitPRStateOptions {
+		if v == norm {
 			return i
 		}
 	}
@@ -209,14 +226,14 @@ func clearGitPRAllFilters(s *chatState) {
 func renderGitPRListControls(c *ui.Context, s *chatState, st *gitPRDialogState, threadID, view, query string, activeCount int) {
 	viewIdx := gitPRViewIndex(view)
 	segments := make([]Segment, len(gitPRViewOptions))
-	for i, opt := range gitPRViewOptions {
-		segments[i] = Segment{Label: opt.label, Disabled: s == nil}
+	for i, v := range gitPRViewOptions {
+		segments[i] = Segment{Label: gitPRViewOptionLabel(v), Disabled: s == nil}
 	}
 	SegmentedFill(c, "modal-git-pr-view-seg", &viewIdx, segments, func(next int) {
 		if s == nil || st == nil || next < 0 || next >= len(gitPRViewOptions) {
 			return
 		}
-		nextView := gitPRViewOptions[next].value
+		nextView := gitPRViewOptions[next]
 		st.mu.Lock()
 		changed := st.view != nextView
 		st.view = nextView
@@ -234,8 +251,8 @@ func renderGitPRListControls(c *ui.Context, s *chatState, st *gitPRDialogState, 
 			SearchField(c, TextFieldProps{
 				Key:         "modal-git-pr-search",
 				Value:       &query,
-				Placeholder: "搜索",
-				Label:       "搜索",
+				Placeholder: locale.T("commonSearch"),
+				Label:       locale.T("commonSearch"),
 				MinWidth:    64,
 				Grow:        true,
 				Clearable:   true,
@@ -264,8 +281,8 @@ func renderGitPRListControls(c *ui.Context, s *chatState, st *gitPRDialogState, 
 				IconButton(c, IconButtonProps{
 					Key:     "modal-git-pr-filter-clear",
 					Icon:    IconX(),
-					Label:   "一键清除筛选",
-					Tooltip: "清除筛选",
+					Label:   locale.T("gitPRClearFiltersAria"),
+					Tooltip: locale.T("gitPRClearFilters"),
 					Variant: ButtonGhost,
 					Size:    ControlMD,
 					OnClick: func() { clearGitPRSecondaryFilters(s, st) },
@@ -275,12 +292,12 @@ func renderGitPRListControls(c *ui.Context, s *chatState, st *gitPRDialogState, 
 			repoURL := gitPRRemoteURL(s, threadID)
 			tip := ""
 			if s != nil && repoURL == "" {
-				tip = "没有可用的远端仓库地址"
+				tip = locale.T("gitNoRemoteURL")
 			}
 			IconButton(c, IconButtonProps{
 				Key:      "modal-git-pr-list-create",
 				Icon:     IconPlus(),
-				Label:    "创建 PR",
+				Label:    locale.T("gitCreatePR"),
 				Variant:  ButtonGhost,
 				Size:     ControlMD,
 				Disabled: s == nil || repoURL == "",
@@ -310,8 +327,8 @@ func renderGitPRFilterTrigger(c *ui.Context, s *chatState, st *gitPRDialogState,
 		Padding(0, Space2).
 		Gap(Space1).
 		Shrink(0).
-		Label("筛选").
-		Tooltip("筛选 PR").
+		Label(locale.T("gitFilter")).
+		Tooltip(locale.T("gitFilterPR")).
 		Disabled(disabled)
 	if !disabled {
 		btn.OnClick(func() {
@@ -351,7 +368,7 @@ func renderGitPRFilterTrigger(c *ui.Context, s *chatState, st *gitPRDialogState,
 	scale := motionPressScale(c, btn, "button-press-scale", !disabled && btn.Pressed())
 	btn.Scale(scale, scale).Children(func() {
 		ui.Icon(c, IconFilter()).Size(IconSM, IconSM).TextColor(fg)
-		ui.Text(c, "筛选").FontSize(uiFont(TypeFootnote)).TextColor(fg).SingleLine()
+		ui.Text(c, locale.T("gitFilter")).FontSize(uiFont(TypeFootnote)).TextColor(fg).SingleLine()
 		if activeCount > 0 {
 			Badge(c, "modal-git-pr-filter-badge", strconv.Itoa(activeCount), ToneAccent)
 		}
@@ -374,7 +391,7 @@ func renderGitPRFilterPopover(c *ui.Context, s *chatState, st *gitPRDialogState)
 	activeCount := gitPRActiveFilterCount(prState, author, label, base, hideDraft)
 
 	popoverCard(c, ui.Column(c.Key("modal-git-pr-filter-card"))).
-		Width(252).
+		Width(264).
 		MaxHeight(420).
 		Padding(Space2).
 		Gap(Space2).
@@ -387,7 +404,7 @@ func renderGitPRFilterPopover(c *ui.Context, s *chatState, st *gitPRDialogState)
 				BorderWidth(0, 0, Hairline, 0).
 				BorderColor(ThemeHairline(c)).
 				Children(func() {
-					ui.Text(c, "筛选条件").
+					ui.Text(c, locale.T("gitFilters")).
 						FontSize(uiFont(TypeFootnote)).
 						FontWeight(600).
 						TextColor(ThemePrimaryText(c)).
@@ -395,8 +412,8 @@ func renderGitPRFilterPopover(c *ui.Context, s *chatState, st *gitPRDialogState)
 					ui.Spacer(c)
 					Button(c, ButtonOpts{
 						Key:      "modal-git-pr-filter-popover-clear",
-						Text:     "清除筛选",
-						Label:    "清除筛选条件",
+						Text:     locale.T("gitPRClearFilters"),
+						Label:    locale.T("gitClearFilterCriteria"),
 						Variant:  ButtonGhost,
 						Size:     ControlXS,
 						Disabled: activeCount == 0,
@@ -412,17 +429,17 @@ func renderGitPRFilterPopover(c *ui.Context, s *chatState, st *gitPRDialogState)
 						FillWidth().
 						Gap(Space2).
 						Children(func() {
-							renderGitPRFilterSectionLabel(c, "状态")
+							renderGitPRFilterSectionLabel(c, locale.T("gitStatus"))
 							stateIdx := gitPRStateIndex(prState)
 							stateSegs := make([]Segment, len(gitPRStateOptions))
-							for i, opt := range gitPRStateOptions {
-								stateSegs[i] = Segment{Label: opt.label}
+							for i, v := range gitPRStateOptions {
+								stateSegs[i] = Segment{Label: gitPRStateOptionLabel(v)}
 							}
 							SegmentedFill(c, "modal-git-pr-filter-state", &stateIdx, stateSegs, func(next int) {
 								if next < 0 || next >= len(gitPRStateOptions) {
 									return
 								}
-								nextState := gitPRStateOptions[next].value
+								nextState := gitPRStateOptions[next]
 								st.mu.Lock()
 								changed := gitPRNormalizedState(st.prState) != nextState
 								st.prState = nextState
@@ -432,21 +449,21 @@ func renderGitPRFilterPopover(c *ui.Context, s *chatState, st *gitPRDialogState)
 								}
 							})
 
-							renderGitPRFilterMenuSection(c, "作者", "author", author, authorOpts, func(val string) {
+							renderGitPRFilterMenuSection(c, locale.T("gitAuthor"), "author", author, authorOpts, func(val string) {
 								st.mu.Lock()
 								st.filterAuthor = val
 								st.mu.Unlock()
 								s.invalidate()
 							})
 
-							renderGitPRFilterMenuSection(c, "标签", "label", label, labelOpts, func(val string) {
+							renderGitPRFilterMenuSection(c, locale.T("gitPRLabel"), "label", label, labelOpts, func(val string) {
 								st.mu.Lock()
 								st.filterLabel = val
 								st.mu.Unlock()
 								s.invalidate()
 							})
 
-							renderGitPRFilterMenuSection(c, "目标分支", "base", base, baseOpts, func(val string) {
+							renderGitPRFilterMenuSection(c, locale.T("gitTargetBranch"), "base", base, baseOpts, func(val string) {
 								st.mu.Lock()
 								st.filterBase = val
 								st.mu.Unlock()
@@ -460,13 +477,13 @@ func renderGitPRFilterPopover(c *ui.Context, s *chatState, st *gitPRDialogState)
 								BorderWidth(Hairline, 0, 0, 0).
 								BorderColor(ThemeHairline(c)).
 								Children(func() {
-									ui.Text(c, "隐藏草稿").
+									ui.Text(c, locale.T("gitHideDrafts")).
 										FontSize(uiFont(TypeBody)).
 										TextColor(ThemePrimaryText(c)).
 										Grow(1).
 										SingleLine()
 									on := hideDraft
-									Switch(c, "modal-git-pr-filter-hide-draft", &on, "切换隐藏草稿", func(next bool) {
+									Switch(c, "modal-git-pr-filter-hide-draft", &on, locale.T("gitToggleHideDrafts"), func(next bool) {
 										st.mu.Lock()
 										st.hideDraft = next
 										st.mu.Unlock()
@@ -498,8 +515,8 @@ func renderGitPRFilterMenuSection(c *ui.Context, title, prefix, current string, 
 			renderGitPRFilterSectionLabel(c, title)
 			menuRow(c, menuRowProps{
 				Key:         "modal-git-pr-filter-" + prefix + "-all",
-				Label:       title + "：全部",
-				Title:       "全部",
+				Label:       locale.T("gitPRFilterAllAria", "title", title),
+				Title:       locale.T("gitAll"),
 				Checked:     current == "",
 				Highlighted: current == "",
 				OnClick:     func() { onSelect("") },
@@ -528,13 +545,13 @@ func renderGitPRListEmptyState(c *ui.Context, s *chatState, threadID, view strin
 			Center().
 			Gap(Space3).
 			Children(func() {
-				ui.Text(c, "没有符合筛选条件的 PR").
+				ui.Text(c, locale.T("gitPRNoFilterMatches")).
 					FontSize(uiFont(TypeFootnote)).
 					TextColor(ThemeSecondaryText(c)).
 					SingleLine()
 				Button(c, ButtonOpts{
 					Key:      "modal-git-pr-empty-clear",
-					Text:     "清除筛选",
+					Text:     locale.T("gitPRClearFilters"),
 					Variant:  ButtonSecondary,
 					Size:     ControlSM,
 					Disabled: s == nil,
@@ -549,7 +566,7 @@ func renderGitPRListEmptyState(c *ui.Context, s *chatState, threadID, view strin
 			Height(listH).
 			Center().
 			Children(func() {
-				ui.Text(c, "没有待你评审的 PR").
+				ui.Text(c, locale.T("gitPRNoPendingReviews")).
 					FontSize(uiFont(TypeFootnote)).
 					TextColor(ThemeSecondaryText(c)).
 					SingleLine()

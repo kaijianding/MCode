@@ -2,7 +2,6 @@ package mcodeui
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"strconv"
 	"strings"
@@ -10,6 +9,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/agentconf"
+	"mcode/internal/locale"
 	"mcode/internal/mcp"
 )
 
@@ -90,7 +90,8 @@ func renderMCPCatalogBody(c *ui.Context, st *SettingsState) {
 
 	func() {
 		rowKey := "row-mcp-catalog-search"
-		renderSettingRow(c, rowKey, "搜索预设", func() {
+		searchTitle := locale.T("setExtMcpSearchPresets")
+		renderSettingRow(c, rowKey, searchTitle, func() {
 			textFunc(
 				func(*SettingsState) (string, bool) {
 					catSt.mu.Lock()
@@ -103,8 +104,8 @@ func renderMCPCatalogBody(c *ui.Context, st *SettingsState) {
 					catSt.mu.Unlock()
 					st.invalidate()
 				},
-				"搜索名称、厂商、功能或示例工具",
-			).withWidth(settingsTextFieldWidth).render(c, st, setting{ID: rowKey, Title: "搜索预设"})
+				locale.T("setExtMcpSearchPlaceholder"),
+			).withWidth(settingsTextFieldWidth).render(c, st, setting{ID: rowKey, Title: searchTitle})
 		})
 
 		for _, group := range plan.groups {
@@ -131,7 +132,7 @@ func renderMCPCatalogBody(c *ui.Context, st *SettingsState) {
 			ui.Row(c.Key("mcp-catalog-empty")).
 				Padding(Space5, Space5).
 				Children(func() {
-					ui.Text(c, "没有匹配的预设").
+					ui.Text(c, locale.T("setExtMcpNoMatchingPresets")).
 						FontSize(uiFont(TypeBody)).
 						TextColor(ThemeSecondaryText(c))
 				})
@@ -208,7 +209,7 @@ func renderMCPCatalogCard(
 								st.invalidate()
 							}
 							reprobeBtn.Children(func() {
-								ui.Text(c, "重新检测").
+								ui.Text(c, locale.T("setExtMcpReprobe")).
 									FontSize(uiFont(TypeCaption)).
 									TextColor(ThemeSecondaryText(c))
 							})
@@ -243,9 +244,9 @@ func renderMCPCatalogCard(
 						}
 					}
 					addBtn.Children(func() {
-						label := "添加"
+						label := locale.T("commonAdd")
 						if len(entryVal.Fields) > 0 && isOpen {
-							label = "收起"
+							label = locale.T("setExtCollapse")
 						}
 						ui.Text(c, label).
 							FontSize(uiFont(TypeFootnote)).
@@ -268,7 +269,7 @@ func renderMCPCatalogCard(
 			}
 
 			if len(entryVal.SampleTools) > 0 {
-				ui.Text(c, row.view.sampleLine).
+				ui.Text(c, locale.T("setExtMcpSampleTools", "tools", strings.Join(entryVal.SampleTools, locale.T("setExtListSep")))).
 					FontSize(uiFont(TypeCaption)).
 					TextColor(ThemeSecondaryText(c).Alpha(0.8)).
 					SingleLine()
@@ -295,7 +296,7 @@ func renderMCPCatalogCard(
 								c.OpenURL(entryVal.DocsURL)
 							}
 							docsBtn.Children(func() {
-								ui.Text(c, "文档").
+								ui.Text(c, locale.T("setExtDocs")).
 									FontSize(uiFont(TypeFootnote)).
 									TextColor(ThemeSecondaryText(c))
 							})
@@ -315,7 +316,7 @@ func renderMCPCatalogCard(
 								c.OpenURL(entryVal.KeysURL)
 							}
 							keysBtn.Children(func() {
-								ui.Text(c, "获取密钥").
+								ui.Text(c, locale.T("setExtGetKey")).
 									FontSize(uiFont(TypeFootnote)).
 									TextColor(ThemeAccent(c))
 							})
@@ -386,7 +387,7 @@ func renderMCPCatalogCard(
 									addMCPCatalogEntry(st, catSt, entryVal, client)
 								}
 								saveBtn.Children(func() {
-									ui.Text(c, "保存").
+									ui.Text(c, locale.T("commonSave")).
 										FontSize(uiFont(TypeFootnote)).
 										FontWeight(500).
 										TextColor(ThemeOnAccent(c))
@@ -412,7 +413,7 @@ func renderMCPCatalogCard(
 									st.invalidate()
 								}
 								cancelBtn.Children(func() {
-									ui.Text(c, "取消").
+									ui.Text(c, locale.T("commonCancel")).
 										FontSize(uiFont(TypeFootnote)).
 										TextColor(ThemeSecondaryText(c))
 								})
@@ -531,7 +532,7 @@ func resolveMCPCatalogStatus(
 	client Client,
 ) (label string, color ui.Color, detail string, canReprobe bool) {
 	if srv.URL != "" && client != nil && !mcpServerSignedIn(st, uiSt, srv, client) {
-		return "未登录", ThemeWarning(c), "", false
+		return locale.T("setExtNotSignedIn"), ThemeWarning(c), "", false
 	}
 
 	uiSt.mu.Lock()
@@ -543,12 +544,12 @@ func resolveMCPCatalogStatus(
 
 	switch {
 	case probing:
-		return "连接中…", ThemeAccent(c), "", false
+		return locale.T("setExtConnecting"), ThemeAccent(c), "", false
 	case tools != nil:
-		return fmt.Sprintf("已连接 · %d 个工具", len(tools)), ThemeSuccess(c), "", true
+		return locale.T("setExtMcpConnectedTools", "count", len(tools)), ThemeSuccess(c), "", true
 	case probeErr != "":
-		return "连接失败", ThemeDanger(c), probeErr, true
+		return locale.T("setExtConnectFailed"), ThemeDanger(c), probeErr, true
 	}
 
-	return "连接中…", ThemeAccent(c), "", false
+	return locale.T("setExtConnecting"), ThemeAccent(c), "", false
 }

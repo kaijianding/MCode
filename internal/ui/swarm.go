@@ -14,6 +14,7 @@ import (
 	"github.com/egoist/mygo/ui/markdown"
 	"mcode/internal/config"
 	"mcode/internal/git"
+	"mcode/internal/locale"
 	"mcode/internal/swarm"
 )
 
@@ -491,7 +492,7 @@ func (s *chatState) setSwarmEnabled(enabled bool) {
 
 		_, err := s.client.SetSwarmEnabled(ctx, lid, enabled)
 		if err != nil {
-			s.setToast("设置编排失败: " + err.Error())
+			s.setToast(locale.T("swmErrSetSwarm", "err", err.Error()))
 		} else {
 			s.mu.Lock()
 			projectID := s.projectIDForRememberLocked(lid)
@@ -522,7 +523,7 @@ func (s *chatState) setSwarmPlansOnly(plansOnly bool) {
 
 		_, err := s.client.SetSwarmPlansOnly(ctx, lid, plansOnly)
 		if err != nil {
-			s.setToast("设置主代理只规划失败: " + err.Error())
+			s.setToast(locale.T("swmErrSetPlansOnly", "err", err.Error()))
 		}
 		s.refreshSwarm()
 	}(lead)
@@ -548,7 +549,7 @@ func (s *chatState) stopSwarmBee(beeID string) {
 
 		err := s.client.StopSwarmBee(ctx, lid, hid)
 		if err != nil {
-			s.setToast("停止子代理失败: " + err.Error())
+			s.setToast(locale.T("swmErrStopBee", "err", err.Error()))
 		}
 		s.refreshSwarm()
 	}(lead, beeID)
@@ -574,7 +575,7 @@ func (s *chatState) stopAllSwarmBees() {
 
 		err := s.client.StopAllSwarmBees(ctx, lid)
 		if err != nil {
-			s.setToast("停止全部子代理失败: " + err.Error())
+			s.setToast(locale.T("swmErrStopAllBees", "err", err.Error()))
 		}
 		s.refreshSwarm()
 	}(lead)
@@ -600,7 +601,7 @@ func (s *chatState) clearFinishedSwarmBees() {
 
 		err := s.client.ClearFinishedSwarmBees(ctx, lid)
 		if err != nil {
-			s.setToast("清理已结束子代理失败: " + err.Error())
+			s.setToast(locale.T("swmErrClearFinished", "err", err.Error()))
 		}
 		s.refreshSwarm()
 	}(lead)
@@ -829,7 +830,7 @@ func swarmBeePreview(h SwarmBee) string {
 func swarmProgressText(st SwarmState) string {
 	if len(st.Bees) == 0 {
 		if st.Queued > 0 {
-			return fmt.Sprintf("%d 个排队中", st.Queued)
+			return locale.T("swmQueuedOnly", "count", st.Queued)
 		}
 		return ""
 	}
@@ -844,14 +845,16 @@ func swarmProgressText(st SwarmState) string {
 			failed++
 		}
 	}
-	text := fmt.Sprintf("%d/%d 已结束", done, len(st.Bees))
-	if failed > 0 {
-		text += fmt.Sprintf("，%d 个失败", failed)
+	switch {
+	case failed > 0 && st.Queued > 0:
+		return locale.T("swmProgressDoneFailedQueued", "done", done, "total", len(st.Bees), "failed", failed, "queued", st.Queued)
+	case failed > 0:
+		return locale.T("swmProgressDoneFailed", "done", done, "total", len(st.Bees), "failed", failed)
+	case st.Queued > 0:
+		return locale.T("swmProgressDoneQueued", "done", done, "total", len(st.Bees), "queued", st.Queued)
+	default:
+		return locale.T("swmProgressDone", "done", done, "total", len(st.Bees))
 	}
-	if st.Queued > 0 {
-		text += fmt.Sprintf("，%d 个排队中", st.Queued)
-	}
-	return text
 }
 
 // swarmHasConflicts 检查 bee 是否包含冲突文件。
@@ -1177,12 +1180,12 @@ func renderSwarmHeaderButton(c *ui.Context, s *chatState) {
 	floatShown := swarmFloatVisible(leadID, activeBees)
 	// 等待用户回答的子线程：按钮右上角叠角标，tooltip 说明，点击直接打开对应子线程的浮窗。
 	waitingBees := swarmWaitingBeeIDs(s, activeBees)
-	tooltip := "编排：主代理派发多个子代理并行执行（右键切换工作模式）"
+	tooltip := locale.T("swmHeaderTooltipDefault")
 	if n := len(waitingBees); n > 0 {
-		tooltip = fmt.Sprintf("%d 个子线程在等你回答", n)
+		tooltip = locale.T("swmHeaderTooltipWaiting", "count", n)
 	} else if !isBee && len(activeBees) > 0 {
 		// 无待回答提问时，角标改为显示当前会话的子任务数量，tooltip 同步说明。
-		tooltip = fmt.Sprintf("编排：%d 个子任务（右键切换工作模式）", len(activeBees))
+		tooltip = locale.T("swmHeaderTooltipActive", "count", len(activeBees))
 	}
 
 	haloSpec := swarmHaloStyle(enabled, runningCount, false)
@@ -1192,8 +1195,8 @@ func renderSwarmHeaderButton(c *ui.Context, s *chatState) {
 		Shrink(0).
 		Children(func() {
 			btn := ui.ButtonBase(c.Key("chat-header-swarm-btn")).
-				Label("编排").
-				Value(map[bool]string{true: "开启", false: "关闭"}[on]).
+				Label(locale.T("swmSwarm")).
+				Value(map[bool]string{true: locale.T("swmAutoSwitchOn"), false: locale.T("swmAutoSwitchOff")}[on]).
 				Tooltip(tooltip).
 				Size(ControlMD, ControlMD).
 				Radius(RadiusPill).
@@ -1259,7 +1262,7 @@ func renderSwarmHeaderButton(c *ui.Context, s *chatState) {
 				btn.ContextMenu(func(m *ui.Menu) {
 					current := swarmModeOptionFor(s.threadSwarmMode(selected))
 					for _, opt := range swarmModeOptions {
-						o := opt
+						o := opt.resolved()
 						if m.Item(o.Label).Checked(o.Mode == current.Mode).Chosen() && o.Mode != current.Mode {
 							s.setThreadSwarmMode(selected, o.Mode)
 						}
@@ -1290,7 +1293,7 @@ func renderSwarmHeaderButton(c *ui.Context, s *chatState) {
 			// 右下角 6px 静态运行点：仅在有 bee 运行中时显示，不做任何循环动画。
 			if !isBee && runningCount > 0 {
 				ui.Box(c.Key("chat-header-swarm-running-dot")).
-					Label("运行中").
+					Label(locale.T("swmFilterRunning")).
 					Absolute().
 					Bottom(1.5).
 					Right(1.5).
@@ -1336,44 +1339,44 @@ func swarmHeaderBadgeColors(c *ui.Context, bg ui.Color) (ui.Color, ui.Color) {
 // reviewBeeStatusTag 计算 bee 在审查器中的状态标签文本与语义颜色。
 func reviewBeeStatusTag(c *ui.Context, h SwarmBee) (string, ui.Color) {
 	if len(h.ConflictFiles) > 0 {
-		return "有冲突", ThemeDanger(c)
+		return locale.T("swmReviewConflicts"), ThemeDanger(c)
 	}
 	switch h.ReviewState {
 	case "running":
-		return "审查中", ThemeAccent(c)
+		return locale.T("swmReviewRunning"), ThemeAccent(c)
 	case "rejected":
-		return "审查未通过", ThemeDanger(c)
+		return locale.T("swmReviewRejected"), ThemeDanger(c)
 	case "needs_human":
-		return "待审查", semanticStatusColor(c, semanticWarning)
+		return locale.T("swmReviewPending"), semanticStatusColor(c, semanticWarning)
 	}
 	if h.PendingMerge {
-		return "待审查", semanticStatusColor(c, semanticWarning)
+		return locale.T("swmReviewPending"), semanticStatusColor(c, semanticWarning)
 	}
 	if h.MergeError != "" {
-		return "合并失败", ThemeDanger(c)
+		return locale.T("swmReviewMergeFailed"), ThemeDanger(c)
 	}
 	if h.Merged {
-		return "已合并", ThemeSuccess(c)
+		return locale.T("swmReviewMerged"), ThemeSuccess(c)
 	}
 	if h.MergeDiscarded {
-		return "已放弃", ThemeSecondaryText(c)
+		return locale.T("swmReviewDiscarded"), ThemeSecondaryText(c)
 	}
-	return "已完成", ThemeSuccess(c)
+	return locale.T("swmAutoCompleted"), ThemeSuccess(c)
 }
 
 // reviewLayerLabel 把审查决定层标识转换为界面文案，未知取值原样展示。
 func reviewLayerLabel(layer string) string {
 	switch layer {
 	case "l0":
-		return "L0 确定性检查"
+		return locale.T("swmReviewLayerL0")
 	case "l1":
-		return "L1 规则放行"
+		return locale.T("swmReviewLayerL1")
 	case "l2":
-		return "L2 模型审查"
+		return locale.T("swmReviewLayerL2")
 	case "l3":
-		return "L3 审查会话"
+		return locale.T("swmReviewLayerL3")
 	case "human":
-		return "人工审查"
+		return locale.T("swmReviewLayerHuman")
 	}
 	return layer
 }
@@ -1382,7 +1385,7 @@ func reviewLayerLabel(layer string) string {
 func formatReviewTokenCount(n int, estimated bool) string {
 	count := formatTokenCount(int64(n))
 	if estimated {
-		return "约 " + count + " tokens"
+		return locale.T("swmReviewApproxTokens", "count", count)
 	}
 	return count + " tokens"
 }
@@ -1444,7 +1447,7 @@ func renderSwarmMergeReview(c *ui.Context, s *chatState, st SwarmState) {
 				Margin(0, 0, Space1, 0).
 				Cursor(ui.CursorGrab).
 				Children(func() {
-					ui.Text(c, "合并审查").
+					ui.Text(c, locale.T("swmMergeReviewTitle")).
 						FontSize(uiFont(TypeProse)).
 						FontWeight(600).
 						TextColor(ThemePrimaryText(c))
@@ -1453,10 +1456,10 @@ func renderSwarmMergeReview(c *ui.Context, s *chatState, st SwarmState) {
 
 					Button(c, ButtonOpts{
 						Key:     "swarm-review-close-btn",
-						Text:    "返回",
+						Text:    locale.T("swmBack"),
 						Icon:    IconArrowLeft(),
-						Label:   "关闭",
-						Tooltip: "返回汇总列表",
+						Label:   locale.T("commonClose"),
+						Tooltip: locale.T("swmBackToSummaryTip"),
 						Variant: ButtonGhost,
 						Size:    ControlSM,
 						OnClick: func() {
@@ -1471,7 +1474,7 @@ func renderSwarmMergeReview(c *ui.Context, s *chatState, st SwarmState) {
 				ui.Row(c.Key("swarm-review-no-bees")).
 					Padding(Space3, 0).
 					Children(func() {
-						ui.Text(c, "暂无可合并审查的子代理").
+						ui.Text(c, locale.T("swmNoReviewBees")).
 							FontSize(uiFont(TypeBody)).
 							TextColor(ThemeSecondaryText(c))
 					})
@@ -1492,7 +1495,7 @@ func renderSwarmMergeReview(c *ui.Context, s *chatState, st SwarmState) {
 						tagText, tagColor := reviewBeeStatusTag(c, beeItem)
 						displayName := beeItem.Name
 						if displayName == "" {
-							displayName = fmt.Sprintf("子代理 #%d", beeItem.Index)
+							displayName = locale.T("swmBeeIndexed", "index", beeItem.Index)
 						}
 
 						tabBtn := ui.ButtonBase(c.Key("swarm-review-tab-"+beeItem.ThreadID)).
@@ -1549,7 +1552,7 @@ func renderSwarmMergeReview(c *ui.Context, s *chatState, st SwarmState) {
 				beeSnapshot := *curBee
 				var warningNotice, metaText, reasonText, concernsTitle string
 				if beeSnapshot.ReviewState == "rejected" {
-					warningNotice = "改动未合入，补丁已保留，可让主代理派子代理按审查意见返工"
+					warningNotice = locale.T("swmReviewRejectedWarning")
 				}
 				if beeSnapshot.ReviewLayer != "" {
 					metaText = reviewLayerLabel(beeSnapshot.ReviewLayer)
@@ -1558,33 +1561,34 @@ func renderSwarmMergeReview(c *ui.Context, s *chatState, st SwarmState) {
 					}
 				}
 				if beeSnapshot.ReviewReason != "" {
-					reasonLabel := "审查模型意见："
 					if beeSnapshot.ReviewState == "rejected" {
-						reasonLabel = "审查意见："
+						reasonText = locale.T("swmReviewFeedbackPrefix", "reason", beeSnapshot.ReviewReason)
+					} else {
+						reasonText = locale.T("swmReviewModelFeedbackPrefix", "reason", beeSnapshot.ReviewReason)
 					}
-					reasonText = reasonLabel + beeSnapshot.ReviewReason
 				}
 				concerns := swarm.DisplayReviewConcerns(beeSnapshot.ReviewConcerns)
 				if len(concerns) > 0 {
-					concernsTitle = "审查疑点"
+					concernsTitle = locale.T("swmReviewConcerns")
 				}
 				var errLines []string
 				if len(beeSnapshot.ConflictFiles) > 0 {
-					errLines = append(errLines, "冲突文件: "+strings.Join(beeSnapshot.ConflictFiles, ", "))
+					errLines = append(errLines, locale.T("swmConflictFilesLine", "files", strings.Join(beeSnapshot.ConflictFiles, ", ")))
 				}
 				if beeSnapshot.MergeError != "" {
-					errLines = append(errLines, "合并错误: "+beeSnapshot.MergeError)
+					errLines = append(errLines, locale.T("swmMergeErrorLine", "err", beeSnapshot.MergeError))
 				}
 				var footerAction func()
 				if beeSnapshot.ReviewThreadID != "" {
 					reviewThreadID := beeSnapshot.ReviewThreadID
 					footerAction = func() {
+						viewReviewThread := locale.T("swmViewReviewThread")
 						Button(c, ButtonOpts{
 							Key:     "swarm-review-open-review-thread-btn",
-							Text:    "查看审查会话",
+							Text:    viewReviewThread,
 							Icon:    IconEye(),
-							Label:   "查看审查会话",
-							Tooltip: "查看审查会话",
+							Label:   viewReviewThread,
+							Tooltip: viewReviewThread,
 							Size:    ControlSM,
 							Variant: ButtonGhost,
 							OnClick: func() {
@@ -1604,7 +1608,7 @@ func renderSwarmMergeReview(c *ui.Context, s *chatState, st SwarmState) {
 							AlignItems(ui.Center).
 							Gap(Space2).
 							Children(func() {
-								fileCountText := fmt.Sprintf("%d 个改动文件", len(reviewFiles))
+								fileCountText := locale.T("swmChangedFilesCount", "count", len(reviewFiles))
 								ui.Text(c, fileCountText).
 									FontSize(uiFont(TypeBody)).
 									FontWeight(500).
@@ -1633,12 +1637,12 @@ func renderSwarmMergeReview(c *ui.Context, s *chatState, st SwarmState) {
 
 								switch {
 								case beeSnapshot.ReviewState == "running":
-									ui.Text(c, "审查模型正在审查…").
+									ui.Text(c, locale.T("swmReviewModelReviewing")).
 										FontSize(uiFont(TypeFootnote)).
 										TextColor(ThemeAccent(c)).
 										Shrink(0)
 								case beeSnapshot.ReviewState == "rejected":
-									ui.Text(c, "审查未通过").
+									ui.Text(c, locale.T("swmReviewRejected")).
 										FontSize(uiFont(TypeFootnote)).
 										FontWeight(500).
 										TextColor(ThemeDanger(c)).
@@ -1646,13 +1650,13 @@ func renderSwarmMergeReview(c *ui.Context, s *chatState, st SwarmState) {
 								case beeSnapshot.PendingMerge:
 									// 审批操作按钮由下方共享审批栏统一渲染
 								case beeSnapshot.Merged:
-									ui.Text(c, "已合并").
+									ui.Text(c, locale.T("swmReviewMerged")).
 										FontSize(uiFont(TypeFootnote)).
 										FontWeight(500).
 										TextColor(ThemeSuccess(c)).
 										Shrink(0)
 								case beeSnapshot.MergeDiscarded:
-									ui.Text(c, "已放弃合并").
+									ui.Text(c, locale.T("swmMergeDiscarded")).
 										FontSize(uiFont(TypeFootnote)).
 										TextColor(ThemeSecondaryText(c)).
 										Shrink(0)
@@ -1666,11 +1670,12 @@ func renderSwarmMergeReview(c *ui.Context, s *chatState, st SwarmState) {
 								}
 
 								// 把当前选中的 bee 弹出为独立窗口
+								openNewWin := locale.T("swmOpenInNewWindow")
 								IconButton(c, IconButtonProps{
 									Key:     "swarm-review-pop-out-btn",
 									Icon:    IconSquareArrowOutUpRight(),
-									Label:   "在独立窗口中打开",
-									Tooltip: "在独立窗口中打开",
+									Label:   openNewWin,
+									Tooltip: openNewWin,
 									Size:    ControlSM,
 									Variant: ButtonGhost,
 									OnClick: func() {
@@ -1681,15 +1686,17 @@ func renderSwarmMergeReview(c *ui.Context, s *chatState, st SwarmState) {
 
 						if beeSnapshot.PendingMerge && beeSnapshot.ReviewState != "running" && beeSnapshot.ReviewState != "rejected" {
 							approveDisabled := reviewLoading || len(reviewFiles) == 0
+							approveLabel := locale.T("swmApproveMerge")
+							discardLabel := locale.T("swmDiscard")
 							renderChangeReviewApprovalBar(c, "swarm-review-"+beeSnapshot.ThreadID, changeReviewApprovalBarOpts{
 								Busy:         reviewBusy,
 								BusyKey:      "swarm-panel-run-merge-busy-" + beeSnapshot.ThreadID,
-								BusyText:     "处理中…",
+								BusyText:     locale.T("swmProcessingDots"),
 								PrimaryFirst: true,
 								Primary: &changeReviewApprovalAction{
 									Key:      "swarm-review-approve-btn",
-									Text:     "批准合并",
-									Label:    "批准合并",
+									Text:     approveLabel,
+									Label:    approveLabel,
 									Variant:  ButtonPrimary,
 									Size:     ControlSM,
 									Disabled: approveDisabled,
@@ -1702,8 +1709,8 @@ func renderSwarmMergeReview(c *ui.Context, s *chatState, st SwarmState) {
 								},
 								Secondary: &changeReviewApprovalAction{
 									Key:     "swarm-review-discard-btn",
-									Text:    "放弃",
-									Label:   "放弃",
+									Text:    discardLabel,
+									Label:   discardLabel,
 									Variant: ButtonDanger,
 									Size:    ControlSM,
 									OnClick: func() {
@@ -1736,9 +1743,9 @@ func renderSwarmMergeReview(c *ui.Context, s *chatState, st SwarmState) {
 			renderChangeReviewDiff(c, "swarm-review-diff", changeReview, changeReviewDiffOpts{
 				Files:              reviewFiles,
 				Loading:            reviewLoading,
-				LoadingText:        "加载中…",
+				LoadingText:        locale.T("commonLoading"),
 				Err:                reviewErr,
-				EmptyText:          "无改动",
+				EmptyText:          locale.T("swmNoChanges"),
 				OnRetry:            func() { s.selectSwarmReviewBee(curBeeID) },
 				MaxExpandedDefault: changeReviewDefaultMaxExpand,
 				ShowReadToggle:     true,
@@ -1793,13 +1800,13 @@ func swarmFilterBees(bees []SwarmBee, filter swarmPanelFilter) []SwarmBee {
 func swarmFilterEmptyText(filter swarmPanelFilter) string {
 	switch filter {
 	case swarmFilterRunning:
-		return "无运行中子代理"
+		return locale.T("swmFilterEmptyRunning")
 	case swarmFilterReview:
-		return "无待审查子代理"
+		return locale.T("swmFilterEmptyReview")
 	case swarmFilterFinished:
-		return "无已结束子代理"
+		return locale.T("swmFilterEmptyFinished")
 	default:
-		return "暂无子代理"
+		return locale.T("swmNoBees")
 	}
 }
 
@@ -1807,16 +1814,16 @@ func swarmPanelHeaderSummary(st SwarmState) string {
 	_, running, review, _ := swarmFilterCounts(st.Bees)
 	var parts []string
 	if running > 0 {
-		parts = append(parts, fmt.Sprintf("%d 运行", running))
+		parts = append(parts, locale.T("swmSummaryRunning", "count", running))
 	}
 	if review > 0 {
-		parts = append(parts, fmt.Sprintf("%d 待审", review))
+		parts = append(parts, locale.T("swmSummaryReview", "count", review))
 	}
 	if len(parts) == 0 && len(st.Bees) > 0 {
-		parts = append(parts, fmt.Sprintf("%d 个", len(st.Bees)))
+		parts = append(parts, locale.T("swmSummaryTotal", "count", len(st.Bees)))
 	}
 	if st.Queued > 0 {
-		parts = append(parts, fmt.Sprintf("%d 排队", st.Queued))
+		parts = append(parts, locale.T("swmSummaryQueued", "count", st.Queued))
 	}
 	return strings.Join(parts, " · ")
 }
@@ -1834,7 +1841,7 @@ func renderSwarmPanelHeader(c *ui.Context, s *chatState, isLoading bool, errMsg 
 		BorderColor(ThemeBorder(c)).
 		Cursor(ui.CursorGrab).
 		Children(func() {
-			ui.Text(c, "子代理汇总").
+			ui.Text(c, locale.T("swmPanelTitle")).
 				FontSize(uiFont(TypeProse)).
 				FontWeight(600).
 				TextColor(ThemePrimaryText(c)).
@@ -1857,11 +1864,12 @@ func renderSwarmPanelHeader(c *ui.Context, s *chatState, isLoading bool, errMsg 
 
 			if normalReady && !reviewOpen {
 				if beeID := swarmPopOutBeeID(st); beeID != "" {
+					openNewWin := locale.T("swmOpenInNewWindow")
 					IconButton(c, IconButtonProps{
 						Key:     "swarm-pop-out-btn",
 						Icon:    IconSquareArrowOutUpRight(),
-						Label:   "在独立窗口中打开",
-						Tooltip: "在独立窗口中打开",
+						Label:   openNewWin,
+						Tooltip: openNewWin,
 						Size:    ControlSM,
 						Variant: ButtonGhost,
 						OnClick: func() {
@@ -1871,11 +1879,12 @@ func renderSwarmPanelHeader(c *ui.Context, s *chatState, isLoading bool, errMsg 
 				}
 			}
 
+			closePanelA11y := locale.T("swmClosePanelA11y")
 			IconButton(c, IconButtonProps{
 				Key:     "swarm-panel-close-btn",
 				Icon:    IconX(),
-				Label:   "关闭汇总面板",
-				Tooltip: "关闭汇总面板",
+				Label:   closePanelA11y,
+				Tooltip: closePanelA11y,
 				Size:    ControlSM,
 				Variant: ButtonGhost,
 				OnClick: func() {
@@ -1923,12 +1932,13 @@ func renderSwarmPanelToolbar(c *ui.Context, s *chatState, hp *swarmPanelState, s
 							plansVariant = ButtonSecondary
 							plansIcon = IconCheck()
 						}
+						plansOnly := locale.T("swmPlansOnly")
 						Button(c, ButtonOpts{
 							Key:      "swarm-plans-only-btn",
-							Text:     "只规划",
+							Text:     plansOnly,
 							Icon:     plansIcon,
-							Label:    "只规划",
-							Tooltip:  "仅允许主代理规划，不直接写文件",
+							Label:    plansOnly,
+							Tooltip:  locale.T("swmPlansOnlyTip"),
 							Variant:  plansVariant,
 							Size:     ControlXS,
 							Disabled: s.swarmActionBusy("plans"),
@@ -1939,15 +1949,15 @@ func renderSwarmPanelToolbar(c *ui.Context, s *chatState, hp *swarmPanelState, s
 						})
 					}
 
-					toggleLabel := "开启"
+					toggleLabel := locale.T("swmToggleOn")
 					if st.Enabled {
-						toggleLabel = "关闭"
+						toggleLabel = locale.T("swmToggleOff")
 					}
 					Button(c, ButtonOpts{
 						Key:      "swarm-toggle-btn",
 						Text:     toggleLabel,
 						Label:    toggleLabel,
-						Tooltip:  "开启或关闭多子代理编排",
+						Tooltip:  locale.T("swmToggleSwarmTip"),
 						Variant:  ButtonSecondary,
 						Size:     ControlXS,
 						Disabled: s.swarmActionBusy("enabled"),
@@ -1958,11 +1968,12 @@ func renderSwarmPanelToolbar(c *ui.Context, s *chatState, hp *swarmPanelState, s
 					})
 
 					if hasRunning {
+						stopAll := locale.T("swmStopAll")
 						Button(c, ButtonOpts{
 							Key:      "swarm-stop-all-btn",
-							Text:     "停止全部",
-							Label:    "停止全部",
-							Tooltip:  "停止全部运行中子代理",
+							Text:     stopAll,
+							Label:    stopAll,
+							Tooltip:  locale.T("swmStopAllTip"),
 							Variant:  ButtonDanger,
 							Size:     ControlXS,
 							Disabled: s.swarmActionBusy("stop-all"),
@@ -1974,11 +1985,12 @@ func renderSwarmPanelToolbar(c *ui.Context, s *chatState, hp *swarmPanelState, s
 					}
 
 					if hasFinished {
+						clearFinished := locale.T("swmClearFinished")
 						Button(c, ButtonOpts{
 							Key:      "swarm-clear-finished-btn",
-							Text:     "清理已结束",
-							Label:    "清理已结束",
-							Tooltip:  "清理已结束的子代理记录",
+							Text:     clearFinished,
+							Label:    clearFinished,
+							Tooltip:  locale.T("swmClearFinishedTip"),
 							Variant:  ButtonGhost,
 							Size:     ControlXS,
 							Disabled: s.swarmActionBusy("clear"),
@@ -1997,10 +2009,10 @@ func renderSwarmPanelToolbar(c *ui.Context, s *chatState, hp *swarmPanelState, s
 					selected = 0
 				}
 				SegmentedFill(c, "swarm-panel-filter", &selected, []Segment{
-					{Label: "全部", Count: allCount},
-					{Label: "运行中", Count: runningCount},
-					{Label: "待审查", Count: reviewCount},
-					{Label: "已结束", Count: finishedCount},
+					{Label: locale.T("swmAll"), Count: allCount},
+					{Label: locale.T("swmFilterRunning"), Count: runningCount},
+					{Label: locale.T("swmStatusWaitingReview"), Count: reviewCount},
+					{Label: locale.T("swmFilterFinished"), Count: finishedCount},
 				}, func(idx int) {
 					swarmPanelMu.Lock()
 					hp.filter = swarmPanelFilter(idx)
@@ -2114,11 +2126,12 @@ func renderSwarmPanel(c *ui.Context, s *chatState) {
 										TextColor(ThemeDanger(c)).
 										MinWidth(0).
 										Shrink(1)
+									retryLabel := locale.T("commonRetry")
 									Button(c, ButtonOpts{
 										Key:     "swarm-retry-btn",
-										Text:    "重试",
-										Label:   "重试",
-										Tooltip: "重新加载子代理状态",
+										Text:    retryLabel,
+										Label:   retryLabel,
+										Tooltip: locale.T("swmRetryReloadSwarmTip"),
 										Variant: ButtonGhost,
 										Size:    ControlXS,
 										OnClick: func() {
@@ -2136,7 +2149,7 @@ func renderSwarmPanel(c *ui.Context, s *chatState) {
 								Radius(RadiusSM).
 								Background(ThemeHover(c)).
 								Children(func() {
-									ui.Text(c, "编排不可用：需要安装 git").
+									ui.Text(c, locale.T("swmUnavailableNoGit")).
 										FontSize(uiFont(TypeBody)).
 										TextColor(ThemeSecondaryText(c))
 								})
@@ -2148,9 +2161,9 @@ func renderSwarmPanel(c *ui.Context, s *chatState) {
 							if len(leadShort) > 8 {
 								leadShort = leadShort[:8]
 							}
-							desc := "这是子代理会话，由主代理统一管理"
+							desc := locale.T("swmIsBeeNotice")
 							if leadShort != "" {
-								desc += " (" + leadShort + ")"
+								desc = locale.T("swmIsBeeNoticeWithLead", "lead", leadShort)
 							}
 							ui.Row(c.Key("swarm-is-bee-row")).
 								FillWidth().
@@ -2197,10 +2210,10 @@ func renderSwarmPanel(c *ui.Context, s *chatState) {
 		Key:          modalDragSwarmDiscard,
 		Open:         discardOpen,
 		Tone:         ConfirmDanger,
-		Title:        "放弃这些改动？",
-		Body:         "子代理的改动不会合入工作区，此操作不可撤销",
-		ConfirmLabel: "放弃改动",
-		CancelLabel:  "取消",
+		Title:        locale.T("swmDiscardChangesTitle"),
+		Body:         locale.T("swmDiscardChangesBody"),
+		ConfirmLabel: locale.T("swmDiscardChanges"),
+		CancelLabel:  locale.T("commonCancel"),
 		OnConfirm: func() {
 			swarmPanelMu.Lock()
 			hp.discardConfirmOpen = false
@@ -2234,7 +2247,7 @@ func renderSwarmNormal(c *ui.Context, s *chatState, st SwarmState) {
 		ui.Row(c.Key("swarm-empty-bees")).
 			Padding(Space3, 0).
 			Children(func() {
-				ui.Text(c, "暂无子代理").
+				ui.Text(c, locale.T("swmNoBees")).
 					FontSize(uiFont(TypeBody)).
 					TextColor(ThemeSecondaryText(c))
 			})
@@ -2389,16 +2402,16 @@ func renderSwarmBeeRow(c *ui.Context, s *chatState, h SwarmBee, idx int) {
 									BorderColor(ThemeAccent(c).Alpha(0.5)).
 									Radius(RadiusXS).
 									Padding(Space0, Space1).
-									Tooltip("用户在消息里点名了这个模型").
+									Tooltip(locale.T("swmDirectModelTip")).
 									Children(func() {
-										ui.Text(c, "指定模型").
+										ui.Text(c, locale.T("swmDirectModelTag")).
 											FontSize(uiFont(TypeCaption)).
 											TextColor(ThemeAccent(c))
 									})
 							}
 
 							// tokens & toolCalls
-							usageText := fmt.Sprintf("%s tokens · %d 工具调用", formatTokenCount(int64(h.Tokens)), h.ToolCalls)
+							usageText := locale.T("swmUsageTools", "tokens", formatTokenCount(int64(h.Tokens)), "tools", h.ToolCalls)
 							ui.Text(c, usageText).
 								FontSize(uiFont(TypeCaption)).
 								TextColor(ThemeSecondaryText(c))
@@ -2409,9 +2422,9 @@ func renderSwarmBeeRow(c *ui.Context, s *chatState, h SwarmBee, idx int) {
 									Padding(Space0, Space1).
 									Radius(RadiusXS).
 									Background(ThemeDanger(c).Alpha(0.15)).
-									Tooltip("只读档子代理改动了文件，改动已丢弃，未合并").
+									Tooltip(locale.T("swmReadOnlyViolationTip")).
 									Children(func() {
-										ui.Text(c, "越权写入").
+										ui.Text(c, locale.T("swmReadOnlyViolationTag")).
 											FontSize(uiFont(TypeCaption)).
 											FontWeight(600).
 											TextColor(ThemeDanger(c))
@@ -2431,7 +2444,7 @@ func renderSwarmBeeRow(c *ui.Context, s *chatState, h SwarmBee, idx int) {
 									Gap(Space1).
 									AlignItems(ui.Center).
 									Background(badgeColor.Alpha(0.15)).
-									Tooltip("可信度：" + h.Credibility.Summary).
+									Tooltip(locale.T("swmCredibilityTooltip", "summary", h.Credibility.Summary)).
 									Children(func() {
 										ui.Icon(c, badgeIcon).
 											Size(10, 10).
@@ -2450,7 +2463,7 @@ func renderSwarmBeeRow(c *ui.Context, s *chatState, h SwarmBee, idx int) {
 									Radius(RadiusXS).
 									Background(ThemeAccent(c).Alpha(0.15)).
 									Children(func() {
-										ui.Text(c, "审查中").
+										ui.Text(c, locale.T("swmReviewRunning")).
 											FontSize(uiFont(TypeCaption)).
 											TextColor(ThemeAccent(c))
 									})
@@ -2460,7 +2473,7 @@ func renderSwarmBeeRow(c *ui.Context, s *chatState, h SwarmBee, idx int) {
 									Radius(RadiusXS).
 									Background(ThemeDanger(c).Alpha(0.15)).
 									Children(func() {
-										ui.Text(c, "审查未通过").
+										ui.Text(c, locale.T("swmReviewRejected")).
 											FontSize(uiFont(TypeCaption)).
 											TextColor(ThemeDanger(c))
 									})
@@ -2470,7 +2483,7 @@ func renderSwarmBeeRow(c *ui.Context, s *chatState, h SwarmBee, idx int) {
 									Radius(RadiusXS).
 									Background(ThemeAccent(c).Alpha(0.15)).
 									Children(func() {
-										ui.Text(c, "待审查").
+										ui.Text(c, locale.T("swmStatusWaitingReview")).
 											FontSize(uiFont(TypeCaption)).
 											TextColor(ThemeAccent(c))
 									})
@@ -2483,7 +2496,7 @@ func renderSwarmBeeRow(c *ui.Context, s *chatState, h SwarmBee, idx int) {
 									Radius(RadiusXS).
 									Background(ThemeSuccess(c).Alpha(0.15)).
 									Children(func() {
-										ui.Text(c, "已合并").
+										ui.Text(c, locale.T("swmReviewMerged")).
 											FontSize(uiFont(TypeCaption)).
 											TextColor(ThemeSuccess(c))
 									})
@@ -2496,7 +2509,7 @@ func renderSwarmBeeRow(c *ui.Context, s *chatState, h SwarmBee, idx int) {
 									Radius(RadiusXS).
 									Background(ThemeSecondaryText(c).Alpha(0.15)).
 									Children(func() {
-										ui.Text(c, "已放弃合并").
+										ui.Text(c, locale.T("swmMergeDiscarded")).
 											FontSize(uiFont(TypeCaption)).
 											TextColor(ThemeSecondaryText(c))
 									})
@@ -2515,7 +2528,7 @@ func renderSwarmBeeRow(c *ui.Context, s *chatState, h SwarmBee, idx int) {
 
 					// conflict files line in error color
 					if len(h.ConflictFiles) > 0 {
-						conflictText := "冲突文件: " + strings.Join(h.ConflictFiles, ", ")
+						conflictText := locale.T("swmConflictFilesLine", "files", strings.Join(h.ConflictFiles, ", "))
 						ui.Text(c, conflictText).
 							FontSize(uiFont(TypeFootnote)).
 							TextColor(ThemeDanger(c)).
@@ -2525,7 +2538,7 @@ func renderSwarmBeeRow(c *ui.Context, s *chatState, h SwarmBee, idx int) {
 
 					// MergeError in error color
 					if h.MergeError != "" {
-						ui.Text(c, "合并错误: "+h.MergeError).
+						ui.Text(c, locale.T("swmMergeErrorLine", "err", h.MergeError)).
 							FontSize(uiFont(TypeFootnote)).
 							TextColor(ThemeDanger(c)).
 							Wrap().
@@ -2540,11 +2553,12 @@ func renderSwarmBeeRow(c *ui.Context, s *chatState, h SwarmBee, idx int) {
 			Children(func() {
 				// 审查 / 查看改动 / 停止 / 独立窗口 按钮
 				if h.PendingMerge || h.ReviewState == "rejected" {
+					reviewLabel := locale.T("swmReviewAction")
 					Button(c, ButtonOpts{
 						Key:     key + "-review-btn",
-						Text:    "审查",
-						Label:   "审查",
-						Tooltip: "进入合并审查",
+						Text:    reviewLabel,
+						Label:   reviewLabel,
+						Tooltip: locale.T("swmReviewActionTip"),
 						Variant: ButtonPrimary,
 						Size:    ControlXS,
 						OnClick: func() {
@@ -2552,11 +2566,12 @@ func renderSwarmBeeRow(c *ui.Context, s *chatState, h SwarmBee, idx int) {
 						},
 					})
 				} else if (h.Merged || len(h.ConflictFiles) > 0) && (h.Status == "completed" || h.Status == "failed") {
+					viewDiffLabel := locale.T("swmViewDiffAction")
 					Button(c, ButtonOpts{
 						Key:     key + "-view-diff-btn",
-						Text:    "查看改动",
-						Label:   "查看改动",
-						Tooltip: "查看子代理改动",
+						Text:    viewDiffLabel,
+						Label:   viewDiffLabel,
+						Tooltip: locale.T("swmViewDiffActionTip"),
 						Variant: ButtonSecondary,
 						Size:    ControlXS,
 						OnClick: func() {
@@ -2566,11 +2581,12 @@ func renderSwarmBeeRow(c *ui.Context, s *chatState, h SwarmBee, idx int) {
 				}
 
 				if h.Status == "running" {
+					stopLabel := locale.T("swmStopAction")
 					Button(c, ButtonOpts{
 						Key:      key + "-stop-btn",
-						Text:     "停止",
-						Label:    "停止",
-						Tooltip:  "停止子代理",
+						Text:     stopLabel,
+						Label:    stopLabel,
+						Tooltip:  locale.T("swmStopActionTip"),
 						Variant:  ButtonDanger,
 						Size:     ControlXS,
 						Disabled: s.swarmActionBusy("stop:" + h.ThreadID),
@@ -2583,8 +2599,8 @@ func renderSwarmBeeRow(c *ui.Context, s *chatState, h SwarmBee, idx int) {
 					IconButton(c, IconButtonProps{
 						Key:     key + "-popout-btn",
 						Icon:    IconSquareArrowOutUpRight(),
-						Label:   "在独立窗口中打开 " + h.Name,
-						Tooltip: "在独立窗口中打开",
+						Label:   locale.T("swmOpenBeeInNewWindowA11y", "name", h.Name),
+						Tooltip: locale.T("swmOpenInNewWindow"),
 						Size:    ControlXS,
 						Variant: ButtonGhost,
 						OnClick: func() {
@@ -2924,6 +2940,21 @@ func parseSwarmReport(text string) (title string, entries []swarmReportEntry) {
 	return title, entries
 }
 
+func swarmReportEntryStatusLabel(status string) string {
+	switch status {
+	case "已完成":
+		return locale.T("swmAutoCompleted")
+	case "失败":
+		return locale.T("swmAutoRunStatusFailed")
+	case "已停止":
+		return locale.T("swmStatusStopped")
+	case "运行中":
+		return locale.T("swmFilterRunning")
+	default:
+		return status
+	}
+}
+
 // swarmReportStatusSummary 按状态计数生成如 "2 已完成 · 1 失败" 的汇总文本。
 // 顺序依次为已完成、失败、已停止、运行中，计数为 0 的跳过。
 func swarmReportStatusSummary(entries []swarmReportEntry) string {
@@ -2936,7 +2967,7 @@ func swarmReportStatusSummary(entries []swarmReportEntry) string {
 	var parts []string
 	for _, status := range order {
 		if c := counts[status]; c > 0 {
-			parts = append(parts, fmt.Sprintf("%d %s", c, status))
+			parts = append(parts, locale.T("swmReportStatusItem", "count", c, "status", swarmReportEntryStatusLabel(status)))
 		}
 	}
 	return strings.Join(parts, " · ")
@@ -3098,18 +3129,18 @@ func swarmReportStatusColor(c *ui.Context, status string) ui.Color {
 func swarmReportPillText(e swarmReportEntry) string {
 	name := strings.TrimSpace(e.Name)
 	if name == "" {
-		name = "子代理"
+		name = locale.T("swmBee")
 	}
 	switch e.Status {
 	case "失败":
-		return name + " 失败"
+		return locale.T("swmReportPillFailed", "name", name)
 	case "已停止":
-		return name + " 已停止"
+		return locale.T("swmReportPillStopped", "name", name)
 	default:
 		if headline := swarmReportHeadline(e.Summary); headline != "" {
 			return headline
 		}
-		return name + " 已完成工作"
+		return locale.T("swmReportPillCompleted", "name", name)
 	}
 }
 
@@ -3126,8 +3157,9 @@ func renderSwarmReportAvatar(c *ui.Context, key, name string, size, fontSize flo
 func renderSwarmReportCopyButton(c *ui.Context, s *chatState, key, text string) {
 	copyKey := key + "-copy"
 	copied := copyFeedbackActive(copyKey, time.Now())
+	copyReport := locale.T("swmCopyReport")
 	CopyButton(c, CopyButtonProps{
-		Key: copyKey, Label: "复制汇报", Tooltip: "复制汇报", Mode: CopyIcon, Copied: copied,
+		Key: copyKey, Label: copyReport, Tooltip: copyReport, Mode: CopyIcon, Copied: copied,
 		Value: func() string { return text }, OnCopy: func() { markCopyFeedback(s, copyKey) },
 	})
 }
@@ -3137,17 +3169,18 @@ func renderSwarmReportCopyTextButton(c *ui.Context, s *chatState, key, text stri
 	copyKey := key + "-copy"
 	copied := copyFeedbackActive(copyKey, time.Now())
 	icon := IconCopy()
-	btnText := "复制汇报"
+	copyReport := locale.T("swmCopyReport")
+	btnText := copyReport
 	if copied {
 		icon = IconCheck()
-		btnText = "已复制"
+		btnText = locale.T("commonCopied")
 	}
 	Button(c, ButtonOpts{
 		Key:     copyKey,
 		Icon:    icon,
 		Text:    btnText,
-		Label:   "复制汇报",
-		Tooltip: "复制汇报",
+		Label:   copyReport,
+		Tooltip: copyReport,
 		Variant: ButtonGhost,
 		Size:    ControlSM,
 		OnClick: func() {
@@ -3241,10 +3274,10 @@ func renderSwarmReportMessageCapsules(c *ui.Context, s *chatState, hp *swarmPane
 	if len(entries) == 0 {
 		label := title
 		if label == "" {
-			label = "子代理汇报"
+			label = locale.T("swmBeeReportTitle")
 		}
 		renderSwarmReportCapsule(c, s, hp, m.ID, swarmCapsuleView{
-			Label:       "子代理汇报详情",
+			Label:       locale.T("swmBeeReportDetailA11y"),
 			Name:        label,
 			Text:        label,
 			StatusColor: ThemeSecondaryText(c),
@@ -3275,7 +3308,7 @@ func renderSwarmReportMessageCapsules(c *ui.Context, s *chatState, hp *swarmPane
 		}
 		chipColor, chipName, chipReadOnly := resolveSwarmReportTier(c, s, tier)
 		renderSwarmReportCapsule(c, s, hp, key, swarmCapsuleView{
-			Label:        "子代理汇报详情",
+			Label:        locale.T("swmBeeReportDetailA11y"),
 			Name:         entry.Name,
 			Text:         swarmReportPillText(entry),
 			StatusColor:  swarmReportStatusColor(c, entry.Status),
@@ -3523,12 +3556,12 @@ func renderSwarmReportPopoverHeader(c *ui.Context, p swarmReportPopoverHeaderPro
 						}
 						if p.ToolCalls > 0 {
 							renderSeg("tools", func() {
-								captionText(fmt.Sprintf("%d 次工具调用", p.ToolCalls), ThemeSecondaryText(c))
+								captionText(locale.T("swmReportToolCalls", "count", p.ToolCalls), ThemeSecondaryText(c))
 							})
 						}
 						if p.FileCount > 0 {
 							renderSeg("files", func() {
-								captionText(fmt.Sprintf("%d 个文件", p.FileCount), ThemeSecondaryText(c))
+								captionText(locale.T("swmReportFiles", "count", p.FileCount), ThemeSecondaryText(c))
 							})
 						}
 						if p.LinesAdded+p.LinesDeleted > 0 {
@@ -3565,9 +3598,9 @@ func renderSwarmReportPopoverHeader(c *ui.Context, p swarmReportPopoverHeaderPro
 								Radius(RadiusXS).
 								Padding(Space0, Space1).
 								Shrink(0).
-								Tooltip("用户在消息里点名了这个模型").
+								Tooltip(locale.T("swmDirectModelTip")).
 								Children(func() {
-									ui.Text(c, "指定模型").
+									ui.Text(c, locale.T("swmDirectModelTag")).
 										FontSize(uiFont(TypeCaption)).
 										TextColor(ThemeAccent(c)).
 										SingleLine().
@@ -3582,7 +3615,7 @@ func renderSwarmReportPopoverHeader(c *ui.Context, p swarmReportPopoverHeaderPro
 								Shrink(0).
 								Tooltip(p.Violation).
 								Children(func() {
-									ui.Text(c, "越权写入").
+									ui.Text(c, locale.T("swmReadOnlyViolationTag")).
 										FontSize(uiFont(TypeCaption)).
 										FontWeight(600).
 										TextColor(ThemeDanger(c)).
@@ -3709,7 +3742,7 @@ func renderSwarmReportEntryCard(c *ui.Context, s *chatState, hp *swarmPanelState
 	isDirectModel := e.DirectModel || (matchedBee != nil && matchedBee.DirectModel)
 	violation := e.Violation
 	if violation == "" && matchedBee != nil && matchedBee.ReadOnlyViolation {
-		violation = "只读档子代理改动了文件，改动已丢弃，未合并"
+		violation = locale.T("swmReadOnlyViolationTip")
 	}
 
 	statusColor := ThemeSecondaryText(c)
@@ -3753,12 +3786,13 @@ func renderSwarmReportEntryCard(c *ui.Context, s *chatState, hp *swarmPanelState
 		}
 		renderActions = func() {
 			if beeThreadID != "" {
+				openFloatLabel := locale.T("swmOpenFloat")
 				Button(c, ButtonOpts{
 					Key:     cardKey + "-open-float-btn",
 					Icon:    IconPanelLeft(),
-					Text:    "打开浮窗",
-					Label:   "打开浮窗",
-					Tooltip: "打开子代理浮窗",
+					Text:    openFloatLabel,
+					Label:   openFloatLabel,
+					Tooltip: locale.T("swmOpenFloatTip"),
 					Variant: ButtonSecondary,
 					Size:    ControlSM,
 					OnClick: func() {
@@ -3770,12 +3804,13 @@ func renderSwarmReportEntryCard(c *ui.Context, s *chatState, hp *swarmPanelState
 						}
 					},
 				})
+				viewChatLabel := locale.T("swmViewChat")
 				Button(c, ButtonOpts{
 					Key:     cardKey + "-open-thread-btn",
 					Icon:    IconExternalLink(),
-					Text:    "查看会话",
-					Label:   "查看会话",
-					Tooltip: "查看子代理完整会话",
+					Text:    viewChatLabel,
+					Label:   viewChatLabel,
+					Tooltip: locale.T("swmViewChatTip"),
 					Variant: ButtonGhost,
 					Size:    ControlSM,
 					OnClick: func() {
@@ -3803,7 +3838,7 @@ func renderSwarmReportEntryCard(c *ui.Context, s *chatState, hp *swarmPanelState
 			TierColor:    chipColor,
 			TierName:     chipName,
 			TierReadOnly: isReadOnly,
-			Status:       e.Status,
+			Status:       swarmReportEntryStatusLabel(e.Status),
 			StatusColor:  statusColor,
 			Duration:     duration,
 			ToolCalls:    toolCount,
@@ -3830,7 +3865,7 @@ func renderSwarmReportEntryCard(c *ui.Context, s *chatState, hp *swarmPanelState
 					}
 					credText := e.Credibility
 					if !strings.HasPrefix(credText, "可信度") {
-						credText = "可信度: " + credText
+						credText = locale.T("swmCredibilityLine", "summary", credText)
 					}
 					ui.Text(c, credText).
 						FontSize(uiFont(TypeCaption)).
@@ -3839,7 +3874,7 @@ func renderSwarmReportEntryCard(c *ui.Context, s *chatState, hp *swarmPanelState
 
 				// 合并结果
 				if e.MergeResult != "" {
-					ui.Text(c, "合并结果: "+e.MergeResult).
+					ui.Text(c, locale.T("swmMergeResultLine", "result", e.MergeResult)).
 						FontSize(uiFont(TypeFootnote)).
 						TextColor(ThemeSecondaryText(c))
 				}
@@ -3850,7 +3885,7 @@ func renderSwarmReportEntryCard(c *ui.Context, s *chatState, hp *swarmPanelState
 						ui.Column(c.Key(cardKey + "-changed-files")).
 							Gap(Space1).
 							Children(func() {
-								ui.Text(c, fmt.Sprintf("改动文件 (%d):", len(matchedBee.ChangedFiles))).
+								ui.Text(c, locale.T("swmChangedFilesHeader", "count", len(matchedBee.ChangedFiles))).
 									FontSize(uiFont(TypeCaption)).
 									FontWeight(600).
 									TextColor(ThemeSecondaryText(c))
@@ -3866,7 +3901,7 @@ func renderSwarmReportEntryCard(c *ui.Context, s *chatState, hp *swarmPanelState
 						ui.Column(c.Key(cardKey + "-conflict-files")).
 							Gap(Space1).
 							Children(func() {
-								ui.Text(c, fmt.Sprintf("冲突文件 (%d):", len(matchedBee.ConflictFiles))).
+								ui.Text(c, locale.T("swmConflictFilesHeader", "count", len(matchedBee.ConflictFiles))).
 									FontSize(uiFont(TypeCaption)).
 									FontWeight(600).
 									TextColor(ThemeDanger(c))
@@ -3898,7 +3933,7 @@ func renderSwarmReportEntryCard(c *ui.Context, s *chatState, hp *swarmPanelState
 							})
 						})
 				} else {
-					ui.Text(c, "还没有汇报。").
+					ui.Text(c, locale.T("swmNoReportYet")).
 						FontSize(uiFont(TypeFootnote)).
 						TextColor(ThemeSecondaryText(c))
 				}

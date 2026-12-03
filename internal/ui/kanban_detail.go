@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
 )
 
 func (s *chatState) openTaskDetail(task KanbanTask) {
@@ -102,7 +103,7 @@ func renderTaskDetailContent(c *ui.Context, s *chatState, ks *kanbanState) {
 	}
 	var leading func()
 	if goalBack != "" {
-		label := "← 返回目标"
+		label := locale.T("swmGoalBack")
 		for _, goal := range goals {
 			if goal.ID == goalBack {
 				label = "← " + goal.Title
@@ -110,7 +111,7 @@ func renderTaskDetailContent(c *ui.Context, s *chatState, ks *kanbanState) {
 			}
 		}
 		leading = func() {
-			Button(c.Key("kanban-task-detail-back"), ButtonOpts{Text: label, Label: "返回目标", Variant: ButtonGhost, OnClick: s.closeTaskDetail})
+			Button(c.Key("kanban-task-detail-back"), ButtonOpts{Text: label, Label: locale.T("swmGoalBackA11y"), Variant: ButtonGhost, OnClick: s.closeTaskDetail})
 		}
 	}
 	closeDetail := func() {
@@ -125,14 +126,14 @@ func renderTaskDetailContent(c *ui.Context, s *chatState, ks *kanbanState) {
 			renderTaskDetailDrawerHeader(c, taskDetailDrawerHeaderOpts{
 				Key:           "kanban-detail-header",
 				Leading:       leading,
-				FallbackTitle: "任务详情",
+				FallbackTitle: locale.T("swmKanbanDetailTitle"),
 				CloseKey:      "kanban-task-detail-close",
 				CloseLabel:    "kanban-task-detail-close",
-				CloseTooltip:  "关闭任务详情",
+				CloseTooltip:  locale.T("swmKanbanDetailCloseA11y"),
 				OnClose:       closeDetail,
 			})
 			ui.Column(c.Key("kanban-task-detail-empty-wrap")).Grow(1).FillWidth().Center().Padding(Space5).Children(func() {
-				renderTaskDetailDrawerEmpty(c, "kanban-task-detail-empty", "任务已不存在")
+				renderTaskDetailDrawerEmpty(c, "kanban-task-detail-empty", locale.T("swmKanbanDetailNotFound"))
 			})
 			return
 		}
@@ -164,7 +165,7 @@ func renderTaskDetailContent(c *ui.Context, s *chatState, ks *kanbanState) {
 			Key:           "kanban-detail-header",
 			Leading:       leading,
 			OriginSteward: isStewardTaskOrigin(task.Origin),
-			StatusLabel:   taskBadgeLabel(*task),
+			StatusLabel:   kanbanTaskBadgeLabel(*task),
 			StatusColor:   kanbanStatusColor(c, task.Status),
 			ProjectName:   projectNameFor(s, task.ProjectID),
 			ThreadID:      task.ThreadID,
@@ -173,8 +174,8 @@ func renderTaskDetailContent(c *ui.Context, s *chatState, ks *kanbanState) {
 				if s.tasksWindowView == "" && s.openTasksWindowTargetFn != nil {
 					curTask := *task
 					Button(c.Key("kanban-detail-open-tasks-window"), ButtonOpts{
-						Text:    "在任务窗打开",
-						Label:   "在任务窗打开",
+						Text:    locale.T("swmKanbanOpenInTasksWindow"),
+						Label:   locale.T("swmKanbanOpenInTasksWindow"),
 						Variant: ButtonGhost,
 						Size:    ControlSM,
 						OnClick: func() {
@@ -188,7 +189,7 @@ func renderTaskDetailContent(c *ui.Context, s *chatState, ks *kanbanState) {
 						},
 					})
 				}
-				more := IconButton(c.Key("kanban-detail-more"), IconButtonProps{Icon: IconMoreHorizontal(), Label: "任务更多操作", Variant: ButtonGhost, OnClick: func() { ks.detailMoreOpen = true }})
+				more := IconButton(c.Key("kanban-detail-more"), IconButtonProps{Icon: IconMoreHorizontal(), Label: locale.T("swmKanbanMoreA11y"), Variant: ButtonGhost, OnClick: func() { ks.detailMoreOpen = true }})
 				appPopover(c.Key("kanban-detail-more-popover"), more, &ks.detailMoreOpen, nil, func() {
 					popoverCard(c, ui.Column(c.Key("kanban-detail-more-menu"))).Padding(Space2).Gap(Space1).Children(func() {
 						for _, opt := range kanbanActions(*task, busy).menu {
@@ -196,23 +197,23 @@ func renderTaskDetailContent(c *ui.Context, s *chatState, ks *kanbanState) {
 							if opt.status == "in_progress" && task.CanStart || opt.status == "done" && task.Status == "review" {
 								continue
 							}
-							Button(c.Key("kanban-detail-move-"+opt.status), ButtonOpts{Text: "移至" + opt.label, Label: "kanban-detail-move-" + opt.status, Variant: ButtonGhost, OnClick: func() { ks.detailMoreOpen = false; s.performKanbanTarget(*task, opt.status) }})
+							Button(c.Key("kanban-detail-move-"+opt.status), ButtonOpts{Text: locale.T("swmKanbanMoveTo", "target", opt.label), Label: "kanban-detail-move-" + opt.status, Variant: ButtonGhost, OnClick: func() { ks.detailMoreOpen = false; s.performKanbanTarget(*task, opt.status) }})
 						}
-						Button(c.Key("kanban-detail-copy-id"), ButtonOpts{Text: "复制任务 ID", Variant: ButtonGhost, OnClick: func() { c.WriteClipboard(task.ID); ks.detailMoreOpen = false }})
+						Button(c.Key("kanban-detail-copy-id"), ButtonOpts{Text: locale.T("swmKanbanCopyID"), Variant: ButtonGhost, OnClick: func() { c.WriteClipboard(task.ID); ks.detailMoreOpen = false }})
 						if kanbanTaskCanCancel(task.Status) {
-							Button(c.Key("kanban-detail-cancel"), ButtonOpts{Text: "取消任务", Label: "kanban-detail-cancel", Variant: ButtonGhost, Disabled: busy, OnClick: func() { ks.detailMoreOpen = false; ks.detailCancelOpen = true }})
+							Button(c.Key("kanban-detail-cancel"), ButtonOpts{Text: locale.T("swmKanbanCancelTask"), Label: "kanban-detail-cancel", Variant: ButtonGhost, Disabled: busy, OnClick: func() { ks.detailMoreOpen = false; ks.detailCancelOpen = true }})
 						}
-						Button(c.Key("kanban-detail-delete"), ButtonOpts{Text: "删除", Label: "kanban-detail-delete", Variant: ButtonDanger, Disabled: busy, OnClick: func() { ks.detailMoreOpen = false; ks.detailDeleteOpen = true }})
+						Button(c.Key("kanban-detail-delete"), ButtonOpts{Text: locale.T("commonDelete"), Label: "kanban-detail-delete", Variant: ButtonDanger, Disabled: busy, OnClick: func() { ks.detailMoreOpen = false; ks.detailDeleteOpen = true }})
 					})
 				})
 			},
 			CloseKey:     "kanban-task-detail-close",
 			CloseLabel:   "kanban-task-detail-close",
-			CloseTooltip: "关闭任务详情",
+			CloseTooltip: locale.T("swmKanbanDetailCloseA11y"),
 			OnClose:      closeDetail,
 		})
 		if ks.detailEditField == "title" && ks.detailEditTaskID == task.ID {
-			in := ui.TextInput(c.Key("kanban-detail-title-edit"), &ks.detailEditTitle).Label("任务标题").FillWidth().AutoFocus()
+			in := ui.TextInput(c.Key("kanban-detail-title-edit"), &ks.detailEditTitle).Label(locale.T("swmKanbanTaskTitle")).FillWidth().AutoFocus()
 			in.OnTextKey(func(k ui.TextKey) bool {
 				if k.Key == ui.KeyEscape {
 					ks.detailEditField = ""
@@ -248,11 +249,11 @@ func renderTaskDetailContent(c *ui.Context, s *chatState, ks *kanbanState) {
 			Key:             "kanban-detail-delete-dialog",
 			Open:            ks.detailDeleteOpen,
 			Tone:            ConfirmDanger,
-			Title:           "删除该任务？",
-			Body:            "此操作不可撤销",
-			ConfirmLabel:    "删除",
+			Title:           locale.T("swmKanbanDeleteTaskTitle"),
+			Body:            locale.T("swmActionIrreversible"),
+			ConfirmLabel:    locale.T("commonDelete"),
 			ConfirmA11y:     "kanban-detail-delete-confirm",
-			CancelLabel:     "取消",
+			CancelLabel:     locale.T("commonCancel"),
 			CancelA11y:      "kanban-detail-delete-cancel",
 			ConfirmDisabled: kanbanTaskBusy(ks, task.ID),
 			OnConfirm:       func() { ks.detailDeleteOpen = false; s.deleteKanbanTask(*task) },
@@ -276,7 +277,7 @@ func renderTaskDetailContent(c *ui.Context, s *chatState, ks *kanbanState) {
 			ui.Row(c.Key("kanban-detail-meta")).Padding(Space3, Space5).Gap(Space3).Children(func() {
 				if goalLink != nil {
 					goal := *goalLink
-					Button(c.Key("kanban-detail-goal"), ButtonOpts{Text: goal.Title, Label: "打开目标", Variant: ButtonGhost, OnClick: func() {
+					Button(c.Key("kanban-detail-goal"), ButtonOpts{Text: goal.Title, Label: locale.T("swmGoalOpenA11y"), Variant: ButtonGhost, OnClick: func() {
 						kanbanMu.Lock()
 						ks.goalID = goal.ID
 						ks.goalDetailOpen = true
@@ -289,12 +290,12 @@ func renderTaskDetailContent(c *ui.Context, s *chatState, ks *kanbanState) {
 					if reason == "" {
 						reason = task.ReviewFeedback
 					}
-					ui.Text(c, "合并失败: "+reason).TextColor(ThemeDanger(c))
+					ui.Text(c, locale.T("swmMergeFailedErr", "err", reason)).TextColor(ThemeDanger(c))
 				}
 			})
 		}
 		ui.Row(c.Key("kanban-detail-tabs")).Padding(Space3, Space5, 0, Space5).Gap(Space2).Children(func() {
-			for _, item := range []struct{ id, label string }{{"result", "结果"}, {"diff", "改动"}, {"session", "会话"}} {
+			for _, item := range []struct{ id, label string }{{"result", locale.T("swmKanbanTabResult")}, {"diff", locale.T("swmKanbanTabDiff")}, {"session", locale.T("swmKanbanTabSession")}} {
 				item := item
 				variant := ButtonGhost
 				if tab == item.id {
@@ -312,12 +313,12 @@ func renderTaskDetailContent(c *ui.Context, s *chatState, ks *kanbanState) {
 		ui.Scroll(c.Key("kanban-task-detail-scroll-" + tab)).Grow(1).FillWidth().Children(func() {
 			ui.Column(c.Key("kanban-task-detail-body-"+tab)).FillWidth().Padding(Space3, Space5).Gap(Space3).Transition(motionFeedback(c)).Children(func() {
 				if conflict {
-					ui.Text(c, "任务已被其他地方修改，请核对刷新后的任务与改动后重试").TextColor(ThemeDanger(c))
+					ui.Text(c, locale.T("swmKanbanDetailConflict")).TextColor(ThemeDanger(c))
 					if boardLoading {
-						ui.Text(c, "正在刷新任务…").TextColor(ThemeSecondaryText(c))
+						ui.Text(c, locale.T("swmKanbanRefreshing")).TextColor(ThemeSecondaryText(c))
 					} else if boardErr != "" {
-						ui.Text(c, "刷新失败: "+boardErr).TextColor(ThemeDanger(c))
-						Button(c.Key("kanban-task-detail-refresh"), ButtonOpts{Text: "重新刷新", Label: "kanban-task-detail-refresh", Variant: ButtonSecondary, OnClick: s.refreshKanban})
+						ui.Text(c, locale.T("swmRefreshFailed", "err", boardErr)).TextColor(ThemeDanger(c))
+						Button(c.Key("kanban-task-detail-refresh"), ButtonOpts{Text: locale.T("swmKanbanRefreshRetry"), Label: "kanban-task-detail-refresh", Variant: ButtonSecondary, OnClick: s.refreshKanban})
 					}
 				}
 				switch tab {
@@ -325,14 +326,14 @@ func renderTaskDetailContent(c *ui.Context, s *chatState, ks *kanbanState) {
 					renderChangeReviewDiff(c, "kanban-detail-diff", detailReview, changeReviewDiffOpts{
 						Files:              files,
 						Loading:            loading,
-						LoadingText:        "正在加载改动…",
+						LoadingText:        locale.T("swmKanbanLoadingDiff"),
 						Err:                diffErr,
-						ErrPrefix:          "改动加载失败: ",
+						ErrPrefix:          locale.T("swmKanbanDiffLoadErr", "err", ""),
 						Truncated:          truncated,
-						EmptyText:          "无改动",
+						EmptyText:          locale.T("swmNoChanges"),
 						OnRetry:            func() { s.loadTaskDetail(*task, false) },
 						RetryKey:           "kanban-detail-diff-retry",
-						RetryLabel:         "重试改动",
+						RetryLabel:         locale.T("swmKanbanRetryDiff"),
 						MaxExpandedDefault: changeReviewDefaultMaxExpand,
 						ShowReadToggle:     true,
 						ScopeKey:           taskID + ":" + threadID,
@@ -341,16 +342,18 @@ func renderTaskDetailContent(c *ui.Context, s *chatState, ks *kanbanState) {
 				case "session":
 					if task.ThreadID != "" {
 						curTask := *task
-						Button(c.Key("kanban-detail-execution-thread"), ButtonOpts{Text: "执行会话", Label: "执行会话", OnClick: func() { openExecutionThread(curTask) }})
+						execLabel := locale.T("swmKanbanExecutionThread")
+						Button(c.Key("kanban-detail-execution-thread"), ButtonOpts{Text: execLabel, Label: execLabel, OnClick: func() { openExecutionThread(curTask) }})
 					}
 					if task.ReviewThreadID != "" {
-						Button(c.Key("kanban-detail-review-thread"), ButtonOpts{Text: "评审会话", Label: "评审会话", OnClick: func() { s.revealThread(task.ReviewThreadID) }})
+						reviewLabel := locale.T("swmKanbanReviewThread")
+						Button(c.Key("kanban-detail-review-thread"), ButtonOpts{Text: reviewLabel, Label: reviewLabel, OnClick: func() { s.revealThread(task.ReviewThreadID) }})
 					}
 					if loading {
-						LoadingIndicator(c, nil, "正在加载日志…", IconSM)
+						LoadingIndicator(c, nil, locale.T("swmKanbanLoadingLogs"), IconSM)
 					} else if detailErr != "" {
-						ui.Text(c, "日志加载失败: "+detailErr).TextColor(ThemeDanger(c))
-						Button(c.Key("kanban-detail-log-retry"), ButtonOpts{Text: "重试", Label: "重试日志", OnClick: func() { s.loadTaskDetail(*task, false) }})
+						ui.Text(c, locale.T("swmKanbanLogLoadErr", "err", detailErr)).TextColor(ThemeDanger(c))
+						Button(c.Key("kanban-detail-log-retry"), ButtonOpts{Text: locale.T("commonRetry"), Label: locale.T("swmKanbanRetryLogA11y"), OnClick: func() { s.loadTaskDetail(*task, false) }})
 					} else {
 						for i, msg := range messages {
 							ui.Text(c.Key(fmt.Sprintf("kanban-detail-msg-%d", i)), msg.Text).TextColor(ThemePrimaryText(c))
@@ -358,7 +361,7 @@ func renderTaskDetailContent(c *ui.Context, s *chatState, ks *kanbanState) {
 					}
 				default:
 					if ks.detailEditField == "notes" && ks.detailEditTaskID == task.ID {
-						in := ui.TextArea(c.Key("kanban-detail-notes-edit"), &ks.detailEditNotes).Label("任务备注").Lines(3, 8).FillWidth().AutoFocus()
+						in := ui.TextArea(c.Key("kanban-detail-notes-edit"), &ks.detailEditNotes).Label(locale.T("swmKanbanTaskNotes")).Lines(3, 8).FillWidth().AutoFocus()
 						in.OnTextKey(func(k ui.TextKey) bool {
 							if k.Key == ui.KeyEscape {
 								ks.detailEditField = ""
@@ -386,9 +389,17 @@ func renderTaskDetailContent(c *ui.Context, s *chatState, ks *kanbanState) {
 							ks.detailEditHadFocus = false
 						}
 					}
-					for _, section := range []struct{ title, text string }{{"结果", task.ResultSummary}, {"验收标准", task.AcceptanceCriteria}, {"评审反馈", task.ReviewFeedback}, {"评审总结", task.ReviewSummary}, {"失败原因", task.LastFailureReason}, {"等待条件", task.WaitKind}, {"唤醒时间", task.WakeAt}} {
+					for _, section := range []struct{ title, text string }{
+						{locale.T("swmKanbanTabResult"), task.ResultSummary},
+						{locale.T("swmKanbanSecAcceptance"), task.AcceptanceCriteria},
+						{locale.T("swmKanbanSecReviewFeedback"), task.ReviewFeedback},
+						{locale.T("swmKanbanSecReviewSummary"), task.ReviewSummary},
+						{locale.T("swmKanbanSecFailureReason"), task.LastFailureReason},
+						{locale.T("swmKanbanSecWaitKind"), task.WaitKind},
+						{locale.T("swmKanbanSecWakeAt"), task.WakeAt},
+					} {
 						if section.text != "" {
-							ui.Text(c, section.title+": "+section.text).TextColor(ThemePrimaryText(c))
+							ui.Text(c, locale.T("swmFieldKVColon", "name", section.title, "value", section.text)).TextColor(ThemePrimaryText(c))
 						}
 					}
 					for _, id := range task.DependsOn {
@@ -402,7 +413,7 @@ func renderTaskDetailContent(c *ui.Context, s *chatState, ks *kanbanState) {
 							}
 						}
 						if !found {
-							ui.Text(c, "缺失的前置任务: "+id).TextColor(ThemeDanger(c))
+							ui.Text(c, locale.T("swmKanbanMissingDep", "id", id)).TextColor(ThemeDanger(c))
 						}
 					}
 				}
@@ -415,11 +426,11 @@ func renderTaskDetailContent(c *ui.Context, s *chatState, ks *kanbanState) {
 					ShowFeedback:        true,
 					FeedbackKey:         "kanban-task-detail-feedback-input",
 					FeedbackLabel:       "kanban-task-detail-feedback",
-					FeedbackPlaceholder: "评审反馈",
+					FeedbackPlaceholder: locale.T("swmKanbanSecReviewFeedback"),
 					Feedback:            &ks.detailFeedback,
 					Secondary: &changeReviewApprovalAction{
 						Key:      "kanban-task-detail-reject",
-						Text:     "退回修改",
+						Text:     locale.T("swmKanbanRequestChanges"),
 						Label:    "kanban-task-detail-reject",
 						Variant:  ButtonSecondary,
 						Disabled: busy || !task.CanReview,
@@ -427,30 +438,31 @@ func renderTaskDetailContent(c *ui.Context, s *chatState, ks *kanbanState) {
 					},
 					Primary: &changeReviewApprovalAction{
 						Key:      "kanban-task-detail-accept",
-						Text:     "接受",
+						Text:     locale.T("swmKanbanAccept"),
 						Label:    "kanban-task-detail-accept",
 						Variant:  ButtonPrimary,
 						Disabled: busy || !task.CanApprove,
 						OnClick:  func() { s.reviewTask(task.ID, "accept", ks.detailFeedback, task.Revision) },
 					},
 				})
-			} else if kanbanActions(*task, false).primary == "开始" {
-				Button(c.Key("kanban-task-detail-start"), ButtonOpts{Text: "开始", Label: "kanban-task-detail-start", Variant: ButtonPrimary, Loading: kanbanTaskBusy(ks, task.ID), Disabled: kanbanTaskBusy(ks, task.ID) || task.Blocked, OnClick: func() { s.performKanbanTarget(*task, "in_progress") }})
+			} else if kanbanActions(*task, false).primary == locale.T("swmKanbanActionStart") {
+				Button(c.Key("kanban-task-detail-start"), ButtonOpts{Text: locale.T("swmKanbanActionStart"), Label: "kanban-task-detail-start", Variant: ButtonPrimary, Loading: kanbanTaskBusy(ks, task.ID), Disabled: kanbanTaskBusy(ks, task.ID) || task.Blocked, OnClick: func() { s.performKanbanTarget(*task, "in_progress") }})
 			}
 		})
 	})
 }
 
 func renderCancelTaskConfirmDialog(c *ui.Context, key string, open, busy bool, onConfirm, onCancel func()) {
+	cancelTaskLabel := locale.T("swmKanbanCancelTask")
 	RenderConfirmDialog(c, ConfirmDialog{
 		Key:             key,
 		Open:            open,
 		Tone:            ConfirmDanger,
-		Title:           "取消任务",
-		Body:            "会停止正在运行的执行会话",
-		ConfirmLabel:    "取消任务",
+		Title:           cancelTaskLabel,
+		Body:            locale.T("swmKanbanCancelConfirmBody"),
+		ConfirmLabel:    cancelTaskLabel,
 		ConfirmA11y:     key + "-confirm",
-		CancelLabel:     "取消",
+		CancelLabel:     locale.T("commonCancel"),
 		CancelA11y:      key + "-cancel",
 		ConfirmDisabled: busy,
 		OnConfirm:       onConfirm,

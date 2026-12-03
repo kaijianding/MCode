@@ -2,7 +2,9 @@
 // 数据来自宿主的 threads.queue.* 快照与队列变更事件；RPC 由组件自己从 useRemote 取，接线只传少量 props。
 
 import React, { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
-
+import { useMessages } from '../../i18n/LanguageProvider';
+import { commonMessages } from '../../i18n/messages/common';
+import { threadMessages } from '../../i18n/messages/thread';
 import { useRemote } from '../../context/RemoteContext';
 import { steerThreadQueue } from '../../context/remoteQueueApi';
 import type { RemoteFollowUp } from '../../types/contract';
@@ -44,6 +46,8 @@ export const QueuedFollowUpSection: React.FC<QueuedFollowUpSectionProps> = ({
   composerDraft,
   onRestoreDraft
 }) => {
+  const t = useMessages(threadMessages);
+  const c = useMessages(commonMessages);
   const {
     capabilities,
     connectionState,
@@ -115,11 +119,11 @@ export const QueuedFollowUpSection: React.FC<QueuedFollowUpSectionProps> = ({
       await sendThreadQueueNow(threadID, followUpID);
       void refreshThread(threadID);
     } catch (err) {
-      setQueueError(err instanceof Error ? err.message : '立即发送跟进失败');
+      setQueueError(err instanceof Error ? err.message : t.sendFollowUpNowFailed);
     } finally {
       setActionKey(null);
     }
-  }, [actionKey, isConnected, refreshThread, sendThreadQueueNow, threadID]);
+  }, [actionKey, isConnected, refreshThread, sendThreadQueueNow, t, threadID]);
 
   // 插入到当前轮次：先删队列项再普通发送，宿主在运行中会把它注入当前轮次
   const handleSteer = useCallback(async (followUp: RemoteFollowUp) => {
@@ -135,18 +139,18 @@ export const QueuedFollowUpSection: React.FC<QueuedFollowUpSectionProps> = ({
           // sendThreadMessage 不抛 RPC 错误，失败会以 action.state 返回，这里统一转成异常
           const action = await sendThreadMessage(id, text);
           if (action.state !== 'accepted') {
-            throw new Error(action.error || '插入失败，消息已退回输入框');
+            throw new Error(action.error || t.steerFallbackReturned);
           }
         },
         restoreDraft: onRestoreDraft
       });
       void refreshThread(threadID);
     } catch (err) {
-      setQueueError(err instanceof Error ? err.message : '插入到当前轮次失败');
+      setQueueError(err instanceof Error ? err.message : t.steerFailed);
     } finally {
       setActionKey(null);
     }
-  }, [actionKey, isConnected, onRestoreDraft, refreshThread, removeThreadQueue, sendThreadMessage, threadID]);
+  }, [actionKey, isConnected, onRestoreDraft, refreshThread, removeThreadQueue, sendThreadMessage, t, threadID]);
 
   // 上移 = 放到前一项之前；下移 = 放到后一项之后，即放到再下一项之前，末尾则不带 beforeFollowUpID（移到队尾）
   const handleMove = useCallback(async (followUp: RemoteFollowUp, direction: 'up' | 'down') => {
@@ -163,13 +167,13 @@ export const QueuedFollowUpSection: React.FC<QueuedFollowUpSectionProps> = ({
       // 不本地重排：等这次响应的队列快照回填，避免与服务端顺序打架
       await moveThreadQueue({ threadID, followUpID: followUp.id, beforeFollowUpID });
     } catch (err) {
-      setQueueError(err instanceof Error ? err.message : '调整跟进顺序失败');
+      setQueueError(err instanceof Error ? err.message : t.moveFollowUpFailed);
       // 失败后拉一次整队，保证界面与后端一致
       void listThreadQueue(threadID).catch(() => {});
     } finally {
       setActionKey(null);
     }
-  }, [actionKey, followUps, isConnected, listThreadQueue, moveSupported, moveThreadQueue, orderIndex, threadID]);
+  }, [actionKey, followUps, isConnected, listThreadQueue, moveSupported, moveThreadQueue, orderIndex, t, threadID]);
 
   // 进入编辑：宿主声明 threads.queue.edit 时先 begin 借出第一条，其余组内条目仍就地编辑
   const handleBeginGroupEdit = useCallback(async (group: RemoteFollowUp[]) => {
@@ -199,11 +203,11 @@ export const QueuedFollowUpSection: React.FC<QueuedFollowUpSectionProps> = ({
     } catch (err) {
       // 借出失败不拦用户：退回原有的就地编辑（threads.queue.update）
       setBorrowedID(null);
-      setQueueError(err instanceof Error ? err.message : '借出跟进编辑失败');
+      setQueueError(err instanceof Error ? err.message : t.borrowFollowUpEditFailed);
     } finally {
       setActionKey(null);
     }
-  }, [actionKey, composerDraft, editThreadQueueDraft, queueEditSupported, threadID]);
+  }, [actionKey, composerDraft, editThreadQueueDraft, queueEditSupported, t, threadID]);
 
   const handleSaveGroup = useCallback(async (group: RemoteFollowUp[]) => {
     if (actionKey || group.length === 0) return;
@@ -231,11 +235,11 @@ export const QueuedFollowUpSection: React.FC<QueuedFollowUpSectionProps> = ({
       setEditingGroupID(null);
       setEditDrafts({});
     } catch (err) {
-      setQueueError(err instanceof Error ? err.message : '编辑跟进失败');
+      setQueueError(err instanceof Error ? err.message : t.editFollowUpFailed);
     } finally {
       setActionKey(null);
     }
-  }, [actionKey, borrowedID, editDrafts, editThreadQueueDraft, queueEditSupported, threadID, updateThreadQueue]);
+  }, [actionKey, borrowedID, editDrafts, editThreadQueueDraft, queueEditSupported, t, threadID, updateThreadQueue]);
 
   const handleCancelGroupEdit = useCallback(async () => {
     if (actionKey) return;
@@ -250,11 +254,11 @@ export const QueuedFollowUpSection: React.FC<QueuedFollowUpSectionProps> = ({
       const result = await editThreadQueueDraft({ threadID, action: 'cancel' });
       if (result.vanished) await listThreadQueue(threadID);
     } catch (err) {
-      setQueueError(err instanceof Error ? err.message : '取消跟进编辑失败');
+      setQueueError(err instanceof Error ? err.message : t.cancelFollowUpEditFailed);
     } finally {
       setActionKey(null);
     }
-  }, [actionKey, borrowedID, editThreadQueueDraft, listThreadQueue, queueEditSupported, threadID]);
+  }, [actionKey, borrowedID, editThreadQueueDraft, listThreadQueue, queueEditSupported, t, threadID]);
 
   const handleRemoveGroup = useCallback(async (group: RemoteFollowUp[]) => {
     if (actionKey || group.length === 0) return;
@@ -267,11 +271,11 @@ export const QueuedFollowUpSection: React.FC<QueuedFollowUpSectionProps> = ({
       setEditDrafts({});
       setBorrowedID(null);
     } catch (err) {
-      setQueueError(err instanceof Error ? err.message : '撤回跟进组失败');
+      setQueueError(err instanceof Error ? err.message : t.removeFollowUpGroupFailed);
     } finally {
       setActionKey(null);
     }
-  }, [actionKey, removeThreadQueue, threadID]);
+  }, [actionKey, removeThreadQueue, t, threadID]);
 
   if (!queueSupported || groups.length === 0) return null;
 
@@ -282,11 +286,11 @@ export const QueuedFollowUpSection: React.FC<QueuedFollowUpSectionProps> = ({
     <section
       ref={scrollRef}
       className="shrink-0 max-h-[30dvh] overflow-y-auto overflow-x-hidden border-t border-[var(--border)] bg-[var(--card-alt,var(--card))] px-4 py-2.5"
-      aria-label="跟进队列"
+      aria-label={t.followUpQueueAria}
     >
       <div className="mb-1.5 flex items-center justify-between gap-2">
         <span className="text-xs font-semibold text-[var(--foreground)]">
-          跟进队列 · {followUps.length}
+          {t.followUpQueueCount(followUps.length)}
         </span>
         {queueError && (
           <span className="min-w-0 truncate text-mc-caption text-[var(--danger-foreground)]" role="alert">
@@ -303,11 +307,11 @@ export const QueuedFollowUpSection: React.FC<QueuedFollowUpSectionProps> = ({
             <div key={groupID} className="rounded-xl border border-[var(--border)] bg-[var(--card)] px-3 py-2">
               <div className="mb-1.5 flex items-center justify-between gap-2">
                 <span className="text-mc-caption text-[var(--foreground-muted)]">
-                  {group.length > 1 ? `同组跟进 · ${group.length} 条` : '跟进'}
+                  {group.length > 1 ? t.followUpGroupCount(group.length) : t.followUpSingle}
                 </span>
                 {isSystem ? (
                   <span className="rounded-lg border border-[var(--border)] px-2 py-1 text-mc-caption text-[var(--foreground-muted)]">
-                    系统消息
+                    {t.systemMessageBadge}
                   </span>
                 ) : (
                   <div className="flex shrink-0 gap-1">
@@ -324,12 +328,12 @@ export const QueuedFollowUpSection: React.FC<QueuedFollowUpSectionProps> = ({
                       className="min-h-[28px] rounded-lg border border-[var(--border)] px-2 text-mc-caption text-[var(--foreground)] hover:bg-[var(--user-bubble)] disabled:opacity-45"
                     >
                       {actionKey === `edit-begin:${groupID}`
-                        ? '准备中'
+                        ? t.preparing
                         : actionKey === `edit:${groupID}`
-                        ? '保存中'
+                        ? t.savingShort
                         : editing
-                        ? '保存组'
-                        : '编辑组'}
+                        ? t.saveGroup
+                        : t.editGroup}
                     </button>
                     {editing && (
                       <button
@@ -338,7 +342,7 @@ export const QueuedFollowUpSection: React.FC<QueuedFollowUpSectionProps> = ({
                         onClick={() => void handleCancelGroupEdit()}
                         className="min-h-[28px] rounded-lg border border-[var(--border)] px-2 text-mc-caption text-[var(--foreground-muted)] hover:bg-[var(--user-bubble)] disabled:opacity-45"
                       >
-                        {actionKey?.startsWith('edit-cancel:') ? '取消中' : '取消'}
+                        {actionKey?.startsWith('edit-cancel:') ? t.cancelingShort : c.cancel}
                       </button>
                     )}
                     <button
@@ -347,7 +351,7 @@ export const QueuedFollowUpSection: React.FC<QueuedFollowUpSectionProps> = ({
                       onClick={() => void handleRemoveGroup(group)}
                       className="min-h-[28px] rounded-lg border border-[var(--border)] px-2 text-mc-caption text-[var(--danger-foreground)] hover:bg-[var(--user-bubble)] disabled:opacity-45"
                     >
-                      {actionKey === `remove-group:${groupID}` ? '撤回中' : '撤回组'}
+                      {actionKey === `remove-group:${groupID}` ? t.removingShort : t.removeGroup}
                     </button>
                   </div>
                 )}
@@ -365,15 +369,15 @@ export const QueuedFollowUpSection: React.FC<QueuedFollowUpSectionProps> = ({
                           onChange={(event) =>
                             setEditDrafts((previous) => ({ ...previous, [followUp.id]: event.target.value }))
                           }
-                          aria-label={`编辑跟进 ${followUp.id}`}
+                          aria-label={t.editFollowUpAria(followUp.id)}
                           className="min-h-[32px] min-w-0 flex-1 rounded-lg border border-[var(--input-border)] bg-[var(--screen)] px-2 text-xs text-[var(--foreground)] outline-none focus:border-[var(--primary)]"
                         />
                       ) : (
                         <div className="min-w-0 flex-1">
-                          <div className="truncate text-xs text-[var(--foreground)]">{followUp.text || '图片跟进'}</div>
+                          <div className="truncate text-xs text-[var(--foreground)]">{followUp.text || t.imageFollowUpFallback}</div>
                           {followUp.attachments.length > 0 && (
                             <div className="mt-0.5 text-mc-caption text-[var(--foreground-muted)]">
-                              {followUp.attachments.length} 张图片
+                              {t.imageCount(followUp.attachments.length)}
                             </div>
                           )}
                         </div>
@@ -385,10 +389,10 @@ export const QueuedFollowUpSection: React.FC<QueuedFollowUpSectionProps> = ({
                               type="button"
                               disabled={Boolean(actionKey) || !isConnected}
                               onClick={() => void handleSteer(followUp)}
-                              aria-label={`插入到当前轮次 ${followUp.text}`}
+                              aria-label={t.steerFollowUpAria(followUp.text)}
                               className="min-h-[28px] rounded-lg border border-[var(--border)] px-2 text-mc-caption text-[var(--primary)] hover:bg-[var(--user-bubble)] disabled:opacity-45"
                             >
-                              {actionKey === `steer:${followUp.id}` ? '插入中' : '插入'}
+                              {actionKey === `steer:${followUp.id}` ? t.inserting : t.submitInsert}
                             </button>
                           )}
                           {moveSupported && !isFirst && (
@@ -396,10 +400,10 @@ export const QueuedFollowUpSection: React.FC<QueuedFollowUpSectionProps> = ({
                               type="button"
                               disabled={Boolean(actionKey) || !isConnected}
                               onClick={() => void handleMove(followUp, 'up')}
-                              aria-label={`上移 ${followUp.text}`}
+                              aria-label={t.moveUpAria(followUp.text)}
                               className="min-h-[28px] rounded-lg border border-[var(--border)] px-2 text-mc-caption text-[var(--foreground)] hover:bg-[var(--user-bubble)] disabled:opacity-45"
                             >
-                              {actionKey === `move:${followUp.id}` ? '移动中' : '上移'}
+                              {actionKey === `move:${followUp.id}` ? t.moving : t.moveUp}
                             </button>
                           )}
                           {moveSupported && !isLast && (
@@ -407,10 +411,10 @@ export const QueuedFollowUpSection: React.FC<QueuedFollowUpSectionProps> = ({
                               type="button"
                               disabled={Boolean(actionKey) || !isConnected}
                               onClick={() => void handleMove(followUp, 'down')}
-                              aria-label={`下移 ${followUp.text}`}
+                              aria-label={t.moveDownAria(followUp.text)}
                               className="min-h-[28px] rounded-lg border border-[var(--border)] px-2 text-mc-caption text-[var(--foreground)] hover:bg-[var(--user-bubble)] disabled:opacity-45"
                             >
-                              {actionKey === `move:${followUp.id}` ? '移动中' : '下移'}
+                              {actionKey === `move:${followUp.id}` ? t.moving : t.moveDown}
                             </button>
                           )}
                           <button
@@ -419,7 +423,7 @@ export const QueuedFollowUpSection: React.FC<QueuedFollowUpSectionProps> = ({
                             onClick={() => void handleSendNow(followUp.id)}
                             className="min-h-[28px] rounded-lg border border-[var(--border)] px-2 text-mc-caption text-[var(--primary)] hover:bg-[var(--user-bubble)] disabled:opacity-45"
                           >
-                            {actionKey === `send:${followUp.id}` ? '发送中' : '立即发送'}
+                            {actionKey === `send:${followUp.id}` ? t.sendingShort : t.sendNow}
                           </button>
                         </div>
                       )}

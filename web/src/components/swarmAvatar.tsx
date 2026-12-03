@@ -1,4 +1,7 @@
 import React from 'react';
+import { msg } from '../i18n';
+import { useMessages } from '../i18n/LanguageProvider';
+import { swarmMessages } from '../i18n/messages/swarm';
 
 /** 桌面端 25 位默认名册对应色板（小写键，与 internal/ui/theme.go 保持一致） */
 export const ROSTER_COLORS: Record<string, string> = {
@@ -59,9 +62,9 @@ export function pickByHash(value: string): string {
 }
 
 /** 名字首字做头像文字，空格分隔的名字取第一段 */
-export function initialOf(name: string): string {
+export function initialOf(name: string, fallback = msg(swarmMessages).avatarFallbackInitial): string {
   const trimmed = name.trim();
-  if (!trimmed) return '子';
+  if (!trimmed) return fallback;
   return Array.from(trimmed)[0].toUpperCase();
 }
 
@@ -73,16 +76,19 @@ export interface SwarmAvatarProps {
   tint: string;
 }
 
-export const SwarmAvatar: React.FC<SwarmAvatarProps> = ({ name, tint }) => (
-  <span
-    className={avatarClass}
-    style={{
-      color: tint,
-      backgroundImage: `linear-gradient(135deg, color-mix(in srgb, ${tint} 20%, transparent), color-mix(in srgb, ${tint} 7%, transparent))`,
-      boxShadow: `inset 0 0 0 1px color-mix(in srgb, ${tint} 34%, transparent)`
-    }}
-    aria-hidden="true"
-  >
-    {initialOf(name)}
-  </span>
-);
+export const SwarmAvatar: React.FC<SwarmAvatarProps> = ({ name, tint }) => {
+  const t = useMessages(swarmMessages);
+  return (
+    <span
+      className={avatarClass}
+      style={{
+        color: tint,
+        backgroundImage: `linear-gradient(135deg, color-mix(in srgb, ${tint} 20%, transparent), color-mix(in srgb, ${tint} 7%, transparent))`,
+        boxShadow: `inset 0 0 0 1px color-mix(in srgb, ${tint} 34%, transparent)`
+      }}
+      aria-hidden="true"
+    >
+      {initialOf(name, t.avatarFallbackInitial)}
+    </span>
+  );
+};

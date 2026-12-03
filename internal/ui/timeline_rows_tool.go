@@ -3,10 +3,12 @@ package mcodeui
 
 import (
 	"fmt"
+	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 	"math"
 	"mcode/internal/config"
 	"mcode/internal/git"
+	"mcode/internal/locale"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -43,9 +45,9 @@ func toolBackgroundBadge(c *ui.Context, m Message) (text string, ok bool) {
 	}
 	duration, okStart := toolBackgroundRunDuration(c, m)
 	if !okStart {
-		return "后台", true
+		return locale.T("tlBackground"), true
 	}
-	return "后台 · " + duration, true
+	return locale.T("tlBackgroundDuration", "duration", duration), true
 }
 
 // toolElapsedText 由工具消息的创建与完成时间计算显示用耗时；缺少时间戳时返回空。
@@ -159,7 +161,7 @@ func (s *chatState) runningCommandBadge(c *ui.Context, m Message) (text string, 
 	if background {
 		start, ok := parseRFC3339Time(m.CreatedAt)
 		if !ok {
-			return "后台", false
+			return locale.T("tlBackground"), false
 		}
 		elapsed = max(now.Sub(start), 0)
 	} else {
@@ -186,11 +188,11 @@ func (s *chatState) runningCommandBadge(c *ui.Context, m Message) (text string, 
 		text += " / ~" + formatDuration(activity.estimate)
 	}
 	if background {
-		return "后台 · " + text, false
+		return locale.T("tlBackgroundDuration", "duration", text), false
 	}
 	if activity.hasProcess {
 		if activity.sampleCount >= 2 && elapsed >= toolRunStallMinRun && idleFor >= toolRunStallAfter && now.Sub(activity.lastBusyAt) >= toolRunStallAfter {
-			return text + " · 空闲", true
+			return locale.T("tlToolIdleSuffix", "duration", text), true
 		}
 		return text, false
 	}
@@ -199,7 +201,7 @@ func (s *chatState) runningCommandBadge(c *ui.Context, m Message) (text string, 
 		lastStep = activity.steps[len(activity.steps)-1]
 	}
 	if elapsed >= toolRunStallMinRun && idleFor >= toolRunStallAfter && !commandActivityNoOutputExpected(lastStep) {
-		return text + " · 无输出", true
+		return locale.T("tlToolNoOutputSuffix", "duration", text), true
 	}
 	return text, false
 }
@@ -209,7 +211,7 @@ func (s *chatState) runningCommandBadge(c *ui.Context, m Message) (text string, 
 func toolCallRowLabel(verb, target, detail string) string {
 	label := strings.TrimSpace(strings.Join([]string{verb, target, detail}, " "))
 	if label == "" {
-		return "工具调用"
+		return locale.T("tlToolCall")
 	}
 	return label
 }
@@ -602,7 +604,7 @@ func renderToolChipCategoryMark(c *ui.Context, category toolCategory, isCommand 
 // 统一交给 renderShimmerTitle，与后台任务卡、运行中的回合头共用同一套实现；
 // 离开 running / background 状态后高光消失。
 func renderToolChipTitle(c *ui.Context, m Message, fn func() ui.Element) {
-	renderShimmerTitle(c, "tool-shimmer-"+m.ID, toolShimmerBandLabel, isToolRunning(m) || isToolBackground(m), fn)
+	renderShimmerTitle(c, "tool-shimmer-"+m.ID, locale.T("tlToolShimmer"), isToolRunning(m) || isToolBackground(m), fn)
 }
 
 // renderToolChip 渲染一个动作胶囊：状态字形、类别标记、短标题、diff 统计与耗时，点击展开或收起这个工具的详情。
@@ -635,9 +637,9 @@ func renderToolChip(c *ui.Context, s *chatState, m Message, beatTools []Message)
 
 	label := toolCallRowLabel(verb, target, detail)
 	if isFileEditTool(m) {
-		label = "查看改动"
+		label = locale.T("tlViewChanges")
 		if open {
-			label = "收起改动"
+			label = locale.T("tlHideChanges")
 		}
 		if target != "" {
 			label += " " + target
@@ -781,8 +783,8 @@ func renderToolDetail(c *ui.Context, s *chatState, m Message) {
 					// 编辑类工具：胶囊展开后直接看到这次改动的行级 diff，顶部保留收起入口
 					if diffOpen {
 						pressButton0 := ui.ButtonBase(c.Key("tool-detail-diff-toggle-"+m.ID)).
-							Label("收起改动").
-							Tooltip("收起改动").
+							Label(locale.T("tlHideChanges")).
+							Tooltip(locale.T("tlHideChanges")).
 							Padding(0, Space0).
 							Cursor(ui.CursorPointer).
 							OnClick(func() {
@@ -791,7 +793,7 @@ func renderToolDetail(c *ui.Context, s *chatState, m Message) {
 						pressScale0 := motionPressScale(c, pressButton0, "button-press-scale", true && pressButton0.Pressed())
 						pressButton0.Scale(pressScale0, pressScale0)
 						pressButton0.Children(func() {
-							ui.Text(c, "收起改动").
+							ui.Text(c, locale.T("tlHideChanges")).
 								FontSize(scaledFont(TypeCaption)).
 								TextColor(ThemeAccent(c))
 						})
@@ -825,7 +827,7 @@ func renderToolDetail(c *ui.Context, s *chatState, m Message) {
 							}
 						})
 						if folded {
-							Capsule(c, CapsuleProps{Text: "展开全部", Interactive: true, OnClick: func() {
+							Capsule(c, CapsuleProps{Text: locale.T("tlExpandAll"), Interactive: true, OnClick: func() {
 								s.mu.Lock()
 								if s.expandedTool == nil {
 									s.expandedTool = make(map[string]bool)
@@ -864,6 +866,12 @@ type toolDiffStatCacheEntry struct {
 	dels      int
 }
 
+type toolExpandedCacheKey struct {
+	id      string
+	textLen int
+	locale  string
+}
+
 type toolExpandedCacheEntry struct {
 	raw     string
 	preview string
@@ -876,7 +884,7 @@ var (
 	toolCallDiffStatCompute = toolCallDiffStatUncached
 
 	toolExpandedCacheMu sync.Mutex
-	toolExpandedCache   = make(map[toolDiffStatCacheKey]toolExpandedCacheEntry, 32)
+	toolExpandedCache   = make(map[toolExpandedCacheKey]toolExpandedCacheEntry, 32)
 )
 
 // toolExpandedOutputPreview 缓存展开后的输出预览，避免包含超长连续段的文本每帧重算与重复分配。
@@ -885,7 +893,7 @@ func toolExpandedOutputPreview(id, text string) string {
 		preview, _ := truncateExpandedToolOutput(text, toolOutputExpandedMaxBytes, toolOutputExpandedMaxLines)
 		return breakLongRuns(preview, toolOutputMaxUnbrokenRun)
 	}
-	key := toolDiffStatCacheKey{id: id, textLen: len(text)}
+	key := toolExpandedCacheKey{id: id, textLen: len(text), locale: i18n.Locale()}
 	toolExpandedCacheMu.Lock()
 	if e, ok := toolExpandedCache[key]; ok && e.raw == text {
 		toolExpandedCacheMu.Unlock()
@@ -898,7 +906,7 @@ func toolExpandedOutputPreview(id, text string) string {
 
 	toolExpandedCacheMu.Lock()
 	if _, exists := toolExpandedCache[key]; !exists && len(toolExpandedCache) >= toolExpandedCacheMax {
-		toolExpandedCache = make(map[toolDiffStatCacheKey]toolExpandedCacheEntry, 32)
+		toolExpandedCache = make(map[toolExpandedCacheKey]toolExpandedCacheEntry, 32)
 	}
 	toolExpandedCache[key] = toolExpandedCacheEntry{raw: text, preview: preview}
 	toolExpandedCacheMu.Unlock()
@@ -956,17 +964,18 @@ func truncateFoldPrefix(text string, maxRunes int) (string, bool) {
 // truncateExpandedToolOutput 把展开后的工具输出限制在 maxBytes 字节与 maxLines 行以内（按 UTF-8 字符边界截断），
 // 超出时在末尾追加一行「输出过长，已截断」。
 func truncateExpandedToolOutput(text string, maxBytes, maxLines int) (string, bool) {
+	notice := locale.T("tlToolOutputTruncated")
 	if maxBytes <= 0 || maxLines <= 0 {
-		return toolOutputTruncatedNotice, true
+		return notice, true
 	}
-	noticeSuffix := "\n" + toolOutputTruncatedNotice
+	noticeSuffix := "\n" + notice
 	if len(text) <= maxBytes && strings.Count(text, "\n")+1 <= maxLines {
 		return text, false
 	}
 
 	bodyMaxBytes := maxBytes - len(noticeSuffix)
 	if bodyMaxBytes <= 0 {
-		return toolOutputTruncatedNotice, true
+		return notice, true
 	}
 
 	cut := len(text)
@@ -979,7 +988,7 @@ func truncateExpandedToolOutput(text string, maxBytes, maxLines int) (string, bo
 
 	maxBodyLines := maxLines - 1
 	if maxBodyLines <= 0 {
-		return toolOutputTruncatedNotice, true
+		return notice, true
 	}
 	lines := 1
 	for i := 0; i < cut; i++ {

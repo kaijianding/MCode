@@ -13,6 +13,7 @@ import (
 	"github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/config"
+	"mcode/internal/locale"
 	"mcode/internal/procattr"
 )
 
@@ -159,11 +160,11 @@ func (ss terminalSearchState) matchLabel() string {
 	case ss.text == "":
 		return ""
 	case ss.searching && ss.total == 0:
-		return "搜索中…"
+		return locale.T("sideTermSearching")
 	case ss.total == 0:
-		return "无匹配"
+		return locale.T("sideTermNoMatch")
 	case ss.selected <= 0:
-		return fmt.Sprintf("%d 个匹配", ss.total)
+		return locale.T("sideTermMatchesCount", "count", ss.total)
 	default:
 		return fmt.Sprintf("%d/%d", ss.selected, ss.total)
 	}
@@ -562,7 +563,7 @@ func windowsTerminalCommand(app terminalAppCandidate, dir string) (string, []str
 // 未配置或配置值不是已知终端应用时，分别退回 Terminal 与 Windows Terminal（未安装则 PowerShell）。
 func openDirInExternalTerminal(dir, configured string) error {
 	if strings.TrimSpace(dir) == "" {
-		return errors.New("工作目录为空")
+		return errors.New(locale.T("sideTermErrNoWorkDir"))
 	}
 	if terminalGOOS == "windows" {
 		app, ok := resolveTerminalApp(configured)
@@ -626,7 +627,7 @@ func attachTerminalListener(s *chatState, threadID string, tab *terminalTab, ter
 				if tb == targetTab && tb.term == t {
 					tb.lastOutput = lastOut
 					tb.term = nil
-					tb.err = "终端已退出"
+					tb.err = locale.T("sideTermExited")
 					owned = true
 					break
 				}
@@ -645,16 +646,16 @@ func attachTerminalListener(s *chatState, threadID string, tab *terminalTab, ter
 // createTerminalTab 为会话新建一个终端标签页。
 func createTerminalTab(s *chatState, st *terminalState, dir string, main bool) (*terminalTab, error) {
 	if dir == "" {
-		return nil, errors.New("工作目录为空")
+		return nil, errors.New(locale.T("sideTermErrNoWorkDir"))
 	}
 	threadID, _ := getSelectedThreadWorkDir(s)
 	if threadID == "" {
-		return nil, errors.New("没有选中会话")
+		return nil, errors.New(locale.T("sideTermErrNoChat"))
 	}
 	terminalMu.Lock()
 	if st.closed {
 		terminalMu.Unlock()
-		return nil, errors.New("窗口已关闭")
+		return nil, errors.New(locale.T("sideTermErrWindowClosed"))
 	}
 	terminalMu.Unlock()
 
@@ -675,7 +676,7 @@ func createTerminalTab(s *chatState, st *terminalState, dir string, main bool) (
 		if term != nil {
 			_ = closeTerminal(term)
 		}
-		return nil, errors.New("窗口已关闭")
+		return nil, errors.New(locale.T("sideTermErrWindowClosed"))
 	}
 
 	tabID := st.nextTabID
@@ -793,12 +794,12 @@ func closeTerminalTab(s *chatState, st *terminalState, threadID string, id int) 
 // restartTerminalTab 对已退出的标签重新启动终端。
 func restartTerminalTab(s *chatState, st *terminalState, threadID string, id int) (*terminal.Terminal, error) {
 	if s == nil || st == nil || threadID == "" {
-		return nil, errors.New("没有选中会话")
+		return nil, errors.New(locale.T("sideTermErrNoChat"))
 	}
 	terminalMu.Lock()
 	if st.closed {
 		terminalMu.Unlock()
-		return nil, errors.New("窗口已关闭")
+		return nil, errors.New(locale.T("sideTermErrWindowClosed"))
 	}
 	var targetTab *terminalTab
 	for _, tb := range st.tabs[threadID] {
@@ -809,7 +810,7 @@ func restartTerminalTab(s *chatState, st *terminalState, threadID string, id int
 	}
 	if targetTab == nil {
 		terminalMu.Unlock()
-		return nil, errors.New("标签已关闭")
+		return nil, errors.New(locale.T("sideTermErrTabClosed"))
 	}
 	if targetTab.term != nil {
 		term := targetTab.term
@@ -848,7 +849,7 @@ func restartTerminalTab(s *chatState, st *terminalState, threadID string, id int
 		if existing != nil && !closed && found {
 			return existing, nil
 		}
-		return nil, errors.New("标签已关闭")
+		return nil, errors.New(locale.T("sideTermErrTabClosed"))
 	}
 	targetTab.term = term
 	targetTab.err = ""
@@ -865,7 +866,7 @@ func restartTerminalTab(s *chatState, st *terminalState, threadID string, id int
 func getOrCreateTerminal(s *chatState, st *terminalState, workDir string) (*terminal.Terminal, error) {
 	threadID, _ := getSelectedThreadWorkDir(s)
 	if threadID == "" {
-		return nil, errors.New("没有选中会话")
+		return nil, errors.New(locale.T("sideTermErrNoChat"))
 	}
 	terminalMu.Lock()
 	closed := st.closed
@@ -877,7 +878,7 @@ func getOrCreateTerminal(s *chatState, st *terminalState, workDir string) (*term
 	}
 	terminalMu.Unlock()
 	if closed {
-		return nil, errors.New("窗口已关闭")
+		return nil, errors.New(locale.T("sideTermErrWindowClosed"))
 	}
 	if actTab != nil {
 		return restartTerminalTab(s, st, threadID, actTab.id)
@@ -886,7 +887,7 @@ func getOrCreateTerminal(s *chatState, st *terminalState, workDir string) (*term
 	// 没有标签：有持久化记录时按记录重建（含历史输出），否则新建一个默认标签。
 	restored := restoreTerminalTabs(s, st, threadID, workDir)
 	if len(restored) == 0 {
-		return nil, errors.New("创建终端失败")
+		return nil, errors.New(locale.T("sideTermErrCreateFailed"))
 	}
 	terminalMu.Lock()
 	active := activeTerminalTab(st, threadID)
@@ -896,7 +897,7 @@ func getOrCreateTerminal(s *chatState, st *terminalState, workDir string) (*term
 	}
 	terminalMu.Unlock()
 	if term == nil {
-		return nil, errors.New("创建终端失败")
+		return nil, errors.New(locale.T("sideTermErrCreateFailed"))
 	}
 	return term, nil
 }
@@ -1156,8 +1157,8 @@ func renderTerminalSearchBar(c *ui.Context, s *chatState, st *terminalState, tab
 				Shrink(0)
 
 			in := ui.TextInput(c.Key("terminal-search-input"), &text).
-				Label("搜索终端输出").
-				Placeholder("搜索终端输出").
+				Label(locale.T("sideTermSearchLabel")).
+				Placeholder(locale.T("sideTermSearchLabel")).
 				FontSize(uiFont(TypeFootnote)).
 				TextColor(ThemePrimaryText(c)).
 				BorderWidth(0).
@@ -1206,8 +1207,8 @@ func renderTerminalSearchBar(c *ui.Context, s *chatState, st *terminalState, tab
 
 			Button(c, ButtonOpts{
 				Key:   "terminal-search-prev",
-				Text:  "上一个",
-				Label: "上一个匹配",
+				Text:  locale.T("sideTermPrevShort"),
+				Label: locale.T("sidePreviewFindPrev"),
 				OnClick: func() {
 					terminalSearchStep(term, true)
 					s.invalidate()
@@ -1216,8 +1217,8 @@ func renderTerminalSearchBar(c *ui.Context, s *chatState, st *terminalState, tab
 			}).Shrink(0)
 			Button(c, ButtonOpts{
 				Key:   "terminal-search-next",
-				Text:  "下一个",
-				Label: "下一个匹配",
+				Text:  locale.T("sideTermNextShort"),
+				Label: locale.T("sidePreviewFindNext"),
 				OnClick: func() {
 					terminalSearchStep(term, false)
 					s.invalidate()
@@ -1232,7 +1233,7 @@ func renderTerminalSearchBar(c *ui.Context, s *chatState, st *terminalState, tab
 			IconButton(c, IconButtonProps{
 				Key:   "terminal-search-close",
 				Icon:  IconX(),
-				Label: "关闭搜索",
+				Label: locale.T("sideTermCloseSearch"),
 				OnClick: func() {
 					closeTerminalSearch(s, st)
 				},
@@ -1250,7 +1251,7 @@ func renderTerminalDockResizer(c *ui.Context, s *chatState, st *terminalState, w
 		Height(terminalDockResizerHeight).
 		Shrink(0).
 		Cursor(ui.CursorResizeNS).
-		Label("拖动调整终端高度")
+		Label(locale.T("sideTermDragHeight"))
 
 	_, dy, held := resizer.Dragged()
 	if held && dy != 0 {
@@ -1412,10 +1413,10 @@ func renderTerminalDock(c *ui.Context, s *chatState) {
 										} else if tb.dir != "" {
 											tabTitle = filepath.Base(tb.dir)
 										} else {
-											tabTitle = "终端"
+											tabTitle = locale.T("sideTermTitle")
 										}
 										if tb.main {
-											tabTitle += " · 主目录"
+											tabTitle += locale.T("sideTermMainDirSuffix")
 										}
 										label := fmt.Sprintf("%d %s", idx+1, tabTitle)
 
@@ -1439,7 +1440,7 @@ func renderTerminalDock(c *ui.Context, s *chatState) {
 													if IconButton(c, IconButtonProps{
 														Key:     fmt.Sprintf("terminal-tab-close-%d", tb.id),
 														Icon:    IconX(),
-														Label:   "关闭标签",
+														Label:   locale.T("sideTermCloseTab"),
 														Variant: ButtonGhost,
 													}).Clicked() {
 														closeClicked = true
@@ -1457,8 +1458,8 @@ func renderTerminalDock(c *ui.Context, s *chatState) {
 									isWorktree := workDir != "" && mainDir != "" && workDir != mainDir
 									if isWorktree {
 										trigger := ui.ButtonBase(c.Key("terminal-tab-new")).
-											Label("新建终端").
-											Tooltip("新建终端").
+											Label(locale.T("sideTermNew")).
+											Tooltip(locale.T("sideTermNew")).
 											Radius(RowCornerRadius).
 											Padding(Space1, Space1)
 										{
@@ -1492,8 +1493,8 @@ func renderTerminalDock(c *ui.Context, s *chatState) {
 												Children(func() {
 													menuRow(c, menuRowProps{
 														Key:   "terminal-tab-new-worktree",
-														Label: "Worktree 目录",
-														Title: "Worktree 目录",
+														Label: locale.T("sideTermWorktreeDir"),
+														Title: locale.T("sideTermWorktreeDir"),
 														OnClick: func() {
 															terminalMu.Lock()
 															st.newTabOpen = false
@@ -1505,8 +1506,8 @@ func renderTerminalDock(c *ui.Context, s *chatState) {
 													})
 													menuRow(c, menuRowProps{
 														Key:   "terminal-tab-new-main",
-														Label: "主项目目录",
-														Title: "主项目目录",
+														Label: locale.T("sideTermMainProjectDir"),
+														Title: locale.T("sideTermMainProjectDir"),
 														OnClick: func() {
 															terminalMu.Lock()
 															st.newTabOpen = false
@@ -1524,8 +1525,8 @@ func renderTerminalDock(c *ui.Context, s *chatState) {
 										terminalMu.Unlock()
 									} else {
 										newBtn := ui.ButtonBase(c.Key("terminal-tab-new")).
-											Label("新建终端").
-											Tooltip("新建终端").
+											Label(locale.T("sideTermNew")).
+											Tooltip(locale.T("sideTermNew")).
 											Radius(RowCornerRadius).
 											Padding(Space1, Space1)
 										if newBtn.Hovered() {
@@ -1554,7 +1555,7 @@ func renderTerminalDock(c *ui.Context, s *chatState) {
 					IconButton(c, IconButtonProps{
 						Key:   "terminal-dock-close",
 						Icon:  IconX(),
-						Label: "收起终端",
+						Label: locale.T("sideTermCollapse"),
 						OnClick: func() {
 							toggleTerminal(s)
 						},
@@ -1572,7 +1573,7 @@ func renderTerminalDock(c *ui.Context, s *chatState) {
 			}
 
 			if currentErrText != "" && actTab != nil {
-				ui.Text(c, "新建终端失败: "+currentErrText).
+				ui.Text(c, locale.T("sideTermNewFailedPrefix", "err", currentErrText)).
 					FontSize(uiFont(TypeFootnote)).
 					TextColor(ThemeDanger(c)).
 					Padding(Space1, Space4)
@@ -1586,7 +1587,7 @@ func renderTerminalDock(c *ui.Context, s *chatState) {
 					Justify(ui.Center).
 					AlignItems(ui.Center).
 					Children(func() {
-						EmptyState(c, EmptyStateProps{Icon: IconTerminal(), Title: "没有选中会话", Compact: true})
+						EmptyState(c, EmptyStateProps{Icon: IconTerminal(), Title: locale.T("sideTermErrNoChat"), Compact: true})
 					})
 			} else if currentErrText != "" && actTab == nil {
 				ui.Column(c.Key("terminal-dock-error")).
@@ -1600,8 +1601,8 @@ func renderTerminalDock(c *ui.Context, s *chatState) {
 							TextColor(ThemeDanger(c))
 						Button(c, ButtonOpts{
 							Key:   "terminal-retry",
-							Text:  "重试",
-							Label: "重新创建终端",
+							Text:  locale.T("commonRetry"),
+							Label: locale.T("sideTermRecreate"),
 							OnClick: func() {
 								terminalMu.Lock()
 								delete(st.errors, threadID)
@@ -1627,8 +1628,8 @@ func renderTerminalDock(c *ui.Context, s *chatState) {
 							Children(func() {
 								Button(c, ButtonOpts{
 									Key:   "terminal-tab-restart",
-									Text:  "重启",
-									Label: "重启终端",
+									Text:  locale.T("sideTermRestart"),
+									Label: locale.T("sideTermRestartLabel"),
 									OnClick: func() {
 										restartTerminalTab(s, st, threadID, actTab.id)
 									},
@@ -1636,8 +1637,8 @@ func renderTerminalDock(c *ui.Context, s *chatState) {
 								})
 								Button(c, ButtonOpts{
 									Key:   "terminal-tab-close-exited",
-									Text:  "关闭",
-									Label: "关闭标签",
+									Text:  locale.T("commonClose"),
+									Label: locale.T("sideTermCloseTab"),
 									OnClick: func() {
 										closeTerminalTab(s, st, threadID, actTab.id)
 									},
@@ -1659,7 +1660,7 @@ func renderTerminalDock(c *ui.Context, s *chatState) {
 					Justify(ui.Center).
 					AlignItems(ui.Center).
 					Children(func() {
-						ui.Text(c, "未找到工作区目录").
+						ui.Text(c, locale.T("sideTermNoWorkspaceDir")).
 							FontSize(uiFont(TypeBody)).
 							TextColor(ThemeSecondaryText(c))
 					})
@@ -1686,7 +1687,7 @@ func (s *chatState) runScriptInTerminal(sc Script) {
 	// 项目级脚本直接用用户填写的命令；package.json 脚本用包管理器 runner 执行脚本名。
 	isProject := sc.Kind == "project"
 	if !isProject && sc.Runner != "npm" && sc.Runner != "pnpm" && sc.Runner != "yarn" && sc.Runner != "bun" {
-		s.setToast("不支持的脚本运行器")
+		s.setToast(locale.T("sideTermUnsupportedRunner"))
 		return
 	}
 	st := getTerminalState(s)
@@ -1696,16 +1697,16 @@ func (s *chatState) runScriptInTerminal(sc Script) {
 
 	threadID, workDir := getSelectedThreadWorkDir(s)
 	if workDir == "" {
-		s.setToast("没有可用的工作目录")
+		s.setToast(locale.T("sideTermNoAvailableWorkDir"))
 		s.invalidate()
 		return
 	}
 
 	term, err := getOrCreateTerminal(s, st, workDir)
 	if err != nil || term == nil {
-		message := "打开终端失败"
+		message := locale.T("sideTermOpenFailed")
 		if err != nil {
-			message += ": " + err.Error()
+			message = locale.T("sideTermOpenFailedErr", "err", err.Error())
 		}
 		s.setToast(message)
 		s.invalidate()

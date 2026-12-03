@@ -3,7 +3,6 @@ package mcodeui
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net/url"
 	"strconv"
 	"strings"
@@ -12,6 +11,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/git"
+	"mcode/internal/locale"
 )
 
 const (
@@ -170,7 +170,7 @@ func (d *gitPRCreateDialog) generate() {
 		}
 		d.cancel, d.generating = nil, false
 		if err != nil {
-			d.err = "AI 生成失败: " + err.Error()
+			d.err = locale.T("gitAIGenerateFailed", "err", err.Error())
 		} else if d.revision == revision {
 			title, body, _ := strings.Cut(strings.TrimSpace(message), "\n")
 			d.title, d.body = strings.TrimSpace(title), strings.TrimSpace(body)
@@ -195,7 +195,7 @@ func (d *gitPRCreateDialog) submit(c *ui.Context) {
 	if !hasPRCreate {
 		target := gitPullRequestFormURL(normalizeGitRemoteURL(state.RemoteURL), state.Branch, d.title, d.body)
 		if target == "" {
-			d.err = "没有识别到可用的远端仓库地址"
+			d.err = locale.T("gitNoRecognizedRemoteURL")
 			d.mu.Unlock()
 			d.s.invalidate()
 			return
@@ -296,7 +296,7 @@ func (d *gitPRCreateDialog) submit(c *ui.Context) {
 			if errors.Is(err, git.ErrForgeUnsupported) {
 				target := gitPullRequestFormURL(normalizeGitRemoteURL(state.RemoteURL), state.Branch, d.title, d.body)
 				if target == "" {
-					d.err = "没有识别到可用的远端仓库地址"
+					d.err = locale.T("gitNoRecognizedRemoteURL")
 				} else {
 					d.readyURL = target
 				}
@@ -351,9 +351,9 @@ func renderGitPRCreateDialog(c *ui.Context, d *gitPRCreateDialog) {
 	modalDragModal(c, modalDragGitPRCreate, &open, func() {
 		ui.Column(c.Key("git-pr-create-card")).Width(width).Padding(Space5).Gap(Space4).Radius(RadiusLG).Background(ThemeSurface(c)).Border(Hairline, ThemeBorder(c)).Transition(motionDialog(c)).Children(func() {
 			if createdURL != "" || createdNumber > 0 {
-				statusText := "已创建"
+				statusText := locale.T("gitPRCreated")
 				if createdNumber > 0 {
-					statusText = fmt.Sprintf("#%d 已创建", createdNumber)
+					statusText = locale.T("gitPRNumberCreated", "number", createdNumber)
 				}
 				modalDragHandle(c, modalDragGitPRCreate, ui.Column(c.Key("git-pr-create-success")).
 					FillWidth().
@@ -379,13 +379,13 @@ func renderGitPRCreateDialog(c *ui.Context, d *gitPRCreateDialog) {
 							Children(func() {
 								Button(c, ButtonOpts{
 									Key:     "git-pr-create-success-close",
-									Text:    "关闭",
+									Text:    locale.T("commonClose"),
 									Variant: ButtonSecondary,
 									OnClick: d.close,
 								})
 								Button(c, ButtonOpts{
 									Key:     "git-pr-create-success-view",
-									Text:    "查看",
+									Text:    locale.T("gitView"),
 									Variant: ButtonPrimary,
 									OnClick: func() {
 										if createdNumber > 0 {
@@ -417,7 +417,7 @@ func renderGitPRCreateDialog(c *ui.Context, d *gitPRCreateDialog) {
 				}
 				baseDisplay := base
 				if baseDisplay == "" {
-					baseDisplay = "选择分支"
+					baseDisplay = locale.T("gitSelectBranch")
 				}
 
 				modalDragHandle(c, modalDragGitPRCreate, ui.Row(c.Key("git-pr-create-header")).
@@ -437,7 +437,7 @@ func renderGitPRCreateDialog(c *ui.Context, d *gitPRCreateDialog) {
 							TextColor(ThemeSecondaryText(c)).
 							Shrink(0)
 						baseBtn := ui.ButtonBase(c.Key("git-pr-create-base-btn")).
-							Label("目标分支").
+							Label(locale.T("gitTargetBranch")).
 							Height(ControlSM).
 							Padding(0, Space2).
 							Gap(Space1).
@@ -479,7 +479,7 @@ func renderGitPRCreateDialog(c *ui.Context, d *gitPRCreateDialog) {
 								FocusGroup(ui.Vertical).
 								Children(func() {
 									if len(branches) == 0 {
-										ui.Text(c, "没有可选分支").
+										ui.Text(c, locale.T("gitNoBranchesAvailable")).
 											FontSize(uiFont(TypeCaption)).
 											TextColor(ThemeTertiaryText(c)).
 											Padding(Space2, Space3)
@@ -512,7 +512,7 @@ func renderGitPRCreateDialog(c *ui.Context, d *gitPRCreateDialog) {
 				TextField(c, TextFieldProps{
 					Key:         "git-pr-create-title",
 					Value:       &title,
-					Placeholder: "标题",
+					Placeholder: locale.T("gitPRTitlePlaceholder"),
 					FillWidth:   true,
 					AutoFocus:   true,
 					Disabled:    busy,
@@ -527,7 +527,7 @@ func renderGitPRCreateDialog(c *ui.Context, d *gitPRCreateDialog) {
 				ui.Column(c.Key("git-pr-create-body-wrap")).FillWidth().Children(func() {
 					const bodyRightPadding = ControlSM + Space3
 					area := ui.TextArea(c.Key("git-pr-create-body"), &body).
-						Placeholder("正文").
+						Placeholder(locale.T("gitPRBodyPlaceholder")).
 						Lines(4, 10).
 						FontSize(uiFont(TypeBody)).
 						TextColor(ThemePrimaryText(c)).
@@ -546,8 +546,8 @@ func renderGitPRCreateDialog(c *ui.Context, d *gitPRCreateDialog) {
 					IconButton(c, IconButtonProps{
 						Key:      "git-pr-create-ai",
 						Icon:     IconSparkles(),
-						Label:    "AI 生成",
-						Tooltip:  "AI 生成",
+						Label:    locale.T("gitAIGenerate"),
+						Tooltip:  locale.T("gitAIGenerate"),
 						Variant:  ButtonGhost,
 						Size:     ControlSM,
 						Loading:  generating,
@@ -564,18 +564,18 @@ func renderGitPRCreateDialog(c *ui.Context, d *gitPRCreateDialog) {
 						MaxLines(3)
 				}
 
-				submitText := "创建"
+				submitText := locale.T("gitCreate")
 				if !state.HasUpstream || state.Ahead > 0 {
-					submitText = "推送并创建"
+					submitText = locale.T("gitPushAndCreate")
 				}
 				tip := ""
 				if generating {
-					tip = "正在生成 PR 内容"
+					tip = locale.T("gitGeneratingPRContent")
 				}
 				FormActions(c, "git-pr-create-actions", func() {
 					Button(c, ButtonOpts{
 						Key:     "git-pr-create-cancel",
-						Text:    "取消",
+						Text:    locale.T("commonCancel"),
 						Variant: ButtonSecondary,
 						OnClick: d.close,
 					})

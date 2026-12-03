@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
 )
 
 type stewardDecisionOption struct {
@@ -49,14 +50,14 @@ func stewardDecisionResult(decision stewardDecision, messages []Message) (text s
 		}
 		remote = answer.By == "remote"
 		if answer.Answer == "忽略" {
-			return "已忽略", remote, true
+			return locale.T("tlStewardDecisionIgnored"), remote, true
 		}
 		for _, option := range decision.Options {
 			if option.Key == answer.Answer {
-				return "已选 " + answer.Answer + " · " + option.Text, remote, true
+				return locale.T("tlStewardDecisionChosenOption", "key", answer.Answer, "text", option.Text), remote, true
 			}
 		}
-		return "已选 " + answer.Answer, remote, true
+		return locale.T("tlStewardDecisionChosen", "key", answer.Answer), remote, true
 	}
 	return "", false, false
 }
@@ -248,7 +249,7 @@ func renderStewardDecisionCard(c *ui.Context, s *chatState, m Message) ui.Elemen
 			ui.Row(c.Key("steward-decision-result-" + m.ID)).Gap(Space2).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, result).FontSize(scaledFont(TypeBody)).TextColor(ThemeSecondaryText(c))
 				if remote {
-					ui.Icon(c, IconSmartphone()).Size(12, 12).TextColor(ThemeSecondaryText(c)).Tooltip("在远程设备上答复")
+					ui.Icon(c, IconSmartphone()).Size(12, 12).TextColor(ThemeSecondaryText(c)).Tooltip(locale.T("tlStewardDecisionRemoteTooltip"))
 				}
 			})
 			return
@@ -290,10 +291,10 @@ func renderStewardDecisionCard(c *ui.Context, s *chatState, m Message) ui.Elemen
 			})
 		}
 		ui.Row(c.Key("steward-decision-actions-" + m.ID)).Gap(Space2).Children(func() {
-			Button(c, ButtonProps{Key: "steward-decision-ignore-" + m.ID, Text: "忽略", Disabled: submitting, Loading: submitting && selected == "忽略", Variant: ButtonSecondary, Size: ControlMD, OnClick: func() {
+			Button(c, ButtonProps{Key: "steward-decision-ignore-" + m.ID, Text: locale.T("tlStewardDecisionIgnore"), Disabled: submitting, Loading: submitting && selected == "忽略", Variant: ButtonSecondary, Size: ControlMD, OnClick: func() {
 				s.answerStewardDecision(decision.ID, "忽略")
 			}})
-			Button(c, ButtonProps{Key: "steward-decision-other-" + m.ID, Text: "其他指示", Disabled: submitting, Variant: ButtonSecondary, Size: ControlMD, OnClick: func() {
+			Button(c, ButtonProps{Key: "steward-decision-other-" + m.ID, Text: locale.T("tlStewardDecisionOther"), Disabled: submitting, Variant: ButtonSecondary, Size: ControlMD, OnClick: func() {
 				s.mu.Lock()
 				s.draft = stewardDecisionDraft(s.draft, decision.ID)
 				s.composerFocusRequest = true

@@ -7,6 +7,8 @@ import (
 	"sync/atomic"
 
 	"github.com/egoist/mygo/ui"
+
+	"mcode/internal/locale"
 )
 
 // magpieMatrixBuilds 仅用于测试观测 magpieMatrixData 的实际构建次数。
@@ -46,7 +48,7 @@ func magpieInstalledAgents(st *SettingsState) []string {
 		_, known := st.providerRows.available[agent]
 		st.mu.Unlock()
 		status := providerStatusFor(st, agent)
-		if !known || status.Ready || !strings.HasPrefix(status.Summary, "未安装") {
+		if !known || status.Ready || !strings.HasPrefix(status.Summary, locale.T("setExtNotInstalled")) {
 			agents = append(agents, agent)
 		}
 	}
@@ -329,7 +331,7 @@ func magpieMatrixDefaultBadge(agents []string) string {
 		seen[agent] = true
 		names = append(names, magpieMatrixAgentTitle(agent))
 	}
-	return strings.Join(names, " · ") + " 默认"
+	return locale.T("setExtMagpieDefaultBadge", "agents", strings.Join(names, " · "))
 }
 
 // magpieMatrixModelIDLabel 返回模型名后要显示的原始 ID。
@@ -365,7 +367,7 @@ func magpieMatrixErrorLines(agents []string, errs map[string]string) []string {
 			lines = append(lines, text)
 			continue
 		}
-		lines = append(lines, strings.Join(names, "、")+"："+text)
+		lines = append(lines, locale.T("setExtPrefixColon", "prefix", strings.Join(names, locale.T("setExtListSep")), "text", text))
 	}
 	return lines
 }
@@ -427,14 +429,14 @@ func renderMagpieModelMatrix(c *ui.Context, st *SettingsState) {
 				anyLoading = true
 			}
 			if loadErr != "" {
-				loadErrs[agent] = "加载失败：" + loadErr
+				loadErrs[agent] = locale.T("setExtLoadFailed", "err", loadErr)
 			}
 			if matrixErr != "" {
 				matrixErrs[agent] = matrixErr
 			}
 		}
 		if anyLoading {
-			ui.Text(c, "正在加载…").
+			ui.Text(c, locale.T("setExtLoadingEllipsis")).
 				FontSize(uiFont(TypeFootnote)).
 				TextColor(ThemeSecondaryText(c)).
 				PaddingX(settingsRowPadX)
@@ -446,7 +448,8 @@ func renderMagpieModelMatrix(c *ui.Context, st *SettingsState) {
 						ui.Text(c, line).FontSize(uiFont(TypeFootnote)).TextColor(ThemeDanger(c))
 					}
 				})
-				retry := ui.ButtonBase(c.Key("retry-magpie-matrix")).Label("重试")
+				retryLabel := locale.T("commonRetry")
+				retry := ui.ButtonBase(c.Key("retry-magpie-matrix")).Label(retryLabel)
 				if retry.Clicked() {
 					for _, agent := range agents {
 						if loadErrs[agent] == "" {
@@ -456,7 +459,7 @@ func renderMagpieModelMatrix(c *ui.Context, st *SettingsState) {
 					}
 				}
 				retry.Children(func() {
-					ui.Text(c, "重试").FontSize(uiFont(TypeFootnote)).TextColor(ThemeAccent(c))
+					ui.Text(c, retryLabel).FontSize(uiFont(TypeFootnote)).TextColor(ThemeAccent(c))
 				})
 			})
 		}
@@ -472,7 +475,7 @@ func renderMagpieModelMatrix(c *ui.Context, st *SettingsState) {
 			AlignItems(ui.Center).
 			Padding(Space2, settingsRowPadX).
 			Children(func() {
-				ui.Text(c, "模型").
+				ui.Text(c, locale.T("setExtModelCol")).
 					Grow(1).
 					FontSize(uiFont(TypeFootnote)).
 					FontWeight(600).
@@ -492,7 +495,7 @@ func renderMagpieModelMatrix(c *ui.Context, st *SettingsState) {
 		gateways := magpieMatrixData(st, *query)
 		if len(gateways) == 0 {
 			if len(agents) > 0 && allLoaded && len(loadErrs) == 0 && strings.TrimSpace(*query) == "" {
-				ui.Text(c, "网关没有返回模型").
+				ui.Text(c, locale.T("setExtMagpieMatrixEmpty")).
 					FontSize(uiFont(TypeFootnote)).
 					TextColor(ThemeSecondaryText(c)).
 					PaddingX(settingsRowPadX)
@@ -578,9 +581,9 @@ func renderMagpieMatrixFamily(c *ui.Context, st *SettingsState, gateway magpieMa
 						if total == 0 {
 							return
 						}
-						label := "批量切换 " + magpieMatrixAgentTitle(agent) + " " + family.title
+						label := locale.T("setExtMagpieMatrixBulkToggle", "agent", magpieMatrixAgentTitle(agent), "family", family.title)
 						if mixed {
-							label += "（部分选中）"
+							label = locale.T("setExtMagpieMatrixPartial", "label", label)
 						}
 						box := ui.Checkbox(c.Key("magpie-bulk-"+gateway.id+"-"+family.title+"-"+agent), &value, "").
 							Label(label)
@@ -654,7 +657,7 @@ func renderMagpieMatrixFamily(c *ui.Context, st *SettingsState, gateway magpieMa
 						st.mu.Unlock()
 						value := row.selected[agent]
 						box := ui.Checkbox(c.Key("magpie-checkbox-"+gateway.id+"-"+row.model.ID+"-"+agent), &value, "").
-							Label("切换 " + magpieMatrixAgentTitle(agent) + " " + row.model.Name)
+							Label(locale.T("setExtMagpieMatrixToggleModel", "agent", magpieMatrixAgentTitle(agent), "model", row.model.Name))
 						if saving {
 							box.Disabled(true)
 						}
@@ -743,7 +746,7 @@ func saveMagpieMatrixFamily(st *SettingsState, agent string, gateway magpieMatri
 // renderMagpieAgentDefaultPicker 画某 agent 的默认模型选择器：自动或手选某个端点的模型。
 func renderMagpieAgentDefaultPicker(c *ui.Context, st *SettingsState, agent string, endpoints []PiMagpieEndpoint, setting AgentMagpieSetting) {
 	rows := magpieEnabledRows(nil, endpoints)
-	labels := []string{"自动"}
+	labels := []string{locale.T("setExtAuto")}
 	for _, row := range rows {
 		name := row.ModelName
 		if len(endpoints) > 1 {
@@ -767,12 +770,12 @@ func renderMagpieAgentDefaultPicker(c *ui.Context, st *SettingsState, agent stri
 		Gap(Space2).
 		MinHeight(RowHeight).
 		Children(func() {
-			ui.Text(c, "默认模型").
+			ui.Text(c, locale.T("setExtDefaultModel")).
 				FontSize(uiFont(TypeFootnote)).
 				TextColor(ThemeSecondaryText(c)).
 				SingleLine()
 			pick := ui.Select(c.Key("magpie-default-select-"+agent), &selected, labels).
-				Label("选择默认模型").
+				Label(locale.T("setExtSelectDefaultModel")).
 				Width(260).
 				Height(RowHeight)
 			if !pick.Changed() {

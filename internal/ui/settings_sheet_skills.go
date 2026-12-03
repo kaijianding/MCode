@@ -3,6 +3,7 @@ package mcodeui
 import (
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/agentconf"
+	"mcode/internal/locale"
 )
 
 // 技能搜索的文本不在 config.Config 里，由 SettingsState 持有（见 getSkillsSearchText）。
@@ -10,11 +11,11 @@ func renderSkillsSearchBox(c *ui.Context, st *SettingsState, query *string) {
 	SearchField(c, TextFieldProps{
 		Key:         "input-skills-search",
 		Value:       query,
-		Label:       "搜索技能",
-		Placeholder: "搜索全局或项目技能…",
+		Label:       locale.T("setCoreSearchSkillsLabel"),
+		Placeholder: locale.T("setCoreSearchSkillsPlaceholder"),
 		Grow:        true,
 		Clearable:   true,
-		ClearLabel:  "清除搜索",
+		ClearLabel:  locale.T("setCoreClearSearch"),
 		OnChange: func(string) {
 			st.invalidate()
 		},

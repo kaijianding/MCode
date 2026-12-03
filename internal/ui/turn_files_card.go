@@ -9,6 +9,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/git"
+	"mcode/internal/locale"
 )
 
 // turnFilesDisplayLimit 是卡片收起时最多显示的文件行数，多出来的折成「还有 N 个」。
@@ -336,15 +337,15 @@ func openTurnFileAt(s *chatState, threadID, workDir string, f turnEditedFile, fi
 // turnFileContextMenu 是文件胶囊的右键菜单：打开、在访达中显示、复制路径。
 func turnFileContextMenu(c *ui.Context, s *chatState, threadID, workDir string, f turnEditedFile) func(*ui.Menu) {
 	return func(m *ui.Menu) {
-		if m.Item("在文件面板打开").Chosen() {
+		if m.Item(locale.T("tlMenuOpenInFilesPane")).Chosen() {
 			openTurnFile(s, threadID, workDir, f)
 		}
 		if m.Item(revealInFileManagerLabel()).Chosen() {
 			openItemInFinder(f.abs)
 		}
-		if m.Item("复制路径").Chosen() {
+		if m.Item(locale.T("tlMenuCopyPath")).Chosen() {
 			c.WriteClipboard(f.abs)
-			s.setToast("已复制路径")
+			s.setToast(locale.T("tlToastCopiedPath"))
 		}
 	}
 }
@@ -523,10 +524,10 @@ func renderTurnFilesCard(c *ui.Context, s *chatState, m Message) {
 		totalAdds, totalDels = sumTurnFileStats(stats)
 	}
 
-	title := "改动文件"
+	title := locale.T("tlChangedFiles")
 	titleTooltip := ""
 	if diffDegraded {
-		titleTooltip = "本回合增删行数暂不可用"
+		titleTooltip = locale.T("tlTurnDiffUnavailableTooltip")
 	}
 
 	ui.Column(c.Key("turn-files-card-"+m.ID)).
@@ -595,7 +596,7 @@ func renderTurnFilesCard(c *ui.Context, s *chatState, m Message) {
 					Padding(Space0, 0, 0, 0).
 					Children(func() {
 						renderTurnFilesToggleCapsule(c, "turn-files-more-"+m.ID,
-							fmt.Sprintf("还有 %d 个", hidden), func() {
+							locale.T("tlMoreCount", "count", hidden), func() {
 								s.toggleTurnFilesCard(m.ID)
 							})
 					})
@@ -603,7 +604,7 @@ func renderTurnFilesCard(c *ui.Context, s *chatState, m Message) {
 				ui.Row(c.Key("turn-files-toggle-"+m.ID)).
 					Padding(Space0, 0, 0, 0).
 					Children(func() {
-						renderTurnFilesToggleCapsule(c, "turn-files-less-"+m.ID, "收起", func() {
+						renderTurnFilesToggleCapsule(c, "turn-files-less-"+m.ID, locale.T("tlCollapse"), func() {
 							s.toggleTurnFilesCard(m.ID)
 						})
 					})

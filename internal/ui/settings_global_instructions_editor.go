@@ -6,6 +6,8 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
+
+	"mcode/internal/locale"
 )
 
 const (
@@ -43,7 +45,7 @@ func openGlobalInstructionsEditor(st *SettingsState) {
 		LineNumbers: editor.LineNumbersOn,
 		ReadOnly:    false,
 		SoftWrap:    true,
-		Label:       "全局指令编辑器",
+		Label:       locale.T("setExtGlobalInstrEditor"),
 	}
 	st.globalInstructionsEditor = globalInstructionsEditorState{
 		open:  true,
@@ -174,7 +176,7 @@ func renderGlobalInstructionsEditor(c *ui.Context, st *SettingsState) {
 	Sheet(c, SheetProps{
 		Key:     modalDragGlobalInstructionsEditor,
 		CardKey: "global-instructions-editor-card",
-		Label:   "全局指令编辑器",
+		Label:   locale.T("setExtGlobalInstrEditor"),
 		Open:    &dialogOpen,
 		Width:   width,
 		Height:  height,
@@ -193,7 +195,7 @@ func renderGlobalInstructionsEditor(c *ui.Context, st *SettingsState) {
 				dotStatus := StatusAttention
 				Capsule(c, CapsuleProps{
 					Key:        "global-instructions-editor-dirty",
-					Text:       "未保存",
+					Text:       locale.T("setExtUnsaved"),
 					LeadingDot: &dotStatus,
 					Tone:       ToneWarning,
 					Size:       ControlXS,
@@ -214,7 +216,7 @@ func renderGlobalInstructionsEditor(c *ui.Context, st *SettingsState) {
 			IconButton(c, IconButtonProps{
 				Key:     "global-instructions-editor-close",
 				Icon:    IconX(),
-				Label:   "关闭编辑器",
+				Label:   locale.T("setExtCloseEditor"),
 				Size:    ControlSM,
 				Variant: ButtonGhost,
 				OnClick: func() { requestCloseGlobalInstructionsEditor(st) },
@@ -269,13 +271,13 @@ func renderGlobalInstructionsEditor(c *ui.Context, st *SettingsState) {
 				ui.Spacer(c)
 				Button(c, ButtonOpts{
 					Key:     "global-instructions-editor-cancel",
-					Text:    "取消",
+					Text:    locale.T("commonCancel"),
 					Variant: ButtonSecondary,
 					OnClick: func() { requestCloseGlobalInstructionsEditor(st) },
 				})
 				Button(c, ButtonOpts{
 					Key:     "global-instructions-editor-save",
-					Text:    "保存",
+					Text:    locale.T("commonSave"),
 					Variant: ButtonPrimary,
 					OnClick: func() { saveGlobalInstructionsEditor(st) },
 				})
@@ -302,10 +304,10 @@ func renderGlobalInstructionsEditor(c *ui.Context, st *SettingsState) {
 		Key:          modalDragGlobalInstructionsEditor + "-discard",
 		Open:         confirmOpenBefore,
 		Tone:         ConfirmDanger,
-		Title:        "放弃未保存修改？",
-		Body:         "当前全局指令还有尚未保存的修改，关闭弹窗后将丢失这些改动。",
-		ConfirmLabel: "放弃",
-		CancelLabel:  "继续编辑",
+		Title:        locale.T("setExtDiscardUnsavedTitle"),
+		Body:         locale.T("setExtDiscardUnsavedBody"),
+		ConfirmLabel: locale.T("setExtDiscard"),
+		CancelLabel:  locale.T("setExtKeepEditing"),
 		OnCancel: func() {
 			st.mu.Lock()
 			st.globalInstructionsEditor.confirm = false

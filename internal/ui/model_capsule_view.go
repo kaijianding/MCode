@@ -7,6 +7,7 @@ import (
 	"unicode"
 
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
 )
 
 // modelBrandKey 按模型判断胶囊使用的品牌键：模型名/ID 命中已知品牌时返回品牌键，
@@ -251,7 +252,7 @@ func modelCapsuleFullNameTip(base string, providers []ProviderInfo, sel ModelSel
 	full := modelPickerDisplayName(providers, sel.Provider, sel.Model)
 	info := modelPickerModelInfo(providers, sel.Provider, sel.Model)
 	tip := effortSignalTip(info.Efforts, sel.Effort, info.DefaultEffort)
-	line := "当前模型：" + full
+	line := locale.T("cmpCapsuleCurrentModel", "name", full)
 	if tip != "" {
 		line += " · " + tip
 	}
@@ -347,7 +348,7 @@ func effortSignalTip(efforts []string, current, def string) string {
 	}
 	cur := effortLabel(efforts[effortIndex(efforts, current, def)])
 	top := effortLabel(efforts[len(efforts)-1])
-	return "强度：" + cur + "（最高：" + top + "）"
+	return locale.T("cmpCapsuleEffortLine", "cur", cur, "top", top)
 }
 
 // effortSignalDuration 是信号格亮灭进度的动画时长，与逐格换色的过渡配合成从左到右依次变化。

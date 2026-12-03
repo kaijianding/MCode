@@ -2,7 +2,6 @@ package mcodeui
 
 import (
 	"context"
-	"fmt"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -10,6 +9,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/git"
+	"mcode/internal/locale"
 )
 
 const (
@@ -18,7 +18,7 @@ const (
 	DiffPanelMaxWidth     float32 = 720
 )
 
-// 改动面板空态与非 Git 状态标题。
+// 改动面板空态与非 Git 状态标题（仅供已有中文测试引用；界面渲染改用 locale.T）。
 const (
 	diffEmptyTitle  = "暂无改动"
 	diffNotGitTitle = "当前工作区不是 Git 仓库"
@@ -287,7 +287,7 @@ func (s *chatState) loadDiff(threadID, turnID string) {
 			dp.data = ThreadDiff{}
 			dp.files = nil
 		} else if parseErr != nil {
-			dp.err = "解析 diff 失败: " + parseErr.Error()
+			dp.err = locale.T("gitDiffParseFailed", "err", parseErr.Error())
 			dp.data = data
 			dp.files = nil
 		} else {
@@ -429,17 +429,17 @@ func renderDiffPanelWithHeader(c *ui.Context, s *chatState, showHeader bool) {
 						}
 						switch viewState {
 						case "loading":
-							LoadingIndicator(c, "diff-loading-row", "正在读取改动…", IconSM).Margin(ui.Auto)
+							LoadingIndicator(c, "diff-loading-row", locale.T("gitDiffLoading"), IconSM).Margin(ui.Auto)
 							return
 						case "error":
 							renderDiffStatusState(c, "diff-error-state", IconOctagonAlert(),
-								"无法读取改动", errMsg, func() {
+								locale.T("gitDiffLoadError"), errMsg, func() {
 									s.loadDiff(threadID, turnID)
 								})
 							return
 						case "not-git":
 							renderDiffStatusState(c, "diff-not-git-state", IconGitBranch(),
-								diffNotGitTitle, "初始化 Git 仓库后即可查看本会话的改动", nil)
+								locale.T("gitNotGitRepo"), locale.T("gitDiffInitHint"), nil)
 							return
 						}
 						if data.FailureReason != "" {
@@ -477,7 +477,7 @@ func renderDiffPanelWithHeader(c *ui.Context, s *chatState, showHeader bool) {
 					Background(ThemeWarning(c).Alpha(0.12)).
 					Margin(0, Space4, Space3, Space4).
 					Children(func() {
-						ui.Text(c, "改动过多，已截断").
+						ui.Text(c, locale.T("gitDiffTruncated")).
 							FontSize(uiFont(TypeFootnote)).
 							TextColor(ThemeWarning(c))
 					})
@@ -510,7 +510,7 @@ func diffPanelViewState(loading bool, err string, fileCount int) string {
 // renderDiffEmptyState 渲染无改动文件时的图文空态卡片：文档搜索图标 + 标题 + 灰色副标题，
 // 颜色与字号复用主题 token。
 func renderDiffEmptyState(c *ui.Context) {
-	renderDiffStatusState(c, "diff-empty-box", iconFileSearch, diffEmptyTitle, "", nil)
+	renderDiffStatusState(c, "diff-empty-box", iconFileSearch, locale.T("gitDiffEmpty"), "", nil)
 }
 
 // renderDiffStatusState 渲染居中的状态卡片：图标 + 标题 + 次要色副标题，
@@ -520,7 +520,7 @@ func renderDiffStatusState(c *ui.Context, key string, icon *ui.SVG, title, subti
 	var action func()
 	if onRetry != nil {
 		action = func() {
-			Button(c, ButtonOpts{Key: key + "-retry", Text: "重试", Variant: ButtonSecondary, OnClick: onRetry})
+			Button(c, ButtonOpts{Key: key + "-retry", Text: locale.T("commonRetry"), Variant: ButtonSecondary, OnClick: onRetry})
 		}
 	}
 	if onRetry != nil && subtitle != "" {
@@ -558,8 +558,8 @@ func renderDiffHeaderActions(c *ui.Context, s *chatState, dp *diffPanelState, th
 		renderReviewCommentsAction(c, s, dp, threadID)
 	}
 	refresh := ui.ButtonBase(c.Key("diff-refresh-btn")).
-		Label("刷新").
-		Tooltip("刷新改动").
+		Label(locale.T("gitRefresh")).
+		Tooltip(locale.T("gitRefreshChanges")).
 		Disabled(loading).
 		Size(ControlSM, ControlSM).
 		Radius(RadiusSM).
@@ -581,7 +581,7 @@ func renderDiffHeaderActions(c *ui.Context, s *chatState, dp *diffPanelState, th
 		ui.Icon(c, IconRefreshCw()).Size(IconSM, IconSM).TextColor(ThemeSecondaryText(c))
 	})
 	if modern {
-		IconButton(c, IconButtonProps{Key: "diff-more-btn", Icon: IconMoreHorizontal(), Label: "改动更多操作", Variant: ButtonGhost, Size: ControlSM}).Menu(func(m *ui.Menu) {
+		IconButton(c, IconButtonProps{Key: "diff-more-btn", Icon: IconMoreHorizontal(), Label: locale.T("gitDiffMoreActions"), Variant: ButtonGhost, Size: ControlSM}).Menu(func(m *ui.Menu) {
 			renderReviewHeaderMenu(m, s, dp, threadID, data, turnID)
 		})
 	}
@@ -593,9 +593,9 @@ func renderDiffWorktreeNotice(c *ui.Context, worktreePath, turnID string) {
 	if worktreePath == "" {
 		return
 	}
-	text := "AI 当前在 " + filepath.Base(worktreePath) + " 工作，以下改动取自该 worktree"
+	text := locale.T("gitDiffWorktreeNotice", "name", filepath.Base(worktreePath))
 	if turnID != "" {
-		text = "AI 当前在 " + filepath.Base(worktreePath) + " 工作，此轮改动不含该处"
+		text = locale.T("gitDiffWorktreeTurnNotice", "name", filepath.Base(worktreePath))
 	}
 	ui.Row(c.Key("diff-worktree-notice")).
 		FillWidth().
@@ -618,18 +618,18 @@ func renderDiffTurnSelector(c *ui.Context, s *chatState, dp *diffPanelState, dat
 		}
 	}
 
-	currentTitle := "整个会话"
+	currentTitle := locale.T("gitDiffWholeChat")
 	_, modern := s.client.(reviewClient)
 	if modern {
 		if len(changedTurns) == 0 {
 			return
 		}
-		currentTitle = fmt.Sprintf("第 %d 轮", changedTurns[len(changedTurns)-1].Index+1)
+		currentTitle = locale.T("gitDiffTurnN", "n", changedTurns[len(changedTurns)-1].Index+1)
 	}
 	if currentTurnID != "" {
 		for _, t := range changedTurns {
 			if t.TurnID == currentTurnID {
-				currentTitle = fmt.Sprintf("第 %d 轮", t.Index+1)
+				currentTitle = locale.T("gitDiffTurnN", "n", t.Index+1)
 				break
 			}
 		}
@@ -637,7 +637,7 @@ func renderDiffTurnSelector(c *ui.Context, s *chatState, dp *diffPanelState, dat
 
 	trigger := ui.ButtonBase(c.Key("diff-turn-trigger")).
 		Label(currentTitle).
-		Tooltip("选择改动轮次").
+		Tooltip(locale.T("gitDiffSelectTurn")).
 		Padding(Space0, Space3).
 		Radius(RadiusSM).
 		Background(ThemeHover(c)).
@@ -689,9 +689,9 @@ func renderDiffTurnSelector(c *ui.Context, s *chatState, dp *diffPanelState, dat
 				allBtn := ui.ButtonBase(c.Key("diff-turn-opt-all")).
 					Label(func() string {
 						if modern {
-							return "本轮"
+							return locale.T("gitScopeTurn")
 						}
-						return "整个会话"
+						return locale.T("gitDiffWholeChat")
 					}()).
 					Padding(Space1, Space3).
 					Radius(RadiusXS).
@@ -713,9 +713,9 @@ func renderDiffTurnSelector(c *ui.Context, s *chatState, dp *diffPanelState, dat
 				allBtn.Children(func() {
 					ui.Text(c, func() string {
 						if modern {
-							return "本轮"
+							return locale.T("gitScopeTurn")
 						}
-						return "整个会话"
+						return locale.T("gitDiffWholeChat")
 					}()).
 						FontSize(uiFont(TypeFootnote)).
 						TextColor(ThemePrimaryText(c))
@@ -724,7 +724,7 @@ func renderDiffTurnSelector(c *ui.Context, s *chatState, dp *diffPanelState, dat
 				// 各轮次选项
 				for _, t := range changedTurns {
 					turnItem := t
-					turnTitle := fmt.Sprintf("第 %d 轮", turnItem.Index+1)
+					turnTitle := locale.T("gitDiffTurnN", "n", turnItem.Index+1)
 					isSelected := (currentTurnID == turnItem.TurnID)
 
 					optBtn := ui.ButtonBase(c.Key("diff-turn-opt-"+turnItem.TurnID)).

@@ -1,6 +1,9 @@
 import React from 'react';
 import { createPortal } from 'react-dom';
 import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markdown';
+import { useSafeMessages } from './useSafeMessages';
+import { commonMessages } from '../i18n/messages/common';
+import { filesMessages } from '../i18n/messages/files';
 import { CheckCircleIcon, LayoutIcon, XMarkIcon } from './Icons';
 import { MarkdownImage } from './MarkdownImage';
 import { MermaidBlock, readIsDarkTheme, useIsDarkTheme } from './MermaidBlock';
@@ -63,6 +66,8 @@ export function mentionSafeUrlTransform(url: string, key: string, node: Readonly
 }
 
 export const CodeBlock = React.memo(function CodeBlock({ content, language, children }: { content: string; language: string; children?: React.ReactNode }) {
+  const t = useSafeMessages(filesMessages);
+  const tc = useSafeMessages(commonMessages);
   // 冷门语言的语法包是首次遇到才下载的：注册完成会推进版本号，这里据此重新高亮
   const languageVersion = React.useSyncExternalStore(subscribeHighlightLanguages, getHighlightLanguagesVersion, getHighlightLanguagesVersion);
   // 横向溢出时给滚动容器写 --fade-left/--fade-right，窄屏由 overflow-fade.css 做边缘遮罩。
@@ -113,7 +118,7 @@ export const CodeBlock = React.memo(function CodeBlock({ content, language, chil
       <button
         type="button"
         onClick={() => void handleCopy()}
-        aria-label={copied ? '已复制' : '复制代码'}
+        aria-label={copied ? tc.copied : t.copyCodeAria}
         className="absolute right-1.5 top-1.5 inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--card)] text-[var(--foreground-muted)] opacity-60 transition-opacity duration-mc-fast motion-reduce:transition-none [@media(hover:hover)_and_(pointer:fine)]:opacity-0 [@media(hover:hover)_and_(pointer:fine)]:group-hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-[var(--primary)]"
       >
         {copied ? <CheckCircleIcon className="h-4 w-4" /> : (
@@ -128,13 +133,14 @@ export const CodeBlock = React.memo(function CodeBlock({ content, language, chil
 });
 
 export function SwarmBlock({ content }: { content: string; language: string }) {
+  const t = useSafeMessages(filesMessages);
   const entries = parseSwarmEntries(content);
   if (entries && entries.length > 0) {
     return (
       <div className="my-2 min-w-0 max-w-full overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--card-alt,var(--card))] p-3 space-y-2 select-text">
         <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--primary)]">
           <span className="w-2 h-2 rounded-full bg-[var(--primary)] animate-pulse shrink-0" />
-          <span>派出 {entries.length} 个子代理</span>
+          <span>{t.dispatchingBeesCount(entries.length)}</span>
         </div>
         <div className="space-y-1.5 pt-0.5">
           {entries.map((entry, idx) => (
@@ -159,7 +165,7 @@ export function SwarmBlock({ content }: { content: string; language: string }) {
   return (
     <div className="my-2 flex items-center gap-2 px-3 py-2 rounded-xl bg-[var(--user-bubble)] text-xs text-[var(--foreground-muted)] italic select-none">
       <span className="w-3.5 h-3.5 border-2 border-[var(--foreground-muted)] border-t-transparent rounded-full animate-spin shrink-0" />
-      <span>正在派出子代理…</span>
+      <span>{t.dispatchingBees}</span>
     </div>
   );
 }
@@ -226,6 +232,8 @@ export function tableCellsFromElement(table: HTMLTableElement): string[][] {
 
 // 表格放大：滚动容器右上角一个小按钮，点开全屏弹层看同一张表（对应桌面端 table_popup.go）。
 function TableBlock({ tableProps, children }: { tableProps: TableElementProps; children?: React.ReactNode }) {
+  const t = useSafeMessages(filesMessages);
+  const tc = useSafeMessages(commonMessages);
   const [expanded, setExpanded] = React.useState(false);
   const [copyStatus, setCopyStatus] = React.useState<'idle' | 'copied' | 'error'>('idle');
   const closeRef = React.useRef<HTMLButtonElement | null>(null);
@@ -282,19 +290,19 @@ function TableBlock({ tableProps, children }: { tableProps: TableElementProps; c
       <button
         type="button"
         onClick={() => setExpanded(true)}
-        aria-label="放大查看表格"
-        title="放大查看表格"
+        aria-label={t.expandTableAria}
+        title={t.expandTableAria}
         className="absolute right-1.5 top-1.5 inline-flex h-7 items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--card)] px-2 text-mc-caption font-medium text-[var(--foreground-muted)] shadow-sm transition active:scale-95"
       >
         <LayoutIcon className="h-3.5 w-3.5" />
-        <span>放大</span>
+        <span>{t.expandTableLabel}</span>
       </button>
       {expanded &&
         createPortal(
           <SheetFrame
             onRequestClose={() => setExpanded(false)}
             size="bare"
-            ariaLabel="表格全屏查看"
+            ariaLabel={t.tableFullscreenAria}
             layerStyle={{ zIndex: 80, padding: 0, background: 'transparent', animation: 'none' }}
             cardClassName="flex h-full w-full flex-col bg-[var(--screen)] outline-none"
             cardStyle={{
@@ -303,22 +311,22 @@ function TableBlock({ tableProps, children }: { tableProps: TableElementProps; c
             }}
           >
             <header className="flex shrink-0 items-center justify-between gap-3 border-b border-[var(--border)] px-3 py-2">
-              <span className="truncate text-mc-prose font-semibold text-[var(--foreground)]">表格</span>
+              <span className="truncate text-mc-prose font-semibold text-[var(--foreground)]">{t.tableHeading}</span>
               <div className="flex shrink-0 items-center gap-2">
                 <button
                   type="button"
                   onClick={() => void handleCopyMarkdown()}
-                  aria-label="复制为 Markdown"
-                  title="复制为 Markdown"
+                  aria-label={t.copyAsMarkdown}
+                  title={t.copyAsMarkdown}
                   className="inline-flex h-9 items-center rounded-full border border-[var(--border)] bg-[var(--card)] px-3 text-mc-footnote font-medium text-[var(--foreground)] transition active:scale-95"
                 >
-                  {copyStatus === 'copied' ? '已复制' : copyStatus === 'error' ? '复制失败' : '复制为 Markdown'}
+                  {copyStatus === 'copied' ? tc.copied : copyStatus === 'error' ? t.copyFailed : t.copyAsMarkdown}
                 </button>
                 <button
                   ref={closeRef}
                   type="button"
                   onClick={() => setExpanded(false)}
-                  aria-label="关闭表格"
+                  aria-label={t.closeTableAria}
                   className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] transition active:scale-95"
                 >
                   <XMarkIcon className="h-4 w-4" />
@@ -337,6 +345,25 @@ function TableBlock({ tableProps, children }: { tableProps: TableElementProps; c
         )}
     </div>
   );
+}
+
+function ThreadMentionLink({ mentionThreadID, children }: { mentionThreadID: string; children?: React.ReactNode }) {
+  const t = useSafeMessages(filesMessages);
+  return (
+    <button
+      type="button"
+      title={t.openReferencedChatTitle}
+      onClick={() => navigateToThreadMention(mentionThreadID)}
+      className="mx-0.5 inline-block max-w-full truncate align-bottom rounded-md bg-[color-mix(in_srgb,var(--primary)_16%,transparent)] px-1.5 py-0.5 font-medium text-[var(--primary)] transition hover:bg-[color-mix(in_srgb,var(--primary)_28%,transparent)] focus-visible:ring-2 focus-visible:ring-[var(--primary)]"
+    >
+      {children}
+    </button>
+  );
+}
+
+function EmptyMarkdownNotice() {
+  const t = useSafeMessages(filesMessages);
+  return <p className="text-[var(--foreground-muted)]">{t.noContent}</p>;
 }
 
 const components: Components = {
@@ -436,14 +463,9 @@ const components: Components = {
     const mentionThreadID = threadMentionIDFromHref(href);
     if (mentionThreadID !== '') {
       return (
-        <button
-          type="button"
-          title="打开被引用的会话"
-          onClick={() => navigateToThreadMention(mentionThreadID)}
-          className="mx-0.5 inline-block max-w-full truncate align-bottom rounded-md bg-[color-mix(in_srgb,var(--primary)_16%,transparent)] px-1.5 py-0.5 font-medium text-[var(--primary)] transition hover:bg-[color-mix(in_srgb,var(--primary)_28%,transparent)] focus-visible:ring-2 focus-visible:ring-[var(--primary)]"
-        >
+        <ThreadMentionLink mentionThreadID={mentionThreadID}>
           {props.children}
-        </button>
+        </ThreadMentionLink>
       );
     }
     return (
@@ -916,7 +938,7 @@ export const MarkdownView = React.memo(function MarkdownView({
   );
 
   if (!displayText.trim()) {
-    return <p className="text-[var(--foreground-muted)]">（无内容）</p>;
+    return <EmptyMarkdownNotice />;
   }
 
   return (

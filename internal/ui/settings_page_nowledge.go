@@ -8,6 +8,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/config"
+	"mcode/internal/locale"
 )
 
 const (
@@ -16,6 +17,10 @@ const (
 	// memorySpaceAutoChoice 是下拉框里「自动匹配」这一项的文案，也是它的取值。
 	memorySpaceAutoChoice = "自动匹配"
 )
+
+func memorySpaceAutoLabel() string {
+	return locale.T("setExtMemorySpaceAuto")
+}
 
 func settingsMemoryBackend(st *SettingsState) string {
 	st.mu.Lock()
@@ -36,58 +41,60 @@ func memoryBackendNmem(st *SettingsState) bool {
 // 记忆设置供记忆页和扩展页组装。
 var nowledgeSections = []settingsSection{
 	{
-		ID:    "nowledge.memory",
-		Title: "记忆",
+		ID:        "nowledge.memory",
+		Title:     "记忆",
+		TitleFunc: func(*SettingsState) string { return locale.T("setExtTabMemory") },
 		Rows: []setting{
 			{
-				ID:      "row-memory-backend",
-				Title:   "记忆后端",
-				Aliases: []string{"后端", "本地", "Nowledge", "自动", "重启"},
+				ID:       "row-memory-backend",
+				TitleKey: "setExtMemoryBackend",
+				Aliases:  []string{"后端", "本地", "Nowledge", "自动", "重启"},
 				Control: choice(
 					val(func(c *config.Config) *string { return &c.Memory.Backend }, config.MemoryBackendAuto),
 					[]choiceOption{
-						{Value: config.MemoryBackendAuto, Label: "自动"},
+						{Value: config.MemoryBackendAuto, LabelKey: "setExtAuto"},
 						{Value: config.MemoryBackendNmem, Label: "Nowledge Mem"},
-						{Value: config.MemoryBackendLocal, Label: "本地文档"},
+						{Value: config.MemoryBackendLocal, LabelKey: "setExtMemoryBackendLocal"},
 					},
 				),
 				// 选的是配置值，生效值要等重启；两者不同时把当前生效的后端写出来。
 				Status: func(st *SettingsState, locked bool) string {
 					active := "Nowledge Mem"
 					if !memoryBackendNmem(st) {
-						active = "本地文档"
+						active = locale.T("setExtMemoryBackendLocal")
 					}
-					return "当前生效：" + active
+					return locale.T("setExtMemoryBackendActive", "backend", active)
 				},
 			},
 			{
-				ID:      "row-nowledge-inject-working-memory",
-				Title:   "新会话注入 Working Memory",
-				Aliases: []string{"Working Memory", "记忆摘要", "首轮", "提示词"},
-				Enabled: memoryBackendNmem,
-				Control: toggle(ptr(func(c *config.Config) **bool { return &c.Memory.InjectWorkingMemory }, true)),
+				ID:       "row-nowledge-inject-working-memory",
+				TitleKey: "setExtMemoryInjectWorking",
+				Aliases:  []string{"Working Memory", "记忆摘要", "首轮", "提示词"},
+				Enabled:  memoryBackendNmem,
+				Control:  toggle(ptr(func(c *config.Config) **bool { return &c.Memory.InjectWorkingMemory }, true)),
 			},
 			{
-				ID:      "row-nowledge-bee-recall",
-				Title:   "派发子代理时附带相关记忆",
-				Aliases: []string{"bee", "子代理", "召回", "记忆检索"},
-				Control: toggle(ptr(func(c *config.Config) **bool { return &c.Memory.BeeRecall }, true)),
+				ID:       "row-nowledge-bee-recall",
+				TitleKey: "setExtMemoryBeeRecall",
+				Aliases:  []string{"bee", "子代理", "召回", "记忆检索"},
+				Control:  toggle(ptr(func(c *config.Config) **bool { return &c.Memory.BeeRecall }, true)),
 			},
 			{
-				ID:      "row-nowledge-sync-threads",
-				Title:   "同步会话到 Nowledge",
-				Aliases: []string{"同步", "归档", "空闲", "自动同步", "记忆"},
-				Enabled: memoryBackendNmem,
-				Control: toggle(ptr(func(c *config.Config) **bool { return &c.Memory.SyncThreads }, true)),
+				ID:       "row-nowledge-sync-threads",
+				TitleKey: "setExtMemorySyncThreads",
+				Aliases:  []string{"同步", "归档", "空闲", "自动同步", "记忆"},
+				Enabled:  memoryBackendNmem,
+				Control:  toggle(ptr(func(c *config.Config) **bool { return &c.Memory.SyncThreads }, true)),
 			},
 		},
 	},
 	{
 		// 列表是运行时长出来的数据，只能用 custom 整块画。标题只写在节上，行里不再重复；
 		// 没有行标题的 custom 行由控件铺满整行。
-		ID:      "nowledge.spaces",
-		Title:   "项目记忆空间",
-		Visible: memoryBackendNmem,
+		ID:        "nowledge.spaces",
+		Title:     "项目记忆空间",
+		TitleFunc: func(*SettingsState) string { return locale.T("setExtMemorySecSpaces") },
+		Visible:   memoryBackendNmem,
 		Rows: []setting{{
 			ID:      "row-nowledge-project-spaces",
 			Aliases: []string{"记忆空间", "项目", "项目记忆空间"},
@@ -123,12 +130,12 @@ func renderExtensionsMemoryTab(c *ui.Context, st *SettingsState) {
 			})
 		if showGlobal {
 			if rows := visibleSettingsRows(st, nowledgeSections[0], false); len(rows) > 0 {
-				renderSettingsTreeSectionRows(c, st, nowledgeSections[0], "全局记忆设置", rows)
+				renderSettingsTreeSectionRows(c, st, nowledgeSections[0], locale.T("setExtGlobalMemorySettings"), rows)
 			}
 		}
 		if memoryBackendNmem(st) && currentFilter != extensionsScopeGlobal {
 			if rows := visibleSettingsRows(st, nowledgeSections[1], false); len(rows) > 0 {
-				title := fmt.Sprintf("项目记忆空间 (%d)", len(projsToShow))
+				title := locale.T("setExtMemorySpacesCount", "count", len(projsToShow))
 				renderSettingsTreeSectionRows(c, st, nowledgeSections[1], title, rows)
 			}
 		}
@@ -136,42 +143,61 @@ func renderExtensionsMemoryTab(c *ui.Context, st *SettingsState) {
 	})
 }
 
+type nowledgeBudgetControl struct{}
+
+func (nowledgeBudgetControl) control() numberControl {
+	return number(
+		val(func(c *config.Config) *int { return &c.Memory.WorkingMemoryMaxCharacters }, config.DefaultWorkingMemoryMaxCharacters),
+		locale.T("setExtCharsUnit"),
+		config.MinWorkingMemoryMaxCharacters,
+		config.MaxWorkingMemoryMaxCharacters,
+	)
+}
+
+func (n nowledgeBudgetControl) render(c *ui.Context, st *SettingsState, s setting) {
+	n.control().render(c, st, s)
+}
+
+func (n nowledgeBudgetControl) renderDisabled(c *ui.Context, st *SettingsState, s setting, disabled bool) {
+	n.control().renderDisabled(c, st, s, disabled)
+}
+
+func (n nowledgeBudgetControl) reset(cfg *config.Config) {
+	n.control().reset(cfg)
+}
+
 // advancedMemory 是记忆页的高级设置。
 var advancedMemory = settingsSection{
 	ID:        "advanced.memory",
 	Title:     "高级设置",
+	TitleFunc: func(*SettingsState) string { return locale.T("setExtMemorySecAdvanced") },
 	Collapsed: true,
 	Rows: []setting{
 		{
-			ID:      "row-nowledge-inject-memory-tools-note",
-			Title:   "向新会话说明记忆工具用法",
-			Aliases: []string{"记忆工具", "工具用法", "提示词", "首轮", "记忆高级"},
-			Control: toggle(ptr(func(c *config.Config) **bool { return &c.Memory.InjectMemoryToolsNote }, true)),
+			ID:       "row-nowledge-inject-memory-tools-note",
+			TitleKey: "setExtMemoryInjectNote",
+			Aliases:  []string{"记忆工具", "工具用法", "提示词", "首轮", "记忆高级"},
+			Control:  toggle(ptr(func(c *config.Config) **bool { return &c.Memory.InjectMemoryToolsNote }, true)),
 		},
 		{
-			ID:      "row-nowledge-working-memory-budget",
-			Title:   "Working Memory 字数上限",
-			Aliases: []string{"工作记忆预算", "字符上限", "上限", "记忆预算", "截断", "8000", "记忆高级"},
-			Control: number(
-				val(func(c *config.Config) *int { return &c.Memory.WorkingMemoryMaxCharacters }, config.DefaultWorkingMemoryMaxCharacters),
-				"字符",
-				config.MinWorkingMemoryMaxCharacters,
-				config.MaxWorkingMemoryMaxCharacters,
-			),
+			ID:       "row-nowledge-working-memory-budget",
+			TitleKey: "setExtMemoryBudget",
+			Aliases:  []string{"工作记忆预算", "字符上限", "上限", "记忆预算", "截断", "8000", "记忆高级"},
+			Control:  nowledgeBudgetControl{},
 		},
 		{
-			ID:      "row-nowledge-sync-helper-threads",
-			Title:   "同步编排子代理会话",
-			Aliases: []string{"子代理", "bee", "辅助线程", "同步", "记忆高级"},
-			Enabled: memoryBackendNmem,
-			Control: toggle(ptr(func(c *config.Config) **bool { return &c.Memory.SyncHelperThreads }, false)),
+			ID:       "row-nowledge-sync-helper-threads",
+			TitleKey: "setExtMemorySyncBees",
+			Aliases:  []string{"子代理", "bee", "辅助线程", "同步", "记忆高级"},
+			Enabled:  memoryBackendNmem,
+			Control:  toggle(ptr(func(c *config.Config) **bool { return &c.Memory.SyncHelperThreads }, false)),
 		},
 		{
-			ID:      "row-nowledge-sync-automation-threads",
-			Title:   "同步自动化运行会话",
-			Aliases: []string{"自动化", "运行会话", "同步", "记忆高级"},
-			Enabled: memoryBackendNmem,
-			Control: toggle(ptr(func(c *config.Config) **bool { return &c.Memory.SyncAutomationThreads }, false)),
+			ID:       "row-nowledge-sync-automation-threads",
+			TitleKey: "setExtMemorySyncAutomation",
+			Aliases:  []string{"自动化", "运行会话", "同步", "记忆高级"},
+			Enabled:  memoryBackendNmem,
+			Control:  toggle(ptr(func(c *config.Config) **bool { return &c.Memory.SyncAutomationThreads }, false)),
 		},
 	},
 }
@@ -208,18 +234,18 @@ func newNowledgeSpacePageState() nowledgeSpacePageState {
 func memorySpaceSubtitle(res MemorySpaceResolution) string {
 	switch {
 	case res.FromOverride:
-		return "手动指定：" + res.Space
+		return locale.T("setExtMemorySpaceManual", "space", res.Space)
 	case res.Hit:
-		return "自动匹配：" + res.Space
+		return locale.T("setExtMemorySpaceAutoMatched", "space", res.Space)
 	default:
-		return "未匹配，使用默认空间"
+		return locale.T("setExtMemorySpaceDefault")
 	}
 }
 
 // applySpaceOverride 把下拉框的选择写回 space_overrides：选「自动匹配」删除该项目的键，
 // 选具体空间名时写入该名字（map 为 nil 时先建）。返回写好的 map（可能新建）。
 func applySpaceOverride(overrides map[string]string, path, choice string) map[string]string {
-	if strings.TrimSpace(choice) == "" || choice == memorySpaceAutoChoice {
+	if strings.TrimSpace(choice) == "" || choice == memorySpaceAutoChoice || choice == memorySpaceAutoLabel() {
 		// nil map 上 delete 是安全的，保持「没配置过」的原样。
 		delete(overrides, path)
 		return overrides
@@ -283,7 +309,7 @@ func renderNowledgeSpaceList(c *ui.Context, st *SettingsState) {
 					ui.Text(c, ps.loadErr).FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c)).Grow(1)
 					Button(c, ButtonOpts{
 						Key:     "btn-nowledge-space-retry",
-						Text:    "重试",
+						Text:    locale.T("commonRetry"),
 						Variant: ButtonGhost,
 						Size:    ControlSM,
 						OnClick: func() {
@@ -302,7 +328,7 @@ func renderNowledgeSpaceList(c *ui.Context, st *SettingsState) {
 			return
 		}
 		if len(projects) == 0 {
-			ui.Text(c, "还没有项目").FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c)).Margin(settingsRowPadY, settingsRowPadX)
+			ui.Text(c, locale.T("setExtNoProjectsYet")).FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c)).Margin(settingsRowPadY, settingsRowPadX)
 			return
 		}
 		if currentFilter != extensionsScopeAll {
@@ -335,7 +361,7 @@ func renderNowledgeSpaceList(c *ui.Context, st *SettingsState) {
 		if len(auto) == 0 {
 			return
 		}
-		autoTitle := fmt.Sprintf("自动匹配 (%d)", len(auto))
+		autoTitle := locale.T("setExtMemoryAutoCount", "count", len(auto))
 		expanded := ps.autoExpanded
 		header := ui.ButtonBase(c.Key("row-memory-space-auto-toggle")).
 			FillWidth().
@@ -411,15 +437,15 @@ func renderNowledgeSpaceRow(c *ui.Context, st *SettingsState, ps *nowledgeSpaceP
 	}
 	subtitle := memorySpaceSubtitle(res)
 	if msg := ps.resolveErrs[p.Path]; msg != "" {
-		subtitle = "解析失败：" + msg
+		subtitle = locale.T("setExtResolveFailed", "err", msg)
 	}
 
-	current := memorySpaceAutoChoice
+	current := memorySpaceAutoLabel()
 	if override != "" {
 		current = override
 	}
 	options := make([]string, 0, len(ps.spaces)+1)
-	options = append(options, memorySpaceAutoChoice)
+	options = append(options, memorySpaceAutoLabel())
 	for _, s := range ps.spaces {
 		options = append(options, s.Name)
 	}
@@ -461,7 +487,7 @@ func renderNowledgeSpaceRow(c *ui.Context, st *SettingsState, ps *nowledgeSpaceP
 				Children(func() {
 					initial := current
 					sel := ui.Select(c.Key(fmt.Sprintf("sel-rgfwhs-tmoxl-%d", index)), &current, options).
-						Label("记忆空间 " + p.Name).
+						Label(locale.T("setExtMemorySpaceA11y", "name", p.Name)).
 						Width(settingsFieldMediumWidth).
 						MinWidth(96).
 						MaxWidth(settingsFieldMediumWidth).
@@ -486,7 +512,7 @@ func syncNowledgeSpaceState(st *SettingsState, ps *nowledgeSpacePageState, clien
 	if ps.load != nil && time.Since(ps.loadSince) > nowledgeSpaceLoadTimeout {
 		ps.load = nil
 		ps.loaded = true
-		ps.loadErr = "读取记忆空间超时，请重试"
+		ps.loadErr = locale.T("setExtMemorySpacesTimeout")
 	}
 	if ps.load != nil {
 		select {
@@ -494,7 +520,7 @@ func syncNowledgeSpaceState(st *SettingsState, ps *nowledgeSpacePageState, clien
 			ps.load = nil
 			ps.loaded = true
 			if r.err != nil {
-				ps.loadErr = "读取记忆空间失败：" + r.err.Error()
+				ps.loadErr = locale.T("setExtMemorySpacesLoadErr", "err", r.err.Error())
 			} else {
 				ps.loadErr = ""
 				ps.spaces = r.spaces

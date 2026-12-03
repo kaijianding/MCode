@@ -1,10 +1,10 @@
 package mcodeui
 
 import (
-	"fmt"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
 )
 
 func automationConfigLines(a Automation) []string {
@@ -14,16 +14,19 @@ func automationConfigLines(a Automation) []string {
 		schedule += " · " + a.Schedule.Timezone
 	}
 	lines = append(lines, schedule)
-	for _, field := range []struct{ name, value string }{
-		{"运行模式", a.RunMode}, {"供应商", a.Provider}, {"模型", a.Model},
-		{"推理强度", a.Effort}, {"权限", a.RuntimeMode}, {"停止条件", a.StopWhen},
+	for _, field := range []struct {
+		key, value string
+		permission bool
+	}{
+		{"swmAutoFieldRunMode", a.RunMode, false}, {"swmAutoFieldProvider", a.Provider, false}, {"swmAutoFieldModel", a.Model, false},
+		{"swmAutoFieldEffort", a.Effort, false}, {"swmAutoFieldPermission", a.RuntimeMode, true}, {"swmAutoFieldStopWhen", a.StopWhen, false},
 	} {
 		if strings.TrimSpace(field.value) != "" {
 			value := field.value
-			if field.name == "权限" {
+			if field.permission {
 				value = automationRuntimeModeLabel(value)
 			}
-			lines = append(lines, field.name+"："+value)
+			lines = append(lines, locale.T("swmFieldKV", "name", locale.T(field.key), "value", value))
 		}
 	}
 	maxRuns := a.MaxRuns
@@ -31,17 +34,17 @@ func automationConfigLines(a Automation) []string {
 		maxRuns = a.MaxIterations
 	}
 	if maxRuns == 0 {
-		lines = append(lines, "不限")
+		lines = append(lines, locale.T("swmAutoUnlimited"))
 	} else {
-		lines = append(lines, fmt.Sprintf("最多 %d 次", maxRuns))
+		lines = append(lines, locale.T("swmAutoMaxRunsCount", "count", maxRuns))
 	}
 	if a.CatchUp {
-		lines = append(lines, "错过后补跑：开启")
+		lines = append(lines, locale.T("swmAutoCatchUpOn"))
 	} else {
-		lines = append(lines, "错过后补跑：关闭")
+		lines = append(lines, locale.T("swmAutoCatchUpOff"))
 	}
 	if a.MaxConsecutiveFailures > 0 {
-		lines = append(lines, fmt.Sprintf("连续失败 %d 次后暂停", a.MaxConsecutiveFailures))
+		lines = append(lines, locale.T("swmAutoPauseAfterFailures", "count", a.MaxConsecutiveFailures))
 	}
 	return lines
 }
@@ -57,48 +60,48 @@ func renderAutomationConfig(c *ui.Context, a Automation) {
 		}
 		field := func(name, value string) {
 			if strings.TrimSpace(value) != "" {
-				ui.Text(c, name+"："+value).FontSize(uiFont(TypeFootnote)).FillWidth().TextColor(ThemePrimaryText(c)).Selectable()
+				ui.Text(c, locale.T("swmFieldKV", "name", name, "value", value)).FontSize(uiFont(TypeFootnote)).FillWidth().TextColor(ThemePrimaryText(c)).Selectable()
 			}
 		}
-		section("automation-config-schedule", "计划", func() {
+		section("automation-config-schedule", locale.T("swmAutoSectionSchedule"), func() {
 			schedule := automationScheduleText(a.Schedule)
 			if a.Schedule.Timezone != "" {
 				schedule += " · " + a.Schedule.Timezone
 			}
-			field("调度", schedule)
-			status := "已暂停"
+			field(locale.T("swmAutoFieldSchedule"), schedule)
+			status := locale.T("swmAutoStatusPaused")
 			if a.Enabled {
-				status = "已启用"
+				status = locale.T("swmAutoStatusEnabled")
 			}
-			field("状态", status)
+			field(locale.T("swmAutoFieldStatus"), status)
 		})
-		section("automation-config-execution", "执行", func() {
-			field("运行模式", a.RunMode)
-			field("供应商", a.Provider)
-			field("模型", a.Model)
-			field("推理强度", a.Effort)
+		section("automation-config-execution", locale.T("swmAutoSectionExecution"), func() {
+			field(locale.T("swmAutoFieldRunMode"), a.RunMode)
+			field(locale.T("swmAutoFieldProvider"), a.Provider)
+			field(locale.T("swmAutoFieldModel"), a.Model)
+			field(locale.T("swmAutoFieldEffort"), a.Effort)
 			if a.RuntimeMode != "" {
-				field("权限", automationRuntimeModeLabel(a.RuntimeMode))
+				field(locale.T("swmAutoFieldPermission"), automationRuntimeModeLabel(a.RuntimeMode))
 			}
 		})
-		section("automation-config-limits", "停止与补跑", func() {
-			field("停止条件", a.StopWhen)
+		section("automation-config-limits", locale.T("swmAutoSectionLimits"), func() {
+			field(locale.T("swmAutoFieldStopWhen"), a.StopWhen)
 			maxRuns := a.MaxRuns
 			if maxRuns == 0 {
 				maxRuns = a.MaxIterations
 			}
-			limit := "不限"
+			limit := locale.T("swmAutoUnlimited")
 			if maxRuns != 0 {
-				limit = fmt.Sprintf("最多 %d 次", maxRuns)
+				limit = locale.T("swmAutoMaxRunsCount", "count", maxRuns)
 			}
-			field("运行次数", limit)
-			catchUp := "关闭"
+			field(locale.T("swmAutoFieldRunLimit"), limit)
+			catchUp := locale.T("swmAutoSwitchOff")
 			if a.CatchUp {
-				catchUp = "开启"
+				catchUp = locale.T("swmAutoSwitchOn")
 			}
-			field("错过后补跑", catchUp)
+			field(locale.T("swmAutoFieldCatchUp"), catchUp)
 			if a.MaxConsecutiveFailures > 0 {
-				field("暂停", fmt.Sprintf("连续失败 %d 次后暂停", a.MaxConsecutiveFailures))
+				field(locale.T("swmAutoFieldPause"), locale.T("swmAutoPauseAfterFailures", "count", a.MaxConsecutiveFailures))
 			}
 		})
 	})

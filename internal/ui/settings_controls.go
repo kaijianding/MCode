@@ -1,13 +1,13 @@
 package mcodeui
 
 import (
-	"fmt"
 	"math"
 	"strconv"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/config"
+	"mcode/internal/locale"
 )
 
 // bind 把配置字段绑定成控件需要的读写能力：指针字段遇 nil 返回默认值，
@@ -116,7 +116,7 @@ func (t toggleControl) render(c *ui.Context, st *SettingsState, s setting) {
 
 func (t toggleControl) renderDisabled(c *ui.Context, st *SettingsState, s setting, disabled bool) {
 	val := t.b.value(&st.cfg)
-	label := "切换" + s.Title
+	label := locale.T("setCoreToggleLabel", "title", s.Title)
 	if disabled {
 		// 锁定或条件禁用时只画禁用态，不给回调，值不会被改。
 		SwitchDisabled(c, s.ID+"-switch", val, label)
@@ -136,6 +136,15 @@ func (t toggleControl) reset(cfg *config.Config) { t.b.reset(cfg) }
 type choiceOption struct {
 	Value string
 	Label string
+	// LabelKey 非空时标签取 locale.T(LabelKey)，随界面语言变化。
+	LabelKey string
+}
+
+func (o choiceOption) text() string {
+	if o.LabelKey != "" {
+		return locale.T(o.LabelKey)
+	}
+	return o.Label
 }
 
 type choiceControl struct {
@@ -178,7 +187,7 @@ func (ch choiceControl) renderDisabled(c *ui.Context, st *SettingsState, s setti
 	idx := 0
 	labels := make([]string, len(ch.opts))
 	for i, opt := range ch.opts {
-		labels[i] = opt.Label
+		labels[i] = opt.text()
 		if opt.Value == cur {
 			idx = i
 		}
@@ -187,7 +196,7 @@ func (ch choiceControl) renderDisabled(c *ui.Context, st *SettingsState, s setti
 	if len(ch.opts) <= 3 {
 		segments := make([]Segment, len(ch.opts))
 		for i, opt := range ch.opts {
-			segments[i] = Segment{Label: opt.Label, Disabled: disabled}
+			segments[i] = Segment{Label: opt.text(), Disabled: disabled}
 		}
 		Segmented(c, s.ID+"-seg", &idx, segments, func(next int) {
 			if next < 0 || next >= len(ch.opts) {
@@ -217,7 +226,7 @@ func (ch choiceControl) renderDisabled(c *ui.Context, st *SettingsState, s setti
 		return
 	}
 	for _, opt := range ch.opts {
-		if opt.Label == sel {
+		if opt.text() == sel {
 			next := opt.Value
 			commitSettingsControl(st, func(cfg *config.Config) { ch.b.write(cfg, next) })
 			return
@@ -270,7 +279,7 @@ func (n numberControl) renderDisabled(c *ui.Context, st *SettingsState, s settin
 				Value:       &txt,
 				Placeholder: strconv.Itoa(n.b.def),
 				Width:       90,
-				Label:       "编辑" + s.Title,
+				Label:       locale.T("setCoreEditLabel", "title", s.Title),
 				Disabled:    disabled,
 				OnSubmit:    func(string) { n.commit(c, st, s) },
 				OnFocusChange: func(f bool) {
@@ -322,7 +331,7 @@ func (n numberControl) commit(c *ui.Context, st *SettingsState, s setting) {
 		}
 	}
 	if !committed {
-		st.setNumberError(s.ID, fmt.Sprintf("请输入 %d–%d 之间的整数", n.min, n.max))
+		st.setNumberError(s.ID, locale.T("setCoreNumberRangeError", "min", n.min, "max", n.max))
 	}
 	st.clearNumberDraft(s.ID)
 	if committed && strings.TrimSpace(txt) == n.displayText(st) {
@@ -367,13 +376,19 @@ func (n numberControl) reset(cfg *config.Config) { n.b.reset(cfg) }
 // ---------------------------------------------------------------------------
 
 type textControl struct {
-	b           bind[string]
-	placeholder string
+	b              bind[string]
+	placeholder    string
+	placeholderKey string
 }
 
 // text 声明一个文本行，持久化走 noteTextEdit 的防抖。
 func text(b bind[string], placeholder string) textControl {
 	return textControl{b: b, placeholder: placeholder}
+}
+
+// textKey 声明一个文本行，占位文字取 locale.T(placeholderKey)。
+func textKey(b bind[string], placeholderKey string) textControl {
+	return textControl{b: b, placeholderKey: placeholderKey}
 }
 
 func (t textControl) render(c *ui.Context, st *SettingsState, s setting) {
@@ -382,12 +397,16 @@ func (t textControl) render(c *ui.Context, st *SettingsState, s setting) {
 
 func (t textControl) renderDisabled(c *ui.Context, st *SettingsState, s setting, disabled bool) {
 	val := t.b.value(&st.cfg)
+	placeholder := t.placeholder
+	if t.placeholderKey != "" {
+		placeholder = locale.T(t.placeholderKey)
+	}
 	TextField(c, TextFieldProps{
 		Key:         s.ID + "-input",
 		Value:       &val,
-		Placeholder: t.placeholder,
+		Placeholder: placeholder,
 		Grow:        true,
-		Label:       "编辑" + s.Title,
+		Label:       locale.T("setCoreEditLabel", "title", s.Title),
 		Disabled:    disabled,
 		OnChange: func(text string) {
 			st.mu.Lock()
@@ -440,7 +459,7 @@ func (t toggleFuncControl) renderDisabled(c *ui.Context, st *SettingsState, s se
 	on, busy := t.get(st)
 	val := on
 	off := disabled || busy || (t.disabled != nil && t.disabled(st))
-	label := "切换" + s.Title
+	label := locale.T("setCoreToggleLabel", "title", s.Title)
 	if off {
 		SwitchDisabled(c, s.ID+"-switch", on, label)
 		return
@@ -595,7 +614,7 @@ func (t textFuncControl) renderDisabled(c *ui.Context, st *SettingsState, s sett
 		Placeholder: t.placeholder,
 		Width:       t.width,
 		Grow:        t.width <= 0,
-		Label:       "编辑" + s.Title,
+		Label:       locale.T("setCoreEditLabel", "title", s.Title),
 		Password:    t.secret,
 		Disabled:    off,
 		OnChange: func(text string) {

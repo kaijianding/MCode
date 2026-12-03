@@ -3,6 +3,9 @@
 // 被全局设置锁住的服务（只读/待信任/全局已停用）不可切换，行内直接写明原因。
 
 import React, { useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import { useMessages } from '../../i18n/LanguageProvider';
+import { commonMessages } from '../../i18n/messages/common';
+import { threadMessages } from '../../i18n/messages/thread';
 import type { RemoteMCPExtServer } from '../../types/generated';
 import { useRemoteMCPServersApi } from '../../context/remoteMCPServersApi';
 import { SheetFrame } from '../sheet/SheetFrame';
@@ -34,8 +37,8 @@ const serverDetail = (server: RemoteMCPExtServer): string => {
   return parts.join(' · ');
 };
 
-const lockReasonText = (server: RemoteMCPExtServer): string =>
-  server.lockReason || '需先在 MCP 设置里处理';
+const lockReasonText = (server: RemoteMCPExtServer, t: (typeof threadMessages)['zh-Hans']): string =>
+  server.lockReason || t.mcpLockReasonFallback;
 
 /** 手柄开关：样式与 WorktreeMoveSheet 的 role="switch" 一致。 */
 const Switch: React.FC<{
@@ -68,6 +71,8 @@ export const ThreadMCPServersSheetBody = React.forwardRef<
   ThreadMenuPageHandle,
   Omit<ThreadMCPServersSheetProps, 'isOpen'>
 >(function ThreadMCPServersSheetBody({ threadID, projectID, threadTitle, onClose }, ref) {
+  const t = useMessages(threadMessages);
+  const c = useMessages(commonMessages);
   const { supportsList, supportsSetDisabled, listServers, setDisabled } = useRemoteMCPServersApi();
 
   const [servers, setServers] = useState<RemoteMCPExtServer[]>([]);
@@ -91,11 +96,11 @@ export const ThreadMCPServersSheetBody = React.forwardRef<
 
   const loadServers = useCallback(async () => {
     if (!threadID && !projectID) {
-      setError('缺少会话 ID，无法读取 MCP 服务器');
+      setError(t.mcpMissingChatID);
       return;
     }
     if (!supportsList) {
-      setError('当前宿主未声明 mcp.servers.list 能力，无法读取 MCP 服务器');
+      setError(t.mcpListUnsupported);
       return;
     }
     const requestID = ++requestRef.current;
@@ -111,11 +116,11 @@ export const ThreadMCPServersSheetBody = React.forwardRef<
       if (!mountedRef.current || requestID !== requestRef.current) return;
       setServers([]);
       setDisabledKeys([]);
-      setError(err instanceof Error ? err.message : '读取 MCP 服务器失败');
+      setError(err instanceof Error ? err.message : t.mcpLoadFailed);
     } finally {
       if (mountedRef.current && requestID === requestRef.current) setLoading(false);
     }
-  }, [listServers, projectID, supportsList, threadID]);
+  }, [listServers, projectID, supportsList, t, threadID]);
 
   // 每次挂载（即每次入栈）拉一次列表；卸载时由 mountedRef 清理作废在途请求
   useEffect(() => {
@@ -138,16 +143,16 @@ export const ThreadMCPServersSheetBody = React.forwardRef<
         const saved = await setDisabled(threadID, next);
         if (!mountedRef.current) return;
         setDisabledKeys(saved);
-        setNotice('已保存会话的 MCP 设置');
+        setNotice(t.mcpSavedNotice);
       } catch (err) {
         if (!mountedRef.current) return;
         setDisabledKeys(previous);
-        setError(err instanceof Error ? err.message : '保存会话 MCP 设置失败');
+        setError(err instanceof Error ? err.message : t.mcpSaveFailed);
       } finally {
         if (mountedRef.current) setSaving(false);
       }
     },
-    [disabledKeys, saving, setDisabled, threadID]
+    [disabledKeys, saving, setDisabled, t, threadID]
   );
 
   const requestClose = useCallback(() => (saving ? false : true), [saving]);
@@ -162,25 +167,25 @@ export const ThreadMCPServersSheetBody = React.forwardRef<
   return (
     <div className="flex flex-col flex-1 min-h-0 min-w-0">
       <p className="mb-3 shrink-0 text-xs text-[var(--foreground-muted)] truncate">
-        {threadTitle || '未命名会话'}
+        {threadTitle || t.unnamedChat}
       </p>
 
       <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden min-w-0 max-w-full w-full pr-0.5 space-y-3">
           {/* 与桌面端 renderMCPSelectionPanel 的说明一致：只影响当前会话 */}
           <p className="text-mc-caption text-[var(--foreground-muted)] leading-relaxed">
-            开启表示本会话注入该服务，关闭表示本会话不注入；设置只对当前会话生效。
+            {t.mcpDescription}
           </p>
 
           {loading && (
             <div className="empty-state">
               <span className="loading-spinner mb-1" />
-              <h2>正在读取 MCP 服务器</h2>
-              <p className="text-xs text-[var(--foreground-muted)]">正在扫描项目与用户级 MCP 配置…</p>
+              <h2>{t.mcpLoadingTitle}</h2>
+              <p className="text-xs text-[var(--foreground-muted)]">{t.mcpLoadingDesc}</p>
             </div>
           )}
 
           {!loading && !error && servers.length === 0 && (
-            <p className="text-xs text-[var(--foreground-muted)]">这个项目没有配置 MCP 服务器</p>
+            <p className="text-xs text-[var(--foreground-muted)]">{t.mcpEmpty}</p>
           )}
 
           {!loading && servers.length > 0 && (
@@ -206,14 +211,14 @@ export const ThreadMCPServersSheetBody = React.forwardRef<
                       {locked && (
                         <p className="mt-0.5 flex items-center gap-1 text-mc-caption text-[var(--foreground-muted)]">
                           <LockIcon className="h-3 w-3 shrink-0" />
-                          <span className="truncate">{lockReasonText(server)}</span>
+                          <span className="truncate">{lockReasonText(server, t)}</span>
                         </p>
                       )}
                     </div>
                     <Switch
                       checked={enabled}
                       disabled={locked || saving || !supportsSetDisabled || !threadID}
-                      label={locked ? `${serverLabel(server)}：${lockReasonText(server)}` : `切换 ${serverLabel(server)}`}
+                      label={locked ? `${serverLabel(server)}: ${lockReasonText(server, t)}` : t.mcpToggleAria(serverLabel(server))}
                       onChange={() => void handleToggle(server)}
                     />
                   </li>
@@ -224,7 +229,7 @@ export const ThreadMCPServersSheetBody = React.forwardRef<
 
           {!loading && servers.length > 0 && !supportsSetDisabled && (
             <p className="text-mc-caption text-[var(--foreground-muted)]">
-              当前宿主未声明 threads.mcpDisabled.set 能力，只能查看列表。
+              {t.mcpReadonlyHint}
             </p>
           )}
 
@@ -246,7 +251,7 @@ export const ThreadMCPServersSheetBody = React.forwardRef<
                 disabled={loading}
                 className="inline-alert__action min-h-[44px] px-2 flex items-center"
               >
-                重试
+                {c.retry}
               </button>
             </div>
           )}
@@ -259,7 +264,7 @@ export const ThreadMCPServersSheetBody = React.forwardRef<
           disabled={saving}
           className="min-h-[44px] px-3 rounded-xl text-xs font-medium border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] disabled:opacity-50 transition"
         >
-          {saving ? '保存中…' : '完成'}
+          {saving ? t.saving : t.done}
         </button>
       </div>
     </div>
@@ -274,6 +279,7 @@ export const ThreadMCPServersSheet: React.FC<ThreadMCPServersSheetProps> = ({
   threadTitle,
   onClose
 }) => {
+  const t = useMessages(threadMessages);
   const bodyRef = useRef<ThreadMenuPageHandle>(null);
 
   const requestClose = useCallback(() => {
@@ -291,8 +297,8 @@ export const ThreadMCPServersSheet: React.FC<ThreadMCPServersSheetProps> = ({
       closeOnEscape
     >
       <MenuSheetHeader
-        eyebrow="会话与工作区"
-        title="MCP 服务器"
+        eyebrow={t.chatAndWorkspaceEyebrow}
+        title={t.mcpServersTitle}
         labelledBy="thread-mcp-sheet-title"
         leading="close"
         onLeading={requestClose}

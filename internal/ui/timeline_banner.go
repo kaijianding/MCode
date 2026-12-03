@@ -1,12 +1,12 @@
 package mcodeui
 
 import (
-	"fmt"
 	"regexp"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
 )
 
 // providerNoticeKind 供应商提示的分类，决定横幅的标题、图标与配色。
@@ -222,13 +222,13 @@ func classifyMessageNotice(m Message) (providerNoticeKind, string) {
 func providerNoticeTitle(kind providerNoticeKind) string {
 	switch kind {
 	case providerNoticeRateLimit:
-		return "触发限流"
+		return locale.T("tlBannerRateLimit")
 	case providerNoticeQuota:
-		return "额度已用完"
+		return locale.T("tlBannerQuota")
 	case providerNoticeAuth:
-		return "需要重新登录"
+		return locale.T("tlBannerAuth")
 	case providerNoticeContext:
-		return "上下文已满"
+		return locale.T("tlBannerContextFull")
 	}
 	return ""
 }
@@ -238,15 +238,15 @@ func providerNoticeActionHint(kind providerNoticeKind, errKind string) string {
 	switch kind {
 	case providerNoticeAuth:
 		if errKind == errKindAPIKeyRejected {
-			return "API Key 无效或已过期。"
+			return locale.T("tlBannerAPIKeyInvalid")
 		}
 		// 后端判出未登录时，Claude CLI 的凭证要在终端刷新，设置页的登录入口帮不上忙。
 		if errKind == errKindAuthRequired {
-			return "请在终端运行 claude /login 重新登录后再发送。"
+			return locale.T("tlBannerClaudeLoginHint")
 		}
-		return "登录已失效。"
+		return locale.T("tlBannerAuthExpired")
 	case providerNoticeContext:
-		return "上下文已满，请新建会话或使用 /compact 后再发送。"
+		return locale.T("tlBannerContextHint")
 	}
 	return ""
 }
@@ -298,7 +298,7 @@ func renderProviderNoticeBanner(c *ui.Context, s *chatState, m Message, kind pro
 					TextColor(ThemeSecondaryText(c)).
 					Selectable()
 				if resetHint != "" {
-					ui.Text(c, "预计 "+resetHint+" 后恢复").
+					ui.Text(c, locale.T("tlBannerResetHint", "hint", resetHint)).
 						FontSize(scaledFont(TypeFootnote)).
 						TextColor(fg.Alpha(0.85))
 				}
@@ -311,10 +311,10 @@ func renderProviderNoticeBanner(c *ui.Context, s *chatState, m Message, kind pro
 					providerID := s.threadProvider(selectedThreadIDSnapshot(s))
 					Button(c, ButtonOpts{
 						Key:     "provider-banner-settings-" + m.ID,
-						Text:    "打开供应商设置",
+						Text:    locale.T("tlBannerOpenProviderSettings"),
 						Variant: ButtonSecondary,
 						Size:    ControlSM,
-						Label:   "打开供应商设置",
+						Label:   locale.T("tlBannerOpenProviderSettings"),
 						OnClick: func() { openProviderSettings(s, providerID) },
 					})
 				}
@@ -363,15 +363,15 @@ func renderCapacityAutoRetry(c *ui.Context, s *chatState, m Message, fg ui.Color
 		c.After(capacityRetryRedrawDelay(remaining))
 		secs := capacityRetrySeconds(remaining)
 		ui.Row(c.Key("provider-banner-retry-" + m.ID)).Gap(Space3).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, fmt.Sprintf("将在 %d 秒后自动重试（第 %d/%d 次）", secs, attempts+1, capacityRetryMaxAttempts)).
+			ui.Text(c, locale.T("tlBannerAutoRetryIn", "secs", secs, "attempt", attempts+1, "max", capacityRetryMaxAttempts)).
 				FontSize(scaledFont(TypeFootnote)).
 				TextColor(fg.Alpha(0.85))
 			Button(c, ButtonOpts{
 				Key:     "provider-banner-cancel-" + m.ID,
-				Text:    "取消自动重试",
+				Text:    locale.T("tlBannerCancelAutoRetry"),
 				Variant: ButtonSecondary,
 				Size:    ControlSM,
-				Label:   "取消自动重试",
+				Label:   locale.T("tlBannerCancelAutoRetry"),
 				OnClick: func() { s.cancelCapacityRetry(m) },
 			})
 		})
@@ -380,20 +380,20 @@ func renderCapacityAutoRetry(c *ui.Context, s *chatState, m Message, fg ui.Color
 	if errorRetryVisible(isLast, running) && attempts < capacityRetryMaxAttempts {
 		// 额度窗口这类要几个小时才恢复：自动重发没有意义，直接说明并给手动「继续」。
 		if kind, _ := classifyMessageNotice(m); !capacityRetryWorthwhile(kind, m.Text) {
-			ui.Text(c, "这个额度要等到重置时间才恢复，不会自动重试。恢复后可以点「继续」。").
+			ui.Text(c, locale.T("tlBannerQuotaNoAutoRetry")).
 				FontSize(scaledFont(TypeFootnote)).
 				TextColor(fg.Alpha(0.85))
-			renderErrorActionButton(c, "err-retry-btn-"+m.ID, "继续", "从中断处继续执行，不重发上一条消息", IconRefreshCw(), fg, func() {
+			renderErrorActionButton(c, "err-retry-btn-"+m.ID, locale.T("tlContinue"), locale.T("tlContinueTooltip"), IconRefreshCw(), fg, func() {
 				retryErrorMessage(s, m)
 			})
 			return
 		}
 	}
 	if attempts >= capacityRetryMaxAttempts && errorRetryVisible(isLast, running) {
-		ui.Text(c, "自动重试已达上限，可以点「继续」手动重试。").
+		ui.Text(c, locale.T("tlBannerAutoRetryExhausted")).
 			FontSize(scaledFont(TypeFootnote)).
 			TextColor(fg.Alpha(0.85))
-		renderErrorActionButton(c, "err-retry-btn-"+m.ID, "继续", "从中断处继续执行，不重发上一条消息", IconRefreshCw(), fg, func() {
+		renderErrorActionButton(c, "err-retry-btn-"+m.ID, locale.T("tlContinue"), locale.T("tlContinueTooltip"), IconRefreshCw(), fg, func() {
 			retryErrorMessage(s, m)
 		})
 	}

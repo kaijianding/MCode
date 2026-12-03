@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
 )
 
 const (
@@ -600,19 +601,19 @@ func fileTreeStatusPresentation(c *ui.Context, status string) (letter, label str
 func fileTreeStatusLabel(status string) string {
 	switch status {
 	case "M":
-		return "已修改"
+		return locale.T("sideFileGitModified")
 	case "A":
-		return "新增"
+		return locale.T("sideFileGitAdded")
 	case "D":
-		return "已删除"
+		return locale.T("sideFileGitDeleted")
 	case "R":
-		return "已重命名"
+		return locale.T("sideFileGitRenamed")
 	case "C":
-		return "已复制"
+		return locale.T("commonCopied")
 	case "U":
-		return "冲突"
+		return locale.T("sideFileGitConflicted")
 	default:
-		return "未跟踪"
+		return locale.T("sideFileGitUntracked")
 	}
 }
 
@@ -620,7 +621,7 @@ func fileTreeStatusLabel(status string) string {
 func fileTreeAccessibilityLabel(file GitChangedFile) string {
 	label := fileTreeStatusLabel(file.Status)
 	if file.OrigPath != "" && (file.Status == "R" || file.Status == "C") {
-		label += "，原路径 " + file.OrigPath
+		label = locale.T("sideFileGitStatusWithOrig", "status", label, "origPath", file.OrigPath)
 	}
 	return label
 }

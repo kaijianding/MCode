@@ -187,7 +187,7 @@ func dragGridColor(t *testing.T, tt *ui.Tester, st *SettingsState, key string) [
 }
 
 // colorPickerSquare 是拾色面板里饱和度方块的胶囊树名字，按位置拖动它即改颜色。
-const colorPickerSquare = "Saturation and brightness"
+const colorPickerSquare = "饱和度与亮度"
 
 // colorPickerBounds 返回已升起的拾色面板里饱和度方块的矩形。
 func colorPickerBounds(tt *ui.Tester) (ui.Rect, bool) {

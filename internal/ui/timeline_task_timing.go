@@ -4,6 +4,8 @@ package mcodeui
 import (
 	"strings"
 	"time"
+
+	"mcode/internal/locale"
 )
 
 // taskTimingSummaryToken 是完成行里用时段的固定标签，跨回合任务用它做一次精确替换。
@@ -183,14 +185,16 @@ func taskTimingIndexFor(s *chatState) map[int]taskTimingEntry {
 // 其余分段（工具、改动、输出）保持 formatter 原样。不足 1 秒没有用时段时原样返回。
 func taskFinishedSummary(model string, stats turnToolStats, usage TokenUsage, span time.Duration) string {
 	text := formatTurnFinishedSummary(model, stats, usage, span)
-	return strings.Replace(text, taskTimingSummaryToken+formatShortDuration(span), " · 任务用时 "+formatLiveStatsDuration(span), 1)
+	oldSeg := " · " + locale.T("tlTurnDuration", "duration", formatShortDuration(span))
+	newSeg := " · " + locale.T("tlTurnTaskDuration", "duration", formatLiveStatsDuration(span))
+	return strings.Replace(text, oldSeg, newSeg, 1)
 }
 
 // taskFinishedTooltip 用任务跨度生成悬停详情的起止时间，并补一行本轮用时保留本轮信息；
 // 其余字段与 formatTurnFinishedTooltip 一致。
 func taskFinishedTooltip(info turnFinishedInfo, round time.Duration) string {
 	tooltip := formatTurnFinishedTooltip(info)
-	line := "本轮用时 " + formatShortDuration(round)
+	line := locale.T("tlRoundDuration", "duration", formatShortDuration(round))
 	if tooltip == "" {
 		return line
 	}

@@ -17,6 +17,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"mcode/internal/locale"
 	"mcode/internal/swarm"
 )
 
@@ -682,7 +683,7 @@ func togglePreviewAnnotate(s *chatState, st *browserTab) {
 
 	if page == nil {
 		if s != nil {
-			s.setToast("预览页面未就绪，无法标注元素")
+			s.setToast(locale.T("sidePreviewPageNotReady"))
 		}
 		return
 	}
@@ -707,7 +708,7 @@ func togglePreviewAnnotate(s *chatState, st *browserTab) {
 	previewMu.Unlock()
 	go previewEvalAnnotations(s, token, page, previewAnnotateStartScript)
 	if s != nil {
-		s.setToast("标注模式：点击页面上要修改的元素")
+		s.setToast(locale.T("sidePreviewAnnotateHint"))
 	}
 }
 
@@ -794,22 +795,22 @@ type previewAnnotationSendPlan struct {
 // previewAnnotationSendDecision 根据提交模式、当前活动会话与截图结果决定是否触发发送与提示文案。
 func previewAnnotationSendDecision(send bool, threadID, activeThreadID, draft string, count int, captureErr error) previewAnnotationSendPlan {
 	if !send {
-		toast := fmt.Sprintf("已添加 %d 条标注和截图", count)
+		toast := locale.T("sidePreviewAddedAnnotationsCapture", "count", count)
 		if captureErr != nil {
-			toast = "标注已添加，截图失败：" + captureErr.Error()
+			toast = locale.T("sidePreviewAddedAnnotationCaptureErr", "err", captureErr.Error())
 		}
 		return previewAnnotationSendPlan{toast: toast}
 	}
 	if threadID == "" || threadID != activeThreadID {
-		toast := "标注已添加"
+		toast := locale.T("sidePreviewAddedAnnotation")
 		if captureErr != nil {
-			toast = "标注已添加，截图失败：" + captureErr.Error()
+			toast = locale.T("sidePreviewAddedAnnotationCaptureErr", "err", captureErr.Error())
 		}
 		return previewAnnotationSendPlan{toast: toast}
 	}
-	toast := fmt.Sprintf("已发送 %d 条标注", count)
+	toast := locale.T("sidePreviewSentAnnotations", "count", count)
 	if captureErr != nil {
-		toast = fmt.Sprintf("已发送 %d 条标注，截图失败：%s", count, captureErr.Error())
+		toast = locale.T("sidePreviewSentAnnotationsCaptureErr", "count", count, "err", captureErr.Error())
 	}
 	return previewAnnotationSendPlan{
 		shouldSend: true,
@@ -820,7 +821,7 @@ func previewAnnotationSendDecision(send bool, threadID, activeThreadID, draft st
 
 func (s *chatState) sendToTargetThread(threadID, text string, attachmentIDs []string) error {
 	if s == nil || s.client == nil || threadID == "" {
-		return errors.New("会话不可用")
+		return errors.New(locale.T("sidePreviewChatUnavailable"))
 	}
 	ctx := context.Background()
 	if err := s.prepareProvisionalSend(threadID); err != nil {
@@ -929,7 +930,7 @@ func previewSubmitAnnotationsInternal(s *chatState, token previewPageToken, send
 	}
 	if len(st.annotations) == 0 {
 		previewMu.Unlock()
-		s.setToast("还没有标注任何元素")
+		s.setToast(locale.T("sidePreviewNoAnnotations"))
 		return
 	}
 	st.annotSending = true
@@ -990,7 +991,7 @@ func previewSubmitAnnotationsInternal(s *chatState, token previewPageToken, send
 		current.annotHighlight = 0
 		previewMu.Unlock()
 		var data []byte
-		captureErr := fmt.Errorf("页面未就绪")
+		captureErr := errors.New(locale.T("sidePreviewCapturePageNotReady"))
 		if page != nil {
 			// 停用拾取时一并取走最后一批点击，避免截图里有编号而文本里没有。
 			raw, err := page.Eval(previewAnnotateUnhighlightScript + previewAnnotateStopScript + ";" + previewAnnotateDrainScript)
@@ -1012,7 +1013,7 @@ func previewSubmitAnnotationsInternal(s *chatState, token previewPageToken, send
 			}
 			capture, ok := page.(previewCapturePage)
 			if !ok {
-				captureErr = fmt.Errorf("页面不支持截图")
+				captureErr = errors.New(locale.T("sidePreviewCaptureNotSupported"))
 			}
 			if ok && captureErr == nil {
 				data, captureErr = capture.CapturePage()
@@ -1021,7 +1022,7 @@ func previewSubmitAnnotationsInternal(s *chatState, token previewPageToken, send
 				}
 			}
 			if !previewCaptureValid(s, token, ownerThreadID, page) {
-				s.setToast("页面已变化，未添加标注")
+				s.setToast(locale.T("sidePreviewPageChangedNoAdd"))
 				return
 			}
 		}
@@ -1037,7 +1038,7 @@ func previewSubmitAnnotationsInternal(s *chatState, token previewPageToken, send
 			if page != nil && active {
 				_, _ = page.Eval(previewAnnotateStartScript)
 			}
-			s.setToast("添加标注附件失败")
+			s.setToast(locale.T("sidePreviewAddAnnotAttachFailed"))
 			return
 		}
 		addedLocalIDs := []string{txtLocalID}
@@ -1045,14 +1046,14 @@ func previewSubmitAnnotationsInternal(s *chatState, token previewPageToken, send
 			if imgLocalID, imgOK := s.addAttachmentToThreadID(targetThreadID, "浏览器标注.png", "image/png", data, nil); imgOK {
 				addedLocalIDs = append(addedLocalIDs, imgLocalID)
 			} else {
-				captureErr = fmt.Errorf("无法添加截图附件")
+				captureErr = errors.New(locale.T("sidePreviewAddCaptureAttachFailed"))
 			}
 		}
 		previewMu.Lock()
 		current = previewStateForTokenLocked(s, token)
 		if current == nil || current.annotRevision != token.annotRevision {
 			previewMu.Unlock()
-			s.setToast("页面已变化，标注未清除")
+			s.setToast(locale.T("sidePreviewPageChangedNotCleared"))
 			return
 		}
 		previewResetAnnotationsLocked(current)
@@ -1075,14 +1076,14 @@ func previewSubmitAnnotationsInternal(s *chatState, token previewPageToken, send
 				s.mu.Lock()
 				s.removeThreadAttachmentsLocked(targetThreadID, addedLocalIDs, nil)
 				s.mu.Unlock()
-				s.setToast("标注上传失败: " + err.Error())
+				s.setToast(locale.T("sidePreviewAnnotUploadFailed", "err", err.Error()))
 				return
 			}
 			if err := s.sendToTargetThread(targetThreadID, strings.TrimSpace(feedbackText), attachmentIDs); err != nil {
 				s.mu.Lock()
 				s.removeThreadAttachmentsLocked(targetThreadID, addedLocalIDs, nil)
 				s.mu.Unlock()
-				s.setToast("发送失败: " + err.Error())
+				s.setToast(locale.T("sidePreviewSendFailed", "err", err.Error()))
 				return
 			}
 			s.mu.Lock()
@@ -1097,9 +1098,9 @@ func previewSubmitAnnotationsInternal(s *chatState, token previewPageToken, send
 				token.state.feedbackText = ""
 			}
 			previewMu.Unlock()
-			toast := "已发送"
+			toast := locale.T("sidePreviewSent")
 			if captureErr != nil {
-				toast = "已发送，截图失败：" + captureErr.Error()
+				toast = locale.T("sidePreviewSentCaptureErr", "err", captureErr.Error())
 			}
 			s.setToast(toast)
 			return
@@ -1118,7 +1119,7 @@ func previewSubmitAnnotationsInternal(s *chatState, token previewPageToken, send
 			return
 		}
 		if !activeThread {
-			s.setToast("标注已添加")
+			s.setToast(locale.T("sidePreviewAddedAnnotation"))
 			return
 		}
 		s.sendDraft(ownerThreadID, plan.draftText)
@@ -1199,9 +1200,9 @@ func previewSubmitFeedback(s *chatState, token previewPageToken) {
 		}
 		previewMu.Unlock()
 		if err != nil {
-			s.setToast("发送失败: " + err.Error())
+			s.setToast(locale.T("sidePreviewSendFailed", "err", err.Error()))
 		} else {
-			s.setToast("已发送")
+			s.setToast(locale.T("sidePreviewSent"))
 		}
 		s.invalidate()
 	}()
@@ -1653,8 +1654,8 @@ func renderPreviewFeedbackBar(c *ui.Context, s *chatState, snap previewSnapshot)
 	}
 	row.Children(func() {
 		in := ui.TextInput(c.Key(fmt.Sprintf("preview-feedback-input-%p", snap.token.state)), &draft).
-			Label("修改意见").
-			Placeholder("输入修改意见").
+			Label(locale.T("sidePreviewFeedbackLabel")).
+			Placeholder(locale.T("sidePreviewFeedbackPlaceholder")).
 			Disabled(busy).
 			FontSize(uiFont(TypeFootnote)).
 			MinWidth(0).
@@ -1677,8 +1678,8 @@ func renderPreviewFeedbackBar(c *ui.Context, s *chatState, snap previewSnapshot)
 		case previewFinalizeAwaiting:
 			Button(c, ButtonOpts{
 				Key:      "preview-feedback-finalize",
-				Text:     "定稿",
-				Label:    "定稿",
+				Text:     locale.T("sidePreviewFinalize"),
+				Label:    locale.T("sidePreviewFinalize"),
 				Size:     ControlXS,
 				Variant:  ButtonSecondary,
 				Disabled: busy,
@@ -1690,8 +1691,8 @@ func renderPreviewFeedbackBar(c *ui.Context, s *chatState, snap previewSnapshot)
 		case previewFinalizeRunning:
 			Button(c, ButtonOpts{
 				Key:      "preview-feedback-finalizing",
-				Text:     "定稿中",
-				Label:    "定稿中",
+				Text:     locale.T("sidePreviewFinalizing"),
+				Label:    locale.T("sidePreviewFinalizing"),
 				Size:     ControlXS,
 				Variant:  ButtonSecondary,
 				Disabled: true,
@@ -1702,8 +1703,8 @@ func renderPreviewFeedbackBar(c *ui.Context, s *chatState, snap previewSnapshot)
 		}
 		Button(c, ButtonOpts{
 			Key:      "preview-feedback-send",
-			Text:     "发送",
-			Label:    "发送",
+			Text:     locale.T("sidePreviewSend"),
+			Label:    locale.T("sidePreviewSend"),
 			Size:     ControlXS,
 			Variant:  ButtonPrimary,
 			Disabled: busy || !hasContent,
@@ -1717,7 +1718,7 @@ func renderPreviewFinalizedBadge(c *ui.Context) ui.Element {
 	fg := ThemeSuccess(c)
 	bg := fg.Alpha(0.1)
 	badge := ui.Row(c.Key("preview-feedback-finalized")).
-		Label("已定稿").
+		Label(locale.T("sidePreviewFinalized")).
 		Height(ControlXS).
 		Padding(0, Space2).
 		Gap(Space1).
@@ -1729,7 +1730,7 @@ func renderPreviewFinalizedBadge(c *ui.Context) ui.Element {
 		Transition(motionCapsule(c))
 	badge.Children(func() {
 		ui.Icon(c, IconCheck()).Size(IconSM, IconSM).TextColor(fg)
-		ui.Text(c, "已定稿").
+		ui.Text(c, locale.T("sidePreviewFinalized")).
 			FontSize(uiFont(TypeCaption)).
 			FontWeight(weightFor(c, 500)).
 			TextColor(fg).
@@ -1741,13 +1742,13 @@ func renderPreviewFinalizedBadge(c *ui.Context) ui.Element {
 func renderPreviewDesignPickTrigger(c *ui.Context, s *chatState, snap previewSnapshot, busy bool, open *bool) {
 	total := len(snap.designPick.Choices)
 	changed := max(snap.designPick.Changed, 0)
-	triggerText := fmt.Sprintf("%d 项推荐", total)
+	triggerText := locale.T("sidePreviewDesignPickCount", "count", total)
 	if changed > 0 {
-		triggerText = fmt.Sprintf("已改 %d/%d", changed, total)
+		triggerText = locale.T("sidePreviewDesignPickChanged", "changed", changed, "total", total)
 	}
 	trigger := ui.ButtonBase(c.Key("preview-design-pick-trigger")).
 		Label(triggerText).
-		Tooltip("查看方案选择一览").
+		Tooltip(locale.T("sidePreviewDesignPickTip")).
 		Height(ControlXS).
 		Padding(0, Space2).
 		Gap(Space1).
@@ -1830,7 +1831,7 @@ func renderPreviewDesignPickPopoverCard(c *ui.Context, s *chatState, snap previe
 			BorderWidth(0, 0, Hairline, 0).
 			BorderColor(ThemeHairline(c)).
 			Children(func() {
-				ui.Text(c, fmt.Sprintf("方案选择（已改 %d/%d）", changed, total)).
+				ui.Text(c, locale.T("sidePreviewDesignPickHeader", "changed", changed, "total", total)).
 					FontSize(uiFont(TypeFootnote)).
 					FontWeight(weightFor(c, 600)).
 					FontFeatures("tnum").
@@ -1841,8 +1842,8 @@ func renderPreviewDesignPickPopoverCard(c *ui.Context, s *chatState, snap previe
 				IconButton(c, IconButtonProps{
 					Key:     "preview-design-pick-close",
 					Icon:    IconX(),
-					Label:   "关闭一览",
-					Tooltip: "关闭一览",
+					Label:   locale.T("sidePreviewDesignPickClose"),
+					Tooltip: locale.T("sidePreviewDesignPickClose"),
 					Size:    ControlXS,
 					Variant: ButtonGhost,
 					OnClick: func() {
@@ -1922,7 +1923,7 @@ func renderPreviewDesignPickPopoverCard(c *ui.Context, s *chatState, snap previe
 
 func previewAnnotationDescription(item previewAnnotation) string {
 	if item.Kind == "region" {
-		return fmt.Sprintf("区域 %g×%g", item.W, item.H)
+		return locale.T("sidePreviewRegionSize", "w", strconv.FormatFloat(item.W, 'g', -1, 64), "h", strconv.FormatFloat(item.H, 'g', -1, 64))
 	}
 	desc := item.Selector
 	if desc == "" {
@@ -1946,8 +1947,8 @@ func renderPreviewAnnotateThumb(c *ui.Context, s *chatState, item previewAnnotat
 		return
 	}
 	btn := ui.ButtonBase(c.Key(fmt.Sprintf("preview-annotate-thumb-%d", item.id))).
-		Label(fmt.Sprintf("放大标注 %d 缩略图", number)).
-		Tooltip("点击放大").
+		Label(locale.T("sidePreviewThumbEnlargeLabel", "number", number)).
+		Tooltip(locale.T("sidePreviewThumbEnlargeTip")).
 		Width(previewAnnotateThumbWidth).
 		Height(previewAnnotateThumbHeight).
 		Padding(0).
@@ -1998,10 +1999,10 @@ func renderPreviewAnnotateDrawer(c *ui.Context, s *chatState, snap previewSnapsh
 		BorderWidth(Hairline, 0, 0, 0).BorderColor(ThemeBorder(c)).Children(func() {
 		ui.Row(c.Key("preview-annotate-header")).Height(ControlMD).Padding(0, Space3).
 			Gap(Space2).AlignItems(ui.Center).BorderWidth(0, 0, headerBorder, 0).BorderColor(ThemeBorder(c)).Children(func() {
-			toggleLabel := "折叠标注"
+			toggleLabel := locale.T("sidePreviewCollapseAnnotations")
 			chevronAngle := float32(0)
 			if snap.annotCollapsed {
-				toggleLabel = "展开标注"
+				toggleLabel = locale.T("sidePreviewExpandAnnotations")
 				chevronAngle = -90
 			}
 			toggleBtn := ui.ButtonBase(c.Key("preview-annotate-toggle")).
@@ -2033,14 +2034,14 @@ func renderPreviewAnnotateDrawer(c *ui.Context, s *chatState, snap previewSnapsh
 				} else {
 					chev.Rotate(chev.AnimateTo("preview-annotate-chevron", chevronAngle, ui.Animation{Duration: DurBase, Ease: EaseOut}))
 				}
-				ui.Text(c, fmt.Sprintf("标注 %d", len(items))).FontSize(uiFont(TypeFootnote)).FontWeight(weightFor(c, 600)).FontFeatures("tnum").TextColor(ThemePrimaryText(c))
+				ui.Text(c, locale.T("sidePreviewAnnotationsCount", "count", len(items))).FontSize(uiFont(TypeFootnote)).FontWeight(weightFor(c, 600)).FontFeatures("tnum").TextColor(ThemePrimaryText(c))
 			})
 			ui.Spacer(c)
-			IconButton(c, IconButtonProps{Key: "preview-annotate-clear", Icon: IconTrash2(), Label: "清空", Tooltip: "清空所有标注", Size: ControlXS, Variant: ButtonGhost, Disabled: sending, OnClick: func() { previewCommitAnnotationEdits(s, snap.token, items, 0, true) }})
+			IconButton(c, IconButtonProps{Key: "preview-annotate-clear", Icon: IconTrash2(), Label: locale.T("sideFileClearShort"), Tooltip: locale.T("sidePreviewClearAllAnnotations"), Size: ControlXS, Variant: ButtonGhost, Disabled: sending, OnClick: func() { previewCommitAnnotationEdits(s, snap.token, items, 0, true) }})
 			Button(c, ButtonOpts{
 				Key:      "preview-annotate-send",
-				Text:     "添加到对话",
-				Label:    "添加到对话",
+				Text:     locale.T("sidePreviewAddToChat"),
+				Label:    locale.T("sidePreviewAddToChat"),
 				Size:     ControlXS,
 				Variant:  ButtonSecondary,
 				Disabled: sending,
@@ -2048,8 +2049,8 @@ func renderPreviewAnnotateDrawer(c *ui.Context, s *chatState, snap previewSnapsh
 			})
 			Button(c, ButtonOpts{
 				Key:      "preview-annotate-send-now",
-				Text:     "发送",
-				Label:    "发送",
+				Text:     locale.T("sidePreviewSend"),
+				Label:    locale.T("sidePreviewSend"),
 				Size:     ControlXS,
 				Variant:  ButtonPrimary,
 				Disabled: sending,
@@ -2127,8 +2128,8 @@ func renderPreviewAnnotateDrawer(c *ui.Context, s *chatState, snap previewSnapsh
 											descText.Tooltip(item.Selector)
 										}
 										input := ui.TextInput(c.Key(fmt.Sprintf("preview-annotate-comment-%d", item.id)), &items[idx].Comment).
-											Label(fmt.Sprintf("标注 %d 备注", number)).
-											Placeholder("备注").
+											Label(locale.T("sidePreviewAnnotNoteLabel", "number", number)).
+											Placeholder(locale.T("sidePreviewAnnotNotePlaceholder")).
 											Disabled(snap.annotSending).
 											FontSize(uiFont(TypeCaption)).
 											MinWidth(0).
@@ -2138,8 +2139,8 @@ func renderPreviewAnnotateDrawer(c *ui.Context, s *chatState, snap previewSnapsh
 										}
 									})
 								remove := ui.ButtonBase(c.Key(fmt.Sprintf("preview-annotate-remove-%d", item.id))).
-									Label("删除").
-									Tooltip("删除这条标注").
+									Label(locale.T("commonDelete")).
+									Tooltip(locale.T("sidePreviewDeleteAnnotationTip")).
 									Disabled(snap.annotSending).
 									Size(previewAnnotateRemoveSize, previewAnnotateRemoveSize).
 									Radius(RadiusXS).

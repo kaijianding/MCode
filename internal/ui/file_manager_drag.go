@@ -2,11 +2,11 @@ package mcodeui
 
 import (
 	"context"
-	"fmt"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
 )
 
 const fileTreeHoverExpandDelay = 600 * time.Millisecond
@@ -106,7 +106,7 @@ func fileTreeDragLabel(s *chatState, threadID string, outline *ui.OutlineState[s
 	if len(payload.Paths) == 1 {
 		return fileManagerTabName(payload.Paths[0])
 	}
-	return fmt.Sprintf("%d 个项目", len(payload.Paths))
+	return locale.T("sideFileDragItemsCount", "count", len(payload.Paths))
 }
 
 func (p fileTreeDragPayload) refs() []inspectorFileRef {
@@ -159,18 +159,18 @@ func fileTreePlanMove(paths []string, targetDir string, entries map[string]FileE
 
 	for anc := targetDir; anc != ""; anc = fileManagerParentPath(anc) {
 		if entries[anc].Protected {
-			return nil, "不能移动到受保护的文件夹"
+			return nil, locale.T("sideFileDragProtected")
 		}
 	}
 	if targetDir != "" {
 		if entry, ok := entries[targetDir]; ok && !entry.IsDir {
-			return nil, "目标不是文件夹"
+			return nil, locale.T("sideFileDragNotFolder")
 		}
 	}
 
 	for _, p := range collapsed {
 		if fileManagerPathUnder(targetDir, p) {
-			return nil, "不可移入自身或子目录"
+			return nil, locale.T("sideFileDragIntoSelf")
 		}
 	}
 
@@ -193,7 +193,7 @@ func fileTreePlanMove(paths []string, targetDir string, entries map[string]FileE
 	for _, p := range movePaths {
 		name := fileManagerTabName(p)
 		if existing[name] || seenNames[name] {
-			return nil, "目标文件夹已有同名项：" + name
+			return nil, locale.T("sideFileDragExists", "name", name)
 		}
 		seenNames[name] = true
 	}
@@ -253,7 +253,7 @@ func (s *chatState) moveFileTreePaths(threadID string, paths []string, targetDir
 			newPath := fileManagerJoinPath(dst, fileManagerTabName(oldPath))
 			renamed, err := performFileManagerRename(ctx, client, tid, oldPath, newPath)
 			if err != nil {
-				s.setToast(fmt.Sprintf("已移动 %d 项，%s 失败：%s", len(moved), oldPath, err.Error()))
+				s.setToast(locale.T("sideFileDragPartialFailed", "moved", len(moved), "path", oldPath, "err", err.Error()))
 				return
 			}
 			fileManagerMu.Lock()

@@ -1,6 +1,8 @@
 // 分享动作：从回复分支、转发到新会话与存为看板任务。
 
 import { useCallback, useRef, useState } from 'react';
+import { useMessages } from '../../i18n/LanguageProvider';
+import { threadMessages } from '../../i18n/messages/thread';
 import { RpcError } from '../../services/rpc';
 import { makeActionID } from '../../context/remoteGuards';
 import type { RemoteContextType } from '../../context/remoteTypes';
@@ -30,6 +32,7 @@ export function useThreadShareActions({
   refreshThread,
   loadThreads
 }: UseThreadShareActionsParams) {
+  const t = useMessages(threadMessages);
   // 分支到新会话确认弹窗状态
   const [branchConfirmMessageID, setBranchConfirmMessageID] = useState<string | null>(null);
   const [isBranching, setIsBranching] = useState(false);
@@ -62,14 +65,14 @@ export function useThreadShareActions({
         void loadThreads(projectID || null);
         window.location.hash = `#/t/${encodeURIComponent(res.threadID)}`;
       } else {
-        throw new Error('Mac 端未返回新会话 ID');
+        throw new Error(t.macNoNewChatID);
       }
     } catch (err) {
-      setBranchError(err instanceof Error ? err.message : '分支到新会话失败');
+      setBranchError(err instanceof Error ? err.message : t.branchFailed);
     } finally {
       setIsBranching(false);
     }
-  }, [branchConfirmMessageID, isBranching, branchThread, threadID, projectID, loadThreads]);
+  }, [branchConfirmMessageID, isBranching, branchThread, threadID, projectID, loadThreads, t]);
 
   // 转发到新会话：把整段对话上下文带入新会话。同一份确认超时后沿用原 actionID，宿主按 actionID 幂等。
   const handleConfirmForward = useCallback(async () => {
@@ -80,7 +83,7 @@ export function useThreadShareActions({
     forwardActionRef.current = actionID;
     try {
       const res = await forwardThread({ threadID, actionID });
-      if (!res?.threadID) throw new Error('Mac 端未返回新会话 ID');
+      if (!res?.threadID) throw new Error(t.macNoNewChatID);
       forwardActionRef.current = null;
       setForwardConfirmOpen(false);
       void loadThreads(projectID || null);
@@ -88,16 +91,16 @@ export function useThreadShareActions({
     } catch (err) {
       if (err instanceof RpcError) {
         forwardActionRef.current = null;
-        setForwardError(err.message || '转发到新会话失败');
+        setForwardError(err.message || t.forwardFailed);
       } else {
         setForwardError(
-          `${err instanceof Error ? err.message : '网络异常'}；转发结果待确认，再次点击将沿用同一动作确认，不会重复创建。`
+          t.forwardUnconfirmed(err instanceof Error ? err.message : t.networkError)
         );
       }
     } finally {
       setIsForwarding(false);
     }
-  }, [forwardThread, isForwarding, projectID, loadThreads, shareActionsBlocked, threadID]);
+  }, [forwardThread, isForwarding, projectID, loadThreads, shareActionsBlocked, t, threadID]);
 
   const handleOpenSaveTask = useCallback(() => {
     setSaveTaskTitle(threadTitle || '');
@@ -118,11 +121,11 @@ export function useThreadShareActions({
       void refreshBoard().catch(() => undefined);
       void refreshThread(threadID);
     } catch (err) {
-      setSaveTaskError(err instanceof Error ? err.message : '存为看板任务失败');
+      setSaveTaskError(err instanceof Error ? err.message : t.saveTaskFailed);
     } finally {
       setIsSavingTask(false);
     }
-  }, [createTask, isSavingTask, projectID, refreshBoard, refreshThread, saveTaskNotes, saveTaskTitle, shareActionsBlocked, threadID]);
+  }, [createTask, isSavingTask, projectID, refreshBoard, refreshThread, saveTaskNotes, saveTaskTitle, shareActionsBlocked, t, threadID]);
 
   const handleBranchMessage = useCallback((messageID: string) => {
     setBranchError(null);

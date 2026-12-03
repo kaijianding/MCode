@@ -2,10 +2,10 @@ package mcodeui
 
 import (
 	"context"
-	"fmt"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
 )
 
 // 文件面板写操作弹窗的动作类型。
@@ -183,11 +183,11 @@ func openFileManagerBatchTrashDialog(s *chatState, paths []string) {
 func fileManagerValidateName(name string) string {
 	switch {
 	case name == "":
-		return "名字不能为空"
+		return locale.T("sideFileNameEmpty")
 	case strings.Contains(name, "/"):
-		return "名字不能包含斜杠"
+		return locale.T("sideFileNameSlash")
 	case name == "." || name == "..":
-		return "名字不能是 . 或 .."
+		return locale.T("sideFileNameDot")
 	}
 	return ""
 }
@@ -361,7 +361,7 @@ func (s *chatState) finishFileManagerTrashOps(op fileManagerOpsDialog, targets, 
 			if len(remaining) > 0 {
 				st.ops.targetPath = remaining[0]
 			}
-			st.ops.err = fmt.Sprintf("已删除 %d 项，%s 失败：%s", len(succeeded), failedPath, err.Error())
+			st.ops.err = locale.T("sideFileDeletePartial", "done", len(succeeded), "path", failedPath, "err", err.Error())
 		} else {
 			st.ops.err = err.Error()
 		}
@@ -459,13 +459,13 @@ func (s *chatState) fileManagerRenameValidate(oldPath, name string) string {
 	}
 	for _, sibling := range st.tree.children[parentDir] {
 		if sibling == newPath && sibling != oldPath {
-			return "当前目录已存在同名文件或文件夹"
+			return locale.T("sideFileNameConflict")
 		}
 	}
 	if st.tree.onlyChanged {
 		for _, sibling := range st.tree.changedChildren[parentDir] {
 			if sibling == newPath && sibling != oldPath {
-				return "当前目录已存在同名文件或文件夹"
+				return locale.T("sideFileNameConflict")
 			}
 		}
 	}
@@ -637,7 +637,7 @@ func (s *chatState) duplicateFileManagerEntry(path string) {
 
 	go func() {
 		if _, err := client.FilesDuplicate(context.Background(), threadID, path); err != nil {
-			s.setToast("复制失败: " + err.Error())
+			s.setToast(locale.T("sideFileDuplicateFailed", "err", err.Error()))
 			return
 		}
 		s.updateFileManager(func() {
@@ -648,9 +648,16 @@ func (s *chatState) duplicateFileManagerEntry(path string) {
 
 func trashActionLabel() string {
 	if openInGOOS == "windows" {
-		return "移到回收站"
+		return locale.T("sideFileMoveToRecycleBin")
 	}
-	return "移到废纸篓"
+	return locale.T("sideFileMoveToTrash")
+}
+
+func trashActionMenuLabel() string {
+	if openInGOOS == "windows" {
+		return locale.T("sideFileMoveToRecycleBinEllipsis")
+	}
+	return locale.T("sideFileMoveToTrashEllipsis")
 }
 
 func renderFileManagerOpsError(c *ui.Context, msg string) {
@@ -693,11 +700,11 @@ func renderFileManagerOpsDialog(c *ui.Context, s *chatState) {
 	if ops.kind == fileManagerOpsTrash {
 		action := trashActionLabel()
 		count := len(ops.targetList())
-		title := action + "？"
-		body := "确定把 " + ops.targetPath + " " + action + "吗？"
+		title := locale.T("sideFileTrashSingleTitle", "action", action)
+		body := locale.T("sideFileTrashSingleBody", "path", ops.targetPath, "action", action)
 		if count > 1 {
-			title = fmt.Sprintf("把 %d 项%s？", count, action)
-			body = fmt.Sprintf("确定把选中的 %d 项%s吗？", count, action)
+			title = locale.T("sideFileTrashMultiTitle", "count", count, "action", action)
+			body = locale.T("sideFileTrashMultiBody", "count", count, "action", action)
 		}
 		var footer func()
 		if ops.err != "" {
@@ -710,8 +717,8 @@ func renderFileManagerOpsDialog(c *ui.Context, s *chatState) {
 			Title:           title,
 			Body:            body,
 			ConfirmLabel:    action,
-			ConfirmA11y:     "确认" + action,
-			CancelLabel:     "取消",
+			ConfirmA11y:     locale.T("sideFileTrashConfirmA11y", "action", action),
+			CancelLabel:     locale.T("commonCancel"),
 			ConfirmDisabled: ops.busy,
 			Footer:          footer,
 			OnConfirm:       func() { s.submitFileManagerOpsDialog() },
@@ -723,9 +730,9 @@ func renderFileManagerOpsDialog(c *ui.Context, s *chatState) {
 	title, confirm, inputLabel, placeholder := "", "", "", ""
 	switch ops.kind {
 	case fileManagerOpsNewFile:
-		title, confirm, inputLabel, placeholder = "新建文件", "创建", "文件名", "如：new.txt"
+		title, confirm, inputLabel, placeholder = locale.T("sideFileNewFileTitle"), locale.T("sideFileCreate"), locale.T("sideFileNameLabel"), locale.T("sideFileNewFilePlaceholder")
 	case fileManagerOpsNewDir:
-		title, confirm, inputLabel, placeholder = "新建文件夹", "创建", "文件夹名", "如：docs"
+		title, confirm, inputLabel, placeholder = locale.T("sideFileNewFolderTitle"), locale.T("sideFileCreate"), locale.T("sideFileFolderNameLabel"), locale.T("sideFileNewFolderPlaceholder")
 	default:
 		return
 	}
@@ -760,7 +767,7 @@ func renderFileManagerOpsDialog(c *ui.Context, s *chatState) {
 
 				FormActions(c, "file-manager-ops-actions", func() {
 					Button(c.Key("file-manager-ops-cancel"), ButtonOpts{
-						Text:    "取消",
+						Text:    locale.T("commonCancel"),
 						Variant: ButtonSecondary,
 						OnClick: func() {
 							s.closeFileManagerOpsDialog()

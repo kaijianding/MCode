@@ -1,4 +1,7 @@
 import React from 'react';
+import { msg } from '../../i18n';
+import { useMessages } from '../../i18n/LanguageProvider';
+import { timelineMessages } from '../../i18n/messages/timeline';
 import { previewLines } from './previewLines';
 
 export const DIFF_PREVIEW_LINES = 9;
@@ -127,7 +130,7 @@ function buildFile(id: string, path: string, lines: ToolDiffLine[]): ToolDiffFil
   const truncated = lines.length > MAX_DIFF_LINES;
   return {
     id,
-    path: path.trim() || '（未提供文件路径）',
+    path: path.trim() || msg(timelineMessages).missingFilePath,
     additions,
     deletions,
     lines: truncated ? lines.slice(0, MAX_DIFF_LINES) : lines,
@@ -202,7 +205,7 @@ export function parseToolEditDiff(toolName?: string, toolInput?: string): ToolDi
         const editPath = readField(edit, PATH_KEYS);
         lines.push({
           type: 'hunk',
-          text: `@@ 编辑 ${index + 1}${editPath && editPath !== path ? ` · ${editPath}` : ''}`
+          text: msg(timelineMessages).editHunkLabel(index + 1, editPath && editPath !== path ? ` · ${editPath}` : '')
         });
         appendReplacement(lines, readField(edit, OLD_TEXT_KEYS), readField(edit, NEW_TEXT_KEYS));
       });
@@ -261,6 +264,7 @@ const LINE_MARK: Record<ToolDiffLine['type'], string> = {
 };
 
 const ToolEntryDiffFile: React.FC<{ file: ToolDiffFile }> = ({ file }) => {
+  const t = useMessages(timelineMessages);
   const [expanded, setExpanded] = React.useState(false);
   const { lines, hidden } = previewLines(file.fullLines ?? file.lines, DIFF_PREVIEW_LINES, expanded);
   return (
@@ -290,12 +294,12 @@ const ToolEntryDiffFile: React.FC<{ file: ToolDiffFile }> = ({ file }) => {
           ))}
           {hidden > 0 && (
             <button type="button" onClick={() => setExpanded(!expanded)} className="px-2 py-1 text-xs text-[var(--primary)] hover:underline">
-              {expanded ? '收起' : `展开 ${hidden} 行`}
+              {expanded ? t.collapse : t.expandDiffLines(hidden)}
             </button>
           )}
           {file.truncated && !file.fullLines && (
             <p className="px-2 py-1 text-mc-caption text-[var(--warning-foreground)]">
-              改动过多，仅显示前 {MAX_DIFF_LINES} 行
+              {t.tooManyDiffLines(MAX_DIFF_LINES)}
             </p>
           )}
         </div>

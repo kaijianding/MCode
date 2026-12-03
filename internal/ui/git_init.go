@@ -3,13 +3,13 @@ package mcodeui
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo"
 
 	"mcode/internal/git"
+	"mcode/internal/locale"
 )
 
 // gitInitRunOnMain 调度初始化完成后的主线程 UI 状态切换；测试中可替换以避免无主循环时阻塞。
@@ -71,15 +71,15 @@ func startGitInit(s *chatState, threadID string) {
 		delete(hs.initBusy, threadID)
 		chatHeaderMu.Unlock()
 		if err != nil {
-			s.setToast("初始化 Git 失败: " + err.Error())
+			s.setToast(locale.T("gitInitFailed", "err", err.Error()))
 			s.invalidate()
 			return
 		}
 		st, stateErr := fetchGitInitState(ctx, s, threadID)
-		toast := "已初始化 Git 仓库"
+		toast := locale.T("gitInitSuccess")
 		if stateErr == nil {
 			if branch := strings.TrimSpace(st.Branch); branch != "" {
-				toast = fmt.Sprintf("已初始化 Git 仓库 (%s)", branch)
+				toast = locale.T("gitInitSuccessBranch", "branch", branch)
 			}
 		}
 		s.setToast(toast)

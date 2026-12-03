@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
 )
 
 // Swarm 子代理状态收敛为固定的 6 态：空闲、运行中、待审查、待定稿、已完成、失败。
@@ -48,21 +49,21 @@ func MapSwarmBeeStatus(b SwarmBee) string {
 	return MapBeeStatus(b.Status, false)
 }
 
-// swarmStatusLabel 将 Swarm 状态值转换为简短中文标签，未知状态显示为空闲。
+// swarmStatusLabel 将 Swarm 状态值转换为简短界面标签，未知状态显示为空闲。
 func swarmStatusLabel(status string) string {
 	switch normalizeSwarmStatus(status) {
 	case swarmStatusRunning:
-		return "运行中"
+		return locale.T("swmFilterRunning")
 	case swarmStatusWaitingReview:
-		return "待审查"
+		return locale.T("swmStatusWaitingReview")
 	case swarmStatusAwaitingFinalize:
-		return "待定稿"
+		return locale.T("swmStatusAwaitingFinalize")
 	case swarmStatusCompleted:
-		return "已完成"
+		return locale.T("swmAutoCompleted")
 	case swarmStatusErrored:
-		return "失败"
+		return locale.T("swmAutoRunStatusFailed")
 	default:
-		return "空闲"
+		return locale.T("swmStatusIdle")
 	}
 }
 

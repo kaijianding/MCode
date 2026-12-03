@@ -2,9 +2,12 @@ package mcodeui
 
 import (
 	"context"
-	"github.com/egoist/mygo/ui"
-	"mcode/internal/config"
 	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"mcode/internal/config"
+	"mcode/internal/locale"
 )
 
 // renderPageModels 渲染模型设置页：已启用模型列表、搜索过滤及采样参数，并把过滤后的供应商目录交给模型供应商卡片渲染。
@@ -129,9 +132,9 @@ func modelsPageLibrary(c *ui.Context, st *SettingsState) *modelsLibraryView {
 		ps.loadCatalogOnly = false
 		if catalogOnly {
 			// 目录超时只影响模型库，不能把「你的模型」也藏起来。
-			ps.catalogErr = "模型目录加载超时，请重新加载"
+			ps.catalogErr = locale.T("setExtModelCatalogTimeout")
 		} else {
-			ps.loadErr = "加载模型超时，请重新加载"
+			ps.loadErr = locale.T("setExtModelsLoadTimeout")
 		}
 	}
 	if ps.load != nil {
@@ -146,14 +149,14 @@ func modelsPageLibrary(c *ui.Context, st *SettingsState) *modelsLibraryView {
 			}
 			ps.providerSettings = r.providerSettings
 			if r.catalogErr != nil {
-				ps.catalogErr = "模型目录加载失败：" + r.catalogErr.Error()
+				ps.catalogErr = locale.T("setExtModelCatalogLoadErr", "err", r.catalogErr.Error())
 			} else {
 				ps.catalogErr = ""
 			}
 			// 只刷新目录时不动固定模型、偏好和上限，也不回写配置。
 			if !catalogOnly && ps.loadPinsVersion == ps.pinsVersion {
 				if r.err != nil {
-					ps.loadErr = "加载模型失败：" + r.err.Error()
+					ps.loadErr = locale.T("setExtModelsLoadErr", "err", r.err.Error())
 				} else {
 					ps.loadErr = ""
 					ps.pins, ps.preferences = r.pins, r.preferences
@@ -263,7 +266,7 @@ func (ps *modelsPageState) reorder(st *SettingsState, client Client, from, to in
 				return
 			}
 			if err != nil {
-				ps.opErr = "保存模型顺序失败：" + err.Error()
+				ps.opErr = locale.T("setExtModelOrderSaveErr", "err", err.Error())
 				ps.loaded = false
 				ps.load = nil
 				ps.loadCatalogOnly = false
@@ -317,7 +320,7 @@ func (ps *modelsPageState) savePreference(st *SettingsState, client Client, pin 
 			if err != nil {
 				if seq == ps.prefSeq[pinKey] {
 					ps.preferences[pinKey] = ps.lastSavedPref[pinKey]
-					ps.opErr = "保存模型偏好失败：" + err.Error()
+					ps.opErr = locale.T("setExtModelPrefSaveErr", "err", err.Error())
 				}
 				return
 			}

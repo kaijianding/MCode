@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/config"
+	"mcode/internal/locale"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -96,25 +97,25 @@ func toolGroupSummary(items []Message) string {
 func toolGroupCategoryNames(counts toolGroupCounts) string {
 	var names []string
 	if counts.thoughts > 0 {
-		names = append(names, "思考")
+		names = append(names, locale.T("tlCatThinking"))
 	}
 	if counts.commands > 0 {
-		names = append(names, "命令")
+		names = append(names, locale.T("tlCatCommand"))
 	}
 	if counts.edits > 0 {
-		names = append(names, "编辑")
+		names = append(names, locale.T("tlCatEdit"))
 	}
 	if counts.reads > 0 {
-		names = append(names, "读取")
+		names = append(names, locale.T("tlCatRead"))
 	}
 	if counts.searches > 0 {
-		names = append(names, "搜索")
+		names = append(names, locale.T("tlCatSearch"))
 	}
 	if counts.others > 0 {
-		names = append(names, "工具")
+		names = append(names, locale.T("tlCatTool"))
 	}
 	if len(names) == 0 {
-		return "工具"
+		return locale.T("tlCatTool")
 	}
 	return strings.Join(names, " · ")
 }
@@ -123,25 +124,25 @@ func toolGroupCategoryNames(counts toolGroupCounts) string {
 func toolGroupSummaryText(counts toolGroupCounts) string {
 	parts := make([]string, 0, 6)
 	if counts.thoughts > 0 {
-		parts = append(parts, fmt.Sprintf("思考 %d 次", counts.thoughts))
+		parts = append(parts, locale.T("tlSumThoughts", "count", counts.thoughts))
 	}
 	if counts.commands > 0 {
-		parts = append(parts, fmt.Sprintf("运行 %d 条命令", counts.commands))
+		parts = append(parts, locale.T("tlSumCommands", "count", counts.commands))
 	}
 	if counts.edits > 0 {
-		parts = append(parts, fmt.Sprintf("编辑 %d 个文件", counts.edits))
+		parts = append(parts, locale.T("tlSumEdits", "count", counts.edits))
 	}
 	if counts.reads > 0 {
-		parts = append(parts, fmt.Sprintf("读取 %d 个文件", counts.reads))
+		parts = append(parts, locale.T("tlSumReads", "count", counts.reads))
 	}
 	if counts.searches > 0 {
-		parts = append(parts, fmt.Sprintf("搜索 %d 次", counts.searches))
+		parts = append(parts, locale.T("tlSumSearches", "count", counts.searches))
 	}
 	if counts.others > 0 {
-		parts = append(parts, fmt.Sprintf("调用 %d 个工具", counts.others))
+		parts = append(parts, locale.T("tlSumOthers", "count", counts.others))
 	}
 	if len(parts) == 0 {
-		return fmt.Sprintf("已运行 %d 个工具", counts.total)
+		return locale.T("tlSumTotalTools", "count", counts.total)
 	}
 	return strings.Join(parts, " · ")
 }
@@ -301,9 +302,9 @@ func toolCallEditPaths(m Message) []string {
 // toolCallEditVerb 区分「新建」与「编辑」：写入类工具返回「新建」，其余修改类工具返回「编辑」。
 func toolCallEditVerb(name string) string {
 	if createToolNames[toolNameKey(name)] {
-		return "新建"
+		return locale.T("tlToolVerbCreate")
 	}
-	return "编辑"
+	return locale.T("tlToolVerbEdit")
 }
 
 // toolCallLineRange 返回读取类工具的行范围后缀（如 ":120–525"）：
@@ -346,19 +347,19 @@ func toolCallTitle(m Message) (verb, target, detail string) {
 	switch classifyToolCategory(name) {
 	case toolCategoryRead:
 		if path := toolCallPath(m); path != "" {
-			return "读取", filepath.Base(path), toolCallLineRange(fields)
+			return locale.T("tlToolVerbRead"), filepath.Base(path), toolCallLineRange(fields)
 		}
 	case toolCategoryEdit:
 		if paths := toolCallEditPaths(m); len(paths) > 0 {
 			if len(paths) > 1 {
-				return toolCallEditVerb(name), fmt.Sprintf("%d 个文件", len(paths)), ""
+				return toolCallEditVerb(name), locale.T("tlFileCount", "count", len(paths)), ""
 			}
 			return toolCallEditVerb(name), filepath.Base(paths[0]), ""
 		}
 	case toolCategorySearch:
 		if pattern, ok := toolFieldString(fields, toolCallPatternKeys...); ok {
 			path, _ := toolFieldString(fields, toolCallSearchPathKeys...)
-			return "搜索", `"` + truncateCommandLine(pattern, 60) + `"`, path
+			return locale.T("tlToolVerbSearch"), `"` + truncateCommandLine(pattern, 60) + `"`, path
 		}
 	case toolCategoryCommand:
 		if info := parseCommandToolInfo(m); info.Command != "" {
@@ -398,14 +399,14 @@ func toolCallVerbTense(verb string, running, failed bool) string {
 // toolCallVerbTensePair 返回一个中文动词的完成体与进行体；不是内置动词时 known 为 false。
 func toolCallVerbTensePair(verb string) (done, doing string, known bool) {
 	switch verb {
-	case "读取":
-		return "已读取", "正在读取", true
-	case "编辑":
-		return "已编辑", "正在编辑", true
-	case "新建":
-		return "已新建", "正在新建", true
-	case "搜索":
-		return "已搜索", "正在搜索", true
+	case locale.T("tlToolVerbRead"), "读取":
+		return locale.T("tlToolVerbReadDone"), locale.T("tlToolVerbReadDoing"), true
+	case locale.T("tlToolVerbEdit"), "编辑":
+		return locale.T("tlToolVerbEditDone"), locale.T("tlToolVerbEditDoing"), true
+	case locale.T("tlToolVerbCreate"), "新建":
+		return locale.T("tlToolVerbCreateDone"), locale.T("tlToolVerbCreateDoing"), true
+	case locale.T("tlToolVerbSearch"), "搜索":
+		return locale.T("tlToolVerbSearchDone"), locale.T("tlToolVerbSearchDoing"), true
 	}
 	return "", "", false
 }
@@ -484,10 +485,10 @@ func renderToolGroupItem(c *ui.Context, s *chatState, tools []Message, groupID s
 		}
 		summaryTools = filtered
 	}
-	btnLabel := "展开"
+	btnLabel := locale.T("tlExpand")
 	angle := float32(0)
 	if open {
-		btnLabel = "收起"
+		btnLabel = locale.T("tlCollapse")
 		angle = 90
 	}
 	running := toolGroupLive(s, tools, liveID)
@@ -637,7 +638,7 @@ func renderToolChipReadOnly(c *ui.Context, s *chatState, m Message) {
 		appCfg = st.cfg.Appearance
 	}
 	fontFam := codeFontFamily(appCfg)
-	label := "预览 " + toolCallRowLabel(verb, target, detail)
+	label := locale.T("tlPreviewPrefix", "label", toolCallRowLabel(verb, target, detail))
 
 	chip := ui.Row(c.Key("tool-chip-preview-"+m.ID)).
 		AlignSelf(ui.Start).
@@ -733,17 +734,18 @@ func toolGroupRunningHint(tools []Message) (string, int) {
 func toolGroupHeaderSummaryText(counts toolGroupCounts, running bool, elapsed string, tools []Message) string {
 	summary := toolGroupSummaryText(counts)
 	if running {
-		text := "工作中 · " + summary
+		text := locale.T("tlWorkingPrefix", "summary", summary)
 		if snippet, n := toolGroupRunningHint(tools); snippet != "" {
-			text += " · 正在运行 " + snippet
 			if n > 1 {
-				text += fmt.Sprintf(" 等 %d 条", n)
+				text += locale.T("tlRunningCmdMany", "snippet", snippet, "count", n)
+			} else {
+				text += locale.T("tlRunningCmdOne", "snippet", snippet)
 			}
 		}
 		return text
 	}
 	if elapsed != "" {
-		return "用时 " + elapsed + " · " + summary
+		return locale.T("tlElapsedPrefix", "elapsed", elapsed, "summary", summary)
 	}
 	return summary
 }

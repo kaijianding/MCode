@@ -3,6 +3,9 @@ import { SheetFrame } from '../sheet/SheetFrame';
 // 外层结构与 thread/ThreadMenuSheet.tsx 保持一致。
 
 import React, { useCallback, useEffect, useState } from 'react';
+import { useMessages } from '../../i18n/LanguageProvider';
+import { commonMessages } from '../../i18n/messages/common';
+import { threadMessages } from '../../i18n/messages/thread';
 import { ChevronRightIcon, XMarkIcon } from '../Icons';
 import { useRemoteSwarmExtApi } from '../../context/remoteSwarmExtApi';
 import { useThreadSwarm } from '../../context/remoteSwarm';
@@ -35,6 +38,8 @@ export const BeeMenuSheet: React.FC<BeeMenuSheetProps> = ({
   onStop,
   onReviewMerge
 }) => {
+  const t = useMessages(threadMessages);
+  const c = useMessages(commonMessages);
   const [copyNotice, setCopyNotice] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
   const [retryError, setRetryError] = useState<string | null>(null);
   const [retrySubmitting, setRetrySubmitting] = useState(false);
@@ -64,13 +69,13 @@ export const BeeMenuSheet: React.FC<BeeMenuSheetProps> = ({
   const handleCopyLink = useCallback(async () => {
     const link = `${window.location.origin}${window.location.pathname}#/t/${encodeURIComponent(threadID)}`;
     try {
-      if (!navigator.clipboard?.writeText) throw new Error('当前浏览器环境不支持剪贴板写入');
+      if (!navigator.clipboard?.writeText) throw new Error(t.clipboardUnsupported);
       await navigator.clipboard.writeText(link);
-      setCopyNotice({ kind: 'ok', text: '会话链接已复制' });
+      setCopyNotice({ kind: 'ok', text: t.chatLinkCopied });
     } catch (err) {
-      setCopyNotice({ kind: 'error', text: err instanceof Error ? err.message : '复制会话链接失败' });
+      setCopyNotice({ kind: 'error', text: err instanceof Error ? err.message : t.copyChatLinkFailed });
     }
-  }, [threadID]);
+  }, [t, threadID]);
 
   // 沿用失败/已停止子代理的原 worktree 与半成品改动重新派发；成功后直接关菜单，
   // 列表由宿主推送的 threads.swarm.changed 刷新，失败时把原因留在菜单里。
@@ -81,11 +86,11 @@ export const BeeMenuSheet: React.FC<BeeMenuSheetProps> = ({
       await swarmApi.retryBee({ threadID: leadThreadID || threadID, beeThreadID: threadID });
       onClose();
     } catch (err) {
-      setRetryError(err instanceof Error ? err.message : '沿用改动续做失败');
+      setRetryError(err instanceof Error ? err.message : t.retryBeeFailed);
     } finally {
       setRetrySubmitting(false);
     }
-  }, [swarmApi, leadThreadID, threadID, onClose]);
+  }, [swarmApi, leadThreadID, threadID, onClose, t]);
 
   if (!isOpen) return null;
 
@@ -94,17 +99,17 @@ export const BeeMenuSheet: React.FC<BeeMenuSheetProps> = ({
         <div className="sheet-handle" aria-hidden="true" />
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
-            <p className="eyebrow">子代理</p>
+            <p className="eyebrow">{t.beeEyebrow}</p>
             <h2 id="bee-actions-title" className="sheet-title truncate">
-              {beeName || '子代理会话'}
+              {beeName || t.beeChatTitle}
             </h2>
           </div>
           <button
             type="button"
             className="icon-button"
             onClick={onClose}
-            aria-label="关闭菜单"
-            title="关闭"
+            aria-label={t.closeMenu}
+            title={c.close}
           >
             <XMarkIcon className="h-4 w-4" />
           </button>
@@ -114,7 +119,7 @@ export const BeeMenuSheet: React.FC<BeeMenuSheetProps> = ({
           {hasLeadThread && (
             <button type="button" className="sheet-action" onClick={onBackToLead}>
               <ChevronRightIcon className="h-4 w-4 rotate-180" />
-              <span>返回主会话</span>
+              <span>{t.backToMainChat}</span>
             </button>
           )}
           <button
@@ -124,7 +129,7 @@ export const BeeMenuSheet: React.FC<BeeMenuSheetProps> = ({
             disabled={!canStop || stopSubmitting}
           >
             <span className="text-sm">■</span>
-            <span>{stopSubmitting ? '停止中…' : '停止子代理'}</span>
+            <span>{stopSubmitting ? t.stopping : t.stopBee}</span>
           </button>
           {canRetryBee && (
             <button
@@ -134,18 +139,18 @@ export const BeeMenuSheet: React.FC<BeeMenuSheetProps> = ({
               disabled={retrySubmitting}
             >
               <span className="text-sm">↻</span>
-              <span>{retrySubmitting ? '重新派发中…' : '沿用改动续做'}</span>
+              <span>{retrySubmitting ? t.redispatching : t.resumeBeeWithChanges}</span>
             </button>
           )}
           {hasPendingMerge && (
             <button type="button" className="sheet-action" onClick={onReviewMerge}>
               <span className="text-sm">⇄</span>
-              <span>审阅待合并改动</span>
+              <span>{t.reviewPendingMerge}</span>
             </button>
           )}
           <button type="button" className="sheet-action" onClick={() => void handleCopyLink()}>
             <span className="text-sm">🔗</span>
-            <span>复制会话链接</span>
+            <span>{t.copyChatLink}</span>
           </button>
         </div>
 

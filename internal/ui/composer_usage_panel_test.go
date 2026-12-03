@@ -20,7 +20,7 @@ func TestComposerQuotaPopoverHorizontalPadding(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"ui.Column(c.Key(\"composer-quota-popover-panel\")).\n\t\tLabel(\"额度详情\").\n\t\tFillWidth().\n\t\tPadding(Space4, 0)",
+		"ui.Column(c.Key(\"composer-quota-popover-panel\")).\n\t\tLabel(locale.T(\"cmpUsageDetails\")).\n\t\tFillWidth().\n\t\tPadding(Space4, 0)",
 		"ui.Row(c.Key(\"composer-quota-popover-header\")).\n\t\t\tFillWidth().\n\t\t\tPadding(0, Space4)",
 	} {
 		if !strings.Contains(strings.ReplaceAll(string(src), "\r\n", "\n"), want) {

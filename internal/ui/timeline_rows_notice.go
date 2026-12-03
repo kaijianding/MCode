@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
 	"math"
+	"mcode/internal/locale"
 	"strings"
 	"time"
 )
@@ -169,7 +170,7 @@ func formatRequestSpeedShort(st requestSpeedStats) string {
 	if st.n >= 2 {
 		lo, hi := int(math.Round(st.min)), int(math.Round(st.max))
 		if lo != hi {
-			return fmt.Sprintf("%d t/s（%d–%d）", avg, lo, hi)
+			return locale.T("tlSpeedRangeShort", "avg", avg, "lo", lo, "hi", hi)
 		}
 	}
 	return fmt.Sprintf("%d t/s", avg)
@@ -182,10 +183,14 @@ func formatRequestSpeedDetail(st requestSpeedStats) string {
 		return ""
 	}
 	if st.n == 1 {
-		return fmt.Sprintf("输出速度 %d t/s · 1 次请求", int(math.Round(st.avg)))
+		return locale.T("tlSpeedDetailOne", "avg", int(math.Round(st.avg)))
 	}
-	return fmt.Sprintf("输出速度 平均 %d t/s · 范围 %d–%d t/s · %d 次请求",
-		int(math.Round(st.avg)), int(math.Round(st.min)), int(math.Round(st.max)), st.n)
+	return locale.T("tlSpeedDetailMany",
+		"avg", int(math.Round(st.avg)),
+		"lo", int(math.Round(st.min)),
+		"hi", int(math.Round(st.max)),
+		"count", st.n,
+	)
 }
 
 // appendTurnOutputSpeed 在完成行文本后追加输出速度：优先后端提供的逐请求样本

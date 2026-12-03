@@ -2,6 +2,9 @@
 // 会话级编排模式的状态留在 ThreadMenuSheet（主页面那一行要显示当前模式），这里只负责渲染与回写。
 
 import { useCallback, useEffect, useState } from 'react';
+import { useMessages } from '../../../i18n/LanguageProvider';
+import { commonMessages } from '../../../i18n/messages/common';
+import { threadMessages } from '../../../i18n/messages/thread';
 import type { RemoteThreadSummary } from '../../../types/contract';
 import type { RemoteSwarmState } from '../../../types/swarm';
 import type { RemoteSwarmTier } from '../../../types/generated';
@@ -12,22 +15,6 @@ import { useRemoteMethodSupport } from '../useThreadMetaActions';
 import { overrideCount, parseBeeTiers, serializeBeeTiers } from '../../../utils/beeTiers';
 import type { TierOverrideDraft } from '../../../utils/beeTiers';
 import { providerDisplayName } from '../../../utils/modelLabel';
-
-// 会话级工作模式，文案与顺序照抄桌面端 internal/ui/swarm_mode_menu.go 的 swarmModeOptions
-const SWARM_MODE_OPTIONS: Array<{ mode: ThreadSwarmMode; label: string; detail: string }> = [
-  { mode: 'inherited', label: '跟随全局设置', detail: '按「设置 › 编排」里的全局开关决定' },
-  {
-    mode: 'collaborative',
-    label: '协同模式',
-    detail: '主代理规划并委派大任务；小改动可亲自执行'
-  },
-  { mode: 'leadPlansOnly', label: '主代理只规划不动手', detail: '主代理只规划并委派，零代码改动' },
-  {
-    mode: 'alwaysBees',
-    label: '消息直达子代理',
-    detail: '绕过主代理模型；每条消息直接派发给子代理执行'
-  }
-];
 
 const TIER_INPUT_CLASS =
   'w-full min-h-[32px] px-2 rounded-lg border border-[var(--input-border)] bg-[var(--screen)] text-mc-caption font-mono text-[var(--foreground)] outline-none focus:border-[var(--primary)] disabled:opacity-50';
@@ -65,6 +52,14 @@ export function ThreadMenuSwarmPanel({
   swarmModeError,
   onSelectSwarmMode
 }: ThreadMenuSwarmPanelProps) {
+  const t = useMessages(threadMessages);
+  const c = useMessages(commonMessages);
+  const swarmModeOptions: Array<{ mode: ThreadSwarmMode; label: string; detail: string }> = [
+    { mode: 'inherited', label: t.swarmModeInheritedLabel, detail: t.swarmModeInheritedDetail },
+    { mode: 'collaborative', label: t.swarmModeCollaborativeLabel, detail: t.swarmModeCollaborativeDetail },
+    { mode: 'leadPlansOnly', label: t.swarmModeLeadPlansOnlyLabel, detail: t.swarmModeLeadPlansOnlyDetail },
+    { mode: 'alwaysBees', label: t.swarmModeAlwaysBeesLabel, detail: t.swarmModeAlwaysBeesDetail }
+  ];
   const { providers, getSwarmTiers, setThreadSwarmPlansOnly: setPlansOnlyRpc, setThreadSwarmBeeTiers: setBeeTiersRpc } =
     useRemoteStatic();
   const supportsMethod = useRemoteMethodSupport();
@@ -98,12 +93,12 @@ export function ThreadMenuSwarmPanel({
           overridden: updated.plansOnlyOverridden ?? next !== null
         });
       } catch (err) {
-        setPlansOnlyError(err instanceof Error ? err.message : '切换主代理只规划失败');
+        setPlansOnlyError(err instanceof Error ? err.message : t.setPlansOnlyFailed);
       } finally {
         setIsSettingPlansOnly(false);
       }
     },
-    [isSettingPlansOnly, setPlansOnlyRpc, threadID]
+    [isSettingPlansOnly, setPlansOnlyRpc, t, threadID]
   );
 
   // 子代理档位覆盖：子页打开即读取全局档位表，草稿按档位 ID 索引，保存时整表序列化下发
@@ -128,11 +123,11 @@ export function ThreadMenuSwarmPanel({
       setTiers(result.tiers);
     } catch (err) {
       setTiers([]);
-      setTierError(err instanceof Error ? err.message : '读取子代理档位失败');
+      setTierError(err instanceof Error ? err.message : t.loadTiersFailed);
     } finally {
       setIsLoadingTiers(false);
     }
-  }, [getSwarmTiers]);
+  }, [getSwarmTiers, t]);
 
   // 档位覆盖不再折叠，进入子页就把档位表拉下来
   useEffect(() => {
@@ -178,13 +173,13 @@ export function ThreadMenuSwarmPanel({
       const payload = serializeBeeTiers(tierDraft);
       await setBeeTiersRpc({ threadID, beeTiers: payload, actionID: makeActionID() });
       setTierBaseline(payload);
-      setTierNotice(payload ? '已保存档位覆盖' : '已恢复默认档位');
+      setTierNotice(payload ? t.tiersSavedNotice : t.tiersResetNotice);
     } catch (err) {
-      setTierError(err instanceof Error ? err.message : '保存档位覆盖失败');
+      setTierError(err instanceof Error ? err.message : t.saveTiersFailed);
     } finally {
       setIsSavingTiers(false);
     }
-  }, [isSavingTiers, setBeeTiersRpc, threadID, tierDraft]);
+  }, [isSavingTiers, setBeeTiersRpc, t, threadID, tierDraft]);
 
   const tierDirty = serializeBeeTiers(tierDraft) !== tierBaseline;
 
@@ -192,16 +187,16 @@ export function ThreadMenuSwarmPanel({
     <div className="mt-4">
       <div className="flex items-center justify-between">
         <div className="min-w-0 pr-3">
-          <div className="text-xs font-semibold text-[var(--foreground)]">启用编排</div>
+          <div className="text-xs font-semibold text-[var(--foreground)]">{t.enableSwarm}</div>
           <div className="text-mc-caption text-[var(--foreground-muted)]">
-            {!swarmAvailable ? '宿主环境不可用' : swarmEnabled ? '已启用 · 可派发子代理' : '未启用 · 单会话'}
+            {!swarmAvailable ? t.swarmUnavailableHost : swarmEnabled ? t.swarmEnabledDesc : t.swarmDisabledDesc}
           </div>
         </div>
         <button
           type="button"
           role="switch"
           aria-checked={swarmEnabled}
-          aria-label="启用编排"
+          aria-label={t.enableSwarm}
           disabled={!swarmAvailable || isTogglingSwarm}
           onClick={() => void handleToggleSwarm(!swarmEnabled)}
           className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)] focus-visible:ring-offset-2 disabled:opacity-40 ${
@@ -226,13 +221,13 @@ export function ThreadMenuSwarmPanel({
           {swarmModeSupported && (
             <div className="mt-3 pt-3 border-t border-[var(--border)]">
               <div className="flex items-center justify-between mb-1.5">
-                <span className="text-xs font-semibold text-[var(--foreground)]">编排模式</span>
+                <span className="text-xs font-semibold text-[var(--foreground)]">{t.swarmModeLabel}</span>
                 <span className="text-mc-caption text-[var(--foreground-muted)]">
-                  {isSettingSwarmMode ? '保存中…' : '本会话生效'}
+                  {isSettingSwarmMode ? t.saving : t.appliesToThisChat}
                 </span>
               </div>
-              <div role="radiogroup" aria-label="编排模式" className="space-y-1">
-                {SWARM_MODE_OPTIONS.map((option) => {
+              <div role="radiogroup" aria-label={t.swarmModeLabel} className="space-y-1">
+                {swarmModeOptions.map((option) => {
                   const active = option.mode === swarmMode;
                   return (
                     <button
@@ -281,16 +276,16 @@ export function ThreadMenuSwarmPanel({
             <div className="mt-3 pt-3 border-t border-[var(--border)]">
               <div className="flex items-center justify-between">
                 <div className="min-w-0 pr-3">
-                  <div className="text-xs font-semibold text-[var(--foreground)]">主代理只规划</div>
+                  <div className="text-xs font-semibold text-[var(--foreground)]">{t.leadPlansOnlyLabel}</div>
                   <div className="text-mc-caption text-[var(--foreground-muted)]">
-                    {plansOnlyOverridden ? '已覆盖全局设置' : '跟随全局设置'}
+                    {plansOnlyOverridden ? t.overriddenGlobal : t.followingGlobal}
                   </div>
                 </div>
                 <button
                   type="button"
                   role="switch"
                   aria-checked={plansOnly}
-                  aria-label="切换主代理只规划"
+                  aria-label={t.toggleLeadPlansOnlyAria}
                   disabled={isSettingPlansOnly}
                   onClick={() => void handleSetPlansOnly(!plansOnly)}
                   className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)] focus-visible:ring-offset-2 disabled:opacity-40 ${
@@ -312,7 +307,7 @@ export function ThreadMenuSwarmPanel({
                   onClick={() => void handleSetPlansOnly(null)}
                   className="mt-1 text-mc-caption font-medium text-[var(--primary)] disabled:opacity-50"
                 >
-                  恢复跟随全局
+                  {t.restoreFollowGlobal}
                 </button>
               )}
               {plansOnlyError && (
@@ -326,17 +321,17 @@ export function ThreadMenuSwarmPanel({
           {beeTiersSupported && (
             <div className="mt-3 pt-3 border-t border-[var(--border)]">
               <div className="flex items-center justify-between mb-1.5">
-                <span className="text-xs font-semibold text-[var(--foreground)]">子代理档位覆盖</span>
+                <span className="text-xs font-semibold text-[var(--foreground)]">{t.beeTierOverrides}</span>
                 <span className="text-mc-caption text-[var(--foreground-muted)]">
-                  {overrideCount(tierDraft) > 0 ? `${overrideCount(tierDraft)} 个档位已覆盖` : '默认'}
+                  {overrideCount(tierDraft) > 0 ? t.tiersOverriddenCount(overrideCount(tierDraft)) : t.defaultLabel}
                 </span>
               </div>
               <div className="space-y-2">
                 {isLoadingTiers && (
-                  <p className="text-mc-caption text-[var(--foreground-muted)]">正在读取档位…</p>
+                  <p className="text-mc-caption text-[var(--foreground-muted)]">{t.loadingTiers}</p>
                 )}
                 {!isLoadingTiers && tiers && tiers.length === 0 && (
-                  <p className="text-mc-caption text-[var(--foreground-muted)]">宿主没有可用的子代理档位</p>
+                  <p className="text-mc-caption text-[var(--foreground-muted)]">{t.noTiersAvailable}</p>
                 )}
                 {tiers && tiers.length > 0 && (
                   <div className="space-y-2">
@@ -363,10 +358,10 @@ export function ThreadMenuSwarmPanel({
                                 onClick={() => resetTierDraft(tier.id)}
                                 className="shrink-0 text-mc-caption font-medium text-[var(--primary)] disabled:opacity-50"
                               >
-                                恢复默认
+                                {t.restoreDefault}
                               </button>
                             ) : (
-                              <span className="shrink-0 text-mc-caption text-[var(--foreground-muted)]">默认</span>
+                              <span className="shrink-0 text-mc-caption text-[var(--foreground-muted)]">{t.defaultLabel}</span>
                             )}
                           </div>
                           <div className="grid grid-cols-2 gap-1.5">
@@ -375,7 +370,7 @@ export function ThreadMenuSwarmPanel({
                               value={providerValue}
                               onChange={(event) => updateTierDraft(tier.id, 'provider', event.target.value)}
                               placeholder={providerDisplayName(providers, tier.provider) || 'Provider'}
-                              aria-label={`${tierLabel} 的 provider 覆盖`}
+                              aria-label={t.tierProviderOverrideAria(tierLabel)}
                               disabled={isSavingTiers}
                               className={TIER_INPUT_CLASS}
                             />
@@ -384,7 +379,7 @@ export function ThreadMenuSwarmPanel({
                               value={modelValue}
                               onChange={(event) => updateTierDraft(tier.id, 'model', event.target.value)}
                               placeholder={tier.model || 'Model'}
-                              aria-label={`${tierLabel} 的 model 覆盖`}
+                              aria-label={t.tierModelOverrideAria(tierLabel)}
                               disabled={isSavingTiers}
                               className={TIER_INPUT_CLASS}
                             />
@@ -397,7 +392,7 @@ export function ThreadMenuSwarmPanel({
 
                 <div className="flex items-center justify-between gap-2">
                   <span className="min-w-0 text-mc-caption text-[var(--foreground-muted)]">
-                    {tierNotice || (tierDirty ? '有未保存的改动' : '留空的档位跟随全局档位配置')}
+                    {tierNotice || (tierDirty ? t.unsavedChanges : t.emptyTiersFollowGlobal)}
                   </span>
                   <button
                     type="button"
@@ -405,7 +400,7 @@ export function ThreadMenuSwarmPanel({
                     disabled={isSavingTiers || !tierDirty}
                     className="min-h-[36px] px-3 rounded-xl text-xs font-semibold bg-[var(--primary)] text-white disabled:opacity-40 transition"
                   >
-                    {isSavingTiers ? '保存中…' : '保存'}
+                    {isSavingTiers ? t.saving : c.save}
                   </button>
                 </div>
 

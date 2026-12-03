@@ -1,4 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { msg } from '../i18n';
+import { useMessages } from '../i18n/LanguageProvider';
+import { componentsMessages } from '../i18n/messages/components';
 import type {
   RemoteRequest,
   RemoteRequestsRespondParams
@@ -21,38 +24,38 @@ interface RemoteRequestPanelProps {
   onRefresh: () => Promise<void>;
 }
 
-const approvalKindLabels: Record<string, string> = {
-  command: '需要授权',
-  fileChange: '需要授权',
-  tool: '需要授权',
-  permissions: '需要授权',
-  plan: '计划确认',
-  commit: '提交确认'
-};
-
 // 百分比会按包裹层（即卡片自身）的高度解析，不能用作视口高度限制。
 export function requestPanelMaxHeight(keyboardOpen: boolean): string {
   return keyboardOpen ? 'calc(var(--app-height, 100dvh) * 0.45)' : 'calc(var(--app-height, 100dvh) * 0.6)';
 }
 
-function requestLabel(request: RemoteRequest): string {
-  if (request.reason === 'credential') return '读取凭证';
-  if (request.reason === 'controlPlane') return '改动 mcode 数据';
-  return request.kind === 'question' ? '需要回答' : approvalKindLabels[request.kind] ?? '需要授权';
+function requestLabel(request: RemoteRequest, t = msg(componentsMessages)): string {
+  if (request.reason === 'credential') return t.approvalReadCredential;
+  if (request.reason === 'controlPlane') return t.approvalControlPlane;
+  if (request.kind === 'question') return t.approvalNeedAnswer;
+  const labels: Record<string, string> = {
+    command: t.approvalNeedAuth,
+    fileChange: t.approvalNeedAuth,
+    tool: t.approvalNeedAuth,
+    permissions: t.approvalNeedAuth,
+    plan: t.approvalPlanConfirm,
+    commit: t.approvalCommitConfirm
+  };
+  return labels[request.kind] ?? t.approvalNeedAuth;
 }
 
 /** 上次答复未送达提示；没有送达错误时返回空串，与桌面端 approvalDeliveryNotice 保持一致 */
-function deliveryNotice(deliveryError?: string | null): string {
+function deliveryNotice(deliveryError?: string | null, t = msg(componentsMessages)): string {
   const reason = (deliveryError ?? '').trim();
   if (!reason) return '';
-  return `上次答复未送达：${reason}，可重新选择`;
+  return t.deliveryFailedNotice(reason);
 }
 
-function errorMessage(error: unknown): string {
+function errorMessage(error: unknown, t = msg(componentsMessages)): string {
   if (error && typeof error === 'object' && 'code' in error && (error as { code?: unknown }).code === -32010) {
-    return '请求已处理，正在刷新当前状态。';
+    return t.requestHandledRefreshing;
   }
-  return error instanceof Error ? error.message : '请求答复失败，请刷新后重试';
+  return error instanceof Error ? error.message : t.respondRequestFailed;
 }
 
 export function planFeedbackPayload(options: RemoteRequest['options'], text: string): { optionID: string; answers: { feedback: string[] } } | null {
@@ -133,7 +136,7 @@ const OptionButtonRow: React.FC<{
               : 'bg-[var(--subtle-strong,var(--user-bubble))] text-[var(--foreground)] font-bold'
           }`}
         >
-          {busy ? '处理中…' : option.title}
+          {busy ? msg(componentsMessages).processingEllipsis : option.title}
         </button>
       );
     })}
@@ -148,6 +151,7 @@ export const RemoteRequestPanel: React.FC<RemoteRequestPanelProps> = ({
   onRespond,
   onRefresh
 }) => {
+  const t = useMessages(componentsMessages);
   const [busyRequestID, setBusyRequestID] = useState<string | null>(null);
   const [error, setError] = useState<{ requestID: string; message: string } | null>(null);
   const [answers, setAnswers] = useState<Record<string, Record<string, string[]>>>({});
@@ -219,10 +223,10 @@ export const RemoteRequestPanel: React.FC<RemoteRequestPanelProps> = ({
     } catch (err) {
       if (err && typeof err === 'object' && 'code' in err && (err as { code?: unknown }).code === -32010) {
         setStaleRequestIDs((previous) => new Set(previous).add(request.requestID));
-        setError({ requestID: request.requestID, message: '请求已过期或已被其他设备处理，请在 Mac 端确认。' });
+        setError({ requestID: request.requestID, message: t.requestStaleOnOtherDevice });
         await onRefresh().catch(() => {});
       } else {
-        setError({ requestID: request.requestID, message: errorMessage(err) });
+        setError({ requestID: request.requestID, message: errorMessage(err, t) });
       }
     } finally {
       setBusyRequestID(null);
@@ -378,7 +382,7 @@ export const RemoteRequestPanel: React.FC<RemoteRequestPanelProps> = ({
         ref={scrollAreaRef}
         className="overflow-y-auto overflow-x-hidden overscroll-contain px-3 sm:px-4 py-2 space-y-3"
         style={{ maxHeight: requestPanelMaxHeight(keyboardOpen) }}
-        aria-label="待处理请求"
+        aria-label={t.pendingRequestsAria}
       >
       {requests.filter((request) => request.requestID === activeRequestID).map((request) => {
         const busy = busyRequestID === request.requestID;
@@ -388,7 +392,7 @@ export const RemoteRequestPanel: React.FC<RemoteRequestPanelProps> = ({
           request.kind === 'question' && request.questions.some((question) => question.isSecret);
         const isCommandExpanded = expandedCommandIDs.has(request.requestID);
         const isDetailLong = (request.detail?.length ?? 0) > 120;
-        const deliveryNoticeText = deliveryNotice(request.deliveryError);
+        const deliveryNoticeText = deliveryNotice(request.deliveryError, t);
         const reason = request.reason === 'credential' || request.reason === 'controlPlane' ? '' : (request.reason ?? '').trim();
         const feedback = planFeedbackPayload(request.options, planFeedback[request.requestID] ?? '');
 
@@ -399,7 +403,7 @@ export const RemoteRequestPanel: React.FC<RemoteRequestPanelProps> = ({
           >
             <div className="flex items-start justify-between gap-2">
               <div className="text-mc-caption font-bold uppercase tracking-[1.1px] text-[var(--foreground-muted)]">
-                {requestLabel(request)}
+                {requestLabel(request, t)}
               </div>
               {requests.length > 1 && (
                 <span className="shrink-0 rounded-full border border-[var(--border)] bg-[var(--user-bubble)] px-2 py-0.5 text-mc-caption font-bold tabular-nums text-[var(--foreground-muted)]">
@@ -434,7 +438,7 @@ export const RemoteRequestPanel: React.FC<RemoteRequestPanelProps> = ({
                   onClick={() => setPlanReaderRequestID(request.requestID)}
                   className="inline-flex min-h-[36px] items-center gap-1.5 rounded-mc-lg border border-[var(--border)] bg-[var(--subtle-strong,var(--user-bubble))] px-3 text-xs font-semibold text-[var(--foreground)] transition active:opacity-70"
                 >
-                  <span>阅读完整计划</span>
+                  <span>{t.readFullPlan}</span>
                   <ChevronDownIcon className="h-3.5 w-3.5" />
                 </button>
               </div>
@@ -454,7 +458,7 @@ export const RemoteRequestPanel: React.FC<RemoteRequestPanelProps> = ({
                     onClick={() => toggleCommandExpand(request.requestID)}
                     className="text-xs text-[var(--primary)] hover:underline"
                   >
-                    {isCommandExpanded ? '收起详情' : '展开完整命令/详情'}
+                    {isCommandExpanded ? t.collapseDetails : t.expandFullDetails}
                   </button>
                 )}
               </div>
@@ -472,9 +476,9 @@ export const RemoteRequestPanel: React.FC<RemoteRequestPanelProps> = ({
               </p>
             )}
 
-            {request.kind === 'plan' && <textarea value={planFeedback[request.requestID] ?? ''} onChange={(event) => setPlanFeedback((previous) => ({ ...previous, [request.requestID]: event.target.value }))} placeholder="写修改意见…" disabled={busy || stale || !isConnected} className="min-h-[44px] w-full rounded-mc-lg border border-[var(--input-border)] bg-[var(--card)] p-3 text-sm text-[var(--foreground)] placeholder:text-[var(--foreground-muted)]" />}
+            {request.kind === 'plan' && <textarea value={planFeedback[request.requestID] ?? ''} onChange={(event) => setPlanFeedback((previous) => ({ ...previous, [request.requestID]: event.target.value }))} placeholder={t.writePlanFeedbackPlaceholder} disabled={busy || stale || !isConnected} className="min-h-[44px] w-full rounded-mc-lg border border-[var(--input-border)] bg-[var(--card)] p-3 text-sm text-[var(--foreground)] placeholder:text-[var(--foreground-muted)]" />}
             {request.kind === 'plan' && feedback ? (
-              <button type="button" disabled={busy || stale || !isConnected} onClick={() => void submit(request, feedback)} className="min-h-[44px] w-full rounded-mc-lg bg-[var(--primary)] px-4 text-sm font-bold text-white disabled:opacity-50">{busy ? '提交中…' : '提交修改意见'}</button>
+              <button type="button" disabled={busy || stale || !isConnected} onClick={() => void submit(request, feedback)} className="min-h-[44px] w-full rounded-mc-lg bg-[var(--primary)] px-4 text-sm font-bold text-white disabled:opacity-50">{busy ? t.submittingEllipsis : t.submitRevisionFeedback}</button>
             ) : request.kind !== 'question' ? (
               <OptionButtonRow
                 options={request.options}
@@ -486,7 +490,7 @@ export const RemoteRequestPanel: React.FC<RemoteRequestPanelProps> = ({
               <div className="space-y-4 pt-1">
                 {secretOverHTTP && (
                   <p className="text-xs text-[var(--warning-foreground)]">
-                    此问题包含 secret，HTTP 页面不会提交，请在 Mac 端回答。
+                    {t.secretQuestionOverHttp}
                   </p>
                 )}
                 <div className="space-y-2">
@@ -495,9 +499,9 @@ export const RemoteRequestPanel: React.FC<RemoteRequestPanelProps> = ({
                     const other = otherAnswers[request.requestID]?.[question.id] ?? '';
                     const answered = selected.length > 0 || other.trim().length > 0;
                     const isOpen = openQuestionKeys[request.requestID] === question.id;
-                    const answerSummary = question.isSecret ? '已填写'
-                      : selected.length > 0 ? selected.join('、')
-                      : other.trim() ? '其他' : '';
+                    const answerSummary = question.isSecret ? t.secretFilled
+                      : selected.length > 0 ? selected.join(t.listSeparator)
+                      : other.trim() ? t.otherAnswerOption : '';
                     return (
                       <div
                         key={question.id}
@@ -575,7 +579,7 @@ export const RemoteRequestPanel: React.FC<RemoteRequestPanelProps> = ({
                                 value={other}
                                 disabled={busy || stale || secretOverHTTP || !isConnected}
                                 onChange={(event) => setOther(request.requestID, question.id, event.target.value)}
-                                placeholder="其他"
+                                placeholder={t.otherAnswerOption}
                                 className="min-h-[44px] w-full rounded-mc-lg border border-[var(--input-border)] bg-[var(--card)] px-3 text-sm text-[var(--foreground)] outline-none focus:border-[var(--primary)] placeholder:text-[var(--foreground-muted)]"
                               />
                             )}
@@ -591,7 +595,7 @@ export const RemoteRequestPanel: React.FC<RemoteRequestPanelProps> = ({
                   onClick={() => void submit(request, { answers: questionAnswerMap(request) })}
                   className="min-h-[44px] w-full rounded-mc-lg bg-[var(--primary)] px-4 py-2 text-sm font-extrabold text-white transition active:opacity-70 disabled:opacity-50"
                 >
-                  {busy ? '提交中…' : '提交回答'}
+                  {busy ? t.submittingEllipsis : t.submitAnswer}
                 </button>
                 {/* 跳过：不答直接放行；secret 问题也可跳过（不涉及任何输入内容） */}
                 {skipSupported && (
@@ -602,10 +606,10 @@ export const RemoteRequestPanel: React.FC<RemoteRequestPanelProps> = ({
                       onClick={() => void submit(request, { skip: true })}
                       className="min-h-[40px] w-full rounded-mc-lg border border-[var(--border)] bg-[var(--subtle-strong,var(--user-bubble))] px-4 py-2 text-sm font-semibold text-[var(--foreground)] transition active:opacity-70 disabled:opacity-50"
                     >
-                      {busy ? '处理中…' : '跳过'}
+                      {busy ? t.processingEllipsis : t.skipQuestion}
                     </button>
                     <p className="text-center text-mc-caption text-[var(--foreground-muted)]">
-                      跳过后 agent 将在没有该回答的情况下继续
+                      {t.skipQuestionHint}
                     </p>
                   </div>
                 )}
@@ -614,17 +618,17 @@ export const RemoteRequestPanel: React.FC<RemoteRequestPanelProps> = ({
 
             {!request.turnID && (
               <p className="text-xs text-[var(--danger-foreground)]">
-                请求缺少有效轮次，已无法答复，请刷新状态。
+                {t.missingTurnNotice}
               </p>
             )}
             {handledRequestIDs.has(request.requestID) && (
               <p className="text-xs text-[var(--primary)]">
-                已提交，正在刷新当前状态。
+                {t.submittedRefreshingNotice}
               </p>
             )}
             {staleRequestIDs.has(request.requestID) && (
               <p className="text-xs text-[var(--warning-foreground)]">
-                请求已过期或已被其他设备抢答，按钮已禁用。
+                {t.staleDisabledNotice}
               </p>
             )}
             {requestError && (
@@ -646,13 +650,13 @@ export const RemoteRequestPanel: React.FC<RemoteRequestPanelProps> = ({
           }}
           className="z-10 mx-3 shrink-0 rounded-mc-lg border border-[var(--border)] bg-[var(--subtle-strong,var(--user-bubble))] px-3 py-2.5 text-xs font-semibold text-[var(--foreground)] transition active:opacity-70 sm:mx-4"
         >
-          还有 {requests.length - 1} 条待处理
+          {t.morePendingCount(requests.length - 1)}
         </button>
       )}
 
       {planReaderRequest && planReaderRequest.detail ? (
         <PlanReaderSheet
-          title={planReaderRequest.title ?? '完整计划'}
+          title={planReaderRequest.title ?? t.fullPlanTitle}
           text={planReaderRequest.detail}
           onClose={() => setPlanReaderRequestID(null)}
           actions={

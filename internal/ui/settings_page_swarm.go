@@ -7,6 +7,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/config"
+	"mcode/internal/locale"
 	"mcode/internal/reviewcheck"
 )
 
@@ -137,15 +138,15 @@ func swarmPairTitle(p config.SwarmPair, providers []ProviderInfo) string {
 	if p.Name != "" && !swarmPairIsAutoName(p, providers) {
 		return p.Name
 	}
-	leadModel := swarmPairModelShortLabel(providers, p.LeadProvider, p.LeadModel, "任意模型")
-	workerModel := swarmPairModelShortLabel(providers, swarmWorkerProvider(p), p.WorkerModel, "跟随主代理")
+	leadModel := swarmPairModelShortLabel(providers, p.LeadProvider, p.LeadModel, locale.T("setPageSwarmAnyModel"))
+	workerModel := swarmPairModelShortLabel(providers, swarmWorkerProvider(p), p.WorkerModel, locale.T("setPageSwarmFollowLead"))
 	return leadModel + " + " + workerModel
 }
 
 // swarmPairFullTitle 按旧版规则用模型全名拼出配对标题，用于识别历史保存的自动名称。
 func swarmPairFullTitle(p config.SwarmPair, providers []ProviderInfo) string {
-	lead := swarmPairModelLabel(providers, p.LeadProvider, p.LeadModel, "任意模型")
-	worker := swarmPairModelLabel(providers, swarmWorkerProvider(p), p.WorkerModel, "跟随主代理")
+	lead := swarmPairModelLabel(providers, p.LeadProvider, p.LeadModel, locale.T("setPageSwarmAnyModel"))
+	worker := swarmPairModelLabel(providers, swarmWorkerProvider(p), p.WorkerModel, locale.T("setPageSwarmFollowLead"))
 	return lead + " + " + worker
 }
 
@@ -156,6 +157,12 @@ func swarmPairIsAutoName(p config.SwarmPair, providers []ProviderInfo) bool {
 		return false
 	}
 	if p.Name == swarmPairFullTitle(p, providers) {
+		return true
+	}
+	zhFull := swarmPairModelLabel(providers, p.LeadProvider, p.LeadModel, locale.In("zh-Hans").T("setPageSwarmAnyModel")) +
+		" + " +
+		swarmPairModelLabel(providers, swarmWorkerProvider(p), p.WorkerModel, locale.In("zh-Hans").T("setPageSwarmFollowLead"))
+	if p.Name == zhFull {
 		return true
 	}
 	return p.Name == swarmPairLegacyQuickSaveName(p, providers)
@@ -189,13 +196,13 @@ func swarmPairSummary(p config.SwarmPair) string {
 	}
 	if p.LeadFastMode {
 		if leadDesc != "" {
-			leadDesc += " · 快速"
+			leadDesc += " · " + locale.T("setPageSwarmFast")
 		} else {
-			leadDesc = "快速"
+			leadDesc = locale.T("setPageSwarmFast")
 		}
 	}
 	if leadDesc != "" {
-		parts = append(parts, "主代理: "+leadDesc)
+		parts = append(parts, locale.T("setPageSwarmLeadSummary", "desc", leadDesc))
 	}
 
 	var workerDesc string
@@ -204,17 +211,17 @@ func swarmPairSummary(p config.SwarmPair) string {
 	}
 	if p.WorkerFastMode {
 		if workerDesc != "" {
-			workerDesc += " · 快速"
+			workerDesc += " · " + locale.T("setPageSwarmFast")
 		} else {
-			workerDesc = "快速"
+			workerDesc = locale.T("setPageSwarmFast")
 		}
 	}
 	if workerDesc != "" {
-		parts = append(parts, "子代理: "+workerDesc)
+		parts = append(parts, locale.T("setPageSwarmBeeSummary", "desc", workerDesc))
 	}
 
 	if len(parts) == 0 {
-		return "默认强度"
+		return locale.T("setPageSwarmDefaultEffort")
 	}
 	return strings.Join(parts, " · ")
 }
@@ -350,9 +357,9 @@ func renderSwarmPairEditorPopover(c *ui.Context, st *SettingsState, uiSt *swarmP
 			Padding(Space5, Space5).
 			Gap(Space4)).
 			Children(func() {
-				formTitle := "编辑模型配对"
+				formTitle := locale.T("setPageSwarmEditPair")
 				if uiSt.isNew {
-					formTitle = "添加模型配对"
+					formTitle = locale.T("setPageSwarmAddPair")
 				}
 				ui.Text(c, formTitle).
 					FontSize(uiFont(TypeProse)).
@@ -364,15 +371,15 @@ func renderSwarmPairEditorPopover(c *ui.Context, st *SettingsState, uiSt *swarmP
 					FillWidth().
 					Gap(Space1).
 					Children(func() {
-						ui.Text(c, "配对名称").
+						ui.Text(c, locale.T("setPageSwarmPairName")).
 							FontSize(uiFont(TypeFootnote)).
 							FontWeight(500).
 							TextColor(ThemeSecondaryText(c))
 						TextField(c, TextFieldProps{
 							Key:         "swarm-pair-name-" + popKey + "-input",
 							Value:       &uiSt.draft.Name,
-							Label:       "编辑配对名称",
-							Placeholder: "自定义配对名称（可选）",
+							Label:       locale.T("setPageSwarmEditPairName"),
+							Placeholder: locale.T("setPageSwarmPairNamePlaceholder"),
 							FillWidth:   true,
 						})
 					})
@@ -385,7 +392,7 @@ func renderSwarmPairEditorPopover(c *ui.Context, st *SettingsState, uiSt *swarmP
 						AlignItems(ui.Center).
 						Justify(ui.SpaceBetween).
 						Children(func() {
-							ui.Text(c, "主代理模型").
+							ui.Text(c, locale.T("setPageSwarmLeadModel")).
 								FontSize(uiFont(TypeFootnote)).
 								FontWeight(500).
 								TextColor(ThemePrimaryText(c)).
@@ -405,7 +412,7 @@ func renderSwarmPairEditorPopover(c *ui.Context, st *SettingsState, uiSt *swarmP
 								AlignItems(ui.Center).
 								Gap(Space1).
 								Children(func() {
-									renderSwarmModelCapsuleEx(c, st, "swarm-pair-lead-capsule", "swarm-draft-lead-"+popKey, leadSel, "选择模型", "选择主代理模型", func(next ModelSelection) {
+									renderSwarmModelCapsuleEx(c, st, "swarm-pair-lead-capsule", "swarm-draft-lead-"+popKey, leadSel, locale.T("setPageSwarmSelectModel"), locale.T("setPageSwarmSelectLeadModel"), func(next ModelSelection) {
 										uiSt.draft.LeadProvider = next.Provider
 										uiSt.draft.LeadModel = next.Model
 										if next.Effort != "" {
@@ -429,7 +436,7 @@ func renderSwarmPairEditorPopover(c *ui.Context, st *SettingsState, uiSt *swarmP
 						AlignItems(ui.Center).
 						Justify(ui.SpaceBetween).
 						Children(func() {
-							ui.Text(c, "子代理模型").
+							ui.Text(c, locale.T("setPageSwarmBeeModel")).
 								FontSize(uiFont(TypeFootnote)).
 								FontWeight(500).
 								TextColor(ThemePrimaryText(c)).
@@ -449,7 +456,7 @@ func renderSwarmPairEditorPopover(c *ui.Context, st *SettingsState, uiSt *swarmP
 								AlignItems(ui.Center).
 								Gap(Space1).
 								Children(func() {
-									renderSwarmModelCapsuleEx(c, st, "swarm-pair-worker-capsule", "swarm-draft-worker-"+popKey, workerSel, "与主代理相同", "选择子代理模型", func(next ModelSelection) {
+									renderSwarmModelCapsuleEx(c, st, "swarm-pair-worker-capsule", "swarm-draft-worker-"+popKey, workerSel, locale.T("setPageSwarmSameAsLead"), locale.T("setPageSwarmSelectBeeModel"), func(next ModelSelection) {
 										uiSt.draft.WorkerProvider = next.Provider
 										uiSt.draft.WorkerModel = next.Model
 										if next.Effort != "" {
@@ -461,7 +468,7 @@ func renderSwarmPairEditorPopover(c *ui.Context, st *SettingsState, uiSt *swarmP
 										uiSt.draft.WorkerFastMode = next.Fast
 										st.invalidate()
 									})
-									renderSwarmPairResetSlot(c, "btn-clear-worker-"+popKey, "还原为与主代理相同", !swarmEmptySelection(workerSel), func() {
+									renderSwarmPairResetSlot(c, "btn-clear-worker-"+popKey, locale.T("setPageSwarmResetSameAsLead"), !swarmEmptySelection(workerSel), func() {
 										uiSt.draft.WorkerProvider = ""
 										uiSt.draft.WorkerModel = ""
 										uiSt.draft.WorkerEffort = nil
@@ -478,7 +485,7 @@ func renderSwarmPairEditorPopover(c *ui.Context, st *SettingsState, uiSt *swarmP
 						FillWidth().
 						Gap(Space2).
 						Children(func() {
-							ui.Text(c, "档位映射").
+							ui.Text(c, locale.T("setPageSwarmTierMappings")).
 								FontSize(uiFont(TypeFootnote)).
 								FontWeight(500).
 								TextColor(ThemeSecondaryText(c))
@@ -505,9 +512,9 @@ func renderSwarmPairEditorPopover(c *ui.Context, st *SettingsState, uiSt *swarmP
 										Effort:   override.Effort,
 										Fast:     fastVal,
 									}
-									emptyLabel := "跟随子代理"
+									emptyLabel := locale.T("setPageSwarmFollowBee")
 									if strings.TrimSpace(tier.Model) != "" {
-										emptyLabel = "继承 · " + swarmModelCapsuleText(providers, tier.Provider, tier.Model, tier.Effort, tier.FastMode)
+										emptyLabel = locale.T("setPageSwarmInheritModel", "model", swarmModelCapsuleText(providers, tier.Provider, tier.Model, tier.Effort, tier.FastMode))
 									}
 									tierName := tier.Name
 									if tierName == "" {
@@ -527,7 +534,7 @@ func renderSwarmPairEditorPopover(c *ui.Context, st *SettingsState, uiSt *swarmP
 												AlignItems(ui.Center).
 												Gap(Space1).
 												Children(func() {
-													renderSwarmModelCapsuleEx(c, st, "swarm-pair-tier-capsule-"+tier.ID, "tier-map-"+tier.ID+"-"+popKey, tierSel, emptyLabel, "选择"+tierName+"档模型", func(next ModelSelection) {
+													renderSwarmModelCapsuleEx(c, st, "swarm-pair-tier-capsule-"+tier.ID, "tier-map-"+tier.ID+"-"+popKey, tierSel, emptyLabel, locale.T("setPageSwarmSelectTierNamedModel", "tier", tierName), func(next ModelSelection) {
 														f := next.Fast
 														if uiSt.draft.BeeTiers == nil {
 															uiSt.draft.BeeTiers = make(map[string]config.SwarmTierOverride)
@@ -541,7 +548,7 @@ func renderSwarmPairEditorPopover(c *ui.Context, st *SettingsState, uiSt *swarmP
 														st.invalidate()
 													})
 
-													renderSwarmPairResetSlot(c, "btn-reset-tier-map-"+tier.ID+"-"+popKey, "恢复继承", hasOverride, func() {
+													renderSwarmPairResetSlot(c, "btn-reset-tier-map-"+tier.ID+"-"+popKey, locale.T("setPageSwarmRestoreInherit"), hasOverride, func() {
 														delete(uiSt.draft.BeeTiers, tier.ID)
 														if len(uiSt.draft.BeeTiers) == 0 {
 															uiSt.draft.BeeTiers = nil
@@ -561,10 +568,11 @@ func renderSwarmPairEditorPopover(c *ui.Context, st *SettingsState, uiSt *swarmP
 					Justify(ui.End).
 					Gap(Space2).
 					Children(func() {
+						cancelText := locale.T("commonCancel")
 						Button(c, ButtonOpts{
 							Key:     "btn-cancel-" + popKey,
-							Text:    "取消",
-							Label:   "取消",
+							Text:    cancelText,
+							Label:   cancelText,
 							Variant: ButtonSecondary,
 							Size:    ControlMD,
 							OnClick: func() {
@@ -572,10 +580,11 @@ func renderSwarmPairEditorPopover(c *ui.Context, st *SettingsState, uiSt *swarmP
 								st.invalidate()
 							},
 						})
+						saveText := locale.T("commonSave")
 						Button(c, ButtonOpts{
 							Key:     "btn-save-" + popKey,
-							Text:    "保存",
-							Label:   "保存",
+							Text:    saveText,
+							Label:   saveText,
 							Variant: ButtonPrimary,
 							Size:    ControlMD,
 							OnClick: func() {
@@ -643,7 +652,7 @@ func renderSwarmPairRow(c *ui.Context, st *SettingsState, uiSt *swarmPairsUIStat
 				AlignItems(ui.Center).
 				Children(func() {
 					btnEdit := ui.ButtonBase(c.Key("btn-swarm-pair-edit-"+p.ID)).
-						Label("编辑 "+pairName).
+						Label(locale.T("setPageSwarmEditPairNamed", "name", pairName)).
 						Padding(settingsBadgePadY, settingsCompactPadX).
 						Radius(RadiusSM).
 						Background(ThemeHover(c)).
@@ -667,7 +676,7 @@ func renderSwarmPairRow(c *ui.Context, st *SettingsState, uiSt *swarmPairsUIStat
 						st.invalidate()
 					}
 					btnEdit.Children(func() {
-						ui.Text(c, "编辑").FontSize(uiFont(TypeFootnote)).TextColor(ThemePrimaryText(c))
+						ui.Text(c, locale.T("commonEdit")).FontSize(uiFont(TypeFootnote)).TextColor(ThemePrimaryText(c))
 					})
 
 					popKey := "edit-" + p.ID
@@ -682,7 +691,7 @@ func renderSwarmPairRow(c *ui.Context, st *SettingsState, uiSt *swarmPairsUIStat
 					}
 
 					btnDelete := ui.ButtonBase(c.Key("btn-swarm-pair-delete-"+p.ID)).
-						Label("删除 "+pairName).
+						Label(locale.T("setPageSwarmDeletePairNamed", "name", pairName)).
 						Padding(settingsBadgePadY, settingsCompactPadX).
 						Radius(RadiusSM).
 						Background(ui.Transparent).
@@ -700,7 +709,7 @@ func renderSwarmPairRow(c *ui.Context, st *SettingsState, uiSt *swarmPairsUIStat
 						st.invalidate()
 					}
 					btnDelete.Children(func() {
-						ui.Text(c, "删除").FontSize(uiFont(TypeFootnote)).TextColor(ThemeDanger(c))
+						ui.Text(c, locale.T("commonDelete")).FontSize(uiFont(TypeFootnote)).TextColor(ThemeDanger(c))
 					})
 				})
 		})
@@ -722,28 +731,30 @@ func truncateReviewCheckCommand(s string) string {
 var pageSwarm = settingsPage{
 	ID: "swarm", Title: "编排", Icon: IconSwarm(),
 	Sections: []settingsSection{
-		{ID: "swarm.main", Title: "开关", Rows: []setting{
+		{ID: "swarm.main", Title: "开关", TitleFunc: func(*SettingsState) string { return locale.T("setPageSwarmSecMain") }, Rows: []setting{
 			{
-				ID: "row-swarm-enabled", Title: "启用编排", Lock: "swarm-enabled",
+				ID: "row-swarm-enabled", TitleKey: "setPageSwarmEnabled", Lock: "swarm-enabled",
 				Aliases: []string{"由主代理拆分任务，派给多个子代理并行执行，完成后统一审查合并", "编排", "子代理"},
 				Control: toggle(ptr(func(c *config.Config) **bool { return &c.Orchestration.Enabled }, true)),
 			},
 		}},
-		{ID: "swarm.pairs", Title: "模型配对", Rows: []setting{
+		{ID: "swarm.pairs", Title: "模型配对", TitleFunc: func(*SettingsState) string { return locale.T("setPageSwarmSecPairs") }, Rows: []setting{
 			{ID: "block-swarm-pairs", Aliases: []string{"模型配对", "编排", "子代理"}, Control: customFullWidth(renderSwarmPairsBody)},
 		}},
-		{ID: "swarm.tiers", Title: "子代理档位", Rows: []setting{
+		{ID: "swarm.tiers", Title: "子代理档位", TitleFunc: func(*SettingsState) string { return locale.T("setPageSwarmSecTiers") }, Rows: []setting{
 			{ID: "block-swarm-tiers", Aliases: []string{"子代理档位", "编排", "子代理"}, Control: customFullWidth(renderSwarmTiersBody)},
 		}},
-		{ID: "swarm.bees", Title: "子代理", Rows: []setting{
+		{ID: "swarm.bees", Title: "子代理", TitleFunc: func(*SettingsState) string { return locale.T("setPageSwarmSecBees") }, Rows: []setting{
 			{
-				ID: "row-swarm-workspace-mode", Title: "工作空间模式", Lock: "swarm-workspace-mode",
+				ID: "row-swarm-workspace-mode", TitleKey: "setPageSwarmWorkspaceMode", Lock: "swarm-workspace-mode",
 				Aliases: []string{"每个子代理在独立工作树里改代码，互不干扰"},
 				Control: swarmPickerControl{
 					key: "picker-swarm-workspace-mode",
-					options: []visualPickerOption{
-						{value: config.WorkspaceModeWorktree, label: "独立副本 (Worktree)", icon: IconGitBranch()},
-						{value: config.WorkspaceModeShared, label: "共享工作区 (Shared)", icon: IconFolder()},
+					optionsFn: func() []visualPickerOption {
+						return []visualPickerOption{
+							{value: config.WorkspaceModeWorktree, label: locale.T("setPageSwarmModeWorktree"), icon: IconGitBranch()},
+							{value: config.WorkspaceModeShared, label: locale.T("setPageSwarmModeShared"), icon: IconFolder()},
+						}
 					},
 					value: func(st *SettingsState) string {
 						mode := st.cfg.Orchestration.WorkspaceMode
@@ -758,38 +769,40 @@ var pageSwarm = settingsPage{
 				},
 			},
 			{
-				ID: "row-swarm-retry-failed", Title: "失败时自动重试", Lock: "swarm-retry-failed",
+				ID: "row-swarm-retry-failed", TitleKey: "setPageSwarmRetryFailed", Lock: "swarm-retry-failed",
 				Aliases: []string{"子代理遇到异常失败时自动重试一次"},
 				Control: toggle(val(func(c *config.Config) *bool { return &c.Orchestration.RetryFailed }, true)),
 			},
 			{
-				ID: "row-swarm-auto-clear-finished", Title: "自动清理已完成子代理", Lock: "swarm-auto-clear-finished",
+				ID: "row-swarm-auto-clear-finished", TitleKey: "setPageSwarmAutoClearFinished", Lock: "swarm-auto-clear-finished",
 				Aliases: []string{"面板只留进行中的子代理"},
 				Control: toggle(val(func(c *config.Config) *bool { return &c.Orchestration.AutoClearFinished }, true)),
 			},
 			{
-				ID: "row-swarm-auto-hides-idle-bees", Title: "侧边栏自动隐藏空闲子代理", Lock: "swarm-auto-hides-idle-bees",
+				ID: "row-swarm-auto-hides-idle-bees", TitleKey: "setPageSwarmAutoHideIdle", Lock: "swarm-auto-hides-idle-bees",
 				Aliases: []string{"空闲子代理收起，点开侧边栏可展开"},
 				Control: toggle(val(func(c *config.Config) *bool { return &c.Orchestration.AutoHidesIdleBees }, true)),
 			},
 			{
-				ID: "row-swarm-auto-pops-bees", Title: "自动弹出子代理面板",
+				ID: "row-swarm-auto-pops-bees", TitleKey: "setPageSwarmAutoPopBees",
 				Aliases: []string{"关闭时集中显示，开启时为空间允许的子代理分别显示面板"},
 				Control: toggle(val(func(c *config.Config) *bool { return &c.Orchestration.AutoPopsBees }, true)),
 			},
 			{
-				ID: "row-swarm-block-compaction", Title: "分块压缩上下文",
+				ID: "row-swarm-block-compaction", TitleKey: "setPageSwarmBlockCompaction",
 				Aliases: []string{"子代理上下文较大时分段压缩并复用缓存，关闭时接近上限才整段压缩"},
 				Control: toggle(val(func(c *config.Config) *bool { return &c.Providers.Mcode.McodeBlockCompaction }, false)),
 			},
 			{
-				ID: "row-swarm-archives-codex-bees", Title: "Codex 子会话历史", Lock: "swarm-archives-codex-bees",
+				ID: "row-swarm-archives-codex-bees", TitleKey: "setPageSwarmCodexHistory", Lock: "swarm-archives-codex-bees",
 				Aliases: []string{"只归档成功完成的 Codex 子会话，可后续恢复"},
 				Control: swarmPickerControl{
 					key: "picker-swarm-archives-codex-bees",
-					options: []visualPickerOption{
-						{value: "keep", label: "保持可见", icon: IconArchive()},
-						{value: "archive", label: "自动归档", icon: IconArchive()},
+					optionsFn: func() []visualPickerOption {
+						return []visualPickerOption{
+							{value: "keep", label: locale.T("setPageSwarmCodexKeep"), icon: IconArchive()},
+							{value: "archive", label: locale.T("setPageSwarmCodexArchive"), icon: IconArchive()},
+						}
 					},
 					value: func(st *SettingsState) string {
 						if st.cfg.Orchestration.ArchivesCodexBees {
@@ -803,14 +816,14 @@ var pageSwarm = settingsPage{
 				},
 			},
 		}},
-		{ID: "swarm.messages", Title: "消息流向", Rows: []setting{
+		{ID: "swarm.messages", Title: "消息流向", TitleFunc: func(*SettingsState) string { return locale.T("setPageSwarmSecMessages") }, Rows: []setting{
 			{
-				ID: "row-swarm-auto-delegate", Title: "自动委托", Lock: "swarm-auto-delegate",
+				ID: "row-swarm-auto-delegate", TitleKey: "setPageSwarmAutoDelegate", Lock: "swarm-auto-delegate",
 				Aliases: []string{"需要拆分任务时由主代理自动派给子代理"},
 				Control: toggle(ptr(func(c *config.Config) **bool { return &c.Orchestration.AutoDelegate }, true)),
 			},
 			{
-				ID: "row-swarm-lead-plans-only", Title: "主代理只规划", Lock: "swarm-lead-plans-only",
+				ID: "row-swarm-lead-plans-only", TitleKey: "setPageSwarmLeadPlansOnly", Lock: "swarm-lead-plans-only",
 				Aliases: []string{"开启后主代理只负责规划和审查，所有改动都派给子代理（每个线程可单独切换）"},
 				Control: toggle(val(func(c *config.Config) *bool { return &c.Orchestration.LeadPlansOnly }, true)),
 				Enabled: func(st *SettingsState) bool {
@@ -818,7 +831,7 @@ var pageSwarm = settingsPage{
 				},
 			},
 			{
-				ID: "row-swarm-send-to-bees", Title: "消息直接交给子代理", Lock: "swarm-send-to-bees",
+				ID: "row-swarm-send-to-bees", TitleKey: "setPageSwarmSendToBees", Lock: "swarm-send-to-bees",
 				Aliases: []string{"开启后发送的消息直接交给子代理处理"},
 				Control: toggle(val(func(c *config.Config) *bool { return &c.Orchestration.AlwaysBees }, false)),
 				Enabled: func(st *SettingsState) bool {
@@ -827,10 +840,10 @@ var pageSwarm = settingsPage{
 			},
 			swarmForwardQuestionSetting(),
 		}},
-		{ID: "swarm.models", Title: "子代理默认模型", Rows: []setting{
+		{ID: "swarm.models", Title: "子代理默认模型", TitleFunc: func(*SettingsState) string { return locale.T("setPageSwarmSecModels") }, Rows: []setting{
 			swarmDefaultModelSetting(),
 		}},
-		{ID: "swarm.done", Title: "子代理完成时", Rows: []setting{
+		{ID: "swarm.done", Title: "子代理完成时", TitleFunc: func(*SettingsState) string { return locale.T("setPageSwarmSecDone") }, Rows: []setting{
 			{
 				ID: "block-swarm-review",
 				Aliases: []string{
@@ -841,12 +854,12 @@ var pageSwarm = settingsPage{
 				Control: customFullWidth(renderSwarmReviewBody),
 			},
 			{
-				ID: "row-swarm-auto-merge", Title: "自动合并", Lock: "swarm-auto-merge",
+				ID: "row-swarm-auto-merge", TitleKey: "setPageSwarmAutoMerge", Lock: "swarm-auto-merge",
 				Aliases: []string{"默认开启；子代理完成后提交到当前分支，同一请求合为一个提交，并清理副本"},
 				Control: toggle(val(func(c *config.Config) *bool { return &c.Orchestration.AutoMerge }, true)),
 			},
 			{
-				ID: "row-swarm-auto-push", Title: "自动推送", Lock: "swarm-auto-push",
+				ID: "row-swarm-auto-push", TitleKey: "setPageSwarmAutoPush", Lock: "swarm-auto-push",
 				Aliases: []string{"默认关闭；开启后自动推送分支并创建 PR"},
 				Control: toggle(val(func(c *config.Config) *bool { return &c.Orchestration.AutoPush }, false)),
 			},
@@ -857,16 +870,18 @@ var pageSwarm = settingsPage{
 
 func swarmForwardQuestionSetting() setting {
 	return setting{
-		ID: "row-swarm-auto-forward-question", Title: "无人回答时转给主代理", Lock: "swarm-auto-forward-question",
+		ID: "row-swarm-auto-forward-question", TitleKey: "setPageSwarmForwardQuestion", Lock: "swarm-auto-forward-question",
 		Aliases: []string{"超时后由主代理先答，拿不准再交给你"},
 		Control: swarmPickerControl{
 			key: "picker-swarm-auto-forward-question",
-			options: []visualPickerOption{
-				{value: "0", label: "关闭", icon: IconPower()},
-				{value: "60", label: "1 分钟", icon: IconTimer()},
-				{value: "180", label: "3 分钟", icon: IconTimer()},
-				{value: "300", label: "5 分钟", icon: IconTimer()},
-				{value: "600", label: "10 分钟", icon: IconTimer()},
+			optionsFn: func() []visualPickerOption {
+				return []visualPickerOption{
+					{value: "0", label: locale.T("setPageOff"), icon: IconPower()},
+					{value: "60", label: locale.T("setPageMinutesCount", "count", 1), icon: IconTimer()},
+					{value: "180", label: locale.T("setPageMinutesCount", "count", 3), icon: IconTimer()},
+					{value: "300", label: locale.T("setPageMinutesCount", "count", 5), icon: IconTimer()},
+					{value: "600", label: locale.T("setPageMinutesCount", "count", 10), icon: IconTimer()},
+				}
 			},
 			value: func(st *SettingsState) string {
 				return fmt.Sprintf("%d", st.cfg.Orchestration.AutoForwardQuestionSeconds)
@@ -900,7 +915,7 @@ func renderSwarmPairsBody(c *ui.Context, st *SettingsState) {
 		AlignItems(ui.Center).
 		Justify(ui.SpaceBetween).
 		Children(func() {
-			ui.Text(c, fmt.Sprintf("已配置 %d 组", len(st.cfg.Orchestration.Pairs))).
+			ui.Text(c, locale.T("setPageSwarmPairsCount", "count", len(st.cfg.Orchestration.Pairs))).
 				FontSize(uiFont(TypeFootnote)).
 				TextColor(ThemeSecondaryText(c))
 			ui.Row(c.Key("row-swarm-pairs-header-actions")).
@@ -908,7 +923,7 @@ func renderSwarmPairsBody(c *ui.Context, st *SettingsState) {
 				AlignItems(ui.Center).
 				Children(func() {
 					btnAdd := ui.ButtonBase(c.Key("btn-swarm-pair-add")).
-						Label("添加配对").
+						Label(locale.T("setPageSwarmAddPairBtn")).
 						Padding(settingsBadgePadY, settingsCompactPadX).
 						Radius(RadiusSM).
 						Background(ThemeHover(c)).
@@ -936,7 +951,7 @@ func renderSwarmPairsBody(c *ui.Context, st *SettingsState) {
 						st.invalidate()
 					}
 					btnAdd.Children(func() {
-						ui.Text(c, "添加配对").FontSize(uiFont(TypeFootnote)).TextColor(ThemePrimaryText(c))
+						ui.Text(c, locale.T("setPageSwarmAddPairBtn")).FontSize(uiFont(TypeFootnote)).TextColor(ThemePrimaryText(c))
 					})
 
 					popKey := "add"
@@ -961,7 +976,7 @@ func renderSwarmPairsBody(c *ui.Context, st *SettingsState) {
 		ui.Row(c.Key("swarm-pairs-empty")).
 			Padding(settingsRowPadY, settingsRowPadX).
 			Children(func() {
-				ui.Text(c, "暂无配对").
+				ui.Text(c, locale.T("setPageSwarmNoPairs")).
 					FontSize(uiFont(TypeBody)).
 					TextColor(ThemeSecondaryText(c))
 			})
@@ -999,7 +1014,7 @@ func renderSwarmTiersBody(c *ui.Context, st *SettingsState) {
 		AlignItems(ui.Center).
 		Justify(ui.SpaceBetween).
 		Children(func() {
-			ui.Text(c, "默认档").
+			ui.Text(c, locale.T("setPageSwarmDefaultTier")).
 				FontSize(uiFont(TypeBody)).
 				TextColor(ThemePrimaryText(c)).
 				Tooltip(settingHint("swarm-tiers-default"))
@@ -1027,7 +1042,7 @@ func renderSwarmTiersBody(c *ui.Context, st *SettingsState) {
 						curDefaultName = tierOptions[0]
 					}
 					selDefault := ui.Select(c.Key("sel-swarm-default-tier"), &curDefaultName, tierOptions).
-						Label("默认档").MinWidth(90).MaxWidth(180)
+						Label(locale.T("setPageSwarmDefaultTier")).MinWidth(90).MaxWidth(180)
 					if selDefault.Changed() {
 						newID := tierNameToID[curDefaultName]
 						if newID != "" && newID != st.cfg.Orchestration.DefaultTier {
@@ -1038,7 +1053,7 @@ func renderSwarmTiersBody(c *ui.Context, st *SettingsState) {
 					}
 
 					btnAdd := ui.ButtonBase(c.Key("btn-swarm-tier-add")).
-						Label("添加档位").
+						Label(locale.T("setPageSwarmAddTierBtn")).
 						Padding(settingsBadgePadY, settingsCompactPadX).
 						Radius(RadiusSM).
 						Background(ThemeHover(c)).
@@ -1056,7 +1071,7 @@ func renderSwarmTiersBody(c *ui.Context, st *SettingsState) {
 					}
 					updateSwarmTierEditorAnchor(c, st, btnAdd, "add")
 					btnAdd.Children(func() {
-						ui.Text(c, "添加档位").FontSize(uiFont(TypeFootnote)).TextColor(ThemePrimaryText(c))
+						ui.Text(c, locale.T("setPageSwarmAddTierBtn")).FontSize(uiFont(TypeFootnote)).TextColor(ThemePrimaryText(c))
 					})
 
 				})
@@ -1069,7 +1084,7 @@ func renderSwarmTiersBody(c *ui.Context, st *SettingsState) {
 		ui.Row(c.Key("swarm-tiers-empty")).
 			Padding(settingsRowPadY, settingsRowPadX).
 			Children(func() {
-				ui.Text(c, "暂无档位").
+				ui.Text(c, locale.T("setPageSwarmNoTiers")).
 					FontSize(uiFont(TypeBody)).
 					TextColor(ThemeSecondaryText(c))
 			})
@@ -1091,12 +1106,12 @@ func renderSwarmTiersBody(c *ui.Context, st *SettingsState) {
 			Padding(settingsRowPadY, settingsRowPadX).
 			Gap(Space2).
 			AlignItems(ui.Center).
-			Tooltip("档位超过 5 个时，主代理更容易选错档位").
+			Tooltip(locale.T("setPageSwarmTooManyTiersTip")).
 			Children(func() {
 				ui.Icon(c, IconOctagonAlert()).
 					Size(IconSM, IconSM).
 					TextColor(ThemeWarning(c))
-				ui.Text(c, "已超建议上限").
+				ui.Text(c, locale.T("setPageSwarmTooManyTiers")).
 					FontSize(uiFont(TypeFootnote)).
 					TextColor(ThemeWarning(c))
 			})
@@ -1105,10 +1120,11 @@ func renderSwarmTiersBody(c *ui.Context, st *SettingsState) {
 
 // swarmPickerControl 把图标选项接入设置行：锁定与条件禁用由页面树渲染器统一传入。
 type swarmPickerControl struct {
-	key     string
-	options []visualPickerOption
-	value   func(st *SettingsState) string
-	set     func(st *SettingsState, value string)
+	key       string
+	options   []visualPickerOption
+	optionsFn func() []visualPickerOption
+	value     func(st *SettingsState) string
+	set       func(st *SettingsState, value string)
 }
 
 func (p swarmPickerControl) render(c *ui.Context, st *SettingsState, s setting) {
@@ -1121,7 +1137,11 @@ func (p swarmPickerControl) renderDisabled(c *ui.Context, st *SettingsState, s s
 	if key == "" {
 		key = "picker-" + s.ID
 	}
-	renderVisualPicker(c, key, &current, p.options, disabled, func(value string) {
+	options := p.options
+	if p.optionsFn != nil {
+		options = p.optionsFn()
+	}
+	renderVisualPicker(c, key, &current, options, disabled, func(value string) {
 		if disabled || p.set == nil {
 			return
 		}
@@ -1131,13 +1151,16 @@ func (p swarmPickerControl) renderDisabled(c *ui.Context, st *SettingsState, s s
 
 // swarmModelControl 把模型胶囊接入设置行：禁用时不接受选择，也不显示清除按钮。
 type swarmModelControl struct {
-	key        string
-	value      func(st *SettingsState) ModelSelection
-	set        func(st *SettingsState, sel ModelSelection)
-	clear      func(st *SettingsState)
-	emptyLabel string
-	trigger    string
-	clearLabel string
+	key          string
+	value        func(st *SettingsState) ModelSelection
+	set          func(st *SettingsState, sel ModelSelection)
+	clear        func(st *SettingsState)
+	emptyLabel   string
+	emptyLabelFn func() string
+	trigger      string
+	triggerFn    func() string
+	clearLabel   string
+	clearLabelFn func() string
 }
 
 func (m swarmModelControl) render(c *ui.Context, st *SettingsState, s setting) {
@@ -1150,18 +1173,30 @@ func (m swarmModelControl) renderDisabled(c *ui.Context, st *SettingsState, s se
 	if key == "" {
 		key = s.ID
 	}
+	emptyLabel := m.emptyLabel
+	if m.emptyLabelFn != nil {
+		emptyLabel = m.emptyLabelFn()
+	}
+	trigger := m.trigger
+	if m.triggerFn != nil {
+		trigger = m.triggerFn()
+	}
+	clearLabel := m.clearLabel
+	if m.clearLabelFn != nil {
+		clearLabel = m.clearLabelFn()
+	}
 	ui.Row(c.Key(s.ID + "-model")).AlignItems(ui.Center).Gap(Space1).Children(func() {
-		renderSwarmModelCapsule(c, st, key, sel, m.emptyLabel, m.trigger, func(next ModelSelection) {
+		renderSwarmModelCapsule(c, st, key, sel, emptyLabel, trigger, func(next ModelSelection) {
 			if disabled || m.set == nil {
 				return
 			}
 			m.set(st, next)
 		})
-		if m.clear == nil || m.clearLabel == "" || disabled || swarmEmptySelection(sel) {
+		if m.clear == nil || clearLabel == "" || disabled || swarmEmptySelection(sel) {
 			return
 		}
 		btnClear := ui.ButtonBase(c.Key(s.ID+"-clear")).
-			Label(m.clearLabel).
+			Label(clearLabel).
 			Padding(settingsBadgePadY, Space3).
 			Radius(RadiusSM).
 			Background(ui.Transparent).
@@ -1178,13 +1213,13 @@ func (m swarmModelControl) renderDisabled(c *ui.Context, st *SettingsState, s se
 			m.clear(st)
 		}
 		btnClear.Children(func() {
-			ui.Text(c, m.clearLabel).FontSize(uiFont(TypeCaption)).TextColor(ThemeSecondaryText(c))
+			ui.Text(c, clearLabel).FontSize(uiFont(TypeCaption)).TextColor(ThemeSecondaryText(c))
 		})
 	})
 }
 
 type projectCommandSpec struct {
-	placeholder      string
+	placeholder      func() string
 	requiresAIReview bool
 	state            func(*SettingsState) (cmd *string, dirty *bool, errStr *string, saved *bool)
 	cfgField         func(*reviewcheck.ProjectConfig) *string
@@ -1192,7 +1227,7 @@ type projectCommandSpec struct {
 
 var (
 	reviewCheckProjectSpec = projectCommandSpec{
-		placeholder:      "留空用全局默认（Go 项目自动运行 go build 和 go vet）",
+		placeholder:      func() string { return locale.T("setPageSwarmReviewCmdPlaceholder") },
 		requiresAIReview: true,
 		state: func(s *SettingsState) (*string, *bool, *string, *bool) {
 			return &s.reviewCheckCommand, &s.reviewCheckDirty, &s.reviewCheckErr, &s.reviewCheckSaved
@@ -1200,14 +1235,14 @@ var (
 		cfgField: func(cfg *reviewcheck.ProjectConfig) *string { return &cfg.Command },
 	}
 	leadCheckProjectSpec = projectCommandSpec{
-		placeholder: "例如 bash scripts/check.sh --changed",
+		placeholder: func() string { return locale.T("setPageSwarmLeadCmdPlaceholder") },
 		state: func(s *SettingsState) (*string, *bool, *string, *bool) {
 			return &s.leadCheckCommand, &s.leadCheckDirty, &s.leadCheckErr, &s.leadCheckSaved
 		},
 		cfgField: func(cfg *reviewcheck.ProjectConfig) *string { return &cfg.LeadCheckCommand },
 	}
 	formatProjectSpec = projectCommandSpec{
-		placeholder: "留空时 Go 项目自动格式化",
+		placeholder: func() string { return locale.T("setPageSwarmFormatCmdPlaceholder") },
 		state: func(s *SettingsState) (*string, *bool, *string, *bool) {
 			return &s.formatCommand, &s.formatDirty, &s.formatErr, &s.formatSaved
 		},
@@ -1289,9 +1324,9 @@ func (ctrl swarmProjectCommandControl) renderDisabled(c *ui.Context, st *Setting
 	aiEnabled := !ctrl.spec.requiresAIReview || st.cfg.Orchestration.ReviewModeValue() == config.ReviewModeAI
 	inputDisabled := disabled || checkDir == "" || !aiEnabled
 
-	placeholder := ctrl.spec.placeholder
+	placeholder := ctrl.spec.placeholder()
 	if ctrl.spec.requiresAIReview && !aiEnabled {
-		placeholder = "在「编排」开启 AI 审查后生效"
+		placeholder = locale.T("setPageSwarmRequiresAIReview")
 	}
 
 	row := ui.Column(c.Key(s.ID)).
@@ -1321,11 +1356,12 @@ func (ctrl swarmProjectCommandControl) renderDisabled(c *ui.Context, st *Setting
 				if disabled || (ctrl.spec.requiresAIReview && !aiEnabled) {
 					ui.Row(c.Key(s.ID + "-header-right")).AlignItems(ui.Center).Gap(Space2).Children(func() {
 						if ctrl.spec.requiresAIReview && !aiEnabled {
-							settingBadge(c, s.ID+"-ai-off", "未开启 AI 审查")
+							settingBadge(c, s.ID+"-ai-off", locale.T("setPageSwarmAIReviewOff"))
+							goEnable := locale.T("setPageSwarmGoEnable")
 							Button(c, ButtonOpts{
 								Key:     s.ID + "-goto-swarm",
-								Text:    "前往开启",
-								Label:   "前往开启",
+								Text:    goEnable,
+								Label:   goEnable,
 								Variant: ButtonGhost,
 								Size:    ControlXS,
 								OnClick: func() {
@@ -1334,7 +1370,7 @@ func (ctrl swarmProjectCommandControl) renderDisabled(c *ui.Context, st *Setting
 							})
 						}
 						if disabled {
-							settingBadge(c, s.ID+"-locked", "锁定")
+							settingBadge(c, s.ID+"-locked", locale.T("setPageLocked"))
 						}
 					})
 				}
@@ -1345,7 +1381,7 @@ func (ctrl swarmProjectCommandControl) renderDisabled(c *ui.Context, st *Setting
 			Value:       &val,
 			Placeholder: placeholder,
 			FillWidth:   true,
-			Label:       "编辑" + s.Title,
+			Label:       locale.T("setPageEditNamed", "name", s.Title),
 			Disabled:    inputDisabled,
 			OnChange: func(text string) {
 				st.mu.Lock()
@@ -1429,13 +1465,13 @@ func (s *SettingsState) saveFormatCommand() bool {
 // swarmDefaultModelSetting 是子代理默认模型行：派发指令未指定模型时使用。
 func swarmDefaultModelSetting() setting {
 	return setting{
-		ID: "row-swarm-default-model", Title: "默认提供方与模型", Lock: "swarm-default-model",
+		ID: "row-swarm-default-model", TitleKey: "setPageSwarmDefaultModel", Lock: "swarm-default-model",
 		Aliases: []string{"派发指令没有指定 provider 或 model 时使用的默认值；跟随主代理表示继承主代理设置", "子代理默认模型", "编排", "子代理"},
 		Control: swarmModelControl{
-			key:        "swarm-default-model",
-			emptyLabel: "跟随主代理",
-			trigger:    "选择子代理默认模型",
-			clearLabel: "跟随主代理",
+			key:          "swarm-default-model",
+			emptyLabelFn: func() string { return locale.T("setPageSwarmFollowLead") },
+			triggerFn:    func() string { return locale.T("setPageSwarmSelectBeeDefaultModel") },
+			clearLabelFn: func() string { return locale.T("setPageSwarmFollowLead") },
 			value: func(st *SettingsState) ModelSelection {
 				return ModelSelection{
 					Provider: st.cfg.Orchestration.DefaultProvider,
@@ -1464,14 +1500,16 @@ func swarmDefaultModelSetting() setting {
 // swarmReviewModeSetting 是合并前审查的档位选择行。
 func swarmReviewModeSetting() setting {
 	return setting{
-		ID: "row-swarm-review-bees", Title: "合并前审查", Lock: "swarm-review-bees",
+		ID: "row-swarm-review-bees", TitleKey: "setPageSwarmReviewBeforeMerge", Lock: "swarm-review-bees",
 		Aliases: []string{"AI 审查依次走确定性检查、规则放行、单次模型审查，必要时才起审查会话；人工审查等你批准；两种都在有结论后才汇报给主代理"},
 		Control: swarmPickerControl{
 			key: "picker-swarm-review-mode",
-			options: []visualPickerOption{
-				{value: config.ReviewModeOff, label: "关闭", icon: IconX()},
-				{value: config.ReviewModeAI, label: "AI 审查", icon: IconSparkles()},
-				{value: config.ReviewModeHuman, label: "人工审查", icon: IconEye()},
+			optionsFn: func() []visualPickerOption {
+				return []visualPickerOption{
+					{value: config.ReviewModeOff, label: locale.T("setPageOff"), icon: IconX()},
+					{value: config.ReviewModeAI, label: locale.T("setPageSwarmReviewAI"), icon: IconSparkles()},
+					{value: config.ReviewModeHuman, label: locale.T("setPageSwarmReviewHuman"), icon: IconEye()},
+				}
 			},
 			value: func(st *SettingsState) string { return st.cfg.Orchestration.ReviewModeValue() },
 			set: func(st *SettingsState, value string) {
@@ -1484,13 +1522,13 @@ func swarmReviewModeSetting() setting {
 // swarmReviewModelSetting 是 AI 审查使用的模型行，仅在 AI 审查档出现。
 func swarmReviewModelSetting() setting {
 	return setting{
-		ID: "row-swarm-review-model", Title: "审查模型", Lock: "swarm-review-bees",
+		ID: "row-swarm-review-model", TitleKey: "setPageSwarmReviewModel", Lock: "swarm-review-bees",
 		Aliases: []string{"留空自动选择最便宜的可用审查模型"},
 		Control: swarmModelControl{
-			key:        "swarm-review-model",
-			emptyLabel: "自动选择",
-			trigger:    "选择合并审查模型",
-			clearLabel: "恢复默认",
+			key:          "swarm-review-model",
+			emptyLabelFn: func() string { return locale.T("setPageSwarmAutoSelect") },
+			triggerFn:    func() string { return locale.T("setPageSwarmSelectReviewModel") },
+			clearLabelFn: func() string { return locale.T("setPageSwarmRestoreDefault") },
 			value: func(st *SettingsState) ModelSelection {
 				return ModelSelection{
 					Provider: st.cfg.Orchestration.ReviewProvider,

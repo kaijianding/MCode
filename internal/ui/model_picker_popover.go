@@ -6,6 +6,7 @@ import (
 	"sync"
 
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
 )
 
 // modelPickerItem 是通用模型选择浮层里的一行。Section 为分段名，可空；
@@ -51,7 +52,7 @@ func renderModelPickerAddButton(c *ui.Context, st *SettingsState, ps *modelsPage
 				ui.Icon(c, IconPlus()).
 					Size(14, 14).
 					TextColor(ThemeAccent(c))
-				ui.Text(c, "添加模型").
+				ui.Text(c, locale.T("cmpAddModel")).
 					FontSize(uiFont(TypeFootnote)).
 					TextColor(ThemeAccent(c))
 			})
@@ -97,7 +98,7 @@ func renderModelPickerPopoverWithNotice(c *ui.Context, st *SettingsState, ps *mo
 					})
 				if custom.Candidate != nil {
 					if id, ok := custom.Candidate(strings.TrimSpace(*query)); ok {
-						label := "添加自定义模型「" + id + "」"
+						label := locale.T("cmpAddCustomModel", "id", id)
 						btn := ui.ButtonBase(c.Key("model-picker-custom-"+popoverKey)).
 							Label(label).
 							FillWidth().
@@ -339,7 +340,7 @@ func renderModelPickerSections(c *ui.Context, st *SettingsState, ps *modelsPageS
 	if rendered {
 		return
 	}
-	text := "无匹配模型"
+	text := locale.T("cmpNoMatchingModel")
 	if query == "" {
 		text = emptyHint
 	}

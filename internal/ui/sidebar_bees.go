@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
 )
 
 var (
@@ -186,7 +187,7 @@ func MergeSwarmStateBees(listBees []Thread, swarmBees []SwarmBee, leadThreadID, 
 		}
 		title := h.Name
 		if title == "" {
-			title = "子代理"
+			title = locale.T("sideBeeName")
 		}
 		res = append(res, Thread{
 			ID:             h.ThreadID,
@@ -769,7 +770,7 @@ func renderSidebarBeeFoldAvatars(c *ui.Context, s *chatState, o sidebarThreadRow
 				}
 				if n := len(settled) + o.hiddenBeeCount; n > 0 {
 					label := fmt.Sprintf("+%d", n)
-					renderSidebarBeeActionChip(c, s, "bee-fold-chip-"+o.projectID+"-"+parentID, label, "展开子代理", fmt.Sprintf("展开 %d 个子代理", n), expand)
+					renderSidebarBeeActionChip(c, s, "bee-fold-chip-"+o.projectID+"-"+parentID, label, locale.T("sideBeeExpand"), locale.T("sideBeeExpandCount", "count", n), expand)
 				}
 			})
 	})
@@ -854,8 +855,8 @@ func renderSidebarBeeSubRow(c *ui.Context, s *chatState, o sidebarThreadRowOptio
 
 	if len(bees) == 0 {
 		if o.hiddenBeeCount > 0 && o.selected {
-			label := fmt.Sprintf("%d 个子代理", o.hiddenBeeCount)
-			renderSidebarBeeSummaryLine(c, s, o, "bee-hidden-expand", label, "显示全部子代理", false, func() {
+			label := locale.T("sideBeeCount", "count", o.hiddenBeeCount)
+			renderSidebarBeeSummaryLine(c, s, o, "bee-hidden-expand", label, locale.T("sideBeeShowAll"), false, func() {
 				SetBeeShowAll(parentID, true)
 				SetBeeFolded(parentID, false)
 			})
@@ -898,12 +899,13 @@ func renderSidebarBeeSubRow(c *ui.Context, s *chatState, o sidebarThreadRowOptio
 				}
 				if o.hiddenBeeCount > 0 {
 					expandLabel := fmt.Sprintf("+%d", o.hiddenBeeCount)
-					renderSidebarBeeActionChip(c, s, "bee-expand-btn-"+o.projectID+"-"+parentID, expandLabel, expandLabel, "显示全部子代理", func() {
+					renderSidebarBeeActionChip(c, s, "bee-expand-btn-"+o.projectID+"-"+parentID, expandLabel, expandLabel, locale.T("sideBeeShowAll"), func() {
 						SetBeeShowAll(parentID, true)
 					})
 					return
 				}
-				renderSidebarBeeActionChip(c, s, "bee-fold-btn-"+o.projectID+"-"+parentID, "收起子会话", "收起子会话", "收起子会话", func() {
+				collapseSubLabel := locale.T("sideBeeCollapseSub")
+				renderSidebarBeeActionChip(c, s, "bee-fold-btn-"+o.projectID+"-"+parentID, collapseSubLabel, collapseSubLabel, collapseSubLabel, func() {
 					SetBeeFolded(parentID, true)
 					SetBeeShowAll(parentID, false)
 				})
@@ -921,7 +923,7 @@ func beeAvatarSettled(status string) bool {
 func renderSidebarSingleBeeAvatar(c *ui.Context, s *chatState, parentID string, bee Thread, status string, isSelected bool) {
 	name := extractBeeName(bee.Title)
 	if name == "" {
-		name = "子代理"
+		name = locale.T("sideBeeName")
 	}
 	persona := findSwarmPersona(name)
 	icon := safePersonaIcon(persona.Asset)

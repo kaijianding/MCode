@@ -18,6 +18,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 	"mcode/internal/config"
+	"mcode/internal/locale"
 )
 
 const (
@@ -392,7 +393,7 @@ func trimLogAroundErrors(text string, contextLines int) (string, bool) {
 	for idx, iv := range intervals {
 		if idx > 0 {
 			omitted := iv.start - intervals[idx-1].end - 1
-			out = append(out, fmt.Sprintf("... (已省略 %d 行) ...", omitted))
+			out = append(out, locale.T("cmpAttachLogLinesOmitted", "count", omitted))
 		}
 		out = append(out, lines[iv.start:iv.end+1]...)
 	}
@@ -486,7 +487,7 @@ func buildComposerPreviewItem(a composerAttachment) attachPreviewItem {
 func buildSnippetPreviewItem(sn composerSnippet) attachPreviewItem {
 	title := snippetChipTitle(sn.Text)
 	if title == "" {
-		title = "长文本片段"
+		title = locale.T("cmpAttachSnippetTitle")
 	}
 	return attachPreviewItem{
 		Kind:      attachPreviewSnippet,
@@ -712,7 +713,7 @@ func ensureAttachmentPreviewItemReady(s *chatState, st *attachmentPreviewState, 
 		}
 		if _, ok := timelineMediaReader(s); !ok || item.ThreadID == "" || item.MessageID == "" || item.Media.ID == "" {
 			if item.ParsedRef == nil || !item.ParsedRef.ok {
-				st.items[idx].LoadErr = "当前客户端不支持读取附件内容"
+				st.items[idx].LoadErr = locale.T("cmpAttachReadUnsupported")
 			}
 			st.mu.Unlock()
 			return
@@ -744,7 +745,7 @@ func ensureAttachmentPreviewItemReady(s *chatState, st *attachmentPreviewState, 
 
 	if item.Kind == attachPreviewArchive && !item.Loading && !item.ArchiveLoaded && item.LoadErr == "" {
 		if item.SourcePath == "" {
-			st.items[idx].LoadErr = "无法读取压缩包内容"
+			st.items[idx].LoadErr = locale.T("cmpAttachArchiveReadFailed")
 			st.mu.Unlock()
 			return
 		}
@@ -805,7 +806,7 @@ func loadPendingArchivePreview(s *chatState, st *attachmentPreviewState, gen uin
 
 func setAttachmentPreviewArchiveError(s *chatState, st *attachmentPreviewState, gen uint64, idx int, reason string) {
 	if reason == "" {
-		reason = "无法读取压缩包内容"
+		reason = locale.T("cmpAttachArchiveReadFailed")
 	}
 	st.mu.Lock()
 	if st.open && st.generation == gen && idx < len(st.items) {
@@ -830,7 +831,7 @@ func loadPendingTextPreview(s *chatState, st *attachmentPreviewState, gen uint64
 	f, err := os.Open(item.SourcePath)
 	if err != nil {
 		if os.IsNotExist(err) {
-			setErr("文件已不存在")
+			setErr(locale.T("cmpAttachFileMissing"))
 			return
 		}
 		setErr(shortMediaError(err))
@@ -902,7 +903,7 @@ func loadPendingImagePreview(s *chatState, st *attachmentPreviewState, gen uint6
 	f, err := os.Open(item.SourcePath)
 	if err != nil {
 		if os.IsNotExist(err) {
-			setErr("文件已不存在")
+			setErr(locale.T("cmpAttachFileMissing"))
 			return
 		}
 		setErr(shortMediaError(err))
@@ -915,7 +916,7 @@ func loadPendingImagePreview(s *chatState, st *attachmentPreviewState, gen uint6
 		return
 	}
 	if len(data) == 0 || len(data) > attachmentThumbDecodeLimit {
-		setErr("无法读取图片内容")
+		setErr(locale.T("cmpAttachImageReadFailed"))
 		return
 	}
 	mimeType := detectImageMime(item.Name, data)
@@ -924,7 +925,7 @@ func loadPendingImagePreview(s *chatState, st *attachmentPreviewState, gen uint6
 	}
 	img := decodeAttachmentImage(mimeType, data)
 	if img == nil {
-		setErr("无法解码图片")
+		setErr(locale.T("cmpAttachImageDecodeFailed"))
 		return
 	}
 	bmp := ui.NewBitmap(img)
@@ -943,8 +944,8 @@ func loadSentAttachmentPreview(s *chatState, st *attachmentPreviewState, gen uin
 	if err != nil {
 		errMsg := shortMediaError(err)
 		if isTimelineMissingFileError(err) {
-			errMsg = "文件已不存在"
-			s.setToast("文件已不存在")
+			errMsg = locale.T("cmpAttachFileMissing")
+			s.setToast(locale.T("cmpAttachFileMissing"))
 		}
 		st.mu.Lock()
 		if st.open && st.generation == gen && idx < len(st.items) {
@@ -1011,7 +1012,7 @@ func loadSentAttachmentPreview(s *chatState, st *attachmentPreviewState, gen uin
 	var archiveErr string
 	if kind == attachPreviewArchive {
 		if len(data) == 0 {
-			archiveErr = "无法读取压缩包内容"
+			archiveErr = locale.T("cmpAttachArchiveReadFailed")
 		} else if entries, trunc, listErr := listArchiveEntries(displayName, bytes.NewReader(data), int64(len(data))); listErr != nil {
 			archiveErr = shortMediaError(listErr)
 		} else {
@@ -1076,7 +1077,7 @@ func replacePendingAttachmentWithText(s *chatState, oldLocalID, newName, mimeTyp
 	}
 	data := []byte(newText)
 	if len(data) > maxAttachmentBytes {
-		s.setAttachmentNotice(fmt.Sprintf("已忽略 %s：超过单个 20MB 上限", newName))
+		s.setAttachmentNotice(locale.T("cmpAttachIgnoredTooLarge", "name", newName))
 		return "", false
 	}
 	if strings.TrimSpace(mimeType) == "" {
@@ -1215,7 +1216,7 @@ func renderAttachmentPreviewModal(c *ui.Context, s *chatState) {
 		}
 
 		ui.Column(c.Key("attach-preview-modal")).
-			Label("附件预览 "+item.Name).
+			Label(locale.T("cmpAttachPreviewTitle", "name", item.Name)).
 			Width(cardW).
 			Height(cardH).
 			Background(ThemeSurface(c)).
@@ -1250,8 +1251,8 @@ func renderAttachmentPreviewModal(c *ui.Context, s *chatState) {
 									Button(c, ButtonOpts{
 										Key:     "attach-preview-prev",
 										Text:    "←",
-										Label:   "上一个",
-										Tooltip: "上一个 (←)",
+										Label:   locale.T("cmpAttachPrev"),
+										Tooltip: locale.T("cmpAttachPrevTip"),
 										Size:    ControlXS,
 										Variant: ButtonGhost,
 										OnClick: func() { stepAttachmentPreview(s, -1) },
@@ -1263,8 +1264,8 @@ func renderAttachmentPreviewModal(c *ui.Context, s *chatState) {
 									Button(c, ButtonOpts{
 										Key:     "attach-preview-next",
 										Text:    "→",
-										Label:   "下一个",
-										Tooltip: "下一个 (→)",
+										Label:   locale.T("cmpAttachNext"),
+										Tooltip: locale.T("cmpAttachNextTip"),
 										Size:    ControlXS,
 										Variant: ButtonGhost,
 										OnClick: func() { stepAttachmentPreview(s, 1) },
@@ -1274,8 +1275,8 @@ func renderAttachmentPreviewModal(c *ui.Context, s *chatState) {
 						IconButton(c, IconButtonProps{
 							Key:     "attach-preview-close-x",
 							Icon:    IconX(),
-							Label:   "关闭预览",
-							Tooltip: "关闭",
+							Label:   locale.T("cmpAttachClosePreview"),
+							Tooltip: locale.T("commonClose"),
 							Size:    ControlSM,
 							Variant: ButtonGhost,
 							OnClick: func() { closeAttachmentPreview(s) },
@@ -1290,8 +1291,8 @@ func renderAttachmentPreviewModal(c *ui.Context, s *chatState) {
 						Center().
 						Gap(Space2).
 						Children(func() {
-							renderAttachmentSpinner(c, "attach-preview-spinner", IconMD, ThemeAccent(c), "读取附件中")
-							ui.Text(c, "正在读取附件内容…").
+							renderAttachmentSpinner(c, "attach-preview-spinner", IconMD, ThemeAccent(c), locale.T("cmpAttachReadingLabel"))
+							ui.Text(c, locale.T("cmpAttachReadingText")).
 								FontSize(uiFont(TypeFootnote)).
 								TextColor(ThemeSecondaryText(c))
 						})
@@ -1308,7 +1309,7 @@ func renderAttachmentPreviewModal(c *ui.Context, s *chatState) {
 						Center().
 						Gap(Space2).
 						Children(func() {
-							ui.Text(c, "读取附件失败："+item.LoadErr).
+							ui.Text(c, locale.T("cmpAttachReadFailedWithErr", "err", item.LoadErr)).
 								FontSize(uiFont(TypeFootnote)).
 								TextColor(ThemeDanger(c))
 						})
@@ -1381,8 +1382,8 @@ func renderAttachPreviewFooter(c *ui.Context, s *chatState, leftActions func()) 
 			}
 			Button(c, ButtonOpts{
 				Key:     "attach-preview-foot-close",
-				Text:    "关闭",
-				Label:   "关闭",
+				Text:    locale.T("commonClose"),
+				Label:   locale.T("commonClose"),
 				Size:    ControlSM,
 				Variant: ButtonSecondary,
 				OnClick: func() { closeAttachmentPreview(s) },
@@ -1397,7 +1398,7 @@ func attachPreviewSizeLabel(item attachPreviewItem) string {
 	if item.Text != "" {
 		return formatFileSize(int64(len(item.Text)))
 	}
-	return "未知大小"
+	return locale.T("cmpAttachUnknownSize")
 }
 
 func renderAttachPreviewInspectorOpenButton(c *ui.Context, s *chatState, item attachPreviewItem, threadID string) {
@@ -1409,8 +1410,8 @@ func renderAttachPreviewInspectorOpenButton(c *ui.Context, s *chatState, item at
 		}
 		Button(c, ButtonOpts{
 			Key:     "attach-preview-open-split",
-			Text:    "在右侧打开",
-			Label:   "在右侧打开",
+			Text:    locale.T("cmpAttachOpenInRight"),
+			Label:   locale.T("cmpAttachOpenInRight"),
 			Size:    ControlSM,
 			Variant: ButtonSecondary,
 			OnClick: func() {
@@ -1429,8 +1430,8 @@ func renderAttachPreviewInspectorOpenButton(c *ui.Context, s *chatState, item at
 		ref := *item.ParsedRef
 		Button(c, ButtonOpts{
 			Key:     "attach-preview-open-split",
-			Text:    "在右侧打开",
-			Label:   "在右侧打开",
+			Text:    locale.T("cmpAttachOpenInRight"),
+			Label:   locale.T("cmpAttachOpenInRight"),
 			Size:    ControlSM,
 			Variant: ButtonSecondary,
 			OnClick: func() {
@@ -1477,10 +1478,10 @@ func renderAttachPreviewImage(c *ui.Context, s *chatState, bodyWrap ui.Element, 
 				return
 			}
 			if loadErr != nil {
-				ui.Text(c, "图片加载失败").FontSize(uiFont(TypeFootnote)).TextColor(ThemeDanger(c))
+				ui.Text(c, locale.T("cmpAttachImageLoadFailed")).FontSize(uiFont(TypeFootnote)).TextColor(ThemeDanger(c))
 				return
 			}
-			renderAttachmentSpinner(c, "attach-preview-img-spinner", IconMD, ThemeAccent(c), "加载图片中")
+			renderAttachmentSpinner(c, "attach-preview-img-spinner", IconMD, ThemeAccent(c), locale.T("cmpAttachLoadingImage"))
 		})
 	})
 	renderAttachPreviewFooter(c, s, nil)
@@ -1514,7 +1515,7 @@ func renderAttachPreviewCode(c *ui.Context, s *chatState, st *attachmentPreviewS
 			Children(func() {
 				hint := fmt.Sprintf("%s · %s", item.Ext, attachPreviewSizeLabel(item))
 				if !snap.readOnly && !item.ByPath && len(lines) > 0 {
-					hint += " · 点击行号选起始行，Shift+点击选结束行"
+					hint = locale.T("cmpAttachLineSelectHint", "summary", hint)
 				}
 				ui.Text(c, hint).
 					FontSize(uiFont(TypeCaption)).
@@ -1538,7 +1539,7 @@ func renderAttachPreviewCode(c *ui.Context, s *chatState, st *attachmentPreviewS
 		viewer.Children(func() {
 			if len(lines) == 0 {
 				ui.Box(c.Key("attach-preview-code-empty")).Padding(Space3).Children(func() {
-					ui.Text(c, "暂无可显示文本内容").FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c))
+					ui.Text(c, locale.T("cmpAttachNoTextContent")).FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c))
 				})
 				return
 			}
@@ -1561,7 +1562,7 @@ func renderAttachPreviewCode(c *ui.Context, s *chatState, st *attachmentPreviewS
 				row.Children(func() {
 					var lnBtn ui.Element
 					lnBtn = ui.ButtonBase(c.Key(fmt.Sprintf("attach-preview-ln-%d-%d", snap.index, lineNum))).
-						Label(fmt.Sprintf("选择第 %d 行", lineNum)).
+						Label(locale.T("cmpAttachSelectLine", "line", lineNum)).
 						MinWidth(attachPreviewLineGutterW).
 						Padding(0, Space1).
 						Justify(ui.End).
@@ -1598,8 +1599,8 @@ func renderAttachPreviewCode(c *ui.Context, s *chatState, st *attachmentPreviewS
 		if !snap.readOnly && !item.ByPath && hasSel && len(lines) > 0 {
 			Button(c, ButtonOpts{
 				Key:      "attach-preview-trim-lines",
-				Text:     fmt.Sprintf("只附带第 %d–%d 行", lo, hi),
-				Label:    fmt.Sprintf("只附带第 %d–%d 行", lo, hi),
+				Text:     locale.T("cmpAttachOnlyLines", "lo", lo, "hi", hi),
+				Label:    locale.T("cmpAttachOnlyLines", "lo", lo, "hi", hi),
 				Size:     ControlSM,
 				Variant:  ButtonPrimary,
 				Disabled: sending,
@@ -1610,7 +1611,7 @@ func renderAttachPreviewCode(c *ui.Context, s *chatState, st *attachmentPreviewS
 					}
 					newName := formatTrimmedAttachmentName(item.Name, first, last)
 					if _, ok := replacePendingAttachmentWithText(s, item.LocalID, newName, item.MimeType, trimmed); ok {
-						s.setToast("已裁剪为 " + newName)
+						s.setToast(locale.T("cmpAttachTrimmedTo", "name", newName))
 						closeAttachmentPreview(s)
 					}
 				},
@@ -1623,11 +1624,11 @@ func renderAttachPreviewMarkdown(c *ui.Context, s *chatState, st *attachmentPrev
 	fontFam, codeSz := attachPreviewCodeFontForState(s)
 	editable := !snap.readOnly && !item.ByPath && !item.Truncated && item.LocalID != "" && !sending
 
-	toggleLabel := "查看原文"
+	toggleLabel := locale.T("cmpAttachViewSource")
 	if snap.mdRawMode {
-		toggleLabel = "切回排版预览"
+		toggleLabel = locale.T("cmpAttachBackToPreview")
 	} else if editable {
-		toggleLabel = "查看 / 编辑原文"
+		toggleLabel = locale.T("cmpAttachViewEditSource")
 	}
 
 	bodyWrap.Children(func() {
@@ -1692,7 +1693,7 @@ func renderAttachPreviewMarkdown(c *ui.Context, s *chatState, st *attachmentPrev
 					TrackScroll(&st.bodyScroll).
 					Children(func() {
 						if item.Text == "" {
-							ui.Text(c, "暂无 Markdown 内容").FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c))
+							ui.Text(c, locale.T("cmpAttachNoMarkdown")).FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c))
 							return
 						}
 						markdown.View(c.Key(fmt.Sprintf("attach-preview-md-view-%d-%d", snap.switchGen, snap.index)), item.Text, &s.mdStaticOpts)
@@ -1703,7 +1704,7 @@ func renderAttachPreviewMarkdown(c *ui.Context, s *chatState, st *attachmentPrev
 			if editable {
 				draft := snap.mdEditText
 				ui.TextArea(c.Key(fmt.Sprintf("attach-preview-md-editor-%d", snap.index)), &draft).
-					Label("编辑 Markdown 原文").
+					Label(locale.T("cmpAttachEditMarkdown")).
 					Grow(1).
 					MinHeight(0).
 					FillWidth().
@@ -1747,8 +1748,8 @@ func renderAttachPreviewMarkdown(c *ui.Context, s *chatState, st *attachmentPrev
 		if snap.mdRawMode && editable {
 			Button(c, ButtonOpts{
 				Key:      "attach-preview-md-save",
-				Text:     "保存",
-				Label:    "保存修改",
+				Text:     locale.T("commonSave"),
+				Label:    locale.T("cmpSaveChanges"),
 				Size:     ControlSM,
 				Variant:  ButtonPrimary,
 				Disabled: sending || len(snap.mdEditText) == 0 || snap.mdEditText == item.Text,
@@ -1770,7 +1771,7 @@ func renderAttachPreviewMarkdown(c *ui.Context, s *chatState, st *attachmentPrev
 						st.mdRawMode = false
 						st.mdSwitchGen++
 						st.mu.Unlock()
-						s.setToast("已更新 " + item.Name)
+						s.setToast(locale.T("cmpAttachUpdated", "name", item.Name))
 					}
 				},
 			})
@@ -1791,7 +1792,7 @@ func renderAttachPreviewLog(c *ui.Context, s *chatState, st *attachmentPreviewSt
 			Gap(Space2).
 			AlignItems(ui.Center).
 			Children(func() {
-				ui.Text(c, fmt.Sprintf("日志 · %d 处 ERROR", item.ErrorCount)).
+				ui.Text(c, locale.T("cmpAttachLogErrors", "count", item.ErrorCount)).
 					FontSize(uiFont(TypeCaption)).
 					TextColor(ThemeSecondaryText(c)).
 					SingleLine().
@@ -1812,7 +1813,7 @@ func renderAttachPreviewLog(c *ui.Context, s *chatState, st *attachmentPreviewSt
 		viewer.Children(func() {
 			if len(lines) == 0 {
 				ui.Box(c.Key("attach-preview-log-empty")).Padding(Space3).Children(func() {
-					ui.Text(c, "日志内容为空").FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c))
+					ui.Text(c, locale.T("cmpAttachLogEmpty")).FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c))
 				})
 				return
 			}
@@ -1869,8 +1870,8 @@ func renderAttachPreviewLog(c *ui.Context, s *chatState, st *attachmentPreviewSt
 		if !snap.readOnly && !item.ByPath && item.ErrorCount > 0 {
 			Button(c, ButtonOpts{
 				Key:      "attach-preview-keep-err",
-				Text:     "只留报错前后 50 行",
-				Label:    "只留报错前后 50 行",
+				Text:     locale.T("cmpAttachKeepErrorContext"),
+				Label:    locale.T("cmpAttachKeepErrorContext"),
 				Size:     ControlSM,
 				Variant:  ButtonPrimary,
 				Disabled: sending,
@@ -1896,7 +1897,7 @@ func renderAttachPreviewLog(c *ui.Context, s *chatState, st *attachmentPreviewSt
 						st.codeList = ui.ListState{}
 					}
 					st.mu.Unlock()
-					s.setToast("已裁剪日志，仅保留报错上下文")
+					s.setToast(locale.T("cmpAttachLogTrimmed"))
 					s.invalidate()
 				},
 			})
@@ -1908,7 +1909,7 @@ func renderAttachPreviewSnippet(c *ui.Context, s *chatState, st *attachmentPrevi
 	fontFam, codeSz := attachPreviewCodeFontForState(s)
 
 	bodyWrap.Children(func() {
-		ui.Text(c, fmt.Sprintf("长文本片段 · %s", formatContextTextStats(item.Text))).
+		ui.Text(c, locale.T("cmpAttachSnippetStats", "stats", formatContextTextStats(item.Text))).
 			FontSize(uiFont(TypeCaption)).
 			TextColor(ThemeSecondaryText(c)).
 			SingleLine()
@@ -1937,8 +1938,8 @@ func renderAttachPreviewSnippet(c *ui.Context, s *chatState, st *attachmentPrevi
 		if !snap.readOnly && item.SnippetID != 0 {
 			Button(c, ButtonOpts{
 				Key:      "attach-preview-insert-snippet",
-				Text:     "放入输入框",
-				Label:    "放入输入框",
+				Text:     locale.T("cmpInsertIntoInput"),
+				Label:    locale.T("cmpInsertIntoInput"),
 				Size:     ControlSM,
 				Variant:  ButtonPrimary,
 				Disabled: sending,
@@ -2014,12 +2015,12 @@ func renderAttachPreviewDoc(c *ui.Context, s *chatState, bodyWrap ui.Element, sn
 					TextColor(ThemeSecondaryText(c)).
 					SingleLine()
 
-				hint := "使用系统默认应用打开此文档"
+				hint := locale.T("cmpAttachOpenDefaultAppHint")
 				if fileManagerGOOS == "darwin" {
-					hint = "macOS 调用原生快速查看预览页面内容"
+					hint = locale.T("cmpAttachQuickLookHint")
 				}
 				if !canOpen {
-					hint = "当前附件缺少本地文件路径，无法调用外部预览"
+					hint = locale.T("cmpAttachMissingLocalPath")
 				}
 				ui.Text(c, hint).
 					FontSize(uiFont(TypeCaption)).
@@ -2031,8 +2032,8 @@ func renderAttachPreviewDoc(c *ui.Context, s *chatState, bodyWrap ui.Element, sn
 					Children(func() {
 						Button(c, ButtonOpts{
 							Key:      "attach-preview-quick-look",
-							Text:     "快速查看",
-							Label:    "快速查看",
+							Text:     locale.T("cmpAttachQuickLook"),
+							Label:    locale.T("cmpAttachQuickLook"),
 							Size:     ControlSM,
 							Variant:  ButtonPrimary,
 							Disabled: !canOpen,
@@ -2042,8 +2043,8 @@ func renderAttachPreviewDoc(c *ui.Context, s *chatState, bodyWrap ui.Element, sn
 						})
 						Button(c, ButtonOpts{
 							Key:      "attach-preview-default-app",
-							Text:     "用默认应用打开",
-							Label:    "用默认应用打开",
+							Text:     locale.T("cmpAttachOpenDefaultApp"),
+							Label:    locale.T("cmpAttachOpenDefaultApp"),
 							Size:     ControlSM,
 							Variant:  ButtonSecondary,
 							Disabled: !canOpen,
@@ -2053,8 +2054,8 @@ func renderAttachPreviewDoc(c *ui.Context, s *chatState, bodyWrap ui.Element, sn
 						})
 						Button(c, ButtonOpts{
 							Key:      "attach-preview-finder",
-							Text:     "在 Finder 中显示",
-							Label:    "在 Finder 中显示",
+							Text:     locale.T("cmpAttachRevealInFinder"),
+							Label:    locale.T("cmpAttachRevealInFinder"),
 							Size:     ControlSM,
 							Variant:  ButtonSecondary,
 							Disabled: !canOpen,
@@ -2104,7 +2105,7 @@ func renderAttachPreviewBinary(c *ui.Context, s *chatState, bodyWrap ui.Element,
 	}
 	shaVal := item.SHA256
 	if item.SHA256Loading {
-		shaVal = "计算中…"
+		shaVal = locale.T("cmpAttachCalculating")
 	} else if shaVal == "" {
 		shaVal = "—"
 	}
@@ -2123,9 +2124,9 @@ func renderAttachPreviewBinary(c *ui.Context, s *chatState, bodyWrap ui.Element,
 			Background(ThemeSurfaceMain(c)).
 			Border(Hairline, ThemeHairline(c)).
 			Children(func() {
-				renderAttachPreviewKVRow(c, "attach-preview-kv-path", "本地路径", pathVal, fontFam, codeSz)
-				renderAttachPreviewKVRow(c, "attach-preview-kv-size", "大小", attachPreviewSizeLabel(item), fontFam, codeSz)
-				renderAttachPreviewKVRow(c, "attach-preview-kv-mime", "类型", mimeVal, fontFam, codeSz)
+				renderAttachPreviewKVRow(c, "attach-preview-kv-path", locale.T("cmpAttachLocalPath"), pathVal, fontFam, codeSz)
+				renderAttachPreviewKVRow(c, "attach-preview-kv-size", locale.T("cmpAttachSize"), attachPreviewSizeLabel(item), fontFam, codeSz)
+				renderAttachPreviewKVRow(c, "attach-preview-kv-mime", locale.T("cmpAttachType"), mimeVal, fontFam, codeSz)
 				renderAttachPreviewKVRow(c, "attach-preview-kv-sha", "SHA-256", shaVal, fontFam, codeSz)
 			})
 
@@ -2136,7 +2137,7 @@ func renderAttachPreviewBinary(c *ui.Context, s *chatState, bodyWrap ui.Element,
 			Background(ThemeAccentSubtle(c)).
 			AlignItems(ui.Center).
 			Children(func() {
-				ui.Text(c, "模型只读取该文件的本地路径，不解析二进制正文。").
+				ui.Text(c, locale.T("cmpAttachBinaryPathNote")).
 					FontSize(uiFont(TypeCaption)).
 					TextColor(ThemePrimaryText(c))
 			})
@@ -2145,8 +2146,8 @@ func renderAttachPreviewBinary(c *ui.Context, s *chatState, bodyWrap ui.Element,
 	renderAttachPreviewFooter(c, s, func() {
 		Button(c, ButtonOpts{
 			Key:      "attach-preview-bin-open",
-			Text:     "用默认应用打开",
-			Label:    "用默认应用打开",
+			Text:     locale.T("cmpAttachOpenDefaultApp"),
+			Label:    locale.T("cmpAttachOpenDefaultApp"),
 			Size:     ControlSM,
 			Variant:  ButtonPrimary,
 			Disabled: !canOpen,
@@ -2356,7 +2357,7 @@ func extractSelectedArchiveEntries(s *chatState, st *attachmentPreviewState, gen
 			if name == "" {
 				name = path.Base(p)
 			}
-			failed = append(failed, rejectedAttachment{name: name, reason: "无法读取压缩包内容"})
+			failed = append(failed, rejectedAttachment{name: name, reason: locale.T("cmpAttachArchiveReadFailed")})
 		}
 		finish()
 		return
@@ -2426,14 +2427,14 @@ func renderAttachPreviewArchive(c *ui.Context, s *chatState, st *attachmentPrevi
 			Gap(Space2).
 			AlignItems(ui.Center).
 			Children(func() {
-				ui.Text(c, fmt.Sprintf("压缩包清单（共 %d 项）", len(item.ArchiveEntries))).
+				ui.Text(c, locale.T("cmpAttachArchiveList", "count", len(item.ArchiveEntries))).
 					FontSize(uiFont(TypeCaption)).
 					TextColor(ThemeSecondaryText(c)).
 					SingleLine().
 					Grow(1).
 					MinWidth(0)
 				if !snap.readOnly && selectedCount > 0 {
-					ui.Text(c, fmt.Sprintf("已选 %d 个文件", selectedCount)).
+					ui.Text(c, locale.T("cmpAttachArchiveSelected", "count", selectedCount)).
 						FontSize(uiFont(TypeCaption)).
 						TextColor(ThemeAccent(c)).
 						SingleLine().
@@ -2453,7 +2454,7 @@ func renderAttachPreviewArchive(c *ui.Context, s *chatState, st *attachmentPrevi
 		viewer.Children(func() {
 			if len(rows) == 0 {
 				ui.Box(c.Key("attach-preview-archive-empty")).Padding(Space3).Children(func() {
-					ui.Text(c, "压缩包为空").FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c))
+					ui.Text(c, locale.T("cmpAttachArchiveEmpty")).FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c))
 				})
 				return
 			}
@@ -2542,7 +2543,7 @@ func renderAttachPreviewArchive(c *ui.Context, s *chatState, st *attachmentPrevi
 				fileRow.Children(func() {
 					if !snap.readOnly {
 						cb := ui.Checkbox(c.Key(fileKey+"-check"), &checked, "").
-							Label("选择文件 " + row.Name)
+							Label(locale.T("cmpAttachSelectFile", "name", row.Name))
 						if item.ArchiveExtracting {
 							cb.Disabled(true)
 						}
@@ -2568,7 +2569,7 @@ func renderAttachPreviewArchive(c *ui.Context, s *chatState, st *attachmentPrevi
 			}).FillWidth().Grow(1).MinHeight(0)
 
 			if item.ArchiveTruncated {
-				ui.Text(c, fmt.Sprintf("压缩包条目已截断（仅显示前 %d 项）", archiveListLimit)).
+				ui.Text(c, locale.T("cmpAttachArchiveTruncated", "limit", archiveListLimit)).
 					FontSize(uiFont(TypeCaption)).
 					TextColor(ThemeWarning(c)).
 					Padding(Space1, Space3, Space1, Space3)
@@ -2580,8 +2581,8 @@ func renderAttachPreviewArchive(c *ui.Context, s *chatState, st *attachmentPrevi
 		if !snap.readOnly {
 			Button(c, ButtonOpts{
 				Key:      "attach-preview-archive-extract",
-				Text:     "单独附加所选文件",
-				Label:    "单独附加所选文件",
+				Text:     locale.T("cmpAttachExtractSelected"),
+				Label:    locale.T("cmpAttachExtractSelected"),
 				Size:     ControlSM,
 				Variant:  ButtonPrimary,
 				Disabled: sending || selectedCount == 0 || item.ArchiveExtracting,
@@ -2593,8 +2594,8 @@ func renderAttachPreviewArchive(c *ui.Context, s *chatState, st *attachmentPrevi
 		}
 		Button(c, ButtonOpts{
 			Key:      "attach-preview-archive-finder",
-			Text:     "在 Finder 中显示",
-			Label:    "在 Finder 中显示",
+			Text:     locale.T("cmpAttachRevealInFinder"),
+			Label:    locale.T("cmpAttachRevealInFinder"),
 			Size:     ControlSM,
 			Variant:  ButtonSecondary,
 			Disabled: !canReveal,

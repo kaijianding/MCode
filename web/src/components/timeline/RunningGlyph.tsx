@@ -1,4 +1,6 @@
 import React from 'react';
+import { useMessages } from '../../i18n/LanguageProvider';
+import { timelineMessages } from '../../i18n/messages/timeline';
 
 // 3×3 低频点阵：对角线依次亮起，一圈 1.4 秒，只用于「运行中」这类持续状态。
 // 参考桌面端 internal/ui/sidebar_bees.go 的 renderRunningGlyph，但改用 CSS 动画，避免每帧重绘。
@@ -19,11 +21,13 @@ const CELLS = Array.from({ length: 9 }, (_, index) => ({
 
 export const RunningGlyph: React.FC<{ size?: number; label?: string }> = ({
   size = 12,
-  label = '运行中'
-}) => (
+  label
+}) => {
+  const t = useMessages(timelineMessages);
+  return (
   <span
     role="img"
-    aria-label={label}
+    aria-label={label ?? t.running}
     className="inline-flex shrink-0 items-center justify-center"
     style={{ width: size, height: size }}
   >
@@ -53,6 +57,7 @@ export const RunningGlyph: React.FC<{ size?: number; label?: string }> = ({
       ))}
     </span>
   </span>
-);
+  );
+};
 
 RunningGlyph.displayName = 'RunningGlyph';

@@ -11,6 +11,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/git"
+	"mcode/internal/locale"
 )
 
 // toolDiffMaxLines 为内嵌 diff 中单个文件最多显示的行数，超出部分提示已截断。
@@ -484,7 +485,7 @@ func (s *chatState) toolDiffKeyLocked(threadID string, turnIndex int) string {
 // toolDiffEntryFor 返回某一轮改动的缓存；尚未加载时发起异步加载并返回加载中状态。
 func (s *chatState) toolDiffEntryFor(threadID string, m Message) toolDiffEntry {
 	if threadID == "" {
-		return toolDiffEntry{err: "未选择会话"}
+		return toolDiffEntry{err: locale.T("tlDiffNoChat")}
 	}
 	s.mu.Lock()
 	if s.toolDiff.entries == nil {
@@ -620,7 +621,7 @@ func (s *chatState) loadToolDiff(threadID string, turnIndex int, turnID string, 
 				if data.Diff != "" {
 					files, parseErr := git.ParseUnifiedDiff([]byte(data.Diff))
 					if parseErr != nil {
-						entry.err = "解析 diff 失败: " + parseErr.Error()
+						entry.err = locale.T("tlDiffParseFailed", "err", parseErr.Error())
 					} else {
 						entry.files = files
 					}
@@ -631,7 +632,7 @@ func (s *chatState) loadToolDiff(threadID string, turnIndex int, turnID string, 
 			entry.failure = all.FailureReason
 		default:
 			// 轮次可能还没写入改动记录，记为失败以便重新展开时重试
-			entry.err = "未找到该轮次的改动记录"
+			entry.err = locale.T("tlDiffTurnNotFound")
 		}
 	}
 
@@ -719,7 +720,7 @@ func renderInlineToolDiff(c *ui.Context, s *chatState, m Message) {
 					AlignItems(ui.Center).
 					Padding(Space2, Space3).
 					Children(func() {
-						LoadingIndicator(c, nil, "正在读取改动…", IconSM)
+						LoadingIndicator(c, nil, locale.T("tlDiffLoading"), IconSM)
 					})
 				return
 			case entry.err != "":
@@ -728,7 +729,7 @@ func renderInlineToolDiff(c *ui.Context, s *chatState, m Message) {
 					Radius(RadiusMD).
 					Background(ThemeDanger(c).Alpha(0.12)).
 					Children(func() {
-						ui.Text(c, "读取改动失败："+entry.err).
+						ui.Text(c, locale.T("tlDiffReadFailed", "err", entry.err)).
 							FontSize(scaledFont(TypeFootnote)).
 							TextColor(ThemeDanger(c)).
 							Selectable()
@@ -746,7 +747,7 @@ func renderInlineToolDiff(c *ui.Context, s *chatState, m Message) {
 					})
 				return
 			case len(data.files) == 0:
-				ui.Text(c, "这一步没有可显示的改动").
+				ui.Text(c, locale.T("tlDiffEmptyStep")).
 					FontSize(scaledFont(TypeFootnote)).
 					TextColor(ThemeSecondaryText(c)).
 					Padding(Space2, Space3)
@@ -762,7 +763,7 @@ func renderInlineToolDiff(c *ui.Context, s *chatState, m Message) {
 				renderInlineToolDiffFileData(c, s, m.ID, idx, file, stats, m.TurnID)
 			}
 			if entry.truncated {
-				ui.Text(c, "改动过多，已截断").
+				ui.Text(c, locale.T("tlDiffTruncated")).
 					FontSize(scaledFont(TypeCaption)).
 					TextColor(ThemeWarning(c))
 			}
@@ -819,7 +820,7 @@ func (s *chatState) loadToolReview(client reviewClient, tid string, index int, t
 	}
 	entry := &toolDiffEntry{generation: generation}
 	if turn == "" {
-		entry.failure = "该轮次的文件版本不可用"
+		entry.failure = locale.T("tlDiffTurnUnavailable")
 	} else {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
@@ -874,12 +875,12 @@ func renderTimelineReview(c *ui.Context, s *chatState, m Message) {
 				reason = entry.err
 			}
 			if reason == "" {
-				reason = "文件版本不可用"
+				reason = locale.T("tlDiffFileUnavailable")
 			}
 			renderDiffStatusState(c, "timeline-review-unavailable", IconFile(), reason, "", nil)
 			for _, path := range toolEditedPaths(m) {
 				path := path
-				Button(c, ButtonOpts{Key: "timeline-open-" + path, Text: "在改动中打开", Variant: ButtonSecondary, OnClick: func() { openReviewPath(s, m.TurnID, path) }})
+				Button(c, ButtonOpts{Key: "timeline-open-" + path, Text: locale.T("tlDiffOpenInChanges"), Variant: ButtonSecondary, OnClick: func() { openReviewPath(s, m.TurnID, path) }})
 			}
 			return
 		}
@@ -901,10 +902,10 @@ func renderTimelineReview(c *ui.Context, s *chatState, m Message) {
 				shown = true
 				ui.Column(c.Key("timeline-review-file-" + m.ID)).FillWidth().Height(timelineReviewViewportHeight).Children(func() { renderReviewFile(c, s, dp, tid, snapshot, file, false, 0, m.ID) })
 			}
-			Button(c, ButtonOpts{Key: "timeline-open-" + m.ID + file.Path, Text: "在改动中打开", Variant: ButtonSecondary, OnClick: func() { openReviewPath(s, m.TurnID, file.Path) }})
+			Button(c, ButtonOpts{Key: "timeline-open-" + m.ID + file.Path, Text: locale.T("tlDiffOpenInChanges"), Variant: ButtonSecondary, OnClick: func() { openReviewPath(s, m.TurnID, file.Path) }})
 		}
 		if !shown {
-			ui.Text(c, "这一步没有可显示的改动").FontSize(TypeFootnote)
+			ui.Text(c, locale.T("tlDiffEmptyStep")).FontSize(TypeFootnote)
 		}
 	})
 }
@@ -1039,7 +1040,7 @@ func renderInlineToolDiffFileData(c *ui.Context, s *chatState, msgID string, fil
 				if len(turn) > 0 {
 					turnID = turn[0]
 				}
-				Button(c, ButtonOpts{Key: "tool-open-review-" + fileKey, Text: "在改动中打开", Variant: ButtonSecondary, OnClick: func() { openReviewPath(s, turnID, filePath) }})
+				Button(c, ButtonOpts{Key: "tool-open-review-" + fileKey, Text: locale.T("tlDiffOpenInChanges"), Variant: ButtonSecondary, OnClick: func() { openReviewPath(s, turnID, filePath) }})
 			}
 		})
 }

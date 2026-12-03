@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo"
+	"mcode/internal/locale"
 )
 
 // OpenPreviewURLInNewTabForThread 在当前正在显示指定会话的桌面窗口右侧浏览器新标签页打开本机回环 URL。
@@ -307,7 +308,7 @@ func consumePendingPreview(s *chatState, threadID string) {
 	}
 	recordPreviewLocalPathBee(target, previewThreadID, threadID)
 	if !s.openInspectorPreview(previewThreadID, target) {
-		s.setToast("无法打开预览")
+		s.setToast(locale.T("sidePreviewAgentOpenFailed"))
 	}
 }
 

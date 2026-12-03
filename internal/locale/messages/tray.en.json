@@ -1,0 +1,7 @@
+{
+  "trayShowWindow": "Show Window",
+  "trayOpenSettings": "Settings…",
+  "trayCheckUpdate": "Check for Updates…",
+  "trayRunning": "{count, plural, one {# chat running} other {# chats running}}",
+  "trayQuit": "Quit MCode"
+}

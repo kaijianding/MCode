@@ -1,8 +1,9 @@
 package mcodeui
 
 import (
-	"fmt"
 	"strings"
+
+	"mcode/internal/locale"
 )
 
 // recallAllQueuedDoneHook 在「全部退回编辑」的后台 goroutine 结束时调用。
@@ -16,7 +17,7 @@ func queuedIntentLabel(item QueuedFollowUp) string {
 		return ""
 	}
 	if item.Intent == "insert" {
-		return "插入未生效"
+		return locale.T("cmpQueueInjectNotEffective")
 	}
 	return ""
 }
@@ -49,13 +50,13 @@ func queuedRecallBlockedReason(items []QueuedFollowUp, currentAttachments int, s
 		attachmentCount += item.AttachmentCount
 	}
 	if recallable == 0 {
-		return "没有可退回的排队消息"
+		return locale.T("cmpQueueRecallEmpty")
 	}
 	if attachmentCount > 0 && !supportsAttachments {
-		return "当前客户端不支持退回带附件的排队消息"
+		return locale.T("cmpQueueRecallAttachUnsupported")
 	}
 	if currentAttachments+attachmentCount > limit {
-		return fmt.Sprintf("退回后附件将超过 %d 个上限", limit)
+		return locale.T("cmpQueueRecallAttachLimit", "limit", limit)
 	}
 	return ""
 }

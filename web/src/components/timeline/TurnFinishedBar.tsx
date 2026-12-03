@@ -1,4 +1,8 @@
 import React from 'react';
+import type { Lang } from '../../i18n';
+import { msg } from '../../i18n';
+import { useLang, useMessages } from '../../i18n/LanguageProvider';
+import { timelineMessages } from '../../i18n/messages/timeline';
 import { CheckCircleIcon } from '../Icons';
 
 // 回合完成统计条：一条细分割线 + 完成图标 + 低调小字（耗时、工具调用、失败数、结束时间）。
@@ -16,41 +20,49 @@ export interface TurnFinishedStats {
 }
 
 /** 时长文本：不足 1 秒说「不到 1 秒」，10 秒内保留一位小数，超过 1 分钟拆成分秒。 */
-export function formatTurnDuration(durationMs: number): string {
+export function formatTurnDuration(durationMs: number, lang?: Lang): string {
   if (!Number.isFinite(durationMs) || durationMs <= 0) return '';
-  if (durationMs < 1000) return '不到 1 秒';
-  if (durationMs < 10000) return `${(durationMs / 1000).toFixed(1)} 秒`;
+  const t = lang ? timelineMessages[lang] : msg(timelineMessages);
+  if (durationMs < 1000) return t.lessThanOneSecond;
+  if (durationMs < 10000) return t.durationSecondsDecimal((durationMs / 1000).toFixed(1));
   const totalSeconds = Math.round(durationMs / 1000);
-  if (totalSeconds < 60) return `${totalSeconds} 秒`;
+  if (totalSeconds < 60) return t.durationSecondsInt(totalSeconds);
   const minutes = Math.floor(totalSeconds / 60);
   const seconds = totalSeconds % 60;
-  if (seconds === 0) return `${minutes} 分`;
-  return `${minutes} 分 ${seconds} 秒`;
+  if (seconds === 0) return t.durationMinutes(minutes);
+  return t.durationMinutesSeconds(minutes, seconds);
 }
 
-/** 结束时间：本地时区的「M月D日 HH:mm」，解析失败返回空串。 */
-export function formatTurnEndClock(iso: string): string {
+/** 结束时间：本地时区的「M月D日 HH:mm」或英文短日期，解析失败返回空串。 */
+export function formatTurnEndClock(iso: string, lang?: Lang): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return '';
   const hours = date.getHours().toString().padStart(2, '0');
   const minutes = date.getMinutes().toString().padStart(2, '0');
+  const activeLang = lang ?? (msg(timelineMessages) === timelineMessages.en ? 'en' : 'zh-Hans');
+  if (activeLang === 'en') {
+    const dayLabel = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' }).format(date);
+    return `${dayLabel} ${hours}:${minutes}`;
+  }
   return `${date.getMonth() + 1}月${date.getDate()}日 ${hours}:${minutes}`;
 }
 
 export const TurnFinishedBar: React.FC<{ stats: TurnFinishedStats }> = ({ stats }) => {
+  const t = useMessages(timelineMessages);
+  const lang = useLang();
   const parts: React.ReactNode[] = [];
-  const duration = formatTurnDuration(stats.durationMs);
-  if (duration) parts.push(<span key="duration">耗时 {duration}</span>);
-  if (stats.toolCount > 0) parts.push(<span key="tools">工具调用 {stats.toolCount} 次</span>);
+  const duration = formatTurnDuration(stats.durationMs, lang);
+  if (duration) parts.push(<span key="duration">{t.turnDurationLabel(duration)}</span>);
+  if (stats.toolCount > 0) parts.push(<span key="tools">{t.turnToolsCount(stats.toolCount)}</span>);
   if (stats.failedCount > 0) {
     parts.push(
       <span key="failed" className="text-[var(--danger-foreground)]">
-        失败 {stats.failedCount}
+        {t.turnFailedCount(stats.failedCount)}
       </span>
     );
   }
-  const clock = formatTurnEndClock(stats.endedAt);
-  if (clock) parts.push(<span key="clock">结束 {clock}</span>);
+  const clock = formatTurnEndClock(stats.endedAt, lang);
+  if (clock) parts.push(<span key="clock">{t.turnEndedAt(clock)}</span>);
   if (parts.length === 0) return null;
 
   return (

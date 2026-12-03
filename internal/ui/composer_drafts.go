@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"mcode/internal/fsutil"
+	"mcode/internal/locale"
 )
 
 // 草稿按会话隔离并在重启后恢复文本与附件。
@@ -106,7 +107,7 @@ func loadComposerDrafts() map[string]composerDraftRecord {
 func saveComposerDrafts(m map[string]composerDraftRecord) error {
 	path := composerDraftsPath()
 	if path == "" {
-		return errors.New("未找到 mcode 数据目录")
+		return errors.New(locale.T("cmpDraftsNoDataDir"))
 	}
 	dir := filepath.Dir(path)
 	blobDir := filepath.Join(dir, composerDraftAttachmentsDirName)
@@ -419,7 +420,7 @@ func (s *chatState) persistDraftsAsync() {
 		records := s.snapshotDraftRecordsLocked()
 		s.mu.Unlock()
 		if err := saveComposerDrafts(records); err != nil {
-			s.setToast("保存草稿失败: " + err.Error())
+			s.setToast(locale.T("cmpDraftsSaveFailed", "err", err.Error()))
 		}
 	}()
 }

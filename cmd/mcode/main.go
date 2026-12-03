@@ -24,6 +24,7 @@ import (
 	"mcode/internal/datadir"
 	"mcode/internal/git"
 	"mcode/internal/harness"
+	_ "mcode/internal/locale" // 注册界面文案目录
 	"mcode/internal/mcp"
 	"mcode/internal/providers/loginenv"
 	"mcode/internal/startuptrace"
@@ -235,6 +236,10 @@ func main() {
 		fatalExit("invalid config: %v", err)
 	}
 	startuptrace.Mark("config loaded")
+
+	// 英文放第一位：系统语言既不是中文也不是英文时回退到英文；文案源语言仍是 zh-Hans，缺译回退中文。
+	mygo.App.SetLanguages("en", "zh-Hans")
+	mcodeui.ApplyAppLanguage(cfg.Appearance)
 
 	lockedKeys := make(map[string]bool)
 	if setFlags["provider"] {

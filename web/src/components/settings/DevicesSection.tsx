@@ -8,19 +8,22 @@ import {
   useRemoteDeviceApi,
   type SessionDeviceEntry
 } from '../../context/remoteDeviceApi';
+import { useMessages } from '../../i18n/LanguageProvider';
+import { commonMessages } from '../../i18n/messages/common';
+import { settingsSectionsMessages } from '../../i18n/messages/settingsSections';
 import { formatRelativeTime } from '../../utils/date';
 import { ConfirmDialog } from '../ConfirmDialog';
 import { SettingsRow, SettingsSection } from './SettingsLayout';
 
 // 入口中文化，与桌面端 internal/ui/settings_remote.go:391 remoteEntryLabel 保持一致。
-function entryLabel(entry: SessionDeviceEntry['entry']): string {
+function entryLabel(entry: SessionDeviceEntry['entry'], t: ReturnType<typeof useMessages<typeof settingsSectionsMessages['zh-Hans']>>): string {
   switch (entry) {
     case 'tls':
-      return '域名 HTTPS';
+      return t.entryTls;
     case 'lan':
-      return '局域网 HTTP';
+      return t.entryLan;
     case 'tailscale':
-      return 'Tailscale';
+      return t.entryTailscale;
     default:
       return '';
   }
@@ -42,6 +45,8 @@ function platformText(device: SessionDeviceEntry): string {
 }
 
 export const DevicesSection: React.FC = () => {
+  const t = useMessages(settingsSectionsMessages);
+  const tc = useMessages(commonMessages);
   const { supported, list, revoke } = useRemoteDeviceApi();
   const changeVersion = useDevicesChangeVersion(supported);
 
@@ -64,11 +69,11 @@ export const DevicesSection: React.FC = () => {
       setError('');
     } catch (err) {
       if (requestRef.current !== reqID) return;
-      setError(err instanceof Error ? err.message : '获取已授权设备失败，请稍后重试');
+      setError(err instanceof Error ? err.message : t.loadDevicesFailed);
     } finally {
       if (requestRef.current === reqID) setLoading(false);
     }
-  }, [list, supported]);
+  }, [list, supported, t]);
 
   // 首次进入与收到 session.devices.changed 时都重新拉取
   useEffect(() => {
@@ -101,19 +106,19 @@ export const DevicesSection: React.FC = () => {
         await revoke(deviceID);
         await load();
       } catch (err) {
-        setActionError(err instanceof Error ? err.message : '撤销失败，请稍后重试');
+        setActionError(err instanceof Error ? err.message : t.revokeDeviceFailed);
       } finally {
         setBusyID(null);
       }
     },
-    [busyID, load, revoke]
+    [busyID, load, revoke, t]
   );
 
   if (!supported) return null;
 
   return (
-    <SettingsSection title="已授权设备">
-      {loading && orderedDevices.length === 0 && <SettingsRow desc="正在读取已授权设备…" />}
+    <SettingsSection title={t.authorizedDevicesTitle}>
+      {loading && orderedDevices.length === 0 && <SettingsRow desc={t.loadingDevices} />}
 
       {error && (
         <SettingsRow
@@ -125,7 +130,7 @@ export const DevicesSection: React.FC = () => {
               onClick={() => void load()}
               disabled={loading}
             >
-              <span>{loading ? '正在刷新' : '重试'}</span>
+              <span>{loading ? t.refreshing : tc.retry}</span>
             </button>
           }
         />
@@ -134,17 +139,17 @@ export const DevicesSection: React.FC = () => {
       {actionError && <SettingsRow error={actionError} />}
 
       {!loading && !error && orderedDevices.length === 0 && (
-        <SettingsRow desc="暂无已授权设备" />
+        <SettingsRow desc={t.noAuthorizedDevices} />
       )}
 
       {orderedDevices.map((device) => {
         const name = deviceDisplayName(device);
         const platform = platformText(device);
-        const entry = entryLabel(device.entry);
-        const meta = [platform, entry, device.online ? '在线' : '离线'].filter(Boolean).join(' · ');
+        const entry = entryLabel(device.entry, t);
+        const meta = [platform, entry, device.online ? t.online : t.offline].filter(Boolean).join(' · ');
         const pairedAt = formatRelativeTime(device.pairedAt);
         const lastSeenAt = formatRelativeTime(device.lastSeenAt);
-        const access = device.lastAddress ? `最后访问：${device.lastAddress}` : '';
+        const access = device.lastAddress ? t.lastAccessed(device.lastAddress) : '';
 
         return (
           <SettingsRow
@@ -161,7 +166,7 @@ export const DevicesSection: React.FC = () => {
                 <span className="truncate">{name}</span>
                 {device.current && (
                   <span className="shrink-0 rounded border border-[var(--border)] px-1 py-px text-mc-caption font-medium text-[var(--foreground-muted)]">
-                    本机
+                    {t.thisDevice}
                   </span>
                 )}
               </span>
@@ -170,8 +175,8 @@ export const DevicesSection: React.FC = () => {
               <span className="block space-y-0.5">
                 {meta && <span className="block">{meta}</span>}
                 <span className="block">
-                  {pairedAt ? `配对于 ${pairedAt}` : '配对时间未知'}
-                  {lastSeenAt ? ` · 最后活跃 ${lastSeenAt}` : ' · 暂无活跃记录'}
+                  {pairedAt ? t.pairedAt(pairedAt) : t.pairedTimeUnknown}
+                  {lastSeenAt ? t.lastActiveAt(lastSeenAt) : t.noRecentActivity}
                 </span>
                 {access && <span className="block">{access}</span>}
               </span>
@@ -183,9 +188,9 @@ export const DevicesSection: React.FC = () => {
                   className="settings-action settings-action--danger settings-inline-button"
                   onClick={() => setConfirmID(device.deviceID)}
                   disabled={busyID !== null}
-                  aria-label={`撤销设备 ${name}`}
+                  aria-label={t.revokeDeviceAria(name)}
                 >
-                  <span>{busyID === device.deviceID ? '正在撤销…' : '撤销'}</span>
+                  <span>{busyID === device.deviceID ? t.revoking : t.revoke}</span>
                 </button>
               )
             }
@@ -194,18 +199,18 @@ export const DevicesSection: React.FC = () => {
       })}
 
       <SettingsRow
-        desc="撤销后该设备需要重新扫码配对才能连接这台 Mac。本机的撤销入口在「此设备」里。"
+        desc={t.devicesHint}
       />
 
       <ConfirmDialog
         isOpen={confirmDevice !== null}
-        title="撤销设备授权"
+        title={t.revokeDialogTitle}
         message={
           confirmDevice
-            ? `「${deviceDisplayName(confirmDevice)}」将立即失去连接权限，需要重新配对才能使用。`
+            ? t.revokeDialogMessage(deviceDisplayName(confirmDevice))
             : ''
         }
-        confirmLabel="撤销"
+        confirmLabel={t.revoke}
         confirmVariant="danger"
         isLoading={busyID !== null}
         onConfirm={() => {

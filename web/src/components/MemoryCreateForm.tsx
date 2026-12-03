@@ -3,6 +3,9 @@
 // 并按 memory.create 的入参补上重要度（0~1）与写入空间（当前项目 / 全局）。
 
 import React, { useState } from 'react';
+import { msg } from '../i18n';
+import { useMessages } from '../i18n/LanguageProvider';
+import { memoryMessages } from '../i18n/messages/memory';
 import {
   useMemoryActions,
   type RemoteMemoryScope,
@@ -22,32 +25,24 @@ export const MEMORY_UNIT_TYPE_OPTIONS: RemoteMemoryUnitType[] = [
   'event'
 ];
 
-/** 类型的中文标签；桌面端还认 insight / digest，这里一并保留。 */
-const UNIT_TYPE_LABELS: Record<string, string> = {
-  fact: '事实',
-  insight: '洞见',
-  preference: '偏好',
-  decision: '决策',
-  plan: '计划',
-  procedure: '流程',
-  learning: '经验',
-  context: '背景',
-  event: '事件',
-  digest: '汇总'
-};
-
 /** 类型标签：搜索页与提议编辑区共用同一份映射。 */
-export function memoryUnitTypeLabel(unitType?: string): string {
+export function memoryUnitTypeLabel(unitType?: string, t = msg(memoryMessages)): string {
   const key = unitType?.trim() ?? '';
-  if (!key) return '未分类';
-  return UNIT_TYPE_LABELS[key] ?? key;
+  if (!key) return t.typeUncategorized;
+  const labels: Record<string, string> = {
+    fact: t.typeFact,
+    insight: t.typeInsight,
+    preference: t.typePreference,
+    decision: t.typeDecision,
+    plan: t.typePlan,
+    procedure: t.typeProcedure,
+    learning: t.typeLearning,
+    context: t.typeContext,
+    event: t.typeEvent,
+    digest: t.typeDigest
+  };
+  return labels[key] ?? key;
 }
-
-/** 写入空间选项与文案，与桌面端新建对话框一致。 */
-const SCOPE_OPTIONS: { value: RemoteMemoryScope; label: string }[] = [
-  { value: 'project', label: '当前项目' },
-  { value: 'global', label: '全局' }
-];
 
 /** 重要度默认值，与桌面端新建对话框的占位 0.5 一致。 */
 const DEFAULT_MEMORY_IMPORTANCE = 0.5;
@@ -74,6 +69,7 @@ export const MemoryCreateForm: React.FC<MemoryCreateFormProps> = ({
   projectName,
   onCreated
 }) => {
+  const t = useMessages(memoryMessages);
   const { createMemory, createSupported } = useMemoryActions(projectID);
   const [title, setTitle] = useState('');
   const [content, setContent] = useState('');
@@ -85,14 +81,19 @@ export const MemoryCreateForm: React.FC<MemoryCreateFormProps> = ({
 
   if (!createSupported) return null;
 
+  const scopeOptions: { value: RemoteMemoryScope; label: string }[] = [
+    { value: 'project', label: t.scopeProject },
+    { value: 'global', label: t.scopeGlobal }
+  ];
+
   const handleSubmit = async () => {
     if (busy) return;
     if (!projectID) {
-      setError('请先在顶部选择项目，再新建记忆');
+      setError(t.selectProjectFirst);
       return;
     }
     if (!title.trim()) {
-      setError('记忆标题不能为空');
+      setError(t.titleRequired);
       return;
     }
     setBusy(true);
@@ -101,9 +102,9 @@ export const MemoryCreateForm: React.FC<MemoryCreateFormProps> = ({
       await createMemory({ title: title.trim(), content, type: unitType, importance, scope });
       setTitle('');
       setContent('');
-      onCreated('已加入待审提议');
+      onCreated(t.addedToPending);
     } catch (err) {
-      setError(err instanceof Error ? err.message : '新建记忆失败，请稍后重试');
+      setError(err instanceof Error ? err.message : t.createMemoryFailed);
     } finally {
       setBusy(false);
     }
@@ -112,7 +113,7 @@ export const MemoryCreateForm: React.FC<MemoryCreateFormProps> = ({
   return (
     <div className="space-y-3 pb-2">
       <p className="text-xs text-[var(--foreground-muted)]">
-        手动记录一条记忆，来源记为「我」，加入待审列表后再确认写入。
+        {t.createHint}
       </p>
 
       {error && (
@@ -122,34 +123,34 @@ export const MemoryCreateForm: React.FC<MemoryCreateFormProps> = ({
       )}
 
       <div>
-        <span className="settings-label">记忆标题</span>
+        <span className="settings-label">{t.memoryTitleLabel}</span>
         <input
           className="settings-input"
           type="text"
           value={title}
           maxLength={200}
-          placeholder="例如：发布前先跑 web 的类型检查"
-          aria-label="记忆标题"
+          placeholder={t.memoryTitlePlaceholder}
+          aria-label={t.memoryTitleLabel}
           onChange={(event) => setTitle(event.target.value)}
         />
       </div>
 
       <div>
-        <span className="settings-label">正文</span>
+        <span className="settings-label">{t.contentLabel}</span>
         <textarea
           className="settings-input"
           style={MEMORY_TEXTAREA_STYLE}
           value={content}
           rows={6}
-          placeholder="写下结论、原因与适用场景…"
-          aria-label="记忆正文"
+          placeholder={t.contentPlaceholder}
+          aria-label={t.memoryContentAria}
           onChange={(event) => setContent(event.target.value)}
         />
       </div>
 
       <div>
-        <span className="settings-label">类型</span>
-        <div className="filter-row" role="group" aria-label="记忆类型">
+        <span className="settings-label">{t.typeLabel}</span>
+        <div className="filter-row" role="group" aria-label={t.memoryTypeAria}>
           {MEMORY_UNIT_TYPE_OPTIONS.map((value) => (
             <button
               key={value}
@@ -158,7 +159,7 @@ export const MemoryCreateForm: React.FC<MemoryCreateFormProps> = ({
               onClick={() => setUnitType(value)}
               className={`filter-chip ${unitType === value ? 'filter-chip--active' : ''}`}
             >
-              {memoryUnitTypeLabel(value)}
+              {memoryUnitTypeLabel(value, t)}
             </button>
           ))}
         </div>
@@ -166,7 +167,7 @@ export const MemoryCreateForm: React.FC<MemoryCreateFormProps> = ({
 
       <div>
         <div className="flex items-center justify-between gap-2">
-          <span className="settings-label">重要度</span>
+          <span className="settings-label">{t.importanceLabel}</span>
           <span className="text-xs text-[var(--foreground-muted)]">{importance.toFixed(1)}</span>
         </div>
         <input
@@ -175,7 +176,7 @@ export const MemoryCreateForm: React.FC<MemoryCreateFormProps> = ({
           max={1}
           step={0.1}
           value={importance}
-          aria-label="重要度"
+          aria-label={t.importanceLabel}
           className="w-full"
           style={{ accentColor: 'var(--primary)' }}
           onChange={(event) => setImportance(Number(event.target.value))}
@@ -183,9 +184,9 @@ export const MemoryCreateForm: React.FC<MemoryCreateFormProps> = ({
       </div>
 
       <div>
-        <span className="settings-label">写入空间</span>
-        <div className="filter-row" role="group" aria-label="写入空间">
-          {SCOPE_OPTIONS.map((option) => (
+        <span className="settings-label">{t.scopeLabel}</span>
+        <div className="filter-row" role="group" aria-label={t.scopeLabel}>
+          {scopeOptions.map((option) => (
             <button
               key={option.value}
               type="button"
@@ -198,7 +199,7 @@ export const MemoryCreateForm: React.FC<MemoryCreateFormProps> = ({
           ))}
         </div>
         <p className="mt-2 text-mc-caption text-[var(--foreground-muted)]">
-          {projectName ? `当前项目：${projectName}` : '未选择项目（全部项目视图）'}
+          {projectName ? t.currentProjectNamed(projectName) : t.noProjectSelectedView}
         </p>
       </div>
 
@@ -210,7 +211,7 @@ export const MemoryCreateForm: React.FC<MemoryCreateFormProps> = ({
           className="primary-button settings-inline-button shrink-0"
         >
           <PlusIcon className="h-3.5 w-3.5" />
-          {busy ? '提交中…' : '加入待审'}
+          {busy ? t.submitting : t.submitForReview}
         </button>
       </div>
     </div>

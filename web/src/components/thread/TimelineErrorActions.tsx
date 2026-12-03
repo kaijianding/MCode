@@ -1,4 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useMessages } from '../../i18n/LanguageProvider';
+import { threadMessages } from '../../i18n/messages/thread';
 import type { ThreadMessage } from '../ThreadTimeline';
 import {
   CAPACITY_RETRY_MAX,
@@ -32,6 +34,7 @@ export const TimelineErrorActions: React.FC<TimelineErrorActionsProps> = ({
   onContinue,
   threadID
 }) => {
+  const t = useMessages(threadMessages);
   const messageID = message.id ?? '';
   const retryThreadKey = threadID ?? '';
   const capacityKind = capacityNoticeKind(message);
@@ -127,17 +130,17 @@ export const TimelineErrorActions: React.FC<TimelineErrorActionsProps> = ({
     <div className="mt-2 flex flex-wrap items-center gap-2">
       {armed && (
         <span className="text-mc-caption text-[var(--foreground-muted)]">
-          {`将在 ${seconds} 秒后自动重试（第 ${attemptLabel}/${CAPACITY_RETRY_MAX} 次）`}
+          {t.autoRetryCountdown(seconds, attemptLabel, CAPACITY_RETRY_MAX)}
         </span>
       )}
       <button
         type="button"
         onClick={handleContinue}
         disabled={sending}
-        title="从中断处继续执行，不重发上一条消息"
+        title={t.continueFromInterruptTitle}
         className="inline-flex min-h-[28px] shrink-0 items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--card)] px-2.5 text-mc-caption font-semibold text-[var(--foreground)] transition hover:bg-[var(--user-bubble)] active:scale-95 disabled:opacity-40"
       >
-        {sending ? '继续中…' : '继续'}
+        {sending ? t.continuing : t.continueAction}
       </button>
       {armed && (
         <button
@@ -145,7 +148,7 @@ export const TimelineErrorActions: React.FC<TimelineErrorActionsProps> = ({
           onClick={handleCancelRetry}
           className="inline-flex min-h-[28px] shrink-0 items-center rounded-full px-2 text-mc-caption text-[var(--foreground-muted)] transition hover:text-[var(--foreground)] active:scale-95"
         >
-          取消自动重试
+          {t.cancelAutoRetry}
         </button>
       )}
     </div>

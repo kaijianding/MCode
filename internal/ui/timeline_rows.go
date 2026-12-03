@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui/markdown"
+	"mcode/internal/locale"
 )
 
 var (
@@ -289,10 +290,10 @@ func timelineItemTopGap(items []timelineItem, i int, _ float32) float32 {
 // 标题前缀只用于兼容旧会话，新会话按来源字段判定。
 var continuationStartPrefixes = []struct {
 	prefix string
-	label  string
+	label  func() string
 }{
-	{"Continued: ", "继续自"},
-	{"Branch: ", "分叉自"},
+	{"Continued: ", func() string { return locale.T("tlContinuedFrom") }},
+	{"Branch: ", func() string { return locale.T("tlBranchedFrom") }},
 }
 
 // continuationStartInfo 描述空转发/分叉会话的来源引导卡片内容。

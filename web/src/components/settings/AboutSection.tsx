@@ -5,6 +5,9 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useRemoteMeta } from '../../context/RemoteContext';
 import { isAppUpdateMethodNotFound, useRemoteAppUpdateApi, type RemoteAppUpdateApi } from '../../context/remoteAppUpdateApi';
+import { msg } from '../../i18n';
+import { useMessages } from '../../i18n/LanguageProvider';
+import { settingsSectionsMessages } from '../../i18n/messages/settingsSections';
 import type { AppUpdateStatus } from '../../types/generated';
 import { MarkdownView } from '../MarkdownView';
 import { SettingsRow, SettingsSection } from './SettingsLayout';
@@ -18,11 +21,12 @@ function pageBuildID(): string {
 const valueClass = 'text-sm font-medium break-all';
 
 export const AboutSection: React.FC = () => {
+  const t = useMessages(settingsSectionsMessages);
   const { capabilities } = useRemoteMeta();
   const api = useRemoteAppUpdateApi();
   const appVersion = capabilities?.appVersion?.trim() ?? '';
   // 宿主没带 appVersion 时说明对面版本过旧，直接说明而不是留空。
-  const appVersionText = appVersion || '未知（宿主版本过旧）';
+  const appVersionText = appVersion || t.appVersionUnknownOld;
   const webBuildID = capabilities?.webBuildID?.trim() || pageBuildID();
   const schemaVersion =
     typeof capabilities?.schemaVersion === 'number' ? String(capabilities.schemaVersion) : '';
@@ -58,6 +62,7 @@ export async function loadAboutUpdate(
   update: AboutUpdatePatch,
   cancelled: () => boolean = () => false
 ): Promise<void> {
+  const t = msg(settingsSectionsMessages);
   update({ unsupported: false, status: null, checked: false, error: '' });
   try {
     const result = await api.get();
@@ -65,7 +70,7 @@ export async function loadAboutUpdate(
   } catch (err) {
     if (cancelled()) return;
     if (isAppUpdateMethodNotFound(err)) update({ unsupported: true });
-    else update({ error: '读取更新状态失败' });
+    else update({ error: t.loadUpdateStatusFailed });
   }
 }
 
@@ -76,6 +81,7 @@ export async function runAboutUpdateAction(
   update: AboutUpdatePatch
 ): Promise<void> {
   if (state.busy || state.installing) return;
+  const t = msg(settingsSectionsMessages);
   if (state.status?.available && !state.status.installable) {
     if (state.status.url) window.open(state.status.url, '_blank');
     return;
@@ -85,14 +91,14 @@ export async function runAboutUpdateAction(
     if (state.status?.available && state.status.installable) {
       const result = await api.install();
       if (result.started) update({ installing: true });
-      else update({ error: '更新启动失败' });
+      else update({ error: t.startUpdateFailed });
     } else {
       const next = await api.check();
       update({ status: next, checked: true });
     }
   } catch (err) {
     if (isAppUpdateMethodNotFound(err)) update({ unsupported: true });
-    else update({ error: state.status?.available ? '更新失败' : '检查失败' });
+    else update({ error: state.status?.available ? t.updateFailed : t.checkUpdateFailed });
   } finally {
     update({ busy: false });
   }
@@ -106,25 +112,26 @@ export const AboutSectionContent: React.FC<{
   schemaVersion: string;
   onAction: () => void;
 }> = ({ state, appVersionText, webBuildID, schemaVersion, onAction }) => {
+  const t = useMessages(settingsSectionsMessages);
   const { status, unsupported, checked, busy, installing, error } = state;
 
   return (
-    <SettingsSection title="关于 MCode">
+    <SettingsSection title={t.aboutTitle}>
       <SettingsRow
         itemID="web-about-app-version"
-        title="版本号"
-        desc="Mac 端 mcode 的当前构建版本"
+        title={t.appVersionTitle}
+        desc={t.appVersionDesc}
         control={<span className={valueClass}>{appVersionText}</span>}
       />
       {!unsupported && (
         <>
           <SettingsRow
             itemID="web-about-update"
-            title="检查更新"
+            title={t.checkForUpdates}
             control={
               <div className="flex items-center gap-2">
                 <span className={valueClass} role={error ? 'alert' : undefined}>
-                  {error || (busy && !status?.available ? '检查中…' : status?.available ? status.latest : checked ? '已是最新' : '')}
+                  {error || (busy && !status?.available ? t.checking : status?.available ? status.latest : checked ? t.upToDate : '')}
                 </span>
                 <button
                   type="button"
@@ -132,7 +139,7 @@ export const AboutSectionContent: React.FC<{
                   onClick={onAction}
                   disabled={busy || installing || Boolean(status?.available && !status.installable && !status.url)}
                 >
-                  {installing ? '正在更新…' : status?.available ? (status.installable ? '更新' : '下载') : '检查'}
+                  {installing ? t.updating : status?.available ? (status.installable ? t.update : t.download) : t.check}
                 </button>
               </div>
             }
@@ -146,15 +153,15 @@ export const AboutSectionContent: React.FC<{
       )}
       <SettingsRow
         itemID="web-about-web-build"
-        title="Web 端构建号"
-        desc="当前页面资源对应的构建标识"
+        title={t.webBuildTitle}
+        desc={t.webBuildDesc}
         control={<span className={valueClass}>{webBuildID}</span>}
       />
       <SettingsRow
         itemID="web-about-schema-version"
-        title="协议版本"
-        desc="远程控制协议的 schemaVersion，两端不一致时需要一起更新"
-        control={<span className={valueClass}>{schemaVersion || '未知'}</span>}
+        title={t.schemaVersionTitle}
+        desc={t.schemaVersionDesc}
+        control={<span className={valueClass}>{schemaVersion || t.unknown}</span>}
       />
     </SettingsSection>
   );

@@ -8,8 +8,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/config"
+	"mcode/internal/locale"
 )
 
 // archivePageState 维护归档页的运行时会话缓存与弹窗交互状态。
@@ -115,7 +117,7 @@ func loadArchivedThreads(st *SettingsState) {
 	client := archiveClient(st)
 	if client == nil {
 		globalArchiveState.mu.Lock()
-		globalArchiveState.loadErr = "客户端不可用"
+		globalArchiveState.loadErr = locale.T("setExtClientUnavailable")
 		globalArchiveState.mu.Unlock()
 		if st != nil {
 			st.invalidate()
@@ -264,7 +266,7 @@ func deleteArchivedThread(st *SettingsState, target *Thread) {
 	go func() {
 		defer endArchiveRow(st, targetID)
 		if err := client.DeleteThread(targetID); err != nil {
-			setArchiveOpErr(st, "删除失败："+err.Error())
+			setArchiveOpErr(st, locale.T("setExtDeleteFailed", "err", err.Error()))
 			return
 		}
 		setArchiveOpErr(st, "")
@@ -335,11 +337,11 @@ func archiveThreadLabel(th Thread) string {
 func archiveDeleteAllResultText(deleted int, failed []string) string {
 	switch {
 	case len(failed) == 0:
-		return fmt.Sprintf("已删除全部 %d 个已归档会话", deleted)
+		return locale.T("setExtArchiveDeleteAllOk", "count", deleted)
 	case deleted == 0:
-		return fmt.Sprintf("删除失败：%d 个已归档会话都未被删除", len(failed))
+		return locale.T("setExtArchiveDeleteAllNone", "count", len(failed))
 	default:
-		return fmt.Sprintf("已删除 %d 个已归档会话，%d 个失败", deleted, len(failed))
+		return locale.T("setExtArchiveDeleteAllPartial", "deleted", deleted, "failed", len(failed))
 	}
 }
 
@@ -391,11 +393,11 @@ func archiveCountLabel(st *SettingsState) string {
 	globalArchiveState.mu.Unlock()
 	switch {
 	case !loaded && loadErr != "":
-		return "加载失败"
+		return locale.T("setExtLoadFailedShort")
 	case !loaded:
-		return "加载中"
+		return locale.T("setExtLoadingShort")
 	}
-	return fmt.Sprintf("%d 个", count)
+	return locale.T("setExtArchiveCount", "count", count)
 }
 
 // archivePageView 是归档页一帧所需的全部数据快照，渲染只读这些字段。
@@ -489,7 +491,7 @@ func restoreArchivedThread(st *SettingsState, client Client, target Thread) {
 	go func() {
 		defer endArchiveRow(st, targetID)
 		if err := client.SetThreadArchived(targetID, false); err != nil {
-			setArchiveOpErr(st, "恢复失败："+err.Error())
+			setArchiveOpErr(st, locale.T("setExtRestoreFailed", "err", err.Error()))
 			return
 		}
 		setArchiveOpErr(st, "")
@@ -554,20 +556,20 @@ func renderArchiveThreadRow(c *ui.Context, st *SettingsState, client Client, th 
 		}
 
 		Button(c.Key("btn-restore-"+th.ID), ButtonOpts{
-			Text:     "恢复",
+			Text:     locale.T("setExtRestoreBtn"),
 			Disabled: busy != "",
 			Loading:  busy == archiveBulkRestore,
-			Label:    "恢复会话 " + th.Title,
+			Label:    locale.T("setExtRestoreChatA11y", "title", th.Title),
 			Variant:  ButtonSecondary,
 			Size:     ControlMD,
 			OnClick:  func() { restoreArchivedThread(st, client, th) },
 		})
 
 		Button(c.Key("btn-delete-"+th.ID), ButtonOpts{
-			Text:     "删除",
+			Text:     locale.T("commonDelete"),
 			Disabled: busy != "",
 			Loading:  busy == archiveBulkDelete,
-			Label:    "删除会话 " + th.Title,
+			Label:    locale.T("setExtDeleteChatA11y", "title", th.Title),
 			Variant:  ButtonDanger,
 			Size:     ControlMD,
 			OnClick:  func() { requestArchiveDelete(st, th) },
@@ -590,10 +592,10 @@ func renderPageArchive(c *ui.Context, st *SettingsState) {
 			SearchField(c, TextFieldProps{
 				Key:         "archive-search",
 				Value:       &query,
-				Placeholder: "搜索已归档会话…",
-				Label:       "搜索已归档会话",
+				Placeholder: locale.T("setExtArchiveSearchPlaceholder"),
+				Label:       locale.T("setExtArchiveSearchA11y"),
 				Clearable:   true,
-				ClearLabel:  "清除搜索",
+				ClearLabel:  locale.T("setExtClearSearch"),
 				OnChange: func(val string) {
 					globalArchiveState.mu.Lock()
 					globalArchiveState.query = val
@@ -607,7 +609,7 @@ func renderPageArchive(c *ui.Context, st *SettingsState) {
 			if len(view.threads) > 0 {
 				Button(c.Key("btn-archive-delete-all"), ButtonOpts{
 					Icon:     IconTrash2(),
-					Text:     "全部删除",
+					Text:     locale.T("setExtDeleteAll"),
 					Variant:  ButtonDanger,
 					Size:     ControlMD,
 					Disabled: view.deletingAll,
@@ -616,14 +618,14 @@ func renderPageArchive(c *ui.Context, st *SettingsState) {
 			}
 		})
 
-	renderSettingsSection(c, "sec-archive-list", "已归档会话", func() {
+	renderSettingsSection(c, "sec-archive-list", locale.T("setExtArchivedChats"), func() {
 		if view.deletingAll {
 			ui.Row(c.Key("row-archive-deleting-all")).
 				Padding(settingsCompactPadX, Space5).
 				Gap(Space2).
 				AlignItems(ui.Center).
 				Children(func() {
-					LoadingIndicator(c, nil, "正在删除全部已归档会话…", IconSM)
+					LoadingIndicator(c, nil, locale.T("setExtArchiveDeletingAll"), IconSM)
 				})
 		}
 
@@ -647,13 +649,13 @@ func renderPageArchive(c *ui.Context, st *SettingsState) {
 				AlignItems(ui.Center).
 				Justify(ui.Center).
 				Children(func() {
-					ui.Text(c, "加载失败："+view.loadErr).
+					ui.Text(c, locale.T("setExtLoadFailed", "err", view.loadErr)).
 						FontSize(uiFont(TypeFootnote)).
 						TextColor(ThemeDanger(c)).
 						SingleLine()
 					Button(c.Key("btn-archive-retry"), ButtonOpts{
-						Text:    "重试",
-						Label:   "重新加载已归档会话",
+						Text:    locale.T("commonRetry"),
+						Label:   locale.T("setExtArchiveReloadA11y"),
 						Variant: ButtonSecondary,
 						Size:    ControlMD,
 						OnClick: func() { retryArchiveLoad(st) },
@@ -669,7 +671,7 @@ func renderPageArchive(c *ui.Context, st *SettingsState) {
 					AlignItems(ui.Center).
 					Justify(ui.Center).
 					Children(func() {
-						LoadingIndicator(c, nil, "加载中…", IconSM)
+						LoadingIndicator(c, nil, locale.T("commonLoading"), IconSM)
 					})
 			} else {
 				renderLoadError()
@@ -682,7 +684,7 @@ func renderPageArchive(c *ui.Context, st *SettingsState) {
 		}
 
 		if len(view.threads) == 0 {
-			EmptyState(c, EmptyStateProps{Key: "row-archive-empty", Icon: IconArchive(), Title: "暂无已归档会话"}).Padding(Space7, Space5)
+			EmptyState(c, EmptyStateProps{Key: "row-archive-empty", Icon: IconArchive(), Title: locale.T("setExtArchiveEmpty")}).Padding(Space7, Space5)
 			return
 		}
 
@@ -736,10 +738,14 @@ func (autoDormantControl) reset(cfg *config.Config) {
 
 func renderAutoDormantControl(c *ui.Context, st *SettingsState) {
 	days := st.cfg.Archive.AutoDormantDays()
-	options := []string{"关闭", "1 天", "3 天", "7 天", "14 天", "30 天"}
-	curOpt := "关闭"
+	offLabel := locale.T("setExtOff")
+	options := []string{offLabel}
+	for _, d := range []int{1, 3, 7, 14, 30} {
+		options = append(options, locale.T("setExtDaysCount", "count", d))
+	}
+	curOpt := offLabel
 	if days > 0 {
-		curOpt = fmt.Sprintf("%d 天", days)
+		curOpt = locale.T("setExtDaysCount", "count", days)
 		known := false
 		for _, opt := range options {
 			if opt == curOpt {
@@ -752,10 +758,10 @@ func renderAutoDormantControl(c *ui.Context, st *SettingsState) {
 		}
 	}
 	sel := ui.Select(c.Key("sel-auto-dormant-days"), &curOpt, options).
-		Label("自动休眠天数").Width(settingsFieldWidth)
+		Label(locale.T("setExtAutoDormantA11y")).Width(settingsFieldWidth)
 	if sel.Changed() {
 		val := 0
-		if curOpt != "关闭" {
+		if curOpt != offLabel {
 			fmt.Sscanf(curOpt, "%d", &val)
 		}
 		if val != days {
@@ -772,9 +778,9 @@ func renderArchiveDeleteModal(c *ui.Context, st *SettingsState, target *Thread, 
 		RenderConfirmDialog(c, ConfirmDialog{Key: modalDragArchiveDelete, Open: false})
 		return
 	}
-	desc := "确定要永久删除此会话吗？"
+	desc := locale.T("setExtArchiveDeleteOneBody")
 	if title := target.Title; title != "" {
-		desc = fmt.Sprintf("确定要永久删除会话 %q 吗？", title)
+		desc = locale.T("setExtArchiveDeleteNamedBody", "title", fmt.Sprintf("%q", title))
 	}
 	closeModal := func() {
 		globalArchiveState.mu.Lock()
@@ -790,10 +796,10 @@ func renderArchiveDeleteModal(c *ui.Context, st *SettingsState, target *Thread, 
 		Open:            *open,
 		Tone:            ConfirmDanger,
 		CancelAutoFocus: true,
-		Title:           "删除已归档会话",
+		Title:           locale.T("setExtArchiveDeleteTitle"),
 		Body:            desc,
-		ConfirmLabel:    "删除",
-		ConfirmA11y:     "确认删除单个已归档会话",
+		ConfirmLabel:    locale.T("commonDelete"),
+		ConfirmA11y:     locale.T("setExtArchiveDeleteOneConfirmA11y"),
 		OnConfirm: func() {
 			closeModal()
 			deleteArchivedThread(st, deleteTarget)
@@ -821,9 +827,9 @@ func renderArchiveDeleteAllModal(c *ui.Context, st *SettingsState, open *bool, c
 		Open:            *open,
 		Tone:            ConfirmDanger,
 		CancelAutoFocus: true,
-		Title:           "清空所有已归档会话",
-		Body:            fmt.Sprintf("确定要永久删除全部 %d 个已归档会话吗？", count),
-		ConfirmLabel:    "全部删除",
+		Title:           locale.T("setExtArchiveDeleteAllTitle"),
+		Body:            locale.T("setExtArchiveDeleteAllBody", "count", count),
+		ConfirmLabel:    locale.T("setExtDeleteAll"),
 		// startArchiveDeleteAll 内部会复位 deleteAllModal 并起 goroutine。
 		OnConfirm: func() { startArchiveDeleteAll(st) },
 		OnCancel:  closeModal,
@@ -850,11 +856,11 @@ func renderArchiveBulkDeleteModal(c *ui.Context, st *SettingsState, threads []Th
 		Open:            open,
 		Tone:            ConfirmDanger,
 		CancelAutoFocus: true,
-		Title:           fmt.Sprintf("删除 %d 个已归档会话", count),
-		Body:            "确定要永久删除选中的会话吗？",
-		ConfirmLabel:    "删除",
-		ConfirmA11y:     "确认删除已归档会话",
-		CancelA11y:      "取消删除已归档会话",
+		Title:           locale.T("setExtArchiveBulkDeleteTitle", "count", count),
+		Body:            locale.T("setExtArchiveBulkDeleteBody"),
+		ConfirmLabel:    locale.T("commonDelete"),
+		ConfirmA11y:     locale.T("setExtArchiveBulkDeleteConfirmA11y"),
+		CancelA11y:      locale.T("setExtArchiveBulkDeleteCancelA11y"),
 		OnConfirm: func() {
 			closeModal()
 			runArchiveBulk(st, archiveClient(st), archiveBulkDelete)
@@ -865,6 +871,10 @@ func renderArchiveBulkDeleteModal(c *ui.Context, st *SettingsState, threads []Th
 
 // archiveUnknownProjectName 是缺少项目信息时的分组名。
 const archiveUnknownProjectName = "未关联项目"
+
+func archiveUnknownProjectLabel() string {
+	return locale.T("setExtUnassignedProject")
+}
 
 // 批量操作的动作名。
 const (
@@ -896,7 +906,7 @@ func archiveFilterThreads(threads []Thread, projects map[string]string, query st
 	for _, th := range threads {
 		name := projects[th.ProjectID]
 		if name == "" {
-			name = archiveUnknownProjectName
+			name = archiveUnknownProjectLabel()
 		}
 		if strings.Contains(strings.ToLower(th.Title), q) || strings.Contains(strings.ToLower(name), q) {
 			out = append(out, th)
@@ -927,6 +937,7 @@ func clearArchiveGroupCache() {
 
 func archiveGroupFingerprint(threads []Thread, projects map[string]string) fpHash {
 	h := newFPHash()
+	h.str(i18n.Locale())
 	h.int(len(threads))
 	for _, th := range threads {
 		h.str(th.ID)
@@ -960,7 +971,7 @@ func archiveGroupByProject(threads []Thread, projects map[string]string) []archi
 		if !ok {
 			name := projects[id]
 			if name == "" {
-				name = archiveUnknownProjectName
+				name = archiveUnknownProjectLabel()
 			}
 			group = &archiveProjectGroup{projectID: id, name: name}
 			byID[id] = group
@@ -998,7 +1009,7 @@ func renderArchiveProjectGroupHeader(c *ui.Context, projectID, name string, coun
 				FontWeight(600).
 				TextColor(ThemeSecondaryText(c)).
 				SingleLine()
-			ui.Text(c, fmt.Sprintf("%d 个会话", count)).
+			ui.Text(c, locale.T("setExtArchiveGroupChats", "count", count)).
 				FontSize(uiFont(TypeFootnote)).
 				TextColor(ThemeSecondaryText(c)).
 				SingleLine()
@@ -1012,7 +1023,7 @@ func renderArchiveNoMatch(c *ui.Context) {
 		Padding(Space7, Space5).
 		AlignItems(ui.Center).
 		Children(func() {
-			ui.Text(c, "没有匹配的已归档会话").
+			ui.Text(c, locale.T("setExtArchiveNoMatch")).
 				FontSize(uiFont(TypeFootnote)).
 				TextColor(ThemeSecondaryText(c))
 		})
@@ -1079,14 +1090,14 @@ func renderArchiveBulkBar(c *ui.Context, st *SettingsState, threads []Thread, co
 		Gap(Space3).
 		AlignItems(ui.Center).
 		Children(func() {
-			ui.Text(c, fmt.Sprintf("已选 %d 项", count)).
+			ui.Text(c, locale.T("setExtPickedCount", "count", count)).
 				FontSize(uiFont(TypeFootnote)).
 				TextColor(ThemeSecondaryText(c)).
 				Grow(1)
 
 			Button(c.Key("btn-archive-bulk-select-all"), ButtonOpts{
-				Text:     "全选",
-				Label:    "批量全选",
+				Text:     locale.T("setExtArchiveBulkSelectAll"),
+				Label:    locale.T("setExtArchiveBulkSelectAllA11y"),
 				Variant:  ButtonSecondary,
 				Size:     ControlMD,
 				Disabled: running,
@@ -1095,8 +1106,8 @@ func renderArchiveBulkBar(c *ui.Context, st *SettingsState, threads []Thread, co
 				},
 			})
 			Button(c.Key("btn-archive-bulk-clear"), ButtonOpts{
-				Text:     "取消选择",
-				Label:    "批量取消选择",
+				Text:     locale.T("setExtArchiveBulkClear"),
+				Label:    locale.T("setExtArchiveBulkClearA11y"),
 				Variant:  ButtonSecondary,
 				Size:     ControlMD,
 				Disabled: disabled,
@@ -1105,8 +1116,8 @@ func renderArchiveBulkBar(c *ui.Context, st *SettingsState, threads []Thread, co
 				},
 			})
 			Button(c.Key("btn-archive-bulk-restore"), ButtonOpts{
-				Text:     "恢复",
-				Label:    "批量恢复",
+				Text:     locale.T("setExtRestoreBtn"),
+				Label:    locale.T("setExtArchiveBulkRestoreA11y"),
 				Loading:  running && action == archiveBulkRestore,
 				Variant:  ButtonPrimary,
 				Size:     ControlMD,
@@ -1116,8 +1127,8 @@ func renderArchiveBulkBar(c *ui.Context, st *SettingsState, threads []Thread, co
 				},
 			})
 			Button(c.Key("btn-archive-bulk-delete"), ButtonOpts{
-				Text:     "删除",
-				Label:    "批量删除",
+				Text:     locale.T("commonDelete"),
+				Label:    locale.T("setExtArchiveBulkDeleteA11y"),
 				Loading:  running && action == archiveBulkDelete,
 				Variant:  ButtonDanger,
 				Size:     ControlMD,
@@ -1154,17 +1165,23 @@ func renderArchiveBulkResult(c *ui.Context, text string, failed []string) {
 
 // archiveBulkResultText 汇总批量恢复/删除的结果文案，风格与「全部删除」保持一致。
 func archiveBulkResultText(action string, done int, failed []string) string {
-	verb := "恢复"
 	if action == archiveBulkDelete {
-		verb = "删除"
+		switch {
+		case len(failed) == 0:
+			return locale.T("setExtArchiveBulkDeleteOk", "count", done)
+		case done == 0:
+			return locale.T("setExtArchiveBulkDeleteNone", "count", len(failed))
+		default:
+			return locale.T("setExtArchiveBulkDeletePartial", "done", done, "failed", len(failed))
+		}
 	}
 	switch {
 	case len(failed) == 0:
-		return fmt.Sprintf("已%s %d 个已归档会话", verb, done)
+		return locale.T("setExtArchiveBulkRestoreOk", "count", done)
 	case done == 0:
-		return fmt.Sprintf("%s失败：%d 个已归档会话都未%s", verb, len(failed), verb)
+		return locale.T("setExtArchiveBulkRestoreNone", "count", len(failed))
 	default:
-		return fmt.Sprintf("已%s %d 个已归档会话，%d 个失败", verb, done, len(failed))
+		return locale.T("setExtArchiveBulkRestorePartial", "done", done, "failed", len(failed))
 	}
 }
 
@@ -1254,6 +1271,6 @@ func runArchiveBulkItem(client Client, action, threadID string) error {
 	case err := <-result:
 		return err
 	case <-ctx.Done():
-		return fmt.Errorf("等待超过 %s", archiveBulkTimeout)
+		return fmt.Errorf("%s", locale.T("setExtArchiveBulkTimeout", "timeout", archiveBulkTimeout.String()))
 	}
 }

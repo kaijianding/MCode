@@ -1,6 +1,9 @@
 // 转发到新会话确认弹窗：把整段对话上下文带入一个新会话
 
 import React, { useCallback, useImperativeHandle } from 'react';
+import { useMessages } from '../../i18n/LanguageProvider';
+import { commonMessages } from '../../i18n/messages/common';
+import { threadMessages } from '../../i18n/messages/thread';
 import type { ThreadMenuPageHandle } from './menu/menuPages';
 
 export interface ForwardConfirmDialogProps {
@@ -31,6 +34,8 @@ export const ForwardConfirmBody = React.forwardRef<ThreadMenuPageHandle, Forward
     },
     ref
   ) {
+    const t = useMessages(threadMessages);
+    const c = useMessages(commonMessages);
     const requestClose = useCallback(() => (isForwarding ? false : true), [isForwarding]);
 
     useImperativeHandle(ref, () => ({ requestClose }), [requestClose]);
@@ -46,7 +51,7 @@ export const ForwardConfirmBody = React.forwardRef<ThreadMenuPageHandle, Forward
       <div className="flex flex-col flex-1 min-h-0 min-w-0">
         <div className="space-y-2">
           <p className="text-xs text-[var(--foreground-muted)]">
-            把整段对话上下文带入一个新会话。长对话会被截断，运行中的快照可能不完整。
+            {t.forwardConfirmDesc}
           </p>
         </div>
         {forwardError && (
@@ -61,7 +66,7 @@ export const ForwardConfirmBody = React.forwardRef<ThreadMenuPageHandle, Forward
             disabled={isForwarding || shareActionsBlocked}
             className="flex-1 min-h-[44px] rounded-xl bg-[var(--primary)] text-white text-xs font-semibold disabled:opacity-40 transition active:scale-95"
           >
-            {isForwarding ? '转发中…' : '转发'}
+            {isForwarding ? t.forwarding : t.forward}
           </button>
           <button
             type="button"
@@ -69,7 +74,7 @@ export const ForwardConfirmBody = React.forwardRef<ThreadMenuPageHandle, Forward
             disabled={isForwarding}
             className="min-h-[44px] px-4 rounded-xl border border-[var(--border)] text-xs text-[var(--foreground-muted)] hover:bg-[var(--user-bubble)] transition active:scale-95"
           >
-            取消
+            {c.cancel}
           </button>
         </div>
       </div>

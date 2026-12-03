@@ -1,6 +1,6 @@
 package mcodeui
 
-import "strconv"
+import "mcode/internal/locale"
 
 // timelineUnreadLabelMax 是回到底部胶囊里显示的最大未读条数，超过它只显示「99+」。
 const timelineUnreadLabelMax = 99
@@ -89,9 +89,9 @@ func unreadJumpLabel(n int) string {
 		return ""
 	}
 	if n > timelineUnreadLabelMax {
-		return "99+ 条新消息"
+		return locale.T("tlUnreadOverMax")
 	}
-	return strconv.Itoa(n) + " 条新消息"
+	return locale.T("tlUnreadCount", "count", n)
 }
 
 // observe 推进指定会话的未读状态并返回当前未读数。

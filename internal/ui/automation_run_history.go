@@ -1,34 +1,51 @@
 package mcodeui
 
 import (
-	"fmt"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
+	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
 )
 
 var automationHistoryPopovers = make(map[*automationState]*struct{ filter, more bool })
 
 func automationRunStatus(status string) (string, string) {
-	return automationRunStatusDict(status)
+	switch status {
+	case "running":
+		return locale.T("swmAutoRunStatusRunning"), "running"
+	case "succeeded", "success", "completed":
+		return locale.T("swmAutoRunStatusSucceeded"), "succeeded"
+	case "failed", "error":
+		return locale.T("swmAutoRunStatusFailed"), "failed"
+	case "skipped":
+		return locale.T("swmAutoRunStatusSkipped"), "stopped"
+	case "stopped", "canceled", "cancelled":
+		return locale.T("swmAutoRunStatusStopped"), "stopped"
+	case "":
+		return locale.T("swmAutoRunStatusUnknown"), ""
+	default:
+		return status, ""
+	}
 }
 
 func automationRunTriggerBadge(run AutomationRun) string {
 	if run.Status == "skipped" {
-		return "已跳过"
+		return locale.T("swmAutoRunStatusSkipped")
 	}
 	switch run.Trigger {
 	case "catch_up":
 		if run.MissedCount > 0 {
-			return fmt.Sprintf("补跑 · 跳过 %d 次", run.MissedCount)
+			return locale.T("swmAutoTriggerCatchUpMissed", "count", run.MissedCount)
 		}
-		return "补跑"
+		return locale.T("swmAutoTriggerCatchUp")
 	case "manual":
-		return "手动"
+		return locale.T("swmAutoTriggerManual")
 	case "skipped":
-		return "已跳过"
+		return locale.T("swmAutoRunStatusSkipped")
 	}
 	return ""
 }
@@ -38,10 +55,13 @@ func automationRunDate(at, now time.Time) string {
 	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
 	day := time.Date(at.Year(), at.Month(), at.Day(), 0, 0, 0, 0, now.Location())
 	if day.Equal(today) {
-		return "今天"
+		return locale.T("swmDateToday")
 	}
 	if day.Equal(today.AddDate(0, 0, -1)) {
-		return "昨天"
+		return locale.T("swmDateYesterday")
+	}
+	if strings.HasPrefix(i18n.Locale(), "en") {
+		return i18n.FormatDate("en", at, i18n.DateOptions{Date: i18n.MediumStyle})
 	}
 	return at.Format("2006-01-02")
 }
@@ -49,7 +69,7 @@ func automationRunDate(at, now time.Time) string {
 func automationRunDuration(run AutomationRun) string {
 	if run.FinishedAt.IsZero() {
 		if run.Status == "running" {
-			return "运行中"
+			return locale.T("swmAutoRunStatusRunning")
 		}
 		return "—"
 	}
@@ -159,7 +179,7 @@ func renderAutomationRunHistory(c *ui.Context, s *chatState, as *automationState
 		if errText != "" {
 			ui.Row(c.Key("automation-runs-action-error")).FillWidth().Gap(Space2).Children(func() {
 				ui.Text(c, errText).FontSize(uiFont(TypeCaption)).TextColor(ThemeDanger(c)).Grow(1)
-				Button(c.Key("automation-runs-retry"), ButtonOpts{Text: "重试", Label: "重试", OnClick: retry, Variant: ButtonSecondary, Size: ControlXS})
+				Button(c.Key("automation-runs-retry"), ButtonOpts{Text: locale.T("commonRetry"), Label: locale.T("commonRetry"), OnClick: retry, Variant: ButtonSecondary, Size: ControlXS})
 			})
 		}
 		var selected *AutomationRun
@@ -173,20 +193,20 @@ func renderAutomationRunHistory(c *ui.Context, s *chatState, as *automationState
 			run := *selected
 			ui.Column(c.Key("automation-run-detail-" + run.ID)).FillWidth().Gap(Space3).Transition(motionTransition(c, ui.ElementTransition{Duration: DurBase, Enter: &ui.Motion{Opacity: 0}})).Children(func() {
 				ui.Row(c.Key("run-detail-header")).FillWidth().AlignItems(ui.Center).Gap(Space2).Children(func() {
-					Button(c.Key("run-detail-back"), ButtonOpts{Text: "← 运行记录", Label: "返回运行记录", OnClick: func() { automationMu.Lock(); as.openRunID = ""; automationMu.Unlock(); s.invalidate() }, Variant: ButtonGhost, Size: ControlXS})
+					Button(c.Key("run-detail-back"), ButtonOpts{Text: locale.T("swmAutoBackToRuns"), Label: locale.T("swmAutoBackToRunsA11y"), OnClick: func() { automationMu.Lock(); as.openRunID = ""; automationMu.Unlock(); s.invalidate() }, Variant: ButtonGhost, Size: ControlXS})
 					status, kind := automationRunStatus(run.Status)
 					ui.Text(c, status).TextColor(automationCardStatusColor(c, kind)).Grow(1)
-					Button(c.Key("run-again"), ButtonOpts{Text: "再次运行", Disabled: running, OnClick: func() { s.requestAutomationRun(selectedID) }, Variant: ButtonSecondary, Size: ControlXS})
+					Button(c.Key("run-again"), ButtonOpts{Text: locale.T("swmAutoRunAgain"), Disabled: running, OnClick: func() { s.requestAutomationRun(selectedID) }, Variant: ButtonSecondary, Size: ControlXS})
 					if run.ThreadID != "" {
-						Button(c.Key("run-open-thread-"+run.ID), ButtonOpts{Text: "打开会话", Label: "run-open-thread-" + run.ID, OnClick: func() { s.revealThread(run.ThreadID) }, Variant: ButtonSecondary, Size: ControlXS})
+						Button(c.Key("run-open-thread-"+run.ID), ButtonOpts{Text: locale.T("swmOpenThread"), Label: "run-open-thread-" + run.ID, OnClick: func() { s.revealThread(run.ThreadID) }, Variant: ButtonSecondary, Size: ControlXS})
 					}
-					IconButton(c.Key("run-detail-more"), IconButtonProps{Icon: IconMoreHorizontal(), Label: "运行详情更多操作", Variant: ButtonGhost, Size: ControlXS}).Menu(func(m *ui.Menu) {
-						if m.Item("复制运行 ID").Chosen() {
+					IconButton(c.Key("run-detail-more"), IconButtonProps{Icon: IconMoreHorizontal(), Label: locale.T("swmAutoRunDetailMoreA11y"), Variant: ButtonGhost, Size: ControlXS}).Menu(func(m *ui.Menu) {
+						if m.Item(locale.T("swmAutoCopyRunID")).Chosen() {
 							c.WriteClipboard(run.ID)
 						}
 					})
 				})
-				end := "运行中"
+				end := locale.T("swmAutoRunStatusRunning")
 				if !run.FinishedAt.IsZero() {
 					end = run.FinishedAt.Local().Format("2006-01-02 15:04:05")
 				} else if run.Status != "running" {
@@ -196,9 +216,9 @@ func renderAutomationRunHistory(c *ui.Context, s *chatState, as *automationState
 				if badge := automationRunTriggerBadge(run); badge != "" {
 					ui.Text(c, badge).FontSize(uiFont(TypeCaption)).TextColor(ThemeSecondaryText(c))
 				} else if run.Trigger == "scheduled" {
-					ui.Text(c, "计划").FontSize(uiFont(TypeCaption)).TextColor(ThemeSecondaryText(c))
+					ui.Text(c, locale.T("swmAutoSectionSchedule")).FontSize(uiFont(TypeCaption)).TextColor(ThemeSecondaryText(c))
 				}
-				for _, part := range []struct{ key, label, text string }{{"summary", "摘要", run.Summary}, {"error", "错误", run.Error}} {
+				for _, part := range []struct{ key, label, text string }{{"summary", locale.T("swmAutoRunSummary"), run.Summary}, {"error", locale.T("swmAutoRunError"), run.Error}} {
 					if part.text == "" {
 						continue
 					}
@@ -209,7 +229,7 @@ func renderAutomationRunHistory(c *ui.Context, s *chatState, as *automationState
 								ui.Icon(c, IconCircleX()).Size(IconSM, IconSM).TextColor(ThemeDanger(c))
 							}
 							ui.Text(c, part.label).Grow(1).FontSize(uiFont(TypeCaption)).TextColor(ThemeSecondaryText(c))
-							CopyButton(c, CopyButtonProps{Key: "run-copy-" + part.key, Label: "复制" + part.label, Text: "复制", Value: func() string { return part.text }})
+							CopyButton(c, CopyButtonProps{Key: "run-copy-" + part.key, Label: locale.T("swmAutoCopyPartA11y", "part", part.label), Text: locale.T("commonCopy"), Value: func() string { return part.text }})
 						})
 						ui.Text(c, part.text).FillWidth().Shrink(1).FontSize(uiFont(TypeBody)).TextColor(ThemePrimaryText(c)).Selectable()
 					})
@@ -218,33 +238,33 @@ func renderAutomationRunHistory(c *ui.Context, s *chatState, as *automationState
 			return
 		}
 		ui.Row(c.Key("automation-runs-header")).FillWidth().AlignItems(ui.Center).Gap(Space2).Children(func() {
-			filterLabel := "全部"
+			filterLabel := locale.T("swmAll")
 			if failedOnly {
-				filterLabel = "失败"
+				filterLabel = locale.T("swmAutoRunStatusFailed")
 			}
 			if unreadOnly || includeArchived {
 				filterLabel += " •"
 			}
-			filter := Button(c.Key("automation-runs-filter-trigger"), ButtonOpts{Text: filterLabel + " ▾", Label: "筛选运行记录", Variant: ButtonSecondary, Size: ControlXS, OnClick: func() { popovers.filter = true }})
+			filter := Button(c.Key("automation-runs-filter-trigger"), ButtonOpts{Text: filterLabel + " ▾", Label: locale.T("swmAutoFilterRunsA11y"), Variant: ButtonSecondary, Size: ControlXS, OnClick: func() { popovers.filter = true }})
 			appPopover(c.Key("automation-runs-filter-popover"), filter, &popovers.filter, nil, func() {
 				popoverCard(c, ui.Column(c.Key("automation-runs-filters"))).Padding(Space2).Gap(Space1).Children(func() {
 					for _, f := range []struct {
-						label  string
-						active bool
-						click  func()
+						keySuffix, label string
+						active           bool
+						click            func()
 					}{
-						{"全部", !failedOnly, func() { view.failedOnly = false }}, {"失败", failedOnly, func() { view.failedOnly = true }}, {"未读", unreadOnly, func() { view.unreadOnly = !view.unreadOnly }},
+						{"全部", locale.T("swmAll"), !failedOnly, func() { view.failedOnly = false }}, {"失败", locale.T("swmAutoRunStatusFailed"), failedOnly, func() { view.failedOnly = true }}, {"未读", locale.T("swmAutoUnread"), unreadOnly, func() { view.unreadOnly = !view.unreadOnly }},
 					} {
 						f := f
 						variant := ButtonGhost
 						if f.active {
 							variant = ButtonSecondary
 						}
-						Button(c.Key("automation-runs-filter-"+f.label), ButtonOpts{Text: f.label, Label: "筛选" + f.label, OnClick: func() { automationMu.Lock(); f.click(); automationMu.Unlock(); s.invalidate() }, Variant: variant, Size: ControlXS})
+						Button(c.Key("automation-runs-filter-"+f.keySuffix), ButtonOpts{Text: f.label, Label: locale.T("swmAutoFilterOptionA11y", "label", f.label), OnClick: func() { automationMu.Lock(); f.click(); automationMu.Unlock(); s.invalidate() }, Variant: variant, Size: ControlXS})
 					}
 					value := includeArchived
-					ui.Switch(c.Key("automation-runs-include-archived"), &value).Label("显示已归档")
-					ui.Text(c, "显示已归档").FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c))
+					ui.Switch(c.Key("automation-runs-include-archived"), &value).Label(locale.T("swmAutoShowArchived"))
+					ui.Text(c, locale.T("swmAutoShowArchived")).FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c))
 					if value != includeArchived {
 						automationMu.Lock()
 						as.includeArchived = value
@@ -256,25 +276,25 @@ func renderAutomationRunHistory(c *ui.Context, s *chatState, as *automationState
 				})
 			})
 			ui.Box(c).Grow(1)
-			more := IconButton(c.Key("automation-runs-more"), IconButtonProps{Icon: IconMoreHorizontal(), Label: "运行记录更多操作", Variant: ButtonGhost, Size: ControlXS, OnClick: func() { popovers.more = true }})
+			more := IconButton(c.Key("automation-runs-more"), IconButtonProps{Icon: IconMoreHorizontal(), Label: locale.T("swmAutoRunsMoreA11y"), Variant: ButtonGhost, Size: ControlXS, OnClick: func() { popovers.more = true }})
 			appPopover(c.Key("automation-runs-more-popover"), more, &popovers.more, nil, func() {
 				popoverCard(c, ui.Column(c.Key("automation-runs-more-menu"))).Padding(Space2).Gap(Space1).Children(func() {
-					Button(c.Key("automation-runs-mark-all-read"), ButtonOpts{Text: "全部标为已读", Label: "全部标为已读", Disabled: selectedUnread == 0, OnClick: func() { popovers.more = false; s.markAllAutomationRunsRead(selectedID) }, Variant: ButtonGhost, Size: ControlXS})
-					Button(c.Key("automation-runs-refresh"), ButtonOpts{Text: "刷新记录", Label: "刷新记录", Loading: runsLoading, OnClick: func() { popovers.more = false; s.loadAutomationRuns(selectedID) }, Variant: ButtonGhost, Size: ControlXS})
+					Button(c.Key("automation-runs-mark-all-read"), ButtonOpts{Text: locale.T("swmAutoMarkAllRead"), Label: locale.T("swmAutoMarkAllRead"), Disabled: selectedUnread == 0, OnClick: func() { popovers.more = false; s.markAllAutomationRunsRead(selectedID) }, Variant: ButtonGhost, Size: ControlXS})
+					Button(c.Key("automation-runs-refresh"), ButtonOpts{Text: locale.T("swmAutoRefreshRuns"), Label: locale.T("swmAutoRefreshRuns"), Loading: runsLoading, OnClick: func() { popovers.more = false; s.loadAutomationRuns(selectedID) }, Variant: ButtonGhost, Size: ControlXS})
 				})
 			})
 		})
 		if runsLoading && len(runs) == 0 {
-			LoadingIndicator(c, nil, "正在读取运行记录…", IconSM)
+			LoadingIndicator(c, nil, locale.T("swmAutoLoadingRuns"), IconSM)
 			return
 		}
 		if runsErr != "" {
-			ui.Text(c, "加载记录失败: "+runsErr).FontSize(uiFont(TypeCaption)).TextColor(ThemeDanger(c))
-			Button(c.Key("automation-runs-retry"), ButtonOpts{Text: "重试", OnClick: func() { s.loadAutomationRuns(selectedID) }, Variant: ButtonSecondary, Size: ControlXS})
+			ui.Text(c, locale.T("swmAutoLoadRunsFailed", "err", runsErr)).FontSize(uiFont(TypeCaption)).TextColor(ThemeDanger(c))
+			Button(c.Key("automation-runs-retry"), ButtonOpts{Text: locale.T("commonRetry"), OnClick: func() { s.loadAutomationRuns(selectedID) }, Variant: ButtonSecondary, Size: ControlXS})
 			return
 		}
 		if len(runs) == 0 {
-			ui.Text(c, "暂无运行记录").FontSize(uiFont(TypeCaption)).TextColor(ThemeSecondaryText(c))
+			ui.Text(c, locale.T("swmAutoNoRuns")).FontSize(uiFont(TypeCaption)).TextColor(ThemeSecondaryText(c))
 			return
 		}
 		ordered := sortedAutomationRuns(selectedID, runs)
@@ -303,7 +323,7 @@ func renderAutomationRunHistory(c *ui.Context, s *chatState, as *automationState
 						s.markAutomationRunRead(selectedID, run.ID)
 					}
 				}
-				row := ui.Column(c.Key("run-item-"+run.ID)).Focusable().Label("运行记录 "+run.ID).FillWidth().Padding(Space2, Space3).Radius(RadiusSM).Gap(Space1).Transition(motionListItem(c))
+				row := ui.Column(c.Key("run-item-"+run.ID)).Focusable().Label(locale.T("swmAutoRunItemA11y", "id", run.ID)).FillWidth().Padding(Space2, Space3).Radius(RadiusSM).Gap(Space1).Transition(motionListItem(c))
 				if row.Hovered() {
 					row.Background(ThemeHover(c))
 				}
@@ -325,7 +345,7 @@ func renderAutomationRunHistory(c *ui.Context, s *chatState, as *automationState
 						status, kind := automationRunStatus(run.Status)
 						ui.Row(c.Key("run-status-" + run.ID)).Shrink(0).AlignItems(ui.Center).Gap(Space2).Children(func() {
 							if unread {
-								StatusDot(c, "run-unread-dot-"+run.ID, StatusAttention, "未读运行记录")
+								StatusDot(c, "run-unread-dot-"+run.ID, StatusAttention, locale.T("swmAutoUnreadRunA11y"))
 							}
 							icon := IconCircleSmall()
 							switch kind {
@@ -349,7 +369,7 @@ func renderAutomationRunHistory(c *ui.Context, s *chatState, as *automationState
 							ui.Text(c, run.StartedAt.Local().Format("15:04")).FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c))
 						})
 						duration := automationRunDuration(run)
-						if duration == "运行中" {
+						if run.FinishedAt.IsZero() && run.Status == "running" {
 							duration = "—"
 						}
 						ui.Row(c.Key("run-duration-" + run.ID)).Shrink(0).Children(func() { ui.Text(c, duration).FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c)) })
@@ -358,14 +378,14 @@ func renderAutomationRunHistory(c *ui.Context, s *chatState, as *automationState
 						} else {
 							renderSummary()
 						}
-						IconButton(c.Key("run-more-"+run.ID), IconButtonProps{Icon: IconMoreHorizontal(), Label: "运行记录更多操作 " + run.ID, Variant: ButtonGhost, Size: ControlXS}).Menu(func(m *ui.Menu) {
-							if m.Item("查看详情").Chosen() {
+						IconButton(c.Key("run-more-"+run.ID), IconButtonProps{Icon: IconMoreHorizontal(), Label: locale.T("swmAutoRunMoreItemA11y", "id", run.ID), Variant: ButtonGhost, Size: ControlXS}).Menu(func(m *ui.Menu) {
+							if m.Item(locale.T("swmViewDetails")).Chosen() {
 								open()
 							}
-							if m.Item("归档").Disabled(archived).Chosen() {
+							if m.Item(locale.T("swmArchive")).Disabled(archived).Chosen() {
 								s.setAutomationRunArchived(run.ID, true)
 							}
-							if m.Item("取消归档").Disabled(!archived).Chosen() {
+							if m.Item(locale.T("swmUnarchive")).Disabled(!archived).Chosen() {
 								s.setAutomationRunArchived(run.ID, false)
 							}
 						})
@@ -376,10 +396,10 @@ func renderAutomationRunHistory(c *ui.Context, s *chatState, as *automationState
 				})
 			}
 			if shown == 0 {
-				ui.Text(c, "无匹配").FontSize(uiFont(TypeCaption)).TextColor(ThemeSecondaryText(c))
+				ui.Text(c, locale.T("swmAutoNoMatchingRuns")).FontSize(uiFont(TypeCaption)).TextColor(ThemeSecondaryText(c))
 			}
 			if len(runs) >= 100 {
-				ui.Text(c, "仅显示最近 100 条").FontSize(uiFont(TypeCaption)).TextColor(ThemeSecondaryText(c))
+				ui.Text(c, locale.T("swmAutoRecentLimitHint")).FontSize(uiFont(TypeCaption)).TextColor(ThemeSecondaryText(c))
 			}
 		})
 	})

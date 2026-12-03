@@ -13,11 +13,21 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/config"
+	"mcode/internal/locale"
 )
 
 var sheetThemes = settingsSheet{
-	ID: "themes", Title: "主题", Body: renderThemesSheet, Footer: func(c *ui.Context, st *SettingsState) { renderThemeActions(c, st, getThemesSheetState(st)) },
+	ID: "themes", Title: "主题", TitleKey: "setCoreSheetThemes", Body: renderThemesSheet, Footer: func(c *ui.Context, st *SettingsState) { renderThemeActions(c, st, getThemesSheetState(st)) },
 	Sections: []settingsSection{{ID: "themes.editor", Rows: []setting{{ID: "block-themes", Control: customFullWidth(renderThemesSheet)}}}},
+}
+
+var themeFontTitleKeys = []string{
+	"setCoreThemeFontSidebar",
+	"setCoreThemeFontConversation",
+	"setCoreThemeFontInterface",
+	"setCoreThemeFontCode",
+	"setCoreThemeFontTerminal",
+	"setCoreThemeFontEditor",
 }
 
 func init() { settingsTreeSheetDefs = append(settingsTreeSheetDefs, sheetThemes) }
@@ -82,7 +92,7 @@ const themeFileSizeLimit = 1 << 20
 
 // pickThemeFileDialog 唤起系统文件选择器并返回所选主题文件路径；取消时 ok 为 false。测试可替换。
 var pickThemeFileDialog = func() (string, bool, error) {
-	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Title: "选择主题文件"})
+	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Title: locale.T("setCoreThemePickFileTitle")})
 	if err != nil {
 		return "", false, err
 	}
@@ -96,7 +106,9 @@ var pickThemeFileDialog = func() (string, bool, error) {
 func importSheetThemeFromFile(st *SettingsState, page *themesSheetState) {
 	picker := pickThemeFileDialog
 	if picker == nil {
-		picker = func() (string, bool, error) { return "", false, errors.New("文件选择器不可用") }
+		picker = func() (string, bool, error) {
+			return "", false, errors.New(locale.T("setCoreThemeFilePickerUnavailable"))
+		}
 	}
 	go func() {
 		fail := func() {
@@ -164,7 +176,7 @@ func themesPage(st *SettingsState, c *ui.Context) *themesSheetState {
 	page := getThemesSheetState(st)
 	// 文件导入的 atomic 标记与待应用主题在主线程消费。
 	if atomic.CompareAndSwapInt32(&page.fileImportFailed, 1, 0) {
-		page.message = "无法导入"
+		page.message = locale.T("setCoreThemeImportFailed")
 		page.messageUntil = c.Now().Add(2 * time.Second)
 	}
 	if pending, _ := page.pendingFileTheme.Load().(*config.ThemeDef); pending != nil {
@@ -192,7 +204,7 @@ func renderThemeTiles(c *ui.Context, st *SettingsState, page *themesSheetState) 
 			renderThemeListItem(c, st, page, id)
 		}
 		// 两个菜单共用 trigger 作锚点，不能同时打开（mygo#2634）
-		trigger := ui.ButtonBase(c.Key("theme-add-menu")).Label("添加主题").Radius(RadiusMD).Cursor(ui.CursorPointer).OnClick(func() { page.menuOpen = true; page.piMenuOpen = false })
+		trigger := ui.ButtonBase(c.Key("theme-add-menu")).Label(locale.T("setCoreThemeAddMenu")).Radius(RadiusMD).Cursor(ui.CursorPointer).OnClick(func() { page.menuOpen = true; page.piMenuOpen = false })
 		if trigger.Hovered() {
 			trigger.Background(ThemeHover(c))
 		}
@@ -203,21 +215,21 @@ func renderThemeTiles(c *ui.Context, st *SettingsState, page *themesSheetState) 
 			ui.Box(c).Size(settingsPreviewTileW, settingsPreviewTileH).Radius(RadiusMD).Border(Hairline, ThemeBorder(c)).Center().Children(func() { ui.Text(c, "+").FontSize(uiFont(TypeHeading)).TextColor(ThemeSecondaryText(c)) })
 		})
 		PopoverCard(c, trigger, PopoverProps{Key: "theme-add-popover", Open: &page.menuOpen}, func() {
-			Button(c, ButtonOpts{Key: "theme-add", Text: "新增", Variant: ButtonGhost, OnClick: func() { page.menuOpen = false; addSheetTheme(st, page) }})
-			Button(c, ButtonOpts{Key: "theme-import", Text: "从剪贴板导入", Variant: ButtonGhost, OnClick: func() {
+			Button(c, ButtonOpts{Key: "theme-add", Text: locale.T("setCoreThemeAddNew"), Variant: ButtonGhost, OnClick: func() { page.menuOpen = false; addSheetTheme(st, page) }})
+			Button(c, ButtonOpts{Key: "theme-import", Text: locale.T("setCoreThemeImportClipboard"), Variant: ButtonGhost, OnClick: func() {
 				page.menuOpen = false
 				if !importSheetTheme(st, page, mygo.Clipboard.ReadText()) {
-					page.message = "无法导入"
+					page.message = locale.T("setCoreThemeImportFailed")
 					page.messageUntil = c.Now().Add(2 * time.Second)
 				} else {
 					page.message = ""
 				}
 			}})
-			Button(c, ButtonOpts{Key: "theme-import-file", Text: "从文件导入", Variant: ButtonGhost, OnClick: func() {
+			Button(c, ButtonOpts{Key: "theme-import-file", Text: locale.T("setCoreThemeImportFile"), Variant: ButtonGhost, OnClick: func() {
 				page.menuOpen = false
 				importSheetThemeFromFile(st, page)
 			}})
-			Button(c, ButtonOpts{Key: "theme-import-pi", Text: "导入pi主题", Variant: ButtonGhost, OnClick: func() {
+			Button(c, ButtonOpts{Key: "theme-import-pi", Text: locale.T("setCoreThemeImportPi"), Variant: ButtonGhost, OnClick: func() {
 				page.menuOpen = false
 				page.piThemes = listPiThemeFiles()
 				page.piMenuOpen = true
@@ -225,7 +237,7 @@ func renderThemeTiles(c *ui.Context, st *SettingsState, page *themesSheetState) 
 		})
 		PopoverCard(c, trigger, PopoverProps{Key: "theme-import-pi-popover", Open: &page.piMenuOpen}, func() {
 			if len(page.piThemes) == 0 {
-				Button(c, ButtonOpts{Key: "theme-pi-empty", Text: "没有主题", Variant: ButtonGhost, Disabled: true})
+				Button(c, ButtonOpts{Key: "theme-pi-empty", Text: locale.T("setCoreThemePiEmpty"), Variant: ButtonGhost, Disabled: true})
 				return
 			}
 			for _, item := range page.piThemes {
@@ -233,7 +245,7 @@ func renderThemeTiles(c *ui.Context, st *SettingsState, page *themesSheetState) 
 				Button(c, ButtonOpts{Key: "theme-pi-file-" + item.path, Text: item.name, Variant: ButtonGhost, OnClick: func() {
 					page.piMenuOpen = false
 					if !importPiThemeFile(st, page, item.path) {
-						page.message = "无法导入"
+						page.message = locale.T("setCoreThemeImportFailed")
 						page.messageUntil = c.Now().Add(2 * time.Second)
 					} else {
 						page.message = ""
@@ -251,17 +263,19 @@ func renderThemesSheet(c *ui.Context, st *SettingsState) {
 	ui.Column(c.Key("themes-editor")).FillWidth().Gap(settingsSectionGap).Children(func() {
 		renderThemeTiles(c, st, page)
 		if !config.IsBuiltinTheme(id) {
-			renderSettingsSection(c, "theme-name-section", "", func() { renderSettingRow(c, "row-theme-name", "名称", func() { renderThemeName(c, st, page, id) }) })
+			renderSettingsSection(c, "theme-name-section", "", func() {
+				renderSettingRow(c, "row-theme-name", locale.T("setCoreThemeRowName"), func() { renderThemeName(c, st, page, id) })
+			})
 		}
 		for _, section := range colorSections {
-			renderSettingsSection(c, "theme-section-"+section.title, section.title, func() {
+			renderSettingsSection(c, "theme-section-"+section.title, locale.T(section.titleKey), func() {
 				renderColorSectionRows(c, st, page, id, section)
 				if section.title == "强调" {
 					renderSettingsDivider(c, "theme-divider-system")
-					renderSettingRow(c, "row-theme-accent-system", "跟随系统", func() {
+					renderSettingRow(c, "row-theme-accent-system", locale.T("commonSystem"), func() {
 						theme, _ := st.cfg.Appearance.ThemeByID(id)
 						follows := theme.Colors["accent"] == config.ThemeAccentSystem
-						Switch(c, "theme-accent-system", &follows, "强调色跟随系统", func(on bool) {
+						Switch(c, "theme-accent-system", &follows, locale.T("setCoreThemeAccentSystemA11y"), func(on bool) {
 							mutateTheme(st, func(a *config.AppearanceConfig) {
 								if on {
 									_ = a.SetThemeColor(id, "accent", config.ThemeAccentSystem)
@@ -274,13 +288,13 @@ func renderThemesSheet(c *ui.Context, st *SettingsState) {
 				}
 			})
 		}
-		renderSettingsSection(c, "theme-fonts", "字号", func() {
-			titles := []string{"侧栏", "对话", "界面", "代码", "终端", "编辑器"}
+		renderSettingsSection(c, "theme-fonts", locale.T("setCoreThemeSecFontSize"), func() {
 			for i, key := range config.ThemeFontKeys {
 				if i > 0 {
 					renderSettingsDivider(c, "theme-font-divider-"+key)
 				}
-				renderSettingRow(c, "row-theme-font-"+key, titles[i], func() { renderThemeFont(c, st, page, id, key, titles[i]) })
+				title := locale.T(themeFontTitleKeys[i])
+				renderSettingRow(c, "row-theme-font-"+key, title, func() { renderThemeFont(c, st, page, id, key, title) })
 			}
 		})
 	})
@@ -292,7 +306,7 @@ func themeFeedbackFade(c *ui.Context) ui.ElementTransition {
 }
 
 func renderThemeListItem(c *ui.Context, st *SettingsState, page *themesSheetState, id string) {
-	name := st.cfg.Appearance.ThemeDisplayName(id)
+	name := themeDisplayName(st.cfg.Appearance, id)
 	palette := resolvePalette(st.cfg.Appearance, id)
 	selected := page.editingID == id
 	button := ui.ButtonBase(c.Key("theme-list-" + id)).Label(name).AccessSelected(selected).Radius(RadiusMD).Cursor(ui.CursorPointer).OnClick(func() { page.editingID = id; st.invalidate() }).Transition(motionFeedback(c))
@@ -341,7 +355,7 @@ func renderThemeName(c *ui.Context, st *SettingsState, page *themesSheetState, i
 			mutateTheme(st, func(a *config.AppearanceConfig) { a.RenameTheme(id, name) })
 		}
 	}
-	TextField(c, TextFieldProps{Key: "theme-name-" + id, Value: &draft.name, Label: "主题名称", OnChange: func(v string) { draft.name = v }, OnSubmit: submit, OnFocusChange: func(focused bool) {
+	TextField(c, TextFieldProps{Key: "theme-name-" + id, Value: &draft.name, Label: locale.T("setCoreThemeNameLabel"), OnChange: func(v string) { draft.name = v }, OnSubmit: submit, OnFocusChange: func(focused bool) {
 		if draft.focused && !focused {
 			submit(draft.name)
 		}
@@ -363,7 +377,7 @@ func renderThemeFont(c *ui.Context, st *SettingsState, page *themesSheetState, i
 		page.fonts[valueKey] = input
 	}
 	*input = float64(value)
-	if settingsSlider(c, "theme-font-"+key, input, float64(lower), float64(upper), title+"字号") {
+	if settingsSlider(c, "theme-font-"+key, input, float64(lower), float64(upper), locale.T("setCoreThemeFontSliderLabel", "title", title)) {
 		next := int(math.Round(*input))
 		mutateTheme(st, func(a *config.AppearanceConfig) { _ = a.SetThemeFont(id, key, next) })
 	}
@@ -379,7 +393,7 @@ func renderThemeReset(c *ui.Context, key, title string, changed bool, reset func
 		ui.Box(c.Key(key+"-spacer")).Size(Space6, Space6).Shrink(0)
 		return
 	}
-	IconButton(c, IconButtonProps{Key: key, Icon: IconRefreshCw(), Label: "还原" + title, Tooltip: "还原", Size: Space6, Variant: ButtonGhost, OnClick: reset}).Transition(themeFeedbackFade(c))
+	IconButton(c, IconButtonProps{Key: key, Icon: IconRefreshCw(), Label: locale.T("setCoreThemeResetItem", "title", title), Tooltip: locale.T("setCoreThemeReset"), Size: Space6, Variant: ButtonGhost, OnClick: reset}).Transition(themeFeedbackFade(c))
 }
 
 func renderThemeActions(c *ui.Context, st *SettingsState, page *themesSheetState) {
@@ -391,12 +405,12 @@ func renderThemeActions(c *ui.Context, st *SettingsState, page *themesSheetState
 			c.After(page.messageUntil.Sub(c.Now()))
 		}
 		if !config.IsBuiltinTheme(id) {
-			Button(c, ButtonOpts{Key: "theme-delete", Text: "删除主题", Variant: ButtonDanger, OnClick: func() { page.confirm = "delete"; page.confirmID = id }})
+			Button(c, ButtonOpts{Key: "theme-delete", Text: locale.T("setCoreThemeDelete"), Variant: ButtonDanger, OnClick: func() { page.confirm = "delete"; page.confirmID = id }})
 		}
 		ui.Spacer(c)
-		exportLabel := "导出"
+		exportLabel := locale.T("setCoreThemeExport")
 		if c.Now().Before(page.copiedUntil) {
-			exportLabel = "已复制"
+			exportLabel = locale.T("commonCopied")
 			c.After(page.copiedUntil.Sub(c.Now()))
 		}
 		Button(c, ButtonOpts{Key: "theme-export", Text: exportLabel, Variant: ButtonSecondary, OnClick: func() {
@@ -405,7 +419,7 @@ func renderThemeActions(c *ui.Context, st *SettingsState, page *themesSheetState
 				page.copiedUntil = c.Now().Add(2 * time.Second)
 			}
 		}})
-		Button(c, ButtonOpts{Key: "theme-reset", Text: "还原此主题", Variant: ButtonSecondary, Disabled: len(theme.Colors) == 0 && len(theme.Fonts) == 0, OnClick: func() { page.confirm = "reset"; page.confirmID = id }})
+		Button(c, ButtonOpts{Key: "theme-reset", Text: locale.T("setCoreThemeResetAll"), Variant: ButtonSecondary, Disabled: len(theme.Colors) == 0 && len(theme.Fonts) == 0, OnClick: func() { page.confirm = "reset"; page.confirmID = id }})
 
 	})
 }
@@ -414,13 +428,13 @@ func renderThemeConfirm(c *ui.Context, st *SettingsState, page *themesSheetState
 	deleting := page.confirm == "delete"
 	tone := ConfirmDanger
 	cancelAutoFocus := false
-	title := "还原此主题"
-	body := "还原此主题的颜色与字号？"
-	label := "还原"
+	title := locale.T("setCoreThemeResetAll")
+	body := locale.T("setCoreThemeResetConfirmBody")
+	label := locale.T("setCoreThemeReset")
 	if deleting {
-		title = "删除主题"
-		body = "删除此主题？"
-		label = "删除"
+		title = locale.T("setCoreThemeDelete")
+		body = locale.T("setCoreThemeDeleteConfirmBody")
+		label = locale.T("commonDelete")
 		cancelAutoFocus = true
 	}
 	RenderConfirmDialog(c, ConfirmDialog{Key: "theme-confirm", Open: page.confirm != "", Tone: tone, CancelAutoFocus: cancelAutoFocus, Title: title, Body: body, ConfirmLabel: label, OnCancel: func() { page.confirm = "" }, OnConfirm: func() {

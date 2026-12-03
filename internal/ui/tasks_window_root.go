@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
 )
 
 func buildTasksRoot(client Client, opts ...Option) (*chatState, func(*ui.Context)) {
@@ -36,7 +37,7 @@ func tasksRootView(s *chatState) func(*ui.Context) {
 					cancel()
 					s.updateWorkspace(func() {
 						if err != nil {
-							s.setToast("获取项目失败: " + err.Error())
+							s.setToast(locale.T("sideTasksGetProjectsFailed", "err", err.Error()))
 							return
 						}
 						s.mu.Lock()

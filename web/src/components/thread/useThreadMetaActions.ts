@@ -1,6 +1,8 @@
 // 会话元数据动作：重命名、重新生成标题、置顶、休眠、归档/取消归档与编排开关。
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useMessages } from '../../i18n/LanguageProvider';
+import { threadMessages } from '../../i18n/messages/thread';
 import type { RemoteThreadSummary } from '../../types/contract';
 import type { RemoteContextType } from '../../context/remoteTypes';
 import { useRemoteStatic } from '../../context/RemoteContext';
@@ -32,6 +34,7 @@ export function useRegenerateThreadTitle(params: {
   threadID: string;
   onUpdated?: (title: string) => void;
 }): UseRegenerateThreadTitleResult {
+  const t = useMessages(threadMessages);
   const { threadID, onUpdated } = params;
   const { regenerateThreadTitle: regenerate } = useRemoteStatic();
   const [isRegeneratingTitle, setIsRegeneratingTitle] = useState(false);
@@ -49,18 +52,18 @@ export function useRegenerateThreadTitle(params: {
       const result = await regenerate(threadID);
       const title = result.title?.trim();
       if (!title) {
-        setRegenerateTitleError('宿主没有返回新的标题');
+        setRegenerateTitleError(t.hostNoNewTitle);
         return null;
       }
       onUpdatedRef.current?.(title);
       return title;
     } catch (err) {
-      setRegenerateTitleError(err instanceof Error ? err.message : '重新生成标题失败');
+      setRegenerateTitleError(err instanceof Error ? err.message : t.regenerateTitleFailed);
       return null;
     } finally {
       setIsRegeneratingTitle(false);
     }
-  }, [isRegeneratingTitle, regenerate, threadID]);
+  }, [isRegeneratingTitle, regenerate, t, threadID]);
 
   return { isRegeneratingTitle, regenerateTitleError, regenerateTitle };
 }
@@ -89,6 +92,7 @@ export function useThreadMetaActions({
   setSwarmEnabled,
   onSwarmToggled
 }: UseThreadMetaActionsParams) {
+  const t = useMessages(threadMessages);
   const [isRenaming, setIsRenaming] = useState(false);
   const [renameDraft, setRenameDraft] = useState('');
   const [isUpdatingThread, setIsUpdatingThread] = useState(false);
@@ -159,11 +163,11 @@ export function useThreadMetaActions({
       setMenuSheetOpen(false);
       void refreshThread(latestSummary.id);
     } catch (error) {
-      setUnarchiveError(error instanceof Error ? error.message : '取消归档失败');
+      setUnarchiveError(error instanceof Error ? error.message : t.unarchiveFailed);
     } finally {
       setIsUpdatingThread(false);
     }
-  }, [isUpdatingThread, latestSummary.id, refreshThread, updateThread]);
+  }, [isUpdatingThread, latestSummary.id, refreshThread, t, updateThread]);
 
   const handleRename = useCallback(async () => {
     const trimmed = renameDraft.trim();
@@ -189,11 +193,11 @@ export function useThreadMetaActions({
       await setSwarmEnabled(nextEnabled);
       onSwarmToggled?.(nextEnabled);
     } catch (err) {
-      setSwarmInlineError(err instanceof Error ? err.message : '切换编排失败');
+      setSwarmInlineError(err instanceof Error ? err.message : t.toggleSwarmFailed);
     } finally {
       setIsTogglingSwarm(false);
     }
-  }, [onSwarmToggled, swarmAvailable, isTogglingSwarm, setSwarmEnabled]);
+  }, [onSwarmToggled, swarmAvailable, isTogglingSwarm, setSwarmEnabled, t]);
 
   return {
     isRenaming,

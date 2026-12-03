@@ -99,7 +99,7 @@ func TestThemesSheet_AccentEditAndReset(t *testing.T) {
 	if err := tt.Click("编辑强调色"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.Click("Hex"); err != nil {
+	if err := tt.Click("十六进制"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Key(ui.Cmd, ui.KeyA)

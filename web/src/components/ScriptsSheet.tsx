@@ -1,6 +1,10 @@
 // 移动端会话脚本抽屉：列出 package.json scripts 与项目脚本，在 Mac 端执行；package 脚本可收藏
 
 import React, { useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import { msg } from '../i18n';
+import { useMessages } from '../i18n/LanguageProvider';
+import { automationMessages } from '../i18n/messages/automation';
+import { commonMessages } from '../i18n/messages/common';
 import { ScriptsSaveConflictError } from '../context/remoteScriptsApi';
 import type {
   RemotePackageScript,
@@ -36,8 +40,6 @@ export interface ScriptsSheetBodyProps {
 
 // 运行结果轮询间隔：宿主只在内存里记录脚本状态，移动端定时拉取
 const RUN_STATUS_POLL_INTERVAL_MS = 1500;
-// 旧宿主（未声明 scripts.runStatus）只能确认脚本已启动
-const RUN_STATUS_UNSUPPORTED_NOTICE = '已在 Mac 端启动，宿主版本过旧无法回显结果';
 
 type RunTone = 'running' | 'success' | 'danger' | 'warning';
 
@@ -48,18 +50,20 @@ function runToneOf(status: RemoteScriptsRunStatus | null, notice: string | null)
   return status.exitCode === 0 ? 'success' : 'danger';
 }
 
-function runStatusTextOf(status: RemoteScriptsRunStatus | null, notice: string | null): string {
+function runStatusTextOf(status: RemoteScriptsRunStatus | null, notice: string | null, t = msg(automationMessages)): string {
   if (notice) return notice;
-  if (!status) return '正在启动…';
-  if (status.status === 'running') return '运行中…';
-  if (status.status === 'rejected') return '被拒绝（并发上限）';
-  if (status.exitCode === 0) return '已完成 · 退出码 0';
-  if (status.exitCode === -1) return '无法启动 · 退出码 -1';
-  return `失败 · 退出码 ${status.exitCode ?? '未知'}`;
+  if (!status) return t.scriptStarting;
+  if (status.status === 'running') return t.scriptRunning;
+  if (status.status === 'rejected') return t.scriptRejected;
+  if (status.exitCode === 0) return t.scriptCompletedZero;
+  if (status.exitCode === -1) return t.scriptCannotStart;
+  return t.scriptFailedExitCode(status.exitCode ?? t.unknownExitCode);
 }
 
 export const ScriptsSheetBody = React.forwardRef<ThreadMenuPageHandle, ScriptsSheetBodyProps>(
   function ScriptsSheetBody({ onClose, threadID, projectID }, ref) {
+  const t = useMessages(automationMessages);
+  const tc = useMessages(commonMessages);
   const {
     capabilities,
     connectionState,
@@ -114,12 +118,12 @@ export const ScriptsSheetBody = React.forwardRef<ThreadMenuPageHandle, ScriptsSh
   // 读取脚本列表，使用代际防止慢响应串会话
   const fetchScripts = useCallback(async () => {
     if (!hasScriptsFeature || !hasListMethod) {
-      setError('当前宿主未声明脚本能力 (scripts.run / scripts.list)');
+      setError(t.scriptsUnsupported);
       return;
     }
 
     if (!isConnected) {
-      setError(`未连接到 Mac 宿主（当前连接：${connectionMessage || connectionState}）`);
+      setError(t.hostNotConnected(connectionMessage || connectionState));
       return;
     }
 
@@ -133,7 +137,7 @@ export const ScriptsSheetBody = React.forwardRef<ThreadMenuPageHandle, ScriptsSh
       setResult(next);
     } catch (err) {
       if (!mountedRef.current || reqId !== reqIdRef.current) return;
-      setError(err instanceof Error ? err.message : '获取脚本列表失败');
+      setError(err instanceof Error ? err.message : t.loadScriptsFailed);
     } finally {
       if (mountedRef.current && reqId === reqIdRef.current) {
         setLoading(false);
@@ -146,6 +150,7 @@ export const ScriptsSheetBody = React.forwardRef<ThreadMenuPageHandle, ScriptsSh
     hasScriptsFeature,
     isConnected,
     listThreadScripts,
+    t,
     threadID
   ]);
 
@@ -178,9 +183,9 @@ export const ScriptsSheetBody = React.forwardRef<ThreadMenuPageHandle, ScriptsSh
     } catch (err) {
       if (!mountedRef.current) return;
       applyFavorite(script.name, script.isFavorite);
-      setFavoriteError(err instanceof Error ? err.message : '更新收藏失败');
+      setFavoriteError(err instanceof Error ? err.message : t.updateFavoriteFailed);
     }
-  }, [applyFavorite, setThreadScriptFavorite, threadID]);
+  }, [applyFavorite, setThreadScriptFavorite, t, threadID]);
 
   // 触发运行后立即进入“运行中”，后续状态由轮询填充；运行中禁用所有行避免重复触发
   const handleRun = useCallback(async (key: string, target: RemoteScriptsRunTarget, label: string) => {
@@ -196,17 +201,17 @@ export const ScriptsSheetBody = React.forwardRef<ThreadMenuPageHandle, ScriptsSh
       const { runID } = await runThreadScript(threadID, target);
       if (!mountedRef.current) return;
       if (!hasRunStatusMethod || !runID) {
-        setRunNotice(RUN_STATUS_UNSUPPORTED_NOTICE);
+        setRunNotice(t.runStatusUnsupportedNotice);
         setRunningKey(null);
         return;
       }
       setActiveRunID(runID);
     } catch (err) {
       if (!mountedRef.current) return;
-      setRunError(err instanceof Error ? err.message : '运行脚本失败');
+      setRunError(err instanceof Error ? err.message : t.runScriptFailed);
       setRunningKey(null);
     }
-  }, [hasRunStatusMethod, runThreadScript, runningKey, threadID]);
+  }, [hasRunStatusMethod, runThreadScript, runningKey, t, threadID]);
 
   const clearRunResult = useCallback(() => {
     setActiveRunID(null);
@@ -286,21 +291,21 @@ export const ScriptsSheetBody = React.forwardRef<ThreadMenuPageHandle, ScriptsSh
       applySavedScripts(saved);
       setEditor(null);
       setScriptNotice(
-        draft.id ? `已保存脚本 ${draft.name}` : `已新增脚本 ${draft.name}（共 ${next.length} 个）`
+        draft.id ? t.savedScriptNotice(draft.name) : t.addedScriptNotice(draft.name, next.length)
       );
     } catch (err) {
       if (!mountedRef.current) return;
       if (err instanceof ScriptsSaveConflictError) {
         setEditor(null);
-        setScriptNotice('脚本已在别处被修改，已重新载入最新列表');
+        setScriptNotice(t.scriptsConflictNotice);
         await fetchScripts();
       } else {
-        setEditorError(err instanceof Error ? err.message : '保存脚本失败');
+        setEditorError(err instanceof Error ? err.message : t.saveScriptFailed);
       }
     } finally {
       if (mountedRef.current) setEditorSaving(false);
     }
-  }, [applySavedScripts, editorSaving, fetchScripts, projectID, result, saveScripts, toSaveScript]);
+  }, [applySavedScripts, editorSaving, fetchScripts, projectID, result, saveScripts, t, toSaveScript]);
 
   // 删除：同样整表替换；冲突时关掉确认框并刷新。
   const handleDeleteConfirm = useCallback(async () => {
@@ -318,20 +323,20 @@ export const ScriptsSheetBody = React.forwardRef<ThreadMenuPageHandle, ScriptsSh
       if (!mountedRef.current) return;
       applySavedScripts(saved);
       setDeleteTarget(null);
-      setScriptNotice(`已删除脚本 ${removed.name}`);
+      setScriptNotice(t.deletedScriptNotice(removed.name));
     } catch (err) {
       if (!mountedRef.current) return;
       if (err instanceof ScriptsSaveConflictError) {
         setDeleteTarget(null);
-        setScriptNotice('脚本已在别处被修改，已重新载入最新列表');
+        setScriptNotice(t.scriptsConflictNotice);
         await fetchScripts();
       } else {
-        setScriptActionError(err instanceof Error ? err.message : '删除脚本失败');
+        setScriptActionError(err instanceof Error ? err.message : t.deleteScriptFailed);
       }
     } finally {
       if (mountedRef.current) setDeleting(false);
     }
-  }, [applySavedScripts, deleting, deleteTarget, fetchScripts, projectID, result, saveScripts, toSaveScript]);
+  }, [applySavedScripts, deleting, deleteTarget, fetchScripts, projectID, result, saveScripts, t, toSaveScript]);
 
   // 轮询运行状态：切线程、关闭面板、组件卸载或再次运行时由清理函数取消，避免旧结果回写
   useEffect(() => {
@@ -354,7 +359,7 @@ export const ScriptsSheetBody = React.forwardRef<ThreadMenuPageHandle, ScriptsSh
         setActiveRunID(null);
       } catch (err) {
         if (cancelled || !mountedRef.current) return;
-        setRunError(err instanceof Error ? err.message : '获取脚本运行结果失败');
+        setRunError(err instanceof Error ? err.message : t.fetchRunStatusFailed);
         setRunningKey(null);
         setActiveRunID(null);
       }
@@ -405,15 +410,15 @@ export const ScriptsSheetBody = React.forwardRef<ThreadMenuPageHandle, ScriptsSh
         type="button"
         onClick={() => void fetchScripts()}
         disabled={loading}
-        aria-label="刷新脚本列表"
-        title="刷新脚本列表"
+        aria-label={t.refreshScriptsAria}
+        title={t.refreshScriptsAria}
         className="icon-button shrink-0 min-h-[44px] min-w-[44px]"
       >
         <ArrowPathIcon className={`h-4 w-4 ${loading ? 'animate-spin text-[var(--primary)]' : ''}`} />
       </button>
     );
     return () => setTrailing?.(null);
-  }, [fetchScripts, loading, setTrailing]);
+  }, [fetchScripts, loading, setTrailing, t]);
 
   const packageScripts = result?.packageScripts ?? [];
   const projectScripts = result?.projectScripts ?? [];
@@ -424,7 +429,7 @@ export const ScriptsSheetBody = React.forwardRef<ThreadMenuPageHandle, ScriptsSh
 
   const activeRunLabel = runStatus?.label || runLabel;
   const runTone = runToneOf(runStatus, runNotice);
-  const runStatusText = runStatusTextOf(runStatus, runNotice);
+  const runStatusText = runStatusTextOf(runStatus, runNotice, t);
 
   const renderPackageScript = (script: RemotePackageScript) => {
     const key = `package:${script.name}`;
@@ -437,7 +442,7 @@ export const ScriptsSheetBody = React.forwardRef<ThreadMenuPageHandle, ScriptsSh
           type="button"
           onClick={() => void handleRun(key, { kind: 'package', name: script.name }, script.name)}
           disabled={runningKey !== null}
-          aria-label={`运行脚本 ${script.name}`}
+          aria-label={t.runScriptAria(script.name)}
           className="flex flex-1 min-w-0 min-h-[44px] items-center gap-2 py-2 px-1.5 text-left disabled:opacity-60"
         >
           {runningKey === key ? (
@@ -457,9 +462,9 @@ export const ScriptsSheetBody = React.forwardRef<ThreadMenuPageHandle, ScriptsSh
         <button
           type="button"
           onClick={() => void handleToggleFavorite(script)}
-          aria-label={script.isFavorite ? `取消收藏 ${script.name}` : `收藏 ${script.name}`}
+          aria-label={script.isFavorite ? t.unfavoriteScriptAria(script.name) : t.favoriteScriptAria(script.name)}
           aria-pressed={script.isFavorite}
-          title={script.isFavorite ? '取消收藏' : '收藏'}
+          title={script.isFavorite ? t.unfavoriteTitle : t.favoriteTitle}
           className="shrink-0 min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg transition"
         >
           <StarIcon
@@ -483,7 +488,7 @@ export const ScriptsSheetBody = React.forwardRef<ThreadMenuPageHandle, ScriptsSh
           type="button"
           onClick={() => void handleRun(key, { kind: 'project', scriptID: script.id }, script.name)}
           disabled={runningKey !== null}
-          aria-label={`运行项目脚本 ${script.name}`}
+          aria-label={t.runProjectScriptAria(script.name)}
           className="flex flex-1 min-w-0 min-h-[44px] items-center gap-2 py-2 px-1.5 text-left disabled:opacity-60"
         >
           {runningKey === key ? (
@@ -503,7 +508,7 @@ export const ScriptsSheetBody = React.forwardRef<ThreadMenuPageHandle, ScriptsSh
           </span>
           {script.runOnWorktreeCreate ? (
             <span className="shrink-0 rounded-full bg-[var(--border)] px-1.5 py-0.5 text-mc-caption font-medium text-[var(--foreground-muted)]">
-              自动
+              {t.autoBadge}
             </span>
           ) : null}
         </button>
@@ -512,10 +517,10 @@ export const ScriptsSheetBody = React.forwardRef<ThreadMenuPageHandle, ScriptsSh
             <button
               type="button"
               onClick={() => openEditScript(script)}
-              aria-label={`编辑项目脚本 ${script.name}`}
+              aria-label={t.editProjectScriptAria(script.name)}
               className="min-h-[44px] px-2 text-mc-caption font-semibold text-[var(--primary)]"
             >
-              编辑
+              {t.edit}
             </button>
             <button
               type="button"
@@ -524,10 +529,10 @@ export const ScriptsSheetBody = React.forwardRef<ThreadMenuPageHandle, ScriptsSh
                 setScriptNotice(null);
                 setDeleteTarget(script);
               }}
-              aria-label={`删除项目脚本 ${script.name}`}
+              aria-label={t.deleteProjectScriptAria(script.name)}
               className="min-h-[44px] px-2 text-mc-caption font-semibold text-[var(--danger-foreground)]"
             >
-              删除
+              {tc.delete}
             </button>
           </div>
         )}
@@ -552,7 +557,7 @@ export const ScriptsSheetBody = React.forwardRef<ThreadMenuPageHandle, ScriptsSh
           {activeRunLabel && (
             <section
               className={`script-run script-run--${runTone}`}
-              aria-label="脚本运行结果"
+              aria-label={t.scriptRunResultAria}
               aria-live="polite"
             >
               <div className="script-run__head">
@@ -570,9 +575,9 @@ export const ScriptsSheetBody = React.forwardRef<ThreadMenuPageHandle, ScriptsSh
                   type="button"
                   onClick={clearRunResult}
                   className="script-run__clear min-h-[32px]"
-                  aria-label="清除运行结果"
+                  aria-label={t.clearRunResultAria}
                 >
-                  清除
+                  {t.clear}
                 </button>
               </div>
               <p className="script-run__status select-text">{runStatusText}</p>
@@ -595,7 +600,7 @@ export const ScriptsSheetBody = React.forwardRef<ThreadMenuPageHandle, ScriptsSh
                 disabled={loading}
                 className="inline-alert__action min-h-[44px] px-2 flex items-center"
               >
-                重试
+                {tc.retry}
               </button>
             </div>
           )}
@@ -604,7 +609,7 @@ export const ScriptsSheetBody = React.forwardRef<ThreadMenuPageHandle, ScriptsSh
           {loading && result && (
             <div className="flex items-center gap-2 py-1.5 px-3 rounded-lg bg-[var(--border)]/40 text-xs text-[var(--foreground-muted)]">
               <span className="loading-spinner loading-spinner--small shrink-0" />
-              <span>正在刷新脚本列表...</span>
+              <span>{t.refreshingScripts}</span>
             </div>
           )}
 
@@ -612,9 +617,9 @@ export const ScriptsSheetBody = React.forwardRef<ThreadMenuPageHandle, ScriptsSh
           {loading && !result && (
             <div className="empty-state">
               <span className="loading-spinner mb-1" />
-              <h2>正在读取脚本列表</h2>
+              <h2>{t.loadingScriptsTitle}</h2>
               <p className="text-xs text-[var(--foreground-muted)]">
-                正在与 Mac 宿主通信获取脚本...
+                {t.loadingScriptsDesc}
               </p>
             </div>
           )}
@@ -622,22 +627,22 @@ export const ScriptsSheetBody = React.forwardRef<ThreadMenuPageHandle, ScriptsSh
           {/* 无数据且非加载中的空状态 */}
           {!loading && !result && !error && (
             <div className="empty-state">
-              <h2>暂无脚本数据</h2>
+              <h2>{t.noScriptsDataTitle}</h2>
               <button
                 type="button"
                 onClick={() => void fetchScripts()}
                 className="primary-button min-h-[44px]"
               >
-                读取脚本
+                {t.loadScriptsButton}
               </button>
             </div>
           )}
 
           {isEmpty && (
             <div className="empty-state">
-              <h2>暂无脚本</h2>
+              <h2>{t.noScriptsTitle}</h2>
               <p className="text-xs text-[var(--foreground-muted)] leading-relaxed">
-                当前目录没有 package.json scripts，也没有项目脚本
+                {t.noScriptsDesc}
               </p>
             </div>
           )}
@@ -645,7 +650,7 @@ export const ScriptsSheetBody = React.forwardRef<ThreadMenuPageHandle, ScriptsSh
           {result && !isEmpty && (
             <>
               {/* package.json 分组：有收藏时只平铺收藏项，其余收进折叠组 */}
-              <section className="space-y-1.5" aria-label="package.json 脚本">
+              <section className="space-y-1.5" aria-label={t.packageJsonScriptsAria}>
                 <div className="flex items-center justify-between gap-2 text-xs text-[var(--foreground-muted)] px-0.5">
                   <span className="font-semibold text-[var(--foreground)]">package.json</span>
                   {result.runner && (
@@ -666,7 +671,7 @@ export const ScriptsSheetBody = React.forwardRef<ThreadMenuPageHandle, ScriptsSh
 
                 {packageScripts.length === 0 ? (
                   <div className="p-3 rounded-lg border border-[var(--border)] bg-[var(--card)] text-xs text-[var(--foreground-muted)] text-center">
-                    package.json 中没有 scripts
+                    {t.noPackageScripts}
                   </div>
                 ) : (
                   <>
@@ -683,7 +688,7 @@ export const ScriptsSheetBody = React.forwardRef<ThreadMenuPageHandle, ScriptsSh
                           aria-controls="scripts-all-group"
                           className="w-full min-h-[44px] flex items-center justify-between gap-2 px-3 rounded-lg border border-[var(--border)] bg-[var(--screen)] text-xs font-semibold text-[var(--foreground-muted)] hover:text-[var(--foreground)] transition"
                         >
-                          <span>全部脚本 ({otherScripts.length})</span>
+                          <span>{t.allScriptsGroup(otherScripts.length)}</span>
                           {groupExpanded ? (
                             <ChevronDownIcon className="w-3.5 h-3.5" />
                           ) : (
@@ -700,20 +705,20 @@ export const ScriptsSheetBody = React.forwardRef<ThreadMenuPageHandle, ScriptsSh
               </section>
 
               {/* 项目脚本分组 */}
-              <section className="space-y-1.5" aria-label="项目脚本">
+              <section className="space-y-1.5" aria-label={t.projectScriptsAria}>
                 <div className="flex items-center justify-between gap-2 text-xs text-[var(--foreground-muted)] px-0.5">
                   <span className="font-semibold text-[var(--foreground)]">
-                    项目脚本 ({projectScripts.length})
+                    {t.projectScriptsHeading(projectScripts.length)}
                   </span>
                   {canEditScripts && (
                     <button
                       type="button"
                       onClick={openCreateScript}
-                      aria-label="新增项目脚本"
+                      aria-label={t.addProjectScriptAria}
                       className="inline-flex min-h-[36px] shrink-0 items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--card)] px-2 text-mc-caption font-semibold text-[var(--primary)]"
                     >
                       <PlusIcon className="w-3.5 h-3.5" />
-                      <span>新增</span>
+                      <span>{t.add}</span>
                     </button>
                   )}
                 </div>
@@ -730,7 +735,7 @@ export const ScriptsSheetBody = React.forwardRef<ThreadMenuPageHandle, ScriptsSh
                       onClick={() => setScriptNotice(null)}
                       className="shrink-0 min-h-[32px] px-1 font-semibold text-[var(--primary)]"
                     >
-                      关闭
+                      {tc.close}
                     </button>
                   </div>
                 )}
@@ -745,7 +750,7 @@ export const ScriptsSheetBody = React.forwardRef<ThreadMenuPageHandle, ScriptsSh
                 )}
                 {projectScripts.length === 0 ? (
                   <div className="p-3 rounded-lg border border-[var(--border)] bg-[var(--card)] text-xs text-[var(--foreground-muted)] text-center">
-                    {canEditScripts ? '暂无项目脚本，可点「新增」添加' : '暂无项目脚本'}
+                    {canEditScripts ? t.noProjectScriptsEditable : t.noProjectScriptsReadOnly}
                   </div>
                 ) : (
                   <div className="space-y-1">
@@ -756,7 +761,7 @@ export const ScriptsSheetBody = React.forwardRef<ThreadMenuPageHandle, ScriptsSh
 
               {/* 只读提示 */}
               <div className="p-3 rounded-xl border border-[var(--border)] bg-[var(--screen)] text-xs text-[var(--foreground-muted)]">
-                脚本在 Mac 端执行，运行结果在本面板内回显，不再写入会话。
+                {t.scriptsRunOnMacHint}
               </div>
             </>
           )}
@@ -770,7 +775,7 @@ export const ScriptsSheetBody = React.forwardRef<ThreadMenuPageHandle, ScriptsSh
                 {result.directory}
               </span>
             ) : (
-              <span>在 Mac 端执行</span>
+              <span>{t.runsOnMacFooter}</span>
             )}
           </div>
           <div className="flex items-center gap-2 shrink-0">
@@ -779,7 +784,7 @@ export const ScriptsSheetBody = React.forwardRef<ThreadMenuPageHandle, ScriptsSh
               onClick={onClose}
               className="primary-button min-h-[44px] min-w-[72px]"
             >
-              关闭
+              {tc.close}
             </button>
           </div>
         </div>
@@ -813,9 +818,9 @@ export const ScriptsSheetBody = React.forwardRef<ThreadMenuPageHandle, ScriptsSh
           )}
           <ConfirmDialog
             isOpen={deleteTarget !== null}
-            title="删除项目脚本"
-            message={`确定删除「${deleteTarget?.name ?? ''}」吗？删除后会立即写入 Mac 端项目配置，无法撤销。`}
-            confirmLabel="删除"
+            title={t.deleteScriptTitle}
+            message={t.deleteScriptMessage(deleteTarget?.name ?? '')}
+            confirmLabel={tc.delete}
             confirmVariant="danger"
             isLoading={deleting}
             onConfirm={() => void handleDeleteConfirm()}

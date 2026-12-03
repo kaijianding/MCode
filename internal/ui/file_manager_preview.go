@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
 )
 
 // fileManagerSVGMaxBytes 是 SVG 内联预览的上限：超过就只显示源码。
@@ -148,9 +149,9 @@ func renderFileManagerBrowserOpenButton(c *ui.Context, s *chatState, tab fileMan
 	loading := inspectorPreviewInflight[s][threadID+"\x00"+tab.path]
 	previewMu.Unlock()
 	btn := ui.ButtonBase(c.Key(keyPrefix+"file-manager-open-browser")).
-		Label("在浏览器打开").
+		Label(locale.T("sideFileOpenInBrowser")).
 		Disabled(loading).
-		Tooltip("在浏览器打开").
+		Tooltip(locale.T("sideFileOpenInBrowser")).
 		Size(ControlSM, ControlSM).
 		Radius(RadiusSM).
 		Center().

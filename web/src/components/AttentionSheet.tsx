@@ -11,6 +11,9 @@ import {
 } from '../context/remoteAttentionApi';
 import { formatRelativeTime } from '../utils/date';
 import { ATTENTION_KIND_GROUPS } from '../utils/taskStatus';
+import { useMessages } from '../i18n/LanguageProvider';
+import { commonMessages } from '../i18n/messages/common';
+import { componentsMessages } from '../i18n/messages/components';
 import { XMarkIcon } from './Icons';
 
 export interface AttentionSheetProps {
@@ -21,8 +24,6 @@ export interface AttentionSheetProps {
   /** 项目名，仅用于说明当前列的是哪个项目。 */
   projectName?: string;
 }
-
-const OTHER_GROUP_LABEL = '其他';
 
 const ACTION_BASE =
   'shrink-0 min-h-[30px] px-2.5 rounded-xl text-mc-caption font-medium border disabled:opacity-45 transition';
@@ -53,7 +54,10 @@ export function resolveAttentionTargetHash(
 }
 
 /** 按 kind 分组，保持 ATTENTION_KIND_GROUPS 的顺序，未知 kind 落到「其他」。 */
-function groupItems(items: RemoteAttentionItem[]): { label: string; items: RemoteAttentionItem[] }[] {
+function groupItems(
+  items: RemoteAttentionItem[],
+  otherLabel: string
+): { label: string; items: RemoteAttentionItem[] }[] {
   const buckets = new Map<string, RemoteAttentionItem[]>();
   ATTENTION_KIND_GROUPS.forEach((group) => buckets.set(group.kind, []));
   const others: RemoteAttentionItem[] = [];
@@ -66,7 +70,7 @@ function groupItems(items: RemoteAttentionItem[]): { label: string; items: Remot
     label: group.label,
     items: buckets.get(group.kind) ?? []
   })).filter((group) => group.items.length > 0);
-  if (others.length > 0) groups.push({ label: OTHER_GROUP_LABEL, items: others });
+  if (others.length > 0) groups.push({ label: otherLabel, items: others });
   return groups;
 }
 
@@ -89,6 +93,8 @@ export const AttentionSheet: React.FC<AttentionSheetProps> = ({
 };
 
 const AttentionSheetBody: React.FC<AttentionSheetProps> = ({ onClose, projectID, projectName }) => {
+  const t = useMessages(componentsMessages);
+  const tc = useMessages(commonMessages);
   const { supported, items, unresolvedCount, loading, error, resolve, canConfirmSuggestion, confirmSuggestion } =
     useAttentionInbox(projectID);
   const [busyID, setBusyID] = useState<string | null>(null);
@@ -96,9 +102,9 @@ const AttentionSheetBody: React.FC<AttentionSheetProps> = ({ onClose, projectID,
 
   if (!supported) return null;
 
-  const scopeText = projectName ? `当前项目：${projectName}` : '全部项目';
+  const scopeText = projectName ? t.currentProjectLabel(projectName) : t.allProjects;
   const shownError = actionError || error;
-  const groups = groupItems(items);
+  const groups = groupItems(items, t.otherGroup);
 
   const openTarget = (targetHash: string) => {
     onClose();
@@ -112,7 +118,7 @@ const AttentionSheetBody: React.FC<AttentionSheetProps> = ({ onClose, projectID,
     try {
       await resolve(item.id);
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : '标记已处理失败，请稍后重试');
+      setActionError(err instanceof Error ? err.message : t.resolveAttentionFailed);
     } finally {
       setBusyID(null);
     }
@@ -129,7 +135,7 @@ const AttentionSheetBody: React.FC<AttentionSheetProps> = ({ onClose, projectID,
     try {
       await confirmSuggestion(item.threadID, suggestion);
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : '确认建议失败，请稍后重试');
+      setActionError(err instanceof Error ? err.message : t.confirmSuggestionFailed);
     } finally {
       setBusyID(null);
     }
@@ -142,18 +148,18 @@ const AttentionSheetBody: React.FC<AttentionSheetProps> = ({ onClose, projectID,
         {/* 标题栏 */}
         <div className="flex items-center justify-between gap-3 mb-4">
           <div>
-            <p className="eyebrow">收件箱</p>
+            <p className="eyebrow">{t.inboxEyebrow}</p>
             <h2 id="attention-sheet-title" className="sheet-title">
-              待处理
+              {t.pendingAttentionTitle}
             </h2>
           </div>
-          <button type="button" className="icon-button" onClick={onClose} aria-label="关闭" title="关闭">
+          <button type="button" className="icon-button" onClick={onClose} aria-label={tc.close} title={tc.close}>
             <XMarkIcon className="h-4 w-4" />
           </button>
         </div>
 
         <p className="text-xs text-[var(--foreground-muted)]">
-          {`${scopeText} · 共 ${unresolvedCount} 条未处理，标记后不再出现在这里。`}
+          {t.pendingAttentionSummary(scopeText, unresolvedCount)}
         </p>
 
         {shownError && (
@@ -162,33 +168,33 @@ const AttentionSheetBody: React.FC<AttentionSheetProps> = ({ onClose, projectID,
           </p>
         )}
 
-        {loading && items.length === 0 && <p className="settings-note">加载中…</p>}
+        {loading && items.length === 0 && <p className="settings-note">{t.loadingEllipsis}</p>}
 
         {!loading && !shownError && items.length === 0 && (
           <div className="py-12 text-center text-xs text-slate-400 dark:text-zinc-500">
-            <p>没有待处理事项</p>
+            <p>{t.noPendingAttention}</p>
           </div>
         )}
 
         <div className="mt-3 space-y-3 pb-2">
           {groups.map((group) => (
             <div key={group.label} className="space-y-2">
-              <p className="settings-label">{`${group.label}（${group.items.length}）`}</p>
+              <p className="settings-label">{t.groupCountTitle(group.label, group.items.length)}</p>
               {group.items.map((item) => {
                 const targetHash = resolveAttentionTargetHash(item);
                 const canOpen = Boolean(targetHash);
                 const isBusy = busyID === item.id;
                 const openHint = !targetHash
-                  ? '无关联对象'
+                  ? t.noTargetHint
                   : targetHash.startsWith('#/task/')
-                    ? '点此查看任务'
+                    ? t.viewTaskHint
                     : targetHash.startsWith('#/goal/')
-                      ? '点此查看目标'
+                      ? t.viewGoalHint
                       : targetHash.startsWith('#/automations')
-                        ? '点此查看自动化'
+                        ? t.viewAutomationHint
                         : targetHash.endsWith('/agents')
-                          ? '点此查看合并审阅'
-                          : '点此打开会话';
+                          ? t.viewMergeReviewHint
+                          : t.openChatHint;
                 return (
                   <article
                     key={item.id}
@@ -211,7 +217,7 @@ const AttentionSheetBody: React.FC<AttentionSheetProps> = ({ onClose, projectID,
                   >
                     <div className="flex items-start justify-between gap-2">
                       <h3 className="min-w-0 text-sm font-semibold text-slate-800 dark:text-slate-100 break-words">
-                        {item.title || '（无标题）'}
+                        {item.title || t.untitledItem}
                       </h3>
                       <span className="shrink-0 text-mc-caption text-slate-500 dark:text-zinc-400">
                         {formatRelativeTime(item.enteredAt)}
@@ -240,7 +246,7 @@ const AttentionSheetBody: React.FC<AttentionSheetProps> = ({ onClose, projectID,
                               className="space-y-1.5 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50/70 dark:bg-zinc-900/60 p-2.5"
                             >
                               <p className="text-mc-caption font-medium text-slate-700 dark:text-slate-200 break-words">
-                                {`${isAllow ? '总管建议允许' : '总管建议拒绝'} · ${suggestion.title}`}
+                                {t.stewardSuggestionHeading(isAllow ? t.stewardSuggestsAllow : t.stewardSuggestsReject, suggestion.title)}
                               </p>
                               {suggestion.detail && (
                                 <p
@@ -252,7 +258,7 @@ const AttentionSheetBody: React.FC<AttentionSheetProps> = ({ onClose, projectID,
                               )}
                               {suggestion.reason && (
                                 <p className="text-mc-caption text-slate-500 dark:text-zinc-400 break-words">
-                                  {`理由：${suggestion.reason}`}
+                                  {t.reasonPrefix(suggestion.reason)}
                                 </p>
                               )}
                               {canConfirmSuggestion ? (
@@ -270,12 +276,12 @@ const AttentionSheetBody: React.FC<AttentionSheetProps> = ({ onClose, projectID,
                                         : `${ACTION_BASE} border-rose-200 dark:border-rose-900/40 bg-rose-50 dark:bg-rose-950/20 hover:bg-rose-100 text-rose-700 dark:text-rose-400`
                                     }
                                   >
-                                    {suggestionBusy ? '处理中…' : isAllow ? '确认允许' : '确认拒绝'}
+                                    {suggestionBusy ? t.processingEllipsis : isAllow ? t.confirmAllow : t.confirmReject}
                                   </button>
                                 </div>
                               ) : (
                                 <p className="text-mc-caption text-slate-400 dark:text-zinc-500">
-                                  当前宿主不支持确认，请打开会话处理
+                                  {t.hostConfirmUnsupportedHint}
                                 </p>
                               )}
                             </div>
@@ -295,7 +301,7 @@ const AttentionSheetBody: React.FC<AttentionSheetProps> = ({ onClose, projectID,
                         disabled={busyID !== null}
                         className={`${ACTION_BASE} border-emerald-200 dark:border-emerald-900/40 bg-emerald-50 dark:bg-emerald-950/20 hover:bg-emerald-100 text-emerald-700 dark:text-emerald-400`}
                       >
-                        {isBusy ? '处理中…' : '标记已处理'}
+                        {isBusy ? t.processingEllipsis : t.markResolved}
                       </button>
                     </div>
                   </article>

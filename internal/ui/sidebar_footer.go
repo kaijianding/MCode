@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
 )
 
 // kanbanBadgeRefreshInterval 是底栏看板待审阅徽标的后台刷新间隔。
@@ -84,12 +85,12 @@ func renderSidebarBottomBar(c *ui.Context, s *chatState) {
 			// 点击展开「选择文件夹 / 从 GitHub 克隆」浮层。
 			addBtn := Button(c, ButtonOpts{
 				Key:     "sidebar-add-project-btn",
-				Text:    "添加项目",
+				Text:    locale.T("sideFooterAddProject"),
 				Icon:    IconPlus(),
 				Size:    ControlSM,
 				Variant: ButtonGhost,
-				Label:   "添加项目",
-				Tooltip: "添加项目",
+				Label:   locale.T("sideFooterAddProject"),
+				Tooltip: locale.T("sideFooterAddProject"),
 				OnClick: func() {
 					togglePopoverOpen(&fs.addProjectOpen)
 					s.invalidate()
@@ -117,8 +118,8 @@ func renderSidebarBottomBar(c *ui.Context, s *chatState) {
 								Icon:    IconColumns3(),
 								Size:    ControlSM,
 								Variant: ButtonGhost,
-								Label:   "任务",
-								Tooltip: "任务",
+								Label:   locale.T("sideFooterTasks"),
+								Tooltip: locale.T("sideFooterTasks"),
 								OnClick: func() {
 									s.openTasksWindow("tasks")
 								},
@@ -146,8 +147,8 @@ func renderSidebarBottomBar(c *ui.Context, s *chatState) {
 						Icon:    IconCalendarClock(),
 						Size:    ControlSM,
 						Variant: ButtonGhost,
-						Label:   "自动化",
-						Tooltip: "自动化",
+						Label:   locale.T("sideFooterAutomations"),
+						Tooltip: locale.T("sideFooterAutomations"),
 						OnClick: func() {
 							s.openTasksWindow("automations")
 						},
@@ -161,14 +162,14 @@ func renderSidebarBottomBar(c *ui.Context, s *chatState) {
 							Icon:    IconSettings(),
 							Size:    ControlSM,
 							Variant: ButtonGhost,
-							Label:   "设置",
-							Tooltip: "设置",
+							Label:   locale.T("commonSettings"),
+							Tooltip: locale.T("commonSettings"),
 							OnClick: func() {
 								openSettingsWindow(s, "")
 							},
 						})
 						appPopoverAbove(c.Key("sidebar-whats-new-popover"), settingsBtn, &fs.whatsNewOpen, nil, func() {
-							renderUpdatePopover(c, s, st, "已更新到 "+fs.whatsNewVersion, fs.whatsNewSection, nil)
+							renderUpdatePopover(c, s, st, locale.T("sideFooterUpdatedTo", "version", fs.whatsNewVersion), fs.whatsNewSection, nil)
 						})
 						status, _ := latestUpdateStatus(s.client)
 						if status.Available {
@@ -193,8 +194,8 @@ func renderAddProjectPopover(c *ui.Context, s *chatState) {
 		Children(func() {
 			menuRow(c, menuRowProps{
 				Key:   "sidebar-add-project-folder",
-				Label: "选择文件夹…",
-				Title: "选择文件夹…",
+				Label: locale.T("sideFooterChooseFolder"),
+				Title: locale.T("sideFooterChooseFolder"),
 				OnClick: func() {
 					fs.addProjectOpen = false
 					fs.chatAddProjectOpen = false
@@ -204,8 +205,8 @@ func renderAddProjectPopover(c *ui.Context, s *chatState) {
 			})
 			menuRow(c, menuRowProps{
 				Key:   "sidebar-add-project-clone",
-				Label: "从 GitHub 克隆…",
-				Title: "从 GitHub 克隆…",
+				Label: locale.T("sideFooterCloneGitHub"),
+				Title: locale.T("sideFooterCloneGitHub"),
 				OnClick: func() {
 					fs.addProjectOpen = false
 					fs.chatAddProjectOpen = false

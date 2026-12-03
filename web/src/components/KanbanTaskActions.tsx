@@ -2,6 +2,9 @@ import { SheetFrame } from './sheet/SheetFrame';
 // 看板任务卡片操作：救援（催促 / 打断）与删除的菜单，以及待办列底部的行内快速添加。
 
 import React, { useRef, useState } from 'react';
+import { useMessages } from '../i18n/LanguageProvider';
+import { commonMessages } from '../i18n/messages/common';
+import { componentsMessages } from '../i18n/messages/components';
 import type { TaskItem } from '../types/contract';
 import { isImeComposing } from '../utils/ime';
 import { ArrowPathIcon, CheckCircleIcon, PlusIcon, XMarkIcon } from './Icons';
@@ -42,6 +45,8 @@ export const KanbanTaskActionSheet: React.FC<KanbanTaskActionSheetProps> = ({
   onDelete,
   onClose
 }) => {
+  const t = useMessages(componentsMessages);
+  const tc = useMessages(commonMessages);
   const rescue = canRescue && kanbanTaskCanRescue(task);
   const needsInterrupt = kanbanTaskNeedsInterrupt(task);
   // 运行中的任务只能「先打断再删除」；宿主没声明打断能力时不能删除。
@@ -52,13 +57,13 @@ export const KanbanTaskActionSheet: React.FC<KanbanTaskActionSheetProps> = ({
         <div className="sheet-handle" aria-hidden="true" />
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
-            <p className="eyebrow">任务操作</p>
+            <p className="eyebrow">{t.taskActionsEyebrow}</p>
             <h2 id="task-actions-title" className="sheet-title truncate">{task.title}</h2>
             {busy ? (
-              <p className="mt-1 text-micro text-status-running">{busyText || '处理中…'}</p>
+              <p className="mt-1 text-micro text-status-running">{busyText || t.processingEllipsis}</p>
             ) : needsInterrupt ? (
               <p className="mt-1 text-micro text-muted">
-                {canRescue ? '任务正在运行：删除前需要先打断执行会话。' : '任务正在运行，且当前 Mac 未声明打断能力，无法删除。'}
+                {canRescue ? t.taskRunningDeleteRescueHint : t.taskRunningDeleteNoRescueHint}
               </p>
             ) : null}
           </div>
@@ -66,8 +71,8 @@ export const KanbanTaskActionSheet: React.FC<KanbanTaskActionSheetProps> = ({
             type="button"
             className="icon-button"
             onClick={onClose}
-            aria-label="关闭任务菜单"
-            title="关闭"
+            aria-label={t.closeTaskMenuAria}
+            title={tc.close}
           >
             <XMarkIcon className="h-4 w-4" />
           </button>
@@ -83,8 +88,8 @@ export const KanbanTaskActionSheet: React.FC<KanbanTaskActionSheetProps> = ({
             >
               <ArrowPathIcon className="h-4 w-4" />
               <span className="min-w-0 flex-1">
-                <span className="block">催促 Agent</span>
-                <span className="mt-0.5 block text-micro text-muted">给执行会话追加一条继续推进的提醒</span>
+                <span className="block">{t.nudgeAgent}</span>
+                <span className="mt-0.5 block text-micro text-muted">{t.nudgeAgentDesc}</span>
               </span>
             </button>
           )}
@@ -98,15 +103,15 @@ export const KanbanTaskActionSheet: React.FC<KanbanTaskActionSheetProps> = ({
             >
               <XMarkIcon className="h-4 w-4" />
               <span className="min-w-0 flex-1">
-                <span className="block">打断并退回待办</span>
-                <span className="mt-0.5 block text-micro text-muted">终止执行会话，任务回到待办</span>
+                <span className="block">{t.interruptToTodo}</span>
+                <span className="mt-0.5 block text-micro text-muted">{t.interruptToTodoDesc}</span>
               </span>
             </button>
           )}
           {rescue && onInterruptAndComplete && ['todo', 'in_progress', 'needs_approval', 'review'].includes(task.status) && (
             <button type="button" className="sheet-action" onClick={onInterruptAndComplete} disabled={busy} data-host-actionable="true">
               <CheckCircleIcon className="h-4 w-4" />
-              <span>中断并标记完成</span>
+              <span>{t.interruptAndComplete}</span>
             </button>
           )}
           {deletable && (
@@ -119,8 +124,8 @@ export const KanbanTaskActionSheet: React.FC<KanbanTaskActionSheetProps> = ({
             >
               <XMarkIcon className="h-4 w-4" />
               <span className="min-w-0 flex-1">
-                <span className="block">删除任务</span>
-                <span className="mt-0.5 block text-micro text-muted">删除后不可撤销</span>
+                <span className="block">{t.deleteTask}</span>
+                <span className="mt-0.5 block text-micro text-muted">{t.deleteTaskIrreversible}</span>
               </span>
             </button>
           )}
@@ -135,6 +140,7 @@ interface KanbanQuickAddProps {
 
 /** 待办列底部的行内快速添加：回车提交，成功后清空并保持焦点，失败保留输入并提示。 */
 export const KanbanQuickAdd: React.FC<KanbanQuickAddProps> = ({ onSubmit }) => {
+  const t = useMessages(componentsMessages);
   const [title, setTitle] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -150,7 +156,7 @@ export const KanbanQuickAdd: React.FC<KanbanQuickAddProps> = ({ onSubmit }) => {
       // 提交期间用户可能继续输入，只清掉本次提交的内容
       setTitle((current) => (current === value ? '' : current));
     } catch (submitError) {
-      setError(submitError instanceof Error ? submitError.message : '创建任务失败');
+      setError(submitError instanceof Error ? submitError.message : t.createTaskFailed);
     } finally {
       setSubmitting(false);
       inputRef.current?.focus();
@@ -177,8 +183,8 @@ export const KanbanQuickAdd: React.FC<KanbanQuickAddProps> = ({ onSubmit }) => {
               setError(null);
             }
           }}
-          placeholder="添加任务，回车创建"
-          aria-label="快速添加待办任务"
+          placeholder={t.quickAddTaskPlaceholder}
+          aria-label={t.quickAddTaskAria}
           aria-busy={submitting}
           enterKeyHint="done"
           className="min-h-11 min-w-0 flex-1 border-0 bg-transparent text-sm text-foreground outline-none placeholder:text-muted"

@@ -11,6 +11,7 @@ import (
 	"mcode/internal/apisource"
 	"mcode/internal/config"
 	"mcode/internal/harness"
+	"mcode/internal/locale"
 )
 
 // ModelPickerMode 决定模型选择组件的形态。
@@ -34,10 +35,10 @@ const (
 // modelSideDisabledReason 返回某一侧在选择器内被禁用时的原因文案；未禁用返回空串。
 func modelSideDisabledReason(overallDisabled bool, sideDisabled bool) string {
 	if overallDisabled {
-		return "操作进行中，暂不可修改模型设置"
+		return locale.T("cmpModelLockedRunning")
 	}
 	if sideDisabled {
-		return "正在保存该侧模型偏好，暂不可修改"
+		return locale.T("cmpModelLockedSaving")
 	}
 	return ""
 }
@@ -403,7 +404,7 @@ func modelDisplayIdentity(providers []ProviderInfo, providerID, modelID string) 
 		if effective != "" {
 			return effective, true, modelProviderDisplayName(providers, providerID)
 		}
-		return "默认模型", true, modelProviderDisplayName(providers, providerID)
+		return locale.T("cmpModelDefault"), true, modelProviderDisplayName(providers, providerID)
 	}
 	if modelID != "" {
 		if effective == "" {
@@ -411,7 +412,7 @@ func modelDisplayIdentity(providers []ProviderInfo, providerID, modelID string) 
 		}
 		return effective, false, modelProviderDisplayName(providers, providerID)
 	}
-	return "默认模型", true, modelProviderDisplayName(providers, providerID)
+	return locale.T("cmpModelDefault"), true, modelProviderDisplayName(providers, providerID)
 }
 
 // modelProviderDisplayName 返回 provider 的展示名：优先 ProviderInfo.Name，其次内置映射，最后原 ID。
@@ -725,14 +726,14 @@ func swarmPairModelShortLabel(providers []ProviderInfo, providerID, modelID, fal
 func swarmPairTooltip(p SwarmPair, effort string, providers []ProviderInfo) string {
 	name := p.Name
 	if name == "" {
-		name = "编排配对"
+		name = locale.T("cmpSwarmPair")
 	}
 	parts := []string{name}
 	if label := effortLabel(effort); label != "" {
 		parts = append(parts, label)
 	}
-	lead := swarmPairModelLabel(providers, p.LeadProvider, p.LeadModel, "任意模型")
-	worker := swarmPairModelLabel(providers, swarmWorkerProvider(p), p.WorkerModel, "跟随主代理")
+	lead := swarmPairModelLabel(providers, p.LeadProvider, p.LeadModel, locale.T("cmpAnyModel"))
+	worker := swarmPairModelLabel(providers, swarmWorkerProvider(p), p.WorkerModel, locale.T("cmpFollowLeadFull"))
 	parts = append(parts, lead+" + "+worker)
 	return strings.Join(parts, " · ")
 }
@@ -920,7 +921,7 @@ func modelPickerSideCaption(p ModelPickerProps, side ModelPickerSide) string {
 
 	if side == ModelPickerSideBees {
 		if bees.FollowsLead {
-			return fmt.Sprintf("跟随主导: %s", leadTitle)
+			return locale.T("cmpFollowLeadWithTitle", "lead", leadTitle)
 		}
 		return beesTitle
 	}
@@ -990,7 +991,7 @@ func renderModelPicker(c *ui.Context, p ModelPickerProps) {
 	// 否则固定为“选择模型”；不再拼接模型名或强度，胶囊上的可见文案由内部 Text 呈现。
 	triggerLabel := p.TriggerLabel
 	if triggerLabel == "" {
-		triggerLabel = "选择模型"
+		triggerLabel = locale.T("cmpSelectModel")
 	}
 
 	// 双行胶囊按固定行高排满（IconSM + Space0 + Space4 = ControlMD），纵向内边距归零，
@@ -1015,7 +1016,7 @@ func renderModelPicker(c *ui.Context, p ModelPickerProps) {
 			}
 			composerHoverBg(c, trigger, state.MenuOpen || trigger.Hovered())
 			if p.Disabled {
-				trigger.Tooltip("操作进行中，暂不可修改模型设置")
+				trigger.Tooltip(locale.T("cmpModelLockedRunning"))
 			}
 
 			trigger.OnClick(func() {
@@ -1412,7 +1413,7 @@ func renderModelPickerSideTabs(c *ui.Context, p ModelPickerProps, state *ModelPi
 			tabBtn.Scale(scale, scale)
 			tabBtn.Background(ui.Transparent)
 			if item.id == "bees" && !p.SwarmOn {
-				tabBtn.Tooltip("点击开启编排")
+				tabBtn.Tooltip(locale.T("cmpSwarmClickToEnable"))
 			}
 			// 未开启 Swarm 时执行段整体半透明。
 			opacity := 1.0
@@ -1449,7 +1450,7 @@ func renderModelPickerCard(c *ui.Context, p ModelPickerProps, state *ModelPicker
 	modelTitle := modelPickerModelTitle(p.Providers, cur)
 	var subtitle string
 	if side == ModelPickerSideBees && bees.FollowsLead {
-		subtitle = "跟随主"
+		subtitle = locale.T("cmpFollowLeadShort")
 	}
 	var subtitlePair string
 	if side == ModelPickerSideLead && paired {
@@ -1555,7 +1556,7 @@ func renderModelPickerCard(c *ui.Context, p ModelPickerProps, state *ModelPicker
 		}
 		leadRole := ""
 		if p.Mode == ModelPickerSwarm {
-			leadRole = "主"
+			leadRole = locale.T("cmpRoleLead")
 		}
 		leadEffort := ""
 		if len(lead.Model.Efforts) > 0 {
@@ -1586,12 +1587,12 @@ func renderModelPickerCard(c *ui.Context, p ModelPickerProps, state *ModelPicker
 			}
 			beesPlaceholder := ""
 			if bees.FollowsLead {
-				beesPlaceholder = "跟随主"
+				beesPlaceholder = locale.T("cmpFollowLeadShort")
 			}
 			beesBrand := modelBrandKey(bees.Selection.Provider, bees.Selection.Model, modelPickerDisplayName(p.Providers, bees.Selection.Provider, bees.Selection.Model))
 			roster = append(roster, EffortRosterSlot{
 				Key:         "bees",
-				Role:        "子",
+				Role:        locale.T("cmpRoleBee"),
 				BrandID:     beesBrand,
 				ProviderID:  bees.Selection.Provider,
 				ModelTitle:  modelPickerModelTitle(p.Providers, bees),
@@ -1637,15 +1638,15 @@ func renderModelPickerMaxBeesCapsule(c *ui.Context, p ModelPickerProps, state *M
 		curVal = 4
 	}
 
-	label := fmt.Sprintf("%d 个", curVal)
+	label := locale.T("cmpMaxBeesCount", "count", curVal)
 	if curVal == 0 {
 		// 0 实际按每个主代理最多 8 个执行（见 swarm.Manager 的 defaultMaxBees），不再是“不限”。
-		label = "自动"
+		label = locale.T("cmpAuto")
 	}
 
 	btn := ui.ButtonBase(c.Key(p.KeyPrefix+"bees-max-capsule")).
 		Label(label).
-		Tooltip("并发上限").
+		Tooltip(locale.T("cmpMaxBeesTip")).
 		// 纵向 2 与卡片行内高度对齐，左右收紧为 Space2 使并发胶囊更紧凑。
 		Padding(Space0, Space2).
 		Radius(RadiusLG).
@@ -1693,13 +1694,13 @@ func renderModelPickerMaxBeesCapsule(c *ui.Context, p ModelPickerProps, state *M
 				val   int
 				label string
 			}{
-				{0, "自动（8）"},
-				{1, "1 个"},
-				{2, "2 个"},
-				{3, "3 个"},
-				{4, "4 个"},
-				{6, "6 个"},
-				{8, "8 个"},
+				{0, locale.T("cmpMaxBeesAuto")},
+				{1, locale.T("cmpMaxBeesCount", "count", 1)},
+				{2, locale.T("cmpMaxBeesCount", "count", 2)},
+				{3, locale.T("cmpMaxBeesCount", "count", 3)},
+				{4, locale.T("cmpMaxBeesCount", "count", 4)},
+				{6, locale.T("cmpMaxBeesCount", "count", 6)},
+				{8, locale.T("cmpMaxBeesCount", "count", 8)},
 			}
 			for _, opt := range options {
 				o := opt
@@ -1788,7 +1789,7 @@ func renderTierEditingBanner(c *ui.Context, p ModelPickerProps, state *ModelPick
 		Background(ThemeAccent(c).Alpha(0.12)).
 		FillWidth().
 		Children(func() {
-			ui.Text(c, fmt.Sprintf("正在为「%s」档选择模型", tierName)).
+			ui.Text(c, locale.T("cmpTierSelectingModel", "tier", tierName)).
 				FontSize(uiFont(TypeFootnote)).
 				TextColor(modelPickerTextPrimary).
 				SingleLine().
@@ -1796,8 +1797,8 @@ func renderTierEditingBanner(c *ui.Context, p ModelPickerProps, state *ModelPick
 				Shrink(1).
 				Ellipsis("…")
 			cancelBtn := ui.ButtonBase(c.Key(p.KeyPrefix+"tier-editing-cancel")).
-				Label("取消").
-				Tooltip("取消选择").
+				Label(locale.T("commonCancel")).
+				Tooltip(locale.T("cmpCancelSelect")).
 				Padding(Space0, Space2).
 				Radius(RadiusXS).
 				Center().
@@ -1811,7 +1812,7 @@ func renderTierEditingBanner(c *ui.Context, p ModelPickerProps, state *ModelPick
 				modelPickerInvalidate(p)
 			})
 			cancelBtn.Children(func() {
-				ui.Text(c, "取消").
+				ui.Text(c, locale.T("commonCancel")).
 					FontSize(uiFont(TypeFootnote)).
 					TextColor(ThemeAccent(c))
 			})
@@ -1820,7 +1821,7 @@ func renderTierEditingBanner(c *ui.Context, p ModelPickerProps, state *ModelPick
 
 func renderModelPickerTiersSection(c *ui.Context, p ModelPickerProps, state *ModelPickerState) {
 	open := state != nil && (state.tiersOpen || state.TierEditing != "")
-	renderProviderGroupHeaderToggle(c, p.KeyPrefix+"tier-group-header", "档位", !open, func() {
+	renderProviderGroupHeaderToggle(c, p.KeyPrefix+"tier-group-header", locale.T("cmpTiersGroup"), !open, func() {
 		if state != nil {
 			state.tiersOpen = !open
 		}
@@ -1893,7 +1894,7 @@ func renderModelPickerTiersSection(c *ui.Context, p ModelPickerProps, state *Mod
 													Size(6, 6).
 													Radius(RadiusPill).
 													Background(ThemeAccent(c)).
-													Tooltip("会话覆盖").
+													Tooltip(locale.T("cmpChatOverride")).
 													Shrink(0)
 											}
 										})
@@ -1902,8 +1903,8 @@ func renderModelPickerTiersSection(c *ui.Context, p ModelPickerProps, state *Mod
 
 						if hasSessionOverride {
 							btnReset := ui.ButtonBase(c.Key(p.KeyPrefix+"tier-reset-"+tier.ID)).
-								Label("恢复").
-								Tooltip("恢复").
+								Label(locale.T("cmpResetOne")).
+								Tooltip(locale.T("cmpResetOne")).
 								Size(26, 26).
 								Radius(RadiusPill).
 								Center().
@@ -1943,8 +1944,8 @@ func renderModelPickerTiersSection(c *ui.Context, p ModelPickerProps, state *Mod
 					FillWidth().
 					Children(func() {
 						btnResetAll := ui.ButtonBase(c.Key(p.KeyPrefix+"tier-reset-all")).
-							Label("全部恢复").
-							Tooltip("全部恢复").
+							Label(locale.T("cmpResetAll")).
+							Tooltip(locale.T("cmpResetAll")).
 							Padding(Space0, Space2).
 							Radius(RadiusXS).
 							Center().
@@ -1962,7 +1963,7 @@ func renderModelPickerTiersSection(c *ui.Context, p ModelPickerProps, state *Mod
 							modelPickerInvalidate(p)
 						})
 						btnResetAll.Children(func() {
-							ui.Text(c, "全部恢复").
+							ui.Text(c, locale.T("cmpResetAll")).
 								FontSize(uiFont(TypeCaption)).
 								TextColor(ThemeAccent(c))
 						})
@@ -1977,7 +1978,7 @@ func defaultModelRowDisplayName(prov ProviderInfo, m ModelInfo) string {
 		name = m.ID
 	}
 	if name == "" {
-		return "默认模型"
+		return locale.T("cmpModelDefault")
 	}
 	if eff := effectiveModelName([]ProviderInfo{prov}, prov.ID, m.ID); eff != "" {
 		return eff
@@ -2004,9 +2005,9 @@ func renderProviderGroupHeader(c *ui.Context, key, title string) {
 // （高 22，Padding 上 6、右 8、下 3、左 8；11px 粗体次要色），整行可点击，
 // 右侧 10 号箭头指示展开（向下）或折叠（向右），悬停时用与模型行一致的淡色底。
 func renderProviderGroupHeaderToggle(c *ui.Context, key, title string, collapsed bool, onToggle func()) {
-	label := "折叠 " + title
+	label := locale.T("cmpCollapseGroup", "title", title)
 	if collapsed {
-		label = "展开 " + title
+		label = locale.T("cmpExpandGroup", "title", title)
 	}
 	btn := ui.ButtonBase(c.Key(key)).
 		Label(label).
@@ -2122,11 +2123,11 @@ func swarmPairListDetail(pair SwarmPair, providers []ProviderInfo) string {
 	}
 	leadProv := modelProviderDisplayName(providers, pair.LeadProvider)
 	if worker := swarmWorkerProvider(pair); worker != pair.LeadProvider {
-		parts = append(parts, leadProv+" 主导，"+modelProviderDisplayName(providers, worker)+" 执行")
+		parts = append(parts, locale.T("cmpPairLeadBeeSummary", "lead", leadProv, "bee", modelProviderDisplayName(providers, worker)))
 	} else if leadProv != "" {
 		parts = append(parts, leadProv)
 	}
-	if summary := swarmPairSummary(pair); summary != "默认强度" {
+	if summary := swarmPairSummary(pair); summary != locale.T("setPageSwarmDefaultEffort") {
 		parts = append(parts, summary)
 	}
 	return strings.Join(parts, " · ")
@@ -2154,7 +2155,7 @@ func renderProviderCatalogNotice(c *ui.Context, p ModelPickerProps, prefix strin
 				return
 			}
 			btn := ui.ButtonBase(c.Key(key+"-rescan-btn")).
-				Label("重新探测").
+				Label(locale.T("cmpReprobe")).
 				Height(ControlMD).
 				Padding(0, Space3).
 				Radius(RadiusMD)
@@ -2172,7 +2173,7 @@ func renderProviderCatalogNotice(c *ui.Context, p ModelPickerProps, prefix strin
 					LoadingIndicator(c, nil, "", IconSM)
 					return
 				}
-				ui.Text(c, "重新探测").
+				ui.Text(c, locale.T("cmpReprobe")).
 					FontSize(uiFont(TypeBody)).
 					TextColor(modelPickerTextPrimary).
 					SingleLine()

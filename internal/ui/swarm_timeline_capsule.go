@@ -9,6 +9,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
+	"mcode/internal/locale"
 )
 
 // 时间轴里的子线程胶囊：主会话的每个 Swarm 子线程渲染成一枚胶囊（头像、名字、状态与耗时）。
@@ -374,7 +375,7 @@ func swarmCapsuleName(h SwarmBee) string {
 	if name := strings.TrimSpace(h.Name); name != "" {
 		return name
 	}
-	return "子线程"
+	return locale.T("swmBeeThread")
 }
 
 // swarmCapsuleTitle 返回胶囊的主文案：已完成且带「## 结论」时返回结论首行，
@@ -393,7 +394,7 @@ func swarmCapsuleTitle(h SwarmBee) string {
 // 运行中的子线程取开始到当前（点一次即刷新），拿不到开始时间时返回空串。
 func swarmCapsuleElapsed(h SwarmBee) string {
 	if d := formatSwarmShortDuration(h.StartedAt, h.FinishedAt); d != "" {
-		return "耗时 " + d
+		return locale.T("swmCapsuleElapsed", "dur", d)
 	}
 	return ""
 }
@@ -588,7 +589,7 @@ func renderSwarmCapsule(c *ui.Context, s *chatState, leadID string, h SwarmBee, 
 	}
 	beeStatus := MapSwarmBeeStatus(h)
 	open, wasDismissed := renderSwarmCapsuleButton(c, key, swarmCapsuleView{
-		Label:        "子线程 " + swarmCapsuleName(h) + " " + swarmStatusLabel(beeStatus),
+		Label:        locale.T("swmCapsuleLabel", "name", swarmCapsuleName(h), "status", swarmStatusLabel(beeStatus)),
 		Name:         swarmCapsuleName(h),
 		Text:         swarmCapsuleTitle(h),
 		StatusColor:  swarmStatusColor(c, beeStatus),
@@ -609,7 +610,7 @@ func renderSwarmCapsule(c *ui.Context, s *chatState, leadID string, h SwarmBee, 
 					renderSwarmReportTaskQuote(fc, "swarm-capsule-task-"+key, h.Task)
 					report := swarmCapsuleReport(h)
 					if report == "" {
-						ui.Text(fc, "暂无汇报").
+						ui.Text(fc, locale.T("swmNoReport")).
 							FontSize(scaledFont(TypeFootnote)).
 							TextColor(ThemeSecondaryText(fc))
 					} else {
@@ -625,7 +626,7 @@ func renderSwarmCapsule(c *ui.Context, s *chatState, leadID string, h SwarmBee, 
 							})
 					}
 					if strings.TrimSpace(h.MergeError) != "" {
-						ui.Text(fc, "合并错误: "+h.MergeError).
+						ui.Text(fc, locale.T("swmMergeErrorLine", "err", h.MergeError)).
 							FontSize(scaledFont(TypeCaption)).
 							TextColor(ThemeDanger(fc))
 					}
@@ -668,7 +669,7 @@ func renderSwarmCapsuleHeader(c *ui.Context, s *chatState, h SwarmBee, key strin
 	}
 	violation := ""
 	if h.ReadOnlyViolation {
-		violation = "只读档子代理改动了文件，改动已丢弃，未合并"
+		violation = locale.T("swmReadOnlyViolationTip")
 	}
 	renderSwarmReportPopoverHeader(c, swarmReportPopoverHeaderProps{
 		KeyPrefix: "swarm-capsule-header-" + key,
@@ -706,12 +707,13 @@ func renderSwarmCapsuleActions(c *ui.Context, s *chatState, leadID string, h Swa
 		Gap(Space2).
 		Shrink(0).
 		Children(func() {
+			openFloatLabel := locale.T("swmOpenFloat")
 			Button(c, ButtonOpts{
 				Key:     "swarm-capsule-open-float-" + key,
 				Icon:    IconPanelLeft(),
-				Text:    "打开浮窗",
-				Label:   "打开浮窗",
-				Tooltip: "打开子代理浮窗",
+				Text:    openFloatLabel,
+				Label:   openFloatLabel,
+				Tooltip: locale.T("swmOpenFloatTip"),
 				Variant: ButtonSecondary,
 				Size:    ControlSM,
 				OnClick: func() {
@@ -730,12 +732,13 @@ func renderSwarmCapsuleActions(c *ui.Context, s *chatState, leadID string, h Swa
 			})
 
 			if beeThreadID != "" {
+				viewChatLabel := locale.T("swmViewChat")
 				Button(c, ButtonOpts{
 					Key:     "swarm-capsule-open-thread-" + key,
 					Icon:    IconExternalLink(),
-					Text:    "查看会话",
-					Label:   "查看会话",
-					Tooltip: "查看子代理完整会话",
+					Text:    viewChatLabel,
+					Label:   viewChatLabel,
+					Tooltip: locale.T("swmViewChatTip"),
 					Variant: ButtonGhost,
 					Size:    ControlSM,
 					OnClick: func() {
@@ -755,11 +758,12 @@ func renderSwarmCapsuleActions(c *ui.Context, s *chatState, leadID string, h Swa
 			if s != nil && beeThreadID != "" {
 				if h.Status == "running" {
 					stopBusy := s.swarmActionBusy("stop:" + h.ThreadID)
+					stopLabel := locale.T("swmStopAction")
 					Button(c, ButtonOpts{
 						Key:      "swarm-capsule-stop-" + key,
-						Text:     "停止",
-						Label:    "停止",
-						Tooltip:  "停止子代理",
+						Text:     stopLabel,
+						Label:    stopLabel,
+						Tooltip:  locale.T("swmStopActionTip"),
 						Variant:  ButtonDanger,
 						Size:     ControlSM,
 						Disabled: stopBusy,
@@ -771,10 +775,11 @@ func renderSwarmCapsuleActions(c *ui.Context, s *chatState, leadID string, h Swa
 				} else if h.PendingMerge && h.ReviewState != "running" {
 					if h.ReviewState == "needs_human" {
 						approveBusy := s.swarmActionBusy("approve:" + h.ThreadID)
+						approveLabel := locale.T("swmApproveMerge")
 						Button(c, ButtonOpts{
 							Key:      "swarm-capsule-approve-" + key,
-							Text:     "批准合并",
-							Label:    "批准合并",
+							Text:     approveLabel,
+							Label:    approveLabel,
 							Variant:  ButtonPrimary,
 							Size:     ControlSM,
 							Disabled: approveBusy,
@@ -784,10 +789,11 @@ func renderSwarmCapsuleActions(c *ui.Context, s *chatState, leadID string, h Swa
 							},
 						})
 					}
+					discardLabel := locale.T("swmDiscardChanges")
 					Button(c, ButtonOpts{
 						Key:     "swarm-capsule-discard-" + key,
-						Text:    "放弃改动",
-						Label:   "放弃改动",
+						Text:    discardLabel,
+						Label:   discardLabel,
 						Variant: ButtonDanger,
 						Size:    ControlSM,
 						OnClick: func() {
@@ -826,10 +832,10 @@ func renderSwarmCapsuleDiscardConfirm(c *ui.Context, s *chatState, key string) {
 		Key:          "swarm-capsule-discard-confirm-" + key,
 		Open:         beeID != "",
 		Tone:         ConfirmDanger,
-		Title:        "放弃这些改动？",
-		Body:         "子代理的改动不会合入工作区，此操作不可撤销",
-		ConfirmLabel: "放弃改动",
-		CancelLabel:  "取消",
+		Title:        locale.T("swmDiscardChangesTitle"),
+		Body:         locale.T("swmDiscardChangesBody"),
+		ConfirmLabel: locale.T("swmDiscardChanges"),
+		CancelLabel:  locale.T("commonCancel"),
 		OnConfirm: func() {
 			swarmFloatMu.Lock()
 			delete(swarmCapsuleDiscardBee, key)
@@ -870,7 +876,7 @@ func (s *chatState) approveSwarmCapsuleMerge(leadID, beeID string) {
 
 		err := s.client.ApproveSwarmMerge(ctx, lid, hid)
 		if err != nil {
-			s.setToast("批准合并失败: " + err.Error())
+			s.setToast(locale.T("swmErrApproveMerge", "err", err.Error()))
 		}
 		s.refreshSwarm()
 	}(leadID, beeID)

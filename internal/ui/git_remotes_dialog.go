@@ -8,6 +8,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/git"
+	"mcode/internal/locale"
 )
 
 const modalDragGitRemotes = "modal-drag-git-remotes"
@@ -162,7 +163,7 @@ func (st *gitRemotesState) deleteClick(s *chatState, client gitRemotesClient, th
 	deadline := st.confirmUntil
 	st.mu.Unlock()
 	if confirmed {
-		st.run(s, client, threadID, "已删除远端 "+name, func(ctx context.Context) error { return client.GitRemoteRemove(ctx, threadID, name) })
+		st.run(s, client, threadID, locale.T("gitRemoteDeleted", "name", name), func(ctx context.Context) error { return client.GitRemoteRemove(ctx, threadID, name) })
 		return
 	}
 	time.AfterFunc(3*time.Second, func() {
@@ -220,7 +221,7 @@ func renderGitRemotesDialog(c *ui.Context, s *chatState, threadID string, open *
 	modalDragModal(c, modalDragGitRemotes, open, func() {
 		ui.Column(c.Key("git-remotes-card")).Width(gitStashCardWidth).Background(ThemeSurface(c)).BorderColor(ThemeBorder(c)).BorderWidth(Hairline).Radius(RadiusLG).Padding(Space5).Gap(Space4).Children(func() {
 			modalDragHandle(c, modalDragGitRemotes, ui.Row(c.Key("git-remotes-title")).FillWidth().AlignItems(ui.Center).Children(func() {
-				ui.Text(c, "远端").FontSize(uiFont(TypeTitle)).FontWeight(600).TextColor(ThemePrimaryText(c))
+				ui.Text(c, locale.T("gitRemotesTitle")).FontSize(uiFont(TypeTitle)).FontWeight(600).TextColor(ThemePrimaryText(c))
 				ui.Spacer(c)
 				if busy {
 					LoadingIndicator(c, nil, "", IconSM)
@@ -230,7 +231,7 @@ func renderGitRemotesDialog(c *ui.Context, s *chatState, threadID string, open *
 				LoadingIndicator(c, nil, "", IconSM)
 			}
 			if len(entries) == 0 && !loading {
-				ui.Text(c, "暂无远端").FontSize(uiFont(TypeBody)).TextColor(ThemeSecondaryText(c))
+				ui.Text(c, locale.T("gitRemotesEmpty")).FontSize(uiFont(TypeBody)).TextColor(ThemeSecondaryText(c))
 			}
 			ui.Scroll(c.Key("git-remotes-scroll")).FillWidth().MaxHeight(gitRemotesListMaxHeight).Children(func() {
 				ui.Column(c.Key("git-remotes-list")).FillWidth().Gap(Space1).Children(func() {
@@ -243,7 +244,7 @@ func renderGitRemotesDialog(c *ui.Context, s *chatState, threadID string, open *
 								gitRemoteInputs(c, st, key, busy, func() {
 									if gitRemoteValid(st.name, st.url) {
 										name, url := st.name, st.url
-										st.run(s, client, threadID, "已更新远端 "+name, func(ctx context.Context) error { return gitRemoteSave(ctx, client, threadID, entry, name, url) })
+										st.run(s, client, threadID, locale.T("gitRemoteUpdated", "name", name), func(ctx context.Context) error { return gitRemoteSave(ctx, client, threadID, entry, name, url) })
 									}
 								})
 								return
@@ -259,20 +260,22 @@ func renderGitRemotesDialog(c *ui.Context, s *chatState, threadID string, open *
 								shown = "…" + string(url[len(url)-41:])
 							}
 							ui.Text(c, shown).Tooltip(tip).Font("monospace").FontSize(uiFont(TypeCaption)).TextColor(ThemeTertiaryText(c)).SingleLine().Grow(1).Shrink(1).MinWidth(0)
-							edit := ui.ButtonBase(c.Key(key+"-edit")).Label("编辑").Tooltip("编辑").Height(ControlSM).Padding(Space0, Space2).Disabled(busy).Transition(motionFeedback(c))
+							edit := ui.ButtonBase(c.Key(key+"-edit")).Label(locale.T("commonEdit")).Tooltip(locale.T("commonEdit")).Height(ControlSM).Padding(Space0, Space2).Disabled(busy).Transition(motionFeedback(c))
 							if !row.Hovered() && !edit.Focused() && confirm != entry.Name {
 								edit.Opacity(0)
 							}
-							edit.Children(func() { ui.Text(c, "编辑").FontSize(uiFont(TypeCaption)).TextColor(ThemeSecondaryText(c)) })
+							edit.Children(func() {
+								ui.Text(c, locale.T("commonEdit")).FontSize(uiFont(TypeCaption)).TextColor(ThemeSecondaryText(c))
+							})
 							if edit.Clicked() {
 								st.editing = entry.Name
 								st.name = entry.Name
 								st.url = entry.FetchURL
 								st.adding = false
 							}
-							label := "删除"
+							label := locale.T("commonDelete")
 							if confirm == entry.Name {
-								label = "确认删除"
+								label = locale.T("gitConfirmDelete")
 							}
 							del := ui.ButtonBase(c.Key(key+"-delete")).Label(label).Height(ControlSM).Padding(Space0, Space2).Disabled(busy).Transition(motionFeedback(c))
 							if !row.Hovered() && !del.Focused() && confirm != entry.Name {
@@ -292,16 +295,16 @@ func renderGitRemotesDialog(c *ui.Context, s *chatState, threadID string, open *
 						gitRemoteInputs(c, st, "git-remotes-add", busy, func() {
 							if gitRemoteValid(st.name, st.url) {
 								name, url := st.name, st.url
-								st.run(s, client, threadID, "已添加远端 "+name, func(ctx context.Context) error { return client.GitRemoteAdd(ctx, threadID, name, url) })
+								st.run(s, client, threadID, locale.T("gitRemoteAdded", "name", name), func(ctx context.Context) error { return client.GitRemoteAdd(ctx, threadID, name, url) })
 							}
 						})
-						Button(c, ButtonOpts{Key: "git-remotes-add-submit", Text: "添加", Variant: ButtonPrimary, Disabled: busy || !gitRemoteValid(st.name, st.url), OnClick: func() {
+						Button(c, ButtonOpts{Key: "git-remotes-add-submit", Text: locale.T("commonAdd"), Variant: ButtonPrimary, Disabled: busy || !gitRemoteValid(st.name, st.url), OnClick: func() {
 							name, url := st.name, st.url
-							st.run(s, client, threadID, "已添加远端 "+name, func(ctx context.Context) error { return client.GitRemoteAdd(ctx, threadID, name, url) })
+							st.run(s, client, threadID, locale.T("gitRemoteAdded", "name", name), func(ctx context.Context) error { return client.GitRemoteAdd(ctx, threadID, name, url) })
 						}})
 					})
 				} else {
-					Button(c, ButtonOpts{Key: "git-remotes-add", Text: "＋ 添加远端", Variant: ButtonSecondary, Disabled: busy, OnClick: func() { st.adding = true; st.editing = ""; st.name = ""; st.url = "" }})
+					Button(c, ButtonOpts{Key: "git-remotes-add", Text: locale.T("gitRemoteAddButton"), Variant: ButtonSecondary, Disabled: busy, OnClick: func() { st.adding = true; st.editing = ""; st.name = ""; st.url = "" }})
 				}
 			}
 			if errText != "" {
@@ -327,8 +330,8 @@ func gitRemoteInputs(c *ui.Context, st *gitRemotesState, key string, busy bool, 
 			return false
 		}
 	}
-	ui.TextInput(c.Key(key+"-name"), &st.name).Label("名称").Placeholder("origin").Grow(1).MinWidth(0).Disabled(busy).OnTextKey(keyHandler(&st.name))
-	ui.TextInput(c.Key(key+"-url"), &st.url).Label("URL").Placeholder("https://… 或 git@…").Grow(2).MinWidth(0).Disabled(busy).OnTextKey(keyHandler(&st.url))
+	ui.TextInput(c.Key(key+"-name"), &st.name).Label(locale.T("gitName")).Placeholder("origin").Grow(1).MinWidth(0).Disabled(busy).OnTextKey(keyHandler(&st.name))
+	ui.TextInput(c.Key(key+"-url"), &st.url).Label("URL").Placeholder(locale.T("gitRemoteURLPlaceholder")).Grow(2).MinWidth(0).Disabled(busy).OnTextKey(keyHandler(&st.url))
 }
 
 func init() { gitPaneRemotesDialog = renderGitRemotesDialog }

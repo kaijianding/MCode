@@ -8,6 +8,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
+	"mcode/internal/locale"
 )
 
 // reviewDiffCacheLimit 覆盖改动列表一屏可见的卡片及前后缓冲。
@@ -35,11 +36,11 @@ type reviewDiffView struct {
 func reviewFileReason(file ReviewFileContent) string {
 	switch {
 	case file.Binary:
-		return "二进制文件"
+		return locale.T("gitBinaryFile")
 	case file.TooLarge:
-		return "文件过大"
+		return locale.T("gitFileTooLarge")
 	case file.Missing:
-		return "文件版本不可用"
+		return locale.T("gitFileVersionUnavailable")
 	}
 	return ""
 }
@@ -202,7 +203,7 @@ func reviewContentFor(s *chatState, dp *diffPanelState, key reviewDiffKey) revie
 	diffPanelMu.Unlock()
 	client, ok := s.client.(reviewClient)
 	if !ok {
-		return reviewContentEntry{err: "文件版本不可用"}
+		return reviewContentEntry{err: locale.T("gitFileVersionUnavailable")}
 	}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -215,9 +216,9 @@ func reviewContentFor(s *chatState, dp *diffPanelState, key reviewDiffKey) revie
 		case snapshot.Unavailable != "":
 			result.err = snapshot.Unavailable
 		case snapshot.HeadRevision != key.head || snapshot.BaseRevision != key.base:
-			result.err = "改动已更新，请刷新"
+			result.err = locale.T("gitChangesUpdatedRefresh")
 		case snapshot.File == nil || snapshot.File.Path != key.path:
-			result.err = "文件版本不可用"
+			result.err = locale.T("gitFileVersionUnavailable")
 		default:
 			content := *snapshot.File
 			result.content = &content
@@ -234,7 +235,7 @@ func reviewContentFor(s *chatState, dp *diffPanelState, key reviewDiffKey) revie
 
 func reviewBusy(c *ui.Context, key string) {
 	if reduceMotion(c) {
-		ui.Icon(c.Key(key), IconFile()).Size(IconSM, IconSM).Label("正在读取改动")
+		ui.Icon(c.Key(key), IconFile()).Size(IconSM, IconSM).Label(locale.T("gitDiffLoadingLabel"))
 		return
 	}
 	LoadingIndicator(c, key, "", IconSM)
@@ -261,7 +262,7 @@ type reviewHost struct {
 
 func reviewUnavailableText(reason string) string {
 	if diffPanelViewState(false, reason, 0) == "not-git" {
-		return diffNotGitTitle
+		return locale.T("gitNotGitRepo")
 	}
 	return reason
 }

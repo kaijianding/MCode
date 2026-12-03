@@ -9,6 +9,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/agentconf"
+	"mcode/internal/locale"
 	"mcode/internal/mcp"
 )
 
@@ -136,7 +137,7 @@ func (s *chatState) threadSupportsThreadMCP(threadID string) bool {
 // 用户勾选后点「应用」才真正下发，避免一次点击就改掉会话配置。
 func (s *chatState) openThreadMCPMenu(threadID string) {
 	if !s.threadSupportsThreadMCP(threadID) {
-		s.setToast("当前 Agent 不支持外部 MCP，仅内置端点生效")
+		s.setToast(locale.T("cmpMCPAgentUnsupported"))
 		return
 	}
 	s.mu.Lock()
@@ -193,9 +194,9 @@ func (s *chatState) applyThreadMCPDisabled(threadID string, keys []string) {
 		}
 		s.mu.Unlock()
 		if err != nil {
-			s.setToast("保存会话 MCP 设置失败: " + err.Error())
+			s.setToast(locale.T("cmpMCPSaveFailed", "err", err.Error()))
 		} else {
-			s.setToast("已保存会话的 MCP 设置")
+			s.setToast(locale.T("cmpMCPSaved"))
 		}
 		s.invalidate()
 	}()
@@ -246,7 +247,7 @@ func renderAttachMenuPanel(c *ui.Context, s *chatState, threadID string, onClose
 	panel.Children(func() {
 		// 主操作：选择文件或文件夹…
 		pickBtn := ui.ButtonBase(c.Key("composer-attach-pick-files")).
-			Label("选择文件或文件夹…").
+			Label(locale.T("cmpAttachPickFiles")).
 			FillWidth().
 			Height(ControlLG).
 			Radius(RadiusSM).
@@ -271,7 +272,7 @@ func renderAttachMenuPanel(c *ui.Context, s *chatState, threadID string, onClose
 						Size(IconMD, IconMD).
 						TextColor(ThemeAccent(c)).
 						Shrink(0)
-					ui.Text(c, "选择文件或文件夹…").
+					ui.Text(c, locale.T("cmpAttachPickFiles")).
 						FontSize(uiFont(TypeBody)).
 						FontWeight(weightFor(c, 500)).
 						TextColor(ThemePrimaryText(c)).
@@ -282,7 +283,7 @@ func renderAttachMenuPanel(c *ui.Context, s *chatState, threadID string, onClose
 
 		// 次操作：粘贴剪贴板内容（与 ⌘V 走相同的剪贴板附件入口）
 		pasteBtn := ui.ButtonBase(c.Key("composer-attach-paste-clipboard")).
-			Label("粘贴剪贴板内容").
+			Label(locale.T("cmpAttachPasteClipboard")).
 			FillWidth().
 			Height(ControlLG).
 			Radius(RadiusSM).
@@ -292,7 +293,7 @@ func renderAttachMenuPanel(c *ui.Context, s *chatState, threadID string, onClose
 			OnClick(func() {
 				if s != nil {
 					if !s.tryPasteImage() {
-						s.setToast("剪贴板中没有图片或文件")
+						s.setToast(locale.T("cmpAttachClipboardEmpty"))
 					}
 				}
 				if onClose != nil {
@@ -311,7 +312,7 @@ func renderAttachMenuPanel(c *ui.Context, s *chatState, threadID string, onClose
 						Size(IconMD, IconMD).
 						TextColor(ThemeSecondaryText(c)).
 						Shrink(0)
-					ui.Text(c, "粘贴剪贴板内容").
+					ui.Text(c, locale.T("cmpAttachPasteClipboard")).
 						FontSize(uiFont(TypeBody)).
 						TextColor(ThemePrimaryText(c)).
 						Grow(1).
@@ -349,17 +350,17 @@ func renderAttachMenuPanel(c *ui.Context, s *chatState, threadID string, onClose
 // 当前 Agent 不支持按会话启停时整行置灰并在行尾写明原因，点击只给提示。
 func renderMCPMenuEntry(c *ui.Context, s *chatState, threadID string) {
 	supported := s.threadSupportsThreadMCP(threadID)
-	tooltip := "选择本会话启用的 MCP 服务器"
+	tooltip := locale.T("cmpMCPSelectTip")
 	trailing := "›"
 	if !supported {
-		tooltip = "当前 Agent 不支持外部 MCP，仅内置端点生效"
-		trailing = "不支持"
+		tooltip = locale.T("cmpMCPAgentUnsupported")
+		trailing = locale.T("cmpMCPUnsupportedBadge")
 	}
 	menuRow(c, menuRowProps{
 		Key:      "composer-mcp-menu-entry",
-		Label:    "MCP 服务器",
+		Label:    locale.T("cmpMCPTitle"),
 		Icon:     iconAttachServer,
-		Title:    "MCP 服务器",
+		Title:    locale.T("cmpMCPTitle"),
 		Trailing: trailing,
 		Disabled: !supported,
 		OnClick: func() {
@@ -402,8 +403,8 @@ func renderMCPSelectionPanel(c *ui.Context, s *chatState, threadID string, onBac
 			Gap(Space2).
 			Children(func() {
 				pressButton0 := ui.ButtonBase(c.Key("composer-mcp-back")).
-					Label("返回").
-					Tooltip("返回").
+					Label(locale.T("cmpBack")).
+					Tooltip(locale.T("cmpBack")).
 					Height(ControlXS).
 					Radius(RadiusPill).
 					Padding(0, Space3).
@@ -412,18 +413,18 @@ func renderMCPSelectionPanel(c *ui.Context, s *chatState, threadID string, onBac
 				pressScale0 := motionPressScale(c, pressButton0, "button-press-scale", true && pressButton0.Pressed())
 				pressButton0.Scale(pressScale0, pressScale0)
 				pressButton0.Children(func() {
-					ui.Text(c, "‹ 返回").
+					ui.Text(c, locale.T("cmpBackChevron")).
 						FontSize(uiFont(TypeFootnote)).
 						TextColor(ThemeSecondaryText(c))
 				})
-				ui.Text(c, "MCP 服务器").
+				ui.Text(c, locale.T("cmpMCPTitle")).
 					FontSize(uiFont(TypeBody)).
 					FontWeight(600).
 					TextColor(ThemePrimaryText(c))
 			})
 
 		if !supported {
-			ui.Text(c, "当前 Agent 不支持外部 MCP，仅内置端点生效。").
+			ui.Text(c, locale.T("cmpMCPAgentUnsupportedPeriod")).
 				FontSize(uiFont(TypeFootnote)).
 				TextColor(ThemeSecondaryText(c)).
 				Padding(Space1, 0, Space1, 0)
@@ -432,12 +433,12 @@ func renderMCPSelectionPanel(c *ui.Context, s *chatState, threadID string, onBac
 
 		switch {
 		case !ready:
-			ui.Text(c, "正在读取 MCP 服务器…").
+			ui.Text(c, locale.T("cmpMCPLoading")).
 				FontSize(uiFont(TypeFootnote)).
 				TextColor(ThemeSecondaryText(c)).
 				Padding(Space3, 0, Space3, 0)
 		case len(servers) == 0:
-			ui.Text(c, "没有发现 MCP 服务器").
+			ui.Text(c, locale.T("cmpMCPNoneFound")).
 				FontSize(uiFont(TypeFootnote)).
 				TextColor(ThemeSecondaryText(c)).
 				Padding(Space3, 0, Space3, 0)
@@ -464,8 +465,8 @@ func renderMCPSelectionPanel(c *ui.Context, s *chatState, threadID string, onBac
 			AlignItems(ui.Center).
 			Children(func() {
 				applyBtn := ui.ButtonBase(c.Key("composer-mcp-apply")).
-					Label("应用").
-					Tooltip("保存当前会话的 MCP 选择").
+					Label(locale.T("cmpApply")).
+					Tooltip(locale.T("cmpMCPApplyTip")).
 					Height(ControlSM).
 					Radius(RadiusLG).
 					Padding(0, Space4).
@@ -477,7 +478,7 @@ func renderMCPSelectionPanel(c *ui.Context, s *chatState, threadID string, onBac
 				scale := motionPressScale(c, applyBtn, "button-press-scale", true && applyBtn.Pressed())
 				applyBtn.Scale(scale, scale)
 				applyBtn.Children(func() {
-					ui.Text(c, "应用").
+					ui.Text(c, locale.T("cmpApply")).
 						FontSize(uiFont(TypeFootnote)).
 						TextColor(ThemeOnAccent(c))
 				})
@@ -527,11 +528,11 @@ func renderMCPSelectionRow(c *ui.Context, s *chatState, srv agentconf.MCPServer)
 func mcpServerLockReason(srv agentconf.MCPServer) (bool, string) {
 	switch {
 	case srv.ReadOnly:
-		return true, "只读"
+		return true, locale.T("cmpReadOnly")
 	case srv.Untrusted:
-		return true, "待信任"
+		return true, locale.T("cmpMCPNeedsTrust")
 	case srv.Disabled:
-		return true, "全局已停用"
+		return true, locale.T("cmpMCPDisabledGlobally")
 	}
 	return false, ""
 }
@@ -552,7 +553,7 @@ func mcpServerRowLabel(srv agentconf.MCPServer) string {
 func mcpServerRowTooltip(srv agentconf.MCPServer, reason string) string {
 	text := mcpServerRowLabel(srv)
 	if srv.Source != "" {
-		text += "\n来源: " + srv.Source
+		text += locale.T("cmpMCPSourceLine", "source", srv.Source)
 	}
 	if srv.URL != "" {
 		text += "\n" + srv.URL
@@ -560,7 +561,7 @@ func mcpServerRowTooltip(srv agentconf.MCPServer, reason string) string {
 		text += "\n" + srv.Command
 	}
 	if reason != "" {
-		text += "\n" + reason + "：需先在 MCP 设置里处理"
+		text += locale.T("cmpMCPReasonLine", "reason", reason)
 	}
 	return text
 }

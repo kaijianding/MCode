@@ -4,6 +4,8 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
+
+	"mcode/internal/locale"
 )
 
 type extensionsTab int
@@ -159,9 +161,9 @@ func renderPageExtensions(c *ui.Context, st *SettingsState) {
 	ui.Column(c.Key("extensions-page")).FillWidth().Gap(settingsSectionGap).Children(func() {
 		selected := int(tab)
 		SegmentedFill(c, "extensions-tab", &selected, []Segment{
-			{Label: "技能"},
-			{Label: "MCP 服务"},
-			{Label: "记忆"},
+			{Label: locale.T("setExtTabSkills")},
+			{Label: locale.T("setExtTabMCP")},
+			{Label: locale.T("setExtTabMemory")},
 		}, func(next int) {
 			setExtensionsTab(st, extensionsTab(next))
 		}).FillWidth()

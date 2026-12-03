@@ -12,6 +12,7 @@ import (
 
 	"github.com/egoist/mygo/plugins/terminal"
 	"mcode/internal/fsutil"
+	"mcode/internal/locale"
 )
 
 // 终端会话的持久化：把每个会话（thread）的标签列表与最近一段回滚输出写到
@@ -119,7 +120,7 @@ func terminalSnapshotPath(threadID string) string {
 func saveTerminalThreadSnapshot(snap terminalThreadSnapshot) error {
 	path := terminalSnapshotPath(snap.ThreadID)
 	if path == "" {
-		return errors.New("未找到 mcode 数据目录")
+		return errors.New(locale.T("sideTermDataDirMissing"))
 	}
 	snap.SavedAt = time.Now().Format(time.RFC3339)
 	data, err := json.MarshalIndent(snap, "", "  ")
@@ -564,7 +565,7 @@ func handleTerminalOpenLink(s *chatState, dir, link string) bool {
 		path, line, col, resolved := resolveTerminalLinkTarget(cwd, raw)
 		if !resolved {
 			if s != nil {
-				s.setToast("找不到终端里的这个文件: " + raw)
+				s.setToast(locale.T("sideTermFileNotFound", "path", raw))
 			}
 			return true
 		}

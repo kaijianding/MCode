@@ -1,11 +1,11 @@
 package mcodeui
 
 import (
-	"fmt"
 	"strconv"
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
 )
 
 // 总管段左侧圆形头像的直径，比侧栏 bee 头像大一圈，作为常驻会话的识别点。
@@ -60,7 +60,7 @@ const settingsPageSteward = "steward"
 // 点行不建会话，直接打开设置面板并定位到「启用总管」那一行。
 func renderSidebarStewardDisabledRow(c *ui.Context, s *chatState) {
 	nickname, avatar := s.stewardIdentity()
-	label := stewardLabel(nickname) + "（未启用）"
+	label := locale.T("sideStewardDisabledLabel", "name", stewardLabel(nickname))
 
 	row := ui.Row(c.Key("sidebar-steward-disabled")).
 		MinHeight(HeightThreadRow).
@@ -193,19 +193,19 @@ func renderSidebarStewardRow(c *ui.Context, s *chatState, threadID string) {
 			SingleLine()
 		// 未读点与普通会话行同款：总管回复完而用户没看时能一眼看出来（可与待处理徽标共存）。
 		if !isSelected && s.stewardThreadUnread(threadID) {
-			StatusDot(c, "unread-dot-"+threadID, StatusIdle, "未读消息").
+			StatusDot(c, "unread-dot-"+threadID, StatusIdle, locale.T("sideStewardUnreadMsg")).
 				Background(ThemeAccent(c)).
 				Margin(0, Space0, 0, Space0)
 		}
 		if decisionCountSupported && decisionCount > 0 {
-			renderAttentionCountBadge(c, "sidebar-steward-decisions", fmt.Sprintf("未答决策 %d 张", decisionCount), decisionCount).
+			renderAttentionCountBadge(c, "sidebar-steward-decisions", locale.T("sideStewardDecisionsBadge", "count", decisionCount), decisionCount).
 				OnClick(func() {
 					s.openTasksWindowTarget(taskCenterTarget{Kind: "attention"})
 				})
 		}
 		// 徽标本身就是按钮：只切换待处理浮层，不抢行走的「打开会话」。
 		if count > 0 {
-			renderAttentionCountBadge(c, "sidebar-steward-attention", fmt.Sprintf("待处理 %d 条", count), count).
+			renderAttentionCountBadge(c, "sidebar-steward-attention", locale.T("sideStewardAttentionBadge", "count", count), count).
 				OnClick(func() {
 					togglePopoverOpen(&st.open)
 					s.invalidate()
@@ -376,10 +376,10 @@ func renderStewardSectionAvatarBusy(c *ui.Context, key, avatar string, color ui.
 }
 
 // stewardStarterPrompts 是总管会话开场的三枚起步胶囊；用户开口后不再显示。
-var stewardStarterPrompts = []string{
-	"有什么要我处理的？",
-	"今天发生了什么？",
-	"我想做一件事",
+var stewardStarterPromptKeys = []string{
+	"sideStewardStarterAttention",
+	"sideStewardStarterToday",
+	"sideStewardStarterTask",
 }
 
 // stewardWantsStarter 判断当前是否应该显示起步胶囊：打开的是总管会话，
@@ -421,8 +421,8 @@ func renderStewardStarterCapsules(c *ui.Context, s *chatState) {
 		Margin(0, 0, Space3, 0).
 		PassThrough().
 		Children(func() {
-			for i, prompt := range stewardStarterPrompts {
-				text := prompt
+			for i, key := range stewardStarterPromptKeys {
+				text := locale.T(key)
 				Button(c, ButtonOpts{
 					Key:     "steward-starter-" + strconv.Itoa(i),
 					Text:    text,

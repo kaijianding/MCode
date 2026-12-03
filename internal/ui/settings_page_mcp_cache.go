@@ -14,13 +14,12 @@ import (
 
 // ---------- 预设目录快照 ----------
 
-// mcpCatalogEntryView 是预设条目的渲染视图：key、检索小写字段与示例工具行都在构建时预计算，
-// 避免每帧重复 ToLower / Join / 字符串拼接。
+// mcpCatalogEntryView 是预设条目的渲染视图：key 与检索小写字段在构建时预计算，
+// 避免每帧重复 ToLower。
 type mcpCatalogEntryView struct {
-	entry      agentconf.MCPCatalogEntry
-	key        string
-	haystack   []string
-	sampleLine string
+	entry    agentconf.MCPCatalogEntry
+	key      string
+	haystack []string
 }
 
 type mcpCatalogSnapshot struct {
@@ -41,10 +40,9 @@ func cachedMCPCatalog() mcpCatalogSnapshot {
 		views := make([]mcpCatalogEntryView, len(entries))
 		for i, entry := range entries {
 			views[i] = mcpCatalogEntryView{
-				entry:      entry,
-				key:        "mcp-catalog-" + entry.ID,
-				haystack:   mcpCatalogHaystack(entry),
-				sampleLine: "示例工具：" + strings.Join(entry.SampleTools, "、"),
+				entry:    entry,
+				key:      "mcp-catalog-" + entry.ID,
+				haystack: mcpCatalogHaystack(entry),
 			}
 		}
 		mcpCatalogSnapshotVal = mcpCatalogSnapshot{

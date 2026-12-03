@@ -1,4 +1,7 @@
 import React, { useCallback, useState } from 'react';
+import { useMessages } from '../../i18n/LanguageProvider';
+import { commonMessages } from '../../i18n/messages/common';
+import { threadMessages } from '../../i18n/messages/thread';
 import {
   CONTINUE_PROMPT,
   continuePillLabels,
@@ -51,6 +54,8 @@ export const ContinueTurnPill: React.FC<ContinueTurnPillProps> = ({
   onContinue,
   threadID
 }) => {
+  const t = useMessages(threadMessages);
+  const c = useMessages(commonMessages);
   // 忽略记录按 threadID 记在模块级 Map 里，最后一条消息变化后自动失效；
   // 本地再记一份已忽略的消息 ID，让点击当场生效，不必等父组件重算。
   const [dismissedID, setDismissedID] = useState<string | null>(null);
@@ -90,13 +95,13 @@ export const ContinueTurnPill: React.FC<ContinueTurnPillProps> = ({
         <span className="text-[var(--primary)]">
           <PlayIcon />
         </span>
-        继续
+        {t.continueAction}
       </button>
       <button
         type="button"
         onClick={handleDismiss}
-        aria-label="关闭继续提示"
-        title="关闭"
+        aria-label={t.dismissContinueHint}
+        title={c.close}
         className="grid h-[18px] w-[18px] shrink-0 place-items-center rounded-full text-[var(--foreground-muted)] transition hover:bg-[var(--user-bubble)] hover:text-[var(--foreground)] active:scale-95"
       >
         <CloseIcon />

@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
+import { useMessages } from '../../i18n/LanguageProvider';
+import { threadMessages } from '../../i18n/messages/thread';
 import type { useRemote, RemoteThreadSubscriptionHandle, RemoteThreadSubscriptionHandlers } from '../../context/RemoteContext';
 import { mergeThreadSummary } from '../../context/remoteGuards';
 import type { RemoteForwardedContext, RemoteThreadProjectionPayload, RemoteThreadStreamSnapshot, RemoteThreadSummary } from '../../types/contract';
@@ -88,6 +90,7 @@ interface HistoryOptions {
 }
 
 export function useThreadStreamHistory({ stream, thread, endPin, getThreadHistory, scrollRef, mountedRef, setPollError, setLatestSummary }: HistoryOptions) {
+  const t = useMessages(threadMessages);
   const {
     messages, messagesRef, frameCoalescer, pendingHistoryScrollRef, historySyncFrameRef,
     lastFailedRequestRef, requestIdRef, loadingMoreRef, streamThreadIDRef, streamRunIDRef,
@@ -149,7 +152,7 @@ export function useThreadStreamHistory({ stream, thread, endPin, getThreadHistor
       } catch (err) {
         if (requestId !== requestIdRef.current) return;
         lastFailedRequestRef.current = { cursor, append };
-        setErrorMessage(err instanceof Error ? err.message : '加载会话历史失败');
+        setErrorMessage(err instanceof Error ? err.message : t.loadHistoryFailed);
         if (!append) setHistoryInitialDone(false);
       } finally {
         if (requestId === requestIdRef.current) {
@@ -159,7 +162,7 @@ export function useThreadStreamHistory({ stream, thread, endPin, getThreadHistor
         }
       }
     },
-    [endPin, frameCoalescer, getThreadHistory, thread.id]
+    [endPin, frameCoalescer, getThreadHistory, t, thread.id]
   );
 
   useLayoutEffect(() => {
@@ -236,12 +239,12 @@ export function useThreadStreamHistory({ stream, thread, endPin, getThreadHistor
         return merged;
       } catch (err) {
         if (reportError && requestId === requestIdRef.current && mountedRef.current) {
-          setPollError(err instanceof Error ? err.message : '刷新会话历史失败');
+          setPollError(err instanceof Error ? err.message : t.refreshHistoryFailed);
         }
         return null;
       }
     },
-    [frameCoalescer, getThreadHistory, thread.id]
+    [frameCoalescer, getThreadHistory, t, thread.id]
   );
 
   const applyStreamSnapshot = useCallback(
@@ -372,6 +375,7 @@ export function useThreadStreamPolling({
   refreshPendingRef, clearRefreshRetry, scheduleRefreshRetry, setIsPolling, setPollError,
   refreshLatestPage, refreshLatestState
 }: PollingOptions) {
+  const t = useMessages(threadMessages);
   const { messagesRef, loadingMoreRef, streamStateRef } = stream;
   const pausePolling = useCallback(() => {
     if (pollTimerRef.current !== null) {
@@ -450,7 +454,7 @@ export function useThreadStreamPolling({
       schedulePoll();
     } catch (err) {
       if (generation === pollGenerationRef.current && mountedRef.current) {
-        setPollError(err instanceof Error ? err.message : '刷新会话状态失败，请稍后重试');
+        setPollError(err instanceof Error ? err.message : t.refreshChatStateFailed);
         pausePolling();
         // 轮询失败不再永久停止：按退避重试，refreshOnce 成功后会在运行中重新开始轮询。
         scheduleRefreshRetry();
@@ -458,7 +462,7 @@ export function useThreadStreamPolling({
     } finally {
       pollInFlightRef.current = false;
     }
-  }, [eventsSupported, isConnected, pausePolling, refreshLatestPage, refreshLatestState, scheduleRefreshRetry, schedulePoll]);
+  }, [eventsSupported, isConnected, pausePolling, refreshLatestPage, refreshLatestState, scheduleRefreshRetry, schedulePoll, t]);
 
   pollCycleRef.current = runPoll;
 
@@ -520,7 +524,7 @@ export function useThreadStreamPolling({
       }
     } catch (err) {
       if (mountedRef.current) {
-        setPollError(err instanceof Error ? err.message : '刷新会话状态失败，请稍后重试');
+        setPollError(err instanceof Error ? err.message : t.refreshChatStateFailed);
         scheduleRefreshRetry();
       }
     } finally {
@@ -537,7 +541,8 @@ export function useThreadStreamPolling({
     pausePolling,
     refreshLatestPage,
     refreshLatestState,
-    scheduleRefreshRetry
+    scheduleRefreshRetry,
+    t
   ]);
 
   refreshOnceRef.current = refreshOnce;
@@ -565,6 +570,7 @@ export function useThreadStreamSubscription({
   pausePolling, applyStreamSnapshot, applyStreamProjection, subscribeThread,
   unsubscribeThread, retryThreadSubscription
 }: SubscriptionOptions) {
+  const t = useMessages(threadMessages);
   const {
     streamStateRef,
     streamThreadIDRef,
@@ -634,7 +640,7 @@ export function useThreadStreamSubscription({
     subscriptionHandleRef.current = handle;
     void handle.ready.catch((err) => {
       if (!active) return;
-      const error = err instanceof Error ? err : new Error('会话实时订阅失败，请重试');
+      const error = err instanceof Error ? err : new Error(t.streamSubscribeFailed);
       setStreamError(error.message);
       streamStateRef.current = 'error';
       setStreamState('error');
@@ -654,6 +660,7 @@ export function useThreadStreamSubscription({
     isConnected,
     pausePolling,
     subscribeThread,
+    t,
     thread.id,
     unsubscribeThread
   ]);
@@ -662,8 +669,8 @@ export function useThreadStreamSubscription({
     setStreamError(null);
     void retryThreadSubscription().catch((err) => {
       if (!mountedRef.current) return;
-      setStreamError(err instanceof Error ? err.message : '重试实时会话同步失败');
+      setStreamError(err instanceof Error ? err.message : t.retryStreamFailed);
     });
-  }, [mountedRef, retryThreadSubscription, setStreamError]);
+  }, [mountedRef, retryThreadSubscription, setStreamError, t]);
   return { retryStreamSubscription };
 }

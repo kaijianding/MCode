@@ -1,6 +1,8 @@
 // 会话更多操作面板的「导出会话」子页：选格式下载整段会话历史，并说明超长内容的降级策略。
 // 导出/复制的状态与回调留在 ThreadMenuSheet，因为「复制为 Markdown」在主页面分享组里。
 
+import { useMessages } from '../../../i18n/LanguageProvider';
+import { threadMessages } from '../../../i18n/messages/thread';
 import type { ThreadExportFormat } from '../../../utils/threadExport';
 
 // 导出会话的格式选项：与桌面端 /export 命令的 md / html / json 三种格式对齐
@@ -24,6 +26,7 @@ export function ThreadMenuExportPanel({
   handleExportThread,
   exportNotice
 }: ThreadMenuExportPanelProps) {
+  const t = useMessages(threadMessages);
   const busy = isExporting || isCopyingMarkdown;
   const exportError = exportNotice?.kind === 'error' ? exportNotice.text : null;
 
@@ -43,9 +46,7 @@ export function ThreadMenuExportPanel({
         ))}
       </div>
       <p className="mt-2 text-mc-caption leading-relaxed text-[var(--foreground-muted)]">
-        {isExporting
-          ? '正在拉取完整历史并生成文件…'
-          : '会先拉取完整历史再下载；超长会话按 150k 字符预算自动降级。'}
+        {isExporting ? t.exportFetchingHint : t.exportBudgetHint}
       </p>
       {exportError && (
         <p className="mt-1.5 text-mc-caption text-[var(--danger-foreground)]" role="alert">

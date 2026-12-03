@@ -4,6 +4,9 @@ import { SheetFrame } from './sheet/SheetFrame';
 // 除查看、立即运行、标记已读与归档外，宿主声明写方法时还支持新建、编辑、暂停/恢复、重置、删除。
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useMessages } from '../i18n/LanguageProvider';
+import { automationMessages } from '../i18n/messages/automation';
+import { commonMessages } from '../i18n/messages/common';
 import {
   useAutomationRuns,
   useProjectAutomations,
@@ -60,15 +63,6 @@ const SMALL_BUTTON_CLASS =
 const UNREAD_BADGE_CLASS =
   'inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-[var(--primary)] px-1 ' +
   'text-mc-caption font-bold leading-none text-white';
-const AUTOMATION_FILTER_OPTIONS: readonly { value: AutomationStatusFilter; label: string }[] = [
-  { value: 'all', label: '全部' },
-  { value: 'failed', label: '失败' },
-  { value: 'paused', label: '已暂停' }
-];
-const AUTOMATION_ORIGIN_OPTIONS: readonly { value: AutomationOriginFilter; label: string }[] = [
-  { value: 'all', label: '全部来源' },
-  { value: 'steward', label: '总管' }
-];
 
 export const AutomationSheet: React.FC<AutomationSheetProps> = ({
   projectID,
@@ -78,6 +72,17 @@ export const AutomationSheet: React.FC<AutomationSheetProps> = ({
   onClose,
   onOpenThread
 }) => {
+  const t = useMessages(automationMessages);
+  const tc = useMessages(commonMessages);
+  const filterOptions: readonly { value: AutomationStatusFilter; label: string }[] = [
+    { value: 'all', label: t.filterAll },
+    { value: 'failed', label: t.filterFailed },
+    { value: 'paused', label: t.filterPaused }
+  ];
+  const originOptions: readonly { value: AutomationOriginFilter; label: string }[] = [
+    { value: 'all', label: t.originAll },
+    { value: 'steward', label: t.originSteward }
+  ];
   const api = useRemoteAutomationApi();
   // 项目列表用于新建时选择归属项目，并在「全部项目」范围下提供紧凑项目切换条。
   const { projects } = useRemoteStatic();
@@ -216,16 +221,16 @@ export const AutomationSheet: React.FC<AutomationSheetProps> = ({
       setNotice(null);
       try {
         await api.runNow(automationID);
-        setNotice('已触达一次运行，稍后可在运行记录里查看结果');
+        setNotice(t.runTriggeredNotice);
         reload();
         if (activeID === automationID) reloadRuns();
       } catch (err: unknown) {
-        setActionError(err instanceof Error ? err.message : '启动运行失败');
+        setActionError(err instanceof Error ? err.message : t.startRunFailed);
       } finally {
         setRunningAutomationID(null);
       }
     },
-    [activeID, api, reload, reloadRuns, runningAutomationID]
+    [activeID, api, reload, reloadRuns, runningAutomationID, t]
   );
 
   const handleMarkRead = useCallback(
@@ -237,12 +242,12 @@ export const AutomationSheet: React.FC<AutomationSheetProps> = ({
         reload();
         reloadRuns();
       } catch (err: unknown) {
-        setActionError(err instanceof Error ? err.message : '标记已读失败');
+        setActionError(err instanceof Error ? err.message : t.markReadFailed);
       } finally {
         setBusyRunID(null);
       }
     },
-    [api, reload, reloadRuns]
+    [api, reload, reloadRuns, t]
   );
 
   const handleArchive = useCallback(
@@ -253,12 +258,12 @@ export const AutomationSheet: React.FC<AutomationSheetProps> = ({
         await api.archiveRun(run.id, !run.archived);
         reloadRuns();
       } catch (err: unknown) {
-        setActionError(err instanceof Error ? err.message : run.archived ? '取消归档失败' : '归档失败');
+        setActionError(err instanceof Error ? err.message : run.archived ? t.unarchiveFailed : t.archiveFailed);
       } finally {
         setBusyRunID(null);
       }
     },
-    [api, reloadRuns]
+    [api, reloadRuns, t]
   );
 
   const failureText = error || runsError || actionError;
@@ -272,22 +277,22 @@ export const AutomationSheet: React.FC<AutomationSheetProps> = ({
       try {
         if (editor?.automation) {
           await api.updateAutomation(editor.automation.id, input, editor.automation.revision);
-          setNotice('已保存自动化');
+          setNotice(t.automationSavedNotice);
         } else {
           await api.createAutomation(formProjectID, input);
           if (!projectID && formProjectID) setFallbackProjectID(formProjectID);
-          setNotice('已创建自动化');
+          setNotice(t.automationCreatedNotice);
         }
         setEditor(null);
         setActionError(null);
         reload();
       } catch (err: unknown) {
-        setEditError(err instanceof Error ? err.message : '保存自动化失败');
+        setEditError(err instanceof Error ? err.message : t.saveAutomationFailed);
       } finally {
         setSavingEdit(false);
       }
     },
-    [api, editor, reload, savingEdit]
+    [api, editor, projectID, reload, savingEdit, t]
   );
 
   /** 暂停/恢复：恢复（enabled=true）时宿主同时清零连续失败计数。 */
@@ -300,15 +305,15 @@ export const AutomationSheet: React.FC<AutomationSheetProps> = ({
       setNotice(null);
       try {
         await api.setAutomationEnabled(item.id, nextEnabled, item.revision);
-        setNotice(nextEnabled ? `已恢复「${item.name}」` : `已暂停「${item.name}」`);
+        setNotice(nextEnabled ? t.resumedNotice(item.name) : t.pausedNotice(item.name));
         reload();
       } catch (err: unknown) {
-        setActionError(err instanceof Error ? err.message : nextEnabled ? '恢复自动化失败' : '暂停自动化失败');
+        setActionError(err instanceof Error ? err.message : nextEnabled ? t.resumeAutomationFailed : t.pauseAutomationFailed);
       } finally {
         setBusyAutomationID(null);
       }
     },
-    [api, busyAutomationID, reload]
+    [api, busyAutomationID, reload, t]
   );
 
   /** 确认后执行删除或重置。 */
@@ -321,23 +326,23 @@ export const AutomationSheet: React.FC<AutomationSheetProps> = ({
     try {
       if (kind === 'delete') {
         await api.deleteAutomation(automation.id);
-        setNotice(`已删除「${automation.name}」`);
+        setNotice(t.deletedNotice(automation.name));
       } else {
         await api.resetAutomation(automation.id, automation.revision);
-        setNotice(`已重置「${automation.name}」的连续失败计数`);
+        setNotice(t.resetNotice(automation.name));
       }
       setConfirm(null);
       reload();
     } catch (err: unknown) {
-      setActionError(err instanceof Error ? err.message : kind === 'delete' ? '删除自动化失败' : '重置自动化失败');
+      setActionError(err instanceof Error ? err.message : kind === 'delete' ? t.deleteAutomationFailed : t.resetAutomationFailed);
     } finally {
       setBusyAutomationID(null);
     }
-  }, [api, confirm, reload]);
+  }, [api, confirm, reload, t]);
 
   const projectSwitcher =
     projectID === null && availableProjects.length > 0 && !activeID && !editor ? (
-      <div className="filter-row !mt-0 py-1" role="toolbar" aria-label="选择项目查看自动化">
+      <div className="filter-row !mt-0 py-1" role="toolbar" aria-label={t.selectProjectAria}>
         {availableProjects.map((project) => {
           const selected = effectiveProjectID === project.id;
           return (
@@ -375,8 +380,8 @@ export const AutomationSheet: React.FC<AutomationSheetProps> = ({
                 setSearchQuery('');
               }
             }}
-            placeholder="筛选自动化"
-            aria-label="筛选自动化"
+            placeholder={t.filterAutomationsPlaceholder}
+            aria-label={t.filterAutomationsPlaceholder}
             className="text-base sm:text-sm"
             enterKeyHint="search"
             autoComplete="off"
@@ -385,7 +390,7 @@ export const AutomationSheet: React.FC<AutomationSheetProps> = ({
             <button
               type="button"
               className="search-field__clear touch-hit-44"
-              aria-label="清除搜索"
+              aria-label={t.clearSearchAria}
               onClick={() => setSearchQuery('')}
             >
               <XMarkIcon className="h-3.5 w-3.5" />
@@ -393,8 +398,8 @@ export const AutomationSheet: React.FC<AutomationSheetProps> = ({
           )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <div className="filter-row !mt-0" role="toolbar" aria-label="筛选自动化状态">
-            {AUTOMATION_FILTER_OPTIONS.map((option) => {
+          <div className="filter-row !mt-0" role="toolbar" aria-label={t.filterStatusAria}>
+            {filterOptions.map((option) => {
               const selected = statusFilter === option.value;
               return (
                 <button
@@ -409,8 +414,8 @@ export const AutomationSheet: React.FC<AutomationSheetProps> = ({
               );
             })}
           </div>
-          <div className="filter-row !mt-0" role="toolbar" aria-label="筛选自动化来源">
-            {AUTOMATION_ORIGIN_OPTIONS.map((option) => {
+          <div className="filter-row !mt-0" role="toolbar" aria-label={t.filterOriginAria}>
+            {originOptions.map((option) => {
               const selected = originFilter === option.value;
               return (
                 <button
@@ -440,8 +445,8 @@ export const AutomationSheet: React.FC<AutomationSheetProps> = ({
                   type="button"
                   className="icon-button"
                   onClick={backToList}
-                  aria-label="返回自动化列表"
-                  title="返回自动化列表"
+                  aria-label={t.backToListAria}
+                  title={t.backToListAria}
                 >
                   <ChevronRightIcon className="h-4 w-4 rotate-180" />
                 </button>
@@ -449,19 +454,22 @@ export const AutomationSheet: React.FC<AutomationSheetProps> = ({
               <div className="min-w-0">
                 <div className="flex min-w-0 items-center gap-1.5">
                   <h2 id="automation-sheet-title" className="text-sm font-semibold text-[var(--foreground)] truncate">
-                    {active ? active.name : '自动化'}
+                    {active ? active.name : t.automationTitle}
                   </h2>
                   {active && isStewardOrigin(active.origin) && (
                     <span className="shrink-0 rounded bg-[var(--mc-accent-subtle)] px-1.5 py-0.5 text-micro font-medium text-[var(--primary)]">
-                      总管
+                      {t.originSteward}
                     </span>
                   )}
                 </div>
                 {!activeID && (
                   <p className="text-mc-caption text-[var(--foreground-muted)] truncate">
                     {effectiveProjectID
-                      ? `${availableProjects.find((project) => project.id === effectiveProjectID)?.name ?? '当前项目'} · ${automations.length} 个自动化`
-                      : '暂无可用项目'}
+                      ? t.projectAutomationsCount(
+                          availableProjects.find((project) => project.id === effectiveProjectID)?.name ?? t.currentProject,
+                          automations.length
+                        )
+                      : t.noAvailableProjects}
                   </p>
                 )}
               </div>
@@ -475,7 +483,7 @@ export const AutomationSheet: React.FC<AutomationSheetProps> = ({
                   setEditError(null);
                 }}
               >
-                新建自动化
+                {t.newAutomation}
               </button>
             )}
           </div>
@@ -493,21 +501,21 @@ export const AutomationSheet: React.FC<AutomationSheetProps> = ({
                   type="button"
                   className="icon-button"
                   onClick={backToList}
-                  aria-label="返回自动化列表"
-                  title="返回自动化列表"
+                  aria-label={t.backToListAria}
+                  title={t.backToListAria}
                 >
                   <ChevronRightIcon className="h-4 w-4 rotate-180" />
                 </button>
               )}
               <div className="min-w-0">
-                <p className="eyebrow">自动化</p>
+                <p className="eyebrow">{t.automationTitle}</p>
                 <div className="flex min-w-0 items-center gap-1.5">
                   <h2 id="automation-sheet-title" className="sheet-title truncate">
-                    {active ? active.name : '自动化与运行记录'}
+                    {active ? active.name : t.automationsAndRunsTitle}
                   </h2>
                   {active && isStewardOrigin(active.origin) && (
                     <span className="shrink-0 rounded bg-[var(--mc-accent-subtle)] px-1.5 py-0.5 text-micro font-medium text-[var(--primary)]">
-                      总管
+                      {t.originSteward}
                     </span>
                   )}
                 </div>
@@ -523,10 +531,10 @@ export const AutomationSheet: React.FC<AutomationSheetProps> = ({
                     setEditError(null);
                   }}
                 >
-                  新建自动化
+                  {t.newAutomation}
                 </button>
               )}
-              <button type="button" className="icon-button" onClick={onClose} aria-label="关闭自动化面板" title="关闭">
+              <button type="button" className="icon-button" onClick={onClose} aria-label={t.closePanelAria} title={tc.close}>
                 <XMarkIcon className="h-4 w-4" />
               </button>
             </div>
@@ -555,7 +563,7 @@ export const AutomationSheet: React.FC<AutomationSheetProps> = ({
 
         {active && (
           <p className="mb-3 text-xs text-[var(--foreground-muted)]">
-            {`${active.scheduleText} · ${active.enabled ? '已启用' : '已停用'}`}
+            {t.scheduleAndState(active.scheduleText, active.enabled)}
           </p>
         )}
 
@@ -577,7 +585,7 @@ export const AutomationSheet: React.FC<AutomationSheetProps> = ({
                 reloadRuns();
               }}
             >
-              重试
+              {tc.retry}
             </button>
           </div>
         )}
@@ -588,21 +596,21 @@ export const AutomationSheet: React.FC<AutomationSheetProps> = ({
             {!api.supportsList ? (
               <div className="empty-state">
                 <div className="empty-state__icon"><ClockIcon className="h-6 w-6" aria-hidden="true" /></div>
-                <h2>当前 Mac 暂不支持自动化</h2>
-                <p>请升级 Mac 端后再使用定时自动化能力。</p>
+                <h2>{t.unsupportedMacTitle}</h2>
+                <p>{t.unsupportedMacDesc}</p>
               </div>
             ) : !effectiveProjectID ? (
               <div className="empty-state">
                 <div className="empty-state__icon"><ClockIcon className="h-6 w-6" aria-hidden="true" /></div>
-                <h2>暂无可用项目</h2>
-                <p>先在 Mac 端打开或添加一个项目，之后即可在这里创建并查看自动化。</p>
+                <h2>{t.noAvailableProjects}</h2>
+                <p>{t.noAvailableProjectsDesc}</p>
               </div>
             ) : loading ? (
-              <p className="py-8 text-center text-xs text-[var(--foreground-muted)]">加载中…</p>
+              <p className="py-8 text-center text-xs text-[var(--foreground-muted)]">{tc.loading}</p>
             ) : automations.length === 0 ? (
               <div className="empty-state">
                 <div className="empty-state__icon"><ClockIcon className="h-6 w-6" aria-hidden="true" /></div>
-                <h2>当前项目还没有自动化</h2>
+                <h2>{t.noAutomationsInProject}</h2>
                 {api.supportsCreate ? (
                   <button
                     type="button"
@@ -612,22 +620,22 @@ export const AutomationSheet: React.FC<AutomationSheetProps> = ({
                       setEditError(null);
                     }}
                   >
-                    新建自动化
+                    {t.newAutomation}
                   </button>
                 ) : (
-                  <p>自动化在桌面端创建，创建后这里可以查看运行记录。</p>
+                  <p>{t.desktopOnlyCreateDesc}</p>
                 )}
               </div>
             ) : filteredAutomations.length === 0 ? (
               <div className="empty-state">
                 <div className="empty-state__icon"><SearchIcon className="h-6 w-6" aria-hidden="true" /></div>
-                <h2>没有匹配的自动化</h2>
+                <h2>{t.noMatchingAutomations}</h2>
                 <button
                   type="button"
                   className="secondary-button"
                   onClick={clearFilters}
                 >
-                  清除筛选
+                  {t.clearFilters}
                 </button>
               </div>
             ) : (
@@ -639,16 +647,16 @@ export const AutomationSheet: React.FC<AutomationSheetProps> = ({
                         type="button"
                         className="flex min-w-0 items-center gap-1.5 text-left text-xs font-semibold text-[var(--foreground)]"
                         onClick={() => openRuns(item)}
-                        title="查看运行记录"
+                        title={t.viewRunsTitle}
                       >
                         <span className="truncate">{item.name}</span>
                         {isStewardOrigin(item.origin) && (
                           <span className="shrink-0 rounded bg-[var(--mc-accent-subtle)] px-1.5 py-0.5 text-micro font-medium text-[var(--primary)]">
-                            总管
+                            {t.originSteward}
                           </span>
                         )}
                         {item.unreadCount > 0 && (
-                          <span className={UNREAD_BADGE_CLASS} aria-label={`${item.unreadCount} 条未读运行记录`}>
+                          <span className={UNREAD_BADGE_CLASS} aria-label={t.unreadRunsAria(item.unreadCount)}>
                             {item.unreadCount > 99 ? '99+' : item.unreadCount}
                           </span>
                         )}
@@ -660,7 +668,7 @@ export const AutomationSheet: React.FC<AutomationSheetProps> = ({
                             : 'bg-[var(--mc-overlay-hover)] text-[var(--foreground-muted)]'
                         }`}
                       >
-                        {item.enabled ? '已启用' : '已停用'}
+                        {item.enabled ? t.enabledBadge : t.disabledBadge}
                       </span>
                     </div>
 
@@ -668,12 +676,12 @@ export const AutomationSheet: React.FC<AutomationSheetProps> = ({
 
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="min-w-0 flex-1 truncate text-mc-caption text-[var(--foreground-muted)]">
-                        {item.lastRunAt ? `上次运行 ${formatRelativeTime(item.lastRunAt)}` : '尚未运行'}
+                        {item.lastRunAt ? t.lastRunAt(formatRelativeTime(item.lastRunAt)) : t.neverRun}
                       </span>
                       <div className="flex flex-wrap items-center justify-end gap-1.5">
                         {api.supportsRuns && (
                           <button type="button" className={SMALL_BUTTON_CLASS} onClick={() => openRuns(item)}>
-                            运行记录
+                            {t.runHistory}
                           </button>
                         )}
                         {api.supportsRun && (
@@ -685,7 +693,7 @@ export const AutomationSheet: React.FC<AutomationSheetProps> = ({
                           >
                             <span className="inline-flex items-center gap-1">
                               <PlayIcon className="h-3 w-3" />
-                              {runningAutomationID === item.id ? '启动中…' : '立即运行'}
+                              {runningAutomationID === item.id ? t.starting : t.runNow}
                             </span>
                           </button>
                         )}
@@ -698,7 +706,7 @@ export const AutomationSheet: React.FC<AutomationSheetProps> = ({
                               setEditError(null);
                             }}
                           >
-                            编辑
+                            {t.edit}
                           </button>
                         )}
                         {api.supportsSetEnabled && (
@@ -708,7 +716,7 @@ export const AutomationSheet: React.FC<AutomationSheetProps> = ({
                             onClick={() => void handleToggleEnabled(item)}
                             disabled={busyAutomationID === item.id}
                           >
-                            {item.enabled ? '暂停' : '恢复'}
+                            {item.enabled ? t.pause : t.resume}
                           </button>
                         )}
                         {api.supportsReset && (
@@ -718,7 +726,7 @@ export const AutomationSheet: React.FC<AutomationSheetProps> = ({
                             onClick={() => setConfirm({ kind: 'reset', automation: item })}
                             disabled={busyAutomationID === item.id}
                           >
-                            重置
+                            {t.reset}
                           </button>
                         )}
                         {api.supportsDelete && (
@@ -728,7 +736,7 @@ export const AutomationSheet: React.FC<AutomationSheetProps> = ({
                             onClick={() => setConfirm({ kind: 'delete', automation: item })}
                             disabled={busyAutomationID === item.id}
                           >
-                            删除
+                            {tc.delete}
                           </button>
                         )}
                       </div>
@@ -745,16 +753,16 @@ export const AutomationSheet: React.FC<AutomationSheetProps> = ({
           <>
             <div className="mb-3 flex items-center justify-between gap-3">
               <div className="min-w-0">
-                <p className="text-xs font-semibold text-[var(--foreground)]">运行记录</p>
+                <p className="text-xs font-semibold text-[var(--foreground)]">{t.runHistory}</p>
                 <p className="text-mc-caption leading-relaxed text-[var(--foreground-muted)]">
-                  默认只显示未归档记录，未读用圆点标记
+                  {t.runsDescription}
                 </p>
               </div>
               <button
                 type="button"
                 role="switch"
                 aria-checked={includeArchived}
-                aria-label="切换显示已归档"
+                aria-label={t.toggleShowArchivedAria}
                 onClick={() => setIncludeArchived((value) => !value)}
                 className={`touch-hit-44 relative h-5 w-9 shrink-0 rounded-full transition focus-visible:ring-2 focus-visible:ring-[var(--primary)] ${
                   includeArchived ? 'bg-mc-accent' : 'bg-[var(--border)]'
@@ -768,17 +776,17 @@ export const AutomationSheet: React.FC<AutomationSheetProps> = ({
               </button>
             </div>
             {includeArchived && (
-              <p className="mb-3 text-mc-caption text-[var(--foreground-muted)]">已一并显示归档记录</p>
+              <p className="mb-3 text-mc-caption text-[var(--foreground-muted)]">{t.showingArchivedHint}</p>
             )}
 
             {runsLoading && runs.length === 0 && (
-              <p className="py-8 text-center text-xs text-[var(--foreground-muted)]">加载中…</p>
+              <p className="py-8 text-center text-xs text-[var(--foreground-muted)]">{tc.loading}</p>
             )}
             {!runsLoading && runs.length === 0 && (
               <div className="empty-state">
                 <div className="empty-state__icon"><DocumentTextIcon className="h-6 w-6" aria-hidden="true" /></div>
-                <h2>还没有运行记录</h2>
-                <p>点「立即运行」可以手动触发一次。</p>
+                <h2>{t.noRunHistory}</h2>
+                <p>{t.noRunHistoryDesc}</p>
               </div>
             )}
 
@@ -792,15 +800,15 @@ export const AutomationSheet: React.FC<AutomationSheetProps> = ({
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex min-w-0 items-center gap-1.5">
                         {!run.read && (
-                          <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--primary)]" aria-label="未读" />
+                          <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--primary)]" aria-label={t.unreadAria} />
                         )}
                         <span className={`text-mc-caption font-semibold ${status.className}`}>{status.label}</span>
                         <span className="truncate text-mc-caption text-[var(--foreground-muted)]">
-                          {formatRelativeTime(run.startedAt) || '时间未知'}
+                          {formatRelativeTime(run.startedAt) || t.unknownTime}
                         </span>
                         {run.archived && (
                           <span className="shrink-0 rounded bg-[var(--mc-overlay-hover)] px-1.5 py-0.5 text-mc-caption text-[var(--foreground-muted)]">
-                            已归档
+                            {t.archivedBadge}
                           </span>
                         )}
                       </div>
@@ -822,7 +830,7 @@ export const AutomationSheet: React.FC<AutomationSheetProps> = ({
                     <div className="flex flex-wrap items-center gap-2">
                       {run.threadID && (
                         <button type="button" className={SMALL_BUTTON_CLASS} onClick={() => onOpenThread(run.threadID!)}>
-                          打开会话
+                          {t.openChat}
                         </button>
                       )}
                       {!run.read && api.supportsMarkRead && (
@@ -832,7 +840,7 @@ export const AutomationSheet: React.FC<AutomationSheetProps> = ({
                           onClick={() => void handleMarkRead(run.id)}
                           disabled={busy}
                         >
-                          标记已读
+                          {t.markAsRead}
                         </button>
                       )}
                       {api.supportsArchiveRun && (
@@ -844,7 +852,7 @@ export const AutomationSheet: React.FC<AutomationSheetProps> = ({
                         >
                           <span className="inline-flex items-center gap-1">
                             <ArchiveBoxIcon className="h-3 w-3" />
-                            {run.archived ? '取消归档' : '归档'}
+                            {run.archived ? t.unarchive : t.archive}
                           </span>
                         </button>
                       )}
@@ -860,13 +868,13 @@ export const AutomationSheet: React.FC<AutomationSheetProps> = ({
       {/* 删除与重置的二次确认 */}
       <ConfirmDialog
         isOpen={confirm !== null}
-        title={confirm?.kind === 'delete' ? '删除自动化' : '重置连续失败计数'}
+        title={confirm?.kind === 'delete' ? t.deleteAutomationTitle : t.resetFailuresTitle}
         message={
           confirm?.kind === 'delete'
-            ? `确定删除「${confirm.automation.name}」吗？删除后不可恢复。`
-            : `确定重置「${confirm?.automation.name ?? ''}」吗？重置会清零连续失败计数并恢复启用。`
+            ? t.deleteAutomationMessage(confirm.automation.name)
+            : t.resetFailuresMessage(confirm?.automation.name ?? '')
         }
-        confirmLabel={confirm?.kind === 'delete' ? '确认删除' : '确认重置'}
+        confirmLabel={confirm?.kind === 'delete' ? t.confirmDeleteButton : t.confirmResetButton}
         confirmVariant={confirm?.kind === 'delete' ? 'danger' : 'primary'}
         isLoading={busyAutomationID !== null}
         onConfirm={() => void handleConfirmAction()}

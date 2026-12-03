@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/agentconf"
 	"mcode/internal/config"
+	"mcode/internal/locale"
 )
 
 // settingsShortcutSaveDebounce 是快捷键输入框的落盘防抖：输入期间只改本地草稿，
@@ -493,16 +494,18 @@ func extensionsScopeState(st *SettingsState) (currentFilter string, showGlobal b
 	labelToFilter = make(map[string]string, len(projects)+2)
 	filterToLabel = make(map[string]string, len(projects)+2)
 
-	labels = append(labels, "全部范围", "仅全局")
-	labelToFilter["全部范围"] = extensionsScopeAll
-	labelToFilter["仅全局"] = extensionsScopeGlobal
-	filterToLabel[extensionsScopeAll] = "全部范围"
-	filterToLabel[extensionsScopeGlobal] = "仅全局"
+	allScopesLabel := locale.T("setExtScopeAll")
+	globalOnlyLabel := locale.T("setExtScopeGlobalOnly")
+	labels = append(labels, allScopesLabel, globalOnlyLabel)
+	labelToFilter[allScopesLabel] = extensionsScopeAll
+	labelToFilter[globalOnlyLabel] = extensionsScopeGlobal
+	filterToLabel[extensionsScopeAll] = allScopesLabel
+	filterToLabel[extensionsScopeGlobal] = globalOnlyLabel
 
 	for _, p := range projects {
-		label := "项目 · " + p.Name
+		label := locale.T("setExtScopeProject", "name", p.Name)
 		if nameCounts[p.Name] > 1 || p.Name == "" {
-			label = fmt.Sprintf("项目 · %s (%s)", p.Name, p.Path)
+			label = locale.T("setExtScopeProjectWithPath", "name", p.Name, "path", p.Path)
 		}
 		if _, exists := labelToFilter[label]; exists {
 			label = fmt.Sprintf("%s (%s)", label, p.ID)
@@ -541,11 +544,11 @@ func extensionsScopeState(st *SettingsState) (currentFilter string, showGlobal b
 func renderExtensionsScopeSelect(c *ui.Context, st *SettingsState, key, currentFilter string, labels []string, labelToFilter, filterToLabel map[string]string) {
 	current := filterToLabel[currentFilter]
 	if current == "" {
-		current = "全部范围"
+		current = locale.T("setExtScopeAll")
 	}
 	initial := current
 	sel := ui.Select(c.Key(key), &current, labels).
-		Label("按范围筛选").
+		Label(locale.T("setExtFilterByScope")).
 		Width(extensionsScopeSelectWidth).
 		MinWidth(96).
 		MaxWidth(extensionsScopeSelectWidth).
@@ -694,7 +697,7 @@ func renderGlobalShortcutControl(c *ui.Context, st *SettingsState) {
 		AlignItems(ui.Center).
 		Children(func() {
 			toggle(val(func(cfg *config.Config) *bool { return &cfg.Shortcuts.GlobalShortcutEnabled }, false)).
-				render(c, st, setting{ID: "sw-global-shortcut", Title: "全局快捷键"})
+				render(c, st, setting{ID: "sw-global-shortcut", Title: locale.T("setExtGlobalShortcut")})
 
 			// 输入框只绑稳定的草稿指针，不直接绑 st.cfg 字段；改动在锁内写回 cfg，落盘走文本防抖。
 			st.cfgMu.Lock()
@@ -706,7 +709,7 @@ func renderGlobalShortcutControl(c *ui.Context, st *SettingsState) {
 			TextField(c, TextFieldProps{
 				Key:         "input-global-shortcut",
 				Value:       draft,
-				Label:       "全局快捷键输入",
+				Label:       locale.T("setExtGlobalShortcutInputA11y"),
 				Placeholder: globalShortcutPlaceholder(),
 				Width:       settingsTextFieldWidth,
 				Disabled:    !st.cfg.Shortcuts.GlobalShortcutEnabled,
@@ -773,8 +776,9 @@ func renderShortcutGroup(c *ui.Context, st *SettingsState, grp string, items []a
 
 // renderShortcutResetAll 渲染「全部恢复默认」按钮。
 func renderShortcutResetAll(c *ui.Context, st *SettingsState) {
+	resetAllLabel := locale.T("setExtShortcutsResetAll")
 	resetAll := ui.ButtonBase(c.Key("btn-reset-all-shortcuts")).
-		Label("全部恢复默认").
+		Label(resetAllLabel).
 		Radius(RadiusSM).
 		Padding(settingsPillPadX, Space4).
 		Background(ThemeHover(c)).
@@ -792,7 +796,7 @@ func renderShortcutResetAll(c *ui.Context, st *SettingsState) {
 		st.invalidate()
 	}
 	resetAll.Children(func() {
-		ui.Text(c, "全部恢复默认").
+		ui.Text(c, resetAllLabel).
 			FontSize(uiFont(TypeFootnote)).
 			FontWeight(500).
 			TextColor(ThemePrimaryText(c))
@@ -827,10 +831,10 @@ func renderShortcutTable(c *ui.Context, st *SettingsState, hint string) {
 		Key:          "settings-shortcuts-reset-all",
 		Open:         st.shortcutResetConfirmOpen,
 		Tone:         ConfirmDanger,
-		Title:        "全部恢复默认快捷键？",
-		Body:         "将清除所有自定义快捷键覆盖，恢复为默认键位。",
-		ConfirmLabel: "恢复默认",
-		CancelLabel:  "取消",
+		Title:        locale.T("setExtShortcutsResetAllTitle"),
+		Body:         locale.T("setExtShortcutsResetAllBody"),
+		ConfirmLabel: locale.T("setExtRestoreDefaults"),
+		CancelLabel:  locale.T("commonCancel"),
 		OnConfirm: func() {
 			st.shortcutResetConfirmOpen = false
 			st.resetShortcutOverrides()
@@ -871,7 +875,7 @@ func renderShortcutOverrideControl(c *ui.Context, st *SettingsState, sc appShort
 					TextField(c, TextFieldProps{
 						Key:         "input-shortcut-" + sc.id,
 						Value:       draft,
-						Label:       "快捷键 " + sc.title,
+						Label:       locale.T("setExtShortcutA11y", "title", sc.title),
 						Placeholder: defaultShortcutKeys(sc),
 						Width:       160,
 						OnChange: func(string) {
@@ -890,7 +894,7 @@ func renderShortcutOverrideControl(c *ui.Context, st *SettingsState, sc appShort
 
 					if strings.TrimSpace(st.cfg.Shortcuts.ShortcutOverrides[sc.id]) != "" {
 						reset := ui.ButtonBase(c.Key("btn-reset-shortcut-"+sc.id)).
-							Label("重置 "+sc.title).
+							Label(locale.T("setExtResetItem", "title", sc.title)).
 							Radius(RadiusSM).
 							Padding(settingsBadgePadY, settingsCompactPadX).
 							Background(ThemeOverlay(c, 0.06)).
@@ -907,7 +911,7 @@ func renderShortcutOverrideControl(c *ui.Context, st *SettingsState, sc appShort
 							st.applyShortcutOverride(sc.id, "")
 						}
 						reset.Children(func() {
-							ui.Text(c, "重置").
+							ui.Text(c, locale.T("setExtReset")).
 								FontSize(uiFont(TypeFootnote)).
 								TextColor(ThemeSecondaryText(c))
 						})
@@ -992,7 +996,7 @@ func shortcutOverrideError(text string) string {
 		return shortcutReservedMessage
 	}
 	if _, _, err := parseShortcutSpec(spec); err != nil {
-		return "无法解析：" + err.Error()
+		return locale.T("setExtShortcutParseErr", "err", err.Error())
 	}
 	return ""
 }
@@ -1003,7 +1007,7 @@ func shortcutConflictMessage(ids []string) string {
 	for _, id := range ids {
 		titles = append(titles, shortcutTitle(id))
 	}
-	return "与「" + strings.Join(titles, "」「") + "」冲突"
+	return locale.T("setExtShortcutConflict", "titles", strings.Join(titles, locale.T("setExtQuoteSep")))
 }
 
 // noteShortcutDraftEdit 记录一次快捷键输入：草稿本身已由输入框写进 shortcutDrafts，
@@ -1068,7 +1072,7 @@ func (st *SettingsState) flushShortcutDrafts(force bool) bool {
 
 	changes := shortcutDraftChanges(ids)
 	if len(changes) != len(ids) {
-		st.noteError("快捷键无效，请修正后重试")
+		st.noteError(locale.T("setExtShortcutInvalidErr"))
 		return false
 	}
 

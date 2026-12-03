@@ -1,20 +1,20 @@
 package mcodeui
 
 import (
-	"fmt"
 	"runtime"
 
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/config"
+	"mcode/internal/locale"
 )
 
 // permissionModeChoices 返回默认权限档位的选项，包含只读档位。
 func permissionModeChoices() []choiceOption {
 	return []choiceOption{
-		{Value: config.ModeReadOnly, Label: "只读"},
-		{Value: config.ModeSupervised, Label: "监督"},
-		{Value: config.ModeAuto, Label: "自动"},
-		{Value: config.ModeFullAccess, Label: "完全访问"},
+		{Value: config.ModeReadOnly, LabelKey: "setPageGenModeReadOnly"},
+		{Value: config.ModeSupervised, LabelKey: "setPageGenModeSupervised"},
+		{Value: config.ModeAuto, LabelKey: "setPageGenModeAuto"},
+		{Value: config.ModeFullAccess, LabelKey: "setPageGenModeFullAccess"},
 	}
 }
 
@@ -31,11 +31,15 @@ func permissionModeKnown(mode string) bool {
 	return false
 }
 
-func trayIconTitle(goos string) string {
+func trayIconTitleKey(goos string) string {
 	if goos == "windows" {
-		return "托盘图标"
+		return "setPageGenTrayIcon"
 	}
-	return "菜单栏图标"
+	return "setPageGenMenubarIcon"
+}
+
+func trayIconTitle(goos string) string {
+	return locale.T(trayIconTitleKey(goos))
 }
 
 // pageGeneral 是「通用」页：系统级配置。会话相关的开关在「会话」页，
@@ -47,11 +51,12 @@ var pageGeneral = settingsPage{
 	Keywords: []string{"权限", "通知", "提示音", "启动", "托盘", "快捷键", "唤醒"},
 	Sections: []settingsSection{
 		{
-			ID:    "general.permissions",
-			Title: "权限",
+			ID:        "general.permissions",
+			Title:     "权限",
+			TitleFunc: func(*SettingsState) string { return locale.T("setPageGenSecPermissions") },
 			Rows: []setting{{
-				ID:    "row-mode",
-				Title: "默认权限",
+				ID:       "row-mode",
+				TitleKey: "setPageGenDefaultPermission",
 				Aliases: []string{
 					"新会话默认权限档位", "权限档位", "权限模式", "重启", "只读", "监督",
 					"自动", "完全访问", "审批",
@@ -74,71 +79,72 @@ var pageGeneral = settingsPage{
 				Status: func(st *SettingsState, locked bool) string {
 					if locked {
 						if launch := st.launchPermissionMode(); launch != "" {
-							return "由启动参数指定（当前：" + launch + "）"
+							return locale.T("setPageGenModeLaunchCurrent", "mode", launch)
 						}
-						return "由启动参数指定"
+						return locale.T("setPageGenModeLaunch")
 					}
 					// 配置里是界面不认识的档位时没有一个选项能高亮，这里把当前值写出来。
 					if mode := st.cfg.Permissions.Mode; !permissionModeKnown(mode) {
-						return "当前：" + mode + "（未知档位）"
+						return locale.T("setPageGenModeUnknown", "mode", mode)
 					}
 					return ""
 				},
 			}},
 		},
 		{
-			ID:    "general.notifications",
-			Title: "通知与提示音",
+			ID:        "general.notifications",
+			Title:     "通知与提示音",
+			TitleFunc: func(*SettingsState) string { return locale.T("setPageGenSecNotifications") },
 			Rows: []setting{
 				{
-					ID:      "row-notify",
-					Title:   "完成后通知",
-					Aliases: []string{"完成", "轮次结束", "系统通知"},
-					Control: toggle(val(func(c *config.Config) *bool { return &c.Notifications.NotifyWhenFinished }, true)),
+					ID:       "row-notify",
+					TitleKey: "setPageGenNotifyFinished",
+					Aliases:  []string{"完成", "轮次结束", "系统通知"},
+					Control:  toggle(val(func(c *config.Config) *bool { return &c.Notifications.NotifyWhenFinished }, true)),
 				},
 				{
-					ID:      "row-notify-approval",
-					Title:   "待审批时通知",
-					Aliases: []string{"审批", "请求", "系统通知"},
-					Control: toggle(val(func(c *config.Config) *bool { return &c.Notifications.NotifyOnApproval }, true)),
+					ID:       "row-notify-approval",
+					TitleKey: "setPageGenNotifyApproval",
+					Aliases:  []string{"审批", "请求", "系统通知"},
+					Control:  toggle(val(func(c *config.Config) *bool { return &c.Notifications.NotifyOnApproval }, true)),
 				},
 				{
-					ID:      "row-notify-stalled",
-					Title:   "会话卡住时提醒",
-					Aliases: []string{"卡住", "无进展", "提醒", "系统通知"},
-					Control: toggle(ptr(func(c *config.Config) **bool { return &c.Notifications.NotifyWhenStalled }, true)),
+					ID:       "row-notify-stalled",
+					TitleKey: "setPageGenNotifyStalled",
+					Aliases:  []string{"卡住", "无进展", "提醒", "系统通知"},
+					Control:  toggle(ptr(func(c *config.Config) **bool { return &c.Notifications.NotifyWhenStalled }, true)),
 				},
 				{
-					ID:      "row-stalled-minutes",
-					Title:   "多久算卡住",
-					Aliases: []string{"无进展多久算卡住", "卡住判定", "分钟", "默认", "阈值"},
+					ID:       "row-stalled-minutes",
+					TitleKey: "setPageGenStalledMinutes",
+					Aliases:  []string{"无进展多久算卡住", "卡住判定", "分钟", "默认", "阈值"},
 					// 提醒关掉时这一行跟着禁用；0 表示没设置过，按默认 10 分钟显示。
 					Enabled: func(st *SettingsState) bool { return st.cfg.Notifications.StalledAlertEnabled() },
-					Control: number(val(func(c *config.Config) *int { return &c.Notifications.StalledAlertMinutes }, config.DefaultStalledAlertMinutes), "分钟", 1, 120),
+					Control: localizedNumber(val(func(c *config.Config) *int { return &c.Notifications.StalledAlertMinutes }, config.DefaultStalledAlertMinutes), func() string { return locale.T("setPageUnitMinutes") }, 1, 120),
 				},
 				{
-					ID:      "row-notify-foreground",
-					Title:   "前台也发送通知",
-					Aliases: []string{"前台", "系统通知"},
-					Control: toggle(val(func(c *config.Config) *bool { return &c.Notifications.NotifyWhenForeground }, false)),
+					ID:       "row-notify-foreground",
+					TitleKey: "setPageGenNotifyForeground",
+					Aliases:  []string{"前台", "系统通知"},
+					Control:  toggle(val(func(c *config.Config) *bool { return &c.Notifications.NotifyWhenForeground }, false)),
 				},
 				{
-					ID:      "row-finish-sound",
-					Title:   "完成提示音",
-					Aliases: []string{"提示音", "声音", "结束"},
-					Control: toggle(val(func(c *config.Config) *bool { return &c.Notifications.PlayFinishSound }, true)),
+					ID:       "row-finish-sound",
+					TitleKey: "setPageGenFinishSound",
+					Aliases:  []string{"提示音", "声音", "结束"},
+					Control:  toggle(val(func(c *config.Config) *bool { return &c.Notifications.PlayFinishSound }, true)),
 				},
 				{
-					ID:      "row-chime-attention",
-					Title:   "需要介入时提示音",
-					Aliases: []string{"提示音", "声音", "提问", "决策", "介入"},
-					Control: toggle(ptr(func(c *config.Config) **bool { return &c.Notifications.ChimeWhenAttentionNeeded }, true)),
+					ID:       "row-chime-attention",
+					TitleKey: "setPageGenChimeAttention",
+					Aliases:  []string{"提示音", "声音", "提问", "决策", "介入"},
+					Control:  toggle(ptr(func(c *config.Config) **bool { return &c.Notifications.ChimeWhenAttentionNeeded }, true)),
 				},
 				{
-					ID:      "row-dormant-sound",
-					Title:   "会话休眠提示音",
-					Aliases: []string{"提示音", "声音", "休眠"},
-					Control: toggle(ptr(func(c *config.Config) **bool { return &c.Notifications.DormantSound }, true)),
+					ID:       "row-dormant-sound",
+					TitleKey: "setPageGenDormantSound",
+					Aliases:  []string{"提示音", "声音", "休眠"},
+					Control:  toggle(ptr(func(c *config.Config) **bool { return &c.Notifications.DormantSound }, true)),
 				},
 				{
 					ID:      "row-notify-webhook",
@@ -149,33 +155,34 @@ var pageGeneral = settingsPage{
 			},
 		},
 		{
-			ID:    "general.startup",
-			Title: "启动与托盘",
+			ID:        "general.startup",
+			Title:     "启动与托盘",
+			TitleFunc: func(*SettingsState) string { return locale.T("setPageGenSecStartup") },
 			Rows: []setting{
 				{
-					ID:      "row-tray",
-					Title:   trayIconTitle(runtime.GOOS),
-					Aliases: []string{"菜单栏", "托盘", "图标", "重启", "会话数"},
-					Control: toggle(val(func(c *config.Config) *bool { return &c.Startup.ShowTrayIcon }, true)),
+					ID:       "row-tray",
+					TitleKey: trayIconTitleKey(runtime.GOOS),
+					Aliases:  []string{"菜单栏", "托盘", "图标", "重启", "会话数"},
+					Control:  toggle(val(func(c *config.Config) *bool { return &c.Startup.ShowTrayIcon }, true)),
 				},
 				{
-					ID:      "row-tray-quota",
-					Visible: func(*SettingsState) bool { return runtime.GOOS == "darwin" },
-					Title:   "菜单栏显示额度百分比",
-					Aliases: []string{"菜单栏", "额度", "百分比", "账号"},
-					Enabled: func(st *SettingsState) bool { return st.cfg.Startup.ShowTrayIcon },
-					Control: toggle(val(func(c *config.Config) *bool { return &c.Startup.TrayShowQuota }, false)),
+					ID:       "row-tray-quota",
+					Visible:  func(*SettingsState) bool { return runtime.GOOS == "darwin" },
+					TitleKey: "setPageGenTrayQuota",
+					Aliases:  []string{"菜单栏", "额度", "百分比", "账号"},
+					Enabled:  func(st *SettingsState) bool { return st.cfg.Startup.ShowTrayIcon },
+					Control:  toggle(val(func(c *config.Config) *bool { return &c.Startup.TrayShowQuota }, false)),
 				},
 				{
-					ID:      "row-quit-action",
-					Title:   "关闭窗口时",
-					Aliases: []string{"关闭窗口", "退出", "托盘", "最小化"},
-					Enabled: func(st *SettingsState) bool { return st.cfg.Startup.ShowTrayIcon },
+					ID:       "row-quit-action",
+					TitleKey: "setPageGenQuitAction",
+					Aliases:  []string{"关闭窗口", "退出", "托盘", "最小化"},
+					Enabled:  func(st *SettingsState) bool { return st.cfg.Startup.ShowTrayIcon },
 					Control: choice(
 						val(func(c *config.Config) *string { return &c.Startup.QuitAction }, config.QuitActionQuit),
 						[]choiceOption{
-							{Value: config.QuitActionQuit, Label: "退出应用"},
-							{Value: config.QuitActionMinimizeToTray, Label: "最小化到托盘"},
+							{Value: config.QuitActionQuit, LabelKey: "setPageGenQuitApp"},
+							{Value: config.QuitActionMinimizeToTray, LabelKey: "setPageGenMinimizeTray"},
 						},
 					).withDisplay(func(st *SettingsState) string {
 						if !st.cfg.Startup.ShowTrayIcon {
@@ -189,40 +196,42 @@ var pageGeneral = settingsPage{
 					}),
 				},
 				{
-					ID:      "row-automation-prevent-sleep",
-					Title:   "自动化运行时保持唤醒",
-					Aliases: []string{"保持唤醒", "定时任务前保持唤醒", "防休眠", "自动化", "休眠"},
-					Control: toggle(ptr(func(c *config.Config) **bool { return &c.Automation.PreventSleep }, true)),
+					ID:       "row-automation-prevent-sleep",
+					TitleKey: "setPageGenPreventSleep",
+					Aliases:  []string{"保持唤醒", "定时任务前保持唤醒", "防休眠", "自动化", "休眠"},
+					Control:  toggle(ptr(func(c *config.Config) **bool { return &c.Automation.PreventSleep }, true)),
 				},
 			},
 		},
 		{
-			ID:    "general.shortcuts",
-			Title: "快捷键",
+			ID:        "general.shortcuts",
+			Title:     "快捷键",
+			TitleFunc: func(*SettingsState) string { return locale.T("setPageGenSecShortcuts") },
 			Rows: []setting{
 				{
-					ID:      "row-global-shortcut",
-					Title:   "全局快捷键",
-					Aliases: []string{"快捷键组合", "唤起窗口", "全局热键", "重启"},
+					ID:       "row-global-shortcut",
+					TitleKey: "setPageGenGlobalShortcut",
+					Aliases:  []string{"快捷键组合", "唤起窗口", "全局热键", "重启"},
 					// 开关与组合输入框是一个整体，输入框的防抖草稿在 settings_extra.go 里维护。
 					Control: customFullWidth(renderGlobalShortcutControl),
 				},
 				{
-					ID:      "row-shortcuts-all",
-					Title:   "全部快捷键",
-					Aliases: []string{"快捷键表", "快捷键分组"},
+					ID:       "row-shortcuts-all",
+					TitleKey: "setPageGenAllShortcuts",
+					Aliases:  []string{"快捷键表", "快捷键分组"},
 					Control: link(func(st *SettingsState) string {
-						return fmt.Sprintf("%d 个", len(shortcutDefaults()))
+						return locale.T("setPageCountItems", "count", len(shortcutDefaults()))
 					}, "shortcuts"),
 				},
 			},
 		},
 		{
-			ID:    "general.backup",
-			Title: "备份与恢复",
+			ID:        "general.backup",
+			Title:     "备份与恢复",
+			TitleFunc: func(*SettingsState) string { return locale.T("setPageGenSecBackup") },
 			Rows: []setting{
-				{ID: "row-general-backup", Title: "备份", Control: custom(renderBackupControl)},
-				{ID: "row-general-restore", Title: "恢复", Control: custom(renderRestoreControl)},
+				{ID: "row-general-backup", Title: "备份", TitleKey: "setPageGenBackup", Control: custom(renderBackupControl)},
+				{ID: "row-general-restore", Title: "恢复", TitleKey: "setPageGenRestore", Control: custom(renderRestoreControl)},
 			},
 		},
 	},

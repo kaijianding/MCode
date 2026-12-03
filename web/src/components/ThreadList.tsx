@@ -52,16 +52,10 @@ import { readHomeQuery, shouldCollapseOnBlur, writeHomeQuery } from '../utils/ho
 import { undoKind } from './threadListNotice';
 import { threadListTargetIndex } from './threadListKeys';
 import { recallThreadListWindow, rememberThreadListWindow } from './threadListWindow';
-
-// 筛选 chip 的中文名，空态标题与 chip 文案保持一致。
-const FILTER_LABELS: Record<ThreadFilter, string> = {
-  all: '全部',
-  attention: '等你',
-  running: '运行中',
-  failed: '失败',
-  dormant: '已休眠',
-  archived: '已归档'
-};
+import { msg } from '../i18n/index';
+import { useMessages } from '../i18n/LanguageProvider';
+import { commonMessages } from '../i18n/messages/common';
+import { threadListMessages } from '../i18n/messages/threadList';
 
 // 批量整理完成后提示条的停留时间。
 const BULK_NOTICE_TIMEOUT_MS = 8000;
@@ -116,18 +110,21 @@ interface DormantThreadRowProps {
   onClose: () => void;
 }
 
-function getThreadStatus(thread: RemoteThreadSummary): { label: string; className: string } | null {
+function getThreadStatus(
+  thread: RemoteThreadSummary,
+  t = msg(threadListMessages)
+): { label: string; className: string } | null {
   if (thread.attention === 'approval') {
-    return { label: '待授权', className: 'text-warning font-medium' };
+    return { label: t.statusApproval, className: 'text-warning font-medium' };
   }
   if (thread.attention === 'input') {
-    return { label: '待回答', className: 'text-[#4f46e5] dark:text-[#a5b4fc] font-medium' };
+    return { label: t.statusInput, className: 'text-[#4f46e5] dark:text-[#a5b4fc] font-medium' };
   }
   if (thread.attention === 'failed') {
-    return { label: '失败', className: 'text-danger font-medium' };
+    return { label: t.statusFailed, className: 'text-danger font-medium' };
   }
   if (isThreadBusy(thread)) {
-    return { label: '运行中', className: 'text-[#0284c7] dark:text-[#38bdf8] font-medium' };
+    return { label: t.statusRunning, className: 'text-[#0284c7] dark:text-[#38bdf8] font-medium' };
   }
   return null;
 }
@@ -137,6 +134,7 @@ function getThreadStatus(thread: RemoteThreadSummary): { label: string; classNam
 // 最近活动=相对时间文本，同一时刻只出一个。
 // 读屏文字由行的 aria-label 兜住（threadRowStatusAriaLabel 列出全部状态），这里对读屏隐藏。
 function ThreadRowStatusSlot({ status }: { status: ThreadRowStatus }) {
+  const t = useMessages(threadListMessages);
   if (status.kind === 'pending') {
     return <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-warning" aria-hidden="true" />;
   }
@@ -147,7 +145,7 @@ function ThreadRowStatusSlot({ status }: { status: ThreadRowStatus }) {
         aria-hidden="true"
       >
         <ClockIcon className="h-3 w-3 shrink-0" />
-        {status.count === 1 ? '后台' : `后台 ${status.count}`}
+        {status.count === 1 ? t.backgroundSingle : t.backgroundCount(status.count)}
       </span>
     );
   }
@@ -169,15 +167,15 @@ function sameDay(first: Date, second: Date): boolean {
     first.getDate() === second.getDate();
 }
 
-function activeDateLabel(value: string): string {
+function activeDateLabel(value: string, t = msg(threadListMessages)): string {
   const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return '最近';
+  if (Number.isNaN(date.getTime())) return t.dateRecent;
   const now = new Date();
-  if (sameDay(date, now)) return '今天';
+  if (sameDay(date, now)) return t.dateToday;
   const yesterday = new Date(now);
   yesterday.setDate(now.getDate() - 1);
-  if (sameDay(date, yesterday)) return '昨天';
-  return `${date.getMonth() + 1} 月 ${date.getDate()} 日`;
+  if (sameDay(date, yesterday)) return t.dateYesterday;
+  return t.dateMonthDay(date.getMonth() + 1, date.getDate());
 }
 
 // threadActivityTime 返回会话行排序用的“用户活跃时间”时间戳：用户最后一次主动发消息的时间
@@ -223,10 +221,11 @@ function handleThreadRowKey(event: React.KeyboardEvent<HTMLElement>, onMenu: () 
 }
 
 function ThreadMenuButton({ onClick }: { onClick: () => void }) {
+  const t = useMessages(threadListMessages);
   return (
     <button
       type="button"
-      aria-label="会话操作"
+      aria-label={t.chatActions}
       className="absolute right-0 top-0 z-10 grid h-11 w-11 place-items-center [@media(hover:hover)]:hidden"
       onPointerDown={(event) => event.stopPropagation()}
       onPointerMove={(event) => event.stopPropagation()}
@@ -259,8 +258,10 @@ const ArchivedThreadRow = React.memo(function ArchivedThreadRow({
   onMenu: (thread: RemoteThreadSummary) => void;
   showTrailingDivider?: boolean;
 }) {
+  const t = useMessages(threadListMessages);
   const rowStatus = threadRowStatus(thread);
   const rowStatusLabel = threadRowStatusAriaLabel(thread);
+  const displayTitle = thread.title || t.untitledChat;
   return (
     <div className="thread-row-wrap">
       <div className={`relative z-10 flex min-h-[52px] items-center gap-2 ${threadRowSurfaceClass(isSelected)} gutter-x`}>
@@ -270,17 +271,17 @@ const ArchivedThreadRow = React.memo(function ArchivedThreadRow({
           tabIndex={tabStop ? 0 : -1}
           onKeyDown={(event) => handleThreadRowKey(event, () => onMenu(thread))}
           aria-current={isSelected ? 'true' : undefined}
-          aria-label={`打开已归档会话 ${thread.title || '未命名会话'}${rowStatusLabel ? `，${rowStatusLabel}` : ''}`}
+          aria-label={t.openArchivedChatAria(displayTitle, rowStatusLabel)}
           className="flex min-w-0 flex-1 items-center gap-2 py-2 text-left"
           onClick={() => onOpen(thread)}
         >
           {projectName && (
             <span className="truncate text-footnote text-muted opacity-40 shrink-0 max-w-[100px]">{projectName}</span>
           )}
-          <span className="truncate text-footnote text-muted font-normal flex-1">{thread.title || '未命名会话'}</span>
+          <span className="truncate text-footnote text-muted font-normal flex-1">{displayTitle}</span>
           <ThreadRowStatusSlot status={rowStatus} />
         </button>
-        <button type="button" className="icon-button" onClick={() => onMenu(thread)} aria-label="更多操作" title="更多">
+        <button type="button" className="icon-button" onClick={() => onMenu(thread)} aria-label={t.moreActions} title={t.more}>
           <EllipsisHorizontalIcon className="h-4 w-4" />
         </button>
       </div>
@@ -364,16 +365,17 @@ const StewardFixedRow = React.memo(function StewardFixedRow({
   running: boolean;
   onOpen: () => void;
 }) {
+  const t = useMessages(threadListMessages);
   const busy = opening || running;
   const openLabel = opening
-    ? '正在打开总管会话'
+    ? t.openingSteward
     : running
-      ? '打开总管会话（正在回复）'
-      : '打开总管会话';
+      ? t.openStewardReplying
+      : t.openSteward;
   const { unresolvedCount } = useAttentionInbox(projectID);
   const decisionCount = useOpenDecisionCount();
   return (
-    <section className="gutter-x pt-2 pb-1" aria-label="总管">
+    <section className="gutter-x pt-2 pb-1" aria-label={t.stewardLabel}>
       <div className="flex min-h-[52px] w-full min-w-0 items-center gap-1">
         <button
           type="button"
@@ -392,7 +394,7 @@ const StewardFixedRow = React.memo(function StewardFixedRow({
           {decisionCount !== null && decisionCount > 0 && (
             <span
               className="shrink-0 rounded-full bg-danger px-1.5 text-mc-caption font-semibold leading-[18px] text-white"
-              aria-label={`未答决策 ${decisionCount} 张`}
+              aria-label={t.openDecisionsAria(decisionCount)}
             >
               {decisionCount > 99 ? '99+' : decisionCount}
             </span>
@@ -400,7 +402,7 @@ const StewardFixedRow = React.memo(function StewardFixedRow({
           {unresolvedCount > 0 && (
             <span
               className="shrink-0 rounded-full bg-danger px-1.5 text-mc-caption font-semibold leading-[18px] text-white"
-              aria-label={`${unresolvedCount} 条待处理`}
+              aria-label={t.unresolvedAttentionAria(unresolvedCount)}
             >
               {unresolvedCount > 99 ? '99+' : unresolvedCount}
             </span>
@@ -555,18 +557,20 @@ const ThreadRow = React.memo(function ThreadRow({
     setOffset(isOpen ? -84 : 0);
   };
 
-  const status = getThreadStatus(thread);
+  const t = useMessages(threadListMessages);
+  const status = getThreadStatus(thread, t);
   const rowStatus = threadRowStatus(thread);
   const rowStatusLabel = threadRowStatusAriaLabel(thread);
   const branch = (thread as { branch?: string }).branch;
   const modelOrProvider = thread.model || providerDisplayName(providers, thread.provider);
   const hasLine3 = Boolean(branch || modelOrProvider || thread.taskID || thread.goalID);
+  const displayTitle = thread.title || t.untitledChat;
 
   return (
     <div className="thread-row-wrap">
       <button
         type="button"
-        aria-label={thread.isDormant ? '取消休眠' : '休眠'}
+        aria-label={thread.isDormant ? t.undormantAction : t.dormantAction}
         className={`absolute top-0 right-0 bottom-px z-0 flex w-[84px] items-center justify-center gap-1.5 text-xs font-semibold active:opacity-90 transition-opacity ${
           thread.isDormant
             ? 'bg-amber-500/20 text-amber-600 dark:text-amber-400 border-l border-amber-500/30'
@@ -579,7 +583,7 @@ const ThreadRow = React.memo(function ThreadRow({
         }}
       >
         <CheckCircleIcon className="h-4 w-4" />
-        <span>{thread.isDormant ? '取消休眠' : '休眠'}</span>
+        <span>{thread.isDormant ? t.undormantAction : t.dormantAction}</span>
       </button>
       <div
         className={`relative z-10 min-h-[76px] ${threadRowSurfaceClass(isSelected)} transition-colors hover:bg-row-hover active:bg-row-hover touch-pan-y${isDragging ? ' thread-row--dragging' : ''}`}
@@ -600,7 +604,7 @@ const ThreadRow = React.memo(function ThreadRow({
           type="button"
           data-thread-row={thread.id}
           tabIndex={tabStop ? 0 : -1}
-          aria-label={`打开会话 ${thread.title || '未命名会话'}${rowStatusLabel ? `，${rowStatusLabel}` : ''}`}
+          aria-label={t.openChatAria(displayTitle, rowStatusLabel)}
           aria-current={isSelected ? 'true' : undefined}
           className="block w-full min-h-[76px] bg-transparent gutter-x py-2.5 [@media(hover:none)]:pr-11 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--primary)]"
           onClick={() => {
@@ -634,7 +638,7 @@ const ThreadRow = React.memo(function ThreadRow({
           <span className="flex items-center justify-between gap-2 min-w-0">
             <span className="flex items-center gap-1.5 min-w-0 flex-1">
               <span className="truncate text-footnote text-muted font-normal">
-                {projectName || '会话'}
+                {projectName || t.chatFallback}
               </span>
               {status && (
                 <span className={`shrink-0 text-label tabular-nums ${status.className}`}>
@@ -649,7 +653,7 @@ const ThreadRow = React.memo(function ThreadRow({
 
           {/* Line 2: title (16/23, medium, max 2 lines) */}
           <span className="mt-1 block text-body font-medium text-foreground line-clamp-2 text-left">
-            {thread.title || '未命名会话'}
+            {displayTitle}
           </span>
 
           {/* Line 3: model/provider and task/goal badges, branch in monospace */}
@@ -664,12 +668,12 @@ const ThreadRow = React.memo(function ThreadRow({
               )}
               {thread.taskID && (
                 <span className="rounded bg-subtle-strong px-1.5 py-0.5 text-micro font-medium text-muted">
-                  任务
+                  {t.taskBadge}
                 </span>
               )}
               {thread.goalID && (
                 <span className="rounded bg-subtle-strong px-1.5 py-0.5 text-micro font-medium text-muted">
-                  目标
+                  {t.goalBadge}
                 </span>
               )}
             </span>
@@ -805,14 +809,16 @@ const DormantThreadRow = React.memo(function DormantThreadRow({
     setOffset(isOpen ? -84 : 0);
   };
 
+  const t = useMessages(threadListMessages);
   const rowStatus = threadRowStatus(thread);
   const rowStatusLabel = threadRowStatusAriaLabel(thread);
+  const displayTitle = thread.title || t.untitledChat;
 
   return (
     <div className="thread-row-wrap">
       <button
         type="button"
-        aria-label="取消休眠"
+        aria-label={t.undormantAction}
         className="absolute top-0 right-0 bottom-px z-0 flex w-[84px] items-center justify-center gap-1.5 bg-amber-500/20 text-amber-600 dark:text-amber-400 border-l border-amber-500/30 text-xs font-semibold active:opacity-90 transition-opacity"
         onClick={(event) => {
           event.stopPropagation();
@@ -821,7 +827,7 @@ const DormantThreadRow = React.memo(function DormantThreadRow({
         }}
       >
         <CheckCircleIcon className="h-4 w-4" />
-        <span>取消休眠</span>
+        <span>{t.undormantAction}</span>
       </button>
       <div
         className={`relative z-10 h-[44px] min-h-[44px] ${threadRowSurfaceClass(isSelected)} transition-colors hover:bg-row-hover active:bg-row-hover touch-pan-y${isDragging ? ' thread-row--dragging' : ''}`}
@@ -842,7 +848,7 @@ const DormantThreadRow = React.memo(function DormantThreadRow({
           type="button"
           data-thread-row={thread.id}
           tabIndex={tabStop ? 0 : -1}
-          aria-label={`打开已休眠会话 ${thread.title || '未命名会话'}${rowStatusLabel ? `，${rowStatusLabel}` : ''}`}
+          aria-label={t.openDormantChatAria(displayTitle, rowStatusLabel)}
           aria-current={isSelected ? 'true' : undefined}
           className="flex h-full w-full min-h-[44px] items-center justify-between gap-2 bg-transparent gutter-x [@media(hover:none)]:pr-11 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--primary)]"
           onClick={() => {
@@ -878,7 +884,7 @@ const DormantThreadRow = React.memo(function DormantThreadRow({
               </span>
             )}
             <span className="truncate text-footnote text-muted font-normal flex-1">
-              {thread.title || '未命名会话'}
+              {displayTitle}
             </span>
           </span>
           <span className="ml-2 flex shrink-0 items-center gap-1.5">
@@ -935,6 +941,7 @@ function HomeMoreMenu({
   onOpenContextDocs: () => void;
   onFilterChange: (filter: ThreadFilter) => void;
 }) {
+  const t = useMessages(threadListMessages);
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -956,23 +963,23 @@ function HomeMoreMenu({
 
   return (
     <div ref={containerRef} className="relative">
-      <button type="button" className="icon-button relative" aria-label="更多" title="更多" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
+      <button type="button" className="icon-button relative" aria-label={t.more} title={t.more} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
         <EllipsisHorizontalIcon className="h-4 w-4" />
       </button>
       {open && (
         <div className="scope-menu scope-menu--end animate-fadeIn" role="menu">
           {canBulkOrganize && (
             <button type="button" className="scope-menu__item" role="menuitem" onClick={() => { setOpen(false); onBulkOrganize(); }}>
-              <span className="scope-menu__title">整理</span>
+              <span className="scope-menu__title">{t.organize}</span>
             </button>
           )}
           {contextSupported && (
             <button type="button" className="scope-menu__item" role="menuitem" onClick={() => { setOpen(false); onOpenContextDocs(); }}>
-              <span className="scope-menu__title">项目文档</span>
+              <span className="scope-menu__title">{t.projectDocs}</span>
             </button>
           )}
           <button type="button" className="scope-menu__item" role="menuitemradio" aria-checked={filter === 'archived'} onClick={() => { setOpen(false); onFilterChange(filter === 'archived' ? 'all' : 'archived'); }}>
-            <span className="scope-menu__title">已归档</span>
+            <span className="scope-menu__title">{t.filterArchived}</span>
             {filter === 'archived' && <span className="scope-menu__check">✓</span>}
           </button>
         </div>
@@ -1000,6 +1007,7 @@ const LoadMoreSentinel: React.FC<LoadMoreSentinelProps> = ({
   loading = false,
   onVisible
 }) => {
+  const t = useMessages(threadListMessages);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
   const onVisibleRef = useRef(onVisible);
   onVisibleRef.current = onVisible;
@@ -1035,7 +1043,7 @@ const LoadMoreSentinel: React.FC<LoadMoreSentinelProps> = ({
       {loading && (
         <>
           <span className="loading-spinner loading-spinner--small" />
-          <span>正在加载…</span>
+          <span>{t.loadingMore}</span>
         </>
       )}
     </div>
@@ -1048,6 +1056,7 @@ const HomeSearch: React.FC<{
   listScrollRef: React.RefObject<HTMLDivElement>;
   header: Element;
 }> = ({ query, onQueryChange, listScrollRef, header }) => {
+  const t = useMessages(threadListMessages);
   const [expanded, setExpanded] = useState(() => query.trim() !== '');
   const [position, setPosition] = useState({ left: 0, right: 0 });
   const buttonRef = useRef<HTMLButtonElement>(null);
@@ -1103,7 +1112,7 @@ const HomeSearch: React.FC<{
         ref={buttonRef}
         type="button"
         className="icon-button"
-        aria-label="搜索会话"
+        aria-label={t.searchChats}
         aria-expanded={expanded}
         onClick={() => {
           flushSync(() => setExpanded(true));
@@ -1125,13 +1134,13 @@ const HomeSearch: React.FC<{
               if (event.key === 'Enter') event.currentTarget.blur();
               if (event.key === 'Escape') clear();
             }}
-            placeholder="搜索会话"
-            aria-label="搜索会话标题"
+            placeholder={t.searchChats}
+            aria-label={t.searchChatTitlesAria}
             enterKeyHint="search"
             autoComplete="off"
             tabIndex={expanded ? 0 : -1}
           />
-          <button type="button" className="search-field__clear" aria-label="清除搜索" tabIndex={expanded ? 0 : -1} onMouseDown={(event) => event.preventDefault()} onClick={clear}>
+          <button type="button" className="search-field__clear" aria-label={t.clearSearch} tabIndex={expanded ? 0 : -1} onMouseDown={(event) => event.preventDefault()} onClick={clear}>
             <XMarkIcon className="h-3.5 w-3.5" />
           </button>
         </div>,
@@ -1149,6 +1158,8 @@ export const ThreadList: React.FC<ThreadListProps> = ({
   onSelectThread,
   onCreateDraft,
 }) => {
+  const t = useMessages(threadListMessages);
+  const c = useMessages(commonMessages);
   const {
     threads,
     threadsLoading,
@@ -1261,17 +1272,17 @@ export const ThreadList: React.FC<ThreadListProps> = ({
     setActionError(null);
     try {
       const threadID = await stewardApi.openSteward(stewardOpenProjectID);
-      if (!threadID) throw new Error('宿主没有返回总管会话');
+      if (!threadID) throw new Error(t.stewardEmptyThreadError);
       const known = threads.find((thread) => thread.id === threadID);
       handleOpen(
         known ?? { ...threadSummaryStub(threadID, stewardOpenProjectID, stewardDisplayLabel, new Date().toISOString()), hasUnread: true }
       );
     } catch (error) {
-      setActionError(stewardActionErrorText(error, '打开总管会话失败'));
+      setActionError(stewardActionErrorText(error, t.openStewardFailed));
     } finally {
       setStewardOpenBusy(false);
     }
-  }, [stewardOpenProjectID, supportsOpen, stewardOpenBusy, stewardApi, handleOpen, threads, stewardDisplayLabel]);
+  }, [stewardOpenProjectID, supportsOpen, stewardOpenBusy, stewardApi, handleOpen, threads, stewardDisplayLabel, t]);
 
   const canCreate = Boolean(
     capabilities?.methods.includes('threads.create') &&
@@ -1310,13 +1321,13 @@ export const ThreadList: React.FC<ThreadListProps> = ({
     setBulkUndoing(true);
     try {
       await bulkApi.undoBulkThreads({ projectID, token });
-      setBulkNotice({ message: '已撤销' });
+      setBulkNotice({ message: t.undone });
     } catch (error) {
-      setActionError(error instanceof Error ? error.message : '撤销失败');
+      setActionError(error instanceof Error ? error.message : t.undoFailed);
     } finally {
       setBulkUndoing(false);
     }
-  }, [bulkApi, bulkNotice, bulkUndoing, projectID]);
+  }, [bulkApi, bulkNotice, bulkUndoing, projectID, t]);
 
   useEffect(() => {
     setOpenRowID(null);
@@ -1342,7 +1353,7 @@ export const ThreadList: React.FC<ThreadListProps> = ({
         .catch((error: unknown) => {
           if (cancelled) return;
           setMessageHits([]);
-          setMessageHitsError(error instanceof Error ? error.message : '搜索消息内容失败');
+          setMessageHitsError(error instanceof Error ? error.message : t.searchMessagesFailed);
         })
         .finally(() => {
           if (!cancelled) setMessageHitsLoading(false);
@@ -1352,7 +1363,7 @@ export const ThreadList: React.FC<ThreadListProps> = ({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [messageNeedle, messageSearchSupported, remoteCall]);
+  }, [messageNeedle, messageSearchSupported, remoteCall, t]);
 
   // 已归档不进主列表：进入「已归档」或范围变化时单独拉取，每次进入都重新取。
   const loadArchived = useCallback(async () => {
@@ -1366,11 +1377,11 @@ export const ThreadList: React.FC<ThreadListProps> = ({
       setArchivedLoaded(true);
     } catch (error) {
       if (requestId !== archivedRequestRef.current) return;
-      setArchivedError(error instanceof Error ? error.message : '加载已归档会话失败');
+      setArchivedError(error instanceof Error ? error.message : t.loadArchivedFailed);
     } finally {
       if (requestId === archivedRequestRef.current) setArchivedLoading(false);
     }
-  }, [listArchivedThreads, projectID]);
+  }, [listArchivedThreads, projectID, t]);
 
   const inArchivedView = filter === 'archived' && isConnected;
   useEffect(() => {
@@ -1495,29 +1506,29 @@ export const ThreadList: React.FC<ThreadListProps> = ({
     const visibleActive = activeWindow.threads;
     if (projectID) {
       return [
-        { title: '置顶', rows: visibleActive.filter((thread) => thread.section === 'pinned') },
-        { title: '活跃', rows: visibleActive.filter((thread) => thread.section !== 'pinned') }
+        { title: t.sectionPinned, rows: visibleActive.filter((thread) => thread.section === 'pinned') },
+        { title: t.sectionActive, rows: visibleActive.filter((thread) => thread.section !== 'pinned') }
       ].filter((section) => section.rows.length > 0);
     }
 
     const sections: Array<{ title: string; rows: RemoteThreadSummary[] }> = [];
     const attention = visibleActive.filter((thread) => thread.section === 'attention');
     const pinned = visibleActive.filter((thread) => thread.section === 'pinned');
-    if (attention.length > 0) sections.push({ title: '等你', rows: attention });
-    if (pinned.length > 0) sections.push({ title: '置顶', rows: pinned });
+    if (attention.length > 0) sections.push({ title: t.sectionWaiting, rows: attention });
+    if (pinned.length > 0) sections.push({ title: t.sectionPinned, rows: pinned });
 
     const byDate = new Map<string, RemoteThreadSummary[]>();
     for (const thread of visibleActive.filter(
       (candidate) => candidate.section !== 'attention' && candidate.section !== 'pinned'
     )) {
-      const title = activeDateLabel(thread.lastUserMessageAt ?? thread.updatedAt);
+      const title = activeDateLabel(thread.lastUserMessageAt ?? thread.updatedAt, t);
       const rows = byDate.get(title) ?? [];
       rows.push(thread);
       byDate.set(title, rows);
     }
     for (const [title, rows] of byDate) sections.push({ title, rows });
     return sections;
-  }, [activeWindow, projectID]);
+  }, [activeWindow, projectID, t]);
 
   const archivedVisible = useMemo(() => {
     const normalizedQuery = query.trim().toLocaleLowerCase();
@@ -1570,11 +1581,11 @@ export const ThreadList: React.FC<ThreadListProps> = ({
     try {
       await updateThread(thread.id, { dormant: !thread.isDormant });
     } catch (error) {
-      setActionError(error instanceof Error ? error.message : '休眠会话失败');
+      setActionError(error instanceof Error ? error.message : t.dormantFailed);
     } finally {
       setActionThreadID(null);
     }
-  }, [actionThreadID, isConnected, isSyncing, updateThread]);
+  }, [actionThreadID, isConnected, isSyncing, t, updateThread]);
 
   const handleThreadAction = async (
     thread: RemoteThreadSummary,
@@ -1589,7 +1600,7 @@ export const ThreadList: React.FC<ThreadListProps> = ({
       if (action === 'dormant') await updateThread(thread.id, { dormant: !thread.isDormant });
       if (action === 'archive') {
         await updateThread(thread.id, { archived: true });
-        setBulkNotice({ message: '已归档', archivedThread: thread });
+        setBulkNotice({ message: t.archivedNotice, archivedThread: thread });
       }
       if (action === 'unarchive') {
         await updateThread(thread.id, { archived: false });
@@ -1598,7 +1609,7 @@ export const ThreadList: React.FC<ThreadListProps> = ({
       }
       setMenuThread(null);
     } catch (error) {
-      setActionError(error instanceof Error ? error.message : action === 'unarchive' ? '取消归档失败' : '会话操作失败');
+      setActionError(error instanceof Error ? error.message : action === 'unarchive' ? t.unarchiveFailed : t.chatActionFailed);
     } finally {
       setActionThreadID(null);
     }
@@ -1616,9 +1627,9 @@ export const ThreadList: React.FC<ThreadListProps> = ({
       await updateThread(thread.id, { archived: false });
       setArchivedThreads((rows) => rows.filter((row) => row.id !== thread.id));
       void resyncThreads();
-      setBulkNotice({ message: '已撤销' });
+      setBulkNotice({ message: t.undone });
     } catch (error) {
-      setActionError(error instanceof Error ? error.message : '撤销失败');
+      setActionError(error instanceof Error ? error.message : t.undoFailed);
     } finally {
       setBulkUndoing(false);
     }
@@ -1644,12 +1655,12 @@ export const ThreadList: React.FC<ThreadListProps> = ({
       {(() => {
           const chips = visibleFilterChips(filter, counts);
           return chips.length > 0 && (
-            <div className="home-toolbar"><div className="filter-row" role="toolbar" aria-label="会话筛选">
-              {chips.includes('all') && <FilterChip label="全部" count={scopedThreads.length} selected={filter === 'all'} onClick={() => setFilter('all')} />}
-              {chips.includes('attention') && <FilterChip label="等你" count={counts.attention} selected={filter === 'attention'} onClick={() => setFilter('attention')} tone="filter-chip--warning" />}
-              {chips.includes('running') && <FilterChip label="运行中" count={counts.running} selected={filter === 'running'} onClick={() => setFilter('running')} tone="filter-chip--running" />}
-              {chips.includes('failed') && <FilterChip label="失败" count={counts.failed} selected={filter === 'failed'} onClick={() => setFilter('failed')} tone="filter-chip--danger" />}
-              {chips.includes('archived') && <FilterChip label="已归档" count={archivedLoaded ? archivedThreads.length : undefined} selected={filter === 'archived'} onClick={() => setFilter('archived')} />}
+            <div className="home-toolbar"><div className="filter-row" role="toolbar" aria-label={t.chatFiltersAria}>
+              {chips.includes('all') && <FilterChip label={t.filterAll} count={scopedThreads.length} selected={filter === 'all'} onClick={() => setFilter('all')} />}
+              {chips.includes('attention') && <FilterChip label={t.filterAttention} count={counts.attention} selected={filter === 'attention'} onClick={() => setFilter('attention')} tone="filter-chip--warning" />}
+              {chips.includes('running') && <FilterChip label={t.filterRunning} count={counts.running} selected={filter === 'running'} onClick={() => setFilter('running')} tone="filter-chip--running" />}
+              {chips.includes('failed') && <FilterChip label={t.filterFailed} count={counts.failed} selected={filter === 'failed'} onClick={() => setFilter('failed')} tone="filter-chip--danger" />}
+              {chips.includes('archived') && <FilterChip label={t.filterArchived} count={archivedLoaded ? archivedThreads.length : undefined} selected={filter === 'archived'} onClick={() => setFilter('archived')} />}
             </div></div>
           );
         })()}
@@ -1664,7 +1675,7 @@ export const ThreadList: React.FC<ThreadListProps> = ({
               onClick={() => void handleNoticeUndo()}
               disabled={bulkUndoing}
             >
-              {bulkUndoing ? '撤销中…' : '撤销'}
+              {bulkUndoing ? t.undoing : t.undo}
             </button>
           )}
         </div>
@@ -1673,14 +1684,14 @@ export const ThreadList: React.FC<ThreadListProps> = ({
       {threadsError && (
         <div className="inline-alert inline-alert--danger" role="alert">
           <span className="flex min-w-0 items-center gap-2"><ExclamationTriangleIcon className="h-4 w-4 shrink-0" />{threadsError}</span>
-          <button type="button" className="inline-alert__action" onClick={() => void loadThreads(projectID)}>重试</button>
+          <button type="button" className="inline-alert__action" onClick={() => void loadThreads(projectID)}>{c.retry}</button>
         </div>
       )}
 
       {actionError && (
         <div className="inline-alert inline-alert--danger" role="alert">
           <span className="min-w-0 break-words">{actionError}</span>
-          <button type="button" className="inline-alert__action" onClick={() => setActionError(null)}>关闭</button>
+          <button type="button" className="inline-alert__action" onClick={() => setActionError(null)}>{c.close}</button>
         </div>
       )}
 
@@ -1696,11 +1707,11 @@ export const ThreadList: React.FC<ThreadListProps> = ({
           />
         )}
         {messageSearchSupported && messageNeedle.length > 1 && (
-          <section className="gutter-x pt-3 pb-1" aria-label="消息内容搜索结果">
+          <section className="gutter-x pt-3 pb-1" aria-label={t.messageSearchResultsAria}>
             <div className="flex items-center gap-2 pb-1 text-label font-medium text-muted">
-              <span className="shrink-0">消息内容</span>
+              <span className="shrink-0">{t.messageSearchSectionTitle}</span>
               <span className="shrink-0 text-mc-caption">
-                {messageHitsLoading ? '搜索中…' : formatHitCount(messageHits.length)}
+                {messageHitsLoading ? t.searching : formatHitCount(messageHits.length)}
               </span>
               <span className="h-px flex-1 bg-border-subtle" aria-hidden="true" />
             </div>
@@ -1709,7 +1720,7 @@ export const ThreadList: React.FC<ThreadListProps> = ({
                 {messageHitsError}
               </p>
             ) : !messageHitsLoading && messageHits.length === 0 ? (
-              <p className="px-1 py-2 text-xs text-muted">没有包含该关键词的消息。</p>
+              <p className="px-1 py-2 text-xs text-muted">{t.noMatchingMessages}</p>
             ) : (
               <ul className="space-y-1">
                 {messageHits.map((hit) => (
@@ -1721,9 +1732,9 @@ export const ThreadList: React.FC<ThreadListProps> = ({
                     >
                       <span className="flex items-center gap-1.5 text-mc-caption text-muted">
                         <span className="min-w-0 truncate text-[var(--foreground)]">
-                          {hit.threadTitle || '未命名会话'}
+                          {hit.threadTitle || t.untitledChat}
                         </span>
-                        <span className="shrink-0">{hit.role === 'user' ? '我' : '助手'}</span>
+                        <span className="shrink-0">{hit.role === 'user' ? t.roleUser : t.roleAssistant}</span>
                       </span>
                       <span className="mt-0.5 line-clamp-2 block text-xs text-muted">
                         <MessageHitSnippet text={hit.snippet} needle={messageNeedle} />
@@ -1739,22 +1750,22 @@ export const ThreadList: React.FC<ThreadListProps> = ({
           archivedLoading ? (
             <div className="empty-state" role="status" aria-live="polite">
               <span className="loading-spinner" />
-              <span>正在加载已归档会话…</span>
+              <span>{t.loadingArchived}</span>
             </div>
           ) : archivedError ? (
             <div className="inline-alert inline-alert--danger" role="alert">
               <span className="flex min-w-0 items-center gap-2"><ExclamationTriangleIcon className="h-4 w-4 shrink-0" />{archivedError}</span>
-              <button type="button" className="inline-alert__action" onClick={() => void loadArchived()}>重试</button>
+              <button type="button" className="inline-alert__action" onClick={() => void loadArchived()}>{c.retry}</button>
             </div>
           ) : archivedVisible.length === 0 ? (
             <div className="empty-state">
               <div className="empty-state__icon"><ArchiveBoxIcon className="h-6 w-6" /></div>
-              <h2>{query ? '没有匹配的已归档会话' : '暂无已归档会话'}</h2>
-              <p>{query ? '试试其他标题。' : '在会话菜单里归档的会话会出现在这里。'}</p>
+              <h2>{query ? t.noMatchingArchived : t.noArchivedChats}</h2>
+              <p>{query ? t.tryOtherTitles : t.archivedChatsHint}</p>
             </div>
           ) : (
             <div className="thread-list" aria-live="polite" onFocus={handleListFocus}>
-              <section className="dormant-section" aria-label="已归档会话">
+              <section className="dormant-section" aria-label={t.archivedChatsSectionAria}>
                 {archivedVisible.map((thread) => (
                   <ArchivedThreadRow
                     key={thread.id}
@@ -1772,23 +1783,23 @@ export const ThreadList: React.FC<ThreadListProps> = ({
         ) : threadsLoading && threads.length === 0 ? (
           <div className="empty-state" role="status" aria-live="polite">
             <span className="loading-spinner" />
-            <span>正在加载会话…</span>
+            <span>{t.loadingChats}</span>
           </div>
         ) : filteredThreads.length === 0 ? (
           <div className="empty-state">
             <div className="empty-state__icon"><MessageIcon className="h-6 w-6" /></div>
-            <h2>{query ? '没有匹配的会话' : filter !== 'all' ? `暂无${FILTER_LABELS[filter]}会话` : projectName ? `${projectName} 暂无会话` : '还没有会话'}</h2>
-            <p>{query ? '试试其他标题或筛选条件。' : filter !== 'all' ? '切换到「全部」查看其他会话。' : '从 Mac 开始一次对话，它会实时出现在这里。'}</p>
+            <h2>{query ? t.noMatchingChats : filter !== 'all' ? t.noFilteredChats(filter) : projectName ? t.noChatsInProject(projectName) : t.noChatsYet}</h2>
+            <p>{query ? t.tryOtherTitlesOrFilters : filter !== 'all' ? t.switchToAllHint : t.startOnMacHint}</p>
             {canCreate && projects.length > 0 && filter === 'all' && (
               <button type="button" className="primary-button" onClick={() => setCreateSheetOpen(true)}>
-                <PlusIcon className="h-4 w-4" />新建会话
+                <PlusIcon className="h-4 w-4" />{t.newChat}
               </button>
             )}
           </div>
         ) : (
           <div className="thread-list" aria-live="polite" onFocus={handleListFocus}>
             {filter === 'dormant' ? (
-              <section className="dormant-section" aria-label="已休眠会话">
+              <section className="dormant-section" aria-label={t.dormantChatsSectionAria}>
                 {visibleDormantThreads.map((thread) => (
                   <DormantThreadRow
                     key={thread.id}
@@ -1847,14 +1858,14 @@ export const ThreadList: React.FC<ThreadListProps> = ({
                 )}
 
                 {(dormantThreads.length > 0 || threadsHasMore) && (
-                  <section className="dormant-section" aria-label="已休眠">
+                  <section className="dormant-section" aria-label={t.dormantSectionAria}>
                     <div className="gutter-x">
                       <button type="button" className="dormant-toggle" onClick={() => {
                         const expanded = !dormantExpanded;
                         setDormantExpanded(expanded);
                         rememberThreadListWindow(windowKey, { dormantExpanded: expanded });
                       }} aria-expanded={dormantExpanded}>
-                        <span className="dormant-toggle__label"><ChevronDownIcon className={`h-3.5 w-3.5 transition-transform ${dormantExpanded ? 'rotate-180' : ''}`} />已休眠</span>
+                        <span className="dormant-toggle__label"><ChevronDownIcon className={`h-3.5 w-3.5 transition-transform ${dormantExpanded ? 'rotate-180' : ''}`} />{t.dormantSectionAria}</span>
                         <span className="dormant-toggle__count">{dormantThreads.length}{threadsHasMore ? '+' : ''}</span>
                       </button>
                     </div>
@@ -1898,26 +1909,26 @@ export const ThreadList: React.FC<ThreadListProps> = ({
             <div ref={actionSheetHandleRef} className="sheet-handle" aria-hidden="true" />
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0">
-                <p className="eyebrow">会话操作</p>
-                <h2 id="thread-actions-title" className="sheet-title truncate">{menuThread.title || '未命名会话'}</h2>
+                <p className="eyebrow">{t.chatActions}</p>
+                <h2 id="thread-actions-title" className="sheet-title truncate">{menuThread.title || t.untitledChat}</h2>
               </div>
-              <button type="button" className="icon-button" onClick={() => setMenuThread(null)} aria-label="关闭菜单" title="关闭"><XMarkIcon className="h-4 w-4" /></button>
+              <button type="button" className="icon-button" onClick={() => setMenuThread(null)} aria-label={t.closeMenu} title={c.close}><XMarkIcon className="h-4 w-4" /></button>
             </div>
             <div className="sheet-actions">
               {menuThread.isArchived ? (
                 <button type="button" className="sheet-action" onClick={() => void handleThreadAction(menuThread, 'unarchive')} disabled={actionThreadID === menuThread.id}>
-                  <ArchiveBoxIcon className="h-4 w-4" /><span>取消归档</span>
+                  <ArchiveBoxIcon className="h-4 w-4" /><span>{t.unarchive}</span>
                 </button>
               ) : (
                 <>
                   <button type="button" className="sheet-action" onClick={() => void handleThreadAction(menuThread, 'pin')} disabled={actionThreadID === menuThread.id}>
-                    <PinIcon className="h-4 w-4" /><span>{menuThread.isPinned ? '取消置顶' : '置顶'}</span>
+                    <PinIcon className="h-4 w-4" /><span>{menuThread.isPinned ? t.unpin : t.pin}</span>
                   </button>
                   <button type="button" className="sheet-action" onClick={() => void handleThreadAction(menuThread, 'dormant')} disabled={actionThreadID === menuThread.id}>
-                    <CheckCircleIcon className="h-4 w-4" /><span>{menuThread.isDormant ? '取消休眠' : '休眠'}</span>
+                    <CheckCircleIcon className="h-4 w-4" /><span>{menuThread.isDormant ? t.undormantAction : t.dormantAction}</span>
                   </button>
                   <button type="button" className="sheet-action sheet-action--danger" onClick={() => void handleThreadAction(menuThread, 'archive')} disabled={actionThreadID === menuThread.id}>
-                    <ArchiveBoxIcon className="h-4 w-4" /><span>归档</span>
+                    <ArchiveBoxIcon className="h-4 w-4" /><span>{t.archive}</span>
                   </button>
                 </>
               )}
@@ -1929,18 +1940,18 @@ export const ThreadList: React.FC<ThreadListProps> = ({
         <SheetFrame onRequestClose={() => setCreateSheetOpen(false)} size="bare" cardClassName="create-sheet" labelledBy="create-thread-title">
             <div className="sheet-handle" aria-hidden="true" />
             <div className="flex items-center justify-between gap-3">
-              <div><p className="eyebrow">新建</p><h2 id="create-thread-title" className="sheet-title">新会话</h2></div>
-              <button type="button" className="icon-button" onClick={() => setCreateSheetOpen(false)} aria-label="关闭新建会话" title="关闭"><XMarkIcon className="h-4 w-4" /></button>
+              <div><p className="eyebrow">{t.createEyebrow}</p><h2 id="create-thread-title" className="sheet-title">{t.newChatTitle}</h2></div>
+              <button type="button" className="icon-button" onClick={() => setCreateSheetOpen(false)} aria-label={t.closeNewChat} title={c.close}><XMarkIcon className="h-4 w-4" /></button>
             </div>
-            <label className="settings-label" htmlFor="new-thread-project">项目</label>
+            <label className="settings-label" htmlFor="new-thread-project">{t.projectLabel}</label>
             <select id="new-thread-project" value={createProjectID} onChange={(event) => setCreateProjectID(event.target.value)} className="sheet-select">
-              <option value="">选择一个项目</option>
+              <option value="">{t.selectProjectPlaceholder}</option>
               {pickableProjects(projects).map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
             </select>
             <button type="button" className="primary-button primary-button--wide" onClick={() => { setCreateSheetOpen(false); onCreateDraft(createProjectID); }} disabled={!createProjectID || !canCreate || !isConnected || isSyncing}>
-              继续编辑
+              {t.continueEditing}
             </button>
-            {!canCreate && <p className="settings-note">当前 Mac 未声明新建会话能力。</p>}
+            {!canCreate && <p className="settings-note">{t.createChatUnsupported}</p>}
           </SheetFrame>
       )}
 

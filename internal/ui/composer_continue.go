@@ -1,6 +1,10 @@
 package mcodeui
 
-import "strings"
+import (
+	"strings"
+
+	"mcode/internal/locale"
+)
 
 // continuePillKind 表示输入框上方「继续」胶囊的文案种类。
 type continuePillKind int
@@ -69,9 +73,9 @@ func shouldShowContinuePill(st continuePillState) (bool, continuePillKind) {
 // continuePillLabels 返回胶囊的状态文案与继续按钮的操作提示；按钮文字统一为「继续」。
 func continuePillLabels(kind continuePillKind) (status, tooltip string) {
 	if kind == continuePillFailed {
-		return "上一轮失败", "从失败处继续"
+		return locale.T("cmpContinuePrevFailed"), locale.T("cmpContinueFromFailure")
 	}
-	return "上一轮已中断", "继续上一轮"
+	return locale.T("cmpContinuePrevInterrupted"), locale.T("cmpContinuePrevTurn")
 }
 
 // continueMessageIsError 判断消息是不是时间线里的错误卡片，识别规则与时间线渲染保持一致。

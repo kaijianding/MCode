@@ -12,6 +12,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/git"
+	"mcode/internal/locale"
 )
 
 type gitConflictConfirm struct {
@@ -93,7 +94,7 @@ func (cs *gitConflictState) ensureRows() {
 
 func gitConflictPath(root, path string) (string, error) {
 	if !filepath.IsLocal(path) || path == ".git" || strings.HasPrefix(filepath.ToSlash(path), ".git/") {
-		return "", fmt.Errorf("冲突文件路径无效")
+		return "", fmt.Errorf("%s", locale.T("gitConflictInvalidPath"))
 	}
 	full, err := filepath.EvalSymlinks(filepath.Join(root, filepath.FromSlash(path)))
 	if err != nil {
@@ -105,7 +106,7 @@ func gitConflictPath(root, path string) (string, error) {
 	}
 	rel, err := filepath.Rel(realRoot, full)
 	if err != nil || !filepath.IsLocal(rel) || rel == ".git" || strings.HasPrefix(filepath.ToSlash(rel), ".git/") {
-		return "", fmt.Errorf("冲突文件超出工作区")
+		return "", fmt.Errorf("%s", locale.T("gitConflictOutOfWorkspace"))
 	}
 	return full, nil
 }
@@ -159,10 +160,10 @@ func gitConflictLabels(ps *gitPaneState) (string, string) {
 	ours, theirs := ps.op.OursLabel, ps.op.TheirsLabel
 	ps.mu.Unlock()
 	if ours == "" {
-		ours = "当前"
+		ours = locale.T("gitConflictCurrent")
 	}
 	if theirs == "" {
-		theirs = "传入"
+		theirs = locale.T("gitConflictIncoming")
 	}
 	return ours, theirs
 }
@@ -178,7 +179,7 @@ func renderGitConflict(c *ui.Context, s *chatState, ps *gitPaneState, st *gitDif
 	st.mu.Unlock()
 	ui.Row(c.Key("git-conflict-toolbar")).FillWidth().Height(diffHeaderHeight).Gap(Space2).AlignItems(ui.Center).Padding(0, Space3).Children(func() {
 		if onBack != nil {
-			IconButton(c, IconButtonProps{Key: "git-conflict-back", Icon: IconArrowLeft(), Label: "返回", Variant: ButtonGhost, Size: ControlSM, OnClick: onBack})
+			IconButton(c, IconButtonProps{Key: "git-conflict-back", Icon: IconArrowLeft(), Label: locale.T("gitBack"), Variant: ButtonGhost, Size: ControlSM, OnClick: onBack})
 		}
 		gitDiffPath(c, key.path, width)
 		ready := gitConflictReady(cs)
@@ -189,15 +190,15 @@ func renderGitConflict(c *ui.Context, s *chatState, ps *gitPaneState, st *gitDif
 			if cs != nil {
 				n = len(cs.regions) - len(cs.choices)
 			}
-			tip = fmt.Sprintf("还有 %d 处未选择", n)
+			tip = locale.T("gitConflictUnresolvedCount", "count", n)
 			if cs != nil && (cs.err != nil || cs.binary || cs.tooLarge) {
-				tip = "请使用整个文件选边"
+				tip = locale.T("gitConflictUseWholeFile")
 			}
 		}
 		if busy {
-			tip = "Agent 正在修改此工作区"
+			tip = locale.T("gitAgentBusy")
 		}
-		Button(c, ButtonOpts{Text: "保存并标记已解决", Loading: pendingAction == "save", Size: ControlSM, Disabled: disabled || !ready || busy, Tooltip: tip, OnClick: func() { saveGitConflict(s, ps, st, client, key, cs) }})
+		Button(c, ButtonOpts{Text: locale.T("gitConflictSaveResolved"), Loading: pendingAction == "save", Size: ControlSM, Disabled: disabled || !ready || busy, Tooltip: tip, OnClick: func() { saveGitConflict(s, ps, st, client, key, cs) }})
 		menuState := cs
 		if menuState == nil {
 			menuState = &gitConflictState{}
@@ -209,17 +210,17 @@ func renderGitConflict(c *ui.Context, s *chatState, ps *gitPaneState, st *gitDif
 		return
 	}
 	if cs.err != nil {
-		renderGitPaneEmpty(c, "无法读取冲突文件", IconFile())
+		renderGitPaneEmpty(c, locale.T("gitConflictReadFailed"), IconFile())
 		renderGitConflictConfirm(c, s, ps, st, client, key, disabled)
 		return
 	}
 	if cs.binary {
-		renderGitPaneEmpty(c, "二进制文件", IconFile())
+		renderGitPaneEmpty(c, locale.T("gitBinaryFile"), IconFile())
 		renderGitConflictConfirm(c, s, ps, st, client, key, disabled)
 		return
 	}
 	if cs.tooLarge {
-		renderGitPaneEmpty(c, "文件过大", IconFile())
+		renderGitPaneEmpty(c, locale.T("gitFileTooLarge"), IconFile())
 		renderGitConflictConfirm(c, s, ps, st, client, key, disabled)
 		return
 	}
@@ -237,12 +238,12 @@ func renderGitConflict(c *ui.Context, s *chatState, ps *gitPaneState, st *gitDif
 		if row.isRegionBar {
 			regionIdx := row.regionIdx
 			ui.Row(c.Key(fmt.Sprintf("git-conflict-region-%d", regionIdx))).FillWidth().Height(gitGroupHeaderHeight).Gap(Space1).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, fmt.Sprintf("第 %d/%d 处", regionIdx+1, len(cs.regions))).FontSize(uiFont(TypeFootnote))
+				ui.Text(c, locale.T("gitConflictRegionIndex", "current", regionIdx+1, "total", len(cs.regions))).FontSize(uiFont(TypeFootnote))
 				for _, choice := range []struct {
 					value git.ConflictChoice
 					label string
-				}{{git.ConflictOurs, "保留 " + ours}, {git.ConflictTheirs, "保留 " + theirs}, {git.ConflictBoth, "都保留"}} {
-					b := Button(c, ButtonOpts{Key: fmt.Sprintf("choice-%d-%s", regionIdx, choice.value), Text: choice.label, Label: fmt.Sprintf("第 %d 处 %s", regionIdx+1, choice.label), Size: ControlSM, Variant: ButtonGhost, Disabled: disabled, OnClick: func() {
+				}{{git.ConflictOurs, locale.T("gitConflictKeepSide", "side", ours)}, {git.ConflictTheirs, locale.T("gitConflictKeepSide", "side", theirs)}, {git.ConflictBoth, locale.T("gitConflictKeepBoth")}} {
+					b := Button(c, ButtonOpts{Key: fmt.Sprintf("choice-%d-%s", regionIdx, choice.value), Text: choice.label, Label: locale.T("gitConflictRegionChoiceLabel", "index", regionIdx+1, "choice", choice.label), Size: ControlSM, Variant: ButtonGhost, Disabled: disabled, OnClick: func() {
 						if cs.choices == nil {
 							cs.choices = map[int]git.ConflictChoice{}
 						}
@@ -276,7 +277,7 @@ func saveGitConflict(s *chatState, ps *gitPaneState, st *gitDiffViewState, clien
 			return nil, current.err
 		}
 		if current.binary || current.tooLarge || current.text != original {
-			return nil, fmt.Errorf("冲突文件已修改，请重新选择")
+			return nil, fmt.Errorf("%s", locale.T("gitConflictFileModified"))
 		}
 		if err := client.GitWriteResolved(ctx, key.threadID, key.path, content); err != nil {
 			return nil, err
@@ -300,7 +301,7 @@ func renderGitConflictMenu(c *ui.Context, s *chatState, ps *gitPaneState, st *gi
 	busy := gitPaneAgentBusy(s, key.threadID)
 	tip := ""
 	if busy {
-		tip = "Agent 正在修改此工作区"
+		tip = locale.T("gitAgentBusy")
 	}
 	paths := gitConflictPaths(ps)
 	st.mu.Lock()
@@ -312,7 +313,7 @@ func renderGitConflictMenu(c *ui.Context, s *chatState, ps *gitPaneState, st *gi
 		label string
 	}{{true, ours}, {false, theirs}} {
 		action := fmt.Sprintf("file-%t", side.ours)
-		Button(c, ButtonOpts{Text: "整个文件用 " + side.label, Loading: pendingAction == action, Variant: ButtonGhost, Disabled: disabled || busy, Tooltip: tip, OnClick: func() {
+		Button(c, ButtonOpts{Text: locale.T("gitConflictFileUseSide", "side", side.label), Loading: pendingAction == action, Variant: ButtonGhost, Disabled: disabled || busy, Tooltip: tip, OnClick: func() {
 			slot.mu.Lock()
 			slot.pending = &gitConflictConfirm{
 				key:   key,
@@ -327,7 +328,7 @@ func renderGitConflictMenu(c *ui.Context, s *chatState, ps *gitPaneState, st *gi
 		}})
 		if len(paths) > 1 {
 			action := fmt.Sprintf("all-%t", side.ours)
-			Button(c, ButtonOpts{Text: "全部用 " + side.label, Loading: pendingAction == action, Variant: ButtonGhost, Disabled: disabled || busy, Tooltip: tip, OnClick: func() {
+			Button(c, ButtonOpts{Text: locale.T("gitConflictAllUseSide", "side", side.label), Loading: pendingAction == action, Variant: ButtonGhost, Disabled: disabled || busy, Tooltip: tip, OnClick: func() {
 				slot.mu.Lock()
 				slot.pending = &gitConflictConfirm{
 					key:   key,
@@ -342,7 +343,7 @@ func renderGitConflictMenu(c *ui.Context, s *chatState, ps *gitPaneState, st *gi
 			}})
 		}
 	}
-	Button(c, ButtonOpts{Text: "交给 AI 解决", Variant: ButtonGhost, Disabled: disabled || cs.err != nil || cs.binary || cs.tooLarge, OnClick: func() {
+	Button(c, ButtonOpts{Text: locale.T("gitResolveWithAI"), Variant: ButtonGhost, Disabled: disabled || cs.err != nil || cs.binary || cs.tooLarge, OnClick: func() {
 		st.menuOpen = false
 		s.mu.Lock()
 		selected := s.selectedThreadID == key.threadID
@@ -356,7 +357,7 @@ func renderGitConflictMenu(c *ui.Context, s *chatState, ps *gitPaneState, st *gi
 			// 代码围栏保留冲突标记与正文原文。
 			fence := threadExportFence(prompt)
 			s.sendDraft(key.threadID, fence+"\n"+prompt+"\n"+fence)
-			s.setToast("已交给 AI")
+			s.setToast(locale.T("gitSentToAI"))
 		}
 	}})
 }
@@ -383,16 +384,16 @@ func renderGitConflictConfirm(c *ui.Context, s *chatState, ps *gitPaneState, st 
 	busy := gitPaneAgentBusy(s, key.threadID)
 	tip := ""
 	if busy {
-		tip = "Agent 正在修改此工作区"
+		tip = locale.T("gitAgentBusy")
 	}
-	title := fmt.Sprintf("整个文件用「%s」覆盖？", pending.label)
-	body := fmt.Sprintf("将用「%s」覆盖文件 %s 的全部冲突。", pending.label, key.path)
-	confirmLabel := "覆盖文件"
+	title := locale.T("gitConflictOverwriteFileTitle", "side", pending.label)
+	body := locale.T("gitConflictOverwriteFileBody", "side", pending.label, "path", key.path)
+	confirmLabel := locale.T("gitConflictOverwriteFileConfirm")
 	action := fmt.Sprintf("file-%t", pending.ours)
 	if pending.all {
-		title = fmt.Sprintf("全部 %d 个冲突文件用「%s」覆盖？", len(pending.paths), pending.label)
-		body = fmt.Sprintf("将用「%s」覆盖全部 %d 个冲突文件。", pending.label, len(pending.paths))
-		confirmLabel = "全部覆盖"
+		title = locale.T("gitConflictOverwriteAllTitle", "count", len(pending.paths), "side", pending.label)
+		body = locale.T("gitConflictOverwriteAllBody", "side", pending.label, "count", len(pending.paths))
+		confirmLabel = locale.T("gitConflictOverwriteAllConfirm")
 		action = fmt.Sprintf("all-%t", pending.ours)
 	}
 	paths := append([]string(nil), pending.paths...)
@@ -405,7 +406,7 @@ func renderGitConflictConfirm(c *ui.Context, s *chatState, ps *gitPaneState, st 
 		Title:           title,
 		Body:            body,
 		ConfirmLabel:    confirmLabel,
-		CancelLabel:     "取消",
+		CancelLabel:     locale.T("commonCancel"),
 		CancelAutoFocus: true,
 		ConfirmDisabled: disabled || busy,
 		ConfirmTooltip:  tip,

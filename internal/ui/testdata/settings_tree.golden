@@ -6,6 +6,7 @@ section about.changelog 更新日志
 row row-about-changelog 
 page appearance
 section appearance.theme 主题与排版
+row row-language 语言
 row row-theme 主题
 row row-edit-themes 编辑主题
 row row-conversation-density 界面密度

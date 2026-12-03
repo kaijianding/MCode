@@ -2,7 +2,6 @@ package mcodeui
 
 import (
 	"context"
-	"fmt"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -11,6 +10,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/agentconf"
+	"mcode/internal/locale"
 	"mcode/internal/mcp"
 )
 
@@ -219,7 +219,7 @@ func newMCPPageUIState(dataDir string) *mcpPageUIState {
 		uiSt.policyPath = agentconf.MCPToolPolicyPath(dataDir)
 		policy, err := agentconf.LoadMCPToolPolicy(uiSt.policyPath)
 		if err != nil {
-			uiSt.policyError = fmt.Sprintf("读取 MCP 工具策略失败：%v", err)
+			uiSt.policyError = locale.T("setExtMcpLoadPolicyErr", "err", err.Error())
 		} else {
 			// 仅在非 nil 时替换，保留已初始化的空 map，避免 setMCPToolFlag 写入 nil map。
 			if policy.Disabled != nil {
@@ -249,11 +249,11 @@ func getMCPUIState(st *SettingsState) *mcpPageUIState {
 }
 
 var mcpSections = []settingsSection{
-	{ID: "mcp.custom", Title: "MCP 服务", Rows: []setting{
+	{ID: "mcp.custom", Title: "MCP 服务", TitleFunc: func(*SettingsState) string { return locale.T("setExtTabMCP") }, Rows: []setting{
 		{ID: "block-mcp-custom", Aliases: []string{"mcp", "服务器", "Claude", "Codex", "Agy", "Pi", "添加", "编辑", "删除"}, Control: customFullWidth(renderMCPCustomBody)},
 	}},
-	{ID: "mcp.policy", Title: "工具策略", Rows: []setting{
-		{ID: "row-mcp-fold-tools", Title: "折叠大量工具", Aliases: []string{"mcp", "工具", "折叠", "40", "call_tool"}, Control: toggleFunc(mcpFoldEnabled, setMCPFoldEnabled)},
+	{ID: "mcp.policy", Title: "工具策略", TitleFunc: func(*SettingsState) string { return locale.T("setExtMcpSecPolicy") }, Rows: []setting{
+		{ID: "row-mcp-fold-tools", TitleKey: "setExtMcpFoldTools", Aliases: []string{"mcp", "工具", "折叠", "40", "call_tool"}, Control: toggleFunc(mcpFoldEnabled, setMCPFoldEnabled)},
 	}},
 }
 
@@ -348,9 +348,9 @@ func mcpPageLoad(st *SettingsState, loaded, loading bool, scannedDir string, ser
 // mcpScopeLabel 把作用域转成界面上的中文名。
 func mcpScopeLabel(scope string) string {
 	if strings.EqualFold(scope, "project") {
-		return "项目"
+		return locale.T("setExtProject")
 	}
-	return "全局"
+	return locale.T("setExtScopeGlobal")
 }
 
 // renderMCPServerDeleteModal 渲染删除确认框，外部服务写明将改写的来源文件。
@@ -374,24 +374,24 @@ func renderMCPServerDeleteModal(c *ui.Context, st *SettingsState, uiSt *mcpPageU
 		st.invalidate()
 	}
 
-	body := fmt.Sprintf("将删除 %s（%s）的配置与已保存的凭据，删除后无法恢复。", name, mcpScopeLabel(scope))
+	body := locale.T("setExtMcpDeleteBody", "name", name, "scope", mcpScopeLabel(scope))
 	if agentconf.CanDeleteExternalMCPServer(opts, srv) {
 		source := srv.Source
 		if rel, err := filepath.Rel(opts.Home, source); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 			source = filepath.Join("~", rel)
 		}
-		body = fmt.Sprintf("将从 %s 删除 %s，删除后无法恢复。", source, name)
+		body = locale.T("setExtMcpDeleteExternalBody", "source", source, "name", name)
 	}
 	RenderConfirmDialog(c, ConfirmDialog{
 		Key:          modalDragMCPDelete,
 		Open:         true,
 		Tone:         ConfirmDanger,
-		Title:        "删除 MCP 服务",
+		Title:        locale.T("setExtMcpDeleteServerTitle"),
 		Body:         body,
-		ConfirmLabel: "删除",
-		ConfirmA11y:  "确认删除 MCP 服务",
-		CancelLabel:  "取消",
-		CancelA11y:   "取消删除 MCP 服务",
+		ConfirmLabel: locale.T("commonDelete"),
+		ConfirmA11y:  locale.T("setExtMcpDeleteServerConfirmA11y"),
+		CancelLabel:  locale.T("commonCancel"),
+		CancelA11y:   locale.T("setExtMcpDeleteServerCancelA11y"),
 		OnConfirm: func() {
 			closeModal()
 			confirmMCPServerDelete(st, opts, srv)
@@ -413,7 +413,7 @@ func confirmMCPServerDelete(st *SettingsState, opts agentconf.Options, srv agent
 			uiSt.mu.Lock()
 			policy, policyErr := agentconf.LoadMCPToolPolicy(uiSt.policyPath)
 			if policyErr != nil {
-				uiSt.policyError = fmt.Sprintf("读取 MCP 工具策略失败：%v", policyErr)
+				uiSt.policyError = locale.T("setExtMcpLoadPolicyErr", "err", policyErr.Error())
 			} else {
 				uiSt.disabledTools = policy.Disabled
 				uiSt.autoApproveTools = policy.AutoApprove
@@ -424,7 +424,7 @@ func confirmMCPServerDelete(st *SettingsState, opts agentconf.Options, srv agent
 		}
 	}
 	if err != nil {
-		st.noteError(fmt.Sprintf("删除 MCP 服务 %s 失败：%v", srv.Name, err))
+		st.noteError(locale.T("setExtMcpDeleteErr", "name", srv.Name, "err", err.Error()))
 		st.invalidate()
 		return
 	}
@@ -506,7 +506,7 @@ func toggleMCPServerEnabledIn(st *SettingsState, uiSt *mcpPageUIState, projectDi
 	// 写盘失败时保持内存里的旧状态：先乐观改内存会让界面谎报成功，
 	// 而开关下次重建又弹回去，用户看不出到底存了什么。
 	if err := agentconf.SetMCPServerEnabledFor(opts, srv, newEnabled); err != nil {
-		st.noteError(fmt.Sprintf("更新 MCP 服务 %s 的启用状态失败：%v", srv.Name, err))
+		st.noteError(locale.T("setExtMcpToggleErr", "name", srv.Name, "err", err.Error()))
 		st.invalidate()
 		return
 	}
@@ -545,18 +545,18 @@ func toggleMCPServerEnabledIn(st *SettingsState, uiSt *mcpPageUIState, projectDi
 // mcpListStatusDot 返回列表行状态点的颜色与无障碍状态文案，只读渲染缓存并复用状态徽标语义。
 func mcpListStatusDot(c *ui.Context, st *SettingsState, snap mcpSnapshot, staticAuth map[string]bool, srv agentconf.MCPServer, key, probeKey string) (ui.Color, string) {
 	if !srv.ReadOnly && (srv.Disabled || srv.Untrusted) {
-		return ThemeTertiaryText(c), "已停用"
+		return ThemeTertiaryText(c), locale.T("setExtDisabled")
 	}
 	if srv.URL != "" && !srv.ReadOnly {
 		serverID := mcpCachedAuthID(snap.uiSt, srv)
 		if snap.authBusy[serverID] {
-			return ThemeAccent(c), "授权中"
+			return ThemeAccent(c), locale.T("setExtAuthorizingShort")
 		}
 		if snap.authErr[serverID] != "" {
-			return ThemeDanger(c), "授权失败"
+			return ThemeDanger(c), locale.T("setExtAuthFailed")
 		}
 		if !staticAuth[key] && !mcpServerSignedIn(st, snap.uiSt, srv, snap.client) {
-			return ThemeWarning(c), "需要授权"
+			return ThemeWarning(c), locale.T("setExtAuthRequired")
 		}
 	}
 	snap.uiSt.mu.Lock()
@@ -565,13 +565,13 @@ func mcpListStatusDot(c *ui.Context, st *SettingsState, snap mcpSnapshot, static
 	snap.uiSt.mu.Unlock()
 	switch {
 	case probing:
-		return ThemeAccent(c), "连接中"
+		return ThemeAccent(c), locale.T("setExtConnectingShort")
 	case probeErr != "":
-		return ThemeDanger(c), "连接失败"
+		return ThemeDanger(c), locale.T("setExtConnectFailed")
 	case srv.ReadOnly:
-		return ThemeSuccess(c), "只读"
+		return ThemeSuccess(c), locale.T("setExtReadOnly")
 	default:
-		return ThemeSuccess(c), "已启用"
+		return ThemeSuccess(c), locale.T("setExtEnabledState")
 	}
 }
 
@@ -599,7 +599,7 @@ type projectMCPSnapshotItem struct {
 func renderMCPCustomBody(c *ui.Context, st *SettingsState) {
 	snap := mcpPageSnapshot(st)
 	if snap.loading {
-		ui.Text(c, "正在扫描 MCP 服务…").FontSize(uiFont(TypeBody)).TextColor(ThemeSecondaryText(c)).Margin(Space2, settingsRowPadX, Space1, settingsRowPadX)
+		ui.Text(c, locale.T("setExtMcpScanning")).FontSize(uiFont(TypeBody)).TextColor(ThemeSecondaryText(c)).Margin(Space2, settingsRowPadX, Space1, settingsRowPadX)
 		return
 	}
 	renderExtensionsMCPContent(c, st, snap, false)
@@ -692,7 +692,7 @@ func renderExtensionsMCPContent(c *ui.Context, st *SettingsState, snap mcpSnapsh
 			st.invalidate()
 		}
 		addBtn.Children(func() {
-			ui.Text(c, "+ 添加服务").
+			ui.Text(c, locale.T("setExtMcpAddServerBtn")).
 				FontSize(uiFont(TypeBody)).
 				FontWeight(500).
 				TextColor(ThemeAccent(c))
@@ -700,7 +700,7 @@ func renderExtensionsMCPContent(c *ui.Context, st *SettingsState, snap mcpSnapsh
 	})
 
 	if snap.loading {
-		ui.Text(c, "正在扫描 MCP 服务…").FontSize(uiFont(TypeBody)).TextColor(ThemeSecondaryText(c))
+		ui.Text(c, locale.T("setExtMcpScanning")).FontSize(uiFont(TypeBody)).TextColor(ThemeSecondaryText(c))
 	}
 	if snap.errMsg != "" {
 		ui.Text(c, snap.errMsg).FontSize(uiFont(TypeBody)).TextColor(ThemeDanger(c))
@@ -711,20 +711,20 @@ func renderExtensionsMCPContent(c *ui.Context, st *SettingsState, snap mcpSnapsh
 
 	if showGlobal {
 		ui.Column(c.Key("sec-mcp-global")).FillWidth().Gap(settingsSectionTitleGap).Children(func() {
-			renderSettingsSectionHeading(c, "sec-mcp-global-title", fmt.Sprintf("全局 MCP 服务 (%d)", len(globalServers)))
+			renderSettingsSectionHeading(c, "sec-mcp-global-title", locale.T("setExtMcpGlobalCount", "count", len(globalServers)))
 			SectionCard(c, "mcp.custom-card", "", func() {
 				if len(globalServers) == 0 {
 					if !snap.loading && !isFormOpen {
 						EmptyState(c, EmptyStateProps{
 							Key:     "mcp-custom-empty",
 							Icon:    IconNetwork(),
-							Title:   "暂无自定义服务",
+							Title:   locale.T("setExtMcpCustomEmpty"),
 							Compact: true,
 						}).FillWidth().Padding(Space5, settingsRowPadX)
 					}
 					return
 				}
-				renderMCPServerList(c, st, snap, snap.staticAuth, "global", "", "全局", globalServers, false)
+				renderMCPServerList(c, st, snap, snap.staticAuth, "global", "", locale.T("setExtScopeGlobal"), globalServers, false)
 			}).Label("设置卡片 mcp.custom")
 		})
 	}
@@ -740,10 +740,10 @@ func renderExtensionsMCPContent(c *ui.Context, st *SettingsState, snap mcpSnapsh
 			}
 		}
 		ui.Column(c.Key("sec-mcp-proj-" + psVal.proj.ID)).FillWidth().Gap(settingsSectionTitleGap).Children(func() {
-			renderSettingsSectionHeading(c, "sec-mcp-proj-title-"+psVal.proj.ID, fmt.Sprintf("项目 · %s (%d)", psVal.proj.Name, len(psVal.servers)))
+			renderSettingsSectionHeading(c, "sec-mcp-proj-title-"+psVal.proj.ID, locale.T("setExtScopeProjectCount", "name", psVal.proj.Name, "count", len(psVal.servers)))
 			SectionCard(c, "sec-mcp-proj-"+psVal.proj.ID+"-card", "", func() {
 				if psVal.loading && !psVal.loaded {
-					ui.Text(c, "正在扫描 MCP 服务…").FontSize(uiFont(TypeBody)).TextColor(ThemeSecondaryText(c)).Padding(settingsRowPadY, settingsRowPadX)
+					ui.Text(c, locale.T("setExtMcpScanning")).FontSize(uiFont(TypeBody)).TextColor(ThemeSecondaryText(c)).Padding(settingsRowPadY, settingsRowPadX)
 					return
 				}
 				if psVal.errMsg != "" {
@@ -759,18 +759,18 @@ func renderExtensionsMCPContent(c *ui.Context, st *SettingsState, snap mcpSnapsh
 						Children(func() {
 							EmptyState(c, EmptyStateProps{
 								Key:     "mcp-empty-state-" + psVal.proj.ID,
-								Title:   "暂无项目级 MCP 服务",
+								Title:   locale.T("setExtMcpProjectEmpty"),
 								Compact: true,
 							})
 						})
 					return
 				}
-				renderMCPServerList(c, st, snap, psVal.staticAuth, "project-"+psVal.proj.ID, psVal.proj.Path, "项目 · "+psVal.proj.Name, psVal.servers, false)
+				renderMCPServerList(c, st, snap, psVal.staticAuth, "project-"+psVal.proj.ID, psVal.proj.Path, locale.T("setExtScopeProject", "name", psVal.proj.Name), psVal.servers, false)
 			}).Label("设置卡片 sec-mcp-project-" + psVal.proj.ID)
 		})
 	}
 	if currentFilter == extensionsScopeAll && anyProjLoading {
-		LoadingIndicator(c, "mcp-projects-loading", "正在扫描项目…", IconSM, ThemeSecondaryText(c)).Padding(settingsRowPadY, settingsRowPadX)
+		LoadingIndicator(c, "mcp-projects-loading", locale.T("setExtScanningProjects"), IconSM, ThemeSecondaryText(c)).Padding(settingsRowPadY, settingsRowPadX)
 	}
 }
 
@@ -786,7 +786,7 @@ func renderProjectMCPBody(c *ui.Context, st *SettingsState) {
 	}
 
 	if snap.loading || projLoading || staleProject {
-		ui.Text(c, "正在扫描 MCP 服务…").FontSize(uiFont(TypeBody)).TextColor(ThemeSecondaryText(c)).Margin(Space2, settingsRowPadX, Space1, settingsRowPadX)
+		ui.Text(c, locale.T("setExtMcpScanning")).FontSize(uiFont(TypeBody)).TextColor(ThemeSecondaryText(c)).Margin(Space2, settingsRowPadX, Space1, settingsRowPadX)
 	}
 	errMsg := snap.errMsg
 	if errMsg == "" {
@@ -812,7 +812,7 @@ func renderProjectMCPBody(c *ui.Context, st *SettingsState) {
 				Children(func() {
 					EmptyState(c, EmptyStateProps{
 						Key:     "project-mcp-empty-state",
-						Title:   "暂无项目级 MCP 服务",
+						Title:   locale.T("setExtMcpProjectEmpty"),
 						Compact: true,
 					})
 				})
@@ -831,7 +831,7 @@ func mcpRowSubText(source, scopeLabel, dotLabel string) string {
 	if scopeLabel != "" {
 		parts = append(parts, scopeLabel)
 	}
-	if dotLabel == "已停用" || dotLabel == "需要授权" {
+	if dotLabel == locale.T("setExtDisabled") || dotLabel == locale.T("setExtAuthRequired") {
 		parts = append(parts, dotLabel)
 	}
 	return strings.Join(parts, " · ")
@@ -858,7 +858,7 @@ func renderMCPServerList(
 		dotColor, dotLabel := mcpListStatusDot(c, st, snap, staticAuth, srvVal, key, probeKey)
 		subText := mcpRowSubText(mcpSourceLabel(srvVal.Agent), scopeLabel, dotLabel)
 		row := ui.ButtonBase(c.Key("mcp-list-"+rowKey)).
-			Label("打开 MCP 服务 "+key).
+			Label(locale.T("setExtMcpOpenA11y", "key", key)).
 			FillWidth().
 			MinHeight(settingsRowMinHeight).
 			Padding(settingsRowPadY, settingsRowPadX).
@@ -887,7 +887,7 @@ func renderMCPServerList(
 									SingleLine().
 									Ellipsis("…")
 								if srvVal.ReadOnly {
-									Badge(c, "mcp-list-readonly-"+rowKey, "只读", ToneNeutral)
+									Badge(c, "mcp-list-readonly-"+rowKey, locale.T("setExtReadOnly"), ToneNeutral)
 								}
 							})
 						if subText != "" {
@@ -907,7 +907,7 @@ func renderMCPServerList(
 					Shrink(0)
 				if !srvVal.ReadOnly {
 					enabled := !srvVal.Disabled && !srvVal.Untrusted
-					Switch(c, "mcp-list-sw-"+rowKey, &enabled, "启用 "+srvVal.Name, func(newEnabled bool) {
+					Switch(c, "mcp-list-sw-"+rowKey, &enabled, locale.T("setExtEnableItem", "name", srvVal.Name), func(newEnabled bool) {
 						childClicked = true
 						toggleMCPServerEnabledIn(st, uiSt, projectDir, srvVal, newEnabled, true)
 					})
@@ -975,7 +975,7 @@ func mcpDetailSheetTitle(st *SettingsState) string {
 	if srv, ok := mcpSelectedServer(st); ok && strings.TrimSpace(srv.Name) != "" {
 		return srv.Name
 	}
-	return "MCP 服务"
+	return locale.T("setExtTabMCP")
 }
 
 func renderMCPDetailHeader(c *ui.Context, st *SettingsState) {
@@ -998,8 +998,9 @@ func renderMCPDetailFooter(c *ui.Context, st *SettingsState) {
 		return
 	}
 	uiSt := getMCPUIState(st)
+	delBtnLabel := locale.T("setExtMcpDeleteServerBtn")
 	delBtn := ui.ButtonBase(c.Key("btn-mcp-detail-delete")).
-		Label("删除服务").
+		Label(delBtnLabel).
 		Height(ControlMD).
 		PaddingX(Space4).
 		Radius(RadiusSM).
@@ -1026,7 +1027,7 @@ func renderMCPDetailFooter(c *ui.Context, st *SettingsState) {
 		st.invalidate()
 	}
 	delBtn.Children(func() {
-		ui.Text(c, "删除服务").
+		ui.Text(c, delBtnLabel).
 			FontSize(uiFont(TypeFootnote)).
 			FontWeight(500).
 			TextColor(ThemeDanger(c))
@@ -1071,7 +1072,7 @@ func renderMCPDetailSheet(c *ui.Context, st *SettingsState) {
 		row := ui.Column(c.Key("mcp-detail-server"))
 		for _, other := range serverList {
 			if mcp.EndpointKey(other.Agent, other.Scope, other.Name) != key && other.Name == srv.Name {
-				row.Tooltip("同名服务共用工具开关")
+				row.Tooltip(locale.T("setExtMcpSharedToolFlagsTip"))
 				break
 			}
 		}
@@ -1095,7 +1096,7 @@ func renderMCPAddSheet(c *ui.Context, st *SettingsState) {
 	uiSt.mu.Lock()
 	tab := uiSt.addTab
 	uiSt.mu.Unlock()
-	Segmented(c, "mcp-add-mode", &tab, []Segment{{Label: "从预设添加"}, {Label: "手动填写"}}, func(next int) {
+	Segmented(c, "mcp-add-mode", &tab, []Segment{{Label: locale.T("setExtMcpAddFromPreset")}, {Label: locale.T("setExtMcpAddManual")}}, func(next int) {
 		uiSt.mu.Lock()
 		uiSt.addTab = next
 		uiSt.mu.Unlock()
@@ -1195,7 +1196,7 @@ func saveMCPToolPolicyLocked(uiSt *mcpPageUIState) bool {
 		FoldThreshold: uiSt.foldThreshold,
 	}
 	if err := agentconf.SaveMCPToolPolicy(uiSt.policyPath, policy); err != nil {
-		uiSt.policyError = fmt.Sprintf("保存 MCP 工具策略失败：%v", err)
+		uiSt.policyError = locale.T("setExtMcpSavePolicyErr", "err", err.Error())
 		return false
 	}
 	uiSt.policyError = ""
@@ -1212,7 +1213,7 @@ func saveMCPNewThreadDisabledLocked(uiSt *mcpPageUIState, opts agentconf.Options
 		}
 	}
 	if err := agentconf.SetNewThreadDisabledServers(opts, keys); err != nil {
-		uiSt.newThreadDisabledErr = fmt.Sprintf("保存新会话默认停用名单失败：%v", err)
+		uiSt.newThreadDisabledErr = locale.T("setExtMcpSaveNewThreadErr", "err", err.Error())
 		return false
 	}
 	uiSt.newThreadDisabledErr = ""

@@ -1,10 +1,10 @@
 package mcodeui
 
 import (
-	"fmt"
 	"sync"
 
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
 )
 
 // iconQueueGrip 是排队消息行首的六点拖拽手柄（lucide grip-vertical）。
@@ -200,9 +200,9 @@ const (
 
 // composerDropRulesText 生成拖放覆盖层的规则提示，上限数字直接由附件大小常量格式化。
 func composerDropRulesText() string {
-	return fmt.Sprintf("单文件 %s · 总计 %s · 目录会自动展开为文件",
-		formatFileSize(maxAttachmentBytes),
-		formatFileSize(maxTotalAttachmentBytes),
+	return locale.T("cmpDropLimitsNote",
+		"perFile", formatFileSize(maxAttachmentBytes),
+		"total", formatFileSize(maxTotalAttachmentBytes),
 	)
 }
 
@@ -250,7 +250,7 @@ func renderComposerDropOverlay(c *ui.Context, s *chatState) {
 				ui.Icon(c, iconPaperclip).
 					Size(IconSM, IconSM).
 					TextColor(ThemeAccent(c))
-				ui.Text(c, "松开以添加附件").
+				ui.Text(c, locale.T("cmpDropReleaseToAttach")).
 					FontSize(uiFont(TypeBody)).
 					TextColor(ThemePrimaryText(c))
 			})
@@ -276,7 +276,7 @@ func renderQueueGrip(c *ui.Context, s *chatState, item QueuedFollowUp, scope str
 		Justify(ui.Center).
 		AlignItems(ui.Center).
 		Cursor(ui.CursorPointer).
-		Tooltip("拖动调整排队顺序")
+		Tooltip(locale.T("cmpQueueDragReorderTip"))
 	SortableSource(grip, scope, item.ID)
 	setQueueDragging(s, item.ID, grip.Dragging())
 	grip.Children(func() {
@@ -297,7 +297,7 @@ func renderQueueAttachmentThumb(c *ui.Context, item QueuedFollowUp) {
 		Border(Hairline, ThemeBorder(c)).
 		Justify(ui.Center).
 		AlignItems(ui.Center).
-		Tooltip(fmt.Sprintf("%d 个附件", item.AttachmentCount))
+		Tooltip(locale.T("cmpAttachmentsCount", "count", item.AttachmentCount))
 	thumb.Children(func() {
 		ui.Icon(c, iconPaperclip).
 			Size(composerQueueThumbIconSize, composerQueueThumbIconSize).
@@ -325,9 +325,9 @@ func queueCollapsedSummary(items []QueuedFollowUp) string {
 	text := items[0].Text
 	if text == "" {
 		if items[0].AttachmentCount > 0 {
-			return fmt.Sprintf("%d 个附件", items[0].AttachmentCount)
+			return locale.T("cmpAttachmentsCount", "count", items[0].AttachmentCount)
 		}
-		return "（空消息）"
+		return locale.T("cmpQueueEmptyMessage")
 	}
 	return truncateRunes(text, 24)
 }

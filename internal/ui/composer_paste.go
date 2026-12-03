@@ -6,6 +6,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
 )
 
 // 长文本粘贴的最小阈值：行数或字数任一达到即视为长文本。
@@ -206,7 +207,7 @@ func renderSnippetChip(c *ui.Context, s *chatState, sn composerSnippet, previewO
 	key := "composer-snippet-" + strconv.Itoa(sn.ID)
 	title := snippetChipTitle(sn.Text)
 	chip := ui.ButtonBase(c.Key(key)).
-		Label("预览粘贴的文本 "+title).
+		Label(locale.T("cmpPastePreviewLabel", "title", title)).
 		Transition(motionListItem(c)).
 		Padding(Space0, Space3, Space0, Space3).
 		Radius(RadiusLG).
@@ -229,7 +230,7 @@ func renderSnippetChip(c *ui.Context, s *chatState, sn composerSnippet, previewO
 				ui.Icon(c, IconFile()).Size(IconSM, IconSM).TextColor(ThemeSecondaryText(c))
 				ui.Text(c, title).FontSize(uiFont(TypeFootnote)).TextColor(ThemePrimaryText(c)).SingleLine()
 				pressButton0 := ui.ButtonBase(c.Key(key+"-remove")).
-					Label("移除粘贴的文本 "+title).
+					Label(locale.T("cmpPasteRemoveLabel", "title", title)).
 					Disabled(sending).
 					Size(IconMD, IconMD).
 					Radius(RadiusMD).

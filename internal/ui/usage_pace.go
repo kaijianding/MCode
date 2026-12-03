@@ -5,6 +5,8 @@ import (
 	"math"
 	"strings"
 	"time"
+
+	"mcode/internal/locale"
 )
 
 // quotaStatusTone 表示紧凑状态词与悬停详情的语义色调。
@@ -235,20 +237,20 @@ func formatPaceRunOut(now, runOutAt time.Time) string {
 		return ""
 	}
 	if diff < time.Minute {
-		return "1 分钟内"
+		return locale.T("sideUsageRunOutUnderMin")
 	}
 	if diff < time.Hour {
-		return fmt.Sprintf("约 %d 分钟后", int(diff.Minutes()))
+		return locale.T("sideUsageRunOutMinutes", "minutes", int(diff.Minutes()))
 	}
 	if diff < 24*time.Hour {
 		hours := int(diff.Hours())
 		minutes := int(diff.Minutes()) % 60
 		if minutes > 0 {
-			return fmt.Sprintf("约 %d 时 %d 分后", hours, minutes)
+			return locale.T("sideUsageRunOutHoursMinutes", "hours", hours, "minutes", minutes)
 		}
-		return fmt.Sprintf("约 %d 小时后", hours)
+		return locale.T("sideUsageRunOutHours", "hours", hours)
 	}
-	return fmt.Sprintf("约 %d 天后", int(diff.Hours()/24))
+	return locale.T("sideUsageRunOutDays", "days", int(diff.Hours()/24))
 }
 
 // paceRunOutText 生成额度行上的提前用尽提示文案（如「预计约 2 小时后用尽」）；
@@ -258,12 +260,20 @@ func paceRunOutText(now, runOutAt time.Time, state paceState) string {
 		return ""
 	}
 	if rel := formatPaceRunOut(now, runOutAt); rel != "" {
-		return "预计" + rel + "用尽"
+		return locale.T("sideUsagePaceRunOut", "rel", rel)
 	}
-	return "预计将提前用尽"
+	return locale.T("sideUsagePaceRunOutEarly")
 }
 
-var quotaResetWeekdays = [7]string{"周日", "周一", "周二", "周三", "周四", "周五", "周六"}
+var quotaResetWeekdayKeys = [7]string{
+	"sideWeekdaySun",
+	"sideWeekdayMon",
+	"sideWeekdayTue",
+	"sideWeekdayWed",
+	"sideWeekdayThu",
+	"sideWeekdayFri",
+	"sideWeekdaySat",
+}
 
 // quotaResetDayLabel 按本地时区把时间点格式化成简短重置日标签：
 // 零值返回空串；同一天返回「15:04」；第二天返回「明天」；7 天内返回「周一」到「周日」；更远返回「1/2」。
@@ -287,9 +297,9 @@ func quotaResetDayLabel(now, resetsAt time.Time) string {
 	case days == 0:
 		return rAt.Format("15:04")
 	case days == 1:
-		return "明天"
+		return locale.T("sideUsageTomorrow")
 	case days >= 2 && days < 7:
-		return quotaResetWeekdays[rAt.Weekday()]
+		return locale.T(quotaResetWeekdayKeys[rAt.Weekday()])
 	default:
 		return rAt.Format("1/2")
 	}
@@ -304,7 +314,7 @@ func quotaPaceRunOutText(now, runOutAt, resetsAt time.Time, state paceState, isW
 		runOutDay := quotaResetDayLabel(now, runOutAt)
 		resetDay := quotaResetDayLabel(now, resetsAt)
 		if runOutDay != "" && resetDay != "" {
-			return runOutDay + "用尽 · " + resetDay + "重置"
+			return locale.T("sideUsageWeekRunOutReset", "runOutDay", runOutDay, "resetDay", resetDay)
 		}
 	}
 	return paceRunOutText(now, runOutAt, state)
@@ -361,23 +371,23 @@ func formatCompactReset(now, resetsAt time.Time) string {
 		return ""
 	}
 	if !resetsAt.After(now) {
-		return "即将重置"
+		return locale.T("sideUsageResettingSoon")
 	}
 	diff := resetsAt.Sub(now)
 	if diff < 24*time.Hour {
 		if dur := formatCompactDuration(diff); dur != "" {
-			return dur + " 重置"
+			return locale.T("sideUsageResetsIn", "dur", dur)
 		}
-		return "即将重置"
+		return locale.T("sideUsageResettingSoon")
 	}
 	day := quotaResetDayLabel(now, resetsAt)
 	if day == "" {
 		return ""
 	}
 	if strings.Contains(day, "/") {
-		return day + " 重置"
+		return locale.T("sideUsageResetsOnDate", "day", day)
 	}
-	return day + "重置"
+	return locale.T("sideUsageResetsOnDay", "day", day)
 }
 
 // quotaWindowCompactStatus 生成单个窗口的右列紧凑状态词、语义色调与优先级。
@@ -400,7 +410,7 @@ func quotaWindowCompactStatus(now time.Time, w ProviderQuotaWindow, shortLabel s
 		if !w.ResetsAt.IsZero() {
 			return formatCompactReset(now, w.ResetsAt), quotaStatusDanger, 4
 		}
-		return "已用尽", quotaStatusDanger, 4
+		return locale.T("sideUsageExhausted"), quotaStatusDanger, 4
 	}
 
 	if clamped >= 80 {
@@ -421,21 +431,21 @@ func quotaWindowCompactStatus(now time.Time, w ProviderQuotaWindow, shortLabel s
 				day := quotaResetDayLabel(now, runOutAt)
 				if day != "" {
 					if strings.Contains(day, "/") {
-						return day + " 用尽", quotaStatusWarn, 2
+						return locale.T("sideUsageRunsOutDate", "day", day), quotaStatusWarn, 2
 					}
-					return day + "用尽", quotaStatusWarn, 2
+					return locale.T("sideUsageRunsOutDay", "day", day), quotaStatusWarn, 2
 				}
 			}
 			if dur := formatCompactDuration(diff); dur != "" {
-				return dur + " 用尽", quotaStatusWarn, 2
+				return locale.T("sideUsageRunsOutIn", "dur", dur), quotaStatusWarn, 2
 			}
 		}
 		if isWeek {
 			if day := quotaResetDayLabel(now, w.ResetsAt); day != "" {
-				return day + "前用尽", quotaStatusWarn, 2
+				return locale.T("sideUsageRunsOutBefore", "day", day), quotaStatusWarn, 2
 			}
 		}
-		return "将用尽", quotaStatusWarn, 2
+		return locale.T("sideUsageRunningOut"), quotaStatusWarn, 2
 	}
 
 	if !w.ResetsAt.IsZero() {
@@ -457,7 +467,7 @@ func quotaWindowHoverDetail(now time.Time, w ProviderQuotaWindow, shortLabel str
 		case w.Balance != nil:
 			val = formatTrayQuotaBalance(*w.Balance, w.Unit)
 		case w.Unlimited:
-			val = "不限量"
+			val = locale.T("sideUsageUnlimited")
 		}
 		if label != "" && val != "" {
 			left = label + " · " + val
@@ -476,7 +486,7 @@ func quotaWindowHoverDetail(now time.Time, w ProviderQuotaWindow, shortLabel str
 
 	var pctPart string
 	if pct >= 100 {
-		pctPart = "已用尽"
+		pctPart = locale.T("sideUsageExhausted")
 	} else {
 		pctPart = fmt.Sprintf("%d%%", pct)
 	}

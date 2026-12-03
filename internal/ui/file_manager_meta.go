@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
 )
 
 // fileManagerMetaSegments 把标签快照转换为元信息细行的文本分段列表。
@@ -35,7 +36,7 @@ func fileManagerMetaSegmentsAt(tab fileManagerTabSnapshot, now time.Time) []stri
 			}
 		}
 	} else if !tab.hasMore && !tab.limitReached && tab.lineCount > 0 {
-		segments = append(segments, fmt.Sprintf("%d 行", tab.lineCount))
+		segments = append(segments, locale.T("sideFileLinesCount", "count", tab.lineCount))
 	}
 	return segments
 }

@@ -9,6 +9,10 @@ import {
   type GitExtCaller
 } from '../context/remoteGitApi';
 import type { RemoteGitBranchesResult } from '../types/contract';
+import { msg } from '../i18n';
+import { useMessages } from '../i18n/LanguageProvider';
+import { commonMessages } from '../i18n/messages/common';
+import { gitPanelsMessages } from '../i18n/messages/gitPanels';
 import { ConfirmDialog } from './ConfirmDialog';
 import {
   CheckCircleIcon,
@@ -48,12 +52,6 @@ const CHECKOUT_BUSY_KEY = 'checkout';
 const CREATE_BUSY_KEY = 'create-branch';
 const MERGE_BUSY_KEY = 'merge';
 
-const MODE_LABELS: Record<BranchPanelMode, string> = {
-  switch: '切换分支',
-  new: '新建分支',
-  merge: '合并分支'
-};
-
 function ChevronLeftIcon({ className = 'w-4 h-4' }: { className?: string }) {
   return (
     <svg className={className} fill="none" viewBox="0 0 24 24" strokeWidth="2" stroke="currentColor">
@@ -66,15 +64,15 @@ function ChevronLeftIcon({ className = 'w-4 h-4' }: { className?: string }) {
  * 分支名本地预校验，规则与服务端 gitExtBranchNameValid 一致。
  * 只是提前给出提示，最终以服务端返回的错误为准。
  */
-function gitBranchNameError(name: string): string | null {
+function gitBranchNameError(name: string, t = msg(gitPanelsMessages)): string | null {
   if (name === '') return null;
-  if (name.startsWith('-')) return '分支名不能以 - 开头';
-  if (/[\s~^:?*\[\\]/.test(name)) return '分支名不能包含空格或 ~ ^ : ? * [ \\ 等字符';
+  if (name.startsWith('-')) return t.branchNameLeadingHyphen;
+  if (/[\s~^:?*\[\\]/.test(name)) return t.branchNameInvalidChars;
   if (name.includes('..') || name.includes('//') || name.includes('@{')) {
-    return '分支名不能包含 ..、// 或 @{';
+    return t.branchNameInvalidSeq;
   }
   if (name.endsWith('/') || name.endsWith('.') || name.endsWith('.lock')) {
-    return '分支名不能以 /、. 或 .lock 结尾';
+    return t.branchNameTrailingInvalid;
   }
   return null;
 }
@@ -97,6 +95,13 @@ export const GitBranchPanel: React.FC<GitBranchPanelProps> = ({
   onChanged,
   onBack
 }) => {
+  const t = useMessages(gitPanelsMessages);
+  const tc = useMessages(commonMessages);
+  const modeLabels: Record<BranchPanelMode, string> = {
+    switch: t.switchBranch,
+    new: t.newBranch,
+    merge: t.mergeBranch
+  };
   const [mode, setMode] = useState<BranchPanelMode>('switch');
   const [query, setQuery] = useState('');
   const [newName, setNewName] = useState('');
@@ -145,7 +150,7 @@ export const GitBranchPanel: React.FC<GitBranchPanelProps> = ({
   );
 
   const trimmedName = newName.trim();
-  const nameError = gitBranchNameError(trimmedName);
+  const nameError = gitBranchNameError(trimmedName, t);
   const canSubmitNewBranch = trimmedName !== '' && nameError === null && !busy;
 
   // 统一执行分支写操作：成功后通知外层刷新，失败显示宿主返回的原文
@@ -168,13 +173,13 @@ export const GitBranchPanel: React.FC<GitBranchPanelProps> = ({
         return true;
       } catch (err) {
         if (!mountedRef.current) return false;
-        setActionError(`${label}失败：${err instanceof Error ? err.message : '未知错误'}`);
+        setActionError(t.actionFailed(label, err instanceof Error ? err.message : t.unknownError));
         return false;
       } finally {
         if (mountedRef.current) onBusyChange(null);
       }
     },
-    [busyKey, onBusyChange, onChanged]
+    [busyKey, onBusyChange, onChanged, t]
   );
 
   const doCheckout = useCallback(
@@ -182,12 +187,12 @@ export const GitBranchPanel: React.FC<GitBranchPanelProps> = ({
       setPendingCheckout(null);
       await runWrite(
         CHECKOUT_BUSY_KEY,
-        '切换分支',
+        t.switchBranch,
         () => checkoutGitBranch(call, threadID, branch),
-        `已切换到 ${branch}`
+        t.switchedToBranch(branch)
       );
     },
-    [call, runWrite, threadID]
+    [call, runWrite, t, threadID]
   );
 
   // 点分支即切换；有未提交改动时先弹确认，避免改动被带到新分支或切换直接失败
@@ -210,13 +215,13 @@ export const GitBranchPanel: React.FC<GitBranchPanelProps> = ({
     if (!canSubmitNewBranch) return;
     const ok = await runWrite(
       CREATE_BUSY_KEY,
-      '新建分支',
+      t.newBranch,
       () => createGitBranch(call, threadID, trimmedName),
-      `已新建并切换到 ${trimmedName}`
+      t.createdAndSwitchedBranch(trimmedName)
     );
     // 失败时保留输入，方便改名后重试
     if (ok && mountedRef.current) setNewName('');
-  }, [call, canSubmitNewBranch, runWrite, threadID, trimmedName]);
+  }, [call, canSubmitNewBranch, runWrite, t, threadID, trimmedName]);
 
   const doMerge = useCallback(async () => {
     const branch = pendingMerge;
@@ -224,11 +229,11 @@ export const GitBranchPanel: React.FC<GitBranchPanelProps> = ({
     setPendingMerge(null);
     await runWrite(
       MERGE_BUSY_KEY,
-      '合并分支',
+      t.mergeBranch,
       () => mergeGitBranch(call, threadID, branch),
-      `已把 ${branch} 合并进 ${current || '当前分支'}`
+      t.mergedIntoBranch(branch, current || t.currentBranchFallback)
     );
-  }, [call, current, pendingMerge, runWrite, threadID]);
+  }, [call, current, pendingMerge, runWrite, t, threadID]);
 
   return (
     <div className="space-y-3">
@@ -240,16 +245,16 @@ export const GitBranchPanel: React.FC<GitBranchPanelProps> = ({
           className="secondary-button min-h-[44px] px-2.5 text-xs shrink-0"
         >
           <ChevronLeftIcon className="w-4 h-4" />
-          <span>返回</span>
+          <span>{t.back}</span>
         </button>
         <span className="min-w-0 flex-1 text-right text-mc-caption text-[var(--foreground-muted)] truncate">
           {current ? (
             <>
-              当前分支{' '}
+              {t.currentBranchLabel}{' '}
               <span className="select-text font-mono text-[var(--foreground)]">{current}</span>
             </>
           ) : (
-            '游离 HEAD'
+            t.detachedHead
           )}
         </span>
       </div>
@@ -274,7 +279,7 @@ export const GitBranchPanel: React.FC<GitBranchPanelProps> = ({
                   : 'text-[var(--foreground-muted)] hover:text-[var(--foreground)]'
               }`}
             >
-              {MODE_LABELS[item]}
+              {modeLabels[item]}
             </button>
           ))}
         </div>
@@ -286,7 +291,7 @@ export const GitBranchPanel: React.FC<GitBranchPanelProps> = ({
           <div className="flex items-start gap-2 min-w-0">
             <ExclamationTriangleIcon className="w-4 h-4 shrink-0 mt-0.5 text-[var(--warning-foreground)]" />
             <span className="text-xs leading-relaxed">
-              会话正在运行，切换与合并分支暂不可用，请先停止当前运行。
+              {t.chatRunningBranchNotice}
             </span>
           </div>
         </div>
@@ -323,7 +328,7 @@ export const GitBranchPanel: React.FC<GitBranchPanelProps> = ({
             disabled={branchesLoading}
             className="inline-alert__action min-h-[44px] px-2 flex items-center"
           >
-            重试
+            {tc.retry}
           </button>
         </div>
       )}
@@ -331,7 +336,7 @@ export const GitBranchPanel: React.FC<GitBranchPanelProps> = ({
       {branchesLoading && !branches && (
         <div className="flex items-center gap-2 py-1.5 text-xs text-[var(--foreground-muted)]">
           <span className="loading-spinner loading-spinner--small shrink-0" />
-          <span>正在读取分支列表...</span>
+          <span>{t.loadingBranches}</span>
         </div>
       )}
 
@@ -343,8 +348,8 @@ export const GitBranchPanel: React.FC<GitBranchPanelProps> = ({
             type="search"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            placeholder="搜索分支..."
-            aria-label="搜索分支"
+            placeholder={t.searchBranchesPlaceholder}
+            aria-label={t.searchBranchesAria}
             className="min-w-0 flex-1 bg-transparent text-xs text-[var(--foreground)] outline-none"
           />
         </label>
@@ -355,11 +360,11 @@ export const GitBranchPanel: React.FC<GitBranchPanelProps> = ({
         <>
           <div className="space-y-1.5">
             <span className="block px-0.5 text-xs font-semibold text-[var(--foreground)]">
-              本地分支 ({matchedLocal.length})
+              {t.localBranchesCount(matchedLocal.length)}
             </span>
             {matchedLocal.length === 0 ? (
               <div className="p-3 rounded-lg border border-[var(--border)] bg-[var(--card)] text-xs text-[var(--foreground-muted)] text-center">
-                {localBranches.length === 0 ? '暂无本地分支' : '没有匹配的分支'}
+                {localBranches.length === 0 ? t.noLocalBranches : t.noMatchingBranches}
               </div>
             ) : (
               <ul className="space-y-1">
@@ -383,7 +388,7 @@ export const GitBranchPanel: React.FC<GitBranchPanelProps> = ({
                         </span>
                         {isCurrent ? (
                           <span className="px-2 py-0.5 rounded text-mc-caption font-semibold bg-[var(--primary)] text-white shrink-0">
-                            当前
+                            {t.currentTag}
                           </span>
                         ) : busyKey === CHECKOUT_BUSY_KEY ? (
                           <span className="loading-spinner loading-spinner--small shrink-0" />
@@ -398,11 +403,11 @@ export const GitBranchPanel: React.FC<GitBranchPanelProps> = ({
 
           <div className="space-y-1.5">
             <span className="block px-0.5 text-xs font-semibold text-[var(--foreground)]">
-              远程分支 ({matchedRemote.length})
+              {t.remoteBranchesCount(matchedRemote.length)}
             </span>
             {matchedRemote.length === 0 ? (
               <div className="p-3 rounded-lg border border-[var(--border)] bg-[var(--card)] text-xs text-[var(--foreground-muted)] text-center">
-                {remoteBranches.length === 0 ? '暂无远程分支' : '没有匹配的分支'}
+                {remoteBranches.length === 0 ? t.noRemoteBranches : t.noMatchingBranches}
               </div>
             ) : (
               <ul className="space-y-1">
@@ -419,7 +424,7 @@ export const GitBranchPanel: React.FC<GitBranchPanelProps> = ({
               </ul>
             )}
             <p className="px-0.5 text-mc-caption leading-relaxed text-[var(--foreground-muted)]">
-              远程分支只读：本地还没有对应分支时，先在 Mac 端建好跟踪分支再回来切换。
+              {t.remoteBranchesReadonlyNote}
             </p>
           </div>
         </>
@@ -429,7 +434,7 @@ export const GitBranchPanel: React.FC<GitBranchPanelProps> = ({
       {effectiveMode === 'new' && (
         <div className="p-3.5 rounded-xl border border-[var(--border)] bg-[var(--card)] space-y-2">
           <p className="text-mc-caption leading-relaxed text-[var(--foreground-muted)]">
-            新分支会从当前分支创建并切换过去。
+            {t.newBranchFromCurrentNote}
           </p>
           <input
             type="text"
@@ -438,8 +443,8 @@ export const GitBranchPanel: React.FC<GitBranchPanelProps> = ({
               setNewName(event.target.value);
               setActionError(null);
             }}
-            placeholder="新分支名..."
-            aria-label="新分支名"
+            placeholder={t.newBranchNamePlaceholder}
+            aria-label={t.newBranchNameAria}
             disabled={busy}
             className="w-full min-h-[44px] rounded-lg border border-[var(--input-border)] bg-[var(--card)] px-2.5 text-xs text-[var(--foreground)] outline-none focus:border-[var(--primary)]"
           />
@@ -455,12 +460,12 @@ export const GitBranchPanel: React.FC<GitBranchPanelProps> = ({
             {busyKey === CREATE_BUSY_KEY ? (
               <>
                 <span className="loading-spinner loading-spinner--small shrink-0" />
-                <span>创建中...</span>
+                <span>{t.creatingBranch}</span>
               </>
             ) : (
               <>
                 <PlusIcon className="w-4 h-4" />
-                <span>创建分支</span>
+                <span>{t.createBranch}</span>
               </>
             )}
           </button>
@@ -472,11 +477,11 @@ export const GitBranchPanel: React.FC<GitBranchPanelProps> = ({
         <>
           <div className="space-y-1.5">
             <span className="block px-0.5 text-xs font-semibold text-[var(--foreground)]">
-              选择要合入当前分支的分支 ({mergeCandidates.length})
+              {t.selectMergeBranchCount(mergeCandidates.length)}
             </span>
             {mergeCandidates.length === 0 ? (
               <div className="p-3 rounded-lg border border-[var(--border)] bg-[var(--card)] text-xs text-[var(--foreground-muted)] text-center">
-                {localBranches.length === 0 ? '暂无本地分支' : '没有匹配的分支'}
+                {localBranches.length === 0 ? t.noLocalBranches : t.noMatchingBranches}
               </div>
             ) : (
               <ul className="space-y-1">
@@ -499,7 +504,7 @@ export const GitBranchPanel: React.FC<GitBranchPanelProps> = ({
                         </span>
                         {selected && (
                           <span className="px-2 py-0.5 rounded text-mc-caption font-semibold bg-[var(--primary)] text-white shrink-0">
-                            已选
+                            {t.selectedTag}
                           </span>
                         )}
                       </button>
@@ -519,27 +524,27 @@ export const GitBranchPanel: React.FC<GitBranchPanelProps> = ({
             {busyKey === MERGE_BUSY_KEY ? (
               <>
                 <span className="loading-spinner loading-spinner--small shrink-0" />
-                <span>合并中...</span>
+                <span>{t.mergingBranch}</span>
               </>
             ) : (
-              <span>合并到当前分支</span>
+              <span>{t.mergeIntoCurrent}</span>
             )}
           </button>
           <p className="px-0.5 text-mc-caption leading-relaxed text-[var(--foreground-muted)]">
-            把所选分支合并进 {current || '当前分支'}，产生冲突时需要在 Mac 端解决。
+            {t.mergeConflictNote(current || t.currentBranchFallback)}
           </p>
         </>
       )}
 
       <ConfirmDialog
         isOpen={pendingCheckout !== null}
-        title="切换分支"
+        title={t.switchBranch}
         message={
           pendingCheckout
-            ? `当前有未提交的改动。切换到 ${pendingCheckout} 可能失败，或把改动一起带过去，确认继续？`
+            ? t.confirmSwitchDirtyMessage(pendingCheckout)
             : ''
         }
-        confirmLabel="切换"
+        confirmLabel={t.switchConfirmLabel}
         isLoading={pendingCheckout !== null && busyKey === CHECKOUT_BUSY_KEY}
         onConfirm={() => {
           if (pendingCheckout) void doCheckout(pendingCheckout);
@@ -549,13 +554,13 @@ export const GitBranchPanel: React.FC<GitBranchPanelProps> = ({
 
       <ConfirmDialog
         isOpen={pendingMerge !== null}
-        title="合并分支"
+        title={t.mergeBranch}
         message={
           pendingMerge
-            ? `确认把 ${pendingMerge} 合并进 ${current || '当前分支'}？合并会改写当前工作区。`
+            ? t.confirmMergeBranchMessage(pendingMerge, current || t.currentBranchFallback)
             : ''
         }
-        confirmLabel="合并"
+        confirmLabel={t.mergeConfirmLabel}
         isLoading={pendingMerge !== null && busyKey === MERGE_BUSY_KEY}
         onConfirm={() => void doMerge()}
         onCancel={() => setPendingMerge(null)}

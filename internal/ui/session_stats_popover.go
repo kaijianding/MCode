@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"mcode/internal/harness"
+	"mcode/internal/locale"
 )
 
 const (
@@ -78,8 +79,8 @@ func renderSessionStatsButton(c *ui.Context, s *chatState, threadID, key string)
 func renderSessionStatsButtonFloating(c *ui.Context, s *chatState, threadID, key string, floating bool) {
 	open := sessionStatsOpen(s)
 	btn := ui.ButtonBase(c.Key(key+"-stats-btn")).
-		Label("会话统计").
-		Tooltip("查看会话统计").
+		Label(locale.T("tlStatsTitle")).
+		Tooltip(locale.T("tlStatsTooltip")).
 		Height(ControlSM).
 		Radius(RadiusLG).
 		Padding(Space0, Space3).
@@ -97,7 +98,7 @@ func renderSessionStatsButtonFloating(c *ui.Context, s *chatState, threadID, key
 			AlignItems(ui.Center).
 			Children(func() {
 				ui.Icon(c, IconLayoutDashboard()).Size(inlineIconSize, inlineIconSize).TextColor(ThemeSecondaryText(c))
-				ui.Text(c, "会话统计").
+				ui.Text(c, locale.T("tlStatsTitle")).
 					FontSize(scaledFont(TypeCaption)).
 					TextColor(ThemeSecondaryText(c))
 			})
@@ -520,62 +521,62 @@ func renderSessionStatsPopover(c *ui.Context, s *chatState, threadID, key string
 	total := st.usage.Total
 	if total.Input > 0 || total.Output > 0 || total.Cached > 0 {
 		tokenRows = append(tokenRows,
-			[2]string{"输入", formatTokenCount(total.Input)},
-			[2]string{"输出", formatTokenCount(total.Output)},
-			[2]string{"缓存", formatTokenCount(total.Cached)},
+			[2]string{locale.T("tlStatsInput"), formatTokenCount(total.Input)},
+			[2]string{locale.T("tlStatsOutput"), formatTokenCount(total.Output)},
+			[2]string{locale.T("tlStatsCached"), formatTokenCount(total.Cached)},
 		)
 		if st.cacheHit != "" {
-			tokenRows = append(tokenRows, [2]string{"缓存命中率", st.cacheHit})
+			tokenRows = append(tokenRows, [2]string{locale.T("tlStatsCacheHitRate"), st.cacheHit})
 		}
-		tokenRows = append(tokenRows, [2]string{"合计", formatTokenCount(total.Input+total.Output) + " tokens"})
+		tokenRows = append(tokenRows, [2]string{locale.T("tlStatsTotal"), formatTokenCount(total.Input+total.Output) + " tokens"})
 	}
 	if st.turns > 0 {
-		activityRows = append(activityRows, [2]string{"回合", fmt.Sprintf("%d", st.turns)})
+		activityRows = append(activityRows, [2]string{locale.T("tlStatsTurns"), fmt.Sprintf("%d", st.turns)})
 	}
 	if st.requests > 0 {
-		activityRows = append(activityRows, [2]string{"模型请求", fmt.Sprintf("%d", st.requests)})
+		activityRows = append(activityRows, [2]string{locale.T("tlStatsModelRequests"), fmt.Sprintf("%d", st.requests)})
 	}
 	if st.toolCalls > 0 {
-		activityRows = append(activityRows, [2]string{"工具调用", fmt.Sprintf("%d", st.toolCalls)})
+		activityRows = append(activityRows, [2]string{locale.T("tlStatsToolCalls"), fmt.Sprintf("%d", st.toolCalls)})
 	}
 	for _, t := range st.topTools {
 		if t.Count <= 0 {
 			continue
 		}
-		toolRows = append(toolRows, [2]string{t.Name, fmt.Sprintf("%d 次", t.Count)})
+		toolRows = append(toolRows, [2]string{t.Name, locale.T("tlStatsToolCount", "count", t.Count)})
 	}
 	if st.liveRunning || st.liveDuration > 0 {
-		timeRows = append(timeRows, [2]string{"总用时", formatLiveStatsDuration(st.liveDuration)})
+		timeRows = append(timeRows, [2]string{locale.T("tlStatsTotalDuration"), formatLiveStatsDuration(st.liveDuration)})
 	}
 	if d := formatStatsDuration(st.avgResponse); d != "" {
-		timeRows = append(timeRows, [2]string{"平均响应", d})
+		timeRows = append(timeRows, [2]string{locale.T("tlStatsAvgResponse"), d})
 	}
 	if st.speed != "" {
 		speed := st.speed
 		if st.speedSamples > 0 {
-			speed += fmt.Sprintf(" · %d 次请求", st.speedSamples)
+			speed = locale.T("tlStatsSpeedWithSamples", "speed", speed, "count", st.speedSamples)
 		}
-		timeRows = append(timeRows, [2]string{"输出速度", speed})
+		timeRows = append(timeRows, [2]string{locale.T("tlStatsOutputSpeed"), speed})
 	}
 	if st.hasChanges {
-		changeRows = append(changeRows, [2]string{"文件", fmt.Sprintf("%d", st.changedFiles)})
+		changeRows = append(changeRows, [2]string{locale.T("tlStatsFiles"), fmt.Sprintf("%d", st.changedFiles)})
 		if st.additions > 0 {
-			changeRows = append(changeRows, [2]string{"新增", fmt.Sprintf("+%d", st.additions)})
+			changeRows = append(changeRows, [2]string{locale.T("tlStatsAdded"), fmt.Sprintf("+%d", st.additions)})
 		}
 		if st.deletions > 0 {
-			changeRows = append(changeRows, [2]string{"删除", fmt.Sprintf("-%d", st.deletions)})
+			changeRows = append(changeRows, [2]string{locale.T("tlStatsDeleted"), fmt.Sprintf("-%d", st.deletions)})
 		}
 	}
 	if st.bees > 0 {
-		beeRows = append(beeRows, [2]string{"数量", fmt.Sprintf("%d", st.bees)})
+		beeRows = append(beeRows, [2]string{locale.T("tlStatsBeeCount"), fmt.Sprintf("%d", st.bees)})
 		if st.beeToolCalls > 0 {
-			beeRows = append(beeRows, [2]string{"工具调用", fmt.Sprintf("%d", st.beeToolCalls)})
+			beeRows = append(beeRows, [2]string{locale.T("tlStatsToolCalls"), fmt.Sprintf("%d", st.beeToolCalls)})
 		}
 		if st.beeTokens > 0 {
 			beeRows = append(beeRows, [2]string{"tokens", formatTokenCount(int64(st.beeTokens))})
 		}
 		if st.beeCostUSD > 0 {
-			beeRows = append(beeRows, [2]string{"累计花费", fmt.Sprintf("$%.2f", st.beeCostUSD)})
+			beeRows = append(beeRows, [2]string{locale.T("tlStatsBeeCost"), fmt.Sprintf("$%.2f", st.beeCostUSD)})
 		}
 	}
 
@@ -588,30 +589,30 @@ func renderSessionStatsPopover(c *ui.Context, s *chatState, threadID, key string
 		card = popoverCard(c, card)
 	}
 	card.Children(func() {
-		ui.Text(c, "会话统计").
+		ui.Text(c, locale.T("tlStatsTitle")).
 			FontSize(scaledFont(TypeFootnote)).
 			Bold().
 			TextColor(ThemePrimaryText(c))
 		sessionStatsGroup(c, key+"-token", "Token", tokenRows)
-		sessionStatsGroup(c, key+"-activity", "活动", activityRows)
-		sessionStatsGroup(c, key+"-tools", "常用工具", toolRows)
-		sessionStatsGroup(c, key+"-time", "时间", timeRows)
-		sessionStatsGroup(c, key+"-change", "改动", changeRows)
-		sessionStatsGroup(c, key+"-bees", "子代理", beeRows)
+		sessionStatsGroup(c, key+"-activity", locale.T("tlStatsGroupActivity"), activityRows)
+		sessionStatsGroup(c, key+"-tools", locale.T("tlStatsGroupTopTools"), toolRows)
+		sessionStatsGroup(c, key+"-time", locale.T("tlStatsGroupTime"), timeRows)
+		sessionStatsGroup(c, key+"-change", locale.T("tlStatsGroupChanges"), changeRows)
+		sessionStatsGroup(c, key+"-bees", locale.T("tlStatsGroupBees"), beeRows)
 		if st.hasCost {
-			label := "估算费用"
+			label := locale.T("tlStatsEstCost")
 			value := fmt.Sprintf("≈ $%.2f", st.costUSD)
 			if st.costReported {
-				label = "累计花费"
+				label = locale.T("tlStatsBeeCost")
 				if st.beeCostUSD > 0 {
-					label = "含子代理累计花费"
+					label = locale.T("tlStatsTotalCostWithBees")
 				}
 				value = fmt.Sprintf("$%.2f", st.costUSD)
 			}
 			sessionStatsGroup(c, key+"-cost", "", [][2]string{{label, value}})
 		}
 		if len(tokenRows)+len(activityRows)+len(toolRows)+len(timeRows)+len(changeRows)+len(beeRows) == 0 {
-			ui.Text(c, "暂无统计数据").
+			ui.Text(c, locale.T("tlStatsEmpty")).
 				FontSize(scaledFont(TypeCaption)).
 				TextColor(ThemeSecondaryText(c))
 		}

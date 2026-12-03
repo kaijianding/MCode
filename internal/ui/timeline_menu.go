@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown/parser"
 	"github.com/egoist/mygo/ui/richtext"
+	"mcode/internal/locale"
 )
 
 // messageContextMenu 返回时间线消息的右键菜单构建函数，由 timeline_rows.go 挂载到消息元素上。
@@ -23,28 +24,28 @@ func messageContextMenuWithSelection(c *ui.Context, s *chatState, m Message, sel
 		if sel != nil {
 			selected = selectedQuoteText(sel())
 		}
-		if menu.Item("复制").Chosen() {
+		if menu.Item(locale.T("commonCopy")).Chosen() {
 			text := selected
 			if text == "" {
 				text = markdownToPlain(m.Text)
 			}
 			c.WriteClipboard(text)
-			s.setToast("已复制")
+			s.setToast(locale.T("commonCopied"))
 		}
-		if menu.Item("复制 Markdown").Chosen() {
+		if menu.Item(locale.T("tlMenuCopyMarkdown")).Chosen() {
 			c.WriteClipboard(m.Text)
-			s.setToast("已复制")
+			s.setToast(locale.T("commonCopied"))
 		}
 		// 仅助手消息提供「复制最后一个代码块」，且只在正文确实含围栏代码块时出现
 		if m.Role == "assistant" {
 			if code, ok := lastCodeBlock(m.Text); ok {
-				if menu.Item("复制最后一个代码块").Chosen() {
+				if menu.Item(locale.T("tlMenuCopyLastCodeBlock")).Chosen() {
 					c.WriteClipboard(code)
-					s.setToast("已复制")
+					s.setToast(locale.T("commonCopied"))
 				}
 			}
 		}
-		if menu.Item("引用到回复").Chosen() {
+		if menu.Item(locale.T("tlMenuQuoteInReply")).Chosen() {
 			quote := m.Text
 			if selected != "" {
 				quote = selected
@@ -53,18 +54,18 @@ func messageContextMenuWithSelection(c *ui.Context, s *chatState, m Message, sel
 		}
 		if m.Role == "user" {
 			menu.Separator()
-			if menu.Item("编辑").Chosen() {
+			if menu.Item(locale.T("commonEdit")).Chosen() {
 				startInlineEdit(s, m)
 			}
 		}
 		if m.Role == "assistant" && m.IsFinal {
 			menu.Separator()
-			if menu.Item("分支").Chosen() {
+			if menu.Item(locale.T("tlMenuBranch")).Chosen() {
 				s.branchFromMessage(m)
 			}
 			// 只有带轮次 ID 的消息才能定位到该轮的检查点
 			if m.TurnID != "" {
-				if menu.Item("撤销此轮改动…").Danger().Chosen() {
+				if menu.Item(locale.T("tlMenuRevertTurn")).Danger().Chosen() {
 					s.mu.Lock()
 					threadID := s.selectedThreadID
 					s.mu.Unlock()
@@ -75,7 +76,7 @@ func messageContextMenuWithSelection(c *ui.Context, s *chatState, m Message, sel
 		// 只有子会话（Swarm bee）才有父会话可以回报
 		if leadID := parentThreadID(s); leadID != "" {
 			menu.Separator()
-			if menu.Item("发送回父会话").Chosen() {
+			if menu.Item(locale.T("tlMenuSendToParent")).Chosen() {
 				s.sendToParentThread(leadID, m)
 			}
 		}
@@ -246,24 +247,24 @@ func (s *chatState) forkFromMessage(messageID string) {
 	s.mu.Unlock()
 
 	if tid == "" {
-		s.setToast("分支失败：未选中会话")
+		s.setToast(locale.T("tlBranchErrNoChat"))
 		return
 	}
 	if busy {
-		s.setToast("请等待消息发送完成后重试")
+		s.setToast(locale.T("tlToastWaitSending"))
 		return
 	}
 
 	if !s.beginMessageBranch(messageID) {
 		return
 	}
-	s.setToast("正在创建分支…")
+	s.setToast(locale.T("tlToastBranching"))
 	go func() {
 		defer s.endMessageBranch(messageID)
 		ctx := context.Background()
 		newThreadID, err := s.branchOrCreateThread(ctx, tid, projectID, provider, messageID)
 		if err != nil {
-			s.setToast("分支失败：" + err.Error())
+			s.setToast(locale.T("tlBranchErr", "err", err.Error()))
 			return
 		}
 
@@ -272,11 +273,11 @@ func (s *chatState) forkFromMessage(messageID string) {
 			unchanged := !s.closed && s.selectedThreadID == tid && s.watchSeq == seq
 			s.mu.Unlock()
 			if !unchanged {
-				s.setToast("已创建新会话，请从侧边栏打开")
+				s.setToast(locale.T("tlToastNewChatInSidebar"))
 				return
 			}
 			s.selectThread(newThreadID)
-			s.setToast("已创建分支会话")
+			s.setToast(locale.T("tlToastBranched"))
 		})
 	}()
 }
@@ -409,32 +410,32 @@ func (s *chatState) submitInlineEdit(msgID, text string) {
 	s.mu.Unlock()
 
 	if tid == "" {
-		s.setToast("编辑失败：未选中会话")
+		s.setToast(locale.T("tlEditErrNoChat"))
 		return
 	}
 	if busy {
-		s.setToast("请等待消息发送完成后重试")
+		s.setToast(locale.T("tlToastWaitSending"))
 		return
 	}
 	if projectID == "" {
-		s.setToast("编辑失败：未找到会话所属项目")
+		s.setToast(locale.T("tlEditErrNoProject"))
 		return
 	}
 
 	if !s.beginMessageBranch(msgID) {
 		return
 	}
-	s.setToast("正在创建分支…")
+	s.setToast(locale.T("tlToastBranching"))
 	go func() {
 		defer s.endMessageBranch(msgID)
 		ctx := context.Background()
 		newThreadID, err := s.branchOrCreateThread(ctx, tid, projectID, provider, anchorID)
 		if err != nil {
-			s.setToast("分支失败：" + err.Error())
+			s.setToast(locale.T("tlBranchErr", "err", err.Error()))
 			return
 		}
 		if _, err := s.client.Send(ctx, newThreadID, text); err != nil {
-			s.setToast("发送失败：" + err.Error())
+			s.setToast(locale.T("tlSendErr", "err", err.Error()))
 			return
 		}
 
@@ -444,12 +445,12 @@ func (s *chatState) submitInlineEdit(msgID, text string) {
 			s.mu.Unlock()
 			// 用户已切换会话或退出编辑时不抢占界面，只在侧边栏给出新会话
 			if cur, ok := inlineEditOf(s); !unchanged || !ok || cur.msgID != msgID {
-				s.setToast("已创建新会话，请从侧边栏打开")
+				s.setToast(locale.T("tlToastNewChatInSidebar"))
 				return
 			}
 			cancelInlineEdit(s)
 			s.selectThread(newThreadID)
-			s.setToast("已发送到新会话")
+			s.setToast(locale.T("tlToastSentToNewChat"))
 		})
 	}()
 }
@@ -482,7 +483,7 @@ func (s *chatState) quoteIntoDraft(text string) {
 	s.draftText = richtext.NewText(s.draft)
 	s.completionKind = completionNone
 	s.mu.Unlock()
-	s.setToast("已引用到输入框")
+	s.setToast(locale.T("tlToastQuoted"))
 }
 
 // parentThreadID 返回当前会话所属父（Lead）会话的线程 ID；当前会话不是子会话时返回空。
@@ -545,20 +546,20 @@ func (s *chatState) sendToParentThread(leadID string, m Message) {
 	go func() {
 		ctx := context.Background()
 		if _, err := s.client.Send(ctx, leadID, text); err != nil {
-			s.setToast("发送到父会话失败：" + err.Error())
+			s.setToast(locale.T("tlSendToParentErr", "err", err.Error()))
 			return
 		}
-		s.setToast("已发送到父会话")
+		s.setToast(locale.T("tlToastSentToParent"))
 	}()
 }
 
 // renderSendToParentButton 渲染助手操作栏的「回报父会话」按钮，只在子会话中显示。
 func renderSendToParentButton(c *ui.Context, s *chatState, m Message, leadID string) {
 	Button(c.Key("send-parent-btn-"+m.ID), ButtonOpts{
-		Text:    "回报父会话",
+		Text:    locale.T("tlReportToParent"),
 		Icon:    IconReply(),
-		Label:   "回报父会话",
-		Tooltip: "发送回父会话",
+		Label:   locale.T("tlReportToParent"),
+		Tooltip: locale.T("tlMenuSendToParent"),
 		Variant: ButtonGhost,
 		Size:    ControlSM,
 		Muted:   true,
@@ -577,10 +578,10 @@ var (
 // 与右键菜单的「编辑」项同一条件（仅用户消息）与同一入口 startInlineEdit。
 func renderEditMessageButton(c *ui.Context, s *chatState, m Message) {
 	Button(c.Key("edit-btn-"+m.ID), ButtonOpts{
-		Text:    "修改",
+		Text:    locale.T("tlEditAction"),
 		Icon:    IconPencilLine(),
-		Label:   "修改",
-		Tooltip: "修改这条提问",
+		Label:   locale.T("tlEditAction"),
+		Tooltip: locale.T("tlEditActionTooltip"),
 		Variant: ButtonGhost,
 		Size:    ControlSM,
 		Muted:   true,
@@ -607,10 +608,10 @@ func renderBranchActionButton(c *ui.Context, s *chatState, m Message) {
 	open := branchPopoverState(m.ID)
 
 	btn := Button(c.Key("branch-btn-"+m.ID), ButtonOpts{
-		Text:    "分支",
+		Text:    locale.T("tlMenuBranch"),
 		Icon:    IconGitBranch(),
-		Label:   "分支",
-		Tooltip: "从这条回复分支新会话",
+		Label:   locale.T("tlMenuBranch"),
+		Tooltip: locale.T("tlBranchTooltip"),
 		Variant: ButtonGhost,
 		Size:    ControlSM,
 		Muted:   true,
@@ -622,16 +623,16 @@ func renderBranchActionButton(c *ui.Context, s *chatState, m Message) {
 
 	appPopover(c.Key("branch-popover-"+m.ID), btn, open, nil, func() {
 		popoverCard(c, ui.Column(c.Key("branch-popover-body-"+m.ID)).Gap(Space3).Padding(Space3).MaxWidth(branchPopoverMaxWidth)).Children(func() {
-			ui.Text(c, "从这条回复分支？").FontSize(uiFont(TypeBody)).FontWeight(600).TextColor(ThemePrimaryText(c))
-			ui.Text(c, "新会话将包含到这条回复为止的对话。").
+			ui.Text(c, locale.T("tlBranchConfirmTitle")).FontSize(uiFont(TypeBody)).FontWeight(600).TextColor(ThemePrimaryText(c))
+			ui.Text(c, locale.T("tlBranchConfirmDesc")).
 				FontSize(uiFont(TypeFootnote)).
 				LineHeight(1.4).
 				TextColor(ThemeSecondaryText(c))
 			ui.Row(c.Key("branch-popover-actions-" + m.ID)).Gap(Space3).Justify(ui.End).Children(func() {
 				Button(c, ButtonOpts{
 					Key:     "branch-cancel-" + m.ID,
-					Text:    "取消",
-					Label:   "取消分支",
+					Text:    locale.T("commonCancel"),
+					Label:   locale.T("tlBranchCancelLabel"),
 					Variant: ButtonSecondary,
 					OnClick: func() {
 						*open = false
@@ -640,8 +641,8 @@ func renderBranchActionButton(c *ui.Context, s *chatState, m Message) {
 				})
 				Button(c, ButtonOpts{
 					Key:     "branch-confirm-" + m.ID,
-					Text:    "分支",
-					Label:   "确认分支",
+					Text:    locale.T("tlMenuBranch"),
+					Label:   locale.T("tlBranchConfirmLabel"),
 					Variant: ButtonPrimary,
 					OnClick: func() {
 						*open = false

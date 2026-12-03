@@ -9,6 +9,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/git"
+	"mcode/internal/locale"
 )
 
 // gitBlameClient 是逐行追溯所需的最小后端能力。
@@ -86,12 +87,12 @@ func renderGitBlameView(c *ui.Context, s *chatState, threadID string, ps *gitPan
 		return
 	}
 	if len(lines) > 20000 {
-		renderGitPaneEmpty(c, "文件过大", IconGitBranch())
+		renderGitPaneEmpty(c, locale.T("gitFileTooLarge"), IconGitBranch())
 		return
 	}
 	for _, line := range lines {
 		if strings.ContainsRune(line.Text, '\x00') {
-			renderGitPaneEmpty(c, "二进制文件", IconGitBranch())
+			renderGitPaneEmpty(c, locale.T("gitBinaryFile"), IconGitBranch())
 			return
 		}
 	}
@@ -125,7 +126,7 @@ func renderGitBlameView(c *ui.Context, s *chatState, threadID string, ps *gitPan
 func loadGitBlame(s *chatState, ps *gitPaneState, st *gitBlameState, threadID, path string, seq uint64) {
 	client, ok := s.client.(gitBlameClient)
 	if !ok {
-		err := fmt.Errorf("Git 客户端不支持逐行追溯")
+		err := fmt.Errorf("%s", locale.T("gitBlameUnsupported"))
 		st.mu.Lock()
 		if st.seq == seq {
 			st.err, st.loading, st.pending = err, false, false
@@ -218,7 +219,7 @@ func renderGitBlameLine(c *ui.Context, st *gitBlameState, lines []git.BlameLine,
 				return
 			}
 			if uncommitted {
-				ui.Text(c, "未提交").FontSize(uiFont(TypeCaption)).TextColor(ThemeSecondaryText(c)).SingleLine()
+				ui.Text(c, locale.T("gitUncommitted")).FontSize(uiFont(TypeCaption)).TextColor(ThemeSecondaryText(c)).SingleLine()
 				return
 			}
 			ui.Text(c, blameInitials(line.Author)).Width(Space5).Height(Space5).Radius(RadiusPill).Background(ThemeAccent(c).Alpha(0.2)).FontSize(uiFont(TypeCaption)).TextColor(ThemeAccent(c))

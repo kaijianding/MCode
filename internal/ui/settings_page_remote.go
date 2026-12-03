@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
 )
 
 // remoteServiceRunning 判断远程控制服务是否真的在跑：页面与各 section 共用这一处判定，
@@ -23,9 +24,9 @@ var pageRemote = settingsPage{
 	Keywords: []string{"remote", "mobile", "phone", "kanban", "pair", "qr", "qrcode", "lan", "device", "tls", "https", "cert", "domain", "token", "tailscale", "push", "远程", "手机", "看板", "移动端", "配对", "二维码", "局域网", "设备", "撤销", "重启", "端口", "入口", "证书", "域名", "令牌", "推送", "通知"},
 	Load:     remotePageLoad,
 	Sections: []settingsSection{
-		{ID: "remote.status", Title: "服务状态", Rows: append(append([]setting{}, remoteStatusSection.Rows...), remoteErrorSection.Rows...)},
-		{ID: "remote.devices", Title: "设备", Rows: append(append(append([]setting{}, remotePairSection.Rows...), remotePairingSection.Rows...), remoteDeviceListSection.Rows...)},
-		{ID: "remote.network", Title: "网络", Rows: append(append([]setting{}, remoteLANSettingsSection.Rows...), remotePortsSection.Rows...)},
+		{ID: "remote.status", Title: "服务状态", TitleFunc: func(*SettingsState) string { return locale.T("setPageRemoteSecStatus") }, Rows: append(append([]setting{}, remoteStatusSection.Rows...), remoteErrorSection.Rows...)},
+		{ID: "remote.devices", Title: "设备", TitleFunc: func(*SettingsState) string { return locale.T("setPageRemoteSecDevices") }, Rows: append(append(append([]setting{}, remotePairSection.Rows...), remotePairingSection.Rows...), remoteDeviceListSection.Rows...)},
+		{ID: "remote.network", Title: "网络", TitleFunc: func(*SettingsState) string { return locale.T("setPageRemoteSecNetwork") }, Rows: append(append([]setting{}, remoteLANSettingsSection.Rows...), remotePortsSection.Rows...)},
 		remoteTailscaleSection,
 		remoteTLSSection,
 		remotePushSection,
@@ -38,21 +39,22 @@ func init() {
 
 // remoteStatusSection 是服务开关与运行状态；重启服务放在状态行里，只在运行中可用。
 var remoteStatusSection = settingsSection{
-	ID:    "remote.status",
-	Title: "服务状态",
+	ID:        "remote.status",
+	Title:     "服务状态",
+	TitleFunc: func(*SettingsState) string { return locale.T("setPageRemoteSecStatus") },
 	Rows: []setting{
 		{
-			ID:      "row-remote-enabled",
-			Title:   "启用远程控制服务",
-			Aliases: []string{"开关", "启动", "关闭", "服务", "手机连接"},
-			Control: remoteEnabledControl{},
+			ID:       "row-remote-enabled",
+			TitleKey: "setPageRemoteEnabled",
+			Aliases:  []string{"开关", "启动", "关闭", "服务", "手机连接"},
+			Control:  remoteEnabledControl{},
 		},
 		{
-			ID:      "row-remote-status",
-			Title:   "运行状态",
-			Aliases: []string{"端口", "已连接", "运行中", "已停止", "重启"},
-			Control: remoteStatusControl{},
-			Status:  remoteStatusValue,
+			ID:       "row-remote-status",
+			TitleKey: "setPageRemoteStatus",
+			Aliases:  []string{"端口", "已连接", "运行中", "已停止", "重启"},
+			Control:  remoteStatusControl{},
+			Status:   remoteStatusValue,
 		},
 	},
 }
@@ -62,11 +64,11 @@ var remoteErrorSection = settingsSection{
 	ID:    "remote.status-error",
 	Title: "",
 	Rows: []setting{{
-		Visible: remoteErrorVisible,
-		ID:      "row-remote-error",
-		Title:   "服务错误",
-		Aliases: []string{"错误", "失败", "原因", "启动失败"},
-		Control: remoteValueControl{},
+		Visible:  remoteErrorVisible,
+		ID:       "row-remote-error",
+		TitleKey: "setPageRemoteError",
+		Aliases:  []string{"错误", "失败", "原因", "启动失败"},
+		Control:  remoteValueControl{},
 		Status: func(st *SettingsState, _ bool) string {
 			st.mu.Lock()
 			defer st.mu.Unlock()
@@ -75,7 +77,7 @@ var remoteErrorSection = settingsSection{
 				msg = st.remote.err
 			}
 			if msg == "" {
-				msg = "未知错误"
+				msg = locale.T("setPageRemoteUnknownErr")
 			}
 			return msg
 		},
@@ -84,13 +86,14 @@ var remoteErrorSection = settingsSection{
 
 // remotePairSection 是配对新设备的入口。
 var remotePairSection = settingsSection{
-	ID:    "remote.devices",
-	Title: "连接设备",
+	ID:        "remote.devices",
+	Title:     "连接设备",
+	TitleFunc: func(*SettingsState) string { return locale.T("setPageRemoteSecConnect") },
 	Rows: []setting{{
-		ID:      "row-remote-pair",
-		Title:   "添加设备",
-		Aliases: []string{"配对", "新设备", "二维码", "授权码", "添加"},
-		Control: remotePairControl{},
+		ID:       "row-remote-pair",
+		TitleKey: "setPageRemoteAddDevice",
+		Aliases:  []string{"配对", "新设备", "二维码", "授权码", "添加"},
+		Control:  remotePairControl{},
 		// 配对失败时卡片不会打开，错误只能挂在按钮行右侧，否则用户看不到原因。
 		Status: remotePairStatus,
 	}},
@@ -108,8 +111,9 @@ func remotePairStatus(st *SettingsState, _ bool) string {
 
 // remotePairingSection 是配对进行中的卡片：二维码、配对码、入口切换与操作按钮。
 var remotePairingSection = settingsSection{
-	ID:    "remote.pairing",
-	Title: "配对码",
+	ID:        "remote.pairing",
+	Title:     "配对码",
+	TitleFunc: func(*SettingsState) string { return locale.T("setPageRemoteSecPairing") },
 	Rows: []setting{{
 		Visible: remotePairingVisible,
 		ID:      "row-remote-pairing",
@@ -121,8 +125,9 @@ var remotePairingSection = settingsSection{
 
 // remoteDeviceListSection 是已授权设备列表，空态与错误态也画在同一行里。
 var remoteDeviceListSection = settingsSection{
-	ID:    "remote.device-list",
-	Title: "已授权设备",
+	ID:        "remote.device-list",
+	Title:     "已授权设备",
+	TitleFunc: func(*SettingsState) string { return locale.T("setPageRemoteSecAuthDevices") },
 	Rows: []setting{{
 		ID:      "row-remote-devices",
 		Title:   "",
@@ -133,58 +138,61 @@ var remoteDeviceListSection = settingsSection{
 
 // remoteLANSettingsSection 是局域网入口地址，只在服务运行时出现。
 var remoteLANSettingsSection = settingsSection{
-	ID:    "remote.network",
-	Title: "局域网访问",
+	ID:        "remote.network",
+	Title:     "局域网访问",
+	TitleFunc: func(*SettingsState) string { return locale.T("setPageRemoteSecLAN") },
 	Rows: []setting{{
-		Visible: remoteRunningState,
-		ID:      "row-remote-entry",
-		Title:   "入口地址",
-		Aliases: []string{"地址", "局域网", "IP", "复制", "入口"},
-		Control: remoteEntryControl{},
-		Status:  remoteEntryStatus,
+		Visible:  remoteRunningState,
+		ID:       "row-remote-entry",
+		TitleKey: "setPageRemoteEntryAddr",
+		Aliases:  []string{"地址", "局域网", "IP", "复制", "入口"},
+		Control:  remoteEntryControl{},
+		Status:   remoteEntryStatus,
 	}},
 }
 
 // remotePushSection 是手机推送开关与订阅数，只在服务运行时出现。
 var remotePushSection = settingsSection{
-	ID:      "remote.push",
-	Title:   "手机推送",
-	Visible: func(st *SettingsState) bool { return remoteRunningState(st) },
+	ID:        "remote.push",
+	Title:     "手机推送",
+	TitleFunc: func(*SettingsState) string { return locale.T("setPageRemoteSecPush") },
+	Visible:   func(st *SettingsState) bool { return remoteRunningState(st) },
 	Rows: []setting{
 		{
-			ID:      "row-remote-push-enabled",
-			Title:   "手机离线时推送",
-			Aliases: []string{"应用关闭时也推送", "推送", "通知", "Web Push", "离线推送"},
-			Control: remotePushToggleControl{},
+			ID:       "row-remote-push-enabled",
+			TitleKey: "setPageRemotePushEnabled",
+			Aliases:  []string{"应用关闭时也推送", "推送", "通知", "Web Push", "离线推送"},
+			Control:  remotePushToggleControl{},
 		},
 		{
-			ID:      "row-remote-push-subscriptions",
-			Title:   "已订阅设备",
-			Aliases: []string{"订阅", "测试推送", "设备", "推送"},
-			Control: remotePushTestControl{},
-			Status:  remotePushStatus,
+			ID:       "row-remote-push-subscriptions",
+			TitleKey: "setPageRemotePushSubs",
+			Aliases:  []string{"订阅", "测试推送", "设备", "推送"},
+			Control:  remotePushTestControl{},
+			Status:   remotePushStatus,
 		},
 	},
 }
 
 // remotePortsSection 是监听端口与额外允许的访问域名；改动后要重启服务才生效。
 var remotePortsSection = settingsSection{
-	ID:    "remote.ports",
-	Title: "网络端口与域名",
+	ID:        "remote.ports",
+	Title:     "网络端口与域名",
+	TitleFunc: func(*SettingsState) string { return locale.T("setPageRemoteSecPorts") },
 	Rows: []setting{
 		{
-			ID:      "row-remote-port",
-			Title:   "监听端口",
-			Aliases: []string{"端口", "43117", "监听", "重启"},
-			Control: remotePortControl{},
-			Status:  remotePortStatus,
+			ID:       "row-remote-port",
+			TitleKey: "setPageRemotePort",
+			Aliases:  []string{"端口", "43117", "监听", "重启"},
+			Control:  remotePortControl{},
+			Status:   remotePortStatus,
 		},
 		{
-			ID:      "row-remote-hosts",
-			Title:   "额外允许的访问域名",
-			Aliases: []string{"域名", "hosts", "访问", "自定义域名", "重启"},
-			Control: remoteHostsControl{},
-			Status:  remotePortStatus,
+			ID:       "row-remote-hosts",
+			TitleKey: "setPageRemoteHosts",
+			Aliases:  []string{"域名", "hosts", "访问", "自定义域名", "重启"},
+			Control:  remoteHostsControl{},
+			Status:   remotePortStatus,
 		},
 	},
 }
@@ -274,11 +282,11 @@ func remoteStatusValue(st *SettingsState, _ bool) string {
 		if port <= 0 {
 			port = remoteListenPort(st.cfg.Remote.Listen)
 		}
-		return fmt.Sprintf("运行中 · 端口 %d · 已连接 %d 台设备", port, status.ConnectedClients)
+		return locale.T("setPageRemoteStatusRunning", "port", port, "count", status.ConnectedClients)
 	case RemoteStateError:
-		return "服务启动失败"
+		return locale.T("setPageRemoteStatusFailed")
 	default:
-		return "已停止"
+		return locale.T("setPageRemoteStatusStopped")
 	}
 }
 
@@ -301,7 +309,7 @@ func remoteEntryStatus(st *SettingsState, _ bool) string {
 			if firstProbePending {
 				return ""
 			}
-			return "未找到活动的局域网 IPv4"
+			return locale.T("setPageRemoteNoLANIPv4")
 		}
 	}
 	if remoteAddressChanged(status, ip) {
@@ -309,7 +317,7 @@ func remoteEntryStatus(st *SettingsState, _ bool) string {
 		if served == "" {
 			served = remoteServingHost(status)
 		}
-		return fmt.Sprintf("局域网 IP 从 %s 变为 %s，请在手机上重新保存入口", served, ip)
+		return locale.T("setPageRemoteLANChanged", "old", served, "new", ip)
 	}
 	return ""
 }
@@ -330,7 +338,7 @@ func remotePortStatus(st *SettingsState, _ bool) string {
 	portChanged := started > 0 && started != configured
 	hostsChanged := !sameRemoteHosts(status.StartedExtraHosts, st.cfg.Remote.ExtraHosts)
 	if portChanged || hostsChanged {
-		return "重启后生效"
+		return locale.T("setPageRestartRequired")
 	}
 	return ""
 }
@@ -341,7 +349,7 @@ func remotePushStatus(st *SettingsState, _ bool) string {
 	defer st.mu.Unlock()
 	text := ""
 	if subs := st.remote.status.PushSubscriptions; subs > 0 {
-		text = fmt.Sprintf("已登记 %d 条推送订阅", subs)
+		text = locale.T("setPageRemotePushSubsCount", "count", subs)
 	}
 	if st.remote.pushErr != "" {
 		return st.remote.pushErr
@@ -380,7 +388,7 @@ func renderRemotePairingBlock(c *ui.Context, st *SettingsState) {
 
 	renderPairNewButton := func() {
 		btn := ui.ButtonBase(c.Key("btn-remote-pair-new")).
-			Label("配对新设备").
+			Label(locale.T("setPageRemotePairNew")).
 			Radius(RadiusSM).
 			Padding(Space1, Space4).
 			Background(ThemeAccent(c).Alpha(0.12))
@@ -390,9 +398,9 @@ func renderRemotePairingBlock(c *ui.Context, st *SettingsState) {
 			loadRemotePairing(st, false, false)
 		}
 		btn.Children(func() {
-			label := "配对新设备"
+			label := locale.T("setPageRemotePairNew")
 			if busy {
-				label = "配对中…"
+				label = locale.T("setPageRemotePairingBusy")
 			}
 			ui.Text(c, label).FontSize(uiFont(TypeBody)).TextColor(ThemeAccent(c))
 		})
@@ -440,7 +448,8 @@ func renderRemotePairingBlock(c *ui.Context, st *SettingsState) {
 							FontWeight(600).
 							TextColor(ThemePrimaryText(c))
 
-						renderRemoteCopyButton(c, st, "btn-remote-copy-code", "复制配对码", "已复制配对码", "复制配对码", pairing.ShortCode, copiedKey, copiedAt)
+						copyCode := locale.T("setPageRemoteCopyCode")
+						renderRemoteCopyButton(c, st, "btn-remote-copy-code", copyCode, locale.T("setPageRemoteCopiedCode"), copyCode, pairing.ShortCode, copiedKey, copiedAt)
 					})
 
 				if !pairing.ExpiresAt.IsZero() {
@@ -448,9 +457,9 @@ func renderRemotePairingBlock(c *ui.Context, st *SettingsState) {
 					if remaining > 0 {
 						c.After(time.Second)
 					}
-					countdownText := "有效期剩余 " + formatCountdown(remaining)
+					countdownText := locale.T("setPageRemoteExpiresIn", "time", formatCountdown(remaining))
 					if remaining <= 0 {
-						countdownText = "已过期，请点击刷新"
+						countdownText = locale.T("setPageRemoteExpiredRefresh")
 					}
 					ui.Text(c, countdownText).
 						FontSize(uiFont(TypeBody)).
@@ -462,12 +471,12 @@ func renderRemotePairingBlock(c *ui.Context, st *SettingsState) {
 						Gap(Space3).
 						AlignItems(ui.Center).
 						Children(func() {
-							ui.Text(c, "二维码入口").FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c)).Tooltip(settingHint("row-remote-pairing-target"))
+							ui.Text(c, locale.T("setPageRemoteQRTarget")).FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c)).Tooltip(settingHint("row-remote-pairing-target"))
 							for _, opt := range targetOptions {
 								selected := opt.Value == selectedTarget
 								btn := ui.ButtonBase(c.Key("btn-remote-pairing-target-"+opt.Value)).
 									Label(opt.Label).
-									Tooltip("二维码入口："+opt.Label).
+									Tooltip(locale.T("setPageRemoteQRTargetTip", "target", opt.Label)).
 									Padding(Space1, settingsCompactPadX).
 									Radius(RadiusSM)
 								if selected {
@@ -506,9 +515,10 @@ func renderRemotePairingBlock(c *ui.Context, st *SettingsState) {
 						Gap(Space3).
 						AlignItems(ui.Center).
 						Children(func() {
-							ui.Text(c, "MagicDNS 域名").FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c))
+							ui.Text(c, locale.T("setPageRemoteMagicDNSDomain")).FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c))
 							ui.Text(c, fqdn).FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c)).SingleLine()
-							renderRemoteCopyButton(c, st, "btn-remote-pairing-copy-fqdn", "复制 MagicDNS 域名", "已复制域名", "复制 MagicDNS 域名", fqdn, copiedKey, copiedAt)
+							copyFQDN := locale.T("setPageRemoteCopyFQDN")
+							renderRemoteCopyButton(c, st, "btn-remote-pairing-copy-fqdn", copyFQDN, locale.T("setPageRemoteCopiedFQDN"), copyFQDN, fqdn, copiedKey, copiedAt)
 						})
 				}
 
@@ -517,8 +527,8 @@ func renderRemotePairingBlock(c *ui.Context, st *SettingsState) {
 					AlignItems(ui.Center).
 					Children(func() {
 						btnRefresh := ui.ButtonBase(c.Key("btn-remote-pair-refresh")).
-							Label("刷新配对码").
-							Tooltip("刷新将撤销所有已配对设备").
+							Label(locale.T("setPageRemoteRefreshCode")).
+							Tooltip(locale.T("setPageRemoteRefreshTip")).
 							Padding(Space1, settingsCompactPadX).
 							Radius(RadiusSM).
 							Background(ThemeHover(c))
@@ -531,23 +541,25 @@ func renderRemotePairingBlock(c *ui.Context, st *SettingsState) {
 							st.invalidate()
 						}
 						btnRefresh.Children(func() {
-							label := "刷新配对码"
+							label := locale.T("setPageRemoteRefreshCode")
 							if busy {
-								label = "刷新中…"
+								label = locale.T("setPageRemoteRefreshing")
 							}
 							ui.Text(c, label).FontSize(uiFont(TypeFootnote)).TextColor(ThemeAccent(c))
 						})
 
+						copyLink := locale.T("setPageRemoteCopyLink")
 						if targetURL != "" {
-							renderRemoteCopyButton(c, st, "btn-remote-copy-link", "复制配对链接", "已复制链接", "复制配对链接", targetURL, copiedKey, copiedAt)
+							renderRemoteCopyButton(c, st, "btn-remote-copy-link", copyLink, locale.T("setPageRemoteCopiedLink"), copyLink, targetURL, copiedKey, copiedAt)
 						} else {
-							disabledCopyButton(c, "btn-remote-copy-link", "复制配对链接")
+							disabledCopyButton(c, "btn-remote-copy-link", copyLink)
 						}
 
+						copyLANLink := locale.T("setPageRemoteCopyLANLink")
 						if pairing.LANPairingURL != "" {
-							renderRemoteCopyButton(c, st, "btn-remote-copy-lan-link", "复制局域网链接", "已复制局域网链接", "复制局域网配对链接", pairing.LANPairingURL, copiedKey, copiedAt)
+							renderRemoteCopyButton(c, st, "btn-remote-copy-lan-link", copyLANLink, locale.T("setPageRemoteCopiedLANLink"), locale.T("setPageRemoteCopyLANLinkTip"), pairing.LANPairingURL, copiedKey, copiedAt)
 						} else {
-							disabledCopyButton(c, "btn-remote-copy-lan-link", "复制局域网链接")
+							disabledCopyButton(c, "btn-remote-copy-lan-link", copyLANLink)
 						}
 					})
 
@@ -557,11 +569,11 @@ func renderRemotePairingBlock(c *ui.Context, st *SettingsState) {
 			})
 
 	case "expired":
-		renderPairingNotice(c, "配对二维码已过期", renderPairNewButton, pairingErr, false)
+		renderPairingNotice(c, locale.T("setPageRemoteNoticeExpired"), renderPairNewButton, pairingErr, false)
 	case "used":
-		renderPairingNotice(c, "设备配对成功", renderPairNewButton, pairingErr, true)
+		renderPairingNotice(c, locale.T("setPageRemoteNoticeSuccess"), renderPairNewButton, pairingErr, true)
 	default:
-		renderPairingNotice(c, "设备已完成配对", renderPairNewButton, pairingErr, false)
+		renderPairingNotice(c, locale.T("setPageRemoteNoticeDone"), renderPairNewButton, pairingErr, false)
 	}
 }
 
@@ -582,7 +594,7 @@ func renderRemoteDevicesBlock(c *ui.Context, st *SettingsState) {
 		ui.Row(c.Key("row-remote-devices-err")).
 			Padding(settingsRowPadY, settingsRowPadX).
 			Children(func() {
-				ui.Text(c, "无法获取已授权设备列表："+devicesErr).
+				ui.Text(c, locale.T("setPageRemoteDevicesLoadErr", "err", devicesErr)).
 					FontSize(uiFont(TypeBody)).
 					TextColor(ThemeSecondaryText(c))
 			})
@@ -593,14 +605,14 @@ func renderRemoteDevicesBlock(c *ui.Context, st *SettingsState) {
 		ui.Row(c.Key("row-remote-devices-loading")).
 			Padding(settingsRowPadY, settingsRowPadX).
 			Children(func() {
-				LoadingIndicator(c, "remote-devices-loading-indicator", "正在加载设备…", IconSM)
+				LoadingIndicator(c, "remote-devices-loading-indicator", locale.T("setPageRemoteLoadingDevices"), IconSM)
 			})
 		return
 	}
 
 	if len(devices) == 0 {
 		ui.Column(c.Key("remote-devices-empty")).Padding(settingsRowPadY, settingsRowPadX).Children(func() {
-			settingStatus(c, "row-remote-devices-empty-status", "暂无已授权设备")
+			settingStatus(c, "row-remote-devices-empty-status", locale.T("setPageRemoteNoDevices"))
 		})
 		return
 	}

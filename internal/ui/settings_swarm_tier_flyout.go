@@ -6,6 +6,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/config"
+	"mcode/internal/locale"
 )
 
 type swarmTierEditorSession struct {
@@ -34,7 +35,7 @@ func setSwarmTierEditorViewport(c *ui.Context, st *SettingsState, viewport ui.Re
 
 func swarmTierModelProps(st *SettingsState, state *swarmTiersUIState, key string, catalog modelPickerCatalog) ModelPickerProps {
 	sel := ModelSelection{Provider: state.draft.Provider, Model: state.draft.Model, Effort: state.draft.Effort, Fast: state.draft.FastMode}
-	return swarmModelCapsuleProps(st, "swarm-tier-model-capsule", "tier-model-"+key, sel, "跟随会话子代理模型", "选择档位模型", func(next ModelSelection) {
+	return swarmModelCapsuleProps(st, "swarm-tier-model-capsule", "tier-model-"+key, sel, locale.T("setPageTierFollowChatBee"), locale.T("setPageTierSelectModel"), func(next ModelSelection) {
 		state.draft.Provider, state.draft.Model = next.Provider, next.Model
 		state.draft.Effort, state.draft.FastMode = next.Effort, next.Fast
 		st.invalidate()

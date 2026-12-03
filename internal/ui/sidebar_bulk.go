@@ -2,12 +2,12 @@ package mcodeui
 
 import (
 	"context"
-	"fmt"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
 )
 
 type bulkUndoOp struct {
@@ -79,13 +79,13 @@ func renderBulkPopover(c *ui.Context, s *chatState, projectID string) {
 	preview := previewBulkThreads(ths, days, incPinned, incDormant)
 	canExecute := len(preview.affected) > 0
 
-	previewText := fmt.Sprintf("将影响 %d 个会话", len(preview.affected))
+	previewText := locale.T("sideBulkPreview", "count", len(preview.affected))
 	if preview.skippedRunning > 0 {
-		previewText += fmt.Sprintf("，跳过 %d 个运行中的会话", preview.skippedRunning)
+		previewText = locale.T("sideBulkPreviewSkipped", "count", len(preview.affected), "skipped", preview.skippedRunning)
 	}
 
 	card := ui.Column(c.Key("bulk-popover-card")).
-		Width(310).
+		Width(320).
 		Padding(Space4).
 		Gap(Space3).
 		Background(ThemeSurface(c)).
@@ -93,13 +93,13 @@ func renderBulkPopover(c *ui.Context, s *chatState, projectID string) {
 		Radius(RadiusMD).
 		Children(func() {
 			// 标题
-			ui.Text(c, "整理会话").
+			ui.Text(c, locale.T("sideBulkTitle")).
 				FontSize(sidebarFont(TypeProse)).
 				FontWeight(600).
 				TextColor(primaryText)
 
 			// 时间范围分段选择器
-			ui.Text(c, "最后活跃于").
+			ui.Text(c, locale.T("sideBulkLastActive")).
 				FontSize(sidebarFont(TypeFootnote)).
 				TextColor(secondaryText)
 
@@ -107,11 +107,11 @@ func renderBulkPopover(c *ui.Context, s *chatState, projectID string) {
 				label string
 				days  int
 			}{
-				{"1 天", 1},
-				{"3 天", 3},
-				{"7 天", 7},
-				{"30 天", 30},
-				{"全部", 0},
+				{locale.T("sideBulkRange1d"), 1},
+				{locale.T("sideBulkRange3d"), 3},
+				{locale.T("sideBulkRange7d"), 7},
+				{locale.T("sideBulkRange30d"), 30},
+				{locale.T("sideChatsFilterAll"), 0},
 			}
 
 			rangeIdx := -1
@@ -130,7 +130,7 @@ func renderBulkPopover(c *ui.Context, s *chatState, projectID string) {
 				s.bulkRangeDays = ranges[idx].days
 				s.mu.Unlock()
 				s.invalidate()
-			}).Label("最后活跃于")
+			}).Label(locale.T("sideBulkLastActive"))
 
 			// 包含置顶与包含已休眠复选项
 			ui.Column(c.Key("bulk-checkboxes")).
@@ -176,14 +176,14 @@ func renderBulkPopover(c *ui.Context, s *chatState, projectID string) {
 						})
 					}
 
-					renderBulkCheckRow("bulk-check-pinned", "包含置顶", incPinned, func() {
+					renderBulkCheckRow("bulk-check-pinned", locale.T("sideBulkIncludePinned"), incPinned, func() {
 						s.mu.Lock()
 						s.bulkIncludePinned = !s.bulkIncludePinned
 						s.mu.Unlock()
 						s.invalidate()
 					})
 
-					renderBulkCheckRow("bulk-check-dormant", "包含已休眠", incDormant, func() {
+					renderBulkCheckRow("bulk-check-dormant", locale.T("sideBulkIncludeDormant"), incDormant, func() {
 						s.mu.Lock()
 						s.bulkIncludeDormant = !s.bulkIncludeDormant
 						s.mu.Unlock()
@@ -204,7 +204,7 @@ func renderBulkPopover(c *ui.Context, s *chatState, projectID string) {
 				Gap(Space3).
 				Children(func() {
 					Button(c.Key("bulk-btn-mark-read"), ButtonOpts{
-						Text:     "标为已读",
+						Text:     locale.T("sideBulkMarkRead"),
 						Variant:  ButtonSecondary,
 						Size:     ControlSM,
 						Disabled: !canExecute,
@@ -222,7 +222,7 @@ func renderBulkPopover(c *ui.Context, s *chatState, projectID string) {
 					})
 
 					Button(c.Key("bulk-btn-archive"), ButtonOpts{
-						Text:     "归档",
+						Text:     locale.T("sideThreadArchive"),
 						Variant:  ButtonPrimary,
 						Size:     ControlSM,
 						Disabled: !canExecute,
@@ -254,12 +254,12 @@ func renderBulkUndoNotice(c *ui.Context, s *chatState) {
 		return
 	}
 
-	noticeText := fmt.Sprintf("已将 %d 个会话标为已读", lb.count)
+	noticeText := locale.T("sideBulkNoticeRead", "count", lb.count)
 	if lb.kind == "archive" {
-		noticeText = fmt.Sprintf("已归档 %d 个会话", lb.count)
+		noticeText = locale.T("sideBulkNoticeArchive", "count", lb.count)
 	}
 	if lb.kind == "dormant" {
-		noticeText = fmt.Sprintf("已休眠 %d 个会话", lb.count)
+		noticeText = locale.T("sideBulkNoticeDormant", "count", lb.count)
 	}
 
 	ui.Row(c.Key("sidebar-bulk-undo-notice")).
@@ -279,7 +279,7 @@ func renderBulkUndoNotice(c *ui.Context, s *chatState) {
 
 			if len(lb.undo) > 0 {
 				Button(c.Key("sidebar-bulk-undo-btn"), ButtonOpts{
-					Text:    "撤销",
+					Text:    locale.T("sideBulkUndo"),
 					Size:    ControlXS,
 					Variant: ButtonSecondary,
 					OnClick: func() {
@@ -299,7 +299,7 @@ func (s *chatState) bulkMarkRead(projectID string, threadIDs []string) {
 		ctx := context.Background()
 		err := s.client.BulkMarkRead(ctx, projectID, threadIDs)
 		if err != nil {
-			s.setToast("标记已读失败: " + err.Error())
+			s.setToast(locale.T("sideBulkMarkReadFailed", "err", err.Error()))
 			return
 		}
 		s.mu.Lock()
@@ -344,7 +344,7 @@ func (s *chatState) bulkArchive(projectID string, threadIDs []string) {
 		ctx := context.Background()
 		token, err := s.client.BulkArchive(ctx, projectID, threadIDs)
 		if err != nil {
-			s.setToast("归档失败: " + err.Error())
+			s.setToast(locale.T("sideBulkArchiveFailed", "err", err.Error()))
 			return
 		}
 		s.mu.Lock()
@@ -396,7 +396,7 @@ func (s *chatState) archiveThreadWithUndo(projectID, threadID string) {
 	go func() {
 		token, err := s.client.ArchiveThreadWithUndo(threadID)
 		if err != nil {
-			s.setToast("归档失败: " + err.Error())
+			s.setToast(locale.T("sideBulkArchiveFailed", "err", err.Error()))
 			return
 		}
 		s.mu.Lock()
@@ -457,7 +457,7 @@ func (s *chatState) markDormantWithUndo(projectID, threadID string) {
 	go func() {
 		token, err := s.client.MarkDormantWithUndo(threadID)
 		if err != nil {
-			s.setToast("标记休眠失败: " + err.Error())
+			s.setToast(locale.T("sideBulkDormantFailed", "err", err.Error()))
 			return
 		}
 		s.mu.Lock()
@@ -512,7 +512,7 @@ func (s *chatState) undoLastBulk() {
 	if time.Since(lb.at) > 10*time.Second {
 		s.lastBulk = nil
 		s.mu.Unlock()
-		s.setToast("撤销已过期")
+		s.setToast(locale.T("sideBulkUndoExpired"))
 		s.invalidate()
 		return
 	}
@@ -557,8 +557,9 @@ func (s *chatState) undoLastBulk() {
 		}
 		if firstErr != nil {
 			errMsg := firstErr.Error()
-			if strings.Contains(strings.ToLower(errMsg), "expire") || strings.Contains(errMsg, "过期") {
-				errMsg = "撤销已过期"
+			expired := strings.Contains(strings.ToLower(errMsg), "expire") || strings.Contains(errMsg, "过期")
+			if expired {
+				errMsg = locale.T("sideBulkUndoExpired")
 			}
 			if len(retry) > 0 {
 				s.mu.Lock()
@@ -575,13 +576,13 @@ func (s *chatState) undoLastBulk() {
 				}
 			}
 			if len(failed) == len(ops) {
-				if strings.Contains(strings.ToLower(errMsg), "expire") || strings.Contains(errMsg, "过期") {
-					s.setToast("撤销已过期")
+				if expired {
+					s.setToast(locale.T("sideBulkUndoExpired"))
 				} else {
-					s.setToast("撤销失败: " + errMsg)
+					s.setToast(locale.T("sideBulkUndoFailed", "err", errMsg))
 				}
 			} else {
-				s.setToast(fmt.Sprintf("已撤销 %d 项，%d 项失败：%s", len(ops)-len(failed), len(failed), errMsg))
+				s.setToast(locale.T("sideBulkUndoPartial", "done", len(ops)-len(failed), "failed", len(failed), "err", errMsg))
 			}
 		}
 		s.invalidate()

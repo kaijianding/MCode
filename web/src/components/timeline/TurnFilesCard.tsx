@@ -1,4 +1,7 @@
 import React from 'react';
+import { msg } from '../../i18n';
+import { useMessages } from '../../i18n/LanguageProvider';
+import { timelineMessages } from '../../i18n/messages/timeline';
 import { ChevronDownIcon, ChevronRightIcon, DocumentTextIcon } from '../Icons';
 import type { ThreadMessage } from './projection';
 import { ToolEntryDiff, isFileEditToolName, parseToolEditDiff } from './ToolEntryDiff';
@@ -77,7 +80,13 @@ export function collectTurnEditedFiles(entries: ThreadMessage[]): TurnEditedFile
     for (const file of files) {
       const path = (file.path ?? '').trim();
       // buildFile 在没有路径时会填占位文案，这种条目不是真实文件，跳过
-      if (!path || path === '（未提供文件路径）') continue;
+      if (
+        !path ||
+        path === timelineMessages['zh-Hans'].missingFilePath ||
+        path === timelineMessages.en.missingFilePath
+      ) {
+        continue;
+      }
       const existing = collected.get(path);
       if (!existing) {
         const { name, dir } = splitPath(path);
@@ -98,7 +107,7 @@ export function collectTurnEditedFiles(entries: ThreadMessage[]): TurnEditedFile
       existing.deletions += file.deletions;
       existing.truncated = existing.truncated || file.truncated;
       if (file.lines.length > 0) {
-        existing.lines.push({ type: 'hunk', text: `@@ 第 ${existing.edits} 次改动` });
+        existing.lines.push({ type: 'hunk', text: msg(timelineMessages).editIterationHunk(existing.edits) });
         existing.lines.push(...file.lines);
       }
     }
@@ -135,6 +144,7 @@ export interface TurnFilesCardProps {
 }
 
 export const TurnFilesCard: React.FC<TurnFilesCardProps> = ({ files, onOpenFile }) => {
+  const t = useMessages(timelineMessages);
   const [expanded, setExpanded] = React.useState(false);
   const [openPath, setOpenPath] = React.useState<string | null>(null);
   if (files.length === 0) return null;
@@ -159,12 +169,12 @@ export const TurnFilesCard: React.FC<TurnFilesCardProps> = ({ files, onOpenFile 
     <div className="mb-4 min-w-0 rounded-xl border border-[var(--border)] bg-[var(--card)] px-2.5 py-2 select-text">
       <div className="flex min-w-0 items-baseline justify-between gap-2">
         <p className="text-mc-caption font-medium text-[var(--foreground-muted)]">
-          本回合改动 {files.length} 个文件
+          {t.turnFilesChanged(files.length)}
         </p>
         {totalsKnown && (
           <span
             className="shrink-0 font-mono text-mc-caption"
-            title={`本回合共新增 ${totalAdditions} 行、删除 ${totalDeletions} 行`}
+            title={t.turnFilesTotalsTitle(totalAdditions, totalDeletions)}
           >
             <span className="text-emerald-600 dark:text-emerald-400">+{totalAdditions}</span>
             <span className="mx-1 opacity-50">/</span>
@@ -182,7 +192,7 @@ export const TurnFilesCard: React.FC<TurnFilesCardProps> = ({ files, onOpenFile 
                 type="button"
                 onClick={() => handleFileClick(file)}
                 aria-expanded={isOpen}
-                aria-label={`打开改动文件 ${file.path}`}
+                aria-label={t.openChangedFileAria(file.path)}
                 title={file.path}
                 className="flex w-full min-w-0 items-center gap-1.5 rounded-lg px-1.5 py-1 text-left text-xs transition hover:bg-[var(--card-alt,var(--card))] active:scale-[0.99]"
               >
@@ -228,7 +238,7 @@ export const TurnFilesCard: React.FC<TurnFilesCardProps> = ({ files, onOpenFile 
           <ChevronDownIcon
             className={`h-3 w-3 shrink-0 transition-transform ${expanded ? 'rotate-180' : ''}`}
           />
-          {expanded ? '收起' : `还有 ${hiddenCount} 个`}
+          {expanded ? t.collapse : t.moreFilesCount(hiddenCount)}
         </button>
       )}
     </div>

@@ -4,6 +4,10 @@
 // 校验写成导出的纯函数，Web 端没有测试框架，这里只保证调用方能直接复用。
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { msg } from '../i18n';
+import { useMessages } from '../i18n/LanguageProvider';
+import { automationMessages } from '../i18n/messages/automation';
+import { commonMessages } from '../i18n/messages/common';
 import { useRemoteMeta } from '../context/RemoteContext';
 import { useRemoteAutomationApi } from '../context/remoteAutomationApi';
 import type {
@@ -14,25 +18,31 @@ import type {
 } from '../context/remoteAutomationApi';
 
 /** 调度类型选项，文案与桌面端 scheduleTypeOptions 一致（internal/ui/automation.go:860）。 */
-export const SCHEDULE_TYPE_OPTIONS: ReadonlyArray<{ key: string; label: string }> = [
-  { key: 'interval', label: '每隔N分钟' },
-  { key: 'daily', label: '每天固定时间' },
-  { key: 'weekdays', label: '工作日固定时间' },
-  { key: 'weekly', label: '每周指定日' },
-  { key: 'cron', label: 'Cron表达式' },
-  { key: 'once', label: '单次定时运行' }
-];
+export function getScheduleTypeOptions(t = msg(automationMessages)): ReadonlyArray<{ key: string; label: string }> {
+  return [
+    { key: 'interval', label: t.scheduleInterval },
+    { key: 'daily', label: t.scheduleDaily },
+    { key: 'weekdays', label: t.scheduleWeekdays },
+    { key: 'weekly', label: t.scheduleWeekly },
+    { key: 'cron', label: t.scheduleCron },
+    { key: 'once', label: t.scheduleOnce }
+  ];
+}
+export const SCHEDULE_TYPE_OPTIONS: ReadonlyArray<{ key: string; label: string }> = getScheduleTypeOptions();
 
 /** 星期几选项（周日开始），与桌面端 dayOfWeekOptions 一致。 */
-export const DAY_OF_WEEK_OPTIONS: ReadonlyArray<{ day: number; label: string }> = [
-  { day: 0, label: '周日' },
-  { day: 1, label: '周一' },
-  { day: 2, label: '周二' },
-  { day: 3, label: '周三' },
-  { day: 4, label: '周四' },
-  { day: 5, label: '周五' },
-  { day: 6, label: '周六' }
-];
+export function getDayOfWeekOptions(t = msg(automationMessages)): ReadonlyArray<{ day: number; label: string }> {
+  return [
+    { day: 0, label: t.daySun },
+    { day: 1, label: t.dayMon },
+    { day: 2, label: t.dayTue },
+    { day: 3, label: t.dayWed },
+    { day: 4, label: t.dayThu },
+    { day: 5, label: t.dayFri },
+    { day: 6, label: t.daySat }
+  ];
+}
+export const DAY_OF_WEEK_OPTIONS: ReadonlyArray<{ day: number; label: string }> = getDayOfWeekOptions();
 
 /** 间隔分钟档位：与桌面端 intervalMinuteOptions 相同的八档。 */
 export const INTERVAL_MINUTE_OPTIONS: readonly number[] = [5, 15, 30, 60, 120, 240, 720, 1440];
@@ -45,32 +55,34 @@ export const MAX_CONSECUTIVE_FAILURES_MAX = 10;
  * 权限模式选项，文案与桌面端 automationRuntimeModeOptions 一致
  * （internal/ui/automation.go:780）；空串表示跟随默认。
  */
-export const AUTOMATION_RUNTIME_MODES: ReadonlyArray<{ value: string; label: string }> = [
-  { value: '', label: '跟随默认' },
-  { value: 'readonly', label: '只读' },
-  { value: 'supervised', label: '需审批' },
-  { value: 'auto', label: '自动' },
-  { value: 'fullAccess', label: '完全访问' }
-];
+export function getAutomationRuntimeModes(t = msg(automationMessages)): ReadonlyArray<{ value: string; label: string }> {
+  return [
+    { value: '', label: t.followDefault },
+    { value: 'readonly', label: t.modeReadOnly },
+    { value: 'supervised', label: t.modeSupervised },
+    { value: 'auto', label: t.modeAuto },
+    { value: 'fullAccess', label: t.modeFullAccess }
+  ];
+}
+export const AUTOMATION_RUNTIME_MODES: ReadonlyArray<{ value: string; label: string }> = getAutomationRuntimeModes();
 
-/** 推理强度中文标签，与桌面端 effortLabel 一致（internal/ui/effort_slider.go:104）。 */
-const EFFORT_LABELS: Record<string, string | undefined> = {
-  off: '关闭',
-  none: '无',
-  minimal: '最低',
-  low: '低',
-  medium: '中',
-  high: '高',
-  xhigh: '超高',
-  'extra-high': '超高',
-  extra_high: '超高',
-  'extra high': '超高',
-  max: '最大',
-  ultra: '最大'
-};
-
-export function effortLabel(raw: string): string {
-  return EFFORT_LABELS[raw.trim().toLowerCase()] ?? raw;
+/** 推理强度标签，与桌面端 effortLabel 一致（internal/ui/effort_slider.go:104）。 */
+export function effortLabel(raw: string, t = msg(automationMessages)): string {
+  const labels: Record<string, string | undefined> = {
+    off: t.effortOff,
+    none: t.effortNone,
+    minimal: t.effortMinimal,
+    low: t.effortLow,
+    medium: t.effortMedium,
+    high: t.effortHigh,
+    xhigh: t.effortXHigh,
+    'extra-high': t.effortXHigh,
+    extra_high: t.effortXHigh,
+    'extra high': t.effortXHigh,
+    max: t.effortMax,
+    ultra: t.effortMax
+  };
+  return labels[raw.trim().toLowerCase()] ?? raw;
 }
 
 /** 表单值：全部以字符串保存，便于直接绑定输入框；提交前统一转成入参。 */
@@ -221,10 +233,10 @@ export function isValidDateTimeText(raw: string): boolean {
  * 规则与桌面端 saveAutomation 及宿主 automationExtNormalizeInput 一致：
  * timeOfDay 必须是两位小时的 HH:MM（宿主会拒绝 9:00），cron 必须五个字段。
  */
-export function validateAutomationForm(values: AutomationFormValues): string | null {
-  if (values.projectID.trim() === '') return '请选择项目';
-  if (values.name.trim() === '') return '自动化名称不能为空';
-  if (values.prompt.trim() === '') return 'Prompt 不能为空';
+export function validateAutomationForm(values: AutomationFormValues, t = msg(automationMessages)): string | null {
+  if (values.projectID.trim() === '') return t.errSelectProject;
+  if (values.name.trim() === '') return t.errNameRequired;
+  if (values.prompt.trim() === '') return t.errPromptRequired;
 
   const failures = parseIntStrict(values.maxConsecutiveFailures);
   if (
@@ -232,41 +244,41 @@ export function validateAutomationForm(values: AutomationFormValues): string | n
     failures < MAX_CONSECUTIVE_FAILURES_MIN ||
     failures > MAX_CONSECUTIVE_FAILURES_MAX
   ) {
-    return `最多连续失败次数须为 ${MAX_CONSECUTIVE_FAILURES_MIN} 到 ${MAX_CONSECUTIVE_FAILURES_MAX} 的整数`;
+    return t.errFailuresRange(MAX_CONSECUTIVE_FAILURES_MIN, MAX_CONSECUTIVE_FAILURES_MAX);
   }
   const iterations = values.maxIterations.trim() === '' ? 0 : parseIntStrict(values.maxIterations);
-  if (iterations === null || iterations < 0) return '最大运行次数须为非负整数';
+  if (iterations === null || iterations < 0) return t.errIterationsNonNegative;
 
-  return validateAutomationSchedule(values);
+  return validateAutomationSchedule(values, t);
 }
 
-function validateAutomationSchedule(values: AutomationFormValues): string | null {
+function validateAutomationSchedule(values: AutomationFormValues, t = msg(automationMessages)): string | null {
   switch (values.scheduleType) {
     case 'interval': {
       const minutes = Number(values.intervalMinutes.trim());
-      if (!Number.isFinite(minutes) || minutes <= 0) return '运行间隔必须大于 0 分钟';
+      if (!Number.isFinite(minutes) || minutes <= 0) return t.errIntervalPositive;
       const seconds = Math.round(minutes * 60);
-      if (seconds < 1) return '运行间隔必须大于 0 分钟';
+      if (seconds < 1) return t.errIntervalPositive;
       return null;
     }
     case 'daily':
     case 'weekdays':
-      if (!HH_MM_PATTERN.test(values.timeOfDay.trim())) return '时间格式必须为两位小时的 HH:MM，例如 09:30';
+      if (!HH_MM_PATTERN.test(values.timeOfDay.trim())) return t.errTimeFormat;
       return null;
     case 'weekly':
-      if (!HH_MM_PATTERN.test(values.timeOfDay.trim())) return '时间格式必须为两位小时的 HH:MM，例如 09:30';
-      if (values.dayOfWeek < 0 || values.dayOfWeek > 6) return '请选择星期几';
+      if (!HH_MM_PATTERN.test(values.timeOfDay.trim())) return t.errTimeFormat;
+      if (values.dayOfWeek < 0 || values.dayOfWeek > 6) return t.errSelectDayOfWeek;
       return null;
     case 'cron':
       if (values.cronExpression.trim().split(/\s+/).filter(Boolean).length !== 5) {
-        return 'cron 表达式必须包含五个字段，例如 */15 * * * *';
+        return t.errCronFields;
       }
       return null;
     case 'once':
-      if (!isValidDateTimeText(values.onceDate)) return '单次时间格式必须为 YYYY-MM-DD HH:MM，例如 2026-10-20 14:00';
+      if (!isValidDateTimeText(values.onceDate)) return t.errOnceDateFormat;
       return null;
     default:
-      return '请选择有效的调度类型';
+      return t.errInvalidScheduleType;
   }
 }
 
@@ -419,6 +431,8 @@ export const AutomationEditForm: React.FC<AutomationEditFormProps> = ({
 
   // 供应商与模型列表来自 Web 端已有的 providers（与设置页的模型下拉同源）；
   // 旧值不在当前列表里时补一项，避免打开编辑表单就显示成第一项。
+  const t = useMessages(automationMessages);
+  const tc = useMessages(commonMessages);
   const { providers } = useRemoteMeta();
   const providerOptions = useMemo(() => {
     const list = providers.map((provider) => ({
@@ -429,8 +443,8 @@ export const AutomationEditForm: React.FC<AutomationEditFormProps> = ({
     if (current !== '' && !list.some((option) => option.value === current)) {
       list.push({ value: current, label: current });
     }
-    return [{ value: '', label: '跟随默认' }, ...list];
-  }, [providers, values.provider]);
+    return [{ value: '', label: t.followDefault }, ...list];
+  }, [providers, t, values.provider]);
 
   const selectedProvider = providers.find((provider) => provider.id === values.provider.trim());
   const modelOptions = useMemo(() => {
@@ -442,38 +456,41 @@ export const AutomationEditForm: React.FC<AutomationEditFormProps> = ({
     if (current !== '' && !list.some((option) => option.value === current)) {
       list.push({ value: current, label: current });
     }
-    return [{ value: '', label: '跟随默认模型' }, ...list];
-  }, [selectedProvider, values.model]);
+    return [{ value: '', label: t.followDefaultModel }, ...list];
+  }, [selectedProvider, t, values.model]);
 
   const selectedModel = selectedProvider?.models.find((model) => model.id === values.model.trim());
   // 推理强度只给所选模型声明的档位（RemoteProviderModel.efforts）。
   const effortOptions = useMemo(() => {
     const list = (selectedModel?.efforts ?? []).map((effort) => ({
       value: effort,
-      label: effortLabel(effort)
+      label: effortLabel(effort, t)
     }));
     const current = values.effort.trim();
     if (current !== '' && !list.some((option) => option.value === current)) {
-      list.push({ value: current, label: effortLabel(current) });
+      list.push({ value: current, label: effortLabel(current, t) });
     }
-    return [{ value: '', label: '跟随默认' }, ...list];
-  }, [selectedModel, values.effort]);
+    return [{ value: '', label: t.followDefault }, ...list];
+  }, [selectedModel, t, values.effort]);
 
   const canSubmit = !saving && values.name.trim() !== '' && values.prompt.trim() !== '';
 
   const handleSubmit = useCallback(() => {
-    const message = validateAutomationForm(values);
+    const message = validateAutomationForm(values, t);
     if (message) {
       setFormError(message);
       return;
     }
     onSubmit(values.projectID.trim(), buildAutomationInput(values));
-  }, [onSubmit, values]);
+  }, [onSubmit, t, values]);
 
-  const timeLabel = values.scheduleType === 'weekly' ? '时间 (HH:MM)' : '运行时间 (HH:MM)';
+  const timeLabel = values.scheduleType === 'weekly' ? t.weeklyTimeLabel : t.runTimeLabel;
+  const scheduleTypeOptions = useMemo(() => getScheduleTypeOptions(t), [t]);
+  const dayOfWeekOptions = useMemo(() => getDayOfWeekOptions(t), [t]);
+  const runtimeModes = useMemo(() => getAutomationRuntimeModes(t), [t]);
   const schedule = useMemo(
-    () => (validateAutomationSchedule(values) ? null : buildAutomationInput(values).schedule),
-    [values]
+    () => (validateAutomationSchedule(values, t) ? null : buildAutomationInput(values).schedule),
+    [t, values]
   );
 
   useEffect(() => {
@@ -490,11 +507,11 @@ export const AutomationEditForm: React.FC<AutomationEditFormProps> = ({
     <div className="space-y-3 pb-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-xs font-semibold text-[var(--foreground)]">
-          {isNew ? '新建自动化' : '编辑自动化'}
+          {isNew ? t.newAutomation : t.editAutomation}
         </p>
         <div className="flex items-center gap-2">
           <button type="button" className={CHIP_CLASS} onClick={onCancel} disabled={saving}>
-            取消
+            {tc.cancel}
           </button>
           <button
             type="button"
@@ -502,7 +519,7 @@ export const AutomationEditForm: React.FC<AutomationEditFormProps> = ({
             onClick={handleSubmit}
             disabled={!canSubmit}
           >
-            {saving ? '保存中…' : '保存'}
+            {saving ? t.saving : tc.save}
           </button>
         </div>
       </div>
@@ -516,7 +533,7 @@ export const AutomationEditForm: React.FC<AutomationEditFormProps> = ({
       {isNew && (
         <div className="space-y-1">
           <label className={LABEL_CLASS} htmlFor="automation-form-project">
-            项目
+            {t.projectLabel}
           </label>
           <select
             id="automation-form-project"
@@ -524,7 +541,7 @@ export const AutomationEditForm: React.FC<AutomationEditFormProps> = ({
             value={values.projectID}
             onChange={(event) => patch({ projectID: event.target.value })}
           >
-            {projects.length === 0 && <option value={values.projectID}>{values.projectID || '当前项目'}</option>}
+            {projects.length === 0 && <option value={values.projectID}>{values.projectID || t.currentProject}</option>}
             {projects.map((project) => (
               <option key={project.id} value={project.id}>
                 {project.name}
@@ -536,36 +553,36 @@ export const AutomationEditForm: React.FC<AutomationEditFormProps> = ({
 
       <div className="space-y-1">
         <label className={LABEL_CLASS} htmlFor="automation-form-name">
-          名称
+          {t.nameLabel}
         </label>
         <input
           id="automation-form-name"
           className={INPUT_CLASS}
           value={values.name}
-          placeholder="如：每周安全审计"
+          placeholder={t.namePlaceholder}
           onChange={(event) => patch({ name: event.target.value })}
         />
       </div>
 
       <div className="space-y-1">
         <label className={LABEL_CLASS} htmlFor="automation-form-prompt">
-          Prompt 提示词
+          {t.promptLabel}
         </label>
         <textarea
           id="automation-form-prompt"
           className={TEXTAREA_CLASS}
           value={values.prompt}
-          placeholder="输入要执行的任务指令..."
+          placeholder={t.promptPlaceholder}
           onChange={(event) => patch({ prompt: event.target.value })}
         />
       </div>
 
       <div className="space-y-2 rounded-xl bg-[color-mix(in_srgb,var(--border)_28%,transparent)] p-2.5">
-        <p className="text-xs font-semibold text-[var(--foreground)]">模型与权限</p>
+        <p className="text-xs font-semibold text-[var(--foreground)]">{t.modelAndPermissionsHeading}</p>
 
         <div className="space-y-1">
           <label className={LABEL_CLASS} htmlFor="automation-form-provider">
-            模型供应商
+            {t.providerLabel}
           </label>
           <select
             id="automation-form-provider"
@@ -586,7 +603,7 @@ export const AutomationEditForm: React.FC<AutomationEditFormProps> = ({
 
         <div className="space-y-1">
           <label className={LABEL_CLASS} htmlFor="automation-form-model">
-            模型
+            {t.modelLabel}
           </label>
           <select
             id="automation-form-model"
@@ -605,7 +622,7 @@ export const AutomationEditForm: React.FC<AutomationEditFormProps> = ({
 
         <div className="space-y-1">
           <label className={LABEL_CLASS} htmlFor="automation-form-effort">
-            推理强度
+            {t.effortLabel}
           </label>
           <select
             id="automation-form-effort"
@@ -621,13 +638,13 @@ export const AutomationEditForm: React.FC<AutomationEditFormProps> = ({
             ))}
           </select>
           <p className="text-mc-caption text-[var(--foreground-muted)]">
-            可选档位跟着所选模型走；未选模型时沿用模型的默认强度。
+            {t.effortHint}
           </p>
         </div>
 
         <div className="space-y-1">
           <label className={LABEL_CLASS} htmlFor="automation-form-runtime-mode">
-            权限模式
+            {t.permissionModeLabel}
           </label>
           <select
             id="automation-form-runtime-mode"
@@ -635,21 +652,21 @@ export const AutomationEditForm: React.FC<AutomationEditFormProps> = ({
             value={values.runtimeMode}
             onChange={(event) => patch({ runtimeMode: event.target.value })}
           >
-            {AUTOMATION_RUNTIME_MODES.map((mode) => (
+            {runtimeModes.map((mode) => (
               <option key={mode.value || 'empty'} value={mode.value}>
                 {mode.label}
               </option>
             ))}
           </select>
           <p className="text-mc-caption text-[var(--foreground-muted)]">
-            新会话按这一档执行权限限制；跟随默认表示沿用 Mac 上的默认档位。
+            {t.permissionModeHint}
           </p>
         </div>
       </div>
 
       <div className="space-y-1">
         <label className={LABEL_CLASS} htmlFor="automation-form-schedule-type">
-          调度类型
+          {t.scheduleTypeLabel}
         </label>
         <select
           id="automation-form-schedule-type"
@@ -657,7 +674,7 @@ export const AutomationEditForm: React.FC<AutomationEditFormProps> = ({
           value={values.scheduleType}
           onChange={(event) => patch({ scheduleType: event.target.value })}
         >
-          {SCHEDULE_TYPE_OPTIONS.map((option) => (
+          {scheduleTypeOptions.map((option) => (
             <option key={option.key} value={option.key}>
               {option.label}
             </option>
@@ -669,7 +686,7 @@ export const AutomationEditForm: React.FC<AutomationEditFormProps> = ({
         {values.scheduleType === 'interval' && (
           <div className="space-y-1">
             <label className={LABEL_CLASS} htmlFor="automation-form-interval">
-              运行间隔
+              {t.intervalLabel}
             </label>
             <select
               id="automation-form-interval"
@@ -679,7 +696,7 @@ export const AutomationEditForm: React.FC<AutomationEditFormProps> = ({
             >
               {intervalOptions.map((minutes) => (
                 <option key={minutes} value={minutes}>
-                  {`${minutes} 分钟`}
+                  {t.intervalMinutes(Number(minutes))}
                 </option>
               ))}
             </select>
@@ -698,20 +715,20 @@ export const AutomationEditForm: React.FC<AutomationEditFormProps> = ({
               className={INPUT_CLASS}
               inputMode="numeric"
               value={values.timeOfDay}
-              placeholder="如 09:30"
+              placeholder={t.timePlaceholder}
               onChange={(event) => patch({ timeOfDay: event.target.value })}
             />
             <p className="text-mc-caption text-[var(--foreground-muted)]">
-              必须两位小时，如 09:00；9:00 会被宿主拒绝。
+              {t.timeHint}
             </p>
           </div>
         )}
 
         {values.scheduleType === 'weekly' && (
           <div className="space-y-1">
-            <span className={LABEL_CLASS}>星期几</span>
+            <span className={LABEL_CLASS}>{t.dayOfWeekLabel}</span>
             <div className="flex flex-wrap gap-1.5">
-              {DAY_OF_WEEK_OPTIONS.map((option) => {
+              {dayOfWeekOptions.map((option) => {
                 const selected = values.dayOfWeek === option.day;
                 return (
                   <button
@@ -736,13 +753,13 @@ export const AutomationEditForm: React.FC<AutomationEditFormProps> = ({
         {values.scheduleType === 'cron' && (
           <div className="space-y-1">
             <label className={LABEL_CLASS} htmlFor="automation-form-cron">
-              Cron 表达式（五个字段）
+              {t.cronLabel}
             </label>
             <input
               id="automation-form-cron"
               className={INPUT_CLASS}
               value={values.cronExpression}
-              placeholder="如 */15 * * * *"
+              placeholder={t.cronPlaceholder}
               onChange={(event) => patch({ cronExpression: event.target.value })}
             />
           </div>
@@ -751,13 +768,13 @@ export const AutomationEditForm: React.FC<AutomationEditFormProps> = ({
         {values.scheduleType === 'once' && (
           <div className="space-y-1">
             <label className={LABEL_CLASS} htmlFor="automation-form-once">
-              执行时间 (YYYY-MM-DD HH:MM)
+              {t.onceDateLabel}
             </label>
             <input
               id="automation-form-once"
               className={INPUT_CLASS}
               value={values.onceDate}
-              placeholder="如 2026-10-20 14:00"
+              placeholder={t.onceDatePlaceholder}
               onChange={(event) => patch({ onceDate: event.target.value })}
             />
           </div>
@@ -766,24 +783,24 @@ export const AutomationEditForm: React.FC<AutomationEditFormProps> = ({
 
       {shouldShowAutomationPreview(supportsPreview, preview) && preview && (
         <div className="space-y-1">
-          <p className={LABEL_CLASS}>预计运行</p>
+          <p className={LABEL_CLASS}>{t.upcomingRunsLabel}</p>
           <div className="space-y-1 text-mc-caption text-[var(--foreground-muted)]">
             {preview.times.length > 0
               ? preview.times.map((time) => <div key={time}>{formatLocalDateTime(new Date(time))}</div>)
-              : '没有即将到来的运行'}
+              : t.noUpcomingRuns}
           </div>
         </div>
       )}
 
       <div className="space-y-1">
         <label className={LABEL_CLASS} htmlFor="automation-form-stop-when">
-          停止条件 (StopWhen)
+          {t.stopWhenLabel}
         </label>
         <input
           id="automation-form-stop-when"
           className={INPUT_CLASS}
           value={values.stopWhen}
-          placeholder="如：所有单元测试均通过，或任务目标达成"
+          placeholder={t.stopWhenPlaceholder}
           onChange={(event) => patch({ stopWhen: event.target.value })}
         />
       </div>
@@ -796,12 +813,12 @@ export const AutomationEditForm: React.FC<AutomationEditFormProps> = ({
             checked={values.enabled}
             onChange={(event) => patch({ enabled: event.target.checked })}
           />
-          启用该自动化
+          {t.enableAutomationLabel}
         </label>
 
         <div className="flex items-center gap-2">
           <label className={`${LABEL_CLASS} whitespace-nowrap`} htmlFor="automation-form-max-failures">
-            最多连续失败
+            {t.maxConsecutiveFailuresLabel}
           </label>
           <input
             id="automation-form-max-failures"
@@ -817,7 +834,7 @@ export const AutomationEditForm: React.FC<AutomationEditFormProps> = ({
 
         <div className="flex items-center gap-2">
           <label className={`${LABEL_CLASS} whitespace-nowrap`} htmlFor="automation-form-max-iterations">
-            最大运行次数（0 = 不限制）
+            {t.maxIterationsLabel}
           </label>
           <input
             id="automation-form-max-iterations"

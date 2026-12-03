@@ -2,11 +2,11 @@ package native
 
 import (
 	_ "embed"
-	"fmt"
 	"runtime"
 	"sync"
 
 	"github.com/egoist/mygo"
+	"mcode/internal/locale"
 )
 
 // TrayOptions 配置系统托盘行为。
@@ -33,7 +33,7 @@ type Tray struct {
 // 菜单项包含："显示窗口"、可选的"设置…"和"检查更新…"、禁用的状态项、分隔线、"退出 MCode"。
 func NewTray(opts TrayOptions) (*Tray, error) {
 	icon := trayIconPNG
-	tip := "正在运行 0 个会话"
+	tip := locale.T("trayRunning", "count", 0)
 	menuless := opts.OnLeftClick != nil && runtime.GOOS != "linux"
 
 	trayOpts := mygo.TrayOptions{
@@ -91,12 +91,28 @@ func (t *Tray) SetRunningCount(n int) {
 			return
 		}
 		t.count = n
-		if !t.menuless {
-			menu := makeTrayMenu(t.opts, n)
-			t.tray.SetMenu(menu)
-		}
-		t.tray.SetToolTip(fmt.Sprintf("正在运行 %d 个会话", n))
+		t.applyLocked()
 	})
+}
+
+// Refresh 在界面语言变化后按当前语言重建菜单与提示。可从任意 goroutine 调用。
+func (t *Tray) Refresh() {
+	mygo.RunOnMain(func() {
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		if t.tray == nil {
+			return
+		}
+		t.applyLocked()
+	})
+}
+
+// applyLocked 按 t.count 更新菜单与 ToolTip，调用方须持锁且 t.tray 非 nil。
+func (t *Tray) applyLocked() {
+	if !t.menuless {
+		t.tray.SetMenu(makeTrayMenu(t.opts, t.count))
+	}
+	t.tray.SetToolTip(locale.T("trayRunning", "count", t.count))
 }
 
 // SetTitle 设置托盘标题（文本）。
@@ -132,7 +148,7 @@ func (t *Tray) Destroy() {
 func makeTrayMenu(opts TrayOptions, n int) *mygo.Menu {
 	items := []*mygo.MenuItem{
 		{
-			Label: "显示窗口",
+			Label: locale.T("trayShowWindow"),
 			Click: func(item *mygo.MenuItem, win *mygo.Window) {
 				if opts.OnShowWindow != nil {
 					opts.OnShowWindow()
@@ -142,7 +158,7 @@ func makeTrayMenu(opts TrayOptions, n int) *mygo.Menu {
 	}
 	if opts.OnOpenSettings != nil {
 		items = append(items, &mygo.MenuItem{
-			Label: "设置…",
+			Label: locale.T("trayOpenSettings"),
 			Click: func(item *mygo.MenuItem, win *mygo.Window) {
 				opts.OnOpenSettings()
 			},
@@ -150,7 +166,7 @@ func makeTrayMenu(opts TrayOptions, n int) *mygo.Menu {
 	}
 	if opts.OnCheckForUpdates != nil {
 		items = append(items, &mygo.MenuItem{
-			Label: "检查更新…",
+			Label: locale.T("trayCheckUpdate"),
 			Click: func(item *mygo.MenuItem, win *mygo.Window) {
 				opts.OnCheckForUpdates()
 			},
@@ -158,12 +174,12 @@ func makeTrayMenu(opts TrayOptions, n int) *mygo.Menu {
 	}
 	items = append(items,
 		&mygo.MenuItem{
-			Label:    fmt.Sprintf("正在运行 %d 个会话", n),
+			Label:    locale.T("trayRunning", "count", n),
 			Disabled: true,
 		},
 		mygo.Separator(),
 		&mygo.MenuItem{
-			Label: "退出 MCode",
+			Label: locale.T("trayQuit"),
 			Click: func(item *mygo.MenuItem, win *mygo.Window) {
 				if opts.OnQuit != nil {
 					opts.OnQuit()

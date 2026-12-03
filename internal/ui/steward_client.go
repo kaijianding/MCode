@@ -5,6 +5,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"mcode/internal/locale"
 )
 
 // stewardDefaultName 是总管的默认名：客户端没给出昵称（或客户端还不支持身份接口）时用它。
@@ -15,16 +17,16 @@ func stewardName(nickname string) string {
 	if name := strings.TrimSpace(nickname); name != "" {
 		return name
 	}
-	return stewardDefaultName
+	return locale.T("tlStewardDefaultName")
 }
 
 // stewardLabel 返回侧栏行上的标签：没有昵称时只显示「总管」，有昵称时显示「昵称 · 总管」。
 func stewardLabel(nickname string) string {
 	name := strings.TrimSpace(nickname)
 	if name == "" {
-		return stewardDefaultName
+		return locale.T("tlStewardDefaultName")
 	}
-	return name + " · 总管"
+	return locale.T("tlStewardLabel", "name", name)
 }
 
 // StewardClient 是总管会话的可选客户端能力：界面用它判断当前客户端能否打开总管会话，
@@ -395,7 +397,7 @@ func (s *chatState) openStewardThread() {
 
 	// 首次创建可能要几十秒，先给一句提示，免得看起来像没反应。
 	nickname, _ := s.stewardIdentity()
-	s.setToast("正在准备" + stewardName(nickname) + "会话…")
+	s.setToast(locale.T("tlStewardPreparingToast", "name", stewardName(nickname)))
 
 	go func() {
 		client, ok := s.stewardClient()
@@ -447,7 +449,7 @@ func (s *chatState) resetStewardThread() {
 	st.mu.Unlock()
 
 	nickname, _ := s.stewardIdentity()
-	s.setToast("正在重开" + stewardName(nickname) + "会话…")
+	s.setToast(locale.T("tlStewardResettingToast", "name", stewardName(nickname)))
 	go func() {
 		id, err := client.ResetStewardThread(context.Background())
 		s.mu.Lock()

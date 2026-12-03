@@ -2,6 +2,9 @@
 // 对应桌面端记忆面板的搜索页（internal/ui/memory_panel_views.go 的 renderMemorySearchTab）。
 
 import React, { useEffect, useRef, useState } from 'react';
+import { useLang, useMessages } from '../i18n/LanguageProvider';
+import { commonMessages } from '../i18n/messages/common';
+import { memoryMessages } from '../i18n/messages/memory';
 import { useMemoryActions, type RemoteMemorySearchEntry } from '../context/remoteMemoryApi';
 import { memoryUnitTypeLabel } from './MemoryCreateForm';
 import { SearchIcon } from './Icons';
@@ -16,11 +19,11 @@ export interface MemorySearchPanelProps {
   projectName?: string;
 }
 
-function formatTime(value: string): string {
-  if (!value) return '时间未知';
+function formatTime(value: string, locale: string, unknownLabel: string): string {
+  if (!value) return unknownLabel;
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleString('zh-CN', {
+  return date.toLocaleString(locale, {
     month: '2-digit',
     day: '2-digit',
     hour: '2-digit',
@@ -32,6 +35,10 @@ export const MemorySearchPanel: React.FC<MemorySearchPanelProps> = ({
   projectID,
   projectName
 }) => {
+  const lang = useLang();
+  const t = useMessages(memoryMessages);
+  const tc = useMessages(commonMessages);
+  const locale = lang === 'zh-Hans' ? 'zh-CN' : 'en-US';
   // 默认只在当前项目里搜；勾掉后跨全部项目（宿主 projectID 为空即全局搜索）。
   const [onlyProject, setOnlyProject] = useState(true);
   const scopeProjectID = onlyProject ? projectID : null;
@@ -68,17 +75,17 @@ export const MemorySearchPanel: React.FC<MemorySearchPanelProps> = ({
       setExpanded({});
     }).catch((err) => {
       if (seq !== seqRef.current) return;
-      setError(err instanceof Error ? err.message : '读取记忆失败');
+      setError(err instanceof Error ? err.message : t.loadMemoriesFailed);
     }).finally(() => {
       if (seq === seqRef.current) setLoading(false);
     });
     return () => { seqRef.current += 1; };
-  }, [listMemories, listSupported, reloadID, searchMemories, searchSupported, submittedQuery]);
+  }, [listMemories, listSupported, reloadID, searchMemories, searchSupported, submittedQuery, t]);
 
   const runSearch = () => {
     const text = query.trim();
     if (!text && !listSupported) {
-      setError('请输入要搜索的关键词');
+      setError(t.enterSearchKeywords);
       setResults(null);
       return;
     }
@@ -86,7 +93,7 @@ export const MemorySearchPanel: React.FC<MemorySearchPanelProps> = ({
     setReloadID((id) => id + 1);
   };
 
-  const scopeHint = projectName ? `只看当前项目（${projectName}）` : '只看当前项目';
+  const scopeHint = projectName ? t.onlyCurrentProjectNamed(projectName) : t.onlyCurrentProject;
   if (!searchSupported && !listSupported) return null;
 
   return (
@@ -102,8 +109,8 @@ export const MemorySearchPanel: React.FC<MemorySearchPanelProps> = ({
           className="settings-input flex-1"
           type="text"
           value={query}
-          placeholder="搜索记忆标题与正文，回车搜索"
-          aria-label="搜索记忆"
+          placeholder={t.searchMemoriesPlaceholder}
+          aria-label={t.searchMemoriesAria}
           onChange={(event) => {
             setQuery(event.target.value);
             if (listSupported && !event.target.value.trim()) setSubmittedQuery('');
@@ -115,7 +122,7 @@ export const MemorySearchPanel: React.FC<MemorySearchPanelProps> = ({
           className="primary-button settings-inline-button shrink-0"
         >
           <SearchIcon className="h-3.5 w-3.5" />
-          搜索
+          {t.searchButton}
         </button>
       </form>}
 
@@ -131,12 +138,12 @@ export const MemorySearchPanel: React.FC<MemorySearchPanelProps> = ({
         </label>
       ) : null}
 
-      {loading && <p className="text-mc-caption text-[var(--foreground-muted)]" role="status">正在读取记忆…</p>}
+      {loading && <p className="text-mc-caption text-[var(--foreground-muted)]" role="status">{t.loadingMemories}</p>}
 
       {error && (
         <div className="settings-error" role="alert">
           {error}{(submittedQuery || listSupported) && (
-            <button type="button" className="secondary-button ms-2" onClick={() => setReloadID((id) => id + 1)}>重试</button>
+            <button type="button" className="secondary-button ms-2" onClick={() => setReloadID((id) => id + 1)}>{tc.retry}</button>
           )}
         </div>
       )}
@@ -144,8 +151,8 @@ export const MemorySearchPanel: React.FC<MemorySearchPanelProps> = ({
       {results !== null && !error && (
         <p className="text-mc-caption text-[var(--foreground-muted)]" role="status">
           {results.length === 0
-            ? searched ? `没有找到与「${searched}」相关的记忆` : '暂无记忆'
-            : `${results.length} 条记忆`}
+            ? searched ? t.noSearchMatches(searched) : t.noMemories
+            : t.memoriesCount(results.length)}
         </p>
       )}
 
@@ -160,10 +167,10 @@ export const MemorySearchPanel: React.FC<MemorySearchPanelProps> = ({
             >
               <div className="flex items-start justify-between gap-2">
                 <h3 className="min-w-0 text-sm font-semibold text-slate-800 dark:text-slate-100 break-words">
-                  {entry.title || '（无标题）'}
+                  {entry.title || t.untitled}
                 </h3>
                 <span className="shrink-0 px-1.5 py-0.5 rounded text-mc-caption bg-slate-100 dark:bg-zinc-800 text-slate-600 dark:text-zinc-300">
-                  {memoryUnitTypeLabel(entry.unitType)}
+                  {memoryUnitTypeLabel(entry.unitType, t)}
                 </span>
               </div>
 
@@ -173,9 +180,9 @@ export const MemorySearchPanel: React.FC<MemorySearchPanelProps> = ({
                 className={`cursor-pointer whitespace-pre-wrap break-words text-xs leading-relaxed text-slate-700 dark:text-slate-300 ${
                   isExpanded ? '' : 'line-clamp-3'
                 }`}
-                title={isExpanded ? '点击收起正文' : '点击展开全文'}
+                title={isExpanded ? t.collapseContentTitle : t.expandContentTitle}
               >
-                {entry.content || '（无正文）'}
+                {entry.content || t.noContent}
               </p>
 
               {labels.length > 0 && (
@@ -192,7 +199,7 @@ export const MemorySearchPanel: React.FC<MemorySearchPanelProps> = ({
               )}
 
               <div className="text-mc-caption text-slate-500 dark:text-zinc-400">
-                {formatTime(entry.createdAt)}
+                {formatTime(entry.createdAt, locale, t.unknownTime)}
               </div>
             </article>
           );

@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"mcode/internal/config"
+	"mcode/internal/locale"
 )
 
 // tailscaleAdminConsoleURL 是 Tailscale 管理台的 DNS 页，开启 MagicDNS 与 HTTPS 证书都在这里。
@@ -213,21 +214,21 @@ func resetRemoteTailscale(st *SettingsState) {
 func remoteTailscaleStateText(status RemoteTailscaleStatus) string {
 	switch status.State {
 	case RemoteTailscaleStarting:
-		return "正在连接 tailnet"
+		return locale.T("setPageRemoteTSConnecting")
 	case RemoteTailscaleLoginRequired:
-		return "等待登录：在浏览器中登录 Tailscale 并授权本机"
+		return locale.T("setPageRemoteTSLoginRequired")
 	case RemoteTailscaleNeedsHTTPS:
-		return "需在 Tailscale 管理台开启 MagicDNS 与 HTTPS Certificates，开启后点重试"
+		return locale.T("setPageRemoteTSNeedsHTTPS")
 	case RemoteTailscaleRunning:
-		return "运行中"
+		return locale.T("setPageRemoteTSRunning")
 	case RemoteTailscaleFailed:
-		return "启动失败"
+		return locale.T("setPageRemoteTSFailed")
 	default:
 		if status.Error != "" {
 			return status.Error
 		}
 		// 服务在跑但节点还没启动时也走到这里；服务本身没起来时后端会把原因放进 Error。
-		return "未连接"
+		return locale.T("setPageRemoteTSDisconnected")
 	}
 }
 
@@ -253,9 +254,9 @@ func remoteTailscaleWhoisDesc(status RemoteTailscaleStatus) string {
 		}
 	}
 	if len(parts) == 0 {
-		return "尚无通过 Tailscale 的连接"
+		return locale.T("setPageRemoteTSNoWhois")
 	}
-	return strings.Join(parts, "，")
+	return strings.Join(parts, locale.T("setPageListSep"))
 }
 
 // renderRemoteCopyButton 渲染复制某个值的小按钮：按钮文字、提示与复制完成后的回执文案
@@ -275,8 +276,9 @@ func renderRemoteCopyButton(c *ui.Context, st *SettingsState, key, label, copied
 
 // renderRemoteTailscaleRetryButton 渲染「重试」按钮：启动失败或拉取失败时再来一次。
 func renderRemoteTailscaleRetryButton(c *ui.Context, busy bool, tooltip string, onClick func()) {
+	retryLabel := locale.T("commonRetry")
 	btn := ui.ButtonBase(c.Key("btn-remote-tailscale-retry")).
-		Label("重试").
+		Label(retryLabel).
 		Tooltip(tooltip).
 		Radius(RadiusSM).
 		Padding(Space1, settingsCompactPadX).
@@ -292,7 +294,7 @@ func renderRemoteTailscaleRetryButton(c *ui.Context, busy bool, tooltip string, 
 		onClick()
 	}
 	btn.Children(func() {
-		ui.Text(c, "重试").FontSize(uiFont(TypeFootnote)).TextColor(ThemeAccent(c))
+		ui.Text(c, retryLabel).FontSize(uiFont(TypeFootnote)).TextColor(ThemeAccent(c))
 	})
 }
 
@@ -301,11 +303,11 @@ var remoteTailscaleSection = settingsSection{
 	ID:    "remote.tailscale",
 	Title: "Tailscale",
 	Rows: append(append(append(append(append(append([]setting{{
-		ID:      "row-remote-tailscale-enabled",
-		Title:   "通过 Tailscale 访问",
-		Aliases: []string{"Tailscale", "tailnet", "HTTPS", "MagicDNS", "节点", "登录"},
-		Control: remoteTailscaleToggleControl{},
-		Visible: remoteTailscaleVisible,
+		ID:       "row-remote-tailscale-enabled",
+		TitleKey: "setPageRemoteTSEnabled",
+		Aliases:  []string{"Tailscale", "tailnet", "HTTPS", "MagicDNS", "节点", "登录"},
+		Control:  remoteTailscaleToggleControl{},
+		Visible:  remoteTailscaleVisible,
 	}}, remoteTailscaleStateSection.Rows...), remoteTailscaleLoginSection.Rows...), remoteTailscaleEntrySection.Rows...), remoteTailscaleWhoisSection.Rows...), remoteTailscaleErrorSection.Rows...), remoteTailscaleNodeSection.Rows...),
 }
 
@@ -314,12 +316,12 @@ var remoteTailscaleStateSection = settingsSection{
 	ID:    "remote.tailscale-state",
 	Title: "",
 	Rows: []setting{{
-		Visible: remoteTailscaleEnabledState,
-		ID:      "row-remote-tailscale-state",
-		Title:   "连接状态",
-		Aliases: []string{"状态", "重试", "管理台", "MagicDNS", "HTTPS Certificates"},
-		Control: remoteTailscaleStateControl{},
-		Status:  remoteTailscaleStateValue,
+		Visible:  remoteTailscaleEnabledState,
+		ID:       "row-remote-tailscale-state",
+		TitleKey: "setPageRemoteTSState",
+		Aliases:  []string{"状态", "重试", "管理台", "MagicDNS", "HTTPS Certificates"},
+		Control:  remoteTailscaleStateControl{},
+		Status:   remoteTailscaleStateValue,
 	}},
 }
 
@@ -328,11 +330,11 @@ var remoteTailscaleErrorSection = settingsSection{
 	ID:    "remote.tailscale-error",
 	Title: "",
 	Rows: []setting{{
-		Visible: remoteTailscaleErrorVisible,
-		ID:      "row-remote-tailscale-error",
-		Title:   "Tailscale 错误",
-		Aliases: []string{"失败", "原因"},
-		Control: remoteValueControl{},
+		Visible:  remoteTailscaleErrorVisible,
+		ID:       "row-remote-tailscale-error",
+		TitleKey: "setPageRemoteTSError",
+		Aliases:  []string{"失败", "原因"},
+		Control:  remoteValueControl{},
 		Status: func(st *SettingsState, _ bool) string {
 			st.mu.Lock()
 			defer st.mu.Unlock()
@@ -346,11 +348,11 @@ var remoteTailscaleLoginSection = settingsSection{
 	ID:    "remote.tailscale-login",
 	Title: "",
 	Rows: []setting{{
-		Visible: remoteTailscaleLoginVisible,
-		ID:      "row-remote-tailscale-login",
-		Title:   "授权链接",
-		Aliases: []string{"登录", "授权", "打开", "复制"},
-		Control: remoteTailscaleLoginControl{},
+		Visible:  remoteTailscaleLoginVisible,
+		ID:       "row-remote-tailscale-login",
+		TitleKey: "setPageRemoteTSAuthLink",
+		Aliases:  []string{"登录", "授权", "打开", "复制"},
+		Control:  remoteTailscaleLoginControl{},
 		Status: func(st *SettingsState, _ bool) string {
 			st.mu.Lock()
 			defer st.mu.Unlock()
@@ -364,11 +366,11 @@ var remoteTailscaleEntrySection = settingsSection{
 	ID:    "remote.tailscale-entry",
 	Title: "",
 	Rows: []setting{{
-		Visible: remoteTailscaleEntryVisible,
-		ID:      "row-remote-tailscale-entry",
-		Title:   "HTTPS 入口",
-		Aliases: []string{"入口", "地址", "复制"},
-		Control: remoteTailscaleEntryControl{},
+		Visible:  remoteTailscaleEntryVisible,
+		ID:       "row-remote-tailscale-entry",
+		TitleKey: "setPageRemoteTLSEntry",
+		Aliases:  []string{"入口", "地址", "复制"},
+		Control:  remoteTailscaleEntryControl{},
 		Status: func(st *SettingsState, _ bool) string {
 			st.mu.Lock()
 			defer st.mu.Unlock()
@@ -382,11 +384,11 @@ var remoteTailscaleWhoisSection = settingsSection{
 	ID:    "remote.tailscale-whois",
 	Title: "",
 	Rows: []setting{{
-		Visible: remoteTailscaleWhoisVisible,
-		ID:      "row-remote-tailscale-whois",
-		Title:   "最近连接",
-		Aliases: []string{"设备", "账号", "节点"},
-		Control: remoteValueControl{},
+		Visible:  remoteTailscaleWhoisVisible,
+		ID:       "row-remote-tailscale-whois",
+		TitleKey: "setPageRemoteTSRecent",
+		Aliases:  []string{"设备", "账号", "节点"},
+		Control:  remoteValueControl{},
 		Status: func(st *SettingsState, _ bool) string {
 			st.mu.Lock()
 			defer st.mu.Unlock()
@@ -397,22 +399,23 @@ var remoteTailscaleWhoisSection = settingsSection{
 
 // remoteTailscaleNodeSection 是节点名称与重置节点；服务没跑时重置按钮不可用。
 var remoteTailscaleNodeSection = settingsSection{
-	ID:    "remote.tailscale-node",
-	Title: "Tailscale 节点",
+	ID:        "remote.tailscale-node",
+	Title:     "Tailscale 节点",
+	TitleFunc: func(*SettingsState) string { return locale.T("setPageRemoteTSNodeSec") },
 	Rows: []setting{
 		{
-			ID:      "row-remote-tailscale-hostname",
-			Title:   "节点名称",
-			Aliases: []string{"hostname", "设备名", "mcode"},
-			Control: remoteTailscaleHostnameControl{},
-			Status:  remoteTailscaleHostnameStatus,
+			ID:       "row-remote-tailscale-hostname",
+			TitleKey: "setPageRemoteTSHostname",
+			Aliases:  []string{"hostname", "设备名", "mcode"},
+			Control:  remoteTailscaleHostnameControl{},
+			Status:   remoteTailscaleHostnameStatus,
 		},
 		{
-			ID:      "row-remote-tailscale-reset",
-			Title:   "重置节点",
-			Aliases: []string{"重置", "退出 tailnet", "删除节点"},
-			Control: remoteTailscaleResetControl{},
-			Status:  remoteTailscaleResetStatus,
+			ID:       "row-remote-tailscale-reset",
+			TitleKey: "setPageRemoteTSReset",
+			Aliases:  []string{"重置", "退出 tailnet", "删除节点"},
+			Control:  remoteTailscaleResetControl{},
+			Status:   remoteTailscaleResetStatus,
 		},
 	},
 }
@@ -533,9 +536,10 @@ func (remoteTailscaleStateControl) render(c *ui.Context, st *SettingsState, s se
 
 	ui.Row(c.Key("row-remote-tailscale-state-actions")).Gap(Space3).AlignItems(ui.Center).Children(func() {
 		if status.State == RemoteTailscaleNeedsHTTPS {
+			consoleLabel := locale.T("setPageRemoteTSOpenConsole")
 			btn := ui.ButtonBase(c.Key("btn-remote-tailscale-console")).
-				Label("打开管理台").
-				Tooltip("打开 Tailscale 管理台的 DNS 页").
+				Label(consoleLabel).
+				Tooltip(locale.T("setPageRemoteTSOpenConsoleTip")).
 				Radius(RadiusSM).
 				Padding(Space1, settingsCompactPadX).
 				Background(ThemeHover(c))
@@ -547,19 +551,19 @@ func (remoteTailscaleStateControl) render(c *ui.Context, st *SettingsState, s se
 				c.OpenURL(tailscaleAdminConsoleURL)
 			}
 			btn.Children(func() {
-				ui.Text(c, "打开管理台").FontSize(uiFont(TypeFootnote)).TextColor(ThemeAccent(c))
+				ui.Text(c, consoleLabel).FontSize(uiFont(TypeFootnote)).TextColor(ThemeAccent(c))
 			})
 		}
 
 		switch {
 		case status.State == RemoteTailscaleNeedsHTTPS || status.State == RemoteTailscaleFailed:
 			// 失败与待开启 HTTPS 都能只靠再次启用重试：后者先去管理台打开开关，回来再点。
-			renderRemoteTailscaleRetryButton(c, busy, "重新启动内嵌 Tailscale 节点", func() {
+			renderRemoteTailscaleRetryButton(c, busy, locale.T("setPageRemoteTSRetryStartTip"), func() {
 				setRemoteTailscaleEnabled(st, true)
 			})
 		case status.State == "" && errText != "":
 			// 首次拉取状态就失败：状态为空串，重试等于再拉一次。
-			renderRemoteTailscaleRetryButton(c, busy, "重新拉取 Tailscale 节点状态", func() {
+			renderRemoteTailscaleRetryButton(c, busy, locale.T("setPageRemoteTSRetryFetchTip"), func() {
 				loadRemoteTailscaleStatus(st)
 			})
 		}
@@ -580,9 +584,10 @@ func (remoteTailscaleLoginControl) render(c *ui.Context, st *SettingsState, s se
 	}
 
 	ui.Row(c.Key("row-remote-tailscale-login-actions")).Gap(Space3).AlignItems(ui.Center).Children(func() {
+		openAuthLabel := locale.T("setPageRemoteTSOpenAuth")
 		openBtn := ui.ButtonBase(c.Key("btn-remote-tailscale-login-open")).
-			Label("打开授权页").
-			Tooltip("在浏览器中打开 Tailscale 授权页").
+			Label(openAuthLabel).
+			Tooltip(locale.T("setPageRemoteTSOpenAuthTip")).
 			Radius(RadiusSM).
 			Padding(Space1, settingsCompactPadX).
 			Background(ThemeHover(c))
@@ -594,10 +599,10 @@ func (remoteTailscaleLoginControl) render(c *ui.Context, st *SettingsState, s se
 			c.OpenURL(authURL)
 		}
 		openBtn.Children(func() {
-			ui.Text(c, "打开授权页").FontSize(uiFont(TypeFootnote)).TextColor(ThemeAccent(c))
+			ui.Text(c, openAuthLabel).FontSize(uiFont(TypeFootnote)).TextColor(ThemeAccent(c))
 		})
 
-		renderRemoteCopyButton(c, st, "btn-remote-tailscale-login-copy", "复制链接", "已复制链接", "复制授权链接", authURL, copiedKey, copiedAt)
+		renderRemoteCopyButton(c, st, "btn-remote-tailscale-login-copy", locale.T("setPageRemoteTSCopyAuthLink"), locale.T("setPageRemoteCopiedLink"), locale.T("setPageRemoteTSCopyAuthLinkTip"), authURL, copiedKey, copiedAt)
 	})
 }
 
@@ -615,7 +620,7 @@ func (remoteTailscaleEntryControl) render(c *ui.Context, st *SettingsState, s se
 	}
 	// 可见文字与 a11y Label 都写成「复制入口」：局域网区块的复制按钮也叫「复制」，
 	// 同名会让 tt.Find 命中上面那个按钮，这里必须保持唯一。
-	renderRemoteCopyButton(c, st, "btn-remote-tailscale-copy-entry", "复制入口", "已复制入口", "复制 HTTPS 入口", entryURL, copiedKey, copiedAt)
+	renderRemoteCopyButton(c, st, "btn-remote-tailscale-copy-entry", locale.T("setPageRemoteTSCopyEntry"), locale.T("setPageRemoteTSCopiedEntry"), locale.T("setPageRemoteTLSCopyEntry"), entryURL, copiedKey, copiedAt)
 }
 
 // remoteTailscaleHostnameControl 是 tailnet 里的节点名，非法输入只提示、不落盘。
@@ -672,9 +677,10 @@ func (remoteTailscaleResetControl) render(c *ui.Context, st *SettingsState, s se
 
 	// Label 用行内按钮文字「重置」而不是行标题「重置节点」：
 	// 行标题是普通文本、点了没有任何作用，同名会让 tt.Find 命中标题。
+	resetLabel := locale.T("setPageReset")
 	btn := ui.ButtonBase(c.Key("btn-remote-tailscale-reset")).
-		Label("重置").
-		Tooltip("退出 tailnet 并删除本机节点状态").
+		Label(resetLabel).
+		Tooltip(locale.T("setPageRemoteTSResetTip")).
 		Radius(RadiusSM).
 		Padding(Space1, settingsCompactPadX).
 		Background(ThemeHover(c))
@@ -692,7 +698,7 @@ func (remoteTailscaleResetControl) render(c *ui.Context, st *SettingsState, s se
 		st.invalidate()
 	}
 	btn.Children(func() {
-		ui.Text(c, "重置").FontSize(uiFont(TypeFootnote)).TextColor(ThemeDanger(c))
+		ui.Text(c, resetLabel).FontSize(uiFont(TypeFootnote)).TextColor(ThemeDanger(c))
 	})
 
 	if resetConfirm {
@@ -707,7 +713,7 @@ func remoteTailscaleResetStatus(st *SettingsState, _ bool) string {
 	if remoteRunningState(st) {
 		return ""
 	}
-	return "需先启动远程控制服务"
+	return locale.T("setPageRemoteTSNeedService")
 }
 
 // renderRemoteTailscaleResetConfirmModal 渲染重置节点前的确认框。
@@ -722,12 +728,12 @@ func renderRemoteTailscaleResetConfirmModal(c *ui.Context, st *SettingsState) {
 		Key:             modalDragRemoteTailscaleReset,
 		Open:            true,
 		Tone:            ConfirmDanger,
-		Title:           "重置 Tailscale 节点？",
-		Body:            "本机会退出 tailnet 并删除节点状态，HTTPS 入口随之下线；下次开启需要重新在浏览器中授权。",
-		ConfirmLabel:    "重置节点",
-		ConfirmA11y:     "确认重置 Tailscale 节点",
-		CancelLabel:     "取消",
-		CancelA11y:      "取消重置 Tailscale 节点",
+		Title:           locale.T("setPageRemoteTSResetConfirmTitle"),
+		Body:            locale.T("setPageRemoteTSResetConfirmBody"),
+		ConfirmLabel:    locale.T("setPageRemoteTSReset"),
+		ConfirmA11y:     locale.T("setPageRemoteTSResetConfirmA11y"),
+		CancelLabel:     locale.T("commonCancel"),
+		CancelA11y:      locale.T("setPageRemoteTSResetCancelA11y"),
 		CancelAutoFocus: true,
 		OnConfirm: func() {
 			st.mu.Lock()
@@ -748,7 +754,7 @@ func applyRemoteTailscaleHostname(st *SettingsState, hostname string) {
 	hostname = strings.TrimSpace(hostname)
 	if hostname != "" && !config.ValidTailscaleHostname(hostname) {
 		st.mu.Lock()
-		st.remote.tailscaleHostnameErr = remoteTailscaleHostnameErrText
+		st.remote.tailscaleHostnameErr = locale.T("setPageRemoteTSHostnameErr")
 		st.mu.Unlock()
 		st.invalidate()
 		return

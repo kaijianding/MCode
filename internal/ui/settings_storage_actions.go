@@ -2,8 +2,9 @@ package mcodeui
 
 import (
 	"context"
-	"fmt"
 	"time"
+
+	"mcode/internal/locale"
 )
 
 const (
@@ -128,7 +129,7 @@ func runStorageClean(st *SettingsState, client Client, ps *storagePageState, gen
 	st.mu.Unlock()
 
 	if freed > 0 || err == nil {
-		st.setToast(fmt.Sprintf("已移到废纸篓，释放 %s", formatFileSize(freed)))
+		st.setToast(locale.T("setExtStorageTrashedToast", "size", formatFileSize(freed)))
 	} else {
 		st.invalidate()
 	}

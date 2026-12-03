@@ -3,6 +3,9 @@ import { SheetFrame } from './sheet/SheetFrame';
 // 算法与桌面端 internal/ui/kanban.go 的 goalOutputs 一致，只取看板快照，不新增 RPC。
 
 import React, { useMemo } from 'react';
+import { useMessages } from '../i18n/LanguageProvider';
+import { commonMessages } from '../i18n/messages/common';
+import { componentsMessages } from '../i18n/messages/components';
 import type { Goal, KanbanDisplayColumn, TaskItem } from '../types/contract';
 import { taskStatusLabel, taskStatusToneClass } from '../utils/taskStatus';
 import { XMarkIcon } from './Icons';
@@ -74,16 +77,18 @@ export const GoalOutputsSheet: React.FC<GoalOutputsSheetProps> = ({
   onOpenTask,
   onClose
 }) => {
+  const t = useMessages(componentsMessages);
+  const tc = useMessages(commonMessages);
   const outputs = useMemo(() => goalOutputs(tasks, goal.id), [tasks, goal.id]);
   const doneCount = useMemo(() => outputs.filter((out) => out.task.status === 'done').length, [outputs]);
   const title = goal.title || goal.prompt;
 
   return (
-    <SheetFrame onRequestClose={onClose} size="bare" cardClassName="settings-sheet flex flex-col outline-none w-full max-w-full min-w-0 overflow-x-hidden" ariaLabel="目标产物">
+    <SheetFrame onRequestClose={onClose} size="bare" cardClassName="settings-sheet flex flex-col outline-none w-full max-w-full min-w-0 overflow-x-hidden" ariaLabel={t.goalOutputsTitle}>
         <div className="sheet-handle shrink-0" aria-hidden="true" />
         <div className="flex shrink-0 items-start justify-between gap-3 min-w-0 w-full">
           <div className="min-w-0 flex-1">
-            <p className="eyebrow truncate">目标产物</p>
+            <p className="eyebrow truncate">{t.goalOutputsTitle}</p>
             {title && (
               <h2 className="mt-1 break-words [overflow-wrap:anywhere] text-headline font-bold text-foreground">
                 {title}
@@ -95,14 +100,14 @@ export const GoalOutputsSheet: React.FC<GoalOutputsSheetProps> = ({
               </p>
             )}
           </div>
-          <button type="button" onClick={onClose} aria-label="关闭" title="关闭" className="icon-button shrink-0">
+          <button type="button" onClick={onClose} aria-label={tc.close} title={tc.close} className="icon-button shrink-0">
             <XMarkIcon className="h-4 w-4" />
           </button>
         </div>
 
         <div className="mt-4 min-h-0 flex-1 space-y-2 overflow-y-auto overflow-x-hidden min-w-0 max-w-full w-full">
           {outputs.length === 0 ? (
-            <p className="py-6 text-center text-sm text-muted">该目标暂无任务产出</p>
+            <p className="py-6 text-center text-sm text-muted">{t.noGoalOutputs}</p>
           ) : (
             outputs.map((out) => (
               <article
@@ -116,7 +121,7 @@ export const GoalOutputsSheet: React.FC<GoalOutputsSheetProps> = ({
                     onClick={() => onOpenTask(out.task)}
                   >
                     <h3 className="truncate text-sm font-medium text-foreground">
-                      {out.task.title || '未命名任务'}
+                      {out.task.title || t.unnamedTask}
                     </h3>
                   </button>
                   <span className={`shrink-0 rounded bg-border-subtle px-1.5 py-0.5 text-mc-caption font-medium ${taskStatusToneClass(out.task) || 'text-muted'}`}>
@@ -126,9 +131,9 @@ export const GoalOutputsSheet: React.FC<GoalOutputsSheetProps> = ({
                     type="button"
                     className="shrink-0 text-mc-caption text-primary hover:underline"
                     onClick={() => onOpenTask(out.task)}
-                    aria-label={`打开任务 ${out.task.title || '未命名任务'}`}
+                    aria-label={t.openTaskAria(out.task.title || t.unnamedTask)}
                   >
-                    {out.hasDiff ? '查看 Diff' : '查看'}
+                    {out.hasDiff ? t.viewDiff : t.view}
                   </button>
                 </div>
                 {out.summary !== '' && (
@@ -141,10 +146,10 @@ export const GoalOutputsSheet: React.FC<GoalOutputsSheetProps> = ({
 
         <div className="mt-3 flex shrink-0 items-center gap-2">
           <p className="min-w-0 flex-1 text-mc-caption text-muted">
-            {outputs.length} 项任务 · 已完成 {doneCount} 项
+            {t.goalOutputsCount(outputs.length, doneCount)}
           </p>
           <button type="button" className="secondary-button shrink-0 px-3 text-xs" onClick={onClose}>
-            关闭
+            {tc.close}
           </button>
         </div>
       </SheetFrame>

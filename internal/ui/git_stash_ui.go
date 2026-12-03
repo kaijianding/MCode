@@ -9,6 +9,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/git"
+	"mcode/internal/locale"
 )
 
 // modalDragGitStash 是「贮藏列表」弹窗的拖拽 key。
@@ -111,7 +112,7 @@ func (f *gitStashDialog) fetchStashEntries() {
 	if !ok {
 		st.mu.Lock()
 		st.loading = false
-		st.err = "当前客户端不支持贮藏列表"
+		st.err = locale.T("gitStashListUnsupported")
 		st.mu.Unlock()
 		f.invalidate()
 		return
@@ -145,7 +146,7 @@ func (f *gitStashDialog) fetchStashEntries() {
 		st.loading = false
 		st.cancel = nil
 		if err != nil {
-			st.err = "读取贮藏列表失败: " + err.Error()
+			st.err = locale.T("gitStashListFailed", "err", err.Error())
 		} else {
 			st.entries = entries
 			st.err = ""
@@ -155,8 +156,22 @@ func (f *gitStashDialog) fetchStashEntries() {
 	}()
 }
 
+func gitStashFailMessage(action string, err error) string {
+	msg := err.Error()
+	switch action {
+	case "apply":
+		return locale.T("gitStashApplyFailed", "err", msg)
+	case "pop":
+		return locale.T("gitStashPopFailed", "err", msg)
+	case "drop":
+		return locale.T("gitStashDropFailed", "err", msg)
+	default:
+		return locale.T("gitStashFailed", "err", msg)
+	}
+}
+
 // runStashOp 在后台执行一条贮藏操作，成功后刷新贮藏列表与 Git 状态。
-func (f *gitStashDialog) runStashOp(name, doneToast string, op func(ctx context.Context) error) {
+func (f *gitStashDialog) runStashOp(action, doneToast string, op func(context.Context) error) {
 	if f == nil {
 		return
 	}
@@ -166,8 +181,8 @@ func (f *gitStashDialog) runStashOp(name, doneToast string, op func(ctx context.
 		st.mu.Unlock()
 		return
 	}
-	if name != "删除贮藏" && f.s.isThreadRunning(f.threadID) {
-		st.err = "Agent 正在修改此工作区"
+	if action != "drop" && f.s.isThreadRunning(f.threadID) {
+		st.err = locale.T("gitAgentBusy")
 		st.mu.Unlock()
 		f.invalidate()
 		return
@@ -180,7 +195,7 @@ func (f *gitStashDialog) runStashOp(name, doneToast string, op func(ctx context.
 	st.seq++
 	seq := st.seq
 	st.loading = false
-	st.busy = name
+	st.busy = action
 	st.err = ""
 	st.confirmAt = -1
 	st.mu.Unlock()
@@ -203,7 +218,7 @@ func (f *gitStashDialog) runStashOp(name, doneToast string, op func(ctx context.
 		st.cancel = nil
 		st.busy = ""
 		if err != nil {
-			st.err = name + "失败: " + err.Error()
+			st.err = gitStashFailMessage(action, err)
 		}
 		st.mu.Unlock()
 		if err != nil {
@@ -220,7 +235,7 @@ func (f *gitStashDialog) pushStash() {
 		return
 	}
 	message := strings.TrimSpace(f.message)
-	f.runStashOp("贮藏", "已贮藏改动", func(ctx context.Context) error {
+	f.runStashOp("push", locale.T("gitStashPushed"), func(ctx context.Context) error {
 		return client.GitStashPush(ctx, f.threadID, message)
 	})
 }
@@ -232,7 +247,7 @@ func (f *gitStashDialog) applyStash(index int) {
 		return
 	}
 	threadID := f.threadID
-	f.runStashOp("应用贮藏", "已应用贮藏", func(ctx context.Context) error {
+	f.runStashOp("apply", locale.T("gitStashApplied"), func(ctx context.Context) error {
 		return client.GitStashApply(ctx, threadID, index)
 	})
 }
@@ -244,7 +259,7 @@ func (f *gitStashDialog) popStash(index int) {
 		return
 	}
 	threadID := f.threadID
-	f.runStashOp("弹出贮藏", "已弹出贮藏", func(ctx context.Context) error {
+	f.runStashOp("pop", locale.T("gitStashPopped"), func(ctx context.Context) error {
 		return client.GitStashPopAt(ctx, threadID, index)
 	})
 }
@@ -256,7 +271,7 @@ func (f *gitStashDialog) dropStash(index int) {
 		return
 	}
 	threadID := f.threadID
-	f.runStashOp("删除贮藏", "已删除贮藏", func(ctx context.Context) error {
+	f.runStashOp("drop", locale.T("gitStashDropped"), func(ctx context.Context) error {
 		return client.GitStashDrop(ctx, threadID, index)
 	})
 }
@@ -314,7 +329,7 @@ func renderGitStashDialog(c *ui.Context, f *gitStashDialog) {
 			Children(func() {
 				// 标题行同时是弹窗的拖拽把手。
 				modalDragHandle(c, modalDragGitStash, ui.Row(c.Key("modal-git-stash-title-row")).FillWidth().AlignItems(ui.Center).Children(func() {
-					ui.Text(c, "贮藏列表").
+					ui.Text(c, locale.T("gitStashListTitle")).
 						FontSize(uiFont(TypeTitle)).
 						FontWeight(600).
 						TextColor(ThemePrimaryText(c))
@@ -325,18 +340,18 @@ func renderGitStashDialog(c *ui.Context, f *gitStashDialog) {
 				}))
 
 				ui.Row(c.Key("modal-git-stash-create")).FillWidth().Gap(Space2).AlignItems(ui.Center).Children(func() {
-					TextField(c, TextFieldProps{Key: "modal-git-stash-message", Value: &f.message, Label: "贮藏信息", Placeholder: "贮藏信息", FillWidth: true})
+					TextField(c, TextFieldProps{Key: "modal-git-stash-message", Value: &f.message, Label: locale.T("gitStashMessage"), Placeholder: locale.T("gitStashMessage"), FillWidth: true})
 					_, supported := f.s.client.(gitStashPushClient)
 					running := f.s.isThreadRunning(f.threadID)
 					tip := ""
 					if !supported {
-						tip = "当前客户端不支持创建贮藏"
+						tip = locale.T("gitStashPushUnsupported")
 					} else if running {
-						tip = "Agent 正在修改此工作区"
+						tip = locale.T("gitAgentBusy")
 					} else if busy != "" {
-						tip = "Git 操作进行中"
+						tip = locale.T("gitOpInProgress")
 					}
-					Button(c, ButtonOpts{Key: "modal-git-stash-push", Text: "贮藏", Variant: ButtonPrimary, Disabled: !supported || running || busy != "", Tooltip: tip, OnClick: f.pushStash})
+					Button(c, ButtonOpts{Key: "modal-git-stash-push", Text: locale.T("gitStash"), Variant: ButtonPrimary, Disabled: !supported || running || busy != "", Tooltip: tip, OnClick: f.pushStash})
 				})
 
 				switch {
@@ -345,10 +360,10 @@ func renderGitStashDialog(c *ui.Context, f *gitStashDialog) {
 						Gap(Space2).
 						AlignItems(ui.Center).
 						Children(func() {
-							LoadingIndicator(c, nil, "正在读取贮藏列表…", IconSM)
+							LoadingIndicator(c, nil, locale.T("gitStashLoading"), IconSM)
 						})
 				case len(entries) == 0:
-					ui.Text(c, "这个仓库还没有贮藏记录").
+					ui.Text(c, locale.T("gitStashEmpty")).
 						FontSize(uiFont(TypeBody)).
 						TextColor(ThemeSecondaryText(c))
 				default:
@@ -370,7 +385,7 @@ func renderGitStashDialog(c *ui.Context, f *gitStashDialog) {
 					Children(func() {
 						Button(c, ButtonOpts{
 							Key:      "modal-git-stash-refresh",
-							Text:     "刷新",
+							Text:     locale.T("gitRefresh"),
 							Variant:  ButtonSecondary,
 							Disabled: loading || busy != "",
 							OnClick: func() {
@@ -379,7 +394,7 @@ func renderGitStashDialog(c *ui.Context, f *gitStashDialog) {
 						})
 						Button(c, ButtonOpts{
 							Key:     "modal-git-stash-close",
-							Text:    "关闭",
+							Text:    locale.T("commonClose"),
 							Variant: ButtonPrimary,
 							OnClick: func() {
 								f.closeStashDialog()
@@ -448,7 +463,7 @@ func renderGitStashRow(c *ui.Context, f *gitStashDialog, entry git.StashEntry, b
 			if confirming {
 				Button(c, ButtonOpts{
 					Key:      key + "-confirm",
-					Text:     "确认删除",
+					Text:     locale.T("gitConfirmDelete"),
 					Variant:  ButtonDanger,
 					Disabled: disabled,
 					OnClick: func() {
@@ -457,7 +472,7 @@ func renderGitStashRow(c *ui.Context, f *gitStashDialog, entry git.StashEntry, b
 				})
 				Button(c, ButtonOpts{
 					Key:      key + "-cancel",
-					Text:     "取消",
+					Text:     locale.T("commonCancel"),
 					Variant:  ButtonSecondary,
 					Disabled: disabled,
 					OnClick: func() {
@@ -470,11 +485,11 @@ func renderGitStashRow(c *ui.Context, f *gitStashDialog, entry git.StashEntry, b
 			running := f.s.isThreadRunning(f.threadID)
 			tip := ""
 			if running {
-				tip = "Agent 正在修改此工作区"
+				tip = locale.T("gitAgentBusy")
 			}
 			Button(c, ButtonOpts{
 				Key:      key + "-apply",
-				Text:     "应用",
+				Text:     locale.T("gitStashApply"),
 				Variant:  ButtonSecondary,
 				Disabled: disabled || running,
 				Tooltip:  tip,
@@ -484,7 +499,7 @@ func renderGitStashRow(c *ui.Context, f *gitStashDialog, entry git.StashEntry, b
 			})
 			Button(c, ButtonOpts{
 				Key:      key + "-pop",
-				Text:     "弹出",
+				Text:     locale.T("gitStashPop"),
 				Variant:  ButtonSecondary,
 				Disabled: disabled || running,
 				Tooltip:  tip,
@@ -494,7 +509,7 @@ func renderGitStashRow(c *ui.Context, f *gitStashDialog, entry git.StashEntry, b
 			})
 			Button(c, ButtonOpts{
 				Key:      key + "-drop",
-				Text:     "删除",
+				Text:     locale.T("commonDelete"),
 				Variant:  ButtonDanger,
 				Disabled: disabled,
 				OnClick: func() {
@@ -512,7 +527,7 @@ func gitStashEntryMeta(entry git.StashEntry) string {
 	}
 	parts := []string{ref}
 	if branch := strings.TrimSpace(entry.Branch); branch != "" {
-		parts = append(parts, "分支 "+branch)
+		parts = append(parts, locale.T("gitBranchNamed", "branch", branch))
 	}
 	if rel := formatRelativeTime(entry.CreatedAt); rel != "" {
 		parts = append(parts, rel)

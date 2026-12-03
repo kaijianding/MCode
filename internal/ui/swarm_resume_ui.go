@@ -2,11 +2,11 @@ package mcodeui
 
 import (
 	"context"
-	"fmt"
 	"sync"
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
 )
 
 // 续跑横幅：MCode 重启会打断正在跑的 Swarm 子代理，重开工程后这些 bee 处于「已中断」状态，
@@ -49,7 +49,7 @@ func swarmInterruptedBannerTitle(interrupted int) string {
 	if interrupted <= 0 {
 		return ""
 	}
-	return fmt.Sprintf("有 %d 个子代理或排队任务在 MCode 重启时被中断", interrupted)
+	return locale.T("swmInterruptedBanner", "count", interrupted)
 }
 
 // renderSwarmInterruptedBanner 在 bee 列表上方渲染续跑横幅；没有中断条目时不占布局。
@@ -90,10 +90,10 @@ func renderSwarmInterruptedBanner(c *ui.Context, s *chatState, leadThreadID stri
 				TextColor(ThemePrimaryText(c)).
 				MaxLines(2)
 			ui.Row(c.Key(key + "-actions")).Gap(Space3).AlignItems(ui.Center).Children(func() {
-				renderApprovalButton(c, key+"-resume", "继续运行", "让这些子代理接着把中断的任务做完", true, busy, func() {
+				renderApprovalButton(c, key+"-resume", locale.T("swmResumeAction"), locale.T("swmResumeTip"), true, busy, func() {
 					resumeInterruptedSwarm(s, leadID)
 				})
-				renderApprovalButton(c, key+"-dismiss", "放弃", "放弃后这些任务不会再自动续跑", false, busy, func() {
+				renderApprovalButton(c, key+"-dismiss", locale.T("swmDiscard"), locale.T("swmResumeDismissTip"), false, busy, func() {
 					dismissInterruptedSwarm(s, leadID)
 				})
 			})
@@ -118,9 +118,9 @@ func resumeInterruptedSwarm(s *chatState, leadID string) {
 		n, err := client.ResumeInterruptedSwarm(ctx, lid)
 		setSwarmResumeBusy(s, false)
 		if err != nil {
-			s.setToast("续跑失败: " + err.Error())
+			s.setToast(locale.T("swmErrResume", "err", err.Error()))
 		} else {
-			s.setToast(fmt.Sprintf("已继续 %d 个子代理", n))
+			s.setToast(locale.T("swmResumedToast", "count", n))
 		}
 		s.refreshSwarm()
 		s.invalidate()
@@ -145,9 +145,9 @@ func dismissInterruptedSwarm(s *chatState, leadID string) {
 		n, err := client.DismissInterruptedSwarm(ctx, lid)
 		setSwarmResumeBusy(s, false)
 		if err != nil {
-			s.setToast("放弃续跑失败: " + err.Error())
+			s.setToast(locale.T("swmErrDismissResume", "err", err.Error()))
 		} else {
-			s.setToast(fmt.Sprintf("已放弃 %d 个待续跑任务", n))
+			s.setToast(locale.T("swmDismissedResumeToast", "count", n))
 		}
 		s.refreshSwarm()
 		s.invalidate()

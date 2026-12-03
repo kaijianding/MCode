@@ -3,6 +3,10 @@ import { previewToolOutput } from './timeline/previewLines';
 import { fetchToolOutput, needsToolOutputFetch } from './timeline/toolOutputFetch';
 import { useRemoteCall } from '../context/useRemoteCall';
 import { SheetFrame } from './sheet/SheetFrame';
+import { msg } from '../i18n';
+import { useMessages } from '../i18n/LanguageProvider';
+import { commonMessages } from '../i18n/messages/common';
+import { componentsMessages } from '../i18n/messages/components';
 import { useCommandActivity } from '../hooks/useCommandActivity';
 import { CommandActivityView } from './timeline/CommandActivityView';
 import type { CommandActivityState } from '../utils/commandActivity';
@@ -183,38 +187,40 @@ interface ErrorKindInfo {
 }
 
 // 后端上报的失败类别（errKind）对应的标题与一句处理提示；未知或空值回落到原有「错误提示」。
-const ERROR_KIND_INFO: Record<string, ErrorKindInfo> = {
-  auth_required: {
-    icon: 'lock',
-    title: '需要登录',
-    hint: '请在 Mac 端终端重新登录该 CLI 后再发送。'
-  },
-  rate_limited: {
-    icon: 'clock',
-    title: '额度或限流',
-    hint: '请求被限流或额度已用完，稍等片刻后重试。'
-  },
-  context_exhausted: {
-    icon: 'document',
-    title: '上下文已满',
-    hint: '建议压缩上下文或新开一个会话。'
-  },
-  max_turns: {
-    icon: 'refresh',
-    title: '达到最大轮数',
-    hint: '本轮已达单轮最大往返次数，可以继续发送消息。'
-  },
-  cancelled: {
-    icon: 'stop',
-    title: '已取消',
-    hint: '本轮已被取消，可以重新发送。'
-  },
-  api_error: {
-    icon: 'error',
-    title: '接口错误',
-    hint: '接口调用失败，稍后可重试。'
-  }
-};
+function getErrorKindInfo(t = msg(componentsMessages)): Record<string, ErrorKindInfo> {
+  return {
+    auth_required: {
+      icon: 'lock',
+      title: t.errAuthTitle,
+      hint: t.errAuthHint
+    },
+    rate_limited: {
+      icon: 'clock',
+      title: t.errRateLimitTitle,
+      hint: t.errRateLimitHint
+    },
+    context_exhausted: {
+      icon: 'document',
+      title: t.errContextFullTitle,
+      hint: t.errContextFullHint
+    },
+    max_turns: {
+      icon: 'refresh',
+      title: t.errMaxTurnsTitle,
+      hint: t.errMaxTurnsHint
+    },
+    cancelled: {
+      icon: 'stop',
+      title: t.errCancelledTitle,
+      hint: t.errCancelledHint
+    },
+    api_error: {
+      icon: 'error',
+      title: t.errApiTitle,
+      hint: t.errApiHint
+    }
+  };
+}
 
 function renderErrorKindIcon(icon: ErrorKindIconKey): React.ReactNode {
   const cls = 'w-3.5 h-3.5 shrink-0';
@@ -258,10 +264,13 @@ function renderErrorKindIcon(icon: ErrorKindIconKey): React.ReactNode {
   }
 }
 
-function errorKindInfo(errKind?: string | null): ErrorKindInfo | null {
+function errorKindInfo(
+  errKind?: string | null,
+  t = msg(componentsMessages)
+): ErrorKindInfo | null {
   const key = (errKind ?? '').trim().toLowerCase();
   if (!key) return null;
-  return ERROR_KIND_INFO[key] ?? null;
+  return getErrorKindInfo(t)[key] ?? null;
 }
 
 function messageCardClass(message: ThreadMessage): string {
@@ -294,6 +303,7 @@ export const MarkdownContent: React.FC<{ text: string; prefix?: string }> = ({ t
 };
 
 const WorkEntryOutput: React.FC<{ text: string; highlight?: MarkdownHighlight; math: boolean; preview: boolean; threadID: string; messageID: string; outputBytes?: number }> = ({ text, highlight, math, preview, threadID, messageID, outputBytes }) => {
+  const t = useMessages(componentsMessages);
   const { call } = useRemoteCall();
   const [expanded, setExpanded] = React.useState(false);
   const [loading, setLoading] = React.useState(false);
@@ -316,7 +326,7 @@ const WorkEntryOutput: React.FC<{ text: string; highlight?: MarkdownHighlight; m
   };
   return <>
     <MarkdownView text={preview ? result.text : displayedText} highlight={highlight} math={math} />
-    {expandable && <button type="button" disabled={loading} onClick={() => void toggle()} className="px-2 py-1 text-xs text-[var(--primary)] hover:underline disabled:opacity-50">{loading ? '加载中' : expanded ? '收起' : result.hidden > 0 ? `展开 ${result.hidden} 行` : '展开全文'}</button>}
+    {expandable && <button type="button" disabled={loading} onClick={() => void toggle()} className="px-2 py-1 text-xs text-[var(--primary)] hover:underline disabled:opacity-50">{loading ? t.loadingShort : expanded ? t.collapseLabel : result.hidden > 0 ? t.expandHiddenLines(result.hidden) : t.expandFullText}</button>}
   </>;
 };
 
@@ -349,6 +359,8 @@ const MessageCopyMenu: React.FC<MessageCopyMenuProps> = ({
   onCopyMessage,
   onRecall
 }) => {
+  const t = useMessages(componentsMessages);
+  const tc = useMessages(commonMessages);
   const [open, setOpen] = React.useState(false);
   const rootRef = React.useRef<HTMLDivElement | null>(null);
   const hasCode = React.useMemo(
@@ -393,12 +405,12 @@ const MessageCopyMenu: React.FC<MessageCopyMenuProps> = ({
         className="min-h-[32px] px-2.5 rounded-lg text-xs font-medium border border-[var(--border)] bg-[var(--card)] hover:bg-[var(--card-alt,var(--card))] text-[var(--foreground-muted)] hover:text-[var(--foreground)] transition active:scale-95"
       >
         {isCopied
-          ? '已复制'
+          ? tc.copied
           : isError
           ? copyState?.message
-            ? `失败: ${copyState.message}`
-            : '复制失败'
-          : '复制'}
+            ? t.copyFailedDetail(copyState.message)
+            : t.copyFailed
+          : t.copyLabel}
       </button>
       {open && (
         <div
@@ -406,14 +418,14 @@ const MessageCopyMenu: React.FC<MessageCopyMenuProps> = ({
           className={`absolute right-0 z-20 ${openUp ? 'bottom-full mb-1' : 'top-full mt-1'} min-w-[148px] overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--card)] shadow-lg`}
         >
           <button type="button" role="menuitem" className={itemClass} onClick={() => choose('plain')}>
-            复制消息
+            {t.copyMessage}
           </button>
           <button type="button" role="menuitem" className={itemClass} onClick={() => choose('markdown')}>
-            复制为 Markdown
+            {t.copyAsMarkdown}
           </button>
           {hasCode && (
             <button type="button" role="menuitem" className={itemClass} onClick={() => choose('lastCode')}>
-              复制最后代码块
+              {t.copyLastCodeBlock}
             </button>
           )}
           {onRecall && (
@@ -426,7 +438,7 @@ const MessageCopyMenu: React.FC<MessageCopyMenuProps> = ({
                 onRecall();
               }}
             >
-              撤回本轮
+              {t.recallTurn}
             </button>
           )}
         </div>
@@ -447,10 +459,11 @@ export function quoteMessageMenuItem(
   isAssistant: boolean,
   canQuote: boolean,
   messageID: string,
-  onQuote: (messageID: string) => void
+  onQuote: (messageID: string) => void,
+  label = msg(componentsMessages).quoteLabel
 ): MessageMoreMenuItem | null {
   return isAssistant && canQuote
-    ? { key: 'quote', label: '引用', onSelect: () => onQuote(messageID) }
+    ? { key: 'quote', label, onSelect: () => onQuote(messageID) }
     : null;
 }
 
@@ -471,6 +484,7 @@ const MessageMoreMenu: React.FC<{ items: MessageMoreMenuItem[]; openUp?: boolean
   items,
   openUp = false
 }) => {
+  const t = useMessages(componentsMessages);
   const [open, setOpen] = React.useState(false);
   const rootRef = React.useRef<HTMLDivElement | null>(null);
 
@@ -502,10 +516,10 @@ const MessageMoreMenu: React.FC<{ items: MessageMoreMenuItem[]; openUp?: boolean
         onClick={() => setOpen((value) => !value)}
         aria-haspopup="menu"
         aria-expanded={open}
-        aria-label="更多消息操作"
+        aria-label={t.moreMessageActionsAria}
         className="min-h-[32px] px-2.5 rounded-lg text-xs font-medium border border-[var(--border)] bg-[var(--card)] hover:bg-[var(--card-alt,var(--card))] text-[var(--foreground-muted)] hover:text-[var(--foreground)] transition active:scale-95"
       >
-        更多
+        {t.moreLabel}
       </button>
       {open && (
         <div
@@ -772,6 +786,7 @@ interface PlanMessageCardProps {
  * 开合状态放在卡片内部：TimelineEntry 里已经有一堆分支，不能再在它里面条件式调用 hooks。
  */
 const PlanMessageCard: React.FC<PlanMessageCardProps> = ({ message, highlight }) => {
+  const t = useMessages(componentsMessages);
   const [readerOpen, setReaderOpen] = React.useState(false);
   const closeReader = React.useCallback(() => setReaderOpen(false), []);
   const text = message.text || '';
@@ -799,11 +814,11 @@ const PlanMessageCard: React.FC<PlanMessageCardProps> = ({ message, highlight })
 
       <div className="min-w-0 space-y-2">
         {!hasText ? (
-          <p className="text-xs text-[var(--foreground-muted)]">（空消息）</p>
+          <p className="text-xs text-[var(--foreground-muted)]">{t.emptyMessage}</p>
         ) : (
           <>
             {headings.length > 0 && (
-              <ul className="space-y-0.5" aria-label="计划大纲">
+              <ul className="space-y-0.5" aria-label={t.planOutlineAria}>
                 {headings.map((heading, index) => (
                   <li
                     key={`${heading.text}-${index}`}
@@ -822,7 +837,7 @@ const PlanMessageCard: React.FC<PlanMessageCardProps> = ({ message, highlight })
             <PlanMarkdown text={preview} highlight={highlight} />
             {truncated && (
               <p className="text-mc-caption text-[var(--foreground-muted)]">
-                内容较长，只显示大纲与前 {PLAN_PREVIEW_MAX_LINES} 行
+                {t.planTruncatedNotice(PLAN_PREVIEW_MAX_LINES)}
               </p>
             )}
           </>
@@ -834,16 +849,16 @@ const PlanMessageCard: React.FC<PlanMessageCardProps> = ({ message, highlight })
           <button
             type="button"
             onClick={() => setReaderOpen(true)}
-            aria-label="阅读计划全文"
+            aria-label={t.readFullPlanAria}
             className="min-h-[32px] px-2.5 rounded-lg text-xs font-medium border border-[var(--border)] bg-[var(--card)] hover:bg-[var(--card-alt,var(--card))] text-[var(--foreground)] transition active:scale-95"
           >
-            阅读全文
+            {t.readFullText}
           </button>
         </div>
       )}
 
       {readerOpen && (
-        <PlanReaderSheet title="完整计划" eyebrow="实施计划" text={text} onClose={closeReader} />
+        <PlanReaderSheet title={t.fullPlanTitle} eyebrow={t.implPlanEyebrow} text={text} onClose={closeReader} />
       )}
     </article>
   );
@@ -895,6 +910,8 @@ interface MessageActionSheetProps {
 
 // 长按消息后的底部菜单：复用 index.css 的 thread-action-sheet 卡片样式。
 const MessageActionSheet: React.FC<MessageActionSheetProps> = ({ title, items, onClose }) => {
+  const t = useMessages(componentsMessages);
+  const tc = useMessages(commonMessages);
   const sheetRef = React.useRef<HTMLElement | null>(null);
   const handleRef = React.useRef<HTMLDivElement | null>(null);
   useSheetDrag(sheetRef, handleRef, onClose, true);
@@ -904,10 +921,10 @@ const MessageActionSheet: React.FC<MessageActionSheetProps> = ({ title, items, o
         <div ref={handleRef} className="sheet-handle" aria-hidden="true" />
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
-            <p className="eyebrow">消息操作</p>
+            <p className="eyebrow">{t.messageActionsEyebrow}</p>
             <h2 id="message-actions-title" className="sheet-title truncate">{title}</h2>
           </div>
-          <button type="button" className="icon-button" onClick={onClose} aria-label="关闭消息操作" title="关闭">
+          <button type="button" className="icon-button" onClick={onClose} aria-label={t.closeMessageActionsAria} title={tc.close}>
             <XMarkIcon className="h-4 w-4" />
           </button>
         </div>
@@ -975,6 +992,7 @@ export const TimelineEntry = React.memo<TimelineEntryProps>((props) => {
     onOpenTask,
     resultTask
   } = props;
+  const t = useMessages(componentsMessages);
   // 长按菜单（W-3）：只对窄屏、有正文的用户消息生效；长按成立先给中档触感。
   const narrowScreen = useIsNarrowScreen();
   const [messageSheetOpen, setMessageSheetOpen] = React.useState(false);
@@ -1034,14 +1052,14 @@ export const TimelineEntry = React.memo<TimelineEntryProps>((props) => {
     const workSummary = workSummaryText(countWorkCategories(item.entries));
     const workStatusLabel =
       item.turnStatus === 'running'
-        ? '正在执行'
+        ? t.workHeaderRunning
         : item.turnStatus === 'completed'
-        ? '已完成'
+        ? t.workHeaderCompleted
         : item.turnStatus === 'interrupted'
-        ? '已停止'
+        ? t.workHeaderStopped
         : item.turnStatus === 'failed'
-        ? '执行失败'
-        : '工作记录';
+        ? t.workHeaderFailed
+        : t.workHeaderDefault;
     // 运行中如果已经有一条命令在跑，动效交给工具行；否则让组头文字自己脉动。
     // 这里不认 background：它只出现在已结束的回合里，不该把组头当成还在等它结束。
     const shimmerHeader =
@@ -1059,7 +1077,7 @@ export const TimelineEntry = React.memo<TimelineEntryProps>((props) => {
       <>
         <span className="shrink-0">
           {item.turnStatus === 'running' ? (
-            <RunningGlyph size={12} label="工作记录执行中" />
+            <RunningGlyph size={12} label={t.workRecordRunningAria} />
           ) : item.turnStatus === 'completed' ? (
             <CheckCircleIcon className="w-4 h-4 text-[var(--primary)]" />
           ) : item.turnStatus === 'interrupted' ? (
@@ -1078,7 +1096,7 @@ export const TimelineEntry = React.memo<TimelineEntryProps>((props) => {
           {workHeaderLabel}
         </span>
         {workRecordHasFailure(item.entries) && (
-          <span className="shrink-0 text-[var(--danger-foreground)]" title="工具执行失败">
+          <span className="shrink-0 text-[var(--danger-foreground)]" title={t.toolExecutionFailedTitle}>
             <ExclamationTriangleIcon className="w-3.5 h-3.5" />
           </span>
         )}
@@ -1098,7 +1116,7 @@ export const TimelineEntry = React.memo<TimelineEntryProps>((props) => {
                   data-work-record-id={item.turnID}
                   onClick={() => onToggleWorkRecord(item.turnID)}
                   aria-expanded={isExpanded}
-                  aria-label={isExpanded ? `收起第 ${item.turnIndex} 轮工作记录` : `展开第 ${item.turnIndex} 轮工作记录`}
+                  aria-label={t.toggleTurnWorkAria(isExpanded, item.turnIndex)}
                   title={`${workStatusLabel} · ${workSummary}`}
                   className="flex items-center gap-2 min-w-0 text-left py-1.5 text-mc-body text-[var(--foreground-muted)] after:absolute after:inset-0 after:content-['']"
                 >
@@ -1132,7 +1150,7 @@ export const TimelineEntry = React.memo<TimelineEntryProps>((props) => {
             data-work-record-id={item.turnID}
             onClick={() => onToggleWorkRecord(item.turnID)}
             aria-expanded={isExpanded}
-            aria-label={isExpanded ? `收起第 ${item.turnIndex} 轮工作记录` : `展开第 ${item.turnIndex} 轮工作记录`}
+            aria-label={t.toggleTurnWorkAria(isExpanded, item.turnIndex)}
             title={`${workStatusLabel} · ${workSummary}`}
             className="w-full flex items-center justify-between gap-2 text-left min-h-[38px] rounded-xl px-1 hover:bg-[var(--card-alt,var(--card))] transition"
           >
@@ -1169,12 +1187,12 @@ export const TimelineEntry = React.memo<TimelineEntryProps>((props) => {
                       data-tool-segment-id={segmentKey}
                       onClick={() => onToggleToolSegment(segmentKey, !autoCollapse)}
                       aria-expanded={segmentIsOpen}
-                      aria-label={segmentIsOpen ? '收起这段工具调用' : '展开这段工具调用'}
+                      aria-label={segmentIsOpen ? t.collapseToolSegmentAria : t.expandToolSegmentAria}
                       className="w-full flex items-center justify-between gap-2 text-left min-h-[30px] rounded-lg px-1.5 hover:bg-[var(--card-alt,var(--card))] transition"
                     >
                       <span className="flex items-center gap-1.5 min-w-0 text-mc-footnote text-[var(--foreground-muted)]">
                         {segmentRunning ? (
-                          <RunningGlyph size={11} label="这段工具调用进行中" />
+                          <RunningGlyph size={11} label={t.toolSegmentRunningAria} />
                         ) : segmentFailed ? (
                           <XMarkIcon className="w-3.5 h-3.5 shrink-0 text-[var(--danger-foreground)]" />
                         ) : (
@@ -1195,10 +1213,10 @@ export const TimelineEntry = React.memo<TimelineEntryProps>((props) => {
                         const isToolEntry = isToolCallEntry(entry);
                         const toolName = (entry.toolName || '').trim();
                         const kindLabel = isToolEntry
-                          ? toolName || '工具调用'
+                          ? toolName || t.toolCallFallback
                           : entry.kind === 'thinking'
-                          ? '思考过程'
-                          : '系统提示';
+                          ? t.thinkingProcessLabel
+                          : t.systemNoticeLabel;
                         // A8：思考行结束后在标题后缀原文第一行的要旨（流式中取最新一句），空文本不加尾巴
                         const isThinkingRow = !isToolEntry && isThinkingEntry(entry);
                         const thinkingStreaming =
@@ -1229,7 +1247,7 @@ export const TimelineEntry = React.memo<TimelineEntryProps>((props) => {
                             <div className="flex items-center justify-between gap-2 text-mc-caption text-[var(--foreground-muted)]">
                               <span className="flex items-center gap-1.5 min-w-0">
                                 {running ? (
-                                  <RunningGlyph size={11} label={`${kindLabel}运行中`} />
+                                  <RunningGlyph size={11} label={t.entryRunningAria(kindLabel)} />
                                 ) : blocked ? (
                                   <CircleIcon className="w-3.5 h-3.5 shrink-0 opacity-60" />
                                 ) : failed ? (
@@ -1254,7 +1272,7 @@ export const TimelineEntry = React.memo<TimelineEntryProps>((props) => {
                                     <span className="text-rose-600 dark:text-rose-400">-{diffSummary.deletions}</span>
                                   </span>
                                 )}
-                                {blocked && <span className="shrink-0 opacity-80">已被 hook 拦截</span>}
+                                {blocked && <span className="shrink-0 opacity-80">{t.blockedByHookLabel}</span>}
                               </span>
                               <span className="flex items-center gap-2 shrink-0">
                                 {/* 后台任务由 provider 托管，宿主不能单独中止，只对 running 给「停止」入口。 */}
@@ -1262,10 +1280,10 @@ export const TimelineEntry = React.memo<TimelineEntryProps>((props) => {
                                   <button
                                     type="button"
                                     onClick={() => onKillRunningCommand(entry.id)}
-                                    aria-label="停止这条命令"
+                                    aria-label={t.stopCommandAria}
                                     className="min-h-[24px] px-1.5 rounded-md border border-[var(--border)] bg-[var(--card)] text-mc-caption text-[var(--foreground-muted)] hover:text-[var(--danger-foreground)] transition"
                                   >
-                                    停止
+                                    {t.stopLabel}
                                   </button>
                                 )}
                                 <span>
@@ -1355,20 +1373,20 @@ export const TimelineEntry = React.memo<TimelineEntryProps>((props) => {
           type="button"
           onClick={() => onToggleExpanded(message.id)}
           aria-expanded={isExpanded}
-          aria-label={isExpanded ? '收起子代理汇报' : '展开子代理汇报'}
+          aria-label={isExpanded ? t.collapseBeeReportAria : t.expandBeeReportAria}
           className="w-full flex items-center justify-between gap-2 text-left min-h-[38px] px-1.5 rounded-xl hover:bg-[var(--card-alt,var(--card))] transition"
         >
           <div className="flex items-center gap-2 min-w-0">
             <span className="w-2 h-2 rounded-full bg-[var(--primary)] shrink-0" />
             <span className="text-xs font-semibold text-[var(--foreground)]">
-              子代理汇报
+              {t.beeReportLabel}
             </span>
             <span className="text-mc-caption text-[var(--foreground-muted)] shrink-0">
               · {formatRelativeTime(message.createdAt)}
             </span>
           </div>
           <div className="flex items-center gap-1.5 shrink-0 text-[var(--foreground-muted)] text-mc-caption">
-            <span>{isExpanded ? '收起' : '展开'}</span>
+            <span>{isExpanded ? t.collapseLabel : t.expandLabel}</span>
             <ChevronRightIcon
               className={`w-3.5 h-3.5 transition-transform duration-200 ${
                 isExpanded ? 'rotate-90' : ''
@@ -1380,7 +1398,7 @@ export const TimelineEntry = React.memo<TimelineEntryProps>((props) => {
         {isExpanded && (
           <div className="mt-2 min-w-0 max-w-full overflow-hidden border-t border-[var(--border)] px-1 text-xs space-y-2">
             {!message.text?.trim() ? (
-              <p className="text-[var(--foreground-muted)]">（无报告内容）</p>
+              <p className="text-[var(--foreground-muted)]">{t.noReportContent}</p>
             ) : (
               <MarkdownView text={message.text || ''} highlight={highlightFor(message.id)} />
             )}
@@ -1399,10 +1417,10 @@ export const TimelineEntry = React.memo<TimelineEntryProps>((props) => {
           type="button"
           onClick={() => onToggleExpanded(message.id)}
           aria-expanded={isExpanded}
-          aria-label={isExpanded ? '收起主代理下达的任务' : '展开主代理下达的任务'}
+          aria-label={isExpanded ? t.collapseLeadTaskAria : t.expandLeadTaskAria}
           className="min-h-[34px] inline-flex items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--user-bubble)] px-3 py-1.5 text-xs font-medium text-[var(--foreground)] shadow-sm hover:opacity-90 transition active:scale-95"
         >
-          <span>主代理下达的任务</span>
+          <span>{t.leadAssignedTaskLabel}</span>
           <ChevronRightIcon
             className={`w-3.5 h-3.5 transition-transform duration-200 ${
               isExpanded ? 'rotate-90' : ''
@@ -1412,7 +1430,7 @@ export const TimelineEntry = React.memo<TimelineEntryProps>((props) => {
 
         {isExpanded && (
           <div className="mt-2 w-full max-w-full overflow-hidden p-3 rounded-2xl bg-[var(--card)] border border-[var(--border)] text-xs text-[var(--foreground)] whitespace-pre-wrap [overflow-wrap:anywhere] leading-relaxed select-text">
-            {message.text || '（无任务内容）'}
+            {message.text || t.noTaskContent}
           </div>
         )}
       </div>
@@ -1427,14 +1445,14 @@ export const TimelineEntry = React.memo<TimelineEntryProps>((props) => {
       >
         <div className="flex items-center gap-1.5 text-mc-caption">
           <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--foreground-muted)]" />
-          <span className="font-medium">宿主转来</span>
+          <span className="font-medium">{t.forwardedByHost}</span>
           <span className="shrink-0">· {formatRelativeTime(message.createdAt)}</span>
         </div>
         <div className="mt-1.5 min-w-0 max-w-full overflow-hidden text-xs leading-relaxed text-[var(--foreground)]">
           {message.text?.trim() ? (
             <MarkdownView text={message.text} highlight={highlightFor(message.id)} />
           ) : (
-            <p>（无事件内容）</p>
+            <p>{t.noEventContent}</p>
           )}
         </div>
       </div>
@@ -1459,7 +1477,7 @@ export const TimelineEntry = React.memo<TimelineEntryProps>((props) => {
   const visibleText = isLong && !isExpanded ? bodyText.slice(0, COLLAPSE_PREVIEW_LENGTH) : bodyText;
   const hasText = visibleText.trim().length > 0;
   // 错误类消息按 errKind 给出更具体的标题与提示，未知类别保持原样
-  const errorInfo = message.kind === 'error' ? errorKindInfo(message.errKind) : null;
+  const errorInfo = message.kind === 'error' ? errorKindInfo(message.errKind, t) : null;
   const totalLines = bodyText.split('\n').length;
   const visibleLines = visibleText.split('\n').length;
   const isEnded = isEndedStatus(message.turnStatus);
@@ -1480,13 +1498,14 @@ export const TimelineEntry = React.memo<TimelineEntryProps>((props) => {
     isAssistant,
     showCopyButton && canQuote,
     message.id,
-    (messageID) => messageMenu?.onQuote(messageID)
+    (messageID) => messageMenu?.onQuote(messageID),
+    t.quoteLabel
   );
   if (quoteItem) moreItems.push(quoteItem);
   if (revertTurnID && messageMenu?.onRevertTurn) {
     moreItems.push({
       key: 'revert-turn',
-      label: '撤销此轮改动',
+      label: t.revertTurnChanges,
       danger: true,
       onSelect: () => messageMenu?.onRevertTurn?.(message.id, revertTurnID)
     });
@@ -1494,7 +1513,7 @@ export const TimelineEntry = React.memo<TimelineEntryProps>((props) => {
   if (canSendToParent) {
     moreItems.push({
       key: 'send-to-parent',
-      label: '发送到主会话',
+      label: t.sendToMainChat,
       onSelect: () => messageMenu?.onSendToParent?.(message.id)
     });
   }
@@ -1537,28 +1556,28 @@ export const TimelineEntry = React.memo<TimelineEntryProps>((props) => {
     if (showUserCopy) {
       sheetItems.push({
         key: 'copy-plain',
-        label: '复制',
+        label: t.copyLabel,
         onSelect: () => onCopyMessage(message.id, fullText, 'plain')
       });
       sheetItems.push({
         key: 'copy-markdown',
-        label: '复制为 Markdown',
+        label: t.copyAsMarkdown,
         onSelect: () => onCopyMessage(message.id, fullText, 'markdown')
       });
     }
     if (onRecallTurn && message.id === recallMessageID) {
       sheetItems.push({
         key: 'recall-turn',
-        label: '撤回本轮',
+        label: t.recallTurn,
         danger: true,
         onSelect: () => onRecallTurn()
       });
     }
     if (canQuote) {
-      sheetItems.push({ key: 'quote', label: '引用', onSelect: () => messageMenu?.onQuote(message.id) });
+      sheetItems.push({ key: 'quote', label: t.quoteLabel, onSelect: () => messageMenu?.onQuote(message.id) });
     }
     if (messageMenu?.onEdit) {
-      sheetItems.push({ key: 'edit', label: '编辑', onSelect: () => messageMenu?.onEdit?.(message.id) });
+      sheetItems.push({ key: 'edit', label: t.editLabel, onSelect: () => messageMenu?.onEdit?.(message.id) });
     }
 
     return (
@@ -1570,7 +1589,7 @@ export const TimelineEntry = React.memo<TimelineEntryProps>((props) => {
           >
             <div data-long-press-ignore="true">
               {!hasText ? (
-                !hasMedia && <p className="text-[var(--foreground-muted)]">（空消息）</p>
+                !hasMedia && <p className="text-[var(--foreground-muted)]">{t.emptyMessage}</p>
               ) : (
                 <MarkdownView text={visibleText} highlight={highlightFor(message.id)} math={false} />
               )}
@@ -1592,12 +1611,10 @@ export const TimelineEntry = React.memo<TimelineEntryProps>((props) => {
               type="button"
               onClick={() => onToggleExpanded(message.id)}
               aria-expanded={isExpanded}
-              aria-label={
-                isExpanded ? `收起第 ${message.turnIndex} 条消息` : `展开第 ${message.turnIndex} 条消息的完整内容`
-              }
+              aria-label={t.toggleMessageExpandAria(isExpanded, message.turnIndex)}
               className="mt-1 min-h-[32px] px-2.5 rounded-lg text-xs font-medium border border-[var(--border)] bg-[var(--card)] hover:bg-[var(--card-alt,var(--card))] text-[var(--foreground)] transition active:scale-95"
             >
-              {isExpanded ? '收起' : `展开 · 还有 ${Math.max(0, totalLines - visibleLines)} 行`}
+              {isExpanded ? t.collapseLabel : t.expandRemainingLines(Math.max(0, totalLines - visibleLines))}
             </button>
           )}
           <div className={`flex items-center justify-end gap-2 mt-1 px-1 min-w-0 ${!narrowScreen && !latestActionMessage && !copyState ? '[@media(hover:hover)]:opacity-0 group-hover:opacity-100 focus-within:opacity-100 [&:has([aria-expanded=true])]:opacity-100 transition-opacity motion-reduce:transition-none' : ''}`}>
@@ -1605,29 +1622,29 @@ export const TimelineEntry = React.memo<TimelineEntryProps>((props) => {
               <button
                 type="button"
                 onClick={() => messageMenu?.onQuote(message.id)}
-                aria-label="引用到回复"
-                title="引用到回复"
+                aria-label={t.quoteToReplyAria}
+                title={t.quoteToReplyAria}
                 className="min-h-[32px] px-2.5 rounded-lg text-xs font-medium border border-[var(--border)] bg-[var(--card)] hover:bg-[var(--card-alt,var(--card))] text-[var(--foreground-muted)] hover:text-[var(--foreground)] transition active:scale-95"
               >
-                引用
+                {t.quoteLabel}
               </button>
             )}
             {!narrowScreen && messageMenu?.onEdit && (
               <button
                 type="button"
                 onClick={() => messageMenu?.onEdit?.(message.id)}
-                aria-label="编辑后重发"
-                title="编辑后重发"
+                aria-label={t.editAndResendAria}
+                title={t.editAndResendAria}
                 className="min-h-[32px] px-2.5 rounded-lg text-xs font-medium border border-[var(--border)] bg-[var(--card)] hover:bg-[var(--card-alt,var(--card))] text-[var(--foreground-muted)] hover:text-[var(--foreground)] transition active:scale-95"
               >
-                编辑
+                {t.editLabel}
               </button>
             )}
             {!narrowScreen && (showUserCopy || (onRecallTurn && message.id === recallMessageID)) && (
               <MessageCopyMenu
                 messageID={message.id}
                 fullText={fullText}
-                label="复制这条消息"
+                label={t.copyThisMessageAria}
                 allowLastCode={false}
                 copyState={copyState}
                 onCopyMessage={onCopyMessage}
@@ -1640,7 +1657,7 @@ export const TimelineEntry = React.memo<TimelineEntryProps>((props) => {
         </div>
         {messageSheetOpen && sheetItems.length > 0 && (
           <MessageActionSheet
-            title={`第 ${message.turnIndex} 条消息`}
+            title={t.messageNumberTitle(message.turnIndex)}
             items={sheetItems}
             onClose={() => setMessageSheetOpen(false)}
           />
@@ -1659,7 +1676,7 @@ export const TimelineEntry = React.memo<TimelineEntryProps>((props) => {
         <div className="min-w-0 max-w-full space-y-2">
           {!hasText ? (
             // 只有派单块的回复不显示“空答复”，胶囊紧跟着渲染
-            !hasSwarmCapsules && <p className="text-sm text-[var(--foreground-muted)]">（空答复）</p>
+            !hasSwarmCapsules && <p className="text-sm text-[var(--foreground-muted)]">{t.emptyReply}</p>
           ) : (
             <MarkdownView text={visibleText} highlight={highlightFor(message.id)} />
           )}
@@ -1698,7 +1715,7 @@ export const TimelineEntry = React.memo<TimelineEntryProps>((props) => {
           )}
           {isLong && (
             <p className="text-mc-footnote text-[var(--foreground-muted)]">
-              {isExpanded ? '已展开完整内容' : `内容较长，仅显示前 ${COLLAPSE_PREVIEW_LENGTH} 个字符`}
+              {isExpanded ? t.expandedFullContent : t.previewCharsTruncated(COLLAPSE_PREVIEW_LENGTH)}
             </p>
           )}
         </div>
@@ -1709,14 +1726,10 @@ export const TimelineEntry = React.memo<TimelineEntryProps>((props) => {
               type="button"
               onClick={() => onToggleExpanded(message.id)}
               aria-expanded={isExpanded}
-              aria-label={
-                isExpanded
-                  ? `收起第 ${message.turnIndex} 条消息`
-                  : `展开第 ${message.turnIndex} 条消息的完整内容`
-              }
+              aria-label={t.toggleMessageExpandAria(isExpanded, message.turnIndex)}
               className="min-h-[32px] px-2.5 rounded-lg text-xs font-medium border border-[var(--border)] bg-[var(--card)] hover:bg-[var(--card-alt,var(--card))] text-[var(--foreground)] transition active:scale-95"
             >
-              {isExpanded ? '收起' : '展开全部'}
+              {isExpanded ? t.collapseLabel : t.expandAll}
             </button>
           )}
 
@@ -1726,8 +1739,8 @@ export const TimelineEntry = React.memo<TimelineEntryProps>((props) => {
                 <button
                   type="button"
                   onClick={() => onBranchMessage(message.id)}
-                  aria-label="分支到新会话"
-                  title="分支到新会话"
+                  aria-label={t.branchToNewChatAria}
+                  title={t.branchToNewChatAria}
                   className="min-h-[32px] px-2 rounded-lg text-xs font-medium border border-[var(--border)] bg-[var(--card)] hover:bg-[var(--card-alt,var(--card))] text-[var(--foreground-muted)] hover:text-[var(--foreground)] transition active:scale-95 inline-flex items-center justify-center"
                 >
                   <BranchIcon className="w-3.5 h-3.5" />
@@ -1737,7 +1750,7 @@ export const TimelineEntry = React.memo<TimelineEntryProps>((props) => {
               <MessageCopyMenu
                 messageID={message.id}
                 fullText={fullText}
-                label={`复制第 ${message.turnIndex} 轮答复`}
+                label={t.copyReplyTurnAria(message.turnIndex)}
                 allowLastCode
                 openUp
                 copyState={copyState}
@@ -1777,7 +1790,7 @@ export const TimelineEntry = React.memo<TimelineEntryProps>((props) => {
 
       <div className="min-w-0 space-y-2">
         {!hasText ? (
-          <p className="text-xs text-[var(--foreground-muted)]">（空消息）</p>
+          <p className="text-xs text-[var(--foreground-muted)]">{t.emptyMessage}</p>
         ) : (
           <MarkdownView text={visibleText} highlight={highlightFor(message.id)} math={!isThinkingEntry(message)} />
         )}
@@ -1803,8 +1816,8 @@ export const TimelineEntry = React.memo<TimelineEntryProps>((props) => {
         {isLong && (
           <p className="text-mc-caption text-[var(--foreground-muted)]">
             {isExpanded
-              ? '已展开完整内容'
-              : `内容较长，仅显示前 ${COLLAPSE_PREVIEW_LENGTH} 个字符`}
+              ? t.expandedFullContent
+              : t.previewCharsTruncated(COLLAPSE_PREVIEW_LENGTH)}
           </p>
         )}
       </div>
@@ -1815,14 +1828,10 @@ export const TimelineEntry = React.memo<TimelineEntryProps>((props) => {
             type="button"
             onClick={() => onToggleExpanded(message.id)}
             aria-expanded={isExpanded}
-            aria-label={
-              isExpanded
-                ? `收起第 ${message.turnIndex} 条消息`
-                : `展开第 ${message.turnIndex} 条消息的完整内容`
-            }
+            aria-label={t.toggleMessageExpandAria(isExpanded, message.turnIndex)}
             className="min-h-[32px] px-2.5 rounded-lg text-xs font-medium border border-[var(--border)] bg-[var(--card)] hover:bg-[var(--card-alt,var(--card))] text-[var(--foreground)] transition active:scale-95"
           >
-            {isExpanded ? '收起' : '展开全部'}
+            {isExpanded ? t.collapseLabel : t.expandAll}
           </button>
         )}
       </div>

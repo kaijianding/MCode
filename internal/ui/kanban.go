@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
 )
 
 const (
@@ -38,9 +39,63 @@ func filterKanbanTasks(tasks []KanbanTask, query string) []KanbanTask {
 	return out
 }
 
+func kanbanColumnLocalizedLabel(col string) string {
+	switch col {
+	case "todo":
+		return locale.T("swmKanbanColTodo")
+	case "in_progress":
+		return locale.T("swmKanbanColInProgress")
+	case "needs_you":
+		return locale.T("swmKanbanColNeedsYou")
+	case "review":
+		return locale.T("swmKanbanColReview")
+	case "done":
+		return locale.T("swmKanbanColDone")
+	default:
+		return col
+	}
+}
+
 // kanbanStatusLabel 返回任务状态的界面文案，未知状态原样返回。
 func kanbanStatusLabel(status string) string {
-	return taskStatusLabel(status)
+	switch status {
+	case "todo":
+		return locale.T("swmKanbanColTodo")
+	case "in_progress":
+		return locale.T("swmKanbanColInProgress")
+	case "needs_approval":
+		return locale.T("swmKanbanStatusNeedsApproval")
+	case "waiting":
+		return locale.T("swmKanbanStatusWaiting")
+	case "review":
+		return locale.T("swmKanbanColReview")
+	case "done":
+		return locale.T("swmKanbanColDone")
+	case "rejected":
+		return locale.T("swmKanbanStatusRejected")
+	case "failed":
+		return locale.T("swmKanbanStatusFailed")
+	case "cancelled":
+		return locale.T("swmKanbanStatusCancelled")
+	case "needs_you":
+		return locale.T("swmKanbanColNeedsYou")
+	default:
+		return status
+	}
+}
+
+func kanbanTaskBadgeLabel(task KanbanTask) string {
+	switch task.Status {
+	case "waiting", "failed", "cancelled", "needs_approval", "rejected", "review", "done", "in_progress", "todo":
+		return kanbanStatusLabel(task.Status)
+	}
+	col := kanbanDisplayColumn(task)
+	switch col {
+	case "todo", "in_progress", "needs_you", "review", "done":
+		return kanbanColumnLocalizedLabel(col)
+	default:
+		return ""
+	}
 }
 
 // kanbanPriorityStyle 返回任务优先级的徽标样式：文案、图标与颜色。
@@ -50,13 +105,13 @@ func kanbanPriorityStyle(c *ui.Context, p string) (label string, icon *ui.SVG, c
 	case "", "none":
 		return "", nil, ui.Color{}, false
 	case "urgent":
-		return "紧急", IconFlame(), ThemeDanger(c), true
+		return locale.T("swmKanbanPriorityUrgent"), IconFlame(), ThemeDanger(c), true
 	case "high":
-		return "高", IconChevronsUp(), ThemeWarning(c), true
+		return locale.T("swmKanbanPriorityHigh"), IconChevronsUp(), ThemeWarning(c), true
 	case "medium":
-		return "中", IconCircleSmall(), ThemeCaution(c), true
+		return locale.T("swmKanbanPriorityMedium"), IconCircleSmall(), ThemeCaution(c), true
 	case "low":
-		return "低", IconCircleSmall(), ThemeAccent(c), true
+		return locale.T("swmKanbanPriorityLow"), IconCircleSmall(), ThemeAccent(c), true
 	default:
 		return p, IconCircleSmall(), ThemeSecondaryText(c), true
 	}

@@ -5,6 +5,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/apisource"
+	"mcode/internal/locale"
 )
 
 // swarmEmptySelection 判断模型选择是否为空（未指定具体模型）。
@@ -56,7 +57,7 @@ func swarmModelCapsuleProps(st *SettingsState, key, scopeKey string, sel ModelSe
 	if empty {
 		capsuleLabel = emptyLabel
 		if capsuleLabel == "" {
-			capsuleLabel = "选择模型"
+			capsuleLabel = locale.T("swmSelectModel")
 		}
 		capsuleTooltip = capsuleLabel
 	} else {

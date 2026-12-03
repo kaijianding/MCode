@@ -11,6 +11,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/git"
+	"mcode/internal/locale"
 )
 
 const (
@@ -31,13 +32,13 @@ type gitPRFlowClient interface {
 }
 
 var composerPRMergeSteps = []struct {
-	key   string
-	label string
+	key      string
+	labelKey string
 }{
-	{key: "push", label: "推送"},
-	{key: "merge", label: "合并 PR"},
-	{key: "sync", label: "更新本地 main"},
-	{key: "cleanup", label: "清理"},
+	{key: "push", labelKey: "cmpPRStepPush"},
+	{key: "merge", labelKey: "cmpPRStepMerge"},
+	{key: "sync", labelKey: "cmpPRStepSync"},
+	{key: "cleanup", labelKey: "cmpPRStepCleanup"},
 }
 
 type composerPRThreadEntry struct {
@@ -436,9 +437,9 @@ func renderComposerPRMergedBar(c *ui.Context, s *chatState, threadID string, cur
 		return false
 	}
 
-	label := "已合并"
+	label := locale.T("cmpPRMerged")
 	if number > 0 {
-		label = fmt.Sprintf("已合并 #%d", number)
+		label = locale.T("cmpPRMergedNumber", "number", number)
 	}
 
 	banner := ui.Row(c.Key("composer-pr-merged-bar")).
@@ -470,7 +471,7 @@ func renderComposerPRMergedBar(c *ui.Context, s *chatState, threadID string, cur
 
 		Button(c, ButtonOpts{
 			Key:     "composer-pr-new-thread-btn",
-			Text:    "新建会话",
+			Text:    locale.T("cmpNewChat"),
 			Icon:    IconPlus(),
 			Variant: ButtonSecondary,
 			Size:    ControlSM,
@@ -489,18 +490,18 @@ func renderComposerPRMergedBar(c *ui.Context, s *chatState, threadID string, cur
 
 func composerPRPrimaryButtonSpec(state git.PRThreadState) (text string, disabled bool, variant ButtonVariant) {
 	if state.Dirty {
-		return "有未提交的改动", true, ButtonSecondary
+		return locale.T("cmpPRDirtyChanges"), true, ButtonSecondary
 	}
 	if state.LocalCommits > 0 && !state.CrossRepo {
-		return "推送并合并", false, ButtonPrimary
+		return locale.T("cmpPRPushAndMerge"), false, ButtonPrimary
 	}
-	return "合并", false, ButtonPrimary
+	return locale.T("cmpPRMerge"), false, ButtonPrimary
 }
 
 func composerPRStepLabel(stepKey string) string {
 	for _, step := range composerPRMergeSteps {
 		if step.key == stepKey {
-			return step.label
+			return locale.T(step.labelKey)
 		}
 	}
 	return stepKey
@@ -631,7 +632,7 @@ func renderComposerPRIdleBar(c *ui.Context, s *chatState, threadID string, snap 
 							Background(ThemeAccent(c).Alpha(0.12)).
 							Shrink(0).
 							Children(func() {
-								ui.Text(c, fmt.Sprintf("本地 +%d 提交", snap.state.LocalCommits)).
+								ui.Text(c, locale.T("cmpPRLocalCommitsBadge", "count", snap.state.LocalCommits)).
 									FontSize(uiFont(TypeCaption)).
 									FontWeight(500).
 									TextColor(ThemeAccent(c)).
@@ -691,7 +692,7 @@ func renderComposerPRMergePopover(c *ui.Context, s *chatState, threadID string, 
 			Justify(ui.SpaceBetween).
 			Gap(Space2).
 			Children(func() {
-				ui.Text(c, fmt.Sprintf("合并 PR #%d", snap.state.Number)).
+				ui.Text(c, locale.T("cmpPRMergeModalTitle", "number", snap.state.Number)).
 					FontSize(uiFont(TypeHeading)).
 					FontWeight(600).
 					TextColor(ThemePrimaryText(c)).
@@ -755,16 +756,16 @@ func renderComposerPRMergePopover(c *ui.Context, s *chatState, threadID string, 
 				}
 			})
 
-		commitSummary := "无本地新增提交，将直接合并远端 PR"
+		commitSummary := locale.T("cmpPRSummaryRemoteOnly")
 		summaryColor := ThemeSecondaryText(c)
 		switch {
 		case snap.state.Dirty:
-			commitSummary = "有未提交的改动，请先提交后再合并"
+			commitSummary = locale.T("cmpPRSummaryDirty")
 			summaryColor = ThemeWarning(c)
 		case snap.state.LocalCommits > 0 && snap.state.CrossRepo:
-			commitSummary = fmt.Sprintf("Fork PR：将合并原 PR 并带入 %d 个本地提交", snap.state.LocalCommits)
+			commitSummary = locale.T("cmpPRSummaryFork", "count", snap.state.LocalCommits)
 		case snap.state.LocalCommits > 0:
-			commitSummary = fmt.Sprintf("将推送 %d 个本地提交到 PR 分支", snap.state.LocalCommits)
+			commitSummary = locale.T("cmpPRSummaryPush", "count", snap.state.LocalCommits)
 		}
 		ui.Row(c.Key("composer-pr-merge-commits")).
 			FillWidth().
@@ -778,9 +779,9 @@ func renderComposerPRMergePopover(c *ui.Context, s *chatState, threadID string, 
 					TextColor(summaryColor)
 			})
 
-		confirmText := "确认合并"
+		confirmText := locale.T("cmpHeaderConfirmMerge")
 		if snap.state.LocalCommits > 0 && !snap.state.CrossRepo {
-			confirmText = "确认推送并合并"
+			confirmText = locale.T("cmpPRConfirmPushAndMerge")
 		}
 		ui.Row(c.Key("composer-pr-merge-actions")).
 			FillWidth().
@@ -789,7 +790,7 @@ func renderComposerPRMergePopover(c *ui.Context, s *chatState, threadID string, 
 			Children(func() {
 				Button(c, ButtonOpts{
 					Key:     "composer-pr-merge-cancel",
-					Text:    "取消",
+					Text:    locale.T("commonCancel"),
 					Variant: ButtonGhost,
 					Size:    ControlSM,
 					OnClick: func() { v.prConfirmOpen = false },
@@ -840,14 +841,14 @@ func renderComposerPRFlowBar(c *ui.Context, s *chatState, threadID string, snap 
 										TextColor(ThemeTertiaryText(c)).
 										SingleLine()
 								}
-								renderComposerPRStepItem(c, step.key, step.label, snap)
+								renderComposerPRStepItem(c, step.key, locale.T(step.labelKey), snap)
 							}
 						})
 
 					if !snap.merging && snap.mergeErr != "" {
 						Button(c, ButtonOpts{
 							Key:     "composer-pr-retry-btn",
-							Text:    "重试",
+							Text:    locale.T("commonRetry"),
 							Variant: ButtonPrimary,
 							Size:    ControlSM,
 							OnClick: func() {
@@ -858,9 +859,9 @@ func renderComposerPRFlowBar(c *ui.Context, s *chatState, threadID string, snap 
 				})
 
 			if !snap.merging && snap.mergeErr != "" {
-				errPrefix := "合并失败"
+				errText := locale.T("cmpPRMergeFailedWithErr", "err", snap.mergeErr)
 				if snap.failedStep != "" {
-					errPrefix = composerPRStepLabel(snap.failedStep) + "失败"
+					errText = locale.T("cmpPRStepFailedWithErr", "step", composerPRStepLabel(snap.failedStep), "err", snap.mergeErr)
 				}
 				ui.Row(c.Key("composer-pr-flow-error")).
 					FillWidth().
@@ -872,7 +873,7 @@ func renderComposerPRFlowBar(c *ui.Context, s *chatState, threadID string, snap 
 					Background(ThemeDanger(c).Alpha(0.12)).
 					Children(func() {
 						ui.Icon(c, IconAlertTriangle()).Size(IconSM, IconSM).TextColor(ThemeDanger(c))
-						ui.Text(c, errPrefix+"："+snap.mergeErr).
+						ui.Text(c, errText).
 							FontSize(uiFont(TypeFootnote)).
 							TextColor(ThemeDanger(c)).
 							Grow(1).

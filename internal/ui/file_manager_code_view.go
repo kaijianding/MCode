@@ -11,6 +11,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
+	"mcode/internal/locale"
 )
 
 const (
@@ -319,9 +320,9 @@ func (s *chatState) finishFileManagerSave(st *fileManagerState, tab *fileManager
 	if err != nil {
 		fileManagerMu.Unlock()
 		if isFileWriteVersionConflict(err) {
-			s.setToast("文件已在磁盘上变化，未保存")
+			s.setToast(locale.T("sideFileDiskChangedUnsaved"))
 		} else {
-			s.setToast("保存失败: " + err.Error())
+			s.setToast(locale.T("sideFileSaveFailed", "err", err.Error()))
 		}
 		return
 	}

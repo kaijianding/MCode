@@ -12,6 +12,10 @@ import {
 } from '../context/remoteGitApi';
 import type { RemoteGitStatusResult } from '../types/contract';
 import { formatRelativeTime } from '../utils/date';
+import { msg } from '../i18n';
+import { useMessages } from '../i18n/LanguageProvider';
+import { commonMessages } from '../i18n/messages/common';
+import { gitPanelsMessages } from '../i18n/messages/gitPanels';
 import { ConfirmDialog } from './ConfirmDialog';
 import {
   ArrowLeftIcon,
@@ -71,40 +75,43 @@ function normalizeCheckKind(state?: string): NormalizedCheckKind {
 }
 
 /** CI 检查状态的中文说明。 */
-function gitExtCheckLabel(state: string): string {
+function gitExtCheckLabel(state: string, t = msg(gitPanelsMessages)): string {
   switch (state.trim().toLowerCase()) {
     case 'success':
-      return '通过';
+      return t.checkPassed;
     case 'failure':
     case 'failed':
-      return '失败';
+      return t.checkFailed;
     case 'pending':
-      return '进行中';
+      return t.checkPending;
     case 'none':
     case '':
-      return '无';
+      return t.checkNone;
     default:
       return state;
   }
 }
 
 /** 详情顶部状态条的判定（按优先级从高到低收敛为单条结论）。 */
-export function prStatusStrip(detail: RemoteGitPRDetail): {
+export function prStatusStrip(
+  detail: RemoteGitPRDetail,
+  t = msg(gitPanelsMessages)
+): {
   tone: PRStatusStripTone;
   text: string;
 } {
   const normalizedState = detail.state.trim().toLowerCase();
   if (normalizedState === 'merged') {
-    return { tone: 'plan', text: `已合并到 ${detail.baseBranch}` };
+    return { tone: 'plan', text: t.prMergedInto(detail.baseBranch) };
   }
   if (normalizedState === 'closed') {
-    return { tone: 'neutral', text: '已关闭' };
+    return { tone: 'neutral', text: t.prClosed };
   }
   if (detail.isDraft) {
-    return { tone: 'neutral', text: '草稿' };
+    return { tone: 'neutral', text: t.prDraft };
   }
   if (detail.mergeable === 'CONFLICTING') {
-    return { tone: 'danger', text: '有冲突' };
+    return { tone: 'danger', text: t.prConflicting };
   }
 
   let failedCount = 0;
@@ -116,21 +123,21 @@ export function prStatusStrip(detail: RemoteGitPRDetail): {
   }
 
   if (failedCount > 0) {
-    return { tone: 'danger', text: `${failedCount} 项检查失败` };
+    return { tone: 'danger', text: t.prChecksFailedCount(failedCount) };
   }
   if (pendingCount > 0) {
-    return { tone: 'neutral', text: `${pendingCount} 项检查进行中` };
+    return { tone: 'neutral', text: t.prChecksPendingCount(pendingCount) };
   }
 
   const decision = (detail.reviewDecision ?? '').trim().toUpperCase();
   if (decision === 'CHANGES_REQUESTED') {
-    return { tone: 'danger', text: '需要修改' };
+    return { tone: 'danger', text: t.prChangesRequested };
   }
   if (decision === 'REVIEW_REQUIRED') {
-    return { tone: 'neutral', text: '等待评审' };
+    return { tone: 'neutral', text: t.prReviewRequired };
   }
 
-  return { tone: 'success', text: '可以合并' };
+  return { tone: 'success', text: t.prReadyToMerge };
 }
 
 function statusDotClass(state: string, isDraft: boolean): string {
@@ -141,14 +148,14 @@ function statusDotClass(state: string, isDraft: boolean): string {
   return 'bg-mc-text-secondary';
 }
 
-function renderCIIcon(checksState?: string): React.ReactNode {
+function renderCIIcon(checksState?: string, t = msg(gitPanelsMessages)): React.ReactNode {
   const kind = normalizeCheckKind(checksState);
   if (kind === 'success') {
     return (
       <span
         className="inline-flex items-center text-mc-success"
-        title="CI 通过"
-        aria-label="CI 通过"
+        title={t.ciPassed}
+        aria-label={t.ciPassed}
         data-ci-state="success"
       >
         <CircleCheckIcon className="w-3.5 h-3.5" />
@@ -159,8 +166,8 @@ function renderCIIcon(checksState?: string): React.ReactNode {
     return (
       <span
         className="inline-flex items-center text-mc-danger"
-        title="CI 失败"
-        aria-label="CI 失败"
+        title={t.ciFailed}
+        aria-label={t.ciFailed}
         data-ci-state="failure"
       >
         <CircleXIcon className="w-3.5 h-3.5" />
@@ -171,8 +178,8 @@ function renderCIIcon(checksState?: string): React.ReactNode {
     return (
       <span
         className="inline-flex items-center text-mc-warning"
-        title="CI 进行中"
-        aria-label="CI 进行中"
+        title={t.ciPending}
+        aria-label={t.ciPending}
         data-ci-state="pending"
       >
         <HalfRingIcon className="w-3.5 h-3.5" />
@@ -182,14 +189,14 @@ function renderCIIcon(checksState?: string): React.ReactNode {
   return null;
 }
 
-function renderReviewIcon(reviewDecision?: string): React.ReactNode {
+function renderReviewIcon(reviewDecision?: string, t = msg(gitPanelsMessages)): React.ReactNode {
   const decision = (reviewDecision ?? '').trim().toUpperCase();
   if (decision === 'APPROVED') {
     return (
       <span
         className="inline-flex items-center text-mc-success"
-        title="已批准"
-        aria-label="已批准"
+        title={t.reviewApproved}
+        aria-label={t.reviewApproved}
         data-review-decision="APPROVED"
       >
         <UserRoundCheckIcon className="w-3.5 h-3.5" />
@@ -200,8 +207,8 @@ function renderReviewIcon(reviewDecision?: string): React.ReactNode {
     return (
       <span
         className="inline-flex items-center text-mc-warning"
-        title="需要修改"
-        aria-label="需要修改"
+        title={t.prChangesRequested}
+        aria-label={t.prChangesRequested}
         data-review-decision="CHANGES_REQUESTED"
       >
         <PencilIcon className="w-3.5 h-3.5" />
@@ -265,9 +272,10 @@ export interface GitPRListRowProps {
 
 /** PR 列表单行：第一行状态点、标题与 CI/评审图标；第二行次要信息。 */
 export const GitPRListRow: React.FC<GitPRListRowProps> = ({ item, selected = false, onSelect }) => {
+  const t = useMessages(gitPanelsMessages);
   const dotClass = statusDotClass(item.state, item.isDraft);
-  const ciIcon = renderCIIcon(item.checksState);
-  const reviewIcon = renderReviewIcon(item.reviewDecision);
+  const ciIcon = renderCIIcon(item.checksState, t);
+  const reviewIcon = renderReviewIcon(item.reviewDecision, t);
   const relTime = item.updatedAt ? formatRelativeTime(item.updatedAt) : '';
   const metaParts = [`#${item.number}`];
   if (item.author) metaParts.push(item.author);
@@ -287,7 +295,7 @@ export const GitPRListRow: React.FC<GitPRListRowProps> = ({ item, selected = fal
       <span className="flex items-center gap-2 min-w-0 w-full">
         <span className={`w-[7px] h-[7px] rounded-full shrink-0 ${dotClass}`} />
         <span className="flex-1 min-w-0 truncate text-mc-body font-medium text-mc-text-primary">
-          {item.title || '（无标题）'}
+          {item.title || t.untitledPR}
         </span>
         {(ciIcon || reviewIcon) && (
           <span className="flex items-center gap-1.5 shrink-0">
@@ -334,6 +342,8 @@ export const GitPRDetailView: React.FC<GitPRDetailViewProps> = ({
   reviewError = null,
   onStartReview
 }) => {
+  const t = useMessages(gitPanelsMessages);
+  const tc = useMessages(commonMessages);
   const [checksExpanded, setChecksExpanded] = useState(false);
 
   useEffect(() => {
@@ -345,7 +355,7 @@ export const GitPRDetailView: React.FC<GitPRDetailViewProps> = ({
     window.open(url, '_blank', 'noopener,noreferrer');
   }, []);
 
-  const title = detail?.title || summary?.title || '（无标题）';
+  const title = detail?.title || summary?.title || t.untitledPR;
   const author = detail?.author || summary?.author;
   const headBranch = detail?.headBranch || summary?.headBranch;
   const baseBranch = detail?.baseBranch || summary?.baseBranch;
@@ -371,7 +381,7 @@ export const GitPRDetailView: React.FC<GitPRDetailViewProps> = ({
       ) : (
         <SparklesIcon className="w-3.5 h-3.5 shrink-0" />
       )}
-      <span>{startingReview ? '正在发起审查…' : 'AI 审查'}</span>
+      <span>{startingReview ? t.startingReview : t.aiReview}</span>
     </button>
   ) : null;
 
@@ -382,7 +392,7 @@ export const GitPRDetailView: React.FC<GitPRDetailViewProps> = ({
           <button
             type="button"
             onClick={onBack}
-            aria-label="返回"
+            aria-label={t.back}
             className="inline-flex items-center justify-center w-11 h-11 -ml-2 rounded-lg text-mc-text-secondary hover:bg-mc-overlay-hover hover:text-mc-text-primary active:bg-mc-overlay-pressed shrink-0 transition-colors motion-reduce:transition-none"
           >
             <ArrowLeftIcon className="w-4 h-4" />
@@ -434,7 +444,7 @@ export const GitPRDetailView: React.FC<GitPRDetailViewProps> = ({
       {loading && !detail && (
         <div className="flex items-center gap-2 py-2 text-xs text-mc-text-secondary">
           <span className="loading-spinner loading-spinner--small shrink-0" />
-          <span>正在读取详情...</span>
+          <span>{t.loadingDetail}</span>
         </div>
       )}
 
@@ -450,7 +460,7 @@ export const GitPRDetailView: React.FC<GitPRDetailViewProps> = ({
               onClick={onRetry}
               className="inline-alert__action min-h-[44px] px-2 flex items-center"
             >
-              重试
+              {tc.retry}
             </button>
           )}
         </div>
@@ -459,7 +469,7 @@ export const GitPRDetailView: React.FC<GitPRDetailViewProps> = ({
       {detail && (
         <div className="space-y-4">
           {(() => {
-            const strip = prStatusStrip(detail);
+            const strip = prStatusStrip(detail, t);
             const activeUrl = detail.url || summary?.url;
             return (
               <div
@@ -476,7 +486,7 @@ export const GitPRDetailView: React.FC<GitPRDetailViewProps> = ({
                     onClick={() => openInBrowser(activeUrl)}
                     className="shrink-0 min-h-[36px] touch-hit-44 px-3 rounded-md border border-mc-border bg-mc-surface-raised text-mc-text-primary text-mc-footnote font-medium hover:bg-mc-overlay-hover transition-colors motion-reduce:transition-none"
                   >
-                    在浏览器打开
+                    {t.openInBrowser}
                   </button>
                 )}
               </div>
@@ -502,9 +512,9 @@ export const GitPRDetailView: React.FC<GitPRDetailViewProps> = ({
                   className="w-full min-h-[44px] px-3 py-2 flex items-center justify-between gap-2 text-mc-body font-medium text-mc-text-primary hover:bg-mc-overlay-hover transition-colors motion-reduce:transition-none"
                 >
                   <span className="flex items-center gap-2 min-w-0">
-                    {renderCIIcon(detail.checksState)}
+                    {renderCIIcon(detail.checksState, t)}
                     <span>
-                      检查 {passedCount}/{detail.checks.length}
+                      {t.checksRatio(passedCount, detail.checks.length)}
                     </span>
                   </span>
                   <span
@@ -523,13 +533,13 @@ export const GitPRDetailView: React.FC<GitPRDetailViewProps> = ({
                         const content = (
                           <>
                             <span className="flex items-center gap-2 min-w-0">
-                              {renderCIIcon(check.state)}
+                              {renderCIIcon(check.state, t)}
                               <span className="select-text font-mono text-mc-footnote text-mc-text-primary truncate min-w-0">
                                 {check.name}
                               </span>
                             </span>
                             <span className="shrink-0 text-mc-caption text-mc-text-tertiary">
-                              {gitExtCheckLabel(check.state)}
+                              {gitExtCheckLabel(check.state, t)}
                             </span>
                           </>
                         );
@@ -609,6 +619,8 @@ export const GitPRPanel: React.FC<GitPRPanelProps> = ({
   busyKey: externalBusyKey = null,
   onBusyChange
 }) => {
+  const t = useMessages(gitPanelsMessages);
+  const tc = useMessages(commonMessages);
   const [items, setItems] = useState<RemoteGitPRSummary[]>([]);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -670,14 +682,14 @@ export const GitPRPanel: React.FC<GitPRPanelProps> = ({
         setItems([]);
         setDetails({});
         setSelectedNumber(null);
-        setLoadError(err instanceof Error ? err.message : '读取 PR/MR 列表失败');
+        setLoadError(err instanceof Error ? err.message : t.loadPRListFailed);
       })
       .finally(() => {
         if (mountedRef.current && reqId === reqIdRef.current) {
           setLoading(false);
         }
       });
-  }, [call, refreshToken, reloadToken, threadID]);
+  }, [call, refreshToken, reloadToken, t, threadID]);
 
   const loadDetail = useCallback(
     async (number: number) => {
@@ -689,14 +701,14 @@ export const GitPRPanel: React.FC<GitPRPanelProps> = ({
         setDetails((prev) => ({ ...prev, [number]: detail }));
       } catch (err) {
         if (!mountedRef.current) return;
-        setDetailError(err instanceof Error ? err.message : '读取 PR/MR 详情失败');
+        setDetailError(err instanceof Error ? err.message : t.loadPRDetailFailed);
       } finally {
         if (mountedRef.current) {
           setDetailLoading(null);
         }
       }
     },
-    [call, threadID]
+    [call, t, threadID]
   );
 
   const openDetail = useCallback(
@@ -720,7 +732,7 @@ export const GitPRPanel: React.FC<GitPRPanelProps> = ({
     setPendingCreate(false);
     if (!canCreatePR || busy) return;
     if (needsPush && !canPush) {
-      setCreateError('当前分支还没有推送到远程，且宿主不支持推送，请先在 Mac 端推送后再创建。');
+      setCreateError(t.branchUnpushedCannotPush);
       return;
     }
     const willPush = needsPush && canPush;
@@ -744,24 +756,24 @@ export const GitPRPanel: React.FC<GitPRPanelProps> = ({
         } catch {
           // 跨域时可能不允许赋值，忽略即可
         }
-        setCreateNotice(willPush ? '已推送，已在新标签页打开创建页面' : '已在新标签页打开创建页面');
+        setCreateNotice(willPush ? t.pushedAndOpenedCreatePage : t.openedCreatePage);
       } else {
         // 手机浏览器拦截弹窗：退化为可点击链接
         setFallbackURL(result.url);
-        setCreateNotice('浏览器拦截了新标签页，点击下方链接打开创建页面。');
+        setCreateNotice(t.popupBlockedCreateNotice);
       }
       // 新建 PR 后列表会变化，顺手刷新一次
       setReloadToken((prev) => prev + 1);
     } catch (err) {
       if (!mountedRef.current) return;
-      const reason = err instanceof Error ? err.message : '未知错误';
-      setCreateError(willPush ? `已推送，但获取创建链接失败：${reason}` : `获取创建链接失败：${reason}`);
+      const reason = err instanceof Error ? err.message : t.unknownError;
+      setCreateError(willPush ? t.pushedButCreateURLFailed(reason) : t.getCreateURLFailed(reason));
     } finally {
       if (mountedRef.current) {
         setBusy(null);
       }
     }
-  }, [busy, call, canCreatePR, canPush, needsPush, onWorkspaceChanged, setBusy, threadID]);
+  }, [busy, call, canCreatePR, canPush, needsPush, onWorkspaceChanged, setBusy, t, threadID]);
 
   // 需要先推送时按桌面逻辑二次确认
   const requestCreate = useCallback(() => {
@@ -796,15 +808,15 @@ export const GitPRPanel: React.FC<GitPRPanelProps> = ({
           {/* 列表顶部栏：右侧放刷新与加号创建按钮 */}
           <div className="flex items-center justify-between gap-2 px-0.5">
             <span className="text-mc-footnote text-mc-text-secondary">
-              {loading ? '正在读取...' : `共 ${items.length} 条`}
+              {loading ? t.loadingShort : t.totalPRCount(items.length)}
             </span>
             <div className="flex items-center gap-1 shrink-0">
               <button
                 type="button"
                 onClick={() => setReloadToken((prev) => prev + 1)}
                 disabled={loading}
-                aria-label="刷新列表"
-                title="刷新列表"
+                aria-label={t.refreshList}
+                title={t.refreshList}
                 className="inline-flex items-center justify-center w-11 h-11 rounded-lg text-mc-text-secondary hover:bg-mc-overlay-hover hover:text-mc-text-primary active:bg-mc-overlay-pressed disabled:opacity-40 transition-colors"
               >
                 <ArrowPathIcon className="w-4 h-4" />
@@ -814,8 +826,8 @@ export const GitPRPanel: React.FC<GitPRPanelProps> = ({
                   type="button"
                   onClick={requestCreate}
                   disabled={busy || loading}
-                  aria-label="创建 PR"
-                  title="创建 PR"
+                  aria-label={t.createPR}
+                  title={t.createPR}
                   className="inline-flex items-center justify-center w-11 h-11 rounded-lg text-mc-text-secondary hover:bg-mc-overlay-hover hover:text-mc-text-primary active:bg-mc-overlay-pressed disabled:opacity-40 transition-colors"
                 >
                   {creating ? (
@@ -874,7 +886,7 @@ export const GitPRPanel: React.FC<GitPRPanelProps> = ({
                 disabled={loading}
                 className="inline-alert__action min-h-[44px] px-2 flex items-center"
               >
-                重试
+                {tc.retry}
               </button>
             </div>
           )}
@@ -882,13 +894,13 @@ export const GitPRPanel: React.FC<GitPRPanelProps> = ({
           {loading && items.length === 0 && (
             <div className="empty-state">
               <span className="loading-spinner mb-1" />
-              <h2>正在读取 PR/MR</h2>
+              <h2>{t.loadingPRListHeading}</h2>
             </div>
           )}
 
           {!loading && !loadError && items.length === 0 && (
             <div className="empty-state">
-              <h2>没有开放的 PR/MR</h2>
+              <h2>{t.noOpenPRHeading}</h2>
             </div>
           )}
 
@@ -906,9 +918,9 @@ export const GitPRPanel: React.FC<GitPRPanelProps> = ({
 
       <ConfirmDialog
         isOpen={pendingCreate}
-        title="推送并建 PR/MR"
-        message={`当前分支${status?.branch ? ` ${status.branch}` : ''}还没有推送到远程，需要先推送才能创建 PR/MR。确认推送？`}
-        confirmLabel="推送并创建"
+        title={t.pushAndCreatePRTitle}
+        message={t.pushAndCreatePRMessage(status?.branch ?? '')}
+        confirmLabel={t.pushAndCreateConfirm}
         isLoading={creating}
         onConfirm={() => void doCreate()}
         onCancel={() => setPendingCreate(false)}

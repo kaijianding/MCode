@@ -4,6 +4,8 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import { useRemoteSwarmExtApi } from '../context/remoteSwarmExtApi';
+import { useMessages } from '../i18n/LanguageProvider';
+import { componentsMessages } from '../i18n/messages/components';
 
 interface AlwaysAllowedSectionProps {
   /** 当前选中项目；为空（全部项目）时整块隐藏。 */
@@ -13,6 +15,7 @@ interface AlwaysAllowedSectionProps {
 }
 
 export const AlwaysAllowedSection: React.FC<AlwaysAllowedSectionProps> = ({ projectID, projectName }) => {
+  const t = useMessages(componentsMessages);
   const api = useRemoteSwarmExtApi();
   const [keys, setKeys] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
@@ -29,11 +32,11 @@ export const AlwaysAllowedSection: React.FC<AlwaysAllowedSectionProps> = ({ proj
       setKeys(result.keys ?? []);
       setError('');
     } catch (err) {
-      setError(err instanceof Error ? err.message : '读取「始终允许」失败，请稍后重试');
+      setError(err instanceof Error ? err.message : t.loadAlwaysAllowedFailed);
     } finally {
       setLoading(false);
     }
-  }, [api, enabled, projectID]);
+  }, [api, enabled, projectID, t]);
 
   // 切换项目后重新拉取
   useEffect(() => {
@@ -50,7 +53,7 @@ export const AlwaysAllowedSection: React.FC<AlwaysAllowedSectionProps> = ({ proj
       const result = await api.revokeAlwaysAllowed(projectID, key);
       setKeys(result.keys ?? []);
     } catch (err) {
-      setError(err instanceof Error ? err.message : '撤销失败，请稍后重试');
+      setError(err instanceof Error ? err.message : t.revokeFailed);
     } finally {
       setRevoking(null);
     }
@@ -58,9 +61,9 @@ export const AlwaysAllowedSection: React.FC<AlwaysAllowedSectionProps> = ({ proj
 
   return (
     <div className="settings-section">
-      <p className="settings-label">始终允许的操作</p>
-      {loading && keys.length === 0 && <p className="settings-note">加载中…</p>}
-      {!loading && keys.length === 0 && <p className="settings-note">暂无</p>}
+      <p className="settings-label">{t.alwaysAllowedHeading}</p>
+      {loading && keys.length === 0 && <p className="settings-note">{t.loadingEllipsis}</p>}
+      {!loading && keys.length === 0 && <p className="settings-note">{t.noneYet}</p>}
       {keys.length > 0 && (
         <ul className="space-y-2">
           {keys.map((key) => (
@@ -77,7 +80,7 @@ export const AlwaysAllowedSection: React.FC<AlwaysAllowedSectionProps> = ({ proj
                 disabled={revoking !== null}
                 className="shrink-0 min-h-[30px] px-2.5 rounded-lg text-xs font-medium border border-[var(--border)] bg-transparent text-rose-600 dark:text-rose-400 hover:bg-[var(--border)] disabled:opacity-45 transition"
               >
-                {revoking === key ? '撤销中…' : '撤销'}
+                {revoking === key ? t.revoking : t.revoke}
               </button>
             </li>
           ))}
@@ -85,8 +88,8 @@ export const AlwaysAllowedSection: React.FC<AlwaysAllowedSectionProps> = ({ proj
       )}
       {error && <p className="settings-error" role="alert">{error}</p>}
       <p className="settings-note">
-        {projectName ? `当前项目：${projectName}。` : ''}
-        这些操作此前在审批时被选过「始终允许」，撤销后同一条操作会重新弹出确认。
+        {projectName ? t.currentProjectPrefix(projectName) : ''}
+        {t.alwaysAllowedNote}
       </p>
     </div>
   );

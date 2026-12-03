@@ -1,6 +1,9 @@
 // 存为看板任务表单：填写标题与备注，提交后与当前会话关联
 
 import React, { useCallback, useImperativeHandle } from 'react';
+import { useMessages } from '../../i18n/LanguageProvider';
+import { commonMessages } from '../../i18n/messages/common';
+import { threadMessages } from '../../i18n/messages/thread';
 import { isImeComposing } from '../../utils/ime';
 import type { ThreadMenuPageHandle } from './menu/menuPages';
 
@@ -38,6 +41,8 @@ export const SaveTaskBody = React.forwardRef<ThreadMenuPageHandle, SaveTaskBodyP
     },
     ref
   ) {
+    const t = useMessages(threadMessages);
+    const c = useMessages(commonMessages);
     const requestClose = useCallback(() => (isSavingTask ? false : true), [isSavingTask]);
 
     useImperativeHandle(ref, () => ({ requestClose }), [requestClose]);
@@ -51,15 +56,15 @@ export const SaveTaskBody = React.forwardRef<ThreadMenuPageHandle, SaveTaskBodyP
     return (
       <div className="flex flex-col flex-1 min-h-0 min-w-0">
         <p className="mt-1 text-xs text-[var(--foreground-muted)]">
-          新任务会与当前会话关联，等同 Mac 端会话菜单里的“Save as Kanban Task”。
+          {t.saveTaskHint}
         </p>
         <div className="mt-3 space-y-2">
           <input
             type="text"
             value={saveTaskTitle}
             onChange={(event) => setSaveTaskTitle(event.target.value)}
-            placeholder="任务标题"
-            aria-label="任务标题"
+            placeholder={t.taskTitlePlaceholder}
+            aria-label={t.taskTitlePlaceholder}
             autoFocus
             disabled={isSavingTask}
             className="w-full min-h-[42px] px-3 rounded-xl border border-[var(--input-border)] bg-[var(--card)] text-sm text-[var(--foreground)] outline-none focus:border-[var(--primary)]"
@@ -71,8 +76,8 @@ export const SaveTaskBody = React.forwardRef<ThreadMenuPageHandle, SaveTaskBodyP
           <textarea
             value={saveTaskNotes}
             onChange={(event) => setSaveTaskNotes(event.target.value)}
-            placeholder="备注（可选）"
-            aria-label="任务备注"
+            placeholder={t.taskNotesPlaceholder}
+            aria-label={t.taskNotesAria}
             rows={3}
             disabled={isSavingTask}
             className="w-full px-3 py-2 rounded-xl border border-[var(--input-border)] bg-[var(--card)] text-sm text-[var(--foreground)] outline-none focus:border-[var(--primary)] resize-none"
@@ -90,7 +95,7 @@ export const SaveTaskBody = React.forwardRef<ThreadMenuPageHandle, SaveTaskBodyP
             disabled={isSavingTask || shareActionsBlocked || !saveTaskTitle.trim()}
             className="flex-1 min-h-[44px] rounded-xl bg-[var(--primary)] text-white text-xs font-semibold disabled:opacity-40 transition active:scale-95"
           >
-            {isSavingTask ? '保存中…' : '保存'}
+            {isSavingTask ? t.saving : c.save}
           </button>
           <button
             type="button"
@@ -98,7 +103,7 @@ export const SaveTaskBody = React.forwardRef<ThreadMenuPageHandle, SaveTaskBodyP
             disabled={isSavingTask}
             className="min-h-[44px] px-4 rounded-xl border border-[var(--border)] text-xs text-[var(--foreground-muted)] hover:bg-[var(--user-bubble)] transition active:scale-95"
           >
-            取消
+            {c.cancel}
           </button>
         </div>
       </div>

@@ -89,6 +89,9 @@ import { stripReferencedThreadBlock } from '../utils/threadMention';
 import { useTurnElapsedSeconds } from '../hooks/useTurnElapsedSeconds';
 import { countUnreadMessages, createUnreadAnchor, formatUnreadCount } from '../utils/unreadCount';
 import type { UnreadAnchor } from '../utils/unreadCount';
+import { useMessages } from '../i18n/LanguageProvider';
+import { commonMessages } from '../i18n/messages/common';
+import { threadViewMessages } from '../i18n/messages/threadView';
 
 // 抽屉与请求面板只在用户打开（或确实有待处理请求）时才渲染：懒加载拆出它们的代码，会话页首屏不必等这些包。
 // load* 常量单独提出来，供预取（打开菜单时后台下载二级抽屉的 chunk）复用同一份 import。
@@ -209,6 +212,8 @@ function readThreadDraft(threadID: string): string | undefined {
 }
 
 export const ThreadView: React.FC<ThreadViewProps> = ({ thread, onBack, subview, filePath, designPath, jumpRequest, onOpenTask, onNewThread }) => {
+  const t = useMessages(threadViewMessages);
+  const c = useMessages(commonMessages);
   const { supportsAnswer, answerDecision } = useRemoteStewardApi();
   useGitAutoFetch(thread.id, subview !== 'git');
   const {
@@ -401,7 +406,7 @@ export const ThreadView: React.FC<ThreadViewProps> = ({ thread, onBack, subview,
       return;
     }
     if (next.provider !== previous.provider && next.provider && next.provider !== latestSummary.provider) {
-      setSendError('运行中无法更换 Agent');
+      setSendError(t.cannotSwitchAgentWhileRunning);
       return;
     }
     const changes = runningThreadUpdateChanges(previous, next);
@@ -424,9 +429,9 @@ export const ThreadView: React.FC<ThreadViewProps> = ({ thread, onBack, subview,
         setComposerOptions(reverted);
         composerOptionsDirtyRef.current = wasDirty;
       }
-      setSendError(error instanceof Error ? error.message : '更新模型失败');
+      setSendError(error instanceof Error ? error.message : t.updateModelFailed);
     });
-  }, [latestSummary.isRunning, latestSummary.provider, thread.id, updateComposerOptions, updateThread]);
+  }, [latestSummary.isRunning, latestSummary.provider, t, thread.id, updateComposerOptions, updateThread]);
   // 宿主摘要变化（Mac 上改了模型/权限/编排等）时同步输入区；用户改过则以用户选择为准
   useEffect(() => {
     if (composerOptionsDirtyRef.current) return;
@@ -1117,7 +1122,7 @@ export const ThreadView: React.FC<ThreadViewProps> = ({ thread, onBack, subview,
     if (!attachmentsSupported || !files || files.length === 0 || isUploadingAttachment) return;
     const incoming = Array.from(files);
     if (attachmentsRef.current.length + incoming.length > attachmentLimit) {
-      setAttachmentError(`每条消息最多添加 ${attachmentLimit} 个附件`);
+      setAttachmentError(t.attachmentLimitError(attachmentLimit));
       return;
     }
 
@@ -1129,7 +1134,7 @@ export const ThreadView: React.FC<ThreadViewProps> = ({ thread, onBack, subview,
       for (const file of incoming) {
         const result = await uploadAttachment(file);
         totalBytes += result.byteCount;
-        if (totalBytes > 8 * 1024 * 1024) throw new Error('文件总大小不能超过 8 MiB');
+        if (totalBytes > 8 * 1024 * 1024) throw new Error(t.attachmentTotalSizeError);
         if (isPreviewableImageFile(file)) {
           setAttachmentPreview(result.attachmentID, URL.createObjectURL(file));
         }
@@ -1139,11 +1144,11 @@ export const ThreadView: React.FC<ThreadViewProps> = ({ thread, onBack, subview,
       draftVersionRef.current += 1;
     } catch (err) {
       releaseAttachmentPreviews(uploaded.map((attachment) => attachment.attachmentID));
-      setAttachmentError(err instanceof Error ? err.message : '附件上传失败');
+      setAttachmentError(err instanceof Error ? err.message : t.attachmentUploadFailed);
     } finally {
       setIsUploadingAttachment(false);
     }
-  }, [attachmentLimit, attachmentsSupported, isUploadingAttachment, releaseAttachmentPreviews, setAttachmentPreview, uploadAttachment]);
+  }, [attachmentLimit, attachmentsSupported, isUploadingAttachment, releaseAttachmentPreviews, setAttachmentPreview, t, uploadAttachment]);
 
   const removeAttachment = useCallback((attachmentID: string) => {
     setAttachments((previous) => previous.filter((attachment) => attachment.attachmentID !== attachmentID));
@@ -1187,12 +1192,12 @@ export const ThreadView: React.FC<ThreadViewProps> = ({ thread, onBack, subview,
 
   const refreshLatestState = useCallback(async (): Promise<RemoteThreadSummary | null> => {
     const summary = await refreshThread(thread.id);
-    if (!summary) throw new Error('无法确认最新会话状态，请刷新后再发送');
+    if (!summary) throw new Error(t.refreshStateBeforeSendError);
     if (summary && mountedRef.current) {
       setLatestSummary((previous) => (previous.id === summary.id ? mergeThreadSummary(previous, summary, false) : summary));
     }
     return summary;
-  }, [refreshThread, thread.id]);
+  }, [refreshThread, t, thread.id]);
 
   const { pausePolling, beginPolling, refreshOnce } = useThreadStreamPolling({
     stream, eventsSupported, isConnected, mountedRef, isConnectedRef, pollTimerRef,
@@ -1220,12 +1225,12 @@ export const ThreadView: React.FC<ThreadViewProps> = ({ thread, onBack, subview,
     let active = true;
     setRequestLoadError(null);
     void listRequests(thread.id).catch((err) => {
-      if (active) setRequestLoadError(err instanceof Error ? err.message : '加载待处理请求失败');
+      if (active) setRequestLoadError(err instanceof Error ? err.message : t.loadRequestsFailed);
     });
     return () => {
       active = false;
     };
-  }, [isConnected, listRequests, requestsSupported, thread.id]);
+  }, [isConnected, listRequests, requestsSupported, t, thread.id]);
 
   useEffect(() => {
     if (!latestSummary.isRunning) setInterruptState('idle');
@@ -1268,14 +1273,14 @@ export const ThreadView: React.FC<ThreadViewProps> = ({ thread, onBack, subview,
       setCommandNotice({
         kind: 'local',
         text: latestSendAction.localCommand === 'plan'
-          ? '已执行 /plan，计划模式已切换'
-          : '已执行 /compact，正在压缩上下文'
+          ? t.localCommandPlanExecuted
+          : t.localCommandCompactExecuted
       });
     } else if (queuedCommand) {
-      setCommandNotice({ kind: 'local', text: `已排队 /${queuedCommand}，本轮结束后执行` });
+      setCommandNotice({ kind: 'local', text: t.localCommandQueued(queuedCommand) });
     }
     beginPolling(latestSendAction.turnID ?? null);
-  }, [beginPolling, clearSubmittedDraft, latestSendAction]);
+  }, [beginPolling, clearSubmittedDraft, latestSendAction, t]);
 
   // 结果提示条：本地命令提示几秒后自动收起，委派提示保留到用户收起或切换会话
   useEffect(() => {
@@ -1367,12 +1372,12 @@ export const ThreadView: React.FC<ThreadViewProps> = ({ thread, onBack, subview,
           if (updated.kind === 'send') beginPolling(updated.turnID ?? null);
         }
       } catch (err) {
-        setActionQueryError(err instanceof Error ? err.message : '查询发送结果失败');
+        setActionQueryError(err instanceof Error ? err.message : t.checkActionFailed);
       } finally {
         if (mountedRef.current) setCheckingActionID(null);
       }
     },
-    [beginPolling, checkThreadAction, checkingActionID, clearSubmittedDraft, isConnected]
+    [beginPolling, checkThreadAction, checkingActionID, clearSubmittedDraft, isConnected, t]
   );
 
   const handleDismissAction = useCallback(
@@ -1396,9 +1401,9 @@ export const ThreadView: React.FC<ThreadViewProps> = ({ thread, onBack, subview,
       if (result.state === 'already_stopped') setInterruptState('idle');
     } catch (err) {
       setInterruptState('idle');
-      setInterruptError(err instanceof Error ? err.message : '停止会话失败，请刷新后重试');
+      setInterruptError(err instanceof Error ? err.message : t.interruptFailed);
     }
-  }, [getActiveTurnID, interruptState, interruptSupported, interruptThread, isConnected, thread.id]);
+  }, [getActiveTurnID, interruptState, interruptSupported, interruptThread, isConnected, t, thread.id]);
 
   // 终止单条命令：只杀该工具调用对应的子进程，不中断本轮；killed 为 0 说明命令已自己结束
   const handleKillRunningCommand = useCallback(
@@ -1409,15 +1414,15 @@ export const ThreadView: React.FC<ThreadViewProps> = ({ thread, onBack, subview,
       try {
         const result = await killRunningCommand({ threadID: thread.id, messageID });
         if (!mountedRef.current) return;
-        if (result.killed === 0) setCommandNotice({ kind: 'local', text: '命令已结束' });
+        if (result.killed === 0) setCommandNotice({ kind: 'local', text: t.commandAlreadyEnded });
       } catch (err) {
         if (!mountedRef.current) return;
-        setKillCommandError(err instanceof Error ? err.message : '终止命令失败，请稍后重试');
+        setKillCommandError(err instanceof Error ? err.message : t.killCommandFailed);
       } finally {
         if (mountedRef.current) setKillingCommandID(null);
       }
     },
-    [killRunningCommand, killRunningCommandSupported, killingCommandID, thread.id]
+    [killRunningCommand, killRunningCommandSupported, killingCommandID, t, thread.id]
   );
 
   const handleRemoteRespond = useCallback(async (params: Parameters<typeof respondToRequest>[0]): Promise<void> => {
@@ -1437,9 +1442,9 @@ export const ThreadView: React.FC<ThreadViewProps> = ({ thread, onBack, subview,
       });
       void refetchSwarm();
     } catch (err) {
-      setThreadActionError(err instanceof Error ? err.message : '转交子代理提问失败');
+      setThreadActionError(err instanceof Error ? err.message : t.forwardQuestionFailed);
     }
-  }, [forwardSwarmQuestion, forwardQuestionSupported, isConnected, refetchSwarm, thread.id]);
+  }, [forwardQuestionSupported, forwardSwarmQuestion, isConnected, refetchSwarm, t, thread.id]);
 
   // 撤回本轮：收回最近一轮尚未产生回复的提示词，并放回输入框（草稿非空时不覆盖）
   const handleRecallTurn = useCallback(async () => {
@@ -1455,12 +1460,12 @@ export const ThreadView: React.FC<ThreadViewProps> = ({ thread, onBack, subview,
       await loadPage(null, false);
     } catch (err) {
       if (mountedRef.current) {
-        setThreadActionError(err instanceof Error ? err.message : '撤回本轮失败');
+        setThreadActionError(err instanceof Error ? err.message : t.recallTurnFailed);
       }
     } finally {
       if (mountedRef.current) setIsTakingBack(false);
     }
-  }, [isConnected, isRecalling, loadPage, refreshThread, recallSupported, recallTurn, thread.id, updateDraft]);
+  }, [isConnected, isRecalling, loadPage, refreshThread, recallSupported, recallTurn, t, thread.id, updateDraft]);
 
   const openRecallConfirm = useCallback(() => setRecallConfirmOpen(true), []);
 
@@ -1472,16 +1477,16 @@ export const ThreadView: React.FC<ThreadViewProps> = ({ thread, onBack, subview,
       await compactThread(thread.id);
       if (!mountedRef.current) return;
       setCompactSuggestion(null);
-      setCommandNotice({ kind: 'local', text: '已执行 /compact，正在压缩上下文' });
+      setCommandNotice({ kind: 'local', text: t.localCommandCompactExecuted });
       void refreshThread(thread.id);
     } catch (err) {
       if (mountedRef.current) {
-        setThreadActionError(err instanceof Error ? err.message : '压缩上下文失败');
+        setThreadActionError(err instanceof Error ? err.message : t.compactContextFailed);
       }
     } finally {
       if (mountedRef.current) setCompactState('idle');
     }
-  }, [compactState, compactSupported, compactThread, isConnected, refreshThread, thread.id]);
+  }, [compactState, compactSupported, compactThread, isConnected, refreshThread, t, thread.id]);
 
   const handleInterruptAndSend = useCallback(async (overrideText?: string): Promise<boolean> => {
     const draftText = draftRef.current;
@@ -1521,16 +1526,16 @@ export const ThreadView: React.FC<ThreadViewProps> = ({ thread, onBack, subview,
       releaseSendAnchor(true);
       if (err instanceof RpcError) {
         pendingInterruptSendRef.current = null;
-        setInterruptError(err.message || '中断并发送失败，草稿已保留');
+        setInterruptError(err.message || t.interruptAndSendFailed);
       } else {
         pendingInterruptSendRef.current = { actionID, text: draftText, attachmentIDs: attachmentIDs.join(',') };
-        setInterruptError('中断并发送结果待确认：草稿已保留，再次点击将沿用同一动作确认，不会重复发送。');
+        setInterruptError(t.interruptAndSendUnresolved);
       }
     } finally {
       setInterruptAndSendState('idle');
     }
     return accepted;
-  }, [getActiveTurnID, attachmentsSupported, beginPolling, clearDraftIfUnchanged, commandsSupported, interruptAndSendState, interruptAndSendSupported, interruptAndSendThread, isConnected, isUploadingAttachment, latestSummary.hasPendingRequest, latestSummary.isRunning, refreshThread, releaseSendAnchor, revealSentMessage, thread.id]);
+  }, [getActiveTurnID, attachmentsSupported, beginPolling, clearDraftIfUnchanged, commandsSupported, interruptAndSendState, interruptAndSendSupported, interruptAndSendThread, isConnected, isUploadingAttachment, latestSummary.hasPendingRequest, latestSummary.isRunning, refreshThread, releaseSendAnchor, revealSentMessage, t, thread.id]);
 
   const handleSend = useCallback(async (overrideText?: string): Promise<boolean> => {
     // 草稿原文：清理草稿、乐观消息、失败恢复都以它为准；overrideText 只用于真正发出去的文本
@@ -1574,7 +1579,7 @@ export const ThreadView: React.FC<ThreadViewProps> = ({ thread, onBack, subview,
         await compactThread(thread.id);
         if (!mountedRef.current) return true;
         clearDraftIfUnchanged(draftText, submittedVersion);
-        setCommandNotice({ kind: 'local', text: '已执行 /compact，正在压缩上下文' });
+        setCommandNotice({ kind: 'local', text: t.localCommandCompactExecuted });
         void refreshThread(thread.id);
         return true;
       }
@@ -1603,12 +1608,12 @@ export const ThreadView: React.FC<ThreadViewProps> = ({ thread, onBack, subview,
       }
       if (action.state === 'failed') {
         releaseSendAnchor(true);
-        setSendError(action.error || '发送失败，草稿已保留');
+        setSendError(action.error || t.sendFailedDraftKept);
       }
       return false;
     } catch (err) {
       releaseSendAnchor(true);
-      if (mountedRef.current) setSendError(err instanceof Error ? err.message : '发送消息失败，草稿已保留');
+      if (mountedRef.current) setSendError(err instanceof Error ? err.message : t.sendMessageFailedDraftKept);
       return false;
     } finally {
       sendInFlightRef.current = false;
@@ -1636,6 +1641,7 @@ export const ThreadView: React.FC<ThreadViewProps> = ({ thread, onBack, subview,
     pollError,
     refreshThread,
     sendThreadMessage,
+    t,
     thread.id,
     unresolvedSendAction
   ]);
@@ -1648,11 +1654,11 @@ export const ThreadView: React.FC<ThreadViewProps> = ({ thread, onBack, subview,
         payload = toPlainText(text);
       } else if (variant === 'lastCode') {
         const code = lastCodeBlock(text);
-        if (code === null) throw new Error('这条消息里没有代码块');
+        if (code === null) throw new Error(t.noCodeBlockInMessage);
         payload = code;
       }
       if (!navigator.clipboard?.writeText) {
-        throw new Error('当前浏览器环境不支持剪贴板写入');
+        throw new Error(t.clipboardUnsupported);
       }
       await navigator.clipboard.writeText(payload);
       setCopyState({ id: messageId, status: 'copied' });
@@ -1662,7 +1668,7 @@ export const ThreadView: React.FC<ThreadViewProps> = ({ thread, onBack, subview,
         setCopyState(null);
       }, 1500);
     } catch (err) {
-      const errorText = err instanceof Error ? err.message : '复制失败';
+      const errorText = err instanceof Error ? err.message : t.copyFailed;
       setCopyState({ id: messageId, status: 'error', message: errorText });
       if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
       copyTimerRef.current = window.setTimeout(() => {
@@ -1670,7 +1676,7 @@ export const ThreadView: React.FC<ThreadViewProps> = ({ thread, onBack, subview,
         setCopyState(null);
       }, 2500);
     }
-  }, []);
+  }, [t]);
 
   const isStewardThread = thread.isSteward === true;
   const timelineItems = useMemo(
@@ -1821,12 +1827,12 @@ export const ThreadView: React.FC<ThreadViewProps> = ({ thread, onBack, subview,
           beginPolling(action.turnID ?? null);
         } else if (action.state === 'failed') {
           releaseSendAnchor(true);
-          setSendError(action.error || '继续失败，请稍后重试');
+          setSendError(action.error || t.continueFailed);
         }
       } catch (err) {
         releaseSendAnchor(true);
         if (mountedRef.current) {
-          setSendError(err instanceof Error ? err.message : '继续失败，请稍后重试');
+          setSendError(err instanceof Error ? err.message : t.continueFailed);
         }
       } finally {
         sendInFlightRef.current = false;
@@ -1842,6 +1848,7 @@ export const ThreadView: React.FC<ThreadViewProps> = ({ thread, onBack, subview,
       latestSummary,
       releaseSendAnchor,
       sendThreadMessage,
+      t,
       thread.id
     ]
   );
@@ -1850,7 +1857,7 @@ export const ThreadView: React.FC<ThreadViewProps> = ({ thread, onBack, subview,
     async (text: string) => {
       const trimmed = text.trim();
       if (!trimmed || !isConnected || !canSend) {
-        throw new Error('当前无法发送消息');
+        throw new Error(t.cannotSendNow);
       }
       const params: Parameters<typeof sendThreadMessage>[2] = runningSendParams(
         latestSummary.isRunning,
@@ -1864,7 +1871,7 @@ export const ThreadView: React.FC<ThreadViewProps> = ({ thread, onBack, subview,
       const action = await sendThreadMessage(thread.id, trimmed, params);
       if (action.state === 'failed') {
         releaseSendAnchor(true);
-        throw new Error(action.error || '发送失败');
+        throw new Error(action.error || t.sendFailedShort);
       }
       if (action.state === 'accepted') {
         beginPolling(action.turnID ?? null);
@@ -1881,6 +1888,7 @@ export const ThreadView: React.FC<ThreadViewProps> = ({ thread, onBack, subview,
       releaseSendAnchor,
       revealSentMessage,
       sendThreadMessage,
+      t,
       thread.id
     ]
   );
@@ -1896,31 +1904,31 @@ export const ThreadView: React.FC<ThreadViewProps> = ({ thread, onBack, subview,
     commandsSupported && latestSummary.isRunning && parseDelegation(draft, providers)
   );
   const sendBlockedReason = !isConnected
-    ? '当前未连接到 Mac，发送已暂停'
+    ? t.blockedDisconnected
     : isSyncing
-    ? '正在同步最新状态，请稍候'
+    ? t.blockedSyncing
     : isLoading || !historyInitialDone
-    ? '正在读取会话历史'
+    ? t.blockedLoadingHistory
     : swarmSupported && swarmLoading && swarmState === null
-    ? '正在确认会话状态'
+    ? t.blockedLoadingSwarm
     : errorMessage
-    ? '会话历史读取失败，请先重试'
+    ? t.blockedHistoryError
     : latestSummary.isArchived
-    ? '已归档会话不能继续发送'
+    ? t.blockedArchived
     : latestSummary.hasPendingRequest
-    ? requestsSupported ? '请先处理上方待处理请求' : 'Mac 端有待处理请求，请先在 Mac 端处理'
+    ? requestsSupported ? t.blockedPendingRequestsRemote : t.blockedPendingRequestsMac
     : unresolvedSendAction
-    ? '发送结果待确认，请查询结果，不要重复发送'
+    ? t.blockedUnresolvedSend
     : runningDelegation
-    ? '运行中无法委派给其他模型，请等本轮结束后再发送'
+    ? t.blockedRunningDelegation
     : pollError
-    ? '会话状态同步失败，请先刷新'
+    ? t.blockedPollError
     : pollTargetTurnIDRef.current && !latestSummary.isRunning
-    ? '上一条消息仍在等待 Mac 完成本轮'
+    ? t.blockedWaitingTurnFinish
     : isUploadingAttachment
-    ? '正在上传图片'
+    ? t.blockedUploadingImage
     : isSending
-    ? '正在提交发送请求'
+    ? t.blockedSubmittingSend
     : null;
   // 空草稿只禁用发送键，不在输入框下方占一行提示。
   const sendDisabled = Boolean(sendBlockedReason) || (draft.trim().length === 0 && attachments.length === 0);
@@ -1936,8 +1944,8 @@ export const ThreadView: React.FC<ThreadViewProps> = ({ thread, onBack, subview,
     (!draft.trim() && attachments.length === 0)
   );
   const projectName = useMemo(() => {
-    return projects?.find((p) => p.id === latestSummary.projectID)?.name || '项目';
-  }, [projects, latestSummary.projectID]);
+    return projects?.find((p) => p.id === latestSummary.projectID)?.name || t.projectFallback;
+  }, [projects, latestSummary.projectID, t.projectFallback]);
   // 时间线回合文件卡片只拿得到工具里的路径（相对工作目录或绝对路径），Web 端只有项目根目录可用
   const projectPath = useMemo(() => {
     return projects?.find((p) => p.id === latestSummary.projectID)?.path || '';
@@ -2113,14 +2121,10 @@ export const ThreadView: React.FC<ThreadViewProps> = ({ thread, onBack, subview,
 
   const handleTurnReverted = useCallback(
     (result: { restorableCount: number; keptCount: number }) => {
-      setMenuNotice(
-        `已还原 ${result.restorableCount} 个文件${
-          result.keptCount > 0 ? `，保留 ${result.keptCount} 个文件` : ''
-        }`
-      );
+      setMenuNotice(t.turnRevertedNotice(result.restorableCount, result.keptCount));
       void refreshThread(thread.id);
     },
-    [refreshThread, thread.id]
+    [refreshThread, t, thread.id]
   );
 
   // 编辑后重发：分支到该消息之前最近的助手最终答复，再在新会话里发改后的文本；
@@ -2143,19 +2147,19 @@ export const ThreadView: React.FC<ThreadViewProps> = ({ thread, onBack, subview,
           messageID: anchorID,
           actionID: makeActionID()
         });
-        if (!res?.threadID) throw new Error('Mac 端未返回新会话 ID');
+        if (!res?.threadID) throw new Error(t.branchMissingThreadID);
         targetThreadID = res.threadID;
       } else {
         const projectID = latestSummary.projectID;
-        if (!projectID) throw new Error('未找到会话所属项目，无法新建会话');
+        if (!projectID) throw new Error(t.editMissingProject);
         const created = await createThread(projectID);
         if (created.state !== 'accepted' || !created.threadID) {
-          throw new Error(created.error || '新建会话结果待确认，请稍后重试');
+          throw new Error(created.error || t.createThreadUnconfirmed);
         }
         targetThreadID = created.threadID;
       }
       const sent = await sendThreadMessage(targetThreadID, text);
-      if (sent.state === 'failed') throw new Error(sent.error || 'Mac 端未接受请求');
+      if (sent.state === 'failed') throw new Error(sent.error || t.hostRejectedRequest);
       setEditTarget(null);
       void loadThreads(latestSummary.projectID || null);
       window.location.hash = `#/t/${encodeURIComponent(targetThreadID)}`;
@@ -2167,6 +2171,7 @@ export const ThreadView: React.FC<ThreadViewProps> = ({ thread, onBack, subview,
       latestSummary.projectID,
       loadThreads,
       sendThreadMessage,
+      t,
       thread.id
     ]
   );
@@ -2182,13 +2187,13 @@ export const ThreadView: React.FC<ThreadViewProps> = ({ thread, onBack, subview,
       const text = `[来自子会话 ${title}] ${message.text || ''}`;
       try {
         const action = await sendThreadMessage(parentThreadID, text);
-        if (action.state === 'failed') throw new Error(action.error || 'Mac 端未接受请求');
-        setMenuNotice('已发送到主会话');
+        if (action.state === 'failed') throw new Error(action.error || t.hostRejectedRequest);
+        setMenuNotice(t.sentToLeadChat);
       } catch (err) {
-        setMenuNotice(`发送到主会话失败：${err instanceof Error ? err.message : '未知错误'}`);
+        setMenuNotice(t.sendToLeadChatFailed(err instanceof Error ? err.message : t.unknownError));
       }
     },
-    [latestSummary.title, parentThreadID, sendThreadMessage]
+    [latestSummary.title, parentThreadID, sendThreadMessage, t]
   );
 
   // 传给时间线的消息菜单动作：对象保持稳定，避免整条时间线因新对象重渲染
@@ -2328,7 +2333,7 @@ export const ThreadView: React.FC<ThreadViewProps> = ({ thread, onBack, subview,
     switch (page.kind) {
       case 'agents':
         return (
-          <LazyBoundary label="正在加载子代理…">
+          <LazyBoundary label={t.loadingAgents}>
             <SwarmBeesSheetBody
               ref={ref}
               onClose={onClose}
@@ -2349,7 +2354,7 @@ export const ThreadView: React.FC<ThreadViewProps> = ({ thread, onBack, subview,
       case 'review':
         if (!reviewSupported) return null;
         return (
-          <LazyBoundary label="正在加载改动…">
+          <LazyBoundary label={t.loadingReview}>
             <ThreadReviewSheetBody
               ref={ref}
               onClose={onClose}
@@ -2366,7 +2371,7 @@ export const ThreadView: React.FC<ThreadViewProps> = ({ thread, onBack, subview,
         );
       case 'git':
         return (
-          <LazyBoundary label="正在加载 Git 状态…">
+          <LazyBoundary label={t.loadingGit}>
             <GitStatusSheetBody
               ref={ref}
               onClose={onClose}
@@ -2377,7 +2382,7 @@ export const ThreadView: React.FC<ThreadViewProps> = ({ thread, onBack, subview,
         );
       case 'scripts':
         return (
-          <LazyBoundary label="正在加载脚本…">
+          <LazyBoundary label={t.loadingScripts}>
             <ScriptsSheetBody
               ref={ref}
               onClose={onClose}
@@ -2389,7 +2394,7 @@ export const ThreadView: React.FC<ThreadViewProps> = ({ thread, onBack, subview,
         );
       case 'files':
         return (
-          <LazyBoundary label="正在加载文件…">
+          <LazyBoundary label={t.loadingFiles}>
             <FileBrowserSheetBody
               ref={ref}
               onClose={onClose}
@@ -2407,7 +2412,7 @@ export const ThreadView: React.FC<ThreadViewProps> = ({ thread, onBack, subview,
         );
       case 'forward':
         return (
-          <LazyBoundary label="正在加载转发…">
+          <LazyBoundary label={t.loadingForward}>
             <ForwardConfirmBody
               ref={ref}
               isForwarding={isForwarding}
@@ -2422,7 +2427,7 @@ export const ThreadView: React.FC<ThreadViewProps> = ({ thread, onBack, subview,
         );
       case 'save-task':
         return (
-          <LazyBoundary label="正在加载存为任务…">
+          <LazyBoundary label={t.loadingSaveTask}>
             <SaveTaskPage
               ref={ref}
               saveTaskOpen={saveTaskOpen}
@@ -2512,7 +2517,7 @@ export const ThreadView: React.FC<ThreadViewProps> = ({ thread, onBack, subview,
 
       {/* 会话内查找条：在头部下方展开，命中项由时间线 focusMessageID 定位 */}
       {findOpen && (
-        <LazyBoundary label="正在加载查找条…">
+        <LazyBoundary label={t.loadingFindBar}>
           <ThreadFindBar
             query={findQuery}
             onQueryChange={handleFindQueryChange}
@@ -2533,19 +2538,19 @@ export const ThreadView: React.FC<ThreadViewProps> = ({ thread, onBack, subview,
           <div className="flex items-center gap-2 min-w-0 font-medium text-[var(--foreground)]">
             <span className="w-2 h-2 rounded-full bg-[var(--primary)] shrink-0" />
             <span className="truncate">
-              子代理 {swarmState?.bee?.name || latestSummary.title || ''}
+              {t.beeBannerPrefix(swarmState?.bee?.name || latestSummary.title || '')}
               {swarmState?.bee?.tier ? ` · ${swarmState.bee.tier}` : ''}
-              {swarmState?.bee?.readOnly ? ' · 只读' : ''}
+              {swarmState?.bee?.readOnly ? t.beeBannerReadOnlySuffix : ''}
             </span>
             {/* 改动待合并 / 有未转交的提问：角标直接带出下一步动作 */}
             {swarmState?.bee?.mergeState === 'pending' && (
               <button
                 type="button"
                 onClick={handleOpenLeadAgents}
-                title="回到主会话的子代理面板审阅合并"
+                title={t.pendingMergeTitle}
                 className="shrink-0 px-1.5 py-0.5 rounded-full text-mc-caption font-semibold bg-amber-100 text-amber-700 dark:bg-amber-950/40 dark:text-amber-400 active:scale-95 transition"
               >
-                待合并
+                {t.pendingMergeBadge}
               </button>
             )}
             {swarmState?.bee?.pendingQuestion?.forwarded === false && (
@@ -2555,10 +2560,10 @@ export const ThreadView: React.FC<ThreadViewProps> = ({ thread, onBack, subview,
                   // 不直接转交：跳回主会话，由主会话的提问条统一处理
                   if (swarmState?.leadThreadID) replaceThreadByID(swarmState.leadThreadID);
                 }}
-                title="回到主会话回答提问"
+                title={t.pendingQuestionTitle}
                 className="shrink-0 px-1.5 py-0.5 rounded-full text-mc-caption font-semibold bg-sky-100 text-sky-700 dark:bg-sky-950/40 dark:text-sky-400 active:scale-95 transition"
               >
-                有提问
+                {t.pendingQuestionBadge}
               </button>
             )}
             {previewSupported && swarmState?.bee?.designFiles && swarmState.bee.designFiles.length > 0 && (
@@ -2571,7 +2576,7 @@ export const ThreadView: React.FC<ThreadViewProps> = ({ thread, onBack, subview,
                     : 'bg-sky-100 text-sky-700 dark:bg-sky-950/40 dark:text-sky-400'
                 }`}
               >
-                看稿
+                {t.viewDesignBadge}
               </button>
             )}
           </div>
@@ -2584,7 +2589,7 @@ export const ThreadView: React.FC<ThreadViewProps> = ({ thread, onBack, subview,
               }}
               className="text-[var(--primary)] hover:underline font-semibold shrink-0 ml-2"
             >
-              返回主会话
+              {t.backToLeadChat}
             </a>
           )}
         </div>
@@ -2600,7 +2605,7 @@ export const ThreadView: React.FC<ThreadViewProps> = ({ thread, onBack, subview,
                   href={`#/task/${encodeURIComponent(linkedTask.id)}`}
                   className="min-w-0 flex-1 truncate font-semibold text-[var(--primary)] hover:underline"
                 >
-                  任务：{linkedTask.title}
+                  {t.linkedTaskPrefix(linkedTask.title)}
                 </a>
                 <span className="thread-status shrink-0">{linkedTaskColumnLabel(linkedTask.displayColumn)}</span>
                 {linkedTaskDetail && <span className="min-w-0 truncate text-[var(--foreground-muted)]">{linkedTaskDetail}</span>}
@@ -2612,7 +2617,7 @@ export const ThreadView: React.FC<ThreadViewProps> = ({ thread, onBack, subview,
               <button
                 type="button"
                 onClick={() => replaceThreadRoute('/agents')}
-                aria-label={`子代理：${swarmRunningCount} 个运行中，共 ${swarmBees.length} 个${swarmQueuedCount > 0 ? `，${swarmQueuedCount} 个排队中` : ''}${swarmPendingQuestionCount > 0 ? `，${swarmPendingQuestionCount} 个在等待回答` : ''}，查看详情`}
+                aria-label={t.swarmChipAria(swarmRunningCount, swarmBees.length, swarmQueuedCount, swarmPendingQuestionCount)}
                 className="inline-flex min-h-[32px] shrink-0 items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--card)] px-2.5 text-mc-caption font-semibold text-[var(--foreground)] hover:bg-[var(--user-bubble)]"
               >
                 <span
@@ -2623,7 +2628,7 @@ export const ThreadView: React.FC<ThreadViewProps> = ({ thread, onBack, subview,
                   }`}
                   aria-hidden="true"
                 />
-                <span>子代理 {swarmRunningCount}/{swarmBees.length}{swarmQueuedCount > 0 ? `，${swarmQueuedCount} 个排队中` : ''}</span>
+                <span>{t.swarmChipText(swarmRunningCount, swarmBees.length, swarmQueuedCount)}</span>
                 {swarmPendingQuestionCount > 0 && (
                   <span
                     aria-hidden="true"
@@ -2640,11 +2645,11 @@ export const ThreadView: React.FC<ThreadViewProps> = ({ thread, onBack, subview,
               <button
                 type="button"
                 disabled
-                aria-label="正在读取子代理状态"
+                aria-label={t.loadingSwarmStatusAria}
                 className="inline-flex min-h-[32px] shrink-0 items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--card)] px-2.5 text-mc-caption font-semibold text-[var(--foreground)] hover:bg-[var(--user-bubble)]"
               >
                 <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-[var(--primary)]" aria-hidden="true" />
-                <span>子代理 …</span>
+                <span>{t.swarmChipLoadingText}</span>
                 <ChevronRightIcon className="h-3 w-3 text-[var(--foreground-muted)]" />
               </button>
             )}
@@ -2653,7 +2658,7 @@ export const ThreadView: React.FC<ThreadViewProps> = ({ thread, onBack, subview,
                 type="button"
                 onClick={() => setContextBarOpen((open) => !open)}
                 aria-expanded={contextBarOpen}
-                aria-label={contextBarOpen ? '收起任务详情' : '展开任务详情'}
+                aria-label={contextBarOpen ? t.collapseTaskDetails : t.expandTaskDetails}
                 className="inline-grid h-8 w-8 shrink-0 place-items-center rounded-lg text-[var(--foreground-muted)] hover:bg-[var(--user-bubble)]"
               >
                 <ChevronRightIcon className={`h-3.5 w-3.5 transition-transform ${contextBarOpen ? 'rotate-90' : ''}`} />
@@ -2664,22 +2669,22 @@ export const ThreadView: React.FC<ThreadViewProps> = ({ thread, onBack, subview,
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pb-2 text-xs">
               {linkedGoal && (
                 <a href={`#/goal/${encodeURIComponent(linkedGoal.id)}`} className="text-[var(--foreground-muted)] hover:text-[var(--primary)] hover:underline">
-                  目标：{linkedGoal.title} · {linkedGoal.progress.done}/{linkedGoal.progress.total}
+                  {t.linkedGoalMeta(linkedGoal.title, linkedGoal.progress.done, linkedGoal.progress.total)}
                 </a>
               )}
               <span className="ml-auto flex items-center gap-3">
                 <a href={`#/task/${encodeURIComponent(linkedTask.id)}`} className="text-[var(--primary)] hover:underline">Diff</a>
                 {linkedTask.canApprove && (
-                  <a href={`#/task/${encodeURIComponent(linkedTask.id)}`} className="font-semibold text-[var(--primary)] hover:underline">验收</a>
+                  <a href={`#/task/${encodeURIComponent(linkedTask.id)}`} className="font-semibold text-[var(--primary)] hover:underline">{t.approveTask}</a>
                 )}
                 {linkedTask.canReview && (
-                  <a href={`#/task/${encodeURIComponent(linkedTask.id)}`} className="font-semibold text-[var(--warning-foreground)] hover:underline">退回</a>
+                  <a href={`#/task/${encodeURIComponent(linkedTask.id)}`} className="font-semibold text-[var(--warning-foreground)] hover:underline">{t.rejectTask}</a>
                 )}
                 {canCancelTask(linkedTask.status) && (
                   <button type="button" className="text-[var(--danger-foreground)] hover:underline touch-hit-44"
                     disabled={!isConnected || isSyncing || activeActionTaskID === linkedTask.id}
                     onClick={() => { setCancelLinkedTaskError(''); setCancelLinkedTaskID(linkedTask.id); }}>
-                    取消任务
+                    {t.cancelTask}
                   </button>
                 )}
               </span>
@@ -2691,15 +2696,15 @@ export const ThreadView: React.FC<ThreadViewProps> = ({ thread, onBack, subview,
       {linkedTask && cancelLinkedTaskID === linkedTask.id && (
         <ConfirmDialog
           isOpen
-          title="取消任务？"
-          message={`取消「${linkedTask.title}」会中断它正在执行的会话。`}
-          confirmLabel="取消任务"
+          title={t.cancelTaskConfirmTitle}
+          message={t.cancelTaskConfirmMessage(linkedTask.title)}
+          confirmLabel={t.cancelTask}
           confirmVariant="danger"
           isLoading={activeActionTaskID === linkedTask.id}
           onCancel={() => setCancelLinkedTaskID(null)}
           onConfirm={() => {
             void moveTask(linkedTask.id, 'cancelled', linkedTask.revision)
-              .catch((err) => setCancelLinkedTaskError(err instanceof Error ? err.message : '取消任务失败'))
+              .catch((err) => setCancelLinkedTaskError(err instanceof Error ? err.message : t.cancelTaskFailed))
               .finally(() => setCancelLinkedTaskID(null));
           }}
         />
@@ -2737,7 +2742,7 @@ export const ThreadView: React.FC<ThreadViewProps> = ({ thread, onBack, subview,
               className="py-1.5 px-3 rounded-lg bg-[var(--card-alt,var(--card))] border border-[var(--border)] text-center text-mc-footnote text-[var(--foreground-muted)] flex items-center justify-center gap-1.5 shrink-0"
             >
               <ExclamationTriangleIcon className="w-3.5 h-3.5 text-[var(--warning-foreground)] shrink-0" />
-              <span>部分消息因长度上限被截断，完整内容请在 Mac 桌面端查看。</span>
+              <span>{t.historyTruncatedNotice}</span>
             </div>
           )}
 
@@ -2750,7 +2755,7 @@ export const ThreadView: React.FC<ThreadViewProps> = ({ thread, onBack, subview,
               >
                 <ExclamationTriangleIcon className="w-6 h-6" />
               </div>
-              <h3 className="text-base font-semibold text-[var(--foreground)]">会话历史加载失败</h3>
+              <h3 className="text-base font-semibold text-[var(--foreground)]">{t.historyLoadFailedTitle}</h3>
               <p className="text-xs text-[var(--foreground-muted)] max-w-sm">{errorMessage}</p>
               <button
                 type="button"
@@ -2760,14 +2765,14 @@ export const ThreadView: React.FC<ThreadViewProps> = ({ thread, onBack, subview,
                 }}
                 className="min-h-[36px] px-4 rounded-xl text-xs font-semibold bg-[var(--primary)] text-white hover:opacity-90 transition active:scale-95"
               >
-                重试
+                {c.retry}
               </button>
             </div>
           )}
 
           {/* 加载中：使用 skeleton.css 会话骨架条替代孤立旋转圈 */}
           {isLoading && timelineItems.length === 0 && !errorMessage && (
-            <LazyScreenFallback label="正在加载会话历史..." variant="thread" />
+            <LazyScreenFallback label={t.loadingHistoryFallback} variant="thread" />
           )}
 
           {/* 空会话（转发会话已有带入历史上下文时不展示空态占位） */}
@@ -2780,10 +2785,10 @@ export const ThreadView: React.FC<ThreadViewProps> = ({ thread, onBack, subview,
                 <DocumentTextIcon className="w-6 h-6" />
               </div>
               <h3 className="text-base font-semibold text-[var(--foreground)]">
-                该会话暂无消息
+                {t.emptyHistoryTitle}
               </h3>
               <p className="text-xs text-[var(--foreground-muted)] max-w-sm">
-                会话历史为空，或在当前 Mac 端会话数据中不可读。
+                {t.emptyHistoryDesc}
               </p>
             </div>
           )}
@@ -2800,12 +2805,12 @@ export const ThreadView: React.FC<ThreadViewProps> = ({ thread, onBack, subview,
               {isLoadingMore ? (
                 <>
                   <span className="w-3.5 h-3.5 border-2 border-[var(--primary)] border-t-transparent rounded-full animate-spin" />
-                  <span>正在加载更早的消息...</span>
+                  <span>{t.loadingOlderMessages}</span>
                 </>
               ) : (
                 <>
                   <ArrowPathIcon className="w-4 h-4" />
-                  <span>{olderFailed ? '重试' : '加载更早的消息'}</span>
+                  <span>{olderFailed ? c.retry : t.loadOlderMessages}</span>
                 </>
               )}
             </button>
@@ -2814,7 +2819,7 @@ export const ThreadView: React.FC<ThreadViewProps> = ({ thread, onBack, subview,
           {/* 已到会话开头（已有转发历史分隔线时不再重复显示） */}
           {!hasMore && timelineItems.length > 0 && !(forwardedContext && forwardedContext.content.trim()) && (
             <div className="text-center text-mc-caption text-[var(--foreground-muted)] pb-1">
-              已到会话开头
+              {t.historyStartReached}
             </div>
           )}
 
@@ -2875,11 +2880,11 @@ export const ThreadView: React.FC<ThreadViewProps> = ({ thread, onBack, subview,
             <button
               type="button"
               onClick={() => collapseWorkRecord(activeExpandedTurnID)}
-              aria-label="收起工作记录"
+              aria-label={t.collapseWorkRecordAria}
               className="flex h-9 items-center gap-1.5 px-3 text-xs text-[var(--foreground-muted)] transition hover:bg-[var(--card-alt,var(--card))] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--primary)]"
             >
               <ChevronRightIcon className="w-3.5 h-3.5 -rotate-90" />
-              <span>收起</span>
+              <span>{t.collapseShort}</span>
             </button>
           )}
           {activeExpandedTurnID && showJumpToLatest && (
@@ -2894,7 +2899,7 @@ export const ThreadView: React.FC<ThreadViewProps> = ({ thread, onBack, subview,
                 setShowJumpToLatest(false);
                 setUnreadAnchor(null);
               }}
-              aria-label={unreadLabel ? `跳到最新，${unreadLabel}` : '跳到最新'}
+              aria-label={unreadLabel ? t.jumpToLatestWithUnread(unreadLabel) : t.jumpToLatest}
               className={`flex h-9 items-center justify-center transition hover:bg-[var(--card-alt,var(--card))] active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--primary)] ${
                 unreadLabel ? 'px-3.5 gap-1.5 text-xs font-semibold' : 'w-9'
               }`}
@@ -2963,7 +2968,7 @@ export const ThreadView: React.FC<ThreadViewProps> = ({ thread, onBack, subview,
             <button
               type="button"
               onClick={() => setMenuNotice(null)}
-              aria-label="收起提示"
+              aria-label={t.dismissNoticeAria}
               className="min-h-[32px] min-w-[32px] inline-flex items-center justify-center rounded-full text-[var(--foreground-muted)] hover:bg-[var(--user-bubble)] active:scale-95 transition"
             >
               <XMarkIcon className="w-3.5 h-3.5" />
@@ -2979,7 +2984,7 @@ export const ThreadView: React.FC<ThreadViewProps> = ({ thread, onBack, subview,
           >
             <span className="min-w-0 break-words">
               {commandNotice.kind === 'delegated'
-                ? '已委派给其他模型的子代理，它会独立运行，结果不会出现在本会话里。'
+                ? t.delegatedNoticeText
                 : commandNotice.text}
             </span>
             <div className="flex items-center gap-1.5 shrink-0">
@@ -2991,13 +2996,13 @@ export const ThreadView: React.FC<ThreadViewProps> = ({ thread, onBack, subview,
                   }}
                   className="min-h-[32px] px-3 rounded-full font-medium bg-[var(--subtle-strong,var(--user-bubble))] text-[var(--primary)] active:scale-95 transition"
                 >
-                  查看子代理
+                  {t.viewBee}
                 </button>
               )}
               <button
                 type="button"
                 onClick={() => setCommandNotice(null)}
-                aria-label="收起提示"
+                aria-label={t.dismissNoticeAria}
                 className="min-h-[32px] min-w-[32px] inline-flex items-center justify-center rounded-full text-[var(--foreground-muted)] hover:bg-[var(--user-bubble)] active:scale-95 transition"
               >
                 <XMarkIcon className="h-3.5 w-3.5" />
@@ -3020,12 +3025,12 @@ export const ThreadView: React.FC<ThreadViewProps> = ({ thread, onBack, subview,
           >
             <span className="min-w-0 break-words">
               {latestSendAction.state === 'submitting'
-                ? '正在向 Mac 提交消息...'
+                ? t.sendSubmittingText
                 : latestSendAction.state === 'pending'
-                ? '消息已提交，发送结果待确认。'
+                ? t.sendPendingText
                 : latestSendAction.state === 'unknown'
-                ? '暂时无法确认发送结果，确认前不要重复发送。'
-                : `发送失败：${latestSendAction.error || 'Mac 端未接受请求'}，草稿已保留。`}
+                ? t.sendUnknownText
+                : t.sendFailedBanner(latestSendAction.error || t.hostRejectedRequest)}
             </span>
             {isUnresolvedAction(latestSendAction) ? (
               <button
@@ -3034,7 +3039,7 @@ export const ThreadView: React.FC<ThreadViewProps> = ({ thread, onBack, subview,
                 disabled={checkingActionID === latestSendAction.actionID || !isConnected}
                 className="min-h-[32px] px-3 rounded-full font-medium shrink-0 bg-[var(--subtle-strong,var(--user-bubble))] text-[var(--foreground)] disabled:opacity-45 active:scale-95 transition"
               >
-                {checkingActionID === latestSendAction.actionID ? '查询中...' : '查询结果'}
+                {checkingActionID === latestSendAction.actionID ? t.checkingAction : t.checkActionResult}
               </button>
             ) : latestSendAction.state === 'failed' ? (
               <button
@@ -3042,7 +3047,7 @@ export const ThreadView: React.FC<ThreadViewProps> = ({ thread, onBack, subview,
                 onClick={() => handleDismissAction(latestSendAction)}
                 className="min-h-[32px] px-3 rounded-full font-medium shrink-0 bg-[var(--subtle-strong,var(--user-bubble))] text-[var(--foreground)] active:scale-95 transition"
               >
-                收起
+                {t.collapseShort}
               </button>
             ) : null}
           </div>
@@ -3051,21 +3056,21 @@ export const ThreadView: React.FC<ThreadViewProps> = ({ thread, onBack, subview,
         {/* 实时同步失败：可手动重试订阅 */}
         {eventsSupported && streamError && (
           <div role="alert" className="shrink-0 max-h-24 overflow-y-auto overflow-x-hidden px-4 py-1.5 text-xs flex items-center justify-between gap-2 border-t border-[var(--border)] bg-[var(--card-alt,var(--card))] text-[var(--danger-foreground)]">
-            <span className="min-w-0 break-words">实时会话同步失败：{streamError}</span>
+            <span className="min-w-0 break-words">{t.streamSyncFailed(streamError)}</span>
             <button
               type="button"
               disabled={streamState === 'subscribing'}
               onClick={retryStreamSubscription}
               className="min-h-[32px] px-3 rounded-full font-medium shrink-0 bg-[var(--subtle-strong,var(--user-bubble))] text-[var(--foreground)] disabled:opacity-45 active:scale-95 transition"
             >
-              {streamState === 'subscribing' ? '重试中...' : '重试'}
+              {streamState === 'subscribing' ? t.retrying : c.retry}
             </button>
           </div>
         )}
 
         {/* 子代理提问：主会话里直接去回答，或交给主线程回答 */}
         {!swarmState?.isBee && swarmBees.some((bee) => Boolean(bee.pendingQuestion)) && (
-          <LazyBoundary label="正在加载提问…">
+          <LazyBoundary label={t.loadingQuestions}>
             <SwarmQuestionBanner
               bees={swarmBees}
               onAnswer={replaceThreadByID}
@@ -3076,7 +3081,7 @@ export const ThreadView: React.FC<ThreadViewProps> = ({ thread, onBack, subview,
 
         {/* 设计稿待确认：主会话里直接打开对应子代理的设计稿预览 */}
         {!swarmState?.isBee && previewSupported && swarmBees.some((bee) => bee.awaitingFinalize && (bee.designFiles?.length ?? 0) > 0) && (
-          <LazyBoundary label="正在加载设计稿入口…">
+          <LazyBoundary label={t.loadingDesignBanner}>
             <SwarmDesignBanner
               bees={swarmBees}
               onOpenDesign={pushThreadDesignHash}
@@ -3091,7 +3096,7 @@ export const ThreadView: React.FC<ThreadViewProps> = ({ thread, onBack, subview,
             className="shrink-0 px-4 py-1.5 text-xs flex items-center justify-between gap-2 border-t border-[var(--border)] bg-[var(--card)] text-[var(--foreground)]"
           >
             <span className="min-w-0 break-words">
-              上下文已用 {compactSuggestion.usedTokens.toLocaleString()} tokens，建议压缩
+              {t.compactSuggestionText(compactSuggestion.usedTokens.toLocaleString())}
             </span>
             <div className="flex items-center gap-1.5 shrink-0">
               <button
@@ -3100,14 +3105,14 @@ export const ThreadView: React.FC<ThreadViewProps> = ({ thread, onBack, subview,
                 disabled={compactState === 'compacting'}
                 className="min-h-[28px] rounded-lg bg-[var(--primary)] px-3 font-medium text-white disabled:opacity-45 active:scale-95 transition"
               >
-                {compactState === 'compacting' ? '压缩中…' : '压缩'}
+                {compactState === 'compacting' ? t.compacting : t.compact}
               </button>
               <button
                 type="button"
                 onClick={() => setCompactSuggestion(null)}
                 className="min-h-[28px] rounded-lg border border-[var(--border)] bg-[var(--card)] px-3 font-medium text-[var(--foreground)] active:scale-95 transition"
               >
-                忽略
+                {t.ignore}
               </button>
             </div>
           </div>
@@ -3116,7 +3121,7 @@ export const ThreadView: React.FC<ThreadViewProps> = ({ thread, onBack, subview,
         {/* 发送/动作错误提示：位于输入框正上方 */}
         {(sendError || attachmentError || actionQueryError || interruptError || killCommandError || threadActionError || (requestsSupported && requestLoadError)) && (
           <div role="alert" className="shrink-0 max-h-24 overflow-y-auto overflow-x-hidden px-4 py-1.5 text-xs text-[var(--danger-foreground)] bg-[var(--card-alt,var(--card))] border-t border-[var(--border)] text-center break-words">
-            {sendError || attachmentError || actionQueryError || interruptError || killCommandError || threadActionError || `无法读取待处理请求：${requestLoadError}`}
+            {sendError || attachmentError || actionQueryError || interruptError || killCommandError || threadActionError || t.readRequestsFailed(requestLoadError || '')}
           </div>
         )}
 
@@ -3135,10 +3140,10 @@ export const ThreadView: React.FC<ThreadViewProps> = ({ thread, onBack, subview,
             >
               <span className="min-w-0 truncate">
                 {helperStopAction.state === 'submitting'
-                  ? '正在向 Mac 端停止子代理…'
+                  ? t.beeStopSubmitting
                   : helperStopAction.state === 'unknown' || helperStopAction.state === 'pending'
-                  ? (helperStopAction.error || '停止结果待确认，请核对状态。')
-                  : (helperStopAction.error || '停止失败')}
+                  ? (helperStopAction.error || t.beeStopUnresolvedFallback)
+                  : (helperStopAction.error || t.beeStopFailedFallback)}
               </span>
               <div className="flex items-center gap-1.5 shrink-0">
                 {(helperStopAction.state === 'unknown' || helperStopAction.state === 'pending') && (
@@ -3148,7 +3153,7 @@ export const ThreadView: React.FC<ThreadViewProps> = ({ thread, onBack, subview,
                     disabled={isCheckingHelperStop || !isConnected}
                     className="min-h-[28px] px-2.5 rounded-lg font-medium bg-[var(--card)] text-[var(--foreground)] border border-[var(--border)] disabled:opacity-45 active:scale-95 transition"
                   >
-                    {isCheckingHelperStop ? '核对中…' : '核对结果'}
+                    {isCheckingHelperStop ? t.checkingHelperStop : t.checkHelperStopResult}
                   </button>
                 )}
                 {helperStopAction.state === 'failed' && (
@@ -3157,7 +3162,7 @@ export const ThreadView: React.FC<ThreadViewProps> = ({ thread, onBack, subview,
                     onClick={() => setHelperStopAction(null)}
                     className="min-h-[28px] px-2.5 rounded-lg font-medium bg-[var(--card)] text-[var(--foreground)] border border-[var(--border)] active:scale-95 transition"
                   >
-                    收起
+                    {t.collapseShort}
                   </button>
                 )}
               </div>
@@ -3171,13 +3176,13 @@ export const ThreadView: React.FC<ThreadViewProps> = ({ thread, onBack, subview,
             className="shrink-0 border-t border-[var(--border)] bg-[var(--card)] px-4 py-3 text-center text-xs text-[var(--foreground-muted)] flex flex-col items-center justify-center gap-2"
             style={{ paddingBottom: 'calc(var(--sab, 0px) + 0.75rem)' }}
           >
-            <span className="text-[var(--danger-foreground)]">读取会话协作状态失败：{swarmError.message}</span>
+            <span className="text-[var(--danger-foreground)]">{t.loadSwarmFailed(swarmError.message)}</span>
             <button
               type="button"
               onClick={() => void refetchSwarm()}
               className="min-h-[32px] px-3.5 rounded-xl border border-[var(--border)] bg-[var(--card)] text-xs font-semibold text-[var(--foreground)] hover:bg-[var(--user-bubble)] transition active:scale-95"
             >
-              重试
+              {c.retry}
             </button>
           </div>
         ) : canSend || isPRMerged ? (
@@ -3227,11 +3232,11 @@ export const ThreadView: React.FC<ThreadViewProps> = ({ thread, onBack, subview,
               runningProviderID={latestSummary.isRunning ? latestSummary.provider : undefined}
               composerOptionsMessage={composerOptionsSupported
                 ? providersLoading
-                  ? '正在读取 Provider 目录…'
+                  ? t.loadingProviders
                   : providersError
-                  ? `Provider 目录读取失败：${providersError}`
+                  ? t.loadProvidersFailed(providersError)
                   : null
-                : '当前宿主未声明 composer options，将使用 Mac 默认设置。'}
+                : t.composerOptionsUnsupported}
               attachmentsSupported={attachmentsSupported}
               attachmentLimit={attachmentLimit}
               onComposerOptionsChange={composerOptionsSupported ? updateRunningComposerOptions : undefined}
@@ -3280,14 +3285,14 @@ export const ThreadView: React.FC<ThreadViewProps> = ({ thread, onBack, subview,
             className="shrink-0 border-t border-[var(--border)] bg-[var(--screen)] px-4 py-3 text-center text-mc-caption text-[var(--foreground-muted)]"
             style={{ paddingBottom: 'var(--composer-bottom-inset, max(16px, env(safe-area-inset-bottom, 0px)))' }}
           >
-            当前 Mac 宿主未声明发送消息能力，保持只读浏览。
+            {t.readonlyNoSendCapability}
           </div>
         )}
       </div>
 
       {/* 子代理页精简菜单（返回主会话/停止子代理/审阅待合并/复制链接） */}
       {swarmState?.isBee && (
-        <LazyBoundary label="正在加载菜单…" variant="sheet" sheetSize="menu">
+        <LazyBoundary label={t.loadingMenu} variant="sheet" sheetSize="menu">
           <BeeMenuSheet
             isOpen={beeMenuSheetOpen}
             beeName={swarmState.bee?.name || latestSummary.title}
@@ -3316,7 +3321,7 @@ export const ThreadView: React.FC<ThreadViewProps> = ({ thread, onBack, subview,
 
       {/* 菜单 sheet */}
       {menuSheetOpen && (
-        <LazyBoundary label="正在加载菜单…" variant="sheet" sheetSize="menu">
+        <LazyBoundary label={t.loadingMenu} variant="sheet" sheetSize="menu">
           <ThreadMenuSheet
             latestSummary={latestSummary}
             branchOrWorkspace={branchOrWorkspace}
@@ -3361,7 +3366,7 @@ export const ThreadView: React.FC<ThreadViewProps> = ({ thread, onBack, subview,
 
       {/* 从回复分支确认弹窗 */}
       {branchConfirmMessageID && (
-        <LazyBoundary label="正在加载确认弹窗…" variant="sheet" sheetSize="menu">
+        <LazyBoundary label={t.loadingConfirmDialog} variant="sheet" sheetSize="menu">
           <BranchConfirmDialog
             isBranching={isBranching}
             branchError={branchError}
@@ -3377,9 +3382,9 @@ export const ThreadView: React.FC<ThreadViewProps> = ({ thread, onBack, subview,
       {/* 撤回本轮确认弹窗 */}
       <ConfirmDialog
         isOpen={recallConfirmOpen}
-        title="撤回本轮"
-        message="将收回本轮尚未产生回复的提示词，放回输入框重新编辑。"
-        confirmLabel="撤回"
+        title={t.recallTurnTitle}
+        message={t.recallTurnMessage}
+        confirmLabel={t.recallConfirm}
         confirmVariant="danger"
         isLoading={isRecalling}
         onConfirm={() => void handleRecallTurn()}
@@ -3391,9 +3396,9 @@ export const ThreadView: React.FC<ThreadViewProps> = ({ thread, onBack, subview,
       {/* 辅助页停止确认弹窗 */}
       <ConfirmDialog
         isOpen={helperStopConfirmOpen}
-        title="停止子代理"
-        message={`确定要停止“${swarmState?.bee?.name || latestSummary.title || '当前子代理'}”的执行吗？已完成的工作将保留。`}
-        confirmLabel="停止"
+        title={t.stopBeeTitle}
+        message={t.stopBeeMessage(swarmState?.bee?.name || latestSummary.title || t.currentBeeFallback)}
+        confirmLabel={t.stopConfirm}
         confirmVariant="danger"
         isLoading={helperStopAction?.state === 'submitting'}
         onConfirm={() => void handleConfirmHelperStop()}
@@ -3428,7 +3433,7 @@ export const ThreadView: React.FC<ThreadViewProps> = ({ thread, onBack, subview,
 
       {/* 设计稿全屏看稿层 */}
       {designPath && (
-        <LazyBoundary label="正在加载设计稿…">
+        <LazyBoundary label={t.loadingDesignPreview}>
           <DesignPreviewOverlay
             threadID={thread.id}
             bee={swarmState?.bee ?? null}

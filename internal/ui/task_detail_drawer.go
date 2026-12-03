@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
 )
 
 type taskDetailDrawerSplitOpts struct {
@@ -51,7 +52,7 @@ func renderTaskDetailDrawerSplit(c *ui.Context, opts taskDetailDrawerSplitOpts) 
 				opts.Board(boardWidth)
 			}
 		})
-		handle := ui.Box(c.Key(handleKey)).Label("调整详情宽度").Width(sidePaneHandleWidth).FillHeight().Shrink(0).Focusable().Role(ui.RoleSplitter).Cursor(ui.CursorResizeEW)
+		handle := ui.Box(c.Key(handleKey)).Label(locale.T("sideTaskResizeDetail")).Width(sidePaneHandleWidth).FillHeight().Shrink(0).Focusable().Role(ui.RoleSplitter).Cursor(ui.CursorResizeEW)
 		dx, _, held := handle.Dragged()
 		_, _, released := handle.DragEnded()
 		adjust := func(delta float32) float32 {
@@ -200,8 +201,8 @@ func renderTaskDetailDrawerHeader(c *ui.Context, opts taskDetailDrawerHeaderOpts
 			ui.Row(c.Key(key + "-actions")).Shrink(0).AlignItems(ui.Center).Gap(Space1).Children(func() {
 				if opts.ThreadID != "" && opts.OnOpenThread != nil {
 					Button(c.Key(key+"-open-thread"), ButtonOpts{
-						Text:    "打开会话",
-						Label:   "打开会话",
+						Text:    locale.T("sideThreadOpen"),
+						Label:   locale.T("sideThreadOpen"),
 						Variant: ButtonSecondary,
 						Size:    ControlSM,
 						OnClick: opts.OnOpenThread,
@@ -217,7 +218,7 @@ func renderTaskDetailDrawerHeader(c *ui.Context, opts taskDetailDrawerHeaderOpts
 					}
 					closeLabel := opts.CloseLabel
 					if closeLabel == "" {
-						closeLabel = "关闭"
+						closeLabel = locale.T("commonClose")
 					}
 					closeTooltip := opts.CloseTooltip
 					if closeTooltip == "" {

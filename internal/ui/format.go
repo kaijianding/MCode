@@ -5,6 +5,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"mcode/internal/locale"
 )
 
 // formatTokenCount 将 Token 数量格式化为紧凑字符串（如 '76k', '1.2M', '950'）。
@@ -53,14 +55,14 @@ func formatFileSize(bytes int64) string {
 // 秒与分钟固定补两位，避免实时计时时宽度跳动。
 func formatDuration(d time.Duration) string {
 	if d <= 0 {
-		return "0s"
+		return locale.T("tlDurationZero")
 	}
 	switch {
 	case d < time.Minute:
-		return fmt.Sprintf("%ds", int(d/time.Second))
+		return locale.T("tlDurationSec", "s", int(d/time.Second))
 	case d < time.Hour:
-		return fmt.Sprintf("%dm %02ds", int(d/time.Minute), int((d%time.Minute)/time.Second))
+		return locale.T("tlDurationMinSec", "m", int(d/time.Minute), "s", fmt.Sprintf("%02d", int((d%time.Minute)/time.Second)))
 	default:
-		return fmt.Sprintf("%dh %02dm", int(d/time.Hour), int((d%time.Hour)/time.Minute))
+		return locale.T("tlDurationHourMin", "h", int(d/time.Hour), "m", fmt.Sprintf("%02d", int((d%time.Hour)/time.Minute)))
 	}
 }

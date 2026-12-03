@@ -1,4 +1,7 @@
 // 时间线思考摘要。
+import { msg } from '../../i18n';
+import { timelineMessages } from '../../i18n/messages/timeline';
+
 /** 思考摘要的长度上限。 */
 const HEADLINE_MAX = 60;
 
@@ -34,7 +37,8 @@ export function reasoningHeadline(text: string, latest: boolean): string {
  * 空文本只返回标签本身，不留下「思考过程 · 」这样的尾巴。
  */
 export function reasoningHeaderTitle(text: string, streaming: boolean): string {
-  const label = streaming ? '思考中' : '思考过程';
+  const t = msg(timelineMessages);
+  const label = streaming ? t.thinkingStreaming : t.thinkingDone;
   const headline = reasoningHeadline(text, streaming);
   return headline === '' ? label : `${label} · ${headline}`;
 }

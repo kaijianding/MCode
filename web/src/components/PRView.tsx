@@ -14,6 +14,9 @@ import {
   type RemoteGitPRView
 } from '../context/remoteGitApi';
 import { useRemoteCall } from '../context/useRemoteCall';
+import { useMessages } from '../i18n/LanguageProvider';
+import { commonMessages } from '../i18n/messages/common';
+import { gitPanelsMessages } from '../i18n/messages/gitPanels';
 import { moveTargetProjects } from '../utils/builtinProjects';
 import { GitPRDetailView, GitPRListRow } from './GitPRPanel';
 import {
@@ -34,18 +37,6 @@ import {
 import { SheetFrame } from './sheet/SheetFrame';
 
 const PR_WIDE_QUERY = '(min-width: 768px)';
-
-const PR_VIEW_OPTIONS: ReadonlyArray<{ id: RemoteGitPRView; label: string }> = [
-  { id: 'mine', label: '我创建的' },
-  { id: 'review', label: '待我评审' },
-  { id: 'all', label: '全部开放' }
-];
-
-const PR_STATE_OPTIONS: ReadonlyArray<{ id: RemoteGitPRState; label: string }> = [
-  { id: 'open', label: '开放' },
-  { id: 'merged', label: '已合并' },
-  { id: 'closed', label: '已关闭' }
-];
 
 function readIsWidePR(): boolean {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
@@ -78,43 +69,48 @@ interface FilterOptionGroupProps {
   onChange: (next: string) => void;
 }
 
-const FilterOptionGroup: React.FC<FilterOptionGroupProps> = ({ label, options, value, onChange }) => (
-  <div className="space-y-2">
-    <div className="text-mc-caption font-semibold text-mc-text-tertiary">{label}</div>
-    <div role="radiogroup" aria-label={label} className="flex flex-wrap gap-2">
-      <button
-        type="button"
-        role="radio"
-        aria-checked={value === ''}
-        onClick={() => onChange('')}
-        className={`filter-chip touch-hit-44 transition-colors duration-[var(--mc-dur-fast)] motion-reduce:transition-none ${
-          value === '' ? 'filter-chip--active' : ''
-        }`}
-      >
-        <span>全部</span>
-      </button>
-      {options.map((option) => {
-        const selected = value === option;
-        return (
-          <button
-            key={option}
-            type="button"
-            role="radio"
-            aria-checked={selected}
-            onClick={() => onChange(selected ? '' : option)}
-            className={`filter-chip touch-hit-44 max-w-full transition-colors duration-[var(--mc-dur-fast)] motion-reduce:transition-none ${
-              selected ? 'filter-chip--active' : ''
-            }`}
-          >
-            <span className="truncate">{option}</span>
-          </button>
-        );
-      })}
+const FilterOptionGroup: React.FC<FilterOptionGroupProps> = ({ label, options, value, onChange }) => {
+  const t = useMessages(gitPanelsMessages);
+  return (
+    <div className="space-y-2">
+      <div className="text-mc-caption font-semibold text-mc-text-tertiary">{label}</div>
+      <div role="radiogroup" aria-label={label} className="flex flex-wrap gap-2">
+        <button
+          type="button"
+          role="radio"
+          aria-checked={value === ''}
+          onClick={() => onChange('')}
+          className={`filter-chip touch-hit-44 transition-colors duration-[var(--mc-dur-fast)] motion-reduce:transition-none ${
+            value === '' ? 'filter-chip--active' : ''
+          }`}
+        >
+          <span>{t.filterAll}</span>
+        </button>
+        {options.map((option) => {
+          const selected = value === option;
+          return (
+            <button
+              key={option}
+              type="button"
+              role="radio"
+              aria-checked={selected}
+              onClick={() => onChange(selected ? '' : option)}
+              className={`filter-chip touch-hit-44 max-w-full transition-colors duration-[var(--mc-dur-fast)] motion-reduce:transition-none ${
+                selected ? 'filter-chip--active' : ''
+              }`}
+            >
+              <span className="truncate">{option}</span>
+            </button>
+          );
+        })}
+      </div>
     </div>
-  </div>
-);
+  );
+};
 
 export const PRView: React.FC<PRViewProps> = ({ initialNumber = null, onSelectPR, onOpenThread }) => {
+  const t = useMessages(gitPanelsMessages);
+  const tc = useMessages(commonMessages);
   const { projects, selectedProjectID, threads, currentThread, connectionState, loadThreads } = useRemote();
   const { call, supportsMethod } = useRemoteCall();
   const isWide = useIsWidePR();
@@ -237,14 +233,14 @@ export const PRView: React.FC<PRViewProps> = ({ initialNumber = null, onSelectPR
         if (!mountedRef.current || reqId !== reqIdRef.current) return;
         setItems([]);
         setDetails({});
-        setLoadError(err instanceof Error ? err.message : '读取 PR/MR 列表失败');
+        setLoadError(err instanceof Error ? err.message : t.loadPRListFailed);
       })
       .finally(() => {
         if (mountedRef.current && reqId === reqIdRef.current) {
           setLoading(false);
         }
       });
-  }, [call, canPR, connectionState, prState, reloadToken, requestedView, stateExplicit, targetThreadID]);
+  }, [call, canPR, connectionState, prState, reloadToken, requestedView, stateExplicit, t, targetThreadID]);
 
   const filterOptions = useMemo(() => prFilterOptions(items), [items]);
   const filteredItems = useMemo(
@@ -275,14 +271,14 @@ export const PRView: React.FC<PRViewProps> = ({ initialNumber = null, onSelectPR
         setDetails((prev) => ({ ...prev, [prNumber]: detail }));
       } catch (err: unknown) {
         if (!mountedRef.current || reqId !== detailReqIdRef.current) return;
-        setDetailError(err instanceof Error ? err.message : '读取 PR/MR 详情失败');
+        setDetailError(err instanceof Error ? err.message : t.loadPRDetailFailed);
       } finally {
         if (mountedRef.current && reqId === detailReqIdRef.current) {
           setDetailLoading((prev) => (prev === prNumber ? null : prev));
         }
       }
     },
-    [call, canPRDetail, connectionState, targetThreadID]
+    [call, canPRDetail, connectionState, t, targetThreadID]
   );
 
   useEffect(() => {
@@ -365,7 +361,7 @@ export const PRView: React.FC<PRViewProps> = ({ initialNumber = null, onSelectPR
       }
     } catch (err: unknown) {
       if (!mountedRef.current || reqId !== reviewReqIdRef.current) return;
-      setReviewError(err instanceof Error ? err.message : '发起 AI 审查失败');
+      setReviewError(err instanceof Error ? err.message : t.startReviewFailed);
     } finally {
       if (mountedRef.current && reqId === reviewReqIdRef.current) {
         setStartingReviewNumber((prev) => (prev === prNumber ? null : prev));
@@ -379,6 +375,7 @@ export const PRView: React.FC<PRViewProps> = ({ initialNumber = null, onSelectPR
     loadThreads,
     onOpenThread,
     selectedNumber,
+    t,
     targetThreadID
   ]);
 
@@ -392,14 +389,25 @@ export const PRView: React.FC<PRViewProps> = ({ initialNumber = null, onSelectPR
         <div className="empty-state__icon">
           <GitPullRequestIcon className="h-6 w-6" aria-hidden="true" />
         </div>
-        <h2>当前 Mac 暂不支持 PR 查看</h2>
+        <h2>{t.prNotSupportedOnMac}</h2>
       </div>
     );
   }
 
+  const prViewOptions: ReadonlyArray<{ id: RemoteGitPRView; label: string }> = [
+    { id: 'mine', label: t.prViewMine },
+    { id: 'review', label: t.prViewReview },
+    { id: 'all', label: t.prViewAll }
+  ];
+  const prStateOptions: ReadonlyArray<{ id: RemoteGitPRState; label: string }> = [
+    { id: 'open', label: t.prStateOpen },
+    { id: 'merged', label: t.prStateMerged },
+    { id: 'closed', label: t.prStateClosed }
+  ];
+
   const projectSwitcher =
     selectedProjectID === null && availableProjects.length > 1 ? (
-      <div className="filter-row !mt-0 px-3 py-2 border-b border-mc-hairline" role="toolbar" aria-label="选择项目查看 PR">
+      <div className="filter-row !mt-0 px-3 py-2 border-b border-mc-hairline" role="toolbar" aria-label={t.selectProjectForPRAria}>
         {availableProjects.map((project) => {
           const selected = effectiveProjectID === project.id;
           return (
@@ -422,14 +430,14 @@ export const PRView: React.FC<PRViewProps> = ({ initialNumber = null, onSelectPR
       {projectSwitcher}
       <div className="flex items-center justify-between gap-2 px-3 py-2 border-b border-mc-hairline shrink-0">
         <span className="text-mc-footnote text-mc-text-secondary">
-          {loading ? '正在读取...' : `共 ${filteredItems.length} 条`}
+          {loading ? t.loadingShort : t.totalPRCount(filteredItems.length)}
         </span>
         <button
           type="button"
           onClick={() => setReloadToken((prev) => prev + 1)}
           disabled={loading || !targetThreadID || connectionState !== 'connected'}
-          aria-label="刷新 PR 列表"
-          title="刷新"
+          aria-label={t.refreshPRListAria}
+          title={t.refresh}
           className="inline-flex items-center justify-center w-11 h-11 rounded-lg text-mc-text-secondary hover:bg-mc-overlay-hover hover:text-mc-text-primary active:bg-mc-overlay-pressed disabled:opacity-40 transition-colors motion-reduce:transition-none"
         >
           <ArrowPathIcon className="w-4 h-4" />
@@ -437,8 +445,8 @@ export const PRView: React.FC<PRViewProps> = ({ initialNumber = null, onSelectPR
       </div>
 
       <div className="px-3 py-2 border-b border-mc-hairline space-y-2 shrink-0">
-        <div className="view-switch w-full" role="tablist" aria-label="PR 视图">
-          {PR_VIEW_OPTIONS.map((option) => {
+        <div className="view-switch w-full" role="tablist" aria-label={t.prViewsAria}>
+          {prViewOptions.map((option) => {
             const selected = activeView === option.id;
             return (
               <button
@@ -469,8 +477,8 @@ export const PRView: React.FC<PRViewProps> = ({ initialNumber = null, onSelectPR
                   setQuery('');
                 }
               }}
-              placeholder="搜索标题或 #编号"
-              aria-label="搜索 PR"
+              placeholder={t.searchPRPlaceholder}
+              aria-label={t.searchPRAria}
               className="text-base sm:text-sm"
               enterKeyHint="search"
               autoComplete="off"
@@ -479,7 +487,7 @@ export const PRView: React.FC<PRViewProps> = ({ initialNumber = null, onSelectPR
               <button
                 type="button"
                 className="search-field__clear touch-hit-44"
-                aria-label="清除搜索"
+                aria-label={t.clearSearchAria}
                 onClick={() => setQuery('')}
               >
                 <XMarkIcon className="h-3.5 w-3.5" />
@@ -500,7 +508,7 @@ export const PRView: React.FC<PRViewProps> = ({ initialNumber = null, onSelectPR
               }`}
             >
               <FunnelIcon className="w-4 h-4 shrink-0" aria-hidden="true" />
-              <span>筛选</span>
+              <span>{t.filterButton}</span>
               {filterCount > 0 && (
                 <span className="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-[var(--primary)] text-white text-[11px] font-semibold leading-none">
                   {filterCount}
@@ -511,8 +519,8 @@ export const PRView: React.FC<PRViewProps> = ({ initialNumber = null, onSelectPR
               <button
                 type="button"
                 onClick={handleClearSecondaryFilters}
-                aria-label="清除筛选"
-                title="清除筛选"
+                aria-label={t.clearFilters}
+                title={t.clearFilters}
                 className="inline-flex items-center justify-center min-w-[36px] min-h-[42px] touch-hit-44 rounded-[11px] border border-[var(--border)] bg-[var(--card)] text-mc-text-secondary hover:bg-mc-overlay-hover hover:text-mc-text-primary transition-colors duration-[var(--mc-dur-snap)] motion-reduce:transition-none shrink-0"
               >
                 <XMarkIcon className="w-3.5 w-3.5" />
@@ -535,7 +543,7 @@ export const PRView: React.FC<PRViewProps> = ({ initialNumber = null, onSelectPR
               disabled={loading}
               className="inline-alert__action min-h-[44px] px-2 flex items-center"
             >
-              重试
+              {tc.retry}
             </button>
           </div>
         )}
@@ -545,32 +553,32 @@ export const PRView: React.FC<PRViewProps> = ({ initialNumber = null, onSelectPR
             <div className="empty-state__icon">
               <GitPullRequestIcon className="h-6 w-6" aria-hidden="true" />
             </div>
-            <h2>暂无可用会话</h2>
+            <h2>{t.noAvailableChats}</h2>
           </div>
         ) : loading && items.length === 0 ? (
           <div className="empty-state">
             <span className="loading-spinner mb-1" />
-            <h2>正在读取 PR/MR</h2>
+            <h2>{t.loadingPRListHeading}</h2>
           </div>
         ) : !loadError && filteredItems.length === 0 ? (
           hasAnyFilterOrQuery ? (
             <div className="empty-state">
-              <p className="text-mc-body text-mc-text-secondary">没有符合筛选条件的 PR/MR</p>
+              <p className="text-mc-body text-mc-text-secondary">{t.noMatchingPRs}</p>
               <button
                 type="button"
                 onClick={handleClearAllFilters}
                 className="primary-button touch-hit-44"
               >
-                清除筛选
+                {t.clearFilters}
               </button>
             </div>
           ) : activeView === 'review' ? (
             <div className="empty-state">
-              <p className="text-mc-body text-mc-text-secondary">没有待你评审的 PR/MR</p>
+              <p className="text-mc-body text-mc-text-secondary">{t.noReviewRequestedPRs}</p>
             </div>
           ) : (
             <div className="empty-state">
-              <h2>没有开放的 PR/MR</h2>
+              <h2>{t.noOpenPRHeading}</h2>
             </div>
           )
         ) : (
@@ -599,7 +607,7 @@ export const PRView: React.FC<PRViewProps> = ({ initialNumber = null, onSelectPR
       <div className="sheet-handle shrink-0" aria-hidden="true" />
       <div className="flex items-center justify-between gap-2 pb-3 border-b border-mc-hairline shrink-0">
         <h2 id="pr-filter-sheet-title" className="text-mc-title font-semibold text-mc-text-primary">
-          筛选条件
+          {t.filterConditionsTitle}
         </h2>
         <div className="flex items-center gap-1 shrink-0">
           <button
@@ -608,12 +616,12 @@ export const PRView: React.FC<PRViewProps> = ({ initialNumber = null, onSelectPR
             disabled={filterCount === 0}
             className="min-h-[44px] px-2.5 rounded-lg text-mc-footnote font-medium text-mc-text-secondary hover:bg-mc-overlay-hover hover:text-mc-text-primary disabled:opacity-40 transition-colors motion-reduce:transition-none"
           >
-            清除筛选
+            {t.clearFilters}
           </button>
           <button
             type="button"
             onClick={() => setFilterOpen(false)}
-            aria-label="关闭筛选"
+            aria-label={t.closeFiltersAria}
             className="icon-button"
           >
             <XMarkIcon className="w-4 h-4" />
@@ -623,9 +631,9 @@ export const PRView: React.FC<PRViewProps> = ({ initialNumber = null, onSelectPR
 
       <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden py-4 space-y-5">
         <div className="space-y-2">
-          <div className="text-mc-caption font-semibold text-mc-text-tertiary">状态</div>
-          <div role="radiogroup" aria-label="状态" className="flex flex-wrap gap-2">
-            {PR_STATE_OPTIONS.map((option) => {
+          <div className="text-mc-caption font-semibold text-mc-text-tertiary">{t.statusLabel}</div>
+          <div role="radiogroup" aria-label={t.statusLabel} className="flex flex-wrap gap-2">
+            {prStateOptions.map((option) => {
               const selected = prState === option.id;
               return (
                 <button
@@ -646,21 +654,21 @@ export const PRView: React.FC<PRViewProps> = ({ initialNumber = null, onSelectPR
         </div>
 
         <FilterOptionGroup
-          label="作者"
+          label={t.authorLabel}
           options={filterOptions.authors}
           value={filters.author}
           onChange={(author) => setFilters((prev) => ({ ...prev, author }))}
         />
 
         <FilterOptionGroup
-          label="标签"
+          label={t.labelFilter}
           options={filterOptions.labels}
           value={filters.label}
           onChange={(label) => setFilters((prev) => ({ ...prev, label }))}
         />
 
         <FilterOptionGroup
-          label="目标分支"
+          label={t.baseBranchLabel}
           options={filterOptions.bases}
           value={filters.base}
           onChange={(base) => setFilters((prev) => ({ ...prev, base }))}
@@ -674,7 +682,7 @@ export const PRView: React.FC<PRViewProps> = ({ initialNumber = null, onSelectPR
             onClick={() => setFilters((prev) => ({ ...prev, hideDraft: !prev.hideDraft }))}
             className="w-full min-h-[44px] flex items-center justify-between gap-3 px-1 rounded-lg text-left hover:bg-mc-overlay-hover transition-colors motion-reduce:transition-none"
           >
-            <span className="text-mc-body font-medium text-mc-text-primary">隐藏草稿</span>
+            <span className="text-mc-body font-medium text-mc-text-primary">{t.hideDrafts}</span>
             <span
               className={`settings-switch motion-reduce:transition-none${filters.hideDraft ? ' is-on' : ''}`}
               aria-hidden="true"
@@ -691,7 +699,7 @@ export const PRView: React.FC<PRViewProps> = ({ initialNumber = null, onSelectPR
           onClick={() => setFilterOpen(false)}
           className="primary-button primary-button--wide touch-hit-44"
         >
-          完成
+          {t.done}
         </button>
       </div>
     </SheetFrame>
@@ -726,7 +734,7 @@ export const PRView: React.FC<PRViewProps> = ({ initialNumber = null, onSelectPR
                 <div className="empty-state__icon">
                   <GitPullRequestIcon className="h-6 w-6" aria-hidden="true" />
                 </div>
-                <h2>{filteredItems.length > 0 ? '选择左侧 PR 查看详情' : '没有开放的 PR/MR'}</h2>
+                <h2>{filteredItems.length > 0 ? t.selectLeftPRHint : t.noOpenPRHeading}</h2>
               </div>
             )}
           </section>

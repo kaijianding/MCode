@@ -1,6 +1,9 @@
 import { useEffect, useState } from 'react';
 
 import { useRemoteSettingsApi } from '../context/remoteSettingsApi';
+import { msg } from '../i18n';
+import { useMessages } from '../i18n/LanguageProvider';
+import { componentsMessages } from '../i18n/messages/components';
 import type { RemoteSettingsQuickReply } from '../types/generated';
 
 /**
@@ -68,7 +71,8 @@ export function truncateQuickReplyLabel(label: string): string {
  */
 export function buildQuickReplyItems(
   replies: RemoteSettingsQuickReply[] | null | undefined,
-  visibleLimit: number = QUICK_REPLY_VISIBLE_LIMIT
+  visibleLimit: number = QUICK_REPLY_VISIBLE_LIMIT,
+  fallbackLabel = msg(componentsMessages).quickReplyFallback
 ): { primary: QuickReplyItem[]; overflow: QuickReplyItem[] } {
   const items: QuickReplyItem[] = [];
   for (const reply of replies ?? []) {
@@ -76,7 +80,7 @@ export function buildQuickReplyItems(
     if (message === '') continue;
     const rawLabel = ((reply?.label ?? '').trim() || firstLineLabel(message)).trim();
     items.push({
-      label: truncateQuickReplyLabel(rawLabel || '快捷回复'),
+      label: truncateQuickReplyLabel(rawLabel || fallbackLabel),
       // 保留正文原文（只去首尾空白），因为要原样填进草稿。
       message: reply?.message ?? ''
     });
@@ -105,9 +109,10 @@ export function QuickReplyBar({
   onDraftChange,
   onFocusComposer
 }: QuickReplyBarProps) {
+  const t = useMessages(componentsMessages);
   const api = useRemoteSettingsApi();
   const [moreOpen, setMoreOpen] = useState(false);
-  const { primary, overflow } = buildQuickReplyItems(api.snapshot?.quickReplies);
+  const { primary, overflow } = buildQuickReplyItems(api.snapshot?.quickReplies, QUICK_REPLY_VISIBLE_LIMIT, t.quickReplyFallback);
   const visible =
     api.supportsSettings && primary.length > 0 && quickRepliesVisible({ draft, isRunning, attachmentCount, hasMessages });
 
@@ -145,7 +150,7 @@ export function QuickReplyBar({
             onClick={() => setMoreOpen((prev) => !prev)}
             className={CHIP_CLASS}
           >
-            更多 {overflow.length}
+            {t.moreCount(overflow.length)}
           </button>
         )}
       </div>
@@ -154,7 +159,7 @@ export function QuickReplyBar({
           {/* 点击外部关闭 */}
           <button
             type="button"
-            aria-label="关闭快捷回复列表"
+            aria-label={t.closeQuickRepliesAria}
             className="fixed inset-0 z-30 cursor-default bg-transparent"
             onClick={() => setMoreOpen(false)}
           />

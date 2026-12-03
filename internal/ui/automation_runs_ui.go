@@ -3,6 +3,8 @@ package mcodeui
 import (
 	"context"
 	"time"
+
+	"mcode/internal/locale"
 )
 
 // AutomationRunReadState 描述一条运行记录的已读与归档状态。
@@ -218,7 +220,7 @@ func (s *chatState) markAutomationRunRead(automationID, runID string) {
 				if decremented && as.unread != nil {
 					as.unread[automationID]++
 				}
-				view.err = "标记已读失败：" + err.Error()
+				view.err = locale.T("swmAutoErrMarkRead", "err", err.Error())
 				view.retry = func() { s.markAutomationRunRead(automationID, runID) }
 			}
 			automationMu.Unlock()
@@ -290,7 +292,7 @@ func (s *chatState) markAllAutomationRunsRead(automationID string) {
 				if as.unread != nil {
 					as.unread[automationID] = oldCount
 				}
-				view.err = "全部标为已读失败：" + err.Error()
+				view.err = locale.T("swmAutoErrMarkAllRead", "err", err.Error())
 				view.retry = func() { s.markAllAutomationRunsRead(automationID) }
 			}
 			automationMu.Unlock()
@@ -350,7 +352,7 @@ func (s *chatState) setAutomationRunArchived(runID string, archived bool) {
 				} else {
 					delete(as.runArchived, runID)
 				}
-				view.err = "归档操作失败：" + err.Error()
+				view.err = locale.T("swmAutoErrArchive", "err", err.Error())
 				view.retry = func() { s.setAutomationRunArchived(runID, archived) }
 			}
 			automationMu.Unlock()

@@ -3,6 +3,8 @@ package mcodeui
 import (
 	"context"
 	"strings"
+
+	"mcode/internal/locale"
 )
 
 // steerableProviders 记录能在轮次执行中安全插入消息的 provider（后端实现 harness.Steerer 的那些）。
@@ -50,7 +52,7 @@ func (s *chatState) steerQueued(item QueuedFollowUp) {
 		return
 	}
 	if !providerSupportsSteer(provider) {
-		s.setToast("当前 Agent 不支持插入到正在执行的轮次，消息仍留在队列里")
+		s.setToast(locale.T("cmpQueueInjectUnsupported"))
 		return
 	}
 	s.mu.Lock()
@@ -64,17 +66,17 @@ func (s *chatState) steerQueued(item QueuedFollowUp) {
 		ctx := context.Background()
 		if err := s.client.RemoveQueued(ctx, threadID, item.ID); err != nil {
 			s.restoreQueued(threadID, removed, index)
-			s.setToast("插入排队消息失败: " + err.Error())
+			s.setToast(locale.T("cmpQueueInjectFailed", "err", err.Error()))
 			return
 		}
 		s.finishRemovingQueued(threadID, item.ID)
 		if _, err := s.client.Send(ctx, threadID, item.Text); err != nil {
 			// 回填：宁可顺序变到队尾，也不能把用户写的内容弄丢。
 			if qErr := s.client.Enqueue(ctx, threadID, item.Text, nil); qErr != nil {
-				s.setToast("插入失败且回填队列失败: " + err.Error())
+				s.setToast(locale.T("cmpQueueInjectAndRequeueFailed", "err", err.Error()))
 				return
 			}
-			s.setToast("插入失败，消息已退回队列末尾")
+			s.setToast(locale.T("cmpQueueInjectReturnedToEnd"))
 			s.invalidate()
 			return
 		}
@@ -160,7 +162,7 @@ func (s *chatState) moveQueued(followUpID, beforeFollowUpID string) {
 				}
 				s.mu.Unlock()
 			}
-			s.setToast("调整排队顺序失败: " + err.Error())
+			s.setToast(locale.T("cmpQueueReorderFailed", "err", err.Error()))
 			s.invalidate()
 		}
 	}()

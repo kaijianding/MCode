@@ -6,6 +6,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"mcode/internal/locale"
 )
 
 // ThreadMentionScheme 是 @ 会话引用链接的 URL scheme。
@@ -95,7 +97,7 @@ func recentThreadMentionItems(threads []Thread, projectID, excludeID, query stri
 	for _, th := range matched {
 		title := th.Title
 		if title == "" {
-			title = "未命名会话"
+			title = locale.T("tlUntitledChat")
 		}
 		items = append(items, completionItem{
 			Label:    title,

@@ -1,23 +1,38 @@
 package mcodeui
 
 import (
-	"fmt"
-
 	"github.com/egoist/mygo/ui"
+
+	"mcode/internal/locale"
 )
 
 const settingsStorageHeadlineFont float32 = 24
 
 type storageCategoryDef struct {
-	cat   StorageCategory
-	title string
+	cat      StorageCategory
+	titleKey string
 }
 
 var storageCategories = []storageCategoryDef{
-	{cat: StorageCategoryDeletedSessions, title: "已删会话残留"},
-	{cat: StorageCategoryOrphanPatches, title: "无主补丁"},
-	{cat: StorageCategoryOldBackups, title: "旧备份"},
-	{cat: StorageCategoryOldLogs, title: "旧日志"},
+	{cat: StorageCategoryDeletedSessions, titleKey: "setExtStorageCatSessions"},
+	{cat: StorageCategoryOrphanPatches, titleKey: "setExtStorageCatPatches"},
+	{cat: StorageCategoryOldBackups, titleKey: "setExtStorageCatBackups"},
+	{cat: StorageCategoryOldLogs, titleKey: "setExtStorageCatLogs"},
+}
+
+func (d storageCategoryDef) title() string {
+	switch d.cat {
+	case StorageCategoryDeletedSessions:
+		return locale.T("setExtStorageCatSessions")
+	case StorageCategoryOrphanPatches:
+		return locale.T("setExtStorageCatPatches")
+	case StorageCategoryOldBackups:
+		return locale.T("setExtStorageCatBackups")
+	case StorageCategoryOldLogs:
+		return locale.T("setExtStorageCatLogs")
+	default:
+		return locale.T(d.titleKey)
+	}
 }
 
 type storagePageState struct {
@@ -53,8 +68,9 @@ type storagePageSnapshot struct {
 }
 
 var storageCleanupSection = settingsSection{
-	ID:    "storage.cleanup",
-	Title: "存储清理",
+	ID:        "storage.cleanup",
+	Title:     "存储清理",
+	TitleFunc: func(*SettingsState) string { return locale.T("setExtStorageCleanupSection") },
 	Rows: []setting{{
 		ID:      "row-storage-cleanup",
 		Control: customFullWidth(renderStorageCleanupSection),
@@ -208,7 +224,7 @@ func renderStorageCleanupSection(c *ui.Context, st *SettingsState) {
 					Grow(1)
 				Button(c, ButtonOpts{
 					Key:     "btn-storage-retry",
-					Text:    "重试",
+					Text:    locale.T("commonRetry"),
 					Variant: ButtonSecondary,
 					Size:    ControlMD,
 					OnClick: func() { startStorageScan(st) },
@@ -219,7 +235,7 @@ func renderStorageCleanupSection(c *ui.Context, st *SettingsState) {
 	ui.Column(c.Key("storage-cleanup-root")).FillWidth().Children(func() {
 		switch {
 		case client == nil:
-			ui.Text(c, "客户端不可用").
+			ui.Text(c, locale.T("setExtClientUnavailable")).
 				FontSize(uiFont(TypeBody)).
 				TextColor(ThemeSecondaryText(c)).
 				Padding(settingsRowPadY, settingsRowPadX)
@@ -228,7 +244,7 @@ func renderStorageCleanupSection(c *ui.Context, st *SettingsState) {
 				Padding(settingsRowPadY, settingsRowPadX).
 				AlignItems(ui.Center).
 				Children(func() {
-					LoadingIndicator(c, "storage-scanning-indicator", "正在扫描…", IconSM)
+					LoadingIndicator(c, "storage-scanning-indicator", locale.T("setExtScanning"), IconSM)
 				})
 		case snap.scanErr != "" && !snap.loaded:
 			renderScanError()
@@ -239,7 +255,7 @@ func renderStorageCleanupSection(c *ui.Context, st *SettingsState) {
 			EmptyState(c, EmptyStateProps{
 				Key:   "storage-empty-state",
 				Icon:  IconArchive(),
-				Title: "没有可清理的内容",
+				Title: locale.T("setExtStorageEmpty"),
 			}).Padding(Space7, Space5)
 		default:
 			if snap.scanErr != "" {
@@ -260,15 +276,15 @@ func renderStorageCleanupSection(c *ui.Context, st *SettingsState) {
 								FontWeight(600).
 								TextColor(ThemePrimaryText(c)).
 								SingleLine()
-							ui.Text(c, "总占用 "+formatFileSize(snap.report.TotalBytes)).
+							ui.Text(c, locale.T("setExtStorageTotalUsed", "size", formatFileSize(snap.report.TotalBytes))).
 								FontSize(uiFont(TypeFootnote)).
 								TextColor(ThemeSecondaryText(c)).
 								SingleLine()
 						})
 					if snap.scanning {
-						LoadingIndicator(c, "storage-rescanning-indicator", "正在扫描…", IconSM)
+						LoadingIndicator(c, "storage-rescanning-indicator", locale.T("setExtScanning"), IconSM)
 					} else if snap.cleaning {
-						LoadingIndicator(c, "storage-cleaning-indicator", "正在移到废纸篓…", IconSM)
+						LoadingIndicator(c, "storage-cleaning-indicator", locale.T("setExtMovingToTrash"), IconSM)
 					}
 				})
 
@@ -294,9 +310,9 @@ func renderStorageCleanupSection(c *ui.Context, st *SettingsState) {
 				Justify(ui.End).
 				AlignItems(ui.Center).
 				Children(func() {
-					btnText := "移到废纸篓"
+					btnText := locale.T("setExtMoveToTrash")
 					if len(selectedIDs) > 0 {
-						btnText = fmt.Sprintf("移到废纸篓（%s）", formatFileSize(selectedBytes))
+						btnText = locale.T("setExtMoveToTrashSize", "size", formatFileSize(selectedBytes))
 					}
 					Button(c, ButtonOpts{
 						Key:      "btn-storage-trash",
@@ -319,11 +335,11 @@ func renderStorageCleanupSection(c *ui.Context, st *SettingsState) {
 		Open:            snap.confirmOpen && len(selectedIDs) > 0,
 		Tone:            ConfirmDanger,
 		CancelAutoFocus: true,
-		Title:           "确认清理",
-		Body:            fmt.Sprintf("将把所选 %d 项共 %s 移到废纸篓。", len(selectedIDs), formatFileSize(selectedBytes)),
-		ConfirmLabel:    "移到废纸篓",
-		ConfirmA11y:     "确认移到废纸篓",
-		CancelLabel:     "取消",
+		Title:           locale.T("setExtConfirmCleanup"),
+		Body:            locale.T("setExtStorageConfirmBody", "count", len(selectedIDs), "size", formatFileSize(selectedBytes)),
+		ConfirmLabel:    locale.T("setExtMoveToTrash"),
+		ConfirmA11y:     locale.T("setExtConfirmMoveToTrashA11y"),
+		CancelLabel:     locale.T("commonCancel"),
 		OnConfirm: func() {
 			startStorageClean(st, selectedIDs)
 		},
@@ -341,9 +357,10 @@ func renderStorageGroup(c *ui.Context, st *SettingsState, g storageGroupView, ch
 			Gap(Space3).
 			AlignItems(ui.Center).
 			Children(func() {
+				catTitle := g.def.title()
 				val := checked
 				cb := ui.Checkbox(c.Key("storage-check-"+string(cat)), &val, "").
-					Label("选择 " + g.def.title)
+					Label(locale.T("setExtSelectItem", "name", catTitle))
 				if disabled {
 					cb.Disabled(true)
 				}
@@ -354,7 +371,7 @@ func renderStorageGroup(c *ui.Context, st *SettingsState, g storageGroupView, ch
 				btn := ui.ButtonBase(c.Key("storage-expand-"+string(cat))).
 					Grow(1).
 					Expanded(expanded).
-					Label("展开 "+g.def.title).
+					Label(locale.T("setExtExpandItem", "name", catTitle)).
 					Padding(Space1, Space2).
 					Radius(RadiusSM)
 				if btn.Hovered() {
@@ -369,13 +386,13 @@ func renderStorageGroup(c *ui.Context, st *SettingsState, g storageGroupView, ch
 						Gap(Space3).
 						AlignItems(ui.Center).
 						Children(func() {
-							ui.Text(c, g.def.title).
+							ui.Text(c, catTitle).
 								FontSize(uiFont(TypeBody)).
 								FontWeight(500).
 								TextColor(ThemePrimaryText(c)).
 								Grow(1).
 								SingleLine()
-							ui.Text(c, fmt.Sprintf("%d 项 · %s", len(g.items), formatFileSize(g.bytes))).
+							ui.Text(c, locale.T("setExtStorageGroupSummary", "count", len(g.items), "size", formatFileSize(g.bytes))).
 								FontSize(uiFont(TypeFootnote)).
 								TextColor(ThemeSecondaryText(c)).
 								SingleLine()

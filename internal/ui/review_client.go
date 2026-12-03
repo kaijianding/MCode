@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"mcode/internal/git"
+	"mcode/internal/locale"
 )
 
 // ReviewSnapshot 包含固定版本的文件列表，以及按需获取的完整文本。
@@ -90,7 +91,7 @@ func getReviewAt(ctx context.Context, client reviewClient, threadID, scope, turn
 		if pr, ok := client.(reviewPRClient); ok {
 			return pr.ReviewGetPR(ctx, threadID, number, path)
 		}
-		return ReviewSnapshot{Scope: scope, Number: number, Unavailable: "PR 审阅不可用"}, nil
+		return ReviewSnapshot{Scope: scope, Number: number, Unavailable: locale.T("gitPRDiffReviewUnavailable")}, nil
 	}
 	return client.ReviewGet(ctx, threadID, backendScope, turnID, path)
 }

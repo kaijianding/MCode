@@ -1,8 +1,11 @@
 import React, { useState } from 'react';
+import { useMessages } from '../i18n/LanguageProvider';
+import { componentsMessages } from '../i18n/messages/components';
 import { XMarkIcon } from './Icons';
 import { getInstallEnvironment, installHintText } from '../utils/installHint';
 
 export const SecureEntryHint: React.FC = () => {
+  const t = useMessages(componentsMessages);
   const env = getInstallEnvironment();
 
   const storageKey = !env.secure ? 'mcode.hint.insecure.dismissed' : 'mcode.hint.install.dismissed';
@@ -40,7 +43,7 @@ export const SecureEntryHint: React.FC = () => {
       <button
         type="button"
         className="entry-hint-close"
-        aria-label="关闭提示"
+        aria-label={t.dismissHintAria}
         onClick={handleDismiss}
       >
         <XMarkIcon className="w-4 h-4" />

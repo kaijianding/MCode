@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
+	"mcode/internal/locale"
 	"strings"
 	"time"
 )
@@ -220,7 +221,7 @@ func turnStartTimeFor(s *chatState, turnIndex int) time.Time {
 func renderRunningIndicator(c *ui.Context, key string) ui.Element {
 	return ui.Row(c.Key(key)).Gap(Space3).AlignItems(ui.Center).Padding(Space0, 0).Children(func() {
 		renderRunningGlyph(c, "timeline-reply-run", 12, ThemeSecondaryText(c))
-		ui.Text(c, "正在回复…").FontSize(scaledFont(TypeFootnote)).TextColor(ThemeSecondaryText(c))
+		ui.Text(c, locale.T("tlReplying")).FontSize(scaledFont(TypeFootnote)).TextColor(ThemeSecondaryText(c))
 	})
 }
 
@@ -242,7 +243,7 @@ func renderForwardedContextRow(c *ui.Context, s *chatState, item timelineItem) {
 		ui.Column(c.Key(item.id + "-history")).FillWidth().Opacity(0.7).Gap(turnGap).Selectable().Children(func() {
 			expanded := s.forwardedContextExpanded(item.threadID, false)
 			if count > 0 {
-				label := fmt.Sprintf("更早 %d 条", count)
+				label := locale.T("tlEarlierCount", "count", count)
 				btn := ui.ButtonBase(c.Key(item.id+"-earlier")).Label(label).Cursor(ui.CursorPointer).Padding(Space1, Space2).Radius(RadiusSM)
 				if btn.Hovered() {
 					btn.Background(ThemeHover(c))
@@ -299,7 +300,7 @@ func renderForwardedTurn(c *ui.Context, s *chatState, key string, turn forwarded
 }
 
 func renderForwardedOriginRow(c *ui.Context, s *chatState, key string, info continuationStartInfo) {
-	label := info.Label + "「" + info.DisplayTitle + "」"
+	label := locale.T("tlOriginWithTitle", "label", info.Label, "title", info.DisplayTitle)
 	ui.Row(c.Key(key+"-origin-row")).FillWidth().AlignItems(ui.Center).Gap(Space3).Margin(0, 0, 10, 0).Children(func() {
 		ui.Box(c.Key(key + "-origin-left")).Height(Hairline).Grow(1).Background(ThemeDivider(c))
 		color := ThemeSecondaryText(c)
@@ -335,9 +336,9 @@ func renderForkOriginRow(c *ui.Context, s *chatState, item timelineItem) {
 	title := mentionThreadTitle(s, sourceThreadID)
 	missing := title == ""
 	if missing {
-		title = "已删除的会话"
+		title = locale.T("tlDeletedChat")
 	}
-	label := "分叉自「" + title + "」"
+	label := locale.T("tlForkedFromTitle", "title", title)
 	ui.Row(c.Key(item.id+"-row")).
 		FillWidth().
 		AlignItems(ui.Center).
@@ -424,9 +425,9 @@ func renderTimelinePlanCard(c *ui.Context, s *chatState, plan resolvedPlan, pend
 		header.Children(func() {
 			ui.Icon(c, IconClipboardList()).Size(IconSM, IconSM).TextColor(ThemeAccent(c))
 			if !pending {
-				status := "计划 · 已驳回"
+				status := locale.T("tlPlanRejected")
 				if plan.Approved {
-					status = "计划 · 已批准"
+					status = locale.T("tlPlanApproved")
 				}
 				ui.Text(c, status).FontSize(scaledFont(TypeBody)).TextColor(ThemeSecondaryText(c)).Shrink(0)
 			}
@@ -474,7 +475,7 @@ func parseContinuationStartTitle(title string) (sourceTitle, label string, ok bo
 		if source == "" {
 			return "", "", false
 		}
-		return source, p.label, true
+		return source, p.label(), true
 	}
 	return "", "", false
 }
@@ -528,9 +529,9 @@ func continuationStartInfoFor(s *chatState, threadID string) (continuationStartI
 	s.mu.Unlock()
 
 	if forkedFromThreadID != "" {
-		label := "继续自"
+		label := locale.T("tlContinuedFrom")
 		if forkedFromMessageID != "" {
-			label = "分叉自"
+			label = locale.T("tlBranchedFrom")
 		}
 		targetThreadID := ""
 		if sourceInThreads {
@@ -561,7 +562,7 @@ func continuationStartInfoFor(s *chatState, threadID string) (continuationStartI
 		if !loaded || strings.TrimSpace(fc.SourceTitle) == "" {
 			return continuationStartInfo{}, false
 		}
-		source, label = strings.TrimSpace(fc.SourceTitle), "继续自"
+		source, label = strings.TrimSpace(fc.SourceTitle), locale.T("tlContinuedFrom")
 	}
 	return continuationStartInfo{
 		Label:          label,
@@ -792,7 +793,7 @@ func renderContinuationContextCard(c *ui.Context, s *chatState, info continuatio
 				AlignItems(ui.Center)
 			header.Children(func() {
 				ui.Icon(c, IconGitBranch()).Size(14, 14).TextColor(ThemeAccent(c))
-				label := info.Label + "「" + info.DisplayTitle + "」"
+				label := locale.T("tlOriginWithTitle", "label", info.Label, "title", info.DisplayTitle)
 				origin := ui.Text(c, label).
 					Grow(1).
 					FontSize(scaledFont(TypeBody)).
@@ -815,7 +816,7 @@ func renderContinuationContextCard(c *ui.Context, s *chatState, info continuatio
 func renderOpenOriginalThreadButton(c *ui.Context, s *chatState, key, targetThreadID string) {
 	ui.Row(c.Key(key+"-actions")).Margin(2, 0, 0, 0).Children(func() {
 		Button(c.Key(key+"-open-original"), ButtonOpts{
-			Text:    "打开原会话",
+			Text:    locale.T("tlOpenOriginalChat"),
 			Variant: ButtonSecondary,
 			Size:    ControlMD,
 			OnClick: func() {

@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"mcode/internal/config"
+	"mcode/internal/locale"
 )
 
 // pickRemoteTLSFileDialog 唤起系统文件选择对话框，测试时可替换。
@@ -34,58 +35,59 @@ const modalDragRemoteTLSRemove = "modal-drag-remote-tls-remove"
 // TLSListen 为空即后端约定的「不启用 HTTPS」，界面上必须有显式开关，
 // 否则改端口会隐式开启监听，用户也没地方关闭。
 var remoteTLSSection = settingsSection{
-	ID:      "remote.tls",
-	Title:   "自定义域名 HTTPS",
-	Visible: remoteTLSVisible,
+	ID:        "remote.tls",
+	Title:     "自定义域名 HTTPS",
+	TitleFunc: func(*SettingsState) string { return locale.T("setPageRemoteTLSSec") },
+	Visible:   remoteTLSVisible,
 	Rows: []setting{
 		{
-			ID:      "row-remote-tls-enabled",
-			Title:   "启用 HTTPS",
-			Aliases: []string{"HTTPS", "TLS", "证书", "Cloudflare", "开关", "开启"},
-			Control: remoteTLSToggleControl{},
+			ID:       "row-remote-tls-enabled",
+			TitleKey: "setPageRemoteTLSEnabled",
+			Aliases:  []string{"HTTPS", "TLS", "证书", "Cloudflare", "开关", "开启"},
+			Control:  remoteTLSToggleControl{},
 		},
 		{
-			ID:      "row-remote-tls-domain",
-			Title:   "域名",
-			Aliases: []string{"域名", "Cloudflare", "DNS", "托管", "例外"},
-			Control: text(val(func(c *config.Config) *string { return &c.Remote.TLSDomain }, ""), "mcode.example.com"),
-			Enabled: remoteTLSEnabled,
+			ID:       "row-remote-tls-domain",
+			TitleKey: "setPageRemoteTLSDomain",
+			Aliases:  []string{"域名", "Cloudflare", "DNS", "托管", "例外"},
+			Control:  text(val(func(c *config.Config) *string { return &c.Remote.TLSDomain }, ""), "mcode.example.com"),
+			Enabled:  remoteTLSEnabled,
 		},
 		{
-			ID:      "row-remote-tls-port",
-			Title:   "HTTPS 端口",
-			Aliases: []string{"端口", "8443", "443"},
-			Control: remoteTLSPortControl{},
-			Enabled: remoteTLSEnabled,
-			Status:  remoteTLSDisabledStatus,
+			ID:       "row-remote-tls-port",
+			TitleKey: "setPageRemoteTLSPort",
+			Aliases:  []string{"端口", "8443", "443"},
+			Control:  remoteTLSPortControl{},
+			Enabled:  remoteTLSEnabled,
+			Status:   remoteTLSDisabledStatus,
 		},
 		{
-			ID:      "row-remote-tls-token",
-			Title:   "Cloudflare API 令牌",
-			Aliases: []string{"Token", "令牌", "API", "钥匙串", "保存", "清除"},
-			Control: remoteTLSTokenControl{},
-			Enabled: remoteTLSEnabled,
+			ID:       "row-remote-tls-token",
+			TitleKey: "setPageRemoteTLSToken",
+			Aliases:  []string{"Token", "令牌", "API", "钥匙串", "保存", "清除"},
+			Control:  remoteTLSTokenControl{},
+			Enabled:  remoteTLSEnabled,
 		},
 		{
-			ID:      "row-remote-tls-entry",
-			Title:   "HTTPS 入口",
-			Aliases: []string{"入口", "地址", "复制"},
-			Control: remoteTLSEntryControl{},
-			Status:  remoteTLSEntryStatus,
+			ID:       "row-remote-tls-entry",
+			TitleKey: "setPageRemoteTLSEntry",
+			Aliases:  []string{"入口", "地址", "复制"},
+			Control:  remoteTLSEntryControl{},
+			Status:   remoteTLSEntryStatus,
 		},
 		{
-			ID:      "row-remote-tls-status",
-			Title:   "证书状态",
-			Aliases: []string{"证书", "到期", "颁发者", "域名"},
-			Control: remoteValueControl{},
-			Status:  remoteTLSStatusValue,
+			ID:       "row-remote-tls-status",
+			TitleKey: "setPageRemoteTLSStatus",
+			Aliases:  []string{"证书", "到期", "颁发者", "域名"},
+			Control:  remoteValueControl{},
+			Status:   remoteTLSStatusValue,
 		},
 		{
-			ID:      "row-remote-tls-actions",
-			Title:   "证书操作",
-			Aliases: []string{"申请证书", "导入证书", "移除证书", "Let's Encrypt"},
-			Control: remoteTLSActionsControl{},
-			Status:  remoteTLSFeedback,
+			ID:       "row-remote-tls-actions",
+			TitleKey: "setPageRemoteTLSActions",
+			Aliases:  []string{"申请证书", "导入证书", "移除证书", "Let's Encrypt"},
+			Control:  remoteTLSActionsControl{},
+			Status:   remoteTLSFeedback,
 		},
 	},
 }
@@ -112,7 +114,7 @@ func remoteTLSDisabledStatus(st *SettingsState, _ bool) string {
 	if remoteTLSEnabled(st) {
 		return ""
 	}
-	return "先启用 HTTPS"
+	return locale.T("setPageRemoteTLSEnableFirst")
 }
 
 // remoteTLSToggleControl 是 HTTPS 开关：开启时按当前端口建立监听，关闭时清空监听地址。
@@ -158,7 +160,7 @@ func remoteTLSPortErrorText(text string, initialized bool) string {
 	}
 	port, err := strconv.Atoi(strings.TrimSpace(text))
 	if err != nil || port < 1 || port > 65535 {
-		return "端口需为 1–65535"
+		return locale.T("setPageRemoteTLSPortErr")
 	}
 	return ""
 }
@@ -226,14 +228,14 @@ func (remoteTLSTokenControl) renderDisabled(c *ui.Context, st *SettingsState, s 
 		AlignItems(ui.Center).
 		Children(func() {
 			if hasToken {
-				ui.Text(c, "已保存").
+				ui.Text(c, locale.T("setPageSaved")).
 					FontSize(uiFont(TypeFootnote)).
 					TextColor(ThemeSecondaryText(c))
 			}
 
-			placeholder := "填入 API Token"
+			placeholder := locale.T("setPageRemoteTLSTokenPlaceholder")
 			if hasToken {
-				placeholder = "输入新 Token 以替换"
+				placeholder = locale.T("setPageRemoteTLSTokenReplacePlaceholder")
 			}
 			textFunc(
 				func(st *SettingsState) (string, bool) {
@@ -254,9 +256,9 @@ func (remoteTLSTokenControl) renderDisabled(c *ui.Context, st *SettingsState, s 
 			st.mu.Unlock()
 			Button(c, ButtonOpts{
 				Key:      "btn-remote-tls-token-save",
-				Text:     "保存",
-				Label:    "保存 Token",
-				Tooltip:  "保存 Cloudflare API Token",
+				Text:     locale.T("commonSave"),
+				Label:    locale.T("setPageRemoteTLSSaveToken"),
+				Tooltip:  locale.T("setPageRemoteTLSSaveTokenTip"),
 				Variant:  ButtonSecondary,
 				Size:     ControlSM,
 				Disabled: disabled || busy || trimmed == "",
@@ -268,8 +270,8 @@ func (remoteTLSTokenControl) renderDisabled(c *ui.Context, st *SettingsState, s 
 
 			if hasToken {
 				clearBtn := ui.ButtonBase(c.Key("btn-remote-tls-token-clear")).
-					Label("清除 Token").
-					Tooltip("清除已保存的 Cloudflare API Token").
+					Label(locale.T("setPageRemoteTLSClearToken")).
+					Tooltip(locale.T("setPageRemoteTLSClearTokenTip")).
 					Radius(RadiusSM).
 					Padding(Space1, settingsCompactPadX).
 					Background(ThemeHover(c))
@@ -287,7 +289,7 @@ func (remoteTLSTokenControl) renderDisabled(c *ui.Context, st *SettingsState, s 
 					st.invalidate()
 				}
 				clearBtn.Children(func() {
-					ui.Text(c, "清除").FontSize(uiFont(TypeFootnote)).TextColor(ThemeDanger(c))
+					ui.Text(c, locale.T("setPageClear")).FontSize(uiFont(TypeFootnote)).TextColor(ThemeDanger(c))
 				})
 			}
 		})
@@ -296,12 +298,12 @@ func (remoteTLSTokenControl) renderDisabled(c *ui.Context, st *SettingsState, s 
 		Key:             "modal-drag-remote-tls-token-clear",
 		Open:            clearConfirm,
 		Tone:            ConfirmDanger,
-		Title:           "清除 Cloudflare API Token？",
-		Body:            "清除后自动申请或续期证书时将无法使用 Cloudflare DNS 验证。",
-		ConfirmLabel:    "清除",
-		ConfirmA11y:     "确认清除 Cloudflare API Token",
-		CancelLabel:     "取消",
-		CancelA11y:      "取消清除 Cloudflare API Token",
+		Title:           locale.T("setPageRemoteTLSClearTitle"),
+		Body:            locale.T("setPageRemoteTLSClearBody"),
+		ConfirmLabel:    locale.T("setPageClear"),
+		ConfirmA11y:     locale.T("setPageRemoteTLSClearConfirmA11y"),
+		CancelLabel:     locale.T("commonCancel"),
+		CancelA11y:      locale.T("setPageRemoteTLSClearCancelA11y"),
 		CancelAutoFocus: true,
 		OnConfirm: func() {
 			st.mu.Lock()
@@ -330,7 +332,8 @@ func (remoteTLSEntryControl) render(c *ui.Context, st *SettingsState, s setting)
 	}
 	ui.Row(c.Key("row-remote-tls-entry-control")).Gap(Space3).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, startedURL).FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c)).SingleLine()
-		CopyButton(c, CopyButtonProps{Key: "btn-copy-tls-entry", Label: "复制 HTTPS 入口", Tooltip: "复制 HTTPS 入口", Text: "复制", Mode: CopyText, Value: func() string { return startedURL }})
+		copyLabel := locale.T("setPageRemoteTLSCopyEntry")
+		CopyButton(c, CopyButtonProps{Key: "btn-copy-tls-entry", Label: copyLabel, Tooltip: copyLabel, Text: locale.T("commonCopy"), Mode: CopyText, Value: func() string { return startedURL }})
 	})
 }
 
@@ -341,7 +344,7 @@ func remoteTLSEntryStatus(st *SettingsState, _ bool) string {
 	if st.remote.tls.StartedURL != "" {
 		return ""
 	}
-	return "未生效：申请或导入证书后可用"
+	return locale.T("setPageRemoteTLSInactive")
 }
 
 // remoteTLSStatusValue 汇总证书域名、颁发者、到期时间、来源与过期/不匹配提示。
@@ -367,7 +370,7 @@ func remoteTLSFeedback(st *SettingsState, _ bool) string {
 		if st.remote.tlsResult != "" {
 			return st.remote.tlsResult
 		}
-		return "正在处理证书操作…"
+		return locale.T("setPageRemoteTLSBusy")
 	}
 	if statusErr != "" {
 		if st.remote.tlsResult != "" {
@@ -398,8 +401,8 @@ func (remoteTLSActionsControl) render(c *ui.Context, st *SettingsState, s settin
 		AlignItems(ui.Center).
 		Children(func() {
 			issueBtn := ui.ButtonBase(c.Key("btn-remote-tls-issue")).
-				Label("申请证书").
-				Tooltip("通过 Cloudflare DNS-01 申请证书").
+				Label(locale.T("setPageRemoteTLSIssue")).
+				Tooltip(locale.T("setPageRemoteTLSIssueTip")).
 				Radius(RadiusSM).
 				Padding(Space1, settingsCompactPadX).
 				Background(ThemeHover(c))
@@ -414,12 +417,12 @@ func (remoteTLSActionsControl) render(c *ui.Context, st *SettingsState, s settin
 				issueRemoteTLSCertificate(st)
 			}
 			issueBtn.Children(func() {
-				ui.Text(c, "申请证书").FontSize(uiFont(TypeFootnote)).TextColor(ThemeAccent(c))
+				ui.Text(c, locale.T("setPageRemoteTLSIssue")).FontSize(uiFont(TypeFootnote)).TextColor(ThemeAccent(c))
 			})
 
 			importBtn := ui.ButtonBase(c.Key("btn-remote-tls-import")).
-				Label("导入证书…").
-				Tooltip("导入证书链与私钥").
+				Label(locale.T("setPageRemoteTLSImport")).
+				Tooltip(locale.T("setPageRemoteTLSImportTip")).
 				Radius(RadiusSM).
 				Padding(Space1, settingsCompactPadX).
 				Background(ThemeHover(c))
@@ -434,12 +437,12 @@ func (remoteTLSActionsControl) render(c *ui.Context, st *SettingsState, s settin
 				importRemoteTLSCertificate(st)
 			}
 			importBtn.Children(func() {
-				ui.Text(c, "导入证书…").FontSize(uiFont(TypeFootnote)).TextColor(ThemeAccent(c))
+				ui.Text(c, locale.T("setPageRemoteTLSImport")).FontSize(uiFont(TypeFootnote)).TextColor(ThemeAccent(c))
 			})
 
 			removeBtn := ui.ButtonBase(c.Key("btn-remote-tls-remove")).
-				Label("移除证书").
-				Tooltip("移除已安装的证书").
+				Label(locale.T("setPageRemoteTLSRemove")).
+				Tooltip(locale.T("setPageRemoteTLSRemoveTip")).
 				Radius(RadiusSM).
 				Padding(Space1, settingsCompactPadX).
 				Background(ThemeHover(c))
@@ -458,7 +461,7 @@ func (remoteTLSActionsControl) render(c *ui.Context, st *SettingsState, s settin
 				st.invalidate()
 			}
 			removeBtn.Children(func() {
-				ui.Text(c, "移除证书").FontSize(uiFont(TypeFootnote)).TextColor(ThemeDanger(c))
+				ui.Text(c, locale.T("setPageRemoteTLSRemove")).FontSize(uiFont(TypeFootnote)).TextColor(ThemeDanger(c))
 			})
 		})
 
@@ -479,12 +482,12 @@ func renderRemoteTLSRemoveConfirmModal(c *ui.Context, st *SettingsState) {
 		Key:             modalDragRemoteTLSRemove,
 		Open:            true,
 		Tone:            ConfirmDanger,
-		Title:           "移除证书？",
-		Body:            "移除后 HTTPS 入口会立即下线，手机需要改用局域网 HTTP 地址访问；域名与 Cloudflare API Token 会保留，可重新申请或导入证书。",
-		ConfirmLabel:    "移除证书",
-		ConfirmA11y:     "确认移除证书",
-		CancelLabel:     "取消",
-		CancelA11y:      "取消移除证书",
+		Title:           locale.T("setPageRemoteTLSRemoveTitle"),
+		Body:            locale.T("setPageRemoteTLSRemoveBody"),
+		ConfirmLabel:    locale.T("setPageRemoteTLSRemove"),
+		ConfirmA11y:     locale.T("setPageRemoteTLSRemoveConfirmA11y"),
+		CancelLabel:     locale.T("commonCancel"),
+		CancelA11y:      locale.T("setPageRemoteTLSRemoveCancelA11y"),
 		CancelAutoFocus: true,
 		OnConfirm: func() {
 			st.mu.Lock()
@@ -513,7 +516,7 @@ func remoteTLSTextPort(text string) int {
 // remoteTLSStatusDetail 汇总证书域名、颁发者、到期时间与来源。
 func remoteTLSStatusDetail(tls RemoteTLSStatus) string {
 	if !remoteTLSCertInstalled(tls) {
-		return "尚未安装证书"
+		return locale.T("setPageRemoteTLSNotInstalled")
 	}
 	var parts []string
 	domains := tls.CertDomains
@@ -525,11 +528,11 @@ func remoteTLSStatusDetail(tls RemoteTLSStatus) string {
 	}
 	issuer := tls.Issuer
 	if issuer == "" {
-		issuer = "未知颁发者"
+		issuer = locale.T("setPageRemoteTLSUnknownIssuer")
 	}
 	parts = append(parts, issuer)
 	if !tls.NotAfter.IsZero() {
-		parts = append(parts, "到期 "+tls.NotAfter.Format("2006-01-02"))
+		parts = append(parts, locale.T("setPageRemoteTLSExpires", "date", tls.NotAfter.Format("2006-01-02")))
 	}
 	if source := remoteTLSSourceLabel(tls.Source); source != "" {
 		parts = append(parts, source)
@@ -540,9 +543,9 @@ func remoteTLSStatusDetail(tls RemoteTLSStatus) string {
 func remoteTLSSourceLabel(source string) string {
 	switch strings.ToLower(strings.TrimSpace(source)) {
 	case "acme":
-		return "自动申请"
+		return locale.T("setPageRemoteTLSSourceACME")
 	case "import", "imported", "manual":
-		return "手动导入"
+		return locale.T("setPageRemoteTLSSourceImport")
 	default:
 		return source
 	}
@@ -551,7 +554,7 @@ func remoteTLSSourceLabel(source string) string {
 // remoteTLSStatusBadge 在证书过期或与配置域名不匹配时返回警示文字。
 func remoteTLSStatusBadge(tls RemoteTLSStatus, configuredDomain string, now time.Time) string {
 	if !tls.NotAfter.IsZero() && tls.NotAfter.Before(now) {
-		return "证书已过期"
+		return locale.T("setPageRemoteTLSExpired")
 	}
 	if configuredDomain != "" {
 		certDomains := tls.CertDomains
@@ -559,7 +562,7 @@ func remoteTLSStatusBadge(tls RemoteTLSStatus, configuredDomain string, now time
 			certDomains = []string{tls.Domain}
 		}
 		if len(certDomains) > 0 && !remoteCertCoversDomain(certDomains, configuredDomain) {
-			return "证书与域名不匹配"
+			return locale.T("setPageRemoteTLSMismatch")
 		}
 	}
 	return ""
@@ -657,9 +660,9 @@ func saveRemoteCloudflareToken(st *SettingsState, token string) {
 			st.remote.tls.HasCloudflareToken = token != ""
 			if token != "" {
 				st.remote.tlsTokenInput = ""
-				st.remote.tlsResult = "Cloudflare API Token 已保存"
+				st.remote.tlsResult = locale.T("setPageRemoteTLSTokenSaved")
 			} else {
-				st.remote.tlsResult = "Cloudflare API Token 已清除"
+				st.remote.tlsResult = locale.T("setPageRemoteTLSTokenCleared")
 			}
 			st.remote.tlsResultErr = false
 		}
@@ -677,7 +680,7 @@ func updateRemoteTLSStatus(st *SettingsState, status RemoteTLSStatus, err error,
 	st.remote.tlsBusy = false
 	st.remote.tlsLoaded = true
 	if err != nil {
-		st.remote.tlsResult = failureMessage + "：" + err.Error()
+		st.remote.tlsResult = locale.T("setPageErrDetail", "action", failureMessage, "err", err.Error())
 		st.remote.tlsResultErr = true
 	} else {
 		st.remote.tls = status
@@ -701,14 +704,14 @@ func issueRemoteTLSCertificate(st *SettingsState) {
 		return
 	}
 	st.remote.tlsBusy = true
-	st.remote.tlsResult = "正在申请证书…"
+	st.remote.tlsResult = locale.T("setPageRemoteTLSIssuing")
 	st.remote.tlsResultErr = false
 	st.mu.Unlock()
 	st.invalidate()
 
 	go func() {
 		status, err := client.IssueRemoteTLSCertificate(context.Background())
-		updateRemoteTLSStatus(st, status, err, "证书申请并安装成功", "证书申请失败")
+		updateRemoteTLSStatus(st, status, err, locale.T("setPageRemoteTLSIssueOK"), locale.T("setPageRemoteTLSIssueFail"))
 	}()
 }
 
@@ -724,15 +727,15 @@ func importRemoteTLSCertificate(st *SettingsState) {
 		return
 	}
 	st.remote.tlsBusy = true
-	st.remote.tlsResult = "正在导入证书…"
+	st.remote.tlsResult = locale.T("setPageRemoteTLSImporting")
 	st.remote.tlsResultErr = false
 	st.mu.Unlock()
 	st.invalidate()
 
 	go func() {
-		chainPath, ok, err := pickRemoteTLSFileDialog("选择证书链文件", "请选择证书链 PEM 文件（如 fullchain.pem）")
+		chainPath, ok, err := pickRemoteTLSFileDialog(locale.T("setPageRemoteTLSPickChainTitle"), locale.T("setPageRemoteTLSPickChainMsg"))
 		if err != nil {
-			updateRemoteTLSStatus(st, RemoteTLSStatus{}, err, "", "选择证书链失败")
+			updateRemoteTLSStatus(st, RemoteTLSStatus{}, err, "", locale.T("setPageRemoteTLSPickChainFail"))
 			return
 		}
 		if !ok {
@@ -744,9 +747,9 @@ func importRemoteTLSCertificate(st *SettingsState) {
 			return
 		}
 
-		keyPath, ok, err := pickRemoteTLSFileDialog("选择私钥文件", "请选择私钥 PEM 文件（如 privkey.pem）")
+		keyPath, ok, err := pickRemoteTLSFileDialog(locale.T("setPageRemoteTLSPickKeyTitle"), locale.T("setPageRemoteTLSPickKeyMsg"))
 		if err != nil {
-			updateRemoteTLSStatus(st, RemoteTLSStatus{}, err, "", "选择私钥失败")
+			updateRemoteTLSStatus(st, RemoteTLSStatus{}, err, "", locale.T("setPageRemoteTLSPickKeyFail"))
 			return
 		}
 		if !ok {
@@ -759,7 +762,7 @@ func importRemoteTLSCertificate(st *SettingsState) {
 		}
 
 		status, err := client.ImportRemoteTLSCertificate(context.Background(), chainPath, keyPath)
-		updateRemoteTLSStatus(st, status, err, "证书导入成功", "证书导入失败")
+		updateRemoteTLSStatus(st, status, err, locale.T("setPageRemoteTLSImportOK"), locale.T("setPageRemoteTLSImportFail"))
 	}()
 }
 
@@ -775,7 +778,7 @@ func removeRemoteTLSCertificate(st *SettingsState) {
 		return
 	}
 	st.remote.tlsBusy = true
-	st.remote.tlsResult = "正在移除证书…"
+	st.remote.tlsResult = locale.T("setPageRemoteTLSRemoving")
 	st.remote.tlsResultErr = false
 	st.mu.Unlock()
 	st.invalidate()
@@ -785,7 +788,7 @@ func removeRemoteTLSCertificate(st *SettingsState) {
 		st.mu.Lock()
 		st.remote.tlsBusy = false
 		if err != nil {
-			st.remote.tlsResult = "移除证书失败：" + err.Error()
+			st.remote.tlsResult = locale.T("setPageRemoteTLSRemoveFail", "err", err.Error())
 			st.remote.tlsResultErr = true
 		} else {
 			// 就地清掉证书信息：只清 Configured 会让 NotAfter 残留，徽标仍报「证书已过期」。
@@ -793,7 +796,7 @@ func removeRemoteTLSCertificate(st *SettingsState) {
 			st.remote.tls.CertDomains = nil
 			st.remote.tls.NotAfter = time.Time{}
 			st.remote.tls.StartedURL = ""
-			st.remote.tlsResult = "证书已移除"
+			st.remote.tlsResult = locale.T("setPageRemoteTLSRemoveOK")
 			st.remote.tlsResultErr = false
 		}
 		st.mu.Unlock()

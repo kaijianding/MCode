@@ -76,7 +76,7 @@ func TestKanbanEmptyColumnPlaceholder(t *testing.T) {
 			tt := ui.NewTesterWith(func(c *ui.Context) {
 				renderKanbanColumn(c, s, ks, def, tc.tasks, tc.all, tc.searching, 280, kanbanTaskCardState{})
 			}, 400, 300, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
-			if _, got := tt.Find(def.label + "为空"); got != tc.want {
+			if _, got := tt.Find(def.title() + "为空"); got != tc.want {
 				t.Fatalf("占位框存在=%v，期望=%v", got, tc.want)
 			}
 		})

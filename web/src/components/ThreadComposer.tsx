@@ -77,6 +77,10 @@ import {
 } from './Icons';
 import '../styles/overflow-fade.css';
 import '../styles/send-morph.css';
+import { msg } from '../i18n/index';
+import { useMessages } from '../i18n/LanguageProvider';
+import { commonMessages } from '../i18n/messages/common';
+import { composerMessages } from '../i18n/messages/composer';
 
 // 按下时保持输入框焦点，避免键盘收起引起布局移位导致点击落空。
 function keepComposerFocus(event: React.MouseEvent): void {
@@ -218,17 +222,17 @@ const TIER_SELECT_CLASS = `${TIER_INPUT_CLASS} cursor-pointer`;
 const PERSONA_SELECT_CLASS =
   'min-h-[32px] max-w-[160px] shrink-0 rounded-lg border border-[var(--input-border)] bg-[var(--screen)] px-2 text-mc-caption text-[var(--foreground)] outline-none focus:border-[var(--primary)] disabled:opacity-50 cursor-pointer';
 
-function permissionLabel(mode?: RemoteComposerOptions['runtimeMode']): string {
-  if (mode === 'supervised') return '逐项确认';
-  if ((mode as string | undefined) === 'autoAcceptEdits' || mode === 'auto') return '自动';
-  if (mode === 'fullAccess') return '完全访问';
-  return '权限: 默认';
+function permissionLabel(mode?: RemoteComposerOptions['runtimeMode'], t = msg(composerMessages)): string {
+  if (mode === 'supervised') return t.permissionSupervised;
+  if ((mode as string | undefined) === 'autoAcceptEdits' || mode === 'auto') return t.permissionAuto;
+  if (mode === 'fullAccess') return t.permissionFullAccess;
+  return t.permissionDefaultPill;
 }
 
-function modeLabel(mode?: RemoteComposerOptions['interactionMode']): string {
-  if (mode === 'plan') return '计划模式';
-  if (mode === 'build') return '执行模式';
-  return '默认模式';
+function modeLabel(mode?: RemoteComposerOptions['interactionMode'], t = msg(composerMessages)): string {
+  if (mode === 'plan') return t.modePlan;
+  if (mode === 'build') return t.modeBuild;
+  return t.modeDefault;
 }
 
 /** 上下文 token 数：小数值按 k/M 缩写，避免徽标被撑宽 */
@@ -257,6 +261,7 @@ const CONTEXT_POPOVER_MARGIN = 8;
  * 详情浮层用 portal 挂到 body：胶囊行是横向滚动容器，挂在行内的浮层会被裁掉、也会被输入框压住。
  */
 const ContextUsageBadge: React.FC<{ threadID?: string }> = ({ threadID }) => {
+  const t = useMessages(composerMessages);
   const { threads, currentThread } = useRemote();
   const [open, setOpen] = useState(false);
   const [anchor, setAnchor] = useState<{ left: number; bottom: number; width: number } | null>(null);
@@ -324,8 +329,8 @@ const ContextUsageBadge: React.FC<{ threadID?: string }> = ({ threadID }) => {
   // 有窗口信息时按钮只留进度圆环（方形图标按钮）；没有窗口信息时退化成费用文字入口，仍然可点开看详情
   const ariaLabel =
     limit > 0
-      ? `上下文已用 ${formatTokenCount(used)} / ${formatTokenCount(limit)} tokens，本轮费用 ${costLabel}，点击查看详情`
-      : `本轮费用 ${costLabel}，点击查看详情`;
+      ? t.contextAriaWithLimit(formatTokenCount(used), formatTokenCount(limit), costLabel)
+      : t.contextAriaCostOnly(costLabel);
 
   return (
     <>
@@ -368,29 +373,29 @@ const ContextUsageBadge: React.FC<{ threadID?: string }> = ({ threadID }) => {
           <div
             ref={popoverRef}
             role="dialog"
-            aria-label="上下文与费用"
+            aria-label={t.contextPopoverAria}
             style={{ left: anchor.left, bottom: anchor.bottom, width: anchor.width }}
             className="fixed z-[60] rounded-xl border border-[var(--border)] bg-[var(--card)] p-3 text-mc-footnote leading-4 text-[var(--foreground)] shadow-lg"
           >
             {limit > 0 && (
               <div className="space-y-1.5">
                 <div className="flex items-baseline justify-between gap-3">
-                  <span className="shrink-0 text-[var(--foreground-muted)]">已用 / 上限</span>
+                  <span className="shrink-0 text-[var(--foreground-muted)]">{t.contextUsedLimit}</span>
                   <span className="font-mono">{`${formatTokenCount(used)} / ${formatTokenCount(limit)} tokens`}</span>
                 </div>
                 <div className="flex items-baseline justify-between gap-3">
-                  <span className="shrink-0 text-[var(--foreground-muted)]">占比</span>
+                  <span className="shrink-0 text-[var(--foreground-muted)]">{t.contextRatio}</span>
                   <span className="font-mono">{`${percent}%`}</span>
                 </div>
                 <div className="flex items-baseline justify-between gap-3">
-                  <span className="shrink-0 text-[var(--foreground-muted)]">剩余</span>
+                  <span className="shrink-0 text-[var(--foreground-muted)]">{t.contextRemaining}</span>
                   <span className="font-mono">{`${formatTokenCount(remaining)} tokens`}</span>
                 </div>
               </div>
             )}
             {cacheRate !== null && (
               <div className="flex items-baseline justify-between gap-3 py-1">
-                <span className="shrink-0 text-[var(--foreground-muted)]">缓存命中率</span>
+                <span className="shrink-0 text-[var(--foreground-muted)]">{t.contextCacheHitRate}</span>
                 <span className="font-mono">{cacheRate}%</span>
               </div>
             )}
@@ -399,7 +404,7 @@ const ContextUsageBadge: React.FC<{ threadID?: string }> = ({ threadID }) => {
                 limit > 0 ? 'mt-2 border-t border-[var(--border)] pt-2' : ''
               }`}
             >
-              <span className="shrink-0 text-[var(--foreground-muted)]">本轮费用</span>
+              <span className="shrink-0 text-[var(--foreground-muted)]">{t.contextTurnCost}</span>
               <span className="font-mono">{costLabel}</span>
             </div>
           </div>,
@@ -458,6 +463,7 @@ export const PersonaBadge: React.FC<{
   draftPersona?: string;
   personas: RemotePersona[];
 }> = ({ threadID, draftPersona, personas }) => {
+  const t = useMessages(composerMessages);
   const threadPersona = useThreadPersonaValue(threadID);
   const persona = threadID ? threadPersona : (draftPersona ?? '');
   const label = useMemo(() => {
@@ -467,7 +473,7 @@ export const PersonaBadge: React.FC<{
   if (!label) return null;
   return (
     <span
-      title={`当前人设：${label}`}
+      title={t.currentPersonaTitle(label)}
       className="h-[30px] max-w-[120px] truncate rounded-full text-mc-footnote font-medium px-2 inline-flex items-center shrink-0 border border-[var(--border)] bg-[var(--card)] text-[var(--foreground-muted)]"
     >
       {label}
@@ -488,6 +494,7 @@ export const PersonaSection: React.FC<{
   message: string | null;
   onSelect: (persona: string) => void;
 }> = ({ threadID, draftPersona, personas, saving, message, onSelect }) => {
+  const t = useMessages(composerMessages);
   const threadPersona = useThreadPersonaValue(threadID);
   const persona = threadID ? threadPersona : (draftPersona ?? '');
   // 当前人设已不在列表里时选中「默认」，与原平铺列表的勾选口径一致。
@@ -498,19 +505,19 @@ export const PersonaSection: React.FC<{
     <div className="py-3">
       <div className="flex items-center justify-between gap-2">
         <span className="min-w-0">
-          <span className="block text-sm font-semibold text-[var(--foreground)]">人设</span>
+          <span className="block text-sm font-semibold text-[var(--foreground)]">{t.personaLabel}</span>
           <span className="block text-xs text-[var(--foreground-muted)]">
-            决定本会话的回答风格与角色设定
+            {t.personaDesc}
           </span>
         </span>
         <select
           value={selected}
           onChange={(event) => onSelect(event.target.value)}
           disabled={saving}
-          aria-label="人设"
+          aria-label={t.personaLabel}
           className={PERSONA_SELECT_CLASS}
         >
-          <option value="">默认（不使用人设）</option>
+          <option value="">{t.personaDefaultOption}</option>
           {personas.map((item) => (
             <option key={item.id} value={item.id} title={item.description || undefined}>
               {item.name || item.id}
@@ -581,6 +588,8 @@ const ThreadComposerInner = React.forwardRef<ThreadComposerHandle, ThreadCompose
   hasMessages = true,
   historyEntries
 }: ThreadComposerProps, ref) {
+  const t = useMessages(composerMessages);
+  const c = useMessages(commonMessages);
   const {
     swarm,
     commandSnapshots,
@@ -753,11 +762,11 @@ const ThreadComposerInner = React.forwardRef<ThreadComposerHandle, ThreadCompose
       setTiers(result.tiers);
     } catch (err) {
       setTiers([]);
-      setTierError(err instanceof Error ? err.message : '读取子代理档位失败');
+      setTierError(err instanceof Error ? err.message : t.loadTiersFailed);
     } finally {
       setIsLoadingTiers(false);
     }
-  }, [getSwarmTiers]);
+  }, [getSwarmTiers, t.loadTiersFailed]);
 
   useEffect(() => {
     if (tierPanelOpen && tiers === null) void loadSwarmTiers();
@@ -817,13 +826,13 @@ const ThreadComposerInner = React.forwardRef<ThreadComposerHandle, ThreadCompose
       const payload = serializeBeeTiers(tierDraft);
       await setBeeTiersRpc({ threadID, beeTiers: payload, actionID: makeActionID() });
       setTierBaseline(payload);
-      setTierNotice(payload ? '已保存档位覆盖' : '已恢复默认档位');
+      setTierNotice(payload ? t.savedTierOverrides : t.restoredDefaultTiers);
     } catch (err) {
-      setTierError(err instanceof Error ? err.message : '保存档位覆盖失败');
+      setTierError(err instanceof Error ? err.message : t.saveTierOverridesFailed);
     } finally {
       setIsSavingTiers(false);
     }
-  }, [isSavingTiers, setBeeTiersRpc, threadID, tierDraft]);
+  }, [isSavingTiers, setBeeTiersRpc, t, threadID, tierDraft]);
 
   const tierDirty = serializeBeeTiers(tierDraft) !== tierBaseline;
 
@@ -883,15 +892,15 @@ const ThreadComposerInner = React.forwardRef<ThreadComposerHandle, ThreadCompose
     const leadFull = modelDisplayName(providers, pair.provider, pair.leadModel);
     const workerFull = modelDisplayName(providers, pair.workerProvider ?? pair.provider, pair.workerModel);
     if (pair.name && !isAutoPairName(pair.name, leadFull, workerFull)) return pair.name;
-    return `${modelShortDisplayName(providers, pair.provider, pair.leadModel) || '任意模型'} + ${
-      modelShortDisplayName(providers, pair.workerProvider ?? pair.provider, pair.workerModel) || '跟随主代理'
+    return `${modelShortDisplayName(providers, pair.provider, pair.leadModel) || t.anyModel} + ${
+      modelShortDisplayName(providers, pair.workerProvider ?? pair.provider, pair.workerModel) || t.followLead
     }`;
   };
   // 组合的全名：胶囊 title 用，可见文字只放短名
   const pairFullName = (pair: RemoteSwarmPair) =>
     pair.name ||
-    `${modelDisplayName(providers, pair.provider, pair.leadModel) || '任意模型'} + ${
-      modelDisplayName(providers, pair.workerProvider ?? pair.provider, pair.workerModel) || '跟随主代理'
+    `${modelDisplayName(providers, pair.provider, pair.leadModel) || t.anyModel} + ${
+      modelDisplayName(providers, pair.workerProvider ?? pair.provider, pair.workerModel) || t.followLead
     }`;
   const pairDetail = (pair: RemoteSwarmPair) => {
     const leadModelLabel = modelShortDisplayName(providers, pair.provider, pair.leadModel);
@@ -1106,7 +1115,9 @@ const ThreadComposerInner = React.forwardRef<ThreadComposerHandle, ThreadCompose
     } catch (err) {
       // 失败时留在菜单里提示，别让用户以为已经切好了。
       setPersonaMessage(
-        err instanceof Error && err.message ? `切换人设失败：${err.message}` : '切换人设失败'
+        err instanceof Error && err.message
+          ? t.switchPersonaFailedWithReason(err.message)
+          : t.switchPersonaFailed
       );
     } finally {
       setPersonaSwitching(false);
@@ -1115,7 +1126,7 @@ const ThreadComposerInner = React.forwardRef<ThreadComposerHandle, ThreadCompose
 
   // 运行中发精确的本地命令（/plan、/compact）走排队，本轮结束后由宿主执行；不能用“中断并发送”。
   const queuesLocalCommand = commandsSupported && isRunning && localCommandName(draft) !== null;
-  const queueSendLabel = queuesLocalCommand ? '排队，本轮结束后执行' : '排队发送';
+  const queueSendLabel = queuesLocalCommand ? t.queueLocalCommand : t.queueSend;
 
   // 主代理与子代理的短名：胶囊和摘要行只放短名，全名走 title 供悬停查看
   const leadModelShortName = provider
@@ -1130,15 +1141,15 @@ const ThreadComposerInner = React.forwardRef<ThreadComposerHandle, ThreadCompose
     : null;
   // 胶囊按钮的可见文字，同时给 aria-label 拼后缀用
   const modelPillLabel = activePair
-    ? `编排 · ${pairName(activePair)}`
+    ? t.swarmPairPrefix(pairName(activePair))
     : `${leadModelShortName}${beesAllowed && beesModelShortName ? ` → ${beesModelShortName}` : ''}`;
   // 悬停提示用全名，胶囊里的短名省略了品牌与附加说明
   const modelPillFullName = activePair
-    ? `编排 · ${pairFullName(activePair)}`
+    ? t.swarmPairPrefix(pairFullName(activePair))
     : `${model?.name || provider?.name || ''}${beesAllowed && beesModelName ? ` → ${beesModelName}` : ''}`;
   const modelPillSuffix = `${effort ? ` · ${effort}` : ''}${fastMode ? ' · ⚡' : ''}`;
-  const modePillLabel = modeLabel(composerOptions?.interactionMode);
-  const permissionPillLabel = permissionLabel(composerOptions?.runtimeMode);
+  const modePillLabel = modeLabel(composerOptions?.interactionMode, t);
+  const permissionPillLabel = permissionLabel(composerOptions?.runtimeMode, t);
 
   // 当前会话正在用的 provider：桌面设置里关掉了也要留在列表里显示
   const currentProviderID = composerOptions?.provider ?? provider?.id;
@@ -1183,7 +1194,7 @@ const ThreadComposerInner = React.forwardRef<ThreadComposerHandle, ThreadCompose
   const swarmTemplateHeader = swarmPairs.length > 0 ? (
     <div className="space-y-1">
       <div className="text-mc-caption font-semibold text-[var(--foreground-muted)] px-1 uppercase tracking-wide">
-        编排组合
+        {t.swarmPairsTitle}
       </div>
       <div className="sheet-actions !mt-1">
         {swarmPairs.map((pair) => {
@@ -1203,7 +1214,7 @@ const ThreadComposerInner = React.forwardRef<ThreadComposerHandle, ThreadCompose
                 <div className="text-xs text-[var(--foreground-muted)] truncate">
                   {unavailable
                     ? unavailableReason
-                    : `${pairDetail(pair)}${pair.maxBees !== null ? ` · 最多 ${pair.maxBees} 个子代理` : ''}`}
+                    : `${pairDetail(pair)}${pair.maxBees !== null ? t.swarmPairMaxBees(pair.maxBees) : ''}`}
                 </div>
               </div>
               {activePair?.id === pair.id && <CheckCircleIcon className="w-4 h-4 text-[var(--primary)] shrink-0" />}
@@ -1234,7 +1245,7 @@ const ThreadComposerInner = React.forwardRef<ThreadComposerHandle, ThreadCompose
           });
         }}
       >
-        <div className="font-semibold text-sm text-[var(--foreground)]">跟随主代理模型</div>
+        <div className="font-semibold text-sm text-[var(--foreground)]">{t.followLeadModel}</div>
         {!composerOptions?.swarmBeesProvider && (
           <CheckCircleIcon className="w-4 h-4 text-[var(--primary)] shrink-0" />
         )}
@@ -1308,7 +1319,7 @@ const ThreadComposerInner = React.forwardRef<ThreadComposerHandle, ThreadCompose
           <CommandSuggestions
             listID={suggestionListID}
             trigger={triggerInfo.trigger}
-            title={artifactPicker ? '交付物类型' : undefined}
+            title={artifactPicker ? t.artifactTypeTitle : undefined}
             suggestions={suggestionItems}
             selectedIndex={suggestionIndex}
             onSelect={handleSelectSuggestion}
@@ -1335,7 +1346,7 @@ const ThreadComposerInner = React.forwardRef<ThreadComposerHandle, ThreadCompose
         {artifact && (
           <button
             type="button"
-            aria-label={`移除交付物类型「${artifact.label}」`}
+            aria-label={t.removeArtifactTypeAria(artifact.label)}
             onClick={() => { onDraftChange(visibleDraft); focusComposer(); }}
             className="secondary-button ms-1 min-h-[36px] gap-1 rounded-full px-2.5 text-mc-footnote"
           >
@@ -1491,11 +1502,11 @@ const ThreadComposerInner = React.forwardRef<ThreadComposerHandle, ThreadCompose
             }
           }}
           rows={1}
-          aria-label="输入要发送的消息"
+          aria-label={t.composerInputAria}
           aria-autocomplete="list"
           aria-controls={showSuggestions ? suggestionListID : undefined}
           aria-activedescendant={showSuggestions && suggestionItems.length ? `${suggestionListID}-${suggestionIndex}` : undefined}
-          placeholder={placeholder ?? '继续输入消息…'}
+          placeholder={placeholder ?? t.composerPlaceholder}
           className="composer-input w-full bg-transparent border-0 outline-none resize-none text-[16px] leading-[22px] text-[var(--foreground)] placeholder:text-[var(--foreground-muted)] px-1.5 py-1 max-h-36 min-h-[44px]"
         />
 
@@ -1510,7 +1521,7 @@ const ThreadComposerInner = React.forwardRef<ThreadComposerHandle, ThreadCompose
             {attachmentsSupported && (
               <ComposerAttachButton
                 disabled={!attachmentsAvailable}
-                title={imagesUnsupported ? '添加附件（当前模型不支持图片）' : '添加附件'}
+                title={imagesUnsupported ? t.addAttachmentNoImages : t.addAttachment}
                 onPicked={handlePickedAttachments}
               />
             )}
@@ -1522,7 +1533,7 @@ const ThreadComposerInner = React.forwardRef<ThreadComposerHandle, ThreadCompose
                 onClick={() => setActiveSheet('project')}
                 className="h-[30px] rounded-full text-mc-body font-medium px-2.5 inline-flex items-center gap-1 shrink-0 border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] hover:bg-[var(--card-alt,var(--card))] active:scale-95 transition"
               >
-                <span className="truncate max-w-[120px]">{currentProject?.name || '选择项目'}</span>
+                <span className="truncate max-w-[120px]">{currentProject?.name || t.selectProject}</span>
                 <ChevronDownIcon className="w-3 h-3 text-[var(--foreground-muted)]" />
               </button>
             )}
@@ -1552,7 +1563,7 @@ const ThreadComposerInner = React.forwardRef<ThreadComposerHandle, ThreadCompose
                 }}
                 aria-haspopup="dialog"
                 title={modelPillFullName}
-                aria-label={`模型与思考设置：${modelPillLabel}${modelPillSuffix}`}
+                aria-label={t.modelAndEffortAria(`${modelPillLabel}${modelPillSuffix}`)}
                 className="h-[30px] rounded-full text-mc-body font-medium px-2.5 inline-flex items-center gap-1 shrink-0 border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] hover:bg-[var(--card-alt,var(--card))] disabled:opacity-40 active:scale-95 transition max-w-[160px] sm:max-w-[200px]"
               >
                 <span className="truncate min-w-0">
@@ -1572,7 +1583,7 @@ const ThreadComposerInner = React.forwardRef<ThreadComposerHandle, ThreadCompose
                 disabled={composerOptionsDisabled}
                 onClick={() => setActiveSheet('mode')}
                 aria-haspopup="dialog"
-                aria-label={`执行模式：${modePillLabel}`}
+                aria-label={t.executionModeAria(modePillLabel)}
                 className="h-[30px] rounded-full text-mc-body font-medium px-2.5 inline-flex items-center gap-1 shrink-0 border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] hover:bg-[var(--card-alt,var(--card))] disabled:opacity-40 active:scale-95 transition"
               >
                 <span>{modePillLabel}</span>
@@ -1587,7 +1598,7 @@ const ThreadComposerInner = React.forwardRef<ThreadComposerHandle, ThreadCompose
                 disabled={composerOptionsDisabled}
                 onClick={() => setActiveSheet('permission')}
                 aria-haspopup="dialog"
-                aria-label={`权限模式：${permissionPillLabel}`}
+                aria-label={t.permissionModeAria(permissionPillLabel)}
                 className="h-[30px] rounded-full text-mc-body font-medium px-2.5 inline-flex items-center gap-1 shrink-0 border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] hover:bg-[var(--card-alt,var(--card))] disabled:opacity-40 active:scale-95 transition"
               >
                 <span>{permissionPillLabel}</span>
@@ -1612,7 +1623,7 @@ const ThreadComposerInner = React.forwardRef<ThreadComposerHandle, ThreadCompose
                 disabled={interruptAndSendDisabled || isExpandingMentions}
                 className="h-[30px] rounded-full px-2.5 text-mc-caption font-medium border border-[var(--border)] bg-[var(--card)] text-[var(--warning-foreground)] hover:bg-[var(--card-alt,var(--card))] transition active:scale-95"
               >
-                {isInterrupting ? '中断中…' : '中断并发送'}
+                {isInterrupting ? t.interrupting : t.interruptAndSend}
               </button>
             )}
 
@@ -1626,8 +1637,8 @@ const ThreadComposerInner = React.forwardRef<ThreadComposerHandle, ThreadCompose
                 onMouseDown={keepComposerFocus}
                 onClick={onStop}
                 disabled={stopDisabled}
-                aria-label="停止"
-                title="停止当前执行"
+                aria-label={t.stop}
+                title={t.stopRunningTitle}
                 className={`w-8 h-8 rounded-full bg-[var(--danger-foreground)] text-white flex items-center justify-center shrink-0 shadow-sm active:scale-95 transition disabled:opacity-40 ${
                   isRunning && !isSteward && !primaryActionStops ? '' : 'hidden'
                 }`}
@@ -1639,8 +1650,8 @@ const ThreadComposerInner = React.forwardRef<ThreadComposerHandle, ThreadCompose
                 onMouseDown={keepComposerFocus}
                 onClick={primaryActionStops ? onStop : undefined}
                 disabled={primaryActionStops ? stopDisabled : sendDisabled || isExpandingMentions}
-                aria-label={primaryActionStops ? '停止' : isRunning && !isSteward ? queueSendLabel : submitLabel}
-                title={primaryActionStops ? '停止当前执行' : isRunning && !isSteward ? queueSendLabel : submitLabel}
+                aria-label={primaryActionStops ? t.stop : isRunning && !isSteward ? queueSendLabel : submitLabel}
+                title={primaryActionStops ? t.stopRunningTitle : isRunning && !isSteward ? queueSendLabel : submitLabel}
                 aria-busy={!primaryActionStops && (isSending || isExpandingMentions) ? true : undefined}
                 className={`w-8 h-8 rounded-full text-white flex items-center justify-center shrink-0 shadow-sm disabled:opacity-40 active:scale-95 transition ${
                   primaryActionStops ? 'bg-[var(--danger-foreground)]' : 'bg-[var(--primary)]'
@@ -1657,11 +1668,11 @@ const ThreadComposerInner = React.forwardRef<ThreadComposerHandle, ThreadCompose
           <div className="floating-status__pill flex-col">
             {attachNotice && <p>{attachNotice}</p>}
             {queuesLocalCommand && !sendBlockedReason && (
-              <p>本地命令将排队，本轮结束后执行。</p>
+              <p>{t.localCommandQueueNotice}</p>
             )}
             {sendBlockedReason && <p>{sendBlockedReason}</p>}
             {!sendBlockedReason && isPolling && (
-              <p>正在同步最新会话状态...</p>
+              <p>{t.syncingThreadNotice}</p>
             )}
             {composerOptionsMessage && <p>{composerOptionsMessage}</p>}
           </div>
@@ -1711,8 +1722,8 @@ const ThreadComposerInner = React.forwardRef<ThreadComposerHandle, ThreadCompose
                     type="button"
                     role="switch"
                     aria-checked={swarmOn}
-                    aria-label="启用编排"
-                    title={swarm && !swarm.enabled ? '请先在 Mac 设置里开启编排' : '主代理派出多个子代理并行工作'}
+                    aria-label={t.enableSwarmAria}
+                    title={swarm && !swarm.enabled ? t.swarmDisabledInMacSettings : t.swarmToggleHint}
                     disabled={swarmToggleDisabled || (swarm ? !swarm.enabled : false)}
                     onClick={() => onToggleSwarm(!swarmOn)}
                     className={`touch-hit-44 touch-manipulation inline-flex min-h-[34px] items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)] disabled:opacity-45 ${
@@ -1730,10 +1741,10 @@ const ThreadComposerInner = React.forwardRef<ThreadComposerHandle, ThreadCompose
                     ) : (
                       <SwarmIcon className="w-3.5 h-3.5 shrink-0" />
                     )}
-                    <span>编排</span>
+                    <span>{t.swarmLabel}</span>
                   </button>
                 ) : (
-                  <h3 className="sheet-title text-base font-bold text-[var(--foreground)]">模型与思考</h3>
+                  <h3 className="sheet-title text-base font-bold text-[var(--foreground)]">{t.modelAndThinking}</h3>
                 )}
                 <div className="flex items-center gap-2">
                   {(activeModelSide === 'lead' || !beesAllowed) && model?.supportsFast && (
@@ -1741,8 +1752,8 @@ const ThreadComposerInner = React.forwardRef<ThreadComposerHandle, ThreadCompose
                       type="button"
                       role="switch"
                       aria-checked={fastMode}
-                      aria-label="Fast 模式"
-                      title="Fast 模式：更快的输出速度，可能消耗更多额度"
+                      aria-label={t.fastModeAria}
+                      title={t.fastModeTitle}
                       onClick={() => onComposerOptionsChange?.({ ...composerOptions, fastMode: !fastMode })}
                       className={`inline-flex h-9 w-9 items-center justify-center rounded-xl border touch-hit-44 touch-manipulation transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)] ${
                         fastMode
@@ -1757,7 +1768,7 @@ const ThreadComposerInner = React.forwardRef<ThreadComposerHandle, ThreadCompose
                     type="button"
                     className="icon-button"
                     onClick={() => setActiveSheet(null)}
-                    aria-label="关闭"
+                    aria-label={c.close}
                   >
                     <XMarkIcon className="h-5 w-5" />
                   </button>
@@ -1767,18 +1778,18 @@ const ThreadComposerInner = React.forwardRef<ThreadComposerHandle, ThreadCompose
               <div className="flex items-center justify-between gap-3 mb-3">
                 <h3 className="sheet-title text-base font-bold text-[var(--foreground)]">
                   {activeSheet === 'model-effort'
-                    ? '模型与思考设置'
+                    ? t.modelAndThinkingSettings
                     : activeSheet === 'mode'
-                    ? '选择模式'
+                    ? t.selectModeTitle
                     : activeSheet === 'permission'
-                    ? '选择权限模式'
-                    : '选择项目'}
+                    ? t.selectPermissionTitle
+                    : t.selectProject}
                 </h3>
                 <button
                   type="button"
                   className="icon-button"
                   onClick={() => setActiveSheet(null)}
-                  aria-label="关闭"
+                  aria-label={c.close}
                 >
                   <XMarkIcon className="h-5 w-5" />
                 </button>
@@ -1791,18 +1802,18 @@ const ThreadComposerInner = React.forwardRef<ThreadComposerHandle, ThreadCompose
                   <div className="space-y-3">
                     {isMissingSelection(providers, composerOptions?.provider, composerOptions?.model) && (
                       <p className="text-xs text-[var(--danger-foreground)]">
-                        已保存的模型 {providerDisplayName(providers, composerOptions?.provider)}/{composerOptions?.model} 不在当前目录中，请重新选择
+                        {t.missingModelNotice(`${providerDisplayName(providers, composerOptions?.provider)}/${composerOptions?.model}`)}
                       </p>
                     )}
                     {beesAllowed &&
                       isMissingSelection(providers, composerOptions?.swarmBeesProvider, composerOptions?.swarmBeesModel) && (
                         <p className="text-xs text-[var(--danger-foreground)]">
-                          已保存的模型 {providerDisplayName(providers, composerOptions?.swarmBeesProvider)}/{composerOptions?.swarmBeesModel} 不在当前目录中，请重新选择
+                          {t.missingModelNotice(`${providerDisplayName(providers, composerOptions?.swarmBeesProvider)}/${composerOptions?.swarmBeesModel}`)}
                         </p>
                       )}
                     {onToggleSwarm && swarm && !swarm.enabled && (
                       <p className="text-xs text-[var(--foreground-muted)]">
-                        请先在 Mac 设置里开启编排
+                        {t.swarmDisabledInMacSettings}
                       </p>
                     )}
 
@@ -1813,12 +1824,12 @@ const ThreadComposerInner = React.forwardRef<ThreadComposerHandle, ThreadCompose
                         const slots: ModelRosterSlot[] = [
                           {
                             key: 'lead',
-                            role: '主代理',
-                            modelName: leadModelShortName || '未选择',
+                            role: t.leadRole,
+                            modelName: leadModelShortName || t.unselected,
                             title: model?.name,
                             effortLabel: composerOptions?.effort
                               ? formatEffortShortLabel(composerOptions.effort)
-                              : '默认',
+                              : t.defaultTag,
                             active: activeModelSide === 'lead' || !beesAllowed,
                             onSelect: () => setActiveModelSide('lead'),
                             onOpenList: () => {
@@ -1831,15 +1842,15 @@ const ThreadComposerInner = React.forwardRef<ThreadComposerHandle, ThreadCompose
                         if (beesAllowed) {
                           slots.push({
                             key: 'bees',
-                            role: '子代理',
-                            modelName: beesModelShortName || '跟随主代理',
+                            role: t.beesRole,
+                            modelName: beesModelShortName || t.followLead,
                             muted: !beesModelShortName,
                             title: beesModelName ?? undefined,
                             effortLabel:
                               beesModel && beesModel.efforts.length > 0
                                 ? composerOptions?.swarmBeesEffort
                                   ? formatEffortShortLabel(composerOptions.swarmBeesEffort)
-                                  : '默认'
+                                  : t.defaultTag
                                 : undefined,
                             active: activeModelSide === 'bees',
                             onSelect: () => setActiveModelSide('bees'),
@@ -1862,15 +1873,15 @@ const ThreadComposerInner = React.forwardRef<ThreadComposerHandle, ThreadCompose
                           onClick={() => setMoreSettingsOpen((previous) => !previous)}
                           className="min-h-[44px] w-full flex items-center justify-between gap-2 px-3 py-2 text-left touch-manipulation transition-colors hover:bg-[var(--user-bubble)]/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]"
                         >
-                          <span className="text-sm font-semibold text-[var(--foreground)]">更多设置</span>
+                          <span className="text-sm font-semibold text-[var(--foreground)]">{t.moreSettings}</span>
                           <span className="flex shrink-0 items-center gap-1.5 text-xs text-[var(--foreground-muted)]">
                             <span>
                               {[
-                                personaSupported ? '人设' : null,
+                                personaSupported ? t.personaLabel : null,
                                 tiersSectionVisible
                                   ? overrideCount(tierDraft) > 0
-                                    ? `${overrideCount(tierDraft)} 个档位覆盖`
-                                    : '子代理档位'
+                                    ? t.tierOverrideCount(overrideCount(tierDraft))
+                                    : t.beeTiersTitle
                                   : null
                               ]
                                 .filter(Boolean)
@@ -1904,15 +1915,15 @@ const ThreadComposerInner = React.forwardRef<ThreadComposerHandle, ThreadCompose
                                   className="w-full min-h-[44px] flex items-center justify-between gap-2 py-3 text-left"
                                 >
                                   <span className="min-w-0">
-                                    <span className="block text-sm font-semibold text-[var(--foreground)]">子代理档位</span>
+                                    <span className="block text-sm font-semibold text-[var(--foreground)]">{t.beeTiersTitle}</span>
                                     <span className="block text-xs text-[var(--foreground-muted)]">
-                                      本会话派出子代理时用哪套 provider / model
+                                      {t.beeTiersDesc}
                                     </span>
                                   </span>
                                   <span className="flex shrink-0 items-center gap-1 text-mc-caption text-[var(--foreground-muted)]">
                                     {overrideCount(tierDraft) > 0
-                                      ? `${overrideCount(tierDraft)} 个档位已覆盖`
-                                      : '跟随全局'}
+                                      ? t.tierOverrideCountDone(overrideCount(tierDraft))
+                                      : t.followGlobal}
                                     <ChevronDownIcon
                                       className={`h-3.5 w-3.5 transition-transform ${tierPanelOpen ? 'rotate-180' : ''}`}
                                     />
@@ -1922,11 +1933,11 @@ const ThreadComposerInner = React.forwardRef<ThreadComposerHandle, ThreadCompose
                                 {tierPanelOpen && (
                                   <div className="pb-3 pl-3 space-y-2">
                                     {isLoadingTiers && (
-                                      <p className="text-mc-caption text-[var(--foreground-muted)]">正在读取档位…</p>
+                                      <p className="text-mc-caption text-[var(--foreground-muted)]">{t.loadingTiers}</p>
                                     )}
                                     {!isLoadingTiers && tiers && tiers.length === 0 && (
                                       <p className="text-mc-caption text-[var(--foreground-muted)]">
-                                        宿主没有可用的子代理档位
+                                        {t.noTiersAvailable}
                                       </p>
                                     )}
                                     {tiers && tiers.length > 0 && (
@@ -1966,11 +1977,11 @@ const ThreadComposerInner = React.forwardRef<ThreadComposerHandle, ThreadCompose
                                                     onClick={() => resetTierDraft(tier.id)}
                                                     className="shrink-0 text-mc-caption font-medium text-[var(--primary)] disabled:opacity-50"
                                                   >
-                                                    恢复默认
+                                                    {t.restoreDefault}
                                                   </button>
                                                 ) : (
                                                   <span className="shrink-0 text-mc-caption text-[var(--foreground-muted)]">
-                                                    默认
+                                                    {t.defaultTag}
                                                   </span>
                                                 )}
                                               </div>
@@ -1978,11 +1989,11 @@ const ThreadComposerInner = React.forwardRef<ThreadComposerHandle, ThreadCompose
                                                 <select
                                                   value={providerValue}
                                                   onChange={(event) => applyTierProvider(tier.id, event.target.value)}
-                                                  aria-label={`${tierLabel} 的 provider 覆盖`}
+                                                  aria-label={t.tierProviderOverrideAria(tierLabel)}
                                                   disabled={isSavingTiers}
                                                   className={TIER_SELECT_CLASS}
                                                 >
-                                                  <option value="">跟随默认</option>
+                                                  <option value="">{t.followDefault}</option>
                                                   {providerOptions.map((candidate) => (
                                                     <option
                                                       key={candidate.id}
@@ -1991,12 +2002,12 @@ const ThreadComposerInner = React.forwardRef<ThreadComposerHandle, ThreadCompose
                                                     >
                                                       {candidate.available
                                                         ? candidate.name || candidate.id
-                                                        : `${candidate.name || candidate.id}（不可用）`}
+                                                        : t.unavailableSuffix(candidate.name || candidate.id)}
                                                     </option>
                                                   ))}
                                                   {/* 旧数据或自定义 provider 不在列表里时保留原值，避免一打开面板就被改掉 */}
                                                   {providerValue && !providerInList && (
-                                                    <option value={providerValue}>{`${providerDisplayName(providers, providerValue)}（不在列表中）`}</option>
+                                                    <option value={providerValue}>{t.notInListSuffix(providerDisplayName(providers, providerValue))}</option>
                                                   )}
                                                 </select>
                                                 <select
@@ -2004,18 +2015,18 @@ const ThreadComposerInner = React.forwardRef<ThreadComposerHandle, ThreadCompose
                                                   onChange={(event) =>
                                                     updateTierDraft(tier.id, 'model', event.target.value)
                                                   }
-                                                  aria-label={`${tierLabel} 的 model 覆盖`}
+                                                  aria-label={t.tierModelOverrideAria(tierLabel)}
                                                   disabled={isSavingTiers}
                                                   className={TIER_SELECT_CLASS}
                                                 >
-                                                  <option value="">该 provider 默认</option>
+                                                  <option value="">{t.providerDefault}</option>
                                                   {modelOptions.map((candidate) => (
                                                     <option key={candidate.id} value={candidate.id}>
                                                       {candidate.name || candidate.id}
                                                     </option>
                                                   ))}
                                                   {modelValue && !modelInList && (
-                                                    <option value={modelValue}>{`${modelValue}（不在列表中）`}</option>
+                                                    <option value={modelValue}>{t.notInListSuffix(modelValue)}</option>
                                                   )}
                                                 </select>
                                               </div>
@@ -2028,7 +2039,7 @@ const ThreadComposerInner = React.forwardRef<ThreadComposerHandle, ThreadCompose
                                     <div className="flex items-center justify-between gap-2">
                                       <span className="min-w-0 text-mc-caption text-[var(--foreground-muted)]">
                                         {tierNotice ||
-                                          (tierDirty ? '有未保存的改动' : '留空的档位跟随全局档位配置')}
+                                          (tierDirty ? t.unsavedChanges : t.blankTiersFollowGlobal)}
                                       </span>
                                       <button
                                         type="button"
@@ -2036,7 +2047,7 @@ const ThreadComposerInner = React.forwardRef<ThreadComposerHandle, ThreadCompose
                                         disabled={isSavingTiers || !tierDirty}
                                         className="min-h-[36px] shrink-0 px-3 rounded-xl text-xs font-semibold bg-[var(--primary)] text-white disabled:opacity-40 transition"
                                       >
-                                        {isSavingTiers ? '保存中…' : '保存'}
+                                        {isSavingTiers ? t.saving : c.save}
                                       </button>
                                     </div>
 
@@ -2058,35 +2069,35 @@ const ThreadComposerInner = React.forwardRef<ThreadComposerHandle, ThreadCompose
                       {beesAllowed && activeModelSide === 'bees' ? (
                         beesModel && beesModel.efforts.length > 0 ? (
                           <EffortTrack
-                            label="子代理 · 思考档位"
+                            label={t.beesEffortLabel}
                             efforts={beesModel.efforts}
                             value={composerOptions?.swarmBeesEffort ?? ''}
-                            defaultLabel="默认"
+                            defaultLabel={t.defaultTag}
                             displayValue={
                               composerOptions?.swarmBeesEffort
                                 ? undefined
-                                : `默认（${beesModel.preferredEffort ? formatEffortShortLabel(beesModel.preferredEffort) : 'CLI'}）`
+                                : t.defaultWithEffort(beesModel.preferredEffort ? formatEffortShortLabel(beesModel.preferredEffort) : 'CLI')
                             }
                             onChange={selectBeesEffort}
                           />
                         ) : (
                           <p className="py-1 text-center text-xs text-[var(--foreground-muted)]">
                             {composerOptions?.swarmBeesProvider
-                              ? '该模型无思考档位选项'
-                              : '子代理跟随主代理的模型与档位'}
+                              ? t.noEffortOptionsForModel
+                              : t.beesFollowLeadModelAndEffort}
                           </p>
                         )
                       ) : (
                         <>
                           <EffortTrack
-                            label={beesAllowed ? '主代理 · 思考档位' : '思考档位'}
+                            label={beesAllowed ? t.leadEffortLabel : t.effortLabel}
                             efforts={model?.efforts ?? []}
                             value={composerOptions?.effort ?? ''}
-                            defaultLabel="默认"
+                            defaultLabel={t.defaultTag}
                             displayValue={
                               composerOptions?.effort
                                 ? undefined
-                                : `默认（${model?.preferredEffort ? formatEffortShortLabel(model.preferredEffort) : 'CLI'}）`
+                                : t.defaultWithEffort(model?.preferredEffort ? formatEffortShortLabel(model.preferredEffort) : 'CLI')
                             }
                             onChange={selectEffort}
                           />
@@ -2094,7 +2105,7 @@ const ThreadComposerInner = React.forwardRef<ThreadComposerHandle, ThreadCompose
                             composerOptions?.effort &&
                             activePair.leadEffort !== composerOptions.effort && (
                               <p className="text-xs text-[var(--foreground-muted)]">
-                                已偏离组合预设档位（预设：{activePair.leadEffort}）
+                                {t.deviatedFromPairEffort(activePair.leadEffort)}
                               </p>
                             )}
                         </>
@@ -2113,7 +2124,7 @@ const ThreadComposerInner = React.forwardRef<ThreadComposerHandle, ThreadCompose
                       className="flex min-h-[36px] items-center gap-1 rounded-lg px-1 text-sm font-semibold text-[var(--foreground)] hover:text-[var(--primary)]"
                     >
                       <ChevronRightIcon className="h-4 w-4 rotate-180 text-[var(--foreground-muted)]" />
-                      {modelSheetPage === 'bees' ? '子代理' : '主代理'}
+                      {modelSheetPage === 'bees' ? t.beesRole : t.leadRole}
                     </button>
 
                     {modelSheetPage === 'bees' ? (
@@ -2134,7 +2145,7 @@ const ThreadComposerInner = React.forwardRef<ThreadComposerHandle, ThreadCompose
                         notice={
                           isMissingSelection(providers, composerOptions?.swarmBeesProvider, composerOptions?.swarmBeesModel) ? (
                             <p className="text-xs text-[var(--danger-foreground)]">
-                              已保存的模型 {composerOptions?.swarmBeesProvider}/{composerOptions?.swarmBeesModel} 不在当前目录中，请重新选择
+                              {t.missingModelNotice(`${composerOptions?.swarmBeesProvider}/${composerOptions?.swarmBeesModel}`)}
                             </p>
                           ) : undefined
                         }
@@ -2156,7 +2167,7 @@ const ThreadComposerInner = React.forwardRef<ThreadComposerHandle, ThreadCompose
                         notice={
                           isMissingSelection(providers, composerOptions?.provider, composerOptions?.model) ? (
                             <p className="text-xs text-[var(--danger-foreground)]">
-                              已保存的模型 {composerOptions?.provider}/{composerOptions?.model} 不在当前目录中，请重新选择
+                              {t.missingModelNotice(`${composerOptions?.provider}/${composerOptions?.model}`)}
                             </p>
                           ) : undefined
                         }
@@ -2178,7 +2189,7 @@ const ThreadComposerInner = React.forwardRef<ThreadComposerHandle, ThreadCompose
                       className="sheet-action justify-between"
                       onClick={() => selectInteractionMode(undefined)}
                     >
-                      <span className="text-sm text-[var(--foreground)]">默认模式</span>
+                      <span className="text-sm text-[var(--foreground)]">{t.modeDefault}</span>
                       <CheckCircleIcon className="w-4 h-4 text-[var(--primary)]" />
                     </button>
                   )}
@@ -2187,7 +2198,7 @@ const ThreadComposerInner = React.forwardRef<ThreadComposerHandle, ThreadCompose
                     className="sheet-action justify-between"
                     onClick={() => selectInteractionMode('build')}
                   >
-                    <span className="text-sm text-[var(--foreground)]">执行 (Build)</span>
+                    <span className="text-sm text-[var(--foreground)]">{t.modeBuildOption}</span>
                     {composerOptions?.interactionMode === 'build' && (
                       <CheckCircleIcon className="w-4 h-4 text-[var(--primary)]" />
                     )}
@@ -2199,7 +2210,7 @@ const ThreadComposerInner = React.forwardRef<ThreadComposerHandle, ThreadCompose
                     onClick={() => selectInteractionMode('plan')}
                   >
                     <span className="text-sm text-[var(--foreground)]">
-                      计划 (Plan){provider?.supportsPlanMode === false ? ' · 当前 Provider 不支持' : ''}
+                      {t.modePlanOption}{provider?.supportsPlanMode === false ? t.providerUnsupportedSuffix : ''}
                     </span>
                     {composerOptions?.interactionMode === 'plan' && (
                       <CheckCircleIcon className="w-4 h-4 text-[var(--primary)]" />
@@ -2211,10 +2222,10 @@ const ThreadComposerInner = React.forwardRef<ThreadComposerHandle, ThreadCompose
               {activeSheet === 'permission' && (
                 <>
                   {[
-                    ...(composerOptions?.runtimeMode ? [] : [{ id: undefined, label: '宿主默认' }]),
-                    { id: 'supervised' as const, label: '逐项确认' },
-                    { id: 'auto' as const, label: '自动' },
-                    { id: 'fullAccess' as const, label: '完全访问' }
+                    ...(composerOptions?.runtimeMode ? [] : [{ id: undefined, label: t.hostDefault }]),
+                    { id: 'supervised' as const, label: t.permissionSupervised },
+                    { id: 'auto' as const, label: t.permissionAuto },
+                    { id: 'fullAccess' as const, label: t.permissionFullAccess }
                   ].map((item) => (
                     <button
                       key={item.label}

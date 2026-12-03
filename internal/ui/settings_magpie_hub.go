@@ -1,10 +1,11 @@
 package mcodeui
 
 import (
-	"fmt"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
+
+	"mcode/internal/locale"
 )
 
 // magpieDefaultBaseURL 与 config.DefaultMagpieBaseURL 保持一致；UI 层不 import config，
@@ -36,10 +37,10 @@ type magpieGatewayStatus struct {
 // magpieGatewayStatusOf 汇总一个网关的当前状态：未启用 / 未设置 API Key / 检测中 / 连接失败 / 已连接。
 func magpieGatewayStatusOf(ep CustomEndpoint, pi []PiMagpieEndpoint) magpieGatewayStatus {
 	if !ep.Enabled {
-		return magpieGatewayStatus{Text: "未启用"}
+		return magpieGatewayStatus{Text: locale.T("setExtNotEnabled")}
 	}
 	if !ep.HasAPIKey {
-		return magpieGatewayStatus{Text: "未设置 API Key"}
+		return magpieGatewayStatus{Text: locale.T("setExtNoAPIKey")}
 	}
 	var match *PiMagpieEndpoint
 	for i := range pi {
@@ -49,13 +50,13 @@ func magpieGatewayStatusOf(ep CustomEndpoint, pi []PiMagpieEndpoint) magpieGatew
 		}
 	}
 	if match == nil {
-		return magpieGatewayStatus{Text: "检测中…"}
+		return magpieGatewayStatus{Text: locale.T("setExtDetecting")}
 	}
 	if match.Err != "" {
-		return magpieGatewayStatus{Text: "连接失败：" + match.Err, Kind: magpieGatewayStatusDanger}
+		return magpieGatewayStatus{Text: locale.T("setExtConnectFailedErr", "err", match.Err), Kind: magpieGatewayStatusDanger}
 	}
 	return magpieGatewayStatus{
-		Text: fmt.Sprintf("已连接 · %d 个模型", len(match.Models)),
+		Text: locale.T("setExtConnectedModels", "count", len(match.Models)),
 		Kind: magpieGatewayStatusOK,
 	}
 }
@@ -77,9 +78,9 @@ func renderMagpieHubStatusPill(c *ui.Context, key string, status magpieGatewaySt
 
 func magpieKeyPlaceholder(hasSavedKey bool) string {
 	if hasSavedKey {
-		return "留空则保留已保存的 Key"
+		return locale.T("setExtKeepSavedKeyPlaceholder")
 	}
-	return "填写网关 API Key（必填）"
+	return locale.T("setExtEnterGatewayAPIKeyPlaceholder")
 }
 
 // renderMagpieGatewayForm 渲染 Magpie 网关的行内编辑表单（复用自定义端点的草稿状态）。
@@ -101,9 +102,9 @@ func renderMagpieGatewayForm(c *ui.Context, st *SettingsState, id, keyDraft, web
 	if mode == "hub" {
 		renderSettingsDivider(c, "div-hub-form")
 
-		title := "添加 Magpie 网关"
+		title := locale.T("setExtMagpieAddGatewayTitle")
 		if id != "" {
-			title = "编辑 Magpie 网关"
+			title = locale.T("setExtMagpieEditGatewayTitle")
 		}
 		ui.Row(c.Key("row-hub-form-title")).
 			Padding(Space4, Space5, Space1, Space5).
@@ -117,11 +118,11 @@ func renderMagpieGatewayForm(c *ui.Context, st *SettingsState, id, keyDraft, web
 	}
 	renderFields := func() {
 		if mode == "hub" || mode == "gateway" {
-			renderSettingRow(c, "row-magpie-gateway-name", "名称", func() {
+			renderSettingRow(c, "row-magpie-gateway-name", locale.T("setExtName"), func() {
 				TextField(c, TextFieldProps{
 					Key:         "input-hub-name",
 					Value:       &nameDraft,
-					Label:       "网关名称",
+					Label:       locale.T("setExtGatewayName"),
 					Placeholder: "Magpie",
 					Width:       settingsTextFieldWidth,
 					OnChange: func(text string) {
@@ -136,7 +137,7 @@ func renderMagpieGatewayForm(c *ui.Context, st *SettingsState, id, keyDraft, web
 
 		}
 		if mode != "persona" {
-			renderSettingRow(c, "row-magpie-gateway-baseurl", "接口地址（BaseURL）", func() {
+			renderSettingRow(c, "row-magpie-gateway-baseurl", locale.T("setExtBaseURL"), func() {
 				textFunc(
 					func(*SettingsState) (string, bool) { return baseURLDraft, false },
 					func(st *SettingsState, v string) {
@@ -145,13 +146,13 @@ func renderMagpieGatewayForm(c *ui.Context, st *SettingsState, id, keyDraft, web
 						st.mu.Unlock()
 					},
 					magpieDefaultBaseURL,
-				).withWidth(settingsTextFieldWidth).render(c, st, setting{ID: "hub-baseurl", Title: "网关 BaseURL"})
+				).withWidth(settingsTextFieldWidth).render(c, st, setting{ID: "hub-baseurl", Title: locale.T("setExtGatewayBaseURL")})
 			})
 
 			renderSettingsDivider(c, "div-hub-form-2")
 
 			if mode != "connect" {
-				renderSettingRow(c, "row-magpie-gateway-model", "默认模型", func() {
+				renderSettingRow(c, "row-magpie-gateway-model", locale.T("setExtDefaultModel"), func() {
 					textFunc(
 						func(*SettingsState) (string, bool) { return modelDraft, false },
 						func(st *SettingsState, v string) {
@@ -159,15 +160,15 @@ func renderMagpieGatewayForm(c *ui.Context, st *SettingsState, id, keyDraft, web
 							st.endpoints.editModel = v
 							st.mu.Unlock()
 						},
-						"自动",
-					).withWidth(settingsTextFieldWidth).render(c, st, setting{ID: "hub-model", Title: "网关默认模型"})
+						locale.T("setExtAuto"),
+					).withWidth(settingsTextFieldWidth).render(c, st, setting{ID: "hub-model", Title: locale.T("setExtGatewayDefaultModel")})
 				})
 
 				renderSettingsDivider(c, "div-hub-form-3")
 
 			}
 			keyPlaceholder := magpieKeyPlaceholder(editHasAPIKey)
-			renderSettingRow(c, "row-magpie-gateway-apikey", "密钥（API Key）", func() {
+			renderSettingRow(c, "row-magpie-gateway-apikey", locale.T("setExtAPIKey"), func() {
 				textFunc(
 					func(*SettingsState) (string, bool) { return keyDraft, false },
 					func(st *SettingsState, v string) {
@@ -176,7 +177,7 @@ func renderMagpieGatewayForm(c *ui.Context, st *SettingsState, id, keyDraft, web
 						st.mu.Unlock()
 					},
 					keyPlaceholder,
-				).withWidth(settingsTextFieldWidth).withSecret().render(c, st, setting{ID: "hub-apikey", Title: "网关 API Key"})
+				).withWidth(settingsTextFieldWidth).withSecret().render(c, st, setting{ID: "hub-apikey", Title: locale.T("setExtGatewayAPIKey")})
 			})
 
 		}
@@ -189,14 +190,14 @@ func renderMagpieGatewayForm(c *ui.Context, st *SettingsState, id, keyDraft, web
 					Padding(Space4, Space5, Space4, Space5).
 					Gap(Space1).
 					Children(func() {
-						ui.Text(c, "人设来源（可选）").
+						ui.Text(c, locale.T("setExtMagpiePersonaSourceOptional")).
 							FontSize(uiFont(TypeProse)).
 							FontWeight(600).
 							TextColor(ThemePrimaryText(c))
 					})
 
 			}
-			renderSettingRow(c, "row-magpie-persona-weburl", "人设管理地址", func() {
+			renderSettingRow(c, "row-magpie-persona-weburl", locale.T("setExtMagpiePersonaWebURL"), func() {
 				textFunc(
 					func(*SettingsState) (string, bool) { return personaURLDraft, false },
 					func(st *SettingsState, v string) {
@@ -204,26 +205,26 @@ func renderMagpieGatewayForm(c *ui.Context, st *SettingsState, id, keyDraft, web
 						st.endpoints.editPersonaWebURL = v
 						st.mu.Unlock()
 					},
-					"https://magpie.example.com:3430（含端口）",
-				).withWidth(settingsTextFieldWidth).render(c, st, setting{ID: "hub-persona-weburl", Title: "人设 web 管理地址"})
+					locale.T("setExtMagpiePersonaWebURLPlaceholder"),
+				).withWidth(settingsTextFieldWidth).render(c, st, setting{ID: "hub-persona-weburl", Title: locale.T("setExtMagpiePersonaWebURLA11y")})
 			})
 
 			if personaWebURLNeedsHTTPSWarning(personaURLDraft) {
 				ui.Row(c.Key("row-hub-persona-weburl-warn")).
 					Padding(0, Space5, Space4, Space5).
-					Tooltip("明文 http 会暴露 web key，建议使用 https 或 SSH 隧道").
+					Tooltip(locale.T("setExtMagpieHTTPWarningTooltip")).
 					Children(func() {
-						ui.Text(c, "非加密 http，建议改用 https").
+						ui.Text(c, locale.T("setExtMagpieHTTPWarning")).
 							FontSize(uiFont(TypeFootnote)).
 							TextColor(ThemeWarning(c))
 					})
 			}
 
 			renderSettingsDivider(c, "div-hub-persona-webkey")
-			renderSettingRow(c, "row-magpie-persona-webkey", "人设管理密钥", func() {
-				placeholder := "web 管理接口的 key"
+			renderSettingRow(c, "row-magpie-persona-webkey", locale.T("setExtMagpiePersonaWebKey"), func() {
+				placeholder := locale.T("setExtMagpiePersonaWebKeyPlaceholder")
 				if editHasWebKey {
-					placeholder = "已保存，留空则不修改"
+					placeholder = locale.T("setExtSavedLeaveBlankPlaceholder")
 				}
 				textFunc(
 					func(*SettingsState) (string, bool) { return webKeyDraft, false },
@@ -233,12 +234,12 @@ func renderMagpieGatewayForm(c *ui.Context, st *SettingsState, id, keyDraft, web
 						st.mu.Unlock()
 					},
 					placeholder,
-				).withWidth(settingsTextFieldWidth).withSecret().render(c, st, setting{ID: "hub-persona-webkey", Title: "人设 web key"})
+				).withWidth(settingsTextFieldWidth).withSecret().render(c, st, setting{ID: "hub-persona-webkey", Title: locale.T("setExtMagpiePersonaWebKeyA11y")})
 			})
 
 			renderSettingsDivider(c, "div-hub-persona-rules")
-			renderStackedSettingRow(c, "row-magpie-persona-rules", "人设规则", func() {
-				cb := ui.Checkbox(c.Key("input-hub-persona-rules"), &personaRulesDraft, "已在 magpie 部署 persona-rules").Tooltip("手动列表才生效")
+			renderStackedSettingRow(c, "row-magpie-persona-rules", locale.T("setExtMagpiePersonaRules"), func() {
+				cb := ui.Checkbox(c.Key("input-hub-persona-rules"), &personaRulesDraft, locale.T("setExtMagpiePersonaRulesCheck")).Tooltip(locale.T("setExtMagpiePersonaRulesTip"))
 				if cb.Changed() {
 					st.mu.Lock()
 					st.endpoints.editPersonaRules = personaRulesDraft
@@ -247,12 +248,12 @@ func renderMagpieGatewayForm(c *ui.Context, st *SettingsState, id, keyDraft, web
 			})
 
 			renderSettingsDivider(c, "div-hub-persona-json")
-			renderStackedSettingRow(c, "row-magpie-persona-json", "手动人设列表", func() {
+			renderStackedSettingRow(c, "row-magpie-persona-json", locale.T("setExtMagpieManualPersonas"), func() {
 				TextField(c, TextFieldProps{
 					Key:         "area-hub-persona-json",
 					Value:       &personasJSONDraft,
-					Label:       "手动人设列表 JSON",
-					Placeholder: `[{"id":"default","label":"默认"}]`,
+					Label:       locale.T("setExtMagpieManualPersonasA11y"),
+					Placeholder: locale.T("setExtMagpieManualPersonasPlaceholder"),
 					FillWidth:   true,
 					Multiline:   true,
 					MinLines:    3,
@@ -267,10 +268,10 @@ func renderMagpieGatewayForm(c *ui.Context, st *SettingsState, id, keyDraft, web
 
 			if mode == "hub" {
 				renderSettingsDivider(c, "div-hub-persona-test")
-				renderSettingRow(c, "row-magpie-persona-test", "测试人设", func() {
-					testLabel := "测试并刷新"
+				renderSettingRow(c, "row-magpie-persona-test", locale.T("setExtMagpieTestPersonas"), func() {
+					testLabel := locale.T("setExtTestAndRefresh")
 					if personaTestBusy {
-						testLabel = "测试中…"
+						testLabel = locale.T("setExtTesting")
 					}
 					personaTestBtn := ui.ButtonBase(c.Key("btn-hub-persona-test")).
 						Label(testLabel).
@@ -307,7 +308,7 @@ func renderMagpieGatewayForm(c *ui.Context, st *SettingsState, id, keyDraft, web
 			} else if personaTestShown {
 				text := personaTestResult.Message
 				if text == "" {
-					text = "人设来源测试成功"
+					text = locale.T("setExtMagpiePersonaTestOK")
 				}
 				ui.Row(c.Key("row-hub-persona-test-res")).
 					Padding(Space1, Space5).
@@ -323,9 +324,10 @@ func renderMagpieGatewayForm(c *ui.Context, st *SettingsState, id, keyDraft, web
 			// 菜单栏额度
 			renderSettingsDivider(c, "div-hub-quota")
 
-			renderSettingRow(c, "row-magpie-gateway-quota", "菜单栏额度", func() {
+			renderSettingRow(c, "row-magpie-gateway-quota", locale.T("setExtMenuBarQuota"), func() {
+				refreshProvidersLabel := locale.T("setExtRefreshProviders")
 				refreshBtn := ui.ButtonBase(c.Key("btn-hub-quota-refresh")).
-					Label("刷新供应商").
+					Label(refreshProvidersLabel).
 					Disabled(busy).
 					Radius(RadiusSM).
 					Padding(Space1, Space4).
@@ -339,7 +341,7 @@ func renderMagpieGatewayForm(c *ui.Context, st *SettingsState, id, keyDraft, web
 					loadMagpieQuotaProviders(st, id)
 				}
 				refreshBtn.Children(func() {
-					ui.Text(c, "刷新供应商").
+					ui.Text(c, refreshProvidersLabel).
 						FontSize(uiFont(TypeFootnote)).
 						TextColor(ThemeSecondaryText(c))
 				})
@@ -349,7 +351,7 @@ func renderMagpieGatewayForm(c *ui.Context, st *SettingsState, id, keyDraft, web
 				ui.Row(c.Key("row-hub-quota-loading")).
 					Padding(Space2, Space5, Space4, Space5).
 					Children(func() {
-						ui.Text(c, "正在读取网关供应商…").
+						ui.Text(c, locale.T("setExtLoadingGatewayProviders")).
 							FontSize(uiFont(TypeFootnote)).
 							TextColor(ThemeSecondaryText(c))
 					})
@@ -357,7 +359,7 @@ func renderMagpieGatewayForm(c *ui.Context, st *SettingsState, id, keyDraft, web
 				ui.Row(c.Key("row-hub-quota-err")).
 					Padding(Space2, Space5, Space4, Space5).
 					Children(func() {
-						ui.Text(c, "读取额度供应商失败："+quotaErr).
+						ui.Text(c, locale.T("setExtLoadQuotaProvidersErr", "err", quotaErr)).
 							FontSize(uiFont(TypeFootnote)).
 							TextColor(ThemeDanger(c))
 					})
@@ -365,7 +367,7 @@ func renderMagpieGatewayForm(c *ui.Context, st *SettingsState, id, keyDraft, web
 				ui.Row(c.Key("row-hub-quota-empty")).
 					Padding(Space2, Space5, Space4, Space5).
 					Children(func() {
-						ui.Text(c, "该网关暂无额度卡片").
+						ui.Text(c, locale.T("setExtMagpieNoQuotaCards")).
 							FontSize(uiFont(TypeFootnote)).
 							TextColor(ThemeSecondaryText(c))
 					})
@@ -413,11 +415,11 @@ func renderMagpieGatewayForm(c *ui.Context, st *SettingsState, id, keyDraft, web
 		if mode == "hub" {
 			renderSettingsDivider(c, "div-hub-form-test-res")
 		}
-		text := fmt.Sprintf("连接成功 (%dms, %d 个模型)", testResult.Latency.Milliseconds(), len(testResult.Models))
+		text := locale.T("setExtConnectSuccessModels", "ms", testResult.Latency.Milliseconds(), "count", len(testResult.Models))
 		if !testResult.OK {
 			text = testResult.Message
 			if text == "" {
-				text = "连接失败"
+				text = locale.T("setExtConnectFailed")
 			}
 		}
 		ui.Row(c.Key("row-hub-form-test-res")).
@@ -458,9 +460,9 @@ func renderMagpieGatewayForm(c *ui.Context, st *SettingsState, id, keyDraft, web
 	buttonsRow.Gap(Space4).
 		Children(func() {
 			if mode == "hub" {
-				testLabel := "测试连接"
+				testLabel := locale.T("setExtTestConnection")
 				if testing {
-					testLabel = "测试中…"
+					testLabel = locale.T("setExtTesting")
 				}
 				testBtn := ui.ButtonBase(c.Key("btn-hub-test")).
 					Label(testLabel).
@@ -485,12 +487,12 @@ func renderMagpieGatewayForm(c *ui.Context, st *SettingsState, id, keyDraft, web
 				})
 
 			}
-			saveLabel := "保存"
+			saveLabel := locale.T("commonSave")
 			if mode == "connect" {
-				saveLabel = "连接"
+				saveLabel = locale.T("setExtConnect")
 			}
 			if saving {
-				saveLabel = "保存中…"
+				saveLabel = locale.T("setExtSaving")
 			}
 			saveBtn := ui.ButtonBase(c.Key("btn-hub-save")).
 				Label(saveLabel).
@@ -515,8 +517,9 @@ func renderMagpieGatewayForm(c *ui.Context, st *SettingsState, id, keyDraft, web
 			})
 
 			if mode != "connect" {
+				cancelLabel := locale.T("commonCancel")
 				cancelBtn := ui.ButtonBase(c.Key("btn-hub-cancel")).
-					Label("取消").
+					Label(cancelLabel).
 					Radius(RadiusSM).
 					Padding(Space2, Space4).
 					Background(ThemeHover(c)).
@@ -535,7 +538,7 @@ func renderMagpieGatewayForm(c *ui.Context, st *SettingsState, id, keyDraft, web
 					st.invalidate()
 				}
 				cancelBtn.Children(func() {
-					ui.Text(c, "取消").
+					ui.Text(c, cancelLabel).
 						FontSize(uiFont(TypeBody)).
 						TextColor(ThemeSecondaryText(c))
 				})
@@ -570,8 +573,9 @@ func renderMagpieSheetFooter(c *ui.Context, st *SettingsState, testKey, testLabe
 
 	ui.Spacer(c)
 
+	cancelLabel := locale.T("commonCancel")
 	cancelBtn := ui.ButtonBase(c.Key("btn-hub-cancel")).
-		Label("取消").
+		Label(cancelLabel).
 		Radius(RadiusSM).
 		Padding(Space2, Space4).
 		Background(ThemeHover(c)).
@@ -593,14 +597,14 @@ func renderMagpieSheetFooter(c *ui.Context, st *SettingsState, testKey, testLabe
 		st.invalidate()
 	}
 	cancelBtn.Children(func() {
-		ui.Text(c, "取消").
+		ui.Text(c, cancelLabel).
 			FontSize(uiFont(TypeBody)).
 			TextColor(ThemeSecondaryText(c))
 	})
 
-	saveLabel := "保存"
+	saveLabel := locale.T("commonSave")
 	if saving {
-		saveLabel = "保存中…"
+		saveLabel = locale.T("setExtSaving")
 	}
 	saveBtn := ui.ButtonBase(c.Key("btn-hub-save")).
 		Label(saveLabel).
@@ -635,9 +639,9 @@ func renderMagpieGatewaySheetFooter(c *ui.Context, st *SettingsState) {
 	saving := e.saving
 	st.mu.Unlock()
 
-	testLabel := "测试连接"
+	testLabel := locale.T("setExtTestConnection")
 	if testing {
-		testLabel = "测试中…"
+		testLabel = locale.T("setExtTesting")
 	}
 	renderMagpieSheetFooter(c, st, "btn-hub-test", testLabel, busy, saving, func() {
 		testCustomEndpoint(st)
@@ -657,9 +661,9 @@ func renderMagpiePersonasSheetFooter(c *ui.Context, st *SettingsState) {
 	saving := e.saving
 	st.mu.Unlock()
 
-	testLabel := "测试人设"
+	testLabel := locale.T("setExtMagpieTestPersonas")
 	if personaTestBusy {
-		testLabel = "测试中…"
+		testLabel = locale.T("setExtTesting")
 	}
 	renderMagpieSheetFooter(c, st, "btn-hub-persona-test", testLabel, busy, saving, func() {
 		testMagpiePersonas(st)

@@ -2,7 +2,6 @@ package mcodeui
 
 import (
 	"errors"
-	"fmt"
 	"log"
 	"os"
 	"path/filepath"
@@ -11,6 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"mcode/internal/locale"
 	"mcode/internal/projctx"
 
 	"github.com/egoist/mygo/ui"
@@ -357,7 +357,7 @@ func manifestFromDocs(docs []ContextDoc) projctx.Manifest {
 			Name:     strings.TrimSuffix(d.Name, ".md"),
 			File:     d.Name,
 			Title:    projctx.TitleOf(d.Name),
-			Subtitle: "自定义文档 · docs/",
+			Subtitle: locale.T("cmpCtxCustomDocsSubtitle"),
 			Icon:     projctx.IconFile,
 			Exists:   true,
 			Hash:     d.Hash,
@@ -396,7 +396,7 @@ func loadContextDocsSync(s *chatState, projectPath string, targets ...contextTar
 		cp.manifest = projctx.Manifest{}
 		// 全局层只有取到用户主目录才能定位 ~/.mcode/context：取不到时把原因写进错误条。
 		if global {
-			cp.err = contextGlobalPathErr
+			cp.err = locale.T("cmpCtxGlobalPathErr")
 		}
 		contextPanelMu.Unlock()
 		return nil
@@ -712,7 +712,7 @@ func writeContextDocSync(s *chatState, overwrite bool, targets ...contextTarget)
 	if err != nil {
 		if errors.Is(err, ErrContextConflict) {
 			cp.conflict = true
-			cp.conflictMsg = "文件已被外部修改，存在并发冲突"
+			cp.conflictMsg = locale.T("cmpCtxConflictMsg")
 		} else {
 			cp.err = err.Error()
 		}
@@ -947,11 +947,11 @@ func (s *chatState) createContextDoc() {
 func createContextDocSync(s *chatState, name string, targets ...contextTarget) error {
 	name = strings.TrimSpace(name)
 	if name == "" {
-		return errors.New("文档名称不能为空")
+		return errors.New(locale.T("cmpCtxNameEmpty"))
 	}
 	normalized, ok := projctx.NormalizeName(name)
 	if !ok {
-		return fmt.Errorf("「%s」不是合法的文档名：请使用简单的 .md 文件名，不含文件夹或「..」", name)
+		return errors.New(locale.T("cmpCtxNameInvalid", "name", name))
 	}
 	cp := getContextPanelState(s)
 	if cp == nil || s.client == nil {
@@ -1047,7 +1047,7 @@ func (s *chatState) handleContextDocChange() {
 	// 外部修改或删除时提示冲突，绝不静默替换正在浏览/编辑的内容。
 	if selected != "" && (currentDoc == nil || currentDoc.Hash != cp.baseHash) {
 		cp.conflict = true
-		cp.conflictMsg = "文件已被外部修改，存在并发冲突"
+		cp.conflictMsg = locale.T("cmpCtxConflictMsg")
 	}
 	contextPanelMu.Unlock()
 
@@ -1154,7 +1154,7 @@ func (s *chatState) syncContextProject(force bool) bool {
 			if global {
 				contextPanelMu.Lock()
 				if !cp.closed && cp.generation == generation {
-					cp.err = contextGlobalPathErr
+					cp.err = locale.T("cmpCtxGlobalPathErr")
 				}
 				contextPanelMu.Unlock()
 			}
@@ -1191,7 +1191,7 @@ func (s *chatState) syncContextProject(force bool) bool {
 			cp.err = loadErr.Error()
 		}
 		if watchErr != nil {
-			cp.err = "无法监听外部修改：" + watchErr.Error()
+			cp.err = locale.T("cmpCtxWatchErr", "err", watchErr.Error())
 		}
 		contextPanelMu.Unlock()
 		s.handleContextDocChange()

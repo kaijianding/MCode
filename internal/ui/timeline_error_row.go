@@ -6,6 +6,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/config"
+	"mcode/internal/locale"
 )
 
 // errorSummaryMaxRunes 是错误行首行摘要的最大字数，超出后截断并加省略号。
@@ -102,7 +103,7 @@ func renderErrorMessage(c *ui.Context, s *chatState, m Message) ui.Element {
 	expanded := isErrorDetailExpanded(s, m.ID)
 	summary := errorSummaryLine(m.Text)
 	if summary == "" {
-		summary = "发生未知错误"
+		summary = locale.T("tlErrUnknown")
 	}
 
 	var appCfg config.AppearanceConfig
@@ -142,22 +143,22 @@ func renderErrorMessage(c *ui.Context, s *chatState, m Message) ui.Element {
 							SingleLine().
 							Grow(1)
 						if errorNeedsDetailToggle(m.Text) {
-							label := "详情"
+							label := locale.T("tlDetails")
 							if expanded {
-								label = "收起"
+								label = locale.T("tlCollapse")
 							}
-							renderErrorActionButton(c, "err-detail-btn-"+m.ID, label, "展开完整错误文本", IconChevronDown(), ThemeSecondaryText(c), func() {
+							renderErrorActionButton(c, "err-detail-btn-"+m.ID, label, locale.T("tlErrExpandTooltip"), IconChevronDown(), ThemeSecondaryText(c), func() {
 								toggleErrorDetail(s, m)
 							})
 						}
 						renderErrorCopyButton(c, s, m)
 						if showRetry {
-							label := "继续"
-							tooltip := "从中断处继续执行，不重发上一条消息"
+							label := locale.T("tlContinue")
+							tooltip := locale.T("tlContinueTooltip")
 							if errorRetryInProgress(m.ID) {
 								// 已经在发（自动重试刚到点或用户连点）：按钮只做进行中提示，beginErrorRetry 会挡住重复点击。
-								label = "继续中…"
-								tooltip = "正在发送继续提示"
+								label = locale.T("tlContinuing")
+								tooltip = locale.T("tlContinuingTooltip")
 							}
 							renderErrorActionButton(c, "err-retry-btn-"+m.ID, label, tooltip, IconRefreshCw(), ThemeAccent(c), func() {
 								retryErrorMessage(s, m)
@@ -197,12 +198,12 @@ func renderErrorDetail(c *ui.Context, m Message, fontFam string, codeSz float32)
 func renderErrorCopyButton(c *ui.Context, s *chatState, m Message) {
 	key := "err-copy-" + m.ID
 	copied := copyFeedbackActive(key, time.Now())
-	text := "复制"
+	text := locale.T("commonCopy")
 	if copied {
-		text = "已复制"
+		text = locale.T("commonCopied")
 	}
 	CopyButton(c, CopyButtonProps{
-		Key: key, Label: "复制", Tooltip: "复制完整错误信息", Text: text, Copied: copied,
+		Key: key, Label: locale.T("commonCopy"), Tooltip: locale.T("tlErrCopyTooltip"), Text: text, Copied: copied,
 		Value: func() string { return m.Text }, OnCopy: func() { markCopyFeedback(s, key) },
 	})
 }

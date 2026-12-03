@@ -3,6 +3,8 @@
 // 所以这里单独调 threads.swarm.interrupted，并在收到 threads.swarm.changed 后重新拉取。
 
 import React, { useCallback, useEffect, useState } from 'react';
+import { useMessages } from '../i18n/LanguageProvider';
+import { swarmMessages } from '../i18n/messages/swarm';
 import { useRemoteNotification } from '../context/useRemoteCall';
 import type { RemoteSwarmExtInterruptedBee } from '../context/remoteSwarmExtApi';
 import { useRemoteSwarmExtApi } from '../context/remoteSwarmExtApi';
@@ -18,6 +20,7 @@ interface SwarmInterruptedBannerProps {
 }
 
 export const SwarmInterruptedBanner: React.FC<SwarmInterruptedBannerProps> = ({ threadID }) => {
+  const t = useMessages(swarmMessages);
   const api = useRemoteSwarmExtApi();
   const [count, setCount] = useState(0);
   const [bees, setBees] = useState<RemoteSwarmExtInterruptedBee[]>([]);
@@ -51,7 +54,7 @@ export const SwarmInterruptedBanner: React.FC<SwarmInterruptedBannerProps> = ({ 
     .slice(0, MAX_VISIBLE_NAMES)
     .map((bee) => bee.name || bee.task)
     .filter(Boolean)
-    .join('、');
+    .join(t.listSeparator);
 
   const runAction = async (kind: 'resume' | 'dismiss') => {
     if (pending) return;
@@ -65,7 +68,7 @@ export const SwarmInterruptedBanner: React.FC<SwarmInterruptedBannerProps> = ({ 
       }
       await refresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : '操作失败，请稍后重试');
+      setError(err instanceof Error ? err.message : t.operationFailedRetry);
     } finally {
       setPending(null);
     }
@@ -77,7 +80,7 @@ export const SwarmInterruptedBanner: React.FC<SwarmInterruptedBannerProps> = ({ 
       className="mb-3 rounded-xl border border-amber-200 dark:border-amber-900/40 bg-amber-50 dark:bg-amber-950/20 px-3 py-2.5 space-y-2"
     >
       <p className="text-xs font-medium text-amber-700 dark:text-amber-300">
-        {`${count} 个子代理在重启时中断`}
+        {t.interruptedBees(count)}
       </p>
       {names && (
         <p className="truncate text-mc-caption text-[var(--foreground-muted)]">{names}</p>
@@ -90,7 +93,7 @@ export const SwarmInterruptedBanner: React.FC<SwarmInterruptedBannerProps> = ({ 
             disabled={pending !== null}
             className="min-h-[32px] px-3 rounded-xl text-xs font-medium border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] hover:bg-[var(--border)] disabled:opacity-45 transition"
           >
-            {pending === 'resume' ? '正在继续…' : '继续运行'}
+            {pending === 'resume' ? t.resuming : t.resume}
           </button>
         )}
         {api.supportsDismissInterrupted && (
@@ -100,7 +103,7 @@ export const SwarmInterruptedBanner: React.FC<SwarmInterruptedBannerProps> = ({ 
             disabled={pending !== null}
             className="min-h-[32px] px-3 rounded-xl text-xs font-medium border border-[var(--border)] bg-transparent text-[var(--foreground-muted)] hover:bg-[var(--border)] disabled:opacity-45 transition"
           >
-            {pending === 'dismiss' ? '正在忽略…' : '忽略'}
+            {pending === 'dismiss' ? t.dismissing : t.dismiss}
           </button>
         )}
       </div>

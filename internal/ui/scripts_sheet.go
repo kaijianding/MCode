@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
 )
 
 // 脚本编辑弹窗：一份可增删、可手风琴展开、可拖拽排序的脚本列表，
@@ -267,7 +268,7 @@ func ensureProjectScriptsPreview(s *chatState, projectID string, force bool, onU
 			cur.loading = false
 			cur.loaded = true
 			if err != nil {
-				cur.err = "读取项目脚本失败: " + err.Error()
+				cur.err = locale.T("sideScriptsLoadFailed", "err", err.Error())
 			} else {
 				cur.err = ""
 				cur.scripts = append([]ProjectScript(nil), fetched...)
@@ -319,7 +320,7 @@ func openScriptsSheetTarget(s *chatState, threadID, projectID string, inSettings
 		return false
 	}
 	if s.client == nil {
-		s.setToast("脚本服务不可用")
+		s.setToast(locale.T("sideScriptsUnavailable"))
 		return false
 	}
 	dir := s.headerProjectDir(threadID)
@@ -357,7 +358,7 @@ func openScriptsSheetTarget(s *chatState, threadID, projectID string, inSettings
 		}
 		st.loading = false
 		if err != nil {
-			st.err = "读取项目脚本失败: " + err.Error()
+			st.err = locale.T("sideScriptsLoadFailed", "err", err.Error())
 			st.mu.Unlock()
 			invalidateScriptsSheet(s, inSettings)
 			return
@@ -471,7 +472,7 @@ func addScriptsSheetRow(s *chatState) {
 	st := getScriptsSheetState(s)
 	st.mu.Lock()
 	localID := st.nextLocalIDLocked()
-	st.rows = append(st.rows, &scriptsSheetRow{localID: localID, name: "新建脚本"})
+	st.rows = append(st.rows, &scriptsSheetRow{localID: localID, name: locale.T("sideScriptsNew")})
 	st.expandedLocalID = localID
 	st.focusNameLocalID = localID
 	inSettings := st.inSettings
@@ -575,22 +576,22 @@ func scriptsSheetRowValidation(rows []*scriptsSheetRow) ([]scriptsSheetRowErr, s
 		}
 		name := strings.TrimSpace(r.name)
 		if name == "" {
-			errs[i].name = "脚本名称不能为空"
+			errs[i].name = locale.T("sideScriptsNameEmpty")
 			if summary == "" {
-				summary = "脚本名称不能为空"
+				summary = locale.T("sideScriptsNameEmpty")
 			}
 		} else if seen[name] {
-			errs[i].name = "脚本名称不能重复"
+			errs[i].name = locale.T("sideScriptsNameDup")
 			if summary == "" {
-				summary = "脚本名称不能重复"
+				summary = locale.T("sideScriptsNameDup")
 			}
 		} else {
 			seen[name] = true
 		}
 		if strings.TrimSpace(r.command) == "" {
-			errs[i].command = "请输入执行命令"
+			errs[i].command = locale.T("sideScriptsCommandEmpty")
 			if summary == "" {
-				summary = "每个脚本都需要命令"
+				summary = locale.T("sideScriptsCommandRequired")
 			}
 		}
 	}
@@ -642,7 +643,7 @@ func saveScriptsSheet(s *chatState) {
 		st.saving = false
 		curInSettings := st.inSettings
 		if err != nil {
-			st.err = "保存失败: " + err.Error()
+			st.err = locale.T("sideFileSaveFailed", "err", err.Error())
 			st.mu.Unlock()
 			invalidateScriptsSheet(s, curInSettings)
 			return
@@ -662,7 +663,7 @@ func saveScriptsSheet(s *chatState) {
 		st.measuredFooterH = 0
 		st.mu.Unlock()
 		modalDragReset(modalDragScriptsSheet)
-		s.setToast(fmt.Sprintf("已保存 %d 个项目脚本", len(scripts)))
+		s.setToast(locale.T("sideScriptsSavedToast", "count", len(scripts)))
 		if curInSettings {
 			if cs := currentSettingsWindowState(); cs != nil {
 				invalidateSettingsWindow(cs)
@@ -807,7 +808,7 @@ func renderScriptsSheetBody(c *ui.Context, s *chatState, st *scriptsSheetState, 
 						AlignItems(ui.Center).
 						Gap(Space2).
 						Children(func() {
-							ui.Text(c, "项目脚本").
+							ui.Text(c, locale.T("sideScriptsTitle")).
 								FontSize(uiFont(TypeTitle)).
 								FontWeight(600).
 								TextColor(ThemePrimaryText(c)).
@@ -819,7 +820,7 @@ func renderScriptsSheetBody(c *ui.Context, s *chatState, st *scriptsSheetState, 
 					IconButton(c, IconButtonProps{
 						Key:     "scripts-sheet-close",
 						Icon:    IconX(),
-						Label:   "关闭",
+						Label:   locale.T("commonClose"),
 						Size:    ControlSM,
 						Variant: ButtonGhost,
 						OnClick: func() {
@@ -846,7 +847,7 @@ func renderScriptsSheetBody(c *ui.Context, s *chatState, st *scriptsSheetState, 
 								Padding(Space4, 0).
 								AlignItems(ui.Center).
 								Children(func() {
-									LoadingIndicator(c, "scripts-sheet-loading", "正在读取", IconSM, ThemeSecondaryText(c))
+									LoadingIndicator(c, "scripts-sheet-loading", locale.T("sideScriptsLoading"), IconSM, ThemeSecondaryText(c))
 								})
 							return
 						}
@@ -869,14 +870,14 @@ func renderScriptsSheetBody(c *ui.Context, s *chatState, st *scriptsSheetState, 
 										Children(func() {
 											ui.Icon(c, IconTerminal()).Size(IconLG, IconLG).TextColor(ThemeTertiaryText(c))
 										})
-									ui.Text(c, "还没有项目脚本").
+									ui.Text(c, locale.T("sideScriptsEmpty")).
 										FontSize(uiFont(TypeBody)).
 										FontWeight(500).
 										TextColor(ThemeSecondaryText(c))
 									Button(c.Key("scripts-sheet-add"), ButtonOpts{
 										Icon:    IconPlus(),
-										Text:    "添加脚本",
-										Label:   "添加脚本",
+										Text:    locale.T("sideScriptsAdd"),
+										Label:   locale.T("sideScriptsAdd"),
 										Variant: ButtonSecondary,
 										Size:    ControlSM,
 										OnClick: func() {
@@ -924,7 +925,7 @@ func renderScriptsSheetBody(c *ui.Context, s *chatState, st *scriptsSheetState, 
 								Gap(Space2).
 								AlignItems(ui.Center).
 								Justify(ui.Start).
-								Label("添加脚本").
+								Label(locale.T("sideScriptsAdd")).
 								Cursor(ui.CursorPointer)
 							addFg := ThemeSecondaryText(c)
 							if addRow.Hovered() {
@@ -937,7 +938,7 @@ func renderScriptsSheetBody(c *ui.Context, s *chatState, st *scriptsSheetState, 
 							})
 							addRow.Children(func() {
 								ui.Icon(c, IconPlus()).Size(IconSM, IconSM).TextColor(addFg)
-								ui.Text(c, "添加脚本").FontSize(uiFont(TypeFootnote)).FontWeight(500).TextColor(addFg)
+								ui.Text(c, locale.T("sideScriptsAdd")).FontSize(uiFont(TypeFootnote)).FontWeight(500).TextColor(addFg)
 							})
 						})
 					})
@@ -952,7 +953,7 @@ func renderScriptsSheetBody(c *ui.Context, s *chatState, st *scriptsSheetState, 
 				Gap(Space3).
 				Shrink(0)
 			footer.Children(func() {
-				statusText := fmt.Sprintf("%d 个脚本", len(rows))
+				statusText := locale.T("sideScriptsCount", "count", len(rows))
 				statusColor := ThemeTertiaryText(c)
 				switch {
 				case errText != "":
@@ -962,7 +963,7 @@ func renderScriptsSheetBody(c *ui.Context, s *chatState, st *scriptsSheetState, 
 					statusText = note
 					statusColor = ThemeDanger(c)
 				case dirty:
-					statusText = "有未保存修改"
+					statusText = locale.T("sideScriptsUnsaved")
 					statusColor = ThemeWarning(c)
 				}
 				ui.Text(c, statusText).
@@ -973,20 +974,20 @@ func renderScriptsSheetBody(c *ui.Context, s *chatState, st *scriptsSheetState, 
 					SingleLine()
 
 				Button(c.Key("scripts-sheet-cancel"), ButtonOpts{
-					Text:    "取消",
-					Label:   "取消脚本编辑",
+					Text:    locale.T("commonCancel"),
+					Label:   locale.T("sideScriptsCancelEdit"),
 					Variant: ButtonSecondary,
 					OnClick: func() {
 						closeScriptsSheet(s)
 					},
 				})
-				saveText := "保存"
+				saveText := locale.T("commonSave")
 				if saving {
-					saveText = "保存中…"
+					saveText = locale.T("sideScriptsSaving")
 				}
 				Button(c.Key("scripts-sheet-save"), ButtonOpts{
 					Text:     saveText,
-					Label:    "保存脚本",
+					Label:    locale.T("sideScriptsSaveLabel"),
 					Disabled: saving || loading || (len(rows) > 0 && note != ""),
 					Variant:  ButtonPrimary,
 					OnClick: func() {
@@ -1021,10 +1022,10 @@ func renderScriptsSheetBody(c *ui.Context, s *chatState, st *scriptsSheetState, 
 		Key:             "scripts-sheet-discard-confirm",
 		Open:            confirmDiscard,
 		Tone:            ConfirmDanger,
-		Title:           "放弃未保存修改？",
-		Body:            "脚本配置有尚未保存的修改，放弃后将丢失这些更改。",
-		ConfirmLabel:    "放弃修改",
-		CancelLabel:     "继续编辑",
+		Title:           locale.T("sideScriptsDiscardTitle"),
+		Body:            locale.T("sideScriptsDiscardBody"),
+		ConfirmLabel:    locale.T("sideScriptsDiscardConfirm"),
+		CancelLabel:     locale.T("sideScriptsContinueEdit"),
 		CancelAutoFocus: true,
 		OnConfirm: func() {
 			forceCloseScriptsSheet(s)
@@ -1135,9 +1136,9 @@ func renderScriptsSheetRow(c *ui.Context, s *chatState, st *scriptsSheetState, s
 		var childHandledClick bool
 		var gripHovered, gripDragging bool
 		summary.Children(func() {
-			gripLabel := "拖动排序"
+			gripLabel := locale.T("sideScriptsReorder")
 			if strings.TrimSpace(row.name) != "" {
-				gripLabel = "拖动排序 " + strings.TrimSpace(row.name)
+				gripLabel = locale.T("sideScriptsReorderNamed", "name", strings.TrimSpace(row.name))
 			}
 			grip := ui.Row(c.Key("scripts-sheet-grip-" + localID)).
 				Width(scriptsSheetDragHandleWidth).
@@ -1146,7 +1147,7 @@ func renderScriptsSheetRow(c *ui.Context, s *chatState, st *scriptsSheetState, s
 				AlignItems(ui.Center).
 				Cursor(ui.CursorGrab).
 				Label(gripLabel).
-				Tooltip("拖动排序").
+				Tooltip(locale.T("sideScriptsReorder")).
 				Shrink(0)
 			SortableSource(grip, sortableScope, localID)
 			gripHovered = grip.Hovered()
@@ -1184,7 +1185,7 @@ func renderScriptsSheetRow(c *ui.Context, s *chatState, st *scriptsSheetState, s
 						Children(func() {
 							displayName := strings.TrimSpace(row.name)
 							if displayName == "" {
-								displayName = "未命名脚本"
+								displayName = locale.T("sideScriptsUnnamed")
 							}
 							ui.Text(c, displayName).
 								FontSize(uiFont(TypeBody)).
@@ -1192,16 +1193,16 @@ func renderScriptsSheetRow(c *ui.Context, s *chatState, st *scriptsSheetState, s
 								TextColor(ThemePrimaryText(c)).
 								SingleLine()
 							if row.runOnCreate {
-								Badge(c, "scripts-sheet-wt-"+localID, "worktree 时运行", ToneAccent)
+								Badge(c, "scripts-sheet-wt-"+localID, locale.T("sideScriptsRunOnWorktreeBadge"), ToneAccent)
 							}
 							if hasErr {
-								Badge(c, "scripts-sheet-err-badge-"+localID, "待完善", ToneDanger)
+								Badge(c, "scripts-sheet-err-badge-"+localID, locale.T("sideScriptsIncompleteBadge"), ToneDanger)
 							}
 						})
 					displayCmd := strings.TrimSpace(row.command)
 					cmdColor := ThemeSecondaryText(c)
 					if displayCmd == "" {
-						displayCmd = "未填写命令"
+						displayCmd = locale.T("sideScriptsNoCommand")
 						cmdColor = ThemeTertiaryText(c)
 					}
 					ui.Text(c, displayCmd).
@@ -1228,8 +1229,8 @@ func renderScriptsSheetRow(c *ui.Context, s *chatState, st *scriptsSheetState, s
 							Size(ControlSM, ControlSM).
 							Radius(RadiusSM).
 							Center().
-							Label("删除脚本").
-							Tooltip("删除脚本").
+							Label(locale.T("sideScriptsDelete")).
+							Tooltip(locale.T("sideScriptsDelete")).
 							Cursor(ui.CursorPointer)
 						fg := ThemeSecondaryText(c)
 						bg := ui.Transparent
@@ -1289,15 +1290,15 @@ func renderScriptsSheetRow(c *ui.Context, s *chatState, st *scriptsSheetState, s
 				Transition(motionCollapse(c)).
 				Children(func() {
 					ui.Column(c.Key("scripts-sheet-name-group-" + localID)).FillWidth().Gap(Space1).Children(func() {
-						ui.Text(c, "脚本名称").FontSize(uiFont(TypeFootnote)).FontWeight(500).TextColor(ThemeSecondaryText(c))
-						renderScriptsSheetTextInput(c, "scripts-sheet-name-"+localID, &row.name, "脚本名称", "例如：变更检查", "", focusName)
+						ui.Text(c, locale.T("sideScriptsNameLabel")).FontSize(uiFont(TypeFootnote)).FontWeight(500).TextColor(ThemeSecondaryText(c))
+						renderScriptsSheetTextInput(c, "scripts-sheet-name-"+localID, &row.name, locale.T("sideScriptsNameLabel"), locale.T("sideScriptsNamePlaceholder"), "", focusName)
 						if rowErr.name != "" {
 							ui.Text(c, rowErr.name).FontSize(uiFont(TypeCaption)).TextColor(ThemeDanger(c))
 						}
 					})
 					ui.Column(c.Key("scripts-sheet-cmd-group-" + localID)).FillWidth().Gap(Space1).Children(func() {
-						ui.Text(c, "执行命令").FontSize(uiFont(TypeFootnote)).FontWeight(500).TextColor(ThemeSecondaryText(c))
-						renderScriptsSheetTextInput(c, "scripts-sheet-command-"+localID, &row.command, "脚本命令", "例如：bash scripts/check.sh --changed", monoFont, false)
+						ui.Text(c, locale.T("sideScriptsCommandLabel")).FontSize(uiFont(TypeFootnote)).FontWeight(500).TextColor(ThemeSecondaryText(c))
+						renderScriptsSheetTextInput(c, "scripts-sheet-command-"+localID, &row.command, locale.T("sideScriptsCommandA11y"), locale.T("sideScriptsCommandPlaceholder"), monoFont, false)
 						if rowErr.command != "" {
 							ui.Text(c, rowErr.command).FontSize(uiFont(TypeCaption)).TextColor(ThemeDanger(c))
 						}
@@ -1309,8 +1310,8 @@ func renderScriptsSheetRow(c *ui.Context, s *chatState, st *scriptsSheetState, s
 						Justify(ui.SpaceBetween).
 						Gap(Space3).
 						Children(func() {
-							ui.Text(c, "新建 worktree 时运行").FontSize(uiFont(TypeBody)).TextColor(ThemePrimaryText(c))
-							Switch(c, "scripts-sheet-run-on-create-"+localID, &row.runOnCreate, "切换新建 worktree 时运行", func(bool) {
+							ui.Text(c, locale.T("sideScriptsRunOnCreate")).FontSize(uiFont(TypeBody)).TextColor(ThemePrimaryText(c))
+							Switch(c, "scripts-sheet-run-on-create-"+localID, &row.runOnCreate, locale.T("sideScriptsRunOnCreateToggle"), func(bool) {
 								invalidateScriptsSheet(s, inSettings)
 							})
 						})

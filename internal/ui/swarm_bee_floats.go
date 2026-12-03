@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
 )
 
 // 子代理浮动面板。
@@ -1266,18 +1267,18 @@ func renderSwarmPanelCard(c *ui.Context, s *chatState, f swarmFloatFrame, id pan
 func renderSwarmEmptyTeamPanel(c *ui.Context, s *chatState, f swarmFloatFrame) {
 	ui.Row(c.Key("swarm-strip")).FillWidth().AlignItems(ui.Center).Padding(Space3, Space4).Gap(Space3).Children(func() {
 		ui.Icon(c, IconSwarm()).Size(IconSM, IconSM).TextColor(ThemePrimaryText(c).Alpha(0.85))
-		ui.Text(c, "编排").FontSize(uiFont(TypeFootnote)).FontWeight(600).TextColor(ThemePrimaryText(c)).Grow(1)
+		ui.Text(c, locale.T("swmSwarm")).FontSize(uiFont(TypeFootnote)).FontWeight(600).TextColor(ThemePrimaryText(c)).Grow(1)
 		IconButton(c, IconButtonProps{
-			Key: "swarm-strip-close", Icon: IconX(), Label: "关闭编排面板", Tooltip: "关闭面板",
+			Key: "swarm-strip-close", Icon: IconX(), Label: locale.T("swmCloseSwarmPanelA11y"), Tooltip: locale.T("swmClosePanelBtnTip"),
 			Size: ControlSM, Variant: ButtonGhost, OnClick: func() {
 				dismissSwarmFloatPanel(f.leadID, f.bees)
 				s.invalidate()
 			},
 		})
 	})
-	emptyTitle := "暂无子代理"
+	emptyTitle := locale.T("swmNoBees")
 	if f.pending {
-		emptyTitle = swarmDispatchPendingText
+		emptyTitle = locale.T("swmDispatchPending")
 	}
 	ui.Column(c.Key("swarm-empty-body")).Grow(1).FillWidth().Justify(ui.Center).AlignItems(ui.Center).Children(func() {
 		EmptyState(c, EmptyStateProps{Title: emptyTitle, Compact: true})
@@ -1346,9 +1347,9 @@ func renderSwarmPanelStrip(c *ui.Context, s *chatState, f swarmFloatFrame, id pa
 					Radius(RadiusMD).
 					Padding(Space0, Space2).
 					Transition(motionFeedback(c)).
-					Label("子代理列表，共 " + strconv.Itoa(len(bees)) + " 个").
+					Label(locale.T("swmFloatListA11y", "count", len(bees))).
 					Role(ui.RoleMenuButton).
-					Tooltip("切换正在查看的子代理")
+					Tooltip(locale.T("swmFloatSwitchTip"))
 				{
 					scale := motionPressScale(c, btn, "button-press-scale", btn.Pressed())
 					btn.Scale(scale, scale)
@@ -1404,7 +1405,7 @@ func renderSwarmPanelStrip(c *ui.Context, s *chatState, f swarmFloatFrame, id pa
 					Shrink(0).
 					AlignItems(ui.Center).
 					Cursor(ui.CursorGrab).
-					Label(cur.Name + " 面板，可拖动")
+					Label(locale.T("swmFloatDragA11y", "name", cur.Name))
 				trackSwarmPanelDrag(s, f, id, key, rest, handle)
 			} else {
 				handle := ui.Row(c.Key("swarm-strip-handle")).
@@ -1418,7 +1419,7 @@ func renderSwarmPanelStrip(c *ui.Context, s *chatState, f swarmFloatFrame, id pa
 					Padding(Space0, Space2).
 					Radius(RadiusMD).
 					Cursor(ui.CursorGrab).
-					Label(cur.Name + " 面板，可拖动")
+					Label(locale.T("swmFloatDragA11y", "name", cur.Name))
 				if handle.Hovered() {
 					handle.Background(ThemeHover(c).Alpha(0.5))
 				}
@@ -1430,8 +1431,8 @@ func renderSwarmPanelStrip(c *ui.Context, s *chatState, f swarmFloatFrame, id pa
 				IconButton(c, IconButtonProps{
 					Key:     "swarm-strip-pop",
 					Icon:    IconSquareArrowOutUpRight(),
-					Label:   "在独立窗口打开 " + cur.Name,
-					Tooltip: "在独立会话窗口打开此子代理",
+					Label:   locale.T("swmFloatPopOutA11y", "name", cur.Name),
+					Tooltip: locale.T("swmFloatPopOutTip"),
 					Size:    ControlSM,
 					Variant: ButtonGhost,
 					OnClick: func() {
@@ -1439,12 +1440,12 @@ func renderSwarmPanelStrip(c *ui.Context, s *chatState, f swarmFloatFrame, id pa
 					},
 				})
 
-				tip := "关闭面板（有新子代理派发时自动重新出现）"
-				label := "关闭面板"
+				tip := locale.T("swmFloatCloseTeamTip")
+				label := locale.T("swmFloatClosePanelLabel")
 				icon := IconX()
 				if !isTeam {
-					tip = "放回团队面板"
-					label = "把 " + cur.Name + " 放回团队面板"
+					tip = locale.T("swmFloatDockBackTip")
+					label = locale.T("swmFloatDockBackA11y", "name", cur.Name)
 					icon = IconArrowLeft()
 				}
 				IconButton(c, IconButtonProps{
@@ -1467,8 +1468,8 @@ func renderSwarmPanelStrip(c *ui.Context, s *chatState, f swarmFloatFrame, id pa
 					IconButton(c, IconButtonProps{
 						Key:     "swarm-strip-dismiss",
 						Icon:    IconX(),
-						Label:   "关闭 " + cur.Name,
-						Tooltip: "关闭",
+						Label:   locale.T("swmFloatCloseBeeA11y", "name", cur.Name),
+						Tooltip: locale.T("commonClose"),
 						Size:    ControlSM,
 						Variant: ButtonGhost,
 						OnClick: func() {
@@ -1670,7 +1671,7 @@ func renderBeesMenu(c *ui.Context, s *chatState, leadID string, bees []SwarmBee,
 								Justify(ui.Start).
 								Radius(RadiusXS).
 								Padding(Space1, Space2).
-								Label("查看 " + bee.Name + "，状态：" + swarmStatusLabel(beeStatus)).
+								Label(locale.T("swmFloatSelectBeeA11y", "name", bee.Name, "status", swarmStatusLabel(beeStatus))).
 								Role(ui.RoleButton)
 							focusRing(c, selectBtn)
 							if selectBtn.Clicked() {
@@ -1724,8 +1725,8 @@ func renderBeesMenu(c *ui.Context, s *chatState, leadID string, bees []SwarmBee,
 								IconButton(c, IconButtonProps{
 									Key:      "swarm-menu-stop-" + bee.ThreadID,
 									Icon:     IconSquare(),
-									Label:    "停止 " + bee.Name,
-									Tooltip:  "停止此子代理",
+									Label:    locale.T("swmFloatStopBeeA11y", "name", bee.Name),
+									Tooltip:  locale.T("swmFloatStopBeeTip"),
 									Size:     ControlSM,
 									Variant:  ButtonDanger,
 									Disabled: stopBusy,
@@ -1741,8 +1742,8 @@ func renderBeesMenu(c *ui.Context, s *chatState, leadID string, bees []SwarmBee,
 								IconButton(c, IconButtonProps{
 									Key:     "swarm-menu-undock-" + bee.ThreadID,
 									Icon:    IconArrowUpRight(),
-									Label:   "弹出 " + bee.Name + " 为独立浮窗",
-									Tooltip: "弹出为独立浮窗",
+									Label:   locale.T("swmFloatUndockBeeA11y", "name", bee.Name),
+									Tooltip: locale.T("swmFloatUndockTip"),
 									Size:    ControlSM,
 									Variant: ButtonGhost,
 									OnClick: func() {
@@ -1756,8 +1757,8 @@ func renderBeesMenu(c *ui.Context, s *chatState, leadID string, bees []SwarmBee,
 							IconButton(c, IconButtonProps{
 								Key:     "swarm-menu-pop-" + bee.ThreadID,
 								Icon:    IconSquareArrowOutUpRight(),
-								Label:   "在独立窗口打开 " + bee.Name,
-								Tooltip: "在新窗口打开",
+								Label:   locale.T("swmFloatPopOutA11y", "name", bee.Name),
+								Tooltip: locale.T("swmFloatOpenWindowTip"),
 								Size:    ControlSM,
 								Variant: ButtonGhost,
 								OnClick: func() {
@@ -1777,9 +1778,9 @@ func renderBeesMenu(c *ui.Context, s *chatState, leadID string, bees []SwarmBee,
 			if running > 1 {
 				menuRow(c, menuRowProps{
 					Key:      "swarm-menu-stop-all",
-					Label:    "停止全部子代理",
+					Label:    locale.T("swmFloatStopAllA11y"),
 					Icon:     IconCircleStop(),
-					Title:    "全部停止",
+					Title:    locale.T("swmFloatStopAllTitle"),
 					Danger:   true,
 					Disabled: s.swarmActionBusy("stop-all"),
 					OnClick: func() {
@@ -1792,9 +1793,9 @@ func renderBeesMenu(c *ui.Context, s *chatState, leadID string, bees []SwarmBee,
 			if hasFinished {
 				menuRow(c, menuRowProps{
 					Key:      "swarm-menu-clear",
-					Label:    "清理已结束的子代理",
+					Label:    locale.T("swmFloatClearFinishedA11y"),
 					Icon:     IconTrash2(),
-					Title:    "清理已结束",
+					Title:    locale.T("swmClearFinished"),
 					Disabled: s.swarmActionBusy("clear"),
 					OnClick: func() {
 						s.clearFinishedSwarmBees()
@@ -1807,10 +1808,10 @@ func renderBeesMenu(c *ui.Context, s *chatState, leadID string, bees []SwarmBee,
 
 		// 聚合与分散的临时切换：只改内存里的覆盖，不写配置。
 		ui.Box(c.Key("swarm-menu-divider-layout")).FillWidth().Height(Hairline).Background(ThemeBorder(c)).Margin(Space0, 0)
-		scatterLabel := "展开为独立浮窗"
+		scatterLabel := locale.T("swmFloatScatter")
 		scatterIcon := IconColumns3()
 		if swarmAutoPopsFor(s, leadID) {
-			scatterLabel = "聚合到团队面板"
+			scatterLabel = locale.T("swmFloatGather")
 			scatterIcon = IconFoldVertical()
 		}
 		menuRow(c, menuRowProps{
@@ -1826,9 +1827,9 @@ func renderBeesMenu(c *ui.Context, s *chatState, leadID string, bees []SwarmBee,
 		})
 		menuRow(c, menuRowProps{
 			Key:   "swarm-menu-toggle-panel",
-			Label: "汇总面板",
+			Label: locale.T("swmFloatSummaryPanel"),
 			Icon:  IconLayoutDashboard(),
-			Title: "打开汇总面板",
+			Title: locale.T("swmFloatOpenSummaryPanel"),
 			OnClick: func() {
 				s.toggleSwarmPanel()
 				*open = false
@@ -1905,9 +1906,9 @@ func renderBeeTimeline(c *ui.Context, s *chatState, bee SwarmBee) {
 		ui.Column(c.Key("swarm-timeline-empty")).Grow(1).FillWidth().Justify(ui.Center).AlignItems(ui.Center).Gap(Space2).Children(func() {
 			if bee.Status == "running" {
 				renderRunningGlyph(c, "bee-float-run-timeline-empty-"+bee.ThreadID, 14, ThemeAccent(c))
-				ui.Text(c, "正在执行任务…").FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c))
+				ui.Text(c, locale.T("swmFloatRunningTask")).FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c))
 			} else {
-				ui.Text(c, "暂无记录").FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c))
+				ui.Text(c, locale.T("swmFloatNoRecords")).FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c))
 			}
 		})
 		return
@@ -2072,9 +2073,9 @@ func formatSwarmDuration(started time.Time, finished *time.Time) string {
 	mins := int(dur.Minutes())
 	secs := int(dur.Seconds()) % 60
 	if mins > 0 {
-		return fmt.Sprintf("%d分钟%d秒", mins, secs)
+		return locale.T("swmDurationMinSec", "mins", mins, "secs", secs)
 	}
-	return fmt.Sprintf("%d秒", secs)
+	return locale.T("swmDurationSec", "secs", secs)
 }
 
 // formatSwarmShortDuration 格式化短耗时（如“7m 45s”）。

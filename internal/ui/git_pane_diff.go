@@ -14,6 +14,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 	"mcode/internal/git"
+	"mcode/internal/locale"
 )
 
 type gitDiffClient interface {
@@ -275,7 +276,7 @@ func renderGitPaneDiff(c *ui.Context, s *chatState, threadID string, ps *gitPane
 	}
 	client, ok := s.client.(gitDiffClient)
 	if !ok {
-		renderGitPaneEmpty(c, "Git 操作不可用", IconGitBranch())
+		renderGitPaneEmpty(c, locale.T("gitOpsUnavailable"), IconGitBranch())
 		return
 	}
 	key, refreshSeq, refreshing, disposed := gitDiffIdentity(ps, threadID, path, staged)
@@ -326,7 +327,7 @@ func renderGitPaneDiff(c *ui.Context, s *chatState, threadID string, ps *gitPane
 		}
 		ui.Row(c.Key("git-diff-toolbar")).FillWidth().Height(diffHeaderHeight).Gap(Space2).AlignItems(ui.Center).Padding(0, Space3).Children(func() {
 			if onBack != nil {
-				IconButton(c, IconButtonProps{Key: "git-diff-back", Icon: IconArrowLeft(), Label: "返回", Variant: ButtonGhost, Size: ControlSM, OnClick: onBack})
+				IconButton(c, IconButtonProps{Key: "git-diff-back", Icon: IconArrowLeft(), Label: locale.T("gitBack"), Variant: ButtonGhost, Size: ControlSM, OnClick: onBack})
 			}
 			gitDiffPath(c, path, width)
 			adds, dels := f.Additions, f.Deletions
@@ -350,8 +351,8 @@ func renderGitPaneDiff(c *ui.Context, s *chatState, threadID string, ps *gitPane
 				modeIdx = 1
 			}
 			Segmented(c, "git-diff-unified", &modeIdx, []Segment{
-				{Label: "统一"},
-				{Label: "并排", Disabled: width < gitDiffSplitWidth},
+				{Label: locale.T("gitDiffUnified")},
+				{Label: locale.T("gitDiffSplit"), Disabled: width < gitDiffSplitWidth},
 			}, func(idx int) {
 				st.split = idx == 1
 			}).Shrink(0)
@@ -371,14 +372,14 @@ func renderGitPaneDiff(c *ui.Context, s *chatState, threadID string, ps *gitPane
 			return
 		}
 		if f.Binary {
-			renderGitPaneEmpty(c, "二进制文件", IconFile())
+			renderGitPaneEmpty(c, locale.T("gitBinaryFile"), IconFile())
 			return
 		}
 		if result.large || gitDiffTooLarge(f) {
-			renderGitPaneEmpty(c, "文件过大", IconFile())
-			label := "暂存整个文件"
+			renderGitPaneEmpty(c, locale.T("gitFileTooLarge"), IconFile())
+			label := locale.T("gitStageFile")
 			if staged {
-				label = "取消暂存整个文件"
+				label = locale.T("gitUnstageFile")
 			}
 			Button(c, ButtonOpts{Text: label, Disabled: loading || pending, OnClick: func() {
 				runGitDiffWrite(s, ps, st, key, false, "", func(ctx context.Context) (*git.Snapshot, error) {
@@ -391,7 +392,7 @@ func renderGitPaneDiff(c *ui.Context, s *chatState, threadID string, ps *gitPane
 			return
 		}
 		if len(f.Hunks) == 0 {
-			renderGitPaneEmpty(c, "没有改动", IconFile())
+			renderGitPaneEmpty(c, locale.T("gitNoChanges"), IconFile())
 			return
 		}
 		d := st.view
@@ -409,7 +410,7 @@ func renderGitPaneDiff(c *ui.Context, s *chatState, threadID string, ps *gitPane
 			}
 			renderGitHunkActions(c, bar, s, ps, st, client, key, f, a.Hunk, loading || pending)
 		}
-		editor.DiffView(c.Key("git-diff-view"), d).Grow(1).FillWidth().MinHeight(0).Label("文件差异")
+		editor.DiffView(c.Key("git-diff-view"), d).Grow(1).FillWidth().MinHeight(0).Label(locale.T("gitFileDiff"))
 		hunks := d.Hunks()
 		if len(hunks) > 0 {
 			st.currentHunk = moveGitHunk(st.currentHunk, 0, len(hunks))
@@ -523,18 +524,18 @@ func gitDiffPath(c *ui.Context, path string, width float32) {
 func renderGitHunkActions(c *ui.Context, bar ui.Element, s *chatState, ps *gitPaneState, st *gitDiffViewState, client gitDiffClient, key gitDiffKey, file git.FileDiff, h editor.DiffHunk, disabled bool) {
 	sels := diffHunkSelections(file, h)
 	bar.Row().Gap(Space1).Children(func() {
-		label := "暂存此块"
+		label := locale.T("gitStageHunk")
 		if key.staged {
-			label = "取消暂存此块"
+			label = locale.T("gitUnstageHunk")
 		}
 		Button(c, ButtonOpts{Text: label, Size: ControlSM, Disabled: disabled, OnClick: func() { applyGitSelections(s, ps, st, client, key, sels, false, true) }})
 		if !key.staged {
 			busy := gitPaneAgentBusy(s, key.threadID)
-			tip := "丢弃此块"
+			tip := locale.T("gitDiscardHunk")
 			if busy {
-				tip = "Agent 正在修改此工作区"
+				tip = locale.T("gitAgentBusy")
 			}
-			Button(c, ButtonOpts{Text: "↺", Label: "丢弃此块", Tooltip: tip, Size: ControlSM, Disabled: disabled || busy, OnClick: func() {
+			Button(c, ButtonOpts{Text: "↺", Label: locale.T("gitDiscardHunk"), Tooltip: tip, Size: ControlSM, Disabled: disabled || busy, OnClick: func() {
 				st.mu.Lock()
 				st.confirmDiscard = &gitDiffDiscardConfirm{
 					key:  key,
@@ -569,13 +570,13 @@ func renderGitDiffDiscardConfirm(c *ui.Context, s *chatState, ps *gitPaneState, 
 	busy := gitPaneAgentBusy(s, key.threadID)
 	tip := ""
 	if busy {
-		tip = "Agent 正在修改此工作区"
+		tip = locale.T("gitAgentBusy")
 	}
-	title := "丢弃选中行改动？"
-	body := fmt.Sprintf("将丢弃文件 %s 中所选 %d 行的未暂存改动。", key.path, pending.count)
+	title := locale.T("gitDiscardLinesConfirmTitle")
+	body := locale.T("gitDiscardLinesConfirmBody", "path", key.path, "count", pending.count)
 	if pending.hunk {
-		title = "丢弃此块改动？"
-		body = fmt.Sprintf("将丢弃文件 %s 中此块的未暂存改动。", key.path)
+		title = locale.T("gitDiscardHunkConfirmTitle")
+		body = locale.T("gitDiscardHunkConfirmBody", "path", key.path)
 	}
 	sels := append([]git.LineSel(nil), pending.sels...)
 	hunk := pending.hunk
@@ -585,8 +586,8 @@ func renderGitDiffDiscardConfirm(c *ui.Context, s *chatState, ps *gitPaneState, 
 		Tone:            ConfirmDanger,
 		Title:           title,
 		Body:            body,
-		ConfirmLabel:    "确认丢弃",
-		CancelLabel:     "取消",
+		ConfirmLabel:    locale.T("gitConfirmDiscardAction"),
+		CancelLabel:     locale.T("commonCancel"),
 		CancelAutoFocus: true,
 		ConfirmDisabled: disabled || busy,
 		ConfirmTooltip:  tip,
@@ -599,9 +600,9 @@ func renderGitDiffDiscardConfirm(c *ui.Context, s *chatState, ps *gitPaneState, 
 }
 
 func applyGitSelections(s *chatState, ps *gitPaneState, st *gitDiffViewState, client gitDiffClient, key gitDiffKey, sels []git.LineSel, discard, hunk bool) {
-	label := "已丢弃所选行"
+	label := locale.T("gitDiscardedLines")
 	if hunk {
-		label = "已丢弃 1 块"
+		label = locale.T("gitDiscardedHunk")
 	}
 	runGitDiffWrite(s, ps, st, key, discard, "", func(ctx context.Context) (*git.Snapshot, error) {
 		if discard {
@@ -650,7 +651,7 @@ func runGitDiffWrite(s *chatState, ps *gitPaneState, st *gitDiffViewState, key g
 		st.mu.Unlock()
 		if err == nil {
 			if key.conflict {
-				s.setToast("已标记解决")
+				s.setToast(locale.T("gitMarkedResolved"))
 			}
 			ps.mu.Lock()
 			ps.failure = nil
@@ -670,24 +671,24 @@ func renderGitSelectionBar(c *ui.Context, s *chatState, ps *gitPaneState, st *gi
 		s.mu.Lock()
 		current := s.selectedThreadID == key.threadID
 		s.mu.Unlock()
-		Button(c, ButtonOpts{Text: "添加到对话", Size: ControlSM, Disabled: !current, OnClick: func() {
+		Button(c, ButtonOpts{Text: locale.T("gitAddToChat"), Size: ControlSM, Disabled: !current, OnClick: func() {
 			if addGitDiffSelectionToConversation(s, key, file, selection) {
 				st.view.SetSelectedLines(editor.DiffLineRange{}, false)
 			}
 		}})
-		ui.Text(c, fmt.Sprintf("已选 %d 行", selectedCount)).FontSize(uiFont(TypeFootnote))
-		label := "暂存"
+		ui.Text(c, locale.T("gitSelectedLines", "count", selectedCount)).FontSize(uiFont(TypeFootnote))
+		label := locale.T("gitStage")
 		if key.staged {
-			label = "取消暂存"
+			label = locale.T("gitUnstage")
 		}
 		Button(c, ButtonOpts{Text: label, Size: ControlSM, Disabled: disabled || n == 0, OnClick: func() { applyGitSelections(s, ps, st, client, key, sels, false, false) }})
 		if !key.staged {
 			busy := gitPaneAgentBusy(s, key.threadID)
 			tip := ""
 			if busy {
-				tip = "Agent 正在修改此工作区"
+				tip = locale.T("gitAgentBusy")
 			}
-			Button(c, ButtonOpts{Text: "丢弃", Size: ControlSM, Disabled: disabled || busy || n == 0, Tooltip: tip, OnClick: func() {
+			Button(c, ButtonOpts{Text: locale.T("gitDiscardAction"), Size: ControlSM, Disabled: disabled || busy || n == 0, Tooltip: tip, OnClick: func() {
 				st.mu.Lock()
 				st.confirmDiscard = &gitDiffDiscardConfirm{
 					key:   key,
@@ -703,10 +704,10 @@ func renderGitSelectionBar(c *ui.Context, s *chatState, ps *gitPaneState, st *gi
 }
 
 func renderGitDiffMenu(c *ui.Context, s *chatState, ps *gitPaneState, st *gitDiffViewState, client gitDiffClient, key gitDiffKey, conflict *gitConflictState, disabled bool) {
-	trigger := Button(c, ButtonOpts{Text: "⋯", Label: "差异菜单", Variant: ButtonGhost, Size: ControlSM, OnClick: func() { st.menuOpen = true }})
+	trigger := Button(c, ButtonOpts{Text: "⋯", Label: locale.T("gitDiffMenu"), Variant: ButtonGhost, Size: ControlSM, OnClick: func() { st.menuOpen = true }})
 	appPopover(c, trigger, &st.menuOpen, nil, func() {
 		popoverCard(c, ui.Column(c)).Padding(Space1).Children(func() {
-			Button(c, ButtonOpts{Text: "文件历史", Variant: ButtonGhost, OnClick: func() {
+			Button(c, ButtonOpts{Text: locale.T("gitFileHistory"), Variant: ButtonGhost, OnClick: func() {
 				st.menuOpen = false
 				openGitFileHistory(ps, key.path)
 			}})
@@ -721,9 +722,9 @@ func renderGitDiffMenu(c *ui.Context, s *chatState, ps *gitPaneState, st *gitDif
 			ps.mu.Unlock()
 			tip := ""
 			if blocked {
-				tip = "未跟踪或已删除的文件无法逐行追溯"
+				tip = locale.T("gitBlameDisabledTip")
 			}
-			Button(c, ButtonOpts{Text: "逐行追溯", Variant: ButtonGhost, Disabled: blocked, Tooltip: tip, OnClick: func() {
+			Button(c, ButtonOpts{Text: locale.T("gitBlame"), Variant: ButtonGhost, Disabled: blocked, Tooltip: tip, OnClick: func() {
 				st.menuOpen = false
 				openGitBlame(ps, key.path)
 			}})
@@ -733,7 +734,7 @@ func renderGitDiffMenu(c *ui.Context, s *chatState, ps *gitPaneState, st *gitDif
 					firstLine, lastLine, _ = gitDiffSelectionLineRange(st.applied.file, selection)
 				}
 			}
-			Button(c, ButtonOpts{Text: "在编辑器打开", Variant: ButtonGhost, OnClick: func() {
+			Button(c, ButtonOpts{Text: locale.T("gitOpenInEditor"), Variant: ButtonGhost, OnClick: func() {
 				st.menuOpen = false
 				s.openFileAtLocation(fileJumpRequest{
 					Path:     key.path,
@@ -744,7 +745,7 @@ func renderGitDiffMenu(c *ui.Context, s *chatState, ps *gitPaneState, st *gitDif
 					Target:   fileJumpExternal,
 				})
 			}})
-			Button(c, ButtonOpts{Text: "在文件面板中打开", Variant: ButtonGhost, OnClick: func() {
+			Button(c, ButtonOpts{Text: locale.T("gitOpenInFiles"), Variant: ButtonGhost, OnClick: func() {
 				st.menuOpen = false
 				s.openFileAtLocation(fileJumpRequest{
 					Path:     key.path,

@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/git"
+	"mcode/internal/locale"
 )
 
 type gitPaneClient interface {
@@ -465,15 +466,15 @@ func (ps *gitPaneState) showUndo(label string, snap *git.Snapshot) {
 func gitPaneSyncAction(state GitState) (label, action string) {
 	switch {
 	case !state.HasUpstream:
-		return "发布", "push"
+		return locale.T("gitPublish"), "push"
 	case state.Ahead > 0 && state.Behind > 0:
-		return "同步", "sync"
+		return locale.T("gitSync"), "sync"
 	case state.Behind > 0:
-		return fmt.Sprintf("拉取 ↓%d", state.Behind), "pull"
+		return locale.T("gitPullCount", "count", state.Behind), "pull"
 	case state.Ahead > 0:
-		return fmt.Sprintf("推送 ↑%d", state.Ahead), "push"
+		return locale.T("gitPushCount", "count", state.Ahead), "push"
 	default:
-		return "抓取", "fetch"
+		return locale.T("gitFetch"), "fetch"
 	}
 }
 
@@ -507,38 +508,38 @@ func (ps *gitPaneState) run(action string) {
 		switch action {
 		case "fetch":
 			err = ps.owner.client.GitFetch(ctx, ps.threadID)
-			toast = "已抓取"
+			toast = locale.T("gitFetched")
 		case "pull", "rebase", "merge", "sync", "retry":
 			strategy := ""
 			if action == "rebase" || action == "merge" {
 				strategy = action
 			}
 			err = client.GitPullWith(ctx, ps.threadID, strategy)
-			toast = "已拉取"
+			toast = locale.T("gitPulled")
 			if err == nil && (action == "sync" || action == "retry") {
 				err = ps.owner.client.GitPush(ctx, ps.threadID)
-				toast = "已同步"
+				toast = locale.T("gitSynced")
 			}
 		case "push":
 			err = ps.owner.client.GitPush(ctx, ps.threadID)
-			toast = "已推送"
+			toast = locale.T("gitPushed")
 			if state.Branch != "" {
-				toast += "到 " + state.Branch
+				toast = locale.T("gitPushedTo", "branch", state.Branch)
 			}
 		case "restore-switch-stash":
 			stashClient, ok := ps.owner.client.(gitStashClient)
 			if !ok {
-				err = errors.New("贮藏不可用")
+				err = errors.New(locale.T("gitStashUnavailable"))
 				break
 			}
 			// 分支与贮藏序号都可能变化，恢复前重新核对。
 			var current GitState
 			current, err = ps.owner.client.GitState(ctx, ps.threadID)
 			if err == nil && (current.Detached || current.Branch != state.Branch || current.WorkDir != state.WorkDir) {
-				err = errors.New("分支已变化，请刷新后重试")
+				err = errors.New(locale.T("gitBranchChangedRetry"))
 			}
 			if err == nil && !current.HasStash {
-				err = errors.New("切换前的贮藏已变化，请刷新后重试")
+				err = errors.New(locale.T("gitSwitchStashChangedRetry"))
 			}
 			if err == nil {
 				var entries []git.StashEntry
@@ -547,34 +548,34 @@ func (ps *gitPaneState) run(action string) {
 					if entry := gitPaneSwitchStash(entries, current.Branch); entry != nil {
 						err = stashClient.GitStashPopAt(ctx, ps.threadID, entry.Index)
 					} else {
-						err = errors.New("切换前的贮藏已变化，请刷新后重试")
+						err = errors.New(locale.T("gitSwitchStashChangedRetry"))
 					}
 				}
 			}
-			toast = "已恢复改动"
+			toast = locale.T("gitRestoredChanges")
 		case "force":
 			err = client.GitPushForceWithLease(ctx, ps.threadID)
-			toast = "已强制推送"
+			toast = locale.T("gitForcePushed")
 		case "continue", "skip", "abort":
 			if gitPaneAgentBusy(ps.owner, ps.threadID) {
-				err = errors.New("Agent 正在修改此工作区")
+				err = errors.New(locale.T("gitAgentBusy"))
 				break
 			}
 			switch action {
 			case "continue":
 				err = client.GitContinueOp(ctx, ps.threadID)
-				toast = "已继续"
+				toast = locale.T("gitOpContinued")
 			case "skip":
 				err = client.GitSkipOp(ctx, ps.threadID)
-				toast = "已跳过"
+				toast = locale.T("gitOpSkipped")
 			case "abort":
 				err = client.GitAbortOp(ctx, ps.threadID)
-				toast = "已中止"
+				toast = locale.T("gitOpAborted")
 			}
 		case "undo":
 			if undoSnap != nil {
 				err = client.GitRestoreSnapshot(ctx, ps.threadID, undoSnap)
-				toast = "已撤销"
+				toast = locale.T("gitUndone")
 			}
 			if err == nil {
 				ps.mu.Lock()
@@ -635,7 +636,7 @@ func renderGitPane(c *ui.Context, s *chatState) {
 		return
 	}
 	if ps.threadID == "" {
-		renderGitPaneEmpty(c, "未选中会话", IconGitBranch())
+		renderGitPaneEmpty(c, locale.T("gitNoChatSelected"), IconGitBranch())
 		return
 	}
 	dp := getDiffPanelState(s)
@@ -692,7 +693,7 @@ func renderGitPane(c *ui.Context, s *chatState) {
 		if hasGit {
 			renderGitPaneToolbar(c, s, ps, state, width)
 			if syncing && progress.Percent >= 0 {
-				ProgressBar(c, ProgressBarProps{Key: "git-pane-progress", Label: "Git 同步进度", Ratio: float32(progress.Percent) / 100, Height: Space0, Fill: ThemeAccent(c), Track: ThemeBorder(c)})
+				ProgressBar(c, ProgressBarProps{Key: "git-pane-progress", Label: locale.T("gitSyncProgress"), Ratio: float32(progress.Percent) / 100, Height: Space0, Fill: ThemeAccent(c), Track: ThemeBorder(c)})
 			}
 			renderGitPaneOpBanner(c, s, ps)
 			renderGitPaneFailure(c, ps)
@@ -840,9 +841,9 @@ func renderGitTimelineWipHead(c *ui.Context, tid string, files []ReviewFile, ent
 	ui.Row(c.Key("git-all-wip-head")).FillWidth().Height(RowHeight).AlignItems(ui.Stretch).Background(ThemeWindowBg(c)).Children(func() {
 		renderGitTimelineRailNode(c, graphWidth, ThemeWindowBg(c), connectDown)
 		ui.Row(c.Key("git-all-wip-head-content")).Grow(1).MinWidth(0).FillHeight().Padding(0, Space2, 0, Space1).Gap(Space2).AlignItems(ui.Center).BorderWidth(0, 0, Hairline, 0).BorderColor(ThemeBorder(c)).Children(func() {
-			ui.Text(c, "未提交").FontSize(uiFont(TypeFootnote)).FontWeight(600).TextColor(ThemePrimaryText(c)).SingleLine()
+			ui.Text(c, locale.T("gitUncommitted")).FontSize(uiFont(TypeFootnote)).FontWeight(600).TextColor(ThemePrimaryText(c)).SingleLine()
 			if fileCount > 0 {
-				ui.Text(c, fmt.Sprintf("%d 个文件", fileCount)).FontSize(uiFont(TypeCaption)).TextColor(ThemeTertiaryText(c)).SingleLine().Shrink(1).MinWidth(0)
+				ui.Text(c, locale.T("gitFilesCount", "count", fileCount)).FontSize(uiFont(TypeCaption)).TextColor(ThemeTertiaryText(c)).SingleLine().Shrink(1).MinWidth(0)
 			}
 			if totalAdd > 0 {
 				ui.Text(c, "+"+strconv.Itoa(totalAdd)).Font("monospace").FontSize(uiFont(TypeCaption)).TextColor(ThemeSuccess(c)).Shrink(0)
@@ -856,7 +857,7 @@ func renderGitTimelineWipHead(c *ui.Context, tid string, files []ReviewFile, ent
 				if len(groups[2].entries) > 0 {
 					Button(c, ButtonOpts{
 						Key:      "git-all-stage-all",
-						Text:     "全部暂存",
+						Text:     locale.T("gitStageAll"),
 						Variant:  ButtonGhost,
 						Size:     ControlXS,
 						Disabled: g.busy,
@@ -869,7 +870,7 @@ func renderGitTimelineWipHead(c *ui.Context, tid string, files []ReviewFile, ent
 				} else if len(groups[1].entries) > 0 {
 					Button(c, ButtonOpts{
 						Key:      "git-all-unstage-all",
-						Text:     "全部取消暂存",
+						Text:     locale.T("gitUnstageAll"),
 						Variant:  ButtonGhost,
 						Size:     ControlXS,
 						Disabled: g.busy,
@@ -989,9 +990,9 @@ func renderGitPaneAllScope(c *ui.Context, s *chatState, ps *gitPaneState, dp *di
 				if indicator {
 					LoadingIndicator(c, "git-history-loading", "", IconSM)
 				} else if !loading {
-					label := "暂无提交"
+					label := locale.T("gitNoCommits")
 					if query != "" {
-						label = "没有匹配的提交"
+						label = locale.T("gitNoMatchingCommits")
 					}
 					renderGitPaneEmpty(c, label, IconGitBranch())
 				}
@@ -1043,7 +1044,7 @@ func renderGitPaneAllScope(c *ui.Context, s *chatState, ps *gitPaneState, dp *di
 			h.list.Label = func(row int) string {
 				switch {
 				case nodeHeadRows == 1 && row == 0:
-					return "未提交"
+					return locale.T("gitUncommitted")
 				case statusRowCount == 1 && row == nodeHeadRows:
 					if errMsg != "" {
 						return errMsg
@@ -1056,7 +1057,7 @@ func renderGitPaneAllScope(c *ui.Context, s *chatState, ps *gitPaneState, dp *di
 					}
 					return ""
 				case composerRows == 1 && row == composerOffset:
-					return "提交信息"
+					return locale.T("gitCommitMessage")
 				default:
 					return commits[row-commitOffset].Subject
 				}
@@ -1156,8 +1157,8 @@ func renderGitSyncSpin(c *ui.Context) {
 	})
 }
 
-// gitPaneMenuWidth 是 Git 面板更多菜单的固定列宽，能放下最长的「合并子代理改动（PR）」。
-const gitPaneMenuWidth = 224
+// gitPaneMenuWidth 是 Git 面板更多菜单的固定列宽，能放下最长的「合并子代理改动（PR）」/「Merge Bee Changes (PR)」。
+const gitPaneMenuWidth = 248
 
 func renderGitPaneToolbar(c *ui.Context, s *chatState, ps *gitPaneState, state GitState, width float32) {
 	ui.Row(c.Key("git-pane-toolbar")).FillWidth().Height(diffHeaderHeight).Shrink(0).Padding(0, Space3).Gap(Space2).AlignItems(ui.Center).BorderWidth(0, 0, Hairline, 0).BorderColor(ThemeBorder(c)).Children(func() {
@@ -1219,11 +1220,11 @@ func renderGitPaneToolbar(c *ui.Context, s *chatState, ps *gitPaneState, state G
 		iconOnly := state.WorkDir == "" || state.Detached || action == "fetch"
 		btnLabel, tip := label, label
 		if iconOnly {
-			btnLabel, tip = "刷新", "刷新"
+			btnLabel, tip = locale.T("gitRefresh"), locale.T("gitRefresh")
 		}
 		disabled := !busy && state.WorkDir == ""
 		if state.WorkDir == "" && !busy {
-			tip = "Git 状态不可用"
+			tip = locale.T("gitStatusUnavailable")
 		}
 		b := ui.ButtonBase(c.Key("git-pane-sync")).Label(btnLabel).Tooltip(tip).Height(ControlMD).Padding(0, Space2).Radius(RadiusSM).Gap(Space1).AlignItems(ui.Center).Disabled(disabled).Transition(motionFeedback(c))
 		scale = motionPressScale(c, b, "git-pane-sync-press", !disabled && b.Pressed())
@@ -1233,7 +1234,7 @@ func renderGitPaneToolbar(c *ui.Context, s *chatState, ps *gitPaneState, state G
 		}
 		stop := busy && b.Hovered()
 		if busy {
-			b.Label("停止").Tooltip("停止")
+			b.Label(locale.T("gitStop")).Tooltip(locale.T("gitStop"))
 		}
 		if b.Clicked() && !disabled {
 			if busy {
@@ -1261,9 +1262,9 @@ func renderGitPaneToolbar(c *ui.Context, s *chatState, ps *gitPaneState, state G
 			if width >= KanbanBoardPaneMinWidth {
 				switch {
 				case stop:
-					ui.Text(c, "停止").FontSize(uiFont(TypeFootnote))
+					ui.Text(c, locale.T("gitStop")).FontSize(uiFont(TypeFootnote))
 				case busy:
-					text := "刷新中"
+					text := locale.T("gitRefreshing")
 					if syncing && !iconOnly {
 						text = label
 					}
@@ -1273,7 +1274,7 @@ func renderGitPaneToolbar(c *ui.Context, s *chatState, ps *gitPaneState, state G
 				}
 			}
 		})
-		more := IconButton(c, IconButtonProps{Key: "git-pane-more", Icon: IconMoreHorizontal(), Label: "Git 更多操作", Tooltip: "Git 更多操作", Variant: ButtonGhost, Size: ControlMD, OnClick: func() { ps.menuOpen = true; s.invalidate() }})
+		more := IconButton(c, IconButtonProps{Key: "git-pane-more", Icon: IconMoreHorizontal(), Label: locale.T("gitMoreActions"), Tooltip: locale.T("gitMoreActions"), Variant: ButtonGhost, Size: ControlMD, OnClick: func() { ps.menuOpen = true; s.invalidate() }})
 		appPopover(c.Key("git-pane-more-popover"), more, &ps.menuOpen, func() {
 			s.cancelPushPRConfirm()
 			ps.turnsOpen = false
@@ -1319,22 +1320,22 @@ func renderGitPaneToolbar(c *ui.Context, s *chatState, ps *gitPaneState, state G
 				ui.Scroll(c.Key("git-pane-menu-scroll")).MaxHeight(max(120, winH-80)).FillWidth().Children(func() {
 					ui.Column(c.Key("git-pane-menu-rows")).FillWidth().Gap(Space0).FocusGroup(ui.Vertical).Children(func() {
 						// 1. 刷新与同步
-						option("refresh", "刷新改动", ps.threadID == "", false, false, "", func() {
+						option("refresh", locale.T("gitRefreshChanges"), ps.threadID == "", false, false, "", func() {
 							s.loadDiff(ps.threadID, turnID)
 							ps.requestRefresh()
 						})
 						syncTip := ""
 						switch {
 						case syncing:
-							syncTip = "Git 操作进行中"
+							syncTip = locale.T("gitOpInProgress")
 						case state.WorkDir == "":
-							syncTip = "Git 状态不可用"
+							syncTip = locale.T("gitStatusUnavailable")
 						case state.Detached:
-							syncTip = "分离 HEAD 时无法执行此操作"
+							syncTip = locale.T("gitDetachedHeadDisabled")
 						}
-						option("fetch", "抓取", syncTip != "", false, false, syncTip, func() { ps.run("fetch") })
-						option("pull", "拉取", syncTip != "", false, false, syncTip, func() { ps.run("pull") })
-						option("force", "强制推送…", syncTip != "", false, false, syncTip, func() {
+						option("fetch", locale.T("gitFetch"), syncTip != "", false, false, syncTip, func() { ps.run("fetch") })
+						option("pull", locale.T("gitPull"), syncTip != "", false, false, syncTip, func() { ps.run("pull") })
+						option("force", locale.T("gitForcePushDots"), syncTip != "", false, false, syncTip, func() {
 							ps.mu.Lock()
 							ps.forceBranch, ps.forceOpen = state.Branch, true
 							ps.mu.Unlock()
@@ -1353,7 +1354,7 @@ func renderGitPaneToolbar(c *ui.Context, s *chatState, ps *gitPaneState, state G
 								option(it.key, it.label, it.disabled, it.checked, it.danger, tip, it.onClick)
 							}
 							if len(reviewData.turns) > 0 {
-								currentTurn := "最新一轮"
+								currentTurn := locale.T("gitLatestTurn")
 								for _, opt := range reviewData.turns {
 									if opt.checked {
 										currentTurn = opt.label
@@ -1362,8 +1363,8 @@ func renderGitPaneToolbar(c *ui.Context, s *chatState, ps *gitPaneState, state G
 								}
 								menuRow(c, menuRowProps{
 									Key:      "git-pane-menu-turns",
-									Label:    "轮次",
-									Title:    "轮次",
+									Label:    locale.T("gitTurns"),
+									Title:    locale.T("gitTurns"),
 									Trailing: currentTurn + " ▸",
 									OnClick: func() {
 										ps.menuOpen = true
@@ -1389,11 +1390,11 @@ func renderGitPaneToolbar(c *ui.Context, s *chatState, ps *gitPaneState, state G
 						stashTip := ""
 						switch {
 						case syncing:
-							stashTip = "Git 操作进行中"
+							stashTip = locale.T("gitOpInProgress")
 						case state.WorkDir == "":
-							stashTip = "Git 状态不可用"
+							stashTip = locale.T("gitStatusUnavailable")
 						}
-						option("stash", "贮藏…", stashTip != "", false, false, stashTip, func() {
+						option("stash", locale.T("gitStashDots"), stashTip != "", false, false, stashTip, func() {
 							if ps.stash == nil {
 								ps.stash = &gitStashDialog{s: s, threadID: ps.threadID, confirmAt: -1}
 							}
@@ -1407,24 +1408,24 @@ func renderGitPaneToolbar(c *ui.Context, s *chatState, ps *gitPaneState, state G
 						gitMenuDivider(c)
 						prTip := ""
 						if repoURL == "" {
-							prTip = "没有可用的远端仓库地址"
+							prTip = locale.T("gitNoRemoteURL")
 						}
-						option("pr-create", "创建 PR…", prTip != "", false, false, prTip, func() {
+						option("pr-create", locale.T("gitCreatePRDots"), prTip != "", false, false, prTip, func() {
 							openGitPRCreateDialog(s, ps.threadID)
 							s.invalidate()
 						})
 						if canMergeBees {
 							mergeTip := ""
 							if syncing || pushBusy || state.WorkDir == "" || state.Detached {
-								mergeTip = "Git 操作进行中或分支不可用"
+								mergeTip = locale.T("gitOpOrBranchUnavailable")
 							}
-							option("push-pr", "合并子代理改动（PR）", mergeTip != "", false, false, mergeTip, func() {
+							option("push-pr", locale.T("gitMergeBeesPR"), mergeTip != "", false, false, mergeTip, func() {
 								ps.menuOpen = true
 								s.requestPushPRConfirm()
 								s.invalidate()
 							})
 						}
-						option("pr-view", "查看 Pull Request…", false, false, false, "", func() {
+						option("pr-view", locale.T("gitViewPRDots"), false, false, false, "", func() {
 							s.openGitPRDialog()
 							s.invalidate()
 						})
@@ -1434,13 +1435,13 @@ func renderGitPaneToolbar(c *ui.Context, s *chatState, ps *gitPaneState, state G
 						if showRepo || showRemotes {
 							gitMenuDivider(c)
 							if showRepo {
-								option("repo", "打开仓库", false, false, false, "", func() {
+								option("repo", locale.T("gitOpenRepo"), false, false, false, "", func() {
 									c.OpenURL(repoURL)
 									s.invalidate()
 								})
 							}
 							if showRemotes {
-								option("remotes", "远端…", false, false, false, "", func() {
+								option("remotes", locale.T("gitRemotesDots"), false, false, false, "", func() {
 									ps.remotesOpen = true
 									s.invalidate()
 								})
@@ -1460,16 +1461,16 @@ func gitPaneOpTitle(op git.OpState) string {
 	title := ""
 	switch op.Kind {
 	case git.OpRebase:
-		title = "正在变基 " + op.Branch
+		title = locale.T("gitOpRebasing", "branch", op.Branch)
 		if op.Onto != "" {
-			title += " → " + op.Onto
+			title = locale.T("gitOpRebasingOnto", "branch", op.Branch, "onto", op.Onto)
 		}
 	case git.OpMerge:
-		title = "正在合并 " + op.Onto
+		title = locale.T("gitOpMerging", "onto", op.Onto)
 	case git.OpCherryPick:
-		title = "正在 cherry-pick"
+		title = locale.T("gitOpCherryPicking")
 	case git.OpRevert:
-		title = "正在还原"
+		title = locale.T("gitOpReverting")
 	}
 	if op.Total > 0 {
 		title += fmt.Sprintf(" · %d/%d", op.Step, op.Total)
@@ -1498,22 +1499,22 @@ func renderGitPaneOpBanner(c *ui.Context, s *chatState, ps *gitPaneState) {
 	ui.Row(c.Key("git-pane-op-banner")).FillWidth().Height(ControlLG).Shrink(0).Radius(RadiusMD).Background(ThemeWarning(c).Alpha(0.12)).Padding(0, Space3).Gap(Space2).AlignItems(ui.Center).Transition(motionCollapse(c)).Children(func() {
 		ui.Text(c, gitPaneOpTitle(op)).FontSize(uiFont(TypeFootnote)).SingleLine().Grow(1).Shrink(1).MinWidth(0)
 		if len(op.Conflicts) > 0 {
-			Button(c, ButtonOpts{Key: "git-pane-op-conflicts", Text: fmt.Sprintf("· %d 个冲突", len(op.Conflicts)), Variant: ButtonGhost, Size: ControlSM, OnClick: func() {
+			Button(c, ButtonOpts{Key: "git-pane-op-conflicts", Text: locale.T("gitConflictsBadge", "count", len(op.Conflicts)), Variant: ButtonGhost, Size: ControlSM, OnClick: func() {
 				openReviewUncommitted(s, op.Conflicts[0].Path)
 			}})
 			// 禁用条件与「中止」一致：Git 操作进行中或 Agent 正在修改工作区。
 			tip := ""
 			if syncing {
-				tip = "Git 操作进行中"
+				tip = locale.T("gitOpInProgress")
 			}
 			if busy {
-				tip = "Agent 正在修改此工作区"
+				tip = locale.T("gitAgentBusy")
 			}
-			Button(c, ButtonOpts{Key: "git-pane-op-ai-resolve", Text: "交给 AI 解决", Variant: ButtonGhost, Size: ControlSM, Disabled: syncing || busy, Tooltip: tip, OnClick: func() {
+			Button(c, ButtonOpts{Key: "git-pane-op-ai-resolve", Text: locale.T("gitResolveWithAI"), Variant: ButtonGhost, Size: ControlSM, Disabled: syncing || busy, Tooltip: tip, OnClick: func() {
 				s.sendDraft(ps.threadID, gitPaneAIResolvePrompt(op.Conflicts))
 			}})
 		}
-		for _, item := range []struct{ label, action string }{{"中止", "abort"}, {"跳过", "skip"}, {"继续", "continue"}} {
+		for _, item := range []struct{ label, action string }{{locale.T("gitAbort"), "abort"}, {locale.T("gitSkip"), "skip"}, {locale.T("gitContinue"), "continue"}} {
 			item := item
 			if item.action == "skip" && op.Kind == git.OpMerge {
 				continue
@@ -1521,19 +1522,19 @@ func renderGitPaneOpBanner(c *ui.Context, s *chatState, ps *gitPaneState) {
 			disabled := syncing || busy
 			tip := ""
 			if syncing {
-				tip = "Git 操作进行中"
+				tip = locale.T("gitOpInProgress")
 			}
 			variant := ButtonGhost
 			if item.action == "continue" {
 				if len(op.Conflicts) > 0 {
 					disabled = true
-					tip = fmt.Sprintf("还有 %d 个冲突", len(op.Conflicts))
+					tip = locale.T("gitConflictsRemaining", "count", len(op.Conflicts))
 				} else {
 					variant = ButtonPrimary
 				}
 			}
 			if busy {
-				tip = "Agent 正在修改此工作区"
+				tip = locale.T("gitAgentBusy")
 			}
 			Button(c, ButtonOpts{Key: "git-pane-op-" + item.action, Text: item.label, Size: ControlSM, Variant: variant, Disabled: disabled, Tooltip: tip, OnClick: func() { ps.run(item.action) }})
 		}
@@ -1549,31 +1550,31 @@ func renderGitPaneFailure(c *ui.Context, ps *gitPaneState) {
 	}
 	tip := ""
 	if syncing {
-		tip = "Git 操作进行中"
+		tip = locale.T("gitOpInProgress")
 	}
 	ui.Column(c.Key("git-pane-error")).FillWidth().Padding(Space3).Gap(Space2).Radius(RadiusMD).Background(ThemeDanger(c).Alpha(0.12)).Transition(motionCollapse(c)).Children(func() {
 		ui.Row(c).FillWidth().Gap(Space2).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, failure.Title).FontSize(uiFont(TypeBody)).Grow(1).Shrink(1).MinWidth(0)
-			Button(c, ButtonOpts{Text: "详情", Variant: ButtonGhost, Size: ControlSM, OnClick: func() {
+			Button(c, ButtonOpts{Text: locale.T("gitDetails"), Variant: ButtonGhost, Size: ControlSM, OnClick: func() {
 				ps.detailOpen = !ps.detailOpen
 				if ps.owner != nil {
 					ps.owner.invalidate()
 				}
 			}})
-			IconButton(c, IconButtonProps{Icon: IconX(), Label: "关闭 Git 错误", Size: ControlSM, Variant: ButtonGhost, OnClick: func() { ps.fail(nil) }})
+			IconButton(c, IconButtonProps{Icon: IconX(), Label: locale.T("gitDismissError"), Size: ControlSM, Variant: ButtonGhost, OnClick: func() { ps.fail(nil) }})
 		})
 		switch failure.Kind {
 		case git.FailureDiverged:
 			ui.Row(c).Gap(Space2).Children(func() {
-				Button(c, ButtonOpts{Text: "变基拉取", Variant: ButtonSecondary, Disabled: syncing, Tooltip: tip, OnClick: func() { ps.run("rebase") }})
-				Button(c, ButtonOpts{Text: "合并拉取", Variant: ButtonSecondary, Disabled: syncing, Tooltip: tip, OnClick: func() { ps.run("merge") }})
+				Button(c, ButtonOpts{Text: locale.T("gitPullRebase"), Variant: ButtonSecondary, Disabled: syncing, Tooltip: tip, OnClick: func() { ps.run("rebase") }})
+				Button(c, ButtonOpts{Text: locale.T("gitPullMerge"), Variant: ButtonSecondary, Disabled: syncing, Tooltip: tip, OnClick: func() { ps.run("merge") }})
 			})
 		case git.FailureNoUpstream:
-			Button(c, ButtonOpts{Text: "发布", Variant: ButtonSecondary, Disabled: syncing, Tooltip: tip, OnClick: func() { ps.run("push") }})
+			Button(c, ButtonOpts{Text: locale.T("gitPublish"), Variant: ButtonSecondary, Disabled: syncing, Tooltip: tip, OnClick: func() { ps.run("push") }})
 		case git.FailureRejected:
-			Button(c, ButtonOpts{Text: "拉取并重试", Variant: ButtonSecondary, Disabled: syncing, Tooltip: tip, OnClick: func() { ps.run("retry") }})
+			Button(c, ButtonOpts{Text: locale.T("gitPullAndRetry"), Variant: ButtonSecondary, Disabled: syncing, Tooltip: tip, OnClick: func() { ps.run("retry") }})
 		case git.FailureLease:
-			Button(c, ButtonOpts{Text: "强制推送…", Variant: ButtonSecondary, Disabled: syncing, Tooltip: tip, OnClick: func() {
+			Button(c, ButtonOpts{Text: locale.T("gitForcePushDots"), Variant: ButtonSecondary, Disabled: syncing, Tooltip: tip, OnClick: func() {
 				ps.mu.Lock()
 				ps.forceBranch, ps.forceOpen = ps.state.Branch, true
 				ps.mu.Unlock()
@@ -1602,8 +1603,8 @@ func renderGitPaneSwitchStash(c *ui.Context, ps *gitPaneState) {
 		return
 	}
 	ui.Row(c.Key("git-pane-switch-stash")).FillWidth().Height(ControlLG).Shrink(0).Padding(0, Space3).Gap(Space2).AlignItems(ui.Center).Background(ThemeSelected(c)).Transition(motionCollapse(c)).Children(func() {
-		ui.Text(c, "有切换分支前的改动").FontSize(uiFont(TypeFootnote)).Grow(1).Shrink(1).MinWidth(0)
-		Button(c, ButtonOpts{Text: "恢复", Variant: ButtonGhost, Size: ControlSM, Disabled: syncing, OnClick: func() { ps.run("restore-switch-stash") }})
+		ui.Text(c, locale.T("gitSwitchStashBanner")).FontSize(uiFont(TypeFootnote)).Grow(1).Shrink(1).MinWidth(0)
+		Button(c, ButtonOpts{Text: locale.T("gitRestore"), Variant: ButtonGhost, Size: ControlSM, Disabled: syncing, OnClick: func() { ps.run("restore-switch-stash") }})
 	})
 }
 
@@ -1614,15 +1615,15 @@ func renderGitPaneForceConfirm(c *ui.Context, ps *gitPaneState) {
 	ps.mu.Unlock()
 	tip := ""
 	if blocked {
-		tip = "Git 操作进行中或分支已变化"
+		tip = locale.T("gitOpOrBranchChanged")
 	}
 	RenderConfirmDialog(c, ConfirmDialog{
 		Key:             "git-pane-force-dialog",
 		Open:            open,
 		Tone:            ConfirmDanger,
-		Title:           "强制推送 " + branch + "？",
-		ConfirmLabel:    "强制推送",
-		CancelLabel:     "取消",
+		Title:           locale.T("gitForcePushConfirmTitle", "branch", branch),
+		ConfirmLabel:    locale.T("gitForcePush"),
+		CancelLabel:     locale.T("commonCancel"),
 		CancelAutoFocus: true,
 		ConfirmDisabled: blocked,
 		ConfirmTooltip:  tip,
@@ -1655,11 +1656,11 @@ func renderGitPaneUndo(c *ui.Context, ps *gitPaneState) {
 	}
 	tip := ""
 	if syncing {
-		tip = "Git 操作进行中"
+		tip = locale.T("gitOpInProgress")
 	}
 	ui.Row(c.Key("git-pane-undo")).FillWidth().Padding(Space3).Gap(Space2).AlignItems(ui.Center).Background(ThemeSelected(c)).Transition(motionCollapse(c)).Children(func() {
 		ui.Text(c, label+" ·").FontSize(uiFont(TypeFootnote))
-		Button(c, ButtonOpts{Text: "撤销", Variant: ButtonGhost, Size: ControlSM, Disabled: syncing, Tooltip: tip, OnClick: func() { ps.run("undo") }})
+		Button(c, ButtonOpts{Text: locale.T("gitUndo"), Variant: ButtonGhost, Size: ControlSM, Disabled: syncing, Tooltip: tip, OnClick: func() { ps.run("undo") }})
 	})
 }
 
@@ -1677,11 +1678,11 @@ func renderGitPaneNotRepoEmpty(c *ui.Context, s *chatState, threadID string) {
 			threadRunning := s != nil && s.isThreadRunning(threadID)
 			tooltip := ""
 			if threadRunning {
-				tooltip = "会话运行中，暂不可初始化"
+				tooltip = locale.T("gitInitChatRunningTip")
 			}
-			btnText := "初始化 Git"
+			btnText := locale.T("gitInitAction")
 			if initBusy {
-				btnText = "正在初始化…"
+				btnText = locale.T("gitInitBusy")
 			}
 			action = func() {
 				Button(c, ButtonOpts{
@@ -1699,6 +1700,6 @@ func renderGitPaneNotRepoEmpty(c *ui.Context, s *chatState, threadID string) {
 				})
 			}
 		}
-		EmptyState(c, EmptyStateProps{Icon: IconGitBranch(), Title: "当前目录不是 Git 仓库", Action: action})
+		EmptyState(c, EmptyStateProps{Icon: IconGitBranch(), Title: locale.T("gitNotRepoDir"), Action: action})
 	})
 }

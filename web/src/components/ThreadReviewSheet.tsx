@@ -1,6 +1,10 @@
 // 移动端会话级与按轮 Diff 审阅抽屉组件
 
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
+import { msg } from '../i18n';
+import { useMessages } from '../i18n/LanguageProvider';
+import { commonMessages } from '../i18n/messages/common';
+import { componentsMessages } from '../i18n/messages/components';
 import type { RemoteReviewTurn, TaskItem, ThreadsGetDiffResult } from '../types/contract';
 import { useRemoteStatic } from '../context/RemoteContext';
 import { DiffViewer } from './DiffViewer';
@@ -40,18 +44,18 @@ function diffCacheKey(threadID: string, turnID: string | null): string {
   return `${threadID}:${turnID || 'all'}`;
 }
 
-function getTurnStatusLabel(status: RemoteReviewTurn['status']): { label: string; className: string } {
+function getTurnStatusLabel(status: RemoteReviewTurn['status'], t = msg(componentsMessages)): { label: string; className: string } {
   switch (status) {
     case 'running':
-      return { label: '运行中', className: 'text-sky-600 dark:text-sky-400 font-semibold' };
+      return { label: t.turnStatusRunning, className: 'text-sky-600 dark:text-sky-400 font-semibold' };
     case 'completed':
-      return { label: '已完成', className: 'text-slate-600 dark:text-zinc-300' };
+      return { label: t.turnStatusCompleted, className: 'text-slate-600 dark:text-zinc-300' };
     case 'failed':
-      return { label: '失败', className: 'text-rose-600 dark:text-rose-400 font-semibold' };
+      return { label: t.turnStatusFailed, className: 'text-rose-600 dark:text-rose-400 font-semibold' };
     case 'interrupted':
-      return { label: '已中断', className: 'text-amber-600 dark:text-amber-400' };
+      return { label: t.turnStatusInterrupted, className: 'text-amber-600 dark:text-amber-400' };
     default:
-      return { label: status || '未知', className: 'text-slate-400 dark:text-zinc-500' };
+      return { label: status || t.turnStatusUnknown, className: 'text-slate-400 dark:text-zinc-500' };
   }
 }
 
@@ -66,6 +70,8 @@ export const ThreadReviewSheetBody = forwardRef<ThreadMenuPageHandle, ThreadRevi
     },
     ref
   ) {
+    const t = useMessages(componentsMessages);
+    const tc = useMessages(commonMessages);
     const { capabilities, connectionState, getThreadDiff } = useRemoteStatic();
     const reviewApi = useRemoteReviewApi();
     const isConnected = connectionState === 'connected';
@@ -106,7 +112,7 @@ export const ThreadReviewSheetBody = forwardRef<ThreadMenuPageHandle, ThreadRevi
       isOpen: false,
       title: '',
       message: '',
-      confirmLabel: '确认',
+      confirmLabel: t.confirmDefault,
       confirmVariant: 'primary',
       action: () => {}
     });
@@ -156,9 +162,9 @@ export const ThreadReviewSheetBody = forwardRef<ThreadMenuPageHandle, ThreadRevi
       } catch (err) {
         if (requestID !== reviewRequestIdRef.current) return;
         setReviewSnapshot(null);
-        setReviewError(err instanceof Error ? err.message : '获取审阅快照失败');
+        setReviewError(err instanceof Error ? err.message : t.fetchReviewSnapshotFailed);
       }
-    }, [capabilities, isConnected, reviewApi, threadID]);
+    }, [capabilities, isConnected, reviewApi, t, threadID]);
 
     useEffect(() => {
       mountedRef.current = true;
@@ -208,12 +214,12 @@ export const ThreadReviewSheetBody = forwardRef<ThreadMenuPageHandle, ThreadRevi
       ) => {
         // 宿主能力检查：未同时声明 threads.review 与 threads.getDiff 时不发请求
         if (!reviewSupported) {
-          setError('当前宿主未声明审阅能力 (threads.review / threads.getDiff)');
+          setError(t.reviewCapabilityMissing);
           return;
         }
 
         if (!isConnected) {
-          setError('未连接到 Mac，无法获取代码变更');
+          setError(t.notConnectedDiffError);
           return;
         }
 
@@ -253,14 +259,14 @@ export const ThreadReviewSheetBody = forwardRef<ThreadMenuPageHandle, ThreadRevi
           applyResult(result, isWholeSession);
         } catch (err) {
           if (!mountedRef.current || requestId !== requestIdRef.current) return;
-          setError(err instanceof Error ? err.message : '获取代码变更失败');
+          setError(err instanceof Error ? err.message : t.fetchDiffFailed);
         } finally {
           if (mountedRef.current && requestId === requestIdRef.current) {
             setLoading(false);
           }
         }
       },
-      [applyResult, isConnected, requestDiff, reviewSupported, threadID]
+      [applyResult, isConnected, requestDiff, reviewSupported, t, threadID]
     );
 
     // 缓存失效：切换会话（threadID 变化）时清空，避免跨会话串数据
@@ -320,9 +326,9 @@ export const ThreadReviewSheetBody = forwardRef<ThreadMenuPageHandle, ThreadRevi
       if (!reviewApi.revertHunkSupported || !snapshot || !metadata || snapshot.running || snapshot.unavailable || scope === 'pr' || !scope) return;
       setConfirmDialog({
         isOpen: true,
-        title: '撤销此块？',
+        title: t.revertHunkTitle,
         message: '',
-        confirmLabel: '撤销',
+        confirmLabel: t.revertButton,
         confirmVariant: 'danger',
         action: () => {
           setConfirmDialog((prev) => ({ ...prev, isOpen: false }));
@@ -334,7 +340,7 @@ export const ThreadReviewSheetBody = forwardRef<ThreadMenuPageHandle, ThreadRevi
               });
               const content = fileSnapshot.file;
               if (fileSnapshot.unavailable || fileSnapshot.running || !content || content.binary || content.tooLarge || content.missing) {
-                throw new Error(fileSnapshot.unavailable || '审阅快照不可用');
+                throw new Error(fileSnapshot.unavailable || t.reviewSnapshotUnavailable);
               }
               const [hunkHash, expectedFileHash] = await Promise.all([
                 reviewHunkHash(content.newText, startLine, lineCount),
@@ -350,7 +356,7 @@ export const ThreadReviewSheetBody = forwardRef<ThreadMenuPageHandle, ThreadRevi
               await fetchReviewSnapshot(selectedTurnIDRef.current);
               await fetchDiff(selectedTurnIDRef.current, { force: true });
             } catch (err) {
-              const message = err instanceof Error ? err.message : '撤销改动块失败';
+              const message = err instanceof Error ? err.message : t.revertHunkFailed;
               await fetchReviewSnapshot(selectedTurnIDRef.current);
               await fetchDiff(selectedTurnIDRef.current, { force: true });
               setReviewError(message);
@@ -360,7 +366,7 @@ export const ThreadReviewSheetBody = forwardRef<ThreadMenuPageHandle, ThreadRevi
           })();
         }
       });
-    }, [fetchDiff, fetchReviewSnapshot, reviewApi, reviewSnapshot, threadID]);
+    }, [fetchDiff, fetchReviewSnapshot, reviewApi, reviewSnapshot, t, threadID]);
 
     // 添加评论
     const handleAddComment = useCallback(
@@ -401,9 +407,9 @@ export const ThreadReviewSheetBody = forwardRef<ThreadMenuPageHandle, ThreadRevi
       if (isHelper || reviewComments.length === 0 || !formattedFeedback) return;
       setConfirmDialog({
         isOpen: true,
-        title: '追加审阅反馈到草稿',
-        message: `确定将 ${reviewComments.length} 条行内评论追加到当前会话输入框草稿中吗？\n（追加后可在输入框中核对与修改，由你确认后手动发送）`,
-        confirmLabel: '追加到草稿',
+        title: t.appendReviewToDraftTitle,
+        message: t.appendReviewToDraftMessage(reviewComments.length),
+        confirmLabel: t.appendToDraftConfirm,
         confirmVariant: 'primary',
         action: () => {
           onAppendToDraft?.(formattedFeedback);
@@ -418,9 +424,9 @@ export const ThreadReviewSheetBody = forwardRef<ThreadMenuPageHandle, ThreadRevi
       if (!linkedTask || reviewComments.length === 0 || !formattedFeedback) return;
       setConfirmDialog({
         isOpen: true,
-        title: '用于任务退回反馈',
-        message: `确定将 ${reviewComments.length} 条审阅评论预填用于退回任务「${linkedTask.title}」吗？\n提交将跳转至任务详情进行确认。`,
-        confirmLabel: '用于退回',
+        title: t.useForTaskReturnTitle,
+        message: t.useForTaskReturnMessage(reviewComments.length, linkedTask.title),
+        confirmLabel: t.useForTaskReturnConfirm,
         confirmVariant: 'danger',
         action: () => {
           setTaskRejectFeedbackPrefill(linkedTask.id, formattedFeedback, true);
@@ -436,17 +442,17 @@ export const ThreadReviewSheetBody = forwardRef<ThreadMenuPageHandle, ThreadRevi
         {/* 轮次选择栏 */}
         <div className="shrink-0 mb-3 space-y-1.5">
           <div className="flex items-center justify-between text-mc-caption text-[var(--foreground-muted)]">
-            <span>选择审阅范围</span>
+            <span>{t.selectReviewScope}</span>
             {selectedTurnID ? (
               <button
                 type="button"
                 onClick={() => handleSelectTurn(null)}
                 className="text-[var(--primary)] hover:underline"
               >
-                查看整会话
+                {t.viewWholeChat}
               </button>
             ) : (
-              <span>当前：整会话全量 Diff</span>
+              <span>{t.currentWholeChatDiff}</span>
             )}
           </div>
 
@@ -460,11 +466,11 @@ export const ThreadReviewSheetBody = forwardRef<ThreadMenuPageHandle, ThreadRevi
                   : 'border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] hover:bg-[var(--card-alt,var(--card))]'
               }`}
             >
-              整会话
+              {t.wholeChat}
             </button>
 
             {turns.map((turn) => {
-              const statusInfo = getTurnStatusLabel(turn.status);
+              const statusInfo = getTurnStatusLabel(turn.status, t);
               const isSelected = selectedTurnID === turn.turnID;
 
               return (
@@ -478,7 +484,7 @@ export const ThreadReviewSheetBody = forwardRef<ThreadMenuPageHandle, ThreadRevi
                       : 'border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] hover:bg-[var(--card-alt,var(--card))]'
                   }`}
                 >
-                  <span>第 {turn.index} 轮</span>
+                  <span>{t.turnNumberLabel(turn.index)}</span>
                   <span
                     className={`text-mc-caption ${
                       isSelected ? 'text-white/80' : statusInfo.className
@@ -491,7 +497,7 @@ export const ThreadReviewSheetBody = forwardRef<ThreadMenuPageHandle, ThreadRevi
                       className={`w-1.5 h-1.5 rounded-full shrink-0 ${
                         isSelected ? 'bg-white' : 'bg-emerald-500'
                       }`}
-                      title="有变更"
+                      title={t.hasChangesTitle}
                     />
                   )}
                 </button>
@@ -524,12 +530,12 @@ export const ThreadReviewSheetBody = forwardRef<ThreadMenuPageHandle, ThreadRevi
           <div className="flex items-center justify-between text-xs text-[var(--foreground-muted)]">
             <span>
               {reviewComments.length > 0
-                ? `当前已编写 ${reviewComments.length} 条审阅评论`
-                : '点击代码行末「＋」可添加行内意见'}
+                ? t.authoredReviewCommentsCount(reviewComments.length)
+                : t.addInlineCommentHint}
             </span>
             {reviewComments.length > 0 && isHelper && (
               <span className="text-mc-caption text-[var(--warning-foreground)]">
-                辅助会话为只读态，无法发送
+                {t.helperChatReadonlyCannotSend}
               </span>
             )}
           </div>
@@ -540,7 +546,7 @@ export const ThreadReviewSheetBody = forwardRef<ThreadMenuPageHandle, ThreadRevi
               onClick={onClose}
               className="secondary-button"
             >
-              关闭
+              {tc.close}
             </button>
 
             {linkedTask && (
@@ -551,11 +557,11 @@ export const ThreadReviewSheetBody = forwardRef<ThreadMenuPageHandle, ThreadRevi
                 className="secondary-button text-[var(--danger-foreground)] disabled:opacity-40"
                 title={
                   reviewComments.length === 0
-                    ? '请先添加至少一条代码行审阅评论'
-                    : '预填到任务退回界面'
+                    ? t.needOneCommentTooltip
+                    : t.prefillTaskReturnTooltip
                 }
               >
-                用于任务退回
+                {t.useForTaskReturnButton}
                 {reviewComments.length > 0 ? ` (${reviewComments.length})` : ''}
               </button>
             )}
@@ -568,11 +574,11 @@ export const ThreadReviewSheetBody = forwardRef<ThreadMenuPageHandle, ThreadRevi
                 className="primary-button disabled:opacity-40"
                 title={
                   reviewComments.length === 0
-                    ? '请先添加至少一条代码行审阅评论'
-                    : '将评论整理为反馈追加到输入框'
+                    ? t.needOneCommentTooltip
+                    : t.appendCommentsTooltip
                 }
               >
-                追加到会话草稿
+                {t.appendToChatDraftButton}
                 {reviewComments.length > 0 ? ` (${reviewComments.length})` : ''}
               </button>
             )}

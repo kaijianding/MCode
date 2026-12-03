@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
 )
 
 func reviewScope(scope string) string {
@@ -24,11 +25,11 @@ func reviewScopeTitle(scope string) string {
 	case "pr":
 		return "PR"
 	case "session":
-		return "会话"
+		return locale.T("gitScopeChat")
 	case "all":
-		return "全部"
+		return locale.T("gitAll")
 	default:
-		return "本轮"
+		return locale.T("gitScopeTurn")
 	}
 }
 

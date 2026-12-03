@@ -13,6 +13,10 @@ import {
 } from '../context/remoteGitApi';
 import { useRemoteCall } from '../context/useRemoteCall';
 import { useSheetDrag } from '../hooks/useSheetDrag';
+import { msg } from '../i18n';
+import { useMessages } from '../i18n/LanguageProvider';
+import { commonMessages } from '../i18n/messages/common';
+import { gitPanelsMessages } from '../i18n/messages/gitPanels';
 import {
   CircleCheckIcon,
   CircleIcon,
@@ -46,17 +50,13 @@ export interface MergeStepItem {
 }
 
 export const MERGE_FLOW_STEPS: ReadonlyArray<{ key: MergeFlowStepKey; label: string }> = [
-  { key: 'push', label: '推送' },
-  { key: 'merge', label: '合并 PR' },
-  { key: 'sync', label: '更新本地 main' },
-  { key: 'cleanup', label: '清理' }
+  { key: 'push', get label() { return msg(gitPanelsMessages).stepPush; } },
+  { key: 'merge', get label() { return msg(gitPanelsMessages).stepMergePR; } },
+  { key: 'sync', get label() { return msg(gitPanelsMessages).stepSyncMain; } },
+  { key: 'cleanup', get label() { return msg(gitPanelsMessages).stepCleanup; } }
 ];
 
-const MERGE_METHOD_OPTIONS: ReadonlyArray<{ value: PRMergeMethod; label: string }> = [
-  { value: 'squash', label: 'Squash' },
-  { value: 'merge', label: '合并提交' },
-  { value: 'rebase', label: '变基' }
-];
+const MERGE_METHOD_VALUES: ReadonlyArray<PRMergeMethod> = ['squash', 'merge', 'rebase'];
 
 /** 按会话标题判断是否已是归档合并态。 */
 export function isMergedThreadTitle(title?: string | null): boolean {
@@ -78,31 +78,43 @@ export function resolveMergedPRNumber(
 
 /** 根据工作区与 PR 状态推导主按钮文案与禁用态。 */
 export function mergeButtonState(
-  state: Pick<RemoteGitPRThreadStateResult, 'dirty' | 'localCommits' | 'crossRepo'>
+  state: Pick<RemoteGitPRThreadStateResult, 'dirty' | 'localCommits' | 'crossRepo'>,
+  t = msg(gitPanelsMessages)
 ): PRMergeButtonState {
   if (state.dirty) {
-    return { label: '有未提交的改动', disabled: true };
+    return { label: t.dirtyChangesBtn, disabled: true };
   }
   if (state.localCommits > 0 && !state.crossRepo) {
-    return { label: '推送并合并', disabled: false };
+    return { label: t.pushAndMergeBtn, disabled: false };
   }
-  return { label: '合并', disabled: false };
+  return { label: t.mergeBtn, disabled: false };
 }
 
 /** 把 mergeFlow 结果（或运行中态）映射为四步状态列表。 */
 export function stepStatuses(
   result: RemoteGitPRMergeFlowResult | null | undefined,
-  isRunning = false
+  isRunning = false,
+  t = msg(gitPanelsMessages)
 ): MergeStepItem[] {
+  const localizedLabels: Record<MergeFlowStepKey, string> = {
+    push: t.stepPush,
+    merge: t.stepMergePR,
+    sync: t.stepSyncMain,
+    cleanup: t.stepCleanup
+  };
+  const steps = MERGE_FLOW_STEPS.map((step) => ({
+    key: step.key,
+    label: localizedLabels[step.key] ?? step.label
+  }));
   if (isRunning || !result) {
     const status: MergeStepStatus = isRunning ? 'running' : 'pending';
-    return MERGE_FLOW_STEPS.map((step) => ({ ...step, status }));
+    return steps.map((step) => ({ ...step, status }));
   }
   if (result.ok) {
-    return MERGE_FLOW_STEPS.map((step) => ({ ...step, status: 'done' }));
+    return steps.map((step) => ({ ...step, status: 'done' }));
   }
-  const failedIndex = MERGE_FLOW_STEPS.findIndex((step) => step.key === result.failedStep);
-  return MERGE_FLOW_STEPS.map((step, index) => {
+  const failedIndex = steps.findIndex((step) => step.key === result.failedStep);
+  return steps.map((step, index) => {
     if (failedIndex < 0) {
       return { ...step, status: index === 0 ? 'failed' : 'pending' };
     }
@@ -165,6 +177,8 @@ export const PRMergeBar: React.FC<PRMergeBarProps> = ({
   onMerged,
   onNewThread
 }) => {
+  const t = useMessages(gitPanelsMessages);
+  const tc = useMessages(commonMessages);
   const { connectionState } = useRemote();
   const { call, supportsMethod } = useRemoteCall();
   const isWide = useIsWidePR();
@@ -326,11 +340,11 @@ export const PRMergeBar: React.FC<PRMergeBarProps> = ({
         if (!mountedRef.current || reqId !== mergeReqIdRef.current || activeThreadIdRef.current !== targetThreadID) {
           return;
         }
-        setMergeError(err instanceof Error ? err.message : '合并请求失败');
+        setMergeError(err instanceof Error ? err.message : t.mergeRequestFailed);
         setPhase('result');
       }
     },
-    [call, isConnected, isMerging, loadThreadState, mergeFlowSupported, mergeMethod, onMerged, threadID, threadState]
+    [call, isConnected, isMerging, loadThreadState, mergeFlowSupported, mergeMethod, onMerged, t, threadID, threadState]
   );
 
   const handleNewThread = useCallback(() => {
@@ -347,22 +361,31 @@ export const PRMergeBar: React.FC<PRMergeBarProps> = ({
   if (!isMerged && !threadState?.isPR) return null;
 
   const prNumber = resolveMergedPRNumber(threadTitle, threadState?.number);
-  const steps = stepStatuses(mergeResult, isMerging);
+  const steps = stepStatuses(mergeResult, isMerging, t);
   const failedStepFrom = retryFromStep(mergeResult?.failedStep);
   const failureMessage =
-    mergeError || (mergeResult && !mergeResult.ok ? mergeResult.message || '合并失败' : null);
+    mergeError || (mergeResult && !mergeResult.ok ? mergeResult.message || t.mergeFailed : null);
+  const methodOptions = MERGE_METHOD_VALUES.map((value) => ({
+    value,
+    label:
+      value === 'merge'
+        ? t.methodMergeCommit
+        : value === 'rebase'
+          ? t.methodRebase
+          : 'Squash'
+  }));
 
   const dialogBody =
     phase === 'confirm' && threadState ? (
       <div className="space-y-3">
         <div className="flex items-center justify-between gap-2">
           <h3 className="text-mc-title font-semibold text-mc-text-primary">
-            合并 PR #{threadState.number}
+            {t.mergePRTitle(threadState.number)}
           </h3>
           <button
             type="button"
             onClick={closeConfirm}
-            aria-label="关闭"
+            aria-label={tc.close}
             className="touch-hit-44 inline-flex items-center justify-center w-8 h-8 rounded-mc-sm text-mc-text-secondary hover:bg-mc-overlay-hover hover:text-mc-text-primary transition-colors motion-reduce:transition-none"
           >
             <XMarkIcon className="w-4 h-4" />
@@ -372,9 +395,9 @@ export const PRMergeBar: React.FC<PRMergeBarProps> = ({
         <div
           className="grid grid-cols-3 gap-0.5 p-0.5 rounded-mc-sm bg-mc-overlay-hover"
           role="radiogroup"
-          aria-label="合并方式"
+          aria-label={t.mergeMethodAria}
         >
-          {MERGE_METHOD_OPTIONS.map((option) => {
+          {methodOptions.map((option) => {
             const active = mergeMethod === option.value;
             return (
               <button
@@ -396,7 +419,7 @@ export const PRMergeBar: React.FC<PRMergeBarProps> = ({
         </div>
 
         <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-mc-md border border-mc-hairline bg-mc-surface-main text-mc-footnote">
-          <span className="text-mc-text-secondary">将推送的本地提交</span>
+          <span className="text-mc-text-secondary">{t.localCommitsToPush}</span>
           <span className="flex items-center gap-1.5 font-mono text-mc-code text-mc-text-primary">
             <span>{threadState.crossRepo ? 0 : threadState.localCommits}</span>
             {threadState.crossRepo && (
@@ -413,7 +436,7 @@ export const PRMergeBar: React.FC<PRMergeBarProps> = ({
             onClick={closeConfirm}
             className="touch-hit-44 min-h-[44px] px-3 rounded-mc-sm text-mc-footnote font-medium text-mc-text-secondary hover:bg-mc-overlay-hover hover:text-mc-text-primary transition-colors motion-reduce:transition-none"
           >
-            取消
+            {tc.cancel}
           </button>
           <button
             type="button"
@@ -421,7 +444,7 @@ export const PRMergeBar: React.FC<PRMergeBarProps> = ({
             disabled={!mergeFlowSupported || !isConnected}
             className="touch-hit-44 min-h-[44px] px-4 rounded-mc-sm bg-mc-accent text-mc-on-accent text-mc-footnote font-medium hover:bg-mc-accent-hover active:bg-mc-accent-pressed disabled:opacity-45 transition-colors motion-reduce:transition-none"
           >
-            {threadState.localCommits > 0 && !threadState.crossRepo ? '确认推送并合并' : '确认合并'}
+            {threadState.localCommits > 0 && !threadState.crossRepo ? t.confirmPushAndMerge : t.confirmMerge}
           </button>
         </div>
       </div>
@@ -435,7 +458,7 @@ export const PRMergeBar: React.FC<PRMergeBarProps> = ({
             {isMerging && (
               <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-mc-pill bg-mc-accent-subtle text-mc-accent text-mc-caption font-medium">
                 <span className="loading-spinner loading-spinner--small shrink-0 motion-reduce:animate-none" />
-                <span>进行中</span>
+                <span>{t.inProgress}</span>
               </span>
             )}
           </div>
@@ -443,7 +466,7 @@ export const PRMergeBar: React.FC<PRMergeBarProps> = ({
             type="button"
             onClick={closeConfirm}
             disabled={isMerging}
-            aria-label="关闭"
+            aria-label={tc.close}
             className="touch-hit-44 inline-flex items-center justify-center w-8 h-8 rounded-mc-sm text-mc-text-secondary hover:bg-mc-overlay-hover hover:text-mc-text-primary disabled:opacity-35 transition-colors motion-reduce:transition-none"
           >
             <XMarkIcon className="w-4 h-4" />
@@ -499,7 +522,7 @@ export const PRMergeBar: React.FC<PRMergeBarProps> = ({
                 onClick={closeConfirm}
                 className="touch-hit-44 min-h-[44px] px-3 rounded-mc-sm text-mc-footnote font-medium text-mc-text-secondary hover:bg-mc-overlay-hover hover:text-mc-text-primary transition-colors motion-reduce:transition-none"
               >
-                关闭
+                {tc.close}
               </button>
               <button
                 type="button"
@@ -507,7 +530,7 @@ export const PRMergeBar: React.FC<PRMergeBarProps> = ({
                 disabled={isMerging || !isConnected}
                 className="touch-hit-44 min-h-[44px] px-4 rounded-mc-sm bg-mc-accent text-mc-on-accent text-mc-footnote font-medium hover:bg-mc-accent-hover active:bg-mc-accent-pressed disabled:opacity-45 transition-colors motion-reduce:transition-none"
               >
-                重试
+                {tc.retry}
               </button>
             </>
           ) : !isMerging ? (
@@ -517,7 +540,7 @@ export const PRMergeBar: React.FC<PRMergeBarProps> = ({
                 onClick={closeConfirm}
                 className="touch-hit-44 min-h-[44px] px-3 rounded-mc-sm text-mc-footnote font-medium text-mc-text-secondary hover:bg-mc-overlay-hover hover:text-mc-text-primary transition-colors motion-reduce:transition-none"
               >
-                关闭
+                {tc.close}
               </button>
               <button
                 type="button"
@@ -528,7 +551,7 @@ export const PRMergeBar: React.FC<PRMergeBarProps> = ({
                 className="touch-hit-44 min-h-[44px] px-4 rounded-mc-sm bg-mc-accent text-mc-on-accent text-mc-footnote font-medium hover:bg-mc-accent-hover active:bg-mc-accent-pressed transition-colors motion-reduce:transition-none inline-flex items-center gap-1.5"
               >
                 <PlusIcon className="w-3.5 h-3.5 shrink-0" />
-                <span>新建会话</span>
+                <span>{t.newChat}</span>
               </button>
             </>
           ) : null}
@@ -553,7 +576,7 @@ export const PRMergeBar: React.FC<PRMergeBarProps> = ({
           >
             <span className="flex items-center gap-2 min-w-0 text-mc-body font-medium text-mc-plan">
               <GitPullRequestIcon className="w-4 h-4 shrink-0" />
-              <span className="truncate">{prNumber !== null ? `已合并 #${prNumber}` : '已合并'}</span>
+              <span className="truncate">{t.mergedNumbered(prNumber)}</span>
             </span>
             <button
               type="button"
@@ -561,13 +584,13 @@ export const PRMergeBar: React.FC<PRMergeBarProps> = ({
               className="touch-hit-44 min-h-[36px] px-3 rounded-mc-sm border border-mc-border bg-mc-surface-raised text-mc-footnote font-medium text-mc-text-primary hover:bg-mc-overlay-hover active:bg-mc-overlay-pressed transition-colors motion-reduce:transition-none inline-flex items-center gap-1.5 shrink-0"
             >
               <PlusIcon className="w-3.5 h-3.5 shrink-0" />
-              <span>新建会话</span>
+              <span>{t.newChat}</span>
             </button>
           </div>
         </div>
       ) : threadState ? (
         (() => {
-          const btn = mergeButtonState(threadState);
+          const btn = mergeButtonState(threadState, t);
           const actionDisabled = btn.disabled || isMerging || !mergeFlowSupported || !isConnected;
           return (
             <div className="px-3 sm:px-4 pt-1">
@@ -579,7 +602,7 @@ export const PRMergeBar: React.FC<PRMergeBarProps> = ({
                   </span>
                   {threadState.localCommits > 0 && (
                     <span className="inline-flex items-center h-5 px-2 rounded-mc-pill bg-mc-accent-subtle text-mc-accent text-mc-caption font-medium tabular-nums">
-                      +{threadState.localCommits} 提交
+                      {t.plusLocalCommits(threadState.localCommits)}
                     </span>
                   )}
                   {threadState.crossRepo && (
@@ -604,7 +627,7 @@ export const PRMergeBar: React.FC<PRMergeBarProps> = ({
                   {isMerging && (
                     <span className="loading-spinner loading-spinner--small shrink-0 motion-reduce:animate-none" />
                   )}
-                  <span>{isMerging ? '合并中…' : btn.label}</span>
+                  <span>{isMerging ? t.mergingEllipsis : btn.label}</span>
                 </button>
               </div>
             </div>
@@ -618,7 +641,7 @@ export const PRMergeBar: React.FC<PRMergeBarProps> = ({
           closeOnEscape={!isMerging}
           size="bare"
           cardRef={usePopoverMode ? undefined : sheetRef}
-          ariaLabel={`合并 PR #${prNumber ?? threadState?.number ?? ''}`}
+          ariaLabel={t.mergePRAria(String(prNumber ?? threadState?.number ?? ''))}
           layerClassName={usePopoverMode ? `${SHEET_LAYER_CLASS}--popover` : undefined}
           cardClassName={
             usePopoverMode

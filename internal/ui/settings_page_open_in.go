@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/config"
+	"mcode/internal/locale"
 )
 
 func init() {
@@ -73,7 +74,7 @@ func (st *SettingsState) saveOpenInApps(apps []config.OpenInAppConfig) bool {
 // pickOpenInAppDialog 唤起系统原生选择器挑一个应用；测试中可替换。
 var pickOpenInAppDialog = func() (string, bool, error) {
 	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
-		Title:    "选择应用",
+		Title:    locale.T("setExtOpenInChooseApp"),
 		Multiple: false,
 	})
 	if err != nil || len(paths) == 0 {
@@ -158,7 +159,7 @@ func renderOpenInSheetFooter(c *ui.Context, st *SettingsState) {
 	ui.Spacer(c)
 	Button(c, ButtonOpts{
 		Key:     "btn-openin-done",
-		Text:    "完成",
+		Text:    locale.T("commonDone"),
 		Variant: ButtonPrimary,
 		OnClick: func() { requestCloseSettingsSheet(st) },
 	})
@@ -195,11 +196,11 @@ func renderPageOpenIn(c *ui.Context, st *SettingsState) {
 		Open:            ps.pendingDelete,
 		Tone:            ConfirmDanger,
 		CancelAutoFocus: true,
-		Title:           "删除「" + targetName + "」？",
-		Body:            "将从打开方式列表中移除该应用。",
-		ConfirmLabel:    "删除",
-		ConfirmA11y:     "确认删除 " + targetName,
-		CancelLabel:     "取消",
+		Title:           locale.T("setExtDeleteQuotedConfirm", "name", targetName),
+		Body:            locale.T("setExtOpenInDeleteBody"),
+		ConfirmLabel:    locale.T("commonDelete"),
+		ConfirmA11y:     locale.T("setExtConfirmDeleteItem", "name", targetName),
+		CancelLabel:     locale.T("commonCancel"),
 		OnConfirm: func() {
 			idx := ps.pendingDeleteIdx
 			ps.pendingDelete = false
@@ -238,7 +239,8 @@ func renderOpenInAppRow(c *ui.Context, st *SettingsState, ps *openInPageState, a
 			},
 		).render(c, st, setting{ID: "openin-" + app.Name, Title: app.Name})
 
-		openInIconButton(c, "btn-openin-up-"+app.Name, "上移 "+app.Name, "上移", IconArrowUp(), false, func() {
+		moveUpLabel := locale.T("setExtMoveUp")
+		openInIconButton(c, "btn-openin-up-"+app.Name, locale.T("setExtActionNamed", "action", moveUpLabel, "name", app.Name), moveUpLabel, IconArrowUp(), false, func() {
 			if i == 0 {
 				return
 			}
@@ -248,7 +250,8 @@ func renderOpenInAppRow(c *ui.Context, st *SettingsState, ps *openInPageState, a
 			st.invalidate()
 		})
 
-		openInIconButton(c, "btn-openin-down-"+app.Name, "下移 "+app.Name, "下移", IconMoveDown(), false, func() {
+		moveDownLabel := locale.T("setExtMoveDown")
+		openInIconButton(c, "btn-openin-down-"+app.Name, locale.T("setExtActionNamed", "action", moveDownLabel, "name", app.Name), moveDownLabel, IconMoveDown(), false, func() {
 			if i >= len(apps)-1 {
 				return
 			}
@@ -258,7 +261,8 @@ func renderOpenInAppRow(c *ui.Context, st *SettingsState, ps *openInPageState, a
 			st.invalidate()
 		})
 
-		openInIconButton(c, "btn-openin-delete-"+app.Name, "删除 "+app.Name, "删除", IconTrash2(), true, func() {
+		delLabel := locale.T("commonDelete")
+		openInIconButton(c, "btn-openin-delete-"+app.Name, locale.T("setExtActionNamed", "action", delLabel, "name", app.Name), delLabel, IconTrash2(), true, func() {
 			ps.pendingDelete = true
 			ps.pendingDeleteIdx = i
 			ps.pendingDeleteName = app.Name
@@ -278,7 +282,7 @@ func renderOpenInAppRow(c *ui.Context, st *SettingsState, ps *openInPageState, a
 	row.Children(func() {
 		ui.Row(c.Key(rowKey + "-left")).MinWidth(0).Grow(1).Gap(Space2).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, app.Name).FontSize(uiFont(TypeBody)).FontWeight(400).TextColor(ThemePrimaryText(c))
-			Badge(c, "badge-openin-default-"+app.Name, "默认", ToneAccent)
+			Badge(c, "badge-openin-default-"+app.Name, locale.T("setExtDefault"), ToneAccent)
 		})
 		ui.Row(c.Key(rowKey + "-right")).MinWidth(0).Shrink(1).AlignItems(ui.Center).Gap(Space3).Children(controls)
 	})
@@ -288,8 +292,9 @@ func renderOpenInAppRow(c *ui.Context, st *SettingsState, ps *openInPageState, a
 func renderOpenInAddApp(c *ui.Context, st *SettingsState, ps *openInPageState) {
 	ui.Column(c.Key("openin-add")).Padding(settingsCardPad, Space5).Gap(Space3).Children(func() {
 		if !ps.adding {
+			addAppLabel := locale.T("setExtOpenInAddApp")
 			addBtn := ui.ButtonBase(c.Key("btn-openin-add")).
-				Label("添加应用…").
+				Label(addAppLabel).
 				Padding(Space2, Space4).
 				Radius(RadiusSM).
 				Border(Hairline, ThemeBorder(c)).
@@ -312,15 +317,16 @@ func renderOpenInAddApp(c *ui.Context, st *SettingsState, ps *openInPageState) {
 			addBtn.Children(func() {
 				ui.Row(c.Key("btn-openin-add-row")).Gap(Space2).AlignItems(ui.Center).Children(func() {
 					ui.Icon(c, IconPlus()).Size(IconSM, IconSM).TextColor(ThemePrimaryText(c))
-					ui.Text(c, "添加应用…").FontSize(uiFont(TypeBody)).TextColor(ThemePrimaryText(c))
+					ui.Text(c, addAppLabel).FontSize(uiFont(TypeBody)).TextColor(ThemePrimaryText(c))
 				})
 			})
 		}
 
 		motionUnfoldBody(c, "openin-add-body", ps.adding, func() {
 			ui.Column(c.Key("openin-add-form")).FillWidth().Gap(Space3).Children(func() {
+				appNameLabel := locale.T("setExtOpenInAppName")
 				ui.Column(c.Key("field-openin-name")).Gap(Space1).Children(func() {
-					ui.Text(c, "应用名称").FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c))
+					ui.Text(c, appNameLabel).FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c))
 					textFunc(
 						func(st *SettingsState) (string, bool) {
 							st.mu.Lock()
@@ -333,11 +339,12 @@ func renderOpenInAddApp(c *ui.Context, st *SettingsState, ps *openInPageState) {
 							ps.draftName = v
 							st.mu.Unlock()
 						},
-						"例如 Cursor",
-					).render(c, st, setting{ID: "input-openin-name", Title: "应用名称"})
+						locale.T("setExtOpenInAppNamePlaceholder"),
+					).render(c, st, setting{ID: "input-openin-name", Title: appNameLabel})
 				})
+				appPathLabel := locale.T("setExtOpenInAppPath")
 				ui.Column(c.Key("field-openin-path")).Gap(Space1).Children(func() {
-					ui.Text(c, "应用路径").FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c))
+					ui.Text(c, appPathLabel).FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c))
 					ui.Row(c.Key("row-openin-path")).Gap(Space2).AlignItems(ui.Center).Children(func() {
 						textFunc(
 							func(st *SettingsState) (string, bool) {
@@ -352,11 +359,12 @@ func renderOpenInAddApp(c *ui.Context, st *SettingsState, ps *openInPageState) {
 								st.mu.Unlock()
 							},
 							openInAppPathPlaceholder(),
-						).withWidth(settingsTextFieldWidth).render(c, st, setting{ID: "input-openin-path", Title: "应用路径"})
+						).withWidth(settingsTextFieldWidth).render(c, st, setting{ID: "input-openin-path", Title: appPathLabel})
 
 						// 复用系统的 mygo.Dialog.Open 选择 .app；对话框阻塞，放到后台，选完再由 UI 更新草稿。
+						chooseLabel := locale.T("setExtChooseEllipsis")
 						chooseBtn := ui.ButtonBase(c.Key("btn-openin-choose")).
-							Label("选择…").
+							Label(chooseLabel).
 							Padding(Space2, settingsCompactPadX).
 							Radius(RadiusSM).
 							Border(Hairline, ThemeBorder(c)).
@@ -393,7 +401,7 @@ func renderOpenInAddApp(c *ui.Context, st *SettingsState, ps *openInPageState) {
 							}()
 						}
 						chooseBtn.Children(func() {
-							ui.Text(c, "选择…").FontSize(uiFont(TypeFootnote)).TextColor(ThemePrimaryText(c))
+							ui.Text(c, chooseLabel).FontSize(uiFont(TypeFootnote)).TextColor(ThemePrimaryText(c))
 						})
 					})
 				})
@@ -406,8 +414,9 @@ func renderOpenInAddApp(c *ui.Context, st *SettingsState, ps *openInPageState) {
 				}
 
 				ui.Row(c.Key("row-openin-add-actions")).Gap(Space3).AlignItems(ui.Center).Children(func() {
+					addLabel := locale.T("commonAdd")
 					add := ui.ButtonBase(c.Key("btn-openin-add-confirm")).
-						Label("添加").
+						Label(addLabel).
 						Padding(Space2, Space4).
 						Radius(RadiusSM).
 						Background(ThemeAccent(c)).
@@ -427,7 +436,7 @@ func renderOpenInAddApp(c *ui.Context, st *SettingsState, ps *openInPageState) {
 						st.mu.Unlock()
 						if path == "" || !strings.HasSuffix(strings.ToLower(path), openInAppPathSuffix()) {
 							st.mu.Lock()
-							ps.err = "请填写 " + openInAppPathSuffix() + " 应用的完整路径"
+							ps.err = locale.T("setExtOpenInPathErr", "ext", openInAppPathSuffix())
 							st.mu.Unlock()
 						} else {
 							if name == "" {
@@ -459,11 +468,12 @@ func renderOpenInAddApp(c *ui.Context, st *SettingsState, ps *openInPageState) {
 						}
 					}
 					add.Children(func() {
-						ui.Text(c, "添加").FontSize(uiFont(TypeFootnote)).FontWeight(600).TextColor(ThemeOnAccent(c))
+						ui.Text(c, addLabel).FontSize(uiFont(TypeFootnote)).FontWeight(600).TextColor(ThemeOnAccent(c))
 					})
 
+					cancelLabel := locale.T("commonCancel")
 					cancel := ui.ButtonBase(c.Key("btn-openin-add-cancel")).
-						Label("取消").
+						Label(cancelLabel).
 						Padding(Space2, Space4).
 						Radius(RadiusSM).
 						Cursor(ui.CursorPointer)
@@ -483,7 +493,7 @@ func renderOpenInAddApp(c *ui.Context, st *SettingsState, ps *openInPageState) {
 						st.invalidate()
 					}
 					cancel.Children(func() {
-						ui.Text(c, "取消").FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c))
+						ui.Text(c, cancelLabel).FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c))
 					})
 				})
 			})
