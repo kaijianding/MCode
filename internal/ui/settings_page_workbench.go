@@ -40,9 +40,9 @@ func (l localizedNumberControl) reset(cfg *config.Config) {
 
 // advancedWorkbench 是工作台页的高级设置。
 var advancedWorkbench = settingsSection{
-	ID:        "advanced.workbench",
-	Title:     "高级",
-	TitleFunc: func(*SettingsState) string { return locale.T("setPageAdvanced") },
+	ID:       "advanced.workbench",
+	Title:    "高级",
+	TitleKey: "setPageAdvanced",
 	Rows: []setting{
 		{
 			ID:       "row-context-inject-budget",
@@ -67,9 +67,10 @@ var advancedWorkbench = settingsSection{
 }
 
 var pageWorkbench = settingsPage{
-	ID:    "workbench",
-	Title: "工作台",
-	Icon:  IconLayoutDashboard(),
+	ID:       "workbench",
+	Title:    "工作台",
+	TitleKey: "setCoreNavWorkbench",
+	Icon:     IconLayoutDashboard(),
 	Keywords: []string{
 		"workbench", "kanban", "board", "task", "tasks", "editor", "browser",
 		"preview", "console", "context", "knowledge", "inject", "injection",
@@ -80,13 +81,13 @@ var pageWorkbench = settingsPage{
 	},
 	Sections: []settingsSection{
 		{
-			ID: "workbench.instructions", Title: "全局指令", TitleFunc: func(*SettingsState) string { return locale.T("setPageWbSecInstructions") },
+			ID: "workbench.instructions", Title: "全局指令", TitleKey: "setPageWbSecInstructions",
 			Rows: []setting{{ID: "row-global-instructions", Title: "AGENTS.md", Aliases: []string{"全局指令", "全局提示词", "系统提示词", "AGENTS.md", "instructions", "prompt"}, Control: globalInstructionsControl{}}},
 		},
 		{
-			ID:        "workbench.context",
-			Title:     "项目文档",
-			TitleFunc: func(*SettingsState) string { return locale.T("setPageWbSecContext") },
+			ID:       "workbench.context",
+			Title:    "项目文档",
+			TitleKey: "setPageWbSecContext",
 			Rows: []setting{
 				{
 					ID:       "row-context-guidance",
@@ -104,9 +105,9 @@ var pageWorkbench = settingsPage{
 			},
 		},
 		{
-			ID:        "workbench.kanban",
-			Title:     "看板",
-			TitleFunc: func(*SettingsState) string { return locale.T("setPageWbSecKanban") },
+			ID:       "workbench.kanban",
+			Title:    "看板",
+			TitleKey: "setPageWbSecKanban",
 			Rows: []setting{
 				{
 					ID:       "row-kanban-default-view",
@@ -120,9 +121,9 @@ var pageWorkbench = settingsPage{
 			},
 		},
 		{
-			ID:        "workbench.execution",
-			Title:     "任务执行",
-			TitleFunc: func(*SettingsState) string { return locale.T("setPageWbSecExecution") },
+			ID:       "workbench.execution",
+			Title:    "任务执行",
+			TitleKey: "setPageWbSecExecution",
 			Rows: []setting{
 				{
 					ID:       "row-tasks-auto-merge-worktree",
@@ -171,9 +172,9 @@ var pageWorkbench = settingsPage{
 			},
 		},
 		{
-			ID:        "workbench.mcp",
-			Title:     "看板 MCP 工具",
-			TitleFunc: func(*SettingsState) string { return locale.T("setPageWbSecMCP") },
+			ID:       "workbench.mcp",
+			Title:    "看板 MCP 工具",
+			TitleKey: "setPageWbSecMCP",
 			Rows: []setting{
 				{
 					ID:       "row-kanban-mcp-tools",
@@ -191,9 +192,9 @@ var pageWorkbench = settingsPage{
 			},
 		},
 		{
-			ID:        "workbench.terminal",
-			Title:     "终端与预览",
-			TitleFunc: func(*SettingsState) string { return locale.T("setPageWbSecTerminal") },
+			ID:       "workbench.terminal",
+			Title:    "终端与预览",
+			TitleKey: "setPageWbSecTerminal",
 			Rows: []setting{
 				{
 					ID:       "row-terminal-shell",

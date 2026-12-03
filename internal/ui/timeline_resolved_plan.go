@@ -3,6 +3,8 @@ package mcodeui
 import (
 	"encoding/json"
 	"strings"
+
+	"mcode/internal/locale"
 )
 
 const planDecisionMessageKind = "plan_decision"
@@ -65,11 +67,11 @@ func attachPendingPlanItems(items []timelineItem, approvals []Approval, threadID
 func pendingPlanCardID(requestID string) string { return "pending-plan-" + requestID }
 
 func resolvedPlanExport(p resolvedPlan) string {
-	status := "已驳回"
+	status := locale.T("tlPlanRejected")
 	if p.Approved {
-		status = "已批准"
+		status = locale.T("tlPlanApproved")
 	}
-	text := "## 计划 · " + status + "\n\n" + p.Plan
+	text := "## " + status + "\n\n" + p.Plan
 	if !p.Approved && p.Feedback != "" {
 		text += "\n\n> " + strings.ReplaceAll(p.Feedback, "\n", "\n> ")
 	}

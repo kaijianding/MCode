@@ -5,14 +5,13 @@ import (
 
 	"mcode/internal/config"
 	"mcode/internal/git"
-	"mcode/internal/locale"
 )
 
 // advancedSourceControl 是版本控制的高级设置。
 var advancedSourceControl = settingsSection{
-	ID:        "advanced.sourceControl",
-	Title:     "版本控制高级",
-	TitleFunc: func(*SettingsState) string { return locale.T("setExtScSecAdvanced") },
+	ID:       "advanced.sourceControl",
+	Title:    "版本控制高级",
+	TitleKey: "setExtScSecAdvanced",
 	Rows: []setting{
 		{
 			ID:       "row-sc-init-submodules",
@@ -53,9 +52,10 @@ var advancedSourceControl = settingsSection{
 }
 
 var pageSourceControl = settingsPage{
-	ID:    "sourceControl",
-	Title: "版本与存储",
-	Icon:  IconGitBranch(),
+	ID:       "sourceControl",
+	Title:    "版本与存储",
+	TitleKey: "setCoreNavSourceControl",
+	Icon:     IconGitBranch(),
 	Keywords: []string{
 		"git", "commit", "titles", "text generation", "clone",
 		"repository", "repositories", "repo",
@@ -64,9 +64,9 @@ var pageSourceControl = settingsPage{
 	},
 	Sections: []settingsSection{
 		{
-			ID:        "sourceControl.commit",
-			Title:     "提交信息生成",
-			TitleFunc: func(*SettingsState) string { return locale.T("setExtScSecCommit") },
+			ID:       "sourceControl.commit",
+			Title:    "提交信息生成",
+			TitleKey: "setExtScSecCommit",
 			Rows: []setting{
 				{
 					ID:       "row-sc-generate-commit-msg",
@@ -122,9 +122,9 @@ var pageSourceControl = settingsPage{
 			},
 		},
 		{
-			ID:        "sourceControl.worktrees",
-			Title:     "工作区与工作树",
-			TitleFunc: func(*SettingsState) string { return locale.T("setExtScSecWorktrees") },
+			ID:       "sourceControl.worktrees",
+			Title:    "工作区与工作树",
+			TitleKey: "setExtScSecWorktrees",
 			Rows: []setting{
 				{
 					ID:       "row-sc-default-workspace-mode",
@@ -169,9 +169,9 @@ var pageSourceControl = settingsPage{
 			},
 		},
 		{
-			ID:        "sourceControl.toolbar",
-			Title:     "工具栏",
-			TitleFunc: func(*SettingsState) string { return locale.T("setExtScSecToolbar") },
+			ID:       "sourceControl.toolbar",
+			Title:    "工具栏",
+			TitleKey: "setExtScSecToolbar",
 			Rows: []setting{
 				{
 					ID:       "row-sc-show-change-badge",

@@ -36,7 +36,7 @@ func retryPiMagpieLoad(st *SettingsState) {
 var pageMagpie = settingsPage{
 	ID: "magpie", Title: "Magpie", Icon: IconNetwork(),
 	Sections: []settingsSection{
-		{ID: "sec-magpie-gateways", Title: "网关", TitleFunc: func(*SettingsState) string { return locale.T("setExtMagpieSecGateways") }, Rows: []setting{{ID: "row-magpie-gateways", Control: customFullWidth(func(c *ui.Context, st *SettingsState) {
+		{ID: "sec-magpie-gateways", Title: "网关", TitleKey: "setExtMagpieSecGateways", Rows: []setting{{ID: "row-magpie-gateways", Control: customFullWidth(func(c *ui.Context, st *SettingsState) {
 			connected, known := magpieConnected(st)
 			if !known {
 				_, _, _, errText, _ := magpieEndpointsFor(st, "pi")
@@ -107,12 +107,12 @@ var pageMagpie = settingsPage{
 			}
 			return ""
 		}, "magpie-personas")}}},
-		{ID: "sec-magpie-agents", Title: "智能体路由", TitleFunc: func(*SettingsState) string { return locale.T("setExtMagpieSecAgents") }, Visible: magpiePageHasInstalledAgents, Rows: []setting{
+		{ID: "sec-magpie-agents", Title: "智能体路由", TitleKey: "setExtMagpieSecAgents", Visible: magpiePageHasInstalledAgents, Rows: []setting{
 			magpieAgentRouteRow("claude"),
 			magpieAgentRouteRow("codex"),
 			magpieAgentRouteRow("pi"),
 		}},
-		{ID: "sec-magpie-models", Title: "模型矩阵", TitleFunc: func(*SettingsState) string { return locale.T("setExtMagpieSecModels") }, Visible: magpiePageHasInstalledAgents, Rows: []setting{
+		{ID: "sec-magpie-models", Title: "模型矩阵", TitleKey: "setExtMagpieSecModels", Visible: magpiePageHasInstalledAgents, Rows: []setting{
 			{ID: "row-magpie-model-matrix", Control: customFullWidth(renderMagpieModelMatrix)},
 		}},
 	},

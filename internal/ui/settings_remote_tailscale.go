@@ -399,9 +399,9 @@ var remoteTailscaleWhoisSection = settingsSection{
 
 // remoteTailscaleNodeSection 是节点名称与重置节点；服务没跑时重置按钮不可用。
 var remoteTailscaleNodeSection = settingsSection{
-	ID:        "remote.tailscale-node",
-	Title:     "Tailscale 节点",
-	TitleFunc: func(*SettingsState) string { return locale.T("setPageRemoteTSNodeSec") },
+	ID:       "remote.tailscale-node",
+	Title:    "Tailscale 节点",
+	TitleKey: "setPageRemoteTSNodeSec",
 	Rows: []setting{
 		{
 			ID:       "row-remote-tailscale-hostname",

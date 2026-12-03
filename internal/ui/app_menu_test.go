@@ -12,14 +12,14 @@ import (
 // Nowledge 后端保留「记忆 (Nowledge)」，没有 client 时也保持原文案。
 func TestMemoryEntryLabelFollowsBackend(t *testing.T) {
 	fake := NewFakeClient()
-	if got := memoryEntryLabel(fake); got != memoryEntryLabelDefault {
-		t.Fatalf("Nowledge 后端的记忆入口文案为 %q，期望 %q", got, memoryEntryLabelDefault)
+	if got := memoryEntryLabel(fake); got != memoryEntryLabelDefault() {
+		t.Fatalf("Nowledge 后端的记忆入口文案为 %q，期望 %q", got, memoryEntryLabelDefault())
 	}
 	fake.memoryBackend = "local"
-	if got := memoryEntryLabel(fake); got != memoryEntryLabelLocal {
-		t.Fatalf("本地后端的记忆入口文案为 %q，期望 %q", got, memoryEntryLabelLocal)
+	if got := memoryEntryLabel(fake); got != memoryEntryLabelLocal() {
+		t.Fatalf("本地后端的记忆入口文案为 %q，期望 %q", got, memoryEntryLabelLocal())
 	}
-	if got := memoryEntryLabel(nil); got != memoryEntryLabelDefault {
+	if got := memoryEntryLabel(nil); got != memoryEntryLabelDefault() {
 		t.Fatalf("没有 client 时应保持原文案，得到 %q", got)
 	}
 }

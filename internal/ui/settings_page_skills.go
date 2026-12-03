@@ -356,9 +356,9 @@ func getSkillsSearchText(st *SettingsState) *string {
 }
 
 var sectionSkills = settingsSection{
-	ID:        "skills.list",
-	Title:     "技能",
-	TitleFunc: func(*SettingsState) string { return locale.T("setExtTabSkills") },
+	ID:       "skills.list",
+	Title:    "技能",
+	TitleKey: "setExtTabSkills",
 	Rows: []setting{{
 		ID:      "block-skills",
 		Aliases: []string{"skill", "启用", "停用", "项目", "全局", "外部", "插件", "SKILL.md", "领域规则", "工作流", "提示词", "斜杠命令", "Claude", "Codex", "Cursor", "Antigravity", "自动发现", "搜索", "目录"},
@@ -524,7 +524,7 @@ func renderSkillsContent(c *ui.Context, st *SettingsState) {
 					if len(filteredGlobal) > 0 {
 						renderSkillList(c, st, page, "global", "", locale.T("setExtScopeGlobal"), filteredGlobal)
 					}
-				}).Label("设置卡片 skills.list")
+				}).Label(locale.T("setCoreSectionCard", "key", "skills.list"))
 			})
 		}
 

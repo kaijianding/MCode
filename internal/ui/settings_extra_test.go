@@ -495,7 +495,7 @@ func TestSettingsExtra_ShortcutReservedOverride(t *testing.T) {
 
 	clickShortcutControl(t, tt, "快捷键 Git：本轮改动")
 	tt.Type("Cmd+Q")
-	waitFor(t, tt, func() bool { return tt.HasText(shortcutReservedMessage) })
+	waitFor(t, tt, func() bool { return tt.HasText(shortcutReservedMessage()) })
 
 	cfg, err := config.Load(dataDir)
 	if err != nil {

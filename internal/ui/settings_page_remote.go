@@ -20,13 +20,14 @@ func remoteServiceRunning(status RemoteStatus) bool {
 var pageRemote = settingsPage{
 	ID:       "remote",
 	Title:    "远程控制",
+	TitleKey: "setCoreNavRemote",
 	Icon:     IconSmartphone(),
 	Keywords: []string{"remote", "mobile", "phone", "kanban", "pair", "qr", "qrcode", "lan", "device", "tls", "https", "cert", "domain", "token", "tailscale", "push", "远程", "手机", "看板", "移动端", "配对", "二维码", "局域网", "设备", "撤销", "重启", "端口", "入口", "证书", "域名", "令牌", "推送", "通知"},
 	Load:     remotePageLoad,
 	Sections: []settingsSection{
-		{ID: "remote.status", Title: "服务状态", TitleFunc: func(*SettingsState) string { return locale.T("setPageRemoteSecStatus") }, Rows: append(append([]setting{}, remoteStatusSection.Rows...), remoteErrorSection.Rows...)},
-		{ID: "remote.devices", Title: "设备", TitleFunc: func(*SettingsState) string { return locale.T("setPageRemoteSecDevices") }, Rows: append(append(append([]setting{}, remotePairSection.Rows...), remotePairingSection.Rows...), remoteDeviceListSection.Rows...)},
-		{ID: "remote.network", Title: "网络", TitleFunc: func(*SettingsState) string { return locale.T("setPageRemoteSecNetwork") }, Rows: append(append([]setting{}, remoteLANSettingsSection.Rows...), remotePortsSection.Rows...)},
+		{ID: "remote.status", Title: "服务状态", TitleKey: "setPageRemoteSecStatus", Rows: append(append([]setting{}, remoteStatusSection.Rows...), remoteErrorSection.Rows...)},
+		{ID: "remote.devices", Title: "设备", TitleKey: "setPageRemoteSecDevices", Rows: append(append(append([]setting{}, remotePairSection.Rows...), remotePairingSection.Rows...), remoteDeviceListSection.Rows...)},
+		{ID: "remote.network", Title: "网络", TitleKey: "setPageRemoteSecNetwork", Rows: append(append([]setting{}, remoteLANSettingsSection.Rows...), remotePortsSection.Rows...)},
 		remoteTailscaleSection,
 		remoteTLSSection,
 		remotePushSection,
@@ -39,9 +40,9 @@ func init() {
 
 // remoteStatusSection 是服务开关与运行状态；重启服务放在状态行里，只在运行中可用。
 var remoteStatusSection = settingsSection{
-	ID:        "remote.status",
-	Title:     "服务状态",
-	TitleFunc: func(*SettingsState) string { return locale.T("setPageRemoteSecStatus") },
+	ID:       "remote.status",
+	Title:    "服务状态",
+	TitleKey: "setPageRemoteSecStatus",
 	Rows: []setting{
 		{
 			ID:       "row-remote-enabled",
@@ -86,9 +87,9 @@ var remoteErrorSection = settingsSection{
 
 // remotePairSection 是配对新设备的入口。
 var remotePairSection = settingsSection{
-	ID:        "remote.devices",
-	Title:     "连接设备",
-	TitleFunc: func(*SettingsState) string { return locale.T("setPageRemoteSecConnect") },
+	ID:       "remote.devices",
+	Title:    "连接设备",
+	TitleKey: "setPageRemoteSecConnect",
 	Rows: []setting{{
 		ID:       "row-remote-pair",
 		TitleKey: "setPageRemoteAddDevice",
@@ -111,9 +112,9 @@ func remotePairStatus(st *SettingsState, _ bool) string {
 
 // remotePairingSection 是配对进行中的卡片：二维码、配对码、入口切换与操作按钮。
 var remotePairingSection = settingsSection{
-	ID:        "remote.pairing",
-	Title:     "配对码",
-	TitleFunc: func(*SettingsState) string { return locale.T("setPageRemoteSecPairing") },
+	ID:       "remote.pairing",
+	Title:    "配对码",
+	TitleKey: "setPageRemoteSecPairing",
 	Rows: []setting{{
 		Visible: remotePairingVisible,
 		ID:      "row-remote-pairing",
@@ -125,9 +126,9 @@ var remotePairingSection = settingsSection{
 
 // remoteDeviceListSection 是已授权设备列表，空态与错误态也画在同一行里。
 var remoteDeviceListSection = settingsSection{
-	ID:        "remote.device-list",
-	Title:     "已授权设备",
-	TitleFunc: func(*SettingsState) string { return locale.T("setPageRemoteSecAuthDevices") },
+	ID:       "remote.device-list",
+	Title:    "已授权设备",
+	TitleKey: "setPageRemoteSecAuthDevices",
 	Rows: []setting{{
 		ID:      "row-remote-devices",
 		Title:   "",
@@ -138,9 +139,9 @@ var remoteDeviceListSection = settingsSection{
 
 // remoteLANSettingsSection 是局域网入口地址，只在服务运行时出现。
 var remoteLANSettingsSection = settingsSection{
-	ID:        "remote.network",
-	Title:     "局域网访问",
-	TitleFunc: func(*SettingsState) string { return locale.T("setPageRemoteSecLAN") },
+	ID:       "remote.network",
+	Title:    "局域网访问",
+	TitleKey: "setPageRemoteSecLAN",
 	Rows: []setting{{
 		Visible:  remoteRunningState,
 		ID:       "row-remote-entry",
@@ -153,10 +154,10 @@ var remoteLANSettingsSection = settingsSection{
 
 // remotePushSection 是手机推送开关与订阅数，只在服务运行时出现。
 var remotePushSection = settingsSection{
-	ID:        "remote.push",
-	Title:     "手机推送",
-	TitleFunc: func(*SettingsState) string { return locale.T("setPageRemoteSecPush") },
-	Visible:   func(st *SettingsState) bool { return remoteRunningState(st) },
+	ID:       "remote.push",
+	Title:    "手机推送",
+	TitleKey: "setPageRemoteSecPush",
+	Visible:  func(st *SettingsState) bool { return remoteRunningState(st) },
 	Rows: []setting{
 		{
 			ID:       "row-remote-push-enabled",
@@ -176,9 +177,9 @@ var remotePushSection = settingsSection{
 
 // remotePortsSection 是监听端口与额外允许的访问域名；改动后要重启服务才生效。
 var remotePortsSection = settingsSection{
-	ID:        "remote.ports",
-	Title:     "网络端口与域名",
-	TitleFunc: func(*SettingsState) string { return locale.T("setPageRemoteSecPorts") },
+	ID:       "remote.ports",
+	Title:    "网络端口与域名",
+	TitleKey: "setPageRemoteSecPorts",
 	Rows: []setting{
 		{
 			ID:       "row-remote-port",

@@ -1329,7 +1329,7 @@ func TestProviders_QuotaRefreshFailureAndRecovery(t *testing.T) {
 			if !reflect.DeepEqual(quota, oldQuota) {
 				t.Fatalf("刷新失败应保留完整旧窗口，got %+v, want %+v", quota, oldQuota)
 			}
-			if !tt.HasText("旧额度窗口") || !tt.HasText("37%") || !tt.HasText(usageStaleSuffix) {
+			if !tt.HasText("旧额度窗口") || !tt.HasText("37%") || !tt.HasText(usageStaleSuffix()) {
 				t.Fatalf("刷新失败应同时展示旧额度与过期标记，texts: %q", tt.Texts())
 			}
 
@@ -1348,7 +1348,7 @@ func TestProviders_QuotaRefreshFailureAndRecovery(t *testing.T) {
 			st.mu.Lock()
 			errText := st.providerRows.quotaErr[tc.id]
 			st.mu.Unlock()
-			if errText != "" || tt.HasText("加载额度失败: 额度服务暂时不可用") || tt.HasText(usageStaleSuffix) || tt.HasText("旧额度窗口") {
+			if errText != "" || tt.HasText("加载额度失败: 额度服务暂时不可用") || tt.HasText(usageStaleSuffix()) || tt.HasText("旧额度窗口") {
 				t.Fatalf("刷新恢复后应清除错误、旧额度与过期标记，quotaErr=%q, texts: %q", errText, tt.Texts())
 			}
 		})
@@ -1369,7 +1369,7 @@ func TestProviders_QuotaInitialFailureShowsError(t *testing.T) {
 			st.mu.Lock()
 			quota := st.providerRows.quota[id]
 			st.mu.Unlock()
-			if len(quota) != 0 || tt.HasText("0%") || tt.HasText(usageStaleSuffix) {
+			if len(quota) != 0 || tt.HasText("0%") || tt.HasText(usageStaleSuffix()) {
 				t.Fatalf("无旧数据时不应伪造额度或过期标记，quota=%+v, texts: %q", quota, tt.Texts())
 			}
 		})
@@ -1390,8 +1390,8 @@ func TestProviders_DirectQuotaReadAtStale(t *testing.T) {
 			}
 			tt, _ := openProvidersPageTest(t, fake)
 			clickProviderDetailTabForTest(t, tt, id, "账号与额度")
-			waitFor(t, tt, func() bool { return tt.HasText("过期窗口") && tt.HasText(usageStaleSuffix) })
-			if count := strings.Count(strings.Join(tt.Texts(), "\n"), usageStaleSuffix); count != 1 {
+			waitFor(t, tt, func() bool { return tt.HasText("过期窗口") && tt.HasText(usageStaleSuffix()) })
+			if count := strings.Count(strings.Join(tt.Texts(), "\n"), usageStaleSuffix()); count != 1 {
 				t.Fatalf("仅过期窗口应带标记，got %d, texts: %q", count, tt.Texts())
 			}
 			if !tt.HasText("43%") || !tt.HasText("21%") || !tt.HasText("9%") {

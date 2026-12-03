@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo"
+	"mcode/internal/locale"
 	"mcode/internal/procattr"
 )
 
@@ -19,11 +20,12 @@ func providerInstallScript(goos, cmd string) string {
 		return "#!/bin/zsh -l\n" + cmd + "\n"
 	}
 	if strings.HasPrefix(strings.TrimSpace(cmd), "npm ") || strings.TrimSpace(cmd) == "npm" {
+		needNode := strings.ReplaceAll(locale.T("miscOnboardingNeedNode"), "'", "''")
 		return `if (-not (Get-Command npm -ErrorAction SilentlyContinue)) {
     winget install -e --id OpenJS.NodeJS.LTS --accept-source-agreements --accept-package-agreements
     $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User') + ';' + $env:Path
     if (-not (Get-Command npm -ErrorAction SilentlyContinue)) {
-        Write-Host '需要先安装 Node.js：https://nodejs.org'
+        Write-Host '` + needNode + `'
         exit 1
     }
 }
@@ -44,7 +46,7 @@ func launchProviderTerminalAction(st *SettingsState, id, action string) {
 		if st.providerRows.updateMsg == nil {
 			st.providerRows.updateMsg = make(map[string]string)
 		}
-		st.providerRows.updateMsg[id] = "打开终端失败：" + err.Error()
+		st.providerRows.updateMsg[id] = locale.T("sideTermOpenFailedErr", "err", err.Error())
 		st.mu.Unlock()
 		st.invalidate()
 	}

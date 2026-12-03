@@ -41,9 +41,9 @@ func memoryBackendNmem(st *SettingsState) bool {
 // 记忆设置供记忆页和扩展页组装。
 var nowledgeSections = []settingsSection{
 	{
-		ID:        "nowledge.memory",
-		Title:     "记忆",
-		TitleFunc: func(*SettingsState) string { return locale.T("setExtTabMemory") },
+		ID:       "nowledge.memory",
+		Title:    "记忆",
+		TitleKey: "setExtTabMemory",
 		Rows: []setting{
 			{
 				ID:       "row-memory-backend",
@@ -91,10 +91,10 @@ var nowledgeSections = []settingsSection{
 	{
 		// 列表是运行时长出来的数据，只能用 custom 整块画。标题只写在节上，行里不再重复；
 		// 没有行标题的 custom 行由控件铺满整行。
-		ID:        "nowledge.spaces",
-		Title:     "项目记忆空间",
-		TitleFunc: func(*SettingsState) string { return locale.T("setExtMemorySecSpaces") },
-		Visible:   memoryBackendNmem,
+		ID:       "nowledge.spaces",
+		Title:    "项目记忆空间",
+		TitleKey: "setExtMemorySecSpaces",
+		Visible:  memoryBackendNmem,
 		Rows: []setting{{
 			ID:      "row-nowledge-project-spaces",
 			Aliases: []string{"记忆空间", "项目", "项目记忆空间"},
@@ -106,6 +106,7 @@ var nowledgeSections = []settingsSection{
 var pageNowledge = settingsPage{
 	ID:       "nowledge",
 	Title:    "记忆",
+	TitleKey: "setExtTabMemory",
 	Icon:     IconBrain(),
 	Keywords: []string{"nowledge", "nmem", "memory", "working memory", "threads", "sync", "记忆", "上下文", "记忆高级", "高级设置"},
 }
@@ -170,7 +171,7 @@ func (n nowledgeBudgetControl) reset(cfg *config.Config) {
 var advancedMemory = settingsSection{
 	ID:        "advanced.memory",
 	Title:     "高级设置",
-	TitleFunc: func(*SettingsState) string { return locale.T("setExtMemorySecAdvanced") },
+	TitleKey:  "setExtMemorySecAdvanced",
 	Collapsed: true,
 	Rows: []setting{
 		{

@@ -3,7 +3,6 @@ package mcodeui
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"html"
 	"os"
 	"path/filepath"
@@ -41,7 +40,7 @@ func threadExportFileName(title string, ext string) string {
 	}
 	name = strings.TrimSpace(name)
 	if name == "" {
-		name = "mcode-会话"
+		name = locale.T("tlExportDefaultFilename")
 	}
 	return name + ext
 }
@@ -55,9 +54,9 @@ func threadExportTime(t time.Time) string {
 func threadExportRoleHeading(role string) string {
 	switch role {
 	case "user":
-		return "## 用户"
+		return "## " + locale.T("tlRoleUser")
 	case "assistant":
-		return "## 助手"
+		return "## " + locale.T("tlRoleAssistant")
 	default:
 		return "## " + role
 	}
@@ -100,7 +99,7 @@ func threadExportDetailsBlock(text string) string {
 	if !strings.HasSuffix(body, "\n") {
 		body += "\n"
 	}
-	return "<details><summary>工具/推理</summary>\n\n" + fence + "\n" + body + fence + "\n\n</details>"
+	return "<details><summary>" + locale.T("tlExportToolReasoning") + "</summary>\n\n" + fence + "\n" + body + fence + "\n\n</details>"
 }
 
 // threadExportMediaLabel 给出附件的展示名，优先名称，其次 MIME。
@@ -111,7 +110,7 @@ func threadExportMediaLabel(media MessageMedia) string {
 	if media.MimeType != "" {
 		return media.MimeType
 	}
-	return "未命名附件"
+	return locale.T("tlExportUnnamedAttachment")
 }
 
 // threadExportMessageSection 渲染单条消息的小节（标题、正文、附件列表）。
@@ -133,7 +132,7 @@ func threadExportMessageSection(m Message) string {
 	if len(m.Media) > 0 {
 		lines := make([]string, 0, len(m.Media))
 		for _, media := range m.Media {
-			lines = append(lines, "- 附件："+threadExportMediaLabel(media))
+			lines = append(lines, locale.T("tlExportMetaAttachment", "name", threadExportMediaLabel(media)))
 		}
 		parts = append(parts, strings.Join(lines, "\n"))
 	}
@@ -168,11 +167,11 @@ func threadExportHeader(t Thread, exportedAt time.Time) string {
 	var b strings.Builder
 	b.WriteString("# " + t.Title + "\n\n")
 	meta := []string{
-		"- 会话 ID：" + t.ID,
+		locale.T("tlExportMetaChatID", "id", t.ID),
 		"- Provider：" + t.Provider,
 		"- Model：" + t.Model,
-		"- 更新时间：" + threadExportTime(t.UpdatedAt),
-		"- 导出时间：" + threadExportTime(exportedAt),
+		locale.T("tlExportMetaUpdatedAt", "time", threadExportTime(t.UpdatedAt)),
+		locale.T("tlExportMetaExportedAt", "time", threadExportTime(exportedAt)),
 	}
 	b.WriteString(strings.Join(meta, "\n"))
 	b.WriteString("\n")
@@ -194,8 +193,10 @@ const (
 	threadExportLevelMax = 4
 )
 
-// threadExportDegradeNote 是超预算导出时追加在元信息后的降级说明行。
-const threadExportDegradeNote = "> 本会话过长，导出已自动降级：工具输出截断 → 丢弃终端输出 → 工具调用折叠成计数 → 思考只保留头尾，较早回合先降级。\n"
+// threadExportDegradeNote 返回超预算导出时追加在元信息后的降级说明行。
+func threadExportDegradeNote() string {
+	return locale.T("tlExportDegradeNote") + "\n"
+}
 
 // threadExportIsTerminalOutput 判断消息是不是终端命令输出（bash / shell 一类工具的结果），
 // 这类内容体量最大、可读价值最低，降级等级 2 时整条丢弃。
@@ -219,7 +220,7 @@ func threadExportTruncateText(text string, limit int) string {
 	if len(runes) <= limit {
 		return text
 	}
-	return string(runes[:limit]) + "\n…（已截断）"
+	return string(runes[:limit]) + "\n" + locale.T("tlExportTruncated")
 }
 
 // threadExportKeepHeadAndTail 只保留正文头尾各 keep 个字符，中间折叠成一行说明；
@@ -234,7 +235,7 @@ func threadExportKeepHeadAndTail(text string, keep int) string {
 	}
 	head := string(runes[:keep])
 	tail := string(runes[len(runes)-keep:])
-	return head + "\n…（已省略中间内容）…\n" + tail
+	return head + "\n" + locale.T("tlExportMiddleOmitted") + "\n" + tail
 }
 
 // threadExportIsReasoning 判断消息是不是模型的思考内容（推理过程）。
@@ -347,16 +348,14 @@ func buildThreadExportMarkdownBudgeted(t Thread, msgs []Message, exportedAt time
 	levels := threadExportLevels(msgs, budget)
 	var b strings.Builder
 	b.WriteString(threadExportHeader(t, exportedAt))
-	b.WriteString(threadExportDegradeNote)
+	b.WriteString(threadExportDegradeNote())
 
 	omitted := 0
 	flushOmitted := func() {
 		if omitted == 0 {
 			return
 		}
-		b.WriteString("\n> 已省略 ")
-		b.WriteString(fmt.Sprintf("%d", omitted))
-		b.WriteString(" 条工具调用记录\n")
+		b.WriteString("\n" + locale.T("tlExportOmittedToolCalls", "n", omitted) + "\n")
 		omitted = 0
 	}
 	for i, m := range msgs {
@@ -385,7 +384,7 @@ func buildThreadExportMarkdownBudgeted(t Thread, msgs []Message, exportedAt time
 	if runes := []rune(out); len(runes) > budget {
 		// 极端情况下（正文本身就超预算）只能硬截断，仍要守住预算：
 		// 截断标记的长度也算在预算里，预算太小时干脆不留标记。
-		marker := "\n…（已按长度预算截断）\n"
+		marker := "\n" + locale.T("tlExportBudgetTruncated") + "\n"
 		keep := budget - len([]rune(marker))
 		if keep < 0 {
 			keep = 0

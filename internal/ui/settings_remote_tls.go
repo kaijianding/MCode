@@ -35,10 +35,10 @@ const modalDragRemoteTLSRemove = "modal-drag-remote-tls-remove"
 // TLSListen 为空即后端约定的「不启用 HTTPS」，界面上必须有显式开关，
 // 否则改端口会隐式开启监听，用户也没地方关闭。
 var remoteTLSSection = settingsSection{
-	ID:        "remote.tls",
-	Title:     "自定义域名 HTTPS",
-	TitleFunc: func(*SettingsState) string { return locale.T("setPageRemoteTLSSec") },
-	Visible:   remoteTLSVisible,
+	ID:       "remote.tls",
+	Title:    "自定义域名 HTTPS",
+	TitleKey: "setPageRemoteTLSSec",
+	Visible:  remoteTLSVisible,
 	Rows: []setting{
 		{
 			ID:       "row-remote-tls-enabled",

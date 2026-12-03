@@ -17,9 +17,10 @@ const (
 )
 
 var pageExtensions = settingsPage{
-	ID:    "extensions",
-	Title: "扩展",
-	Icon:  IconSparkles(),
+	ID:       "extensions",
+	Title:    "扩展",
+	TitleKey: "setCoreNavExtensions",
+	Icon:     IconSparkles(),
 	Keywords: []string{
 		"skills", "skill.md", "prompts", "rules", "instructions", "custom skills", "workflows", "技能",
 		"mcp", "model context protocol", "servers", "tools", "connect", "integrations", "github", "playwright", "notion", "linear", "slack", "figma", "supabase", "stripe", "resend", "email", "context7", "sentry", "postgres", "browser", "netlify", "deploy", "hosting",

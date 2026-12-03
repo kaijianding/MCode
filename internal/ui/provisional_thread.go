@@ -3,6 +3,8 @@ package mcodeui
 import (
 	"context"
 	"strings"
+
+	"mcode/internal/locale"
 )
 
 // provisionalRetain 合并同一会话的转正请求，发送前也等待 Worktree 迁入完成。
@@ -84,7 +86,7 @@ func (s *chatState) prepareProvisionalSend(threadID string) error {
 
 func (s *chatState) createProvisionalThread(projectID string, worktree bool) {
 	if projectID == "" {
-		s.setToast("新建会话失败: 项目不能为空")
+		s.setToast(locale.T("cmpErrNewChatProjectEmpty"))
 		return
 	}
 	s.mu.Lock()
@@ -107,14 +109,14 @@ func (s *chatState) createProvisionalThread(projectID string, worktree bool) {
 		ctx := context.Background()
 		id, err := s.client.CreateThreadWithOptions(ctx, projectID, opts)
 		if err != nil {
-			s.setToast("新建会话失败: " + err.Error())
+			s.setToast(locale.T("cmpErrNewChatFailed", "err", err.Error()))
 			return
 		}
 		if err := s.refreshProjectThreads(ctx, projectID); err != nil {
 			if releaseErr := s.client.ReleaseProvisionalThread(id); releaseErr != nil {
-				s.setToast("释放临时会话失败: " + releaseErr.Error())
+				s.setToast(locale.T("cmpErrReleaseProvisionalFailed", "err", releaseErr.Error()))
 			} else {
-				s.setToast("获取会话列表失败: " + err.Error())
+				s.setToast(locale.T("cmpErrFetchChats", "err", err.Error()))
 			}
 			return
 		}
@@ -178,14 +180,14 @@ func (s *chatState) finishRetainProvisional(threadID string, op *provisionalReta
 	s.mu.Unlock()
 	if worktree {
 		if moveErr := s.client.MoveToWorktree(context.Background(), threadID, "", false); moveErr != nil {
-			s.setToast("Worktree 创建失败：" + moveErr.Error())
+			s.setToast(locale.T("cmpErrWorktreeCreateFailed", "err", moveErr.Error()))
 		} else {
 			s.gitChanged(threadID)
 		}
 	}
 	close(op.done)
 	if err != nil {
-		s.setToast("保留会话失败: " + err.Error())
+		s.setToast(locale.T("cmpErrRetainChatFailed", "err", err.Error()))
 	}
 	s.invalidate()
 	return err
@@ -251,7 +253,7 @@ func (s *chatState) demoteEmptyThread(threadID string) {
 
 	demoted, err := s.client.DemoteEmptyThread(threadID)
 	if err != nil {
-		s.setToast("退回临时会话失败: " + err.Error())
+		s.setToast(locale.T("cmpErrDemoteChatFailed", "err", err.Error()))
 		return
 	}
 	if !demoted {
@@ -315,7 +317,7 @@ func (s *chatState) releaseEmptyProvisionalLocked(threadID, text string, atts []
 	}
 	go func() {
 		if err := s.client.ReleaseProvisionalThread(threadID); err != nil {
-			s.setToast("释放临时会话失败: " + err.Error())
+			s.setToast(locale.T("cmpErrReleaseProvisionalFailed", "err", err.Error()))
 		}
 	}()
 }

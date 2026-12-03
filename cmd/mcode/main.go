@@ -153,7 +153,7 @@ func main() {
 	// 写入 crash.log。放在最前面注册，保证它最后执行，也能接住其他 defer 里的 panic。
 	defer func() {
 		if r := recover(); r != nil {
-			msg := fmt.Sprintf("MCode 崩溃：%v\n%s", r, debug.Stack())
+			msg := locale.T("miscAppCrash", "err", fmt.Sprintf("%v", r), "stack", string(debug.Stack()))
 			log.Print(msg)
 			showFatal(msg)
 			panic(r)
@@ -207,7 +207,7 @@ func main() {
 		*dataFlag = pendingDir
 	}
 	if err := datadir.Export(*dataFlag, pinned); err != nil {
-		fatalExit("设置数据目录环境变量失败: %v", err)
+		fatalExit("%s", locale.T("miscSetDataDirEnvFailed", "err", err.Error()))
 	}
 	// 先确定数据目录再预热，避免登录环境缓存尚未同步的 MCODE_DATA。
 	go func() { _ = loginenv.Environ() }()

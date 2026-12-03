@@ -834,9 +834,9 @@ func renderAgyAccountsSection(c *ui.Context, st *SettingsState) {
 
 // agyLoginSection 是「添加账号」卡片：浏览器一键登录入口。
 var agyLoginSection = settingsSection{
-	ID:        "sec-agy-login",
-	Title:     "添加账号",
-	TitleFunc: func(*SettingsState) string { return locale.T("setExtAgySecAddAccount") },
+	ID:       "sec-agy-login",
+	Title:    "添加账号",
+	TitleKey: "setExtAgySecAddAccount",
 	Rows: []setting{{
 		ID:       "row-agy-browser-login",
 		TitleKey: "setExtAgyBrowserAuthLogin",
@@ -958,9 +958,9 @@ func agyClipboardCopied(st *SettingsState, key string) bool {
 
 // agyStrategySection 是调度策略分节。
 var agyStrategySection = settingsSection{
-	ID:        "sec-agy-strategy",
-	Title:     "调度策略",
-	TitleFunc: func(*SettingsState) string { return locale.T("setExtAgySecStrategy") },
+	ID:       "sec-agy-strategy",
+	Title:    "调度策略",
+	TitleKey: "setExtAgySecStrategy",
 	Rows: []setting{{
 		ID:       "sec-agy-routing-strategy",
 		TitleKey: "setExtAgySecStrategy",
@@ -971,9 +971,9 @@ var agyStrategySection = settingsSection{
 
 // agyAffinitySection 是会话保持模式分节。
 var agyAffinitySection = settingsSection{
-	ID:        "sec-agy-affinity",
-	Title:     "会话保持模式",
-	TitleFunc: func(*SettingsState) string { return locale.T("setExtAgySecAffinity") },
+	ID:       "sec-agy-affinity",
+	Title:    "会话保持模式",
+	TitleKey: "setExtAgySecAffinity",
 	Rows: []setting{{
 		ID:       "sec-agy-routing-affinity",
 		TitleKey: "setExtAgySecAffinity",
@@ -984,9 +984,9 @@ var agyAffinitySection = settingsSection{
 
 // agyRoutingSection 是「调度」卡：配置保存失败的原因挂在对应开关行下方。
 var agyRoutingSection = settingsSection{
-	ID:        "sec-agy-routing",
-	Title:     "调度",
-	TitleFunc: func(*SettingsState) string { return locale.T("setExtAgySecRouting") },
+	ID:       "sec-agy-routing",
+	Title:    "调度",
+	TitleKey: "setExtAgySecRouting",
 	Rows: []setting{
 		{
 			ID:       "sec-agy-routing-sink",

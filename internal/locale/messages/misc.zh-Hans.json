@@ -14,6 +14,7 @@
   "miscAlertSessionFailed": "会话出错",
   "miscAlertStalledDetail": "已 {minutes, number, ::group-off} 分钟没有新进展",
   "miscAlertStalledTitle": "会话可能卡住了",
+  "miscAppCrash": "MCode 崩溃：{err}\n{stack}",
   "miscApprovalPendingReason": "存在待处理的审批请求",
   "miscArtifactAll": "全部",
   "miscArtifactCopiedURL": "已复制地址",
@@ -271,6 +272,7 @@
   "miscSend": "发送",
   "miscSendNow": "立即发送",
   "miscSendToChat": "发送到对话",
+  "miscSetDataDirEnvFailed": "设置数据目录环境变量失败: {err}",
   "miscShowMermaidDiagram": "显示 Mermaid 图表",
   "miscShowMermaidSource": "显示 Mermaid 源码",
   "miscSidePaneArtifacts": "作品",
@@ -298,11 +300,13 @@
   "miscTableExpandLabel": "展开表格",
   "miscTableExpandTooltip": "在浮窗中查看表格",
   "miscTableTitle": "表格",
+  "miscTerminalCmdPrompt": "命令提示符",
   "miscTierModelLinePrefix": "{name}档位：",
   "miscToolOutputLines": "共 {count, number, ::group-off} 行",
   "miscTooltipBee": "子代理: {model}",
   "miscTooltipBeeTiersHeader": "子代理档位另配模型：",
   "miscTooltipModel": "模型: {model}",
   "miscUntitledChat": "未命名会话",
-  "miscUpdateAndRestart": "更新并重启"
+  "miscUpdateAndRestart": "更新并重启",
+  "miscUsageStaleSuffix": "(数据可能已过期)"
 }

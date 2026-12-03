@@ -29,12 +29,13 @@ type sidePane struct {
 	// 开关入口的注册信息：快捷键/菜单动作 id（与 shortcuts.go 一致）、菜单与命令面板的
 	// 展示文案，以及真正的开关函数。root.go 的快捷键分发、app_menu.go 与 palette.go 的
 	// 条目都由这些字段生成，不再各写一遍。
-	actionID     string
-	toggle       func(s *chatState)
-	menuLabel    string
-	menuAccel    string
-	paletteID    string
-	paletteTitle string
+	actionID        string
+	toggle          func(s *chatState)
+	menuLabel       string
+	menuAccel       string
+	paletteID       string
+	paletteTitle    string
+	paletteTitleKey string
 
 	// requiresOpenArtifact 为 true 时，面板只在 OpenArtifact 启用时可见。
 	requiresOpenArtifact bool
@@ -65,7 +66,7 @@ func init() {
 			id: sidePaneGitID, title: "Git", titleKey: "miscSidePaneGit", splitKey: "chat-inspector-split",
 			render: renderGitPane, actionID: "toggle-git-pane", toggle: toggleGitPane,
 			menuLabel: "显示/隐藏 Git", menuAccel: "Shift+CmdOrCtrl+G",
-			paletteID: "cmd-toggle-git-pane", paletteTitle: "显示/隐藏 Git 面板",
+			paletteID: "cmd-toggle-git-pane", paletteTitle: "显示/隐藏 Git 面板", paletteTitleKey: "sidePalToggleGitPane",
 		},
 		{
 			id: sidePaneArtifactsID, title: "作品", titleKey: "miscSidePaneArtifacts", splitKey: "chat-inspector-split",
@@ -91,6 +92,16 @@ func (p *sidePane) displayTitle() string {
 		return ""
 	}
 	return p.title
+}
+
+func (p *sidePane) displayPaletteTitle() string {
+	if p != nil && p.paletteTitleKey != "" {
+		return locale.T(p.paletteTitleKey)
+	}
+	if p == nil {
+		return ""
+	}
+	return p.paletteTitle
 }
 
 // visibleSidePanes 返回当前应显示的面板（页签栏顺序）：OpenArtifact 未启用时剔除「作品」。

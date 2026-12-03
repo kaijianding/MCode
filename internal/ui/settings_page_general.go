@@ -47,13 +47,14 @@ func trayIconTitle(goos string) string {
 var pageGeneral = settingsPage{
 	ID:       "general",
 	Title:    "通用",
+	TitleKey: "setCoreNavGeneral",
 	Icon:     IconSettings(),
 	Keywords: []string{"权限", "通知", "提示音", "启动", "托盘", "快捷键", "唤醒"},
 	Sections: []settingsSection{
 		{
-			ID:        "general.permissions",
-			Title:     "权限",
-			TitleFunc: func(*SettingsState) string { return locale.T("setPageGenSecPermissions") },
+			ID:       "general.permissions",
+			Title:    "权限",
+			TitleKey: "setPageGenSecPermissions",
 			Rows: []setting{{
 				ID:       "row-mode",
 				TitleKey: "setPageGenDefaultPermission",
@@ -92,9 +93,9 @@ var pageGeneral = settingsPage{
 			}},
 		},
 		{
-			ID:        "general.notifications",
-			Title:     "通知与提示音",
-			TitleFunc: func(*SettingsState) string { return locale.T("setPageGenSecNotifications") },
+			ID:       "general.notifications",
+			Title:    "通知与提示音",
+			TitleKey: "setPageGenSecNotifications",
 			Rows: []setting{
 				{
 					ID:       "row-notify",
@@ -155,9 +156,9 @@ var pageGeneral = settingsPage{
 			},
 		},
 		{
-			ID:        "general.startup",
-			Title:     "启动与托盘",
-			TitleFunc: func(*SettingsState) string { return locale.T("setPageGenSecStartup") },
+			ID:       "general.startup",
+			Title:    "启动与托盘",
+			TitleKey: "setPageGenSecStartup",
 			Rows: []setting{
 				{
 					ID:       "row-tray",
@@ -204,9 +205,9 @@ var pageGeneral = settingsPage{
 			},
 		},
 		{
-			ID:        "general.shortcuts",
-			Title:     "快捷键",
-			TitleFunc: func(*SettingsState) string { return locale.T("setPageGenSecShortcuts") },
+			ID:       "general.shortcuts",
+			Title:    "快捷键",
+			TitleKey: "setPageGenSecShortcuts",
 			Rows: []setting{
 				{
 					ID:       "row-global-shortcut",
@@ -226,9 +227,9 @@ var pageGeneral = settingsPage{
 			},
 		},
 		{
-			ID:        "general.backup",
-			Title:     "备份与恢复",
-			TitleFunc: func(*SettingsState) string { return locale.T("setPageGenSecBackup") },
+			ID:       "general.backup",
+			Title:    "备份与恢复",
+			TitleKey: "setPageGenSecBackup",
 			Rows: []setting{
 				{ID: "row-general-backup", Title: "备份", TitleKey: "setPageGenBackup", Control: custom(renderBackupControl)},
 				{ID: "row-general-restore", Title: "恢复", TitleKey: "setPageGenRestore", Control: custom(renderRestoreControl)},

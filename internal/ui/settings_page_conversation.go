@@ -20,9 +20,9 @@ func askCompactOnResumeVisible(st *SettingsState) bool {
 
 // advancedConversation 是会话页的高级设置。
 var advancedConversation = settingsSection{
-	ID:        "advanced.conversation",
-	Title:     "高级",
-	TitleFunc: func(*SettingsState) string { return locale.T("setPageAdvanced") },
+	ID:       "advanced.conversation",
+	Title:    "高级",
+	TitleKey: "setPageAdvanced",
 	Rows: []setting{
 		{
 			ID:       "row-ask-compact-before-resume",
@@ -67,9 +67,10 @@ var advancedConversation = settingsSection{
 
 // pageConversation 是「会话」页：回复与思考、消息与排队、保留与归档。
 var pageConversation = settingsPage{
-	ID:    "conversation",
-	Title: "会话",
-	Icon:  IconMessageSquarePlus(),
+	ID:       "conversation",
+	Title:    "会话",
+	TitleKey: "setCoreNavConversation",
+	Icon:     IconMessageSquarePlus(),
 	Keywords: []string{
 		"conversation", "session", "chat", "thread", "reasoning", "thinking",
 		"compact", "concise", "concise-replies", "verbose", "comments", "replies",
@@ -78,9 +79,9 @@ var pageConversation = settingsPage{
 	},
 	Sections: []settingsSection{
 		{
-			ID:        "conversation.reply",
-			Title:     "回复与思考",
-			TitleFunc: func(*SettingsState) string { return locale.T("setPageConvSecReply") },
+			ID:       "conversation.reply",
+			Title:    "回复与思考",
+			TitleKey: "setPageConvSecReply",
 			Rows: []setting{
 				{
 					ID:       "row-show-reasoning",
@@ -118,9 +119,9 @@ var pageConversation = settingsPage{
 			},
 		},
 		{
-			ID:        "conversation.messages",
-			Title:     "消息与排队",
-			TitleFunc: func(*SettingsState) string { return locale.T("setPageConvSecMessages") },
+			ID:       "conversation.messages",
+			Title:    "消息与排队",
+			TitleKey: "setPageConvSecMessages",
 			Rows: []setting{
 				{
 					ID:       "row-composer-send-key",
@@ -176,9 +177,9 @@ var pageConversation = settingsPage{
 			},
 		},
 		{
-			ID:        "conversation.retention",
-			Title:     "保留与归档",
-			TitleFunc: func(*SettingsState) string { return locale.T("setPageConvSecRetention") },
+			ID:       "conversation.retention",
+			Title:    "保留与归档",
+			TitleKey: "setPageConvSecRetention",
 			Rows: []setting{
 				{
 					ID:       "row-auto-dormant-days",

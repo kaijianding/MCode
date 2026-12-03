@@ -14,8 +14,6 @@ import (
 const (
 	// backgroundTasksShimmerLabel 是后台任务浮层扫光条的无障碍名，供测试与调试定位这条装饰层。
 	backgroundTasksShimmerLabel = "后台任务卡片扫光"
-	// backgroundTasksTooltipSuffix 是后台任务胶囊 Tooltip 里的口径说明，讲清楚它统计哪些内容。
-	backgroundTasksTooltipSuffix = "列出 provider 托管的后台任务、回合结束后仍在运行的命令与运行中的子智能体"
 	// backgroundTasksMaxRows 是浮层最多列出的条目数：再多会撑高浮层，其余用一行「还有 N 个」概括。
 	backgroundTasksMaxRows = 5
 	// backgroundTaskLogMaxLines 限制日志区最多显示的行数。
@@ -25,6 +23,11 @@ const (
 	// backgroundWaitShimmerLabel 是时间线等待条扫光的无障碍名，供测试与调试定位这条装饰层。
 	backgroundWaitShimmerLabel = "等待后台任务扫光"
 )
+
+// backgroundTasksTooltipSuffix 返回后台任务胶囊 Tooltip 里的口径说明，讲清楚它统计哪些内容。
+func backgroundTasksTooltipSuffix() string {
+	return locale.T("tlBgTasksTooltipSuffix")
+}
 
 // backgroundTasksItem 是后台任务浮层当前要展示的内容：provider 托管、仍在运行的工具任务，
 // 回合已结束但仍在跑的命令，以及 Swarm 里仍在运行中的子智能体。它不缓存在任何条目上，

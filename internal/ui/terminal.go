@@ -477,16 +477,31 @@ func installedTerminalApps() []string {
 	return append([]string(nil), terminalAppsCache...)
 }
 
+// terminalAppDisplayName 返回终端应用在下拉菜单中的本地化显示名称，同时保持配置里保存的规范标识不变。
+func terminalAppDisplayName(name string) string {
+	if name == "命令提示符" {
+		return locale.T("miscTerminalCmdPrompt")
+	}
+	return name
+}
+
 // terminalAppOptions 返回「默认终端」下拉的选项与选中项：已安装的终端应用按固定顺序排列，
 // 当前配置值不在其中时（旧版本保存的 shell 路径等）也作为一项保留。
 func terminalAppOptions(current string) (options []string, selected string) {
-	options = installedTerminalApps()
+	raw := installedTerminalApps()
+	options = make([]string, len(raw))
+	for i, opt := range raw {
+		options[i] = terminalAppDisplayName(opt)
+	}
 	cur := strings.TrimSpace(current)
 	if cur == "" {
 		if len(options) > 0 {
 			return options, options[0]
 		}
 		return options, ""
+	}
+	if cur == "命令提示符" || strings.EqualFold(cur, locale.In("en").T("miscTerminalCmdPrompt")) {
+		cur = terminalAppDisplayName("命令提示符")
 	}
 	for _, opt := range options {
 		if opt == cur {
@@ -504,7 +519,7 @@ func resolveTerminalApp(configured string) (terminalAppCandidate, bool) {
 	}
 	base := strings.TrimSuffix(filepath.Base(v), ".app")
 	for _, app := range terminalAppCandidatesForGOOS() {
-		if strings.EqualFold(v, app.Name) {
+		if strings.EqualFold(v, app.Name) || (app.Name == "命令提示符" && strings.EqualFold(v, locale.In("en").T("miscTerminalCmdPrompt"))) {
 			return app, true
 		}
 		if app.Bundle != "" && strings.EqualFold(base, strings.TrimSuffix(app.Bundle, ".app")) {

@@ -249,10 +249,10 @@ func getMCPUIState(st *SettingsState) *mcpPageUIState {
 }
 
 var mcpSections = []settingsSection{
-	{ID: "mcp.custom", Title: "MCP 服务", TitleFunc: func(*SettingsState) string { return locale.T("setExtTabMCP") }, Rows: []setting{
+	{ID: "mcp.custom", Title: "MCP 服务", TitleKey: "setExtTabMCP", Rows: []setting{
 		{ID: "block-mcp-custom", Aliases: []string{"mcp", "服务器", "Claude", "Codex", "Agy", "Pi", "添加", "编辑", "删除"}, Control: customFullWidth(renderMCPCustomBody)},
 	}},
-	{ID: "mcp.policy", Title: "工具策略", TitleFunc: func(*SettingsState) string { return locale.T("setExtMcpSecPolicy") }, Rows: []setting{
+	{ID: "mcp.policy", Title: "工具策略", TitleKey: "setExtMcpSecPolicy", Rows: []setting{
 		{ID: "row-mcp-fold-tools", TitleKey: "setExtMcpFoldTools", Aliases: []string{"mcp", "工具", "折叠", "40", "call_tool"}, Control: toggleFunc(mcpFoldEnabled, setMCPFoldEnabled)},
 	}},
 }
@@ -262,6 +262,7 @@ func init() {
 		settingsSheet{
 			ID:            "mcp-detail",
 			Title:         "MCP 服务",
+			TitleKey:      "setExtTabMCP",
 			Width:         settingsSheetWideWidth,
 			Header:        renderMCPDetailHeader,
 			Body:          renderMCPDetailSheet,
@@ -271,6 +272,7 @@ func init() {
 		settingsSheet{
 			ID:            "mcp-add",
 			Title:         "添加服务",
+			TitleKey:      "setExtMcpAddServerTitle",
 			Width:         settingsSheetWideWidth,
 			Body:          renderMCPAddSheet,
 			Footer:        renderMCPAddFooter,
@@ -725,7 +727,7 @@ func renderExtensionsMCPContent(c *ui.Context, st *SettingsState, snap mcpSnapsh
 					return
 				}
 				renderMCPServerList(c, st, snap, snap.staticAuth, "global", "", locale.T("setExtScopeGlobal"), globalServers, false)
-			}).Label("设置卡片 mcp.custom")
+			}).Label(locale.T("setCoreSectionCard", "key", "mcp.custom"))
 		})
 	}
 
@@ -766,7 +768,7 @@ func renderExtensionsMCPContent(c *ui.Context, st *SettingsState, snap mcpSnapsh
 					return
 				}
 				renderMCPServerList(c, st, snap, psVal.staticAuth, "project-"+psVal.proj.ID, psVal.proj.Path, locale.T("setExtScopeProject", "name", psVal.proj.Name), psVal.servers, false)
-			}).Label("设置卡片 sec-mcp-project-" + psVal.proj.ID)
+			}).Label(locale.T("setCoreSectionCard", "key", "sec-mcp-project-"+psVal.proj.ID))
 		})
 	}
 	if currentFilter == extensionsScopeAll && anyProjLoading {

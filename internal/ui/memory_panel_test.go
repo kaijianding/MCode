@@ -600,13 +600,13 @@ func TestMemoryHeaderEntryLabelLocalBackend(t *testing.T) {
 	tt.Advance(DurBase + 50*time.Millisecond)
 	waitFor(t, tt, func() bool {
 		for _, text := range tt.Texts() {
-			if text == memoryEntryLabelLocal {
+			if text == memoryEntryLabelLocal() {
 				return true
 			}
 		}
 		return false
 	})
-	if tt.HasText(memoryEntryLabelDefault) {
+	if tt.HasText(memoryEntryLabelDefault()) {
 		t.Fatalf("本地后端不应显示 Nowledge 文案：%v", tt.Texts())
 	}
 }

@@ -148,7 +148,7 @@ func renderPlanLimitsView(c *ui.Context, key, planName string, limits []planLimi
 									TextColor(quotaPercentColor(c, limit.UsedPercent))
 
 								if usageStatusForData("", true, limit.RefreshedAt, now).Stale() {
-									ui.Text(c, usageStaleSuffix).
+									ui.Text(c, usageStaleSuffix()).
 										FontSize(uiFont(TypeCaption)).
 										TextColor(ThemeSecondaryText(c))
 								}

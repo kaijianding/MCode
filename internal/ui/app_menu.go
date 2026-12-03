@@ -13,25 +13,25 @@ import (
 
 // 应用菜单里「记忆」入口的文案：本地记忆后端只提供文档与规则，入口就叫「记忆」；
 // 接入 Nowledge 时保留原名，便于和 Nowledge Mem 对应。
-const (
-	memoryEntryLabelDefault = "记忆 (Nowledge)"
-	memoryEntryLabelLocal   = "记忆"
-)
+func memoryEntryLabelDefault() string {
+	return locale.T("menuMemoryNowledge")
+}
 
-// memoryEntryLabel 返回记忆入口在当前后端下的文案；没有 client 时保持原文案。
+func memoryEntryLabelLocal() string {
+	return locale.T("menuMemory")
+}
+
+// memoryEntryLabel 返回记忆入口在当前后端下的文案；没有 client 时保持默认文案。
 func memoryEntryLabel(client Client) string {
 	if client != nil && client.MemoryBackend() == config.MemoryBackendLocal {
-		return memoryEntryLabelLocal
+		return memoryEntryLabelLocal()
 	}
-	return memoryEntryLabelDefault
+	return memoryEntryLabelDefault()
 }
 
 // memoryMenuLabel 是应用菜单里记忆入口的文案，随界面语言变化；后端判断同 memoryEntryLabel。
 func memoryMenuLabel(client Client) string {
-	if memoryEntryLabel(client) == memoryEntryLabelLocal {
-		return locale.T("menuMemory")
-	}
-	return locale.T("menuMemoryNowledge")
+	return memoryEntryLabel(client)
 }
 
 // memoryMenuClient 返回构建原生菜单时可用于判断记忆后端的 client：
@@ -478,7 +478,7 @@ func sidePaneMenuLabel(p *sidePane) string {
 	case sidePanePreviewID:
 		return locale.T("menuPanePreview")
 	}
-	return "显示/隐藏" + p.title
+	return locale.T("sidePalToggleSidePane", "title", p.displayTitle())
 }
 
 // buildThreadMenuItems 构建“会话”菜单项，其中 ⌘1~⌘9 由循环生成。

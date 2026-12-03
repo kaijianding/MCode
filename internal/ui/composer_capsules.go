@@ -253,7 +253,7 @@ func composerBackgroundTasksCapsule(c *ui.Context, s *chatState, threadID string
 	return composerCapsule{
 		Key:     "composer-background-tasks-pill",
 		Label:   data.title(),
-		Tooltip: backgroundTasksTooltipSuffix,
+		Tooltip: backgroundTasksTooltipSuffix(),
 		Live:    true,
 		Text:    backgroundTasksStatusText(name, elapsed, hasStart, data.total()-1),
 		OnClick: func() {

@@ -104,15 +104,22 @@ func sidePanePaletteItems(s *chatState) []paletteItem {
 	items := make([]paletteItem, 0, len(panes)+1)
 	for _, p := range panes {
 		toggle := p.toggle
-		title := locale.T("sidePalToggleSidePane", "title", p.title)
+		title := locale.T("sidePalToggleSidePane", "title", p.displayTitle())
+		zhTitle := locale.In("zh-Hans").T("sidePalToggleSidePane", "title", p.title)
 		if p.id == sidePaneGitID {
-			title = p.paletteTitle
+			title = p.displayPaletteTitle()
+			zhTitle = p.paletteTitle
+		}
+		keywords := zhTitle
+		if p.title != "" && !strings.Contains(keywords, p.title) {
+			keywords += " " + p.title
 		}
 		items = append(items, paletteItem{
 			id:         p.paletteID,
 			shortcutID: p.actionID,
 			kind:       "command",
 			title:      title,
+			keywords:   keywords,
 			run: func(cs *chatState) {
 				if toggle != nil {
 					toggle(cs)
@@ -287,8 +294,8 @@ func buildPaletteItems(s *chatState) []paletteItem {
 		items = append(items, paletteItem{
 			id:       "cmd-settings-" + pageID,
 			kind:     "command",
-			title:    locale.T("sidePalSettingsPage", "title", page.title),
-			keywords: "设置 settings " + page.title + " " + strings.Join(page.keywords, " "),
+			title:    locale.T("sidePalSettingsPage", "title", page.displayTitle()),
+			keywords: "设置 settings " + page.title + " " + page.displayTitle() + " " + strings.Join(page.keywords, " "),
 			run: func(cs *chatState) {
 				openSettingsWindow(cs, pageID)
 			},

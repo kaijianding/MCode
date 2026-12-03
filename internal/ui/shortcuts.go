@@ -392,8 +392,10 @@ type shortcutReserved struct {
 	key  ui.Key
 }
 
-// shortcutReservedMessage 是自定义快捷键命中系统保留组合时的提示文案。
-const shortcutReservedMessage = "该组合为系统保留"
+// shortcutReservedMessage 返回自定义快捷键命中系统保留组合时的提示文案。
+func shortcutReservedMessage() string {
+	return locale.T("sideScErrReserved")
+}
 
 // shortcutReservedCombos 返回系统与原生菜单占用的组合：这些按键由 macOS 或菜单角色处理，
 // 落到应用绑定上会静默失效或与系统动作同时触发，所以设置页拒绝把快捷键改成它们（J-06）。

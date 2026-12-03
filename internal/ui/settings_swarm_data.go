@@ -7,9 +7,9 @@ import (
 )
 
 var advancedOrchestration = settingsSection{
-	ID:        "advanced.orchestration",
-	Title:     "高级",
-	TitleFunc: func(*SettingsState) string { return locale.T("setPageAdvanced") },
+	ID:       "advanced.orchestration",
+	Title:    "高级",
+	TitleKey: "setPageAdvanced",
 	Rows: []setting{
 		{
 			ID: "row-swarm-max-bees", TitleKey: "setPageSwarmMaxBees", Lock: "swarm-max-bees",
@@ -59,9 +59,9 @@ var advancedOrchestration = settingsSection{
 }
 
 var stewardAdvancedSection = settingsSection{
-	ID:        "sec-steward-advanced",
-	Title:     "高级",
-	TitleFunc: func(*SettingsState) string { return locale.T("setPageAdvanced") },
+	ID:       "sec-steward-advanced",
+	Title:    "高级",
+	TitleKey: "setPageAdvanced",
 	Rows: []setting{
 		{
 			ID: "row-steward-home-dir", TitleKey: "setPageStewardHomeDir",

@@ -10,6 +10,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
 )
 
 // 项目图标：侧栏与项目设置页用项目自己的图标代替文件夹图标。
@@ -109,10 +110,10 @@ func readProjectIconFile(path string) ([]byte, error) {
 		return nil, err
 	}
 	if !info.Mode().IsRegular() {
-		return nil, errors.New("不是普通文件")
+		return nil, errors.New(locale.T("sideProjIconNotRegular"))
 	}
 	if info.Size() > projectIconMaxBytes {
-		return nil, errors.New("图片超过 2 MB")
+		return nil, errors.New(locale.T("sideProjIconTooLarge"))
 	}
 	return os.ReadFile(path)
 }
@@ -149,18 +150,18 @@ func loadProjectIcon(path string) ui.ImageSource {
 func setProjectIcon(projectID, src string) error {
 	dir := projectIconDir()
 	if dir == "" || !validProjectIconID(projectID) {
-		return errors.New("无法确定项目图标的保存位置")
+		return errors.New(locale.T("sideProjIconDirMissing"))
 	}
 	ext := strings.ToLower(filepath.Ext(src))
 	if !slices.Contains(projectIconExts, ext) {
-		return errors.New("只支持 PNG、JPG、WebP、GIF 和 SVG 图片")
+		return errors.New(locale.T("sideProjIconUnsupportedExt"))
 	}
 	data, err := readProjectIconFile(src)
 	if err != nil {
-		return fmt.Errorf("读取图片失败：%w", err)
+		return fmt.Errorf("%s%w", locale.T("sideProjIconReadFailed"), err)
 	}
 	if decodeProjectIcon(ext, data) == nil {
-		return errors.New("无法读取这张图片")
+		return errors.New(locale.T("sideProjIconDecodeFailed"))
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
@@ -182,7 +183,7 @@ func setProjectIcon(projectID, src string) error {
 func clearProjectIcon(projectID string) error {
 	dir := projectIconDir()
 	if dir == "" || !validProjectIconID(projectID) {
-		return errors.New("无法确定项目图标的保存位置")
+		return errors.New(locale.T("sideProjIconDirMissing"))
 	}
 	return removeProjectIconFiles(dir, projectID, "")
 }
@@ -283,8 +284,8 @@ func (s *chatState) reloadProjectIcon(projectID string) {
 // pickProjectIconDialog 唤起系统文件选择框，只允许图片；测试时可替换。
 var pickProjectIconDialog = func() (string, bool, error) {
 	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
-		Title:   "选择项目图标",
-		Filters: []mygo.FileFilter{{Name: "图片", Extensions: []string{"png", "jpg", "jpeg", "webp", "gif", "svg"}}},
+		Title:   locale.T("sideProjIconPickerTitle"),
+		Filters: []mygo.FileFilter{{Name: locale.T("miscImageFallback"), Extensions: []string{"png", "jpg", "jpeg", "webp", "gif", "svg"}}},
 	})
 	if err != nil || len(paths) == 0 {
 		return "", false, err
@@ -356,7 +357,7 @@ func renderProjectIconRow(c *ui.Context, st *SettingsState) {
 		if manual {
 			Button(c, ButtonOpts{
 				Key:     "btn-project-icon-reset",
-				Text:    "恢复自动",
+				Text:    locale.T("sideProjIconReset"),
 				Variant: ButtonGhost,
 				Size:    ControlSM,
 				OnClick: func() { go chat.resetProjectIcon(selected.ID) },
@@ -364,7 +365,7 @@ func renderProjectIconRow(c *ui.Context, st *SettingsState) {
 		}
 		Button(c, ButtonOpts{
 			Key:     "btn-project-icon-choose",
-			Text:    "选择图片…",
+			Text:    locale.T("sideProjIconChoose"),
 			Variant: ButtonSecondary,
 			Size:    ControlSM,
 			OnClick: func() { go chat.chooseProjectIcon(selected.ID) },

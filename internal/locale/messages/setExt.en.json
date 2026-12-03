@@ -343,6 +343,7 @@
   "setExtMcpAddFromPreset": "Add from Preset",
   "setExtMcpAddManual": "Manual Setup",
   "setExtMcpAddServerBtn": "+ Add Server",
+  "setExtMcpAddServerTitle": "Add Server",
   "setExtMcpAdvancedPolicy": "New Chat & Bulk Policy",
   "setExtMcpAllToolsApprove": "Auto-Approve All",
   "setExtMcpAllToolsAvailable": "All Tools Available",

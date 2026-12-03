@@ -343,6 +343,7 @@
   "setExtMcpAddFromPreset": "从预设添加",
   "setExtMcpAddManual": "手动填写",
   "setExtMcpAddServerBtn": "+ 添加服务",
+  "setExtMcpAddServerTitle": "添加服务",
   "setExtMcpAdvancedPolicy": "新会话与批量策略",
   "setExtMcpAllToolsApprove": "全部免审批",
   "setExtMcpAllToolsAvailable": "全部工具可用",

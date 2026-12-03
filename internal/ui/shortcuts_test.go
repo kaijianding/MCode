@@ -346,8 +346,8 @@ func TestNormalizeShortcutSpec(t *testing.T) {
 func TestShortcutReservedCombos(t *testing.T) {
 	reserved := []string{"⌘Q", "Cmd+W", "⌘H", "Cmd+M", "Cmd+Tab", "⌘Space", "Cmd+,", "⌘⌥Esc", "cmd+tab", "CmdOrCtrl+Tab"}
 	for _, spec := range reserved {
-		if got := shortcutOverrideError(spec); got != shortcutReservedMessage {
-			t.Errorf("shortcutOverrideError(%q) = %q，想要 %q", spec, got, shortcutReservedMessage)
+		if got := shortcutOverrideError(spec); got != shortcutReservedMessage() {
+			t.Errorf("shortcutOverrideError(%q) = %q，想要 %q", spec, got, shortcutReservedMessage())
 		}
 	}
 

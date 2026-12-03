@@ -97,8 +97,8 @@ func TestUsageStatusForStale(t *testing.T) {
 	if st.Message != "" {
 		t.Fatalf("过期只加行尾后缀，说明文案应为空，得到 %q", st.Message)
 	}
-	if !strings.Contains(usageStaleSuffix, "数据可能已过期") {
-		t.Fatalf("过期后缀文案应为「数据可能已过期」，得到 %q", usageStaleSuffix)
+	if !strings.Contains(usageStaleSuffix(), "数据可能已过期") {
+		t.Fatalf("过期后缀文案应为「数据可能已过期」，得到 %q", usageStaleSuffix())
 	}
 }
 

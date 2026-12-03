@@ -14,6 +14,7 @@
   "miscAlertSessionFailed": "Chat Error",
   "miscAlertStalledDetail": "{minutes, plural, one {No progress for # minute} other {No progress for # minutes}}",
   "miscAlertStalledTitle": "Chat May Be Stalled",
+  "miscAppCrash": "MCode crashed: {err}\n{stack}",
   "miscApprovalPendingReason": "Pending approval request",
   "miscArtifactAll": "All",
   "miscArtifactCopiedURL": "URL copied",
@@ -271,6 +272,7 @@
   "miscSend": "Send",
   "miscSendNow": "Send Now",
   "miscSendToChat": "Send to Chat",
+  "miscSetDataDirEnvFailed": "Failed to set data directory environment variable: {err}",
   "miscShowMermaidDiagram": "Show Mermaid diagram",
   "miscShowMermaidSource": "Show Mermaid source",
   "miscSidePaneArtifacts": "Artifacts",
@@ -298,11 +300,13 @@
   "miscTableExpandLabel": "Expand table",
   "miscTableExpandTooltip": "View table in popup",
   "miscTableTitle": "Table",
+  "miscTerminalCmdPrompt": "Command Prompt",
   "miscTierModelLinePrefix": "{name} tier: ",
   "miscToolOutputLines": "{count, plural, one {# line} other {# lines}}",
   "miscTooltipBee": "Bee: {model}",
   "miscTooltipBeeTiersHeader": "Bee tier model overrides:",
   "miscTooltipModel": "Model: {model}",
   "miscUntitledChat": "Untitled Chat",
-  "miscUpdateAndRestart": "Update & Restart"
+  "miscUpdateAndRestart": "Update & Restart",
+  "miscUsageStaleSuffix": "(Data may be stale)"
 }

@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
 )
 
 // providerSheetSection 定义供应商面板的小节标题与内容。
@@ -158,7 +159,7 @@ func providerSheetSectionForRow(kind, id, rowID string) string {
 // renderProviderSheetHero 画面板头部标题：仅显示当前供应商名称。
 func renderProviderSheetHero(c *ui.Context, st *SettingsState) {
 	kind, id := currentProviderSheet(st)
-	name := "供应商"
+	name := locale.T("setCoreSheetProvider")
 	if id != "" {
 		entry := providerSheetListEntry(c, st, kind, id)
 		name = entry.Name

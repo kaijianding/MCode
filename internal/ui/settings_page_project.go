@@ -23,6 +23,7 @@ const (
 var pageProject = settingsPage{
 	ID:       "project",
 	Title:    "项目",
+	TitleKey: "setCoreNavProject",
 	Icon:     IconFolder(),
 	Keywords: []string{"project", "projects", "项目", "格式化", "检查", "命令", "记忆空间", "nowledge", "space", "脚本", "scripts", "技能", "skills", "mcp"},
 	Sections: []settingsSection{
@@ -38,9 +39,9 @@ var pageProject = settingsPage{
 			},
 		},
 		{
-			ID:        "project.commands",
-			Title:     "子代理完成时检查",
-			TitleFunc: func(*SettingsState) string { return locale.T("setExtProjectSecCommands") },
+			ID:       "project.commands",
+			Title:    "子代理完成时检查",
+			TitleKey: "setExtProjectSecCommands",
 			Rows: []setting{
 				{
 					ID:       "row-swarm-format-command",
@@ -64,10 +65,10 @@ var pageProject = settingsPage{
 			},
 		},
 		{
-			ID:        "project.memory",
-			Title:     "记忆空间",
-			TitleFunc: func(*SettingsState) string { return locale.T("setExtProjectSecMemory") },
-			Visible:   memoryBackendNmem,
+			ID:       "project.memory",
+			Title:    "记忆空间",
+			TitleKey: "setExtProjectSecMemory",
+			Visible:  memoryBackendNmem,
 			Rows: []setting{
 				{
 					ID:       "row-memory-space",
@@ -80,6 +81,7 @@ var pageProject = settingsPage{
 		{
 			ID:           "project.scripts",
 			Title:        "项目脚本",
+			TitleKey:     "setExtProjectScripts",
 			TitleFunc:    projectScriptsSectionTitle,
 			HeaderAction: renderProjectScriptsHeaderAction,
 			Visible:      projectHasThreads,
@@ -94,6 +96,7 @@ var pageProject = settingsPage{
 		{
 			ID:        "project.skills",
 			Title:     "项目技能",
+			TitleKey:  "setExtProjectSkills",
 			TitleFunc: projectSkillsSectionTitle,
 			Rows: []setting{
 				{
@@ -106,6 +109,7 @@ var pageProject = settingsPage{
 		{
 			ID:        "project.mcp",
 			Title:     "项目 MCP 服务",
+			TitleKey:  "setExtProjectMCP",
 			TitleFunc: projectMCPSectionTitle,
 			Rows: []setting{
 				{
@@ -455,7 +459,7 @@ func renderPageProject(c *ui.Context, st *SettingsState) {
 				Icon:  IconFolder(),
 				Title: locale.T("setExtNoProjectsYet"),
 			}).FillWidth().Padding(Space8, Space5)
-		}).Label("设置卡片 project.empty")
+		}).Label(locale.T("setCoreSectionCard", "key", "project.empty"))
 		return
 	}
 	st.ensureAgentConfCurrent()

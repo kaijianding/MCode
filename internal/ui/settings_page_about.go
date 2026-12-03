@@ -230,10 +230,10 @@ func openExternalURL(url string) {
 }
 
 var pageAbout = settingsPage{
-	ID: "about", Title: "关于", Icon: IconInfo(),
+	ID: "about", Title: "关于", TitleKey: "setCoreNavAbout", Icon: IconInfo(),
 	Sections: []settingsSection{
-		{ID: "about.app", Title: "关于 MCode", TitleFunc: func(*SettingsState) string { return locale.T("setExtAboutSecApp") }, Rows: []setting{{ID: "row-about-app", Control: customFullWidth(renderAboutFooter)}}},
-		{ID: "about.changelog", Title: "更新日志", TitleFunc: func(*SettingsState) string { return locale.T("setExtAboutSecChangelog") }, Rows: []setting{{ID: "row-about-changelog", Control: customFullWidth(renderAboutChangelog)}}},
+		{ID: "about.app", Title: "关于 MCode", TitleKey: "setExtAboutSecApp", Rows: []setting{{ID: "row-about-app", Control: customFullWidth(renderAboutFooter)}}},
+		{ID: "about.changelog", Title: "更新日志", TitleKey: "setExtAboutSecChangelog", Rows: []setting{{ID: "row-about-changelog", Control: customFullWidth(renderAboutChangelog)}}},
 	},
 }
 

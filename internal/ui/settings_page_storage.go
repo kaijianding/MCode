@@ -68,9 +68,9 @@ type storagePageSnapshot struct {
 }
 
 var storageCleanupSection = settingsSection{
-	ID:        "storage.cleanup",
-	Title:     "存储清理",
-	TitleFunc: func(*SettingsState) string { return locale.T("setExtStorageCleanupSection") },
+	ID:       "storage.cleanup",
+	Title:    "存储清理",
+	TitleKey: "setExtStorageCleanupSection",
 	Rows: []setting{{
 		ID:      "row-storage-cleanup",
 		Control: customFullWidth(renderStorageCleanupSection),

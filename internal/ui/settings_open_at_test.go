@@ -3,6 +3,8 @@ package mcodeui
 import (
 	"strings"
 	"testing"
+
+	"mcode/internal/locale"
 )
 
 func TestOpenSettingsAt(t *testing.T) {
@@ -82,7 +84,7 @@ func TestSettingsPagePaletteCommands(t *testing.T) {
 			t.Fatalf("多余或重复的设置命令：%q", item.id)
 		}
 		seen[item.id] = true
-		if item.kind != "command" || item.title != "设置："+page.title || item.keywords != "设置 settings "+page.title+" "+strings.Join(page.keywords, " ") || item.run == nil {
+		if item.kind != "command" || item.title != locale.T("sidePalSettingsPage", "title", page.displayTitle()) || item.keywords != "设置 settings "+page.title+" "+page.displayTitle()+" "+strings.Join(page.keywords, " ") || item.run == nil {
 			t.Fatalf("设置命令错误：%+v", *item)
 		}
 		if item.id == "cmd-settings-general" {

@@ -56,7 +56,7 @@ func stewardQuietOn(st *SettingsState) bool {
 func stewardEnabled(st *SettingsState) bool { return st == nil || st.cfg.Orchestration.Steward.Enabled }
 
 var pageSteward = settingsPage{
-	ID: "steward", Title: "总管", Icon: IconBot(),
+	ID: "steward", Title: "总管", TitleKey: "setCoreNavSteward", Icon: IconBot(),
 	Sections: []settingsSection{stewardMainSection(), stewardModelSection, stewardQuietSection, stewardAdvancedSection},
 }
 
@@ -66,7 +66,7 @@ func init() {
 
 // stewardMainSection 是第一个分节：总开关、昵称、头像与 CLI 降级。
 func stewardMainSection() settingsSection {
-	sec := settingsSection{ID: "sec-steward-main", Title: "总管", TitleFunc: func(*SettingsState) string { return locale.T("setPageStewardSecMain") }, Rows: []setting{
+	sec := settingsSection{ID: "sec-steward-main", Title: "总管", TitleKey: "setPageStewardSecMain", Rows: []setting{
 		{ID: "row-steward-enabled", TitleKey: "setPageStewardEnabled", Aliases: []string{"总管", "默默", "后台", "看板"}, Control: toggleFunc(
 			func(st *SettingsState) (bool, bool) { return st.cfg.Orchestration.Steward.Enabled, false },
 			func(st *SettingsState, on bool) {
@@ -115,10 +115,10 @@ func stewardMainSection() settingsSection {
 
 // stewardModelSection 包含前台模型。
 var stewardModelSection = settingsSection{
-	ID:        "sec-steward-model",
-	Title:     "模型",
-	TitleFunc: func(*SettingsState) string { return locale.T("setPageStewardSecModel") },
-	Visible:   stewardEnabled,
+	ID:       "sec-steward-model",
+	Title:    "模型",
+	TitleKey: "setPageStewardSecModel",
+	Visible:  stewardEnabled,
 	Rows: []setting{
 		{
 			ID:       "row-steward-model",
@@ -254,7 +254,7 @@ func renderStewardModelControl(c *ui.Context, st *SettingsState) {
 }
 
 // stewardQuietSection 在启用安静时段后显示具体时间范围。
-var stewardQuietSection = settingsSection{ID: "sec-steward-quiet", Title: "值守与安静时段", TitleFunc: func(*SettingsState) string { return locale.T("setPageStewardSecQuiet") }, Visible: stewardEnabled, Rows: []setting{
+var stewardQuietSection = settingsSection{ID: "sec-steward-quiet", Title: "值守与安静时段", TitleKey: "setPageStewardSecQuiet", Visible: stewardEnabled, Rows: []setting{
 	{ID: "row-steward-no-progress", TitleKey: "setPageStewardNoProgress", Aliases: []string{"看门狗", "watchdog", "卡住", "无进展"}, Control: custom(renderStewardNoProgress)},
 	{
 		ID:       "row-steward-quiet-enabled",

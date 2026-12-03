@@ -729,22 +729,22 @@ func truncateReviewCheckCommand(s string) string {
 }
 
 var pageSwarm = settingsPage{
-	ID: "swarm", Title: "编排", Icon: IconSwarm(),
+	ID: "swarm", Title: "编排", TitleKey: "setCoreNavSwarm", Icon: IconSwarm(),
 	Sections: []settingsSection{
-		{ID: "swarm.main", Title: "开关", TitleFunc: func(*SettingsState) string { return locale.T("setPageSwarmSecMain") }, Rows: []setting{
+		{ID: "swarm.main", Title: "开关", TitleKey: "setPageSwarmSecMain", Rows: []setting{
 			{
 				ID: "row-swarm-enabled", TitleKey: "setPageSwarmEnabled", Lock: "swarm-enabled",
 				Aliases: []string{"由主代理拆分任务，派给多个子代理并行执行，完成后统一审查合并", "编排", "子代理"},
 				Control: toggle(ptr(func(c *config.Config) **bool { return &c.Orchestration.Enabled }, true)),
 			},
 		}},
-		{ID: "swarm.pairs", Title: "模型配对", TitleFunc: func(*SettingsState) string { return locale.T("setPageSwarmSecPairs") }, Rows: []setting{
+		{ID: "swarm.pairs", Title: "模型配对", TitleKey: "setPageSwarmSecPairs", Rows: []setting{
 			{ID: "block-swarm-pairs", Aliases: []string{"模型配对", "编排", "子代理"}, Control: customFullWidth(renderSwarmPairsBody)},
 		}},
-		{ID: "swarm.tiers", Title: "子代理档位", TitleFunc: func(*SettingsState) string { return locale.T("setPageSwarmSecTiers") }, Rows: []setting{
+		{ID: "swarm.tiers", Title: "子代理档位", TitleKey: "setPageSwarmSecTiers", Rows: []setting{
 			{ID: "block-swarm-tiers", Aliases: []string{"子代理档位", "编排", "子代理"}, Control: customFullWidth(renderSwarmTiersBody)},
 		}},
-		{ID: "swarm.bees", Title: "子代理", TitleFunc: func(*SettingsState) string { return locale.T("setPageSwarmSecBees") }, Rows: []setting{
+		{ID: "swarm.bees", Title: "子代理", TitleKey: "setPageSwarmSecBees", Rows: []setting{
 			{
 				ID: "row-swarm-workspace-mode", TitleKey: "setPageSwarmWorkspaceMode", Lock: "swarm-workspace-mode",
 				Aliases: []string{"每个子代理在独立工作树里改代码，互不干扰"},
@@ -816,7 +816,7 @@ var pageSwarm = settingsPage{
 				},
 			},
 		}},
-		{ID: "swarm.messages", Title: "消息流向", TitleFunc: func(*SettingsState) string { return locale.T("setPageSwarmSecMessages") }, Rows: []setting{
+		{ID: "swarm.messages", Title: "消息流向", TitleKey: "setPageSwarmSecMessages", Rows: []setting{
 			{
 				ID: "row-swarm-auto-delegate", TitleKey: "setPageSwarmAutoDelegate", Lock: "swarm-auto-delegate",
 				Aliases: []string{"需要拆分任务时由主代理自动派给子代理"},
@@ -840,10 +840,10 @@ var pageSwarm = settingsPage{
 			},
 			swarmForwardQuestionSetting(),
 		}},
-		{ID: "swarm.models", Title: "子代理默认模型", TitleFunc: func(*SettingsState) string { return locale.T("setPageSwarmSecModels") }, Rows: []setting{
+		{ID: "swarm.models", Title: "子代理默认模型", TitleKey: "setPageSwarmSecModels", Rows: []setting{
 			swarmDefaultModelSetting(),
 		}},
-		{ID: "swarm.done", Title: "子代理完成时", TitleFunc: func(*SettingsState) string { return locale.T("setPageSwarmSecDone") }, Rows: []setting{
+		{ID: "swarm.done", Title: "子代理完成时", TitleKey: "setPageSwarmSecDone", Rows: []setting{
 			{
 				ID: "block-swarm-review",
 				Aliases: []string{

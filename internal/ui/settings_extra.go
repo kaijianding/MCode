@@ -600,7 +600,7 @@ func renderHighlightableSectionCard(c *ui.Context, key, label string, highlightA
 		FillWidth().
 		Radius(RadiusLG).
 		Background(ThemeSurfaceCard(c)).
-		Label("设置卡片 " + label)
+		Label(locale.T("setCoreSectionCard", "key", label))
 	if highlightActive {
 		if reduceMotion(c) {
 			card.Border(Hairline, ThemeHairline(c))
@@ -993,7 +993,7 @@ func shortcutOverrideError(text string) string {
 	// 先判系统保留再严格解析：Tab 这类键不在可绑定键表内，严格解析只会报「不支持的按键」，
 	// 但用户应看到的是「该组合为系统保留」（⌘Tab 等）。
 	if mods, key, err := parseShortcutSpecReserved(spec); err == nil && isReservedShortcut(mods, key) {
-		return shortcutReservedMessage
+		return shortcutReservedMessage()
 	}
 	if _, _, err := parseShortcutSpec(spec); err != nil {
 		return locale.T("setExtShortcutParseErr", "err", err.Error())
