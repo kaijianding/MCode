@@ -280,7 +280,8 @@ func TestUIReview21FilesReadContextHasDeadline(t *testing.T) {
 		nFiles := len(client.filesDeadlines)
 		nDiff := len(client.diffDeadlines)
 		client.mu.Unlock()
-		if nFiles >= 4 && nDiff >= 1 {
+		nStats := len(fake.DiffStatsCalls())
+		if nFiles >= 4 && nDiff >= 1 && nStats >= 1 {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
