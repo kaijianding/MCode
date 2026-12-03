@@ -150,19 +150,53 @@ type openResult struct {
 	err    error
 }
 
-// runPrompt 执行 mcode -p 命令行一次性文本生成，不启动 GUI，成功输出到 stdout 并返回 0。
-func runPrompt(prompt string) int {
+func preparePromptCLI() (string, context.Context, context.CancelFunc) {
 	home, _ := os.UserHomeDir()
 	_ = os.Setenv("PATH", augmentedPath(os.Getenv("PATH"), home, runtime.GOOS))
 	dataDir := datadir.Resolve("", false)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	return dataDir, ctx, stop
+}
+
+// runPrompt 执行 mcode -p 命令行一次性文本生成，不启动 GUI，成功输出到 stdout 并返回 0。
+func runPrompt(args []string) int {
+	const promptUsage = `usage: mcode -p [--model provider[/model]] "<prompt>"`
+	fs := flag.NewFlagSet("mcode -p", flag.ContinueOnError)
+	fs.Usage = func() {
+		fmt.Fprintln(os.Stderr, promptUsage)
+	}
+	modelFlag := fs.String("model", "", "model in provider[/model] form")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if fs.NArg() != 1 {
+		fmt.Fprintln(os.Stderr, promptUsage)
+		return 2
+	}
+
+	dataDir, ctx, stop := preparePromptCLI()
 	defer stop()
-	out, err := app.GeneratePromptText(ctx, dataDir, prompt)
+	out, err := app.GeneratePromptText(ctx, dataDir, *modelFlag, fs.Arg(0))
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
 	fmt.Println(out)
+	return 0
+}
+
+// runModels 列出命令行可用的 provider/model，不启动 GUI，成功返回 0。
+func runModels() int {
+	dataDir, ctx, stop := preparePromptCLI()
+	defer stop()
+	models, err := app.ListPromptModels(ctx, dataDir)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	for _, m := range models {
+		fmt.Println(m)
+	}
 	return 0
 }
 
@@ -179,8 +213,11 @@ func main() {
 		}
 	}()
 
-	if len(os.Args) == 3 && os.Args[1] == "-p" {
-		os.Exit(runPrompt(os.Args[2]))
+	if len(os.Args) >= 2 && os.Args[1] == "-p" {
+		os.Exit(runPrompt(os.Args[2:]))
+	}
+	if len(os.Args) == 2 && os.Args[1] == "models" {
+		os.Exit(runModels())
 	}
 
 	// 单实例：macOS 由 LaunchServices 保证，Windows/Linux 靠 mygo 的 socket 锁。必须在
