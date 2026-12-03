@@ -279,3 +279,54 @@ func TestGoalModeLimitsPrompt(t *testing.T) {
 		t.Fatalf("普通提示应含 time budget，实际: %s", normal)
 	}
 }
+
+// StopAll 停止全部后清除 lead.goal，后续派发恢复上限。
+func TestStopAllClearsGoal(t *testing.T) {
+	t.Parallel()
+	runner, dir := initTestRepo(t)
+	ctx := context.Background()
+
+	mgr := NewManager(Options{
+		Git:         runner,
+		Driver:      newFakeDriver(),
+		WorktreeDir: t.TempDir(),
+		StopSession: func(ctx context.Context, threadID string) error { return nil },
+	})
+	mgr.SetSettingsFunc(func() Settings {
+		return Settings{Enabled: true, AutoDelegate: true, MaxRounds: 1, RequestTimeoutMinutes: 5}
+	})
+
+	leadID := "lead-stop-all-goal"
+	mgr.BeginLeadRequest(leadID)
+	mgr.SetLeadGoal(leadID, true)
+	if !mgr.LeadGoal(leadID) {
+		t.Fatal("SetLeadGoal(true) 后 LeadGoal 应为 true")
+	}
+	if err := mgr.StopAll(ctx, leadID); err != nil {
+		t.Fatalf("StopAll 失败: %v", err)
+	}
+	if mgr.LeadGoal(leadID) {
+		t.Fatal("StopAll 后 LeadGoal 应为 false")
+	}
+
+	// 存在运行中 bee 时 StopAll 同样清掉 goal，后续派发恢复轮次上限。
+	if _, err := mgr.Dispatch(ctx, DispatchRequest{
+		LeadThreadID: leadID,
+		ProjectID:    "proj-1",
+		LeadWorkDir:  dir,
+		Bees:         []BeeSpec{{Name: "Aspen", Task: "task", Prompt: "prompt"}},
+	}); err != nil {
+		t.Fatalf("Dispatch 失败: %v", err)
+	}
+	mgr.SetLeadGoal(leadID, true)
+	if err := mgr.StopAll(ctx, leadID); err != nil {
+		t.Fatalf("带运行中 bee 时 StopAll 失败: %v", err)
+	}
+	if mgr.LeadGoal(leadID) {
+		t.Fatal("StopAll 后 LeadGoal 应为 false")
+	}
+	mgr.NoteDelegationRound(leadID)
+	if err := mgr.roundLimitError(leadID, false); err == nil {
+		t.Fatal("StopAll 清除 goal 后轮次上限应恢复生效")
+	}
+}

@@ -515,6 +515,7 @@
   "swmRefreshFailed": "Refresh failed: {err}",
   "swmRefreshFailedTitle": "Refresh failed",
   "swmReportFiles": "{count, plural, one {# file} other {# files}}",
+  "swmReportNoContent": "No report content.",
   "swmReportPillCompleted": "{name} finished",
   "swmReportPillFailed": "{name} failed",
   "swmReportPillStopped": "{name} stopped",

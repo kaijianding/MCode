@@ -6294,6 +6294,7 @@ func (m *Manager) StopAll(ctx context.Context, leadThreadID string) error {
 		m.deliverMu.Unlock()
 		return ErrLeadNotFound
 	}
+	lead.goal = false
 	now := m.now()
 	var runningIDs []string
 	hasUnreported := false

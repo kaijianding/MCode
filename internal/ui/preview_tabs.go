@@ -188,7 +188,7 @@ func browserActivateTab(s *chatState, st *previewState, id uint64) {
 	s.invalidate()
 }
 
-func browserCloseTab(s *chatState, st *previewState, id uint64) {
+func browserCloseTab(s *chatState, st *previewState, id uint64) bool {
 	previewMu.Lock()
 	var removed *browserTab
 	for i, tab := range st.tabs {
@@ -207,10 +207,12 @@ func browserCloseTab(s *chatState, st *previewState, id uint64) {
 		break
 	}
 	previewMu.Unlock()
-	if removed != nil {
-		disposeBrowserTab(s, removed)
+	if removed == nil {
+		return false
 	}
+	disposeBrowserTab(s, removed)
 	s.invalidate()
+	return true
 }
 
 // 原生菜单在主线程调用，直接使用同一关闭入口，无需新增根视图动作。
@@ -219,10 +221,11 @@ func browserCloseFromMenu(s *chatState) bool {
 		return false
 	}
 	tab := getPreviewState(s)
-	if tab != nil {
-		browserCloseTab(s, tab.owner, tab.tabID)
+	// 无真实标签时 getPreviewState 会返回 tabID == 0 的空占位页，需放行给后续关闭逻辑。
+	if tab == nil || tab.tabID == 0 {
+		return false
 	}
-	return true
+	return browserCloseTab(s, tab.owner, tab.tabID)
 }
 
 func browserPageHistory(page previewPage) (bool, bool) {

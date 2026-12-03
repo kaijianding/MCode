@@ -20,7 +20,7 @@ import {
   XMarkIcon
 } from './Icons';
 import { MarkdownView } from './MarkdownView';
-import { msg } from '../i18n';
+import { actionErrorMessage } from './taskActionError';
 import { useMessages } from '../i18n/LanguageProvider';
 import { commonMessages } from '../i18n/messages/common';
 import { componentsMessages } from '../i18n/messages/components';
@@ -51,16 +51,6 @@ interface GoalDetailModalProps {
   onOpenTask: (task: TaskItem) => void;
   onOpenThread?: (threadID: string) => void;
   onOpenReviewThread?: (threadID: string) => void;
-}
-
-function actionErrorMessage(
-  error: unknown,
-  t = msg(componentsMessages)
-): string {
-  const message = error instanceof Error ? error.message : t.actionFailed;
-  if (message.includes('状态待确认')) return t.statusPendingConfirm(message);
-  if (message.includes('版本冲突')) return t.versionConflict(message);
-  return message;
 }
 
 // 供审阅面板预填退回反馈的运行态缓存

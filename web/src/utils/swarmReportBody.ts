@@ -66,19 +66,35 @@ const FIELDS: Array<{
   value?: (value: string, t: SwarmLabels) => string;
 }> = [
   { re: /^- (?:Merge|合并结果)[：:] ?(.*)$/, label: (t) => t.reportFieldMerge, value: mergeValue },
+  { re: /^- (?:Finalized by user|用户已定稿)[：:] ?(.*)$/, label: (t) => t.reportFieldFinalizedByUser },
+  { re: /^- (?:Review|审查)[：:] ?(.*)$/, label: (t) => t.reportFieldReview },
+  { re: /^- (?:Review concern|审查疑点)[：:] ?(.*)$/, label: (t) => t.reportFieldReviewConcern },
+  { re: /^- (?:Review comment|审查意见)[：:] ?(.*)$/, label: (t) => t.reportFieldReviewComment },
+  { re: /^- (?:Patch|补丁)[：:] ?(.*)$/, label: (t) => t.reportFieldPatch },
   { re: /^- (?:Tier|档位)[：:] ?(.*)$/, label: (t) => t.reportFieldTier, value: localizeTier },
   { re: /^- (?:Credibility|可信度)[：:] ?(.*)$/, label: (t) => t.reportFieldCredibility, value: localizeCredibility },
   { re: /^- (?:Out-of-scope writes|越权写入)[：:] ?(.*)$/, label: (t) => t.reportFieldViolation },
+  { re: /^- (?:Hint|提示)[：:] ?(.*)$/, label: (t) => t.reportFieldHint },
   { re: /^- (?:Changed files|改动文件)[：:] ?(.*)$/, label: (t) => t.reportFieldChangedFiles },
   { re: /^- (?:Conflict files|冲突文件)[：:] ?(.*)$/, label: (t) => t.reportFieldConflictFiles },
+  { re: /^- (?:Partial work|半成品)[：:] ?(.*)$/, label: (t) => t.reportFieldPartialWork },
   { re: /^- (?:Stats|统计)[：:] ?(.*)$/, label: (t) => t.reportFieldStats },
+  { re: /^- (?:Failure reason|失败原因)[：:] ?(.*)$/, label: (t) => t.reportFieldFailureReason },
+  { re: /^- (?:Conflict handling|冲突处理)[：:] ?(.*)$/, label: (t) => t.reportFieldConflictHandling },
+  { re: /^- (?:Patch not merged, redo needed|补丁未合入，需要重做)[：:] ?(.*)$/, label: (t) => t.reportFieldPatchRedoNeeded },
+  { re: /^- (?:Patch changed files|补丁改动文件)[：:] ?(.*)$/, label: (t) => t.reportFieldPatchChangedFiles },
+  { re: /^- (?:Patch conflicting or dirty paths|补丁冲突或脏路径)[：:] ?(.*)$/, label: (t) => t.reportFieldPatchBlockedPaths },
+  { re: /^- (?:Patch failure reason|补丁失败原因)[：:] ?(.*)$/, label: (t) => t.reportFieldPatchFailureReason },
+  { re: /^- (?:Patch guidance|补丁处理指引)[：:] ?(.*)$/, label: (t) => t.reportFieldPatchGuidance },
+  { re: /^- (?:Rerun acceptance|重跑验收)[：:] ?(.*)$/, label: (t) => t.reportFieldRerunAcceptance },
+  { re: /^- (?:Design files|设计稿)[：:] ?(.*)$/, label: (t) => t.reportFieldDesignFiles },
   { re: /^- ID[：:] ?(.*)$/, label: (t) => t.reportFieldID }
 ];
 const SUMMARY_LINE = /^- (?:Summary|汇报总结)[：:] ?(.*)$/;
 
 /**
  * 把汇报段正文里的字段行与「结论」「详情」标题换成当前界面语言；总结开始后只换这两个标题，
- * 其余内容（含总结里的列表）与不认识的行（审查意见、失败原因等自由文字）原样保留。
+ * 其余内容（含总结里的列表）与不认识的行原样保留。
  */
 export function localizeSwarmReportBody(body: string, t: SwarmLabels): string {
   const lines = body.split('\n');
@@ -97,8 +113,13 @@ export function localizeSwarmReportBody(body: string, t: SwarmLabels): string {
     const summary = SUMMARY_LINE.exec(trimmed);
     if (summary) {
       const first = summary[1].trim();
-      const heading = /^## (?:Conclusion|结论)$/.test(first) ? `## ${t.reportConclusionHeading}` : summary[1];
-      lines[i] = `- ${t.reportFieldSummary}${t.reportFieldSep}${heading}`;
+      let rest = summary[1];
+      if (/^## (?:Conclusion|结论)$/.test(first)) {
+        rest = `## ${t.reportConclusionHeading}`;
+      } else if (/^(?:no report content\.|无汇报内容。)$/.test(first)) {
+        rest = t.reportNoContent;
+      }
+      lines[i] = `- ${t.reportFieldSummary}${t.reportFieldSep}${rest}`;
       inSummary = true;
       continue;
     }

@@ -296,12 +296,21 @@ func TestBrowserCmdWClosesWebTab(t *testing.T) {
 	if page.destroyed.Load() != 1 || len(tab.owner.tabs) != 0 || !tab.owner.visible {
 		t.Fatal("⌘W 没有关闭网页标签")
 	}
-	if !browserCloseFromMenu(s) {
-		t.Fatal("空浏览器的 ⌘W 不应关闭窗口")
+	if browserCloseFromMenu(s) {
+		t.Fatal("空浏览器的 ⌘W 不应拦截关闭动作")
 	}
 	inspectorSelect(s, sidePaneFileID, false)
 	if browserCloseFromMenu(s) {
 		t.Fatal("文件目的仍拦截 ⌘W")
+	}
+}
+
+func TestBrowserCloseFromMenuEmptyPane(t *testing.T) {
+	s := &chatState{}
+	defer inspectorDisposeAllSessions(s)
+	inspectorSelect(s, sidePanePreviewID, false)
+	if browserCloseFromMenu(s) {
+		t.Fatal("预览面板打开但没有标签时应返回 false")
 	}
 }
 

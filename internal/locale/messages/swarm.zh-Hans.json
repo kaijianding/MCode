@@ -515,6 +515,7 @@
   "swmRefreshFailed": "刷新失败: {err}",
   "swmRefreshFailedTitle": "刷新失败",
   "swmReportFiles": "{count, number, ::group-off} 个文件",
+  "swmReportNoContent": "没有汇报内容。",
   "swmReportPillCompleted": "{name} 已完成工作",
   "swmReportPillFailed": "{name} 失败",
   "swmReportPillStopped": "{name} 已停止",

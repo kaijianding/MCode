@@ -2811,7 +2811,11 @@ func parseSwarmReport(text string) (title string, entries []swarmReportEntry) {
 	flushEntry := func() {
 		if curEntry != nil {
 			if len(summaryLines) > 0 {
-				curEntry.Summary = strings.TrimSpace(strings.Join(summaryLines, "\n"))
+				summary := strings.TrimSpace(strings.Join(summaryLines, "\n"))
+				if summary == "no report content." {
+					summary = locale.T("swmReportNoContent")
+				}
+				curEntry.Summary = summary
 			}
 			entries = append(entries, *curEntry)
 			curEntry = nil

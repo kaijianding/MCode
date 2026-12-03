@@ -30,6 +30,8 @@ export const REMOTE_SETTINGS_CHANGED_METHOD = 'settings.changed';
 export interface RemoteSettingsApi {
   /** 宿主是否提供 settings.get；为假时设置面板不渲染远端表单。 */
   supportsSettings: boolean;
+  /** 与宿主连接是否就绪；由 hook 返回，省略时按已连接处理。 */
+  connected?: boolean;
   /** 最近一次读到的快照；未加载成功时为 null。 */
   snapshot: RemoteSettingsSnapshot | null;
   loading: boolean;
@@ -69,6 +71,7 @@ export function useRemoteSettingsApi(): RemoteSettingsApi {
     }
     if (!connected) {
       setLoading(false);
+      setLoadError(null);
       return;
     }
     let cancelled = false;
@@ -132,6 +135,7 @@ export function useRemoteSettingsApi(): RemoteSettingsApi {
 
   return {
     supportsSettings,
+    connected,
     snapshot,
     loading,
     loadError,

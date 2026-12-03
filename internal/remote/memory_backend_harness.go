@@ -336,7 +336,15 @@ func (b *MemoryBackend) runHarness(runCtx context.Context, threadID string, turn
 		personaPrefix = personaResolver(personaProvider, model, personaID)
 	}
 
+	var goalText string
+	var isGoal bool
+	if !compactOnly {
+		goalText, isGoal = swarm.StripGoalPrefix(userText)
+	}
 	harnessPrompt := userText
+	if isGoal {
+		harnessPrompt = goalText
+	}
 	if compactOnly {
 		harnessPrompt = compactCommandText
 	}
@@ -468,6 +476,10 @@ func (b *MemoryBackend) runHarness(runCtx context.Context, threadID string, turn
 
 	// attach 轮不发用户帧，装饰器里带状态的段落（运维提醒等）不能在这里就算「已投递」。
 	if !compactOnly && !attachTurn && decorator != nil {
+		// 前缀已在拼接前剥离，此处移到最前让 decorator 识别 goal 模式。
+		if isGoal {
+			harnessPrompt = "/goal " + harnessPrompt
+		}
 		harnessPrompt = decorator(threadID, harnessPrompt)
 	}
 	if !compactOnly && sessionCfg.ConciseReplies() {

@@ -11,7 +11,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode"
 	"unicode/utf8"
 
 	"mcode/internal/config"
@@ -1597,7 +1596,7 @@ func wireSwarmWithModes(ctx context.Context, mgr *swarm.Manager, backend *remote
 				// /goal 只对本次请求生效；每条用户消息都重设，下一条不带 /goal 的消息恢复全部限制。
 				// 前缀剥离不依赖编排是否启用。
 				var isGoal bool
-				prompt, isGoal = stripGoalPrefix(prompt)
+				prompt, isGoal = swarm.StripGoalPrefix(prompt)
 				mgr.SetLeadGoal(threadID, isGoal)
 				// 新的用户请求开始：已失败或已停止的去重记录作废，仍在跑或排队的记录保留，
 				// 免得主代理换个措辞又把同一批工作派一遍。
@@ -1818,20 +1817,6 @@ func beeLabel(mgr *swarm.Manager, leadThreadID, beeThreadID string) string {
 		}
 	}
 	return beeThreadID
-}
-
-// stripGoalPrefix 判断用户原文是否以 /goal 开头（整条等于 /goal，或 /goal 后接空白），
-// 是则去掉前缀返回剩余正文；剩余为空时改为继续当前任务的固定提示。
-func stripGoalPrefix(prompt string) (string, bool) {
-	trimmed := strings.TrimSpace(prompt)
-	rest, ok := strings.CutPrefix(trimmed, "/goal")
-	if !ok || (rest != "" && !unicode.IsSpace([]rune(rest)[0])) {
-		return prompt, false
-	}
-	if rest = strings.TrimSpace(rest); rest == "" {
-		rest = "Continue the current task until it is fully done."
-	}
-	return rest, true
 }
 
 // prefaceDecorator 把协调员 preface 前置到 decorate 的结果之上：

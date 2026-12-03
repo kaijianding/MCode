@@ -244,7 +244,7 @@ export const SettingsForm: React.FC<SettingsFormProps> = ({
 }) => {
   const t = useMessages(settingsMessages);
   const c = useMessages(commonMessages);
-  const { snapshot, loading, loadError, savingKey, reload, setValue } = api;
+  const { snapshot, loading, loadError, savingKey, reload, setValue, connected } = api;
   // values 先跟着快照走，提交时先改本地再等结果，失败按服务端错误回滚。
   const [values, setValues] = useState<RemoteSettingsValues>({});
   const [errors, setErrors] = useState<Record<string, string | null>>({});
@@ -267,7 +267,7 @@ export const SettingsForm: React.FC<SettingsFormProps> = ({
     [setValue, values]
   );
 
-  if (loading && !snapshot) {
+  if ((loading || connected === false) && !snapshot) {
     return (
       <SettingsSection title={t.sectionPreferences}>
         <div className="settings-row">

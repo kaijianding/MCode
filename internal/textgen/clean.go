@@ -22,8 +22,18 @@ var invalidTitlePhrases = []string{
 	"更多上下文", "无法生成", "作为人工智能", "作为语言模型",
 }
 
+// containsCJK 判断字符切片中是否包含 CJK（汉字、假名、谚文）字符。
+func containsCJK(runes []rune) bool {
+	for _, r := range runes {
+		if unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Hangul) {
+			return true
+		}
+	}
+	return false
+}
+
 // CleanTitle 清洗模型输出为合规的会话标题。
-// 去除引号、标点、前缀，取第一行非空，限制在 30 个字符以内。
+// 去除引号、标点、前缀，取第一行非空；含 CJK 时限制 30 rune，否则限制 60 rune 并在空格边界截断。
 // 若输出包含废话或无意义句子，返回空字符串。
 func CleanTitle(raw string) string {
 	lines := strings.Split(raw, "\n")
@@ -65,10 +75,20 @@ func CleanTitle(raw string) string {
 		}
 	}
 
-	// 截断到 30 个字符（按 unicode rune 计数）
 	runes := []rune(candidate)
-	if len(runes) > 30 {
-		runes = runes[:30]
+	if containsCJK(runes) {
+		if len(runes) > 30 {
+			runes = runes[:30]
+		}
+	} else if len(runes) > 60 {
+		cut := 60
+		for i := 60; i > 0; i-- {
+			if runes[i] == ' ' {
+				cut = i
+				break
+			}
+		}
+		runes = runes[:cut]
 	}
 	res := strings.Trim(string(runes), punctuationToTrim)
 	return res
