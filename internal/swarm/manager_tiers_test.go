@@ -838,9 +838,9 @@ func TestInteractiveTierPromptAllowsQuestions(t *testing.T) {
 		}
 	})
 
-	const askRule = "For details the user must decide, use the ask tool with 2 to 4 options and put the recommended option first; do not ask about anything you can settle from the task brief or the code."
+	const askRule = "For details the user must decide, use the ask tool with 2 to 4 options and put the recommended option first; do not ask about anything you can settle from the task description or the code."
 	const forbidRule = "Never call an ask tool"
-	const directRule = "If the task brief is ambiguous or has several approaches, continue with the most direct reading"
+	const directRule = "If the task description is ambiguous or has several approaches, continue with the most direct reading"
 
 	designBee, _, err := mgr.DispatchSingleEntry(ctx, SingleEntryRequest{
 		LeadThreadID: "lead-tier-interactive",

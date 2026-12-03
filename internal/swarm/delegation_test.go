@@ -482,7 +482,7 @@ func TestBeePrompt_RulesByTier(t *testing.T) {
 			t.Errorf("只读类不应包含 %q:\n%s", bad, readOnly)
 		}
 	}
-	for _, want := range []string{"## Conclusion", "## Details", "at most 1000 characters", "by the question numbers in the task brief", "blockers and environment differences"} {
+	for _, want := range []string{"## Conclusion", "## Details", "at most 1000 characters", "by the question numbers in the task description", "blockers and environment differences"} {
 		if !strings.Contains(readOnly, want) {
 			t.Errorf("只读类汇报应包含 %q:\n%s", want, readOnly)
 		}
@@ -505,8 +505,7 @@ func TestBeePrompt_RulesByTier(t *testing.T) {
 		if strings.Contains(got, "separate working copy") {
 			t.Errorf("%s类不应包含 %q:\n%s", name, "separate working copy", got)
 		}
-		// 「任务说明」译为 "task brief" / "the brief"；这两种写法之外的 brief 才是泄漏的内部术语。
-		if strings.Contains(strings.NewReplacer("task brief", "", "the brief", "").Replace(strings.ToLower(got)), "brief") {
+		if strings.Contains(strings.ToLower(got), "brief") {
 			t.Errorf("%s类不应包含内部术语 brief:\n%s", name, got)
 		}
 		if strings.Contains(got, "if you hesitate between designs for a long time") || strings.Contains(got, "read-only tasks must use read-only tools") {

@@ -990,8 +990,8 @@ func beeWorkRulesFor(cfg BeeConfig, hasAcceptance bool) string {
 		}
 		rules = []string{
 			"- Start now. Read only what the task needs, then make the changes.",
-			"- If the task brief already names the file, the location and the change, do it directly without re-reading.",
-			"- Do not touch files the task brief does not mention (unless unavoidable); do not revert, reorder or clean up other people's changes.",
+			"- If the task description already names the file, the location and the change, do it directly without re-reading.",
+			"- Do not touch files the task description does not mention (unless unavoidable); do not revert, reorder or clean up other people's changes.",
 			selfCheckRule,
 		}
 	}
@@ -1002,15 +1002,15 @@ func beeWorkRulesFor(cfg BeeConfig, hasAcceptance bool) string {
 		"- Do not run git commit, push, branch, stash, reset or checkout.",
 	)
 	if cfg.Interactive && !cfg.ReadOnly {
-		rules = append(rules, "- For details the user must decide, use the ask tool with 2 to 4 options and put the recommended option first; do not ask about anything you can settle from the task brief or the code.")
+		rules = append(rules, "- For details the user must decide, use the ask tool with 2 to 4 options and put the recommended option first; do not ask about anything you can settle from the task description or the code.")
 	} else {
 		rules = append(rules,
 			"- Never call an ask tool (such as ask_user_question, ask_user, question) to ask the user or the lead for confirmation.",
-			"- If the task brief is ambiguous or has several approaches, continue with the most direct reading and state your choice in the report.",
+			"- If the task description is ambiguous or has several approaches, continue with the most direct reading and state your choice in the report.",
 		)
 	}
 	rules = append(rules,
-		"- If you are blocked (missing file, command cannot run, the brief does not match the code), stop and explain it in the report; do not guess or work around it.",
+		"- If you are blocked (missing file, command cannot run, the task description does not match the code), stop and explain it in the report; do not guess or work around it.",
 	)
 	if strings.TrimSpace(cfg.SystemPrompt) != "" {
 		rules = append(rules, "- If the tier requirements conflict with the rules above, the tier requirements win.")
@@ -1026,7 +1026,7 @@ func beeReportRulesFor(cfg BeeConfig, hasAcceptance bool) string {
 	switch {
 	case cfg.ReadOnly:
 		// 1000 字的阈值是为了让结论与详情关键内容留在 ReportSummaryLimit（1500）以内。
-		first = header + "In at most 1000 characters, expand the conclusion by the question numbers in the task brief, plus blockers and environment differences (such as files missing from the copy or commands that cannot run), then give the matching references one by one; do not paraphrase source code at length."
+		first = header + "In at most 1000 characters, expand the conclusion by the question numbers in the task description, plus blockers and environment differences (such as files missing from the copy or commands that cannot run), then give the matching references one by one; do not paraphrase source code at length."
 	case len(cfg.WritePaths) > 0:
 		// 1000 字的阈值是为了让结论与关键内容留在 ReportSummaryLimit（1500）以内。
 		first = header + "Write the root cause first, then numbered steps (each with location, change and acceptance criteria). If the report body exceeds about 1000 characters, write the full plan to an allowed path and keep only the root cause, the step titles and that file path in the details."
