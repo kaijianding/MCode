@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown/parser"
+	"mcode/internal/locale"
 )
 
 // 大图浮层的画廊：按消息顺序收集当前会话里的图片，供左右翻页使用。
@@ -373,17 +374,17 @@ func previewImageData(s *chatState, pv *imagePreviewState) (string, []byte, erro
 		return detectImageMime(filepath.Base(path), data), data, nil
 	}
 	if pv == nil || pv.full == nil {
-		return "", nil, errors.New("没有可读取的原图")
+		return "", nil, errors.New(locale.T("miscImageNoSource"))
 	}
 	if s == nil {
-		return "", nil, errors.New("当前客户端不支持读取附件原图")
+		return "", nil, errors.New(locale.T("miscImageClientUnsupported"))
 	}
 	s.mu.Lock()
 	client := s.client
 	s.mu.Unlock()
 	reader, ok := client.(messageMediaReader)
 	if !ok {
-		return "", nil, errors.New("当前客户端不支持读取附件原图")
+		return "", nil, errors.New(locale.T("miscImageClientUnsupported"))
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), previewMediaReadTimeout)
 	defer cancel()
@@ -392,7 +393,7 @@ func previewImageData(s *chatState, pv *imagePreviewState) (string, []byte, erro
 		return "", nil, err
 	}
 	if len(data) == 0 {
-		return "", nil, errors.New("原图内容为空")
+		return "", nil, errors.New(locale.T("miscImageEmptyContent"))
 	}
 	return mimeType, data, nil
 }
@@ -403,9 +404,9 @@ var previewSaveDialog func(defaultPath string) (string, error) = defaultPreviewS
 // defaultPreviewSaveDialog 打开系统原生保存框，返回用户选择的路径；取消时路径为空。
 func defaultPreviewSaveDialog(defaultPath string) (string, error) {
 	path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
-		Title:             "另存图片",
+		Title:             locale.T("miscImageSaveTitle"),
 		DefaultPath:       defaultPath,
-		ButtonLabel:       "保存",
+		ButtonLabel:       locale.T("commonSave"),
 		CreateDirectories: true,
 	})
 	if err != nil {
@@ -428,7 +429,7 @@ func savePreviewImage(s *chatState, pv *imagePreviewState) {
 	go func() {
 		mimeType, data, err := previewImageData(s, &snap)
 		if err != nil {
-			s.setToast("读取原图失败：" + shortMediaError(err))
+			s.setToast(locale.T("miscImageReadErr", "err", shortMediaError(err)))
 			return
 		}
 		defaultPath := previewSaveName(&snap, mimeType)
@@ -437,17 +438,17 @@ func savePreviewImage(s *chatState, pv *imagePreviewState) {
 		}
 		target, err := dialog(defaultPath)
 		if err != nil {
-			s.setToast("打开保存对话框失败：" + shortMediaError(err))
+			s.setToast(locale.T("miscImageSaveDialogErr", "err", shortMediaError(err)))
 			return
 		}
 		if strings.TrimSpace(target) == "" {
 			return
 		}
 		if err := os.WriteFile(target, data, 0o644); err != nil {
-			s.setToast("保存失败：" + shortMediaError(err))
+			s.setToast(locale.T("miscImageSaveErr", "err", shortMediaError(err)))
 			return
 		}
-		s.setToast("已保存到 " + filepath.Base(target))
+		s.setToast(locale.T("miscImageSavedTo", "name", filepath.Base(target)))
 	}()
 }
 
@@ -470,7 +471,7 @@ func sendPreviewToComposer(s *chatState, pv *imagePreviewState) {
 	s.mu.Unlock()
 	reader, ok := client.(messageMediaReader)
 	if !ok {
-		s.setToast("当前客户端不支持读取附件原图")
+		s.setToast(locale.T("miscImageClientUnsupported"))
 		return
 	}
 	alt := strings.TrimSpace(pv.alt)
@@ -480,7 +481,7 @@ func sendPreviewToComposer(s *chatState, pv *imagePreviewState) {
 		defer cancel()
 		mimeType, data, err := reader.ReadMessageMedia(ctx, ref.threadID, ref.messageID, ref.mediaID, "full")
 		if err != nil || len(data) == 0 {
-			s.setToast("读取原图失败，无法加入输入框附件")
+			s.setToast(locale.T("miscImageAttachErr"))
 			return
 		}
 		name := sanitizePreviewFileName(alt)

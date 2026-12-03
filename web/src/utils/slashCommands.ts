@@ -2,21 +2,44 @@
 
 import type { RemoteCommand, RemoteFileEntry, RemoteProvider } from '../types/contract';
 import type { RemoteArtifactType } from '../types/generated';
+import { msg } from '../i18n';
+import { logicUtilsMessages } from '../i18n/messages/logicUtils';
 
 export const OPEN_ARTIFACT = 'open-artifact';
-const artifactLabels: Record<string, string> = {
-  data: '看板', design: '设计', 'design-system': '设计系统', docs: '文档',
-  motion: '动画', page: '网页', sheets: '表格', slides: '幻灯片', whiteboard: '白板'
-};
 const localSlashCommands = new Set(['mode', 'model', 'effort', 'fast', 'pair', 'export', 'clear', 'copy', 'forward']);
-const slashHints: Record<string, string> = {
-  model: '打开模型选择', effort: 'low | medium | high', export: '导出为 Markdown/JSON',
-  copy: '复制会话 Markdown', plan: '<任务描述>', goal: '<任务描述>', compact: '[保留重点]',
-  forward: '转发到新会话', [OPEN_ARTIFACT]: '<类型> <制作内容>'
-};
+function getArtifactLabels(): Record<string, string> {
+  const m = msg(logicUtilsMessages);
+  return {
+    data: m.artifactTypeData,
+    design: m.artifactTypeDesign,
+    'design-system': m.artifactTypeDesignSystem,
+    docs: m.artifactTypeDocs,
+    motion: m.artifactTypeMotion,
+    page: m.artifactTypePage,
+    sheets: m.artifactTypeSheets,
+    slides: m.artifactTypeSlides,
+    whiteboard: m.artifactTypeWhiteboard
+  };
+}
+
+function getSlashHints(): Record<string, string> {
+  const m = msg(logicUtilsMessages);
+  return {
+    model: m.slashHintModel,
+    effort: m.slashHintEffort,
+    export: m.slashHintExport,
+    copy: m.slashHintCopy,
+    plan: m.slashHintPlan,
+    goal: m.slashHintPlan,
+    compact: m.slashHintCompact,
+    forward: m.slashHintForward,
+    [OPEN_ARTIFACT]: m.slashHintOpenArtifact
+  };
+}
 
 export function artifactLabel(type: RemoteArtifactType): string {
-  return Object.prototype.hasOwnProperty.call(artifactLabels, type.id) ? artifactLabels[type.id] : type.name || type.id;
+  const labels = getArtifactLabels();
+  return Object.prototype.hasOwnProperty.call(labels, type.id) ? labels[type.id] : type.name || type.id;
 }
 
 export function artifactDraft(text: string, types: RemoteArtifactType[]) {
@@ -184,7 +207,7 @@ export function fileEntryToSuggestion(entry: RemoteFileEntry): SuggestionItem {
     title: entry.name,
     detail: entry.path,
     icon: entry.kind === 'directory' ? 'folder' : entry.kind === 'symlink' ? 'link' : 'file',
-    meta: entry.ignored ? '已忽略' : entry.size > 0 && entry.kind !== 'directory' ? formatBytes(entry.size) : undefined,
+    meta: entry.ignored ? msg(logicUtilsMessages).fileMetaIgnored : entry.size > 0 && entry.kind !== 'directory' ? formatBytes(entry.size) : undefined,
     insertText: `@${entry.path} `,
     kind: 'file'
   };
@@ -219,14 +242,16 @@ export function skillCommandToSuggestion(command: RemoteCommand): SuggestionItem
 }
 
 export function commandToSuggestion(command: RemoteCommand, grouped = false): SuggestionItem {
+  const m = msg(logicUtilsMessages);
+  const hints = getSlashHints();
   return {
     key: `command:${command.name}`,
     title: `/${command.name}`,
     detail: command.detail,
     group: grouped && command.name !== OPEN_ARTIFACT
-      ? localSlashCommands.has(command.name) ? '本地操作' : '会话与 Provider'
+      ? localSlashCommands.has(command.name) ? m.slashGroupLocal : m.slashGroupChatAndProvider
       : undefined,
-    hint: Object.prototype.hasOwnProperty.call(slashHints, command.name) ? slashHints[command.name] : undefined,
+    hint: Object.prototype.hasOwnProperty.call(hints, command.name) ? hints[command.name] : undefined,
     icon: command.kind === 'skill' ? 'skill' : command.kind === 'builtin' || command.isBuiltIn ? 'builtin' : 'command',
     insertText: `/${command.name} `,
     kind: 'command'

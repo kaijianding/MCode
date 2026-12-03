@@ -2,6 +2,8 @@
 // 这里只做纯计算，不依赖组件，供额度条与额度详情弹层共用。
 
 import type { RemoteQuotaWindow } from '../types/quota';
+import { msg } from '../i18n';
+import { logicUtilsMessages } from '../i18n/messages/logicUtils';
 
 /** 开始区分「超速段」的最低门槛：已用不足 5% 或已过去不足窗口时长的 3% 时不做判断。 */
 const PACE_MIN_USED_PERCENT = 5;
@@ -10,7 +12,11 @@ const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
 const DAY_MS = 24 * HOUR_MS;
 const WEEK_MINUTES = 7 * 24 * 60;
-const WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'] as const;
+
+function weekdays() {
+  const m = msg(logicUtilsMessages);
+  return [m.weekdaySun, m.weekdayMon, m.weekdayTue, m.weekdayWed, m.weekdayThu, m.weekdayFri, m.weekdaySat] as const;
+}
 
 export type QuotaStatusTone = 'normal' | 'warn' | 'danger';
 export type QuotaPaceState = 'unknown' | 'normal' | 'early';
@@ -131,45 +137,48 @@ export function quotaResetDayLabel(target: string | number | null | undefined, n
   const nowDay = new Date(localNow.getFullYear(), localNow.getMonth(), localNow.getDate());
   const resetDay = new Date(rAt.getFullYear(), rAt.getMonth(), rAt.getDate());
   const days = Math.round((resetDay.getTime() - nowDay.getTime()) / DAY_MS);
+  const m = msg(logicUtilsMessages);
   if (days === 0) return `${pad2(rAt.getHours())}:${pad2(rAt.getMinutes())}`;
-  if (days === 1) return '明天';
-  if (days >= 2 && days < 7) return WEEKDAYS[rAt.getDay()];
+  if (days === 1) return m.tomorrow;
+  if (days >= 2 && days < 7) return weekdays()[rAt.getDay()];
   return `${rAt.getMonth() + 1}/${rAt.getDate()}`;
 }
 
 /** 与桌面 formatCompactReset 一致：24h 内「4h59m 重置」，7 天内「周五重置」，更远「12/18 重置」。 */
 export function formatCompactReset(resetsAt: string | null | undefined, now: number = Date.now()): string {
+  const m = msg(logicUtilsMessages);
   const targetMs = parseTimestampMs(resetsAt);
   if (targetMs === null) return '';
-  if (targetMs <= now) return '即将重置';
+  if (targetMs <= now) return m.resettingSoon;
   const diff = targetMs - now;
   if (diff < DAY_MS) {
     const dur = formatCompactDuration(diff);
-    return dur ? `${dur} 重置` : '即将重置';
+    return dur ? m.compactResetDuration(dur) : m.resettingSoon;
   }
   const day = quotaResetDayLabel(targetMs, now);
   if (!day) return '';
-  return day.includes('/') ? `${day} 重置` : `${day}重置`;
+  return m.compactResetDay(day);
 }
 
 /** 与桌面 formatLimitReset 一致：生成完整中文重置时间文案，供悬停/内联详情使用。 */
 export function formatLimitReset(resetsAt: string | null | undefined, now: number = Date.now()): string {
+  const m = msg(logicUtilsMessages);
   const targetMs = parseTimestampMs(resetsAt);
   if (targetMs === null) return '';
-  if (targetMs <= now) return '即将重置';
+  if (targetMs <= now) return m.resettingSoon;
   const rAt = new Date(targetMs);
   const diff = targetMs - now;
   if (diff < DAY_MS) {
     const totalSeconds = Math.floor(diff / 1000);
     const hours = Math.floor(totalSeconds / 3600);
     const minutes = Math.floor((totalSeconds % 3600) / 60);
-    if (hours > 0) return `${hours} 小时 ${minutes} 分钟后重置`;
-    return `${Math.max(1, minutes)} 分钟后重置`;
+    if (hours > 0) return m.limitResetHoursMinutes(hours, minutes);
+    return m.limitResetMinutes(Math.max(1, minutes));
   }
   if (diff < 7 * DAY_MS) {
-    return `${WEEKDAYS[rAt.getDay()]} ${pad2(rAt.getHours())}:${pad2(rAt.getMinutes())} 重置`;
+    return m.limitResetWeekdayTime(weekdays()[rAt.getDay()], `${pad2(rAt.getHours())}:${pad2(rAt.getMinutes())}`);
   }
-  return `${rAt.getMonth() + 1}月${rAt.getDate()}日 重置`;
+  return m.limitResetMonthDay(rAt.getMonth() + 1, rAt.getDate());
 }
 
 /** 与桌面 quotaPace 一致：按已用比例与已过去时长线性外推是否会在重置前用尽。 */
@@ -201,23 +210,25 @@ export function quotaPace(
 
 function formatPaceRunOut(runOutAtMs: number | null, now: number): string {
   if (runOutAtMs === null || !Number.isFinite(runOutAtMs)) return '';
+  const m = msg(logicUtilsMessages);
   const diff = runOutAtMs - now;
   if (diff <= 0) return '';
-  if (diff < MINUTE_MS) return '1 分钟内';
-  if (diff < HOUR_MS) return `约 ${Math.floor(diff / MINUTE_MS)} 分钟后`;
+  if (diff < MINUTE_MS) return m.paceWithinOneMin;
+  if (diff < HOUR_MS) return m.paceInMinutes(Math.floor(diff / MINUTE_MS));
   if (diff < DAY_MS) {
     const hours = Math.floor(diff / HOUR_MS);
     const minutes = Math.floor(diff / MINUTE_MS) % 60;
-    if (minutes > 0) return `约 ${hours} 时 ${minutes} 分后`;
-    return `约 ${hours} 小时后`;
+    if (minutes > 0) return m.paceInHoursMinutes(hours, minutes);
+    return m.paceInHours(hours);
   }
-  return `约 ${Math.floor(diff / DAY_MS)} 天后`;
+  return m.paceInDays(Math.floor(diff / DAY_MS));
 }
 
 function paceRunOutText(runOutAtMs: number | null, state: QuotaPaceState, now: number): string {
   if (state !== 'early') return '';
+  const m = msg(logicUtilsMessages);
   const rel = formatPaceRunOut(runOutAtMs, now);
-  return rel ? `预计${rel}用尽` : '预计将提前用尽';
+  return rel ? m.paceRunOutRel(rel) : m.paceRunOutEarly;
 }
 
 function quotaPaceRunOutText(
@@ -232,7 +243,7 @@ function quotaPaceRunOutText(
     const runOutDay = quotaResetDayLabel(runOutAtMs, now);
     const resetDay = quotaResetDayLabel(resetsAt, now);
     if (runOutDay && resetDay) {
-      return `${runOutDay}用尽 · ${resetDay}重置`;
+      return msg(logicUtilsMessages).paceRunOutWeek(runOutDay, resetDay);
     }
   }
   return paceRunOutText(runOutAtMs, state, now);
@@ -278,9 +289,10 @@ function isNonPercentWindow(w: RemoteQuotaWindow): boolean {
 
 function formatQuotaBalanceText(balance: number, unit?: string | null): string {
   if (!Number.isFinite(balance)) return '';
+  const m = msg(logicUtilsMessages);
   const value = String(Math.round(balance * 100) / 100);
   const cleanUnit = (unit ?? '').trim();
-  return cleanUnit ? `剩余 ${value} ${cleanUnit}` : `剩余 ${value}`;
+  return cleanUnit ? m.quotaBalanceWithUnit(value, cleanUnit) : m.quotaBalance(value);
 }
 
 /** 与桌面 quotaWindowCompactStatus 一致：生成单窗口右列紧凑状态词、语义色调与优先级。 */
@@ -303,9 +315,10 @@ export function quotaWindowCompactStatus(
   const isWeek = sortMinutes === WEEK_MINUTES;
   const { state, runOutAtMs } = quotaPace(quotaWindow, now, overrideMinutes);
 
+  const m = msg(logicUtilsMessages);
   if (pct >= 100) {
     const resetText = formatCompactReset(quotaWindow.resetsAt, now);
-    return { text: resetText || '已用尽', tone: 'danger', priority: 4 };
+    return { text: resetText || m.quotaExhausted, tone: 'danger', priority: 4 };
   }
 
   if (clamped >= 80) {
@@ -320,20 +333,20 @@ export function quotaWindowCompactStatus(
         const day = quotaResetDayLabel(runOutAtMs, now);
         if (day) {
           return {
-            text: day.includes('/') ? `${day} 用尽` : `${day}用尽`,
+            text: m.compactRunOutDay(day),
             tone: 'warn',
             priority: 2
           };
         }
       }
       const dur = formatCompactDuration(diff);
-      if (dur) return { text: `${dur} 用尽`, tone: 'warn', priority: 2 };
+      if (dur) return { text: m.compactRunOutDuration(dur), tone: 'warn', priority: 2 };
     }
     if (isWeek) {
       const day = quotaResetDayLabel(quotaWindow.resetsAt, now);
-      if (day) return { text: `${day}前用尽`, tone: 'warn', priority: 2 };
+      if (day) return { text: m.compactRunOutBeforeDay(day), tone: 'warn', priority: 2 };
     }
-    return { text: '将用尽', tone: 'warn', priority: 2 };
+    return { text: m.compactRunningOut, tone: 'warn', priority: 2 };
   }
 
   const resetText = formatCompactReset(quotaWindow.resetsAt, now);
@@ -349,6 +362,7 @@ export function quotaWindowHoverDetail(
   now: number = Date.now(),
   overrideMinutes?: number | null
 ): QuotaWindowDetail {
+  const m = msg(logicUtilsMessages);
   const label = shortLabel.trim();
   const resetFull = formatLimitReset(quotaWindow.resetsAt, now);
 
@@ -359,7 +373,7 @@ export function quotaWindowHoverDetail(
     } else if (typeof quotaWindow.balance === 'number') {
       val = formatQuotaBalanceText(quotaWindow.balance, quotaWindow.unit);
     } else if (quotaWindow.unlimited === true) {
-      val = '不限量';
+      val = m.quotaUnlimited;
     }
     const left = label && val ? `${label} · ${val}` : val || label;
     const detail = left && resetFull ? `${left} · ${resetFull}` : left || resetFull;
@@ -371,7 +385,7 @@ export function quotaWindowHoverDetail(
   const isWeek = sortMinutes === WEEK_MINUTES;
   const { state, runOutAtMs } = quotaPace(quotaWindow, now, overrideMinutes);
 
-  const pctPart = pct >= 100 ? '已用尽' : `${pct}%`;
+  const pctPart = pct >= 100 ? m.quotaExhausted : `${pct}%`;
   const left = label ? `${label} ${pctPart}` : pctPart;
 
   let tone: QuotaStatusTone = 'normal';
@@ -403,15 +417,16 @@ export function quotaWindowHoverDetail(
 export function periodShortLabel(period: string | null | undefined): string | null {
   const text = (period ?? '').trim().toLowerCase();
   if (!text) return null;
+  const m = msg(logicUtilsMessages);
   switch (text) {
     case '5h':
       return '5h';
     case '7d':
-      return '周';
+      return m.periodWeekShort;
     case '1d':
-      return '日';
+      return m.periodDayShort;
     case '30d':
-      return '月';
+      return m.periodMonthShort;
     default:
       break;
   }
@@ -430,9 +445,10 @@ export function isAuxiliaryWindow(quotaWindow: RemoteQuotaWindow): boolean {
 
 /** 认不出周期时的窗口短标签，与桌面 trayQuotaFallbackLabel 同口径（credits → 额度，超过 8 个字截断）。 */
 export function fallbackWindowLabel(quotaWindow: RemoteQuotaWindow): string {
+  const m = msg(logicUtilsMessages);
   const raw = (quotaWindow.label ?? '').trim() || (quotaWindow.title ?? '').trim();
-  if (!raw) return '额度';
-  if (raw.toLowerCase() === 'credits') return '额度';
+  if (!raw) return m.quotaFallbackLabel;
+  if (raw.toLowerCase() === 'credits') return m.quotaFallbackLabel;
   const runes = Array.from(raw);
   return runes.length > 8 ? `${runes.slice(0, 8).join('')}…` : raw;
 }
@@ -455,7 +471,7 @@ export function resolveWindowPeriod(quotaWindow: RemoteQuotaWindow): {
     return { shortLabel: '5h', sortMinutes: 5 * 60, minutes: 5 * 60 };
   }
   if (/(?:^|[^0-9a-z])7d(?:$|[^0-9a-z])/.test(hint)) {
-    return { shortLabel: '周', sortMinutes: WEEK_MINUTES, minutes: WEEK_MINUTES };
+    return { shortLabel: msg(logicUtilsMessages).periodWeekShort, sortMinutes: WEEK_MINUTES, minutes: WEEK_MINUTES };
   }
   return {
     shortLabel: fallbackWindowLabel(quotaWindow),

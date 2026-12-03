@@ -6,6 +6,7 @@ import (
 	"sync"
 
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
 )
 
 // magpieModelPanelOptions 是公共 Magpie 模型面板的显示选项。
@@ -51,10 +52,10 @@ func renderMagpieModelPanel(c *ui.Context, st *SettingsState, lib *modelsLibrary
 	}
 
 	if loading && !loaded {
-		renderPiMagpieNotice(c, ns+"-magpie-loading", "正在加载 Magpie 端点…", ThemeSecondaryText(c))
+		renderPiMagpieNotice(c, ns+"-magpie-loading", locale.T("miscMagpieLoading"), ThemeSecondaryText(c))
 	}
 	if errMsg != "" {
-		renderPiMagpieNotice(c, ns+"-magpie-load-err", "加载 Magpie 端点失败: "+errMsg, ThemeDanger(c))
+		renderPiMagpieNotice(c, ns+"-magpie-load-err", locale.T("miscMagpieLoadErr", "err", errMsg), ThemeDanger(c))
 	}
 
 	if ps == nil {
@@ -117,14 +118,14 @@ func renderMagpieEnabledSection(c *ui.Context, st *SettingsState, ps *modelsPage
 				Gap(Space3).
 				AlignItems(ui.Center).
 				Children(func() {
-					ui.Text(c, fmt.Sprintf("已启用（%d）", len(rows))).
+					ui.Text(c, locale.T("miscMagpieEnabledCount", "count", len(rows))).
 						FontSize(uiFont(TypeBody)).
 						FontWeight(600).
 						TextColor(ThemePrimaryText(c)).
 						SingleLine()
 					ui.Row(c.Key("magpie-enabled-head-gap-" + agent)).Grow(1)
 					renderMagpieRefreshButton(c, st, agent, "magpie-enabled-refresh-"+agent, loading)
-					addAnchor = renderModelPickerAddButton(c, st, ps, addKey, "添加模型")
+					addAnchor = renderModelPickerAddButton(c, st, ps, addKey, locale.T("miscMagpieAddModel"))
 				})
 			if !opts.ShowDefault && strings.TrimSpace(opts.Footer) != "" {
 				ui.Text(c, opts.Footer).
@@ -133,7 +134,7 @@ func renderMagpieEnabledSection(c *ui.Context, st *SettingsState, ps *modelsPage
 					Padding(0, Space5, Space3, Space5)
 			}
 			if len(rows) == 0 {
-				ui.Text(c, "还没有启用模型，点「添加模型」从网关里选择").
+				ui.Text(c, locale.T("miscMagpieNoEnabled")).
 					FontSize(uiFont(TypeFootnote)).
 					TextColor(ThemeSecondaryText(c)).
 					Padding(0, Space5, Space3, Space5)
@@ -141,13 +142,13 @@ func renderMagpieEnabledSection(c *ui.Context, st *SettingsState, ps *modelsPage
 			for _, ep := range endpoints {
 				// 端点出错时保留提示：已启用的行照旧渲染，用户仍能停用或取消收藏。
 				if ep.Err != "" {
-					ui.Text(c, "该端点不可用: "+ep.Err).
+					ui.Text(c, locale.T("miscMagpieEndpointUnavailable", "err", ep.Err)).
 						FontSize(uiFont(TypeFootnote)).
 						TextColor(ThemeDanger(c)).
 						Padding(0, Space5, Space1, Space5)
 				}
 				if errText := saveErr[ep.ID]; errText != "" {
-					ui.Text(c, "保存失败: "+errText).
+					ui.Text(c, locale.T("miscMagpieSaveErr", "err", errText)).
 						FontSize(uiFont(TypeFootnote)).
 						TextColor(ThemeDanger(c)).
 						Padding(0, Space5, Space1, Space5)
@@ -182,7 +183,7 @@ func renderMagpieEnabledSection(c *ui.Context, st *SettingsState, ps *modelsPage
 				}
 				magpieToggleFor(st, agent)(target.endpointID, item.ID, checked)
 			}
-			renderModelPickerPopover(c, st, ps, addKey, addAnchor, items, "暂无可添加的模型", onToggle, modelPickerCustom{})
+			renderModelPickerPopover(c, st, ps, addKey, addAnchor, items, locale.T("miscMagpieNoAvailable"), onToggle, modelPickerCustom{})
 		})
 }
 
@@ -250,7 +251,7 @@ func renderMagpieEnabledRow(c *ui.Context, st *SettingsState, ps *modelsPageStat
 							SingleLine()
 						if showDefault {
 							if defEP, defModel, ok := agentMagpieCurrentDefault(st, agent); ok && defEP == ep.ID && defModel == modelID {
-								ui.Text(c, "默认").FontSize(uiFont(TypeCaption)).TextColor(ThemeAccent(c))
+								ui.Text(c, locale.T("miscMagpieDefaultBadge")).FontSize(uiFont(TypeCaption)).TextColor(ThemeAccent(c))
 							}
 						}
 					})
@@ -272,7 +273,7 @@ func renderMagpieEnabledRow(c *ui.Context, st *SettingsState, ps *modelsPageStat
 // renderMagpieDisableButton 渲染停用按钮：已收藏的模型先取消收藏，再取消勾选。
 func renderMagpieDisableButton(c *ui.Context, st *SettingsState, ps *modelsPageState, client Client, agent, endpointID, modelID string, pin ModelPin, name string) {
 	btn := ui.ButtonBase(c.Key("magpie-disable-"+agent+"-"+endpointID+"-"+modelID)).
-		Label("停用 "+name).
+		Label(locale.T("miscMagpieDisableLabel", "name", name)).
 		Radius(RadiusXS).
 		Padding(Space1, Space1)
 	busy := ps.pinBusy(pin)
@@ -332,13 +333,13 @@ func renderMagpieDefaultSummary(c *ui.Context, st *SettingsState, catalog Provid
 	endpointID, modelID, manual := agentMagpieEffectiveDefault(setting)
 	stale := strings.TrimSpace(setting.DefaultModel) != "" && !manual
 
-	autoLabel := "自动"
+	autoLabel := locale.T("miscMagpieAuto")
 	if agentMagpieModeOf(setting) == agentMagpieModeInject {
-		autoLabel = "使用 " + agent + " 自己的默认"
+		autoLabel = locale.T("miscMagpieUseAgentDefault", "agent", agent)
 	} else if autoEP, autoModel := agentMagpieAutoDefault(setting); autoModel != "" {
 		for _, ep := range endpoints {
 			if ep.ID == autoEP {
-				autoLabel = "自动（" + magpieEnabledModelName(catalog.Models, ep, autoModel) + "）"
+				autoLabel = locale.T("miscMagpieAutoNamed", "name", magpieEnabledModelName(catalog.Models, ep, autoModel))
 				break
 			}
 		}
@@ -369,10 +370,10 @@ func renderMagpieDefaultSummary(c *ui.Context, st *SettingsState, catalog Provid
 		AlignItems(ui.Center).
 		Gap(Space3).
 		Children(func() {
-			ui.Text(c, "默认模型").FontSize(uiFont(TypeBody)).TextColor(ThemePrimaryText(c))
+			ui.Text(c, locale.T("miscMagpieDefaultModel")).FontSize(uiFont(TypeBody)).TextColor(ThemePrimaryText(c))
 			ui.Row(c.Key("magpie-default-gap-" + agent)).Grow(1)
 			pick := ui.Select(c.Key("magpie-default-select-"+agent), &sel, labels).
-				Label("选择默认模型").Width(220).Height(RowHeight)
+				Label(locale.T("miscMagpieSelectDefaultModel")).Width(220).Height(RowHeight)
 			if pick.Changed() {
 				if sel == labels[0] {
 					st.setAgentMagpieDefault(agent, "", "")
@@ -393,7 +394,7 @@ func renderMagpieDefaultSummary(c *ui.Context, st *SettingsState, catalog Provid
 			Padding(0, Space5, Space3, Space5)
 	}
 	if stale {
-		ui.Text(c, "默认模型 "+strings.TrimSpace(setting.DefaultModel)+" 已停用，当前按自动规则选择").
+		ui.Text(c, locale.T("miscMagpieDefaultStale", "model", strings.TrimSpace(setting.DefaultModel))).
 			FontSize(uiFont(TypeFootnote)).
 			TextColor(ThemeWarning(c)).
 			Padding(0, Space5, Space3, Space5)
@@ -424,11 +425,11 @@ func renderMagpieTierSection(c *ui.Context, st *SettingsState, agent string, end
 				Gap(Space1).
 				AlignItems(ui.Center).
 				Children(func() {
-					ui.Text(c, "档位映射").
+					ui.Text(c, locale.T("miscMagpieTierMapping")).
 						FontSize(uiFont(TypeBody)).
 						FontWeight(600).
 						TextColor(ThemePrimaryText(c))
-					ui.Text(c, "（按默认模型自动推导）").
+					ui.Text(c, locale.T("miscMagpieTierDerived")).
 						FontSize(uiFont(TypeFootnote)).
 						TextColor(ThemeSecondaryText(c))
 				})
@@ -463,7 +464,7 @@ func renderMagpieTierRow(c *ui.Context, agent string, tier AgentMagpieTier, endp
 				FontSize(uiFont(TypeFootnote)).
 				TextColor(secondary)
 			if modelID == "" {
-				ui.Text(c, "—（用 Claude Code 自带）").
+				ui.Text(c, locale.T("miscMagpieTierBuiltin")).
 					FontSize(uiFont(TypeFootnote)).
 					TextColor(secondary)
 				return
@@ -473,7 +474,7 @@ func renderMagpieTierRow(c *ui.Context, agent string, tier AgentMagpieTier, endp
 				TextColor(ThemePrimaryText(c)).
 				SingleLine()
 			if tier.Tier == "haiku" {
-				ui.Text(c, "也用于后台小任务").
+				ui.Text(c, locale.T("miscMagpieTierHaikuNote")).
 					FontSize(uiFont(TypeCaption)).
 					TextColor(secondary)
 			}
@@ -525,7 +526,7 @@ func magpieModelFamilyRank(title string) int {
 	switch title {
 	case "Claude":
 		return 0
-	case "其他":
+	case locale.T("miscOther"):
 		return 2
 	}
 	return 1
@@ -558,7 +559,7 @@ func magpieModelFamily(id string) string {
 			return k.title
 		}
 	}
-	return "其他"
+	return locale.T("miscOther")
 }
 
 // magpieOwnModelGroups 按 agent 保存自身配置组的展开状态。
@@ -576,9 +577,9 @@ func renderMagpieOwnModelGroup(c *ui.Context, st *SettingsState, ps *modelsPageS
 	magpieOwnModelGroups.Lock()
 	expanded := magpieOwnModelGroups.expanded[agent] || filtering
 	magpieOwnModelGroups.Unlock()
-	toggleLabel := "展开 " + g.Title
+	toggleLabel := locale.T("miscMagpieExpandGroup", "title", g.Title)
 	if expanded {
-		toggleLabel = "收起 " + g.Title
+		toggleLabel = locale.T("miscMagpieCollapseGroup", "title", g.Title)
 	}
 	ui.Column(c.Key(key)).
 		FillWidth().
@@ -604,7 +605,7 @@ func renderMagpieOwnModelGroup(c *ui.Context, st *SettingsState, ps *modelsPageS
 						FontWeight(500).
 						TextColor(ThemePrimaryText(c)).
 						SingleLine()
-					ui.Text(c, fmt.Sprintf("%d 个模型", len(g.Rows))).FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c))
+					ui.Text(c, locale.T("miscMagpieModelCount", "count", len(g.Rows))).FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c))
 					ui.Row(c.Key(key + "-gap")).Grow(1)
 					icon := IconChevronRight()
 					if expanded {

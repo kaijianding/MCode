@@ -11,6 +11,8 @@ import type {
 } from '../types/generated';
 import { useRemoteCall } from './useRemoteCall';
 import { useRemoteStatic } from './RemoteContext';
+import { msg } from '../i18n';
+import { logicContextMessages } from '../i18n/messages/logicContext';
 
 /** 「不使用人设」的取值，与桌面端 personaNoneValue 一致；空串表示清除会话人设。 */
 export const PERSONA_NONE_VALUE = 'none';
@@ -96,8 +98,8 @@ export function useThreadPersonas(
 
   const setPersona = useCallback(
     async (persona: string): Promise<void> => {
-      if (!threadID) throw new Error('当前会话不支持切换人设');
-      if (!supported) throw new Error('宿主不支持切换人设');
+      if (!threadID) throw new Error(msg(logicContextMessages).chatMissingPersonaSwitch);
+      if (!supported) throw new Error(msg(logicContextMessages).hostMissingPersonaSwitch);
       // 把列表用的 provider/model 一并带上：弹窗里的模型选择要等下一次发送才写回会话，
       // 宿主按这组参数校验，才和用户看到的列表是同一个目录。
       const params: RemoteThreadsSetPersonaParams = {

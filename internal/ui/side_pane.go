@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
 )
 
 // 右侧分栏面板的标识，同时用作宽度偏好的键（ui-state.json 的 side_pane_widths）。
@@ -21,6 +22,7 @@ const (
 type sidePane struct {
 	id       string
 	title    string
+	titleKey string
 	splitKey string
 	render   func(c *ui.Context, s *chatState)
 
@@ -46,6 +48,7 @@ func init() {
 		{
 			id:       sidePaneFileID,
 			title:    "文件",
+			titleKey: "miscSidePaneFiles",
 			splitKey: "chat-inspector-split",
 			render:   renderFileManagerPanel,
 
@@ -59,25 +62,35 @@ func init() {
 			paletteTitle: "显示/隐藏文件面板",
 		},
 		{
-			id: sidePaneGitID, title: "Git", splitKey: "chat-inspector-split",
+			id: sidePaneGitID, title: "Git", titleKey: "miscSidePaneGit", splitKey: "chat-inspector-split",
 			render: renderGitPane, actionID: "toggle-git-pane", toggle: toggleGitPane,
 			menuLabel: "显示/隐藏 Git", menuAccel: "Shift+CmdOrCtrl+G",
 			paletteID: "cmd-toggle-git-pane", paletteTitle: "显示/隐藏 Git 面板",
 		},
 		{
-			id: sidePaneArtifactsID, title: "作品", splitKey: "chat-inspector-split",
+			id: sidePaneArtifactsID, title: "作品", titleKey: "miscSidePaneArtifacts", splitKey: "chat-inspector-split",
 			render: renderArtifactsPane, actionID: "toggle-artifacts", toggle: toggleArtifactsPane,
 			menuLabel: "显示/隐藏作品",
 			paletteID: "cmd-toggle-artifacts", paletteTitle: "显示/隐藏作品面板",
 			requiresOpenArtifact: true,
 		},
 		{
-			id: sidePanePreviewID, title: "浏览器", splitKey: "chat-inspector-split",
+			id: sidePanePreviewID, title: "浏览器", titleKey: "miscSidePaneBrowser", splitKey: "chat-inspector-split",
 			render: renderPreviewPanel, actionID: "toggle-preview", toggle: togglePreview,
 			menuLabel: "显示/隐藏网页预览", menuAccel: "Shift+CmdOrCtrl+B",
 			paletteID: "cmd-open-preview", paletteTitle: "打开 Web 预览",
 		},
 	}
+}
+
+func (p *sidePane) displayTitle() string {
+	if p != nil && p.titleKey != "" {
+		return locale.T(p.titleKey)
+	}
+	if p == nil {
+		return ""
+	}
+	return p.title
 }
 
 // visibleSidePanes 返回当前应显示的面板（页签栏顺序）：OpenArtifact 未启用时剔除「作品」。
@@ -324,7 +337,7 @@ func renderSidePaneHandle(c *ui.Context, s *chatState, p *sidePane, width *float
 		Margin(inspectorTopInset(c), 0, 0, 0).
 		Focusable().
 		Role(ui.RoleSplitter).
-		Label(sidePaneHandleLabel).
+		Label(locale.T("miscSidePaneHandleLabel")).
 		Cursor(ui.CursorResizeEW)
 
 	hovered := handle.Hovered()
@@ -365,7 +378,7 @@ func renderSidePaneHandle(c *ui.Context, s *chatState, p *sidePane, width *float
 		inspectorRemember(s)
 	})
 
-	renderSplitterHandleLines(c, handle, key, p.splitKey, hovered, held, 0, sidePaneHandleHighlightLabel)
+	renderSplitterHandleLines(c, handle, key, p.splitKey, hovered, held, 0, locale.T("miscSidePaneHighlightLabel"))
 }
 
 // renderSplitterHandleLines 渲染垂直分栏手柄的悬停延迟、1 DIP 常驻线与 2 DIP 高亮竖线。
@@ -505,7 +518,7 @@ func renderSidePaneSplit(c *ui.Context, s *chatState, renderChat func()) {
 					Children(func() {
 						ui.Box(c.Key("inspector-top-border")).
 							Absolute().Left(0).Right(0).Bottom(0).Height(Hairline).
-							Background(ThemeBorder(c)).Label(sidePaneTopDividerLabel)
+							Background(ThemeBorder(c)).Label(locale.T("miscSidePaneTopDividerLabel"))
 					})
 			}
 		}

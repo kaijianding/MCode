@@ -13,6 +13,8 @@ import type {
   RemoteAttentionSuggestion
 } from '../types/generated';
 import { useRemoteCall, useRemoteNotification } from './useRemoteCall';
+import { msg } from '../i18n';
+import { logicContextMessages } from '../i18n/messages/logicContext';
 
 export type {
   RemoteAttentionChangedParams,
@@ -97,7 +99,7 @@ export function useAttentionInbox(projectID: string | null = null): UseAttention
       if (seq !== seqRef.current) return;
       setItems([]);
       setUnresolvedCount(0);
-      setError(err instanceof Error ? err.message : '读取待处理事项失败，请稍后重试');
+      setError(err instanceof Error ? err.message : msg(logicContextMessages).loadAttentionFailed);
     } finally {
       if (seq === seqRef.current) setLoading(false);
     }

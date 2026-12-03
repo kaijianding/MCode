@@ -10,6 +10,8 @@ import type {
   RemoteThreadsMediaReadParams,
   RemoteThreadsMediaReadResult
 } from '../types/contract';
+import { msg } from '../i18n';
+import { logicContextMessages } from '../i18n/messages/logicContext';
 
 interface Ref<T> {
   current: T;
@@ -26,43 +28,43 @@ interface UseRemoteWorkspaceApiOptions {
 export function useRemoteWorkspaceApi({ clientRef, capabilities }: UseRemoteWorkspaceApiOptions) {
   const getThreadGitStatus = useCallback(async (threadID: string): Promise<RemoteGitStatusResult> => {
     const client = clientRef.current;
-    if (!client) throw new Error('未连接到 Mac 端，无法读取 Git 状态');
+    if (!client) throw new Error(msg(logicContextMessages).notConnectedGitStatus);
     if (capabilities && (
       !capabilities.methods.includes('git.status') ||
       !capabilities.features?.includes('git.readonly')
     )) {
-      throw new Error('当前宿主未声明 Git 只读能力');
+      throw new Error(msg(logicContextMessages).hostMissingGitReadonly);
     }
     const result = await client.getThreadGitStatus(threadID);
-    if (clientRef.current !== client) throw new Error('连接已更换，请重新确认 Git 状态');
+    if (clientRef.current !== client) throw new Error(msg(logicContextMessages).connChangedConfirmGitStatus);
     return result;
   }, [capabilities, clientRef]);
 
   const getThreadGitBranches = useCallback(async (threadID: string): Promise<RemoteGitBranchesResult> => {
     const client = clientRef.current;
-    if (!client) throw new Error('未连接到 Mac 端，无法读取 Git 分支');
+    if (!client) throw new Error(msg(logicContextMessages).notConnectedGitBranches);
     if (capabilities && (
       !capabilities.methods.includes('git.branches') ||
       !capabilities.features?.includes('git.readonly')
     )) {
-      throw new Error('当前宿主未声明 Git 只读能力');
+      throw new Error(msg(logicContextMessages).hostMissingGitReadonly);
     }
     const result = await client.getThreadGitBranches(threadID);
-    if (clientRef.current !== client) throw new Error('连接已更换，请重新确认 Git 分支');
+    if (clientRef.current !== client) throw new Error(msg(logicContextMessages).connChangedConfirmGitBranches);
     return result;
   }, [capabilities, clientRef]);
 
   const listThreadFiles = useCallback(async (threadID: string, subpath?: string): Promise<RemoteFilesListResult> => {
     const client = clientRef.current;
-    if (!client) throw new Error('未连接到 Mac 端，无法读取工作区目录');
+    if (!client) throw new Error(msg(logicContextMessages).notConnectedWorkspaceDir);
     if (capabilities && (
       !capabilities.methods.includes('files.list') ||
       !capabilities.features?.includes('files.read')
     )) {
-      throw new Error('当前宿主未声明工作区文件浏览能力');
+      throw new Error(msg(logicContextMessages).hostMissingWorkspaceBrowse);
     }
     const result = await client.listThreadFiles(threadID, subpath);
-    if (clientRef.current !== client) throw new Error('连接已更换，请重新读取工作区目录');
+    if (clientRef.current !== client) throw new Error(msg(logicContextMessages).connChangedReloadWorkspaceDir);
     return result;
   }, [capabilities, clientRef]);
 
@@ -73,29 +75,29 @@ export function useRemoteWorkspaceApi({ clientRef, capabilities }: UseRemoteWork
     length?: number
   ): Promise<RemoteFilesReadResult> => {
     const client = clientRef.current;
-    if (!client) throw new Error('未连接到 Mac 端，无法读取文件内容');
+    if (!client) throw new Error(msg(logicContextMessages).notConnectedReadFile);
     if (capabilities && (
       !capabilities.methods.includes('files.read') ||
       !capabilities.features?.includes('files.read')
     )) {
-      throw new Error('当前宿主未声明工作区文件浏览能力');
+      throw new Error(msg(logicContextMessages).hostMissingWorkspaceBrowse);
     }
     const result = await client.readThreadFile(threadID, path, offset, length);
-    if (clientRef.current !== client) throw new Error('连接已更换，请重新读取文件内容');
+    if (clientRef.current !== client) throw new Error(msg(logicContextMessages).connChangedReloadFile);
     return result;
   }, [capabilities, clientRef]);
 
   const searchThreadFiles = useCallback(async (threadID: string, query: string, path?: string): Promise<RemoteFilesSearchResult> => {
     const client = clientRef.current;
-    if (!client) throw new Error('未连接到 Mac 端，无法搜索工作区文件');
+    if (!client) throw new Error(msg(logicContextMessages).notConnectedSearchWorkspace);
     if (capabilities && (
       !capabilities.methods.includes('files.search') ||
       !capabilities.features?.includes('files.read')
     )) {
-      throw new Error('当前宿主未声明工作区文件浏览能力');
+      throw new Error(msg(logicContextMessages).hostMissingWorkspaceBrowse);
     }
     const result = await client.searchThreadFiles(threadID, query, path);
-    if (clientRef.current !== client) throw new Error('连接已更换，请重新搜索工作区文件');
+    if (clientRef.current !== client) throw new Error(msg(logicContextMessages).connChangedResearchWorkspace);
     return result;
   }, [capabilities, clientRef]);
 
@@ -103,15 +105,15 @@ export function useRemoteWorkspaceApi({ clientRef, capabilities }: UseRemoteWork
     params: RemoteThreadsMediaReadParams
   ): Promise<RemoteThreadsMediaReadResult> => {
     const client = clientRef.current;
-    if (!client) throw new Error('未连接到 Mac 端，无法读取图片');
+    if (!client) throw new Error(msg(logicContextMessages).notConnectedReadImage);
     if (capabilities && (
       !capabilities.methods.includes('threads.media.read') ||
       !capabilities.features?.includes('threads.media')
     )) {
-      throw new Error('当前宿主未声明消息图片读取能力');
+      throw new Error(msg(logicContextMessages).hostMissingMediaRead);
     }
     const result = await client.readThreadMedia(params);
-    if (clientRef.current !== client) throw new Error('连接已更换，请重新读取图片');
+    if (clientRef.current !== client) throw new Error(msg(logicContextMessages).connChangedReloadImage);
     return result;
   }, [capabilities, clientRef]);
 

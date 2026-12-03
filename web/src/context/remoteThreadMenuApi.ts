@@ -13,6 +13,8 @@ import type {
   RuntimeWorktreePreviewResult,
   RuntimeLimitTextResult
 } from '../types/generated';
+import { msg } from '../i18n';
+import { logicContextMessages } from '../i18n/messages/logicContext';
 
 interface Ref<T> {
   current: T;
@@ -28,7 +30,7 @@ interface UseRemoteThreadMenuApiOptions {
 
 function assertMethod(capabilities: RemoteCapabilityDeclaration | null, method: string): void {
   if (capabilities && !capabilities.methods.includes(method)) {
-    throw new Error(`当前宿主未声明 ${method} 能力`);
+    throw new Error(msg(logicContextMessages).hostMissingMethod(method));
   }
 }
 
@@ -43,10 +45,10 @@ export function useRemoteThreadMenuApi({ clientRef, capabilities }: UseRemoteThr
       actionID: string;
     }): Promise<RemoteThreadSummary> => {
       const client = clientRef.current;
-      if (!client) throw new Error('未连接到 Mac 端，无法设置工作模式');
+      if (!client) throw new Error(msg(logicContextMessages).notConnectedSetMode);
       assertMethod(capabilities, 'threads.swarm.setMode');
       const result = await client.setThreadSwarmMode(params);
-      if (clientRef.current !== client) throw new Error('连接已更换，请重新确认工作模式');
+      if (clientRef.current !== client) throw new Error(msg(logicContextMessages).connChangedConfirmMode);
       return result;
     },
     [capabilities, clientRef]
@@ -59,10 +61,10 @@ export function useRemoteThreadMenuApi({ clientRef, capabilities }: UseRemoteThr
       actionID: string;
     }): Promise<RemoteSwarmState> => {
       const client = clientRef.current;
-      if (!client) throw new Error('未连接到 Mac 端，无法设置主代理只规划');
+      if (!client) throw new Error(msg(logicContextMessages).notConnectedSetLeadPlansOnly);
       assertMethod(capabilities, 'threads.swarm.setPlansOnly');
       const result = await client.setThreadSwarmPlansOnly(params);
-      if (clientRef.current !== client) throw new Error('连接已更换，请重新确认只规划状态');
+      if (clientRef.current !== client) throw new Error(msg(logicContextMessages).connChangedConfirmLeadPlansOnly);
       return result;
     },
     [capabilities, clientRef]
@@ -75,10 +77,10 @@ export function useRemoteThreadMenuApi({ clientRef, capabilities }: UseRemoteThr
       actionID?: string;
     }): Promise<RemoteSwarmState> => {
       const client = clientRef.current;
-      if (!client) throw new Error('未连接到 Mac 端，无法保存子代理档位覆盖');
+      if (!client) throw new Error(msg(logicContextMessages).notConnectedSaveBeeTiersOverride);
       assertMethod(capabilities, 'threads.swarm.setBeeTiers');
       const result = await client.setThreadSwarmBeeTiers(params);
-      if (clientRef.current !== client) throw new Error('连接已更换，请重新确认档位覆盖');
+      if (clientRef.current !== client) throw new Error(msg(logicContextMessages).connChangedConfirmBeeTiersOverride);
       return result;
     },
     [capabilities, clientRef]
@@ -87,10 +89,10 @@ export function useRemoteThreadMenuApi({ clientRef, capabilities }: UseRemoteThr
   const regenerateThreadTitle = useCallback(
     async (threadID: string): Promise<RemoteThreadsTitleRegenerateResult> => {
       const client = clientRef.current;
-      if (!client) throw new Error('未连接到 Mac 端，无法重新生成标题');
+      if (!client) throw new Error(msg(logicContextMessages).notConnectedRegenerateTitle);
       assertMethod(capabilities, 'threads.title.regenerate');
       const result = await client.regenerateThreadTitle(threadID);
-      if (clientRef.current !== client) throw new Error('连接已更换，请重新确认标题');
+      if (clientRef.current !== client) throw new Error(msg(logicContextMessages).connChangedConfirmTitle);
       return result;
     },
     [capabilities, clientRef]
@@ -99,10 +101,10 @@ export function useRemoteThreadMenuApi({ clientRef, capabilities }: UseRemoteThr
   const limitProviderText = useCallback(
     async (threadID: string): Promise<RuntimeLimitTextResult> => {
       const client = clientRef.current;
-      if (!client) throw new Error('未连接到 Mac 端，无法生成交接提示词');
+      if (!client) throw new Error(msg(logicContextMessages).notConnectedGenerateHandoff);
       assertMethod(capabilities, 'threads.provider.limitText');
       const result = await client.limitProviderText(threadID);
-      if (clientRef.current !== client) throw new Error('连接已更换，请重新确认交接提示词');
+      if (clientRef.current !== client) throw new Error(msg(logicContextMessages).connChangedConfirmHandoff);
       return result;
     },
     [capabilities, clientRef]
@@ -111,10 +113,10 @@ export function useRemoteThreadMenuApi({ clientRef, capabilities }: UseRemoteThr
   const previewWorktreeMove = useCallback(
     async (params: RuntimeWorktreePreviewParams): Promise<RuntimeWorktreePreviewResult> => {
       const client = clientRef.current;
-      if (!client) throw new Error('未连接到 Mac 端，无法预览移到 worktree 的条件');
+      if (!client) throw new Error(msg(logicContextMessages).notConnectedPreviewMoveWorktree);
       assertMethod(capabilities, 'threads.worktree.preview');
       const result = await client.previewWorktreeMove(params);
-      if (clientRef.current !== client) throw new Error('连接已更换，请重新预览移到 worktree 的条件');
+      if (clientRef.current !== client) throw new Error(msg(logicContextMessages).connChangedPreviewMoveWorktree);
       return result;
     },
     [capabilities, clientRef]
@@ -123,10 +125,10 @@ export function useRemoteThreadMenuApi({ clientRef, capabilities }: UseRemoteThr
   const executeWorktreeMove = useCallback(
     async (params: RuntimeWorktreeExecuteParams): Promise<RuntimeWorktreeExecuteResult> => {
       const client = clientRef.current;
-      if (!client) throw new Error('未连接到 Mac 端，无法移到 worktree');
+      if (!client) throw new Error(msg(logicContextMessages).notConnectedMoveWorktree);
       assertMethod(capabilities, 'threads.worktree.execute');
       const result = await client.executeWorktreeMove(params);
-      if (clientRef.current !== client) throw new Error('连接已更换，无法确认是否移到 worktree 成功');
+      if (clientRef.current !== client) throw new Error(msg(logicContextMessages).connChangedConfirmMoveWorktree);
       return result;
     },
     [capabilities, clientRef]

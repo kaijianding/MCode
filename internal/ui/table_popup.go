@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 	"github.com/egoist/mygo/ui/markdown/parser"
+	"mcode/internal/locale"
 )
 
 // 聊天消息里的表格在窄消息列里会被横向滚动裁切（markdown 包用 ui.ScrollHorizontal 渲染表格）。
@@ -20,12 +21,11 @@ import (
 // 至少保留的间距；其余依次是标题行高度、缩放抓手的粗细与留白、右下角抓手与
 // 「展开」按钮的边长及其悬停提示。
 const (
-	tablePopupMinWidth      = 360
-	tablePopupMinHeight     = 200
-	tablePopupInset         = 20
-	tablePopupHeaderHeight  = 34
-	tablePopupExpandSize    = 22
-	tablePopupExpandTooltip = "在浮窗中查看表格"
+	tablePopupMinWidth     = 360
+	tablePopupMinHeight    = 200
+	tablePopupInset        = 20
+	tablePopupHeaderHeight = 34
+	tablePopupExpandSize   = 22
 )
 
 // tablePopupState 是正在浮窗中展示的表格：实例 key、表格源码、渲染表格本体用的选项，
@@ -254,8 +254,8 @@ func renderTableExpandButton(c *ui.Context, s *chatState, key, src string, opts 
 		AlignItems(ui.Center).
 		Justify(ui.Center).
 		Cursor(ui.CursorPointer).
-		Label("展开表格").
-		Tooltip(tablePopupExpandTooltip)
+		Label(locale.T("miscTableExpandLabel")).
+		Tooltip(locale.T("miscTableExpandTooltip"))
 	{
 		scale := motionPressScale(c, btn, "button-press-scale", btn.Pressed())
 		btn.Scale(scale, scale)
@@ -368,17 +368,18 @@ func renderTablePopupHeader(c *ui.Context, s *chatState, st *tablePopupState) {
 		BorderColor(ThemeBorder(c))
 	header.Children(func() {
 		ui.Icon(c, IconSquareArrowOutUpRight()).Size(IconSM, IconSM).TextColor(ThemeSecondaryText(c))
-		ui.Text(c, "表格").
+		ui.Text(c, locale.T("miscTableTitle")).
 			FontSize(uiFont(TypeBody)).
 			FontWeight(600).
 			TextColor(ThemePrimaryText(c))
 		ui.Box(c).Grow(1)
 		// 复制按钮：把重建好的 GFM 表格写进剪贴板，单元格里的竖线已转义。
+		copyMdLabel := locale.T("miscCopyAsMarkdown")
 		Button(c.Key("table-popup-copy"), ButtonOpts{
 			Icon:     IconCopy(),
-			Text:     "复制为 Markdown",
+			Text:     copyMdLabel,
 			Variant:  ButtonSecondary,
-			Label:    "复制为 Markdown",
+			Label:    copyMdLabel,
 			Size:     ControlSM,
 			Disabled: st.markdown == "",
 			OnClick: func() {
@@ -387,12 +388,13 @@ func renderTablePopupHeader(c *ui.Context, s *chatState, st *tablePopupState) {
 				}
 				c.WriteClipboard(st.markdown)
 				if s != nil {
-					s.setToast("已复制表格 Markdown")
+					s.setToast(locale.T("miscCopiedTableMarkdown"))
 				}
 			},
 		})
+		closeLabel := locale.T("commonClose")
 		IconButton(c, IconButtonProps{
-			Key: "table-popup-close", Icon: IconX(), Label: "关闭", Tooltip: "关闭",
+			Key: "table-popup-close", Icon: IconX(), Label: closeLabel, Tooltip: closeLabel,
 			Size: ControlXS, Variant: ButtonGhost,
 			OnClick: func() { closeTablePopup(s, st.key) },
 		})

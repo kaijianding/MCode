@@ -2,6 +2,8 @@
 // 通过 vite 插件复制到 public/vendor/mermaid.min.js 后按需以 <script> 方式懒加载。
 
 import type { Mermaid } from 'mermaid';
+import { msg } from '../i18n';
+import { logicUtilsMessages } from '../i18n/messages/logicUtils';
 
 declare global {
   interface Window {
@@ -52,7 +54,7 @@ export function loadMermaid(): Promise<Mermaid> {
     script.onload = () => {
       if (!window.mermaid) {
         script.remove();
-        reject(new Error('mermaid 全局对象未就绪'));
+        reject(new Error(msg(logicUtilsMessages).mermaidNotReady));
         return;
       }
       resolve(ensureInitialized(window.mermaid));
@@ -60,7 +62,7 @@ export function loadMermaid(): Promise<Mermaid> {
 
     script.onerror = () => {
       script.remove();
-      reject(new Error('加载 mermaid.min.js 失败'));
+      reject(new Error(msg(logicUtilsMessages).mermaidLoadFailed));
     };
 
     (document.head ?? document.documentElement).appendChild(script);

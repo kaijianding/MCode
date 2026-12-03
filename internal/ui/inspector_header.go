@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
 )
 
 func toggleInspector(s *chatState) {
@@ -54,7 +55,8 @@ func renderInspectorHeader(c *ui.Context, s *chatState, st *inspectorSessionStat
 		tabs := ui.TabsBase(c.Key("inspector-tabs"), &selectionState.index, len(panes))
 		tabs.List.Grow(1).Shrink(1).MinWidth(0).ClipX().Children(func() {
 			for i, pane := range panes {
-				tab := tabs.Tab(i).Height(height).Padding(0, Space4).Gap(Space2).AlignItems(ui.Center).Label(pane.title).MinWidth(0).Shrink(1)
+				paneTitle := pane.displayTitle()
+				tab := tabs.Tab(i).Height(height).Padding(0, Space4).Gap(Space2).AlignItems(ui.Center).Label(paneTitle).MinWidth(0).Shrink(1)
 				focusRing(c, tab)
 				s.mu.Lock()
 				count := 0
@@ -76,7 +78,7 @@ func renderInspectorHeader(c *ui.Context, s *chatState, st *inspectorSessionStat
 				}
 				ink := tab.AnimateTo("indicator", target, springSnappy)
 				tab.Children(func() {
-					ui.Text(c, pane.title).FontSize(uiFont(TypeBody)).SingleLine().MinWidth(0).Shrink(1)
+					ui.Text(c, paneTitle).FontSize(uiFont(TypeBody)).SingleLine().MinWidth(0).Shrink(1)
 					if count > 0 {
 						rollingNumber(c, fmt.Sprintf("inspector-follow-%p-%p-%s", s, st, pane.id), count).
 							Padding(0, Space1).Radius(RadiusSM).Background(ThemeAccentSubtle(c)).TextColor(ThemeAccent(c)).Shrink(0)
@@ -100,7 +102,7 @@ func renderInspectorHeader(c *ui.Context, s *chatState, st *inspectorSessionStat
 				inspectorSelect(s, nextID, false)
 			}
 		}
-		IconButton(c, IconButtonProps{Key: "inspector-close", Icon: IconX(), Label: "关闭右栏", Tooltip: shortcutTitleWithKey("toggle-inspector", "关闭"), Size: ControlXS, Variant: ButtonGhost, OnClick: func() { inspectorClose(s) }}).Shrink(0)
+		IconButton(c, IconButtonProps{Key: "inspector-close", Icon: IconX(), Label: locale.T("miscCloseInspector"), Tooltip: shortcutTitleWithKey("toggle-inspector", locale.T("commonClose")), Size: ControlXS, Variant: ButtonGhost, OnClick: func() { inspectorClose(s) }}).Shrink(0)
 		ui.Box(c.Key("inspector-header-border")).Absolute().Left(0).Right(0).Bottom(0).Height(Hairline).Background(ThemeBorder(c))
 	})
 }

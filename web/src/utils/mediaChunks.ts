@@ -3,6 +3,8 @@ import type {
   RemoteThreadsMediaReadParams,
   RemoteThreadsMediaReadResult
 } from '../types/contract';
+import { msg } from '../i18n';
+import { logicUtilsMessages } from '../i18n/messages/logicUtils';
 
 /** 与宿主约定的单块字节数（宿主再收紧到 256 KiB） */
 export const MEDIA_CHUNK_SIZE = 256 * 1024;
@@ -34,14 +36,14 @@ export function bytesToDataUrl(bytes: Uint8Array, mimeType: string): string {
 /** 请求被取消（滚出视口、卸载、关闭查看器），调用方应静默忽略 */
 export class MediaAbortError extends Error {
   constructor() {
-    super('已取消');
+    super(msg(logicUtilsMessages).mediaAborted);
   }
 }
 
 /** 首块返回的类型浏览器无法显示，已提前终止下载 */
 export class MediaUnsupportedTypeError extends Error {
   constructor(readonly mimeType: string) {
-    super('浏览器不支持该图片格式');
+    super(msg(logicUtilsMessages).mediaUnsupportedType);
   }
 }
 
@@ -91,16 +93,16 @@ export async function readMediaAsDataUrl(
   let nextOffset = first.nextOffset;
   while (nextOffset != null && nextOffset < totalBytes) {
     if (nextOffset <= currentOffset) {
-      throw new Error('图片读取偏移量异常');
+      throw new Error(msg(logicUtilsMessages).mediaOffsetInvalid);
     }
     currentOffset = nextOffset;
     const chunk = await read({ ...base, offset: nextOffset, length: MEDIA_CHUNK_SIZE });
     ensureActive();
     if (!chunk.base64) {
-      throw new Error('读取图片分块失败');
+      throw new Error(msg(logicUtilsMessages).mediaChunkReadFailed);
     }
     if (chunk.totalBytes !== totalBytes || chunk.offset !== currentOffset || chunk.mimeType !== mimeType) {
-      throw new Error('图片分块校验失败');
+      throw new Error(msg(logicUtilsMessages).mediaChunkVerifyFailed);
     }
     const bytes = decodeBase64ToBytes(chunk.base64);
     chunks.push(bytes);

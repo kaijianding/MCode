@@ -3,6 +3,8 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRemoteCall } from '../context/useRemoteCall';
+import { msg } from '../i18n';
+import { logicMessages } from '../i18n/messages/logic';
 import type {
   RemoteContextDocSummary,
   RemoteContextListDocsParams,
@@ -81,7 +83,7 @@ export function useProjectContextDocs(
         ) {
           return;
         }
-        setError(err instanceof Error ? err.message : '加载项目文档列表失败');
+        setError(err instanceof Error ? err.message : msg(logicMessages).loadProjectDocsFailed);
       } finally {
         if (reqID === listReqRef.current) {
           setLoadingList(false);
@@ -125,7 +127,7 @@ export function useProjectContextDocs(
         ) {
           return;
         }
-        setError(err instanceof Error ? err.message : '读取项目文档失败');
+        setError(err instanceof Error ? err.message : msg(logicMessages).readProjectDocFailed);
       } finally {
         if (reqID === docReqRef.current) {
           setLoadingDoc(false);

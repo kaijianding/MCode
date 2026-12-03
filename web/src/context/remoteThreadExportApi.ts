@@ -5,6 +5,8 @@
 import { useCallback } from 'react';
 import type { RemoteThreadHistoryPage, RemoteThreadMessage } from '../types/generated';
 import { useRemoteCall, type UseRemoteCallResult } from './useRemoteCall';
+import { msg } from '../i18n';
+import { logicContextMessages } from '../i18n/messages/logicContext';
 
 export const THREAD_HISTORY_METHOD = 'threads.history';
 
@@ -33,7 +35,7 @@ export async function loadFullThreadHistory(
   call: UseRemoteCallResult['call'],
   threadID: string
 ): Promise<RemoteThreadMessage[]> {
-  if (!threadID) throw new Error('缺少会话 ID，无法导出');
+  if (!threadID) throw new Error(msg(logicContextMessages).missingChatIdForExport);
   let cursor: string | null = null;
   const collected: RemoteThreadMessage[] = [];
   for (let page = 0; page < HISTORY_MAX_PAGES; page += 1) {
@@ -44,7 +46,7 @@ export async function loadFullThreadHistory(
     if (cursor) params.cursor = cursor;
     const result = await call<RemoteThreadHistoryPage>(THREAD_HISTORY_METHOD, params, 30000);
     if (!result || !Array.isArray(result.messages)) {
-      throw new Error('读取会话历史失败：返回结构不正确');
+      throw new Error(msg(logicContextMessages).readHistoryInvalidShape);
     }
     // 页内本身就是升序，整页插到已取内容之前即可保持时间顺序
     collected.unshift(...result.messages);
@@ -72,7 +74,7 @@ export function useThreadExportHistory(): {
   const loadFullHistory = useCallback(
     async (threadID: string): Promise<RemoteThreadMessage[]> => {
       if (!supportsMethod(THREAD_HISTORY_METHOD)) {
-        throw new Error(`当前宿主未声明 ${THREAD_HISTORY_METHOD} 能力，无法导出会话`);
+        throw new Error(msg(logicContextMessages).hostMissingExportMethod(THREAD_HISTORY_METHOD));
       }
       return loadFullThreadHistory(call, threadID);
     },

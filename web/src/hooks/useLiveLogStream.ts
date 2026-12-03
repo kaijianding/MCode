@@ -4,6 +4,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRemoteMeta } from '../context/RemoteContext';
 import { useRemoteCall } from '../context/useRemoteCall';
+import { msg } from '../i18n';
+import { logicMessages } from '../i18n/messages/logic';
 import type {
   RemoteLogChunk,
   RemoteLogStreamInfo,
@@ -190,7 +192,7 @@ export function useLiveLogStream(
       })
       .catch((err) => {
         if (cancelled || activeThreadRef.current !== threadID) return;
-        setError(err instanceof Error ? err.message : '订阅实时日志失败');
+        setError(err instanceof Error ? err.message : msg(logicMessages).subscribeLiveLogFailed);
       })
       .finally(() => {
         if (!cancelled && activeThreadRef.current === threadID) {

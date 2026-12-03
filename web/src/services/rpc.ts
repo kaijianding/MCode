@@ -1,6 +1,8 @@
 // JSON-RPC 2.0 客户端实现，专为 mcode 远程控制设计
 // 满足超时处理、递增 ID、挂起请求拒绝、指数退避重连与凭据安全性规范
 
+import { msg } from '../i18n';
+import { logicMessages } from '../i18n/messages/logic';
 import {
   Board,
   ConnectionState,
@@ -222,7 +224,7 @@ function deviceIdentityFrom(value: unknown): DeviceIdentity {
     !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value.deviceID) ||
     typeof value.label !== 'string' || !value.label.trim()
   ) {
-    throw new Error('Mac 端未返回有效的设备身份，请重新连接');
+    throw new Error(msg(logicMessages).invalidDeviceIdentityRetry);
   }
   return { deviceID: value.deviceID, label: value.label };
 }
@@ -549,7 +551,7 @@ export class McodeRpcClient {
     this.authenticatedGeneration = -1;
     this.lastBoardRevision = -1;
     this.reconnectAttempts = 0;
-    this.cleanupPendingRequests('切换认证，请求已终止；状态待确认，请刷新看板确认最新状态');
+    this.cleanupPendingRequests(msg(logicMessages).pendingAuthSwitched);
     this.connect();
   }
 
@@ -571,7 +573,7 @@ export class McodeRpcClient {
 
     const sessionToken = this.credentials?.token;
     if (!this.pendingPairToken && !sessionToken) {
-      this.options.onConnectionChange('unpaired', '未检测到配对凭据，请在 Mac 端扫描二维码配对');
+      this.options.onConnectionChange('unpaired', msg(logicMessages).unpairedPrompt);
       return;
     }
 
@@ -581,7 +583,7 @@ export class McodeRpcClient {
     if (this.ws) {
       this.isAuthenticated = false;
       this.authenticatedGeneration = -1;
-      this.cleanupPendingRequests('连接已更换，请求已终止；状态待确认，请刷新看板确认最新状态');
+      this.cleanupPendingRequests(msg(logicMessages).pendingConnReplaced);
       try {
         this.ws.onclose = null;
         this.ws.onerror = null;
@@ -593,13 +595,13 @@ export class McodeRpcClient {
       }
       this.ws = null;
     } else {
-      this.cleanupPendingRequests('连接已重置，请求已终止；状态待确认，请刷新看板确认最新状态');
+      this.cleanupPendingRequests(msg(logicMessages).pendingConnReset);
     }
 
     const isReconnecting = this.reconnectAttempts > 0;
     this.options.onConnectionChange(
       isReconnecting ? 'reconnecting' : 'connecting',
-      isReconnecting ? `正在尝试重新连接 (第 ${this.reconnectAttempts} 次)...` : '正在连接 Mac 端 mcode...'
+      isReconnecting ? msg(logicMessages).reconnectingAttempt(this.reconnectAttempts) : msg(logicMessages).connectingMacMcode
     );
 
     try {
@@ -627,8 +629,8 @@ export class McodeRpcClient {
           // 忽略
         }
         if (this.ws === socket) this.ws = null;
-        this.cleanupPendingRequests('连接超时，请求已终止；状态待确认，请刷新看板确认最新状态');
-        this.options.onConnectionChange('reconnecting', '连接 Mac 超时，正在重试...');
+        this.cleanupPendingRequests(msg(logicMessages).pendingConnTimeout);
+        this.options.onConnectionChange('reconnecting', msg(logicMessages).connectTimeoutRetrying);
         this.scheduleReconnect();
       }, CONNECT_TIMEOUT_MS);
     } catch {
@@ -654,17 +656,17 @@ export class McodeRpcClient {
           this.pendingPairToken = null;
           this.saveCredentials({ ...this.credentials, deviceIdentity: deviceIdentityFrom(res) });
         } else {
-          throw new Error('未返回有效的 sessionToken');
+          throw new Error(msg(logicMessages).invalidSessionToken);
         }
       } else {
         // 2. 发起会话重新鉴权
         const sessionToken = this.credentials?.token;
         if (!sessionToken) {
-          throw new Error('缺少会话凭据');
+          throw new Error(msg(logicMessages).missingSessionCredentials);
         }
         const res = await this.sendRpc<SessionAuthenticateResult>('session.authenticate', { token: sessionToken }, 15000, socket);
         if (this.isDisposed || this.ws !== socket || socket.readyState !== WebSocket.OPEN || currentAuthGen !== this.authGeneration) return;
-        if (!res || res.authenticated !== true) throw new Error('Mac 端未确认会话认证，请重新连接');
+        if (!res || res.authenticated !== true) throw new Error(msg(logicMessages).authUnconfirmed);
         this.saveCredentials({ token: sessionToken, deviceIdentity: deviceIdentityFrom(res), rememberDevice: this.rememberDevice });
       }
 
@@ -680,7 +682,7 @@ export class McodeRpcClient {
       const initialBoard = await this.getBoard();
       if (this.isDisposed || this.ws !== socket || socket.readyState !== WebSocket.OPEN || currentAuthGen !== this.authGeneration) return;
       this.publishBoard(initialBoard);
-      this.options.onConnectionChange('connected', '已连接至 Mac 桌面端');
+      this.options.onConnectionChange('connected', msg(logicMessages).connectedToMac);
       this.startHeartbeat(socket);
 
       // 连接稳定 10 秒后才清零退避计数，避免刚连上又断开时延迟反复退回约 1 秒
@@ -693,7 +695,7 @@ export class McodeRpcClient {
     } catch (err) {
       if (this.isDisposed || this.ws !== socket || currentAuthGen !== this.authGeneration) return;
       if (!(err instanceof RpcError && (err.code === -32001 || (authenticating && err.code === -32602)))) {
-        this.options.onConnectionChange('reconnecting', '连接暂时中断，正在重连；请检查任务状态后再操作');
+        this.options.onConnectionChange('reconnecting', msg(logicMessages).connInterruptedReconnecting);
         socket.close();
         return;
       }
@@ -701,16 +703,16 @@ export class McodeRpcClient {
       this.isAuthenticated = false;
       this.authenticatedGeneration = -1;
       this.lastBoardRevision = -1;
-      this.cleanupPendingRequests('认证失败，请求已终止');
+      this.cleanupPendingRequests(msg(logicMessages).pendingAuthFailed);
       this.credentials = null;
       this.options.onCredentialsChanged(null, clearSessionCredentials());
       this.pendingPairToken = null;
       this.isAuthFailed = true;
 
       this.options.onAuthFailed(pairToken
-        ? '配对码无效、已使用或已过期，请在 Mac 设置 → 远程控制生成新码后重试。'
-        : '会话凭据已过期或已被撤销，请使用 Mac 上的新配对码重新配对。');
-      this.options.onConnectionChange('auth_failed', '配对凭据已失效');
+        ? msg(logicMessages).pairingTokenInvalidOrExpired
+        : msg(logicMessages).sessionExpiredOrRevoked);
+      this.options.onConnectionChange('auth_failed', msg(logicMessages).pairingCredentialsInvalid);
 
       if (this.ws) {
         try {
@@ -766,15 +768,15 @@ export class McodeRpcClient {
     this.authenticatedGeneration = -1;
     this.capabilities = null;
     this.currentBoard = null;
-    this.cleanupPendingRequests('连接已断开，请求已终止；状态待确认，请刷新看板确认最新状态');
+    this.cleanupPendingRequests(msg(logicMessages).pendingConnDisconnected);
 
     if (this.isDisposed || this.isAuthFailed) return;
     if (this.isRevokingDevice) {
-      this.options.onConnectionChange('disconnected', '撤销设备期间连接已断开，正在确认结果');
+      this.options.onConnectionChange('disconnected', msg(logicMessages).disconnectedDuringRevoke);
       return;
     }
 
-    this.options.onConnectionChange('reconnecting', '与 Mac 端连接中断，等待重连...');
+    this.options.onConnectionChange('reconnecting', msg(logicMessages).disconnectedWaitingReconnect);
     this.scheduleReconnect();
   };
 
@@ -783,7 +785,7 @@ export class McodeRpcClient {
       !board || board.schemaVersion !== 1 || !Array.isArray(board.tasks) ||
       !Array.isArray(board.projects) || !Number.isSafeInteger(board.revision) || board.revision < 0
     ) {
-      throw new Error('看板快照无效，请重新同步');
+      throw new Error(msg(logicMessages).invalidBoardSnapshot);
     }
     if (board.revision < this.lastBoardRevision) return false;
     this.lastBoardRevision = board.revision;
@@ -799,7 +801,7 @@ export class McodeRpcClient {
   private taskRevision(taskID: string): number {
     const revision = this.currentBoard?.tasks.find((task) => task.id === taskID)?.revision;
     if (typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 0) {
-      throw new Error('看板状态已过期，请先刷新后再操作');
+      throw new Error(msg(logicMessages).staleBoardState);
     }
     return revision;
   }
@@ -857,7 +859,7 @@ export class McodeRpcClient {
     this.currentBoard = null;
     // 判死后第一次重试要快，这里保留清零
     this.reconnectAttempts = 0;
-    this.options.onConnectionChange('reconnecting', '与 Mac 的连接无响应，正在重新连接...');
+    this.options.onConnectionChange('reconnecting', msg(logicMessages).connUnresponsiveReconnecting);
 
     // 主动关闭判死的旧连接，避免它的迟到消息继续进入 handleMessage
     const socket = this.ws;
@@ -872,7 +874,7 @@ export class McodeRpcClient {
         // 忽略
       }
       this.ws = null;
-      this.cleanupPendingRequests('与 Mac 的连接无响应，请求已终止；状态待确认，请刷新看板确认最新状态');
+      this.cleanupPendingRequests(msg(logicMessages).pendingConnUnresponsive);
     }
 
     this.scheduleReconnect();
@@ -907,7 +909,7 @@ export class McodeRpcClient {
     // 离线期间不设定时器、不累加次数；网络恢复由 remoteConnection 的 online 事件驱动重连
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
       this.reconnectTimer = null;
-      this.options.onConnectionChange('reconnecting', '网络已断开，恢复网络后将自动重连');
+      this.options.onConnectionChange('reconnecting', msg(logicMessages).networkOfflineAutoReconnect);
       return;
     }
 
@@ -919,7 +921,7 @@ export class McodeRpcClient {
     this.reconnectAttempts++;
     this.options.onConnectionChange(
       'reconnecting',
-      `连接中断，将在 ${Math.round(delay / 100) / 10} 秒后重新连接 (第 ${this.reconnectAttempts} 次)...`
+      msg(logicMessages).reconnectInSeconds(Math.round(delay / 100) / 10, this.reconnectAttempts)
     );
 
     this.reconnectTimer = setTimeout(() => {
@@ -939,7 +941,7 @@ export class McodeRpcClient {
   ): Promise<T> {
     return new Promise<T>((resolve, reject) => {
       if (this.ws !== socket || !socket || socket.readyState !== WebSocket.OPEN) {
-        reject(new Error('当前未与 Mac 建立连接，无法执行此操作'));
+        reject(new Error(msg(logicMessages).notConnectedForOperation));
         return;
       }
 
@@ -947,7 +949,7 @@ export class McodeRpcClient {
       const timer = setTimeout(() => {
         if (this.pendingRequests.has(id)) {
           this.pendingRequests.delete(id);
-          reject(new Error(`操作超时（${timeoutMs / 1000} 秒），状态待确认：请刷新看板确认最新状态，请勿重复提交`));
+          reject(new Error(msg(logicMessages).operationTimeout(timeoutMs / 1000)));
         }
       }, timeoutMs);
 
@@ -970,7 +972,7 @@ export class McodeRpcClient {
       } catch (err) {
         clearTimeout(timer);
         this.pendingRequests.delete(id);
-        reject(err instanceof Error ? err : new Error('发送失败'));
+        reject(err instanceof Error ? err : new Error(msg(logicMessages).sendFailed));
       }
     });
   }
@@ -1013,7 +1015,7 @@ export class McodeRpcClient {
   // --- 契约规定的业务方法 ---
 
   public async revokeDevice(deviceID: string): Promise<void> {
-    if (!this.isReady || this.isRevokingDevice) throw new Error('当前未与 Mac 建立可用连接');
+    if (!this.isReady || this.isRevokingDevice) throw new Error(msg(logicMessages).noUsableMacConnection);
     this.isRevokingDevice = true;
     try {
       const result = await this.sendRpc<SessionRevokeDeviceResult>('session.revokeDevice', { deviceID });
@@ -1021,7 +1023,7 @@ export class McodeRpcClient {
         !result || typeof result.deviceID !== 'string' ||
         result.deviceID.toLowerCase() !== deviceID.toLowerCase() || result.revoked !== true
       ) {
-        throw new Error('Mac 端未确认此设备的配对已撤销');
+        throw new Error(msg(logicMessages).deviceRevokeUnconfirmed);
       }
     } finally {
       this.isRevokingDevice = false;
@@ -1032,19 +1034,19 @@ export class McodeRpcClient {
    * session.renameDevice { name } -> 修改当前设备在 Mac 上显示的设备名称
    */
   public async renameDevice(name: string): Promise<void> {
-    if (!this.isReady) throw new Error('当前未与 Mac 建立可用连接');
+    if (!this.isReady) throw new Error(msg(logicMessages).noUsableMacConnection);
     const label = name.trim();
-    if (!label) throw new Error('设备名称不能为空');
-    if (Array.from(label).length > 64) throw new Error('设备名称不能超过 64 个字符');
+    if (!label) throw new Error(msg(logicMessages).deviceNameEmpty);
+    if (Array.from(label).length > 64) throw new Error(msg(logicMessages).deviceNameTooLong);
     const result = await this.sendRpc<SessionRenameDeviceResult>('session.renameDevice', { name: label });
     const identity = deviceIdentityFrom(result);
     const current = this.credentials;
-    if (!current) throw new Error('缺少本地设备凭据，请重新连接');
+    if (!current) throw new Error(msg(logicMessages).missingLocalDeviceCredentials);
     if (
       current.deviceIdentity &&
       current.deviceIdentity.deviceID.toLowerCase() !== identity.deviceID.toLowerCase()
     ) {
-      throw new Error('Mac 端返回的设备身份不一致，请重新连接');
+      throw new Error(msg(logicMessages).deviceIdentityMismatch);
     }
     // 保存后通过 onCredentialsChanged 通知界面刷新 deviceIdentity。
     this.saveCredentials({ ...current, deviceIdentity: identity });
@@ -1054,7 +1056,7 @@ export class McodeRpcClient {
    * session.newPairingCode {} -> a one-time pairing link for another app instance
    */
   public async newPairingCode(): Promise<SessionNewPairingCodeResult> {
-    if (!this.isReady || this.isRevokingDevice) throw new Error('当前未与 Mac 建立可用连接');
+    if (!this.isReady || this.isRevokingDevice) throw new Error(msg(logicMessages).noUsableMacConnection);
     const result = await this.sendRpc<SessionNewPairingCodeResult>('session.newPairingCode', {});
     if (
       !result ||
@@ -1062,7 +1064,7 @@ export class McodeRpcClient {
       typeof result.pairingURL !== 'string' ||
       typeof result.expiresAt !== 'string'
     ) {
-      throw new Error('Mac 端未返回有效的主屏幕配对码');
+      throw new Error(msg(logicMessages).invalidHomePairingCode);
     }
     return result;
   }
@@ -1888,7 +1890,7 @@ export class McodeRpcClient {
     const socket = this.ws;
     const board = await this.getBoard(timeoutMs);
     if (!this.isReady || socket !== this.ws) {
-      throw new Error('连接已更换，请重新同步看板');
+      throw new Error(msg(logicMessages).connReplacedResyncBoard);
     }
     this.publishBoard(board);
     return board;
@@ -1926,7 +1928,7 @@ export class McodeRpcClient {
     this.clearStableTimer();
 
     this.stopHeartbeat();
-    this.cleanupPendingRequests('页面已离开');
+    this.cleanupPendingRequests(msg(logicMessages).pageLeft);
 
     if (this.ws) {
       try {

@@ -1,5 +1,7 @@
 import type { RemoteProviderListWithCatalog } from '../context/remoteTypes';
 import type { RemoteProvider, RemoteProviderModel, RemoteSwarmPair } from '../types/generated';
+import { msg } from '../i18n';
+import { logicUtilsMessages } from '../i18n/messages/logicUtils';
 
 /** 选择器里的一行：某个 provider 下的一个模型。 */
 export interface PickerRow {
@@ -206,11 +208,11 @@ export function buildPickerSections(input: PickerSectionsInput): PickerSections 
  */
 export function pairUnavailableReason(pair: RemoteSwarmPair, providers: RemoteProvider[]): string | null {
   const lead = providers.find((provider) => provider.id === pair.provider);
-  if (lead && !lead.available) return lead.unavailableReason ?? 'Provider 不可用';
+  if (lead && !lead.available) return lead.unavailableReason ?? msg(logicUtilsMessages).providerUnavailable;
 
   if (pair.workerProvider || pair.workerModel) {
     const worker = providers.find((provider) => provider.id === (pair.workerProvider ?? pair.provider));
-    if (worker && !worker.available) return worker.unavailableReason ?? 'Provider 不可用';
+    if (worker && !worker.available) return worker.unavailableReason ?? msg(logicUtilsMessages).providerUnavailable;
   }
   return null;
 }

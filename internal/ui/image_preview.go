@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	"mcode/internal/fsutil"
+	"mcode/internal/locale"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
@@ -358,7 +359,7 @@ func renderMarkdownImages(c *ui.Context, s *chatState, items []markdownImageItem
 			if src == nil || item.pending {
 				label := item.alt
 				if label == "" {
-					label = "图片"
+					label = locale.T("miscImageFallback")
 				}
 				ph := ui.Row(c).Padding(Space1, Space2).Radius(RadiusXS).Background(ThemeOverlay(c, 0.06))
 				ph.Role(ui.RoleImage).Label(item.alt)
@@ -542,13 +543,14 @@ func renderImagePreviewStage(c *ui.Context, s *chatState, pv *imagePreviewState,
 		if src == nil && player == nil {
 			if pv.url != "" && previewImageError(pv.url) != nil {
 				ui.Column(c.Key("image-preview-error")).AlignItems(ui.Center).Gap(Space3).Children(func() {
-					ui.Text(c.Key("image-preview-error-text"), "图片加载失败").FontSize(uiFont(TypeBody)).TextColor(ThemeDanger(c))
-					previewActionButton(c, "image-preview-close", "关闭", "关闭", func() { closeImagePreview(s) })
+					ui.Text(c.Key("image-preview-error-text"), locale.T("miscImageLoadFailed")).FontSize(uiFont(TypeBody)).TextColor(ThemeDanger(c))
+					closeText := locale.T("commonClose")
+					previewActionButton(c, "image-preview-close", closeText, closeText, func() { closeImagePreview(s) })
 				})
 				return
 			}
 			// 原图或缩略图还没加载好，先给一行提示，加载完成后由重绘换成图片。
-			ui.Text(c.Key("image-preview-loading"), "图片加载中…").
+			ui.Text(c.Key("image-preview-loading"), locale.T("miscImageLoading")).
 				FontSize(uiFont(TypeBody)).
 				TextColor(imagePreviewWeakTextColor)
 			return
@@ -598,12 +600,12 @@ func renderImagePreviewStage(c *ui.Context, s *chatState, pv *imagePreviewState,
 			panPreviewImage(s, dispW, dispH, dx, dy)
 		}
 		if index > 0 {
-			renderImagePreviewNavButton(c, "image-preview-prev", "‹", "上一张", true, dispH, func() {
+			renderImagePreviewNavButton(c, "image-preview-prev", "‹", locale.T("miscPrevImage"), true, dispH, func() {
 				goTo(index - 1)
 			})
 		}
 		if index >= 0 && index+1 < total {
-			renderImagePreviewNavButton(c, "image-preview-next", "›", "下一张", false, dispH, func() {
+			renderImagePreviewNavButton(c, "image-preview-next", "›", locale.T("miscNextImage"), false, dispH, func() {
 				goTo(index + 1)
 			})
 		}
@@ -661,10 +663,10 @@ func renderImagePreviewActions(c *ui.Context, s *chatState, pv *imagePreviewStat
 				openItemInFinder(localPath)
 			})
 		}
-		previewActionButton(c, "image-preview-save", "另存为", "另存为…", func() {
+		previewActionButton(c, "image-preview-save", locale.T("miscSaveAs"), locale.T("miscSaveAsEllipsis"), func() {
 			savePreviewImage(s, pv)
 		})
-		previewActionButton(c, "image-preview-send", "发送到对话", "", func() {
+		previewActionButton(c, "image-preview-send", locale.T("miscSendToChat"), "", func() {
 			sendPreviewToComposer(s, pv)
 		})
 	})

@@ -74,6 +74,7 @@ func quotaRingWindows(provider string, windows []ProviderQuotaWindow) (outer, in
 				minutes = quotaWeekMinutes
 			}
 		}
+		label = localizeQuotaShortLabel(label)
 		if !ok {
 			continue
 		}

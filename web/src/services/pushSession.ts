@@ -1,6 +1,9 @@
 // Service Worker 推送凭据：只有「记住此设备」才把会话令牌写入 IndexedDB。
 // 与 localStorage 同源可读，仍严禁进入日志、URL 或 Service Worker Cache。
 
+import { msg } from '../i18n';
+import { logicMessages } from '../i18n/messages/logic';
+
 const DB_NAME = 'mcode-sw-auth';
 const DB_VERSION = 1;
 const STORE_NAME = 'session';
@@ -16,7 +19,7 @@ export interface PushSessionRecord {
 function openPushDatabase(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     if (typeof indexedDB === 'undefined') {
-      reject(new Error('IndexedDB 不可用'));
+      reject(new Error(msg(logicMessages).indexedDbUnavailable));
       return;
     }
     const request = indexedDB.open(DB_NAME, DB_VERSION);
@@ -25,8 +28,8 @@ function openPushDatabase(): Promise<IDBDatabase> {
       if (!db.objectStoreNames.contains(STORE_NAME)) db.createObjectStore(STORE_NAME);
     };
     request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error ?? new Error('IndexedDB 打开失败'));
-    request.onblocked = () => reject(new Error('IndexedDB 被旧连接占用'));
+    request.onerror = () => reject(request.error ?? new Error(msg(logicMessages).indexedDbOpenFailed));
+    request.onblocked = () => reject(new Error(msg(logicMessages).indexedDbBlocked));
   });
 }
 
@@ -35,8 +38,8 @@ function writePushSession(db: IDBDatabase, run: (store: IDBObjectStore) => IDBRe
     const transaction = db.transaction(STORE_NAME, 'readwrite');
     run(transaction.objectStore(STORE_NAME));
     transaction.oncomplete = () => resolve();
-    transaction.onerror = () => reject(transaction.error ?? new Error('IndexedDB 写入失败'));
-    transaction.onabort = () => reject(transaction.error ?? new Error('IndexedDB 写入被中止'));
+    transaction.onerror = () => reject(transaction.error ?? new Error(msg(logicMessages).indexedDbWriteFailed));
+    transaction.onabort = () => reject(transaction.error ?? new Error(msg(logicMessages).indexedDbWriteAborted));
   });
 }
 

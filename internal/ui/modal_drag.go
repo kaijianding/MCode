@@ -5,6 +5,7 @@ import (
 	"sync"
 
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
 )
 
 // 应用内弹窗（ui.DialogBase）按住标题栏可拖动：
@@ -229,7 +230,7 @@ func modalResizeGripsMin(c *ui.Context, key string, w, h, minW, minH float32) {
 		{"bottom-right", w - 12, h - 12, 12, 12, ui.CursorResizeNWSE, true},
 	}
 	for _, g := range grips {
-		grip := ui.Box(c.Key(key + "-resize-" + g.edge)).Absolute().Left(g.x).Top(g.y).Width(g.w).Height(g.h).Cursor(g.cursor).Label("调整弹窗大小")
+		grip := ui.Box(c.Key(key + "-resize-" + g.edge)).Absolute().Left(g.x).Top(g.y).Width(g.w).Height(g.h).Cursor(g.cursor).Label(locale.T("miscResizeDialogLabel"))
 		if g.corner && grip.DoubleClicked() {
 			modalDragReset(key)
 			c.Invalidate()

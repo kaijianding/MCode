@@ -4,6 +4,7 @@ import (
 	"strconv"
 
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
 )
 
 const switchDisabledOpacity = 0.45
@@ -106,7 +107,7 @@ func Switch(c *ui.Context, key any, on *bool, label string, onChange func(bool))
 		ctx = c.Key(key)
 	}
 	if label == "" {
-		label = "切换"
+		label = locale.T("miscSwitchLabel")
 	}
 	if on == nil {
 		on = new(bool)
@@ -129,7 +130,7 @@ func SwitchDisabled(c *ui.Context, key any, on bool, label string) ui.Element {
 		ctx = c.Key(key)
 	}
 	if label == "" {
-		label = "切换"
+		label = locale.T("miscSwitchLabel")
 	}
 	switcher := ui.Switch(ctx, &on).Label(label)
 	if active := windowActiveFor(c); !active {

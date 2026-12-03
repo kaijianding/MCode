@@ -1,7 +1,6 @@
 package remote
 
 import (
-	"fmt"
 	"path"
 	"sort"
 	"strings"
@@ -9,6 +8,7 @@ import (
 	"time"
 
 	"mcode/internal/harness"
+	"mcode/internal/locale"
 	"mcode/internal/remote/wire"
 )
 
@@ -231,17 +231,17 @@ func (d *SessionAlertDetector) Observe(threadID, method string, params any) (Ses
 
 		if exists && wasBusy && !busy {
 			kind := SessionAlertDone
-			title := "会话已完成"
+			title := locale.T("miscAlertSessionDone")
 			tag := "done:" + threadID
 			detail := ""
 			if summary.Attention == "failed" {
 				kind = SessionAlertFailed
-				title = "会话出错"
+				title = locale.T("miscAlertSessionFailed")
 				tag = "failed:" + threadID
 				// 额度用尽或限流单独成一类提醒：能解析出重置时间时把恢复时刻写进正文。
 				if summary.LastErrorText != "" && isUsageLimitError(summary.LastErrorText) {
 					kind = SessionAlertQuota
-					title = "额度已用完"
+					title = locale.T("miscAlertQuotaExhausted")
 					tag = "quota:" + threadID
 					if resetsAt, _, hasReset := parseResetTime(summary.LastErrorText, d.nowTime()); hasReset {
 						detail = quotaAlertDetail(resetsAt)
@@ -301,24 +301,24 @@ func formatAlertToolName(name string) string {
 func approvalAlertContent(req wire.RemoteRequest) (title, detail string) {
 	switch req.Kind {
 	case string(harness.RequestKindPlan):
-		title = "计划待确认"
+		title = locale.T("miscAlertPlanPending")
 		detail = strings.TrimSpace(strings.TrimLeft(firstNonEmptyLine(derefString(req.Detail)), "#"))
 	case string(harness.RequestKindQuestion):
-		title = "有问题待回答"
+		title = locale.T("miscAlertQuestionPending")
 		detail = derefString(req.Title)
 		if detail == "提问" {
 			detail = ""
 		}
 	case string(harness.RequestKindCommand):
-		title = "命令待批准"
+		title = locale.T("miscAlertCommandPending")
 		detail = firstNonEmptyLine(derefString(req.Detail))
 	case string(harness.RequestKindFileChange):
-		title = "文件修改待批准"
+		title = locale.T("miscAlertFileChangePending")
 		if rawPath := derefString(req.Title); rawPath != "" {
 			detail = path.Base(rawPath)
 		}
 	default:
-		title = "需要你的审批"
+		title = locale.T("miscAlertApprovalNeeded")
 		detail = formatAlertToolName(derefString(req.Title))
 	}
 	return title, detail
@@ -326,7 +326,7 @@ func approvalAlertContent(req wire.RemoteRequest) (title, detail string) {
 
 // quotaAlertDetail 生成额度提醒的恢复时刻说明（不含会话标题）。
 func quotaAlertDetail(resetsAt time.Time) string {
-	return "预计 " + resetsAt.Format("15:04") + " 恢复"
+	return locale.T("miscAlertQuotaResetAt", "time", resetsAt.Format("15:04"))
 }
 
 // CheckStalled 巡检所有运行中的会话，返回「长时间没有新进展」的提醒。
@@ -368,11 +368,11 @@ func (d *SessionAlertDetector) CheckStalled(after time.Duration) []SessionAlert 
 		d.stalledHistory[threadID] = append(history, now)
 		d.stalledAlerted[threadID] = true
 
-		detail := fmt.Sprintf("已 %d 分钟没有新进展", minutes)
+		detail := locale.T("miscAlertStalledDetail", "minutes", minutes)
 		alerts = append(alerts, SessionAlert{
 			Kind:     SessionAlertStalled,
 			ThreadID: threadID,
-			Title:    "会话可能卡住了",
+			Title:    locale.T("miscAlertStalledTitle"),
 			Body:     joinAlertBody(summary.Title, detail),
 			Detail:   detail,
 			Tag:      "stalled:" + threadID,
@@ -404,11 +404,11 @@ func (d *SessionAlertDetector) CheckBackgroundLinger(after time.Duration) []Sess
 		}
 		d.backgroundAlerted[threadID] = true
 
-		detail := fmt.Sprintf("回合已结束，%d 个后台任务仍在运行", summary.BackgroundTasks)
+		detail := locale.T("miscAlertBackgroundLingerDetail", "count", summary.BackgroundTasks)
 		alerts = append(alerts, SessionAlert{
 			Kind:     SessionAlertBackgroundLinger,
 			ThreadID: threadID,
-			Title:    "后台任务仍在运行",
+			Title:    locale.T("miscAlertBackgroundLingerTitle"),
 			Body:     joinAlertBody(summary.Title, detail),
 			Detail:   detail,
 			Tag:      "bg-linger:" + threadID,

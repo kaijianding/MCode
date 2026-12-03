@@ -3,6 +3,8 @@ import type { McodeRpcClient } from '../services/rpc';
 import type { RemoteCapabilityDeclaration, RemoteThreadsCommandsResult } from '../types/contract';
 import { commandScopeKey } from '../utils/slashCommands';
 import type { CommandScope } from '../utils/slashCommands';
+import { msg } from '../i18n';
+import { logicContextMessages } from '../i18n/messages/logicContext';
 
 interface Ref<T> {
   current: T;
@@ -56,12 +58,12 @@ export function useRemoteCommands({ clientRef, capabilities }: UseRemoteCommands
     (scope: CommandScope, attempt: number): Promise<RemoteThreadsCommandsResult> => {
       const key = commandScopeKey(scope);
       const client = clientRef.current;
-      if (!client) return Promise.reject(new Error('未连接到 Mac 端，无法读取命令列表'));
+      if (!client) return Promise.reject(new Error(msg(logicContextMessages).notConnectedLoadCommands));
       const generation = generationRef.current;
       const task = (async () => {
         const result = await client.listThreadCommands(scope);
         if (clientRef.current !== client || generationRef.current !== generation) {
-          throw new Error('连接已更换，请重新读取命令列表');
+          throw new Error(msg(logicContextMessages).connChangedReloadCommands);
         }
         snapshotsRef.current = { ...snapshotsRef.current, [key]: result };
         fetchedAtRef.current.set(key, Date.now());
@@ -90,7 +92,7 @@ export function useRemoteCommands({ clientRef, capabilities }: UseRemoteCommands
 
   const loadThreadCommands = useCallback(
     async (scope: CommandScope, force = false): Promise<RemoteThreadsCommandsResult> => {
-      if (!supportedRef.current) throw new Error('当前宿主未声明 threads.commands 能力');
+      if (!supportedRef.current) throw new Error(msg(logicContextMessages).hostMissingThreadsCommands);
       const key = commandScopeKey(scope);
       const cached = snapshotsRef.current[key];
       const fetchedAt = fetchedAtRef.current.get(key) ?? 0;

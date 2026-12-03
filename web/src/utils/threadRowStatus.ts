@@ -5,6 +5,8 @@
 
 import type { RemoteThreadSummary } from '../types/contract';
 import { isThreadBusy } from '../context/remoteGuards';
+import { msg } from '../i18n';
+import { logicUtilsMessages } from '../i18n/messages/logicUtils';
 
 export type ThreadRowStatus =
   | { kind: 'pending' }
@@ -30,15 +32,16 @@ export function formatThreadActivityTime(
   const date = new Date(isoString);
   if (Number.isNaN(date.getTime())) return '';
   const nowMs = typeof now === 'number' ? now : now.getTime();
+  const m = msg(logicUtilsMessages);
   const diffMs = nowMs - date.getTime();
   // 时间戳在未来时差值可能为负，桌面端用 time.Since 也归到「刚刚」。
-  if (diffMs < 60_000) return '刚刚';
+  if (diffMs < 60_000) return m.mentionJustNow;
   const minutes = Math.floor(diffMs / 60_000);
-  if (minutes < 60) return `${minutes}分钟前`;
+  if (minutes < 60) return m.mentionMinutesAgo(minutes);
   const hours = Math.floor(diffMs / 3_600_000);
-  if (hours < 24) return `${hours}小时前`;
+  if (hours < 24) return m.mentionHoursAgo(hours);
   const days = Math.floor(diffMs / 86_400_000);
-  if (days < 7) return `${days}天前`;
+  if (days < 7) return m.mentionDaysAgo(days);
   const month = String(date.getMonth() + 1).padStart(2, '0');
   const day = String(date.getDate()).padStart(2, '0');
   return `${month}-${day}`;
@@ -76,16 +79,17 @@ export function threadRowStatusAriaLabel(
   thread: RemoteThreadSummary,
   now: number | Date = Date.now()
 ): string {
+  const m = msg(logicUtilsMessages);
   const parts: string[] = [];
-  if (threadHasPendingApproval(thread)) parts.push('待审批');
-  if (thread.attention === 'input') parts.push('待回答');
-  if (thread.attention === 'failed') parts.push('失败');
-  if (isThreadBusy(thread)) parts.push('运行中');
+  if (threadHasPendingApproval(thread)) parts.push(m.rowStatusPendingApproval);
+  if (thread.attention === 'input') parts.push(m.rowStatusNeedsInput);
+  if (thread.attention === 'failed') parts.push(m.rowStatusFailed);
+  if (isThreadBusy(thread)) parts.push(m.rowStatusRunning);
   const waitCount = threadBackgroundWaitCount(thread);
-  if (waitCount > 0) parts.push(`等待 ${waitCount} 个后台任务`);
-  if (thread.hasUnread) parts.push('未读');
-  if (thread.isPinned) parts.push('置顶');
+  if (waitCount > 0) parts.push(m.rowStatusWaitingBg(waitCount));
+  if (thread.hasUnread) parts.push(m.rowStatusUnread);
+  if (thread.isPinned) parts.push(m.rowStatusPinned);
   const text = formatThreadActivityTime(threadActivitySource(thread), now);
-  if (text) parts.push(`最近活动 ${text}`);
-  return parts.join('，');
+  if (text) parts.push(m.rowStatusRecentActivity(text));
+  return parts.join(m.rowStatusJoiner);
 }

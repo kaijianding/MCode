@@ -1,5 +1,7 @@
 // 设置 › 此设备 › 推送通知行的状态映射，抽成纯函数便于单独测试。
 import type { PushPermission } from '../hooks/usePushSubscription';
+import { msg } from '../i18n';
+import { logicUtilsMessages } from '../i18n/messages/logicUtils';
 
 export type PushRowControl = 'none' | 'enabled' | 'button';
 
@@ -20,26 +22,27 @@ export interface PushRowView {
 export const PUSH_READY_DESC = '会话等待你处理或运行结束时，在这台设备上收到通知';
 
 export function describePushRow(state: PushRowState): PushRowView {
+  const m = msg(logicUtilsMessages);
   if (!state.supported) {
     if (!state.secure) {
-      return { desc: '通知需要 HTTPS 入口', control: 'none' };
+      return { desc: m.pushNeedsHttpsDesc, control: 'none' };
     }
     if (state.ios && !state.standalone) {
-      return { desc: 'iOS 需先添加到主屏幕，并从主屏幕打开后才能开启通知', control: 'none' };
+      return { desc: m.pushIosAddToHomeDesc, control: 'none' };
     }
-    return { desc: '当前浏览器或 Mac 端不支持推送通知', control: 'none' };
+    return { desc: m.pushUnsupportedDesc, control: 'none' };
   }
 
   if (state.subscribed) {
-    return { desc: PUSH_READY_DESC, control: 'enabled' };
+    return { desc: m.pushReadyDesc, control: 'enabled' };
   }
 
   if (state.permission === 'denied') {
     return {
-      desc: '通知权限已被浏览器拒绝，请在浏览器或系统设置里允许本站通知后重试',
+      desc: m.pushDeniedDesc,
       control: 'none'
     };
   }
 
-  return { desc: PUSH_READY_DESC, control: 'button' };
+  return { desc: m.pushReadyDesc, control: 'button' };
 }

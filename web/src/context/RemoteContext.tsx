@@ -9,6 +9,8 @@ import React, {
   useRef,
   useState
 } from 'react';
+import { msg } from '../i18n';
+import { logicContextMessages } from '../i18n/messages/logicContext';
 import {
   Board,
   ConnectionState,
@@ -224,7 +226,7 @@ export const RemoteProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [forgetInProgress, setForgetInProgress] = useState(false);
   const [board, setBoard] = useState<Board | null>(null);
   const [connectionState, setConnectionState] = useState<ConnectionState>('connecting');
-  const [connectionMessage, setConnectionMessage] = useState<string>('正在初始化连接...');
+  const [connectionMessage, setConnectionMessage] = useState<string>(() => msg(logicContextMessages).initializingConnection);
   const [authError, setAuthError] = useState<string | null>(null);
   const [pairingError, setPairingError] = useState<string | null>(null);
   const [pairingInProgress, setPairingInProgress] = useState(false);
@@ -680,7 +682,7 @@ export const RemoteProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       setActiveActionTaskID(null);
       setActionLoadingText(null);
       setConnectionState('connecting');
-      setConnectionMessage('正在初始化连接...');
+      setConnectionMessage(msg(logicContextMessages).initializingConnection);
     }
   }, [cancelThreadsResync, resetCommands, resetThreadActions]);
 
@@ -729,7 +731,7 @@ export const RemoteProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setPairingInProgress(false);
     setConnectionState('unpaired');
     connectionStateRef.current = 'unpaired';
-    setConnectionMessage('配对凭据已清理，请在 Mac 桌面端重新扫码');
+    setConnectionMessage(msg(logicContextMessages).pairingCredentialsCleared);
     setInspectedTask(null);
     setSelectedProjectID(null);
     setActiveActionTaskID(null);
@@ -816,10 +818,10 @@ export const RemoteProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const newPairingCode = useCallback(async (): Promise<SessionNewPairingCodeResult> => {
     const client = rpcClientRef.current;
     if (!client?.isReady || connectionStateRef.current !== 'connected') {
-      throw new Error('当前未与 Mac 建立可用连接');
+      throw new Error(msg(logicContextMessages).noUsableMacConnection);
     }
     if (capabilities && !capabilities.methods.includes('session.newPairingCode')) {
-      throw new Error('当前宿主未声明主屏幕配对能力');
+      throw new Error(msg(logicContextMessages).hostMissingHomePairing);
     }
     return client.newPairingCode();
   }, [capabilities, connectionStateRef]);
@@ -827,10 +829,10 @@ export const RemoteProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const renameDevice = useCallback(async (name: string): Promise<void> => {
     const client = rpcClientRef.current;
     if (!client?.isReady || connectionStateRef.current !== 'connected') {
-      throw new Error('当前未与 Mac 建立可用连接');
+      throw new Error(msg(logicContextMessages).noUsableMacConnection);
     }
     if (capabilities && !capabilities.methods.includes('session.renameDevice')) {
-      throw new Error('当前宿主未声明设备改名能力，请升级 Mac 端');
+      throw new Error(msg(logicContextMessages).hostMissingDeviceRename);
     }
     await client.renameDevice(name);
   }, [capabilities, connectionStateRef]);
@@ -855,10 +857,10 @@ export const RemoteProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     async (params: { threadID: string; messageID: string; actionID: string }): Promise<{ threadID: string }> => {
       const client = rpcClientRef.current;
       if (!client || !client.isReady || connectionStateRef.current !== 'connected') {
-        throw new Error('未与 Mac 桌面端建立有效连接，操作已禁用');
+        throw new Error(msg(logicContextMessages).noValidMacConnectionDisabled);
       }
       if (!capabilities || !capabilities.methods.includes('threads.branch')) {
-        throw new Error('当前宿主未声明 threads.branch 能力');
+        throw new Error(msg(logicContextMessages).hostMissingThreadsBranch);
       }
       return client.branchThread(params);
     },
@@ -869,17 +871,17 @@ export const RemoteProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     async (params: { threadID: string; actionID: string }): Promise<{ threadID: string }> => {
       const client = rpcClientRef.current;
       if (!client || !client.isReady || connectionStateRef.current !== 'connected') {
-        throw new Error('未与 Mac 桌面端建立有效连接，操作已禁用');
+        throw new Error(msg(logicContextMessages).noValidMacConnectionDisabled);
       }
       if (
         !capabilities ||
         !capabilities.methods.includes('threads.continue') ||
         !capabilities.features?.includes('threads.continue')
       ) {
-        throw new Error('当前宿主未声明 threads.continue 能力');
+        throw new Error(msg(logicContextMessages).hostMissingThreadsContinue);
       }
       const result = await client.forwardThread(params);
-      if (rpcClientRef.current !== client) throw new Error('连接已更换，请在 Mac 端确认转发结果');
+      if (rpcClientRef.current !== client) throw new Error(msg(logicContextMessages).connChangedConfirmForward);
       return result;
     },
     [capabilities, connectionStateRef]
@@ -947,7 +949,7 @@ export const RemoteProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         setProjectsError(null);
       } catch (err) {
         if (rpcClientRef.current !== client) return;
-        setProjectsError(err instanceof Error ? err.message : '加载项目列表失败');
+        setProjectsError(err instanceof Error ? err.message : msg(logicContextMessages).loadProjectsFailed);
       } finally {
         if (rpcClientRef.current === client) {
           projectsFetchingRef.current = false;
@@ -986,12 +988,12 @@ export const RemoteProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     try {
       if (!client) {
-        setThreadsError('未连接到 Mac 端，无法加载会话列表');
+        setThreadsError(msg(logicContextMessages).notConnectedLoadChats);
         return;
       }
       // 宿主未声明 threads.list 时不发请求，也不假装可用
       if (capabilities && !capabilities.methods.includes('threads.list')) {
-        setThreadsError('当前宿主未声明会话列表能力 (threads.list)，无法列出会话');
+        setThreadsError(msg(logicContextMessages).hostMissingThreadsList);
         return;
       }
       const res = await client.listThreads({
@@ -1011,7 +1013,7 @@ export const RemoteProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       setThreadsHasMore(Boolean(res.hasMore && res.nextCursor));
     } catch (err) {
       if (requestId !== threadsRequestRef.current) return;
-      setThreadsError(err instanceof Error ? err.message : '加载会话列表失败');
+      setThreadsError(err instanceof Error ? err.message : msg(logicContextMessages).loadChatsFailed);
     } finally {
       if (requestId === threadsRequestRef.current) {
         setThreadsLoading(false);
@@ -1058,7 +1060,7 @@ export const RemoteProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       setThreadsHasMore(Boolean(res.hasMore && res.nextCursor));
     } catch (err) {
       if (requestId === threadsRequestRef.current) {
-        setThreadsError(err instanceof Error ? err.message : '加载更多会话失败');
+        setThreadsError(err instanceof Error ? err.message : msg(logicContextMessages).loadMoreChatsFailed);
       }
     } finally {
       threadsLoadingMoreRef.current = false;
@@ -1130,7 +1132,7 @@ export const RemoteProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       changes: Omit<ThreadsUpdateParams, 'threadID'>
     ): Promise<RemoteThreadSummary> => {
       const client = rpcClientRef.current;
-      if (!client) throw new Error('未连接到 Mac 端，无法更新会话');
+      if (!client) throw new Error(msg(logicContextMessages).notConnectedUpdateChat);
       const result = await client.updateThread({ threadID, ...changes });
       // threads.update 的摘要按「全部项目」的活动布局计算，只在该范围下用于排序；
       // 单项目范围下排序以项目布局为准，靠一次静默同步立即取回。
@@ -1148,9 +1150,9 @@ export const RemoteProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const listArchivedThreads = useCallback(
     async (projectID?: string): Promise<RemoteThreadSummary[]> => {
       const client = rpcClientRef.current;
-      if (!client) throw new Error('未连接到 Mac 端，无法加载已归档会话');
+      if (!client) throw new Error(msg(logicContextMessages).notConnectedLoadArchived);
       if (capabilities && !capabilities.methods.includes('threads.list')) {
-        throw new Error('当前宿主未声明会话列表能力 (threads.list)，无法列出会话');
+        throw new Error(msg(logicContextMessages).hostMissingThreadsList);
       }
       const archived: RemoteThreadSummary[] = [];
       const seen = new Set<string>();
@@ -1174,7 +1176,7 @@ export const RemoteProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const moveThread = useCallback(
     async (params: ThreadsMoveParams): Promise<RemoteThreadSummary> => {
       const client = rpcClientRef.current;
-      if (!client) throw new Error('未连接到 Mac 端，无法移动会话');
+      if (!client) throw new Error(msg(logicContextMessages).notConnectedMoveChat);
       const result = await client.moveThread(params);
       // threads.move 的摘要按项目布局计算；无论哪个范围都触发静默同步取回正确排序。
       publishThreadSummary(result.thread);
@@ -1199,22 +1201,22 @@ export const RemoteProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     const client = rpcClientRef.current;
     if (!client || connectionStateRef.current !== 'connected') {
-      setOpenThreadError('未连接到 Mac');
+      setOpenThreadError(msg(logicContextMessages).notConnectedToMac);
       return;
     }
     try {
       const result = await client.getThread(threadID);
       if (rpcClientRef.current !== client || requestId !== openThreadRequestRef.current) return;
       if (!isThreadSummary(result.thread) || result.thread.id !== threadID) {
-        throw new Error('会话不存在或无法访问');
+        throw new Error(msg(logicContextMessages).chatNotFoundOrInaccessible);
       }
       currentThreadRef.current = result.thread;
       setCurrentThread(result.thread);
     } catch (err) {
       if (rpcClientRef.current !== client || requestId !== openThreadRequestRef.current) return;
       setOpenThreadError(err instanceof RpcError && err.code === -32602
-        ? '会话不存在或无法访问'
-        : err instanceof Error ? err.message : '会话不存在或无法访问');
+        ? msg(logicContextMessages).chatNotFoundOrInaccessible
+        : err instanceof Error ? err.message : msg(logicContextMessages).chatNotFoundOrInaccessible);
     }
   }, [capabilities]);
 
@@ -1240,10 +1242,10 @@ export const RemoteProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     async (threadID: string, cursor?: string | null, limit?: number) => {
       const client = rpcClientRef.current;
       if (!client) {
-        throw new Error('未连接到 Mac 端，无法读取会话历史');
+        throw new Error(msg(logicContextMessages).notConnectedReadHistory);
       }
       const page = await client.getThreadHistory(threadID, cursor, limit);
-      if (rpcClientRef.current !== client) throw new Error('连接已更换，请重新读取会话历史');
+      if (rpcClientRef.current !== client) throw new Error(msg(logicContextMessages).connChangedRereadHistory);
       return page;
     },
     []
@@ -1272,7 +1274,7 @@ export const RemoteProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     async <T,>(method: string, params?: unknown, timeoutMs?: number): Promise<T> => {
       const client = rpcClientRef.current;
       if (!client || !client.isReady) {
-        throw new Error('未连接到 Mac');
+        throw new Error(msg(logicContextMessages).notConnectedToMac);
       }
       return client.call<T>(method, params, timeoutMs);
     },
@@ -1391,15 +1393,15 @@ export const RemoteProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           throw err;
         }
         if (!capabilities?.methods.includes('threads.actionStatus')) {
-          throw new Error('当前宿主未声明 threads.actionStatus 能力，无法查询动作状态');
+          throw new Error(msg(logicContextMessages).hostMissingActionStatus);
         }
         const result = await client.getThreadActionStatus(actionID);
-        if (rpcClientRef.current !== client) throw new Error('连接已更换，请重新查询动作状态');
+        if (rpcClientRef.current !== client) throw new Error(msg(logicContextMessages).connChangedRecheckAction);
         const stateError = result.error?.message ??
           (result.state === 'unknown'
-            ? '操作状态未知，请在 Mac 端核对'
+            ? msg(logicContextMessages).actionStatusUnknownCheckMac
             : result.state === 'failed'
-            ? '远程动作执行失败'
+            ? msg(logicContextMessages).remoteActionFailed
             : undefined);
         return {
           actionID,
@@ -1644,7 +1646,7 @@ export const RemoteProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 export function useRemoteActions(): RemoteActionsContextType {
   const context = useContext(RemoteActionsContext);
   if (!context) {
-    throw new Error('useRemoteActions 必须在 RemoteProvider 内部使用');
+    throw new Error(msg(logicContextMessages).useRemoteActionsInsideProvider);
   }
   return context;
 }
@@ -1652,7 +1654,7 @@ export function useRemoteActions(): RemoteActionsContextType {
 export function useRemoteMeta(): RemoteMetaContextType {
   const context = useContext(RemoteMetaContext);
   if (!context) {
-    throw new Error('useRemoteMeta 必须在 RemoteProvider 内部使用');
+    throw new Error(msg(logicContextMessages).useRemoteMetaInsideProvider);
   }
   return context;
 }
@@ -1660,7 +1662,7 @@ export function useRemoteMeta(): RemoteMetaContextType {
 export function useRemoteStatic(): RemoteStaticContextType {
   const context = useContext(RemoteStaticContext);
   if (!context) {
-    throw new Error('useRemoteStatic 必须在 RemoteProvider 内部使用');
+    throw new Error(msg(logicContextMessages).useRemoteStaticInsideProvider);
   }
   return context;
 }
@@ -1673,7 +1675,7 @@ export function useRemote(): RemoteContextType {
     [staticContext, threadsContext]
   );
   if (!staticContext || !threadsContext || !merged) {
-    throw new Error('useRemote 必须在 RemoteProvider 内部使用');
+    throw new Error(msg(logicContextMessages).useRemoteInsideProvider);
   }
   return merged;
 }

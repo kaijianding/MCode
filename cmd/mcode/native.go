@@ -14,6 +14,7 @@ import (
 	"mcode/internal/app"
 	"mcode/internal/assets"
 	"mcode/internal/config"
+	"mcode/internal/locale"
 	"mcode/internal/native"
 	"mcode/internal/remote"
 	"mcode/internal/startuptrace"
@@ -326,13 +327,13 @@ func stewardNotificationText(name string, entries []stewardNotification) (title,
 	if name = strings.TrimSpace(name); name == "" {
 		name = config.DefaultStewardName
 	}
-	title = fmt.Sprintf("%s · %d 条新消息", name, len(entries))
+	title = locale.T("miscStewardNewMessages", "name", name, "count", len(entries))
 	lines := make([]string, 0, stewardNotificationSummaryLines+1)
 	for i := len(entries) - 1; i >= 0 && len(lines) < stewardNotificationSummaryLines; i-- {
-		lines = append(lines, fmt.Sprintf("%s：%s", entries[i].title, firstNotificationLine(entries[i].body)))
+		lines = append(lines, locale.T("miscStewardSummaryItem", "title", entries[i].title, "body", firstNotificationLine(entries[i].body)))
 	}
 	if rest := len(entries) - stewardNotificationSummaryLines; rest > 0 {
-		lines = append(lines, fmt.Sprintf("另有 %d 条", rest))
+		lines = append(lines, locale.T("miscStewardMoreItems", "count", rest))
 	}
 	return title, strings.Join(lines, "\n")
 }

@@ -11,6 +11,8 @@ import type {
   RemoteSettingsValues
 } from '../types/generated';
 import { useRemoteCall, useRemoteNotification } from './useRemoteCall';
+import { msg } from '../i18n';
+import { logicContextMessages } from '../i18n/messages/logicContext';
 
 export type {
   RemoteSettingsChangedParams,
@@ -72,7 +74,7 @@ export function useRemoteSettingsApi(): RemoteSettingsApi {
       })
       .catch((error: unknown) => {
         if (cancelled) return;
-        setLoadError(errorMessage(error, '读取设置失败，请稍后重试'));
+        setLoadError(errorMessage(error, msg(logicContextMessages).loadSettingsFailed));
       })
       .finally(() => {
         if (cancelled) return;
@@ -100,7 +102,7 @@ export function useRemoteSettingsApi(): RemoteSettingsApi {
 
   const setValue = useCallback(
     async (key: string, value: RemoteSettingsValue): Promise<string | null> => {
-      if (!supportsSettings) return '当前 Mac 不支持远程修改设置';
+      if (!supportsSettings) return msg(logicContextMessages).hostMissingRemoteSettings;
       setSavingKey(key);
       try {
         // 只提交改动的这一个键：服务端按白名单原子写入，任一键非法整体拒绝。
@@ -110,7 +112,7 @@ export function useRemoteSettingsApi(): RemoteSettingsApi {
         if (result?.values) setSnapshot(result);
         return null;
       } catch (error) {
-        return errorMessage(error, '保存设置失败，请稍后重试');
+        return errorMessage(error, msg(logicContextMessages).saveSettingsFailed);
       } finally {
         setSavingKey(null);
       }

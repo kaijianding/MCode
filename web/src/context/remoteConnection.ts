@@ -16,6 +16,8 @@ import type {
   ThreadsEventParams
 } from '../types/contract';
 import type { RemoteSwarmState } from '../types/swarm';
+import { msg } from '../i18n';
+import { logicContextMessages } from '../i18n/messages/logicContext';
 
 interface Ref<T> {
   current: T;
@@ -288,8 +290,8 @@ export function useRemoteConnection({
         if (isManual) {
           throw new Error(
             connectionStateRef.current === 'auth_failed'
-              ? '配对凭据已失效，请在 Mac 端重新扫码配对'
-              : '未检测到配对凭据，请在 Mac 端扫描二维码配对'
+              ? msg(logicContextMessages).pairingAuthFailedPrompt
+              : msg(logicContextMessages).unpairedQrPrompt
           );
         }
         return;
@@ -302,9 +304,9 @@ export function useRemoteConnection({
       if (!client || !client.isReady) {
         reconnect();
         if (isManual) {
-          const msg = '未与 Mac 建立有效连接，正在尝试重新连接...';
-          setConnectionMessage(msg);
-          throw new Error(msg);
+          const message = msg(logicContextMessages).noValidMacConnectionRetrying;
+          setConnectionMessage(message);
+          throw new Error(message);
         }
         return;
       }
@@ -328,8 +330,11 @@ export function useRemoteConnection({
           if (clientRef.current !== client || generation !== syncGenerationRef.current) return;
           reconnect();
           if (isManual) {
+            const m = msg(logicContextMessages);
             const errorMsg =
-              '刷新看板失败：' + (err instanceof Error ? err.message : '连接异常') + '，正在重新连接...';
+              m.refreshBoardFailedPrefix +
+              (err instanceof Error ? err.message : m.refreshBoardFailedReasonDefault) +
+              m.refreshBoardFailedSuffix;
             setConnectionMessage(errorMsg);
             throw err;
           }
@@ -475,18 +480,18 @@ export function useRemoteConnection({
     const exitLocally = (reason: string): void => {
       const storageNotice = clearAuth();
       setCredentialNotice([
-        storageNotice ? '已退出当前页面。' : '已清除此浏览器的配对凭据与本地草稿。',
+        storageNotice ? msg(logicContextMessages).exitedCurrentPage : msg(logicContextMessages).clearedBrowserCredentials,
         reason,
         storageNotice
       ].filter(Boolean).join(' '));
     };
 
     if (!client?.isReady || navigator.onLine === false) {
-      exitLocally('当前未连接 Mac，尚未确认 Mac 撤销；请到 Mac 设置 → 远程控制撤销此设备。');
+      exitLocally(msg(logicContextMessages).forgetOfflineReason);
       return;
     }
     if (!identity) {
-      setCredentialNotice('缺少当前设备身份，尚未撤销 Mac 上的配对；请重新连接获取身份，或到 Mac 设置 → 远程控制撤销此设备。');
+      setCredentialNotice(msg(logicContextMessages).forgetMissingIdentity);
       return;
     }
 
@@ -498,13 +503,14 @@ export function useRemoteConnection({
       await client.revokeDevice(identity.deviceID);
       if (clientRef.current !== client || forgetRequestRef.current !== requestID) return;
       const storageNotice = clearAuth();
-      setCredentialNotice(['Mac 上的配对已撤销，已忘记此设备。', storageNotice].filter(Boolean).join(' '));
+      setCredentialNotice([msg(logicContextMessages).forgetSuccess, storageNotice].filter(Boolean).join(' '));
     } catch (err) {
       if (clientRef.current !== client || forgetRequestRef.current !== requestID) return;
       if (!client.isReady || !navigator.onLine) {
-        exitLocally('连接在撤销确认前中断，尚未确认 Mac 撤销；请到 Mac 设置 → 远程控制核对并撤销此设备。');
+        exitLocally(msg(logicContextMessages).forgetDisconnectedReason);
       } else {
-        setCredentialNotice(`未能确认 Mac 撤销：${err instanceof Error ? err.message : '请求失败'}。当前连接与凭据已保留，可重试，或到 Mac 设置 → 远程控制撤销此设备。`);
+        const m = msg(logicContextMessages);
+        setCredentialNotice(m.forgetFailedNotice(err instanceof Error ? err.message : m.forgetRequestFailed));
       }
     } finally {
       if (forgetRequestRef.current === requestID) {

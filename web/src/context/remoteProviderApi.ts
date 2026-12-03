@@ -5,6 +5,8 @@ import type { RemoteCapabilityDeclaration, RemoteSwarmComposerInfo, RemoteProvid
 import type { ComposerQuotaScope, RemoteComposerQuotaResult } from '../types/quota';
 import type { ComposerSelectionMemoryParams } from '../utils/composerOptions';
 import type { RemoteProviderListWithCatalog } from './remoteTypes';
+import { msg } from '../i18n';
+import { logicContextMessages } from '../i18n/messages/logicContext';
 
 interface Ref<T> {
   current: T;
@@ -32,14 +34,14 @@ export function useRemoteProviderApi({
 }: UseRemoteProviderApiOptions) {
   const listProviders = useCallback(async (projectID?: string): Promise<RemoteProvidersListResult> => {
     const client = clientRef.current;
-    if (!client) throw new Error('未连接到 Mac 端，无法读取 Provider 目录');
+    if (!client) throw new Error(msg(logicContextMessages).notConnectedLoadProviders);
     if (capabilities && !capabilities.methods.includes('providers.list')) {
-      throw new Error('当前宿主未声明 providers.list 能力');
+      throw new Error(msg(logicContextMessages).hostMissingProvidersList);
     }
     setProvidersLoading(true);
     try {
       const result = await client.listProviders(projectID);
-      if (clientRef.current !== client) throw new Error('连接已更换，请重新读取 Provider 目录');
+      if (clientRef.current !== client) throw new Error(msg(logicContextMessages).connChangedReloadProviders);
       const list = (Array.isArray(result.providers) ? [...result.providers] : []) as RemoteProviderListWithCatalog;
       if (result.catalog && Array.isArray(result.catalog)) {
         list.catalog = result.catalog;
@@ -51,7 +53,7 @@ export function useRemoteProviderApi({
       return result;
     } catch (err) {
       if (clientRef.current === client) {
-        setProvidersError(err instanceof Error ? err.message : '加载 Provider 目录失败');
+        setProvidersError(err instanceof Error ? err.message : msg(logicContextMessages).loadProvidersFailed);
       }
       throw err;
     } finally {
@@ -61,9 +63,9 @@ export function useRemoteProviderApi({
 
   const getComposerQuota = useCallback(async (scope: ComposerQuotaScope): Promise<RemoteComposerQuotaResult> => {
     const client = clientRef.current;
-    if (!client) throw new Error('未连接到 Mac 端，无法读取额度');
+    if (!client) throw new Error(msg(logicContextMessages).notConnectedLoadQuota);
     if (capabilities && !capabilities.methods.includes('composer.quota')) {
-      throw new Error('当前宿主未声明 composer.quota 能力');
+      throw new Error(msg(logicContextMessages).hostMissingQuota);
     }
     return client.getComposerQuota(scope);
   }, [capabilities, clientRef]);
@@ -72,9 +74,9 @@ export function useRemoteProviderApi({
   const rememberProviderSelection = useCallback(
     async (params: ComposerSelectionMemoryParams): Promise<RemoteProvidersListResult> => {
       const client = clientRef.current;
-      if (!client) throw new Error('未连接到 Mac 端，无法记录模型选择');
+      if (!client) throw new Error(msg(logicContextMessages).notConnectedRememberModel);
       if (capabilities && !capabilities.methods.includes('providers.rememberSelection')) {
-        throw new Error('当前宿主未声明 providers.rememberSelection 能力');
+        throw new Error(msg(logicContextMessages).hostMissingRememberSelection);
       }
       return client.rememberProviderSelection(params);
     },
@@ -83,9 +85,9 @@ export function useRemoteProviderApi({
 
   const getPushPublicKey = useCallback(async (): Promise<{ publicKey: string }> => {
     const client = clientRef.current;
-    if (!client) throw new Error('未连接到 Mac 端，无法读取推送公钥');
+    if (!client) throw new Error(msg(logicContextMessages).notConnectedPushPublicKey);
     if (capabilities && !capabilities.methods.includes('push.publicKey')) {
-      throw new Error('当前宿主未声明 push.publicKey 能力');
+      throw new Error(msg(logicContextMessages).hostMissingPushPublicKey);
     }
     return client.getPushPublicKey();
   }, [capabilities, clientRef]);
@@ -93,9 +95,9 @@ export function useRemoteProviderApi({
   const subscribePush = useCallback(
     async (params: { endpoint: string; p256dh: string; auth: string }): Promise<{ subscribed: boolean }> => {
       const client = clientRef.current;
-      if (!client) throw new Error('未连接到 Mac 端，无法订阅推送');
+      if (!client) throw new Error(msg(logicContextMessages).notConnectedPushSubscribe);
       if (capabilities && !capabilities.methods.includes('push.subscribe')) {
-        throw new Error('当前宿主未声明 push.subscribe 能力');
+        throw new Error(msg(logicContextMessages).hostMissingPushSubscribe);
       }
       return client.subscribePush(params);
     },
@@ -105,9 +107,9 @@ export function useRemoteProviderApi({
   const unsubscribePush = useCallback(
     async (endpoint: string): Promise<{ unsubscribed: boolean }> => {
       const client = clientRef.current;
-      if (!client) throw new Error('未连接到 Mac 端，无法取消推送订阅');
+      if (!client) throw new Error(msg(logicContextMessages).notConnectedPushUnsubscribe);
       if (capabilities && !capabilities.methods.includes('push.unsubscribe')) {
-        throw new Error('当前宿主未声明 push.unsubscribe 能力');
+        throw new Error(msg(logicContextMessages).hostMissingPushUnsubscribe);
       }
       return client.unsubscribePush(endpoint);
     },

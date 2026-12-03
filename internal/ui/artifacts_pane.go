@@ -12,6 +12,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"mcode/internal/locale"
 	"mcode/internal/openartifact"
 )
 
@@ -253,10 +254,31 @@ func artifactOpenTabs(s *chatState) (opened map[string]uint64, active string) {
 	return opened, active
 }
 
-// artifactTypeLabel 返回作品类型的中文名（复用 /open-artifact 类型网格的映射），未知类型原样返回。
+// artifactTypeLabel 返回作品类型的本地化名称（复用 /open-artifact 类型网格的映射），未知类型原样返回。
 func artifactTypeLabel(typeID string) string {
 	typeID = strings.TrimSpace(typeID)
-	if label := artifactTypeLabels[strings.ToLower(typeID)]; label != "" {
+	key := strings.ToLower(typeID)
+	switch key {
+	case "data":
+		return locale.T("miscArtifactTypeData")
+	case "design":
+		return locale.T("miscArtifactTypeDesign")
+	case "design-system":
+		return locale.T("miscArtifactTypeDesignSystem")
+	case "docs":
+		return locale.T("miscArtifactTypeDocs")
+	case "motion":
+		return locale.T("miscArtifactTypeMotion")
+	case "page":
+		return locale.T("miscArtifactTypePage")
+	case "sheets":
+		return locale.T("miscArtifactTypeSheets")
+	case "slides":
+		return locale.T("miscArtifactTypeSlides")
+	case "whiteboard":
+		return locale.T("miscArtifactTypeWhiteboard")
+	}
+	if label := artifactTypeLabels[key]; label != "" {
 		return label
 	}
 	return typeID
@@ -334,7 +356,7 @@ func (s *chatState) openArtifactFromPane(id string) {
 		delete(a.opening, id)
 		a.mu.Unlock()
 		if err != nil {
-			s.setToast("打开作品失败: " + err.Error())
+			s.setToast(locale.T("miscArtifactOpenErr", "err", err.Error()))
 		}
 	}()
 }
@@ -417,12 +439,12 @@ func artifactsExternalURL(it openartifact.ArtifactSummary) string {
 func artifactsRowMenu(c *ui.Context, s *chatState, it openartifact.ArtifactSummary) func(*ui.Menu) {
 	return func(m *ui.Menu) {
 		target := artifactsExternalURL(it)
-		if m.Item("在浏览器中打开").Disabled(target == "").Chosen() {
+		if m.Item(locale.T("miscArtifactOpenInBrowser")).Disabled(target == "").Chosen() {
 			openExternalURL(target)
 		}
-		if m.Item("复制地址").Disabled(target == "").Chosen() {
+		if m.Item(locale.T("miscArtifactCopyURL")).Disabled(target == "").Chosen() {
 			c.WriteClipboard(target)
-			s.setToast("已复制地址")
+			s.setToast(locale.T("miscArtifactCopiedURL"))
 		}
 		m.Separator()
 		if m.Item(revealInFileManagerLabel()).Disabled(it.Root == "").Chosen() {
@@ -479,8 +501,8 @@ func renderArtifactsPane(c *ui.Context, s *chatState) {
 			Children(func() {
 				q := query
 				SearchField(c, TextFieldProps{
-					Key: "artifacts-search", Value: &q, Label: "搜索作品", Placeholder: "搜索作品…",
-					Grow: true, Clearable: true, ClearLabel: "清除搜索",
+					Key: "artifacts-search", Value: &q, Label: locale.T("miscArtifactSearchLabel"), Placeholder: locale.T("miscArtifactSearchPlaceholder"),
+					Grow: true, Clearable: true, ClearLabel: locale.T("miscClearSearch"),
 					Focused: focusSearch, AutoFocus: autoFocus,
 					OnChange: s.artifactsSetQuery,
 					OnKeyDown: func(k ui.TextKey) bool {
@@ -491,26 +513,26 @@ func renderArtifactsPane(c *ui.Context, s *chatState) {
 
 		switch {
 		case oa == nil:
-			EmptyState(c, EmptyStateProps{Icon: IconPackage(), Title: "作品不可用", Compact: true}).Margin(ui.Auto)
+			EmptyState(c, EmptyStateProps{Icon: IconPackage(), Title: locale.T("miscArtifactUnavailable"), Compact: true}).Margin(ui.Auto)
 		case !loaded && errMsg != "":
 			renderArtifactsError(c, s, errMsg)
 		case !loaded || (loading && len(items) == 0 && !loaded):
 			ui.Column(c.Key("artifacts-loading")).Margin(ui.Auto).AlignItems(ui.Center).Gap(Space3).Children(func() {
 				renderRunningGlyph(c, "artifacts-loading-glyph", IconMD, ThemeSecondaryText(c))
-				ui.Text(c, "正在加载作品…").FontSize(uiFont(TypeBody)).TextColor(ThemeSecondaryText(c))
+				ui.Text(c, locale.T("miscArtifactLoading")).FontSize(uiFont(TypeBody)).TextColor(ThemeSecondaryText(c))
 			})
 		case len(items) == 0:
 			EmptyState(c, EmptyStateProps{
-				Icon: IconPackage(), Title: "还没有作品",
-				Description: "在对话输入 /open-artifact 创建作品后，会实时出现在这里。",
+				Icon: IconPackage(), Title: locale.T("miscArtifactEmptyTitle"),
+				Description: locale.T("miscArtifactEmptyDesc"),
 			}).Margin(ui.Auto)
 		case len(filtered) == 0:
 			EmptyState(c, EmptyStateProps{
-				Icon: IconSearch(), Title: "没有匹配的作品",
-				Description: "没有标题或类型包含「" + strings.TrimSpace(query) + "」的作品。",
+				Icon: IconSearch(), Title: locale.T("miscArtifactNoMatchTitle"),
+				Description: locale.T("miscArtifactNoMatchDesc", "query", strings.TrimSpace(query)),
 				Action: func() {
 					Button(c, ButtonOpts{
-						Key: "artifacts-clear-search", Text: "清除搜索", Variant: ButtonSecondary,
+						Key: "artifacts-clear-search", Text: locale.T("miscClearSearch"), Variant: ButtonSecondary,
 						OnClick: func() { s.artifactsSetQuery("") },
 					})
 				},
@@ -539,9 +561,9 @@ func (a *artifactsPaneState) focusWithinSnapshot() bool {
 func renderArtifactsError(c *ui.Context, s *chatState, errMsg string) {
 	ui.Column(c.Key("artifacts-error")).Margin(ui.Auto).Center().Gap(Space3).Children(func() {
 		ui.Icon(c, IconOctagonAlert()).Size(fileManagerIconAlert, fileManagerIconAlert).TextColor(ThemeDanger(c).Alpha(0.6))
-		ui.Text(c, "无法读取作品列表").FontSize(uiFont(TypeBody)).FontWeight(500).TextColor(ThemePrimaryText(c))
+		ui.Text(c, locale.T("miscArtifactLoadErr")).FontSize(uiFont(TypeBody)).FontWeight(500).TextColor(ThemePrimaryText(c))
 		ui.Text(c, errMsg).FontSize(uiFont(TypeFootnote)).MaxWidth(fileManagerErrorMaxWidth).TextAlign(ui.Center).Wrap().TextColor(ThemeSecondaryText(c))
-		Button(c, ButtonOpts{Key: "artifacts-error-retry", Text: "重试", Variant: ButtonSecondary, OnClick: s.artifactsRetry})
+		Button(c, ButtonOpts{Key: "artifacts-error-retry", Text: locale.T("commonRetry"), Variant: ButtonSecondary, OnClick: s.artifactsRetry})
 	})
 }
 
@@ -559,7 +581,7 @@ func renderArtifactsList(c *ui.Context, s *chatState, p artifactsListProps) {
 	list := ui.Scroll(c.Key("artifacts-scroll")).
 		Grow(1).FillWidth().MinHeight(0).
 		Padding(Space2).
-		Focusable().Label("作品列表").
+		Focusable().Label(locale.T("miscArtifactListLabel")).
 		HandleInput(func(ev ui.InputEvent) bool {
 			switch ev.Kind {
 			case ui.InputKeyDown:
@@ -582,10 +604,10 @@ func renderArtifactsList(c *ui.Context, s *chatState, p artifactsListProps) {
 	list.Children(func() {
 		ui.Column(c.Key("artifacts-groups")).FillWidth().Gap(Space1).Children(func() {
 			if len(p.sessionItems) > 0 {
-				renderArtifactsGroup(c, s, "session", "本会话", p.sessionItems, p.sessionCollapsed, p)
+				renderArtifactsGroup(c, s, "session", locale.T("miscArtifactThisChat"), p.sessionItems, p.sessionCollapsed, p)
 			}
 			if len(p.otherItems) > 0 {
-				renderArtifactsGroup(c, s, "all", "全部", p.otherItems, p.allCollapsed, p)
+				renderArtifactsGroup(c, s, "all", locale.T("miscArtifactAll"), p.otherItems, p.allCollapsed, p)
 			}
 		})
 	})
@@ -695,9 +717,10 @@ func renderArtifactRow(c *ui.Context, s *chatState, it openartifact.ArtifactSumm
 				renderArtifactOpenDot(c, it.ID, isActive)
 			}
 			if hovered {
+				moreText := locale.T("miscMoreActions")
 				IconButton(c, IconButtonProps{
 					Key: "artifacts-more-" + it.ID, Icon: IconMoreHorizontal(), Size: ControlXS,
-					Variant: ButtonGhost, Label: "更多操作", Tooltip: "更多操作",
+					Variant: ButtonGhost, Label: moreText, Tooltip: moreText,
 				}).Menu(artifactsRowMenu(c, s, it))
 			} else if rel := formatRelativeTime(it.UpdatedAt); rel != "" {
 				ui.Text(c, rel).FontSize(uiFont(TypeCaption)).TextColor(ThemeTertiaryText(c)).SingleLine()
@@ -709,14 +732,16 @@ func renderArtifactRow(c *ui.Context, s *chatState, it openartifact.ArtifactSumm
 // renderArtifactOpenDot 标出已在浏览器里打开的作品：当前激活的标签是实心带光圈，后台标签是空心圈。
 func renderArtifactOpenDot(c *ui.Context, id string, active bool) {
 	if active {
+		activeTip := locale.T("miscArtifactDotActive")
 		ui.Box(c.Key("artifacts-dot-"+id)).Size(Space4, Space4).Radius(RadiusPill).Shrink(0).
-			Label("当前正在浏览器标签中查看").Tooltip("当前正在浏览器标签中查看").
+			Label(activeTip).Tooltip(activeTip).
 			Background(ThemeAccentSubtle(c)).Center().Transition(motionFeedback(c)).
 			Children(func() { ui.Box(c).Size(Space2, Space2).Radius(RadiusPill).Background(ThemeAccent(c)) })
 		return
 	}
+	bgTip := locale.T("miscArtifactDotBg")
 	ui.Box(c.Key("artifacts-dot-"+id)).Size(Space4, Space4).Radius(RadiusPill).Shrink(0).
-		Label("已在后台浏览器标签打开").Tooltip("已在后台浏览器标签打开").
+		Label(bgTip).Tooltip(bgTip).
 		Center().Transition(motionFeedback(c)).
 		Children(func() {
 			ui.Box(c).Size(Space2, Space2).Radius(RadiusPill).BorderWidth(Hairline).BorderColor(ThemeAccent(c))

@@ -3,6 +3,8 @@ import type {
   RemoteThreadSummary
 } from '../types/contract';
 import type { RemoteThreadAction } from './remoteTypes';
+import { msg } from '../i18n';
+import { logicContextMessages } from '../i18n/messages/logicContext';
 
 export const isUnresolvedThreadAction = (action: RemoteThreadAction): boolean =>
   action.state === 'submitting' || action.state === 'pending' || action.state === 'unknown';
@@ -24,7 +26,7 @@ export const makeActionID = (): string => {
     }
   }
   if (!cryptoAPI || typeof cryptoAPI.getRandomValues !== 'function') {
-    throw new Error('当前浏览器不支持生成远程动作标识');
+    throw new Error(msg(logicContextMessages).browserUnsupportedActionID);
   }
   const bytes = new Uint8Array(16);
   cryptoAPI.getRandomValues(bytes);

@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"strings"
 
+	"mcode/internal/locale"
 	"mcode/internal/webassets"
 )
 
@@ -85,7 +86,7 @@ func openPreviewMermaid(s *chatState, code string) {
 	}
 	script, err := readMermaidVendorScript()
 	if err != nil {
-		s.setToast("Mermaid 资源缺失")
+		s.setToast(locale.T("miscMermaidAssetMissing"))
 		return
 	}
 	doc := mermaidPreviewHTML(script, code, themeDark.Load())

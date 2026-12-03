@@ -13,6 +13,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
 )
 
 // TrayQuotaGroup 包含某个提供方的全部额度信息与状态。
@@ -330,7 +331,7 @@ const (
 // 记下「显示的是上次数据」；否则接受新数据与时间并清掉提示。调用方须持有 p.mu。
 func (p *TrayQuotaPanel) mergeTrayQuotaFetch(groups []TrayQuotaGroup, now time.Time) {
 	if len(groups) == 0 && len(p.groups) > 0 {
-		p.lastErr = "刷新失败，显示的是上次数据"
+		p.lastErr = locale.T("miscQuotaStaleNote")
 		return
 	}
 	p.groups = groups
@@ -353,18 +354,30 @@ func trayQuotaWindowDrawsBar(w ProviderQuotaWindow) bool {
 func trayQuotaFallbackLabel(label string) string {
 	clean := strings.TrimSpace(label)
 	if strings.EqualFold(clean, "credits") {
-		return "额度"
+		return locale.T("miscQuotaCreditsFallback")
 	}
 	return truncateRunes(clean, 8)
+}
+
+func localizeQuotaShortLabel(label string) string {
+	switch label {
+	case "日":
+		return locale.T("miscQuotaDay")
+	case "周":
+		return locale.T("miscQuotaWeek")
+	case "月":
+		return locale.T("miscQuotaMonth")
+	}
+	return label
 }
 
 func formatTrayQuotaBalance(balance float64, unit string) string {
 	val := strconv.FormatFloat(math.Round(balance*100)/100, 'f', -1, 64)
 	unit = strings.TrimSpace(unit)
 	if unit != "" {
-		return fmt.Sprintf("剩余 %s %s", val, unit)
+		return locale.T("miscQuotaBalanceUnit", "val", val, "unit", unit)
 	}
-	return fmt.Sprintf("剩余 %s", val)
+	return locale.T("miscQuotaBalance", "val", val)
 }
 
 // trayQuotaSummary 从各 Provider 额度组中提炼托盘摘要文字（如 "58%"）。
@@ -504,7 +517,7 @@ func trayQuotaAccountDisplayName(name, provider, iconID, title string) string {
 		}
 	}
 	if trimmed == "" {
-		return "默认账号"
+		return locale.T("miscQuotaDefaultAccount")
 	}
 	return trimmed
 }
@@ -629,7 +642,7 @@ func buildTrayQuotaModel(groups []TrayQuotaGroup, refreshedAt, now time.Time, lo
 		if diff > usageStaleAfter {
 			m.IsStale = true
 		}
-		m.UpdatedText = formatRelativeTimeAt(refreshedAt, now) + "更新"
+		m.UpdatedText = locale.T("miscQuotaUpdatedAt", "time", formatRelativeTimeAt(refreshedAt, now))
 	}
 
 	for _, g := range groups {
@@ -647,7 +660,7 @@ func buildTrayQuotaModel(groups []TrayQuotaGroup, refreshedAt, now time.Time, lo
 			gm.HasErr = true
 			gm.ErrFull = rawErr
 			if isUsageAuthError(g.Err) {
-				gm.ErrText = "需要重新登录"
+				gm.ErrText = locale.T("miscQuotaReauthNeeded")
 			} else {
 				gm.ErrText = truncateRunes(rawErr, 24)
 			}
@@ -679,7 +692,7 @@ func buildTrayQuotaModel(groups []TrayQuotaGroup, refreshedAt, now time.Time, lo
 				}
 			}
 			if am.IsRecent {
-				am.DisplayName += " · 最近使用"
+				am.DisplayName += locale.T("miscQuotaRecentSuffix")
 			}
 
 			var accNoReadings []trayQuotaNoReadingItem
@@ -712,20 +725,20 @@ func buildTrayQuotaModel(groups []TrayQuotaGroup, refreshedAt, now time.Time, lo
 				var sortMinutes int
 				if isAgy {
 					key, _ := agyQuotaStripWindowKey(w.Label)
-					shortLabel = key
 					switch key {
 					case "5h":
 						sortMinutes = 5 * quotaHourMinutes
 					case "周":
 						sortMinutes = quotaWeekMinutes
 					}
+					shortLabel = localizeQuotaShortLabel(key)
 				} else {
 					key, minutes, ok := quotaStripWindowKey(w)
 					if ok {
-						shortLabel = key
+						shortLabel = localizeQuotaShortLabel(key)
 						sortMinutes = minutes
 					} else {
-						shortLabel = trayQuotaFallbackLabel(w.Label)
+						shortLabel = localizeQuotaShortLabel(trayQuotaFallbackLabel(w.Label))
 						sortMinutes = trayQuotaFallbackSortMinutes
 					}
 				}
@@ -896,7 +909,7 @@ func (p *TrayQuotaPanel) renderModelView(c *ui.Context, m trayQuotaPanelModel) {
 				AlignItems(ui.Center).
 				Gap(Space2).
 				Children(func() {
-					ui.Text(c, "额度").
+					ui.Text(c, locale.T("miscQuotaTitle")).
 						FontSize(uiFont(TypeBody)).
 						Bold().
 						TextColor(ThemePrimaryText(c))
@@ -913,14 +926,15 @@ func (p *TrayQuotaPanel) renderModelView(c *ui.Context, m trayQuotaPanelModel) {
 							TextColor(textColor)
 					}
 
+					refreshLabel := locale.T("miscQuotaRefresh")
 					if m.Loading {
 						ui.ButtonBase(c.Key("tray-quota-refresh-btn")).
 							Size(Space7, Space7).
 							Radius(RadiusSM).
 							Center().
 							Disabled(true).
-							Label("刷新").
-							Tooltip("正在刷新").
+							Label(refreshLabel).
+							Tooltip(locale.T("miscQuotaRefreshing")).
 							Children(func() {
 								renderTrayQuotaRefreshSpin(c)
 							})
@@ -928,8 +942,8 @@ func (p *TrayQuotaPanel) renderModelView(c *ui.Context, m trayQuotaPanelModel) {
 						IconButton(c, IconButtonProps{
 							Key:     "tray-quota-refresh-btn",
 							Icon:    IconRefreshCw(),
-							Label:   "刷新",
-							Tooltip: "刷新额度",
+							Label:   refreshLabel,
+							Tooltip: locale.T("miscQuotaRefreshTooltip"),
 							Size:    Space7,
 							Variant: ButtonGhost,
 							OnClick: func() {
@@ -970,7 +984,7 @@ func (p *TrayQuotaPanel) renderModelView(c *ui.Context, m trayQuotaPanelModel) {
 							AlignItems(ui.Center).
 							Children(func() {
 								ui.Spacer(c)
-								ui.Text(c, "暂无可用额度数据").
+								ui.Text(c, locale.T("miscQuotaEmpty")).
 									FontSize(uiFont(TypeFootnote)).
 									TextColor(ThemeSecondaryText(c))
 								ui.Spacer(c)
@@ -998,10 +1012,11 @@ func (p *TrayQuotaPanel) renderModelView(c *ui.Context, m trayQuotaPanelModel) {
 				Padding(0, Space4).
 				AlignItems(ui.Center).
 				Children(func() {
+					showLabel := locale.T("miscQuotaShowWindow")
 					Button(c, ButtonOpts{
 						Key:     "tray-quota-btn-show-window",
-						Text:    "显示窗口",
-						Label:   "显示窗口",
+						Text:    showLabel,
+						Label:   showLabel,
 						Size:    ControlSM,
 						Variant: ButtonGhost,
 						OnClick: func() {
@@ -1014,10 +1029,11 @@ func (p *TrayQuotaPanel) renderModelView(c *ui.Context, m trayQuotaPanelModel) {
 
 					ui.Spacer(c)
 
+					quitLabel := locale.T("miscQuotaQuit")
 					Button(c, ButtonOpts{
 						Key:     "tray-quota-btn-quit",
-						Text:    "退出",
-						Label:   "退出",
+						Text:    quitLabel,
+						Label:   quitLabel,
 						Size:    ControlSM,
 						Variant: ButtonGhost,
 						OnClick: func() {

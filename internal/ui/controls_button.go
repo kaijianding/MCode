@@ -1,6 +1,9 @@
 package mcodeui
 
-import "github.com/egoist/mygo/ui"
+import (
+	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
+)
 
 type ButtonVariant int
 
@@ -168,7 +171,7 @@ func IconButton(c *ui.Context, p IconButtonProps) ui.Element {
 	if p.Label == "" {
 		p.Label = p.Tooltip
 		if p.Label == "" {
-			p.Label = "按钮"
+			p.Label = locale.T("miscButtonLabel")
 		}
 	}
 	return renderButton(c, ButtonOpts{

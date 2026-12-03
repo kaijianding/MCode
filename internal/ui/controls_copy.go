@@ -1,6 +1,9 @@
 package mcodeui
 
-import "github.com/egoist/mygo/ui"
+import (
+	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
+)
 
 type CopyButtonMode int
 
@@ -50,15 +53,15 @@ func CopyButton(c *ui.Context, p CopyButtonProps) ui.Element {
 			color = ThemeSuccess(c)
 		}
 		if p.Mode != CopyText {
-			icon, label := IconCopy(), "复制图标"
+			icon, key, label := IconCopy(), "复制图标", locale.T("miscCopyIconLabel")
 			if p.Copied {
-				icon, label = IconCheck(), "复制成功"
+				icon, key, label = IconCheck(), "复制成功", locale.T("miscCopiedIconLabel")
 			}
 			feedback := motionFeedback(c)
 			if p.Copied && !reduceMotion(c) {
 				feedback.Enter = &ui.Motion{Opacity: 0}
 			}
-			ui.Icon(c.Key(label), icon).Size(IconSM, IconSM).Label(label).TextColor(color).Transition(feedback)
+			ui.Icon(c.Key(key), icon).Size(IconSM, IconSM).Label(label).TextColor(color).Transition(feedback)
 		}
 		if p.Mode != CopyIcon && p.Text != "" {
 			ui.Text(c, p.Text).FontSize(uiFont(TypeCaption)).TextColor(color).Transition(motionFeedback(c))

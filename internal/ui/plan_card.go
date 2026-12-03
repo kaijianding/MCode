@@ -5,6 +5,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
+	"mcode/internal/locale"
 )
 
 // advanceFence 更新 ``` / ~~~ 代码围栏状态，并报告当前行是否为围栏开关行。
@@ -50,7 +51,7 @@ func planTitle(plan string) string {
 			return title
 		}
 	}
-	return "计划"
+	return locale.T("miscModePlan")
 }
 
 // splitPlanDetails 按首个独占一行的「## 执行细节」（跳过代码围栏内）将计划拆分为摘要与执行细节。
@@ -94,7 +95,7 @@ func renderPlanMarkdown(c *ui.Context, s *chatState, key, plan string, maxHeight
 		s.mu.Lock()
 		open := s.planDetailsOpen[key]
 		s.mu.Unlock()
-		renderDetailFold(c, key+"-details", "执行细节", open, func(next bool) {
+		renderDetailFold(c, key+"-details", locale.T("miscPlanDetails"), open, func(next bool) {
 			s.mu.Lock()
 			if s.planDetailsOpen == nil {
 				s.planDetailsOpen = make(map[string]bool)

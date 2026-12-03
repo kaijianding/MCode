@@ -14,6 +14,8 @@ import type {
   RemoteThreadSubscriptionHandle,
   RemoteThreadSubscriptionHandlers
 } from './remoteTypes';
+import { msg } from '../i18n';
+import { logicContextMessages } from '../i18n/messages/logicContext';
 
 interface ActiveThreadSubscription {
   threadID: string;
@@ -123,16 +125,16 @@ export function useRemoteThreadSubscriptions({
             return;
           }
           if (!isRecord(result) || result.threadID !== subscription.threadID || result.subscribed !== true) {
-            throw new Error('Mac 端未返回有效的会话实时快照，请重试');
+            throw new Error(msg(logicContextMessages).invalidLiveSnapshot);
           }
 
           if (result.snapshot !== undefined) {
             if (!isValidStreamSnapshot(result.snapshot)) {
-              throw new Error('Mac 端未返回有效的会话实时快照，请重试');
+              throw new Error(msg(logicContextMessages).invalidLiveSnapshot);
             }
             const snapshot = result.snapshot;
             if (snapshot.threadID !== subscription.threadID) {
-              throw new Error('Mac 端返回了其他会话的快照，请重试');
+              throw new Error(msg(logicContextMessages).mismatchedLiveSnapshot);
             }
             subscription.runID = snapshot.runID;
             subscription.sequence = snapshot.sequence;
@@ -145,13 +147,13 @@ export function useRemoteThreadSubscriptions({
           } else if (subscribeParams.runID) {
             const rawReplay = result.replay;
             if (rawReplay !== undefined && !Array.isArray(rawReplay)) {
-              throw new Error('Mac 端未返回有效的会话事件补发列表，请重试');
+              throw new Error(msg(logicContextMessages).invalidEventReplay);
             }
             const parsedReplay: ThreadsEventParams[] = [];
             for (const item of rawReplay ?? []) {
               const ev = parseThreadEvent(item);
               if (!ev || ev.threadID !== subscription.threadID) {
-                throw new Error('Mac 端未返回有效的会话事件补发列表，请重试');
+                throw new Error(msg(logicContextMessages).invalidEventReplay);
               }
               parsedReplay.push(ev);
             }
@@ -192,7 +194,7 @@ export function useRemoteThreadSubscriptions({
             }
             subscription.handlers.onState('subscribed');
           } else {
-            throw new Error('Mac 端未返回有效的会话实时快照，请重试');
+            throw new Error(msg(logicContextMessages).invalidLiveSnapshot);
           }
 
           const buffered = subscription.buffer
@@ -217,7 +219,7 @@ export function useRemoteThreadSubscriptions({
         if (activeSubscriptionRef.current === subscription) {
           subscription.state = 'error';
           subscription.needsResubscribe = false;
-          const error = err instanceof Error ? err : new Error('会话实时订阅失败，请重试');
+          const error = err instanceof Error ? err : new Error(msg(logicContextMessages).liveSubscribeFailed);
           subscription.handlers.onError(error);
           subscription.handlers.onState('error');
         }
@@ -344,7 +346,7 @@ export function useRemoteThreadSubscriptions({
 
         const client = clientRef.current;
         if (!client || !client.isReady) {
-          const error = new Error('当前未与 Mac 建立有效连接，无法订阅会话');
+          const error = new Error(msg(logicContextMessages).noValidMacConnectionSubscribe);
           handlers.onError(error);
           handlers.onState('error');
           throw error;
@@ -378,10 +380,10 @@ export function useRemoteThreadSubscriptions({
 
   const retryThreadSubscription = useCallback(async (): Promise<void> => {
     const subscription = activeSubscriptionRef.current;
-    if (!subscription) throw new Error('当前没有可重试的会话实时订阅');
+    if (!subscription) throw new Error(msg(logicContextMessages).noRetryableSubscription);
     const client = subscription.client;
     if (clientRef.current !== client || !client.isReady) {
-      throw new Error('当前未与 Mac 建立有效连接，无法重试订阅');
+      throw new Error(msg(logicContextMessages).noValidMacConnectionRetrySubscribe);
     }
     subscription.buffer = [];
     subscription.bufferOverflowed = false;

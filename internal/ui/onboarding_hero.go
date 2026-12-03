@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
 )
 
 const (
@@ -105,7 +106,7 @@ func onboardingBadge(c *ui.Context, key, text string, tone Tone) {
 		row.Opacity(k)
 	}
 	row.Children(func() {
-		if text == "检查中" {
+		if text == locale.T("miscOnboardingChecking") || text == locale.T("setExtChecking") {
 			accent := ThemeAccent(c)
 			reduced := reduceMotion(c)
 			ui.Box(c.Key(key + "-checking")).Width(Space2).Height(Space2).Radius(RadiusPill).Draw(func(p *ui.Painter, r ui.Rect) {

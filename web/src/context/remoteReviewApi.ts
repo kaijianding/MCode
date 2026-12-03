@@ -7,6 +7,8 @@ import type {
   RemoteThreadsReviewRevertHunkResult
 } from '../types/generated';
 import { useRemoteCall } from './useRemoteCall';
+import { msg } from '../i18n';
+import { logicContextMessages } from '../i18n/messages/logicContext';
 
 export const REMOTE_REVIEW_GET_METHOD = 'threads.review.get';
 export const REMOTE_REVIEW_REVERT_HUNK_METHOD = 'threads.review.revertHunk';
@@ -24,14 +26,14 @@ export function useRemoteReviewApi(): RemoteReviewApi {
   const revertHunkSupported = supportsMethod(REMOTE_REVIEW_REVERT_HUNK_METHOD);
   const get = useCallback(
     (params: RemoteThreadsReviewGetParams) => {
-      if (!supportsMethod(REMOTE_REVIEW_GET_METHOD)) throw new Error('当前宿主未声明 threads.review.get');
+      if (!supportsMethod(REMOTE_REVIEW_GET_METHOD)) throw new Error(msg(logicContextMessages).hostMissingReviewGet);
       return call<RemoteThreadsReviewGetResult>(REMOTE_REVIEW_GET_METHOD, params);
     },
     [call, supportsMethod]
   );
   const revertHunk = useCallback(
     (params: RemoteThreadsReviewRevertHunkParams) => {
-      if (!supportsMethod(REMOTE_REVIEW_REVERT_HUNK_METHOD)) throw new Error('当前宿主未声明 threads.review.revertHunk');
+      if (!supportsMethod(REMOTE_REVIEW_REVERT_HUNK_METHOD)) throw new Error(msg(logicContextMessages).hostMissingReviewRevertHunk);
       return call<RemoteThreadsReviewRevertHunkResult>(REMOTE_REVIEW_REVERT_HUNK_METHOD, params);
     },
     [call, supportsMethod]
@@ -46,7 +48,7 @@ export async function reviewContentHash(text: string): Promise<string> {
 export async function reviewHunkHash(text: string, startLine: number, lineCount: number): Promise<string> {
   const lines = splitReviewLines(text);
   if (startLine < 1 || lineCount < 0 || startLine - 1 > lines.length || startLine - 1 + lineCount > lines.length) {
-    throw new Error('无效的审阅块');
+    throw new Error(msg(logicContextMessages).invalidReviewHunk);
   }
   return sha256(new TextEncoder().encode(lines.slice(startLine - 1, startLine - 1 + lineCount).join('')));
 }

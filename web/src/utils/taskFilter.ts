@@ -7,6 +7,8 @@ import {
   kanbanColumnLabel,
   taskStatusLabel
 } from './taskStatus';
+import { msg } from '../i18n';
+import { logicUtilsMessages } from '../i18n/messages/logicUtils';
 
 export type KanbanStatusFilter = 'all' | 'needs_you' | 'review' | 'steward';
 
@@ -58,7 +60,7 @@ export function filterKanbanTasks(
       task.notes ?? '',
       taskStatusLabel(task.status),
       kanbanColumnLabel(task.displayColumn),
-      isStewardOrigin(task.origin) ? '总管' : ''
+      isStewardOrigin(task.origin) ? msg(logicUtilsMessages).stewardFallbackName : ''
     ]);
   });
 }
@@ -92,7 +94,7 @@ export function filterKanbanGoals(
       goal.title,
       goal.prompt ?? '',
       goalStatusLabel(goal.status),
-      isStewardOrigin(goal.owner) ? '总管' : ''
+      isStewardOrigin(goal.owner) ? msg(logicUtilsMessages).stewardFallbackName : ''
     ]);
   });
 }
@@ -119,8 +121,8 @@ export function filterAutomations(
       item.name,
       item.prompt ?? '',
       item.lastRunStatus ? automationRunStatusInfo(item.lastRunStatus).label : '',
-      item.enabled ? '已启用' : '已暂停',
-      isStewardOrigin(item.origin) ? '总管' : ''
+      item.enabled ? msg(logicUtilsMessages).filterEnabled : msg(logicUtilsMessages).filterPaused,
+      isStewardOrigin(item.origin) ? msg(logicUtilsMessages).stewardFallbackName : ''
     ]);
   });
 }

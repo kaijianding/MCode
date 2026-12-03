@@ -17,6 +17,8 @@ import type {
   RemoteProjectScopeParams
 } from '../types/generated';
 import { useRemoteCall, useRemoteNotification } from './useRemoteCall';
+import { msg } from '../i18n';
+import { logicContextMessages } from '../i18n/messages/logicContext';
 
 export type {
   RemoteMemoryProposal,
@@ -153,7 +155,7 @@ export function useMemoryProposals(
     } catch (err) {
       if (seq !== seqRef.current) return;
       setProposals([]);
-      setError(err instanceof Error ? err.message : '读取记忆提议失败，请稍后重试');
+      setError(err instanceof Error ? err.message : msg(logicContextMessages).loadMemoryProposalsFailed);
     } finally {
       if (seq === seqRef.current) setLoading(false);
     }
@@ -206,8 +208,8 @@ export function useMemoryActions(projectID: string | null): UseMemoryActionsResu
   const createMemory = useCallback(
     async (input: MemoryCreateInput): Promise<RemoteMemoryProposal> => {
       const title = trimmed(input.title);
-      if (!title) throw new Error('请先填写记忆标题');
-      if (!projectID) throw new Error('请先选择项目，再新建记忆');
+      if (!title) throw new Error(msg(logicContextMessages).enterMemoryTitle);
+      if (!projectID) throw new Error(msg(logicContextMessages).selectProjectForMemory);
       const content = input.content;
       const params: RemoteMemoryCreateParams = {
         projectID,

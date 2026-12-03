@@ -1,6 +1,9 @@
 // 会话改动统计：与桌面端 internal/git.ParseUnifiedDiff 相同的计数口径
 // （internal/ui/composer_changes_tab.go 里 ensureThreadChangeStats 的统计方式）。
 
+import { msg } from '../i18n';
+import { logicUtilsMessages } from '../i18n/messages/logicUtils';
+
 export interface UnifiedDiffStats {
   additions: number;
   deletions: number;
@@ -70,7 +73,7 @@ export function parseUnifiedDiffStats(diff: string): UnifiedDiffStats {
 
 /** 「N 个文件」，与桌面端 `fmt.Sprintf("%d 个文件", files)` 一致。 */
 export function formatChangeStatsFileCount(files: number): string {
-  return `${files} 个文件`;
+  return msg(logicUtilsMessages).changeStatsFiles(files);
 }
 
 /** 「+N」；桌面端仅在 add > 0 时显示，零值返回空串表示不渲染。 */

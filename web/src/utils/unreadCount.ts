@@ -2,6 +2,9 @@
 // 以离开底部那一刻最后一条消息的 ID 作锚，锚之后新到达的助手正文逐条计数；
 // 向上翻历史分页会把旧消息插到锚之前，因此不会被算成新消息。
 
+import { msg } from '../i18n';
+import { logicUtilsMessages } from '../i18n/messages/logicUtils';
+
 /** 只有渲染未读需要的字段，避免让 utils 反向依赖时间线组件的类型。 */
 export interface UnreadMessage {
   id: string;
@@ -76,6 +79,7 @@ export function formatUnreadCount(count: number): string {
   if (!Number.isFinite(count) || count <= 0) return '';
   const rounded = Math.floor(count);
   if (rounded <= 0) return '';
-  if (rounded > UNREAD_LABEL_MAX) return `${UNREAD_LABEL_MAX}+ 条新消息`;
-  return `${rounded} 条新消息`;
+  const m = msg(logicUtilsMessages);
+  if (rounded > UNREAD_LABEL_MAX) return m.unreadMaxPlus(UNREAD_LABEL_MAX);
+  return m.unreadCount(rounded);
 }

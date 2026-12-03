@@ -14,6 +14,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
+	"mcode/internal/locale"
 )
 
 var localFileLineFragment = regexp.MustCompile(`^L([0-9]+)(?:-L([0-9]+))?$`)
@@ -397,7 +398,7 @@ func installLocalFileLinkHookWithBaseDir(o *markdown.Options, s *chatState, base
 				return
 			}
 			if len(localFileLinkCandidatesWithBase(dest, dir)) > 0 {
-				s.setToast("文件不存在")
+				s.setToast(locale.T("miscFileNotFound"))
 			}
 		}
 	}
@@ -414,12 +415,12 @@ func installLocalFileLinkHookWithBaseDir(o *markdown.Options, s *chatState, base
 				localFileLinkItems(s, menu, path, first, last)
 			} else if ui.SafeToOpen(dest) {
 				menu.Separator()
-				if menu.Item("打开链接").Chosen() {
+				if menu.Item(locale.T("miscOpenLink")).Chosen() {
 					_ = mygo.Shell.OpenExternal(dest)
 				}
-				if menu.Item("复制链接").Chosen() {
+				if menu.Item(locale.T("miscCopyLink")).Chosen() {
 					mygo.Clipboard.WriteText(dest)
-					s.setToast("已复制")
+					s.setToast(locale.T("commonCopied"))
 				}
 			}
 		}
@@ -448,35 +449,35 @@ func openFileWithAppAtLine(app openInApp, path string, line int) {
 }
 
 func localFileLinkItems(s *chatState, menu *ui.Menu, path string, first, last int) {
-	if menu.Item("侧边栏预览").Chosen() {
+	if menu.Item(locale.T("miscPreviewInSidebar")).Chosen() {
 		openLocalFilePreview(s, path, first, last)
 	}
 	apps := installedOpenInApps(currentWorkbenchConfig(s), openInStatFn)
-	menu.Submenu("打开方式", func(sub *ui.Menu) {
+	menu.Submenu(locale.T("miscOpenWith"), func(sub *ui.Menu) {
 		for _, app := range apps {
 			app := app
 			if sub.Item(app.Name).Chosen() {
 				openFileWithAppAtLine(app, path, first)
 			}
 		}
-		if sub.Item("默认程序").Chosen() {
+		if sub.Item(locale.T("miscDefaultApp")).Chosen() {
 			openLocalFile(path)
 		}
 	})
 	if menu.Item(revealInFileManagerLabel()).Chosen() {
 		openItemInFinder(path)
 	}
-	if menu.Item("复制路径").Chosen() {
+	if menu.Item(locale.T("miscCopyPath")).Chosen() {
 		mygo.Clipboard.WriteText(path)
 		if s != nil {
-			s.setToast("已复制")
+			s.setToast(locale.T("commonCopied"))
 		}
 	}
 	if rel := localRelativePath(s, path); rel != "" {
-		if menu.Item("复制相对路径").Chosen() {
+		if menu.Item(locale.T("miscCopyRelativePath")).Chosen() {
 			mygo.Clipboard.WriteText(rel)
 			if s != nil {
-				s.setToast("已复制")
+				s.setToast(locale.T("commonCopied"))
 			}
 		}
 	}

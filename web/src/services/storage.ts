@@ -2,6 +2,8 @@
 // 会话令牌仅写入用户选择的浏览器存储，严禁进入日志、URL 或 Service Worker Cache。
 
 import { clearPushSession, savePushSession } from './pushSession';
+import { msg } from '../i18n';
+import { logicMessages } from '../i18n/messages/logic';
 
 const SESSION_TOKEN_KEY = 'mcode_remote_session_token';
 const DEVICE_ID_KEY = 'mcode_remote_device_id';
@@ -42,30 +44,30 @@ const validPairing = (token: string): PairingInputResult => ({
 
 function parsePairingURL(url: URL): PairingInputResult {
   if (typeof window === 'undefined') {
-    return pairingError('当前页面无法验证配对链接');
+    return pairingError(msg(logicMessages).cannotVerifyPairingLink);
   }
 
   if (url.origin !== window.location.origin) {
-    return pairingError('配对链接不是当前 mcode 服务的地址，请从本机 Mac 设置复制链接');
+    return pairingError(msg(logicMessages).pairingLinkWrongOrigin);
   }
 
   if (url.username || url.password || url.search) {
-    return pairingError('配对链接格式无效：配对码只能位于地址的 #pair= 片段中');
+    return pairingError(msg(logicMessages).pairingLinkTokenInFragmentOnly);
   }
 
   if (!url.hash.startsWith('#pair=')) {
-    return pairingError('配对链接缺少 #pair= 配对码片段');
+    return pairingError(msg(logicMessages).pairingLinkMissingFragment);
   }
 
   const params = new URLSearchParams(url.hash.slice(1));
   const entries = Array.from(params.entries());
   if (entries.length !== 1 || entries[0][0] !== 'pair') {
-    return pairingError('配对链接格式无效：只支持 #pair= 配对码');
+    return pairingError(msg(logicMessages).pairingLinkOnlyPairSupported);
   }
 
   const token = entries[0][1]?.trim() ?? '';
   if (!PAIR_TOKEN_PATTERN.test(token)) {
-    return pairingError('配对码无效：请输入 Mac 设置中显示的 6 位授权码或 64 位配对码');
+    return pairingError(msg(logicMessages).pairingCodeInvalid);
   }
 
   return validPairing(token);
@@ -77,7 +79,7 @@ function parsePairingURL(url: URL): PairingInputResult {
 export function parsePairingInput(value: string): PairingInputResult {
   const input = value.trim();
   if (!input) {
-    return pairingError('请输入配对码或完整配对链接');
+    return pairingError(msg(logicMessages).enterPairingCodeOrLink);
   }
 
   if (PAIR_TOKEN_PATTERN.test(input)) {
@@ -88,7 +90,7 @@ export function parsePairingInput(value: string): PairingInputResult {
   try {
     url = new URL(input);
   } catch {
-    return pairingError('请输入 Mac 设置中显示的 6 位授权码、64 位配对码或完整配对链接');
+    return pairingError(msg(logicMessages).enterValidPairingCodeOrLink);
   }
 
   return parsePairingURL(url);
@@ -116,7 +118,7 @@ export function extractPairingTokenFromURL(): PairingInputResult {
         searchParams.delete('session');
         const remaining = searchParams.toString();
         cleanSearch = remaining ? `?${remaining}` : '';
-        queryCredentialError = '配对链接格式无效：配对凭据严禁置于 URL 查询参数中，请使用 #pair= 片段';
+        queryCredentialError = msg(logicMessages).pairingTokenNotInQuery;
       }
     }
 
@@ -137,7 +139,7 @@ export function extractPairingTokenFromURL(): PairingInputResult {
 
     return pairingResult ?? { token: null, error: null };
   } catch {
-    return pairingError('配对链接格式无效');
+    return pairingError(msg(logicMessages).invalidPairingLinkFormat);
   }
 }
 
@@ -208,7 +210,7 @@ export function readSessionCredentials(): { credentials: SessionCredentials | nu
   const remembered = read(true);
   return {
     credentials: temporary ?? remembered,
-    notice: readFailed ? '浏览器无法读取部分配对凭据；未能确认此浏览器保存的设备状态。' : null
+    notice: readFailed ? msg(logicMessages).storageReadNotice : null
   };
 }
 
@@ -231,7 +233,7 @@ function removeCredentials(rememberDevice: boolean): boolean {
 }
 
 export function saveSessionCredentials(credentials: SessionCredentials): string | null {
-  if (typeof window === 'undefined') return '当前页面无法保存配对凭据。';
+  if (typeof window === 'undefined') return msg(logicMessages).cannotSaveCredentialsOnPage;
   let saved = true;
   try {
     const storage = credentials.rememberDevice ? window.localStorage : window.sessionStorage;
@@ -260,8 +262,8 @@ export function saveSessionCredentials(credentials: SessionCredentials): string 
     void clearPushSession();
   }
   const notices: string[] = [];
-  if (!saved) notices.push('浏览器无法保存配对凭据；当前页面仍可使用，但无法确认刷新或关闭页面后的配对状态。');
-  if (!otherRemoved) notices.push('浏览器未能清理另一种存储中的配对凭据；请到 Mac 设置 → 远程控制撤销此设备以确保失效。');
+  if (!saved) notices.push(msg(logicMessages).storageSaveNotice);
+  if (!otherRemoved) notices.push(msg(logicMessages).storageCleanupOtherNotice);
   return notices.length ? notices.join(' ') : null;
 }
 
@@ -272,7 +274,7 @@ export function clearSessionCredentials(): string | null {
   const rememberedRemoved = removeCredentials(true);
   return temporaryRemoved && rememberedRemoved
     ? null
-    : '已退出当前页面，但浏览器未能完全清理配对凭据；请到 Mac 设置 → 远程控制撤销此设备，并清除此站点的浏览器数据。';
+    : msg(logicMessages).storageClearFailedNotice;
 }
 
 /**

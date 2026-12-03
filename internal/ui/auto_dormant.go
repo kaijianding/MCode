@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"mcode/internal/config"
+	"mcode/internal/locale"
 	"mcode/internal/native"
 )
 
@@ -136,7 +137,7 @@ func (s *chatState) maybeAutoDormant(now time.Time, days int) {
 			}
 		}
 		if firstErr != nil {
-			s.setToast("标记休眠失败: " + firstErr.Error())
+			s.setToast(locale.T("miscErrMarkDormant", "err", firstErr.Error()))
 		}
 		s.invalidate()
 	}()

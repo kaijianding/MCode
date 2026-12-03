@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/config"
+	"mcode/internal/locale"
 )
 
 // composerViewState 维护 Composer 的轻量 UI 视图状态（仅在 UI 线程访问）。
@@ -163,10 +164,10 @@ func renderComposerTabSlotWithDock(c *ui.Context, s *chatState, threadID string,
 		// D-14：排队区默认折叠成 28pt 单行——数量 + 首条 12pt 摘要 + 展开箭头。
 		// 展开状态按会话记住，点这一行切换。
 		expanded := queueExpandedFor(s, threadID)
-		tabText := fmt.Sprintf("排队 %d", len(items))
+		tabText := locale.T("miscQueueTabCount", "count", len(items))
 		tabBtn := ui.ButtonBase(c.Key("composer-queue-tab")).
 			Label(tabText).
-			Tooltip("排队消息").
+			Tooltip(locale.T("miscQueueMessages")).
 			Height(uiSize(ControlMD)).
 			Radius(RadiusXL).
 			Padding(Space1, Space3).
@@ -234,11 +235,11 @@ func renderComposerTabSlotWithDock(c *ui.Context, s *chatState, threadID string,
 								Gap(Space3).
 								AlignItems(ui.Center).
 								Children(func() {
-									ui.Text(c, "排队队列").
+									ui.Text(c, locale.T("miscQueueTitle")).
 										FontSize(uiFont(TypeBody)).
 										TextColor(ThemePrimaryText(c))
 									if isEditing {
-										ui.Text(c, "正在编辑排队消息 · Esc 取消").
+										ui.Text(c, locale.T("miscEditingQueuedEsc")).
 											FontSize(uiFont(TypeCaption)).
 											TextColor(ThemeAccent(c))
 									}
@@ -248,9 +249,10 @@ func renderComposerTabSlotWithDock(c *ui.Context, s *chatState, threadID string,
 								Gap(Space3).
 								AlignItems(ui.Center).
 								Children(func() {
+									clearAllText := locale.T("miscClearAll")
 									pressButton0 := ui.ButtonBase(c.Key("composer-queue-clear-all")).
-										Label("清空全部").
-										Tooltip("清空全部").
+										Label(clearAllText).
+										Tooltip(clearAllText).
 										Height(uiSize(ControlXS)).
 										Radius(RadiusPill).
 										Padding(0, Space3).
@@ -262,16 +264,17 @@ func renderComposerTabSlotWithDock(c *ui.Context, s *chatState, threadID string,
 									pressScale0 := motionPressScale(c, pressButton0, "button-press-scale", true && pressButton0.Pressed())
 									pressButton0.Scale(pressScale0, pressScale0)
 									pressButton0.Children(func() {
-										ui.Text(c, "清空全部").
+										ui.Text(c, clearAllText).
 											FontSize(uiFont(TypeCaption)).
 											TextColor(ThemeSecondaryText(c))
 									})
 
 									// 正在编辑排队项时不提供全部退回，避免编辑态与草稿合并互相覆盖。
 									if !isEditing {
+										recallAllText := locale.T("miscRecallAll")
 										recallBtn := ui.ButtonBase(c.Key("composer-queue-recall-all")).
-											Label("全部退回编辑").
-											Tooltip("把排队消息按顺序放回输入框").
+											Label(recallAllText).
+											Tooltip(locale.T("miscRecallAllTooltip")).
 											Height(uiSize(ControlXS)).
 											Radius(RadiusPill).
 											Padding(0, Space3).
@@ -288,7 +291,7 @@ func renderComposerTabSlotWithDock(c *ui.Context, s *chatState, threadID string,
 												LoadingIndicator(c, nil, "", IconSM)
 												return
 											}
-											ui.Text(c, "全部退回编辑").
+											ui.Text(c, recallAllText).
 												FontSize(uiFont(TypeCaption)).
 												TextColor(ThemeSecondaryText(c))
 										})
@@ -367,7 +370,7 @@ func renderComposerTabSlotWithDock(c *ui.Context, s *chatState, threadID string,
 												Radius(RadiusSM).
 												Padding(Space0, Space2, Space0, Space2).
 												Children(func() {
-													ui.Text(c, "系统消息").
+													ui.Text(c, locale.T("miscSystemMessage")).
 														FontSize(uiFont(TypeCaption)).
 														TextColor(ThemeSecondaryText(c))
 												})
@@ -389,9 +392,10 @@ func renderComposerTabSlotWithDock(c *ui.Context, s *chatState, threadID string,
 
 										// 编辑按钮：系统条目只读，不提供。
 										if !item.System {
+											editText := locale.T("commonEdit")
 											pressButton1 := ui.ButtonBase(c.Key("composer-queue-edit-"+item.ID)).
-												Label("编辑").
-												Tooltip("编辑").
+												Label(editText).
+												Tooltip(editText).
 												Height(uiSize(ControlXS)).
 												Radius(RadiusPill).
 												Padding(0, Space3).
@@ -403,7 +407,7 @@ func renderComposerTabSlotWithDock(c *ui.Context, s *chatState, threadID string,
 											pressScale1 := motionPressScale(c, pressButton1, "button-press-scale", true && pressButton1.Pressed())
 											pressButton1.Scale(pressScale1, pressScale1)
 											pressButton1.Children(func() {
-												ui.Text(c, "编辑").
+												ui.Text(c, editText).
 													FontSize(uiFont(TypeCaption)).
 													TextColor(ThemePrimaryText(c))
 											})
@@ -414,8 +418,8 @@ func renderComposerTabSlotWithDock(c *ui.Context, s *chatState, threadID string,
 										// 已被降级为排队的项（Intent=insert）不再提供插入，避免重复点击。
 										if !item.System && item.Intent != "insert" && canSteer && isRunning && item.AttachmentCount == 0 {
 											pressButton2 := ui.ButtonBase(c.Key("composer-queue-steer-"+item.ID)).
-												Label("插入到当前轮次 "+item.Text).
-												Tooltip("把这条排队消息插入当前轮次").
+												Label(locale.T("miscSteerQueuedLabel", "text", item.Text)).
+												Tooltip(locale.T("miscSteerQueuedTooltip")).
 												Height(uiSize(ControlXS)).
 												Radius(RadiusPill).
 												Padding(0, Space3).
@@ -427,16 +431,17 @@ func renderComposerTabSlotWithDock(c *ui.Context, s *chatState, threadID string,
 											pressScale2 := motionPressScale(c, pressButton2, "button-press-scale", true && pressButton2.Pressed())
 											pressButton2.Scale(pressScale2, pressScale2)
 											pressButton2.Children(func() {
-												ui.Text(c, "插入").
+												ui.Text(c, locale.T("miscInsert")).
 													FontSize(uiFont(TypeCaption)).
 													TextColor(ThemeAccent(c))
 											})
 										}
 
 										// 立即发送按钮
+										sendNowText := locale.T("miscSendNow")
 										pressButton3 := ui.ButtonBase(c.Key("composer-queue-send-"+item.ID)).
-											Label("立即发送").
-											Tooltip("立即发送").
+											Label(sendNowText).
+											Tooltip(sendNowText).
 											Height(uiSize(ControlXS)).
 											Radius(RadiusPill).
 											Padding(0, Space3).
@@ -448,16 +453,17 @@ func renderComposerTabSlotWithDock(c *ui.Context, s *chatState, threadID string,
 										pressScale3 := motionPressScale(c, pressButton3, "button-press-scale", true && pressButton3.Pressed())
 										pressButton3.Scale(pressScale3, pressScale3)
 										pressButton3.Children(func() {
-											ui.Text(c, "立即发送").
+											ui.Text(c, sendNowText).
 												FontSize(uiFont(TypeCaption)).
 												TextColor(ThemePrimaryText(c))
 										})
 
 										// 删除按钮：系统条目只读，不提供。
 										if !item.System {
+											deleteText := locale.T("commonDelete")
 											pressButton4 := ui.ButtonBase(c.Key("composer-queue-remove-"+item.ID)).
-												Label("删除").
-												Tooltip("删除").
+												Label(deleteText).
+												Tooltip(deleteText).
 												Height(uiSize(ControlXS)).
 												Radius(RadiusPill).
 												Padding(0, Space3).
@@ -469,7 +475,7 @@ func renderComposerTabSlotWithDock(c *ui.Context, s *chatState, threadID string,
 											pressScale4 := motionPressScale(c, pressButton4, "button-press-scale", true && pressButton4.Pressed())
 											pressButton4.Scale(pressScale4, pressScale4)
 											pressButton4.Children(func() {
-												ui.Text(c, "删除").
+												ui.Text(c, deleteText).
 													FontSize(uiFont(TypeCaption)).
 													TextColor(ThemeSecondaryText(c))
 											})
@@ -575,7 +581,7 @@ func renderDraftThreadMentions(c *ui.Context, s *chatState, mentions []ThreadMen
 				mention := m
 				title := mention.Title
 				if title == "" {
-					title = "未命名会话"
+					title = locale.T("miscUntitledChat")
 				}
 				ui.Row(c.Key("composer-mention-"+mention.ThreadID)).
 					Gap(Space1).
@@ -592,8 +598,8 @@ func renderDraftThreadMentions(c *ui.Context, s *chatState, mentions []ThreadMen
 							FontSize(uiFont(TypeFootnote)).
 							TextColor(ThemePrimaryText(c))
 						ui.ButtonBase(c.Key("composer-mention-remove-"+mention.ThreadID)).
-							Label("移除引用 "+title).
-							Tooltip("移除引用").
+							Label(locale.T("miscRemoveMentionLabel", "title", title)).
+							Tooltip(locale.T("miscRemoveMention")).
 							Size(IconMD, IconMD).
 							Radius(RadiusMD).
 							Background(ui.Transparent).
@@ -689,7 +695,7 @@ func renderComposer(c *ui.Context, s *chatState) {
 	}
 	_, planFeedbackMode := planFeedbackTarget(s.approvals, currentThreadID)
 	if composerApprovalDisabled(currentThread != nil && currentThread.HasPendingRequest, s.approvals, currentThreadID) {
-		disabledReason = "存在待处理的审批请求"
+		disabledReason = locale.T("miscApprovalPendingReason")
 	}
 	planResponding := s.respondingApproval > 0
 	var queueItems []QueuedFollowUp
@@ -894,7 +900,7 @@ func renderComposer(c *ui.Context, s *chatState) {
 
 			// 悬浮卡片主体。
 			card := ui.Column(c.Key("composer-card")).
-				Label("消息输入框").
+				Label(locale.T("miscComposerCardLabel")).
 				Radius(cardRadius).
 				MaxHeight(composerCardMaxHeight(viewportHeight)).
 				Background(ThemeComposerBackground(c)).
@@ -955,7 +961,7 @@ func renderComposer(c *ui.Context, s *chatState) {
 							!backgroundTasksFor(s, currentThreadID).empty()
 						placeholder := composerWaitingPlaceholder(composerPlaceholder(interactionMode, isRunning, runningPlaceholderState, disabledReason, sendKey), waitingBackground)
 						if planFeedbackMode {
-							placeholder = "写修改意见…"
+							placeholder = locale.T("miscPlanFeedbackPlaceholder")
 						}
 						// 文字区使用统一内距，达到卡片上限后由输入框内部滚动。
 						in := ui.TextArea(c.Key("composer-textarea"), &s.draft).
@@ -1260,8 +1266,9 @@ func renderComposer(c *ui.Context, s *chatState) {
 				bottomRow := ui.Row(c.Key("composer-bottom-row")).Padding(Space0, Space2).AlignItems(ui.Center).ClipX()
 				bottomRow.Children(func() {
 					tier := composerChinTierFor(s, bottomRow.Bounds().W)
+					attachLabel := locale.T("miscAddAttachment")
 					attachBtn := ui.ButtonBase(c.Key("composer-attach-btn")).
-						Label("添加附件").Tooltip("添加附件").Disabled(isSendingDisabled).
+						Label(attachLabel).Tooltip(attachLabel).Disabled(isSendingDisabled).
 						Size(composerActionBtnSize, composerActionBtnSize).Radius(buttonRadius).
 						OnClick(func() { s.composerView.downloadsOpen = !s.composerView.downloadsOpen })
 					scale := motionPressScale(c, attachBtn, "button-press-scale", !isSendingDisabled && attachBtn.Pressed())
@@ -1313,7 +1320,7 @@ func renderComposer(c *ui.Context, s *chatState) {
 									Padding(0, Space1).
 									AlignItems(ui.Center).
 									Children(func() {
-										ui.Text(c, "有附件上传失败").
+										ui.Text(c, locale.T("miscAttachmentUploadFailed")).
 											FontSize(uiFont(TypeCaption)).
 											TextColor(ThemeDanger(c)).
 											SingleLine()
@@ -1332,8 +1339,8 @@ func renderComposer(c *ui.Context, s *chatState) {
 
 						switch sendState {
 						case sendStateStop:
-							sendBtnLabel = "停止"
-							sendBtnTooltip = "停止"
+							sendBtnLabel = locale.T("miscStop")
+							sendBtnTooltip = sendBtnLabel
 							sendBtnDisabled = stopping
 							sendBtnIsDanger = true
 							sendBtnAction = func() {
@@ -1341,8 +1348,8 @@ func renderComposer(c *ui.Context, s *chatState) {
 							}
 
 						case sendStateQueue:
-							sendBtnLabel = "排队"
-							sendBtnTooltip = "排队"
+							sendBtnLabel = locale.T("miscQueue")
+							sendBtnTooltip = sendBtnLabel
 							sendBtnDisabled = hasFailedAttachment || isSendingDisabled || s.isComposing
 							sendBtnAction = func() {
 								text := strings.TrimSpace(s.draft)
@@ -1352,8 +1359,8 @@ func renderComposer(c *ui.Context, s *chatState) {
 							}
 
 						case sendStateSteer:
-							sendBtnLabel = "转向"
-							sendBtnTooltip = "转向"
+							sendBtnLabel = locale.T("miscSteer")
+							sendBtnTooltip = sendBtnLabel
 							sendBtnDisabled = hasFailedAttachment || isSendingDisabled || s.isComposing
 							sendBtnAction = func() {
 								text := strings.TrimSpace(s.draft)
@@ -1363,8 +1370,8 @@ func renderComposer(c *ui.Context, s *chatState) {
 							}
 
 						case sendStateInject:
-							sendBtnLabel = "插入"
-							sendBtnTooltip = "插入当前回合（服务商不支持时排队）"
+							sendBtnLabel = locale.T("miscInsert")
+							sendBtnTooltip = locale.T("miscInjectTooltip")
 							sendBtnDisabled = hasFailedAttachment || isSendingDisabled || s.isComposing
 							sendBtnAction = func() {
 								text := strings.TrimSpace(s.draft)
@@ -1374,16 +1381,16 @@ func renderComposer(c *ui.Context, s *chatState) {
 							}
 
 						case sendStateContinue:
-							sendBtnLabel = "继续"
-							sendBtnTooltip = "继续执行 (Resume)"
+							sendBtnLabel = locale.T("miscContinue")
+							sendBtnTooltip = locale.T("miscContinueTooltip")
 							sendBtnDisabled = isSendingDisabled
 							sendBtnAction = func() {
 								s.continueLastTurn()
 							}
 
 						case sendStateSaveEdit:
-							sendBtnLabel = "保存修改"
-							sendBtnTooltip = "保存修改"
+							sendBtnLabel = locale.T("miscSaveEdit")
+							sendBtnTooltip = sendBtnLabel
 							sendBtnDisabled = isSendingDisabled || s.isComposing
 							sendBtnAction = func() {
 								text := strings.TrimSpace(s.draft)
@@ -1396,8 +1403,8 @@ func renderComposer(c *ui.Context, s *chatState) {
 							if planFeedbackMode {
 								canSend = trimmed != "" && !isSendingDisabled && !s.isComposing
 							}
-							sendBtnLabel = "发送"
-							sendBtnTooltip = "发送"
+							sendBtnLabel = locale.T("miscSend")
+							sendBtnTooltip = sendBtnLabel
 							sendBtnDisabled = !canSend
 							sendBtnAction = func() {
 								text := s.draft
@@ -1539,13 +1546,14 @@ func normalizeInteractionMode(mode string) string {
 
 // renderEditQueuedPill 渲染底栏左侧的「编辑排队消息」胶囊：点击等同于按 Esc 取消编辑。
 func renderEditQueuedPill(c *ui.Context, s *chatState, tier composerChinSize) {
-	text := "编辑排队消息 · Esc 取消"
+	fullText := locale.T("miscEditingQueuedEsc")
+	text := fullText
 	if tier >= composerChinNoShortcut {
-		text = "编辑排队消息"
+		text = locale.T("miscEditingQueued")
 	}
 	pill := ui.ButtonBase(c.Key("composer-editing-pill")).
-		Label("编辑排队消息 · Esc 取消").
-		Tooltip("取消编辑 (Esc)").
+		Label(fullText).
+		Tooltip(locale.T("miscCancelEditTooltip")).
 		Height(uiSize(ControlSM)).
 		Radius(RadiusPill).
 		Padding(0, Space3).
@@ -1577,32 +1585,29 @@ func composerPlaceholder(mode string, isRunning bool, state sendDraftState, disa
 		sendKeyLabel, newlineKeyLabel = "Shift+Enter", "Enter"
 	}
 	if state == sendStateSaveEdit {
-		return "编辑排队消息 · " + sendKeyLabel + " 保存，Esc 取消"
+		return locale.T("miscPlaceholderEditQueued", "sendKey", sendKeyLabel)
 	}
 	if isRunning {
-		action := "加入队列"
+		action := locale.T("miscRunningActionQueue")
 		switch state {
 		case sendStateSteer:
-			action = "打断并发送"
+			action = locale.T("miscRunningActionSteer")
 		case sendStateInject:
-			action = "插入当前回合"
+			action = locale.T("miscRunningActionInject")
 		}
-		return "回复中 · " + sendKeyLabel + " " + action + "，" + shortcutDisplay("⌘.") + " 停止"
+		return locale.T("miscPlaceholderRunning", "sendKey", sendKeyLabel, "action", action, "stopKey", shortcutDisplay("⌘."))
 	}
 	if normalizeInteractionMode(mode) == "plan" {
-		return "描述你要规划的任务，" + sendKeyLabel + " 发送，" + newlineKeyLabel + " 换行"
+		return locale.T("miscPlaceholderPlan", "sendKey", sendKeyLabel, "newlineKey", newlineKeyLabel)
 	}
-	return "输入消息，" + sendKeyLabel + " 发送，" + newlineKeyLabel + " 换行"
+	return locale.T("miscPlaceholderDefault", "sendKey", sendKeyLabel, "newlineKey", newlineKeyLabel)
 }
-
-// composerWaitingPlaceholderText 是回合已结束、后台任务仍在跑时的输入框占位文字。
-const composerWaitingPlaceholderText = "后台任务运行中，完成后自动继续；也可以直接输入"
 
 // composerWaitingPlaceholder 在等待后台任务时替换常规占位文字：说明完成后会自动继续，
 // 同时保留直接输入的入口；不等待时原样返回 base。
 func composerWaitingPlaceholder(base string, waiting bool) string {
 	if waiting {
-		return composerWaitingPlaceholderText
+		return locale.T("miscPlaceholderWaitingBg")
 	}
 	return base
 }
@@ -1629,16 +1634,16 @@ func composerPermissionIcon(mode string) *ui.SVG {
 
 // renderModePermissionCombo 渲染输入框底栏的「构建/计划 + 权限」组合按钮与权限弹出菜单。
 func renderModePermissionCombo(c *ui.Context, s *chatState, threadID, interactionMode string, disabled bool, buttonRadius float32) {
-	modeTitle := "构建"
+	modeTitle := locale.T("miscModeBuild")
 	if interactionMode == "plan" {
-		modeTitle = "计划"
+		modeTitle = locale.T("miscModePlan")
 	}
 	permMode := s.threadRuntimeMode(threadID)
 	if permMode == "autoAcceptEdits" || permMode == "agent" {
 		permMode = "auto"
 	}
 	permTitle := runtimeModeTitle(permMode)
-	permTooltip := "权限：" + permTitle
+	permTooltip := locale.T("miscPermissionsLabel", "mode", permTitle)
 
 	var permBtn ui.Element
 
@@ -1716,7 +1721,7 @@ func renderModePermissionCombo(c *ui.Context, s *chatState, threadID, interactio
 					menuRow(c, menuRowProps{
 						Key:     "composer-permission-option-" + o.mode,
 						Icon:    composerPermissionIcon(o.mode),
-						Title:   o.title,
+						Title:   locale.T(o.titleKey),
 						Checked: o.mode == permMode,
 						OnClick: func() {
 							s.composerView.permissionMenuOpen = false
@@ -1896,7 +1901,7 @@ func (s *chatState) applySwarmPair(threadID string, p SwarmPair) {
 	// 记下选中的配对：后端据此认定会话生效的档位映射组，并在配对变化时清空会话级档位覆盖。
 	go func() {
 		if err := s.client.SetThreadSwarmPairID(threadID, p.ID); err != nil {
-			s.setToast("记录编排配对失败: " + err.Error())
+			s.setToast(locale.T("miscErrRecordSwarmPair", "err", err.Error()))
 		}
 	}()
 
@@ -1926,7 +1931,7 @@ func (s *chatState) applySwarmPair(threadID string, p SwarmPair) {
 
 		go func(reqProv string) {
 			if err := s.client.SetThreadAgent(threadID, reqProv, p.LeadModel); err != nil {
-				s.setToast("切换配对主代理模型失败: " + err.Error())
+				s.setToast(locale.T("miscErrSwitchPairLead", "err", err.Error()))
 				return
 			}
 			if remembered.Provider != "" && remembered.Model != "" {
@@ -1974,7 +1979,7 @@ func (s *chatState) applySwarmPair(threadID string, p SwarmPair) {
 		prefs.BeesProvider = p.WorkerProvider
 		prefs.BeesModel = p.WorkerModel
 		prefs.BeesEffort = workerEffort
-	}, "应用编排配对失败")
+	}, locale.T("miscErrApplySwarmPair"))
 
 	// 联动开启会话 Swarm（必要时先打开全局总开关）。
 	s.enableSwarmWithGlobal(true)
@@ -1998,49 +2003,49 @@ func (s *chatState) toggleInteractionMode() {
 		} else {
 			p.InteractionMode = "plan"
 		}
-	}, "切换 Build/Plan 模式失败", nil)
+	}, locale.T("miscErrToggleInteractionMode"), nil)
 }
 
 // runtimeModeOption 定义单个运行权限档位的元数据。
 type runtimeModeOption struct {
-	mode    string
-	title   string
-	summary string
+	mode     string
+	titleKey string
+	summary  string
 }
 
 var runtimeModeOptions = []runtimeModeOption{
 	{
-		mode:    "supervised",
-		title:   "监督",
-		summary: "询问后再执行命令和改文件",
+		mode:     "supervised",
+		titleKey: "miscPermSupervised",
+		summary:  "询问后再执行命令和改文件",
 	},
 	{
-		mode:    "auto",
-		title:   "自动",
-		summary: "改文件和只读命令不询问",
+		mode:     "auto",
+		titleKey: "miscPermAuto",
+		summary:  "改文件和只读命令不询问",
 	},
 	{
-		mode:    "fullAccess",
-		title:   "完全访问",
-		summary: "不询问直接执行",
+		mode:     "fullAccess",
+		titleKey: "miscPermFullAccess",
+		summary:  "不询问直接执行",
 	},
 }
 
-// runtimeModeTitle 根据模式字符串获取对应的中文显示标题。
+// runtimeModeTitle 根据模式字符串获取对应的显示标题。
 func runtimeModeTitle(mode string) string {
 	for _, opt := range runtimeModeOptions {
 		if opt.mode == mode {
-			return opt.title
+			return locale.T(opt.titleKey)
 		}
 	}
 	if mode == "" || mode == "autoAcceptEdits" || mode == "agent" {
-		return "自动"
+		return locale.T("miscPermAuto")
 	}
 	if mode == "readonly" {
-		return "只读"
+		return locale.T("miscPermReadonly")
 	}
 	// 未知档位不把原始英文模式名回显给用户。
-	return "自定义"
+	return locale.T("miscPermCustom")
 }
 
 // renderProviderIcon 根据 provider 标识渲染对应的 Agent 图标。
@@ -2157,7 +2162,7 @@ func renderModelSelector(c *ui.Context, s *chatState, currentThread *Thread, pro
 	}
 	pairs := swarmPairsFromSettings(s, providers, pinnedModelPins(s))
 	var pairTierOverrides map[string]config.SwarmTierOverride
-	modelTooltip := "模型: " + modelTitle
+	modelTooltip := locale.T("miscTooltipModel", "model", modelTitle)
 	matchedPair := false
 	if swarmOn {
 		if pair, ok := currentSwarmPairFor(pairs, currentThread.PairID, currentProvider, leadSelection.Model, currentThread.BeesProvider, currentThread.BeesModel); ok {
@@ -2172,7 +2177,7 @@ func renderModelSelector(c *ui.Context, s *chatState, currentThread *Thread, pro
 	// 编组开启且子代理另配模型时，悬停提示补一行子代理全名与强度。
 	if swarmOn && !beesFollowsLead && !matchedPair {
 		beeInfo := modelPickerModelInfo(providers, currentThread.BeesProvider, currentThread.BeesModel)
-		line := "子代理: " + modelPickerDisplayName(providers, currentThread.BeesProvider, currentThread.BeesModel)
+		line := locale.T("miscTooltipBee", "model", modelPickerDisplayName(providers, currentThread.BeesProvider, currentThread.BeesModel))
 		if tip := effortSignalTip(beeInfo.Efforts, currentThread.BeesEffort, beeInfo.DefaultEffort); tip != "" {
 			line += " · " + tip
 		}
@@ -2195,7 +2200,7 @@ func renderModelSelector(c *ui.Context, s *chatState, currentThread *Thread, pro
 			tierBeesModel = leadSelection.Model
 		}
 		if lines := tierModelDiffLines(tiers, pairTierOverrides, tierOverrides, tierBeesProvider, tierBeesModel); len(lines) > 0 {
-			modelTooltip += "\n子代理档位另配模型：\n" + strings.Join(lines, "\n")
+			modelTooltip += "\n" + locale.T("miscTooltipBeeTiersHeader") + "\n" + strings.Join(lines, "\n")
 		}
 	}
 
@@ -2231,7 +2236,7 @@ func renderModelSelector(c *ui.Context, s *chatState, currentThread *Thread, pro
 			}
 			s.updateComposerPrefs(threadID, func(p *ComposerPrefs) {
 				p.Persona = value
-			}, "切换人设失败")
+			}, locale.T("miscErrSwitchPersona"))
 		}
 		onOpen = func() {
 			// 打开模型浮窗时强制刷新一次人设，网关上新增的人设不必等下次重启就能看到。
@@ -2282,11 +2287,11 @@ func renderModelSelector(c *ui.Context, s *chatState, currentThread *Thread, pro
 		},
 		OnEffort: func(side ModelPickerSide, effort string) {
 			if side == ModelPickerSideBees {
-				s.updateComposerPrefs(threadID, func(p *ComposerPrefs) { p.BeesEffort = effort }, "设置推理强度失败")
+				s.updateComposerPrefs(threadID, func(p *ComposerPrefs) { p.BeesEffort = effort }, locale.T("miscErrSetEffort"))
 				s.setModelEffortPreference(beesPin, effort)
 				return
 			}
-			s.updateComposerPrefs(threadID, func(p *ComposerPrefs) { p.Effort = effort }, "设置推理强度失败")
+			s.updateComposerPrefs(threadID, func(p *ComposerPrefs) { p.Effort = effort }, locale.T("miscErrSetEffort"))
 			s.setModelEffortPreference(leadPin, effort)
 			rememberLead(ModelSelection{Provider: leadSelection.Provider, Model: leadSelection.Model, Effort: effort, Fast: leadSelection.Fast})
 		},
@@ -2319,7 +2324,7 @@ func renderModelSelector(c *ui.Context, s *chatState, currentThread *Thread, pro
 			s.updateComposerPrefs(threadID, func(p *ComposerPrefs) {
 				p.BeesProvider = ""
 				p.BeesModel = ""
-			}, "设置子代理模型失败")
+			}, locale.T("miscErrSetBeeModel"))
 			s.invalidate()
 		},
 		OnToggleSwarm: func(on bool) {
@@ -2392,7 +2397,7 @@ func renderModelSelector(c *ui.Context, s *chatState, currentThread *Thread, pro
 			if s.client != nil && threadID != "" {
 				go func(tid, p string) {
 					if err := s.client.SetThreadBeeTiers(tid, p); err != nil {
-						s.setToast("更新档位配置失败: " + err.Error())
+						s.setToast(locale.T("miscErrUpdateTierConfig", "err", err.Error()))
 					}
 				}(threadID, payload)
 			}
@@ -2423,7 +2428,7 @@ func renderModelSelector(c *ui.Context, s *chatState, currentThread *Thread, pro
 			if s.client != nil && threadID != "" {
 				go func(tid string) {
 					if err := s.client.SetThreadBeeTiers(tid, ""); err != nil {
-						s.setToast("重置档位配置失败: " + err.Error())
+						s.setToast(locale.T("miscErrResetTierConfig", "err", err.Error()))
 					}
 				}(threadID)
 			}
@@ -2515,7 +2520,7 @@ func (s *chatState) applyModelPickerPick(threadID string, side ModelPickerSide, 
 			} else if !modelSupportsEffort(m, p.BeesEffort) {
 				p.BeesEffort = ""
 			}
-		}, "设置子代理模型失败")
+		}, locale.T("miscErrSetBeeModel"))
 		s.invalidate()
 		return
 	}
@@ -2532,7 +2537,7 @@ func (s *chatState) applyModelPickerPick(threadID string, side ModelPickerSide, 
 
 	go func() {
 		if err := s.client.SetThreadAgent(threadID, reqProvider, reqModel); err != nil {
-			s.setToast("切换模型失败: " + err.Error())
+			s.setToast(locale.T("miscErrSwitchModel", "err", err.Error()))
 			return
 		}
 		s.mu.Lock()
@@ -2575,15 +2580,15 @@ func (s *chatState) applyModelPickerPick(threadID string, side ModelPickerSide, 
 			// 新模型有默认强度：直接套用；与切换前一致时不重复下发，避免多余的 RPC 与界面抖动。
 			effortAfter = targetEffort
 			if targetEffort != prevEffort {
-				s.updateComposerPrefs(threadID, func(p *ComposerPrefs) { p.Effort = targetEffort }, "重置推理强度失败")
+				s.updateComposerPrefs(threadID, func(p *ComposerPrefs) { p.Effort = targetEffort }, locale.T("miscErrResetEffort"))
 			}
 		} else if !modelSupportsEffort(m, prevEffort) {
 			effortAfter = ""
-			s.updateComposerPrefs(threadID, func(p *ComposerPrefs) { p.Effort = "" }, "重置推理强度失败")
+			s.updateComposerPrefs(threadID, func(p *ComposerPrefs) { p.Effort = "" }, locale.T("miscErrResetEffort"))
 		}
 		if nextFast := prevFast && m.SupportsFast; nextFast != prevFast || prevSpeedTier != "" {
 			if err := s.client.SetThreadFastMode(threadID, nextFast, ""); err != nil {
-				s.setToast("重置快速模式失败: " + err.Error())
+				s.setToast(locale.T("miscErrResetFastMode", "err", err.Error()))
 			} else {
 				s.mu.Lock()
 				s.applyThreadFastModeLocked(threadID, nextFast, "")
@@ -2688,7 +2693,7 @@ func tierModelDiffLines(tiers []config.SwarmTier, pairOverrides, sessionOverride
 		if name == "" {
 			name = tier.ID
 		}
-		line := name + "档位："
+		line := locale.T("miscTierModelLinePrefix", "name", name)
 		if prov != "" {
 			line += prov + "/"
 		}
@@ -2738,7 +2743,7 @@ func contextUsagePercent(used, limit int64) float64 {
 
 // contextUsageTooltip 生成上下文圆环悬停提示文本，格式为「已用 X / 上限 Y tokens」。
 func contextUsageTooltip(used, limit int64) string {
-	return fmt.Sprintf("已用 %s / 上限 %s tokens", formatTokenCount(used), formatTokenCount(limit))
+	return locale.T("miscContextUsageTooltip", "used", formatTokenCount(used), "limit", formatTokenCount(limit))
 }
 
 // makeContextMeterSVG 生成包含背景圆环与进度圆弧的矢量图。
@@ -2889,12 +2894,12 @@ func renderContextMeter(c *ui.Context, s *chatState, currentThread *Thread) {
 	fraction := contextUsageFraction(used, limit)
 	tooltip := contextUsageTooltip(used, limit)
 	if !ok || limit <= 0 {
-		tooltip = "暂无上下文用量数据"
+		tooltip = locale.T("miscContextUsageEmpty")
 	}
 	isWarning := fraction > 0.85
 
 	meter := ui.ButtonBase(c.Key("composer-context-meter")).
-		Label("上下文用量").
+		Label(locale.T("miscContextUsageLabel")).
 		Tooltip(tooltip).
 		Size(composerActionBtnSize, composerActionBtnSize).
 		Radius(RadiusMD).

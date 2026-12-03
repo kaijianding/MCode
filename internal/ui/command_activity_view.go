@@ -8,6 +8,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/config"
+	"mcode/internal/locale"
 )
 
 // commandGaugePopoverWidth 是 CPU 仪表悬停浮层的宽度。
@@ -53,7 +54,7 @@ func renderCommandGauge(c *ui.Context, key string, st commandActivityState, stal
 	for _, value := range st.history {
 		peak = max(peak, value)
 	}
-	gauge := ui.Row(c.Key(key)).Shrink(0).Gap(Space2).AlignItems(ui.Center).Radius(RadiusXS).Focusable().Label("资源占用")
+	gauge := ui.Row(c.Key(key)).Shrink(0).Gap(Space2).AlignItems(ui.Center).Radius(RadiusXS).Focusable().Label(locale.T("miscResourceUsage"))
 	focusRing(c, gauge)
 	open := gauge.Hovered() || gauge.FocusVisible()
 	barsHeight := scaledFont(TypeFootnote)
@@ -204,10 +205,11 @@ func renderCommandCardActions(c *ui.Context, s *chatState, m Message, rawCmd str
 	acts.Width(width).Opacity(width / full)
 	acts.Children(func() {
 		copyKey := "command-copy-" + m.ID
+		copyCmdLabel := locale.T("miscCopyCommand")
 		CopyButton(c, CopyButtonProps{
 			Key:      copyKey,
-			Label:    "复制命令",
-			Tooltip:  "复制命令",
+			Label:    copyCmdLabel,
+			Tooltip:  copyCmdLabel,
 			Mode:     CopyIcon,
 			Copied:   copyFeedbackActive(copyKey, time.Now()),
 			Disabled: rawCmd == "",
@@ -215,7 +217,8 @@ func renderCommandCardActions(c *ui.Context, s *chatState, m Message, rawCmd str
 			OnCopy:   func() { markCopyFeedback(s, copyKey) },
 		}).Shrink(0)
 		if !background {
-			IconButton(c, IconButtonProps{Key: "tool-kill-" + m.ID, Icon: IconCircleStop(), Label: "终止此命令", Tooltip: "终止此命令", Size: ControlXS, Variant: ButtonGhost, Loading: killing, Disabled: killing, OnClick: func() { s.killRunningCommand(m.ID) }}).Shrink(0)
+			stopCmdLabel := locale.T("miscStopCommand")
+			IconButton(c, IconButtonProps{Key: "tool-kill-" + m.ID, Icon: IconCircleStop(), Label: stopCmdLabel, Tooltip: stopCmdLabel, Size: ControlXS, Variant: ButtonGhost, Loading: killing, Disabled: killing, OnClick: func() { s.killRunningCommand(m.ID) }}).Shrink(0)
 		}
 	})
 }
@@ -265,10 +268,10 @@ func renderCommandCardSteps(c *ui.Context, s *chatState, m Message, st commandAc
 		})
 		if hasOverflow {
 			toggleIcon := IconChevronRight()
-			toggleLabel := "展开命令"
+			toggleLabel := locale.T("miscExpandCommand")
 			if expanded {
 				toggleIcon = IconChevronDown()
-				toggleLabel = "收起命令"
+				toggleLabel = locale.T("miscCollapseCommand")
 			}
 			IconButton(c, IconButtonProps{
 				Key:     "command-steps-toggle-" + m.ID,

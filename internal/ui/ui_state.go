@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"mcode/internal/config"
+	"mcode/internal/locale"
 )
 
 // uiStateFileName 是界面状态文件名，保存在 mcode 数据目录（默认 ~/.mcode）下。
@@ -1666,7 +1667,7 @@ func persistUIState(s *chatState) {
 	lastModelSelectionMu.Unlock()
 
 	writeLastSelections(func(err error) {
-		s.setToast("保存界面状态失败: " + err.Error())
+		s.setToast(locale.T("miscErrSaveUIState", "err", err.Error()))
 	})
 }
 

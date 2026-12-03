@@ -2,6 +2,9 @@
 // 超过行数或字数阈值的粘贴文本不在输入框里铺开，只留一个占位符，发送时再把占位符展开成原文，
 // 作为内联文本发给模型（不是文件附件）。
 
+import { msg } from '../i18n';
+import { logicUtilsMessages } from '../i18n/messages/logicUtils';
+
 /** 长文本粘贴的最小行数：达标即视为长文本（对应 internal/ui/composer_paste.go:13 的 pastedTextMinLines）。 */
 export const PASTED_TEXT_MIN_LINES = 20;
 /** 长文本粘贴的最小字数（按码点计，对应 internal/ui/composer_paste.go:14 的 pastedTextMinRunes 与 Go 的 utf8.RuneCountInString）。 */
@@ -39,7 +42,7 @@ export function isLongPastedText(text: string): boolean {
  * 文案必须与桌面端 internal/ui/composer_paste.go:29 完全一致。
  */
 export function pastedPlaceholderLabel(seq: number, lines: number): string {
-  return `[粘贴文本 #${seq} · ${lines} 行]`;
+  return msg(logicUtilsMessages).pastedPlaceholder(seq, lines);
 }
 
 /**

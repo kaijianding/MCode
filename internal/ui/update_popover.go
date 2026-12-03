@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 	"mcode/internal/config"
+	"mcode/internal/locale"
 )
 
 type appUpdateNotesClient interface {
@@ -27,9 +28,9 @@ func shouldShowWhatsNew(current, lastSeen, section string) (show bool, persist b
 
 func updateButtonText(installable bool) string {
 	if installable {
-		return "更新并重启"
+		return locale.T("miscUpdateAndRestart")
 	}
-	return "下载"
+	return locale.T("miscDownload")
 }
 
 var (
@@ -81,7 +82,7 @@ func initWhatsNew(s *chatState, st *SettingsState, fs *sidebarFooterState) {
 
 func renderUpdateCapsule(c *ui.Context, s *chatState, st *SettingsState, fs *sidebarFooterState, status AppUpdateStatus) {
 	btn := ui.ButtonBase(c.Key("sidebar-update-capsule")).
-		Label("有新版本 "+status.Latest).
+		Label(locale.T("miscNewVersionLabel", "version", status.Latest)).
 		Radius(RadiusSM).
 		Padding(Space1, Space2).
 		Background(ThemeAccentSubtle(c))

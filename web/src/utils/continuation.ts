@@ -3,6 +3,9 @@
 // internal/ui/composer_continue.go（继续胶囊的显示条件与文案）。
 // 组件只做渲染，状态判断一律走这里的纯函数，便于将来补单测。
 
+import { msg } from '../i18n';
+import { logicUtilsMessages } from '../i18n/messages/logicUtils';
+
 /** 「继续」发出的正文（桌面端 internal/ui/timeline_error_retry.go:137，逐字照抄）。 */
 export const CONTINUATION_PROMPT = '继续从中断处往下做，不要从头重来。上一轮因为出错中断了。';
 
@@ -297,8 +300,9 @@ export function shouldShowContinuePill(state: ContinuePillState): {
 
 /** 胶囊的状态文案与操作提示；按钮文字统一为「继续」（internal/ui/composer_continue.go:72）。 */
 export function continuePillLabels(kind: ContinuePillKind): { status: string; tooltip: string } {
-  if (kind === 'failed') return { status: '上一轮失败', tooltip: '从失败处继续' };
-  return { status: '上一轮已中断', tooltip: '继续上一轮' };
+  const m = msg(logicUtilsMessages);
+  if (kind === 'failed') return { status: m.lastTurnFailedStatus, tooltip: m.lastTurnFailedTooltip };
+  return { status: m.lastTurnInterruptedStatus, tooltip: m.lastTurnInterruptedTooltip };
 }
 
 // 忽略记录按「线程 ID -> 当时最后一条消息 ID」保存：最后一条消息变了说明开了新一轮，记录自动失效。

@@ -13,6 +13,8 @@ import {
   isUnresolvedThreadAction,
   makeActionID
 } from './remoteGuards';
+import { msg } from '../i18n';
+import { logicContextMessages } from '../i18n/messages/logicContext';
 import type { RemoteThreadAction } from './remoteTypes';
 
 interface Ref<T> {
@@ -92,16 +94,16 @@ export function useRemoteThreadActions({
     (method: 'threads.create' | 'threads.sendMessage'): McodeRpcClient => {
       const client = clientRef.current;
       if (!client || !client.isReady || connectionStateRef.current !== 'connected') {
-        throw new Error('未与 Mac 桌面端建立有效连接，操作已禁用');
+        throw new Error(msg(logicContextMessages).noValidMacConnectionDisabled);
       }
       if (isSyncingRef.current) {
-        throw new Error('正在同步最新看板状态，操作已禁用，请稍候重试');
+        throw new Error(msg(logicContextMessages).syncingBoardDisabled);
       }
       if (!capabilities || !capabilities.methods.includes(method)) {
-        throw new Error(`当前宿主未声明 ${method} 能力，操作已禁用`);
+        throw new Error(msg(logicContextMessages).hostMissingMethodDisabled(method));
       }
       if (!capabilities.methods.includes('threads.actionStatus')) {
-        throw new Error('当前宿主无法查询动作结果，操作已禁用');
+        throw new Error(msg(logicContextMessages).hostCannotQueryActionDisabled);
       }
       return client;
     },
@@ -120,7 +122,7 @@ export function useRemoteThreadActions({
 
       const client = requireThreadWriteClient('threads.create');
       if (!projectsRef.current.some((project) => project.id === projectID)) {
-        throw new Error('目标项目未加载或不可访问');
+        throw new Error(msg(logicContextMessages).targetProjectUnavailable);
       }
       const navigationRequestID = threadsRequestRef.current;
 
@@ -168,11 +170,12 @@ export function useRemoteThreadActions({
           };
           return replaceThreadAction(actionID, failed) ?? failed;
         }
+        const m = msg(logicContextMessages);
         const unknown: RemoteThreadAction = {
           ...action,
           state: 'unknown',
           safeToRecoverDraft: false,
-          error: `${err instanceof Error ? err.message : '网络异常'}；操作状态未确认，请查询结果，不会自动重放`
+          error: m.actionUnconfirmedNoReplay(err instanceof Error ? err.message : m.networkError)
         };
         return replaceThreadAction(actionID, unknown) ?? unknown;
       }
@@ -194,7 +197,7 @@ export function useRemoteThreadActions({
       );
       if (existing) return existing;
       if (text.trim().length === 0 && !(params.attachments && params.attachments.length > 0)) {
-        throw new Error('消息内容不能为空');
+        throw new Error(msg(logicContextMessages).messageCannotBeEmpty);
       }
 
       const client = requireThreadWriteClient('threads.sendMessage');
@@ -205,7 +208,7 @@ export function useRemoteThreadActions({
         !threadsRef.current.some((thread) => thread.id === threadID) ||
         !projectsRef.current.some((project) => project.id === current.projectID)
       ) {
-        throw new Error('只能向当前已加载且可访问的会话发送消息');
+        throw new Error(msg(logicContextMessages).sendMessageOnlyLoadedChat);
       }
 
       const actionID = makeActionID();
@@ -270,11 +273,12 @@ export function useRemoteThreadActions({
           };
           return replaceThreadAction(actionID, failed) ?? failed;
         }
+        const m = msg(logicContextMessages);
         const unknown: RemoteThreadAction = {
           ...action,
           state: 'unknown',
           safeToRecoverDraft: false,
-          error: `${err instanceof Error ? err.message : '网络异常'}；操作状态未确认，请查询结果，不会自动重放`
+          error: m.actionUnconfirmedNoReplay(err instanceof Error ? err.message : m.networkError)
         };
         return replaceThreadAction(actionID, unknown) ?? unknown;
       }
@@ -286,15 +290,15 @@ export function useRemoteThreadActions({
     async (actionID: string): Promise<RemoteThreadAction> => {
       const existing = threadActionsRef.current.find((action) => action.actionID === actionID);
       if (!existing) {
-        throw new Error('未找到本地远程动作记录');
+        throw new Error(msg(logicContextMessages).localActionRecordNotFound);
       }
       if (existing.state === 'accepted' || existing.state === 'failed') return existing;
       const client = clientRef.current;
       if (!client || !client.isReady || connectionStateRef.current !== 'connected') {
-        throw new Error('未与 Mac 桌面端建立有效连接，无法查询动作状态');
+        throw new Error(msg(logicContextMessages).noValidMacConnectionQueryAction);
       }
       if (!capabilities || !capabilities.methods.includes('threads.actionStatus')) {
-        throw new Error('当前宿主未声明 threads.actionStatus 能力，无法查询动作状态');
+        throw new Error(msg(logicContextMessages).hostMissingActionStatus);
       }
       const navigationRequestID = threadsRequestRef.current;
 
@@ -315,9 +319,9 @@ export function useRemoteThreadActions({
           if (clientRef.current !== client) return existing;
           const stateError = result.error?.message ??
             (result.state === 'unknown'
-              ? '操作状态未知，请在 Mac 端核对'
+              ? msg(logicContextMessages).actionStatusUnknownCheckMac
               : result.state === 'failed'
-              ? '远程动作已被结算取消或执行失败'
+              ? msg(logicContextMessages).actionSettledCancelledOrFailed
               : undefined);
           const updated = replaceThreadAction(actionID, {
             state: result.state,
@@ -347,9 +351,9 @@ export function useRemoteThreadActions({
         if (clientRef.current !== client) return existing;
         const stateError = result.error?.message ??
           (result.state === 'unknown'
-            ? '操作状态未知，请在 Mac 端核对'
+            ? msg(logicContextMessages).actionStatusUnknownCheckMac
             : result.state === 'failed'
-            ? '远程动作执行失败'
+            ? msg(logicContextMessages).remoteActionFailed
             : undefined);
         const updated = replaceThreadAction(actionID, {
           state: result.state,
@@ -370,11 +374,12 @@ export function useRemoteThreadActions({
         return next;
       } catch (err) {
         if (clientRef.current !== client) return existing;
+        const m = msg(logicContextMessages);
         const unknown: RemoteThreadAction = {
           ...existing,
           state: 'unknown',
           safeToRecoverDraft: false,
-          error: `${err instanceof Error ? err.message : '网络异常'}；请在 Mac 端核对操作状态`
+          error: m.checkActionStatusOnMac(err instanceof Error ? err.message : m.networkError)
         };
         return replaceThreadAction(actionID, unknown) ?? unknown;
       }

@@ -27,6 +27,8 @@ import type {
 import type { RemoteSwarmState } from '../types/swarm';
 import { makeActionID } from './remoteGuards';
 import { prepareAttachment, readAsDataURL } from './remoteImages';
+import { msg } from '../i18n';
+import { logicContextMessages } from '../i18n/messages/logicContext';
 
 interface Ref<T> {
   current: T;
@@ -56,7 +58,7 @@ export async function steerThreadQueue({
   restoreDraft
 }: SteerThreadQueueParams): Promise<void> {
   if (followUp.attachments.length > 0) {
-    throw new Error('带附件的排队项无法插入当前轮次');
+    throw new Error(msg(logicContextMessages).queuedItemWithAttachmentsCannotSteer);
   }
   await removeFromQueue(threadID, followUp.id);
   try {
@@ -89,9 +91,9 @@ export function useRemoteQueueApi({
 }: UseRemoteQueueApiOptions) {
   const listRequests = useCallback(async (threadID: string): Promise<RemoteRequestsListResult> => {
     const client = clientRef.current;
-    if (!client) throw new Error('未连接到 Mac 端，无法读取待处理请求');
+    if (!client) throw new Error(msg(logicContextMessages).notConnectedLoadPendingRequests);
     const result = await client.listRequests({ threadID });
-    if (clientRef.current !== client) throw new Error('连接已更换，请重新读取待处理请求');
+    if (clientRef.current !== client) throw new Error(msg(logicContextMessages).connChangedReloadPendingRequests);
     const next = { ...requestSnapshotsRef.current, [threadID]: result };
     requestSnapshotsRef.current = next;
     setRequestSnapshots(next);
@@ -102,7 +104,7 @@ export function useRemoteQueueApi({
     params: RemoteRequestsRespondParams
   ): Promise<RemoteRequestsRespondResult> => {
     const client = clientRef.current;
-    if (!client) throw new Error('未连接到 Mac 端，无法答复请求');
+    if (!client) throw new Error(msg(logicContextMessages).notConnectedReplyRequest);
     return client.respondToRequest(params);
   }, [clientRef]);
 
@@ -110,7 +112,7 @@ export function useRemoteQueueApi({
     params: RemoteThreadsInterruptParams
   ): Promise<RemoteThreadsInterruptResult> => {
     const client = clientRef.current;
-    if (!client) throw new Error('未连接到 Mac 端，无法停止会话');
+    if (!client) throw new Error(msg(logicContextMessages).notConnectedStopChat);
     return client.interruptThread(params);
   }, [clientRef]);
 
@@ -118,15 +120,15 @@ export function useRemoteQueueApi({
     params: RemoteThreadsKillRunningCommandParams
   ): Promise<RemoteThreadsKillRunningCommandResult> => {
     const client = clientRef.current;
-    if (!client) throw new Error('未连接到 Mac 端，无法终止命令');
+    if (!client) throw new Error(msg(logicContextMessages).notConnectedCancelCommand);
     return client.killRunningCommand(params);
   }, [clientRef]);
 
   const listThreadQueue = useCallback(async (threadID: string): Promise<RemoteThreadsQueueListResult> => {
     const client = clientRef.current;
-    if (!client) throw new Error('未连接到 Mac 端，无法读取跟进队列');
+    if (!client) throw new Error(msg(logicContextMessages).notConnectedLoadQueue);
     const result = await client.listThreadQueue(threadID);
-    if (clientRef.current !== client) throw new Error('连接已更换，请重新读取跟进队列');
+    if (clientRef.current !== client) throw new Error(msg(logicContextMessages).connChangedReloadQueue);
     setQueueSnapshots((previous) => {
       const current = previous[threadID];
       return current && current.revision > result.revision ? previous : { ...previous, [threadID]: result };
@@ -138,9 +140,9 @@ export function useRemoteQueueApi({
     params: Omit<RemoteThreadsQueueMutationParams, 'actionID'>
   ): Promise<RemoteThreadsQueueMutationResult> => {
     const client = clientRef.current;
-    if (!client) throw new Error('未连接到 Mac 端，无法编辑跟进');
+    if (!client) throw new Error(msg(logicContextMessages).notConnectedEditFollowUp);
     const result = await client.updateThreadQueue({ ...params, actionID: makeActionID() });
-    if (clientRef.current !== client) throw new Error('连接已更换，请重新确认编辑结果');
+    if (clientRef.current !== client) throw new Error(msg(logicContextMessages).connChangedConfirmEdit);
     setQueueSnapshots((previous) => ({ ...previous, [params.threadID]: result }));
     return result;
   }, [clientRef, setQueueSnapshots]);
@@ -150,9 +152,9 @@ export function useRemoteQueueApi({
     followUpID: string
   ): Promise<RemoteThreadsQueueMutationResult> => {
     const client = clientRef.current;
-    if (!client) throw new Error('未连接到 Mac 端，无法撤回跟进');
+    if (!client) throw new Error(msg(logicContextMessages).notConnectedCancelFollowUp);
     const result = await client.removeThreadQueue({ threadID, followUpID, actionID: makeActionID() });
-    if (clientRef.current !== client) throw new Error('连接已更换，请重新确认撤回结果');
+    if (clientRef.current !== client) throw new Error(msg(logicContextMessages).connChangedConfirmCancel);
     setQueueSnapshots((previous) => ({ ...previous, [threadID]: result }));
     return result;
   }, [clientRef, setQueueSnapshots]);
@@ -162,9 +164,9 @@ export function useRemoteQueueApi({
     followUpID: string
   ): Promise<RemoteThreadsQueueMutationResult> => {
     const client = clientRef.current;
-    if (!client) throw new Error('未连接到 Mac 端，无法立即发送跟进');
+    if (!client) throw new Error(msg(logicContextMessages).notConnectedSendFollowUpNow);
     const result = await client.sendThreadQueueNow({ threadID, followUpID, actionID: makeActionID() });
-    if (clientRef.current !== client) throw new Error('连接已更换，请重新确认发送结果');
+    if (clientRef.current !== client) throw new Error(msg(logicContextMessages).connChangedConfirmSend);
     setQueueSnapshots((previous) => ({ ...previous, [threadID]: result }));
     return result;
   }, [clientRef, setQueueSnapshots]);
@@ -174,12 +176,12 @@ export function useRemoteQueueApi({
     params: Omit<RemoteThreadsQueueMoveParams, 'actionID'>
   ): Promise<RemoteThreadsQueueMutationResult> => {
     const client = clientRef.current;
-    if (!client) throw new Error('未连接到 Mac 端，无法调整跟进顺序');
+    if (!client) throw new Error(msg(logicContextMessages).notConnectedMoveFollowUp);
     if (capabilities && !capabilities.methods.includes('threads.queue.move')) {
-      throw new Error('当前宿主未声明 threads.queue.move 能力');
+      throw new Error(msg(logicContextMessages).hostMissingQueueMove);
     }
     const result = await client.moveThreadQueue({ ...params, actionID: makeActionID() });
-    if (clientRef.current !== client) throw new Error('连接已更换，请重新确认移动结果');
+    if (clientRef.current !== client) throw new Error(msg(logicContextMessages).connChangedConfirmMove);
     setQueueSnapshots((previous) => ({ ...previous, [params.threadID]: result }));
     return result;
   }, [capabilities, clientRef, setQueueSnapshots]);
@@ -191,14 +193,14 @@ export function useRemoteQueueApi({
     actionID: string = makeActionID()
   ): Promise<RemoteThreadsQueueInterruptAndSendResult> => {
     const client = clientRef.current;
-    if (!client) throw new Error('未连接到 Mac 端，无法停止并发送跟进');
+    if (!client) throw new Error(msg(logicContextMessages).notConnectedStopAndSendFollowUp);
     const result = await client.interruptAndSendThread({
       threadID,
       text,
       attachments,
       actionID
     });
-    if (clientRef.current !== client) throw new Error('连接已更换，请重新确认停止并发送结果');
+    if (clientRef.current !== client) throw new Error(msg(logicContextMessages).connChangedConfirmStopAndSend);
     setQueueSnapshots((previous) => ({ ...previous, [threadID]: result.queue }));
     return result;
   }, [clientRef, setQueueSnapshots]);
@@ -208,36 +210,36 @@ export function useRemoteQueueApi({
     params: RuntimeQueueEditParams
   ): Promise<RuntimeQueueEditResult> => {
     const client = clientRef.current;
-    if (!client) throw new Error('未连接到 Mac 端，无法编辑跟进');
+    if (!client) throw new Error(msg(logicContextMessages).notConnectedEditFollowUp);
     if (capabilities && !capabilities.methods.includes('threads.queue.edit')) {
-      throw new Error('当前宿主未声明 threads.queue.edit 能力');
+      throw new Error(msg(logicContextMessages).hostMissingQueueEdit);
     }
     const result = await client.editThreadQueueDraft(params);
-    if (clientRef.current !== client) throw new Error('连接已更换，请重新确认编辑结果');
+    if (clientRef.current !== client) throw new Error(msg(logicContextMessages).connChangedConfirmEdit);
     return result;
   }, [capabilities, clientRef]);
 
   /** 撤回本轮：收回最近一轮尚未产生回复的用户提示词。 */
   const recallTurn = useCallback(async (threadID: string): Promise<RemoteThreadsTurnRecallResult> => {
     const client = clientRef.current;
-    if (!client) throw new Error('未连接到 Mac 端，无法撤回本轮');
+    if (!client) throw new Error(msg(logicContextMessages).notConnectedRecallTurn);
     if (capabilities && !capabilities.methods.includes('threads.turn.recall')) {
-      throw new Error('当前宿主未声明 threads.turn.recall 能力');
+      throw new Error(msg(logicContextMessages).hostMissingTurnRecall);
     }
     const result = await client.recallTurn(threadID);
-    if (clientRef.current !== client) throw new Error('连接已更换，请重新确认撤回结果');
+    if (clientRef.current !== client) throw new Error(msg(logicContextMessages).connChangedConfirmCancel);
     return result;
   }, [capabilities, clientRef]);
 
   /** 压缩上下文：与桌面端 /compact 等价。 */
   const compactThread = useCallback(async (threadID: string): Promise<RemoteThreadsSendMessageResult> => {
     const client = clientRef.current;
-    if (!client) throw new Error('未连接到 Mac 端，无法压缩上下文');
+    if (!client) throw new Error(msg(logicContextMessages).notConnectedCompactContext);
     if (capabilities && !capabilities.methods.includes('threads.compact')) {
-      throw new Error('当前宿主未声明 threads.compact 能力');
+      throw new Error(msg(logicContextMessages).hostMissingCompact);
     }
     const result = await client.compactThread(threadID);
-    if (clientRef.current !== client) throw new Error('连接已更换，请重新确认压缩结果');
+    if (clientRef.current !== client) throw new Error(msg(logicContextMessages).connChangedConfirmCompact);
     return result;
   }, [capabilities, clientRef]);
 
@@ -249,12 +251,12 @@ export function useRemoteQueueApi({
     actionID: string;
   }): Promise<RemoteSwarmState> => {
     const client = clientRef.current;
-    if (!client) throw new Error('未连接到 Mac 端，无法转交子代理提问');
+    if (!client) throw new Error(msg(logicContextMessages).notConnectedForwardQuestion);
     if (capabilities && !capabilities.methods.includes('threads.swarm.forwardQuestion')) {
-      throw new Error('当前宿主未声明 threads.swarm.forwardQuestion 能力');
+      throw new Error(msg(logicContextMessages).hostMissingForwardQuestion);
     }
     const result = await client.forwardSwarmQuestion(params);
-    if (clientRef.current !== client) throw new Error('连接已更换，请重新确认转交结果');
+    if (clientRef.current !== client) throw new Error(msg(logicContextMessages).connChangedConfirmForwardQuestion);
     return result;
   }, [capabilities, clientRef]);
 
@@ -270,24 +272,24 @@ export function useRemoteQueueApi({
 
   const uploadAttachment = useCallback(async (file: File) => {
     const client = clientRef.current;
-    if (!client) throw new Error('未连接到 Mac 端，无法上传附件');
+    if (!client) throw new Error(msg(logicContextMessages).notConnectedUploadAttachment);
     if (capabilities && (
       !capabilities.methods.includes('attachments.upload') ||
       !capabilities.features?.includes('threads.attachments')
     )) {
-      throw new Error('当前宿主未声明附件上传能力');
+      throw new Error(msg(logicContextMessages).hostMissingUploadAttachment);
     }
     // 图片压成 JPEG；其它文件原样上传，MIME 由宿主按扩展名和内容嗅探
     const prepared = await prepareAttachment(file);
     const dataURL = await readAsDataURL(prepared);
     const separator = dataURL.indexOf(',');
-    if (separator < 0) throw new Error('附件编码无效');
+    if (separator < 0) throw new Error(msg(logicContextMessages).invalidAttachmentEncoding);
     const result = await client.uploadAttachment({
       name: prepared.name,
       mimeType: prepared.type || 'application/octet-stream',
       data: dataURL.slice(separator + 1)
     });
-    if (clientRef.current !== client) throw new Error('连接已更换，请重新上传附件');
+    if (clientRef.current !== client) throw new Error(msg(logicContextMessages).connChangedReuploadAttachment);
     return result;
   }, [capabilities, clientRef]);
 

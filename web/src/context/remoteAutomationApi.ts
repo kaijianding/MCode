@@ -20,6 +20,8 @@ import type {
   RemoteAutomationExtPreviewResult
 } from '../types/generated';
 import { useRemoteCall, useRemoteNotification } from './useRemoteCall';
+import { msg } from '../i18n';
+import { logicContextMessages } from '../i18n/messages/logicContext';
 
 export type {
   RemoteAutomationExtArchiveRunResult,
@@ -60,7 +62,7 @@ export const AUTOMATION_VERSION_CONFLICT_MESSAGE = '自动化已被其他地方�
 export function automationErrorMessage(err: unknown, fallback: string): string {
   if (err && typeof err === 'object' && 'code' in err) {
     const code = (err as { code?: unknown }).code;
-    if (code === AUTOMATION_VERSION_CONFLICT_CODE) return AUTOMATION_VERSION_CONFLICT_MESSAGE;
+    if (code === AUTOMATION_VERSION_CONFLICT_CODE) return msg(logicContextMessages).automationVersionConflict;
   }
   if (err instanceof Error && err.message) return err.message;
   return fallback;
@@ -181,7 +183,7 @@ export function useRemoteAutomationApi(): RemoteAutomationApi {
         });
         return parseAutomationResult(result?.automation);
       } catch (err: unknown) {
-        throw new Error(automationErrorMessage(err, '新建自动化失败'));
+        throw new Error(automationErrorMessage(err, msg(logicContextMessages).createAutomationFailed));
       }
     },
     [call]
@@ -202,7 +204,7 @@ export function useRemoteAutomationApi(): RemoteAutomationApi {
         const result = await call<RemoteAutomationExtAutomationResult>(REMOTE_AUTOMATIONS_UPDATE_METHOD, params);
         return parseAutomationResult(result?.automation);
       } catch (err: unknown) {
-        throw new Error(automationErrorMessage(err, '保存自动化失败'));
+        throw new Error(automationErrorMessage(err, msg(logicContextMessages).saveAutomationFailed));
       }
     },
     [call]
@@ -216,7 +218,7 @@ export function useRemoteAutomationApi(): RemoteAutomationApi {
           confirm: true
         });
       } catch (err: unknown) {
-        throw new Error(automationErrorMessage(err, '删除自动化失败'));
+        throw new Error(automationErrorMessage(err, msg(logicContextMessages).deleteAutomationFailed));
       }
     },
     [call]
@@ -233,7 +235,7 @@ export function useRemoteAutomationApi(): RemoteAutomationApi {
         );
         return parseAutomationResult(result?.automation);
       } catch (err: unknown) {
-        throw new Error(automationErrorMessage(err, enabled ? '恢复自动化失败' : '暂停自动化失败'));
+        throw new Error(automationErrorMessage(err, enabled ? msg(logicContextMessages).resumeAutomationFailed : msg(logicContextMessages).pauseAutomationFailed));
       }
     },
     [call]
@@ -247,7 +249,7 @@ export function useRemoteAutomationApi(): RemoteAutomationApi {
         const result = await call<RemoteAutomationExtAutomationResult>(REMOTE_AUTOMATIONS_RESET_METHOD, params);
         return parseAutomationResult(result?.automation);
       } catch (err: unknown) {
-        throw new Error(automationErrorMessage(err, '重置自动化失败'));
+        throw new Error(automationErrorMessage(err, msg(logicContextMessages).resetAutomationFailed));
       }
     },
     [call]
@@ -346,7 +348,7 @@ export function useProjectAutomations(projectID: string | null): {
       .catch((err: unknown) => {
         if (cancelled) return;
         setAutomations([]);
-        setError(err instanceof Error ? err.message : '加载自动化失败');
+        setError(err instanceof Error ? err.message : msg(logicContextMessages).loadAutomationFailed);
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -401,7 +403,7 @@ export function useAutomationRuns(
       .catch((err: unknown) => {
         if (cancelled) return;
         setRuns([]);
-        setError(err instanceof Error ? err.message : '加载运行记录失败');
+        setError(err instanceof Error ? err.message : msg(logicContextMessages).loadAutomationRunsFailed);
       })
       .finally(() => {
         if (!cancelled) setLoading(false);

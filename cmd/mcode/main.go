@@ -24,7 +24,7 @@ import (
 	"mcode/internal/datadir"
 	"mcode/internal/git"
 	"mcode/internal/harness"
-	_ "mcode/internal/locale" // 注册界面文案目录
+	"mcode/internal/locale"
 	"mcode/internal/mcp"
 	"mcode/internal/providers/loginenv"
 	"mcode/internal/startuptrace"
@@ -584,10 +584,10 @@ func main() {
 			go func(path string) {
 				if _, err := mygo.Dialog.Message(mygo.MessageOptions{
 					Type:    mygo.MessageWarning,
-					Title:   "数据库已损坏",
-					Message: "数据库已损坏，已备份到 " + path + " 并以空库启动",
-					Detail:  "可退出 MCode 后用该备份文件恢复。",
-					Buttons: []string{"好"},
+					Title:   locale.T("miscDBCorruptTitle"),
+					Message: locale.T("miscDBCorruptMessage", "path", path),
+					Detail:  locale.T("miscDBCorruptDetail"),
+					Buttons: []string{locale.T("miscOK")},
 				}); err != nil {
 					log.Printf("failed to show store recovery notice: %v", err)
 				}

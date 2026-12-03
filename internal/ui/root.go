@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
 )
 
 // sidebarSlideDuration 是侧边栏显示/隐藏过渡的时长。
@@ -133,7 +134,7 @@ func buildRoot(client Client, opts ...Option) (*chatState, func(c *ui.Context)) 
 					Grow(1).
 					MinWidth(0).
 					Role(ui.RoleMain).
-					Label("主工作区").
+					Label(locale.T("miscMainWorkspaceLabel")).
 					Children(renderMainPane)
 				if slideSettled && state.sidebarCollapsed {
 					// 折叠态下把窗口左缘的展开热区叠加在主面板之上
@@ -153,9 +154,9 @@ func buildRoot(client Client, opts ...Option) (*chatState, func(c *ui.Context)) 
 				if current {
 					switch {
 					case result.err != nil:
-						state.setToast("读取脚本失败: " + result.err.Error())
+						state.setToast(locale.T("miscErrReadScripts", "err", result.err.Error()))
 					case len(result.scripts) == 0:
-						state.setToast("当前项目没有可运行的脚本")
+						state.setToast(locale.T("miscNoRunnableScripts"))
 					default:
 						state.runScriptInTerminal(result.scripts[0])
 					}
@@ -240,7 +241,7 @@ func buildRoot(client Client, opts ...Option) (*chatState, func(c *ui.Context)) 
 					// 取当前选中会话所属项目（退化为第一个项目），没有项目时提示；
 					// 若目标是内置对话项目则建普通会话，不建 worktree。
 					if projectID := worktreeTargetProjectID(state); projectID == "" {
-						state.setToast("请先添加项目")
+						state.setToast(locale.T("miscAddProjectFirst"))
 					} else {
 						state.closeWorkspace()
 						view = "chat"

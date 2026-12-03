@@ -2,7 +2,6 @@ package mcodeui
 
 import (
 	"context"
-	"fmt"
 	"reflect"
 	"strconv"
 	"strings"
@@ -10,6 +9,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
 )
 
 // attentionInboxLimit 是收件箱列表一次加载的最大条数；取满时浮层底部提示只显示最近若干条。
@@ -224,7 +224,7 @@ func (s *chatState) loadAttentionInboxWithInterval(queued bool, refreshInterval 
 		} else {
 			// 首次加载失败也要把错误交给浮层：loaded 仍为 false，浮层据此显示
 			// 错误行与重试按钮，不能永远停在「加载中…」。
-			st.err = "加载收件箱失败：" + listErr.Error()
+			st.err = locale.T("miscAttentionLoadErr", "err", listErr.Error())
 		}
 		pending := st.pending
 		st.pending = false
@@ -381,7 +381,7 @@ func (s *chatState) resolveAttentionItem(id string) {
 				st.items = attentionInsertItem(st.items, removedAt, removed)
 			}
 			st.count++
-			st.err = "标记没成功，请重试"
+			st.err = locale.T("miscAttentionResolveErr")
 			st.mu.Unlock()
 			s.invalidate()
 			return
@@ -593,7 +593,7 @@ func renderAttentionInboxEntry(c *ui.Context, s *chatState) {
 		Gap(Space3).
 		AlignItems(ui.Center).
 		Radius(RowCornerRadius).
-		Label("待你处理").
+		Label(locale.T("miscAttentionTitle")).
 		Focusable().
 		KeepFocus()
 
@@ -613,7 +613,7 @@ func renderAttentionInboxEntry(c *ui.Context, s *chatState) {
 
 	row.Children(func() {
 		ui.Icon(c, IconTray()).Size(IconSM, IconSM).TextColor(ThemeSecondaryText(c))
-		ui.Text(c, "待你处理").
+		ui.Text(c, locale.T("miscAttentionTitle")).
 			FontSize(scaledFont(TypeBody)).
 			TextColor(ThemePrimaryText(c).Alpha(0.92)).
 			Grow(1).
@@ -622,11 +622,11 @@ func renderAttentionInboxEntry(c *ui.Context, s *chatState) {
 			Kbd(c, "sidebar-attention-inbox-kbd", attentionInboxShortcutLabel()).Shrink(0)
 		}
 		if actionable > 0 {
-			renderAttentionCountBadge(c, "sidebar-attention-inbox-count", fmt.Sprintf("待你处理 %d 条", actionable), actionable)
+			renderAttentionCountBadge(c, "sidebar-attention-inbox-count", locale.T("miscAttentionCountLabel", "count", actionable), actionable)
 		} else if infoOnly > 0 {
 			ui.Row(c.Key("sidebar-attention-inbox-info-dot")).
-				Label("有新结果").
-				Tooltip("有新结果可查看").
+				Label(locale.T("miscAttentionNewResults")).
+				Tooltip(locale.T("miscAttentionNewResultsTooltip")).
 				AlignItems(ui.Center).
 				Shrink(0).
 				Children(func() {
@@ -673,7 +673,7 @@ func renderAttentionInboxPopover(c *ui.Context, s *chatState) {
 				Padding(Space0, Space2, Space1, Space2)
 			headerHovered := header.Hovered()
 			header.Children(func() {
-				ui.Text(c, "待你处理").
+				ui.Text(c, locale.T("miscAttentionTitle")).
 					FontSize(scaledFont(TypeBody)).
 					FontWeight(600).
 					TextColor(ThemePrimaryText(c)).
@@ -687,7 +687,7 @@ func renderAttentionInboxPopover(c *ui.Context, s *chatState) {
 					name := stewardName(nickname)
 					Button(c.Key("sidebar-attention-inbox-steward"), ButtonOpts{
 						Text:    name,
-						Label:   "打开与" + name + "的对话",
+						Label:   locale.T("miscAttentionOpenStewardLabel", "name", name),
 						Size:    ControlXS,
 						Variant: ButtonSecondary,
 						OnClick: func() {
@@ -709,8 +709,8 @@ func renderAttentionInboxPopover(c *ui.Context, s *chatState) {
 							TextColor(ThemeDanger(c)).
 							Grow(1)
 						Button(c.Key("sidebar-attention-inbox-retry"), ButtonOpts{
-							Text:    "重试",
-							Label:   "重试加载收件箱",
+							Text:    locale.T("commonRetry"),
+							Label:   locale.T("miscAttentionRetryLabel"),
 							Size:    ControlXS,
 							Variant: ButtonSecondary,
 							OnClick: func() {
@@ -728,7 +728,7 @@ func renderAttentionInboxPopover(c *ui.Context, s *chatState) {
 				return
 			}
 			if len(items) == 0 {
-				ui.Text(c, attentionInboxEmptyText).
+				ui.Text(c, locale.T("miscAttentionEmpty")).
 					FontSize(scaledFont(TypeCaption)).
 					TextColor(ThemeSecondaryText(c)).
 					Padding(Space2, Space2)
@@ -747,13 +747,13 @@ func renderAttentionInboxPopover(c *ui.Context, s *chatState) {
 								}
 							}
 							if rest := groups[attentionInboxOtherKind]; len(rest) > 0 {
-								renderAttentionInboxGroup(c, s, "other", "其他", rest)
+								renderAttentionInboxGroup(c, s, "other", locale.T("miscOther"), rest)
 							}
 						})
 				})
 
 			if len(items) >= attentionInboxLimit {
-				ui.Text(c, fmt.Sprintf("仅显示最近 %d 条", attentionInboxLimit)).
+				ui.Text(c, locale.T("miscAttentionLimitHint", "limit", attentionInboxLimit)).
 					FontSize(scaledFont(TypeCaption)).
 					TextColor(ThemeSecondaryText(c)).
 					Padding(Space1, Space2, Space0, Space2)
@@ -789,7 +789,7 @@ func renderAttentionInboxGroup(c *ui.Context, s *chatState, key, title string, i
 func renderAttentionInboxItem(c *ui.Context, s *chatState, item AttentionItem) {
 	title := item.Title
 	if title == "" {
-		title = "未命名事项"
+		title = locale.T("miscAttentionUntitled")
 	}
 
 	row := ui.Row(c.Key("attention-item-"+item.ID)).
@@ -801,7 +801,7 @@ func renderAttentionInboxItem(c *ui.Context, s *chatState, item AttentionItem) {
 		Radius(RadiusSM).
 		Gap(Space3).
 		AlignItems(ui.Center).
-		Label("待处理事项 " + title)
+		Label(locale.T("miscAttentionItemLabel", "title", title))
 	rowHovered := row.Hovered()
 	showRowActions := rowHovered || row.FocusWithin()
 	if rowHovered {
@@ -846,8 +846,8 @@ func renderAttentionInboxItem(c *ui.Context, s *chatState, item AttentionItem) {
 		if showRowActions {
 			id := item.ID
 			Button(c.Key("attention-resolve-"+id), ButtonOpts{
-				Text:     "标记已处理",
-				Label:    "标记已处理 " + title,
+				Text:     locale.T("miscAttentionMarkDone"),
+				Label:    locale.T("miscAttentionMarkDoneLabel", "title", title),
 				Size:     ControlXS,
 				Variant:  ButtonSecondary,
 				OnClick:  func() { s.resolveAttentionItem(id) },

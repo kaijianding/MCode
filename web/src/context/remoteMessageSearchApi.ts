@@ -6,6 +6,8 @@ import type {
   RemoteMessageSearchResult
 } from '../types/generated';
 import type { UseRemoteCallResult } from './useRemoteCall';
+import { msg } from '../i18n';
+import { logicContextMessages } from '../i18n/messages/logicContext';
 
 export type {
   RemoteMessageSearchHit,
@@ -18,7 +20,8 @@ export const MESSAGES_SEARCH_METHOD = 'messages.search';
 export const MESSAGE_SEARCH_LIMIT = 30;
 
 export function formatHitCount(n: number): string {
-  return n >= MESSAGE_SEARCH_LIMIT ? `${n}+ 条` : `${n} 条`;
+  const m = msg(logicContextMessages);
+  return n >= MESSAGE_SEARCH_LIMIT ? m.searchHitCountLimit(n) : m.searchHitCount(n);
 }
 
 /**

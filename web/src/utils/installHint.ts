@@ -1,3 +1,6 @@
+import { msg } from '../i18n';
+import { logicUtilsMessages } from '../i18n/messages/logicUtils';
+
 // 「添加到主屏幕」提示的环境判定与文案，首页卡片与设置页共用。
 export interface InstallEnvironment {
   /** 是否 HTTPS（安全上下文）。 */
@@ -23,12 +26,13 @@ export function getInstallEnvironment(): InstallEnvironment {
 }
 
 export function installHintText(env: InstallEnvironment): { title: string; body: string } {
-  const title = !env.secure ? '当前为明文入口' : '添加到主屏幕';
+  const m = msg(logicUtilsMessages);
+  const title = !env.secure ? m.installHintInsecureTitle : m.installHintTitle;
   const body = !env.secure
-    ? '安装到主屏幕和通知需要 HTTPS。可在 Mac 的 设置 › 远程控制 中开启 Tailscale，或在「自定义域名 HTTPS」中配置域名，然后用 https 地址重新打开。'
+    ? m.installHintInsecureBody
     : env.ios
-    ? '点 Safari 底部的分享按钮，选择“添加到主屏幕”。从主屏幕打开后才能接收通知，并需要在应用内重新配对一次。'
-    : '在浏览器菜单里选择“安装应用”或“添加到主屏幕”，之后可像应用一样打开。';
+    ? m.installHintIosBody
+    : m.installHintOtherBody;
 
   return { title, body };
 }

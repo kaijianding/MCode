@@ -1,11 +1,11 @@
 package mcodeui
 
 import (
-	"fmt"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/config"
+	"mcode/internal/locale"
 )
 
 // 「显示完整输出」弹窗：工具详情里的 30 行预览放不下时，用独立弹窗展示可滚动的等宽全文，
@@ -123,7 +123,7 @@ func renderToolOutputDialog(c *ui.Context, s *chatState) {
 						FontSize(scaledFont(TypeTitle)).
 						FontWeight(600).
 						TextColor(ThemePrimaryText(c))
-					ui.Text(c, fmt.Sprintf("共 %d 行", strings.Count(dlg.text, "\n")+1)).
+					ui.Text(c, locale.T("miscToolOutputLines", "count", strings.Count(dlg.text, "\n")+1)).
 						FontSize(scaledFont(TypeCaption)).
 						TextColor(ThemeSecondaryText(c))
 				}))
@@ -146,14 +146,14 @@ func renderToolOutputDialog(c *ui.Context, s *chatState) {
 					Children(func() {
 						// 「复制输出」全页唯一，免得按可见文字或无障碍名定位时撞到时间线里的「复制」。
 						Button(c.Key(toolOutputDialogKey+"-copy"), ButtonOpts{
-							Text:    "复制输出",
+							Text:    locale.T("miscCopyOutput"),
 							Variant: ButtonSecondary,
 							OnClick: func() {
 								c.WriteClipboard(dlg.text)
 							},
 						})
 						Button(c.Key(toolOutputDialogKey+"-close"), ButtonOpts{
-							Text:    "关闭",
+							Text:    locale.T("commonClose"),
 							Variant: ButtonSecondary,
 							OnClick: func() {
 								s.closeToolOutputDialog()

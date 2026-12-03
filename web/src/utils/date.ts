@@ -1,5 +1,8 @@
 // 格式化 ISO8601 日期时间显示
 
+import { msg } from '../i18n';
+import { logicUtilsMessages } from '../i18n/messages/logicUtils';
+
 export function formatRelativeTime(isoString: string): string {
   if (!isoString) return '';
   const date = new Date(isoString);
@@ -12,14 +15,15 @@ export function formatRelativeTime(isoString: string): string {
   const diffHour = Math.floor(diffMin / 60);
   const diffDay = Math.floor(diffHour / 24);
 
-  if (diffSec < 30) return '刚刚';
-  if (diffSec < 60) return `${diffSec} 秒前`;
-  if (diffMin < 60) return `${diffMin} 分钟前`;
-  if (diffHour < 24) return `${diffHour} 小时前`;
+  const m = msg(logicUtilsMessages);
+  if (diffSec < 30) return m.justNow;
+  if (diffSec < 60) return m.secondsAgo(diffSec);
+  if (diffMin < 60) return m.minutesAgo(diffMin);
+  if (diffHour < 24) return m.hoursAgo(diffHour);
   if (diffDay === 1) {
     const hours = date.getHours().toString().padStart(2, '0');
     const minutes = date.getMinutes().toString().padStart(2, '0');
-    return `昨天 ${hours}:${minutes}`;
+    return m.yesterdayTime(`${hours}:${minutes}`);
   }
 
   const month = (date.getMonth() + 1).toString().padStart(2, '0');

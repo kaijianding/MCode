@@ -2,6 +2,8 @@ import { useCallback } from 'react';
 import type { McodeRpcClient } from '../services/rpc';
 import type { RemoteCapabilityDeclaration } from '../types/contract';
 import type { ScriptsSaveParams, ScriptsSaveScript } from '../types/generated';
+import { msg } from '../i18n';
+import { logicContextMessages } from '../i18n/messages/logicContext';
 
 export type RemoteScriptsSaveScript = ScriptsSaveScript;
 
@@ -33,7 +35,7 @@ export interface RemoteScriptsListResult {
 /** scripts.save 的版本冲突错误（宿主回 -32009），调用方据此提示刷新后重试。 */
 export class ScriptsSaveConflictError extends Error {
   readonly code = -32009;
-  constructor(message = '脚本已在 Mac 端被修改，请刷新后重试') {
+  constructor(message = msg(logicContextMessages).scriptsSaveConflict) {
     super(message);
     this.name = 'ScriptsSaveConflictError';
   }
@@ -92,7 +94,7 @@ function assertScriptsCapability(capabilities: RemoteCapabilityDeclaration | nul
     !capabilities.methods.includes(method) ||
     !capabilities.features?.includes('scripts.run')
   )) {
-    throw new Error('当前宿主未声明脚本能力');
+    throw new Error(msg(logicContextMessages).hostMissingScripts);
   }
 }
 
@@ -105,10 +107,10 @@ const isRevisionConflict = (err: unknown): boolean =>
 export function useRemoteScriptsApi({ clientRef, capabilities }: UseRemoteScriptsApiOptions) {
   const listThreadScripts = useCallback(async (threadID: string): Promise<RemoteScriptsListResult> => {
     const client = clientRef.current;
-    if (!client) throw new Error('未连接到 Mac 端，无法读取脚本列表');
+    if (!client) throw new Error(msg(logicContextMessages).notConnectedLoadScripts);
     assertScriptsCapability(capabilities, 'scripts.list');
     const result = await client.listThreadScripts(threadID);
-    if (clientRef.current !== client) throw new Error('连接已更换，请重新读取脚本列表');
+    if (clientRef.current !== client) throw new Error(msg(logicContextMessages).connChangedReloadScripts);
     return result;
   }, [capabilities, clientRef]);
 
@@ -117,10 +119,10 @@ export function useRemoteScriptsApi({ clientRef, capabilities }: UseRemoteScript
     target: RemoteScriptsRunTarget
   ): Promise<RemoteScriptsRunResult> => {
     const client = clientRef.current;
-    if (!client) throw new Error('未连接到 Mac 端，无法运行脚本');
+    if (!client) throw new Error(msg(logicContextMessages).notConnectedRunScript);
     assertScriptsCapability(capabilities, 'scripts.run');
     const result = await client.runThreadScript({ threadID, ...target });
-    if (clientRef.current !== client) throw new Error('连接已更换，脚本可能已在 Mac 端启动，请到 Mac 端确认');
+    if (clientRef.current !== client) throw new Error(msg(logicContextMessages).connChangedConfirmScriptStarted);
     return result;
   }, [capabilities, clientRef]);
 
@@ -129,10 +131,10 @@ export function useRemoteScriptsApi({ clientRef, capabilities }: UseRemoteScript
     runID: string
   ): Promise<RemoteScriptsRunStatus> => {
     const client = clientRef.current;
-    if (!client) throw new Error('未连接到 Mac 端，无法读取脚本运行结果');
+    if (!client) throw new Error(msg(logicContextMessages).notConnectedLoadScriptResult);
     assertScriptsCapability(capabilities, 'scripts.runStatus');
     const result = await client.getScriptRunStatus({ threadID, runID });
-    if (clientRef.current !== client) throw new Error('连接已更换，请重新读取脚本运行结果');
+    if (clientRef.current !== client) throw new Error(msg(logicContextMessages).connChangedReloadScriptResult);
     return result;
   }, [capabilities, clientRef]);
 
@@ -142,10 +144,10 @@ export function useRemoteScriptsApi({ clientRef, capabilities }: UseRemoteScript
     isFavorite: boolean
   ): Promise<RemoteScriptsFavoriteResult> => {
     const client = clientRef.current;
-    if (!client) throw new Error('未连接到 Mac 端，无法更新脚本收藏');
+    if (!client) throw new Error(msg(logicContextMessages).notConnectedUpdateScriptFavorite);
     assertScriptsCapability(capabilities, 'scripts.setFavorite');
     const result = await client.setThreadScriptFavorite({ threadID, name, isFavorite });
-    if (clientRef.current !== client) throw new Error('连接已更换，请重新更新脚本收藏');
+    if (clientRef.current !== client) throw new Error(msg(logicContextMessages).connChangedUpdateScriptFavorite);
     return result;
   }, [capabilities, clientRef]);
 
@@ -159,7 +161,7 @@ export function useRemoteScriptsApi({ clientRef, capabilities }: UseRemoteScript
     expectedRevision?: string
   ): Promise<RemoteScriptsListResult> => {
     const client = clientRef.current;
-    if (!client) throw new Error('未连接到 Mac 端，无法保存脚本');
+    if (!client) throw new Error(msg(logicContextMessages).notConnectedSaveScript);
     assertScriptsCapability(capabilities, 'scripts.save');
     const params: ScriptsSaveParams = {
       projectID,
@@ -168,7 +170,7 @@ export function useRemoteScriptsApi({ clientRef, capabilities }: UseRemoteScript
     };
     try {
       const result = await client.call<RemoteScriptsListResult>('scripts.save', params, 30000);
-      if (clientRef.current !== client) throw new Error('连接已更换，脚本可能已保存，请到 Mac 端确认');
+      if (clientRef.current !== client) throw new Error(msg(logicContextMessages).connChangedConfirmScriptSaved);
       return result;
     } catch (err) {
       if (isRevisionConflict(err)) throw new ScriptsSaveConflictError();

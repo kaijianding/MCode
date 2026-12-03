@@ -6,6 +6,8 @@ import type {
 } from '../types/generated';
 import { useRemoteStatic } from './RemoteContext';
 import { useRemoteCall } from './useRemoteCall';
+import { msg } from '../i18n';
+import { logicContextMessages } from '../i18n/messages/logicContext';
 
 export function filesOpsSupport(methods: readonly string[] | undefined) {
   return {
@@ -21,7 +23,7 @@ type Call = <T>(method: string, params?: unknown) => Promise<T>;
 export function createRemoteFilesOpsApi(call: Call, methods: readonly string[] | undefined) {
   const supported = filesOpsSupport(methods);
   const invoke = <T>(method: keyof typeof supported, params: unknown): Promise<T> => {
-    if (!supported[method]) return Promise.reject(new Error(`宿主未声明 files.${method} 能力`));
+    if (!supported[method]) return Promise.reject(new Error(msg(logicContextMessages).hostMissingFilesMethod(method)));
     return call<T>(`files.${method}`, params);
   };
   return {

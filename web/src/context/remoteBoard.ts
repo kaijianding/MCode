@@ -1,4 +1,6 @@
 import { useCallback } from 'react';
+import { msg } from '../i18n';
+import { logicContextMessages } from '../i18n/messages/logicContext';
 import type { Dispatch, SetStateAction } from 'react';
 import type { McodeRpcClient } from '../services/rpc';
 import { RpcError } from '../services/rpc';
@@ -43,10 +45,10 @@ export function useRemoteBoardActions({
     async <T,>(resourceID: string, loadingText: string, operation: () => Promise<T>): Promise<T> => {
       const client = clientRef.current;
       if (!client || !client.isReady || connectionStateRef.current !== 'connected') {
-        throw new Error('未与 Mac 桌面端建立有效连接，操作已禁用');
+        throw new Error(msg(logicContextMessages).noValidMacConnectionDisabled);
       }
       if (isSyncingRef.current) {
-        throw new Error('正在同步最新看板状态，操作已禁用，请稍候重试');
+        throw new Error(msg(logicContextMessages).syncingBoardDisabled);
       }
       setActiveActionTaskID(resourceID);
       setActionLoadingText(loadingText);
@@ -67,13 +69,13 @@ export function useRemoteBoardActions({
 
   const requireFeature = useCallback((feature: string) => {
     if (capabilities && !capabilities.features.includes(feature)) {
-      throw new Error('当前 Mac 未声明此看板能力');
+      throw new Error(msg(logicContextMessages).hostMissingBoardFeature);
     }
   }, [capabilities]);
 
   const moveTask = useCallback(
     async (taskID: string, status: TaskStatus, expectedRevision?: number) => {
-      await runAction(taskID, '正在移动任务...', () => clientRef.current!.moveTask({
+      await runAction(taskID, msg(logicContextMessages).movingTask, () => clientRef.current!.moveTask({
         taskID,
         status,
         expectedRevision,
@@ -85,7 +87,7 @@ export function useRemoteBoardActions({
 
   const startTask = useCallback(
     async (taskID: string, expectedRevision?: number) => {
-      await runAction(taskID, '正在向 Mac 发起启动请求...', () => clientRef.current!.startTask({
+      await runAction(taskID, msg(logicContextMessages).startingTask, () => clientRef.current!.startTask({
         taskID,
         expectedRevision,
         actionID: makeActionID()
@@ -98,7 +100,7 @@ export function useRemoteBoardActions({
     async (taskID: string, decision: ReviewDecision, feedback?: string, expectedRevision?: number) => {
       await runAction(
         taskID,
-        decision === 'accept' ? '正在验收完成...' : decision === 'reject' ? '正在提交修改建议...' : '正在请求审查...',
+        decision === 'accept' ? msg(logicContextMessages).acceptingTask : decision === 'reject' ? msg(logicContextMessages).rejectingTask : msg(logicContextMessages).requestingReview,
         () => clientRef.current!.reviewTask({ taskID, decision, feedback, expectedRevision, actionID: makeActionID() })
       );
     },
@@ -109,7 +111,7 @@ export function useRemoteBoardActions({
     async (taskID: string): Promise<GetDiffResult> => {
       const client = clientRef.current;
       if (!client || !client.isReady || connectionStateRef.current !== 'connected') {
-        throw new Error('未与 Mac 桌面端建立有效连接，无法获取代码变更');
+        throw new Error(msg(logicContextMessages).noValidMacConnectionDiff);
       }
       return client.getDiff({ taskID });
     },
@@ -120,9 +122,9 @@ export function useRemoteBoardActions({
   const createTask = useCallback(async (projectID: string, title: string, notes?: string, threadID?: string) => {
     requireFeature('kanban.linking');
     if (threadID && !capabilities?.features.includes('kanban.createTaskFromThread')) {
-      throw new Error('当前 Mac 未声明“存为看板任务”能力');
+      throw new Error(msg(logicContextMessages).hostMissingCreateTaskFromThread);
     }
-    await runAction(projectID, '正在创建任务...', () => clientRef.current!.createTask({
+    await runAction(projectID, msg(logicContextMessages).creatingTask, () => clientRef.current!.createTask({
       projectID,
       title,
       notes: notes?.trim() || null,
@@ -133,7 +135,7 @@ export function useRemoteBoardActions({
 
   const createGoal = useCallback(async (projectID: string, prompt: string) => {
     requireFeature('kanban.goals');
-    await runAction(projectID, '正在创建目标...', () => clientRef.current!.createGoal({
+    await runAction(projectID, msg(logicContextMessages).creatingGoal, () => clientRef.current!.createGoal({
       projectID,
       prompt,
       actionID: makeActionID()
@@ -155,15 +157,15 @@ export function useRemoteBoardActions({
   }, [clientRef, requireFeature, runAction]);
 
   const startGoal = useCallback((goalID: string, expectedRevision: number) =>
-    mutateGoal(goalID, expectedRevision, 'goals.start', '正在启动目标...'), [mutateGoal]);
+    mutateGoal(goalID, expectedRevision, 'goals.start', msg(logicContextMessages).startingGoal), [mutateGoal]);
   const pauseGoal = useCallback((goalID: string, expectedRevision: number) =>
-    mutateGoal(goalID, expectedRevision, 'goals.pause', '正在暂停目标...'), [mutateGoal]);
+    mutateGoal(goalID, expectedRevision, 'goals.pause', msg(logicContextMessages).pausingGoal), [mutateGoal]);
   const cancelGoal = useCallback((goalID: string, expectedRevision: number) =>
-    mutateGoal(goalID, expectedRevision, 'goals.cancel', '正在取消目标...'), [mutateGoal]);
+    mutateGoal(goalID, expectedRevision, 'goals.cancel', msg(logicContextMessages).cancellingGoal), [mutateGoal]);
 
   const replanGoal = useCallback(async (goalID: string, feedback: string, expectedRevision: number) => {
     requireFeature('kanban.goals');
-    await runAction(goalID, '正在重新规划目标...', () => clientRef.current!.replanGoal({
+    await runAction(goalID, msg(logicContextMessages).replanningGoal, () => clientRef.current!.replanGoal({
       goalID,
       feedback,
       expectedRevision,
@@ -186,16 +188,16 @@ export function useRemoteBoardActions({
   }, [clientRef, requireFeature, runAction]);
 
   const retryGoalTask = useCallback((taskID: string, expectedRevision: number) =>
-    mutateGoalTask(taskID, expectedRevision, 'goals.retryTask', '正在重试任务...'), [mutateGoalTask]);
+    mutateGoalTask(taskID, expectedRevision, 'goals.retryTask', msg(logicContextMessages).retryingTask), [mutateGoalTask]);
   const skipGoalTask = useCallback((taskID: string, expectedRevision: number) =>
-    mutateGoalTask(taskID, expectedRevision, 'goals.skipTask', '正在跳过任务...'), [mutateGoalTask]);
+    mutateGoalTask(taskID, expectedRevision, 'goals.skipTask', msg(logicContextMessages).skippingTask), [mutateGoalTask]);
 
   /** 删除重试也传同一个 actionID：宿主按 actionID 做幂等，重放不会重复删除。 */
   const deleteTask = useCallback(async (
     taskID: string,
     expectedRevision: number
   ): Promise<KanbanTaskMutationResult> => {
-    return runAction(taskID, '正在删除任务...', () => {
+    return runAction(taskID, msg(logicContextMessages).deletingTask, () => {
       const params: KanbanDeleteTaskParams = { taskID, expectedRevision, actionID: makeActionID() };
       return clientRef.current!.call<KanbanTaskMutationResult>('kanban.deleteTask', params);
     });
@@ -206,7 +208,7 @@ export function useRemoteBoardActions({
     action: KanbanRescueAction,
     expectedRevision: number
   ): Promise<KanbanTaskMutationResult> => {
-    const loadingText = action === 'interrupt' ? '正在中断任务...' : '正在提醒 Agent...';
+    const loadingText = action === 'interrupt' ? msg(logicContextMessages).interruptingTask : msg(logicContextMessages).nudgingAgent;
     return runAction(taskID, loadingText, () => {
       const params: KanbanRescueTaskParams = { taskID, action, expectedRevision, actionID: makeActionID() };
       return clientRef.current!.call<KanbanTaskMutationResult>('kanban.rescueTask', params);

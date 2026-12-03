@@ -7,7 +7,8 @@ import { SheetFrame } from './components/sheet/SheetFrame';
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { RemoteProvider, useRemote } from './context/RemoteContext';
-import { LanguageProvider } from './i18n/LanguageProvider';
+import { LanguageProvider, useMessages } from './i18n/LanguageProvider';
+import { logicMessages } from './i18n/messages/logic';
 import { useEdgeSwipeBack } from './hooks/useEdgeSwipeBack';
 import { useSheetDrag } from './hooks/useSheetDrag';
 import { Header, type HomeView } from './components/Header';
@@ -60,6 +61,7 @@ function getPageBuildID(): string {
 }
 
 const AppContent: React.FC = () => {
+  const t = useMessages(logicMessages);
   const {
     board,
     connectionState,
@@ -219,12 +221,12 @@ const AppContent: React.FC = () => {
     event.preventDefault();
     if (!createKind || !createProjectID || createBusy) return;
     if (kanbanWritesBlocked) {
-      setCreateError('当前未连接或正在同步，暂时无法创建，请稍后重试');
+      setCreateError(t.cannotCreateOfflineOrSyncing);
       return;
     }
     const value = createKind === 'task' ? createTitle.trim() : createNotes.trim();
     if (!value) {
-      setCreateError(createKind === 'task' ? '请输入任务标题' : '请输入目标描述');
+      setCreateError(createKind === 'task' ? t.enterTaskTitle : t.enterGoalDescription);
       return;
     }
     setCreateBusy(true);
@@ -242,7 +244,7 @@ const AppContent: React.FC = () => {
         navigate('#/board');
       }
     } catch (error) {
-      setCreateError(error instanceof Error ? error.message : '创建失败');
+      setCreateError(error instanceof Error ? error.message : t.createFailed);
     } finally {
       setCreateBusy(false);
     }
@@ -370,8 +372,8 @@ const AppContent: React.FC = () => {
 
   const buildNotice = buildMismatch ? (
     <div className="build-mismatch" role="alert">
-      <span className="flex min-w-0 items-center gap-2"><ExclamationTriangleIcon className="h-4 w-4 shrink-0" />页面与 Mac 端版本不一致。</span>
-      <button type="button" onClick={() => window.location.reload()}>重新加载</button>
+      <span className="flex min-w-0 items-center gap-2"><ExclamationTriangleIcon className="h-4 w-4 shrink-0" />{t.buildMismatchText}</span>
+      <button type="button" onClick={() => window.location.reload()}>{t.reload}</button>
     </div>
   ) : null;
 
@@ -388,7 +390,7 @@ const AppContent: React.FC = () => {
         <button
           type="button"
           onClick={() => setAppToast(null)}
-          aria-label="关闭提示"
+          aria-label={t.dismissNotice}
           className="touch-hit-44 inline-flex items-center justify-center rounded-full p-0.5 hover:bg-mc-overlay-hover"
         >
           <XMarkIcon className="h-3.5 w-3.5" />
@@ -405,15 +407,15 @@ const AppContent: React.FC = () => {
       ? { messageID: threadJump.messageID, requestID: threadJump.requestID, nonce: threadJump.nonce }
       : null;
     const canGetThread = capabilities?.methods.includes('threads.get');
-    const openingError = canGetThread ? connectionState !== 'connected' ? '未连接到 Mac' : openThreadError : null;
+    const openingError = canGetThread ? connectionState !== 'connected' ? t.notConnectedToMac : openThreadError : null;
     const disconnected = connectionState !== 'connected';
     const reconnecting = connectionState === 'connecting' || connectionState === 'reconnecting';
     const openingStatusText = disconnected
-      ? reconnecting ? connectionMessage || '正在重连…' : canGetThread ? '未连接到 Mac' : connectionMessage || '正在打开会话…'
-      : openingError || (canGetThread ? '正在打开会话…' : connectionMessage || '正在打开会话…');
+      ? reconnecting ? connectionMessage || t.reconnecting : canGetThread ? t.notConnectedToMac : connectionMessage || t.openingChat
+      : openingError || (canGetThread ? t.openingChat : connectionMessage || t.openingChat);
     if (currentThread && (currentThread.id === route.threadID || (canGetThread && !openingError))) {
       detailPane = (
-        <LazyBoundary variant="screen" label="正在加载会话…" skeleton="thread">
+        <LazyBoundary variant="screen" label={t.loadingChat} skeleton="thread">
           <MarkdownImageProvider threadID={currentThread.id}>
             <ThreadView
               key={split ? currentThread.id : undefined}
@@ -444,23 +446,23 @@ const AppContent: React.FC = () => {
           <span>{openingStatusText}</span>
           {disconnected && (
             <button type="button" className="primary-button" disabled={reconnecting} onClick={() => reconnect()}>
-              重新连接
+              {t.reconnect}
             </button>
           )}
           {!disconnected && canGetThread && openingError && (
             <button type="button" className="primary-button" onClick={() => {
               requestedThreadIDRef.current = threadID;
               void openThreadByID(threadID);
-            }}>重试</button>
+            }}>{t.retry}</button>
           )}
-          {!split && <button type="button" className="secondary-button" onClick={() => goBack('#/')}>返回会话列表</button>}
+          {!split && <button type="button" className="secondary-button" onClick={() => goBack('#/')}>{t.backToChats}</button>}
         </div>
       );
     }
   } else if (route.kind === 'draft') {
     const project = projects.find((candidate) => candidate.id === route.projectID);
     detailPane = project ? (
-      <LazyBoundary variant="screen" label="正在加载新会话…" skeleton="thread">
+      <LazyBoundary variant="screen" label={t.loadingNewChat} skeleton="thread">
         <ThreadDraftView
           project={project}
           onBack={split ? undefined : () => goBack('#/')}
@@ -470,8 +472,8 @@ const AppContent: React.FC = () => {
     ) : (
       <div className="empty-state" role="status">
         <span className="loading-spinner" />
-        <span>{connectionMessage || '正在读取项目…'}</span>
-        {!split && <button type="button" className="secondary-button" onClick={() => goBack('#/')}>返回会话列表</button>}
+        <span>{connectionMessage || t.loadingProjects}</span>
+        {!split && <button type="button" className="secondary-button" onClick={() => goBack('#/')}>{t.backToChats}</button>}
       </div>
     );
   }
@@ -480,7 +482,7 @@ const AppContent: React.FC = () => {
   }
 
   const boardScreen = (
-    <LazyBoundary label="正在加载看板…">
+    <LazyBoundary label={t.loadingBoard}>
       <KanbanBoard
         onSelectTask={(task) => {
           setInspectedTask(task);
@@ -491,7 +493,7 @@ const AppContent: React.FC = () => {
     </LazyBoundary>
   );
   const automationsScreen = (
-    <LazyBoundary label="正在加载自动化…">
+    <LazyBoundary label={t.loadingAutomation}>
       <AutomationPanel
         projectID={selectedProjectID}
         initialAutomationID={route.kind === 'automations' ? route.automationID ?? null : null}
@@ -506,7 +508,7 @@ const AppContent: React.FC = () => {
     </LazyBoundary>
   );
   const prScreen = (
-    <LazyBoundary label="正在加载 PR…">
+    <LazyBoundary label={t.loadingPR}>
       <PRView
         initialNumber={route.kind === 'pr' ? route.number ?? null : null}
         onSelectPR={(number, options) =>
@@ -601,12 +603,12 @@ const AppContent: React.FC = () => {
         <SheetFrame onRequestClose={() => setCreateKind(null)} size="bare" cardClassName="create-sheet" cardRef={createSheetRef} labelledBy="create-thread-title">
             <div ref={createSheetHandleRef} className="sheet-handle" aria-hidden="true" />
             <div className="flex items-center justify-between gap-3">
-              <div><p className="eyebrow">新建</p><h2 id="create-thread-title" className="sheet-title">新会话</h2></div>
-              <button type="button" className="icon-button" onClick={() => setCreateKind(null)} aria-label="关闭新建会话" title="关闭"><XMarkIcon className="h-4 w-4" /></button>
+              <div><p className="eyebrow">{t.newEyebrow}</p><h2 id="create-thread-title" className="sheet-title">{t.newChatTitle}</h2></div>
+              <button type="button" className="icon-button" onClick={() => setCreateKind(null)} aria-label={t.closeNewChat} title={t.close}><XMarkIcon className="h-4 w-4" /></button>
             </div>
-            <label className="settings-label mt-4" htmlFor="app-new-thread-project">项目</label>
+            <label className="settings-label mt-4" htmlFor="app-new-thread-project">{t.projectLabel}</label>
             <select id="app-new-thread-project" value={createProjectID} onChange={(event) => setCreateProjectID(event.target.value)} className="sheet-select">
-              <option value="">选择一个项目</option>
+              <option value="">{t.selectProjectPlaceholder}</option>
               {pickableProjects(projects).map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
             </select>
             {canAddProject && (
@@ -619,7 +621,7 @@ const AppContent: React.FC = () => {
                 }}
               >
                 <PlusIcon className="h-4 w-4" />
-                <span>添加项目</span>
+                <span>{t.addProject}</span>
               </button>
             )}
             <button
@@ -632,7 +634,7 @@ const AppContent: React.FC = () => {
               }}
               disabled={!createProjectID}
             >
-              继续编辑
+              {t.continueEditing}
             </button>
           </SheetFrame>
       )}
@@ -649,7 +651,7 @@ const AppContent: React.FC = () => {
       )}
 
       {route.kind === 'task' && (inspectedTask ? (
-        <LazyBoundary label="正在加载任务详情…">
+        <LazyBoundary label={t.loadingTaskDetails}>
           <TaskDetailModal
             task={inspectedTask}
             projectName={inspectedProjectName}
@@ -670,14 +672,14 @@ const AppContent: React.FC = () => {
           }}
           size="bare"
           cardClassName="settings-sheet flex flex-col outline-none w-full max-w-full min-w-0 overflow-x-hidden"
-          ariaLabel="任务详情"
+          ariaLabel={t.taskDetailsTitle}
         >
           <div className="sheet-handle shrink-0" aria-hidden="true" />
           <div className="flex shrink-0 items-start justify-between gap-3">
             <div>
-              <p className="eyebrow">任务详情</p>
+              <p className="eyebrow">{t.taskDetailsTitle}</p>
               <h2 className="mt-1 text-headline font-bold text-foreground">
-                {!board || isSyncing ? '正在加载任务详情…' : '未找到该任务'}
+                {!board || isSyncing ? t.loadingTaskDetails : t.taskNotFound}
               </h2>
             </div>
             <button
@@ -686,8 +688,8 @@ const AppContent: React.FC = () => {
                 setInspectedTask(null);
                 goBack('#/board');
               }}
-              aria-label="关闭"
-              title="关闭"
+              aria-label={t.close}
+              title={t.close}
               className="icon-button shrink-0"
             >
               <XMarkIcon className="h-4 w-4" />
@@ -697,10 +699,10 @@ const AppContent: React.FC = () => {
             {!board || isSyncing ? (
               <>
                 <span className="loading-spinner" />
-                <p>正在同步看板任务数据，请稍候…</p>
+                <p>{t.syncingBoardTaskData}</p>
               </>
             ) : (
-              <p>该任务可能已被删除，或尚未同步到当前看板。</p>
+              <p>{t.taskDeletedOrNotSynced}</p>
             )}
             <button
               type="button"
@@ -710,13 +712,13 @@ const AppContent: React.FC = () => {
                 navigate('#/board');
               }}
             >
-              返回看板
+              {t.backToBoard}
             </button>
           </div>
         </SheetFrame>
       ))}
       {inspectedGoal && route.kind === 'goal' && (
-        <LazyBoundary label="正在加载目标详情…">
+        <LazyBoundary label={t.loadingGoalDetails}>
           <GoalDetailModal
             goal={inspectedGoal}
             projectName={board?.projects.find((project) => project.id === inspectedGoal.projectID)?.name}

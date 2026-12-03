@@ -1,6 +1,8 @@
 // 推送订阅逻辑：首页提示卡片与设置 › 此设备 › 推送通知共用。
 import { useEffect, useRef, useState } from 'react';
 import { useRemoteStatic } from '../context/RemoteContext';
+import { msg } from '../i18n';
+import { logicMessages } from '../i18n/messages/logic';
 
 export type PushPermission = 'granted' | 'denied' | 'default' | 'unsupported';
 
@@ -161,7 +163,7 @@ export function usePushSubscription(options?: UsePushSubscriptionOptions) {
       const result = await Notification.requestPermission();
       setPermission(result);
       if (result !== 'granted') {
-        setErrorMessage('通知权限未开启');
+        setErrorMessage(msg(logicMessages).notificationPermissionDenied);
         return;
       }
 
@@ -180,7 +182,7 @@ export function usePushSubscription(options?: UsePushSubscriptionOptions) {
       const auth = json.keys?.auth;
 
       if (!endpoint || !p256dh || !auth) {
-        setErrorMessage('订阅信息不完整');
+        setErrorMessage(msg(logicMessages).incompleteSubscription);
         return;
       }
 
@@ -190,7 +192,7 @@ export function usePushSubscription(options?: UsePushSubscriptionOptions) {
         window.dispatchEvent(new Event(PUSH_SUBSCRIBED_EVENT));
       }
     } catch (error) {
-      setErrorMessage(error instanceof Error ? error.message : '开启通知失败');
+      setErrorMessage(error instanceof Error ? error.message : msg(logicMessages).enableNotificationsFailed);
     } finally {
       setWorking(false);
     }

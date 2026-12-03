@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
 )
 
 // revertPreviewTimeout 是加载撤销预览的超时时间（测试中可调小）。
@@ -82,7 +83,7 @@ func (s *chatState) openRevertPreview(threadID, turnID string) {
 		}
 		st.loading = false
 		if err != nil {
-			st.err = "加载撤销预览失败: " + err.Error()
+			st.err = locale.T("miscRevertPreviewErr", "err", err.Error())
 		} else {
 			st.preview = preview
 		}
@@ -135,7 +136,7 @@ func (s *chatState) confirmRevert() {
 		}
 		st.executing = false
 		if err != nil {
-			st.err = "撤销失败: " + err.Error()
+			st.err = locale.T("miscRevertExecErr", "err", err.Error())
 			st.mu.Unlock()
 			s.invalidate()
 			return
@@ -145,7 +146,7 @@ func (s *chatState) confirmRevert() {
 		st.seq++
 		st.mu.Unlock()
 
-		s.setToast(fmt.Sprintf("已还原 %d 个文件", count))
+		s.setToast(locale.T("miscRevertDoneToast", "count", count))
 		s.mu.Lock()
 		current := s.selectedThreadID
 		s.mu.Unlock()
@@ -206,7 +207,7 @@ func renderRevertDialog(c *ui.Context, s *chatState) {
 			Children(func() {
 				// 标题行同时是弹窗的拖拽把手。
 				modalDragHandle(c, modalDragRevert, ui.Row(c.Key("modal-revert-title-row")).FillWidth().Children(func() {
-					ui.Text(c, "撤销此轮改动").
+					ui.Text(c, locale.T("miscRevertTitle")).
 						FontSize(uiFont(TypeTitle)).
 						FontWeight(600).
 						TextColor(ThemePrimaryText(c))
@@ -218,14 +219,14 @@ func renderRevertDialog(c *ui.Context, s *chatState) {
 						Gap(Space2).
 						AlignItems(ui.Center).
 						Children(func() {
-							LoadingIndicator(c, nil, "正在预览改动…", IconSM)
+							LoadingIndicator(c, nil, locale.T("miscRevertPreviewLoading"), IconSM)
 						})
 				case errText != "":
 					ui.Text(c, errText).
 						FontSize(uiFont(TypeBody)).
 						TextColor(ThemeDanger(c))
 				case preview == nil || len(preview.Files) == 0:
-					ui.Text(c, "此轮没有可撤销的文件改动").
+					ui.Text(c, locale.T("miscRevertEmpty")).
 						FontSize(uiFont(TypeBody)).
 						TextColor(ThemeSecondaryText(c))
 				default:
@@ -254,7 +255,7 @@ func renderRevertDialogActions(c *ui.Context, s *chatState, loading bool, errTex
 			case errText != "":
 				ui.Box(c.Key("modal-revert-actions-spacer")).Grow(1)
 				Button(c.Key("modal-revert-close-btn"), ButtonOpts{
-					Text:    "关闭",
+					Text:    locale.T("commonClose"),
 					Variant: ButtonSecondary,
 					OnClick: func() {
 						s.closeRevertPreview()
@@ -263,7 +264,7 @@ func renderRevertDialogActions(c *ui.Context, s *chatState, loading bool, errTex
 			case loading:
 				ui.Box(c.Key("modal-revert-actions-spacer")).Grow(1)
 				Button(c.Key("modal-revert-cancel-btn"), ButtonOpts{
-					Text:    "取消",
+					Text:    locale.T("commonCancel"),
 					Variant: ButtonSecondary,
 					OnClick: func() {
 						s.closeRevertPreview()
@@ -271,22 +272,22 @@ func renderRevertDialogActions(c *ui.Context, s *chatState, loading bool, errTex
 				})
 			default:
 				revert, kept := revertCounts(preview)
-				ui.Text(c, fmt.Sprintf("将还原 %d 个文件，保留 %d 个文件", revert, kept)).
+				ui.Text(c, locale.T("miscRevertSummary", "revert", revert, "kept", kept)).
 					FontSize(uiFont(TypeFootnote)).
 					TextColor(ThemeSecondaryText(c)).
 					Grow(1)
 
 				Button(c.Key("modal-revert-cancel-btn"), ButtonOpts{
-					Text:    "取消",
+					Text:    locale.T("commonCancel"),
 					Variant: ButtonSecondary,
 					OnClick: func() {
 						s.closeRevertPreview()
 					},
 				})
 
-				confirmText := "还原"
+				confirmText := locale.T("miscRevertConfirm")
 				if executing {
-					confirmText = "还原中…"
+					confirmText = locale.T("miscReverting")
 				}
 				Button(c.Key("modal-revert-confirm-btn"), ButtonOpts{
 					Text:     confirmText,
@@ -357,7 +358,7 @@ func renderRevertFileRow(c *ui.Context, f RevertFile) {
 					Shrink(0)
 			}
 			if f.IsKept {
-				ui.Text(c, "已保留").
+				ui.Text(c, locale.T("miscRevertKept")).
 					FontSize(uiFont(TypeCaption)).
 					TextColor(ThemeSecondaryText(c)).
 					Shrink(0)

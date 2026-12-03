@@ -9,6 +9,8 @@ import { useCallback, useMemo } from 'react';
 import type { RemoteFilesWriteParams, RemoteFilesWriteResult } from '../types/generated';
 import { RpcError } from '../services/rpc';
 import { useRemoteCall } from './useRemoteCall';
+import { msg } from '../i18n';
+import { logicContextMessages } from '../i18n/messages/logicContext';
 
 export type { RemoteFilesWriteParams, RemoteFilesWriteResult };
 
@@ -37,11 +39,11 @@ export function isFileWriteConflict(error: unknown): boolean {
 }
 
 /** 把写入失败转成给用户看的一句话；冲突、文件不存在与其它拒绝各有提示。 */
-export function filesWriteErrorText(error: unknown, fallback = '保存失败'): string {
+export function filesWriteErrorText(error: unknown, fallback = msg(logicContextMessages).filesWriteFallback): string {
   if (error instanceof RpcError) {
-    if (error.code === REMOTE_FILE_WRITE_CONFLICT_CODE) return '文件已被别处改过，请重新读取后再保存';
-    if (error.code === REMOTE_FILE_WRITE_NOT_FOUND_CODE) return '文件不存在或已被删除';
-    if (error.code === REMOTE_FILE_WRITE_REJECTED_CODE) return '这个文件不能远程保存（二进制或写入被拒绝）';
+    if (error.code === REMOTE_FILE_WRITE_CONFLICT_CODE) return msg(logicContextMessages).filesWriteConflict;
+    if (error.code === REMOTE_FILE_WRITE_NOT_FOUND_CODE) return msg(logicContextMessages).filesWriteNotFound;
+    if (error.code === REMOTE_FILE_WRITE_REJECTED_CODE) return msg(logicContextMessages).filesWriteRejected;
     if (error.message) return error.message;
   }
   if (error instanceof Error && error.message) return error.message;

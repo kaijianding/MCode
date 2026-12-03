@@ -1,11 +1,24 @@
 package main
 
 import (
+	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/egoist/mygo/i18n"
+	"mcode/internal/locale"
 )
+
+func TestMain(m *testing.M) {
+	// 界面文案固定为 zh-Hans，避免英文系统上断言中文的测试失败。
+	i18n.SetLocaleFunc(func() string { return "zh-Hans" })
+	if got := locale.T("commonCancel"); got != "取消" {
+		panic("测试语言未固定为 zh-Hans：" + got)
+	}
+	os.Exit(m.Run())
+}
 
 func TestAugmentedPath(t *testing.T) {
 	for _, tc := range []struct {

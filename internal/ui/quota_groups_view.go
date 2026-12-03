@@ -5,6 +5,7 @@ import (
 	"math"
 
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
 )
 
 type quotaGroupListOptions struct {
@@ -32,7 +33,7 @@ func quotaPercentWidth(c *ui.Context) float32 {
 // quotaStatusColWidth 按当前字体测量右列紧凑状态词宽度，确保多行与不同缩放下右对齐不截断。
 func quotaStatusColWidth(c *ui.Context) float32 {
 	var maxW float32
-	for _, sample := range []string{"12/18 重置", "4h59m 重置", "周四用尽"} {
+	for _, sample := range []string{locale.T("miscQuotaWidthSampleDate"), locale.T("miscQuotaWidthSampleDur"), locale.T("miscQuotaWidthSampleEarly")} {
 		w, _ := cachedMeasureText(c, 0, ui.Span{Text: sample, Size: uiFont(TypeCaption), Weight: 500, Features: "tnum"})
 		if w > maxW {
 			maxW = w
@@ -214,7 +215,7 @@ func renderQuotaActiveBadge(c *ui.Context, key string) {
 				Size(4, 4).
 				Radius(RadiusPill).
 				Background(ThemeAccent(c))
-			ui.Text(c, "在用").
+			ui.Text(c, locale.T("miscQuotaActiveBadge")).
 				FontSize(uiFont(TypeMicro)).
 				FontWeight(500).
 				TextColor(ThemeAccent(c)).
@@ -239,7 +240,7 @@ func quotaGroupSummaryMaxText(g trayQuotaGroupModel) string {
 		return ""
 	}
 	clamped := math.Max(0, math.Min(100, maxUsed))
-	return fmt.Sprintf("最高 %d%%", int(math.Round(clamped)))
+	return locale.T("miscQuotaMaxUsed", "pct", int(math.Round(clamped)))
 }
 
 func renderQuotaGroupList(c *ui.Context, keyPrefix string, groups []trayQuotaGroupModel, opts quotaGroupListOptions) {
@@ -495,7 +496,7 @@ func renderQuotaGroupList(c *ui.Context, keyPrefix string, groups []trayQuotaGro
 										case curWin.BalanceText != "":
 											content = curWin.BalanceText
 										case curWin.Unlimited:
-											content = "不限量"
+											content = locale.T("miscQuotaUnlimited")
 										}
 										if content != "" {
 											ui.Text(c, content).
@@ -542,9 +543,9 @@ func renderQuotaGroupList(c *ui.Context, keyPrefix string, groups []trayQuotaGro
 							}
 
 							if len(cols) > 0 {
-								statusHead := "重置"
+								statusHead := locale.T("miscQuotaColReset")
 								if hasWarnOrDanger {
-									statusHead = "状态"
+									statusHead = locale.T("miscQuotaColStatus")
 								}
 								ui.Row(c.Key(groupKey+"-col-head")).
 									FillWidth().
@@ -553,7 +554,7 @@ func renderQuotaGroupList(c *ui.Context, keyPrefix string, groups []trayQuotaGro
 									AlignItems(ui.Center).
 									Gap(colGap).
 									Children(func() {
-										ui.Text(c, "账号").
+										ui.Text(c, locale.T("miscQuotaColAccount")).
 											FontSize(uiFont(TypeCaption)).
 											FontWeight(500).
 											TextColor(ThemeTertiaryText(c)).
@@ -768,7 +769,7 @@ func renderQuotaGroupList(c *ui.Context, keyPrefix string, groups []trayQuotaGro
 												case curEx.BalanceText != "":
 													content = curEx.BalanceText
 												case curEx.Unlimited:
-													content = "不限量"
+													content = locale.T("miscQuotaUnlimited")
 												}
 												if content != "" {
 													ui.Text(c, content).
@@ -798,7 +799,7 @@ func renderQuotaGroupList(c *ui.Context, keyPrefix string, groups []trayQuotaGro
 						}
 
 						if len(g.NoReadings) > 0 {
-							discLabel := fmt.Sprintf("%d 项无读数", len(g.NoReadings))
+							discLabel := locale.T("miscQuotaNoReadings", "count", len(g.NoReadings))
 							ui.Column(c.Key(groupKey+"-disclosure")).
 								FillWidth().
 								Padding(Space0, Space4, 0, Space4).

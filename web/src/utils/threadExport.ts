@@ -7,6 +7,8 @@
 import type { RemoteMediaRef, RemoteProvider, RemoteThreadMessage, RemoteThreadSummary } from '../types/contract';
 import { isHiddenTimelineMessage, type ThreadMessage } from '../components/ThreadTimeline';
 import { providerDisplayName } from './modelLabel';
+import { msg } from '../i18n';
+import { logicUtilsMessages } from '../i18n/messages/logicUtils';
 
 /** 与桌面端 threadExportBudgetChars 一致：Markdown / HTML / 剪贴板导出的字符上限。 */
 export const THREAD_EXPORT_BUDGET_CHARS = 150_000;
@@ -18,9 +20,6 @@ const THREAD_EXPORT_TOOL_TEXT_CAP = 4000;
 const THREAD_EXPORT_THINKING_KEEP = 800;
 /** 降级等级上限：0 原样、1 截断工具输出、2 丢弃终端输出、3 工具调用折叠成计数、4 思考只保留头尾。 */
 const THREAD_EXPORT_LEVEL_MAX = 4;
-/** 超预算导出时追加在元信息后的降级说明行。 */
-const THREAD_EXPORT_DEGRADE_NOTE =
-  '> 本会话过长，导出已自动降级：工具输出截断 → 丢弃终端输出 → 工具调用折叠成计数 → 思考只保留头尾，较早回合先降级。\n';
 
 export type ThreadExportFormat = 'md' | 'html' | 'json';
 
@@ -72,7 +71,7 @@ export function threadExportFileName(title: string, ext: `.${ThreadExportFormat}
   name = name.trim();
   if (runeCount(name) > 80) name = runeHead(name, 80);
   name = name.trim();
-  if (!name) name = 'mcode-会话';
+  if (!name) name = msg(logicUtilsMessages).exportDefaultFileName;
   return name + ext;
 }
 
@@ -101,11 +100,12 @@ const parseThreadDate = (raw: string | null | undefined): Date => {
 };
 
 const roleHeading = (role: string): string => {
+  const m = msg(logicUtilsMessages);
   switch (role) {
     case 'user':
-      return '## 用户';
+      return m.exportRoleUser;
     case 'assistant':
-      return '## 助手';
+      return m.exportRoleAssistant;
     default:
       return `## ${role}`;
   }
@@ -154,32 +154,35 @@ const fenceFor = (text: string): string => {
 const detailsBlock = (text: string): string => {
   const fence = fenceFor(text);
   const body = text.endsWith('\n') ? text : `${text}\n`;
-  return `<details><summary>工具/推理</summary>\n\n${fence}\n${body}${fence}\n\n</details>`;
+  return `<details><summary>${msg(logicUtilsMessages).exportDetailsSummary}</summary>\n\n${fence}\n${body}${fence}\n\n</details>`;
 };
 
 const mediaLabel = (media: RemoteMediaRef): string => {
   if (media.name) return media.name;
   if (media.mimeType) return media.mimeType;
-  return '未命名附件';
+  return msg(logicUtilsMessages).exportUnnamedMedia;
 };
 
 const messageSection = (m: NormalizedMessage): string => {
   const parts: string[] = [roleHeading(m.role)];
   if (m.text) parts.push(shouldCollapse(m) ? detailsBlock(m.text) : m.text);
-  if (m.media.length > 0) parts.push(m.media.map((item) => `- 附件：${mediaLabel(item)}`).join('\n'));
+  if (m.media.length > 0) {
+    const t = msg(logicUtilsMessages);
+    parts.push(m.media.map((item) => t.exportMediaLine(mediaLabel(item))).join('\n'));
+  }
   return parts.join('\n\n');
 };
 
 const truncateText = (text: string, limit: number): string => {
   if (limit <= 0) return text;
   if (runeCount(text) <= limit) return text;
-  return `${runeHead(text, limit)}\n…（已截断）`;
+  return `${runeHead(text, limit)}${msg(logicUtilsMessages).exportTruncatedSuffix}`;
 };
 
 const keepHeadAndTail = (text: string, keep: number): string => {
   if (keep <= 0) return text;
   if (runeCount(text) <= 2 * keep) return text;
-  return `${runeHead(text, keep)}\n…（已省略中间内容）…\n${runeTail(text, keep)}`;
+  return `${runeHead(text, keep)}${msg(logicUtilsMessages).exportOmittedMiddle}${runeTail(text, keep)}`;
 };
 
 /**
@@ -207,12 +210,13 @@ const isEmptyMessage = (m: NormalizedMessage): boolean => m.text === '' && m.med
 
 /** 导出开头的标题与元信息，完整导出与预算版导出共用。 */
 const header = (thread: RemoteThreadSummary, exportedAt: Date, providers?: RemoteProvider[]): string => {
+  const m = msg(logicUtilsMessages);
   const meta = [
-    `- 会话 ID：${thread.id}`,
+    m.exportMetaChatId(thread.id),
     `- Provider：${providerDisplayName(providers, thread.provider)}`,
     `- Model：${thread.model ?? ''}`,
-    `- 更新时间：${formatThreadExportTime(parseThreadDate(thread.updatedAt))}`,
-    `- 导出时间：${formatThreadExportTime(exportedAt)}`
+    m.exportMetaUpdatedAt(formatThreadExportTime(parseThreadDate(thread.updatedAt))),
+    m.exportMetaExportedAt(formatThreadExportTime(exportedAt))
   ];
   return `# ${thread.title}\n\n${meta.join('\n')}\n`;
 };
@@ -311,14 +315,15 @@ export function buildThreadMarkdown(
     return { text: full.text, degraded: false };
   }
 
+  const m = msg(logicUtilsMessages);
   const normalized = full.messages;
   const levels = threadExportLevels(normalized, budget);
-  let out = header(thread, exportedAt, providers) + THREAD_EXPORT_DEGRADE_NOTE;
+  let out = header(thread, exportedAt, providers) + m.exportDegradeNote;
 
   let omitted = 0;
   const flushOmitted = (): void => {
     if (omitted === 0) return;
-    out += `\n> 已省略 ${omitted} 条工具调用记录\n`;
+    out += m.exportOmittedTools(omitted);
     omitted = 0;
   };
   for (let i = 0; i < normalized.length; i += 1) {
@@ -338,7 +343,7 @@ export function buildThreadMarkdown(
 
   if (runeCount(out) > budget) {
     // 极端情况下（正文本身就超预算）只能硬截断；预算太小时干脆不留标记。
-    let marker = '\n…（已按长度预算截断）\n';
+    let marker = m.exportBudgetMarker;
     let keep = budget - runeCount(marker);
     if (keep < 0) {
       keep = 0;
@@ -370,7 +375,7 @@ export function buildThreadHTML(
 ): ThreadExportRenderResult {
   const { text, degraded } = buildThreadMarkdown(thread, messages, exportedAt, budget, providers);
   const doc =
-    '<!DOCTYPE html>\n<html lang="zh-CN">\n<head>\n<meta charset="utf-8">\n<title>' +
+    `<!DOCTYPE html>\n<html lang="${msg(logicUtilsMessages).exportHtmlLang}">\n<head>\n<meta charset="utf-8">\n<title>` +
     `${escapeHTML(thread.title)}</title>\n</head>\n<body>\n<pre>` +
     `${escapeHTML(text)}</pre>\n</body>\n</html>\n`;
   return { text: doc, degraded };

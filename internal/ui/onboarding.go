@@ -1,11 +1,11 @@
 package mcodeui
 
 import (
-	"fmt"
 	"sync"
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
 )
 
 // onboardingUI 保存新手引导所需的状态。
@@ -58,7 +58,7 @@ func closeOnboarding(s *chatState, complete bool) {
 	if complete {
 		if err := onboardingComplete(); err != nil {
 			u.mu.Lock()
-			u.saveError = "无法保存引导状态，请重试"
+			u.saveError = locale.T("miscOnboardingSaveErr")
 			u.mu.Unlock()
 			s.invalidate()
 			return
@@ -158,7 +158,7 @@ func onboardingInstallDisabled(id string, node, npm, probing bool) bool {
 // onboardingMagpieStatus 处理新手引导中的对应流程。
 func onboardingMagpieStatus(st *SettingsState) (string, bool) {
 	if st == nil {
-		return "检查中", false
+		return locale.T("miscOnboardingChecking"), false
 	}
 	st.mu.Lock()
 	endpointsLoading := st.endpoints.loading
@@ -167,28 +167,28 @@ func onboardingMagpieStatus(st *SettingsState) (string, bool) {
 	piErr := st.piMagpie.err
 	st.mu.Unlock()
 	if (!endpointsLoading && endpointsErr != "") || (!piLoading && piErr != "") {
-		return "连接失败", false
+		return locale.T("miscOnboardingConnFailed"), false
 	}
 	connected, known := magpieConnected(st)
 	if connected {
-		return "已连接", true
+		return locale.T("miscOnboardingConnected"), true
 	}
 	if !known {
-		return "检查中", false
+		return locale.T("miscOnboardingChecking"), false
 	}
 	gateways, _ := magpieGateways(st)
 	for _, gateway := range gateways {
 		if gateway.Enabled && !gateway.HasAPIKey {
-			return "缺少 API Key", false
+			return locale.T("miscOnboardingMissingAPIKey"), false
 		}
 	}
-	return "未连接", false
+	return locale.T("miscOnboardingDisconnected"), false
 }
 
 // onboardingProviderStatus 处理新手引导中的对应流程。
 func onboardingProviderStatus(st *SettingsState, id string) providerRowStatus {
 	if st == nil {
-		return providerRowStatus{Summary: "检查中"}
+		return providerRowStatus{Summary: locale.T("miscOnboardingChecking")}
 	}
 	st.mu.Lock()
 	loaded := st.providerRows.loaded
@@ -196,13 +196,13 @@ func onboardingProviderStatus(st *SettingsState, id string) providerRowStatus {
 	loadErr := st.providerRows.loadErr
 	st.mu.Unlock()
 	if loading {
-		return providerRowStatus{Summary: "检查中"}
+		return providerRowStatus{Summary: locale.T("miscOnboardingChecking")}
 	}
 	if loadErr != "" {
-		return providerRowStatus{Summary: "检测失败"}
+		return providerRowStatus{Summary: locale.T("miscOnboardingDetectFailed")}
 	}
 	if !loaded {
-		return providerRowStatus{Summary: "检查中"}
+		return providerRowStatus{Summary: locale.T("miscOnboardingChecking")}
 	}
 	return providerStatusFor(st, id)
 }
@@ -212,7 +212,7 @@ func onboardingStatusTone(status providerRowStatus, missing bool) Tone {
 	if status.Ready {
 		return ToneSuccess
 	}
-	if status.Summary == "检测失败" || status.Summary == "连接失败" {
+	if status.Summary == locale.T("miscOnboardingDetectFailed") || status.Summary == locale.T("miscOnboardingConnFailed") {
 		return ToneDanger
 	}
 	if missing {
@@ -224,7 +224,9 @@ func onboardingStatusTone(status providerRowStatus, missing bool) Tone {
 // onboardingProviderRow 处理新手引导中的对应流程。
 func onboardingProviderRow(c *ui.Context, s *chatState, st *SettingsState, id string, index int) {
 	status := onboardingProviderStatus(st, id)
-	missing := status.Summary != "检查中" && status.Summary != "检测失败" && st != nil && providerRowNotInstalled(st, id)
+	isChecking := status.Summary == locale.T("miscOnboardingChecking") || status.Summary == locale.T("setExtChecking")
+	isDetectFailed := status.Summary == locale.T("miscOnboardingDetectFailed")
+	missing := !isChecking && !isDetectFailed && st != nil && providerRowNotInstalled(st, id)
 	u := onboardingState(s)
 	u.mu.Lock()
 	node, npm, probing := u.nodeOK, u.npmOK, u.probing
@@ -243,11 +245,11 @@ func onboardingProviderRow(c *ui.Context, s *chatState, st *SettingsState, id st
 			ui.Text(c, providerDisplayName(id)).FontSize(uiFont(TypeBody)).Grow(1)
 			onboardingBadge(c, "onboarding-status-"+id, status.Summary, onboardingStatusTone(status, missing))
 			if !status.Ready {
-				action, label := "settings", "打开设置"
+				action, label := "settings", locale.T("miscOnboardingOpenSettings")
 				if missing {
-					action, label = "install", "安装"
-				} else if id == "agy" && status.Summary != "检查中" && status.Summary != "检测失败" {
-					action, label = "login", "登录"
+					action, label = "install", locale.T("miscOnboardingInstall")
+				} else if id == "agy" && !isChecking && !isDetectFailed {
+					action, label = "login", locale.T("miscOnboardingSignIn")
 				}
 				Button(c, ButtonOpts{Key: "onboarding-action-" + id, Text: label, Variant: ButtonSecondary, Size: ControlSM, Disabled: st == nil || (action == "install" && onboardingInstallDisabled(id, node, npm, probing)), OnClick: func() {
 					if action == "settings" {
@@ -262,7 +264,7 @@ func onboardingProviderRow(c *ui.Context, s *chatState, st *SettingsState, id st
 			ui.Text(c, msg).FontSize(uiFont(TypeFootnote)).TextColor(ThemeDanger(c))
 		}
 		if missing && onboardingNeedsNode(id) && !probing && (!node || !npm) {
-			ui.Text(c, "需要先安装 Node.js：https://nodejs.org/").FontSize(uiFont(TypeCaption)).TextColor(ThemeWarning(c))
+			ui.Text(c, locale.T("miscOnboardingNeedNode")).FontSize(uiFont(TypeCaption)).TextColor(ThemeWarning(c))
 		}
 	})
 }
@@ -276,12 +278,12 @@ func onboardingMagpieRow(c *ui.Context, s *chatState, st *SettingsState, index i
 		ui.Row(c).FillWidth().Gap(Space3).AlignItems(ui.Center).Children(func() {
 			ui.Icon(c, IconNetwork()).Size(IconMD, IconMD).TextColor(ThemeSecondaryText(c))
 			ui.Text(c, "Magpie").FontSize(uiFont(TypeBody)).Grow(1)
-			tone := onboardingStatusTone(providerRowStatus{Ready: connected, Summary: status}, status == "未连接")
+			tone := onboardingStatusTone(providerRowStatus{Ready: connected, Summary: status}, status == locale.T("miscOnboardingDisconnected"))
 			onboardingBadge(c, "onboarding-magpie-status", status, tone)
 			if !connected {
 				Button(c, ButtonOpts{
 					Key:      "onboarding-action-magpie",
-					Text:     "打开设置",
+					Text:     locale.T("miscOnboardingOpenSettings"),
 					Variant:  ButtonSecondary,
 					Size:     ControlSM,
 					Disabled: st == nil,
@@ -335,7 +337,7 @@ func renderOnboardingDialog(c *ui.Context, s *chatState) {
 	ui.DialogBase(c, &open, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.Color{}.Alpha(ScrimOpacity))
 		panel.MaxWidth(width).MaxHeight(height)
-		card := applyElevation(c, ui.Column(c.Key("onboarding-card")).Label("新用户引导").Width(width).MaxHeight(height).Radius(RadiusLG).Background(ThemeWindowBg(c)).Border(Hairline, ThemeBorder(c)).Clip(), ElevDialog)
+		card := applyElevation(c, ui.Column(c.Key("onboarding-card")).Label(locale.T("miscOnboardingCardLabel")).Width(width).MaxHeight(height).Radius(RadiusLG).Background(ThemeWindowBg(c)).Border(Hairline, ThemeBorder(c)).Clip(), ElevDialog)
 		u.mu.Lock()
 		animateOpen := u.animateOpen
 		u.animateOpen = false
@@ -353,12 +355,12 @@ func renderOnboardingDialog(c *ui.Context, s *chatState) {
 		panel.Children(func() {
 			card.Children(func() {
 				ui.Row(c.Key("onboarding-header")).FillWidth().Padding(Space4, Space5, 0, Space5).AlignItems(ui.Center).Justify(ui.End).Children(func() {
-					IconButton(c, IconButtonProps{Key: "onboarding-close", Icon: IconX(), Label: "关闭", Variant: ButtonGhost, OnClick: func() { closeOnboarding(s, true) }})
+					IconButton(c, IconButtonProps{Key: "onboarding-close", Icon: IconX(), Label: locale.T("commonClose"), Variant: ButtonGhost, OnClick: func() { closeOnboarding(s, true) }})
 				})
 				ui.Scroll(c.Key("onboarding-scroll")).Grow(1).Padding(Space4, Space5).Children(func() {
 					ui.Column(c.Key("onboarding-body")).FillWidth().Gap(Space4).Children(func() {
 						renderOnboardingHero(c)
-						ui.Text(c, "欢迎使用 mcode").FontSize(uiFont(TypePageTitle)).TextColor(ThemePrimaryText(c))
+						ui.Text(c, locale.T("miscOnboardingWelcome")).FontSize(uiFont(TypePageTitle)).TextColor(ThemePrimaryText(c))
 						ui.Column(c.Key("onboarding-list")).FillWidth().Gap(Space2).Children(func() {
 							onboardingProviderRow(c, s, st, "claude", 0)
 							onboardingProviderRow(c, s, st, "codex", 1)
@@ -373,8 +375,8 @@ func renderOnboardingDialog(c *ui.Context, s *chatState) {
 				readyCount := onboardingReadyCount(st)
 				ui.Row(c.Key("onboarding-footer")).FillWidth().Gap(Space2).Padding(Space3, Space5, Space5, Space5).AlignItems(ui.Center).Children(func() {
 					ui.Box(c).Grow(1)
-					ui.Text(c, fmt.Sprintf("%d/4 就绪", readyCount)).FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c))
-					onboardingButton(c, "onboarding-start", "开始使用", true, func() { closeOnboarding(s, true) })
+					ui.Text(c, locale.T("miscOnboardingReadyCount", "count", readyCount)).FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c))
+					onboardingButton(c, "onboarding-start", locale.T("miscOnboardingGetStarted"), true, func() { closeOnboarding(s, true) })
 				})
 			})
 		})

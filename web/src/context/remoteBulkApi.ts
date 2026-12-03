@@ -13,6 +13,8 @@ import type {
   RemoteThreadsBulkUndoParams,
   RemoteThreadsBulkUndoResult
 } from '../types/generated';
+import { msg } from '../i18n';
+import { logicContextMessages } from '../i18n/messages/logicContext';
 
 interface Ref<T> {
   current: T;
@@ -25,7 +27,7 @@ interface UseRemoteBulkApiOptions {
 
 function assertBulkCapability(capabilities: RemoteCapabilityDeclaration | null, method: string) {
   if (capabilities && !capabilities.methods.includes(method)) {
-    throw new Error(`当前宿主未声明 ${method} 能力`);
+    throw new Error(msg(logicContextMessages).hostMissingMethod(method));
   }
 }
 
@@ -37,10 +39,10 @@ export function useRemoteBulkApi({ clientRef, capabilities }: UseRemoteBulkApiOp
     params: RemoteThreadsBulkPreviewParams
   ): Promise<RemoteThreadsBulkPreviewResult> => {
     const client = clientRef.current;
-    if (!client) throw new Error('未连接到 Mac 端，无法统计可整理会话');
+    if (!client) throw new Error(msg(logicContextMessages).notConnectedBulkCount);
     assertBulkCapability(capabilities, 'threads.bulk.preview');
     const result = await client.previewBulkThreads(params);
-    if (clientRef.current !== client) throw new Error('连接已更换，请重新统计可整理会话');
+    if (clientRef.current !== client) throw new Error(msg(logicContextMessages).connChangedBulkCount);
     return result;
   }, [capabilities, clientRef]);
 
@@ -48,10 +50,10 @@ export function useRemoteBulkApi({ clientRef, capabilities }: UseRemoteBulkApiOp
     params: RemoteThreadsBulkArchiveParams
   ): Promise<RemoteThreadsBulkArchiveResult> => {
     const client = clientRef.current;
-    if (!client) throw new Error('未连接到 Mac 端，无法批量归档');
+    if (!client) throw new Error(msg(logicContextMessages).notConnectedBulkArchive);
     assertBulkCapability(capabilities, 'threads.bulk.archive');
     const result = await client.archiveBulkThreads(params);
-    if (clientRef.current !== client) throw new Error('连接已更换，请到 Mac 端确认归档结果');
+    if (clientRef.current !== client) throw new Error(msg(logicContextMessages).connChangedBulkArchive);
     return result;
   }, [capabilities, clientRef]);
 
@@ -59,10 +61,10 @@ export function useRemoteBulkApi({ clientRef, capabilities }: UseRemoteBulkApiOp
     params: RemoteThreadsBulkMarkDormantParams
   ): Promise<RemoteThreadsBulkMarkDormantResult> => {
     const client = clientRef.current;
-    if (!client) throw new Error('未连接到 Mac 端，无法批量标记已休眠');
+    if (!client) throw new Error(msg(logicContextMessages).notConnectedBulkDormant);
     assertBulkCapability(capabilities, 'threads.bulk.markDormant');
     const result = await client.markDormantBulkThreads(params);
-    if (clientRef.current !== client) throw new Error('连接已更换，请到 Mac 端确认休眠结果');
+    if (clientRef.current !== client) throw new Error(msg(logicContextMessages).connChangedBulkDormant);
     return result;
   }, [capabilities, clientRef]);
 
@@ -70,10 +72,10 @@ export function useRemoteBulkApi({ clientRef, capabilities }: UseRemoteBulkApiOp
     params: RemoteThreadsBulkMarkReadParams
   ): Promise<RemoteThreadsBulkMarkReadResult> => {
     const client = clientRef.current;
-    if (!client) throw new Error('未连接到 Mac 端，无法批量标记已读');
+    if (!client) throw new Error(msg(logicContextMessages).notConnectedBulkRead);
     assertBulkCapability(capabilities, 'threads.bulk.markRead');
     const result = await client.markBulkThreadsRead(params);
-    if (clientRef.current !== client) throw new Error('连接已更换，请到 Mac 端确认已读结果');
+    if (clientRef.current !== client) throw new Error(msg(logicContextMessages).connChangedBulkRead);
     return result;
   }, [capabilities, clientRef]);
 
@@ -81,10 +83,10 @@ export function useRemoteBulkApi({ clientRef, capabilities }: UseRemoteBulkApiOp
     params: RemoteThreadsBulkUndoParams
   ): Promise<RemoteThreadsBulkUndoResult> => {
     const client = clientRef.current;
-    if (!client) throw new Error('未连接到 Mac 端，无法撤销批量整理');
+    if (!client) throw new Error(msg(logicContextMessages).notConnectedBulkUndo);
     assertBulkCapability(capabilities, 'threads.bulk.undo');
     const result = await client.undoBulkThreads(params);
-    if (clientRef.current !== client) throw new Error('连接已更换，请到 Mac 端确认撤销结果');
+    if (clientRef.current !== client) throw new Error(msg(logicContextMessages).connChangedBulkUndo);
     return result;
   }, [capabilities, clientRef]);
 

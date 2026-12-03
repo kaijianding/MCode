@@ -5,6 +5,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
 )
 
 // 统一三态确认弹窗：危险 / 安全 / 提示。
@@ -95,14 +96,14 @@ func RenderConfirmDialog(c *ui.Context, d ConfirmDialog) {
 
 	cancelText := d.CancelLabel
 	if cancelText == "" {
-		cancelText = "取消"
+		cancelText = locale.T("commonCancel")
 	}
 	confirmText := d.ConfirmLabel
 	if confirmText == "" {
 		if d.Tone == ConfirmNotice {
-			confirmText = "知道了"
+			confirmText = locale.T("miscGotIt")
 		} else {
-			confirmText = "确认"
+			confirmText = locale.T("commonConfirm")
 		}
 	}
 	confirmVariant := ButtonPrimary

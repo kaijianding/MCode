@@ -8,6 +8,8 @@
  * 桌面端按字节偏移和 rune 处理，这里一律按 Unicode 码点（Array.from）处理，预算单位与桌面端一致。
  */
 import type { RemoteThreadMessage, RemoteThreadSummary } from '../types/generated';
+import { msg } from '../i18n';
+import { logicUtilsMessages } from '../i18n/messages/logicUtils';
 
 /** 会话引用链接的协议前缀，桌面端 internal/ui/thread_mention.go:13 的 ThreadMentionScheme。 */
 export const THREAD_MENTION_SCHEME = 'mcode://thread/';
@@ -155,12 +157,13 @@ function pad2(value: number): string {
 export function formatThreadMentionDetail(updatedAt: string, now: number = Date.now()): string {
   const time = Date.parse(updatedAt);
   if (Number.isNaN(time)) return '';
+  const m = msg(logicUtilsMessages);
   const diff = now - time;
-  if (diff < 60_000) return '刚刚';
-  if (diff < 3_600_000) return `${Math.trunc(diff / 60_000)}分钟前`;
-  if (diff < 86_400_000) return `${Math.trunc(diff / 3_600_000)}小时前`;
+  if (diff < 60_000) return m.mentionJustNow;
+  if (diff < 3_600_000) return m.mentionMinutesAgo(Math.trunc(diff / 60_000));
+  if (diff < 86_400_000) return m.mentionHoursAgo(Math.trunc(diff / 3_600_000));
   const days = Math.trunc(diff / 86_400_000);
-  if (days < 7) return `${days}天前`;
+  if (days < 7) return m.mentionDaysAgo(days);
   const date = new Date(time);
   return `${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`;
 }
@@ -189,7 +192,7 @@ export function recentThreadMentionItems(
   // Array.prototype.sort 在现代引擎里是稳定排序，排序键与桌面端一致（UpdatedAt 倒序）。
   const sorted = [...matched].sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
   return sorted.slice(0, capped).map((thread) => {
-    const title = thread.title.length > 0 ? thread.title : '未命名会话';
+    const title = thread.title.length > 0 ? thread.title : msg(logicUtilsMessages).unnamedChat;
     return {
       threadID: thread.id,
       title,
@@ -376,7 +379,7 @@ export function expandDraftThreadMentions(
   const tokens: string[] = [];
   for (const mention of mentions) {
     if (mention.threadID === '') continue;
-    const title = mention.title !== '' ? mention.title : '未命名会话';
+    const title = mention.title !== '' ? mention.title : msg(logicUtilsMessages).unnamedChat;
     const key = `@${Array.from(title).map(mentionTitleRune).join('')}`;
     // 同名会话只能落成一个触发词，保留先出现的那个。
     if (map[key] !== undefined) continue;

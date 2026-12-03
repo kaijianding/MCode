@@ -13,6 +13,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
+	"mcode/internal/locale"
 )
 
 const (
@@ -466,8 +467,8 @@ func renderMermaidFallbackCodeBlock(c *ui.Context, s *chatState, b *markdown.Cod
 	ui.Column(c).AlignSelf(ui.Stretch).Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Justify(ui.End).Padding(0, 0, Space1, 0).Children(func() {
 			Button(c, ButtonOpts{
-				Text:    "预览",
-				Label:   "预览 Mermaid",
+				Text:    locale.T("miscPreview"),
+				Label:   locale.T("miscPreviewMermaid"),
 				Size:    ControlXS,
 				Variant: ButtonSecondary,
 				OnClick: func() {
@@ -521,9 +522,9 @@ func renderMermaidCodeBlock(c *ui.Context, s *chatState, b *markdown.CodeBlockVi
 				Children(func() {
 					ui.Text(c, "mermaid").FontSize(scaledFont(TypeCaption)).TextColor(ThemeSecondaryText(c)).Unselectable()
 					ui.Spacer(c)
-					toggleText, toggleLabel := "源码", "显示 Mermaid 源码"
+					toggleText, toggleLabel := locale.T("miscMermaidSource"), locale.T("miscShowMermaidSource")
 					if showSource {
-						toggleText, toggleLabel = "图表", "显示 Mermaid 图表"
+						toggleText, toggleLabel = locale.T("miscMermaidDiagram"), locale.T("miscShowMermaidDiagram")
 					}
 					Button(c.Key(cardKey+"-toggle"), ButtonOpts{
 						Text:    toggleText,
@@ -538,8 +539,8 @@ func renderMermaidCodeBlock(c *ui.Context, s *chatState, b *markdown.CodeBlockVi
 						},
 					})
 					Button(c.Key(cardKey+"-preview"), ButtonOpts{
-						Text:    "预览",
-						Label:   "预览 Mermaid",
+						Text:    locale.T("miscPreview"),
+						Label:   locale.T("miscPreviewMermaid"),
 						Size:    ControlXS,
 						Variant: ButtonSecondary,
 						OnClick: func() {
@@ -560,7 +561,7 @@ func renderMermaidCodeBlock(c *ui.Context, s *chatState, b *markdown.CodeBlockVi
 					openPreviewMermaid(s, code)
 				}).
 				Children(func() {
-					img := ui.Image(c, entry.svg).MaxWidthPercent(100).Role(ui.RoleImage).Label("Mermaid 图表")
+					img := ui.Image(c, entry.svg).MaxWidthPercent(100).Role(ui.RoleImage).Label(locale.T("miscMermaidDiagramLabel"))
 					if w, h := entry.svg.Size(); w > 0 && h > 0 {
 						img.AspectRatio(w / h)
 					}

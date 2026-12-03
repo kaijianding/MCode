@@ -1,6 +1,9 @@
 package mcodeui
 
-import "github.com/egoist/mygo/ui"
+import (
+	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
+)
 
 func LoadingIndicator(c *ui.Context, key any, text string, size float32, colors ...ui.Color) ui.Element {
 	ctx := c
@@ -22,13 +25,13 @@ func LoadingIndicator(c *ui.Context, key any, text string, size float32, colors 
 		if reduceMotion(c) {
 			dot := ui.Box(c).Size(size, size).Justify(ui.Center).AlignItems(ui.Center)
 			if text == "" {
-				dot.Label("加载中")
+				dot.Label(locale.T("miscLoadingLabel"))
 			}
 			dot.Children(func() {
 				ui.Box(c).Size(size/3, size/3).Radius(size / 6).Background(staticColor)
 			})
 		} else {
-			ui.Spinner(c).Size(size, size).TextColor(color).Label("加载中")
+			ui.Spinner(c).Size(size, size).TextColor(color).Label(locale.T("miscLoadingLabel"))
 		}
 		if text != "" {
 			ui.Text(c, text).FontSize(uiFont(TypeBody)).TextColor(ThemeSecondaryText(c))

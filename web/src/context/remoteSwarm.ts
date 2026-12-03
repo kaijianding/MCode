@@ -4,6 +4,8 @@ import { makeActionID } from './remoteGuards';
 import type { RemoteCapabilityDeclaration } from '../types/contract';
 import type { RemoteSwarmDesignChoice, RemoteSwarmMergeDiffResult } from '../types/generated';
 import type { RemoteSwarmState } from '../types/swarm';
+import { msg } from '../i18n';
+import { logicContextMessages } from '../i18n/messages/logicContext';
 
 /**
  * 校验 Mac 宿主是否声明了 threads.swarm 协作能力
@@ -326,7 +328,7 @@ export function useThreadSwarm(threadID: string | null | undefined): UseThreadSw
 
   // 读取待合并 diff：只读，不改编排状态缓存
   const getMergeDiff = useCallback(async (beeThreadID: string): Promise<RemoteSwarmMergeDiffResult> => {
-    if (!swarmSupported || !threadID) throw new Error('当前会话不支持子代理改动审查');
+    if (!swarmSupported || !threadID) throw new Error(msg(logicContextMessages).chatUnsupportedBeeReview);
     const targetLeadThreadID = stateRef.current?.isBee && stateRef.current.leadThreadID ? stateRef.current.leadThreadID : threadID;
     return getSwarmMergeDiff({ threadID: targetLeadThreadID, beeThreadID: beeThreadID });
   }, [getSwarmMergeDiff, swarmSupported, threadID]);

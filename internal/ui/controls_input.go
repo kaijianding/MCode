@@ -1,6 +1,9 @@
 package mcodeui
 
-import "github.com/egoist/mygo/ui"
+import (
+	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
+)
 
 type TextFieldProps struct {
 	Key         any
@@ -127,7 +130,7 @@ func renderTextField(c *ui.Context, p TextFieldProps, search bool) ui.Element {
 		if p.Clearable && *value != "" {
 			clearLabel := p.ClearLabel
 			if clearLabel == "" {
-				clearLabel = "清空"
+				clearLabel = locale.T("miscClear")
 			}
 			clearBtn := IconButton(ctx, IconButtonProps{
 				Key: "clear", Icon: IconX(), Label: clearLabel, Size: ControlXS,

@@ -6,6 +6,7 @@ import (
 	"sync"
 
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
 )
 
 // messageMediaReader 声明按需读取消息媒体（thumb 缩略图或 full 原图）的可选客户端接口。
@@ -138,7 +139,7 @@ func prefetchMessageMedia(services ui.Services, s *chatState, threadID, messageI
 		default:
 			src = decodeMessageMedia(mimeType, data, variant)
 			if src == nil {
-				errText = "无法解码图片"
+				errText = locale.T("miscImageDecodeErr")
 			}
 		}
 		e.mu.Lock()
@@ -159,7 +160,7 @@ func prefetchMessageMedia(services ui.Services, s *chatState, threadID, messageI
 func shortMediaError(err error) string {
 	text := strings.TrimSpace(err.Error())
 	if text == "" {
-		return "加载失败"
+		return locale.T("miscLoadFailed")
 	}
 	if len([]rune(text)) > 60 {
 		runes := []rune(text)

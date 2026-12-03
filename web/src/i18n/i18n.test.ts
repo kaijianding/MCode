@@ -22,6 +22,9 @@ import { gitMessages } from './messages/git';
 import { gitPanelsMessages } from './messages/gitPanels';
 import { headerMessages } from './messages/header';
 import { kanbanMessages } from './messages/kanban';
+import { logicMessages } from './messages/logic';
+import { logicContextMessages } from './messages/logicContext';
+import { logicUtilsMessages } from './messages/logicUtils';
 import { memoryMessages } from './messages/memory';
 import { settingsMessages } from './messages/settings';
 import { settingsSectionsMessages } from './messages/settingsSections';
@@ -65,6 +68,9 @@ const messageModules = {
   'gitPanels.ts': gitPanelsMessages,
   'header.ts': headerMessages,
   'kanban.ts': kanbanMessages,
+  'logic.ts': logicMessages,
+  'logicContext.ts': logicContextMessages,
+  'logicUtils.ts': logicUtilsMessages,
   'memory.ts': memoryMessages,
   'settings.ts': settingsMessages,
   'settingsSections.ts': settingsSectionsMessages,

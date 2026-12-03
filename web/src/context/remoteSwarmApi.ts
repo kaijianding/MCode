@@ -8,6 +8,8 @@ import type {
   RemoteThreadsSwarmFinalizeDesignParams
 } from '../types/generated';
 import type { RemoteSwarmState } from '../types/swarm';
+import { msg } from '../i18n';
+import { logicContextMessages } from '../i18n/messages/logicContext';
 
 interface Ref<T> {
   current: T;
@@ -24,9 +26,9 @@ interface UseRemoteSwarmApiOptions {
 export function useRemoteSwarmApi({ clientRef, capabilities }: UseRemoteSwarmApiOptions) {
   const getThreadSwarm = useCallback(async (threadID: string): Promise<RemoteSwarmState> => {
     const client = clientRef.current;
-    if (!client) throw new Error('未连接到 Mac 端，无法读取编排状态');
+    if (!client) throw new Error(msg(logicContextMessages).notConnectedLoadSwarmStatus);
     const result = await client.getThreadSwarm(threadID);
-    if (clientRef.current !== client) throw new Error('连接已更换，请重新确认编排状态');
+    if (clientRef.current !== client) throw new Error(msg(logicContextMessages).connChangedConfirmSwarmStatus);
     return result;
   }, [clientRef]);
 
@@ -36,9 +38,9 @@ export function useRemoteSwarmApi({ clientRef, capabilities }: UseRemoteSwarmApi
     actionID: string;
   }): Promise<RemoteSwarmState> => {
     const client = clientRef.current;
-    if (!client) throw new Error('未连接到 Mac 端，无法更新编排设置');
+    if (!client) throw new Error(msg(logicContextMessages).notConnectedUpdateSwarmSettings);
     const result = await client.setThreadSwarm(params);
-    if (clientRef.current !== client) throw new Error('连接已更换，请重新确认编排设置');
+    if (clientRef.current !== client) throw new Error(msg(logicContextMessages).connChangedConfirmSwarmSettings);
     return result;
   }, [clientRef]);
 
@@ -48,9 +50,9 @@ export function useRemoteSwarmApi({ clientRef, capabilities }: UseRemoteSwarmApi
     actionID: string;
   }): Promise<RemoteSwarmState> => {
     const client = clientRef.current;
-    if (!client) throw new Error('未连接到 Mac 端，无法停止子代理');
+    if (!client) throw new Error(msg(logicContextMessages).notConnectedStopBee);
     const result = await client.stopSwarmBee(params);
-    if (clientRef.current !== client) throw new Error('连接已更换，请重新确认停止结果');
+    if (clientRef.current !== client) throw new Error(msg(logicContextMessages).connChangedConfirmStopResult);
     return result;
   }, [clientRef]);
 
@@ -59,12 +61,12 @@ export function useRemoteSwarmApi({ clientRef, capabilities }: UseRemoteSwarmApi
     actionID: string;
   }): Promise<RemoteSwarmState> => {
     const client = clientRef.current;
-    if (!client) throw new Error('未连接到 Mac 端，无法停止全部子代理');
+    if (!client) throw new Error(msg(logicContextMessages).notConnectedStopAllBees);
     if (capabilities && !capabilities.methods.includes('threads.swarm.stopAll')) {
-      throw new Error('当前宿主未声明 threads.swarm.stopAll 能力');
+      throw new Error(msg(logicContextMessages).hostMissingStopAllBees);
     }
     const result = await client.stopAllSwarmBees(params);
-    if (clientRef.current !== client) throw new Error('连接已更换，请重新确认停止结果');
+    if (clientRef.current !== client) throw new Error(msg(logicContextMessages).connChangedConfirmStopResult);
     return result;
   }, [capabilities, clientRef]);
 
@@ -73,23 +75,23 @@ export function useRemoteSwarmApi({ clientRef, capabilities }: UseRemoteSwarmApi
     actionID: string;
   }): Promise<RemoteSwarmState> => {
     const client = clientRef.current;
-    if (!client) throw new Error('未连接到 Mac 端，无法清除已完成的子代理');
+    if (!client) throw new Error(msg(logicContextMessages).notConnectedClearFinishedBees);
     if (capabilities && !capabilities.methods.includes('threads.swarm.clearFinished')) {
-      throw new Error('当前宿主未声明 threads.swarm.clearFinished 能力');
+      throw new Error(msg(logicContextMessages).hostMissingClearFinishedBees);
     }
     const result = await client.clearFinishedSwarmBees(params);
-    if (clientRef.current !== client) throw new Error('连接已更换，请重新确认清除结果');
+    if (clientRef.current !== client) throw new Error(msg(logicContextMessages).connChangedConfirmClearResult);
     return result;
   }, [capabilities, clientRef]);
 
   const getSwarmTiers = useCallback(async (): Promise<RemoteSwarmTiersResult> => {
     const client = clientRef.current;
-    if (!client) throw new Error('未连接到 Mac 端，无法读取子代理档位');
+    if (!client) throw new Error(msg(logicContextMessages).notConnectedLoadBeeTiers);
     if (capabilities && !capabilities.methods.includes('swarm.tiers.get')) {
-      throw new Error('当前宿主未声明 swarm.tiers.get 能力');
+      throw new Error(msg(logicContextMessages).hostMissingBeeTiersGet);
     }
     const result = await client.getSwarmTiers();
-    if (clientRef.current !== client) throw new Error('连接已更换，请重新读取子代理档位');
+    if (clientRef.current !== client) throw new Error(msg(logicContextMessages).connChangedReloadBeeTiers);
     return result;
   }, [capabilities, clientRef]);
 
@@ -98,12 +100,12 @@ export function useRemoteSwarmApi({ clientRef, capabilities }: UseRemoteSwarmApi
     actionID: string;
   }): Promise<RemoteSwarmTiersResult> => {
     const client = clientRef.current;
-    if (!client) throw new Error('未连接到 Mac 端，无法保存子代理档位');
+    if (!client) throw new Error(msg(logicContextMessages).notConnectedSaveBeeTiers);
     if (capabilities && !capabilities.methods.includes('swarm.tiers.set')) {
-      throw new Error('当前宿主未声明 swarm.tiers.set 能力');
+      throw new Error(msg(logicContextMessages).hostMissingBeeTiersSet);
     }
     const result = await client.setSwarmTiers(params);
-    if (clientRef.current !== client) throw new Error('连接已更换，请重新确认子代理档位');
+    if (clientRef.current !== client) throw new Error(msg(logicContextMessages).connChangedConfirmBeeTiers);
     return result;
   }, [capabilities, clientRef]);
 
@@ -115,12 +117,12 @@ export function useRemoteSwarmApi({ clientRef, capabilities }: UseRemoteSwarmApi
     actionID: string;
   }): Promise<RemoteSwarmState> => {
     const client = clientRef.current;
-    if (!client) throw new Error('未连接到 Mac 端，无法转交子代理提问');
+    if (!client) throw new Error(msg(logicContextMessages).notConnectedForwardQuestion);
     if (capabilities && !capabilities.methods.includes('threads.swarm.forwardQuestion')) {
-      throw new Error('当前宿主未声明 threads.swarm.forwardQuestion 能力');
+      throw new Error(msg(logicContextMessages).hostMissingForwardQuestion);
     }
     const result = await client.forwardSwarmQuestion(params);
-    if (clientRef.current !== client) throw new Error('连接已更换，请重新确认转交结果');
+    if (clientRef.current !== client) throw new Error(msg(logicContextMessages).connChangedConfirmForwardQuestion);
     return result;
   }, [capabilities, clientRef]);
 
@@ -130,12 +132,12 @@ export function useRemoteSwarmApi({ clientRef, capabilities }: UseRemoteSwarmApi
     beeThreadID: string;
   }): Promise<RemoteSwarmMergeDiffResult> => {
     const client = clientRef.current;
-    if (!client) throw new Error('未连接到 Mac 端，无法读取待合并改动');
+    if (!client) throw new Error(msg(logicContextMessages).notConnectedLoadMergeDiff);
     if (capabilities && !capabilities.methods.includes('threads.swarm.mergeDiff')) {
-      throw new Error('当前宿主未声明 threads.swarm.mergeDiff 能力');
+      throw new Error(msg(logicContextMessages).hostMissingMergeDiff);
     }
     const result = await client.getSwarmMergeDiff(params);
-    if (clientRef.current !== client) throw new Error('连接已更换，请重新读取待合并改动');
+    if (clientRef.current !== client) throw new Error(msg(logicContextMessages).connChangedReloadMergeDiff);
     return result;
   }, [capabilities, clientRef]);
 
@@ -146,36 +148,36 @@ export function useRemoteSwarmApi({ clientRef, capabilities }: UseRemoteSwarmApi
     actionID: string;
   }): Promise<RemoteSwarmState> => {
     const client = clientRef.current;
-    if (!client) throw new Error('未连接到 Mac 端，无法批准合并');
+    if (!client) throw new Error(msg(logicContextMessages).notConnectedApproveMerge);
     if (capabilities && !capabilities.methods.includes('threads.swarm.approveMerge')) {
-      throw new Error('当前宿主未声明 threads.swarm.approveMerge 能力');
+      throw new Error(msg(logicContextMessages).hostMissingApproveMerge);
     }
     const result = await client.approveSwarmMerge(params);
-    if (clientRef.current !== client) throw new Error('连接已更换，请重新确认合并结果');
+    if (clientRef.current !== client) throw new Error(msg(logicContextMessages).connChangedConfirmMergeResult);
     return result;
   }, [capabilities, clientRef]);
 
   /** 打开会话工作区文件（如设计稿）的临时同源预览地址。 */
   const openThreadPreview = useCallback(async (threadID: string, path: string): Promise<string> => {
     const client = clientRef.current;
-    if (!client) throw new Error('未连接到 Mac 端，无法打开设计稿预览');
+    if (!client) throw new Error(msg(logicContextMessages).notConnectedOpenPreview);
     if (capabilities && !capabilities.methods.includes('threads.preview.open')) {
-      throw new Error('当前宿主未声明 threads.preview.open 能力');
+      throw new Error(msg(logicContextMessages).hostMissingOpenPreview);
     }
     const result = await client.openThreadPreview({ threadID, path });
-    if (clientRef.current !== client) throw new Error('连接已更换，请重新打开设计稿预览');
+    if (clientRef.current !== client) throw new Error(msg(logicContextMessages).connChangedReopenPreview);
     return result.url;
   }, [capabilities, clientRef]);
 
   /** 设计档位子代理定稿；返回最新编排状态。 */
   const finalizeDesign = useCallback(async (params: RemoteThreadsSwarmFinalizeDesignParams): Promise<RemoteSwarmState> => {
     const client = clientRef.current;
-    if (!client) throw new Error('未连接到 Mac 端，无法定稿');
+    if (!client) throw new Error(msg(logicContextMessages).notConnectedFinalizeDesign);
     if (capabilities && !capabilities.methods.includes('threads.swarm.finalizeDesign')) {
-      throw new Error('当前宿主未声明 threads.swarm.finalizeDesign 能力');
+      throw new Error(msg(logicContextMessages).hostMissingFinalizeDesign);
     }
     const result = await client.finalizeSwarmDesign(params);
-    if (clientRef.current !== client) throw new Error('连接已更换，请重新确认定稿结果');
+    if (clientRef.current !== client) throw new Error(msg(logicContextMessages).connChangedConfirmFinalizeResult);
     return result;
   }, [capabilities, clientRef]);
 
@@ -186,12 +188,12 @@ export function useRemoteSwarmApi({ clientRef, capabilities }: UseRemoteSwarmApi
     actionID: string;
   }): Promise<RemoteSwarmState> => {
     const client = clientRef.current;
-    if (!client) throw new Error('未连接到 Mac 端，无法放弃子代理改动');
+    if (!client) throw new Error(msg(logicContextMessages).notConnectedDiscardMerge);
     if (capabilities && !capabilities.methods.includes('threads.swarm.discardMerge')) {
-      throw new Error('当前宿主未声明 threads.swarm.discardMerge 能力');
+      throw new Error(msg(logicContextMessages).hostMissingDiscardMerge);
     }
     const result = await client.discardSwarmMerge(params);
-    if (clientRef.current !== client) throw new Error('连接已更换，请重新确认放弃结果');
+    if (clientRef.current !== client) throw new Error(msg(logicContextMessages).connChangedConfirmDiscardResult);
     return result;
   }, [capabilities, clientRef]);
 

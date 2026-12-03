@@ -13,6 +13,8 @@ import type {
   RemoteProjectSummary
 } from '../types/generated';
 import type { UseRemoteCallResult } from './useRemoteCall';
+import { msg } from '../i18n';
+import { logicContextMessages } from '../i18n/messages/logicContext';
 
 export type {
   RemoteProjectExtAddParams,
@@ -60,7 +62,7 @@ export async function addProject(call: RemoteCaller, path: string): Promise<Remo
   });
   const project = result?.project;
   if (!project || typeof project.id !== 'string' || project.id === '') {
-    throw new Error('添加项目失败：宿主未返回项目信息');
+    throw new Error(msg(logicContextMessages).addProjectMissingInfo);
   }
   return project;
 }
@@ -81,7 +83,7 @@ export async function validateProjectPath(
     throw toError(err);
   });
   if (!result || typeof result.ok !== 'boolean') {
-    throw new Error('校验路径失败：宿主返回格式不正确');
+    throw new Error(msg(logicContextMessages).validatePathInvalidFormat);
   }
   return {
     ok: result.ok,
@@ -113,7 +115,7 @@ export async function cloneProject(
   });
   const project = result?.project;
   if (!project || typeof project.id !== 'string' || project.id === '') {
-    throw new Error('克隆项目失败：宿主未返回项目信息');
+    throw new Error(msg(logicContextMessages).cloneProjectMissingInfo);
   }
   return project;
 }
@@ -137,7 +139,7 @@ export async function listDir(
     }
   );
   if (!result || typeof result.path !== 'string' || !Array.isArray(result.entries)) {
-    throw new Error('读取目录失败：宿主返回格式不正确');
+    throw new Error(msg(logicContextMessages).readDirectoryInvalidFormat);
   }
   return {
     path: result.path,

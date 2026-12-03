@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
 )
 
 // 现有胶囊迁移对照：
@@ -110,7 +111,7 @@ func Capsule(c *ui.Context, p CapsuleProps) ui.Element {
 		}
 		ui.Text(c, p.Text).FontSize(uiFont(font)).TextColor(fg).SingleLine()
 		if p.Dismissible {
-			close := ui.ButtonBase(c).Label("关闭 "+p.Text).
+			close := ui.ButtonBase(c).Label(locale.T("miscDismissChipLabel", "text", p.Text)).
 				Size(ControlSM, ControlSM).Radius(RadiusPill).OnClick(p.OnDismiss)
 			if close.Hovered() {
 				close.Background(ThemeOverlayHover(c))

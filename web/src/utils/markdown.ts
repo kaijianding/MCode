@@ -5,6 +5,8 @@
 // 水平分割线、GFM 表格、嵌套列表，以及行内代码、粗体、斜体、删除线与链接。
 
 import { isThreadMentionHref } from './threadMention';
+import { msg } from '../i18n';
+import { logicUtilsMessages } from '../i18n/messages/logicUtils';
 
 /** 行内 token：纯文本 */
 export interface MarkdownInlineText {
@@ -655,7 +657,7 @@ function toSwarmEntry(item: unknown): SwarmEntryParsed {
   const readOnlyRaw = itemObj.readOnly ?? itemObj.read_only;
   return {
     name: pick('name') ?? pick('head'),
-    task: pick('task') ?? pick('title') ?? pick('prompt') ?? '子任务',
+    task: pick('task') ?? pick('title') ?? pick('prompt') ?? msg(logicUtilsMessages).swarmFallbackTask,
     tier,
     readOnly: typeof readOnlyRaw === 'boolean' ? readOnlyRaw : tier?.toLowerCase() === 'read'
   };
