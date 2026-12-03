@@ -2,17 +2,15 @@
 // Web 版只保留远程端需要的设置。
 // 这里只放纯数据与纯函数，不依赖 SettingsForm，保证设置表单仍然可以懒加载。
 
+import type { Lang } from '../../i18n';
+import { settingsMessages } from '../../i18n/messages/settings';
+
 export type SettingsGroupID = 'ai' | 'app';
 
 export interface SettingsGroupDef {
   id: SettingsGroupID;
   title: string;
 }
-
-export const SETTINGS_GROUPS: SettingsGroupDef[] = [
-  { id: 'ai', title: '智能体' },
-  { id: 'app', title: '应用' }
-];
 
 // 导航图标：这里只存语义名，真实图标在 SettingsShell 里按名字映射到 Icons.tsx，
 // 保证本文件仍然只有纯数据与纯函数（不引入 React 组件）。
@@ -33,92 +31,6 @@ export interface SettingsPageDef {
   keywords: string[];
 }
 
-export const SETTINGS_PAGES: SettingsPageDef[] = [
-  {
-    id: 'conversation',
-    title: '会话',
-    group: 'ai',
-    icon: 'message',
-    keywords: [
-      'conversation', 'session', 'chat', 'thread', 'reasoning', 'thinking',
-      'compact', 'concise', 'concise-replies', 'verbose', 'comments', 'replies',
-      'queue', 'insert', 'finish', 'finished', 'done', 'dormant',
-      'permissions', 'permission', 'mode', 'approval', 'archived', 'restore',
-      '会话', '对话', '思考', '排队', '压缩', '限额', '完成',
-      '权限', '档位', '审批', '归档', '恢复', '休眠'
-    ]
-  },
-  {
-    id: 'swarm',
-    title: '编排',
-    group: 'ai',
-    icon: 'layout',
-    keywords: [
-      'swarm', 'hydra', 'bees', 'heads', 'subagents', 'sub-agents', 'agents', 'team',
-      'orchestrator', 'worker', 'pair', 'pairs', 'parallel', 'delegate', 'queue',
-      '规划', '并行', '编排', '主代理', '子代理'
-    ]
-  },
-  {
-    id: 'steward',
-    title: '总管',
-    group: 'ai',
-    icon: 'star',
-    keywords: [
-      'steward', 'watchdog', 'triage', 'escalate', 'dispatcher', 'follow-up',
-      'stalled', 'pending', 'quiet',
-      '默默', '总管', '值守', '待处理', '分诊', '跟进者', '总调度', '安静时段', '免打扰'
-    ]
-  },
-  {
-    id: 'nowledge',
-    title: '记忆',
-    group: 'ai',
-    icon: 'document',
-    keywords: ['nowledge', 'nmem', 'memory', 'working memory', 'threads', 'sync', '记忆', '上下文']
-  },
-  {
-    id: 'skills',
-    title: '技能',
-    group: 'ai',
-    icon: 'document',
-    keywords: ['skills', 'agent', '技能', '扩展']
-  },
-  {
-    id: 'appearance',
-    title: '外观',
-    group: 'app',
-    icon: 'sun',
-    keywords: [
-      'appearance', 'theme', 'transparency', 'transparent', 'opacity', 'glass',
-      'dark', 'light', 'accent', 'tint', 'catppuccin', 'dracula', 'tokyo', 'nord',
-      'gruvbox', 'solarized', 'github', 'claude', 'codex', 'cursor', 'matrix',
-      'text', 'size', 'font', 'zoom', 'wallpaper', 'sidebar', 'performance', 'gpu',
-      '主题', '深色', '浅色', '文字大小', '字号'
-    ]
-  },
-  {
-    id: 'device',
-    title: '此设备',
-    group: 'app',
-    icon: 'desktop',
-    keywords: [
-      'device', 'devices', 'pair', 'pairing', 'remote', 'entry', 'lan',
-      '设备', '配对', '连接', '入口', '二维码', '重命名', '撤销'
-    ]
-  },
-  {
-    id: 'about',
-    title: '关于',
-    group: 'app',
-    icon: 'document',
-    keywords: [
-      'about', 'version', 'build', 'schema', 'appversion', 'webbuildid',
-      '关于', '版本', '版本号', '构建', '构建号', '协议', '协议版本'
-    ]
-  }
-];
-
 export interface SettingsItemDef {
   id: string;
   page: string;
@@ -131,41 +43,171 @@ export interface SettingsItemDef {
   webOnly?: boolean;
 }
 
-export const SETTINGS_ITEMS: SettingsItemDef[] = [
-  { id: 'row-compact-suggest-percent', page: 'conversation', section: '上下文压缩', title: '建议压缩比例', settingsKey: 'session.compact_suggest_percent' },
-  { id: 'row-compact-suggest-max', page: 'conversation', section: '上下文压缩', title: '建议压缩上限', settingsKey: 'session.compact_suggest_max_k' },
-  { id: 'row-git-auto-fetch', page: 'conversation', section: '版本控制', title: '自动抓取', aliases: ['git', 'fetch'], settingsKey: 'source_control.auto_fetch' },
-  { id: 'row-webhook-url', page: 'device', section: '通知', title: 'Webhook', settingsKey: 'notifications.webhook_url' },
-  { id: 'skills-list', page: 'skills', section: '技能', title: '已安装技能', aliases: ['Agent', '摘要', '扩展'], webOnly: true },
+type SettingsMsg = (typeof settingsMessages)['zh-Hans'];
+type StringKey = {
+  [K in keyof SettingsMsg]: SettingsMsg[K] extends string ? K : never;
+}[keyof SettingsMsg];
+
+function otherLang(lang: Lang): Lang {
+  return lang === 'zh-Hans' ? 'en' : 'zh-Hans';
+}
+
+function uniqueStrings(values: readonly string[]): string[] {
+  return Array.from(new Set(values));
+}
+
+function bilingualKeywords(titleKey: StringKey, extra: readonly string[]): string[] {
+  return uniqueStrings([
+    settingsMessages['zh-Hans'][titleKey],
+    settingsMessages.en[titleKey],
+    ...extra
+  ]);
+}
+
+export function getSettingsGroups(lang: Lang = 'zh-Hans'): SettingsGroupDef[] {
+  const m = settingsMessages[lang];
+  return [
+    { id: 'ai', title: m.groupAgent },
+    { id: 'app', title: m.groupApp }
+  ];
+}
+
+export function getSettingsPages(lang: Lang = 'zh-Hans'): SettingsPageDef[] {
+  const m = settingsMessages[lang];
+  return [
+    {
+      id: 'conversation',
+      title: m.pageConversation,
+      group: 'ai',
+      icon: 'message',
+      keywords: bilingualKeywords('pageConversation', [
+        'conversation', 'session', 'chat', 'thread', 'reasoning', 'thinking',
+        'compact', 'concise', 'concise-replies', 'verbose', 'comments', 'replies',
+        'queue', 'insert', 'finish', 'finished', 'done', 'dormant',
+        'permissions', 'permission', 'mode', 'approval', 'archived', 'restore',
+        '对话', '思考', '排队', '压缩', '限额', '完成',
+        '权限', '档位', '审批', '归档', '恢复', '休眠'
+      ])
+    },
+    {
+      id: 'swarm',
+      title: m.pageSwarm,
+      group: 'ai',
+      icon: 'layout',
+      keywords: bilingualKeywords('pageSwarm', [
+        'swarm', 'hydra', 'bees', 'heads', 'subagents', 'sub-agents', 'agents', 'team',
+        'orchestrator', 'worker', 'pair', 'pairs', 'parallel', 'delegate', 'queue',
+        '规划', '并行', '编排', '主代理', '子代理'
+      ])
+    },
+    {
+      id: 'steward',
+      title: m.pageSteward,
+      group: 'ai',
+      icon: 'star',
+      keywords: bilingualKeywords('pageSteward', [
+        'steward', 'watchdog', 'triage', 'escalate', 'dispatcher', 'follow-up',
+        'stalled', 'pending', 'quiet',
+        '默默', '总管', '值守', '待处理', '分诊', '跟进者', '总调度', '安静时段', '免打扰'
+      ])
+    },
+    {
+      id: 'nowledge',
+      title: m.pageMemory,
+      group: 'ai',
+      icon: 'document',
+      keywords: bilingualKeywords('pageMemory', [
+        'nowledge', 'nmem', 'memory', 'working memory', 'threads', 'sync', '上下文'
+      ])
+    },
+    {
+      id: 'skills',
+      title: m.pageSkills,
+      group: 'ai',
+      icon: 'document',
+      keywords: bilingualKeywords('pageSkills', ['skills', 'agent', '扩展'])
+    },
+    {
+      id: 'appearance',
+      title: m.pageAppearance,
+      group: 'app',
+      icon: 'sun',
+      keywords: bilingualKeywords('pageAppearance', [
+        'appearance', 'theme', 'language', 'transparency', 'transparent', 'opacity', 'glass',
+        'dark', 'light', 'accent', 'tint', 'catppuccin', 'dracula', 'tokyo', 'nord',
+        'gruvbox', 'solarized', 'github', 'claude', 'codex', 'cursor', 'matrix',
+        'text', 'size', 'font', 'zoom', 'wallpaper', 'sidebar', 'performance', 'gpu',
+        '主题', '语言', '深色', '浅色', '文字大小', '字号'
+      ])
+    },
+    {
+      id: 'device',
+      title: m.pageDevice,
+      group: 'app',
+      icon: 'desktop',
+      keywords: bilingualKeywords('pageDevice', [
+        'device', 'devices', 'pair', 'pairing', 'remote', 'entry', 'lan',
+        '设备', '配对', '连接', '入口', '二维码', '重命名', '撤销'
+      ])
+    },
+    {
+      id: 'about',
+      title: m.pageAbout,
+      group: 'app',
+      icon: 'document',
+      keywords: bilingualKeywords('pageAbout', [
+        'about', 'version', 'build', 'schema', 'appversion', 'webbuildid',
+        '版本', '版本号', '构建', '构建号', '协议', '协议版本'
+      ])
+    }
+  ];
+}
+
+interface SettingsItemSpec {
+  id: string;
+  page: string;
+  sectionKey: StringKey;
+  titleKey: StringKey;
+  aliases?: string[];
+  settingsKey?: string;
+  webOnly?: boolean;
+}
+
+const SETTINGS_ITEM_SPECS: readonly SettingsItemSpec[] = [
+  { id: 'row-compact-suggest-percent', page: 'conversation', sectionKey: 'sectionContextCompact', titleKey: 'compactSuggestPercent', settingsKey: 'session.compact_suggest_percent' },
+  { id: 'row-compact-suggest-max', page: 'conversation', sectionKey: 'sectionContextCompact', titleKey: 'compactSuggestMax', settingsKey: 'session.compact_suggest_max_k' },
+  { id: 'row-git-auto-fetch', page: 'conversation', sectionKey: 'sectionSourceControl', titleKey: 'gitAutoFetch', aliases: ['git', 'fetch'], settingsKey: 'source_control.auto_fetch' },
+  { id: 'row-webhook-url', page: 'device', sectionKey: 'sectionNotifications', titleKey: 'webhookUrl', settingsKey: 'notifications.webhook_url' },
+  { id: 'skills-list', page: 'skills', sectionKey: 'sectionSkills', titleKey: 'installedSkills', aliases: ['Agent', '摘要', '扩展', 'summary', 'extensions'], webOnly: true },
   // ---- 会话：回复 ----
   {
     id: 'row-auto-collapse-reasoning',
     page: 'conversation',
-    section: '回复',
-    title: '自动折叠思考过程',
-    aliases: ['折叠', '思考'],
+    sectionKey: 'sectionReply',
+    titleKey: 'autoCollapseReasoning',
+    aliases: ['折叠', '思考', 'collapse', 'thinking'],
     settingsKey: 'session.auto_collapse_reasoning'
   },
   {
     id: 'row-pin-sent-message',
     page: 'conversation',
-    section: '回复',
-    title: '发送后置顶消息',
-    aliases: ['置顶', '锚定', '滚动'],
+    sectionKey: 'sectionReply',
+    titleKey: 'pinSentMessage',
+    aliases: ['置顶', '锚定', '滚动', 'pin', 'scroll'],
     settingsKey: 'session.pin_sent_message'
   },
   {
     id: 'row-concise-replies',
     page: 'conversation',
-    section: '回复',
-    title: '简洁 AI 回复',
+    sectionKey: 'sectionReply',
+    titleKey: 'conciseReplies',
     settingsKey: 'session.concise_replies_enabled'
   },
   {
     id: 'row-reply-language',
     page: 'conversation',
-    section: '回复',
-    title: 'AI 回复语言',
+    sectionKey: 'sectionReply',
+    titleKey: 'replyLanguage',
     aliases: ['语言', '中文', '英文', 'language', 'English'],
     settingsKey: 'session.reply_language'
   },
@@ -173,26 +215,26 @@ export const SETTINGS_ITEMS: SettingsItemDef[] = [
   {
     id: 'row-mode',
     page: 'conversation',
-    section: '权限',
-    title: '新会话默认权限档位',
-    aliases: ['权限', '只读', '审批'],
+    sectionKey: 'sectionPermissions',
+    titleKey: 'defaultPermissionMode',
+    aliases: ['权限', '只读', '审批', 'permission', 'readonly', 'approval'],
     settingsKey: 'permissions.mode'
   },
   {
     id: 'block-always-allowed',
     page: 'conversation',
-    section: '权限',
-    title: '始终允许的操作',
-    aliases: ['权限', '允许'],
+    sectionKey: 'sectionPermissions',
+    titleKey: 'alwaysAllowed',
+    aliases: ['权限', '允许', 'permission', 'allow'],
     webOnly: true
   },
   // ---- 会话：归档 ----
   {
     id: 'row-auto-dormant-days',
     page: 'conversation',
-    section: '归档',
-    title: '无消息多少天后自动休眠',
-    aliases: ['休眠', '归档'],
+    sectionKey: 'sectionArchive',
+    titleKey: 'autoDormantDays',
+    aliases: ['休眠', '归档', 'dormant', 'archive'],
     settingsKey: 'archive.sidebar_auto_dormant_days'
   },
 
@@ -200,66 +242,66 @@ export const SETTINGS_ITEMS: SettingsItemDef[] = [
   {
     id: 'row-swarm-enabled',
     page: 'swarm',
-    section: '编排',
-    title: '启用编排',
-    aliases: ['子代理', 'swarm', '编排'],
+    sectionKey: 'sectionSwarm',
+    titleKey: 'swarmEnabled',
+    aliases: ['子代理', 'swarm', '编排', 'bee'],
     settingsKey: 'orchestration.enabled'
   },
   {
     id: 'row-swarm-max-bees',
     page: 'swarm',
-    section: '编排',
-    title: '并发上限',
-    aliases: ['子代理', '并发'],
+    sectionKey: 'sectionSwarm',
+    titleKey: 'swarmMaxBees',
+    aliases: ['子代理', '并发', 'bee', 'concurrency'],
     settingsKey: 'orchestration.max_bees'
   },
   {
     id: 'row-swarm-auto-delegate',
     page: 'swarm',
-    section: '编排',
-    title: '自动委托',
-    aliases: ['委托', '分派'],
+    sectionKey: 'sectionSwarm',
+    titleKey: 'swarmAutoDelegate',
+    aliases: ['委托', '分派', 'delegate'],
     settingsKey: 'orchestration.auto_delegate'
   },
   {
     id: 'row-swarm-lead-plans-only',
     page: 'swarm',
-    section: '编排',
-    title: '主代理只规划',
-    aliases: ['主代理'],
+    sectionKey: 'sectionSwarm',
+    titleKey: 'swarmLeadPlansOnly',
+    aliases: ['主代理', 'lead', 'plans'],
     settingsKey: 'orchestration.lead_plans_only'
   },
   {
     id: 'block-swarm-tiers',
     page: 'swarm',
-    section: '编排',
-    title: '子代理档位',
-    aliases: ['档位', '只读模式', '白名单'],
+    sectionKey: 'sectionSwarm',
+    titleKey: 'swarmTiers',
+    aliases: ['档位', '只读模式', '白名单', 'tier', 'readonly'],
     webOnly: true
   },
   // ---- 编排：完成后 ----
   {
     id: 'row-swarm-review-bees',
     page: 'swarm',
-    section: '完成后',
-    title: '合并前审查',
-    aliases: ['审查', 'AI 审查'],
+    sectionKey: 'sectionAfterCompletion',
+    titleKey: 'swarmReviewBees',
+    aliases: ['审查', 'AI 审查', 'review'],
     settingsKey: 'orchestration.review_mode'
   },
   {
     id: 'row-swarm-auto-merge',
     page: 'swarm',
-    section: '完成后',
-    title: '自动合并',
-    aliases: ['合并'],
+    sectionKey: 'sectionAfterCompletion',
+    titleKey: 'swarmAutoMerge',
+    aliases: ['合并', 'merge'],
     settingsKey: 'orchestration.auto_merge'
   },
   {
     id: 'row-swarm-auto-push',
     page: 'swarm',
-    section: '完成后',
-    title: '自动推送',
-    aliases: ['推送'],
+    sectionKey: 'sectionAfterCompletion',
+    titleKey: 'swarmAutoPush',
+    aliases: ['推送', 'push'],
     settingsKey: 'orchestration.auto_push'
   },
 
@@ -267,27 +309,27 @@ export const SETTINGS_ITEMS: SettingsItemDef[] = [
   {
     id: 'row-steward-enabled',
     page: 'steward',
-    section: '总管',
-    title: '启用总管',
-    aliases: ['总管', '默默'],
+    sectionKey: 'sectionSteward',
+    titleKey: 'stewardEnabled',
+    aliases: ['总管', '默默', 'steward'],
     settingsKey: 'steward.enabled'
   },
   // ---- 总管：安静时段 ----
   {
     id: 'web-steward-quiet-start',
     page: 'steward',
-    section: '安静时段',
-    title: '安静时段开始',
-    aliases: ['总管', '免打扰'],
+    sectionKey: 'sectionQuietHours',
+    titleKey: 'stewardQuietStart',
+    aliases: ['总管', '免打扰', 'steward', 'quiet'],
     settingsKey: 'steward.quiet_start',
     webOnly: true
   },
   {
     id: 'web-steward-quiet-end',
     page: 'steward',
-    section: '安静时段',
-    title: '安静时段结束',
-    aliases: ['总管', '免打扰'],
+    sectionKey: 'sectionQuietHours',
+    titleKey: 'stewardQuietEnd',
+    aliases: ['总管', '免打扰', 'steward', 'quiet'],
     settingsKey: 'steward.quiet_end',
     webOnly: true
   },
@@ -295,25 +337,33 @@ export const SETTINGS_ITEMS: SettingsItemDef[] = [
   {
     id: 'web-attention-inbox',
     page: 'steward',
-    section: '待处理',
-    title: '待处理事项',
-    aliases: ['待处理', '介入'],
+    sectionKey: 'sectionAttention',
+    titleKey: 'attentionInbox',
+    aliases: ['待处理', '介入', 'attention'],
     webOnly: true
   },
 
-  // ---- 外观：主题 ----
+  // ---- 外观：主题、语言、反馈 ----
   {
     id: 'row-theme',
     page: 'appearance',
-    section: '主题',
-    title: '主题',
-    aliases: ['深色', '浅色']
+    sectionKey: 'sectionTheme',
+    titleKey: 'theme',
+    aliases: ['深色', '浅色', 'dark', 'light']
+  },
+  {
+    id: 'row-appearance-language',
+    page: 'appearance',
+    sectionKey: 'sectionAppearance',
+    titleKey: 'language',
+    aliases: ['语言', 'language', '简体中文', 'English'],
+    settingsKey: 'appearance.language'
   },
   {
     id: 'row-web-haptics',
     page: 'appearance',
-    section: '反馈',
-    title: '触感反馈',
+    sectionKey: 'sectionFeedback',
+    titleKey: 'webHaptics',
     aliases: ['振动', '触感', 'haptic'],
     webOnly: true
   },
@@ -322,9 +372,9 @@ export const SETTINGS_ITEMS: SettingsItemDef[] = [
   {
     id: 'web-memory-proposals',
     page: 'nowledge',
-    section: '记忆',
-    title: '记忆提议',
-    aliases: ['记忆', '提案', 'Nowledge'],
+    sectionKey: 'sectionMemory',
+    titleKey: 'memoryProposals',
+    aliases: ['记忆', '提案', 'Nowledge', 'memory', 'proposals'],
     webOnly: true
   },
 
@@ -332,41 +382,41 @@ export const SETTINGS_ITEMS: SettingsItemDef[] = [
   {
     id: 'web-connection-refresh',
     page: 'device',
-    section: '连接',
-    title: '刷新会话与看板',
-    aliases: ['刷新', '连接'],
+    sectionKey: 'sectionConnection',
+    titleKey: 'webConnectionRefresh',
+    aliases: ['刷新', '连接', 'refresh', 'connection'],
     webOnly: true
   },
   {
     id: 'web-connection-entry',
     page: 'device',
-    section: '连接',
-    title: '当前入口',
-    aliases: ['入口', '连接', 'https'],
+    sectionKey: 'sectionConnection',
+    titleKey: 'webConnectionEntry',
+    aliases: ['入口', '连接', 'https', 'entry'],
     webOnly: true
   },
   {
     id: 'web-home-pairing',
     page: 'device',
-    section: '连接',
-    title: '主屏幕配对码',
-    aliases: ['配对', '主屏幕'],
+    sectionKey: 'sectionConnection',
+    titleKey: 'webHomePairing',
+    aliases: ['配对', '主屏幕', 'pairing', 'home screen'],
     webOnly: true
   },
   // ---- 此设备：主屏幕与通知（Web 独有，常驻入口） ----
   {
     id: 'row-web-install',
     page: 'device',
-    section: '主屏幕与通知',
-    title: '添加到主屏幕',
+    sectionKey: 'sectionHomeScreenPush',
+    titleKey: 'webInstall',
     aliases: ['安装', '主屏幕', 'PWA', 'install'],
     webOnly: true
   },
   {
     id: 'row-web-push',
     page: 'device',
-    section: '主屏幕与通知',
-    title: '推送通知',
+    sectionKey: 'sectionHomeScreenPush',
+    titleKey: 'webPush',
     aliases: ['通知', '推送', 'push', 'notification'],
     webOnly: true
   },
@@ -374,25 +424,25 @@ export const SETTINGS_ITEMS: SettingsItemDef[] = [
   {
     id: 'web-device-name',
     page: 'device',
-    section: '此设备',
-    title: '设备名称',
-    aliases: ['设备', '改名'],
+    sectionKey: 'sectionThisDevice',
+    titleKey: 'webDeviceName',
+    aliases: ['设备', '改名', 'device', 'rename'],
     webOnly: true
   },
   {
     id: 'web-device-remember',
     page: 'device',
-    section: '此设备',
-    title: '记住此设备',
-    aliases: ['设备', '配对'],
+    sectionKey: 'sectionThisDevice',
+    titleKey: 'webDeviceRemember',
+    aliases: ['设备', '配对', 'device', 'remember'],
     webOnly: true
   },
   {
     id: 'web-device-forget',
     page: 'device',
-    section: '此设备',
-    title: '忘记此设备',
-    aliases: ['设备', '撤销'],
+    sectionKey: 'sectionThisDevice',
+    titleKey: 'webDeviceForget',
+    aliases: ['设备', '撤销', 'device', 'forget'],
     webOnly: true
   },
 
@@ -400,45 +450,73 @@ export const SETTINGS_ITEMS: SettingsItemDef[] = [
   {
     id: 'web-about-app-version',
     page: 'about',
-    section: '关于 MCode',
-    title: '版本号',
-    aliases: ['版本', '版本号', 'version', '关于'],
+    sectionKey: 'sectionAboutMcode',
+    titleKey: 'aboutAppVersion',
+    aliases: ['版本', '版本号', 'version', '关于', 'about'],
     webOnly: true
   },
   {
     id: 'web-about-web-build',
     page: 'about',
-    section: '关于 MCode',
-    title: 'Web 端构建号',
+    sectionKey: 'sectionAboutMcode',
+    titleKey: 'aboutWebBuild',
     aliases: ['构建', '构建号', 'build', 'web'],
     webOnly: true
   },
   {
     id: 'web-about-schema-version',
     page: 'about',
-    section: '关于 MCode',
-    title: '协议版本',
+    sectionKey: 'sectionAboutMcode',
+    titleKey: 'aboutSchemaVersion',
     aliases: ['协议', '协议版本', 'schema', 'version'],
     webOnly: true
   }
 ];
+
+export function getSettingsItems(lang: Lang = 'zh-Hans'): SettingsItemDef[] {
+  const m = settingsMessages[lang];
+  const alt = settingsMessages[otherLang(lang)];
+  return SETTINGS_ITEM_SPECS.map((spec) => {
+    // 把另一语言的小节与标题也并入 aliases，保证任一语言下都能用中英文搜索命中。
+    const aliases = uniqueStrings([
+      alt[spec.titleKey],
+      alt[spec.sectionKey],
+      ...(spec.aliases ?? [])
+    ]);
+    const item: SettingsItemDef = {
+      id: spec.id,
+      page: spec.page,
+      section: m[spec.sectionKey],
+      title: m[spec.titleKey],
+      aliases
+    };
+    if (spec.settingsKey !== undefined) item.settingsKey = spec.settingsKey;
+    if (spec.webOnly !== undefined) item.webOnly = spec.webOnly;
+    return item;
+  });
+}
+
+export const SETTINGS_GROUPS: SettingsGroupDef[] = getSettingsGroups('zh-Hans');
+export const SETTINGS_PAGES: SettingsPageDef[] = getSettingsPages('zh-Hans');
+export const SETTINGS_ITEMS: SettingsItemDef[] = getSettingsItems('zh-Hans');
 
 export interface SettingsItemHit {
   item: SettingsItemDef;
   rank: number;
 }
 
-export function findSettingsPage(pageID: string): SettingsPageDef | undefined {
-  return SETTINGS_PAGES.find((page) => page.id === pageID);
+export function findSettingsPage(pageID: string, lang: Lang = 'zh-Hans'): SettingsPageDef | undefined {
+  const pages = lang === 'zh-Hans' ? SETTINGS_PAGES : getSettingsPages(lang);
+  return pages.find((page) => page.id === pageID);
 }
 
 // 匹配一条设置项，rank 越小越靠前：标题前缀 0、标题包含 1、别名 2、小节/页名/页关键词 3。
-function matchRank(item: SettingsItemDef, query: string): number | null {
+function matchRank(item: SettingsItemDef, query: string, lang: Lang): number | null {
   const title = item.title.toLowerCase();
   if (title.startsWith(query)) return 0;
   if (title.includes(query)) return 1;
   if ((item.aliases ?? []).some((alias) => alias.toLowerCase().includes(query))) return 2;
-  const page = findSettingsPage(item.page);
+  const page = findSettingsPage(item.page, lang);
   const rest: Array<string | undefined> = [item.section, page?.title, ...(page?.keywords ?? [])];
   if (rest.some((value) => typeof value === 'string' && value.toLowerCase().includes(query))) return 3;
   return null;
@@ -448,14 +526,16 @@ function matchRank(item: SettingsItemDef, query: string): number | null {
 // 同分按页顺序、再按登记表顺序排列（稳定排序）。
 export function matchSettingsItems(
   query: string,
-  items: readonly SettingsItemDef[] = SETTINGS_ITEMS
+  items: readonly SettingsItemDef[] = SETTINGS_ITEMS,
+  lang: Lang = 'zh-Hans'
 ): SettingsItemHit[] {
   const q = query.trim().toLowerCase();
   if (!q) return [];
-  const pageOrder = new Map(SETTINGS_PAGES.map((page, index) => [page.id, index]));
+  const pages = lang === 'zh-Hans' ? SETTINGS_PAGES : getSettingsPages(lang);
+  const pageOrder = new Map(pages.map((page, index) => [page.id, index]));
   const ranked: Array<{ hit: SettingsItemHit; order: number }> = [];
   items.forEach((item, order) => {
-    const rank = matchRank(item, q);
+    const rank = matchRank(item, q, lang);
     if (rank === null) return;
     ranked.push({ hit: { item, rank }, order });
   });

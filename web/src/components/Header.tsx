@@ -50,6 +50,10 @@ import { AttentionSettingsRowView } from './settings/AttentionSettingsRowView';
 import { SETTINGS_ITEMS } from './settings/settingsIndex';
 import { CONNECTION_NOTICE_DELAY_MS, connectionNoticeText } from './connectionNotice';
 import { pickableProjects } from '../utils/builtinProjects';
+import { useLang, useMessages } from '../i18n/LanguageProvider';
+import { commonMessages } from '../i18n/messages/common';
+import { headerMessages } from '../i18n/messages/header';
+import { settingsMessages } from '../i18n/messages/settings';
 
 // 子代理档位抽屉只在设置里手动打开，体积不小，改为按需加载。
 const SwarmTiersSheet = React.lazy(() =>
@@ -97,15 +101,6 @@ interface HeaderProps {
   onOpenSettings: () => void;
   onCloseSettings: () => void;
 }
-
-const connectionCopy: Record<string, string> = {
-  connected: '已连接',
-  connecting: '连接中',
-  reconnecting: '重连中',
-  auth_failed: '凭据失效',
-  unpaired: '未配对',
-  disconnected: '已断开'
-};
 
 const STATUS_SHOW_DELAY_MS = 800;
 
@@ -193,6 +188,18 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenSettings,
   onCloseSettings
 }) => {
+  const t = useMessages(headerMessages);
+  const s = useMessages(settingsMessages);
+  const c = useMessages(commonMessages);
+  const lang = useLang();
+  const connectionCopy: Record<string, string> = {
+    connected: t.connectionConnected,
+    connecting: t.connectionConnecting,
+    reconnecting: t.connectionReconnecting,
+    auth_failed: t.connectionAuthFailed,
+    unpaired: t.connectionUnpaired,
+    disconnected: t.connectionDisconnected
+  };
   const {
     projects,
     selectedProjectID,
@@ -354,7 +361,7 @@ export const Header: React.FC<HeaderProps> = ({
         loadThreads(selectedProjectID)
       ]);
     } catch (error) {
-      setRefreshError(error instanceof Error ? error.message : '刷新失败，请重试');
+      setRefreshError(error instanceof Error ? error.message : t.refreshFailed);
     } finally {
       setRefreshing(false);
     }
@@ -376,10 +383,10 @@ export const Header: React.FC<HeaderProps> = ({
       const result = await newPairingCode();
       const parsed = parsePairingInput(result.pairingURL);
       const token = parsed.token || issuedPairingToken(result.pairingURL);
-      if (!token) throw new Error(parsed.error || 'Mac 端返回的配对链接无效');
+      if (!token) throw new Error(parsed.error || t.invalidPairingLink);
       setHomePairingCode({ token, expiresAt: result.expiresAt });
     } catch (error) {
-      setHomePairingError(error instanceof Error ? error.message : '生成主屏幕配对码失败');
+      setHomePairingError(error instanceof Error ? error.message : t.generatePairingFailed);
     } finally {
       setHomePairingBusy(false);
     }
@@ -388,7 +395,7 @@ export const Header: React.FC<HeaderProps> = ({
   const handleCopyHomePairingCode = async () => {
     if (!homePairingCode) return;
     if (!navigator.clipboard?.writeText) {
-      setHomePairingError('当前浏览器不支持复制，请长按配对码后手动复制');
+      setHomePairingError(t.copyUnsupported);
       return;
     }
     try {
@@ -396,7 +403,7 @@ export const Header: React.FC<HeaderProps> = ({
       setHomePairingCopied(true);
       setHomePairingError(null);
     } catch {
-      setHomePairingError('复制失败，请长按配对码后手动复制');
+      setHomePairingError(t.copyFailed);
     }
   };
 
@@ -423,11 +430,11 @@ export const Header: React.FC<HeaderProps> = ({
     if (deviceRenameBusy || !canRenameDevice) return;
     const name = deviceNameDraft.trim();
     if (!name) {
-      setDeviceRenameError('设备名称不能为空');
+      setDeviceRenameError(t.deviceNameEmpty);
       return;
     }
     if (Array.from(name).length > 64) {
-      setDeviceRenameError('设备名称不能超过 64 个字符');
+      setDeviceRenameError(t.deviceNameTooLong);
       return;
     }
     setDeviceRenameBusy(true);
@@ -437,7 +444,7 @@ export const Header: React.FC<HeaderProps> = ({
       setRenamingDevice(false);
       setDeviceNameDraft('');
     } catch (error) {
-      setDeviceRenameError(error instanceof Error ? error.message : '修改设备名称失败，请稍后重试');
+      setDeviceRenameError(error instanceof Error ? error.message : t.deviceRenameFailed);
     } finally {
       setDeviceRenameBusy(false);
     }
@@ -521,16 +528,16 @@ export const Header: React.FC<HeaderProps> = ({
               onClick={() => setScopeOpen((open) => !open)}
               className="scope-button"
             >
-              <span className="scope-button__label font-semibold">{projectName || '全部项目'}</span>
+              <span className="scope-button__label font-semibold">{projectName || t.allProjects}</span>
               <ChevronDownIcon className={`h-3.5 w-3.5 shrink-0 transition-transform text-muted ${scopeOpen ? 'rotate-180' : ''}`} />
             </button>
 
             {scopeOpen && (
-              <div className="scope-menu" role="menu" aria-label="项目范围">
-                <div className="scope-menu__heading">项目范围</div>
+              <div className="scope-menu" role="menu" aria-label={t.projectScope}>
+                <div className="scope-menu__heading">{t.projectScope}</div>
                 {projects.length > 8 && (
                   <div className="search-field">
-                    <input ref={scopeSearchRef} type="search" placeholder="搜索项目" aria-label="搜索项目"
+                    <input ref={scopeSearchRef} type="search" placeholder={t.searchProjects} aria-label={t.searchProjects}
                       value={scopeQuery} onChange={(event) => setScopeQuery(event.target.value)}
                       onKeyDown={(event) => {
                         if (event.key === 'Enter' && filteredProjects[0]) {
@@ -548,12 +555,12 @@ export const Header: React.FC<HeaderProps> = ({
                   className={`scope-menu__item ${selectedProjectID === null ? 'scope-menu__item--active' : ''}`}
                 >
                   <span className="min-w-0">
-                    <span className="scope-menu__title">全部项目</span>
-                    <span className="scope-menu__meta">{listedThreadCount} 个会话</span>
+                    <span className="scope-menu__title">{t.allProjects}</span>
+                    <span className="scope-menu__meta">{t.chatCount(listedThreadCount)}</span>
                   </span>
                   <span className="scope-menu__check">{selectedProjectID === null ? '✓' : ''}</span>
                 </button>}
-                {filteredProjects.length === 0 && scopeQuery && <div className="scope-menu__heading">没有匹配的项目</div>}
+                {filteredProjects.length === 0 && scopeQuery && <div className="scope-menu__heading">{t.noMatchingProjects}</div>}
                 {filteredProjects.map((project) => {
                   const count = projectCounts.get(project.id) ?? { attention: 0, running: 0 };
                   const countsLoaded = selectedProjectID === null || selectedProjectID === project.id;
@@ -570,9 +577,9 @@ export const Header: React.FC<HeaderProps> = ({
                         <span className="scope-menu__title truncate">{project.name}</span>
                         {countsLoaded && (
                           <span className="scope-menu__meta">
-                            等你 {count.attention}
+                            {t.waitingCount(count.attention)}
                             <span aria-hidden="true"> · </span>
-                            运行中 {count.running}
+                            {t.runningCount(count.running)}
                           </span>
                         )}
                       </span>
@@ -587,39 +594,39 @@ export const Header: React.FC<HeaderProps> = ({
 
           <div className="flex items-center justify-center min-w-0">
             {onSwitchView ? (
-              <div className="view-switch view-switch--header" role="tablist" aria-label="首页视图">
+              <div className="view-switch view-switch--header" role="tablist" aria-label={t.homeView}>
                 <button
                   type="button"
                   role="tab"
                   aria-selected={activeView === 'sessions'}
-                  aria-label="会话"
+                  aria-label={t.chat}
                   onClick={() => onSwitchView('sessions')}
                   className={`view-switch__item touch-hit-44 ${activeView === 'sessions' ? 'view-switch__item--active' : ''}`}
                 >
                   <ListBulletIcon className="h-4 w-4 shrink-0" />
-                  <span>会话</span>
+                  <span>{t.chat}</span>
                 </button>
                 <button
                   type="button"
                   role="tab"
                   aria-selected={activeView === 'board'}
-                  aria-label="看板"
+                  aria-label={t.board}
                   onClick={() => onSwitchView('board')}
                   className={`view-switch__item touch-hit-44 ${activeView === 'board' ? 'view-switch__item--active' : ''}`}
                 >
                   <LayoutIcon className="h-4 w-4 shrink-0" />
-                  <span>看板</span>
+                  <span>{t.board}</span>
                 </button>
                 <button
                   type="button"
                   role="tab"
                   aria-selected={activeView === 'automations'}
-                  aria-label="自动化"
+                  aria-label={t.automation}
                   onClick={() => onSwitchView('automations')}
                   className={`view-switch__item touch-hit-44 relative ${activeView === 'automations' ? 'view-switch__item--active' : ''}`}
                 >
                   <ClockIcon className="h-4 w-4 shrink-0" />
-                  <span>自动化</span>
+                  <span>{t.automation}</span>
                   {automationUnreadTotal > 0 && (
                     <span
                       aria-hidden="true"
@@ -655,8 +662,8 @@ export const Header: React.FC<HeaderProps> = ({
                 type="button"
                 onClick={delayedStatus.state === 'reconnecting' || delayedStatus.state === 'disconnected' ? reconnect : undefined}
                 className={`${noticeText ? 'connection-capsule status-danger' : 'icon-button'} animate-fadeIn motion-reduce:animate-none`}
-                aria-label={noticeText ?? (delayedStatus.isSyncing ? '同步中' : connectionCopy[delayedStatus.state] ?? '连接状态')}
-                title={noticeText ?? (delayedStatus.state === 'reconnecting' ? '立即重连' : (delayedStatus.isSyncing ? '同步中' : connectionCopy[delayedStatus.state]))}
+                aria-label={noticeText ?? (delayedStatus.isSyncing ? t.syncing : connectionCopy[delayedStatus.state] ?? t.connectionStatus)}
+                title={noticeText ?? (delayedStatus.state === 'reconnecting' ? t.reconnectNow : (delayedStatus.isSyncing ? t.syncing : connectionCopy[delayedStatus.state]))}
               >
                 {delayedStatus.isSyncing || delayedStatus.state === 'connecting' || delayedStatus.state === 'reconnecting' ? (
                   <span className="loading-spinner loading-spinner--small" />
@@ -675,8 +682,8 @@ export const Header: React.FC<HeaderProps> = ({
                   setAttentionOpen(true);
                 }}
                 className="icon-button relative"
-                aria-label="待处理事项"
-                title={attentionCount > 0 ? `待处理事项（${attentionCount}）` : '待处理事项'}
+                aria-label={t.attentionItems}
+                title={attentionCount > 0 ? t.attentionItemsWithCount(attentionCount) : t.attentionItems}
               >
                 <span className="relative inline-flex">
                   <BellIcon className="h-4 w-4" />
@@ -698,8 +705,8 @@ export const Header: React.FC<HeaderProps> = ({
                 onOpenSettings();
               }}
               className="icon-button"
-              aria-label="打开设置"
-              title="设置"
+              aria-label={t.openSettings}
+              title={c.settings}
             >
               <SettingsIcon className="h-4 w-4" />
             </button>
@@ -719,7 +726,7 @@ export const Header: React.FC<HeaderProps> = ({
               case 'conversation':
                 // 宿主不支持远程设置时，「会话」页只放本地的自动折叠开关。
                 return settingsApi.supportsSettings ? (
-                  <LazyBoundary label="正在加载设置…">
+                  <LazyBoundary label={t.loadingSettings}>
                     <SettingsForm
                       api={settingsApi}
                       page="conversation"
@@ -727,14 +734,14 @@ export const Header: React.FC<HeaderProps> = ({
                     <AlwaysAllowedSection projectID={selectedProjectID} projectName={projectName} />
                   </LazyBoundary>
                 ) : (
-                  <SettingsSection title="回复">
+                  <SettingsSection title={s.sectionReply}>
                     <SettingsRow
                       itemID="row-auto-collapse-reasoning"
-                      title="自动折叠思考过程"
+                      title={s.autoCollapseReasoning}
                       control={
                         <SettingsSwitch
                           checked={autoCollapse}
-                          label="自动折叠思考过程"
+                          label={s.autoCollapseReasoning}
                           onChange={(next) => {
                             setAutoCollapse(next);
                             setStoredAutoCollapse(next);
@@ -746,7 +753,7 @@ export const Header: React.FC<HeaderProps> = ({
                 );
               case 'swarm':
                 return (
-                  <LazyBoundary label="正在加载设置…">
+                  <LazyBoundary label={t.loadingSettings}>
                     <SettingsForm
                       api={settingsApi}
                       page="swarm"
@@ -754,14 +761,14 @@ export const Header: React.FC<HeaderProps> = ({
                         canManageSwarmTiers ? (
                           <SettingsRow
                             itemID="block-swarm-tiers"
-                            title="子代理档位"
+                            title={s.swarmTiers}
                             control={
                               <button
                                 type="button"
                                 className="secondary-button settings-inline-button"
                                 onClick={openSwarmTiers}
                               >
-                                管理
+                                {t.manage}
                               </button>
                             }
                           />
@@ -773,7 +780,7 @@ export const Header: React.FC<HeaderProps> = ({
               case 'steward':
                 return (
                   <>
-                    <LazyBoundary label="正在加载设置…">
+                    <LazyBoundary label={t.loadingSettings}>
                       <SettingsForm
                         api={settingsApi}
                         page="steward"
@@ -790,35 +797,42 @@ export const Header: React.FC<HeaderProps> = ({
                 );
               case 'skills':
                 return (
-                  <LazyBoundary label="正在加载技能…">
+                  <LazyBoundary label={t.loadingSkills}>
                     <SkillsSettings projectID={selectedProjectID} />
                   </LazyBoundary>
                 );
               case 'appearance':
                 return (
-                  <SettingsSection title="主题">
-                    <SettingsStackedRow itemID="row-theme" title="主题">
-                      <div className="theme-switch" role="radiogroup" aria-label="主题">
-                        {([
-                          ['system', '跟随系统', <ComputerDesktopIcon className="h-4 w-4" />],
-                          ['light', '浅色', <SunIcon className="h-4 w-4" />],
-                          ['dark', '深色', <MoonIcon className="h-4 w-4" />]
-                        ] as const).map(([value, label, icon]) => (
-                          <button
-                            key={value}
-                            type="button"
-                            role="radio"
-                            aria-checked={theme === value}
-                            onClick={() => setTheme(value)}
-                            className={`theme-switch__item ${theme === value ? 'theme-switch__item--active' : ''}`}
-                          >
-                            {icon}
-                            <span>{label}</span>
-                          </button>
-                        ))}
-                      </div>
-                    </SettingsStackedRow>
-                  </SettingsSection>
+                  <>
+                    <SettingsSection title={s.sectionTheme}>
+                      <SettingsStackedRow itemID="row-theme" title={s.theme}>
+                        <div className="theme-switch" role="radiogroup" aria-label={s.theme}>
+                          {([
+                            ['system', c.system, <ComputerDesktopIcon className="h-4 w-4" />],
+                            ['light', t.themeLight, <SunIcon className="h-4 w-4" />],
+                            ['dark', t.themeDark, <MoonIcon className="h-4 w-4" />]
+                          ] as const).map(([value, label, icon]) => (
+                            <button
+                              key={value}
+                              type="button"
+                              role="radio"
+                              aria-checked={theme === value}
+                              onClick={() => setTheme(value)}
+                              className={`theme-switch__item ${theme === value ? 'theme-switch__item--active' : ''}`}
+                            >
+                              {icon}
+                              <span>{label}</span>
+                            </button>
+                          ))}
+                        </div>
+                      </SettingsStackedRow>
+                    </SettingsSection>
+                    {settingsApi.snapshot?.writableKeys.includes('appearance.language') && (
+                      <LazyBoundary label={t.loadingSettings}>
+                        <SettingsForm api={settingsApi} page="appearance" />
+                      </LazyBoundary>
+                    )}
+                  </>
                 );
               case 'about':
                 return <AboutSection />;
@@ -826,14 +840,14 @@ export const Header: React.FC<HeaderProps> = ({
                 return (
                   <>
                     {settingsApi.snapshot?.writableKeys.includes('notifications.webhook_url') && (
-                      <LazyBoundary label="正在加载通知设置…">
+                      <LazyBoundary label={t.loadingNotificationSettings}>
                         <SettingsForm api={settingsApi} page="device" />
                       </LazyBoundary>
                     )}
-                    <SettingsSection title="连接">
+                    <SettingsSection title={t.sectionConnection}>
                       <SettingsRow
                         itemID="web-connection-refresh"
-                        title="刷新会话与看板"
+                        title={s.webConnectionRefresh}
                         error={refreshError}
                         control={
                           <button
@@ -843,25 +857,23 @@ export const Header: React.FC<HeaderProps> = ({
                             disabled={refreshing}
                           >
                             <ArrowPathIcon className={`h-4 w-4 ${refreshing ? 'animate-spin' : ''}`} />
-                            <span>{refreshing ? '正在刷新' : '刷新'}</span>
+                            <span>{refreshing ? t.refreshing : t.refresh}</span>
                           </button>
                         }
                       />
                       <SettingsRow
                         itemID="web-connection-entry"
-                        title="当前入口"
-                        desc={`${secureEntry ? 'HTTPS' : '局域网 HTTP'} · ${window.location.origin || '本地'}`}
+                        title={s.webConnectionEntry}
+                        desc={`${secureEntry ? 'HTTPS' : t.lanHttp} · ${window.location.origin || t.local}`}
                       >
                         <p className="settings-row-note">
-                          {secureEntry
-                            ? '可在 Safari 的共享菜单选择“添加到主屏幕”。Safari 与主屏幕应用可能使用不同存储，安装后请在应用内重新配对。'
-                            : '局域网 HTTP 可在线使用，但不能安装到主屏幕；请在 Mac 设置中配置固定 HTTPS 入口后再安装。'}
+                          {secureEntry ? t.httpsEntryNote : t.httpEntryNote}
                         </p>
                       </SettingsRow>
                       {connectionState === 'connected' && canGenerateHomePairing && (
                         <SettingsRow
                           itemID="web-home-pairing"
-                          title="主屏幕配对码"
+                          title={s.webHomePairing}
                           error={homePairingError}
                           control={
                             <button
@@ -870,21 +882,21 @@ export const Header: React.FC<HeaderProps> = ({
                               onClick={() => void handleGenerateHomePairingCode()}
                               disabled={homePairingBusy}
                             >
-                              {homePairingBusy ? '正在生成…' : '生成'}
+                              {homePairingBusy ? t.generating : t.generate}
                             </button>
                           }
                         >
                           {homePairingCode && (
                             <div className="settings-pairing-code" role="status" aria-live="polite">
-                              <p className="settings-note">在主屏幕应用的配对页粘贴此 64 位配对码。有效至 {(() => {
+                              <p className="settings-note">{t.homePairingExpires((() => {
                                 const date = new Date(homePairingCode.expiresAt);
                                 return Number.isNaN(date.getTime())
                                   ? homePairingCode.expiresAt
-                                  : date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
-                              })()}</p>
+                                  : date.toLocaleTimeString(lang === 'zh-Hans' ? 'zh-CN' : 'en-US', { hour: '2-digit', minute: '2-digit' });
+                              })())}</p>
                               <code className="settings-pairing-code__value">{homePairingCode.token}</code>
                               <button type="button" className="secondary-button" onClick={() => void handleCopyHomePairingCode()}>
-                                {homePairingCopied ? '已复制' : '复制配对码'}
+                                {homePairingCopied ? c.copied : t.copyPairingCode}
                               </button>
                             </div>
                           )}
@@ -893,16 +905,16 @@ export const Header: React.FC<HeaderProps> = ({
                       {connectionState === 'connected' && !canGenerateHomePairing && (
                         <SettingsRow
                           itemID="web-home-pairing"
-                          title="主屏幕配对码"
-                          desc="当前 Mac 未声明主屏幕配对能力。"
+                          title={s.webHomePairing}
+                          desc={t.homePairingUnsupported}
                         />
                       )}
                     </SettingsSection>
-                    <SettingsSection title="此设备">
+                    <SettingsSection title={s.sectionThisDevice}>
                       {renamingDevice ? (
                         <SettingsStackedRow
                           itemID="web-device-name"
-                          title="设备名称"
+                          title={s.webDeviceName}
                           error={deviceRenameError}
                         >
                           <form
@@ -920,7 +932,7 @@ export const Header: React.FC<HeaderProps> = ({
                               maxLength={64}
                               autoFocus
                               disabled={deviceRenameBusy}
-                              aria-label="设备名称"
+                              aria-label={s.webDeviceName}
                             />
                             <div className="settings-device-form__actions">
                               <button
@@ -928,7 +940,7 @@ export const Header: React.FC<HeaderProps> = ({
                                 className="primary-button"
                                 disabled={deviceRenameBusy || !deviceNameDraft.trim()}
                               >
-                                {deviceRenameBusy ? '保存中…' : '保存'}
+                                {deviceRenameBusy ? t.saving : c.save}
                               </button>
                               <button
                                 type="button"
@@ -936,7 +948,7 @@ export const Header: React.FC<HeaderProps> = ({
                                 onClick={cancelRenameDevice}
                                 disabled={deviceRenameBusy}
                               >
-                                取消
+                                {c.cancel}
                               </button>
                             </div>
                           </form>
@@ -944,8 +956,8 @@ export const Header: React.FC<HeaderProps> = ({
                       ) : (
                         <SettingsRow
                           itemID="web-device-name"
-                          title="设备名称"
-                          desc={`当前名称：${deviceIdentity?.label || '当前设备'}`}
+                          title={s.webDeviceName}
+                          desc={t.currentDeviceName(deviceIdentity?.label || t.thisDeviceDefaultName)}
                           error={deviceRenameError}
                           control={
                             <button
@@ -953,34 +965,34 @@ export const Header: React.FC<HeaderProps> = ({
                               className="settings-device-edit"
                               onClick={startRenameDevice}
                               disabled={!canRenameDevice}
-                              title={canRenameDevice ? '修改设备名称' : '离线或当前 Mac 未声明改名能力'}
+                              title={canRenameDevice ? t.renameDeviceHint : t.renameDeviceDisabledHint}
                             >
-                              编辑
+                              {t.edit}
                             </button>
                           }
                         />
                       )}
                       {connectionState === 'connected' && !canRenameDevice && (
-                        <SettingsRow desc="当前 Mac 未声明设备改名能力，请升级 Mac 端。" />
+                        <SettingsRow desc={t.renameDeviceUnsupported} />
                       )}
                       {connectionState !== 'connected' && (
-                        <SettingsRow desc="离线时无法修改设备名称，请先连接 Mac。" />
+                        <SettingsRow desc={t.renameDeviceOffline} />
                       )}
                       <SettingsRow
                         itemID="web-device-remember"
-                        title="记住此设备"
-                        desc={rememberDevice ? '关闭页面后保留配对信息。' : '仅当前标签页有效，关闭后需要重新配对。'}
+                        title={s.webDeviceRemember}
+                        desc={rememberDevice ? t.rememberDeviceOnDesc : t.rememberDeviceOffDesc}
                         control={
                           <SettingsSwitch
                             checked={rememberDevice}
-                            label="记住此设备"
+                            label={s.webDeviceRemember}
                             onChange={setRememberDevice}
                           />
                         }
                       />
                       <SettingsRow
                         itemID="web-device-forget"
-                        title="忘记此设备"
+                        title={s.webDeviceForget}
                         control={
                           <button
                             type="button"
@@ -988,17 +1000,17 @@ export const Header: React.FC<HeaderProps> = ({
                             onClick={() => setShowForgetConfirm(true)}
                             disabled={forgetInProgress}
                           >
-                            <span>{forgetInProgress ? '正在忘记…' : '忘记'}</span>
+                            <span>{forgetInProgress ? t.forgetting : t.forget}</span>
                           </button>
                         }
                       />
                       {connectionState === 'auth_failed' && (
                         <SettingsRow
-                          title="重新配对"
-                          desc="凭据已失效，重新输入配对码"
+                          title={t.repairTitle}
+                          desc={t.repairDesc}
                           control={
                             <button type="button" className="secondary-button settings-inline-button" onClick={clearAuth}>
-                              重新配对
+                              {t.repairTitle}
                             </button>
                           }
                         />
@@ -1016,13 +1028,13 @@ export const Header: React.FC<HeaderProps> = ({
       )}
 
       {tiersOpen && (
-        <LazyBoundary label="正在加载档位…">
+        <LazyBoundary label={t.loadingTiers}>
           <SwarmTiersSheet isOpen onClose={() => setTiersOpen(false)} />
         </LazyBoundary>
       )}
 
       {memoryOpen && (
-        <LazyBoundary label="正在加载记忆提案…">
+        <LazyBoundary label={t.loadingMemoryProposals}>
           <MemoryProposalsSheet
             isOpen={memoryOpen}
             onClose={() => setMemoryOpen(false)}
@@ -1041,11 +1053,11 @@ export const Header: React.FC<HeaderProps> = ({
 
       <ConfirmDialog
         isOpen={showForgetConfirm}
-        title="忘记此设备？"
+        title={t.forgetConfirmTitle}
         message={connectionState === 'connected'
-          ? '将撤销 Mac 上的此设备并清除本地配对信息与未发送的草稿，其他设备不受影响。'
-          : '当前离线，只会清除本地配对信息与未发送的草稿；请到 Mac 设置中撤销此设备。'}
-        confirmLabel={forgetInProgress ? '正在忘记…' : '忘记此设备'}
+          ? t.forgetConfirmConnected
+          : t.forgetConfirmDisconnected}
+        confirmLabel={forgetInProgress ? t.forgetting : s.webDeviceForget}
         confirmVariant="danger"
         isLoading={forgetInProgress}
         onConfirm={() => { void handleForgetDevice(); }}

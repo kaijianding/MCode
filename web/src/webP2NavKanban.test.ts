@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 import { parseRoute } from './app/route';
 import { usesSplitLayout } from './utils/splitLayout';
 import { routeDepth } from './hooks/mobileNavTransition';
+import { headerMessages } from './i18n/messages/header';
 
 function readText(relativePath: string): string {
   return readFileSync(new URL(relativePath, import.meta.url), 'utf8');
@@ -19,13 +20,21 @@ assert.equal(routeDepth({ kind: 'automations' }), 1, 'automations 路由层级�
 // 2. Header.tsx：顶栏一级「待处理」直达按钮（连接就绪挂载 useAttentionInbox、计数角标 99+）与「自动化」一级 Tab
 const headerTsx = readText('./components/Header.tsx');
 assert.match(headerTsx, /export\s+type\s+HomeView\s*=\s*['"]sessions['"]\s*\|\s*['"]board['"]\s*\|\s*['"]automations['"]/);
-assert.ok(headerTsx.includes('aria-label="待处理事项"'), 'Header 顶栏应包含 aria-label="待处理事项" 一级按钮');
+assert.ok(
+  headerTsx.includes('aria-label={t.attentionItems}') && headerMessages['zh-Hans'].attentionItems === '待处理事项',
+  'Header 顶栏应包含 attentionItems 一级按钮'
+);
 assert.ok(headerTsx.includes('setAttentionOpen(true)'), 'Header 顶栏「待处理」按钮应直接打开 AttentionSheet');
 assert.ok(headerTsx.includes('useAttentionInbox(projectID)'), 'Header 应在连接就绪监测组件里挂载 useAttentionInbox');
 assert.ok(headerTsx.includes("connectionState === 'connected' && isAttentionSupported"), 'Header 应在连接就绪时挂载待处理计数同步');
 assert.ok(headerTsx.includes("attentionCount > 99 ? '99+' : attentionCount"), 'Header 顶栏待处理角标超过 99 应显示 99+');
 assert.ok(headerTsx.includes('<AttentionSettingsRow unresolvedCount={attentionCount}'), '设置 → 总管页应复用顶栏已拉取的待处理计数');
-assert.ok(headerTsx.includes("activeView === 'automations'") && headerTsx.includes('aria-label="自动化"'), 'Header 应包含一级「自动化」Tab');
+assert.ok(
+  headerTsx.includes("activeView === 'automations'") &&
+    headerTsx.includes('aria-label={t.automation}') &&
+    headerMessages['zh-Hans'].automation === '自动化',
+  'Header 应包含一级「自动化」Tab'
+);
 assert.ok(headerTsx.includes('useProjectAutomations('), 'Header 应获取选中项目的自动化未读数');
 
 // 3. App.tsx 与 ThreadList.tsx：#/automations 路由视图接入与重复状态清理

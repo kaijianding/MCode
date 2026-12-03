@@ -7,6 +7,7 @@ import { SheetFrame } from './components/sheet/SheetFrame';
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { RemoteProvider, useRemote } from './context/RemoteContext';
+import { LanguageProvider } from './i18n/LanguageProvider';
 import { useEdgeSwipeBack } from './hooks/useEdgeSwipeBack';
 import { useSheetDrag } from './hooks/useSheetDrag';
 import { Header, type HomeView } from './components/Header';
@@ -736,7 +737,9 @@ const AppContent: React.FC = () => {
 
 export const App: React.FC = () => (
   <RemoteProvider>
-    <AppContent />
+    <LanguageProvider>
+      <AppContent />
+    </LanguageProvider>
   </RemoteProvider>
 );
 

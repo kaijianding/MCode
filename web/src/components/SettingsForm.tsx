@@ -6,6 +6,9 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import type { RemoteSettingsApi } from '../context/remoteSettingsApi';
+import { useMessages } from '../i18n/LanguageProvider';
+import { commonMessages } from '../i18n/messages/common';
+import { settingsMessages } from '../i18n/messages/settings';
 import type { RemoteSettingsValue, RemoteSettingsValues } from '../types/generated';
 import {
   SettingsRow,
@@ -14,47 +17,14 @@ import {
   SettingsSwitch
 } from './settings/SettingsLayout';
 
-export type SettingsFormPage = 'conversation' | 'swarm' | 'steward' | 'device';
+export type SettingsFormPage = 'conversation' | 'swarm' | 'steward' | 'appearance' | 'device';
 
 interface SelectOption {
   value: string;
   label: string;
 }
 
-const PERMISSION_MODES: SelectOption[] = [
-  { value: 'readonly', label: '只读' },
-  { value: 'supervised', label: '监督' },
-  { value: 'auto', label: '自动' },
-  { value: 'fullAccess', label: '完全访问' }
-];
-
-const AUTO_DORMANT_DAYS: SelectOption[] = [
-  { value: '0', label: '关闭 (0)' },
-  { value: '1', label: '1 天' },
-  { value: '3', label: '3 天' },
-  { value: '7', label: '7 天' },
-  { value: '14', label: '14 天' },
-  { value: '30', label: '30 天' }
-];
-
 const MAX_BEES_DEFAULT = 8;
-const MAX_BEES_OPTIONS: SelectOption[] = [
-  { value: '0', label: '自动 (8)' },
-  ...[1, 2, 3, 4, 5, 6, 7, 8].map((count) => ({ value: String(count), label: String(count) }))
-];
-
-// 合并前审查三档，与 config.ReviewMode* 一致。
-const REVIEW_MODE_OPTIONS: SelectOption[] = [
-  { value: 'off', label: '关闭' },
-  { value: 'ai', label: 'AI 审查' },
-  { value: 'human', label: '人工审查' }
-];
-
-const REPLY_LANGUAGE_OPTIONS: SelectOption[] = [
-  { value: 'zh-CN', label: '简体中文' },
-  { value: 'en', label: 'English' },
-  { value: 'off', label: '不提醒' }
-];
 
 const asString = (value: RemoteSettingsValue | undefined, fallback = ''): string =>
   typeof value === 'string' ? value : fallback;
@@ -65,12 +35,9 @@ const asBool = (value: RemoteSettingsValue | undefined, fallback = false): boole
 const asNumber = (value: RemoteSettingsValue | undefined, fallback = 0): number =>
   typeof value === 'number' && Number.isFinite(value) ? value : fallback;
 
-const compactSettings = [
-  { key: 'session.compact_suggest_percent', id: 'row-compact-suggest-percent', label: '建议压缩比例（%）', min: 10, max: 95 },
-  { key: 'session.compact_suggest_max_k', id: 'row-compact-suggest-max', label: '建议压缩上限（k tokens）', min: 10, max: 1000 }
-] as const;
-
 function WebhookSettings({ save, busy }: { save: RemoteSettingsApi['setValue']; busy: boolean }) {
+  const t = useMessages(settingsMessages);
+  const c = useMessages(commonMessages);
   const [value, setValue] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState('');
@@ -81,19 +48,19 @@ function WebhookSettings({ save, busy }: { save: RemoteSettingsApi['setValue']; 
     setError(result);
     if (!result) {
       setValue('');
-      setStatus(next ? 'Webhook 已保存' : 'Webhook 已关闭');
+      setStatus(next ? t.webhookSaved : t.webhookDisabled);
     }
   };
   return (
-    <SettingsStackedRow itemID="row-webhook-url" title="Webhook" error={error}>
+    <SettingsStackedRow itemID="row-webhook-url" title={t.webhookUrl} error={error}>
       {secure ? (
         <form className="flex flex-wrap items-center gap-2" onSubmit={(event) => { event.preventDefault(); if (value.trim()) void commit(value.trim()); }}>
-          <input type="password" autoComplete="new-password" aria-label="Webhook 地址" className="settings-input min-w-0 flex-1" value={value} onChange={(event) => setValue(event.target.value)} disabled={busy} />
-          <button type="submit" disabled={busy || !value.trim()} className="primary-button settings-inline-button">保存</button>
-          <button type="button" disabled={busy} className="secondary-button settings-inline-button" onClick={() => void commit('')}>关闭</button>
+          <input type="password" autoComplete="new-password" aria-label={t.webhookUrlLabel} className="settings-input min-w-0 flex-1" value={value} onChange={(event) => setValue(event.target.value)} disabled={busy} />
+          <button type="submit" disabled={busy || !value.trim()} className="primary-button settings-inline-button">{c.save}</button>
+          <button type="button" disabled={busy} className="secondary-button settings-inline-button" onClick={() => void commit('')}>{t.webhookDisable}</button>
           {status && <span role="status" className="basis-full text-mc-footnote text-[var(--foreground-muted)]">{status}</span>}
         </form>
-      ) : <p className="text-mc-footnote text-[var(--foreground-muted)]">通过 HTTPS 配置 Webhook。</p>}
+      ) : <p className="text-mc-footnote text-[var(--foreground-muted)]">{t.webhookHttpsHint}</p>}
     </SettingsStackedRow>
   );
 }
@@ -149,10 +116,11 @@ const ChoiceField: React.FC<ChoiceFieldProps> = ({
   error,
   onChange
 }) => {
+  const t = useMessages(settingsMessages);
   // 当前值不在选项里时补一项，避免下拉静默显示成第一项。
   const merged = options.some((option) => option.value === value)
     ? options
-    : [...options, { value, label: value || '未设置' }];
+    : [...options, { value, label: value || t.notSet }];
   return (
     <SettingsRow
       itemID={itemID}
@@ -205,6 +173,7 @@ const DraftField: React.FC<DraftFieldProps> = ({
   error,
   onCommit
 }) => {
+  const t = useMessages(settingsMessages);
   const [draft, setDraft] = useState(value);
   const [localError, setLocalError] = useState<string | null>(null);
 
@@ -215,21 +184,21 @@ const DraftField: React.FC<DraftFieldProps> = ({
   const commit = () => {
     const trimmed = draft.trim();
     if (required && !trimmed) {
-      setLocalError('不能为空');
+      setLocalError(t.required);
       return;
     }
     if (type === 'number' && trimmed) {
       if (!/^-?\d+$/.test(trimmed)) {
-        setLocalError('请输入整数');
+        setLocalError(t.enterInteger);
         return;
       }
       const number = Number(trimmed);
       if (min !== undefined && number < min) {
-        setLocalError(`不能小于 ${min}`);
+        setLocalError(t.minError(min));
         return;
       }
       if (max !== undefined && number > max) {
-        setLocalError(`不能大于 ${max}`);
+        setLocalError(t.maxError(max));
         return;
       }
     }
@@ -273,6 +242,8 @@ export const SettingsForm: React.FC<SettingsFormProps> = ({
   page,
   swarmTiersRow
 }) => {
+  const t = useMessages(settingsMessages);
+  const c = useMessages(commonMessages);
   const { snapshot, loading, loadError, savingKey, reload, setValue } = api;
   // values 先跟着快照走，提交时先改本地再等结果，失败按服务端错误回滚。
   const [values, setValues] = useState<RemoteSettingsValues>({});
@@ -298,10 +269,10 @@ export const SettingsForm: React.FC<SettingsFormProps> = ({
 
   if (loading && !snapshot) {
     return (
-      <SettingsSection title="偏好">
+      <SettingsSection title={t.sectionPreferences}>
         <div className="settings-row">
           <div className="settings-row-main">
-            <div className="settings-row-desc">正在读取 Mac 上的设置…</div>
+            <div className="settings-row-desc">{t.loadingFromMac}</div>
           </div>
         </div>
       </SettingsSection>
@@ -310,14 +281,14 @@ export const SettingsForm: React.FC<SettingsFormProps> = ({
 
   if (!snapshot) {
     return (
-      <SettingsSection title="偏好">
+      <SettingsSection title={t.sectionPreferences}>
         <div className="settings-row">
           <div className="settings-row-main">
             <div className="settings-row-error" role="alert">
-              {loadError || '暂时读不到 Mac 上的设置'}
+              {loadError || t.loadFailedFallback}
             </div>
             <button type="button" className="settings-action" onClick={reload}>
-              <span>重新读取</span>
+              <span>{t.reload}</span>
             </button>
           </div>
         </div>
@@ -329,18 +300,60 @@ export const SettingsForm: React.FC<SettingsFormProps> = ({
   // 旧宿主没有这些键时 writableKeys 里也不包含，对应控件直接不渲染。
   const hasKey = (key: string) => snapshot.writableKeys.includes(key);
 
-  const dormantDaysValue = String(asNumber(values['archive.sidebar_auto_dormant_days'], 7));
-  const dormantOptions = AUTO_DORMANT_DAYS.some((option) => option.value === dormantDaysValue)
-    ? AUTO_DORMANT_DAYS
-    : [...AUTO_DORMANT_DAYS, { value: dormantDaysValue, label: `${dormantDaysValue} 天` }];
+  const permissionModes: SelectOption[] = [
+    { value: 'readonly', label: t.permissionReadonly },
+    { value: 'supervised', label: t.permissionSupervised },
+    { value: 'auto', label: t.permissionAuto },
+    { value: 'fullAccess', label: t.permissionFullAccess }
+  ];
+
+  const autoDormantDaysOptions: SelectOption[] = [
+    { value: '0', label: t.dormantOff },
+    ...[1, 3, 7, 14, 30].map((days) => ({ value: String(days), label: t.dormantDays(days) }))
+  ];
+
+  const maxBeesOptions: SelectOption[] = [
+    { value: '0', label: t.maxBeesAuto },
+    ...[1, 2, 3, 4, 5, 6, 7, 8].map((count) => ({ value: String(count), label: String(count) }))
+  ];
+
+  // 合并前审查三档，与 config.ReviewMode* 一致。
+  const reviewModeOptions: SelectOption[] = [
+    { value: 'off', label: t.reviewOff },
+    { value: 'ai', label: t.reviewAi },
+    { value: 'human', label: t.reviewHuman }
+  ];
+
+  const replyLanguageOptions: SelectOption[] = [
+    { value: 'zh-CN', label: '简体中文' },
+    { value: 'en', label: 'English' },
+    { value: 'off', label: t.replyLangOff }
+  ];
+
+  const appearanceLanguageOptions: SelectOption[] = [
+    { value: '', label: c.system },
+    { value: 'zh-Hans', label: '简体中文' },
+    { value: 'en', label: 'English' }
+  ];
+
+  const compactSettings = [
+    { key: 'session.compact_suggest_percent', id: 'row-compact-suggest-percent', label: t.compactSuggestPercentForm, min: 10, max: 95 },
+    { key: 'session.compact_suggest_max_k', id: 'row-compact-suggest-max', label: t.compactSuggestMaxForm, min: 10, max: 1000 }
+  ] as const;
+
+  const dormantDaysNumber = asNumber(values['archive.sidebar_auto_dormant_days'], 7);
+  const dormantDaysValue = String(dormantDaysNumber);
+  const dormantOptions = autoDormantDaysOptions.some((option) => option.value === dormantDaysValue)
+    ? autoDormantDaysOptions
+    : [...autoDormantDaysOptions, { value: dormantDaysValue, label: t.dormantDays(dormantDaysNumber) }];
 
   // ---- 会话页 ----
   const conversationPage = (
     <>
-      <SettingsSection title="回复">
+      <SettingsSection title={t.sectionReply}>
         <ToggleField
           itemID="row-auto-collapse-reasoning"
-          label="自动折叠思考过程"
+          label={t.autoCollapseReasoning}
           checked={asBool(values['session.auto_collapse_reasoning'], true)}
           disabled={busy}
           error={errors['session.auto_collapse_reasoning']}
@@ -348,7 +361,7 @@ export const SettingsForm: React.FC<SettingsFormProps> = ({
         />
         <ToggleField
           itemID="row-pin-sent-message"
-          label="发送后置顶消息"
+          label={t.pinSentMessage}
           checked={asBool(values['session.pin_sent_message'], true)}
           disabled={busy}
           error={errors['session.pin_sent_message']}
@@ -356,7 +369,7 @@ export const SettingsForm: React.FC<SettingsFormProps> = ({
         />
         <ToggleField
           itemID="row-concise-replies"
-          label="简洁 AI 回复"
+          label={t.conciseReplies}
           checked={asBool(values['session.concise_replies_enabled'])}
           disabled={busy}
           error={errors['session.concise_replies_enabled']}
@@ -365,9 +378,9 @@ export const SettingsForm: React.FC<SettingsFormProps> = ({
         {hasKey('session.reply_language') && (
           <ChoiceField
             itemID="row-reply-language"
-            label="AI 回复语言"
+            label={t.replyLanguage}
             value={asString(values['session.reply_language'], 'zh-CN')}
-            options={REPLY_LANGUAGE_OPTIONS}
+            options={replyLanguageOptions}
             disabled={busy}
             error={errors['session.reply_language']}
             onChange={(next) => void commit('session.reply_language', next)}
@@ -375,7 +388,7 @@ export const SettingsForm: React.FC<SettingsFormProps> = ({
         )}
       </SettingsSection>
       {compactSettings.some(({ key }) => hasKey(key)) && (
-        <SettingsSection title="上下文压缩">
+        <SettingsSection title={t.sectionContextCompact}>
           {compactSettings.filter(({ key }) => hasKey(key)).map(({ key, id, label, min, max }) => (
             <DraftField key={key} itemID={id} label={label} min={min} max={max} required
               type="number" value={String(asNumber(values[key]))} disabled={busy} error={errors[key]}
@@ -384,27 +397,27 @@ export const SettingsForm: React.FC<SettingsFormProps> = ({
         </SettingsSection>
       )}
       {hasKey('source_control.auto_fetch') && (
-        <SettingsSection title="版本控制">
-          <ToggleField itemID="row-git-auto-fetch" label="自动抓取" checked={asBool(values['source_control.auto_fetch'], true)}
+        <SettingsSection title={t.sectionSourceControl}>
+          <ToggleField itemID="row-git-auto-fetch" label={t.gitAutoFetch} checked={asBool(values['source_control.auto_fetch'], true)}
             disabled={busy} error={errors['source_control.auto_fetch']}
             onChange={(next) => void commit('source_control.auto_fetch', next)} />
         </SettingsSection>
       )}
-      <SettingsSection title="权限">
+      <SettingsSection title={t.sectionPermissions}>
         <ChoiceField
           itemID="row-mode"
-          label="新会话默认权限档位"
+          label={t.defaultPermissionMode}
           value={values['permissions.mode'] === 'autoAcceptEdits' ? 'auto' : asString(values['permissions.mode'], 'supervised')}
-          options={PERMISSION_MODES}
+          options={permissionModes}
           disabled={busy}
           error={errors['permissions.mode']}
           onChange={(next) => void commit('permissions.mode', next)}
         />
       </SettingsSection>
-      <SettingsSection title="归档">
+      <SettingsSection title={t.sectionArchive}>
         <ChoiceField
           itemID="row-auto-dormant-days"
-          label="无消息多少天后自动休眠"
+          label={t.autoDormantDays}
           value={dormantDaysValue}
           options={dormantOptions}
           disabled={busy}
@@ -423,10 +436,10 @@ export const SettingsForm: React.FC<SettingsFormProps> = ({
 
   const swarmPage = (
     <>
-      <SettingsSection title="编排">
+      <SettingsSection title={t.sectionSwarm}>
         <ToggleField
           itemID="row-swarm-enabled"
-          label="启用编排"
+          label={t.swarmEnabled}
           checked={asBool(values['orchestration.enabled'], true)}
           disabled={busy}
           error={errors['orchestration.enabled']}
@@ -434,16 +447,16 @@ export const SettingsForm: React.FC<SettingsFormProps> = ({
         />
         <ChoiceField
           itemID="row-swarm-max-bees"
-          label="并发上限"
+          label={t.swarmMaxBees}
           value={String(asNumber(values['orchestration.max_bees'], MAX_BEES_DEFAULT))}
-          options={MAX_BEES_OPTIONS}
+          options={maxBeesOptions}
           disabled={busy}
           error={errors['orchestration.max_bees']}
           onChange={(next) => void commit('orchestration.max_bees', Number(next))}
         />
         <ToggleField
           itemID="row-swarm-auto-delegate"
-          label="自动委托"
+          label={t.swarmAutoDelegate}
           checked={asBool(values['orchestration.auto_delegate'], true)}
           disabled={busy}
           error={errors['orchestration.auto_delegate']}
@@ -451,7 +464,7 @@ export const SettingsForm: React.FC<SettingsFormProps> = ({
         />
         <ToggleField
           itemID="row-swarm-lead-plans-only"
-          label="主代理只规划"
+          label={t.swarmLeadPlansOnly}
           checked={asBool(values['orchestration.lead_plans_only'])}
           disabled={busy}
           error={errors['orchestration.lead_plans_only']}
@@ -460,13 +473,13 @@ export const SettingsForm: React.FC<SettingsFormProps> = ({
         {swarmTiersRow}
       </SettingsSection>
       {showAfterComplete && (
-        <SettingsSection title="完成后">
+        <SettingsSection title={t.sectionAfterCompletion}>
           {hasKey('orchestration.review_mode') && (
             <ChoiceField
               itemID="row-swarm-review-bees"
-              label="合并前审查"
+              label={t.swarmReviewBees}
               value={asString(values['orchestration.review_mode'], 'off')}
-              options={REVIEW_MODE_OPTIONS}
+              options={reviewModeOptions}
               disabled={busy}
               error={errors['orchestration.review_mode']}
               onChange={(next) => void commit('orchestration.review_mode', next)}
@@ -475,7 +488,7 @@ export const SettingsForm: React.FC<SettingsFormProps> = ({
           {hasKey('orchestration.auto_merge') && (
             <ToggleField
               itemID="row-swarm-auto-merge"
-              label="自动合并"
+              label={t.swarmAutoMerge}
               checked={asBool(values['orchestration.auto_merge'])}
               disabled={busy}
               error={errors['orchestration.auto_merge']}
@@ -485,7 +498,7 @@ export const SettingsForm: React.FC<SettingsFormProps> = ({
           {hasKey('orchestration.auto_push') && (
             <ToggleField
               itemID="row-swarm-auto-push"
-              label="自动推送"
+              label={t.swarmAutoPush}
               checked={asBool(values['orchestration.auto_push'])}
               disabled={busy}
               error={errors['orchestration.auto_push']}
@@ -500,20 +513,20 @@ export const SettingsForm: React.FC<SettingsFormProps> = ({
   // ---- 总管页 ----
   const stewardPage = (
     <>
-      <SettingsSection title="总管">
+      <SettingsSection title={t.sectionSteward}>
         <ToggleField
           itemID="row-steward-enabled"
-          label="启用总管"
+          label={t.stewardEnabled}
           checked={asBool(values['steward.enabled'])}
           disabled={busy}
           error={errors['steward.enabled']}
           onChange={(next) => void commit('steward.enabled', next)}
         />
       </SettingsSection>
-      <SettingsSection title="安静时段">
+      <SettingsSection title={t.sectionQuietHours}>
         <DraftField
           itemID="web-steward-quiet-start"
-          label="安静时段开始"
+          label={t.stewardQuietStart}
           value={asString(values['steward.quiet_start'])}
           type="time"
           disabled={busy}
@@ -522,7 +535,7 @@ export const SettingsForm: React.FC<SettingsFormProps> = ({
         />
         <DraftField
           itemID="web-steward-quiet-end"
-          label="安静时段结束"
+          label={t.stewardQuietEnd}
           value={asString(values['steward.quiet_end'])}
           type="time"
           disabled={busy}
@@ -540,9 +553,23 @@ export const SettingsForm: React.FC<SettingsFormProps> = ({
       return swarmPage;
     case 'steward':
       return stewardPage;
+    case 'appearance':
+      return hasKey('appearance.language') ? (
+        <SettingsSection title={t.sectionAppearance}>
+          <ChoiceField
+            itemID="row-appearance-language"
+            label={t.language}
+            value={asString(values['appearance.language'], '')}
+            options={appearanceLanguageOptions}
+            disabled={busy}
+            error={errors['appearance.language']}
+            onChange={(next) => void commit('appearance.language', next)}
+          />
+        </SettingsSection>
+      ) : null;
     case 'device':
       return hasKey('notifications.webhook_url') ? (
-        <SettingsSection title="通知">
+        <SettingsSection title={t.sectionNotifications}>
           <WebhookSettings save={setValue} busy={busy} />
         </SettingsSection>
       ) : null;
