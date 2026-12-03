@@ -85,7 +85,8 @@ func TestPlanPrefixUserFacingFormat(t *testing.T) {
 	for _, want := range []string{
 		"仅分析并制定计划",
 		"## 你会看到的变化",
-		"## 需要你拍板",
+		"## 取舍",
+		"先用提问工具问用户",
 		"## 执行细节",
 	} {
 		if !strings.Contains(planPrompt, want) {
