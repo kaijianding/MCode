@@ -160,12 +160,12 @@ func preparePromptCLI() (string, context.Context, context.CancelFunc) {
 
 // runPrompt 执行 mcode -p 命令行一次性文本生成，不启动 GUI，成功输出到 stdout 并返回 0。
 func runPrompt(args []string) int {
-	const promptUsage = `usage: mcode -p [--model provider[/model]] "<prompt>"`
+	const promptUsage = `usage: mcode -p [--model <model>] "<prompt>"`
 	fs := flag.NewFlagSet("mcode -p", flag.ContinueOnError)
 	fs.Usage = func() {
 		fmt.Fprintln(os.Stderr, promptUsage)
 	}
-	modelFlag := fs.String("model", "", "model in provider[/model] form")
+	modelFlag := fs.String("model", "", `built-in engine model id, see "mcode models"`)
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}

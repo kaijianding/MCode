@@ -1,4 +1,4 @@
-// 供 mcode -p 与 mcode models 命令行使用。
+// 供 mcode -p 与 mcode models 命令行使用，只使用内置引擎（mcode）。
 package app
 
 import (
@@ -8,12 +8,11 @@ import (
 	"log"
 	"os"
 	"strings"
+	"time"
 
+	"mcode/internal/apisource"
 	"mcode/internal/config"
-	"mcode/internal/providers/claude"
-	"mcode/internal/providers/codex"
-	"mcode/internal/providers/loginenv"
-	"mcode/internal/providers/pi"
+	"mcode/internal/providers/magpie"
 )
 
 // promptSecretStore 返回命令行一次性文本生成使用的凭据存储，测试可替换。
@@ -35,40 +34,46 @@ func loadPromptRuntime(dataDir string) (config.Config, config.SecretStore, error
 	return cfg, secrets, nil
 }
 
-func validatePromptProvider(cfg config.Config, secrets config.SecretStore, provider string) error {
-	switch strings.ToLower(provider) {
-	case "claude", "codex", "pi", "memory", "mcode":
-		return nil
-	default:
-		_, ok, err := resolveTextgenSource(cfg, secrets, provider)
-		if ok {
-			return err
+func loadMcodePromptRuntime(dataDir string) (config.Config, config.SecretStore, error) {
+	cfg, secrets, err := loadPromptRuntime(dataDir)
+	if err != nil {
+		return config.Config{}, nil, err
+	}
+	if !cfg.Providers.Mcode.Enabled {
+		return config.Config{}, nil, errors.New("built-in engine (mcode) is disabled in settings")
+	}
+	return cfg, secrets, nil
+}
+
+func warmPromptMagpieCatalog(ctx context.Context, cfg config.Config, secrets config.SecretStore) {
+	for _, target := range apisource.MagpieTargets(cfg, secrets) {
+		if ctx.Err() != nil {
+			break
 		}
-		return fmt.Errorf("unknown provider %q, run \"mcode models\" to list available models", provider)
+		if strings.TrimSpace(target.APIKey) == "" {
+			continue
+		}
+		if _, hit := magpie.CachedModels(target.BaseURL, target.APIKey); hit {
+			continue
+		}
+		loadCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		_, err := warmMagpieFetch(loadCtx, target.BaseURL, target.APIKey)
+		cancel()
+		if err != nil {
+			log.Printf("warm magpie models (%s): %v", target.Endpoint, err)
+		}
 	}
 }
 
-// GeneratePromptText 使用数据目录配置与可选模型覆盖执行一次性文本生成。
-func GeneratePromptText(ctx context.Context, dataDir, modelSpec, prompt string) (string, error) {
-	cfg, secrets, err := loadPromptRuntime(dataDir)
+// GeneratePromptText 使用数据目录配置与可选内置引擎模型执行一次性文本生成。
+func GeneratePromptText(ctx context.Context, dataDir, model, prompt string) (string, error) {
+	cfg, secrets, err := loadMcodePromptRuntime(dataDir)
 	if err != nil {
 		return "", err
 	}
+	warmPromptMagpieCatalog(ctx, cfg, secrets)
 
-	var provider, model, effort string
-	if spec := strings.TrimSpace(modelSpec); spec != "" {
-		provider, model, _ = strings.Cut(spec, "/")
-		provider = strings.TrimSpace(provider)
-		model = strings.TrimSpace(model)
-		if err := validatePromptProvider(cfg, secrets, provider); err != nil {
-			return "", err
-		}
-	} else {
-		provider, model, effort = textgenModelSelection(cfg)
-		ctx = withTextgenGlobalSelection(ctx, cfg)
-	}
-
-	out, err := generateText(ctx, cfg, secrets, provider, model, effort, prompt)
+	out, err := mcodeGenerateText(ctx, cfg, secrets, strings.TrimSpace(model), "", prompt)
 	if err != nil {
 		return "", err
 	}
@@ -80,80 +85,23 @@ func GeneratePromptText(ctx context.Context, dataDir, modelSpec, prompt string) 
 	return trimmed, nil
 }
 
-// ListPromptModels 列出当前可用的 provider/model 列表（按固定顺序并去重）。
+// ListPromptModels 列出当前可用的内置引擎模型 ID（按顺序去重）。
 func ListPromptModels(ctx context.Context, dataDir string) ([]string, error) {
-	cfg, secrets, err := loadPromptRuntime(dataDir)
+	cfg, secrets, err := loadMcodePromptRuntime(dataDir)
 	if err != nil {
 		return nil, err
 	}
+	warmPromptMagpieCatalog(ctx, cfg, secrets)
 
 	var models []string
 	seen := make(map[string]bool)
-	add := func(provider, model string) {
-		provider = strings.TrimSpace(provider)
-		model = strings.TrimSpace(model)
-		if provider == "" || model == "" || strings.EqualFold(model, "default") {
-			return
+	for _, row := range mcodeModelsForConfig(cfg, secrets) {
+		id := strings.TrimSpace(row.ID)
+		if id == "" || seen[id] {
+			continue
 		}
-		full := provider + "/" + model
-		if seen[full] {
-			return
-		}
-		seen[full] = true
-		models = append(models, full)
+		seen[id] = true
+		models = append(models, id)
 	}
-
-	if cliTextgenAvailable(cfg, "claude") {
-		if err := claude.RefreshModels(ctx, textgenBin(cfg, "claude")); err != nil {
-			log.Printf("list models: claude: %v", err)
-		} else {
-			for _, m := range claude.CachedModels() {
-				add("claude", m.ID)
-			}
-		}
-	}
-
-	if cliTextgenAvailable(cfg, "codex") {
-		if err := codex.RefreshModels(ctx, textgenBin(cfg, "codex")); err != nil {
-			log.Printf("list models: codex: %v", err)
-		} else {
-			for _, m := range codex.CachedModels() {
-				add("codex", m.ID)
-			}
-		}
-	}
-
-	if cliTextgenAvailable(cfg, "pi") {
-		bin := textgenBin(cfg, "pi")
-		if bin == "" {
-			bin = pi.DefaultBinary
-		}
-		env := make(map[string]string)
-		for _, kv := range loginenv.Environ() {
-			if k, v, ok := strings.Cut(kv, "="); ok {
-				env[k] = v
-			}
-		}
-		bridge, magpieEnv := textgenPiMagpieInjection()
-		piModels, err := pi.ListModelsWith(ctx, bin, env, loginenv.HomeDirectory(), strings.TrimSpace(bridge), strings.TrimSpace(magpieEnv))
-		if err != nil {
-			log.Printf("list models: pi: %v", err)
-		} else {
-			for _, m := range piModels {
-				add("pi", m.ID)
-			}
-		}
-	}
-
-	if cfg.Providers.Mcode.Enabled {
-		for _, row := range mcodeModelsForConfig(cfg, secrets) {
-			add(config.ProviderMcode, row.ID)
-		}
-	}
-
-	for _, candidate := range collectTextgenCandidates(ctx, cfg, secrets, "") {
-		add(candidate.source.Kind, candidate.model)
-	}
-
 	return models, nil
 }
