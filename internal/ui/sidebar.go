@@ -608,6 +608,51 @@ func visibleThreadWindow(threads []Thread, limit int, selectedID string, unlimit
 	return visible, len(threads) - len(visible)
 }
 
+// projectHoldsSidebarSelection 判断当前选中的会话是否由项目标题行代为显示选中背景：
+// 选中会话属于 projectID 且未作为可见行（含子代理与顶部聚焦区）在侧栏渲染时返回 true，
+// 保证侧栏任何时刻至多只有一处选中高亮。
+func projectHoldsSidebarSelection(
+	projectID string,
+	selectedID string,
+	selectedProjectID string,
+	isCollapsed bool,
+	renderedInFocusZone bool,
+	visibleThreads []Thread,
+	dormantThreads []Thread,
+	dormantOpen bool,
+	beesByParent map[string][]Thread,
+) bool {
+	if projectID == "" || selectedID == "" || selectedProjectID != projectID || renderedInFocusZone {
+		return false
+	}
+	if isCollapsed {
+		return true
+	}
+	for _, th := range visibleThreads {
+		if th.ID == selectedID {
+			return false
+		}
+		for _, bee := range beesByParent[th.ID] {
+			if bee.ID == selectedID {
+				return false
+			}
+		}
+	}
+	if dormantOpen {
+		for _, th := range dormantThreads {
+			if th.ID == selectedID {
+				return false
+			}
+			for _, bee := range beesByParent[th.ID] {
+				if bee.ID == selectedID {
+					return false
+				}
+			}
+		}
+	}
+	return true
+}
+
 // threadOriginIcon 返回会话来源类型的指示图标：
 // 普通会话返回 nil；分支会话返回 IconGitBranch()；转发会话返回 IconReply()。
 func threadOriginIcon(th Thread) *ui.SVG {
@@ -1356,6 +1401,31 @@ func renderSidebar(c *ui.Context, s *chatState) {
 
 	s.mu.Lock()
 	selectedID := s.selectedThreadID
+	selectedProjectID := ""
+	if selectedID != "" {
+		for _, th := range s.threads {
+			if th.ID == selectedID {
+				selectedProjectID = th.ProjectID
+				break
+			}
+		}
+		if selectedProjectID == "" {
+			for pid, list := range s.threadsByProj {
+				for _, th := range list {
+					if th.ID == selectedID {
+						selectedProjectID = th.ProjectID
+						if selectedProjectID == "" {
+							selectedProjectID = pid
+						}
+						break
+					}
+				}
+				if selectedProjectID != "" {
+					break
+				}
+			}
+		}
+	}
 	if s.newThreadProvider == "" {
 		s.newThreadProvider = defaultNewThreadProvider(s.providers, newThreadProviderContext{threads: s.threads, stewardThreadID: s.stewardThreadID()})
 	}
@@ -1396,6 +1466,7 @@ func renderSidebar(c *ui.Context, s *chatState) {
 	var focusThreadProjID map[string]string
 	var resolvedTopByProj map[string][]Thread
 	var resolvedBeesByProj map[string]map[string][]Thread
+	selectedInFocusZone := false
 	if focusZoneActive {
 		var frameActive []Thread
 		focusThreadProjID = make(map[string]string)
@@ -1429,6 +1500,22 @@ func renderSidebar(c *ui.Context, s *chatState) {
 		stateGroups = make(map[string]sidebarStateGroup, len(needsYouAll))
 		for _, th := range needsYouAll {
 			stateGroups[th.ID] = sidebarStateGroupNeedsYou
+			if selectedID != "" && !selectedInFocusZone {
+				if th.ID == selectedID {
+					selectedInFocusZone = true
+					continue
+				}
+				pid := focusThreadProjID[th.ID]
+				if pid == "" {
+					pid = th.ProjectID
+				}
+				for _, bee := range resolvedBeesByProj[pid][th.ID] {
+					if bee.ID == selectedID {
+						selectedInFocusZone = true
+						break
+					}
+				}
+			}
 		}
 	} else {
 		// 回落态（搜索/过滤/动态视图）：清空归属表，退出回落态后不沿用旧归属。
@@ -1640,6 +1727,80 @@ func renderSidebar(c *ui.Context, s *chatState) {
 					}
 				}
 
+				type projectBodyData struct {
+					ready                  bool
+					beesByParent           map[string][]Thread
+					allBeesByParent        map[string][]Thread
+					hiddenBeeCountByParent map[string]int
+					activeThs              []Thread
+					dormantThs             []Thread
+					restThs                []Thread
+					threadLimit            int
+					pageEnter              bool
+					visibleThs             []Thread
+					hiddenThs              int
+					isDormantOpen          bool
+				}
+				var body projectBodyData
+				prepareBody := func() {
+					if body.ready {
+						return
+					}
+					body.ready = true
+					var topThs []Thread
+					var rawBees map[string][]Thread
+					if lowerQuery != "" {
+						topThs, rawBees = ths, nil
+					} else if focusZoneActive {
+						topThs = resolvedTopByProj[pVal.ID]
+						rawBees = resolvedBeesByProj[pVal.ID]
+					} else {
+						topThs, rawBees = mergeProjectSwarmStateBees(s, pVal.ID, selectedID, snap.projTopThreads[pVal.ID], snap.projBeesByParent[pVal.ID])
+					}
+					body.beesByParent, body.allBeesByParent, body.hiddenBeeCountByParent = filterSidebarBeesForAutoHide(s, rawBees, selectedID)
+					body.activeThs, body.dormantThs = splitAndSortProjectThreads(s, pVal.ID, topThs)
+					body.restThs = body.activeThs
+					if focusZoneActive && len(stateGroups) > 0 {
+						body.restThs = make([]Thread, 0, len(body.activeThs))
+						for _, th := range body.activeThs {
+							if stateGroups[th.ID] == sidebarStateGroupNone {
+								body.restThs = append(body.restThs, th)
+							}
+						}
+					}
+					s.mu.Lock()
+					body.threadLimit = s.visibleThreadsProj[pVal.ID]
+					body.pageEnter = s.threadPageEnterProj == pVal.ID &&
+						!s.threadPageEnterAt.IsZero() &&
+						time.Since(s.threadPageEnterAt) < 2*DurBase
+					if len(body.dormantThs) > 0 {
+						body.isDormantOpen = s.expandedDormantProj[pVal.ID] || lowerQuery != ""
+					}
+					s.mu.Unlock()
+					if body.threadLimit <= 0 {
+						body.threadLimit = sidebarThreadPageInit
+					}
+					body.visibleThs, body.hiddenThs = visibleThreadWindow(body.restThs, body.threadLimit, selectedID, lowerQuery != "")
+				}
+
+				projectHoldsSelection := false
+				if selectedID != "" && selectedProjectID == pVal.ID && !selectedInFocusZone {
+					if !isCollapsed {
+						prepareBody()
+					}
+					projectHoldsSelection = projectHoldsSidebarSelection(
+						pVal.ID,
+						selectedID,
+						selectedProjectID,
+						isCollapsed,
+						selectedInFocusZone,
+						body.visibleThs,
+						body.dormantThs,
+						body.isDormantOpen,
+						body.beesByParent,
+					)
+				}
+
 				// 项目标题行：文件夹图标 + 名称（13 号 medium），右侧是会话数与“+”图标按钮
 				headerRow := ui.Row(c.Key("proj-header-"+pVal.ID)).
 					Height(threadRowHeight).
@@ -1648,7 +1809,9 @@ func renderSidebar(c *ui.Context, s *chatState) {
 					Radius(RowCornerRadius).
 					AlignItems(ui.Center)
 
-				if headerRow.Hovered() {
+				if projectHoldsSelection {
+					headerRow.Background(ThemeSelected(c))
+				} else if headerRow.Hovered() {
 					headerRow.Background(ThemeOverlayHover(c))
 				}
 
@@ -1739,6 +1902,9 @@ func renderSidebar(c *ui.Context, s *chatState) {
 						Label(projToggleLabel).
 						Focusable().
 						KeepFocus()
+					if projectHoldsSelection {
+						titleArea.Current(ui.CurrentItem)
+					}
 					focusRing(c, titleArea)
 
 					// 标题区悬停显示项目绝对路径
@@ -1828,22 +1994,12 @@ func renderSidebar(c *ui.Context, s *chatState) {
 
 				// 展开状态下展示该项目的会话列表与已休眠折叠组
 				motionUnfoldBody(c, "proj-body-"+pVal.ID, !isCollapsed, func() {
-					var topThs []Thread
-					var beesByParent map[string][]Thread
-					if lowerQuery != "" {
-						topThs, beesByParent = ths, nil
-					} else if focusZoneActive {
-						topThs = resolvedTopByProj[pVal.ID]
-						beesByParent = resolvedBeesByProj[pVal.ID]
-					} else {
-						topThs, beesByParent = mergeProjectSwarmStateBees(s, pVal.ID, selectedID, snap.projTopThreads[pVal.ID], snap.projBeesByParent[pVal.ID])
-					}
-
-					// 设置页「侧边栏自动隐藏空闲子代理」打开时，统一过滤所有 lead 下已结束的子代理：
-					// 全空闲且未选中时完全隐藏，选中父会话或子代理后直接展开头像条；有活跃子代理时保留活跃项与当前选中项。
-					beesByParent, allBeesByParent, hiddenBeeCountByParent := filterSidebarBeesForAutoHide(s, beesByParent, selectedID)
-
-					activeThs, dormantThs := splitAndSortProjectThreads(s, pVal.ID, topThs)
+					prepareBody()
+					beesByParent := body.beesByParent
+					allBeesByParent := body.allBeesByParent
+					hiddenBeeCountByParent := body.hiddenBeeCountByParent
+					activeThs := body.activeThs
+					dormantThs := body.dormantThs
 
 					renderThreadItem := func(th Thread, isDormant bool) {
 						// 键盘高亮匹配判定
@@ -1881,27 +2037,12 @@ func renderSidebar(c *ui.Context, s *chatState) {
 					} else {
 						// 启用聚焦区时，已进聚焦区的「等你处理」会话从下方项目树去重；
 						// 搜索/过滤回落态保持单一列表，不再按状态拆分。
-						restThs := activeThs
-						if focusZoneActive && len(stateGroups) > 0 {
-							restThs = make([]Thread, 0, len(activeThs))
-							for _, th := range activeThs {
-								if stateGroups[th.ID] == sidebarStateGroupNone {
-									restThs = append(restThs, th)
-								}
-							}
-						}
+						restThs := body.restThs
 
 						// 1. 活跃会话：按项目自己的展示窗口截取，超过默认条数的部分折叠
-						s.mu.Lock()
-						threadLimit := s.visibleThreadsProj[pVal.ID]
-						pageEnter := s.threadPageEnterProj == pVal.ID &&
-							!s.threadPageEnterAt.IsZero() &&
-							time.Since(s.threadPageEnterAt) < 2*DurBase
-						s.mu.Unlock()
-						if threadLimit <= 0 {
-							threadLimit = sidebarThreadPageInit
-						}
-						visibleThs, hiddenThs := visibleThreadWindow(restThs, threadLimit, selectedID, lowerQuery != "")
+						threadLimit := body.threadLimit
+						pageEnter := body.pageEnter
+						visibleThs, hiddenThs := body.visibleThs, body.hiddenThs
 						for _, th := range visibleThs {
 							enterCol := ui.Column(c.Key("thread-enter-" + th.ID)).
 								FillWidth()
@@ -1921,9 +2062,7 @@ func renderSidebar(c *ui.Context, s *chatState) {
 
 						// 2. 已休眠会话折叠分组「已休眠会话（N）」
 						if len(dormantThs) > 0 {
-							s.mu.Lock()
-							isDormantOpen := s.expandedDormantProj[pVal.ID] || lowerQuery != ""
-							s.mu.Unlock()
+							isDormantOpen := body.isDormantOpen
 
 							dormantGroupLabel := locale.T("sideProjExpandDormant")
 							if isDormantOpen {
