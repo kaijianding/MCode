@@ -871,7 +871,7 @@ func TestThreadOps_SlashCommands_CatalogAndProviders(t *testing.T) {
 	}
 
 	// agy 必须包含 agy 专有命令
-	agyExpectedProv := []string{"goal", "browser", "grill-me", "boost", "learn", "schedule", "teamwork-preview", "help"}
+	agyExpectedProv := []string{"browser", "grill-me", "boost", "learn", "schedule", "teamwork-preview", "help"}
 	for _, reqName := range agyExpectedProv {
 		cmd, ok := agyMap[reqName]
 		if !ok {
@@ -882,8 +882,8 @@ func TestThreadOps_SlashCommands_CatalogAndProviders(t *testing.T) {
 		}
 	}
 
-	// 且包含内置命令 mode、plan、model 等；plan 与 provider 目录同名，内置命令优先
-	for _, reqBuiltin := range []string{"mode", "plan", "model", "effort", "fast", "pair", "export", "clear"} {
+	// 且包含内置命令 mode、plan、model 等；plan、goal 与 provider 目录同名，内置命令优先
+	for _, reqBuiltin := range []string{"mode", "plan", "goal", "model", "effort", "fast", "pair", "export", "clear"} {
 		cmd, ok := agyMap[reqBuiltin]
 		if !ok {
 			t.Fatalf("expected agy commands to contain builtin %q, but got %v", reqBuiltin, agyNames)
@@ -893,9 +893,9 @@ func TestThreadOps_SlashCommands_CatalogAndProviders(t *testing.T) {
 		}
 	}
 
-	// 技能去重验证：同名 skill "goal" 被 provider 专有命令覆盖
+	// 技能去重验证：同名 skill "goal" 被内置命令覆盖
 	if agyMap["goal"].Detail == "Should be overridden by agy goal" {
-		t.Fatalf("agy provider command should override skill with same name, got: %s", agyMap["goal"].Detail)
+		t.Fatalf("builtin command should override skill with same name, got: %s", agyMap["goal"].Detail)
 	}
 	// 独立技能保留
 	if _, ok := agyMap["custom-agy-skill"]; !ok {
@@ -925,7 +925,7 @@ func TestThreadOps_SlashCommands_CatalogAndProviders(t *testing.T) {
 
 	// 顺序：内置命令 -> Provider 专有命令（model、export 与内置同名被去重，compact 保留）
 	expectedPiNames := []string{
-		"mode", "plan", "forward", "clear", "model", "effort", "fast", "pair", "export",
+		"mode", "plan", "goal", "forward", "clear", "model", "effort", "fast", "pair", "export",
 		"compact", "reload", "login", "logout", "help",
 	}
 	if len(piNames) != len(expectedPiNames) {
