@@ -1,5 +1,7 @@
 import React from 'react';
 import { MessageIcon, PlusIcon, SparklesIcon } from '../components/Icons';
+import { useMessages } from '../i18n/LanguageProvider';
+import { logicMessages } from '../i18n/messages/logic';
 
 type Props = {
   split: boolean;
@@ -15,17 +17,19 @@ type Props = {
   setCreateError: React.Dispatch<React.SetStateAction<string | null>>;
 };
 
-export const CreateMenu: React.FC<Props> = ({ split, fabMenuOpen, setFabMenuOpen, handleNewThread, canCreateTask, canCreateGoal, kanbanWritesBlocked, setCreateKind, setCreateTitle, setCreateNotes, setCreateError }) => (
-  <>
+export const CreateMenu: React.FC<Props> = ({ split, fabMenuOpen, setFabMenuOpen, handleNewThread, canCreateTask, canCreateGoal, kanbanWritesBlocked, setCreateKind, setCreateTitle, setCreateNotes, setCreateError }) => {
+  const t = useMessages(logicMessages);
+  return (
+    <>
       {(
         <>
           <button
             type="button"
             className="fab-button"
             onClick={() => setFabMenuOpen((open) => !open)}
-            aria-label="新建"
+            aria-label={t.newEyebrow}
             aria-expanded={fabMenuOpen}
-            title="新建"
+            title={t.newEyebrow}
           >
             <PlusIcon className={`h-6 w-6 text-white transition-transform ${fabMenuOpen ? 'rotate-45' : ''}`} />
           </button>
@@ -42,7 +46,7 @@ export const CreateMenu: React.FC<Props> = ({ split, fabMenuOpen, setFabMenuOpen
                 }}
                 onClick={(event) => event.stopPropagation()}
                 role="menu"
-                aria-label="新建操作"
+                aria-label={t.createMenuAria}
               >
                 <button
                   type="button"
@@ -54,7 +58,7 @@ export const CreateMenu: React.FC<Props> = ({ split, fabMenuOpen, setFabMenuOpen
                   role="menuitem"
                 >
                   <MessageIcon className="h-4 w-4 text-primary" />
-                  <span>新会话</span>
+                  <span>{t.newChatTitle}</span>
                 </button>
                 {canCreateTask && (
                   <button
@@ -71,7 +75,7 @@ export const CreateMenu: React.FC<Props> = ({ split, fabMenuOpen, setFabMenuOpen
                     role="menuitem"
                   >
                     <PlusIcon className="h-4 w-4 text-primary" />
-                    <span>新任务</span>
+                    <span>{t.newTaskTitle}</span>
                   </button>
                 )}
                 {canCreateGoal && (
@@ -88,7 +92,7 @@ export const CreateMenu: React.FC<Props> = ({ split, fabMenuOpen, setFabMenuOpen
                     role="menuitem"
                   >
                     <SparklesIcon className="h-4 w-4 text-primary" />
-                    <span>新目标</span>
+                    <span>{t.newGoalTitle}</span>
                   </button>
                 )}
               </div>
@@ -96,5 +100,6 @@ export const CreateMenu: React.FC<Props> = ({ split, fabMenuOpen, setFabMenuOpen
           )}
         </>
       )}
-  </>
-);
+    </>
+  );
+};

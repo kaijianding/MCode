@@ -89,7 +89,8 @@ import { stripReferencedThreadBlock } from '../utils/threadMention';
 import { useTurnElapsedSeconds } from '../hooks/useTurnElapsedSeconds';
 import { countUnreadMessages, createUnreadAnchor, formatUnreadCount } from '../utils/unreadCount';
 import type { UnreadAnchor } from '../utils/unreadCount';
-import { useMessages } from '../i18n/LanguageProvider';
+import { useLang, useMessages } from '../i18n/LanguageProvider';
+import { threadMessages } from '../i18n/messages/thread';
 import { commonMessages } from '../i18n/messages/common';
 import { threadViewMessages } from '../i18n/messages/threadView';
 
@@ -212,6 +213,7 @@ function readThreadDraft(threadID: string): string | undefined {
 }
 
 export const ThreadView: React.FC<ThreadViewProps> = ({ thread, onBack, subview, filePath, designPath, jumpRequest, onOpenTask, onNewThread }) => {
+  const lang = useLang();
   const t = useMessages(threadViewMessages);
   const c = useMessages(commonMessages);
   const { supportsAnswer, answerDecision } = useRemoteStewardApi();
@@ -2259,7 +2261,7 @@ export const ThreadView: React.FC<ThreadViewProps> = ({ thread, onBack, subview,
   // 子代理页头部状态：文字沿用 getHelperStatusDisplay，圆点配同色系
   const helperStatusView = useMemo(() => {
     const status = swarmState?.bee?.status;
-    const display = getHelperStatusDisplay(status);
+    const display = getHelperStatusDisplay(status, threadMessages[lang]);
     const dot =
       status === 'running'
         ? 'bg-sky-500 animate-pulse'
@@ -2269,7 +2271,7 @@ export const ThreadView: React.FC<ThreadViewProps> = ({ thread, onBack, subview,
         ? 'bg-rose-500'
         : 'bg-[var(--foreground-muted)]';
     return { label: display.label, className: display.className, dot };
-  }, [swarmState?.bee?.status]);
+  }, [swarmState?.bee?.status, lang]);
 
   // 头部耗时与 getHelperDurationText 同源（startedAt → now/finishedAt），只是换成 m:ss
   const helperElapsedSeconds = useMemo(() => {

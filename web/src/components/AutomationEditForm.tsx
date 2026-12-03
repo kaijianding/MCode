@@ -28,7 +28,6 @@ export function getScheduleTypeOptions(t = msg(automationMessages)): ReadonlyArr
     { key: 'once', label: t.scheduleOnce }
   ];
 }
-export const SCHEDULE_TYPE_OPTIONS: ReadonlyArray<{ key: string; label: string }> = getScheduleTypeOptions();
 
 /** 星期几选项（周日开始），与桌面端 dayOfWeekOptions 一致。 */
 export function getDayOfWeekOptions(t = msg(automationMessages)): ReadonlyArray<{ day: number; label: string }> {
@@ -42,7 +41,6 @@ export function getDayOfWeekOptions(t = msg(automationMessages)): ReadonlyArray<
     { day: 6, label: t.daySat }
   ];
 }
-export const DAY_OF_WEEK_OPTIONS: ReadonlyArray<{ day: number; label: string }> = getDayOfWeekOptions();
 
 /** 间隔分钟档位：与桌面端 intervalMinuteOptions 相同的八档。 */
 export const INTERVAL_MINUTE_OPTIONS: readonly number[] = [5, 15, 30, 60, 120, 240, 720, 1440];
@@ -64,7 +62,6 @@ export function getAutomationRuntimeModes(t = msg(automationMessages)): Readonly
     { value: 'fullAccess', label: t.modeFullAccess }
   ];
 }
-export const AUTOMATION_RUNTIME_MODES: ReadonlyArray<{ value: string; label: string }> = getAutomationRuntimeModes();
 
 /** 推理强度标签，与桌面端 effortLabel 一致（internal/ui/effort_slider.go:104）。 */
 export function effortLabel(raw: string, t = msg(automationMessages)): string {
@@ -371,7 +368,7 @@ export function buildAutomationInput(values: AutomationFormValues): RemoteAutoma
   input.model = model;
   input.effort = effort;
   const runtimeMode = values.runtimeMode.trim();
-  input.runtimeMode = AUTOMATION_RUNTIME_MODES.some((mode) => mode.value === runtimeMode)
+  input.runtimeMode = getAutomationRuntimeModes().some((mode) => mode.value === runtimeMode)
     ? (runtimeMode as RemoteAutomationExtInput['runtimeMode'])
     : '';
   return input;

@@ -55,8 +55,7 @@ export function getHelperDurationText(bee?: RemoteSwarmBee, nowMs = Date.now()):
   return '';
 }
 
-export function getHelperStatusDisplay(status?: string): { label: string; className: string } {
-  const t = msg(threadMessages);
+export function getHelperStatusDisplay(status?: string, t = msg(threadMessages)): { label: string; className: string } {
   switch (status) {
     case 'running':
       return { label: t.helperStatusRunning, className: 'text-sky-600 dark:text-sky-400 font-semibold' };

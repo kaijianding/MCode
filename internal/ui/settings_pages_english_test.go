@@ -43,8 +43,8 @@ func TestSettingsPagesEnglish_Workbench(t *testing.T) {
 
 func TestSettingsPagesEnglish_Conversation(t *testing.T) {
 	renderSettingsPagesEnglishCheck(t, renderPageConversation, nil,
-		[]string{"Replies & Thinking", "Show Thinking", "AI Reply Language", "English", "简体中文", "Off", "Messages & Queue", "Send Shortcut", "Retention & Archive", "Log Retention", "Advanced"},
-		[]string{"回复与思考", "显示思考过程", "AI 回复语言", "不提醒", "消息与排队", "发送消息快捷键", "保留与归档", "日志保留天数", "高级"},
+		[]string{"Replies & Thinking", "Show Thinking", "AI Reply Language", "Match interface language", "Messages & Queue", "Send Shortcut", "Retention & Archive", "Log Retention", "Advanced"},
+		[]string{"回复与思考", "显示思考过程", "AI 回复语言", "不提醒", "跟随界面语言", "消息与排队", "发送消息快捷键", "保留与归档", "日志保留天数", "高级"},
 	)
 }
 
