@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"mcode/internal/config"
+	"mcode/internal/locale"
 	"mcode/internal/remote"
 	"mcode/internal/remote/wire"
 )
@@ -80,7 +81,7 @@ func (x remoteSwarmExtras) SetSwarmPlansOnly(ctx context.Context, threadID strin
 	m := c.swarm
 	c.kanbanMu.Unlock()
 	if m == nil {
-		return errors.New("编排服务不可用")
+		return errors.New(locale.T("appSwarmServiceUnavailable"))
 	}
 
 	leadID := threadID
@@ -116,7 +117,7 @@ func (x remoteSwarmExtras) SwarmTiers() []wire.SwarmTier {
 func (x remoteSwarmExtras) SaveSwarmTiers(ctx context.Context, tiers []wire.SwarmTier) ([]wire.SwarmTier, error) {
 	dir := x.client.configDir()
 	if dir == "" {
-		return nil, errors.New("配置目录不可用")
+		return nil, errors.New(locale.T("appConfigDirUnavailable"))
 	}
 
 	next := swarmTiersFromWire(tiers)

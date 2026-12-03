@@ -12,7 +12,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -21,6 +20,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"mcode/internal/locale"
 )
 
 const (
@@ -103,7 +104,7 @@ func fetchWebPersonas(ctx context.Context, baseURL string, key func() string) ([
 		webKey = strings.TrimSpace(key())
 	}
 	if webKey == "" {
-		return nil, errors.New("未配置 magpie web 管理密钥")
+		return nil, errors.New(locale.T("provMagpieWebMissingKey"))
 	}
 
 	ctx, cancel := context.WithTimeout(ctx, personaWebTimeout)
@@ -112,11 +113,11 @@ func fetchWebPersonas(ctx context.Context, baseURL string, key func() string) ([
 	// 服务端会先 303 到去掉 k 的同一路径，cookie 得跟着重定向一起走。
 	jar, err := cookiejar.New(nil)
 	if err != nil {
-		return nil, errors.New("初始化 web 管理会话失败")
+		return nil, errors.New(locale.T("provMagpieWebInitSessionFailed"))
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"/api/plugins?k="+url.QueryEscape(webKey), nil)
 	if err != nil {
-		return nil, errors.New("web 管理地址格式不正确")
+		return nil, errors.New(locale.T("provMagpieWebInvalidURLFormat"))
 	}
 	resp, err := (&http.Client{Jar: jar}).Do(req)
 	if err != nil {
@@ -126,25 +127,25 @@ func fetchWebPersonas(ctx context.Context, baseURL string, key func() string) ([
 
 	switch {
 	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
-		return nil, errors.New("鉴权失败（key 不对或地址不是 magpie web 管理端口）")
+		return nil, errors.New(locale.T("provMagpieWebAuthFailed"))
 	case resp.StatusCode != http.StatusOK:
-		return nil, fmt.Errorf("web 管理接口返回 HTTP %d", resp.StatusCode)
+		return nil, errors.New(locale.T("provMagpieWebHTTPStatus", "status", resp.StatusCode))
 	}
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, personaWebMaxBytes+1))
 	if err != nil {
 		if ctx.Err() != nil {
-			return nil, errors.New("读取 web 管理接口超时")
+			return nil, errors.New(locale.T("provMagpieWebReadTimeout"))
 		}
-		return nil, errors.New("读取 web 管理接口失败")
+		return nil, errors.New(locale.T("provMagpieWebReadFailed"))
 	}
 	if len(body) > personaWebMaxBytes {
-		return nil, errors.New("web 管理接口的响应超过 4 MiB")
+		return nil, errors.New(locale.T("provMagpieWebResponseTooLarge"))
 	}
 	var list webPluginList
 	// 登录页是 HTML、别的接口是别的结构：解不出插件数组都不算拿到了插件列表。
 	if err := json.Unmarshal(body, &list); err != nil || list.Plugins == nil {
-		return nil, errors.New("响应不是 magpie 的插件列表")
+		return nil, errors.New(locale.T("provMagpieWebNotPluginsList"))
 	}
 
 	for _, entry := range list.Plugins {
@@ -154,7 +155,7 @@ func fetchWebPersonas(ctx context.Context, baseURL string, key func() string) ([
 		var option pluginOption
 		if len(entry.Options) > 0 {
 			if err := json.Unmarshal(entry.Options, &option); err != nil {
-				return nil, errors.New("响应不是 magpie 的插件列表")
+				return nil, errors.New(locale.T("provMagpieWebNotPluginsList"))
 			}
 		}
 		if entry.Off || (option.Enabled != nil && !*option.Enabled) {
@@ -171,12 +172,12 @@ func fetchWebPersonas(ctx context.Context, baseURL string, key func() string) ([
 func personaWebBaseURL(raw string) (string, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
-		return "", errors.New("web 管理地址必须是 http(s)://主机:端口")
+		return "", errors.New(locale.T("provMagpieWebURLMustBeHTTP"))
 	}
 	u, err := url.Parse(trimmed)
 	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") ||
 		u.User != nil || u.RawQuery != "" || u.Fragment != "" {
-		return "", errors.New("web 管理地址必须是 http(s)://主机:端口")
+		return "", errors.New(locale.T("provMagpieWebURLMustBeHTTP"))
 	}
 	return strings.TrimRight(u.String(), "/"), nil
 }
@@ -185,11 +186,11 @@ func personaWebBaseURL(raw string) (string, error) {
 // 会带上请求 URL（含 ?k=），这里只保留底层原因并清掉残留的 key。
 func personaWebError(err error, webKey string) error {
 	if errors.Is(err, context.DeadlineExceeded) {
-		return errors.New("连接 web 管理地址超时")
+		return errors.New(locale.T("provMagpieWebConnectTimeout"))
 	}
 	var netErr net.Error
 	if errors.As(err, &netErr) && netErr.Timeout() {
-		return errors.New("连接 web 管理地址超时")
+		return errors.New(locale.T("provMagpieWebConnectTimeout"))
 	}
 	reason := err.Error()
 	var urlErr *url.Error
@@ -197,9 +198,9 @@ func personaWebError(err error, webKey string) error {
 		reason = urlErr.Err.Error()
 	}
 	if reason = redactWebKey(reason, webKey); reason == "" {
-		reason = "无法连接 web 管理地址"
+		return errors.New(locale.T("provMagpieWebConnectFailed"))
 	}
-	return fmt.Errorf("无法连接 web 管理地址：%s", reason)
+	return errors.New(locale.T("provMagpieWebConnectFailedReason", "reason", reason))
 }
 
 // redactWebKey 清掉文案里可能出现的 key 与 ?k= 查询串，并截短到 200 字节。

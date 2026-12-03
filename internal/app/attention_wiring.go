@@ -13,6 +13,7 @@ import (
 	"mcode/internal/automation"
 	"mcode/internal/config"
 	"mcode/internal/kanban"
+	"mcode/internal/locale"
 	"mcode/internal/remote"
 	"mcode/internal/remote/wire"
 	"mcode/internal/store"
@@ -599,9 +600,9 @@ func kanbanActionDetail(action kanbanAttentionAction) string {
 		return action.snapshot.FailureReason
 	}
 	if action.kind == attention.KindKanbanNeedsApproval {
-		return "任务等待你的审批"
+		return locale.T("appKanbanTaskNeedsApproval")
 	}
-	return "任务已完成，等待验收"
+	return locale.T("appKanbanTaskNeedsReview")
 }
 
 // applyKanbanActions 依次执行看板差异动作。
@@ -954,9 +955,9 @@ func automationStoppedNotice(def automation.Definition, run store.AutomationRun)
 		body = strings.TrimSpace(*run.Error)
 	}
 	if body == "" {
-		body = "已达到停止条件"
+		body = locale.T("appAutomationStopReasonDefault")
 	}
-	return truncateHostNotice("自动化已停止："+def.Name, hostNoticeTitleMaxRunes),
+	return truncateHostNotice(locale.T("appAutomationStoppedTitle", "name", def.Name), hostNoticeTitleMaxRunes),
 		truncateNoticeText(body, hostNoticeBodyMaxRunes), true
 }
 
@@ -974,13 +975,13 @@ func automationSuccessNotice(def automation.Definition, run store.AutomationRun)
 	if run.Status != automation.RunSucceeded {
 		return "", "", false
 	}
-	body = "运行完成"
+	body = locale.T("appAutomationRunCompletedDefault")
 	if run.ResultSummary != nil {
 		if summary := truncateNoticeText(*run.ResultSummary, automationNoticeSummaryLimit); summary != "" {
 			body = summary
 		}
 	}
-	return truncateHostNotice("自动化完成："+def.Name, hostNoticeTitleMaxRunes), body, true
+	return truncateHostNotice(locale.T("appAutomationCompletedTitle", "name", def.Name), hostNoticeTitleMaxRunes), body, true
 }
 
 // truncateHostNotice 按字数把文本压成一行并截断到不超过 limit，超出时用省略号占最后一位。
@@ -1172,13 +1173,13 @@ func diffMergeReviewPending(prev map[string]bool, bees []swarm.Bee, leadThreadID
 	for _, bee := range entered {
 		detail := beeNameTaskDetail(bee.Name, bee.Task)
 		if bee.ReviewReason != "" {
-			detail += "；审查意见：" + bee.ReviewReason
+			detail += locale.T("appReviewFeedbackDetail", "reason", bee.ReviewReason)
 		}
 		pending = append(pending, beeMergeReview{
 			SubjectID: bee.ThreadID,
 			ThreadID:  leadThreadID,
 			ProjectID: bee.ProjectID,
-			Title:     "有改动待审查",
+			Title:     locale.T("appChangesPendingReviewTitle"),
 			Detail:    detail,
 			EnteredAt: beeEnteredAt(bee, observedAt),
 		})
@@ -1196,7 +1197,7 @@ func diffDesignAwaitingFinalize(prev map[string]bool, bees []swarm.Bee, observed
 			SubjectID: bee.ThreadID,
 			ThreadID:  bee.ThreadID,
 			ProjectID: bee.ProjectID,
-			Title:     "设计稿待你确认",
+			Title:     locale.T("appDesignPendingConfirmTitle"),
 			Detail:    beeNameTaskDetail(bee.Name, bee.Task),
 			EnteredAt: beeEnteredAt(bee, observedAt),
 		})

@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"mcode/internal/locale"
 	"mcode/internal/procattr"
 	"mcode/internal/providers/loginenv"
 	"mcode/internal/providers/modelcache"
@@ -77,7 +78,7 @@ func fetchCachedModels(ctx context.Context) ([]Model, error) {
 	h := modelHarness
 	modelCatalogMu.Unlock()
 	if h == nil {
-		return nil, errors.New("agy: 模型目录尚未注册 harness")
+		return nil, errors.New(locale.T("provAgyModelCatalogNoHarness"))
 	}
 	return h.fetchModels(ctx)
 }
@@ -91,7 +92,7 @@ func (h *Harness) fetchModels(ctx context.Context) ([]Model, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	if h.opts.ModelsEnv == nil {
-		return nil, errors.New("agy: 未配置模型目录账号环境")
+		return nil, errors.New(locale.T("provAgyModelCatalogNoEnv"))
 	}
 	env, args, err := h.opts.ModelsEnv()
 	if err != nil {

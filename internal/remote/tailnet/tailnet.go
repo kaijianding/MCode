@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"tailscale.com/tsnet"
+
+	"mcode/internal/locale"
 )
 
 // State 是 Tailscale 入口的五态。
@@ -118,7 +120,7 @@ func New(opts Options) *Manager {
 // ctx 约束后台协程的生命周期，Stop 会取消它。
 func (m *Manager) Start(ctx context.Context) error {
 	if m.opts.Dir == "" {
-		return errors.New("tailnet: 未配置状态目录")
+		return errors.New(locale.T("rpcTailnetDirNotConfigured"))
 	}
 	if err := prepareDir(m.opts.Dir); err != nil {
 		return err
@@ -130,7 +132,7 @@ func (m *Manager) Start(ctx context.Context) error {
 	m.mu.Lock()
 	if m.started {
 		m.mu.Unlock()
-		return errors.New("tailnet: 已经在运行，先调用 Stop")
+		return errors.New(locale.T("rpcTailnetAlreadyRunning"))
 	}
 	runCtx, cancel := context.WithCancel(ctx)
 	server := &tsnet.Server{
@@ -240,7 +242,7 @@ func (m *Manager) finish(server *tsnet.Server, closeOnce *sync.Once, closed chan
 func (m *Manager) Listener() (net.Listener, error) {
 	server := m.currentServer()
 	if server == nil {
-		return nil, errors.New("tailnet: 尚未启动")
+		return nil, errors.New(locale.T("rpcTailnetNotStarted"))
 	}
 	ln, err := server.ListenTLS("tcp", ":443")
 	if err != nil {
@@ -265,15 +267,15 @@ func (m *Manager) Status() Status {
 func (m *Manager) WhoIs(ctx context.Context, remoteAddr string) (Identity, error) {
 	server := m.currentServer()
 	if server == nil {
-		return Identity{}, errors.New("tailnet: 尚未启动")
+		return Identity{}, errors.New(locale.T("rpcTailnetNotStarted"))
 	}
 	client, err := server.LocalClient()
 	if err != nil {
-		return Identity{}, fmt.Errorf("tailnet: 获取本地客户端失败: %w", err)
+		return Identity{}, fmt.Errorf("%s: %w", locale.T("rpcTailnetLocalClientFailed"), err)
 	}
 	resp, err := client.WhoIs(ctx, remoteAddr)
 	if err != nil {
-		return Identity{}, fmt.Errorf("tailnet: 查询对端身份失败: %w", err)
+		return Identity{}, fmt.Errorf("%s: %w", locale.T("rpcTailnetWhoIsFailed"), err)
 	}
 	var id Identity
 	if resp != nil {
@@ -312,7 +314,7 @@ func (m *Manager) run(ctx context.Context, server *tsnet.Server, done chan struc
 			return // 被 Stop 取消，状态由 Stop 收尾
 		}
 		// 整体替换状态，避免残留上一次的 AuthURL / login_required。
-		m.setStatus(Status{State: StateFailed, Error: fmt.Sprintf("tailnet: 连接失败: %v", err)})
+		m.setStatus(Status{State: StateFailed, Error: locale.T("rpcTailnetConnectFailed", "err", err.Error())})
 		return
 	}
 	var fqdn string
@@ -438,10 +440,10 @@ func (m *Manager) setStatus(st Status) {
 // prepareDir 创建状态目录并收紧到 0700：目录里存着节点私钥，已存在的目录也要改权限。
 func prepareDir(dir string) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return fmt.Errorf("tailnet: 创建状态目录失败: %w", err)
+		return fmt.Errorf("%s: %w", locale.T("rpcTailnetCreateDirFailed"), err)
 	}
 	if err := os.Chmod(dir, 0o700); err != nil {
-		return fmt.Errorf("tailnet: 收紧状态目录权限失败: %w", err)
+		return fmt.Errorf("%s: %w", locale.T("rpcTailnetChmodDirFailed"), err)
 	}
 	return nil
 }

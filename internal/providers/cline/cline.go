@@ -6,6 +6,7 @@ package cline
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"mcode/internal/locale"
 	"mcode/internal/providers/acp"
 	"mcode/internal/providers/loginenv"
 	"mcode/internal/providers/modelcache"
@@ -96,24 +98,24 @@ type Pricing struct {
 func ParsePricing(body []byte) (map[string]Pricing, error) {
 	var root map[string]json.RawMessage
 	if err := json.Unmarshal(body, &root); err != nil {
-		return nil, fmt.Errorf("cline: 解析模型价格: %w", err)
+		return nil, fmt.Errorf("%s: %w", locale.T("provClineParsePricingFailed"), err)
 	}
 	providerRaw := root[ModelsDevProviderKey]
 	if providerRaw == nil {
 		providerRaw = root[string(PlanAPIKey)]
 	}
 	if providerRaw == nil {
-		return nil, fmt.Errorf("cline: 模型价格里没有 %s 条目", ModelsDevProviderKey)
+		return nil, errors.New(locale.T("provClinePricingMissingEntry", "provider", ModelsDevProviderKey))
 	}
 	var provider map[string]json.RawMessage
 	if err := json.Unmarshal(providerRaw, &provider); err != nil {
-		return nil, fmt.Errorf("cline: 解析 %s 条目: %w", ModelsDevProviderKey, err)
+		return nil, fmt.Errorf("%s: %w", locale.T("provClineParsePricingEntryFailed", "provider", ModelsDevProviderKey), err)
 	}
 
 	pricing := map[string]Pricing{}
 	var models map[string]json.RawMessage
 	if err := json.Unmarshal(provider["models"], &models); err != nil {
-		return nil, fmt.Errorf("cline: 模型价格缺少 models: %w", err)
+		return nil, fmt.Errorf("%s: %w", locale.T("provClinePricingMissingModels"), err)
 	}
 	for key, modelRaw := range models {
 		var entry map[string]json.RawMessage
@@ -148,7 +150,7 @@ func FetchPricing(ctx context.Context, hc *http.Client, url string) (map[string]
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return nil, fmt.Errorf("cline: 构造价格请求: %w", err)
+		return nil, fmt.Errorf("%s: %w", locale.T("provClineBuildPricingReqFailed"), err)
 	}
 	req.Header.Set("User-Agent", "mcode/1.0")
 	if hc == nil {
@@ -156,15 +158,15 @@ func FetchPricing(ctx context.Context, hc *http.Client, url string) (map[string]
 	}
 	resp, err := hc.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("cline: 请求模型价格: %w", err)
+		return nil, fmt.Errorf("%s: %w", locale.T("provClinePricingReqFailed"), err)
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, fmt.Errorf("cline: 读取模型价格: %w", err)
+		return nil, fmt.Errorf("%s: %w", locale.T("provClinePricingReadFailed"), err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("cline: 读取模型价格: 接口返回 HTTP %d", resp.StatusCode)
+		return nil, errors.New(locale.T("provClinePricingHTTPStatus", "status", resp.StatusCode))
 	}
 	return ParsePricing(body)
 }

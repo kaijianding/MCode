@@ -4,10 +4,10 @@ package remote
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log"
 	"mcode/internal/git"
 	"mcode/internal/harness"
+	"mcode/internal/locale"
 	"mcode/internal/projctx"
 	"mcode/internal/remote/wire"
 	"mcode/internal/swarm"
@@ -164,7 +164,7 @@ func (b *MemoryBackend) runHarness(runCtx context.Context, threadID string, turn
 	if !ok || h == nil {
 		b.mu.Unlock()
 		// 没有可用 harness 等于这一轮没交给 provider：投递行直接记为 failed，不留在 dispatching。
-		b.markDeliveryFailed(threadID, turnID, deliveryMessageID, deliveryFollowUpID, "provider 未就绪")
+		b.markDeliveryFailed(threadID, turnID, deliveryMessageID, deliveryFollowUpID, locale.T("rpcDeliveryProviderNotReady"))
 		// 找不到 harness 也要走标准收尾：由 finishTurnEarly 取消本轮、清 runTurnID 并置空闲，
 		// 否则 IsRunning 会永久为 true 且缺少空闲摘要。
 		b.finishTurnEarly(td, threadID, turnID, turnIndex, false, false)
@@ -267,7 +267,7 @@ func (b *MemoryBackend) runHarness(runCtx context.Context, threadID string, turn
 
 	if isChatsThread && workDir != "" {
 		if err := os.MkdirAll(workDir, 0o755); err != nil {
-			errMsg := fmt.Sprintf("创建工作目录失败: %v", err)
+			errMsg := locale.T("rpcCreateWorkDirFailed", "err", err.Error())
 			log.Printf("mkdir chats workdir %q for thread %s failed: %v", workDir, threadID, err)
 			b.markDeliveryFailed(threadID, turnID, deliveryMessageID, deliveryFollowUpID, errMsg)
 			_ = b.AppendNotice(threadID, errMsg)
@@ -1234,7 +1234,7 @@ func (b *MemoryBackend) runHarness(runCtx context.Context, threadID string, turn
 				status := "completed"
 				if e.TaskStatus != "" && !strings.EqualFold(e.TaskStatus, "completed") {
 					status = "failed"
-					td.messages[idx].Text += "\n[后台任务结束：" + e.TaskStatus + "]"
+					td.messages[idx].Text += "\n" + locale.T("rpcBackgroundTaskFinishedStatus", "status", e.TaskStatus)
 				}
 				finishBackgroundTaskLocked(td, idx, status, now)
 				durationSummaries = b.recomputeAncestorsLocked(threadID)
@@ -1450,7 +1450,7 @@ func (b *MemoryBackend) runHarness(runCtx context.Context, threadID string, turn
 					pCancel()
 				}
 
-				_ = b.AppendNotice(threadID, "原会话已失效，已用本地历史重建上下文")
+				_ = b.AppendNotice(threadID, locale.T("rpcNoticeSessionExpiredRebuilt"))
 
 				currSessionID = ""
 				currPrompt = buildProviderHandoffPrompt(historyAfterLastSplit(priorMsgs), harnessPrompt)
@@ -1498,7 +1498,7 @@ func (b *MemoryBackend) runHarness(runCtx context.Context, threadID string, turn
 					pCancel()
 				}
 
-				_ = b.AppendNotice(threadID, "Provider 进程意外退出，已用本地历史重建上下文")
+				_ = b.AppendNotice(threadID, locale.T("rpcNoticeProviderCrashedRebuilt"))
 
 				currSessionID = ""
 				currPrompt = buildProviderHandoffPrompt(historyAfterLastSplit(priorMsgs), harnessPrompt)
@@ -1511,7 +1511,7 @@ func (b *MemoryBackend) runHarness(runCtx context.Context, threadID string, turn
 			// 网络瞬断最多重试 3 次；计数仅作用于本轮。
 			if transientRetryCount < 3 && isTransientNetworkError(candidateErr) {
 				transientRetryCount++
-				notice := fmt.Sprintf("网络中断，正在重新发送（第 %d 次）", transientRetryCount)
+				notice := locale.T("rpcNoticeTransientNetworkRetry", "attempt", transientRetryCount)
 				_ = b.AppendNotice(threadID, notice)
 
 				waitTime := time.Duration(transientRetryCount*3) * time.Second
@@ -1531,7 +1531,7 @@ func (b *MemoryBackend) runHarness(runCtx context.Context, threadID string, turn
 			finalErrText = candidateErr
 			finalErrKind = candidateErrKind
 			if isOutdatedCLIError(candidateErr) {
-				_ = b.AppendNotice(threadID, "CLI 版本已过旧，请升级对应 Provider CLI 后重新发送本轮消息；不会自动执行全局安装命令。")
+				_ = b.AppendNotice(threadID, locale.T("rpcNoticeOutdatedCLI"))
 			}
 			break
 		}
@@ -1618,7 +1618,7 @@ func (b *MemoryBackend) runHarness(runCtx context.Context, threadID string, turn
 		errMsg := wire.ThreadMessage{
 			ID:        newUUID(),
 			Role:      "assistant",
-			Text:      "出错：" + finalErrText,
+			Text:      locale.T("rpcTurnErrorPrefix") + finalErrText,
 			CreatedAt: now,
 			TurnIndex: turnIndex,
 			TurnID:    &turnID,

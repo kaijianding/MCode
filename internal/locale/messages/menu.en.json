@@ -35,7 +35,7 @@
   "menuPreviousChat": "Previous Chat",
   "menuNextChat": "Next Chat",
   "menuRunScript": "Run Script",
-  "menuChatN": "Chat {n}",
+  "menuChatN": "Chat {n, number, ::group-off}",
   "menuForwardChat": "Forward to New Chat",
   "menuDormantChat": "Sleep/Wake Chat",
   "menuArchiveChat": "Archive Chat"

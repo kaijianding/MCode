@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"mcode/internal/harness"
+	"mcode/internal/locale"
 	"mcode/internal/procutil"
 )
 
@@ -626,8 +627,8 @@ func parseUsage(raw json.RawMessage) (harness.Usage, bool) {
 // retryStartText 把 auto_retry_start 翻译成一行中文提示，以换行结尾以便单独成段。
 // 错误摘要截断到 200 个字符以内，避免一屏提示被长报文占满。
 func retryStartText(ev *rpcEvent) string {
-	message := truncateText(firstNonEmpty(ev.ErrorMessage, "未知错误"), 200)
-	return fmt.Sprintf("[omp 请求失败，正在重试 %d/%d：%s]\n", ev.Attempt, ev.MaxAttempts, message)
+	message := truncateText(firstNonEmpty(ev.ErrorMessage, locale.T("provUnknownError")), 200)
+	return locale.T("provOmpRetryingRequest", "attempt", ev.Attempt, "max", ev.MaxAttempts, "message", message) + "\n"
 }
 
 // truncateText 把文本截断到 limit 个字符（按 rune 计），被截断时末尾加省略号。

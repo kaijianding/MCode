@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"mcode/internal/locale"
 )
 
 // UpdateFeedURL 是 GitHub releases/latest 接口地址，可通过 -ldflags -X 覆盖；为空时不检查。
@@ -224,7 +226,7 @@ func (u *UpdateChecker) Install(ctx context.Context, progress func(float64)) err
 	update := u.pending
 	u.mu.Unlock()
 	if update == nil {
-		return fmt.Errorf("没有可安装的更新")
+		return errors.New(locale.T("appNoInstallableUpdate"))
 	}
 	err := update.Install(ctx, func(downloaded, total int64) {
 		if progress == nil {

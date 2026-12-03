@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"syscall"
 	"time"
+
+	"mcode/internal/locale"
 )
 
 // KillRunningCommands 终止该线程登记的命令进程组。
@@ -16,7 +18,7 @@ func (h *Harness) KillRunningCommands(threadID string, grace time.Duration) (int
 	for _, pid := range h.ProcessRootPIDs(threadID) {
 		if err := syscall.Kill(-pid, syscall.SIGTERM); err != nil {
 			if !errors.Is(err, syscall.ESRCH) && firstErr == nil {
-				firstErr = fmt.Errorf("终止进程组 %d: %w", pid, err)
+				firstErr = fmt.Errorf("%s: %w", locale.T("provMcodeKillGroupFailed", "pid", pid), err)
 			}
 			continue
 		}
@@ -39,7 +41,7 @@ func (h *Harness) KillRunningCommands(threadID string, grace time.Duration) (int
 	}
 	for _, pid := range groups {
 		if err := syscall.Kill(-pid, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) && firstErr == nil {
-			firstErr = fmt.Errorf("强制终止进程组 %d: %w", pid, err)
+			firstErr = fmt.Errorf("%s: %w", locale.T("provMcodeForceKillGroupFailed", "pid", pid), err)
 		}
 	}
 	return len(groups), firstErr

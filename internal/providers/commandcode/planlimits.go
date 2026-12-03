@@ -7,6 +7,7 @@ package commandcode
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -16,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"mcode/internal/locale"
 	"mcode/internal/providers/credits"
 )
 
@@ -129,7 +131,7 @@ func PlanLimits(ctx context.Context, opts PlanLimitsOptions) ([]credits.Window, 
 	}
 	var root map[string]json.RawMessage
 	if err := json.Unmarshal(body, &root); err != nil {
-		return nil, fmt.Errorf("commandcode: 解析用量响应: %w", err)
+		return nil, fmt.Errorf("%s: %w", locale.T("provCommandCodeUsageParseFailed"), err)
 	}
 	windows := parseCommandCodeWindows(root)
 	if len(windows) == 0 {
@@ -188,22 +190,22 @@ func moneyUSD(value float64) string {
 func getCommandCodeJSON(ctx context.Context, opts PlanLimitsOptions, path, key string) ([]byte, error) {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, opts.baseURL()+path, nil)
 	if err != nil {
-		return nil, fmt.Errorf("commandcode: 构造用量请求: %w", err)
+		return nil, fmt.Errorf("%s: %w", locale.T("provCommandCodeUsageBuildReqFailed"), err)
 	}
 	request.Header.Set("Authorization", "Bearer "+key)
 	request.Header.Set("Accept", "application/json")
 	response, err := opts.client().Do(request)
 	if err != nil {
-		return nil, fmt.Errorf("commandcode: 请求 %s: %w", path, err)
+		return nil, fmt.Errorf("%s: %w", locale.T("provCommandCodeUsageReqFailed", "path", path), err)
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
 		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 4096))
-		return nil, fmt.Errorf("commandcode: 用量接口 %s 返回 HTTP %d", path, response.StatusCode)
+		return nil, errors.New(locale.T("provCommandCodeUsageHTTPStatus", "path", path, "status", response.StatusCode))
 	}
 	body, err := io.ReadAll(io.LimitReader(response.Body, 1<<20))
 	if err != nil {
-		return nil, fmt.Errorf("commandcode: 读取用量响应: %w", err)
+		return nil, fmt.Errorf("%s: %w", locale.T("provCommandCodeUsageReadFailed"), err)
 	}
 	return body, nil
 }

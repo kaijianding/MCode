@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 
 	"mcode/internal/git"
+	"mcode/internal/locale"
 )
 
 // GitStatusEntries 调用会话所在仓库的 Git 操作。
@@ -110,14 +111,14 @@ func (c *Client) GitIndexDiff(ctx context.Context, threadID, path string, staged
 // GitRestoreSnapshot 恢复当前会话仓库的快照。
 func (c *Client) GitRestoreSnapshot(ctx context.Context, threadID string, snap *git.Snapshot) error {
 	if snap == nil {
-		return errors.New("快照不能为空")
+		return errors.New(locale.T("appSnapshotRequired"))
 	}
 	runner, root, err := c.gitStashTarget(ctx, threadID)
 	if err != nil {
 		return err
 	}
 	if filepath.Clean(snap.Root) != filepath.Clean(root) {
-		return errors.New("快照不属于当前仓库")
+		return errors.New(locale.T("appSnapshotRepoMismatch"))
 	}
 	return runner.RestoreSnapshot(ctx, snap)
 }

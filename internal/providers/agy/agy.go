@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"mcode/internal/harness"
+	"mcode/internal/locale"
 	"mcode/internal/procattr"
 	"mcode/internal/procutil"
 	"mcode/internal/providers/acp"
@@ -105,11 +106,11 @@ func explicitAccountRateLimitError(router Router, accountID string, resetAt time
 			name = display
 		}
 	}
-	resetInfo := "重置时间未知"
+	resetInfo := locale.T("provAgyResetTimeUnknown")
 	if !resetAt.IsZero() {
-		resetInfo = "重置时间：" + resetAt.Format(time.RFC3339)
+		resetInfo = locale.T("provAgyResetTimeAt", "resetAt", resetAt.Format(time.RFC3339))
 	}
-	return fmt.Errorf("agy: 指定账号「%s」已限流，严格锁定模式下不会换号（%s）%s：%w", name, resetInfo, retrySuffix, err)
+	return fmt.Errorf("%s%w", locale.T("provAgyExplicitAccountRateLimited", "account", name, "resetInfo", resetInfo, "retrySuffix", retrySuffix), err)
 }
 
 type Options struct {
@@ -1177,7 +1178,7 @@ func (h *Harness) runRound(ctx context.Context, turn harness.Turn, emit func(har
 		if waitErr != nil || resultErr != "" {
 			retrySuffix := ""
 			if invalidArgRetried || networkRetried {
-				retrySuffix = "（已自动续跑 1 次）"
+				retrySuffix = locale.T("provAgyAutoRetriedOnceSuffix")
 			}
 
 			// 匹配限流关键词

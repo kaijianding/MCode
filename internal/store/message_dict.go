@@ -3,6 +3,7 @@ package store
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"math/rand"
@@ -12,6 +13,8 @@ import (
 	"time"
 
 	"github.com/klauspost/compress/zstd"
+
+	"mcode/internal/locale"
 )
 
 // 消息正文 zstd 字典：大量短的 tool / thinking 消息单独压缩时，共享历史窗口为空，压缩率很差。
@@ -161,7 +164,7 @@ func messageEncoderForDict(dictID uint32) (*zstd.Encoder, error) {
 	dict, ok := messageDictRegistry[dictID]
 	messageDictMu.RUnlock()
 	if !ok {
-		return nil, fmt.Errorf("zstd 字典 %d 未加载", dictID)
+		return nil, errors.New(locale.T("coreStoreZstdDictNotLoaded", "id", dictID))
 	}
 	enc, err := newMessageDictEncoder(dict)
 	if err != nil {

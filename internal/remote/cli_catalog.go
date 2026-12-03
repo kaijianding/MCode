@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"mcode/internal/locale"
 	"mcode/internal/providers/acp"
 	"mcode/internal/providers/copilot"
 	"mcode/internal/providers/loginenv"
@@ -115,7 +116,7 @@ func (c *cliCatalog) refresh(fetch func(context.Context) ([]wire.ProviderModel, 
 func safeCatalogFetch(ctx context.Context, fetch func(context.Context) ([]wire.ProviderModel, error)) (models []wire.ProviderModel, err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			err = fmt.Errorf("获取模型目录 panic：%v", r)
+			err = errors.New(locale.T("rpcModelCatalogPanic", "err", fmt.Sprint(r)))
 			log.Print(err)
 		}
 	}()
@@ -153,7 +154,7 @@ func (c *cliCatalog) reload(ctx context.Context, fetch func(context.Context) ([]
 		err = ctx.Err()
 	}
 	if err == nil && len(models) == 0 {
-		err = errors.New("模型目录为空")
+		err = errors.New(locale.T("rpcModelCatalogEmpty"))
 	}
 	c.mu.Lock()
 	if c.gen != gen {
@@ -166,7 +167,7 @@ func (c *cliCatalog) reload(ctx context.Context, fetch func(context.Context) ([]
 		if start {
 			go c.refresh(fetch, next)
 		}
-		return errors.New("刷新期间模型目录已变更")
+		return errors.New(locale.T("rpcModelCatalogChanged"))
 	}
 	c.fetching = false
 	if err != nil {

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"mcode/internal/harness"
+	"mcode/internal/locale"
 )
 
 // frame 是 stdout 上的一行 JSON 顶帧：type 为 event 或 result。
@@ -156,7 +157,7 @@ func (s *streamState) handleEvent(raw json.RawMessage, emit func(harness.Event))
 		if event.ToolCallID == "" {
 			return
 		}
-		reason := firstNonEmpty(event.HookOutput, event.DenyMessage, "已被拒绝。")
+		reason := firstNonEmpty(event.HookOutput, event.DenyMessage, locale.T("provCommandCodeToolDenied"))
 		_ = harness.Emit(emit, harness.Event{
 			Type:    harness.EventToolEnd,
 			ToolID:  event.ToolCallID,
@@ -252,7 +253,7 @@ func (s *streamState) handleEvent(raw json.RawMessage, emit func(harness.Event))
 		_ = harness.Emit(emit, harness.Event{
 			Type:    harness.EventToolEnd,
 			ToolID:  event.ToolCallID,
-			Output:  firstNonEmpty(errorText(event.Error), "工具执行失败。"),
+			Output:  firstNonEmpty(errorText(event.Error), locale.T("provCommandCodeToolFailed")),
 			IsError: true,
 		})
 	case "tool_hook_blocked":
@@ -294,7 +295,7 @@ func (s *streamState) finishRun(status int, stopped bool, stderrText string, emi
 			// harness 没有提示类事件，这里把上限写进结束原因。
 			s.emitDone(turnCapStopReason(s.result), emit)
 		default:
-			message := firstNonEmpty(s.result.Error, s.runError, lastMeaningfulLines(stderrText), "Command Code 在完成前停止。")
+			message := firstNonEmpty(s.result.Error, s.runError, lastMeaningfulLines(stderrText), locale.T("provCommandCodeStoppedEarly"))
 			s.fail(friendlyError(message), emit)
 			s.emitDone("error", emit)
 		}
@@ -305,31 +306,31 @@ func (s *streamState) finishRun(status int, stopped bool, stderrText string, emi
 	case 0:
 		s.emitDone("completed", emit)
 	case 3:
-		s.fail("Command Code 未登录：请在终端运行 `cmd login`，或在设置中填入 API key。", emit)
+		s.fail(locale.T("provCommandCodeNotLoggedIn"), emit)
 		s.emitDone("error", emit)
 	case 4:
-		s.fail(firstNonEmpty(lastMeaningfulLines(stderrText), "Command Code 被拒绝授权。"), emit)
+		s.fail(firstNonEmpty(lastMeaningfulLines(stderrText), locale.T("provCommandCodeUnauthorized")), emit)
 		s.emitDone("error", emit)
 	case 5:
-		s.fail(firstNonEmpty(lastMeaningfulLines(stderrText), "Command Code 已被限流：请等待窗口重置，或购买不受限流的按需额度。"), emit)
+		s.fail(firstNonEmpty(lastMeaningfulLines(stderrText), locale.T("provCommandCodeRateLimited")), emit)
 		s.emitDone("error", emit)
 	case 6:
-		s.fail("无法连接 Command Code：请检查网络后重试。", emit)
+		s.fail(locale.T("provCommandCodeConnectFailed"), emit)
 		s.emitDone("error", emit)
 	case 7:
-		s.fail(firstNonEmpty(lastMeaningfulLines(stderrText), "Command Code 的服务端返回错误：请稍后重试。"), emit)
+		s.fail(firstNonEmpty(lastMeaningfulLines(stderrText), locale.T("provCommandCodeServerError")), emit)
 		s.emitDone("error", emit)
 	case 8:
 		// 达到往返上限：按完成收尾，结束原因标出上限。
 		s.emitDone(stopReasonMaxTurns, emit)
 	case 9:
-		s.fail("模型没有产出任何回复。", emit)
+		s.fail(locale.T("provCommandCodeEmptyReply"), emit)
 		s.emitDone("error", emit)
 	case 10:
-		s.fail("Command Code 额度已用尽：请在 commandcode.ai/billing 充值，或等待月度额度重置。", emit)
+		s.fail(locale.T("provCommandCodeQuotaExhausted"), emit)
 		s.emitDone("error", emit)
 	default:
-		message := firstNonEmpty(s.runError, lastMeaningfulLines(stderrText), fmt.Sprintf("Command Code 以退出码 %d 结束。", status))
+		message := firstNonEmpty(s.runError, lastMeaningfulLines(stderrText), locale.T("provCommandCodeExitCode", "code", status))
 		s.fail(friendlyError(message), emit)
 		s.emitDone("error", emit)
 	}
@@ -351,7 +352,7 @@ func turnCapStopReason(result *runResult) string {
 // fail 发出一次错误事件。
 func (s *streamState) fail(message string, emit func(harness.Event)) {
 	if message == "" {
-		message = "Command Code 报告了一个错误。"
+		message = locale.T("provCommandCodeGenericError")
 	}
 	_ = harness.Emit(emit, harness.Event{Type: harness.EventError, Err: message})
 }
@@ -369,10 +370,10 @@ func (s *streamState) emitDone(stopReason string, emit func(harness.Event)) {
 func friendlyError(text string) string {
 	lowered := strings.ToLower(text)
 	if strings.Contains(lowered, "not authenticated") || strings.Contains(lowered, "unauthorized") || strings.Contains(lowered, "session expired") {
-		return "Command Code 未登录：请在终端运行 `cmd login`，或在设置中填入 API key。"
+		return locale.T("provCommandCodeNotLoggedIn")
 	}
 	if strings.Contains(lowered, "insufficient credits") || strings.Contains(lowered, "out of credits") {
-		return "Command Code 额度已用尽：请在 commandcode.ai/billing 充值，或等待月度额度重置。"
+		return locale.T("provCommandCodeQuotaExhausted")
 	}
 	return text
 }

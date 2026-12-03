@@ -2,12 +2,13 @@ package remote
 
 import (
 	"context"
-	"fmt"
+	"errors"
 	"log"
 	"sort"
 	"strings"
 	"sync"
 
+	"mcode/internal/locale"
 	"mcode/internal/providers/acp"
 	"mcode/internal/providers/claude"
 	"mcode/internal/providers/cline"
@@ -116,7 +117,7 @@ func (b *MemoryBackend) RefreshProviderModels(ctx context.Context) error {
 	wg.Wait()
 	if len(failed) != 0 {
 		sort.Strings(failed)
-		return fmt.Errorf("以下供应商刷新失败：%s", strings.Join(failed, "、"))
+		return errors.New(locale.T("rpcRefreshProvidersFailed", "providers", strings.Join(failed, locale.T("rpcListSeparator"))))
 	}
 	return nil
 }

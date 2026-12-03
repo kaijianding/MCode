@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"mcode/internal/locale"
 	"mcode/internal/providers/readhttp"
 )
 
@@ -59,7 +60,7 @@ type usageRequestsResponse struct {
 func ReadUsageRequests(ctx context.Context, baseURL, apiKey, agent string, limit int) ([]UsageRow, error) {
 	origin := strings.TrimSuffix(strings.TrimRight(strings.TrimSpace(baseURL), "/"), "/v1")
 	if origin == "" {
-		return nil, errors.New("magpie: 未配置端点地址")
+		return nil, errors.New(locale.T("provMagpieNoEndpoint"))
 	}
 	params := url.Values{}
 	if limit > 0 {
@@ -74,7 +75,7 @@ func ReadUsageRequests(ctx context.Context, baseURL, apiKey, agent string, limit
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	if err != nil {
-		return nil, fmt.Errorf("magpie: 创建用量请求失败: %w", err)
+		return nil, fmt.Errorf("%s: %w", locale.T("provMagpieBuildUsageReqFailed"), err)
 	}
 	req.Header.Set("Accept", "application/json")
 	if key := strings.TrimSpace(apiKey); key != "" {
@@ -82,22 +83,22 @@ func ReadUsageRequests(ctx context.Context, baseURL, apiKey, agent string, limit
 	}
 	resp, err := usageHTTPClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("magpie: 请求用量失败: %w", err)
+		return nil, fmt.Errorf("%s: %w", locale.T("provMagpieUsageReqFailed"), err)
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, fmt.Errorf("magpie: 读取用量响应失败: %w", err)
+		return nil, fmt.Errorf("%s: %w", locale.T("provMagpieUsageReadFailed"), err)
 	}
 	switch {
 	case resp.StatusCode == http.StatusForbidden:
 		return nil, fmt.Errorf("%w: %d %s", ErrUsageForbidden, resp.StatusCode, snippet(body))
 	case resp.StatusCode < 200 || resp.StatusCode >= 300:
-		return nil, fmt.Errorf("magpie: 用量返回 %d: %s", resp.StatusCode, snippet(body))
+		return nil, errors.New(locale.T("provMagpieUsageHTTPStatus", "status", resp.StatusCode, "body", snippet(body)))
 	}
 	var payload usageRequestsResponse
 	if err := json.Unmarshal(body, &payload); err != nil {
-		return nil, fmt.Errorf("magpie: 解析用量响应失败: %w", err)
+		return nil, fmt.Errorf("%s: %w", locale.T("provMagpieUsageParseFailed"), err)
 	}
 	rows := make([]UsageRow, 0, len(payload.Rows))
 	for _, row := range payload.Rows {

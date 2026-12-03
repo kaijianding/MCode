@@ -3,20 +3,20 @@ package app
 import (
 	"context"
 	"errors"
-	"fmt"
 
 	"mcode/internal/git"
+	"mcode/internal/locale"
 )
 
 // gitStashTarget 定位会话工作目录所在仓库的根目录，返回执行器与根目录。
 // 贮藏命令都是仓库级的，必须在根目录执行。
 func (c *Client) gitStashTarget(ctx context.Context, threadID string) (*git.Runner, string, error) {
 	if c.backend == nil {
-		return nil, "", errors.New("backend 不可用")
+		return nil, "", errors.New(locale.T("appBackendUnavailable"))
 	}
 	workDir, ok := c.ThreadWorkDir(threadID)
 	if !ok || workDir == "" {
-		return nil, "", fmt.Errorf("会话 %s 没有工作目录", threadID)
+		return nil, "", errors.New(locale.T("appThreadNoWorkDir", "threadID", threadID))
 	}
 	runner := c.gitRunner()
 	root, err := runner.RepoRoot(ctx, workDir)

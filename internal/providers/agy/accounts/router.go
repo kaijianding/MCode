@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"mcode/internal/locale"
 	"mcode/internal/providers/agy/quota"
 	"mcode/internal/providers/multiaccount"
 )
@@ -44,7 +45,7 @@ func (m *Manager) RouteExplicit(conversationID, accountID, model string) (env []
 
 	acc, exists := m.findAccountLocked(accountID)
 	if !exists {
-		return nil, nil, fmt.Errorf("agy: 指定的账号「%s」不存在或已删除", accountID)
+		return nil, nil, errors.New(locale.T("provAgyAccountNotFound", "account", accountID))
 	}
 
 	name := accountDisplayName(acc)
@@ -54,24 +55,24 @@ func (m *Manager) RouteExplicit(conversationID, accountID, model string) (env []
 		enabled = *override.On
 	}
 	if !enabled || acc.Status == StatusDisabled {
-		return nil, nil, fmt.Errorf("agy: 指定的账号「%s」已停用", name)
+		return nil, nil, errors.New(locale.T("provAgyAccountDisabled", "account", name))
 	}
 	if acc.Status != StatusActive {
-		return nil, nil, fmt.Errorf("agy: 指定的账号「%s」不可用（状态：%s）", name, acc.Status)
+		return nil, nil, errors.New(locale.T("provAgyAccountUnavailable", "account", name, "status", acc.Status))
 	}
 
 	now := m.opts.Now()
 	if m.router != nil && m.router.Cooling(acc.ID, now) {
 		until := m.router.CoolingUntil(acc.ID)
-		return nil, nil, fmt.Errorf("agy: 指定的账号「%s」正在冷却中，预计重置时间：%s", name, until.Local().Format(time.RFC3339))
+		return nil, nil, errors.New(locale.T("provAgyAccountCooling", "account", name, "resetAt", until.Local().Format(time.RFC3339)))
 	}
 
 	usedPercent, resetAt := evaluateCandidateQuota(acc, quota.ModelGroup(model), now)
 	if usedPercent >= 100 {
 		if !resetAt.IsZero() {
-			return nil, nil, fmt.Errorf("agy: 指定的账号「%s」额度已满，预计重置时间：%s", name, resetAt.Local().Format(time.RFC3339))
+			return nil, nil, errors.New(locale.T("provAgyAccountQuotaFullWithReset", "account", name, "resetAt", resetAt.Local().Format(time.RFC3339)))
 		}
-		return nil, nil, fmt.Errorf("agy: 指定的账号「%s」额度已满", name)
+		return nil, nil, errors.New(locale.T("provAgyAccountQuotaFull", "account", name))
 	}
 
 	_, env, args, err = m.buildRuntimeEnv(acc.ID)
@@ -153,7 +154,7 @@ func (m *Manager) ModelsEnv() (env []string, args []string, err error) {
 		}
 	}
 	if chosenID == "" {
-		return nil, nil, errors.New("agy: 没有可查询模型目录的启用账号")
+		return nil, nil, errors.New(locale.T("provAgyNoEnabledAccountForModels"))
 	}
 	_, env, args, err = m.buildRuntimeEnv(chosenID)
 	return env, args, err

@@ -6,6 +6,7 @@ import (
 	"sync"
 
 	"mcode/internal/config"
+	"mcode/internal/locale"
 	"mcode/internal/localmem"
 	"mcode/internal/nmem"
 	"mcode/internal/projctx"
@@ -51,11 +52,11 @@ func resolveMemoryBackend(mode string, client *nmem.Client, clientErr error) str
 func localMemoryWriteError(err error) string {
 	switch {
 	case errors.Is(err, localmem.ErrNotFound):
-		return "目标记忆不存在"
+		return locale.T("appLocalMemoryNotFound")
 	case errors.Is(err, projctx.ErrConflict):
-		return "文档被同时修改，请重试"
+		return locale.T("appLocalMemoryConflict")
 	default:
-		return "写入本地文档失败：" + err.Error()
+		return locale.T("appLocalMemoryWriteFailed", "err", err.Error())
 	}
 }
 
@@ -82,7 +83,7 @@ func (l *localMemoryTools) fetchThread(ctx context.Context, projectPath, id stri
 }
 func (l *localMemoryTools) commit(ctx context.Context, id string) (store.MemoryProposal, string, error) {
 	if l.store == nil {
-		return store.MemoryProposal{}, "", errors.New("记忆收件箱不可用")
+		return store.MemoryProposal{}, "", errors.New(locale.T("appMemoryInboxUnavailable"))
 	}
 	p, err := l.store.GetMemoryProposal(ctx, id)
 	if err != nil {

@@ -2,13 +2,14 @@ package app
 
 import (
 	"context"
-	"fmt"
+	"errors"
 	"strings"
 
 	"mcode/internal/agent/llm"
 	"mcode/internal/apisource"
 	"mcode/internal/config"
 	"mcode/internal/harness"
+	"mcode/internal/locale"
 	providermcode "mcode/internal/providers/mcode"
 	"mcode/internal/remote"
 	"mcode/internal/remote/wire"
@@ -38,7 +39,7 @@ func newAnthropicEngineHarness(cfg config.Config, secrets config.SecretStore, da
 	}
 	opts.Available = func() (bool, string) {
 		if _, ok := currentAnthropicSource(cfg, secrets); !ok {
-			return false, "未配置 API Key"
+			return false, locale.T("appAPIKeyNotConfigured")
 		}
 		return true, ""
 	}
@@ -57,7 +58,7 @@ func resolveAnthropicClient(cfg config.Config, secrets config.SecretStore, model
 	store := mcodeCurrentSecrets(secrets)
 	source, ok := findAPISource(apisource.Resolve(mcodeCurrentConfig(cfg, secrets), store), anthropicEngineKind)
 	if !ok {
-		return nil, "", fmt.Errorf("未配置 Anthropic API Key")
+		return nil, "", errors.New(locale.T("appAnthropicAPIKeyNotConfigured"))
 	}
 	modelID := strings.TrimSpace(model)
 	if modelID == "" || strings.EqualFold(modelID, "default") {
@@ -65,7 +66,7 @@ func resolveAnthropicClient(cfg config.Config, secrets config.SecretStore, model
 	}
 	modelID = strings.TrimPrefix(modelID, "anthropic/")
 	if modelID == "" {
-		return nil, "", fmt.Errorf("Anthropic 来源未配置默认模型")
+		return nil, "", errors.New(locale.T("appAnthropicNoDefaultModel"))
 	}
 	client := llm.NewAnthropic(llm.AnthropicConfig{BaseURL: source.BaseURL, APIKey: source.APIKey(store)})
 	return client, modelID, nil

@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -12,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"mcode/internal/locale"
 	"mcode/internal/procattr"
 	"mcode/internal/providers/loginenv"
 )
@@ -50,7 +52,7 @@ func ListDroidModels(ctx context.Context, binary string) ([]DroidModel, error) {
 	}
 	models := parseDroidModels(stdout.Bytes())
 	if len(models) == 0 {
-		return nil, fmt.Errorf("droid models: 没有返回可用模型")
+		return nil, errors.New(locale.T("provDroidModelsEmpty"))
 	}
 	return models, nil
 }

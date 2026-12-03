@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"mcode/internal/harness"
+	"mcode/internal/locale"
 	"mcode/internal/remote/wire"
 )
 
@@ -124,10 +125,10 @@ func (b *MemoryBackend) finishWithdraw(batch *withdrawBatch, reason withdrawReas
 func withdrawNoticeText(reason withdrawReason) string {
 	switch reason {
 	case withdrawArchive:
-		return "已撤回等待中的审批（会话已归档）"
+		return locale.T("rpcWithdrawArchived")
 	case withdrawShutdown:
-		return "已撤回等待中的审批（宿主关闭）"
+		return locale.T("rpcWithdrawShutdown")
 	default:
-		return "已撤回等待中的审批（已中断）"
+		return locale.T("rpcWithdrawInterrupted")
 	}
 }

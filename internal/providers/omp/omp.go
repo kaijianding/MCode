@@ -29,6 +29,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -38,6 +39,7 @@ import (
 	"time"
 
 	"mcode/internal/harness"
+	"mcode/internal/locale"
 	"mcode/internal/procattr"
 	"mcode/internal/procutil"
 	"mcode/internal/providers/loginenv"
@@ -290,7 +292,7 @@ func (h *Harness) prepareLaunchFiles(turn harness.Turn) (Options, func(), error)
 	if opts.GatePath == "" {
 		file, err := os.CreateTemp("", "mcode-omp-gate-*.json")
 		if err != nil {
-			return fail(fmt.Errorf("omp: 创建门禁文件: %w", err))
+			return fail(fmt.Errorf("%s: %w", locale.T("provOmpCreateGateFailed"), err))
 		}
 		opts.GatePath = file.Name()
 		written = append(written, opts.GatePath)
@@ -298,22 +300,22 @@ func (h *Harness) prepareLaunchFiles(turn harness.Turn) (Options, func(), error)
 	}
 	content, err := gateContent(turn)
 	if err != nil {
-		return fail(fmt.Errorf("omp: 序列化门禁: %w", err))
+		return fail(fmt.Errorf("%s: %w", locale.T("provOmpMarshalGateFailed"), err))
 	}
 	if err := os.WriteFile(opts.GatePath, content, 0o600); err != nil {
-		return fail(fmt.Errorf("omp: 写入门禁文件: %w", err))
+		return fail(fmt.Errorf("%s: %w", locale.T("provOmpWriteGateFailed"), err))
 	}
 
 	if opts.ConfigPath == "" {
 		file, err := os.CreateTemp("", "mcode-omp-launch-*.yml")
 		if err != nil {
-			return fail(fmt.Errorf("omp: 创建启动配置: %w", err))
+			return fail(fmt.Errorf("%s: %w", locale.T("provOmpCreateLaunchConfigFailed"), err))
 		}
 		opts.ConfigPath = file.Name()
 		written = append(written, opts.ConfigPath)
 		_ = file.Close()
 		if err := os.WriteFile(opts.ConfigPath, []byte(ompLaunchSettings), 0o600); err != nil {
-			return fail(fmt.Errorf("omp: 写入启动配置: %w", err))
+			return fail(fmt.Errorf("%s: %w", locale.T("provOmpWriteLaunchConfigFailed"), err))
 		}
 	}
 	return opts, cleanup, nil
@@ -330,7 +332,7 @@ func (h *Harness) Run(ctx context.Context, turn harness.Turn, emit func(harness.
 	// omp 对任何权限模式都用 --approval-mode yolo 启动，工具放行与否全靠门禁扩展裁决。
 	// 门禁没装好就不启动：裸跑等于全放行，而界面仍显示只读/受监督。
 	if h.opts.Extension == "" && turn.Mode != harness.ModeFullAccess {
-		return fmt.Errorf("omp: 门禁扩展未加载，无法以 %s 权限模式启动（omp 在缺门禁时会把所有工具直接放行）", turn.Mode)
+		return errors.New(locale.T("provOmpGateNotLoaded", "mode", string(turn.Mode)))
 	}
 
 	binary := h.opts.Binary

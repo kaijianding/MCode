@@ -3,12 +3,16 @@ package credits
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
+
+	"mcode/internal/locale"
 )
 
 // clineDefaultBaseURL 是 Cline API 的默认 baseURL。
@@ -25,7 +29,7 @@ type clineLogin struct {
 // `cline-pass`（订阅）读的是方案窗口，见 clinePlanWindows。
 func readCline(ctx context.Context, opts Options) (Credits, error) {
 	if provider := clineProviderID(opts); provider != "" && provider != "cline" {
-		return Credits{}, fmt.Errorf("credits: cline 当前 provider 为 %s，没有预付费余额", provider)
+		return Credits{}, errors.New(locale.T("provCreditsClineNoPrepaid", "provider", provider))
 	}
 	login, err := clineResolveLogin(opts, "cline")
 	if err != nil {
@@ -37,7 +41,7 @@ func readCline(ctx context.Context, opts Options) (Credits, error) {
 	if err != nil {
 		return Credits{}, err
 	}
-	if err := clineStatusError("读取 Cline 账户", status); err != nil {
+	if err := clineStatusError(locale.T("provCreditsClineActionAccount"), status); err != nil {
 		return Credits{}, err
 	}
 	user, err := clineUnwrap(body)
@@ -53,7 +57,7 @@ func readCline(ctx context.Context, opts Options) (Credits, error) {
 	if id := jsonText(user, "id"); id != "" {
 		return clineReadBalance(ctx, opts, login, "/api/v1/users/"+pathComponent(id)+"/balance")
 	}
-	return Credits{}, fmt.Errorf("cline: 账户响应里既没有启用的组织也没有用户 id")
+	return Credits{}, errors.New(locale.T("provCreditsClineNoOrgOrUser"))
 }
 
 // clineReadBalance 读某一个余额端点。Cline 的整数额度按一百万归一化成美元。
@@ -62,7 +66,7 @@ func clineReadBalance(ctx context.Context, opts Options, login clineLogin, path 
 	if err != nil {
 		return Credits{}, err
 	}
-	if err := clineStatusError("读取 Cline 余额", status); err != nil {
+	if err := clineStatusError(locale.T("provCreditsClineActionBalance"), status); err != nil {
 		return Credits{}, err
 	}
 	payload, err := clineUnwrap(body)
@@ -71,7 +75,7 @@ func clineReadBalance(ctx context.Context, opts Options, login clineLogin, path 
 	}
 	balance := jsonFloat(payload, "balance")
 	if balance == nil {
-		return Credits{}, fmt.Errorf("cline: 余额响应缺少 balance")
+		return Credits{}, errors.New(locale.T("provCreditsClineMissingBalance"))
 	}
 	dollars := *balance / 1_000_000
 	return Credits{
@@ -93,7 +97,7 @@ func clinePlanWindows(ctx context.Context, opts Options) ([]Window, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := clineStatusError("读取 Cline 用量窗口", status); err != nil {
+	if err := clineStatusError(locale.T("provCreditsClineActionWindows"), status); err != nil {
 		return nil, err
 	}
 	payload, err := clineUnwrap(body)
@@ -108,7 +112,7 @@ func clinePlanWindows(ctx context.Context, opts Options) ([]Window, error) {
 func parseClineWindows(payload map[string]json.RawMessage) ([]Window, error) {
 	var limits []map[string]json.RawMessage
 	if err := json.Unmarshal(payload["limits"], &limits); err != nil {
-		return nil, fmt.Errorf("cline: 用量窗口响应缺少 limits: %w", err)
+		return nil, fmt.Errorf("%s: %w", locale.T("provCreditsClineMissingLimits"), err)
 	}
 	windows := make([]Window, 0, len(limits))
 	for _, entry := range []struct {
@@ -155,9 +159,9 @@ func clineStatusError(action string, status int) error {
 	case 401, 403:
 		// 遇到 401/403 时未实现 OAuth refresh token 刷新（见 README），
 		// 因此直接报错让调用方重新登录。
-		return fmt.Errorf("cline: %s: 登录已失效或被拒绝（HTTP %d）", action, status)
+		return errors.New(locale.T("provCreditsClineAuthRejected", "action", action, "status", status))
 	default:
-		return fmt.Errorf("cline: %s: 接口返回 HTTP %d", action, status)
+		return errors.New(locale.T("provCreditsClineHTTPStatus", "action", action, "status", status))
 	}
 }
 
@@ -165,19 +169,19 @@ func clineStatusError(action string, status int) error {
 // 不带 success 时原样返回整个 JSON。
 func clineUnwrap(raw []byte) (map[string]json.RawMessage, error) {
 	if len(raw) == 0 {
-		return nil, fmt.Errorf("cline: 解析响应: 响应为空")
+		return nil, errors.New(locale.T("provCreditsClineEmptyResponse"))
 	}
 	var root map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &root); err != nil {
-		return nil, fmt.Errorf("cline: 解析响应: %w", err)
+		return nil, fmt.Errorf("%s: %w", locale.T("provCreditsClineParseFailed"), err)
 	}
 	if success := jsonBool(root, "success"); success != nil {
 		if !*success {
-			return nil, fmt.Errorf("cline: 接口返回 success=false")
+			return nil, errors.New(locale.T("provCreditsClineSuccessFalse"))
 		}
 		data := jsonRawObject(root["data"])
 		if data == nil {
-			return nil, fmt.Errorf("cline: 响应缺少 data")
+			return nil, errors.New(locale.T("provCreditsClineMissingData"))
 		}
 		return data, nil
 	}
@@ -292,7 +296,7 @@ func clineResolveLogin(opts Options, provider string) (clineLogin, error) {
 	}
 	key := clineAuthString(settings, sharedSettings, "apiKey")
 	if key == "" {
-		return clineLogin{}, fmt.Errorf("%w: %s 未找到 Cline 登录", ErrMissingKey, provider)
+		return clineLogin{}, fmt.Errorf("%w: %s", ErrMissingKey, locale.T("provCreditsClineLoginNotFound", "provider", provider))
 	}
 	return clineLogin{token: key, baseURL: baseURL}, nil
 }
@@ -317,10 +321,10 @@ func clineAccountToken(value string) string {
 func parseHTTPBaseURL(raw string) (string, error) {
 	parsed, err := url.Parse(raw)
 	if err != nil || parsed.Host == "" {
-		return "", fmt.Errorf("cline: baseUrl 非法: %q", raw)
+		return "", errors.New(locale.T("provCreditsClineInvalidBaseURL", "url", strconv.Quote(raw)))
 	}
 	if parsed.Scheme != "https" && parsed.Scheme != "http" {
-		return "", fmt.Errorf("cline: baseUrl 协议非法: %q", raw)
+		return "", errors.New(locale.T("provCreditsClineInvalidScheme", "url", strconv.Quote(raw)))
 	}
 	return strings.TrimRight(parsed.String(), "/"), nil
 }

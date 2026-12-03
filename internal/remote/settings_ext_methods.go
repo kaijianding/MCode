@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"sort"
 
+	"mcode/internal/locale"
 	"mcode/internal/remote/wire"
 )
 
@@ -184,7 +185,7 @@ func handleSettingsSet(ctx context.Context, d *Dispatcher, c Conn, params json.R
 		return nil, ExtInvalidParams("Invalid params: 'values' must contain at least one key")
 	}
 	if _, ok := p.Values[SettingsKeyWebhookURL]; ok && (c == nil || !c.Info().Entry.Secure()) {
-		return nil, &wire.RPCError{Code: wire.ErrCodeOperationRejected, Message: "请通过 HTTPS 修改 Webhook"}
+		return nil, &wire.RPCError{Code: wire.ErrCodeOperationRejected, Message: locale.T("rpcSettingsWebhookHTTPSRequired")}
 	}
 	// 白名单在 handler 先拦一道：越权键连服务都调不到，配置文件自然不受影响。
 	unknown := make([]string, 0, len(p.Values))

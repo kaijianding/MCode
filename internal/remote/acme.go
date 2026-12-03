@@ -23,6 +23,8 @@ import (
 	"time"
 
 	"golang.org/x/crypto/acme"
+
+	"mcode/internal/locale"
 )
 
 var defaultACMEHTTPClient = &http.Client{Timeout: 30 * time.Second}
@@ -352,7 +354,7 @@ func (c *cloudflareDNS) upsertARecord(ctx context.Context, name, ipv4 string) er
 	// 已有 A 记录若指向公网地址，说明该域名很可能正在承载线上站点，
 	// 直接覆盖会立刻改坏线上服务，因此只更新指向私有/回环/链路本地地址的记录。
 	if !isOverwritableAddr(record.Content) {
-		return fmt.Errorf("域名 %s 的 A 记录当前指向公网地址 %s，为避免改坏线上服务已跳过更新；请改用专用子域名（例如 remote.%s）", name, record.Content, name)
+		return errors.New(locale.T("rpcAcmePublicARecord", "domain", name, "addr", record.Content))
 	}
 
 	payload, err := json.Marshal(map[string]any{

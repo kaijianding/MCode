@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"mcode/internal/locale"
 	"mcode/internal/procattr"
 	"mcode/internal/providers/loginenv"
 	"mcode/internal/providers/modelcache"
@@ -200,15 +201,15 @@ func CatalogNotice() string {
 		return ""
 	}
 	if snap.Probing {
-		return "正在探测 Claude Code 模型…"
+		return locale.T("provClaudeProbingModels")
 	}
 	if errors.Is(snap.Err, modelcache.ErrNotInstalled) {
-		return "未安装 Claude Code CLI"
+		return locale.T("provClaudeNotInstalled")
 	}
 	if snap.Err != nil && !UsesThirdPartyAPI(catalogEnviron()) && !loginPresent() {
-		return "未登录 Claude Code"
+		return locale.T("provClaudeNotLoggedIn")
 	}
-	return "探测 Claude Code 模型失败"
+	return locale.T("provClaudeProbeModelsFailed")
 }
 
 // RefreshModels 强制重新读取 Claude CLI 的模型目录。
@@ -238,11 +239,11 @@ func fetchModelsWithBinary(ctx context.Context, binary string) ([]Model, error) 
 	}
 	bin, err := loginenv.LookPath(binary)
 	if err != nil {
-		return nil, fmt.Errorf("claude: 未找到 %s: %w", binary, errors.Join(modelcache.ErrNotInstalled, err))
+		return nil, fmt.Errorf("%s: %w", locale.T("provClaudeBinaryNotFound", "binary", binary), errors.Join(modelcache.ErrNotInstalled, err))
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return nil, fmt.Errorf("claude: 获取用户主目录失败: %w", err)
+		return nil, fmt.Errorf("%s: %w", locale.T("provClaudeResolveHomeFailed"), err)
 	}
 
 	ctx, cancel := context.WithTimeout(ctx, handshakeTimeout)
@@ -289,9 +290,9 @@ func fetchModelsWithBinary(ctx context.Context, binary string) ([]Model, error) 
 		}
 		if readErr != nil {
 			if ctxErr := ctx.Err(); ctxErr != nil {
-				return nil, fmt.Errorf("claude: 握手超时: %w", ctxErr)
+				return nil, fmt.Errorf("%s: %w", locale.T("provClaudeHandshakeTimeout"), ctxErr)
 			}
-			return nil, fmt.Errorf("claude: 握手未收到模型目录: %w", readErr)
+			return nil, fmt.Errorf("%s: %w", locale.T("provClaudeHandshakeNoModels"), readErr)
 		}
 	}
 }

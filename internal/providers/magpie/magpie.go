@@ -20,6 +20,7 @@ import (
 	"sync"
 	"time"
 
+	"mcode/internal/locale"
 	"mcode/internal/providers/readhttp"
 )
 
@@ -120,7 +121,7 @@ func PiEnvJSON(providers []PiProvider) (string, error) {
 	}
 	b, err := json.Marshal(providers)
 	if err != nil {
-		return "", fmt.Errorf("magpie: 编码 pi provider 配置失败: %w", err)
+		return "", fmt.Errorf("%s: %w", locale.T("provMagpieEncodePiFailed"), err)
 	}
 	return string(b), nil
 }
@@ -283,7 +284,7 @@ func FetchModels(ctx context.Context, baseURL, apiKey string) ([]Model, error) {
 	base := strings.TrimRight(strings.TrimSpace(baseURL), "/")
 	key := strings.TrimSpace(apiKey)
 	if base == "" {
-		return nil, errors.New("magpie: 未配置端点地址")
+		return nil, errors.New(locale.T("provMagpieNoEndpoint"))
 	}
 	cacheKey := base + "\x00" + key
 	now := time.Now()
@@ -353,7 +354,7 @@ func RefreshModels(ctx context.Context, baseURL, apiKey string) ([]Model, error)
 	base := strings.TrimRight(strings.TrimSpace(baseURL), "/")
 	key := strings.TrimSpace(apiKey)
 	if base == "" {
-		return nil, errors.New("magpie: 未配置端点地址")
+		return nil, errors.New(locale.T("provMagpieNoEndpoint"))
 	}
 	cacheKey := base + "\x00" + key
 	return fetchModels(ctx, base, key, cacheKey, time.Now())
@@ -362,7 +363,7 @@ func RefreshModels(ctx context.Context, baseURL, apiKey string) ([]Model, error)
 func fetchModels(ctx context.Context, base, key, cacheKey string, now time.Time) ([]Model, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/models", nil)
 	if err != nil {
-		return nil, fmt.Errorf("magpie: 创建模型列表请求失败: %w", err)
+		return nil, fmt.Errorf("%s: %w", locale.T("provMagpieBuildModelsReqFailed"), err)
 	}
 	req.Header.Set("Accept", "application/json")
 	// 网关只检查该头非空，值无含义；与 magpie 自己的客户端一样用 1。
@@ -372,19 +373,19 @@ func fetchModels(ctx context.Context, base, key, cacheKey string, now time.Time)
 	}
 	resp, err := modelsHTTPClient.Do(req)
 	if err != nil {
-		failure := fmt.Errorf("magpie: 请求模型列表失败: %w", err)
+		failure := fmt.Errorf("%s: %w", locale.T("provMagpieModelsReqFailed"), err)
 		storeModelsFailure(ctx, cacheKey, failure, now)
 		return nil, failure
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
-		failure := fmt.Errorf("magpie: 读取模型列表响应失败: %w", err)
+		failure := fmt.Errorf("%s: %w", locale.T("provMagpieModelsReadFailed"), err)
 		storeModelsFailure(ctx, cacheKey, failure, now)
 		return nil, failure
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		failure := fmt.Errorf("magpie: 模型列表返回 %d: %s", resp.StatusCode, snippet(body))
+		failure := errors.New(locale.T("provMagpieModelsHTTPStatus", "status", resp.StatusCode, "body", snippet(body)))
 		storeModelsFailure(ctx, cacheKey, failure, now)
 		return nil, failure
 	}
@@ -392,7 +393,7 @@ func fetchModels(ctx context.Context, base, key, cacheKey string, now time.Time)
 		Data []modelRow `json:"data"`
 	}
 	if err := json.Unmarshal(body, &payload); err != nil {
-		failure := fmt.Errorf("magpie: 解析模型列表失败: %w", err)
+		failure := fmt.Errorf("%s: %w", locale.T("provMagpieModelsParseFailed"), err)
 		storeModelsFailure(ctx, cacheKey, failure, now)
 		return nil, failure
 	}
@@ -672,11 +673,11 @@ func AccountProvider(account string) string {
 func ReadQuotas(ctx context.Context, baseURL, apiKey string) ([]QuotaWindow, error) {
 	origin := strings.TrimSuffix(strings.TrimRight(strings.TrimSpace(baseURL), "/"), "/v1")
 	if origin == "" {
-		return nil, errors.New("magpie: 未配置端点地址")
+		return nil, errors.New(locale.T("provMagpieNoEndpoint"))
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, origin+"/v1/magpie/quotas", nil)
 	if err != nil {
-		return nil, fmt.Errorf("magpie: 创建额度请求失败: %w", err)
+		return nil, fmt.Errorf("%s: %w", locale.T("provMagpieBuildQuotasReqFailed"), err)
 	}
 	req.Header.Set("Accept", "application/json")
 	if key := strings.TrimSpace(apiKey); key != "" {
@@ -684,22 +685,22 @@ func ReadQuotas(ctx context.Context, baseURL, apiKey string) ([]QuotaWindow, err
 	}
 	resp, err := quotasHTTPClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("magpie: 请求额度失败: %w", err)
+		return nil, fmt.Errorf("%s: %w", locale.T("provMagpieQuotasReqFailed"), err)
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, fmt.Errorf("magpie: 读取额度响应失败: %w", err)
+		return nil, fmt.Errorf("%s: %w", locale.T("provMagpieQuotasReadFailed"), err)
 	}
 	switch {
 	case resp.StatusCode == http.StatusForbidden:
-		return nil, fmt.Errorf("magpie: 该 key 没有读取额度的权限（Quotas）: %d %s", resp.StatusCode, snippet(body))
+		return nil, errors.New(locale.T("provMagpieQuotasForbidden", "status", resp.StatusCode, "body", snippet(body)))
 	case resp.StatusCode < 200 || resp.StatusCode >= 300:
-		return nil, fmt.Errorf("magpie: 额度返回 %d: %s", resp.StatusCode, snippet(body))
+		return nil, errors.New(locale.T("provMagpieQuotasHTTPStatus", "status", resp.StatusCode, "body", snippet(body)))
 	}
 	var payload quotasResponse
 	if err := json.Unmarshal(body, &payload); err != nil {
-		return nil, fmt.Errorf("magpie: 解析额度响应失败: %w", err)
+		return nil, fmt.Errorf("%s: %w", locale.T("provMagpieQuotasParseFailed"), err)
 	}
 	// 同一 provider 出现多张卡片就是多个账号（如两个 Claude 账号），先数一遍卡片数。
 	cards := make(map[string]int)
@@ -790,7 +791,7 @@ func RefreshQuotas(ctx context.Context, baseURL, apiKey, provider string) error 
 func RefreshQuotasFor(ctx context.Context, baseURL, apiKey, provider, user string) error {
 	origin := strings.TrimSuffix(strings.TrimRight(strings.TrimSpace(baseURL), "/"), "/v1")
 	if origin == "" {
-		return errors.New("magpie: 未配置端点地址")
+		return errors.New(locale.T("provMagpieNoEndpoint"))
 	}
 	target := origin + "/v1/magpie/quotas/refresh"
 	params := url.Values{}
@@ -805,7 +806,7 @@ func RefreshQuotasFor(ctx context.Context, baseURL, apiKey, provider, user strin
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target, nil)
 	if err != nil {
-		return fmt.Errorf("magpie: 创建额度刷新请求失败: %w", err)
+		return fmt.Errorf("%s: %w", locale.T("provMagpieBuildRefreshReqFailed"), err)
 	}
 	req.Header.Set("Accept", "application/json")
 	if key := strings.TrimSpace(apiKey); key != "" {
@@ -813,18 +814,18 @@ func RefreshQuotasFor(ctx context.Context, baseURL, apiKey, provider, user strin
 	}
 	resp, err := quotasRefreshHTTPClient.Do(req)
 	if err != nil {
-		return fmt.Errorf("magpie: 请求额度刷新失败: %w", err)
+		return fmt.Errorf("%s: %w", locale.T("provMagpieRefreshReqFailed"), err)
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return fmt.Errorf("magpie: 读取额度刷新响应失败: %w", err)
+		return fmt.Errorf("%s: %w", locale.T("provMagpieRefreshReadFailed"), err)
 	}
 	switch {
 	case resp.StatusCode == http.StatusForbidden:
-		return fmt.Errorf("magpie: 该 key 没有刷新额度的权限（Quotas）: %d %s", resp.StatusCode, snippet(body))
+		return errors.New(locale.T("provMagpieRefreshForbidden", "status", resp.StatusCode, "body", snippet(body)))
 	case resp.StatusCode < 200 || resp.StatusCode >= 300:
-		return fmt.Errorf("magpie: 刷新额度返回 %d: %s", resp.StatusCode, snippet(body))
+		return errors.New(locale.T("provMagpieRefreshHTTPStatus", "status", resp.StatusCode, "body", snippet(body)))
 	}
 	return nil
 }

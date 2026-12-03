@@ -3,11 +3,12 @@ package git
 import (
 	"context"
 	"errors"
-	"fmt"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
+
+	"mcode/internal/locale"
 )
 
 type BranchInfo struct {
@@ -151,7 +152,7 @@ func (r *Runner) CheckoutRemoteBranch(ctx context.Context, root, remoteRef strin
 	}
 	_, name, ok := strings.Cut(remoteRef, "/")
 	if !ok || validateArgs(name) != nil {
-		return "", errors.New("远程分支名称无效")
+		return "", errors.New(locale.T("coreGitRemoteBranchInvalid"))
 	}
 	_, e := r.run(ctx, root, nil, "checkout", "-b", name, "--track", remoteRef, "--")
 	return name, e
@@ -268,14 +269,14 @@ func (r *Runner) Pull(ctx context.Context, root, strategy string) error {
 		return e
 	}
 	if branch == "" {
-		return errors.New("分离 HEAD 状态无法拉取")
+		return errors.New(locale.T("coreGitPullDetachedHead"))
 	}
 	_, _, _, ok, e := r.gitMenuUpstream(ctx, root, branch)
 	if e != nil {
 		return e
 	}
 	if !ok {
-		return fmt.Errorf("分支 %s 没有配置上游，无法拉取", branch)
+		return errors.New(locale.T("coreGitBranchNoUpstreamPull", "branch", branch))
 	}
 	if strategy == "" {
 		out, err := r.run(ctx, root, nil, "config", "--bool", "--get", "pull.rebase")
@@ -297,7 +298,7 @@ func (r *Runner) Pull(ctx context.Context, root, strategy string) error {
 	case "merge":
 		args = append(args, "--no-rebase", "--no-edit")
 	default:
-		return fmt.Errorf("无效的拉取策略：%s", strategy)
+		return errors.New(locale.T("coreGitInvalidPullStrategy", "strategy", strategy))
 	}
 	_, e = r.run(ctx, root, nil, args...)
 	return e
@@ -308,7 +309,7 @@ func (r *Runner) PushForceWithLease(ctx context.Context, root string) error {
 		return e
 	}
 	if branch == "" {
-		return errors.New("分离 HEAD 状态无法推送")
+		return errors.New(locale.T("coreGitPushDetachedHead"))
 	}
 	remote, remoteBranch, ref, ok, e := r.gitMenuUpstream(ctx, root, branch)
 	if e != nil {

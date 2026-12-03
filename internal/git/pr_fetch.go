@@ -2,17 +2,20 @@ package git
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"mcode/internal/locale"
 )
 
 // FetchPRHead 将 PR/MR 头提交抓取到仅供 mcode 使用的私有 ref。
 func (r *Runner) FetchPRHead(ctx context.Context, root string, forge Forge, number int) (string, error) {
 	if number <= 0 {
-		return "", fmt.Errorf("无效的 PR 编号: %d", number)
+		return "", errors.New(locale.T("coreGitInvalidPRNumber", "number", number))
 	}
 	var source string
 	switch forge {
@@ -39,7 +42,7 @@ func PRBaseRef(number int) string { return "refs/mcode/pr-base/" + strconv.Itoa(
 // SavePRBase 保存 PR/MR 的 merge-base。
 func (r *Runner) SavePRBase(ctx context.Context, root string, number int, commit string) error {
 	if number <= 0 {
-		return fmt.Errorf("无效的 PR 编号: %d", number)
+		return errors.New(locale.T("coreGitInvalidPRNumber", "number", number))
 	}
 	_, err := r.run(ctx, root, nil, "update-ref", PRBaseRef(number), commit)
 	return err
@@ -48,7 +51,7 @@ func (r *Runner) SavePRBase(ctx context.Context, root string, number int, commit
 // ReadPRBaseRef 读取已保存的 PR/MR merge-base。
 func (r *Runner) ReadPRBaseRef(ctx context.Context, root string, number int) (string, error) {
 	if number <= 0 {
-		return "", fmt.Errorf("无效的 PR 编号: %d", number)
+		return "", errors.New(locale.T("coreGitInvalidPRNumber", "number", number))
 	}
 	out, err := r.run(ctx, root, nil, "rev-parse", "--verify", PRBaseRef(number)+"^{commit}")
 	if err != nil {
@@ -60,7 +63,7 @@ func (r *Runner) ReadPRBaseRef(ctx context.Context, root string, number int) (st
 // ReadPRHeadRef 读取已抓取的 PR/MR head；ref 不存在时返回 git 错误。
 func (r *Runner) ReadPRHeadRef(ctx context.Context, root string, number int) (string, error) {
 	if number <= 0 {
-		return "", fmt.Errorf("无效的 PR 编号: %d", number)
+		return "", errors.New(locale.T("coreGitInvalidPRNumber", "number", number))
 	}
 	out, err := r.run(ctx, root, nil, "rev-parse", "--verify", PRHeadRef(number)+"^{commit}")
 	if err != nil {
@@ -85,11 +88,11 @@ func (r *Runner) PRConflicts(ctx context.Context, root string, forge Forge, numb
 	baseRef := "origin/" + base
 	mergeBase, err := r.run(ctx, root, nil, "merge-base", head, baseRef)
 	if err != nil {
-		return nil, fmt.Errorf("计算 PR merge-base: %w", err)
+		return nil, fmt.Errorf("%s: %w", locale.T("coreGitPRMergeBase"), err)
 	}
 	baseSHA, err := r.run(ctx, root, nil, "rev-parse", "--verify", baseRef+"^{commit}")
 	if err != nil {
-		return nil, fmt.Errorf("解析 PR base: %w", err)
+		return nil, fmt.Errorf("%s: %w", locale.T("coreGitPRResolveBase"), err)
 	}
 	result, err := r.MergeTreeOnto(ctx, root, strings.TrimSpace(string(mergeBase)), strings.TrimSpace(string(baseSHA)), head)
 	if err != nil {
@@ -130,7 +133,7 @@ func (r *Runner) PRCheckoutWorktree(ctx context.Context, root, path string, forg
 		return err
 	}
 	if number <= 0 {
-		return fmt.Errorf("无效的 PR 编号: %d", number)
+		return errors.New(locale.T("coreGitInvalidPRNumber", "number", number))
 	}
 	if !filepath.IsAbs(path) {
 		return fmt.Errorf("worktree path must be absolute: %s", path)
@@ -147,7 +150,7 @@ func (r *Runner) PRCheckoutWorktree(ctx context.Context, root, path string, forg
 // 返回 true 表示复用了已有 worktree，调用方据此决定是否继续合并。
 func (r *Runner) preparePRWorktree(ctx context.Context, root, path string, number int, head, base string) (bool, error) {
 	if number <= 0 {
-		return false, fmt.Errorf("无效的 PR 编号: %d", number)
+		return false, errors.New(locale.T("coreGitInvalidPRNumber", "number", number))
 	}
 	if !filepath.IsAbs(path) {
 		return false, fmt.Errorf("worktree path must be absolute: %s", path)
@@ -174,7 +177,7 @@ func (r *Runner) preparePRWorktree(ctx context.Context, root, path string, numbe
 	}
 
 	if err := r.SetUpstream(ctx, path, branch, "origin/"+head); err != nil {
-		return false, fmt.Errorf("设置上游分支失败: %w", err)
+		return false, fmt.Errorf("%s: %w", locale.T("coreGitSetUpstreamFailed"), err)
 	}
 	return false, nil
 }
@@ -242,14 +245,14 @@ func (r *Runner) PRWorktreeKeepReason(ctx context.Context, root, path string, fo
 			return "", err
 		}
 		if len(strings.TrimSpace(string(out))) > 0 {
-			return "有未提交的改动", nil
+			return locale.T("coreGitKeepReasonDirty"), nil
 		}
 		state, err := r.OpState(ctx, path)
 		if err != nil {
 			return "", err
 		}
 		if state.Kind != "" {
-			return "合并尚未完成", nil
+			return locale.T("coreGitKeepReasonMergePending"), nil
 		}
 		break
 	}
@@ -273,7 +276,7 @@ func (r *Runner) PRWorktreeKeepReason(ctx context.Context, root, path string, fo
 		return "", err
 	}
 	if count > 0 {
-		return "有未推送的提交", nil
+		return locale.T("coreGitKeepReasonUnpushed"), nil
 	}
 	return "", nil
 }
@@ -314,7 +317,7 @@ func (r *Runner) validatePRBranch(ctx context.Context, root, branch string) erro
 		return err
 	}
 	if _, err := r.run(ctx, root, nil, "check-ref-format", "--branch", branch); err != nil {
-		return fmt.Errorf("无效的分支名: %q", branch)
+		return errors.New(locale.T("coreGitInvalidBranchName", "branch", strconv.Quote(branch)))
 	}
 	return nil
 }
@@ -322,7 +325,7 @@ func (r *Runner) validatePRBranch(ctx context.Context, root, branch string) erro
 // ReviewPRBase 抓取目标分支并返回其与 PR head 的 merge-base 提交。
 func (r *Runner) ReviewPRBase(ctx context.Context, root, baseBranch, head string) (string, error) {
 	if baseBranch == "" || head == "" {
-		return "", fmt.Errorf("PR base 或 head 为空")
+		return "", errors.New(locale.T("coreGitPRBaseOrHeadEmpty"))
 	}
 	if err := r.validatePRBranch(ctx, root, baseBranch); err != nil {
 		return "", err

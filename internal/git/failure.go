@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strings"
 
+	"mcode/internal/locale"
 	"mcode/internal/redact"
 )
 
@@ -50,36 +51,36 @@ func ClassifyError(err error) Failure {
 		}
 		return false
 	}
-	f := Failure{Kind: FailureOther, Title: "Git 操作失败", Hint: "查看错误详情后重试", Detail: detail}
+	f := Failure{Kind: FailureOther, Title: locale.T("coreGitFailOtherTitle"), Hint: locale.T("coreGitFailOtherHint"), Detail: detail}
 	switch {
 	case errors.Is(err, context.Canceled):
-		f.Kind, f.Title, f.Hint = FailureCanceled, "操作已取消", "需要时重新操作"
+		f.Kind, f.Title, f.Hint = FailureCanceled, locale.T("coreGitFailCanceledTitle"), locale.T("coreGitFailCanceledHint")
 	case has("stale info"):
-		f.Kind, f.Title, f.Hint = FailureLease, "远端分支已更新", "先获取远端更新后再检查推送内容"
+		f.Kind, f.Title, f.Hint = FailureLease, locale.T("coreGitFailLeaseTitle"), locale.T("coreGitFailLeaseHint")
 	case has("protected branch", "protected branch hook declined", "gh006", "gh013"):
-		f.Kind, f.Title, f.Hint = FailureProtected, "分支受到保护", "按仓库规则提交更改"
+		f.Kind, f.Title, f.Hint = FailureProtected, locale.T("coreGitFailProtectedTitle"), locale.T("coreGitFailProtectedHint")
 	case has("host key verification failed", "remote host identification has changed", "host key is unknown", "no matching host key"):
-		f.Kind, f.Title, f.Hint = FailureHostKey, "SSH 主机密钥验证失败", "核对远端主机密钥后重试"
+		f.Kind, f.Title, f.Hint = FailureHostKey, locale.T("coreGitFailHostKeyTitle"), locale.T("coreGitFailHostKeyHint")
 	case has("authentication failed", "permission denied (publickey)", "could not read username", "invalid username or password", "access denied"):
-		f.Kind, f.Title, f.Hint = FailureAuthentication, "身份验证失败", "检查凭据和访问权限"
+		f.Kind, f.Title, f.Hint = FailureAuthentication, locale.T("coreGitFailAuthTitle"), locale.T("coreGitFailAuthHint")
 	case has("could not resolve host", "network is unreachable", "connection timed out", "connection refused", "unable to access", "operation timed out"):
-		f.Kind, f.Title, f.Hint = FailureNetwork, "无法连接远端", "检查网络连接后重试"
+		f.Kind, f.Title, f.Hint = FailureNetwork, locale.T("coreGitFailNetworkTitle"), locale.T("coreGitFailNetworkHint")
 	case has("no upstream", "no tracking information", "没有配置上游", "has no upstream branch"):
-		f.Kind, f.Title, f.Hint = FailureNoUpstream, "分支没有上游", "设置上游分支后重试"
+		f.Kind, f.Title, f.Hint = FailureNoUpstream, locale.T("coreGitFailNoUpstreamTitle"), locale.T("coreGitFailNoUpstreamHint")
 	case has("detached head", "分离 head"):
-		f.Kind, f.Title, f.Hint = FailureDetachedHead, "当前处于分离 HEAD 状态", "切换到分支后重试"
+		f.Kind, f.Title, f.Hint = FailureDetachedHead, locale.T("coreGitFailDetachedHeadTitle"), locale.T("coreGitFailDetachedHeadHint")
 	case has("index.lock", "another git process seems to be running"):
-		f.Kind, f.Title, f.Hint = FailureIndexLock, "Git 索引被占用", "等待其他 Git 操作完成后重试"
-	case has("unmerged files", "unmerged paths", "resolve your current index first", "未解决的冲突"):
-		f.Kind, f.Title, f.Hint = FailureConflict, "存在未解决的冲突", "解决冲突后重试"
+		f.Kind, f.Title, f.Hint = FailureIndexLock, locale.T("coreGitFailIndexLockTitle"), locale.T("coreGitFailIndexLockHint")
+	case has("unmerged files", "unmerged paths", "resolve your current index first", "未解决的冲突", "unresolved conflict"):
+		f.Kind, f.Title, f.Hint = FailureConflict, locale.T("coreGitFailConflictTitle"), locale.T("coreGitFailConflictHint")
 	case has("would be overwritten", "would be lost", "your local changes to the following files"):
-		f.Kind, f.Title, f.Hint = FailureWorktree, "工作区改动会被覆盖", "先提交或贮藏改动"
+		f.Kind, f.Title, f.Hint = FailureWorktree, locale.T("coreGitFailWorktreeTitle"), locale.T("coreGitFailWorktreeHint")
 	case has("pre-commit", "pre-push", "commit-msg", "hook declined", "hook failed"):
-		f.Kind, f.Title, f.Hint = FailureHook, "Git 钩子拒绝了操作", "检查钩子的错误信息"
+		f.Kind, f.Title, f.Hint = FailureHook, locale.T("coreGitFailHookTitle"), locale.T("coreGitFailHookHint")
 	case has("non-fast-forward", "fetch first", "[rejected]", "failed to push some refs"):
-		f.Kind, f.Title, f.Hint = FailureRejected, "远端有新的提交", "先拉取再推送"
+		f.Kind, f.Title, f.Hint = FailureRejected, locale.T("coreGitFailRejectedTitle"), locale.T("coreGitFailRejectedHint")
 	case has("not possible to fast-forward", "divergent branches", "have diverged"):
-		f.Kind, f.Title, f.Hint = FailureDiverged, "本地与远端已分叉", "选择变基或合并来拉取"
+		f.Kind, f.Title, f.Hint = FailureDiverged, locale.T("coreGitFailDivergedTitle"), locale.T("coreGitFailDivergedHint")
 	}
 	return f
 }

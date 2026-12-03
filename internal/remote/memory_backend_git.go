@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"mcode/internal/git"
+	"mcode/internal/locale"
 	"mcode/internal/remote/wire"
 	"mcode/internal/store"
 	"sort"
@@ -48,7 +49,7 @@ func (b *MemoryBackend) resolveTurnRevert(ctx context.Context, threadID, turnID 
 	}
 	if td.runTurnID != "" || td.summary.IsRunning {
 		b.mu.Unlock()
-		return nil, errors.New("会话正在运行，无法撤销")
+		return nil, errors.New(locale.T("rpcRevertThreadRunning"))
 	}
 	// C-ST-07：撤销要按内存消息回滚历史，先确保历史已回载。
 	if err := b.ensureMessagesLocked(td, threadID); err != nil {
@@ -62,7 +63,7 @@ func (b *MemoryBackend) resolveTurnRevert(ctx context.Context, threadID, turnID 
 	b.mu.Unlock()
 
 	if s == nil {
-		return nil, errors.New("store 不可用，无法撤销")
+		return nil, errors.New(locale.T("rpcRevertStoreUnavailable"))
 	}
 
 	workDir, ok := b.ThreadWorkDir(threadID)
@@ -244,7 +245,7 @@ func (b *MemoryBackend) rollbackTurnHistory(ctx context.Context, threadID, turnI
 	}
 	if td.runTurnID != "" || td.summary.IsRunning {
 		b.mu.Unlock()
-		return preview, errors.New("会话正在运行，无法撤销")
+		return preview, errors.New(locale.T("rpcRevertThreadRunning"))
 	}
 	// C-ST-07：resolveTurnRevert 放锁后会话可能又被淘汰，这里要按内存消息裁剪，需重新确保已回载。
 	if err := b.ensureMessagesLocked(td, threadID); err != nil {

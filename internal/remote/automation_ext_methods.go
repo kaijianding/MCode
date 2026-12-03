@@ -4,13 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"mcode/internal/automation"
 	"mcode/internal/harness"
+	"mcode/internal/locale"
 	"mcode/internal/remote/wire"
 )
 
@@ -304,7 +304,7 @@ func handleAutomationsCreate(ctx context.Context, d *Dispatcher, c Conn, params 
 		return nil, err
 	}
 	if !exists {
-		return nil, ExtInvalidParams("Invalid params: 'projectID' 不存在或不可访问")
+		return nil, ExtInvalidParams(locale.T("rpcAutomationProjectNotFound"))
 	}
 	created, err := svc.Create(ctx, projectID, input)
 	if err != nil {
@@ -330,7 +330,7 @@ func handleAutomationsUpdate(ctx context.Context, d *Dispatcher, c Conn, params 
 		return nil, ExtInvalidParams("Invalid params: 'automationID' must be a valid UUID")
 	}
 	if p.Revision < 0 {
-		return nil, ExtInvalidParams("Invalid params: 'revision' 不能为负数")
+		return nil, ExtInvalidParams(locale.T("rpcAutomationRevisionNegative"))
 	}
 	input, err := automationExtNormalizeInput(p.Input)
 	if err != nil {
@@ -359,7 +359,7 @@ func handleAutomationsDelete(ctx context.Context, d *Dispatcher, c Conn, params 
 		return nil, ExtInvalidParams("Invalid params: 'automationID' must be a valid UUID")
 	}
 	if !p.Confirm {
-		return nil, ExtInvalidParams("Invalid params: 删除自动化必须显式确认（confirm=true）")
+		return nil, ExtInvalidParams(locale.T("rpcAutomationDeleteConfirmRequired"))
 	}
 	svc, ok := automationExtServiceOf(d)
 	if !ok {
@@ -383,7 +383,7 @@ func handleAutomationsSetEnabled(ctx context.Context, d *Dispatcher, c Conn, par
 		return nil, ExtInvalidParams("Invalid params: 'automationID' must be a valid UUID")
 	}
 	if p.Revision < 0 {
-		return nil, ExtInvalidParams("Invalid params: 'revision' 不能为负数")
+		return nil, ExtInvalidParams(locale.T("rpcAutomationRevisionNegative"))
 	}
 	svc, ok := automationExtServiceOf(d)
 	if !ok {
@@ -409,7 +409,7 @@ func handleAutomationsReset(ctx context.Context, d *Dispatcher, c Conn, params j
 		return nil, ExtInvalidParams("Invalid params: 'automationID' must be a valid UUID")
 	}
 	if p.Revision < 0 {
-		return nil, ExtInvalidParams("Invalid params: 'revision' 不能为负数")
+		return nil, ExtInvalidParams(locale.T("rpcAutomationRevisionNegative"))
 	}
 	svc, ok := automationExtServiceOf(d)
 	if !ok {
@@ -480,33 +480,33 @@ func automationExtNormalizeInput(in wire.AutomationExtInput) (wire.AutomationExt
 				}
 			}
 			if !valid {
-				return out, ExtInvalidParams("Invalid params: 'runtimeMode' 只能是 readonly、supervised、auto、fullAccess 或空串（跟随默认）")
+				return out, ExtInvalidParams(locale.T("rpcAutomationInvalidRuntimeMode"))
 			}
 		}
 		out.RuntimeMode = &v
 	}
 
 	if out.Name == "" {
-		return out, ExtInvalidParams("Invalid params: 自动化名称不能为空")
+		return out, ExtInvalidParams(locale.T("rpcAutomationNameRequired"))
 	}
 	if utf8.RuneCountInString(out.Name) > automationExtMaxNameRunes {
-		return out, ExtInvalidParams(fmt.Sprintf("Invalid params: 自动化名称不能超过 %d 个字符", automationExtMaxNameRunes))
+		return out, ExtInvalidParams(locale.T("rpcAutomationNameTooLong", "max", automationExtMaxNameRunes))
 	}
 	if out.Prompt == "" {
-		return out, ExtInvalidParams("Invalid params: 提示词（input.prompt）不能为空")
+		return out, ExtInvalidParams(locale.T("rpcAutomationPromptRequired"))
 	}
 	if utf8.RuneCountInString(out.Prompt) > automationExtMaxPromptRunes {
-		return out, ExtInvalidParams(fmt.Sprintf("Invalid params: 提示词不能超过 %d 个字符", automationExtMaxPromptRunes))
+		return out, ExtInvalidParams(locale.T("rpcAutomationPromptTooLong", "max", automationExtMaxPromptRunes))
 	}
 	if utf8.RuneCountInString(out.StopWhen) > automationExtMaxStopWhenRunes {
-		return out, ExtInvalidParams(fmt.Sprintf("Invalid params: 停止条件不能超过 %d 个字符", automationExtMaxStopWhenRunes))
+		return out, ExtInvalidParams(locale.T("rpcAutomationStopWhenTooLong", "max", automationExtMaxStopWhenRunes))
 	}
 
 	if out.MaxConsecutiveFailures == nil {
 		def := automationExtDefaultConsecutiveFailures
 		out.MaxConsecutiveFailures = &def
 	} else if v := *out.MaxConsecutiveFailures; v < 1 || v > automationExtMaxConsecutiveFailures {
-		return out, ExtInvalidParams(fmt.Sprintf("Invalid params: 'maxConsecutiveFailures' 必须在 1..%d 之间", automationExtMaxConsecutiveFailures))
+		return out, ExtInvalidParams(locale.T("rpcAutomationMaxFailuresRange", "max", automationExtMaxConsecutiveFailures))
 	}
 	// maxRuns 是规范字段，maxIterations 仅为旧客户端保留：
 	// 只传旧字段时回填新字段，只传新字段时镜像旧字段，两者都传时必须一致。
@@ -521,14 +521,14 @@ func automationExtNormalizeInput(in wire.AutomationExtInput) (wire.AutomationExt
 		out.MaxIterations = out.MaxRuns
 	default:
 		if *out.MaxRuns != *out.MaxIterations {
-			return out, ExtInvalidParams("Invalid params: 'maxRuns' 与 'maxIterations' 必须一致")
+			return out, ExtInvalidParams(locale.T("rpcAutomationMaxRunsMismatch"))
 		}
 	}
 	if v := *out.MaxRuns; v < 0 || v > automationExtMaxRuns {
-		return out, ExtInvalidParams(fmt.Sprintf("Invalid params: 'maxRuns' 必须在 0..%d 之间", automationExtMaxRuns))
+		return out, ExtInvalidParams(locale.T("rpcAutomationMaxRunsRange", "max", automationExtMaxRuns))
 	}
 	if v := *out.MaxIterations; v < 0 || v > automationExtMaxIterations {
-		return out, ExtInvalidParams(fmt.Sprintf("Invalid params: 'maxIterations' 必须在 0..%d 之间", automationExtMaxIterations))
+		return out, ExtInvalidParams(locale.T("rpcAutomationMaxIterationsRange", "max", automationExtMaxIterations))
 	}
 	// 补跑开关缺省开启，与 automation.Spec.CatchUpEnabled 的 nil 语义一致。
 	if out.CatchUp == nil {
@@ -551,29 +551,29 @@ func automationExtValidateSchedule(sch wire.AutomationExtSchedule) error {
 	switch sch.Type {
 	case "interval":
 		if sch.Seconds <= 0 {
-			return ExtInvalidParams("Invalid params: 运行间隔（schedule.seconds）必须大于 0")
+			return ExtInvalidParams(locale.T("rpcAutomationScheduleSecondsPositive"))
 		}
 	case "daily", "weekdays", "weekly":
 		if !automationExtValidClock(sch.TimeOfDay) {
-			return ExtInvalidParams("Invalid params: 执行时刻（schedule.timeOfDay）必须为 HH:MM")
+			return ExtInvalidParams(locale.T("rpcAutomationScheduleTimeFormat"))
 		}
 		if sch.Type == "weekly" && (sch.DayOfWeek < 0 || sch.DayOfWeek > 6) {
-			return ExtInvalidParams("Invalid params: 星期（schedule.dayOfWeek）必须在 0..6 之间")
+			return ExtInvalidParams(locale.T("rpcAutomationScheduleDayRange"))
 		}
 	case "cron":
 		if len(strings.Fields(sch.Expression)) != 5 {
-			return ExtInvalidParams("Invalid params: cron 表达式（schedule.expression）必须包含五个字段")
+			return ExtInvalidParams(locale.T("rpcAutomationScheduleCronFields"))
 		}
 	case "once":
 		if _, ok := ParseAutomationExtScheduleDate(sch.Date); !ok {
-			return ExtInvalidParams("Invalid params: 单次执行时间（schedule.date）必须为 RFC3339 或 2006-01-02 15:04")
+			return ExtInvalidParams(locale.T("rpcAutomationScheduleDateFormat"))
 		}
 	default:
-		return ExtInvalidParams("Invalid params: 不支持的调度类型（schedule.type）")
+		return ExtInvalidParams(locale.T("rpcAutomationScheduleTypeUnsupported"))
 	}
 	if sch.Timezone != "" {
 		if _, err := time.LoadLocation(sch.Timezone); err != nil {
-			return ExtInvalidParams("Invalid params: 时区（schedule.timezone）不合法")
+			return ExtInvalidParams(locale.T("rpcAutomationScheduleInvalidTimezone"))
 		}
 	}
 	return nil
@@ -653,7 +653,7 @@ func automationExtWrapError(err error) error {
 	}
 	// 版本冲突单独给错误码，客户端可以据此提示「刷新后重试」而不是笼统报错。
 	if errors.Is(err, ErrAutomationExtConflict) {
-		return &ExtError{Code: wire.ErrCodeVersionConflict, Message: "自动化已被修改（版本冲突），请刷新后重试"}
+		return &ExtError{Code: wire.ErrCodeVersionConflict, Message: locale.T("rpcAutomationVersionConflict")}
 	}
 	return &ExtError{Code: wire.ErrCodeOperationRejected, Message: err.Error()}
 }

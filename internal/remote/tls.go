@@ -25,6 +25,7 @@ import (
 	"golang.org/x/crypto/acme"
 
 	"mcode/internal/fsutil"
+	"mcode/internal/locale"
 )
 
 // TLSOptions 配置 TLS 证书管理项。
@@ -220,7 +221,7 @@ func (m *TLSManager) IssueCertificate(ctx context.Context) error {
 	// 避免用户误以为域名解析已经指向本机；错误同时带上 ErrDNSSyncFailed，
 	// 供调用方区分「证书已落盘」与真正的签发失败。
 	if err := m.syncARecord(ctx); err != nil {
-		return fmt.Errorf("remote: 证书已签发，但域名解析未更新: %w: %w", ErrDNSSyncFailed, err)
+		return fmt.Errorf("%s: %w: %w", locale.T("rpcTLSCertIssuedDNSSyncFailed"), ErrDNSSyncFailed, err)
 	}
 	return nil
 }

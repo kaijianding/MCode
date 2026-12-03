@@ -3,12 +3,13 @@ package app
 import (
 	"context"
 	"errors"
-	"fmt"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
 	"mcode/internal/git"
+	"mcode/internal/locale"
 	"mcode/internal/remote/wire"
 )
 
@@ -37,11 +38,11 @@ func (c *Client) GitPRThreadState(ctx context.Context, threadID string) (git.PRT
 // 每步开始前回调 onStep（可为 nil），任一步失败立即返回 (该步名, err)。
 func (c *Client) GitPRMergeFlow(ctx context.Context, threadID string, number int, method, from string, onStep func(step string)) (failedStep string, err error) {
 	if number <= 0 {
-		return "", fmt.Errorf("无效的 PR 编号: %d", number)
+		return "", errors.New(locale.T("appInvalidPRNumber", "number", number))
 	}
 	startIdx, ok := prMergeStepIndex(from)
 	if !ok {
-		return "", fmt.Errorf("无效的起始步骤: %q", from)
+		return "", errors.New(locale.T("appInvalidStartStep", "step", strconv.Quote(from)))
 	}
 
 	runner, root, err := c.gitStashTarget(ctx, threadID)
@@ -53,10 +54,10 @@ func (c *Client) GitPRMergeFlow(ctx context.Context, threadID string, number int
 		return "", err
 	}
 	if !isPR || state.Number != number {
-		return "", fmt.Errorf("当前会话不是 PR #%d 的审阅会话", number)
+		return "", errors.New(locale.T("appNotPRReviewChat", "number", number))
 	}
 	if state.Dirty {
-		return "push", errors.New("有未提交的改动，先让 agent 提交")
+		return "push", errors.New(locale.T("appUncommittedChangesCommitFirst"))
 	}
 
 	callCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
@@ -68,7 +69,7 @@ func (c *Client) GitPRMergeFlow(ctx context.Context, threadID string, number int
 	}
 	baseBranch := strings.TrimSpace(detail.BaseBranch)
 	if baseBranch == "" {
-		return "", errors.New("PR base 分支为空")
+		return "", errors.New(locale.T("appPRBaseBranchEmpty"))
 	}
 
 	mainRoot, err := runner.MainRepoRoot(callCtx, root)
@@ -117,17 +118,17 @@ func (c *Client) GitPRMergeFlow(ctx context.Context, threadID string, number int
 			return "cleanup", err
 		}
 		if !curOK || curState.Number != number {
-			return "cleanup", fmt.Errorf("当前会话不是 PR #%d 的审阅会话", number)
+			return "cleanup", errors.New(locale.T("appNotPRReviewChat", "number", number))
 		}
 		if curState.Dirty {
-			return "cleanup", errors.New("有未提交的改动，无法清理 worktree")
+			return "cleanup", errors.New(locale.T("appUncommittedChangesCannotCleanWorktree"))
 		}
 
 		wtPath := root
 		if samePRPath(root, mainRoot) {
 			dataDir := c.effectiveDataDir()
 			if dataDir == "" {
-				return "cleanup", errors.New("数据目录未初始化，无法清理 Worktree")
+				return "cleanup", errors.New(locale.T("appDataDirNotInitCleanWorktree"))
 			}
 			wtPath = prWorktreePath(dataDir, mainRoot, number)
 		}

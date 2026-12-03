@@ -3,6 +3,7 @@ package remote
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	_ "image/gif"
 	_ "image/jpeg"
@@ -11,6 +12,7 @@ import (
 	"mcode/internal/config"
 	"mcode/internal/git"
 	"mcode/internal/harness"
+	"mcode/internal/locale"
 	"mcode/internal/nmem"
 	"mcode/internal/providers/agy/accounts"
 	"mcode/internal/remote/wire"
@@ -53,11 +55,11 @@ const contextCompactedKind = "context_compacted"
 func contextCompactedText(tokensBefore, tokensAfter int64) string {
 	switch {
 	case tokensBefore > 0 && tokensAfter > 0:
-		return "已压缩上下文 · " + compactTokensLabel(tokensBefore) + " → " + compactTokensLabel(tokensAfter)
+		return locale.T("rpcContextCompactedBoth", "before", compactTokensLabel(tokensBefore), "after", compactTokensLabel(tokensAfter))
 	case tokensBefore > 0:
-		return "已压缩上下文 · 压缩前 " + compactTokensLabel(tokensBefore)
+		return locale.T("rpcContextCompactedBefore", "before", compactTokensLabel(tokensBefore))
 	default:
-		return "已压缩上下文"
+		return locale.T("rpcContextCompacted")
 	}
 }
 
@@ -734,7 +736,7 @@ func (b *MemoryBackend) revertWorkspaceBusyLocked(threadID, root string) string 
 		if title == "" {
 			title = id
 		}
-		return fmt.Sprintf("同一工作区还有会话「%s」在运行，等它结束再撤销", title)
+		return locale.T("rpcRevertWorkspaceBusy", "title", title)
 	}
 	return ""
 }
@@ -1376,7 +1378,7 @@ type unavailableCustomHarness struct {
 func (h unavailableCustomHarness) Kind() harness.Kind { return h.kind }
 
 func (h unavailableCustomHarness) Run(context.Context, harness.Turn, func(harness.Event)) error {
-	return fmt.Errorf("供应商 %q 未注册、已停用或删除，请重新选择供应商", h.kind)
+	return errors.New(locale.T("rpcProviderUnavailable", "kind", fmt.Sprintf("%q", h.kind)))
 }
 
 // 未注册的 provider（自定义端点被删、供应商被关闭）不得回落到默认厂商，

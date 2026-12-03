@@ -7,6 +7,7 @@ import (
 	"fmt"
 
 	"mcode/internal/automation"
+	"mcode/internal/locale"
 	mcodeui "mcode/internal/ui"
 )
 
@@ -46,7 +47,7 @@ func (c *Client) Automations(ctx context.Context, projectID string) ([]mcodeui.A
 	a := c.automation
 	c.kanbanMu.Unlock()
 	if a == nil {
-		return nil, wrapConflictErr(errors.New("自动化服务不可用"))
+		return nil, wrapConflictErr(errors.New(locale.T("appAutomationServiceUnavailable")))
 	}
 	defs, err := a.List(ctx, projectID)
 	if err != nil {
@@ -65,7 +66,7 @@ func (c *Client) CreateAutomation(ctx context.Context, in mcodeui.AutomationInpu
 	a := c.automation
 	c.kanbanMu.Unlock()
 	if a == nil {
-		return mcodeui.Automation{}, wrapConflictErr(errors.New("自动化服务不可用"))
+		return mcodeui.Automation{}, wrapConflictErr(errors.New(locale.T("appAutomationServiceUnavailable")))
 	}
 	spec := AutomationInputToSpec(in, automation.Spec{})
 	def, err := a.Create(ctx, automation.CreateInput{
@@ -87,7 +88,7 @@ func (c *Client) UpdateAutomation(ctx context.Context, id string, in mcodeui.Aut
 	a := c.automation
 	c.kanbanMu.Unlock()
 	if a == nil {
-		return mcodeui.Automation{}, wrapConflictErr(errors.New("自动化服务不可用"))
+		return mcodeui.Automation{}, wrapConflictErr(errors.New(locale.T("appAutomationServiceUnavailable")))
 	}
 	existing, err := a.Get(ctx, id)
 	if err != nil {
@@ -115,7 +116,7 @@ func (c *Client) SetAutomationEnabled(ctx context.Context, id string, enabled bo
 	a := c.automation
 	c.kanbanMu.Unlock()
 	if a == nil {
-		return mcodeui.Automation{}, wrapConflictErr(errors.New("自动化服务不可用"))
+		return mcodeui.Automation{}, wrapConflictErr(errors.New(locale.T("appAutomationServiceUnavailable")))
 	}
 	def, err := a.Update(ctx, id, automation.UpdateInput{Enabled: &enabled}, revision)
 	if err != nil {
@@ -130,7 +131,7 @@ func (c *Client) DeleteAutomation(ctx context.Context, id string) error {
 	a := c.automation
 	c.kanbanMu.Unlock()
 	if a == nil {
-		return wrapConflictErr(errors.New("自动化服务不可用"))
+		return wrapConflictErr(errors.New(locale.T("appAutomationServiceUnavailable")))
 	}
 	return wrapConflictErr(a.Delete(ctx, id))
 }
@@ -141,7 +142,7 @@ func (c *Client) RunAutomation(ctx context.Context, id string) (mcodeui.Automati
 	a := c.automation
 	c.kanbanMu.Unlock()
 	if a == nil {
-		return mcodeui.AutomationRun{}, wrapConflictErr(errors.New("自动化服务不可用"))
+		return mcodeui.AutomationRun{}, wrapConflictErr(errors.New(locale.T("appAutomationServiceUnavailable")))
 	}
 	run, err := a.RunNow(ctx, id)
 	if err != nil {
@@ -159,7 +160,7 @@ func (c *Client) AutomationSchedulerStatus(ctx context.Context) (mcodeui.Automat
 	a := c.automation
 	c.kanbanMu.Unlock()
 	if a == nil {
-		return mcodeui.AutomationSchedulerStatus{}, wrapConflictErr(errors.New("自动化服务不可用"))
+		return mcodeui.AutomationSchedulerStatus{}, wrapConflictErr(errors.New(locale.T("appAutomationServiceUnavailable")))
 	}
 	st := a.SchedulerLockState()
 	return mcodeui.AutomationSchedulerStatus{
@@ -174,7 +175,7 @@ func (c *Client) AutomationRuns(ctx context.Context, id string, limit int) ([]mc
 	a := c.automation
 	c.kanbanMu.Unlock()
 	if a == nil {
-		return nil, wrapConflictErr(errors.New("自动化服务不可用"))
+		return nil, wrapConflictErr(errors.New(locale.T("appAutomationServiceUnavailable")))
 	}
 	runs, err := a.Runs(ctx, id, limit)
 	if err != nil {

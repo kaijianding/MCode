@@ -12,6 +12,7 @@ import (
 	"time"
 	"unicode"
 
+	"mcode/internal/locale"
 	"mcode/internal/providers/credits"
 )
 
@@ -62,7 +63,7 @@ func ReadPlanLimits(ctx context.Context, call Caller, now time.Time) (PlanLimits
 func ParsePlanLimits(raw json.RawMessage, now time.Time) (PlanLimits, error) {
 	var root map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &root); err != nil {
-		return PlanLimits{}, fmt.Errorf("copilot: 解析 account.getQuota 响应: %w", err)
+		return PlanLimits{}, fmt.Errorf("%s: %w", locale.T("provCopilotQuotaParseFailed"), err)
 	}
 	snapshots := planObject(root["quotaSnapshots"])
 	windows := make([]credits.Window, 0, len(quotaWindows))

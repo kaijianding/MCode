@@ -9,6 +9,7 @@ import (
 	"errors"
 	"time"
 
+	"mcode/internal/locale"
 	"mcode/internal/remote/wire"
 	"mcode/internal/store"
 )
@@ -38,7 +39,7 @@ func init() {
 func (x remoteAttentionExt) List(ctx context.Context, params wire.AttentionExtListParams) (wire.AttentionExtListResult, error) {
 	svc := x.client.attentionService()
 	if svc == nil {
-		return wire.AttentionExtListResult{}, errors.New("待处理事件服务不可用")
+		return wire.AttentionExtListResult{}, errors.New(locale.T("appAttentionServiceUnavailable"))
 	}
 	events, err := svc.List(ctx, store.AttentionEventFilter{
 		UnresolvedOnly: !params.IncludeResolved,
@@ -60,21 +61,21 @@ func (x remoteAttentionExt) List(ctx context.Context, params wire.AttentionExtLi
 func (x remoteAttentionExt) Resolve(ctx context.Context, id string) error {
 	svc := x.client.attentionService()
 	if svc == nil {
-		return errors.New("待处理事件服务不可用")
+		return errors.New(locale.T("appAttentionServiceUnavailable"))
 	}
 	return svc.Resolve(ctx, id, attentionResolvedByRemote)
 }
 
 // ConfirmSuggestion 保留远程接口兼容，审批建议已下线。
 func (x remoteAttentionExt) ConfirmSuggestion(ctx context.Context, threadID, requestID, optionID string) error {
-	return errors.New("审批建议已下线")
+	return errors.New(locale.T("appApprovalAdviceRetired"))
 }
 
 // UnresolvedCount 返回未处理事件条数，口径与 List 一致（总管启用时只算需要用户亲手处理的类型）。
 func (x remoteAttentionExt) UnresolvedCount(ctx context.Context) (int, error) {
 	svc := x.client.attentionService()
 	if svc == nil {
-		return 0, errors.New("待处理事件服务不可用")
+		return 0, errors.New(locale.T("appAttentionServiceUnavailable"))
 	}
 	return svc.UnresolvedCountByKinds(ctx, x.client.attentionKinds())
 }

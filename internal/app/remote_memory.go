@@ -12,6 +12,7 @@ import (
 	"errors"
 	"time"
 
+	"mcode/internal/locale"
 	"mcode/internal/remote/wire"
 	mcodeui "mcode/internal/ui"
 )
@@ -38,7 +39,7 @@ func init() {
 // projectPath 为空表示全部项目，status 为空表示不过滤。
 func (x remoteMemoryExt) ListProposals(ctx context.Context, projectPath, status string) ([]wire.MemoryExtProposal, error) {
 	if x.client == nil {
-		return nil, errors.New("记忆服务不可用")
+		return nil, errors.New(locale.T("appMemoryServiceUnavailable"))
 	}
 	// store 不可用（含 Nowledge 未配置）等错误原样上抛，由 RPC 层回给前端显示原因。
 	items, err := x.client.MemoryProposals(projectPath, status)
@@ -57,7 +58,7 @@ func (x remoteMemoryExt) ListProposals(ctx context.Context, projectPath, status 
 // 写入失败时 Client 会把错误回写到提议上并保持 pending，这里把原始错误回给前端。
 func (x remoteMemoryExt) AcceptProposal(ctx context.Context, id string, edit *wire.MemoryExtProposalEdit) (wire.MemoryExtProposal, error) {
 	if x.client == nil {
-		return wire.MemoryExtProposal{}, errors.New("记忆服务不可用")
+		return wire.MemoryExtProposal{}, errors.New(locale.T("appMemoryServiceUnavailable"))
 	}
 	if !edit.Empty() {
 		if err := x.applyProposalEdits(id, edit); err != nil {
@@ -99,7 +100,7 @@ func (x remoteMemoryExt) applyProposalEdits(id string, edit *wire.MemoryExtPropo
 // 需要补写时调用 UpdateMemoryProposal，写完再读回收件箱里的最新版本作为返回值。
 func (x remoteMemoryExt) CreateMemory(ctx context.Context, in wire.MemoryExtCreateInput) (wire.MemoryExtProposal, error) {
 	if x.client == nil {
-		return wire.MemoryExtProposal{}, errors.New("记忆服务不可用")
+		return wire.MemoryExtProposal{}, errors.New(locale.T("appMemoryServiceUnavailable"))
 	}
 	p, err := x.client.CreateMemoryProposal(in.ProjectPath, in.ThreadID, in.Title, in.Content)
 	if err != nil {
@@ -131,7 +132,7 @@ func (x remoteMemoryExt) CreateMemory(ctx context.Context, in wire.MemoryExtCrea
 // SearchMemories 搜索记忆，返回条数不超过 limit（桌面端 SearchMemories 自身最多返回 20 条）。
 func (x remoteMemoryExt) SearchMemories(ctx context.Context, projectPath, query string, limit int) ([]wire.MemoryExtMemory, error) {
 	if x.client == nil {
-		return nil, errors.New("记忆服务不可用")
+		return nil, errors.New(locale.T("appMemoryServiceUnavailable"))
 	}
 	items, err := x.client.SearchMemories(projectPath, query)
 	if err != nil {
@@ -145,7 +146,7 @@ func (x remoteMemoryExt) SearchMemories(ctx context.Context, projectPath, query 
 
 func (x remoteMemoryExt) ListMemories(ctx context.Context, projectPath string) ([]wire.MemoryExtMemory, error) {
 	if x.client == nil {
-		return nil, errors.New("记忆服务不可用")
+		return nil, errors.New(locale.T("appMemoryServiceUnavailable"))
 	}
 	items, err := x.client.ListMemories(projectPath)
 	if err != nil {
@@ -181,13 +182,13 @@ func (x remoteMemoryExt) proposalByID(id string) (mcodeui.MemoryProposal, error)
 			return p, nil
 		}
 	}
-	return mcodeui.MemoryProposal{}, errors.New("记忆提议不存在或已被删除")
+	return mcodeui.MemoryProposal{}, errors.New(locale.T("appMemoryProposalNotFound"))
 }
 
 // RejectProposal 驳回一条待审提议：只改本地状态，不碰远端。
 func (x remoteMemoryExt) RejectProposal(ctx context.Context, id string) error {
 	if x.client == nil {
-		return errors.New("记忆服务不可用")
+		return errors.New(locale.T("appMemoryServiceUnavailable"))
 	}
 	return x.client.RejectMemoryProposal(id)
 }

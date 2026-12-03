@@ -6,6 +6,7 @@ import (
 	"log"
 	"time"
 
+	"mcode/internal/locale"
 	"mcode/internal/remote/wire"
 	"mcode/internal/store"
 )
@@ -50,7 +51,7 @@ func (b *MemoryBackend) EnsureStewardFeedThread(ctx context.Context, projectID s
 	b.stewardFeedMu.Lock()
 	defer b.stewardFeedMu.Unlock()
 	if b.store == nil {
-		return "", errors.New("会话存储未接入")
+		return "", errors.New(locale.T("rpcStoreUnavailable"))
 	}
 	id, _, err := b.store.GetSetting(ctx, "steward.feed_thread_id")
 	if err != nil {
@@ -90,7 +91,7 @@ func (b *MemoryBackend) ResetStewardFeedThread(ctx context.Context, projectID st
 	b.stewardFeedMu.Lock()
 	if b.store == nil {
 		b.stewardFeedMu.Unlock()
-		return "", errors.New("会话存储未接入")
+		return "", errors.New(locale.T("rpcStoreUnavailable"))
 	}
 	oldID, _, err := b.store.GetSetting(ctx, "steward.feed_thread_id")
 	if err != nil {
@@ -139,7 +140,7 @@ func (b *MemoryBackend) appendStewardMessage(ctx context.Context, threadID, role
 	b.ensureMessagesLoadedLocked(td)
 	if b.store == nil {
 		b.mu.Unlock()
-		return wire.ThreadMessage{}, nil, errors.New("会话存储未接入")
+		return wire.ThreadMessage{}, nil, errors.New(locale.T("rpcStoreUnavailable"))
 	}
 	batch, err := b.prepareAttachmentsLocked(threadID, attachments, false, DeviceIDFromContext(ctx))
 	if err != nil {

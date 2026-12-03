@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"mcode/internal/harness"
+	"mcode/internal/locale"
 	"mcode/internal/remote/wire"
 	"mcode/internal/store"
 )
@@ -105,7 +106,7 @@ func traceAskSettleWithNotice(b *MemoryBackend, requestID, state, resolution, th
 		if err != nil {
 			log.Printf("trace pending ask %s settle %s: %v", requestID, state, err)
 		} else if changed && threadID != "" {
-			if err := b.appendSystemNotice(threadID, "提问已取消，未收到回答。"); err != nil {
+			if err := b.appendSystemNotice(threadID, locale.T("rpcAskCancelledNoAnswer")); err != nil {
 				logBootNoticeError("cancelled ask", threadID, err)
 			}
 		}

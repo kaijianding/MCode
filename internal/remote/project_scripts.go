@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	"github.com/google/uuid"
 
 	"mcode/internal/fsutil"
+	"mcode/internal/locale"
 	"mcode/internal/remote/wire"
 )
 
@@ -119,10 +121,10 @@ func (b *MemoryBackend) writeProjectScriptsLocked(projectID string, scripts []Pr
 	stored := make(map[string][]ProjectScript)
 	if raw, err := os.ReadFile(path); err != nil {
 		if !os.IsNotExist(err) {
-			return fmt.Errorf("读取 %s 失败：%w", path, err)
+			return fmt.Errorf("%s%w", locale.T("rpcReadFileFailedPrefix", "path", path), err)
 		}
 	} else if err := json.Unmarshal(raw, &stored); err != nil {
-		return fmt.Errorf("读取 %s 失败：%w", path, err)
+		return fmt.Errorf("%s%w", locale.T("rpcReadFileFailedPrefix", "path", path), err)
 	}
 	if stored == nil {
 		stored = make(map[string][]ProjectScript)
@@ -224,13 +226,13 @@ func normalizeProjectScripts(scripts []ProjectScript) ([]ProjectScript, error) {
 			item.ID = uuid.NewString()
 		}
 		if item.Name == "" {
-			return nil, fmt.Errorf("脚本名称不能为空")
+			return nil, errors.New(locale.T("rpcScriptNameRequired"))
 		}
 		if item.Command == "" {
-			return nil, fmt.Errorf("脚本「%s」缺少命令", item.Name)
+			return nil, errors.New(locale.T("rpcScriptCommandRequired", "name", item.Name))
 		}
 		if seen[item.Name] {
-			return nil, fmt.Errorf("脚本名称「%s」重复", item.Name)
+			return nil, errors.New(locale.T("rpcScriptNameDuplicate", "name", item.Name))
 		}
 		seen[item.Name] = true
 		out = append(out, item)

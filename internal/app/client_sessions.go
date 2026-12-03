@@ -14,6 +14,7 @@ import (
 	"sync"
 
 	"mcode/internal/git"
+	"mcode/internal/locale"
 	"mcode/internal/remote"
 	"mcode/internal/remote/wire"
 	mcodeui "mcode/internal/ui"
@@ -323,7 +324,7 @@ func (c *Client) Interrupt(ctx context.Context, threadID string) (alreadyStopped
 // messageID 用于定位该次工具调用的开始时间，为空时退回本轮开始时间。返回被杀掉的进程数。
 func (c *Client) KillRunningCommand(ctx context.Context, threadID, messageID string) (killed int, err error) {
 	if c.backend == nil {
-		return 0, errors.New("backend 不可用")
+		return 0, errors.New(locale.T("appBackendUnavailable"))
 	}
 	return c.backend.KillRunningCommand(ctx, threadID, messageID)
 }
@@ -331,7 +332,7 @@ func (c *Client) KillRunningCommand(ctx context.Context, threadID, messageID str
 // RunningCommandActivity 返回按工具消息 ID 归集的命令进程快照。
 func (c *Client) RunningCommandActivity(ctx context.Context, threadID string) (map[string][]mcodeui.CommandProc, error) {
 	if c.backend == nil {
-		return nil, errors.New("backend 不可用")
+		return nil, errors.New(locale.T("appBackendUnavailable"))
 	}
 	activity, err := c.backend.RunningCommandActivity(ctx, threadID)
 	if err != nil {
@@ -350,7 +351,7 @@ func (c *Client) RunningCommandActivity(ctx context.Context, threadID string) (m
 // BackgroundTaskLog 获取指定后台任务的日志。
 func (c *Client) BackgroundTaskLog(ctx context.Context, threadID, messageID string) (string, bool, error) {
 	if c.backend == nil {
-		return "", false, errors.New("backend 不可用")
+		return "", false, errors.New(locale.T("appBackendUnavailable"))
 	}
 	return c.backend.BackgroundTaskLog(ctx, threadID, messageID)
 }
@@ -358,7 +359,7 @@ func (c *Client) BackgroundTaskLog(ctx context.Context, threadID, messageID stri
 // StopBackgroundTask 停止指定后台任务。
 func (c *Client) StopBackgroundTask(ctx context.Context, threadID, messageID string) (bool, error) {
 	if c.backend == nil {
-		return false, errors.New("backend 不可用")
+		return false, errors.New(locale.T("appBackendUnavailable"))
 	}
 	return c.backend.StopBackgroundTask(ctx, threadID, messageID)
 }
@@ -367,14 +368,14 @@ func (c *Client) StopBackgroundTask(ctx context.Context, threadID, messageID str
 // 分割线以上的历史。已处于待分割状态时幂等成功。
 func (c *Client) SplitSession(ctx context.Context, threadID string) error {
 	if c.backend == nil {
-		return errors.New("backend 不可用")
+		return errors.New(locale.T("appBackendUnavailable"))
 	}
 	err := c.backend.RequestSplit(threadID)
 	switch {
 	case errors.Is(err, remote.ErrSplitRunning):
-		return errors.New("这一轮还在进行，等它结束再分割")
+		return errors.New(locale.T("appSplitChatTurnRunning"))
 	case errors.Is(err, remote.ErrSplitEmpty):
-		return errors.New("会话还没有内容，不需要分割")
+		return errors.New(locale.T("appSplitChatEmpty"))
 	}
 	return err
 }
@@ -697,7 +698,7 @@ func (c *Client) SetThreadDormant(threadID string, dormant bool) error {
 // ArchiveThreadWithUndo 归档指定会话，返回 10 秒内可通过 UndoBulkOperation 撤销的令牌。
 func (c *Client) ArchiveThreadWithUndo(threadID string) (string, error) {
 	if c.backend == nil {
-		return "", errors.New("backend 不可用")
+		return "", errors.New(locale.T("appBackendUnavailable"))
 	}
 	ctx := context.Background()
 	archived := true
@@ -711,7 +712,7 @@ func (c *Client) ArchiveThreadWithUndo(threadID string) (string, error) {
 // MarkDormantWithUndo 休眠指定会话，返回 10 秒内可通过 UndoBulkOperation 撤销的令牌。
 func (c *Client) MarkDormantWithUndo(threadID string) (string, error) {
 	if c.backend == nil {
-		return "", errors.New("backend 不可用")
+		return "", errors.New(locale.T("appBackendUnavailable"))
 	}
 	ctx := context.Background()
 	dormant := true
@@ -725,7 +726,7 @@ func (c *Client) MarkDormantWithUndo(threadID string) (string, error) {
 // RetainThread 将临时会话转为正式会话。
 func (c *Client) RetainThread(threadID string) error {
 	if c.backend == nil {
-		return errors.New("backend 不可用")
+		return errors.New(locale.T("appBackendUnavailable"))
 	}
 	return c.backend.RetainThread(context.Background(), threadID)
 }
@@ -733,7 +734,7 @@ func (c *Client) RetainThread(threadID string) error {
 // DemoteEmptyThread 将无消息的正式会话退回临时态；不满足条件时返回 false。
 func (c *Client) DemoteEmptyThread(threadID string) (bool, error) {
 	if c.backend == nil {
-		return false, errors.New("backend 不可用")
+		return false, errors.New(locale.T("appBackendUnavailable"))
 	}
 	return c.backend.DemoteEmptyThread(context.Background(), threadID)
 }
@@ -741,7 +742,7 @@ func (c *Client) DemoteEmptyThread(threadID string) (bool, error) {
 // ReleaseProvisionalThread 释放临时会话，调度延迟自动清理。
 func (c *Client) ReleaseProvisionalThread(threadID string) error {
 	if c.backend == nil {
-		return errors.New("backend 不可用")
+		return errors.New(locale.T("appBackendUnavailable"))
 	}
 	c.backend.ScheduleProvisionalCleanup(threadID)
 	return nil
@@ -758,7 +759,7 @@ type deleteThreadWorktreeTarget struct {
 var resolveDeleteThreadMainRepoRoot = func(c *Client, ctx context.Context, workDir string) (string, error) {
 	runner := c.gitRunner()
 	if runner == nil {
-		return "", errors.New("git runner 不可用")
+		return "", errors.New(locale.T("appGitRunnerUnavailable"))
 	}
 	return runner.MainRepoRoot(ctx, workDir)
 }
@@ -904,7 +905,7 @@ func (c *Client) Diff(ctx context.Context, threadID, turnID string) (mcodeui.Thr
 // 文件数来自 numstat，增删行数同样由 numstat 汇总，不生成 diff 正文，也不逐个轮次起子进程。
 func (c *Client) DiffStats(ctx context.Context, threadID string) (mcodeui.ThreadDiffStats, error) {
 	if c.backend == nil {
-		return mcodeui.ThreadDiffStats{}, errors.New("backend 不可用")
+		return mcodeui.ThreadDiffStats{}, errors.New(locale.T("appBackendUnavailable"))
 	}
 	res, err := c.backend.GetDiff(ctx, wire.ThreadsGetDiffParams{ThreadID: threadID, StatOnly: true})
 	if err != nil {
@@ -919,7 +920,7 @@ func (c *Client) DiffStats(ctx context.Context, threadID string) (mcodeui.Thread
 // BranchThread 调用 backend.BranchThread 从指定助手答复分支出新会话。
 func (c *Client) BranchThread(ctx context.Context, threadID, messageID string) (string, error) {
 	if c.backend == nil {
-		return "", errors.New("backend 不可用")
+		return "", errors.New(locale.T("appBackendUnavailable"))
 	}
 	res, err := c.backend.BranchThread(ctx, wire.ThreadsBranchParams{ThreadID: threadID, MessageID: messageID})
 	if err != nil {
@@ -931,7 +932,7 @@ func (c *Client) BranchThread(ctx context.Context, threadID, messageID string) (
 // ForwardThread 调用 backend.ForwardThread 将已有会话的历史上下文转发为新会话。
 func (c *Client) ForwardThread(ctx context.Context, threadID string) (string, error) {
 	if c.backend == nil {
-		return "", errors.New("backend 不可用")
+		return "", errors.New(locale.T("appBackendUnavailable"))
 	}
 	res, err := c.backend.ForwardThread(ctx, wire.ThreadsContinueParams{
 		ThreadID: threadID,
@@ -946,7 +947,7 @@ func (c *Client) ForwardThread(ctx context.Context, threadID string) (string, er
 // MoveThreadToProject 调用 backend.MoveThreadToProject 将内置「对话」项目中的会话移入指定的普通项目。
 func (c *Client) MoveThreadToProject(threadID, projectID string) error {
 	if c == nil || c.backend == nil {
-		return errors.New("backend 不可用")
+		return errors.New(locale.T("appBackendUnavailable"))
 	}
 	_, err := c.backend.MoveThreadToProject(context.Background(), wire.ThreadsMoveToProjectParams{
 		ThreadID:  threadID,
@@ -958,7 +959,7 @@ func (c *Client) MoveThreadToProject(threadID, projectID string) error {
 // ThreadForwardedContext 调用 backend.ThreadForwardedContext 读取转发会话带入的历史上下文。
 func (c *Client) ThreadForwardedContext(ctx context.Context, threadID string) (mcodeui.ForwardedContext, bool, error) {
 	if c.backend == nil {
-		return mcodeui.ForwardedContext{}, false, errors.New("backend 不可用")
+		return mcodeui.ForwardedContext{}, false, errors.New(locale.T("appBackendUnavailable"))
 	}
 	res, ok := c.backend.ThreadForwardedContext(threadID)
 	return mcodeui.ForwardedContext{
@@ -971,7 +972,7 @@ func (c *Client) ThreadForwardedContext(ctx context.Context, threadID string) (m
 // SetThreadComposerPrefs 调用 backend.SetThreadComposerPrefs 保存会话的 composer 偏好。
 func (c *Client) SetThreadComposerPrefs(threadID string, prefs mcodeui.ComposerPrefs) error {
 	if c.backend == nil {
-		return errors.New("backend 不可用")
+		return errors.New(locale.T("appBackendUnavailable"))
 	}
 	_, err := c.backend.SetThreadComposerPrefs(context.Background(), threadID, remote.ThreadComposerPrefs{
 		InteractionMode: prefs.InteractionMode,
@@ -987,7 +988,7 @@ func (c *Client) SetThreadComposerPrefs(threadID string, prefs mcodeui.ComposerP
 // SetThreadFastMode 调用 backend.SetThreadFastMode 保存会话的快速模式与速率档位。
 func (c *Client) SetThreadFastMode(threadID string, fastMode bool, speedTier string) error {
 	if c.backend == nil {
-		return errors.New("backend 不可用")
+		return errors.New(locale.T("appBackendUnavailable"))
 	}
 	_, err := c.backend.SetThreadFastMode(context.Background(), threadID, fastMode, speedTier)
 	return err
@@ -996,7 +997,7 @@ func (c *Client) SetThreadFastMode(threadID string, fastMode bool, speedTier str
 // SetThreadSwarmMode 调用 backend.SetThreadSwarmMode 保存会话级 Swarm 工作模式。
 func (c *Client) SetThreadSwarmMode(threadID, mode string) error {
 	if c.backend == nil {
-		return errors.New("backend 不可用")
+		return errors.New(locale.T("appBackendUnavailable"))
 	}
 	_, err := c.backend.SetThreadSwarmMode(context.Background(), threadID, mode)
 	return err
@@ -1005,7 +1006,7 @@ func (c *Client) SetThreadSwarmMode(threadID, mode string) error {
 // SetThreadBeeTiers 调用 backend.SetThreadBeeTiers 保存会话的 Swarm Bee 档位覆盖配置。
 func (c *Client) SetThreadBeeTiers(threadID, beeTiers string) error {
 	if c.backend == nil {
-		return errors.New("backend 不可用")
+		return errors.New(locale.T("appBackendUnavailable"))
 	}
 	return c.backend.SetThreadBeeTiers(context.Background(), threadID, beeTiers)
 }
@@ -1013,7 +1014,7 @@ func (c *Client) SetThreadBeeTiers(threadID, beeTiers string) error {
 // SetThreadSwarmPairID 调用 backend.SetThreadSwarmPairID 记录会话选中的 Swarm 配对。
 func (c *Client) SetThreadSwarmPairID(threadID, pairID string) error {
 	if c.backend == nil {
-		return errors.New("backend 不可用")
+		return errors.New(locale.T("appBackendUnavailable"))
 	}
 	return c.backend.SetThreadSwarmPairID(context.Background(), threadID, pairID)
 }
@@ -1044,7 +1045,7 @@ func (c *Client) WatchThreadSummaries(onChange func(update mcodeui.Thread)) (sto
 // BulkMarkRead 批量将指定会话标记为已读。
 func (c *Client) BulkMarkRead(ctx context.Context, projectID string, threadIDs []string) error {
 	if c.backend == nil {
-		return errors.New("backend 不可用")
+		return errors.New(locale.T("appBackendUnavailable"))
 	}
 	_, err := c.backend.BulkMarkRead(ctx, projectID, threadIDs)
 	return err
@@ -1053,7 +1054,7 @@ func (c *Client) BulkMarkRead(ctx context.Context, projectID string, threadIDs [
 // BulkArchive 批量归档指定会话。
 func (c *Client) BulkArchive(ctx context.Context, projectID string, threadIDs []string) (string, error) {
 	if c.backend == nil {
-		return "", errors.New("backend 不可用")
+		return "", errors.New(locale.T("appBackendUnavailable"))
 	}
 	token, _, err := c.backend.BulkArchive(ctx, projectID, threadIDs)
 	return token, err
@@ -1062,7 +1063,7 @@ func (c *Client) BulkArchive(ctx context.Context, projectID string, threadIDs []
 // UndoBulkOperation 根据 token 撤销上一次的批量操作。
 func (c *Client) UndoBulkOperation(ctx context.Context, projectID, token string) error {
 	if c.backend == nil {
-		return errors.New("backend 不可用")
+		return errors.New(locale.T("appBackendUnavailable"))
 	}
 	return c.backend.UndoBulkOperation(ctx, projectID, token)
 }
@@ -1070,7 +1071,7 @@ func (c *Client) UndoBulkOperation(ctx context.Context, projectID, token string)
 // RecallTurn 收回指定会话最近一轮消息。
 func (c *Client) RecallTurn(ctx context.Context, threadID string) (string, error) {
 	if c.backend == nil {
-		return "", errors.New("backend 不可用")
+		return "", errors.New(locale.T("appBackendUnavailable"))
 	}
 	return c.backend.RecallDraft(ctx, threadID)
 }
@@ -1078,7 +1079,7 @@ func (c *Client) RecallTurn(ctx context.Context, threadID string) (string, error
 // PreviewRevert 预览撤销指定会话中某一轮代码变更的效果。
 func (c *Client) PreviewRevert(ctx context.Context, threadID, turnID string) (*mcodeui.RevertPreview, error) {
 	if c.backend == nil {
-		return nil, errors.New("backend 不可用")
+		return nil, errors.New(locale.T("appBackendUnavailable"))
 	}
 	preview, err := c.backend.PreviewTurnRevert(ctx, threadID, turnID)
 	if err != nil {
@@ -1103,7 +1104,7 @@ func (c *Client) PreviewRevert(ctx context.Context, threadID, turnID string) (*m
 // ExecuteRevert 执行撤销指定会话中某一轮代码变更。
 func (c *Client) ExecuteRevert(ctx context.Context, threadID, turnID string) error {
 	if c.backend == nil {
-		return errors.New("backend 不可用")
+		return errors.New(locale.T("appBackendUnavailable"))
 	}
 	_, err := c.backend.ExecuteTurnRevert(ctx, threadID, turnID)
 	return err

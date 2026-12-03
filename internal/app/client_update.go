@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"mcode/internal/locale"
 	mcodeui "mcode/internal/ui"
 )
 
@@ -47,7 +48,7 @@ func (c *Client) CheckForUpdate(ctx context.Context) (mcodeui.AppUpdateStatus, e
 		}
 	}
 	if checker.FeedURL == "" && !nativeUpdatesEnabled() {
-		return status, errors.New("未配置更新源")
+		return status, errors.New(locale.T("appUpdateSourceNotConfigured"))
 	}
 
 	info, err := checker.Check(ctx)
@@ -65,7 +66,7 @@ func (c *Client) CheckForUpdate(ctx context.Context) (mcodeui.AppUpdateStatus, e
 // InstallUpdate 安装待处理的更新。
 func (c *Client) InstallUpdate(ctx context.Context, progress func(float64)) error {
 	if c == nil || c.updateChecker == nil {
-		return errors.New("没有可安装的更新")
+		return errors.New(locale.T("appNoInstallableUpdate"))
 	}
 	return c.updateChecker.Install(ctx, progress)
 }

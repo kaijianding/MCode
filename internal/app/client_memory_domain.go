@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"mcode/internal/config"
+	"mcode/internal/locale"
 	"mcode/internal/localmem"
 	"mcode/internal/memspace"
 	"mcode/internal/nmem"
@@ -39,11 +40,11 @@ func (c *Client) memoryStoreConn() (*store.Store, error) {
 	}
 	dir := c.effectiveDataDir()
 	if dir == "" {
-		return nil, errors.New("无法定位 mcode 数据目录，记忆提议暂不可用")
+		return nil, errors.New(locale.T("appMemoryProposalsDataDirMissing"))
 	}
 	s, err := store.Open(filepath.Join(dir, "mcode.db"))
 	if err != nil {
-		return nil, fmt.Errorf("打开记忆提议数据库失败: %w", err)
+		return nil, fmt.Errorf("%s: %w", locale.T("appOpenMemoryProposalDBFailed"), err)
 	}
 	c.memoryStore = s
 	return s, nil
@@ -58,7 +59,7 @@ func (c *Client) nmemClient() (*nmem.Client, error) {
 	}
 	cl, err := nmem.Default()
 	if err != nil {
-		return nil, fmt.Errorf("未配置 Nowledge Mem：%w", err)
+		return nil, fmt.Errorf("%s：%w", locale.T("appNowledgeMemNotConfiguredErr"), err)
 	}
 	c.memoryNmem = cl
 	return cl, nil
@@ -115,10 +116,10 @@ func (c *Client) CountPendingMemoryProposals(projectPath string) (int, error) {
 // UpdateMemoryProposal 保存用户编辑的标题、内容、类型、重要度与写入范围，其余字段（状态、来源、远端 ID、错误）保持不变。
 func (c *Client) UpdateMemoryProposal(p mcodeui.MemoryProposal) error {
 	if strings.TrimSpace(p.ID) == "" {
-		return errors.New("记忆提议 ID 不能为空")
+		return errors.New(locale.T("appMemoryProposalIDRequired"))
 	}
 	if strings.TrimSpace(p.Title) == "" {
-		return errors.New("记忆标题不能为空")
+		return errors.New(locale.T("appMemoryTitleRequired"))
 	}
 	st, err := c.memoryStoreConn()
 	if err != nil {
@@ -128,7 +129,7 @@ func (c *Client) UpdateMemoryProposal(p mcodeui.MemoryProposal) error {
 	cur, err := st.GetMemoryProposal(readCtx, p.ID)
 	cancelRead()
 	if errors.Is(err, store.ErrNotFound) {
-		return errors.New("记忆提议不存在或已被删除")
+		return errors.New(locale.T("appMemoryProposalNotFound"))
 	}
 	if err != nil {
 		return err
@@ -146,7 +147,7 @@ func (c *Client) UpdateMemoryProposal(p mcodeui.MemoryProposal) error {
 	defer cancel()
 	if err := st.UpdateMemoryProposal(ctx, cur); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			return errors.New("记忆提议不存在或已被删除")
+			return errors.New(locale.T("appMemoryProposalNotFound"))
 		}
 		return err
 	}
@@ -156,7 +157,7 @@ func (c *Client) UpdateMemoryProposal(p mcodeui.MemoryProposal) error {
 // SetMemoryProposalTarget 把待审提议设为改写某条已有记忆（合并目标）；targetMemoryID 为空表示取消合并、恢复为新增。
 func (c *Client) SetMemoryProposalTarget(id, targetMemoryID string) error {
 	if strings.TrimSpace(id) == "" {
-		return errors.New("记忆提议 ID 不能为空")
+		return errors.New(locale.T("appMemoryProposalIDRequired"))
 	}
 	st, err := c.memoryStoreConn()
 	if err != nil {
@@ -166,20 +167,20 @@ func (c *Client) SetMemoryProposalTarget(id, targetMemoryID string) error {
 	cur, err := st.GetMemoryProposal(readCtx, id)
 	cancelRead()
 	if errors.Is(err, store.ErrNotFound) {
-		return errors.New("记忆提议不存在或已被删除")
+		return errors.New(locale.T("appMemoryProposalNotFound"))
 	}
 	if err != nil {
 		return err
 	}
 	if cur.Status != store.MemoryProposalStatusPending {
-		return errors.New("只能修改待审核的记忆提议")
+		return errors.New(locale.T("appMemoryProposalEditPendingOnly"))
 	}
 	cur.TargetMemoryID = strings.TrimSpace(targetMemoryID)
 	ctx, cancel := memoryTimeoutCtx()
 	defer cancel()
 	if err := st.UpdateMemoryProposal(ctx, cur); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			return errors.New("记忆提议不存在或已被删除")
+			return errors.New(locale.T("appMemoryProposalNotFound"))
 		}
 		return err
 	}
@@ -192,7 +193,7 @@ func (c *Client) SetMemoryProposalTarget(id, targetMemoryID string) error {
 func (c *Client) CondenseMemory(projectPath, title, content, mergeWith string) (string, string, error) {
 	_ = projectPath
 	if strings.TrimSpace(title) == "" && strings.TrimSpace(content) == "" {
-		return "", "", errors.New("记忆标题和正文不能都为空")
+		return "", "", errors.New(locale.T("appMemoryTitleAndBodyEmpty"))
 	}
 
 	cfg, ok := c.loadConfig()
@@ -212,7 +213,7 @@ func (c *Client) CondenseMemory(projectPath, title, content, mergeWith string) (
 
 	newTitle, newContent := textgen.ParseMemoryCondense(out)
 	if strings.TrimSpace(newContent) == "" {
-		return "", "", errors.New("AI 精简结果为空")
+		return "", "", errors.New(locale.T("appAICondenseEmptyResult"))
 	}
 	if strings.TrimSpace(newTitle) == "" {
 		newTitle = strings.TrimSpace(title)
@@ -226,7 +227,7 @@ func (c *Client) MemoryBackend() string { return getMemoryBackend() }
 
 func (c *Client) AcceptMemoryProposal(id string) (mcodeui.MemoryProposal, error) {
 	if strings.TrimSpace(id) == "" {
-		return mcodeui.MemoryProposal{}, errors.New("记忆提议 ID 不能为空")
+		return mcodeui.MemoryProposal{}, errors.New(locale.T("appMemoryProposalIDRequired"))
 	}
 	st, err := c.memoryStoreConn()
 	if err != nil {
@@ -236,13 +237,13 @@ func (c *Client) AcceptMemoryProposal(id string) (mcodeui.MemoryProposal, error)
 	p, err := st.GetMemoryProposal(readCtx, id)
 	cancelRead()
 	if errors.Is(err, store.ErrNotFound) {
-		return mcodeui.MemoryProposal{}, errors.New("记忆提议不存在或已被删除")
+		return mcodeui.MemoryProposal{}, errors.New(locale.T("appMemoryProposalNotFound"))
 	}
 	if err != nil {
 		return mcodeui.MemoryProposal{}, err
 	}
 	if p.Status != store.MemoryProposalStatusPending {
-		return memoryProposalToUI(p), fmt.Errorf("只有待审核的记忆提议才能写入，当前状态为 %s", p.Status)
+		return memoryProposalToUI(p), errors.New(locale.T("appMemoryProposalCommitPendingOnly", "status", p.Status))
 	}
 	if getMemoryBackend() == config.MemoryBackendLocal {
 		mem := &localMemoryTools{docs: localmem.New(""), store: st}
@@ -262,7 +263,7 @@ func (c *Client) AcceptMemoryProposal(id string) (mcodeui.MemoryProposal, error)
 // RejectMemoryProposal 驳回一条待审提议：只改本地状态，不碰远端。
 func (c *Client) RejectMemoryProposal(id string) error {
 	if strings.TrimSpace(id) == "" {
-		return errors.New("记忆提议 ID 不能为空")
+		return errors.New(locale.T("appMemoryProposalIDRequired"))
 	}
 	st, err := c.memoryStoreConn()
 	if err != nil {
@@ -272,20 +273,20 @@ func (c *Client) RejectMemoryProposal(id string) error {
 	p, err := st.GetMemoryProposal(readCtx, id)
 	cancelRead()
 	if errors.Is(err, store.ErrNotFound) {
-		return errors.New("记忆提议不存在或已被删除")
+		return errors.New(locale.T("appMemoryProposalNotFound"))
 	}
 	if err != nil {
 		return err
 	}
 	if p.Status != store.MemoryProposalStatusPending {
-		return fmt.Errorf("只有待审核的记忆提议才能驳回，当前状态为 %s", p.Status)
+		return errors.New(locale.T("appMemoryProposalRejectPendingOnly", "status", p.Status))
 	}
 	p.Status = store.MemoryProposalStatusRejected
 	ctx, cancel := memoryTimeoutCtx()
 	defer cancel()
 	if err := st.UpdateMemoryProposal(ctx, p); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			return errors.New("记忆提议不存在或已被删除")
+			return errors.New(locale.T("appMemoryProposalNotFound"))
 		}
 		return err
 	}
@@ -295,10 +296,10 @@ func (c *Client) RejectMemoryProposal(id string) error {
 // CreateMemoryProposal 用户手动新建一条记忆提议：来源记为 user，状态为 pending，等待本人确认后才写入。
 func (c *Client) CreateMemoryProposal(projectPath, threadID, title, content string) (mcodeui.MemoryProposal, error) {
 	if strings.TrimSpace(projectPath) == "" {
-		return mcodeui.MemoryProposal{}, errors.New("projectPath 不能为空")
+		return mcodeui.MemoryProposal{}, errors.New(locale.T("appProjectPathRequired"))
 	}
 	if strings.TrimSpace(title) == "" {
-		return mcodeui.MemoryProposal{}, errors.New("记忆标题不能为空")
+		return mcodeui.MemoryProposal{}, errors.New(locale.T("appMemoryTitleRequired"))
 	}
 	st, err := c.memoryStoreConn()
 	if err != nil {
@@ -324,13 +325,13 @@ func (c *Client) CreateMemoryProposal(projectPath, threadID, title, content stri
 // DistillThreadMemories 从 Nowledge 已同步的会话提炼候选记忆，作为 distill 来源的待审提议放进收件箱，返回新增条数。
 func (c *Client) DistillThreadMemories(projectPath, threadID string) (int, error) {
 	if getMemoryBackend() == config.MemoryBackendLocal {
-		return 0, errors.New("本地记忆后端不支持从会话提炼记忆")
+		return 0, errors.New(locale.T("appLocalMemoryExtractUnsupported"))
 	}
 	if strings.TrimSpace(projectPath) == "" {
-		return 0, errors.New("projectPath 不能为空")
+		return 0, errors.New(locale.T("appProjectPathRequired"))
 	}
 	if strings.TrimSpace(threadID) == "" {
-		return 0, errors.New("会话 ID 不能为空")
+		return 0, errors.New(locale.T("appThreadIDRequired"))
 	}
 	cl, err := c.nmemClient()
 	if err != nil {
@@ -348,7 +349,7 @@ func (c *Client) DistillThreadMemories(projectPath, threadID string) (int, error
 	items, err := cl.DistillPreview(ctx, space, nowledgeThreadIDPrefix+threadID)
 	if err != nil {
 		if errors.Is(err, nmem.ErrUnsupported) {
-			return 0, errors.New("Nowledge 没有找到可提炼的会话：这个会话可能还没同步到 Nowledge（每轮结束后自动同步），或服务端不支持提炼预览")
+			return 0, errors.New(locale.T("appNowledgeExtractThreadNotFound"))
 		}
 		return 0, memoryReadError(err)
 	}
@@ -429,7 +430,7 @@ func nmemToMemoryItem(m nmem.Memory) mcodeui.MemoryItem {
 func (c *Client) SearchMemories(projectPath, query string) ([]mcodeui.MemoryItem, error) {
 	query = strings.TrimSpace(query)
 	if query == "" {
-		return nil, errors.New("搜索内容不能为空")
+		return nil, errors.New(locale.T("appSearchQueryRequired"))
 	}
 	if getMemoryBackend() == config.MemoryBackendLocal {
 		ctx, cancel := memoryTimeoutCtx()
@@ -489,7 +490,7 @@ func (c *Client) ListMemories(projectPath string) ([]mcodeui.MemoryItem, error) 
 func (c *Client) ForgetMemory(projectPath, id string) (bool, error) {
 	id = strings.TrimSpace(id)
 	if id == "" {
-		return false, errors.New("记忆 ID 不能为空")
+		return false, errors.New(locale.T("appMemoryIDRequired"))
 	}
 	if getMemoryBackend() == config.MemoryBackendLocal {
 		ctx, cancel := memoryTimeoutCtx()
@@ -597,14 +598,13 @@ func (c *Client) ExportMemories(projectPath string) (string, error) {
 	}
 	if isLocal {
 		var b strings.Builder
-		fmt.Fprintf(&b, "# %s\n\n", memoryExportTitle)
-		fmt.Fprintf(&b, "空间：本地文档 · 导出时间：%s · 共 %d 条\n",
-			time.Now().Format("2006-01-02 15:04"), len(mems))
+		fmt.Fprintf(&b, "# %s\n\n", locale.T("appMemoryExportTitle"))
+		fmt.Fprintf(&b, "%s\n", locale.T("appMemoryExportLocalSummary", "time", time.Now().Format("2006-01-02 15:04"), "count", len(mems)))
 		for _, scope := range []string{"project", "global"} {
 			if scope == "project" {
-				b.WriteString("\n## 项目记忆\n\n")
+				fmt.Fprintf(&b, "\n## %s\n\n", locale.T("appMemoryExportProjectHeading"))
 			} else {
-				b.WriteString("\n## 全局记忆\n\n")
+				fmt.Fprintf(&b, "\n## %s\n\n", locale.T("appMemoryExportGlobalHeading"))
 			}
 			for _, m := range mems {
 				if m.Space == scope {

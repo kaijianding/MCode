@@ -4,10 +4,12 @@ package mcode
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"log"
 	"os"
 	"runtime/debug"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -20,6 +22,7 @@ import (
 	"mcode/internal/agent/shell"
 	"mcode/internal/agent/tools"
 	"mcode/internal/harness"
+	"mcode/internal/locale"
 	"mcode/internal/snapshot"
 )
 
@@ -150,11 +153,11 @@ func (h *Harness) Run(ctx context.Context, turn harness.Turn, emit func(harness.
 		}
 		if recovered != nil {
 			log.Printf("内置引擎 panic：%v\n%s", recovered, debug.Stack())
-			retErr = fmt.Errorf("内置引擎内部错误：%v", recovered)
+			retErr = errors.New(locale.T("provMcodeInternalError", "err", fmt.Sprint(recovered)))
 		}
 	}()
 	if !h.sessionKindMatches(turn.SessionID) {
-		return fmt.Errorf("会话 %q 不属于来源 %s", turn.SessionID, h.Kind())
+		return errors.New(locale.T("provMcodeSessionKindMismatch", "sessionId", strconv.Quote(turn.SessionID), "kind", h.Kind()))
 	}
 	hasSessionID := turn.SessionID != ""
 	if turn.SessionID == "" {
@@ -168,11 +171,11 @@ func (h *Harness) Run(ctx context.Context, turn harness.Turn, emit func(harness.
 		model = h.opts.QualifyModel(ctx, model)
 	}
 	if h.opts.ResolveClient == nil {
-		return modelError(emit, fmt.Errorf("未配置模型解析器，无法连接模型 %q", model))
+		return modelError(emit, errors.New(locale.T("provMcodeMissingModelResolver", "model", strconv.Quote(model))))
 	}
 	client, modelID, err := h.opts.ResolveClient(ctx, model, affinityKey(turn))
 	if err != nil {
-		return modelError(emit, fmt.Errorf("无法解析模型 %q：%w", model, err))
+		return modelError(emit, fmt.Errorf("%s%w", locale.T("provMcodeResolveModelFailed", "model", strconv.Quote(model)), err))
 	}
 	metaModel := strings.TrimSpace(model)
 	if metaModel == "" || strings.EqualFold(metaModel, "default") {
@@ -240,7 +243,7 @@ func (h *Harness) Run(ctx context.Context, turn harness.Turn, emit func(harness.
 			}
 			data, err := os.ReadFile(path)
 			if err != nil {
-				emitEvent(emit, harness.Event{Type: harness.EventError, Err: fmt.Sprintf("读取图片失败，已跳过 %s：%v", path, err)})
+				emitEvent(emit, harness.Event{Type: harness.EventError, Err: locale.T("provMcodeReadImageSkipped", "path", path, "err", err.Error())})
 				continue
 			}
 			images = append(images, llm.Part{Type: "image", MimeType: mimeType, Data: base64.StdEncoding.EncodeToString(data)})

@@ -7,11 +7,13 @@ package claude
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 
+	"mcode/internal/locale"
 	"mcode/internal/providers/loginenv"
 )
 
@@ -39,7 +41,7 @@ func accountConfigFile(home string) (string, error) {
 	if strings.TrimSpace(home) == "" {
 		resolved, err := os.UserHomeDir()
 		if err != nil {
-			return "", fmt.Errorf("claude: 解析用户主目录: %w", err)
+			return "", fmt.Errorf("%s: %w", locale.T("provClaudeResolveHome"), err)
 		}
 		home = resolved
 	}
@@ -58,7 +60,7 @@ func ReadAccount(home string) (email, plan string, err error) {
 	}
 	data, err := os.ReadFile(file)
 	if err != nil {
-		return "", "", fmt.Errorf("claude: 读取 %s: %w", file, err)
+		return "", "", fmt.Errorf("%s: %w", locale.T("provClaudeReadFile", "file", file), err)
 	}
 	var root struct {
 		OAuthAccount struct {
@@ -67,11 +69,11 @@ func ReadAccount(home string) (email, plan string, err error) {
 		} `json:"oauthAccount"`
 	}
 	if err := json.Unmarshal(data, &root); err != nil {
-		return "", "", fmt.Errorf("claude: 解析 %s: %w", file, err)
+		return "", "", fmt.Errorf("%s: %w", locale.T("provClaudeParseFile", "file", file), err)
 	}
 	email = strings.TrimSpace(root.OAuthAccount.EmailAddress)
 	if email == "" {
-		return "", "", fmt.Errorf("claude: %s 中没有已登录的 oauthAccount", file)
+		return "", "", errors.New(locale.T("provClaudeNoOAuthAccount", "file", file))
 	}
 	return email, organizationPlanName(root.OAuthAccount.OrganizationType), nil
 }

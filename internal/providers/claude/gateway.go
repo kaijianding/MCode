@@ -3,6 +3,7 @@ package claude
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"mcode/internal/locale"
 	"mcode/internal/providers/loginenv"
 )
 
@@ -37,13 +39,13 @@ func readGatewayPlanLimits(ctx context.Context) (PlanLimits, bool, error) {
 
 	body, status, err := gatewayGet(ctx, gateway.cardsURL, gateway.token)
 	if err != nil {
-		return PlanLimits{}, true, fmt.Errorf("claude: 请求 Magpie 额度接口: %w", err)
+		return PlanLimits{}, true, fmt.Errorf("%s: %w", locale.T("provClaudeMagpieQuotaReqFailed"), err)
 	}
 	if status == http.StatusForbidden {
-		return PlanLimits{}, true, fmt.Errorf("claude: Magpie 网关 key 无权读取额度")
+		return PlanLimits{}, true, errors.New(locale.T("provClaudeMagpieQuotaForbidden"))
 	}
 	if status != http.StatusOK {
-		return PlanLimits{}, true, fmt.Errorf("claude: Magpie 额度接口返回 %d: %s", status, strings.TrimSpace(string(body)))
+		return PlanLimits{}, true, errors.New(locale.T("provClaudeMagpieQuotaHTTPStatus", "status", status, "body", strings.TrimSpace(string(body))))
 	}
 
 	limits, err := parseGatewayLimits(body)
@@ -140,13 +142,13 @@ func RefreshGatewayQuotas(ctx context.Context) (bool, error) {
 	target := gateway.refreshURL + "?provider=claude"
 	body, status, err := gatewayPost(ctx, target, gateway.token)
 	if err != nil {
-		return true, fmt.Errorf("claude: 请求 Magpie 额度刷新: %w", err)
+		return true, fmt.Errorf("%s: %w", locale.T("provClaudeMagpieRefreshReqFailed"), err)
 	}
 	if status == http.StatusForbidden {
-		return true, fmt.Errorf("claude: Magpie 网关 key 无权刷新额度")
+		return true, errors.New(locale.T("provClaudeMagpieRefreshForbidden"))
 	}
 	if status < http.StatusOK || status >= http.StatusMultipleChoices {
-		return true, fmt.Errorf("claude: Magpie 额度刷新返回 %d: %s", status, strings.TrimSpace(string(body)))
+		return true, errors.New(locale.T("provClaudeMagpieRefreshHTTPStatus", "status", status, "body", strings.TrimSpace(string(body))))
 	}
 	return true, nil
 }
@@ -374,7 +376,7 @@ type magpieWindow struct {
 func parseGatewayLimits(raw []byte) (PlanLimits, error) {
 	var resp magpieCardsResponse
 	if err := json.Unmarshal(raw, &resp); err != nil {
-		return PlanLimits{}, fmt.Errorf("claude: 解析 Magpie 额度: %w", err)
+		return PlanLimits{}, fmt.Errorf("%s: %w", locale.T("provClaudeMagpieQuotaParseFailed"), err)
 	}
 
 	cards := make([]magpieCard, 0, len(resp.Data))

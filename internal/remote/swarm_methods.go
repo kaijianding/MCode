@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"mcode/internal/locale"
 	"mcode/internal/remote/wire"
 	"mcode/internal/swarm"
 )
@@ -513,7 +514,7 @@ func (d *Dispatcher) handleThreadsSwarmSetPlansOnly(ctx context.Context, params 
 		return replyErr(wire.InvalidParams, "Invalid params: 'actionID' is required")
 	}
 	if d.swarm == nil || d.swarmExtras == nil {
-		return replyErr(wire.ErrCodeOperationRejected, "编排服务不可用")
+		return replyErr(wire.ErrCodeOperationRejected, locale.T("rpcSwarmUnavailable"))
 	}
 	if d.backend != nil {
 		if _, err := d.backend.GetThread(ctx, p.ThreadID); err != nil {
@@ -551,7 +552,7 @@ func (d *Dispatcher) handleThreadsSwarmSetMode(ctx context.Context, params json.
 		SetThreadSwarmMode(ctx context.Context, threadID, mode string) (wire.ThreadSummary, error)
 	})
 	if !ok {
-		return replyErr(wire.ErrCodeOperationRejected, "编排服务不可用")
+		return replyErr(wire.ErrCodeOperationRejected, locale.T("rpcSwarmUnavailable"))
 	}
 	summary, err := setter.SetThreadSwarmMode(ctx, d.swarmLeadID(p.ThreadID), p.Mode)
 	if err != nil {
@@ -581,7 +582,7 @@ func (d *Dispatcher) handleThreadsSwarmForwardQuestion(ctx context.Context, para
 		return replyErr(wire.InvalidParams, "Invalid params: 'actionID' is required")
 	}
 	if d.swarm == nil || d.swarmExtras == nil {
-		return replyErr(wire.ErrCodeOperationRejected, "编排服务不可用")
+		return replyErr(wire.ErrCodeOperationRejected, locale.T("rpcSwarmUnavailable"))
 	}
 	if d.backend != nil {
 		if _, err := d.backend.GetThread(ctx, p.ThreadID); err != nil {
@@ -615,7 +616,7 @@ func (d *Dispatcher) handleThreadsSwarmFinalizeDesign(ctx context.Context, param
 		return replyErr(wire.InvalidParams, "Invalid params: 'actionID' is required")
 	}
 	if d.swarm == nil || d.swarmExtras == nil {
-		return replyErr(wire.ErrCodeOperationRejected, "编排服务不可用")
+		return replyErr(wire.ErrCodeOperationRejected, locale.T("rpcSwarmUnavailable"))
 	}
 	if d.backend != nil {
 		if _, err := d.backend.GetThread(ctx, p.ThreadID); err != nil {
@@ -646,7 +647,7 @@ func (d *Dispatcher) handleThreadsSwarmMergeDiff(ctx context.Context, params jso
 		return replyErr(wire.InvalidParams, "Invalid params: 'beeThreadID' must be a valid UUID")
 	}
 	if d.swarm == nil || d.swarmExtras == nil {
-		return replyErr(wire.ErrCodeOperationRejected, "编排服务不可用")
+		return replyErr(wire.ErrCodeOperationRejected, locale.T("rpcSwarmUnavailable"))
 	}
 	if d.backend != nil {
 		if _, err := d.backend.GetThread(ctx, p.ThreadID); err != nil {
@@ -680,7 +681,7 @@ func (d *Dispatcher) handleThreadsSwarmApproveMerge(ctx context.Context, params 
 		return replyErr(wire.InvalidParams, "Invalid params: 'actionID' is required")
 	}
 	if d.swarm == nil || d.swarmExtras == nil {
-		return replyErr(wire.ErrCodeOperationRejected, "编排服务不可用")
+		return replyErr(wire.ErrCodeOperationRejected, locale.T("rpcSwarmUnavailable"))
 	}
 	if d.backend != nil {
 		if _, err := d.backend.GetThread(ctx, p.ThreadID); err != nil {
@@ -714,7 +715,7 @@ func (d *Dispatcher) handleThreadsSwarmDiscardMerge(ctx context.Context, params 
 		return replyErr(wire.InvalidParams, "Invalid params: 'actionID' is required")
 	}
 	if d.swarm == nil || d.swarmExtras == nil {
-		return replyErr(wire.ErrCodeOperationRejected, "编排服务不可用")
+		return replyErr(wire.ErrCodeOperationRejected, locale.T("rpcSwarmUnavailable"))
 	}
 	if d.backend != nil {
 		if _, err := d.backend.GetThread(ctx, p.ThreadID); err != nil {
@@ -738,7 +739,7 @@ func (d *Dispatcher) handleSwarmTiersGet(ctx context.Context, params json.RawMes
 		return replyErr(wire.InvalidParams, "Invalid params: 'swarm.tiers.get' takes no parameters")
 	}
 	if d.swarmExtras == nil {
-		return replyErr(wire.ErrCodeOperationRejected, "编排服务不可用")
+		return replyErr(wire.ErrCodeOperationRejected, locale.T("rpcSwarmUnavailable"))
 	}
 
 	tiers := d.swarmExtras.SwarmTiers()
@@ -761,7 +762,7 @@ func (d *Dispatcher) handleSwarmTiersSet(ctx context.Context, params json.RawMes
 		return replyErr(wire.InvalidParams, "Invalid params: 'tiers' is required")
 	}
 	if d.swarmExtras == nil {
-		return replyErr(wire.ErrCodeOperationRejected, "编排服务不可用")
+		return replyErr(wire.ErrCodeOperationRejected, locale.T("rpcSwarmUnavailable"))
 	}
 
 	tiers, err := d.swarmExtras.SaveSwarmTiers(ctx, p.Tiers)

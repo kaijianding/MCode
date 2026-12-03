@@ -11,11 +11,13 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"mcode/internal/config"
+	"mcode/internal/locale"
 	"mcode/internal/magpiecfg"
 	"mcode/internal/magpieinject"
 	"mcode/internal/providers/magpie"
@@ -407,7 +409,7 @@ func (c *Client) RefreshPiMagpieEndpoints(ctx context.Context) ([]mcodeui.PiMagp
 func (c *Client) piMagpieEndpoints(ctx context.Context, fetch func(context.Context, string, string) ([]magpie.Model, error)) ([]mcodeui.PiMagpieEndpoint, error) {
 	cfg, ok := c.loadConfig()
 	if !ok {
-		return nil, errors.New("dataDir 未初始化")
+		return nil, errors.New(locale.T("appDataDirNotInitialized"))
 	}
 	c.providersMu.Lock()
 	secrets := c.secrets
@@ -424,7 +426,7 @@ func (c *Client) piMagpieEndpoints(ctx context.Context, fetch func(context.Conte
 			Selected:   append([]string(nil), target.models...),
 		}
 		if target.apiKey == "" {
-			ep.Err = "未设置 API Key"
+			ep.Err = locale.T("appAPIKeyNotSet")
 			res = append(res, ep)
 			continue
 		}
@@ -454,11 +456,11 @@ func (c *Client) SetPiMagpieModels(endpointID string, modelIDs []string) error {
 
 	id := strings.TrimSpace(endpointID)
 	if id == "" {
-		return errors.New("端点 ID 不能为空")
+		return errors.New(locale.T("appEndpointIDRequired"))
 	}
 	dataDir := c.effectiveDataDir()
 	if dataDir == "" {
-		return errors.New("dataDir 未初始化")
+		return errors.New(locale.T("appDataDirNotInitialized"))
 	}
 
 	if err := config.Update(dataDir, func(latest *config.Config) error {
@@ -467,19 +469,19 @@ func (c *Client) SetPiMagpieModels(endpointID string, modelIDs []string) error {
 				continue
 			}
 			if !ep.Magpie {
-				return fmt.Errorf("端点 %q 不是 Magpie 端点", id)
+				return errors.New(locale.T("appEndpointNotMagpie", "id", strconv.Quote(id)))
 			}
 			// 走统一的勾选写入：只写 PiModels 时，Normalize 会把旧勾选并回来，
 			// 导致取消勾选的模型重新出现。
 			config.SetMagpieAgentModels(latest, config.ProviderPi, id, modelIDs)
 			return nil
 		}
-		return fmt.Errorf("自定义端点 %q 不存在", id)
+		return errors.New(locale.T("appCustomEndpointNotFound", "id", strconv.Quote(id)))
 	}); err != nil {
 		return fmt.Errorf("save config: %w", err)
 	}
 
-	if err := c.agentMagpieReapplyGlobal(context.Background(), dataDir, config.ProviderPi, "勾选已保存", c.secrets); err != nil {
+	if err := c.agentMagpieReapplyGlobal(context.Background(), dataDir, config.ProviderPi, locale.T("appMagpieSelectionsSaved"), c.secrets); err != nil {
 		return err
 	}
 	remote.InvalidatePiCatalog()

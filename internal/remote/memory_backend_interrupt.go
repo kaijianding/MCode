@@ -9,6 +9,7 @@ import (
 	"io"
 	"log"
 	"mcode/internal/harness"
+	"mcode/internal/locale"
 	"mcode/internal/procs"
 	"mcode/internal/remote/wire"
 	"mcode/internal/store"
@@ -114,7 +115,7 @@ func (b *MemoryBackend) interruptLocked(td *memoryThread, turnID string) (wire.I
 			b.mu.Unlock()
 			return
 		}
-		batch := b.forceInterruptFinishLocked(td, targetTurnID, "打断超时，已强制结束本轮")
+		batch := b.forceInterruptFinishLocked(td, targetTurnID, locale.T("rpcInterruptTimeoutForced"))
 		b.mu.Unlock()
 		// 观察者在锁外回调，广播必须在解锁后进行。
 		b.finishWithdraw(batch, withdrawInterrupt)
@@ -369,7 +370,7 @@ func (b *MemoryBackend) KillRunningCommand(ctx context.Context, threadID, messag
 func (b *MemoryBackend) backgroundTaskMessageLocked(threadID, messageID string) (*memoryThread, int, error) {
 	td, ok := b.threads[threadID]
 	if !ok {
-		return nil, -1, &wire.RPCError{Code: wire.ErrCodeResourceNotFound, Message: "会话不存在"}
+		return nil, -1, &wire.RPCError{Code: wire.ErrCodeResourceNotFound, Message: locale.T("rpcSessionNotFound")}
 	}
 	if err := b.ensureMessagesLocked(td, threadID); err != nil {
 		return nil, -1, err
@@ -380,7 +381,7 @@ func (b *MemoryBackend) backgroundTaskMessageLocked(threadID, messageID string) 
 			return td, i, nil
 		}
 	}
-	return nil, -1, &wire.RPCError{Code: wire.ErrCodeResourceNotFound, Message: "消息不存在"}
+	return nil, -1, &wire.RPCError{Code: wire.ErrCodeResourceNotFound, Message: locale.T("rpcMessageNotFound")}
 }
 
 // BackgroundTaskLog 读取后台任务日志的末尾。
@@ -489,7 +490,7 @@ func (b *MemoryBackend) StopBackgroundTask(ctx context.Context, threadID, messag
 	msg := td.messages[idx]
 	if msg.ToolStatus == nil || *msg.ToolStatus != "background" {
 		b.mu.Unlock()
-		return false, errors.New("任务未在后台运行")
+		return false, errors.New(locale.T("rpcBgTaskNotRunning"))
 	}
 	taskID, _ := backgroundTaskDetails(msg.Text)
 	if taskID == "" {
@@ -503,10 +504,10 @@ func (b *MemoryBackend) StopBackgroundTask(ctx context.Context, threadID, messag
 	stopper, ok := b.threadHarnessLocked(td.summary.Provider).(backgroundTaskStopper)
 	b.mu.Unlock()
 	if taskID == "" {
-		return false, errors.New("找不到后台任务 ID")
+		return false, errors.New(locale.T("rpcBgTaskIDNotFound"))
 	}
 	if !ok {
-		return false, errors.New("当前 provider 不支持停止后台任务")
+		return false, errors.New(locale.T("rpcBgTaskStopUnsupported"))
 	}
 	if err := stopper.StopBackgroundTask(ctx, threadID, taskID); err != nil {
 		return false, err
@@ -584,12 +585,12 @@ func (b *MemoryBackend) recallTurn(ctx context.Context, threadID string, draftOn
 	if draftOnly {
 		if len(td.messages) == 0 || td.pendingSend != nil || len(td.pending) > 0 {
 			b.mu.Unlock()
-			return wire.TurnRecallResult{}, errors.New("当前轮次不可撤回")
+			return wire.TurnRecallResult{}, errors.New(locale.T("rpcTurnNotRecallable"))
 		}
 		last := td.messages[len(td.messages)-1]
 		if last.Role != "user" || last.TurnID == nil || *last.TurnID != td.runTurnID || len(last.Media) > 0 {
 			b.mu.Unlock()
-			return wire.TurnRecallResult{}, errors.New("当前轮次已有输出或附件，不能撤回")
+			return wire.TurnRecallResult{}, errors.New(locale.T("rpcTurnRecallHasOutputOrMedia"))
 		}
 		draftMessageID = last.ID
 	}
@@ -700,7 +701,7 @@ func (b *MemoryBackend) recallTurn(ctx context.Context, threadID string, draftOn
 	}
 	if draftOnly && (len(td.messages) == 0 || td.messages[len(td.messages)-1].ID != draftMessageID) {
 		b.mu.Unlock()
-		return wire.TurnRecallResult{}, errors.New("当前轮次已有输出，不能撤回")
+		return wire.TurnRecallResult{}, errors.New(locale.T("rpcTurnRecallHasOutput"))
 	}
 	if b.store != nil {
 		pCtx, pCancel := persistCtx()

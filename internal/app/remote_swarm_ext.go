@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"mcode/internal/locale"
 	"mcode/internal/remote"
 	"mcode/internal/remote/wire"
 	"mcode/internal/store"
@@ -107,7 +108,7 @@ func (x remoteSwarmExt) ReportFull(ctx context.Context, threadID, beeID string) 
 		// 归属已经校验通过，剩下的只可能是存档读不到。
 		return wire.SwarmExtReportResult{}, &remote.ExtError{
 			Code:    wire.ErrCodeResourceNotFound,
-			Message: "找不到这条子代理的完整汇报",
+			Message: locale.T("appBeeFullReportNotFound"),
 		}
 	}
 	if name == "" {
@@ -148,13 +149,13 @@ func (x remoteSwarmExt) beeInfo(m *swarm.Manager, leadThreadID, beeID string) (s
 // manager 取出当前的编排管理器；客户端未就绪时返回错误，由 RPC 层转成可读的拒绝错误。
 func (x remoteSwarmExt) manager() (*swarm.Manager, error) {
 	if x.client == nil {
-		return nil, errors.New("编排服务不可用")
+		return nil, errors.New(locale.T("appSwarmServiceUnavailable"))
 	}
 	x.client.kanbanMu.Lock()
 	m := x.client.swarm
 	x.client.kanbanMu.Unlock()
 	if m == nil {
-		return nil, errors.New("编排服务不可用")
+		return nil, errors.New(locale.T("appSwarmServiceUnavailable"))
 	}
 	return m, nil
 }

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"mcode/internal/git"
+	"mcode/internal/locale"
 	"mcode/internal/remote/wire"
 )
 
@@ -571,7 +572,7 @@ func handleGitExtPRMerge(ctx context.Context, d *Dispatcher, c Conn, params json
 	switch p.Method {
 	case "squash", "merge", "rebase":
 	default:
-		return nil, ExtInvalidParams("无效的合并方式")
+		return nil, ExtInvalidParams(locale.T("rpcGitInvalidMergeMethod"))
 	}
 	svc, ok := gitExtServiceFrom(d)
 	if !ok {
@@ -601,10 +602,10 @@ func handleGitExtPRReview(ctx context.Context, d *Dispatcher, c Conn, params jso
 	case "approve":
 	case "request-changes", "comment":
 		if strings.TrimSpace(p.Body) == "" {
-			return nil, ExtInvalidParams("请求修改或评论时正文不能为空")
+			return nil, ExtInvalidParams(locale.T("rpcGitReviewBodyRequired"))
 		}
 	default:
-		return nil, ExtInvalidParams("无效的审查事件")
+		return nil, ExtInvalidParams(locale.T("rpcGitInvalidReviewEvent"))
 	}
 	svc, ok := gitExtServiceFrom(d)
 	if !ok {
@@ -633,18 +634,18 @@ func handleGitExtPRSubmitReview(ctx context.Context, d *Dispatcher, c Conn, para
 	switch p.Event {
 	case "approve", "request-changes", "comment":
 	default:
-		return nil, ExtInvalidParams("无效的审查事件")
+		return nil, ExtInvalidParams(locale.T("rpcGitInvalidReviewEvent"))
 	}
 	if p.Event == "comment" && strings.TrimSpace(p.Body) == "" {
-		return nil, ExtInvalidParams("评论时正文不能为空")
+		return nil, ExtInvalidParams(locale.T("rpcGitCommentBodyRequired"))
 	}
 	if p.Event == "request-changes" && strings.TrimSpace(p.Body) == "" && len(p.Comments) == 0 {
-		return nil, ExtInvalidParams("请求修改时必须提供正文或行内评论")
+		return nil, ExtInvalidParams(locale.T("rpcGitRequestChangesBodyOrInline"))
 	}
 	comments := make([]git.PRReviewComment, len(p.Comments))
 	for i, c := range p.Comments {
 		if strings.TrimSpace(c.Path) == "" || strings.TrimSpace(c.Body) == "" || c.Line <= 0 || (c.Side != "LEFT" && c.Side != "RIGHT") {
-			return nil, ExtInvalidParams("行内评论参数无效")
+			return nil, ExtInvalidParams(locale.T("rpcGitInvalidInlineComment"))
 		}
 		comments[i] = git.PRReviewComment{Path: c.Path, Line: c.Line, Side: c.Side, Body: c.Body}
 	}
@@ -724,10 +725,10 @@ func handleGitExtPull(ctx context.Context, d *Dispatcher, c Conn, params json.Ra
 		return nil, err
 	}
 	if p.Strategy != "" && p.Strategy != "ff-only" && p.Strategy != "rebase" && p.Strategy != "merge" {
-		return nil, ExtInvalidParams("无效的拉取策略")
+		return nil, ExtInvalidParams(locale.T("rpcGitInvalidPullStrategy"))
 	}
 	if p.Strategy != "" && p.Strategy != "ff-only" && p.Strategy != "rebase" && p.Strategy != "merge" {
-		return nil, ExtInvalidParams("无效的拉取策略")
+		return nil, ExtInvalidParams(locale.T("rpcGitInvalidPullStrategy"))
 	}
 	svc, ok := gitExtServiceFrom(d)
 	if !ok {
@@ -943,12 +944,12 @@ func handleGitExtPRMergeFlow(ctx context.Context, d *Dispatcher, c Conn, params 
 	switch p.Method {
 	case "squash", "merge", "rebase":
 	default:
-		return nil, ExtInvalidParams("无效的合并方式")
+		return nil, ExtInvalidParams(locale.T("rpcGitInvalidMergeMethod"))
 	}
 	switch p.From {
 	case "", "push", "merge", "sync", "cleanup":
 	default:
-		return nil, ExtInvalidParams("无效的起始步骤")
+		return nil, ExtInvalidParams(locale.T("rpcGitInvalidStartStep"))
 	}
 	svc, ok := gitExtServiceFrom(d)
 	if !ok {

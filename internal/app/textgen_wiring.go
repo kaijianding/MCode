@@ -3,13 +3,13 @@ package app
 import (
 	"context"
 	"errors"
-	"fmt"
 	"os"
 	"strings"
 	"sync"
 	"time"
 
 	"mcode/internal/config"
+	"mcode/internal/locale"
 	"mcode/internal/remote"
 	"mcode/internal/remote/wire"
 	"mcode/internal/textgen"
@@ -243,7 +243,7 @@ func RegenerateTitle(ctx context.Context, backend *remote.MemoryBackend, dataDir
 
 func withThreadTextgenNotice(ctx context.Context, backend *remote.MemoryBackend, threadID string) context.Context {
 	return withTextgenFallbackNotice(ctx, func(_, to string) {
-		_ = backend.AppendNotice(threadID, fmt.Sprintf("已切换到 %s", to))
+		_ = backend.AppendNotice(threadID, locale.T("appSwitchedToProvider", "target", to))
 	})
 }
 

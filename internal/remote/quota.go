@@ -3,6 +3,7 @@ package remote
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"mcode/internal/config"
+	"mcode/internal/locale"
 	"mcode/internal/providers/agy/accounts"
 	"mcode/internal/providers/agy/quota"
 	"mcode/internal/providers/claude"
@@ -41,7 +43,7 @@ func readCodexQuotaForThread(ctx context.Context, threadID string) (codex.RateLi
 	read := codexQuotaHook.read
 	codexQuotaHook.RUnlock()
 	if read == nil {
-		return codex.RateLimits{}, fmt.Errorf("codex 额度读取器未注入，无法判定额度来源")
+		return codex.RateLimits{}, errors.New(locale.T("rpcQuotaCodexReaderNotInjected"))
 	}
 	return read(ctx, threadID)
 }

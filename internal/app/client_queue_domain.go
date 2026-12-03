@@ -6,6 +6,7 @@ import (
 	"errors"
 	"sync"
 
+	"mcode/internal/locale"
 	"mcode/internal/remote/wire"
 	mcodeui "mcode/internal/ui"
 )
@@ -13,7 +14,7 @@ import (
 // Queue 调用 backend.QueueList 列出指定会话排队等待发送的消息列表。
 func (c *Client) Queue(ctx context.Context, threadID string) ([]mcodeui.QueuedFollowUp, error) {
 	if c.backend == nil {
-		return nil, errors.New("backend 不可用")
+		return nil, errors.New(locale.T("appBackendUnavailable"))
 	}
 	snap, err := c.backend.QueueList(ctx, threadID)
 	if err != nil {
@@ -25,7 +26,7 @@ func (c *Client) Queue(ctx context.Context, threadID string) ([]mcodeui.QueuedFo
 // Enqueue 调用 backend.SendMessage 在会话运行中把消息加入排队队列。
 func (c *Client) Enqueue(ctx context.Context, threadID, text string, attachmentIDs []string) error {
 	if c.backend == nil {
-		return errors.New("backend 不可用")
+		return errors.New(locale.T("appBackendUnavailable"))
 	}
 	_, err := c.backend.SendMessage(ctx, wire.SendMessageParams{
 		ThreadID:    threadID,
@@ -40,7 +41,7 @@ func (c *Client) Enqueue(ctx context.Context, threadID, text string, attachmentI
 // RemoveQueued 调用 backend.QueueRemove 从指定会话的排队队列中移除跟进消息。
 func (c *Client) RemoveQueued(ctx context.Context, threadID, followUpID string) error {
 	if c.backend == nil {
-		return errors.New("backend 不可用")
+		return errors.New(locale.T("appBackendUnavailable"))
 	}
 	_, err := c.backend.QueueRemove(ctx, wire.ThreadsQueueRemoveParams{
 		ThreadID:   threadID,
@@ -53,7 +54,7 @@ func (c *Client) RemoveQueued(ctx context.Context, threadID, followUpID string) 
 // SendQueuedNow 调用 backend.QueueSendNow 立即从队列发送指定跟进项。
 func (c *Client) SendQueuedNow(ctx context.Context, threadID, followUpID string) error {
 	if c.backend == nil {
-		return errors.New("backend 不可用")
+		return errors.New(locale.T("appBackendUnavailable"))
 	}
 	_, err := c.backend.QueueSendNow(ctx, wire.ThreadsQueueSendNowParams{
 		ThreadID:   threadID,
@@ -66,7 +67,7 @@ func (c *Client) SendQueuedNow(ctx context.Context, threadID, followUpID string)
 // MoveQueued 调用 backend.QueueMove 把排队项（连同所在 bundle）移到 beforeFollowUpID 之前，空表示移到队尾。
 func (c *Client) MoveQueued(ctx context.Context, threadID, followUpID, beforeFollowUpID string) error {
 	if c.backend == nil {
-		return errors.New("backend 不可用")
+		return errors.New(locale.T("appBackendUnavailable"))
 	}
 	_, err := c.backend.QueueMove(ctx, wire.ThreadsQueueMoveParams{
 		ThreadID:         threadID,
@@ -80,7 +81,7 @@ func (c *Client) MoveQueued(ctx context.Context, threadID, followUpID, beforeFol
 // SetThreadMCPDisabled 调用 backend.SetThreadMCPDisabled 保存会话级外部 MCP 禁用名单。
 func (c *Client) SetThreadMCPDisabled(ctx context.Context, threadID string, keys []string) error {
 	if c.backend == nil {
-		return errors.New("backend 不可用")
+		return errors.New(locale.T("appBackendUnavailable"))
 	}
 	_, err := c.backend.SetThreadMCPDisabled(ctx, threadID, keys)
 	return err
@@ -89,7 +90,7 @@ func (c *Client) SetThreadMCPDisabled(ctx context.Context, threadID string, keys
 // UpdateQueued 调用 backend.QueueUpdate 更新指定会话排队队列中跟进项的文本内容。
 func (c *Client) UpdateQueued(ctx context.Context, threadID, followUpID, text string) error {
 	if c.backend == nil {
-		return errors.New("backend 不可用")
+		return errors.New(locale.T("appBackendUnavailable"))
 	}
 	_, err := c.backend.QueueUpdate(ctx, wire.ThreadsQueueUpdateParams{
 		ThreadID:   threadID,
@@ -102,7 +103,7 @@ func (c *Client) UpdateQueued(ctx context.Context, threadID, followUpID, text st
 
 func (c *Client) QueuedAttachments(ctx context.Context, threadID, followUpID string) ([]mcodeui.Attachment, error) {
 	if c.backend == nil {
-		return nil, errors.New("backend 不可用")
+		return nil, errors.New(locale.T("appBackendUnavailable"))
 	}
 	queue, err := c.backend.QueueList(ctx, threadID)
 	if err != nil {
@@ -124,12 +125,12 @@ func (c *Client) QueuedAttachments(ctx context.Context, threadID, followUpID str
 		}
 		return attachments, nil
 	}
-	return nil, errors.New("排队消息已派发或删除")
+	return nil, errors.New(locale.T("appQueuedMsgDispatchedOrDeleted"))
 }
 
 func (c *Client) UpdateQueuedWithAttachments(ctx context.Context, threadID, followUpID, text string, attachmentIDs []string) error {
 	if c.backend == nil {
-		return errors.New("backend 不可用")
+		return errors.New(locale.T("appBackendUnavailable"))
 	}
 	// 非 nil 空切片表示清空附件；nil 在后端表示保留原附件。
 	ids := append([]string{}, attachmentIDs...)
@@ -142,7 +143,7 @@ func (c *Client) UpdateQueuedWithAttachments(ctx context.Context, threadID, foll
 // InterruptAndSend 调用 backend.QueueInterruptAndSend 中断当前轮次并在停止后优先发送或排队新消息。
 func (c *Client) InterruptAndSend(ctx context.Context, threadID, text string, attachmentIDs []string) error {
 	if c.backend == nil {
-		return errors.New("backend 不可用")
+		return errors.New(locale.T("appBackendUnavailable"))
 	}
 	_, err := c.backend.QueueInterruptAndSend(ctx, wire.ThreadsQueueInterruptAndSendParams{
 		ThreadID:    threadID,

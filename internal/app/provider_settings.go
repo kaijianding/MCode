@@ -8,6 +8,7 @@ import (
 
 	"mcode/internal/apisource"
 	"mcode/internal/config"
+	"mcode/internal/locale"
 	"mcode/internal/providers/acp"
 	mcodeui "mcode/internal/ui"
 )
@@ -251,7 +252,7 @@ func (c *Client) SaveProviderSetting(ctx context.Context, s mcodeui.ProviderSett
 
 	spec, ok := providerSettingSpecByID(strings.TrimSpace(s.ID))
 	if !ok {
-		return mcodeui.ProviderSetting{}, fmt.Errorf("未知的 Provider ID %q", s.ID)
+		return mcodeui.ProviderSetting{}, errors.New(locale.T("appUnknownProviderID", "id", fmt.Sprintf("%q", s.ID)))
 	}
 
 	trimmedKey := strings.TrimSpace(apiKey)
@@ -260,10 +261,10 @@ func (c *Client) SaveProviderSetting(ctx context.Context, s mcodeui.ProviderSett
 	if trimmedKey != "" {
 		account = providerSettingSecretAccount(spec.id)
 		if account == "" {
-			return mcodeui.ProviderSetting{}, fmt.Errorf("Provider %s 不支持 API Key", spec.id)
+			return mcodeui.ProviderSetting{}, errors.New(locale.T("appProviderAPIKeyUnsupported", "id", spec.id))
 		}
 		if c.secrets == nil {
-			return mcodeui.ProviderSetting{}, errors.New("凭据存储不可用，无法保存 API Key")
+			return mcodeui.ProviderSetting{}, errors.New(locale.T("appSecretStoreUnavailableSaveKey"))
 		}
 		var err error
 		oldKey, err = c.secrets.Get(account)

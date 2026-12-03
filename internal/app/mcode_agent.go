@@ -2,7 +2,7 @@ package app
 
 import (
 	"context"
-	"fmt"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,6 +18,7 @@ import (
 	"mcode/internal/apisource"
 	"mcode/internal/config"
 	"mcode/internal/harness"
+	"mcode/internal/locale"
 	"mcode/internal/magpieinject"
 	"mcode/internal/providers/magpie"
 	providermcode "mcode/internal/providers/mcode"
@@ -120,7 +121,7 @@ func mcodeDefaultModel(ctx context.Context, cfg config.Config, secrets config.Se
 			}
 			return target.ProviderID + "/" + modelID, nil
 		}
-		return "", fmt.Errorf("默认模型 %s 的 Magpie 端点不可用", modelID)
+		return "", errors.New(locale.T("appDefaultModelMagpieUnavailable", "model", modelID))
 	}
 	hasKey := false
 	for _, target := range targets {
@@ -143,9 +144,9 @@ func mcodeDefaultModel(ctx context.Context, cfg config.Config, secrets config.Se
 		}
 	}
 	if hasKey {
-		return "", fmt.Errorf("没有可用的默认模型，请先在 Magpie 模型目录里选择默认模型")
+		return "", errors.New(locale.T("appNoDefaultModelSelectMagpie"))
 	}
-	return "", fmt.Errorf("没有配置可用的 Magpie 端点，请在设置中连接 Magpie")
+	return "", errors.New(locale.T("appNoMagpieEndpointConfigured"))
 }
 
 // resolveMcodeClient 根据模型 ID 解析对应的上游客户端。
@@ -165,18 +166,18 @@ func resolveMcodeClient(ctx context.Context, cfg config.Config, secrets config.S
 	}
 	if target, modelID, ok := magpieinject.ProviderOf(model, targets); ok {
 		if target.APIKey == "" {
-			return nil, "", fmt.Errorf("Magpie 端点 %s 没有 API Key", target.ProviderID)
+			return nil, "", errors.New(locale.T("appMagpieEndpointMissingKey", "id", target.ProviderID))
 		}
 		client, modelID := magpieClient(target, affinityKey, modelID, engineReasoningEffort(target.BaseURL))
 		return client, modelID, nil
 	}
 	if strings.HasPrefix(model, "anthropic/") {
 		if !cfg.Providers.Anthropic.IsEnabled() {
-			return nil, "", fmt.Errorf("Anthropic 已在设置中关闭")
+			return nil, "", errors.New(locale.T("appAnthropicDisabledInSettings"))
 		}
 		key := mcodeAnthropicKey(secrets)
 		if key == "" {
-			return nil, "", fmt.Errorf("未配置 Anthropic API Key")
+			return nil, "", errors.New(locale.T("appAnthropicAPIKeyNotConfigured"))
 		}
 		baseURL := strings.TrimRight(strings.TrimSpace(os.Getenv("ANTHROPIC_BASE_URL")), "/")
 		if baseURL == "" {
@@ -185,7 +186,7 @@ func resolveMcodeClient(ctx context.Context, cfg config.Config, secrets config.S
 		client := llm.NewAnthropic(llm.AnthropicConfig{BaseURL: baseURL, APIKey: key})
 		return client, strings.TrimPrefix(model, "anthropic/"), nil
 	}
-	return nil, "", fmt.Errorf("没有找到模型 %s 对应的 Magpie 端点，请在设置中连接 Magpie", model)
+	return nil, "", errors.New(locale.T("appModelMagpieEndpointNotFound", "model", model))
 }
 
 // mcodeMagpieConfig 构造 Magpie 网关客户端配置。

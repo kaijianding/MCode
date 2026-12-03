@@ -1,11 +1,12 @@
 package app
 
 import (
-	"fmt"
+	"errors"
 	"strings"
 
 	"mcode/internal/apisource"
 	"mcode/internal/config"
+	"mcode/internal/locale"
 	"mcode/internal/swarm"
 )
 
@@ -34,7 +35,7 @@ func defaultBeeSource(cfg config.Config, secrets config.SecretStore, lead swarm.
 		}
 	}
 	if first == nil {
-		return "", "", fmt.Errorf("没有可用的 API 来源，请先在设置中配置来源和凭据")
+		return "", "", errors.New(locale.T("appNoAvailableAPISource"))
 	}
 	return first.Kind, first.DefaultModel, nil
 }

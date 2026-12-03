@@ -2,12 +2,15 @@ package git
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"mcode/internal/fsutil"
+	"mcode/internal/locale"
 )
 
 // Snapshot 保存工作区文件的内容与存在性，不修改索引。
@@ -28,14 +31,14 @@ type SnapshotFile struct {
 func snapshotPath(root, path string) (string, error) {
 	rel, err := cleanAndVerifyPath(root, path)
 	if err != nil {
-		return "", fmt.Errorf("快照路径无效: %w", err)
+		return "", fmt.Errorf("%s: %w", locale.T("coreGitSnapshotPathInvalid"), err)
 	}
 	if rel == "." || rel == ".git" || strings.HasPrefix(rel, ".git/") {
-		return "", fmt.Errorf("快照路径不允许指向仓库目录: %q", path)
+		return "", errors.New(locale.T("coreGitSnapshotPathRepoDir", "path", strconv.Quote(path)))
 	}
 	realRoot, err := filepath.EvalSymlinks(root)
 	if err != nil {
-		return "", fmt.Errorf("解析仓库路径: %w", err)
+		return "", fmt.Errorf("%s: %w", locale.T("coreGitResolveRepoPath"), err)
 	}
 	parent := filepath.Dir(filepath.Join(root, filepath.FromSlash(rel)))
 	for {
@@ -45,14 +48,14 @@ func snapshotPath(root, path string) (string, error) {
 			continue
 		}
 		if err != nil {
-			return "", fmt.Errorf("解析快照父目录: %w", err)
+			return "", fmt.Errorf("%s: %w", locale.T("coreGitResolveSnapshotParent"), err)
 		}
 		parentRel, err := cleanAndVerifyPath(realRoot, realParent)
 		if err != nil {
-			return "", fmt.Errorf("快照父目录超出仓库: %w", err)
+			return "", fmt.Errorf("%s: %w", locale.T("coreGitSnapshotParentOutside"), err)
 		}
 		if parentRel == ".git" || strings.HasPrefix(parentRel, ".git/") {
-			return "", fmt.Errorf("快照父目录不允许指向 Git 元数据: %q", path)
+			return "", errors.New(locale.T("coreGitSnapshotParentGitMeta", "path", strconv.Quote(path)))
 		}
 		return rel, nil
 	}
@@ -62,7 +65,7 @@ func snapshotPath(root, path string) (string, error) {
 func (r *Runner) SnapshotPaths(ctx context.Context, root string, paths []string) (*Snapshot, error) {
 	root, err := filepath.Abs(root)
 	if err != nil {
-		return nil, fmt.Errorf("解析仓库路径: %w", err)
+		return nil, fmt.Errorf("%s: %w", locale.T("coreGitResolveRepoPath"), err)
 	}
 	s := &Snapshot{Root: root}
 	for _, path := range paths {
@@ -81,24 +84,24 @@ func (r *Runner) SnapshotPaths(ctx context.Context, root string, paths []string)
 			continue
 		}
 		if err != nil {
-			return nil, fmt.Errorf("读取快照文件 %s: %w", rel, err)
+			return nil, fmt.Errorf("%s: %w", locale.T("coreGitReadSnapshotFile", "path", rel), err)
 		}
 		file.Existed, file.Mode = true, info.Mode()
 		var blob []byte
 		if info.Mode()&os.ModeSymlink != 0 {
 			target, readErr := os.Readlink(full)
 			if readErr != nil {
-				return nil, fmt.Errorf("读取链接 %s: %w", rel, readErr)
+				return nil, fmt.Errorf("%s: %w", locale.T("coreGitReadSymlink", "path", rel), readErr)
 			}
 			blob, err = r.runWithStdin(ctx, root, nil, []byte(target), "hash-object", "-w", "--stdin")
 		} else if info.Mode().IsRegular() {
 			// 不运行 clean 过滤器，撤销必须逐字节恢复工作区内容。
 			blob, err = r.run(ctx, root, nil, "hash-object", "-w", "--no-filters", "--", rel)
 		} else {
-			return nil, fmt.Errorf("快照不支持此文件类型: %s", rel)
+			return nil, errors.New(locale.T("coreGitSnapshotUnsupportedFileType", "path", rel))
 		}
 		if err != nil {
-			return nil, fmt.Errorf("保存快照 %s: %w", rel, err)
+			return nil, fmt.Errorf("%s: %w", locale.T("coreGitSaveSnapshot", "path", rel), err)
 		}
 		file.Blob = strings.TrimSpace(string(blob))
 		s.Files = append(s.Files, file)
@@ -109,7 +112,7 @@ func (r *Runner) SnapshotPaths(ctx context.Context, root string, paths []string)
 // RestoreSnapshot 从对象库原子恢复内容、权限与链接，不修改索引。
 func (r *Runner) RestoreSnapshot(ctx context.Context, s *Snapshot) error {
 	if s == nil {
-		return fmt.Errorf("快照不能为空")
+		return errors.New(locale.T("coreGitSnapshotNil"))
 	}
 	paths := make([]string, len(s.Files))
 	for i, file := range s.Files {
@@ -126,16 +129,16 @@ func (r *Runner) RestoreSnapshot(ctx context.Context, s *Snapshot) error {
 		full := filepath.Join(s.Root, filepath.FromSlash(paths[i]))
 		if !file.Existed {
 			if err := os.Remove(full); err != nil && !os.IsNotExist(err) {
-				return fmt.Errorf("删除快照中不存在的文件 %s: %w", file.Path, err)
+				return fmt.Errorf("%s: %w", locale.T("coreGitDeleteSnapshotMissingFile", "path", file.Path), err)
 			}
 			continue
 		}
 		data, err := r.run(ctx, s.Root, nil, "cat-file", "blob", file.Blob)
 		if err != nil {
-			return fmt.Errorf("读取快照 %s: %w", file.Path, err)
+			return fmt.Errorf("%s: %w", locale.T("coreGitReadSnapshotBlob", "path", file.Path), err)
 		}
 		if err := os.MkdirAll(filepath.Dir(full), 0755); err != nil {
-			return fmt.Errorf("创建快照目录: %w", err)
+			return fmt.Errorf("%s: %w", locale.T("coreGitCreateSnapshotDir"), err)
 		}
 		info, err := os.Lstat(full)
 		if err != nil && !os.IsNotExist(err) {
@@ -143,7 +146,7 @@ func (r *Runner) RestoreSnapshot(ctx context.Context, s *Snapshot) error {
 		}
 		if file.Mode&os.ModeSymlink != 0 || (info != nil && info.Mode()&os.ModeSymlink != 0) {
 			if err := os.Remove(full); err != nil && !os.IsNotExist(err) {
-				return fmt.Errorf("替换快照链接: %w", err)
+				return fmt.Errorf("%s: %w", locale.T("coreGitReplaceSnapshotSymlink"), err)
 			}
 		}
 		if file.Mode&os.ModeSymlink != 0 {
@@ -152,7 +155,7 @@ func (r *Runner) RestoreSnapshot(ctx context.Context, s *Snapshot) error {
 			err = fsutil.WriteFileAtomic(full, data, file.Mode.Perm())
 		}
 		if err != nil {
-			return fmt.Errorf("恢复快照 %s: %w", file.Path, err)
+			return fmt.Errorf("%s: %w", locale.T("coreGitRestoreSnapshotFile", "path", file.Path), err)
 		}
 	}
 	return nil

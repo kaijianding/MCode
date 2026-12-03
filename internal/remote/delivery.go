@@ -4,6 +4,7 @@ import (
 	"log"
 	"time"
 
+	"mcode/internal/locale"
 	"mcode/internal/remote/wire"
 	"mcode/internal/store"
 )
@@ -89,7 +90,7 @@ func (b *MemoryBackend) markDeliveryFailed(threadID, turnID, messageID, followUp
 		return
 	}
 	if failure == "" {
-		failure = "投递失败"
+		failure = locale.T("rpcDeliveryFailed")
 	}
 	b.mu.Lock()
 	s := b.store

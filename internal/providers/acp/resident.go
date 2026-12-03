@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"mcode/internal/harness"
+	"mcode/internal/locale"
 	"mcode/internal/procutil"
 )
 
@@ -161,7 +162,7 @@ func (h *Harness) runHeld(ctx context.Context, turn harness.Turn, emit func(harn
 	if p != nil && p.busy {
 		h.residentMu.Unlock()
 		h.residentStartMu.Unlock()
-		return true, errors.New("本线程的 ACP 进程正在处理另一轮")
+		return true, errors.New(locale.T("provAcpResidentBusy"))
 	}
 	var finished []harness.Event
 	if turn.Attach {

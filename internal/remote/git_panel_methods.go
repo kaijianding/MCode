@@ -3,9 +3,11 @@ package remote
 import (
 	"context"
 	"encoding/json"
-	"mcode/internal/git"
-	"mcode/internal/remote/wire"
 	"time"
+
+	"mcode/internal/git"
+	"mcode/internal/locale"
+	"mcode/internal/remote/wire"
 )
 
 // gitPanelService 提供 Git 面板的远程操作。
@@ -215,10 +217,10 @@ func handlePanel1(ctx context.Context, d *Dispatcher, c Conn, raw json.RawMessag
 		return nil, err
 	}
 	if p.Staged == nil {
-		return nil, ExtInvalidParams("staged 不能为空")
+		return nil, ExtInvalidParams(locale.T("rpcGitStagedRequired"))
 	}
 	if p.Path == "" {
-		return nil, ExtInvalidParams("path 不能为空")
+		return nil, ExtInvalidParams(locale.T("rpcGitPathRequired"))
 	}
 	svc, ok := backendService[gitPanelService](d.backend, GitExtServiceName)
 	if !ok {
@@ -264,7 +266,7 @@ func handlePanel2(ctx context.Context, d *Dispatcher, c Conn, raw json.RawMessag
 		p.Limit = 500
 	}
 	if p.Skip < 0 {
-		return nil, ExtInvalidParams("skip 不能为负数")
+		return nil, ExtInvalidParams(locale.T("rpcGitSkipNegative"))
 	}
 	svc, ok := backendService[gitPanelService](d.backend, GitExtServiceName)
 	if !ok {
@@ -297,7 +299,7 @@ func handlePanel3(ctx context.Context, d *Dispatcher, c Conn, raw json.RawMessag
 		return nil, err
 	}
 	if p.SHA == "" {
-		return nil, ExtInvalidParams("sha 不能为空")
+		return nil, ExtInvalidParams(locale.T("rpcGitSHARequired"))
 	}
 	svc, ok := backendService[gitPanelService](d.backend, GitExtServiceName)
 	if !ok {
@@ -328,7 +330,7 @@ func handlePanel4(ctx context.Context, d *Dispatcher, c Conn, raw json.RawMessag
 		return nil, err
 	}
 	if p.Path == "" {
-		return nil, ExtInvalidParams("path 不能为空")
+		return nil, ExtInvalidParams(locale.T("rpcGitPathRequired"))
 	}
 	svc, ok := backendService[gitPanelService](d.backend, GitExtServiceName)
 	if !ok {
@@ -474,11 +476,11 @@ func handlePanel9(ctx context.Context, d *Dispatcher, c Conn, raw json.RawMessag
 		return nil, err
 	}
 	if len(p.Paths) == 0 {
-		return nil, ExtInvalidParams("路径不能为空")
+		return nil, ExtInvalidParams(locale.T("rpcGitPathsRequired"))
 	}
 	for _, path := range p.Paths {
 		if path == "" {
-			return nil, ExtInvalidParams("路径不能为空")
+			return nil, ExtInvalidParams(locale.T("rpcGitPathsRequired"))
 		}
 	}
 	svc, ok := backendService[gitPanelService](d.backend, GitExtServiceName)
@@ -504,11 +506,11 @@ func handlePanel10(ctx context.Context, d *Dispatcher, c Conn, raw json.RawMessa
 		return nil, err
 	}
 	if len(p.Paths) == 0 {
-		return nil, ExtInvalidParams("路径不能为空")
+		return nil, ExtInvalidParams(locale.T("rpcGitPathsRequired"))
 	}
 	for _, path := range p.Paths {
 		if path == "" {
-			return nil, ExtInvalidParams("路径不能为空")
+			return nil, ExtInvalidParams(locale.T("rpcGitPathsRequired"))
 		}
 	}
 	svc, ok := backendService[gitPanelService](d.backend, GitExtServiceName)
@@ -535,7 +537,7 @@ func handlePanel11(ctx context.Context, d *Dispatcher, c Conn, raw json.RawMessa
 		return nil, err
 	}
 	if p.Message == "" {
-		return nil, ExtInvalidParams("message 不能为空")
+		return nil, ExtInvalidParams(locale.T("rpcGitMessageRequired"))
 	}
 	svc, ok := backendService[gitPanelService](d.backend, GitExtServiceName)
 	if !ok {
@@ -583,10 +585,10 @@ func handlePanel13(ctx context.Context, d *Dispatcher, c Conn, raw json.RawMessa
 		return nil, err
 	}
 	if p.OldName == "" {
-		return nil, ExtInvalidParams("oldName 不能为空")
+		return nil, ExtInvalidParams(locale.T("rpcGitOldNameRequired"))
 	}
 	if p.NewName == "" {
-		return nil, ExtInvalidParams("newName 不能为空")
+		return nil, ExtInvalidParams(locale.T("rpcGitNewNameRequired"))
 	}
 	svc, ok := backendService[gitPanelService](d.backend, GitExtServiceName)
 	if !ok {
@@ -612,7 +614,7 @@ func handlePanel14(ctx context.Context, d *Dispatcher, c Conn, raw json.RawMessa
 		return nil, err
 	}
 	if p.Name == "" {
-		return nil, ExtInvalidParams("name 不能为空")
+		return nil, ExtInvalidParams(locale.T("rpcGitNameRequired"))
 	}
 	svc, ok := backendService[gitPanelService](d.backend, GitExtServiceName)
 	if !ok {
@@ -639,7 +641,7 @@ func handlePanel15(ctx context.Context, d *Dispatcher, c Conn, raw json.RawMessa
 		return nil, err
 	}
 	if p.Name == "" {
-		return nil, ExtInvalidParams("name 不能为空")
+		return nil, ExtInvalidParams(locale.T("rpcGitNameRequired"))
 	}
 	if p.Rev == "" {
 		p.Rev = "HEAD"
@@ -667,7 +669,7 @@ func handlePanel16(ctx context.Context, d *Dispatcher, c Conn, raw json.RawMessa
 		return nil, err
 	}
 	if p.Name == "" {
-		return nil, ExtInvalidParams("name 不能为空")
+		return nil, ExtInvalidParams(locale.T("rpcGitNameRequired"))
 	}
 	svc, ok := backendService[gitPanelService](d.backend, GitExtServiceName)
 	if !ok {
@@ -755,7 +757,7 @@ func handlePanel20(ctx context.Context, d *Dispatcher, c Conn, raw json.RawMessa
 		return nil, err
 	}
 	if p.SHA == "" {
-		return nil, ExtInvalidParams("sha 不能为空")
+		return nil, ExtInvalidParams(locale.T("rpcGitSHARequired"))
 	}
 	svc, ok := backendService[gitPanelService](d.backend, GitExtServiceName)
 	if !ok {
@@ -780,7 +782,7 @@ func handlePanel21(ctx context.Context, d *Dispatcher, c Conn, raw json.RawMessa
 		return nil, err
 	}
 	if p.SHA == "" {
-		return nil, ExtInvalidParams("sha 不能为空")
+		return nil, ExtInvalidParams(locale.T("rpcGitSHARequired"))
 	}
 	svc, ok := backendService[gitPanelService](d.backend, GitExtServiceName)
 	if !ok {
@@ -806,13 +808,13 @@ func handlePanel22(ctx context.Context, d *Dispatcher, c Conn, raw json.RawMessa
 		return nil, err
 	}
 	if p.Rev == "" {
-		return nil, ExtInvalidParams("rev 不能为空")
+		return nil, ExtInvalidParams(locale.T("rpcGitRevRequired"))
 	}
 	if p.Mode == "" {
-		return nil, ExtInvalidParams("mode 不能为空")
+		return nil, ExtInvalidParams(locale.T("rpcGitModeRequired"))
 	}
 	if p.Mode != "soft" && p.Mode != "mixed" && p.Mode != "hard" {
-		return nil, ExtInvalidParams("无效的重置模式")
+		return nil, ExtInvalidParams(locale.T("rpcGitInvalidResetMode"))
 	}
 	svc, ok := backendService[gitPanelService](d.backend, GitExtServiceName)
 	if !ok {

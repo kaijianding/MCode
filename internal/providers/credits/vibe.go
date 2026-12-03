@@ -3,6 +3,7 @@ package credits
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"sync"
 
+	"mcode/internal/locale"
 	"mcode/internal/native/keyring"
 )
 
@@ -73,7 +75,7 @@ func vibeAPIKey(opts Options) (key string, fromKeyring bool, err error) {
 	if k := vibeKeyringKey(); k != "" {
 		return k, true, nil
 	}
-	return "", false, fmt.Errorf("%w: vibe 未登录，需要 MISTRAL_API_KEY", ErrMissingKey)
+	return "", false, fmt.Errorf("%w: %s", ErrMissingKey, locale.T("provCreditsVibeMissingKey"))
 }
 
 // vibeEnvFileKey 从 $HomeDir/.vibe/.env 读取 MISTRAL_API_KEY= 行。
@@ -127,9 +129,9 @@ func vibePlanWindows(ctx context.Context, opts Options) ([]Window, error) {
 	}
 	switch {
 	case status == 401 || status == 403:
-		return nil, fmt.Errorf("vibe: 额度接口拒绝了 API key（HTTP %d）", status)
+		return nil, errors.New(locale.T("provCreditsVibeKeyRejected", "status", status))
 	case status < 200 || status >= 300:
-		return nil, fmt.Errorf("vibe: 额度接口返回 HTTP %d", status)
+		return nil, errors.New(locale.T("provCreditsVibeHTTPStatus", "status", status))
 	}
 	return parseVibeWindows(body)
 }
@@ -140,11 +142,11 @@ func vibePlanWindows(ctx context.Context, opts Options) ([]Window, error) {
 // vibe_budget 缺失或 initial_budget <= 0 时返回空列表。
 func parseVibeWindows(raw []byte) ([]Window, error) {
 	if len(raw) == 0 {
-		return nil, fmt.Errorf("vibe: 解析额度: 响应为空")
+		return nil, errors.New(locale.T("provCreditsVibeEmptyResponse"))
 	}
 	var root map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &root); err != nil {
-		return nil, fmt.Errorf("vibe: 解析额度: %w", err)
+		return nil, fmt.Errorf("%s: %w", locale.T("provCreditsVibeParseFailed"), err)
 	}
 	budget := jsonRawObject(root["vibe_budget"])
 	if budget == nil {
@@ -156,7 +158,7 @@ func parseVibeWindows(raw []byte) ([]Window, error) {
 	}
 	used := jsonFloat(budget, "usage_percentage")
 	if used == nil {
-		return nil, fmt.Errorf("vibe: 解析额度: 响应缺少 usage_percentage")
+		return nil, errors.New(locale.T("provCreditsVibeMissingUsage"))
 	}
 	percent := *used
 	if percent < 0 {
@@ -167,7 +169,7 @@ func parseVibeWindows(raw []byte) ([]Window, error) {
 	}
 	return []Window{{
 		ID:          "monthly",
-		Label:       "每月",
+		Label:       locale.T("provCreditsVibeMonthly"),
 		Period:      windowPeriod(43_200),
 		UsedPercent: percent,
 		ResetsAt:    parseISOTime(jsonText(budget, "reset_at")),

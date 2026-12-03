@@ -6,11 +6,13 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"mcode/internal/fsutil"
 	"os"
 	"path/filepath"
 	"strings"
 	"unicode/utf8"
+
+	"mcode/internal/fsutil"
+	"mcode/internal/locale"
 )
 
 var (
@@ -61,7 +63,7 @@ func RevertHunk(root, path, oldText, newText string, startLine, lineCount int, h
 	fullPath := filepath.Join(root, filepath.FromSlash(path))
 	current, err := os.ReadFile(fullPath)
 	if err != nil {
-		return "", fmt.Errorf("读取工作区文件: %w", err)
+		return "", fmt.Errorf("%s: %w", locale.T("coreGitReadWorkspaceFile"), err)
 	}
 	if hashBytes(current) != expectedFileHash {
 		return "", ErrRevertHunkConflict

@@ -9,10 +9,12 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
 	"mcode/internal/config"
+	"mcode/internal/locale"
 )
 
 // ErrOwnerNotifySuppressed 表示桌面通知被前台或安静时段抑制。
@@ -61,15 +63,15 @@ func (a *App) notifyAttention(title, body, threadID string) {
 func webhookPayload(rawURL, title, body string) ([]byte, error) {
 	u, err := url.Parse(rawURL)
 	if err != nil {
-		return nil, fmt.Errorf("无效的 webhook URL: %w", err)
+		return nil, fmt.Errorf("%s: %w", locale.T("appInvalidWebhookURL"), err)
 	}
 	scheme := strings.ToLower(u.Scheme)
 	if scheme != "http" && scheme != "https" {
-		return nil, fmt.Errorf("不支持的 webhook URL scheme: %q", u.Scheme)
+		return nil, errors.New(locale.T("appUnsupportedWebhookScheme", "scheme", strconv.Quote(u.Scheme)))
 	}
 	host := strings.ToLower(u.Hostname())
 	if host == "" {
-		return nil, errors.New("webhook URL 缺少主机名")
+		return nil, errors.New(locale.T("appWebhookURLMissingHost"))
 	}
 
 	text := title + "\n" + body
@@ -125,7 +127,7 @@ func postWebhook(ctx context.Context, client *http.Client, rawURL, title, body s
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("webhook 返回状态码 %d", resp.StatusCode)
+		return errors.New(locale.T("appWebhookStatusCode", "code", resp.StatusCode))
 	}
 	return nil
 }
@@ -134,7 +136,7 @@ func postWebhook(ctx context.Context, client *http.Client, rawURL, title, body s
 func sanitizeWebhookError(err error) error {
 	var urlErr *url.Error
 	if errors.As(err, &urlErr) {
-		return fmt.Errorf("webhook %s 请求失败: %w", urlErr.Op, urlErr.Err)
+		return fmt.Errorf("%s: %w", locale.T("appWebhookRequestFailed", "op", urlErr.Op), urlErr.Err)
 	}
 	return err
 }

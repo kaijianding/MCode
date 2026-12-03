@@ -10,6 +10,7 @@ import (
 	"mcode/internal/attention"
 	"mcode/internal/config"
 	"mcode/internal/kanban"
+	"mcode/internal/locale"
 	"mcode/internal/store"
 	"mcode/internal/swarm"
 )
@@ -159,8 +160,7 @@ func noProgressDetail(c noProgressCandidate, threshold time.Duration) string {
 	if minutes <= 0 {
 		minutes = 1
 	}
-	detail := fmt.Sprintf("连续 %d 分钟没有文件改动，也没有看板状态变化", minutes)
-	return detail
+	return locale.T("appNoProgressDetail", "minutes", minutes)
 }
 
 // noProgressInput 把候选与进入时刻组装成待处理事件。

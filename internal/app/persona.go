@@ -7,11 +7,11 @@ package app
 
 import (
 	"context"
-	"fmt"
 	"strings"
 	"time"
 
 	"mcode/internal/config"
+	"mcode/internal/locale"
 	"mcode/internal/providers/magpie"
 	mcodeui "mcode/internal/ui"
 )
@@ -205,14 +205,14 @@ func (c *Client) TestMagpiePersonas(ctx context.Context, ep mcodeui.CustomEndpoi
 		}
 		if len(personas) == 0 {
 			return mcodeui.PersonaSourceTestResult{
-				OK: true, Source: "web", Message: "magpie 上 persona-rules 未启用或不存在",
+				OK: true, Source: "web", Message: locale.T("appMagpiePersonaRulesUnavailable"),
 			}, nil
 		}
 		return mcodeui.PersonaSourceTestResult{
 			OK:      true,
 			Source:  "web",
 			Count:   len(personas),
-			Message: fmt.Sprintf("已从 magpie 读到 %d 个人设", len(personas)),
+			Message: locale.T("appMagpiePersonasLoaded", "count", len(personas)),
 		}, nil
 	}
 
@@ -225,7 +225,7 @@ func (c *Client) TestMagpiePersonas(ctx context.Context, ep mcodeui.CustomEndpoi
 			OK:      true,
 			Source:  "manual",
 			Count:   len(personas),
-			Message: fmt.Sprintf("手动列表有效，共 %d 个人设", len(personas)),
+			Message: locale.T("appManualPersonasValid", "count", len(personas)),
 		}, nil
 	}
 
@@ -238,18 +238,18 @@ func (c *Client) TestMagpiePersonas(ctx context.Context, ep mcodeui.CustomEndpoi
 		}
 		if len(personas) == 0 {
 			return mcodeui.PersonaSourceTestResult{
-				OK: true, Source: "local", Message: "本机 magpie 上 persona-rules 未启用或不存在",
+				OK: true, Source: "local", Message: locale.T("appLocalMagpiePersonaRulesUnavailable"),
 			}, nil
 		}
 		return mcodeui.PersonaSourceTestResult{
 			OK:      true,
 			Source:  "local",
 			Count:   len(personas),
-			Message: fmt.Sprintf("已从本机 magpie 读到 %d 个人设", len(personas)),
+			Message: locale.T("appLocalMagpiePersonasLoaded", "count", len(personas)),
 		}, nil
 	}
 
-	return mcodeui.PersonaSourceTestResult{Message: "未配置人设来源"}, nil
+	return mcodeui.PersonaSourceTestResult{Message: locale.T("appPersonaSourceNotConfigured")}, nil
 }
 
 // personaTagFor 返回放在 prompt 最前面的标签前缀（含结尾的两个换行）。

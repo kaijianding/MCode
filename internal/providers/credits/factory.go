@@ -3,11 +3,14 @@ package credits
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
+
+	"mcode/internal/locale"
 )
 
 // factoryLimitsURL 是 Droid CLI 的 `/limits` 读的端点。
@@ -41,7 +44,7 @@ func (c *FactoryClient) Token(_ context.Context) (string, error) {
 	if key := factoryStoredToken(opts); key != "" {
 		return key, nil
 	}
-	return "", fmt.Errorf("%w: droid 需要 Factory API key", ErrMissingKey)
+	return "", fmt.Errorf("%w: %s", ErrMissingKey, locale.T("provCreditsDroidMissingKey"))
 }
 
 // PlanWindows 读 Droid 经 Factory API 报出的方案额度窗口。
@@ -95,9 +98,9 @@ func factoryPlanWindows(ctx context.Context, opts Options) ([]Window, error) {
 	}
 	switch {
 	case status == 401 || status == 403:
-		return nil, fmt.Errorf("factory: 额度接口拒绝了 API key（HTTP %d）", status)
+		return nil, errors.New(locale.T("provCreditsFactoryKeyRejected", "status", status))
 	case status != 200:
-		return nil, fmt.Errorf("factory: 额度接口返回 HTTP %d", status)
+		return nil, errors.New(locale.T("provCreditsFactoryHTTPStatus", "status", status))
 	}
 	return parseFactoryWindows(body, opts.now())
 }
@@ -110,16 +113,16 @@ func factoryPlanWindows(ctx context.Context, opts Options) ([]Window, error) {
 // CLI 把这种窗口当作已重置，因此这里也读成 0 且没有重置时间。
 func parseFactoryWindows(raw []byte, now time.Time) ([]Window, error) {
 	if len(raw) == 0 {
-		return nil, fmt.Errorf("factory: 解析额度: 响应为空")
+		return nil, errors.New(locale.T("provCreditsFactoryEmptyResponse"))
 	}
 	var root map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &root); err != nil {
-		return nil, fmt.Errorf("factory: 解析额度: %w", err)
+		return nil, fmt.Errorf("%s: %w", locale.T("provCreditsFactoryParseFailed"), err)
 	}
 	pools := jsonRawObject(root["limits"])
 	standard := jsonRawObject(pools["standard"])
 	if standard == nil {
-		return nil, fmt.Errorf("factory: 解析额度: 响应缺少 limits.standard")
+		return nil, errors.New(locale.T("provCreditsFactoryMissingStandard"))
 	}
 	windows := factoryPoolWindows(standard, "standard", "Standard", now)
 	if core := jsonRawObject(pools["core"]); core != nil {

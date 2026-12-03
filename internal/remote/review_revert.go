@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"mcode/internal/git"
+	"mcode/internal/locale"
 	"mcode/internal/remote/wire"
 )
 
@@ -27,23 +28,23 @@ var reviewWorkspaceLocks sync.Map
 func (b *MemoryBackend) ReviewRevertHunk(ctx context.Context, p wire.ThreadsReviewRevertHunkParams) (wire.ThreadsReviewRevertHunkResult, error) {
 	var result wire.ThreadsReviewRevertHunkResult
 	if p.Scope == wire.ReviewScopePR {
-		return result, errors.New("PR 审阅不支持撤销")
+		return result, errors.New(locale.T("rpcReviewRevertPRUnsupported"))
 	}
 	if !reviewScopeValid(p.Scope) || p.Path == "" || p.BaseRevision == "" || p.HeadRevision == "" || p.StartLine < 1 || p.LineCount < 0 || p.HunkHash == "" || p.ExpectedFileHash == "" {
-		return result, errors.New("参数无效")
+		return result, errors.New(locale.T("rpcInvalidParams"))
 	}
 	state, err := b.diffThreadState(p.ThreadID)
 	if err != nil {
 		return result, err
 	}
 	if state.running {
-		return result, errors.New("会话正在运行，无法撤销改动块")
+		return result, errors.New(locale.T("rpcReviewRevertRunning"))
 	}
 	if state.git == nil || state.workDir == "" {
-		return result, errors.New("git 不可用，无法撤销改动块")
+		return result, errors.New(locale.T("rpcReviewRevertGitUnavailable"))
 	}
 	if p.Scope != wire.ReviewScopeTurn && p.TurnID != "" {
-		return result, errors.New("turnID 只适用于 turn 作用域")
+		return result, errors.New(locale.T("rpcReviewTurnIDTurnOnly"))
 	}
 	root, err := state.git.RepoRoot(ctx, state.workDir)
 	if err != nil {
@@ -73,22 +74,22 @@ func (b *MemoryBackend) ReviewRevertHunk(ctx context.Context, p wire.ThreadsRevi
 		return result, err
 	}
 	if snapshot.Unavailable != "" || snapshot.File == nil {
-		return result, errors.New("审阅快照不可用")
+		return result, errors.New(locale.T("rpcReviewRevertSnapshotUnavailable"))
 	}
 	if snapshot.BaseRevision != p.BaseRevision || snapshot.HeadRevision != p.HeadRevision || snapshot.Running {
-		return result, errors.New("审阅快照已过期")
+		return result, errors.New(locale.T("rpcReviewRevertSnapshotExpired"))
 	}
 	file := snapshot.File
 	if file.Binary || file.TooLarge || file.Missing || file.OldText == "" || file.NewText == "" {
-		return result, errors.New("该文件不支持撤销改动块")
+		return result, errors.New(locale.T("rpcReviewRevertFileUnsupported"))
 	}
 	for _, f := range snapshot.Files {
 		if f.Path == p.Path && (f.Status == "A" || f.Status == "D" || f.Status == "R" || f.OrigPath != "") {
-			return result, errors.New("新增、删除或重命名文件不支持撤销改动块")
+			return result, errors.New(locale.T("rpcReviewRevertFileStatusUnsupported"))
 		}
 	}
 	if got, e := git.RevertHunkHash(file.NewText, p.StartLine, p.LineCount); e != nil || got != p.HunkHash {
-		return result, errors.New("审阅块已过期")
+		return result, errors.New(locale.T("rpcReviewRevertHunkExpired"))
 	}
 
 	full := filepath.Join(root, filepath.FromSlash(p.Path))
@@ -97,7 +98,7 @@ func (b *MemoryBackend) ReviewRevertHunk(ctx context.Context, p wire.ThreadsRevi
 		return result, err
 	}
 	if reviewHash(before) != p.ExpectedFileHash {
-		return result, errors.New("工作区文件已改变")
+		return result, errors.New(locale.T("rpcReviewRevertWorkspaceChanged"))
 	}
 	if err := saveReviewRevertSnapshot(b, p.ThreadID, p.Path, before); err != nil {
 		return result, err
@@ -147,7 +148,7 @@ func reviewRevertParams(raw json.RawMessage) (wire.ThreadsReviewRevertHunkParams
 		return p, ExtInvalidParams("Invalid params: 'threadID' must be a valid UUID")
 	}
 	if p.Scope == wire.ReviewScopePR {
-		return p, ExtInvalidParams("PR 审阅不支持撤销")
+		return p, ExtInvalidParams(locale.T("rpcReviewRevertPRUnsupported"))
 	}
 	if p.Scope != wire.ReviewScopeTurn && p.Scope != wire.ReviewScopeSession && p.Scope != wire.ReviewScopeUncommitted {
 		return p, ExtInvalidParams("Invalid params: 'scope' is invalid")

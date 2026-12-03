@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"mcode/internal/config"
+	"mcode/internal/locale"
 	"mcode/internal/remote"
 	"mcode/internal/remote/tailnet"
 	"mcode/internal/remote/wire"
@@ -875,7 +876,7 @@ func (s *RemoteService) SendTestPush() (int, error) {
 	if push == nil || !running {
 		return 0, ErrRemoteNotRunning
 	}
-	return push.SendTest(context.Background(), "mcode", "测试推送：手机能收到这条通知，说明推送链路已经打通。")
+	return push.SendTest(context.Background(), "mcode", locale.T("appTestPushBody"))
 }
 
 func summarizePlatform(ua string) string {

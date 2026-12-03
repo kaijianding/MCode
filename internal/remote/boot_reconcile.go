@@ -6,14 +6,13 @@ import (
 	"log"
 
 	"mcode/internal/harness"
+	"mcode/internal/locale"
 	"mcode/internal/store"
 )
 
 const (
 	// bootAskResolution 是启动对账给上次进程遗留卡片写入的失效原因。
 	bootAskResolution = "host_restarted"
-	// bootDeliveryNotice 是排队消息停在发送途中时的时间线提示，同一线程每行一条。
-	bootDeliveryNotice = "上一条排队消息可能没有送达，本次没有重发。"
 )
 
 // reconcileBoot 在启动加载末尾做一次对账：上次进程留下的待答卡片标为失效
@@ -44,7 +43,7 @@ func (b *MemoryBackend) reconcileBoot(ctx context.Context, s *store.Store) {
 		}
 	}
 	for _, delivery := range deliveries {
-		if err := b.appendSystemNotice(delivery.ThreadID, bootDeliveryNotice); err != nil {
+		if err := b.appendSystemNotice(delivery.ThreadID, locale.T("rpcBootDeliveryNotice")); err != nil {
 			logBootNoticeError("delivery", delivery.ThreadID, err)
 		}
 	}
@@ -62,31 +61,32 @@ func logBootNoticeError(kind, threadID string, err error) {
 
 // bootAskNotice 生成卡片失效的时间线提示；title 为空时省略括号部分。
 func bootAskNotice(kind, title string) string {
+	kindName := requestKindChineseName(kind)
 	if title == "" {
-		return "上次有一个「" + requestKindChineseName(kind) + "」请求在宿主重启时失效，没有送达。"
+		return locale.T("rpcBootAskNotice", "kind", kindName)
 	}
-	return "上次有一个「" + requestKindChineseName(kind) + "」请求（" + title + "）在宿主重启时失效，没有送达。"
+	return locale.T("rpcBootAskNoticeWithTitle", "kind", kindName, "title", title)
 }
 
-// requestKindChineseName 把 harness.RequestKind 映射为提示文案里的中文名。
+// requestKindChineseName 把 harness.RequestKind 映射为提示文案里的本地化名称。
 // 未知取值统一写「等待」：新增 kind 时文案仍然可读，也不会把英文常量漏给用户。
 func requestKindChineseName(kind string) string {
 	switch harness.RequestKind(kind) {
 	case harness.RequestKindCommand:
-		return "命令"
+		return locale.T("rpcRequestKindCommand")
 	case harness.RequestKindFileChange:
-		return "文件修改"
+		return locale.T("rpcRequestKindFileChange")
 	case harness.RequestKindTool:
-		return "工具"
+		return locale.T("rpcRequestKindTool")
 	case harness.RequestKindPlan:
-		return "计划"
+		return locale.T("rpcRequestKindPlan")
 	case harness.RequestKindQuestion:
-		return "提问"
+		return locale.T("rpcRequestKindQuestion")
 	case harness.RequestKindCommit:
-		return "提交"
+		return locale.T("rpcRequestKindCommit")
 	case harness.RequestKindPermissions:
-		return "权限"
+		return locale.T("rpcRequestKindPermissions")
 	default:
-		return "等待"
+		return locale.T("rpcRequestKindDefault")
 	}
 }

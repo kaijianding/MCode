@@ -3,11 +3,12 @@ package app
 import (
 	"context"
 	"errors"
-	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 
 	"mcode/internal/config"
+	"mcode/internal/locale"
 	"mcode/internal/providers/magpie"
 )
 
@@ -16,12 +17,12 @@ import (
 func (c *Client) MagpieQuotaProviders(ctx context.Context, endpointID string) ([]string, error) {
 	cleanID := strings.TrimSpace(endpointID)
 	if cleanID == "" {
-		return nil, errors.New("端点 ID 不能为空")
+		return nil, errors.New(locale.T("appEndpointIDRequired"))
 	}
 
 	cfg, ok := c.loadConfig()
 	if !ok {
-		return nil, errors.New("加载配置失败")
+		return nil, errors.New(locale.T("appLoadConfigFailed"))
 	}
 
 	c.providersMu.Lock()
@@ -37,10 +38,10 @@ func (c *Client) MagpieQuotaProviders(ctx context.Context, endpointID string) ([
 	}
 
 	if targetEndpoint == nil {
-		return nil, fmt.Errorf("端点 %q 不存在", cleanID)
+		return nil, errors.New(locale.T("appEndpointNotFound", "id", strconv.Quote(cleanID)))
 	}
 	if !targetEndpoint.Magpie {
-		return nil, fmt.Errorf("端点 %q 不是 Magpie 端点", cleanID)
+		return nil, errors.New(locale.T("appEndpointNotMagpie", "id", strconv.Quote(cleanID)))
 	}
 
 	apiKey := ""
@@ -50,7 +51,7 @@ func (c *Client) MagpieQuotaProviders(ctx context.Context, endpointID string) ([
 		}
 	}
 	if apiKey == "" {
-		return nil, fmt.Errorf("端点 %q 未配置 API Key", cleanID)
+		return nil, errors.New(locale.T("appEndpointAPIKeyNotSet", "id", strconv.Quote(cleanID)))
 	}
 
 	baseURL := strings.TrimSpace(targetEndpoint.BaseURL)

@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 
+	"mcode/internal/locale"
 	"mcode/internal/remote/wire"
 )
 
@@ -71,7 +72,7 @@ func handleProjectExtAdd(ctx context.Context, d *Dispatcher, c Conn, params json
 	proj, err := backend.AddProjectPath(ctx, cleanPath)
 	if err != nil {
 		// 校验与添加之间目录可能被删掉或失去权限：仍属客户端输入问题，不回内部错误。
-		return nil, ExtInvalidParams("Invalid params: 添加项目失败，请确认目录仍然存在且可访问")
+		return nil, ExtInvalidParams(locale.T("rpcProjectAddFailedVerifyDir"))
 	}
 	// 项目列表没有内置的变更通知，这里补一次广播，其它已连接客户端可据此刷新。
 	d.NotifyAuthed(projectExtChangedMethod, wire.ProjectExtChangedParams{ProjectID: proj.ID})
@@ -99,42 +100,42 @@ func handleProjectExtValidatePath(ctx context.Context, d *Dispatcher, c Conn, pa
 func projectExtNormalizePath(raw string) (string, string) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
-		return "", "路径不能为空"
+		return "", locale.T("rpcProjectPathEmpty")
 	}
 	if len(trimmed) > projectExtMaxPathLength {
-		return "", "路径过长"
+		return "", locale.T("rpcProjectPathTooLong")
 	}
 	if strings.ContainsRune(trimmed, 0) {
-		return "", "路径包含非法字符"
+		return "", locale.T("rpcProjectPathIllegalChar")
 	}
 	expanded, ok := projectExtExpandHome(trimmed)
 	if !ok {
-		return "", "无法解析当前用户主目录"
+		return "", locale.T("rpcProjectHomeResolveFailed")
 	}
 	if !filepath.IsAbs(expanded) {
-		return "", "路径必须是绝对路径"
+		return "", locale.T("rpcPathMustBeAbs")
 	}
 	cleanPath := filepath.Clean(expanded)
 	// 根目录（/、C:\、\\server\share\）的父目录就是它自己。
 	if filepath.Dir(cleanPath) == cleanPath {
-		return "", "不能把根目录添加为项目"
+		return "", locale.T("rpcProjectPathRootForbidden")
 	}
 	if home, err := os.UserHomeDir(); err == nil && home != "" && cleanPath == filepath.Clean(home) {
-		return "", "不能把主目录添加为项目"
+		return "", locale.T("rpcProjectPathHomeForbidden")
 	}
 	fi, err := os.Stat(cleanPath)
 	if err != nil {
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
-			return "", "路径不存在"
+			return "", locale.T("rpcProjectPathNotExist")
 		case errors.Is(err, fs.ErrPermission):
-			return "", "没有权限访问该路径"
+			return "", locale.T("rpcProjectPathNoPermission")
 		default:
-			return "", "无法访问该路径"
+			return "", locale.T("rpcProjectPathInaccessible")
 		}
 	}
 	if !fi.IsDir() {
-		return "", "不是目录"
+		return "", locale.T("rpcProjectPathNotDir")
 	}
 	return cleanPath, ""
 }
@@ -200,7 +201,7 @@ func handleProjectExtClone(ctx context.Context, d *Dispatcher, c Conn, params js
 		if errors.Is(err, errProjectCloneTargetExists) {
 			return nil, ExtInvalidParams("Invalid params: " + err.Error())
 		}
-		return nil, &ExtError{Code: wire.ErrCodeOperationRejected, Message: "克隆失败：" + err.Error()}
+		return nil, &ExtError{Code: wire.ErrCodeOperationRejected, Message: locale.T("rpcProjectCloneFailedPrefix") + err.Error()}
 	}
 	// 与 projects.add 一致：项目列表没有内置通知，这里补一次广播。
 	d.NotifyAuthed(projectExtChangedMethod, wire.ProjectExtChangedParams{ProjectID: proj.ID})
@@ -216,7 +217,7 @@ func handleProjectExtListDir(ctx context.Context, d *Dispatcher, c Conn, params 
 	}
 	home, err := projectExtHomeDirFunc()
 	if err != nil || home == "" {
-		return nil, ExtInvalidParams("Invalid params: 无法解析当前用户主目录")
+		return nil, ExtInvalidParams("Invalid params: " + locale.T("rpcProjectHomeResolveFailed"))
 	}
 	homeResolved, err := filepath.EvalSymlinks(filepath.Clean(home))
 	if err != nil || homeResolved == "" {
@@ -232,14 +233,14 @@ func handleProjectExtListDir(ctx context.Context, d *Dispatcher, c Conn, params 
 	}
 	resolved, err := filepath.EvalSymlinks(dir)
 	if err != nil {
-		return nil, ExtInvalidParams("Invalid params: 无法解析该路径（符号链接可能已失效）")
+		return nil, ExtInvalidParams(locale.T("rpcProjectPathResolveSymlinkFailed"))
 	}
 	if !projectExtWithinHome(resolved, homeResolved) {
-		return nil, ExtInvalidParams("Invalid params: 路径必须位于用户主目录之内")
+		return nil, ExtInvalidParams(locale.T("rpcProjectPathMustBeWithinHome"))
 	}
 	entries, truncated, err := projectExtReadSubdirs(resolved, p.ShowHidden)
 	if err != nil {
-		return nil, ExtInvalidParams("Invalid params: 无法读取该目录")
+		return nil, ExtInvalidParams(locale.T("rpcProjectDirReadFailed"))
 	}
 	result := wire.ProjectExtListDirResult{Path: resolved, Entries: entries, Truncated: truncated}
 	if parent := filepath.Dir(resolved); projectExtWithinHome(parent, homeResolved) {
@@ -257,32 +258,32 @@ func projectExtResolveBrowseDir(raw string) (string, string) {
 		trimmed = "~"
 	}
 	if len(trimmed) > projectExtMaxPathLength {
-		return "", "路径过长"
+		return "", locale.T("rpcProjectPathTooLong")
 	}
 	if strings.ContainsRune(trimmed, 0) {
-		return "", "路径包含非法字符"
+		return "", locale.T("rpcProjectPathIllegalChar")
 	}
 	expanded, ok := projectExtExpandHome(trimmed)
 	if !ok {
-		return "", "无法解析当前用户主目录"
+		return "", locale.T("rpcProjectHomeResolveFailed")
 	}
 	if !filepath.IsAbs(expanded) {
-		return "", "路径必须是绝对路径（以 / 开头）"
+		return "", locale.T("rpcProjectPathMustStartWithSlash")
 	}
 	cleanPath := filepath.Clean(expanded)
 	fi, err := os.Stat(cleanPath)
 	if err != nil {
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
-			return "", "路径不存在"
+			return "", locale.T("rpcProjectPathNotExist")
 		case errors.Is(err, fs.ErrPermission):
-			return "", "没有权限访问该路径"
+			return "", locale.T("rpcProjectPathNoPermission")
 		default:
-			return "", "无法访问该路径"
+			return "", locale.T("rpcProjectPathInaccessible")
 		}
 	}
 	if !fi.IsDir() {
-		return "", "不是目录"
+		return "", locale.T("rpcProjectPathNotDir")
 	}
 	return cleanPath, ""
 }

@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"mcode/internal/locale"
 	"mcode/internal/projctx"
 	"mcode/internal/remote/wire"
 	mcodeui "mcode/internal/ui"
@@ -195,7 +196,7 @@ func (c *Client) FilesDuplicate(ctx context.Context, threadID, path string) (str
 // ContextDocs 获取指定项目文档的文档列表。
 func (c *Client) ContextDocs(projectPath string) ([]mcodeui.ContextDoc, error) {
 	if strings.TrimSpace(projectPath) == "" {
-		return nil, errors.New("projectPath 不能为空")
+		return nil, errors.New(locale.T("appProjectPathRequired"))
 	}
 	svc, err := projctx.New(projectPath)
 	if err != nil {
@@ -229,7 +230,7 @@ func (c *Client) ContextDocs(projectPath string) ([]mcodeui.ContextDoc, error) {
 // ReadContextDoc 读取指定项目文档中的单篇文档。
 func (c *Client) ReadContextDoc(projectPath, name string) (mcodeui.ContextDoc, error) {
 	if strings.TrimSpace(projectPath) == "" {
-		return mcodeui.ContextDoc{}, errors.New("projectPath 不能为空")
+		return mcodeui.ContextDoc{}, errors.New(locale.T("appProjectPathRequired"))
 	}
 	svc, err := projctx.New(projectPath)
 	if err != nil {
@@ -252,7 +253,7 @@ func (c *Client) WriteContextDoc(projectPath, name, content, expectedHash string
 	c.contextWriteMu.Lock()
 	defer c.contextWriteMu.Unlock()
 	if strings.TrimSpace(projectPath) == "" {
-		return mcodeui.ContextDoc{}, errors.New("projectPath 不能为空")
+		return mcodeui.ContextDoc{}, errors.New(locale.T("appProjectPathRequired"))
 	}
 	svc, err := projctx.New(projectPath)
 	if err != nil {
@@ -275,7 +276,7 @@ func (c *Client) WriteContextDoc(projectPath, name, content, expectedHash string
 // WatchContextDocs 监听项目文档文档变更。
 func (c *Client) WatchContextDocs(projectPath string, onChange func()) (stop func(), err error) {
 	if strings.TrimSpace(projectPath) == "" {
-		return nil, errors.New("projectPath 不能为空")
+		return nil, errors.New(locale.T("appProjectPathRequired"))
 	}
 	svc, err := projctx.New(projectPath)
 	if err != nil {

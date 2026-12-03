@@ -2,14 +2,16 @@ package app
 
 import (
 	"context"
-	"fmt"
+	"errors"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
 	"mcode/internal/apisource"
 	"mcode/internal/config"
 	"mcode/internal/harness"
+	"mcode/internal/locale"
 	"mcode/internal/providers/claude"
 	"mcode/internal/providers/codex"
 	"mcode/internal/providers/magpie"
@@ -71,7 +73,7 @@ func resolveTextgenSource(cfg config.Config, secrets config.SecretStore, provide
 	}
 	for _, kind := range apisource.Kinds(cfg) {
 		if strings.EqualFold(kind, provider) {
-			return apisource.Source{}, true, fmt.Errorf("来源 %s 未启用或缺少 API Key", provider)
+			return apisource.Source{}, true, errors.New(locale.T("appSourceDisabledOrMissingKey", "provider", provider))
 		}
 	}
 	return apisource.Source{}, false, nil
@@ -155,14 +157,14 @@ func cliTextgenOptions(cfg config.Config, secrets config.SecretStore, provider, 
 			}
 			id := magpie.ProviderID(ep.Name, taken)
 			if id == prefix {
-				return opts, fmt.Errorf("%s 的 Magpie 模型 %q 未启用或不可用", provider, ref)
+				return opts, errors.New(locale.T("appMagpieModelUnavailable", "provider", provider, "model", strconv.Quote(ref)))
 			}
 			if ep.Enabled {
 				taken[id] = true
 			}
 		}
 		if strings.HasPrefix(prefix, "magpie-") {
-			return opts, fmt.Errorf("%s 的 Magpie 模型 %q 未启用或不可用", provider, ref)
+			return opts, errors.New(locale.T("appMagpieModelUnavailable", "provider", provider, "model", strconv.Quote(ref)))
 		}
 	}
 	return opts, nil
@@ -259,7 +261,7 @@ func generateText(ctx context.Context, cfg config.Config, secrets config.SecretS
 			}
 		}
 		if key == "" && !optionalKey {
-			return "", fmt.Errorf("来源 %s 缺少 API Key", raw)
+			return "", errors.New(locale.T("appSourceMissingAPIKey", "source", raw))
 		}
 		modelID := textgenModelOverride(model)
 		if modelID == "" {
@@ -273,7 +275,7 @@ func generateText(ctx context.Context, cfg config.Config, secrets config.SecretS
 			}
 		}
 		if modelID == "" {
-			return "", fmt.Errorf("来源 %s 未配置默认模型", raw)
+			return "", errors.New(locale.T("appSourceNoDefaultModel", "kind", raw))
 		}
 		requestCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
@@ -295,9 +297,9 @@ func generateText(ctx context.Context, cfg config.Config, secrets config.SecretS
 	for i, p := range []string{"claude", "codex"} {
 		if !cliTextgenAvailable(cfg, p) {
 			if bin := cliConfiguredBin(cfg, p); bin != "" {
-				cliErrs[i] = fmt.Errorf("%s 未安装 (%s)", p, bin)
+				cliErrs[i] = errors.New(locale.T("appProviderNotInstalledWithBin", "provider", p, "bin", bin))
 			} else {
-				cliErrs[i] = fmt.Errorf("%s 未安装", p)
+				cliErrs[i] = errors.New(locale.T("appProviderNotInstalled", "provider", p))
 			}
 			continue
 		}
@@ -322,9 +324,9 @@ func generateText(ctx context.Context, cfg config.Config, secrets config.SecretS
 		}
 	}
 	if errMcode != nil {
-		return "", fmt.Errorf("%s 不支持一次性文本生成，回退 claude / codex / mcode 也失败：%v；%v；%v", raw, errClaude, errCodex, errMcode)
+		return "", errors.New(locale.T("appTextgenFallbackFailedWithMcode", "provider", raw, "err1", errClaude.Error(), "err2", errCodex.Error(), "err3", errMcode.Error()))
 	}
-	return "", fmt.Errorf("%s 不支持一次性文本生成，回退 claude / codex 也失败：%v；%v", raw, errClaude, errCodex)
+	return "", errors.New(locale.T("appTextgenFallbackFailed", "provider", raw, "err1", errClaude.Error(), "err2", errCodex.Error()))
 }
 
 // textgenSecrets 返回一次性文本生成使用的凭据存储，未注入时新建默认存储。

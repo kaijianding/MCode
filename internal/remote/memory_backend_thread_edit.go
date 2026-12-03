@@ -8,6 +8,7 @@ import (
 	"log"
 	"mcode/internal/agentconf"
 	"mcode/internal/harness"
+	"mcode/internal/locale"
 	"mcode/internal/remote/wire"
 	"mcode/internal/store"
 	"os"
@@ -425,7 +426,7 @@ func (b *MemoryBackend) UpdateThread(ctx context.Context, params wire.ThreadUpda
 			b.mu.Unlock()
 			return wire.ThreadUpdateResult{}, &wire.RPCError{
 				Code:    wire.InvalidParams,
-				Message: "运行或撤回期间无法更换供应商",
+				Message: locale.T("rpcThreadEditProviderBusy"),
 			}
 		}
 		if _, exists := b.harnesses[newProvider]; !exists {
@@ -469,7 +470,7 @@ func (b *MemoryBackend) UpdateThread(ctx context.Context, params wire.ThreadUpda
 			b.mu.Unlock()
 			return wire.ThreadUpdateResult{}, &wire.RPCError{
 				Code:    wire.InvalidParams,
-				Message: "运行或撤回期间无法更换账号",
+				Message: locale.T("rpcThreadEditAccountBusy"),
 			}
 		}
 		reqAccount := *params.Account

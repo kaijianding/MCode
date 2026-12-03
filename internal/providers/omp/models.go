@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os/exec"
 	"sort"
 	"time"
 
+	"mcode/internal/locale"
 	"mcode/internal/procattr"
 	"mcode/internal/providers/loginenv"
 )
@@ -48,7 +50,7 @@ func ListModels(ctx context.Context, binary string) ([]Model, error) {
 		return nil, err
 	}
 	if len(models) == 0 {
-		return nil, fmt.Errorf("omp models: 没有列出任何模型")
+		return nil, errors.New(locale.T("provOmpNoModels"))
 	}
 	return models, nil
 }
@@ -65,7 +67,7 @@ func ParseModels(raw []byte) ([]Model, error) {
 		} `json:"models"`
 	}
 	if err := json.Unmarshal(raw, &doc); err != nil {
-		return nil, fmt.Errorf("omp models: 解析输出: %w", err)
+		return nil, fmt.Errorf("%s: %w", locale.T("provOmpParseModelsFailed"), err)
 	}
 	out := make([]Model, 0, len(doc.Models))
 	for _, m := range doc.Models {

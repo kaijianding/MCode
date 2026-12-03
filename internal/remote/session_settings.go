@@ -2,13 +2,13 @@ package remote
 
 import (
 	"context"
-	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
 	"mcode/internal/harness"
+	"mcode/internal/locale"
 	"mcode/internal/remote/wire"
 )
 
@@ -223,7 +223,7 @@ func formatResetTime(target, now time.Time) string {
 		return timeStr
 	}
 	if daysDiff == 1 {
-		return "明天 " + timeStr
+		return locale.T("rpcTimeTomorrow", "time", timeStr)
 	}
 	return targetLoc.Format("2006-01-02 15:04")
 }
@@ -254,7 +254,7 @@ func (b *MemoryBackend) scheduleAutoContinueLocked(threadID, errText string) {
 	}
 
 	whenFormatted := formatResetTime(resetsAt, now)
-	noticeText := fmt.Sprintf("额度用尽，将在 %s 后自动继续", whenFormatted)
+	noticeText := locale.T("rpcQuotaAutoContinueNotice", "when", whenFormatted)
 
 	token := newUUID()
 	waitCtx, cancel := context.WithCancel(b.ctx)

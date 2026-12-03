@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"mcode/internal/fsutil"
+	"mcode/internal/locale"
 	mcodeui "mcode/internal/ui"
 )
 
@@ -25,11 +26,11 @@ func (c *Client) StorageScan(ctx context.Context) (mcodeui.StorageReport, error)
 		return mcodeui.StorageReport{}, err
 	}
 	if c == nil {
-		return mcodeui.StorageReport{}, errors.New("客户端不可用")
+		return mcodeui.StorageReport{}, errors.New(locale.T("appClientUnavailable"))
 	}
 	dataDir := c.effectiveDataDir()
 	if dataDir == "" {
-		return mcodeui.StorageReport{}, errors.New("数据目录不可用")
+		return mcodeui.StorageReport{}, errors.New(locale.T("appDataDirUnavailable"))
 	}
 
 	totalBytes, err := dirSizeNoSymlink(ctx, dataDir)
@@ -103,7 +104,7 @@ func (c *Client) StorageClean(ctx context.Context, ids []string) (int64, error) 
 		return 0, err
 	}
 	if c == nil {
-		return 0, errors.New("客户端不可用")
+		return 0, errors.New(locale.T("appClientUnavailable"))
 	}
 	if len(ids) == 0 {
 		return 0, nil

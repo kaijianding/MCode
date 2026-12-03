@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -18,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"mcode/internal/locale"
 	"mcode/internal/procattr"
 	"mcode/internal/providers/loginenv"
 )
@@ -110,7 +112,7 @@ func ReadPlanLimits(ctx context.Context) (PlanLimits, error) {
 
 	env := append(slices.Clone(planLimitsEnv()), "CLAUDE_CONFIG_DIR="+configDirectory())
 	if UsesThirdPartyAPI(env) {
-		return PlanLimits{}, fmt.Errorf("claude: 第三方 API 不支持额度查询")
+		return PlanLimits{}, errors.New(locale.T("provClaudeThirdPartyQuotaUnsupported"))
 	}
 
 	login, err := readLogin()
@@ -281,11 +283,11 @@ func (e *usageExtra) UnmarshalJSON(raw []byte) error {
 // limits 为空或缺失时整个回退到顶层 five_hour 与 seven_day，额外用量开启时追加一行。
 func ParsePlanLimits(raw []byte) (PlanLimits, error) {
 	if len(raw) == 0 {
-		return PlanLimits{}, fmt.Errorf("claude: 解析限额: 响应为空")
+		return PlanLimits{}, errors.New(locale.T("provClaudeQuotaEmptyResponse"))
 	}
 	var resp usageResponse
 	if err := json.Unmarshal(raw, &resp); err != nil {
-		return PlanLimits{}, fmt.Errorf("claude: 解析限额: %w", err)
+		return PlanLimits{}, fmt.Errorf("%s: %w", locale.T("provClaudeQuotaParseFailed"), err)
 	}
 
 	windows := make([]PlanLimitWindow, 0, len(resp.Limits))
@@ -426,7 +428,7 @@ func readLogin() (claudeLogin, error) {
 	if configDir == "" {
 		home, err := os.UserHomeDir()
 		if err != nil {
-			return claudeLogin{}, fmt.Errorf("claude: 解析用户主目录: %w", err)
+			return claudeLogin{}, fmt.Errorf("%s: %w", locale.T("provClaudeResolveHome"), err)
 		}
 		configDir = filepath.Join(home, ".claude")
 	}
@@ -440,7 +442,7 @@ func readLogin() (claudeLogin, error) {
 	if login, ok := keychainLogin(configDir); ok {
 		return login, nil
 	}
-	return claudeLogin{}, fmt.Errorf("claude: 未找到 %s 中的登录凭据", file)
+	return claudeLogin{}, errors.New(locale.T("provClaudeCredentialsNotFound", "file", file))
 }
 
 // readLoginFromKeychain 读取 macOS 钥匙串中的 Claude Code 登录；
@@ -493,7 +495,7 @@ func fetchUsage(ctx context.Context, token string) ([]byte, error) {
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, PlanLimitsURL, nil)
 	if err != nil {
-		return nil, fmt.Errorf("claude: 构造用量请求: %w", err)
+		return nil, fmt.Errorf("%s: %w", locale.T("provClaudeUsageBuildReqFailed"), err)
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("anthropic-beta", "oauth-2025-04-20")
@@ -501,15 +503,15 @@ func fetchUsage(ctx context.Context, token string) ([]byte, error) {
 
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("claude: 请求用量接口: %w", err)
+		return nil, fmt.Errorf("%s: %w", locale.T("provClaudeUsageReqFailed"), err)
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, fmt.Errorf("claude: 读取用量响应: %w", err)
+		return nil, fmt.Errorf("%s: %w", locale.T("provClaudeUsageReadFailed"), err)
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("claude: 用量接口返回 %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+		return nil, errors.New(locale.T("provClaudeUsageHTTPStatus", "status", resp.StatusCode, "body", strings.TrimSpace(string(body))))
 	}
 	return body, nil
 }

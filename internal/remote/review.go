@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"mcode/internal/git"
+	"mcode/internal/locale"
 	"mcode/internal/remote/wire"
 	"mcode/internal/store"
 )
@@ -64,20 +65,20 @@ func reviewScopeValid(scope wire.ReviewScope) bool {
 func (b *MemoryBackend) ReviewGet(ctx context.Context, p wire.ThreadsReviewGetParams) (wire.ThreadsReviewGetResult, error) {
 	result := wire.ThreadsReviewGetResult{Scope: p.Scope, TurnID: p.TurnID, Number: p.Number, Files: []wire.ReviewFileMeta{}}
 	if !reviewScopeValid(p.Scope) {
-		return result, ExtInvalidParams("scope 必须为 turn、session、uncommitted 或 pr")
+		return result, ExtInvalidParams(locale.T("rpcReviewInvalidScope"))
 	}
 	if p.Scope == wire.ReviewScopePR {
 		if p.Number <= 0 || p.TurnID != "" {
-			return result, ExtInvalidParams("PR 作用域要求正数 number，且 turnID 必须为空")
+			return result, ExtInvalidParams(locale.T("rpcReviewPRParamsInvalid"))
 		}
 	} else if p.Number != 0 {
-		return result, ExtInvalidParams("number 只适用于 PR 作用域")
+		return result, ExtInvalidParams(locale.T("rpcReviewNumberPROnly"))
 	}
 	if p.Scope != wire.ReviewScopeTurn && p.TurnID != "" {
-		return result, ExtInvalidParams("turnID 只适用于 turn 作用域")
+		return result, ExtInvalidParams(locale.T("rpcReviewTurnIDTurnOnly"))
 	}
 	if p.HeadRevision != "" && (p.Path == "" || !reviewObjectID(p.HeadRevision)) {
-		return result, ExtInvalidParams("headRevision 必须是对象号，且只适用于带 path 的请求")
+		return result, ExtInvalidParams(locale.T("rpcReviewHeadRevisionInvalid"))
 	}
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
@@ -129,7 +130,7 @@ func (b *MemoryBackend) ReviewGet(ctx context.Context, p wire.ThreadsReviewGetPa
 		if p.Path == "" || err != nil {
 			remoteURL, e := state.git.RemoteURL(ctx, root)
 			if e != nil {
-				return unavailable("无法读取 origin 远端: " + e.Error())
+				return unavailable(locale.T("rpcReviewOriginRemoteFailedPrefix") + e.Error())
 			}
 			forge := git.DetectForge(remoteURL)
 			if forge == git.ForgeUnknown {
@@ -137,7 +138,7 @@ func (b *MemoryBackend) ReviewGet(ctx context.Context, p wire.ThreadsReviewGetPa
 			}
 			head, err = state.git.FetchPRHead(ctx, root, forge, p.Number)
 			if err != nil {
-				return unavailable("无法读取 PR head: " + err.Error())
+				return unavailable(locale.T("rpcReviewPRHeadFailedPrefix") + err.Error())
 			}
 			baseRef := b.prBaseRef
 			if baseRef == nil {
@@ -148,26 +149,26 @@ func (b *MemoryBackend) ReviewGet(ctx context.Context, p wire.ThreadsReviewGetPa
 			}
 			branch, e := baseRef(ctx, root, p.Number)
 			if e != nil {
-				return unavailable("无法读取 PR base: " + e.Error())
+				return unavailable(locale.T("rpcReviewPRBaseFailedPrefix") + e.Error())
 			}
 			if branch == "" {
-				return unavailable("PR base 分支为空")
+				return unavailable(locale.T("rpcReviewPRBaseEmpty"))
 			}
 			base, err = state.git.ReviewPRBase(ctx, root, branch, head)
 			if err != nil {
-				return unavailable("无法计算 PR merge-base: " + err.Error())
+				return unavailable(locale.T("rpcReviewPRMergeBaseFailedPrefix") + err.Error())
 			}
 			_ = state.git.SavePRBase(ctx, root, p.Number, base)
 		}
 	} else if p.Scope == wire.ReviewScopeUncommitted {
 		base, err = state.git.ReviewRevision(ctx, root, "HEAD")
 		if err != nil {
-			return unavailable("无法读取 HEAD: " + err.Error())
+			return unavailable(locale.T("rpcReviewHeadReadFailedPrefix") + err.Error())
 		}
 	} else {
 		turns, e := reviewTurns(ctx, state, root, p.ThreadID)
 		if e != nil {
-			return unavailable("无法读取 checkpoint: " + e.Error())
+			return unavailable(locale.T("rpcReviewCheckpointReadFailedPrefix") + e.Error())
 		}
 		if p.Scope == wire.ReviewScopeTurn {
 			id := p.TurnID
@@ -182,7 +183,7 @@ func (b *MemoryBackend) ReviewGet(ctx context.Context, p wire.ThreadsReviewGetPa
 					}
 				}
 				if id == "" {
-					return unavailable("会话没有包含 start 和 end checkpoint 的可审轮")
+					return unavailable(locale.T("rpcReviewNoReviewableTurns"))
 				}
 			}
 			result.TurnID = id
@@ -194,12 +195,12 @@ func (b *MemoryBackend) ReviewGet(ctx context.Context, p wire.ThreadsReviewGetPa
 			}
 			result.Running = state.running && id != "" && id == state.runningTurnID
 			if base == "" {
-				return unavailable("该轮缺少 start checkpoint")
+				return unavailable(locale.T("rpcReviewTurnMissingStartCheckpoint"))
 			}
 			if result.Running {
 				head = ""
 			} else if head == "" {
-				return unavailable("该轮缺少 end checkpoint")
+				return unavailable(locale.T("rpcReviewTurnMissingEndCheckpoint"))
 			}
 		} else {
 			first := -1
@@ -218,15 +219,15 @@ func (b *MemoryBackend) ReviewGet(ctx context.Context, p wire.ThreadsReviewGetPa
 				}
 			}
 			if base == "" {
-				return unavailable("会话缺少 start checkpoint")
+				return unavailable(locale.T("rpcReviewSessionMissingStartCheckpoint"))
 			}
 			if head == "" {
-				return unavailable("会话缺少 end checkpoint")
+				return unavailable(locale.T("rpcReviewSessionMissingEndCheckpoint"))
 			}
 		}
 		base, err = state.git.ReviewRevision(ctx, root, base)
 		if err != nil {
-			return unavailable("start checkpoint 不可用: " + err.Error())
+			return unavailable(locale.T("rpcReviewStartCheckpointUnavailablePrefix") + err.Error())
 		}
 	}
 	if head == "" && p.HeadRevision != "" {
@@ -238,12 +239,12 @@ func (b *MemoryBackend) ReviewGet(ctx context.Context, p wire.ThreadsReviewGetPa
 		head, err = state.git.ReviewRevision(ctx, root, head)
 	}
 	if err != nil {
-		return unavailable("审阅终点不可用: " + err.Error())
+		return unavailable(locale.T("rpcReviewHeadCheckpointUnavailablePrefix") + err.Error())
 	}
 	result.BaseRevision, result.HeadRevision = base, head
 	files, err := state.git.ReviewFiles(ctx, root, base, head, untracked)
 	if err != nil {
-		return unavailable("无法读取审阅改动: " + err.Error())
+		return unavailable(locale.T("rpcReviewChangesReadFailedPrefix") + err.Error())
 	}
 	selected := -1
 	for i, f := range files {
@@ -254,7 +255,7 @@ func (b *MemoryBackend) ReviewGet(ctx context.Context, p wire.ThreadsReviewGetPa
 	}
 	if p.Path != "" {
 		if selected < 0 {
-			return result, ExtInvalidParams("path 不在该作用域的改动列表中")
+			return result, ExtInvalidParams(locale.T("rpcReviewPathNotInScope"))
 		}
 		f := files[selected]
 		oldText, newText, binary, tooLarge, missing, e := state.git.ReviewTexts(ctx, root, f)

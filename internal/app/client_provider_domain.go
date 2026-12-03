@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"mcode/internal/config"
+	"mcode/internal/locale"
 	"mcode/internal/providers/acp"
 	"mcode/internal/providers/agy/accounts"
 	"mcode/internal/providers/agy/quota"
@@ -142,13 +143,12 @@ func (c *Client) providerExecutable(provider string) (string, error) {
 		return configured, nil
 	}
 	if len(names) == 0 {
-		return "", fmt.Errorf("provider %s 没有已知的可执行文件", provider)
+		return "", errors.New(locale.T("appProviderNoKnownBinary", "provider", provider))
 	}
 	if path, ok := providerBinaryFinder(names, providerFallbackDirs(key)); ok {
 		return path, nil
 	}
-	return "", fmt.Errorf("在登录 shell 的 PATH 与常见安装目录中都找不到 %s 的可执行文件（%s）: %w",
-		provider, strings.Join(names, "/"), exec.ErrNotFound)
+	return "", fmt.Errorf("%s: %w", locale.T("appProviderBinaryNotFound", "provider", provider, "names", strings.Join(names, "/")), exec.ErrNotFound)
 }
 
 // ProviderAccount 获取指定提供方的当前登录账户及套餐信息。
@@ -165,7 +165,7 @@ func (c *Client) ProviderAccount(ctx context.Context, provider string) (mcodeui.
 			Plan:     codex.ReadAccountPlan(home),
 		}
 		if info.Email == "" && info.Plan == "" {
-			return mcodeui.ProviderAccountInfo{}, fmt.Errorf("codex: %s 下没有已登录的账号", home)
+			return mcodeui.ProviderAccountInfo{}, errors.New(locale.T("appCodexNoSignedInAccount", "home", home))
 		}
 		return info, nil
 	case "claude":
@@ -180,7 +180,7 @@ func (c *Client) ProviderAccount(ctx context.Context, provider string) (mcodeui.
 		}
 		list := c.agy.List()
 		if len(list) == 0 {
-			return mcodeui.ProviderAccountInfo{}, errors.New("agy: 没有已登录的账号")
+			return mcodeui.ProviderAccountInfo{}, errors.New(locale.T("appAgyNoSignedInAccount"))
 		}
 		account := list[0]
 		defaultID := c.agy.DefaultAccountID()

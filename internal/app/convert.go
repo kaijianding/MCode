@@ -7,6 +7,7 @@ import (
 	"mcode/internal/automation"
 	"mcode/internal/harness"
 	"mcode/internal/kanban"
+	"mcode/internal/locale"
 	"mcode/internal/remote/wire"
 	"mcode/internal/store"
 	"mcode/internal/swarm"
@@ -428,7 +429,7 @@ func ThreadActivityFromMessages(msgs []mcodeui.Message) (requests, toolCalls int
 			toolCalls++
 			name := m.ToolName
 			if name == "" {
-				name = "未知工具"
+				name = locale.T("tlUnknownTool")
 			}
 			counts[name]++
 		}

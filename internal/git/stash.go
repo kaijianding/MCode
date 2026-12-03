@@ -2,10 +2,13 @@ package git
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
 	"time"
+
+	"mcode/internal/locale"
 )
 
 // stashFieldSep 是 `git stash list --format` 输出里各字段之间的分隔符（ASCII 单元分隔符），
@@ -92,7 +95,7 @@ func (r *Runner) StashPopAt(ctx context.Context, root string, index int) error {
 // 引用整体作为单个参数传给 git，不接受任何外部拼接的字符串。
 func stashRef(index int) (string, error) {
 	if index < 0 {
-		return "", fmt.Errorf("无效的贮藏序号: %d", index)
+		return "", errors.New(locale.T("coreGitInvalidStashIndex", "index", index))
 	}
 	return fmt.Sprintf("stash@{%d}", index), nil
 }

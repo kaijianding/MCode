@@ -17,6 +17,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"mcode/internal/locale"
 )
 
 var (
@@ -307,7 +309,7 @@ func groupDigits(digits string) string {
 func getJSON(ctx context.Context, client *http.Client, url, token string) (int, []byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return 0, nil, fmt.Errorf("credits: 构造请求: %w", err)
+		return 0, nil, fmt.Errorf("%s: %w", locale.T("provCreditsBuildReqFailed"), err)
 	}
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
@@ -315,12 +317,12 @@ func getJSON(ctx context.Context, client *http.Client, url, token string) (int, 
 	req.Header.Set("Accept", "application/json")
 	resp, err := client.Do(req)
 	if err != nil {
-		return 0, nil, fmt.Errorf("credits: 请求 %s: %w", url, err)
+		return 0, nil, fmt.Errorf("%s: %w", locale.T("provCreditsReqFailed", "url", url), err)
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return resp.StatusCode, nil, fmt.Errorf("credits: 读取 %s 响应: %w", url, err)
+		return resp.StatusCode, nil, fmt.Errorf("%s: %w", locale.T("provCreditsReadFailed", "url", url), err)
 	}
 	return resp.StatusCode, body, nil
 }

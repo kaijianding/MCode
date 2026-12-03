@@ -2,8 +2,11 @@ package git
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
+
+	"mcode/internal/locale"
 )
 
 // IsManagedWorktreePath 报告 path 是否位于应用自管的 worktree 基目录
@@ -18,11 +21,11 @@ func IsManagedWorktreePath(path string) bool {
 // 内部用临时 index 快照工作区，不修改用户的 index 与 HEAD。
 func (r *Runner) WorkingTreeDiffText(ctx context.Context, root string) (string, error) {
 	if r == nil {
-		return "", fmt.Errorf("git runner 不可用")
+		return "", errors.New(locale.T("coreGitRunnerUnavailable"))
 	}
 	root = strings.TrimSpace(root)
 	if root == "" {
-		return "", fmt.Errorf("worktree 路径为空")
+		return "", errors.New(locale.T("coreGitWorktreePathEmpty"))
 	}
 	if !r.hasCommits(ctx, root) {
 		return "", nil
@@ -33,7 +36,7 @@ func (r *Runner) WorkingTreeDiffText(ctx context.Context, root string) (string, 
 	}
 	out, err := r.run(ctx, root, nil, diffArgs("HEAD", tree, nil, false)...)
 	if err != nil {
-		return "", fmt.Errorf("git diff 工作区改动失败: %w", err)
+		return "", fmt.Errorf("%s: %w", locale.T("coreGitDiffWorkingTreeFailed"), err)
 	}
 	return string(out), nil
 }

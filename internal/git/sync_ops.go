@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"mcode/internal/locale"
 )
 
 // gitMenuUpstream 返回分支的上游 remote、远程分支名与 status 用的 ref（<remote>/<branch>）；
@@ -86,7 +88,7 @@ func (r *Runner) PullCurrentFastForward(ctx context.Context, root string) error 
 		return err
 	}
 	if !ok {
-		return fmt.Errorf("分支 %s 没有配置上游，无法拉取", branch)
+		return errors.New(locale.T("coreGitBranchNoUpstreamPull", "branch", branch))
 	}
 	if _, err := r.run(ctx, root, nil, "fetch", "--", remote, "refs/heads/"+remoteBranch+":refs/remotes/"+ref); err != nil {
 		return fmt.Errorf("fetch %s: %w", ref, err)
@@ -144,7 +146,7 @@ func (r *Runner) MergeFrom(ctx context.Context, root, branch string) error {
 	}
 	for _, e := range entries {
 		if e.Index == 'U' || e.Worktree == 'U' || (e.Index == 'A' && e.Worktree == 'A') || (e.Index == 'D' && e.Worktree == 'D') {
-			return errors.New("工作区存在未解决的冲突，请先处理")
+			return errors.New(locale.T("coreGitWorkspaceConflicts"))
 		}
 	}
 	if _, err := r.run(ctx, root, nil, "merge", "--no-ff", "--no-edit", "--", branch); err != nil {
@@ -177,7 +179,7 @@ func (r *Runner) StashPop(ctx context.Context, root string) error {
 	if ok, err := r.HasStash(ctx, root); err != nil {
 		return err
 	} else if !ok {
-		return errors.New("没有可恢复的贮藏")
+		return errors.New(locale.T("coreGitNoStashToRestore"))
 	}
 	_, err := r.run(ctx, root, nil, "stash", "pop")
 	return err

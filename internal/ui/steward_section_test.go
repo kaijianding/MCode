@@ -183,7 +183,7 @@ func TestHostEventRendersAsCard(t *testing.T) {
 	if !tt.HasText("后台任务连续失败两次，需要你判断是否继续重试。") {
 		t.Fatalf("卡片应显示事件正文，当前文本: %q", tt.Texts())
 	}
-	// 卡片正文是可选中文本，右键只会拿到框架自带的「Copy」「Select All」；用户气泡专有的
+	// 卡片正文是可选中文本，右键只会拿到框架自带的「Copy」「Select All」（中文下为「复制」「全选」）；用户气泡专有的
 	// 操作（编辑、引用到回复等）一个都不该出现，否则说明宿主事件被当成了用户提问。
 	if err := tt.RightClick("后台任务连续失败两次，需要你判断是否继续重试。"); err != nil {
 		t.Fatalf("右键宿主事件卡失败: %v", err)
@@ -191,19 +191,19 @@ func TestHostEventRendersAsCard(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 	menu := tt.Menu()
-	// 菜单分隔符由 Tester 记成 "-"，其余只允许文本选择自带的 Copy 与 Select All。
-	allowed := map[string]bool{"Copy": true, "Select All": true, "-": true}
+	// 菜单分隔符由 Tester 记成 "-"，其余只允许文本选择自带的 Copy/Select All 或 复制/全选。
+	allowed := map[string]bool{"Copy": true, "Select All": true, "复制": true, "全选": true, "-": true}
 	hasCopy := false
 	for _, item := range menu {
 		if !allowed[item] {
-			t.Fatalf("宿主事件卡右键菜单只应有 Copy/Select All，实际菜单项: %v", menu)
+			t.Fatalf("宿主事件卡右键菜单只应有 Copy/Select All 或 复制/全选，实际菜单项: %v", menu)
 		}
-		if item == "Copy" {
+		if item == "Copy" || item == "复制" {
 			hasCopy = true
 		}
 	}
 	if !hasCopy {
-		t.Fatalf("右键可选中文本应给出 Copy 菜单项，实际菜单项: %v", menu)
+		t.Fatalf("右键可选中文本应给出 Copy/复制 菜单项，实际菜单项: %v", menu)
 	}
 }
 

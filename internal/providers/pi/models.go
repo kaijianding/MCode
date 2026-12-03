@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -19,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"mcode/internal/locale"
 	"mcode/internal/procattr"
 	"mcode/internal/providers/loginenv"
 )
@@ -134,7 +136,7 @@ func FetchedModels(env map[string]string, home string) map[string]json.RawMessag
 func ParseModels(raw []byte, fetched map[string]json.RawMessage, settings map[string]json.RawMessage) ([]Model, error) {
 	items := piModelItems(raw)
 	if items == nil {
-		return nil, fmt.Errorf("pi: 无法识别的模型列表载荷")
+		return nil, errors.New(locale.T("provPiInvalidModelsPayload"))
 	}
 	currentProvider, currentID := piCurrentModel(raw)
 	models := make([]Model, 0, len(items))
@@ -212,7 +214,7 @@ func ListModels(ctx context.Context, binary string, env map[string]string, home 
 // 显式 -e 路径仍然会加载（pi 的 --help 原文与 resource-loader 的 noExtensions 分支）。
 func ListModelsWith(ctx context.Context, binary string, env map[string]string, home string, bridge, magpieEnv string) ([]Model, error) {
 	if strings.TrimSpace(binary) == "" {
-		return nil, fmt.Errorf("pi: 未指定 pi 可执行文件")
+		return nil, errors.New(locale.T("provPiMissingBinary"))
 	}
 	runCtx, cancel := context.WithTimeout(ctx, listModelsTimeout)
 	defer cancel()
@@ -233,16 +235,16 @@ func ListModelsWith(ctx context.Context, binary string, env map[string]string, h
 	}
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
-		return nil, fmt.Errorf("pi: 打开 stdin 管道: %w", err)
+		return nil, fmt.Errorf("%s: %w", locale.T("provPiStdinPipeFailed"), err)
 	}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		_ = stdin.Close()
-		return nil, fmt.Errorf("pi: 打开 stdout 管道: %w", err)
+		return nil, fmt.Errorf("%s: %w", locale.T("provPiStdoutPipeFailed"), err)
 	}
 	if err := cmd.Start(); err != nil {
 		_ = stdin.Close()
-		return nil, fmt.Errorf("pi: 启动 %s: %w", binary, err)
+		return nil, fmt.Errorf("%s: %w", locale.T("provPiStartFailed", "binary", binary), err)
 	}
 	// 收尾：关掉 stdin 并等进程退出；上下文取消会终止子进程。
 	defer func() {
@@ -278,7 +280,7 @@ func ListModelsWith(ctx context.Context, binary string, env map[string]string, h
 		}
 	}
 	if modelsRaw == nil {
-		return nil, fmt.Errorf("pi: %s 未返回模型列表", binary)
+		return nil, errors.New(locale.T("provPiNoModelsReturned", "binary", binary))
 	}
 
 	// 把 get_state 的 data 与模型数组并成一份载荷，交给 ParseModels 一次解析。
@@ -294,7 +296,7 @@ func ListModelsWith(ctx context.Context, binary string, env map[string]string, h
 	}
 	merged, err := json.Marshal(payload)
 	if err != nil {
-		return nil, fmt.Errorf("pi: 组装模型载荷: %w", err)
+		return nil, fmt.Errorf("%s: %w", locale.T("provPiMarshalModelsPayloadFailed"), err)
 	}
 
 	models, err := ParseModels(merged, FetchedModels(env, home), Settings(env, home))
@@ -302,7 +304,7 @@ func ListModelsWith(ctx context.Context, binary string, env map[string]string, h
 		return nil, err
 	}
 	if len(models) == 0 {
-		return nil, fmt.Errorf("pi: 没列出任何模型")
+		return nil, errors.New(locale.T("provPiNoModels"))
 	}
 	return models, nil
 }

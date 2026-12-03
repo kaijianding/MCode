@@ -5,10 +5,12 @@ package claude
 // 线程里保存的仍是带前缀的模型 ID，改写只作用于本轮副本。
 
 import (
-	"fmt"
+	"errors"
+	"strconv"
 	"strings"
 
 	"mcode/internal/harness"
+	"mcode/internal/locale"
 	"mcode/internal/magpieinject"
 )
 
@@ -50,7 +52,7 @@ func magpieRouteFor(model string, routes []MagpieRoute) (MagpieRoute, string, er
 			continue
 		}
 		if strings.TrimSpace(rest) == "" {
-			return MagpieRoute{}, "", fmt.Errorf("claude: magpie 模型 %q 缺少网关模型 ID", model)
+			return MagpieRoute{}, "", errors.New(locale.T("provClaudeMagpieMissingModelId", "model", strconv.Quote(model)))
 		}
 		return route, rest, nil
 	}

@@ -2,11 +2,15 @@ package git
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
+
+	"mcode/internal/locale"
 )
 
 // PurgeWorktree 单独删除一个附属 worktree 或已失效的孤立目录，并回收磁盘空间。
@@ -20,23 +24,23 @@ import (
 //     分支，尽力执行 git branch -d 回收分支（不使用 -D，未合入分支不会被删除）。
 func (r *Runner) PurgeWorktree(ctx context.Context, root string, item WorktreeScanItem, allowDirty bool) error {
 	if r == nil {
-		return fmt.Errorf("git runner 不可用")
+		return errors.New(locale.T("coreGitRunnerUnavailable"))
 	}
 	if strings.TrimSpace(root) == "" {
-		return fmt.Errorf("仓库根目录为空")
+		return errors.New(locale.T("coreGitRepoRootEmpty"))
 	}
 	path := filepath.Clean(strings.TrimSpace(item.Path))
 	if path == "" || path == "." || !filepath.IsAbs(path) {
-		return fmt.Errorf("worktree 路径无效: %q", item.Path)
+		return errors.New(locale.T("coreGitWorktreePathInvalid", "path", strconv.Quote(item.Path)))
 	}
 
 	rootResolved, pathResolved := resolvePath(root), resolvePath(path)
 	sep := string(filepath.Separator)
 	if pathResolved == rootResolved {
-		return fmt.Errorf("拒绝删除主 worktree: %s", path)
+		return errors.New(locale.T("coreGitRefuseDeleteMainWorktree", "path", path))
 	}
 	if strings.HasPrefix(rootResolved+sep, pathResolved+sep) {
-		return fmt.Errorf("拒绝删除包含仓库根目录的路径: %s", path)
+		return errors.New(locale.T("coreGitRefuseDeleteParentOfRoot", "path", path))
 	}
 
 	orphan := item.Orphan
@@ -48,10 +52,10 @@ func (r *Runner) PurgeWorktree(ctx context.Context, root string, item WorktreeSc
 
 	if orphan {
 		if !underWorktreePurgeRoots(path) {
-			return fmt.Errorf("孤立目录 %s 不在受管 worktree 基目录内，拒绝删除", path)
+			return errors.New(locale.T("coreGitOrphanOutsideManagedRoot", "path", path))
 		}
 		if err := os.RemoveAll(path); err != nil {
-			return fmt.Errorf("删除孤立目录失败: %w", err)
+			return fmt.Errorf("%s: %w", locale.T("coreGitDeleteOrphanFailed"), err)
 		}
 	} else {
 		// 扫描与删除之间工作区可能又有改动，删除前用 git status 再确认一次。
@@ -60,7 +64,7 @@ func (r *Runner) PurgeWorktree(ctx context.Context, root string, item WorktreeSc
 			dirty = len(strings.TrimSpace(string(out))) > 0
 		}
 		if dirty && !allowDirty {
-			return fmt.Errorf("worktree %s 存在未提交改动，需要确认丢弃后才能删除", path)
+			return errors.New(locale.T("coreGitWorktreeDirtyConfirm", "path", path))
 		}
 		if err := r.WorktreeRemove(ctx, root, path, dirty); err != nil {
 			return err

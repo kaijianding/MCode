@@ -4,6 +4,7 @@ import (
 	"context"
 	"log"
 
+	"mcode/internal/locale"
 	"mcode/internal/remote"
 	"mcode/internal/remote/wire"
 	mcodeui "mcode/internal/ui"
@@ -55,7 +56,7 @@ func (s remoteAppUpdateService) Check(ctx context.Context) (wire.AppUpdateStatus
 func (s remoteAppUpdateService) Install(ctx context.Context) error {
 	status := s.client.LatestUpdate()
 	if !status.Available || !status.Installable {
-		return remote.ExtInvalidParams("没有可安装的更新")
+		return remote.ExtInvalidParams(locale.T("appNoInstallableUpdate"))
 	}
 	go func() {
 		if err := s.client.InstallUpdate(context.Background(), nil); err != nil {

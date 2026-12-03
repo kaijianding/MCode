@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 
+	"mcode/internal/locale"
 	"mcode/internal/remote/wire"
 )
 
@@ -17,7 +18,7 @@ const maxMessageMediaBytes = 32 << 20
 // variant 为空时按原图（full）读取；分块通过 nextOffset 递进，直到后端不再返回下一偏移。
 func (c *Client) ReadMessageMedia(ctx context.Context, threadID, messageID, mediaID, variant string) (string, []byte, error) {
 	if c.backend == nil {
-		return "", nil, errors.New("remote backend 不可用")
+		return "", nil, errors.New(locale.T("appRemoteBackendUnavailable"))
 	}
 	if variant == "" {
 		variant = wire.MediaVariantFull
@@ -46,10 +47,10 @@ func (c *Client) ReadMessageMedia(ctx context.Context, threadID, messageID, medi
 		if res.Base64 != "" {
 			chunk, err := base64.StdEncoding.DecodeString(res.Base64)
 			if err != nil {
-				return "", nil, fmt.Errorf("解码媒体分块失败: %w", err)
+				return "", nil, fmt.Errorf("%s: %w", locale.T("appDecodeMediaChunkFailed"), err)
 			}
 			if buf.Len()+len(chunk) > maxMessageMediaBytes {
-				return "", nil, fmt.Errorf("媒体内容超过 %d 字节上限", maxMessageMediaBytes)
+				return "", nil, errors.New(locale.T("appMediaExceedsLimit", "limit", maxMessageMediaBytes))
 			}
 			buf.Write(chunk)
 		}
@@ -63,7 +64,7 @@ func (c *Client) ReadMessageMedia(ctx context.Context, threadID, messageID, medi
 		}
 		// 偏移量未前进说明后端分块逻辑异常，直接报错避免死循环。
 		if *res.NextOffset <= current {
-			return "", nil, fmt.Errorf("媒体分块偏移未前进: %d -> %d", current, *res.NextOffset)
+			return "", nil, errors.New(locale.T("appMediaChunkOffsetStalled", "from", current, "to", *res.NextOffset))
 		}
 		next := *res.NextOffset
 		offset = &next

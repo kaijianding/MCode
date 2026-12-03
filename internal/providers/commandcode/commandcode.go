@@ -37,6 +37,7 @@ import (
 	"time"
 
 	"mcode/internal/harness"
+	"mcode/internal/locale"
 	"mcode/internal/procattr"
 	"mcode/internal/procutil"
 	"mcode/internal/providers/loginenv"
@@ -321,17 +322,17 @@ func (h *Harness) Run(ctx context.Context, turn harness.Turn, emit func(harness.
 	if turn.Mode != harness.ModeFullAccess {
 		dir, err := os.MkdirTemp("", "mcode-commandcode-")
 		if err != nil {
-			return fmt.Errorf("commandcode: 创建审批临时目录: %w", err)
+			return fmt.Errorf("%s: %w", locale.T("provCommandCodeCreateApprovalTempFailed"), err)
 		}
 		defer os.RemoveAll(dir)
 		modPath = filepath.Join(dir, approvalModFile)
 		if err := os.WriteFile(modPath, []byte(approvalMod), 0o644); err != nil {
-			return fmt.Errorf("commandcode: 写入审批 mod: %w", err)
+			return fmt.Errorf("%s: %w", locale.T("provCommandCodeWriteApprovalModFailed"), err)
 		}
 		gateState = newGate(filepath.Join(dir, "approvals"), turn, h.grantsFor(turn.SessionID))
 		gateState.grantsLock = &h.mu
 		if err := os.MkdirAll(gateState.dir, 0o700); err != nil {
-			return fmt.Errorf("commandcode: 创建审批目录: %w", err)
+			return fmt.Errorf("%s: %w", locale.T("provCommandCodeCreateApprovalDirFailed"), err)
 		}
 	}
 
@@ -342,11 +343,11 @@ func (h *Harness) Run(ctx context.Context, turn harness.Turn, emit func(harness.
 	if mcpEnabled {
 		dir, err := os.MkdirTemp("", "mcode-commandcode-mcp-")
 		if err != nil {
-			return fmt.Errorf("commandcode: 创建 MCP 桥临时目录: %w", err)
+			return fmt.Errorf("%s: %w", locale.T("provCommandCodeCreateMCPTempFailed"), err)
 		}
 		defer os.RemoveAll(dir)
 		if mcpModPath, err = installMCPBridge(dir); err != nil {
-			return fmt.Errorf("commandcode: 写入 MCP 桥: %w", err)
+			return fmt.Errorf("%s: %w", locale.T("provCommandCodeWriteMCPBridgeFailed"), err)
 		}
 	}
 
@@ -429,10 +430,10 @@ func (h *Harness) Run(ctx context.Context, turn harness.Turn, emit func(harness.
 	}()
 
 	if _, err := io.WriteString(stdin, promptText(turn)); err != nil {
-		return fmt.Errorf("commandcode: 写入 prompt: %w", err)
+		return fmt.Errorf("%s: %w", locale.T("provCommandCodeWritePromptFailed"), err)
 	}
 	if err := stdin.Close(); err != nil {
-		return fmt.Errorf("commandcode: 关闭 stdin: %w", err)
+		return fmt.Errorf("%s: %w", locale.T("provCommandCodeCloseStdinFailed"), err)
 	}
 
 	gateCtx, cancelGate := context.WithCancel(ctx)

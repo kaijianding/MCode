@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"mcode/internal/agentconf"
+	"mcode/internal/locale"
 	"mcode/internal/mcp"
 	"mcode/internal/remote"
 	"mcode/internal/remote/wire"
@@ -122,11 +123,11 @@ func mcpExtServerToWire(srv agentconf.MCPServer, disabled map[string]bool) wire.
 func mcpExtLockReason(srv agentconf.MCPServer) (bool, string) {
 	switch {
 	case srv.ReadOnly:
-		return true, "只读"
+		return true, locale.T("cmpReadOnly")
 	case srv.Untrusted:
-		return true, "待信任"
+		return true, locale.T("cmpMCPNeedsTrust")
 	case srv.Disabled:
-		return true, "全局已停用"
+		return true, locale.T("cmpMCPDisabledGlobally")
 	}
 	return false, ""
 }

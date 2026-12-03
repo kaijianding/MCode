@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 
+	"mcode/internal/locale"
 	mcodeui "mcode/internal/ui"
 )
 
@@ -14,7 +15,7 @@ var _ mcodeui.StewardClient = (*Client)(nil)
 // AnswerStewardDecision 回答总管决策卡。
 func (c *Client) AnswerStewardDecision(ctx context.Context, id, answer string) error {
 	if c == nil || c.backend == nil {
-		return errors.New("前台不可用")
+		return errors.New(locale.T("appFrontdeskUnavailable"))
 	}
 	return c.backend.AnswerStewardDecision(ctx, id, answer, "owner")
 }
@@ -113,7 +114,7 @@ func (c *Client) StewardIdentity() (name, avatar string) {
 func (c *Client) OpenStewardThread(ctx context.Context) (string, error) {
 	cfg, ok := c.loadConfig()
 	if !ok || !cfg.Orchestration.Steward.Enabled {
-		return "", errors.New("总管未启用，请先在设置 → 总管中启用")
+		return "", errors.New(locale.T("appStewardNotEnabled"))
 	}
 	projectID, err := ensureBuiltinProject(ctx, c.backend, cfg.Orchestration.Steward.ResolvedHomeDir(c.effectiveDataDir()), "总管")
 	if err != nil {
@@ -126,7 +127,7 @@ func (c *Client) OpenStewardThread(ctx context.Context) (string, error) {
 func (c *Client) ResetStewardThread(ctx context.Context) (string, error) {
 	cfg, ok := c.loadConfig()
 	if !ok || !cfg.Orchestration.Steward.Enabled {
-		return "", errors.New("总管未启用，请先在设置 → 总管中启用")
+		return "", errors.New(locale.T("appStewardNotEnabled"))
 	}
 	projectID, err := ensureBuiltinProject(ctx, c.backend, cfg.Orchestration.Steward.ResolvedHomeDir(c.effectiveDataDir()), "总管")
 	if err != nil {

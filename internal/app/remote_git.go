@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"mcode/internal/git"
+	"mcode/internal/locale"
 	"mcode/internal/remote"
 	"mcode/internal/remote/wire"
 	mcodeui "mcode/internal/ui"
@@ -121,7 +122,7 @@ func (s *remoteGitService) GitInit(ctx context.Context, threadID string) error {
 		return err
 	}
 	if thread.IsRunning {
-		return &wire.RPCError{Code: wire.ErrCodeOperationRejected, Message: "等待会话结束后再初始化 Git"}
+		return &wire.RPCError{Code: wire.ErrCodeOperationRejected, Message: locale.T("appWaitChatFinishBeforeGitInit")}
 	}
 	return s.client.GitInit(ctx, threadID)
 }
@@ -181,11 +182,11 @@ func (s *remoteGitService) GitPullRequestCreateURL(ctx context.Context, threadID
 		return "", "", "", err
 	}
 	if st.Branch == "" {
-		return "", "", "", errors.New("当前处于游离 HEAD，无法生成创建合并请求的链接")
+		return "", "", "", errors.New(locale.T("appDetachedHEADCannotBuildPRURL"))
 	}
 	target := mcodeui.GitPullRequestCreateURL(st.RemoteURL, st.Branch)
 	if target == "" {
-		return "", "", "", errors.New("没有识别到可用的远端仓库地址，无法生成创建合并请求的链接")
+		return "", "", "", errors.New(locale.T("appNoRemoteURLCannotBuildPRURL"))
 	}
 	return target, "", "", nil
 }

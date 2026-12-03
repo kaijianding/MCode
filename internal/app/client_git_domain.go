@@ -4,13 +4,13 @@ package app
 import (
 	"context"
 	"errors"
-	"fmt"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"mcode/internal/config"
 	"mcode/internal/git"
+	"mcode/internal/locale"
 	"mcode/internal/remote/wire"
 	"mcode/internal/swarm"
 	"mcode/internal/textgen"
@@ -20,7 +20,7 @@ import (
 // GitState 调用 backend.GitState 读取会话所在仓库的分支、worktree 与改动状态。
 func (c *Client) GitState(ctx context.Context, threadID string) (mcodeui.GitState, error) {
 	if c.backend == nil {
-		return mcodeui.GitState{}, errors.New("backend 不可用")
+		return mcodeui.GitState{}, errors.New(locale.T("appBackendUnavailable"))
 	}
 	st, err := c.backend.GitState(ctx, threadID)
 	if err != nil {
@@ -61,7 +61,7 @@ func (c *Client) GitState(ctx context.Context, threadID string) (mcodeui.GitStat
 // GitCheckout 调用 backend.GitCheckout 切换会话所在仓库的分支。
 func (c *Client) GitCheckout(ctx context.Context, threadID, branch string) error {
 	if c.backend == nil {
-		return errors.New("backend 不可用")
+		return errors.New(locale.T("appBackendUnavailable"))
 	}
 	return c.backend.GitCheckout(ctx, threadID, branch)
 }
@@ -69,7 +69,7 @@ func (c *Client) GitCheckout(ctx context.Context, threadID, branch string) error
 // GitSwitchWorktree 调用 backend.GitSwitchWorktree 把会话工作目录切换到指定 worktree。
 func (c *Client) GitSwitchWorktree(ctx context.Context, threadID, path string) error {
 	if c.backend == nil {
-		return errors.New("backend 不可用")
+		return errors.New(locale.T("appBackendUnavailable"))
 	}
 	return c.backend.GitSwitchWorktree(ctx, threadID, path)
 }
@@ -77,7 +77,7 @@ func (c *Client) GitSwitchWorktree(ctx context.Context, threadID, path string) e
 // GitCommit 调用 backend.GitCommit 暂存全部改动并提交。
 func (c *Client) GitCommit(ctx context.Context, threadID, message string) error {
 	if c.backend == nil {
-		return errors.New("backend 不可用")
+		return errors.New(locale.T("appBackendUnavailable"))
 	}
 	return c.backend.GitCommit(ctx, threadID, message)
 }
@@ -85,7 +85,7 @@ func (c *Client) GitCommit(ctx context.Context, threadID, message string) error 
 // GitChangedFiles 调用 backend.GitChangedFiles 列出会话工作目录的改动文件。
 func (c *Client) GitChangedFiles(ctx context.Context, threadID string) ([]mcodeui.GitChangedFile, error) {
 	if c.backend == nil {
-		return nil, errors.New("backend 不可用")
+		return nil, errors.New(locale.T("appBackendUnavailable"))
 	}
 	files, err := c.backend.GitChangedFiles(ctx, threadID)
 	if err != nil {
@@ -101,7 +101,7 @@ func (c *Client) GitChangedFiles(ctx context.Context, threadID string) ([]mcodeu
 // GitCommitSelected 调用 backend.GitCommitSelected 只提交勾选的路径。
 func (c *Client) GitCommitSelected(ctx context.Context, threadID string, paths []string, message string) error {
 	if c.backend == nil {
-		return errors.New("backend 不可用")
+		return errors.New(locale.T("appBackendUnavailable"))
 	}
 	return c.backend.GitCommitSelected(ctx, threadID, paths, message)
 }
@@ -109,7 +109,7 @@ func (c *Client) GitCommitSelected(ctx context.Context, threadID string, paths [
 // GitPush 调用 backend.GitPush 推送当前分支。
 func (c *Client) GitPush(ctx context.Context, threadID string) error {
 	if c.backend == nil {
-		return errors.New("backend 不可用")
+		return errors.New(locale.T("appBackendUnavailable"))
 	}
 	return c.backend.GitPush(ctx, threadID)
 }
@@ -117,11 +117,11 @@ func (c *Client) GitPush(ctx context.Context, threadID string) error {
 // GitCreateBranch 在会话工作目录创建并切换到新分支。
 func (c *Client) GitCreateBranch(ctx context.Context, threadID, name string) error {
 	if c.backend == nil {
-		return errors.New("backend 不可用")
+		return errors.New(locale.T("appBackendUnavailable"))
 	}
 	workDir, ok := c.ThreadWorkDir(threadID)
 	if !ok || workDir == "" {
-		return fmt.Errorf("会话 %s 没有工作目录", threadID)
+		return errors.New(locale.T("appThreadNoWorkDir", "threadID", threadID))
 	}
 	return c.gitRunner().CreateBranch(ctx, workDir, name)
 }
@@ -129,11 +129,11 @@ func (c *Client) GitCreateBranch(ctx context.Context, threadID, name string) err
 // GitInit 在会话工作目录初始化一个新的 Git 仓库。
 func (c *Client) GitInit(ctx context.Context, threadID string) error {
 	if c == nil || c.backend == nil {
-		return errors.New("backend 不可用")
+		return errors.New(locale.T("appBackendUnavailable"))
 	}
 	workDir, ok := c.ThreadWorkDir(threadID)
 	if !ok || strings.TrimSpace(workDir) == "" {
-		return fmt.Errorf("会话 %s 没有工作目录", threadID)
+		return errors.New(locale.T("appThreadNoWorkDir", "threadID", threadID))
 	}
 	return c.gitRunner().Init(ctx, workDir)
 }
@@ -141,7 +141,7 @@ func (c *Client) GitInit(ctx context.Context, threadID string) error {
 // GitFastForwardInto 把会话所在仓库的当前分支快进到 branch。
 func (c *Client) GitFastForwardInto(ctx context.Context, threadID, branch string) error {
 	if c.backend == nil {
-		return errors.New("backend 不可用")
+		return errors.New(locale.T("appBackendUnavailable"))
 	}
 	return c.backend.GitFastForwardInto(ctx, threadID, branch)
 }
@@ -149,7 +149,7 @@ func (c *Client) GitFastForwardInto(ctx context.Context, threadID, branch string
 // GitMergeFrom 把 branch 合并进会话所在仓库的当前分支。
 func (c *Client) GitMergeFrom(ctx context.Context, threadID, branch string) error {
 	if c.backend == nil {
-		return errors.New("backend 不可用")
+		return errors.New(locale.T("appBackendUnavailable"))
 	}
 	return c.backend.GitMergeFrom(ctx, threadID, branch)
 }
@@ -157,7 +157,7 @@ func (c *Client) GitMergeFrom(ctx context.Context, threadID, branch string) erro
 // GitFetch 调用 backend.GitFetch 抓取远程分支。
 func (c *Client) GitFetch(ctx context.Context, threadID string) error {
 	if c.backend == nil {
-		return errors.New("backend 不可用")
+		return errors.New(locale.T("appBackendUnavailable"))
 	}
 	return c.backend.GitFetch(ctx, threadID)
 }
@@ -165,7 +165,7 @@ func (c *Client) GitFetch(ctx context.Context, threadID string) error {
 // GitPull 调用 backend.GitPull 快进拉取当前分支。
 func (c *Client) GitPull(ctx context.Context, threadID string) error {
 	if c.backend == nil {
-		return errors.New("backend 不可用")
+		return errors.New(locale.T("appBackendUnavailable"))
 	}
 	return c.backend.GitPull(ctx, threadID)
 }
@@ -173,7 +173,7 @@ func (c *Client) GitPull(ctx context.Context, threadID string) error {
 // GitStash 调用 backend.GitStash 贮藏当前工作区改动。
 func (c *Client) GitStash(ctx context.Context, threadID string) error {
 	if c.backend == nil {
-		return errors.New("backend 不可用")
+		return errors.New(locale.T("appBackendUnavailable"))
 	}
 	return c.backend.GitStash(ctx, threadID)
 }
@@ -181,7 +181,7 @@ func (c *Client) GitStash(ctx context.Context, threadID string) error {
 // GitStashPop 调用 backend.GitStashPop 恢复最近一条贮藏。
 func (c *Client) GitStashPop(ctx context.Context, threadID string) error {
 	if c.backend == nil {
-		return errors.New("backend 不可用")
+		return errors.New(locale.T("appBackendUnavailable"))
 	}
 	return c.backend.GitStashPop(ctx, threadID)
 }
@@ -189,7 +189,7 @@ func (c *Client) GitStashPop(ctx context.Context, threadID string) error {
 // GenerateCommitMessage 为指定会话的工作区未提交改动生成提交信息；有已暂存改动时只按已暂存改动生成。
 func (c *Client) GenerateCommitMessage(ctx context.Context, threadID string) (string, error) {
 	if c.backend == nil {
-		return "", errors.New("backend 不可用")
+		return "", errors.New(locale.T("appBackendUnavailable"))
 	}
 
 	cfg, ok := c.loadConfig()
@@ -197,12 +197,12 @@ func (c *Client) GenerateCommitMessage(ctx context.Context, threadID string) (st
 		cfg = config.Defaults()
 	}
 	if !cfg.SourceControl.GenerateCommitMessageEnabled() {
-		return "", errors.New("未启用")
+		return "", errors.New(locale.T("appFeatureDisabled"))
 	}
 
 	workDir, ok := c.ThreadWorkDir(threadID)
 	if !ok || workDir == "" {
-		return "", fmt.Errorf("会话 %s 没有工作目录", threadID)
+		return "", errors.New(locale.T("appThreadNoWorkDir", "threadID", threadID))
 	}
 
 	diffStat := runGitDiffForCommit(ctx, workDir, "--stat")
@@ -225,7 +225,7 @@ func (c *Client) GenerateCommitMessage(ctx context.Context, threadID string) (st
 
 	cleaned := textgen.CleanCommitMessage(out)
 	if cleaned == "" {
-		return "", errors.New("生成提交信息为空")
+		return "", errors.New(locale.T("appEmptyCommitMessage"))
 	}
 	return cleaned, nil
 }
@@ -233,18 +233,18 @@ func (c *Client) GenerateCommitMessage(ctx context.Context, threadID string) (st
 // GeneratePRDescription 根据分支提交或未提交的改动生成 PR 描述。
 func (c *Client) GeneratePRDescription(ctx context.Context, threadID string) (string, error) {
 	if c.backend == nil {
-		return "", errors.New("backend 不可用")
+		return "", errors.New(locale.T("appBackendUnavailable"))
 	}
 	cfg, ok := c.loadConfig()
 	if !ok {
 		cfg = config.Defaults()
 	}
 	if !cfg.SourceControl.GenerateCommitMessageEnabled() {
-		return "", errors.New("未启用")
+		return "", errors.New(locale.T("appFeatureDisabled"))
 	}
 	workDir, ok := c.ThreadWorkDir(threadID)
 	if !ok || workDir == "" {
-		return "", fmt.Errorf("会话 %s 没有工作目录", threadID)
+		return "", errors.New(locale.T("appThreadNoWorkDir", "threadID", threadID))
 	}
 	commits, stat, patch, err := gitPRChanges(ctx, workDir)
 	if err != nil {
@@ -260,7 +260,7 @@ func (c *Client) GeneratePRDescription(ctx context.Context, threadID string) (st
 	}
 	cleaned := textgen.CleanCommitMessage(out)
 	if cleaned == "" {
-		return "", errors.New("生成 PR 描述为空")
+		return "", errors.New(locale.T("appEmptyPRDescription"))
 	}
 	return cleaned, nil
 }
@@ -268,7 +268,7 @@ func (c *Client) GeneratePRDescription(ctx context.Context, threadID string) (st
 // MoveToWorktree 将指定会话迁移至独立的 Git worktree 分支。
 func (c *Client) MoveToWorktree(ctx context.Context, threadID, branch string, transferFiles bool) error {
 	if c.backend == nil {
-		return errors.New("backend 不可用")
+		return errors.New(locale.T("appBackendUnavailable"))
 	}
 	_, err := c.backend.WorktreeMoveExecute(ctx, wire.ThreadsWorktreeExecuteParams{
 		ThreadID:      threadID,
@@ -322,7 +322,7 @@ func (c *Client) ScanWorktrees(ctx context.Context) ([]mcodeui.WorktreeInfo, err
 // 同一仓库的主目录与附属 worktree 共享相同的 git common dir，按共享 git 目录去重并只保留第一个根。
 func (c *Client) worktreeRepoRoots(ctx context.Context) ([]string, error) {
 	if c.backend == nil {
-		return nil, errors.New("backend 不可用")
+		return nil, errors.New(locale.T("appBackendUnavailable"))
 	}
 	res, err := c.backend.ListProjects(ctx)
 	if err != nil {
@@ -375,7 +375,7 @@ func (c *Client) worktreeInUseFunc() func(string) bool {
 // CleanSafeWorktrees 清理已合并且安全的空闲 Git worktree。
 func (c *Client) CleanSafeWorktrees(ctx context.Context) (int, error) {
 	if c.backend == nil {
-		return 0, errors.New("backend 不可用")
+		return 0, errors.New(locale.T("appBackendUnavailable"))
 	}
 	roots, err := c.worktreeRepoRoots(ctx)
 	if err != nil {
@@ -402,7 +402,7 @@ func (c *Client) TriggerAutoMerge(ctx context.Context, leadThreadID string) erro
 	p := c.swarmPipeline
 	c.kanbanMu.Unlock()
 	if m == nil || p == nil {
-		return errors.New("编排自动合并流水线不可用")
+		return errors.New(locale.T("appSwarmAutoMergeUnavailable"))
 	}
 
 	dir, _ := c.ThreadWorkDir(leadThreadID)
@@ -414,7 +414,7 @@ func (c *Client) TriggerAutoMerge(ctx context.Context, leadThreadID string) erro
 	}
 	batches := swarm.BatchesFromState(m.State(leadThreadID), dir, projectID)
 	if len(batches) == 0 {
-		return errors.New("没有可合并的子代理改动")
+		return errors.New(locale.T("appNoBeeChangesToMerge"))
 	}
 	return p.Trigger(ctx, batches)
 }

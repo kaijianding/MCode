@@ -3,9 +3,12 @@ package credits
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
+
+	"mcode/internal/locale"
 )
 
 // deepSeekDefaultBaseURL 是 DeepSeek API 的 baseURL。
@@ -31,7 +34,7 @@ type deepSeekBalanceInfo struct {
 func readDeepSeek(ctx context.Context, opts Options) (Credits, error) {
 	key := strings.TrimSpace(opts.APIKey)
 	if key == "" {
-		return Credits{}, fmt.Errorf("%w: deepseek 需要 API key", ErrMissingKey)
+		return Credits{}, fmt.Errorf("%w: %s", ErrMissingKey, locale.T("provCreditsDeepSeekMissingKey"))
 	}
 	url := opts.baseURL(deepSeekDefaultBaseURL) + "/user/balance"
 	status, body, err := getJSON(ctx, opts.client(), url, key)
@@ -40,9 +43,9 @@ func readDeepSeek(ctx context.Context, opts Options) (Credits, error) {
 	}
 	switch {
 	case status == 401 || status == 403:
-		return Credits{}, fmt.Errorf("deepseek: 余额接口拒绝了 API key（HTTP %d）", status)
+		return Credits{}, errors.New(locale.T("provCreditsDeepSeekKeyRejected", "status", status))
 	case status != 200:
-		return Credits{}, fmt.Errorf("deepseek: 余额接口返回 HTTP %d", status)
+		return Credits{}, errors.New(locale.T("provCreditsDeepSeekHTTPStatus", "status", status))
 	}
 	return parseDeepSeekBalance(body, opts.now())
 }
@@ -52,19 +55,19 @@ func readDeepSeek(ctx context.Context, opts Options) (Credits, error) {
 // 多条时优先取 USD、其次 CNY，都没有才退回第一条。is_available 缺失时按可用处理。
 func parseDeepSeekBalance(raw []byte, now time.Time) (Credits, error) {
 	if len(raw) == 0 {
-		return Credits{}, fmt.Errorf("deepseek: 解析余额: 响应为空")
+		return Credits{}, errors.New(locale.T("provCreditsDeepSeekEmptyResponse"))
 	}
 	var resp deepSeekBalanceResponse
 	if err := json.Unmarshal(raw, &resp); err != nil {
-		return Credits{}, fmt.Errorf("deepseek: 解析余额: %w", err)
+		return Credits{}, fmt.Errorf("%s: %w", locale.T("provCreditsDeepSeekParseFailed"), err)
 	}
 	info, ok := pickDeepSeekBalance(resp.BalanceInfos)
 	if !ok {
-		return Credits{}, fmt.Errorf("deepseek: 解析余额: 响应缺少 balance_infos")
+		return Credits{}, errors.New(locale.T("provCreditsDeepSeekMissingBalanceInfos"))
 	}
 	total := parseFloatRaw(info.TotalBalance)
 	if total == nil {
-		return Credits{}, fmt.Errorf("deepseek: 解析余额: total_balance 非法")
+		return Credits{}, errors.New(locale.T("provCreditsDeepSeekInvalidTotalBalance"))
 	}
 	usable := true
 	if resp.IsAvailable != nil {

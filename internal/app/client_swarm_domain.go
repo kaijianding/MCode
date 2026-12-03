@@ -12,6 +12,7 @@ import (
 
 	"mcode/internal/config"
 	"mcode/internal/harness"
+	"mcode/internal/locale"
 	"mcode/internal/swarm"
 	mcodeui "mcode/internal/ui"
 )
@@ -302,7 +303,7 @@ func (c *Client) SetSwarmEnabled(ctx context.Context, threadID string, enabled b
 	m := c.swarm
 	c.kanbanMu.Unlock()
 	if m == nil {
-		return mcodeui.SwarmState{}, errors.New("编排服务不可用")
+		return mcodeui.SwarmState{}, errors.New(locale.T("appSwarmServiceUnavailable"))
 	}
 
 	leadID := threadID
@@ -359,7 +360,7 @@ func (c *Client) SetSwarmPlansOnly(ctx context.Context, threadID string, plansOn
 	m := c.swarm
 	c.kanbanMu.Unlock()
 	if m == nil {
-		return mcodeui.SwarmState{}, errors.New("编排服务不可用")
+		return mcodeui.SwarmState{}, errors.New(locale.T("appSwarmServiceUnavailable"))
 	}
 
 	leadID := threadID
@@ -380,7 +381,7 @@ func (c *Client) StopSwarmBee(ctx context.Context, leadThreadID, beeThreadID str
 	m := c.swarm
 	c.kanbanMu.Unlock()
 	if m == nil {
-		return errors.New("编排服务不可用")
+		return errors.New(locale.T("appSwarmServiceUnavailable"))
 	}
 	if err := m.StopBee(ctx, leadThreadID, beeThreadID); err != nil {
 		return err
@@ -394,7 +395,7 @@ func (c *Client) StopAllSwarmBees(ctx context.Context, leadThreadID string) erro
 	m := c.swarm
 	c.kanbanMu.Unlock()
 	if m == nil {
-		return errors.New("编排服务不可用")
+		return errors.New(locale.T("appSwarmServiceUnavailable"))
 	}
 	if err := m.StopAll(ctx, leadThreadID); err != nil {
 		return err
@@ -408,7 +409,7 @@ func (c *Client) ClearFinishedSwarmBees(ctx context.Context, leadThreadID string
 	m := c.swarm
 	c.kanbanMu.Unlock()
 	if m == nil {
-		return errors.New("编排服务不可用")
+		return errors.New(locale.T("appSwarmServiceUnavailable"))
 	}
 	if err := m.ClearFinished(ctx, leadThreadID); err != nil {
 		return err
@@ -589,10 +590,10 @@ func (c *Client) forwardBeeQuestion(ctx context.Context, leadThreadID, beeThread
 	m := c.swarm
 	c.kanbanMu.Unlock()
 	if m == nil {
-		return errors.New("编排服务不可用")
+		return errors.New(locale.T("appSwarmServiceUnavailable"))
 	}
 	if owner, ok := m.BeeOwner(beeThreadID); !ok || owner != leadThreadID {
-		return errors.New("子线程不属于该会话")
+		return errors.New(locale.T("appSubthreadNotInChat"))
 	}
 
 	approvals, err := c.Approvals(ctx, beeThreadID)
@@ -607,7 +608,7 @@ func (c *Client) forwardBeeQuestion(ctx context.Context, leadThreadID, beeThread
 		}
 	}
 	if target == nil {
-		return errors.New("提问已结束")
+		return errors.New(locale.T("appQuestionEnded"))
 	}
 
 	questions := make([]swarm.ForwardQuestion, 0, len(target.Questions))
@@ -653,7 +654,7 @@ func (c *Client) FinalizeDesignBee(ctx context.Context, leadThreadID, beeThreadI
 	m := c.swarm
 	c.kanbanMu.Unlock()
 	if m == nil {
-		return errors.New("编排服务不可用")
+		return errors.New(locale.T("appSwarmServiceUnavailable"))
 	}
 	return m.FinalizeDesignBee(ctx, leadThreadID, beeThreadID, choices, note)
 }
@@ -664,7 +665,7 @@ func (c *Client) SwarmMergeDiff(ctx context.Context, leadThreadID, beeThreadID s
 	m := c.swarm
 	c.kanbanMu.Unlock()
 	if m == nil {
-		return mcodeui.ThreadDiff{}, errors.New("编排服务不可用")
+		return mcodeui.ThreadDiff{}, errors.New(locale.T("appSwarmServiceUnavailable"))
 	}
 	patch, err := m.MergeDiff(ctx, leadThreadID, beeThreadID)
 	if err != nil {
@@ -691,7 +692,7 @@ func (c *Client) ApproveSwarmMerge(ctx context.Context, leadThreadID, beeThreadI
 	m := c.swarm
 	c.kanbanMu.Unlock()
 	if m == nil {
-		return errors.New("编排服务不可用")
+		return errors.New(locale.T("appSwarmServiceUnavailable"))
 	}
 	if _, err := m.ApproveMerge(ctx, leadThreadID, beeThreadID); err != nil {
 		return err
@@ -705,7 +706,7 @@ func (c *Client) DiscardSwarmMerge(ctx context.Context, leadThreadID, beeThreadI
 	m := c.swarm
 	c.kanbanMu.Unlock()
 	if m == nil {
-		return errors.New("编排服务不可用")
+		return errors.New(locale.T("appSwarmServiceUnavailable"))
 	}
 	if err := m.DiscardMerge(ctx, leadThreadID, beeThreadID); err != nil {
 		return err
@@ -735,7 +736,7 @@ func (c *Client) WatchSwarm(onChange func(leadThreadID string)) (stop func()) {
 func (c *Client) SwarmPairs(ctx context.Context) ([]mcodeui.SwarmPair, error) {
 	dir := c.effectiveDataDir()
 	if dir == "" {
-		return nil, errors.New("dataDir 未初始化")
+		return nil, errors.New(locale.T("appDataDirNotInitialized"))
 	}
 	cfg, err := config.Load(dir)
 	if err != nil {
@@ -750,7 +751,7 @@ func (c *Client) SwarmPairs(ctx context.Context) ([]mcodeui.SwarmPair, error) {
 func (c *Client) AddSwarmPair(ctx context.Context, p mcodeui.SwarmPair) (mcodeui.SwarmPair, error) {
 	dir := c.effectiveDataDir()
 	if dir == "" {
-		return mcodeui.SwarmPair{}, errors.New("dataDir 未初始化")
+		return mcodeui.SwarmPair{}, errors.New(locale.T("appDataDirNotInitialized"))
 	}
 	var added mcodeui.SwarmPair
 	err := config.Update(dir, func(latest *config.Config) error {
@@ -767,7 +768,7 @@ func (c *Client) AddSwarmPair(ctx context.Context, p mcodeui.SwarmPair) (mcodeui
 func (c *Client) UpdateSwarmPair(ctx context.Context, p mcodeui.SwarmPair) error {
 	dir := c.effectiveDataDir()
 	if dir == "" {
-		return errors.New("dataDir 未初始化")
+		return errors.New(locale.T("appDataDirNotInitialized"))
 	}
 	return config.Update(dir, func(latest *config.Config) error {
 		if !latest.Orchestration.UpdatePair(p) {
@@ -781,7 +782,7 @@ func (c *Client) UpdateSwarmPair(ctx context.Context, p mcodeui.SwarmPair) error
 func (c *Client) RemoveSwarmPair(ctx context.Context, id string) error {
 	dir := c.effectiveDataDir()
 	if dir == "" {
-		return errors.New("dataDir 未初始化")
+		return errors.New(locale.T("appDataDirNotInitialized"))
 	}
 	return config.Update(dir, func(latest *config.Config) error {
 		if !latest.Orchestration.RemovePair(id) {

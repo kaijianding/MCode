@@ -3,20 +3,19 @@ package remote
 import (
 	"testing"
 
-	"github.com/egoist/mygo/i18n"
-
 	"mcode/internal/harness"
+	"mcode/internal/locale"
 	"mcode/internal/remote/wire"
 )
 
 func TestSessionAlertsEnglishAndZhHans(t *testing.T) {
 	t.Cleanup(func() {
-		i18n.SetLocaleFunc(func() string { return "zh-Hans" })
+		locale.SetLocaleFunc(func() string { return "zh-Hans" })
 	})
 
 	runCheck := func(localeTag, wantDoneTitle, wantPlanTitle string) {
 		t.Helper()
-		i18n.SetLocaleFunc(func() string { return localeTag })
+		locale.SetLocaleFunc(func() string { return localeTag })
 
 		d := NewSessionAlertDetector()
 		threadID := "thread-locale"

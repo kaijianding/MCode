@@ -4,12 +4,13 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"os/exec"
 	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"mcode/internal/locale"
 )
 
 // ReviewMaxTextBytes 是每侧完整文本的上限，超过后不返回任何一侧的正文。
@@ -112,13 +113,13 @@ func (r *Runner) ReviewFiles(ctx context.Context, root, base, head string, untra
 		fields := strings.Fields(string(parts[i]))
 		i++
 		if len(fields) != 5 || i >= len(parts) {
-			return nil, fmt.Errorf("无效的 Git 审阅元数据")
+			return nil, errors.New(locale.T("coreGitInvalidReviewMeta"))
 		}
 		f := ReviewBlobFile{Path: string(parts[i]), OldHash: fields[2], NewHash: fields[3], Status: fields[4][:1]}
 		i++
 		if f.Status == "R" || f.Status == "C" {
 			if i >= len(parts) {
-				return nil, fmt.Errorf("缺少重命名目标")
+				return nil, errors.New(locale.T("coreGitMissingRenameTarget"))
 			}
 			f.OrigPath = f.Path
 			f.Path = string(parts[i])
@@ -138,7 +139,7 @@ func (r *Runner) ReviewFiles(ctx context.Context, root, base, head string, untra
 			f.Status = "M"
 		}
 		if f.Status != "M" && f.Status != "A" && f.Status != "D" && f.Status != "R" && f.Status != "?" {
-			return nil, fmt.Errorf("不支持的 Git 审阅状态 %s", f.Status)
+			return nil, errors.New(locale.T("coreGitUnsupportedReviewStatus", "status", f.Status))
 		}
 		stat := numstat[f.Path]
 		f.Binary, f.Additions, f.Deletions = stat.Binary, max(stat.Additions, 0), max(stat.Deletions, 0)

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"mcode/internal/config"
+	"mcode/internal/locale"
 	"mcode/internal/remote"
 	"mcode/internal/remote/tailnet"
 	mcodeui "mcode/internal/ui"
@@ -86,7 +87,7 @@ func (s *RemoteService) runTailscale(ctx context.Context, opts tailnet.Options, 
 		case <-ctx.Done():
 			return
 		case <-time.After(prevWait):
-			s.failTailscale(ctx, tailnet.StateFailed, "上一个 Tailscale 节点仍未退出，请稍后重试")
+			s.failTailscale(ctx, tailnet.StateFailed, locale.T("appTailscalePrevNodeStopping"))
 			return
 		}
 	}
@@ -114,7 +115,7 @@ func (s *RemoteService) runTailscale(ctx context.Context, opts tailnet.Options, 
 	}
 	if st.FQDN == "" {
 		// 没有 FQDN 就无法拼出 https 地址与 AllowedHosts，入口无法服务。
-		s.failTailscale(ctx, tailnet.StateFailed, "tailnet 状态缺少 FQDN")
+		s.failTailscale(ctx, tailnet.StateFailed, locale.T("appTailscaleMissingFQDN"))
 		return
 	}
 	ln, err := mgr.Listener()
@@ -451,7 +452,7 @@ func (s *RemoteService) ResetTailscale(ctx context.Context) error {
 	if err := teardown(ctx); err != nil {
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 			// 节点还没停下来，此时删目录会与 tsnet 收尾冲突，留给用户稍后重试。
-			return fmt.Errorf("tailscale 节点尚未停止，请稍后重试: %w", err)
+			return fmt.Errorf("%s: %w", locale.T("appTailscaleNotStopped"), err)
 		}
 	}
 	if s.dataDir == "" {

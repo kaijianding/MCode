@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"os"
 	"strings"
+
+	"mcode/internal/locale"
 )
 
 // mcpConfigFileMode 是临时 MCP 配置文件的权限：文件里有 MCP 的 Bearer 令牌，只允许当前用户读写。
@@ -51,7 +53,7 @@ func externalizeMCPConfig(args []string) ([]string, func(), error) {
 func writeMCPConfigFile(data string) (string, error) {
 	file, err := os.CreateTemp("", "mcode-copilot-mcp-*.json")
 	if err != nil {
-		return "", fmt.Errorf("copilot: 创建 MCP 配置临时文件: %w", err)
+		return "", fmt.Errorf("%s: %w", locale.T("provCopilotCreateMCPTempFailed"), err)
 	}
 	name := file.Name()
 	// CreateTemp 建出的文件本来就是 0600，这里显式设定以免依赖实现细节。
@@ -59,11 +61,11 @@ func writeMCPConfigFile(data string) (string, error) {
 	if _, err := file.WriteString(data); err != nil {
 		_ = file.Close()
 		_ = os.Remove(name)
-		return "", fmt.Errorf("copilot: 写入 MCP 配置临时文件: %w", err)
+		return "", fmt.Errorf("%s: %w", locale.T("provCopilotWriteMCPTempFailed"), err)
 	}
 	if err := file.Close(); err != nil {
 		_ = os.Remove(name)
-		return "", fmt.Errorf("copilot: 写入 MCP 配置临时文件: %w", err)
+		return "", fmt.Errorf("%s: %w", locale.T("provCopilotWriteMCPTempFailed"), err)
 	}
 	return name, nil
 }

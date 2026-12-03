@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"mcode/internal/locale"
 )
 
 const (
@@ -92,7 +94,7 @@ type TraceAffinity struct {
 func ReadTrace(ctx context.Context, baseURL, apiKey string, after int64, wait bool) (TraceSnapshot, error) {
 	origin := strings.TrimSuffix(strings.TrimRight(strings.TrimSpace(baseURL), "/"), "/v1")
 	if origin == "" {
-		return TraceSnapshot{}, errors.New("magpie: 未配置端点地址")
+		return TraceSnapshot{}, errors.New(locale.T("provMagpieNoEndpoint"))
 	}
 	target := origin + "/v1/magpie/trace?after=" + strconv.FormatInt(after, 10)
 	if wait {
@@ -100,7 +102,7 @@ func ReadTrace(ctx context.Context, baseURL, apiKey string, after int64, wait bo
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	if err != nil {
-		return TraceSnapshot{}, fmt.Errorf("magpie: 创建 trace 请求失败: %w", err)
+		return TraceSnapshot{}, fmt.Errorf("%s: %w", locale.T("provMagpieBuildTraceReqFailed"), err)
 	}
 	req.Header.Set("Accept", "application/json")
 	if key := strings.TrimSpace(apiKey); key != "" {
@@ -108,22 +110,22 @@ func ReadTrace(ctx context.Context, baseURL, apiKey string, after int64, wait bo
 	}
 	resp, err := traceHTTPClient.Do(req)
 	if err != nil {
-		return TraceSnapshot{}, fmt.Errorf("magpie: 请求 trace 失败: %w", err)
+		return TraceSnapshot{}, fmt.Errorf("%s: %w", locale.T("provMagpieTraceReqFailed"), err)
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return TraceSnapshot{}, fmt.Errorf("magpie: 读取 trace 响应失败: %w", err)
+		return TraceSnapshot{}, fmt.Errorf("%s: %w", locale.T("provMagpieTraceReadFailed"), err)
 	}
 	switch {
 	case resp.StatusCode == http.StatusForbidden:
 		return TraceSnapshot{}, fmt.Errorf("%w: %d %s", ErrTraceForbidden, resp.StatusCode, snippet(body))
 	case resp.StatusCode < 200 || resp.StatusCode >= 300:
-		return TraceSnapshot{}, fmt.Errorf("magpie: trace 返回 %d: %s", resp.StatusCode, snippet(body))
+		return TraceSnapshot{}, errors.New(locale.T("provMagpieTraceHTTPStatus", "status", resp.StatusCode, "body", snippet(body)))
 	}
 	var snapshot TraceSnapshot
 	if err := json.Unmarshal(body, &snapshot); err != nil {
-		return TraceSnapshot{}, fmt.Errorf("magpie: 解析 trace 响应失败: %w", err)
+		return TraceSnapshot{}, fmt.Errorf("%s: %w", locale.T("provMagpieTraceParseFailed"), err)
 	}
 	return snapshot, nil
 }

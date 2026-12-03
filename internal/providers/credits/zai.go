@@ -3,10 +3,13 @@ package credits
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"strings"
 	"time"
+
+	"mcode/internal/locale"
 )
 
 // zaiQuotaURL 是 Coding Plan 额度端点，在 monitor 路径下，
@@ -18,7 +21,7 @@ const zaiQuotaURL = "https://api.z.ai/api/monitor/usage/quota/limit"
 func zaiPlanWindows(ctx context.Context, opts Options) ([]Window, error) {
 	key := strings.TrimSpace(opts.APIKey)
 	if key == "" {
-		return nil, fmt.Errorf("%w: zai 需要 API key", ErrMissingKey)
+		return nil, fmt.Errorf("%w: %s", ErrMissingKey, locale.T("provCreditsZaiMissingKey"))
 	}
 	url := zaiQuotaURL
 	// z.ai 的额度端点在 monitor 路径下（与 Coding Plan 的 API 根不同主机路径），
@@ -32,9 +35,9 @@ func zaiPlanWindows(ctx context.Context, opts Options) ([]Window, error) {
 	}
 	switch {
 	case status == 401 || status == 403:
-		return nil, fmt.Errorf("zai: 额度接口拒绝了 API key（HTTP %d）", status)
+		return nil, errors.New(locale.T("provCreditsZaiKeyRejected", "status", status))
 	case status != 200:
-		return nil, fmt.Errorf("zai: 额度接口返回 HTTP %d", status)
+		return nil, errors.New(locale.T("provCreditsZaiHTTPStatus", "status", status))
 	}
 	return parseZaiWindows(body)
 }
@@ -45,11 +48,11 @@ func zaiPlanWindows(ctx context.Context, opts Options) ([]Window, error) {
 // percentage 缺失时用 currentValue/usage 计算，最终夹到 0–100。
 func parseZaiWindows(raw []byte) ([]Window, error) {
 	if len(raw) == 0 {
-		return nil, fmt.Errorf("zai: 解析额度: 响应为空")
+		return nil, errors.New(locale.T("provCreditsZaiEmptyResponse"))
 	}
 	var root map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &root); err != nil {
-		return nil, fmt.Errorf("zai: 解析额度: %w", err)
+		return nil, fmt.Errorf("%s: %w", locale.T("provCreditsZaiParseFailed"), err)
 	}
 	ok := false
 	if code := jsonFloat(root, "code"); code != nil && int(*code) == 200 {
@@ -59,11 +62,11 @@ func parseZaiWindows(raw []byte) ([]Window, error) {
 		ok = true
 	}
 	if !ok {
-		return nil, fmt.Errorf("zai: 额度接口返回错误响应")
+		return nil, errors.New(locale.T("provCreditsZaiErrorResponse"))
 	}
 	data := jsonRawObject(root["data"])
 	if data == nil {
-		return nil, fmt.Errorf("zai: 解析额度: 响应缺少 data")
+		return nil, errors.New(locale.T("provCreditsZaiMissingData"))
 	}
 
 	// limits 是数组，先解成元素列表。
@@ -72,7 +75,7 @@ func parseZaiWindows(raw []byte) ([]Window, error) {
 	}
 	var entries []map[string]json.RawMessage
 	if err := json.Unmarshal(data["limits"], &entries); err != nil {
-		return nil, fmt.Errorf("zai: 解析额度: %w", err)
+		return nil, fmt.Errorf("%s: %w", locale.T("provCreditsZaiParseFailed"), err)
 	}
 
 	var windows []Window

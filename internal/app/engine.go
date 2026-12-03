@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"mcode/internal/apisource"
 	"mcode/internal/config"
 	"mcode/internal/harness"
+	"mcode/internal/locale"
 	"mcode/internal/magpieinject"
 	"mcode/internal/providers/magpie"
 	providermcode "mcode/internal/providers/mcode"
@@ -65,7 +67,7 @@ func newSourceEngineHarness(kind harness.Kind, cfg config.Config, secrets config
 		store := mcodeCurrentSecrets(secrets)
 		currentSource, ok := findAPISource(apisource.Resolve(current, store), kind)
 		if !ok {
-			return fmt.Errorf("来源 %s 未启用或已删除", kind)
+			return errors.New(locale.T("appSourceDisabledOrDeleted", "kind", string(kind)))
 		}
 		if !currentSource.Magpie {
 			if currentSource.Protocol == apisource.ProtocolAnthropic {
@@ -133,7 +135,7 @@ func resolveSourceClient(ctx context.Context, kind harness.Kind, cfg config.Conf
 	store := mcodeCurrentSecrets(secrets)
 	source, ok := findAPISource(apisource.Resolve(current, store), kind)
 	if !ok {
-		return nil, "", fmt.Errorf("来源 %s 未启用或已删除", kind)
+		return nil, "", errors.New(locale.T("appSourceDisabledOrDeleted", "kind", string(kind)))
 	}
 	modelID := strings.TrimSpace(model)
 	if modelID == "" || strings.EqualFold(modelID, "default") {
@@ -146,7 +148,7 @@ func resolveSourceClient(ctx context.Context, kind harness.Kind, cfg config.Conf
 				models, err = magpie.FetchModels(ctx, source.BaseURL, key)
 				cancel()
 				if err != nil {
-					return nil, "", fmt.Errorf("来源 %s 获取模型目录失败：%w", kind, err)
+					return nil, "", fmt.Errorf("%s：%w", locale.T("appSourceFetchModelsFailed", "kind", string(kind)), err)
 				}
 			}
 			for _, candidate := range models {
@@ -166,7 +168,7 @@ func resolveSourceClient(ctx context.Context, kind harness.Kind, cfg config.Conf
 		}
 	}
 	if modelID == "" {
-		return nil, "", fmt.Errorf("来源 %s 未配置默认模型", kind)
+		return nil, "", errors.New(locale.T("appSourceNoDefaultModel", "kind", string(kind)))
 	}
 	key := source.APIKey(store)
 	if source.Magpie {

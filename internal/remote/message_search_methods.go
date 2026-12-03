@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"mcode/internal/locale"
 	"mcode/internal/remote/wire"
 )
 
@@ -37,7 +38,7 @@ func messageSearchHandleSearch(ctx context.Context, d *Dispatcher, c Conn, param
 	}
 	query := strings.TrimSpace(p.Query)
 	if query == "" {
-		return nil, ExtInvalidParams("query 不能为空")
+		return nil, ExtInvalidParams(locale.T("rpcSearchQueryRequired"))
 	}
 	limit := messageSearchDefaultLimit
 	if p.Limit != nil {

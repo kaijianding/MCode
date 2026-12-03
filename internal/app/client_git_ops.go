@@ -2,15 +2,17 @@ package app
 
 import (
 	"context"
-	"fmt"
+	"errors"
+
 	"mcode/internal/git"
+	"mcode/internal/locale"
 )
 
 func (c *Client) GitPullWith(ctx context.Context, threadID string, strategy string) error {
 	switch strategy {
 	case "", "ff-only", "rebase", "merge":
 	default:
-		return fmt.Errorf("无效的拉取策略：%s", strategy)
+		return errors.New(locale.T("appInvalidPullStrategy", "strategy", strategy))
 	}
 	runner, root, err := c.gitStashTarget(ctx, threadID)
 	if err != nil {

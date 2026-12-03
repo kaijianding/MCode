@@ -9,6 +9,7 @@ import (
 	"math/rand"
 	"time"
 
+	"mcode/internal/locale"
 	"mcode/internal/providers/agy/quota"
 )
 
@@ -239,10 +240,10 @@ func (m *Manager) refreshQuota(ctx context.Context, acc Account, spawn bool) (er
 	defer cancel()
 	id := acc.ID
 	if id == SystemAccountID && !systemLoginAvailable(ctx, m.opts.HostHome) {
-		return m.handleRefreshFailure(id, fmt.Errorf("agy 宿主未登录: %w", fs.ErrNotExist), false), false
+		return m.handleRefreshFailure(id, fmt.Errorf("%s: %w", locale.T("provAgyHostNotLoggedIn"), fs.ErrNotExist), false), false
 	}
 	if id != SystemAccountID && !isolatedLoginAvailable(ctx, m.accountHomeDir(id)) {
-		return m.handleRefreshFailure(id, fmt.Errorf("登录凭据缺失，请重新登录: %w", ErrQuotaAuth), true), false
+		return m.handleRefreshFailure(id, fmt.Errorf("%s: %w", locale.T("provAgyCredentialsMissing"), ErrQuotaAuth), true), false
 	}
 
 	_, env, args, err := m.buildRuntimeEnv(id)
@@ -257,7 +258,7 @@ func (m *Manager) refreshQuota(ctx context.Context, acc Account, spawn bool) (er
 		}
 		if errors.Is(err, ErrQuotaAuth) {
 			if id == SystemAccountID {
-				return m.handleRefreshFailure(id, fmt.Errorf("agy 宿主未登录 (%w): %w", fs.ErrNotExist, err), false), false
+				return m.handleRefreshFailure(id, fmt.Errorf("%s (%w): %w", locale.T("provAgyHostNotLoggedIn"), fs.ErrNotExist, err), false), false
 			}
 			return m.handleRefreshFailure(id, err, true), false
 		}

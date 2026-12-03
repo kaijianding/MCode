@@ -16,6 +16,7 @@ import (
 	"mcode/internal/apisource"
 	"mcode/internal/config"
 	"mcode/internal/harness"
+	"mcode/internal/locale"
 	"mcode/internal/providers/magpie"
 	"mcode/internal/remote"
 	mcodeui "mcode/internal/ui"
@@ -28,7 +29,7 @@ func customEndpointBaseURL(raw string) (string, error) {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") ||
 		u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
-		return "", errors.New("BaseURL 必须为不含账号密码、查询参数或片段的 http 或 https 地址")
+		return "", errors.New(locale.T("appBaseURLInvalid"))
 	}
 	return strings.TrimRight(u.String(), "/"), nil
 }
@@ -43,7 +44,7 @@ func normalizePersonaWebURL(raw string) (string, error) {
 	u, err := url.Parse(trimmed)
 	if err != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") ||
 		u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
-		return "", errors.New("web 管理地址必须是 http(s)://主机:端口")
+		return "", errors.New(locale.T("appWebAdminURLInvalid"))
 	}
 	return strings.TrimRight(u.String(), "/"), nil
 }
@@ -168,7 +169,7 @@ func (c *Client) SaveCustomEndpoint(ctx context.Context, ep mcodeui.CustomEndpoi
 		if personasJSON != "" {
 			// 手动列表每轮运行前都要能直接解析，现在不拦住以后只会静默失效。
 			if _, err := magpie.ParsePersonasJSON(personasJSON); err != nil {
-				return mcodeui.CustomEndpoint{}, fmt.Errorf("人设列表解析失败：%w", err)
+				return mcodeui.CustomEndpoint{}, fmt.Errorf("%s：%w", locale.T("appPersonaListParseFailed"), err)
 			}
 		}
 		personaRules = ep.PersonaRules
@@ -198,7 +199,7 @@ func (c *Client) SaveCustomEndpoint(ctx context.Context, ep mcodeui.CustomEndpoi
 	var oldKey string
 	if trimmedKey != "" {
 		if c.secrets == nil {
-			return mcodeui.CustomEndpoint{}, errors.New("凭据存储不可用，无法保存 API Key")
+			return mcodeui.CustomEndpoint{}, errors.New(locale.T("appSecretStoreUnavailableSaveKey"))
 		}
 		oldKey, err = c.secrets.Get(account)
 		if err != nil && !errors.Is(err, config.ErrSecretNotFound) {
@@ -333,7 +334,7 @@ func (c *Client) DeleteCustomEndpoint(ctx context.Context, id string) error {
 
 	cleanID := strings.TrimSpace(id)
 	if cleanID == "" {
-		return errors.New("端点 ID 不能为空")
+		return errors.New(locale.T("appEndpointIDRequired"))
 	}
 
 	cfg, err := config.Load(c.dataDir)
@@ -351,7 +352,7 @@ func (c *Client) DeleteCustomEndpoint(ctx context.Context, id string) error {
 		}
 	}
 	if idx == -1 {
-		return fmt.Errorf("自定义端点 %q 不存在", cleanID)
+		return errors.New(locale.T("appCustomEndpointNotFound", "id", fmt.Sprintf("%q", cleanID)))
 	}
 
 	account := config.CustomEndpointSecretAccount(cleanID)
@@ -572,9 +573,9 @@ func (c *Client) TestCustomEndpoint(ctx context.Context, ep mcodeui.CustomEndpoi
 	latency := time.Since(start)
 
 	if err != nil {
-		msg := fmt.Sprintf("网络请求失败：%v", err)
+		msg := locale.T("appNetworkRequestFailed", "err", err.Error())
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(testCtx.Err(), context.DeadlineExceeded) || strings.Contains(err.Error(), "context deadline exceeded") {
-			msg = "请求超时"
+			msg = locale.T("appRequestTimeout")
 		}
 		return mcodeui.CustomEndpointTestResult{
 			OK:      false,
@@ -587,11 +588,11 @@ func (c *Client) TestCustomEndpoint(ctx context.Context, ep mcodeui.CustomEndpoi
 	body, readErr := io.ReadAll(io.LimitReader(resp.Body, (1<<20)+1))
 	latency = time.Since(start)
 	if readErr != nil || len(body) > 1<<20 {
-		msg := "读取响应失败"
+		msg := locale.T("appReadResponseFailed")
 		if errors.Is(testCtx.Err(), context.DeadlineExceeded) {
-			msg = "请求超时"
+			msg = locale.T("appRequestTimeout")
 		} else if len(body) > 1<<20 {
-			msg = "响应超过 1 MiB"
+			msg = locale.T("appResponseTooLarge1MiB")
 		}
 		return mcodeui.CustomEndpointTestResult{
 			StatusCode: resp.StatusCode, Latency: latency, Message: msg,
@@ -607,7 +608,7 @@ func (c *Client) TestCustomEndpoint(ctx context.Context, ep mcodeui.CustomEndpoi
 		var models []string
 		if err := json.Unmarshal(body, &parsed); err != nil || parsed.Data == nil {
 			return mcodeui.CustomEndpointTestResult{
-				StatusCode: resp.StatusCode, Latency: latency, Message: "响应不是有效的 OpenAI 模型列表",
+				StatusCode: resp.StatusCode, Latency: latency, Message: locale.T("appInvalidOpenAIModelsResponse"),
 			}, nil
 		}
 		for _, item := range *parsed.Data {
@@ -618,7 +619,7 @@ func (c *Client) TestCustomEndpoint(ctx context.Context, ep mcodeui.CustomEndpoi
 		return mcodeui.CustomEndpointTestResult{
 			OK:         true,
 			StatusCode: resp.StatusCode,
-			Message:    fmt.Sprintf("连接成功，可用模型 %d 个", len(models)),
+			Message:    locale.T("appConnectionSucceededModelsCount", "count", len(models)),
 			Models:     models,
 			Latency:    latency,
 		}, nil
@@ -626,7 +627,7 @@ func (c *Client) TestCustomEndpoint(ctx context.Context, ep mcodeui.CustomEndpoi
 
 	bodyStr := strings.TrimSpace(string(body))
 	if key != "" {
-		bodyStr = strings.ReplaceAll(bodyStr, key, "[已隐藏]")
+		bodyStr = strings.ReplaceAll(bodyStr, key, locale.T("appRedacted"))
 	}
 	if len(bodyStr) > 200 {
 		bodyStr = bodyStr[:200]

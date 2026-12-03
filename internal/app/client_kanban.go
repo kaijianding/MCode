@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"mcode/internal/kanban"
+	"mcode/internal/locale"
 	"mcode/internal/store"
 	mcodeui "mcode/internal/ui"
 )
@@ -35,7 +36,7 @@ func (c *Client) KanbanBoard(ctx context.Context, projectID string) (mcodeui.Kan
 	k := c.kanban
 	c.kanbanMu.Unlock()
 	if k == nil {
-		return mcodeui.KanbanBoard{}, wrapConflictErr(errors.New("看板服务不可用"))
+		return mcodeui.KanbanBoard{}, wrapConflictErr(errors.New(locale.T("appKanbanServiceUnavailable")))
 	}
 	board, err := k.Board(ctx)
 	if err != nil {
@@ -50,7 +51,7 @@ func (c *Client) CreateTask(ctx context.Context, projectID, title, notes string)
 	k := c.kanban
 	c.kanbanMu.Unlock()
 	if k == nil {
-		return mcodeui.KanbanTask{}, wrapConflictErr(errors.New("看板服务不可用"))
+		return mcodeui.KanbanTask{}, wrapConflictErr(errors.New(locale.T("appKanbanServiceUnavailable")))
 	}
 	var notesPtr *string
 	if notes != "" {
@@ -73,7 +74,7 @@ func (c *Client) MoveTask(ctx context.Context, taskID, status string, revision i
 	k := c.kanban
 	c.kanbanMu.Unlock()
 	if k == nil {
-		return mcodeui.KanbanTask{}, wrapConflictErr(errors.New("看板服务不可用"))
+		return mcodeui.KanbanTask{}, wrapConflictErr(errors.New(locale.T("appKanbanServiceUnavailable")))
 	}
 	task, err := k.MoveTask(ctx, taskID, kanban.TaskStatus(status), revision)
 	if err != nil {
@@ -88,7 +89,7 @@ func (c *Client) UpdateTask(ctx context.Context, taskID string, title, notes *st
 	k := c.kanban
 	c.kanbanMu.Unlock()
 	if k == nil {
-		return mcodeui.KanbanTask{}, wrapConflictErr(errors.New("看板服务不可用"))
+		return mcodeui.KanbanTask{}, wrapConflictErr(errors.New(locale.T("appKanbanServiceUnavailable")))
 	}
 	if title == nil && notes == nil || title != nil && strings.TrimSpace(*title) == "" {
 		return mcodeui.KanbanTask{}, wrapConflictErr(kanban.ErrInvalidTransition)
@@ -106,7 +107,7 @@ func (c *Client) DeleteTask(ctx context.Context, taskID string, revision int) er
 	k := c.kanban
 	c.kanbanMu.Unlock()
 	if k == nil {
-		return wrapConflictErr(errors.New("看板服务不可用"))
+		return wrapConflictErr(errors.New(locale.T("appKanbanServiceUnavailable")))
 	}
 	if err := k.DeleteTask(ctx, taskID, revision); err != nil {
 		return wrapConflictErr(err)
@@ -120,7 +121,7 @@ func (c *Client) NudgeTask(ctx context.Context, taskID string, revision int) (mc
 	k := c.kanban
 	c.kanbanMu.Unlock()
 	if k == nil {
-		return mcodeui.KanbanTask{}, wrapConflictErr(errors.New("看板服务不可用"))
+		return mcodeui.KanbanTask{}, wrapConflictErr(errors.New(locale.T("appKanbanServiceUnavailable")))
 	}
 	task, err := k.RescueTask(ctx, taskID, kanban.RescueActionNudge, revision)
 	if err != nil {
@@ -135,7 +136,7 @@ func (c *Client) StartTask(ctx context.Context, taskID string, revision int) (mc
 	k := c.kanban
 	c.kanbanMu.Unlock()
 	if k == nil {
-		return mcodeui.KanbanTask{}, wrapConflictErr(errors.New("看板服务不可用"))
+		return mcodeui.KanbanTask{}, wrapConflictErr(errors.New(locale.T("appKanbanServiceUnavailable")))
 	}
 	task, err := k.StartTask(ctx, taskID, revision)
 	if err != nil {
@@ -150,7 +151,7 @@ func (c *Client) ReviewTask(ctx context.Context, taskID, decision, feedback stri
 	k := c.kanban
 	c.kanbanMu.Unlock()
 	if k == nil {
-		return mcodeui.KanbanTask{}, wrapConflictErr(errors.New("看板服务不可用"))
+		return mcodeui.KanbanTask{}, wrapConflictErr(errors.New(locale.T("appKanbanServiceUnavailable")))
 	}
 	task, err := k.ReviewTask(ctx, taskID, kanban.ReviewDecision(decision), feedback, revision)
 	if err != nil {
@@ -213,7 +214,7 @@ func (c *Client) CreateGoal(ctx context.Context, projectID, prompt string) (mcod
 	k := c.kanban
 	c.kanbanMu.Unlock()
 	if k == nil {
-		return mcodeui.KanbanGoal{}, wrapConflictErr(errors.New("看板服务不可用"))
+		return mcodeui.KanbanGoal{}, wrapConflictErr(errors.New(locale.T("appKanbanServiceUnavailable")))
 	}
 	goal, err := k.CreateGoal(ctx, projectID, prompt)
 	if err != nil {
@@ -228,7 +229,7 @@ func (c *Client) StartGoal(ctx context.Context, goalID string, revision int) (mc
 	k := c.kanban
 	c.kanbanMu.Unlock()
 	if k == nil {
-		return mcodeui.KanbanGoal{}, wrapConflictErr(errors.New("看板服务不可用"))
+		return mcodeui.KanbanGoal{}, wrapConflictErr(errors.New(locale.T("appKanbanServiceUnavailable")))
 	}
 	goal, err := k.StartGoal(ctx, goalID, revision)
 	if err != nil {
@@ -243,7 +244,7 @@ func (c *Client) PauseGoal(ctx context.Context, goalID string, revision int) (mc
 	k := c.kanban
 	c.kanbanMu.Unlock()
 	if k == nil {
-		return mcodeui.KanbanGoal{}, wrapConflictErr(errors.New("看板服务不可用"))
+		return mcodeui.KanbanGoal{}, wrapConflictErr(errors.New(locale.T("appKanbanServiceUnavailable")))
 	}
 	goal, err := k.PauseGoal(ctx, goalID, revision)
 	if err != nil {
@@ -258,7 +259,7 @@ func (c *Client) CancelGoal(ctx context.Context, goalID string, revision int) (m
 	k := c.kanban
 	c.kanbanMu.Unlock()
 	if k == nil {
-		return mcodeui.KanbanGoal{}, wrapConflictErr(errors.New("看板服务不可用"))
+		return mcodeui.KanbanGoal{}, wrapConflictErr(errors.New(locale.T("appKanbanServiceUnavailable")))
 	}
 	goal, err := k.CancelGoal(ctx, goalID, revision)
 	if err != nil {
@@ -273,7 +274,7 @@ func (c *Client) ReplanGoal(ctx context.Context, goalID, feedback string, revisi
 	k := c.kanban
 	c.kanbanMu.Unlock()
 	if k == nil {
-		return mcodeui.KanbanGoal{}, wrapConflictErr(errors.New("看板服务不可用"))
+		return mcodeui.KanbanGoal{}, wrapConflictErr(errors.New(locale.T("appKanbanServiceUnavailable")))
 	}
 	goal, err := k.ReplanGoal(ctx, goalID, feedback, revision)
 	if err != nil {

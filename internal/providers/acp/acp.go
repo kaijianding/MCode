@@ -27,6 +27,7 @@ import (
 
 	"mcode/internal/agent/tools"
 	"mcode/internal/harness"
+	"mcode/internal/locale"
 	"mcode/internal/procattr"
 	"mcode/internal/procutil"
 	"mcode/internal/providers/loginenv"
@@ -948,7 +949,7 @@ func (h *Harness) runRound(ctx context.Context, turn harness.Turn, emit func(har
 				}
 				prompt := p.ToolCall.Title
 				if prompt == "" {
-					prompt = "请选择"
+					prompt = locale.T("provAcpChoose")
 				}
 				req := harness.ApprovalRequest{Kind: harness.RequestKindQuestion, ToolName: "ask_question", ToolID: p.ToolCall.ToolCallID, Summary: p.ToolCall.Title,
 					Questions: []harness.Question{{ID: p.ToolCall.ToolCallID, Prompt: prompt}}}
@@ -1044,7 +1045,7 @@ func (h *Harness) runRound(ctx context.Context, turn harness.Turn, emit func(har
 				if planExit {
 					// 计划正文随计划类请求带给前端（planCompleted 事件）。
 					approveReq.Kind = harness.RequestKindPlan
-					approveReq.Summary = "执行计划"
+					approveReq.Summary = locale.T("provAcpExecutePlan")
 					approveReq.Plan = DroidPlanMarkdown(input)
 				}
 				if !isCommandCall && !planExit {
@@ -1705,7 +1706,7 @@ func (h *Harness) runRound(ctx context.Context, turn harness.Turn, emit func(har
 			return ctx.Err()
 		}
 		if turn.SessionID != "" && strings.Contains(err.Error(), "Failed to read session") {
-			return fmt.Errorf("原会话 %s 的数据已不存在（所属账号可能已删除），请新开会话", turn.SessionID)
+			return errors.New(locale.T("provAcpSessionDataMissing", "sessionId", turn.SessionID))
 		}
 		tail := strings.TrimSpace(stderrBuf.String())
 		if tail != "" {
@@ -2189,7 +2190,7 @@ func (h *Harness) runRound(ctx context.Context, turn harness.Turn, emit func(har
 							Type:    harness.EventToolEnd,
 							ToolID:  id,
 							IsError: true,
-							Output:  "工具调用已被权限策略拦截，正在换用其他方式继续",
+							Output:  locale.T("provAcpToolPolicyBlocked"),
 						})
 					}
 				}
@@ -2248,7 +2249,7 @@ func (h *Harness) runRound(ctx context.Context, turn harness.Turn, emit func(har
 	for _, id := range ids {
 		event := harness.Event{Type: harness.EventToolEnd, ToolID: id, IsError: interrupted}
 		if interrupted {
-			event.Output = "本轮中断，工具未完成"
+			event.Output = locale.T("provAcpTurnInterruptedToolIncomplete")
 		}
 		_ = harness.Emit(emit, event)
 	}

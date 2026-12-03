@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"mcode/internal/locale"
 )
 
 // ChangedFile 表示工作区里一个可供勾选提交的改动文件。
@@ -62,11 +64,11 @@ func changedFileStatus(entry StatusEntry) string {
 func (r *Runner) CommitSelected(ctx context.Context, root string, paths []string, message string) error {
 	message = strings.TrimSpace(message)
 	if message == "" {
-		return errors.New("提交信息不能为空")
+		return errors.New(locale.T("coreGitCommitMsgEmpty"))
 	}
 	paths = normalizePaths(paths)
 	if len(paths) == 0 {
-		return errors.New("提交路径不能为空")
+		return errors.New(locale.T("coreGitCommitPathsEmpty"))
 	}
 
 	var addPaths []string
@@ -91,7 +93,7 @@ func (r *Runner) CommitSelected(ctx context.Context, root string, paths []string
 	}
 	if len(addPaths) > 0 {
 		if err := r.StageFiles(ctx, root, addPaths); err != nil {
-			return fmt.Errorf("暂存所选路径: %w", err)
+			return fmt.Errorf("%s: %w", locale.T("coreGitStageSelectedPaths"), err)
 		}
 	}
 	args := append([]string{"commit", "--only", "-m", message, "--"}, paths...)

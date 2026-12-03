@@ -3,11 +3,11 @@ package remote
 import (
 	"context"
 	"errors"
-	"fmt"
 	"path/filepath"
 	"strings"
 
 	"mcode/internal/git"
+	"mcode/internal/locale"
 	"mcode/internal/store"
 )
 
@@ -45,14 +45,14 @@ func (b *MemoryBackend) gitThreadContext(threadID string) (*git.Runner, string, 
 	b.mu.Unlock()
 
 	if runner == nil {
-		return nil, "", errors.New("未启用 git")
+		return nil, "", errors.New(locale.T("rpcGitNotEnabled"))
 	}
 	if !exists {
 		return nil, "", store.ErrNotFound
 	}
 	workDir, ok := b.ThreadWorkDir(threadID)
 	if !ok || workDir == "" {
-		return nil, "", fmt.Errorf("会话 %s 没有工作目录", threadID)
+		return nil, "", errors.New(locale.T("rpcThreadNoWorkDir", "threadID", threadID))
 	}
 	return runner, workDir, nil
 }
@@ -208,7 +208,7 @@ func (b *MemoryBackend) GitCheckout(ctx context.Context, threadID, branch string
 		return store.ErrNotFound
 	}
 	if td.summary.IsRunning || td.runTurnID != "" || td.runCancel != nil {
-		return errors.New("会话运行中，无法切换分支")
+		return errors.New(locale.T("rpcThreadRunningNoSwitchBranch"))
 	}
 	return runner.Checkout(ctx, root, branch)
 }
@@ -267,7 +267,7 @@ func (b *MemoryBackend) setThreadWorkDir(ctx context.Context, threadID, dir stri
 		return err
 	}
 	if strings.TrimSpace(dir) == "" {
-		return errors.New("worktree 路径为空")
+		return errors.New(locale.T("rpcWorktreePathEmpty"))
 	}
 	dir = filepath.Clean(dir)
 
@@ -283,7 +283,7 @@ func (b *MemoryBackend) setThreadWorkDir(ctx context.Context, threadID, dir stri
 		}
 	}
 	if !found {
-		return fmt.Errorf("%s 不是当前仓库的 worktree", dir)
+		return errors.New(locale.T("rpcNotRepoWorktree", "dir", dir))
 	}
 
 	b.mu.Lock()
@@ -294,7 +294,7 @@ func (b *MemoryBackend) setThreadWorkDir(ctx context.Context, threadID, dir stri
 	}
 	if td.summary.IsRunning || td.runTurnID != "" || td.runCancel != nil {
 		b.mu.Unlock()
-		return errors.New("会话运行中，无法切换 worktree")
+		return errors.New(locale.T("rpcThreadRunningNoSwitchWorktree"))
 	}
 	// 路径没变时不动目录、不清 session，否则切到同一 worktree 会把 provider 会话无谓丢掉。
 	// 用会话的当前实际工作目录比较：workDir 为空时等于项目根目录。

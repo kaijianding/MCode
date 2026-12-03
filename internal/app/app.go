@@ -29,6 +29,7 @@ import (
 	"mcode/internal/harness"
 	"mcode/internal/harness/policy"
 	"mcode/internal/kanban"
+	"mcode/internal/locale"
 	"mcode/internal/localmem"
 	"mcode/internal/magpiecfg"
 	"mcode/internal/mcp"
@@ -529,7 +530,7 @@ func Open(opts Options) (*App, error) {
 			}
 			config.ApplyEnv(&cfg, os.LookupEnv)
 			if !cfg.SourceControl.GenerateCommitMessageEnabled() {
-				return "", fmt.Errorf("未启用")
+				return "", errors.New(locale.T("appFeatureDisabled"))
 			}
 			provider, model, effort := textgenModelSelection(cfg)
 			prompt := textgen.CommitMessagePrompt("", diff, cfg.SourceControl.CommitInstructions)
@@ -540,7 +541,7 @@ func Open(opts Options) (*App, error) {
 			}
 			cleaned := textgen.CleanCommitMessage(out)
 			if cleaned == "" {
-				return "", fmt.Errorf("生成提交信息为空")
+				return "", errors.New(locale.T("appEmptyCommitMessage"))
 			}
 			return cleaned, nil
 		}
@@ -670,7 +671,7 @@ func Open(opts Options) (*App, error) {
 		// 撤销会还原工作区文件：同一工作区还有子代理在跑（包括共享工作区模式直接在主工作区工作的 bee）时
 		// 拒绝撤销，避免撤销与自动合并回来的改动互相覆盖。
 		backend.SetRevertBusyCheck(func(_ string, root string) string {
-			const busyReason = "这个工作区还有子代理在运行，改动会合并回来，等它们结束再撤销"
+			busyReason := locale.T("appRevertBusySubagents")
 			for leadID, bees := range swarmMgr.RunningBees() {
 				if workDir, ok := backend.ThreadWorkDir(leadID); ok && workDir != "" && dirWithinRoot(workDir, root) {
 					return busyReason

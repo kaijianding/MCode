@@ -2,11 +2,13 @@ package git
 
 import (
 	"context"
-	"fmt"
+	"errors"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"mcode/internal/locale"
 )
 
 type OpKind string
@@ -59,8 +61,8 @@ func (r *Runner) OpState(ctx context.Context, root string) (OpState, error) {
 			state.Total, _ = strconv.Atoi(read(rebaseDir + "/last"))
 		}
 		state.Onto = r.opRef(ctx, root, read(rebaseDir+"/onto"))
-		state.OursLabel = "上游 " + state.Onto
-		state.TheirsLabel = "你的提交"
+		state.OursLabel = locale.T("coreGitOpUpstream", "onto", state.Onto)
+		state.TheirsLabel = locale.T("coreGitOpYourCommits")
 	case exists("MERGE_HEAD"):
 		state.Kind = OpMerge
 		state.Onto = r.opRef(ctx, root, strings.SplitN(read("MERGE_HEAD"), "\n", 2)[0])
@@ -114,7 +116,7 @@ func (r *Runner) opCommit(ctx context.Context, root, rev string) string {
 }
 func validOpArg(s string) error {
 	if s == "" || strings.HasPrefix(s, "-") {
-		return fmt.Errorf("无效的 Git 引用：%q", s)
+		return errors.New(locale.T("coreGitInvalidRef", "ref", strconv.Quote(s)))
 	}
 	return nil
 }
@@ -146,7 +148,7 @@ func (r *Runner) Reset(ctx context.Context, root, rev, mode string) error {
 	switch mode {
 	case "soft", "mixed", "hard":
 	default:
-		return fmt.Errorf("无效的重置模式：%q", mode)
+		return errors.New(locale.T("coreGitInvalidResetMode", "mode", strconv.Quote(mode)))
 	}
 	_, err := r.run(ctx, root, nil, "reset", "--"+mode, rev, "--")
 	return err
@@ -157,13 +159,13 @@ func (r *Runner) opAction(ctx context.Context, root, action string) error {
 		return err
 	}
 	if state.Kind == "" {
-		return fmt.Errorf("没有进行中的操作")
+		return errors.New(locale.T("coreGitNoOpInProgress"))
 	}
 	if action == "continue" && len(state.Conflicts) > 0 {
-		return fmt.Errorf("还有 %d 个文件有冲突", len(state.Conflicts))
+		return errors.New(locale.T("coreGitOpConflictsRemaining", "count", len(state.Conflicts)))
 	}
 	if action == "skip" && state.Kind == OpMerge {
-		return fmt.Errorf("合并操作不能跳过")
+		return errors.New(locale.T("coreGitMergeCannotSkip"))
 	}
 	_, err = r.run(ctx, root, opEnv, string(state.Kind), "--"+action)
 	return err

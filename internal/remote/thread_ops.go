@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"mcode/internal/agentconf"
+	"mcode/internal/locale"
 	"mcode/internal/openartifact"
 	"mcode/internal/remote/wire"
 )
@@ -365,7 +366,7 @@ func appendOpenArtifactCommand(cmds []wire.RemoteCommand, guidance string) []wir
 	}
 	return append(cmds, wire.RemoteCommand{
 		Name:          "open-artifact",
-		Detail:        "创建交付物",
+		Detail:        locale.T("rpcOpenArtifactCommandDetail"),
 		IsBuiltIn:     false,
 		Kind:          "command",
 		ArtifactTypes: items,
@@ -568,7 +569,7 @@ func ThreadCommandsFromOps(ctx context.Context, ops ThreadOpsBackend, p wire.Thr
 	// 技能停用状态与设置页同源：数据目录由后端提供（可选接口），Home 取当前用户目录。
 	skills, scanErr := scanCommandSkills(ops, projectDir)
 	if scanErr != nil {
-		errMsg := "命令列表加载失败，已显示内置命令"
+		errMsg := locale.T("rpcCommandsLoadFailed")
 		return wire.ThreadsCommandsResult{
 			Commands: baseCmds,
 			Recent:   []string{},
@@ -915,10 +916,10 @@ func (d *Dispatcher) handleThreadsQueueInterruptAndSend(ctx context.Context, par
 
 func mapBulkBackendErr(err error, replyErr func(int, string) *wire.Response, replyWithBackendErr func(error) *wire.Response) *wire.Response {
 	if errors.Is(err, ErrBulkUndoExpired) {
-		return replyErr(wire.InvalidParams, "批量操作撤销已超时")
+		return replyErr(wire.InvalidParams, locale.T("rpcBulkUndoExpired"))
 	}
 	if errors.Is(err, ErrBulkUndoNotFound) {
-		return replyErr(wire.InvalidParams, "批量操作撤销记录不存在或项目不匹配")
+		return replyErr(wire.InvalidParams, locale.T("rpcBulkUndoNotFound"))
 	}
 	return replyWithBackendErr(err)
 }

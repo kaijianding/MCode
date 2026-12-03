@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"mcode/internal/config"
+	"mcode/internal/locale"
 	"mcode/internal/remote"
 	mcodeui "mcode/internal/ui"
 	"mcode/internal/webassets"
@@ -180,12 +181,12 @@ func (s *RemoteService) TLSStatus() mcodeui.RemoteTLSStatus {
 func (s *RemoteService) IssueTLSCertificate(ctx context.Context) (mcodeui.RemoteTLSStatus, error) {
 	cfg := s.loadRemoteConfig()
 	if strings.TrimSpace(cfg.TLSDomain) == "" {
-		return s.TLSStatus(), errors.New("请先填写域名")
+		return s.TLSStatus(), errors.New(locale.T("appTLSDomainRequired"))
 	}
 
 	token, _ := config.NewSecretStore("mcode").Get("cloudflare_api_token")
 	if strings.TrimSpace(token) == "" {
-		return s.TLSStatus(), errors.New("请先保存 Cloudflare API Token")
+		return s.TLSStatus(), errors.New(locale.T("appTLSCloudflareTokenRequired"))
 	}
 
 	hosts := []string{"localhost", "127.0.0.1"}

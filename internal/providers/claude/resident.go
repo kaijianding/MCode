@@ -39,6 +39,7 @@ import (
 	"time"
 
 	"mcode/internal/harness"
+	"mcode/internal/locale"
 	"mcode/internal/procattr"
 	"mcode/internal/procutil"
 	"mcode/internal/providers/loginenv"
@@ -282,19 +283,19 @@ func (h *Harness) HasUnsolicitedOutput(threadID string) bool {
 // StopBackgroundTask 请求停止指定常驻进程中的后台任务。
 func (h *Harness) StopBackgroundTask(ctx context.Context, threadID, taskID string) error {
 	if threadID == "" || taskID == "" {
-		return errors.New("线程 ID 和后台任务 ID 不能为空")
+		return errors.New(locale.T("provClaudeStopTaskMissingIDs"))
 	}
 	h.mu.Lock()
 	p := h.residents[threadID]
 	if p == nil {
 		h.mu.Unlock()
-		return errors.New("后台任务所在的 claude 进程已退出")
+		return errors.New(locale.T("provClaudeTaskProcessExited"))
 	}
 	p.mu.Lock()
 	if p.dead {
 		p.mu.Unlock()
 		h.mu.Unlock()
-		return errors.New("后台任务所在的 claude 进程已退出")
+		return errors.New(locale.T("provClaudeTaskProcessExited"))
 	}
 	id := fmt.Sprintf("mcode-stop_task-%d", controlSeq.Add(1))
 	waiter := make(chan controlResult, 1)
@@ -310,7 +311,7 @@ func (h *Harness) StopBackgroundTask(ctx context.Context, threadID, taskID strin
 		p.mu.Unlock()
 	}()
 	if err := p.sendControlWithID(id, "stop_task", map[string]any{"task_id": taskID}); err != nil {
-		return fmt.Errorf("发送停止后台任务请求: %w", err)
+		return fmt.Errorf("%s: %w", locale.T("provClaudeStopTaskSendFailed"), err)
 	}
 	timer := time.NewTimer(stopTaskTimeout)
 	defer timer.Stop()
@@ -319,13 +320,13 @@ func (h *Harness) StopBackgroundTask(ctx context.Context, threadID, taskID strin
 		if result.success {
 			return nil
 		}
-		return fmt.Errorf("停止后台任务失败: %s", result.reason)
+		return errors.New(locale.T("provClaudeStopTaskFailed", "reason", result.reason))
 	case <-p.exited:
-		return errors.New("后台任务所在的 claude 进程已退出")
+		return errors.New(locale.T("provClaudeTaskProcessExited"))
 	case <-ctx.Done():
 		return ctx.Err()
 	case <-timer.C:
-		return errors.New("等待停止后台任务应答超时")
+		return errors.New(locale.T("provClaudeStopTaskTimeout"))
 	}
 }
 

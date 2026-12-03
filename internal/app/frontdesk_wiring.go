@@ -5,7 +5,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log"
 	"net/http"
 	"os"
@@ -16,6 +15,7 @@ import (
 	"mcode/internal/config"
 	"mcode/internal/frontdesk"
 	"mcode/internal/kanban"
+	"mcode/internal/locale"
 	"mcode/internal/remote"
 	"mcode/internal/store"
 	"mcode/internal/textgen"
@@ -23,7 +23,7 @@ import (
 
 func ensureBuiltinProject(ctx context.Context, backend *remote.MemoryBackend, dir, name string) (string, error) {
 	if backend == nil {
-		return "", errors.New("会话后端未接入")
+		return "", errors.New(locale.T("appSessionBackendNotWired"))
 	}
 	abs, err := filepath.Abs(dir)
 	if err != nil {
@@ -143,7 +143,7 @@ func (a *App) notifyFrontdesk(dataDir, title, body, thread string) error {
 		return nil
 	}
 	if fn == nil {
-		return errors.New("桌面通知未接入")
+		return errors.New(locale.T("appDesktopNotifyNotWired"))
 	}
 	return err
 }
@@ -232,7 +232,7 @@ func frontdeskResultHandler(a *App, dataDir string) func(context.Context, store.
 				return
 			}
 			kind = "steward_result"
-			text = fmt.Sprintf("没能完成「%s」：%s", task.Title, result.Summary)
+			text = locale.T("tlStewardTaskFailed", "title", task.Title, "summary", result.Summary)
 			push = true
 		case kanban.ResultNeedsDecision:
 			decision, err := a.store.GetStewardDecision(ctx, meta.DecisionID)

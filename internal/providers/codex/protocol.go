@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"mcode/internal/harness"
+	"mcode/internal/locale"
 )
 
 // JSONRPCMessage 表示通用的 JSON-RPC 2.0 报文。
@@ -324,7 +325,7 @@ func (h *ProtocolHandler) HandleNotification(msg *JSONRPCMessage, emit func(harn
 				h.finishPendingTools(toolEndReasonFailed, emit)
 				_ = harness.Emit(emit, harness.Event{
 					Type: harness.EventError, ErrKind: harness.ErrKindRateLimited,
-					Err: "上游限流（429），已停止等待重试：" + errMsg,
+					Err: locale.T("provCodexRateLimitedStoppedRetry", "err", errMsg),
 				})
 				if h.interrupt != nil {
 					h.interrupt()
@@ -632,7 +633,7 @@ func (h *ProtocolHandler) handleItemCompleted(params json.RawMessage, emit func(
 	case "contextCompaction":
 		_ = harness.Emit(emit, harness.Event{
 			Type: harness.EventText,
-			Text: "上下文已压缩",
+			Text: locale.T("provCodexContextCompacted"),
 		})
 
 	case "commandExecution":
@@ -1036,8 +1037,8 @@ func (h *ProtocolHandler) handleTurnFailed(params json.RawMessage, emit func(har
 }
 
 const (
-	toolEndReasonFailed      = "失败"
-	toolEndReasonInterrupted = "已中断"
+	toolEndReasonFailed      = "failed"
+	toolEndReasonInterrupted = "interrupted"
 )
 
 // finishPendingTools 为已发出 EventToolStart 但还没等到 item/completed 的工具补发一条失败收尾事件。
@@ -1055,7 +1056,10 @@ func (h *ProtocolHandler) finishPendingTools(reason string, emit func(harness.Ev
 	}
 	h.mu.Unlock()
 
-	output := fmt.Sprintf("本轮%s，工具未完成", reason)
+	output := locale.T("provCodexTurnFailedToolIncomplete")
+	if reason == toolEndReasonInterrupted {
+		output = locale.T("provCodexTurnInterruptedToolIncomplete")
+	}
 	for _, id := range pending {
 		_ = harness.Emit(emit, harness.Event{
 			Type:    harness.EventToolEnd,
@@ -1480,14 +1484,14 @@ func userInputAnswers(questions []rawUserInputQuestion, answers map[string][]str
 // requestUserInputSummary 用第一道题的正文做摘要，多题时补上题数。
 func requestUserInputSummary(questions []rawUserInputQuestion) string {
 	if len(questions) == 0 {
-		return "请求补充信息"
+		return locale.T("provCodexRequestMoreInfo")
 	}
 	summary := questions[0].Question
 	if summary == "" {
 		summary = questions[0].Header
 	}
 	if len(questions) > 1 {
-		summary += fmt.Sprintf("（共 %d 个问题）", len(questions))
+		summary = locale.T("provCodexQuestionsCount", "summary", summary, "count", len(questions))
 	}
 	return summary
 }

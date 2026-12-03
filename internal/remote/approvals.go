@@ -18,6 +18,7 @@ import (
 	"mcode/internal/agentconf"
 	"mcode/internal/config"
 	"mcode/internal/harness"
+	"mcode/internal/locale"
 	"mcode/internal/mcp"
 	"mcode/internal/remote/wire"
 	storepkg "mcode/internal/store"
@@ -363,7 +364,7 @@ func (a *threadApprover) Interact(ctx context.Context, req harness.ApprovalReque
 			select {
 			case <-settled:
 				if waitOn.finalResp == nil {
-					return deny, errors.New("计划请求已取消")
+					return deny, errors.New(locale.T("rpcApprovalPlanCancelled"))
 				}
 				return planApprovalResponse(*waitOn.finalResp), nil
 			case <-ctx.Done():
@@ -1161,8 +1162,8 @@ func requestOptions(kind harness.RequestKind, req harness.ApprovalRequest) []wir
 	switch kind {
 	case harness.RequestKindPlan:
 		return []wire.RemoteRequestOption{
-			{ID: "allow", Title: "批准计划", Role: "approve"},
-			{ID: "deny", Title: "驳回", Role: "decline"},
+			{ID: "allow", Title: locale.T("rpcApprovalApprovePlan"), Role: "approve"},
+			{ID: "deny", Title: locale.T("rpcApprovalRejectPlan"), Role: "decline"},
 		}
 	case harness.RequestKindCommit:
 		return []wire.RemoteRequestOption{
@@ -1172,13 +1173,13 @@ func requestOptions(kind harness.RequestKind, req harness.ApprovalRequest) []wir
 	case harness.RequestKindPermissions:
 		return []wire.RemoteRequestOption{
 			{ID: "allow", Title: "允许", Role: "approve"},
-			{ID: "allow_always", Title: "本会话始终允许", Role: "approveAlways"},
+			{ID: "allow_always", Title: locale.T("rpcApprovalAlwaysAllowSession"), Role: "approveAlways"},
 			{ID: "deny", Title: "拒绝", Role: "decline"},
 		}
 	case harness.RequestKindQuestion:
 		return []wire.RemoteRequestOption{}
 	default:
-		title := "在此项目始终允许"
+		title := locale.T("rpcApprovalAlwaysAllowProject")
 		if kind == harness.RequestKindCommand {
 			if prefix := commandAllowPrefix(approvalCommand(req)); prefix != "" {
 				title += " " + prefix

@@ -21,6 +21,7 @@ import (
 	"strings"
 	"time"
 
+	"mcode/internal/locale"
 	"mcode/internal/procattr"
 	"mcode/internal/providers/commandcode"
 	"mcode/internal/providers/loginenv"
@@ -65,7 +66,7 @@ var runCommand = func(ctx context.Context, name string, args ...string) (string,
 	cmd.Env = loginenv.Environ()
 	output, err := cmd.CombinedOutput()
 	if err != nil && ctx.Err() != nil {
-		return string(output), fmt.Errorf("执行命令: %w", ctx.Err())
+		return string(output), fmt.Errorf("%s: %w", locale.T("provCliUpdateExecFailed"), ctx.Err())
 	}
 	return string(output), err
 }
@@ -156,7 +157,7 @@ func CompareVersions(a, b string) int {
 func Installed(ctx context.Context, provider, executable string) (Info, error) {
 	info := Info{Provider: provider, ExecutablePath: executable, CheckedAt: time.Now()}
 	if executable == "" {
-		return info, errors.New("cliupdate: executable 为空")
+		return info, errors.New(locale.T("provCliUpdateEmptyExecutable"))
 	}
 	if runtime.GOOS == "windows" && normalizeProvider(provider) == "commandcode" && strings.EqualFold(executable, commandcode.DefaultBinary) {
 		resolved, err := commandcode.ResolveBinary()
@@ -171,11 +172,11 @@ func Installed(ctx context.Context, provider, executable string) (Info, error) {
 	info.UpdateCommand = strings.Join(UpdateCommandFor(provider, install), " ")
 	output, err := runCommand(ctx, executable, "--version")
 	if err != nil {
-		return info, fmt.Errorf("执行 %s --version: %w", executable, err)
+		return info, fmt.Errorf("%s: %w", locale.T("provCliUpdateVersionExecFailed", "bin", executable), err)
 	}
 	version := ParseVersion(output)
 	if version == "" {
-		return info, fmt.Errorf("无法从 %s --version 的输出解析版本号", executable)
+		return info, errors.New(locale.T("provCliUpdateParseVersionFailed", "bin", executable))
 	}
 	info.Installed = version
 	return info, nil
@@ -196,7 +197,7 @@ func Check(ctx context.Context, provider, executable string) (Info, error) {
 	}
 	latest, err := latestVersion(ctx, key, executable, installed.Installed)
 	if err != nil {
-		return installed, fmt.Errorf("获取 %s 最新版本: %w", provider, err)
+		return installed, fmt.Errorf("%s: %w", locale.T("provCliUpdateFetchLatestFailed", "provider", provider), err)
 	}
 	installed.Latest = latest
 	installed.UpdateAvailable = CompareVersions(latest, installed.Installed) > 0
@@ -286,7 +287,7 @@ func fetchLatest(ctx context.Context, url string, parse func([]byte) (string, er
 	}
 	defer response.Body.Close()
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		return "", fmt.Errorf("最新版本来源返回 %d", response.StatusCode)
+		return "", errors.New(locale.T("provCliUpdateSourceHTTPStatus", "status", response.StatusCode))
 	}
 	body, err := io.ReadAll(io.LimitReader(response.Body, 4<<20))
 	if err != nil {
@@ -345,7 +346,7 @@ var grokVersionRE = regexp.MustCompile(`\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?`)
 func grokLatest(ctx context.Context, executable, installed string) (string, error) {
 	output, err := runCommand(ctx, executable, "update", "--check")
 	if err != nil {
-		return "", fmt.Errorf("执行 %s update --check: %w", executable, err)
+		return "", fmt.Errorf("%s: %w", locale.T("provCliUpdateCheckExecFailed", "bin", executable), err)
 	}
 	matches := grokVersionRE.FindAllString(output, -1)
 	if len(matches) == 0 {

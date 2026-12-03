@@ -2,6 +2,7 @@ package agy
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -10,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"mcode/internal/harness"
+	"mcode/internal/locale"
 	"mcode/internal/providers/agy/accounts"
 	"mcode/internal/providers/cliupdate"
 	"mcode/internal/providers/loginenv"
@@ -36,7 +38,7 @@ func selectChannel(printModeConfirmed bool, installedVersion string) (string, er
 	if printModeConfirmed {
 		return ChannelPrintMode, nil
 	}
-	return "", fmt.Errorf("agy %s 不支持 ACP（需要 1.5.8 以上）。请更新 agy，或在「设置 → 模型 → agy → 连接方式」确认风险后使用单次输出", cliupdate.ParseVersion(installedVersion))
+	return "", errors.New(locale.T("provAgyAcpUnsupported", "version", cliupdate.ParseVersion(installedVersion)))
 }
 
 func (h *Harness) channel(ctx context.Context) (string, error) {
@@ -230,11 +232,10 @@ func (h *Harness) runACP(ctx context.Context, turn harness.Turn, emit func(harne
 			return explicitAccountRateLimitError(h.opts.Router, accountID, resetAt, err, "")
 		}
 		if !allowSwitch {
-			resetInfo := ""
 			if !resetAt.IsZero() {
-				resetInfo = "，重置时间：" + resetAt.Format(time.RFC3339)
+				return fmt.Errorf("%s%w", locale.T("provAgyBoundAccountRateLimitedWithReset", "resetAt", resetAt.Format(time.RFC3339)), err)
 			}
-			return fmt.Errorf("agy: 当前会话绑定的账号已限流，严格绑定模式下不会换号%s：%w", resetInfo, err)
+			return fmt.Errorf("%s%w", locale.T("provAgyBoundAccountRateLimited"), err)
 		}
 		// Attach 回合已回放后台任务结果，换号重试会变成空 Attach 吞掉错误。
 		if streamed || turn.Attach || retryCount >= maxRetries {

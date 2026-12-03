@@ -4,6 +4,8 @@ import (
 	"errors"
 	"strings"
 	"time"
+
+	"mcode/internal/locale"
 )
 
 // ErrForbidden 表示账号受限或被封禁。
@@ -101,21 +103,21 @@ type modelQuota struct {
 
 func extractForbiddenReason(body string) string {
 	if strings.Contains(body, "TOS_VIOLATION") {
-		return "违反服务条款 (TOS_VIOLATION)"
+		return locale.T("provAgyForbiddenTosViolation")
 	}
 	if strings.Contains(body, "USER_INELIGIBLE") {
-		return "用户不符合使用条件 (USER_INELIGIBLE)"
+		return locale.T("provAgyForbiddenUserIneligible")
 	}
 	if strings.Contains(body, "TERMS_NOT_ACCEPTED") {
-		return "未同意服务条款 (TERMS_NOT_ACCEPTED)"
+		return locale.T("provAgyForbiddenTermsNotAccepted")
 	}
 	if strings.Contains(body, "PERMISSION_DENIED") {
-		return "权限被拒绝 (PERMISSION_DENIED)"
+		return locale.T("provAgyForbiddenPermissionDenied")
 	}
 	if strings.Contains(body, "RESOURCE_EXHAUSTED") {
-		return "资源已耗尽 (RESOURCE_EXHAUSTED)"
+		return locale.T("provAgyForbiddenResourceExhausted")
 	}
-	return "账号已被封禁或受限 (403)"
+	return locale.T("provAgyForbiddenGeneric")
 }
 
 // checkForbiddenBody 仅在明确命中账号封禁或条款限制标记时返回 *ForbiddenError，

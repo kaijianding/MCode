@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"mcode/internal/fsutil"
+	"mcode/internal/locale"
 )
 
 const retryDelay = 10 * time.Minute
@@ -97,12 +98,12 @@ func (c *Cache[T]) fetch(ctx context.Context, gen uint64, fetch func(context.Con
 		err = ctx.Err()
 	}
 	if err == nil && len(models) == 0 {
-		err = errors.New("模型目录为空")
+		err = errors.New(locale.T("provModelCacheEmpty"))
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if gen != c.gen {
-		return errors.New("刷新期间模型目录已变更")
+		return errors.New(locale.T("provModelCacheChangedDuringRefresh"))
 	}
 	c.fetching = false
 	c.lastErr = err

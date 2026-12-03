@@ -3,11 +3,14 @@ package credits
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
+
+	"mcode/internal/locale"
 )
 
 // commandCodeDefaultBaseURL 是 Command Code API 的默认 baseURL。
@@ -28,9 +31,9 @@ func readCommandCode(ctx context.Context, opts Options) (Credits, error) {
 	}
 	switch {
 	case status == 401 || status == 403:
-		return Credits{}, fmt.Errorf("commandcode: 余额接口拒绝了密钥（HTTP %d）", status)
+		return Credits{}, errors.New(locale.T("provCreditsCommandCodeKeyRejected", "status", status))
 	case status != 200:
-		return Credits{}, fmt.Errorf("commandcode: 余额接口返回 HTTP %d", status)
+		return Credits{}, errors.New(locale.T("provCreditsCommandCodeHTTPStatus", "status", status))
 	}
 	return parseCommandCodeCredits(body, opts.now())
 }
@@ -46,7 +49,7 @@ func commandCodeAPIKey(opts Options) (string, error) {
 	if key := commandCodeStoredKey(opts); key != "" {
 		return key, nil
 	}
-	return "", fmt.Errorf("%w: commandcode 需要 API key", ErrMissingKey)
+	return "", fmt.Errorf("%w: %s", ErrMissingKey, locale.T("provCreditsCommandCodeMissingKey"))
 }
 
 // commandCodeStoredKey 读 `~/.commandcode/auth.json` 里的 apiKey。
@@ -72,15 +75,15 @@ func commandCodeStoredKey(opts Options) string {
 // 三部分都是美元；below_threshold 为 true 表示账户已不能再被扣费。
 func parseCommandCodeCredits(raw []byte, now time.Time) (Credits, error) {
 	if len(raw) == 0 {
-		return Credits{}, fmt.Errorf("commandcode: 解析余额: 响应为空")
+		return Credits{}, errors.New(locale.T("provCreditsCommandCodeEmptyResponse"))
 	}
 	var root map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &root); err != nil {
-		return Credits{}, fmt.Errorf("commandcode: 解析余额: %w", err)
+		return Credits{}, fmt.Errorf("%s: %w", locale.T("provCreditsCommandCodeParseFailed"), err)
 	}
 	credits := jsonRawObject(root["credits"])
 	if credits == nil {
-		return Credits{}, fmt.Errorf("commandcode: 解析余额: 响应缺少 credits")
+		return Credits{}, errors.New(locale.T("provCreditsCommandCodeMissingCredits"))
 	}
 	monthly := floatOrZero(jsonFloat(credits, "monthlyCredits"))
 	purchased := floatOrZero(jsonFloat(credits, "purchasedCredits"))

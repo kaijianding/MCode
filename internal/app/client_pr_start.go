@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 
+	"mcode/internal/locale"
 	mcodeui "mcode/internal/ui"
 )
 
@@ -17,10 +19,10 @@ var (
 // 改名或切 worktree 失败时删除新建会话并返回错误；首条消息发送失败时保留会话，同时返回新会话 ID 与错误。
 func (c *Client) GitPRStartReview(ctx context.Context, threadID string, number int) (string, error) {
 	if number <= 0 {
-		return "", fmt.Errorf("无效的 PR 编号: %d", number)
+		return "", errors.New(locale.T("appInvalidPRNumber", "number", number))
 	}
 	if c == nil || c.backend == nil {
-		return "", errors.New("backend 不可用")
+		return "", errors.New(locale.T("appBackendUnavailable"))
 	}
 
 	detail, err := gitPRDetailFunc(c, ctx, threadID, number)
@@ -37,14 +39,14 @@ func (c *Client) GitPRStartReview(ctx context.Context, threadID string, number i
 		return "", err
 	}
 	if th.ProjectID == "" {
-		return "", errors.New("找不到 PR 所属项目")
+		return "", errors.New(locale.T("appPRProjectNotFound"))
 	}
 
 	id, err := c.CreateThreadWithOptions(ctx, th.ProjectID, mcodeui.NewThreadOptions{Provisional: false})
 	if err != nil {
 		return "", err
 	}
-	title := fmt.Sprintf("审查 PR #%d", number)
+	title := locale.T("gitPRReviewThreadTitle", "number", strconv.Itoa(number))
 	if err := c.RenameThread(id, title); err != nil {
 		_ = c.DeleteThread(id)
 		return "", err
@@ -56,7 +58,7 @@ func (c *Client) GitPRStartReview(ctx context.Context, threadID string, number i
 
 	prompt := fmt.Sprintf(mcodeui.GitPRAIReviewPrompt, number, detail.Title, detail.BaseBranch, detail.BaseBranch, detail.BaseBranch)
 	if _, err := gitPRSendFunc(c, ctx, id, prompt); err != nil {
-		return id, fmt.Errorf("会话已创建，但首条消息发送失败：%w", err)
+		return id, fmt.Errorf("%s：%w", locale.T("appChatCreatedFirstMsgFailed"), err)
 	}
 	return id, nil
 }

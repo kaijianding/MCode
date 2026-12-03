@@ -17,6 +17,7 @@ import (
 
 	"mcode/internal/config"
 	"mcode/internal/kanban"
+	"mcode/internal/locale"
 	"mcode/internal/mcp"
 	"mcode/internal/openartifact"
 	"mcode/internal/openartifact/noderuntime"
@@ -93,7 +94,7 @@ type openArtifactHost struct {
 
 func (h openArtifactHost) DeliverWake(req openartifact.WakeRequest) (string, error) {
 	if h.app == nil {
-		return "", errors.New("openartifact: 应用实例不可用")
+		return "", errors.New(locale.T("appOpenArtifactAppUnavailable"))
 	}
 	return h.app.deliverOpenArtifactWake(context.Background(), req)
 }
@@ -142,7 +143,7 @@ func (a *App) DownloadOpenArtifactNode(ctx context.Context, progress func(done, 
 	}
 	runtimesDir := a.openArtifactRuntimesDir()
 	if runtimesDir == "" {
-		return noderuntime.Status{}, errors.New("openartifact: 数据目录未配置")
+		return noderuntime.Status{}, errors.New(locale.T("appOpenArtifactDataDirMissing"))
 	}
 	return noderuntime.Download(ctx, runtimesDir, progress)
 }
@@ -150,7 +151,7 @@ func (a *App) DownloadOpenArtifactNode(ctx context.Context, progress func(done, 
 // SetOpenArtifactEnabled 保存 open-artifact 启用配置，并立即启动或关闭桥接。
 func (a *App) SetOpenArtifactEnabled(enabled bool) error {
 	if strings.TrimSpace(a.dataDir) == "" {
-		return errors.New("openartifact: 数据目录未配置")
+		return errors.New(locale.T("appOpenArtifactDataDirMissing"))
 	}
 	var snapshot config.Config
 	if err := config.Update(a.dataDir, func(cfg *config.Config) error {
@@ -184,7 +185,7 @@ func (a *App) OpenArtifactEnabled() bool {
 // 关闭预热不会终止正在运行的进程。
 func (a *App) SetOpenArtifactPrewarm(enabled bool) error {
 	if strings.TrimSpace(a.dataDir) == "" {
-		return errors.New("openartifact: 数据目录未配置")
+		return errors.New(locale.T("appOpenArtifactDataDirMissing"))
 	}
 	var featureOn bool
 	if err := config.Update(a.dataDir, func(cfg *config.Config) error {
@@ -275,7 +276,7 @@ func (a *App) UpdateOpenArtifact(ctx context.Context) (version string, updated b
 		ctx = context.Background()
 	}
 	if strings.TrimSpace(a.dataDir) == "" {
-		return "", false, errors.New("openartifact: 数据目录未配置")
+		return "", false, errors.New(locale.T("appOpenArtifactDataDirMissing"))
 	}
 	a.oa.updateMu.Lock()
 	defer a.oa.updateMu.Unlock()
@@ -283,7 +284,7 @@ func (a *App) UpdateOpenArtifact(ctx context.Context) (version string, updated b
 	current := a.OpenArtifactVersion()
 	st := a.detectOpenArtifactNode(ctx, a.openArtifactRuntimesDir())
 	if !st.OK {
-		return current, false, fmt.Errorf("openartifact: 未找到可用的 Node.js（需要 >= %s）", noderuntime.MinVersion)
+		return current, false, errors.New(locale.T("appOpenArtifactNodeMissing", "version", noderuntime.MinVersion))
 	}
 	query := a.oa.latestVersion
 	if query == nil {
@@ -334,7 +335,7 @@ func (a *App) UpdateOpenArtifact(ctx context.Context) (version string, updated b
 		}
 		a.stopOpenArtifact()
 		a.activateOpenArtifact(restored)
-		return current, false, fmt.Errorf("openartifact: 更新到 %s 失败，已保持 %s: %w", latest, current, startErr)
+		return current, false, fmt.Errorf("%s: %w", locale.T("appOpenArtifactUpdateFailed", "latest", latest, "current", current), startErr)
 	}
 	return latest, true, nil
 }
@@ -382,7 +383,7 @@ func (a *App) OpenArtifactOpen(ctx context.Context, threadID, artifactID string)
 	}
 	open := a.OpenPreviewNewTab
 	if open == nil {
-		return errors.New("openartifact: 预览标签页不可用")
+		return errors.New(locale.T("appOpenArtifactPreviewUnavailable"))
 	}
 	return open(threadID, target)
 }
@@ -557,7 +558,7 @@ func (a *App) runOpenArtifactStart(ctx context.Context, cancel context.CancelFun
 		return
 	}
 	if !st.OK {
-		err := fmt.Errorf("openartifact: 未找到可用的 Node.js（需要 >= %s）", noderuntime.MinVersion)
+		err := errors.New(locale.T("appOpenArtifactNodeMissing", "version", noderuntime.MinVersion))
 		log.Printf("%v", err)
 		a.finishOpenArtifactStartErr(gen, nil, err)
 		return
@@ -779,7 +780,7 @@ func (a *App) deliverOpenArtifactWake(ctx context.Context, req openartifact.Wake
 	}
 	be := a.openArtifactWakeBackend()
 	if be == nil {
-		return "", errors.New("openartifact: 后端不可用")
+		return "", errors.New(locale.T("appOpenArtifactBackendUnavailable"))
 	}
 	// 取不到或已归档的线程不转交，照旧送原线程（不存在时由 SendHostEvent 报错，消息进收件箱）。
 	if req.ArtifactID != "" {
@@ -837,7 +838,7 @@ func (a *App) handoverOpenArtifactWake(ctx context.Context, be openArtifactWakeB
 	if origTitle == "" {
 		origTitle = orig.ID
 	}
-	sr := kanban.SessionRequest{ProjectID: orig.ProjectID, Title: "作品：" + title, Provider: orig.Provider}
+	sr := kanban.SessionRequest{ProjectID: orig.ProjectID, Title: locale.T("appArtifactThreadTitle", "title", title), Provider: orig.Provider}
 	sr.WorkDir, _ = be.ThreadWorkDir(orig.ID)
 	if orig.Model != nil {
 		sr.Model = *orig.Model
@@ -852,7 +853,7 @@ func (a *App) handoverOpenArtifactWake(ctx context.Context, be openArtifactWakeB
 		log.Printf("openartifact: 新会话投递失败，改送原会话 (%s -> %s): %v", orig.ID, newID, err)
 		return ""
 	}
-	if err := be.AppendNotice(orig.ID, fmt.Sprintf("作品「%s」的新消息已转到新会话「%s」", title, sr.Title)); err != nil {
+	if err := be.AppendNotice(orig.ID, locale.T("appOpenArtifactHandoverNotice", "title", title, "chat", sr.Title)); err != nil {
 		log.Printf("openartifact: 写入转交提示失败 (%s): %v", orig.ID, err)
 	}
 	a.registerOpenArtifactThread(newID)

@@ -45,7 +45,7 @@
   "setCoreKeepEditing": "Keep Editing",
   "setCoreToggleLabel": "Toggle {title}",
   "setCoreEditLabel": "Edit {title}",
-  "setCoreNumberRangeError": "Enter an integer between {min} and {max}",
+  "setCoreNumberRangeError": "Enter an integer between {min, number, ::group-off} and {max, number, ::group-off}",
   "setCoreResetPageButton": "Reset Page to Defaults",
   "setCoreResetPageTitle": "Reset {title} to defaults?",
   "setCoreResetPageBody": "Only settings on this page will be restored to their defaults. Other pages will not be affected.",

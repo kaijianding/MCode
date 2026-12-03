@@ -45,7 +45,7 @@
   "setCoreKeepEditing": "继续编辑",
   "setCoreToggleLabel": "切换{title}",
   "setCoreEditLabel": "编辑{title}",
-  "setCoreNumberRangeError": "请输入 {min}–{max} 之间的整数",
+  "setCoreNumberRangeError": "请输入 {min, number, ::group-off}–{max, number, ::group-off} 之间的整数",
   "setCoreResetPageButton": "恢复本页默认",
   "setCoreResetPageTitle": "恢复「{title}」页的默认设置？",
   "setCoreResetPageBody": "只把本页对应的设置改回默认值，其他页不受影响。",

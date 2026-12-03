@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"mcode/internal/locale"
 	"mcode/internal/procattr"
 	"mcode/internal/providers/loginenv"
 	"mcode/internal/providers/modelcache"
@@ -359,15 +360,15 @@ func CatalogNotice() string {
 		return ""
 	}
 	if snap.Probing {
-		return "正在探测 Codex 模型…"
+		return locale.T("provCodexProbingModels")
 	}
 	if errors.Is(snap.Err, modelcache.ErrNotInstalled) {
-		return "未安装 Codex CLI"
+		return locale.T("provCodexNotInstalled")
 	}
 	if snap.Err != nil && !loginPresent() {
-		return "未登录 Codex"
+		return locale.T("provCodexNotLoggedIn")
 	}
-	return "探测 Codex 模型失败"
+	return locale.T("provCodexProbeModelsFailed")
 }
 
 // RefreshModels 强制重新读取 Codex CLI 的模型目录。
@@ -385,7 +386,7 @@ func fetchCachedModels(ctx context.Context) ([]Model, error) {
 		binPath, err = exec.LookPath(binary)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("codex: 未找到 %s: %w", binary, errors.Join(modelcache.ErrNotInstalled, err))
+		return nil, fmt.Errorf("%s: %w", locale.T("provCodexBinaryNotFound", "binary", binary), errors.Join(modelcache.ErrNotInstalled, err))
 	}
 	return FetchModels(ctx, binPath)
 }

@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"mcode/internal/locale"
 	"mcode/internal/procattr"
 	"mcode/internal/providers/loginenv"
 )
@@ -144,7 +145,7 @@ func (f *ForgeClient) CreatePullRequest(ctx context.Context, dir string, forge F
 		if url := lastURL(string(out)); url != "" {
 			return url, nil
 		}
-		return "", fmt.Errorf("gh pr create: 未在输出中找到 PR 地址：%s", outputSummary(out))
+		return "", errors.New(locale.T("coreGitGhPRCreateNoURL", "out", outputSummary(out)))
 	case ForgeGitLab:
 		out, err := f.exec(ctx, dir, "glab", "mr", "create",
 			"--title", spec.Title, "--description", spec.Body,
@@ -162,7 +163,7 @@ func (f *ForgeClient) CreatePullRequest(ctx context.Context, dir string, forge F
 		if url := lastURL(string(out)); url != "" {
 			return url, nil
 		}
-		return "", fmt.Errorf("glab mr create: 未在输出中找到 MR 地址：%s", outputSummary(out))
+		return "", errors.New(locale.T("coreGitGlabMRCreateNoURL", "out", outputSummary(out)))
 	default:
 		return "", ErrForgeUnsupported
 	}
@@ -179,7 +180,7 @@ func (f *ForgeClient) MergePullRequest(ctx context.Context, dir string, forge Fo
 	switch method {
 	case "squash", "merge", "rebase":
 	default:
-		return fmt.Errorf("无效的合并方式: %s", method)
+		return errors.New(locale.T("coreGitInvalidMergeMethod", "method", method))
 	}
 	switch forge {
 	case ForgeGitHub:
@@ -215,16 +216,16 @@ func (f *ForgeClient) ReviewPullRequest(ctx context.Context, dir string, forge F
 		return ErrForgeUnsupported
 	}
 	if number <= 0 {
-		return fmt.Errorf("无效的 PR 编号: %d", number)
+		return errors.New(locale.T("coreGitInvalidPRNumber", "number", number))
 	}
 	switch event {
 	case "approve":
 	case "request-changes", "comment":
 		if strings.TrimSpace(body) == "" {
-			return errors.New("请求修改或评论时正文不能为空")
+			return errors.New(locale.T("coreGitReviewBodyEmpty"))
 		}
 	default:
-		return fmt.Errorf("无效的审查事件: %s", event)
+		return errors.New(locale.T("coreGitInvalidReviewEvent", "event", event))
 	}
 	ref := strconv.Itoa(number)
 	if forge == ForgeGitHub {
@@ -266,7 +267,7 @@ func (f *ForgeClient) SubmitPullRequestReview(ctx context.Context, dir string, f
 		return f.ReviewPullRequest(ctx, dir, forge, number, event, body)
 	}
 	if number <= 0 {
-		return fmt.Errorf("无效的 PR 编号: %d", number)
+		return errors.New(locale.T("coreGitInvalidPRNumber", "number", number))
 	}
 	var ghEvent string
 	switch event {
@@ -277,18 +278,18 @@ func (f *ForgeClient) SubmitPullRequestReview(ctx context.Context, dir string, f
 	case "comment":
 		ghEvent = "COMMENT"
 	default:
-		return fmt.Errorf("无效的审查事件: %s", event)
+		return errors.New(locale.T("coreGitInvalidReviewEvent", "event", event))
 	}
 	if event == "comment" && strings.TrimSpace(body) == "" {
-		return errors.New("请求修改或评论时正文不能为空")
+		return errors.New(locale.T("coreGitReviewBodyEmpty"))
 	}
 	for _, c := range comments {
 		if strings.TrimSpace(c.Path) == "" || strings.TrimSpace(c.Body) == "" || c.Line <= 0 || (c.Side != "LEFT" && c.Side != "RIGHT") {
-			return errors.New("行内评论参数无效")
+			return errors.New(locale.T("coreGitInvalidInlineComment"))
 		}
 	}
 	if forge == ForgeGitLab {
-		return errors.New("GitLab 暂不支持行内评论")
+		return errors.New(locale.T("coreGitGitLabNoInlineComment"))
 	}
 	if forge != ForgeGitHub {
 		return ErrForgeUnsupported

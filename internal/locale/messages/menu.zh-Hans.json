@@ -35,7 +35,7 @@
   "menuPreviousChat": "上一会话",
   "menuNextChat": "下一会话",
   "menuRunScript": "运行脚本",
-  "menuChatN": "会话 {n}",
+  "menuChatN": "会话 {n, number, ::group-off}",
   "menuForwardChat": "转发到新会话",
   "menuDormantChat": "休眠/重新激活会话",
   "menuArchiveChat": "归档会话"

@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"time"
 
+	"mcode/internal/locale"
 	"mcode/internal/remote"
 	"mcode/internal/remote/wire"
 	mcodeui "mcode/internal/ui"
@@ -35,7 +36,7 @@ type remoteAutomationService struct {
 
 func (s remoteAutomationService) Preview(ctx context.Context, schedule wire.AutomationExtSchedule, after time.Time, count int) (wire.AutomationExtPreviewResult, error) {
 	if s.client == nil {
-		return wire.AutomationExtPreviewResult{}, errors.New(automationServiceUnavailable)
+		return wire.AutomationExtPreviewResult{}, errors.New(locale.T("appAutomationServiceUnavailable"))
 	}
 	sch := automationExtInputToUI("", wire.AutomationExtInput{Schedule: schedule}).Schedule
 	preview, err := s.client.PreviewAutomationSchedule(ctx, sch, after, count)
@@ -52,7 +53,7 @@ func (s remoteAutomationService) Preview(ctx context.Context, schedule wire.Auto
 // Automations 返回项目下的自动化列表与未读数；projectID 为空表示全部项目。
 func (s remoteAutomationService) Automations(ctx context.Context, projectID string) ([]wire.AutomationExtAutomation, map[string]int, error) {
 	if s.client == nil {
-		return nil, nil, errors.New("自动化服务不可用")
+		return nil, nil, errors.New(locale.T("appAutomationServiceUnavailable"))
 	}
 	autos, err := s.client.Automations(ctx, projectID)
 	if err != nil {
@@ -72,7 +73,7 @@ func (s remoteAutomationService) Automations(ctx context.Context, projectID stri
 // Runs 返回运行记录及其已读/归档状态；includeArchived 为 true 时一并返回已归档记录。
 func (s remoteAutomationService) Runs(ctx context.Context, automationID string, limit int, includeArchived bool) ([]wire.AutomationExtRun, error) {
 	if s.client == nil {
-		return nil, errors.New("自动化服务不可用")
+		return nil, errors.New(locale.T("appAutomationServiceUnavailable"))
 	}
 	state, err := s.client.AutomationRunsState(ctx, automationID, limit, includeArchived)
 	if err != nil {
@@ -98,7 +99,7 @@ func (s remoteAutomationService) Runs(ctx context.Context, automationID string, 
 // RunNow 立即触发一次运行并返回新建的运行记录。
 func (s remoteAutomationService) RunNow(ctx context.Context, automationID string) (wire.AutomationExtRun, error) {
 	if s.client == nil {
-		return wire.AutomationExtRun{}, errors.New("自动化服务不可用")
+		return wire.AutomationExtRun{}, errors.New(locale.T("appAutomationServiceUnavailable"))
 	}
 	run, err := s.client.RunAutomation(ctx, automationID)
 	if err != nil {
@@ -110,7 +111,7 @@ func (s remoteAutomationService) RunNow(ctx context.Context, automationID string
 // MarkRunRead 把一条运行记录标为已读。
 func (s remoteAutomationService) MarkRunRead(ctx context.Context, runID string) error {
 	if s.client == nil {
-		return errors.New("自动化服务不可用")
+		return errors.New(locale.T("appAutomationServiceUnavailable"))
 	}
 	return s.client.MarkAutomationRunRead(ctx, runID)
 }
@@ -118,18 +119,15 @@ func (s remoteAutomationService) MarkRunRead(ctx context.Context, runID string) 
 // ArchiveRun 归档或取消归档一条运行记录。
 func (s remoteAutomationService) ArchiveRun(ctx context.Context, runID string, archived bool) error {
 	if s.client == nil {
-		return errors.New("自动化服务不可用")
+		return errors.New(locale.T("appAutomationServiceUnavailable"))
 	}
 	return s.client.SetAutomationRunArchived(ctx, runID, archived)
 }
 
-// automationServiceUnavailable 是服务未接线时的统一文案，仅用于本文件内。
-const automationServiceUnavailable = "自动化服务不可用"
-
 // Create 新建自动化；写入后返回带 ID/Revision 的完整记录。
 func (s remoteAutomationService) Create(ctx context.Context, projectID string, in wire.AutomationExtInput) (wire.AutomationExtAutomation, error) {
 	if s.client == nil {
-		return wire.AutomationExtAutomation{}, errors.New(automationServiceUnavailable)
+		return wire.AutomationExtAutomation{}, errors.New(locale.T("appAutomationServiceUnavailable"))
 	}
 	created, err := s.client.CreateAutomation(ctx, automationExtInputToUI(projectID, in))
 	if err != nil {
@@ -141,7 +139,7 @@ func (s remoteAutomationService) Create(ctx context.Context, projectID string, i
 // Update 修改自动化；revision<=0 时取当前版本号，即不校验并发（远程表单没带版本时）。
 func (s remoteAutomationService) Update(ctx context.Context, automationID string, in wire.AutomationExtInput, revision int) (wire.AutomationExtAutomation, error) {
 	if s.client == nil {
-		return wire.AutomationExtAutomation{}, errors.New(automationServiceUnavailable)
+		return wire.AutomationExtAutomation{}, errors.New(locale.T("appAutomationServiceUnavailable"))
 	}
 	current, err := s.automationByID(ctx, automationID)
 	if err != nil {
@@ -168,7 +166,7 @@ func (s remoteAutomationService) Update(ctx context.Context, automationID string
 // Delete 删除自动化。
 func (s remoteAutomationService) Delete(ctx context.Context, automationID string) error {
 	if s.client == nil {
-		return errors.New(automationServiceUnavailable)
+		return errors.New(locale.T("appAutomationServiceUnavailable"))
 	}
 	if err := s.client.DeleteAutomation(ctx, automationID); err != nil {
 		return remoteAutomationExtError(err)
@@ -179,7 +177,7 @@ func (s remoteAutomationService) Delete(ctx context.Context, automationID string
 // SetEnabled 暂停或恢复自动化；enabled=true 时后端同时清空连续失败计数，即桌面端的「重置」。
 func (s remoteAutomationService) SetEnabled(ctx context.Context, automationID string, enabled bool, revision int) (wire.AutomationExtAutomation, error) {
 	if s.client == nil {
-		return wire.AutomationExtAutomation{}, errors.New(automationServiceUnavailable)
+		return wire.AutomationExtAutomation{}, errors.New(locale.T("appAutomationServiceUnavailable"))
 	}
 	current, err := s.automationByID(ctx, automationID)
 	if err != nil {
@@ -207,7 +205,7 @@ func (s remoteAutomationService) automationByID(ctx context.Context, automationI
 			return a, nil
 		}
 	}
-	return mcodeui.Automation{}, fmt.Errorf("自动化不存在或已被删除：%s", automationID)
+	return mcodeui.Automation{}, errors.New(locale.T("appAutomationNotFound", "id", automationID))
 }
 
 // remoteAutomationExtError 把客户端的版本冲突转成远程层哨兵，其余错误原样上抛。
@@ -371,8 +369,16 @@ func automationExtTime(t time.Time) string {
 	return t.UTC().Format(time.RFC3339)
 }
 
-// automationExtWeekdayLabels 是星期文案，索引即星期值（0 为周日）。
-var automationExtWeekdayLabels = []string{"周日", "周一", "周二", "周三", "周四", "周五", "周六"}
+// automationExtWeekdayKeys 是星期文案键，索引即星期值（0 为周日）。
+var automationExtWeekdayKeys = []string{
+	"swmWeekdayFull0",
+	"swmWeekdayFull1",
+	"swmWeekdayFull2",
+	"swmWeekdayFull3",
+	"swmWeekdayFull4",
+	"swmWeekdayFull5",
+	"swmWeekdayFull6",
+}
 
 // automationExtScheduleText 生成调度描述，如「每 60 分钟」「每天 09:00」「每周一 09:00」。
 // 桌面端同源逻辑见 internal/ui/automation.go 的 automationScheduleText（未导出，无法复用），
@@ -382,9 +388,9 @@ func automationExtScheduleText(sch mcodeui.AutomationSchedule) string {
 	if clock == "" {
 		clock = "09:00"
 	}
-	weeklyDay := "每周"
-	if sch.DayOfWeek >= 0 && sch.DayOfWeek < len(automationExtWeekdayLabels) {
-		weeklyDay = automationExtWeekdayLabels[sch.DayOfWeek]
+	weeklyDay := locale.T("swmAutoSchedWeeklyDefault")
+	if sch.DayOfWeek >= 0 && sch.DayOfWeek < len(automationExtWeekdayKeys) {
+		weeklyDay = locale.T(automationExtWeekdayKeys[sch.DayOfWeek])
 	}
 	switch sch.Type {
 	case "interval":
@@ -393,31 +399,31 @@ func automationExtScheduleText(sch mcodeui.AutomationSchedule) string {
 			seconds = 3600
 		}
 		if seconds%60 != 0 {
-			return fmt.Sprintf("每 %d 秒", seconds)
+			return locale.T("swmAutoSchedEverySeconds", "count", seconds)
 		}
 		minutes := seconds / 60
 		if minutes >= 60 && minutes%60 == 0 {
-			return fmt.Sprintf("每 %d 小时", minutes/60)
+			return locale.T("swmAutoSchedEveryHours", "count", minutes/60)
 		}
-		return fmt.Sprintf("每 %d 分钟", minutes)
+		return locale.T("swmAutoSchedEveryMinutes", "count", minutes)
 	case "daily":
-		return "每天 " + clock
+		return locale.T("swmAutoSchedDailyAt", "time", clock)
 	case "weekdays":
-		return "工作日 " + clock
+		return locale.T("swmAutoSchedWeekdaysAt", "time", clock)
 	case "weekly":
-		return weeklyDay + " " + clock
+		return locale.T("swmAutoSchedWeeklyAt", "weekday", weeklyDay, "time", clock)
 	case "cron":
 		if sch.Expression == "" {
-			return "Cron 调度"
+			return locale.T("swmAutoSchedCronDefault")
 		}
 		return "Cron " + sch.Expression
 	case "once":
 		if sch.Date.IsZero() {
-			return "单次运行"
+			return locale.T("swmAutoSchedOnceDefault")
 		}
-		return "单次 " + sch.Date.Local().Format("2006-01-02 15:04")
+		return locale.T("swmAutoSchedOnceAt", "datetime", sch.Date.Local().Format("2006-01-02 15:04"))
 	case "":
-		return "未设置调度"
+		return locale.T("swmAutoSchedUnset")
 	}
 	return sch.Type
 }

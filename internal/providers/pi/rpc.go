@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"mcode/internal/harness"
+	"mcode/internal/locale"
 )
 
 // pi `--mode rpc` 的请求类型常量，与 stdin 上的 JSON 行协议一致。
@@ -345,7 +346,7 @@ func (s *streamState) translate(ev *rpcEvent, emit func(harness.Event)) bool {
 		}
 		return false
 	case "compaction_start":
-		_ = harness.Emit(emit, harness.Event{Type: harness.EventReasoning, Text: "[pi 正在压缩上下文…]\n"})
+		_ = harness.Emit(emit, harness.Event{Type: harness.EventReasoning, Text: locale.T("provPiCompactingContext") + "\n"})
 		return false
 	case "compaction_end":
 		_ = harness.Emit(emit, harness.Event{Type: harness.EventReasoning, Text: compactionEndText(ev)})
@@ -386,8 +387,8 @@ func dispositionOf(raw json.RawMessage) string {
 // retryStartText 把 auto_retry_start 翻译成一行中文提示，以换行结尾以便单独成段。
 // 错误摘要截断到 200 个字符以内，避免一屏提示被长报文占满。
 func retryStartText(ev *rpcEvent) string {
-	message := truncateText(firstNonEmpty(ev.ErrorMessage, "未知错误"), 200)
-	return fmt.Sprintf("[pi 请求失败，正在重试 %d/%d：%s]\n", ev.Attempt, ev.MaxAttempts, message)
+	message := truncateText(firstNonEmpty(ev.ErrorMessage, locale.T("provUnknownError")), 200)
+	return locale.T("provPiRetryingRequest", "attempt", ev.Attempt, "max", ev.MaxAttempts, "message", message) + "\n"
 }
 
 // truncateText 把文本截断到 limit 个字符（按 rune 计），被截断时末尾加省略号。
@@ -409,14 +410,14 @@ func compactionSucceeded(ev *rpcEvent) bool {
 func compactionEndText(ev *rpcEvent) string {
 	if ev.Aborted || ev.ErrorMessage != "" || ev.Result == nil {
 		if ev.ErrorMessage != "" {
-			return fmt.Sprintf("[pi 压缩上下文失败：%s]\n", ev.ErrorMessage)
+			return locale.T("provPiCompactFailedWithReason", "err", ev.ErrorMessage) + "\n"
 		}
-		return "[pi 压缩上下文失败]\n"
+		return locale.T("provPiCompactFailed") + "\n"
 	}
 	if tokens := ev.Result.TokensBefore; tokens > 0 {
-		return fmt.Sprintf("[pi 已压缩上下文，压缩前约 %d tokens]\n", tokens)
+		return locale.T("provPiCompactDoneWithTokens", "tokens", tokens) + "\n"
 	}
-	return "[pi 已压缩上下文]\n"
+	return locale.T("provPiCompactDone") + "\n"
 }
 
 // eventPayload 解码 event 字段里的增量载荷；形态不符（例如 extension_error 里的事件名）时返回 nil。
@@ -454,14 +455,18 @@ func extensionErrorText(ev *rpcEvent) string {
 	if name := ev.extensionEventName(); name != "" {
 		details = append(details, name)
 	}
-	prefix := "[pi 扩展出错"
-	if len(details) > 0 {
-		prefix += "（" + strings.Join(details, "，") + "）"
+	detailText := strings.Join(details, locale.T("provListSep"))
+	message := truncateText(strings.TrimSpace(ev.Error), 200)
+	switch {
+	case detailText != "" && message != "":
+		return locale.T("provPiExtensionErrorWithDetailsAndMsg", "details", detailText, "msg", message) + "\n"
+	case detailText != "":
+		return locale.T("provPiExtensionErrorWithDetails", "details", detailText) + "\n"
+	case message != "":
+		return locale.T("provPiExtensionErrorWithMsg", "msg", message) + "\n"
+	default:
+		return locale.T("provPiExtensionError") + "\n"
 	}
-	if message := truncateText(strings.TrimSpace(ev.Error), 200); message != "" {
-		return fmt.Sprintf("%s：%s]\n", prefix, message)
-	}
-	return prefix + "]\n"
 }
 
 // handleUpdate 处理 message_update 的文本/思考增量与用量。

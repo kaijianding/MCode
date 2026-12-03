@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 	"mcode/internal/apisource"
 	"mcode/internal/config"
 	"mcode/internal/harness"
+	"mcode/internal/locale"
 	"mcode/internal/providers/readhttp"
 )
 
@@ -72,7 +74,7 @@ func (c *apiSourceModelCache) fetchEntry(ctx context.Context, e *apiModelEntry, 
 	var err error
 	defer func() {
 		if r := recover(); r != nil {
-			err = fmt.Errorf("获取模型目录 panic：%v", r)
+			err = errors.New(locale.T("appFetchModelCatalogPanic", "err", fmt.Sprint(r)))
 			log.Print(err)
 		}
 		c.mu.Lock()
@@ -142,7 +144,7 @@ func (a *sourceAvailability) start(kind harness.Kind, cfg config.Config, secrets
 					log.Printf("来源可用性检查 panic：%v", r)
 					a.checked = time.Now()
 					a.available = false
-					a.reason = "来源可用性检查失败"
+					a.reason = locale.T("appSourceCheckFailed")
 				}
 				a.running = false
 				close(done)
@@ -157,9 +159,9 @@ func (a *sourceAvailability) start(kind harness.Kind, cfg config.Config, secrets
 				source, ok := findAPISource(apisource.Resolve(current, store), kind)
 				usable = ok && beeSourceUsable(source, store)
 				if !ok {
-					reason = fmt.Sprintf("来源 %s 未启用或已删除", kind)
+					reason = locale.T("appSourceDisabledOrDeleted", "kind", string(kind))
 				} else if !usable {
-					reason = "未配置 API Key"
+					reason = locale.T("appAPIKeyNotConfigured")
 				}
 			}
 			a.mu.Lock()

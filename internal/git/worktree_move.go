@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"mcode/internal/locale"
 	"mcode/internal/procattr"
 	"mcode/internal/providers/loginenv"
 )
@@ -41,7 +42,7 @@ func (r *Runner) PreviewWorktreeMove(ctx context.Context, repoDir string) (Workt
 	}
 	head, err := r.RevParse(ctx, root, "HEAD")
 	if err != nil {
-		return WorktreeMovePreview{}, errors.New("仓库还没有任何 commit，无法迁入 Worktree")
+		return WorktreeMovePreview{}, errors.New(locale.T("coreGitNoCommitForWorktreeMove"))
 	}
 	files, err := r.run(ctx, root, nil, "diff", "--name-only", "--no-renames", "-z", "HEAD")
 	if err != nil {
@@ -86,7 +87,7 @@ func (r *Runner) MoveIntoWorktree(ctx context.Context, repoDir, wtPath, branch s
 		return pv, fmt.Errorf("worktree path must be absolute: %s", wtPath)
 	}
 	if branch == "" {
-		return pv, errors.New("分支名不能为空")
+		return pv, errors.New(locale.T("coreGitBranchNameEmpty"))
 	}
 
 	// 目标路径已存在：已登记的 worktree 不覆盖，否则视为残留目录清掉。
@@ -97,7 +98,7 @@ func (r *Runner) MoveIntoWorktree(ctx context.Context, repoDir, wtPath, branch s
 		}
 		for _, wt := range list {
 			if resolvePath(wt.Path) == resolvePath(wtPath) {
-				return pv, fmt.Errorf("目标路径已是 Worktree: %s", wtPath)
+				return pv, errors.New(locale.T("coreGitTargetAlreadyWorktree", "path", wtPath))
 			}
 		}
 		if err := os.RemoveAll(wtPath); err != nil {
@@ -121,12 +122,12 @@ func (r *Runner) MoveIntoWorktree(ctx context.Context, repoDir, wtPath, branch s
 	}
 
 	if stillIdle != nil && !stillIdle() {
-		return rollback(errors.New("会话状态已变化，取消迁入 Worktree"))
+		return rollback(errors.New(locale.T("coreGitSessionStateChangedCancelMove")))
 	}
 
 	for _, rel := range append(append([]string{}, pv.Files...), pv.Untracked...) {
 		if err := copyOrDelete(pv.RepoRoot, wtPath, rel); err != nil {
-			return rollback(fmt.Errorf("复制 %s 失败: %w", rel, err))
+			return rollback(fmt.Errorf("%s: %w", locale.T("coreGitCopyFileFailed", "path", rel), err))
 		}
 	}
 
@@ -142,7 +143,7 @@ func (r *Runner) MoveIntoWorktree(ctx context.Context, repoDir, wtPath, branch s
 	if len(inHead) > 0 {
 		in := strings.Join(inHead, "\x00") + "\x00"
 		if err := r.runStdin(ctx, pv.RepoRoot, []byte(in), "restore", "--staged", "--worktree", "--source=HEAD", "--pathspec-from-file=-", "--pathspec-file-nul"); err != nil {
-			return pv, fmt.Errorf("还原原工作区失败（新 Worktree 已保留）: %w", err)
+			return pv, fmt.Errorf("%s: %w", locale.T("coreGitRestoreSourceWorkspaceFailed"), err)
 		}
 	}
 	for _, rel := range notInHead { // 新增且已暂存的文件
@@ -181,7 +182,7 @@ func copyOrDelete(srcRoot, dstRoot, rel string) error {
 		return os.Symlink(target, dst)
 	}
 	if !info.Mode().IsRegular() {
-		return fmt.Errorf("不支持的文件类型: %s", info.Mode())
+		return errors.New(locale.T("coreGitUnsupportedFileType", "mode", info.Mode().String()))
 	}
 	in, err := os.Open(src)
 	if err != nil {

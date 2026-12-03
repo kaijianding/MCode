@@ -5,17 +5,20 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
 
+	"mcode/internal/locale"
 	"mcode/internal/procattr"
 	"mcode/internal/providers/loginenv"
 )
@@ -302,11 +305,11 @@ type quotaRoute struct {
 func resolveQuotaRoute(ctx context.Context, client *appClient) (quotaRoute, error) {
 	raw, err := client.call(ctx, "config/read", map[string]any{})
 	if err != nil {
-		return quotaRoute{}, fmt.Errorf("codex: 读取配置失败: %w", err)
+		return quotaRoute{}, fmt.Errorf("%s: %w", locale.T("provCodexReadConfigFailed"), err)
 	}
 	var res codexConfigReadResult
 	if err := json.Unmarshal(raw, &res); err != nil {
-		return quotaRoute{}, fmt.Errorf("codex: 解析配置失败: %w", err)
+		return quotaRoute{}, fmt.Errorf("%s: %w", locale.T("provCodexParseConfigFailed"), err)
 	}
 
 	cfg := res.Config
@@ -330,10 +333,10 @@ func resolveQuotaRoute(ctx context.Context, client *appClient) (quotaRoute, erro
 	}
 	root := gatewayRoot(baseURL)
 	if root == "" || token == "" {
-		return quotaRoute{}, fmt.Errorf("codex: 无法确认额度来源：provider %q 是自定义网关，但没有可用的网关密钥", providerID)
+		return quotaRoute{}, errors.New(locale.T("provCodexQuotaGatewayMissingKey", "provider", strconv.Quote(providerID)))
 	}
 	if !isMagpieGateway(ctx, root, token) {
-		return quotaRoute{}, fmt.Errorf("codex: 无法确认额度来源：provider %q 的自定义网关不是 Magpie", providerID)
+		return quotaRoute{}, errors.New(locale.T("provCodexQuotaGatewayNotMagpie", "provider", strconv.Quote(providerID)))
 	}
 	return quotaRoute{Source: QuotaSourceMagpie, BaseURL: root, Token: token}, nil
 }
@@ -454,7 +457,7 @@ func readOpenAIQuota(ctx context.Context, client *appClient) (RateLimits, error)
 	}
 	planType, ok := chatGPTAccountPlan(accountRaw)
 	if !ok {
-		return RateLimits{}, fmt.Errorf("codex: 直连 OpenAI 但没有可读取额度的 ChatGPT 登录")
+		return RateLimits{}, errors.New(locale.T("provCodexQuotaNoChatGPTLogin"))
 	}
 
 	resRaw, err := client.call(ctx, "account/rateLimits/read", nil)
@@ -494,21 +497,21 @@ func chatGPTAccountPlan(raw json.RawMessage) (string, bool) {
 func readMagpieQuota(ctx context.Context, route quotaRoute) (RateLimits, error) {
 	body, status, err := quotaGet(ctx, route.BaseURL+magpieCardsPath, route.Token)
 	if err != nil {
-		return RateLimits{}, fmt.Errorf("codex: 读取 Magpie 额度失败: %w", err)
+		return RateLimits{}, fmt.Errorf("%s: %w", locale.T("provCodexMagpieQuotaReadFailed"), err)
 	}
 	switch {
 	case status == http.StatusForbidden:
-		return RateLimits{}, fmt.Errorf("codex: 该 Magpie key 没有读取额度的权限（Quotas）")
+		return RateLimits{}, errors.New(locale.T("provCodexMagpieQuotaForbidden"))
 	case status < 200 || status >= 300:
-		return RateLimits{}, fmt.Errorf("codex: Magpie 额度返回 %d: %s", status, quotaSnippet(body))
+		return RateLimits{}, errors.New(locale.T("provCodexMagpieQuotaHTTPStatus", "status", status, "body", quotaSnippet(body)))
 	}
 	var payload magpieCardsResponse
 	if err := json.Unmarshal(body, &payload); err != nil {
-		return RateLimits{}, fmt.Errorf("codex: 解析 Magpie 额度失败: %w", err)
+		return RateLimits{}, fmt.Errorf("%s: %w", locale.T("provCodexMagpieQuotaParseFailed"), err)
 	}
 	accounts := parseMagpieCodexCards(payload.Data)
 	if len(accounts) == 0 {
-		return RateLimits{}, fmt.Errorf("codex: Magpie 网关没有返回 Codex 额度卡片")
+		return RateLimits{}, errors.New(locale.T("provCodexMagpieQuotaNoCards"))
 	}
 	return RateLimits{
 		Source:         QuotaSourceMagpie,
@@ -533,7 +536,7 @@ func parseMagpieCodexCards(cards []magpieQuotaCard) []AccountQuota {
 		}
 		id := firstNonEmptyTrim(card.Alias, card.User)
 		if id == "" {
-			id = fmt.Sprintf("账号 %d", i+1)
+			id = locale.T("provCodexAccountIndexed", "n", i+1)
 		}
 		if from := strings.TrimSpace(card.From); from != "" {
 			id = from + " · " + id

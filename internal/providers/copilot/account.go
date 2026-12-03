@@ -9,6 +9,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+
+	"mcode/internal/locale"
 )
 
 // AccountMethod 是 Copilot CLI 上报当前登录所用的 RPC 方法名。
@@ -40,11 +42,11 @@ func ReadAccount(ctx context.Context, call Caller) (Account, error) {
 func ParseAccount(raw json.RawMessage) (Account, error) {
 	var root map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &root); err != nil {
-		return Account{}, fmt.Errorf("copilot: 解析 account.getCurrentAuth 响应: %w", err)
+		return Account{}, fmt.Errorf("%s: %w", locale.T("provCopilotAuthParseFailed"), err)
 	}
 	auth := planObject(root["authInfo"])
 	if auth == nil {
-		return Account{}, errors.New("copilot: 尚未登录 GitHub Copilot")
+		return Account{}, errors.New(locale.T("provCopilotNotLoggedIn"))
 	}
 	user := planObject(auth["copilotUser"])
 	return Account{

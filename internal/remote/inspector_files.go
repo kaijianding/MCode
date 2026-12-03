@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"mcode/internal/designpick"
+	"mcode/internal/locale"
 	"mcode/internal/remote/wire"
 )
 
@@ -80,7 +81,7 @@ func (b *MemoryBackend) inspectorPreviewServer() (*inspectorPreviewServer, error
 	b.inspectorPreviewMu.Lock()
 	defer b.inspectorPreviewMu.Unlock()
 	if b.inspectorPreviewClosed {
-		return nil, errors.New("本地预览服务已关闭")
+		return nil, errors.New(locale.T("rpcPreviewServiceClosed"))
 	}
 	if b.inspectorPreview != nil {
 		return b.inspectorPreview, nil
@@ -88,7 +89,7 @@ func (b *MemoryBackend) inspectorPreviewServer() (*inspectorPreviewServer, error
 
 	listener, err := net.Listen("tcp", inspectorPreviewListenAddr)
 	if err != nil {
-		return nil, fmt.Errorf("启动本地预览服务失败: %w", err)
+		return nil, fmt.Errorf("%s: %w", locale.T("rpcPreviewServiceStartFailed"), err)
 	}
 	srv := newInspectorPreviewServer(b, listener.Addr().String())
 	srv.http = &http.Server{
@@ -188,7 +189,7 @@ func (b *MemoryBackend) InspectorPreviewURL(ctx context.Context, threadID, relPa
 	}
 	token, err := newInspectorPreviewToken()
 	if err != nil {
-		return "", fmt.Errorf("生成预览令牌失败: %w", err)
+		return "", fmt.Errorf("%s: %w", locale.T("rpcPreviewTokenFailed"), err)
 	}
 	grant := inspectorPreviewGrant{
 		threadID: threadID,
@@ -197,7 +198,7 @@ func (b *MemoryBackend) InspectorPreviewURL(ctx context.Context, threadID, relPa
 		html:     inspectorPreviewHTMLPath(entry),
 	}
 	if !b.addPreviewGrant(token, grant) {
-		return "", errors.New("本地预览服务已关闭")
+		return "", errors.New(locale.T("rpcPreviewServiceClosed"))
 	}
 	return "http://" + srv.addr + inspectorPreviewURLPrefix + token + "/" + escapeInspectorPreviewPath(entry), nil
 }
@@ -211,7 +212,7 @@ func (b *MemoryBackend) RemotePreviewPath(ctx context.Context, threadID, relPath
 	}
 	token, err := newInspectorPreviewToken()
 	if err != nil {
-		return "", fmt.Errorf("生成预览令牌失败: %w", err)
+		return "", fmt.Errorf("%s: %w", locale.T("rpcPreviewTokenFailed"), err)
 	}
 	grant := inspectorPreviewGrant{
 		threadID:  threadID,
@@ -222,7 +223,7 @@ func (b *MemoryBackend) RemotePreviewPath(ctx context.Context, threadID, relPath
 		expiresAt: b.previewNow().Add(remotePreviewTokenTTL),
 	}
 	if !b.addPreviewGrant(token, grant) {
-		return "", errors.New("本地预览服务已关闭")
+		return "", errors.New(locale.T("rpcPreviewServiceClosed"))
 	}
 	return inspectorPreviewURLPrefix + token + "/" + escapeInspectorPreviewPath(entry), nil
 }

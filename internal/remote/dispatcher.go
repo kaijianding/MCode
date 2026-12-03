@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"mcode/internal/config"
+	"mcode/internal/locale"
 	"mcode/internal/procs"
 	"mcode/internal/remote/wire"
 	"mcode/internal/store"
@@ -1046,11 +1047,11 @@ func (d *Dispatcher) handleSingle(ctx context.Context, c Conn, raw []byte) *wire
 		if err := splitter.RequestSplit(p.ThreadID); err != nil {
 			switch {
 			case errors.Is(err, store.ErrNotFound):
-				return replyErr(wire.ErrCodeResourceNotFound, "线程不存在")
+				return replyErr(wire.ErrCodeResourceNotFound, locale.T("rpcThreadNotFound"))
 			case errors.Is(err, ErrSplitRunning):
-				return replyErr(wire.ErrCodeOperationRejected, "这一轮还在进行，等它结束再分割")
+				return replyErr(wire.ErrCodeOperationRejected, locale.T("rpcSplitTurnRunning"))
 			case errors.Is(err, ErrSplitEmpty):
-				return replyErr(wire.ErrCodeOperationRejected, "会话还没有内容，不需要分割")
+				return replyErr(wire.ErrCodeOperationRejected, locale.T("rpcSplitThreadEmpty"))
 			}
 			return replyWithBackendErr(err)
 		}

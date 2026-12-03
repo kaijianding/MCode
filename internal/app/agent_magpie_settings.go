@@ -12,10 +12,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
 	"mcode/internal/config"
+	"mcode/internal/locale"
 	"mcode/internal/magpiecfg"
 	"mcode/internal/magpieinject"
 	"mcode/internal/providers/magpie"
@@ -31,11 +33,11 @@ var agentMagpieFetchTimeout = 5 * time.Second
 func (c *Client) AgentMagpie(ctx context.Context, agent string) (mcodeui.AgentMagpieSetting, error) {
 	agent = strings.TrimSpace(agent)
 	if agent == "" {
-		return mcodeui.AgentMagpieSetting{}, errors.New("agent 不能为空")
+		return mcodeui.AgentMagpieSetting{}, errors.New(locale.T("appAgentRequired"))
 	}
 	cfg, ok := c.loadConfig()
 	if !ok {
-		return mcodeui.AgentMagpieSetting{}, errors.New("dataDir 未初始化")
+		return mcodeui.AgentMagpieSetting{}, errors.New(locale.T("appDataDirNotInitialized"))
 	}
 	c.providersMu.Lock()
 	secrets := c.secrets
@@ -62,7 +64,7 @@ func (c *Client) AgentMagpie(ctx context.Context, agent string) (mcodeui.AgentMa
 			Selected:   agentMagpieSelectedModels(setting, target.Endpoint),
 		}
 		if !target.HasKey() {
-			ep.Err = "未设置 API Key"
+			ep.Err = locale.T("appAPIKeyNotSet")
 			out.Endpoints = append(out.Endpoints, ep)
 			continue
 		}
@@ -187,7 +189,7 @@ func globalPlan(ctx context.Context, cfg config.Config, secrets config.SecretSto
 	case config.ProviderPi:
 		return piGlobalPlan(ctx, setting, targets)
 	}
-	return magpiecfg.Plan{}, fmt.Errorf("agent %q 暂不支持写全局配置", agent)
+	return magpiecfg.Plan{}, errors.New(locale.T("appAgentGlobalUnsupported", "agent", strconv.Quote(agent)))
 }
 
 // claudeGlobalPlan 使用唯一勾选网关的全部模型，主模型优先使用有效默认模型，
@@ -199,7 +201,7 @@ func globalPlan(ctx context.Context, cfg config.Config, secrets config.SecretSto
 func claudeGlobalPlan(ctx context.Context, setting config.MagpieAgentConfig, targets []magpieinject.Target) (magpiecfg.Plan, error) {
 	target, _, ids, main, ok := claudeGlobalPick(setting, targets)
 	if !ok {
-		return magpiecfg.Plan{}, errors.New("请先勾选一个可用的 magpie 模型")
+		return magpiecfg.Plan{}, errors.New(locale.T("appSelectMagpieModelFirst"))
 	}
 	opts := magpiecfg.ClaudeOptions{
 		BaseURL:    magpieinject.AnthropicBaseURL(target.BaseURL),
@@ -240,7 +242,7 @@ func claudeGlobalPlan(ctx context.Context, setting config.MagpieAgentConfig, tar
 func codexGlobalPlan(setting config.MagpieAgentConfig, targets []magpieinject.Target) (magpiecfg.Plan, error) {
 	target, _, ids, main, ok := claudeGlobalPick(setting, targets)
 	if !ok {
-		return magpiecfg.Plan{}, errors.New("请先勾选一个可用的 magpie 模型")
+		return magpiecfg.Plan{}, errors.New(locale.T("appSelectMagpieModelFirst"))
 	}
 	selected := false
 	for _, id := range ids {
@@ -268,7 +270,7 @@ func codexGlobalPlan(setting config.MagpieAgentConfig, targets []magpieinject.Ta
 func piGlobalPlan(ctx context.Context, setting config.MagpieAgentConfig, targets []magpieinject.Target) (magpiecfg.Plan, error) {
 	target, _, _, main, ok := claudeGlobalPick(setting, targets)
 	if !ok {
-		return magpiecfg.Plan{}, errors.New("请先勾选一个可用的 magpie 模型")
+		return magpiecfg.Plan{}, errors.New(locale.T("appSelectMagpieModelFirst"))
 	}
 	byEndpoint := make(map[string]magpieinject.Target, len(targets))
 	for _, t := range targets {
@@ -301,7 +303,7 @@ func piGlobalPlan(ctx context.Context, setting config.MagpieAgentConfig, targets
 		written[t.ProviderID] = true
 	}
 	if len(providers) == 0 {
-		return magpiecfg.Plan{}, errors.New("请先勾选一个可用的 magpie 模型")
+		return magpiecfg.Plan{}, errors.New(locale.T("appSelectMagpieModelFirst"))
 	}
 	defaultProvider := target.ProviderID
 	defaultModel := main
@@ -451,13 +453,13 @@ func (c *Client) SetAgentMagpieModels(ctx context.Context, agent, endpointID str
 	id := strings.TrimSpace(endpointID)
 	switch {
 	case agent == "":
-		return errors.New("agent 不能为空")
+		return errors.New(locale.T("appAgentRequired"))
 	case id == "":
-		return errors.New("端点 ID 不能为空")
+		return errors.New(locale.T("appEndpointIDRequired"))
 	}
 	dataDir := c.effectiveDataDir()
 	if dataDir == "" {
-		return errors.New("dataDir 未初始化")
+		return errors.New(locale.T("appDataDirNotInitialized"))
 	}
 	secrets := c.secrets
 
@@ -468,13 +470,13 @@ func (c *Client) SetAgentMagpieModels(ctx context.Context, agent, endpointID str
 				continue
 			}
 			if !ep.Magpie {
-				return fmt.Errorf("端点 %q 不是 Magpie 端点", id)
+				return errors.New(locale.T("appEndpointNotMagpie", "id", strconv.Quote(id)))
 			}
 			found = true
 			break
 		}
 		if !found {
-			return fmt.Errorf("自定义端点 %q 不存在", id)
+			return errors.New(locale.T("appCustomEndpointNotFound", "id", strconv.Quote(id)))
 		}
 		config.SetMagpieAgentModels(latest, agent, id, modelIDs)
 		setting := config.MagpieAgentSetting(*latest, agent)
@@ -495,7 +497,7 @@ func (c *Client) SetAgentMagpieModels(ctx context.Context, agent, endpointID str
 		return fmt.Errorf("save config: %w", err)
 	}
 
-	return c.agentMagpieReapplyGlobal(ctx, dataDir, agent, "勾选已保存", secrets)
+	return c.agentMagpieReapplyGlobal(ctx, dataDir, agent, locale.T("appMagpieSelectionsSaved"), secrets)
 }
 
 // SetAgentMagpieDefaultModel 保存某 agent 手动指定的主模型（端点上勾选的一个
@@ -508,11 +510,11 @@ func (c *Client) SetAgentMagpieDefaultModel(ctx context.Context, agent, endpoint
 
 	agent = strings.TrimSpace(agent)
 	if agent == "" {
-		return errors.New("agent 不能为空")
+		return errors.New(locale.T("appAgentRequired"))
 	}
 	dataDir := c.effectiveDataDir()
 	if dataDir == "" {
-		return errors.New("dataDir 未初始化")
+		return errors.New(locale.T("appDataDirNotInitialized"))
 	}
 	secrets := c.secrets
 
@@ -523,7 +525,7 @@ func (c *Client) SetAgentMagpieDefaultModel(ctx context.Context, agent, endpoint
 		return fmt.Errorf("save config: %w", err)
 	}
 
-	return c.agentMagpieReapplyGlobal(ctx, dataDir, agent, "默认模型已保存", secrets)
+	return c.agentMagpieReapplyGlobal(ctx, dataDir, agent, locale.T("appMagpieDefaultModelSaved"), secrets)
 }
 
 // agentMagpieReapplyGlobal 在 agent 处于 global 模式且全局配置仍被接管
@@ -532,7 +534,7 @@ func (c *Client) SetAgentMagpieDefaultModel(ctx context.Context, agent, endpoint
 func (c *Client) agentMagpieReapplyGlobal(ctx context.Context, dataDir, agent, saved string, secrets config.SecretStore) error {
 	cfg, ok := c.loadConfig()
 	if !ok {
-		return fmt.Errorf("%s，但重新读取配置失败", saved)
+		return errors.New(locale.T("appMagpieReapplyReloadFailed", "saved", saved))
 	}
 	if config.MagpieAgentSetting(cfg, agent).Mode != config.MagpieModeGlobal {
 		return nil
@@ -546,7 +548,7 @@ func (c *Client) agentMagpieReapplyGlobal(ctx context.Context, dataDir, agent, s
 		err = magpiecfg.Reapply(dataDir, plan)
 	}
 	if err != nil {
-		return fmt.Errorf("%s，但重新写入全局配置失败：%w", saved, err)
+		return fmt.Errorf("%s：%w", locale.T("appMagpieReapplyWriteFailed", "saved", saved), err)
 	}
 	return nil
 }
@@ -566,13 +568,13 @@ func (c *Client) SetAgentMagpieMode(ctx context.Context, agent, mode string) err
 	agent = strings.TrimSpace(agent)
 	mode = strings.TrimSpace(mode)
 	if agent == "" {
-		return errors.New("agent 不能为空")
+		return errors.New(locale.T("appAgentRequired"))
 	}
 	if agent == config.ProviderMcode {
-		return errors.New("内置引擎没有模式设置")
+		return errors.New(locale.T("appBuiltinEngineNoMode"))
 	}
 	if mode != string(config.MagpieModeInject) && mode != string(config.MagpieModeGlobal) && mode != string(config.MagpieModeOff) {
-		return fmt.Errorf("未知的 magpie 模式 %q", mode)
+		return errors.New(locale.T("appUnknownMagpieMode", "mode", strconv.Quote(mode)))
 	}
 
 	c.providersMu.Lock()
@@ -580,11 +582,11 @@ func (c *Client) SetAgentMagpieMode(ctx context.Context, agent, mode string) err
 
 	dataDir := c.effectiveDataDir()
 	if dataDir == "" {
-		return errors.New("dataDir 未初始化")
+		return errors.New(locale.T("appDataDirNotInitialized"))
 	}
 	cfg, ok := c.loadConfig()
 	if !ok {
-		return errors.New("dataDir 未初始化")
+		return errors.New(locale.T("appDataDirNotInitialized"))
 	}
 	current := config.MagpieAgentSetting(cfg, agent).Mode
 	if string(current) == mode {
@@ -593,7 +595,7 @@ func (c *Client) SetAgentMagpieMode(ctx context.Context, agent, mode string) err
 		}
 		applied, err := magpiecfg.Applied(dataDir, agent)
 		if err != nil {
-			return fmt.Errorf("读取全局配置接管状态失败：%w", err)
+			return fmt.Errorf("%s：%w", locale.T("appGlobalConfigReadStatusFailed"), err)
 		}
 		if applied {
 			return nil
@@ -611,28 +613,28 @@ func (c *Client) SetAgentMagpieMode(ctx context.Context, agent, mode string) err
 
 	if mode == string(config.MagpieModeGlobal) {
 		if !config.MagpieAgentSupportsGlobal(agent) {
-			return fmt.Errorf("agent %q 暂不支持写全局配置", agent)
+			return errors.New(locale.T("appAgentGlobalUnsupported", "agent", strconv.Quote(agent)))
 		}
 		plan, err := globalPlan(ctx, cfg, c.secrets, agent)
 		if err != nil {
 			return err
 		}
 		if err := magpiecfg.Connect(dataDir, plan); err != nil {
-			return fmt.Errorf("写入全局配置失败：%w", err)
+			return fmt.Errorf("%s：%w", locale.T("appGlobalConfigWriteFailed"), err)
 		}
 		if err := agentMagpieSaveMode(dataDir, agent, config.MagpieModeGlobal); err != nil {
-			return fmt.Errorf("全局配置已写入，但保存模式失败：%w", err)
+			return fmt.Errorf("%s：%w", locale.T("appGlobalConfigWrittenSaveModeFailed"), err)
 		}
 		return nil
 	}
 
 	if current == config.MagpieModeGlobal {
 		if err := magpiecfg.Disconnect(dataDir, agent); err != nil {
-			return fmt.Errorf("恢复全局配置失败：%w", err)
+			return fmt.Errorf("%s：%w", locale.T("appGlobalConfigRestoreFailed"), err)
 		}
 	}
 	if err := agentMagpieSaveMode(dataDir, agent, config.MagpieMode(mode)); err != nil {
-		return fmt.Errorf("全局配置已恢复，但保存模式失败：%w", err)
+		return fmt.Errorf("%s：%w", locale.T("appGlobalConfigRestoredSaveModeFailed"), err)
 	}
 	return nil
 }
@@ -643,10 +645,10 @@ func (c *Client) AgentMagpieGlobalAction(ctx context.Context, agent, action stri
 	agent = strings.TrimSpace(agent)
 	action = strings.TrimSpace(action)
 	if agent == "" {
-		return errors.New("agent 不能为空")
+		return errors.New(locale.T("appAgentRequired"))
 	}
 	if agent == config.ProviderMcode {
-		return errors.New("内置引擎没有模式设置")
+		return errors.New(locale.T("appBuiltinEngineNoMode"))
 	}
 
 	c.providersMu.Lock()
@@ -654,13 +656,13 @@ func (c *Client) AgentMagpieGlobalAction(ctx context.Context, agent, action stri
 
 	dataDir := c.effectiveDataDir()
 	if dataDir == "" {
-		return errors.New("dataDir 未初始化")
+		return errors.New(locale.T("appDataDirNotInitialized"))
 	}
 	switch action {
 	case "reapply":
 		cfg, ok := c.loadConfig()
 		if !ok {
-			return errors.New("dataDir 未初始化")
+			return errors.New(locale.T("appDataDirNotInitialized"))
 		}
 		plan, err := globalPlan(ctx, cfg, c.secrets, agent)
 		if err != nil {
@@ -670,6 +672,6 @@ func (c *Client) AgentMagpieGlobalAction(ctx context.Context, agent, action stri
 	case "keep":
 		return magpiecfg.Keep(dataDir, agent)
 	default:
-		return fmt.Errorf("未知的全局配置操作 %q", action)
+		return errors.New(locale.T("appUnknownGlobalConfigAction", "action", strconv.Quote(action)))
 	}
 }

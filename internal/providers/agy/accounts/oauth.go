@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"mcode/internal/fsutil"
+	"mcode/internal/locale"
 	"mcode/internal/providers/agy/quota"
 )
 
@@ -62,21 +63,21 @@ func (m *Manager) Login(ctx context.Context, targetID string) (Account, error) {
 	if err != nil {
 		cleanupTemp()
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(loginCtx.Err(), context.DeadlineExceeded) {
-			return Account{}, fmt.Errorf("agy 登录超时: %w", err)
+			return Account{}, fmt.Errorf("%s: %w", locale.T("provAgyLoginTimeout"), err)
 		}
 		if errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled) {
 			return Account{}, err
 		}
 		if errors.Is(err, ErrQuotaAuth) {
-			return Account{}, fmt.Errorf("agy 登录未完成: %w", err)
+			return Account{}, fmt.Errorf("%s: %w", locale.T("provAgyLoginIncomplete"), err)
 		}
-		return Account{}, fmt.Errorf("agy 登录失败: %w", err)
+		return Account{}, fmt.Errorf("%s: %w", locale.T("provAgyLoginFailed"), err)
 	}
 
 	email := strings.TrimSpace(res.Email)
 	if email == "" {
 		cleanupTemp()
-		return Account{}, errors.New("agy 登录未返回账号邮箱")
+		return Account{}, errors.New(locale.T("provAgyLoginNoEmail"))
 	}
 
 	if targetID != "" && !strings.EqualFold(targetEmail, email) {
@@ -117,7 +118,7 @@ func (m *Manager) AdoptTerminalLogin(ctx context.Context, id string) (Account, e
 		return Account{}, errors.New("agy: quota probe is not configured")
 	}
 	if !isolatedLoginAvailable(ctx, m.accountHomeDir(id)) {
-		return Account{}, errors.New("未检测到 agy 登录，请先在终端用上方命令完成登录")
+		return Account{}, errors.New(locale.T("provAgyTerminalLoginNotDetected"))
 	}
 
 	_, env, args, err := m.buildRuntimeEnv(id)
@@ -131,7 +132,7 @@ func (m *Manager) AdoptTerminalLogin(ctx context.Context, id string) (Account, e
 	res, err := m.opts.QuotaProbe(probeCtx, id, env, args, true)
 	if err != nil {
 		if errors.Is(err, ErrQuotaAuth) {
-			return Account{}, fmt.Errorf("未检测到 agy 登录，请先在终端完成登录: %w", err)
+			return Account{}, fmt.Errorf("%s: %w", locale.T("provAgyLoginNotDetected"), err)
 		}
 		return Account{}, fmt.Errorf("probe terminal login account %s: %w", id, err)
 	}

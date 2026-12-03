@@ -23,6 +23,7 @@ import (
 	"mcode/internal/git"
 	"mcode/internal/harness"
 	"mcode/internal/kanban"
+	"mcode/internal/locale"
 	"mcode/internal/mcp"
 	"mcode/internal/nmem"
 	"mcode/internal/procattr"
@@ -632,7 +633,7 @@ func (c *Client) WatchConfig(onChange func()) (stop func()) {
 func applySwarmThinking(src []swarm.Bee, bees []mcodeui.SwarmBee) {
 	for i := range bees {
 		if i < len(src) && src[i].ThinkingMinutes > 0 {
-			bees[i].Activity = fmt.Sprintf("思考中 %d 分钟…", src[i].ThinkingMinutes)
+			bees[i].Activity = locale.T("appBeeThinkingMinutes", "minutes", src[i].ThinkingMinutes)
 		}
 	}
 }
@@ -640,7 +641,7 @@ func applySwarmThinking(src []swarm.Bee, bees []mcodeui.SwarmBee) {
 // Scripts 列出会话的项目级脚本与工作区 package.json 中的脚本：项目脚本在前，package 脚本在后。
 func (c *Client) Scripts(ctx context.Context, threadID string) ([]mcodeui.Script, error) {
 	if c.backend == nil {
-		return nil, errors.New("backend 不可用")
+		return nil, errors.New(locale.T("appBackendUnavailable"))
 	}
 	// 项目脚本的命令只存在本机存储里，scripts.list 不回传，所以直接读后端。
 	projectScripts, err := c.backend.ProjectScripts(threadID)
@@ -677,7 +678,7 @@ func (c *Client) Scripts(ctx context.Context, threadID string) ([]mcodeui.Script
 // ProjectScripts 读取会话所属项目的项目级脚本。
 func (c *Client) ProjectScripts(ctx context.Context, threadID string) ([]mcodeui.ProjectScript, error) {
 	if c.backend == nil {
-		return nil, errors.New("backend 不可用")
+		return nil, errors.New(locale.T("appBackendUnavailable"))
 	}
 	stored, err := c.backend.ProjectScripts(threadID)
 	if err != nil {
@@ -699,7 +700,7 @@ func (c *Client) ProjectScripts(ctx context.Context, threadID string) ([]mcodeui
 // SetProjectScripts 覆盖保存会话所属项目的项目级脚本。
 func (c *Client) SetProjectScripts(ctx context.Context, threadID string, scripts []mcodeui.ProjectScript) error {
 	if c.backend == nil {
-		return errors.New("backend 不可用")
+		return errors.New(locale.T("appBackendUnavailable"))
 	}
 	stored := make([]remote.ProjectScript, len(scripts))
 	for i, s := range scripts {
@@ -763,7 +764,7 @@ func gitPRChanges(ctx context.Context, workDir string) (string, string, string, 
 		return "", "", "", err
 	}
 	if stat == "" && patch == "" {
-		return "", "", "", errors.New("当前分支没有可描述的改动")
+		return "", "", "", errors.New(locale.T("appNoBranchChangesToDescribe"))
 	}
 	return "", stat, patch, nil
 }
@@ -864,17 +865,17 @@ const memoryRequestTimeout = 10 * time.Second
 // memoryWriteError 把远端写入失败转成中文提示；未配置密钥时给出明确指引。
 func memoryWriteError(err error) error {
 	if errors.Is(err, nmem.ErrNotConfigured) {
-		return errors.New("未配置 Nowledge Mem：请设置 NMEM_API_KEY（或 ~/.nowledge-mem/config.json 的 apiKey）后重试")
+		return errors.New(locale.T("appNowledgeMemNotConfigured"))
 	}
-	return fmt.Errorf("写入 Nowledge Mem 失败：%w", err)
+	return fmt.Errorf("%s：%w", locale.T("appWriteNowledgeMemFailed"), err)
 }
 
 // memoryReadError 把远端读取失败转成中文提示；未配置密钥时给出明确指引。
 func memoryReadError(err error) error {
 	if errors.Is(err, nmem.ErrNotConfigured) {
-		return errors.New("未配置 Nowledge Mem：请设置 NMEM_API_KEY（或 ~/.nowledge-mem/config.json 的 apiKey）后重试")
+		return errors.New(locale.T("appNowledgeMemNotConfigured"))
 	}
-	return fmt.Errorf("读取 Nowledge Mem 失败：%w", err)
+	return fmt.Errorf("%s：%w", locale.T("appReadNowledgeMemFailed"), err)
 }
 
 // memoryProposalToUI 把 store 版本的记忆提议转成 UI 版本。
@@ -915,7 +916,7 @@ func memoryCallCtx(ctx context.Context) (context.Context, context.CancelFunc) {
 func (c *Client) UpdateModelPreference(ctx context.Context, pin mcodeui.ModelPin, pref mcodeui.ModelPreference) error {
 	dir := c.effectiveDataDir()
 	if dir == "" {
-		return errors.New("dataDir 未初始化")
+		return errors.New(locale.T("appDataDirNotInitialized"))
 	}
 	return config.Update(dir, func(latest *config.Config) error {
 		latest.Models.SetModelPreference(pin, pref)
@@ -927,7 +928,7 @@ func (c *Client) UpdateModelPreference(ctx context.Context, pin mcodeui.ModelPin
 func (c *Client) ReorderModelList(ctx context.Context, pins []mcodeui.ModelPin) error {
 	dir := c.effectiveDataDir()
 	if dir == "" {
-		return errors.New("dataDir 未初始化")
+		return errors.New(locale.T("appDataDirNotInitialized"))
 	}
 	return config.Update(dir, func(latest *config.Config) error {
 		latest.Models.ReorderModelList(pins)
@@ -939,7 +940,7 @@ func (c *Client) ReorderModelList(ctx context.Context, pins []mcodeui.ModelPin) 
 func (c *Client) ModelList(ctx context.Context) ([]mcodeui.ModelPin, int, error) {
 	dir := c.effectiveDataDir()
 	if dir == "" {
-		return nil, 0, errors.New("dataDir 未初始化")
+		return nil, 0, errors.New(locale.T("appDataDirNotInitialized"))
 	}
 	cfg, err := config.Load(dir)
 	if err != nil {
@@ -954,7 +955,7 @@ func (c *Client) ModelList(ctx context.Context) ([]mcodeui.ModelPin, int, error)
 func (c *Client) AddModelToList(ctx context.Context, pin mcodeui.ModelPin) (bool, error) {
 	dir := c.effectiveDataDir()
 	if dir == "" {
-		return false, errors.New("dataDir 未初始化")
+		return false, errors.New(locale.T("appDataDirNotInitialized"))
 	}
 	var added bool
 	err := config.Update(dir, func(latest *config.Config) error {
@@ -971,7 +972,7 @@ func (c *Client) AddModelToList(ctx context.Context, pin mcodeui.ModelPin) (bool
 func (c *Client) RemoveModelFromList(ctx context.Context, pin mcodeui.ModelPin) (bool, error) {
 	dir := c.effectiveDataDir()
 	if dir == "" {
-		return false, errors.New("dataDir 未初始化")
+		return false, errors.New(locale.T("appDataDirNotInitialized"))
 	}
 	var removed bool
 	err := config.Update(dir, func(latest *config.Config) error {
@@ -988,7 +989,7 @@ func (c *Client) RemoveModelFromList(ctx context.Context, pin mcodeui.ModelPin) 
 func (c *Client) ModelPreferences(ctx context.Context, pin mcodeui.ModelPin) (mcodeui.ModelPreference, error) {
 	dir := c.effectiveDataDir()
 	if dir == "" {
-		return mcodeui.ModelPreference{}, errors.New("dataDir 未初始化")
+		return mcodeui.ModelPreference{}, errors.New(locale.T("appDataDirNotInitialized"))
 	}
 	cfg, err := config.Load(dir)
 	if err != nil {

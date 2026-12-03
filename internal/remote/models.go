@@ -6,6 +6,7 @@ import (
 	"mcode/internal/apisource"
 	"mcode/internal/config"
 	"mcode/internal/harness"
+	"mcode/internal/locale"
 	"mcode/internal/modelsdev"
 	"mcode/internal/providers/agy"
 	"mcode/internal/providers/claude"
@@ -441,7 +442,7 @@ func openAICompatibleProvider(provider string) bool {
 
 // placeholderModel 是“使用该供应商自己的默认模型”的占位行。
 func placeholderModel() wire.ProviderModel {
-	return wire.ProviderModel{ID: placeholderModelID, Name: "默认", IsDefault: true}
+	return wire.ProviderModel{ID: placeholderModelID, Name: locale.T("rpcPlaceholderModelDefault"), IsDefault: true}
 }
 
 func providerModelsBase(provider string) []wire.ProviderModel {

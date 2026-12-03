@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/agentconf"
 	"mcode/internal/config"
+	"mcode/internal/locale"
 	"mcode/internal/mcp"
 )
 
@@ -172,7 +173,7 @@ func collectSettingsRowCalls(t *testing.T) []settingsRowCall {
 			if key == "" {
 				return true
 			}
-			title, titleLiteral, titleConcat := settingsStringPrefix(call.Args[2])
+			title, titleLiteral, titleConcat := settingsTitlePrefix(call.Args[2])
 			calls = append(calls, settingsRowCall{
 				file:         name,
 				line:         fset.Position(call.Pos()).Line,
@@ -234,7 +235,7 @@ func settingsSettingLiteralCall(lit *ast.CompositeLit) (settingsRowCall, bool) {
 		case "ID":
 			call.key, call.keyLiteral, call.keyConcat = settingsStringPrefix(kv.Value)
 		case "Title":
-			call.title, call.titleLiteral, call.titleConcat = settingsStringPrefix(kv.Value)
+			call.title, call.titleLiteral, call.titleConcat = settingsTitlePrefix(kv.Value)
 		}
 	}
 	return call, call.key != ""
@@ -267,6 +268,35 @@ func settingsStringPrefix(expr ast.Expr) (prefix string, literal bool, concat bo
 		}
 	}
 	return "", false, false
+}
+
+// settingsTitlePrefix 解析行标题参数，除字符串字面量与拼接前缀外，也把无额外参数的
+// locale.T("<键>") 当作 zh-Hans 字面量。
+func settingsTitlePrefix(expr ast.Expr) (prefix string, literal bool, concat bool) {
+	if prefix, literal, concat = settingsStringPrefix(expr); literal || concat {
+		return prefix, literal, concat
+	}
+	call, ok := expr.(*ast.CallExpr)
+	if !ok || len(call.Args) != 1 {
+		return "", false, false
+	}
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok || sel.Sel.Name != "T" {
+		return "", false, false
+	}
+	pkg, ok := sel.X.(*ast.Ident)
+	if !ok || pkg.Name != "locale" {
+		return "", false, false
+	}
+	lit, ok := call.Args[0].(*ast.BasicLit)
+	if !ok || lit.Kind != token.STRING {
+		return "", false, false
+	}
+	key, err := strconv.Unquote(lit.Value)
+	if err != nil {
+		return "", false, false
+	}
+	return locale.In("zh-Hans").T(key), true, false
 }
 
 // settingsTreeIDSet 收集页面树里已有的条目 ID。

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"mcode/internal/locale"
 	"mcode/internal/providers/loginenv"
 )
 
@@ -117,13 +118,13 @@ func (r *Runner) PRList(ctx context.Context, root string, q PRListQuery) ([]PRSu
 	case ForgeGitHub:
 		out, err := runForgeCLI(callCtx, root, "gh", args...)
 		if err != nil {
-			return nil, forgeCLIError("gh", "读取 PR 列表", out, err)
+			return nil, forgeCLIError("gh", locale.T("coreGitActionLoadPRList"), out, err)
 		}
 		return parseGHPRList(out)
 	case ForgeGitLab:
 		out, err := runForgeCLI(callCtx, root, "glab", args...)
 		if err != nil {
-			return nil, forgeCLIError("glab", "读取 MR 列表", out, err)
+			return nil, forgeCLIError("glab", locale.T("coreGitActionLoadMRList"), out, err)
 		}
 		items, err := parseGLabMRList(out)
 		if err != nil {
@@ -146,7 +147,7 @@ func prListArgs(forge Forge, q PRListQuery) ([]string, error) {
 		view = PRViewAll
 	case PRViewMine, PRViewReview:
 	default:
-		return nil, fmt.Errorf("不支持的 PR 列表视图: %s", view)
+		return nil, errors.New(locale.T("coreGitUnsupportedPRView", "view", view))
 	}
 	state := q.State
 	switch state {
@@ -154,7 +155,7 @@ func prListArgs(forge Forge, q PRListQuery) ([]string, error) {
 		state = "open"
 	case "merged", "closed":
 	default:
-		return nil, fmt.Errorf("不支持的 PR 状态: %s", state)
+		return nil, errors.New(locale.T("coreGitUnsupportedPRState", "state", state))
 	}
 	limit := q.Limit
 	if limit <= 0 {
@@ -210,13 +211,13 @@ func (r *Runner) PRViewerRole(ctx context.Context, root string) (string, error) 
 	case ForgeGitHub:
 		out, err := runForgeCLI(callCtx, root, "gh", "repo", "view", "--json", "viewerPermission")
 		if err != nil {
-			return "", forgeCLIError("gh", "读取仓库权限", out, err)
+			return "", forgeCLIError("gh", locale.T("coreGitActionReadRepoPerm"), out, err)
 		}
 		return parseGHViewerRole(out)
 	case ForgeGitLab:
 		out, err := runForgeCLI(callCtx, root, "glab", "api", "projects/:id")
 		if err != nil {
-			return "", forgeCLIError("glab", "读取项目权限", out, err)
+			return "", forgeCLIError("glab", locale.T("coreGitActionReadProjPerm"), out, err)
 		}
 		return parseGLabViewerRole(out)
 	default:
@@ -230,10 +231,10 @@ func parseGHViewerRole(out []byte) (string, error) {
 		ViewerPermission *string `json:"viewerPermission"`
 	}
 	if err := json.Unmarshal(out, &doc); err != nil {
-		return "", fmt.Errorf("解析 gh 仓库权限失败: %w", err)
+		return "", fmt.Errorf("%s: %w", locale.T("coreGitParseGhRepoPermFailed"), err)
 	}
 	if doc.ViewerPermission == nil || strings.TrimSpace(*doc.ViewerPermission) == "" {
-		return "", errors.New("解析 gh 仓库权限失败: 缺少 viewerPermission 字段")
+		return "", errors.New(locale.T("coreGitParseGhRepoPermMissing"))
 	}
 	switch strings.ToUpper(strings.TrimSpace(*doc.ViewerPermission)) {
 	case "WRITE", "MAINTAIN", "ADMIN":
@@ -256,10 +257,10 @@ func parseGLabViewerRole(out []byte) (string, error) {
 		} `json:"permissions"`
 	}
 	if err := json.Unmarshal(out, &doc); err != nil {
-		return "", fmt.Errorf("解析 glab 项目权限失败: %w", err)
+		return "", fmt.Errorf("%s: %w", locale.T("coreGitParseGlabProjPermFailed"), err)
 	}
 	if doc.Permissions == nil {
-		return "", errors.New("解析 glab 项目权限失败: 缺少 permissions 字段")
+		return "", errors.New(locale.T("coreGitParseGlabProjPermMissing"))
 	}
 	maxLevel := 0
 	if doc.Permissions.ProjectAccess != nil && doc.Permissions.ProjectAccess.AccessLevel != nil {
@@ -298,7 +299,7 @@ func (r *Runner) PRForBranch(ctx context.Context, root, branch string) (*PRSumma
 	case ForgeGitHub:
 		out, err := runForgeCLI(callCtx, root, "gh", args...)
 		if err != nil {
-			return nil, forgeCLIError("gh", "查询分支 PR", out, err)
+			return nil, forgeCLIError("gh", locale.T("coreGitActionQueryBranchPR"), out, err)
 		}
 		items, err := parseGHPRList(out)
 		if err != nil {
@@ -308,7 +309,7 @@ func (r *Runner) PRForBranch(ctx context.Context, root, branch string) (*PRSumma
 	case ForgeGitLab:
 		out, err := runForgeCLI(callCtx, root, "glab", args...)
 		if err != nil {
-			return nil, forgeCLIError("glab", "查询分支 MR", out, err)
+			return nil, forgeCLIError("glab", locale.T("coreGitActionQueryBranchMR"), out, err)
 		}
 		items, err := parseGLabMRList(out)
 		if err != nil {
@@ -355,7 +356,7 @@ func firstPRSummary(items []PRSummary) *PRSummary {
 // PRDetail 读取单条 PR/MR 的详情；number 必须是正整数。
 func (r *Runner) PRDetail(ctx context.Context, root string, number int) (PRDetail, error) {
 	if number <= 0 {
-		return PRDetail{}, fmt.Errorf("无效的 PR 编号: %d", number)
+		return PRDetail{}, errors.New(locale.T("coreGitInvalidPRNumber", "number", number))
 	}
 	forge, err := r.prForge(ctx, root)
 	if err != nil {
@@ -369,13 +370,13 @@ func (r *Runner) PRDetail(ctx context.Context, root string, number int) (PRDetai
 	case ForgeGitHub:
 		out, err := runForgeCLI(callCtx, root, "gh", "pr", "view", ref, "--json", ghPRViewFields)
 		if err != nil {
-			return PRDetail{}, forgeCLIError("gh", "读取 PR 详情", out, err)
+			return PRDetail{}, forgeCLIError("gh", locale.T("coreGitActionLoadPRDetail"), out, err)
 		}
 		return parseGHPRDetail(out)
 	case ForgeGitLab:
 		out, err := runForgeCLI(callCtx, root, "glab", "mr", "view", ref, "-F", "json")
 		if err != nil {
-			return PRDetail{}, forgeCLIError("glab", "读取 MR 详情", out, err)
+			return PRDetail{}, forgeCLIError("glab", locale.T("coreGitActionLoadMRDetail"), out, err)
 		}
 		return parseGLabMRDetail(out)
 	default:
@@ -390,11 +391,11 @@ func (r *Runner) prForge(ctx context.Context, root string) (Forge, error) {
 	}
 	remoteURL, err := r.RemoteURL(ctx, root)
 	if err != nil || strings.TrimSpace(remoteURL) == "" {
-		return ForgeUnknown, errors.New("当前仓库没有远端（origin），无法读取 PR/MR 列表")
+		return ForgeUnknown, errors.New(locale.T("coreGitNoOriginRemote"))
 	}
 	forge := DetectForge(remoteURL)
 	if forge == ForgeUnknown {
-		return ForgeUnknown, fmt.Errorf("暂不支持该托管平台的 PR/MR：%s", strings.TrimSpace(remoteURL))
+		return ForgeUnknown, errors.New(locale.T("coreGitUnsupportedForgeURL", "url", strings.TrimSpace(remoteURL)))
 	}
 	return forge, nil
 }
@@ -414,34 +415,34 @@ func ensureForgeCLI(tool string) error {
 	}
 	switch tool {
 	case "gh":
-		return errors.New("未安装 GitHub CLI(gh)")
+		return errors.New(locale.T("coreGitGhCLINotInstalled"))
 	case "glab":
-		return errors.New("未安装 GitLab CLI(glab)")
+		return errors.New(locale.T("coreGitGlabCLINotInstalled"))
 	}
-	return fmt.Errorf("未安装 %s", tool)
+	return errors.New(locale.T("coreGitToolNotInstalled", "tool", tool))
 }
 
 // forgeCLIError 把 gh/glab 的失败输出翻译成中文提示，其余情况保留原始输出摘要。
 func forgeCLIError(tool, action string, out []byte, err error) error {
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
-		return fmt.Errorf("%s超时，请稍后重试", action)
+		return errors.New(locale.T("coreGitForgeTimeout", "action", action))
 	}
 	text := strings.ToLower(string(out))
 	switch {
 	case strings.Contains(text, "auth login"), strings.Contains(text, "not logged in"),
 		strings.Contains(text, "authentication required"), strings.Contains(text, "no oauth token"):
-		return fmt.Errorf("%s 未登录，请先运行 %s auth login", tool, tool)
+		return errors.New(locale.T("coreGitForgeNotLoggedIn", "tool", tool))
 	case strings.Contains(text, "no such host"), strings.Contains(text, "could not resolve host"),
 		strings.Contains(text, "connection refused"), strings.Contains(text, "network is unreachable"):
-		return fmt.Errorf("%s失败，请检查网络或代理: %s", action, outputSummary(out))
+		return errors.New(locale.T("coreGitForgeNetworkError", "action", action, "detail", outputSummary(out)))
 	case strings.Contains(text, "no git remotes"), strings.Contains(text, "not a git repository"):
-		return errors.New("当前目录不是有效的 Git 仓库或没有远端")
+		return errors.New(locale.T("coreGitNotValidRepoOrNoRemote"))
 	}
 	detail := outputSummary(out)
 	if detail == "" {
-		return fmt.Errorf("%s失败: %w", action, err)
+		return fmt.Errorf("%s: %w", locale.T("coreGitForgeActionFailed", "action", action), err)
 	}
-	return fmt.Errorf("%s失败: %w: %s", action, err, detail)
+	return fmt.Errorf("%s: %w: %s", locale.T("coreGitForgeActionFailed", "action", action), err, detail)
 }
 
 // ghAuthor 是 gh 输出里的作者对象。
@@ -549,7 +550,7 @@ func normalizePRLabels(raw []string) []string {
 func parseGHPRList(out []byte) ([]PRSummary, error) {
 	var items []ghPR
 	if err := json.Unmarshal(out, &items); err != nil {
-		return nil, fmt.Errorf("解析 gh pr list 输出失败: %w", err)
+		return nil, fmt.Errorf("%s: %w", locale.T("coreGitParseGhPRListFailed"), err)
 	}
 	summaries := make([]PRSummary, 0, len(items))
 	for _, item := range items {
@@ -562,7 +563,7 @@ func parseGHPRList(out []byte) ([]PRSummary, error) {
 func parseGHPRDetail(out []byte) (PRDetail, error) {
 	var item ghPR
 	if err := json.Unmarshal(out, &item); err != nil {
-		return PRDetail{}, fmt.Errorf("解析 gh pr view 输出失败: %w", err)
+		return PRDetail{}, fmt.Errorf("%s: %w", locale.T("coreGitParseGhPRViewFailed"), err)
 	}
 	mergeable := strings.ToUpper(item.Mergeable)
 	if strings.EqualFold(item.MergeStateStatus, "DIRTY") {
@@ -760,7 +761,7 @@ func (m glabMR) summary() PRSummary {
 func parseGLabMRList(out []byte) ([]PRSummary, error) {
 	var items []glabMR
 	if err := json.Unmarshal(out, &items); err != nil {
-		return nil, fmt.Errorf("解析 glab mr list 输出失败: %w", err)
+		return nil, fmt.Errorf("%s: %w", locale.T("coreGitParseGlabMRListFailed"), err)
 	}
 	summaries := make([]PRSummary, 0, len(items))
 	for _, item := range items {
@@ -774,7 +775,7 @@ func parseGLabMRList(out []byte) ([]PRSummary, error) {
 func parseGLabMRDetail(out []byte) (PRDetail, error) {
 	var item glabMR
 	if err := json.Unmarshal(out, &item); err != nil {
-		return PRDetail{}, fmt.Errorf("解析 glab mr view 输出失败: %w", err)
+		return PRDetail{}, fmt.Errorf("%s: %w", locale.T("coreGitParseGlabMRViewFailed"), err)
 	}
 	mergeable := ""
 	switch strings.ToLower(item.MergeStatus) {

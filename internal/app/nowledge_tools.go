@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"mcode/internal/config"
+	"mcode/internal/locale"
 	"mcode/internal/memspace"
 	"mcode/internal/nmem"
 	"mcode/internal/store"
@@ -76,7 +77,7 @@ func (n *nowledgeTools) fetchThread(ctx context.Context, projectPath, threadID s
 // commit 立即写入一条提议（用户在对话里明确要求记住时），返回更新后的提议与写入的空间。
 func (n *nowledgeTools) commit(ctx context.Context, proposalID string) (store.MemoryProposal, string, error) {
 	if n.store == nil {
-		return store.MemoryProposal{}, "", errors.New("记忆收件箱不可用")
+		return store.MemoryProposal{}, "", errors.New(locale.T("appMemoryInboxUnavailable"))
 	}
 	p, err := n.store.GetMemoryProposal(ctx, proposalID)
 	if err != nil {

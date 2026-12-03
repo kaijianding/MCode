@@ -29,6 +29,7 @@ import (
 	"time"
 
 	"mcode/internal/harness"
+	"mcode/internal/locale"
 	"mcode/internal/procattr"
 	"mcode/internal/procutil"
 	"mcode/internal/providers/loginenv"
@@ -973,7 +974,7 @@ func ListModels(ctx context.Context, binary string, env []string) ([]ModelOption
 	models := []ModelOption{{
 		ID:     AutoModelID,
 		Name:   "Auto",
-		Detail: "Copilot 为每次请求自动选择模型",
+		Detail: locale.T("provCopilotAutoModelDetail"),
 	}}
 	for _, m := range result.Models {
 		if m.ID == "" || m.Policy.State == "disabled" {

@@ -3,12 +3,15 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
+
+	"mcode/internal/locale"
 )
 
 // pathColumns 列出建表和 ALTER 中保存独立绝对路径的列，不改写正文或 JSON。
@@ -22,7 +25,7 @@ var pathColumns = []struct{ table, column string }{
 // RewritePathPrefix 在数据目录迁移后，以单个事务改写路径；不执行建表或自愈。
 func RewritePathPrefix(dbPath, oldPrefix, newPrefix string) error {
 	if !filepath.IsAbs(oldPrefix) || !filepath.IsAbs(newPrefix) {
-		return fmt.Errorf("路径前缀必须为绝对路径")
+		return errors.New(locale.T("coreStorePathPrefixAbs"))
 	}
 	if _, err := os.Stat(dbPath); os.IsNotExist(err) {
 		return nil
@@ -66,7 +69,7 @@ func RewritePathPrefix(dbPath, oldPrefix, newPrefix string) error {
 		query := fmt.Sprintf(`UPDATE %s SET %s = CASE WHEN %s = ? THEN ? ELSE ? || substr(%s, length(?) + 1) END
 			WHERE %s = ? OR substr(%s, 1, length(?)) = ?`, c.table, c.column, c.column, c.column, c.column, c.column)
 		if _, err := tx.ExecContext(ctx, query, oldPrefix, newPrefix, newBase, oldBase, oldPrefix, oldBase, oldBase); err != nil {
-			return fmt.Errorf("改写 %s.%s: %w", c.table, c.column, err)
+			return fmt.Errorf("%s: %w", locale.T("coreStoreRewriteColumn", "table", c.table, "column", c.column), err)
 		}
 	}
 	return tx.Commit()

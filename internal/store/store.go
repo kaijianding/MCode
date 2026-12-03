@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"mcode/internal/filelock"
+	"mcode/internal/locale"
 	"mcode/internal/startuptrace"
 
 	_ "modernc.org/sqlite"
@@ -973,7 +974,7 @@ func (s *Store) migrate(ctx context.Context) error {
 
 	// 库版本高于程序版本时拒绝打开，避免静默跳过导致后续读到缺失字段。
 	if currentVersion > len(migrations) {
-		return fmt.Errorf("数据库版本高于当前程序版本: db v%d > program v%d", currentVersion, len(migrations))
+		return errors.New(locale.T("coreStoreDBVersionTooNew", "dbVersion", currentVersion, "appVersion", len(migrations)))
 	}
 
 	if currentVersion == 0 && len(migrations) > 0 {

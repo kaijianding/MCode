@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"mcode/internal/locale"
 	"mcode/internal/procattr"
 	"mcode/internal/providers/loginenv"
 	"mcode/internal/remote/wire"
@@ -69,7 +70,7 @@ func (b *MemoryBackend) CloneProject(ctx context.Context, url, parentDir, name s
 	if _, err := os.Stat(target); err == nil {
 		return wire.ProjectSummary{}, errProjectCloneTargetExists
 	} else if !errors.Is(err, fs.ErrNotExist) {
-		return wire.ProjectSummary{}, fmt.Errorf("无法访问目标目录: %w", err)
+		return wire.ProjectSummary{}, fmt.Errorf("%s: %w", locale.T("rpcProjectCloneTargetStatFailed"), err)
 	}
 
 	cloner := b.cloneRunner()
@@ -82,7 +83,7 @@ func (b *MemoryBackend) CloneProject(ctx context.Context, url, parentDir, name s
 
 	proj, err := b.AddProjectPath(ctx, target)
 	if err != nil {
-		return wire.ProjectSummary{}, fmt.Errorf("克隆成功但添加项目失败: %w", err)
+		return wire.ProjectSummary{}, fmt.Errorf("%s: %w", locale.T("rpcProjectCloneAddFailed"), err)
 	}
 	return proj, nil
 }
@@ -120,31 +121,31 @@ func runProjectGitClone(ctx context.Context, url, dir string) error {
 func projectExtNormalizeCloneURL(raw string) (string, string) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
-		return "", "克隆地址不能为空"
+		return "", locale.T("rpcProjectCloneURLRequired")
 	}
 	if len(trimmed) > projectExtMaxPathLength {
-		return "", "克隆地址过长"
+		return "", locale.T("rpcProjectCloneURLTooLong")
 	}
 	if strings.ContainsRune(trimmed, 0) {
-		return "", "克隆地址包含非法字符"
+		return "", locale.T("rpcProjectCloneURLIllegalChar")
 	}
 	for _, r := range trimmed {
 		if r <= ' ' || r == 0x7f {
-			return "", "克隆地址不能包含空白或控制字符"
+			return "", locale.T("rpcProjectCloneURLWhitespace")
 		}
 	}
 	switch {
 	case strings.HasPrefix(trimmed, "https://"):
 		if len(trimmed) == len("https://") {
-			return "", "克隆地址缺少主机与仓库路径"
+			return "", locale.T("rpcProjectCloneURLMissingHost")
 		}
 	case strings.HasPrefix(trimmed, "git@"):
 		// git@host:owner/repo.git 必须用冒号分隔主机与路径。
 		if !strings.Contains(strings.TrimPrefix(trimmed, "git@"), ":") {
-			return "", "git@ 地址必须写成 git@host:owner/repo.git"
+			return "", locale.T("rpcProjectCloneURLGitAtFormat")
 		}
 	default:
-		return "", "只支持 https:// 或 git@ 形式的 Git 地址"
+		return "", locale.T("rpcProjectCloneURLUnsupportedScheme")
 	}
 	return trimmed, ""
 }
@@ -162,20 +163,20 @@ func projectExtCloneDirName(url string) string {
 // projectExtValidateCloneName 校验用作目录名的仓库名；返回空串表示合法。
 func projectExtValidateCloneName(name string) string {
 	if name == "" {
-		return "无法从地址解析仓库名，请用 name 指定"
+		return locale.T("rpcProjectCloneNameParseFailed")
 	}
 	if len(name) > 255 {
-		return "仓库名过长"
+		return locale.T("rpcProjectCloneNameTooLong")
 	}
 	if name == "." || name == ".." {
-		return "仓库名不合法"
+		return locale.T("rpcProjectCloneNameInvalid")
 	}
 	for _, r := range name {
 		switch {
 		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
 		case r == '-', r == '_', r == '.', r == '+':
 		default:
-			return "仓库名只能包含字母、数字、点、下划线、连字符与加号"
+			return locale.T("rpcProjectCloneNameCharset")
 		}
 	}
 	return ""

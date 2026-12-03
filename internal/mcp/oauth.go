@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"mcode/internal/config"
+	"mcode/internal/locale"
 )
 
 var defaultOAuthHTTPClient = &http.Client{Timeout: 30 * time.Second}
@@ -221,11 +222,11 @@ func (m *OAuthManager) httpClient() *http.Client {
 func (m *OAuthManager) openBrowser(rawURL string) error {
 	u, err := url.Parse(rawURL)
 	if err != nil {
-		return fmt.Errorf("授权链接协议不被允许或格式无效: %w", err)
+		return fmt.Errorf("%s: %w", locale.T("coreMcpAuthURLInvalid"), err)
 	}
 	scheme := strings.ToLower(u.Scheme)
 	if (scheme != "https" && scheme != "http") || u.Host == "" {
-		return fmt.Errorf("授权链接协议不被允许，仅支持 http/https 且需包含主机: %q", u.Scheme)
+		return errors.New(locale.T("coreMcpAuthURLSchemeOnlyHTTP", "scheme", strconv.Quote(u.Scheme)))
 	}
 	if m.opts.OpenBrowser == nil {
 		return nil
@@ -673,7 +674,7 @@ func (m *OAuthManager) refreshToken(ctx context.Context, serverID string, tok st
 		// 调用方会不带 token 继续请求，上游 401 后再提示用户重新登录。
 		if (resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusUnauthorized) &&
 			errResp.Error == "invalid_grant" {
-			return "", fmt.Errorf("%w: refresh token 已失效: %s", ErrOAuthNotSignedIn, msg)
+			return "", fmt.Errorf("%w: %s", ErrOAuthNotSignedIn, locale.T("coreMcpRefreshTokenExpired", "msg", msg))
 		}
 		// 授权服务器不再认识这个客户端（CIMD 文档被撤下、DCR 客户端被删）：清掉令牌与客户端，
 		// 让调用方重新走交互式授权；同时保留 ErrOAuthTokenFailed 以兼容旧的刷新失败语义。
@@ -907,7 +908,7 @@ func (m *OAuthManager) signInAttempt(ctx context.Context, serverID, serverURL st
 			log.Printf("%s收到回调：state 不匹配", logPrefix)
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			w.WriteHeader(http.StatusBadRequest)
-			_, _ = w.Write([]byte(failureHTML("State 不匹配")))
+			_, _ = w.Write([]byte(failureHTML(locale.T("coreMcpOAuthStateMismatch"))))
 			return
 		}
 
@@ -933,7 +934,7 @@ func (m *OAuthManager) signInAttempt(ctx context.Context, serverID, serverURL st
 			log.Printf("%s收到回调：缺少授权码", logPrefix)
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write([]byte(failureHTML("未收到授权码")))
+			_, _ = w.Write([]byte(failureHTML(locale.T("coreMcpOAuthMissingCode"))))
 			select {
 			case resultCh <- callbackRes{err: fmt.Errorf("%w: missing code in callback", ErrOAuthCallbackFailed)}:
 			default:
@@ -1528,12 +1529,12 @@ func pkceChallenge(verifier string) string {
 }
 
 func successHTML() string {
-	return `<!DOCTYPE html>
-<html lang="zh-CN">
+	return fmt.Sprintf(`<!DOCTYPE html>
+<html lang="%s">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>授权成功 - MCode</title>
+<title>%s</title>
 <style>
 * { box-sizing: border-box; }
 body {
@@ -1555,23 +1556,28 @@ p { font-size: 14px; color: rgba(255, 255, 255, 0.65); line-height: 1.5; margin:
 </head>
 <body>
 <div class="card">
-<h1>授权成功</h1>
-<p>您可以关闭此标签页并返回 MCode。</p>
+<h1>%s</h1>
+<p>%s</p>
 <div class="wordmark">MCode</div>
 </div>
 <script>setTimeout(function(){ window.close(); }, 1500);</script>
 </body>
-</html>`
+</html>`,
+		html.EscapeString(locale.T("coreMcpOAuthHTMLLang")),
+		html.EscapeString(locale.T("coreMcpOAuthSuccessTitle")),
+		html.EscapeString(locale.T("coreMcpOAuthSuccessHeading")),
+		html.EscapeString(locale.T("coreMcpOAuthSuccessDesc")),
+	)
 }
 
 func failureHTML(message string) string {
 	escaped := html.EscapeString(message)
 	return fmt.Sprintf(`<!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="%s">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>授权失败 - MCode</title>
+<title>%s</title>
 <style>
 * { box-sizing: border-box; }
 body {
@@ -1593,10 +1599,15 @@ p { font-size: 14px; color: rgba(255, 255, 255, 0.65); line-height: 1.5; margin:
 </head>
 <body>
 <div class="card">
-<h1>授权未完成</h1>
+<h1>%s</h1>
 <p>%s</p>
 <div class="wordmark">MCode</div>
 </div>
 </body>
-</html>`, escaped)
+</html>`,
+		html.EscapeString(locale.T("coreMcpOAuthHTMLLang")),
+		html.EscapeString(locale.T("coreMcpOAuthFailureTitle")),
+		html.EscapeString(locale.T("coreMcpOAuthFailureHeading")),
+		escaped,
+	)
 }

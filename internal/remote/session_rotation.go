@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"mcode/internal/locale"
 	"mcode/internal/remote/wire"
 )
 
@@ -228,25 +229,25 @@ The previous agent session for this chat was closed. The latest messages follow 
 func sessionRotationNotice(info SessionRotationInfo) string {
 	var parts []string
 	if info.Idle > 0 {
-		parts = append(parts, "空闲 "+formatRotationIdle(info.Idle))
+		parts = append(parts, locale.T("rpcRotationIdle", "idle", formatRotationIdle(info.Idle)))
 	}
 	if info.ContextTokens > 0 {
-		parts = append(parts, "上下文 "+formatRotationTokens(info.ContextTokens))
+		parts = append(parts, locale.T("rpcRotationContext", "tokens", formatRotationTokens(info.ContextTokens)))
 	}
 	if len(parts) == 0 {
-		return "已换新会话"
+		return locale.T("rpcRotationNotice")
 	}
-	return "已换新会话：" + strings.Join(parts, "，")
+	return locale.T("rpcRotationNoticeWithParts", "parts", strings.Join(parts, locale.T("rpcRotationNoticeSep")))
 }
 
 func formatRotationIdle(d time.Duration) string {
 	switch {
 	case d < time.Hour:
-		return fmt.Sprintf("%d 分钟", int(d/time.Minute))
+		return locale.T("rpcRotationIdleMinutes", "n", int(d/time.Minute))
 	case d < 48*time.Hour:
-		return fmt.Sprintf("%d 小时", int(d/time.Hour))
+		return locale.T("rpcRotationIdleHours", "n", int(d/time.Hour))
 	default:
-		return fmt.Sprintf("%d 天", int(d/(24*time.Hour)))
+		return locale.T("rpcRotationIdleDays", "n", int(d/(24*time.Hour)))
 	}
 }
 
@@ -254,5 +255,5 @@ func formatRotationTokens(n int64) string {
 	if n < 10000 {
 		return fmt.Sprintf("%d tokens", n)
 	}
-	return fmt.Sprintf("%d 万", (n+5000)/10000)
+	return locale.T("rpcRotationTokensLarge", "wan", (n+5000)/10000, "k", (n+500)/1000)
 }

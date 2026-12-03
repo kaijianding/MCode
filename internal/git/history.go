@@ -2,11 +2,13 @@ package git
 
 import (
 	"context"
-	"fmt"
+	"errors"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
+
+	"mcode/internal/locale"
 )
 
 type LogOptions struct {
@@ -86,7 +88,7 @@ func parseLog(out []byte) ([]LogCommit, error) {
 		}
 		f := strings.Split(record, "\x1f")
 		if len(f) != 7 {
-			return nil, fmt.Errorf("无法解析提交记录")
+			return nil, errors.New(locale.T("coreGitParseCommitLogFailed"))
 		}
 		sec, err := strconv.ParseInt(f[4], 10, 64)
 		if err != nil {
@@ -233,7 +235,7 @@ func (r *Runner) CommitBase(ctx context.Context, root, sha string) (string, erro
 	}
 	fields := strings.Fields(string(out))
 	if len(fields) == 0 {
-		return "", fmt.Errorf("提交不存在")
+		return "", errors.New(locale.T("coreGitCommitNotFound"))
 	}
 	if len(fields) > 1 {
 		return fields[1], nil
@@ -253,7 +255,7 @@ func (r *Runner) ShowCommit(ctx context.Context, root, sha string) (CommitDetail
 		return d, err
 	}
 	if len(commits) == 0 {
-		return d, fmt.Errorf("提交不存在")
+		return d, errors.New(locale.T("coreGitCommitNotFound"))
 	}
 	d.LogCommit = commits[0]
 	out, err = r.run(ctx, root, nil, "show", "-s", "--format=%B%x00%cn%x00%ct", id, "--")
@@ -262,7 +264,7 @@ func (r *Runner) ShowCommit(ctx context.Context, root, sha string) (CommitDetail
 	}
 	f := strings.SplitN(string(out), "\x00", 3)
 	if len(f) != 3 {
-		return d, fmt.Errorf("无法解析提交详情")
+		return d, errors.New(locale.T("coreGitParseCommitDetailFailed"))
 	}
 	d.Body = strings.TrimSuffix(f[0], "\n")
 	d.Committer = f[1]
@@ -284,14 +286,14 @@ func (r *Runner) ShowCommit(ctx context.Context, root, sha string) (CommitDetail
 		status := parts[i]
 		i++
 		if i >= len(parts) {
-			return d, fmt.Errorf("无法解析文件状态")
+			return d, errors.New(locale.T("coreGitParseFileStatusFailed"))
 		}
 		file := CommitFile{Status: status[:1]}
 		if file.Status == "R" || file.Status == "C" {
 			file.OrigPath = parts[i]
 			i++
 			if i >= len(parts) {
-				return d, fmt.Errorf("无法解析重命名路径")
+				return d, errors.New(locale.T("coreGitParseRenamePathFailed"))
 			}
 		}
 		file.Path = parts[i]
@@ -306,12 +308,12 @@ func (r *Runner) ShowCommit(ctx context.Context, root, sha string) (CommitDetail
 	for i := 0; i < len(parts) && parts[i] != ""; i++ {
 		fields := strings.SplitN(parts[i], "\t", 3)
 		if len(fields) != 3 {
-			return d, fmt.Errorf("无法解析文件统计")
+			return d, errors.New(locale.T("coreGitParseFileStatsFailed"))
 		}
 		path := fields[2]
 		if path == "" {
 			if i+2 >= len(parts) {
-				return d, fmt.Errorf("无法解析重命名统计")
+				return d, errors.New(locale.T("coreGitParseRenameStatsFailed"))
 			}
 			path = parts[i+2]
 			i += 2

@@ -16,6 +16,7 @@ import (
 
 	"mcode/internal/config"
 	"mcode/internal/git"
+	"mcode/internal/locale"
 	"mcode/internal/remote/wire"
 	"mcode/internal/store"
 	"mcode/internal/textgen"
@@ -318,7 +319,7 @@ func (b *MemoryBackend) MoveThreadToProject(ctx context.Context, p wire.ThreadsM
 		b.mu.Unlock()
 		return wire.ThreadSummary{}, &wire.RPCError{
 			Code:    wire.ErrCodeOperationRejected,
-			Message: "仅「对话」项目中的会话可移动到其他项目",
+			Message: locale.T("rpcMoveThreadOnlyFromChats"),
 		}
 	}
 	if _, ok := b.projects[p.ProjectID]; !ok {
@@ -332,7 +333,7 @@ func (b *MemoryBackend) MoveThreadToProject(ctx context.Context, p wire.ThreadsM
 		b.mu.Unlock()
 		return wire.ThreadSummary{}, &wire.RPCError{
 			Code:    wire.ErrCodeOperationRejected,
-			Message: "不能移动到「对话」项目",
+			Message: locale.T("rpcMoveThreadCannotToChats"),
 		}
 	}
 	stewardProjectID := ""
@@ -345,28 +346,28 @@ func (b *MemoryBackend) MoveThreadToProject(ctx context.Context, p wire.ThreadsM
 		b.mu.Unlock()
 		return wire.ThreadSummary{}, &wire.RPCError{
 			Code:    wire.ErrCodeOperationRejected,
-			Message: "不能移动到「总管」项目",
+			Message: locale.T("rpcMoveThreadCannotToSteward"),
 		}
 	}
 	if td.summary.IsRunning || td.runTurnID != "" || td.runCancel != nil || td.stewardBusy {
 		b.mu.Unlock()
 		return wire.ThreadSummary{}, &wire.RPCError{
 			Code:    wire.ErrCodeOperationRejected,
-			Message: "会话运行中，无法移动到其他项目",
+			Message: locale.T("rpcMoveThreadRunning"),
 		}
 	}
 	if td.workDir != "" {
 		b.mu.Unlock()
 		return wire.ThreadSummary{}, &wire.RPCError{
 			Code:    wire.ErrCodeOperationRejected,
-			Message: "会话已绑定独立工作目录，无法移动到其他项目",
+			Message: locale.T("rpcMoveThreadHasWorkDir"),
 		}
 	}
 	if td.isHelper || td.summary.IsHelper || td.parentThreadID != "" || (td.summary.ParentThreadID != nil && *td.summary.ParentThreadID != "") {
 		b.mu.Unlock()
 		return wire.ThreadSummary{}, &wire.RPCError{
 			Code:    wire.ErrCodeOperationRejected,
-			Message: "子会话无法移动到其他项目",
+			Message: locale.T("rpcMoveThreadSubthread"),
 		}
 	}
 
@@ -400,7 +401,7 @@ func (b *MemoryBackend) MoveThreadToProject(ctx context.Context, p wire.ThreadsM
 			b.mu.Unlock()
 			return wire.ThreadSummary{}, &wire.RPCError{
 				Code:    wire.ErrCodeOperationRejected,
-				Message: "子会话运行中，无法移动到其他项目",
+				Message: locale.T("rpcMoveThreadSubthreadRunning"),
 			}
 		}
 	}
@@ -1263,7 +1264,7 @@ func (b *MemoryBackend) SettleAction(ctx context.Context, p wire.ThreadsSettleAc
 	if p.ActionJournalID != b.actionJournalID {
 		return wire.ThreadsSettleActionResult{}, &wire.RPCError{
 			Code:    wire.ErrCodeOperationRejected,
-			Message: "actionJournalID 不匹配：宿主日志身份已变更或重启",
+			Message: locale.T("rpcActionJournalMismatch"),
 		}
 	}
 
@@ -1372,7 +1373,7 @@ func (b *MemoryBackend) QueueUpdate(ctx context.Context, p wire.ThreadsQueueUpda
 		b.mu.Unlock()
 		rpcErr := &wire.RPCError{
 			Code:    wire.ErrCodeOperationRejected,
-			Message: "系统消息不可编辑",
+			Message: locale.T("rpcQueueSystemMsgNotEditable"),
 		}
 		if p.ActionID != "" {
 			b.actions.record(wire.ActionStatusResult{
@@ -1512,7 +1513,7 @@ func (b *MemoryBackend) QueueRemove(ctx context.Context, p wire.ThreadsQueueRemo
 			b.mu.Unlock()
 			rpcErr := &wire.RPCError{
 				Code:    wire.ErrCodeOperationRejected,
-				Message: "系统消息不可撤回",
+				Message: locale.T("rpcQueueSystemMsgNotRemovable"),
 			}
 			if p.ActionID != "" {
 				b.actions.record(wire.ActionStatusResult{
@@ -1878,7 +1879,7 @@ func (b *MemoryBackend) QueueSendNow(ctx context.Context, p wire.ThreadsQueueSen
 	if !td.summary.IsRunning {
 		if b.ctx.Err() != nil {
 			b.mu.Unlock()
-			return wire.ThreadsQueueSendNowResult{}, &wire.RPCError{Code: wire.ErrCodeOperationRejected, Message: "宿主正在关闭"}
+			return wire.ThreadsQueueSendNowResult{}, &wire.RPCError{Code: wire.ErrCodeOperationRejected, Message: locale.T("rpcHostShuttingDown")}
 		}
 		var attIDs []string
 		for _, att := range extractedAtts {
@@ -2219,7 +2220,7 @@ func (b *MemoryBackend) QueueInterruptAndSend(ctx context.Context, p wire.Thread
 		b.mu.Unlock()
 		rpcErr := &wire.RPCError{
 			Code:    wire.ErrCodeOperationRejected,
-			Message: "会话未在运行，无法中断",
+			Message: locale.T("rpcThreadNotRunningNoInterrupt"),
 		}
 		if p.ActionID != "" {
 			b.actions.record(wire.ActionStatusResult{
@@ -2679,15 +2680,15 @@ func (b *MemoryBackend) worktreeMoveGateLocked(td *memoryThread) (reason, projec
 	}
 	switch {
 	case td.summary.IsArchived:
-		reason = "会话已归档"
+		reason = locale.T("rpcWorktreeMoveArchived")
 	case projectPath == "":
-		reason = "会话所属项目路径不可用"
+		reason = locale.T("rpcWorktreeMoveNoProjectPath")
 	case td.workDir != "" && !samePath(td.workDir, projectPath):
-		reason = "会话已在 Worktree 中"
+		reason = locale.T("rpcWorktreeMoveAlreadyInWorktree")
 	case td.summary.IsRunning || td.runTurnID != "" || td.runCancel != nil:
-		reason = "会话运行中，无法迁入 Worktree"
+		reason = locale.T("rpcWorktreeMoveRunning")
 	case len(td.followUps) > 0 || td.pendingSend != nil:
-		reason = "会话队列不为空，无法迁入 Worktree"
+		reason = locale.T("rpcWorktreeMoveQueueNotEmpty")
 	}
 	return reason, projectPath
 }
@@ -2861,7 +2862,7 @@ func (b *MemoryBackend) WorktreeMoveExecute(ctx context.Context, p wire.ThreadsW
 		return wire.ThreadsWorktreeExecuteResult{}, err
 	}
 	if !filepath.IsAbs(wtPath) {
-		return wire.ThreadsWorktreeExecuteResult{}, errors.New("数据目录未初始化，无法创建 Worktree")
+		return wire.ThreadsWorktreeExecuteResult{}, errors.New(locale.T("rpcWorktreeMoveDataDirUninit"))
 	}
 
 	stillIdle := func() bool {
@@ -2895,7 +2896,7 @@ func (b *MemoryBackend) WorktreeMoveExecute(ctx context.Context, p wire.ThreadsW
 			}
 			for _, wt := range list {
 				if samePath(wt.Path, wtPath) {
-					return wire.ThreadsWorktreeExecuteResult{}, fmt.Errorf("目标路径已是 Worktree: %s", wtPath)
+					return wire.ThreadsWorktreeExecuteResult{}, errors.New(locale.T("rpcWorktreeMovePathExists", "path", wtPath))
 				}
 			}
 			if err := os.RemoveAll(wtPath); err != nil {
@@ -2911,7 +2912,7 @@ func (b *MemoryBackend) WorktreeMoveExecute(ctx context.Context, p wire.ThreadsW
 		if !stillIdle() {
 			_ = runner.WorktreeRemove(ctx, root, wtPath, true)
 			_ = runner.BranchDelete(ctx, root, branch, true)
-			return wire.ThreadsWorktreeExecuteResult{}, errors.New("会话状态已变化，取消迁入 Worktree")
+			return wire.ThreadsWorktreeExecuteResult{}, errors.New(locale.T("rpcWorktreeMoveStateChanged"))
 		}
 	}
 

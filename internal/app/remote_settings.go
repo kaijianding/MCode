@@ -22,6 +22,7 @@ import (
 	"strings"
 
 	"mcode/internal/config"
+	"mcode/internal/locale"
 	"mcode/internal/remote"
 	"mcode/internal/remote/wire"
 )
@@ -73,11 +74,11 @@ func (s remoteSettingsService) Get(ctx context.Context) (wire.SettingsSnapshot, 
 // Set 写入一批键值并返回写入后的快照。
 func (s remoteSettingsService) Set(ctx context.Context, values map[string]json.RawMessage) (wire.SettingsSnapshot, error) {
 	if s.client == nil {
-		return wire.SettingsSnapshot{}, errors.New("设置服务不可用")
+		return wire.SettingsSnapshot{}, errors.New(locale.T("appSettingsServiceUnavailable"))
 	}
 	dir := s.client.configDir()
 	if dir == "" {
-		return wire.SettingsSnapshot{}, errors.New("配置目录不可用")
+		return wire.SettingsSnapshot{}, errors.New(locale.T("appConfigDirUnavailable"))
 	}
 	if len(values) == 0 {
 		return wire.SettingsSnapshot{}, remote.ExtInvalidParams("Invalid params: 'values' must contain at least one key")
@@ -103,11 +104,11 @@ func (s remoteSettingsService) Set(ctx context.Context, values map[string]json.R
 
 func (s remoteSettingsService) load() (config.Config, error) {
 	if s.client == nil {
-		return config.Config{}, errors.New("设置服务不可用")
+		return config.Config{}, errors.New(locale.T("appSettingsServiceUnavailable"))
 	}
 	dir := s.client.configDir()
 	if dir == "" {
-		return config.Config{}, errors.New("配置目录不可用")
+		return config.Config{}, errors.New(locale.T("appConfigDirUnavailable"))
 	}
 	return config.Load(dir)
 }
@@ -242,7 +243,7 @@ func applySettingsValue(cfg *config.Config, key string, raw json.RawMessage) err
 			return err
 		}
 		if !config.IsKnownProvider(*cfg, value) {
-			return settingsValueError(key, "必须是已配置的 provider，收到 "+strconv.Quote(value))
+			return settingsValueError(key, locale.T("appSettingMustBeConfiguredProvider", "value", strconv.Quote(value)))
 		}
 		cfg.Models.Provider = value
 		// 与桌面 rememberUsedProvider 一致：显式选过 Agent 之后就不再算首次启动。
@@ -255,13 +256,13 @@ func applySettingsValue(cfg *config.Config, key string, raw json.RawMessage) err
 			return err
 		}
 		if !containsString(settingsPermissionModes, value) {
-			return settingsValueError(key, "可选 "+strings.Join(settingsPermissionModes, "、")+"，收到 "+strconv.Quote(value))
+			return settingsValueError(key, locale.T("appSettingOneOf", "options", strings.Join(settingsPermissionModes, locale.T("appListSeparator")), "value", strconv.Quote(value)))
 		}
 		cfg.Permissions.Mode = value
 		return nil
 
 	case remote.SettingsKeyProvidersAgyChannel:
-		return settingsValueError(key, "agy 单次输出的风险只能在桌面端确认")
+		return settingsValueError(key, locale.T("appAgyRiskConfirmDesktopOnly"))
 
 	case remote.SettingsKeySessionAutoCollapseReasoning:
 		value, err := decodeSettingsBool(key, raw)
@@ -301,7 +302,7 @@ func applySettingsValue(cfg *config.Config, key string, raw json.RawMessage) err
 			return err
 		}
 		if !containsString(settingsReplyLanguages, value) {
-			return settingsValueError(key, "可选 "+strings.Join(settingsReplyLanguages, "、")+"，收到 "+strconv.Quote(value))
+			return settingsValueError(key, locale.T("appSettingOneOf", "options", strings.Join(settingsReplyLanguages, locale.T("appListSeparator")), "value", strconv.Quote(value)))
 		}
 		cfg.Session.ReplyLanguage = &value
 		return nil
@@ -312,7 +313,7 @@ func applySettingsValue(cfg *config.Config, key string, raw json.RawMessage) err
 			return err
 		}
 		if value != config.LanguageSystem && value != config.LanguageZhHans && value != config.LanguageEn {
-			return settingsValueError(key, `可选 ""（跟随系统）、`+config.LanguageZhHans+"、"+config.LanguageEn+"，收到 "+strconv.Quote(value))
+			return settingsValueError(key, locale.T("appSettingLanguageOneOf", "zhHans", config.LanguageZhHans, "en", config.LanguageEn, "value", strconv.Quote(value)))
 		}
 		cfg.Appearance.Language = value
 		return nil
@@ -380,7 +381,7 @@ func applySettingsValue(cfg *config.Config, key string, raw json.RawMessage) err
 			return err
 		}
 		if value < config.MinSwarmMaxBees || value > config.MaxSwarmMaxBees {
-			return settingsValueError(key, fmt.Sprintf("范围 %d..%d，收到 %d", config.MinSwarmMaxBees, config.MaxSwarmMaxBees, value))
+			return settingsValueError(key, locale.T("appSettingIntRange", "min", config.MinSwarmMaxBees, "max", config.MaxSwarmMaxBees, "value", value))
 		}
 		cfg.Orchestration.MaxBees = value
 		return nil
@@ -407,7 +408,7 @@ func applySettingsValue(cfg *config.Config, key string, raw json.RawMessage) err
 			return err
 		}
 		if !containsString(settingsWorkspaceModes, value) {
-			return settingsValueError(key, "可选 "+strings.Join(settingsWorkspaceModes, "、")+"，收到 "+strconv.Quote(value))
+			return settingsValueError(key, locale.T("appSettingOneOf", "options", strings.Join(settingsWorkspaceModes, locale.T("appListSeparator")), "value", strconv.Quote(value)))
 		}
 		cfg.Orchestration.WorkspaceMode = value
 		return nil
@@ -418,7 +419,7 @@ func applySettingsValue(cfg *config.Config, key string, raw json.RawMessage) err
 			return err
 		}
 		if value < config.MinSwarmMaxRounds || value > config.MaxSwarmMaxRounds {
-			return settingsValueError(key, fmt.Sprintf("范围 %d..%d，收到 %d", config.MinSwarmMaxRounds, config.MaxSwarmMaxRounds, value))
+			return settingsValueError(key, locale.T("appSettingIntRange", "min", config.MinSwarmMaxRounds, "max", config.MaxSwarmMaxRounds, "value", value))
 		}
 		cfg.Orchestration.MaxRounds = value
 		return nil
@@ -458,7 +459,7 @@ func applySettingsValue(cfg *config.Config, key string, raw json.RawMessage) err
 			return err
 		}
 		if !containsString(settingsReviewModes, value) {
-			return settingsValueError(key, "可选 "+strings.Join(settingsReviewModes, "、")+"，收到 "+strconv.Quote(value))
+			return settingsValueError(key, locale.T("appSettingOneOf", "options", strings.Join(settingsReviewModes, locale.T("appListSeparator")), "value", strconv.Quote(value)))
 		}
 		cfg.Orchestration.ReviewMode = value
 		return nil
@@ -493,7 +494,7 @@ func applySettingsValue(cfg *config.Config, key string, raw json.RawMessage) err
 			return err
 		}
 		if len(value) > config.MaxReviewCheckCommandLen {
-			return settingsValueError(key, fmt.Sprintf("最长 %d 字节，收到 %d 字节", config.MaxReviewCheckCommandLen, len(value)))
+			return settingsValueError(key, locale.T("appSettingMaxBytes", "max", config.MaxReviewCheckCommandLen, "got", len(value)))
 		}
 		cfg.Orchestration.ReviewCheckCommand = value
 		return nil
@@ -504,7 +505,7 @@ func applySettingsValue(cfg *config.Config, key string, raw json.RawMessage) err
 			return err
 		}
 		if value < config.MinReviewMaxChangedLines || value > config.MaxReviewMaxChangedLines {
-			return settingsValueError(key, fmt.Sprintf("范围 %d..%d，收到 %d", config.MinReviewMaxChangedLines, config.MaxReviewMaxChangedLines, value))
+			return settingsValueError(key, locale.T("appSettingIntRange", "min", config.MinReviewMaxChangedLines, "max", config.MaxReviewMaxChangedLines, "value", value))
 		}
 		cfg.Orchestration.ReviewMaxChangedLines = value
 		return nil
@@ -531,7 +532,7 @@ func applySettingsValue(cfg *config.Config, key string, raw json.RawMessage) err
 			return err
 		}
 		if value < 0 || value > config.MaxSwarmAutoForwardQuestionSeconds {
-			return settingsValueError(key, fmt.Sprintf("范围 0..%d，收到 %d", config.MaxSwarmAutoForwardQuestionSeconds, value))
+			return settingsValueError(key, locale.T("appSettingIntRange", "min", 0, "max", config.MaxSwarmAutoForwardQuestionSeconds, "value", value))
 		}
 		cfg.Orchestration.AutoForwardQuestionSeconds = value
 		return nil
@@ -598,7 +599,7 @@ func applySettingsValue(cfg *config.Config, key string, raw json.RawMessage) err
 			return err
 		}
 		if value < 0 || value > settingsStalledAlertMaxMinutes {
-			return settingsValueError(key, fmt.Sprintf("范围 0..%d，收到 %d", settingsStalledAlertMaxMinutes, value))
+			return settingsValueError(key, locale.T("appSettingIntRange", "min", 0, "max", settingsStalledAlertMaxMinutes, "value", value))
 		}
 		cfg.Notifications.StalledAlertMinutes = value
 		return nil
@@ -616,7 +617,7 @@ func applySettingsValue(cfg *config.Config, key string, raw json.RawMessage) err
 				continue
 			}
 			if !containsString(settingsTrayQuotaProviders, item) {
-				return settingsValueError(key, "只能包含 "+strings.Join(settingsTrayQuotaProviders, "、")+"，收到 "+strconv.Quote(item))
+				return settingsValueError(key, locale.T("appSettingOnlyContain", "options", strings.Join(settingsTrayQuotaProviders, locale.T("appListSeparator")), "value", strconv.Quote(item)))
 			}
 			if seen[item] {
 				continue
@@ -646,7 +647,7 @@ func applySettingsValue(cfg *config.Config, key string, raw json.RawMessage) err
 			return err
 		}
 		if value < 0 {
-			return settingsValueError(key, fmt.Sprintf("不能为负数，收到 %d", value))
+			return settingsValueError(key, locale.T("appSettingNonNegative", "value", value))
 		}
 		cfg.Archive.SidebarAutoDormantDays = &value
 		return nil
@@ -658,7 +659,7 @@ func applySettingsValue(cfg *config.Config, key string, raw json.RawMessage) err
 		}
 		trimmed := strings.TrimSpace(value)
 		if n := len([]rune(trimmed)); n > settingsStewardNameMaxRunes {
-			return settingsValueError(key, fmt.Sprintf("总管昵称最多 %d 个字", settingsStewardNameMaxRunes))
+			return settingsValueError(key, locale.T("appSettingStewardNameMaxRunes", "max", settingsStewardNameMaxRunes))
 		}
 		cfg.Orchestration.Steward.Name = trimmed
 		return nil
@@ -671,7 +672,7 @@ func applySettingsValue(cfg *config.Config, key string, raw json.RawMessage) err
 		// 与桌面输入框、配置归一一致：一个 emoji 或一个字，组合 emoji 最多两个 rune；留空由界面取昵称首字，无昵称时取「总」。
 		trimmed := strings.TrimSpace(value)
 		if n := len([]rune(trimmed)); n > settingsStewardAvatarMaxRunes {
-			return settingsValueError(key, fmt.Sprintf("最多 %d 个字（一个 emoji 或一个字），收到 %d 个", settingsStewardAvatarMaxRunes, n))
+			return settingsValueError(key, locale.T("appSettingStewardAvatarMaxRunes", "max", settingsStewardAvatarMaxRunes, "got", n))
 		}
 		cfg.Orchestration.Steward.Avatar = trimmed
 		return nil
@@ -727,7 +728,7 @@ func validateQuietClock(key, value string) error {
 		return nil
 	}
 	if _, ok := config.ParseClock(value); !ok {
-		return settingsValueError(key, "格式必须是 HH:MM 或留空，收到 "+strconv.Quote(value))
+		return settingsValueError(key, locale.T("appSettingClockFormat", "value", strconv.Quote(value)))
 	}
 	return nil
 }
@@ -741,7 +742,7 @@ func decodeSettingsValue(key string, raw json.RawMessage, out any) error {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(out); err != nil {
-		return settingsValueError(key, "值不合法："+err.Error())
+		return settingsValueError(key, locale.T("appSettingInvalidValue", "err", err.Error()))
 	}
 	return nil
 }

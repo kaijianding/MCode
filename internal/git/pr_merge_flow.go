@@ -2,11 +2,14 @@ package git
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
+
+	"mcode/internal/locale"
 )
 
 var prBranchPattern = regexp.MustCompile(`^mcode/pr-(\d+)$`)
@@ -57,7 +60,7 @@ func (r *Runner) PRThreadState(ctx context.Context, root string) (PRThreadState,
 	}
 	localCommits, err := strconv.Atoi(strings.TrimSpace(string(countOut)))
 	if err != nil {
-		return PRThreadState{}, false, fmt.Errorf("解析本地提交数 %q: %w", strings.TrimSpace(string(countOut)), err)
+		return PRThreadState{}, false, fmt.Errorf("%s: %w", locale.T("coreGitParseLocalCommits", "count", strconv.Quote(strings.TrimSpace(string(countOut)))), err)
 	}
 
 	return PRThreadState{
@@ -72,7 +75,7 @@ func (r *Runner) PRThreadState(ctx context.Context, root string) (PRThreadState,
 // rebase 失败时自动执行 rebase --abort 恢复工作区并返回含“冲突”字样的错误。
 func (r *Runner) PRRebaseOntoBase(ctx context.Context, root string, number int, base string) error {
 	if number <= 0 {
-		return fmt.Errorf("无效的 PR 编号: %d", number)
+		return errors.New(locale.T("coreGitInvalidPRNumber", "number", number))
 	}
 	base = strings.TrimSpace(base)
 	if err := r.validatePRBranch(ctx, root, base); err != nil {
@@ -91,7 +94,7 @@ func (r *Runner) PRRebaseOntoBase(ctx context.Context, root string, number int, 
 			abortCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 			defer cancel()
 			_, _ = r.run(abortCtx, root, opEnv, "rebase", "--abort")
-			return fmt.Errorf("rebase 到 origin/%s 冲突: %w", base, err)
+			return fmt.Errorf("%s: %w", locale.T("coreGitRebaseOntoConflict", "base", base), err)
 		}
 	}
 	return r.PushRef(ctx, root, "origin", "HEAD", base)
@@ -125,7 +128,7 @@ func (r *Runner) FastForwardLocalBranch(ctx context.Context, mainRoot, base stri
 			checkedOutInMain = true
 			continue
 		}
-		return fmt.Errorf("分支 %s 正检出在 worktree %s，无法快进", base, wt.Path)
+		return errors.New(locale.T("coreGitBranchCheckedOutInWorktree", "branch", base, "path", wt.Path))
 	}
 
 	remoteRef := "origin/" + base
@@ -135,7 +138,7 @@ func (r *Runner) FastForwardLocalBranch(ctx context.Context, mainRoot, base stri
 			return err
 		}
 		if len(strings.TrimSpace(string(out))) > 0 {
-			return fmt.Errorf("主仓库工作区有未提交改动，无法快进分支 %s", base)
+			return errors.New(locale.T("coreGitMainDirtyNoFastForward", "branch", base))
 		}
 		isAncestor, err := r.IsBranchMerged(ctx, mainRoot, "HEAD", remoteRef)
 		if err != nil {
@@ -148,7 +151,7 @@ func (r *Runner) FastForwardLocalBranch(ctx context.Context, mainRoot, base stri
 			abortCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 			defer cancel()
 			_, _ = r.run(abortCtx, mainRoot, opEnv, "rebase", "--abort")
-			return fmt.Errorf("本地 %s 有未推送的提交，变基到 origin/%s 冲突: %w", base, base, err)
+			return fmt.Errorf("%s: %w", locale.T("coreGitLocalUnpushedRebaseConflict", "branch", base, "base", base), err)
 		}
 		return nil
 	}
@@ -169,5 +172,5 @@ func (r *Runner) FastForwardLocalBranch(ctx context.Context, mainRoot, base stri
 		_, err = r.run(ctx, mainRoot, nil, "fetch", "origin", localRef+":"+localRef)
 		return err
 	}
-	return fmt.Errorf("本地分支 %s 有未推送的提交且与 origin/%s 分叉，请检出后变基", base, base)
+	return errors.New(locale.T("coreGitLocalBranchDiverged", "branch", base, "base", base))
 }

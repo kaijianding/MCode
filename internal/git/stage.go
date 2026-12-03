@@ -9,6 +9,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"mcode/internal/locale"
 )
 
 // ErrEmptySelection 表示所选范围中没有可应用的改动行。
@@ -65,7 +67,7 @@ func (r *Runner) DiscardFiles(ctx context.Context, root string, paths []string) 
 			}
 		}
 		if err != nil {
-			return s, fmt.Errorf("丢弃文件 %s: %w", file.Path, err)
+			return s, fmt.Errorf("%s: %w", locale.T("coreGitDiscardFile", "path", file.Path), err)
 		}
 	}
 	return s, nil
@@ -74,7 +76,7 @@ func (r *Runner) DiscardFiles(ctx context.Context, root string, paths []string) 
 // CommitIndex 提交当前索引，amend 为 true 时修改最近一次提交。
 func (r *Runner) CommitIndex(ctx context.Context, root, message string, amend bool) (string, error) {
 	if strings.TrimSpace(message) == "" {
-		return "", errors.New("提交信息不能为空")
+		return "", errors.New(locale.T("coreGitCommitMsgEmpty"))
 	}
 	args := []string{"commit", "-m", message}
 	if amend {
@@ -105,7 +107,7 @@ var partialHunkHeader = regexp.MustCompile(`^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d
 func PartialPatch(filePatch []byte, sels []LineSel, reverse bool) ([]byte, error) {
 	for _, sel := range sels {
 		if sel.Start < 1 || sel.End < sel.Start {
-			return nil, errors.New("选择行号必须从 1 开始且范围有效")
+			return nil, errors.New(locale.T("coreGitInvalidLineRange"))
 		}
 	}
 	selected := func(old bool, line int) bool {
@@ -122,7 +124,7 @@ func PartialPatch(filePatch []byte, sels []LineSel, reverse bool) ([]byte, error
 	for i := 0; i < len(lines); {
 		if !strings.HasPrefix(lines[i], "@@ ") {
 			if len(hunks) > 0 {
-				return nil, errors.New("补丁必须只包含一个文件")
+				return nil, errors.New(locale.T("coreGitPatchSingleFile"))
 			}
 			header = append(header, lines[i])
 			i++
@@ -130,7 +132,7 @@ func PartialPatch(filePatch []byte, sels []LineSel, reverse bool) ([]byte, error
 		}
 		m := partialHunkHeader.FindStringSubmatch(lines[i])
 		if m == nil {
-			return nil, errors.New("补丁块头无效")
+			return nil, errors.New(locale.T("coreGitPatchHunkHeaderInvalid"))
 		}
 		nums := [4]int{0, 1, 0, 1}
 		for j := range nums {
@@ -138,7 +140,7 @@ func PartialPatch(filePatch []byte, sels []LineSel, reverse bool) ([]byte, error
 				var err error
 				nums[j], err = strconv.Atoi(m[j+1])
 				if err != nil {
-					return nil, errors.New("补丁行号超出范围")
+					return nil, errors.New(locale.T("coreGitPatchLineOutOfRange"))
 				}
 			}
 		}
@@ -170,7 +172,7 @@ func PartialPatch(filePatch []byte, sels []LineSel, reverse bool) ([]byte, error
 				continue
 			}
 			if line == "" {
-				return nil, errors.New("补丁包含无效空行")
+				return nil, errors.New(locale.T("coreGitPatchInvalidBlankLine"))
 			}
 			kind := line[0]
 			keep, outKind := true, kind
@@ -201,7 +203,7 @@ func PartialPatch(filePatch []byte, sels []LineSel, reverse bool) ([]byte, error
 				newLine++
 				seenNew++
 			default:
-				return nil, errors.New("补丁包含不支持的内容")
+				return nil, errors.New(locale.T("coreGitPatchUnsupportedContent"))
 			}
 			kept = keep
 			if !keep {
@@ -219,7 +221,7 @@ func PartialPatch(filePatch []byte, sels []LineSel, reverse bool) ([]byte, error
 			}
 		}
 		if seenOld != nums[1] || seenNew != nums[3] {
-			return nil, errors.New("补丁块行数与块头不一致")
+			return nil, errors.New(locale.T("coreGitPatchHunkCountMismatch"))
 		}
 		if changes == 0 {
 			continue
@@ -250,7 +252,7 @@ func PartialPatch(filePatch []byte, sels []LineSel, reverse bool) ([]byte, error
 		}
 	}
 	if oldPath == "" || newPath == "" {
-		return nil, errors.New("缺少补丁文件头")
+		return nil, errors.New(locale.T("coreGitPatchMissingHeader"))
 	}
 	var out []string
 	for _, line := range header {

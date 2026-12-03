@@ -15,6 +15,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"mcode/internal/locale"
 	"mcode/internal/procattr"
 	"mcode/internal/providers/loginenv"
 	"mcode/internal/remote/wire"
@@ -343,10 +344,10 @@ func setFavorites(b *MemoryBackend, root string, name string, isFavorite bool) (
 	stored := make(map[string][]string)
 	if raw, err := os.ReadFile(favPath); err != nil {
 		if !os.IsNotExist(err) {
-			return nil, fmt.Errorf("读取 %s 失败：%w", favPath, err)
+			return nil, fmt.Errorf("%s%w", locale.T("rpcReadFileFailedPrefix", "path", favPath), err)
 		}
 	} else if err := json.Unmarshal(raw, &stored); err != nil {
-		return nil, fmt.Errorf("读取 %s 失败：%w", favPath, err)
+		return nil, fmt.Errorf("%s%w", locale.T("rpcReadFileFailedPrefix", "path", favPath), err)
 	}
 	if stored == nil {
 		stored = make(map[string][]string)

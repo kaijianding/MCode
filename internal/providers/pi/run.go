@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"mcode/internal/harness"
+	"mcode/internal/locale"
 	"mcode/internal/procattr"
 	"mcode/internal/procutil"
 	"mcode/internal/providers/loginenv"
@@ -303,13 +304,13 @@ func (h *Harness) startProc(turn harness.Turn, spec launchSpec) (*proc, error) {
 	if spec.mcpEnabled {
 		dir, err := os.MkdirTemp("", "mcode-pi-mcp-")
 		if err != nil {
-			return nil, fmt.Errorf("pi: 创建 MCP 桥临时目录: %w", err)
+			return nil, fmt.Errorf("%s: %w", locale.T("provPiCreateMCPTempFailed"), err)
 		}
 		cleanups = append(cleanups, func() { _ = os.RemoveAll(dir) })
 		mcpExtension, err = installMCPBridge(dir)
 		if err != nil {
 			abandon()
-			return nil, fmt.Errorf("pi: 写入 MCP 桥: %w", err)
+			return nil, fmt.Errorf("%s: %w", locale.T("provPiWriteMCPBridgeFailed"), err)
 		}
 	}
 
@@ -317,7 +318,7 @@ func (h *Harness) startProc(turn harness.Turn, spec launchSpec) (*proc, error) {
 	opts, cleanupGate, err := h.prepareGateFile(turn)
 	if err != nil {
 		abandon()
-		return nil, fmt.Errorf("pi: 写入门禁文件: %w", err)
+		return nil, fmt.Errorf("%s: %w", locale.T("provPiWriteGateFailed"), err)
 	}
 	cleanups = append(cleanups, cleanupGate)
 
@@ -405,7 +406,7 @@ func (h *Harness) refreshReused(ctx context.Context, p *proc, turn harness.Turn)
 		return err
 	}
 	if err := os.WriteFile(p.gatePath, content, 0o600); err != nil {
-		return fmt.Errorf("pi: 写入门禁文件: %w", err)
+		return fmt.Errorf("%s: %w", locale.T("provPiWriteGateFailed"), err)
 	}
 
 	p.mu.Lock()

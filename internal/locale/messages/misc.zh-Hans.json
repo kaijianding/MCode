@@ -103,7 +103,7 @@
   "miscDismissChipLabel": "关闭 {text}",
   "miscDownload": "下载",
   "miscEditingQueued": "编辑排队消息",
-  "miscEditingQueuedEsc": "正在编辑排队消息 · Esc 取消",
+  "miscEditingQueuedEsc": "编辑排队消息 · Esc 取消",
   "miscErrApplySwarmPair": "应用编排配对失败",
   "miscErrMarkDormant": "标记休眠失败: {err}",
   "miscErrReadScripts": "读取脚本失败: {err}",

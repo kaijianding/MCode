@@ -9,6 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"mcode/internal/locale"
 )
 
 // ParsePersonasJSON 解析手动粘贴的人设列表，接受三种形态：{"personas":[…]}、裸数组
@@ -18,13 +20,13 @@ import (
 func ParsePersonasJSON(text string) ([]Persona, error) {
 	raw := strings.TrimSpace(text)
 	if raw == "" {
-		return nil, errors.New("人设列表为空")
+		return nil, errors.New(locale.T("provMagpiePersonasEmpty"))
 	}
 	var options []personaOption
 	// 裸数组与对象分开解码：同一个 personaLimit 结构体两处复用，键名与插件配置一致。
 	if strings.HasPrefix(raw, "[") {
 		if err := json.Unmarshal([]byte(raw), &options); err != nil {
-			return nil, fmt.Errorf("人设列表不是合法的 JSON 数组: %w", err)
+			return nil, fmt.Errorf("%s: %w", locale.T("provMagpiePersonasInvalidArray"), err)
 		}
 	} else {
 		var payload struct {
@@ -34,7 +36,7 @@ func ParsePersonasJSON(text string) ([]Persona, error) {
 			} `json:"options"`
 		}
 		if err := json.Unmarshal([]byte(raw), &payload); err != nil {
-			return nil, fmt.Errorf("人设列表不是合法的 JSON 对象: %w", err)
+			return nil, fmt.Errorf("%s: %w", locale.T("provMagpiePersonasInvalidObject"), err)
 		}
 		options = payload.Personas
 		if len(options) == 0 {
@@ -65,7 +67,7 @@ func ParsePersonasJSON(text string) ([]Persona, error) {
 		}
 	}
 	if len(out) == 0 {
-		return nil, errors.New("人设列表里没有可用条目（id 只能是字母、数字、下划线或连字符）")
+		return nil, errors.New(locale.T("provMagpiePersonasNoValidEntries"))
 	}
 	return out, nil
 }

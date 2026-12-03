@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -18,6 +19,7 @@ import (
 	"time"
 	"unicode"
 
+	"mcode/internal/locale"
 	"mcode/internal/providers/credits"
 )
 
@@ -136,7 +138,7 @@ func ReadPlanLimits(ctx context.Context, opts PlanLimitsOptions) ([]credits.Wind
 func readAnthropicLimits(ctx context.Context, token string, opts PlanLimitsOptions) ([]credits.Window, error) {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, opts.anthropicURL(), nil)
 	if err != nil {
-		return nil, fmt.Errorf("pi: 构造 Anthropic 用量请求: %w", err)
+		return nil, fmt.Errorf("%s: %w", locale.T("provPiBuildAnthropicUsageReqFailed"), err)
 	}
 	request.Header.Set("Authorization", "Bearer "+token)
 	request.Header.Set("anthropic-beta", "oauth-2025-04-20")
@@ -147,11 +149,11 @@ func readAnthropicLimits(ctx context.Context, token string, opts PlanLimitsOptio
 		return nil, err
 	}
 	if status != http.StatusOK {
-		return nil, fmt.Errorf("pi: Anthropic 用量端点返回 %d", status)
+		return nil, errors.New(locale.T("provPiAnthropicUsageHTTPStatus", "status", status))
 	}
 	root := piRawObject(body)
 	if root == nil {
-		return nil, fmt.Errorf("pi: 无法解析 Anthropic 用量响应")
+		return nil, errors.New(locale.T("provPiParseAnthropicUsageFailed"))
 	}
 	return piClaudeWindows(root, "Claude"), nil
 }
@@ -160,7 +162,7 @@ func readAnthropicLimits(ctx context.Context, token string, opts PlanLimitsOptio
 func readCodexLimits(ctx context.Context, token string, opts PlanLimitsOptions) ([]credits.Window, error) {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, opts.codexURL(), nil)
 	if err != nil {
-		return nil, fmt.Errorf("pi: 构造 Codex 用量请求: %w", err)
+		return nil, fmt.Errorf("%s: %w", locale.T("provPiBuildCodexUsageReqFailed"), err)
 	}
 	request.Header.Set("Authorization", "Bearer "+token)
 	request.Header.Set("Accept", "application/json")
@@ -174,11 +176,11 @@ func readCodexLimits(ctx context.Context, token string, opts PlanLimitsOptions) 
 		return nil, err
 	}
 	if status != http.StatusOK {
-		return nil, fmt.Errorf("pi: Codex 用量端点返回 %d", status)
+		return nil, errors.New(locale.T("provPiCodexUsageHTTPStatus", "status", status))
 	}
 	root := piRawObject(body)
 	if root == nil {
-		return nil, fmt.Errorf("pi: 无法解析 Codex 用量响应")
+		return nil, errors.New(locale.T("provPiParseCodexUsageFailed"))
 	}
 	rateLimit := root
 	if nested := piRawObject(root["rate_limit"]); nested != nil {
@@ -373,12 +375,12 @@ func piCodexAccountID(token string) string {
 func piGetJSON(client *http.Client, request *http.Request) (int, []byte, error) {
 	response, err := client.Do(request)
 	if err != nil {
-		return 0, nil, fmt.Errorf("pi: 请求 %s: %w", request.URL, err)
+		return 0, nil, fmt.Errorf("%s: %w", locale.T("provPiReqFailed", "url", request.URL.String()), err)
 	}
 	defer response.Body.Close()
 	body, err := io.ReadAll(response.Body)
 	if err != nil {
-		return response.StatusCode, nil, fmt.Errorf("pi: 读取 %s 响应: %w", request.URL, err)
+		return response.StatusCode, nil, fmt.Errorf("%s: %w", locale.T("provPiReadRespFailed", "url", request.URL.String()), err)
 	}
 	return response.StatusCode, body, nil
 }

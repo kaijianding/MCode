@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"mcode/internal/harness"
+	"mcode/internal/locale"
 )
 
 type vibeWorkspaceTrust struct {
@@ -40,11 +41,11 @@ func askVibeWorkspaceTrust(ctx context.Context, conn *Conn, turn harness.Turn, s
 		var label, detail string
 		switch d {
 		case "trust_repo":
-			label, detail = "信任仓库", trust.Details.RepoRoot
+			label, detail = locale.T("provVibeTrustRepo"), trust.Details.RepoRoot
 		case "trust_cwd":
-			label, detail = "信任此目录", trust.Details.Cwd
+			label, detail = locale.T("provVibeTrustDir"), trust.Details.Cwd
 		case "decline":
-			label = "不信任"
+			label = locale.T("provVibeDeclineTrust")
 		default:
 			continue
 		}
@@ -60,10 +61,10 @@ func askVibeWorkspaceTrust(ctx context.Context, conn *Conn, turn harness.Turn, s
 		Kind:     harness.RequestKindQuestion,
 		ToolName: "ask_question",
 		ToolID:   questionID,
-		Summary:  "信任此目录",
+		Summary:  locale.T("provVibeTrustDir"),
 		Questions: []harness.Question{{
 			ID:          questionID,
-			Prompt:      "Vibe 只在受信任目录加载 AGENTS.md、skills 与 hooks。",
+			Prompt:      locale.T("provVibeTrustPrompt"),
 			Choices:     choices,
 			AllowsOther: false,
 		}},

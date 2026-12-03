@@ -3,6 +3,8 @@ package app
 import (
 	"context"
 	"errors"
+
+	"mcode/internal/locale"
 )
 
 // ResumeInterruptedSwarm 续跑指定主会话下因 MCode 重启被打断的子代理，
@@ -12,7 +14,7 @@ func (c *Client) ResumeInterruptedSwarm(ctx context.Context, leadThreadID string
 	m := c.swarm
 	c.kanbanMu.Unlock()
 	if m == nil {
-		return 0, errors.New("编排服务不可用")
+		return 0, errors.New(locale.T("appSwarmServiceUnavailable"))
 	}
 	n, err := m.ResumeInterrupted(ctx, leadThreadID)
 	if err != nil {
@@ -28,7 +30,7 @@ func (c *Client) DismissInterruptedSwarm(ctx context.Context, leadThreadID strin
 	m := c.swarm
 	c.kanbanMu.Unlock()
 	if m == nil {
-		return 0, errors.New("编排服务不可用")
+		return 0, errors.New(locale.T("appSwarmServiceUnavailable"))
 	}
 	return m.DismissInterrupted(leadThreadID), nil
 }
@@ -40,7 +42,7 @@ func (c *Client) RetrySwarmBee(ctx context.Context, leadThreadID, beeThreadID st
 	m := c.swarm
 	c.kanbanMu.Unlock()
 	if m == nil {
-		return errors.New("编排服务不可用")
+		return errors.New(locale.T("appSwarmServiceUnavailable"))
 	}
 	_, err := m.RetryBee(ctx, leadThreadID, beeThreadID)
 	return err

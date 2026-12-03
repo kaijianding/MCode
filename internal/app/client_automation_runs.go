@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"mcode/internal/locale"
 	mcodeui "mcode/internal/ui"
 )
 
@@ -14,7 +15,7 @@ func (c *Client) AutomationRunsState(ctx context.Context, id string, limit int, 
 	a := c.automation
 	c.kanbanMu.Unlock()
 	if a == nil {
-		return mcodeui.AutomationRunsState{}, wrapConflictErr(errors.New("自动化服务不可用"))
+		return mcodeui.AutomationRunsState{}, wrapConflictErr(errors.New(locale.T("appAutomationServiceUnavailable")))
 	}
 	runs, err := a.RunsFiltered(ctx, id, limit, includeArchived)
 	if err != nil {
@@ -41,7 +42,7 @@ func (c *Client) MarkAutomationRunRead(ctx context.Context, runID string) error 
 	a := c.automation
 	c.kanbanMu.Unlock()
 	if a == nil {
-		return wrapConflictErr(errors.New("自动化服务不可用"))
+		return wrapConflictErr(errors.New(locale.T("appAutomationServiceUnavailable")))
 	}
 	return wrapConflictErr(a.MarkRunRead(ctx, runID))
 }
@@ -52,7 +53,7 @@ func (c *Client) MarkAllAutomationRunsRead(ctx context.Context, automationID str
 	a := c.automation
 	c.kanbanMu.Unlock()
 	if a == nil {
-		return 0, wrapConflictErr(errors.New("自动化服务不可用"))
+		return 0, wrapConflictErr(errors.New(locale.T("appAutomationServiceUnavailable")))
 	}
 	n, err := a.MarkAllRunsRead(ctx, automationID)
 	if err != nil {
@@ -67,7 +68,7 @@ func (c *Client) SetAutomationRunArchived(ctx context.Context, runID string, arc
 	a := c.automation
 	c.kanbanMu.Unlock()
 	if a == nil {
-		return wrapConflictErr(errors.New("自动化服务不可用"))
+		return wrapConflictErr(errors.New(locale.T("appAutomationServiceUnavailable")))
 	}
 	return wrapConflictErr(a.ArchiveRun(ctx, runID, archived))
 }

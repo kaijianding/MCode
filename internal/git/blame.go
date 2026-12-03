@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"mcode/internal/locale"
 )
 
 type BlameLine struct {
@@ -43,7 +45,7 @@ func (r *Runner) Blame(ctx context.Context, root, path, rev string) ([]BlameLine
 		if strings.HasPrefix(line, "\t") {
 			current.Text = line[1:]
 			if strings.Trim(current.SHA, "0") == "" {
-				current.Author = "未提交"
+				current.Author = locale.T("coreGitUncommitted")
 			}
 			cache[current.SHA] = current
 			result = append(result, current)
@@ -65,7 +67,7 @@ func (r *Runner) Blame(ctx context.Context, root, path, rev string) ([]BlameLine
 		} else if strings.HasPrefix(line, "author-time ") {
 			n, e := strconv.ParseInt(strings.TrimPrefix(line, "author-time "), 10, 64)
 			if e != nil {
-				return nil, fmt.Errorf("无法解析作者时间: %w", e)
+				return nil, fmt.Errorf("%s: %w", locale.T("coreGitParseAuthorTimeFailed"), e)
 			}
 			current.AuthorTime = time.Unix(n, 0)
 		} else if strings.HasPrefix(line, "summary ") {

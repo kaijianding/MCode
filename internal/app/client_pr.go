@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"mcode/internal/git"
+	"mcode/internal/locale"
 	"mcode/internal/procattr"
 	"mcode/internal/providers/loginenv"
 	"mcode/internal/remote/wire"
@@ -80,11 +81,11 @@ func (c *Client) GitPRForBranch(ctx context.Context, threadID string) (*git.PRSu
 func (c *Client) GitPRCreate(ctx context.Context, threadID, title, body, base string) (string, error) {
 	title = strings.TrimSpace(title)
 	if title == "" {
-		return "", errors.New("PR 标题不能为空")
+		return "", errors.New(locale.T("appPRTitleRequired"))
 	}
 	base = strings.TrimSpace(base)
 	if base == "" {
-		return "", errors.New("目标分支不能为空")
+		return "", errors.New(locale.T("appPRBaseBranchRequired"))
 	}
 	runner, root, err := c.gitStashTarget(ctx, threadID)
 	if err != nil {
@@ -98,7 +99,7 @@ func (c *Client) GitPRCreate(ctx context.Context, threadID, title, body, base st
 	}
 	head = strings.TrimSpace(head)
 	if head == "" {
-		return "", errors.New("当前处于游离 HEAD 状态，无法创建 PR/MR")
+		return "", errors.New(locale.T("appDetachedHEADCannotCreatePR"))
 	}
 	remoteURL, err := runner.RemoteURL(callCtx, root)
 	if err != nil && callCtx.Err() != nil {
@@ -119,10 +120,10 @@ func (c *Client) GitPRCreate(ctx context.Context, threadID, title, body, base st
 // GitPRMerge 按指定方式合入 PR/MR，并删除源分支。
 func (c *Client) GitPRMerge(ctx context.Context, threadID string, number int, method string) error {
 	if method == "" {
-		return errors.New("合并方式不能为空")
+		return errors.New(locale.T("appMergeMethodRequired"))
 	}
 	if number <= 0 {
-		return fmt.Errorf("无效的 PR 编号: %d", number)
+		return errors.New(locale.T("appInvalidPRNumber", "number", number))
 	}
 	runner, root, err := c.gitStashTarget(ctx, threadID)
 	if err != nil {
@@ -170,7 +171,7 @@ func (c *Client) GitPRSubmitReview(ctx context.Context, threadID string, number 
 // GitPRConflicts 计算 PR/MR head 与目标分支之间的冲突文件；无冲突时返回空切片。
 func (c *Client) GitPRConflicts(ctx context.Context, threadID string, number int, base string) ([]string, error) {
 	if number <= 0 {
-		return nil, fmt.Errorf("无效的 PR 编号: %d", number)
+		return nil, errors.New(locale.T("appInvalidPRNumber", "number", number))
 	}
 	runner, root, err := c.gitStashTarget(ctx, threadID)
 	if err != nil {
@@ -188,11 +189,11 @@ func (c *Client) GitPRConflicts(ctx context.Context, threadID string, number int
 // GitPRResolveWorktree 为 PR/MR 创建冲突解决 worktree，返回 worktree 路径。
 func (c *Client) GitPRResolveWorktree(ctx context.Context, threadID string, number int, head, base string) (string, error) {
 	if number <= 0 {
-		return "", fmt.Errorf("无效的 PR 编号: %d", number)
+		return "", errors.New(locale.T("appInvalidPRNumber", "number", number))
 	}
 	dataDir := c.effectiveDataDir()
 	if dataDir == "" {
-		return "", errors.New("数据目录未初始化，无法创建 Worktree")
+		return "", errors.New(locale.T("appDataDirNotInitCreateWorktree"))
 	}
 	runner, root, err := c.gitStashTarget(ctx, threadID)
 	if err != nil {
@@ -218,11 +219,11 @@ func prWorktreePath(dataDir, mainRoot string, number int) string {
 // GitPRCheckoutWorktree 为 PR/MR 检出 worktree（不合并 base），返回 worktree 路径。
 func (c *Client) GitPRCheckoutWorktree(ctx context.Context, threadID string, number int, head string, crossRepo bool) (string, error) {
 	if number <= 0 {
-		return "", fmt.Errorf("无效的 PR 编号: %d", number)
+		return "", errors.New(locale.T("appInvalidPRNumber", "number", number))
 	}
 	dataDir := c.effectiveDataDir()
 	if dataDir == "" {
-		return "", errors.New("数据目录未初始化，无法创建 Worktree")
+		return "", errors.New(locale.T("appDataDirNotInitCreateWorktree"))
 	}
 	runner, root, err := c.gitStashTarget(ctx, threadID)
 	if err != nil {
@@ -250,7 +251,7 @@ func (c *Client) GitPRCheckoutWorktree(ctx context.Context, threadID string, num
 // 这是用户主动发起的操作，不检查「生成提交信息」开关。
 func (c *Client) GitPRAIReview(ctx context.Context, threadID string, number int) ([]git.PRReviewComment, error) {
 	if number <= 0 {
-		return nil, fmt.Errorf("无效的 PR 编号: %d", number)
+		return nil, errors.New(locale.T("appInvalidPRNumber", "number", number))
 	}
 	msgs, err := c.History(ctx, threadID)
 	if err != nil {
@@ -268,14 +269,14 @@ func (c *Client) GitPRAIReview(ctx context.Context, threadID string, number int)
 		}
 	}
 	if !found {
-		return nil, errors.New("当前会话没有 AI 审查结果")
+		return nil, errors.New(locale.T("appNoAIReviewInChat"))
 	}
 	detail, err := c.GitPRDetail(ctx, threadID, number)
 	if err != nil {
 		return nil, err
 	}
 	if strings.TrimSpace(detail.BaseBranch) == "" {
-		return nil, errors.New("PR base 分支为空")
+		return nil, errors.New(locale.T("appPRBaseBranchEmpty"))
 	}
 	runner, root, err := c.gitStashTarget(ctx, threadID)
 	if err != nil {
@@ -320,7 +321,7 @@ func gitPRDiff(ctx context.Context, root, base, head string) (string, error) {
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	if err := cmd.Run(); err != nil {
-		return "", fmt.Errorf("读取 PR diff: %w", err)
+		return "", fmt.Errorf("%s: %w", locale.T("appReadPRDiffFailed"), err)
 	}
 	return strings.TrimSpace(out.String()), nil
 }
@@ -418,9 +419,9 @@ func parsePRAIReview(out, patch string) ([]git.PRReviewComment, error) {
 	}
 	if !parsed {
 		if lastErr != nil {
-			return nil, fmt.Errorf("AI 审查结果无法解析: %w", lastErr)
+			return nil, fmt.Errorf("%s: %w", locale.T("appAIReviewParseFailed"), lastErr)
 		}
-		return nil, errors.New("AI 审查结果无法解析")
+		return nil, errors.New(locale.T("appAIReviewParseFailed"))
 	}
 	valid := prDiffNewLines(patch)
 	seen := make(map[string]bool, len(items))
@@ -521,11 +522,11 @@ func prHunkNewStart(line string) (int, bool) {
 // GitPRCleanupWorktree 在合并后把空闲会话切回主仓库，再清理安全的 PR worktree。
 func (c *Client) GitPRCleanupWorktree(ctx context.Context, threadID string, number int) (string, error) {
 	if number <= 0 {
-		return "", fmt.Errorf("无效的 PR 编号: %d", number)
+		return "", errors.New(locale.T("appInvalidPRNumber", "number", number))
 	}
 	dataDir := c.effectiveDataDir()
 	if dataDir == "" {
-		return "", errors.New("数据目录未初始化，无法清理 Worktree")
+		return "", errors.New(locale.T("appDataDirNotInitCleanWorktree"))
 	}
 	callCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
@@ -572,7 +573,7 @@ func (c *Client) cleanupPRWorktreeThreads(ctx context.Context, runner *git.Runne
 		}
 		if thread.IsRunning {
 			if !stopRunning {
-				return "会话正在运行", nil
+				return locale.T("appChatIsRunning"), nil
 			}
 			runningIDs = append(runningIDs, thread.ID)
 		}

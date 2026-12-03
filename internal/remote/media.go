@@ -22,6 +22,7 @@ import (
 
 	_ "golang.org/x/image/webp"
 
+	"mcode/internal/locale"
 	"mcode/internal/remote/wire"
 )
 
@@ -669,14 +670,14 @@ func (b *MemoryBackend) AttachmentsUpload(ctx context.Context, params wire.Attac
 	if name == "" || len(name) > 255 {
 		return wire.AttachmentsUploadResult{}, &wire.RPCError{
 			Code:    wire.InvalidParams,
-			Message: "附件名称无效",
+			Message: locale.T("rpcMediaInvalidName"),
 		}
 	}
 	safeName := filepath.Base(name)
 	if safeName == "." || safeName == "/" || safeName == "" {
 		return wire.AttachmentsUploadResult{}, &wire.RPCError{
 			Code:    wire.InvalidParams,
-			Message: "附件名称无效",
+			Message: locale.T("rpcMediaInvalidName"),
 		}
 	}
 
@@ -684,7 +685,7 @@ func (b *MemoryBackend) AttachmentsUpload(ctx context.Context, params wire.Attac
 	if err != nil || len(data) == 0 {
 		return wire.AttachmentsUploadResult{}, &wire.RPCError{
 			Code:    wire.InvalidParams,
-			Message: "上传内容为空或 Base64 解码失败",
+			Message: locale.T("rpcMediaEmptyOrInvalidBase64"),
 		}
 	}
 
@@ -704,18 +705,18 @@ func (b *MemoryBackend) AttachmentsUpload(ctx context.Context, params wire.Attac
 		if isLocalUpload(ctx) {
 			return wire.AttachmentsUploadResult{}, &wire.RPCError{
 				Code:    wire.InvalidParams,
-				Message: "单个文件超过 20 MiB",
+				Message: locale.T("rpcMediaSingleFileOver20MiB"),
 			}
 		}
 		if !isImage {
 			return wire.AttachmentsUploadResult{}, &wire.RPCError{
 				Code:    wire.InvalidParams,
-				Message: "单个文件超过 2.8 MiB",
+				Message: locale.T("rpcMediaSingleFileOverLimit"),
 			}
 		}
 		return wire.AttachmentsUploadResult{}, &wire.RPCError{
 			Code:    wire.InvalidParams,
-			Message: "单张图片超过 2.8 MiB",
+			Message: locale.T("rpcMediaSingleImageOverLimit"),
 		}
 	}
 
@@ -738,13 +739,13 @@ func (b *MemoryBackend) AttachmentsUpload(ctx context.Context, params wire.Attac
 			if !isAcceptedImageMime(decl) {
 				return wire.AttachmentsUploadResult{}, &wire.RPCError{
 					Code:    wire.InvalidParams,
-					Message: "声明的图片类型与实际内容不一致",
+					Message: locale.T("rpcMediaImageTypeMismatch"),
 				}
 			}
 			if decl != detectedImageMime {
 				return wire.AttachmentsUploadResult{}, &wire.RPCError{
 					Code:    wire.InvalidParams,
-					Message: "声明的图片类型与实际内容不一致",
+					Message: locale.T("rpcMediaImageTypeMismatch"),
 				}
 			}
 			resolvedMime = decl
@@ -766,18 +767,18 @@ func (b *MemoryBackend) AttachmentsUpload(ctx context.Context, params wire.Attac
 		if isLocalUpload(ctx) {
 			return wire.AttachmentsUploadResult{}, &wire.RPCError{
 				Code:    wire.InvalidParams,
-				Message: "文件总大小超过 50 MiB",
+				Message: locale.T("rpcMediaTotalFilesOver50MiB"),
 			}
 		}
 		if !isImage {
 			return wire.AttachmentsUploadResult{}, &wire.RPCError{
 				Code:    wire.InvalidParams,
-				Message: "文件总大小超过 8 MiB",
+				Message: locale.T("rpcMediaTotalFilesOver8MiB"),
 			}
 		}
 		return wire.AttachmentsUploadResult{}, &wire.RPCError{
 			Code:    wire.InvalidParams,
-			Message: "图片总大小超过 8 MiB",
+			Message: locale.T("rpcMediaTotalImagesOver8MiB"),
 		}
 	}
 	b.attachments.mu.Unlock()
@@ -854,13 +855,13 @@ func (b *MemoryBackend) RegisterPathAttachment(ctx context.Context, path, name s
 	if !isLocalUpload(ctx) {
 		return wire.AttachmentsUploadResult{}, &wire.RPCError{
 			Code:    wire.ErrCodeUnauthorized,
-			Message: "仅允许本机登记路径附件",
+			Message: locale.T("rpcMediaLocalPathOnly"),
 		}
 	}
 	if strings.TrimSpace(path) == "" || !filepath.IsAbs(path) {
 		return wire.AttachmentsUploadResult{}, &wire.RPCError{
 			Code:    wire.InvalidParams,
-			Message: "路径必须是绝对路径",
+			Message: locale.T("rpcPathMustBeAbs"),
 		}
 	}
 	cleanPath := filepath.Clean(path)
@@ -869,12 +870,12 @@ func (b *MemoryBackend) RegisterPathAttachment(ctx context.Context, path, name s
 		if os.IsNotExist(err) {
 			return wire.AttachmentsUploadResult{}, &wire.RPCError{
 				Code:    wire.ErrCodeResourceNotFound,
-				Message: fmt.Sprintf("路径不存在: %s", cleanPath),
+				Message: locale.T("rpcMediaPathNotFound", "path", cleanPath),
 			}
 		}
 		return wire.AttachmentsUploadResult{}, &wire.RPCError{
 			Code:    wire.InvalidParams,
-			Message: fmt.Sprintf("无法访问路径: %v", err),
+			Message: locale.T("rpcMediaPathInaccessible", "err", err.Error()),
 		}
 	}
 
@@ -1006,7 +1007,7 @@ func (b *MemoryBackend) ThreadsMediaRead(ctx context.Context, params wire.Thread
 		if fi.IsDir() {
 			return wire.ThreadsMediaReadResult{}, &wire.RPCError{
 				Code:    wire.InvalidParams,
-				Message: "目录不能按文件读取",
+				Message: locale.T("rpcMediaDirNotReadableAsFile"),
 			}
 		}
 	} else {
@@ -1017,7 +1018,7 @@ func (b *MemoryBackend) ThreadsMediaRead(ctx context.Context, params wire.Thread
 			if os.IsNotExist(err) {
 				return wire.ThreadsMediaReadResult{}, &wire.RPCError{
 					Code:    wire.ErrCodeResourceNotFound,
-					Message: "图片文件不存在或已被清理",
+					Message: locale.T("rpcMediaImageNotFoundOrCleaned"),
 				}
 			}
 			return wire.ThreadsMediaReadResult{}, &wire.RPCError{
@@ -1032,7 +1033,7 @@ func (b *MemoryBackend) ThreadsMediaRead(ctx context.Context, params wire.Thread
 		if fi.Size() > maxFullBytes {
 			return wire.ThreadsMediaReadResult{}, &wire.RPCError{
 				Code:    wire.ErrCodeMediaTooLarge,
-				Message: "原图超过 8 MiB，请在 Mac 上查看原图",
+				Message: locale.T("rpcMediaFullImageTooLarge"),
 				Data:    map[string]any{"reason": "tooLarge"},
 			}
 		}
@@ -1056,7 +1057,7 @@ func (b *MemoryBackend) ThreadsMediaRead(ctx context.Context, params wire.Thread
 		if fi.Size() > maxThumbSourceBytes {
 			return wire.ThreadsMediaReadResult{}, &wire.RPCError{
 				Code:    wire.ErrCodeMediaTooLarge,
-				Message: "图片过大，无法生成缩略图",
+				Message: locale.T("rpcMediaThumbTooLarge"),
 				Data:    map[string]any{"reason": "tooLarge"},
 			}
 		}
@@ -1074,7 +1075,7 @@ func (b *MemoryBackend) ThreadsMediaRead(ctx context.Context, params wire.Thread
 			// 无法解码的图片按“图片不可用”返回，客户端据此展示占位提示
 			return wire.ThreadsMediaReadResult{}, &wire.RPCError{
 				Code:    wire.InvalidParams,
-				Message: "图片不可用",
+				Message: locale.T("rpcMediaImageUnavailable"),
 				Data:    map[string]any{"reason": "unavailable"},
 			}
 		}
@@ -1082,7 +1083,7 @@ func (b *MemoryBackend) ThreadsMediaRead(ctx context.Context, params wire.Thread
 		if err != nil {
 			return wire.ThreadsMediaReadResult{}, &wire.RPCError{
 				Code:    wire.InvalidParams,
-				Message: "图片不可用",
+				Message: locale.T("rpcMediaImageUnavailable"),
 				Data:    map[string]any{"reason": "unavailable"},
 			}
 		}
