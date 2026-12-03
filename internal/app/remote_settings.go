@@ -217,7 +217,7 @@ var settingsWorkspaceModes = []string{config.WorkspaceModeWorktree, config.Works
 var settingsReviewModes = []string{config.ReviewModeOff, config.ReviewModeAI, config.ReviewModeHuman}
 
 // settingsReplyLanguages 是 session.reply_language 允许的取值。
-var settingsReplyLanguages = []string{config.ReplyLanguageZhCN, config.ReplyLanguageEn, config.ReplyLanguageOff}
+var settingsReplyLanguages = []string{config.ReplyLanguageUI, config.ReplyLanguageZhCN, config.ReplyLanguageEn, config.ReplyLanguageOff}
 
 // applySettingsValues 按键名升序逐个写：出错时错误文案稳定，便于客户端定位。
 func applySettingsValues(cfg *config.Config, values map[string]json.RawMessage) error {

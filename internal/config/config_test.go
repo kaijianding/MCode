@@ -1939,16 +1939,16 @@ func TestSessionComposerSendKey(t *testing.T) {
 }
 
 func TestReplyLanguageValue(t *testing.T) {
-	if got := (SessionConfig{}).ReplyLanguageValue(); got != ReplyLanguageZhCN {
-		t.Fatalf("nil ReplyLanguage = %q, want %q", got, ReplyLanguageZhCN)
+	if got := (SessionConfig{}).ReplyLanguageValue(); got != ReplyLanguageUI {
+		t.Fatalf("nil ReplyLanguage = %q, want %q", got, ReplyLanguageUI)
 	}
 	for _, unknown := range []string{"", "fr", "ZH-CN", "auto"} {
 		v := unknown
-		if got := (SessionConfig{ReplyLanguage: &v}).ReplyLanguageValue(); got != ReplyLanguageZhCN {
-			t.Fatalf("unknown ReplyLanguage(%q) = %q, want %q", unknown, got, ReplyLanguageZhCN)
+		if got := (SessionConfig{ReplyLanguage: &v}).ReplyLanguageValue(); got != ReplyLanguageUI {
+			t.Fatalf("unknown ReplyLanguage(%q) = %q, want %q", unknown, got, ReplyLanguageUI)
 		}
 	}
-	for _, valid := range []string{ReplyLanguageZhCN, ReplyLanguageEn, ReplyLanguageOff} {
+	for _, valid := range []string{ReplyLanguageUI, ReplyLanguageZhCN, ReplyLanguageEn, ReplyLanguageOff} {
 		v := valid
 		if got := (SessionConfig{ReplyLanguage: &v}).ReplyLanguageValue(); got != valid {
 			t.Fatalf("valid ReplyLanguage(%q) = %q, want %q", valid, got, valid)

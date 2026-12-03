@@ -19,8 +19,10 @@ export interface LanguageProviderProps {
 }
 
 const FixedLanguageProvider: React.FC<{ lang: Lang; children?: React.ReactNode }> = ({ lang, children }) => {
+  // 渲染阶段同步更新模块级语言，确保子组件当次渲染调用 msg() 时已生效。
+  setLang(lang);
+
   useEffect(() => {
-    setLang(lang);
     if (typeof document !== 'undefined') {
       document.documentElement.lang = lang === 'zh-Hans' ? 'zh-CN' : 'en';
     }

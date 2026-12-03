@@ -11,6 +11,7 @@ import type {
   RemoteSettingsValues
 } from '../types/generated';
 import { useRemoteCall, useRemoteNotification } from './useRemoteCall';
+import { useRemoteStatic } from './RemoteContext';
 import { msg } from '../i18n';
 import { logicContextMessages } from '../i18n/messages/logicContext';
 
@@ -50,7 +51,9 @@ const errorMessage = (error: unknown, fallback: string): string =>
  */
 export function useRemoteSettingsApi(): RemoteSettingsApi {
   const { call, supportsMethod } = useRemoteCall();
+  const { connectionState } = useRemoteStatic();
   const supportsSettings = supportsMethod(REMOTE_SETTINGS_GET_METHOD);
+  const connected = connectionState === 'connected';
   const [snapshot, setSnapshot] = useState<RemoteSettingsSnapshot | null>(null);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -62,6 +65,10 @@ export function useRemoteSettingsApi(): RemoteSettingsApi {
       setSnapshot(null);
       setLoading(false);
       setLoadError(null);
+      return;
+    }
+    if (!connected) {
+      setLoading(false);
       return;
     }
     let cancelled = false;
@@ -83,22 +90,25 @@ export function useRemoteSettingsApi(): RemoteSettingsApi {
     return () => {
       cancelled = true;
     };
-  }, [call, reloadToken, supportsSettings]);
+  }, [call, connected, reloadToken, supportsSettings]);
+
+  const reload = useCallback(() => setReloadToken((token) => token + 1), []);
 
   useRemoteNotification(
     REMOTE_SETTINGS_CHANGED_METHOD,
     (params) => {
       const values = (params as Partial<RemoteSettingsChangedParams> | null)?.values;
       if (!values) return;
-      // 快照还没读到时不拼接，避免出现半份 values；下一次 get 会带全量。
+      if (!snapshot) {
+        reload();
+        return;
+      }
       setSnapshot((current) =>
         current ? { ...current, values: { ...current.values, ...values } } : current
       );
     },
     supportsSettings
   );
-
-  const reload = useCallback(() => setReloadToken((token) => token + 1), []);
 
   const setValue = useCallback(
     async (key: string, value: RemoteSettingsValue): Promise<string | null> => {

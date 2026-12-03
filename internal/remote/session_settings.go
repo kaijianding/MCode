@@ -28,6 +28,11 @@ const replyLanguageReminderEn = "[Reply language] Write all text for the user in
 // 追加在每轮末尾：离模型最近，防止长会话被英文策略和工具输出带偏。
 func ReplyLanguagePrompt(lang string) string {
 	switch lang {
+	case "ui":
+		if strings.HasPrefix(locale.Current(), "zh") {
+			return ReplyLanguageReminder
+		}
+		return replyLanguageReminderEn
 	case "zh-CN":
 		return ReplyLanguageReminder
 	case "en":

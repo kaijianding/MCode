@@ -58,6 +58,7 @@ export const settingsMessages = defineMessages({
     reviewOff: '关闭',
     reviewAi: 'AI 审查',
     reviewHuman: '人工审查',
+    replyLangUI: '跟随界面语言',
     replyLangOff: '不提醒',
 
     // Webhook
@@ -167,6 +168,7 @@ export const settingsMessages = defineMessages({
     reviewOff: 'Off',
     reviewAi: 'AI Review',
     reviewHuman: 'Human Review',
+    replyLangUI: 'Match interface language',
     replyLangOff: 'Off',
 
     // Webhook

@@ -106,8 +106,9 @@ var pageConversation = settingsPage{
 					TitleKey: "setPageConvReplyLanguage",
 					Aliases:  []string{"语言", "中文", "英文", "language", "English"},
 					Control: choice(
-						ptr(func(c *config.Config) **string { return &c.Session.ReplyLanguage }, config.ReplyLanguageZhCN),
+						ptr(func(c *config.Config) **string { return &c.Session.ReplyLanguage }, config.ReplyLanguageUI),
 						[]choiceOption{
+							{Value: config.ReplyLanguageUI, LabelKey: "setPageConvReplyLangUI"},
 							{Value: config.ReplyLanguageZhCN, Label: i18n.Autonym("zh-Hans")},
 							{Value: config.ReplyLanguageEn, Label: "English"},
 							{Value: config.ReplyLanguageOff, LabelKey: "setPageConvReplyLangOff"},

@@ -10,6 +10,7 @@ import (
 
 	"mcode/internal/config"
 	"mcode/internal/harness"
+	"mcode/internal/locale"
 	"mcode/internal/remote/wire"
 	"mcode/internal/testenv"
 )
@@ -809,5 +810,41 @@ func TestReplyLanguagePromptAppended(t *testing.T) {
 	compactPrompt := send("  /compact  ")
 	if compactPrompt != compactCommandText || strings.Contains(compactPrompt, zhReminder) || strings.Contains(compactPrompt, enReminder) {
 		t.Fatalf("compact prompt must not include any reminder, got %q", compactPrompt)
+	}
+}
+
+// TestReplyLanguagePromptFollowsLocale 验证 "ui" 模式跟随界面语言标签，同时保留 zh-CN / en / off 的原有行为。
+func TestReplyLanguagePromptFollowsLocale(t *testing.T) {
+	prev := locale.Current()
+	t.Cleanup(func() {
+		locale.SetLocaleFunc(func() string { return prev })
+	})
+
+	locale.SetLocaleFunc(func() string { return "zh-Hans" })
+	if got := ReplyLanguagePrompt(config.ReplyLanguageUI); got != ReplyLanguageReminder {
+		t.Fatalf("ReplyLanguagePrompt(ui) under zh-Hans = %q, want %q", got, ReplyLanguageReminder)
+	}
+	if got := ReplyLanguagePrompt(config.ReplyLanguageZhCN); got != ReplyLanguageReminder {
+		t.Fatalf("ReplyLanguagePrompt(zh-CN) under zh-Hans = %q, want %q", got, ReplyLanguageReminder)
+	}
+	if got := ReplyLanguagePrompt(config.ReplyLanguageEn); got != replyLanguageReminderEn {
+		t.Fatalf("ReplyLanguagePrompt(en) under zh-Hans = %q, want %q", got, replyLanguageReminderEn)
+	}
+	if got := ReplyLanguagePrompt(config.ReplyLanguageOff); got != "" {
+		t.Fatalf("ReplyLanguagePrompt(off) under zh-Hans = %q, want empty", got)
+	}
+
+	locale.SetLocaleFunc(func() string { return "en" })
+	if got := ReplyLanguagePrompt(config.ReplyLanguageUI); got != replyLanguageReminderEn {
+		t.Fatalf("ReplyLanguagePrompt(ui) under en = %q, want %q", got, replyLanguageReminderEn)
+	}
+	if got := ReplyLanguagePrompt(config.ReplyLanguageZhCN); got != ReplyLanguageReminder {
+		t.Fatalf("ReplyLanguagePrompt(zh-CN) under en = %q, want %q", got, ReplyLanguageReminder)
+	}
+	if got := ReplyLanguagePrompt(config.ReplyLanguageEn); got != replyLanguageReminderEn {
+		t.Fatalf("ReplyLanguagePrompt(en) under en = %q, want %q", got, replyLanguageReminderEn)
+	}
+	if got := ReplyLanguagePrompt(config.ReplyLanguageOff); got != "" {
+		t.Fatalf("ReplyLanguagePrompt(off) under en = %q, want empty", got)
 	}
 }

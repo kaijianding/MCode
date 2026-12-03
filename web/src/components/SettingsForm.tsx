@@ -325,6 +325,7 @@ export const SettingsForm: React.FC<SettingsFormProps> = ({
   ];
 
   const replyLanguageOptions: SelectOption[] = [
+    { value: 'ui', label: t.replyLangUI },
     { value: 'zh-CN', label: '简体中文' },
     { value: 'en', label: 'English' },
     { value: 'off', label: t.replyLangOff }
@@ -379,7 +380,7 @@ export const SettingsForm: React.FC<SettingsFormProps> = ({
           <ChoiceField
             itemID="row-reply-language"
             label={t.replyLanguage}
-            value={asString(values['session.reply_language'], 'zh-CN')}
+            value={asString(values['session.reply_language'], 'ui')}
             options={replyLanguageOptions}
             disabled={busy}
             error={errors['session.reply_language']}

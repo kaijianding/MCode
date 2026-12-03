@@ -625,11 +625,11 @@ func TestReplyLanguageRemoteSettingsRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("读取默认设置失败: %v", err)
 	}
-	if got := string(snapshot.Values[key]); got != `"zh-CN"` {
-		t.Fatalf("默认回复语言 = %s, 期望 \"zh-CN\"", got)
+	if got := string(snapshot.Values[key]); got != `"ui"` {
+		t.Fatalf("默认回复语言 = %s, 期望 \"ui\"", got)
 	}
 
-	for _, lang := range []string{config.ReplyLanguageEn, config.ReplyLanguageOff, config.ReplyLanguageZhCN} {
+	for _, lang := range []string{config.ReplyLanguageEn, config.ReplyLanguageOff, config.ReplyLanguageZhCN, config.ReplyLanguageUI} {
 		written, err := svc.Set(ctx, remoteSettingsValues(t, map[string]any{key: lang}))
 		if err != nil {
 			t.Fatalf("写入 %q 失败: %v", lang, err)
@@ -650,7 +650,7 @@ func TestReplyLanguageRemoteSettingsRoundTrip(t *testing.T) {
 			t.Fatalf("错误文案未带键名: %v", err)
 		}
 	}
-	if got := loadRemoteSettingsTestConfig(t, client.dataDir).Session.ReplyLanguageValue(); got != config.ReplyLanguageZhCN {
+	if got := loadRemoteSettingsTestConfig(t, client.dataDir).Session.ReplyLanguageValue(); got != config.ReplyLanguageUI {
 		t.Fatalf("非法写入后配置被修改: %q", got)
 	}
 }

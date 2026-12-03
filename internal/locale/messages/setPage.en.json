@@ -61,6 +61,7 @@
   "setPageConvAutoCollapseReasoning": "Auto-Collapse Thinking",
   "setPageConvConciseReplies": "Concise AI Replies",
   "setPageConvReplyLanguage": "AI Reply Language",
+  "setPageConvReplyLangUI": "Match interface language",
   "setPageConvReplyLangOff": "Off",
   "setPageConvSecMessages": "Messages & Queue",
   "setPageConvSendKey": "Send Shortcut",

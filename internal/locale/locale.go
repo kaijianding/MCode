@@ -113,6 +113,9 @@ func T(key string, kv ...any) string { return format(catalog, i18n.Locale(), key
 // SetLocaleFunc 替换当前语言的解析函数，供不得依赖 mygo 的包（如 internal/remote 的测试）固定语言。
 func SetLocaleFunc(fn func() string) { i18n.SetLocaleFunc(fn) }
 
+// Current 返回当前生效的界面语言标签，供不得依赖 mygo 的包使用。
+func Current() string { return i18n.Locale() }
+
 // Lang 是固定语言的取文案入口。
 type Lang struct{ tag string }
 

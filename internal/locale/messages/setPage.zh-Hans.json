@@ -61,6 +61,7 @@
   "setPageConvAutoCollapseReasoning": "自动折叠思考过程",
   "setPageConvConciseReplies": "简洁 AI 回复",
   "setPageConvReplyLanguage": "AI 回复语言",
+  "setPageConvReplyLangUI": "跟随界面语言",
   "setPageConvReplyLangOff": "不提醒",
   "setPageConvSecMessages": "消息与排队",
   "setPageConvSendKey": "发送消息快捷键",

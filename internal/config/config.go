@@ -96,7 +96,8 @@ const (
 	ComposerSendKeyEnter      = "enter"
 	ComposerSendKeyShiftEnter = "shift_enter"
 
-	// AI 回复语言提醒常量：zh-CN 为简体中文，en 为英文，off 为不提醒。
+	// AI 回复语言提醒常量：ui 为跟随界面语言，zh-CN 为简体中文，en 为英文，off 为不提醒。
+	ReplyLanguageUI   = "ui"
 	ReplyLanguageZhCN = "zh-CN"
 	ReplyLanguageEn   = "en"
 	ReplyLanguageOff  = "off"
@@ -632,7 +633,7 @@ type SessionConfig struct {
 	AutoCollapseReasoning   *bool   `json:"auto_collapse_reasoning,omitempty"`   // 思考内容自动折叠，nil 视为开启
 	PinSentMessage          *bool   `json:"pin_sent_message,omitempty"`          // 发送后把消息置顶到时间线顶部，nil 视为关闭
 	ConciseRepliesEnabled   *bool   `json:"concise_replies_enabled,omitempty"`   // 简洁回复引导，nil 视为关闭
-	ReplyLanguage           *string `json:"reply_language,omitempty"`            // AI 回复语言提醒：zh-CN | en | off，nil 视为 zh-CN
+	ReplyLanguage           *string `json:"reply_language,omitempty"`            // AI 回复语言提醒：ui | zh-CN | en | off，nil 视为 ui
 	QueueWhileRunning       bool    `json:"queue_while_running"`                 // 运行中插入消息，默认 true
 	InsertIntoRunningTurn   bool    `json:"insert_into_running_turn"`            // 运行中的消息插入当前回合（Provider 支持中途注入时），不支持则排队；默认 true
 	AutoContinueAfterLimit  bool    `json:"auto_continue_after_limit"`           // 额度用尽后自动等待续跑，默认 false
@@ -867,16 +868,16 @@ func (s SessionConfig) ConciseReplies() bool {
 	return *s.ConciseRepliesEnabled
 }
 
-// ReplyLanguageValue 返回生效的 AI 回复语言设置，nil 或未知值返回 "zh-CN"。
+// ReplyLanguageValue 返回生效的 AI 回复语言设置，nil 或未知值返回 "ui"。
 func (s SessionConfig) ReplyLanguageValue() string {
 	if s.ReplyLanguage == nil {
-		return ReplyLanguageZhCN
+		return ReplyLanguageUI
 	}
 	switch *s.ReplyLanguage {
-	case ReplyLanguageZhCN, ReplyLanguageEn, ReplyLanguageOff:
+	case ReplyLanguageUI, ReplyLanguageZhCN, ReplyLanguageEn, ReplyLanguageOff:
 		return *s.ReplyLanguage
 	default:
-		return ReplyLanguageZhCN
+		return ReplyLanguageUI
 	}
 }
 
@@ -2401,7 +2402,7 @@ func Defaults() Config {
 			AutoCollapseReasoning:   boolPtr(true),
 			PinSentMessage:          boolPtr(false),
 			ConciseRepliesEnabled:   boolPtr(false),
-			ReplyLanguage:           stringPtr(ReplyLanguageZhCN),
+			ReplyLanguage:           stringPtr(ReplyLanguageUI),
 			QueueWhileRunning:       true,
 			InsertIntoRunningTurn:   true,
 			AutoContinueAfterLimit:  false,
