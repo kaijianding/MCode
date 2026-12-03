@@ -609,6 +609,8 @@ func startTerminalProcess(s *chatState, dir string) (*terminal.Terminal, error) 
 		OnKey:    func(mods ui.Modifiers, key ui.Key) bool { return handleTerminalSearchKey(s, mods, key) },
 		// Command+click 打开链接：URL 交回 mygo 用系统浏览器打开，文件路径在 handleTerminalOpenLink 里处理。
 		OpenLink: func(link string) bool { return handleTerminalOpenLink(s, dir, link) },
+		// 列数变化时先按旧宽度清掉 zsh 提示符，避免右提示符重排后留下错位残行。
+		ShellIntegration: true,
 	}
 	if shellCmd := resolveTerminalShell(getTerminalConfiguredShell(s), os.Getenv("SHELL")); shellCmd != "" {
 		opts.Command = []string{shellCmd}

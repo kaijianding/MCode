@@ -1096,6 +1096,31 @@ func TestTerminal_ScrollbackConfiguration(t *testing.T) {
 	}
 }
 
+func TestTerminal_StartEnablesShellIntegration(t *testing.T) {
+	origNewTerminal := newTerminal
+	defer func() { newTerminal = origNewTerminal }()
+
+	var capturedOpts terminal.Options
+	newTerminal = func(opts terminal.Options) (*terminal.Terminal, error) {
+		capturedOpts = opts
+		return &terminal.Terminal{}, nil
+	}
+
+	s := newChatState(NewFakeClient())
+	s.selectedThreadID = "t1"
+	s.projects = []Project{{ID: "p1", Path: "/project"}}
+	s.threads = []Thread{{ID: "t1", ProjectID: "p1"}}
+	st := getTerminalState(s)
+
+	_, err := createTerminalTab(s, st, "/project", false)
+	if err != nil {
+		t.Fatalf("createTerminalTab failed: %v", err)
+	}
+	if !capturedOpts.ShellIntegration {
+		t.Fatalf("expected ShellIntegration true, got false")
+	}
+}
+
 // 测试 resolveTerminalShell 纯函数的选择逻辑与兜底机制
 func TestTerminal_ResolveTerminalShell(t *testing.T) {
 	defaultSysShell := defaultFallbackShell()
