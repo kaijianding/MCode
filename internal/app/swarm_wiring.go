@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"mcode/internal/config"
@@ -515,6 +516,9 @@ type swarmStreamDispatcher struct {
 	// stopBee 停掉指定的 bee（swarm.Manager.StopBee），带 replaces 的条目先停旧 bee 再派新条目；
 	// 构造后由调用方赋值，使用中只读。
 	stopBee func(ctx context.Context, leadThreadID, beeThreadID string) error
+	// goal 返回该主会话本次请求是否处于 /goal 模式，是则不受委派轮次上限限制（仍记轮次）；
+	// 为 nil 表示非 goal，构造后由调用方赋值，使用中只读。
+	goal func(threadID string) bool
 
 	mu           sync.Mutex
 	states       map[string]*swarmStreamState
@@ -591,7 +595,9 @@ func (d *swarmStreamDispatcher) beginRoundLocked(st *swarmStreamState, threadID 
 		return true
 	}
 	// 0 表示不限轮次：配置成 0 时直接放行，与 swarm.Manager 的判定口径一致。
-	if limit := d.roundLimit(); limit > 0 && d.rounds(threadID) >= limit {
+	// /goal 模式跳过上限判断，仍照常记轮次。
+	goal := d.goal != nil && d.goal(threadID)
+	if limit := d.roundLimit(); !goal && limit > 0 && d.rounds(threadID) >= limit {
 		st.suppressed = true
 		st.limitHit = limit
 		return false
@@ -1529,6 +1535,7 @@ func wireSwarmWithModes(ctx context.Context, mgr *swarm.Manager, backend *remote
 	}
 	// 带 replaces 的条目要先把被取代的 bee 停掉再派发新条目。
 	dispatcher.stopBee = mgr.StopBee
+	dispatcher.goal = mgr.LeadGoal
 
 	if mcpSrv != nil {
 		mcpSrv.SetSwarm(&mcp.SwarmHooks{
@@ -1587,6 +1594,11 @@ func wireSwarmWithModes(ctx context.Context, mgr *swarm.Manager, backend *remote
 		if !swarm.IsNotice(prompt) {
 			if !isBeeThread(threadID) {
 				mgr.BeginLeadRequest(threadID)
+				// /goal 只对本次请求生效；每条用户消息都重设，下一条不带 /goal 的消息恢复全部限制。
+				// 前缀剥离不依赖编排是否启用。
+				var isGoal bool
+				prompt, isGoal = stripGoalPrefix(prompt)
+				mgr.SetLeadGoal(threadID, isGoal)
 				// 新的用户请求开始：已失败或已停止的去重记录作废，仍在跑或排队的记录保留，
 				// 免得主代理换个措辞又把同一批工作派一遍。
 				dispatcher.beginRequest(threadID)
@@ -1806,6 +1818,20 @@ func beeLabel(mgr *swarm.Manager, leadThreadID, beeThreadID string) string {
 		}
 	}
 	return beeThreadID
+}
+
+// stripGoalPrefix 判断用户原文是否以 /goal 开头（整条等于 /goal，或 /goal 后接空白），
+// 是则去掉前缀返回剩余正文；剩余为空时改为继续当前任务的固定提示。
+func stripGoalPrefix(prompt string) (string, bool) {
+	trimmed := strings.TrimSpace(prompt)
+	rest, ok := strings.CutPrefix(trimmed, "/goal")
+	if !ok || (rest != "" && !unicode.IsSpace([]rune(rest)[0])) {
+		return prompt, false
+	}
+	if rest = strings.TrimSpace(rest); rest == "" {
+		rest = "Continue the current task until it is fully done."
+	}
+	return rest, true
 }
 
 // prefaceDecorator 把协调员 preface 前置到 decorate 的结果之上：

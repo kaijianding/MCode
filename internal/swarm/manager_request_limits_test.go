@@ -3,6 +3,7 @@ package swarm
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -166,5 +167,115 @@ func TestFormatBudgetDuration(t *testing.T) {
 		if got := formatBudgetDuration(d); got != want {
 			t.Fatalf("formatBudgetDuration(%s)=%q，期望 %q", d, got, want)
 		}
+	}
+}
+
+// goal 模式：本次请求忽略轮次、总时长与 bee 数量上限，Tick 不停止 bee；下一次请求重设后限制恢复。
+func TestGoalModeLiftsRequestLimits(t *testing.T) {
+	t.Parallel()
+	runner, dir := initTestRepo(t)
+	ctx := context.Background()
+	clock := newTestClock()
+
+	mgr := NewManager(Options{
+		Git:         runner,
+		Driver:      newFakeDriver(),
+		WorktreeDir: t.TempDir(),
+		Now:         clock.Now,
+		StopSession: func(ctx context.Context, threadID string) error { return nil },
+	})
+	mgr.SetSettingsFunc(func() Settings {
+		return Settings{Enabled: true, AutoDelegate: true, MaxRounds: 1, RequestTimeoutMinutes: 5}
+	})
+
+	leadID := "lead-goal-mode"
+	// 开始一次请求并把三项上限都用满：1 轮、bee 数达 DefaultBeeBudget、已过 6 分钟（小于 bee 无输出卡死阈值，只触发请求总时长）。
+	saturate := func() Bee {
+		mgr.BeginLeadRequest(leadID)
+		bees, err := mgr.Dispatch(ctx, DispatchRequest{
+			LeadThreadID: leadID,
+			ProjectID:    "proj-1",
+			LeadWorkDir:  dir,
+			Bees:         []BeeSpec{{Name: "Aspen", Task: "task", Prompt: "prompt"}},
+		})
+		if err != nil || len(bees) != 1 {
+			t.Fatalf("Dispatch 失败: bees=%d err=%v", len(bees), err)
+		}
+		mgr.NoteDelegationRound(leadID)
+		mgr.mu.Lock()
+		lead := mgr.leads[leadID]
+		for i := 0; i < DefaultBeeBudget; i++ {
+			lead.bees = append(lead.bees, Bee{
+				ThreadID:  fmt.Sprintf("fabricated-%d-%d", clock.Now().UnixNano(), i),
+				Index:     100 + i,
+				Status:    StatusFailed,
+				StartedAt: clock.Now(),
+			})
+		}
+		mgr.mu.Unlock()
+		clock.Advance(6 * time.Minute)
+		return bees[0]
+	}
+
+	bee := saturate()
+	if mgr.LeadGoal(leadID) {
+		t.Fatal("默认不应处于 goal 模式")
+	}
+	if mgr.roundLimitError(leadID, false) == nil || !mgr.requestTimedOut(leadID) || !mgr.beeBudgetReached(leadID) {
+		t.Fatal("非 goal 时三项上限都应已触达")
+	}
+
+	mgr.SetLeadGoal(leadID, true)
+	if !mgr.LeadGoal(leadID) {
+		t.Fatal("SetLeadGoal(true) 后 LeadGoal 应为 true")
+	}
+	if err := mgr.roundLimitError(leadID, false); err != nil {
+		t.Fatalf("goal 下不应有轮次上限，实际 %v", err)
+	}
+	if mgr.requestTimedOut(leadID) {
+		t.Fatal("goal 下不应判定请求超时")
+	}
+	if mgr.beeBudgetReached(leadID) {
+		t.Fatal("goal 下不应触达 bee 预算")
+	}
+	mgr.Tick(ctx)
+	if h := beeByThread(t, mgr, leadID, bee.ThreadID); h.Status != StatusRunning {
+		t.Fatalf("goal 下看门狗不应停止 bee，实际 %s: %s / %s", h.Status, h.Summary, h.MergeError)
+	}
+	if limits := mgr.RequestLimits(leadID, 1); !limits.Goal {
+		t.Fatal("RequestLimits 应带出 Goal")
+	}
+
+	// 下一条不带 /goal 的消息：BeginLeadRequest 后 SetLeadGoal(false)，限制恢复。
+	if mgr.requestTimedOut("lead-goal-missing") {
+		t.Fatal("未知 lead 不应超时")
+	}
+	mgr.SetLeadGoal("lead-goal-new", true)
+	if !mgr.LeadGoal("lead-goal-new") {
+		t.Fatal("SetLeadGoal 应在 lead 不存在时创建")
+	}
+	mgr.SetLeadGoal(leadID, false)
+	bee = saturate()
+	if mgr.roundLimitError(leadID, false) == nil || !mgr.requestTimedOut(leadID) || !mgr.beeBudgetReached(leadID) {
+		t.Fatal("恢复非 goal 后三项上限都应重新生效")
+	}
+	if limits := mgr.RequestLimits(leadID, 1); limits.Goal {
+		t.Fatal("非 goal 时 RequestLimits.Goal 应为 false")
+	}
+	mgr.Tick(ctx)
+	if h := beeByThread(t, mgr, leadID, bee.ThreadID); h.Status != StatusFailed {
+		t.Fatalf("非 goal 超时后看门狗应停止 bee，实际 %s", h.Status)
+	}
+}
+
+// goal 模式的提示词不再提 bee 总数与时间预算。
+func TestGoalModeLimitsPrompt(t *testing.T) {
+	t.Parallel()
+	got := LimitsPromptSection(RequestLimits{Goal: true, MaxConcurrent: 4, Timeout: time.Hour})
+	if !strings.Contains(got, "Goal mode") || strings.Contains(got, "time budget") {
+		t.Fatalf("goal 提示应含 Goal mode 且不含 time budget，实际: %s", got)
+	}
+	if normal := LimitsPromptSection(RequestLimits{MaxConcurrent: 4, Timeout: time.Hour}); !strings.Contains(normal, "time budget") {
+		t.Fatalf("普通提示应含 time budget，实际: %s", normal)
 	}
 }

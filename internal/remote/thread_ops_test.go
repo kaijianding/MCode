@@ -709,8 +709,8 @@ func TestThreadOps_CommandsAssembly(t *testing.T) {
 	}
 
 	// 2) claude provider 下内置命令包含 mode, plan, compact 等（来自 builtinSlashCatalog），且排在最前
-	if len(res.Commands) < 9 {
-		t.Fatalf("expected at least 9 builtin commands, got %d", len(res.Commands))
+	if len(res.Commands) < 10 {
+		t.Fatalf("expected at least 10 builtin commands, got %d", len(res.Commands))
 	}
 	if res.Commands[0].Name != "mode" || !res.Commands[0].IsBuiltIn {
 		t.Fatalf("first command must be builtin mode, got: %+v", res.Commands[0])
@@ -718,8 +718,11 @@ func TestThreadOps_CommandsAssembly(t *testing.T) {
 	if res.Commands[1].Name != "plan" || !res.Commands[1].IsBuiltIn {
 		t.Fatalf("second command must be builtin plan, got: %+v", res.Commands[1])
 	}
-	if res.Commands[2].Name != "compact" || !res.Commands[2].IsBuiltIn {
-		t.Fatalf("third command must be builtin compact, got: %+v", res.Commands[2])
+	if res.Commands[2].Name != "goal" || !res.Commands[2].IsBuiltIn {
+		t.Fatalf("third command must be builtin goal, got: %+v", res.Commands[2])
+	}
+	if res.Commands[3].Name != "compact" || !res.Commands[3].IsBuiltIn {
+		t.Fatalf("fourth command must be builtin compact, got: %+v", res.Commands[3])
 	}
 
 	// 3) codex 的 skill 被过滤掉，只保留 claude 的 alpha-skill 与 beta-skill
@@ -744,7 +747,7 @@ func TestThreadOps_CommandsAssembly(t *testing.T) {
 
 	// 4) 命令顺序：内置命令 -> Provider 专有命令 -> 技能（按名称排序）
 	expectedNames := []string{
-		"mode", "plan", "compact", "forward", "clear", "model", "effort", "fast", "pair", "export",
+		"mode", "plan", "goal", "compact", "forward", "clear", "model", "effort", "fast", "pair", "export",
 		"review", "pr_comments", "bug", "init", "doctor",
 		"alpha-skill", "beta-skill",
 	}
@@ -771,7 +774,7 @@ func TestThreadOps_CommandsAssembly(t *testing.T) {
 	if resErr.Error == nil || *resErr.Error != "命令列表加载失败，已显示内置命令" {
 		t.Fatalf("expected error message '命令列表加载失败，已显示内置命令', got: %v", resErr.Error)
 	}
-	if len(resErr.Commands) != 15 || resErr.Commands[0].Name != "mode" || resErr.Commands[1].Name != "plan" {
+	if len(resErr.Commands) != 16 || resErr.Commands[0].Name != "mode" || resErr.Commands[1].Name != "plan" {
 		t.Fatalf("expected base commands returned when scanSkills fails, got: %+v", resErr.Commands)
 	}
 }

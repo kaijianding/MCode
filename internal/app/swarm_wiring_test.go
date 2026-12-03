@@ -2175,3 +2175,118 @@ func TestSwarmLeadCheckInjectedIntoPolicy(t *testing.T) {
 		t.Fatalf("注入的策略不应保留 full checks:\n%s", captured)
 	}
 }
+
+// TestGoalModePromptDecorator 验证 /goal 前缀被剥离、本次请求进入 goal 模式，下一条普通消息恢复限制。
+func TestGoalModePromptDecorator(t *testing.T) {
+	ctx := context.Background()
+	dir := swarmRepo(t)
+	hub := remote.NewStreamHub(remote.StreamHubOptions{})
+	defer hub.Close()
+	b := remote.NewMemoryBackend(hub)
+	defer b.Close()
+
+	h := newPromptCaptureHarness()
+	b.SetHarness(h, dir, harness.ModeFullAccess)
+	b.AddProject(wire.ProjectSummary{ID: "p", Name: "P", Path: dir})
+	b.AddThread(wire.ThreadSummary{ID: "lead-goal", ProjectID: "p", Provider: "prompt-capture"}, nil)
+
+	mgr := swarm.NewManager(swarm.Options{
+		Git:          git.NewRunner("", 4),
+		Driver:       b,
+		WorktreeDir:  t.TempDir(),
+		PollInterval: testSwarmPollInterval,
+	})
+	mgr.SetSettingsFunc(func() swarm.Settings {
+		return swarm.Settings{Enabled: true, DefaultTier: "edit", Tiers: []swarm.Tier{{ID: "edit", Description: "常规编辑"}}}
+	})
+	mgr.SetEnabled("lead-goal", true)
+	wireSwarm(ctx, mgr, b, false)
+
+	capture := func(text string) string {
+		t.Helper()
+		sendSwarmMessage(t, ctx, b, "lead-goal", text)
+		select {
+		case got := <-h.prompts:
+			return got
+		case <-time.After(5 * time.Second):
+			t.Fatalf("等待捕获 prompt 超时: %s", text)
+			return ""
+		}
+	}
+
+	got := capture("/goal 修复 X")
+	if !strings.Contains(got, "修复 X") || strings.Contains(got, "/goal") {
+		t.Fatalf("下游 prompt 应含正文且不含 /goal:\n%s", got)
+	}
+	if !mgr.LeadGoal("lead-goal") || !strings.Contains(got, "Goal mode") {
+		t.Fatalf("/goal 请求应进入 goal 模式并带 Goal mode 提示:\n%s", got)
+	}
+
+	got = capture("普通消息")
+	if mgr.LeadGoal("lead-goal") || strings.Contains(got, "Goal mode") {
+		t.Fatalf("下一条普通消息应恢复限制:\n%s", got)
+	}
+
+	got = capture("/goal")
+	if !mgr.LeadGoal("lead-goal") || !strings.Contains(got, "Continue the current task until it is fully done.") {
+		t.Fatalf("单独 /goal 应改为继续任务提示:\n%s", got)
+	}
+}
+
+// TestGoalModeStripGoalPrefix 验证 /goal 的判定边界：仅整条等于 /goal 或其后接空白才算。
+func TestGoalModeStripGoalPrefix(t *testing.T) {
+	cases := []struct {
+		in   string
+		want string
+		goal bool
+	}{
+		{"/goal 修复 X", "修复 X", true},
+		{"  /goal\n多行\n正文 ", "多行\n正文", true},
+		{"/goal", "Continue the current task until it is fully done.", true},
+		{"/goalpost 别的命令", "/goalpost 别的命令", false},
+		{"请 /goal 修复", "请 /goal 修复", false},
+		{"普通消息", "普通消息", false},
+	}
+	for _, c := range cases {
+		got, goal := stripGoalPrefix(c.in)
+		if got != c.want || goal != c.goal {
+			t.Errorf("stripGoalPrefix(%q) = %q, %v，期望 %q, %v", c.in, got, goal, c.want, c.goal)
+		}
+	}
+}
+
+// TestGoalModeBeginRoundIgnoresLimit 验证 goal 模式下 beginRoundLocked 超过轮次上限仍放行并照常记轮次。
+func TestGoalModeBeginRoundIgnoresLimit(t *testing.T) {
+	testenv.TempHome(t)
+
+	var (
+		rounds = swarm.MaxDelegationRounds
+		goal   bool
+	)
+	d := newSwarmStreamDispatcher(context.Background(),
+		nil,
+		func(string) int { return rounds },
+		func(string) int { rounds++; return rounds },
+		func(string) (string, bool) { return t.TempDir(), true },
+		func(string, string) error { return nil },
+		nil,
+	)
+	d.goal = func(string) bool { return goal }
+
+	st := &swarmStreamState{}
+	d.mu.Lock()
+	ok := d.beginRoundLocked(st, "lead")
+	d.mu.Unlock()
+	if ok || !st.suppressed {
+		t.Fatalf("非 goal 达到上限应被抑制: ok=%v suppressed=%v", ok, st.suppressed)
+	}
+
+	goal = true
+	st = &swarmStreamState{}
+	d.mu.Lock()
+	ok = d.beginRoundLocked(st, "lead")
+	d.mu.Unlock()
+	if !ok || st.suppressed || !st.counted || rounds != swarm.MaxDelegationRounds+1 {
+		t.Fatalf("goal 下应放行并记轮次: ok=%v suppressed=%v counted=%v rounds=%d", ok, st.suppressed, st.counted, rounds)
+	}
+}

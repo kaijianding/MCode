@@ -228,6 +228,9 @@ func formatLimitDuration(d time.Duration) string {
 
 // LimitsPromptSection 生成向主代理说明本次请求编排上限的英文提示段落。
 func LimitsPromptSection(l RequestLimits) string {
+	if l.Goal {
+		return fmt.Sprintf(`[Swarm limits] Goal mode: this request has no cap on rounds, bees started or total time. Up to %d bees run concurrently, at most %d entries per block. Keep dispatching until the user's task is fully done and verified; do not stop to report while work remains.`, l.MaxConcurrent, l.MaxConcurrent)
+	}
 	rounds := fmt.Sprintf("%d of %d rounds used so far", l.RoundsUsed, l.MaxRounds)
 	if l.MaxRounds <= 0 {
 		rounds = fmt.Sprintf("%d rounds used so far, no cap on rounds", l.RoundsUsed)

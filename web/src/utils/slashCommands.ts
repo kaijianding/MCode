@@ -11,7 +11,7 @@ const artifactLabels: Record<string, string> = {
 const localSlashCommands = new Set(['mode', 'model', 'effort', 'fast', 'pair', 'export', 'clear', 'copy', 'forward']);
 const slashHints: Record<string, string> = {
   model: '打开模型选择', effort: 'low | medium | high', export: '导出为 Markdown/JSON',
-  copy: '复制会话 Markdown', plan: '<任务描述>', compact: '[保留重点]',
+  copy: '复制会话 Markdown', plan: '<任务描述>', goal: '<任务描述>', compact: '[保留重点]',
   forward: '转发到新会话', [OPEN_ARTIFACT]: '<类型> <制作内容>'
 };
 

@@ -324,6 +324,8 @@ type RequestLimits struct {
 	// Timeout 是本次请求的总时长预算，Elapsed 是从用户最新消息起算的已用时长。
 	Timeout time.Duration
 	Elapsed time.Duration
+	// Goal 为 true 表示本次请求处于 /goal 模式：不限轮次、bee 总数与总时长。
+	Goal bool
 }
 
 const (

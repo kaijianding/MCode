@@ -396,6 +396,7 @@ type slashCatalogEntry struct {
 var builtinSlashCatalog = []slashCatalogEntry{
 	{Name: "mode", Detail: "Toggle plan mode", Providers: nil},
 	{Name: "plan", Detail: "Turn plan mode on or off", Providers: nil},
+	{Name: "goal", Detail: "Run orchestration to the end without round or time caps", Providers: nil},
 	{Name: "compact", Detail: "Summarize the conversation to free up context", Providers: []string{"claude", "codex"}},
 	{Name: "forward", Detail: "Forward conversation to a new thread", Providers: nil},
 	{Name: "clear", Detail: "Clear conversation history", Providers: nil},

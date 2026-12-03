@@ -89,6 +89,8 @@ type leadState struct {
 	delegationRounds int
 	// requestStartedAt 记录本次用户请求的起始时间；零值表示尚未标记请求开始。
 	requestStartedAt time.Time
+	// goal 表示本次用户请求处于 /goal 模式：忽略轮次、总时长与 bee 数量上限；只存内存，下一次 BeginLeadRequest 后由调用方重设。
+	goal bool
 	// describedCommit 记录最近一次由 FinalizeRequestCommit 重写过说明的提交哈希，只存内存。
 	describedCommit string
 	// lastLeadTurnAt 只在内存中记录 lead 最近一次回合开始或结束的时间，不影响请求预算。
@@ -540,7 +542,7 @@ func formatBudgetDuration(d time.Duration) string {
 func (m *Manager) requestTimedOut(leadThreadID string) bool {
 	m.mu.Lock()
 	lead, ok := m.leads[leadThreadID]
-	if !ok || lead.requestStartedAt.IsZero() {
+	if !ok || lead.goal || lead.requestStartedAt.IsZero() {
 		m.mu.Unlock()
 		return false
 	}
@@ -1124,6 +1126,29 @@ func (m *Manager) BeginLeadRequest(leadThreadID string) {
 	m.mu.Unlock()
 
 	m.notifyChange(leadThreadID)
+}
+
+// SetLeadGoal 设置该 Lead 本次请求是否处于 /goal 模式；应在 BeginLeadRequest 之后调用，Lead 不存在时按 BeginLeadRequest 的方式创建。
+func (m *Manager) SetLeadGoal(leadThreadID string, goal bool) {
+	m.mu.Lock()
+	lead, ok := m.leads[leadThreadID]
+	if !ok {
+		lead = &leadState{
+			leadThreadID: leadThreadID,
+			bees:         []Bee{},
+		}
+		m.leads[leadThreadID] = lead
+	}
+	lead.goal = goal
+	m.mu.Unlock()
+}
+
+// LeadGoal 返回该 Lead 本次请求是否处于 /goal 模式。
+func (m *Manager) LeadGoal(leadThreadID string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	lead, ok := m.leads[leadThreadID]
+	return ok && lead.goal
 }
 
 const requestTrailerPrefix = "Mcode-Request:"
@@ -2198,7 +2223,7 @@ func (m *Manager) beeBudgetReached(leadThreadID string) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	lead, ok := m.leads[leadThreadID]
-	if !ok {
+	if !ok || lead.goal {
 		return false
 	}
 	return m.beeBudgetUsageLocked(lead) >= DefaultBeeBudget
@@ -2238,6 +2263,7 @@ func (m *Manager) RequestLimits(leadThreadID string, maxRounds int) RequestLimit
 	if !ok {
 		return limits
 	}
+	limits.Goal = lead.goal
 	limits.RoundsUsed = lead.delegationRounds
 	limits.BeesStarted = m.beeBudgetUsageLocked(lead)
 	if !lead.requestStartedAt.IsZero() {
@@ -2257,6 +2283,10 @@ func (m *Manager) roundLimitError(leadThreadID string, counted bool) error {
 	m.mu.Lock()
 	rounds := 0
 	if lead, ok := m.leads[leadThreadID]; ok {
+		if lead.goal {
+			m.mu.Unlock()
+			return nil
+		}
 		rounds = lead.delegationRounds
 	}
 	m.mu.Unlock()
@@ -2580,7 +2610,8 @@ func (m *Manager) Tick(ctx context.Context) {
 	now := m.now()
 	m.mu.Lock()
 	for leadID, lead := range m.leads {
-		if lead.requestStartedAt.IsZero() || now.Sub(lead.requestStartedAt) < requestTimeout {
+		// goal 模式不受总时长预算限制，不停止其 bee。
+		if lead.goal || lead.requestStartedAt.IsZero() || now.Sub(lead.requestStartedAt) < requestTimeout {
 			if m.opts.OnReport != nil && !lead.dispatching && !lead.stoppedByUser && !lead.lastLeadTurnAt.IsZero() && now.Sub(lead.lastLeadTurnAt) >= leadCacheKeepaliveAfter {
 				for _, bee := range lead.bees {
 					if bee.Status == StatusRunning {

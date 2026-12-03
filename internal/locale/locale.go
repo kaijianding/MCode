@@ -110,6 +110,9 @@ func mustMerge(fsys fs.FS) map[string]fstest.MapFS {
 // 键不存在时返回键名本身。
 func T(key string, kv ...any) string { return format(catalog, i18n.Locale(), key, kv) }
 
+// SetLocaleFunc 替换当前语言的解析函数，供不得依赖 mygo 的包（如 internal/remote 的测试）固定语言。
+func SetLocaleFunc(fn func() string) { i18n.SetLocaleFunc(fn) }
+
 // Lang 是固定语言的取文案入口。
 type Lang struct{ tag string }
 
