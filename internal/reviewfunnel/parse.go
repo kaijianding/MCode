@@ -39,7 +39,7 @@ type reviewEntry struct {
 func ParseBatch(text string, ids []int) (map[int]Decision, []int, error) {
 	entries, found := decodeBatchEntries(text)
 	if !found {
-		return nil, nil, errors.New("reviewfunnel: 没有找到包含 reviews 数组的 JSON 对象")
+		return nil, nil, errors.New("reviewfunnel: no JSON object with a reviews array was found")
 	}
 
 	wanted := make(map[int]struct{}, len(ids))

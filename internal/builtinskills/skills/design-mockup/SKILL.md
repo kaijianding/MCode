@@ -1,31 +1,31 @@
 ---
 name: design-mockup
-description: 做 UI 设计或界面方案时使用：产出可交互、高还原的 HTML 设计稿，复用项目真实的设计 token，不画 ASCII 线稿；架构图用 mermaid 代码块。
+description: Use when designing UI or interface mockups; produce interactive, high-fidelity HTML mockups reusing the project's real design tokens, without ASCII wireframes; use mermaid code blocks for architecture diagrams.
 ---
 
-# 高还原设计稿
+# High-Fidelity Design Mockups
 
-1. 能定下来的不问；看图才好选的在同一个设计稿里并排画出 A、B、C 几版并标出推荐，调用 `preview_open` 打开后在回复里列出待定点和推荐，结束本轮，不用提问工具；只有画不出来、必须先问才能开工的事才在出稿前用提问工具问，给 2 到 4 个选项，推荐项放第一个并标「（推荐）」。
-2. 并排画的每个待定问题放进一个带 `data-mc-choice="大白话问题"` 的容器；容器里每一版方案的外层元素带 `data-mc-option="A"`（B、C 依次）；推荐的那版另加 `data-mc-recommended`。预览会在每版右上角放选择按钮、默认选中推荐项，定稿时把各题所选的版本发回来；设计稿里不要自己画「选这版」按钮，也不要嵌套 `data-mc-choice`：
+1. Do not ask about decisions you can make yourself. For choices that are easier to evaluate visually, render options A, B, and C side by side in the same mockup and mark the recommended option, call `preview_open`, list the open decisions and your recommendation in your reply, and end the turn without using the question tool. Only use the question tool before drafting when you cannot draw without an answer first; give 2 to 4 options, put the recommended option first, and label it "(Recommended)".
+2. Wrap each open decision rendered side by side in a container with `data-mc-choice="Plain-language question"`; give each option's outer element `data-mc-option="A"` (`B`, `C`, and so on); add `data-mc-recommended` to the recommended option. The preview adds a select button in the top-right corner of each option, pre-selects the recommended option, and sends back the chosen version for each question when finalized; do not draw your own "Choose this" buttons inside the mockup, and do not nest `data-mc-choice`:
    ```html
-   <div data-mc-choice="标题怎么显示？">
+   <div data-mc-choice="How should the title appear?">
      <div data-mc-option="A" data-mc-recommended>...</div>
      <div data-mc-option="B">...</div>
    </div>
    ```
-3. 问题和选项用大白话写，没有设计和开发背景的人一读就懂：
-   - 问题写成用户自己会问的一句话，例如「列表每一项显示几行字？」，不写「信息层级」「交互范式」这类术语。
-   - 选项标签写用户能看到的结果，例如「只显示标题」，不写做法或术语名。
-   - 选项说明只写一句：选了以后界面上会有什么不同。
-   - 术语、英文缩写、组件名不进问题和选项；实在躲不开时，在后面用括号说明它在界面上长什么样。
-   - 一个问题只问一件事，一句不超过 30 字。
-4. 不画 ASCII 线稿。UI 方案写成 HTML 文件，放在 `.mcode/design/<主题>.html`（该目录不进 git），一个方案一个文件；同一方案的多个状态或视口并排放在同一个文件里。
-5. 先找项目真实的设计 token：CSS 变量文件、Tailwind 配置、主题文件或组件库样式。能引用就用相对路径 `<link>` 引用，只能抄值时照原值抄，不自造颜色、字号、间距、圆角。项目没有 token 时，在文件顶部用 CSS 变量集中定义一套：
-   - 把需求译成英文关键词（产品类型加 2 到 4 个特征词）调用 `design_system` 工具，把返回的 CSS 变量放在文件顶部，风格、字体和要避免的做法照着做。
-   - 工具不可用时，用 `grep` 在 `references/design-data/` 下按产品类型精确取行（先查 products.csv，再按产品类型名查 colors.csv 与 ui-reasoning.csv），不整表读取。
-   - 字体只写字体名，后面必须跟系统字体兜底（如 `system-ui, -apple-system, sans-serif`），不用 `@import`、不加远程字体链接。
-   - 项目已有设计 token 时不用这些数据，只用项目的 token。
-6. 交互用原生 JS 写在同文件的 `<script>` 里（展开收起、选中、悬停、状态切换）。不引用外链 CDN、远程字体，不发网络请求，预览的 CSP 会拦截；图标用内联 SVG。
-7. 打开预览前，按同目录 `references/ux-checklist.md` 逐条自查设计稿，不符合的先改；清单与本技能其他规则冲突时以本技能为准。
-8. 写完或改完调用 mcode 的 `preview_open` 工具打开设计稿（改稿后再次调用 `preview_open` 打开同一文件，预览会刷新）；工具不可用时在回复里用反引号给出文件路径，用户点击即可预览。用户可用标注圈选元素回传修改意见。
-9. 架构图、流程图、状态机用 ```mermaid 代码块，不画 ASCII 框图。
+3. Write questions and options in plain language so anyone without a design or engineering background understands them at a glance:
+   - Write each question as something the user would ask, such as "How many lines should each list item show?", not terms like "information hierarchy" or "interaction paradigm".
+   - Write option labels as the visible outcome, such as "Title only", not implementation approaches or jargon.
+   - Write each option description in one sentence stating what changes in the UI if chosen.
+   - Keep jargon, acronyms, and component names out of questions and options; when unavoidable, explain in parentheses what it looks like on screen.
+   - Ask one thing per question, in one short sentence (under 30 characters / 15 words).
+4. Do not draw ASCII wireframes. Write UI mockups as HTML files under `.mcode/design/<topic>.html` (this directory is untracked by git), one file per proposal; place multiple states or viewports of the same proposal side by side in the same file.
+5. Look for the project's real design tokens first: CSS variable files, Tailwind config, theme files, or component library styles. Link them with a relative `<link>` when possible, or copy exact values verbatim when linking is not possible; never invent colors, font sizes, spacing, or radii. When the project has no tokens, define a centralized set of CSS variables at the top of the file:
+   - Translate the requirement into English keywords (product type plus 2 to 4 characteristic words), call the `design_system` tool, place the returned CSS variables at the top of the file, and follow the style, fonts, and practices to avoid.
+   - When the tool is unavailable, use `grep` under `references/design-data/` by exact product type (check `products.csv` first, then `colors.csv` and `ui-reasoning.csv` by product type name); do not read entire tables.
+   - Specify font names followed by system fallbacks (such as `system-ui, -apple-system, sans-serif`); do not use `@import` or remote font links.
+   - When the project already has design tokens, ignore these fallback datasets and use only the project's tokens.
+6. Write interactions in vanilla JS inside a `<script>` tag in the same file (expand/collapse, selection, hover, state switching). Do not reference external CDNs or remote fonts, and do not make network requests (the preview CSP blocks them); use inline SVGs for icons.
+7. Before opening the preview, self-check the mockup item by item against `references/ux-checklist.md` in the same directory and fix any issues first; if the checklist conflicts with other rules in this skill, this skill takes precedence.
+8. After writing or updating the file, call mcode's `preview_open` tool to open the mockup (calling `preview_open` on the same file after an edit refreshes the preview). When the tool is unavailable, include the file path in backticks in your reply so the user can click to preview it. The user can circle elements with annotations to send back revision feedback.
+9. Use ```mermaid code blocks for architecture diagrams, flowcharts, and state machines; do not draw ASCII box diagrams.

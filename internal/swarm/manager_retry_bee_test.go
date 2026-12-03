@@ -250,7 +250,7 @@ func TestManager_RetryBee_FallsBackWhenWorktreeGone(t *testing.T) {
 	if newBee.TargetWorkDir != dir {
 		t.Fatalf("新 bee 仍应以原工作区为目标目录，实际 %q", newBee.TargetWorkDir)
 	}
-	if !strings.Contains(newBee.Prompt, "工作副本已经不存在") || !strings.Contains(newBee.Prompt, "原始 brief") {
+	if !strings.Contains(newBee.Prompt, "its working copy no longer exists") || !strings.Contains(newBee.Prompt, "原始 brief") {
 		t.Fatalf("半成品丢失时提示应说明并从原 brief 重做：%q", newBee.Prompt)
 	}
 	if st := mgr.State(leadID); len(st.Bees) != 1 || st.Bees[0].ThreadID != newBee.ThreadID {

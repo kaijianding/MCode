@@ -43,7 +43,7 @@ const threadMessageKindHostEvent = "host_event"
 
 // unsolicitedTurnText 是接住常驻进程自发输出那一轮的开轮文本：它只用于开轮记录与时间线，
 // 不会写进 Provider（该轮不发用户帧），带编排通知前缀以便客户端与日志里看出这是事件而非用户输入。
-const unsolicitedTurnText = swarm.NoticePrefix + "后台任务已结束，模型继续处理。"
+const unsolicitedTurnText = swarm.NoticePrefix + "Background task finished; the model continues."
 
 // contextCompactedKind 是「上下文已压缩」边界消息的 Kind（取值与 internal/ui 侧一致）：
 // provider 压缩过上下文后落一条独立系统消息，时间线渲染成一行独立边界，不进回合折叠。

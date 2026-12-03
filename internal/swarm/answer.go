@@ -122,18 +122,18 @@ func BuildForwardQuestionMessage(beeName, beeThreadID, requestID string, qs []Fo
 func BuildAutoForwardQuestionMessage(beeName, beeThreadID, requestID string, waited time.Duration, qs []ForwardQuestion) string {
 	notice := ""
 	if waited > 0 {
-		notice = fmt.Sprintf("用户 %s内未回答，已自动转交给你；请尽量直接作答，确实需要用户决定时再使用 defer。\n",
+		notice = fmt.Sprintf("The user did not answer within %s, so the question was forwarded to you automatically. Answer directly if you can; use defer only when the user truly has to decide.\n",
 			formatForwardWaited(waited))
 	}
 	return buildForwardQuestionMessage(beeName, beeThreadID, requestID, qs, notice)
 }
 
-// formatForwardWaited 把等待时长写成「N 分钟」或「N 秒」。
+// formatForwardWaited 把等待时长写成 "N min" 或 "N s"。
 func formatForwardWaited(d time.Duration) string {
 	if d >= time.Minute {
-		return fmt.Sprintf("%d 分钟", int(d/time.Minute))
+		return fmt.Sprintf("%d min", int(d/time.Minute))
 	}
-	return fmt.Sprintf("%d 秒", int(d/time.Second))
+	return fmt.Sprintf("%d s", int(d/time.Second))
 }
 
 // buildForwardQuestionMessage 拼接转交消息，notice 非空时插在首行之后。
@@ -143,48 +143,48 @@ func buildForwardQuestionMessage(beeName, beeThreadID, requestID string, qs []Fo
 	if name == "" {
 		name = beeThreadID
 	}
-	b.WriteString(NoticePrefix + "子代理提问：子线程「" + name + "」需要你回答下面的问题\n")
+	b.WriteString(NoticePrefix + "Bee question: bee thread \"" + name + "\" needs you to answer the questions below\n")
 	if notice != "" {
 		b.WriteString(notice)
 	}
-	b.WriteString("子线程：" + beeThreadID + "\n")
-	b.WriteString("请求 ID：" + requestID + "\n")
+	b.WriteString("Bee thread: " + beeThreadID + "\n")
+	b.WriteString("Request ID: " + requestID + "\n")
 
 	for i, q := range qs {
-		fmt.Fprintf(&b, "\n题目 %d：%s\n", i+1, q.ID)
+		fmt.Fprintf(&b, "\nQuestion %d: %s\n", i+1, q.ID)
 		if h := strings.TrimSpace(q.Header); h != "" {
-			b.WriteString("标题：" + h + "\n")
+			b.WriteString("Header: " + h + "\n")
 		}
 		if p := strings.TrimSpace(q.Prompt); p != "" {
-			b.WriteString("问题：" + p + "\n")
+			b.WriteString("Prompt: " + p + "\n")
 		}
 		if len(q.Choices) > 0 {
-			b.WriteString("选项：" + strings.Join(q.Choices, " / ") + "\n")
+			b.WriteString("Choices: " + strings.Join(q.Choices, " / ") + "\n")
 		}
-		multi := "只能单选"
+		multi := "single choice only"
 		if q.AllowsMultiple {
-			multi = "可以多选"
+			multi = "multiple choices allowed"
 		}
-		other := "不能自填其他答案"
+		other := "no free-form answer"
 		if q.AllowsOther {
-			other = "可以自填其他答案"
+			other = "free-form answer allowed"
 		}
-		b.WriteString(multi + "，" + other + "\n")
+		b.WriteString(multi + ", " + other + "\n")
 	}
 
-	example := fmt.Sprintf(`{"bee":%s,"request":%s,"answers":{"题目ID":["选项文字"]}}`,
+	example := fmt.Sprintf(`{"bee":%s,"request":%s,"answers":{"questionID":["choice text"]}}`,
 		strconv.Quote(beeThreadID), strconv.Quote(requestID))
 	deferExample := fmt.Sprintf(`{"bee":%s,"request":%s,"defer":true}`,
 		strconv.Quote(beeThreadID), strconv.Quote(requestID))
 	skipExample := fmt.Sprintf(`{"bee":%s,"request":%s,"skip":true}`,
 		strconv.Quote(beeThreadID), strconv.Quote(requestID))
 
-	b.WriteString("\n把答案写成一个答案块放进你的回复里，系统会自动把答案提交给该子线程。" +
-		"答案块的开头一行是三个反引号紧跟 swarm-answer，内容是一段 JSON：\n\n")
+	b.WriteString("\nPut the answers in an answer block in your reply; the system submits them to that bee thread automatically. " +
+		"The block opens with a line of three backticks followed by swarm-answer, and its content is one JSON object:\n\n")
 	b.WriteString("```swarm-answer\n" + example + "\n```\n\n")
-	b.WriteString("示例里的题目 ID 和选项文字换成实际值：answers 的键是题目 ID，值是选中的选项文字；" +
-		"可以多选时给多个值，允许自填时直接写要提交的答案。\n")
-	b.WriteString("没有把握替用户决定时写 " + deferExample +
-		"，并在回复正文里说明需要用户回答的原因；想直接跳过这道提问时写 " + skipExample + "。\n")
+	b.WriteString("Replace the question ID and choice text in the example with real values: each key of answers is a question ID and each value is the selected choice text; " +
+		"give several values when multiple choices are allowed, and write the answer to submit directly when free-form answers are allowed.\n")
+	b.WriteString("If you are not sure enough to decide for the user, write " + deferExample +
+		" and explain in your reply why the user must answer; to skip this question, write " + skipExample + ".\n")
 	return b.String()
 }

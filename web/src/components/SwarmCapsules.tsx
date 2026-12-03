@@ -4,6 +4,7 @@ import { useMessages } from '../i18n/LanguageProvider';
 import { swarmMessages } from '../i18n/messages/swarm';
 import type { RemoteSwarmBee, RemoteSwarmState } from '../types/swarm';
 import { swarmReportHeadline, type SwarmEntryParsed, type SwarmReportSection } from '../utils/markdown';
+import { localizeSwarmReportBody } from '../utils/swarmReportBody';
 import { MarkdownView } from './MarkdownView';
 import { SwarmAvatar, pickByHash } from './swarmAvatar';
 
@@ -352,7 +353,7 @@ export const SwarmDispatchCapsules: React.FC<SwarmDispatchCapsulesProps> = ({
                   <div key={`${report.name}-${sectionIndex}`} className={sectionIndex > 0 ? 'mt-2' : ''}>
                     <p className="text-mc-caption font-medium text-[var(--foreground-muted)]">{reportLabel(report, t)}</p>
                     {report.body.trim() ? (
-                      <MarkdownView text={report.body} />
+                      <MarkdownView text={localizeSwarmReportBody(report.body, t)} />
                     ) : (
                       <p className="text-[var(--foreground-muted)]">{t.noReportContent}</p>
                     )}
@@ -441,7 +442,7 @@ export const SwarmReportCapsules: React.FC<SwarmReportCapsulesProps> = ({
             {isOpen && (
               <div className="mt-1.5 min-w-0 max-w-full overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--card)] p-3 text-mc-body text-[var(--foreground)]">
                 {report.body.trim() ? (
-                  <MarkdownView text={report.body} />
+                  <MarkdownView text={localizeSwarmReportBody(report.body, t)} />
                 ) : (
                   <p className="text-[var(--foreground-muted)]">{t.noReportContent}</p>
                 )}

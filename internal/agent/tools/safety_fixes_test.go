@@ -195,7 +195,7 @@ func TestReadDefaultSmallFile(t *testing.T) {
 func TestWebFetchRejectsMetadata(t *testing.T) {
 	for _, address := range []string{"169.254.169.254", "[fe80::1]", "[fd00:ec2::254]"} {
 		result, err := webFetch(context.Background(), Env{}, json.RawMessage(fmt.Sprintf(`{"url":"http://%s/"}`, address)))
-		if err != nil || !result.IsError || !strings.Contains(result.Text, "web_fetch 不允许访问链路本地或云元数据地址") {
+		if err != nil || !result.IsError || !strings.Contains(result.Text, "web_fetch does not allow access to link-local or cloud metadata addresses") {
 			t.Fatalf("%s: %+v %v", address, result, err)
 		}
 	}

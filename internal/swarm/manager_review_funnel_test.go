@@ -663,19 +663,19 @@ func TestBuildReportReviewFunnelLines(t *testing.T) {
 		ReviewConcerns: []string{"internal/a.go:12 缺少错误处理", "internal/b.go:7 未覆盖分支"},
 	}
 	report := BuildReport([]Bee{approved})
-	for _, want := range []string{"审查：L2 通过（约 3.2k tokens）", "审查疑点：internal/a.go:12 缺少错误处理", "审查疑点：internal/b.go:7 未覆盖分支"} {
+	for _, want := range []string{"Review: L2 approved (~3.2k tokens)", "Review concern: internal/a.go:12 缺少错误处理", "Review concern: internal/b.go:7 未覆盖分支"} {
 		if !strings.Contains(report, want) {
 			t.Fatalf("汇报缺少 %q:\n%s", want, report)
 		}
 	}
 
 	human := Bee{Name: "Birch", Task: "改代码", Status: StatusCompleted, ReviewState: ReviewApproved, ReviewLayer: "human"}
-	if got := BuildReport([]Bee{human}); !strings.Contains(got, "审查：人工批准") {
+	if got := BuildReport([]Bee{human}); !strings.Contains(got, "Review: human approved") {
 		t.Fatalf("人工审查结论缺失:\n%s", got)
 	}
 
 	off := Bee{Name: "Cove", Task: "改代码", Status: StatusCompleted}
-	if got := BuildReport([]Bee{off}); strings.Contains(got, "审查：") {
+	if got := BuildReport([]Bee{off}); strings.Contains(got, "Review:") {
 		t.Fatalf("off 档不应输出审查行:\n%s", got)
 	}
 }

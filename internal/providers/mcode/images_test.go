@@ -44,7 +44,7 @@ func TestAcceptsImages(t *testing.T) {
 			for _, message := range client.requests[0].Messages {
 				for _, part := range message.Content {
 					hasImage = hasImage || part.Type == "image"
-					hasNotice = hasNotice || strings.Contains(part.Text, "当前模型不支持图片，已忽略 1 张附图")
+					hasNotice = hasNotice || strings.Contains(part.Text, "The current model does not support images; 1 attached image(s) ignored.")
 				}
 			}
 			if hasImage != tc.wantImage || hasNotice == tc.wantImage {
@@ -97,7 +97,7 @@ func TestMcodeSkipsNonImageAttachments(t *testing.T) {
 					if part.Type == "image" {
 						t.Fatalf("不应发送图片 part：%#v", part)
 					}
-					if strings.Contains(part.Text, "当前模型不支持图片，已忽略") {
+					if strings.Contains(part.Text, "The current model does not support images;") {
 						t.Fatalf("不应追加忽略图片提示：%s", part.Text)
 					}
 				}

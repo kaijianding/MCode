@@ -57,11 +57,11 @@ const (
 
 // L1 自动通过时使用的固定短句，便于统计。
 const (
-	reasonL1PlanOnly   = "L1：仅计划文档"
-	reasonL1DocsOnly   = "L1：仅文档"
-	reasonL1TestsOnly  = "L1：仅测试"
-	reasonL1DocsTests  = "L1：文档与测试"
-	reasonL1SmallLines = "L1：小改动（+%d/-%d 行，无越界）"
+	reasonL1PlanOnly   = "L1: plan documents only"
+	reasonL1DocsOnly   = "L1: documents only"
+	reasonL1TestsOnly  = "L1: tests only"
+	reasonL1DocsTests  = "L1: documents and tests"
+	reasonL1SmallLines = "L1: small change (+%d/-%d lines, nothing out of scope)"
 )
 
 // DecideL1 对改动做零 token 风险分级。
@@ -80,8 +80,8 @@ func DecideL1(in L1Input) (Decision, bool) {
 	if len(in.Changes) == 0 {
 		return Decision{
 			Verdict:  VerdictEscalate,
-			Reason:   "L1：没有可审查的改动，交给 L2 复核",
-			Concerns: []string{"空改动：补丁没有列出任何文件"},
+			Reason:   "L1: no change to review; handed to L2",
+			Concerns: []string{"Empty change: the patch lists no file"},
 		}, false
 	}
 
@@ -123,10 +123,10 @@ func DecideL1(in L1Input) (Decision, bool) {
 	softConcerns := scopeConcerns(in.Scope, false)
 
 	if hasSensitive && !allPlan {
-		concerns := append(softConcerns, "敏感文件："+sensitiveFile+"，依赖、锁文件或 CI 配置必须由模型复核")
+		concerns := append(softConcerns, "Sensitive file: "+sensitiveFile+"; dependency, lock or CI files must be reviewed by a model")
 		return Decision{
 			Verdict:  VerdictEscalate,
-			Reason:   "L1：改动包含敏感文件，强制进入 L2 审查",
+			Reason:   "L1: the change touches a sensitive file; L2 review is forced",
 			Concerns: concerns,
 		}, false
 	}
@@ -169,19 +169,19 @@ func DecideL1(in L1Input) (Decision, bool) {
 	case in.MaxLines <= 0:
 		return Decision{
 			Verdict:  VerdictEscalate,
-			Reason:   "L1：按行数自动通过已关闭，交给 L2 审查",
+			Reason:   "L1: auto-approval by line count is off; handed to L2",
 			Concerns: concerns,
 		}, false
 	case !in.Scope.Known:
 		return Decision{
 			Verdict:  VerdictEscalate,
-			Reason:   "L1：brief 没有给出可核对的范围，交给 L2 审查",
+			Reason:   "L1: the brief gives no checkable scope; handed to L2",
 			Concerns: concerns,
 		}, false
 	case len(in.Scope.Hard) > 0:
 		return Decision{
 			Verdict:  VerdictEscalate,
-			Reason:   "L1：存在硬越界文件，交给 L2 审查",
+			Reason:   "L1: files are out of scope (hard); handed to L2",
 			Concerns: concerns,
 		}, false
 	}
@@ -189,7 +189,7 @@ func DecideL1(in L1Input) (Decision, bool) {
 	if in.Added+in.Deleted > in.MaxLines {
 		return Decision{
 			Verdict:  VerdictEscalate,
-			Reason:   fmt.Sprintf("L1：改动 %d 行超过阈值 %d 行，交给 L2 审查", in.Added+in.Deleted, in.MaxLines),
+			Reason:   fmt.Sprintf("L1: the change is %d lines, over the %d-line threshold; handed to L2", in.Added+in.Deleted, in.MaxLines),
 			Concerns: concerns,
 		}, false
 	}
@@ -206,13 +206,13 @@ func scopeConcerns(scope reviewcheck.Scope, includeHard bool) []string {
 	concerns := make([]string, 0, len(scope.Soft)+len(scope.Hard))
 	for _, p := range scope.Soft {
 		if p = strings.TrimSpace(p); p != "" {
-			concerns = append(concerns, "软越界："+p)
+			concerns = append(concerns, "Out of scope (soft): "+p)
 		}
 	}
 	if includeHard {
 		for _, p := range scope.Hard {
 			if p = strings.TrimSpace(p); p != "" {
-				concerns = append(concerns, "硬越界："+p)
+				concerns = append(concerns, "Out of scope (hard): "+p)
 			}
 		}
 	}

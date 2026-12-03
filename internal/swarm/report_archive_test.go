@@ -22,11 +22,11 @@ func TestTruncateReportSummaryNamesBeeIDArg(t *testing.T) {
 func TestBuildReport_ShortSummaryUnchanged(t *testing.T) {
 	t.Parallel()
 	bee := Bee{ThreadID: "bee-short", Name: "Ada", Task: "改文件", Status: StatusCompleted, Merged: true, Summary: "  改好了  "}
-	want := ReportPrefix + "Ada 已结束工作。\n\n\n" +
-		"## Ada：改文件 (已完成)\n" +
-		"- 合并结果：已合入\n" +
-		"- 改动文件：null\n- 冲突文件：null\n" +
-		"- 汇报总结：改好了"
+	want := ReportPrefix + "Ada finished.\n\n\n" +
+		"## Ada: 改文件 (completed)\n" +
+		"- Merge: merged\n" +
+		"- Changed files: null\n- Conflict files: null\n" +
+		"- Summary: 改好了"
 	if got := BuildReport([]Bee{bee}); got != want {
 		t.Fatalf("短汇报输出变了:\n got: %q\nwant: %q", got, want)
 	}
@@ -39,11 +39,11 @@ func TestBuildReport_LongSummaryTruncated(t *testing.T) {
 	bee := Bee{ThreadID: "bee-long", Name: "Ada", Task: "改文件", Status: StatusCompleted, Merged: true, Summary: full}
 	got := BuildReport([]Bee{bee})
 
-	idLine := ReportIDPrefix + "bee-long\n- 汇报总结："
-	if !strings.Contains(got, "- 改动文件：null\n- 冲突文件：null\n"+idLine) {
+	idLine := ReportIDPrefix + "bee-long\n- Summary:"
+	if !strings.Contains(got, "- Changed files: null\n- Conflict files: null\n"+idLine) {
 		t.Fatalf("ID 字段应排在其他字段之后、汇报总结之前:\n%s", got)
 	}
-	_, summary, _ := strings.Cut(got, "- 汇报总结：")
+	_, summary, _ := strings.Cut(got, "- Summary: ")
 	head, note, ok := strings.Cut(summary, "\n")
 	if !ok {
 		t.Fatalf("截断后应另起一行写提示:\n%s", summary)
@@ -51,7 +51,7 @@ func TestBuildReport_LongSummaryTruncated(t *testing.T) {
 	if head != strings.Repeat("长", ReportSummaryLimit) {
 		t.Fatalf("应只保留前 %d 个 rune, 实际 %d", ReportSummaryLimit, utf8.RuneCountInString(head))
 	}
-	wantNote := fmt.Sprintf("%s全文共 %d 字", ReportTruncatedPrefix, ReportSummaryLimit+500)
+	wantNote := fmt.Sprintf("%sthe full text is %d characters", ReportTruncatedPrefix, ReportSummaryLimit+500)
 	if !strings.HasPrefix(note, wantNote) || !strings.Contains(note, "swarm_report_get") {
 		t.Fatalf("截断提示不对: %q", note)
 	}

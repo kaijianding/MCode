@@ -429,7 +429,7 @@ func TestTick_SettledCheckoutWaitAndTimeout(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "bar.txt")); !os.IsNotExist(err) {
 		t.Fatalf("超时后不应写入主工作区: %v", err)
 	}
-	_, patchPath, found := strings.Cut(h2.MergeError, "补丁已保存到 ")
+	_, patchPath, found := strings.Cut(h2.MergeError, patchSavedMarker)
 	if !found || patchPath == "" {
 		t.Fatalf("超时后应保存补丁并写入路径: %q", h2.MergeError)
 	}
@@ -565,7 +565,7 @@ func TestTick_MergeConflictsWithCommittedUserEdits(t *testing.T) {
 	if newBee.ConflictHandbacks != 1 {
 		t.Fatalf("新 bee 的 ConflictHandbacks 应为 1，实际: %d", newBee.ConflictHandbacks)
 	}
-	if !strings.Contains(newBee.Prompt, "冲突标记") {
+	if !strings.Contains(newBee.Prompt, "conflict markers") {
 		t.Fatalf("新 bee 的 Prompt 应包含冲突解决引导，实际: %q", newBee.Prompt)
 	}
 
@@ -806,11 +806,11 @@ func TestBuildReport_SavedPatchRetryGuidance(t *testing.T) {
 	for _, want := range []string{
 		patchPath,
 		dirtyPatchPath,
-		"- 补丁改动文件：internal/swarm/manager.go、internal/ui/sidebar.go",
-		"- 补丁冲突或脏路径：internal/ui/sidebar.go",
-		"- 补丁冲突或脏路径：internal/swarm/manager.go、internal/ui/sidebar.go",
-		"请派一个默认档位的 bee 读取该补丁文件",
-		"每个补丁只重试一次",
+		"- Patch changed files: internal/swarm/manager.go, internal/ui/sidebar.go",
+		"- Patch conflicting or dirty paths: internal/ui/sidebar.go",
+		"- Patch conflicting or dirty paths: internal/swarm/manager.go, internal/ui/sidebar.go",
+		"dispatch one default-tier bee to read the patch file",
+		"retry each patch once",
 	} {
 		if !strings.Contains(report, want) {
 			t.Fatalf("补丁已保存时汇报应包含 %q:\n%s", want, report)
@@ -825,7 +825,7 @@ func TestBuildReport_SavedPatchRetryGuidance(t *testing.T) {
 		ChangedFiles: []string{"internal/swarm/swarm.go"},
 	}
 	mergedReport := BuildReport([]Bee{merged})
-	for _, bad := range []string{patchPath, "补丁未合入", "请派一个默认档位的 bee", "补丁已保存到"} {
+	for _, bad := range []string{patchPath, "Patch not merged", "dispatch one default-tier bee", "Patch saved to"} {
 		if strings.Contains(mergedReport, bad) {
 			t.Fatalf("已合入的 bee 汇报不应包含 %q:\n%s", bad, mergedReport)
 		}

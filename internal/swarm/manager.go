@@ -30,19 +30,27 @@ import (
 )
 
 // NoticePrefix 是 mcode 以 user 消息下发给主代理的系统通知前缀。
-const NoticePrefix = "[编排] "
+const NoticePrefix = "[Swarm] "
 
-// legacyNoticePrefix 是改名前的通知前缀，历史会话里仍可能出现，识别时需兼容；新生成的文本只用 NoticePrefix。
-const legacyNoticePrefix = "[Hydra]"
+// 以下是改名或改语言前的通知与汇报前缀，历史会话里仍可能出现，识别时需兼容；新生成的文本只用 NoticePrefix、ReportPrefix。
+const (
+	legacyCNNoticePrefix    = "[编排] "
+	legacyNoticePrefix      = "[Hydra]"
+	legacyCNReportPrefix    = legacyCNNoticePrefix + "子代理汇报："
+	legacyHydraReportPrefix = "[Hydra] 协作者汇报："
+)
 
 // ReportPrefix 是子代理汇报消息的统一前缀。
-const ReportPrefix = NoticePrefix + "子代理汇报："
+const ReportPrefix = NoticePrefix + "Bee report: "
 
 // BeePromptPrefix 是派发给子代理的首条任务消息前缀。
-const BeePromptPrefix = "你是子代理 "
+const BeePromptPrefix = "You are bee "
 
-// legacyBeePromptPrefix 是改名前的子代理任务前缀，历史会话里仍可能出现，识别时需兼容；新生成的文本只用 BeePromptPrefix。
-const legacyBeePromptPrefix = "你是 Hydra head"
+// legacyBeePromptPrefix、legacyCNBeePromptPrefix 是改名或改语言前的子代理任务前缀，历史会话里仍可能出现，识别时需兼容；新生成的文本只用 BeePromptPrefix。
+const (
+	legacyBeePromptPrefix   = "你是 Hydra head"
+	legacyCNBeePromptPrefix = "你是子代理 "
+)
 
 // defaultMaxBees 是 MaxBees 配置为 0（表示不限制）时实际采用的每 Lead 并发上限，
 // 不限制时也保留上限：即使不限制，一个块里二十条也不能同时起二十个 worktree 与 CLI。
@@ -58,21 +66,41 @@ const leadCacheKeepaliveAfter = 50 * time.Minute
 const emptyNudgeLimit = 3
 
 // uncommittedConflictPrefix 是未提交改动冲突时的错误与等待原因前缀。
+// 下面几条是发给子代理会话的固定续跑指令。
+const (
+	resumeAfterErrorPrompt = "The previous turn was interrupted by an error. First decide whether the task is already done: if it is done and the final report was already output, output the final report once more without re-checking or repeating work; if it is not done, continue from where it stopped and output the final report when you finish."
+	missingReportPrompt    = "The previous turn ended without a final report. If a command was rejected, continue with file-reading tools or grep and do not retry similar commands; if the task is not finished, keep working and output the final report when done."
+	restartResumePrompt    = "The previous turn was interrupted by an MCode restart. First decide whether the task is already done: if it is done and the final report was already output, output the final report once more without repeating work; if it is not done, continue from where it stopped and output the final report when you finish."
+	// restartOriginalTaskPrompt 后面直接接原始任务全文。
+	restartOriginalTaskPrompt = "\n\nIf you cannot see the previous turn's conversation, do the task from the start using the original task below.\n\nOriginal task:\n"
+)
+
+// conflictResolutionPrompt 生成让 bee 在自己副本里解决冲突标记的指令。
+func conflictResolutionPrompt(files, task string) string {
+	return fmt.Sprintf("Your previous changes conflict with the latest content of the main workspace. Conflicting files: %s. These files already contain <<<<<<<, =======, >>>>>>> conflict markers: the upper half is the main workspace's current content and the lower half is your change. Resolve the conflicts while keeping both sides' intent, remove every conflict marker, make no changes unrelated to the conflict, and report when done. Original task: %s", files, task)
+}
+
+// keepaliveNotice 是缓存保活时发给主代理的提示：要求它只回复固定短语后结束本轮。
+const keepaliveNotice = "Cache keepalive: the bees are still running and no action is needed. Reply only with \"Keep waiting\" and end this turn."
+
 const uncommittedConflictPrefix = "与未提交改动冲突："
 
 // IsNotice 判断文本是否为 mcode 下发的系统通知（含汇报），兼容旧前缀。
 func IsNotice(text string) bool {
-	return strings.HasPrefix(text, strings.TrimSpace(NoticePrefix)) || strings.HasPrefix(text, legacyNoticePrefix)
+	return strings.HasPrefix(text, strings.TrimSpace(NoticePrefix)) ||
+		strings.HasPrefix(text, strings.TrimSpace(legacyCNNoticePrefix)) ||
+		strings.HasPrefix(text, legacyNoticePrefix)
 }
 
 // IsBeePrompt 判断文本是否为派发给子代理的任务消息，兼容旧前缀。
 func IsBeePrompt(text string) bool {
-	return strings.HasPrefix(text, BeePromptPrefix) || strings.HasPrefix(text, legacyBeePromptPrefix)
+	return strings.HasPrefix(text, BeePromptPrefix) || strings.HasPrefix(text, legacyCNBeePromptPrefix) || strings.HasPrefix(text, legacyBeePromptPrefix)
 }
 
 // IsReport 判断文本是否为子代理汇报消息（BuildReport 的产出）。
 func IsReport(text string) bool {
-	return strings.HasPrefix(strings.TrimSpace(text), ReportPrefix)
+	text = strings.TrimSpace(text)
+	return strings.HasPrefix(text, ReportPrefix) || strings.HasPrefix(text, legacyCNReportPrefix) || strings.HasPrefix(text, legacyHydraReportPrefix)
 }
 
 type leadState struct {
@@ -535,6 +563,23 @@ func formatBudgetDuration(d time.Duration) string {
 		return fmt.Sprintf("%d 小时", hours)
 	default:
 		return fmt.Sprintf("%d 小时 %d 分钟", hours, rest)
+	}
+}
+
+// formatBudgetDurationEn 是 formatBudgetDuration 的英文版，用于发给模型的错误文本。
+func formatBudgetDurationEn(d time.Duration) string {
+	minutes := int(d.Round(time.Minute) / time.Minute)
+	if minutes < 1 {
+		minutes = 1
+	}
+	hours, rest := minutes/60, minutes%60
+	switch {
+	case hours == 0:
+		return fmt.Sprintf("%d min", rest)
+	case rest == 0:
+		return fmt.Sprintf("%d h", hours)
+	default:
+		return fmt.Sprintf("%d h %d min", hours, rest)
 	}
 }
 
@@ -2074,10 +2119,10 @@ func (m *Manager) planEntry(ctx context.Context, leadThreadID string, d Delegati
 					targetWorkDir = workDir
 				}
 			} else {
-				plan.notices = append(plan.notices, fmt.Sprintf("未找到项目 %q，子代理 %s 留在当前项目", d.Project, chosenName))
+				plan.notices = append(plan.notices, fmt.Sprintf("Project %q not found; bee %s stays in the current project", d.Project, chosenName))
 			}
 		} else {
-			plan.notices = append(plan.notices, fmt.Sprintf("未找到项目 %q，子代理 %s 留在当前项目", d.Project, chosenName))
+			plan.notices = append(plan.notices, fmt.Sprintf("Project %q not found; bee %s stays in the current project", d.Project, chosenName))
 		}
 	}
 
@@ -2089,7 +2134,7 @@ func (m *Manager) planEntry(ctx context.Context, leadThreadID string, d Delegati
 	// 解析配对与 Profile：Provider/Model/Effort/Profile 由 ResolveBeeConfig 逐层覆盖得出。
 	profiles, err := LoadProfiles(m.profilesPath())
 	if err != nil {
-		plan.notices = append(plan.notices, fmt.Sprintf("读取子代理 Profile 失败：%v", err))
+		plan.notices = append(plan.notices, fmt.Sprintf("Failed to read bee profiles: %v", err))
 		profiles = nil
 	}
 	cfg, resolveNotices := ResolveBeeConfig(ResolveInput{
@@ -2126,7 +2171,7 @@ func (m *Manager) planEntry(ctx context.Context, leadThreadID string, d Delegati
 	}
 
 	// 只有声明了 skills 的 bee 才追加技能提示块；Delegation.Prompt 保持不变（流式派发的去重键依赖它）。
-	prompt := beePrompt(chosenName, d, cfg)
+	prompt := beePromptBody(chosenName, d, cfg)
 	if m.opts.SkillsGuidance != nil && len(d.Skills) > 0 {
 		if block := m.opts.SkillsGuidance(targetWorkDir, d.Skills); strings.TrimSpace(block) != "" {
 			prompt += "\n\n" + block
@@ -2138,6 +2183,8 @@ func (m *Manager) planEntry(ctx context.Context, leadThreadID string, d Delegati
 			prompt += "\n\n" + block
 		}
 	}
+	// 回复语言提醒放在整条提示词最后，离模型最近。
+	prompt += "\n\n" + config.ReplyLanguageReminder(m.repliesInEnglish())
 
 	plan.spec = BeeSpec{
 		index:           &index,
@@ -2298,13 +2345,58 @@ func (m *Manager) roundLimitError(leadThreadID string, counted bool) error {
 	if dispatched < limit {
 		return nil
 	}
-	return fmt.Errorf("%w（%d 轮）", ErrMaxRounds, limit)
+	return fmt.Errorf("%w (%d rounds)", ErrMaxRounds, limit)
 }
 
 // isAcceptanceFailureReason 判断原因文本是否源自验收命令失败或 bee 报出的验收存疑。
 func isAcceptanceFailureReason(reason string) bool {
 	trimmed := strings.TrimSpace(reason)
-	return strings.HasPrefix(trimmed, "验收命令失败") || strings.HasPrefix(trimmed, "验收存疑")
+	return hasAnyPrefix(trimmed, acceptanceFailedMarker, legacyAcceptanceFailedMarker) || isAcceptanceDisputed(trimmed)
+}
+
+// 验收相关文本的标记：新生成用英文，历史记录里的中文写法识别时需兼容。
+const (
+	acceptanceDisputedMarker       = "Acceptance disputed:"
+	acceptanceFailedMarker         = "Acceptance failed:"
+	legacyAcceptanceDisputedMarker = "验收存疑"
+	legacyAcceptanceFailedMarker   = "验收命令失败"
+	legacyAcceptancePassedPrefix   = "验收命令通过："
+)
+
+// hasAnyPrefix 判断 s 是否以任一前缀开头。
+func hasAnyPrefix(s string, prefixes ...string) bool {
+	for _, p := range prefixes {
+		if strings.HasPrefix(s, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// isAcceptanceDisputed 判断原因文本是否为 bee 报出的验收存疑（新旧写法）。
+func isAcceptanceDisputed(reason string) bool {
+	return hasAnyPrefix(strings.TrimSpace(reason), acceptanceDisputedMarker, legacyAcceptanceDisputedMarker)
+}
+
+// acceptancePassedConcern 生成验收通过的内部闸门记录文本。
+func acceptancePassedConcern(n int) string {
+	return fmt.Sprintf("%s %d command(s)", acceptancePassedConcernPrefix, n)
+}
+
+// hasAcceptancePassedConcernFor 判断审查疑点里是否有 n 条验收通过的记录。
+func hasAcceptancePassedConcernFor(concerns []string, n int) bool {
+	_, ok := findAcceptancePassedConcern(concerns, n)
+	return ok
+}
+
+// findAcceptancePassedConcern 在审查疑点里找 n 条验收通过的记录，新旧写法都认，返回原文。
+func findAcceptancePassedConcern(concerns []string, n int) (string, bool) {
+	for _, c := range []string{acceptancePassedConcern(n), fmt.Sprintf("%s%d 条", legacyAcceptancePassedPrefix, n)} {
+		if containsString(concerns, c) {
+			return c, true
+		}
+	}
+	return "", false
 }
 
 // isAcceptanceFailureBee 判断 bee 是否因验收命令失败或验收存疑结束。
@@ -2318,11 +2410,11 @@ func (m *Manager) rerunAcceptance(ctx context.Context, leadThreadID string, d De
 		return "", errors.New(msg)
 	}
 	if len(d.Acceptance) == 0 {
-		return "", errors.New("重跑验收失败：未提供新的 acceptance 验收命令")
+		return "", errors.New("Acceptance rerun failed: no new acceptance commands were given")
 	}
 	reworkOf := strings.TrimSpace(d.ReworkOf)
 	if reworkOf == "" {
-		return "", errors.New("重跑验收失败：未指定 reworkOf（目标 bee 名字或线程 ID）")
+		return "", errors.New("Acceptance rerun failed: reworkOf (target bee name or thread ID) is not set")
 	}
 
 	mergeMu := m.getLeadMergeMutex(leadThreadID)
@@ -2353,7 +2445,7 @@ func (m *Manager) rerunAcceptance(ctx context.Context, leadThreadID string, d De
 
 	if !found {
 		mergeMu.Unlock()
-		return "", fmt.Errorf("重跑验收失败：未找到子代理 %s", reworkOf)
+		return "", fmt.Errorf("Acceptance rerun failed: bee %s not found", reworkOf)
 	}
 	targetName := strings.TrimSpace(target.Name)
 	if targetName == "" {
@@ -2361,19 +2453,19 @@ func (m *Manager) rerunAcceptance(ctx context.Context, leadThreadID string, d De
 	}
 	if target.Status == StatusRunning || target.ReviewState == ReviewRunning || target.PendingMerge || target.Interrupted {
 		mergeMu.Unlock()
-		return "", fmt.Errorf("重跑验收失败：%s 仍在运行或等待审查，无法重跑验收", targetName)
+		return "", fmt.Errorf("Acceptance rerun failed: %s is still running or waiting for review", targetName)
 	}
 	if target.ReadOnly {
 		mergeMu.Unlock()
-		return "", fmt.Errorf("重跑验收失败：%s 是只读子代理，不能重跑验收", targetName)
+		return "", fmt.Errorf("Acceptance rerun failed: %s is a read-only bee", targetName)
 	}
 	if target.Merged || target.MergeDiscarded || !isAcceptanceFailureBee(target) {
 		mergeMu.Unlock()
-		return "", fmt.Errorf("重跑验收失败：%s 不是因验收失败结束的，不能重跑验收", targetName)
+		return "", fmt.Errorf("Acceptance rerun failed: %s did not end because of an acceptance failure", targetName)
 	}
 	if target.WorktreePath == "" || !dirExists(target.WorktreePath) {
 		mergeMu.Unlock()
-		return "", fmt.Errorf("重跑验收失败：%s 的副本已回收，只能派新 bee 按补丁重做", targetName)
+		return "", fmt.Errorf("Acceptance rerun failed: the copy of %s was already reclaimed; dispatch a new bee to redo it from the patch", targetName)
 	}
 
 	origStatus := target.Status
@@ -2400,7 +2492,7 @@ func (m *Manager) rerunAcceptance(ctx context.Context, leadThreadID string, d De
 	patch, ok := m.prepareMerge(ctx, &h)
 	if !ok || len(bytes.TrimSpace(patch)) == 0 {
 		mergeMu.Unlock()
-		return "", fmt.Errorf("重跑验收失败：%s 的副本里没有可合并的改动，只能派新 bee 按补丁重做", targetName)
+		return "", fmt.Errorf("Acceptance rerun failed: the copy of %s has no mergeable changes; dispatch a new bee to redo it from the patch", targetName)
 	}
 	h.PendingMerge = true
 	h.MergePatch = patch
@@ -2430,14 +2522,14 @@ func (m *Manager) rerunAcceptance(ctx context.Context, leadThreadID string, d De
 	mergeMu.Unlock()
 
 	if !updated {
-		return "", fmt.Errorf("重跑验收失败：%s 状态已变化，请稍后重试", targetName)
+		return "", fmt.Errorf("Acceptance rerun failed: the state of %s changed; try again later", targetName)
 	}
 	m.resetEmptyNudge(h.ThreadID)
 	m.setContinueNudge(h.ThreadID, false)
 	m.persistLead(leadThreadID)
 	m.notifyChange(leadThreadID)
 	m.startReviewFunnelWorkers(context.WithoutCancel(ctx))
-	return fmt.Sprintf("已在 %s 保留的副本上重跑验收（%d 条），结果稍后汇报", targetName, len(d.Acceptance)), nil
+	return fmt.Sprintf("Acceptance (%d commands) is rerunning on the copy kept for %s; the result will be reported later", len(d.Acceptance), targetName), nil
 }
 
 // DispatchSingleEntry 立即派发流式解析出的单条委派条目；与 DispatchFromReply 共用派发锁，保证并发调用按顺序分派。
@@ -2463,7 +2555,7 @@ func (m *Manager) DispatchSingleEntry(ctx context.Context, req SingleEntryReques
 	}
 	// 总时长检查排在轮次检查之前：超时后派发一律拒绝，管理器这一层也不把它算作一轮。
 	if m.requestTimedOut(req.LeadThreadID) {
-		return Bee{}, nil, fmt.Errorf("%w（%s）", ErrRequestTimeout, formatBudgetDuration(m.requestTimeoutLimit()))
+		return Bee{}, nil, fmt.Errorf("%w (%s)", ErrRequestTimeout, formatBudgetDurationEn(m.requestTimeoutLimit()))
 	}
 	if err := m.roundLimitError(req.LeadThreadID, true); err != nil {
 		return Bee{}, nil, err
@@ -2666,7 +2758,7 @@ func (m *Manager) Tick(ctx context.Context) {
 		}
 		lead.lastLeadTurnAt = now
 		m.mu.Unlock()
-		if err := m.opts.OnReport(leadID, NoticePrefix+"缓存保活：子代理仍在运行，无需任何操作，只回复「继续等待」后结束本轮。"); err != nil {
+		if err := m.opts.OnReport(leadID, NoticePrefix+keepaliveNotice); err != nil {
 			log.Printf("swarm: cache keepalive to %s failed: %v", leadID, err)
 		}
 		m.deliverMu.Unlock()
@@ -3043,7 +3135,7 @@ func (m *Manager) Tick(ctx context.Context) {
 					m.setContinueNudge(tgt.bee.ThreadID, true)
 					var sentErr error
 					if messenger, ok := m.opts.Driver.(kanban.SessionMessenger); ok {
-						sentErr = messenger.SendFollowUp(ctx, tgt.bee.ThreadID, "上一轮因错误中断。先判断任务是否已经完成：如果已完成且最终报告已输出，直接再输出一次最终报告，不要重新检查或重复已做的工作；如果未完成，从中断处继续，并在结束时输出最终报告。")
+						sentErr = messenger.SendFollowUp(ctx, tgt.bee.ThreadID, resumeAfterErrorPrompt)
 					} else {
 						sentErr = errors.New("driver does not support SessionMessenger")
 					}
@@ -3100,7 +3192,7 @@ func (m *Manager) Tick(ctx context.Context) {
 						Files:           append([]string(nil), tgt.bee.Files...),
 					}
 					// 保留半成品：先统计失败前已有的改动，再决定是复用 worktree 接着做还是删掉重来。
-					m.preparePartialReuse(ctx, tgt.targetWorkDir, fmt.Sprintf("因「%s」中断", st.FailureReason), st.LastAssistantText, promptText, &tgt.bee, &spec)
+					m.preparePartialReuse(ctx, tgt.targetWorkDir, fmt.Sprintf("was interrupted by %q", st.FailureReason), st.LastAssistantText, promptText, &tgt.bee, &spec)
 					newBee, err := m.startSingleBee(ctx, tgt.leadThreadID, tgt.bee.ProjectID, tgt.targetWorkDir, spec, tgt.bee.Index, leadPrefix)
 					if err == nil {
 						m.setRetryCount(newBee.ThreadID, 1)
@@ -3143,7 +3235,7 @@ func (m *Manager) Tick(ctx context.Context) {
 				m.addEmptyNudge(tgt.bee.ThreadID)
 				var sentErr error
 				if messenger, ok := m.opts.Driver.(kanban.SessionMessenger); ok {
-					sentErr = messenger.SendFollowUp(ctx, tgt.bee.ThreadID, "上一轮没有输出最终报告就结束了。如果是命令被拒，改用读文件工具或 grep 继续，不要重试同类命令；任务未完成就接着做，完成后输出最终报告。")
+					sentErr = messenger.SendFollowUp(ctx, tgt.bee.ThreadID, missingReportPrompt)
 				} else {
 					sentErr = errors.New("driver does not support SessionMessenger")
 				}
@@ -3528,7 +3620,7 @@ func (m *Manager) NoteBeeUserTurn(ctx context.Context, threadID string) {
 	m.mu.Unlock()
 }
 
-const finalizeDesignPrompt = "用户已定稿，不要再修改设计稿。现在输出最终汇报：设计稿路径；用户在各轮里拍板的关键决定；实现时要注意的点。"
+const finalizeDesignPrompt = "The user has signed off on the design; do not change the mockup again. Now output the final report: the mockup path, the key decisions the user made across rounds, and the points to watch when implementing."
 
 // DesignChoice 表示用户在预览里为待定设计问题选定的方案。
 type DesignChoice struct {
@@ -3604,25 +3696,25 @@ func buildFinalizeDesignPrompt(choices []DesignChoice, note string) string {
 	var b strings.Builder
 	b.WriteString(finalizeDesignPrompt)
 	if len(cleanedChoices) > 0 {
-		b.WriteString("\n\n用户在预览里选定的方案：")
+		b.WriteString("\n\nOptions the user chose in the preview:")
 		for _, ch := range cleanedChoices {
 			b.WriteString("\n- ")
 			b.WriteString(ch.Question)
-			b.WriteString("：")
+			b.WriteString(": ")
 			b.WriteString(ch.Option)
 			if ch.Recommended {
-				b.WriteString("（推荐）")
+				b.WriteString(" (recommended)")
 			}
 		}
 	}
 	if cleanedNote != "" {
-		b.WriteString("\n\n用户补充：\n")
+		b.WriteString("\n\nUser notes:\n")
 		b.WriteString(cleanedNote)
 	}
 	return b.String()
 }
 
-const designBeeMessagePrefix = "主会话转达用户的回复：\n"
+const designBeeMessagePrefix = "The main session relays the user's reply:\n"
 
 // resetBeeForNewRoundLocked 在持锁状态下重置已结束 bee 的结果字段，使其重新进入运行态。
 // 不重置 FinalizeRequested，由调用方按需清理。
@@ -4334,18 +4426,18 @@ type reportStats struct {
 	LinesDeleted int   `json:"linesDeleted,omitempty"`
 }
 
-// BuildReport 用中文生成汇报：逐个 bee 列出改动文件、落地状态与失败原因，
+// BuildReport 用英文生成汇报：逐个 bee 列出改动文件、落地状态与失败原因，
 // 并在两个及以上 bee 改动同一文件时给出重叠提醒。
 func BuildReport(bees []Bee) string {
 	if len(bees) == 0 {
-		return ReportPrefix + "无已结束的子代理任务。"
+		return ReportPrefix + "no finished bee tasks."
 	}
 	var names []string
 	for _, h := range bees {
 		names = append(names, h.Name)
 	}
 	var sb strings.Builder
-	sb.WriteString(fmt.Sprintf("%s%s 已结束工作。\n", ReportPrefix, strings.Join(names, ", ")))
+	sb.WriteString(fmt.Sprintf("%s%s finished.\n", ReportPrefix, strings.Join(names, ", ")))
 
 	// 重叠提醒放在各条目之前：界面解析器会把汇报条目之后的文字并入该 bee 的总结。
 	if section := overlappingFilesSection(bees); section != "" {
@@ -4355,23 +4447,23 @@ func BuildReport(bees []Bee) string {
 
 	for _, h := range bees {
 		sb.WriteString("\n\n")
-		statusText := "已完成"
+		statusText := "completed"
 		switch h.Status {
 		case StatusFailed:
-			statusText = "失败"
+			statusText = "failed"
 		case StatusStopped:
-			statusText = "已停止"
+			statusText = "stopped"
 		case StatusCompleted:
-			statusText = "已完成"
+			statusText = "completed"
 		case StatusRunning:
-			statusText = "运行中"
+			statusText = "running"
 		}
 
-		sb.WriteString(fmt.Sprintf("## %s：%s (%s)\n", h.Name, h.Task, statusText))
+		sb.WriteString(fmt.Sprintf("## %s: %s (%s)\n", h.Name, h.Task, statusText))
 		// 落地状态必须紧跟标题行：界面依赖该位置识别每个 bee 的分段。
-		sb.WriteString(fmt.Sprintf("- 合并结果：%s\n", mergeStateText(h)))
+		sb.WriteString(fmt.Sprintf("- Merge: %s\n", mergeStateText(h)))
 		if h.FinalizeRequested {
-			sb.WriteString("- 用户已定稿：定稿即开工，不再向用户确认，直接按设计稿派实现任务。\n")
+			sb.WriteString("- Finalized by user: finalizing means start work; do not ask the user again, dispatch implementation tasks from the design files.\n")
 		}
 		// 漏斗结论紧跟落地状态；off 档 ReviewLayer 为空，不输出任何审查行。
 		if line := reviewReportLine(h); line != "" {
@@ -4379,19 +4471,19 @@ func BuildReport(bees []Bee) string {
 		}
 		if h.ReviewLayer != "" {
 			for _, c := range DisplayReviewConcerns(h.ReviewConcerns) {
-				sb.WriteString(fmt.Sprintf("- 审查疑点：%s\n", c))
+				sb.WriteString(fmt.Sprintf("- Review concern: %s\n", c))
 			}
 		}
 		// 审查结论紧跟落地状态：未通过的改动不在主工作区，要说清补丁在哪、可以返工。
 		if h.ReviewState == ReviewRejected {
-			sb.WriteString(fmt.Sprintf("- 审查意见：%s\n", h.ReviewReason))
+			sb.WriteString(fmt.Sprintf("- Review comment: %s\n", h.ReviewReason))
 			if h.ReviewPatchPath != "" {
-				sb.WriteString(fmt.Sprintf("- 补丁：未合入，保存在 %s；需要返工就派新 bee，让它先读这个补丁和审查意见\n", h.ReviewPatchPath))
+				sb.WriteString(fmt.Sprintf("- Patch: not merged, saved at %s; to rework, dispatch a new bee and have it read this patch and the review comment first\n", h.ReviewPatchPath))
 			} else {
-				sb.WriteString("- 补丁：未合入，可在合并审查面板查看；需要返工就派新 bee\n")
+				sb.WriteString("- Patch: not merged, viewable in the merge review panel; to rework, dispatch a new bee\n")
 			}
 		} else if h.ReviewReason != "" {
-			sb.WriteString(fmt.Sprintf("- 审查意见：%s\n", h.ReviewReason))
+			sb.WriteString(fmt.Sprintf("- Review comment: %s\n", h.ReviewReason))
 		}
 
 		if h.Tier != "" {
@@ -4403,38 +4495,38 @@ func BuildReport(bees []Bee) string {
 			} else if h.Model != "" {
 				modelPart = h.Model
 			}
-			tierLine := "- 档位：" + h.Tier
+			tierLine := "- Tier: " + h.Tier
 			if modelPart != "" {
-				tierLine += " · 模型：" + modelPart
+				tierLine += " · model: " + modelPart
 			}
 			if h.DirectModel {
-				tierLine += " · 用户指定模型"
+				tierLine += " · user-chosen model"
 			}
 			sb.WriteString(tierLine + "\n")
 		}
 		if h.Credibility != nil {
 			if sum := h.Credibility.Summary(); sum != "" {
-				sb.WriteString(fmt.Sprintf("- 可信度：%s\n", sum))
+				sb.WriteString(fmt.Sprintf("- Credibility: %s\n", sum))
 			}
 		}
 		if h.ReadOnlyViolation {
-			sb.WriteString("- 越权写入：只读档子代理改动了文件，改动已丢弃，未合并\n")
+			sb.WriteString("- Out-of-scope writes: a read-only bee changed files; the changes were discarded, not merged\n")
 		}
 		if len(h.DiscardedPaths) > 0 {
-			sb.WriteString(fmt.Sprintf("- 越权写入：该档只允许写入 %s，以下改动已丢弃未合并：%s\n", joinOrNone(h.WritePaths), joinOrNone(h.DiscardedPaths)))
+			sb.WriteString(fmt.Sprintf("- Out-of-scope writes: this tier may only write %s; these changes were discarded, not merged: %s\n", joinOrNone(h.WritePaths), joinOrNone(h.DiscardedPaths)))
 		}
 		if (h.Status == StatusFailed || h.Status == StatusStopped) && h.Tier != "" {
-			sb.WriteString("- 提示：如需重试，先看失败原因并改 brief，重新派发时保持原档位\n")
+			sb.WriteString("- Hint: to retry, check the failure reason, fix the brief, and keep the original tier when redispatching\n")
 		}
 
 		// 文件快照随汇报保存，清理或复用 bee 后仍能查看当时的产物。
 		changedFiles, _ := json.Marshal(h.ChangedFiles)
 		conflictFiles, _ := json.Marshal(h.ConflictFiles)
-		fmt.Fprintf(&sb, "- 改动文件：%s\n- 冲突文件：%s\n", changedFiles, conflictFiles)
+		fmt.Fprintf(&sb, "- Changed files: %s\n- Conflict files: %s\n", changedFiles, conflictFiles)
 
 		// 失败/停止的 bee 若留下半成品，告诉 lead 现场还在，可以派新 bee 接着做。
 		if (h.Status == StatusFailed || h.Status == StatusStopped) && len(h.ChangedFiles) > 0 && h.WorktreePath != "" {
-			sb.WriteString(fmt.Sprintf("- 半成品：失败前已改动 %d 个文件（+%d/-%d 行），worktree 保留在 %s，可选择派新 bee 在其基础上继续，或放弃重做\n", len(h.ChangedFiles), h.LinesAdded, h.LinesDeleted, h.WorktreePath))
+			sb.WriteString(fmt.Sprintf("- Partial work: %d files changed before it ended (+%d/-%d lines); the worktree is kept at %s; dispatch a new bee to continue from it, or discard it and redo\n", len(h.ChangedFiles), h.LinesAdded, h.LinesDeleted, h.WorktreePath))
 		}
 
 		// 统计行随汇报保存，bee 被清理后界面仍能显示用时与改动规模。
@@ -4446,44 +4538,43 @@ func BuildReport(bees []Bee) string {
 		}
 		if stats != (reportStats{}) {
 			if data, err := json.Marshal(stats); err == nil {
-				sb.WriteString(fmt.Sprintf("- 统计：%s\n", data))
+				sb.WriteString(fmt.Sprintf("- Stats: %s\n", data))
 			}
 		}
 
 		reason := failureReasonText(h)
 		if reason != "" {
-			sb.WriteString(fmt.Sprintf("- 失败原因：%s\n", reason))
+			sb.WriteString(fmt.Sprintf("- Failure reason: %s\n", reason))
 		}
-		disputed := strings.HasPrefix(strings.TrimSpace(reason), "验收存疑") ||
-			strings.HasPrefix(strings.TrimSpace(h.ReviewReason), "验收存疑")
+		disputed := isAcceptanceDisputed(reason) || isAcceptanceDisputed(h.ReviewReason)
 		if len(h.ConflictFiles) > 0 {
-			sb.WriteString(fmt.Sprintf("- 冲突处理：请先解决 %s 中的冲突标记（<<<<<<<、=======、>>>>>>>），再进行构建或后续改动。\n", strings.Join(h.ConflictFiles, ", ")))
+			sb.WriteString(fmt.Sprintf("- Conflict handling: resolve the conflict markers (<<<<<<<, =======, >>>>>>>) in %s first, then build or make further changes.\n", strings.Join(h.ConflictFiles, ", ")))
 		}
 		if patchPath := savedPatchPath(h); patchPath != "" {
-			sb.WriteString(fmt.Sprintf("- 补丁未合入，需要重做：子代理 %s，补丁保存在 %s\n", h.Name, patchPath))
-			sb.WriteString(fmt.Sprintf("- 补丁改动文件：%s\n", joinOrNone(h.ChangedFiles)))
-			sb.WriteString(fmt.Sprintf("- 补丁冲突或脏路径：%s\n", joinOrNone(patchBlockedPaths(h))))
-			sb.WriteString(fmt.Sprintf("- 补丁失败原因：%s\n", h.MergeError))
+			sb.WriteString(fmt.Sprintf("- Patch not merged, redo needed: bee %s, patch saved at %s\n", h.Name, patchPath))
+			sb.WriteString(fmt.Sprintf("- Patch changed files: %s\n", joinOrNone(h.ChangedFiles)))
+			sb.WriteString(fmt.Sprintf("- Patch conflicting or dirty paths: %s\n", joinOrNone(patchBlockedPaths(h))))
+			sb.WriteString(fmt.Sprintf("- Patch failure reason: %s\n", h.MergeError))
 			if !disputed {
-				sb.WriteString("- 补丁处理指引：请派一个默认档位的 bee 读取该补丁文件，在主工作区当前内容之上按补丁意图重新实现；不得覆盖这些文件里已有的未提交改动，只能在其基础上追加修改；每个补丁只重试一次，仍失败则向用户报告，不要再次派发。\n")
+				sb.WriteString("- Patch guidance: dispatch one default-tier bee to read the patch file and re-implement its intent on top of the current main workspace; it must not overwrite uncommitted changes already in those files, only add to them; retry each patch once, and if it still fails, report to the user and do not dispatch again.\n")
 			}
 		}
 		if disputed {
-			sb.WriteString("- 提示：bee 认为验收命令有误，先核对验收命令；工作副本已保留\n")
+			sb.WriteString("- Hint: the bee believes the acceptance command is wrong; check the command first; the worktree is kept\n")
 		}
 		if !h.Merged && !h.MergeDiscarded && !h.ReadOnly && isAcceptanceFailureBee(h) && h.WorktreePath != "" && dirExists(h.WorktreePath) {
 			target := strings.TrimSpace(h.Name)
 			if target == "" {
 				target = h.ThreadID
 			}
-			sb.WriteString(fmt.Sprintf("- 重跑验收：若是验收命令写错，改正后派一条 reworkOf=%s、rerun=true、带新 acceptance 的条目，在保留副本上重跑，不启动新 bee\n", target))
+			sb.WriteString(fmt.Sprintf("- Rerun acceptance: if the acceptance command was wrong, fix it and send an entry with reworkOf=%s, rerun=true and the new acceptance; it reruns on the kept copy without starting a new bee\n", target))
 		}
 		if len(h.DesignFiles) > 0 {
 			quoted := make([]string, len(h.DesignFiles))
 			for i, p := range h.DesignFiles {
 				quoted[i] = "`" + p + "`"
 			}
-			sb.WriteString(fmt.Sprintf("- 设计稿：%s\n", strings.Join(quoted, "、")))
+			sb.WriteString(fmt.Sprintf("- Design files: %s\n", strings.Join(quoted, ", ")))
 		}
 
 		// Summary
@@ -4493,30 +4584,40 @@ func BuildReport(bees []Bee) string {
 			sb.WriteString(ReportIDPrefix + h.ThreadID + "\n")
 		}
 		if summary != "" {
-			sb.WriteString(fmt.Sprintf("- 汇报总结：%s", summary))
+			sb.WriteString(fmt.Sprintf("- Summary: %s", summary))
 		} else {
-			sb.WriteString("- 汇报总结：无汇报内容。")
+			sb.WriteString("- Summary: no report content.")
 		}
 	}
 	return sb.String()
 }
 
 // patchSavedMarker 是 MergeError 里标注补丁另存位置的前缀。
-const patchSavedMarker = "补丁已保存到 "
+const patchSavedMarker = "Patch saved to "
+
+// legacyPatchSavedMarker 与 legacyDirtyCauseMarker 是历史 MergeError 里的中文写法，识别时需兼容。
+const (
+	legacyPatchSavedMarker = "补丁已保存到 "
+	legacyDirtyCauseMarker = "本次不落地，稍后重试: "
+)
 
 // dirtyCauseMarker 是脏路径等待原因里列举路径的前缀。
-const dirtyCauseMarker = "本次不落地，稍后重试: "
+const dirtyCauseMarker = "Not landed, will retry: "
 
 // savedPatchPath 从 MergeError 里取出另存的补丁绝对路径；补丁未保存或已合入时返回空字符串。
 func savedPatchPath(h Bee) string {
 	if h.Merged || h.MergeError == "" {
 		return ""
 	}
-	idx := strings.LastIndex(h.MergeError, patchSavedMarker)
+	marker := patchSavedMarker
+	idx := strings.LastIndex(h.MergeError, marker)
+	if li := strings.LastIndex(h.MergeError, legacyPatchSavedMarker); li > idx {
+		marker, idx = legacyPatchSavedMarker, li
+	}
 	if idx < 0 {
 		return ""
 	}
-	path := strings.TrimSpace(h.MergeError[idx+len(patchSavedMarker):])
+	path := strings.TrimSpace(h.MergeError[idx+len(marker):])
 	return strings.TrimRight(path, "。，、） ")
 }
 
@@ -4526,16 +4627,21 @@ func patchBlockedPaths(h Bee) []string {
 	if len(h.ConflictFiles) > 0 {
 		return h.ConflictFiles
 	}
-	idx := strings.Index(h.MergeError, dirtyCauseMarker)
+	marker := dirtyCauseMarker
+	idx := strings.Index(h.MergeError, marker)
+	if idx < 0 {
+		marker = legacyDirtyCauseMarker
+		idx = strings.Index(h.MergeError, marker)
+	}
 	if idx < 0 {
 		return nil
 	}
-	rest := h.MergeError[idx+len(dirtyCauseMarker):]
+	rest := h.MergeError[idx+len(marker):]
 	if cut := strings.IndexAny(rest, "）)\n"); cut >= 0 {
 		rest = rest[:cut]
 	}
 	var out []string
-	for _, p := range strings.Split(rest, "、") {
+	for _, p := range strings.Split(strings.ReplaceAll(rest, ", ", "、"), "、") {
 		if p = strings.TrimSpace(p); p != "" {
 			out = append(out, p)
 		}
@@ -4543,23 +4649,23 @@ func patchBlockedPaths(h Bee) []string {
 	return out
 }
 
-// joinOrNone 把路径列表拼成中文顿号分隔的文本，空列表返回「无」。
+// joinOrNone 把路径列表拼成逗号分隔的文本，空列表返回 "none"。
 func joinOrNone(paths []string) string {
 	if len(paths) == 0 {
-		return "无"
+		return "none"
 	}
-	return strings.Join(paths, "、")
+	return strings.Join(paths, ", ")
 }
 
 // acceptancePassedConcernPrefix 标记验收通过的内部合并闸门记录，仅用于流转判断，展示时过滤。
-const acceptancePassedConcernPrefix = "验收命令通过："
+const acceptancePassedConcernPrefix = "Acceptance passed:"
 
 // DisplayReviewConcerns 过滤掉内部合并闸门标记与空白条目，返回向主代理或用户展示的审查疑点列表（最多 10 条）。
 func DisplayReviewConcerns(concerns []string) []string {
 	var out []string
 	for _, c := range concerns {
 		c = strings.TrimSpace(c)
-		if c == "" || strings.HasPrefix(c, acceptancePassedConcernPrefix) {
+		if c == "" || hasAnyPrefix(c, acceptancePassedConcernPrefix, legacyAcceptancePassedPrefix) {
 			continue
 		}
 		out = append(out, c)
@@ -4580,33 +4686,33 @@ func reviewReportLine(h Bee) string {
 	if layer == "human" {
 		switch h.ReviewState {
 		case ReviewApproved:
-			return "- 审查：人工批准"
+			return "- Review: human approved"
 		case ReviewRejected:
-			return "- 审查：人工驳回"
+			return "- Review: human rejected"
 		default:
-			return "- 审查：人工待批准"
+			return "- Review: human pending"
 		}
 	}
 	var verdict string
 	switch h.ReviewState {
 	case ReviewApproved:
-		verdict = "通过"
+		verdict = "approved"
 	case ReviewRejected:
-		verdict = "驳回"
+		verdict = "rejected"
 	case ReviewNeedsHuman:
-		verdict = "待人工确认"
+		verdict = "needs human"
 	case ReviewRunning:
-		verdict = "审查中"
+		verdict = "in review"
 	default:
-		verdict = "已放弃"
+		verdict = "abandoned"
 	}
-	line := "- 审查：" + strings.ToUpper(layer) + " " + verdict
+	line := "- Review: " + strings.ToUpper(layer) + " " + verdict
 	if h.ReviewTokens > 0 {
 		tokens := formatReviewTokens(h.ReviewTokens)
 		if h.ReviewTokensEstimated {
-			line += "（约 " + tokens + " tokens）"
+			line += " (~" + tokens + " tokens)"
 		} else {
-			line += "（" + tokens + " tokens）"
+			line += " (" + tokens + " tokens)"
 		}
 	}
 	return line
@@ -4623,25 +4729,25 @@ func formatReviewTokens(n int) string {
 	return fmt.Sprintf("%.1fk", float64(n)/1000)
 }
 
-// mergeStateText 汇总 bee 的落地状态：已放弃合并 / 失败 / 审查未通过 / 待审查 / 有冲突 / 已合入 / 未合并。
+// mergeStateText 汇总 bee 的落地状态（英文）：abandoned / failed / review rejected / pending review / conflicts / merged / not merged。
 func mergeStateText(h Bee) string {
 	switch {
 	case h.MergeDiscarded:
-		return "已放弃合并"
+		return "abandoned"
 	case h.MergeError != "" || h.Status == StatusFailed:
-		return "失败"
+		return "failed"
 	case h.ReviewState == ReviewRejected:
-		return "审查未通过"
+		return "review rejected"
 	case h.PendingMerge:
-		return "待审查"
+		return "pending review"
 	case len(h.ConflictFiles) > 0:
-		return "有冲突"
+		return "conflicts"
 	case h.Merged && h.ReviewState == ReviewApproved:
-		return "已合入（审查通过）"
+		return "merged (review passed)"
 	case h.Merged:
-		return "已合入"
+		return "merged"
 	default:
-		return "未合并"
+		return "not merged"
 	}
 }
 
@@ -4679,9 +4785,9 @@ func overlappingFilesSection(bees []Bee) string {
 	sort.Strings(overlapping)
 
 	var sb strings.Builder
-	sb.WriteString("## 重叠文件提醒\n\n以下文件被多个子代理同时改动，请先阅读其当前内容再继续：\n")
+	sb.WriteString("## Overlapping files\n\nThese files were changed by more than one bee; read their current content before continuing:\n")
 	for _, f := range overlapping {
-		sb.WriteString(fmt.Sprintf("\n- %s：%s", f, strings.Join(fileBees[f], ", ")))
+		sb.WriteString(fmt.Sprintf("\n- %s: %s", f, strings.Join(fileBees[f], ", ")))
 	}
 	sb.WriteString("\n")
 	return sb.String()
@@ -4994,7 +5100,7 @@ func (m *Manager) applyMerge(ctx context.Context, leadThreadID, targetWorkDir st
 		if saveErr != nil || patchPath == "" {
 			h.MergeError = fmt.Sprintf("git apply --3way failed: %v", err)
 		} else {
-			h.MergeError = fmt.Sprintf("git apply --3way failed: %v，补丁已保存到 %s", err, patchPath)
+			h.MergeError = fmt.Sprintf("git apply --3way failed: %v, "+patchSavedMarker+"%s", err, patchPath)
 		}
 		h.Merged = false
 		return
@@ -5021,7 +5127,7 @@ func (m *Manager) applyMerge(ctx context.Context, leadThreadID, targetWorkDir st
 		if patchPath, saveErr := m.savePatch(leadThreadID, h.Index, patch); saveErr != nil || patchPath == "" {
 			h.MergeError = reason
 		} else {
-			h.MergeError = fmt.Sprintf("%s，补丁已保存到 %s", reason, patchPath)
+			h.MergeError = fmt.Sprintf("%s, "+patchSavedMarker+"%s", reason, patchPath)
 		}
 		return
 	}
@@ -5098,7 +5204,7 @@ func (m *Manager) deferMerge(leadThreadID string, h *Bee, patch []byte, cause st
 	if saveErr != nil || patchPath == "" {
 		h.MergeError = reason
 	} else {
-		h.MergeError = fmt.Sprintf("%s，补丁已保存到 %s", reason, patchPath)
+		h.MergeError = fmt.Sprintf("%s, "+patchSavedMarker+"%s", reason, patchPath)
 	}
 	h.Merged = false
 	return settleExpired
@@ -5416,8 +5522,8 @@ func (m *Manager) handbackConflict(ctx context.Context, leadThreadID, targetWork
 		m.mu.Unlock()
 	}
 
-	filesStr := strings.Join(conflicts, "、")
-	conflictPrompt := fmt.Sprintf("你上一轮的改动与主工作区的最新内容冲突，冲突文件：%s。这些文件里已有 <<<<<<<、=======、>>>>>>> 冲突标记：上半部分是主工作区当前内容，下半部分是你的改动。请在保留双方意图的前提下解决冲突，删除所有冲突标记，不要做与冲突无关的改动，完成后汇报。原始任务：%s", filesStr, promptText)
+	filesStr := strings.Join(conflicts, ", ")
+	conflictPrompt := conflictResolutionPrompt(filesStr, promptText)
 
 	spec := BeeSpec{
 		index:           &h.Index,
@@ -5471,7 +5577,7 @@ func (m *Manager) handbackConflict(ctx context.Context, leadThreadID, targetWork
 
 	// (e) 通知主代理
 	if m.opts.OnReport != nil {
-		notice := fmt.Sprintf("%s子代理 %s 的改动与主工作区冲突（%s），主工作区未改动，已交回子代理在其副本中解决", NoticePrefix, oldName, filesStr)
+		notice := fmt.Sprintf("%sBee %s's changes conflict with the main workspace (%s); the main workspace is unchanged and the bee was asked to resolve the conflict in its copy", NoticePrefix, oldName, filesStr)
 		_ = m.opts.OnReport(leadThreadID, notice)
 	}
 
@@ -5529,7 +5635,7 @@ func (m *Manager) landBeeCommit(ctx context.Context, leadID, root string, h *Bee
 		h.MergeWaitSince = nil
 		h.MergeError = err.Error()
 		if path, saveErr := m.savePatch(leadID, h.Index, rawPatch); saveErr == nil {
-			h.MergeError += "，补丁已保存到 " + path
+			h.MergeError += ", " + patchSavedMarker + path
 		}
 		return true, false
 	}
@@ -5549,7 +5655,7 @@ func (m *Manager) landBeeCommit(ctx context.Context, leadID, root string, h *Bee
 	var stagedKept []string
 	defer func() {
 		if len(stagedKept) > 0 && h.LandedCommit != "" && m.opts.OnReport != nil {
-			_ = m.opts.OnReport(leadID, NoticePrefix+"已提交 "+shortSHA(h.LandedCommit)+"；这些路径你另有已暂存内容，未同步暂存区："+strings.Join(stagedKept, "、"))
+			_ = m.opts.OnReport(leadID, NoticePrefix+"Committed "+shortSHA(h.LandedCommit)+"; you have other staged changes in these paths, so the index was not synced: "+strings.Join(stagedKept, ", "))
 		}
 	}()
 	unlock := lockHead(root)
@@ -5959,7 +6065,7 @@ func (m *Manager) mergeBee(ctx context.Context, leadThreadID, targetWorkDir stri
 		if sErr != nil {
 			log.Printf("swarm: 保存冲突补丁失败: %v", sErr)
 		}
-		h.MergeError = fmt.Sprintf("与主工作区最新内容冲突：%s，主工作区未改动，补丁已保存到 %s", strings.Join(integrated.conflicts, "、"), patchPath)
+		h.MergeError = fmt.Sprintf("与主工作区最新内容冲突：%s，主工作区未改动，"+patchSavedMarker+"%s", strings.Join(integrated.conflicts, "、"), patchPath)
 		return true
 	} else {
 		patch = integrated.patch
@@ -5989,11 +6095,11 @@ func (m *Manager) mergeBee(ctx context.Context, leadThreadID, targetWorkDir stri
 func (m *Manager) finishAcceptanceFailure(leadThreadID string, h Bee, detail string) {
 	path, err := m.savePatch(leadThreadID, h.Index, h.MergePatch)
 	reason := detail
-	if !strings.HasPrefix(strings.TrimSpace(detail), "验收存疑") {
-		reason = "验收命令失败：" + detail
+	if !isAcceptanceDisputed(detail) {
+		reason = acceptanceFailedMarker + " " + detail
 	}
 	if err == nil {
-		reason += "，补丁已保存到 " + path
+		reason += ", " + patchSavedMarker + path
 	} else {
 		reason += "，保存补丁失败：" + err.Error()
 	}
@@ -6501,7 +6607,7 @@ func (m *Manager) approveMerge(ctx context.Context, leadThreadID, beeThreadID st
 		return Bee{}, ErrNoPendingMerge
 	}
 	if len(target.Acceptance) > 0 && !target.ReadOnly && len(target.ChangedFiles) > 0 &&
-		!containsString(target.ReviewConcerns, fmt.Sprintf("验收命令通过：%d 条", len(target.Acceptance))) {
+		!hasAcceptancePassedConcernFor(target.ReviewConcerns, len(target.Acceptance)) {
 		m.mu.Unlock()
 		return Bee{}, errors.New("验收命令尚未通过")
 	}
@@ -7233,7 +7339,7 @@ func (m *Manager) clearBeeCopy(c reclaimCandidate, patchPath string) bool {
 			if h.MergeError == "" {
 				h.MergeError = "超过 24 小时未处理，副本已回收"
 				if patchPath != "" {
-					h.MergeError += "，补丁已保存到 " + h.ArchivedPatchPath
+					h.MergeError += ", " + patchSavedMarker + h.ArchivedPatchPath
 				}
 			}
 		}
@@ -7792,13 +7898,13 @@ func (m *Manager) continueInterruptedBee(ctx context.Context, leadThreadID strin
 			return false, false
 		}
 	}
-	message := "上一轮因 MCode 重启中断。先判断任务是否已经完成：如果已完成且最终报告已输出，直接再输出一次最终报告，不要重复已做的工作；如果未完成，从中断处继续，并在结束时输出最终报告。"
+	message := restartResumePrompt
 	promptText := old.Prompt
 	if promptText == "" {
 		promptText = old.Task
 	}
 	if promptText != "" {
-		message += "\n\n如果你看不到上一轮的对话，就按下面的原始任务从头完成。\n\n原始任务：\n" + promptText
+		message += restartOriginalTaskPrompt + promptText
 	}
 	if err := messenger.SendFollowUp(ctx, old.ThreadID, message); err != nil {
 		log.Printf("swarm: 续接被打断的子代理 %s 失败: %v", old.ThreadID, err)
@@ -7861,33 +7967,33 @@ func (m *Manager) continueInterruptedBee(ctx context.Context, leadThreadID strin
 // 复用半成品 worktree、startSingleBee、替换 lead.bees 中对应条目）保持一致；
 // 改动其中一处时必须同步另一处，否则两条重派路径会越走越远。
 func (m *Manager) respawnInterruptedBee(ctx context.Context, leadThreadID string, old Bee) (Bee, error) {
-	return m.respawnBeeWithHandoff(ctx, leadThreadID, old, "因 MCode 重启中断", false)
+	return m.respawnBeeWithHandoff(ctx, leadThreadID, old, "was interrupted by an MCode restart", false)
 }
 
 // handoffPrompt 把保留的 worktree 状态与上一个 bee 的最后输出交给接手者。
 func handoffPrompt(cause string, files []string, lastOutput, task string) string {
 	var b strings.Builder
-	b.WriteString("上一个子代理")
+	b.WriteString("The previous bee ")
 	b.WriteString(cause)
-	b.WriteString("，worktree 里保留了它的改动。\n\n## 交接\n- 已改文件：")
+	b.WriteString(", and its changes are kept in the worktree.\n\n## Handoff\n- Changed files: ")
 	b.WriteString(strings.Join(files, ", "))
 	if strings.TrimSpace(lastOutput) != "" {
 		output := lastOutput
 		runes := []rune(output)
 		if len(runes) > 2000 {
-			output = "（已截断，以下为末尾 2000 个字符）\n" + string(runes[len(runes)-2000:])
+			output = "(truncated; the last 2000 characters follow)\n" + string(runes[len(runes)-2000:])
 		}
-		b.WriteString("\n- 它中断前最后的输出：\n")
+		b.WriteString("\n- Its last output before it stopped:\n")
 		b.WriteString(output)
 	}
-	b.WriteString("\n\n## 你要做\n先用 git status 与 git diff 核对现状，已完成的部分不要重做，只补齐剩余工作；上一个子代理的输出只是线索，以 diff 为准。\n\n## 原始任务\n")
+	b.WriteString("\n\n## What to do\nCheck the current state with git status and git diff first. Do not redo finished parts; complete only the remaining work. The previous bee's output is only a clue; the diff is the truth.\n\n## Original task\n")
 	b.WriteString(task)
 	return b.String()
 }
 
 // respawnBeeWithHandoff 为一次重派构造 spec 并把旧 bee 的半成品交接给新 bee：
 // 先统计旧 bee 中断前的改动，原 worktree 还在就复用它与基线，不在就清理后新建；
-// cause 是要写进提示的中断原因（如「因 MCode 重启中断」），noteLostWorktree 为真时
+// cause 是要写进提示的中断原因（如 "was interrupted by an MCode restart"），noteLostWorktree 为真时
 // 会在 worktree 已不存在的情况下额外说明半成品已丢失。
 // 该函数只负责派出新会话，替换 lead.bees 里的旧条目由调用方完成。
 func (m *Manager) respawnBeeWithHandoff(ctx context.Context, leadThreadID string, old Bee, cause string, noteLostWorktree bool) (Bee, error) {
@@ -7941,7 +8047,7 @@ func (m *Manager) respawnBeeWithHandoff(ctx context.Context, leadThreadID string
 	if !m.preparePartialReuse(ctx, workDir, cause, old.Summary, promptText, &partial, &spec) {
 		if noteLostWorktree {
 			// 半成品已不存在：说清楚要从头做，避免新 bee 以为还有现场可接手。
-			spec.Prompt = fmt.Sprintf("上一个子代理%s，但它的工作副本已经不存在，之前的半成品改动无法接手，请从头完成任务。\n\n原始任务：\n%s", cause, promptText)
+			spec.Prompt = fmt.Sprintf("The previous bee %s, but its working copy no longer exists, so its partial changes cannot be taken over. Do the task from the start.\n\nOriginal task:\n%s", cause, promptText)
 		}
 	}
 	return m.startSingleBee(ctx, leadThreadID, old.ProjectID, workDir, spec, old.Index, leadPrefix)
@@ -8038,12 +8144,12 @@ func (m *Manager) RetryBee(ctx context.Context, leadThreadID, beeThreadID string
 	cause := strings.TrimSpace(old.Summary)
 	if cause == "" {
 		if old.Status == StatusFailed {
-			cause = "执行失败"
+			cause = "failed"
 		} else {
-			cause = "被手动停止"
+			cause = "was stopped manually"
 		}
 	}
-	newBee, err := m.respawnBeeWithHandoff(ctx, leadThreadID, old, fmt.Sprintf("因「%s」中断", cause), true)
+	newBee, err := m.respawnBeeWithHandoff(ctx, leadThreadID, old, fmt.Sprintf("was interrupted (%s)", cause), true)
 	if err != nil {
 		return Bee{}, err
 	}

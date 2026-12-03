@@ -183,7 +183,7 @@ func Check(in Input) Verdict {
 	// 硬锁只作用于看板任务的 bash 类调用；普通交互会话 HardLocked 为 false，行为不变。
 	if in.HardLocked && in.ToolName == "bash" {
 		if lock, hit := CheckHardLock(command, in.HardLockOverride); hit {
-			return Verdict{Action: Deny, Reason: "危险操作已锁定，需要用户答决策卡后解锁：" + lock.Reason}
+			return Verdict{Action: Deny, Reason: "Dangerous operation locked; the user must answer the decision card to unlock it: " + lock.Reason}
 		}
 	}
 	webFetch := in.ToolName == "web_fetch" || in.ToolName == "mcp__magpie_search__web_search" || in.ToolName == "mcp__magpie_search__web_fetch"
@@ -211,11 +211,11 @@ func Check(in Input) Verdict {
 	if in.Mode == harness.ModeReadOnly && !reads && !in.ReadOnlyHint && !(in.Plan && strings.HasPrefix(in.ToolName, "mcp__mcode__")) {
 		if in.ToolName == "bash" {
 			if in.Sandboxed {
-				return Verdict{Action: Deny, Reason: "只读档不能向远程或设备写入（git push、curl 提交数据、gh 写操作、ssh、adb install/push/shell 写操作等），请只做调研；本机只有 $TMPDIR 可写。"}
+				return Verdict{Action: Deny, Reason: "Read-only mode cannot write to remotes or devices (git push, curl data submission, gh write operations, ssh, adb install/push/shell write operations, etc.). Research only; locally only $TMPDIR is writable."}
 			}
-			return Verdict{Action: Deny, Reason: "只读档只能运行只读命令，请使用 ls、cat、sed -n、rg、git log、go doc 或 read/grep 工具，不要换写法重试被拒的命令。"}
+			return Verdict{Action: Deny, Reason: "Read-only mode can only run read-only commands. Use ls, cat, sed -n, rg, git log, go doc, or the read/grep tools; do not rephrase and retry a denied command."}
 		}
-		return Verdict{Action: Deny, Reason: "只读模式不允许修改：" + in.ToolName}
+		return Verdict{Action: Deny, Reason: "Read-only mode does not allow modifications: " + in.ToolName}
 	}
 	// 敏感调用总要询问，其余按模式决定放行。
 	if sensitive == "" {
@@ -273,7 +273,7 @@ var find = " -delete -exec -execdir -ok -okdir -fprint -fprint0 -fprintf -fls "
 
 // LeadPlansOnlyDenial 判断主代理工具调用是否违反只规划约束。
 func LeadPlansOnlyDenial(toolName string, args json.RawMessage) string {
-	const denial = "主代理只负责规划和验证，请将修改交给 bee，不要换工具或命令重试。"
+	const denial = "The lead agent is only responsible for planning and verification; delegate modifications to a bee and do not retry with another tool or command."
 	name := strings.ToLower(strings.TrimSpace(toolName))
 	if strings.HasPrefix(name, "mcp__mcode__") {
 		return ""

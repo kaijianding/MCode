@@ -314,7 +314,7 @@ func TestManager_ResumeAllInterrupted_FailureReportsStopped(t *testing.T) {
 		t.Fatalf("续跑失败后应正常汇报已停止：%v", reports)
 	}
 	for _, report := range reports {
-		if !strings.Contains(report, "已停止") || !strings.Contains(report, "续跑失败") {
+		if !strings.Contains(report, "stopped") || !strings.Contains(report, "续跑失败") {
 			t.Fatalf("应汇报已停止及续跑失败原因：%s", report)
 		}
 	}
@@ -611,7 +611,7 @@ func TestManager_ResumeInterrupted_ContinuesOriginalSession(t *testing.T) {
 			followUps := append([]fakeFollowUp(nil), driver.followUps...)
 			starts := driver.nextID
 			driver.mu.Unlock()
-			const message = "上一轮因 MCode 重启中断。先判断任务是否已经完成：如果已完成且最终报告已输出，直接再输出一次最终报告，不要重复已做的工作；如果未完成，从中断处继续，并在结束时输出最终报告。\n\n如果你看不到上一轮的对话，就按下面的原始任务从头完成。\n\n原始任务：\n原始 brief"
+			const message = "The previous turn was interrupted by an MCode restart. First decide whether the task is already done: if it is done and the final report was already output, output the final report once more without repeating work; if it is not done, continue from where it stopped and output the final report when you finish.\n\nIf you cannot see the previous turn's conversation, do the task from the start using the original task below.\n\nOriginal task:\n原始 brief"
 			if len(followUps) != 1 || followUps[0].threadID != threadID || followUps[0].text != message {
 				t.Fatalf("应向原会话投递一条续接消息，实际 %+v", followUps)
 			}
@@ -749,7 +749,7 @@ func TestManager_ContinueInterruptedBee_OriginalTaskFallback(t *testing.T) {
 		task string
 		want string
 	}{
-		{name: "使用任务", task: "原始任务内容", want: "\n\n如果你看不到上一轮的对话，就按下面的原始任务从头完成。\n\n原始任务：\n原始任务内容"},
+		{name: "使用任务", task: "原始任务内容", want: "\n\nIf you cannot see the previous turn's conversation, do the task from the start using the original task below.\n\nOriginal task:\n原始任务内容"},
 		{name: "没有任务"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -762,7 +762,7 @@ func TestManager_ContinueInterruptedBee_OriginalTaskFallback(t *testing.T) {
 			if !sent || !resumed {
 				t.Fatalf("应成功续接：sent=%v resumed=%v", sent, resumed)
 			}
-			const base = "上一轮因 MCode 重启中断。先判断任务是否已经完成：如果已完成且最终报告已输出，直接再输出一次最终报告，不要重复已做的工作；如果未完成，从中断处继续，并在结束时输出最终报告。"
+			const base = "The previous turn was interrupted by an MCode restart. First decide whether the task is already done: if it is done and the final report was already output, output the final report once more without repeating work; if it is not done, continue from where it stopped and output the final report when you finish."
 			driver.mu.Lock()
 			followUps := append([]fakeFollowUp(nil), driver.followUps...)
 			driver.mu.Unlock()

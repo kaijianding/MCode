@@ -157,14 +157,14 @@ func markdownDocOptions(c *ui.Context, s *chatState, baseSize float32, baseDir s
 // swarmReportDetailOpen 记录胶囊浮窗与汇报卡片内「详情」折叠块的展开状态，由 swarmFloatMu 保护。
 var swarmReportDetailOpen = make(map[string]bool)
 
-// splitSwarmReport 把子代理汇报按独占一行的「## 结论」和「## 详情」拆成两段；
-// 找不到「## 结论」时 conclusion 返回空串，detail 返回原文 TrimSpace。
+// splitSwarmReport 把子代理汇报按独占一行的「## Conclusion」和「## Details」（兼容旧的「## 结论」「## 详情」）拆成两段；
+// 找不到结论标题时 conclusion 返回空串，detail 返回原文 TrimSpace。
 func splitSwarmReport(summary string) (conclusion, detail string) {
 	normalized := strings.ReplaceAll(summary, "\r\n", "\n")
 	lines := strings.Split(normalized, "\n")
 	conclusionIdx := -1
 	for i, line := range lines {
-		if strings.TrimSpace(line) == "## 结论" {
+		if h := strings.TrimSpace(line); h == "## Conclusion" || h == "## 结论" {
 			conclusionIdx = i
 			break
 		}
@@ -174,7 +174,7 @@ func splitSwarmReport(summary string) (conclusion, detail string) {
 	}
 	detailIdx := -1
 	for i := conclusionIdx + 1; i < len(lines); i++ {
-		if strings.TrimSpace(lines[i]) == "## 详情" {
+		if h := strings.TrimSpace(lines[i]); h == "## Details" || h == "## 详情" {
 			detailIdx = i
 			break
 		}

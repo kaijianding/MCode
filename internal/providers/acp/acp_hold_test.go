@@ -231,7 +231,7 @@ func TestACPHoldAttachContinues(t *testing.T) {
 		t.Fatalf("会话或进程未复用: %v", messages)
 	}
 	prompts := featureParams(messages, "session/prompt")
-	if prompts[0]["sessionId"] != prompts[1]["sessionId"] || prompts[1]["prompt"].([]any)[0].(map[string]any)["text"] != "后台任务已结束，请根据结果继续。" {
+	if prompts[0]["sessionId"] != prompts[1]["sessionId"] || prompts[1]["prompt"].([]any)[0].(map[string]any)["text"] != attachContinuePrompt {
 		t.Fatalf("Attach prompt = %v", prompts[1])
 	}
 	if testProcessAlive(roots[0]) || f.h.HasUnsolicitedOutput(f.turn.ThreadID) {

@@ -139,7 +139,7 @@ func (d *Desk) loop(ctx context.Context, in Inbound, snap Snapshot) error {
 		for _, call := range resp.Message.ToolCalls {
 			tool, ok := tools.Get(call.Name)
 			if !ok {
-				req.Messages = append(req.Messages, result(call, nil, fmt.Errorf("未知工具：%s", call.Name)))
+				req.Messages = append(req.Messages, result(call, nil, fmt.Errorf("unknown tool: %s", call.Name)))
 				continue
 			}
 			if _, err := validate(tool, call.Arguments); err != nil {
@@ -147,7 +147,7 @@ func (d *Desk) loop(ctx context.Context, in Inbound, snap Snapshot) error {
 				continue
 			}
 			if tool.Write {
-				req.Messages = append(req.Messages, result(call, "尚未执行，需要的话再发一次", nil))
+				req.Messages = append(req.Messages, result(call, "not executed yet; call again if needed", nil))
 				continue
 			}
 			v, err := tool.Run(ctx, call.Arguments)

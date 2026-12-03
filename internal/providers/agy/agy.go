@@ -55,10 +55,10 @@ CRITICAL:
 
 	// transientRetryPrompt 用于在遭遇后端临时 400 错误自动续跑时，作为 stdin 的基础用户提示词，
 	// 避免模型重复整轮已完成的任务步骤。
-	transientRetryPrompt = "上一次请求被模型后端临时拒绝（INVALID_ARGUMENT 400），请从中断处继续完成原任务，不要重复已完成的步骤或已输出的内容。"
+	transientRetryPrompt = "The previous request was temporarily rejected by the model backend (INVALID_ARGUMENT 400). Continue the original task from where it stopped; do not repeat completed steps or already output content."
 	// networkRetryPrompt 用于网络抖动（EOF/连接重置等）后在同一会话内自动续跑时，
 	// 作为 stdin 的基础用户提示词，避免模型重复整轮已完成的任务步骤。
-	networkRetryPrompt = "上一次请求因网络中断（连接被重置或提前断开）而失败，请从中断处继续完成原任务，不要重复已完成的步骤或已输出的内容。"
+	networkRetryPrompt = "The previous request failed due to a network interruption (connection reset or closed early). Continue the original task from where it stopped; do not repeat completed steps or already output content."
 )
 
 // userHomeDir 是 os.UserHomeDir 的可替换副本，方便测试覆盖主目录获取失败分支。
@@ -74,7 +74,7 @@ func isolatedHomeHint(accountID string) string {
 	if err != nil || strings.TrimSpace(homeDir) == "" {
 		return ""
 	}
-	return fmt.Sprintf("命令里的 ~ 和 $HOME 指向账号隔离目录，不是用户主目录。用户主目录是 %s，访问其中的文件请写绝对路径。", homeDir)
+	return fmt.Sprintf("In commands, ~ and $HOME point to the isolated account directory, not the user's home directory. The user's home directory is %s; use absolute paths to access files there.", homeDir)
 }
 
 func prependIsolatedHomeHint(accountID, prompt string) string {

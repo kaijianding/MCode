@@ -133,7 +133,7 @@ func (r *Registry) registerKanbanTools(s *Server) {
 	// kanban_task_diff 只读：把任务 worktree 相对 HEAD 的 diff 交给模型，便于评审与复核。
 	r.Register(ToolDefinition{
 		Name:        kanbanTaskDiffToolName,
-		Description: "读取看板任务在其 worktree 中相对 HEAD 的代码变更（只读）。没有变更时说明没有变更；超过 200 KB 时截断并在末尾标注（diff 已截断）。",
+		Description: "Read code changes in the kanban task's worktree relative to HEAD (read-only). States when there are no changes; truncates above 200 KB with (diff truncated) appended.",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -285,7 +285,7 @@ func (r *Registry) registerKanbanTools(s *Server) {
 				},
 				"user_confirmed": map[string]any{
 					"type":        "boolean",
-					"description": "Set to true only when the user has explicitly agreed in the conversation. Needed to reject a task that was already rejected once, or to accept a task whose acceptance criteria contain [你验].",
+					"description": "Set to true only when the user has explicitly agreed in the conversation. Needed to reject a task that was already rejected once, or to accept a task whose acceptance criteria require user verification.",
 				},
 				"request_id": map[string]any{
 					"type":        "string",
@@ -442,12 +442,12 @@ func (r *Registry) registerKanbanTools(s *Server) {
 
 	r.Register(ToolDefinition{
 		Name:        "kanban_submit_result",
-		Description: "提交任务结果：status 为 done、failed、waiting、delegated 或 needs_decision。",
+		Description: "Submit the task result with status set to done, failed, waiting, delegated, or needs_decision.",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"status":         map[string]any{"type": "string", "enum": []string{"done", "failed", "waiting", "delegated", "needs_decision"}, "description": "结果状态：waiting 只用于本轮结束后还要等外部事件（人工处理、外部系统、定时条件）的情况；本轮还在进行的工作（命令、测试、派出的 bee）不算 waiting，等它们完成后再提交。"},
-				"no_change":      map[string]any{"type": "boolean", "description": "例行检查且没有任何变化时为 true"},
+				"status":         map[string]any{"type": "string", "enum": []string{"done", "failed", "waiting", "delegated", "needs_decision"}, "description": "Result status: use waiting only when you must wait for an external event after this turn ends (human action, external system, or scheduled condition); work still running in this turn (commands, tests, dispatched bees) is not waiting—wait for it to finish before submitting."},
+				"no_change":      map[string]any{"type": "boolean", "description": "Set to true for routine checks with no changes."},
 				"waiting_on":     map[string]any{"type": "string"},
 				"wait_kind":      map[string]any{"type": "string", "enum": []string{"human", "machine"}},
 				"wait_minutes":   map[string]any{"type": "integer"},
@@ -706,7 +706,7 @@ func handleKanbanReadCard(tc ToolContext, args map[string]any) ToolResult {
 const kanbanTaskDiffMaxBytes = 200 * 1024
 
 // kanbanTaskDiffTruncatedMark 是 diff 被截断后追加在末尾的一行说明。
-const kanbanTaskDiffTruncatedMark = "（diff 已截断）"
+const kanbanTaskDiffTruncatedMark = "(diff truncated)"
 
 // handleKanbanTaskDiff 返回任务 worktree 相对 HEAD 的 diff：只读，不改动 worktree。
 func handleKanbanTaskDiff(tc ToolContext, args map[string]any) ToolResult {
@@ -742,7 +742,7 @@ func handleKanbanTaskDiff(tc ToolContext, args map[string]any) ToolResult {
 // 过长时按 rune 边界截到 200 KB；服务层或本地任一环节截断都在末尾追加标记。
 func kanbanTaskDiffText(diff string, truncated bool) string {
 	if strings.TrimSpace(diff) == "" {
-		return "该任务没有代码变更"
+		return "No code changes for this task."
 	}
 	if len(diff) > kanbanTaskDiffMaxBytes {
 		diff = truncateAtRuneBoundary(diff, kanbanTaskDiffMaxBytes)
@@ -1178,11 +1178,14 @@ func handleKanbanReviewTask(tc ToolContext, args map[string]any) ToolResult {
 // goalOwnerSteward 是总管创建目标时写入 Goal.Owner 的标记值，与 app 包的 goalOwnerSteward 一致。
 const goalOwnerSteward = "steward"
 
-// acceptanceUserVerifyTag 是验收标准里「必须由用户亲手验证」的行首标签。
-const acceptanceUserVerifyTag = "[你验]"
+// acceptanceUserVerifyTag 与 acceptanceUserVerifyTagEn 是验收标准里「必须由用户亲手验证」的行首标签。
+const (
+	acceptanceUserVerifyTag   = "[你验]"
+	acceptanceUserVerifyTagEn = "[verify]"
+)
 
 // goalReviewGuard 拦住总管对自己目标下任务的越级审批：同一任务第二次打回，
-// 以及验收标准含 [你验] 的接受，都必须先问用户；user_confirmed 为真表示用户已明确同意。
+// 以及验收标准含 [你验] 或 [verify] 的接受，都必须先问用户；user_confirmed 为真表示用户已明确同意。
 // 普通会话（调用方会话不等于目标的 PlanThreadID）不受影响。
 func goalReviewGuard(tc ToolContext, task store.Task, decision kanban.ReviewDecision, args map[string]any) *ToolResult {
 	if decision != kanban.ReviewReject && decision != kanban.ReviewAccept {
@@ -1205,13 +1208,13 @@ func goalReviewGuard(tc ToolContext, task store.Task, decision kanban.ReviewDeci
 	var reason string
 	switch {
 	case decision == kanban.ReviewReject && task.RejectCount >= 1:
-		reason = "这个任务已经被打回过一次，第二次打回要由用户决定。"
-	case decision == kanban.ReviewAccept && strings.Contains(task.AcceptanceCriteria, acceptanceUserVerifyTag):
-		reason = "这个任务的验收标准里有 [你验]，只能由用户确认后才能接受。"
+		reason = "This task has already been rejected once; a second rejection requires user decision. "
+	case decision == kanban.ReviewAccept && (strings.Contains(task.AcceptanceCriteria, acceptanceUserVerifyTag) || strings.Contains(task.AcceptanceCriteria, acceptanceUserVerifyTagEn)):
+		reason = "This task's acceptance criteria require user verification, so it can only be accepted after user confirmation. "
 	default:
 		return nil
 	}
-	res := toolError(CodeForbidden, reason+"需要向用户说明情况并等待明确确认。", false,
+	res := toolError(CodeForbidden, reason+"Explain the situation to the user and wait for explicit confirmation.", false,
 		"Ask the user first; once they agree, repeat the call with user_confirmed=true.")
 	return &res
 }
@@ -1228,7 +1231,7 @@ func handleKanbanCreateGoal(tc ToolContext, args map[string]any) ToolResult {
 	}
 	// 任务执行会话运行在任务 worktree 中，禁止再创建目标以防递归派发（D-KB-019）。
 	if tc.WorkDir != "" && tc.Server.opts.Kanban != nil && tc.Server.opts.Kanban.IsTaskWorktreeDir(tc.WorkDir) {
-		return toolError(CodeForbidden, "任务执行会话不能创建目标，以防递归派发", false)
+		return toolError(CodeForbidden, "Task execution sessions cannot create goals to prevent recursive delegation", false)
 	}
 	prompt, _ := args["prompt"].(string)
 	if strings.TrimSpace(prompt) == "" {

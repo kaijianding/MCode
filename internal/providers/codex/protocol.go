@@ -1356,7 +1356,7 @@ func approvalDeclineResult(method string) json.RawMessage {
 	case "applyPatchApproval", "execCommandApproval":
 		body, _ := json.Marshal(map[string]any{
 			"decision": map[string]any{
-				"denied": map[string]any{"rejection": "用户拒绝了该请求"},
+				"denied": map[string]any{"rejection": "User denied this request"},
 			},
 		})
 		return body

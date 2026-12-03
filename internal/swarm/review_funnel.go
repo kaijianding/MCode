@@ -277,7 +277,7 @@ func (m *Manager) runL0(ctx context.Context, leadThreadID string, h Bee) {
 	if m.reviewMode() == reviewModeOff {
 		if h.AcceptanceReturns > 0 {
 			if dispute, ok := acceptanceDisputeReason(h.Summary); ok {
-				m.finishAcceptanceFailure(leadThreadID, h, "验收存疑："+dispute)
+				m.finishAcceptanceFailure(leadThreadID, h, acceptanceDisputedMarker+" "+dispute)
 				return
 			}
 		}
@@ -295,7 +295,7 @@ func (m *Manager) runL0(ctx context.Context, leadThreadID string, h Bee) {
 			m.finishAcceptanceFailure(leadThreadID, h, detail)
 			return
 		}
-		reason := fmt.Sprintf("验收命令通过：%d 条", len(h.Acceptance))
+		reason := acceptancePassedConcern(len(h.Acceptance))
 		if !m.funnelUpdate(leadThreadID, h.ThreadID, ReviewStageL0, patchSHA, func(b *Bee) {
 			b.ReviewLayer = "l0"
 			b.ReviewConcerns = []string{reason}
@@ -316,7 +316,7 @@ func (m *Manager) runL0(ctx context.Context, leadThreadID string, h Bee) {
 
 	var check reviewcheck.Result
 	if allPlan {
-		check = reviewcheck.Result{OK: true, Skipped: true, Display: "计划文档，跳过检查"}
+		check = reviewcheck.Result{OK: true, Skipped: true, Display: "plan document, check skipped"}
 	} else {
 		check = m.runReviewCheck(ctx, h, runtime)
 	}
@@ -327,13 +327,13 @@ func (m *Manager) runL0(ctx context.Context, leadThreadID string, h Bee) {
 	fingerprint := m.worktreeFingerprint(ctx, h)
 	concerns := l0Concerns(h, check)
 	if check.OK && !check.Skipped && strings.TrimSpace(check.Display) != "" {
-		concerns = append(concerns, "L0 检查通过："+check.Display)
+		concerns = append(concerns, "L0 check passed: "+check.Display)
 	}
 
 	if !allPlan && !check.Skipped && !check.OK {
-		reason := fmt.Sprintf("L0 检查失败：%s", check.Display)
+		reason := fmt.Sprintf("L0 check failed: %s", check.Display)
 		if check.TimedOut {
-			reason += "（超时）"
+			reason += " (timed out)"
 		}
 		if tail := strings.TrimSpace(reviewcheck.Tail(check.Output, 30, 4096)); tail != "" {
 			reason += "\n" + tail
@@ -344,7 +344,7 @@ func (m *Manager) runL0(ctx context.Context, leadThreadID string, h Bee) {
 
 	if h.AcceptanceReturns > 0 {
 		if dispute, ok := acceptanceDisputeReason(h.Summary); ok {
-			m.finishL0Reject(leadThreadID, h, fingerprint, concerns, "验收存疑："+dispute)
+			m.finishL0Reject(leadThreadID, h, fingerprint, concerns, acceptanceDisputedMarker+" "+dispute)
 			return
 		}
 	}
@@ -359,11 +359,11 @@ func (m *Manager) runL0(ctx context.Context, leadThreadID string, h Bee) {
 		if m.beeAcceptanceStopped(leadThreadID, h.ThreadID) {
 			return
 		}
-		m.finishL0Reject(leadThreadID, h, fingerprint, concerns, "验收命令失败："+detail)
+		m.finishL0Reject(leadThreadID, h, fingerprint, concerns, acceptanceFailedMarker+" "+detail)
 		return
 	}
 	if !h.ReadOnly && len(h.ChangedFiles) > 0 && len(h.Acceptance) > 0 {
-		concerns = append(concerns, fmt.Sprintf("验收命令通过：%d 条", len(h.Acceptance)))
+		concerns = append(concerns, acceptancePassedConcern(len(h.Acceptance)))
 	}
 	if m.reviewMode() == reviewModeHuman {
 		if m.funnelUpdate(leadThreadID, h.ThreadID, ReviewStageL0, patchSHA, func(b *Bee) {
@@ -428,7 +428,7 @@ func (m *Manager) runReviewCheck(ctx context.Context, h Bee, rt reviewRuntimeInf
 	}
 	cmd, ok := reviewcheck.ResolveCommand(h.WorktreePath, h.ChangedFiles, rt.configured, rt.timeout)
 	if !ok {
-		return reviewcheck.Result{OK: true, Skipped: true, Display: "未识别检查命令"}
+		return reviewcheck.Result{OK: true, Skipped: true, Display: "check command not recognized"}
 	}
 	cmd = reviewcheck.WithTests(cmd, rt.runTests)
 	return reviewcheck.Run(ctx, h.WorktreePath, cmd, l0MaxOutput)
@@ -494,19 +494,24 @@ func (m *Manager) reviewCheckBudget(leadThreadID string, h Bee) time.Duration {
 	return rt.timeout*time.Duration(1+len(h.Acceptance)) + reviewCheckBudgetMargin
 }
 
-const acceptanceFailurePromptSuffix = "\n\n在当前工作副本里修复，让验收命令通过，然后重新输出最终报告。确认时只跑失败输出里点名的测试或命令（Go 测试用 go test -run '^测试名$' 加超时），等它跑完、看到结果再结束本轮；整条验收命令由 mcode 在你汇报后重跑，你不要再跑一遍。如果你确认是验收命令本身写错了（与任务要求矛盾，或检查了与本任务无关的内容），不要为迁就它改代码，直接输出最终报告，第一行写「验收存疑：<理由>」。"
+const acceptanceFailurePromptSuffix = "\n\nFix it in the current worktree so the acceptance command passes, then output the final report again. To confirm, run only the tests or commands named in the failure output (for Go tests use go test -run '^TestName$' with a timeout), and wait for the result before ending the turn; mcode reruns the whole acceptance command after you report, so do not run it again yourself. If you are sure the acceptance command itself is wrong (it contradicts the task, or checks something unrelated to this task), do not change code to satisfy it: output the final report directly, with the first line `Acceptance disputed: <reason>`."
 
-// acceptanceDisputeReason 从 bee 汇报的第一个非空行中提取「验收存疑：<理由>」的理由。
+// acceptanceDisputeReason 从 bee 汇报的第一个非空行中提取「Acceptance disputed: <reason>」（兼容旧的「验收存疑：<理由>」）的理由。
 func acceptanceDisputeReason(summary string) (string, bool) {
 	for _, line := range strings.Split(summary, "\n") {
 		trimmed := strings.TrimSpace(line)
 		if trimmed == "" {
 			continue
 		}
-		if !strings.HasPrefix(trimmed, "验收存疑") {
+		rest := trimmed
+		switch {
+		case strings.HasPrefix(trimmed, acceptanceDisputedMarker):
+			rest = strings.TrimPrefix(trimmed, acceptanceDisputedMarker)
+		case strings.HasPrefix(trimmed, legacyAcceptanceDisputedMarker):
+			rest = strings.TrimPrefix(trimmed, legacyAcceptanceDisputedMarker)
+		default:
 			return "", false
 		}
-		rest := strings.TrimPrefix(trimmed, "验收存疑")
 		rest = strings.TrimSpace(rest)
 		rest = strings.TrimPrefix(rest, "：")
 		rest = strings.TrimPrefix(rest, ":")
@@ -585,7 +590,7 @@ func (m *Manager) returnAcceptanceFailure(ctx context.Context, leadThreadID stri
 	if m.beeAcceptanceStopped(leadThreadID, h.ThreadID) {
 		return false
 	}
-	msg := "mcode 在你汇报后运行验收命令，失败了：\n\n" + detail + acceptanceFailurePromptSuffix
+	msg := "After you reported, mcode ran the acceptance commands and one failed:\n\n" + detail + acceptanceFailurePromptSuffix
 	if err := messenger.SendFollowUp(ctx, h.ThreadID, msg); err != nil {
 		return false
 	}
@@ -734,7 +739,7 @@ func (m *Manager) buildL2Request(ctx context.Context, leadThreadID string, h Bee
 		Name:    h.Name,
 		Brief:   reviewBrief(h),
 		Summary: h.Summary,
-		Check:   reviewcheck.Result{OK: true, Display: "L0 检查通过"},
+		Check:   reviewcheck.Result{OK: true, Display: "L0 check passed"},
 		Scope:   reviewcheck.ParseScope(reviewBrief(h), h.ChangedFiles, h.WritePaths),
 	}
 	diff, truncated, err := m.reviewDiff(ctx, h.WorktreePath, h.BaseCommit, h.ChangedFiles, budget.PerRequestBytes)
@@ -770,8 +775,7 @@ func (m *Manager) applyL2Decision(ctx context.Context, leadThreadID string, h Be
 	concerns := append([]string(nil), extraConcerns...)
 	concerns = append(concerns, decision.Concerns...)
 	if len(h.Acceptance) > 0 {
-		passed := fmt.Sprintf("验收命令通过：%d 条", len(h.Acceptance))
-		if containsString(h.ReviewConcerns, passed) {
+		if passed, ok := findAcceptancePassedConcern(h.ReviewConcerns, len(h.Acceptance)); ok {
 			concerns = append(concerns, passed)
 		}
 	}
@@ -788,7 +792,7 @@ func (m *Manager) applyL2Decision(ctx context.Context, leadThreadID string, h Be
 		}
 		reason := strings.TrimSpace(decision.Reason)
 		if reason == "" {
-			reason = "L2 审查通过"
+			reason = "L2 review passed"
 		}
 		if !m.funnelUpdate(leadThreadID, h.ThreadID, ReviewStageL2, h.ReviewPatchSHA, func(b *Bee) {
 			b.ReviewLayer = "l2"
@@ -813,7 +817,7 @@ func (m *Manager) applyL2Decision(ctx context.Context, leadThreadID string, h Be
 		}
 		reason := strings.TrimSpace(decision.Reason)
 		if reason == "" {
-			reason = "L2 审查未通过"
+			reason = "L2 review did not pass"
 		}
 		if !m.funnelUpdate(leadThreadID, h.ThreadID, ReviewStageL2, h.ReviewPatchSHA, func(b *Bee) {
 			b.ReviewLayer = "l2"
@@ -874,7 +878,7 @@ func (m *Manager) reviewGenerate(ctx context.Context, prompt string) (text, prov
 		}
 	}
 	if explicit != "" && len(usable) > 0 && !containsString(usable, explicit) {
-		concerns = append(concerns, fmt.Sprintf("审查 provider %s 不可用，已回退到 %s", explicit, usable[0]))
+		concerns = append(concerns, fmt.Sprintf("Review provider %s is unavailable; fell back to %s", explicit, usable[0]))
 	}
 	if len(usable) == 0 {
 		return "", "", "", concerns, fmt.Errorf("没有可用的审查 provider")
@@ -1038,7 +1042,7 @@ func allPlanChanges(paths []string) bool {
 func l0Concerns(h Bee, check reviewcheck.Result) []string {
 	var concerns []string
 	if check.Skipped {
-		concerns = append(concerns, "L0 跳过的检查："+check.Display)
+		concerns = append(concerns, "L0 skipped check: "+check.Display)
 	}
 	return concerns
 }
@@ -1047,10 +1051,10 @@ func l0Concerns(h Bee, check reviewcheck.Result) []string {
 func scopeConcerns(scope reviewcheck.Scope, changes []reviewfunnel.Change) []string {
 	var concerns []string
 	for _, p := range scope.Hard {
-		concerns = append(concerns, "越界（硬）："+p)
+		concerns = append(concerns, "Out of scope (hard): "+p)
 	}
 	for _, p := range scope.Soft {
-		concerns = append(concerns, "越界（软）："+p)
+		concerns = append(concerns, "Out of scope (soft): "+p)
 	}
 	return concerns
 }
@@ -1161,7 +1165,7 @@ func (m *Manager) runAcceptance(ctx context.Context, leadThreadID string, h Bee)
 	const marker = "\nmcode-acceptance-exit:"
 	for i, command := range h.Acceptance {
 		if ctx.Err() != nil {
-			return false, fmt.Sprintf("%s（已取消）", command)
+			return false, fmt.Sprintf("%s (cancelled)", command)
 		}
 		now := time.Now()
 		setProgress(i+1, &now)
@@ -1185,17 +1189,17 @@ func (m *Manager) runAcceptance(ctx context.Context, leadThreadID string, h Bee)
 			Shell: shell, Args: [][]string{args}, Display: command, Timeout: timeout, Env: loginenv.Environ(),
 		}, l0MaxOutput)
 		if ctx.Err() != nil {
-			return false, fmt.Sprintf("%s（已取消）", command)
+			return false, fmt.Sprintf("%s (cancelled)", command)
 		}
-		status := "执行失败"
+		status := "execution failed"
 		output := result.Output
 		if idx := strings.LastIndex(output, marker); idx >= 0 {
-			status = "退出码 " + strings.TrimSpace(output[idx+len(marker):])
+			status = "exit code " + strings.TrimSpace(output[idx+len(marker):])
 			output = output[:idx]
 		}
 		if result.OK {
 			if commandUsesGoTest(command) && !goTestRanAnyTest(output) {
-				detail := fmt.Sprintf("%s（%s）", command, "验收命令没有执行任何测试（检查 -run 名字和包路径）")
+				detail := fmt.Sprintf("%s (%s)", command, "the acceptance command ran no tests; check the -run name and the package path")
 				if tail := strings.TrimSpace(reviewcheck.Tail(output, 30, 4096)); tail != "" {
 					detail += "\n" + tail
 				}
@@ -1204,9 +1208,9 @@ func (m *Manager) runAcceptance(ctx context.Context, leadThreadID string, h Bee)
 			continue
 		}
 		if result.TimedOut {
-			status = "超时"
+			status = "timed out"
 		}
-		detail := fmt.Sprintf("%s（%s）", command, status)
+		detail := fmt.Sprintf("%s (%s)", command, status)
 		if tail := strings.TrimSpace(reviewcheck.Tail(output, 30, 4096)); tail != "" {
 			detail += "\n" + tail
 		}

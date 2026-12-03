@@ -779,11 +779,11 @@ func describeStarted(entries []*swarmStartedEntry) string {
 	for _, e := range entries {
 		name := e.name
 		if name == "" {
-			name = "排队中"
+			name = "queued"
 		}
-		parts = append(parts, fmt.Sprintf("%s（%s）", e.task, name))
+		parts = append(parts, fmt.Sprintf("%s (%s)", e.task, name))
 	}
-	return strings.Join(parts, "、")
+	return strings.Join(parts, ", ")
 }
 
 // reset 开始新一轮助手流：替换解析器并清空本轮计数与抑制标记。
@@ -1105,13 +1105,13 @@ func (d *swarmStreamDispatcher) reportOverCap(threadID string, st *swarmStreamSt
 	}
 	limit := d.entryCap()
 	started := st.streamed + st.settled
-	d.reportBlockProblem(threadID, fmt.Sprintf("本块条目数超过并发上限 %d：已启动前 %d 个，其余 %d 个条目未派发。请等这批子代理汇报后，在新的 swarm 块里重新发送剩余条目，每个块的条目数不要超过 %d。", limit, started, st.overCap, limit))
+	d.reportBlockProblem(threadID, fmt.Sprintf("This block has more entries than the concurrency limit of %d: the first %d started and the other %d were not dispatched. Wait for this batch of bees to report, then resend the remaining entries in a new swarm block with at most %d entries per block.", limit, started, st.overCap, limit))
 }
 
 // reportPlanRefused 汇总本回合被 Plan 模式限制的条目。
 func (d *swarmStreamDispatcher) reportPlanRefused(threadID string, st *swarmStreamState) {
 	if st.planRefused > 0 {
-		d.reportBlockProblem(threadID, fmt.Sprintf("当前为 Plan 模式：只能派发只读档的 bee，本回合有 %d 个其他档的条目没有派发。请把调研改派只读档，改动等计划获批后再派。", st.planRefused))
+		d.reportBlockProblem(threadID, fmt.Sprintf("Plan mode is on: only read-only bees can be dispatched, and %d entries of other tiers were not dispatched in this turn. Send research to a read-only tier and dispatch changes after the plan is approved.", st.planRefused))
 	}
 }
 
@@ -1119,12 +1119,12 @@ func (d *swarmStreamDispatcher) reportPlanRefused(threadID string, st *swarmStre
 // 否则主代理不知道它们已经在跑，会照旧重发整块，同一批工作被派两次。
 func (d *swarmStreamDispatcher) reportParseFailure(threadID string, st *swarmStreamState, err error) {
 	if len(st.started) == 0 {
-		d.reportBlockProblem(threadID, "委派块没能解析："+err.Error()+"。请修正后重新输出 ```swarm 块，或自己完成这些工作。")
+		d.reportBlockProblem(threadID, "The delegation block could not be parsed: "+err.Error()+". Fix it and output the ```swarm block again, or do the work yourself.")
 		return
 	}
 	// bee 的名字在派发时才分配，先等队列落地再回送，文案里才能点名。
 	d.drain(threadID, swarmDrainTimeout)
-	d.reportBlockProblem(threadID, fmt.Sprintf("委派块没能解析：%s。本回合已启动 %d 条：%s。这些已在运行，不要重发；只在新的 swarm 块里输出尚未启动的条目。", err.Error(), len(st.started), describeStarted(st.started)))
+	d.reportBlockProblem(threadID, fmt.Sprintf("The delegation block could not be parsed: %s. %d entries already started in this turn: %s. They are running; do not resend them, and output only the entries not yet started in a new swarm block.", err.Error(), len(st.started), describeStarted(st.started)))
 }
 
 // reportSkipped 汇总本回合因跨回合去重跳过的条目，每回合最多回送一次。
@@ -1132,7 +1132,7 @@ func (d *swarmStreamDispatcher) reportSkipped(threadID string, st *swarmStreamSt
 	if len(st.skipped) == 0 {
 		return
 	}
-	d.reportBlockProblem(threadID, fmt.Sprintf("跳过 %d 条此前已经派出的条目：%s。这些已在运行，不要重发；只在新的 swarm 块里输出尚未启动的条目。", len(st.skipped), describeStarted(st.skipped)))
+	d.reportBlockProblem(threadID, fmt.Sprintf("Skipped %d entries that were already dispatched: %s. They are running; do not resend them, and output only the entries not yet started in a new swarm block.", len(st.skipped), describeStarted(st.skipped)))
 }
 
 // settleRemaining 按整段回复补齐本轮没有派出去的条目：以 prompt 文本为键比对已派集合，
@@ -1156,11 +1156,11 @@ func (d *swarmStreamDispatcher) settleRemaining(threadID, projectID, fullText st
 		d.mu.Unlock()
 	}
 	if st.suppressed {
-		bee := "本轮委派块没有派出"
+		bee := "The delegation block of this turn was not dispatched"
 		if err == nil && len(entries) > 0 {
-			bee = fmt.Sprintf("本轮委派块里的 %d 条没有派出", len(entries))
+			bee = fmt.Sprintf("%d entries in the delegation block of this turn were not dispatched", len(entries))
 		}
-		d.reportBlockProblem(threadID, fmt.Sprintf("%s：已达本次请求的 %d 轮派发上限，请汇总已有结果或自己完成剩余工作。", bee, st.limitHit))
+		d.reportBlockProblem(threadID, fmt.Sprintf("%s: the limit of %d dispatch rounds for this request is reached; summarize the results so far or do the remaining work yourself.", bee, st.limitHit))
 		return
 	}
 	if !found {
@@ -1206,7 +1206,7 @@ func (d *swarmStreamDispatcher) settleRemaining(threadID, projectID, fullText st
 	if len(pending) > 0 {
 		if !d.beginRoundLocked(st, threadID) {
 			d.mu.Unlock()
-			d.reportBlockProblem(threadID, fmt.Sprintf("本轮委派块里的 %d 条没有派出：已达本次请求的 %d 轮派发上限，请汇总已有结果或自己完成剩余工作。", len(pending), st.limitHit))
+			d.reportBlockProblem(threadID, fmt.Sprintf("%d entries in the delegation block of this turn were not dispatched: the limit of %d dispatch rounds for this request is reached; summarize the results so far or do the remaining work yourself.", len(pending), st.limitHit))
 			d.enqueue(threadID, projectID, rerunPending)
 			return
 		}
@@ -1248,11 +1248,11 @@ func (d *swarmStreamDispatcher) stopReplacedBee(job swarmStreamJob) {
 		}
 	}
 	if !found {
-		_ = d.notify(job.leadThreadID, swarm.NoticePrefix+fmt.Sprintf("没有找到名为 %s 的在跑子代理，本条已按新条目派出。", name))
+		_ = d.notify(job.leadThreadID, swarm.NoticePrefix+fmt.Sprintf("No running bee named %s was found; this entry was dispatched as a new one.", name))
 		return
 	}
 	if err := d.stopBee(d.ctx, job.leadThreadID, target.ThreadID); err != nil {
-		_ = d.notify(job.leadThreadID, swarm.NoticePrefix+fmt.Sprintf("停止子代理 %s 失败：%v，本条已按新条目派出。", name, err))
+		_ = d.notify(job.leadThreadID, swarm.NoticePrefix+fmt.Sprintf("Stopping bee %s failed: %v; this entry was dispatched as a new one.", name, err))
 		return
 	}
 	// 被取代的 bee 已经不是「在跑」了：删掉它的登记，同 prompt 重发才不会被误判为重复。
@@ -1350,10 +1350,10 @@ func (d *swarmStreamDispatcher) dispatchJob(job swarmStreamJob) {
 		}
 		if errors.Is(err, swarm.ErrRequestTimeout) {
 			// 超时后派发一律被拒：告知主代理汇总现有结果，等用户发新消息后重新计时。
-			d.reportBlockProblem(job.leadThreadID, "本轮委派块里的条目没有派出："+err.Error()+"，计时从用户最新消息起算。请汇总已有结果；如需继续派发，请用户发送新消息。")
+			d.reportBlockProblem(job.leadThreadID, "Entries in the delegation block of this turn were not dispatched: "+err.Error()+"; the timer counts from the user's latest message. Summarize the results so far; if more dispatching is needed, ask the user to send a new message.")
 			return
 		}
-		d.reportBlockProblem(job.leadThreadID, "子代理没能派出："+err.Error()+"，请重新规划或自己完成这部分工作。")
+		d.reportBlockProblem(job.leadThreadID, "The bee could not be dispatched: "+err.Error()+"; re-plan or do this part of the work yourself.")
 		return
 	}
 	// 记下派发时才分配的 bee 名与线程 ID：跨回合去重要靠线程 ID 查状态，点名回送要靠名字。
@@ -1735,13 +1735,13 @@ func wireSwarmWithModes(ctx context.Context, mgr *swarm.Manager, backend *remote
 			})
 			if err != nil {
 				// 同样要让主代理看到：这条用户消息没能转给子代理，得由主代理自己接手。
-				_ = backend.SendSwarmReport(ctx, threadID, swarm.NoticePrefix+"用户消息没能转给子代理："+err.Error()+"，请直接处理。")
+				_ = backend.SendSwarmReport(ctx, threadID, swarm.NoticePrefix+"The user message could not be forwarded to the bee: "+err.Error()+"; handle it directly.")
 				return "", err
 			}
 			if len(bees) == 0 {
 				// Manager 在部分条目启动失败时只记录失败 bee、不再返回 err，这里同样交给主代理接手。
-				err := fmt.Errorf("没有子代理启动成功")
-				_ = backend.SendSwarmReport(ctx, threadID, swarm.NoticePrefix+"用户消息没能转给子代理："+err.Error()+"，请直接处理。")
+				err := fmt.Errorf("no bee started successfully")
+				_ = backend.SendSwarmReport(ctx, threadID, swarm.NoticePrefix+"The user message could not be forwarded to the bee: "+err.Error()+"; handle it directly.")
 				return "", err
 			}
 			return bees[0].ThreadID, nil
@@ -1932,7 +1932,7 @@ func formatBeeRecall(memories []nmem.Memory) string {
 		}
 		title := strings.TrimSpace(mem.Title)
 		if title == "" {
-			title = "未命名记忆"
+			title = "Untitled memory"
 		}
 		kind := strings.TrimSpace(mem.UnitType)
 		summary := beeRecallSummary(mem.Content)
@@ -1944,11 +1944,11 @@ func formatBeeRecall(memories []nmem.Memory) string {
 		item.WriteString(title)
 		item.WriteString("**")
 		if kind != "" {
-			item.WriteString("（")
+			item.WriteString(" (")
 			item.WriteString(kind)
-			item.WriteString("）")
+			item.WriteString(")")
 		}
-		item.WriteString("：")
+		item.WriteString(": ")
 		item.WriteString(summary)
 		line := item.String()
 		lineRunes := utf8.RuneCountInString(line)

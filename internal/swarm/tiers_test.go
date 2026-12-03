@@ -179,7 +179,7 @@ func TestResolveBeeConfig_Tiers(t *testing.T) {
 		if cfg.Tier != "fast" || cfg.Model != "flash" {
 			t.Errorf("expected fallback to default tier fast, got %+v", cfg)
 		}
-		expectedNote := `未找到档位 "unknown-tier"，已按默认档位 "fast" 派发`
+		expectedNote := `Tier "unknown-tier" not found; dispatched with the default tier "fast"`
 		if len(notes) != 1 || notes[0] != expectedNote {
 			t.Errorf("expected note %q, got %v", expectedNote, notes)
 		}
@@ -239,7 +239,7 @@ func TestResolveBeeConfig_Tiers(t *testing.T) {
 		if cfg.Model != "flash" {
 			t.Errorf("model should remain flash from tier, got %s", cfg.Model)
 		}
-		expectedNote := `用户本条消息未授权指定模型 "gpt-4o"，已按档位 "fast" 派发`
+		expectedNote := `The user's message did not authorize model "gpt-4o"; dispatched with tier "fast"`
 		if len(notes) != 1 || notes[0] != expectedNote {
 			t.Errorf("expected note %q, got %v", expectedNote, notes)
 		}

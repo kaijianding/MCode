@@ -118,7 +118,11 @@ func (s *Service) CheckWaits(ctx context.Context, now time.Time) error {
 		t.Meta = EncodeTaskMeta(meta)
 		var res ExecutorResult
 		if question != "" {
-			res = ExecutorResult{Status: ResultNeedsDecision, Summary: meta.Summary, Question: question, Options: []DecisionOption{{Key: "A", Text: "继续等"}, {Key: "B", Text: "停下"}}, Recommendation: "A"}
+			opts := []DecisionOption{{Key: "A", Text: "继续等"}, {Key: "B", Text: "停下"}}
+			if s.repliesInEnglish() {
+				opts = []DecisionOption{{Key: "A", Text: "Keep waiting"}, {Key: "B", Text: "Stop"}}
+			}
+			res = ExecutorResult{Status: ResultNeedsDecision, Summary: meta.Summary, Question: question, Options: opts, Recommendation: "A"}
 			if err := s.applyExecutorResult(ctx, &t, res, now); err != nil {
 				return err
 			}

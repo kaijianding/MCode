@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -2433,8 +2434,7 @@ func renderSwarmBeeRow(c *ui.Context, s *chatState, h SwarmBee, idx int) {
 								badgeColor := ThemeSuccess(c)
 								badgeIcon := IconCircleCheck()
 								if h.Credibility.Verified != h.Credibility.Cited ||
-									strings.Contains(h.Credibility.Summary, "未读却引用") ||
-									strings.Contains(h.Credibility.Summary, "不可核实") {
+									swarmCredibilityWarns(h.Credibility.Summary) {
 									badgeColor = ThemeWarning(c)
 									badgeIcon = IconOctagonAlert()
 								}
@@ -2444,7 +2444,7 @@ func renderSwarmBeeRow(c *ui.Context, s *chatState, h SwarmBee, idx int) {
 									Gap(Space1).
 									AlignItems(ui.Center).
 									Background(badgeColor.Alpha(0.15)).
-									Tooltip(locale.T("swmCredibilityTooltip", "summary", h.Credibility.Summary)).
+									Tooltip(locale.T("swmCredibilityTooltip", "summary", swarmCredibilityText(h.Credibility.Summary))).
 									Children(func() {
 										ui.Icon(c, badgeIcon).
 											Size(10, 10).
@@ -2614,28 +2614,47 @@ func renderSwarmBeeRow(c *ui.Context, s *chatState, h SwarmBee, idx int) {
 
 // swarmNoticePrefix 与 swarmReportPrefix 必须与 internal/swarm 的 NoticePrefix、ReportPrefix 一致，
 // 因为通知与汇报以普通 user 消息下发、没有结构化字段，只能靠前缀识别。
-// legacy 前缀是改名前写入历史会话的版本，识别时需兼容。
+// legacy 前缀是改名或改语言前写入历史会话的版本，识别时需兼容。
 const (
-	swarmNoticePrefix       = "[编排] "
-	swarmReportPrefix       = swarmNoticePrefix + "子代理汇报："
-	legacySwarmNoticePrefix = "[Hydra] "
-	legacySwarmReportPrefix = legacySwarmNoticePrefix + "协作者汇报："
+	swarmNoticePrefix         = "[Swarm] "
+	swarmReportPrefix         = swarmNoticePrefix + "Bee report: "
+	legacyCNSwarmNoticePrefix = "[编排] "
+	legacyCNSwarmReportPrefix = legacyCNSwarmNoticePrefix + "子代理汇报："
+	legacySwarmNoticePrefix   = "[Hydra] "
+	legacySwarmReportPrefix   = legacySwarmNoticePrefix + "协作者汇报："
 	// swarmReportIDPrefix 与 swarmReportTruncatedPrefix 必须与 internal/swarm 的 ReportIDPrefix、
 	// ReportTruncatedPrefix 一致：汇报总结超长被截断时，后端在总结前加 ID 字段、在总结末尾加提示行。
-	swarmReportIDPrefix        = "- ID："
-	swarmReportTruncatedPrefix = "（汇报总结已截断："
+	swarmReportIDPrefix        = "- ID: "
+	swarmReportTruncatedPrefix = "(Summary truncated: "
+	// 旧版（中文）写法，识别时需兼容。
+	legacySwarmReportIDPrefix        = "- ID："
+	legacySwarmReportTruncatedPrefix = "（汇报总结已截断："
+)
+
+var (
+	// swarmNoticePrefixes 列出所有认得的通知前缀，新写法在前。
+	swarmNoticePrefixes = []string{swarmNoticePrefix, legacyCNSwarmNoticePrefix, legacySwarmNoticePrefix}
+	swarmReportPrefixes = []string{swarmReportPrefix, legacyCNSwarmReportPrefix, legacySwarmReportPrefix}
 )
 
 // isSwarmNoticeText 判断文本是否为 mcode 下发的编排通知（含汇报）。
 func isSwarmNoticeText(text string) bool {
-	return strings.HasPrefix(text, strings.TrimSpace(swarmNoticePrefix)) || strings.HasPrefix(text, strings.TrimSpace(legacySwarmNoticePrefix))
+	for _, p := range swarmNoticePrefixes {
+		if strings.HasPrefix(text, strings.TrimSpace(p)) {
+			return true
+		}
+	}
+	return false
 }
 
-// swarmStripNoticePrefix 去掉正文开头的编排通知前缀，时间线上不显示「[编排] 」「[Hydra] 」这类内部标记。
+// swarmStripNoticePrefix 去掉正文开头的编排通知前缀，时间线上不显示「[Swarm] 」「[编排] 」「[Hydra] 」这类内部标记。
 func swarmStripNoticePrefix(text string) string {
-	trimmed := strings.TrimPrefix(text, swarmNoticePrefix)
-	trimmed = strings.TrimPrefix(trimmed, legacySwarmNoticePrefix)
-	return trimmed
+	for _, p := range swarmNoticePrefixes {
+		if rest, ok := strings.CutPrefix(text, p); ok {
+			return rest
+		}
+	}
+	return text
 }
 
 // isSwarmReportMessage 判断某条消息是否为子代理汇报消息。
@@ -2644,7 +2663,12 @@ func isSwarmReportMessage(m Message) bool {
 		return false
 	}
 	text := strings.TrimSpace(m.Text)
-	return strings.HasPrefix(text, swarmReportPrefix) || strings.HasPrefix(text, legacySwarmReportPrefix)
+	for _, p := range swarmReportPrefixes {
+		if strings.HasPrefix(text, p) {
+			return true
+		}
+	}
+	return false
 }
 
 // swarmReportEntry 记录从汇报文本中解析出的单个 Bee 汇报项。
@@ -2754,7 +2778,7 @@ func parseSwarmReport(text string) (title string, entries []swarmReportEntry) {
 	for _, l := range lines {
 		trimmed := strings.TrimSpace(l)
 		if trimmed != "" {
-			title = strings.TrimPrefix(strings.TrimPrefix(trimmed, swarmNoticePrefix), legacySwarmNoticePrefix)
+			title = swarmStripNoticePrefix(trimmed)
 			break
 		}
 	}
@@ -2803,35 +2827,23 @@ func parseSwarmReport(text string) (title string, entries []swarmReportEntry) {
 		nextIsMeta := false
 		if i+1 < len(lines) {
 			nxt := strings.TrimSpace(lines[i+1])
-			nextIsMeta = strings.HasPrefix(nxt, "- 档位：") || strings.HasPrefix(nxt, "- 档位:") ||
-				strings.HasPrefix(nxt, "- 越权写入：") || strings.HasPrefix(nxt, "- 越权写入:") ||
-				strings.HasPrefix(nxt, "- 可信度：") || strings.HasPrefix(nxt, "- 可信度:") ||
-				strings.HasPrefix(nxt, "- 合并结果：") || strings.HasPrefix(nxt, "- 合并结果:") ||
-				strings.HasPrefix(nxt, "- 改动文件：")
+			for _, labels := range [][]string{swarmFieldTier, swarmFieldViolation, swarmFieldCredibility, swarmFieldMerge, swarmFieldChangedFiles} {
+				if _, nextIsMeta = cutSwarmField(nxt, labels); nextIsMeta {
+					break
+				}
+			}
 		}
 		// 新汇报附带文件元数据，可在上一个 bee 的代码块被截断时恢复分段。
 		hasFileSnapshot := false
 		for k := i + 1; k < len(lines) && k <= i+5; k++ {
-			if strings.HasPrefix(strings.TrimSpace(lines[k]), "- 改动文件：") {
+			if _, ok := cutSwarmField(strings.TrimSpace(lines[k]), swarmFieldChangedFiles); ok {
 				hasFileSnapshot = true
 				break
 			}
 		}
-		if (fence == 0 || hasFileSnapshot) && strings.HasPrefix(trimmed, "## ") && nextIsMeta && strings.HasSuffix(trimmed, ")") {
-			entryContent := strings.TrimSpace(strings.TrimPrefix(trimmed, "## "))
-			name, taskWithStatus, found := strings.Cut(entryContent, "：")
-			if !found {
-				name, taskWithStatus, _ = strings.Cut(entryContent, ":")
-			}
-			task := strings.TrimSpace(taskWithStatus)
-			status := ""
-			if strings.HasSuffix(task, ")") {
-				if idx := strings.LastIndex(task, " ("); idx != -1 {
-					status = task[idx+2 : len(task)-1]
-					task = strings.TrimSpace(task[:idx])
-				}
-			}
-			if strings.TrimSpace(name) != "" && (status == "已完成" || status == "失败" || status == "已停止" || status == "运行中") {
+		if (fence == 0 || hasFileSnapshot) && strings.HasPrefix(trimmed, "## ") && nextIsMeta {
+			name, task, status, ok := parseSwarmEntryHeading(strings.TrimSpace(strings.TrimPrefix(trimmed, "## ")))
+			if ok {
 				flushEntry()
 				curEntry = &swarmReportEntry{
 					Name:   strings.TrimSpace(name),
@@ -2848,7 +2860,7 @@ func parseSwarmReport(text string) (title string, entries []swarmReportEntry) {
 
 		if inSummary {
 			// 截断提示行只出现在带 ID 字段的条目里，界面不显示这一行。
-			if curEntry.BeeID != "" && strings.HasPrefix(trimmed, swarmReportTruncatedPrefix) {
+			if curEntry.BeeID != "" && hasAnyPrefix(trimmed, swarmReportTruncatedPrefix, legacySwarmReportTruncatedPrefix) {
 				curEntry.Truncated = true
 				continue
 			}
@@ -2856,24 +2868,20 @@ func parseSwarmReport(text string) (title string, entries []swarmReportEntry) {
 			continue
 		}
 
-		if id, ok := strings.CutPrefix(trimmed, swarmReportIDPrefix); ok {
+		if id, ok := cutSwarmField(trimmed, swarmFieldID); ok {
 			curEntry.BeeID = strings.TrimSpace(id)
 			continue
 		}
 
-		if strings.HasPrefix(trimmed, "- 档位：") || strings.HasPrefix(trimmed, "- 档位:") {
-			tierRest := strings.TrimPrefix(trimmed, "- 档位：")
-			tierRest = strings.TrimPrefix(tierRest, "- 档位:")
-			if strings.Contains(tierRest, "用户指定模型") {
-				curEntry.DirectModel = true
-				tierRest = strings.ReplaceAll(tierRest, "· 用户指定模型", "")
-				tierRest = strings.ReplaceAll(tierRest, "用户指定模型", "")
+		if tierRest, ok := cutSwarmField(trimmed, swarmFieldTier); ok {
+			for _, marker := range []string{"· user-chosen model", "user-chosen model", "· 用户指定模型", "用户指定模型"} {
+				if strings.Contains(tierRest, marker) {
+					curEntry.DirectModel = true
+					tierRest = strings.ReplaceAll(tierRest, marker, "")
+				}
 			}
-			if idx := strings.Index(tierRest, "模型："); idx != -1 {
-				curEntry.Model = strings.Trim(strings.TrimSpace(tierRest[idx+len("模型："):]), " ·")
-				curEntry.Tier = strings.Trim(strings.TrimSpace(tierRest[:idx]), " ·")
-			} else if idx := strings.Index(tierRest, "模型:"); idx != -1 {
-				curEntry.Model = strings.Trim(strings.TrimSpace(tierRest[idx+len("模型:"):]), " ·")
+			if idx, n := indexAnySwarm(tierRest, "model:", "模型：", "模型:"); idx != -1 {
+				curEntry.Model = strings.Trim(strings.TrimSpace(tierRest[idx+n:]), " ·")
 				curEntry.Tier = strings.Trim(strings.TrimSpace(tierRest[:idx]), " ·")
 			} else {
 				curEntry.Tier = strings.Trim(strings.TrimSpace(tierRest), " ·")
@@ -2882,45 +2890,37 @@ func parseSwarmReport(text string) (title string, entries []swarmReportEntry) {
 			continue
 		}
 
-		if strings.HasPrefix(trimmed, "- 越权写入：") || strings.HasPrefix(trimmed, "- 越权写入:") {
-			v := strings.TrimPrefix(trimmed, "- 越权写入：")
-			v = strings.TrimPrefix(v, "- 越权写入:")
+		if v, ok := cutSwarmField(trimmed, swarmFieldViolation); ok {
 			curEntry.Violation = strings.TrimSpace(v)
 			inSummary = false
 			continue
 		}
 
-		if strings.HasPrefix(trimmed, "- 可信度：") || strings.HasPrefix(trimmed, "- 可信度:") {
-			cred := strings.TrimPrefix(trimmed, "- 可信度：")
-			cred = strings.TrimPrefix(cred, "- 可信度:")
+		if cred, ok := cutSwarmField(trimmed, swarmFieldCredibility); ok {
 			curEntry.Credibility = strings.TrimSpace(cred)
 			inSummary = false
 			continue
 		}
 
-		if strings.HasPrefix(trimmed, "- 合并结果：") || strings.HasPrefix(trimmed, "- 合并结果:") {
-			res := strings.TrimPrefix(trimmed, "- 合并结果：")
-			res = strings.TrimPrefix(res, "- 合并结果:")
+		if res, ok := cutSwarmField(trimmed, swarmFieldMerge); ok {
 			curEntry.MergeResult = strings.TrimSpace(res)
 			inSummary = false
 			continue
 		}
 
-		if strings.HasPrefix(trimmed, "- 汇报总结：") || strings.HasPrefix(trimmed, "- 汇报总结:") {
-			sumLine := strings.TrimPrefix(trimmed, "- 汇报总结：")
-			sumLine = strings.TrimPrefix(sumLine, "- 汇报总结:")
+		if sumLine, ok := cutSwarmField(trimmed, swarmFieldSummary); ok {
 			appendSummary(sumLine)
 			inSummary = true
 			continue
 		}
 
-		if files, ok := strings.CutPrefix(trimmed, "- 改动文件："); ok {
+		if files, ok := cutSwarmField(trimmed, swarmFieldChangedFiles); ok {
 			curEntry.filesRecorded = json.Unmarshal([]byte(files), &curEntry.ChangedFiles) == nil
 		}
-		if files, ok := strings.CutPrefix(trimmed, "- 冲突文件："); ok {
+		if files, ok := cutSwarmField(trimmed, swarmFieldConflictFiles); ok {
 			_ = json.Unmarshal([]byte(files), &curEntry.ConflictFiles)
 		}
-		if stats, ok := strings.CutPrefix(trimmed, "- 统计："); ok {
+		if stats, ok := cutSwarmField(trimmed, swarmFieldStats); ok {
 			var parsed struct {
 				DurationMs   int64 `json:"durationMs"`
 				ToolCalls    int   `json:"toolCalls"`
@@ -2938,6 +2938,147 @@ func parseSwarmReport(text string) (title string, entries []swarmReportEntry) {
 	}
 	flushEntry()
 	return title, entries
+}
+
+// 汇报条目里的字段名：第一项是现在生成的英文写法，其余是历史汇报里的中文写法。
+var (
+	swarmFieldTier          = []string{"Tier", "档位"}
+	swarmFieldViolation     = []string{"Out-of-scope writes", "越权写入"}
+	swarmFieldCredibility   = []string{"Credibility", "可信度"}
+	swarmFieldMerge         = []string{"Merge", "合并结果"}
+	swarmFieldChangedFiles  = []string{"Changed files", "改动文件"}
+	swarmFieldConflictFiles = []string{"Conflict files", "冲突文件"}
+	swarmFieldStats         = []string{"Stats", "统计"}
+	swarmFieldSummary       = []string{"Summary", "汇报总结"}
+	swarmFieldID            = []string{"ID"}
+)
+
+// cutSwarmField 判断一行是否为「- <字段名>: 值」（冒号可为半角或全角），是则返回冒号后的值。
+func cutSwarmField(line string, labels []string) (string, bool) {
+	rest, ok := strings.CutPrefix(line, "- ")
+	if !ok {
+		return "", false
+	}
+	for _, label := range labels {
+		v, ok := strings.CutPrefix(rest, label)
+		if !ok {
+			continue
+		}
+		if v, ok := strings.CutPrefix(v, ":"); ok {
+			return v, true
+		}
+		if v, ok := strings.CutPrefix(v, "："); ok {
+			return v, true
+		}
+	}
+	return "", false
+}
+
+// indexAnySwarm 返回 s 里最先出现的 seps 之一的位置与长度，没有时返回 -1。
+func indexAnySwarm(s string, seps ...string) (idx, n int) {
+	idx = -1
+	for _, sep := range seps {
+		if i := strings.Index(s, sep); i != -1 && (idx == -1 || i < idx) {
+			idx, n = i, len(sep)
+		}
+	}
+	return idx, n
+}
+
+func hasAnyPrefix(s string, prefixes ...string) bool {
+	for _, p := range prefixes {
+		if strings.HasPrefix(s, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// swarmStatusAliases 把汇报标题里的状态词（英文新写法与中文旧写法）归一为界面内部统一使用的状态词。
+var swarmStatusAliases = map[string]string{
+	"completed": "已完成", "failed": "失败", "stopped": "已停止", "running": "运行中",
+	"已完成": "已完成", "失败": "失败", "已停止": "已停止", "运行中": "运行中",
+}
+
+// parseSwarmEntryHeading 解析「Name: task (status)」或旧的「Name：task (状态)」标题，status 归一为中文状态词。
+func parseSwarmEntryHeading(content string) (name, task, status string, ok bool) {
+	// 任务文字可能含全角冒号，名字后的第一个冒号才是分隔符。
+	idx, n := indexAnySwarm(content, ":", "：")
+	if idx == -1 {
+		return "", "", "", false
+	}
+	name, rest := strings.TrimSpace(content[:idx]), strings.TrimSpace(content[idx+n:])
+	open := strings.LastIndexAny(rest, "(（")
+	if open == -1 || !(strings.HasSuffix(rest, ")") || strings.HasSuffix(rest, "）")) {
+		return "", "", "", false
+	}
+	inner := strings.TrimSuffix(strings.TrimSuffix(strings.TrimPrefix(strings.TrimPrefix(rest[open:], "("), "（"), ")"), "）")
+	status, known := swarmStatusAliases[strings.TrimSpace(inner)]
+	if name == "" || !known {
+		return "", "", "", false
+	}
+	return name, strings.TrimSpace(rest[:open]), status, true
+}
+
+// swarmMergeStateKeys 把汇报「合并结果」里已知的取值（英文新写法与中文旧写法）对应到语言包键；其余文字（合并错误等）原样显示。
+var swarmMergeStateKeys = map[string]string{
+	"abandoned": "swmMergeStateAbandoned", "已放弃合并": "swmMergeStateAbandoned",
+	"failed": "swmMergeStateFailed", "失败": "swmMergeStateFailed",
+	"review rejected": "swmMergeStateReviewRejected", "审查未通过": "swmMergeStateReviewRejected",
+	"pending review": "swmMergeStatePendingReview", "待审查": "swmMergeStatePendingReview",
+	"conflicts": "swmMergeStateConflicts", "有冲突": "swmMergeStateConflicts",
+	"merged (review passed)": "swmMergeStateMergedReviewed", "已合入（审查通过）": "swmMergeStateMergedReviewed",
+	"merged": "swmMergeStateMerged", "已合入": "swmMergeStateMerged",
+	"not merged": "swmMergeStateNotMerged", "未合并": "swmMergeStateNotMerged",
+}
+
+// swarmMergeResultText 按当前界面语言显示汇报里的合并结果。
+func swarmMergeResultText(raw string) string {
+	if key, ok := swarmMergeStateKeys[raw]; ok {
+		return locale.T(key)
+	}
+	return raw
+}
+
+// 可信度摘要的两种写法：后端现在生成英文，历史汇报里是中文。
+var (
+	swarmCredibilityRe   = regexp.MustCompile(`^cited (\d+)/(\d+) verified(?:, unverifiable: (.+?))?(?:, (read record unavailable|reads consistent)|, cited without reading: (.+))?$`)
+	swarmCredibilityReCN = regexp.MustCompile(`^引用 (\d+)/(\d+) 核实(?:，不可核实：(.+?))?(?:，(读取记录不可用|读取一致)|，未读却引用：(.+))?$`)
+)
+
+// swarmCredibilityText 按当前界面语言还原可信度摘要；认不出的文字原样返回。
+func swarmCredibilityText(summary string) string {
+	m := swarmCredibilityRe.FindStringSubmatch(summary)
+	if m == nil {
+		m = swarmCredibilityReCN.FindStringSubmatch(summary)
+	}
+	if m == nil {
+		return summary
+	}
+	parts := []string{locale.T("swmCredCited", "verified", m[1], "cited", m[2])}
+	if m[3] != "" {
+		parts = append(parts, locale.T("swmCredUnverified", "list", m[3]))
+	}
+	switch m[4] {
+	case "read record unavailable", "读取记录不可用":
+		parts = append(parts, locale.T("swmCredReadUnavailable"))
+	case "reads consistent", "读取一致":
+		parts = append(parts, locale.T("swmCredReadConsistent"))
+	}
+	if m[5] != "" {
+		parts = append(parts, locale.T("swmCredNotRead", "list", m[5]))
+	}
+	return strings.Join(parts, locale.T("swmCredSep"))
+}
+
+// swarmCredibilityWarns 判断可信度摘要里是否有不可核实或未读却引用的项。
+func swarmCredibilityWarns(summary string) bool {
+	for _, k := range []string{"unverifiable", "cited without reading", "不可核实", "未读却引用"} {
+		if strings.Contains(summary, k) {
+			return true
+		}
+	}
+	return false
 }
 
 func swarmReportEntryStatusLabel(status string) string {
@@ -3860,11 +4001,11 @@ func renderSwarmReportEntryCard(c *ui.Context, s *chatState, hp *swarmPanelState
 				// 可信度（没有“不可核实 / 未读却引用”时用成功色，否则警告色）
 				if e.Credibility != "" {
 					credColor := ThemeSuccess(c)
-					if strings.Contains(e.Credibility, "不可核实") || strings.Contains(e.Credibility, "未读却引用") {
+					if swarmCredibilityWarns(e.Credibility) {
 						credColor = ThemeWarning(c)
 					}
-					credText := e.Credibility
-					if !strings.HasPrefix(credText, "可信度") {
+					credText := swarmCredibilityText(e.Credibility)
+					if !hasAnyPrefix(credText, "可信度", "Credibility") {
 						credText = locale.T("swmCredibilityLine", "summary", credText)
 					}
 					ui.Text(c, credText).
@@ -3874,7 +4015,7 @@ func renderSwarmReportEntryCard(c *ui.Context, s *chatState, hp *swarmPanelState
 
 				// 合并结果
 				if e.MergeResult != "" {
-					ui.Text(c, locale.T("swmMergeResultLine", "result", e.MergeResult)).
+					ui.Text(c, locale.T("swmMergeResultLine", "result", swarmMergeResultText(e.MergeResult))).
 						FontSize(uiFont(TypeFootnote)).
 						TextColor(ThemeSecondaryText(c))
 				}

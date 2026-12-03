@@ -22,34 +22,34 @@ type Credibility struct {
 	NotRead     []string `json:"not_read,omitempty"`
 }
 
-// Summary 生成可信度摘要文本。当 Cited==0 时返回空字符串；
-// 否则返回格式形如 "引用 V/C 核实"，若存在不可核实项则追加 "，不可核实：a, b"（最多列出 3 项）。
+// Summary 生成可信度摘要文本（英文，界面按语言包本地化）。当 Cited==0 时返回空字符串；
+// 否则返回格式形如 "cited V/C verified"，若存在不可核实项则追加 ", unverifiable: a, b"（最多列出 3 项）。
 // 当 Cited>0 时，根据读取记录追加：
-// - 若 ReadChecked 且 NotRead 为空，追加 "，读取一致"；
-// - 若 ReadChecked 且 NotRead 非空，追加 "，未读却引用：a, b"（最多列出 3 项）；
-// - 若 !ReadChecked，追加 "，读取记录不可用"。
+// - 若 ReadChecked 且 NotRead 为空，追加 ", reads consistent"；
+// - 若 ReadChecked 且 NotRead 非空，追加 ", cited without reading: a, b"（最多列出 3 项）；
+// - 若 !ReadChecked，追加 ", read record unavailable"。
 func (c Credibility) Summary() string {
 	if c.Cited == 0 {
 		return ""
 	}
-	res := fmt.Sprintf("引用 %d/%d 核实", c.Verified, c.Cited)
+	res := fmt.Sprintf("cited %d/%d verified", c.Verified, c.Cited)
 	if len(c.Unverified) > 0 {
 		limit := len(c.Unverified)
 		if limit > 3 {
 			limit = 3
 		}
-		res += fmt.Sprintf("，不可核实：%s", strings.Join(c.Unverified[:limit], ", "))
+		res += fmt.Sprintf(", unverifiable: %s", strings.Join(c.Unverified[:limit], ", "))
 	}
 	if !c.ReadChecked {
-		res += "，读取记录不可用"
+		res += ", read record unavailable"
 	} else if len(c.NotRead) == 0 {
-		res += "，读取一致"
+		res += ", reads consistent"
 	} else {
 		limit := len(c.NotRead)
 		if limit > 3 {
 			limit = 3
 		}
-		res += fmt.Sprintf("，未读却引用：%s", strings.Join(c.NotRead[:limit], ", "))
+		res += fmt.Sprintf(", cited without reading: %s", strings.Join(c.NotRead[:limit], ", "))
 	}
 	return res
 }

@@ -40,11 +40,11 @@ func (r *Registry) registerSwarmReportTools(s *Server) {
 			"so you can tell a bee still at work from one that failed. " +
 			"With bee_id, fetch the archived report, or the current status and latest output if it failed, stopped, or has not reported yet; " +
 			"reports longer than 1500 characters are cut short in the report message, " +
-			"which then carries a '- ID：' line. Only bees of the calling lead session, or of the sessions it was continued or forked from, can be read.",
+			"which then carries a '- ID:' line. Only bees of the calling lead session, or of the sessions it was continued or forked from, can be read.",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"bee_id": map[string]any{"type": "string", "description": "Bee ID from the '- ID：' line of the report message; omit it to list every bee of the calling lead session with its status."},
+				"bee_id": map[string]any{"type": "string", "description": "Bee ID from the '- ID:' line of the report message; omit it to list every bee of the calling lead session with its status."},
 			},
 			"required": []string{},
 		},

@@ -596,6 +596,13 @@ func Open(opts Options) (*App, error) {
 				}
 				return cfg.SourceControl.WorktreeLocation
 			},
+			RepliesInEnglish: func() bool {
+				cfg, err := config.Load(opts.DataDir)
+				if err != nil {
+					return config.SessionConfig{}.RepliesInEnglish()
+				}
+				return cfg.Session.RepliesInEnglish()
+			},
 			PollInterval:       2 * time.Second,
 			NoEditStallTimeout: beeTimeout,
 			Persister:          swarmStoreAdapter{s: dbStore},

@@ -199,14 +199,14 @@ func TestCredibility_Summary(t *testing.T) {
 
 	// 全部核验通过（未核对读取记录）
 	cAll := Credibility{Cited: 3, Verified: 3}
-	if s := cAll.Summary(); s != "引用 3/3 核实，读取记录不可用" {
-		t.Fatalf("期望 '引用 3/3 核实，读取记录不可用'，实际: %q", s)
+	if s := cAll.Summary(); s != "cited 3/3 verified, read record unavailable" {
+		t.Fatalf("期望 'cited 3/3 verified, read record unavailable'，实际: %q", s)
 	}
 
 	// 部分未核验（1项）
 	cPart1 := Credibility{Cited: 3, Verified: 2, Unverified: []string{"calc.go:10"}}
-	if s := cPart1.Summary(); s != "引用 2/3 核实，不可核实：calc.go:10，读取记录不可用" {
-		t.Fatalf("期望 '引用 2/3 核实，不可核实：calc.go:10，读取记录不可用'，实际: %q", s)
+	if s := cPart1.Summary(); s != "cited 2/3 verified, unverifiable: calc.go:10, read record unavailable" {
+		t.Fatalf("期望 'cited 2/3 verified, unverifiable: calc.go:10, read record unavailable'，实际: %q", s)
 	}
 
 	// 超过 3 项未核验时截断前 3 项
@@ -215,7 +215,7 @@ func TestCredibility_Summary(t *testing.T) {
 		Verified:   1,
 		Unverified: []string{"a.go:1", "b.go:2", "c.go:3", "d.go:4"},
 	}
-	expected := "引用 1/5 核实，不可核实：a.go:1, b.go:2, c.go:3，读取记录不可用"
+	expected := "cited 1/5 verified, unverifiable: a.go:1, b.go:2, c.go:3, read record unavailable"
 	if s := cPart4.Summary(); s != expected {
 		t.Fatalf("期望 %q，实际: %q", expected, s)
 	}
@@ -233,8 +233,8 @@ func TestBuildReport_CredibilityLine(t *testing.T) {
 		Credibility: &Credibility{Cited: 2, Verified: 2},
 	}
 	report1 := BuildReport([]Bee{h1})
-	expectedTierLine := "- 档位：quick"
-	expectedCredLine := "- 可信度：引用 2/2 核实，读取记录不可用"
+	expectedTierLine := "- Tier: quick"
+	expectedCredLine := "- Credibility: cited 2/2 verified, read record unavailable"
 	if !strings.Contains(report1, expectedTierLine) || !strings.Contains(report1, expectedCredLine) {
 		t.Fatalf("汇报中缺少档位或可信度行:\n%s", report1)
 	}
@@ -256,11 +256,11 @@ func TestBuildReport_CredibilityLine(t *testing.T) {
 		Credibility: &Credibility{Cited: 2, Verified: 1, Unverified: []string{"calc.go:10"}},
 	}
 	report2 := BuildReport([]Bee{h2})
-	if strings.Contains(report2, "- 档位：") {
+	if strings.Contains(report2, "- Tier:") {
 		t.Fatalf("无档位 bee 不应输出档位行:\n%s", report2)
 	}
-	expectedStatusLine := "- 合并结果：未合并"
-	expectedCredLine2 := "- 可信度：引用 1/2 核实，不可核实：calc.go:10，读取记录不可用"
+	expectedStatusLine := "- Merge: not merged"
+	expectedCredLine2 := "- Credibility: cited 1/2 verified, unverifiable: calc.go:10, read record unavailable"
 	if !strings.Contains(report2, expectedStatusLine) || !strings.Contains(report2, expectedCredLine2) {
 		t.Fatalf("汇报中缺少合并结果或可信度行:\n%s", report2)
 	}

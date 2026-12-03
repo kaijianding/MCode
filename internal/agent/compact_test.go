@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"unicode"
 
 	"mcode/internal/agent/gate"
 	"mcode/internal/agent/llm"
@@ -32,7 +33,7 @@ func summaryResponse(text string) *llm.Response {
 }
 
 func isSummaryRequest(req llm.Request) bool {
-	return req.System == summaryInstruction || len(req.Messages) > 0 && strings.HasPrefix(messageText(req.Messages[len(req.Messages)-1]), "你正在为当前会话生成压缩摘要。")
+	return req.System == summaryInstruction || len(req.Messages) > 0 && strings.HasPrefix(messageText(req.Messages[len(req.Messages)-1]), "You are generating a compaction summary for the current session.")
 }
 
 func TestSummarizeSharesMainRequestPrefix(t *testing.T) {
@@ -69,7 +70,7 @@ func TestSummarizeAppendsSeparateUserInstruction(t *testing.T) {
 	if len(got) != 4 || !reflect.DeepEqual(got[:3], base.Messages[:3]) || got[3].Role != "user" {
 		t.Fatal("指令未作为独立消息追加")
 	}
-	for _, text := range []string{"零基下标 [2,3)", "第 3 条至第 3 条", "前面的消息仅供理解语境", "不调用任何工具", "KEEP VERBATIM", "DROP:", "PRIORITY", "Output only the summary"} {
+	for _, text := range []string{"0-based indices [2,3)", "messages 3 through 3", "Earlier messages are for context only", "do not call any tools", "KEEP VERBATIM", "DROP:", "PRIORITY", "Output only the summary"} {
 		if !strings.Contains(messageText(got[3]), text) {
 			t.Fatalf("指令缺少 %q", text)
 		}
@@ -111,7 +112,7 @@ func TestSummarizeRangeExcludesFrozenSummaryAndTail(t *testing.T) {
 		t.Fatalf("err=%v result=%+v", err, result)
 	}
 	request := client.requests[0]
-	if !isSummaryMessage(request.Messages[1]) || !strings.Contains(messageText(request.Messages[len(request.Messages)-1]), "零基下标 [2,4)") || len(request.Messages) != 5 || result.Entry.FromSeq != 3 || result.Entry.ToSeq != 4 {
+	if !isSummaryMessage(request.Messages[1]) || !strings.Contains(messageText(request.Messages[len(request.Messages)-1]), "0-based indices [2,4)") || len(request.Messages) != 5 || result.Entry.FromSeq != 3 || result.Entry.ToSeq != 4 {
 		t.Fatalf("entry=%+v", result.Entry)
 	}
 }
@@ -425,7 +426,7 @@ func TestRunTwoBlockCompactions(t *testing.T) {
 	}
 	first, second := client.requests[1], client.requests[3]
 	secondSummary := client.requests[2]
-	if !isSummaryMessage(secondSummary.Messages[1]) || !strings.Contains(messageText(secondSummary.Messages[len(secondSummary.Messages)-1]), "零基下标 [2,") {
+	if !isSummaryMessage(secondSummary.Messages[1]) || !strings.Contains(messageText(secondSummary.Messages[len(secondSummary.Messages)-1]), "0-based indices [2,") {
 		t.Fatal("旧摘要应位于目标范围之前")
 	}
 	if !reflect.DeepEqual(second.CacheBreakpoints, []int{1, 2}) || !reflect.DeepEqual(first.CacheBreakpoints, []int{1}) {
@@ -603,7 +604,7 @@ func TestCompactionTruncatesLargeToolResult(t *testing.T) {
 	for _, message := range client.requests[0].Messages {
 		if message.Role == "tool" {
 			text := message.Content[0].Text
-			if len([]rune(text)) >= 4000 || !strings.Contains(text, "已截断") {
+			if len([]rune(text)) >= 4000 || !strings.Contains(text, "characters truncated") {
 				t.Fatalf("tool result length=%d", len([]rune(text)))
 			}
 			return
@@ -631,7 +632,7 @@ func TestCompactionPreservesSummaryWhenDroppingOldMessages(t *testing.T) {
 		t.Fatal("预期走截断回退")
 	}
 	summarized := client.requests[0].Messages
-	if len(summarized) >= 91 || !isSummaryMessage(summarized[0]) || !strings.Contains(messageText(summarized[0]), "old detail") || !strings.Contains(messageText(summarized[0]), "已截断") {
+	if len(summarized) >= 91 || !isSummaryMessage(summarized[0]) || !strings.Contains(messageText(summarized[0]), "old detail") || !strings.Contains(messageText(summarized[0]), "characters truncated") {
 		t.Fatalf("summary request did not preserve and truncate the old summary: %+v", summarized)
 	}
 	if messageText(messages[0]) != summaryPrefix+"\n\n"+oldSummary {
@@ -657,7 +658,7 @@ func TestCompactionPrependsUserBeforeAssistant(t *testing.T) {
 		t.Fatal("预期走截断回退")
 	}
 	summarized := client.requests[0].Messages
-	if len(summarized) != 3 || summarized[0].Role != "user" || messageText(summarized[0]) != "（更早的对话已省略）" || summarized[1].Role != "assistant" || summarized[2].Role != "user" || !strings.Contains(messageText(summarized[2]), "总结以上对话") {
+	if len(summarized) != 3 || summarized[0].Role != "user" || messageText(summarized[0]) != "(Earlier conversation omitted)" || summarized[1].Role != "assistant" || summarized[2].Role != "user" || !strings.Contains(messageText(summarized[2]), "summarize the conversation above") {
 		t.Fatalf("summary request = %+v", summarized)
 	}
 }
@@ -844,7 +845,7 @@ func TestReplaySharedAndFallbackEntries(t *testing.T) {
 			t.Fatal(err)
 		}
 		after, err := os.ReadFile(path)
-		if err != nil || !strings.HasPrefix(string(after), string(before)) || strings.Contains(string(after), "你正在为当前会话生成压缩摘要。") {
+		if err != nil || !strings.HasPrefix(string(after), string(before)) || strings.Contains(string(after), "You are generating a compaction summary for the current session.") {
 			t.Fatal("压缩修改了原始记录或写入了临时指令")
 		}
 		entries, err = store.Load("history")
@@ -938,11 +939,11 @@ func TestCompactionBeforeRequest(t *testing.T) {
 	if summaryRequest.System != summaryInstruction || len(summaryRequest.Tools) != 0 || len(summaryRequest.Messages) != 3 {
 		t.Fatalf("summary request = %+v", summaryRequest)
 	}
-	if summaryRequest.Messages[0].Role != "user" || !strings.Contains(messageText(summaryRequest.Messages[0]), "已截断") {
+	if summaryRequest.Messages[0].Role != "user" || !strings.Contains(messageText(summaryRequest.Messages[0]), "characters truncated") {
 		t.Fatalf("first summary message = %+v", summaryRequest.Messages[0])
 	}
 	last := summaryRequest.Messages[len(summaryRequest.Messages)-1]
-	if last.Role != "user" || !strings.Contains(messageText(last), "总结以上对话") {
+	if last.Role != "user" || !strings.Contains(messageText(last), "summarize the conversation above") {
 		t.Fatalf("last summary message = %+v", last)
 	}
 	messages := client.requests[1].Messages
@@ -1196,5 +1197,44 @@ func TestDefaultContextWindow(t *testing.T) {
 	}
 	if len(client.requests) != 2 || !isSummaryMessage(client.requests[1].Messages[0]) {
 		t.Fatalf("requests = %+v", client.requests)
+	}
+}
+
+func TestModelFacingTextIsEnglish(t *testing.T) {
+	assertNoHan := func(label, s string) {
+		t.Helper()
+		for _, r := range s {
+			if unicode.Is(unicode.Han, r) {
+				t.Fatalf("%s contains Han character %q: %q", label, r, s)
+			}
+		}
+	}
+	assertNoHan("summaryPrefix", summaryPrefix)
+	assertNoHan("summaryInstruction", summaryInstruction)
+
+	// Normal summarize path.
+	normalClient := &scriptClient{steps: []scriptStep{{response: summaryResponse("ok")}}}
+	if _, _, err := summarize(context.Background(), normalClient, llm.Request{
+		Model:    "model",
+		Messages: []llm.Message{textMessage("user", "u1"), textMessage("assistant", "a1")},
+	}, 0, 2, 100000, 0); err != nil {
+		t.Fatal(err)
+	}
+	for _, msg := range normalClient.requests[0].Messages {
+		assertNoHan("normal summarize message", messageText(msg))
+	}
+
+	// Fallback summarizeTruncated path (leading assistant + >4000 rune tool output).
+	fallbackClient := &scriptClient{steps: []scriptStep{{response: summaryResponse("ok")}}}
+	_, _, err := summarizeTruncated(context.Background(), fallbackClient, "model", []llm.Message{
+		textMessage("assistant", "earlier"),
+		toolMessage("1", strings.Repeat("x", 4500), false),
+	}, 12000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertNoHan("fallback system", fallbackClient.requests[0].System)
+	for _, msg := range fallbackClient.requests[0].Messages {
+		assertNoHan("fallback summarize message", messageText(msg))
 	}
 }

@@ -204,7 +204,7 @@ func (h *Harness) Run(ctx context.Context, turn harness.Turn, emit func(harness.
 	for _, tool := range toolset {
 		toolNames = append(toolNames, tool.Name)
 	}
-	system := "你是一个 coding agent。"
+	system := "You are a coding agent."
 	if h.opts.SystemPrompt != nil {
 		system = h.opts.SystemPrompt(turn, toolNames)
 	}
@@ -231,7 +231,7 @@ func (h *Harness) Run(ctx context.Context, turn harness.Turn, emit func(harness.
 			}
 		}
 		if ignoredImages > 0 {
-			prompt += fmt.Sprintf("\n（当前模型不支持图片，已忽略 %d 张附图）", ignoredImages)
+			prompt += fmt.Sprintf("\n(The current model does not support images; %d attached image(s) ignored.)", ignoredImages)
 		}
 	} else {
 		images = make([]llm.Part, 0, len(turn.Images))

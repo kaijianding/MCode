@@ -197,7 +197,9 @@ type Options struct {
 	IsReviewActive func(taskID string) bool
 	// DelegatingBees reports whether the task's lead currently has running swarm bees.
 	DelegatingBees func(threadID string) bool
-	Now            func() time.Time
+	// RepliesInEnglish 返回发给模型的提示词是否应要求英文回复；nil 时从 DataDir 配置读取。
+	RepliesInEnglish func() bool
+	Now              func() time.Time
 }
 
 // optimisticDispatchTimeout 为乐观派发在内存中的最大保鲜期（30s），超时后自动恢复为持久化真实状态。
@@ -250,7 +252,14 @@ func (s *Service) notifyResult(ctx context.Context, task store.Task, res Executo
 // NewService 创建看板服务实例。如果 Planner 未提供，则默认使用 AgentPlanner。
 func NewService(opts Options) *Service {
 	if opts.Planner == nil {
-		opts.Planner = NewAgentPlanner(opts.Driver, opts.Projects)
+		p := NewAgentPlanner(opts.Driver, opts.Projects)
+		p.RepliesInEnglish = func() bool {
+			if opts.RepliesInEnglish != nil {
+				return opts.RepliesInEnglish()
+			}
+			return repliesInEnglishFromDataDir(opts.DataDir)
+		}
+		opts.Planner = p
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Service{
@@ -693,7 +702,7 @@ func (s *Service) startTaskInternal(ctx context.Context, taskID string, expected
 	}
 
 	stewardOwner := s.isStewardOwnerTask(ctx, task)
-	prompt := buildStartPrompt(task, deps, branchName, workDir, inWorktree, stewardOwner)
+	prompt := buildStartPrompt(task, deps, branchName, workDir, inWorktree, stewardOwner, s.repliesInEnglish())
 
 	if s.opts.Driver == nil {
 		return store.Task{}, errors.New("kanban: session driver is nil")
@@ -822,29 +831,48 @@ func (s *Service) runWorktreeSetup(ctx context.Context, projectID, projectRoot, 
 	}()
 }
 
+func repliesInEnglishFromDataDir(dataDir string) bool {
+	if strings.TrimSpace(dataDir) != "" {
+		if cfg, err := config.Load(dataDir); err == nil {
+			return cfg.Session.RepliesInEnglish()
+		}
+	}
+	return config.SessionConfig{}.RepliesInEnglish()
+}
+
+func (s *Service) repliesInEnglish() bool {
+	if s != nil && s.opts.RepliesInEnglish != nil {
+		return s.opts.RepliesInEnglish()
+	}
+	if s != nil {
+		return repliesInEnglishFromDataDir(s.opts.DataDir)
+	}
+	return config.SessionConfig{}.RepliesInEnglish()
+}
+
 // buildStartPrompt 组装任务启动提示词：任务本身与目标、评审反馈，以及已完成依赖的上下文、
 // 上次失败原因、隔离工作区说明和看板协作约束。
-func buildStartPrompt(task store.Task, deps []store.Task, branchName, workDir string, inWorktree, stewardOwner bool) string {
+func buildStartPrompt(task store.Task, deps []store.Task, branchName, workDir string, inWorktree, stewardOwner, repliesInEnglish bool) string {
 	var b strings.Builder
 	b.WriteString(task.Title)
 	if task.Notes != "" {
 		b.WriteString("\n\n")
 		b.WriteString(task.Notes)
 	}
-	b.WriteString("\n\n## 任务\n任务 ID：`")
+	b.WriteString("\n\n## Task\nTask ID: `")
 	b.WriteString(task.ID)
-	b.WriteString("`，调用看板工具时使用此 ID。")
+	b.WriteString("`. Use this ID when calling kanban tools.")
 	if workDir != "" {
-		b.WriteString("\n工作区：`")
+		b.WriteString("\nWorkspace: `")
 		b.WriteString(workDir)
-		b.WriteString("`，这是本机路径，所有工具都在这个目录执行，直接在这里读写代码。")
+		b.WriteString("`. This is a local path; all tools run in this directory, so read and edit code directly here.")
 	}
 	if task.GoalPrompt != nil && *task.GoalPrompt != "" {
 		b.WriteString("\n\n## Goal\n")
 		b.WriteString(*task.GoalPrompt)
 	}
 	if strings.TrimSpace(task.AcceptanceCriteria) != "" {
-		b.WriteString("\n\n## Acceptance Criteria\n完成前必须自行逐条满足以下验收标准，不要只报告已完成：\n")
+		b.WriteString("\n\n## Acceptance Criteria\nBefore finishing, verify every criterion below yourself instead of only reporting completion:\n")
 		b.WriteString(strings.TrimSpace(task.AcceptanceCriteria))
 	}
 	if task.ReviewStatus != nil && *task.ReviewStatus == "revisions_requested" &&
@@ -853,40 +881,42 @@ func buildStartPrompt(task store.Task, deps []store.Task, branchName, workDir st
 		b.WriteString(*task.ReviewFeedback)
 	}
 	if len(deps) > 0 {
-		b.WriteString("\n\n## Dependencies Completed\n以下前置任务已完成，直接基于它们的产出继续，不要重复实现：")
+		b.WriteString("\n\n## Dependencies Completed\nThe following prerequisite tasks are complete; build directly on their outputs without reimplementing:")
 		for _, dep := range deps {
 			b.WriteString("\n\n### ")
 			b.WriteString(dep.Title)
-			b.WriteString("\n- 分支: `")
+			b.WriteString("\n- Branch: `")
 			b.WriteString(kanbanBranchName(dep.ID))
 			b.WriteString("`")
 			if summary := taskDependencySummary(dep); summary != "" {
-				b.WriteString("\n- 摘要: ")
+				b.WriteString("\n- Summary: ")
 				b.WriteString(summary)
 			}
 		}
 	}
 	if task.LastFailureReason != nil && strings.TrimSpace(*task.LastFailureReason) != "" {
-		b.WriteString("\n\n## Previous Attempt\n上次尝试没有成功，原因：\n")
+		b.WriteString("\n\n## Previous Attempt\nThe previous attempt failed with:\n")
 		b.WriteString(clipPromptRunes(strings.TrimSpace(*task.LastFailureReason), 600))
-		b.WriteString("\n\n工作区里可能还留着上次尝试的改动，动手前先检查现有改动，在其基础上继续或按需清理，不要重复实现。")
+		b.WriteString("\n\nChanges from the previous attempt may still remain in the workspace. Inspect existing changes first, continue from them or clean up as needed, and do not reimplement.")
 	}
 	if inWorktree {
-		b.WriteString("\n\n## Workspace Environment\n当前任务运行在为它单独准备的隔离 worktree 中（分支 `")
+		b.WriteString("\n\n## Workspace Environment\nThis task runs in an isolated git worktree prepared for it (branch `")
 		b.WriteString(branchName)
-		b.WriteString("`）。不要在其中再创建新的 git worktree，所有改动直接在此工作区完成并提交。")
+		b.WriteString("`). Do not create another git worktree inside it; complete and commit all changes directly in this workspace.")
 	}
-	b.WriteString("\n\n## Board Rules\n- 需要人工确认时让卡片停在 Needs You（待你处理）等待用户处理，不要自行把卡片移出该列。")
+	b.WriteString("\n\n## Board Rules\n- When human confirmation is required, leave the card in Needs You for the user to handle; do not move the card out of that column yourself.")
 	if stewardOwner {
-		b.WriteString("\n- 你是这项工作的负责人，自行决定需要哪些调查、实现和检查。完成后提交 done；确实需要用户选择时才提交 needs_decision。不要为普通完成另请验收。")
+		b.WriteString("\n- You are the owner of this work. Decide what investigation, implementation, and checks are needed. Submit done when finished; submit needs_decision only when the user truly must choose. Do not request separate acceptance for routine completion.")
 	} else {
-		b.WriteString("\n- 不要绕过人工评审直接把卡片结算为 Done，验收结论由用户给出。")
+		b.WriteString("\n- Do not bypass human review to mark the card Done; the user gives the final acceptance verdict.")
 	}
-	b.WriteString("\n\n每完成一个关键步骤，用 kanban_update_card 的 progress 参数写一句不超过 80 字的进展。")
-	b.WriteString("\n\n## 结束方式\n结束时必须调用 kanban_submit_result，status 选择 done、failed、waiting、delegated 或 needs_decision，并填写对应结果。只有交付物已经到达用户手上，并且没有剩下需要用户决定、授权或验收的事，才算 done；工具调用成功或命令跑通不等于完成，还要用户拍板的用 needs_decision。waiting 只用于本轮结束后还要等外部事件（人工处理、外部系统、定时条件）的情况；本轮还在进行的工作（命令、测试、你派出的 bee）不算等待，等它们完成后再提交。提交结果是本轮最后一步。")
+	b.WriteString("\n\nAfter each key step, call kanban_update_card with a progress message under 80 characters.")
+	b.WriteString("\n\n## How to Finish\nWhen finished, you must call kanban_submit_result with status set to done, failed, waiting, delegated, or needs_decision and fill in the corresponding fields. Only use done when the deliverable has reached the user and nothing remains for the user to decide, authorize, or accept; a successful tool call or passing command does not equal done, and use needs_decision if user sign-off is required. Use waiting only when you must wait for an external event after this turn ends (human action, external system, or scheduled condition); work still running in this turn (commands, tests, bees you dispatched) is not waiting—wait for it to finish before submitting. Submitting the result is the final step of this turn.")
 	if stewardOwner {
-		b.WriteString("\nsummary 会原样发给交代这项工作的用户。用用户的语言写一到三句，直接回答问题或说明完成了什么、查到了什么，并附有用的文件、提交、PR 或其他产出链接。不要加任务标题，不要写“已汇总给用户”“供主代理参考”“任务已完成”这类元描述，不要让用户再打开任务才能看到答案。只陈述已验证的事实；尚未运行检查、代码仍在独立分支、尚未合并或部署时要如实说明。需要用户决定时用 needs_decision，question 是不超过三十字的一个问题，并给出几个明确选项。")
+		b.WriteString("\nsummary is sent verbatim to the user who assigned this work. Write 1-3 short sentences in the user's language directly answering the question or stating what was completed and found, with useful links to files, commits, PRs, or other outputs. Do not include the task title or meta-text such as \"summarized for the user\", \"for the lead\", or \"task completed\", and do not force the user to open the task to see the answer. State only verified facts; if checks have not run, code is still on a separate branch, or changes are not merged or deployed, say so honestly. When a user decision is needed, use needs_decision with a question under 30 characters and a few clear options.")
 	}
+	b.WriteString("\n\n")
+	b.WriteString(config.ReplyLanguageReminder(repliesInEnglish))
 	return b.String()
 }
 
@@ -991,10 +1021,11 @@ func (s *Service) ReviewTask(ctx context.Context, taskID string, decision Review
 			}
 		}
 		diff, _, _ := s.taskDiffLocked(ctx, taskID)
-		reviewPrompt := fmt.Sprintf("请评审以下任务变更并给出评审结论：\n\n任务标题: %s\n任务说明: %s\n\n代码变更 (diff):\n%s", task.Title, task.Notes, diff)
+		reviewPrompt := fmt.Sprintf("Review the following task changes and provide a review verdict:\n\nTask title: %s\nTask notes: %s\n\nCode changes (diff):\n%s", task.Title, task.Notes, diff)
 		if feedback != "" {
-			reviewPrompt += fmt.Sprintf("\n\n评审反馈:\n%s", feedback)
+			reviewPrompt += fmt.Sprintf("\n\nReview feedback:\n%s", feedback)
 		}
+		reviewPrompt += "\n\n" + config.ReplyLanguageReminder(s.repliesInEnglish())
 		threadID, err := s.opts.Driver.StartSession(ctx, SessionRequest{
 			ProjectID: projectID,
 			WorkDir:   workDir,

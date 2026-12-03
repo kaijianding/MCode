@@ -16,9 +16,9 @@ type SkillScope string
 
 const (
 	// SkillScopeProject 表示项目级技能，同名时覆盖全局技能。
-	SkillScopeProject SkillScope = "项目"
+	SkillScopeProject SkillScope = "project"
 	// SkillScopeGlobal 表示全局技能。
-	SkillScopeGlobal SkillScope = "全局"
+	SkillScopeGlobal SkillScope = "global"
 )
 
 // SkillInfo 描述一个已发现的技能。
@@ -221,13 +221,13 @@ func formatSkillsGuidance(skills []SkillInfo) string {
 	}
 
 	lines := []string{
-		"[mcode 已启用技能]",
-		"以下技能提供领域指令与专门能力：",
+		"[mcode enabled skills]",
+		"The following skills provide domain instructions and specialized capabilities:",
 	}
 	for _, skill := range skills {
-		lines = append(lines, fmt.Sprintf("- %s（%s）: %s (path: %s)", skill.Name, skill.Scope, skill.Description, skill.Path))
+		lines = append(lines, fmt.Sprintf("- %s (%s): %s (path: %s)", skill.Name, skill.Scope, skill.Description, skill.Path))
 	}
-	lines = append(lines, "当任务匹配某个技能的描述时，读取其说明并应用。")
+	lines = append(lines, "When a task matches a skill description, read its instructions and apply them.")
 	return strings.Join(lines, "\n")
 }
 
@@ -239,11 +239,11 @@ func formatRequiredSkillsGuidance(skills []SkillInfo) string {
 	}
 
 	lines := []string{
-		"[mcode 任务必读技能]",
-		"本任务指定使用以下技能，开始前先读取各 path 指向的 SKILL.md：",
+		"[mcode required skills]",
+		"This task specifies the following skills; read each SKILL.md at path before starting:",
 	}
 	for _, skill := range skills {
-		lines = append(lines, fmt.Sprintf("- %s（%s）: %s (path: %s)", skill.Name, skill.Scope, skill.Description, skill.Path))
+		lines = append(lines, fmt.Sprintf("- %s (%s): %s (path: %s)", skill.Name, skill.Scope, skill.Description, skill.Path))
 	}
 	return strings.Join(lines, "\n")
 }
@@ -256,16 +256,16 @@ func formatSkillsIndexWithLimit(skills []SkillInfo, maxRunes int) string {
 	}
 
 	lines := []string{
-		"[mcode 技能目录]",
-		"以下为可用技能的精简目录；当任务匹配某个技能时，先读取其 path 指向的 SKILL.md 再应用：",
+		"[mcode skill catalog]",
+		"Concise catalog of available skills; when a task matches a skill, read SKILL.md at path before applying it:",
 	}
 	for _, skill := range skills {
 		description := truncateRunes(skill.Description, maxRunes)
 		if description == "" {
-			lines = append(lines, fmt.Sprintf("- %s（%s） (path: %s)", skill.Name, skill.Scope, skill.Path))
+			lines = append(lines, fmt.Sprintf("- %s (%s) (path: %s)", skill.Name, skill.Scope, skill.Path))
 			continue
 		}
-		lines = append(lines, fmt.Sprintf("- %s（%s）: %s (path: %s)", skill.Name, skill.Scope, description, skill.Path))
+		lines = append(lines, fmt.Sprintf("- %s (%s): %s (path: %s)", skill.Name, skill.Scope, description, skill.Path))
 	}
 	return strings.Join(lines, "\n")
 }

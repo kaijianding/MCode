@@ -897,7 +897,7 @@ func (w *attentionWiring) appendAutomationResult(def automation.Definition, run 
 		if run.Error != nil {
 			reason = *run.Error
 		}
-		text = fmt.Sprintf("自动化「%s」没能完成：%s", def.Name, reason)
+		text = fmt.Sprintf("Automation %q did not complete: %s", def.Name, reason)
 	}
 	if err := w.appendStewardMessage(ctx, feedID, "system", "steward_result", text); err != nil {
 		log.Printf("前台写入自动化结果失败: %v", err)

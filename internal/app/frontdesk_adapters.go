@@ -336,13 +336,13 @@ func (s *frontdeskServices) Recent(ctx context.Context, thread string, limit int
 	out := make([]llm.Message, 0, len(messages))
 	for _, m := range messages {
 		if m.Role == "system" && (m.Kind == "steward_result" || m.Kind == "steward_decision_answer") {
-			text := "任务结果：" + strings.Join(strings.Fields(m.Text), " ")
+			text := "Task result: " + strings.Join(strings.Fields(m.Text), " ")
 			if m.Kind == "steward_decision_answer" {
 				var answer struct{ ID, Answer string }
 				if json.Unmarshal([]byte(m.Text), &answer) == nil && answer.ID != "" {
-					text = "决策 " + answer.ID + " 已答：" + strings.Join(strings.Fields(answer.Answer), " ")
+					text = "Decision " + answer.ID + " answered: " + strings.Join(strings.Fields(answer.Answer), " ")
 				} else {
-					text = "决策已答：" + strings.Join(strings.Fields(m.Text), " ")
+					text = "Decision answered: " + strings.Join(strings.Fields(m.Text), " ")
 				}
 			}
 			out = append(out, llm.Message{Role: "system", Content: []llm.Part{{Type: "text", Text: text}}})

@@ -5,6 +5,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"mcode/internal/config"
 )
 
 // Tier 描述编排的一个执行档位：主会话在派发时选择档位，档位映射到具体模型。
@@ -21,6 +23,11 @@ type Tier struct {
 	Effort          string
 	FastMode        bool
 	SystemPrompt    string
+}
+
+// promptTexts 返回发给模型的档位说明与系统提示词：未改动的内置档位用英文默认文案，其余用用户原文。
+func (t Tier) promptTexts() (description, systemPrompt string) {
+	return config.SwarmTier{ID: t.ID, Description: t.Description, SystemPrompt: t.SystemPrompt}.PromptTexts()
 }
 
 // TierOverride 描述针对特定档位的覆盖配置。

@@ -1068,7 +1068,7 @@ func runFakeACPFeatures(mode string) {
 			if strings.HasPrefix(mode, "feature_hold") {
 				items, _ := params["prompt"].([]any)
 				item, _ := items[0].(map[string]any)
-				if promptCount == 1 && item["text"] != "后台任务已结束，请根据结果继续。" {
+				if promptCount == 1 && item["text"] != attachContinuePrompt {
 					notify := func(update map[string]any) {
 						write(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{"update": update}})
 					}
@@ -3844,7 +3844,7 @@ func TestACPHoldAgyNoSpontaneousReply(t *testing.T) {
 	if len(prompts) != 2 {
 		t.Fatalf("session/prompt = %+v", prompts)
 	}
-	want := []any{map[string]any{"type": "text", "text": "后台任务已结束，请根据结果继续。"}}
+	want := []any{map[string]any{"type": "text", "text": attachContinuePrompt}}
 	if !reflect.DeepEqual(prompts[1]["prompt"], want) {
 		t.Fatalf("Attach prompt = %+v", prompts[1])
 	}
@@ -4630,4 +4630,27 @@ func TestACPEffortFollowsModelSwitch(t *testing.T) {
 			t.Fatalf("set_config_option = %v, want model=B", configs[0])
 		}
 	})
+}
+
+func TestModelFacingTextIsEnglish(t *testing.T) {
+	samples := []string{
+		attachContinuePrompt,
+		permissionModeDeniedFeedback,
+		buildAgyAutoDenyContinuationPrompt([]agyAutoDenial{{}}),
+		buildAgyAutoDenyContinuationPrompt([]agyAutoDenial{{
+			toolName: "write",
+			summary:  "a.txt",
+			feedback: permissionModeDeniedFeedback,
+		}}),
+	}
+	for _, s := range samples {
+		if s == "" {
+			t.Fatal("expected non-empty model-facing text")
+		}
+		for _, r := range s {
+			if unicode.Is(unicode.Han, r) {
+				t.Fatalf("model-facing text contains Han character %q: %q", r, s)
+			}
+		}
+	}
 }

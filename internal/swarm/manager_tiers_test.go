@@ -177,22 +177,22 @@ func TestBuildReport_TiersAndViolations(t *testing.T) {
 	report := BuildReport(bees)
 
 	// Bee-1: 档位与模型，无用户指定标记，无越权，无重试提示
-	if !strings.Contains(report, "- 档位：deep · 模型：anthropic/opus\n") {
+	if !strings.Contains(report, "- Tier: deep · model: anthropic/opus\n") {
 		t.Errorf("report missing Bee-1 tier/model line:\n%s", report)
 	}
 
 	// Bee-2: 用户指定模型
-	if !strings.Contains(report, "- 档位：deep · 模型：anthropic/opus · 用户指定模型\n") {
+	if !strings.Contains(report, "- Tier: deep · model: anthropic/opus · user-chosen model\n") {
 		t.Errorf("report missing Bee-2 direct model line:\n%s", report)
 	}
 
 	// Bee-3: 越权写入
-	if !strings.Contains(report, "- 越权写入：只读档子代理改动了文件，改动已丢弃，未合并\n") {
+	if !strings.Contains(report, "- Out-of-scope writes: a read-only bee changed files; the changes were discarded, not merged\n") {
 		t.Errorf("report missing Bee-3 violation line:\n%s", report)
 	}
 
 	// Bee-4: 失败重试提示
-	if !strings.Contains(report, "- 提示：如需重试，先看失败原因并改 brief，重新派发时保持原档位\n") {
+	if !strings.Contains(report, "- Hint: to retry, check the failure reason, fix the brief, and keep the original tier when redispatching\n") {
 		t.Errorf("report missing retry hint line:\n%s", report)
 	}
 }
@@ -838,9 +838,9 @@ func TestInteractiveTierPromptAllowsQuestions(t *testing.T) {
 		}
 	})
 
-	const askRule = "需要用户拍板的细节，用提问工具给 2 到 4 个选项让用户选，推荐项放第一个；能从任务说明或代码里确定的不问。"
-	const forbidRule = "严禁调用提问工具"
-	const directRule = "任务说明有歧义或有多种做法时，按最直接的理解继续"
+	const askRule = "For details the user must decide, use the ask tool with 2 to 4 options and put the recommended option first; do not ask about anything you can settle from the task brief or the code."
+	const forbidRule = "Never call an ask tool"
+	const directRule = "If the task brief is ambiguous or has several approaches, continue with the most direct reading"
 
 	designBee, _, err := mgr.DispatchSingleEntry(ctx, SingleEntryRequest{
 		LeadThreadID: "lead-tier-interactive",

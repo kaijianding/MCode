@@ -227,8 +227,8 @@ func TestSwarmBeeToUI_Credibility(t *testing.T) {
 	if got.Credibility.Summary != wantSummary {
 		t.Errorf("Summary = %q, want %q", got.Credibility.Summary, wantSummary)
 	}
-	if !strings.Contains(got.Credibility.Summary, "读取记录不可用") {
-		t.Errorf("Summary = %q, want containing %q", got.Credibility.Summary, "读取记录不可用")
+	if !strings.Contains(got.Credibility.Summary, "read record unavailable") {
+		t.Errorf("Summary = %q, want containing %q", got.Credibility.Summary, "read record unavailable")
 	}
 	if !reflect.DeepEqual(got.Credibility.Unverified, []string{"parser.go:10"}) {
 		t.Errorf("Unverified = %+v, want [parser.go:10]", got.Credibility.Unverified)

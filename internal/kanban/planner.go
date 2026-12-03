@@ -8,39 +8,53 @@ import (
 	"strings"
 	"time"
 
+	"mcode/internal/config"
 	"mcode/internal/store"
 )
 
 // replanStartTimeout 是复用原规划会话追加规划回合时，等待该回合启动的最长时间。
 var replanStartTimeout = 30 * time.Second
 
-// planJSONExample 是规划输出 JSON 的示例格式，首次规划与复用规划会话共用同一份文案。
-const planJSONExample = "{\"summary\":\"...\",\"tasks\":[{\"title\":\"...\",\"notes\":\"...\",\"dependsOn\":[0],\"acceptanceCriteria\":[\"[命令] `go test ./...`\"]}]}"
+// planJSONExample 返回规划输出 JSON 的示例格式，验收标签随回复语言切换。
+func planJSONExample(en bool) string {
+	cmdTag := "[命令]"
+	if en {
+		cmdTag = "[cmd]"
+	}
+	return fmt.Sprintf(`{"summary":"...","tasks":[{"title":"...","notes":"...","dependsOn":[0],"acceptanceCriteria":["%s `+"`go test ./...`"+`"]}]}`, cmdTag)
+}
 
 // planPromptRequirements 说明规划 JSON 字段含义与验收标准的分配要求。
-const planPromptRequirements = "要求：\n" +
-	"- dependsOn 用任务在 tasks 数组里的下标表示前置任务。\n" +
-	"- 每个任务可带 acceptanceCriteria 数组，逐条写出该任务的验收标准。\n" +
-	"- 如果目标提示词里有『验收标准』一节，把每条标准分配给负责它的任务，原样保留行首标签（[命令]、[审阅]、[你验]）与其中用反引号包住的命令。\n" +
-	"- 计划最小够用：只列达成目标必需的任务，不凑数量；目标宽泛时一般 2–5 个任务。\n" +
-	"- 每个任务都要能单独验证：完成后靠它自己的 acceptanceCriteria 就能确认。\n" +
-	"- 不单独列只为后续任务做准备的规划、调研或搭环境任务，把这部分工作并入需要它的任务。\n" +
-	"- 相互依赖、改同一批文件的步骤合成一个任务。"
+func planPromptRequirements(en bool) string {
+	cmdTag, reviewTag, verifyTag := "[命令]", "[审阅]", "[你验]"
+	if en {
+		cmdTag, reviewTag, verifyTag = "[cmd]", "[review]", "[verify]"
+	}
+	return fmt.Sprintf("Requirements:\n"+
+		"- `dependsOn` uses 0-based indices into the `tasks` array for prerequisite tasks.\n"+
+		"- Each task may include an `acceptanceCriteria` array listing its acceptance criteria one per item.\n"+
+		"- If the goal prompt has an Acceptance Criteria section, assign each item to the responsible task and keep the leading tag (%s, %s, %s) and any backticked command verbatim.\n"+
+		"- Keep the plan minimal: include only tasks required to achieve the goal, without padding; broad goals typically take 2-5 tasks.\n"+
+		"- Each task must be independently verifiable from its own `acceptanceCriteria` upon completion.\n"+
+		"- Do not create separate planning, research, or environment-setup tasks solely to prepare later tasks; fold that work into the task that needs it.\n"+
+		"- Merge steps that depend on each other and edit the same set of files into one task.",
+		cmdTag, reviewTag, verifyTag)
+}
 
 // buildPlanPrompt 组装首次规划提示词；feedback 非空时在末尾附上补充反馈。
-func buildPlanPrompt(goal store.Goal, feedback string) string {
-	prompt := fmt.Sprintf("请根据以下目标进行规划，并只输出一个 JSON 对象，格式为：\n%s\n\n%s\n\n目标提示词:\n%s",
-		planJSONExample, planPromptRequirements, goal.Prompt)
+func buildPlanPrompt(goal store.Goal, feedback string, en bool) string {
+	prompt := fmt.Sprintf("Plan according to the following goal and output a single JSON object only, in this format:\n%s\n\n%s\n\nGoal prompt:\n%s",
+		planJSONExample(en), planPromptRequirements(en), goal.Prompt)
 	if feedback != "" {
-		prompt += fmt.Sprintf("\n\n补充反馈:\n%s", feedback)
+		prompt += fmt.Sprintf("\n\nAdditional feedback:\n%s", feedback)
 	}
-	return prompt
+	return prompt + "\n\n" + config.ReplyLanguageReminder(en)
 }
 
 // buildReplanPrompt 组装复用原规划会话时的重规划提示词。
-func buildReplanPrompt(feedback string) string {
-	return fmt.Sprintf("用户看过你的计划，希望按以下反馈调整：\n\n%s\n\n请回复完整的修订后计划（不只是变更部分），并只输出一个 JSON 对象，格式为：\n%s\n\n%s\n未执行过的旧任务已被移除。",
-		feedback, planJSONExample, planPromptRequirements)
+func buildReplanPrompt(feedback string, en bool) string {
+	return fmt.Sprintf("The user reviewed your plan and wants the following adjustments:\n\n%s\n\nReply with the full revised plan (not just the changes) and output a single JSON object only, in this format:\n%s\n\n%s\nOld tasks that had not started have been removed.\n\n%s",
+		feedback, planJSONExample(en), planPromptRequirements(en), config.ReplyLanguageReminder(en))
 }
 
 // PlannedTask 表示规划阶段生成的任务规格。
@@ -67,9 +81,9 @@ type Planner interface {
 const maxPlanRepairs = 2
 
 // buildPlanRepairPrompt 组装补交提示词：说明上一条回复无法解析，并要求只按原格式重新输出计划。
-func buildPlanRepairPrompt(err error) string {
-	return fmt.Sprintf("你上一条回复无法解析为计划，具体错误是：%v\n\n请只按原格式重新输出完整的计划，不要做别的事，并只输出一个 JSON 对象，格式为：\n%s\n\n%s",
-		err, planJSONExample, planPromptRequirements)
+func buildPlanRepairPrompt(err error, en bool) string {
+	return fmt.Sprintf("Your previous reply could not be parsed as a plan (%v).\n\nOutput only the full plan again in the original format as a single JSON object, and do nothing else:\n%s\n\n%s\n\n%s",
+		err, planJSONExample(en), planPromptRequirements(en), config.ReplyLanguageReminder(en))
 }
 
 // AgentPlanner 是基于 AI 会话驱动的目标任务规划器实现。
@@ -79,6 +93,15 @@ type AgentPlanner struct {
 	PollInterval time.Duration
 	// ReplanStartTimeout 覆盖等待复用会话回合启动或补交回复的最长时间，零值时使用 replanStartTimeout。
 	ReplanStartTimeout time.Duration
+	// RepliesInEnglish 返回规划提示词是否应要求英文回复与英文验收标签；nil 时回退默认设置。
+	RepliesInEnglish func() bool
+}
+
+func (a *AgentPlanner) repliesInEnglish() bool {
+	if a != nil && a.RepliesInEnglish != nil {
+		return a.RepliesInEnglish()
+	}
+	return config.SessionConfig{}.RepliesInEnglish()
 }
 
 // startTimeout 返回等待回合启动或补交回复的最长时间。
@@ -115,7 +138,8 @@ func (a *AgentPlanner) Plan(ctx context.Context, goal store.Goal, feedback strin
 		}
 	}
 
-	prompt := buildPlanPrompt(goal, feedback)
+	en := a.repliesInEnglish()
+	prompt := buildPlanPrompt(goal, feedback, en)
 
 	// 已有规划会话时优先复用：无反馈时追加发送首次规划提示词，有反馈时追加重规划文案，
 	// 让规划器保留已读过的上下文（D-KB-016）。
@@ -133,7 +157,7 @@ func (a *AgentPlanner) Plan(ctx context.Context, goal store.Goal, feedback strin
 				busyAtSend = st.Running
 				followUp := prompt
 				if feedback != "" {
-					followUp = buildReplanPrompt(feedback)
+					followUp = buildReplanPrompt(feedback, en)
 				}
 				if err := messenger.SendFollowUp(ctx, existing, followUp); err == nil {
 					threadID = existing
@@ -219,7 +243,7 @@ func (a *AgentPlanner) Plan(ctx context.Context, goal store.Goal, feedback strin
 					continue
 				}
 				if messenger, ok := a.Driver.(SessionMessenger); ok && repairs < maxPlanRepairs {
-					if sendErr := messenger.SendFollowUp(ctx, threadID, buildPlanRepairPrompt(err)); sendErr == nil {
+					if sendErr := messenger.SendFollowUp(ctx, threadID, buildPlanRepairPrompt(err, en)); sendErr == nil {
 						repairs++
 						baselineText = st.LastAssistantText
 						reused = true

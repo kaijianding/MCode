@@ -41,9 +41,9 @@ const (
 )
 
 // ProfileRules 是 hello 里 profile.rules 上报的规则，daemon 会写进给 agent 的说明（上限 4000 字符）。
-const ProfileRules = "用用户使用的语言写 artifact 里的文字和给用户的回复；用户写中文时用简体中文。\n" +
-	"mcode 会在右侧浏览器自动打开 artifact；不要让用户手动打开链接或访问 Open Artifact 主页。\n" +
-	"收到作品页发来的消息时，先用 Artifact 的 read 读取该作品当前内容再动手。"
+const ProfileRules = "Write artifact text and replies in the user's language; when the user writes Chinese, use Simplified Chinese.\n" +
+	"mcode opens the artifact automatically in the right-side browser; do not ask the user to open links manually or visit the Open Artifact home page.\n" +
+	"When you receive a message from an artifact page, call Artifact read on that artifact first to inspect its current content before making changes."
 
 // subscribeTimeout 是 hello 后订阅 daemon 事件的等待上限。
 const subscribeTimeout = 5 * time.Second

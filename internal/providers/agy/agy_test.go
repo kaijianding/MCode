@@ -15,6 +15,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode"
 
 	"mcode/internal/harness"
 	"mcode/internal/providers/acp"
@@ -2180,7 +2181,7 @@ func (r *staticAccountRouter) MarkLimited(conversationID, accountID string, rese
 // 隔离账号会话在 ACP 与 PrintMode 两条路径下都必须告知真实主目录，系统账号与主目录获取失败时不注入。
 func TestAgyIsolatedHomeHint(t *testing.T) {
 	realHome := testenv.TempHome(t)
-	wantHint := fmt.Sprintf("命令里的 ~ 和 $HOME 指向账号隔离目录，不是用户主目录。用户主目录是 %s，访问其中的文件请写绝对路径。", realHome)
+	wantHint := fmt.Sprintf("In commands, ~ and $HOME point to the isolated account directory, not the user's home directory. The user's home directory is %s; use absolute paths to access files there.", realHome)
 	const rawPrompt = "check files under home"
 
 	t.Run("helper", func(t *testing.T) {
@@ -2391,5 +2392,26 @@ func TestAgyNoLaunchSpacingFast(t *testing.T) {
 	}, nil)
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("expected second production launch to block on launchSpacing and hit DeadlineExceeded, got %v", err)
+	}
+}
+
+func TestModelFacingTextIsEnglish(t *testing.T) {
+	testenv.TempHome(t)
+	samples := []string{
+		questionBridgePromptGuard,
+		visibleOutputPromptGuard,
+		transientRetryPrompt,
+		networkRetryPrompt,
+		isolatedHomeHint("acc-isolated"),
+	}
+	for _, s := range samples {
+		if s == "" {
+			t.Fatal("expected non-empty model-facing text")
+		}
+		for _, r := range s {
+			if unicode.Is(unicode.Han, r) {
+				t.Fatalf("model-facing text contains Han character %q: %q", r, s)
+			}
+		}
 	}
 }

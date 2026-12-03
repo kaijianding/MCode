@@ -226,9 +226,9 @@ func (a *threadApprover) Interact(ctx context.Context, req harness.ApprovalReque
 			return harness.ApprovalResponse{Decision: harness.DecisionAllow}, nil
 		}
 		if kind != harness.RequestKindQuestion {
-			feedback := "只读模式不允许写操作"
+			feedback := "Read-only mode does not allow writes"
 			if td.isHelper || td.parentThreadID != "" {
-				feedback = "只读档子代理不允许写操作"
+				feedback = "Read-only tier bees cannot write"
 			}
 			a.b.mu.Unlock()
 			return harness.ApprovalResponse{
@@ -253,7 +253,7 @@ func (a *threadApprover) Interact(ctx context.Context, req harness.ApprovalReque
 			a.b.mu.Unlock()
 			return harness.ApprovalResponse{
 				Decision:   harness.DecisionDeny,
-				Feedback:   "子代理无人值守，敏感操作已自动拒绝，请换一种不涉及该路径的做法",
+				Feedback:   "Unattended subagent: sensitive operation auto-denied; choose an approach that avoids this path",
 				AutoDenied: true,
 			}, nil
 		}
@@ -261,7 +261,7 @@ func (a *threadApprover) Interact(ctx context.Context, req harness.ApprovalReque
 			// 用允许加答案代替拒绝，避免 provider 把拒绝当作本轮中断；答案为模型可读的固定说明。
 			answers := make(map[string][]string, len(req.Questions))
 			for _, q := range req.Questions {
-				answers[q.ID] = []string{"子代理无人值守，没有人回答提问，请自行判断后继续"}
+				answers[q.ID] = []string{"Unattended subagent: no one is available to answer questions; decide on your own and continue"}
 			}
 			a.b.mu.Unlock()
 			return harness.ApprovalResponse{Decision: harness.DecisionAllow, Answers: answers}, nil

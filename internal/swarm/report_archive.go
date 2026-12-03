@@ -14,10 +14,10 @@ import (
 const ReportSummaryLimit = 1500
 
 // ReportIDPrefix 是汇报总结被截断时追加的 bee ID 字段前缀，主代理凭它调用 swarm_report_get。
-const ReportIDPrefix = "- ID："
+const ReportIDPrefix = "- ID: "
 
 // ReportTruncatedPrefix 是截断提示行的固定开头，界面据此识别并去掉这一行。
-const ReportTruncatedPrefix = "（汇报总结已截断："
+const ReportTruncatedPrefix = "(Summary truncated: "
 
 // truncateReportSummary 把超过 ReportSummaryLimit 的汇报总结截到前 ReportSummaryLimit 个 rune，
 // 并在末尾另起一行写明全文字数与取回方式；未超出时原样返回、truncated 为 false。
@@ -28,7 +28,7 @@ func truncateReportSummary(summary string) (text string, truncated bool) {
 	}
 	runes := []rune(summary)
 	head := strings.TrimRight(string(runes[:ReportSummaryLimit]), " \t\r\n")
-	return fmt.Sprintf("%s\n%s全文共 %d 字，这里只保留前 %d 字；可用 swarm_report_get 工具传 bee_id（即上方 ID 行的值）取回全文。）", head, ReportTruncatedPrefix, total, ReportSummaryLimit), true
+	return fmt.Sprintf("%s\n%sthe full text is %d characters, only the first %d are kept here; call the swarm_report_get tool with bee_id (the value on the ID line above) to get the full text.)", head, ReportTruncatedPrefix, total, ReportSummaryLimit), true
 }
 
 // archiveReports 在拼汇报之前把每个已结束 bee 的完整汇报总结存档；存档失败只记日志，不阻断汇报。

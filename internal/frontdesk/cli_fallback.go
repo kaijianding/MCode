@@ -65,7 +65,7 @@ func (d *Desk) cliFallback(ctx context.Context, in Inbound, snap Snapshot, opts 
 			opts.Model = textgen.CheapestModel(provider)
 		}
 	}
-	prompt := snap.Text + "\n只输出 JSON 对象：{\"reply\":\"回复\",\"calls\":[{\"tool\":\"create_task\",\"args\":{}}]}。只允许写工具 create_task、amend_task、cancel_task、set_priority、reassign_task、remember、edit_memory、answer_decision，不允许读工具；信息不足时不要编造。"
+	prompt := snap.Text + "\nOutput a single JSON object only: {\"reply\":\"...\",\"calls\":[{\"tool\":\"create_task\",\"args\":{}}]}. Only write tools are allowed (create_task, amend_task, cancel_task, set_priority, reassign_task, remember, edit_memory, answer_decision); read tools are not allowed. Do not fabricate information when details are missing."
 	out, err := d.Generator(ctx, opts, prompt)
 	if err != nil {
 		log.Printf("frontdesk: CLI 失败：%v", err)

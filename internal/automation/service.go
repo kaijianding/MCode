@@ -765,7 +765,7 @@ func (s *Service) Tick(ctx context.Context) {
 			if ask.Count > 0 && now.Sub(ask.LastAt) < s.receiptAskGrace() {
 				continue
 			}
-			text := fmt.Sprintf("本轮还没有提交运行结果，请立即调用 automation_report_result（automation_id=%s、run_id=%s），不要重做已完成的工作。", autoID, runID)
+			text := fmt.Sprintf("You have not submitted the result for this run yet. Call automation_report_result immediately (automation_id=%s, run_id=%s); do not redo work already completed.", autoID, runID)
 			if err := s.deliverPrompt(ctx, *run.ThreadID, text); err != nil {
 				s.logf("automation: send receipt reminder for run %s: %v", runID, err)
 				continue
@@ -1087,7 +1087,7 @@ func (s *Service) trigger(ctx context.Context, auto store.Automation, now time.T
 
 // buildRunPrompt 在原始提示词后追加回执要求，让 Agent 知道本轮的 automation_id 与 run_id。
 func buildRunPrompt(prompt, automationID, runID string) string {
-	return fmt.Sprintf("%s\n\n本轮结束前必须调用 automation_report_result 工具，参数 automation_id=%s、run_id=%s、status 取 succeeded 或 failed、summary 写一两句结论；没调用就不算完成。", prompt, automationID, runID)
+	return fmt.Sprintf("%s\n\nBefore finishing this run, you must call automation_report_result with automation_id=%s, run_id=%s, status set to succeeded or failed, and summary containing a one- or two-sentence conclusion. The run is not complete without calling it.", prompt, automationID, runID)
 }
 
 // startRunSession 按运行模式为一次运行选定会话线程：

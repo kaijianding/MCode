@@ -97,19 +97,19 @@ func TestRewriteOpenArtifactCommand(t *testing.T) {
 		{
 			name:      "with args",
 			input:     "/open-artifact slides 做季度汇报",
-			wantText:  "用 /open-artifact 制作：slides 做季度汇报",
+			wantText:  "Use /open-artifact to make: slides 做季度汇报",
 			wantMatch: true,
 		},
 		{
 			name:      "leading whitespace no args",
 			input:     "  /open-artifact",
-			wantText:  "用 /open-artifact 制作交付物",
+			wantText:  "Use /open-artifact to make the deliverable",
 			wantMatch: true,
 		},
 		{
 			name:      "trailing spaces only",
 			input:     "/open-artifact   ",
-			wantText:  "用 /open-artifact 制作交付物",
+			wantText:  "Use /open-artifact to make the deliverable",
 			wantMatch: true,
 		},
 		{
@@ -165,7 +165,7 @@ func TestMemoryBackendOpenArtifactCommandInjectsGuidance(t *testing.T) {
 	if !strings.Contains(prompt, extraDoc) {
 		t.Fatalf("first prompt should contain extraGuidance, got %q", prompt)
 	}
-	if !strings.Contains(prompt, "用 /open-artifact 制作：slides 做季度汇报") {
+	if !strings.Contains(prompt, "Use /open-artifact to make: slides 做季度汇报") {
 		t.Fatalf("first prompt should contain rewritten text, got %q", prompt)
 	}
 }

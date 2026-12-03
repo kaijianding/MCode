@@ -20,16 +20,16 @@ func TestBuildReport_FailedBeeShowsPartialWork(t *testing.T) {
 		Summary:      "x",
 	}
 	report := BuildReport([]Bee{bee})
-	if !strings.Contains(report, "半成品：失败前已改动 1 个文件") {
+	if !strings.Contains(report, "Partial work: 1 files changed before it ended") {
 		t.Fatalf("汇报中缺少半成品行:\n%s", report)
 	}
-	if !strings.Contains(report, "- 改动文件：") {
+	if !strings.Contains(report, "- Changed files:") {
 		t.Fatalf("汇报中缺少改动文件行:\n%s", report)
 	}
 
 	// 没有改动文件的失败 bee 不输出半成品行。
 	empty := Bee{Name: "Bee-NoPartial", Task: "无改动", Status: StatusFailed, WorktreePath: "/tmp/wt", Summary: "x"}
-	if got := BuildReport([]Bee{empty}); strings.Contains(got, "半成品") {
+	if got := BuildReport([]Bee{empty}); strings.Contains(got, "Partial work") {
 		t.Fatalf("无改动不应输出半成品行:\n%s", got)
 	}
 }

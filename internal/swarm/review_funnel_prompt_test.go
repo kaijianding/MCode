@@ -7,7 +7,7 @@ import (
 
 func TestAcceptanceFailurePromptSuffix(t *testing.T) {
 	t.Parallel()
-	if !strings.Contains(acceptanceFailurePromptSuffix, "整条验收命令由 mcode 在你汇报后重跑") {
+	if !strings.Contains(acceptanceFailurePromptSuffix, "mcode reruns the whole acceptance command after you report") {
 		t.Errorf("acceptanceFailurePromptSuffix 缺少预期提示: %q", acceptanceFailurePromptSuffix)
 	}
 	if !strings.Contains(acceptanceFailurePromptSuffix, "-run") {

@@ -144,6 +144,8 @@ func (h *Harness) RunResident(ctx context.Context, turn harness.Turn, emit func(
 	return h.runHeld(ctx, turn, emit, true)
 }
 
+const attachContinuePrompt = "The background task has finished. Continue based on its result."
+
 func (h *Harness) runHeld(ctx context.Context, turn harness.Turn, emit func(harness.Event), residentOnly bool) (bool, error) {
 	// 先拿启动锁、再拿表锁；所有等待、IO、回调均在释放表锁后执行。
 	h.residentStartMu.Lock()
@@ -169,7 +171,7 @@ func (h *Harness) runHeld(ctx context.Context, turn harness.Turn, emit func(harn
 		finished = h.finishedTasks[turn.ThreadID]
 		delete(h.finishedTasks, turn.ThreadID)
 		delete(h.unsolicitedNotified, turn.ThreadID)
-		turn.Prompt = "后台任务已结束，请根据结果继续。"
+		turn.Prompt = attachContinuePrompt
 		turn.Images = nil
 	}
 	if p != nil {
@@ -353,7 +355,7 @@ func (h *Harness) roundHandlers(p *acpProcess) (func(RequestHandler), func(Notif
 			mu.RLock()
 			defer mu.RUnlock()
 			if !active {
-				return nil, errors.New("ACP 轮次已结束")
+				return nil, errors.New("ACP turn already ended")
 			}
 			return fn(method, params)
 		})

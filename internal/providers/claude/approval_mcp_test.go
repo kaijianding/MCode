@@ -621,8 +621,8 @@ func TestApprovalServer_ToolsCall_Deny(t *testing.T) {
 	if denyPayload.Behavior != "deny" {
 		t.Errorf("expected behavior 'deny', got %q", denyPayload.Behavior)
 	}
-	if denyPayload.Message != "用户拒绝了该工具调用" {
-		t.Errorf("expected message '用户拒绝了该工具调用', got %q", denyPayload.Message)
+	if denyPayload.Message != "User denied this tool call" {
+		t.Errorf("expected message 'User denied this tool call', got %q", denyPayload.Message)
 	}
 }
 
@@ -813,7 +813,7 @@ func TestApprovalServer_AskUserQuestion(t *testing.T) {
 		defer cleanup()
 
 		payload := callApproveTool(t, server, "AskUserQuestion", input)
-		if payload["behavior"] != "deny" || payload["message"] != "用户跳过了提问，请自行判断" {
+		if payload["behavior"] != "deny" || payload["message"] != "User skipped the question; decide on your own" {
 			t.Errorf("unexpected payload: %+v", payload)
 		}
 	})
@@ -864,7 +864,7 @@ func TestApprovalServer_ExitPlanMode(t *testing.T) {
 		defer cleanup()
 
 		payload := callApproveTool(t, server, "ExitPlanMode", input)
-		if payload["behavior"] != "deny" || payload["message"] != "用户驳回了计划：先补测试" {
+		if payload["behavior"] != "deny" || payload["message"] != "User rejected the plan: 先补测试" {
 			t.Errorf("unexpected payload: %+v", payload)
 		}
 	})
@@ -883,7 +883,7 @@ func TestApprovalMCPDenyIncludesFeedback(t *testing.T) {
 
 		payload := callApproveTool(t, server, "Write", input)
 		msg, _ := payload["message"].(string)
-		if payload["behavior"] != "deny" || msg != "用户拒绝了该工具调用：只读模式不允许写操作" {
+		if payload["behavior"] != "deny" || msg != "User denied this tool call: 只读模式不允许写操作" {
 			t.Errorf("unexpected payload: %+v", payload)
 		}
 	})
@@ -897,7 +897,7 @@ func TestApprovalMCPDenyIncludesFeedback(t *testing.T) {
 
 		payload := callApproveTool(t, server, "Write", input)
 		msg, _ := payload["message"].(string)
-		if payload["behavior"] != "deny" || msg != "用户拒绝了该工具调用" {
+		if payload["behavior"] != "deny" || msg != "User denied this tool call" {
 			t.Errorf("unexpected payload: %+v", payload)
 		}
 	})

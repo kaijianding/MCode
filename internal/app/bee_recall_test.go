@@ -34,7 +34,7 @@ func TestFormatBeeRecall(t *testing.T) {
 		}
 
 		got := formatBeeRecall(memories)
-		want := "- **标题**（decision）：摘要 换行会压成空格\n- **未命名记忆**：无类型与空标题回落"
+		want := "- **标题** (decision): 摘要 换行会压成空格\n- **Untitled memory**: 无类型与空标题回落"
 		if got != want {
 			t.Fatalf("formatBeeRecall() = %q, want %q", got, want)
 		}
@@ -93,7 +93,7 @@ func TestFormatBeeRecall(t *testing.T) {
 				t.Fatalf("line %d is not a complete rendered item (truncated or malformed): %q", i, line)
 			}
 		}
-		if !strings.Contains(got, "- **短记忆**（learning）：第三条放不下时第四条仍应放入") {
+		if !strings.Contains(got, "- **短记忆** (learning): 第三条放不下时第四条仍应放入") {
 			t.Fatalf("expected trailing short memory to be included, got:\n%s", got)
 		}
 		if strings.Contains(got, "第三条超出剩余预算应跳过") {

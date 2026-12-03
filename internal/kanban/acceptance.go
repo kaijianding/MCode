@@ -36,12 +36,15 @@ const (
 	acceptanceTruncatedPrefix = "…（前文已截断）\n"
 	// acceptanceEllipsisLine 是报错区块之间、区块与末尾之间存在省略时插入的分隔行。
 	acceptanceEllipsisLine = "…"
-	// acceptanceCommandTag 是验收标准里标记「宿主执行命令」的行首标签。
-	acceptanceCommandTag = "[命令]"
-	// acceptanceUserVerifyTag 是验收标准里标记「需要用户确认」的行首标签。
-	acceptanceUserVerifyTag = "[你验]"
-	// acceptanceReviewTag 是需要人阅读改动后判断的行首标签。
+	// acceptanceCommandTag 与 acceptanceCommandTagEn 是验收标准里标记「宿主执行命令」的行首标签。
+	acceptanceCommandTag   = "[命令]"
+	acceptanceCommandTagEn = "[cmd]"
+	// acceptanceUserVerifyTag 与 acceptanceUserVerifyTagEn 是验收标准里标记「需要用户确认」的行首标签。
+	acceptanceUserVerifyTag   = "[你验]"
+	acceptanceUserVerifyTagEn = "[verify]"
+	// acceptanceReviewTag 与 acceptanceReviewTagEn 是需要人阅读改动后判断的行首标签。
 	acceptanceReviewTag   = "[审阅]"
+	acceptanceReviewTagEn = "[review]"
 	acceptanceRunningText = "正在跑验收命令…"
 )
 
@@ -70,11 +73,11 @@ func formatAcceptanceCriteria(criteria []string) string {
 }
 
 // ParseAcceptanceCommands 从任务验收标准文本里提取需要宿主执行的命令。
-// 只有行内含 [命令] 标签且含一对反引号时，才取第一对反引号之间的文本作为命令；其余行跳过。
+// 只有行内含 [命令] 或 [cmd] 标签且含一对反引号时，才取第一对反引号之间的文本作为命令；其余行跳过。
 func ParseAcceptanceCommands(criteria string) []string {
 	commands := make([]string, 0)
 	for _, line := range strings.Split(criteria, "\n") {
-		if !strings.Contains(line, acceptanceCommandTag) {
+		if !strings.Contains(line, acceptanceCommandTag) && !strings.Contains(line, acceptanceCommandTagEn) {
 			continue
 		}
 		start := strings.Index(line, "`")
@@ -96,7 +99,10 @@ func ParseAcceptanceCommands(criteria string) []string {
 
 // hasUserVerify 判断任务是否需要用户确认或人工审阅，不能自动接受。
 func hasUserVerify(task store.Task) bool {
-	return strings.Contains(task.AcceptanceCriteria, acceptanceUserVerifyTag) || strings.Contains(task.AcceptanceCriteria, acceptanceReviewTag)
+	return strings.Contains(task.AcceptanceCriteria, acceptanceUserVerifyTag) ||
+		strings.Contains(task.AcceptanceCriteria, acceptanceUserVerifyTagEn) ||
+		strings.Contains(task.AcceptanceCriteria, acceptanceReviewTag) ||
+		strings.Contains(task.AcceptanceCriteria, acceptanceReviewTagEn)
 }
 
 // startAcceptanceCommands 只在完成落库后调用，命令执行不阻塞调度循环。

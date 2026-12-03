@@ -82,9 +82,11 @@ type agyAutoDenial struct {
 	feedback string
 }
 
+const permissionModeDeniedFeedback = "The current permission mode does not allow this operation"
+
 func buildAgyAutoDenyContinuationPrompt(denials []agyAutoDenial) string {
 	var b strings.Builder
-	b.WriteString("以下工具调用已被权限策略自动拦截，请不要重试被拦截的操作，也不要就此中断，请换一种允许的做法继续完成当前任务：\n")
+	b.WriteString("The following tool calls were automatically blocked by the permission policy. Do not retry the blocked operations or stop here; continue the current task using an allowed approach:\n")
 	seen := make(map[string]bool, len(denials))
 	for _, d := range denials {
 		target := strings.TrimSpace(d.summary)
@@ -92,11 +94,11 @@ func buildAgyAutoDenyContinuationPrompt(denials []agyAutoDenial) string {
 			target = strings.TrimSpace(d.toolName)
 		}
 		if target == "" {
-			target = "未命名工具"
+			target = "unnamed tool"
 		}
 		reason := strings.TrimSpace(d.feedback)
 		if reason == "" {
-			reason = "当前权限策略不允许该操作"
+			reason = "the current permission policy does not allow this operation"
 		}
 		key := target + "\x00" + reason
 		if seen[key] {
@@ -105,7 +107,7 @@ func buildAgyAutoDenyContinuationPrompt(denials []agyAutoDenial) string {
 		seen[key] = true
 		b.WriteString("- ")
 		b.WriteString(target)
-		b.WriteString("：")
+		b.WriteString(": ")
 		b.WriteString(reason)
 		b.WriteByte('\n')
 	}
@@ -1105,7 +1107,7 @@ func (h *Harness) runRound(ctx context.Context, turn harness.Turn, emit func(har
 				}
 				if decision == harness.DecisionDeny && !planExit {
 					autoDenied = true
-					feedback = "当前权限模式不允许该操作"
+					feedback = permissionModeDeniedFeedback
 				}
 			}
 			if h.opts.Agent == AgentAgy && decision == harness.DecisionDeny && approveErr == nil && !planExit {

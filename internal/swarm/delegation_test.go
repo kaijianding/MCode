@@ -6,6 +6,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"mcode/internal/config"
 )
 
 func TestRosterNameAndIndex(t *testing.T) {
@@ -379,14 +381,14 @@ func TestBeePrompt_WithoutSkillsUnchanged(t *testing.T) {
 	t.Parallel()
 	d := Delegation{Task: "T", Prompt: "P"}
 	cfg := BeeConfig{}
-	want := BeePromptPrefix + "Aspen" + "，由主代理派发，完成以下任务。\n\n## 任务：T\n\nP\n\n## 工作方式\n" + beeWorkRulesFor(cfg, false) + "\n\n## 汇报\n" + beeReportRulesFor(cfg, false)
-	if got := beePrompt("Aspen", d, cfg); got != want {
+	want := BeePromptPrefix + "Aspen" + ", dispatched by the lead. Complete the task below.\n\n## Task: T\n\nP\n\n## How to work\n" + beeWorkRulesFor(cfg, false) + "\n\n## Report\n" + beeReportRulesFor(cfg, false) + "\n\n" + config.ReplyLanguageReminderZh
+	if got := beePrompt("Aspen", d, cfg, false); got != want {
 		t.Errorf("beePrompt 输出变化：\ngot  %q\nwant %q", got, want)
 	}
 
 	// 即使声明了 skills，beePrompt 也不自行拼接技能块（由 manager 追加）。
 	withSkills := Delegation{Task: "T", Prompt: "P", Skills: []string{"alpha"}}
-	if got := beePrompt("Aspen", withSkills, cfg); got != want {
+	if got := beePrompt("Aspen", withSkills, cfg, false); got != want {
 		t.Errorf("beePrompt 不应自行拼接技能块：\ngot  %q\nwant %q", got, want)
 	}
 }
@@ -394,37 +396,37 @@ func TestBeePrompt_WithoutSkillsUnchanged(t *testing.T) {
 func TestBeePromptListsAcceptance(t *testing.T) {
 	t.Parallel()
 	d := Delegation{Task: "T", Prompt: "P", Acceptance: []string{"go test ./...", "go vet ./..."}}
-	got := beePrompt("Aspen", d, BeeConfig{})
-	for _, want := range []string{"## 验收", "汇报前不要自己跑这些命令或同一批测试，失败时 mcode 会把输出发回给你修。", "- `go test ./...`", "- `go vet ./...`", "## 工作方式"} {
+	got := beePrompt("Aspen", d, BeeConfig{}, false)
+	for _, want := range []string{"## Acceptance", "Do not run these commands or the same tests before you report; if one fails, mcode sends the output back to you to fix.", "- `go test ./...`", "- `go vet ./...`", "## How to work"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("提示词缺少 %q: %s", want, got)
 		}
 	}
-	if strings.Index(got, "## 验收") > strings.Index(got, "## 工作方式") {
+	if strings.Index(got, "## Acceptance") > strings.Index(got, "## How to work") {
 		t.Fatal("验收应在工作方式之前")
 	}
 	d.Acceptance = nil
-	if strings.Contains(beePrompt("Aspen", d, BeeConfig{}), "## 验收") {
+	if strings.Contains(beePrompt("Aspen", d, BeeConfig{}, false), "## Acceptance") {
 		t.Fatal("没有验收命令时不应显示验收段落")
 	}
 }
 
 func TestBeePromptAcceptanceSkipsSelfTests(t *testing.T) {
 	t.Parallel()
-	withAcc := beePrompt("Aspen", Delegation{Task: "T", Prompt: "P", Acceptance: []string{"go test -run Foo ./..."}}, BeeConfig{})
-	for _, want := range []string{"汇报前不跑测试", "测试结果由 mcode 验收给出"} {
+	withAcc := beePrompt("Aspen", Delegation{Task: "T", Prompt: "P", Acceptance: []string{"go test -run Foo ./..."}}, BeeConfig{}, false)
+	for _, want := range []string{"Do not run tests before you report", "mcode reports the test results from acceptance"} {
 		if !strings.Contains(withAcc, want) {
 			t.Fatalf("带验收命令的提示词应包含 %q:\n%s", want, withAcc)
 		}
 	}
-	for _, unwanted := range []string{"可以做有范围的自测", "跑了哪些自测命令"} {
+	for _, unwanted := range []string{"You may run scoped self-checks", "which self-check commands you ran"} {
 		if strings.Contains(withAcc, unwanted) {
 			t.Fatalf("带验收命令的提示词不应包含 %q:\n%s", unwanted, withAcc)
 		}
 	}
 
-	withoutAcc := beePrompt("Aspen", Delegation{Task: "T", Prompt: "P"}, BeeConfig{})
-	for _, want := range []string{"可以做有范围的自测", "跑了哪些自测命令及结果"} {
+	withoutAcc := beePrompt("Aspen", Delegation{Task: "T", Prompt: "P"}, BeeConfig{}, false)
+	for _, want := range []string{"You may run scoped self-checks", "which self-check commands you ran and their results"} {
 		if !strings.Contains(withoutAcc, want) {
 			t.Fatalf("不带验收命令的提示词仍应包含 %q:\n%s", want, withoutAcc)
 		}
@@ -433,13 +435,13 @@ func TestBeePromptAcceptanceSkipsSelfTests(t *testing.T) {
 
 func TestBeePrompt_ScopedSelfChecks(t *testing.T) {
 	t.Parallel()
-	got := beePrompt("Aspen", Delegation{Task: "T", Prompt: "P"}, BeeConfig{})
-	for _, want := range []string{"有范围的自测", "-timeout", "跑了哪些自测命令及结果"} {
+	got := beePrompt("Aspen", Delegation{Task: "T", Prompt: "P"}, BeeConfig{}, false)
+	for _, want := range []string{"scoped self-checks", "-timeout", "which self-check commands you ran and their results"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("bee 提示词应包含 %q:\n%s", want, got)
 		}
 	}
-	if strings.Contains(got, "不运行构建、测试") {
+	if strings.Contains(got, "do not run build or tests") {
 		t.Fatalf("bee 提示词不应再禁止全部构建与测试:\n%s", got)
 	}
 }
@@ -448,19 +450,19 @@ func TestBeePrompt_TierRequirements(t *testing.T) {
 	t.Parallel()
 	d := Delegation{Task: "T", Prompt: "P"}
 
-	with := beePrompt("Aspen", d, BeeConfig{SystemPrompt: "  只出方案  "})
+	with := beePrompt("Aspen", d, BeeConfig{SystemPrompt: "  只出方案  "}, false)
 	if !IsBeePrompt(with) {
 		t.Errorf("带档位要求的提示词应被 IsBeePrompt 识别:\n%s", with)
 	}
-	for _, want := range []string{"## 档位要求\n只出方案\n\n## 工作方式", "以档位要求为准"} {
+	for _, want := range []string{"## Tier requirements\n只出方案\n\n## How to work", "the tier requirements win"} {
 		if !strings.Contains(with, want) {
 			t.Errorf("带档位要求的提示词应包含 %q:\n%s", want, with)
 		}
 	}
 
 	for _, sys := range []string{"", " \n\t "} {
-		without := beePrompt("Aspen", d, BeeConfig{SystemPrompt: sys})
-		for _, bad := range []string{"## 档位要求", "以档位要求为准"} {
+		without := beePrompt("Aspen", d, BeeConfig{SystemPrompt: sys}, false)
+		for _, bad := range []string{"## Tier requirements", "the tier requirements win"} {
 			if strings.Contains(without, bad) {
 				t.Errorf("SystemPrompt=%q 时不应包含 %q:\n%s", sys, bad, without)
 			}
@@ -471,42 +473,43 @@ func TestBeePrompt_TierRequirements(t *testing.T) {
 func TestBeePrompt_RulesByTier(t *testing.T) {
 	t.Parallel()
 	d := Delegation{Task: "T", Prompt: "P"}
-	readOnly := beePrompt("Aspen", d, BeeConfig{ReadOnly: true})
-	plan := beePrompt("Aspen", d, BeeConfig{WritePaths: []string{"docs/plans/**", "notes/*.md"}})
-	code := beePrompt("Aspen", d, BeeConfig{})
+	readOnly := beePrompt("Aspen", d, BeeConfig{ReadOnly: true}, false)
+	plan := beePrompt("Aspen", d, BeeConfig{WritePaths: []string{"docs/plans/**", "notes/*.md"}}, false)
+	code := beePrompt("Aspen", d, BeeConfig{}, false)
 
-	for _, bad := range []string{"然后动手修改", "可以做有范围的自测", "不跑构建与测试"} {
+	for _, bad := range []string{"then make the changes", "You may run scoped self-checks", "do not run build and tests"} {
 		if strings.Contains(readOnly, bad) {
 			t.Errorf("只读类不应包含 %q:\n%s", bad, readOnly)
 		}
 	}
-	for _, want := range []string{"## 结论", "## 详情", "不超过 1000 字", "按任务说明的问题编号写出结论展开", "阻塞与环境差异"} {
+	for _, want := range []string{"## Conclusion", "## Details", "at most 1000 characters", "by the question numbers in the task brief", "blockers and environment differences"} {
 		if !strings.Contains(readOnly, want) {
 			t.Errorf("只读类汇报应包含 %q:\n%s", want, readOnly)
 		}
 	}
 
-	for _, want := range []string{"docs/plans/**、notes/*.md", "不改代码", "先写根因"} {
+	for _, want := range []string{"docs/plans/**, notes/*.md", "do not change code", "Write the root cause first"} {
 		if !strings.Contains(plan, want) {
 			t.Errorf("方案类应包含 %q:\n%s", want, plan)
 		}
 	}
-	if strings.Contains(plan, "然后动手修改") {
-		t.Errorf("方案类不应包含 %q:\n%s", "然后动手修改", plan)
+	if strings.Contains(plan, "then make the changes") {
+		t.Errorf("方案类不应包含 %q:\n%s", "then make the changes", plan)
 	}
 
-	if !strings.Contains(code, "可以做有范围的自测") || !strings.Contains(code, "然后动手修改") {
+	if !strings.Contains(code, "You may run scoped self-checks") || !strings.Contains(code, "then make the changes") {
 		t.Errorf("改代码类应包含自测与动手修改规则:\n%s", code)
 	}
 
 	for name, got := range map[string]string{"只读": readOnly, "方案": plan, "改代码": code} {
-		if strings.Contains(got, "独立工作副本") {
-			t.Errorf("%s类不应包含 %q:\n%s", name, "独立工作副本", got)
+		if strings.Contains(got, "separate working copy") {
+			t.Errorf("%s类不应包含 %q:\n%s", name, "separate working copy", got)
 		}
-		if strings.Contains(strings.ToLower(got), "brief") {
+		// 「任务说明」译为 "task brief" / "the brief"；这两种写法之外的 brief 才是泄漏的内部术语。
+		if strings.Contains(strings.NewReplacer("task brief", "", "the brief", "").Replace(strings.ToLower(got)), "brief") {
 			t.Errorf("%s类不应包含内部术语 brief:\n%s", name, got)
 		}
-		if strings.Contains(got, "如果长时间在几种设计之间犹豫") || strings.Contains(got, "只读任务必须使用只读工具") {
+		if strings.Contains(got, "if you hesitate between designs for a long time") || strings.Contains(got, "read-only tasks must use read-only tools") {
 			t.Errorf("%s类不应保留已删除的旧规则:\n%s", name, got)
 		}
 	}
@@ -523,40 +526,40 @@ func TestBeeReportRulesConclusionFirst(t *testing.T) {
 		{
 			name:  "只读档",
 			cfg:   BeeConfig{ReadOnly: true},
-			wants: []string{"不超过 5 行", "不超过 40 字", "结论展开", "阻塞与环境差异"},
+			wants: []string{"at most 5 lines", "at most 40 characters", "expand the conclusion", "blockers and environment differences"},
 		},
 		{
 			name:  "方案档",
 			cfg:   BeeConfig{WritePaths: []string{"docs/plans/*.md"}},
-			wants: []string{"不超过 5 行", "不超过 40 字", "先写根因", "允许写入的路径"},
+			wants: []string{"at most 5 lines", "at most 40 characters", "Write the root cause first", "an allowed path"},
 		},
 		{
 			name:          "改代码档无验收",
 			cfg:           BeeConfig{},
 			hasAcceptance: false,
-			wants:         []string{"不超过 5 行", "不超过 40 字", "跑了哪些自测命令及结果", "未决事项"},
+			wants:         []string{"at most 5 lines", "at most 40 characters", "which self-check commands you ran and their results", "open items"},
 		},
 		{
 			name:          "改代码档带验收",
 			cfg:           BeeConfig{},
 			hasAcceptance: true,
-			wants:         []string{"不超过 5 行", "不超过 40 字", "构建或 vet 命令及结果", "测试结果由 mcode 验收给出"},
+			wants:         []string{"at most 5 lines", "at most 40 characters", "which build or vet commands you ran and their results", "mcode reports the test results from acceptance"},
 		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			got := beeReportRulesFor(tc.cfg, tc.hasAcceptance)
-			idxConclusion := strings.Index(got, "## 结论")
-			idxDetail := strings.Index(got, "## 详情")
+			idxConclusion := strings.Index(got, "## Conclusion")
+			idxDetail := strings.Index(got, "## Details")
 			if idxConclusion < 0 {
-				t.Fatalf("%s 缺少 `## 结论`:\n%s", tc.name, got)
+				t.Fatalf("%s 缺少 `## Conclusion`:\n%s", tc.name, got)
 			}
 			if idxDetail < 0 {
-				t.Fatalf("%s 缺少 `## 详情`:\n%s", tc.name, got)
+				t.Fatalf("%s 缺少 `## Details`:\n%s", tc.name, got)
 			}
 			if idxConclusion >= idxDetail {
-				t.Fatalf("%s 中 `## 结论`(%d) 应出现在 `## 详情`(%d) 之前:\n%s", tc.name, idxConclusion, idxDetail, got)
+				t.Fatalf("%s 中 `## Conclusion`(%d) 应出现在 `## Details`(%d) 之前:\n%s", tc.name, idxConclusion, idxDetail, got)
 			}
 			for _, want := range tc.wants {
 				if !strings.Contains(got, want) {
@@ -571,16 +574,16 @@ func TestBeeWorkRules_NetworkResearch(t *testing.T) {
 	t.Parallel()
 	for name, cfg := range map[string]BeeConfig{"只读": {ReadOnly: true}, "方案": {WritePaths: []string{"docs/**"}}, "改代码": {}} {
 		rules := beeWorkRulesFor(cfg, false)
-		for _, want := range []string{"repo_git", "不要 git clone", "web_search、web_fetch、search_web", "mcp__magpie_search__", "没有能抓取网页正文的工具时再用 curl", "curl（必须带 -m 超时）", "只读不写", "不向外部服务提交、发布或上传内容", "不发送密钥或用户信息"} {
+		for _, want := range []string{"repo_git", "do not git clone", "web_search, web_fetch, search_web", "mcp__magpie_search__", "use curl (always with an -m timeout) only when no tool can fetch page text", "read only, never submit, publish or upload content to external services", "never send keys or user information"} {
 			if !strings.Contains(rules, want) {
 				t.Errorf("%s类工作规则应包含 %q", name, want)
 			}
 		}
-		if strings.Contains(rules, "不访问网络") {
+		if strings.Contains(rules, "no network access") {
 			t.Errorf("%s类工作规则不应禁止访问网络", name)
 		}
 	}
-	if !strings.Contains(beeWorkRulesFor(BeeConfig{}, false), "自测不依赖网络") {
+	if !strings.Contains(beeWorkRulesFor(BeeConfig{}, false), "Self-checks use no network") {
 		t.Error("改代码类工作规则应包含自测不依赖网络")
 	}
 }

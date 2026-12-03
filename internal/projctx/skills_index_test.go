@@ -18,22 +18,22 @@ func TestBuildSkillsIndexExcluding_Format(t *testing.T) {
 	if len(lines) != 2+3 {
 		t.Fatalf("精简目录应为标题加第二行加 3 个技能行，实际 %d 行：\n%s", len(lines), index)
 	}
-	if lines[0] != "[mcode 技能目录]" {
+	if lines[0] != "[mcode skill catalog]" {
 		t.Fatalf("标题行不符：%q\n%s", lines[0], index)
 	}
-	if lines[1] != "以下为可用技能的精简目录；当任务匹配某个技能时，先读取其 path 指向的 SKILL.md 再应用：" {
+	if lines[1] != "Concise catalog of available skills; when a task matches a skill, read SKILL.md at path before applying it:" {
 		t.Fatalf("第二行不符：%q\n%s", lines[1], index)
 	}
 	for _, want := range []string{
-		"- alpha（项目）: 项目 alpha (path: " + filepath.Join(project, ".agents", "skills", "alpha", "SKILL.md") + ")",
-		"- beta（全局）: 全局 beta (path: " + filepath.Join(home, ".agents", "skills", "beta", "SKILL.md") + ")",
-		"- delta（项目）: 项目 delta (path: " + filepath.Join(project, ".agents", "skills", "delta", "SKILL.md") + ")",
+		"- alpha (project): 项目 alpha (path: " + filepath.Join(project, ".agents", "skills", "alpha", "SKILL.md") + ")",
+		"- beta (global): 全局 beta (path: " + filepath.Join(home, ".agents", "skills", "beta", "SKILL.md") + ")",
+		"- delta (project): 项目 delta (path: " + filepath.Join(project, ".agents", "skills", "delta", "SKILL.md") + ")",
 	} {
 		if !strings.Contains(index, want) {
 			t.Fatalf("缺少技能行 %q：\n%s", want, index)
 		}
 	}
-	if strings.Contains(index, "[mcode 已启用技能]") {
+	if strings.Contains(index, "[mcode enabled skills]") {
 		t.Fatalf("精简目录不应使用已启用技能清单的标题：\n%s", index)
 	}
 }
@@ -84,7 +84,7 @@ func TestBuildSkillsIndexExcluding_CollapsesWhitespace(t *testing.T) {
 		"---\nname: wrapped\ndescription: 第一行  第二行\t第三行\n---\n正文")
 
 	index := BuildSkillsIndexExcluding(project, home, nil)
-	if !strings.Contains(index, "- wrapped（全局）: 第一行 第二行 第三行 (path: ") {
+	if !strings.Contains(index, "- wrapped (global): 第一行 第二行 第三行 (path: ") {
 		t.Fatalf("描述应折叠为单行：\n%s", index)
 	}
 }
@@ -98,7 +98,7 @@ func TestBuildSkillsIndexExcluding_FiltersExcluded(t *testing.T) {
 	if strings.Contains(index, "beta") {
 		t.Fatalf("被剔除的技能不应出现：\n%s", index)
 	}
-	if !strings.Contains(index, "- delta（项目）: 项目 delta") {
+	if !strings.Contains(index, "- delta (project): 项目 delta") {
 		t.Fatalf("未被剔除的技能应保留：\n%s", index)
 	}
 
@@ -163,15 +163,15 @@ func TestBuildSkillsIndexExcluding_AppliesClaudeSkillOverrides(t *testing.T) {
 	}
 
 	index := BuildSkillsIndexExcluding(project, home, nil)
-	if !strings.Contains(index, "- keep（全局）: 描述 keep (path: ") {
+	if !strings.Contains(index, "- keep (global): 描述 keep (path: ") {
 		t.Fatalf("未覆盖的技能应保留描述：\n%s", index)
 	}
-	for _, gone := range []string{"- hidden（", "- disabled（"} {
+	for _, gone := range []string{"- hidden (", "- disabled ("} {
 		if strings.Contains(index, gone) {
 			t.Fatalf("%s 应被剔除：\n%s", gone, index)
 		}
 	}
-	if !strings.Contains(index, "- brief（全局） (path: ") || strings.Contains(index, "描述 brief") {
+	if !strings.Contains(index, "- brief (global) (path: ") || strings.Contains(index, "描述 brief") {
 		t.Fatalf("name-only 应只留名称与路径：\n%s", index)
 	}
 }

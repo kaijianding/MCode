@@ -132,7 +132,7 @@ func fetchDialContext(ctx context.Context, network, address string) (net.Conn, e
 	metadata := net.ParseIP("fd00:ec2::254")
 	for _, ip := range ips {
 		if ip.IP.IsLinkLocalUnicast() || ip.IP.IsLinkLocalMulticast() || ip.IP.Equal(metadata) {
-			return nil, errors.New("web_fetch 不允许访问链路本地或云元数据地址")
+			return nil, errors.New("web_fetch does not allow access to link-local or cloud metadata addresses")
 		}
 	}
 	var dialer net.Dialer

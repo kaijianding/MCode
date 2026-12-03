@@ -1402,6 +1402,8 @@ func TestOpenArtifactHandoverStartsNewThread(t *testing.T) {
 	}
 	if len(fake.hostEvents) != 1 || fake.hostEvents[0].id != "thread-new" ||
 		!strings.Contains(fake.hostEvents[0].text, "open-artifact://artifact/a1") ||
+		!strings.Contains(fake.hostEvents[0].text, "taking over") ||
+		!strings.Contains(fake.hostEvents[0].text, "Artifact read") ||
 		!strings.Contains(fake.hostEvents[0].text, "旧会话") ||
 		!strings.HasSuffix(fake.hostEvents[0].text, "改一下标题") {
 		t.Fatalf("新会话应收到带开场说明的消息: %+v", fake.hostEvents)

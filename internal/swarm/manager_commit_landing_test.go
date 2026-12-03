@@ -318,7 +318,7 @@ func TestManager_CommitLanding_UserChanges(t *testing.T) {
 				if got := gitTestRun(t, root, "rev-parse", ":lines.txt"); got != index {
 					t.Fatal("暂存内容被改写")
 				}
-				if !anyContains(reports, "未同步暂存区") {
+				if !anyContains(reports, "the index was not synced") {
 					t.Fatalf("缺少暂存保留通知: %v", reports)
 				}
 			} else if got := gitTestRun(t, root, "diff", "--cached"); got != "" {

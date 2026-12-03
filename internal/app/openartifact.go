@@ -848,7 +848,7 @@ func (a *App) handoverOpenArtifactWake(ctx context.Context, be openArtifactWakeB
 		log.Printf("openartifact: 转新会话失败，改送原会话 (%s): %v", orig.ID, err)
 		return ""
 	}
-	intro := fmt.Sprintf("这个作品 open-artifact://artifact/%s 由会话 %s 创建，你在新会话里接手。先用 Artifact read 读取当前内容。\n\n%s", req.ArtifactID, origTitle, req.Text)
+	intro := fmt.Sprintf("This artifact open-artifact://artifact/%s was created by session %s, and you are taking over in this new session. Call Artifact read first to inspect its current content.\n\n%s", req.ArtifactID, origTitle, req.Text)
 	if err := be.SendHostEvent(ctx, newID, intro); err != nil {
 		log.Printf("openartifact: 新会话投递失败，改送原会话 (%s -> %s): %v", orig.ID, newID, err)
 		return ""

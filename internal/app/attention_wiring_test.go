@@ -65,7 +65,7 @@ func TestHandleAutomationRunStewardResult(t *testing.T) {
 	if err != nil || len(messages) != 2 {
 		t.Fatalf("消息数量错误: %+v %v", messages, err)
 	}
-	for i, text := range []string{"巡检\n全部正常", "自动化「巡检」没能完成：连接失败"} {
+	for i, text := range []string{"巡检\n全部正常", `Automation "巡检" did not complete: 连接失败`} {
 		if messages[i].Role != "system" || messages[i].Kind != "steward_result" || messages[i].Text != text {
 			t.Fatalf("消息错误: %+v", messages[i])
 		}

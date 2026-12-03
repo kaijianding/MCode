@@ -104,6 +104,10 @@ const (
 	ReplyLanguageEn   = "en"
 	ReplyLanguageOff  = "off"
 
+	// ReplyLanguageReminderZh 和 ReplyLanguageReminderEn 是追加在每轮消息末尾的回复语言提醒。
+	ReplyLanguageReminderZh = "[回复语言] 写给用户的全部文字都用简体中文，包括调用工具前的说明句和最终汇报；代码、命令、标识符、路径和日志保持原文。"
+	ReplyLanguageReminderEn = "[Reply language] Write all text for the user in English, including notes before tool calls and the final report. Keep code, commands, identifiers, paths and logs as they are."
+
 	// 按比例档的内容宽度百分比：默认 85，范围 60..100。
 	DefaultContentWidthPercent = 85
 	MinContentWidthPercent     = 60
@@ -374,7 +378,26 @@ const (
 	editTierSystemPrompt   = "按任务说明中的步骤改代码，步骤内的实现细节（如命名、错误处理、行号偏移后按语义定位）自行判断，并补充覆盖该行为的测试。若发现步骤本身有误，或需要改动步骤之外的内容，在汇报里说明，不扩大修改范围。"
 	deepTierSystemPrompt   = "按任务说明中的步骤改代码。涉及并发、生命周期、状态流转或跨包改动时，先理清相关调用方与不变量再动手，并补充覆盖边界条件与竞态场景的测试。若发现步骤本身有误，或需要改动步骤之外的内容，在汇报里说明，不扩大修改范围。"
 	designTierSystemPrompt = "你负责 UI 设计稿，按 design-mockup 技能做。先读项目的设计 token 和相关界面代码。能定下来的不问；拿不准的在同一份设计稿里并排画出 A、B、C 几版并标出推荐，每个待定问题的容器标 data-mc-choice=\"问题\"，每版标 data-mc-option=\"A\"，推荐版加 data-mc-recommended；只有画不出来、必须先问才能开工的事才在出稿前用提问工具问，问题和选项用大白话，只写用户能看到的结果，不用术语。设计稿写成可交互的 HTML，放在 .mcode/design/<主题>.html，只用项目真实的 token，不画 ASCII 线稿，不引用外链和远程字体。写完或收到回复改稿后调用 preview_open 打开或刷新；出稿或改稿后，最后一条消息用一两行写清待定的点和推荐（例如“待定：标题样式，推荐 A”），给出设计稿路径和落地取舍，然后结束本轮，不调用提问工具。只写 .mcode/design/ 下的文件，不改业务代码、配置和测试，不执行 git 命令。"
+
+	readTierDescriptionEn    = "Answer questions listed in the task, check symbols, call chains, and change history, and run scoped tests to reproduce issues with root-cause evidence"
+	choreTierDescriptionEn   = "Explicit edits requiring no judgment, such as replaying patches, renaming, formatting, or updating docs and adding tests as specified"
+	editTierDescriptionEn    = "Edit code following the given steps, use judgment on implementation details within each step, and add tests covering the behavior"
+	deepTierDescriptionEn    = "Fixed steps requiring careful reasoning to implement, such as concurrency and locking, lifecycles and state machines, or cross-package refactoring"
+	designTierDescriptionEn  = "UI proposals and interactive HTML mockups: render uncertain options side by side, revise from user annotations or replies in preview, without editing business code"
+	readTierSystemPromptEn   = "Answer each question in the task brief without editing files or proposing fixes, and do not expand beyond what was asked. Use file-reading tools, search tools, read-only commands, and scoped go build, go test, or go vet to reproduce, bisect, or measure; other commands (such as sqlite3, awk, or commands with redirection) will be rejected, and use the session_get tool to read mcode sessions. If a command is rejected or fails, switch to file-reading or search tools and continue without stopping. Include code locations, reproduction commands, and output when reporting root causes."
+	choreTierSystemPromptEn  = "Follow the task brief verbatim without expanding scope. If you encounter a point requiring judgment, or if tests conflict with code and it is unclear which side to change, stop and explain in your report instead of deciding yourself; do not alter assertions just to make tests pass."
+	editTierSystemPromptEn   = "Edit code following the steps in the task brief, use judgment on implementation details within each step (such as naming, error handling, or locating targets semantically when line numbers shift), and add tests covering the behavior. If a step itself is wrong or changes outside the steps are needed, note it in your report without expanding scope."
+	deepTierSystemPromptEn   = "Edit code following the steps in the task brief. When touching concurrency, lifecycles, state transitions, or cross-package changes, clarify relevant callers and invariants before editing, and add tests covering edge cases and race conditions. If a step itself is wrong or changes outside the steps are needed, note it in your report without expanding scope."
+	designTierSystemPromptEn = "You are responsible for UI design mockups; follow the design-mockup skill. Read the project's design tokens and relevant UI code first. Do not ask about what you can settle; for uncertain choices, render options A, B, C side by side in the same mockup and mark the recommendation: label each open question's container with data-mc-choice=\"<question>\", each option with data-mc-option=\"A\", and the recommended option with data-mc-recommended. Only ask before drafting via the ask tool when something cannot be drawn and must be answered before starting; phrase questions and options in plain language, describing only user-visible outcomes without jargon. Write the mockup as interactive HTML under .mcode/design/<topic>.html using only the project's real tokens, with no ASCII wireframes, external links, or remote fonts. Call preview_open to open or refresh after writing or revising from a reply; after drafting or revising, use one or two lines in your final message to state the open choices and recommendations (e.g., \"Pending: header style, recommend A\"), give the mockup path and implementation trade-offs, then end the turn without calling the ask tool. Only write files under .mcode/design/; do not edit business code, config, or tests, and do not run git commands."
 )
+
+var builtinTierEnglishTexts = map[string][2]string{
+	"read":   {readTierDescriptionEn, readTierSystemPromptEn},
+	"chore":  {choreTierDescriptionEn, choreTierSystemPromptEn},
+	"edit":   {editTierDescriptionEn, editTierSystemPromptEn},
+	"deep":   {deepTierDescriptionEn, deepTierSystemPromptEn},
+	"design": {designTierDescriptionEn, designTierSystemPromptEn},
+}
 
 // 以后修改默认文案时，把旧值追加到对应的表；提示词历史表不收录空串。
 // 包括 v5→v6 保留的描述，加载时统一升级为当前默认值。
@@ -524,6 +547,15 @@ func BuiltinTierCustomized(t SwarmTier) bool {
 		}
 	}
 	return false
+}
+
+// PromptTexts 返回发送给模型的档位说明与系统提示词。
+// 未改动的内置档位返回英文默认文案；已改动的内置档位或自定义档位返回去除首尾空白后的用户文本。
+func (t SwarmTier) PromptTexts() (description, systemPrompt string) {
+	if texts, ok := builtinTierEnglishTexts[t.ID]; ok && !BuiltinTierCustomized(t) {
+		return texts[0], texts[1]
+	}
+	return strings.TrimSpace(t.Description), strings.TrimSpace(t.SystemPrompt)
 }
 
 func copyStringPtr(s *string) *string {
@@ -893,6 +925,14 @@ func (s SessionConfig) RepliesInEnglish() bool {
 	default:
 		return !strings.HasPrefix(locale.Current(), "zh")
 	}
+}
+
+// ReplyLanguageReminder 根据 en 返回英文或中文的每轮末尾回复语言提醒。
+func ReplyLanguageReminder(en bool) string {
+	if en {
+		return ReplyLanguageReminderEn
+	}
+	return ReplyLanguageReminderZh
 }
 
 // AppearanceConfig 外观设置。

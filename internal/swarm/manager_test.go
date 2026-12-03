@@ -588,7 +588,7 @@ func TestManager_TwoBees_SameLineConflict(t *testing.T) {
 	if h2.ConflictHandbacks != 1 {
 		t.Fatalf("expected bee 2 ConflictHandbacks to be 1, got %d", h2.ConflictHandbacks)
 	}
-	if !strings.Contains(h2.Prompt, "冲突标记") {
+	if !strings.Contains(h2.Prompt, "conflict markers") {
 		t.Fatalf("expected bee 2 prompt to contain conflict warning, got: %s", h2.Prompt)
 	}
 
@@ -1397,13 +1397,13 @@ func TestBuildReportIncludesStats(t *testing.T) {
 		LinesDeleted: 3,
 	}
 	report := BuildReport([]Bee{bee})
-	want := "- 统计：{\"durationMs\":33000,\"toolCalls\":9,\"linesAdded\":3,\"linesDeleted\":3}"
+	want := "- Stats: {\"durationMs\":33000,\"toolCalls\":9,\"linesAdded\":3,\"linesDeleted\":3}"
 	if !strings.Contains(report, want) {
 		t.Fatalf("汇报中缺少统计行 %q:\n%s", want, report)
 	}
 
 	empty := Bee{Name: "Bee-NoStats", Task: "无统计", Status: StatusCompleted}
-	if emptyReport := BuildReport([]Bee{empty}); strings.Contains(emptyReport, "- 统计：") {
+	if emptyReport := BuildReport([]Bee{empty}); strings.Contains(emptyReport, "- Stats:") {
 		t.Fatalf("全零统计不应输出统计行:\n%s", emptyReport)
 	}
 }
@@ -1419,12 +1419,12 @@ func TestBuildReport_DesignFiles(t *testing.T) {
 		Summary:     "已完成设计稿。",
 	}
 	report := BuildReport([]Bee{bee})
-	want := "- 设计稿：`docs/design/home.html`、`docs/design/detail.html`\n"
+	want := "- Design files: `docs/design/home.html`, `docs/design/detail.html`\n"
 	designIdx := strings.Index(report, want)
 	if designIdx < 0 {
 		t.Fatalf("汇报中缺少设计稿行 %q:\n%s", want, report)
 	}
-	summaryIdx := strings.Index(report, "- 汇报总结：")
+	summaryIdx := strings.Index(report, "- Summary:")
 	if summaryIdx < 0 || designIdx >= summaryIdx {
 		t.Fatalf("设计稿行应出现在汇报总结之前 (designIdx=%d, summaryIdx=%d):\n%s", designIdx, summaryIdx, report)
 	}
@@ -1435,7 +1435,7 @@ func TestBuildReport_DesignFiles(t *testing.T) {
 		Status:  StatusCompleted,
 		Summary: "已完成。",
 	}
-	if emptyReport := BuildReport([]Bee{empty}); strings.Contains(emptyReport, "设计稿：") {
+	if emptyReport := BuildReport([]Bee{empty}); strings.Contains(emptyReport, "Design files:") {
 		t.Fatalf("空 DesignFiles 不应输出设计稿行:\n%s", emptyReport)
 	}
 }
@@ -1577,7 +1577,7 @@ func TestManager_HumanReview_Approve(t *testing.T) {
 	if !strings.Contains(finalReport, "Bee-1") {
 		t.Errorf("expected report to contain Bee-1, got: %s", finalReport)
 	}
-	if !strings.Contains(finalReport, "已合入（审查通过）") {
+	if !strings.Contains(finalReport, "merged (review passed)") {
 		t.Errorf("expected report to mention review approval, got: %s", finalReport)
 	}
 }
@@ -1696,7 +1696,7 @@ func TestManager_HumanReview_Discard(t *testing.T) {
 	if !strings.Contains(reportMsg, "Bee-Discard") {
 		t.Errorf("expected report to contain 'Bee-Discard', got: %s", reportMsg)
 	}
-	if !strings.Contains(reportMsg, "已放弃合并") {
+	if !strings.Contains(reportMsg, "abandoned") {
 		t.Errorf("expected report to mention discard, got: %s", reportMsg)
 	}
 }
@@ -2150,7 +2150,7 @@ func TestManager_RetryFailed(t *testing.T) {
 	if followUps[0].threadID != firstThreadID {
 		t.Errorf("expected followUp on original thread %s, got %s", firstThreadID, followUps[0].threadID)
 	}
-	if !strings.Contains(followUps[0].text, "继续") {
+	if !strings.Contains(followUps[0].text, "continue from where it stopped") {
 		t.Errorf("expected followUp text to ask for continuation, got %q", followUps[0].text)
 	}
 
@@ -2578,15 +2578,25 @@ func TestEmptyReportNudgedUpToLimit(t *testing.T) {
 // TestIsNoticeAndBeePrompt 验证新旧两种通知与子代理任务前缀都能识别。
 func TestIsNoticeAndBeePrompt(t *testing.T) {
 	t.Parallel()
-	for _, text := range []string{ReportPrefix + "Ives 已结束工作。", NoticePrefix + "已派出 Ives", "[Hydra] 协作者汇报：Ives 已结束工作。"} {
+	for _, text := range []string{ReportPrefix + "Ives finished.", NoticePrefix + "已派出 Ives", "[编排] 已派出 Ives", "[编排] 子代理汇报：Ives 已结束工作。", "[Hydra] 协作者汇报：Ives 已结束工作。"} {
 		if !IsNotice(text) {
 			t.Errorf("IsNotice(%q) = false", text)
 		}
 	}
-	if IsNotice("普通消息 [编排]") {
-		t.Error("前缀不在开头不应识别为通知")
+	for _, text := range []string{ReportPrefix + "Ives finished.", "[编排] 子代理汇报：Ives 已结束工作。", "  [Hydra] 协作者汇报：Ives 已结束工作。"} {
+		if !IsReport(text) {
+			t.Errorf("IsReport(%q) = false", text)
+		}
 	}
-	for _, text := range []string{BeePromptPrefix + "Ives，由主代理派发", "你是 Hydra head Ives，在独立工作副本中"} {
+	for _, text := range []string{NoticePrefix + "已派出 Ives", "[Swarm mode] rules"} {
+		if IsReport(text) {
+			t.Errorf("IsReport(%q) = true", text)
+		}
+	}
+	if IsNotice("普通消息 [Swarm]") || IsNotice("[Swarm mode] rules") {
+		t.Error("前缀不在开头或不是通知前缀，不应识别为通知")
+	}
+	for _, text := range []string{BeePromptPrefix + "Ives, dispatched by the lead.", "你是子代理 Ives，由主代理派发", "你是 Hydra head Ives，在独立工作副本中"} {
 		if !IsBeePrompt(text) {
 			t.Errorf("IsBeePrompt(%q) = false", text)
 		}
@@ -2865,7 +2875,7 @@ func TestCheckReports_ReportsPendingMergeBee(t *testing.T) {
 	if !strings.Contains(got[0], "Aspen") {
 		t.Errorf("汇报应包含 bee 名字，实际: %s", got[0])
 	}
-	if !strings.Contains(got[0], "已合入（审查通过）") {
+	if !strings.Contains(got[0], "merged (review passed)") {
 		t.Errorf("汇报应包含审查通过状态，实际: %s", got[0])
 	}
 	h = beeByThread(t, mgr, leadID, bee.ThreadID)
@@ -3059,29 +3069,29 @@ func TestFormatFailureReason(t *testing.T) {
 
 func TestHandoffPromptIncludesLastOutput(t *testing.T) {
 	t.Parallel()
-	short := handoffPrompt("因「失败」中断", []string{"a.go", "b.go"}, "最后输出", "原始任务")
-	for _, want := range []string{"a.go, b.go", "最后输出", "原始任务", "## 交接", "## 你要做"} {
+	short := handoffPrompt("was interrupted by \"失败\"", []string{"a.go", "b.go"}, "最后输出", "原始任务")
+	for _, want := range []string{"a.go, b.go", "最后输出", "原始任务", "## Handoff", "## What to do"} {
 		if !strings.Contains(short, want) {
 			t.Fatalf("交接提示缺少 %q：%q", want, short)
 		}
 	}
-	if got := handoffPrompt("因「失败」中断", nil, "", "任务"); strings.Contains(got, "最后的输出") {
+	if got := handoffPrompt("was interrupted by \"失败\"", nil, "", "任务"); strings.Contains(got, "Its last output") {
 		t.Fatalf("空输出不应出现最后输出条目：%q", got)
 	}
 	long := strings.Repeat("前", 2001) + "末尾"
-	got := handoffPrompt("因「失败」中断", nil, long, "任务")
-	if !strings.Contains(got, "已截断") || !strings.Contains(got, "末尾\n\n## 你要做") {
+	got := handoffPrompt("was interrupted by \"失败\"", nil, long, "任务")
+	if !strings.Contains(got, "truncated") || !strings.Contains(got, "末尾\n\n## What to do") {
 		t.Fatalf("超长输出应标注截断并保留末尾：%q", got)
 	}
 	if strings.Contains(got, strings.Repeat("前", 2001)) {
 		t.Fatal("超长输出不应保留被截断的开头")
 	}
-	body := strings.Split(strings.Split(got, "以下为末尾 2000 个字符）\n")[1], "\n\n## 你要做")[0]
+	body := strings.Split(strings.Split(got, "the last 2000 characters follow)\n")[1], "\n\n## What to do")[0]
 	if want := string([]rune(long)[len([]rune(long))-2000:]); body != want {
 		t.Fatal("截断必须精确保留末尾 2000 rune")
 	}
 	atLimit := strings.Repeat("界", 2000)
-	if got := handoffPrompt("中断", nil, atLimit, "任务"); strings.Contains(got, "已截断") || !strings.Contains(got, atLimit) {
+	if got := handoffPrompt("中断", nil, atLimit, "任务"); strings.Contains(got, "truncated") || !strings.Contains(got, atLimit) {
 		t.Fatal("恰好 2000 rune 时不应截断")
 	}
 }

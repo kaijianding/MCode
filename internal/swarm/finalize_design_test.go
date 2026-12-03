@@ -162,10 +162,10 @@ func TestFinalizeDesignBee(t *testing.T) {
 		landedAll := append([]LandedBatch(nil), landedBatches...)
 		reportMu.Unlock()
 
-		if !strings.Contains(secondReport, "Bee-Design") || !strings.Contains(secondReport, "用户已定稿") || !strings.Contains(secondReport, "docs/design.md") {
+		if !strings.Contains(secondReport, "Bee-Design") || !strings.Contains(secondReport, "Finalized by user") || !strings.Contains(secondReport, "docs/design.md") {
 			t.Fatalf("定稿汇报应包含 Bee-Design、用户已定稿提示与最终内容，实际:\n%s", secondReport)
 		}
-		if !strings.Contains(secondReport, "直接按设计稿派实现任务") {
+		if !strings.Contains(secondReport, "dispatch implementation tasks from the design files") {
 			t.Fatalf("定稿汇报应包含直接按设计稿派实现任务，实际:\n%s", secondReport)
 		}
 		if strings.Contains(secondReport, "等用户说开始实现") {
@@ -502,7 +502,7 @@ func TestFinalizeDesignBeeNoStaleReport(t *testing.T) {
 		if len(gotReports) != 1 {
 			t.Fatalf("定稿轮结束后应只收到 1 次汇报，实际 %d 次: %v", len(gotReports), gotReports)
 		}
-		if !strings.Contains(gotReports[0], "用户已定稿") || !strings.Contains(gotReports[0], finalText) {
+		if !strings.Contains(gotReports[0], "Finalized by user") || !strings.Contains(gotReports[0], finalText) {
 			t.Fatalf("定稿汇报应包含「用户已定稿」与新文本 %q，实际:\n%s", finalText, gotReports[0])
 		}
 		if strings.Contains(gotReports[0], staleText) {
@@ -729,10 +729,10 @@ func TestFinalizeDesignBeeWithChoices(t *testing.T) {
 		}
 		sent := followUps[0].text
 		want := finalizeDesignPrompt +
-			"\n\n用户在预览里选定的方案：" +
-			"\n- 导航栏位置：左侧固定（推荐）" +
-			"\n- 圆角风格：紧凑 6px" +
-			"\n\n用户补充：\n保留顶部搜索框\n按钮改用强调色"
+			"\n\nOptions the user chose in the preview:" +
+			"\n- 导航栏位置: 左侧固定 (recommended)" +
+			"\n- 圆角风格: 紧凑 6px" +
+			"\n\nUser notes:\n保留顶部搜索框\n按钮改用强调色"
 		if sent != want {
 			t.Fatalf("unexpected sent prompt:\ngot:\n%s\nwant:\n%s", sent, want)
 		}
@@ -763,38 +763,38 @@ func TestFinalizeDesignBeeWithChoices(t *testing.T) {
 		longNote := "  " + strings.Repeat("注", 8050) + "  "
 		got := buildFinalizeDesignPrompt(choices, longNote)
 
-		if !strings.HasPrefix(got, finalizeDesignPrompt+"\n\n用户在预览里选定的方案：") {
+		if !strings.HasPrefix(got, finalizeDesignPrompt+"\n\nOptions the user chose in the preview:") {
 			t.Fatalf("missing expected header, got:\n%s", got)
 		}
 		if strings.Contains(got, "丢弃空问题") || strings.Contains(got, "丢弃空选项") {
 			t.Fatalf("empty question/option items should be discarded, got:\n%s", got)
 		}
-		if !strings.Contains(got, "- 第1行 第2行  控制：方案  A") {
+		if !strings.Contains(got, "- 第1行 第2行  控制: 方案  A") {
 			t.Fatalf("newlines and control chars in question/option should be replaced with spaces, got:\n%s", got)
 		}
 		expectedLongQ := strings.Repeat("问", 200)
 		expectedLongOpt := strings.Repeat("选", 40)
-		if !strings.Contains(got, "- "+expectedLongQ+"："+expectedLongOpt+"（推荐）") {
+		if !strings.Contains(got, "- "+expectedLongQ+": "+expectedLongOpt+" (recommended)") {
 			t.Fatalf("question/option should be truncated to 200/40 runes, got:\n%s", got)
 		}
 		if strings.Contains(got, strings.Repeat("问", 201)) || strings.Contains(got, strings.Repeat("选", 41)) {
 			t.Fatal("truncated question/option exceeded rune limit")
 		}
 
-		choicesSectionStart := strings.Index(got, "\n\n用户在预览里选定的方案：")
-		noteSectionStart := strings.Index(got, "\n\n用户补充：\n")
+		choicesSectionStart := strings.Index(got, "\n\nOptions the user chose in the preview:")
+		noteSectionStart := strings.Index(got, "\n\nUser notes:\n")
 		if choicesSectionStart < 0 || noteSectionStart < 0 {
 			t.Fatalf("missing choices or note section, got:\n%s", got)
 		}
-		choicesLines := strings.Split(strings.TrimPrefix(got[choicesSectionStart:noteSectionStart], "\n\n用户在预览里选定的方案：\n"), "\n")
+		choicesLines := strings.Split(strings.TrimPrefix(got[choicesSectionStart:noteSectionStart], "\n\nOptions the user chose in the preview:\n"), "\n")
 		if len(choicesLines) != 30 {
 			t.Fatalf("expected 30 choice lines, got %d", len(choicesLines))
 		}
-		if !strings.Contains(got, "- 第30题：选项30") || strings.Contains(got, "- 第31题：选项31") {
+		if !strings.Contains(got, "- 第30题: 选项30") || strings.Contains(got, "- 第31题: 选项31") {
 			t.Fatalf("expected choices capped at 30 valid items, got:\n%s", got[choicesSectionStart:noteSectionStart])
 		}
 
-		gotNote := strings.TrimPrefix(got[noteSectionStart:], "\n\n用户补充：\n")
+		gotNote := strings.TrimPrefix(got[noteSectionStart:], "\n\nUser notes:\n")
 		if utf8.RuneCountInString(gotNote) != 8000 {
 			t.Fatalf("expected note truncated to 8000 runes, got %d", utf8.RuneCountInString(gotNote))
 		}

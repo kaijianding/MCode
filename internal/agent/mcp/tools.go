@@ -190,7 +190,7 @@ func Tools(ctx context.Context, servers []Server) []tools.Tool {
 				schema, invalid := validatedSchema(descriptor.InputSchema)
 				description := descriptor.Description
 				if invalid {
-					description += " 原始参数结构无效，已忽略。"
+					description += " Original parameter schema was invalid and ignored."
 				}
 				builtins = append(builtins, makeTool(
 					safeName("mcp__"+server.Name+"__"+name),
@@ -451,7 +451,7 @@ func toolInfo(server string, descriptor ToolDescriptor) string {
 	}
 	schema, invalid := validatedSchema(descriptor.InputSchema)
 	if invalid {
-		description += " 原始参数结构无效，已忽略。"
+		description += " Original parameter schema was invalid and ignored."
 	}
 	data, _ := json.MarshalIndent(map[string]any{
 		"server":      server,

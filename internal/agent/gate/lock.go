@@ -18,57 +18,57 @@ type HardLock struct {
 var defaultHardLocks = []HardLock{
 	{
 		ID:      "merge",
-		Reason:  "合并 PR",
+		Reason:  "merge PR",
 		pattern: regexp.MustCompile(`(?m)(?:^|[\n;&|])\s*gh\s+pr\s+merge\b`),
 	},
 	{
 		ID:      "push-force",
-		Reason:  "强制推送",
+		Reason:  "force push",
 		pattern: regexp.MustCompile(`(?m)(?:^|[\n;&|])\s*git\s+push\b[^\n;&|]*(?:--force-with-lease\b|--force\b|(?:^|\s)-[a-zA-Z]*f[a-zA-Z]*(?:\s|$))`),
 	},
 	{
 		ID:      "push-tags",
-		Reason:  "推送标签",
+		Reason:  "push tags",
 		pattern: regexp.MustCompile(`(?m)(?:^|[\n;&|])\s*git\s+push\b[^\n;&|]*\s--(?:tags|follow-tags)(?:\s|$|[;&|])`),
 	},
 	{
 		ID:      "push-main",
-		Reason:  "推送到 main 或 master",
+		Reason:  "push to main or master",
 		pattern: regexp.MustCompile(`(?m)(?:^|[\n;&|])\s*git\s+push\b[^\n;&|]*\s(?:main|master)(?:\s|$)`),
 	},
 	{
 		ID:      "tag-push",
-		Reason:  "打标签后推送",
+		Reason:  "tag and push",
 		pattern: regexp.MustCompile(`(?m)(?:^|[\n;&|])\s*git\s+tag\b[^\n;]*(?:&&|;|\|)[^\n;]*\bgit\s+push\b`),
 	},
 	{
 		ID:      "publish",
-		Reason:  "发布软件包",
+		Reason:  "publish package",
 		pattern: regexp.MustCompile(`(?m)(?:^|[\n;&|])\s*(?:npm|bun|cargo)\s+publish\b`),
 	},
 	{
 		ID:      "release",
-		Reason:  "创建发布",
+		Reason:  "create release",
 		pattern: regexp.MustCompile(`(?m)(?:^|[\n;&|])\s*gh\s+release\s+create\b`),
 	},
 	{
 		ID:      "secret",
-		Reason:  "修改仓库密钥",
+		Reason:  "modify repository secrets",
 		pattern: regexp.MustCompile(`(?m)(?:^|[\n;&|])\s*gh\s+secret\b`),
 	},
 	{
 		ID:      "repo-delete",
-		Reason:  "删除仓库",
+		Reason:  "delete repository",
 		pattern: regexp.MustCompile(`(?m)(?:^|[\n;&|])\s*gh\s+repo\s+delete\b`),
 	},
 	{
 		ID:      "repo-edit",
-		Reason:  "修改仓库设置",
+		Reason:  "modify repository settings",
 		pattern: regexp.MustCompile(`(?m)(?:^|[\n;&|])\s*gh\s+repo\s+edit\b`),
 	},
 	{
 		ID:      "destructive",
-		Reason:  "删除根目录或用户目录",
+		Reason:  "delete root or home directory",
 		pattern: regexp.MustCompile(`(?m)(?:^|[\n;&|])\s*rm\s+(?:-[a-zA-Z]*r[a-zA-Z]*f[a-zA-Z]*|-[a-zA-Z]*f[a-zA-Z]*r[a-zA-Z]*)\s+(?:/(?:\*|(?:\s|$))|~(?:\s|/|$))`),
 	},
 }

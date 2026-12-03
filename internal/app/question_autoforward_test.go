@@ -83,7 +83,7 @@ func countLeadQuestionMessages(t *testing.T, b *remote.MemoryBackend, leadThread
 	}
 	n := 0
 	for _, m := range page.Messages {
-		if strings.Contains(m.Text, swarm.NoticePrefix+"子代理提问：") {
+		if strings.Contains(m.Text, swarm.NoticePrefix+"Bee question:") {
 			n++
 		}
 	}
@@ -98,7 +98,7 @@ func firstLeadQuestionMessage(t *testing.T, b *remote.MemoryBackend, leadThreadI
 		t.Fatalf("thread history failed: %v", err)
 	}
 	for _, m := range page.Messages {
-		if strings.Contains(m.Text, swarm.NoticePrefix+"子代理提问：") {
+		if strings.Contains(m.Text, swarm.NoticePrefix+"Bee question:") {
 			return m.Text
 		}
 	}
@@ -124,7 +124,7 @@ func TestSwarmQuestionAutoForwardAfterDelay(t *testing.T) {
 	if !strings.HasPrefix(msg, swarm.NoticePrefix) {
 		t.Fatalf("转交消息必须以编排前缀开头: %s", msg)
 	}
-	for _, want := range []string{"已自动转交", "用户 1 分钟内未回答", "head", "q1"} {
+	for _, want := range []string{"forwarded to you automatically", "The user did not answer within 1 min", "head", "q1"} {
 		if !strings.Contains(msg, want) {
 			t.Fatalf("转交消息缺少 %q: %s", want, msg)
 		}

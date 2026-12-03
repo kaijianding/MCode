@@ -104,8 +104,8 @@ func TestManager_BeeThreadDeleted_RunningBee(t *testing.T) {
 	if !strings.Contains(reportMsg, "DelBee") {
 		t.Errorf("expected report message to contain bee name 'DelBee', got: %s", reportMsg)
 	}
-	if !strings.Contains(reportMsg, "已停止") {
-		t.Errorf("expected report message to contain '已停止', got: %s", reportMsg)
+	if !strings.Contains(reportMsg, "stopped") {
+		t.Errorf("expected report message to contain 'stopped', got: %s", reportMsg)
 	}
 
 	// 再次调用对非 bee 的 threadID 调用：不报错、状态不变

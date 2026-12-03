@@ -7,7 +7,7 @@
  * 编排通知前缀，与 internal/ui/swarm.go:1995 的 swarmNoticePrefix、legacySwarmNoticePrefix 一致。
  * 子代理汇报以 user 消息形式落入会话，但不是用户输入，不应进入方向键历史。
  */
-const SWARM_NOTICE_PREFIXES = ['[编排] ', '[Hydra] '];
+const SWARM_NOTICE_PREFIXES = ['[Swarm] ', '[编排] ', '[Hydra] '];
 
 /** 历史导航只关心角色与文本，RemoteThreadMessage 可直接传入。 */
 export interface ComposerHistoryMessage {

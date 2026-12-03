@@ -245,7 +245,7 @@ func Start(ctx context.Context, opts Options) (string, int, error) {
 			}
 			job.timedOut = true
 			job.mu.Unlock()
-			_, _ = job.Write([]byte("后台任务超时\n"))
+			_, _ = job.Write([]byte("Background task timed out\n"))
 			if err := stopProcess(cmd, job.done); err != nil {
 				var exitErr *exec.ExitError
 				if !errors.As(err, &exitErr) {

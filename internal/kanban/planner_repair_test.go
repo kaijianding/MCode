@@ -141,7 +141,7 @@ func TestPlanRepairsInvalidPlanOutput(t *testing.T) {
 	if len(followUps) != 1 {
 		t.Fatalf("期望发送 1 次补交提示，实际 %d 次: %+v", len(followUps), followUps)
 	}
-	if !strings.Contains(followUps[0], "无法解析为计划") || !strings.Contains(followUps[0], "请只按原格式重新输出") {
+	if !strings.Contains(followUps[0], "could not be parsed as a plan") || !strings.Contains(followUps[0], "Output only the full plan again in the original format") {
 		t.Fatalf("补交提示应说明无法解析并要求按原格式重出: %s", followUps[0])
 	}
 }
@@ -169,7 +169,7 @@ func TestPlanGivesUpAfterTwoRepairs(t *testing.T) {
 		t.Fatalf("期望补交 2 次，实际 %d 次: %+v", len(followUps), followUps)
 	}
 	for _, text := range followUps {
-		if !strings.Contains(text, "无法解析为计划") {
+		if !strings.Contains(text, "could not be parsed as a plan") {
 			t.Fatalf("补交提示内容不正确: %s", text)
 		}
 	}

@@ -487,7 +487,7 @@ func (s *approvalServer) handleApproveCall(w http.ResponseWriter, r *http.Reques
 	switch {
 	case approvalReq.Kind == harness.RequestKindQuestion:
 		if resp.Skipped || resp.Decision != harness.DecisionAllow {
-			payloadJSON = denyPayload("用户跳过了提问，请自行判断")
+			payloadJSON = denyPayload("User skipped the question; decide on your own")
 		} else {
 			payloadJSON = allowPayload(withClaudeAnswers(inputMsg, approvalReq.Questions, resp.Answers))
 		}
@@ -495,18 +495,18 @@ func (s *approvalServer) handleApproveCall(w http.ResponseWriter, r *http.Reques
 		if resp.Decision == harness.DecisionAllow {
 			payloadJSON = planAllowPayload(inputMsg, s.currentPlanExitMode())
 		} else {
-			msg := "用户驳回了计划"
+			msg := "User rejected the plan"
 			if resp.Feedback != "" {
-				msg += "：" + resp.Feedback
+				msg += ": " + resp.Feedback
 			}
 			payloadJSON = denyPayload(msg)
 		}
 	case resp.Decision == harness.DecisionAllow:
 		payloadJSON = allowPayload(inputMsg)
 	default:
-		msg := "用户拒绝了该工具调用"
+		msg := "User denied this tool call"
 		if resp.Feedback != "" {
-			msg += "：" + resp.Feedback
+			msg += ": " + resp.Feedback
 		}
 		payloadJSON = denyPayload(msg)
 	}

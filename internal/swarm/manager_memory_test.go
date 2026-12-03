@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"mcode/internal/config"
 	"mcode/internal/kanban"
 )
 
@@ -56,12 +57,13 @@ func TestManager_DispatchSingleEntryWithMemoryRecall(t *testing.T) {
 	if want := beeRecallQuery(entry); gotQuery != want {
 		t.Fatalf("MemoryRecall query = %q, want %q", gotQuery, want)
 	}
-	want := beePrompt(RosterName(0), entry, BeeConfig{}) + "\n\n" + beeRecallHeader + "\n\n" + block
+	reminder := config.ReplyLanguageReminder(config.SessionConfig{}.RepliesInEnglish())
+	want := beePromptBody(RosterName(0), entry, BeeConfig{}) + "\n\n" + beeRecallHeader + "\n\n" + block + "\n\n" + reminder
 	if started.Prompt != want {
 		t.Fatalf("提示词应在末尾附带记忆段落：\ngot  %q\nwant %q", started.Prompt, want)
 	}
-	if !strings.HasSuffix(started.Prompt, beeRecallHeader+"\n\n"+block) {
-		t.Fatalf("记忆段落应在提示词末尾: %q", started.Prompt)
+	if !strings.HasSuffix(started.Prompt, beeRecallHeader+"\n\n"+block+"\n\n"+reminder) {
+		t.Fatalf("记忆段落应在回复语言提醒之前: %q", started.Prompt)
 	}
 }
 
@@ -108,7 +110,7 @@ func TestManager_DispatchSingleEntryWithoutMemoryRecall(t *testing.T) {
 			if strings.Contains(started.Prompt, beeRecallHeader) {
 				t.Fatalf("无记忆时提示词不应含记忆段落: %q", started.Prompt)
 			}
-			if want := beePrompt(RosterName(0), entry, BeeConfig{}); started.Prompt != want {
+			if want := beePrompt(RosterName(0), entry, BeeConfig{}, config.SessionConfig{}.RepliesInEnglish()); started.Prompt != want {
 				t.Fatalf("无记忆时提示词应为 beePrompt，got %q want %q", started.Prompt, want)
 			}
 		})
@@ -143,7 +145,7 @@ func TestManager_SetMemoryRecallAfterConstruction(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("DispatchSingleEntry failed: %v", err)
 	}
-	if !strings.HasSuffix(started.Prompt, beeRecallHeader+"\n\n- 历史") {
+	if !strings.Contains(started.Prompt, beeRecallHeader+"\n\n- 历史") {
 		t.Fatalf("注入钩子后提示词应带记忆段落: %q", started.Prompt)
 	}
 }

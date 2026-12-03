@@ -367,15 +367,15 @@ var (
 	// ErrBadDelegationBlock 表示委派块格式非法或未能解析为合法的 JSON 数据。
 	ErrBadDelegationBlock = errors.New("swarm: delegation block is not valid JSON")
 	// ErrDelegationBudget 表示本次请求的委派轮次已达上限。
-	ErrDelegationBudget = errors.New("swarm: 已达本次请求的委派轮次上限")
+	ErrDelegationBudget = errors.New("swarm: the delegation round limit for this request is reached")
 	// ErrBeeBudget 表示本次请求已启动的子代理数量已达上限。
-	ErrBeeBudget = errors.New("swarm: 已达本次请求的子代理数量上限")
+	ErrBeeBudget = errors.New("swarm: the bee count limit for this request is reached")
 	// ErrMaxRounds 表示该主会话已达配置的派发轮次上限（swarm.max_rounds）。
-	ErrMaxRounds = errors.New("swarm: 已达派发轮次上限")
+	ErrMaxRounds = errors.New("swarm: the dispatch round limit is reached")
 	// ErrRequestTimeout 表示本次用户请求已用完总时长预算，不再派发新的子代理。
-	ErrRequestTimeout = errors.New("swarm: 已超过本次请求的总时长预算")
+	ErrRequestTimeout = errors.New("swarm: this request exceeded its total time budget")
 	// ErrSwarmDisabled 表示编排未开启，宿主指定覆盖项的派发无法执行。
-	ErrSwarmDisabled = errors.New("编排未开启，无法派发子代理")
+	ErrSwarmDisabled = errors.New("swarm is off; bees cannot be dispatched")
 )
 
 // LeadRecord 表示单个主会话的完整持久化记录。
@@ -457,6 +457,8 @@ type Options struct {
 	DataDir         string
 	// WorktreeLocation 返回新副本的存储位置；nil 时使用集中目录。
 	WorktreeLocation func() string
+	// RepliesInEnglish 报告发给模型的内置提示词是否使用英文回复语言提醒；nil 时按中文界面默认值。
+	RepliesInEnglish func() bool
 	// ProfilesPath 是子代理 Profile 定义文件路径；为空时默认取
 	// <DataDir>/hydra-profiles.json
 	// （该文件名是旧版遗留命名，仅用于导入旧数据）。

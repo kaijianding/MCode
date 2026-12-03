@@ -256,7 +256,7 @@ func TestManager_ReclaimBeeCopies_ArchivesStaleUnmerged(t *testing.T) {
 			want.ArchivedPatchPath = patchPath
 			if want.Interrupted {
 				want.Interrupted = false
-				want.MergeError = "超过 24 小时未处理，副本已回收，补丁已保存到 " + patchPath
+				want.MergeError = "超过 24 小时未处理，副本已回收, " + patchSavedMarker + patchPath
 			}
 			if !reflect.DeepEqual(got, want) {
 				t.Fatalf("回收只能更新副本引用与存档路径，got=%+v want=%+v", got, want)

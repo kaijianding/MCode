@@ -70,8 +70,8 @@ func TestWaitCheckErrorDiscouragesWaitingForBees(t *testing.T) {
 		t.Fatal("非只读 wait_check 应返回错误")
 	}
 	msg := err.Error()
-	if !strings.Contains(msg, "不要提交 waiting") {
-		t.Fatalf("报错应包含「不要提交 waiting」，实际: %s", msg)
+	if !strings.Contains(msg, "do not submit waiting") {
+		t.Fatalf("报错应包含「do not submit waiting」，实际: %s", msg)
 	}
 	if strings.Contains(msg, "等待 bee 汇报或人工确认请用 human 等待") {
 		t.Fatalf("报错不应包含旧文案，实际: %s", msg)

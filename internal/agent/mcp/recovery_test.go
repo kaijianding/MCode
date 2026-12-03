@@ -72,7 +72,7 @@ func TestValidatedSchema(t *testing.T) {
 			if invalid != tc.invalid || value["type"] != "object" {
 				t.Fatalf("schema=%s invalid=%v", schema, invalid)
 			}
-			if invalid && !strings.Contains(toolInfo("server", ToolDescriptor{Name: "tool", InputSchema: json.RawMessage(tc.schema)}), "原始参数结构无效，已忽略") {
+			if invalid && !strings.Contains(toolInfo("server", ToolDescriptor{Name: "tool", InputSchema: json.RawMessage(tc.schema)}), "Original parameter schema was invalid and ignored.") {
 				t.Fatal("缺少说明")
 			}
 		})

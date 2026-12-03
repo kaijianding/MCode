@@ -152,7 +152,7 @@ func TestResolveBeeConfig(t *testing.T) {
 			name:      "配对未命中时给出提示",
 			in:        ResolveInput{Delegation: Delegation{Pair: "nope"}, Pairs: pairs},
 			want:      BeeConfig{},
-			wantNotes: []string{`未找到配对 "nope"，按默认配置派发`},
+			wantNotes: []string{`Pair "nope" not found; dispatched with the default configuration`},
 		},
 		{
 			name: "Profile 命中时生效",
@@ -171,7 +171,7 @@ func TestResolveBeeConfig(t *testing.T) {
 			name:      "Profile 未命中时给出提示",
 			in:        ResolveInput{Delegation: Delegation{Profile: "nope"}, Profiles: profiles},
 			want:      BeeConfig{},
-			wantNotes: []string{`未找到 Profile "nope"，按默认配置派发`},
+			wantNotes: []string{`Profile "nope" not found; dispatched with the default configuration`},
 		},
 		{
 			name: "委派自带 provider/model 在授权时覆盖",
@@ -229,8 +229,8 @@ func TestResolveBeeConfig(t *testing.T) {
 			},
 			want: BeeConfig{},
 			wantNotes: []string{
-				`未找到 Profile "q"，按默认配置派发`,
-				`未找到配对 "p"，按默认配置派发`,
+				`Profile "q" not found; dispatched with the default configuration`,
+				`Pair "p" not found; dispatched with the default configuration`,
 			},
 		},
 		{
@@ -341,7 +341,7 @@ func TestResolveBeeConfig(t *testing.T) {
 				UserMessage:     "请用 gpt 跑",
 			},
 			want:      BeeConfig{Provider: "codex", Model: "gpt", Tier: "t1", DirectModel: true},
-			wantNotes: []string{`会话子代理模型 gpt-5 已被后续配置覆盖，实际使用 codex/gpt`},
+			wantNotes: []string{`Session bee model gpt-5 was overridden by a later setting; codex/gpt is used instead`},
 		},
 		{
 			name: "委派明确授权的直属模型仍覆盖会话子代理模型",
@@ -353,7 +353,7 @@ func TestResolveBeeConfig(t *testing.T) {
 				UserMessage:        "请用 gpt 跑",
 			},
 			want:      BeeConfig{Provider: "codex", Model: "gpt", Tier: "t1", DirectModel: true},
-			wantNotes: []string{`会话子代理模型 gemini/flash 已被后续配置覆盖，实际使用 codex/gpt`},
+			wantNotes: []string{`Session bee model gemini/flash was overridden by a later setting; codex/gpt is used instead`},
 		},
 		{
 			name: "档位模型与会话子代理模型相同时不提示",

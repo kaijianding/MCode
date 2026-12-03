@@ -3,7 +3,9 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { RemoteSwarmBee, RemoteSwarmState } from '../types/swarm';
 import type { SwarmEntryParsed, SwarmReportSection } from '../utils/markdown';
+import { swarmMessages } from '../i18n/messages/swarm';
 import { parseSwarmReport, swarmReportHeadline } from '../utils/markdown';
+import { localizeSwarmReportBody } from '../utils/swarmReportBody';
 import {
   SwarmDispatchCapsules,
   SwarmReportCapsules,
@@ -239,6 +241,78 @@ if (!parsedLegacy || parsedLegacy.length !== 2) {
 if (parsedLegacy[0].name !== 'Aria' || parsedLegacy[1].name !== 'Bram') {
   throw new Error(`期望旧格式段名为 Aria 和 Bram，实际为 ${parsedLegacy.map((item) => item.name).join(', ')}`);
 }
+
+// 新版英文汇报与旧版中文汇报解析出同样的段、状态、标题行结论，字段行按界面语言显示。
+const englishReport = [
+  '[Swarm] Bee report: Aria, Bram finished.',
+  '',
+  '## Aria: 调研 xxx (completed)',
+  '- Merge: merged',
+  '- Tier: read · model: x/y · user-chosen model',
+  '- Credibility: cited 3/3 verified, reads consistent',
+  '- Changed files: []',
+  '- Summary: ## Conclusion',
+  '结论第一行',
+  '',
+  '## Details',
+  '1. 第一条详情',
+  '',
+  '## Bram: 调研 yyy (failed)',
+  '- Merge: failed',
+  '- Summary: ## Conclusion',
+  '第二位子代理结论',
+  '',
+  '## Details',
+  '1. 第二位详情'
+].join('\n');
+const chineseReport = [
+  '[编排] 子代理汇报：Aria, Bram 已结束工作。',
+  '',
+  '## Aria：调研 xxx (已完成)',
+  '- 合并结果：已合入',
+  '- 档位：read · 模型：x/y · 用户指定模型',
+  '- 可信度：引用 3/3 核实，读取一致',
+  '- 改动文件：[]',
+  '- 汇报总结：## 结论',
+  '结论第一行',
+  '',
+  '## 详情',
+  '1. 第一条详情',
+  '',
+  '## Bram：调研 yyy (失败)',
+  '- 合并结果：失败',
+  '- 汇报总结：## 结论',
+  '第二位子代理结论',
+  '',
+  '## 详情',
+  '1. 第二位详情'
+].join('\n');
+const parsedEnglish = parseSwarmReport(englishReport);
+const parsedChinese = parseSwarmReport(chineseReport);
+if (!parsedEnglish || !parsedChinese || parsedEnglish.length !== 2 || parsedChinese.length !== 2) {
+  throw new Error('期望新旧汇报都解析出 2 段');
+}
+parsedEnglish.forEach((section, index) => {
+  const legacy = parsedChinese[index];
+  if (section.name !== legacy.name || section.task !== legacy.task || section.status !== legacy.status) {
+    throw new Error(`第 ${index} 段新旧解析不一致：${JSON.stringify(section)} vs ${JSON.stringify(legacy)}`);
+  }
+  if (swarmReportHeadline(section.body) !== swarmReportHeadline(legacy.body)) {
+    throw new Error(`第 ${index} 段新旧结论首行不一致`);
+  }
+  const zhBody = localizeSwarmReportBody(section.body, swarmMessages['zh-Hans']);
+  if (zhBody !== legacy.body) {
+    throw new Error(`第 ${index} 段英文汇报在中文界面应显示成与旧汇报相同的文字：\n${zhBody}\nvs\n${legacy.body}`);
+  }
+});
+if (parsedEnglish[0].status !== '已完成' || parsedEnglish[1].status !== '失败') {
+  throw new Error(`期望状态归一为 已完成 / 失败，实际为 ${parsedEnglish.map((item) => item.status).join(', ')}`);
+}
+assertHeadline(parsedEnglish[0].body, '结论第一行');
+const enBody = localizeSwarmReportBody(parsedChinese[0].body, swarmMessages.en);
+assertIncludes(enBody, '- Merge: Merged');
+assertIncludes(enBody, '- Tier: read · model: x/y · user-chosen model');
+assertIncludes(enBody, '- Credibility: 3/3 citations verified, reads consistent');
 
 // 窄屏下超长子代理名字可收缩并截断，胶囊本身也带 min-w-0。
 const longBeeName = 'very-long-subagent-name-that-overflows-narrow-mobile-viewport-width';

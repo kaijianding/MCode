@@ -35,7 +35,7 @@ func TestDecideL1PlanOnly(t *testing.T) {
 	if decision.Verdict != VerdictApprove {
 		t.Fatalf("verdict = %q, want %q", decision.Verdict, VerdictApprove)
 	}
-	if !strings.Contains(decision.Reason, "计划文档") {
+	if !strings.Contains(decision.Reason, "plan documents") {
 		t.Fatalf("reason 未说明命中的规则: %q", decision.Reason)
 	}
 }
@@ -49,22 +49,22 @@ func TestDecideL1DocsAndTests(t *testing.T) {
 		{
 			name:    "纯文档",
 			changes: []Change{change("README.md"), change("docs/guide.md")},
-			want:    "仅文档",
+			want:    "documents only",
 		},
 		{
 			name:    "纯测试",
 			changes: []Change{change("internal/reviewfunnel/l1_test.go"), change("web/src/a.spec.ts")},
-			want:    "仅测试",
+			want:    "tests only",
 		},
 		{
 			name:    "文档加测试",
 			changes: []Change{change("README.md"), change("internal/reviewfunnel/l1_test.go")},
-			want:    "文档与测试",
+			want:    "documents and tests",
 		},
 		{
 			name:    "计划加文档",
 			changes: []Change{change("docs/superpowers/plans/x.md"), change("docs/notes.md")},
-			want:    "仅文档",
+			want:    "documents only",
 		},
 	}
 	for _, tt := range tests {
@@ -94,7 +94,7 @@ func TestDecideL1LineThreshold(t *testing.T) {
 	if !ok {
 		t.Fatalf("40 行且无硬越界应自动通过，得到 %+v", decision)
 	}
-	if !strings.Contains(decision.Reason, "小改动") {
+	if !strings.Contains(decision.Reason, "small change") {
 		t.Fatalf("reason 未说明小改动规则: %q", decision.Reason)
 	}
 
@@ -147,7 +147,7 @@ func TestDecideL1SensitiveFileForcesL2(t *testing.T) {
 		if ok {
 			t.Fatalf("敏感文件 %s 不应自动通过，得到 %+v", path, decision)
 		}
-		if !strings.Contains(decision.Reason, "敏感") {
+		if !strings.Contains(decision.Reason, "sensitive file") {
 			t.Fatalf("reason = %q, 期望说明敏感文件", decision.Reason)
 		}
 	}

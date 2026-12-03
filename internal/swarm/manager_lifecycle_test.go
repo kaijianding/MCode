@@ -9,6 +9,7 @@ import (
 	"sync"
 	"testing"
 
+	"mcode/internal/config"
 	"mcode/internal/kanban"
 )
 
@@ -331,10 +332,10 @@ func TestManager_DispatchSingleEntryWithProfile(t *testing.T) {
 	if started.Provider != "codex" || started.Model != "gpt-5" || started.Effort != "high" {
 		t.Fatalf("SessionRequest 未采用 Profile 配置: %+v", started)
 	}
-	if !IsBeePrompt(started.Prompt) || !strings.HasPrefix(started.Prompt, "你是子代理 Aria") {
+	if !IsBeePrompt(started.Prompt) || !strings.HasPrefix(started.Prompt, "You are bee Aria") {
 		t.Fatalf("Prompt 应以 bee 前言开头: %q", started.Prompt)
 	}
-	if !strings.Contains(started.Prompt, "## 档位要求\n专用人设\n\n## 工作方式") {
+	if !strings.Contains(started.Prompt, "## Tier requirements\n专用人设\n\n## How to work") {
 		t.Fatalf("Prompt 缺少档位要求段: %q", started.Prompt)
 	}
 }
@@ -388,8 +389,8 @@ func TestManager_DispatchSingleEntryWithSkills(t *testing.T) {
 	if !strings.Contains(started.Prompt, block) {
 		t.Fatalf("提示词应包含技能块: %q", started.Prompt)
 	}
-	if !strings.HasSuffix(started.Prompt, "\n\n"+block) {
-		t.Fatalf("技能块应追加在 bee 提示词正文之后: %q", started.Prompt)
+	if !strings.HasSuffix(started.Prompt, "\n\n"+block+"\n\n"+config.ReplyLanguageReminder(config.SessionConfig{}.RepliesInEnglish())) {
+		t.Fatalf("技能块应追加在 bee 提示词正文之后、回复语言提醒之前: %q", started.Prompt)
 	}
 }
 
@@ -432,7 +433,7 @@ func TestManager_DispatchSingleEntryWithoutSkills(t *testing.T) {
 	if strings.Contains(started.Prompt, "[mcode 已启用技能]") {
 		t.Fatalf("未声明 skills 时提示词不应含技能块: %q", started.Prompt)
 	}
-	if want := beePrompt(RosterName(0), entry, BeeConfig{}); started.Prompt != want {
+	if want := beePrompt(RosterName(0), entry, BeeConfig{}, config.SessionConfig{}.RepliesInEnglish()); started.Prompt != want {
 		t.Fatalf("未声明 skills 时提示词应为 beePrompt，got %q want %q", started.Prompt, want)
 	}
 }
@@ -516,7 +517,7 @@ func TestManager_DispatchSingleEntryWithPair_Unauthorized(t *testing.T) {
 	if err != nil {
 		t.Fatalf("DispatchSingleEntry failed: %v", err)
 	}
-	if len(notices) != 1 || !strings.Contains(notices[0], "未授权配对") {
+	if len(notices) != 1 || !strings.Contains(notices[0], "did not authorize pair") {
 		t.Fatalf("期望包含 '未授权配对' 的 1 条提示，实际: %v", notices)
 	}
 	if started.Provider == "gemini" && started.Model == "gemini-3" {

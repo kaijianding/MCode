@@ -363,7 +363,7 @@ func TestBuildReport_DiscardedBeeMentionsAbandoned(t *testing.T) {
 		MergeDiscarded: true,
 		Summary:        "已新增 review.txt",
 	}})
-	if !bytes.Contains([]byte(report), []byte("已放弃合并")) {
+	if !bytes.Contains([]byte(report), []byte("abandoned")) {
 		t.Fatalf("汇报应标注已放弃合并: %s", report)
 	}
 	if !bytes.Contains([]byte(report), []byte("Aspen")) {

@@ -36,12 +36,12 @@ const (
 
 // taskReceiptPrompt 是执行会话停止却没有提交回执时发送的追问文案。
 func taskReceiptPrompt(taskID string) string {
-	return "任务 ID：`" + taskID + "`。这一轮还没有提交任务结果。请调用 kanban_submit_result，status 选择 done、failed、waiting、delegated 或 needs_decision，并填写对应结果。不要重做已完成的部分。waiting 只用于本轮结束后还要等外部事件（人工处理、外部系统、定时条件）的情况；本轮还在进行的工作（命令、测试、你派出的 bee）不算等待，等它们完成后再提交。提交结果是本轮最后一步。只有交付物已经到达用户手上，并且没有剩下需要用户决定、授权或验收的事，才算 done；工具调用成功或命令跑通不等于完成，还要用户拍板的用 needs_decision。"
+	return "Task ID: `" + taskID + "`. No task result was submitted in this turn. Call kanban_submit_result with status set to done, failed, waiting, delegated, or needs_decision and fill in the corresponding fields. Do not redo completed work. Use waiting only when you must wait for an external event after this turn ends (human action, external system, or scheduled condition); work still running in this turn (commands, tests, bees you dispatched) is not waiting—wait for it to finish before submitting. Submitting the result is the final step of this turn. Only use done when the deliverable has reached the user and nothing remains for the user to decide, authorize, or accept; a successful tool call or passing command does not equal done, and use needs_decision if user sign-off is required."
 }
 
 // taskResumePrompt 是上一轮执行被中断后重新唤醒会话继续完成的文案。
 func taskResumePrompt(taskID string) string {
-	return "任务 ID：`" + taskID + "`。上一轮被中断了（应用重启或会话长时间无进展被停止）。请检查工作区现状，从中断处继续完成任务，不要重做已完成的部分；完成后调用 kanban_submit_result 提交结果。"
+	return "Task ID: `" + taskID + "`. The previous turn was interrupted (due to an app restart or prolonged inactivity). Inspect the current workspace state, resume from where it stopped without redoing completed work, and call kanban_submit_result when done."
 }
 
 // TaskReceipt 是任务执行会话在结束这一轮前提交的结果回执。
@@ -148,7 +148,11 @@ func (s *Service) SubmitTaskResult(ctx context.Context, taskID, callerThreadID, 
 	case ReceiptOutcomeBlocked:
 		res.Status = ResultNeedsDecision
 		res.Question = res.Summary
-		res.Options = []DecisionOption{{Key: "A", Text: "继续"}, {Key: "B", Text: "停下"}}
+		if s.repliesInEnglish() {
+			res.Options = []DecisionOption{{Key: "A", Text: "Continue"}, {Key: "B", Text: "Stop"}}
+		} else {
+			res.Options = []DecisionOption{{Key: "A", Text: "继续"}, {Key: "B", Text: "停下"}}
+		}
 		res.Recommendation = "A"
 	default:
 		return fmt.Errorf("%w: 无效的 outcome", ErrInvalidTransition)
@@ -567,7 +571,11 @@ func (s *Service) lastAssistantText(ctx context.Context, t store.Task) string {
 }
 
 // finishNeedsDecision 构造交由人工决策的收尾结果，供中断无法追问与追问满额升级共用。
-func finishNeedsDecision(summary, question string) finishDecision {
+func finishNeedsDecision(summary, question string, en bool) finishDecision {
+	opts := []DecisionOption{{Key: "A", Text: "继续执行"}, {Key: "B", Text: "停下"}}
+	if en {
+		opts = []DecisionOption{{Key: "A", Text: "Continue"}, {Key: "B", Text: "Stop"}}
+	}
 	return finishDecision{
 		kind:    finishDone,
 		summary: summary,
@@ -575,7 +583,7 @@ func finishNeedsDecision(summary, question string) finishDecision {
 			Status:         ResultNeedsDecision,
 			Summary:        summary,
 			Question:       question,
-			Options:        []DecisionOption{{Key: "A", Text: "继续执行"}, {Key: "B", Text: "停下"}},
+			Options:        opts,
 			Recommendation: "A",
 		},
 	}
@@ -622,7 +630,7 @@ func (s *Service) decideFinished(ctx context.Context, t store.Task, now time.Tim
 	meta, _ := ParseTaskMeta(t.Meta)
 	systemInterrupted := st.Interrupted && (st.RestartInterrupted || meta.WatchdogInterrupted)
 	if st.Interrupted && !systemInterrupted {
-		return finishNeedsDecision("执行会话已被手动中断", "执行会话已被手动中断，怎么处理")
+		return finishNeedsDecision("执行会话已被手动中断", "执行会话已被手动中断，怎么处理", s.repliesInEnglish())
 	}
 
 	messenger, supportsFollowUp := s.opts.Driver.(SessionMessenger)
@@ -633,7 +641,7 @@ func (s *Service) decideFinished(ctx context.Context, t store.Task, now time.Tim
 			if s.isStewardOwnerTask(ctx, t) {
 				return finishDecision{kind: finishDone, summary: summary, result: ExecutorResult{Status: ResultFailed, Summary: summary}}
 			}
-			return finishNeedsDecision(summary, "执行会话被中断，怎么处理")
+			return finishNeedsDecision(summary, "执行会话被中断，怎么处理", s.repliesInEnglish())
 		}
 		summary := strings.TrimSpace(s.lastAssistantText(ctx, t))
 		if s.isStewardOwnerTask(ctx, t) {
@@ -672,7 +680,7 @@ func (s *Service) decideFinished(ctx context.Context, t store.Task, now time.Tim
 		if s.isStewardOwnerTask(ctx, t) {
 			return finishDecision{kind: finishDone, summary: summary, result: ExecutorResult{Status: ResultFailed, Summary: summary}}
 		}
-		return finishNeedsDecision(summary, "执行会话两次追问后仍未提交结果，怎么处理")
+		return finishNeedsDecision(summary, "执行会话两次追问后仍未提交结果，怎么处理", s.repliesInEnglish())
 	default:
 		return finishDecision{kind: finishWait}
 	}

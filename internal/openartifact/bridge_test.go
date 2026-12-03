@@ -17,6 +17,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"mcode/internal/procattr"
@@ -1085,6 +1086,14 @@ func TestHelloProfileRulesWithinLimit(t *testing.T) {
 	n := utf8.RuneCountInString(ProfileRules)
 	if n == 0 || n > 4000 {
 		t.Fatalf("ProfileRules 长度 %d，需在 1..4000 之间", n)
+	}
+}
+
+func TestModelFacingTextIsEnglish(t *testing.T) {
+	for _, r := range ProfileRules {
+		if unicode.Is(unicode.Han, r) {
+			t.Fatalf("ProfileRules contains Han character %q in %q", r, ProfileRules)
+		}
 	}
 }
 

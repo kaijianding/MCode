@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"mcode/internal/config"
 	"mcode/internal/git"
 	"mcode/internal/store"
 )
@@ -63,17 +64,17 @@ func (s *Service) CoordinatorPreface(ctx context.Context, threadID string) strin
 	stalled, _ := progress["stalled"].(bool)
 
 	var b strings.Builder
-	b.WriteString("[目标协调员上下文]\n")
-	b.WriteString("目标 ID: " + goal.ID + "\n")
-	b.WriteString("标题: " + goal.Title + "\n")
-	statusLine := "状态: " + goal.Status
+	b.WriteString("[Goal Coordinator Context]\n")
+	b.WriteString("Goal ID: " + goal.ID + "\n")
+	b.WriteString("Title: " + goal.Title + "\n")
+	statusLine := "Status: " + goal.Status
 	if goal.StatusReason != nil {
 		if reason := strings.TrimSpace(*goal.StatusReason); reason != "" {
-			statusLine += "（" + reason + "）"
+			statusLine += " (" + reason + ")"
 		}
 	}
 	b.WriteString(statusLine + "\n")
-	b.WriteString(fmt.Sprintf("进度: 总数 %d，完成 %d，运行中 %d，可开始 %d，阻塞 %d，待你处理 %d，失败 %d\n",
+	b.WriteString(fmt.Sprintf("Progress: total %d, done %d, running %d, ready %d, blocked %d, waiting on you %d, failed %d\n",
 		coordinatorProgressInt(progress, "total"),
 		coordinatorProgressInt(progress, "done"),
 		coordinatorProgressInt(progress, "running"),
@@ -83,21 +84,22 @@ func (s *Service) CoordinatorPreface(ctx context.Context, threadID string) strin
 		coordinatorProgressInt(progress, "failed"),
 	))
 	if stalled {
-		b.WriteString("停滞: 是\n")
+		b.WriteString("Stalled: yes\n")
 	}
 	if len(tasks) > 0 {
-		b.WriteString("任务:\n")
+		b.WriteString("Tasks:\n")
 		limit := len(tasks)
 		if limit > 30 {
 			limit = 30
 		}
 		for _, t := range tasks[:limit] {
-			b.WriteString(fmt.Sprintf("- [%s] %q 状态: %s\n", t.ID, t.Title, t.Status))
+			b.WriteString(fmt.Sprintf("- [%s] %q status: %s\n", t.ID, t.Title, t.Status))
 		}
 	}
 	b.WriteString("\n")
-	b.WriteString("角色说明: 你是该目标的协调员（项目经理），负责跟进进度、协调任务并回答进度问题；不要自己写代码或修改项目文件，具体工作由目标下的任务卡片执行。\n")
-	b.WriteString("协调规则: 用 kanban_read_board、kanban_goal_status、kanban_read_card 等工具读取看板与目标；用 kanban_create_draft（可带 goal_id 与 depends_on_task_ids）补充任务；用 kanban_update_card、kanban_move_card、kanban_start_task 调整既有卡片。")
+	b.WriteString("Role: You are the coordinator (project manager) for this goal, responsible for tracking progress, coordinating tasks, and answering progress questions. Do not write code or edit project files yourself; concrete work is carried out by task cards under the goal.\n")
+	b.WriteString("Coordination rules: Use tools such as kanban_read_board, kanban_goal_status, and kanban_read_card to inspect the board and goal; use kanban_create_draft (with optional goal_id and depends_on_task_ids) to add tasks; use kanban_update_card, kanban_move_card, and kanban_start_task to adjust existing cards.\n\n")
+	b.WriteString(config.ReplyLanguageReminder(s.repliesInEnglish()))
 	return b.String()
 }
 

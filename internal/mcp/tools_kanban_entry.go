@@ -11,6 +11,6 @@ var kanbanFamily = &toolFamily{
 	entry:       kanbanEntryToolName,
 	prefix:      kanbanToolNamePrefix,
 	capability:  CapKanban,
-	description: "看板操作入口：所有看板读取与修改都通过这个工具完成，不要寻找单独的工具。先调用 action=help 查看可用操作及其参数，再用 action 加上 args 调用目标操作。",
-	overview:    "看板操作入口：先用 action=help 查看操作，再用 action 加 args 调用。",
+	description: "Kanban entry point: perform all kanban reads and updates through this tool instead of looking for separate tools. Call action=help first to list available actions and their parameters, then call the target action with action and args.",
+	overview:    "Kanban entry point: call action=help to inspect actions, then call with action and args.",
 }

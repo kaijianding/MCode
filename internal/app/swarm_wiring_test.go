@@ -294,7 +294,7 @@ func testSwarmChatDispatchMergeReportAndQueuedFollowUp(t *testing.T, review bool
 		history, _ := backend.ThreadHistory(ctx, wire.HistoryParams{ThreadID: "lead"})
 		for _, msg := range history.Messages {
 			if msg.Role == "user" && strings.HasPrefix(msg.Text, swarm.NoticePrefix) &&
-				strings.Contains(msg.Text, "委派块没能解析") {
+				strings.Contains(msg.Text, "The delegation block could not be parsed") {
 				return true
 			}
 		}
@@ -993,7 +993,7 @@ func TestSwarmStreamDispatcherDispatchesInOrderAsEntriesClose(t *testing.T) {
 	if rounds != 1 {
 		t.Fatalf("同一轮只应累计一次委派轮次，实际 %d", rounds)
 	}
-	if len(notices) != 2 || notices[0] != "[编排] 已派出 Ives" || notices[1] != "[编排] 已派出 Aspen" {
+	if len(notices) != 2 || notices[0] != "[Swarm] 已派出 Ives" || notices[1] != "[Swarm] 已派出 Aspen" {
 		t.Fatalf("派发通知不正确: %q", notices)
 	}
 }
@@ -1053,8 +1053,8 @@ func TestSwarmStreamDispatcherSuppressesAfterRoundLimit(t *testing.T) {
 	}
 	notice := notices[0]
 	if !strings.HasPrefix(notice, swarm.NoticePrefix) ||
-		!strings.Contains(notice, "本轮委派块里的 1 条没有派出") ||
-		!strings.Contains(notice, "3 轮派发上限") {
+		!strings.Contains(notice, "1 entries in the delegation block of this turn were not dispatched") ||
+		!strings.Contains(notice, "limit of 3 dispatch rounds") {
 		t.Fatalf("轮次上限提示文案不正确: %q", notice)
 	}
 	if rounds != swarm.MaxDelegationRounds {
@@ -1150,7 +1150,7 @@ func TestSwarmStreamDispatcherBlocksAtConfiguredLimit(t *testing.T) {
 	if h.dispatched != 2 || h.rounds != 2 {
 		t.Fatalf("超限轮次不应派发也不应累计: 派发 %d 次、累计 %d 轮", h.dispatched, h.rounds)
 	}
-	if len(h.notices) != 1 || !strings.Contains(h.notices[0], "2 轮派发上限") {
+	if len(h.notices) != 1 || !strings.Contains(h.notices[0], "limit of 2 dispatch rounds") {
 		t.Fatalf("超限回送文案不正确: %q", h.notices)
 	}
 }
@@ -1165,7 +1165,7 @@ func TestSwarmStreamDispatcherReportsRequestTimeout(t *testing.T) {
 	)
 	d := newSwarmStreamDispatcher(context.Background(),
 		func(ctx context.Context, req swarm.SingleEntryRequest) (swarm.Bee, []string, error) {
-			return swarm.Bee{}, nil, fmt.Errorf("%w（3 小时）", swarm.ErrRequestTimeout)
+			return swarm.Bee{}, nil, fmt.Errorf("%w (3 h)", swarm.ErrRequestTimeout)
 		},
 		func(string) int { return 0 },
 		func(string) int { return 1 },
@@ -1187,8 +1187,8 @@ func TestSwarmStreamDispatcherReportsRequestTimeout(t *testing.T) {
 	if len(reports) != 1 {
 		t.Fatalf("超时应回送一条提示，实际 %d 条: %q", len(reports), reports)
 	}
-	if !strings.Contains(reports[0], "总时长预算") || !strings.Contains(reports[0], "3 小时") ||
-		!strings.Contains(reports[0], "请用户发送新消息") {
+	if !strings.Contains(reports[0], "total time budget") || !strings.Contains(reports[0], "3 h") ||
+		!strings.Contains(reports[0], "ask the user to send a new message") {
 		t.Fatalf("超时提示文案不正确: %q", reports[0])
 	}
 }
@@ -1291,9 +1291,9 @@ func TestSwarmStreamDispatcherCapsEntriesPerBlock(t *testing.T) {
 		t.Fatalf("超限回送应只有一条，实际 %d 条: %q", len(notices), notices)
 	}
 	if !strings.HasPrefix(notices[0], swarm.NoticePrefix) ||
-		!strings.Contains(notices[0], "已启动前 2 个") ||
-		!strings.Contains(notices[0], "其余 2 个") ||
-		!strings.Contains(notices[0], "并发上限 2") {
+		!strings.Contains(notices[0], "the first 2 started") ||
+		!strings.Contains(notices[0], "the other 2 were not dispatched") ||
+		!strings.Contains(notices[0], "concurrency limit of 2") {
 		t.Fatalf("超限提示文案不正确: %q", notices[0])
 	}
 }
@@ -1585,7 +1585,7 @@ func TestSwarmStreamDispatcherNamesStartedEntriesOnParseFailure(t *testing.T) {
 	if len(notices) != 1 {
 		t.Fatalf("解析失败应回送一条提示，实际 %d 条: %q", len(notices), notices)
 	}
-	for _, want := range []string{"委派块没能解析", "任务甲", "任务乙", "Aria", "Bram", "不要重发"} {
+	for _, want := range []string{"The delegation block could not be parsed", "任务甲", "任务乙", "Aria", "Bram", "do not resend them"} {
 		if !strings.Contains(notices[0], want) {
 			t.Fatalf("解析失败提示缺少 %q: %q", want, notices[0])
 		}
@@ -1617,7 +1617,7 @@ func TestSwarmStreamDispatcherSkipsEntriesDispatchedEarlierInRequest(t *testing.
 	if len(notices) != 1 {
 		t.Fatalf("跳过说明应只有一条，实际 %d 条: %q", len(notices), notices)
 	}
-	for _, want := range []string{"跳过 2 条", "任务甲", "任务乙", "Aria", "Bram", "不要重发"} {
+	for _, want := range []string{"Skipped 2 entries", "任务甲", "任务乙", "Aria", "Bram", "do not resend them"} {
 		if !strings.Contains(notices[0], want) {
 			t.Fatalf("跳过说明缺少 %q: %q", want, notices[0])
 		}
@@ -1781,7 +1781,7 @@ func TestSwarmStreamDispatcherSkipsByTaskTitleAcrossRequests(t *testing.T) {
 	if len(notices) != 1 {
 		t.Fatalf("应回送一条跳过说明，实际 %d 条: %q", len(notices), notices)
 	}
-	for _, want := range []string{"跳过 1 条", "Migrate DB", "Aria"} {
+	for _, want := range []string{"Skipped 1 entries", "Migrate DB", "Aria"} {
 		if !strings.Contains(notices[0], want) {
 			t.Fatalf("跳过说明缺少 %q: %q", want, notices[0])
 		}
@@ -1806,7 +1806,7 @@ func TestSwarmStreamDispatcherSkipsRunningBeeWithSameTask(t *testing.T) {
 	if len(notices) != 1 {
 		t.Fatalf("应回送一条跳过说明，实际 %d 条: %q", len(notices), notices)
 	}
-	for _, want := range []string{"跳过 1 条", "Alpha Job", "Aspen"} {
+	for _, want := range []string{"Skipped 1 entries", "Alpha Job", "Aspen"} {
 		if !strings.Contains(notices[0], want) {
 			t.Fatalf("跳过说明缺少 %q: %q", want, notices[0])
 		}
@@ -1857,7 +1857,7 @@ func TestSwarmStreamDispatcherReplacesUnknownBee(t *testing.T) {
 	if len(notices) != 1 {
 		t.Fatalf("应回送一条提示，实际 %d 条: %q", len(notices), notices)
 	}
-	for _, want := range []string{"没有找到名为 Ghoul", "本条已按新条目派出"} {
+	for _, want := range []string{"No running bee named Ghoul was found", "this entry was dispatched as a new one"} {
 		if !strings.Contains(notices[0], want) {
 			t.Fatalf("提示缺少 %q: %q", want, notices[0])
 		}

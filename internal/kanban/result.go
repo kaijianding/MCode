@@ -50,35 +50,35 @@ type Followup struct {
 
 func (r ExecutorResult) Validate() error {
 	if r.NoChange && r.Status != ResultDone {
-		return fmt.Errorf("no_change 仅允许用于 done 状态")
+		return fmt.Errorf("no_change is only allowed when status is done")
 	}
 	switch r.Status {
 	case ResultDone, ResultFailed:
 	case ResultWaiting:
 		if r.WaitKind != "human" && r.WaitKind != "machine" {
-			return fmt.Errorf("wait_kind 必须是 human 或 machine")
+			return fmt.Errorf("wait_kind must be human or machine")
 		}
 		if r.WaitKind == "machine" && strings.TrimSpace(r.WaitCheck) == "" {
-			return fmt.Errorf("machine 等待必须提供 wait_check")
+			return fmt.Errorf("machine waiting requires wait_check")
 		}
 		if r.WaitKind == "machine" && !gate.IsReadOnlyCommand(strings.TrimSpace(r.WaitCheck)) {
-			return fmt.Errorf("wait_check 必须是只读 shell 命令（在项目根目录执行，退出码 0 表示等待结束）；等人工处理请用 human 等待；本轮派出的 bee 还没汇报时不要提交 waiting，等 bee 汇报完再提交结果")
+			return fmt.Errorf("wait_check must be a read-only shell command (run from the project root; exit code 0 ends the wait); use human waiting for manual handling; do not submit waiting while bees dispatched in this turn have not reported yet—wait for them to finish before submitting")
 		}
 	case ResultDelegated:
 		if len(r.Followups) == 0 {
-			return fmt.Errorf("delegated 必须提供 followups")
+			return fmt.Errorf("delegated requires followups")
 		}
 		for _, f := range r.Followups {
 			if strings.TrimSpace(f.Title) == "" {
-				return fmt.Errorf("子任务标题不能为空")
+				return fmt.Errorf("followup title cannot be empty")
 			}
 		}
 	case ResultNeedsDecision:
 		if strings.TrimSpace(r.Question) == "" || len(r.Options) < 2 {
-			return fmt.Errorf("needs_decision 必须提供问题和至少两个选项")
+			return fmt.Errorf("needs_decision requires a question and at least two options")
 		}
 	default:
-		return fmt.Errorf("无效的结果状态 %q", r.Status)
+		return fmt.Errorf("invalid result status %q", r.Status)
 	}
 	return nil
 }

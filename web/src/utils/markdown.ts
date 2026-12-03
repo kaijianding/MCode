@@ -775,7 +775,9 @@ export interface SwarmReportSection {
   body: string;
 }
 
-const SWARM_REPORT_SUMMARY_PREFIX = /^- 汇报总结[：:]/;
+const SWARM_REPORT_SUMMARY_PREFIX = /^- (?:Summary|汇报总结)[：:]/;
+const SWARM_REPORT_CONCLUSION_HEADING = /^## (?:Conclusion|结论)$/;
+const SWARM_REPORT_DETAILS_HEADING = /^## (?:Details|详情)$/;
 
 function trimOrderedListPrefix(value: string): string | null {
   let index = 0;
@@ -790,7 +792,7 @@ function trimOrderedListPrefix(value: string): string | null {
 
 /**
  * 提取汇报结论的第一个非空行，去掉常见 Markdown 标记后返回纯文本；
- * 没有「## 结论」或结论为空时返回空串。
+ * 没有「## Conclusion」（旧写法「## 结论」）或结论为空时返回空串。
  */
 export function swarmReportHeadline(body: string): string {
   const lines = String(body ?? '').replace(/\r\n/g, '\n').split('\n');
@@ -801,12 +803,12 @@ export function swarmReportHeadline(body: string): string {
     summaryLines = [firstLine, ...lines.slice(summaryIndex + 1)];
   }
 
-  const conclusionIndex = summaryLines.findIndex((line) => line.trim() === '## 结论');
+  const conclusionIndex = summaryLines.findIndex((line) => SWARM_REPORT_CONCLUSION_HEADING.test(line.trim()));
   if (conclusionIndex < 0) return '';
 
   let detailIndex = summaryLines.length;
   for (let i = conclusionIndex + 1; i < summaryLines.length; i += 1) {
-    if (summaryLines[i].trim() === '## 详情') {
+    if (SWARM_REPORT_DETAILS_HEADING.test(summaryLines[i].trim())) {
       detailIndex = i;
       break;
     }
@@ -835,16 +837,26 @@ export function swarmReportHeadline(body: string): string {
   return '';
 }
 
-const SWARM_REPORT_PREFIXES = ['[编排] 子代理汇报：', '[Swarm]', '[Hydra]'];
+const SWARM_REPORT_PREFIXES = ['[Swarm] Bee report: ', '[编排] 子代理汇报：', '[Hydra]'];
 const SWARM_REPORT_HEADING = /^ {0,3}##[ \t]+(.*)$/;
-const SWARM_REPORT_META_PREFIX = /^- (?:合并结果|档位|可信度|越权写入|改动文件)[：:]/;
+const SWARM_REPORT_META_PREFIX =
+  /^- (?:Merge|Tier|Credibility|Out-of-scope writes|Changed files|合并结果|档位|可信度|越权写入|改动文件)[：:]/;
 const SWARM_REPORT_STATUS = /[（(]([^()（）]*)[)）][ \t]*$/;
 
-/** 把 `## 名字：任务 (状态)` 拆成名字、任务和状态 */
+/** 汇报标题里的状态词（英文新写法或中文旧写法）统一成界面内部使用的中文状态词，认不出的原样返回 */
+function normalizeReportStatus(status: string): string {
+  if (/^(?:running|运行中)$/.test(status)) return '运行中';
+  if (/^(?:completed|已完成)$/.test(status)) return '已完成';
+  if (/^(?:failed|失败)$/.test(status)) return '失败';
+  if (/^(?:stopped|已停止)$/.test(status)) return '已停止';
+  return status;
+}
+
+/** 把 `## Name: task (status)`（旧写法 `## 名字：任务 (状态)`）拆成名字、任务和状态 */
 function parseReportHeading(raw: string): { name: string; task: string; status: string } {
   const text = raw.trim();
   const statusMatch = SWARM_REPORT_STATUS.exec(text);
-  const status = statusMatch ? statusMatch[1].trim() : '';
+  const status = statusMatch ? normalizeReportStatus(statusMatch[1].trim()) : '';
   const title = (statusMatch ? text.slice(0, statusMatch.index) : text).trim();
   const separator = title.search(/[：:]/);
   if (separator < 0) return { name: title, task: '', status };
@@ -856,7 +868,7 @@ function parseReportHeading(raw: string): { name: string; task: string; status: 
 }
 
 /**
- * 解析子代理汇报消息：正文以 `[编排] 子代理汇报：`（或旧的 `[Swarm]`、`[Hydra]`）开头时，
+ * 解析子代理汇报消息：正文以 `[Swarm] Bee report: `（或旧的 `[编排] 子代理汇报：`、`[Hydra]`）开头时，
  * 仅把下一行是元数据行的 `## ` 标题当作新 bee 段（无元数据行时退回按全部 `## ` 标题切段），
  * 其他消息返回 null，交给普通消息渲染。
  */

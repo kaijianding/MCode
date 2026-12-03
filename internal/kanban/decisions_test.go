@@ -214,6 +214,50 @@ func TestAnswerDecisionStopPrefix(t *testing.T) {
 	}
 }
 
+func TestAnswerDecisionEnglishStop(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	for _, answer := range []string{"stop", "Stop", "cancel", "Cancel now"} {
+		t.Run(answer, func(t *testing.T) {
+			t.Parallel()
+			svc, db, _, _ := setupReceiptTestService(t, newPokeDriver(), true, false, nil)
+			taskID := "task-en-stop-" + strings.ReplaceAll(answer, " ", "-")
+			if err := db.CreateTask(ctx, store.Task{ID: taskID, Status: "waiting", Meta: EncodeTaskMeta(TaskMeta{DecisionID: "D-0001", WaitKind: "human", WakeAt: "later"})}); err != nil {
+				t.Fatal(err)
+			}
+			d, err := db.CreateStewardDecision(ctx, store.StewardDecision{TaskID: taskID})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := svc.AnswerDecision(ctx, d.ID, answer, "user"); err != nil {
+				t.Fatal(err)
+			}
+			task, err := db.GetTask(ctx, taskID)
+			if err != nil || task.Status != string(TaskStatusCancelled) {
+				t.Fatalf("answer %q should cancel task: %+v, %v", answer, task, err)
+			}
+		})
+	}
+
+	now := time.Date(2026, 11, 8, 12, 0, 0, 0, time.UTC)
+	svc, db, _, _ := setupReceiptTestService(t, newPokeDriver(), true, false, func() time.Time { return now })
+	if err := db.CreateTask(ctx, store.Task{ID: "task-en-keep", Status: "waiting", Meta: EncodeTaskMeta(TaskMeta{DecisionID: "D-0001", WaitKind: "human", WakeAt: "old", Wakes: 3})}); err != nil {
+		t.Fatal(err)
+	}
+	d, err := db.CreateStewardDecision(ctx, store.StewardDecision{TaskID: "task-en-keep"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.AnswerDecision(ctx, d.ID, "Keep waiting", "user"); err != nil {
+		t.Fatal(err)
+	}
+	task, err := db.GetTask(ctx, "task-en-keep")
+	meta, metaErr := ParseTaskMeta(task.Meta)
+	if err != nil || metaErr != nil || task.Status != string(TaskStatusWaiting) || meta.Wakes != 0 {
+		t.Fatalf("keep waiting should keep task waiting: %+v, %+v, %v, %v", task, meta, err, metaErr)
+	}
+}
+
 func TestAnswerDecisionReanswerWindow(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

@@ -1,49 +1,49 @@
-# UX 自查清单
+# UX Self-Check Checklist
 
-整理自 ui-ux-pro-max（https://github.com/nextlevelbuilder/ui-ux-pro-max-skill，MIT License，Copyright (c) 2024 Next Level Builder）
+Adapted from ui-ux-pro-max (https://github.com/nextlevelbuilder/ui-ux-pro-max-skill, MIT License, Copyright (c) 2024 Next Level Builder)
 
-## 可访问性
-- [ ] 正文与背景对比度 ≥ 4.5:1，大号字与重要图标边界 ≥ 3:1（浅色与深色分别检查）
-- [ ] 不只靠颜色传达状态或含义，搭配文字或内联 SVG 图标
-- [ ] 纯图标按钮带 `aria-label` 或可读名称；装饰图标设 `aria-hidden="true"`
-- [ ] 交互控件有清晰可见的键盘焦点框，且不被吸顶栏或浮层遮挡
-- [ ] 弹窗与抽屉支持 Esc 或关闭按钮退出，焦点顺序符合视觉阅读顺序
+## Accessibility
+- [ ] Body text contrast against background >= 4.5:1; large text and key icon boundaries >= 3:1 (check both light and dark modes)
+- [ ] Do not rely on color alone to convey status or meaning; pair with text or inline SVG icons
+- [ ] Icon-only buttons have `aria-label` or an accessible name; decorative icons set `aria-hidden="true"`
+- [ ] Interactive controls have a clearly visible keyboard focus ring that is not obscured by sticky bars or overlays
+- [ ] Modals and drawers support closing via Esc or a close button, and focus order follows visual reading order
 
-## 交互与反馈
-- [ ] 不只靠悬停才露出主要操作，点击或回车即可触发核心动作
-- [ ] 可点击元素目标区域足够大（网页至少 24×24 CSS px），间距避免误触并设 `cursor: pointer`
-- [ ] 控件有清晰的默认、悬停、按下与禁用视觉区分，禁用态不可点击
-- [ ] 异步提交期间禁用重复触发，加载态、空态与错误态均在稿中画出
-- [ ] 每个视图突出一个主要 CTA；破坏性操作用危险色且操作前有确认弹窗，错误提示给出恢复路径
+## Interaction and Feedback
+- [ ] Do not expose primary actions only on hover; core actions trigger on click or Enter
+- [ ] Clickable target areas are large enough (at least 24x24 CSS px on web), spaced to prevent misclicks, and set `cursor: pointer`
+- [ ] Controls have clear visual states for default, hover, active, and disabled; disabled states are non-clickable
+- [ ] Prevent duplicate submissions during async operations; draw loading, empty, and error states in the mockup
+- [ ] Highlight one primary CTA per view; use danger color and a confirmation modal before destructive actions, and provide recovery paths in error messages
 
-## 布局
-- [ ] 遵循项目 token 的间距节奏与层级，用留白区分分组而非堆砌分隔线
-- [ ] 桌面端正文行宽受控（约 60–75 字符），长 URL/ID 可正常换行不撑破容器
-- [ ] 避免嵌套滚动干扰主滚动，吸顶或固定栏不遮挡下方内容或焦点
-- [ ] 标签、徽章与筛选芯片空间不足时优先折行，溢出汇总可交互展开
-- [ ] 浮层与弹窗层级（`z-index`）清晰，背景遮罩足以保证前景可读
+## Layout
+- [ ] Follow the project token spacing rhythm and hierarchy; separate groups with whitespace instead of excessive dividers
+- [ ] Control desktop body line length (about 60-75 characters); long URLs and IDs wrap cleanly without breaking containers
+- [ ] Avoid nested scrolling that interferes with main scrolling; sticky or fixed bars do not obscure content or focus below
+- [ ] Wrap tags, badges, and filter chips first when space is tight; make overflow summaries interactively expandable
+- [ ] Keep overlay and modal `z-index` layering clear, with backdrop scrims strong enough to keep foreground content readable
 
-## 文字与颜色
-- [ ] 所有颜色、字号、圆角、阴影严格使用项目真实 token，不硬编码随机色值
-- [ ] 用字号、字重与间距建立信息层级，不额外堆砌标语或辅助说明文字
-- [ ] 数据列、价格、计数与计时器使用等宽数字（`tabular-nums`）避免跳动
-- [ ] 列表与表格优先折行而非直接截断，必须省略时提供完整内容查看方式
-- [ ] 同一层级图标统一使用内联 SVG 与一致的线宽、尺寸规范，不用 emoji
+## Typography and Color
+- [ ] Use the project's real tokens strictly for all colors, font sizes, border radii, and shadows; do not hardcode random colors
+- [ ] Establish hierarchy with font size, weight, and spacing; do not add extra taglines or helper copy
+- [ ] Use tabular figures (`tabular-nums`) for data columns, prices, counts, and timers to avoid layout jitter
+- [ ] Wrap list and table text before truncating; when ellipsis is required, provide a way to view the full content
+- [ ] Use inline SVGs with consistent stroke width and sizing across the same hierarchy; do not use emojis
 
-## 动效
-- [ ] 展开收起、切换、浮层出现有平滑过渡，时长区分进场与退场（退场快于进场）
-- [ ] 仅对 `transform` 与 `opacity` 做动画，避免触发布局重排或跳动
-- [ ] 动画可被打断且不阻塞用户操作，状态以最终目标为准而非依赖动画结束事件
-- [ ] 尊重 `prefers-reduced-motion` / 应用内减少动效设置，开启时关闭或直接到终点
+## Motion
+- [ ] Use smooth transitions for expand/collapse, toggles, and overlays, with exit durations shorter than enter durations
+- [ ] Animate only `transform` and `opacity` to avoid layout reflows or jitter
+- [ ] Make animations interruptible without blocking user input; derive state from the target state rather than animation-end events
+- [ ] Respect `prefers-reduced-motion` and the in-app reduce-motion setting; disable motion or jump to the end state when enabled
 
-## 表单
-- [ ] 每个输入框有可见 `<label>`（不单靠 placeholder），必填项有明确标记
-- [ ] 失焦校验而非每次击键即报错；错误提示紧贴对应字段并用 `aria-describedby` 关联
-- [ ] 多项校验失败时顶部显示可聚焦的错误汇总，同时保留字段旁内联错误
-- [ ] 只读态与禁用态在视觉和语义上明确区分，密码框提供显示/隐藏切换
+## Forms
+- [ ] Every input has a visible `<label>` (do not rely on placeholder alone), and required fields are clearly marked
+- [ ] Validate on blur rather than on every keystroke; place error messages next to the field and link via `aria-describedby`
+- [ ] Show a focusable error summary at the top when multiple validations fail, while keeping inline errors next to fields
+- [ ] Distinguish read-only and disabled states visually and semantically; provide a show/hide toggle for password fields
 
-## 导航
-- [ ] 导航位置全页面保持一致，当前所在位置有明显高亮指示
-- [ ] 导航项同时包含图标与文字标签；操作过多时收入「更多」溢出菜单
-- [ ] 危险导航项（退出、删除等）与常规导航在视觉和位置上分离
-- [ ] 页面后退保留滚动与筛选状态；三层以上网页层级提供面包屑指引
+## Navigation
+- [ ] Keep navigation placement consistent across pages, with clear active-state highlighting for the current location
+- [ ] Include both icons and text labels on navigation items; collapse excess actions into a "More" overflow menu
+- [ ] Separate destructive navigation items (sign out, delete, etc.) visually and spatially from regular navigation
+- [ ] Preserve scroll position and filter state on back navigation; provide breadcrumbs when page depth exceeds three levels

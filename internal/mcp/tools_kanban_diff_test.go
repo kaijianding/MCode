@@ -143,7 +143,7 @@ func TestKanbanTaskDiffEmptyWhenNoChanges(t *testing.T) {
 	// 1. 任务没有 worktree。
 	createDiffTask(t, st, "task-noworktree")
 	text, isError := callThreadTool(t, srv, "thread-ordinary", "kanban_task_diff", map[string]any{"task_id": "task-noworktree"})
-	if isError || text != "该任务没有代码变更" {
+	if isError || text != "No code changes for this task." {
 		t.Fatalf("没有 worktree 时应返回空变更文案: %q error=%v", text, isError)
 	}
 
@@ -151,7 +151,7 @@ func TestKanbanTaskDiffEmptyWhenNoChanges(t *testing.T) {
 	createDiffTask(t, st, "task-clean")
 	initDiffWorktree(t, worktreeDir, "task-clean", "line1\n")
 	text, isError = callThreadTool(t, srv, "thread-ordinary", "kanban_task_diff", map[string]any{"task_id": "task-clean"})
-	if isError || text != "该任务没有代码变更" {
+	if isError || text != "No code changes for this task." {
 		t.Fatalf("worktree 无改动时应返回空变更文案: %q error=%v", text, isError)
 	}
 }
@@ -198,7 +198,7 @@ func TestKanbanTaskDiffTextMarksServiceTruncation(t *testing.T) {
 	if plain := kanbanTaskDiffText("@@ -1 +1 @@\n-a\n+b", false); strings.Contains(plain, kanbanTaskDiffTruncatedMark) {
 		t.Fatalf("未截断时不应追加标记: %q", plain)
 	}
-	if blank := kanbanTaskDiffText("  \n\n", false); blank != "该任务没有代码变更" {
+	if blank := kanbanTaskDiffText("  \n\n", false); blank != "No code changes for this task." {
 		t.Fatalf("空白 diff 应返回空变更文案: %q", blank)
 	}
 }
@@ -240,7 +240,7 @@ func TestKanbanTaskDiffVisibleToRoles(t *testing.T) {
 		"action": "task_diff",
 		"args":   map[string]any{"task_id": "task-plain"},
 	})
-	if isError || text != "该任务没有代码变更" {
+	if isError || text != "No code changes for this task." {
 		t.Fatalf("普通会话经入口调用 task_diff 失败: %q error=%v", text, isError)
 	}
 }

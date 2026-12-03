@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode"
 
 	"mcode/internal/harness"
 	"mcode/internal/testenv"
@@ -502,7 +503,7 @@ func TestReadOnlyBashCommands(t *testing.T) {
 				if got.Action != group.want {
 					t.Fatalf("%q: %+v, want %s", command, got, group.want)
 				}
-				if group.want == Deny && (!strings.Contains(got.Reason, "只读档只能运行只读命令") || !strings.Contains(got.Reason, "不要换写法重试")) {
+				if group.want == Deny && (!strings.Contains(got.Reason, "Read-only mode can only run read-only commands") || !strings.Contains(got.Reason, "do not rephrase and retry")) {
 					t.Errorf("缺少引导: %s", got.Reason)
 				}
 			})
@@ -670,7 +671,7 @@ func TestCheckHardLock(t *testing.T) {
 	if got.Action != Deny {
 		t.Fatalf("HardLocked 时 gh pr merge 应被拒绝，实际 %+v", got)
 	}
-	if !strings.Contains(got.Reason, "危险操作已锁定，需要用户答决策卡后解锁") {
+	if !strings.Contains(got.Reason, "Dangerous operation locked; the user must answer the decision card to unlock it") {
 		t.Fatalf("拒绝理由不匹配: %q", got.Reason)
 	}
 
@@ -1006,4 +1007,32 @@ func TestCredentialBraceAndEscapedDotEnv(t *testing.T) {
 			t.Errorf("Check(%q, %s) = %+v, want Allow/empty sensitive", cmd, harness.ModeReadOnly, got)
 		}
 	}
+}
+
+func TestModelFacingTextIsEnglish(t *testing.T) {
+	assertNoHan := func(label, s string) {
+		t.Helper()
+		if s == "" {
+			t.Fatalf("%s is empty", label)
+		}
+		for _, r := range s {
+			if unicode.Is(unicode.Han, r) {
+				t.Fatalf("%s contains Han character %q: %q", label, r, s)
+			}
+		}
+	}
+	for _, lock := range defaultHardLocks {
+		assertNoHan("lock:"+lock.ID, lock.Reason)
+	}
+	mergeArgs, _ := json.Marshal(map[string]string{"command": "gh pr merge 1"})
+	assertNoHan("hardlock", Check(Input{Mode: harness.ModeFullAccess, ToolName: "bash", Args: mergeArgs, HardLocked: true}).Reason)
+
+	pushArgs, _ := json.Marshal(map[string]string{"command": "git push"})
+	assertNoHan("readonly-sandboxed", Check(Input{Mode: harness.ModeReadOnly, Sandboxed: true, ToolName: "bash", Args: pushArgs}).Reason)
+
+	rmArgs, _ := json.Marshal(map[string]string{"command": "rm -rf x"})
+	assertNoHan("readonly-bash", Check(Input{Mode: harness.ModeReadOnly, ToolName: "bash", Args: rmArgs}).Reason)
+
+	assertNoHan("readonly-tool", Check(Input{Mode: harness.ModeReadOnly, ToolName: "write"}).Reason)
+	assertNoHan("lead-plans-only", LeadPlansOnlyDenial("write", nil))
 }

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"mcode/internal/config"
 	"mcode/internal/harness"
 	"mcode/internal/locale"
 	"mcode/internal/remote/wire"
@@ -34,9 +35,9 @@ func conciseRepliesPrompt(en bool) string {
 }
 
 // ReplyLanguageReminder 放在每轮消息末尾，离模型最近，防止长会话漂移成英文。
-const ReplyLanguageReminder = "[回复语言] 写给用户的全部文字都用简体中文，包括调用工具前的说明句和最终汇报；代码、命令、标识符、路径和日志保持原文。"
+const ReplyLanguageReminder = config.ReplyLanguageReminderZh
 
-const replyLanguageReminderEn = "[Reply language] Write all text for the user in English, including notes before tool calls and the final report. Keep code, commands, identifiers, paths and logs as they are."
+const replyLanguageReminderEn = config.ReplyLanguageReminderEn
 
 // ReplyLanguagePrompt 返回对应语言的回复提醒。
 // 追加在每轮末尾：离模型最近，防止长会话被英文策略和工具输出带偏。

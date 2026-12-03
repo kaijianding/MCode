@@ -39,9 +39,9 @@ func frontdeskHandoffSection(dataDir, threadID string) string {
 			return ""
 		}
 	}
-	return fmt.Sprintf(`## 可以交给总管
-需要跨会话长期跟进、要设成定时任务、或要同时派给多个子代理的事，建议用户按 %s 或在命令面板里选「打开%s」，在主会话里交给「%s」。
-移交时把已知现象、相关文件和验收要求说清楚。`, frontdeskHandoffShortcut(runtime.GOOS), cfg.Orchestration.Steward.Label(), cfg.Orchestration.Steward.Label())
+	return fmt.Sprintf(`## Handing Off to the Steward
+For work that needs long-term follow-up across sessions, a scheduled automation, or multiple bees in parallel, suggest the user press %s or choose "Open %s" in the command palette to hand it off in the main session to "%s".
+Include known symptoms, relevant files, and acceptance requirements when handing off.`, frontdeskHandoffShortcut(runtime.GOOS), cfg.Orchestration.Steward.Label(), cfg.Orchestration.Steward.Label())
 }
 
 func frontdeskHandoffShortcut(goos string) string {

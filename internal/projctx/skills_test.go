@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode"
 
 	"mcode/internal/testenv"
 )
@@ -142,13 +143,13 @@ func TestBuildSkillsGuidance_GlobalAndProjectOverride(t *testing.T) {
 	writeSkill(t, projectDir, "delta", "---\nname: delta\ndescription: 项目 delta\n---\n正文")
 
 	guidance := BuildSkillsGuidance(project, home)
-	if !strings.HasPrefix(guidance, "[mcode 已启用技能]") {
+	if !strings.HasPrefix(guidance, "[mcode enabled skills]") {
 		t.Fatalf("guidance should start with the header, got %q", guidance)
 	}
 	for _, want := range []string{
-		"- alpha（项目）: 项目 alpha (path: " + filepath.Join(projectDir, "alpha", "SKILL.md") + ")",
-		"- delta（项目）: 项目 delta (path: " + filepath.Join(projectDir, "delta", "SKILL.md") + ")",
-		"- beta（全局）: 全局 beta (path: " + filepath.Join(globalDir, "beta", "SKILL.md") + ")",
+		"- alpha (project): 项目 alpha (path: " + filepath.Join(projectDir, "alpha", "SKILL.md") + ")",
+		"- delta (project): 项目 delta (path: " + filepath.Join(projectDir, "delta", "SKILL.md") + ")",
+		"- beta (global): 全局 beta (path: " + filepath.Join(globalDir, "beta", "SKILL.md") + ")",
 	} {
 		if !strings.Contains(guidance, want) {
 			t.Fatalf("guidance missing %q:\n%s", want, guidance)
@@ -158,7 +159,7 @@ func TestBuildSkillsGuidance_GlobalAndProjectOverride(t *testing.T) {
 		t.Fatalf("project skill should override the global one:\n%s", guidance)
 	}
 	// 项目级技能排在全局之前。
-	if strings.Index(guidance, "（项目）") > strings.Index(guidance, "（全局）") {
+	if strings.Index(guidance, "(project)") > strings.Index(guidance, "(global)") {
 		t.Fatalf("project skills should come before global ones:\n%s", guidance)
 	}
 }
@@ -190,7 +191,7 @@ func TestBuildSkillsGuidanceExcluding_DropsProjectSkillWithoutGlobalFallback(t *
 	if strings.Contains(guidance, "alpha") {
 		t.Fatalf("被剔除的项目级技能不应让同名全局技能顶上来：\n%s", guidance)
 	}
-	if !strings.Contains(guidance, "- beta（全局）: 全局 beta") {
+	if !strings.Contains(guidance, "- beta (global): 全局 beta") {
 		t.Fatalf("未剔除的技能应保留：\n%s", guidance)
 	}
 
@@ -293,5 +294,31 @@ func TestDiscoverSkillsIgnoresSymlinkedSkillFile(t *testing.T) {
 	}
 	if guidance := BuildSkillsGuidance(project, home); strings.Contains(guidance, "PRIVATE KEY") {
 		t.Fatalf("不得把链接目标读进提示词：%s", guidance)
+	}
+}
+
+func TestModelFacingTextIsEnglish(t *testing.T) {
+	home := t.TempDir()
+	project := t.TempDir()
+	testenv.SetHome(t, home)
+
+	writeSkill(t, filepath.Join(home, ".agents", "skills"), "beta", "---\nname: beta\ndescription: Global beta skill\n---\nbody")
+	writeSkill(t, filepath.Join(project, ".agents", "skills"), "alpha", "---\nname: alpha\ndescription: Project alpha skill\n---\nbody")
+
+	for name, out := range map[string]string{
+		"BuildSkillsGuidance":       BuildSkillsGuidance(project, home),
+		"BuildSkillsGuidanceFor":    BuildSkillsGuidanceFor(project, home, []string{"alpha", "beta"}),
+		"BuildSkillsIndexExcluding": BuildSkillsIndexExcluding(project, home, nil),
+		"SkillScopeProject":         string(SkillScopeProject),
+		"SkillScopeGlobal":          string(SkillScopeGlobal),
+	} {
+		if out == "" {
+			t.Fatalf("%s returned empty string", name)
+		}
+		for _, r := range out {
+			if unicode.Is(unicode.Han, r) {
+				t.Fatalf("%s contains Han character %q in:\n%s", name, r, out)
+			}
+		}
 	}
 }

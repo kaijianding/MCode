@@ -39,7 +39,7 @@ type taskTimingEntry struct {
 }
 
 // taskOriginFromMessages 沿消息顺序找目标汇报回合所属任务的原始普通用户请求：
-// 目标回合的用户输入必须是自动子代理汇报（[编排]子代理汇报 / [Hydra]协作者汇报），
+// 目标回合的用户输入必须是自动子代理汇报（[Swarm] Bee report / [编排]子代理汇报 / [Hydra]协作者汇报），
 // 再向前找最近的普通用户请求作为原始起点。中间的回合只能是自动汇报续跑或系统边界；
 // 普通新用户输入、显式分割会话、独立系统唤醒（host_event / steward_wake）与无法归属的
 // 编排通知都切断关联，context_compacted 不切断。原始回合被中断（报告可能暂扣等新输入）、

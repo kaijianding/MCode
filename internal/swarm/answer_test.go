@@ -79,18 +79,18 @@ func TestBuildAutoForwardQuestionMessageAddsWaitedNotice(t *testing.T) {
 		AllowsOther:    true,
 	}}
 	msg := BuildAutoForwardQuestionMessage("Ives", "bee-1", "req-1", 3*time.Minute, qs)
-	if !strings.HasPrefix(msg, NoticePrefix+"子代理提问：") {
+	if !strings.HasPrefix(msg, NoticePrefix+"Bee question:") {
 		t.Fatalf("unexpected prefix: %s", msg)
 	}
-	if !strings.Contains(msg, "用户 3 分钟内未回答，已自动转交给你") {
+	if !strings.Contains(msg, "The user did not answer within 3 min, so the question was forwarded to you automatically") {
 		t.Fatalf("message missing auto-forward notice: %s", msg)
 	}
 	// 说明句在首行之后、正文之前。
-	if firstLine := strings.Index(msg, "子线程：bee-1"); firstLine < 0 ||
-		strings.Index(msg, "已自动转交给你") > firstLine {
+	if firstLine := strings.Index(msg, "Bee thread: bee-1"); firstLine < 0 ||
+		strings.Index(msg, "forwarded to you automatically") > firstLine {
 		t.Fatalf("notice must sit before the body: %s", msg)
 	}
-	for _, want := range []string{"bee-1", "req-1", "q1", "范围", "后端", "可以自填其他答案", "```swarm-answer"} {
+	for _, want := range []string{"bee-1", "req-1", "q1", "范围", "后端", "free-form answer allowed", "```swarm-answer"} {
 		if !strings.Contains(msg, want) {
 			t.Fatalf("message missing %q: %s", want, msg)
 		}
@@ -101,7 +101,7 @@ func TestBuildAutoForwardQuestionMessageAddsWaitedNotice(t *testing.T) {
 
 	// 不足一分钟时按秒显示。
 	short := BuildAutoForwardQuestionMessage("", "bee-1", "req-1", 45*time.Second, qs)
-	if !strings.Contains(short, "用户 45 秒内未回答") || !strings.Contains(short, "子线程「bee-1」") {
+	if !strings.Contains(short, "did not answer within 45 s") || !strings.Contains(short, `bee thread "bee-1"`) {
 		t.Fatalf("unexpected short-wait message: %s", short)
 	}
 
@@ -121,10 +121,10 @@ func TestBuildForwardQuestionMessageCarriesIDs(t *testing.T) {
 		AllowsMultiple: true,
 		AllowsOther:    false,
 	}})
-	if !strings.HasPrefix(msg, NoticePrefix+"子代理提问：") {
+	if !strings.HasPrefix(msg, NoticePrefix+"Bee question:") {
 		t.Fatalf("unexpected prefix: %s", msg)
 	}
-	for _, want := range []string{"Ives", "bee-1", "req-1", "q1", "范围", "要改哪个模块？", "后端", "可以多选", "不能自填其他答案", "```swarm-answer"} {
+	for _, want := range []string{"Ives", "bee-1", "req-1", "q1", "范围", "要改哪个模块？", "后端", "multiple choices allowed", "no free-form answer", "```swarm-answer"} {
 		if !strings.Contains(msg, want) {
 			t.Fatalf("message missing %q: %s", want, msg)
 		}

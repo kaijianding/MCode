@@ -321,7 +321,7 @@ func Run(ctx context.Context, opts Options, onOutput func(chunk string)) (Result
 		if closeErr := output.file.Close(); output.err == nil {
 			output.err = closeErr
 		}
-		result.Output = fmt.Sprintf("输出已截断，完整输出：%s\n%s", result.FullOutputPath, output.tail)
+		result.Output = fmt.Sprintf("Output truncated; full output: %s\n%s", result.FullOutputPath, output.tail)
 	} else {
 		result.Output = string(output.tail)
 	}

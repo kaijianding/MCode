@@ -259,7 +259,7 @@ func TestSendDesignBeeMessage(t *testing.T) {
 	driver.mu.Lock()
 	followUps := append([]fakeFollowUp(nil), driver.followUps...)
 	driver.mu.Unlock()
-	if len(followUps) != 1 || followUps[0].threadID != designBee.ThreadID || followUps[0].text != "主会话转达用户的回复：\n选 B，调大圆角" {
+	if len(followUps) != 1 || followUps[0].threadID != designBee.ThreadID || followUps[0].text != "The main session relays the user's reply:\n选 B，调大圆角" {
 		t.Fatalf("转发给设计 bee 的文本异常: %+v", followUps)
 	}
 	got = beeByThread(t, mgr, leadID, designBee.ThreadID)

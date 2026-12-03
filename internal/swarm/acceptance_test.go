@@ -112,7 +112,7 @@ func TestManagerAcceptanceModes(t *testing.T) {
 						t.Fatalf("main copy changed: %v", err)
 					}
 					if mode == "off" {
-						if h.Status != StatusFailed || h.PendingMerge || !strings.Contains(BuildReport([]Bee{h}), "验收命令失败："+command+"（退出码 1）") || !strings.Contains(BuildReport([]Bee{h}), "acceptance failed") {
+						if h.Status != StatusFailed || h.PendingMerge || !strings.Contains(BuildReport([]Bee{h}), "Acceptance failed: "+command+" (exit code 1)") || !strings.Contains(BuildReport([]Bee{h}), "acceptance failed") {
 							t.Fatalf("failed result: %+v", h)
 						}
 						if _, err := os.Stat(h.WorktreePath); err != nil {
@@ -125,12 +125,12 @@ func TestManagerAcceptanceModes(t *testing.T) {
 						if got := m.State("lead-acceptance").Bees; len(got) != 1 || got[0].ThreadID != bee.ThreadID {
 							t.Fatalf("unexpected retry: %+v", got)
 						}
-					} else if !strings.HasPrefix(h.ReviewReason, "验收命令失败：") || !strings.Contains(h.ReviewReason, "退出码 1") || !strings.Contains(h.ReviewReason, "acceptance failed") {
+					} else if !strings.HasPrefix(h.ReviewReason, "Acceptance failed: ") || !strings.Contains(h.ReviewReason, "exit code 1") || !strings.Contains(h.ReviewReason, "acceptance failed") {
 						t.Fatalf("reason=%q", h.ReviewReason)
 					}
 					return
 				}
-				if !containsReviewConcern(h.ReviewConcerns, "验收命令通过：1 条") {
+				if !containsReviewConcern(h.ReviewConcerns, acceptancePassedConcern(1)) {
 					t.Fatalf("missing concern: %v", h.ReviewConcerns)
 				}
 				if mode == "human" {
@@ -154,7 +154,7 @@ func TestRunAcceptanceStopsAndSkips(t *testing.T) {
 	dir := t.TempDir()
 	h := Bee{WorktreePath: dir, ChangedFiles: []string{"a.go"}, Acceptance: []string{"printf before; exit 7", "touch should-not-run"}}
 	passed, detail := m.runAcceptance(context.Background(), "lead", h)
-	if passed || !strings.Contains(detail, "退出码 7") || !strings.Contains(detail, "before") {
+	if passed || !strings.Contains(detail, "exit code 7") || !strings.Contains(detail, "before") {
 		t.Fatalf("passed=%v detail=%q", passed, detail)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "should-not-run")); !os.IsNotExist(err) {
@@ -259,7 +259,7 @@ func TestRunAcceptanceReportsProgress(t *testing.T) {
 			select {
 			case got := <-done:
 				finished = true
-				if got.passed != (outcome == "通过") || (outcome == "超时" && !strings.Contains(got.detail, "超时")) {
+				if got.passed != (outcome == "通过") || (outcome == "超时" && !strings.Contains(got.detail, "timed out")) {
 					t.Fatalf("验收结果不符: %+v", got)
 				}
 			case <-time.After(5 * time.Second):
@@ -311,7 +311,7 @@ func TestRunAcceptanceTimeoutAndCancel(t *testing.T) {
 		return reviewcheck.ProjectConfig{TimeoutSeconds: 1}, nil
 	}})
 	h := Bee{WorktreePath: t.TempDir(), ChangedFiles: []string{"a.go"}, Acceptance: []string{"sleep 10", "touch should-not-run"}}
-	if passed, detail := m.runAcceptance(context.Background(), "lead", h); passed || !strings.Contains(detail, "超时") {
+	if passed, detail := m.runAcceptance(context.Background(), "lead", h); passed || !strings.Contains(detail, "timed out") {
 		t.Fatalf("timeout: %v %q", passed, detail)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -377,7 +377,7 @@ func TestAcceptanceContinuesToL2(t *testing.T) {
 	writeBeeFile(t, bees[0], "internal/feature.go", "package feature\n")
 	completeBee(t, m, bees[0], "完成")
 	h := waitFunnel(t, m, "lead-l2-acceptance", bees[0].ThreadID, isApproved)
-	if h.ReviewLayer != "l2" || !containsReviewConcern(h.ReviewConcerns, "验收命令通过：1 条") {
+	if h.ReviewLayer != "l2" || !containsReviewConcern(h.ReviewConcerns, acceptancePassedConcern(1)) {
 		t.Fatalf("L2丢失验收结果：%+v", h)
 	}
 }
@@ -554,10 +554,10 @@ func TestAcceptanceOffReportsAfterSettlement(t *testing.T) {
 				t.Fatalf("missing sibling in batch report: %v", reports)
 			}
 			if result == "true" {
-				if !strings.Contains(reports[0], "合并结果：已合入") {
+				if !strings.Contains(reports[0], "Merge: merged") {
 					t.Fatalf("missing merge result: %s", reports[0])
 				}
-			} else if !strings.Contains(reports[0], "合并结果：失败") || !strings.Contains(reports[0], "验收命令失败："+command+"（退出码 1）") || !strings.Contains(reports[0], "acceptance result") {
+			} else if !strings.Contains(reports[0], "Merge: failed") || !strings.Contains(reports[0], "Acceptance failed: "+command+" (exit code 1)") || !strings.Contains(reports[0], "acceptance result") {
 				t.Fatalf("missing acceptance failure: %s", reports[0])
 			}
 		})
@@ -826,9 +826,9 @@ func TestAcceptanceLintRejectsEntryBeforeStart(t *testing.T) {
 	if len(bees) != 1 || bees[0].Name != RosterName(0) || bees[0].Task != "好任务" {
 		t.Fatalf("正常条目应拿到首个名字 %s 并启动，实际 bees=%+v", RosterName(0), bees)
 	}
-	if len(notices) == 0 || !strings.Contains(notices[0], "条目「坏任务」未启动") ||
+	if len(notices) == 0 || !strings.Contains(notices[0], "Entry \"坏任务\" was not started") ||
 		!strings.Contains(notices[0], badCmd) || !strings.Contains(notices[0], acceptanceErrGoTestRun) ||
-		!strings.Contains(notices[0], "改正后重新派发") {
+		!strings.Contains(notices[0], "Fix it and dispatch again.") {
 		t.Fatalf("拒绝提示格式不符: %v", notices)
 	}
 	if state := m.State("lintbatch"); len(state.Bees) != 1 {
@@ -851,7 +851,7 @@ func TestAcceptanceLintRejectsEntryBeforeStart(t *testing.T) {
 	if bee.ThreadID != "" || bee.WorktreePath != "" {
 		t.Fatalf("被拒条目不应启动或建副本: %+v", bee)
 	}
-	if len(singleNotices) != 1 || !strings.Contains(singleNotices[0], "未启动") || !strings.Contains(singleNotices[0], acceptanceErrGrepQuiet) {
+	if len(singleNotices) != 1 || !strings.Contains(singleNotices[0], "was not started") || !strings.Contains(singleNotices[0], acceptanceErrGrepQuiet) {
 		t.Fatalf("singleNotices=%v", singleNotices)
 	}
 	if state := m.State("lintsingle"); len(state.Bees) != 0 {
@@ -887,7 +887,7 @@ func TestAcceptanceNoTestsRunFails(t *testing.T) {
 		ChangedFiles: []string{"a.go"},
 		Acceptance:   []string{noTestsCmd},
 	})
-	if passed || !strings.Contains(detail, "没有执行任何测试") || !strings.Contains(detail, "[no tests to run]") {
+	if passed || !strings.Contains(detail, "ran no tests") || !strings.Contains(detail, "[no tests to run]") {
 		t.Fatalf("只有 [no tests to run] 时应判失败并附输出: passed=%v detail=%q", passed, detail)
 	}
 
@@ -897,7 +897,7 @@ func TestAcceptanceNoTestsRunFails(t *testing.T) {
 		ChangedFiles: []string{"a.go"},
 		Acceptance:   []string{noFilesCmd},
 	})
-	if passed || !strings.Contains(detail, "没有执行任何测试") {
+	if passed || !strings.Contains(detail, "ran no tests") {
 		t.Fatalf("只有 [no test files] 时应判失败: passed=%v detail=%q", passed, detail)
 	}
 
@@ -921,12 +921,12 @@ func TestAcceptancePassedMarkerHiddenFromReport(t *testing.T) {
 		Merged:         true,
 		ReviewState:    ReviewApproved,
 		ReviewLayer:    "l2",
-		ReviewConcerns: []string{"验收命令通过：2 条", "internal/a.go:12 缺少错误处理"},
+		ReviewConcerns: []string{acceptancePassedConcern(2), "验收命令通过：3 条", "internal/a.go:12 缺少错误处理"},
 	}})
-	if strings.Contains(report, "验收命令通过") {
+	if strings.Contains(report, "验收命令通过") || strings.Contains(report, "Acceptance passed") {
 		t.Fatalf("BuildReport 不应把验收通过闸门标记输出为疑点:\n%s", report)
 	}
-	if !strings.Contains(report, "审查疑点：internal/a.go:12 缺少错误处理") {
+	if !strings.Contains(report, "Review concern: internal/a.go:12 缺少错误处理") {
 		t.Fatalf("BuildReport 应保留普通审查疑点:\n%s", report)
 	}
 }
@@ -979,7 +979,7 @@ func TestAcceptanceFailureReturnsToSameBee(t *testing.T) {
 			if len(followUps) != 1 || followUps[0].threadID != bee.ThreadID {
 				t.Fatalf("期望向原 bee 发送 1 次 followUp，实际 %+v", followUps)
 			}
-			if !strings.Contains(followUps[0].text, "missing fixed.txt") || !strings.Contains(followUps[0].text, "验收存疑：") {
+			if !strings.Contains(followUps[0].text, "missing fixed.txt") || !strings.Contains(followUps[0].text, "Acceptance disputed:") {
 				t.Fatalf("followUp 文本缺少失败输出或存疑提示: %q", followUps[0].text)
 			}
 			if h.PendingMerge || h.ReviewState != ReviewNone || h.Summary != "" || h.FinishedAt != nil {
@@ -1079,7 +1079,7 @@ func TestAcceptanceFailureAfterReturnReportsFailure(t *testing.T) {
 				if _, err := os.Stat(h.ArchivedPatchPath); err != nil {
 					t.Fatalf("off 档第二次失败应保存补丁: %v", err)
 				}
-			} else if !strings.HasPrefix(h.ReviewReason, "验收命令失败：") || !strings.Contains(h.ReviewReason, "still failing") {
+			} else if !strings.HasPrefix(h.ReviewReason, "Acceptance failed: ") || !strings.Contains(h.ReviewReason, "still failing") {
 				t.Fatalf("ai 档拒绝原因不符: %q", h.ReviewReason)
 			}
 		})
@@ -1127,7 +1127,7 @@ func TestAcceptanceDisputeSkipsRerun(t *testing.T) {
 				return b.Status == StatusRunning && b.AcceptanceReturns == 1
 			})
 
-			completeBee(t, m, bee, "\n验收存疑：验收命令检查了无关模块\n\n保持现有代码。")
+			completeBee(t, m, bee, "\nAcceptance disputed: 验收命令检查了无关模块\n\n保持现有代码。")
 			h := waitFunnel(t, m, leadID, bee.ThreadID, func(b Bee) bool {
 				if mode == "off" {
 					return b.Status == StatusFailed && b.Reported
@@ -1142,13 +1142,13 @@ func TestAcceptanceDisputeSkipsRerun(t *testing.T) {
 			if h.Merged || len(reports) != 1 {
 				t.Fatalf("存疑状态或汇报次数不符: h=%+v reports=%v", h, reports)
 			}
-			if !strings.Contains(reports[0], "验收存疑：验收命令检查了无关模块") {
+			if !strings.Contains(reports[0], "Acceptance disputed: 验收命令检查了无关模块") {
 				t.Fatalf("汇报缺少存疑理由:\n%s", reports[0])
 			}
-			if !strings.Contains(reports[0], "- 提示：bee 认为验收命令有误，先核对验收命令；工作副本已保留") {
+			if !strings.Contains(reports[0], "- Hint: the bee believes the acceptance command is wrong; check the command first; the worktree is kept") {
 				t.Fatalf("汇报缺少存疑提示行:\n%s", reports[0])
 			}
-			if strings.Contains(reports[0], "补丁处理指引") {
+			if strings.Contains(reports[0], "Patch guidance") {
 				t.Fatalf("存疑汇报不应输出补丁处理指引:\n%s", reports[0])
 			}
 			if _, err := os.Stat(h.WorktreePath); err != nil {
@@ -1168,6 +1168,8 @@ func TestAcceptanceReturnGuardsAndDisputeParsing(t *testing.T) {
 		{"验收存疑：命令路径错误", "命令路径错误", true},
 		{"\n  \n验收存疑: bad test\n其余说明", "bad test", true},
 		{"验收存疑   缺少理由吗\n第二行", "缺少理由吗", true},
+		{"Acceptance disputed: wrong path\nmore", "wrong path", true},
+		{"Acceptance disputed:", "", false},
 		{"验收存疑：", "", false},
 		{"正常汇报\n验收存疑：第二行不算", "", false},
 	} {
@@ -1185,7 +1187,7 @@ func TestAcceptanceReturnGuardsAndDisputeParsing(t *testing.T) {
 	if m.returnAcceptanceFailure(context.Background(), "lead", Bee{ThreadID: "bee-1", ReadOnly: true}, "", "fail") {
 		t.Fatal("只读 bee 不应发回")
 	}
-	if m.returnAcceptanceFailure(context.Background(), "lead", Bee{ThreadID: "bee-1", Summary: "验收存疑：有误"}, "", "fail") {
+	if m.returnAcceptanceFailure(context.Background(), "lead", Bee{ThreadID: "bee-1", Summary: "Acceptance disputed: 有误"}, "", "fail") {
 		t.Fatal("存疑 bee 不应发回")
 	}
 	if m.returnAcceptanceFailure(context.Background(), "lead", h, "", "fail") {
@@ -1237,7 +1239,7 @@ func TestAcceptanceRerunOnKeptCopy(t *testing.T) {
 			if h.Merged || len(reports) != 1 {
 				t.Fatalf("初始失败状态异常: h=%+v reports=%v", h, reports)
 			}
-			wantRerunHint := "- 重跑验收：若是验收命令写错，改正后派一条 reworkOf=Aspen、rerun=true、带新 acceptance 的条目，在保留副本上重跑，不启动新 bee"
+			wantRerunHint := "- Rerun acceptance: if the acceptance command was wrong, fix it and send an entry with reworkOf=Aspen, rerun=true and the new acceptance; it reruns on the kept copy without starting a new bee"
 			if !strings.Contains(reports[0], wantRerunHint) {
 				t.Fatalf("初始失败汇报缺少重跑验收提示:\n%s", reports[0])
 			}
@@ -1280,7 +1282,7 @@ func TestAcceptanceRerunOnKeptCopy(t *testing.T) {
 			if err != nil {
 				t.Fatalf("重跑验收派发失败: %v", err)
 			}
-			wantMsg := "已在 Aspen 保留的副本上重跑验收（1 条），结果稍后汇报"
+			wantMsg := "Acceptance (1 commands) is rerunning on the copy kept for Aspen; the result will be reported later"
 			if len(notices) != 1 || notices[0] != wantMsg {
 				t.Fatalf("重跑返回提示异常: %v", notices)
 			}
@@ -1311,7 +1313,7 @@ func TestAcceptanceRerunOnKeptCopy(t *testing.T) {
 			if len(reports) != 2 {
 				t.Fatalf("重跑通过后应重新汇报，实际汇报 %d 次: %v", len(reports), reports)
 			}
-			if strings.Contains(reports[1], "- 重跑验收：") {
+			if strings.Contains(reports[1], "- Rerun acceptance:") {
 				t.Fatalf("重跑通过后的汇报不应再输出重跑验收提示:\n%s", reports[1])
 			}
 		})
@@ -1383,42 +1385,42 @@ func TestAcceptanceRerunRejected(t *testing.T) {
 		{
 			name: "missing target",
 			d:    Delegation{Prompt: "重跑", ReworkOf: "NoSuchBee", Rerun: true, Acceptance: []string{"true"}},
-			want: "未找到子代理",
+			want: "not found",
 		},
 		{
 			name: "reclaimed copy",
 			d:    Delegation{Prompt: "重跑", ReworkOf: "Aspen", Rerun: true, Acceptance: []string{"true"}},
-			want: "副本已回收",
+			want: "already reclaimed",
 		},
 		{
 			name: "not acceptance failure",
 			d:    Delegation{Prompt: "重跑", ReworkOf: "Birch", Rerun: true, Acceptance: []string{"true"}},
-			want: "不是因验收失败结束",
+			want: "did not end because of an acceptance failure",
 		},
 		{
 			name: "running target",
 			d:    Delegation{Prompt: "重跑", ReworkOf: "Cedar", Rerun: true, Acceptance: []string{"true"}},
-			want: "仍在运行或等待审查",
+			want: "still running or waiting for review",
 		},
 		{
 			name: "readonly target",
 			d:    Delegation{Prompt: "重跑", ReworkOf: "Dune", Rerun: true, Acceptance: []string{"true"}},
-			want: "只读子代理",
+			want: "read-only bee",
 		},
 		{
 			name: "grep -q rejected",
 			d:    Delegation{Prompt: "重跑", ReworkOf: "Aspen", Rerun: true, Acceptance: []string{"grep -q foo bar.txt"}},
-			want: "不要用 grep -q",
+			want: "do not use grep -q",
 		},
 		{
 			name: "empty acceptance",
 			d:    Delegation{Prompt: "重跑", ReworkOf: "Aspen", Rerun: true},
-			want: "未提供新的 acceptance",
+			want: "no new acceptance commands",
 		},
 		{
 			name: "empty reworkOf",
 			d:    Delegation{Prompt: "重跑", Rerun: true, Acceptance: []string{"true"}},
-			want: "未指定 reworkOf",
+			want: "reworkOf (target bee name or thread ID) is not set",
 		},
 	}
 
@@ -1513,8 +1515,8 @@ func TestAcceptanceRerunWithoutChangesRejected(t *testing.T) {
 					ReplyText: "```swarm\n" + `[{"prompt":"重跑验收","reworkOf":"Aspen","rerun":true,"acceptance":["true"]}]` + "\n```",
 				})
 			}
-			if err == nil || !strings.Contains(err.Error(), "没有可合并的改动") {
-				t.Fatalf("期望返回含 %q 的错误，实际: %v", "没有可合并的改动", err)
+			if err == nil || !strings.Contains(err.Error(), "has no mergeable changes") {
+				t.Fatalf("期望返回含 %q 的错误，实际: %v", "has no mergeable changes", err)
 			}
 
 			var after Bee

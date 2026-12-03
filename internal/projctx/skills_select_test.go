@@ -32,8 +32,8 @@ func TestBuildSkillsGuidanceFor_FollowsNamesOrder(t *testing.T) {
 	if guidance == "" {
 		t.Fatal("应选中两个技能")
 	}
-	betaAt := strings.Index(guidance, "- beta（全局）: 全局 beta")
-	deltaAt := strings.Index(guidance, "- delta（项目）: 项目 delta")
+	betaAt := strings.Index(guidance, "- beta (global): 全局 beta")
+	deltaAt := strings.Index(guidance, "- delta (project): 项目 delta")
 	if betaAt < 0 || deltaAt < 0 {
 		t.Fatalf("缺少选中的技能：\n%s", guidance)
 	}
@@ -50,7 +50,7 @@ func TestBuildSkillsGuidanceFor_CaseInsensitive(t *testing.T) {
 	project, home := fixtureBuildSkillsSelect(t)
 
 	guidance := BuildSkillsGuidanceFor(project, home, []string{"ALPHA"})
-	if !strings.Contains(guidance, "- alpha（项目）: 项目 alpha") {
+	if !strings.Contains(guidance, "- alpha (project): 项目 alpha") {
 		t.Fatalf("大小写不敏感匹配失败：\n%s", guidance)
 	}
 	if strings.Contains(guidance, "全局 alpha") {
@@ -66,7 +66,7 @@ func TestBuildSkillsGuidanceFor_UnknownNamesIgnored(t *testing.T) {
 	if strings.Contains(guidance, "nope") || strings.Contains(guidance, "also-missing") {
 		t.Fatalf("未知名字不应出现在输出中：\n%s", guidance)
 	}
-	if !strings.Contains(guidance, "- delta（项目）: 项目 delta") {
+	if !strings.Contains(guidance, "- delta (project): 项目 delta") {
 		t.Fatalf("已知名字应保留：\n%s", guidance)
 	}
 	if strings.Contains(guidance, "beta") {
@@ -91,7 +91,7 @@ func TestBuildSkillsGuidanceFor_DeduplicatesNames(t *testing.T) {
 	project, home := fixtureBuildSkillsSelect(t)
 
 	guidance := BuildSkillsGuidanceFor(project, home, []string{"delta", "DELTA", "delta"})
-	if got := strings.Count(guidance, "- delta（项目）: 项目 delta"); got != 1 {
+	if got := strings.Count(guidance, "- delta (project): 项目 delta"); got != 1 {
 		t.Fatalf("重复名字只应出现一次，实际 %d 次：\n%s", got, guidance)
 	}
 }
@@ -113,20 +113,20 @@ func TestBuildSkillsGuidanceFor_MatchesRequiredBlockFormat(t *testing.T) {
 	if len(lines) != 2+len(names) {
 		t.Fatalf("必读块应为标题加第二行加 %d 个技能行，实际 %d 行：\n%s", len(names), len(lines), guidance)
 	}
-	if lines[0] != "[mcode 任务必读技能]" {
+	if lines[0] != "[mcode required skills]" {
 		t.Fatalf("标题行不符：%q\n%s", lines[0], guidance)
 	}
-	if lines[1] != "本任务指定使用以下技能，开始前先读取各 path 指向的 SKILL.md：" {
+	if lines[1] != "This task specifies the following skills; read each SKILL.md at path before starting:" {
 		t.Fatalf("第二行不符：%q\n%s", lines[1], guidance)
 	}
-	if strings.Contains(guidance, "[mcode 已启用技能]") {
+	if strings.Contains(guidance, "[mcode enabled skills]") {
 		t.Fatalf("必读块不应使用已启用技能清单的标题：\n%s", guidance)
 	}
 
 	want := []string{
-		"- alpha（项目）: 项目 alpha (path: " + filepath.Join(project, ".agents", "skills", "alpha", "SKILL.md") + ")",
-		"- delta（项目）: 项目 delta (path: " + filepath.Join(project, ".agents", "skills", "delta", "SKILL.md") + ")",
-		"- beta（全局）: 全局 beta (path: " + filepath.Join(home, ".agents", "skills", "beta", "SKILL.md") + ")",
+		"- alpha (project): 项目 alpha (path: " + filepath.Join(project, ".agents", "skills", "alpha", "SKILL.md") + ")",
+		"- delta (project): 项目 delta (path: " + filepath.Join(project, ".agents", "skills", "delta", "SKILL.md") + ")",
+		"- beta (global): 全局 beta (path: " + filepath.Join(home, ".agents", "skills", "beta", "SKILL.md") + ")",
 	}
 	for i, wantLine := range want {
 		if lines[2+i] != wantLine {

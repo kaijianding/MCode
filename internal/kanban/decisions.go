@@ -64,8 +64,10 @@ func (s *Service) AnswerDecision(ctx context.Context, id, answer, by string) (st
 	}
 	answerText, answerDisplay := decisionAnswer(d, answer)
 	trimmedAnswer := strings.TrimSpace(answerText)
-	stop := strings.HasPrefix(trimmedAnswer, "停下") || strings.HasPrefix(trimmedAnswer, "停止") || strings.HasPrefix(trimmedAnswer, "取消")
-	continueWaiting := trimmedAnswer == "继续等"
+	lowerAnswer := strings.ToLower(trimmedAnswer)
+	stop := strings.HasPrefix(trimmedAnswer, "停下") || strings.HasPrefix(trimmedAnswer, "停止") || strings.HasPrefix(trimmedAnswer, "取消") ||
+		strings.HasPrefix(lowerAnswer, "stop") || strings.HasPrefix(lowerAnswer, "cancel")
+	continueWaiting := trimmedAnswer == "继续等" || strings.EqualFold(trimmedAnswer, "keep waiting")
 	ignore := trimmedAnswer == "忽略"
 	cancelled := false
 	var followUpMessenger SessionMessenger
@@ -238,11 +240,11 @@ func (s *Service) canResumeDecisionSession(ctx context.Context, task store.Task)
 }
 
 func decisionResumePrompt(taskID, decisionID, question, answerDisplay string) string {
-	return fmt.Sprintf("任务 ID：`%s`。用户回答了决策 %s：%s → %s。请按这个决定继续完成任务，不要重做已完成的部分；完成后调用 kanban_submit_result 提交结果。",
+	return fmt.Sprintf("Task ID: `%s`. The user answered decision %s: %s -> %s. Continue completing the task according to this decision without redoing completed work, and call kanban_submit_result when done.",
 		taskID, decisionID, question, answerDisplay)
 }
 
 func decisionIgnorePrompt(taskID, decisionID, question string) string {
-	return fmt.Sprintf("任务 ID：`%s`。用户忽略了决策 %s（%s），没有授权该操作。请不做这件事，继续完成其余工作；做不下去就提交 needs_decision 或 failed。",
+	return fmt.Sprintf("Task ID: `%s`. The user ignored decision %s (%s) and did not authorize that action. Skip that action and continue the rest of the work; if you cannot proceed, submit needs_decision or failed.",
 		taskID, decisionID, question)
 }

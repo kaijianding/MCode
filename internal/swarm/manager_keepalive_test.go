@@ -79,7 +79,7 @@ func TestCacheKeepalive(t *testing.T) {
 		}
 		wg.Wait()
 		mgr.Tick(context.Background())
-		if len(*messages) != 1 || !strings.HasPrefix((*messages)[0], NoticePrefix) || !strings.Contains((*messages)[0], "缓存保活") {
+		if len(*messages) != 1 || !strings.HasPrefix((*messages)[0], NoticePrefix) || !strings.Contains((*messages)[0], "Cache keepalive") {
 			t.Fatalf("50 分钟应恰好保活一次: %v", *messages)
 		}
 		if IsReport((*messages)[0]) || !IsNotice((*messages)[0]) {

@@ -84,7 +84,7 @@ func (a *hardLockApprover) hardLockDenial(req harness.ApprovalRequest) (string, 
 	if !hit {
 		return "", false
 	}
-	return "危险操作已锁定，需要用户答决策卡后解锁：" + lock.Reason, true
+	return "Dangerous operation locked; the user must answer the decision card to unlock it: " + lock.Reason, true
 }
 
 // notice 把拒绝理由追加到线程时间线。

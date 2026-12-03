@@ -11,6 +11,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode"
 
 	"mcode/internal/config"
 	"mcode/internal/harness"
@@ -1604,8 +1605,8 @@ func TestApprovals_ReadOnlyHelperThreadAutoDeny(t *testing.T) {
 	if interactResp.Decision != harness.DecisionDeny {
 		t.Errorf("expected Interact DecisionDeny, got %v", interactResp.Decision)
 	}
-	if interactResp.Feedback != "只读档子代理不允许写操作" {
-		t.Errorf("expected Feedback '只读档子代理不允许写操作', got %q", interactResp.Feedback)
+	if interactResp.Feedback != "Read-only tier bees cannot write" {
+		t.Errorf("expected Feedback 'Read-only tier bees cannot write', got %q", interactResp.Feedback)
 	}
 	if requestNotified {
 		t.Errorf("expected no requests.changed notification pushed to UI for auto-denied request")
@@ -1711,7 +1712,7 @@ func TestApprovals_ReadOnlyHelperAllowsSafeReadOnlyCommand(t *testing.T) {
 	if writeCmdResp.Decision != harness.DecisionDeny {
 		t.Errorf("写命令应被拒绝，得到 %v", writeCmdResp.Decision)
 	}
-	if writeCmdResp.Feedback != "只读档子代理不允许写操作" {
+	if writeCmdResp.Feedback != "Read-only tier bees cannot write" {
 		t.Errorf("写命令应带只读档拒绝说明，得到 %q", writeCmdResp.Feedback)
 	}
 
@@ -1837,7 +1838,7 @@ func TestApprovals_ReadOnlyHelperAllowsScopedGoChecks(t *testing.T) {
 		if r.resp.Decision != harness.DecisionDeny {
 			t.Errorf("只读档应拒绝命令 %q，得到 %v", r.cmd, r.resp.Decision)
 		}
-		if r.resp.Feedback != "只读档子代理不允许写操作" {
+		if r.resp.Feedback != "Read-only tier bees cannot write" {
 			t.Errorf("命令 %q 应带只读档拒绝说明，得到 %q", r.cmd, r.resp.Feedback)
 		}
 	}
@@ -2281,13 +2282,13 @@ func TestApprovals_HelperThreadAutoApprovesUnattended(t *testing.T) {
 	if sensitiveResp.Decision != harness.DecisionDeny {
 		t.Errorf("子代理敏感操作应被拒绝，得到 %v", sensitiveResp.Decision)
 	}
-	if !strings.Contains(sensitiveResp.Feedback, "敏感操作") {
+	if !strings.Contains(sensitiveResp.Feedback, "sensitive operation") {
 		t.Errorf("敏感操作拒绝应带说明，得到 %q", sensitiveResp.Feedback)
 	}
 	if questionResp.Decision != harness.DecisionAllow {
 		t.Errorf("子代理提问应直接答复，得到 %v", questionResp.Decision)
 	}
-	wantAnswer := "子代理无人值守，没有人回答提问，请自行判断后继续"
+	wantAnswer := "Unattended subagent: no one is available to answer questions; decide on your own and continue"
 	if answers := questionResp.Answers["q1"]; len(answers) != 1 || answers[0] != wantAnswer {
 		t.Errorf("子代理提问答复应为 %q，得到 %v", wantAnswer, questionResp.Answers)
 	}
@@ -2369,7 +2370,7 @@ func TestApprovals_ChildThreadSensitiveFallback(t *testing.T) {
 	if credResp.Decision != harness.DecisionDeny {
 		t.Errorf("子会话读取凭证应被自动拒绝，得到 %v", credResp.Decision)
 	}
-	if !strings.Contains(credResp.Feedback, "敏感操作") {
+	if !strings.Contains(credResp.Feedback, "sensitive operation") {
 		t.Errorf("凭证拒绝应带敏感说明，得到 %q", credResp.Feedback)
 	}
 	if safeErr != nil {
@@ -2467,7 +2468,7 @@ func TestApprovals_ChildQuestionAutoForwarded(t *testing.T) {
 	if questionErr == nil {
 		t.Fatal("自动转交开启时不应立即返回固定答复")
 	}
-	wantFixed := "子代理无人值守，没有人回答提问，请自行判断后继续"
+	wantFixed := "Unattended subagent: no one is available to answer questions; decide on your own and continue"
 	if answers := questionResp.Answers["q1"]; len(answers) == 1 && answers[0] == wantFixed {
 		t.Fatalf("不应返回固定答复: %v", answers)
 	}
@@ -3365,7 +3366,7 @@ func TestApprovals_ReadOnlyHelperAllowsBuiltinReadOnlyMCP(t *testing.T) {
 	if writeResp.Decision != harness.DecisionDeny {
 		t.Errorf("写 MCP 工具应被拒绝，得到 %v", writeResp.Decision)
 	}
-	if writeResp.Feedback != "只读档子代理不允许写操作" {
+	if writeResp.Feedback != "Read-only tier bees cannot write" {
 		t.Errorf("写 MCP 工具应带只读档拒绝说明，得到 %q", writeResp.Feedback)
 	}
 
@@ -3607,7 +3608,7 @@ func TestInteractiveBeeQuestionNotAutoAnswered(t *testing.T) {
 		leadID            = "00000000-0000-0000-0000-000000000201"
 		interactiveBeeID  = "00000000-0000-0000-0000-000000000202"
 		unattendedBeeID   = "00000000-0000-0000-0000-000000000203"
-		wantFixedResponse = "子代理无人值守，没有人回答提问，请自行判断后继续"
+		wantFixedResponse = "Unattended subagent: no one is available to answer questions; decide on your own and continue"
 	)
 	backend.SetSwarmBeeInteractive(func(threadID string) bool {
 		return threadID == interactiveBeeID
@@ -3850,14 +3851,14 @@ func TestReadOnlyMainThreadAutoDeniesWrites(t *testing.T) {
 		if writeFileErr != nil {
 			t.Fatalf("写文件 Interact 不应返回错误: %v", writeFileErr)
 		}
-		if writeFileResp.Decision != harness.DecisionDeny || !writeFileResp.AutoDenied || writeFileResp.Feedback != "只读模式不允许写操作" {
+		if writeFileResp.Decision != harness.DecisionDeny || !writeFileResp.AutoDenied || writeFileResp.Feedback != "Read-only mode does not allow writes" {
 			t.Errorf("写文件请求应被自动拒绝且带主线程文案，得到 %+v", writeFileResp)
 		}
 
 		if writeCmdErr != nil {
 			t.Fatalf("写命令 Interact 不应返回错误: %v", writeCmdErr)
 		}
-		if writeCmdResp.Decision != harness.DecisionDeny || !writeCmdResp.AutoDenied || writeCmdResp.Feedback != "只读模式不允许写操作" {
+		if writeCmdResp.Decision != harness.DecisionDeny || !writeCmdResp.AutoDenied || writeCmdResp.Feedback != "Read-only mode does not allow writes" {
 			t.Errorf("写命令请求应被自动拒绝且带主线程文案，得到 %+v", writeCmdResp)
 		}
 
@@ -3905,4 +3906,100 @@ func TestReadOnlyMainThreadAutoDeniesWrites(t *testing.T) {
 			t.Fatal("supervised 下主线程写请求应分发给前端")
 		}
 	})
+}
+
+func TestModelFacingTextIsEnglish(t *testing.T) {
+	assertNoHan := func(name, s string) {
+		t.Helper()
+		for _, r := range s {
+			if unicode.Is(unicode.Han, r) {
+				t.Fatalf("%s contains Han character %q in %q", name, r, s)
+			}
+		}
+	}
+
+	bare, ok := rewriteOpenArtifactCommand("/open-artifact")
+	if !ok {
+		t.Fatal("expected /open-artifact to match")
+	}
+	assertNoHan("rewriteOpenArtifactCommand(bare)", bare)
+
+	withArgs, ok := rewriteOpenArtifactCommand("/open-artifact slides deck")
+	if !ok {
+		t.Fatal("expected /open-artifact with args to match")
+	}
+	assertNoHan("rewriteOpenArtifactCommand(withArgs)", withArgs)
+
+	approver, _, _, _ := newHardLockTestApprover(t, true, "")
+	resp, err := approver.Interact(context.Background(), commandRequest("gh pr merge 12"))
+	if err != nil {
+		t.Fatalf("hardLockApprover.Interact: %v", err)
+	}
+	prefix, _, hasSep := strings.Cut(resp.Feedback, ": ")
+	if !hasSep {
+		t.Fatalf("unexpected hardLockApprover feedback format: %q", resp.Feedback)
+	}
+	assertNoHan("hardLockApprover feedback prefix", prefix)
+
+	hub := NewStreamHub(StreamHubOptions{Interval: 5 * time.Millisecond})
+	defer hub.Close()
+	backend := NewMemoryBackend(hub)
+	defer backend.Close()
+	ctx := context.Background()
+
+	runInteract := func(threadID, mode string, isHelper bool, req harness.ApprovalRequest) harness.ApprovalResponse {
+		t.Helper()
+		backend.AddThread(wire.ThreadSummary{ID: threadID, Title: "T", RuntimeMode: mode}, nil)
+		if isHelper {
+			backend.SetThreadRelation(threadID, "00000000-0000-0000-0000-000000000001", true)
+		}
+		var out harness.ApprovalResponse
+		var interactErr error
+		done := make(chan struct{})
+		backend.SetHarness(&mockHarness{runFunc: func(runCtx context.Context, turn harness.Turn, emit func(harness.Event)) error {
+			defer close(done)
+			out, interactErr = turn.Approver.(harness.Interactor).Interact(runCtx, req)
+			return nil
+		}}, "/workspace", harness.PermissionMode(mode))
+		if _, err := backend.SendMessage(ctx, wire.SendMessageParams{ThreadID: threadID, Text: "go", ActionID: newUUID()}); err != nil {
+			t.Fatalf("SendMessage: %v", err)
+		}
+		<-done
+		waitThreadIdle(t, backend, ctx, threadID)
+		if interactErr != nil {
+			t.Fatalf("Interact: %v", interactErr)
+		}
+		return out
+	}
+
+	roMain := runInteract(newUUID(), string(harness.ModeReadOnly), false, harness.ApprovalRequest{
+		ToolName: "write",
+		Kind:     harness.RequestKindFileChange,
+		Summary:  "write /workspace/a.txt",
+	})
+	assertNoHan("readonly main feedback", roMain.Feedback)
+
+	roHelper := runInteract(newUUID(), string(harness.ModeReadOnly), true, harness.ApprovalRequest{
+		ToolName: "write",
+		Kind:     harness.RequestKindFileChange,
+		Summary:  "write /workspace/a.txt",
+	})
+	assertNoHan("readonly helper feedback", roHelper.Feedback)
+
+	sensHelper := runInteract(newUUID(), string(harness.ModeAuto), true, harness.ApprovalRequest{
+		ToolName:  "read_file",
+		Kind:      harness.RequestKindTool,
+		ReadOnly:  true,
+		Sensitive: "credential",
+	})
+	assertNoHan("sensitive helper feedback", sensHelper.Feedback)
+
+	qHelper := runInteract(newUUID(), string(harness.ModeAuto), true, harness.ApprovalRequest{
+		ToolName:  "AskUserQuestion",
+		Kind:      harness.RequestKindQuestion,
+		Questions: []harness.Question{{ID: "q1", Prompt: "which?"}},
+	})
+	for _, ans := range qHelper.Answers["q1"] {
+		assertNoHan("unattended question answer", ans)
+	}
 }

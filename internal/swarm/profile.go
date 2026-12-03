@@ -139,8 +139,8 @@ func ResolveBeeConfig(in ResolveInput) (BeeConfig, []string) {
 		}
 		apply(tier.Provider, tier.Model, tierEffort)
 		cfg.FastMode = tier.FastMode
-		if tier.SystemPrompt != "" {
-			cfg.SystemPrompt = tier.SystemPrompt
+		if _, sys := tier.promptTexts(); sys != "" {
+			cfg.SystemPrompt = sys
 		}
 		cfg.ReadOnly = tier.ReadOnly
 		cfg.SharedWorkspace = tier.SharedWorkspace && !tier.ReadOnly
@@ -160,9 +160,9 @@ func ResolveBeeConfig(in ResolveInput) (BeeConfig, []string) {
 			cfg.SystemPrompt = p.SystemPrompt
 			cfg.Profile = p.Name
 		} else if len(in.Tiers) == 0 {
-			notes = append(notes, fmt.Sprintf("未找到 Profile %q，按默认配置派发", ref))
+			notes = append(notes, fmt.Sprintf("Profile %q not found; dispatched with the default configuration", ref))
 		} else {
-			notes = append(notes, fmt.Sprintf("未找到档位 %q，已按默认档位 %q 派发", ref, in.DefaultTier))
+			notes = append(notes, fmt.Sprintf("Tier %q not found; dispatched with the default tier %q", ref, in.DefaultTier))
 			if defTier, ok := FindTier(in.Tiers, in.DefaultTier); ok {
 				applyTier(defTier)
 			}
@@ -226,10 +226,10 @@ func ResolveBeeConfig(in ResolveInput) (BeeConfig, []string) {
 					cfg.FastMode = p.BeeFastMode
 				}
 			} else {
-				notes = append(notes, fmt.Sprintf("用户本条消息未授权配对 %q，已按档位 %q 派发", d.Pair, cfg.Tier))
+				notes = append(notes, fmt.Sprintf("The user's message did not authorize pair %q; dispatched with tier %q", d.Pair, cfg.Tier))
 			}
 		} else {
-			notes = append(notes, fmt.Sprintf("未找到配对 %q，按默认配置派发", d.Pair))
+			notes = append(notes, fmt.Sprintf("Pair %q not found; dispatched with the default configuration", d.Pair))
 		}
 	}
 
@@ -242,14 +242,14 @@ func ResolveBeeConfig(in ResolveInput) (BeeConfig, []string) {
 			if target == "" {
 				target = d.Provider
 			}
-			notes = append(notes, fmt.Sprintf("用户本条消息未授权指定模型 %q，已按档位 %q 派发", target, cfg.Tier))
+			notes = append(notes, fmt.Sprintf("The user's message did not authorize model %q; dispatched with tier %q", target, cfg.Tier))
 		}
 	}
 
 	// 仅在委派明确授权的直属模型（含授权配对）覆盖会话模型时提示；
 	// 配对和线程覆盖是用户配置，档位列表已显示实际模型。
 	if sessionApplied && cfg.DirectModel && cfg.Model != in.SessionBeeModel {
-		notes = append(notes, fmt.Sprintf("会话子代理模型 %s 已被后续配置覆盖，实际使用 %s", providerModelLabel(in.SessionBeeProvider, in.SessionBeeModel), providerModelLabel(cfg.Provider, cfg.Model)))
+		notes = append(notes, fmt.Sprintf("Session bee model %s was overridden by a later setting; %s is used instead", providerModelLabel(in.SessionBeeProvider, in.SessionBeeModel), providerModelLabel(cfg.Provider, cfg.Model)))
 	}
 
 	return cfg, notes

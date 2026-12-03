@@ -44,7 +44,7 @@ func TestReviewMode_HumanApproveReportsAfterDecision(t *testing.T) {
 	if len(got) != 1 {
 		t.Fatalf("批准后应汇报一次，实际 %d 条", len(got))
 	}
-	if !strings.Contains(got[0], "已合入（审查通过）") {
+	if !strings.Contains(got[0], "merged (review passed)") {
 		t.Fatalf("汇报应写明审查通过: %s", got[0])
 	}
 }
@@ -68,7 +68,7 @@ func TestReviewMode_HumanDiscardReportsAfterDecision(t *testing.T) {
 	if len(got) != 1 {
 		t.Fatalf("放弃合并后应汇报一次，实际 %d 条", len(got))
 	}
-	if !strings.Contains(got[0], "已放弃合并") {
+	if !strings.Contains(got[0], "abandoned") {
 		t.Fatalf("汇报应写明已放弃: %s", got[0])
 	}
 }
@@ -151,7 +151,7 @@ func TestReviewMode_RejectKeepsWorktreeAndReportsReason(t *testing.T) {
 	if len(got) != 1 {
 		t.Fatalf("拒绝后应汇报一次，实际 %d 条", len(got))
 	}
-	for _, want := range []string{"审查意见：" + reason, "补丁：未合入", patchPath, "审查未通过"} {
+	for _, want := range []string{"Review comment: " + reason, "Patch: not merged", patchPath, "review rejected"} {
 		if !strings.Contains(got[0], want) {
 			t.Fatalf("汇报应包含 %q: %s", want, got[0])
 		}

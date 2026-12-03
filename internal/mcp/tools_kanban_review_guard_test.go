@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode"
 
 	"mcode/internal/kanban"
 	"mcode/internal/store"
@@ -121,7 +122,7 @@ func TestGoalReviewGuard(t *testing.T) {
 			if !guard.IsError {
 				t.Fatalf("拦截结果应为错误结果: %+v", guard)
 			}
-			if !strings.Contains(guard.Text, "向用户说明情况") || !strings.Contains(guard.Text, "等待明确确认") {
+			if !strings.Contains(guard.Text, "Explain the situation to the user") || !strings.Contains(guard.Text, "wait for explicit confirmation") {
 				t.Fatalf("拦截说明缺少询问用户的指令: %s", guard.Text)
 			}
 			if !strings.Contains(guard.Text, "user_confirmed") {
@@ -129,4 +130,52 @@ func TestGoalReviewGuard(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestModelFacingTextIsEnglish(t *testing.T) {
+	t.Parallel()
+	assertNoHan := func(name, s string) {
+		t.Helper()
+		for _, r := range s {
+			if unicode.Is(unicode.Han, r) {
+				t.Fatalf("%s contains Han character %q in:\n%s", name, r, s)
+			}
+		}
+	}
+
+	srv, st := newReviewGuardServer(t)
+	planThread := "thread-plan-en"
+	goalID := "goal-guard-en"
+	projID := "proj-guard"
+	if err := st.CreateGoal(context.Background(), store.Goal{
+		ID: goalID, ProjectID: projID, Title: "G", Status: string(kanban.GoalStatusRunning), Owner: goalOwnerSteward, PlanThreadID: &planThread,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	verifyTask := store.Task{
+		ID:                 "task-verify-en",
+		ProjectID:          &projID,
+		GoalID:             &goalID,
+		Title:              "Verify task",
+		Status:             string(kanban.TaskStatusReview),
+		AcceptanceCriteria: "- [verify] check UI",
+		RejectCount:        1,
+	}
+	guard := goalReviewGuard(ToolContext{
+		Context: context.WithValue(context.Background(), threadScopeKey{}, planThread),
+		Project: store.Project{ID: projID},
+		Server:  srv,
+	}, verifyTask, kanban.ReviewAccept, nil)
+	if guard == nil || !guard.IsError {
+		t.Fatalf("expected [verify] review guard to block, got %+v", guard)
+	}
+	assertNoHan("goalReviewGuard([verify])", guard.Text)
+
+	for _, tool := range srv.registry.ListToolsFor(func(string) bool { return true }) {
+		if strings.HasPrefix(tool.Name, "kanban_") || tool.Name == "kanban" {
+			assertNoHan("tool "+tool.Name, tool.Description)
+		}
+	}
+	assertNoHan("kanbanTaskDiffText(empty)", kanbanTaskDiffText("", false))
+	assertNoHan("kanbanTaskDiffText(truncated)", kanbanTaskDiffText("diff", true))
 }

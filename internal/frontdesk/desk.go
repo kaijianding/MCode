@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"mcode/internal/agent/llm"
+	"mcode/internal/config"
 	"mcode/internal/store"
 	"mcode/internal/textgen"
 )
@@ -68,28 +69,29 @@ type Generator func(context.Context, textgen.Options, string) (string, error)
 
 // Desk 处理主会话的前台消息。
 type Desk struct {
-	Client         llm.Client
-	Model          string
-	Tools          *Toolbox
-	Feed           FeedStore
-	Tasks          TaskService
-	Decisions      DecisionService
-	Memory         MemoryService
-	Projects       ProjectService
-	Automations    AutomationService
-	ProjectPath    string
-	Now            func() time.Time
-	MaxRounds      int
-	CLIFallback    bool
-	Settings       func() (cliFallback bool, provider, model string)
-	Generator      Generator
-	CLIOptions     textgen.Options
-	mu             sync.Mutex
-	queue          []Inbound
-	running        bool
-	recentAnswerID string
-	recentAnswerAt time.Time
-	handle         func(context.Context, Inbound) error
+	Client           llm.Client
+	Model            string
+	Tools            *Toolbox
+	Feed             FeedStore
+	Tasks            TaskService
+	Decisions        DecisionService
+	Memory           MemoryService
+	Projects         ProjectService
+	Automations      AutomationService
+	ProjectPath      string
+	Now              func() time.Time
+	MaxRounds        int
+	CLIFallback      bool
+	Settings         func() (cliFallback bool, provider, model string)
+	RepliesInEnglish func() bool
+	Generator        Generator
+	CLIOptions       textgen.Options
+	mu               sync.Mutex
+	queue            []Inbound
+	running          bool
+	recentAnswerID   string
+	recentAnswerAt   time.Time
+	handle           func(context.Context, Inbound) error
 }
 
 type messageFeed struct {
@@ -128,6 +130,13 @@ func (d *Desk) now() time.Time {
 		return d.Now()
 	}
 	return time.Now()
+}
+
+func (d *Desk) repliesInEnglish() bool {
+	if d != nil && d.RepliesInEnglish != nil {
+		return d.RepliesInEnglish()
+	}
+	return config.SessionConfig{}.RepliesInEnglish()
 }
 
 // AnswerDecision 回答决策卡并记录最近一次回答。

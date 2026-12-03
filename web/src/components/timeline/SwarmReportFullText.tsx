@@ -17,10 +17,13 @@ import type { SwarmReportSection } from '../../utils/markdown';
 import { MarkdownView } from '../MarkdownView';
 
 /** 与 internal/swarm/report_archive.go:18 的 ReportIDPrefix 一致：截断时随消息下发的 bee ID 字段 */
-const SWARM_REPORT_ID_PREFIX = '- ID：';
+const SWARM_REPORT_ID_PREFIX = '- ID: ';
 const SWARM_REPORT_ID_PREFIX_ASCII = '- ID:';
+/** 旧版（中文）写法 */
+const SWARM_REPORT_ID_PREFIX_FULLWIDTH = '- ID：';
 /** 与 internal/swarm/report_archive.go:20 的 ReportTruncatedPrefix 一致：截断提示行的固定开头 */
-const SWARM_REPORT_TRUNCATED_PREFIX = '（汇报总结已截断：';
+const SWARM_REPORT_TRUNCATED_PREFIX = '(Summary truncated: ';
+const SWARM_REPORT_TRUNCATED_PREFIX_LEGACY = '（汇报总结已截断：';
 /** 与 web/src/utils/markdown.ts 的汇报切段规则一致：行首最多 3 个空格的 `## ` 标题 */
 const SWARM_REPORT_HEADING = /^ {0,3}##[ \t]+/;
 
@@ -47,16 +50,17 @@ export function parseSwarmReportArchiveFields(text: string): SwarmReportArchiveF
     if (!current) continue;
     const trimmed = line.trim();
     if (current.beeID === '') {
-      const idPrefix = trimmed.startsWith(SWARM_REPORT_ID_PREFIX)
-        ? SWARM_REPORT_ID_PREFIX
-        : trimmed.startsWith(SWARM_REPORT_ID_PREFIX_ASCII)
-        ? SWARM_REPORT_ID_PREFIX_ASCII
-        : null;
+      const idPrefix =
+        [SWARM_REPORT_ID_PREFIX, SWARM_REPORT_ID_PREFIX_FULLWIDTH, SWARM_REPORT_ID_PREFIX_ASCII].find((prefix) =>
+          trimmed.startsWith(prefix)
+        ) ?? null;
       if (idPrefix) current.beeID = trimmed.slice(idPrefix.length).trim();
       continue;
     }
     // 截断提示行只出现在带 ID 字段的条目里，和桌面端的判定一致
-    if (trimmed.startsWith(SWARM_REPORT_TRUNCATED_PREFIX)) current.truncated = true;
+    if (trimmed.startsWith(SWARM_REPORT_TRUNCATED_PREFIX) || trimmed.startsWith(SWARM_REPORT_TRUNCATED_PREFIX_LEGACY)) {
+      current.truncated = true;
+    }
   }
   if (current) sections.push(current);
 

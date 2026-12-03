@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode"
 
 	"github.com/egoist/mygo"
 
@@ -3828,5 +3829,66 @@ func TestOpenArtifactHandoverClampAndValidate(t *testing.T) {
 		if Validate(cfg) == nil {
 			t.Errorf("越界值应校验失败: %+v", cfg.OpenArtifact)
 		}
+	}
+}
+
+func TestReplyLanguageReminder(t *testing.T) {
+	if got := ReplyLanguageReminder(true); got != ReplyLanguageReminderEn {
+		t.Errorf("ReplyLanguageReminder(true) = %q, want %q", got, ReplyLanguageReminderEn)
+	}
+	if got := ReplyLanguageReminder(false); got != ReplyLanguageReminderZh {
+		t.Errorf("ReplyLanguageReminder(false) = %q, want %q", got, ReplyLanguageReminderZh)
+	}
+}
+
+func TestSwarmTierPromptTexts(t *testing.T) {
+	containsHan := func(s string) bool {
+		for _, r := range s {
+			if unicode.Is(unicode.Han, r) {
+				return true
+			}
+		}
+		return false
+	}
+
+	for _, def := range DefaultSwarmTiers() {
+		desc, sys := def.PromptTexts()
+		if desc == "" {
+			t.Errorf("tier %s PromptTexts() description is empty", def.ID)
+		}
+		if containsHan(desc) {
+			t.Errorf("tier %s PromptTexts() description contains Han characters: %q", def.ID, desc)
+		}
+		if def.SystemPrompt != "" && sys == "" {
+			t.Errorf("tier %s PromptTexts() systemPrompt is empty", def.ID)
+		}
+		if containsHan(sys) {
+			t.Errorf("tier %s PromptTexts() systemPrompt contains Han characters: %q", def.ID, sys)
+		}
+
+		padded := def
+		padded.Description = " " + def.Description + " "
+		padded.SystemPrompt = "\n" + def.SystemPrompt + "\t"
+		paddedDesc, paddedSys := padded.PromptTexts()
+		if paddedDesc != desc || paddedSys != sys {
+			t.Errorf("tier %s with surrounding whitespace returned (%q, %q), want (%q, %q)", def.ID, paddedDesc, paddedSys, desc, sys)
+		}
+	}
+
+	edited := DefaultSwarmTiers()[0]
+	edited.Description = " 自定义说明 "
+	desc, sys := edited.PromptTexts()
+	if desc != "自定义说明" || sys != edited.SystemPrompt {
+		t.Errorf("edited built-in tier PromptTexts() = (%q, %q), want (%q, %q)", desc, sys, "自定义说明", edited.SystemPrompt)
+	}
+
+	custom := SwarmTier{
+		ID:           "custom",
+		Description:  " 自定义描述 ",
+		SystemPrompt: " 自定义提示词 ",
+	}
+	desc, sys = custom.PromptTexts()
+	if desc != "自定义描述" || sys != "自定义提示词" {
+		t.Errorf("custom tier PromptTexts() = (%q, %q), want (%q, %q)", desc, sys, "自定义描述", "自定义提示词")
 	}
 }

@@ -169,18 +169,18 @@ func TestBuildStartPromptTaskContext(t *testing.T) {
 	for _, workDir := range []string{"/Users/test/项目", ""} {
 		t.Run(workDir, func(t *testing.T) {
 			t.Parallel()
-			prompt := buildStartPrompt(task, nil, "branch", workDir, false, false)
-			if !strings.Contains(prompt, "任务 ID：`"+task.ID+"`，调用看板工具时使用此 ID。") {
+			prompt := buildStartPrompt(task, nil, "branch", workDir, false, false, false)
+			if !strings.Contains(prompt, "Task ID: `"+task.ID+"`. Use this ID when calling kanban tools.") {
 				t.Fatalf("开工提示缺少完整任务 ID: %s", prompt)
 			}
-			if strings.Index(prompt, "任务正文") >= strings.Index(prompt, "## 任务") || strings.Index(prompt, "## 任务") >= strings.Index(prompt, "## Goal") {
+			if strings.Index(prompt, "任务正文") >= strings.Index(prompt, "## Task") || strings.Index(prompt, "## Task") >= strings.Index(prompt, "## Goal") {
 				t.Fatalf("任务信息应位于正文之后、目标之前: %s", prompt)
 			}
 			if workDir == "" {
-				if strings.Contains(prompt, "工作区：") {
+				if strings.Contains(prompt, "Workspace:") {
 					t.Fatalf("空工作区不应输出工作区行: %s", prompt)
 				}
-			} else if !strings.Contains(prompt, "工作区：`"+workDir+"`，这是本机路径，所有工具都在这个目录执行，直接在这里读写代码。") {
+			} else if !strings.Contains(prompt, "Workspace: `"+workDir+"`. This is a local path; all tools run in this directory, so read and edit code directly here.") {
 				t.Fatalf("开工提示缺少本机工作区说明: %s", prompt)
 			}
 		})
@@ -239,7 +239,7 @@ func TestStartTaskMetaSessionRequest(t *testing.T) {
 			if req.Provider != tc.provider || req.Model != tc.model || !reflect.DeepEqual(req.Attachments, tc.attachments) {
 				t.Fatalf("开工偏好与附件不符: %+v", req)
 			}
-			if !strings.Contains(req.Prompt, "任务 ID：`"+task.ID+"`") || !strings.Contains(req.Prompt, "工作区：`"+req.WorkDir+"`") {
+			if !strings.Contains(req.Prompt, "Task ID: `"+task.ID+"`") || !strings.Contains(req.Prompt, "Workspace: `"+req.WorkDir+"`") {
 				t.Fatalf("开工提示缺少任务与实际工作区: %s", req.Prompt)
 			}
 			if len(tc.attachments) > 0 && req.SourceMessageID != "source" {

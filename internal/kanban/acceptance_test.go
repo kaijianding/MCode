@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -399,20 +400,66 @@ func TestRunAcceptanceCommandsTotalTimeout(t *testing.T) {
 func TestBuildStartPromptAcceptanceCriteria(t *testing.T) {
 	t.Parallel()
 	criteria := "- [命令] `go test ./...`\n- [审阅] 看 diff"
-	prompt := buildStartPrompt(store.Task{Title: "任务", AcceptanceCriteria: criteria}, nil, "branch", "", false, false)
+	prompt := buildStartPrompt(store.Task{Title: "任务", AcceptanceCriteria: criteria}, nil, "branch", "", false, false, false)
 	if !strings.Contains(prompt, "## Acceptance Criteria") {
 		t.Fatalf("缺少验收标准段: %s", prompt)
 	}
 	if !strings.Contains(prompt, criteria) {
 		t.Fatalf("验收标准内容未拼进提示词: %s", prompt)
 	}
-	plain := buildStartPrompt(store.Task{Title: "任务"}, nil, "branch", "", false, false)
-	steward := buildStartPrompt(store.Task{Title: "任务"}, nil, "branch", "", false, true)
-	if !strings.Contains(steward, "summary 会原样发给交代这项工作的用户") || strings.Contains(steward, "验收结论由用户给出") {
+	plain := buildStartPrompt(store.Task{Title: "任务"}, nil, "branch", "", false, false, false)
+	steward := buildStartPrompt(store.Task{Title: "任务"}, nil, "branch", "", false, true, false)
+	if !strings.Contains(steward, "summary is sent verbatim to the user") || strings.Contains(steward, "the user gives the final acceptance verdict") {
 		t.Fatalf("总管提示词不正确: %s", steward)
 	}
 	if strings.Contains(plain, "## Acceptance Criteria") {
 		t.Fatalf("无验收标准时不应拼该段: %s", plain)
+	}
+}
+
+func TestAcceptanceTagsBothLanguages(t *testing.T) {
+	t.Parallel()
+	criteria := strings.Join([]string{
+		"- [命令] `go test ./internal/kanban/`",
+		"- [cmd] `go vet ./internal/kanban/`",
+		"- [审阅] review diff",
+		"- [review] inspect changes",
+		"- [你验] click button",
+		"- [verify] check UI",
+	}, "\n")
+	gotCmds := ParseAcceptanceCommands(criteria)
+	wantCmds := []string{"go test ./internal/kanban/", "go vet ./internal/kanban/"}
+	if !reflect.DeepEqual(gotCmds, wantCmds) {
+		t.Fatalf("ParseAcceptanceCommands = %v, want %v", gotCmds, wantCmds)
+	}
+	for _, tc := range []struct {
+		name     string
+		criteria string
+		want     bool
+	}{
+		{name: "zh_command_only", criteria: "- [命令] `go test ./...`", want: false},
+		{name: "en_command_only", criteria: "- [cmd] `go test ./...`", want: false},
+		{name: "zh_verify", criteria: "- [你验] check UI", want: true},
+		{name: "en_verify", criteria: "- [verify] check UI", want: true},
+		{name: "zh_review", criteria: "- [审阅] check diff", want: true},
+		{name: "en_review", criteria: "- [review] check diff", want: true},
+	} {
+		if got := hasUserVerify(store.Task{AcceptanceCriteria: tc.criteria}); got != tc.want {
+			t.Errorf("%s: hasUserVerify = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+
+	zhPrompt := buildPlanPrompt(store.Goal{Prompt: "goal"}, "", false)
+	for _, want := range []string{"[命令]", "[审阅]", "[你验]"} {
+		if !strings.Contains(zhPrompt, want) {
+			t.Errorf("zh plan prompt missing %q:\n%s", want, zhPrompt)
+		}
+	}
+	enPrompt := buildPlanPrompt(store.Goal{Prompt: "goal"}, "", true)
+	for _, want := range []string{"[cmd]", "[review]", "[verify]"} {
+		if !strings.Contains(enPrompt, want) {
+			t.Errorf("en plan prompt missing %q:\n%s", want, enPrompt)
+		}
 	}
 }
 
@@ -660,7 +707,7 @@ func TestPlanReusesPlanThreadForFirstPlan(t *testing.T) {
 		t.Fatalf("复用会话重规划失败: %v", err)
 	}
 	_, followUps2 := driver2.snapshot()
-	if len(followUps2) != 1 || !strings.Contains(followUps2[0].text, "用户看过你的计划") {
+	if len(followUps2) != 1 || !strings.Contains(followUps2[0].text, "The user reviewed your plan") {
 		t.Fatalf("有反馈时应发送重规划文案，实际 %+v", followUps2)
 	}
 }

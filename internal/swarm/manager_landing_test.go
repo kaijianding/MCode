@@ -335,7 +335,7 @@ func TestManager_Landing_ConflictHandbacksExceeded_SavesPatch(t *testing.T) {
 	if !strings.Contains(bee.MergeError, "与主工作区最新内容冲突") {
 		t.Fatalf("expected conflict merge error, got: %s", bee.MergeError)
 	}
-	if !strings.Contains(bee.MergeError, "补丁已保存到") {
+	if !strings.Contains(bee.MergeError, patchSavedMarker) {
 		t.Fatalf("expected patch saved path in MergeError, got: %s", bee.MergeError)
 	}
 

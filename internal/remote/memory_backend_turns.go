@@ -364,16 +364,16 @@ const openArtifactCommandPrefix = "/open-artifact"
 func rewriteOpenArtifactCommand(text string) (string, bool) {
 	trimmed := strings.TrimSpace(text)
 	if trimmed == openArtifactCommandPrefix {
-		return "用 /open-artifact 制作交付物", true
+		return "Use /open-artifact to make the deliverable", true
 	}
 	if strings.HasPrefix(trimmed, openArtifactCommandPrefix) {
 		rest := trimmed[len(openArtifactCommandPrefix):]
 		if r, _ := utf8.DecodeRuneInString(rest); unicode.IsSpace(r) {
 			rest = strings.TrimSpace(rest)
 			if rest == "" {
-				return "用 /open-artifact 制作交付物", true
+				return "Use /open-artifact to make the deliverable", true
 			}
-			return "用 /open-artifact 制作：" + rest, true
+			return "Use /open-artifact to make: " + rest, true
 		}
 	}
 	return text, false

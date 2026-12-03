@@ -8,6 +8,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode"
 
 	"github.com/google/uuid"
 
@@ -217,7 +218,7 @@ func TestReceiptReminderFlow(t *testing.T) {
 	driver.setThreadState(origin, kanban.SessionState{Running: false, Progress: "p1", LastAssistantText: "done"})
 
 	svc.Tick(ctx)
-	if got := driver.countContaining("还没有提交运行结果"); got != 1 {
+	if got := driver.countContaining("not submitted the result for this run yet"); got != 1 {
 		t.Fatalf("expected 1 receipt reminder after idle run, got %d", got)
 	}
 	if status := latestRun(t, svc, ctx, def.ID).Status; status != RunRunning {
@@ -226,14 +227,14 @@ func TestReceiptReminderFlow(t *testing.T) {
 
 	// 宽限期内不重复追问。
 	svc.Tick(ctx)
-	if got := driver.countContaining("还没有提交运行结果"); got != 1 {
+	if got := driver.countContaining("not submitted the result for this run yet"); got != 1 {
 		t.Fatalf("expected no reminder within grace, got %d reminders", got)
 	}
 
 	// 过了宽限再追问一次，随后仍无回执则判失败。
 	clock.Advance(31 * time.Second)
 	svc.Tick(ctx)
-	if got := driver.countContaining("还没有提交运行结果"); got != 2 {
+	if got := driver.countContaining("not submitted the result for this run yet"); got != 2 {
 		t.Fatalf("expected second reminder after grace, got %d", got)
 	}
 	if runID := run.ID; svc.receiptAskOf(runID).Count != 2 {
@@ -405,14 +406,14 @@ func TestHeartbeatProgressBaseline(t *testing.T) {
 	if status := latestRun(t, svc, ctx, def.ID).Status; status != RunRunning {
 		t.Fatalf("expected run to stay %s while prompt has not started, got %s", RunRunning, status)
 	}
-	if got := driver.countContaining("还没有提交运行结果"); got != 0 {
+	if got := driver.countContaining("not submitted the result for this run yet"); got != 0 {
 		t.Fatalf("expected no receipt reminder before the run starts, got %d", got)
 	}
 
 	// 进度变化后不再被基线拦住，进入回执流程。
 	driver.setThreadState(origin, kanban.SessionState{Running: false, Progress: "p1"})
 	svc.Tick(ctx)
-	if got := driver.countContaining("还没有提交运行结果"); got != 1 {
+	if got := driver.countContaining("not submitted the result for this run yet"); got != 1 {
 		t.Fatalf("expected receipt reminder after progress changed, got %d", got)
 	}
 	if _, ok := svc.runBaselineOf(run.ID); ok {
@@ -629,5 +630,51 @@ func TestHeuristicEmptyDiffNotClean(t *testing.T) {
 	phrase := Heuristic("working tree is clean", "All good, working tree clean", "")
 	if !phrase.Satisfied {
 		t.Errorf("expected clean phrase in summary to satisfy clean condition, got %+v", phrase)
+	}
+}
+
+func TestModelFacingTextIsEnglish(t *testing.T) {
+	t.Parallel()
+	assertNoHan := func(name, s string) {
+		t.Helper()
+		for _, r := range s {
+			if unicode.Is(unicode.Han, r) {
+				t.Fatalf("%s contains Han character %q in %q", name, r, s)
+			}
+		}
+	}
+
+	assertNoHan("buildRunPrompt", buildRunPrompt("check status", "auto-1", "run-1"))
+
+	ctx := context.Background()
+	clock := newFakeClock(time.Date(2026, 11, 4, 10, 0, 0, 0, time.UTC))
+	svc, s, driver := setupReceiptService(t, clock)
+	defer s.Close()
+
+	const origin = "origin-english"
+	driver.setThreadState(origin, kanban.SessionState{Running: true, Progress: "p0"})
+	if _, err := svc.Create(ctx, CreateInput{
+		ProjectID: "proj-1", Name: "english-check", Prompt: "run check",
+		Spec: Spec{
+			Schedule: Schedule{Type: "interval", Seconds: 60},
+			RunMode:  RunModeHeartbeat,
+		},
+		OriginThreadID: origin,
+		Enabled:        true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	clock.Advance(60 * time.Second)
+	svc.Tick(ctx)
+	driver.setThreadState(origin, kanban.SessionState{Running: false, Progress: "p1", LastAssistantText: "done"})
+	svc.Tick(ctx)
+
+	texts := driver.sentTexts()
+	if len(texts) < 2 {
+		t.Fatalf("expected run prompt and receipt reminder, got %d messages", len(texts))
+	}
+	for i, text := range texts {
+		assertNoHan("sentTexts["+string(rune('0'+i))+"]", text)
 	}
 }

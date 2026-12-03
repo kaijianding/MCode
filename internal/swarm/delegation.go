@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"mcode/internal/config"
 )
 
 // Roster 定义编排子代理的标准名字轮转表（共 25 位）。
@@ -299,16 +301,16 @@ func parseFiles(raw any) []string {
 }
 
 const (
-	acceptanceErrGrepQuiet = "不要用 grep -q，它会吞掉失败输出"
-	acceptanceErrTimeout   = "macOS 没有 timeout 命令，用工具自己的超时参数（如 go test -timeout）"
-	acceptanceErrGoTestRun = "go test 要用 -run 限定到本次改动的测试；整包检查由项目检查和主代理最后的完整检查负责"
+	acceptanceErrGrepQuiet = "do not use grep -q; it swallows failure output"
+	acceptanceErrTimeout   = "macOS has no timeout command; use the tool's own timeout flag (such as go test -timeout)"
+	acceptanceErrGoTestRun = "go test needs -run to limit it to the tests of this change; whole-package checks belong to the project check and the lead's final full check"
 )
 
 // AcceptanceRejection 检查委派条目的验收命令是否合规；有问题时返回给主代理的拒绝提示，没问题返回空串。
 func AcceptanceRejection(d Delegation) string {
 	for _, cmd := range d.Acceptance {
 		if reason := acceptanceProblem(cmd); reason != "" {
-			return fmt.Sprintf("条目「%s」未启动：验收命令 `%s` %s，改正后重新派发", acceptanceEntryLabel(d), cmd, reason)
+			return fmt.Sprintf("Entry %q was not started: acceptance command `%s` is rejected: %s. Fix it and dispatch again.", acceptanceEntryLabel(d), cmd, reason)
 		}
 	}
 	return ""
@@ -733,7 +735,7 @@ func jsonEscapeLen(s string, i int) int {
 func parseCandidateBody(body string) (entries []Delegation, emptyArray bool, ok bool, reason string) {
 	trimmed := strings.TrimSpace(body)
 	if trimmed == "" {
-		return nil, false, false, "委派块内容为空"
+		return nil, false, false, "the delegation block is empty"
 	}
 
 	var raw any
@@ -742,7 +744,7 @@ func parseCandidateBody(body string) (entries []Delegation, emptyArray bool, ok 
 		firstErr := err
 		raw = nil
 		if err := json.Unmarshal([]byte(repairInvalidEscapes(trimmed)), &raw); err != nil {
-			return nil, false, false, fmt.Sprintf("JSON 反序列化失败: %v", firstErr)
+			return nil, false, false, fmt.Sprintf("JSON unmarshal failed: %v", firstErr)
 		}
 	}
 
@@ -760,7 +762,7 @@ func parseCandidateBody(body string) (entries []Delegation, emptyArray bool, ok 
 			}
 		}
 		if len(list) == 0 {
-			return nil, false, false, "数组中没有包含有效 prompt 的条目"
+			return nil, false, false, "the array has no entry with a valid prompt"
 		}
 		return list, false, true, ""
 
@@ -768,10 +770,10 @@ func parseCandidateBody(body string) (entries []Delegation, emptyArray bool, ok 
 		if d, valid := parseEntry(v); valid {
 			return []Delegation{d}, false, true, ""
 		}
-		return nil, false, false, "对象条目中缺少有效 prompt"
+		return nil, false, false, "the object entry has no valid prompt"
 
 	default:
-		return nil, false, false, "委派块 JSON 不是数组或对象"
+		return nil, false, false, "the delegation block JSON is not an array or object"
 	}
 }
 
@@ -792,7 +794,7 @@ func ParseDelegations(text string) (entries []Delegation, found bool, err error)
 	}
 	ends = append(ends, len(text))
 
-	lastReason := "无有效候选"
+	lastReason := "no valid candidate"
 	for _, end := range ends {
 		if end < bodyStart {
 			continue
@@ -972,46 +974,46 @@ func beeWorkRulesFor(cfg BeeConfig, hasAcceptance bool) string {
 	switch {
 	case cfg.ReadOnly:
 		rules = []string{
-			"- 立即开始，只读回答问题所需的内容。",
-			"- 只用只读工具（如 read、find、grep、serena 等）、只读命令和有范围的 go build、go test、go vet 查阅与复现，不修改任何文件。",
+			"- Start now. Read only what you need to answer the questions.",
+			"- Use only read-only tools (such as read, find, grep, serena), read-only commands, and scoped go build, go test, and go vet to look things up and reproduce; do not modify any file.",
 		}
 	case len(cfg.WritePaths) > 0:
 		rules = []string{
-			"- 立即开始，先读代码定位问题，再设计改法；不改代码。",
-			"- 只能写入这些路径：" + strings.Join(cfg.WritePaths, "、") + "；其他路径的改动会被丢弃。",
-			"- 需要复现时可以跑有范围的测试：只针对相关包或模块，每条命令都要设超时，不依赖网络，不跑全量测试套件，不启动 mcode 本体。",
+			"- Start now. Read the code to locate the problem, then design the change; do not change code.",
+			"- You may write only to these paths: " + strings.Join(cfg.WritePaths, ", ") + "; changes to other paths are discarded.",
+			"- To reproduce, you may run scoped tests: only for the related package or module, with a timeout on every command, no network, no full test suite, and do not start mcode itself.",
 		}
 	default:
-		selfCheckRule := "- 可以做有范围的自测：构建、vet 或 lint，以及只针对改动所在包或模块的测试（Go 项目用 go build ./...、go vet、go test ./<包>/ -run <测试名> -timeout 120s），每条命令都要设超时。自测不依赖网络，不跑全量测试套件，不启动 mcode 本体；不为了让测试通过去改任务范围外的测试。全量检查由主代理在自己的检出中执行。"
+		selfCheckRule := "- You may run scoped self-checks: build, vet or lint, and tests only for the package or module you changed (for Go projects use go build ./..., go vet, go test ./<pkg>/ -run <TestName> -timeout 120s), with a timeout on every command. Self-checks use no network, do not run the full test suite, and do not start mcode itself; do not edit tests outside the task scope just to make them pass. The lead runs the full check in its own checkout."
 		if hasAcceptance {
-			selfCheckRule = "- 汇报前不跑测试，测试由验收命令负责。可以跑构建和 vet（Go 项目用 go build ./...、go vet ./<包>/，vet 会编译测试文件），每条命令都要设超时，不跑全量测试套件，不启动 mcode 本体。验收失败、输出发回给你之后，再跑相关测试定位。"
+			selfCheckRule = "- Do not run tests before you report; the acceptance commands run them. You may run build and vet (for Go projects go build ./... and go vet ./<pkg>/; vet compiles test files), with a timeout on every command, no full test suite, and do not start mcode itself. If acceptance fails and its output is sent back to you, then run the related tests to locate the problem."
 		}
 		rules = []string{
-			"- 立即开始，只读完成任务所需的内容，然后动手修改。",
-			"- 任务说明已经点明文件、位置和改法的，直接照做，不再反复读。",
-			"- 不碰任务说明没提到的文件（确实无法避免的除外），不回退、不重排、不清理别人的改动。",
+			"- Start now. Read only what the task needs, then make the changes.",
+			"- If the task brief already names the file, the location and the change, do it directly without re-reading.",
+			"- Do not touch files the task brief does not mention (unless unavoidable); do not revert, reorder or clean up other people's changes.",
 			selfCheckRule,
 		}
 	}
 	rules = append(rules,
-		"- 只做这项任务，不扩大范围。",
-		"- 看外部仓库的代码、文档或提交历史时，用 mcode 的 repo_git 工具（repo 填 github.com/owner/repo，args 填如 [\"log\",\"--oneline\",\"a..b\"] 或 [\"show\",\"<rev>:<路径>\"]），不要 git clone，也不要用 curl 调 GitHub API。",
-		"- 查文档或网页信息时，先用你实际可用的联网工具（如 web_search、web_fetch、search_web，或 mcp__magpie_search__ 开头的工具）；没有能抓取网页正文的工具时再用 curl（必须带 -m 超时）；只读不写，不向外部服务提交、发布或上传内容，不发送密钥或用户信息。",
-		"- 不执行 git commit、push、branch、stash、reset、checkout。",
+		"- Do only this task; do not widen the scope.",
+		"- To read code, docs or commit history of an external repository, use mcode's repo_git tool (repo is github.com/owner/repo, args such as [\"log\",\"--oneline\",\"a..b\"] or [\"show\",\"<rev>:<path>\"]); do not git clone and do not call the GitHub API with curl.",
+		"- To look up docs or web information, first use the web tools you actually have (such as web_search, web_fetch, search_web, or tools starting with mcp__magpie_search__); use curl (always with an -m timeout) only when no tool can fetch page text; read only, never submit, publish or upload content to external services, and never send keys or user information.",
+		"- Do not run git commit, push, branch, stash, reset or checkout.",
 	)
 	if cfg.Interactive && !cfg.ReadOnly {
-		rules = append(rules, "- 需要用户拍板的细节，用提问工具给 2 到 4 个选项让用户选，推荐项放第一个；能从任务说明或代码里确定的不问。")
+		rules = append(rules, "- For details the user must decide, use the ask tool with 2 to 4 options and put the recommended option first; do not ask about anything you can settle from the task brief or the code.")
 	} else {
 		rules = append(rules,
-			"- 严禁调用提问工具（如 ask_user_question、ask_user、question 等）向用户或主代理询问确认。",
-			"- 任务说明有歧义或有多种做法时，按最直接的理解继续，并在汇报里写明你的选择。",
+			"- Never call an ask tool (such as ask_user_question, ask_user, question) to ask the user or the lead for confirmation.",
+			"- If the task brief is ambiguous or has several approaches, continue with the most direct reading and state your choice in the report.",
 		)
 	}
 	rules = append(rules,
-		"- 遇到阻塞（缺文件、命令无法运行、任务说明与代码事实对不上）就停下并在汇报里说明，不要猜测或绕过。",
+		"- If you are blocked (missing file, command cannot run, the brief does not match the code), stop and explain it in the report; do not guess or work around it.",
 	)
 	if strings.TrimSpace(cfg.SystemPrompt) != "" {
-		rules = append(rules, "- 档位要求与以上规则冲突时，以档位要求为准。")
+		rules = append(rules, "- If the tier requirements conflict with the rules above, the tier requirements win.")
 	}
 	return strings.Join(rules, "\n")
 }
@@ -1019,59 +1021,72 @@ func beeWorkRulesFor(cfg BeeConfig, hasAcceptance bool) string {
 // beeReportRulesFor 返回随委派提示词下发的汇报规范：第一条按档位类型，其余共通。
 // 子代理的最后一条回复会原样展示给用户。
 func beeReportRulesFor(cfg BeeConfig, hasAcceptance bool) string {
-	const header = "- 汇报只写一次，以一行 `## 结论` 标题开头，结论不超过 5 行，第一行用一句话写结果（不超过 40 字）；之后另起一行 `## 详情` 标题，"
+	const header = "- Write the report once. Start with a `## Conclusion` heading line; the conclusion is at most 5 lines and its first line states the result in one sentence (at most 40 characters). Then start a new line with a `## Details` heading. "
 	var first string
 	switch {
 	case cfg.ReadOnly:
 		// 1000 字的阈值是为了让结论与详情关键内容留在 ReportSummaryLimit（1500）以内。
-		first = header + "用不超过 1000 字按任务说明的问题编号写出结论展开以及阻塞与环境差异（如副本缺文件、命令无法运行），再逐条给出对应的引用，不要整段转述源码。"
+		first = header + "In at most 1000 characters, expand the conclusion by the question numbers in the task brief, plus blockers and environment differences (such as files missing from the copy or commands that cannot run), then give the matching references one by one; do not paraphrase source code at length."
 	case len(cfg.WritePaths) > 0:
 		// 1000 字的阈值是为了让结论与关键内容留在 ReportSummaryLimit（1500）以内。
-		first = header + "先写根因，再写编号步骤（每步给出位置、改法和验收标准）。汇报正文超过约 1000 字时，把完整方案写进允许写入的路径，详情里只留根因、各步标题和该文件路径。"
+		first = header + "Write the root cause first, then numbered steps (each with location, change and acceptance criteria). If the report body exceeds about 1000 characters, write the full plan to an allowed path and keep only the root cause, the step titles and that file path in the details."
 	default:
-		first = header + "几行即可，写成主代理能直接照着处理的内容：改了什么、在哪个文件、跑了哪些自测命令及结果（没跑就写未跑），以及未决事项。"
+		first = header + "A few lines are enough, written so the lead can act on it directly: what changed, in which file, which self-check commands you ran and their results (write \"not run\" if none), and open items."
 		if hasAcceptance {
-			first = header + "几行即可，写成主代理能直接照着处理的内容：改了什么、在哪个文件、跑了哪些构建或 vet 命令及结果，以及未决事项；测试结果由 mcode 验收给出，不用写。"
+			first = header + "A few lines are enough, written so the lead can act on it directly: what changed, in which file, which build or vet commands you ran and their results, and open items; mcode reports the test results from acceptance, so leave them out."
 		}
 	}
 	return strings.Join([]string{
 		first,
-		"- 明确列出注意事项和未完成的部分，不要省略。",
-		"- 不要开场白，不要复述任务，不贴日志，不贴大段代码。",
-		"- 引用代码一律写成 `相对工作副本根目录的完整路径:行号`，例如 internal/ui/sidebar.go:865；禁止只写文件名，禁止绝对路径。",
-		"- 每条引用写在自己的一行或一个句段里，紧跟该行源码原文并用反引号包住，原样复制，不改写、不加省略号；引用路径前后不要紧贴中文括号或全角标点。",
-		"- 只写单个行号，不要写 559-561 这样的范围。",
+		"- List caveats and unfinished parts explicitly; do not omit them.",
+		"- No preamble, do not restate the task, do not paste logs or large code blocks.",
+		"- Always write code references as `full path relative to the working-copy root:line`, for example internal/ui/sidebar.go:865; never a bare file name, never an absolute path.",
+		"- Put each reference on its own line or in its own sentence, followed by the exact source text of that line wrapped in backticks, copied as is, without rewriting or ellipses; do not put full-width brackets or punctuation right next to a reference path.",
+		"- Write a single line number, not a range such as 559-561.",
 	}, "\n")
 }
 
 // beePrompt 为子会话生成包含角色前言、任务、档位要求与工作规则的完整 Prompt。
 // 首行始终以 BeePromptPrefix 开头，IsBeePrompt 才能识别。
-func beePrompt(name string, d Delegation, cfg BeeConfig) string {
+func beePrompt(name string, d Delegation, cfg BeeConfig, en bool) string {
+	return beePromptBody(name, d, cfg) + "\n\n" + config.ReplyLanguageReminder(en)
+}
+
+// beePromptBody 是 beePrompt 去掉末尾回复语言提醒的部分；派发时技能与记忆段落追加在它后面，提醒仍放最后。
+func beePromptBody(name string, d Delegation, cfg BeeConfig) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s%s，由主代理派发，完成以下任务。\n\n## 任务：%s\n\n%s", BeePromptPrefix, name, d.Task, d.Prompt)
+	fmt.Fprintf(&b, "%s%s, dispatched by the lead. Complete the task below.\n\n## Task: %s\n\n%s", BeePromptPrefix, name, d.Task, d.Prompt)
 	if sys := strings.TrimSpace(cfg.SystemPrompt); sys != "" {
-		b.WriteString("\n\n## 档位要求\n" + sys)
+		b.WriteString("\n\n## Tier requirements\n" + sys)
 	}
 	hasAcceptance := len(d.Acceptance) > 0
 	if hasAcceptance {
-		b.WriteString("\n\n## 验收\nmcode 在你汇报后于工作副本根目录逐条运行以下命令，全部退出码为 0 才合并；汇报前不要自己跑这些命令或同一批测试，失败时 mcode 会把输出发回给你修。命令由 sh 执行（Windows 上为 Git Bash）：")
+		b.WriteString("\n\n## Acceptance\nAfter you report, mcode runs these commands one by one in the working-copy root; the change merges only if every exit code is 0. Do not run these commands or the same tests before you report; if one fails, mcode sends the output back to you to fix. Commands run with sh (Git Bash on Windows):")
 		for _, command := range d.Acceptance {
 			fmt.Fprintf(&b, "\n- `%s`", command)
 		}
 	}
-	b.WriteString("\n\n## 工作方式\n" + beeWorkRulesFor(cfg, hasAcceptance))
-	b.WriteString("\n\n## 汇报\n" + beeReportRulesFor(cfg, hasAcceptance))
+	b.WriteString("\n\n## How to work\n" + beeWorkRulesFor(cfg, hasAcceptance))
+	b.WriteString("\n\n## Report\n" + beeReportRulesFor(cfg, hasAcceptance))
 	return b.String()
 }
 
 const (
 	// beeRecallHeader 是附加到 bee 提示词末尾的相关记忆段落标题。
-	beeRecallHeader = "## 相关记忆（来自 Nowledge Mem，仅供参考，以当前代码为准）"
+	beeRecallHeader = "## Related memories (from Nowledge Mem; for reference only, the current code wins)"
 	// beeRecallQueryRunes 是拼进检索 query 的提示词前缀 rune 上限。
 	beeRecallQueryRunes = 300
 	// beeRecallTimeout 是派发前检索记忆的总时长；超时即当作没有相关记忆。
 	beeRecallTimeout = 3 * time.Second
 )
+
+// repliesInEnglish 返回发给模型的内置提示词是否用英文；Options.RepliesInEnglish 为 nil 时按中文界面默认值。
+func (m *Manager) repliesInEnglish() bool {
+	if m.opts.RepliesInEnglish != nil {
+		return m.opts.RepliesInEnglish()
+	}
+	return config.SessionConfig{}.RepliesInEnglish()
+}
 
 // beeRecallQuery 用任务标题加上提示词前缀组成检索 query，控制单次检索的输入长度。
 func beeRecallQuery(d Delegation) string {

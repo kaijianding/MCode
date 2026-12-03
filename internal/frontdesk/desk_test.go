@@ -11,9 +11,11 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode"
 
 	"mcode/internal/agent/llm"
 	"mcode/internal/apisource"
+	"mcode/internal/config"
 	"mcode/internal/providers/claude"
 	"mcode/internal/providers/codex"
 	"mcode/internal/remote"
@@ -174,7 +176,7 @@ func TestLoop(t *testing.T) {
 			}
 			if tc.name == "读写混合" {
 				p := s.requests[1].Messages[3].Content[0].Text
-				if p != `"尚未执行，需要的话再发一次"` {
+				if p != `"not executed yet; call again if needed"` {
 					t.Fatal(p)
 				}
 			}
@@ -246,7 +248,7 @@ func TestResultAndSnapshotTruncationMarkers(t *testing.T) {
 	if len([]rune(text)) != 8000 || !strings.HasSuffix(text, snapshotTruncated) {
 		t.Fatalf("工具结果截断错误: 长度=%d, 后缀=%q", len([]rune(text)), text[len(text)-len(snapshotTruncated):])
 	}
-	if got := truncate(strings.Repeat("x", 20), 10); len([]rune(got)) != 10 || !strings.HasSuffix(got, snapshotTruncated) {
+	if got := truncate(strings.Repeat("x", 30), 20); len([]rune(got)) != 20 || !strings.HasSuffix(got, snapshotTruncated) {
 		t.Fatalf("文本截断错误: %q", got)
 	}
 	sections := []snapshotSection{
@@ -444,12 +446,12 @@ func TestSnapshotRecentAnswerHint(t *testing.T) {
 		t.Fatal(err)
 	}
 	snap := d.snapshot(context.Background(), Inbound{})
-	if snap.Answered != "D-0001" || !strings.Contains(snap.Text, "刚答过 D-0001，这条可能是在改答") {
+	if snap.Answered != "D-0001" || !strings.Contains(snap.Text, "Recently answered D-0001; this message may be updating that answer") {
 		t.Fatalf("五分钟内快照未提示改答: %+v", snap)
 	}
 	current = now.Add(5*time.Minute + time.Second)
 	snap = d.snapshot(context.Background(), Inbound{})
-	if snap.Answered != "" || strings.Contains(snap.Text, "刚答过 D-0001") {
+	if snap.Answered != "" || strings.Contains(snap.Text, "Recently answered D-0001") {
 		t.Fatalf("超过五分钟仍提示改答: %+v", snap)
 	}
 }
@@ -460,7 +462,7 @@ func TestAnswerDecisionRecordsRecentAnswer(t *testing.T) {
 	if err := d.AnswerDecision(context.Background(), "D-0001", "A", "owner"); err != nil {
 		t.Fatal(err)
 	}
-	if snap := d.snapshot(context.Background(), Inbound{}); !strings.Contains(snap.Text, "刚答过 D-0001") {
+	if snap := d.snapshot(context.Background(), Inbound{}); !strings.Contains(snap.Text, "Recently answered D-0001") {
 		t.Fatalf("快照未提示最近回答: %+v", snap)
 	}
 }
@@ -601,9 +603,9 @@ func TestFrontdeskBehaviors(t *testing.T) {
 
 	t.Run("无效写入和未知工具返回错误", func(t *testing.T) {
 		for _, tc := range []struct{ name, tool, args, message string }{
-			{"缺少参数", "create_task", `{}`, "缺少 title"},
-			{"无效JSON", "create_task", `{`, "需要 JSON 对象"},
-			{"未知工具", "missing", `{}`, "未知工具"},
+			{"缺少参数", "create_task", `{}`, "missing title"},
+			{"无效JSON", "create_task", `{`, "expected a JSON object"},
+			{"未知工具", "missing", `{}`, "unknown tool"},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				f := &fake{}
@@ -908,7 +910,7 @@ func TestDirectAnswersAndDecisionCorrection(t *testing.T) {
 			f := &fake{}
 			s := &scripted{replies: []*llm.Response{response()}, texts: []string{"直接回答"}}
 			d := Desk{Client: s, Tasks: f, Feed: f}
-			if err := d.HandleMessage(context.Background(), Inbound{Text: text}); err != nil || !reflect.DeepEqual(f.events, []string{"list", "reply:直接回答"}) || !strings.Contains(s.requests[0].System, "闲聊、致谢") {
+			if err := d.HandleMessage(context.Background(), Inbound{Text: text}); err != nil || !reflect.DeepEqual(f.events, []string{"list", "reply:直接回答"}) || !strings.Contains(s.requests[0].System, "For casual chat, thanks") {
 				t.Fatal(err, f.events)
 			}
 		})
@@ -920,7 +922,7 @@ func TestDirectAnswersAndDecisionCorrection(t *testing.T) {
 		if err := d.AnswerDecision(context.Background(), "D-0001", "A", "owner"); err != nil {
 			t.Fatal(err)
 		}
-		if err := d.HandleMessage(context.Background(), Inbound{Text: "改成 B"}); err != nil || !strings.Contains(s.requests[0].System, "刚答过 D-0001") || !reflect.DeepEqual(f.events, []string{"answer:D-0001:A", "list", "answer:D-0001:B"}) {
+		if err := d.HandleMessage(context.Background(), Inbound{Text: "改成 B"}); err != nil || !strings.Contains(s.requests[0].System, "Recently answered D-0001") || !reflect.DeepEqual(f.events, []string{"answer:D-0001:A", "list", "answer:D-0001:B"}) {
 			t.Fatal(err, f.events)
 		}
 	})
@@ -990,7 +992,7 @@ func TestDecisionRequiresAnswer(t *testing.T) {
 	}
 	tool, _ := NewToolbox(&d).Get("answer_decision")
 	for _, args := range []string{`{"id":"D-0001","answer":"   "}`, `{"id":"D-0001"}`} {
-		if _, err := tool.Run(context.Background(), json.RawMessage(args)); err == nil || err.Error() != "请给出答案" {
+		if _, err := tool.Run(context.Background(), json.RawMessage(args)); err == nil || err.Error() != "answer is required" {
 			t.Fatal(err)
 		}
 	}
@@ -1124,5 +1126,67 @@ func TestQueueErrorMessages(t *testing.T) {
 				t.Fatal(f.events)
 			}
 		})
+	}
+}
+
+func TestModelFacingTextIsEnglish(t *testing.T) {
+	assertNoHan := func(name, s string) {
+		t.Helper()
+		if strings.TrimSpace(s) == "" {
+			t.Fatalf("%s returned empty string", name)
+		}
+		for _, r := range s {
+			if unicode.Is(unicode.Han, r) {
+				t.Fatalf("%s contains Han character %q in:\n%s", name, r, s)
+			}
+		}
+	}
+
+	f := &fake{}
+	var cliPrompt string
+	d := Desk{
+		Tasks:            f,
+		Decisions:        f,
+		Feed:             f,
+		Automations:      &fakeAutomationService{},
+		Memory:           &committingMemory{},
+		CLIFallback:      true,
+		RepliesInEnglish: func() bool { return true },
+		Generator: func(_ context.Context, _ textgen.Options, prompt string) (string, error) {
+			cliPrompt = prompt
+			return `{"reply":"done","calls":[]}`, nil
+		},
+	}
+	d.recentAnswerID = "D-0001"
+	d.recentAnswerAt = d.now()
+	snap := d.snapshot(context.Background(), Inbound{ThreadID: "feed", Text: "Check status", ReplyTo: "task-1"})
+	assertNoHan("snapshot(en)", snap.Text)
+	if !strings.Contains(snap.Text, config.ReplyLanguageReminderEn) {
+		t.Fatalf("snapshot(en) missing English reply reminder")
+	}
+
+	if ok, err := d.cliFallback(context.Background(), Inbound{ThreadID: "feed", Text: "Check status"}, snap, textgen.Options{Provider: "claude"}); err != nil || !ok {
+		t.Fatalf("cliFallback failed: ok=%v err=%v", ok, err)
+	}
+	assertNoHan("cliFallback prompt", cliPrompt)
+
+	dZh := Desk{RepliesInEnglish: func() bool { return false }}
+	snapZh := dZh.snapshot(context.Background(), Inbound{Text: "hi"})
+	if !strings.Contains(snapZh.Text, config.ReplyLanguageReminderZh) {
+		t.Fatalf("snapshot(zh) missing Chinese reply reminder")
+	}
+
+	for _, spec := range d.toolbox(Inbound{}).Specs() {
+		assertNoHan("tool "+spec.Name, spec.Description)
+	}
+	if _, err := validate(Tool{Name: "create_task", Parameters: json.RawMessage(`{"type":"object","required":["title"],"properties":{"title":{"type":"string"}}}`)}, json.RawMessage(`{}`)); err == nil {
+		t.Fatal("expected validation error")
+	} else {
+		assertNoHan("validate missing", err.Error())
+	}
+	if _, err := validate(Tool{Name: "answer_decision", Parameters: json.RawMessage(`{"type":"object","required":["id","answer"],"properties":{"id":{"type":"string"},"answer":{"type":"string"}}}`)}, json.RawMessage(`{"id":"D-1"}`)); err == nil {
+		t.Fatal("expected answer_decision error")
+	} else {
+		assertNoHan("validate answer_decision", err.Error())
 	}
 }

@@ -42,7 +42,7 @@ func TestBuildGuidance_CompactSkillIndexLimits(t *testing.T) {
 	beeDescription := string(runes[:beeSkillIndexDescriptionMaxRunes]) + "…"
 
 	lead := backend.buildGuidance(workDir, projctx.LeadSkillIndexDescriptionMaxRunes, false)
-	if !strings.Contains(lead, "[mcode 技能目录]") {
+	if !strings.Contains(lead, "[mcode skill catalog]") {
 		t.Fatalf("普通会话应注入技能目录，got %q", lead)
 	}
 	if !strings.Contains(lead, leadDescription) {
@@ -54,12 +54,12 @@ func TestBuildGuidance_CompactSkillIndexLimits(t *testing.T) {
 	if !strings.Contains(lead, filepath.Join(home, ".agents", "skills", "demo", "SKILL.md")) {
 		t.Fatalf("技能目录应包含技能 path，got %q", lead)
 	}
-	if strings.Contains(lead, "[mcode 已启用技能]") {
+	if strings.Contains(lead, "[mcode enabled skills]") {
 		t.Fatalf("普通会话不应再注入全量清单标题，got %q", lead)
 	}
 
 	compact := backend.buildGuidance(workDir, beeSkillIndexDescriptionMaxRunes, true)
-	if !strings.Contains(compact, "[mcode 技能目录]") {
+	if !strings.Contains(compact, "[mcode skill catalog]") {
 		t.Fatalf("子代理引导词应带精简技能目录，got %q", compact)
 	}
 	if !strings.Contains(compact, "demo") {
@@ -77,13 +77,13 @@ func TestBuildGuidance_CompactSkillIndexLimits(t *testing.T) {
 	if strings.Contains(compact, longDescription) {
 		t.Fatalf("精简目录不应带完整描述，got %q", compact)
 	}
-	if strings.Contains(compact, "[mcode 已启用技能]") {
+	if strings.Contains(compact, "[mcode enabled skills]") {
 		t.Fatalf("子代理引导词不应包含全量清单标题，got %q", compact)
 	}
 
 	// maxSkillRunes 为 0 时仍走带完整描述的全量清单分支。
 	full := backend.buildGuidance(workDir, 0, false)
-	if !strings.Contains(full, "[mcode 已启用技能]") {
+	if !strings.Contains(full, "[mcode enabled skills]") {
 		t.Fatalf("maxSkillRunes 为 0 时应注入全量技能清单，got %q", full)
 	}
 	if !strings.Contains(full, longDescription) {

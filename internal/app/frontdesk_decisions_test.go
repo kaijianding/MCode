@@ -53,7 +53,7 @@ func TestFrontdeskRecentIncludesSystemResults(t *testing.T) {
 	if err != nil || len(messages) != 2 {
 		t.Fatal(messages, err)
 	}
-	if messages[0].Content[0].Text != "任务结果：检查任务 完成" || messages[1].Content[0].Text != "决策 D-0001 已答：选甲" {
+	if messages[0].Content[0].Text != "Task result: 检查任务 完成" || messages[1].Content[0].Text != "Decision D-0001 answered: 选甲" {
 		t.Fatal(messages)
 	}
 }

@@ -214,7 +214,7 @@ func TestSwarmPlanDispatcher(t *testing.T) {
 	blocked := "```swarm\n[{\"prompt\":\"blocked\",\"tier\":\"edit\"}]\n```"
 	d.feed("lead", "project", blocked)
 	d.settleTurn("lead", "project", blocked)
-	if h.rounds != 0 || h.dispatched != 0 || len(h.notices) != 1 || !strings.Contains(h.notices[0], "Plan 模式") {
+	if h.rounds != 0 || h.dispatched != 0 || len(h.notices) != 1 || !strings.Contains(h.notices[0], "Plan mode") {
 		t.Fatalf("拒绝结果异常: %+v", h)
 	}
 	d.reset("lead")
@@ -273,7 +273,7 @@ func TestSwarmPlanStreamRetryRead(t *testing.T) {
 	blocked := "```swarm\n[{\"prompt\":\"same\",\"tier\":\"edit\"}]\n```"
 	d.feed("lead", "project", blocked)
 	d.settleTurn("lead", "project", blocked)
-	if h.dispatched != 0 || len(h.notices) != 1 || !strings.Contains(h.notices[0], "本回合有 1 个其他档的条目没有派发") {
+	if h.dispatched != 0 || len(h.notices) != 1 || !strings.Contains(h.notices[0], "1 entries of other tiers were not dispatched") {
 		t.Fatalf("Plan 模式拒绝计数异常: %+v", h)
 	}
 	d.reset("lead")
@@ -295,9 +295,9 @@ func TestSubmitAndBlockRejectBadAcceptance(t *testing.T) {
 		{Task: "好条目", Prompt: "good prompt", Acceptance: []string{"go test -run TestGood ./internal/ui/"}},
 	})
 	if !strings.HasPrefix(got, "Started 1 bee(s).") ||
-		!strings.Contains(got, "条目「坏条目」未启动") ||
+		!strings.Contains(got, "Entry \"坏条目\" was not started") ||
 		!strings.Contains(got, "go test ./internal/ui/") ||
-		!strings.Contains(got, "改正后重新派发") {
+		!strings.Contains(got, "Fix it and dispatch again.") {
 		t.Fatalf("submit 拒绝提示异常: %q", got)
 	}
 	waitSwarm(t, func() bool { return len(sh.dispatched()) == 1 })
@@ -314,7 +314,7 @@ func TestSubmitAndBlockRejectBadAcceptance(t *testing.T) {
 	if bh.dispatched != 0 || bh.rounds != 0 {
 		t.Fatalf("被拒块条目不应消耗轮次或派发: %+v", bh)
 	}
-	if len(bh.notices) != 1 || !strings.Contains(bh.notices[0], "条目「块坏条目」未启动") || !strings.Contains(bh.notices[0], "macOS 没有 timeout 命令") {
+	if len(bh.notices) != 1 || !strings.Contains(bh.notices[0], "Entry \"块坏条目\" was not started") || !strings.Contains(bh.notices[0], "macOS has no timeout command") {
 		t.Fatalf("块拒绝回送异常: %+v", bh.notices)
 	}
 	bd.reset("lead")
@@ -337,7 +337,7 @@ func TestSubmitAndBlockRerunAcceptance(t *testing.T) {
 				if rerunErr != nil {
 					return swarm.Bee{}, []string{rerunErr.Error()}, rerunErr
 				}
-				return swarm.Bee{}, []string{"已在 Aspen 保留的副本上重跑验收（1 条），结果稍后汇报"}, nil
+				return swarm.Bee{}, []string{"Acceptance (1 commands) is rerunning on the copy kept for Aspen; the result will be reported later"}, nil
 			}
 			dispatchedCalls++
 			return swarm.Bee{}, nil, nil
@@ -359,16 +359,16 @@ func TestSubmitAndBlockRerunAcceptance(t *testing.T) {
 	got := d.submit("lead", "project", []swarm.Delegation{{
 		Prompt: "重跑验收", ReworkOf: "Aspen", Rerun: true, Acceptance: []string{"go test -run TestFoo ./p"},
 	}})
-	if !strings.Contains(got, "已在 Aspen 保留的副本上重跑验收（1 条），结果稍后汇报") || dispatchedCalls != 0 || rerunCalls != 1 {
+	if !strings.Contains(got, "Acceptance (1 commands) is rerunning on the copy kept for Aspen; the result will be reported later") || dispatchedCalls != 0 || rerunCalls != 1 {
 		t.Fatalf("submit 成功重跑结果异常: %q dispatched=%d rerun=%d", got, dispatchedCalls, rerunCalls)
 	}
 
 	d.reset("lead")
-	rerunErr = errors.New("重跑验收失败：Aspen 的副本已回收，只能派新 bee 按补丁重做")
+	rerunErr = errors.New("Acceptance rerun failed: the copy of Aspen was already reclaimed; dispatch a new bee to redo it from the patch")
 	got = d.submit("lead", "project", []swarm.Delegation{{
 		Prompt: "重跑验收", ReworkOf: "Aspen", Rerun: true, Acceptance: []string{"go test -run TestFoo ./p"},
 	}})
-	if !strings.Contains(got, "重跑验收失败：Aspen 的副本已回收，只能派新 bee 按补丁重做") {
+	if !strings.Contains(got, "Acceptance rerun failed: the copy of Aspen was already reclaimed; dispatch a new bee to redo it from the patch") {
 		t.Fatalf("submit 失败结果未带回错误: %q", got)
 	}
 
@@ -377,7 +377,7 @@ func TestSubmitAndBlockRerunAcceptance(t *testing.T) {
 	block := "```swarm\n[{\"prompt\":\"块重跑\",\"reworkOf\":\"Aspen\",\"rerun\":true,\"acceptance\":[\"go test -run TestFoo ./p\"]}]\n```"
 	d.feed("lead", "project", block)
 	d.settleTurn("lead", "project", block)
-	if len(blockProblems) != 1 || !strings.Contains(blockProblems[0], "重跑验收失败：Aspen 的副本已回收，只能派新 bee 按补丁重做") {
+	if len(blockProblems) != 1 || !strings.Contains(blockProblems[0], "Acceptance rerun failed: the copy of Aspen was already reclaimed; dispatch a new bee to redo it from the patch") {
 		t.Fatalf("块路径未回送重跑失败原因: %+v", blockProblems)
 	}
 	if dispatchedCalls != 0 {

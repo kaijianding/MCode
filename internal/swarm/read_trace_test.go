@@ -21,8 +21,8 @@ func TestApplyReadTrace_NoPaths(t *testing.T) {
 	if c.ReadChecked {
 		t.Fatalf("传入 nil 时 ReadChecked 应为 false")
 	}
-	if s := c.Summary(); !strings.HasSuffix(s, "，读取记录不可用") {
-		t.Fatalf("期望以 '，读取记录不可用' 结尾，实际: %q", s)
+	if s := c.Summary(); !strings.HasSuffix(s, ", read record unavailable") {
+		t.Fatalf("期望以 ', read record unavailable' 结尾，实际: %q", s)
 	}
 
 	// 传入空切片
@@ -30,8 +30,8 @@ func TestApplyReadTrace_NoPaths(t *testing.T) {
 	if c.ReadChecked {
 		t.Fatalf("传入空切片时 ReadChecked 应为 false")
 	}
-	if s := c.Summary(); !strings.HasSuffix(s, "，读取记录不可用") {
-		t.Fatalf("期望以 '，读取记录不可用' 结尾，实际: %q", s)
+	if s := c.Summary(); !strings.HasSuffix(s, ", read record unavailable") {
+		t.Fatalf("期望以 ', read record unavailable' 结尾，实际: %q", s)
 	}
 }
 
@@ -51,7 +51,7 @@ func TestApplyReadTrace_AllRead(t *testing.T) {
 	if len(c.NotRead) != 0 {
 		t.Fatalf("NotRead 应为空，实际: %v", c.NotRead)
 	}
-	expected := "引用 2/2 核实，读取一致"
+	expected := "cited 2/2 verified, reads consistent"
 	if s := c.Summary(); s != expected {
 		t.Fatalf("期望 %q，实际: %q", expected, s)
 	}
@@ -73,7 +73,7 @@ func TestApplyReadTrace_OneMissing(t *testing.T) {
 	if len(c.NotRead) != 1 || c.NotRead[0] != "secret.go" {
 		t.Fatalf("NotRead 应包含 [secret.go]，实际: %v", c.NotRead)
 	}
-	expected := "引用 3/3 核实，未读却引用：secret.go"
+	expected := "cited 3/3 verified, cited without reading: secret.go"
 	if s := c.Summary(); s != expected {
 		t.Fatalf("期望 %q，实际: %q", expected, s)
 	}
@@ -88,7 +88,7 @@ func TestApplyReadTrace_OneMissing(t *testing.T) {
 	if len(c4.NotRead) != 4 {
 		t.Fatalf("NotRead 应包含 4 项，实际: %v", c4.NotRead)
 	}
-	expected4 := "引用 5/5 核实，未读却引用：a.go, b.go, c.go"
+	expected4 := "cited 5/5 verified, cited without reading: a.go, b.go, c.go"
 	if s := c4.Summary(); s != expected4 {
 		t.Fatalf("期望 %q，实际: %q", expected4, s)
 	}
@@ -107,8 +107,8 @@ func TestApplyReadTrace_SuffixMatching(t *testing.T) {
 	if len(c1.NotRead) != 0 {
 		t.Fatalf("引用相对路径且读取绝对路径应匹配成功，实际 NotRead: %v", c1.NotRead)
 	}
-	if !strings.HasSuffix(c1.Summary(), "，读取一致") {
-		t.Fatalf("期望以 '，读取一致' 结尾，实际: %q", c1.Summary())
+	if !strings.HasSuffix(c1.Summary(), ", reads consistent") {
+		t.Fatalf("期望以 ', reads consistent' 结尾，实际: %q", c1.Summary())
 	}
 
 	// 场景 2：引用为绝对路径，读取记录为相对路径
@@ -121,8 +121,8 @@ func TestApplyReadTrace_SuffixMatching(t *testing.T) {
 	if len(c2.NotRead) != 0 {
 		t.Fatalf("引用绝对路径且读取相对路径应匹配成功，实际 NotRead: %v", c2.NotRead)
 	}
-	if !strings.HasSuffix(c2.Summary(), "，读取一致") {
-		t.Fatalf("期望以 '，读取一致' 结尾，实际: %q", c2.Summary())
+	if !strings.HasSuffix(c2.Summary(), ", reads consistent") {
+		t.Fatalf("期望以 ', reads consistent' 结尾，实际: %q", c2.Summary())
 	}
 
 	// 场景 3：非路径分隔符的同名后缀不应误匹配（如 not_calc.go 与 calc.go）

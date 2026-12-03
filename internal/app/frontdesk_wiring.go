@@ -183,6 +183,12 @@ func wireFrontdesk(a *App, dataDir string) {
 		}
 		steward := current.Orchestration.Steward
 		return steward.CLIFallback, steward.Provider, steward.Model
+	}, RepliesInEnglish: func() bool {
+		current, err := config.Load(dataDir)
+		if err != nil {
+			return config.SessionConfig{}.RepliesInEnglish()
+		}
+		return current.Session.RepliesInEnglish()
 	}}
 	if a.automation != nil {
 		desk.Automations = frontdeskAutomation{service: a.automation, store: a.store}

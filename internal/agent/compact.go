@@ -468,7 +468,7 @@ func compactMessages(ctx context.Context, client llm.Client, base llm.Request, w
 func summarize(ctx context.Context, client llm.Client, base llm.Request, start, end, window, overhead int) (string, llm.Usage, error) {
 	request := base
 	request.Messages = append([]llm.Message(nil), base.Messages[:end]...)
-	instruction := fmt.Sprintf("你正在为当前会话生成压缩摘要。只总结本指令之前的会话消息中，零基下标 [%d,%d) 的消息，即第 %d 条至第 %d 条。计数不含 System、Tools 和本条指令。前面的消息仅供理解语境，不要再次总结；本条指令也不属于摘要内容。目标之后的近期消息未随此请求发送，不要补写其内容。只输出摘要正文，不调用任何工具，不继续执行原任务。\n\n%s", start, end, start+1, end, strings.Replace(summaryInstruction, "the conversation so far", "the specified message range", 1))
+	instruction := fmt.Sprintf("You are generating a compaction summary for the current session. Summarize only the messages at 0-based indices [%d,%d) (messages %d through %d) among the conversation messages before this instruction. The count excludes System, Tools, and this instruction. Earlier messages are for context only; do not summarize them again, and this instruction is not part of the summary. Recent messages after the target range were not sent with this request; do not extrapolate their content. Output only the summary text, do not call any tools, and do not continue the original task.\n\n%s", start, end, start+1, end, strings.Replace(summaryInstruction, "the conversation so far", "the specified message range", 1))
 	request.Messages = append(request.Messages, llm.Message{Role: "user", Content: []llm.Part{{Type: "text", Text: instruction}}})
 	request.CacheBreakpoints = nil
 	for _, index := range base.CacheBreakpoints {
@@ -525,7 +525,7 @@ func summarizeTruncated(ctx context.Context, client llm.Client, model string, me
 			if part.Type == "text" {
 				text := []rune(part.Text)
 				if len(text) > 4000 {
-					part.Text = string(text[:2000]) + fmt.Sprintf("…（已截断 %d 字符）…", len(text)-3000) + string(text[len(text)-1000:])
+					part.Text = string(text[:2000]) + fmt.Sprintf("…(%d characters truncated)…", len(text)-3000) + string(text[len(text)-1000:])
 				}
 			}
 		}
@@ -540,8 +540,8 @@ func summarizeTruncated(ctx context.Context, client llm.Client, model string, me
 			truncate(&prefix[i])
 		}
 	}
-	omitted := llm.Message{Role: "user", Content: []llm.Part{{Type: "text", Text: "（更早的对话已省略）"}}}
-	instruction := llm.Part{Type: "text", Text: "请按系统提示的要求，总结以上对话，用于在新的上下文中继续工作。只输出摘要。"}
+	omitted := llm.Message{Role: "user", Content: []llm.Part{{Type: "text", Text: "(Earlier conversation omitted)"}}}
+	instruction := llm.Part{Type: "text", Text: "Follow the system prompt to summarize the conversation above so work can continue in a fresh context. Output only the summary."}
 	for len(prefix) > 0 {
 		tokens := tokensForMessages(prefix) + (len(summaryInstruction)+3)/4 + tokensForMessage(llm.Message{Role: "user", Content: []llm.Part{instruction}})
 		if prefix[0].Role != "user" {

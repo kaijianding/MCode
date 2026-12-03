@@ -75,7 +75,7 @@ func TestHardLockApproverDeniesLockedCommand(t *testing.T) {
 	if msg.Role != "system" || msg.Kind == nil || *msg.Kind != "info" {
 		t.Fatalf("系统消息字段不匹配: %+v", msg)
 	}
-	if !strings.Contains(msg.Text, "危险操作已锁定，需要用户答决策卡后解锁") {
+	if !strings.Contains(msg.Text, "Dangerous operation locked; the user must answer the decision card to unlock it") {
 		t.Fatalf("系统消息正文不匹配: %q", msg.Text)
 	}
 }
@@ -130,7 +130,7 @@ func TestHardLockApproverInteractAutoDenied(t *testing.T) {
 	if !resp.AutoDenied {
 		t.Fatal("AutoDenied = false, want true")
 	}
-	if !strings.Contains(resp.Feedback, "危险操作已锁定，需要用户答决策卡后解锁") {
+	if !strings.Contains(resp.Feedback, "Dangerous operation locked; the user must answer the decision card to unlock it") {
 		t.Fatalf("Feedback = %q, want hard lock reason", resp.Feedback)
 	}
 }
