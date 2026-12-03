@@ -1,17 +1,20 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
 	"log"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/updater"
@@ -147,6 +150,22 @@ type openResult struct {
 	err    error
 }
 
+// runPrompt 执行 mcode -p 命令行一次性文本生成，不启动 GUI，成功输出到 stdout 并返回 0。
+func runPrompt(prompt string) int {
+	home, _ := os.UserHomeDir()
+	_ = os.Setenv("PATH", augmentedPath(os.Getenv("PATH"), home, runtime.GOOS))
+	dataDir := datadir.Resolve("", false)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	out, err := app.GeneratePromptText(ctx, dataDir, prompt)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	fmt.Println(out)
+	return 0
+}
+
 func main() {
 	startuptrace.Mark("main entered")
 	// 主 goroutine 的 panic 先记录日志、弹窗（Windows），再重新抛出交给 SetCrashOutput
@@ -159,6 +178,10 @@ func main() {
 			panic(r)
 		}
 	}()
+
+	if len(os.Args) == 3 && os.Args[1] == "-p" {
+		os.Exit(runPrompt(os.Args[2]))
+	}
 
 	// 单实例：macOS 由 LaunchServices 保证，Windows/Linux 靠 mygo 的 socket 锁。必须在
 	// config.Load 与 app.Open 之前抢锁，否则第二个实例会去争同一个 sqlite 库。抢不到锁时

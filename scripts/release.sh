@@ -53,13 +53,13 @@ while [[ $# -gt 0 ]]; do
     shift
 done
 VERSION_ARG="${VERSION_ARG:-patch}"
-AI_AGENT="${MCODE_RELEASE_AGENT:-claude}"
+AI_AGENT="${MCODE_RELEASE_AGENT:-mcode}"
 AI_MODEL="${MCODE_RELEASE_MODEL:-}"
 CONFIRM_SECONDS="${MCODE_RELEASE_CONFIRM_SECONDS:-60}"
 if [[ -z "$NOTES_FILE" && -z "${MCODE_RELEASE_NOTES_CMD:-}" ]]; then
     case "$AI_AGENT" in
-        claude|codex|pi) ;;
-        *) echo '错误: 不支持的 MCODE_RELEASE_AGENT（可选 claude、codex、pi）' >&2; exit 1 ;;
+        mcode|claude|codex|pi) ;;
+        *) echo '错误: 不支持的 MCODE_RELEASE_AGENT（可选 mcode、claude、codex、pi）' >&2; exit 1 ;;
     esac
 fi
 cd "$ROOT_DIR"
@@ -138,6 +138,7 @@ else
         read -r -a AI_CMD <<< "$MCODE_RELEASE_NOTES_CMD"
     else
         case "$AI_AGENT" in
+            mcode) AI_CMD=(env CGO_ENABLED=0 go run ./cmd/mcode -p) ;;
             claude) AI_CMD=(claude -p); [[ -z "$AI_MODEL" ]] || AI_CMD+=(--model "$AI_MODEL") ;;
             pi) AI_CMD=(pi -p --no-session --no-tools); [[ -z "$AI_MODEL" ]] || AI_CMD+=(--model "$AI_MODEL") ;;
             codex)
@@ -150,7 +151,13 @@ else
     if [[ ${#AI_CMD[@]} -eq 0 ]] || ! command -v "${AI_CMD[0]}" >/dev/null 2>&1; then
         echo '提示: 未找到 AI 命令，使用提交标题草稿' >&2
     else
-        echo "正在用 ${AI_CMD[0]}（${AI_MODEL:-默认模型}）生成更新内容…" >&2
+        ai_label="${AI_CMD[0]}"
+        ai_model="${AI_MODEL:-默认模型}"
+        if [[ -z "${MCODE_RELEASE_NOTES_CMD:-}" && "$AI_AGENT" == mcode ]]; then
+            ai_label="mcode"
+            ai_model="应用设置的模型"
+        fi
+        echo "正在用 ${ai_label}（${ai_model}）生成更新内容…" >&2
         PROMPT="你正在为 MCode（面向 AI 编程代理的 macOS 桌面应用）版本 $NEXT 撰写发布说明。根据以下提交和文件统计，用 Markdown 撰写面向用户的中文亮点。按 ### 新功能、### 改进、### 修复 分组，省略空分组；每条用一句短句，总计最多 8 条；合并相关提交；省略测试、重构、CI、文档、发布杂务和内部细节。不要版本标题、前言或结束语，只输出 Markdown。
 
 $(head -c 60000 "$AI_INPUT_TEMP")"
