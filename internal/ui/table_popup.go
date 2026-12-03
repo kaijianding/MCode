@@ -235,7 +235,9 @@ func renderExpandableTable(c *ui.Context, s *chatState, o *markdown.Options, d *
 	key := tablePopupKey(o, d.Block(i).Start)
 	// 单元格只在渲染时取一次：浮窗里的复制按钮直接用这份结果，避免渲染期重新解析文档。
 	rows := tableCellsFromDocument(d, i)
-	ui.Column(c).AlignSelf(ui.Stretch).Children(func() {
+	// 外层按表格固有宽度收紧并水平居中（MaxWidthPercent(100) 兜底不超出父容器），
+	// 使绝对定位的「展开」按钮落在表格本体（或超宽时的可见视口）右上角内侧。
+	ui.Column(c).AlignSelf(ui.Center).MaxWidthPercent(100).Children(func() {
 		markdown.View(c, src, opts)
 		renderTableExpandButton(c, s, key, src, opts, rows)
 	})

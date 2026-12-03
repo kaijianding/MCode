@@ -1,6 +1,7 @@
 package mcodeui
 
 import (
+	"math"
 	"reflect"
 	"strings"
 	"testing"
@@ -8,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 	"github.com/egoist/mygo/ui/markdown/parser"
+	"mcode/internal/locale"
 )
 
 // TestClampTablePopupSize 校验浮窗尺寸夹取：默认比例、最小尺寸、最大尺寸与窗口过小的情况。
@@ -305,4 +307,112 @@ func TestTableCellsFromDocument(t *testing.T) {
 	if tableCellsFromDocument(nil, 0) != nil {
 		t.Fatal("空文档不应产生表格单元格")
 	}
+}
+
+// TestExpandableTableCentersAndButtonHugsTable 校验窄表格水平居中且「展开」按钮贴近表格右上角，
+// 以及超宽表格的外层容器宽度不超过父容器。
+func TestExpandableTableCentersAndButtonHugsTable(t *testing.T) {
+	setAppReduceMotion(t, true)
+
+	t.Run("窄表格居中且按钮贴近表格右上角", func(t *testing.T) {
+		const containerW = 800
+		const src = "| 名称 | 值 |\n| --- | --- |\n| 甲 | 1 |\n\n"
+
+		o := &markdown.Options{}
+		s := &chatState{}
+		installTableExpandHook(o, s)
+
+		tt := ui.NewTester(func(c *ui.Context) {
+			ui.Column(c).Width(containerW).Label("table-container").Children(func() {
+				markdown.View(c, src, o)
+			})
+		}, containerW+40, 300)
+		tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+		tt.Frame()
+
+		containerRect, ok := tt.Find("table-container")
+		if !ok {
+			t.Fatal("未找到外层容器")
+		}
+		tableAcc, ok := tt.AccessByRole(ui.RoleTable, "")
+		if !ok {
+			t.Fatal("未找到渲染后的表格")
+		}
+		btnRect, ok := tt.Find(locale.T("miscTableExpandLabel"))
+		if !ok {
+			t.Fatal("未找到表格展开按钮")
+		}
+
+		if tableAcc.Bounds.W <= 0 || tableAcc.Bounds.W >= containerRect.W-100 {
+			t.Fatalf("窄表格宽度异常: table=%+v container=%+v", tableAcc.Bounds, containerRect)
+		}
+
+		leftMargin := tableAcc.Bounds.X - containerRect.X
+		rightMargin := (containerRect.X + containerRect.W) - (tableAcc.Bounds.X + tableAcc.Bounds.W)
+		if math.Abs(float64(leftMargin-rightMargin)) > 2 {
+			t.Fatalf("表格未水平居中: leftMargin=%.2f rightMargin=%.2f table=%+v container=%+v",
+				leftMargin, rightMargin, tableAcc.Bounds, containerRect)
+		}
+
+		tableRight := tableAcc.Bounds.X + tableAcc.Bounds.W
+		btnRight := btnRect.X + btnRect.W
+		if math.Abs(float64(tableRight-btnRight)) > 8 {
+			t.Fatalf("展开按钮右边缘未贴近表格右边缘: tableRight=%.2f btnRight=%.2f table=%+v btn=%+v",
+				tableRight, btnRight, tableAcc.Bounds, btnRect)
+		}
+		containerRight := containerRect.X + containerRect.W
+		if containerRight-btnRight < 20 {
+			t.Fatalf("展开按钮仍贴在容器右边缘: btnRight=%.2f containerRight=%.2f", btnRight, containerRight)
+		}
+	})
+
+	t.Run("宽表格外层宽度不超过容器宽度", func(t *testing.T) {
+		const containerW = 260
+		const wideSrc = "| ColumnOne | ColumnTwo | ColumnThree | ColumnFour | ColumnFive | ColumnSix |\n| --- | --- | --- | --- | --- | --- |\n| AlphaValue | BetaValue | GammaValue | DeltaValue | EpsilonValue | ZetaValue |\n\n"
+
+		o := &markdown.Options{}
+		s := &chatState{}
+		installTableExpandHook(o, s)
+
+		var mdWidth float32
+		tt := ui.NewTester(func(c *ui.Context) {
+			ui.Column(c).Width(containerW).AlignItems(ui.Start).Label("wide-table-container").Children(func() {
+				el := markdown.View(c, wideSrc, o)
+				mdWidth = el.LayoutBounds().W
+			})
+		}, 600, 300)
+		tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+		tt.Frame()
+		tt.Frame()
+
+		containerRect, ok := tt.Find("wide-table-container")
+		if !ok {
+			t.Fatal("未找到宽表格外层容器")
+		}
+		tableAcc, ok := tt.AccessByRole(ui.RoleTable, "")
+		if !ok {
+			t.Fatal("未找到宽表格本体")
+		}
+		colSix, ok := tt.AccessByRole(ui.RoleColumnHeader, "ColumnSix")
+		if !ok {
+			t.Fatal("未找到宽表格末列表头")
+		}
+		btnRect, ok := tt.Find(locale.T("miscTableExpandLabel"))
+		if !ok {
+			t.Fatal("未找到宽表格展开按钮")
+		}
+
+		if !colSix.Offscreen {
+			t.Fatalf("测试前提不成立：宽表格末列表头未超出 260 容器可视区: colSix=%+v table=%+v", colSix, tableAcc)
+		}
+		if tableAcc.Bounds.W > containerRect.W+0.5 {
+			t.Fatalf("宽表格可视区宽度超出容器: tableW=%.2f containerW=%.2f", tableAcc.Bounds.W, containerRect.W)
+		}
+		if mdWidth <= 0 || mdWidth > containerRect.W+0.5 {
+			t.Fatalf("宽表格外层宽度超出容器: mdWidth=%.2f containerW=%.2f", mdWidth, containerRect.W)
+		}
+		if btnRect.X+btnRect.W > containerRect.X+containerRect.W+0.5 {
+			t.Fatalf("宽表格展开按钮超出容器右边缘: btn=%+v container=%+v", btnRect, containerRect)
+		}
+	})
 }
