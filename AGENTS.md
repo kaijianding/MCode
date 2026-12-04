@@ -30,3 +30,4 @@
    - 渲染函数读包级 `atomic`、`sync.Map` 或 map 状态，靠每帧重读刷新界面；
    - `ui.Services` 调用（1.0 已删除）；
    - 绕过 `internal/ui/motion_presets.go`，直接在 `ui.Element` 上调 `AnimateTo` / `Loop` / `Keyframes` / `Transition`。
+   - 迁移在独立 worktree 分支进行，期间 main 的 `internal/ui` 冻结：只修 bug，不加功能、不重构。计划与进度见 `docs/mygo-1.0-migration-plan.md`。
