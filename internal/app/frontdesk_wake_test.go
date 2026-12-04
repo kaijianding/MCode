@@ -24,8 +24,14 @@ type wakeRecorder struct {
 }
 
 func (w *wakeRecorder) Stream(_ context.Context, req llm.Request, cb func(llm.Delta)) (*llm.Response, error) {
+	var parts []string
+	for _, p := range req.Messages[0].Content {
+		if p.Type == "text" {
+			parts = append(parts, p.Text)
+		}
+	}
 	w.mu.Lock()
-	w.texts = append(w.texts, req.Messages[0].Content[0].Text)
+	w.texts = append(w.texts, strings.Join(parts, "\n"))
 	w.mu.Unlock()
 	cb(llm.Delta{Type: "text", Text: "[[静默]]"})
 	return &llm.Response{Message: llm.Message{Role: "assistant"}}, nil

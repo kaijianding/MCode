@@ -136,7 +136,7 @@ type roundDeadlineClient struct {
 func (c *roundDeadlineClient) Stream(ctx context.Context, req llm.Request, _ func(llm.Delta)) (*llm.Response, error) {
 	c.deadline, _ = ctx.Deadline()
 	if len(req.Messages) > 0 {
-		c.images = len(req.Messages[0].Content) - 1
+		c.images = len(req.Messages[0].Content) - 2
 	}
 	<-ctx.Done()
 	return nil, ctx.Err()
@@ -263,7 +263,7 @@ func TestResultAndSnapshotTruncationMarkers(t *testing.T) {
 		{name: "conversation", text: strings.Repeat("c", 4000)},
 		{name: "user", text: strings.Repeat("u", 4000)},
 	}
-	joined := joinSnapshotSections(sections)
+	joined := joinSnapshotSections(sections, snapshotMaxRunes)
 	if len([]rune(joined)) > snapshotMaxRunes || strings.Contains(joined, "m") || strings.Contains(joined, "c") || strings.Contains(joined, "d") {
 		t.Fatalf("快照分段裁剪错误: 长度=%d", len([]rune(joined)))
 	}
@@ -925,7 +925,7 @@ func TestDirectAnswersAndDecisionCorrection(t *testing.T) {
 		if err := d.AnswerDecision(context.Background(), "D-0001", "A", "owner"); err != nil {
 			t.Fatal(err)
 		}
-		if err := d.HandleMessage(context.Background(), Inbound{Text: "改成 B"}); err != nil || !strings.Contains(s.requests[0].System, "Recently answered D-0001") || !reflect.DeepEqual(f.events, []string{"answer:D-0001:A", "list", "answer:D-0001:B"}) {
+		if err := d.HandleMessage(context.Background(), Inbound{Text: "改成 B"}); err != nil || !strings.Contains(s.requests[0].Messages[0].Content[0].Text, "Recently answered D-0001") || !reflect.DeepEqual(f.events, []string{"answer:D-0001:A", "list", "answer:D-0001:B"}) {
 			t.Fatal(err, f.events)
 		}
 	})
@@ -953,6 +953,9 @@ func (m *committingMemory) Search(context.Context, string, string, int) ([]Memor
 }
 func (m *committingMemory) Get(context.Context, string, string) (MemoryHit, error) {
 	return MemoryHit{}, nil
+}
+func (m *committingMemory) Resident(context.Context, string) ([]MemoryHit, error) {
+	return nil, nil
 }
 func (m *committingMemory) Forget(context.Context, string, string) (bool, error) {
 	return false, nil
@@ -1138,7 +1141,8 @@ func TestModelFacingTextIsEnglish(t *testing.T) {
 		if strings.TrimSpace(s) == "" {
 			t.Fatalf("%s returned empty string", name)
 		}
-		for _, r := range s {
+		// silentReply 是界面隐藏回复用的固定协议标记，不是自然语言正文。
+		for _, r := range strings.ReplaceAll(s, silentReply, "") {
 			if unicode.Is(unicode.Han, r) {
 				t.Fatalf("%s contains Han character %q in:\n%s", name, r, s)
 			}

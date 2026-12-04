@@ -56,6 +56,31 @@ func (m frontdeskMemory) Get(ctx context.Context, path, id string) (frontdesk.Me
 	h, err := m.backend.get(ctx, path, id)
 	return frontdesk.MemoryHit{ID: h.ID, Title: h.Title, Content: h.Content}, err
 }
+
+// Resident 返回用户明确要求记住的、已采纳的记忆，最新的在前，内容取后端当前版本。
+func (m frontdeskMemory) Resident(ctx context.Context, path string) ([]frontdesk.MemoryHit, error) {
+	if m.backend == nil {
+		return nil, errFrontdeskMemoryUnavailable
+	}
+	proposals, err := m.store.ListMemoryProposals(ctx, path, store.MemoryProposalStatusAccepted, 100)
+	if err != nil {
+		return nil, err
+	}
+	seen := map[string]bool{}
+	var out []frontdesk.MemoryHit
+	for _, p := range proposals {
+		if p.Source != store.MemoryProposalSourceUser || p.RemoteMemoryID == "" || seen[p.RemoteMemoryID] {
+			continue
+		}
+		seen[p.RemoteMemoryID] = true
+		h, err := m.backend.get(ctx, path, p.RemoteMemoryID)
+		if err != nil { // 已删除或暂不可用的记忆不常驻
+			continue
+		}
+		out = append(out, frontdesk.MemoryHit{ID: p.RemoteMemoryID, Title: h.Title, Content: h.Content})
+	}
+	return out, nil
+}
 func (m frontdeskMemory) Commit(ctx context.Context, id string) (frontdesk.ProposeResult, error) {
 	if m.backend == nil {
 		return frontdesk.ProposeResult{ID: id, Status: store.MemoryProposalStatusPending}, errFrontdeskMemoryUnavailable

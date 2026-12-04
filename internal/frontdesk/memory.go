@@ -20,4 +20,6 @@ type MemoryService interface {
 	Get(ctx context.Context, projectPath, id string) (MemoryHit, error)
 	Propose(ctx context.Context, req ProposeRequest) (ProposeResult, error)
 	Commit(ctx context.Context, id string) (ProposeResult, error)
+	// Resident 返回需要常驻在系统提示里的记忆，最新的在前。
+	Resident(ctx context.Context, projectPath string) ([]MemoryHit, error)
 }

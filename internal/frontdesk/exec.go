@@ -56,13 +56,13 @@ func (d *Desk) loop(ctx context.Context, in Inbound, snap Snapshot) error {
 		return d.fallback(ctx, in, snap)
 	}
 	tools := d.toolbox(in)
-	parts := []llm.Part{{Type: "text", Text: in.Text}}
+	parts := []llm.Part{{Type: "text", Text: snap.Context}, {Type: "text", Text: in.Text}}
 	if len(in.Images) > 4 {
 		parts = append(parts, in.Images[:4]...)
 	} else {
 		parts = append(parts, in.Images...)
 	}
-	req := llm.Request{Model: d.Model, System: snap.Text, Messages: []llm.Message{{Role: "user", Content: parts}}, Tools: tools.Specs()}
+	req := llm.Request{Model: d.Model, System: snap.System, Messages: []llm.Message{{Role: "user", Content: parts}}, Tools: tools.Specs()}
 	rounds := d.MaxRounds
 	if rounds <= 0 || rounds > 4 {
 		rounds = 4

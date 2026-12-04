@@ -29,7 +29,7 @@ func newWakeClient(reply string, err error) *wakeClient {
 
 func (c *wakeClient) Stream(_ context.Context, r llm.Request, cb func(llm.Delta)) (*llm.Response, error) {
 	c.mu.Lock()
-	c.texts = append(c.texts, r.Messages[0].Content[0].Text)
+	c.texts = append(c.texts, r.Messages[0].Content[1].Text)
 	c.mu.Unlock()
 	c.called <- struct{}{}
 	if c.err != nil {

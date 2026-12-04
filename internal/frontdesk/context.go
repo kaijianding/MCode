@@ -50,7 +50,7 @@ type snapshotSection struct {
 	text string
 }
 
-func joinSnapshotSections(sections []snapshotSection) string {
+func joinSnapshotSections(sections []snapshotSection, budget int) string {
 	drop := map[string]bool{}
 	for _, name := range []string{"memory", "conversation", "done"} {
 		var total int
@@ -59,7 +59,7 @@ func joinSnapshotSections(sections []snapshotSection) string {
 				total += len([]rune(section.text))
 			}
 		}
-		if total <= snapshotMaxRunes {
+		if total <= budget {
 			break
 		}
 		drop[name] = true
@@ -76,7 +76,11 @@ func joinSnapshotSections(sections []snapshotSection) string {
 func (d *Desk) snapshot(ctx context.Context, in Inbound) Snapshot {
 	var s Snapshot
 	now := d.now()
-	sections := []snapshotSection{{name: "base", text: fmt.Sprintf("%s\n\n%s\nCurrent time: %s\n", systemPrompt, config.ReplyLanguageReminder(d.repliesInEnglish()), now.Format("2006-01-02 15:04:05 MST"))}}
+	s.System = systemPrompt + "\n\n" + config.ReplyLanguageReminder(d.repliesInEnglish())
+	if resident := d.residentText(ctx, now); resident != "" {
+		s.System += "\n\nRemembered:\n" + resident
+	}
+	var sections []snapshotSection
 	d.mu.Lock()
 	recentAnswerID, recentAnswerAt := d.recentAnswerID, d.recentAnswerAt
 	d.mu.Unlock()
@@ -119,7 +123,7 @@ func (d *Desk) snapshot(ctx context.Context, in Inbound) Snapshot {
 			sections = append(sections, snapshotSection{name: "decisions", text: fmt.Sprintf("Open decisions:\n%s", truncate(x.String(), 3000))})
 		}
 	}
-	if d.Memory != nil {
+	if d.Memory != nil && !in.Wake { // 常驻记忆已覆盖偏好，任务事件文本不适合当检索词
 		if hits, err := d.Memory.Search(ctx, d.ProjectPath, in.Text, 12); err == nil {
 			var x strings.Builder
 			for i, h := range hits {
@@ -134,9 +138,6 @@ func (d *Desk) snapshot(ctx context.Context, in Inbound) Snapshot {
 	if d.Feed != nil {
 		if msgs, err := d.Feed.Recent(ctx, in.ThreadID, 12); err == nil {
 			var x strings.Builder
-			if len(msgs) > 12 {
-				msgs = msgs[len(msgs)-12:]
-			}
 			for _, m := range msgs {
 				for _, p := range m.Content {
 					if p.Type == "text" {
@@ -150,7 +151,8 @@ func (d *Desk) snapshot(ctx context.Context, in Inbound) Snapshot {
 	if in.ReplyTo != "" {
 		sections = append(sections, snapshotSection{name: "reply", text: fmt.Sprintf("Replying to task: %s\n", truncate(in.ReplyTo, 200))})
 	}
-	sections = append(sections, snapshotSection{name: "user", text: fmt.Sprintf("User message: %s", truncate(in.Text, 4000))})
-	s.Text = joinSnapshotSections(sections)
+	sections = append(sections, snapshotSection{name: "time", text: "Current time: " + now.Format("2006-01-02 15:04 MST") + "\n"})
+	s.Context = joinSnapshotSections(sections, snapshotMaxRunes-len([]rune(s.System)))
+	s.Text = s.System + "\n\n" + s.Context + fmt.Sprintf("User message: %s", truncate(in.Text, 4000))
 	return s
 }

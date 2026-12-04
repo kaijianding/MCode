@@ -329,28 +329,61 @@ func (s *frontdeskServices) SetBusy(thread string, busy bool) {
 	s.backend.SetStewardBusy(thread, busy)
 }
 func (s *frontdeskServices) Recent(ctx context.Context, thread string, limit int) ([]llm.Message, error) {
-	messages, _, err := s.store.ListMessages(ctx, thread, 0, limit)
+	messages, _, err := s.store.ListMessages(ctx, thread, 0, limit*4)
 	if err != nil {
 		return nil, err
 	}
 	out := make([]llm.Message, 0, len(messages))
-	for _, m := range messages {
-		if m.Role == "system" && (m.Kind == "steward_result" || m.Kind == "steward_decision_answer") {
-			text := "Task result: " + strings.Join(strings.Fields(m.Text), " ")
-			if m.Kind == "steward_decision_answer" {
-				var answer struct{ ID, Answer string }
-				if json.Unmarshal([]byte(m.Text), &answer) == nil && answer.ID != "" {
-					text = "Decision " + answer.ID + " answered: " + strings.Join(strings.Fields(answer.Answer), " ")
-				} else {
-					text = "Decision answered: " + strings.Join(strings.Fields(m.Text), " ")
-				}
-			}
-			out = append(out, llm.Message{Role: "system", Content: []llm.Part{{Type: "text", Text: text}}})
+	counted := 0
+	for i := len(messages) - 1; i >= 0; i-- {
+		msg, counts, ok := recentMessage(messages[i])
+		if !ok {
 			continue
 		}
-		if m.Role == "user" || m.Role == "assistant" {
-			out = append(out, llm.Message{Role: m.Role, Content: []llm.Part{{Type: "text", Text: m.Text}}})
+		out = append(out, msg)
+		if counts {
+			counted++
+			if counted >= limit {
+				break
+			}
 		}
 	}
+	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
+		out[i], out[j] = out[j], out[i]
+	}
 	return out, nil
+}
+
+func recentMessage(m store.Message) (llm.Message, bool, bool) {
+	collapse := func(s string) string { return strings.Join(strings.Fields(s), " ") }
+	switch {
+	case m.Role == "system" && m.Kind == "steward_result":
+		return systemTextMessage("Task result: " + collapse(m.Text)), false, true
+	case m.Role == "system" && m.Kind == "steward_decision_answer":
+		var answer struct{ ID, Answer string }
+		if json.Unmarshal([]byte(m.Text), &answer) == nil && answer.ID != "" {
+			return systemTextMessage("Decision " + answer.ID + " answered: " + collapse(answer.Answer)), false, true
+		}
+		return systemTextMessage("Decision answered: " + collapse(m.Text)), false, true
+	case m.Role == "assistant" && m.Kind == "steward_result":
+		var res struct{ Title, Summary string }
+		if json.Unmarshal([]byte(m.Text), &res) == nil && (res.Title != "" || res.Summary != "") {
+			return systemTextMessage("Task result: " + collapse(res.Title) + ": " + collapse(res.Summary)), false, true
+		}
+		return systemTextMessage("Task result: " + collapse(m.Text)), false, true
+	case m.Role == "assistant" && m.Kind == "steward_decision":
+		var decision struct{ ID, Question string }
+		if json.Unmarshal([]byte(m.Text), &decision) == nil && decision.ID != "" {
+			return systemTextMessage("Decision " + decision.ID + " asked: " + collapse(decision.Question)), false, true
+		}
+		return systemTextMessage("Decision asked: " + collapse(m.Text)), false, true
+	case m.Role == "user" || m.Role == "assistant":
+		return llm.Message{Role: m.Role, Content: []llm.Part{{Type: "text", Text: m.Text}}}, true, true
+	default:
+		return llm.Message{}, false, false
+	}
+}
+
+func systemTextMessage(text string) llm.Message {
+	return llm.Message{Role: "system", Content: []llm.Part{{Type: "text", Text: text}}}
 }

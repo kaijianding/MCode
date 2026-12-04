@@ -106,7 +106,11 @@ func newToolbox(d *Desk, in Inbound) *Toolbox {
 			if edit {
 				req.TargetMemoryID = a["id"]
 			}
-			return d.Memory.Propose(c, req)
+			res, err := d.Memory.Propose(c, req)
+			if err == nil {
+				d.residentCache().invalidate()
+			}
+			return res, err
 		}
 	}
 	add("remember", "Remember a user preference or instruction", true, []string{"content"}, nil, memory(false))

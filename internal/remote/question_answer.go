@@ -43,6 +43,10 @@ func questionAnswerText(req wire.RemoteRequest, answers map[string][]string, ski
 		item := questionAnswerItem{Question: question, Answers: make([]string, 0, len(values))}
 		for _, v := range values {
 			if text := strings.TrimSpace(v); text != "" {
+				// 该记录仅用于回放，密钥不得写入数据库。
+				if q.IsSecret {
+					text = "******"
+				}
 				item.Answers = append(item.Answers, text)
 			}
 		}

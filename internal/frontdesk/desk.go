@@ -96,6 +96,7 @@ type Desk struct {
 	recentAnswerID   string
 	recentAnswerAt   time.Time
 	handle           func(context.Context, Inbound) error
+	resident         *residentCache
 }
 
 type messageFeed struct {
@@ -125,7 +126,9 @@ type Inbound struct {
 
 // Snapshot 保存前台调用使用的上下文。
 type Snapshot struct {
-	Text     string
+	Text     string // System、Context 与用户消息拼成的全文，供降级路径使用
+	System   string // 稳定的系统提示：规则、语言提醒与常驻记忆
+	Context  string // 每条消息变化的上下文，末行是分钟精度的当前时间
 	Answered string
 }
 
@@ -193,6 +196,10 @@ func (d *Desk) messageWorker(feed FeedStore) *Desk {
 		}
 	}
 	worker.recentAnswerID, worker.recentAnswerAt = d.recentAnswerID, d.recentAnswerAt
+	if d.resident == nil {
+		d.resident = &residentCache{}
+	}
+	worker.resident = d.resident
 	if d.Feed != nil {
 		worker.Feed = feed
 	}
