@@ -401,11 +401,17 @@ func beeStatusFromLastStatus(status string) string {
 // 状态优先取父会话 SwarmState 中对应 SwarmBee.Status；没有时用线程最近一轮的终态，最后才回退到 IsRunning。
 // 查表走派生视图的 statusByThread，侧边栏每帧对每个子代理调用也不会拷贝整份 SwarmState。
 func resolveBeeStatus(s *chatState, parentID string, bee Thread) string {
+	var view *swarmStateView
 	if s != nil {
-		if view := swarmStateViewFor(s); view != nil && (view.leadID == parentID || parentID == "") {
-			if status, ok := view.statusByThread[bee.ID]; ok && bee.ID != "" {
-				return MapBeeStatus(status, bee.IsRunning)
-			}
+		view = swarmStateViewFor(s)
+	}
+	return resolveBeeStatusFromView(view, parentID, bee)
+}
+
+func resolveBeeStatusFromView(view *swarmStateView, parentID string, bee Thread) string {
+	if view != nil && (view.leadID == parentID || parentID == "") {
+		if status, ok := view.statusByThread[bee.ID]; ok && bee.ID != "" {
+			return MapBeeStatus(status, bee.IsRunning)
 		}
 	}
 	if bee.IsRunning {

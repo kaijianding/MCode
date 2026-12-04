@@ -21,6 +21,7 @@ import (
 
 	"mcode/internal/agent/gate"
 	"mcode/internal/harness"
+	"mcode/internal/nativesess"
 	"mcode/internal/procattr"
 	"mcode/internal/procutil"
 	"mcode/internal/providers/loginenv"
@@ -161,6 +162,12 @@ func effectiveSystemPolicy(turn harness.Turn) string {
 	return turn.SystemPolicy + "\n\n" + planModeHint
 }
 
+// sessionActive 报告是否有别的进程正在写该会话，测试可替换。
+var sessionActive = func(sessionID string) bool {
+	home, err := os.UserHomeDir()
+	return err == nil && nativesess.ClaudeActive(home, sessionID)
+}
+
 // buildArgs 组装调用 Claude 命令行所需的参数列表。
 func buildArgs(turn harness.Turn, extra ...string) []string {
 	disallowed := nativeSubagentTools
@@ -195,6 +202,10 @@ func buildArgs(turn harness.Turn, extra ...string) []string {
 
 	if turn.SessionID != "" {
 		args = append(args, "--resume", turn.SessionID)
+		// 终端里的 Claude 还握着这个会话时，接着写同一份 transcript 会互相覆盖：改为分叉。
+		if turn.ForkIfActive && sessionActive(turn.SessionID) {
+			args = append(args, "--fork-session")
+		}
 	}
 
 	perm := permissionModeFor(turn)

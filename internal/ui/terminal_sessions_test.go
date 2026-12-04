@@ -1,0 +1,450 @@
+package mcodeui
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+	"mcode/internal/testenv"
+)
+
+type fakeTerminalClient struct {
+	*FakeClient
+
+	termMu       sync.Mutex
+	termSessions map[string][]TerminalSession
+	termCalls    map[string]int
+	resumeCalls  []resumeTerminalCall
+	resumeErr    error
+	resumeActive map[string]bool
+}
+
+type resumeTerminalCall struct {
+	ProjectID string
+	Session   TerminalSession
+}
+
+func newFakeTerminalClient() *fakeTerminalClient {
+	return &fakeTerminalClient{
+		FakeClient:   NewFakeClient(),
+		termSessions: make(map[string][]TerminalSession),
+		termCalls:    make(map[string]int),
+		resumeActive: make(map[string]bool),
+	}
+}
+
+func (f *fakeTerminalClient) SetTerminalSessions(projectID string, list []TerminalSession) {
+	f.termMu.Lock()
+	defer f.termMu.Unlock()
+	cloned := make([]TerminalSession, len(list))
+	copy(cloned, list)
+	f.termSessions[projectID] = cloned
+}
+
+func (f *fakeTerminalClient) TerminalSessionsCalls(projectID string) int {
+	f.termMu.Lock()
+	defer f.termMu.Unlock()
+	return f.termCalls[projectID]
+}
+
+func (f *fakeTerminalClient) ResumeCalls() []resumeTerminalCall {
+	f.termMu.Lock()
+	defer f.termMu.Unlock()
+	out := make([]resumeTerminalCall, len(f.resumeCalls))
+	copy(out, f.resumeCalls)
+	return out
+}
+
+func (f *fakeTerminalClient) TerminalSessions(_ context.Context, projectID string) ([]TerminalSession, error) {
+	f.termMu.Lock()
+	defer f.termMu.Unlock()
+	f.termCalls[projectID]++
+	list := f.termSessions[projectID]
+	out := make([]TerminalSession, len(list))
+	copy(out, list)
+	return out, nil
+}
+
+func (f *fakeTerminalClient) ResumeTerminalSession(_ context.Context, projectID string, s TerminalSession) (string, error) {
+	f.termMu.Lock()
+	f.resumeCalls = append(f.resumeCalls, resumeTerminalCall{ProjectID: projectID, Session: s})
+	err := f.resumeErr
+	f.termMu.Unlock()
+	if err != nil {
+		return "", err
+	}
+
+	f.mu.Lock()
+	f.nextThreadSeq++
+	newID := "t-term-" + s.ID
+	th := Thread{
+		ID:        newID,
+		ProjectID: projectID,
+		Title:     s.Title,
+		Provider:  s.Agent,
+		SessionID: s.ID,
+		UpdatedAt: time.Now(),
+	}
+	f.threads[projectID] = append(f.threads[projectID], th)
+	f.mu.Unlock()
+
+	f.termMu.Lock()
+	list := f.termSessions[projectID]
+	filtered := make([]TerminalSession, 0, len(list))
+	for _, item := range list {
+		if item.ID != s.ID {
+			filtered = append(filtered, item)
+		}
+	}
+	f.termSessions[projectID] = filtered
+	f.termMu.Unlock()
+
+	return newID, nil
+}
+
+func settleTerminalSessionsAnimations(t *testing.T, tt *ui.Tester) {
+	t.Helper()
+	for i := 0; i < 40; i++ {
+		tt.Advance(50 * time.Millisecond)
+		tt.Frame()
+		if !tt.FramePending() {
+			return
+		}
+	}
+	if tt.FramePending() {
+		t.Fatalf("推进动画时钟后仍有待处理帧")
+	}
+}
+
+func TestTerminalSessions_EmptyPageListsAndAllModal(t *testing.T) {
+	testenv.TempHome(t)
+	t.Setenv("MCODE_DATA", t.TempDir())
+	setAppReduceMotion(t, false)
+
+	fake := newFakeTerminalClient()
+	now := time.Now()
+	fake.SetTerminalSessions("p1", []TerminalSession{
+		{Agent: "claude", ID: "sess-1", Title: "修复并发刷新 token 竞态", UpdatedAt: now.Add(-10 * time.Second), Active: true},
+		{Agent: "codex", ID: "sess-2", Title: "拆分 TLS 证书校验模块", UpdatedAt: now.Add(-5 * time.Minute), Active: false},
+		{Agent: "claude", ID: "sess-3", Title: "梳理侧栏高亮态判断逻辑", UpdatedAt: now.Add(-2 * time.Hour), Active: false},
+		{Agent: "codex", ID: "sess-4", Title: "更早的终端会话记录", UpdatedAt: now.Add(-25 * time.Hour), Active: false},
+	})
+
+	var s *chatState
+	tt := ui.NewTester(Root(fake, func(cs *chatState) { s = cs }), 1000, 750)
+	t.Cleanup(func() {
+		if s != nil {
+			s.close()
+		}
+	})
+
+	waitChatReady(t, tt)
+	waitFor(t, tt, func() bool {
+		return tt.HasText("终端里的会话") && tt.HasText("修复并发刷新 token 竞态")
+	})
+
+	for _, want := range []string{
+		"修复并发刷新 token 竞态",
+		"Claude Code",
+		"运行中 · 分支继续",
+		"拆分 TLS 证书校验模块",
+		"Codex",
+		"梳理侧栏高亮态判断逻辑",
+		"全部",
+	} {
+		if !tt.HasText(want) {
+			t.Fatalf("空白页缺少终端会话文本 %q: %v", want, tt.Texts())
+		}
+	}
+	if tt.HasText("更早的终端会话记录") {
+		t.Fatalf("空白页不应直接显示第 4 条历史终端会话: %v", tt.Texts())
+	}
+
+	settleTerminalSessionsAnimations(t, tt)
+
+	if err := tt.Click("全部"); err != nil {
+		t.Fatalf("点击全部按钮失败: %v", err)
+	}
+	waitFor(t, tt, func() bool {
+		return tt.HasText("接续终端会话") && tt.HasText("更早的终端会话记录")
+	})
+	settleTerminalSessionsAnimations(t, tt)
+}
+
+func TestTerminalSessions_EmptyListRendersNothing(t *testing.T) {
+	testenv.TempHome(t)
+	t.Setenv("MCODE_DATA", t.TempDir())
+	setAppReduceMotion(t, false)
+
+	fake := newFakeTerminalClient()
+	fake.SetTerminalSessions("p1", nil)
+
+	var s *chatState
+	tt := ui.NewTester(Root(fake, func(cs *chatState) { s = cs }), 1000, 750)
+	t.Cleanup(func() {
+		if s != nil {
+			s.close()
+		}
+	})
+
+	waitChatReady(t, tt)
+	waitFor(t, tt, func() bool {
+		return fake.TerminalSessionsCalls("p1") > 0 && tt.HasText("mcode-test")
+	})
+	settleTerminalSessionsAnimations(t, tt)
+
+	if tt.HasText("终端里的会话") || tt.HasText("全部") || tt.HasText("运行中 · 分支继续") {
+		t.Fatalf("终端会话为空时不应渲染入口区块或空态提示: %v", tt.Texts())
+	}
+}
+
+func TestTerminalSessions_ClickRowResumesBranchAndFadesOriginOnFirstSend(t *testing.T) {
+	testenv.TempHome(t)
+	t.Setenv("MCODE_DATA", t.TempDir())
+	setAppReduceMotion(t, false)
+
+	fake := newFakeTerminalClient()
+	now := time.Now()
+	fake.SetTerminalSessions("p1", []TerminalSession{
+		{Agent: "claude", ID: "sess-active", Title: "排查 macOS 休眠唤醒锁超时", UpdatedAt: now.Add(-20 * time.Second), Active: true},
+	})
+
+	var s *chatState
+	tt := ui.NewTester(Root(fake, func(cs *chatState) { s = cs }), 1000, 750)
+	t.Cleanup(func() {
+		if s != nil {
+			s.close()
+		}
+	})
+
+	waitChatReady(t, tt)
+	waitFor(t, tt, func() bool {
+		return tt.HasText("排查 macOS 休眠唤醒锁超时")
+	})
+	settleTerminalSessionsAnimations(t, tt)
+
+	if err := tt.Click("排查 macOS 休眠唤醒锁超时"); err != nil {
+		t.Fatalf("点击终端会话行失败: %v", err)
+	}
+
+	waitFor(t, tt, func() bool {
+		s.mu.Lock()
+		sel := s.selectedThreadID
+		s.mu.Unlock()
+		return sel == "t-term-sess-active" && tt.HasText("从终端会话分支「排查 macOS 休眠唤醒锁超时」")
+	})
+
+	calls := fake.ResumeCalls()
+	if len(calls) != 1 || calls[0].ProjectID != "p1" || calls[0].Session.ID != "sess-active" {
+		t.Fatalf("ResumeTerminalSession 调用参数异常: %+v", calls)
+	}
+	if !tt.HasText("原终端进程仍在运行 · 已建独立副本继续 · Claude Code") {
+		t.Fatalf("分支来源卡片缺少运行中副本提示: %v", tt.Texts())
+	}
+	if tt.HasText("终端里的会话") {
+		t.Fatalf("接续后的首屏不应再显示空白页终端会话入口: %v", tt.Texts())
+	}
+
+	heroBox, ok := tt.Find("消息输入框")
+	if !ok {
+		t.Fatalf("找不到消息输入框")
+	}
+	settleTerminalSessionsAnimations(t, tt)
+
+	// 发送第一条消息：来源卡片淡出，输入框停靠到底部。
+	s.sendDraft("t-term-sess-active", "继续分析锁超时")
+	settleTerminalSessionsAnimations(t, tt)
+
+	dockedBox, ok := tt.Find("消息输入框")
+	if !ok {
+		t.Fatalf("发送后找不到消息输入框")
+	}
+	if dockedBox.Y <= heroBox.Y {
+		t.Fatalf("发送首条消息后输入框应下移到底部: heroY=%.1f dockedY=%.1f", heroBox.Y, dockedBox.Y)
+	}
+	if tt.HasText("从终端会话分支「排查 macOS 休眠唤醒锁超时」") {
+		t.Fatalf("发送首条消息并完成淡出后不应再显示来源卡片: %v", tt.Texts())
+	}
+}
+
+func TestTerminalSessions_InactiveOriginAndRefreshOnReopen(t *testing.T) {
+	testenv.TempHome(t)
+	t.Setenv("MCODE_DATA", t.TempDir())
+	setAppReduceMotion(t, false)
+
+	fake := newFakeTerminalClient()
+	now := time.Now()
+	fake.SetProjectsAndThreads(
+		[]Project{{ID: "p1", Name: "mcode-test", Path: "/path/to/test"}},
+		map[string][]Thread{
+			"p1": {
+				{ID: "t1", ProjectID: "p1", Title: "测试会话1", UpdatedAt: now},
+				{ID: "t2", ProjectID: "p1", Title: "已有消息会话", UpdatedAt: now.Add(-time.Minute)},
+			},
+		},
+	)
+	fake.SetMessages("t2", []Message{{ID: "m1", Role: "user", Text: "历史消息", TurnIndex: 1}})
+	fake.SetTerminalSessions("p1", []TerminalSession{
+		{Agent: "codex", ID: "sess-idle", Title: "补充边界单元测试", UpdatedAt: now.Add(-15 * time.Minute), Active: false},
+	})
+
+	var s *chatState
+	tt := ui.NewTester(Root(fake, func(cs *chatState) { s = cs }), 1000, 750)
+	t.Cleanup(func() {
+		if s != nil {
+			s.close()
+		}
+	})
+
+	waitChatReady(t, tt)
+	waitFor(t, tt, func() bool {
+		return tt.HasText("补充边界单元测试")
+	})
+	firstCount := fake.TerminalSessionsCalls("p1")
+
+	// 切到已有消息会话后再切回空会话，验证再次打开空白页会刷新终端会话缓存。
+	s.selectThread("t2")
+	waitFor(t, tt, func() bool { return tt.HasText("历史消息") })
+
+	fake.SetTerminalSessions("p1", []TerminalSession{
+		{Agent: "codex", ID: "sess-idle", Title: "补充边界单元测试", UpdatedAt: now.Add(-15 * time.Minute), Active: false},
+		{Agent: "claude", ID: "sess-new", Title: "新扫描到的终端会话", UpdatedAt: now.Add(-5 * time.Minute), Active: false},
+	})
+
+	s.selectThread("t1")
+	waitFor(t, tt, func() bool {
+		return fake.TerminalSessionsCalls("p1") > firstCount && tt.HasText("新扫描到的终端会话")
+	})
+	settleTerminalSessionsAnimations(t, tt)
+
+	if err := tt.Click("补充边界单元测试"); err != nil {
+		t.Fatalf("点击非运行中终端会话失败: %v", err)
+	}
+	waitFor(t, tt, func() bool {
+		return tt.HasText("接续终端会话「补充边界单元测试」")
+	})
+	if !tt.HasText("Codex") {
+		t.Fatalf("来源卡片缺少 Agent 名称 Codex: %v", tt.Texts())
+	}
+	if tt.HasText("原终端进程仍在运行") {
+		t.Fatalf("非运行中会话不应显示分支运行中提示: %v", tt.Texts())
+	}
+	settleTerminalSessionsAnimations(t, tt)
+}
+
+func TestTerminalSessions_ProviderLockedWithSessionID(t *testing.T) {
+	testenv.TempHome(t)
+	t.Setenv("MCODE_DATA", t.TempDir())
+	t.Cleanup(lastSelectionWriteWG.Wait)
+	resetComposerModelPickerForTest(t)
+	setAppReduceMotion(t, false)
+
+	fake := newFakeTerminalClient()
+	fake.SetProviders([]ProviderInfo{
+		{
+			ID:        "claude",
+			Name:      "Claude",
+			Available: true,
+			Models: []ModelInfo{
+				{ID: "claude-sonnet", Name: "Claude Sonnet", IsDefault: true},
+				{ID: "claude-opus", Name: "Claude Opus"},
+			},
+		},
+		{
+			ID:        "codex",
+			Name:      "Codex",
+			Available: true,
+			Models: []ModelInfo{
+				{ID: "o3-mini", Name: "o3-mini"},
+			},
+		},
+	})
+	fake.SetProjectsAndThreads(
+		[]Project{{ID: "p1", Name: "mcode-test", Path: "/path/to/test"}},
+		map[string][]Thread{
+			"p1": {
+				{ID: "t1", ProjectID: "p1", Title: "测试会话1", Provider: "claude", SessionID: "sess-locked", UpdatedAt: time.Now()},
+			},
+		},
+	)
+
+	var s *chatState
+	tt := ui.NewTester(Root(fake, func(cs *chatState) { s = cs }), 1000, 750)
+	t.Cleanup(func() {
+		if s != nil {
+			s.close()
+		}
+	})
+
+	waitChatReady(t, tt)
+	waitFor(t, tt, func() bool {
+		return tt.HasText("接续终端会话「测试会话1」")
+	})
+
+	if err := tt.Click("选择模型"); err != nil {
+		t.Fatalf("点击模型胶囊失败: %v", err)
+	}
+	if err := tapTextErr(t, tt, "选择其他模型"); err != nil {
+		t.Fatalf("打开模型列表失败: %v", err)
+	}
+	settleModelPickerPage(tt)
+
+	if tt.HasText("Codex") || tt.HasText("o3-mini") {
+		t.Fatalf("已接续会话不应允许切换到其他 Provider: %v", tt.Texts())
+	}
+	if !tt.HasText("Claude Sonnet") {
+		t.Fatalf("同 Provider 模型应仍可选择: %v", tt.Texts())
+	}
+
+	fake.mu.Lock()
+	for _, call := range fake.SetAgentCalls {
+		if strings.EqualFold(call.Provider, "codex") {
+			fake.mu.Unlock()
+			t.Fatalf("不应向 codex 发起 SetThreadAgent: %+v", call)
+		}
+	}
+	fake.mu.Unlock()
+}
+
+func TestTerminalSessions_ResumeErrorShowsToast(t *testing.T) {
+	testenv.TempHome(t)
+	t.Setenv("MCODE_DATA", t.TempDir())
+	setAppReduceMotion(t, false)
+
+	fake := newFakeTerminalClient()
+	fake.resumeErr = errors.New("session locked")
+	fake.SetTerminalSessions("p1", []TerminalSession{
+		{Agent: "claude", ID: "sess-err", Title: "失败用例会话", UpdatedAt: time.Now(), Active: false},
+	})
+
+	var s *chatState
+	tt := ui.NewTester(Root(fake, func(cs *chatState) { s = cs }), 1000, 750)
+	t.Cleanup(func() {
+		if s != nil {
+			s.close()
+		}
+	})
+
+	waitChatReady(t, tt)
+	waitFor(t, tt, func() bool {
+		return tt.HasText("失败用例会话")
+	})
+
+	if err := tt.Click("失败用例会话"); err != nil {
+		t.Fatalf("点击终端会话行失败: %v", err)
+	}
+
+	waitFor(t, tt, func() bool {
+		return tt.HasText("接续终端会话失败: session locked")
+	})
+	s.mu.Lock()
+	sel := s.selectedThreadID
+	s.mu.Unlock()
+	if sel != "t1" {
+		t.Fatalf("接续失败后不应切换当前会话: got %q, want %q", sel, "t1")
+	}
+}

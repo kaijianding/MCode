@@ -142,7 +142,7 @@ func renderUpdatePopover(c *ui.Context, s *chatState, st *SettingsState, title, 
 				OnClick: func() {
 					if status.Installable {
 						if installer, ok := s.client.(appUpdateInstallClient); ok {
-							startAppUpdateInstall(st, installer)
+							requestAppUpdateInstallFromPopover(s, st, installer)
 						}
 					} else {
 						openExternalURL(status.URL)

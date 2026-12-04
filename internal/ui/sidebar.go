@@ -2843,6 +2843,7 @@ func renderSidebarModals(c *ui.Context, s *chatState) {
 	renderRemoveProjectModal(c, s)
 	renderWorktreeManageModal(c, s)
 	renderWorktreeMoveModal(c, s)
+	renderSidebarUpdateConfirmModal(c, s)
 }
 
 func renderRenameThreadModal(c *ui.Context, s *chatState) {

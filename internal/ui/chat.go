@@ -61,6 +61,9 @@ func renderChat(c *ui.Context, s *chatState) {
 	// 「显示完整输出」弹窗挂在会话根上：时间线行在虚拟列表内部，放在行里不会成为根级弹窗。
 	renderToolOutputDialog(c, s)
 
+	// 终端会话全部列表弹窗挂在会话根上。
+	renderTerminalSessionsModal(c, s)
+
 	// 切换「自动折叠思考内容」后工具组与回合折叠的默认开合要跟着变，即使没有新消息也需重建。
 	groupsOpenChanged := timelineSettingsChanged(s)
 
@@ -320,7 +323,7 @@ func renderChat(c *ui.Context, s *chatState) {
 						}))
 						heroCol.Children(func() {
 							// 转发/分叉出来的新会话还没有消息：改为展示来源引导卡片，不再显示通用的新会话引导。
-							if !renderContinuationStartCard(c, s, selectedID) {
+							if !renderContinuationStartCard(c, s, selectedID) && !renderTerminalOriginCard(c, s, selectedID) {
 								renderNewThreadPrompt(c, s, selectedID)
 							}
 							// 新会话首轮：后端还没推回用户消息时（messages 仍为空）也要能看到“回复中”，
@@ -339,6 +342,7 @@ func renderChat(c *ui.Context, s *chatState) {
 						dock.Children(func() {
 							renderComposer(c, s)
 						})
+						renderTerminalSessionsEntry(c, s, selectedID, isRunning, hasForwardedContext)
 						ui.Spacer(c)
 					} else {
 						// Docked 停靠模式：有消息时时间线占满高度，底部卡片与输入框悬浮于其上。

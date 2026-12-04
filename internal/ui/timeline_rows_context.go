@@ -826,6 +826,76 @@ func renderOpenOriginalThreadButton(c *ui.Context, s *chatState, key, targetThre
 	})
 }
 
+// renderTerminalOriginCard 在接续终端会话的首屏（已有 SessionID 且暂无消息）展示居中的来源卡片。
+func renderTerminalOriginCard(c *ui.Context, s *chatState, threadID string) bool {
+	if s == nil || threadID == "" || stewardSelected(s, threadID) {
+		return false
+	}
+	s.mu.Lock()
+	hasMessages := len(s.messages) > 0
+	th, ok := s.threadSnapshotLocked(threadID)
+	isBranch := s.resumedTerminalBranches[threadID]
+	s.mu.Unlock()
+	if hasMessages || !ok || th.IsHelper || th.ForkedFromThreadID != "" || strings.TrimSpace(th.SessionID) == "" {
+		return false
+	}
+
+	title := strings.TrimSpace(th.Title)
+	if title == "" {
+		title = th.SessionID
+	}
+	agentName := terminalSessionAgentName(th.Provider)
+	icon := IconTerminal()
+	label := locale.T("cmpTerminalOriginContinue", "title", title)
+	meta := agentName
+	if isBranch {
+		icon = IconGitBranch()
+		label = locale.T("cmpTerminalOriginBranch", "title", title)
+		meta = locale.T("cmpTerminalOriginBranchMeta", "agent", agentName)
+	}
+
+	ui.Column(c.Key("terminal-origin-card")).
+		FillWidth().
+		MaxWidth(continuationStartCardMaxWidth).
+		AlignSelf(ui.Center).
+		AlignItems(ui.Start).
+		Background(ThemeSurface(c)).
+		Border(Hairline, ThemeBorder(c)).
+		Radius(RadiusXL).
+		Padding(Space5).
+		Gap(Space2).
+		Margin(0, 0, Space6, 0).
+		Transition(motionListItem(c)).
+		Children(func() {
+			ui.Row(c.Key("terminal-origin-header")).
+				FillWidth().
+				Gap(Space3).
+				AlignItems(ui.Center).
+				Children(func() {
+					ui.Icon(c, icon).Size(IconSM, IconSM).TextColor(ThemeAccent(c))
+					origin := ui.Text(c, label).
+						Grow(1).
+						FontSize(scaledFont(TypeBody)).
+						FontWeight(weightFor(c, 500)).
+						TextColor(ThemePrimaryText(c)).
+						SingleLine().
+						Ellipsis("…")
+					origin.Tooltip(title)
+				})
+
+			ui.Row(c.Key("terminal-origin-meta")).
+				Padding(0, 0, 0, Space7).
+				AlignItems(ui.Center).
+				Children(func() {
+					ui.Text(c, meta).
+						FontSize(scaledFont(TypeFootnote)).
+						TextColor(ThemeSecondaryText(c)).
+						SingleLine()
+				})
+		})
+	return true
+}
+
 // renderHostEventCard 渲染宿主事件消息：这类消息以 Role user 落库，但不是用户自己说的话，
 // 所以不套用户气泡，也不给编辑、重发、回退等操作，而是一张整宽卡片。
 func renderHostEventCard(c *ui.Context, s *chatState, m Message) ui.Element {

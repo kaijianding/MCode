@@ -705,8 +705,8 @@ func renderComposer(c *ui.Context, s *chatState) {
 	continueState := s.continuePillSnapshotLocked(currentThreadID)
 	attachmentCount := len(s.attachments)
 	hasMessages := len(s.messages) > 0
-	// 浮动面板里的子代理会话早已存在，模型选择器按「有消息」锁定 provider，不走新会话的宽松态。
-	if s.embeddedBee {
+	// 浮动面板里的子代理会话或已绑定原生会话 ID 的接续会话都已存在，模型选择器按「有消息」锁定 provider，不走新会话的宽松态。
+	if s.embeddedBee || (currentThread != nil && strings.TrimSpace(currentThread.SessionID) != "") {
 		hasMessages = true
 	}
 	// 停靠判定与 chat.go 的 hero 判定共用 composerThreadEmpty：消息、已裁决计划、已答复提问都为空才算 Hero。

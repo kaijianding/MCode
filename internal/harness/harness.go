@@ -113,6 +113,10 @@ type Turn struct {
 	FastMode           bool           // 快速模式，按各供应商规则映射，false 表示供应商默认
 	SpeedTier          string         // 快速模式下的速率档位 ID，空表示由供应商按模型默认快速档位
 
+	// ForkIfActive 只在接续终端会话的首轮为真：SessionID 指向的原生会话若仍被别的进程写入，
+	// 驱动改为分叉出新会话继续（Claude --fork-session，Codex thread/fork），新会话 ID 经 EventSession 回报。
+	ForkIfActive bool
+
 	// Transient 表示辅助会话（如 Swarm bee）：一般跑完就不再来回对话，驱动没必要为它保留常驻进程。
 	Transient bool
 

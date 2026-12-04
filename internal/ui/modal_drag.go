@@ -46,6 +46,7 @@ const (
 	modalDragKanbanNewTask     = "modal-drag-kanban-new-task"
 	modalDragKanbanNewGoal     = "modal-drag-kanban-new-goal"
 	modalDragTablePopup        = "modal-drag-table-popup"
+	modalDragTerminalSessions  = "modal-drag-terminal-sessions"
 )
 
 // modalDragOffset 是一个弹窗的拖拽状态：当前偏移，加上上一帧面板的布局框

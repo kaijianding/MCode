@@ -535,6 +535,9 @@ func renderModelPickerPairsSection(c *ui.Context, p ModelPickerProps, state *Mod
 	renderProviderGroupHeader(c, p.KeyPrefix+"pair-group-header", locale.T("cmpModelPairsGroup"))
 	for idx, pair := range p.Pairs {
 		pair := pair
+		if p.HasMessages && p.Selection.Provider != "" && pair.LeadProvider != "" && pair.LeadProvider != p.Selection.Provider {
+			continue
+		}
 		selected := hasCurPair && curPair.ID == pair.ID
 		onEnter := func() {
 			// 应用配对后关闭整个弹层。

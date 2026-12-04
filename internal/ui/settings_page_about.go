@@ -91,6 +91,7 @@ type aboutPageState struct {
 	dataDirTarget  string
 	dataDirConfirm bool
 	dataDirErr     string
+	updateConfirm  appUpdateConfirmState
 }
 
 var globalAboutState aboutPageState
@@ -119,6 +120,7 @@ func resetAboutPageStateForTest() {
 	globalAboutState.dataDirTarget = ""
 	globalAboutState.dataDirConfirm = false
 	globalAboutState.dataDirErr = ""
+	globalAboutState.updateConfirm = appUpdateConfirmState{}
 }
 
 // aboutUpdateClient 取设置面板关联的 Client，并在其支持更新检查时返回对应接口。
@@ -488,7 +490,7 @@ func renderAboutUpdateControls(c *ui.Context, st *SettingsState) {
 					Text:     locale.T("setExtUpdateAndRelaunch"),
 					Variant:  ButtonPrimary,
 					Disabled: checking,
-					OnClick:  func() { startAppUpdateInstall(st, installer) },
+					OnClick:  func() { requestAppUpdateInstallFromAbout(st, installer) },
 				})
 			} else if done && status.Available && status.URL != "" {
 				Button(c, ButtonOpts{
@@ -508,6 +510,7 @@ func renderAboutUpdateControls(c *ui.Context, st *SettingsState) {
 				OnClick:  func() { startUpdateCheck(st) },
 			})
 		})
+	renderAboutUpdateConfirmDialog(c, st)
 }
 
 // renderAboutDiagnosticsControls 渲染「导出诊断日志」行的状态文本与按钮，只读快照。

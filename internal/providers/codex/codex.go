@@ -1117,6 +1117,11 @@ func buildThreadParams(turn harness.Turn, sandbox, approvalPolicy string, thread
 	return threadParams, threadMethod
 }
 
+// isActiveWriterError 判断 thread/resume 是否因另一个进程正在写该线程而被拒绝。
+func isActiveWriterError(err error) bool {
+	return strings.Contains(strings.ToLower(err.Error()), "active writer")
+}
+
 // writableRoots 返回工作目录之外的附加目录（总管会话的已注册项目），空串与工作目录自身跳过。
 func writableRoots(turn harness.Turn) []string {
 	var roots []string
@@ -1303,6 +1308,12 @@ func (h *Harness) runTurnAttempt(ctx context.Context, turn harness.Turn, route *
 		threadParams, threadMethod := buildThreadParams(turn, sandbox, approvalPolicy, threadID, h.opts.BuiltinMCP, external, blocked)
 
 		threadRes, err := client.call(ctx, threadMethod, threadParams)
+		// 终端里的 Codex 仍握着这个线程时 resume 会被拒绝：接续的首轮改为分叉出新线程继续。
+		if err != nil && threadMethod == "thread/resume" && turn.ForkIfActive && isActiveWriterError(err) {
+			delete(threadParams, "excludeTurns")
+			threadMethod = "thread/fork"
+			threadRes, err = client.call(ctx, threadMethod, threadParams)
+		}
 		if err != nil {
 			return h.failAttempt(proc, threadMethod, err)
 		}

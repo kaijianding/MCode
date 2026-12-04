@@ -22,6 +22,7 @@ type sidebarFooterState struct {
 	chatAddProjectOpen bool
 	updateVisible      bool
 	updateOpen         bool
+	updateConfirm      appUpdateConfirmState
 	whatsNewOpen       bool
 	whatsNewChecked    bool
 	whatsNewVersion    string

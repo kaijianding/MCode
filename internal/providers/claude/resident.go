@@ -209,13 +209,16 @@ func launchKey(turn harness.Turn, binary string, args []string, hot bool) string
 	return hex.EncodeToString(sum[:])
 }
 
-// stripResume 去掉 --resume 及其值：会话 id 每轮都可能不同，复用判断由进程记录的会话 id
+// stripResume 去掉 --resume 及其值与 --fork-session：会话 id 每轮都可能不同，复用判断由进程记录的会话 id
 // 单独比对，不该让它影响启动指纹。
 func stripResume(args []string) []string {
 	out := make([]string, 0, len(args))
 	for i := 0; i < len(args); i++ {
 		if args[i] == "--resume" {
 			i++
+			continue
+		}
+		if args[i] == "--fork-session" {
 			continue
 		}
 		out = append(out, args[i])

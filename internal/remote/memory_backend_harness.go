@@ -497,6 +497,9 @@ func (b *MemoryBackend) runHarness(runCtx context.Context, threadID string, turn
 		lostSessionRetried  = false
 		crashedRetried      = false
 		transientRetryCount = 0
+		// 接续终端会话的首轮：已绑定原生会话、mcode 里还没有历史。只有这一轮才可能需要分叉，
+		// mcode 自己的常驻进程登记的会话不能被当成「别的进程在写」。
+		forkIfActive = sessionID != "" && len(priorHistory) == 0
 
 		runErr             error
 		receivedErrorEvent bool
@@ -563,6 +566,7 @@ func (b *MemoryBackend) runHarness(runCtx context.Context, threadID string, turn
 			AdditionalDirs:     append([]string(nil), additionalDirs...),
 			ReadOnlyDirs:       readOnlyDirs,
 			SessionID:          currSessionID,
+			ForkIfActive:       forkIfActive && firstAttempt,
 			Model:              model,
 			Mode:               turnMode,
 			LeadPlansOnly:      leadPlansOnly,
