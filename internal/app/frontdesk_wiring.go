@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"mcode/internal/agent/llm"
@@ -194,10 +195,12 @@ func wireFrontdesk(a *App, dataDir string) {
 		desk.Automations = frontdeskAutomation{service: a.automation, store: a.store}
 	}
 	a.backend.SetStewardDesk(frontdeskReceiver{store: a.store, dataDir: dataDir, desk: desk})
-	a.kanban.SetOnResult(frontdeskResultHandler(a, dataDir))
+	a.kanban.SetOnResult(frontdeskResultHandler(a, dataDir, desk))
 }
 
-func frontdeskResultHandler(a *App, dataDir string) func(context.Context, store.Task, kanban.ExecutorResult) {
+func frontdeskResultHandler(a *App, dataDir string, desk *frontdesk.Desk) func(context.Context, store.Task, kanban.ExecutorResult) {
+	var wakeMu sync.Mutex
+	wakes := map[string]int{}
 	return func(ctx context.Context, task store.Task, result kanban.ExecutorResult) {
 		cfg, err := config.Load(dataDir)
 		if err != nil || !cfg.Orchestration.Steward.Enabled {
@@ -266,6 +269,23 @@ func frontdeskResultHandler(a *App, dataDir string) func(context.Context, store.
 		if err := a.backend.AppendStewardMessage(ctx, feedID, role, kind, text); err != nil {
 			log.Printf("前台写入结果失败: %v", err)
 			return
+		}
+		if push && desk != nil {
+			newsKind := "turn_done"
+			switch result.Status {
+			case kanban.ResultFailed:
+				newsKind = "failure"
+			case kanban.ResultNeedsDecision:
+				newsKind = "question"
+			}
+			// amend_task 会让任务重跑，其结果再次唤醒总管，所以每个任务最多唤醒 3 次防止循环。
+			wakeMu.Lock()
+			wakes[task.ID]++
+			wake := wakes[task.ID] <= 3
+			wakeMu.Unlock()
+			if wake {
+				desk.Wake(feedID, frontdesk.NewsText(newsKind, task.ID, task.Title, text))
+			}
 		}
 		if push {
 			body := text

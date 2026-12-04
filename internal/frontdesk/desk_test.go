@@ -46,6 +46,9 @@ func (s *scripted) Stream(_ context.Context, r llm.Request, cb func(llm.Delta)) 
 		return nil, s.err
 	}
 	i := len(s.requests) - 1
+	if i >= len(s.replies) { // 脚本用完后，模型给出空回复结束循环
+		return response(), nil
+	}
 	if s.reasoning != "" {
 		cb(llm.Delta{Type: "reasoning", Text: s.reasoning, Reasoning: s.reasoning})
 	}
@@ -148,13 +151,13 @@ func TestLoop(t *testing.T) {
 		count   int
 	}{
 		{"读取后回复", []*llm.Response{response(call("list_tasks", `{}`)), response()}, []string{"丢弃", "完成"}, []string{"list", "reply:完成"}, 2},
-		{"读写混合", []*llm.Response{response(call("list_tasks", `{}`), call("create_task", `{"title":"工作"}`)), response(call("create_task", `{"title":"工作"}`))}, []string{"丢弃", "收到"}, []string{"list", "reply:收到", "create:工作:owner"}, 2},
-		{"只有写", []*llm.Response{response(call("create_task", `{"title":"工作"}`))}, []string{"收到"}, []string{"reply:收到", "create:工作:owner"}, 1},
+		{"读写混合", []*llm.Response{response(call("list_tasks", `{}`), call("create_task", `{"title":"工作"}`)), response()}, []string{"丢弃", "收到"}, []string{"list", "create:工作:owner", "reply:收到"}, 2},
+		{"只有写", []*llm.Response{response(call("create_task", `{"title":"工作"}`)), response()}, []string{"丢弃", "收到"}, []string{"create:工作:owner", "reply:收到"}, 2},
 		{"无效参数", []*llm.Response{response(call("create_task", `{}`)), response()}, []string{"丢弃", "修正"}, []string{"reply:修正"}, 2},
 		{"无效JSON", []*llm.Response{response(call("create_task", `{`)), response()}, []string{"丢弃", "修正"}, []string{"reply:修正"}, 2},
 		{"未知", []*llm.Response{response(call("missing", `{}`)), response()}, []string{"丢弃", "修正"}, []string{"reply:修正"}, 2},
 		{"轮数耗尽", []*llm.Response{response(call("list_tasks", `{}`)), response(call("list_tasks", `{}`)), response(call("list_tasks", `{}`)), response(call("list_tasks", `{}`))}, []string{"丢弃", "丢弃", "丢弃", "丢弃"}, []string{"list", "list", "list", "list", "create:原话:owner"}, 4},
-		{"写工具无文字", []*llm.Response{response(call("create_task", `{"title":"工作"}`))}, []string{""}, []string{"create:工作:owner", "reply:已创建任务"}, 1},
+		{"写工具无文字", []*llm.Response{response(call("create_task", `{"title":"工作"}`)), response()}, []string{"", ""}, []string{"create:工作:owner", "reply:已创建任务"}, 2},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -176,7 +179,7 @@ func TestLoop(t *testing.T) {
 			}
 			if tc.name == "读写混合" {
 				p := s.requests[1].Messages[3].Content[0].Text
-				if p != `"not executed yet; call again if needed"` {
+				if strings.Contains(p, "not executed yet") || s.requests[1].Messages[3].IsError {
 					t.Fatal(p)
 				}
 			}

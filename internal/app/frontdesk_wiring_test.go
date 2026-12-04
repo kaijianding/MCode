@@ -248,7 +248,7 @@ func TestFrontdeskResultRouting(t *testing.T) {
 	pushes := 0
 	var pushBodies []string
 	a := &App{store: db, backend: backend, ownerNotify: func(_, body, _ string) error { pushes++; pushBodies = append(pushBodies, body); return nil }}
-	handle := frontdeskResultHandler(a, dir)
+	handle := frontdeskResultHandler(a, dir, nil)
 	owner := store.Task{ID: "owner", Title: "任务", Meta: kanban.EncodeTaskMeta(kanban.TaskMeta{Origin: "owner"})}
 	unchanged := owner
 	unchanged.Meta = kanban.EncodeTaskMeta(kanban.TaskMeta{Origin: "owner", NoChange: true})
@@ -345,7 +345,7 @@ func TestFrontdeskQuietWindowKeepsResult(t *testing.T) {
 	pushes := 0
 	a := &App{store: db, backend: backend, ownerNotify: func(_, _, _ string) error { pushes++; return nil }}
 	task := store.Task{ID: "owner", Title: "任务", Meta: kanban.EncodeTaskMeta(kanban.TaskMeta{Origin: "owner"})}
-	frontdeskResultHandler(a, dir)(ctx, task, kanban.ExecutorResult{Status: kanban.ResultDone, Summary: "完成"})
+	frontdeskResultHandler(a, dir, nil)(ctx, task, kanban.ExecutorResult{Status: kanban.ResultDone, Summary: "完成"})
 	messages, _, err := db.ListMessages(ctx, feedID, 0, 10)
 	if err != nil || len(messages) != 1 || pushes != 0 {
 		t.Fatalf("安静时段应保存结果且不推送：消息 %d，推送 %d，错误 %v", len(messages), pushes, err)

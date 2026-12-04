@@ -86,7 +86,11 @@ type Desk struct {
 	RepliesInEnglish func() bool
 	Generator        Generator
 	CLIOptions       textgen.Options
+	WakeDelay        time.Duration // 任务事件攒批等待，0 表示 1.5 秒
 	mu               sync.Mutex
+	newsThread       string
+	news             []string
+	newsTimer        *time.Timer
 	queue            []Inbound
 	running          bool
 	recentAnswerID   string
@@ -115,6 +119,8 @@ type Inbound struct {
 	ThreadID, MessageID, Text, ReplyTo string
 	SentAt                             time.Time
 	Images                             []llm.Part
+	// Wake 为 true 表示这是任务事件，不是用户消息。
+	Wake bool
 }
 
 // Snapshot 保存前台调用使用的上下文。
@@ -191,6 +197,28 @@ func (d *Desk) messageWorker(feed FeedStore) *Desk {
 		worker.Feed = feed
 	}
 	return worker
+}
+
+// Wake 记录一条任务事件，攒批后唤醒总管；攒批方式沿用 Her 的 herNewsBatchWait。
+func (d *Desk) Wake(threadID, news string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.newsThread = threadID
+	d.news = append(d.news, news)
+	if d.newsTimer != nil {
+		return
+	}
+	delay := d.WakeDelay
+	if delay <= 0 {
+		delay = 1500 * time.Millisecond
+	}
+	d.newsTimer = time.AfterFunc(delay, func() {
+		d.mu.Lock()
+		thread, batch := d.newsThread, d.news
+		d.news, d.newsTimer = nil, nil
+		d.mu.Unlock()
+		d.Enqueue(Inbound{ThreadID: thread, Text: strings.Join(batch, "\n\n"), Wake: true, SentAt: d.now()})
+	})
 }
 
 // Enqueue 按入队顺序异步处理消息。
@@ -270,6 +298,9 @@ func (d *Desk) Enqueue(in Inbound) {
 				worker.mu.Unlock()
 				if err != nil {
 					log.Printf("frontdesk: %v", err)
+					if next.Wake {
+						return // 任务事件失败不打扰用户，任务卡片已经显示结果
+					}
 					message := "任务未能保存，请重试"
 					if errors.Is(err, context.DeadlineExceeded) {
 						message = "处理超时，请重试"

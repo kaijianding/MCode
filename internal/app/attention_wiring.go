@@ -858,6 +858,9 @@ func (w *attentionWiring) HandleAutomationRun(def automation.Definition, run sto
 		// 停用通知已经说明了本轮结果，不再重复发成功通知。
 		return
 	}
+	if stewardRunSilent(def, run) {
+		return
+	}
 	title, body, ok := automationSuccessNotice(def, run)
 	if !ok {
 		return
@@ -878,6 +881,13 @@ func (w *attentionWiring) appendAutomationResult(def automation.Definition, run 
 	w.automationResultMu.Lock()
 	defer w.automationResultMu.Unlock()
 	if _, ok := w.automationResults[run.ID]; ok {
+		return
+	}
+	if stewardRunSilent(def, run) {
+		if w.automationResults == nil {
+			w.automationResults = make(map[string]struct{})
+		}
+		w.automationResults[run.ID] = struct{}{}
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), attentionWriteTimeout)
@@ -907,6 +917,14 @@ func (w *attentionWiring) appendAutomationResult(def automation.Definition, run 
 		w.automationResults = make(map[string]struct{})
 	}
 	w.automationResults[run.ID] = struct{}{}
+}
+
+// stewardRunSilent 判断总管创建的自动化运行是否无需打扰用户。
+func stewardRunSilent(def automation.Definition, run store.AutomationRun) bool {
+	return def.Spec.Origin == "steward" &&
+		run.Status == automation.RunSucceeded &&
+		run.ResultSummary != nil &&
+		strings.HasPrefix(strings.TrimSpace(*run.ResultSummary), stewardNothingToReport)
 }
 
 // automationNotifier 返回当前的自动化通知实现，并发安全。

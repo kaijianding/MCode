@@ -47,7 +47,8 @@ func TestFrontdeskAutomationCreate(t *testing.T) {
 				t.Fatal(err)
 			}
 			in := creator.input
-			if in.ProjectID != "p" || in.Name != "n" || in.Prompt != "work" || !in.Enabled || in.OriginThreadID != "" || in.CreatorThreadID != "feed" || in.Spec.RunMode != automation.RunModeStandalone || in.Spec.Origin != "steward" || in.Spec.Check != "git status" || !reflect.DeepEqual(in.Spec.Schedule, tc.want) {
+			wantPrompt := "work\n\nIf nothing needs the user's attention, start your reply with " + stewardNothingToReport + " followed by a one-line note. Do not contact anyone or take outside actions."
+			if in.ProjectID != "p" || in.Name != "n" || in.Prompt != wantPrompt || !in.Enabled || in.OriginThreadID != "" || in.CreatorThreadID != "feed" || in.Spec.RunMode != automation.RunModeStandalone || in.Spec.Origin != "steward" || in.Spec.Check != "git status" || !reflect.DeepEqual(in.Spec.Schedule, tc.want) {
 				t.Fatalf("创建参数错误: %+v", in)
 			}
 			if got.ID != "a" || got.Name != "n" || got.NextRunAt != "2026-01-01T09:00:00Z" {

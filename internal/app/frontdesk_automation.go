@@ -12,6 +12,8 @@ import (
 	"mcode/internal/frontdesk"
 )
 
+const stewardNothingToReport = "NOTHING_TO_REPORT"
+
 type frontdeskAutomation struct {
 	service interface {
 		Create(context.Context, automation.CreateInput) (automation.Definition, error)
@@ -33,8 +35,12 @@ func (a frontdeskAutomation) CreateAutomation(ctx context.Context, in frontdesk.
 	if !ok || strings.TrimSpace(threadID) == "" {
 		return frontdesk.AutomationResult{}, errors.New("总管会话不可用")
 	}
+	prompt := strings.TrimSpace(in.Prompt)
+	if prompt != "" {
+		prompt += "\n\nIf nothing needs the user's attention, start your reply with " + stewardNothingToReport + " followed by a one-line note. Do not contact anyone or take outside actions."
+	}
 	created, err := a.service.Create(ctx, automation.CreateInput{
-		ProjectID: in.ProjectID, Name: strings.TrimSpace(in.Name), Prompt: strings.TrimSpace(in.Prompt),
+		ProjectID: in.ProjectID, Name: strings.TrimSpace(in.Name), Prompt: prompt,
 		Spec:    automation.Spec{Schedule: schedule, RunMode: automation.RunModeStandalone, Origin: "steward", Check: in.Check},
 		Enabled: true, CreatorThreadID: threadID,
 	})
