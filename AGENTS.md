@@ -26,3 +26,7 @@
    - 实在只能用组件级循环动画时，只在状态确实在进行时挂载，结束即卸载；不要把运行态写死为 `true`。
    - 渲染函数每帧执行，不做文件系统、子进程、SQLite、`config.Load` 等 IO，不对全部线程拷贝或排序；在弹层打开、点击时计算，或在数据变化时缓存。后台定时任务不按周期全量回载历史数据。
    - 新增或改动动画时，在 headless 测试里推进时钟到动画结束，断言不再请求下一帧。怀疑空闲重绘时用 `MCODE_PPROF` 抓 CPU profile，看 `runFrame` 是否常驻。
+12. **为 mygo 1.0 迁移减负**：上游 egoist/mygo#2764 把 `ui` 改成只运行一次的 retained 引擎，状态改用信号，且没有兼容层。新代码不再增加以下写法：
+   - 渲染函数读包级 `atomic`、`sync.Map` 或 map 状态，靠每帧重读刷新界面；
+   - `ui.Services` 调用（1.0 已删除）；
+   - 绕过 `internal/ui/motion_presets.go`，直接在 `ui.Element` 上调 `AnimateTo` / `Loop` / `Keyframes` / `Transition`。
