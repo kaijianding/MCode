@@ -31,6 +31,26 @@ const (
 	maxCodexWalk = 20000   // 遍历 ~/.codex/sessions 时最多收集的文件数
 )
 
+// mcodeMarkers 是 mcode 拉起会话时注入的提示词标记；首条用户记录命中任一标记即排除。
+var mcodeMarkers = []string{
+	// 来自 internal/harness/policy/policy.go 的 Marker，不能 import harness 包以免引入依赖。
+	"<mcode_harness_policy",
+	"<workspace_snapshot>",
+	"[mcode skill catalog]",
+	"[mcode enabled skills]",
+}
+
+func hasMcodeMarker(texts []string) bool {
+	for _, t := range texts {
+		for _, m := range mcodeMarkers {
+			if strings.Contains(t, m) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // Session 是一个可接续的终端会话。
 type Session struct {
 	Agent     string // "claude" 或 "codex"
@@ -74,6 +94,7 @@ func listClaude(home, projectPath string) []Session {
 		}
 		s := Session{Agent: AgentClaude, ID: strings.TrimSuffix(filepath.Base(p), ".jsonl"), UpdatedAt: info.ModTime()}
 		cwd := ""
+		mcode := false
 		eachHeadLine(p, func(line []byte) bool {
 			var r claudeRecord
 			if json.Unmarshal(line, &r) != nil {
@@ -83,12 +104,16 @@ func listClaude(home, projectPath string) []Session {
 				cwd = r.Cwd
 			}
 			if s.Title == "" {
+				if hasMcodeMarker(r.texts()) {
+					mcode = true
+					return false
+				}
 				s.Title = collapse(r.prompt())
 			}
 			return s.Title == "" || cwd == ""
 		})
 		// 目录名编码有损（"/a/b" 与 "/a.b" 同名），以 transcript 里的 cwd 为准。
-		if s.Title == "" || cwd != projectPath {
+		if mcode || s.Title == "" || cwd != projectPath {
 			continue
 		}
 		s.Active = ClaudeActive(home, s.ID)
@@ -106,34 +131,37 @@ type claudeRecord struct {
 	Message          json.RawMessage `json:"message"`
 }
 
-// prompt 是 user 记录里用户自己的话；工具结果、系统提醒、本地命令输出不算。
-func (r *claudeRecord) prompt() string {
+func (r *claudeRecord) texts() []string {
 	if r.Type != "user" || r.IsMeta || r.IsCompactSummary || r.IsSidechain {
-		return ""
+		return nil
 	}
 	var m struct {
 		Content json.RawMessage `json:"content"`
 	}
 	if json.Unmarshal(r.Message, &m) != nil {
-		return ""
+		return nil
 	}
-	var texts []string
 	var s string
 	if json.Unmarshal(m.Content, &s) == nil {
-		texts = []string{s}
-	} else {
-		var blocks []struct {
-			Type string `json:"type"`
-			Text string `json:"text"`
-		}
-		_ = json.Unmarshal(m.Content, &blocks)
-		for _, b := range blocks {
-			if b.Type == "text" {
-				texts = append(texts, b.Text)
-			}
+		return []string{s}
+	}
+	var blocks []struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	}
+	_ = json.Unmarshal(m.Content, &blocks)
+	var texts []string
+	for _, b := range blocks {
+		if b.Type == "text" {
+			texts = append(texts, b.Text)
 		}
 	}
-	return joinPrompt(texts, "<system-reminder>", "<local-command-", "<command-")
+	return texts
+}
+
+// prompt 是 user 记录里用户自己的话；工具结果、系统提醒、本地命令输出不算。
+func (r *claudeRecord) prompt() string {
+	return joinPrompt(r.texts(), "<system-reminder>", "<local-command-", "<command-")
 }
 
 func joinPrompt(texts []string, skipPrefixes ...string) string {
@@ -185,6 +213,7 @@ func listCodex(home, projectPath string) []Session {
 		}
 		s := Session{Agent: AgentCodex, UpdatedAt: info.ModTime()}
 		matched := false
+		mcode := false
 		eachHeadLine(p, func(line []byte) bool {
 			var r codexRecord
 			if json.Unmarshal(line, &r) != nil {
@@ -202,11 +231,15 @@ func listCodex(home, projectPath string) []Session {
 				return true
 			}
 			if matched && s.Title == "" {
+				if hasMcodeMarker(r.texts()) {
+					mcode = true
+					return false
+				}
 				s.Title = collapse(r.prompt())
 			}
 			return s.Title == ""
 		})
-		if matched && s.Title != "" {
+		if matched && !mcode && s.Title != "" {
 			out = append(out, s)
 		}
 	}
@@ -218,9 +251,7 @@ type codexRecord struct {
 	Payload json.RawMessage `json:"payload"`
 }
 
-// prompt 取用户消息：旧版是 event_msg/user_message，新版是 role=user 的 response_item；
-// 以 "<" 或 "# AGENTS.md" 开头的是 Codex 与 mcode 注入的上下文，不算。
-func (r *codexRecord) prompt() string {
+func (r *codexRecord) texts() []string {
 	var p struct {
 		Type    string `json:"type"`
 		Role    string `json:"role"`
@@ -231,20 +262,27 @@ func (r *codexRecord) prompt() string {
 		} `json:"content"`
 	}
 	if json.Unmarshal(r.Payload, &p) != nil {
-		return ""
+		return nil
 	}
-	var texts []string
 	switch {
 	case r.Type == "event_msg" && p.Type == "user_message":
-		texts = []string{p.Message}
+		return []string{p.Message}
 	case r.Type == "response_item" && p.Type == "message" && p.Role == "user":
+		var texts []string
 		for _, c := range p.Content {
 			if c.Type == "input_text" {
 				texts = append(texts, c.Text)
 			}
 		}
+		return texts
 	}
-	return joinPrompt(texts, "<", "# AGENTS.md")
+	return nil
+}
+
+// prompt 取用户消息：旧版是 event_msg/user_message，新版是 role=user 的 response_item；
+// 以 "<" 或 "# AGENTS.md" 开头的是 Codex 与 mcode 注入的上下文，不算。
+func (r *codexRecord) prompt() string {
+	return joinPrompt(r.texts(), "<", "# AGENTS.md")
 }
 
 // eachHeadLine 逐行读取文件开头 headBytes 字节，fn 返回 false 即停；被截断的末行解析失败会被调用方跳过。

@@ -98,6 +98,38 @@ func TestListLimit(t *testing.T) {
 	}
 }
 
+func TestListSkipsMcodeSessions(t *testing.T) {
+	home := t.TempDir()
+	project := "/work/proj"
+	now := time.Now()
+
+	claudeDir := filepath.Join(home, ".claude", "projects", "-work-proj")
+	writeFile(t, filepath.Join(claudeDir, "c-normal.jsonl"), claudeLines(project, "normal prompt"), now.Add(-1*time.Hour))
+	writeFile(t, filepath.Join(claudeDir, "c-mcode.jsonl"), claudeLines(project, `<mcode_harness_policy version="x"/>`+"\n\nhello"), now)
+	// 标记落在 joinPrompt 会跳过的文本块内时，同样要排除整条会话。
+	writeFile(t, filepath.Join(claudeDir, "c-mcode-block.jsonl"), fmt.Sprintf(
+		`{"type":"user","cwd":%q,"message":{"role":"user","content":[{"type":"text","text":"<system-reminder><workspace_snapshot></workspace_snapshot></system-reminder>"},{"type":"text","text":"real prompt"}]}}`+"\n",
+		project,
+	), now.Add(-10*time.Minute))
+
+	codexDir := filepath.Join(home, ".codex", "sessions", "2026", "12", "03")
+	writeFile(t, filepath.Join(codexDir, "rollout-2026-12-03T10-00-00-x-mcode.jsonl"), codexLines("x-mcode", project, "prefix\n[mcode skill catalog]\nhello"), now.Add(-20*time.Minute))
+	writeFile(t, filepath.Join(codexDir, "rollout-2026-12-03T11-00-00-x-skip.jsonl"), fmt.Sprintf(
+		`{"type":"session_meta","payload":{"id":"x-skip","cwd":%q}}`+"\n"+
+			`{"type":"event_msg","payload":{"type":"user_message","message":"<mcode_harness_policy version=\"x\"/>"}}`+"\n"+
+			`{"type":"event_msg","payload":{"type":"user_message","message":"follow up"}}`+"\n",
+		project,
+	), now.Add(-30*time.Minute))
+
+	got, err := List(home, project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Agent != AgentClaude || got[0].ID != "c-normal" {
+		t.Fatalf("sessions = %+v, want only claude:c-normal", got)
+	}
+}
+
 func TestClaudeActive(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("needs sleep")

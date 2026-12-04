@@ -126,3 +126,44 @@ func TestTerminalSessionsSkipsBound(t *testing.T) {
 		t.Fatalf("bound session must be dropped: %+v, %v", list, err)
 	}
 }
+
+func TestTerminalSessionPreview(t *testing.T) {
+	ctx := context.Background()
+	c, _, projectID, projPath := terminalSessionEnv(t)
+
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(home, ".claude", "projects", strings.Map(func(r rune) rune {
+		if r < 128 && (r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9') {
+			return r
+		}
+		return '-'
+	}, projPath))
+	body := fmt.Sprintf(
+		`{"type":"user","cwd":%q,"message":{"role":"user","content":"first   message term-a"}}`+"\n"+
+			`{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"assistant reply"}]}}`+"\n",
+		projPath,
+	)
+	if err := os.WriteFile(filepath.Join(dir, "term-a.jsonl"), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	turns, err := c.TerminalSessionPreview(ctx, projectID, "claude", "term-a")
+	if err != nil {
+		t.Fatalf("TerminalSessionPreview: %v", err)
+	}
+	want := []mcodeui.TerminalTurn{
+		{Role: "user", Text: "first message term-a"},
+		{Role: "assistant", Text: "assistant reply"},
+	}
+	if len(turns) != len(want) {
+		t.Fatalf("turns = %+v, want %+v", turns, want)
+	}
+	for i := range want {
+		if turns[i] != want[i] {
+			t.Fatalf("turn[%d] = %+v, want %+v", i, turns[i], want[i])
+		}
+	}
+}

@@ -25,6 +25,92 @@ func terminalSessionAgentName(agent string) string {
 	}
 }
 
+// terminalPreviewAgent 把会话 Provider 归一化为 nativesess 支持的代理名；不支持时返回空串。
+func terminalPreviewAgent(provider string) string {
+	switch strings.ToLower(strings.TrimSpace(provider)) {
+	case "claude", "anthropic":
+		return "claude"
+	case "codex", "openai":
+		return "codex"
+	default:
+		return ""
+	}
+}
+
+// threadProjectIDLocked 查找会话所属项目 ID；调用方需持有 s.mu。
+func (s *chatState) threadProjectIDLocked(threadID string, th Thread) string {
+	if th.ProjectID != "" {
+		return th.ProjectID
+	}
+	for pid, list := range s.threadsByProj {
+		for i := range list {
+			if list[i].ID == threadID {
+				return pid
+			}
+		}
+	}
+	return ""
+}
+
+// terminalOriginPreviewTurns 返回已缓存的原会话近期消息；缓存未命中时在后台异步加载并触发重绘。
+func (s *chatState) terminalOriginPreviewTurns(threadID, projectID, agent, sessionID string) []TerminalTurn {
+	if s == nil || threadID == "" || projectID == "" || agent == "" || sessionID == "" {
+		return nil
+	}
+	tc, ok := s.client.(terminalSessionClient)
+	if !ok {
+		return nil
+	}
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return nil
+	}
+	if turns, cached := s.terminalOriginPreview[threadID]; cached {
+		var out []TerminalTurn
+		if len(turns) > 0 {
+			out = make([]TerminalTurn, len(turns))
+			copy(out, turns)
+		}
+		s.mu.Unlock()
+		return out
+	}
+	if s.terminalOriginPreviewLoading[threadID] {
+		s.mu.Unlock()
+		return nil
+	}
+	if s.terminalOriginPreviewLoading == nil {
+		s.terminalOriginPreviewLoading = make(map[string]bool)
+	}
+	s.terminalOriginPreviewLoading[threadID] = true
+	s.mu.Unlock()
+
+	go func() {
+		turns, err := tc.TerminalSessionPreview(context.Background(), projectID, agent, sessionID)
+		s.mu.Lock()
+		delete(s.terminalOriginPreviewLoading, threadID)
+		if s.closed {
+			s.mu.Unlock()
+			return
+		}
+		if s.terminalOriginPreview == nil {
+			s.terminalOriginPreview = make(map[string][]TerminalTurn)
+		}
+		var cloned []TerminalTurn
+		if err == nil && len(turns) > 0 {
+			cloned = make([]TerminalTurn, len(turns))
+			copy(cloned, turns)
+		}
+		// 失败或空结果也写入缓存，避免后续帧反复起 goroutine。
+		s.terminalOriginPreview[threadID] = cloned
+		s.mu.Unlock()
+		if len(cloned) > 0 {
+			s.invalidate()
+		}
+	}()
+	return nil
+}
+
 // terminalSessionProjectLocked 判断会话是否处于通用新会话空态并可展示项目终端会话；调用方需持有 s.mu。
 func (s *chatState) terminalSessionProjectLocked(threadID string) string {
 	if s == nil || s.embeddedBee || threadID == "" {

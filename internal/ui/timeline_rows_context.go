@@ -834,10 +834,19 @@ func renderTerminalOriginCard(c *ui.Context, s *chatState, threadID string) bool
 	s.mu.Lock()
 	hasMessages := len(s.messages) > 0
 	th, ok := s.threadSnapshotLocked(threadID)
+	projectID := ""
+	if ok {
+		projectID = s.threadProjectIDLocked(threadID, th)
+	}
 	isBranch := s.resumedTerminalBranches[threadID]
 	s.mu.Unlock()
 	if hasMessages || !ok || th.IsHelper || th.ForkedFromThreadID != "" || strings.TrimSpace(th.SessionID) == "" {
 		return false
+	}
+
+	var previewTurns []TerminalTurn
+	if agent := terminalPreviewAgent(th.Provider); agent != "" {
+		previewTurns = s.terminalOriginPreviewTurns(threadID, projectID, agent, strings.TrimSpace(th.SessionID))
 	}
 
 	title := strings.TrimSpace(th.Title)
@@ -892,6 +901,31 @@ func renderTerminalOriginCard(c *ui.Context, s *chatState, threadID string) bool
 						TextColor(ThemeSecondaryText(c)).
 						SingleLine()
 				})
+
+			if len(previewTurns) > 0 {
+				ui.Column(c.Key("terminal-origin-preview-"+threadID)).
+					FillWidth().
+					Padding(0, 0, 0, Space7).
+					Gap(Space2).
+					Transition(motionListItem(c)).
+					Children(func() {
+						for _, turn := range previewTurns {
+							fontSize := scaledFont(TypeFootnote)
+							color := ThemeSecondaryText(c)
+							if turn.Role == "user" {
+								fontSize = scaledFont(TypeBody)
+								color = ThemePrimaryText(c)
+							}
+							ui.Text(c, turn.Text).
+								FillWidth().
+								MinWidth(0).
+								FontSize(fontSize).
+								TextColor(color).
+								MaxLines(3).
+								Ellipsis("…")
+						}
+					})
+			}
 		})
 	return true
 }

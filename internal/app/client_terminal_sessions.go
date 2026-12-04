@@ -14,6 +14,7 @@ import (
 var _ interface {
 	TerminalSessions(ctx context.Context, projectID string) ([]mcodeui.TerminalSession, error)
 	ResumeTerminalSession(ctx context.Context, projectID string, s mcodeui.TerminalSession) (string, error)
+	TerminalSessionPreview(ctx context.Context, projectID, agent, sessionID string) ([]mcodeui.TerminalTurn, error)
 } = (*Client)(nil)
 
 // terminalSessions 列出项目路径下的终端会话，丢掉已绑定到 mcode 会话的。
@@ -91,4 +92,30 @@ func (c *Client) ResumeTerminalSession(ctx context.Context, projectID string, s 
 		return "", err
 	}
 	return threadID, nil
+}
+
+const terminalSessionPreviewLimit = 6
+
+// TerminalSessionPreview 返回终端原会话最近几条文字消息（只读）。
+func (c *Client) TerminalSessionPreview(ctx context.Context, projectID, agent, sessionID string) ([]mcodeui.TerminalTurn, error) {
+	if c == nil || c.backend == nil {
+		return nil, errors.New("backend is not initialized")
+	}
+	path, err := c.backend.ProjectRoot(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil, err
+	}
+	turns, err := nativesess.Recent(home, path, agent, sessionID, terminalSessionPreviewLimit)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]mcodeui.TerminalTurn, 0, len(turns))
+	for _, t := range turns {
+		out = append(out, mcodeui.TerminalTurn{Role: t.Role, Text: t.Text})
+	}
+	return out, nil
 }

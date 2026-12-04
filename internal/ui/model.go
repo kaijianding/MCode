@@ -544,16 +544,18 @@ type chatState struct {
 	streamedRevealMsgs map[string]struct{}
 	// 消息入场动画的登记表（由 s.mu 保护）：seenMsgIDs 记录已判定过的消息，避免重绘时反复播放；
 	// streamedMsgIDs 记录流式过程中出现过的消息，等它进入完成态再补播一次。
-	seenMsgIDs              map[string]struct{}
-	streamedMsgIDs          map[string]struct{}
-	toolDiff                toolDiffState // 文件修改工具步骤的内嵌 diff 展开状态与缓存
-	terminalSessions        map[string][]TerminalSession
-	terminalSessionsSeq     map[string]uint64
-	terminalResumeInflight  map[string]bool
-	resumedTerminalBranches map[string]bool
-	terminalSessionsAllOpen bool
-	terminalSessionsProject string
-	toastMessage            string
+	seenMsgIDs                   map[string]struct{}
+	streamedMsgIDs               map[string]struct{}
+	toolDiff                     toolDiffState // 文件修改工具步骤的内嵌 diff 展开状态与缓存
+	terminalSessions             map[string][]TerminalSession
+	terminalSessionsSeq          map[string]uint64
+	terminalResumeInflight       map[string]bool
+	resumedTerminalBranches      map[string]bool
+	terminalOriginPreview        map[string][]TerminalTurn
+	terminalOriginPreviewLoading map[string]bool
+	terminalSessionsAllOpen      bool
+	terminalSessionsProject      string
+	toastMessage                 string
 
 	// 跳转落点高亮：flashMessageID 是当前要高亮的消息，flashSeq 是跳转序号（每次跳转加一）。
 	// 淡出结束后按序号比对再清空，避免把新一次跳转的高亮提前抹掉。两者都由 s.mu 保护。

@@ -18,6 +18,7 @@ type fakeTerminalClient struct {
 	termMu       sync.Mutex
 	termSessions map[string][]TerminalSession
 	termCalls    map[string]int
+	termPreviews map[string][]TerminalTurn
 	resumeCalls  []resumeTerminalCall
 	resumeErr    error
 	resumeActive map[string]bool
@@ -33,8 +34,30 @@ func newFakeTerminalClient() *fakeTerminalClient {
 		FakeClient:   NewFakeClient(),
 		termSessions: make(map[string][]TerminalSession),
 		termCalls:    make(map[string]int),
+		termPreviews: make(map[string][]TerminalTurn),
 		resumeActive: make(map[string]bool),
 	}
+}
+
+func terminalPreviewKey(projectID, agent, sessionID string) string {
+	return projectID + "\x00" + agent + "\x00" + sessionID
+}
+
+func (f *fakeTerminalClient) SetTerminalSessionPreview(projectID, agent, sessionID string, turns []TerminalTurn) {
+	f.termMu.Lock()
+	defer f.termMu.Unlock()
+	cloned := make([]TerminalTurn, len(turns))
+	copy(cloned, turns)
+	f.termPreviews[terminalPreviewKey(projectID, agent, sessionID)] = cloned
+}
+
+func (f *fakeTerminalClient) TerminalSessionPreview(_ context.Context, projectID, agent, sessionID string) ([]TerminalTurn, error) {
+	f.termMu.Lock()
+	defer f.termMu.Unlock()
+	turns := f.termPreviews[terminalPreviewKey(projectID, agent, sessionID)]
+	out := make([]TerminalTurn, len(turns))
+	copy(out, turns)
+	return out, nil
 }
 
 func (f *fakeTerminalClient) SetTerminalSessions(projectID string, list []TerminalSession) {
@@ -446,5 +469,48 @@ func TestTerminalSessions_ResumeErrorShowsToast(t *testing.T) {
 	s.mu.Unlock()
 	if sel != "t1" {
 		t.Fatalf("接续失败后不应切换当前会话: got %q, want %q", sel, "t1")
+	}
+}
+
+func TestTerminalOriginPreview(t *testing.T) {
+	testenv.TempHome(t)
+	t.Setenv("MCODE_DATA", t.TempDir())
+	setAppReduceMotion(t, false)
+
+	fake := newFakeTerminalClient()
+	fake.SetTerminalSessions("p1", []TerminalSession{
+		{Agent: "claude", ID: "sess-preview", Title: "带预览的终端会话", UpdatedAt: time.Now(), Active: false},
+	})
+	fake.SetTerminalSessionPreview("p1", "claude", "sess-preview", []TerminalTurn{
+		{Role: "user", Text: "原会话里的用户提问内容"},
+		{Role: "assistant", Text: "原会话里的助手回复内容"},
+	})
+
+	var s *chatState
+	tt := ui.NewTester(Root(fake, func(cs *chatState) { s = cs }), 1000, 750)
+	t.Cleanup(func() {
+		if s != nil {
+			s.close()
+		}
+	})
+
+	waitChatReady(t, tt)
+	waitFor(t, tt, func() bool {
+		return tt.HasText("带预览的终端会话")
+	})
+	settleTerminalSessionsAnimations(t, tt)
+
+	if err := tt.Click("带预览的终端会话"); err != nil {
+		t.Fatalf("点击终端会话行失败: %v", err)
+	}
+
+	waitFor(t, tt, func() bool {
+		return tt.HasText("接续终端会话「带预览的终端会话」") &&
+			tt.HasText("原会话里的用户提问内容") &&
+			tt.HasText("原会话里的助手回复内容")
+	})
+	settleTerminalSessionsAnimations(t, tt)
+	if tt.FramePending() {
+		t.Fatalf("动画结束后不应再请求下一帧")
 	}
 }
