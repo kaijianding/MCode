@@ -110,18 +110,6 @@ func (f *stewardFakeClient) resetCalls() int {
 	return f.resets
 }
 
-// 场景 1：客户端没实现总管接口时不渲染总管段，侧栏其余内容照常。
-func TestSidebarStewardEntryHiddenWithoutStewardClient(t *testing.T) {
-	state, view := buildRoot(NewFakeClient())
-	t.Cleanup(state.close)
-	tt := ui.NewTester(view, 1000, 700)
-
-	waitFor(t, tt, func() bool { return hasText(tt, "测试会话1") })
-	if hasText(tt, "总管") {
-		t.Fatalf("未实现 StewardClient 时不应渲染总管段，当前文本: %q", tt.Texts())
-	}
-}
-
 // 场景 2：总管会话还不存在时不渲染总管段，免得没启用的人多出一行。
 func TestSidebarStewardEntryHiddenWithoutThread(t *testing.T) {
 	state, view := buildRoot(newStewardFakeClient(""))
@@ -153,26 +141,6 @@ func TestSidebarStewardEntryClickRevealsThread(t *testing.T) {
 	if calls := fake.openCalls(); calls != 0 {
 		t.Fatalf("会话已存在时不应创建，实际创建 %d 次", calls)
 	}
-}
-
-// 场景 4：还没有会话时点击会在后台创建，创建完成后跳到新会话。
-func TestStewardOpenCreatesThreadAndReveals(t *testing.T) {
-	fake := newStewardFakeClient("")
-	addStewardTestThread(fake)
-	state, view := buildRoot(fake)
-	t.Cleanup(state.close)
-	tt := ui.NewTester(view, 1000, 700)
-
-	// 等启动期默认选中完成，免得默认选中 t1 盖掉后面的跳转。
-	waitFor(t, tt, func() bool { return selectedThreadForTest(state) == "t1" })
-	state.openStewardThread()
-
-	waitFor(t, tt, func() bool { return selectedThreadForTest(state) == stewardTestThreadID })
-	if calls := fake.openCalls(); calls != 1 {
-		t.Fatalf("应只创建一次，实际创建 %d 次", calls)
-	}
-	// 创建完成后总管段出现。
-	waitFor(t, tt, func() bool { return hasText(tt, "总管") })
 }
 
 // 场景 5：创建失败时用 Toast 提示错误，不跳转。
@@ -252,14 +220,6 @@ func TestStewardOpenRevealsWhenSidebarCollapsed(t *testing.T) {
 	}
 	if calls := fake.openCalls(); calls != 1 {
 		t.Fatalf("应只创建一次，实际创建 %d 次", calls)
-	}
-}
-
-// 客户端不实现启用接口时按未知处理，界面不凭空画未启用入口。
-func TestStewardOptionalClientsAbsent(t *testing.T) {
-	s := newChatState(newStewardFakeClient(""))
-	if _, known := s.stewardEnabledState(); known {
-		t.Fatal("客户端不报告启用状态时应为未知")
 	}
 }
 

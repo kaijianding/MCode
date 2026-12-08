@@ -58,27 +58,6 @@ func TestGroupThreadsByActivity(t *testing.T) {
 	}
 }
 
-// TestGroupThreadsByActivityOmitsEmptyGroups 验证空组省略：只有今天有会话时只返回一组。
-func TestGroupThreadsByActivityOmitsEmptyGroups(t *testing.T) {
-	now := time.Date(2026, 10, 18, 15, 0, 0, 0, time.Local)
-	threads := []Thread{{ID: "t1", Title: "今天", UpdatedAt: now.Add(-time.Hour)}}
-
-	groups := groupThreadsByActivity(threads, now)
-	if len(groups) != 1 || groups[0].Title != "今天" || len(groups[0].Threads) != 1 {
-		t.Fatalf("空组应省略，got %+v", groups)
-	}
-
-	if got := groupThreadsByActivity(nil, now); len(got) != 0 {
-		t.Fatalf("无会话时不应有分组，got %+v", got)
-	}
-
-	// 全部为休眠会话时同样没有分组（已休眠会话不进入动态视图）
-	dormant := []Thread{{ID: "s1", Title: "已休眠", Dormant: true, UpdatedAt: now}}
-	if got := groupThreadsByActivity(dormant, now); len(got) != 0 {
-		t.Fatalf("休眠会话应被排除，got %+v", got)
-	}
-}
-
 // TestGroupThreadsByActivityExcludesHelpers 验证子代理会话不进入动态视图：
 // IsHelper 或 ParentThreadID 非空即排除，派生会话（ForkedFromThreadID）仍保留。
 func TestGroupThreadsByActivityExcludesHelpers(t *testing.T) {

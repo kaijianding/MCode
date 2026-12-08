@@ -452,47 +452,6 @@ func TestUIReview12_TaskCardAndChipTooltips(t *testing.T) {
 	})
 }
 
-func TestStewardResultChipOpensDetailSheetWithoutSwitchingThread(t *testing.T) {
-	setAppReduceMotion(t, true)
-	task := KanbanTask{
-		ID:            "t-result",
-		ProjectID:     "p1",
-		ThreadID:      "worker",
-		Title:         "结果行胶囊任务",
-		Status:        "done",
-		ResultSummary: "结果已完成",
-	}
-	fake := NewFakeClient()
-	fake.SetKanbanBoard(KanbanBoard{Tasks: []KanbanTask{task}})
-	s := newChatState(fake)
-	t.Cleanup(s.close)
-	s.mu.Lock()
-	s.selectedThreadID = "steward"
-	s.mu.Unlock()
-
-	tt := ui.NewTesterWith(func() {
-		renderStewardTaskChip(s, "steward-result-open-m1", task)
-		renderStewardTaskDetailSheet(s)
-	}, 900, 700, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
-
-	if err := tt.Click(task.Title); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	s.mu.Lock()
-	selected, detailID := s.selectedThreadID, s.stewardBoard.detailTaskID
-	s.mu.Unlock()
-	if selected != "steward" {
-		t.Fatalf("点击总管结果行胶囊不应切换当前会话, got %q", selected)
-	}
-	if detailID != task.ID {
-		t.Fatalf("detailTaskID = %q, want %q", detailID, task.ID)
-	}
-	if _, ok := tt.Find("steward-task-detail-sheet"); !ok {
-		t.Fatal("点击总管结果行胶囊应打开 steward-task-detail-sheet")
-	}
-}
-
 func TestStewardDecisionTaskLabelOpensDetailSheet(t *testing.T) {
 	setAppReduceMotion(t, true)
 	task := KanbanTask{

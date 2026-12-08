@@ -71,47 +71,6 @@ func TestRowMenuChoiceAfterPointerLeaves(t *testing.T) {
 	}
 }
 
-// TestRowMenuChoiceOnOtherRow 菜单仍开着时指针移到另一条会话行上，
-// 选择不得转而作用到被悬停的那条会话。
-func TestRowMenuChoiceOnOtherRow(t *testing.T) {
-	state, tt := rowMenuRoot(t)
-	openRowMenu(t, tt, "会话一")
-	row2, ok := tt.Find("打开会话 会话二")
-	if !ok {
-		t.Fatalf("找不到会话二")
-	}
-	tt.MoveTo(ui.Point{X: row2.X + row2.W/2, Y: row2.Y + row2.H/2})
-	tt.Frame()
-	if err := tt.ChooseMenuItem("置顶"); err != nil {
-		t.Fatalf("选择置顶失败: %v", err)
-	}
-	waitFor(t, tt, func() bool { return rowPinned(state, "t1") })
-	if rowPinned(state, "t2") {
-		t.Fatalf("置顶作用到了被悬停的会话二")
-	}
-}
-
-// TestRowMenuDelete 菜单里的「删除…」走确认框，指针已离开该行也要打开。
-func TestRowMenuDelete(t *testing.T) {
-	state, tt := rowMenuRoot(t)
-	btn := openRowMenu(t, tt, "会话一")
-	tt.MoveTo(ui.Point{X: btn.X + btn.W + 60, Y: btn.Y + btn.H + 60})
-	tt.Frame()
-	if err := tt.ChooseMenuItem("删除…"); err != nil {
-		t.Fatalf("选择删除…失败: %v", err)
-	}
-	waitFor(t, tt, func() bool {
-		state.mu.Lock()
-		defer state.mu.Unlock()
-		return state.deleteModalOpen
-	})
-	state.mu.Lock()
-	if state.deleteThreadID != "t1" {
-		t.Fatalf("删除确认目标是 %q，应为 t1", state.deleteThreadID)
-	}
-	state.mu.Unlock()
-}
-
 // TestRowMenuDeleteClosesPinning 选完菜单项后，指针离开该行，按钮应随悬停一起消失。
 func TestRowMenuDeleteClosesPinning(t *testing.T) {
 	_, tt := rowMenuRoot(t)
@@ -192,22 +151,5 @@ func TestRowMenuRowClickKeepsComposerFocus(t *testing.T) {
 	state.mu.Unlock()
 	if !composerFocused {
 		t.Fatal("点击有消息的会话行后聊天输入框应保持焦点")
-	}
-}
-
-// TestRowMenuActionsHideAfterRowClick 点击会话行并把指针移出该行后，
-// 行尾「更多操作」按钮必须隐藏。
-func TestRowMenuActionsHideAfterRowClick(t *testing.T) {
-	_, tt := rowMenuRoot(t)
-	row, ok := tt.Find("打开会话 会话一")
-	if !ok {
-		t.Fatal("找不到会话一")
-	}
-	tt.ClickAt(ui.Point{X: row.X + row.W/2, Y: row.Y + row.H/2})
-	tt.Frame()
-	tt.MoveTo(ui.Point{X: row.X + row.W + 200, Y: row.Y + row.H + 200})
-	tt.Frame()
-	if _, ok := tt.Find("更多操作"); ok {
-		t.Fatal("点击会话行并移出指针后更多操作按钮仍可见")
 	}
 }

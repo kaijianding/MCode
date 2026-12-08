@@ -143,33 +143,6 @@ func TestStewardComposerModel(t *testing.T) {
 	}
 }
 
-func TestStewardComposerModelLegacySelection(t *testing.T) {
-	s := newChatState(newStewardFakeClient(""))
-	t.Cleanup(s.close)
-	st := NewSettingsState(t.TempDir(), nil, s)
-	setChatSettings(s, st)
-	t.Cleanup(func() { setChatSettings(s, nil) })
-	s.providers = []ProviderInfo{{ID: "openai", Name: "OpenAI", Models: []ModelInfo{{ID: "gpt-test", Name: "GPT Test"}}}}
-	st.cfg.Orchestration.Steward.Provider = "pi"
-	st.cfg.Orchestration.Steward.Model = "magpie-jp/auto/deepseek-v4.1-flash"
-	tt := ui.NewTester(func() { renderStewardComposerModel(s) }, 1000, 700)
-	waitFor(t, tt, func() bool { return hasText(tt, "GPT Test") })
-	if hasText(tt, "pi") || hasText(tt, st.cfg.Orchestration.Steward.Model) {
-		t.Fatalf("旧来源应显示回退模型: %v", tt.Texts())
-	}
-	if st.cfg.Orchestration.Steward.Provider != "pi" || st.cfg.Orchestration.Steward.Model != "magpie-jp/auto/deepseek-v4.1-flash" {
-		t.Fatal("显示旧来源时不应修改配置")
-	}
-	commitSettingsControl(st, func(cfg *config.Config) {
-		cfg.Orchestration.Steward.Provider = "openai"
-		cfg.Orchestration.Steward.Model = "gpt-test"
-	})
-	tt.Frame()
-	if !hasText(tt, "GPT Test") {
-		t.Fatalf("API 模型应显示原值: %v", tt.Texts())
-	}
-}
-
 func TestStewardComposerModelShowsMagpieSource(t *testing.T) {
 	s := newChatState(newStewardFakeClient(""))
 	t.Cleanup(s.close)

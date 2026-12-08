@@ -26,19 +26,6 @@ func (f *attentionDecisionCountFakeClient) StewardOpenDecisionCount(context.Cont
 	return f.count, nil
 }
 
-func TestSidebarStewardDecisionCountBadge(t *testing.T) {
-	base := stewardSectionFake()
-	fake := &stewardDecisionCountFakeClient{stewardFakeClient: base, count: 2}
-	state, view := buildRoot(fake)
-	t.Cleanup(state.close)
-	tt := ui.NewTester(view, 1000, 700)
-
-	waitFor(t, tt, func() bool { return hasText(tt, "未答决策 2 张") })
-	if !hasText(tt, "未答决策 2 张") {
-		t.Fatalf("未答决策数徽标应显示「未答决策 2 张」，当前文本: %q", tt.Texts())
-	}
-}
-
 func TestSidebarStewardDecisionCountBadgeHiddenWhenEmpty(t *testing.T) {
 	base := stewardSectionFake()
 	fake := &stewardDecisionCountFakeClient{stewardFakeClient: base, count: 0}

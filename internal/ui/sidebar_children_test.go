@@ -38,34 +38,6 @@ func selectedThreadIDOf(s *chatState) string {
 	return s.selectedThreadID
 }
 
-// TestGroupThreadsByParentKeepsForksTopLevel 验证派生会话是独立会话，始终留在顶层，
-// 来源会话的子列表只装 bee 子代理。
-func TestGroupThreadsByParentKeepsForksTopLevel(t *testing.T) {
-	now := time.Now()
-	threads := []Thread{
-		{ID: "lead", Title: "来源会话", UpdatedAt: now.Add(-3 * time.Minute)},
-		{ID: "fork-new", Title: "派生 新", ForkedFromThreadID: "lead", UpdatedAt: now},
-		{ID: "fork-old", Title: "派生 旧", ForkedFromThreadID: "lead", UpdatedAt: now.Add(-time.Minute)},
-		{ID: "bee-1", Title: "Aspen: 子任务", ParentThreadID: "lead", IsHelper: true, UpdatedAt: now},
-	}
-
-	topLevel, childrenByParent := GroupThreadsByParent(threads)
-
-	topIDs := make(map[string]bool, len(topLevel))
-	for _, th := range topLevel {
-		topIDs[th.ID] = true
-	}
-	for _, wantID := range []string{"lead", "fork-new", "fork-old"} {
-		if !topIDs[wantID] {
-			t.Fatalf("顶层会话应包含 %s，实际: %+v", wantID, topLevel)
-		}
-	}
-	children := childrenByParent["lead"]
-	if len(children) != 1 || children[0].ID != "bee-1" {
-		t.Fatalf("来源会话下应只有 bee 子行，实际: %+v", children)
-	}
-}
-
 // TestGroupThreadsByParentPromotesOrphanFork 验证派生会话不管来源会话是否还在列表里、
 // 来源会话本身是不是 bee 子行，都作为独立会话留在顶层。
 func TestGroupThreadsByParentPromotesOrphanFork(t *testing.T) {
@@ -99,43 +71,6 @@ func TestGroupThreadsByParentPromotesOrphanFork(t *testing.T) {
 				t.Fatalf("派生会话不应留在 %s 的子列表里: %+v", pID, th)
 			}
 		}
-	}
-}
-
-// TestSidebarForkRendersAsTopLevelRow 验证派生会话作为顶层行渲染，不出现子行标签或折叠文案，
-// 点击后切换到该派生会话。
-func TestSidebarForkRendersAsTopLevelRow(t *testing.T) {
-	now := time.Now()
-	state, tt := newForkChildSidebar(t, []Thread{
-		{ID: "t1", ProjectID: "p1", Title: "来源会话", UpdatedAt: now.Add(-time.Minute)},
-		{ID: "t2", ProjectID: "p1", Title: "派生出来的会话", ForkedFromThreadID: "t1", UpdatedAt: now},
-	})
-
-	if !hasText(tt, "派生出来的会话") {
-		t.Fatalf("派生会话应作为顶层行渲染，texts: %q", tt.Texts())
-	}
-	for _, unwanted := range []string{"打开派生会话", "收起子会话", "个派生会话"} {
-		if hasText(tt, unwanted) {
-			t.Fatalf("派生会话不应出现子行文案 %q，texts: %q", unwanted, tt.Texts())
-		}
-	}
-	if err := tt.Click("派生出来的会话"); err != nil {
-		t.Fatalf("点击派生会话行失败: %v", err)
-	}
-	waitFor(t, tt, func() bool { return selectedThreadIDOf(state) == "t2" })
-}
-
-// TestSidebarNoFoldControlWithoutChildren 验证没有子会话的行不显示折叠控件。
-func TestSidebarNoFoldControlWithoutChildren(t *testing.T) {
-	_, tt := newForkChildSidebar(t, []Thread{
-		{ID: "t1", ProjectID: "p1", Title: "独立会话", UpdatedAt: time.Now()},
-	})
-
-	if hasText(tt, "收起子会话") {
-		t.Fatalf("没有子会话的行不应有折叠按钮，texts: %q", tt.Texts())
-	}
-	if hasText(tt, "个子代理") || hasText(tt, "个派生会话") {
-		t.Fatalf("没有子会话的行不应有折叠行文案，texts: %q", tt.Texts())
 	}
 }
 

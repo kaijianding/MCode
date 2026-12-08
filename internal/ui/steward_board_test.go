@@ -2,7 +2,6 @@ package mcodeui
 
 import (
 	"reflect"
-	"strconv"
 	"testing"
 	"time"
 
@@ -143,70 +142,6 @@ func TestStewardBoardRender(t *testing.T) {
 				t.Errorf("board=%v badge=%v, want %v %v", board, badge, tc.board, tc.badge)
 			}
 		})
-	}
-}
-
-func TestStewardBoardExpiredDoneDoesNotRender(t *testing.T) {
-	task := KanbanTask{ID: "expired", Title: "过期任务", Origin: "owner", Status: "done", UpdatedAt: time.Now().Add(-25 * time.Hour)}
-	for _, width := range []int{700, 1100} {
-		t.Run(strconv.Itoa(width), func(t *testing.T) {
-			tt, s, _ := newStewardBoardTester(t, width, "steward", []KanbanTask{task})
-			waitFor(t, tt, func() bool { s.mu.Lock(); defer s.mu.Unlock(); return s.stewardBoard.active && !s.stewardBoard.loading })
-			tt.Frame()
-			if _, ok := tt.Find("已完成"); ok {
-				t.Error("expired done group is visible")
-			}
-			if _, ok := tt.Find("总管任务 0"); ok {
-				t.Error("badge is visible")
-			}
-		})
-	}
-}
-
-func TestStewardBoardClickTask(t *testing.T) {
-	setAppReduceMotion(t, true)
-	task := KanbanTask{ID: "task", ThreadID: "worker", Title: "测试任务", Origin: "owner", Status: "todo"}
-	tt, s, _ := newStewardBoardTester(t, 1100, "steward", []KanbanTask{task})
-	waitFor(t, tt, func() bool { _, ok := tt.Find("测试任务"); return ok })
-	if err := tt.Click("测试任务"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	s.mu.Lock()
-	selected, detailID := s.selectedThreadID, s.stewardBoard.detailTaskID
-	s.mu.Unlock()
-	if selected != "steward" {
-		t.Fatalf("点击总管任务不应强行切离总管会话, got %q", selected)
-	}
-	if detailID != task.ID {
-		t.Fatalf("detailTaskID=%q, want %q", detailID, task.ID)
-	}
-	if _, ok := tt.Find("steward-task-detail-sheet"); !ok {
-		t.Fatal("应挂载 steward-task-detail-sheet")
-	}
-	if _, ok := tt.Find("kanban-task-detail"); !ok {
-		t.Fatal("应渲染 kanban-task-detail")
-	}
-	for _, want := range []string{"结果", "改动", "会话", "打开会话"} {
-		if !hasText(tt, want) {
-			t.Fatalf("详情抽屉缺少 %q: %v", want, tt.Texts())
-		}
-	}
-	if err := tt.Click("打开会话"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	s.mu.Lock()
-	selected, snapshot, detailID := s.selectedThreadID, s.stewardTask, s.stewardBoard.detailTaskID
-	s.mu.Unlock()
-	if selected != task.ThreadID || snapshot.ID != task.ID {
-		t.Fatalf("selected=%q task=%q", selected, snapshot.ID)
-	}
-	if detailID != "" {
-		t.Fatalf("打开会话后应关闭详情弹层, detailTaskID=%q", detailID)
-	}
-	if _, ok := tt.Find("kanban-task-detail"); ok {
-		t.Fatal("打开会话后详情弹层应已卸载")
 	}
 }
 

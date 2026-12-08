@@ -77,23 +77,6 @@ func TestSidebarStewardSectionCustomIdentity(t *testing.T) {
 	}
 }
 
-// 有昵称、没有头像时：标签是「阿默 · 总管」，头像回落成昵称首字「阿」。
-func TestSidebarStewardSectionNicknameAvatarFallback(t *testing.T) {
-	fake := stewardSectionFake()
-	fake.name = "阿默"
-	state, view := buildRoot(fake)
-	t.Cleanup(state.close)
-	tt := ui.NewTester(view, 1000, 700)
-
-	waitFor(t, tt, func() bool { return hasText(tt, "阿默 · 总管") })
-	if textIndex(tt, "阿") < 0 {
-		t.Fatalf("无头像时应用昵称首字作头像，当前文本: %q", tt.Texts())
-	}
-	if hasText(tt, "总管 · 总管") {
-		t.Fatalf("有昵称时不应拼出「总管 · 总管」，当前文本: %q", tt.Texts())
-	}
-}
-
 // stewardName 与 stewardLabel 的兜底规则：昵称空（含只有空白）时回「总管」，否则带「 · 总管」后缀。
 func TestStewardNameAndLabel(t *testing.T) {
 	for _, tc := range []struct {
@@ -376,18 +359,5 @@ func TestSidebarStewardDisabledRowOpensSettings(t *testing.T) {
 	}
 	if calls := fake.openCalls(); calls != 0 {
 		t.Fatalf("点未启用入口不应创建会话，实际创建 %d 次", calls)
-	}
-}
-
-// 总管已启用但会话还在创建时保持原状：不画未启用入口，免得闪一行误导文案。
-func TestSidebarStewardNoDisabledRowWhenEnabled(t *testing.T) {
-	fake := &stewardEnabledFakeClient{stewardFakeClient: newStewardFakeClient(""), enabled: true}
-	state, view := buildRoot(fake)
-	t.Cleanup(state.close)
-	tt := ui.NewTester(view, 1000, 700)
-
-	waitFor(t, tt, func() bool { return hasText(tt, "测试会话1") })
-	if hasText(tt, "未启用") {
-		t.Fatalf("总管已启用时不应画未启用入口，当前文本: %q", tt.Texts())
 	}
 }

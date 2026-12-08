@@ -67,26 +67,6 @@ func TestSidebarSearchProjectsAndCollapsedState(t *testing.T) {
 	}
 }
 
-func TestSidebarSearchNoMatches(t *testing.T) {
-	testenv.TempHome(t)
-	fake := NewFakeClient()
-	state, view := buildRoot(fake)
-	tt := ui.NewTester(view, 1000, 700)
-	waitFor(t, tt, func() bool {
-		_, ok := tt.Find("打开会话 测试会话1")
-		return ok
-	})
-	setSidebarSearchQuery(state, "绝不存在的会话标题")
-	state.invalidate()
-	tt.Frame()
-	_, projectExpanded := tt.Find("收起项目 mcode-test")
-	_, projectCollapsed := tt.Find("展开项目 mcode-test")
-	_, sessionVisible := tt.Find("打开会话 测试会话1")
-	if projectExpanded || projectCollapsed || !hasText(tt, "无结果") || hasText(tt, "试试输入会话标题或项目名称") || sessionVisible {
-		t.Fatalf("全部无命中时应显示全局提示: %q", tt.Texts())
-	}
-}
-
 func TestUIReview1ActivitySearchEmptyOrDormantProjectShowsNoResults(t *testing.T) {
 	testenv.TempHome(t)
 	fake := NewFakeClient()

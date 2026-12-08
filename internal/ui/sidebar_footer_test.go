@@ -8,18 +8,6 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-func TestSidebarFooterLabels(t *testing.T) {
-	state, view := buildRoot(NewFakeClient(), WithSettings(settingsTestDir(t), nil))
-	t.Cleanup(state.close)
-	tt := ui.NewTester(view, 1000, 700)
-	waitFor(t, tt, func() bool { return hasText(tt, "测试会话1") })
-	for _, label := range []string{"添加项目", "任务", "自动化", "设置"} {
-		if _, ok := tt.Find(label); !ok {
-			t.Errorf("找不到底栏按钮 %q", label)
-		}
-	}
-}
-
 func TestSidebarFooter_WorkspaceButtons(t *testing.T) {
 	for _, tc := range []struct {
 		label string

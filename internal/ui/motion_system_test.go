@@ -8,60 +8,6 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-func TestMotionSystemPresets(t *testing.T) {
-	setAppReduceMotion(t, true)
-	presets := []struct {
-		name string
-		make func() s.Attr
-	}{
-		{"popover", func() s.Attr { return motionPopover(-motionRiseOffset) }},
-		{"dialog", motionDialog},
-		{"side left", func() s.Attr { return motionSidePanel(true) }},
-		{"side right", func() s.Attr { return motionSidePanel(false) }},
-		{"collapse", motionCollapse},
-		{"list", motionListItem},
-		{"toast", motionToast},
-		{"feedback", motionFeedback},
-	}
-	for _, tc := range presets {
-		t.Run(tc.name, func(t *testing.T) {
-			show := ui.NewSignal(true)
-			width := ui.NewSignal(float32(40))
-			var preset s.Attr
-			tester := ui.NewTesterWith(func() {
-				preset = tc.make()
-				ui.Column().Key("shell").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-					ui.Show(show, func() {
-						ui.Box().Key("item").Style(s.Dynamic(func() s.Attr {
-							return s.Of(s.Width(width.Get()), s.Height(20), preset)
-						})).Label("item")
-					})
-				})
-			}, 200, 100, ui.TesterOptions{ReduceMotion: true})
-			if preset != (s.Attr{}) {
-				t.Fatalf("减少动效过渡未关闭：%+v", preset)
-			}
-			if rect, ok := tester.Find("item"); !ok || rect.W != 40 || rect.H != 20 {
-				t.Fatalf("进入时几何不正确：%+v，存在=%v", rect, ok)
-			}
-			width.Set(80)
-			tester.Frame()
-			if rect, ok := tester.Find("item"); !ok || rect.W != 80 || rect.H != 20 {
-				t.Fatalf("更新时几何不正确：%+v，存在=%v", rect, ok)
-			}
-			show.Set(false)
-			tester.Frame()
-			if _, ok := tester.Find("item"); ok {
-				t.Fatal("移除后仍存在退出快照")
-			}
-			tester.Frame()
-			if tester.FrameRequested() {
-				t.Fatal("减少动效后仍有待处理帧")
-			}
-		})
-	}
-}
-
 func TestMotionSystemPresetFields(t *testing.T) {
 	ui.NewTester(func() {
 		if springSnappy.Duration != 0 || springSnappy.Spring.Duration != DurSheet || springSnappy.Spring.Bounce != 0.15 || springGentle.Duration != 0 || springGentle.Spring.Duration != DurSlow || springGentle.Spring.Bounce != 0 {

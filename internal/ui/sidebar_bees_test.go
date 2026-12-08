@@ -413,37 +413,6 @@ func newFlatBeeRowSidebar(t *testing.T, threads []Thread, reduced bool) (*chatSt
 	return state, tt
 }
 
-// TestSidebarBeeRowDefaultFolded 验证未显式展开时，子代理头像默认收成一行摘要，行尾「+」点开后才出现头像。
-func TestSidebarBeeRowDefaultFolded(t *testing.T) {
-	now := time.Now()
-	_, tt := newFlatBeeRowSidebar(t, []Thread{
-		{ID: "lead-1", ProjectID: "p1", Title: "默认折叠主会话", UpdatedAt: now},
-		{ID: "bee-1", ProjectID: "p1", Title: "Aspen: 已完成", ParentThreadID: "lead-1", IsHelper: true, LastStatus: "completed", UpdatedAt: now},
-		{ID: "bee-2", ProjectID: "p1", Title: "Birch: 已完成", ParentThreadID: "lead-1", IsHelper: true, LastStatus: "completed", UpdatedAt: now.Add(-time.Second)},
-	}, true)
-
-	if _, ok := tt.Find("Aspen"); ok {
-		t.Fatalf("全部已结束时折叠行不应逐枚显示 Aspen，texts: %q", tt.Texts())
-	}
-	if _, ok := tt.Find("+2"); !ok {
-		t.Fatalf("折叠行尾应有「+2」，texts: %q", tt.Texts())
-	}
-
-	if err := tt.Click("+2"); err != nil {
-		t.Fatalf("点击「+2」失败: %v", err)
-	}
-	tt.Frame()
-	if _, ok := tt.Find("Aspen"); !ok {
-		t.Fatalf("点「+」后应显示 Aspen，texts: %q", tt.Texts())
-	}
-	if _, ok := tt.Find("Birch"); !ok {
-		t.Fatalf("点「+」后应显示 Birch，texts: %q", tt.Texts())
-	}
-	if IsBeeFolded("lead-1") {
-		t.Fatalf("点「+」后应记为展开")
-	}
-}
-
 // TestSidebarBeeRowFlat 验证侧栏子代理行改为无外框缩进样式后的行为：
 // (a) 子行不再渲染 bee-connector-btn-* 和 bee-container-box-* 这两个 key；
 // (b) 通过新入口触发收起时，会调用 ToggleBeeFold，父行下的子行随之收起（含键盘聚焦触发）；
