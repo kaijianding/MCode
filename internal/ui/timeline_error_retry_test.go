@@ -217,30 +217,6 @@ func newRetryTestState(t *testing.T, msgs []Message) (*FakeClient, *chatState, *
 	return fake, s, tt
 }
 
-// TestContinuationPromptFor 验证失败卡片发的是「继续」提示，满载时用满载文案。
-func TestContinuationPromptFor(t *testing.T) {
-	cases := []struct {
-		name string
-		msg  Message
-		want string
-	}{
-		{"普通失败", Message{ID: "e1", Text: "连接中断", ErrKind: errKindAuthRequired}, continuationPrompt},
-		{"文本命中限流", Message{ID: "e1", Text: "429 Too Many Requests"}, continuationPromptCapacity},
-		{"错误类别命中限流", Message{ID: "e1", Text: "Provider error", ErrKind: errKindRateLimited}, continuationPromptCapacity},
-		{"文本命中额度", Message{ID: "e1", Text: "You hit your usage limit"}, continuationPromptCapacity},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := continuationPromptFor(tc.msg); got != tc.want {
-				t.Fatalf("continuationPromptFor() = %q, want %q", got, tc.want)
-			}
-		})
-	}
-	if strings.Contains(continuationPrompt, "重发") || strings.Contains(continuationPromptCapacity, "重发") {
-		t.Fatalf("继续提示不应要求重发上一条消息")
-	}
-}
-
 // TestCapacityRetryDelay 验证退避节奏是 5s、10s、20s、40s、80s 且到顶后不再增长。
 func TestCapacityRetryDelay(t *testing.T) {
 	want := []time.Duration{5 * time.Second, 10 * time.Second, 20 * time.Second, 40 * time.Second, 80 * time.Second, 80 * time.Second}

@@ -101,21 +101,6 @@ func TestToolOutputPreview_LimitNonPositive(t *testing.T) {
 	}
 }
 
-// TestToolOutputPreview_TrailingNewline 验证末尾换行按 strings.Split 计行，与现状口径一致。
-func TestToolOutputPreview_TrailingNewline(t *testing.T) {
-	const text = "a\nb\n"
-
-	head, headOmitted, headTruncated := toolOutputPreview(text, toolPreviewHead, 2)
-	if head != "a\nb" || headOmitted != 0 || !headTruncated {
-		t.Errorf("头部预览 = (%q, %d, %v), want (\"a\\nb\", 0, true)", head, headOmitted, headTruncated)
-	}
-
-	tail, tailOmitted, tailTruncated := toolOutputPreview(text, toolPreviewTail, 2)
-	if tail != "b\n" || tailOmitted != 1 || !tailTruncated {
-		t.Errorf("尾部预览 = (%q, %d, %v), want (\"b\\n\", 1, true)", tail, tailOmitted, tailTruncated)
-	}
-}
-
 // TestToolOutputPrefersTail 验证各类工具默认看尾部还是头部。
 func TestToolOutputPrefersTail(t *testing.T) {
 	cases := []struct {

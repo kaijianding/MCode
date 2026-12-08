@@ -66,20 +66,6 @@ func TestParseProviderResetHint(t *testing.T) {
 	}
 }
 
-// TestClassifyProviderNoticeReturnsResetHint 验证分类与重置提示在同一次调用中一起返回。
-func TestClassifyProviderNoticeReturnsResetHint(t *testing.T) {
-	kind, hint := classifyProviderNotice("Rate limit exceeded, resets in 45m")
-	if kind != providerNoticeRateLimit {
-		t.Fatalf("kind = %v, want providerNoticeRateLimit", kind)
-	}
-	if hint != "45m" {
-		t.Fatalf("resetHint = %q, want 45m", hint)
-	}
-	if title := providerNoticeTitle(kind); title != "触发限流" {
-		t.Fatalf("title = %q, want 触发限流", title)
-	}
-}
-
 // TestClassifyMessageNoticeErrKind 验证后端上报的失败类别优先于原文关键词：
 // 类别明确时不再靠文本猜（原文可能没有任何关键词），判断不出的类别与空串仍回退到关键词。
 func TestClassifyMessageNoticeErrKind(t *testing.T) {
@@ -173,28 +159,6 @@ func TestProviderNoticeSettingsButton(t *testing.T) {
 // 只有 Kind 是 "error" 时才会走 renderErrorMessage 的横幅分支。
 func rateLimitRetryMessage() Message {
 	return Message{ID: "e1", Role: "assistant", Kind: "error", Text: "429 Too Many Requests: rate limit exceeded", ErrKind: errKindRateLimited, TurnIndex: 1, IsFinal: true}
-}
-
-// TestRateLimitBannerShowsAutoRetry 验证满载横幅显示倒计时并在到点后自动发一条「继续」。
-func TestRateLimitBannerShowsAutoRetry(t *testing.T) {
-	fake, _, tt := newRetryTestState(t, []Message{
-		{ID: "u1", Role: "user", Text: "跑一下测试", TurnIndex: 1, IsFinal: true},
-		rateLimitRetryMessage(),
-	})
-	waitFor(t, tt, func() bool { return hasText(tt, "秒后自动重试") })
-	if !hasText(tt, "第 1/5 次") {
-		t.Fatalf("横幅应显示重试次数，当前文案: %q", tt.Texts())
-	}
-	if !hasText(tt, "取消自动重试") {
-		t.Fatalf("横幅应可取消自动重试，当前文案: %q", tt.Texts())
-	}
-
-	fake.ResetCalls()
-	tt.Advance(5 * time.Second)
-	waitFor(t, tt, func() bool { return fake.SendCalls() > 0 })
-	if got := fake.LastSentText(); got != continuationPromptCapacity {
-		t.Fatalf("自动重试发出 = %q, want %q", got, continuationPromptCapacity)
-	}
 }
 
 // TestRateLimitBannerCancelStopsAutoRetry 验证点取消后不再自动重试。

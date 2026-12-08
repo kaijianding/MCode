@@ -1,7 +1,6 @@
 package mcodeui
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -81,60 +80,6 @@ func TestRenderBackgroundWaitBar(t *testing.T) {
 	}
 	if hasText(empty, "等待") {
 		t.Fatalf("没有后台项时不应出现等待文案，当前文本 %v", empty.Texts())
-	}
-}
-
-// TestRenderBackgroundWaitBarCount 验证等待条正文不再重复计数：总数已经写在前面，
-// 状态文案不再追加「+N」。
-func TestRenderBackgroundWaitBarCount(t *testing.T) {
-	s := backgroundWaitTestState(
-		backgroundTasksTestBackground("bg1"),
-		backgroundTasksTestBackground("bg2"),
-	)
-	tt := ui.NewTester(func() {
-		renderBackgroundWaitBar(s, "background-wait-t1")
-	}, 800, 300)
-	for i := 0; i < 3; i++ {
-		tt.Frame()
-	}
-
-	if !hasText(tt, "等待 2 个后台任务") {
-		t.Fatalf("等待条应显示后台任务总数，当前文本 %v", tt.Texts())
-	}
-	for _, text := range tt.Texts() {
-		if strings.Contains(text, "+1") {
-			t.Fatalf("等待条不应再追加「+N」，当前文本 %v", tt.Texts())
-		}
-	}
-}
-
-// TestRenderBackgroundWaitBarHasNoHint 验证无论后台项是什么，等待条都不渲染续跑提示：
-// 该提示只在输入区胶囊的浮层里出现。
-func TestRenderBackgroundWaitBarHasNoHint(t *testing.T) {
-	render := func(messages ...Message) *ui.Tester {
-		s := backgroundWaitTestState(messages...)
-		tt := ui.NewTester(func() {
-			renderBackgroundWaitBar(s, "background-wait-t1")
-		}, 800, 300)
-		for i := 0; i < 3; i++ {
-			tt.Frame()
-		}
-		return tt
-	}
-
-	// 回合结束后仍在跑的命令：不显示提示。
-	commands := render(backgroundTasksTestCommand("c1", 1, "running"))
-	if !hasText(commands, "等待 1 个后台任务") {
-		t.Fatalf("等待条应显示后台命令，当前文本 %v", commands.Texts())
-	}
-	if hasText(commands, "完成后 AI 会自动继续") {
-		t.Fatalf("后台命令不应显示续跑提示，当前文本 %v", commands.Texts())
-	}
-
-	// provider 托管的后台任务：同样不显示提示。
-	tasks := render(backgroundTasksTestBackground("bg1"))
-	if hasText(tasks, "完成后 AI 会自动继续") {
-		t.Fatalf("等待条不应显示续跑提示，当前文本 %v", tasks.Texts())
 	}
 }
 

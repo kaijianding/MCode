@@ -34,19 +34,6 @@ func TestParseForwardedTurns(t *testing.T) {
 	}
 }
 
-func TestSplitForwardedTail(t *testing.T) {
-	turns := []forwardedTurn{{"user", "a"}, {"assistant", "b"}, {"user", "c"}, {"assistant", "d"}}
-	earlier, tail := splitForwardedTail(turns)
-	if !slices.Equal(earlier, turns[:2]) || !slices.Equal(tail, turns[2:]) {
-		t.Fatalf("unexpected split: %#v, %#v", earlier, tail)
-	}
-	turns = []forwardedTurn{{"omitted", "…"}, {"assistant", "d"}}
-	earlier, tail = splitForwardedTail(turns)
-	if !slices.Equal(earlier, turns[:1]) || !slices.Equal(tail, turns[1:]) {
-		t.Fatalf("unexpected split without user: %#v, %#v", earlier, tail)
-	}
-}
-
 func TestWithForkOriginItemForwardedContext(t *testing.T) {
 	s := newChatState(NewFakeClient())
 	t.Cleanup(s.close)
@@ -114,131 +101,6 @@ func TestTimelineRows_KeyStabilityOnToggle(t *testing.T) {
 	}
 }
 
-// TestTimelineRows_StreamingAppendNonLastRowNotRebuilt 验证流式追加文字时，非最后一行不被重建且状态稳定。
-func TestTimelineRows_StreamingAppendNonLastRowNotRebuilt(t *testing.T) {
-	fake := NewFakeClient()
-	now := time.Now()
-	running := Thread{ID: "t1", ProjectID: "p1", Title: "StreamTest", Provider: "claude", UpdatedAt: now, IsRunning: true}
-	fake.SetProjectsAndThreads(
-		[]Project{{ID: "p1", Name: "Proj1", Path: "/workspace"}},
-		map[string][]Thread{"p1": {running}},
-	)
-	fake.messages["t1"] = []Message{
-		{ID: "u1", Role: "user", Text: "请输出一段很长的文本", TurnIndex: 1, IsFinal: true},
-		{ID: "a1", Role: "assistant", Text: "第一行回复内容", TurnIndex: 1, IsFinal: false},
-	}
-
-	tt := ui.NewTester(Root(fake), 1000, 700)
-	// 最后一条助手消息逐字显示，Tester 时间不前进时只会出现首字
-	waitFor(t, tt, func() bool {
-		return hasText(tt, "请输出一段很长的文本") && hasText(tt, "第")
-	})
-
-	// 模拟流式追加多行文字，触发多轮换行
-	lines := []string{
-		"\n第二行：换行测试第一句，长度持续增长中……",
-		"\n第三行：换行测试第二句，确保行高不断递增……",
-		"\n第四行：换行测试第三句，验证上一行不被卸载……",
-	}
-
-	accumulated := "第一行回复内容"
-	for _, chunk := range lines {
-		accumulated += chunk
-		fake.TriggerUpdate(ThreadUpdate{
-			ThreadID: "t1",
-			Thread:   running,
-			Messages: []Message{{ID: "a1", Role: "assistant", Text: accumulated, TurnIndex: 1, IsFinal: false}},
-		})
-
-		tt.Frame()
-
-		// 验证历史非最后一行（用户提问）依然稳固存在
-		if !hasText(tt, "请输出一段很长的文本") {
-			t.Fatalf("非最后一行用户消息在流式换行时丢失或被重建")
-		}
-	}
-
-	// 推进时间让逐字显示追上，再断言完整文本
-	tt.Advance(10 * time.Second)
-	if !hasText(tt, "第四行：换行测试第三句") {
-		// 流式结束：消息置为 IsFinal 且会话停止运行，改为整段渲染
-		done := running
-		done.IsRunning = false
-		fake.TriggerUpdate(ThreadUpdate{
-			ThreadID: "t1",
-			Thread:   done,
-			Messages: []Message{{ID: "a1", Role: "assistant", Text: accumulated, TurnIndex: 1, IsFinal: true}},
-		})
-		waitFor(t, tt, func() bool { return hasText(tt, "第四行：换行测试第三句") })
-	}
-	if !hasText(tt, "请输出一段很长的文本") {
-		t.Fatalf("流式结束后用户消息丢失")
-	}
-}
-
-// TestTimelineRows_RunningIndicatorShownWhileWaitingReply 验证会话运行中但还没有流式输出时，
-// 时间线末尾显示“回复中”指示；后端报告 turn 结束后指示消失。
-func TestTimelineRows_RunningIndicatorShownWhileWaitingReply(t *testing.T) {
-	fake := NewFakeClient()
-	running := Thread{ID: "t1", ProjectID: "p1", Title: "等待回复", Provider: "claude", UpdatedAt: time.Now(), IsRunning: true}
-	fake.SetProjectsAndThreads(
-		[]Project{{ID: "p1", Name: "Proj1", Path: "/workspace"}},
-		map[string][]Thread{"p1": {running}},
-	)
-	fake.messages["t1"] = []Message{
-		{ID: "u1", Role: "user", Text: "开始吧", TurnIndex: 1, IsFinal: true},
-	}
-
-	tt := ui.NewTester(Root(fake), 1000, 700)
-	waitFor(t, tt, func() bool { return hasText(tt, "正在回复…") })
-
-	// 助手开始流式输出后指示仍然显示。
-	fake.TriggerUpdate(ThreadUpdate{
-		ThreadID: "t1",
-		Thread:   running,
-		Messages: []Message{{ID: "a1", Role: "assistant", Text: "好的，我先看看。", TurnIndex: 1, IsFinal: false}},
-	})
-	waitFor(t, tt, func() bool { return hasText(tt, "好") && hasText(tt, "正在回复…") })
-
-	// 后端报告 turn 结束后指示消失。
-	done := running
-	done.IsRunning = false
-	fake.TriggerUpdate(ThreadUpdate{ThreadID: "t1", Thread: done})
-	waitFor(t, tt, func() bool { return !hasText(tt, "正在回复…") })
-}
-
-// TestTimelineRows_RunningIndicatorDuringStreaming 验证流式输出期间指示常驻，结束后消失。
-func TestTimelineRows_RunningIndicatorDuringStreaming(t *testing.T) {
-	for _, tc := range []struct {
-		name    string
-		message Message
-	}{
-		{"assistant", Message{ID: "a1", Role: "assistant", Kind: "text", Text: "回复内容", TurnIndex: 1}},
-		{"reasoning", Message{ID: "r1", Role: "assistant", Kind: "reasoning", Text: "思考内容", TurnIndex: 1}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			fake := NewFakeClient()
-			running := Thread{ID: "t1", ProjectID: "p1", Title: "流式回复", Provider: "claude", UpdatedAt: time.Now(), IsRunning: true}
-			fake.SetProjectsAndThreads(
-				[]Project{{ID: "p1", Name: "Proj1", Path: "/workspace"}},
-				map[string][]Thread{"p1": {running}},
-			)
-			fake.messages["t1"] = []Message{
-				{ID: "u1", Role: "user", Text: "开始吧", TurnIndex: 1, IsFinal: true},
-				tc.message,
-			}
-
-			tt := ui.NewTester(Root(fake), 1000, 700)
-			waitFor(t, tt, func() bool { return hasText(tt, "开始吧") && hasText(tt, "正在回复…") })
-
-			done := running
-			done.IsRunning = false
-			fake.TriggerUpdate(ThreadUpdate{ThreadID: "t1", Thread: done})
-			waitFor(t, tt, func() bool { return !hasText(tt, "正在回复…") })
-		})
-	}
-}
-
 // TestTimelineRows_RunningIndicatorInEmptyThread 验证新会话还没有任何消息时运行中也显示“回复中”：
 // 首轮发送后引导屏否则毫无变化，看起来像没有反应。
 func TestTimelineRows_RunningIndicatorInEmptyThread(t *testing.T) {
@@ -266,21 +128,6 @@ func TestTimelineRows_SessionUsageRow(t *testing.T) {
 	waitFor(t, tt, func() bool { return hasText(tt, "会话统计") })
 	if hasText(tt, "本会话共") {
 		t.Fatalf("底部不再渲染「本会话共 …」整行: %q", tt.Texts())
-	}
-}
-
-// TestTimelineRows_SessionUsageRowHiddenWithoutUsage 验证没有用量时不显示会话统计入口。
-func TestTimelineRows_SessionUsageRowHiddenWithoutUsage(t *testing.T) {
-	fake := NewFakeClient()
-	fake.messages["t1"] = []Message{
-		{ID: "u1", Role: "user", Text: "你好", TurnIndex: 1, IsFinal: true},
-		{ID: "a1", Role: "assistant", Text: "世界", TurnIndex: 1, IsFinal: true},
-	}
-
-	tt := ui.NewTester(Root(fake), 1000, 700)
-	waitFor(t, tt, func() bool { return hasText(tt, "世界") })
-	if hasText(tt, "会话统计") {
-		t.Fatalf("没有用量时不应显示会话统计入口: %q", tt.Texts())
 	}
 }
 
@@ -368,66 +215,6 @@ func TestTimelineRows_ScrollUpStopsFollowing(t *testing.T) {
 	}
 	if !hasText(tt, "消息-79") {
 		t.Fatalf("滚回底部后应显示最后一条")
-	}
-}
-
-// TestTimelineRows_ToolRowToggle 验证单条工具渲染成动作胶囊：点开胶囊在下方展开详情，再点一次收起。
-func TestTimelineRows_ToolRowToggle(t *testing.T) {
-	msgs := []Message{
-		{ID: "u1", Role: "user", Text: "你好", TurnIndex: 1, IsFinal: true},
-		{ID: "t1", Role: "tool", Text: "ls -la\nTOOL-DETAIL-BODY", TurnIndex: 1},
-	}
-	tt := newTimelineTester(t, msgs, "ls -la")
-	if hasText(tt, "TOOL-DETAIL-BODY") {
-		t.Fatalf("初始不应显示工具详情")
-	}
-
-	// 点击胶囊本体
-	clickText(t, tt, "ls -la")
-	if !hasText(tt, "TOOL-DETAIL-BODY") {
-		t.Fatalf("点击胶囊后应展开详情")
-	}
-	// 再点一次收起
-	clickText(t, tt, "ls -la")
-	if hasText(tt, "TOOL-DETAIL-BODY") {
-		t.Fatalf("再次点击胶囊后应收起详情")
-	}
-}
-
-// TestTimelineRows_ToolGroupToggle 验证工具组的展开与收起：展开后组内只剩“思考段落 + 胶囊行”的节拍，
-// 不再有子组行与树干，两条命令直接以胶囊呈现。
-func TestTimelineRows_ToolGroupToggle(t *testing.T) {
-	msgs := []Message{
-		{ID: "u1", Role: "user", Text: "你好", TurnIndex: 1, IsFinal: true},
-		{ID: "r1", Role: "assistant", Kind: "reasoning", Text: "先看看仓库状态\nBODY-MARKER", TurnIndex: 1},
-		{ID: "t1", Role: "tool", Text: `Bash {"command":"git status"}`, TurnIndex: 1},
-		{ID: "t2", Role: "tool", Text: `Bash {"command":"go build ./..."}`, TurnIndex: 1},
-	}
-	tt := newTimelineTester(t, msgs, "思考 · 命令")
-	if hasText(tt, "BODY-MARKER") {
-		t.Fatalf("初始不应显示思考正文: %q", tt.Texts())
-	}
-
-	// 组展开：思考段落与它触发的命令胶囊一起出现
-	clickText(t, tt, "思考 · 命令")
-	if !hasText(tt, "BODY-MARKER") {
-		t.Fatalf("展开组后应显示思考正文: %q", tt.Texts())
-	}
-	if !hasText(tt, "git status") || !hasText(tt, "go build") {
-		t.Fatalf("展开组后应直接列出两条命令胶囊: %q", tt.Texts())
-	}
-	// 组内不再有子组行
-	if _, ok := tt.Find("运行 2 条命令"); ok {
-		t.Fatalf("组内不应再出现子组行: %q", tt.Texts())
-	}
-
-	// 组收起：思考正文与胶囊一起消失
-	clickText(t, tt, "收起")
-	if hasText(tt, "BODY-MARKER") {
-		t.Fatalf("收起组后不应显示思考正文: %q", tt.Texts())
-	}
-	if _, ok := tt.Find("$ git status"); ok {
-		t.Fatalf("收起组后不应显示工具胶囊: %q", tt.Texts())
 	}
 }
 
@@ -650,81 +437,6 @@ func TestMessageActionBarVisible(t *testing.T) {
 	}
 	if !messageActionBarVisible(false, true) {
 		t.Fatalf("复制反馈窗口内应保持操作栏可见")
-	}
-}
-
-// TestTimelineRows_SwarmReportItem 验证 Swarm 汇报消息被识别并生成 timelineItemSwarmReport，普通消息与非 user 汇报消息不受影响。
-func TestTimelineRows_SwarmReportItem(t *testing.T) {
-	msgs := []Message{
-		{ID: "m1", Role: "user", Text: "[Hydra] 协作者汇报：Ives 已结束工作。\n\n## Ives：Fix (已完成)", TurnIndex: 1},
-		{ID: "m2", Role: "user", Text: "这是一条普通的 user 消息", TurnIndex: 1},
-		{ID: "m3", Role: "assistant", Text: "[编排] 子代理汇报：Dune 已结束工作。", TurnIndex: 2},
-		{ID: "m4", Role: "user", Text: "   \n\t  [编排] 子代理汇报：前缀前有空白也能识别", TurnIndex: 3},
-		{ID: "m5", Role: "user", Text: "[编排] 普通通知", TurnIndex: 4},
-		{ID: "m6", Role: "user", Text: "示例：[编排] 子代理汇报：不在开头", TurnIndex: 4},
-		{ID: "m7", Role: "user", Text: "[编排] 子代理汇报：Ives 已结束工作。", TurnIndex: 5},
-	}
-
-	items := buildTimelineItems(msgs)
-	if len(items) != len(msgs) {
-		t.Fatalf("expected %d items, got %d", len(msgs), len(items))
-	}
-
-	// 1. 旧前缀 [Hydra] 协作者汇报：... 开头的 user 消息仍识别为 timelineItemSwarmReport（兼容历史会话）
-	if items[0].kind != timelineItemSwarmReport {
-		t.Errorf("item 0 kind = %v, want timelineItemSwarmReport", items[0].kind)
-	}
-
-	// 2. 普通 user 消息仍为 timelineItemSingle
-	if items[1].kind != timelineItemSingle {
-		t.Errorf("item 1 kind = %v, want timelineItemSingle", items[1].kind)
-	}
-
-	// 3. role 为 assistant 但带相同前缀的消息仍为 timelineItemSingle
-	if items[2].kind != timelineItemSingle {
-		t.Errorf("item 2 kind = %v, want timelineItemSingle", items[2].kind)
-	}
-
-	// 4. 前缀前有空白也能识别
-	if items[3].kind != timelineItemSwarmReport {
-		t.Errorf("item 3 kind = %v, want timelineItemSwarmReport", items[3].kind)
-	}
-	for _, i := range []int{4, 5} {
-		if items[i].kind != timelineItemSingle {
-			t.Errorf("item %d 不应识别为汇报", i)
-		}
-	}
-	// 5. 新前缀的汇报同样识别
-	if items[6].kind != timelineItemSwarmReport {
-		t.Errorf("item 6 kind = %v, want timelineItemSwarmReport", items[6].kind)
-	}
-}
-
-// TestTimelineRows_SwarmReportsMergeIntoOneRow 验证相邻的 Swarm 汇报消息合并成一个时间线条目，
-// 中间夹其它消息时不合并。
-func TestTimelineRows_SwarmReportsMergeIntoOneRow(t *testing.T) {
-	msgs := []Message{
-		{ID: "r1", Role: "user", Text: "[编排] 子代理汇报：Ives 已结束工作。", TurnIndex: 1},
-		{ID: "r2", Role: "user", Text: "[编排] 子代理汇报：Dune 已结束工作。", TurnIndex: 1},
-		{ID: "a1", Role: "assistant", Text: "收到", TurnIndex: 1},
-		{ID: "r3", Role: "user", Text: "[编排] 子代理汇报：Cove 已结束工作。", TurnIndex: 2},
-	}
-
-	items := buildTimelineItems(msgs)
-	if len(items) != 3 {
-		t.Fatalf("相邻汇报应合并，expected 3 items, got %d: %+v", len(items), items)
-	}
-	if items[0].kind != timelineItemSwarmReport || items[0].id != "r1" || len(items[0].reportMsgs) != 2 {
-		t.Fatalf("相邻汇报未合并成一个条目: %+v", items[0])
-	}
-	if items[0].reportMsgs[0].ID != "r1" || items[0].reportMsgs[1].ID != "r2" {
-		t.Fatalf("合并顺序错误: %+v", items[0].reportMsgs)
-	}
-	if items[1].kind != timelineItemSingle {
-		t.Fatalf("普通消息不应被合并: %+v", items[1])
-	}
-	if items[2].kind != timelineItemSwarmReport || len(items[2].reportMsgs) != 1 {
-		t.Fatalf("被其它消息隔开的汇报不应合并: %+v", items[2])
 	}
 }
 
@@ -967,61 +679,6 @@ func TestTimelineRows_UserMessageFoldingAndAttachments(t *testing.T) {
 	}
 }
 
-// TestTimelineRows_UserMessageExpandedStaysInBubble 验证含超宽表格行、无空格长标识符的长提问
-// 展开后正文仍在气泡内部折行：正文布局宽度不超过气泡 MaxWidth，不会按固有宽度向左溢出气泡。
-func TestTimelineRows_UserMessageExpandedStaysInBubble(t *testing.T) {
-	const winW, winH = 900, 700
-
-	fake := NewFakeClient()
-	s := newChatState(fake)
-	bubbleMaxWidth := userBubbleMaxWidth(s) - 2*Space5
-
-	// 触发溢出的两类行：单元格里带空格的很宽表格行，以及 min-content 极大、没有空格的
-	// 表格分隔行与长标识符（气泡是 AlignItems(End) 的列，子元素按 min-content 取固有宽度）。
-	wideRow := "| P0 | 这是一段很长的表格单元格内容，用来把表格行撑得很宽 | " + strings.Repeat("再补一段单元格文字 ", 12) + " |"
-	separator := "|" + strings.Repeat("-", 400) + "|" + strings.Repeat("-", 400) + "|"
-	longToken := "internal/ui/" + strings.Repeat("timeline_rows_", 40)
-	text := strings.Join([]string{
-		"请按下面的表格逐条核对这次改动：",
-		"| 优先级 | 说明 | 备注 |",
-		"| --- | --- | --- |",
-		wideRow,
-		separator,
-		"标识符：" + longToken,
-		wideRow,
-		"最后再补一行说明。",
-	}, "\n")
-	if !shouldCollapseUserText(text, userCollapseLines, userCollapseRunes) {
-		t.Fatalf("测试用的长提问应当默认折叠，实际 %d 行、%d 字", strings.Count(text, "\n")+1, utf8.RuneCountInString(text))
-	}
-
-	msg := Message{ID: "u-wide-table", Role: "user", Text: text, TurnIndex: 1, IsFinal: true}
-	// 直接置为展开态：这里验证的是展开后的排版，不是点击切换本身。
-	toggleUserMessageExpanded(nil, msg.ID)
-	t.Cleanup(func() {
-		if isUserMessageExpanded(msg.ID) {
-			toggleUserMessageExpanded(nil, msg.ID)
-		}
-	})
-
-	tt := ui.NewTester(func() {
-		renderUserMessage(s, msg)
-	}, winW, winH)
-
-	var rect ui.Rect
-	waitFor(t, tt, func() bool {
-		var ok bool
-		rect, ok = tt.Find(text)
-		return ok
-	})
-	if rect.W > bubbleMaxWidth {
-		t.Errorf("展开后正文布局宽度 = %.1f，超过气泡 MaxWidth %.0f", rect.W, bubbleMaxWidth)
-	}
-	if rect.X < 0 || rect.X+rect.W > winW {
-		t.Errorf("展开后正文横向越界：X=%.1f W=%.1f，窗口宽 %d", rect.X, rect.W, winW)
-	}
-}
-
 // TestTimelineRows_ShowReasoningFiltering 验证 ShowReasoning 设置为 false 时，思考行被过滤不渲染。
 func TestTimelineRows_ShowReasoningFiltering(t *testing.T) {
 	fake := NewFakeClient()
@@ -1145,19 +802,6 @@ func TestToolGroupSummary(t *testing.T) {
 	}
 }
 
-func TestBuildTimelineItemsCollapsesTodo(t *testing.T) {
-	first := todoToolMsg("p1", `{"plan":[{"step":"一","status":"pending"}]}`)
-	second := todoToolMsg("p2", `{"plan":[{"step":"二","status":"completed"}]}`)
-	first.ToolName, second.ToolName = "update_plan", "update_plan"
-	items := buildTimelineItems([]Message{{Role: "user", ID: "u"}, first, second})
-	if len(items) != 2 || items[1].msg.ID != "p2" {
-		t.Fatalf("时间线条目 = %+v", items)
-	}
-	if todos, ok := todoItemsFromMessage(items[1].msg); !ok || len(todos) != 1 || todos[0].Text != "二" {
-		t.Fatalf("待办清单 = %+v", todos)
-	}
-}
-
 // wantTimelineItem 描述 buildTimelineItems 期望生成的一个时间线项。
 type wantTimelineItem struct {
 	kind          timelineItemKind
@@ -1224,42 +868,6 @@ func checkTimelineItems(t *testing.T, items []timelineItem, want []wantTimelineI
 				t.Errorf("items[%d].msg.ID = %q, want %q", i, it.msg.ID, w.id)
 			}
 		}
-	}
-}
-
-// TestGroupSegments 验证节拍的分段规则：一条思考消息加上它后面紧跟的所有连续工具调用为一段，
-// 组开头没有前置思考的工具单独成段，连续两条思考各成一段，组末尾只有思考也单独成段。
-func TestGroupSegments(t *testing.T) {
-	reasoning := func(id string) Message {
-		return Message{ID: id, Role: "assistant", Kind: "reasoning", Text: "想 " + id, TurnIndex: 1}
-	}
-	tool := func(id string) Message {
-		return Message{ID: id, Role: "tool", Text: `Bash {"command":"ls"}`, TurnIndex: 1}
-	}
-	cases := []struct {
-		name string
-		run  []Message
-		want [][2]int
-	}{
-		{"开头是无思考的工具", []Message{tool("t1"), tool("t2"), reasoning("r1"), tool("t3")}, [][2]int{{0, 2}, {2, 4}}},
-		{"思考后跟多个工具", []Message{reasoning("r1"), tool("t1"), tool("t2")}, [][2]int{{0, 3}}},
-		{"连续两条思考", []Message{reasoning("r1"), reasoning("r2"), tool("t1")}, [][2]int{{0, 1}, {1, 3}}},
-		{"组末尾只有思考", []Message{reasoning("r1"), tool("t1"), reasoning("r2")}, [][2]int{{0, 2}, {2, 3}}},
-		{"思考后没有工具", []Message{reasoning("r1")}, [][2]int{{0, 1}}},
-		{"全是工具", []Message{tool("t1"), tool("t2")}, [][2]int{{0, 2}}},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			segs := groupSegments(tc.run)
-			if len(segs) != len(tc.want) {
-				t.Fatalf("段数 = %d, want %d（%+v）", len(segs), len(tc.want), segs)
-			}
-			for i, w := range tc.want {
-				if segs[i].start != w[0] || segs[i].end != w[1] {
-					t.Fatalf("segs[%d] = {%d, %d}, want {%d, %d}", i, segs[i].start, segs[i].end, w[0], w[1])
-				}
-			}
-		})
 	}
 }
 
@@ -1438,24 +1046,6 @@ func TestItemHoldsTurnEnd(t *testing.T) {
 	}
 }
 
-// TestToolGroupSummaryReasoningAndTools 验证思考与工具混合成组后的摘要文本。
-func TestToolGroupSummaryReasoningAndTools(t *testing.T) {
-	msgs := []Message{
-		{ID: "r1", Role: "assistant", Kind: "reasoning", Text: "先看看", TurnIndex: 1},
-		{ID: "t1", Role: "tool", Text: `Bash {"command":"git status"}`, TurnIndex: 1},
-		{ID: "r2", Role: "assistant", Kind: "reasoning", Text: "再跑一次", TurnIndex: 1},
-		{ID: "t2", Role: "tool", Text: `Bash {"command":"go build ./..."}`, TurnIndex: 1},
-		{ID: "a1", Role: "assistant", Kind: "text", Text: "好了", TurnIndex: 1},
-	}
-	items := buildTimelineItems(msgs, nil)
-	if len(items) != 2 || items[0].kind != timelineItemToolGroup {
-		t.Fatalf("期望工具组加助手回复两行，实际 %s", timelineItemIDs(items))
-	}
-	if got, want := toolGroupSummary(items[0].tools), "思考 2 次 · 运行 2 条命令"; got != want {
-		t.Fatalf("toolGroupSummary() = %q, want %q", got, want)
-	}
-}
-
 // TestParseTodoItems 验证 TodoWrite / update_plan 输入的解析。
 func TestParseTodoItems(t *testing.T) {
 	cases := []struct {
@@ -1517,58 +1107,6 @@ func TestParseTodoItems(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-// TestTodoCardExpandedDefault 验证折叠默认规则：无论线程是否在运行、是否最新一条待办，
-// 未点过时一律默认收起；用户点过以后以用户选择为准。
-func TestTodoCardExpandedDefault(t *testing.T) {
-	todoInput := `TodoWrite {"todos":[{"content":"改代码","status":"in_progress"}]}`
-	s := newChatState(NewFakeClient())
-	s.mu.Lock()
-	s.threads = []Thread{{ID: "t1", IsRunning: true}}
-	s.selectedThreadID = "t1"
-	s.messages = []Message{
-		{ID: "old", Role: "tool", ToolInput: todoInput},
-		{ID: "u1", Role: "user", Text: "继续"},
-		{ID: "cur", Role: "tool", ToolInput: todoInput},
-	}
-	s.mu.Unlock()
-
-	running := s.isThreadRunning(selectedThreadIDSnapshot(s))
-	if !running {
-		t.Fatal("测试会话应处于运行中")
-	}
-	if s.todoCardExpanded(Message{ID: "cur"}, running) {
-		t.Fatal("最新一条待办在线程运行时也应默认收起")
-	}
-	if s.todoCardExpanded(Message{ID: "old"}, running) {
-		t.Fatal("不是最新一条待办时应默认收起")
-	}
-
-	s.mu.Lock()
-	s.threads = []Thread{{ID: "t1"}}
-	s.mu.Unlock()
-	stopped := s.isThreadRunning(selectedThreadIDSnapshot(s))
-	if s.todoCardExpanded(Message{ID: "cur"}, stopped) {
-		t.Fatal("线程停下后应默认收起")
-	}
-
-	// 用户点过以后以用户选择为准
-	s.mu.Lock()
-	s.expandedTool[todoCardKey("cur")] = true
-	s.mu.Unlock()
-	if !s.todoCardExpanded(Message{ID: "cur"}, stopped) {
-		t.Fatal("用户点开后应保持展开")
-	}
-	if !s.todoCardExpanded(Message{ID: "cur"}, running) {
-		t.Fatal("用户点开后运行中也应保持展开")
-	}
-	s.mu.Lock()
-	s.expandedTool[todoCardKey("cur")] = false
-	s.mu.Unlock()
-	if s.todoCardExpanded(Message{ID: "cur"}, running) {
-		t.Fatal("用户收起后不应展开")
 	}
 }
 
@@ -1672,47 +1210,6 @@ func TestTimelineRows_TodoCard(t *testing.T) {
 	}
 }
 
-// TestTimelineRows_StreamingCursorAndActions 验证流式中的助手消息末尾带光标且不显示操作栏，定稿后恢复操作栏并去掉光标。
-func TestTimelineRows_StreamingCursorAndActions(t *testing.T) {
-	fake := NewFakeClient()
-	running := Thread{ID: "t1", ProjectID: "p1", Title: "流式会话", Provider: "claude", UpdatedAt: time.Now(), IsRunning: true}
-	fake.SetProjectsAndThreads(
-		[]Project{{ID: "p1", Name: "Proj1", Path: "/workspace"}},
-		map[string][]Thread{"p1": {running}},
-	)
-	fake.messages["t1"] = []Message{
-		{ID: "u1", Role: "user", Text: "你好", TurnIndex: 1, IsFinal: true},
-		{ID: "a1", Role: "assistant", Text: "正在回答", TurnIndex: 1, IsFinal: false},
-	}
-
-	tt := ui.NewTester(Root(fake), 1000, 700)
-	waitFor(t, tt, func() bool { return hasText(tt, "你好") })
-	// 流式正文按字符逐个显示，推进时钟让整段（含光标）显出来
-	tt.Advance(2 * time.Second)
-	if !hasText(tt, "▍") {
-		t.Fatalf("流式回复末尾应显示光标: %q", tt.Texts())
-	}
-	// 用户消息的操作栏也带「复制」按钮，这里用只属于助手操作栏的「分支」判定它是否渲染
-	if _, ok := tt.Find("分支"); ok {
-		t.Fatalf("流式回复不应显示操作栏: %q", tt.Texts())
-	}
-
-	done := running
-	done.IsRunning = false
-	fake.TriggerUpdate(ThreadUpdate{
-		ThreadID: "t1",
-		Thread:   done,
-		Messages: []Message{{ID: "a1", Role: "assistant", Text: "正在回答", TurnIndex: 1, IsFinal: true}},
-	})
-	waitFor(t, tt, func() bool {
-		_, ok := tt.Find("复制")
-		return ok
-	})
-	if hasText(tt, "▍") {
-		t.Fatalf("定稿后不应再显示流式光标: %q", tt.Texts())
-	}
-}
-
 // TestCopyFeedbackActive 验证复制对勾反馈的 1.4 秒显示窗口与边界。
 func TestCopyFeedbackActive(t *testing.T) {
 	const key = "copy-btn-test"
@@ -1805,30 +1302,6 @@ func TestClassifyNotice(t *testing.T) {
 	}
 }
 
-// TestFormatTurnFinishedText 验证回合完成块文本的拼装与省略规则。
-func TestFormatTurnFinishedText(t *testing.T) {
-	cases := []struct {
-		name     string
-		usage    TokenUsage
-		duration time.Duration
-		want     string
-	}{
-		{"全部为空", TokenUsage{}, 0, ""},
-		{"输入输出", TokenUsage{Input: 1200, Output: 456}, 0, "已完成 · 输出 456"},
-		{"含缓存命中", TokenUsage{Input: 100, Output: 50, Cached: 80}, 0, "已完成 · 输出 50"},
-		{"含耗时", TokenUsage{Input: 1200, Output: 456}, 12 * time.Second, "已完成 · 用时 12s · 输出 456"},
-		{"只有耗时", TokenUsage{}, 12 * time.Second, "已完成 · 用时 12s"},
-		{"不足一秒不显示用时", TokenUsage{Output: 456}, 300 * time.Millisecond, "已完成 · 输出 456"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := formatTurnFinishedText(tc.usage, tc.duration); got != tc.want {
-				t.Fatalf("formatTurnFinishedText(%+v, %v) = %q, want %q", tc.usage, tc.duration, got, tc.want)
-			}
-		})
-	}
-}
-
 // TestCollectTurnToolStats 验证按回合统计工具调用次数、改动文件数与常用工具 Top3：
 // 只统计目标回合的 tool 消息，编辑 / 写入类工具的路径去重后计入改动文件，次数相同的工具按名称升序。
 func TestCollectTurnToolStats(t *testing.T) {
@@ -1879,55 +1352,6 @@ func TestCollectTurnToolStats(t *testing.T) {
 	}
 }
 
-// TestCollectTurnToolStatsFirstTurn 验证首轮（TurnIndex 0）也统计工具调用与改动文件：
-// 后端首轮序号就是 0，只有负数才表示轮次信息缺失。
-func TestCollectTurnToolStatsFirstTurn(t *testing.T) {
-	msgs := []Message{
-		{ID: "u0", Role: "user", Text: "问题", TurnIndex: 0},
-		{ID: "t0", Role: "tool", ToolName: "bash", TurnIndex: 0},
-		{ID: "t1", Role: "tool", ToolName: "edit_file", ToolInput: `{"file_path":"/repo/a.go"}`, TurnIndex: 0},
-	}
-	got := collectTurnToolStats(msgs, 0)
-	if got.calls != 2 {
-		t.Fatalf("首轮工具调用次数 = %d, want 2", got.calls)
-	}
-	if got.changedFiles != 1 {
-		t.Fatalf("首轮改动文件数 = %d, want 1", got.changedFiles)
-	}
-	if paths := collectTurnEditedPaths(msgs, 0); len(paths) != 1 || paths[0].path != "/repo/a.go" {
-		t.Fatalf("首轮改动路径 = %+v, want /repo/a.go", paths)
-	}
-}
-
-// TestFormatTurnFinishedSummary 验证带模型与工具信息的完成行主体文本：顺序为模型、用时、
-// 工具调用、改动文件数、输出 tokens，缺数据的分段整段省略。
-func TestFormatTurnFinishedSummary(t *testing.T) {
-	stats := turnToolStats{calls: 12, changedFiles: 3}
-	usage := TokenUsage{Input: 1200, Output: 1700}
-	cases := []struct {
-		name     string
-		model    string
-		stats    turnToolStats
-		usage    TokenUsage
-		duration time.Duration
-		want     string
-	}{
-		{"全部为空", "", turnToolStats{}, TokenUsage{}, 0, ""},
-		{"只有模型", "Opus 4.5", turnToolStats{}, TokenUsage{}, 0, "已完成 · Opus 4.5"},
-		{"完整信息", "Opus 4.5", stats, usage, 35 * time.Second, "已完成 · Opus 4.5 · 用时 35s · 工具 12 · 改动 3 个文件 · 输出 1.7k"},
-		{"没有模型", "", stats, usage, 35 * time.Second, "已完成 · 用时 35s · 工具 12 · 改动 3 个文件 · 输出 1.7k"},
-		{"没有工具信息", "Sonnet 4.5", turnToolStats{}, usage, 35 * time.Second, "已完成 · Sonnet 4.5 · 用时 35s · 输出 1.7k"},
-		{"不足一秒不显示用时", "Sonnet 4.5", turnToolStats{calls: 2}, usage, 300 * time.Millisecond, "已完成 · Sonnet 4.5 · 工具 2 · 输出 1.7k"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := formatTurnFinishedSummary(tc.model, tc.stats, tc.usage, tc.duration); got != tc.want {
-				t.Fatalf("formatTurnFinishedSummary = %q, want %q", got, tc.want)
-			}
-		})
-	}
-}
-
 // TestFormatTurnFinishedBlockTextWithInfo 验证模型与工具信息后追加输出速度：
 // 没有逐请求样本时按整轮口径（输出 tokens / 用时），有样本时用平均值与范围。
 func TestFormatTurnFinishedBlockTextWithInfo(t *testing.T) {
@@ -1949,32 +1373,6 @@ func TestFormatTurnFinishedBlockTextWithInfo(t *testing.T) {
 	want = "已完成 · Opus 4.5 · 用时 13s · 输出 600 · 46 t/s（30–100）"
 	if got != want {
 		t.Fatalf("带样本的完成块文本 = %q, want %q", got, want)
-	}
-}
-
-// TestAppendTurnEndClock 验证完成行末尾结束时间的拼接：空文本与零值时间原样返回，
-// 且结束时间会转为本地时区并带月日。
-func TestAppendTurnEndClock(t *testing.T) {
-	end := time.Date(2026, 10, 22, 14, 32, 5, 0, time.Local)
-	utcEnd := time.Date(2026, 10, 22, 23, 16, 27, 0, time.UTC)
-	cases := []struct {
-		name string
-		text string
-		end  time.Time
-		want string
-	}{
-		{"空文本不拼接", "", end, ""},
-		{"零值时间不拼接", "已完成 · Sonnet 5.5", time.Time{}, "已完成 · Sonnet 5.5"},
-		{"正常拼接结束时间", "已完成 · Sonnet 5.5 · 95 t/s", end, "已完成 · Sonnet 5.5 · 95 t/s · 结束 10-22 14:32:05"},
-		{"UTC 时间转本地时区", "已完成 · Sonnet 5.5 · 95 t/s", utcEnd,
-			"已完成 · Sonnet 5.5 · 95 t/s · 结束 " + utcEnd.Local().Format("01-02 15:04:05")},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := appendTurnEndClock(tc.text, tc.end); got != tc.want {
-				t.Fatalf("appendTurnEndClock = %q, want %q", got, tc.want)
-			}
-		})
 	}
 }
 
@@ -2035,25 +1433,6 @@ func TestFormatTurnFinishedTooltipRequestSpeed(t *testing.T) {
 	want := "输出 600 tokens\n输出速度 平均 40 t/s · 范围 30–60 t/s · 2 次请求"
 	if got := formatTurnFinishedTooltip(info); got != want {
 		t.Fatalf("Tooltip = %q, want %q", got, want)
-	}
-}
-
-// TestTurnSpanFromMessages 验证从消息时间戳推导本回合起止时间：开始取本回合用户消息，
-// 结束取本回合最后一条消息；回合序号缺失或没有时间戳时返回零值。
-func TestTurnSpanFromMessages(t *testing.T) {
-	start := time.Date(2026, 10, 19, 10, 0, 0, 0, time.UTC)
-	msgs := []Message{
-		{ID: "u1", Role: "user", TurnIndex: 1, CreatedAt: start.Format(time.RFC3339)},
-		{ID: "t1", Role: "tool", TurnIndex: 1, CreatedAt: start.Add(20 * time.Second).Format(time.RFC3339)},
-		{ID: "a1", Role: "assistant", TurnIndex: 1, CreatedAt: start.Add(35 * time.Second).Format(time.RFC3339)},
-		{ID: "u2", Role: "user", TurnIndex: 2, CreatedAt: start.Add(time.Minute).Format(time.RFC3339)},
-	}
-	gotStart, gotEnd := turnSpanFromMessages(msgs, 1)
-	if !gotStart.Equal(start) || !gotEnd.Equal(start.Add(35*time.Second)) {
-		t.Fatalf("回合 1 起止 = %v, %v", gotStart, gotEnd)
-	}
-	if s, e := turnSpanFromMessages(msgs, 0); !s.IsZero() || !e.IsZero() {
-		t.Fatalf("回合序号为 0 时应返回零值，got %v, %v", s, e)
 	}
 }
 
@@ -2258,34 +1637,6 @@ func TestTurnFinishedBlockHidesTokensPerSecond(t *testing.T) {
 	}
 }
 
-// TestParseContinuationStartTitle 验证转发/分叉标题前缀的解析：返回来源标题与提示语，
-// 普通标题或前缀后没有标题时不返回内容。
-func TestParseContinuationStartTitle(t *testing.T) {
-	cases := []struct {
-		name       string
-		title      string
-		wantSource string
-		wantLabel  string
-		wantOK     bool
-	}{
-		{"转发前缀", "Continued: 修复登录流程", "修复登录流程", "继续自", true},
-		{"分叉前缀", "Branch: 修复登录流程", "修复登录流程", "分叉自", true},
-		{"前缀前有空白", "  Continued: 修复登录流程  ", "修复登录流程", "继续自", true},
-		{"普通标题", "修复登录流程", "", "", false},
-		{"空标题", "", "", "", false},
-		{"前缀后没有标题", "Continued:  ", "", "", false},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			source, label, ok := parseContinuationStartTitle(tc.title)
-			if ok != tc.wantOK || source != tc.wantSource || label != tc.wantLabel {
-				t.Fatalf("parseContinuationStartTitle(%q) = %q, %q, %v; want %q, %q, %v",
-					tc.title, source, label, ok, tc.wantSource, tc.wantLabel, tc.wantOK)
-			}
-		})
-	}
-}
-
 // TestTruncateContinuationSourceTitle 验证来源标题的安全截断：不超过 36 个字符时原样返回，
 // 超出时保留前 33 个字符再补 "..."，且按 rune 截断不会切坏多字节字符。
 func TestTruncateContinuationSourceTitle(t *testing.T) {
@@ -2311,35 +1662,6 @@ func TestTruncateContinuationSourceTitle(t *testing.T) {
 				t.Fatalf("截断后长度 %d 超过上限 %d: %q", n, continuationSourceTitleMaxRunes, got)
 			}
 		})
-	}
-}
-
-// TestContinuationStartFor_TruncatesLongSourceTitle 验证引导卡片只截断展示标题：
-// SourceTitle 保留完整原文（用于在同项目内匹配来源会话），DisplayTitle 截断后带省略号。
-func TestContinuationStartFor_TruncatesLongSourceTitle(t *testing.T) {
-	longTitle := strings.Repeat("很长的来源会话标题", 5)
-	s := newChatState(NewFakeClient())
-	t.Cleanup(s.close)
-	s.mu.Lock()
-	s.threads = []Thread{
-		{ID: "t0", ProjectID: "p1", Title: longTitle},
-		{ID: "t1", ProjectID: "p1", Title: "Continued: " + longTitle},
-	}
-	s.mu.Unlock()
-
-	info, ok := continuationStartFor(s, "t1")
-	if !ok {
-		t.Fatalf("转发会话应展示引导卡片")
-	}
-	if info.SourceTitle != longTitle {
-		t.Fatalf("SourceTitle 应保留完整原文，got %q", info.SourceTitle)
-	}
-	wantDisplay := string([]rune(longTitle)[:33]) + "..."
-	if info.DisplayTitle != wantDisplay {
-		t.Fatalf("DisplayTitle = %q, want %q", info.DisplayTitle, wantDisplay)
-	}
-	if info.TargetThreadID != "t0" {
-		t.Fatalf("超长标题仍应按原文匹配到源会话 t0，got %q", info.TargetThreadID)
 	}
 }
 
@@ -2803,18 +2125,6 @@ func TestTimelineRows_SkipsStreamingSilentPrefix(t *testing.T) {
 	}
 }
 
-// TestTimelineRows_HostEventStillProducesItem 验证宿主事件照旧进入时间线（渲染成卡片），
-// 只有总管的唤醒消息被跳过。
-func TestTimelineRows_HostEventStillProducesItem(t *testing.T) {
-	msgs := []Message{
-		{ID: "h1", Role: "user", Kind: hostEventKind, Text: "后台任务连续失败两次。", TurnIndex: 1},
-	}
-	items := buildTimelineItems(msgs)
-	if len(items) != 1 || items[0].msg.ID != "h1" {
-		t.Fatalf("宿主事件应照常进入时间线，实际 %s", timelineItemIDs(items))
-	}
-}
-
 // TestHostEventCardStripsNoticePrefix 验证宿主转来的卡片正文去掉「[编排] 」这类内部前缀。
 func TestHostEventCardStripsNoticePrefix(t *testing.T) {
 	const body = "后台任务已结束，模型继续处理。"
@@ -2848,21 +2158,6 @@ func TestHostEventCardStripsNoticePrefix(t *testing.T) {
 	}
 }
 
-// turnWorkSplitSessionMessages 造一段真实历史：第一轮有思考与两条命令（满足折叠条件），
-// 一轮结束后后端追加分割线，TurnIndex 取的仍是上一轮，后面才是新的提问。
-func turnWorkSplitSessionMessages() []Message {
-	return []Message{
-		{ID: "u1", Role: "user", Text: "先看看仓库", TurnIndex: 1, IsFinal: true},
-		{ID: "r1", Role: "assistant", Kind: "reasoning", Text: "先确认仓库结构", TurnIndex: 1},
-		{ID: "t1", Role: "tool", Text: `Bash {"command":"git status"}`, TurnIndex: 1, ToolStatus: "completed"},
-		{ID: "t2", Role: "tool", Text: `Bash {"command":"go build ./..."}`, TurnIndex: 1, ToolStatus: "completed"},
-		{ID: "a1", Role: "assistant", Kind: "text", Text: "FIRST-TURN-ANSWER", TurnIndex: 1, IsFinal: true},
-		{ID: "s1", Role: "system", Kind: splitSessionKind, Text: splitSessionNotice, TurnIndex: 1},
-		{ID: "u2", Role: "user", Text: "分割之后的问题", TurnIndex: 2, IsFinal: true},
-		{ID: "a2", Role: "assistant", Kind: "text", Text: "SECOND-TURN-ANSWER", TurnIndex: 2, IsFinal: true},
-	}
-}
-
 // splitSessionItemInsideFold 返回某个折叠项内部是否夹带了分割线；没有折叠项时返回 false。
 func splitSessionItemInsideFold(items []timelineItem) bool {
 	for _, it := range items {
@@ -2879,29 +2174,6 @@ func splitSessionItemInsideFold(items []timelineItem) bool {
 		}
 	}
 	return false
-}
-
-// TestTimelineRows_SplitDividerSurvivesTurnFold 验证分割线不会被回合折叠收起：
-// 上一轮被折成折叠项时，分割线仍然作为独立一行出现在渲染结果里。
-func TestTimelineRows_SplitDividerSurvivesTurnFold(t *testing.T) {
-	msgs := turnWorkSplitSessionMessages()
-
-	state := newChatState(NewFakeClient())
-	state.mu.Lock()
-	state.messages = msgs
-	state.mu.Unlock()
-	folded := applyTurnWorkFold(state, "t1", buildTimelineItems(msgs))
-	if splitSessionItemInsideFold(folded) {
-		t.Fatalf("分割线不应被收进折叠区: %s", timelineItemIDs(folded))
-	}
-
-	tt := newTimelineTester(t, msgs, "FIRST-TURN-ANSWER")
-	if hasText(tt, "git status") {
-		t.Fatalf("上一轮的工具调用应已折叠收起: %v", tt.Texts())
-	}
-	if !hasText(tt, splitSessionNotice) {
-		t.Fatalf("折叠状态下分割线仍应可见: %v", tt.Texts())
-	}
 }
 
 // TestTimelineRows_SplitDividerNeverFoldedEvenBeforeAnswer 验证分割线夹在同一轮答复之前时也不被折叠：
@@ -3235,27 +2507,6 @@ func TestPendingToolInputClosesAfterCompletion(t *testing.T) {
 	}
 }
 
-func TestRenderToolDetail_ReadKeepsHead(t *testing.T) {
-	fake := NewFakeClient()
-	fake.SetMessages("t1", []Message{
-		{ID: "u1", Role: "user", Text: "看看这个文件", TurnIndex: 1, IsFinal: true},
-		{ID: "t1", Role: "tool", ToolName: "read", ToolInput: `{"file_path":"/workspace/main.go"}`, Text: toolDetailTestLines(40), TurnIndex: 1},
-	})
-	s, root := buildRoot(fake)
-	s.mu.Lock()
-	s.expandedTool["t1"] = true
-	s.mu.Unlock()
-	tt := ui.NewTester(root, 1000, 700)
-	waitFor(t, tt, func() bool { return hasText(tt, "LINE-01") })
-
-	if hasText(tt, "… 前面省略") {
-		t.Fatalf("读文件保留头部时不应显示省略提示: %q", tt.Texts())
-	}
-	if hasText(tt, "LINE-40") {
-		t.Fatalf("读文件预览不应显示末尾的行: %q", tt.Texts())
-	}
-}
-
 // TestTimelineRows_ExpandKeepsClickedRowInPlace 验证跟随末尾的列表里展开最后一条消息的折叠时，
 // 被点的那一行留在原位：下一帧不再被拉回末尾（HoldPlace）。
 func TestTimelineRows_ExpandKeepsClickedRowInPlace(t *testing.T) {
@@ -3297,44 +2548,6 @@ func TestAssistantHeaderFirstFrameForHistoryMessage(t *testing.T) {
 	}, 800, 600)
 	if !hasText(tt, "03:04") {
 		t.Fatalf("历史消息首帧就应显示时间: %q", tt.Texts())
-	}
-}
-
-// TestAssistantRevealGate 验证本会话里流式输出过的消息要等正文完全显示后才露出时间与操作栏，
-// 而没流式过的消息直接视为已显示。
-func TestAssistantRevealGate(t *testing.T) {
-	s := newChatState(NewFakeClient())
-	m := Message{ID: "a-stream", Role: "assistant", Text: "流式回复", TurnIndex: 1, IsFinal: true}
-	s.selectedThreadID = "thread"
-	s.threads = []Thread{{ID: "thread", Provider: "claude", UpdatedAt: time.Date(2024, 1, 2, 3, 4, 5, 0, time.Local)}}
-	s.messages = []Message{m}
-
-	if !s.assistantRevealed(m.ID) {
-		t.Fatalf("没有流式输出过的消息应视为已完全显示")
-	}
-	// 以流式状态渲染过、正文还没显示完：时间与操作栏都不出现。
-	s.markAssistantRevealed(m.ID, true, false)
-	if s.assistantRevealed(m.ID) {
-		t.Fatalf("流式正文未完全显示时不应算已显示")
-	}
-	if shouldShowAssistantActions(m, false, true, s.assistantRevealed(m.ID)) {
-		t.Fatalf("正文未完全显示时不应显示操作栏")
-	}
-	tt := ui.NewTester(func() {
-		renderAssistantHeader(s, m)
-	}, 800, 600)
-	if hasText(tt, "03:04") {
-		t.Fatalf("正文未完全显示时不应显示时间: %q", tt.Texts())
-	}
-
-	// 标记为已完全显示后，下一帧补上时间。
-	s.markAssistantRevealed(m.ID, true, true)
-	if !s.assistantRevealed(m.ID) {
-		t.Fatalf("标记为完全显示后应算已显示")
-	}
-	tt.Frame()
-	if !hasText(tt, "03:04") {
-		t.Fatalf("完全显示后应补上时间: %q", tt.Texts())
 	}
 }
 

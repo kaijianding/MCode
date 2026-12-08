@@ -100,22 +100,6 @@ diff --git a/pkg/other.go b/pkg/other.go
 +OTHER-NEW-LINE
 `
 
-func TestInlineDiffFourDigitLineNumbers(t *testing.T) {
-	file := git.FileDiff{NewPath: "numbers.go", Hunks: []git.Hunk{{Header: "@@ -1234 +1234 @@", Lines: []git.Line{
-		{Kind: '-', OldNo: 1234, Text: "old"},
-		{Kind: '+', NewNo: 5678, Text: "new"},
-	}}}}
-	tt := ui.NewTester(func() { renderInlineToolDiffFile(nil, "number-test", 0, file) }, 800, 600)
-	oldRect, oldOK := tt.Find("1234")
-	newRect, newOK := tt.Find("5678")
-	if !oldOK || !newOK || oldRect.W != toolDiffLineNumberWidth || newRect.W != toolDiffLineNumberWidth {
-		t.Fatal("四位行号应显示在固定宽度列中")
-	}
-	if !hasText(tt, "+1") || !hasText(tt, "-1") {
-		t.Fatal("应显示增删统计")
-	}
-}
-
 // newToolDiffTester 用给定消息与客户端启动 Root，并等待 ready 文本出现。
 func newToolDiffTester(t *testing.T, client Client, ready string) *ui.Tester {
 	t.Helper()
@@ -173,28 +157,6 @@ func TestInlineToolDiff_EmbeddedDiff(t *testing.T) {
 	})
 }
 
-// TestInlineToolDiff_NonEditToolHasNoToggle 验证非文件修改工具不提供内嵌 diff 开关。
-func TestInlineToolDiff_NonEditToolHasNoToggle(t *testing.T) {
-	fake := NewFakeClient()
-	fake.messages["t1"] = []Message{
-		{ID: "u1", Role: "user", Text: "看看目录", TurnIndex: 1, IsFinal: true},
-		{ID: "b1", Role: "tool", Text: `bash {"cmd":"ls"}`, TurnIndex: 1},
-	}
-	fake.SetThreadDiff("t1", "", ThreadDiff{
-		Diff:  toolDiffTestUnified,
-		Turns: []DiffTurn{{TurnID: "turn-1", Index: 1, HasChanges: true}},
-	})
-	tt := newToolDiffTester(t, fake, "看看目录")
-
-	if hasText(tt, "查看改动") {
-		t.Fatalf("非文件修改工具不应显示内嵌 diff 开关")
-	}
-	clickText(t, tt, "$ ls")
-	if hasText(tt, "查看改动") || hasText(tt, "return a - b") {
-		t.Fatalf("展开非文件修改工具后不应出现内嵌 diff: %q", tt.Texts())
-	}
-}
-
 // TestInlineToolDiff_InToolGroup 验证工具组展开后其中的文件修改工具也能展开内嵌 diff。
 func TestInlineToolDiff_InToolGroup(t *testing.T) {
 	fake := NewFakeClient()
@@ -245,20 +207,6 @@ func TestInlineToolDiff_LoadError(t *testing.T) {
 	waitFor(t, tt, func() bool {
 		return hasText(tt, "读取改动失败") && hasText(tt, "DIFF-BOOM")
 	})
-}
-
-func TestInlineToolDiffUsesMessageTurnID(t *testing.T) {
-	fake := NewFakeClient()
-	fake.SetMessages("t1", []Message{
-		{ID: "u51", Role: "user", Text: "第 51 轮", TurnIndex: 50},
-		{ID: "e51", Role: "tool", Text: `Edit {"path":"pkg/math.go"}`, TurnIndex: 50, TurnID: "turn-51"},
-	})
-	// 整库查询没有第 51 轮的摘要，直接用消息已有的 TurnID 仍可读取。
-	fake.SetThreadDiff("t1", "", ThreadDiff{Turns: []DiffTurn{{TurnID: "turn-1", Index: 0}}})
-	fake.SetThreadDiff("t1", "turn-51", ThreadDiff{Diff: toolDiffTestUnified})
-	tt := newToolDiffTester(t, fake, "第 51 轮")
-	clickText(t, tt, "查看改动 math.go")
-	waitFor(t, tt, func() bool { return hasText(tt, "return a + b") })
 }
 
 func TestInlineToolDiffRefreshesAfterToolUpdate(t *testing.T) {

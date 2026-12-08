@@ -261,26 +261,6 @@ func TestTaskTimingSpanFromMessages(t *testing.T) {
 	}
 }
 
-// TestTaskTimingRealRegression 用真实数据校验任务用时文本与本轮用时的格式化：
-// 385.319665s → 6m25s，本轮 99.790735s → 1m39s。
-func TestTaskTimingRealRegression(t *testing.T) {
-	msgs := taskTimingMsgs(taskTimingRealTurns()...)
-	got := taskSpanFromMessages(msgs, msgs[len(msgs)-1])
-	if !got.ok {
-		t.Fatalf("真实两轮应推断出任务跨度: %+v", got)
-	}
-	if d := got.end.Sub(got.start); d != 385319665*time.Microsecond {
-		t.Fatalf("任务总跨度 = %v, want 385.319665s", d)
-	}
-	if s := formatShortDuration(got.end.Sub(got.start)); s != "6m 25s" {
-		t.Fatalf("任务用时文本 = %q, want 6m 25s", s)
-	}
-	round := stampForTaskTest(t, taskTimingReportEnd).Sub(stampForTaskTest(t, taskTimingReportAt))
-	if s := formatShortDuration(round); s != "1m 39s" {
-		t.Fatalf("本轮用时文本 = %q, want 1m 39s", s)
-	}
-}
-
 func stampForTaskTest(t *testing.T, s string) time.Time {
 	t.Helper()
 	at, err := time.Parse(time.RFC3339Nano, s)

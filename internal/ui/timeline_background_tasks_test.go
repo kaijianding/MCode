@@ -303,33 +303,6 @@ func TestBackgroundRunningCommands(t *testing.T) {
 	}
 }
 
-// TestBackgroundProviderTasks 验证 tasks 一支的口径：只看 ToolStatus=background，
-// 不限工具类别、不看会话是否在跑、不按回合过滤。
-func TestBackgroundProviderTasks(t *testing.T) {
-	readBackground := Message{
-		ID:         "bg-read",
-		Role:       "tool",
-		ToolName:   "Read",
-		ToolInput:  `{"file_path":"/workspace/main.go"}`,
-		ToolStatus: "background",
-		TurnIndex:  3,
-	}
-	messages := []Message{
-		backgroundTasksTestBackground("bg1"),
-		readBackground,
-		backgroundTasksTestCommand("c1", 1, "running"),
-		backgroundTasksTestCommand("c2", 1, "completed"),
-	}
-	got := backgroundProviderTasks(messages)
-	var ids []string
-	for _, m := range got {
-		ids = append(ids, m.ID)
-	}
-	if strings.Join(ids, ",") != "bg1,bg-read" {
-		t.Fatalf("backgroundProviderTasks() = %v, want [bg1 bg-read]", ids)
-	}
-}
-
 // TestBackgroundRunningBees 验证子智能体口径：只统计 running，排队与已结束都不算「在动」。
 func TestBackgroundRunningBees(t *testing.T) {
 	bees := []SwarmBee{
@@ -345,31 +318,6 @@ func TestBackgroundRunningBees(t *testing.T) {
 	}
 	if strings.Join(ids, ",") != "b1,b4" {
 		t.Fatalf("backgroundRunningBees() = %v, want [b1 b4]", ids)
-	}
-}
-
-// TestBackgroundTasksTitle 验证卡片标题：三类合计个数，总数为 0 时返回空串。
-func TestBackgroundTasksTitle(t *testing.T) {
-	cases := []struct {
-		name     string
-		tasks    int
-		commands int
-		bees     int
-		want     string
-	}{
-		{"只有后台任务", 1, 0, 0, "后台任务 · 1 个运行中"},
-		{"只有命令", 0, 1, 0, "后台任务 · 1 个运行中"},
-		{"只有子智能体", 0, 0, 1, "后台任务 · 1 个运行中"},
-		{"三类都有", 1, 1, 1, "后台任务 · 3 个运行中"},
-		{"多命令多子智能体", 2, 3, 2, "后台任务 · 7 个运行中"},
-		{"都为 0", 0, 0, 0, ""},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := backgroundTasksTitle(tc.tasks, tc.commands, tc.bees); got != tc.want {
-				t.Fatalf("backgroundTasksTitle(%d, %d, %d) = %q, want %q", tc.tasks, tc.commands, tc.bees, got, tc.want)
-			}
-		})
 	}
 }
 

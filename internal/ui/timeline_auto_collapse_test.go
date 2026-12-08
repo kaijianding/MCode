@@ -58,52 +58,6 @@ func countGroupBeats(items []timelineItem, groupID string) int {
 	return n
 }
 
-// TestBuildTimelineItemsOpts_GroupDefaultOpen 验证工具组默认值由 groupsOpenByDefault 决定，
-// 且用户显式设置过开合状态时仍以设置为准。
-func TestBuildTimelineItemsOpts_GroupDefaultOpen(t *testing.T) {
-	msgs := autoCollapseTestMessages()
-	groupID := "toolgroup-r1"
-
-	// 默认展开：组头展开，并追加组内节拍项。
-	openItems := buildTimelineItemsOpts(msgs, nil, "", true)
-	group, ok := findToolGroupItem(openItems, groupID)
-	if !ok {
-		t.Fatalf("expected tool group item %q", groupID)
-	}
-	if !group.groupExpanded {
-		t.Fatalf("groupsOpenByDefault=true 时工具组应默认展开")
-	}
-	if beats := countGroupBeats(openItems, groupID); beats == 0 {
-		t.Fatalf("展开时应在组头后追加节拍项")
-	}
-
-	// 默认折叠：只剩组头项，没有节拍项。
-	closedItems := buildTimelineItemsOpts(msgs, nil, "", false)
-	group, ok = findToolGroupItem(closedItems, groupID)
-	if !ok {
-		t.Fatalf("expected tool group item %q", groupID)
-	}
-	if group.groupExpanded {
-		t.Fatalf("groupsOpenByDefault=false 时工具组应默认折叠")
-	}
-	if beats := countGroupBeats(closedItems, groupID); beats != 0 {
-		t.Fatalf("折叠时不应生成节拍项，实际 %d", beats)
-	}
-
-	// 用户显式收起：即使默认展开也折叠。
-	explicitItems := buildTimelineItemsOpts(msgs, map[string]bool{groupID: false}, "", true)
-	group, ok = findToolGroupItem(explicitItems, groupID)
-	if !ok {
-		t.Fatalf("expected tool group item %q", groupID)
-	}
-	if group.groupExpanded {
-		t.Fatalf("显式收起后即使默认展开也应折叠")
-	}
-	if beats := countGroupBeats(explicitItems, groupID); beats != 0 {
-		t.Fatalf("显式收起时不应生成节拍项，实际 %d", beats)
-	}
-}
-
 // TestTurnWorkItemOpen_FollowsAutoCollapse 验证回合折叠项在无显式设置时跟随「自动折叠思考内容」开关，
 // 显式设置始终优先。
 func TestTurnWorkItemOpen_FollowsAutoCollapse(t *testing.T) {

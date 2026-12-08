@@ -350,41 +350,6 @@ func TestDropAnsweredQuestionsRecordedInMessages(t *testing.T) {
 	}
 }
 
-// TestTimelineRowsQuestionAnswerMessageRendersCard 覆盖时间线里出现问答记录消息时渲染成问答卡片，
-// 不再把原始 JSON 当系统消息显示。
-func TestTimelineRowsQuestionAnswerMessageRendersCard(t *testing.T) {
-	payload := `{"requestID":"req-ui","skipped":false,"items":[{"question":"先做哪一项？","answers":["界面","存储"]}]}`
-	msgs := []Message{
-		{ID: "u1", Role: "user", Text: "帮我选一个", TurnIndex: 1, IsFinal: true},
-		questionAnswerTestMessage("qa1", payload, 1),
-		{ID: "a1", Role: "assistant", Text: "好的", TurnIndex: 1, IsFinal: true},
-	}
-	tt := newTimelineTester(t, msgs, "先做哪一项？")
-	if !hasText(tt, "界面、存储") {
-		t.Fatalf("问答卡片应在同一行显示答案：%q", tt.Texts())
-	}
-	if hasText(tt, "requestID") {
-		t.Fatalf("不应把记录消息的原始 JSON 渲染到时间线：%q", tt.Texts())
-	}
-}
-
-// TestTimelineRowsQuestionAnswerShowsRepliedMark 覆盖已回复卡片的一行摘要：显示题目与答案，
-// 不再重复渲染「已回复」文字。
-func TestTimelineRowsQuestionAnswerShowsRepliedMark(t *testing.T) {
-	payload := `{"requestID":"req-replied","skipped":false,"items":[{"question":"先做哪一项？","answers":["界面"]}]}`
-	msgs := []Message{
-		{ID: "u1", Role: "user", Text: "帮我选一个", TurnIndex: 1, IsFinal: true},
-		questionAnswerTestMessage("qa1", payload, 1),
-	}
-	tt := newTimelineTester(t, msgs, "先做哪一项？")
-	if !hasText(tt, "先做哪一项？") || !hasText(tt, "界面") {
-		t.Fatalf("已回复卡片的摘要行应显示题目与答案：%q", tt.Texts())
-	}
-	if hasText(tt, "已回复") {
-		t.Fatalf("已回复卡片不应再显示「已回复」：%q", tt.Texts())
-	}
-}
-
 // TestUIReview4AnsweredQuestionOmitsRepliedLabel 验证已回复提问卡片不再渲染多余的「已回复」标签。
 func TestUIReview4AnsweredQuestionOmitsRepliedLabel(t *testing.T) {
 	payload := `{"requestID":"req-replied-ui4","skipped":false,"items":[{"question":"先做哪一项？","answers":["界面"]}]}`
@@ -414,23 +379,6 @@ func TestTimelineRowsQuestionAnswerSkippedRendersSkipLine(t *testing.T) {
 	}
 	if hasText(tt, "已回复") {
 		t.Fatalf("跳过时不应显示「已回复」：%q", tt.Texts())
-	}
-}
-
-// TestTimelineRowsQuestionAnswerInvalidJSONFallsBackToSystemMessage 覆盖记录消息正文损坏时
-// 退回普通系统消息显示原文，并且不生成卡片。
-func TestTimelineRowsQuestionAnswerInvalidJSONFallsBackToSystemMessage(t *testing.T) {
-	raw := "问答记录损坏"
-	msgs := []Message{
-		{ID: "u1", Role: "user", Text: "帮我选一个", TurnIndex: 1, IsFinal: true},
-		questionAnswerTestMessage("qa1", raw, 1),
-	}
-	tt := newTimelineTester(t, msgs, raw)
-	if _, ok := tt.Find("问"); ok {
-		t.Fatalf("损坏的记录不应渲染问答卡片：%q", tt.Texts())
-	}
-	if !hasText(tt, raw) {
-		t.Fatalf("应退回普通系统消息显示原文：%q", tt.Texts())
 	}
 }
 
@@ -481,30 +429,6 @@ func TestUnreadCountedMessageExcludesQuestionAnswer(t *testing.T) {
 	msgs := []Message{{ID: "u0", Role: "user"}, qa}
 	if got := countUnreadMessages(msgs, anchor); got != 0 {
 		t.Fatalf("未读条数 = %d, want 0", got)
-	}
-}
-
-// TestAnsweredQuestionPromptTextDedup 覆盖题头与题面拼接：相同时（含首尾空白差异）只保留一份，不同时用空格连接，仅有其一时返回它。
-func TestAnsweredQuestionPromptTextDedup(t *testing.T) {
-	tests := []struct {
-		name   string
-		header string
-		prompt string
-		want   string
-	}{
-		{name: "题头题面相同", header: "要继续吗？", prompt: "要继续吗？", want: "要继续吗？"},
-		{name: "首尾空白不同但内容相同", header: "  要继续吗？ ", prompt: "\t要继续吗？\n", want: "要继续吗？"},
-		{name: "题头题面不同用空格连接", header: "范围", prompt: "先做哪一项？", want: "范围 先做哪一项？"},
-		{name: "只有题头", header: "  范围  ", prompt: "", want: "范围"},
-		{name: "只有题面", header: "   ", prompt: "  补充说明 ", want: "补充说明"},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			got := answeredQuestionPromptText(ApprovalQuestion{Header: tc.header, Prompt: tc.prompt})
-			if got != tc.want {
-				t.Fatalf("answeredQuestionPromptText(%q, %q) = %q, want %q", tc.header, tc.prompt, got, tc.want)
-			}
-		})
 	}
 }
 

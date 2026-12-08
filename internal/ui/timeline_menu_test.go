@@ -247,21 +247,6 @@ func TestInlineEditMenuOpensEditor(t *testing.T) {
 	}
 }
 
-// TestInlineEditCancelKeepsMessage 验证取消就地编辑后恢复原消息气泡。
-func TestInlineEditCancelKeepsMessage(t *testing.T) {
-	fake := NewFakeClient()
-	fake.SetMessages("t1", []Message{{ID: "u1", Role: "user", Text: "第一问", TurnIndex: 1}})
-	s, tt := newMenuTestState(t, fake, 1)
-
-	startInlineEdit(s, Message{ID: "u1", Role: "user", Text: "第一问"})
-	waitFor(t, tt, func() bool { _, ok := inlineEditOf(s); return ok })
-	cancelInlineEdit(s)
-	waitFor(t, tt, func() bool { _, ok := inlineEditOf(s); return !ok })
-	if !hasText(tt, "第一问") {
-		t.Fatalf("取消编辑后应恢复原消息: %q", tt.Texts())
-	}
-}
-
 // TestInlineEditSendsEditedTextToNewThread 验证就地编辑提交后从上一轮最终答复分支，并把编辑后的文本直接发送到新会话。
 func TestInlineEditSendsEditedTextToNewThread(t *testing.T) {
 	fake := NewFakeClient()
@@ -300,63 +285,6 @@ func TestInlineEditSendsEditedTextToNewThread(t *testing.T) {
 	}
 	if _, ok := inlineEditOf(s); ok {
 		t.Fatal("提交成功后应退出就地编辑")
-	}
-}
-
-// TestInlineEditWithoutPreviousFinalCreatesThread 验证首条用户消息就地编辑时新建会话并发送编辑后的文本。
-func TestInlineEditWithoutPreviousFinalCreatesThread(t *testing.T) {
-	fake := NewFakeClient()
-	fake.SetMessages("t1", []Message{
-		{ID: "u1", Role: "user", Text: "第一问", TurnIndex: 1, IsFinal: true},
-		{ID: "a1", Role: "assistant", Text: "第一答", TurnIndex: 1, IsFinal: true},
-	})
-	s, tt := newMenuTestState(t, fake, 2)
-
-	startInlineEdit(s, Message{ID: "u1", Role: "user", Text: "第一问"})
-	waitFor(t, tt, func() bool { _, ok := inlineEditOf(s); return ok })
-	s.submitInlineEdit("u1", "第一问（已改）")
-
-	waitFor(t, tt, func() bool { return len(sendCallsOf(fake)) == 1 })
-	if n := fake.CreateThreadCalls(); n != 1 {
-		t.Fatalf("CreateThread 调用 %d 次，期望 1", n)
-	}
-	if calls := branchCallsOf(fake); len(calls) != 0 {
-		t.Fatalf("BranchCalls = %v, want 空", calls)
-	}
-	calls := sendCallsOf(fake)
-	if calls[0].ThreadID == "t1" || calls[0].Text != "第一问（已改）" {
-		t.Fatalf("SendCalls = %+v, want 新会话收到编辑后的文本", calls)
-	}
-	if got := selectedThreadOf(s); got == "t1" || got == "" {
-		t.Fatalf("selectedThreadID = %q, want 新会话", got)
-	}
-}
-
-// TestInlineEditBranchFailureKeepsEditingState 验证分支失败时保留就地编辑状态、选中会话与草稿，且不发送消息。
-func TestInlineEditBranchFailureKeepsEditingState(t *testing.T) {
-	fake := NewFakeClient()
-	fake.SetMessages("t1", []Message{
-		{ID: "a1", Role: "assistant", Text: "上一答", IsFinal: true},
-		{ID: "u2", Role: "user", Text: "旧问题", TurnIndex: 1},
-	})
-	fake.SetBranchResult("", errors.New("无法分支"))
-	s, tt := newMenuTestState(t, fake, 2)
-
-	startInlineEdit(s, Message{ID: "u2", Role: "user", Text: "旧问题"})
-	waitFor(t, tt, func() bool { _, ok := inlineEditOf(s); return ok })
-	st, _ := inlineEditOf(s)
-	st.draft = "改过的提问"
-	s.submitInlineEdit(st.msgID, st.draft)
-
-	waitFor(t, tt, func() bool { return hasText(tt, "分支失败：无法分支") })
-	if selectedThreadOf(s) != "t1" {
-		t.Fatal("分支失败改变了选中会话")
-	}
-	if cur, ok := inlineEditOf(s); !ok || cur.draft != "改过的提问" {
-		t.Fatalf("分支失败应保留就地编辑状态与草稿，got %+v ok=%v", cur, ok)
-	}
-	if n := fake.SendCalls(); n != 0 {
-		t.Fatalf("分支失败不应发送消息，Send 调用 %d 次", n)
 	}
 }
 

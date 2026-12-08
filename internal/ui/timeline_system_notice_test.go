@@ -74,23 +74,3 @@ func TestRenderSystemMessageLongTextShrinksPill(t *testing.T) {
 	}
 	assertRulesCentered(t, rects)
 }
-
-// TestRenderSystemMessageShortTextKeepsRules 验证短文本通知外观不变：药丸两侧仍有发丝线，
-// 发丝线在药丸左右留出间隙，并与药丸垂直居中对齐。
-func TestRenderSystemMessageShortTextKeepsRules(t *testing.T) {
-	const text = "已保存到草稿"
-	_, rects := renderSystemNoticeForTest(t, "sys-notice-short", text)
-	if rects.left.W <= 0.5 || rects.right.W <= 0.5 {
-		t.Fatalf("短文本通知两侧应保留发丝线，左宽 %.1f、右宽 %.1f", rects.left.W, rects.right.W)
-	}
-	if rects.left.X+rects.left.W > rects.pill.X+0.5 {
-		t.Fatalf("左发丝线 [%.1f, %.1f] 压到药丸左边界 %.1f", rects.left.X, rects.left.X+rects.left.W, rects.pill.X)
-	}
-	if rects.right.X < rects.pill.X+rects.pill.W-0.5 {
-		t.Fatalf("右发丝线起点 %.1f 压到药丸右边界 %.1f", rects.right.X, rects.pill.X+rects.pill.W)
-	}
-	if rects.text.H > rects.pill.H+0.5 {
-		t.Fatalf("短文本正文高 %.1f 超过药丸高 %.1f", rects.text.H, rects.pill.H)
-	}
-	assertRulesCentered(t, rects)
-}

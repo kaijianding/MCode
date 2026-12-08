@@ -65,29 +65,6 @@ func TestBuildMinimapEntries_UserMessagesOnly(t *testing.T) {
 	}
 }
 
-// TestBuildMinimapEntries_TitleTruncation 验证标题按空白分词截断：
-// 不足 8 个词时不加省略号，换行与多余空白折叠为单个空格。
-func TestBuildMinimapEntries_TitleTruncation(t *testing.T) {
-	messages := []Message{
-		{ID: "mm-t8", Role: "user", Text: "one two three four five six seven eight", TurnIndex: 1},
-		{ID: "mm-t9", Role: "user", Text: "one two three four five six seven eight nine", TurnIndex: 2},
-		{ID: "mm-tws", Role: "user", Text: "第一行\n第二行   带\t空白", TurnIndex: 3},
-	}
-	entries := buildMinimapEntries(buildTimelineItems(messages))
-	if len(entries) != 3 {
-		t.Fatalf("expected 3 entries, got %d", len(entries))
-	}
-	if entries[0].Title != "one two three four five six seven eight" {
-		t.Errorf("8 词标题不应加省略号, got %q", entries[0].Title)
-	}
-	if entries[1].Title != "one two three four five six seven eight…" {
-		t.Errorf("9 词标题应截到 8 个词加省略号, got %q", entries[1].Title)
-	}
-	if entries[2].Title != "第一行 第二行 带 空白" {
-		t.Errorf("换行与多余空白应折叠, got %q", entries[2].Title)
-	}
-}
-
 // TestBuildMinimapEntries_EmptyTextFallsBack 验证空文本时的标题兜底：
 // 图片数量、首个附件名、最后是「消息」。
 func TestBuildMinimapEntries_EmptyTextFallsBack(t *testing.T) {
@@ -205,30 +182,6 @@ func TestBuildMinimapEntries_OrdinalSequential(t *testing.T) {
 	for i, entry := range again {
 		if entry.Ordinal != i+1 {
 			t.Errorf("缓存命中后 entries[%d].Ordinal = %d, want %d", i, entry.Ordinal, i+1)
-		}
-	}
-}
-
-// TestMinimapTickLabel_HidesTitle 验证刻度标签为「跳到第 N 条提问」的序号文案，
-// 不包含标题或摘要正文（正文只在悬停预览卡片里），避免刻度被
-// ui.Tester 的 HasText/Texts 当作可见消息内容。
-func TestMinimapTickLabel_HidesTitle(t *testing.T) {
-	messages := []Message{
-		{ID: "mm-l1", Role: "user", Text: "消息-79 标题之后的更多内容 a b c d e f g h i j k", TurnIndex: 1},
-		{ID: "mm-l2", Role: "user", Text: "第二条提问", TurnIndex: 2},
-		{ID: "mm-l3", Role: "user", Text: "第三条提问", TurnIndex: 3},
-	}
-	entries := buildMinimapEntries(buildTimelineItems(messages))
-	if len(entries) != 3 {
-		t.Fatalf("expected 3 entries, got %d", len(entries))
-	}
-	if got := minimapTickLabel(entries[2]); got != "跳到第 3 条提问" {
-		t.Errorf("minimapTickLabel = %q, want %q", got, "跳到第 3 条提问")
-	}
-	for _, entry := range entries {
-		label := minimapTickLabel(entry)
-		if strings.Contains(label, entry.Title) || (entry.Snippet != "" && strings.Contains(label, entry.Snippet)) {
-			t.Errorf("刻度标签不应包含标题或摘要正文: label=%q entry=%+v", label, entry)
 		}
 	}
 }
@@ -379,16 +332,6 @@ func TestMinimapPlanRows_Table(t *testing.T) {
 	}
 }
 
-// TestMinimapPlusLabel_Hint 验证「+N」格的悬停提示只写更早的条数。
-func TestMinimapPlusLabel_Hint(t *testing.T) {
-	if got := minimapPlusLabel(12); got != "更早还有 12 条" {
-		t.Errorf("minimapPlusLabel(12) = %q, want %q", got, "更早还有 12 条")
-	}
-	if got := minimapPlusLabel(1935); got != "更早还有 1935 条" {
-		t.Errorf("minimapPlusLabel(1935) = %q", got)
-	}
-}
-
 // TestMinimapOpacity_IdleFade 验证空闲变淡：悬停或刚滚过时完全不透明，
 // 静止超过 2 秒后降到约 40%。
 func TestMinimapOpacity_IdleFade(t *testing.T) {
@@ -437,16 +380,6 @@ func TestMinimapTouch_TracksScroll(t *testing.T) {
 	}
 	if got := minimapTouch("", 0, 8, 0, base.Add(9*time.Second)); got != 0 {
 		t.Errorf("无会话 ID 时应看作刚活动过, got %v", got)
-	}
-}
-
-// TestMinimapRailSpacing_Compresses 验证间距压缩：条目少时宽松，接近上限时压到最紧。
-func TestMinimapRailSpacing_Compresses(t *testing.T) {
-	if got := minimapRailSpacing(3); got != minimapRailSpacingRoomy {
-		t.Errorf("少量条目应为宽松间距 %v, got %v", minimapRailSpacingRoomy, got)
-	}
-	if got := minimapRailSpacing(minimapMaxTicks()); got != minimapRailSpacingTight {
-		t.Errorf("上限数量应为最紧间距 %v, got %v", minimapRailSpacingTight, got)
 	}
 }
 

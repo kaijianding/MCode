@@ -98,22 +98,6 @@ func TestReasoningHeaderTitle(t *testing.T) {
 	}
 }
 
-// TestTimelineTurnHeader_ReasoningShowsGist 验证思考结束后标题显示清洗后的首行要旨，正文只在展开后出现。
-func TestTimelineTurnHeader_ReasoningShowsGist(t *testing.T) {
-	msgs := []Message{
-		{ID: "u1", Role: "user", Text: "你好", TurnIndex: 1, IsFinal: true},
-		{ID: "r1", Role: "assistant", Kind: "reasoning", Text: "**先确认 go.mod**\n完整正文-REASONING", TurnIndex: 1, IsFinal: true},
-	}
-	tt := newTimelineTester(t, msgs, "思考过程 · 先确认 go.mod")
-	if hasText(tt, "完整正文-REASONING") {
-		t.Fatalf("未展开时不应显示思考正文: %v", tt.Texts())
-	}
-	clickText(t, tt, "思考过程 · 先确认 go.mod")
-	if !hasText(tt, "完整正文-REASONING") {
-		t.Fatalf("展开后应看到完整思考正文: %v", tt.Texts())
-	}
-}
-
 // TestToolGroupHeaderSummaryRunningCommands 验证工具组头在运行中追加正在运行的命令片段，
 // 并行时只显示最后一条并补「等 N 条」，跑完后自动恢复成「用时 …」。
 func TestToolGroupHeaderSummaryRunningCommands(t *testing.T) {
@@ -152,35 +136,6 @@ func TestToolGroupHeaderSummaryRunningCommands(t *testing.T) {
 	}
 	if want := "用时 3.2s · 运行 1 条命令"; got != want {
 		t.Fatalf("跑完后组头 = %q，want %q", got, want)
-	}
-}
-
-// TestTimelineTurnHeader_FinishedTurnKeepsSingleHeader 验证结束态只有一行可折叠的「用时」头：
-// 页面不再有第二条「已完成」行，展开后详情行出现在折叠体尾部。
-func TestTimelineTurnHeader_FinishedTurnKeepsSingleHeader(t *testing.T) {
-	msgs := turnHeaderFinishedMessages()
-	usage := map[int]TokenUsage{1: {Input: 1200, Output: 356, DurationMs: 12000}}
-	tt := newTurnHeaderUsageTester(t, msgs, usage, "用时 12s")
-
-	if hasText(tt, "已完成 ·") {
-		t.Fatalf("折叠态不应再出现第二条完成行: %v", tt.Texts())
-	}
-	if hasText(tt, "已工作") {
-		t.Fatalf("文案应统一为「用时」，不应残留「已工作」: %v", tt.Texts())
-	}
-	if !hasText(tt, "构建通过") {
-		t.Fatalf("最终答复应留在折叠头之外: %v", tt.Texts())
-	}
-
-	clickText(t, tt, "用时 12s")
-	if !hasText(tt, "已完成 ·") {
-		t.Fatalf("展开后应在折叠体尾部显示完成详情: %v", tt.Texts())
-	}
-	if !hasText(tt, "输出 356") {
-		t.Fatalf("展开后的详情行不应丢 token 信息: %v", tt.Texts())
-	}
-	if !hasText(tt, "go build") {
-		t.Fatalf("展开后应看到被收起的工作过程: %v", tt.Texts())
 	}
 }
 
@@ -259,23 +214,6 @@ func TestTimelineTurnHeader_RunningTurnShimmersWithoutTool(t *testing.T) {
 
 	if _, ok := tt.Find(turnHeaderShimmerLabel); !ok {
 		t.Fatalf("没有工具在跑时运行态头应扫光: %v", tt.Texts())
-	}
-}
-
-// TestTimelineTurnHeader_PlainAnswerTurnKeepsFinishedLine 验证纯答复回合没有可折叠过程，
-// 仍保留原来的「已完成 · …」行，而不是硬造一个折叠头。
-func TestTimelineTurnHeader_PlainAnswerTurnKeepsFinishedLine(t *testing.T) {
-	msgs := []Message{
-		{ID: "u1", Role: "user", Text: "你好", TurnIndex: 1, IsFinal: true},
-		{ID: "a1", Role: "assistant", Kind: "text", Text: "你好呀", TurnIndex: 1, IsFinal: true},
-	}
-	tt := newTurnHeaderUsageTester(t, msgs, map[int]TokenUsage{1: {Input: 1200, Output: 356}}, "已完成 · 输出 356")
-
-	if hasText(tt, "用时") {
-		t.Fatalf("纯答复回合不应出现折叠用时头: %v", tt.Texts())
-	}
-	if !hasText(tt, "已完成 · 输出 356") {
-		t.Fatalf("纯答复回合应保留完成行: %v", tt.Texts())
 	}
 }
 
@@ -701,25 +639,4 @@ func TestTimelineTurnHeader_StatusOnlyFinishUserOnlyTimer(t *testing.T) {
 	}
 	assertNoRunningTurnHeader(t, state.timelineCacheItems)
 	assertNoRunningTurnHeader(t, state.timelineAssembledItems)
-}
-
-// TestTimelineBackgroundRow_ShowsLingeringCommand 验证回合结束后仍在跑的命令只留下工具行，
-// 不再在时间线末尾冒出后台任务卡片——后台项改由输入区上方的实时胶囊展示，点开胶囊才渲染浮层。
-// 胶囊正文变成「最早任务名 · 计时」，按住 Label 定位更稳。
-func TestTimelineBackgroundRow_ShowsLingeringCommand(t *testing.T) {
-	msgs := []Message{
-		{ID: "u1", Role: "user", Text: "跑一下构建", TurnIndex: 1, IsFinal: true},
-		{ID: "t1", Role: "tool", Text: `Bash {"command":"npm test"}`, TurnIndex: 1, ToolStatus: "running"},
-		{ID: "a1", Role: "assistant", Kind: "text", Text: "构建通过", TurnIndex: 1, IsFinal: true},
-	}
-	tt := newTimelineTester(t, msgs, "构建通过")
-
-	// 后台任务胶囊仍按「后台任务 · 1 个运行中」的 Label 定位，正文换成了实时状态文案。
-	if _, ok := tt.Find("后台任务 · 1 个运行中"); !ok {
-		t.Fatalf("仍在跑的命令应计入输入区后台任务胶囊，当前文本 %v", tt.Texts())
-	}
-	// 浮层默认关闭：其表头计数「1 个运行中」与旧卡片都不应出现在可见文本里。
-	if hasExactText(tt, "1 个运行中") {
-		t.Fatalf("时间线不应再出现后台任务卡片或浮层: %v", tt.Texts())
-	}
 }

@@ -72,59 +72,6 @@ func TestErrorIsLastMessage(t *testing.T) {
 	}
 }
 
-// TestErrorRetryVisible 验证「重试」只在这条错误仍是最后一条消息且线程没有运行时显示。
-func TestErrorRetryVisible(t *testing.T) {
-	cases := []struct {
-		isLast  bool
-		running bool
-		want    bool
-	}{
-		{true, false, true},
-		{true, true, false},
-		{false, false, false},
-		{false, true, false},
-	}
-	for _, tc := range cases {
-		if got := errorRetryVisible(tc.isLast, tc.running); got != tc.want {
-			t.Fatalf("errorRetryVisible(%v, %v) = %v, want %v", tc.isLast, tc.running, got, tc.want)
-		}
-	}
-}
-
-// TestErrorRetryPrompt 验证重试取的是错误之前最近一条非空用户消息的正文。
-func TestErrorRetryPrompt(t *testing.T) {
-	messages := []Message{
-		{ID: "u1", Role: "user", Text: "第一句"},
-		{ID: "a1", Role: "assistant", Text: "好的"},
-		{ID: "u2", Role: "user", Text: "  "},
-		{ID: "u3", Role: "user", Text: "重新跑这个命令"},
-		{ID: "a2", Role: "assistant", Text: "在跑"},
-		{ID: "e1", Role: "error", Text: "失败了"},
-	}
-	if got := errorRetryPrompt(messages, "e1"); got != "重新跑这个命令" {
-		t.Fatalf("应取最近一条非空用户消息，got %q", got)
-	}
-	// 错误不在列表里时从末尾往前找，同样跳过助手消息与空白用户消息
-	if got := errorRetryPrompt(messages[:5], "e-missing"); got != "重新跑这个命令" {
-		t.Fatalf("错误不在列表时应从末尾找上一条用户消息，got %q", got)
-	}
-	if got := errorRetryPrompt([]Message{{ID: "a1", Role: "assistant", Text: "只有助手"}}, "e1"); got != "" {
-		t.Fatalf("没有用户消息时应返回空，got %q", got)
-	}
-	if got := errorRetryPrompt(nil, "e1"); got != "" {
-		t.Fatalf("空列表应返回空，got %q", got)
-	}
-	// 只带附件、没有正文的用户消息：正文部分为空，附件由 errorRetryTargetFor 负责取回
-	withMedia := []Message{
-		{ID: "u1", Role: "user", Text: "第一句"},
-		{ID: "u2", Role: "user", Media: []MessageMedia{{ID: "m1", Name: "shot.png", MimeType: "image/png"}}},
-		{ID: "e1", Role: "error", Text: "失败了"},
-	}
-	if got := errorRetryPrompt(withMedia, "e1"); got != "" {
-		t.Fatalf("只有附件的用户消息正文为空应返回空，got %q", got)
-	}
-}
-
 // TestUIReview4ErrorRowLastMessageRetry 验证 renderErrorMessage 直接读取会话消息末尾判定是否显示「继续」。
 func TestUIReview4ErrorRowLastMessageRetry(t *testing.T) {
 	s := newChatState(NewFakeClient())

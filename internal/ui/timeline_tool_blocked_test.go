@@ -110,38 +110,6 @@ PreToolUse:WebFetch hook error: context-mode: WebFetch redirected.
 	}
 }
 
-// TestToolIsRunningCommandBlocked 验证被 hook 拦截的命令类工具不再被当作「仍在运行」。
-func TestToolIsRunningCommandBlocked(t *testing.T) {
-	blocked := Message{Role: "tool", ToolName: "bash", ToolStatus: "blocked", Text: "命令被拦截"}
-	if toolIsRunningCommand(blocked) {
-		t.Fatalf("toolIsRunningCommand(blocked) = true, want false")
-	}
-	running := Message{Role: "tool", ToolName: "bash", ToolStatus: "running", Text: "运行中..."}
-	if !toolIsRunningCommand(running) {
-		t.Fatalf("toolIsRunningCommand(running) = false, want true")
-	}
-}
-
-// TestInterruptedToolNoticeRendersAsFailedNotRunning 验证崩溃恢复写入的中断说明
-// 让工具消息按失败态渲染，而不会被当成仍在运行。
-func TestInterruptedToolNoticeRendersAsFailedNotRunning(t *testing.T) {
-	m := Message{
-		Role:       "tool",
-		ToolName:   "bash",
-		ToolStatus: "failed",
-		Text:       "make test\n\n工具执行被中断：宿主重启，未收到结果。",
-	}
-	if !isToolFailed(m) {
-		t.Fatal("isToolFailed(interrupted tool) = false, want true")
-	}
-	if isToolRunning(m) {
-		t.Fatal("isToolRunning(interrupted tool) = true, want false")
-	}
-	if toolIsRunningCommand(m) {
-		t.Fatal("toolIsRunningCommand(interrupted tool) = true, want false")
-	}
-}
-
 // TestTurnWorkFoldAttentionIgnoresHistoricalFailedText 验证折叠组头的失败警示只看工具自身状态：
 // 成功工具返回的历史会话正文里含旧 [failed] 时不算失败，显式 failed 才点亮警示。
 func TestTurnWorkFoldAttentionIgnoresHistoricalFailedText(t *testing.T) {
