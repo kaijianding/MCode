@@ -14,7 +14,7 @@ import (
 type MigrationFunc func(raw map[string]any) (map[string]any, error)
 
 // migrations 是有序迁移链。每一步将版本 v 升级至 v+1。
-// 当前 Version 为 14。
+// 当前 Version 为 15。
 var migrations = []MigrationFunc{
 	migrateV1ToV2,
 	migrateV2ToV3,
@@ -29,6 +29,40 @@ var migrations = []MigrationFunc{
 	migrateV11ToV12,
 	migrateV12ToV13,
 	migrateV13ToV14,
+	migrateV14ToV15,
+}
+
+// migrateV14ToV15 给旧自定义主题补初始颜色，并把 base 折成亮暗。
+// 旧主题的 base 可以是四个内置主题之一，颜色按相对该调色板的覆盖项解释，必须先取调色板再折 base。
+func migrateV14ToV15(raw map[string]any) (map[string]any, error) {
+	appearance, ok := raw["appearance"].(map[string]any)
+	if !ok {
+		return raw, nil
+	}
+	themes, ok := appearance["themes"].([]any)
+	if !ok {
+		return raw, nil
+	}
+	for _, item := range themes {
+		theme, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		id, _ := theme["id"].(string)
+		if IsBuiltinTheme(id) {
+			continue
+		}
+		base, _ := theme["base"].(string)
+		if defaults, _ := theme["defaults"].(map[string]any); len(defaults) == 0 {
+			theme["defaults"] = defaultsForBase(base)
+		}
+		if IsBuiltinTheme(base) {
+			theme["base"] = themeAppearance(base, "")
+		} else if base != ThemeLight && base != ThemeDark {
+			theme["base"] = ThemeDark
+		}
+	}
+	return raw, nil
 }
 
 func designTierRawV13ToV14() (map[string]any, error) {

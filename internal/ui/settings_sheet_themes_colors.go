@@ -120,9 +120,9 @@ func (st *SettingsState) themeColorPickerOpen() bool {
 func renderThemeColor(st *SettingsState, page *themesSheetState, id, key, title string, color s.Color) {
 	currentColor := func() (s.Color, bool, bool) {
 		t, _ := st.cfg.Appearance.ThemeByID(id)
-		cur := themeColorBases(resolvePalette(st.cfg.Appearance, id))[key]
+		palette := resolvePalette(st.cfg.Appearance, id)
 		_, chg := t.Colors[key]
-		return cur, t.Colors[key] == config.ThemeAccentSystem, chg
+		return themeColorBases(palette)[key], key == "accent" && palette.AccentSystem, chg
 	}
 	renderThemeReset("theme-reset-color-"+key, title, func() bool {
 		st.domainSignal(settingsDomainPage).Get()

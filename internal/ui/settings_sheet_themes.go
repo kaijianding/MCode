@@ -224,7 +224,7 @@ func renderThemeTiles(st *SettingsState, page *themesSheetState) {
 			p := resolvePalette(st.cfg.Appearance, id)
 			out = append(out, themeTileKey{
 				id:       id,
-				name:     themeDisplayName(st.cfg.Appearance, id),
+				name:     st.cfg.Appearance.ThemeDisplayName(id),
 				selected: page.editingID == id,
 				colors:   [5]s.Color{p.Canvas, p.Card, p.Accent, p.Text, p.TextSecondary},
 			})
@@ -341,14 +341,12 @@ func renderThemesSheet(st *SettingsState) {
 					if section.title == "强调" {
 						renderSettingsDivider("theme-divider-system")
 						renderSettingRow("row-theme-accent-system", locale.T("commonSystem"), func() {
-							theme, _ := st.cfg.Appearance.ThemeByID(id)
-							followsSig := ui.NewSignal(theme.Colors["accent"] == config.ThemeAccentSystem)
+							followsSig := ui.NewSignal(st.cfg.Appearance.ResolvedThemeColors(id)["accent"] == config.ThemeAccentSystem)
 							updatingFromCfg := false
 							ui.Watch(func() bool {
 								st.domainSignal(settingsDomainPage).Get()
 								st.domainSignal(settingsDomainCfg).Get()
-								t, _ := st.cfg.Appearance.ThemeByID(id)
-								return t.Colors["accent"] == config.ThemeAccentSystem
+								return st.cfg.Appearance.ResolvedThemeColors(id)["accent"] == config.ThemeAccentSystem
 							}, func(v, _ bool) {
 								if followsSig.Peek() != v {
 									updatingFromCfg = true
@@ -363,9 +361,20 @@ func renderThemesSheet(st *SettingsState) {
 								mutateTheme(st, func(a *config.AppearanceConfig) {
 									if on {
 										_ = a.SetThemeColor(id, "accent", config.ThemeAccentSystem)
-									} else {
-										a.ResetThemeColor(id, "accent")
+										return
 									}
+									// 初始值是具体颜色时，关闭就是还原到它。只有初始值本身是 system 才写具体色，
+									// 否则只删覆盖项解析结果仍是 system，开关会弹回打开。
+									theme, _ := a.ThemeByID(id)
+									if theme.Defaults["accent"] != config.ThemeAccentSystem {
+										a.ResetThemeColor(id, "accent")
+										return
+									}
+									accent := c.Preferences().Accent
+									if accent.A == 0 {
+										accent = resolvePalette(config.AppearanceConfig{}, theme.Base).Accent
+									}
+									_ = a.SetThemeColor(id, "accent", formatThemeColor(accent))
 								})
 							})
 						})
@@ -396,7 +405,7 @@ func themeFeedbackFade() s.Attr {
 }
 
 func renderThemeListItem(st *SettingsState, page *themesSheetState, id string) {
-	name := themeDisplayName(st.cfg.Appearance, id)
+	name := st.cfg.Appearance.ThemeDisplayName(id)
 	palette := resolvePalette(st.cfg.Appearance, id)
 	selected := page.editingID == id
 	button := ui.ButtonBase().Key("theme-list-"+id).Label(name).Checked(selected).

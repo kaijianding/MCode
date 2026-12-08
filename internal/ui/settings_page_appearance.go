@@ -64,7 +64,7 @@ func (themeControl) renderDisabled(st *SettingsState, s setting, disabled bool) 
 				id := id
 				Capsule(CapsuleProps{
 					Key:  id,
-					Text: themeDisplayName(st.cfg.Appearance, id),
+					Text: st.cfg.Appearance.ThemeDisplayName(id),
 					Selected: func() bool {
 						st.domainSignal(settingsDomainCfg).Get()
 						return st.cfg.Appearance.Theme == id
@@ -81,7 +81,7 @@ func (themeControl) renderDisabled(st *SettingsState, s setting, disabled bool) 
 				id := theme.ID
 				Capsule(CapsuleProps{
 					Key:  id,
-					Text: themeDisplayName(st.cfg.Appearance, id),
+					Text: st.cfg.Appearance.ThemeDisplayName(id),
 					Selected: func() bool {
 						st.domainSignal(settingsDomainCfg).Get()
 						return st.cfg.Appearance.Theme == id
@@ -96,21 +96,6 @@ func (themeControl) renderDisabled(st *SettingsState, s setting, disabled bool) 
 	})
 }
 
-func themeDisplayName(a config.AppearanceConfig, id string) string {
-	switch id {
-	case config.ThemeLight:
-		return locale.T("setCoreThemeLight")
-	case config.ThemeDark:
-		return locale.T("setCoreThemeDark")
-	case config.ThemeColorfulLight:
-		return locale.T("setCoreThemeColorfulLight")
-	case config.ThemeColorfulDark:
-		return locale.T("setCoreThemeColorfulDark")
-	default:
-		return a.ThemeDisplayName(id)
-	}
-}
-
 func (themeControl) reset(cfg *config.Config) { cfg.Appearance.Theme = config.ThemeSystem }
 
 // appearanceThemeKey 计算配置对应的运行时主题源与去重键。
@@ -121,7 +106,10 @@ func appearanceThemeKey(appearance config.AppearanceConfig) (source, key string)
 	}
 	if !config.IsBuiltinTheme(source) && source != config.ThemeSystem {
 		if theme, ok := appearance.ThemeByID(source); ok {
-			source = theme.Base
+			source = config.ThemeLight
+			if config.ThemeDarkAppearance(theme.ID, theme.Base) {
+				source = config.ThemeDark
+			}
 		} else {
 			source = config.ThemeSystem
 		}
@@ -193,7 +181,7 @@ var appearanceThemeSection = settingsSection{
 			if st.cfg.Appearance.Theme == "" || st.cfg.Appearance.Theme == config.ThemeSystem {
 				return locale.T("commonSystem")
 			}
-			return themeDisplayName(st.cfg.Appearance, st.cfg.Appearance.Theme)
+			return st.cfg.Appearance.ThemeDisplayName(st.cfg.Appearance.Theme)
 		}, "themes")},
 		{
 			ID:        "row-conversation-density",
