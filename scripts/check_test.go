@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // 假工具链：把每次调用记到 CHECK_LOG，行为由环境变量控制。
@@ -243,6 +244,7 @@ func (f *checkFixture) run(t *testing.T, extra map[string]string) (string, []str
 	env := append(os.Environ(),
 		"PATH="+f.bin+string(os.PathListSeparator)+os.Getenv("PATH"),
 		"CHECK_LOG="+f.log,
+		"MCODE_CHECK_LOCK_DIR="+f.lockDir(),
 	)
 	for k := range extra {
 		env = append(env, k+"="+extra[k])
@@ -250,6 +252,11 @@ func (f *checkFixture) run(t *testing.T, extra map[string]string) (string, []str
 	cmd.Env = env
 	output, err := cmd.CombinedOutput()
 	return string(output), f.lines(), err
+}
+
+// lockDir 每个夹具独占一把锁，避免外层 check.sh 跑 go test 时和测试里的脚本互相等待。
+func (f *checkFixture) lockDir() string {
+	return filepath.Join(f.root, "check.lock")
 }
 
 func (f *checkFixture) lines() []string {
@@ -1243,5 +1250,87 @@ func TestCheckScriptMygoVetParallelLane(t *testing.T) {
 	}
 	if !sawUnshardedTest || !sawUICompile {
 		t.Fatalf("mygo vet 失败时仍应继续执行 go test 通道 (unsharded=%v, uiCompile=%v):\n%s", sawUnshardedTest, sawUICompile, strings.Join(lines, "\n"))
+	}
+}
+
+func writeLockOwner(t *testing.T, f *checkFixture, pid int) {
+	t.Helper()
+	if err := os.MkdirAll(f.lockDir(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	owner := strconv.Itoa(pid) + "\n" + f.root + "\n"
+	if err := os.WriteFile(filepath.Join(f.lockDir(), "owner"), []byte(owner), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCheckScriptWaitsForLock(t *testing.T) {
+	t.Parallel()
+	f := newCheckFixture(t)
+	writeLockOwner(t, f, os.Getpid())
+
+	var out strings.Builder
+	cmd := exec.Command("bash", filepath.Join(f.root, "scripts", "check.sh"))
+	cmd.Env = append(os.Environ(),
+		"PATH="+f.bin+string(os.PathListSeparator)+os.Getenv("PATH"),
+		"CHECK_LOG="+f.log,
+		"MCODE_CHECK_LOCK_DIR="+f.lockDir(),
+	)
+	cmd.Stdout, cmd.Stderr = &out, &out
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+
+	select {
+	case err := <-done:
+		t.Fatalf("锁被占用时脚本不应退出: %v", err)
+	case <-time.After(1500 * time.Millisecond):
+	}
+	for _, line := range f.lines() {
+		if strings.HasPrefix(line, "go list") {
+			t.Fatalf("等锁期间不应开始检查: %s", line)
+		}
+	}
+
+	if err := os.RemoveAll(f.lockDir()); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("释放锁后脚本应成功: %v\n%s", err, out.String())
+		}
+	case <-time.After(30 * time.Second):
+		_ = cmd.Process.Kill()
+		t.Fatal("释放锁后脚本没有结束")
+	}
+	if !strings.Contains(out.String(), "等待另一份检查结束") {
+		t.Fatalf("输出缺少排队提示:\n%s", out.String())
+	}
+	if _, err := os.Stat(f.lockDir()); !os.IsNotExist(err) {
+		t.Fatalf("脚本结束后锁目录应已清掉: %v", err)
+	}
+}
+
+func TestCheckScriptReclaimsStaleLock(t *testing.T) {
+	t.Parallel()
+	f := newCheckFixture(t)
+	dead := exec.Command("true")
+	if err := dead.Run(); err != nil {
+		t.Fatal(err)
+	}
+	writeLockOwner(t, f, dead.Process.Pid)
+
+	out, _, err := f.run(t, nil)
+	if err != nil {
+		t.Fatalf("残留锁应被回收，脚本应成功: %v\n%s", err, out)
+	}
+	if strings.Contains(out, "等待另一份检查结束") {
+		t.Fatalf("残留锁不应排队:\n%s", out)
+	}
+	if _, err := os.Stat(f.lockDir()); !os.IsNotExist(err) {
+		t.Fatalf("脚本结束后锁目录应已清掉: %v", err)
 	}
 }

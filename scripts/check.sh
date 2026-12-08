@@ -135,11 +135,51 @@ on_exit() {
     local rc=$?
     print_timings || true
     rm -rf "${run_tmp:-}"
+    if [[ -n "${lock_held:-}" && "$(head -n 1 "$LOCK_DIR/owner" 2>/dev/null)" == "$$" ]]; then
+        rm -rf "$LOCK_DIR"
+    fi
     return "$rc"
 }
 
 run_tmp="$(mktemp -d)"
 trap on_exit EXIT
+# 让 Ctrl-C 和 SIGTERM 也走 EXIT trap，保证锁一定释放。
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+# 多个会话同时跑检查会超卖 CPU，用全机共享的锁让后到的排队（mkdir 原子，macOS 没有 flock）。
+LOCK_DIR="${MCODE_CHECK_LOCK_DIR:-${TMPDIR:-/tmp}/mcode-check.lock}"
+lock_held=""
+lock_waiting=""
+phase_start=$SECONDS
+while true; do
+    if mkdir "$LOCK_DIR" 2>/dev/null; then
+        printf '%s\n%s\n' "$$" "$ROOT_DIR" > "$LOCK_DIR/owner"
+        lock_held=1
+        break
+    fi
+    owner_pid="$(sed -n 1p "$LOCK_DIR/owner" 2>/dev/null || true)"
+    owner_dir="$(sed -n 2p "$LOCK_DIR/owner" 2>/dev/null || true)"
+    stale=""
+    if [[ -n "$owner_pid" ]]; then
+        kill -0 "$owner_pid" 2>/dev/null || stale=1
+    else
+        # 对方可能刚 mkdir 还没写 owner，连续 5 秒都没有 owner 才算残留。
+        : "${no_owner_since:=$SECONDS}"
+        if ((SECONDS - no_owner_since >= 5)); then stale=1; fi
+    fi
+    [[ -n "$owner_pid" ]] && no_owner_since=
+    if [[ -n "$stale" ]]; then
+        rm -rf "$LOCK_DIR"
+        continue
+    fi
+    if [[ -z "$lock_waiting" ]]; then
+        echo "等待另一份检查结束（pid ${owner_pid:-?}，目录 ${owner_dir:-?}）"
+        lock_waiting=1
+    fi
+    sleep 1
+done
+phase_done "排队等待"
 
 echo "==> 收集待检查包"
 # build.noindex 是被 git 忽略的打包产物目录，应用包的 Contents/Resources 里带 .go 文件，
