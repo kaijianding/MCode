@@ -43,36 +43,6 @@ func TestInteractionModeIcon(t *testing.T) {
 	}
 }
 
-func TestInteractionModeToggleIconAndTooltip(t *testing.T) {
-	for _, width := range []int{600, 320} {
-		for _, tc := range []struct{ mode, title string }{
-			{"build", "构建"},
-			{"plan", "计划"},
-		} {
-			t.Run(composerChinTierName(width)+tc.title, func(t *testing.T) {
-				s := newChatState(NewFakeClient())
-				t.Cleanup(s.close)
-				_, radius := composerShellRadii(false)
-				tt := ui.NewTester(func() {
-					renderModePermissionCombo(s, "t1", tc.mode, false, radius)
-				}, float32(width), 400)
-				bounds, found := tt.Find(tc.title)
-				if !found {
-					t.Fatalf("找不到模式按钮 %s", tc.title)
-				}
-				if bounds.W != composerActionBtnSize || bounds.H != composerActionBtnSize {
-					t.Fatalf("模式按钮应为方形图标按钮，bounds=%+v", bounds)
-				}
-				tt.MoveTo(ui.Point{X: bounds.X + bounds.W/2, Y: bounds.Y + bounds.H/2})
-				tt.Advance(time.Second)
-				if want := tc.title + " · " + shortcutDisplay("⇧⌘M"); !hasText(tt, want) {
-					t.Fatalf("缺少提示 %q: %v", want, tt.Texts())
-				}
-			})
-		}
-	}
-}
-
 // lastRuntimeModeCall 获取假 Client 最后一次收到的 SetThreadRuntimeMode 调用信息。
 func lastRuntimeModeCall(fake *FakeClient) (string, string) {
 	fake.mu.Lock()

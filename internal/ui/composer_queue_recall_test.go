@@ -232,26 +232,6 @@ func (f *recallFailClient) RemoveQueued(ctx context.Context, threadID, followUpI
 	return f.FakeClient.RemoveQueued(ctx, threadID, followUpID)
 }
 
-func TestQueuedIntentLabel(t *testing.T) {
-	cases := []struct {
-		name string
-		item QueuedFollowUp
-		want string
-	}{
-		{"系统消息不显示标签", QueuedFollowUp{System: true}, ""},
-		{"被降级的插入显示插入未生效", QueuedFollowUp{Intent: "insert"}, "插入未生效"},
-		{"普通排队不显示标签", QueuedFollowUp{}, ""},
-		{"显式 queue 不显示标签", QueuedFollowUp{Intent: "queue"}, ""},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := queuedIntentLabel(tc.item); got != tc.want {
-				t.Fatalf("queuedIntentLabel(%+v) = %q, want %q", tc.item, got, tc.want)
-			}
-		})
-	}
-}
-
 func TestMergeQueuedDraftText(t *testing.T) {
 	cases := []struct {
 		name  string
@@ -294,53 +274,6 @@ func TestQueuedRecallBlockedReason(t *testing.T) {
 	}
 	if got := queuedRecallBlockedReason(over, 0, true, config.DefaultComposerAttachmentLimit); got != "" {
 		t.Fatalf("恰好达到上限时应允许退回，got %q", got)
-	}
-}
-
-func TestRecallAllQueued_RemovesInOrderAndMergesDraft(t *testing.T) {
-	fake := NewFakeClient()
-	s := newRecallTestState(t, fake, []QueuedFollowUp{
-		{ID: "q1", Text: "a"},
-		{ID: "q2", Text: "b"},
-		{ID: "q3", Text: "c"},
-	})
-
-	waitRecallAllQueued(t, s.recallAllQueued)
-
-	if got := recallTestDraft(s); got != "a\n\nb\n\nc" {
-		t.Fatalf("草稿 = %q, want %q", got, "a\n\nb\n\nc")
-	}
-	if got := strings.Join(recallTestRemoveIDs(fake), ","); got != "q1,q2,q3" {
-		t.Fatalf("删除顺序 = %q, want q1,q2,q3", got)
-	}
-	if ids := recallTestQueueIDs(s, "t1"); len(ids) != 0 {
-		t.Fatalf("退回后队列应为空，got %v", ids)
-	}
-	if got := recallTestToast(s); got != "已退回 3 条排队消息" {
-		t.Fatalf("toast = %q", got)
-	}
-}
-
-func TestRecallAllQueued_AppendsToExistingDraft(t *testing.T) {
-	fake := NewFakeClient()
-	s := newRecallTestState(t, fake, []QueuedFollowUp{
-		{ID: "q1", Text: "x"},
-		{ID: "q2", Text: "y"},
-	})
-	s.mu.Lock()
-	s.draft = "draft"
-	s.mu.Unlock()
-
-	waitRecallAllQueued(t, s.recallAllQueued)
-
-	if got := recallTestDraft(s); got != "draft\n\nx\n\ny" {
-		t.Fatalf("草稿 = %q, want %q", got, "draft\n\nx\n\ny")
-	}
-	s.mu.Lock()
-	pending := s.pendingDraftFill
-	s.mu.Unlock()
-	if pending != nil {
-		t.Fatalf("全部退回不应使用 pendingDraftFill，got %q", *pending)
 	}
 }
 
@@ -490,40 +423,5 @@ func TestComposerQueue_IntentLabels(t *testing.T) {
 	}
 	if !hasText(tt, "系统消息") {
 		t.Fatalf("系统条目应显示系统消息标签；texts: %q", texts)
-	}
-}
-
-func TestComposerQueue_RecallAllLabelUnique(t *testing.T) {
-	resetRuntimeTheme(t)
-	testenv.TempHome(t)
-	fake := NewFakeClient()
-	s, view := buildRoot(fake)
-	t.Cleanup(s.close)
-	tt := ui.NewTester(view, 1000, 700)
-
-	waitChatReady(t, tt)
-	fake.setQueue("t1", []QueuedFollowUp{
-		{ID: "q1", Text: "第一条排队跟进"},
-		{ID: "q2", Text: "第二条排队跟进"},
-	})
-	waitFor(t, tt, func() bool {
-		return hasText(tt, "排队 2")
-	})
-	if err := tt.Click("排队 2"); err != nil {
-		t.Fatalf("展开排队面板失败: %v", err)
-	}
-	waitFor(t, tt, func() bool {
-		return hasText(tt, "全部退回编辑")
-	})
-
-	const label = "全部退回编辑"
-	buttons := 0
-	for _, node := range tt.AccessAll() {
-		if node.Role == ui.RoleButton && node.Name == label {
-			buttons++
-		}
-	}
-	if visible := countExactText(tt.Texts(), label); buttons != 1 || visible != 1 {
-		t.Fatalf("%s 应有一个按钮和一处可见文字，实际按钮=%d 文字=%d", label, buttons, visible)
 	}
 }

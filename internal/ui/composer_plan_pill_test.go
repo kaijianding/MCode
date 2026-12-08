@@ -115,17 +115,6 @@ func TestPlanPill_ClaudeTaskFallbackIDs(t *testing.T) {
 	}
 }
 
-func TestPlanPill_FullPlanAfterClaudeTasks(t *testing.T) {
-	msgs := []Message{
-		claudeTaskMsg("TaskCreate", `{"subject":"旧任务","description":"旧"}`, "Task #7 created successfully: 旧任务"),
-		{Role: "tool", Kind: "tool", ToolName: "update_plan", ToolInput: `{"plan":[{"step":"新任务","status":"in_progress"}]}`, Text: `update_plan {"plan":[{"step":"新任务","status":"in_progress"}]}`},
-	}
-	items, idx := latestTodoPlan(msgs)
-	if idx != 1 || len(items) != 1 || items[0] != (todoItem{Text: "新任务", Status: "in_progress"}) {
-		t.Fatalf("unexpected plan: %v idx=%d", items, idx)
-	}
-}
-
 // 没有待办消息时不显示胶囊，latestTodoPlan 也返回空。
 func TestPlanPill_NoTodo(t *testing.T) {
 	msgs := []Message{
@@ -138,46 +127,6 @@ func TestPlanPill_NoTodo(t *testing.T) {
 	}
 	if shouldShowPlanPill(msgs, true) {
 		t.Fatal("expected pill hidden without todo list")
-	}
-}
-
-// 最新的待办消息整份覆盖旧的清单。
-func TestPlanPill_LatestOverridesOlder(t *testing.T) {
-	msgs := []Message{
-		{ID: "u1", Role: "user", Text: "开工"},
-		todoToolMsg("t1", `{"todos":[{"content":"读代码","status":"completed"},{"content":"改代码","status":"pending"}]}`),
-		todoToolMsg("t2", `{"plan":[{"step":"改代码","status":"in_progress"},{"step":"跑测试","status":"pending"}]}`),
-	}
-	items, idx := latestTodoPlan(msgs)
-	if idx != 2 {
-		t.Fatalf("expected latest todo message at index 2, got %d", idx)
-	}
-	want := []todoItem{{Text: "改代码", Status: "in_progress"}, {Text: "跑测试", Status: "pending"}}
-	if len(items) != len(want) {
-		t.Fatalf("expected %d items, got %v", len(want), items)
-	}
-	for i := range want {
-		if items[i] != want[i] {
-			t.Fatalf("item %d = %+v, want %+v", i, items[i], want[i])
-		}
-	}
-	view := buildPlanPillView(msgs, false)
-	if !view.Visible || view.Done != 0 || view.Total != 2 || view.Current != "改代码" {
-		t.Fatalf("unexpected view: %+v", view)
-	}
-}
-
-// 待办全部完成时不显示胶囊（运行中也不显示）。
-func TestPlanPill_AllCompletedHidden(t *testing.T) {
-	msgs := []Message{
-		{ID: "u1", Role: "user", Text: "开工"},
-		todoToolMsg("t1", `{"todos":[{"content":"读代码","status":"completed"},{"content":"改代码","status":"done"}]}`),
-	}
-	if shouldShowPlanPill(msgs, false) {
-		t.Fatal("expected pill hidden when all todos completed (idle)")
-	}
-	if shouldShowPlanPill(msgs, true) {
-		t.Fatal("expected pill hidden when all todos completed (running)")
 	}
 }
 

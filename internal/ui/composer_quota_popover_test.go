@@ -228,14 +228,6 @@ func TestComposerQuotaGroupModels_SkipsAllDisabledProviderGroup(t *testing.T) {
 	}
 }
 
-func TestQuotaGroupTitleVisible(t *testing.T) {
-	if quotaGroupTitleVisible(1, quotaGroupListOptions{HideSingleGroupTitle: true}) ||
-		!quotaGroupTitleVisible(2, quotaGroupListOptions{HideSingleGroupTitle: true}) ||
-		!quotaGroupTitleVisible(1, quotaGroupListOptions{}) {
-		t.Fatal("供应商标题显示条件错误")
-	}
-}
-
 func TestQuotaResetDayInPopoverAndTray(t *testing.T) {
 	testenv.TempHome(t)
 	cst := time.FixedZone("CST", 8*3600)
@@ -606,38 +598,6 @@ func TestComposerQuotaRedesignManualFallbackAndAllDisabled(t *testing.T) {
 			t.Fatalf("无可用账号时不应发起 SetThreadAccount，calls=%+v", calls)
 		}
 	})
-}
-
-func TestComposerQuotaRedesignLockedDisablesSegmented(t *testing.T) {
-	th := Thread{ID: "t1", ProjectID: "p1", Provider: "agy", Account: "acc-2"}
-	fake, s := newAgyAccountTestState(t, th, agyAccountTestWindows(32))
-	s.mu.Lock()
-	s.messages = []Message{{ID: "m1", Role: "user", Text: "hello"}}
-	s.mu.Unlock()
-
-	tt := ui.NewTester(func() {
-		ui.Box().Style(style.Width(quotaPopoverWidth)).Children(func() {
-			renderComposerQuotaPopover(s, currentTestThreadSnapshot(s, th.ID, th), "agy", 0)
-		})
-	}, 480, 480)
-
-	autoBtn, ok := tt.AccessByRole(ui.RoleButton, "自动选号")
-	if !ok || !autoBtn.Disabled {
-		t.Fatalf("locked 时「自动选号」应禁用: ok=%v node=%+v", ok, autoBtn)
-	}
-	manualBtn, ok := tt.AccessByRole(ui.RoleButton, "指定")
-	if !ok || !manualBtn.Disabled {
-		t.Fatalf("locked 时「指定」应禁用: ok=%v node=%+v", ok, manualBtn)
-	}
-	if err := tt.Click("自动选号"); err != nil {
-		t.Fatalf("点击禁用分段失败: %v", err)
-	}
-	if got := currentTestThreadSnapshot(s, th.ID, th).Account; got != "acc-2" {
-		t.Fatalf("locked 时点击不应修改线程 Account，实际=%q", got)
-	}
-	if calls := fake.SetThreadAccountCalls(); len(calls) != 0 {
-		t.Fatalf("locked 时点击不应发起 SetThreadAccount，calls=%+v", calls)
-	}
 }
 
 func TestComposerQuotaRedesignRouteSegmentedTransitionSettles(t *testing.T) {

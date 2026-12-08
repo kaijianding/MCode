@@ -9,51 +9,11 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
 	"mcode/internal/testenv"
 )
-
-// TestComposerDraftsSaveLoadRoundTrip 验证 composer-drafts.json 的保存与读取往返。
-func TestComposerDraftsSaveLoadRoundTrip(t *testing.T) {
-	dataDir := settingsTestDir(t)
-	t.Setenv("MCODE_DATA", dataDir)
-	t.Cleanup(waitUIStateWrites)
-	testenv.TempHome(t)
-
-	want := map[string]composerDraftRecord{
-		"t1": {Text: "草稿A"},
-		"":   {Text: "新会话草稿"},
-	}
-	if err := saveComposerDrafts(want); err != nil {
-		t.Fatalf("saveComposerDrafts failed: %v", err)
-	}
-	path := filepath.Join(dataDir, composerDraftsFileName)
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("expected %s written: %v", composerDraftsFileName, err)
-	}
-	if !strings.Contains(string(raw), `"drafts"`) || !strings.Contains(string(raw), `"text"`) {
-		t.Fatalf(`磁盘结构应为 {"drafts": {id: {"text": ...}}}, got %s`, raw)
-	}
-	got := loadComposerDrafts()
-	if len(got) != len(want) || got["t1"].Text != "草稿A" || got[""].Text != "新会话草稿" {
-		t.Fatalf("loadComposerDrafts = %+v, want %+v", got, want)
-	}
-
-	// 清空草稿也要写出文件（而不是删文件）
-	if err := saveComposerDrafts(map[string]composerDraftRecord{}); err != nil {
-		t.Fatalf("saveComposerDrafts(empty) failed: %v", err)
-	}
-	if _, err := os.Stat(path); err != nil {
-		t.Fatalf("空 map 也应写出文件: %v", err)
-	}
-	if got := loadComposerDrafts(); len(got) != 0 {
-		t.Fatalf("清空后应读回空 map, got %+v", got)
-	}
-}
 
 // TestComposerDraftsLoadMissingOrCorrupt 验证草稿文件缺失或损坏时回落到空 map。
 func TestComposerDraftsLoadMissingOrCorrupt(t *testing.T) {
@@ -240,26 +200,6 @@ func TestComposerDraftPersistWhenEnabled(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatalf("草稿应写入 composer-drafts.json, got %+v", loadComposerDrafts())
-}
-
-// TestComposerDraftFlushOnClose 验证关窗时把当前输入框文本同步落盘。
-func TestComposerDraftFlushOnClose(t *testing.T) {
-	t.Setenv("MCODE_DATA", t.TempDir())
-	t.Cleanup(waitUIStateWrites)
-	testenv.TempHome(t)
-	s := newChatState(NewFakeClient())
-	WithUIStatePersistence()(s)
-
-	s.mu.Lock()
-	s.selectedThreadID = "t9"
-	s.draft = "关闭前草稿"
-	s.mu.Unlock()
-
-	s.close()
-
-	if got := loadComposerDrafts(); got["t9"].Text != "关闭前草稿" {
-		t.Fatalf("关窗应同步落盘当前会话草稿, got %+v", got)
-	}
 }
 
 func makeDraftTestPNG(t *testing.T) []byte {

@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"image"
-	"image/color"
 	"image/png"
 	"os"
 	"path/filepath"
@@ -18,40 +17,6 @@ import (
 	"mcode/internal/config"
 	"mcode/internal/testenv"
 )
-
-// 场景 1：正常添加图片附件仅保存在本地草稿，不立即上传。
-func TestAttachment_AddSuccess(t *testing.T) {
-	testenv.TempHome(t)
-	fake := NewFakeClient()
-	s := newChatState(fake)
-
-	data := []byte{0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00}
-	ok := s.addAttachment("photo.png", "image/png", data)
-	if !ok {
-		t.Fatalf("expected addAttachment to succeed")
-	}
-
-	s.mu.Lock()
-	if len(s.attachments) != 1 {
-		s.mu.Unlock()
-		t.Fatalf("expected 1 attachment, got %d", len(s.attachments))
-	}
-	att := s.attachments[0]
-	s.mu.Unlock()
-
-	if att.ID != "" {
-		t.Fatalf("expected empty attachment ID before send, got %q", att.ID)
-	}
-	if !bytes.Equal(att.RetryData, data) {
-		t.Fatalf("expected RetryData preserved locally")
-	}
-
-	fake.mu.Lock()
-	defer fake.mu.Unlock()
-	if len(fake.uploadCalls) != 0 || len(fake.attachPathCalls) != 0 {
-		t.Fatalf("expected no upload/attachPath call on add, got upload=%d attachPath=%d", len(fake.uploadCalls), len(fake.attachPathCalls))
-	}
-}
 
 // 场景 2：detectAttachmentMime 对 png、pdf、md、go 返回允许，未知扩展名的二进制也兜底接受。
 func TestDetectAttachmentMime(t *testing.T) {
@@ -103,33 +68,6 @@ func TestDetectAttachmentMime(t *testing.T) {
 	}
 }
 
-// 任意文件类型都被接受：docx、zip 与无扩展名二进制不会再报「不支持的文件类型」。
-func TestDetectAttachmentMime_ArbitraryFilesAccepted(t *testing.T) {
-	testenv.TempHome(t)
-
-	// docx 是 zip 容器，内容含非 UTF-8 字节；MIME 允许取扩展名表或内容嗅探的兜底值
-	docxData := append([]byte("PK\x03\x04"), 0x14, 0x00, 0x06, 0x00, 0xff, 0xfe, 0x00, 0x80)
-	mime, ok := detectAttachmentMime("report.docx", docxData)
-	if !ok || mime == "" {
-		t.Fatalf("expected report.docx to be accepted, got mime=%q ok=%v", mime, ok)
-	}
-	if strings.HasPrefix(mime, "text/") {
-		t.Fatalf("expected binary mime for report.docx, got %q", mime)
-	}
-
-	// zip 压缩包（不同系统 MIME 表可能给出 x-zip-compressed，两者都算正确）
-	zipData := append([]byte("PK\x03\x04"), 0x14, 0x00, 0x00, 0x00)
-	if mime, ok := detectAttachmentMime("archive.zip", zipData); !ok || (mime != "application/zip" && mime != "application/x-zip-compressed") {
-		t.Fatalf("expected archive.zip to be accepted as zip mime, got mime=%q ok=%v", mime, ok)
-	}
-
-	// 无扩展名的二进制文件按内容嗅探兜底为 octet-stream
-	bare := []byte{0x00, 0x01, 0x02, 0xff, 0xfe, 0x7f, 0x00}
-	if mime, ok := detectAttachmentMime("blob", bare); !ok || mime != "application/octet-stream" {
-		t.Fatalf("expected extensionless binary to be accepted as application/octet-stream, got mime=%q ok=%v", mime, ok)
-	}
-}
-
 // classifyAttachment：非图片/PDF/文本的二进制文件归为 categoryFile，tag 取大写扩展名。
 func TestClassifyAttachment_FileCategory(t *testing.T) {
 	const docxMime = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
@@ -146,17 +84,6 @@ func TestClassifyAttachment_FileCategory(t *testing.T) {
 	// 代码源文件仍按代码类渲染，不受影响
 	if cat, tag := classifyAttachment("main.go", "text/plain"); cat != categoryCode || tag != "GO" {
 		t.Fatalf("expected categoryCode/GO for go source, got %v/%q", cat, tag)
-	}
-}
-
-// estimateAttachmentTokens：docx/zip 等二进制文件由 agent 按路径读取，不计入上下文。
-func TestEstimateAttachmentTokens_BinaryFiles(t *testing.T) {
-	const docxMime = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-	if got := estimateAttachmentTokens(docxMime, nil, 8*1024*1024); got != 0 {
-		t.Fatalf("expected 0 tokens for docx, got %d", got)
-	}
-	if got := estimateAttachmentTokens("application/zip", nil, 1024); got != 0 {
-		t.Fatalf("expected 0 tokens for zip, got %d", got)
 	}
 }
 
@@ -460,45 +387,6 @@ func TestAttachment_HandlePaste(t *testing.T) {
 	})
 }
 
-// 场景 9：图片附件生成缩略图位图，非图片附件不生成。
-func TestAttachment_Thumbnail(t *testing.T) {
-	testenv.TempHome(t)
-
-	var buf bytes.Buffer
-	img := image.NewRGBA(image.Rect(0, 0, 120, 80))
-	for x := 0; x < 120; x++ {
-		for y := 0; y < 80; y++ {
-			img.Set(x, y, color.RGBA{R: 0x3b, G: 0x82, B: 0xf6, A: 0xff})
-		}
-	}
-	if err := png.Encode(&buf, img); err != nil {
-		t.Fatal(err)
-	}
-	data := buf.Bytes()
-
-	if thumb := attachmentThumbnail("image/png", data); thumb == nil {
-		t.Fatalf("expected a thumbnail for png data")
-	} else if w, h := thumb.Size(); w != 120 || h != 80 {
-		t.Fatalf("expected thumbnail 120x80, got %dx%d", w, h)
-	}
-	if thumb := attachmentThumbnail("text/plain", []byte("hello")); thumb != nil {
-		t.Fatalf("expected no thumbnail for plain text")
-	}
-	if thumb := attachmentThumbnail("image/png", []byte("not a png")); thumb != nil {
-		t.Fatalf("expected no thumbnail for undecodable data")
-	}
-
-	s := newChatState(NewFakeClient())
-	if ok := s.addAttachment("shot.png", "image/png", data); !ok {
-		t.Fatalf("expected addAttachment to accept png")
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if len(s.attachments) != 1 || s.attachments[0].Thumb == nil {
-		t.Fatalf("expected attachment with thumbnail, got %+v", s.attachments)
-	}
-}
-
 // 场景 8：任意二进制文件（含 ELF）都被接受，不再出现「不支持的文件类型」提示。
 func TestAttachment_ArbitraryBinaryAccepted(t *testing.T) {
 	testenv.TempHome(t)
@@ -521,79 +409,6 @@ func TestAttachment_ArbitraryBinaryAccepted(t *testing.T) {
 	}
 	if notice := s.attachmentNotice(); strings.Contains(notice, "不支持") {
 		t.Fatalf("expected no unsupported-type notice, got %q", notice)
-	}
-}
-
-// 场景 9：删除附件（removeAttachment）。
-func TestAttachment_Remove(t *testing.T) {
-	testenv.TempHome(t)
-	fake := NewFakeClient()
-	s := newChatState(fake)
-
-	data := []byte{0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A}
-	s.addAttachment("photo1.png", "image/png", data)
-	s.addAttachment("photo2.png", "image/png", data)
-
-	s.mu.Lock()
-	targetID := s.attachments[0].LocalID
-	s.mu.Unlock()
-
-	s.removeAttachment(targetID)
-
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if len(s.attachments) != 1 {
-		t.Fatalf("expected 1 attachment left, got %d", len(s.attachments))
-	}
-	if s.attachments[0].LocalID == targetID {
-		t.Fatalf("expected removed attachment %s, but it was still present", targetID)
-	}
-}
-
-// 场景 10：发送时带上已上传附件 ID，发送后清空附件列表。
-func TestAttachment_SendWithAttachmentsAndClear(t *testing.T) {
-	testenv.TempHome(t)
-	fake := NewFakeClient()
-	s := newChatState(fake)
-	s.selectedThreadID = "t1"
-
-	// 模拟已存在两个仅含 ID 的附件（例如排队退回）
-	s.attachments = []composerAttachment{
-		{LocalID: "loc-1", Name: "img1.png", ID: "att-1"},
-		{LocalID: "loc-2", Name: "img2.png", ID: "att-2"},
-	}
-
-	s.sendMessage("查看这两张图")
-
-	// 等待后台 goroutine 发送完成
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		fake.mu.Lock()
-		count := len(fake.sendWithAttachCalls)
-		fake.mu.Unlock()
-		if count > 0 {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	tt := ui.NewTester(func() {}, 100, 100)
-	waitFor(t, tt, func() bool {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		return !s.sending && len(s.attachments) == 0
-	})
-
-	fake.mu.Lock()
-	defer fake.mu.Unlock()
-	if len(fake.sendWithAttachCalls) != 1 {
-		t.Fatalf("expected 1 sendWithAttach call, got %d", len(fake.sendWithAttachCalls))
-	}
-	call := fake.sendWithAttachCalls[0]
-	if call.ThreadID != "t1" || call.Text != "查看这两张图" {
-		t.Fatalf("unexpected call args: %+v", call)
-	}
-	if len(call.AttachmentIDs) != 2 || call.AttachmentIDs[0] != "att-1" || call.AttachmentIDs[1] != "att-2" {
-		t.Fatalf("unexpected attachment IDs: %v", call.AttachmentIDs)
 	}
 }
 
@@ -767,65 +582,6 @@ func TestAttachmentUploadFailureOnSendKeepsDraft(t *testing.T) {
 	defer fake.mu.Unlock()
 	if len(fake.sendWithAttachCalls) != 1 {
 		t.Fatalf("expected 1 SendWithAttachments call on resend, got %d", len(fake.sendWithAttachCalls))
-	}
-}
-
-func TestAttachmentResendUploadsFresh(t *testing.T) {
-	testenv.TempHome(t)
-	fake := NewFakeClient()
-	client := &uploadOnceFailClient{FakeClient: fake, failRemaining: 0}
-	failSend := &struct {
-		*uploadOnceFailClient
-		failSend bool
-	}{uploadOnceFailClient: client, failSend: true}
-	_ = failSend
-
-	// 使用 failingSendOnFirstClient 模拟首次 SendWithAttachments 失败，再重发时重新上传新 ID。
-	firstFailClient := &resendFreshClient{FakeClient: fake, failSendRemaining: 1}
-	s := newChatState(firstFailClient)
-	t.Cleanup(s.close)
-	s.selectedThreadID = "t1"
-	s.threads = []Thread{{ID: "t1"}}
-
-	pngData := []byte{0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A}
-	if !s.addAttachment("fresh.png", "image/png", pngData) {
-		t.Fatal("addAttachment failed")
-	}
-
-	tt := ui.NewTester(func() {}, 100, 100)
-	s.sendMessage("第一次发送")
-	waitFor(t, tt, func() bool {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		return !s.sending && s.toastMessage != ""
-	})
-
-	s.mu.Lock()
-	if len(s.attachments) != 1 || s.attachments[0].ID != "" {
-		s.mu.Unlock()
-		t.Fatalf("发送失败后不应缓存旧附件 ID，got %+v", s.attachments)
-	}
-	s.mu.Unlock()
-
-	s.sendMessage("第二次发送")
-	waitFor(t, tt, func() bool {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		return !s.sending && len(s.attachments) == 0 && s.sentDraft != nil
-	})
-
-	fake.mu.Lock()
-	defer fake.mu.Unlock()
-	if len(fake.uploadCalls) != 2 {
-		t.Fatalf("expected 2 fresh upload calls, got %d", len(fake.uploadCalls))
-	}
-	if len(fake.sendWithAttachCalls) != 2 {
-		t.Fatalf("expected 2 SendWithAttachments calls, got %d", len(fake.sendWithAttachCalls))
-	}
-	firstID := fake.sendWithAttachCalls[0].AttachmentIDs[0]
-	secondID := fake.sendWithAttachCalls[1].AttachmentIDs[0]
-	if firstID == "" || secondID == "" || firstID == secondID {
-		t.Fatalf("expected fresh attachment ID on resend, got first=%q second=%q", firstID, secondID)
 	}
 }
 

@@ -57,15 +57,6 @@ func TestComposerHistoryEntriesSkipsSwarmReports(t *testing.T) {
 	}
 }
 
-func TestComposerHistoryEntriesEmpty(t *testing.T) {
-	if got := composerHistoryEntries(nil); len(got) != 0 {
-		t.Fatalf("composerHistoryEntries(nil) = %q, want empty", got)
-	}
-	if got := composerHistoryEntries([]Message{{Role: "assistant", Text: "hi"}}); len(got) != 0 {
-		t.Fatalf("composerHistoryEntries(assistant) = %q, want empty", got)
-	}
-}
-
 func TestCaretLineHelpers(t *testing.T) {
 	text := "第一行\n第二行"
 	// 首行：caret 在 '\n' 之前

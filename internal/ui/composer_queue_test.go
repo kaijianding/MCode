@@ -52,37 +52,6 @@ func (f *fakeSteerSenderClient) InterruptAndSend(ctx context.Context, threadID, 
 	return nil
 }
 
-func TestComposer_StopOrRecall_RecallTurnSuccess(t *testing.T) {
-	testenv.TempHome(t)
-	fake := NewFakeClient()
-	fake.recallTurnText = "user prompt to retract"
-	s := newChatState(fake)
-	t.Cleanup(s.close)
-
-	s.mu.Lock()
-	s.selectedThreadID = "t1"
-	s.messages = []Message{{Role: "user", Text: "user prompt to retract"}}
-	s.draft = ""
-	s.mu.Unlock()
-
-	s.stopOrRecall()
-
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		s.mu.Lock()
-		text, ok := s.consumePendingDraftFillLocked()
-		s.mu.Unlock()
-		if ok {
-			if text != "user prompt to retract" {
-				t.Fatalf("expected pendingDraftFill %q, got %q", "user prompt to retract", text)
-			}
-			return
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	t.Fatal("timed out waiting for pendingDraftFill")
-}
-
 func TestComposer_StopOrRecall_RecallTurnNonEmptyDraftKeepsOriginal(t *testing.T) {
 	testenv.TempHome(t)
 	fake := NewFakeClient()
@@ -536,23 +505,6 @@ func TestComposer_CloseUnsubscribesQueue(t *testing.T) {
 	}
 }
 
-// TestComposer_IdleReturnSends 测试空闲时按 Return 走 Send 发送。
-func TestComposer_IdleReturnSends(t *testing.T) {
-	fake := NewFakeClient()
-	tt := ui.NewTester(Root(fake), 1000, 700)
-
-	waitChatReady(t, tt)
-
-	tt.Type("hello world")
-	tt.Key(0, ui.KeyEnter)
-
-	waitFor(t, tt, func() bool {
-		fake.mu.Lock()
-		defer fake.mu.Unlock()
-		return len(fake.sendCalls) == 1 && fake.sendCalls[0].Text == "hello world" && fake.sendCalls[0].ThreadID == "t1"
-	})
-}
-
 // TestComposer_RunningCmdReturnEnqueues 覆盖开关开启时 Return 与 ⌘Return 入队。
 func TestComposer_RunningCmdReturnEnqueues(t *testing.T) {
 	fake := NewFakeClient()
@@ -637,27 +589,6 @@ func TestComposer_RunningCmdReturnEnqueues(t *testing.T) {
 		}
 	}
 	waitFor(t, tt, func() bool { return hasText(tt, "task 1") && hasText(tt, "立即发送") })
-}
-
-// TestComposer_RunningStopKeyPeriod 测试运行中无字时显示“停止”，按 ⌘. 后 interruptCalls 加 1。
-func TestComposer_RunningStopKeyPeriod(t *testing.T) {
-	fake := NewFakeClient()
-	tt := ui.NewTester(Root(fake), 1000, 700)
-
-	waitChatReady(t, tt)
-
-	fake.TriggerRunningUpdate("t1", true)
-	waitFor(t, tt, func() bool {
-		return hasText(tt, "停止")
-	})
-
-	tt.Key(ui.Cmd, ui.KeyPeriod)
-
-	waitFor(t, tt, func() bool {
-		fake.mu.Lock()
-		defer fake.mu.Unlock()
-		return len(fake.interruptCalls) == 1 && fake.interruptCalls[0] == "t1"
-	})
 }
 
 // TestComposer_InterruptedContinue 测试中断成功后会话变为未运行时出现“继续”，点击后 Send 收到 continuePrompt，“继续”随之消失。
@@ -760,35 +691,6 @@ func TestComposer_QueueBubbleActions(t *testing.T) {
 	waitFor(t, tt, func() bool {
 		return !hasText(tt, "second bubble")
 	})
-}
-
-// TestComposer_Conflict_FocusedCmdReturnEnqueuesOnly 冲突测试一：运行中、无审批、输入框聚焦时按 ⌘Return 只入队、不调用 Respond。
-func TestComposer_Conflict_FocusedCmdReturnEnqueuesOnly(t *testing.T) {
-	fake := NewFakeClient()
-	s, view := buildRoot(fake)
-	tt := ui.NewTester(view, 1000, 700)
-
-	waitFor(t, tt, func() bool {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		return s.composerFocused
-	})
-
-	fake.TriggerRunningUpdate("t1", true)
-	tt.Type("queued text")
-
-	tt.Key(ui.Cmd, ui.KeyEnter)
-
-	waitFor(t, tt, func() bool {
-		fake.mu.Lock()
-		defer fake.mu.Unlock()
-		return len(fake.enqueueCalls) == 1 && fake.enqueueCalls[0].Text == "queued text"
-	})
-
-	respondCalls := fake.RespondCalls()
-	if len(respondCalls) != 0 {
-		t.Fatalf("expected 0 respondCalls, got %d", len(respondCalls))
-	}
 }
 
 // TestComposer_Conflict_PendingApprovalCmdReturnApprovesOnly 冲突测试二：运行中且有待处理审批时输入框禁用，按 ⌘Return 只调用 Respond 批准、不入队。

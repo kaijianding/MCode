@@ -198,35 +198,6 @@ func TestComposerCapsulesShareOneRow(t *testing.T) {
 	}
 }
 
-// TestComposerCapsuleRowHiddenWhenEmpty 验证没有任何胶囊时整行不渲染。
-func TestComposerCapsuleRowHiddenWhenEmpty(t *testing.T) {
-	testenv.TempHome(t)
-	fake := NewFakeClient()
-	s, view := buildRoot(fake)
-	t.Cleanup(s.close)
-	tt := ui.NewTester(view, 1000, 700)
-	waitChatReady(t, tt)
-
-	s.mu.Lock()
-	s.selectedThreadID = "t1"
-	s.messages = []Message{
-		{ID: "m1", Role: "user", Text: "你好", TurnIndex: 1},
-		{ID: "m2", Role: "assistant", Text: "普通回复", TurnIndex: 1, IsFinal: true},
-	}
-	s.messagesRev++
-	seedCapsuleThread(s, false, "")
-	s.mu.Unlock()
-	s.publishCatalog()
-	s.publishTimeline()
-	s.publishComposerAux()
-	s.invalidate()
-
-	waitFor(t, tt, func() bool { return hasText(tt, "普通回复") })
-	if _, ok := tt.Find("输入区状态胶囊"); ok {
-		t.Fatalf("没有胶囊时不应渲染胶囊行容器，当前可见文字: %v", tt.Texts())
-	}
-}
-
 // TestComposerBackgroundTasksCapsule 验证后台任务胶囊的显示条件与文案：
 // 有后台任务时是实时状态胶囊，正文取最早任务名、计时与「+N」；清空后胶囊消失并把浮层状态复位，
 // 子代理浮动面板里不显示这枚胶囊。

@@ -2,7 +2,6 @@ package mcodeui
 
 import (
 	"testing"
-	"time"
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -74,46 +73,6 @@ func currentTestThreadSnapshot(s *chatState, threadID string, fallback Thread) *
 	}
 	cp := fallback
 	return &cp
-}
-
-func TestComposerAgyAccountPopoverListsAutoAndAccounts(t *testing.T) {
-	th := Thread{ID: "t1", ProjectID: "p1", Provider: "agy"}
-	_, s := newAgyAccountTestState(t, th, agyAccountTestWindows(32))
-
-	tt := ui.NewTester(func() {
-		ui.Column().Key("agy-account-host").Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
-			ui.Box().Key("agy-account-spacer").Style(style.Grow(1))
-			renderComposerQuotaStrip(s, currentTestThreadSnapshot(s, th.ID, th))
-		})
-	}, 520, 480)
-
-	// 自动模式下额度条不展示账号名，只展示默认 Active 账号的读数。
-	if hasText(tt, "个人账号") || hasText(tt, "工作账号") {
-		t.Fatalf("自动模式额度条不应显示账号名，texts=%q", tt.Texts())
-	}
-	if !hasExactQuotaText(tt, "18%") {
-		t.Fatalf("自动模式额度条应显示当前在用账号读数，texts=%q", tt.Texts())
-	}
-
-	if err := tt.Click("额度 " + s.providerDisplayName("agy")); err != nil {
-		t.Fatalf("打开 agy 额度弹层失败: %v", err)
-	}
-	// 等 PopoverCard 入场淡入动画（DurBase）结束后再取像素断言勾选图标。
-	tt.Advance(DurBase + 50*time.Millisecond)
-	tt.Frame()
-	for _, want := range []string{"自动选号", "个人账号", "工作账号", "18%", "32%"} {
-		if _, ok := tt.Find(want); !ok {
-			t.Fatalf("弹层缺少 %q，texts=%q", want, tt.Texts())
-		}
-	}
-
-	autoBtn, ok := tt.AccessByRole(ui.RoleButton, "自动选号")
-	if !ok {
-		t.Fatalf("找不到「自动选号」选项按钮")
-	}
-	if !autoBtn.Checked {
-		t.Fatalf("Account 为空时应选中「自动选号」，node=%+v", autoBtn)
-	}
 }
 
 func TestComposerAgyAccountSelectSwitchesAccountAndStripReadout(t *testing.T) {

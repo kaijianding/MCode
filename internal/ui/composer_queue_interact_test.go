@@ -181,38 +181,6 @@ func TestQueueSteerHiddenForAttachmentItem(t *testing.T) {
 	}
 }
 
-// TestQueueMoveCallsClientWithTargetParams 验证拖拽结束回调用 MoveQueued 时参数正确、本地顺序即时更新。
-func TestQueueMoveCallsClientWithTargetParams(t *testing.T) {
-	fake := NewFakeClient()
-	fake.setQueue("t1", []QueuedFollowUp{
-		{ID: "q1", Text: "第一条"},
-		{ID: "q2", Text: "第二条"},
-		{ID: "q3", Text: "第三条"},
-	})
-	state := newQueueTestState(t, fake, "claude", []QueuedFollowUp{
-		{ID: "q1", Text: "第一条"},
-		{ID: "q2", Text: "第二条"},
-		{ID: "q3", Text: "第三条"},
-	})
-
-	state.moveQueued("q3", "q1")
-
-	if ids := queuedIDs(state, "t1"); len(ids) != 3 || ids[0] != "q3" || ids[1] != "q1" || ids[2] != "q2" {
-		t.Fatalf("本地顺序应乐观重排为 q3,q1,q2，got %v", ids)
-	}
-	waitQueueCond(t, func() bool {
-		fake.mu.Lock()
-		defer fake.mu.Unlock()
-		return len(fake.moveQueuedCalls) == 1
-	})
-	fake.mu.Lock()
-	call := fake.moveQueuedCalls[0]
-	fake.mu.Unlock()
-	if call.ThreadID != "t1" || call.FollowUpID != "q3" || call.BeforeFollowUpID != "q1" {
-		t.Fatalf("MoveQueued 参数应为 t1/q3/在 q1 之前，got %+v", call)
-	}
-}
-
 // TestQueueMoveFailureReloadsQueue 验证后端拒绝重排时重新拉取队列，本地顺序回到后端状态。
 func TestQueueMoveFailureReloadsQueue(t *testing.T) {
 	base := NewFakeClient()

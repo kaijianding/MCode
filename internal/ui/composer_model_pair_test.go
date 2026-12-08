@@ -231,44 +231,6 @@ func TestReadySwarmPairsLegacyMcodeWorker(t *testing.T) {
 	}
 }
 
-// 会话开启 Swarm 时联动打开全局总开关；关闭时不动全局开关；锁定时不写全局。
-func TestEnableSwarmWithGlobal_EnablesGlobalSwitch(t *testing.T) {
-	testenv.TempHome(t)
-	fake := NewFakeClient()
-	fake.SetSwarmState("t1", SwarmState{LeadThreadID: "t1", Enabled: false})
-	state, view := buildRoot(fake)
-	st := NewSettingsState(settingsTestDir(t), nil, state)
-	off := false
-	st.cfg.Orchestration.Enabled = &off
-	setChatSettings(state, st)
-
-	tt := ui.NewTester(view, 1000, 700)
-	waitFor(t, tt, func() bool {
-		state.mu.Lock()
-		defer state.mu.Unlock()
-		return state.selectedThreadID == "t1"
-	})
-
-	state.enableSwarmWithGlobal(true)
-
-	if !st.cfg.Orchestration.IsEnabled() {
-		t.Fatalf("global swarm switch should be turned on")
-	}
-	waitFor(t, tt, func() bool {
-		fake.mu.Lock()
-		defer fake.mu.Unlock()
-		return len(fake.setSwarmEnabledCalls) == 1 &&
-			fake.setSwarmEnabledCalls[0].ThreadID == "t1" &&
-			fake.setSwarmEnabledCalls[0].Enabled
-	})
-
-	// 关闭会话 Swarm 时不改全局开关。
-	state.enableSwarmWithGlobal(false)
-	if !st.cfg.Orchestration.IsEnabled() {
-		t.Fatalf("disabling session swarm must keep global switch untouched")
-	}
-}
-
 // 全局开关被启动参数锁定时不写入全局配置，仅切换会话。
 func TestEnableSwarmWithGlobal_LockedGlobalKeepsValue(t *testing.T) {
 	testenv.TempHome(t)

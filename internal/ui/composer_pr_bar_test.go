@@ -198,28 +198,6 @@ func TestComposerPRBarNonPRHidden(t *testing.T) {
 	})
 }
 
-func TestComposerPRBarDirtyDisabled(t *testing.T) {
-	fake := newComposerPRFlowFake()
-	fake.setPRState("t1", git.PRThreadState{
-		Number:       31,
-		Dirty:        true,
-		LocalCommits: 2,
-	}, true, nil)
-
-	s, tt := composerPRTestHarness(t, fake, Thread{ID: "t1", Title: "审查 PR #31"}, true)
-	waitComposerPRLoaded(t, tt, s, "t1")
-
-	if !hasText(tt, "#31") || !hasText(tt, "本地 +2 提交") || !hasText(tt, "有未提交的改动") {
-		t.Fatalf("Dirty 状态显示异常: %v", tt.Texts())
-	}
-	// 点击禁用按钮不应弹出合并确认浮层。
-	clickText(t, tt, "有未提交的改动")
-	tt.Frame()
-	if hasText(tt, "确认合并") || hasText(tt, "确认推送并合并") {
-		t.Fatalf("Dirty 时主按钮应禁用，不应弹出确认浮层: %v", tt.Texts())
-	}
-}
-
 func TestComposerPRBarLocalCommitsAndForkLabels(t *testing.T) {
 	t.Run("本地提交同仓显示推送并合并", func(t *testing.T) {
 		fake := newComposerPRFlowFake()

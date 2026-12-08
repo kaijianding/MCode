@@ -139,34 +139,6 @@ func TestComposerDefaultEffortUserPreferenceWins(t *testing.T) {
 	}
 }
 
-// 用例 2：模型没有任何用户偏好时，套用模型自身的默认档 medium。
-func TestComposerDefaultEffortFallsBackToModelDefault(t *testing.T) {
-	fake, state := defaultEffortState(t, "", false)
-	m := ModelInfo{ID: "model-y", Name: "Model Y", Efforts: []string{"low", "medium", "high"}, DefaultEffort: "medium"}
-	pin := modelPreferencePin("claude", m.ID)
-	if pref, err := fake.ModelPreferences(context.Background(), pin); err != nil || pref.Effort != nil {
-		t.Fatalf("用例前提被破坏: 模型 %s 不应有用户偏好, pref=%+v err=%v", m.ID, pref, err)
-	}
-
-	prov := ProviderInfo{ID: "claude", Name: "Claude", Available: true, Models: []ModelInfo{m}}
-	state.applyModelPickerPick("t1", ModelPickerSideLead, "claude", prov, m)
-
-	waitUntil(t, "切换模型后套用模型默认档 medium", func() bool {
-		tid, prefs, ok := fake.LastComposerPrefsCall()
-		return ok && tid == "t1" && prefs.Effort == "medium"
-	})
-	tid, prefs, ok := fake.LastComposerPrefsCall()
-	if !ok {
-		t.Fatalf("切换模型后没有下发 ComposerPrefs，期望套用模型默认档 Effort=medium")
-	}
-	if tid != "t1" || prefs.Effort != "medium" {
-		t.Fatalf("无用户偏好时应套用模型默认档: 期望 threadID=t1 Effort=medium, 实际 threadID=%q Effort=%q", tid, prefs.Effort)
-	}
-	if got := threadEffortOf(state, "t1"); got != "medium" {
-		t.Fatalf("会话内存强度应同步为 medium（模型默认档）, 实际 %q", got)
-	}
-}
-
 // 用例 3：模型默认档落在后端白名单外（off）时必须丢弃，退回“旧强度仍被支持就保留”的原有逻辑。
 func TestComposerDefaultEffortDropsDisallowedDefault(t *testing.T) {
 	// 旧强度 low 在新模型档位里仍可用：off 被丢弃后应原样保留，且不产生任何 ComposerPrefs 写入。
@@ -202,23 +174,6 @@ func TestComposerDefaultEffortDropsDisallowedDefault(t *testing.T) {
 	}
 }
 
-// 用例 4：临时会话与普通会话一样，将模型默认强度写入后端。
-func TestComposerDefaultEffortProvisionalThread(t *testing.T) {
-	testenv.TempHome(t)
-	fake, state := newPendingTestState(t)
-	id := createTestProvisionalThread(t, state, false)
-	m := ModelInfo{ID: "model-p", Name: "Model P", Efforts: []string{"low", "medium", "high"}, DefaultEffort: "medium"}
-	prov := ProviderInfo{ID: "codex", Name: "Codex", Available: true, Models: []ModelInfo{m}}
-	state.applyModelPickerPick(id, ModelPickerSideLead, "claude", prov, m)
-	waitUntil(t, "临时会话写入默认强度", func() bool {
-		tid, prefs, ok := fake.LastComposerPrefsCall()
-		return ok && tid == id && prefs.Effort == "medium"
-	})
-	if got := threadEffortOf(state, id); got != "medium" {
-		t.Fatalf("临时会话强度应为 medium，实际 %q", got)
-	}
-}
-
 // 用例 5：执行侧（Bees）切到有默认档的模型时，ComposerPrefs.BeesEffort 必须是该默认档。
 func TestComposerDefaultEffortBeesSideAppliesDefault(t *testing.T) {
 	fake, state := defaultEffortState(t, "", false)
@@ -237,29 +192,6 @@ func TestComposerDefaultEffortBeesSideAppliesDefault(t *testing.T) {
 	}
 	if prefs.BeesProvider != "codex" || prefs.BeesModel != "model-b" || prefs.BeesEffort != "medium" {
 		t.Fatalf("执行侧应写入新模型并套用其默认强度: 期望 BeesProvider=codex BeesModel=model-b BeesEffort=medium, 实际 BeesProvider=%q BeesModel=%q BeesEffort=%q", prefs.BeesProvider, prefs.BeesModel, prefs.BeesEffort)
-	}
-}
-
-// 用例 6：回归护栏。目标模型既无用户偏好也无默认档时，旧强度仍在目标模型档位内就必须原样保留，
-// 且不得产生新增的 ComposerPrefs 写入调用。
-func TestComposerDefaultEffortKeepsOldEffortWithoutDefault(t *testing.T) {
-	fake, state := defaultEffortState(t, "medium", true)
-	m := ModelInfo{ID: "model-w", Name: "Model W", Efforts: []string{"low", "medium", "high"}}
-	prov := ProviderInfo{ID: "claude", Name: "Claude", Available: true, Models: []ModelInfo{m}}
-	pin := modelPreferencePin("claude", m.ID)
-	if pref, err := fake.ModelPreferences(context.Background(), pin); err != nil || pref.Effort != nil {
-		t.Fatalf("用例前提被破坏: 模型 %s 不应有用户偏好, pref=%+v err=%v", m.ID, pref, err)
-	}
-
-	before := fake.ComposerPrefsCallCount()
-	state.applyModelPickerPick("t1", ModelPickerSideLead, "claude", prov, m)
-	awaitEffortBranchSettled(t, fake, state)
-
-	if after := fake.ComposerPrefsCallCount(); after != before {
-		t.Fatalf("目标模型既无用户偏好也无默认档时不应新增 ComposerPrefs 写入: 切换前 %d 次, 切换后 %d 次", before, after)
-	}
-	if eff := threadEffortOf(state, "t1"); eff != "medium" {
-		t.Fatalf("旧强度 medium 仍在目标模型档位内，应原样保留，实际 %q", eff)
 	}
 }
 

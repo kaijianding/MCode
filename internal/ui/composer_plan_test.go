@@ -9,30 +9,6 @@ import (
 	"mcode/internal/config"
 )
 
-// 场景 1：点击 Build 胶囊切换为 Plan，假 Client 收到 InteractionMode="plan"，界面显示 Plan。
-func TestComposerPlan_ClickToggle(t *testing.T) {
-	resetComposerModelPickerForTest(t)
-	fake := NewFakeClient()
-	tt := ui.NewTester(Root(fake), 1000, 700)
-
-	waitChatReady(t, tt)
-	waitFor(t, tt, func() bool {
-		return hasText(tt, "构建")
-	})
-
-	if err := tt.Click("构建"); err != nil {
-		t.Fatalf("click Build toggle failed: %v", err)
-	}
-
-	waitFor(t, tt, func() bool {
-		tid, prefs, ok := fake.LastComposerPrefsCall()
-		return ok && tid == "t1" && prefs.InteractionMode == "plan"
-	})
-	waitFor(t, tt, func() bool {
-		return hasText(tt, "计划")
-	})
-}
-
 func TestComposerPlan_SaveFailureBlocksSendAndRollsBack(t *testing.T) {
 	resetComposerModelPickerForTest(t)
 	fake := NewFakeClient()

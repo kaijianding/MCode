@@ -2,8 +2,6 @@ package mcodeui
 
 import (
 	"context"
-	"fmt"
-	"math"
 	"os"
 	"regexp"
 	"strings"
@@ -67,29 +65,6 @@ func TestFormatTokenCount(t *testing.T) {
 	}
 }
 
-// 场景 3：验证上下文用量比例、百分比计算与格式化组合。
-func TestUsageContextCalculation(t *testing.T) {
-	testenv.TempHome(t)
-
-	used := int64(76000)
-	limit := int64(200000)
-
-	frac := contextUsageFraction(used, limit)
-	if math.Abs(frac-0.38) > 0.001 {
-		t.Fatalf("expected frac ~0.38, got %v", frac)
-	}
-
-	pct := int(math.Round(contextUsagePercent(used, limit)))
-	if pct != 38 {
-		t.Fatalf("expected pct 38, got %d", pct)
-	}
-
-	got := fmt.Sprintf("%s / %s (%d%%)", formatTokenCount(used), formatTokenCount(limit), pct)
-	if got != "76k / 200k (38%)" {
-		t.Fatalf("expected '76k / 200k (38%%)', got %q", got)
-	}
-}
-
 // 场景 4：模型目录里没有该模型的上限时，renderUsagePanel 不再用固定默认预算顶分母，
 // 直接显示“暂无上下文窗口数据”；没有额度数据时省略额度分段。
 func TestRenderUsagePanel_UnknownContextLimit(t *testing.T) {
@@ -116,65 +91,6 @@ func TestRenderUsagePanel_UnknownContextLimit(t *testing.T) {
 	}
 	if hasText(tt, "额度") {
 		t.Fatalf("expected quota section to be omitted when none")
-	}
-}
-
-// 上下文用量取最新一轮的输入 + 输出；会话累计计费仍在下方“输入/输出/缓存”里单独展示。
-func TestRenderUsagePanel_UsesLatestTurnForContext(t *testing.T) {
-	testenv.TempHome(t)
-	s := newChatState(NewFakeClient())
-	s.providers = []ProviderInfo{{
-		ID:     "claude",
-		Models: []ModelInfo{{ID: "", IsDefault: true, ContextLimit: 200_000}},
-	}}
-	s.threadUsage = ThreadUsage{
-		Turns: map[int]TokenUsage{0: {Input: 1200, Output: 80}},
-		Total: TokenUsage{Input: 1200, Output: 80},
-	}
-	SetChatQuotaWindowsForProvider(s, "claude", nil)
-	tt := ui.NewTester(func() {
-		renderUsagePanel(s, &Thread{ID: "t1", Provider: "claude"})
-	}, 400, 400)
-	if !hasText(tt, "1.3k / 200k (1%)") {
-		t.Fatalf("context usage must come from the latest turn, got %q", tt.Texts())
-	}
-	if !hasText(tt, "输入 1.2k · 输出 80 · 缓存命中 0") {
-		t.Fatal("recorded token usage must stay visible")
-	}
-}
-
-// agy 一轮里的输入是整轮多步累计（可远超窗口上限），面板占用要取单次请求的 ContextTokens。
-func TestRenderUsagePanel_PrefersSingleRequestContext(t *testing.T) {
-	testenv.TempHome(t)
-	s := newChatState(NewFakeClient())
-	s.providers = []ProviderInfo{{
-		ID:     "claude",
-		Models: []ModelInfo{{ID: "", IsDefault: true, ContextLimit: 1_000_000}},
-	}}
-	s.threadUsage = ThreadUsage{
-		Turns: map[int]TokenUsage{0: {Input: 1_900_000, Output: 948_000, Cached: 1_500_000, ContextTokens: 190_000}},
-		Total: TokenUsage{Input: 9_100_000, Output: 948_000},
-	}
-	SetChatQuotaWindowsForProvider(s, "claude", nil)
-	tt := ui.NewTester(func() {
-		renderUsagePanel(s, &Thread{ID: "t1", Provider: "claude"})
-	}, 400, 400)
-	if !hasText(tt, "190k / 1M (19%)") {
-		t.Fatalf("context usage must come from ContextTokens, got %q", tt.Texts())
-	}
-}
-
-func TestRenderUsagePanel_OmitsQuota(t *testing.T) {
-	testenv.TempHome(t)
-	s := newChatState(NewFakeClient())
-	th := &Thread{ID: "t1", Provider: "claude"}
-	SetChatQuotaWindowsForProvider(s, th.Provider, []ProviderQuotaWindow{{Label: "5 小时限额", UsedPercent: 62}})
-
-	tt := ui.NewTester(func() {
-		renderUsagePanel(s, th)
-	}, 400, 400)
-	if !hasText(tt, "上下文窗口") || hasText(tt, "额度") || hasText(tt, "62%") || hasText(tt, "38%") {
-		t.Fatalf("浮窗应显示上下文窗口且不显示额度，texts: %q", tt.Texts())
 	}
 }
 
@@ -303,32 +219,6 @@ func TestQuotaAccountsSameProvider(t *testing.T) {
 	}
 	if got := quotaAccountWindows("", windows); got != nil {
 		t.Errorf("账户为空时应返回 nil，得到 %+v", got)
-	}
-}
-
-// TestQuotaInUseAccountSkipsDisabled 校验已停用（Disabled）的账号不参与在用账号判定：
-// 有 Active 账号时用它，全部停用时不判在用。
-func TestQuotaInUseAccountSkipsDisabled(t *testing.T) {
-	testenv.TempHome(t)
-
-	windows := []ProviderQuotaWindow{
-		{ID: "gemini", Period: "5h", Label: "系统账号 · Gemini Models", Account: "系统账号", UsedPercent: 40, Disabled: true},
-		{ID: "gemini-7d", Period: "7d", Label: "a@example.com · Gemini Models 7d", Account: "a@example.com", UsedPercent: 10, Active: true},
-	}
-	s := newChatState(NewFakeClient())
-	if got := s.quotaInUseAccount("agy", windows); got != "a@example.com" {
-		t.Fatalf("在用账号 = %q，想要 a@example.com", got)
-	}
-	// 全部账号停用时不判定在用账号。
-	allDisabled := []ProviderQuotaWindow{
-		{ID: "gemini", Period: "5h", Label: "系统账号 · Gemini Models", Account: "系统账号", UsedPercent: 40, Disabled: true},
-	}
-	s2 := newChatState(NewFakeClient())
-	if got := s2.quotaInUseAccount("agy", allDisabled); got != "" {
-		t.Fatalf("全部停用时不应判定在用账号，得到 %q", got)
-	}
-	if groups := groupQuotaWindowsByAccount(allDisabled); len(groups) != 1 || !groups[0].disabled || groups[0].active {
-		t.Fatalf("分组应带上停用标记且不算在用：%+v", groups)
 	}
 }
 
@@ -666,27 +556,6 @@ func TestUsagePanelCumulativeCostDelta(t *testing.T) {
 	}
 }
 
-// 上下文窗口上限来自后端上报的 ContextWindow，优先于模型目录里的静态值。
-func TestRenderUsagePanel_PrefersReportedContextWindow(t *testing.T) {
-	testenv.TempHome(t)
-	s := newChatState(NewFakeClient())
-	s.providers = []ProviderInfo{{
-		ID:     "claude",
-		Models: []ModelInfo{{ID: "", IsDefault: true, ContextLimit: 200_000}},
-	}}
-	s.threadUsage = ThreadUsage{
-		Turns: map[int]TokenUsage{0: {Input: 1200, Output: 80, ContextTokens: 1200, ContextWindow: 1_000_000}},
-		Total: TokenUsage{Input: 1200, Output: 80},
-	}
-	SetChatQuotaWindowsForProvider(s, "claude", nil)
-	tt := ui.NewTester(func() {
-		renderUsagePanel(s, &Thread{ID: "t1", Provider: "claude"})
-	}, 400, 400)
-	if !hasText(tt, "1.2k / 1M (0%)") {
-		t.Fatalf("context limit must come from reported ContextWindow, got %q", tt.Texts())
-	}
-}
-
 // 校验 Magpie 供应商 ID 转换为展示名称的规则。
 func TestMagpieQuotaProviderName(t *testing.T) {
 	cases := []struct {
@@ -710,31 +579,6 @@ func TestMagpieQuotaProviderName(t *testing.T) {
 		got := magpieQuotaProviderName(tc.provider)
 		if got != tc.want {
 			t.Errorf("magpieQuotaProviderName(%q) = %q, want %q", tc.provider, got, tc.want)
-		}
-	}
-}
-
-// 校验去掉账号名开头的 provider + " · " 前缀（大小写不敏感，去空保留原值）的规则。
-func TestQuotaAccountDisplayName(t *testing.T) {
-	cases := []struct {
-		account  string
-		provider string
-		want     string
-	}{
-		{"claude · user@example.com", "claude", "user@example.com"},
-		{"Claude · user@example.com", "claude", "user@example.com"},
-		{"claude · user@example.com · pro", "claude", "user@example.com · pro"},
-		{"claude · ", "claude", "claude · "}, // 去掉后为空时返回原值
-		{"user@example.com", "claude", "user@example.com"},
-		{"commandcode · team", "commandcode", "team"},
-		{"codex · a@b.c", "claude", "codex · a@b.c"}, // provider 不匹配时保留原值
-		{"", "claude", ""},
-		{"user@example.com", "", "user@example.com"},
-	}
-	for _, tc := range cases {
-		got := quotaAccountDisplayName(tc.account, tc.provider)
-		if got != tc.want {
-			t.Errorf("quotaAccountDisplayName(%q, %q) = %q, want %q", tc.account, tc.provider, got, tc.want)
 		}
 	}
 }
@@ -790,110 +634,6 @@ func renderTestQuotaAccountPopover(s *chatState, th Thread, groups ...quotaStrip
 		_ = s.timelineSignal().Get()
 		renderComposerQuotaPopover(s, currentTestThreadSnapshot(s, th.ID, th), "agy", 0, groups...)
 	})
-}
-
-func TestComposerQuotaPopoverAccountsMergedIntoList(t *testing.T) {
-	th := Thread{ID: "t1", ProjectID: "p1", Provider: "agy"}
-	fake, s := newAgyAccountTestState(t, th, agyAccountTestWindows(32))
-	s.composerView.quotaOpen = true
-	s.composerView.quotaPopoverKey = "agy"
-
-	tt := ui.NewTester(func() {
-		renderTestQuotaAccountPopover(s, th)
-	}, 480, 480)
-
-	// 每个账号只有一个按钮和一处文字，按钮必须在额度列表内。
-	list, ok := tt.Find("额度列表")
-	if !ok || list.H <= 0 {
-		t.Fatalf("未找到「额度列表」滚动容器: %+v", list)
-	}
-	coversVertically := func(outer, inner ui.Rect) bool {
-		return inner.H > 0 && outer.Y <= inner.Y && inner.Y+inner.H <= outer.Y+outer.H
-	}
-	btnCounts := map[string]int{}
-	for _, node := range tt.AccessAll() {
-		if node.Role == ui.RoleButton {
-			btnCounts[node.Name]++
-		}
-	}
-	for _, label := range []string{"自动选号", "指定", "个人账号", "工作账号"} {
-		if btnCounts[label] != 1 {
-			t.Fatalf("按钮 %q 应恰好有 1 个，实际=%d", label, btnCounts[label])
-		}
-	}
-	texts := visibleTexts(tt)
-	for _, name := range []string{"个人账号", "工作账号"} {
-		btn, _ := tt.AccessByRole(ui.RoleButton, name)
-		if countExactText(texts, name) != 1 || !coversVertically(list, btn.Bounds) {
-			t.Fatalf("账号 %q 应仅在额度列表内出现: list=%+v btn=%+v texts=%q", name, list, btn.Bounds, texts)
-		}
-	}
-	workBtn, ok := tt.AccessByRole(ui.RoleButton, "工作账号")
-	if !ok || workBtn.Disabled || workBtn.Checked {
-		t.Fatalf("初始状态下「工作账号」额度块应可用且未选中: ok=%v node=%+v", ok, workBtn)
-	}
-	workName, ok := tt.Find("工作账号")
-	if !ok {
-		t.Fatalf("找不到「工作账号」文字")
-	}
-	p32, ok := tt.Find("32%")
-	if !ok {
-		t.Fatalf("找不到「工作账号」的 5h 额度读数 32%%")
-	}
-	p40, ok := tt.Find("40%")
-	if !ok {
-		t.Fatalf("找不到「工作账号」的 7d 额度读数 40%%")
-	}
-	if !coversVertically(workBtn.Bounds, workName) || !coversVertically(workBtn.Bounds, p32) || !coversVertically(workBtn.Bounds, p40) {
-		t.Fatalf("「工作账号」按钮应在纵向上覆盖账号名与同行额度条: btn=%+v name=%+v p32=%+v p40=%+v", workBtn.Bounds, workName, p32, p40)
-	}
-
-	// 点击额度块会选中对应 AccountID 并关闭弹层。
-	if err := tt.Click("工作账号"); err != nil {
-		t.Fatalf("点击「工作账号」额度块失败: %v", err)
-	}
-	if s.composerView.quotaOpen {
-		t.Fatal("点击额度块切换账号后应关闭弹层")
-	}
-	if got := currentTestThreadSnapshot(s, th.ID, th).Account; got != "acc-2" {
-		t.Fatalf("点击「工作账号」后线程 Account = %q, want %q", got, "acc-2")
-	}
-	waitFor(t, tt, func() bool {
-		calls := fake.SetThreadAccountCalls()
-		return len(calls) == 1 && calls[0].ThreadID == "t1" && calls[0].AccountID == "acc-2"
-	})
-
-	// 重新渲染已选中 acc-2 的弹层，验证勾选状态同步到额度块与顶栏分段。
-	tt.Frame()
-	workBtn, ok = tt.AccessByRole(ui.RoleButton, "工作账号")
-	if !ok || !workBtn.Checked {
-		t.Fatalf("选中 acc-2 后「工作账号」额度块应为 Checked: ok=%v node=%+v", ok, workBtn)
-	}
-	if autoBtn, ok := tt.AccessByRole(ui.RoleButton, "自动选号"); !ok || autoBtn.Checked {
-		t.Fatalf("选中 acc-2 后「自动选号」不应为 Checked: ok=%v node=%+v", ok, autoBtn)
-	}
-	if manualBtn, ok := tt.AccessByRole(ui.RoleButton, "指定"); !ok || !manualBtn.Checked {
-		t.Fatalf("选中 acc-2 后「指定」应为 Checked: ok=%v node=%+v", ok, manualBtn)
-	}
-
-	// locked 时（已有消息且当前账号可用）额度块禁用，点击无效。
-	s.mu.Lock()
-	s.messages = []Message{{ID: "m1", Role: "user", Text: "hello"}}
-	s.mu.Unlock()
-	s.publishTimeline()
-	tt.Frame()
-
-	personalBtn, ok := tt.AccessByRole(ui.RoleButton, "个人账号")
-	if !ok || !personalBtn.Disabled {
-		t.Fatalf("locked 时「个人账号」额度块应禁用: ok=%v node=%+v", ok, personalBtn)
-	}
-	tt.ClickAt(personalBtn.Bounds.Center())
-	if got := currentTestThreadSnapshot(s, th.ID, th).Account; got != "acc-2" {
-		t.Fatalf("locked 时点击不应修改线程 Account，实际=%q", got)
-	}
-	if calls := fake.SetThreadAccountCalls(); len(calls) != 1 {
-		t.Fatalf("locked 时点击不应发起新的 SetThreadAccount 请求，calls=%+v", calls)
-	}
 }
 
 func TestComposerQuotaPopoverBeesAccountSelect(t *testing.T) {

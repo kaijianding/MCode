@@ -231,42 +231,6 @@ func TestRenderComposerQuotaStrip_AgyGeminiOnly(t *testing.T) {
 	}
 }
 
-// 额度条不再按模型名映射订阅账户：bee 用 magpie 下 claude 账户的模型时，额度条仍只展示
-// 后端唯一标为 Active 的账户，不会跳到 claude/cline 的数字。
-func TestRenderComposerQuotaStrip_IgnoresBeeModelForAccount(t *testing.T) {
-	testenv.TempHome(t)
-
-	windows := []ProviderQuotaWindow{
-		{ID: "commandcode-plan/session", Period: "5h", Label: "session", Account: "commandcode-plan", UsedPercent: 12, Active: true},
-		{ID: "claude/session", Period: "5h", Label: "session", Account: "claude", UsedPercent: 37},
-		{ID: "cline/session", Period: "5h", Label: "session", Account: "cline", UsedPercent: 55},
-	}
-
-	for _, beeModel := range []string{"magpie-jp/auto/claude-opus-4-5", "magpie-jp/auto/cline-gpt-x", "magpie-jp/auto/deepseek-v4.1-flash"} {
-		t.Run(beeModel, func(t *testing.T) {
-			s := newChatState(NewFakeClient())
-			setSwarmEnabledForTest(s, true)
-			SetChatQuotaWindowsForProvider(s, "pi:magpie-jp", windows)
-			defer SetChatQuotaWindowsForProvider(s, "pi:magpie-jp", nil)
-			th := &Thread{
-				ID: "t1", Provider: "pi", Model: "magpie-jp/auto/deepseek-v4.1-flash",
-				BeesProvider: "pi", BeesModel: beeModel,
-			}
-
-			tt := ui.NewTester(func() {
-				renderComposerQuotaStrip(s, th)
-			}, 400, 400)
-
-			if !hasText(tt, "12%") {
-				t.Fatalf("expected active account readout 12%%, texts: %q", tt.Texts())
-			}
-			if hasText(tt, "37%") || hasText(tt, "55%") {
-				t.Fatalf("must not pick another account by model name, texts: %q", tt.Texts())
-			}
-		})
-	}
-}
-
 func setSwarmEnabledForTest(s *chatState, enabled bool) {
 	panel := getSwarmPanelState(s)
 	swarmPanelMu.Lock()

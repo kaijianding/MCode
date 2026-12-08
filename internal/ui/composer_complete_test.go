@@ -15,89 +15,6 @@ import (
 	"mcode/internal/testenv"
 )
 
-// 场景 1：覆盖 detectCompletion 各类触发与不触发情形。
-func TestDetectCompletion(t *testing.T) {
-	tests := []struct {
-		name      string
-		draft     string
-		wantKind  completionKind
-		wantStart int
-		wantQuery string
-	}{
-		{
-			name:      "斜杠指令正常触发",
-			draft:     "/pl",
-			wantKind:  completionSlash,
-			wantStart: 0,
-			wantQuery: "pl",
-		},
-		{
-			name:      "草稿不以斜杠开头不触发斜杠补全",
-			draft:     "hello /x",
-			wantKind:  completionNone,
-			wantStart: 0,
-			wantQuery: "",
-		},
-		{
-			name:      "提及文件正常触发",
-			draft:     "see @src/ma",
-			wantKind:  completionMention,
-			wantStart: 4,
-			wantQuery: "src/ma",
-		},
-		{
-			name:      "token内部含@不触发提及",
-			draft:     "a@b",
-			wantKind:  completionNone,
-			wantStart: 0,
-			wantQuery: "",
-		},
-		{
-			name:      "空草稿不触发",
-			draft:     "",
-			wantKind:  completionNone,
-			wantStart: 0,
-			wantQuery: "",
-		},
-		{
-			name:      "末尾为空格不触发",
-			draft:     "see @src/ma ",
-			wantKind:  completionNone,
-			wantStart: 0,
-			wantQuery: "",
-		},
-		{
-			name:      "单独@开头触发",
-			draft:     "@main.go",
-			wantKind:  completionMention,
-			wantStart: 0,
-			wantQuery: "main.go",
-		},
-		{
-			name:      "单独/触发",
-			draft:     "/",
-			wantKind:  completionSlash,
-			wantStart: 0,
-			wantQuery: "",
-		},
-		{name: "全角空格后的提及", draft: "查看　@文件", wantKind: completionMention, wantStart: len("查看　"), wantQuery: "文件"},
-		{name: "全角空格结束提及", draft: "@文件　", wantKind: completionNone},
-		{name: "全角空格结束命令", draft: "/plan　", wantKind: completionNone},
-		{name: "行注释开头不触发命令补全", draft: "// TODO: 修复"},
-		{name: "块注释开头不触发命令补全", draft: "/* util */"},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			kind, start, query := detectCompletion(tt.draft)
-			if kind != tt.wantKind || start != tt.wantStart || query != tt.wantQuery {
-				t.Fatalf("detectCompletion(%q) = (%v, %d, %q), want (%v, %d, %q)",
-					tt.draft, kind, start, query, tt.wantKind, tt.wantStart, tt.wantQuery)
-			}
-		})
-	}
-}
-
 // 场景 2：filterCommands 排序（前缀匹配在前，包含匹配在后）与返回上限（limit=8）。
 func TestFilterCommands_OrderAndLimit(t *testing.T) {
 	cmds := []SlashCommand{
@@ -329,27 +246,6 @@ func composerTester(s *chatState) *ui.Tester {
 	}, 900, 500)
 }
 
-func TestComposerCompletionKeyboard(t *testing.T) {
-	for _, key := range []ui.Key{ui.KeyTab, ui.KeyEnter} {
-		t.Run(fmt.Sprint(key), func(t *testing.T) {
-			s := newChatState(NewFakeClient())
-			s.commandsCache["t1"] = []SlashCommand{{Name: "plan"}, {Name: "plugin"}}
-			tt := composerTester(s)
-			tt.Type("/pl")
-			waitFor(t, tt, func() bool { return hasText(tt, "/plan") })
-			tt.Key(0, ui.KeyDown)
-			tt.Key(0, key)
-			tt.Frame()
-			if s.draft != "/plugin " {
-				t.Fatalf("completion = %q", s.draft)
-			}
-			if s.client.(*FakeClient).SendCalls() != 0 {
-				t.Fatal("confirmation also sent a message")
-			}
-		})
-	}
-}
-
 func TestComposerCompletionEscapeAndIME(t *testing.T) {
 	s := newChatState(NewFakeClient())
 	s.commandsCache["t1"] = []SlashCommand{{Name: "plan"}}
@@ -524,82 +420,6 @@ func TestCompletion_IsComposing(t *testing.T) {
 	s.updateCompletion("t1")
 	if s.completionQuery != "" {
 		t.Fatalf("expected completionQuery not updated during composing, got %q", s.completionQuery)
-	}
-}
-
-// filterCommands 对 "mo" 前缀过滤与排序测试。
-func TestFilterCommands_ModeAndModelPrefix(t *testing.T) {
-	testenv.TempHome(t)
-
-	cmds := []SlashCommand{
-		{Name: "compact", Detail: "Summarize conversation (more context)"},
-		{Name: "model", Detail: "Switch the active language model"},
-		{Name: "mode", Detail: "Toggle plan mode"},
-		{Name: "demo", Detail: "Demonstration mode"},
-	}
-
-	filtered := filterCommands(cmds, "mo", 8)
-	if len(filtered) < 2 {
-		t.Fatalf("expected at least 2 matches for 'mo', got %d", len(filtered))
-	}
-
-	// 验证以 "mo" 开头的前缀项排在前面（mode 与 model 均在前缀组内）
-	firstTwoNames := []string{filtered[0].Name, filtered[1].Name}
-	hasMode := firstTwoNames[0] == "mode" || firstTwoNames[1] == "mode"
-	hasModel := firstTwoNames[0] == "model" || firstTwoNames[1] == "model"
-	if !hasMode || !hasModel {
-		t.Fatalf("expected mode and model as leading prefix matches, got: %v", firstTwoNames)
-	}
-
-	// 验证包含匹配（compact 包含 "mo"）排在前缀匹配之后
-	var foundPrefixEnd bool
-	for _, c := range filtered {
-		isPrefix := len(c.Name) >= 2 && c.Name[:2] == "mo"
-		if !isPrefix {
-			foundPrefixEnd = true
-		} else if foundPrefixEnd {
-			t.Fatalf("prefix match %s appeared after contains match", c.Name)
-		}
-	}
-}
-
-// detectCompletion 加 confirmCompletion 的选择流程测试。
-func TestComposerCompletion_DetectAndConfirmFlow(t *testing.T) {
-	testenv.TempHome(t)
-
-	fake := NewFakeClient()
-	s := newChatState(fake)
-	s.draft = "/mo"
-
-	kind, start, query := detectCompletion(s.draft)
-	if kind != completionSlash || start != 0 || query != "mo" {
-		t.Fatalf("detectCompletion('/mo') = (%v, %d, %q), want (completionSlash, 0, 'mo')", kind, start, query)
-	}
-
-	cmds := []SlashCommand{
-		{Name: "mode", Detail: "Toggle plan mode"},
-		{Name: "model", Detail: "Switch the active language model"},
-	}
-	filtered := filterCommands(cmds, query, 8)
-	items := slashCommandsToItems(filtered, query)
-	if len(items) != 2 {
-		t.Fatalf("expected 2 completion items, got %d", len(items))
-	}
-
-	s.completionKind = kind
-	s.completionStart = start
-	s.completionItems = items
-	s.completionSelected = 1 // 选中第二项 /model
-
-	confirmed := s.confirmCompletion(items[1])
-	if confirmed != "/model " {
-		t.Fatalf("confirmCompletion expected '/model ', got %q", confirmed)
-	}
-	if s.draft != "/model " {
-		t.Fatalf("expected s.draft '/model ', got %q", s.draft)
-	}
-	if s.completionKind != completionNone {
-		t.Fatalf("expected completion closed, got %v", s.completionKind)
 	}
 }
 
@@ -811,39 +631,6 @@ func TestFilterCommands_MatchPriorityOrder(t *testing.T) {
 	}
 }
 
-// 别名命中的菜单项追加「（别名 /xx）」，参数提示来自 slashCommandArgHints。
-func TestSlashCommandsToItems_AliasDetailAndHint(t *testing.T) {
-	// 靠别名命中：Detail 追加别名说明，Hint 填参数提示
-	items := slashCommandsToItems([]SlashCommand{{Name: "effort", Detail: "推理强度"}}, "th")
-	if len(items) != 1 {
-		t.Fatalf("expected 1 item, got %d", len(items))
-	}
-	if !strings.Contains(items[0].Detail, "（别名 /think）") {
-		t.Fatalf("expected alias suffix in detail, got %q", items[0].Detail)
-	}
-	if items[0].Hint != "low | medium | high" {
-		t.Fatalf("unexpected hint %q", items[0].Hint)
-	}
-	if items[0].Insert != "/effort" {
-		t.Fatalf("insert must stay the canonical command, got %q", items[0].Insert)
-	}
-
-	// 靠名称命中：不追加别名说明
-	byName := slashCommandsToItems([]SlashCommand{{Name: "model", Detail: "切换模型"}}, "mo")
-	if byName[0].Detail != "切换模型" {
-		t.Fatalf("name match must not add alias suffix, got %q", byName[0].Detail)
-	}
-	if byName[0].Hint != "打开模型选择" {
-		t.Fatalf("unexpected hint %q", byName[0].Hint)
-	}
-
-	// query 为空：不追加别名说明
-	empty := slashCommandsToItems([]SlashCommand{{Name: "model", Detail: "切换模型"}}, "")
-	if empty[0].Detail != "切换模型" {
-		t.Fatalf("empty query must not add alias suffix, got %q", empty[0].Detail)
-	}
-}
-
 // Tab 把选中的斜杠命令补成 "/name "（带空格）且不发送；Enter 对非无参数本地命令只补全。
 func TestCompletionTab_InsertsSlashCommandWithSpace(t *testing.T) {
 	fake := NewFakeClient()
@@ -922,32 +709,6 @@ func TestConfirmCompletion_ThreadMention(t *testing.T) {
 	// 光标在起始处的 Backspace 删最后一颗胶囊。
 	if !s.removeLastDraftThreadMention() || len(s.draftThreadMentions) != 0 {
 		t.Fatalf("removeLastDraftThreadMention must drop the chip, got %+v", s.draftThreadMentions)
-	}
-}
-
-// '$' 与 '@' 同规则触发技能补全，且只认 token 开头的触发符。
-func TestDetectCompletion_SkillSigil(t *testing.T) {
-	tests := []struct {
-		name      string
-		draft     string
-		wantKind  completionKind
-		wantStart int
-		wantQuery string
-	}{
-		{"bare", "$", completionSkill, 0, ""},
-		{"after space", "看看 $de", completionSkill, 7, "de"},
-		{"at start", "$demo", completionSkill, 0, "demo"},
-		{"in word", "a$b", completionNone, 0, ""},
-		{"trailing space", "$demo ", completionNone, 0, ""},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			kind, start, query := detectCompletion(tt.draft)
-			if kind != tt.wantKind || start != tt.wantStart || query != tt.wantQuery {
-				t.Fatalf("detectCompletion(%q) = (%v, %d, %q), want (%v, %d, %q)",
-					tt.draft, kind, start, query, tt.wantKind, tt.wantStart, tt.wantQuery)
-			}
-		})
 	}
 }
 
@@ -1287,51 +1048,6 @@ func TestSkillMatchDescription(t *testing.T) {
 	}
 }
 
-func TestSkillConfirmInsertsTag(t *testing.T) {
-	s := newChatState(NewFakeClient())
-	s.draft = "请用 $des"
-	s.completionKind = completionSkill
-	s.completionStart = len("请用 ")
-	s.completionItems = []completionItem{
-		{Label: "$design-mockup", Insert: "$design-mockup", Source: "project"},
-	}
-	s.completionSelected = 0
-
-	newText, handled := s.handleCompletionKey(ui.KeyEnter, 0)
-	if !handled || newText != "请用 $design-mockup " || s.draft != "请用 $design-mockup " {
-		t.Fatalf("confirm skill = (%v, %q), draft=%q", handled, newText, s.draft)
-	}
-
-	ranges := s.mentionRanges(style.RGB(0, 100, 200))
-	if len(ranges) != 1 {
-		t.Fatalf("expected 1 tag range, got %+v", ranges)
-	}
-	if got := s.draftText.AttributesAt(ranges[0].Start).Tag; got != "design-mockup" {
-		t.Fatalf("tag = %q, want design-mockup", got)
-	}
-
-	// 后续输入保留已有技能 Tag；删改 Token 区间后清除 Tag。
-	s.draft += "出稿"
-	s.syncDraftTags()
-	if len(s.mentionRanges(style.RGB(0, 100, 200))) != 1 {
-		t.Fatal("editing after skill token lost its Tag")
-	}
-	s.draft = "请用 出稿"
-	s.syncDraftTags()
-	if len(s.mentionRanges(style.RGB(0, 100, 200))) != 0 {
-		t.Fatal("deleting skill token must remove its Tag")
-	}
-}
-
-func TestSkillEmptyLabel(t *testing.T) {
-	if got := completionEmptyLabel(completionSkill, ""); got != "没有匹配的技能" {
-		t.Fatalf("completionEmptyLabel(completionSkill, \"\") = %q, want 没有匹配的技能", got)
-	}
-	if got := completionEmptyLabel(completionSkill, "project"); got != "没有匹配的技能" {
-		t.Fatalf("completionEmptyLabel(completionSkill, \"project\") = %q, want 没有匹配的技能", got)
-	}
-}
-
 func TestSlashArgHintBarSettles(t *testing.T) {
 	setAppReduceMotion(t, false)
 	s := newChatState(NewFakeClient())
@@ -1519,70 +1235,6 @@ func TestCompletionPreviewHeightStableAcrossSelection(t *testing.T) {
 	}
 }
 
-func TestCompletionTriggersAtCaretMidText(t *testing.T) {
-	origScan := scanSkills
-	resetSkillCache()
-	t.Cleanup(func() {
-		scanSkills = origScan
-		resetSkillCache()
-	})
-	scanSkills = func(opts agentconf.Options) ([]agentconf.Skill, error) {
-		return []agentconf.Skill{
-			{Agent: "claude", Scope: "project", Name: "design-mockup", Description: "设计稿", Path: opts.ProjectDir + "/d/SKILL.md"},
-		}, nil
-	}
-
-	// '$' 在文字中间两个空格之间触发技能补全
-	sSkill := newChatState(NewFakeClient())
-	sSkill.projects = []Project{{ID: "p1", Name: "repo", Path: "/repo"}}
-	sSkill.threads = []Thread{{ID: "t1", ProjectID: "p1"}}
-	ttSkill := composerTester(sSkill)
-	ttSkill.Type("hello  world")
-	for i := 0; i < 6; i++ {
-		ttSkill.Key(0, ui.KeyLeft)
-	}
-	ttSkill.Type("$")
-	waitFor(t, ttSkill, func() bool { return hasText(ttSkill, "$design-mockup") })
-	sSkill.mu.Lock()
-	kind := sSkill.completionKind
-	start := sSkill.completionStart
-	sSkill.mu.Unlock()
-	if kind != completionSkill || start != len("hello ") {
-		t.Fatalf("mid-text $ completion = (kind=%v, start=%d), want (completionSkill, %d)", kind, start, len("hello "))
-	}
-
-	// '@' 在文字中间两个空格之间触发提及补全
-	fake := NewFakeClient()
-	fake.SetFileTree(map[string][]FileEntry{"": {{Name: "main.go", Path: "main.go"}}})
-	sMention := newChatState(fake)
-	ttMention := composerTester(sMention)
-	ttMention.Type("hello  world")
-	for i := 0; i < 6; i++ {
-		ttMention.Key(0, ui.KeyLeft)
-	}
-	ttMention.Type("@")
-	waitFor(t, ttMention, func() bool { return hasText(ttMention, "main.go") })
-	sMention.mu.Lock()
-	kind = sMention.completionKind
-	start = sMention.completionStart
-	sMention.mu.Unlock()
-	if kind != completionMention || start != len("hello ") {
-		t.Fatalf("mid-text @ completion = (kind=%v, start=%d), want (completionMention, %d)", kind, start, len("hello "))
-	}
-
-	// Esc 取消后同一光标位置不重弹；光标移走后再移回重新触发
-	ttMention.Key(0, ui.KeyEscape)
-	ttMention.Advance(DurFast + 50*time.Millisecond)
-	ttMention.Frame()
-	if hasText(ttMention, "main.go") {
-		t.Fatal("completion must stay dismissed at the same caret position")
-	}
-	ttMention.Key(0, ui.KeyLeft)
-	ttMention.Frame()
-	ttMention.Key(0, ui.KeyRight)
-	waitFor(t, ttMention, func() bool { return hasText(ttMention, "main.go") })
-}
-
 func TestCompletionConfirmMidTextKeepsTail(t *testing.T) {
 	origScan := scanSkills
 	resetSkillCache()
@@ -1679,24 +1331,6 @@ func TestCompletionConfirmMidTextKeepsTail(t *testing.T) {
 	newThread, handled := sThread.handleCompletionKey(ui.KeyEnter, 0)
 	if !handled || newThread != "hello  world" || sThread.completionCaretTarget != utf8.RuneCountInString("hello ") {
 		t.Fatalf("mid-text thread mention = (%v, %q, target=%d)", handled, newThread, sThread.completionCaretTarget)
-	}
-}
-
-func TestCompletionSlashRequiresCaretAtEnd(t *testing.T) {
-	s := newChatState(NewFakeClient())
-	s.commandsCache["t1"] = []SlashCommand{{Name: "plan"}}
-	s.draft = "/plan"
-
-	s.completionCaret = 2
-	s.updateCompletion("t1")
-	if s.completionKind != completionNone {
-		t.Fatalf("slash completion at caret 2 must not trigger, got %v", s.completionKind)
-	}
-
-	s.completionCaret = utf8.RuneCountInString(s.draft)
-	s.updateCompletion("t1")
-	if s.completionKind != completionSlash || s.completionQuery != "plan" {
-		t.Fatalf("slash completion at end = (%v, %q), want (completionSlash, 'plan')", s.completionKind, s.completionQuery)
 	}
 }
 

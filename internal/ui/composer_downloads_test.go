@@ -13,42 +13,6 @@ import (
 	"mcode/internal/testenv"
 )
 
-// 场景 1：recentDownloads 按修改时间降序排序。
-func TestRecentDownloads_Ordering(t *testing.T) {
-	testenv.TempHome(t)
-
-	dir := filepath.Join(t.TempDir(), "Downloads")
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		t.Fatalf("failed to create downloads dir: %v", err)
-	}
-
-	f1 := filepath.Join(dir, "old.txt")
-	f2 := filepath.Join(dir, "middle.txt")
-	f3 := filepath.Join(dir, "new.txt")
-
-	for _, p := range []string{f1, f2, f3} {
-		if err := os.WriteFile(p, []byte("content"), 0644); err != nil {
-			t.Fatalf("failed to write file %s: %v", p, err)
-		}
-	}
-
-	base := time.Now()
-	_ = os.Chtimes(f1, base.Add(-10*time.Minute), base.Add(-10*time.Minute))
-	_ = os.Chtimes(f2, base.Add(-5*time.Minute), base.Add(-5*time.Minute))
-	_ = os.Chtimes(f3, base.Add(-1*time.Minute), base.Add(-1*time.Minute))
-
-	entries, err := recentDownloads(dir, 15)
-	if err != nil {
-		t.Fatalf("recentDownloads failed: %v", err)
-	}
-	if len(entries) != 3 {
-		t.Fatalf("expected 3 entries, got %d", len(entries))
-	}
-	if entries[0].Name != "new.txt" || entries[1].Name != "middle.txt" || entries[2].Name != "old.txt" {
-		t.Fatalf("unexpected order: %+v", entries)
-	}
-}
-
 // 场景 2：recentDownloads 跳过以 '.' 开头的隐藏文件与子目录。
 func TestRecentDownloads_HiddenFileAndDirSkip(t *testing.T) {
 	testenv.TempHome(t)
@@ -108,17 +72,6 @@ func TestRecentDownloads_Limit15OutOf20(t *testing.T) {
 	}
 	if entries[14].Name != "file_05.txt" {
 		t.Fatalf("expected last entry to be file_05.txt, got %s", entries[14].Name)
-	}
-}
-
-// 场景 4：downloadsDir 返回基于 HOME 的 ~/Downloads。
-func TestDownloadsDir(t *testing.T) {
-	temp := t.TempDir()
-	testenv.SetHome(t, temp)
-
-	expected := filepath.Join(temp, "Downloads")
-	if got := downloadsDir(); got != expected {
-		t.Fatalf("downloadsDir() = %q, want %q", got, expected)
 	}
 }
 

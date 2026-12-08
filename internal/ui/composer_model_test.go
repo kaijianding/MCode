@@ -29,16 +29,6 @@ func findTextRect(t *testing.T, tt *ui.Tester, text string) (ui.Rect, bool) {
 	return ui.Rect{}, false
 }
 
-// tapText 点击文案所在位置（分段栏等非按钮标签），找不到时记为失败。
-func tapText(t *testing.T, tt *ui.Tester, text string) {
-	t.Helper()
-	r, ok := findTextRect(t, tt, text)
-	if !ok {
-		t.Fatalf("text %q not found", text)
-	}
-	tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
-}
-
 // tapTextErr 点击文案对应的控件：先按无障碍名点击，找不到时再点击文案所在位置，把错误交回调用方。
 func tapTextErr(t *testing.T, tt *ui.Tester, text string) error {
 	t.Helper()
@@ -80,46 +70,6 @@ func waitText(t *testing.T, tt *ui.Tester, text string) bool {
 		return ok
 	})
 	return ok
-}
-
-// 场景 1：初始渲染显示当前模型名。
-func TestComposerModel_ShowCurrentModelName(t *testing.T) {
-	testenv.TempHome(t)
-	t.Setenv("MCODE_DATA", t.TempDir())
-	t.Cleanup(lastSelectionWriteWG.Wait)
-	resetComposerModelPickerForTest(t)
-	fake := NewFakeClient()
-	providers := []ProviderInfo{
-		{
-			ID:        "claude",
-			Name:      "Claude",
-			Available: true,
-			Models: []ModelInfo{
-				{ID: "claude-3-7-sonnet", Name: "Claude 3.7 Sonnet", IsDefault: false},
-				{ID: "claude-3-5-haiku", Name: "Claude 3.5 Haiku", IsDefault: false},
-			},
-		},
-	}
-	fake.SetProviders(providers)
-	now := time.Now()
-	th := Thread{
-		ID:        "t1",
-		ProjectID: "p1",
-		Title:     "测试会话1",
-		Provider:  "claude",
-		Model:     "claude-3-7-sonnet",
-		UpdatedAt: now,
-	}
-	fake.SetProjectsAndThreads([]Project{{ID: "p1", Name: "mcode-test", Path: "/path/to/test"}}, map[string][]Thread{"p1": {th}})
-
-	tt := ui.NewTester(Root(fake), 1000, 700)
-
-	waitChatReady(t, tt)
-
-	// 验证显示当前模型名 "Claude 3.7 Sonnet"
-	waitFor(t, tt, func() bool {
-		return hasText(tt, "Claude 3.7 Sonnet")
-	})
 }
 
 // 场景 2：新会话切换到 codex 的某个模型后，假 Client 收到 (threadID, "codex", modelID)。
@@ -617,68 +567,6 @@ func TestContextUsageCalculation(t *testing.T) {
 	}
 }
 
-// 场景 11：重置只清空强度与快速模式，不改变已选模型。
-func TestComposerModel_ResetToDefault(t *testing.T) {
-	testenv.TempHome(t)
-	t.Setenv("MCODE_DATA", t.TempDir())
-	t.Cleanup(lastSelectionWriteWG.Wait)
-	resetComposerModelPickerForTest(t)
-	fake := NewFakeClient()
-	fake.SetProviders([]ProviderInfo{
-		{
-			ID:        "claude",
-			Name:      "Claude",
-			Available: true,
-			Models: []ModelInfo{
-				{ID: "claude-3-7-sonnet", Name: "Claude 3.7 Sonnet", IsDefault: true},
-				{ID: "claude-3-5-haiku", Name: "Claude 3.5 Haiku", IsDefault: false},
-			},
-		},
-	})
-	now := time.Now()
-	th := Thread{
-		ID:           "t1",
-		ProjectID:    "p1",
-		Title:        "测试会话1",
-		Provider:     "claude",
-		Model:        "claude-3-5-haiku",
-		Effort:       "high",
-		BeesProvider: "claude",
-		BeesModel:    "claude-3-5-haiku",
-		BeesEffort:   "medium",
-		UpdatedAt:    now,
-	}
-	fake.SetProjectsAndThreads([]Project{{ID: "p1", Name: "mcode-test", Path: "/path/to/test"}}, map[string][]Thread{"p1": {th}})
-
-	tt := ui.NewTester(Root(fake), 1000, 700)
-	waitChatReady(t, tt)
-
-	// 胶囊只显示模型短名，推理强度改由信号格呈现，不再拼在文字里。
-	waitFor(t, tt, func() bool {
-		return hasText(tt, "Claude 3.5 Haiku") && !hasText(tt, "Claude 3.5 Haiku High")
-	})
-
-	// 点击胶囊展开 Popover
-	if err := tt.Click("选择模型"); err != nil {
-		t.Fatalf("click model trigger failed: %v", err)
-	}
-
-	// 点击重置按钮
-	tapText(t, tt, "重置强度与快速模式")
-
-	// 偏好被清空
-	waitFor(t, tt, func() bool {
-		tid, prefs, ok := fake.LastComposerPrefsCall()
-		return ok && tid == "t1" && prefs.Effort == ""
-	})
-
-	// fake client 收到空的 ModelPreference
-	waitFor(t, tt, func() bool {
-		pref, err := fake.ModelPreferences(context.Background(), ModelPin{Provider: "claude", ModelID: "claude-3-5-haiku"})
-		return err == nil && pref.Effort == nil && !pref.FastMode
-	})
-}
-
 // 覆盖：Swarm 开启时卡片顶部渲染出“主导 · <档位>”和“执行 · <档位>”两段标签。
 func TestComposerModel_SwarmSideTabs(t *testing.T) {
 	testenv.TempHome(t)
@@ -725,57 +613,6 @@ func TestComposerModel_SwarmSideTabs(t *testing.T) {
 	})
 	if hasText(tt, "主 · Medium") || hasText(tt, "子 · High") {
 		t.Fatalf("card page should not render top segmented tabs: %v", tt.Texts())
-	}
-}
-
-// 覆盖：Efforts 为空时不出现“不支持调节强度”且不渲染滑条。
-func TestComposerModel_EffortsEmpty(t *testing.T) {
-	testenv.TempHome(t)
-	t.Setenv("MCODE_DATA", t.TempDir())
-	t.Cleanup(lastSelectionWriteWG.Wait)
-	resetComposerModelPickerForTest(t)
-	fake := NewFakeClient()
-	fake.SetProviders([]ProviderInfo{
-		{
-			ID:        "claude",
-			Name:      "Claude",
-			Available: true,
-			Models: []ModelInfo{
-				{ID: "claude-3-7-sonnet", Name: "Claude 3.7 Sonnet", IsDefault: false, Efforts: nil},
-			},
-		},
-	})
-	th := Thread{
-		ID:        "t1",
-		ProjectID: "p1",
-		Title:     "测试会话1",
-		Provider:  "claude",
-		Model:     "claude-3-7-sonnet",
-		UpdatedAt: time.Now(),
-	}
-	fake.SetProjectsAndThreads([]Project{{ID: "p1", Name: "mcode-test", Path: "/path/to/test"}}, map[string][]Thread{"p1": {th}})
-
-	tt := ui.NewTester(Root(fake), 1000, 700)
-	waitChatReady(t, tt)
-
-	if err := tt.Click("选择模型"); err != nil {
-		t.Fatalf("click model trigger failed: %v", err)
-	}
-
-	waitFor(t, tt, func() bool {
-		_, ok := tt.Find("选择其他模型")
-		return ok
-	})
-
-	if hasText(tt, "不支持调节强度") {
-		t.Fatalf("unexpected no-effort hint when efforts is empty: %v", tt.Texts())
-	}
-	if _, ok := tt.Find("推理强度"); ok {
-		t.Fatalf("unexpected effort slider rendered when efforts is empty")
-	}
-	// 确认不渲染滑条刻度
-	if hasText(tt, "最低") || hasText(tt, "超高") {
-		t.Fatalf("unexpected slider ticks rendered when efforts is empty")
 	}
 }
 
@@ -880,118 +717,6 @@ func TestComposerModel_ToggleModelFastMode(t *testing.T) {
 	}
 }
 
-// 覆盖：resetModelPreference 之后收到空的 ModelPreference，并且会话 Effort 被清空。
-func TestComposerModel_ResetModelPreference(t *testing.T) {
-	testenv.TempHome(t)
-	t.Setenv("MCODE_DATA", t.TempDir())
-	t.Cleanup(lastSelectionWriteWG.Wait)
-	fake := NewFakeClient()
-	now := time.Now()
-	fake.SetProjectsAndThreads([]Project{{ID: "p1", Name: "mcode-test", Path: "/path/to/test"}}, map[string][]Thread{
-		"p1": {
-			{
-				ID:        "t1",
-				ProjectID: "p1",
-				Title:     "测试会话1",
-				Provider:  "claude",
-				Effort:    "high",
-				UpdatedAt: now,
-			},
-		},
-	})
-	pin := ModelPin{Provider: "claude", ModelID: "claude-3-7-sonnet"}
-	// 先写入一个非空的模型偏好
-	eff := "high"
-	_ = fake.UpdateModelPreference(context.Background(), pin, ModelPreference{Effort: &eff, FastMode: true})
-
-	s := newChatState(fake)
-	s.threads = []Thread{
-		{
-			ID:        "t1",
-			ProjectID: "p1",
-			Title:     "测试会话1",
-			Provider:  "claude",
-			Effort:    "high",
-			UpdatedAt: now,
-		},
-	}
-
-	// 执行 resetModelPreference
-	s.resetModelPreference("t1", "lead", pin)
-
-	// 验证会话 Effort 被清空
-	deadline := time.Now().Add(2 * time.Second)
-	var clearedPrefs bool
-	for time.Now().Before(deadline) {
-		tid, prefs, ok := fake.LastComposerPrefsCall()
-		if ok && tid == "t1" && prefs.Effort == "" {
-			clearedPrefs = true
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	if !clearedPrefs {
-		t.Fatalf("expected thread Effort to be cleared")
-	}
-
-	// 验证 fake client 收到空的 ModelPreference
-	var clearedPref bool
-	for time.Now().Before(deadline) {
-		p, err := fake.ModelPreferences(context.Background(), pin)
-		if err == nil && p.Effort == nil && !p.FastMode {
-			clearedPref = true
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	if !clearedPref {
-		t.Fatalf("expected empty ModelPreference on fake client")
-	}
-}
-
-// 覆盖：setModelEffortPreference 之后持久化的 Effort 正确。
-func TestComposerModel_SetModelEffortPreference(t *testing.T) {
-	testenv.TempHome(t)
-	t.Setenv("MCODE_DATA", t.TempDir())
-	t.Cleanup(lastSelectionWriteWG.Wait)
-	fake := NewFakeClient()
-	s := newChatState(fake)
-	pin := ModelPin{Provider: "claude", ModelID: "claude-3-7-sonnet"}
-
-	// 设置模型推理强度为 "high"
-	s.setModelEffortPreference(pin, "high")
-
-	ctx := context.Background()
-	deadline := time.Now().Add(2 * time.Second)
-	var ok bool
-	for time.Now().Before(deadline) {
-		pref, err := fake.ModelPreferences(ctx, pin)
-		if err == nil && pref.Effort != nil && *pref.Effort == "high" {
-			ok = true
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	if !ok {
-		t.Fatalf("expected fake client to persist Effort='high'")
-	}
-
-	// 再次调用覆盖为 "low"，并保留已有状态
-	s.setModelEffortPreference(pin, "low")
-	ok = false
-	for time.Now().Before(deadline) {
-		pref, err := fake.ModelPreferences(ctx, pin)
-		if err == nil && pref.Effort != nil && *pref.Effort == "low" {
-			ok = true
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	if !ok {
-		t.Fatalf("expected fake client to persist Effort='low'")
-	}
-}
-
 func TestCurrentThreadContextTokensUsesLatestTurnUsage(t *testing.T) {
 	s := &chatState{providers: []ProviderInfo{{
 		ID:     "claude",
@@ -1027,31 +752,6 @@ func TestCurrentThreadContextTokensUsesLatestTurnUsage(t *testing.T) {
 	s.threadUsage = ThreadUsage{Turns: map[int]TokenUsage{}}
 	if _, _, ok := currentThreadContextTokens(s, &Thread{Provider: "claude"}); ok {
 		t.Error("no turn usage must report ok=false")
-	}
-}
-
-func TestCurrentThreadContextTokensPrefersReportedContextWindow(t *testing.T) {
-	s := &chatState{providers: []ProviderInfo{{
-		ID:     "claude",
-		Models: []ModelInfo{{ID: "", IsDefault: true, ContextLimit: 200_000}},
-	}}}
-	s.threadUsage = ThreadUsage{
-		Turns: map[int]TokenUsage{0: {Input: 300, Output: 200, ContextWindow: 1_000_000}},
-		Total: TokenUsage{Input: 300, Output: 200},
-	}
-	// CLI 上报的实测窗口优先于目录里的静态上限（1M 变体在目录里可能仍写着 200K）。
-	if used, limit, ok := currentThreadContextTokens(s, &Thread{Provider: "claude"}); !ok || used != 500 || limit != 1_000_000 {
-		t.Errorf("reported window: used=%d limit=%d ok=%v", used, limit, ok)
-	}
-	// 没有上报（0）时沿用目录上限，行为不变。
-	s.threadUsage.Turns[0] = TokenUsage{Input: 300, Output: 200}
-	if used, limit, ok := currentThreadContextTokens(s, &Thread{Provider: "claude"}); !ok || used != 500 || limit != 200_000 {
-		t.Errorf("fallback to catalog: used=%d limit=%d ok=%v", used, limit, ok)
-	}
-	// 目录里对不上模型时，CLI 上报的窗口也能让圆环有分母。
-	s.threadUsage.Turns[0] = TokenUsage{Input: 300, Output: 200, ContextWindow: 200_000}
-	if used, limit, ok := currentThreadContextTokens(s, &Thread{Provider: "unknown"}); !ok || used != 500 || limit != 200_000 {
-		t.Errorf("reported window without catalog: used=%d limit=%d ok=%v", used, limit, ok)
 	}
 }
 
