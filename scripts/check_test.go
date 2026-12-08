@@ -1031,6 +1031,7 @@ func TestCheckScriptPrintsTimings(t *testing.T) {
 		}
 
 		serialNames := []string{
+			"排队等待",
 			"收集待检查包",
 			"gofmt 检查",
 			"go build",
