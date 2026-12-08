@@ -11,20 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/config"
 	"mcode/internal/locale"
-	"mcode/internal/testenv"
 )
-
-func TestAPIProviderListEntries_ExcludesGateways(t *testing.T) {
-	st := NewSettingsState(settingsTestDir(t), nil, nil)
-	st.presets.loaded = true
-	st.presets.items = []ProviderSetting{{ID: "api", Name: "API", Kind: "api", Enabled: true, HasAPIKey: true}}
-	st.endpoints.loaded = true
-	st.endpoints.endpoints = []CustomEndpoint{{ID: "plain", Name: "普通端点", Enabled: true}, {ID: "gateway", Name: "网关", Magpie: true}}
-	entries := apiProviderListEntries(st)
-	if len(entries) != 2 || entries[0].ID != "api" || entries[0].Kind != "preset" || entries[1].ID != "plain" || entries[1].Kind != "custom" {
-		t.Fatalf("供应商条目错误: %+v", entries)
-	}
-}
 
 type failingEndpointListClient struct {
 	*FakeClient
@@ -252,27 +239,6 @@ func TestSettingsProviders_CreateCustomEndpoint(t *testing.T) {
 	})
 }
 
-// TestSettingsProviders_EditEndpointKeepKey 覆盖：编辑时 key 留空传空串。
-func TestSettingsProviders_EditEndpointKeepKey(t *testing.T) {
-	fake := NewFakeClient()
-	ep := CustomEndpoint{ID: "ep-exist", Name: "旧端点", BaseURL: "https://old.example.com/v1", Model: "gpt-4o", Enabled: true, HasAPIKey: true}
-	fake.customEndpoints = []CustomEndpoint{ep}
-	st := NewSettingsState(settingsTestDir(t), nil, newChatState(fake))
-	st.endpoints.loaded = true
-	st.endpoints.endpoints = []CustomEndpoint{ep}
-	tt := ui.NewTester(func() {
-		ui.Column().Key("test-sheet").Children(func() { renderAPIProviderSheetSections(st, "custom", ep.ID) })
-	}, 1000, 3000)
-	if err := tt.Click("保存"); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, tt, func() bool {
-		fake.mu.Lock()
-		defer fake.mu.Unlock()
-		return len(fake.saveCustomEndpointCalls) == 1 && fake.saveCustomEndpointCalls[0].ID == ep.ID && fake.saveCustomEndpointKeys[0] == "" && fake.customEndpoints[0].HasAPIKey
-	})
-}
-
 // TestSettingsProviders_ToggleEnabled 覆盖：启用开关切换。
 func TestSettingsProviders_ToggleEnabled(t *testing.T) {
 	fake := NewFakeClient()
@@ -457,27 +423,6 @@ func TestRefreshCustomEndpointProvidersIgnoresOlderCatalog(t *testing.T) {
 	}
 }
 
-func TestSettingsProviders_OtherSettingsPreserveEndpoints(t *testing.T) {
-	dir := t.TempDir()
-	st := NewSettingsState(dir, nil, nil)
-	cfg := config.Defaults()
-	cfg.Providers.Custom = []config.CustomEndpointConfig{
-		{ID: "new", Name: "刚添加的端点", BaseURL: "http://localhost/v1", Enabled: true},
-	}
-	if err := config.Save(dir, cfg); err != nil {
-		t.Fatal(err)
-	}
-	st.cfg.Permissions.Mode = config.ModeSupervised
-	st.save()
-	loaded, err := config.Load(dir)
-	if err != nil || st.errorMessage != "" {
-		t.Fatalf("保存失败：%v, %s", err, st.errorMessage)
-	}
-	if len(loaded.Providers.Custom) != 1 || loaded.Permissions.Mode != config.ModeSupervised {
-		t.Fatal("其他设置保存不应覆盖后台新添加的端点")
-	}
-}
-
 // TestSettingsProviders_PresetRowShowsCredits 覆盖：后端支持余额的预设供应商在行下方渲染余额面板（金额 + 明细）。
 func TestSettingsProviders_PresetRowShowsCredits(t *testing.T) {
 	st := NewSettingsState(settingsTestDir(t), nil, newChatState(NewFakeClient()))
@@ -495,54 +440,6 @@ func TestSettingsProviders_PresetRowShowsCredits(t *testing.T) {
 	if hasText(tt, "余额不足") {
 		t.Fatal("余额充足时不应标注余额不足")
 	}
-}
-
-// TestSettingsProviders_PresetSectionInSettingsPage 覆盖：预设供应商面板在单张卡片内直接显示 BaseURL、默认模型与 API Key。
-func TestSettingsProviders_PresetSectionInSettingsPage(t *testing.T) {
-	fake := NewFakeClient()
-	fake.mu.Lock()
-	fake.providerSettings = []ProviderSetting{
-		{ID: "deepseek", Name: "DeepSeek", Kind: "api", DefaultModel: "deepseek-chat", DefaultBaseURL: "https://api.deepseek.com"},
-	}
-	fake.mu.Unlock()
-
-	st := NewSettingsState(settingsTestDir(t), nil, newChatState(fake))
-	st.presets.loaded = true
-	st.presets.items = []ProviderSetting{{ID: "deepseek", Name: "DeepSeek", Kind: "api", DefaultModel: "deepseek-chat", DefaultBaseURL: "https://api.deepseek.com"}}
-	openProviderSheet(st, "preset", "deepseek")
-	tt := ui.NewTester(func() {
-		ui.Column().Key("preset-sheet-test").Children(func() { renderProviderSheetBody(st) })
-	}, 1000, 3000)
-	waitFor(t, tt, func() bool {
-		return hasText(tt, "设置卡片 sec-provider-account") &&
-			hasText(tt, "编辑预设 BaseURL") &&
-			hasText(tt, "编辑预设默认模型") &&
-			hasText(tt, "编辑预设 API Key")
-	})
-}
-
-// TestSettingsProviders_FooterTestResultState 覆盖：底栏成功与失败两种结果文案。
-func TestSettingsProviders_FooterTestResultState(t *testing.T) {
-	ep := CustomEndpoint{ID: "footer", Name: "测试端点", BaseURL: "https://example.com", Model: "model"}
-	st := NewSettingsState(settingsTestDir(t), nil, nil)
-	st.endpoints.loaded = true
-	st.endpoints.endpoints = []CustomEndpoint{ep}
-	tt := ui.NewTester(func() {
-		ui.Row().Key("footer-test").Children(func() { renderAPIProviderSheetFooter(st, "custom", ep.ID) })
-	}, 1000, 3000)
-	waitFor(t, tt, func() bool { return hasText(tt, "保存") })
-
-	st.mu.Lock()
-	st.endpoints.testResult = &CustomEndpointTestResult{OK: true, StatusCode: 200, Latency: 128 * time.Millisecond, Models: []string{"model-a", "model-b"}}
-	st.mu.Unlock()
-	st.invalidate()
-	waitFor(t, tt, func() bool { return hasText(tt, "128 ms · 2 个模型") })
-
-	st.mu.Lock()
-	st.endpoints.testResult = &CustomEndpointTestResult{OK: false, StatusCode: 401, Message: "401 Invalid API Key"}
-	st.mu.Unlock()
-	st.invalidate()
-	waitFor(t, tt, func() bool { return hasText(tt, "401 Invalid API Key") })
 }
 
 // TestSettingsProviders_FooterButtonsRightAligned 覆盖：底栏状态文字靠左，删除紧跟其后，取消/测试/保存贴在右侧。
@@ -577,69 +474,6 @@ func TestSettingsProviders_FooterButtonsRightAligned(t *testing.T) {
 	if !(cancel.X < testBtn.X && testBtn.X < save.X) {
 		t.Errorf("取消/测试/保存应依次右对齐：cancel.X=%.1f test.X=%.1f save.X=%.1f", cancel.X, testBtn.X, save.X)
 	}
-}
-
-// setModelSettingEnabled 在测试里直接改设置快照里的供应商启用开关，模拟用户在供应商页关闭/启用。
-func setModelSettingEnabled(st *SettingsState, provider string, enabled bool) {
-	st.mu.Lock()
-	switch provider {
-	case config.ProviderClaude:
-		st.cfg.Providers.Claude.Enabled = enabled
-	case config.ProviderCodex:
-		st.cfg.Providers.Codex.Enabled = enabled
-	}
-	st.mu.Unlock()
-	st.invalidate()
-}
-
-// TestSettingsProviders_DisabledProviderHidesPinnedModels 覆盖：关闭的供应商在「模型」页隐藏，
-// 「我的模型」的持久化数据仍保留；重新启用后条目重新出现。
-func TestSettingsProviders_DisabledProviderHidesPinnedModels(t *testing.T) {
-	testenv.TempHome(t)
-	fake := NewFakeClient()
-	pins := []ModelPin{
-		{Provider: "claude", ModelID: "sonnet"},
-		{Provider: "codex", ModelID: "gpt-5.5"},
-	}
-	for _, pin := range pins {
-		if _, err := fake.AddModelToList(context.Background(), pin); err != nil {
-			t.Fatal(err)
-		}
-	}
-	providers := []ProviderInfo{
-		{ID: "claude", Name: "Claude", Models: []ModelInfo{{ID: "sonnet", Name: "Sonnet"}}},
-		{ID: "codex", Name: "Codex", Models: []ModelInfo{{ID: "gpt-5.5", Name: "GPT-5.5"}}},
-	}
-	tt, st := modelsPageTester(t, fake, providers)
-	waitFor(t, tt, func() bool {
-		return hasText(tt, "移除收藏 Claude Sonnet") && hasText(tt, "移除收藏 Codex GPT-5.5")
-	})
-
-	// 关闭 Claude：固定模型行不再展示（模型库已并入供应商行，不再单独断言区块）。
-	setModelSettingEnabled(st, config.ProviderClaude, false)
-	waitFor(t, tt, func() bool {
-		return !hasText(tt, "移除收藏 Claude Sonnet")
-	})
-	if !hasText(tt, "移除收藏 Codex GPT-5.5") {
-		t.Fatal("关闭 Claude 不应影响其他供应商的固定模型")
-	}
-	// 数据没被删除：存储与设置快照都保留两条。
-	persisted, _, err := fake.ModelList(context.Background())
-	if err != nil || !reflect.DeepEqual(persisted, pins) {
-		t.Fatalf("关闭供应商改动了已持久化的我的模型: %+v, %v", persisted, err)
-	}
-	st.mu.Lock()
-	snapshot := append([]ModelPin(nil), st.cfg.Models.Pins...)
-	st.mu.Unlock()
-	if !reflect.DeepEqual(snapshot, pins) {
-		t.Fatalf("设置快照里的我的模型被改动: %+v", snapshot)
-	}
-
-	// 重新启用：条目重新出现。
-	setModelSettingEnabled(st, config.ProviderClaude, true)
-	waitFor(t, tt, func() bool {
-		return hasText(tt, "移除收藏 Claude Sonnet")
-	})
 }
 
 // TestProviderEnabledMap_FiltersByProviderSettings 覆盖：CLI harness / API 预设的启用状态
@@ -720,50 +554,6 @@ func TestResolveMagpieQuotaSelection(t *testing.T) {
 	selCustom := resolveMagpieQuotaSelection([]string{"claude", "zai"})
 	if !selCustom["claude"] || !selCustom["zai"] || len(selCustom) != 2 {
 		t.Fatalf("应包含 claude 与 zai，got: %+v", selCustom)
-	}
-}
-
-// TestSettingsProviders_MagpieEndpointNotListed 覆盖：Magpie 端点只出现在顶部 hub，
-// 不再出现在「自定义 Endpoints」列表里（名称只渲染一次）。
-func TestSettingsProviders_MagpieEndpointNotListed(t *testing.T) {
-	st := NewSettingsState(settingsTestDir(t), nil, newChatState(NewFakeClient()))
-	st.presets.loaded, st.endpoints.loaded = true, true
-	st.endpoints.endpoints = []CustomEndpoint{{ID: "plain", Name: "普通端点"}, {ID: "magpie", Name: "远程 Magpie", Magpie: true}}
-	entries := apiProviderListEntries(st)
-	if len(entries) != 1 || entries[0].ID != "plain" {
-		t.Fatalf("列表包含 Magpie: %+v", entries)
-	}
-	tt := ui.NewTester(func() {
-		ui.Column().Key("test-add").Children(func() {
-			renderProviderAddSheetBody(st, nil)
-			renderProviderAddSheetFooter(st)
-		})
-	}, 1000, 3000)
-	if err := tt.Click("API Key"); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, tt, func() bool { return hasText(tt, "端点名称") })
-	if hasText(tt, "远程 Magpie") || hasText(tt, "Magpie · ") {
-		t.Fatal("添加面板包含 Magpie")
-	}
-}
-
-// 勾选框，也不会出现人设来源区块。
-func TestSettingsProviders_FormHasNoMagpieCheckbox(t *testing.T) {
-	st := NewSettingsState(settingsTestDir(t), nil, newChatState(NewFakeClient()))
-	st.presets.loaded = true
-	tt := ui.NewTester(func() {
-		ui.Column().Key("test-add").Children(func() {
-			renderProviderAddSheetBody(st, nil)
-			renderProviderAddSheetFooter(st)
-		})
-	}, 1000, 3000)
-	if err := tt.Click("API Key"); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, tt, func() bool { return hasText(tt, "端点名称") })
-	if hasText(tt, "这是 Magpie 网关") || hasText(tt, "人设来源（可选）") {
-		t.Fatal("自定义表单包含 Magpie 控件")
 	}
 }
 

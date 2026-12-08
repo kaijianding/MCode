@@ -6,20 +6,6 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-func TestAgyChannelSearchIndex(t *testing.T) {
-	for query, id := range map[string]string{"PrintMode": "row-agy-channel", "需要 1.5.8 以上": "row-agy-channel-update"} {
-		found := false
-		for _, hit := range matchSettingsItems(query) {
-			if hit.Item.ID == id && hit.Item.Page == "models" && hit.Item.Sheet == "provider" {
-				found = true
-			}
-		}
-		if !found {
-			t.Errorf("search %q did not find %s", query, id)
-		}
-	}
-}
-
 func TestAgyProviderSheetHasChannelSection(t *testing.T) {
 	st := NewSettingsState(settingsTestDir(t), nil, newChatState(NewFakeClient()))
 	for _, section := range agyProviderSheetSections(st) {

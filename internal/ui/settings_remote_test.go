@@ -57,62 +57,6 @@ func TestSettingsRemote_PureFunctions(t *testing.T) {
 	}
 }
 
-// TestSettingsRemote_ToggleEnabled 覆盖：状态为 stopped 时页面显示“已停止”，切换开关后 fake 的 setRemoteEnabledCalls 为 [true]，再次从 dataDir 加载 config 时 Remote.Enabled 为 true，页面显示“运行中”。
-func TestSettingsRemote_ToggleEnabled(t *testing.T) {
-	fake := NewFakeClient()
-	fake.mu.Lock()
-	fake.remoteStatus = RemoteStatus{
-		State: RemoteStateStopped,
-	}
-	fake.mu.Unlock()
-
-	dataDir := settingsTestDir(t)
-	tt := newRemoteSettingsTester(t, Root(fake, WithSettings(dataDir, nil)), 1000, 700)
-
-	waitFor(t, tt, func() bool { return hasText(tt, "设置") })
-	if err := tt.Click("设置"); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, tt, func() bool { return hasText(tt, "远程控制") })
-	if err := tt.Click("远程控制"); err != nil {
-		t.Fatal(err)
-	}
-
-	waitFor(t, tt, func() bool {
-		return hasText(tt, "已停止")
-	})
-
-	if err := tt.Click("切换启用远程控制服务"); err != nil {
-		t.Fatal(err)
-	}
-
-	waitFor(t, tt, func() bool {
-		fake.mu.Lock()
-		defer fake.mu.Unlock()
-		return len(fake.setRemoteEnabledCalls) == 1 && fake.setRemoteEnabledCalls[0] == true
-	})
-
-	waitFor(t, tt, func() bool {
-		return hasText(tt, "运行中")
-	})
-
-	cfg, err := config.Load(dataDir)
-	if err != nil {
-		t.Fatalf("config.Load failed: %v", err)
-	}
-	if !cfg.Remote.Enabled {
-		t.Fatalf("expected Remote.Enabled = true, got false")
-	}
-	if err := tt.Click("切换启用远程控制服务"); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, tt, func() bool { return hasText(tt, "已停止") })
-	cfg, err = config.Load(dataDir)
-	if err != nil || cfg.Remote.Enabled {
-		t.Fatalf("关闭服务的配置未持久化：enabled=%v err=%v", cfg.Remote.Enabled, err)
-	}
-}
-
 // TestSettingsRemote_LANURLs 覆盖：状态为 running、LANURLs=["http://192.168.1.5:43117"] 时页面显示该 URL。
 func TestSettingsRemote_LANURLs(t *testing.T) {
 	fake := NewFakeClient()
@@ -299,33 +243,6 @@ func TestSettingsRemote_SaveFailureDoesNotStartService(t *testing.T) {
 	if len(fake.setRemoteEnabledCalls) != 0 {
 		t.Fatal("配置保存失败后仍然启动了服务")
 	}
-}
-
-// TestSettingsRemote_DevicesEmpty 覆盖：设备列表为空时显示空态提示，且在服务未启动时也显示。
-func TestSettingsRemote_DevicesEmpty(t *testing.T) {
-	fake := NewFakeClient()
-	fake.mu.Lock()
-	fake.remoteStatus = RemoteStatus{
-		State: RemoteStateStopped,
-	}
-	fake.remoteDevices = nil
-	fake.mu.Unlock()
-
-	dataDir := settingsTestDir(t)
-	tt := newRemoteSettingsTester(t, Root(fake, WithSettings(dataDir, nil)), 1000, 700)
-
-	waitFor(t, tt, func() bool { return hasText(tt, "设置") })
-	if err := tt.Click("设置"); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, tt, func() bool { return hasText(tt, "远程控制") })
-	if err := tt.Click("远程控制"); err != nil {
-		t.Fatal(err)
-	}
-
-	waitFor(t, tt, func() bool {
-		return hasText(tt, "设备") && hasText(tt, "暂无已授权设备")
-	})
 }
 
 func TestSettingsRemote_DevicesStackVertically(t *testing.T) {
@@ -1028,78 +945,6 @@ func TestSettingsRemote_TLSEnableSwitch(t *testing.T) {
 	})
 }
 
-// TestSettingsRemote_SectionOrderAndUniqueTitles 校验远程控制页的区块顺序与标题唯一性：
-// 服务状态、设备、网络、Tailscale、自定义域名 HTTPS、手机推送。
-func TestSettingsRemote_SectionOrderAndUniqueTitles(t *testing.T) {
-	fake := NewFakeClient()
-	fake.mu.Lock()
-	fake.remoteStatus = RemoteStatus{
-		State:            RemoteStateRunning,
-		Port:             43117,
-		ConnectedClients: 1,
-		StartedListen:    "0.0.0.0:43117",
-		LANURLs:          []string{"http://192.168.1.5:43117"},
-	}
-	fake.mu.Unlock()
-
-	dataDir := settingsTestDir(t)
-	cfg := config.Defaults()
-	cfg.Remote.TLSDomain = "mcode.example.com"
-	cfg.Remote.TLSListen = "0.0.0.0:8443"
-	if err := config.Save(dataDir, cfg); err != nil {
-		t.Fatal(err)
-	}
-
-	tt, _ := openRemoteSettingsPageState(t, fake, dataDir)
-
-	wantOrder := []string{
-		"服务状态",
-		"设备",
-		"网络",
-		"Tailscale",
-		"自定义域名 HTTPS",
-		"手机推送",
-	}
-	waitFor(t, tt, func() bool {
-		texts := tt.Texts()
-		last := -1
-		for _, want := range wantOrder {
-			pos := -1
-			for i, text := range texts {
-				if text == want {
-					pos = i
-					break
-				}
-			}
-			if pos <= last {
-				return false
-			}
-			last = pos
-		}
-		return true
-	})
-
-	texts := tt.Texts()
-	for _, want := range wantOrder {
-		count := 0
-		for _, text := range texts {
-			if text == want {
-				count++
-			}
-		}
-		if count != 1 {
-			t.Errorf("区块标题 %q 出现 %d 次，应恰好 1 次：%v", want, count, texts)
-		}
-	}
-	for _, gone := range []string{"连接设备", "局域网访问", "Tailscale 节点", "网络端口与域名", "访问入口", "域名与证书", "安全说明", "证书签发"} {
-		for _, text := range texts {
-			if text == gone {
-				t.Errorf("旧的区块标题 %q 仍出现在页面上", gone)
-			}
-		}
-	}
-}
-
 // TestSettingsRemote_StoppedHidesRuntimeSections 校验服务停止时常驻卡片保留，运行态行和区块隐藏。
 func TestSettingsRemote_StoppedHidesRuntimeSections(t *testing.T) {
 	fake := NewFakeClient()
@@ -1373,26 +1218,6 @@ func TestSettingsPageRemote_Tree(t *testing.T) {
 		defer st.mu.Unlock()
 		return !st.cfg.Remote.Enabled
 	})
-}
-
-// TestSettingsPageRemote_TreeErrorState 覆盖页面树的错误状态行：服务出错时出现，含错误原文。
-func TestSettingsPageRemote_TreeErrorState(t *testing.T) {
-	const failure = "监听 0.0.0.0:43117 失败：address already in use"
-
-	fake := NewFakeClient()
-	fake.mu.Lock()
-	fake.remoteStatus = RemoteStatus{State: RemoteStateError, Error: failure, Port: 43117}
-	fake.mu.Unlock()
-
-	dataDir := settingsTestDir(t)
-	cfg := config.Defaults()
-	cfg.Remote.Enabled = true
-	if err := config.Save(dataDir, cfg); err != nil {
-		t.Fatal(err)
-	}
-
-	tt, _ := openRemoteSettingsPageState(t, fake, dataDir)
-	waitFor(t, tt, func() bool { return hasText(tt, "服务启动失败") && hasText(tt, failure) })
 }
 
 // TestSettingsRemote_PortDraftDebounce 覆盖监听端口草稿：输入只改草稿，

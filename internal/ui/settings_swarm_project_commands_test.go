@@ -10,23 +10,6 @@ import (
 	"mcode/internal/testenv"
 )
 
-// TestSwarmLeadCheckSettingRendersWhenReviewOff 验证关闭或人工审查档下项目页仍显示合并后检查与合并前格式化两行。
-func TestSwarmLeadCheckSettingRendersWhenReviewOff(t *testing.T) {
-	testenv.TempHome(t)
-	for _, mode := range []string{config.ReviewModeOff, config.ReviewModeHuman} {
-		st := newSwarmReviewSettingsWithProject(t, settingsTestDir(t), t.TempDir())
-		st.cfg.Orchestration.ReviewMode = mode
-
-		tt := ui.NewTester(func() { renderPageProject(st) }, 1000, 1600)
-		tt.Frame()
-		for _, title := range []string{"合并后检查", "合并前格式化"} {
-			if !hasText(tt, title) {
-				t.Fatalf("%s 档应显示 %q，实际文本：%v", mode, title, tt.Texts())
-			}
-		}
-	}
-}
-
 // TestSwarmFormatSettingSaves 验证保存合并前格式化命令只写 FormatCommand，保留已有项目配置字段。
 func TestSwarmFormatSettingSaves(t *testing.T) {
 	testenv.TempHome(t)

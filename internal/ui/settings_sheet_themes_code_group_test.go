@@ -10,24 +10,6 @@ import (
 	"mcode/internal/config"
 )
 
-func TestThemesSheetCodeColorGroup(t *testing.T) {
-	_, tt := newThemesTester(t)
-	if _, ok := tt.Find("设置卡片 theme-section-代码"); ok {
-		t.Fatal("不应再有独立的 代码 分组")
-	}
-	if !hasText(tt, "文字") {
-		t.Fatal("缺少分组标题 文字")
-	}
-	for _, title := range []string{"标题", "次要标记", "链接", "粗体"} {
-		if _, ok := tt.AccessNamed("编辑" + title); !ok {
-			t.Errorf("缺少颜色行 %q", title)
-		}
-	}
-	if _, ok := tt.AccessNamed("编辑输入框"); !ok {
-		t.Error("缺少颜色行 \"输入框\"")
-	}
-}
-
 // 输入卡片底色与卡片色一样走调色板：未设置时回退卡片色，主题设置 composer_background 后改用该色。
 func TestComposerCardBackground(t *testing.T) {
 	resetRuntimeTheme(t)

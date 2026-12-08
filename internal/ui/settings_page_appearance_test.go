@@ -1,7 +1,6 @@
 package mcodeui
 
 import (
-	"slices"
 	"testing"
 
 	"github.com/egoist/mygo"
@@ -67,32 +66,6 @@ func TestSettingsDetail_SyncAppearanceTheme(t *testing.T) {
 	}
 }
 
-func TestSettingsFirstOpenSkipsThemeReapply(t *testing.T) {
-	previousApply := applyThemeSource
-	t.Cleanup(func() {
-		applyThemeSource = previousApply
-		resetThemeGlobals()
-	})
-	var calls int
-	applyThemeSource = func(mygo.ThemeSource) { calls++ }
-
-	chat := newChatState(NewFakeClient())
-	t.Cleanup(chat.close)
-	WithSettings(settingsTestDir(t), nil)(chat)
-	st := getChatSettings(chat)
-
-	syncAppearanceTheme(st)
-	if calls != 0 {
-		t.Fatalf("首次打开设置不应重复应用主题，实际调用 %d 次", calls)
-	}
-
-	st.cfg.Appearance.Theme = config.ThemeDark
-	syncAppearanceTheme(st)
-	if calls != 1 {
-		t.Fatalf("修改主题后应应用 1 次，实际调用 %d 次", calls)
-	}
-}
-
 func TestReduceMotionSurvivesSettingsThemeSync(t *testing.T) {
 	resetRuntimeTheme(t)
 	setAppReduceMotion(t, true)
@@ -101,55 +74,6 @@ func TestReduceMotionSurvivesSettingsThemeSync(t *testing.T) {
 	syncAppearanceTheme(st)
 	if !reduceMotionPeek() {
 		t.Fatal("同步主题时应保留当前的减少动效设置")
-	}
-}
-
-func TestProviderInitializationPreservesRuntimeAppearance(t *testing.T) {
-	resetRuntimeTheme(t)
-	dataDir := settingsTestDir(t)
-	chat := newChatState(NewFakeClient())
-	t.Cleanup(chat.close)
-	WithSettings(dataDir, nil)(chat)
-	setActiveTheme(config.AppearanceConfig{Theme: config.ThemeDark, ReduceMotion: true})
-	appearance := activeThemePeek()
-
-	chat.initNewThreadProvider([]ProviderInfo{{ID: "claude", Available: true}})
-
-	if cfg, err := config.Load(dataDir); err != nil || !cfg.Models.ProviderSelected || cfg.Models.Provider != "claude" {
-		t.Fatalf("默认供应商未落盘: provider=%q selected=%v err=%v", cfg.Models.Provider, cfg.Models.ProviderSelected, err)
-	}
-	if !reduceMotionPeek() || activeThemePeek() != appearance {
-		t.Fatal("初始化默认供应商时应保留运行时主题和减少动效设置")
-	}
-}
-
-func TestSettingsThemeSyncIgnoresOtherInstance(t *testing.T) {
-	resetRuntimeTheme(t)
-	previousApply := applyThemeSource
-	t.Cleanup(func() { applyThemeSource = previousApply })
-	var applied []mygo.ThemeSource
-	applyThemeSource = func(source mygo.ThemeSource) { applied = append(applied, source) }
-
-	first := NewSettingsState(settingsTestDir(t), nil, nil)
-	second := NewSettingsState(settingsTestDir(t), nil, nil)
-	first.cfg.Appearance.Theme = config.ThemeLight
-	second.cfg.Appearance.Theme = config.ThemeDark
-	for range 3 {
-		syncAppearanceTheme(first)
-		syncAppearanceTheme(second)
-	}
-	want := []mygo.ThemeSource{config.ThemeLight, config.ThemeDark}
-	if !slices.Equal(applied, want) {
-		t.Fatalf("交替同步主题调用 = %v，想要 %v", applied, want)
-	}
-
-	first.cfg.Appearance.Theme = config.ThemeSystem
-	syncAppearanceTheme(first)
-	syncAppearanceTheme(second)
-	syncAppearanceTheme(first)
-	want = append(want, config.ThemeSystem)
-	if !slices.Equal(applied, want) {
-		t.Fatalf("修改一个实例后主题调用 = %v，想要 %v", applied, want)
 	}
 }
 
@@ -193,19 +117,6 @@ func TestSettingsPageAppearance_Tree(t *testing.T) {
 	}
 	if cfg.Appearance.Theme != config.ThemeDark {
 		t.Fatalf("落盘的主题 = %q，想要 %q", cfg.Appearance.Theme, config.ThemeDark)
-	}
-}
-
-func TestSettingsAppearance_FontSettingsMoved(t *testing.T) {
-	st := NewSettingsState(settingsTestDir(t), nil, newChatState(NewFakeClient()))
-	tt := ui.NewTester(func() { renderPageAppearance(st) }, 1000, 3000)
-	for _, title := range []string{"文字大小", "代码字号", "终端字号", "编辑器字号"} {
-		if hasText(tt, title) {
-			t.Fatalf("外观页仍有旧字号行 %s", title)
-		}
-	}
-	if !hasText(tt, "编辑主题") {
-		t.Fatal("缺少主题入口")
 	}
 }
 

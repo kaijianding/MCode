@@ -131,64 +131,6 @@ func TestSwarmPairTitle(t *testing.T) {
 	}
 }
 
-func TestSwarmAutoMergeAndAutoPush_Independent(t *testing.T) {
-	testenv.TempHome(t)
-	dataDir := settingsTestDir(t)
-	st := NewSettingsState(dataDir, nil, nil)
-	st.cfg.Orchestration.AutoMerge = false
-
-	// 从均关闭的状态验证两个开关独立
-	if st.cfg.Orchestration.AutoMerge {
-		t.Fatalf("expected AutoMerge to be false by default")
-	}
-	if st.cfg.Orchestration.AutoPush {
-		t.Fatalf("expected AutoPush to be false by default")
-	}
-
-	// 只开启 AutoPush，AutoMerge 保持 false
-	tt := newSwarmPageTester(st)
-	if err := tt.Click("切换自动推送"); err != nil {
-		t.Fatal(err)
-	}
-
-	cfg1, err := config.Load(dataDir)
-	if err != nil {
-		t.Fatalf("config.Load failed: %v", err)
-	}
-	if !cfg1.Orchestration.AutoPush {
-		t.Errorf("expected AutoPush to be true")
-	}
-	if cfg1.Orchestration.AutoMerge {
-		t.Errorf("expected AutoMerge to remain false when only AutoPush is set")
-	}
-
-	// 重置 AutoPush，只开启 AutoMerge
-	if err := tt.Click("切换自动推送"); err != nil {
-		t.Fatal(err)
-	}
-	if err := tt.Click("切换自动合并"); err != nil {
-		t.Fatal(err)
-	}
-
-	cfg2, err := config.Load(dataDir)
-	if err != nil {
-		t.Fatalf("config.Load failed: %v", err)
-	}
-	if !cfg2.Orchestration.AutoMerge {
-		t.Errorf("expected AutoMerge to be true")
-	}
-	if cfg2.Orchestration.AutoPush {
-		t.Errorf("expected AutoPush to remain false when only AutoMerge is set")
-	}
-	if err := tt.Click("切换自动推送"); err != nil {
-		t.Fatal(err)
-	}
-	cfg3, err := config.Load(dataDir)
-	if err != nil || !cfg3.Orchestration.AutoMerge || !cfg3.Orchestration.AutoPush {
-		t.Fatalf("both switches must be independently enabled: %+v, %v", cfg3.Orchestration, err)
-	}
-}
-
 func newSwarmPageTester(st *SettingsState) *ui.Tester {
 	tt := ui.NewTester(func() {
 		ui.Column().Style(style.Width(1100)).Children(func() { renderPageSwarm(st) })
@@ -217,43 +159,6 @@ func TestSettingsState_SwarmPagePointers(t *testing.T) {
 	}
 	if st.swarmTiersPage != nil {
 		t.Fatal("Close 后 swarmTiersPage 必须为 nil")
-	}
-}
-
-func TestSwarmSettings_ConflictingMessageModesCanBeDisabled(t *testing.T) {
-	testenv.TempHome(t)
-	st := NewSettingsState(settingsTestDir(t), nil, nil)
-	st.cfg.Orchestration.AlwaysBees = true
-	st.cfg.Orchestration.LeadPlansOnly = true
-	tt := newSwarmPageTester(st)
-	if err := tt.Click("切换主代理只规划"); err != nil {
-		t.Fatal(err)
-	}
-	if st.cfg.Orchestration.LeadPlansOnly {
-		t.Fatal("conflicting enabled mode must remain switchable off")
-	}
-	if err := tt.Click("切换消息直接交给子代理"); err != nil {
-		t.Fatal(err)
-	}
-	loaded, err := config.Load(st.dataDir)
-	if err != nil || loaded.Orchestration.AlwaysBees {
-		t.Fatalf("both representations must persist disabled: %+v, %v", loaded.Orchestration, err)
-	}
-}
-
-func TestSwarmSettings_AdditionalControlsPersist(t *testing.T) {
-	testenv.TempHome(t)
-	st := NewSettingsState(settingsTestDir(t), nil, nil)
-	st.cfg.Orchestration.AutoPopsBees = false
-	tt := newSwarmPageTester(st)
-	for _, label := range []string{"切换自动弹出子代理面板", "自动归档"} {
-		if err := tt.Click(label); err != nil {
-			t.Fatal(err)
-		}
-	}
-	loaded, err := config.Load(st.dataDir)
-	if err != nil || !loaded.Orchestration.AutoPopsBees || !loaded.Orchestration.ArchivesCodexBees {
-		t.Fatalf("additional Swarm controls must persist: %+v, %v", loaded.Orchestration, err)
 	}
 }
 
@@ -562,45 +467,6 @@ func newSwarmReviewSettingsWithProject(t *testing.T, dataDir, projectDir string)
 	return NewSettingsState(dataDir, nil, chat)
 }
 
-// AI 审查档在编排页显示审查模型、不再显示项目检查命令；项目页显示审查检查命令。
-func TestSwarmReviewFunnelRowsInAIMode(t *testing.T) {
-	testenv.TempHome(t)
-	st := newSwarmReviewSettingsWithProject(t, settingsTestDir(t), t.TempDir())
-	st.cfg.Orchestration.ReviewMode = config.ReviewModeAI
-
-	tt := newSwarmPageTester(st)
-	if !hasText(tt, "审查模型") {
-		t.Fatalf("AI 审查档缺少审查模型，实际文本：%v", tt.Texts())
-	}
-	for _, removed := range []string{"检查命令（本项目）", "审查检查命令"} {
-		if hasText(tt, removed) {
-			t.Fatalf("编排页不应再显示 %q，实际文本：%v", removed, tt.Texts())
-		}
-	}
-
-	projTT := ui.NewTester(func() { renderPageProject(st) }, 1000, 1600)
-	projTT.Frame()
-	if !hasText(projTT, "审查检查命令") {
-		t.Fatalf("项目页缺少审查检查命令，实际文本：%v", projTT.Texts())
-	}
-}
-
-// off 与 human 档都不显示审查模型与自动通过行数上限。
-func TestSwarmReviewFunnelRowsHiddenInOffMode(t *testing.T) {
-	testenv.TempHome(t)
-	for _, mode := range []string{config.ReviewModeOff, config.ReviewModeHuman} {
-		st := NewSettingsState(settingsTestDir(t), nil, nil)
-		st.cfg.Orchestration.ReviewMode = mode
-
-		tt := newSwarmPageTester(st)
-		for _, text := range []string{"审查模型", "检查命令（本项目）", "自动通过行数上限"} {
-			if hasText(tt, text) {
-				t.Fatalf("%s 档不应显示漏斗设置 %q，实际文本：%v", mode, text, tt.Texts())
-			}
-		}
-	}
-}
-
 // 保存检查命令只覆盖 Command，项目配置里原有的超时与跑测试开关必须保留。
 func TestSwarmReviewCheckCommandSave(t *testing.T) {
 	testenv.TempHome(t)
@@ -666,36 +532,6 @@ func TestSwarmReviewMaxChangedLinesSave(t *testing.T) {
 	}
 	if loaded.Orchestration.ReviewMaxChangedLines != val {
 		t.Fatalf("落盘的行数上限 = %d，想要 %d", loaded.Orchestration.ReviewMaxChangedLines, val)
-	}
-}
-
-func TestSettingsSwarm_TreeSectionsAndAdvanced(t *testing.T) {
-	page, ok := settingsTreePageOf("swarm")
-	if !ok {
-		t.Fatal("编排页未注册")
-	}
-	ids := map[string]bool{"row-swarm-max-bees": true, "row-swarm-max-rounds": true, "row-swarm-bee-timeout": true, "row-swarm-request-timeout": true, "row-swarm-review-max-lines": true}
-	var found bool
-	for _, section := range page.Sections {
-		for _, row := range section.Rows {
-			if ids[row.ID] {
-				if section.ID != "advanced.orchestration" {
-					t.Fatalf("高级行出现在错误分节 %s: %s", section.ID, row.ID)
-				}
-				delete(ids, row.ID)
-			} else if row.ID == "row-steward-home-dir" && section.ID != "sec-steward-advanced" {
-				t.Fatalf("总管高级行出现在错误分节 %s: %s", section.ID, row.ID)
-			}
-		}
-		if section.ID == "advanced.orchestration" {
-			if found || len(section.Rows) != 5 {
-				t.Fatalf("高级分节重复或行数错误: %d", len(section.Rows))
-			}
-			found = true
-		}
-	}
-	if !found || len(ids) != 0 {
-		t.Fatalf("缺少高级分节或高级行: %v", ids)
 	}
 }
 

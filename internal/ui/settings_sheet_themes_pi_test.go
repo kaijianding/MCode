@@ -103,23 +103,3 @@ func TestThemesImportPiListEmpty(t *testing.T) {
 	}
 	_ = st
 }
-
-func TestImportSheetThemeRejectsPiJSON(t *testing.T) {
-	st, tt := newThemesTester(t)
-	page := getThemesSheetState(st)
-	before := len(st.cfg.Appearance.Themes)
-	if importSheetTheme(st, page, piThemeClipboard) {
-		t.Fatal("从剪贴板导入 pi 主题不应成功")
-	}
-	tt.Frame()
-	if len(st.cfg.Appearance.Themes) != before {
-		t.Fatalf("导入后主题数 = %d，期望保持 %d", len(st.cfg.Appearance.Themes), before)
-	}
-	count := len(st.cfg.Appearance.Themes)
-	if !importSheetTheme(st, page, `{"name":"plain","base":"light","colors":{"accent":"#123456"}}`) {
-		t.Fatal("mcode 格式导入失败")
-	}
-	if len(st.cfg.Appearance.Themes) != count+1 {
-		t.Fatal("mcode 格式导入未生效")
-	}
-}

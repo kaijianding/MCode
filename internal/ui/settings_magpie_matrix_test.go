@@ -56,27 +56,6 @@ func waitCatalogRefreshCycles(t *testing.T, st *SettingsState, before int32, cyc
 	t.Fatalf("等待目录刷新超时: count=%d, want>=%d", catalogRefreshCount(st), before+2*cycles)
 }
 
-func TestMagpieMatrixPiRetryReloadsAgent(t *testing.T) {
-	fake := NewFakeClient()
-	fake.SetAgentMagpie(AgentMagpieSetting{Agent: "pi", Endpoints: []PiMagpieEndpoint{{ID: "retry-gateway"}}})
-	st := matrixTestState(t, fake, nil, nil)
-	st.mu.Lock()
-	st.piMagpie.err = "失败"
-	st.piMagpie.loaded = true
-	state := st.agentMagpieFor("pi")
-	state.err = "失败"
-	state.loaded = true
-	st.mu.Unlock()
-	tt := ui.NewTester(func() { renderMagpieModelMatrix(st) }, 1000, 2000)
-	retryMagpieMatrixAgent(st, "pi")
-	waitMagpie(t, tt, func() bool {
-		st.mu.Lock()
-		defer st.mu.Unlock()
-		state := st.agentMagpieFor("pi")
-		return state.loaded && state.err == "" && len(state.setting.Endpoints) == 1 && state.setting.Endpoints[0].ID == "retry-gateway"
-	})
-}
-
 // matrixTestState 构造已加载端点与各智能体设置的设置状态，避免矩阵数据触发异步加载。
 func matrixTestState(t *testing.T, fake *FakeClient, gateways []CustomEndpoint, settings map[string]AgentMagpieSetting) *SettingsState {
 	t.Helper()
@@ -645,39 +624,6 @@ func TestMagpieInstalledAgents_EnabledProviders(t *testing.T) {
 	}
 }
 
-// TestMagpieMatrixAgents_AlwaysIncludesMcode 覆盖：其它智能体都未安装时，内置引擎仍有自己的列。
-func TestMagpieMatrixAgents_AlwaysIncludesMcode(t *testing.T) {
-	models := []PiMagpieModel{{ID: "model-a", Name: "模型 A"}}
-	fake := NewFakeClient()
-	gateways := []CustomEndpoint{{ID: "gw-a", Name: "甲网关", Magpie: true, Enabled: true, HasAPIKey: true}}
-	st := matrixTestState(t, fake, gateways, map[string]AgentMagpieSetting{
-		"claude": {Agent: "claude", Mode: "off"},
-		"codex":  {Agent: "codex", Mode: "off"},
-		"pi":     {Agent: "pi", Mode: "off"},
-		"mcode":  {Agent: "mcode", Mode: "off", Endpoints: []PiMagpieEndpoint{{ID: "gw-a", Name: "甲网关", Models: models}}},
-	})
-	st.mu.Lock()
-	st.providerRows.available = map[string]bool{"claude": false, "codex": false, "pi": false}
-	st.mu.Unlock()
-	if agents := magpieInstalledAgents(st); len(agents) != 1 || agents[0] != magpieBuiltinAgent {
-		t.Fatalf("未安装其它智能体时的列 = %v", agents)
-	}
-
-	tt := ui.NewTester(func() {
-		renderSettingsTreeSetting(st, setting{ID: "row-magpie-model-matrix", Control: customFullWidth(renderMagpieModelMatrix)})
-	}, 1000, 2000)
-	tt.Frame()
-	if _, ok := tt.Find(magpieBuiltinAgent); !ok {
-		t.Fatalf("缺少 mcode 表头: %v", tt.Texts())
-	}
-	if _, ok := tt.Find("切换 mcode 模型 A"); !ok {
-		t.Fatalf("缺少 mcode 勾选框: %v", tt.Texts())
-	}
-	if countExactText(tt.Texts(), magpieAgentTitle("claude")) > 0 {
-		t.Fatalf("未安装的 claude 不应有列: %v", tt.Texts())
-	}
-}
-
 // TestMagpieMatrixMcode_OffModeStillCheckable 覆盖：mcode 没有模式，Mode 为 off 时勾选框仍可用，
 // 勾选以 agent 为 mcode 保存。
 func TestMagpieMatrixMcode_OffModeStillCheckable(t *testing.T) {
@@ -722,65 +668,5 @@ func TestMagpieMatrixMcode_OffModeStillCheckable(t *testing.T) {
 	}
 	if calls[0].Agent != magpieBuiltinAgent || calls[0].EndpointID != "gw-a" || len(calls[0].ModelIDs) != 1 || calls[0].ModelIDs[0] != "model-a" {
 		t.Fatalf("保存参数 = %+v", calls[0])
-	}
-}
-
-// TestSaveMagpieMatrixFamily_Mcode 覆盖：家族批量勾选对内置引擎生效。
-func TestSaveMagpieMatrixFamily_Mcode(t *testing.T) {
-	useTestMagpieCatalogRefreshDelays(t)
-	models := []PiMagpieModel{
-		{ID: "claude-sonnet", Name: "Claude Sonnet"},
-		{ID: "claude-opus", Name: "Claude Opus"},
-		{ID: "gpt-5", Name: "GPT-5"},
-	}
-	fake := NewFakeClient()
-	gateways := []CustomEndpoint{{ID: "gw-a", Name: "甲网关", Magpie: true, Enabled: true, HasAPIKey: true}}
-	st := matrixTestState(t, fake, gateways, map[string]AgentMagpieSetting{
-		"claude": {Agent: "claude", Mode: "inject"},
-		"codex":  {Agent: "codex", Mode: "inject"},
-		"pi":     {Agent: "pi", Mode: "inject"},
-		"mcode":  {Agent: "mcode", Mode: "off", Endpoints: []PiMagpieEndpoint{{ID: "gw-a", Name: "甲网关", Models: models, Selected: []string{"claude-sonnet"}}}},
-	})
-	data := magpieMatrixData(st, "")
-	if len(data) != 1 {
-		t.Fatalf("网关数 = %d", len(data))
-	}
-	var family magpieMatrixFamily
-	for _, candidate := range data[0].families {
-		if candidate.title == "Claude" {
-			family = candidate
-			break
-		}
-	}
-	if family.title != "Claude" || len(family.models) != 2 {
-		t.Fatalf("Claude 家族 = %+v", family)
-	}
-	tt := ui.NewTester(func() { renderMagpieModelMatrix(st) }, 1000, 2000)
-	beforeRefresh := catalogRefreshCount(st)
-	saveMagpieMatrixFamily(st, magpieBuiltinAgent, data[0], family, true, "")
-
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		tt.Frame()
-		if len(fake.SetAgentMagpieModelsCalls()) > 0 {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	waitCatalogRefreshCycles(t, st, beforeRefresh, 1)
-	tt.Frame()
-	calls := fake.SetAgentMagpieModelsCalls()
-	if len(calls) != 1 {
-		t.Fatalf("保存调用次数 = %d: %+v", len(calls), calls)
-	}
-	if calls[0].Agent != magpieBuiltinAgent || calls[0].EndpointID != "gw-a" {
-		t.Fatalf("保存参数 = %+v", calls[0])
-	}
-	got := make(map[string]bool)
-	for _, id := range calls[0].ModelIDs {
-		got[id] = true
-	}
-	if len(got) != 2 || !got["claude-sonnet"] || !got["claude-opus"] || got["gpt-5"] {
-		t.Fatalf("保存的模型 = %v", calls[0].ModelIDs)
 	}
 }

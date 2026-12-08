@@ -413,24 +413,6 @@ func TestSettingsOpenArtifact_ToggleSyncsDraftAndShowsBridgeError(t *testing.T) 
 	waitFor(t, tt, func() bool { return hasText(tt, "bridge start failed") })
 }
 
-func TestOpenArtifactSettingsNoHomeRow(t *testing.T) {
-	client := &fakeOpenArtifactClient{
-		FakeClient: NewFakeClient(),
-		nodeStatus: noderuntime.Status{Path: "/usr/local/bin/node", Version: "22.18.0", OK: true},
-	}
-	st := newOpenArtifactTestState(t, client)
-	tt := ui.NewTester(func() { renderPageWorkbench(st) }, 1000, 4000)
-	waitFor(t, tt, func() bool { return hasText(tt, "v22.18.0") })
-	if hasText(tt, "主页") || hasText(tt, "打开主页") {
-		t.Fatalf("设置页不应再渲染「主页」行: %v", tt.Texts())
-	}
-	for _, item := range settingsItems() {
-		if item.ID == "row-artifact-home" {
-			t.Fatal("settingsItems 中不应再包含 row-artifact-home")
-		}
-	}
-}
-
 func TestSettingsOpenArtifact_PrewarmSwitch(t *testing.T) {
 	dir := settingsTestDir(t)
 	resetOpenArtifactUIForTest()

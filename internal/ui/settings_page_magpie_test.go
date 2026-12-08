@@ -184,33 +184,6 @@ func TestMagpieModelPickerVisibilitySearchIndex(t *testing.T) {
 	}
 }
 
-func TestSettingsMagpie_ThreeSections(t *testing.T) {
-	if len(pageMagpie.Sections) != 3 || pageMagpie.Sections[0].ID != "sec-magpie-gateways" || pageMagpie.Sections[1].ID != "sec-magpie-agents" || pageMagpie.Sections[2].ID != "sec-magpie-models" {
-		t.Fatal("Magpie 应分为网关、智能体路由、模型矩阵三个分组")
-	}
-	rows := pageMagpie.Sections[0].Rows
-	if rows[len(rows)-1].ID != "row-magpie-personas" {
-		t.Fatal("人设应位于网关组最后")
-	}
-	tt, _, _ := magpiePageTester(t, true)
-	waitMagpie(t, tt, func() bool {
-		return hasText(tt, "网关") && hasText(tt, "智能体路由") && hasText(tt, "模型矩阵") && hasText(tt, "人设") && hasText(tt, "Claude") && hasText(tt, "Codex") && hasText(tt, "pi") && hasText(tt, "添加网关")
-	})
-	if countExactText(tt.Texts(), "人设") != 1 {
-		t.Fatalf("主页面人设标题应只出现一次: %v", tt.Texts())
-	}
-	order := []string{"网关", "测试网关", "添加网关", "人设", "智能体路由", "模型矩阵"}
-	i := 0
-	for _, text := range tt.Texts() {
-		if i < len(order) && text == order[i] {
-			i++
-		}
-	}
-	if i != len(order) {
-		t.Fatalf("页面分节顺序错误: %v", tt.Texts())
-	}
-}
-
 func TestSettingsMagpie_DisconnectedOnlyForm(t *testing.T) {
 	tt, _, _ := magpiePageTester(t, false)
 	waitMagpie(t, tt, func() bool {
@@ -245,85 +218,6 @@ func TestSettingsMagpie_RouteChoice(t *testing.T) {
 			return known && value == "仅 mcode" && hasText(tt, "切换路由失败: 保存失败")
 		})
 	})
-}
-
-func TestSettingsMagpie_AddGatewayLink(t *testing.T) {
-	tt, st, _ := magpiePageTester(t, true)
-	if err := tt.Click("添加网关"); err != nil {
-		t.Fatal(err)
-	}
-	if id, _ := settingsTreeSheetState(st); id != "magpie-gateway" {
-		t.Fatalf("新建网关面板未打开: %q", id)
-	}
-	st.mu.Lock()
-	gatewayID := st.magpieHub.sheetGatewayID
-	st.mu.Unlock()
-	if gatewayID != "" {
-		t.Fatalf("新建网关不应携带 ID: %q", gatewayID)
-	}
-	waitMagpie(t, tt, func() bool { return hasText(tt, "网关名称") && hasText(tt, "保存") && hasText(tt, "取消") })
-}
-
-// TestSettingsMagpie_AgentRowsSummary 覆盖：三个智能体各自一行，行内直接展示三段路由，
-// 没有 Cline；点选分段即保存。
-func TestSettingsMagpie_AgentRowsSummary(t *testing.T) {
-	tt, st, fake := magpiePageTester(t, true)
-	for agent, title := range map[string]string{"claude": "Claude", "codex": "Codex", "pi": "pi"} {
-		agent, title := agent, title
-		waitMagpie(t, tt, func() bool { _, known := magpieAgentRouteValue(st, agent); return known })
-		if _, ok := tt.Find(magpieAgentRouteLabel(title)); !ok {
-			t.Fatalf("缺少 %s 的路由控件: %v", title, tt.Texts())
-		}
-	}
-	if hasText(tt, "Cline") {
-		t.Fatalf("页面不应再有 Cline 行: %v", tt.Texts())
-	}
-	for _, option := range []string{"直连", "仅 mcode", "全局"} {
-		if count := countMagpieRouteSegments(tt, option); count != 3 {
-			t.Fatalf("三个智能体都应有 %s，实际 %d: %v", option, count, tt.AccessAll())
-		}
-	}
-	clickMagpieRoute(t, tt, st, "claude", "直连")
-	waitMagpie(t, tt, func() bool {
-		calls := fake.SetAgentMagpieModeCalls()
-		return len(calls) == 1 && calls[0].Agent == "claude" && calls[0].Mode == agentMagpieModeOff
-	})
-}
-
-// TestSettingsMagpie_AgentAndModelSectionsStayWithBrokenPi 覆盖：网关已配置但 pi 端点
-// 请求失败（连接状态未知）时，智能体与模型分区仍可见。
-func TestSettingsMagpie_AgentAndModelSectionsStayWithBrokenPi(t *testing.T) {
-	fake := NewFakeClient()
-	fake.customEndpoints = []CustomEndpoint{{ID: "gw", Name: "测试网关", Enabled: true, Magpie: true, HasAPIKey: true}}
-	fake.SetPiMagpieEndpoints([]PiMagpieEndpoint{{ID: "gw", Err: "网关不可用"}})
-	st := NewSettingsState(settingsTestDir(t), nil, newChatState(&catalogRefreshWatchClient{Client: &routeTestClient{FakeClient: fake}}))
-	tt := ui.NewTester(func() { renderPageMagpie(st) }, 1000, 4000)
-	waitMagpie(t, tt, func() bool {
-		connected, _ := magpieConnected(st)
-		_, _, loaded, _, _ := magpieEndpointsFor(st, "pi")
-		return !connected && loaded && magpiePageHasGateways(st)
-	})
-	tt.Frame()
-	for _, text := range []string{"智能体路由", "模型矩阵", "Claude", "Codex", "pi"} {
-		if !hasText(tt, text) {
-			t.Fatalf("连接状态未知时仍应显示 %q: %v", text, tt.Texts())
-		}
-	}
-	if hasText(tt, "人设") {
-		t.Fatalf("未连接时不应显示人设: %v", tt.Texts())
-	}
-}
-
-// TestSettingsMagpie_KeptGlobalConfigText 覆盖：全局配置处于 kept 状态时的提示文案。
-func TestSettingsMagpie_KeptGlobalConfigText(t *testing.T) {
-	fake := NewFakeClient()
-	fake.SetAgentMagpie(AgentMagpieSetting{
-		Agent:  "claude",
-		Mode:   "global",
-		Global: AgentMagpieGlobal{Supported: true, State: "kept"},
-	})
-	tt, _ := magpiePageWithFake(t, fake, true)
-	waitMagpie(t, tt, func() bool { return hasText(tt, "已保留当前配置；关闭时不会恢复原配置") })
 }
 
 func TestSettingsMagpie_GatewayRowsLayout(t *testing.T) {

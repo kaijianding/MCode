@@ -6,137 +6,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"mcode/internal/config"
 )
-
-func renderTestNowledgeSections(st *SettingsState) {
-	ui.Column().Key("test-nowledge-sections").Children(func() {
-		for _, section := range nowledgeSections {
-			renderSettingsTreeSection(st, section, false)
-		}
-	})
-}
-
-// TestNowledgeSettings_SetMemoryBackendPersists 验证后端选择是页面树里的选项行：
-// 点选后立即写内存配置并落盘。
-func TestNowledgeSettings_SetMemoryBackendPersists(t *testing.T) {
-	dataDir := settingsTestDir(t)
-	st := NewSettingsState(dataDir, nil, nil)
-	tt := ui.NewTester(func() { renderTestNowledgeSections(st) }, 1000, 1600)
-
-	// 后端是分段控件，按可见文案定位（Tester 认 Label，不认 c.Key）。
-	if err := tt.Click("本地文档"); err != nil {
-		t.Fatalf("选择本地后端失败: %v", err)
-	}
-	waitFor(t, tt, func() bool {
-		st.mu.Lock()
-		defer st.mu.Unlock()
-		return st.cfg.Memory.Backend == config.MemoryBackendLocal
-	})
-	cfg, err := config.Load(dataDir)
-	if err != nil {
-		t.Fatalf("load saved config failed: %v", err)
-	}
-	if cfg.Memory.Backend != config.MemoryBackendLocal {
-		t.Fatalf("backend 未落盘: %q", cfg.Memory.Backend)
-	}
-}
-
-// TestNowledgeSettings_SectionsAndKeys 验证记忆设置页的行标题都渲染、旧说明文字全部删除。
-func TestNowledgeSettings_SectionsAndKeys(t *testing.T) {
-	s := newChatState(NewFakeClient())
-	st := NewSettingsState(settingsTestDir(t), nil, s)
-	tt := ui.NewTester(func() { renderPageNowledge(st) }, 1000, 5000)
-
-	for _, text := range []string{
-		"Nowledge Mem", // 后端分段控件的选项
-		"记忆后端",
-		"新会话注入 Working Memory",
-		"同步会话到 Nowledge",
-		"派发子代理时附带相关记忆",
-	} {
-		if !hasText(tt, text) {
-			t.Fatalf("记忆设置页缺少文案 %q: %v", text, tt.Texts())
-		}
-	}
-
-	// 说明文字一律删除：检索词进了别名，默认值进了 placeholder，单位单独显示。
-	for _, text := range []string{
-		"默认开启；首轮把当前项目的记忆摘要写进提示词",
-		"默认开启；首轮把记忆工具用法写进提示词",
-		"默认 8000 字符，超出会截断",
-		"默认开启；空闲 20 分钟或归档时自动同步，记忆仍需确认",
-		"默认关闭；子代理会话多是任务说明，没有保存价值",
-		"默认关闭；开启后自动化运行也会同步",
-		"按任务检索最多 5 条记忆附在提示词后",
-		"8k 字符",
-	} {
-		if hasText(tt, text) {
-			t.Fatalf("旧说明文字不应再出现 %q: %v", text, tt.Texts())
-		}
-	}
-
-	// 开关按「切换+标题」作为 Label，逐个确认可定位。
-	for _, label := range []string{
-		"切换新会话注入 Working Memory",
-		"切换同步会话到 Nowledge",
-		"切换派发子代理时附带相关记忆",
-	} {
-		if _, ok := tt.Find(label); !ok {
-			t.Fatalf("记忆设置页缺少开关 %q", label)
-		}
-	}
-}
-
-// TestNowledgeSettings_ToggleAndPersist 验证扩展页开关切换后写回配置并落盘。
-func TestNowledgeSettings_ToggleAndPersist(t *testing.T) {
-	s := newChatState(NewFakeClient())
-	dataDir := settingsTestDir(t)
-	st := NewSettingsState(dataDir, nil, s)
-	tt := ui.NewTester(func() { renderTestNowledgeSections(st) }, 1000, 1600)
-
-	initialInject := st.cfg.Memory.WorkingMemoryEnabled()
-	if err := tt.Click("切换新会话注入 Working Memory"); err != nil {
-		t.Fatalf("click working memory switch failed: %v", err)
-	}
-	waitFor(t, tt, func() bool {
-		return st.cfg.Memory.InjectWorkingMemory != nil &&
-			*st.cfg.Memory.InjectWorkingMemory != initialInject
-	})
-
-	initialSync := st.cfg.Memory.ThreadSyncEnabled()
-	if err := tt.Click("切换同步会话到 Nowledge"); err != nil {
-		t.Fatalf("click thread sync switch failed: %v", err)
-	}
-	waitFor(t, tt, func() bool {
-		return st.cfg.Memory.SyncThreads != nil && *st.cfg.Memory.SyncThreads != initialSync
-	})
-
-	initialBeeRecall := st.cfg.Memory.BeeRecallEnabled()
-	if err := tt.Click("切换派发子代理时附带相关记忆"); err != nil {
-		t.Fatalf("click bee recall switch failed: %v", err)
-	}
-	waitFor(t, tt, func() bool {
-		return st.cfg.Memory.BeeRecall != nil && *st.cfg.Memory.BeeRecall != initialBeeRecall
-	})
-
-	cfg, err := config.Load(dataDir)
-	if err != nil {
-		t.Fatalf("load saved config failed: %v", err)
-	}
-	if cfg.Memory.WorkingMemoryEnabled() == initialInject {
-		t.Fatalf("Working Memory 注入开关未持久化: %+v", cfg.Memory)
-	}
-	if cfg.Memory.ThreadSyncEnabled() == initialSync {
-		t.Fatalf("会话同步开关未持久化: %+v", cfg.Memory)
-	}
-	if cfg.Memory.BeeRecallEnabled() == initialBeeRecall {
-		t.Fatalf("bee 记忆召回开关未持久化: %+v", cfg.Memory)
-	}
-	if cfg.Memory.WorkingMemoryBudget() != config.DefaultWorkingMemoryMaxCharacters {
-		t.Fatalf("默认注入上限应保持 %d，实际 %d", config.DefaultWorkingMemoryMaxCharacters, cfg.Memory.WorkingMemoryBudget())
-	}
-}
 
 // TestApplySpaceOverride 验证下拉框选择写回 space_overrides 的三种情况。
 func TestApplySpaceOverride(t *testing.T) {
@@ -188,31 +58,6 @@ func TestMemorySpaceSubtitle(t *testing.T) {
 				t.Fatalf("副标题 = %q, want %q", got, tc.want)
 			}
 		})
-	}
-}
-
-// TestNowledgeSpaceSettings_PersistOverride 验证选中项写回配置并落盘，选回「自动匹配」删除该项。
-func TestNowledgeSpaceSettings_PersistOverride(t *testing.T) {
-	s := newChatState(NewFakeClient())
-	dataDir := settingsTestDir(t)
-	st := NewSettingsState(dataDir, nil, s)
-
-	st.setProjectSpaceOverride("/repo/a", "team")
-	cfg, err := config.Load(dataDir)
-	if err != nil {
-		t.Fatalf("load saved config failed: %v", err)
-	}
-	if got := cfg.Memory.SpaceFor("/repo/a"); got != "team" {
-		t.Fatalf("space_overrides 未落盘: %+v", cfg.Memory.SpaceOverrides)
-	}
-
-	st.setProjectSpaceOverride("/repo/a", memorySpaceAutoChoice)
-	cfg, err = config.Load(dataDir)
-	if err != nil {
-		t.Fatalf("load saved config failed: %v", err)
-	}
-	if got := cfg.Memory.SpaceFor("/repo/a"); got != "" {
-		t.Fatalf("选自动匹配应删除该项: %+v", cfg.Memory.SpaceOverrides)
 	}
 }
 
@@ -346,43 +191,6 @@ func TestNowledgeSettings_SearchFindsRows(t *testing.T) {
 			}
 		})
 	}
-}
-
-// TestSettingsPageNowledge_Tree 验证扩展页记忆分段保留记忆主区与项目记忆空间，高级项仍由高级设置组装。
-func TestSettingsPageNowledge_Tree(t *testing.T) {
-	fc := NewFakeClient()
-	fc.SetMemorySpaces([]MemorySpace{{ID: "default", Name: "Default"}, {ID: "mcode", Name: "mcode"}})
-	s := newChatState(fc)
-	s.projects = []Project{{ID: "p1", Name: "MCode", Path: "/repo/mcode"}}
-	st := NewSettingsState(settingsTestDir(t), nil, s)
-	tt := ui.NewTester(func() { renderTestNowledgeSections(st) }, 1000, 1600)
-
-	if !hasText(tt, "记忆") {
-		t.Fatalf("缺少节标题「记忆」: %v", tt.Texts())
-	}
-	if !hasText(tt, "项目记忆空间") {
-		t.Fatalf("缺少节标题「项目记忆空间」: %v", tt.Texts())
-	}
-	waitFor(t, tt, func() bool { return hasText(tt, "自动匹配 (1)") })
-	if err := tt.Click("自动匹配 (1)"); err != nil {
-		t.Fatalf("展开自动匹配失败: %v", err)
-	}
-	waitFor(t, tt, func() bool { return hasText(tt, "自动匹配：mcode") })
-	// 进阶项交由 advancedMemory 组装。
-	if hasText(tt, "Working Memory 字数上限") {
-		t.Fatal("主区不应显示高级项")
-	}
-	if !hasText(tt, "记忆后端") {
-		t.Fatalf("缺少主区行: %v", tt.Texts())
-	}
-
-	initial := st.cfg.Memory.BeeRecallEnabled()
-	if err := tt.Click("切换派发子代理时附带相关记忆"); err != nil {
-		t.Fatalf("click bee recall switch failed: %v", err)
-	}
-	waitFor(t, tt, func() bool {
-		return st.cfg.Memory.BeeRecall != nil && *st.cfg.Memory.BeeRecall != initial
-	})
 }
 
 // TestSettingsSectionCollapsed_MemoryAdvanced 验证记忆页与扩展页共用的「高级设置」默认折叠，

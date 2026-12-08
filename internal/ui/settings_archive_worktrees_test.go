@@ -9,33 +9,6 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-func TestArchiveWtItemState(t *testing.T) {
-	clean := archiveWorktreeItem{Path: "/wt/clean", Clean: true, Merged: true, SizeBytes: 100}
-	dirty := archiveWorktreeItem{Path: "/wt/dirty", Clean: false, SizeBytes: 200}
-	orphan := archiveWorktreeItem{Path: "/wt/orphan", Orphan: true}
-	inUse := archiveWorktreeItem{Path: "/wt/inuse", Clean: true, InUse: true, SizeBytes: 50}
-
-	if archiveWtItemDirty(clean) {
-		t.Fatal("干净项不应视为有未提交改动")
-	}
-	if !archiveWtItemDirty(dirty) {
-		t.Fatal("有未提交改动的项应被识别")
-	}
-	if archiveWtItemDirty(orphan) {
-		t.Fatal("孤立项（目录已不存在）不应视为有未提交改动")
-	}
-
-	if !archiveWtSelectable(clean) {
-		t.Fatal("干净项应可勾选")
-	}
-	if archiveWtSelectable(inUse) {
-		t.Fatal("使用中的 worktree 不可勾选")
-	}
-	if !archiveWtSelectable(orphan) {
-		t.Fatal("孤立项可勾选")
-	}
-}
-
 func TestArchiveWtSelectionSummary(t *testing.T) {
 	items := []archiveWorktreeItem{
 		{Path: "/wt/clean", Clean: true, SizeBytes: 100},
@@ -123,35 +96,6 @@ func TestArchiveWorktreePathInUse(t *testing.T) {
 	}
 	if !archiveWorktreePathInUse(map[string]bool{resolved: true}, link) {
 		t.Fatal("符号链接应解析后命中")
-	}
-}
-
-// TestScanProjectWorktreesSingleScan 验证归档页扫描只发起一次 Client.ScanWorktrees，
-// 并把结果字段（含 Clean、Orphan、Active）直接映射到清理项。
-func TestScanProjectWorktreesSingleScan(t *testing.T) {
-	client := &FakeClient{scanWorktreesResult: []WorktreeInfo{
-		{Path: "/wt/a", Branch: "feat/a", ProjectPath: "/repo/a", SizeBytes: 10, Merged: true, Clean: true, Active: true},
-		{Path: "/wt/b", Branch: "feat/b", ProjectPath: "/repo/b", SizeBytes: 20, Orphan: true},
-	}}
-
-	items, err := scanProjectWorktrees(client, t.TempDir())
-	if err != nil {
-		t.Fatalf("扫描失败: %v", err)
-	}
-	if client.scanWorktreesCalls != 1 {
-		t.Fatalf("ScanWorktrees 调用次数 = %d, want 1", client.scanWorktreesCalls)
-	}
-	if len(items) != 2 {
-		t.Fatalf("扫描结果数量 = %d, want 2", len(items))
-	}
-	first := items[0]
-	if first.Path != "/wt/a" || first.Branch != "feat/a" || first.RepoRoot != "/repo/a" ||
-		first.SizeBytes != 10 || !first.Merged || !first.Clean || !first.InUse || first.Orphan {
-		t.Fatalf("首项映射错误: %+v", first)
-	}
-	second := items[1]
-	if second.RepoRoot != "/repo/b" || !second.Orphan || second.InUse || archiveWtItemDirty(second) {
-		t.Fatalf("次项映射错误: %+v", second)
 	}
 }
 

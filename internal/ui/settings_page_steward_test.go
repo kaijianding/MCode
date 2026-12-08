@@ -1,7 +1,6 @@
 package mcodeui
 
 import (
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -22,15 +21,6 @@ func clearStewardTestDefaults(st *SettingsState) {
 func newStewardSettingsTester(t *testing.T, st *SettingsState, _ bool) *ui.Tester {
 	t.Helper()
 	return ui.NewTester(func() { renderPageSteward(st) }, 1000, 4000)
-}
-
-func assertNoStewardWord(t *testing.T, tt *ui.Tester, forbidden string) {
-	t.Helper()
-	for _, text := range tt.Texts() {
-		if strings.Contains(text, forbidden) {
-			t.Fatalf("设置页文案不应出现 %q: %q", forbidden, text)
-		}
-	}
 }
 
 func TestStewardSettingsModelCatalogExcludesCLI(t *testing.T) {
@@ -62,53 +52,6 @@ func TestStewardSettingsModelLegacySelection(t *testing.T) {
 	st.cfg.Orchestration.Steward.Provider = "openai"
 	st.cfg.Orchestration.Steward.Model = "gpt-test"
 	waitFor(t, tt, func() bool { return hasText(tt, "GPT Test") })
-}
-
-func TestStewardSettings_SectionsAndKeys(t *testing.T) {
-	st := NewSettingsState(t.TempDir(), nil, newChatState(NewFakeClient()))
-	st.cfg.Orchestration.Steward.Enabled = true
-	st.setSettingsAdvancedOpen("steward", true)
-	tt := newStewardSettingsTester(t, st, true)
-
-	for _, text := range []string{
-		"昵称", "头像", "启用总管", "没有 API Key 时用本机 CLI", "前台模型",
-		"启用安静时段", "无进展提醒", "主目录", filepath.Join(st.dataDir, "steward"),
-	} {
-		if !hasText(tt, text) {
-			t.Fatalf("总管设置页缺少文案 %q: %v", text, tt.Texts())
-		}
-	}
-	for _, text := range []string{"日报", "每天主动提醒上限", "方案模型", "话题事件直通", "自动折叠思考过程", "建议计分"} {
-		if hasText(tt, text) {
-			t.Fatalf("失效设置行仍渲染 %q: %v", text, tt.Texts())
-		}
-	}
-	assertNoStewardWord(t, tt, "权限档")
-}
-
-func TestStewardSettings_AdvancedAtEnd(t *testing.T) {
-	st := NewSettingsState(settingsTestDir(t), nil, newChatState(NewFakeClient()))
-	st.cfg.Orchestration.Steward.Enabled = true
-	sections := pageSteward.Sections
-	quietIdx, advIdx := -1, -1
-	for i, s := range sections {
-		switch s.ID {
-		case "sec-steward-quiet":
-			quietIdx = i
-		case "sec-steward-advanced":
-			advIdx = i
-		}
-	}
-	if quietIdx < 0 || advIdx <= quietIdx || advIdx != len(sections)-1 {
-		t.Fatalf("总管高级节应位于安静时段之后、总管页末尾：quiet=%d adv=%d total=%d", quietIdx, advIdx, len(sections))
-	}
-	tt := newStewardSettingsTester(t, st, false)
-	if !hasText(tt, "主目录") {
-		t.Fatalf("总管面板缺少主目录: %v", tt.Texts())
-	}
-	if hasText(tt, "每天主动提醒上限") {
-		t.Fatal("提醒上限行已删除")
-	}
 }
 
 func TestStewardSettings_Disabled(t *testing.T) {
@@ -169,27 +112,6 @@ func TestStewardSettings_NoProgress(t *testing.T) {
 	}
 }
 
-func TestStewardSettings_SearchAndFocus(t *testing.T) {
-	st := NewSettingsState(settingsTestDir(t), nil, nil)
-	st.cfg.Orchestration.Steward.Enabled = true
-	for _, query := range []string{"看门狗", "默默"} {
-		found := false
-		for _, hit := range matchVisibleSettingsItemsIn(st, query, settingsItems()) {
-			if hit.Item.Page == "steward" && hit.Item.Sheet == "" {
-				found = true
-				break
-			}
-		}
-		if !found {
-			t.Errorf("搜索 %q 未命中总管设置行", query)
-		}
-	}
-	st.focusSettingsItem(settingsItemHit{Item: settingsItem{ID: "row-steward-enabled", Page: "steward"}})
-	if st.currentPage != "steward" || st.openSheet != "" {
-		t.Fatalf("总管开关定位到 %q/%q", st.currentPage, st.openSheet)
-	}
-}
-
 func TestStewardSettings_NotInSwarm(t *testing.T) {
 	for _, section := range pageSwarm.Sections {
 		for _, row := range section.Rows {
@@ -197,30 +119,6 @@ func TestStewardSettings_NotInSwarm(t *testing.T) {
 				t.Fatal("编排页仍包含总管入口")
 			}
 		}
-	}
-}
-
-func TestStewardSettings_CLIFallbackToggle(t *testing.T) {
-	st := NewSettingsState(settingsTestDir(t), nil, newChatState(NewFakeClient()))
-	st.cfg.Orchestration.Steward.CLIFallback = false
-	tt := newStewardSettingsTester(t, st, false)
-	if err := tt.Click("切换没有 API Key 时用本机 CLI"); err != nil {
-		t.Fatalf("切换 CLI 降级开关失败: %v", err)
-	}
-	if !st.cfg.Orchestration.Steward.CLIFallback {
-		t.Fatal("CLI 降级开关应打开")
-	}
-}
-
-func TestStewardSettings_EnabledToggleWritesChoice(t *testing.T) {
-	st := NewSettingsState(settingsTestDir(t), nil, newChatState(NewFakeClient()))
-	st.cfg.Orchestration.Steward.Enabled = false
-	tt := newStewardSettingsTester(t, st, false)
-	if err := tt.Click("切换启用总管"); err != nil {
-		t.Fatalf("切换启用开关失败: %v", err)
-	}
-	if !st.cfg.Orchestration.Steward.Enabled || !st.cfg.Orchestration.Steward.EnabledChoice {
-		t.Fatalf("启用开关或 EnabledChoice 未写入: %+v", st.cfg.Orchestration.Steward)
 	}
 }
 

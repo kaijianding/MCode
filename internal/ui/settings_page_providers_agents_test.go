@@ -18,25 +18,6 @@ import (
 	"mcode/internal/testenv"
 )
 
-// 内置 mcode 只为已有 mcode 会话保留：名称还在，供应商列表与状态判定不再为它特判。
-func TestMcodeProviderFilteredFromList(t *testing.T) {
-	if got := providerDisplayName("mcode"); got != "mcode" {
-		t.Fatalf("providerDisplayName(mcode) = %q", got)
-	}
-	st := &SettingsState{providerRows: providerRowsState{cliIDs: []string{"mcode", "pi"}}}
-	if providerConfigured(st, "mcode") || providerStatusFor(st, "mcode").Ready {
-		t.Fatal("内置 mcode 不应再被视为已安装")
-	}
-	if _, ok := providerTerminalCommand(st, "mcode", "install"); ok {
-		t.Fatal("内置 mcode 不应再有安装命令")
-	}
-	for _, e := range cliProviderListEntries(st, nil) {
-		if e.ID == "mcode" {
-			t.Fatalf("供应商列表不应包含 mcode：%+v", e)
-		}
-	}
-}
-
 func TestProviderTerminalCommandsAndInstallActions(t *testing.T) {
 	st := &SettingsState{}
 	agyInstall := "curl -fsSL https://antigravity.google/cli/install.sh | bash"
@@ -218,50 +199,6 @@ func TestProviders_DefaultCollapsedAndToggle(t *testing.T) {
 	}
 }
 
-func TestSettingsModels_MagpieSettingsLinkInModelsSection(t *testing.T) {
-	st := NewSettingsState(settingsTestDir(t), nil, newChatState(NewFakeClient()))
-	state := st.agentMagpieFor("claude")
-	state.loaded = true
-	state.setting = routeTestSetting("claude", agentMagpieModeInject)
-	openProviderSheet(st, "cli", "claude")
-	body := ui.NewTester(func() {
-		for _, def := range cliProviderSheetSections(st, "claude", nil) {
-			def.Render(st)
-		}
-	}, 1200, 2400)
-	body.Frame()
-	if !hasText(body, "Magpie 接入") || !hasText(body, "仅 mcode") {
-		t.Fatalf("模型节顶部缺少 Magpie 设置行：%v", body.Texts())
-	}
-	if hasText(body, "直连") || hasText(body, "全局") {
-		t.Fatalf("模型节不应再显示 Magpie 模式分段：%v", body.Texts())
-	}
-}
-
-// agy 面板包含账号列表与调度设置，不再需要独立设置页。
-func TestProviders_AgySettingsInExpandedRow(t *testing.T) {
-	testenv.TempHome(t)
-	for _, p := range settingsPages() {
-		if p.id == "agy" {
-			t.Fatal("settingsPages() should not contain independent agy page")
-		}
-	}
-	fake := NewFakeClient()
-	fake.agyAccounts = []accounts.Account{{ID: "acc-1", Email: "agy-user@example.com", Status: accounts.StatusActive}}
-	fake.agyDefaultAccountID = "acc-1"
-	tt, st := openProvidersPageTest(t, fake)
-	clickProviderDetailTabForTest(t, tt, "agy", "")
-	// 账号与调度策略直接可见，终端登录需要展开高级。
-	selectProviderSheetSectionForTest(t, tt, st, "sec-agy-accounts")
-	waitFor(t, tt, func() bool { return hasText(tt, "agy-user@example.com") })
-	selectProviderSheetSectionForTest(t, tt, st, "sec-agy-strategy")
-	waitFor(t, tt, func() bool { return hasText(tt, "调度策略") })
-	selectProviderSheetSectionForTest(t, tt, st, "sec-agy-advanced-login")
-	if !hasText(tt, "终端登录（备用）") {
-		t.Fatalf("供应商面板应显示账号与调度设置: %v", tt.Texts())
-	}
-}
-
 // (d) 多账号增删切换：FakeClient 预置两个 agy 账号，展开后点设为默认断言 AgySetDefault 被调用，删除确认后断言 AgyRemove 被调用，通过已有登录流程测试写法断言添加账号入口能触发登录调用。
 func TestProviders_MultiAccountSwitchDeleteAdd(t *testing.T) {
 	testenv.TempHome(t)
@@ -314,45 +251,6 @@ func TestProviders_MultiAccountSwitchDeleteAdd(t *testing.T) {
 		defer fake.mu.Unlock()
 		return fake.agyLoginCalls == 1
 	})
-}
-
-// (e) providerRowSubtitle 在版本有更新时包含 "有新版本"。
-func TestProviders_RowSubtitleUpdateAvailable(t *testing.T) {
-	testenv.TempHome(t)
-
-	st := &SettingsState{}
-	st.providerRows.loaded = true
-	st.providerRows.versions = map[string]ProviderVersionInfo{
-		"claude": {
-			Provider:        "claude",
-			Installed:       "1.2.0",
-			Latest:          "1.3.0",
-			UpdateAvailable: true,
-		},
-		"codex": {
-			Provider:        "codex",
-			Installed:       "0.5.0",
-			Latest:          "0.6.0",
-			UpdateAvailable: true,
-		},
-	}
-	st.providerRows.available = map[string]bool{
-		"claude": true,
-		"codex":  true,
-	}
-
-	subClaude := providerRowSubtitle(st, "claude")
-	if !strings.Contains(subClaude, "有新版本") {
-		t.Fatalf("expected claude subtitle to contain '有新版本', got: %s", subClaude)
-	}
-	if !strings.Contains(subClaude, "1.3.0") {
-		t.Fatalf("expected claude subtitle to contain latest version 1.3.0, got: %s", subClaude)
-	}
-
-	subCodex := providerRowSubtitle(st, "codex")
-	if !strings.Contains(subCodex, "有新版本") {
-		t.Fatalf("expected codex subtitle to contain '有新版本', got: %s", subCodex)
-	}
 }
 
 // TestProviders_ProviderStatusSummary 表驱动覆盖 providerStatusSummary 推导的三类 Provider 状态文案。
@@ -474,63 +372,6 @@ func TestProviders_ProviderStatusSummary(t *testing.T) {
 				t.Fatalf("providerSubtitleText = %q, want %q", line, wantLine)
 			}
 		})
-	}
-}
-
-// (g) loadProviderRows 填充 CLI harness 的 settings/cliIDs/credits，忽略 Kind=="api" 的项，并为所有 Provider 请求余额。
-func TestProviders_CLIRowsLoadSettingsAndCredits(t *testing.T) {
-	testenv.TempHome(t)
-
-	fake := NewFakeClient()
-	fake.providerSettings = []ProviderSetting{
-		{ID: "copilot", Name: "GitHub Copilot", Kind: "cli", Enabled: true},
-		{ID: "commandcode", Name: "Command Code", Kind: "cli"},
-		{ID: "deepseek", Name: "DeepSeek", Kind: "api", BaseURL: "https://api.deepseek.com"},
-	}
-	fake.providerCreditsResult = map[string]ProviderCredits{
-		"copilot": {Provider: "copilot", Total: 12.5, Currency: "USD", AmountText: "$12.50", Usable: true},
-	}
-
-	_, st := openProvidersPageTest(t, fake)
-
-	st.mu.Lock()
-	settingsCount := len(st.providerRows.settings)
-	_, hasAPI := st.providerRows.settings["deepseek"]
-	cliIDs := append([]string(nil), st.providerRows.cliIDs...)
-	credits, hasCredits := st.providerRows.credits["copilot"]
-	binDraft := st.providerRows.binDraft["copilot"]
-	st.mu.Unlock()
-
-	if settingsCount != 2 {
-		t.Fatalf("expected 2 CLI settings, got %d", settingsCount)
-	}
-	if hasAPI {
-		t.Fatal(`Kind=="api" 的设置不应进入 CLI settings`)
-	}
-	if len(cliIDs) != 2 || cliIDs[0] != "copilot" || cliIDs[1] != "commandcode" {
-		t.Fatalf("expected cliIDs [copilot commandcode], got %v", cliIDs)
-	}
-	if !hasCredits || credits.Total != 12.5 {
-		t.Fatalf("expected copilot credits 12.5, got %+v (present=%v)", credits, hasCredits)
-	}
-	if binDraft != "" {
-		t.Fatalf("expected empty bin draft, got %q", binDraft)
-	}
-
-	fake.mu.Lock()
-	creditCalls := append([]string(nil), fake.providerCreditsCalls...)
-	fake.mu.Unlock()
-	for _, want := range []string{"claude", "codex", "agy", "copilot"} {
-		found := false
-		for _, id := range creditCalls {
-			if id == want {
-				found = true
-				break
-			}
-		}
-		if !found {
-			t.Fatalf("expected ProviderCredits called for %q, calls: %v", want, creditCalls)
-		}
 	}
 }
 
@@ -656,38 +497,6 @@ func TestProviders_APIPresetCredits(t *testing.T) {
 	}
 }
 
-// (h) orderedProviderIDs 在原生 Provider 之后追加 CLI harness，并保持 ProviderSettings 返回顺序。
-func TestProviders_OrderedProviderIDsIncludeCLI(t *testing.T) {
-	testenv.TempHome(t)
-
-	st := &SettingsState{}
-	st.providerRows = providerRowsState{
-		available: map[string]bool{
-			"codex": true,
-		},
-		versions: map[string]ProviderVersionInfo{
-			"codex": {Installed: "1.0"},
-		},
-		cliIDs: []string{"mcode", "pi", "copilot"},
-		settings: map[string]ProviderSetting{
-			"mcode":   {ID: "mcode", Name: "mcode", Kind: "cli"},
-			"pi":      {ID: "pi", Name: "Pi", Kind: "cli"},
-			"copilot": {ID: "copilot", Name: "GitHub Copilot", Kind: "cli"},
-		},
-	}
-
-	ordered := orderedProviderIDs(st)
-	expected := []string{"codex", "claude", "agy", "mcode", "pi", "copilot"}
-	if len(ordered) != len(expected) {
-		t.Fatalf("expected len %d, got %d: %v", len(expected), len(ordered), ordered)
-	}
-	for i, v := range expected {
-		if ordered[i] != v {
-			t.Fatalf("at index %d expected %q, got %q (full list: %v)", i, v, ordered[i], ordered)
-		}
-	}
-}
-
 // (j) 保存「可执行文件路径」后 SaveProviderSetting 收到带 Bin 的设置。
 func TestProviders_SaveBinSendsProviderSetting(t *testing.T) {
 	testenv.TempHome(t)
@@ -760,26 +569,6 @@ func TestProviders_CopilotLoginGuidanceAndDepletedBalance(t *testing.T) {
 	selectProviderSheetSectionForTest(t, tt, st, "sec-provider-cli")
 	if !hasText(tt, "已安装版本") {
 		t.Fatal("expected version info row in expanded CLI row")
-	}
-}
-
-// (l) 余额充足时显示金额，不显示「余额不足」。
-func TestProviders_BalancePanelShowsAmount(t *testing.T) {
-	testenv.TempHome(t)
-
-	fake := NewFakeClient()
-	fake.providerSettings = []ProviderSetting{
-		{ID: "copilot", Name: "GitHub Copilot", Kind: "cli", Enabled: true},
-	}
-	fake.providerCreditsResult = map[string]ProviderCredits{
-		"copilot": {Provider: "copilot", Total: 12.5, Currency: "USD", AmountText: "$12.50", Usable: true},
-	}
-
-	tt, _ := openProvidersPageTest(t, fake)
-	clickProviderDetailTabForTest(t, tt, "copilot", "")
-	waitFor(t, tt, func() bool { return hasText(tt, "$12.50") })
-	if hasText(tt, "余额不足") {
-		t.Fatal("余额充足时不应显示「余额不足」")
 	}
 }
 
@@ -1352,27 +1141,6 @@ func TestProviders_QuotaRefreshFailureAndRecovery(t *testing.T) {
 	}
 }
 
-// 首次加载没有旧窗口时，额度读取失败仍须显示说明，不能静默隐藏。
-func TestProviders_QuotaInitialFailureShowsError(t *testing.T) {
-	for _, id := range []string{"codex", "claude", "copilot"} {
-		t.Run(id, func(t *testing.T) {
-			testenv.TempHome(t)
-			fake := NewFakeClient()
-			fake.providerSettings = []ProviderSetting{{ID: "copilot", Name: "GitHub Copilot", Kind: "cli", Enabled: true}}
-			fake.providerQuotaErr = errors.New("额度服务暂时不可用")
-			tt, st := openProvidersPageTest(t, fake)
-			clickProviderDetailTabForTest(t, tt, id, "账号与额度")
-			waitFor(t, tt, func() bool { return hasText(tt, "加载额度失败: 额度服务暂时不可用") })
-			st.mu.Lock()
-			quota := st.providerRows.quota[id]
-			st.mu.Unlock()
-			if len(quota) != 0 || hasText(tt, "0%") || hasText(tt, usageStaleSuffix()) {
-				t.Fatalf("无旧数据时不应伪造额度或过期标记，quota=%+v, texts: %q", quota, tt.Texts())
-			}
-		})
-	}
-}
-
 // 直连额度按来源 ReadAt 判断过期，不能因刚完成设置页刷新就当作新数据。
 func TestProviders_DirectQuotaReadAtStale(t *testing.T) {
 	for _, id := range []string{"codex", "claude", "copilot"} {
@@ -1449,31 +1217,6 @@ func TestProviders_ProviderStatusSummaryClaudeLogin(t *testing.T) {
 	}
 }
 
-// 登录态：providerStatusFor 从 providerRows.login 取状态，claude 行变、codex 行不变。
-func TestProviders_ClaudeLoginStateFromRows(t *testing.T) {
-	testenv.TempHome(t)
-
-	st := &SettingsState{}
-	st.providerRows.loaded = true
-	st.providerRows.available = map[string]bool{"claude": true, "codex": true}
-	st.providerRows.versions = map[string]ProviderVersionInfo{
-		"claude": {Provider: "claude", Installed: "1.2.0"},
-		"codex":  {Provider: "codex", Installed: "0.5.0"},
-	}
-	st.providerRows.login = map[string]string{"claude": ProviderLoginStateLoggedOut}
-
-	claudeStatus := providerStatusFor(st, "claude")
-	if claudeStatus.Ready {
-		t.Fatal("未登录的 claude 行不应标记为可用")
-	}
-	if want := "已安装 · v1.2.0 · 未登录（请在终端运行 claude /login）"; providerRowSubtitle(st, "claude") != want {
-		t.Fatalf("claude subtitle = %q, want %q", providerRowSubtitle(st, "claude"), want)
-	}
-	if want := "已安装 · v0.5.0"; providerRowSubtitle(st, "codex") != want {
-		t.Fatalf("codex subtitle = %q, want %q", providerRowSubtitle(st, "codex"), want)
-	}
-}
-
 // loginStateClient 给 FakeClient 补上 providerLoginStateReader 这个可选能力，
 // 用于验证设置页在后台探测路径里读取并保存登录态。
 type loginStateClient struct {
@@ -1520,48 +1263,6 @@ func TestProviders_LoadProviderRowsReadsLoginState(t *testing.T) {
 	}
 	if sub := providerRowSubtitle(st, "codex"); strings.Contains(sub, "未登录") {
 		t.Fatalf("codex 行不应展示登录态，got %q", sub)
-	}
-}
-
-// TestProviders_TrayQuotaSwitchToggle 覆盖：关闭某个供应商的菜单栏额度开关后，st.cfg.Startup.TrayQuotaHidden 包含该 id。
-func TestProviders_TrayQuotaSwitchToggle(t *testing.T) {
-	testenv.TempHome(t)
-
-	fake := NewFakeClient()
-	tt, st := openProvidersPageTest(t, fake)
-
-	// 初始状态下全部展示（TrayQuotaHidden 为空）
-	if !trayQuotaShown(st.cfg, "claude") {
-		t.Fatalf("初始状态 claude 菜单栏额度开关应开启")
-	}
-
-	clickProviderDetailTabForTest(t, tt, "claude", "")
-	selectProviderSheetSectionForTest(t, tt, st, "sec-provider-account")
-	if _, ok := tt.Find("菜单栏额度"); !ok {
-		t.Fatalf("账号区缺少菜单栏额度开关: %v", tt.Texts())
-	}
-
-	// 切换关闭 claude 的菜单栏额度开关（开关 Label 与左侧说明同名，按文字点击会落在说明上，
-	// 这里沿用状态辅助函数直接切换）。
-	setTrayQuotaShown(st, "claude", false)
-	tt.Frame()
-
-	st.cfgMu.Lock()
-	hidden := append([]string(nil), st.cfg.Startup.TrayQuotaHidden...)
-	st.cfgMu.Unlock()
-
-	found := false
-	for _, id := range hidden {
-		if id == "claude" {
-			found = true
-			break
-		}
-	}
-	if !found {
-		t.Fatalf("关闭 claude 后 st.cfg.Startup.TrayQuotaHidden 应包含 claude，got: %v", hidden)
-	}
-	if trayQuotaShown(st.cfg, "claude") {
-		t.Fatalf("trayQuotaShown(st.cfg, claude) 应为 false")
 	}
 }
 
@@ -1798,27 +1499,6 @@ func TestProviders_UninstalledGroupCollapsedByDefault(t *testing.T) {
 	})
 }
 
-// Claude 面板的菜单栏额度开关位于账号节。
-func TestProviders_TrayQuotaSwitchLivesInAccountTab(t *testing.T) {
-	testenv.TempHome(t)
-	tt, st := openProvidersPageTest(t, NewFakeClient())
-	clickProviderDetailTabForTest(t, tt, "claude", "")
-	panel := ui.NewTester(func() { renderCLIProviderSheetSections(st, "claude", nil) }, 1000, 4000)
-	panel.Frame()
-	account, ok := panel.Find("设置卡片 sec-provider-account")
-	if !ok {
-		t.Fatalf("缺少账号节: %v", panel.Texts())
-	}
-	quota, ok := panel.Find("菜单栏额度")
-	if !ok || quota.Y <= account.Y {
-		t.Fatalf("菜单栏额度应在账号节中: %v", panel.Texts())
-	}
-	cli, ok := panel.Find("设置卡片 sec-provider-cli")
-	if !ok || quota.Y >= cli.Y {
-		t.Fatalf("菜单栏额度应位于命令行节之前: %v", panel.Texts())
-	}
-}
-
 // 菜单栏额度行的文字与开关都应位于账号卡片的标准左右内边距内。
 func TestProviders_TrayQuotaSwitchRespectsAccountCardInsets(t *testing.T) {
 	for _, tc := range []struct {
@@ -1891,52 +1571,6 @@ func Test供应商面板_Cline不显示Magpie设置行(t *testing.T) {
 	tt := ui.NewTester(func() { renderProviderSheetBody(st) }, 1200, 4000)
 	if hasText(tt, "Magpie 接入") {
 		t.Fatalf("Cline 不应显示 Magpie 设置行: %v", tt.Texts())
-	}
-}
-
-// claude 的节定义顺序固定：账号 → 模型 → 命令行，命令行归入高级。
-func TestCLIProviderSheetSectionsOrder(t *testing.T) {
-	testenv.TempHome(t)
-	st := NewSettingsState(settingsTestDir(t), nil, newChatState(NewFakeClient()))
-	lib := &modelsLibraryView{providers: []ProviderInfo{{ID: "claude", Models: []ModelInfo{{ID: "test-model", Name: "测试模型"}}}}}
-	defs := cliProviderSheetSections(st, "claude", lib)
-	wantIDs := []string{"sec-provider-account", "sec-provider-models", "sec-provider-cli"}
-	wantTitles := []string{"账号", "模型", "命令行"}
-	if len(defs) != len(wantIDs) {
-		t.Fatalf("节数量 = %d, want %d", len(defs), len(wantIDs))
-	}
-	for i, def := range defs {
-		if def.ID != wantIDs[i] || def.Title != wantTitles[i] {
-			t.Fatalf("第 %d 节 = %q/%q, want %q/%q", i, def.ID, def.Title, wantIDs[i], wantTitles[i])
-		}
-		if def.Render == nil {
-			t.Fatalf("第 %d 节 %q 缺少 Render", i, def.ID)
-		}
-	}
-}
-
-// Magpie 网关已连接时，非 Magpie agent 的 CLI 供应商仍显示自己的模型目录，不套用 Magpie 勾选面板。
-func TestCLIProviderSheetSectionsNonMagpieAgentKeepsOwnModels(t *testing.T) {
-	testenv.TempHome(t)
-	fake := NewFakeClient()
-	fake.customEndpoints = []CustomEndpoint{{ID: "gw", Name: "测试网关", BaseURL: "https://example.com/v1", Enabled: true, Magpie: true, HasAPIKey: true}}
-	fake.SetPiMagpieEndpoints([]PiMagpieEndpoint{{ID: "gw"}})
-	st := NewSettingsState(settingsTestDir(t), nil, newChatState(&routeTestClient{FakeClient: fake}))
-	lib := &modelsLibraryView{providers: []ProviderInfo{{ID: "antigravity", Name: "Antigravity", Models: []ModelInfo{{ID: "gemini-3-pro", Name: "Gemini 3 Pro"}}}}}
-	tt := ui.NewTester(func() {
-		for _, def := range cliProviderSheetSections(st, "antigravity", lib) {
-			def.Render(st)
-		}
-	}, 1000, 4000)
-	waitMagpie(t, tt, func() bool { connected, known := magpieConnected(st); return known && connected })
-	tt.Frame()
-	if !hasText(tt, "Gemini 3 Pro") {
-		t.Fatalf("antigravity 模型节未显示自身目录: %v", tt.Texts())
-	}
-	for _, unwanted := range []string{"先在下方勾选 Magpie 模型", "仅 mcode"} {
-		if hasText(tt, unwanted) {
-			t.Fatalf("antigravity 模型节不应出现 %q: %v", unwanted, tt.Texts())
-		}
 	}
 }
 

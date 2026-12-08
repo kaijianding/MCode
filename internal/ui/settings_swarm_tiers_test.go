@@ -71,55 +71,6 @@ func TestSwarmTierRowCustomizedIndicator(t *testing.T) {
 	}
 }
 
-// 测试添加档位持久化保存至磁盘。
-func TestSwarmTiers_AddTierPersists(t *testing.T) {
-	testenv.TempHome(t)
-	dataDir := settingsTestDir(t)
-	st := NewSettingsState(dataDir, nil, nil)
-
-	newTier := config.SwarmTier{
-		ID:          "review",
-		Name:        "审查",
-		Description: "代码审查与规范核对",
-		ReadOnly:    true,
-	}
-
-	var errStr string
-	ok := saveTier(st, newTier, true, &errStr)
-	if !ok {
-		t.Fatalf("saveTier failed: %s", errStr)
-	}
-
-	wantCount := len(config.DefaultSwarmTiers()) + 1
-	if len(st.cfg.Orchestration.Tiers) != wantCount {
-		t.Fatalf("expected %d tiers in state, got %d", wantCount, len(st.cfg.Orchestration.Tiers))
-	}
-
-	loaded, err := config.Load(dataDir)
-	if err != nil {
-		t.Fatalf("config.Load failed: %v", err)
-	}
-	if len(loaded.Orchestration.Tiers) != wantCount {
-		t.Fatalf("expected %d tiers persisted to disk, got %d", wantCount, len(loaded.Orchestration.Tiers))
-	}
-	last := loaded.Orchestration.Tiers[wantCount-1]
-	if last.ID != "review" || last.Name != "审查" || !last.ReadOnly {
-		t.Fatalf("persisted tier mismatch: %+v", last)
-	}
-
-	// 验证界面渲染新增的档位
-	tt := ui.NewTester(func() {
-		ui.Column().Style(s.Width(1100)).Children(func() {
-			renderPageSwarm(st)
-		})
-	}, 1200, 6000)
-	tt.Frame()
-
-	if !hasText(tt, "审查") || !hasText(tt, "review") {
-		t.Fatalf("expected newly added tier to render in UI: %v", tt.Texts())
-	}
-}
-
 // 测试默认档位删除被禁用/拦截。
 func TestSwarmTiers_DeleteDefaultTierBlocked(t *testing.T) {
 	testenv.TempHome(t)

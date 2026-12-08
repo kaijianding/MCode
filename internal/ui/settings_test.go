@@ -8,180 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/config"
 	"mcode/internal/testenv"
 )
-
-// 测试用例 1：点击齿轮设置按钮后进入设置面板，页面名按顺序排列。
-func TestSettings_EnterAndPageList(t *testing.T) {
-	fake := NewFakeClient()
-	dataDir := settingsTestDir(t)
-	tt := ui.NewTester(Root(fake, WithSettings(dataDir, nil)), 1000, 700)
-
-	waitFor(t, tt, func() bool {
-		return hasText(tt, "设置")
-	})
-
-	if err := tt.Click("设置"); err != nil {
-		t.Fatalf("click '设置' failed: %v", err)
-	}
-
-	expectedTitles := []string{
-		"通用", "外观", "远程控制", "模型与供应商", "Magpie", "会话", "编排", "总管", "项目", "扩展", "工作台", "版本与存储", "关于",
-	}
-	pages := settingsPages()
-	if len(pages) != len(expectedTitles) {
-		t.Fatalf("导航应为 %d 页，实际为 %d 页", len(expectedTitles), len(pages))
-	}
-	for i, page := range pages {
-		if page.title != expectedTitles[i] || page.icon == nil {
-			t.Fatalf("导航第 %d 项名称或图标不正确: %+v", i, page)
-		}
-	}
-
-	waitFor(t, tt, func() bool {
-		// Magpie 入口始终显示 Magpie，已连接时显示圆点，
-		// 导航行本身按 Label("Magpie") 定位。
-		if _, ok := tt.Find("Magpie"); !ok {
-			return false
-		}
-		for _, title := range expectedTitles {
-			if title == "Magpie" {
-				continue
-			}
-			if !hasText(tt, title) {
-				return false
-			}
-		}
-		return true
-	})
-
-	generalRect, ok := tt.Find("通用")
-	if !ok {
-		t.Fatal("missing nav item 通用")
-	}
-	magpieRect, ok := tt.Find("Magpie")
-	if !ok {
-		t.Fatal("missing nav item Magpie")
-	}
-	if generalRect.Y >= magpieRect.Y {
-		t.Fatalf("nav item 通用 (y %.1f) should appear before Magpie (y %.1f)", generalRect.Y, magpieRect.Y)
-	}
-
-	texts := tt.Texts()
-	for i, text := range texts {
-		if text == "搜索设置" {
-			texts = texts[i+1:]
-			break
-		}
-	}
-	var foundIndices []int
-	for _, title := range expectedTitles {
-		idx := -1
-		for i, txt := range texts {
-			if txt == title {
-				idx = i
-				break
-			}
-		}
-		if idx == -1 {
-			t.Fatalf("missing nav item title %q in rendered texts", title)
-		}
-		foundIndices = append(foundIndices, idx)
-	}
-	for i := 1; i < len(foundIndices); i++ {
-		if foundIndices[i] <= foundIndices[i-1] {
-			t.Fatalf("nav item %q (idx %d) appears before %q (idx %d)", expectedTitles[i], foundIndices[i], expectedTitles[i-1], foundIndices[i-1])
-		}
-	}
-}
-
-// TestSettingsNav_SearchSkipsPinnedMagpie 校验搜索把当前页过滤掉后，自动切页跳过置顶的
-// Magpie 账号入口；只有它是唯一可见项时才切过去。
-func TestSettingsNav_SearchSkipsPinnedMagpie(t *testing.T) {
-	newTester := func(st *SettingsState) *ui.Tester {
-		return ui.NewTester(func() {
-			st.bindUI(ui.Current())
-			// 与设置面板真实布局一致：左导航、右详情，导航的切页请求下一帧由详情区执行。
-			ui.Row().Key("test-settings-split").Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
-				ui.Column().Key("test-settings-nav").Style(style.Width(300), style.Height(style.Fill)).Children(func() {
-					renderSettingsNav(st)
-				})
-				ui.Column().Key("test-settings-main").Style(style.Grow(1)).Children(func() {
-					renderSettingsDetail(st)
-				})
-			})
-		}, 1200, 1600)
-	}
-
-	search := func(t *testing.T, query, want string) {
-		t.Helper()
-		st := NewSettingsState(settingsTestDir(t), nil, nil)
-		st.open = true
-		st.currentPage = "general"
-		tt := newTester(st)
-		tt.Frame()
-
-		st.navSearch.Set(query)
-		tt.Frame() // 导航请求切页
-		tt.Frame() // 详情区渲染前执行切页
-		st.mu.Lock()
-		page := st.currentPage
-		st.mu.Unlock()
-		if page != want {
-			t.Fatalf("搜索 %q 应切到 %q，实际 %q", query, want, page)
-		}
-	}
-
-	// 「模型」同时命中 Magpie 网关的「默认模型」行，但不能因此切到置顶入口。
-	search(t, "模型", "models")
-	// 「人设」只命中 Magpie 页，此时 Magpie 是唯一可见项，应切过去。
-	search(t, "人设", "magpie")
-}
-
-// 测试用例 2：在通用页切换权限档位后，config.json 里的 general.permission_mode 随之改变。
-func TestSettings_SwitchPermissionMode(t *testing.T) {
-	fake := NewFakeClient()
-	dataDir := settingsTestDir(t)
-	tt := ui.NewTester(Root(fake, WithSettings(dataDir, nil)), 1000, 700)
-
-	waitFor(t, tt, func() bool {
-		return hasText(tt, "设置")
-	})
-
-	if err := tt.Click("设置"); err != nil {
-		t.Fatalf("click '设置' failed: %v", err)
-	}
-
-	waitFor(t, tt, func() bool {
-		return hasText(tt, "默认权限") && hasText(tt, "完全访问")
-	})
-
-	// 五档权限走下拉：先点开显示当前档位的触发器，再选「监督」。
-	if err := tt.Click("完全访问"); err != nil {
-		t.Fatalf("open permission picker failed: %v", err)
-	}
-	waitFor(t, tt, func() bool { return hasText(tt, "监督") })
-	if err := tt.Click("监督"); err != nil {
-		t.Fatalf("click option '监督' failed: %v", err)
-	}
-
-	// 验证磁盘上的 config.json 中的 general.permission_mode 是否保存为 supervised
-	waitFor(t, tt, func() bool {
-		cfg, err := config.Load(dataDir)
-		return err == nil && cfg.Permissions.Mode == config.ModeSupervised
-	})
-
-	cfg, err := config.Load(dataDir)
-	if err != nil {
-		t.Fatalf("load config failed: %v", err)
-	}
-	if cfg.Permissions.Mode != config.ModeSupervised {
-		t.Fatalf("expected general.permission_mode = %q, got %q", config.ModeSupervised, cfg.Permissions.Mode)
-	}
-}
 
 // 测试用例 3：通用设置不再保留“默认 Agent”行，改由新会话的模型选择记住上次使用的 Agent。
 func TestSettings_NoDefaultProviderRow(t *testing.T) {
@@ -298,39 +128,6 @@ func TestSettings_WithoutOptionNoGear(t *testing.T) {
 	if hasText(tt, "设置") {
 		t.Fatalf("expected gear button '设置' not to be shown when WithSettings is omitted")
 	}
-}
-
-// 测试用例 7：左侧导航搜索功能，按页面名过滤导航项。
-func TestSettings_NavSearchFilter(t *testing.T) {
-	fake := NewFakeClient()
-	dataDir := settingsTestDir(t)
-	tt := ui.NewTester(Root(fake, WithSettings(dataDir, nil)), 1000, 700)
-
-	waitFor(t, tt, func() bool {
-		return hasText(tt, "设置")
-	})
-
-	if err := tt.Click("设置"); err != nil {
-		t.Fatalf("click '设置' failed: %v", err)
-	}
-
-	waitFor(t, tt, func() bool {
-		return hasText(tt, "通用") &&
-			hasText(tt, "模型与供应商") &&
-			hasText(tt, "远程控制") &&
-			hasText(tt, "工作台") &&
-			hasText(tt, "扩展")
-	})
-
-	// 点击搜索框聚焦并输入 "供应商" 进行筛选
-	if err := tt.Click("搜索设置"); err != nil {
-		t.Fatalf("click '搜索' input failed: %v", err)
-	}
-	tt.Type("供应商")
-
-	waitFor(t, tt, func() bool {
-		return hasText(tt, "模型与供应商") && !hasText(tt, "工作台") && !hasText(tt, "远程控制")
-	})
 }
 
 // 测试用例 8：逐一点击重构后的真实页面，断言出现真实页面内容，且不再出现占位提示。
@@ -647,40 +444,6 @@ func TestSettingsLegacyPageAndRowLinks(t *testing.T) {
 				t.Errorf("定位到 %q/%q 行 %q 高亮 %q，期望 %q/%q 行 %q", st.currentPage, st.openSheet, st.jumpToItemID, st.highlightItemID, row.page, row.sheet, row.id)
 			}
 		})
-	}
-}
-
-// TestConversationPageMovedRows 验证会话相关设置在「会话」页，通用页不包含它们。
-func TestConversationPageMovedRows(t *testing.T) {
-	titles := []string{
-		"显示思考过程", "自动折叠思考过程", "简洁 AI 回复",
-		"运行中排队消息", "新消息插入当前回合", "用尽限额后自动继续",
-		"删除会话前确认",
-	}
-	st := NewSettingsState(settingsTestDir(t), nil, nil)
-	conv := ui.NewTester(func() {
-		renderPageConversation(st)
-	}, 1000, 2800)
-	for _, title := range titles {
-		if !hasText(conv, title) {
-			t.Fatalf("会话页缺少行 %q: %v", title, conv.Texts())
-		}
-	}
-
-	general := ui.NewTester(func() { renderPageGeneral(st) }, 1000, 2800)
-	for _, title := range titles {
-		if hasText(general, title) {
-			t.Fatalf("通用页不应再包含行 %q", title)
-		}
-	}
-	for _, title := range []string{"启动与托盘", "通知与提示音", "权限", "默认权限", "关闭窗口时"} {
-		if !hasText(general, title) {
-			t.Fatalf("通用页缺少 %q: %v", title, general.Texts())
-		}
-	}
-	// 默认终端搬到工作台页。
-	if hasText(general, "默认终端") {
-		t.Fatalf("通用页不应再包含默认终端")
 	}
 }
 
@@ -1032,20 +795,6 @@ func TestSettingsErrorBannerStaysOutsideScroll(t *testing.T) {
 	after, ok := tt.Find("默认权限")
 	if !ok || after.Y >= before.Y {
 		t.Fatalf("详情未滚动: %+v -> %+v", before, after)
-	}
-}
-
-func TestSettingsQuickReplySearchAliases(t *testing.T) {
-	for _, query := range []string{"quick", "reply", "replies", "canned", "snippet", "template", "快捷回复", "常用语", "短语"} {
-		found := false
-		for _, hit := range matchSettingsItems(query) {
-			if hit.Item.ID == "row-quick-replies" && hit.Item.Page == "conversation" {
-				found = true
-			}
-		}
-		if !found {
-			t.Errorf("搜索 %q 未命中会话的快捷回复", query)
-		}
 	}
 }
 

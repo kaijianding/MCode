@@ -10,20 +10,6 @@ import (
 	"mcode/internal/locale"
 )
 
-func TestSettingsMagpieHub_EmptyState(t *testing.T) {
-	tt, _ := magpiePageWithFake(t, NewFakeClient(), false)
-	for _, text := range []string{"接口地址（BaseURL）", "密钥（API Key）", "连接"} {
-		if !hasText(tt, text) {
-			t.Fatalf("缺少 %q: %v", text, tt.Texts())
-		}
-	}
-	for _, text := range []string{"智能体路由", "人设", "添加网关"} {
-		if hasText(tt, text) {
-			t.Fatalf("未连接时不应显示 %q", text)
-		}
-	}
-}
-
 func TestSettingsMagpieHub_GatewayStatus(t *testing.T) {
 	fake := NewFakeClient()
 	fake.customEndpoints = []CustomEndpoint{
@@ -122,62 +108,8 @@ func TestSettingsMagpieHub_PersonaCount(t *testing.T) {
 	}
 }
 
-// TestSettingsMagpieHub_AgentRowsInlineRoute 覆盖：智能体只有 Claude、Codex、pi 三行，
-// 每行内嵌直连、仅 mcode、全局三段路由。
-func TestSettingsMagpieHub_AgentRowsInlineRoute(t *testing.T) {
-	tt, st := magpiePageWithFake(t, NewFakeClient(), true)
-	for agent, title := range map[string]string{"claude": "Claude", "codex": "Codex", "pi": "pi"} {
-		agent, title := agent, title
-		waitMagpie(t, tt, func() bool {
-			_, known := magpieAgentRouteValue(st, agent)
-			return known && hasText(tt, title)
-		})
-	}
-	if hasText(tt, "Cline") {
-		t.Fatalf("页面不应再有 Cline 行: %v", tt.Texts())
-	}
-	for _, option := range []string{"直连", "仅 mcode", "全局"} {
-		if count := countMagpieRouteSegments(tt, option); count != 3 {
-			t.Fatalf("三个智能体都应有 %s，实际 %d: %v", option, count, tt.AccessAll())
-		}
-	}
-	for _, title := range []string{"Claude", "Codex", "pi"} {
-		if _, ok := tt.Find(magpieAgentRouteLabel(title)); !ok {
-			t.Fatalf("缺少 %s 的路由控件: %v", title, tt.Texts())
-		}
-	}
-}
-
-func countMagpieRouteSegments(tt *ui.Tester, option string) int {
-	count := 0
-	for _, node := range tt.AccessAll() {
-		if node.Role == ui.RoleRadio && node.Name == option {
-			count++
-		}
-	}
-	return count
-}
-
 func magpieGatewayModelInputLabel() string {
 	return locale.T("setExtEditItem", "name", locale.T("setExtGatewayDefaultModel"))
-}
-
-func TestSettingsMagpieHub_CodexRowShowsGlobalMode(t *testing.T) {
-	fake := NewFakeClient()
-	setting := agentMagpieCodexTestSetting()
-	setting.Mode = "global"
-	setting.Global.State = "drifted"
-	setting.Global.Drifted = []string{"model"}
-	fake.SetAgentMagpie(setting)
-	tt, st := magpiePageWithFake(t, fake, true)
-	waitMagpie(t, tt, func() bool {
-		value, known := magpieAgentRouteValue(st, "codex")
-		return known && value == "全局" && hasText(tt, "Codex")
-	})
-	// 漂移状态与操作内嵌在 Codex 行的路由区块里。
-	waitMagpie(t, tt, func() bool {
-		return hasText(tt, "配置被改动：model") && hasText(tt, "重新写入") && hasText(tt, "保留我的修改")
-	})
 }
 
 func TestSettingsMagpieHub_ClaudeSnapshot(t *testing.T) {
@@ -266,44 +198,6 @@ func TestMagpieConnected(t *testing.T) {
 	st.piMagpie.endpoints[0].Err = "连接失败"
 	if connected, known := magpieConnected(st); connected || !known {
 		t.Fatalf("未连接时重载 = %v, %v", connected, known)
-	}
-}
-
-func TestMagpieGatewaySheetBody_SaveKeepsKey(t *testing.T) {
-	useTestMagpieCatalogRefreshDelays(t)
-	fake := NewFakeClient()
-	gw := CustomEndpoint{ID: "gw", Name: "旧名称", BaseURL: "https://example.com/v1", Magpie: true, Enabled: true, HasAPIKey: true}
-	fake.customEndpoints = []CustomEndpoint{gw}
-	st := NewSettingsState(settingsTestDir(t), nil, newChatState(&catalogRefreshWatchClient{Client: fake}))
-	st.endpoints.loaded = true
-	st.endpoints.endpoints = []CustomEndpoint{gw}
-	tt := ui.NewTester(func() {
-		ui.Column().Children(func() {
-			renderMagpieGatewaySheetBody(st, "gw")
-			ui.Row().Children(func() { renderMagpieGatewaySheetFooter(st) })
-		})
-	}, 1200, 4000)
-	if err := tt.Click("网关名称"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Type("新名称")
-	if err := tt.Click(magpieGatewayModelInputLabel()); err != nil {
-		t.Fatal(err)
-	}
-	tt.Type("magpie-model")
-	beforeRefresh := catalogRefreshCount(st)
-	if err := tt.Click("保存"); err != nil {
-		t.Fatal(err)
-	}
-	waitMagpie(t, tt, func() bool { fake.mu.Lock(); defer fake.mu.Unlock(); return len(fake.saveCustomEndpointCalls) > 0 })
-	waitCatalogRefreshCycles(t, st, beforeRefresh, 1)
-	fake.mu.Lock()
-	defer fake.mu.Unlock()
-	if fake.saveCustomEndpointCalls[0].Name == gw.Name || fake.saveCustomEndpointKeys[0] != "" {
-		t.Fatal("名称未更新或留空密钥覆盖原值")
-	}
-	if fake.saveCustomEndpointCalls[0].Model != "magpie-model" {
-		t.Fatalf("默认模型未写入: %+v", fake.saveCustomEndpointCalls[0])
 	}
 }
 

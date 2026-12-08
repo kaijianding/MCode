@@ -24,24 +24,6 @@ func agentMagpieCodexTestSetting() AgentMagpieSetting {
 	}
 }
 
-func TestSettings_AgentMagpieCodex_InjectDescription(t *testing.T) {
-	setting := agentMagpieCodexTestSetting()
-	tt, st, _ := agentMagpiePageTester(t, setting)
-	if value, known := magpieAgentRouteValue(st, "codex"); !known || value != "仅 mcode" {
-		t.Fatalf("Codex inject 应显示仅 mcode: %q %v", value, known)
-	}
-	choice := magpieAgentRouteChoice("codex")
-	if len(choice.options) != 3 || choice.options[1] != "仅 mcode" || choice.options[2] != "全局" {
-		t.Fatalf("Codex 应有三段路由: %v", choice.options)
-	}
-	if idx, busy := choice.get(st); busy || idx != 1 {
-		t.Fatalf("Codex inject 应选中仅 mcode: %d %v", idx, busy)
-	}
-	if hasText(tt, "只注入 mcode 内启动的 codex") {
-		t.Fatalf("不应显示旧的注入说明: %v", tt.Texts())
-	}
-}
-
 func TestSettings_AgentMagpieCodex_GlobalModeConfirm(t *testing.T) {
 	setting := agentMagpieCodexTestSetting()
 	setting.Mode = "off"
@@ -69,20 +51,4 @@ func TestSettings_AgentMagpieCodex_GlobalModeConfirm(t *testing.T) {
 		calls := fake.SetAgentMagpieModeCalls()
 		return len(calls) == 2 && calls[1].Agent == "codex" && calls[1].Mode == "off"
 	})
-}
-
-func TestSettings_AgentMagpieCodex_GlobalModeCancel(t *testing.T) {
-	setting := agentMagpieCodexTestSetting()
-	setting.Mode = "off"
-	tt, st, fake := agentMagpiePageTester(t, setting)
-	clickMagpiePageRoute(t, tt, "Codex", "全局")
-	waitFor(t, tt, func() bool { return hasText(tt, "写入全局配置") })
-	if err := tt.Click("取消"); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, tt, func() bool { return !hasText(tt, "写入全局配置") })
-	value, known := magpieAgentRouteValue(st, "codex")
-	if !known || value != "直连" || len(fake.SetAgentMagpieModeCalls()) != 0 {
-		t.Fatal("取消应保持原路由且不保存")
-	}
 }

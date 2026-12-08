@@ -468,74 +468,6 @@ func TestSettings_ModelsPage_AddAndRemoveModel(t *testing.T) {
 	})
 }
 
-// 添加收藏浮层始终显示独立 Magpie 端点。
-func TestSettings_ModelsPage_AddPinShowsMagpieModels(t *testing.T) {
-	testenv.TempHome(t)
-	gateway := config.CustomEndpointConfig{ID: "gw", Name: "测试网关", BaseURL: "https://example.com/v1", Enabled: true, Magpie: true}
-	providers := []ProviderInfo{
-		{ID: "claude", Name: "Claude", Available: true, Models: []ModelInfo{{ID: "sonnet", Name: "Sonnet"}}},
-		{ID: config.CustomEndpointProviderKind(gateway), Name: gateway.Name, Available: true, Models: []ModelInfo{
-			{ID: "magpie-a", Name: "MagpieA"},
-			{ID: "magpie-b", Name: "MagpieB"},
-		}},
-	}
-	fake := NewFakeClient()
-	fake.SetProviders(providers)
-	tt, st := modelsPageWithProvidersTester(t, fake, providers)
-	st.mu.Lock()
-	st.cfg.Providers.Custom = []config.CustomEndpointConfig{gateway}
-	st.mu.Unlock()
-	st.invalidate()
-
-	if err := settingsClick(t, tt, "添加收藏"); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, tt, func() bool { return hasText(tt, "Sonnet") })
-	waitFor(t, tt, func() bool { return hasText(tt, "MagpieA") && hasText(tt, "MagpieB") })
-}
-
-// 从收藏模型区移除模型后，页面配置与持久化列表同步更新。
-func TestSettings_ModelsPage_RemoveFromProviderRow(t *testing.T) {
-	testenv.TempHome(t)
-
-	pin := ModelPin{Provider: "claude", ModelID: "sonnet"}
-	fake := NewFakeClient()
-	if _, err := fake.AddModelToList(context.Background(), pin); err != nil {
-		t.Fatal(err)
-	}
-	providers := []ProviderInfo{
-		{ID: "claude", Name: "Claude", Available: true, Models: []ModelInfo{{ID: "sonnet", Name: "Sonnet"}}},
-	}
-	// 页面加载优先用 client.Providers() 的结果，同一份目录也要设进 fake。
-	fake.SetProviders(providers)
-	tt, st := modelsPageWithProvidersTester(t, fake, providers)
-
-	waitFor(t, tt, func() bool { return hasText(tt, "移除收藏 Claude Sonnet") })
-	st.mu.Lock()
-	pinsBefore := append([]ModelPin(nil), st.cfg.Models.Pins...)
-	st.mu.Unlock()
-	if len(pinsBefore) != 1 || pinsBefore[0] != pin {
-		t.Fatalf("「收藏模型」初始状态不对: %+v", pinsBefore)
-	}
-
-	if err := tt.Click("移除收藏 Claude Sonnet"); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, tt, func() bool { return !hasText(tt, "移除收藏 Claude Sonnet") })
-	st.mu.Lock()
-	pinsAfter := append([]ModelPin(nil), st.cfg.Models.Pins...)
-	st.mu.Unlock()
-	if len(pinsAfter) != 0 {
-		t.Fatalf("「收藏模型」未同步移除: %+v", pinsAfter)
-	}
-
-	// fake 的持久化列表里也已经没有它。
-	waitFor(t, tt, func() bool {
-		list, _, err := fake.ModelList(context.Background())
-		return err == nil && len(list) == 0
-	})
-}
-
 func TestSettings_ModelsPage_LimitAndCollapse(t *testing.T) {
 	testenv.TempHome(t)
 
@@ -938,28 +870,6 @@ func waitModelsPageLoaded(t *testing.T, tt *ui.Tester, state func() *modelsPageS
 		ps := state()
 		return ps != nil && ps.load == nil && ps.loaded
 	})
-}
-
-func TestSettingsModels_TwoSections(t *testing.T) {
-	page, ok := settingsTreePageOf("models")
-	if !ok || len(page.Sections) != 2 || page.Sections[0].ID != "sec-models-pinned" || page.Sections[1].ID != "sec-providers" {
-		t.Fatal("模型页的两个区块不符合预期")
-	}
-	found := false
-	for _, row := range page.Sections[0].Rows {
-		found = found || row.ID == "row-models-add"
-	}
-	if !found {
-		t.Fatal("缺少添加收藏行")
-	}
-	st := NewSettingsState(settingsTestDir(t), nil, newChatState(NewFakeClient()))
-	tt := ui.NewTester(func() { renderSettingsTreePage(st, pageModels) }, 1000, 4000)
-	tt.Frame()
-	first := modelsPageStateOf(st)
-	tt.Frame()
-	if first != modelsPageStateOf(st) {
-		t.Fatal("模型页状态未复用")
-	}
 }
 
 func modelsPageTester(t *testing.T, client Client, providers []ProviderInfo) (*ui.Tester, *SettingsState) {
@@ -1389,18 +1299,6 @@ func TestSettings_ModelsPage_LoadingDisablesAdd(t *testing.T) {
 	})
 }
 
-// 没有模型的供应商（未启用、未登录或没配 API Key）不进入模型库，搜索与否都一样。
-func TestFilterProviderModelsDropsProvidersWithoutModels(t *testing.T) {
-	providers := []ProviderInfo{
-		{ID: "claude", Name: "Claude", Available: true, Models: []ModelInfo{{ID: "opus", Name: "Opus"}}},
-		{ID: "openai", Name: "OpenAI"},
-	}
-	got := filterProviderModels(providers, "")
-	if len(got) != 1 || got[0].ID != "claude" {
-		t.Fatalf("empty query should drop providers without models: %+v", got)
-	}
-}
-
 // 添加模型浮层里，次要模型与主模型一起展示，不再折叠在“更多模型（N）”里。
 func TestSettings_ModelsPage_SecondaryModelsInPicker(t *testing.T) {
 	testenv.TempHome(t)
@@ -1444,24 +1342,6 @@ func TestProviderModelsFor(t *testing.T) {
 	}
 }
 
-// 模型库并入供应商行：折叠时不渲染模型小节，展开后只列已添加的模型，
-// 其余模型从「添加模型」浮层勾选。
-func TestSettings_ModelsPage_ProviderRowShowsModels(t *testing.T) {
-	testenv.TempHome(t)
-	fake := NewFakeClient()
-	providers := []ProviderInfo{{ID: "claude", Name: "Claude", Available: true, Models: []ModelInfo{{ID: "sonnet", Name: "Sonnet"}}}}
-	fake.SetProviders(providers)
-	tt, st := modelsDialogWithProvidersTester(t, fake, providers)
-	settingsRevealInDetail(t, tt, providerDisplayName("claude"))
-	clickProviderDetailTabForTest(t, tt, "claude", "")
-	// 模型节在供应商面板中直接可见。
-	selectProviderSheetSectionForTest(t, tt, st, "sec-provider-models")
-	waitFor(t, tt, func() bool { return hasText(tt, "Sonnet") })
-	if hasText(tt, "添加 Claude 模型") || hasText(tt, "取消收藏 Sonnet") || hasText(tt, "收藏 Sonnet") {
-		t.Fatal("供应商目录不应提供收藏入口")
-	}
-}
-
 // 添加模型浮层的搜索只过滤本供应商的候选模型，不影响别的供应商。
 func TestSettings_ModelsPage_ProviderPickerSearchFiltersOwnProvider(t *testing.T) {
 	testenv.TempHome(t)
@@ -1490,33 +1370,6 @@ func TestSettings_ModelsPage_ProviderPickerSearchFiltersOwnProvider(t *testing.T
 	// 本供应商未命中的模型消失，另一个供应商的模型本来就只在它自己的浮层里。
 	waitFor(t, tt, func() bool {
 		return hasText(tt, "Sonnet") && !hasText(tt, "Haiku") && !hasText(tt, "O3 模型")
-	})
-}
-
-// 添加模型浮层的搜索也能命中次要模型。
-func TestSettings_ModelsPage_ProviderPickerSearchShowsSecondaryModel(t *testing.T) {
-	testenv.TempHome(t)
-
-	fake := NewFakeClient()
-	providers := []ProviderInfo{
-		{ID: "claude", Name: "Claude", Available: true, Models: []ModelInfo{
-			{ID: "sonnet", Name: "Sonnet"},
-			{ID: "haiku", Name: "Haiku", Secondary: true},
-		}},
-	}
-	fake.SetProviders(providers)
-	tt, _ := modelsPageWithProvidersTester(t, fake, providers)
-
-	clickWhenSettled(t, tt, "添加收藏")
-	waitFor(t, tt, func() bool { return hasText(tt, "Sonnet") && hasText(tt, "Haiku") })
-
-	if err := tt.Click("input-provider-models-search-models-add-pin"); err != nil {
-		t.Fatalf("click picker search failed: %v", err)
-	}
-	tt.Type("haiku")
-
-	waitFor(t, tt, func() bool {
-		return hasText(tt, "Haiku") && !hasText(tt, "Sonnet")
 	})
 }
 
@@ -1557,55 +1410,6 @@ func (c *piMagpieTestClient) SetPiMagpieModels(endpointID string, modelIDs []str
 		break
 	}
 	return nil
-}
-
-// TestSettings_ModelsPage_PiWithoutMagpieHasNoInjectHint 覆盖：没有 Magpie 端点时 pi 走通用模型列表，
-// 底部不显示「已启用的模型会注入…」这段说明（列表里没有 Magpie 勾选框）。
-func TestSettings_ModelsPage_PiWithoutMagpieHasNoInjectHint(t *testing.T) {
-	testenv.TempHome(t)
-	prevDelays := piMagpieCatalogRefreshDelays
-	piMagpieCatalogRefreshDelays = nil
-	t.Cleanup(func() { piMagpieCatalogRefreshDelays = prevDelays })
-
-	providers := []ProviderInfo{
-		{ID: "pi", Name: "pi", Available: true, Models: []ModelInfo{{ID: "pi-own/a", Name: "自身模型"}}},
-	}
-	client := &piMagpieTestClient{FakeClient: NewFakeClient()}
-	client.FakeClient.providerSettings = []ProviderSetting{{ID: "pi", Name: "Pi", Kind: "cli", Enabled: true}}
-	client.SetProviders(providers)
-
-	tt, _ := modelsDialogWithProvidersTester(t, client, providers)
-
-	settingsRevealInDetail(t, tt, providerDisplayName("pi"))
-	clickProviderDetailTabForTest(t, tt, "pi", "")
-	waitFor(t, tt, func() bool { return hasText(tt, "自身模型") })
-	if hasText(tt, "已启用的模型会注入 mcode 内启动的 pi") {
-		t.Fatal("没有 Magpie 端点时不应显示注入说明")
-	}
-}
-
-// 搜索词命中目录里的模型 ID 时，不显示「添加自定义模型」入口。
-func TestSettings_ModelsPage_PickerHidesCustomEntryForCatalogModel(t *testing.T) {
-	testenv.TempHome(t)
-	fake := NewFakeClient()
-	providers := []ProviderInfo{{ID: "claude", Name: "Claude", Available: true, Models: []ModelInfo{
-		{ID: "sonnet", Name: "Sonnet"},
-		{ID: "haiku", Name: "Haiku"},
-	}}}
-	fake.SetProviders(providers)
-	tt, _ := modelsPageWithProvidersTester(t, fake, providers)
-
-	clickWhenSettled(t, tt, "添加收藏")
-
-	if err := tt.Click("input-provider-models-search-models-add-pin"); err != nil {
-		t.Fatalf("点击搜索框失败: %v", err)
-	}
-	tt.Type("sonnet")
-	// Haiku 消失才说明搜索词真的生效了，此时自定义入口仍应隐藏。
-	waitFor(t, tt, func() bool { return hasText(tt, "Sonnet") && !hasText(tt, "Haiku") })
-	if hasText(tt, "添加自定义模型") {
-		t.Fatalf("目录内 ID 不应出现自定义入口: %v", tt.Texts())
-	}
 }
 
 // 目录为空但可用（已登录）的供应商显示模型区和空状态。

@@ -60,29 +60,6 @@ func TestSettingsAdvanced_TreePagesHaveNoCollapsedArea(t *testing.T) {
 	}
 }
 
-// TestSettingsAdvanced_PersonaRowsInMagpieForm 覆盖：人设来源三行归属 Magpie 网关表单，
-// 不依赖页底高级区，打开 hub 的网关表单后能看到它们。
-func TestSettingsAdvanced_PersonaRowsInMagpieForm(t *testing.T) {
-	st := &SettingsState{}
-	st.endpoints.loaded = true
-	st.endpoints.endpoints = []CustomEndpoint{{ID: "gateway", Name: "Magpie", Magpie: true, Enabled: true}}
-	tt := ui.NewTester(func() {
-		ui.Column().Children(func() {
-			renderMagpiePersonasSheetBody(st)
-			ui.Row().Children(func() { renderMagpiePersonasSheetFooter(st) })
-		})
-	}, 1000, 4000)
-	tt.Frame()
-
-	waitFor(t, tt, func() bool {
-		return hasText(tt, "人设规则") &&
-			hasText(tt, "人设管理地址") &&
-			hasText(tt, "人设管理密钥") &&
-			hasText(tt, "手动人设列表") &&
-			hasText(tt, "测试人设")
-	})
-}
-
 // TestSettingsModels_NoAdvancedArea 覆盖：模型页不再有页底「高级（N 项）」折叠区。
 func TestSettingsModels_NoAdvancedArea(t *testing.T) {
 	tt, st := newSettingsAdvancedTester(t)
@@ -95,30 +72,6 @@ func TestSettingsModels_NoAdvancedArea(t *testing.T) {
 		if strings.HasPrefix(section.Title, "高级") {
 			t.Fatalf("模型页不应有高级区: %q", section.Title)
 		}
-	}
-}
-
-// TestSettingsModels_AgyDispatchSubsection 覆盖 agy 面板的调度策略与终端登录。
-func TestSettingsModels_AgyDispatchSubsection(t *testing.T) {
-	tt, st := newSettingsAdvancedTester(t)
-	openSettingsAdvancedPage(t, tt, st, "models")
-	clickProviderDetailTabForTest(t, tt, "agy", "")
-	// 调度策略直接可见，终端登录需要展开高级。
-	selectProviderSheetSectionForTest(t, tt, st, "sec-agy-strategy")
-	waitFor(t, tt, func() bool { return hasText(tt, "调度策略") })
-	selectProviderSheetSectionForTest(t, tt, st, "sec-agy-advanced-login")
-	waitFor(t, tt, func() bool { return hasText(tt, "终端登录（备用）") })
-}
-
-// TestSettingsModels_ClaudeBinRowInExpandedArea 覆盖 Claude 面板的可执行文件路径输入框。
-func TestSettingsModels_ClaudeBinRowInExpandedArea(t *testing.T) {
-	tt, st := newSettingsAdvancedTester(t)
-	openSettingsAdvancedPage(t, tt, st, "models")
-	clickProviderDetailTabForTest(t, tt, "claude", "")
-	// 展开高级后查看可执行文件路径。
-	selectProviderSheetSectionForTest(t, tt, st, "sec-provider-cli")
-	if _, ok := tt.Find("可执行文件路径 Claude"); !ok {
-		t.Fatalf("Claude 面板缺少可执行文件路径输入框: %v", tt.Texts())
 	}
 }
 

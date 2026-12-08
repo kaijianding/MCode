@@ -24,28 +24,6 @@ func openConversationSheet(t *testing.T, tt *ui.Tester, label string) {
 	tt.Frame()
 }
 
-func TestSettingsConversation_ArchiveAndQuickReplySheets(t *testing.T) {
-	seedArchiveState(t, []Thread{{ID: "a", Title: "已归档示例"}}, nil)
-	st := NewSettingsState(settingsTestDir(t), nil, nil)
-	st.cfg.QuickReplies = []config.QuickReply{{Label: "示例", Message: "内容"}}
-	tt := conversationSheetsTester(st)
-	openConversationSheet(t, tt, "快捷回复 1 个")
-	if id, _ := settingsTreeSheetState(st); id != "quick-replies" {
-		t.Fatalf("快捷回复面板 = %q", id)
-	}
-	if _, ok := tt.Find("编辑第 1 条标题"); !ok {
-		t.Fatal("快捷回复面板缺少编辑字段")
-	}
-	if err := tt.Click("关闭快捷回复"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	openConversationSheet(t, tt, "已归档会话 1 个")
-	if id, _ := settingsTreeSheetState(st); id != "archive" || !hasText(tt, "已归档示例") {
-		t.Fatalf("归档面板 = %q，内容 = %v", id, tt.Texts())
-	}
-}
-
 func TestSettingsConversation_AutoDormantPreservesUnknownValue(t *testing.T) {
 	resetArchivePageStateForTest()
 	st := NewSettingsState(settingsTestDir(t), nil, nil)

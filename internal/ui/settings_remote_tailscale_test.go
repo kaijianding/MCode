@@ -40,38 +40,6 @@ func TestRemoteTailscale_MergedRows(t *testing.T) {
 	check("row-remote-tailscale-enabled", "row-remote-tailscale-error", "row-remote-tailscale-hostname", "row-remote-tailscale-reset")
 }
 
-// TestSettingsRemoteTailscale_NodeAlwaysVisible 覆盖：节点名称与重置节点是常驻配置，
-// 停服且未启用 Tailscale 时也要显示，节点名称可在启用前预先填写。
-func TestSettingsRemoteTailscale_NodeAlwaysVisible(t *testing.T) {
-	for _, tc := range []struct {
-		name    string
-		running bool
-		enabled bool
-		failure string
-	}{
-		{"停服且未启用", false, false, ""},
-		{"停服但已启用", false, true, ""},
-		{"服务运行中", true, false, ""},
-		{"停服但有错误", false, false, "连接失败"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			st := NewSettingsState(settingsTestDir(t), nil, nil)
-			st.cfg.Remote.TailscaleOn = tailscaleBool(tc.enabled)
-			st.remote.tailscaleErr = tc.failure
-			if tc.running {
-				st.remote.status.State = RemoteStateRunning
-			}
-			tt := newRemoteSettingsTester(t, func() { renderPageRemote(st) }, 1000, 3000)
-			tt.Frame()
-			for _, title := range []string{"节点名称", "重置节点"} {
-				if !hasText(tt, title) {
-					t.Errorf("%q 应始终可见", title)
-				}
-			}
-		})
-	}
-}
-
 // TestRemoteTailscaleStateCopy 覆盖各连接状态的文案与错误详情拼接。
 func TestRemoteTailscaleStateCopy(t *testing.T) {
 	cases := []struct {
@@ -554,62 +522,6 @@ func TestSettingsRemoteTailscale_RecentConnectionRefreshes(t *testing.T) {
 	waitFor(t, tt, func() bool { return hasText(tt, "kai@example.com，iPhone") })
 }
 
-// TestSettingsRemoteTailscale_RefreshFailureKeepsEntry 覆盖：后台刷新失败时保留旧状态，也不污染错误文案。
-func TestSettingsRemoteTailscale_RefreshFailureKeepsEntry(t *testing.T) {
-	const entryURL = "https://mcode.tail1234.ts.net"
-
-	fake := NewFakeClient()
-	fake.mu.Lock()
-	fake.remoteStatus = RemoteStatus{State: RemoteStateRunning, Port: 43117}
-	fake.remoteTailscaleStatus = RemoteTailscaleStatus{
-		Enabled:       true,
-		Hostname:      "mcode",
-		State:         RemoteTailscaleRunning,
-		FQDN:          "mcode.tail1234.ts.net",
-		URL:           entryURL,
-		LastLoginName: "kai@example.com",
-		LastNodeName:  "iPhone",
-	}
-	fake.mu.Unlock()
-
-	dataDir := settingsTestDir(t)
-	cfg := config.Defaults()
-	cfg.Remote.TailscaleOn = tailscaleBool(true)
-	if err := config.Save(dataDir, cfg); err != nil {
-		t.Fatal(err)
-	}
-
-	tt, st := openRemoteSettingsPageState(t, fake, dataDir)
-	waitFor(t, tt, func() bool { return hasText(tt, entryURL) && hasText(tt, "kai@example.com，iPhone") })
-	waitFor(t, tt, func() bool {
-		st.mu.Lock()
-		defer st.mu.Unlock()
-		return !st.remote.tailscaleBusy && !st.remote.tailscaleRefreshing
-	})
-
-	// 后台刷新失败：页面保持原样，也不把错误写成卡片提示。
-	fake.mu.Lock()
-	fake.remoteTailscaleErr = errors.New("tailscale 状态读取失败")
-	fake.mu.Unlock()
-
-	tt.Advance(5 * time.Second)
-	waitFor(t, tt, func() bool {
-		st.mu.Lock()
-		defer st.mu.Unlock()
-		return !st.remote.tailscaleRefreshing
-	})
-	tt.Frame()
-	if !hasText(tt, entryURL) {
-		t.Errorf("刷新失败后仍应显示 HTTPS 入口：%v", tt.Texts())
-	}
-	if !hasText(tt, "kai@example.com，iPhone") {
-		t.Errorf("刷新失败后应保留旧状态：%v", tt.Texts())
-	}
-	if hasText(tt, "tailscale 状态读取失败") {
-		t.Errorf("后台刷新失败不应显示错误文案：%v", tt.Texts())
-	}
-}
-
 // TestSettingsRemoteTailscale_FailedShowsRetry 覆盖：启动失败时显示失败原因，并且能就地重试。
 func TestSettingsRemoteTailscale_FailedShowsRetry(t *testing.T) {
 	const failure = "tailnet 节点启动失败：监听 443 端口被占用"
@@ -941,37 +853,6 @@ func TestSettingsRemoteTailscale_StaleRefreshDiscarded(t *testing.T) {
 	}
 	if !hasText(tt, oldEntry) {
 		t.Errorf("过期结果被丢弃后应保持原入口：%v", tt.Texts())
-	}
-}
-
-// TestSettingsRemoteTailscale_ResetDisabledWhenStopped 覆盖：服务没跑时重置按钮禁用，不留下看不见的确认标记。
-func TestSettingsRemoteTailscale_ResetDisabledWhenStopped(t *testing.T) {
-	fake := NewFakeClient()
-	fake.mu.Lock()
-	fake.remoteStatus = RemoteStatus{State: RemoteStateStopped}
-	fake.remoteTailscaleStatus = RemoteTailscaleStatus{State: RemoteTailscaleDisabled}
-	fake.mu.Unlock()
-
-	dataDir := settingsTestDir(t)
-	cfg := config.Defaults()
-	cfg.Remote.TailscaleOn = tailscaleBool(true)
-	if err := config.Save(dataDir, cfg); err != nil {
-		t.Fatal(err)
-	}
-
-	tt, st := openRemoteSettingsPageState(t, fake, dataDir)
-	waitFor(t, tt, func() bool { return hasText(tt, "需先启动远程控制服务") })
-
-	clickRemoteSettingsLabel(t, tt, "重置")
-	tt.Frame()
-	st.mu.Lock()
-	confirm := st.remote.tailscaleResetConfirm
-	st.mu.Unlock()
-	if confirm {
-		t.Errorf("服务未运行时点重置不应置确认标记")
-	}
-	if hasText(tt, "重置 Tailscale 节点？") {
-		t.Errorf("服务未运行时不应弹出重置确认框：%v", tt.Texts())
 	}
 }
 

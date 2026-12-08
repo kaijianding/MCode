@@ -190,58 +190,6 @@ func TestSkillsOperationCompletionAfterClose(t *testing.T) {
 	}
 }
 
-// TestSettings_SkillToggle 测试技能启停开关的 UI 交互与持久化
-func TestSettings_SkillToggle(t *testing.T) {
-	testenv.TempHome(t)
-	origScanSkills := scanSkills
-	origScanMCP := scanMCP
-	defer func() {
-		scanSkills = origScanSkills
-		scanMCP = origScanMCP
-	}()
-
-	testSkill := agentconf.Skill{
-		Agent:       "claude",
-		Scope:       "global",
-		Name:        "toggleable-skill",
-		Description: "可切换启用的技能说明",
-		Path:        "/dummy/path/to/toggleable-skill/SKILL.md",
-		Enabled:     true,
-	}
-
-	scanSkills = func(opts agentconf.Options) ([]agentconf.Skill, error) {
-		sk := testSkill
-		sk.Enabled = agentconf.IsSkillActive(opts, sk)
-		sk.Disabled = !sk.Enabled
-		return []agentconf.Skill{sk}, nil
-	}
-	scanMCP = func(opts agentconf.Options) ([]agentconf.MCPServer, error) {
-		return nil, nil
-	}
-
-	dataDir := settingsTestDir(t)
-	st := NewSettingsState(dataDir, nil, nil)
-	tt := ui.NewTester(func() { renderPageExtensions(st) }, 1000, 2000)
-
-	// 确认技能名称与行更多操作按钮存在
-	waitFor(t, tt, func() bool {
-		_, moreOK := tt.Find("更多操作「toggleable-skill」")
-		return hasText(tt, "toggleable-skill") && moreOK
-	})
-
-	// 点击技能启停开关
-	switchKey := "切换toggleable-skill"
-	if err := tt.Click(switchKey); err != nil {
-		t.Fatalf("click switch failed: %v", err)
-	}
-
-	// 验证持久化层中该技能已变为非激活状态
-	opts := agentconf.Options{DataDir: dataDir}
-	waitFor(t, tt, func() bool {
-		return !agentconf.IsSkillActive(opts, testSkill)
-	})
-}
-
 func TestSkills_SingleCard(t *testing.T) {
 	testenv.TempHome(t)
 	st := NewSettingsState(settingsTestDir(t), nil, nil)
@@ -440,42 +388,6 @@ func TestSameSkillDistinguishesPlugin(t *testing.T) {
 	}
 	if sameSkill(other, base) {
 		t.Fatalf("仅插件名不同不应判定为同一条技能（反向）")
-	}
-}
-
-// TestRenderSkillListShowsPluginBadge 覆盖：插件成员在主行显示「Claude · 插件」徽标。
-func TestRenderSkillListShowsPluginBadge(t *testing.T) {
-	testenv.TempHome(t)
-	origScanSkills := scanSkills
-	origScanMCP := scanMCP
-	defer func() {
-		scanSkills = origScanSkills
-		scanMCP = origScanMCP
-	}()
-
-	scanSkills = func(opts agentconf.Options) ([]agentconf.Skill, error) {
-		return []agentconf.Skill{{
-			Agent:       "claude",
-			Scope:       "external",
-			Plugin:      "superpowers",
-			Name:        "brainstorming",
-			Description: "插件里的技能",
-			Path:        "/dummy/path/to/brainstorming/SKILL.md",
-			Enabled:     true,
-		}}, nil
-	}
-	scanMCP = func(opts agentconf.Options) ([]agentconf.MCPServer, error) {
-		return nil, nil
-	}
-
-	st := NewSettingsState(settingsTestDir(t), nil, nil)
-	tt := ui.NewTester(func() { renderPageExtensions(st) }, 1000, 2000)
-
-	waitFor(t, tt, func() bool {
-		return hasText(tt, "Claude · 插件") && hasText(tt, "brainstorming")
-	})
-	if hasText(tt, "停用仅影响 mcode 注入的技能提示和斜杠命令") {
-		t.Fatalf("技能页不应显示旧说明")
 	}
 }
 

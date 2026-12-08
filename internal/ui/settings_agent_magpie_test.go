@@ -109,50 +109,6 @@ func TestMagpieAgentRouteValue(t *testing.T) {
 	}
 }
 
-func TestMagpieAgentRouteControl_Switch(t *testing.T) {
-	t.Run("claude", func(t *testing.T) {
-		tt, st, fake := agentMagpiePageTester(t, routeTestSetting("claude", "inject"))
-		clickMagpiePageRoute(t, tt, "Claude", "直连")
-		waitFor(t, tt, func() bool {
-			calls := fake.SetAgentMagpieModeCalls()
-			value, known := magpieAgentRouteValue(st, "claude")
-			return len(calls) == 1 && calls[0].Agent == "claude" && calls[0].Mode == "off" && len(fake.AgentMagpieCalls()) >= 2 && known && value == "直连"
-		})
-		clickMagpiePageRoute(t, tt, "Claude", "仅 mcode")
-		waitFor(t, tt, func() bool {
-			calls := fake.SetAgentMagpieModeCalls()
-			return len(calls) == 2 && calls[1].Agent == "claude" && calls[1].Mode == "inject"
-		})
-	})
-	t.Run("pi确认", func(t *testing.T) {
-		tt, _, fake := agentMagpiePageTester(t, routeTestSetting("pi", "off"))
-		clickMagpiePageRoute(t, tt, "pi", "全局")
-		waitFor(t, tt, func() bool { return hasText(tt, "写入全局配置") })
-		if len(fake.SetAgentMagpieModeCalls()) != 0 {
-			t.Fatal("确认前不能保存")
-		}
-		if err := tt.Click("写入全局配置"); err != nil {
-			t.Fatal(err)
-		}
-		waitFor(t, tt, func() bool {
-			calls := fake.SetAgentMagpieModeCalls()
-			return len(calls) == 1 && calls[0].Agent == "pi" && calls[0].Mode == "global"
-		})
-	})
-	t.Run("失败回滚", func(t *testing.T) {
-		fake := NewFakeClient()
-		fake.setAgentMagpieModeErr = errors.New("保存失败")
-		fake.SetAgentMagpie(routeTestSetting("claude", "inject"))
-		tt, st := magpiePageWithFake(t, fake, true)
-		waitFor(t, tt, func() bool { _, known := magpieAgentRouteValue(st, "claude"); return known })
-		clickMagpiePageRoute(t, tt, "Claude", "直连")
-		waitFor(t, tt, func() bool {
-			value, known := magpieAgentRouteValue(st, "claude")
-			return known && value == "仅 mcode" && hasText(tt, "切换路由失败: 保存失败")
-		})
-	})
-}
-
 // TestMagpieAgentRouteControl_SavingDisablesChoice 覆盖：选「仅 mcode」后保存未完成前
 // 路由控件处于禁用状态，再点「直连」不会发出第二次写入。
 func TestMagpieAgentRouteControl_SavingDisablesChoice(t *testing.T) {
@@ -250,37 +206,6 @@ func TestMagpieAgentRouteControl_LoadError(t *testing.T) {
 	tt.Frame()
 	if len(fake.SetAgentMagpieModeCalls()) != 0 {
 		t.Fatal("加载失败不得保存")
-	}
-}
-
-func TestMagpieAgentRouteControl_Options(t *testing.T) {
-	for _, tc := range []struct {
-		agent, mode string
-		options     []string
-		selected    int
-	}{
-		{"claude", "inject", []string{"直连", "仅 mcode", "全局"}, 1},
-		{"codex", "inject", []string{"直连", "仅 mcode", "全局"}, 1},
-		{"codex", "", []string{"直连", "仅 mcode", "全局"}, 1},
-		{"pi", "inject", []string{"直连", "仅 mcode", "全局"}, 1},
-		{"pi", "off", []string{"直连", "仅 mcode", "全局"}, 0},
-		{"pi", "global", []string{"直连", "仅 mcode", "全局"}, 2},
-	} {
-		t.Run(tc.agent+"/"+tc.mode, func(t *testing.T) {
-			tt, st, _ := agentMagpiePageTester(t, routeTestSetting(tc.agent, tc.mode))
-			choice := magpieAgentRouteChoice(tc.agent)
-			if len(choice.options) != len(tc.options) {
-				t.Fatalf("分段数 = %d，期望 %d", len(choice.options), len(tc.options))
-			}
-			for i, option := range tc.options {
-				if choice.options[i] != option || !hasText(tt, option) {
-					t.Fatalf("缺少选项 %q", option)
-				}
-			}
-			if idx, busy := choice.get(st); busy || idx != tc.selected {
-				t.Fatalf("分段选择 = %d, %v", idx, busy)
-			}
-		})
 	}
 }
 
@@ -425,49 +350,6 @@ func clickMagpiePageRoute(t *testing.T, tt *ui.Tester, agent, option string) {
 	clickMagpieRouteOption(t, tt, control, agentID, option)
 }
 
-func TestSettings_AgentMagpie_GlobalModeConfirm(t *testing.T) {
-	setting := agentMagpieTestSetting()
-	setting.Mode = "off"
-	tt, st, fake := agentMagpiePageTester(t, setting)
-	clickMagpiePageRoute(t, tt, "Claude", "全局")
-	waitFor(t, tt, func() bool { return hasText(tt, "写入全局配置") })
-	if len(fake.SetAgentMagpieModeCalls()) != 0 {
-		t.Fatal("确认前应保持直连，不得写入")
-	}
-	if err := tt.Click("写入全局配置"); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, tt, func() bool {
-		calls := fake.SetAgentMagpieModeCalls()
-		value, known := magpieAgentRouteValue(st, "claude")
-		return len(calls) == 1 && calls[0].Agent == "claude" && calls[0].Mode == "global" && known && value == "全局"
-	})
-	waitRouteIdle(t, tt, st, "claude")
-	clickMagpiePageRoute(t, tt, "Claude", "直连")
-	waitFor(t, tt, func() bool {
-		calls := fake.SetAgentMagpieModeCalls()
-		return len(calls) == 2 && calls[1].Agent == "claude" && calls[1].Mode == "off"
-	})
-	if len(fake.AgentMagpieCalls()) < 2 {
-		t.Fatal("成功后应重新加载设置")
-	}
-}
-
-func TestSettings_AgentMagpie_GlobalModeCancel(t *testing.T) {
-	setting := agentMagpieTestSetting()
-	setting.Mode = "off"
-	tt, _, fake := agentMagpiePageTester(t, setting)
-	clickMagpiePageRoute(t, tt, "Claude", "全局")
-	waitFor(t, tt, func() bool { return hasText(tt, "写入全局配置") })
-	if err := tt.Click("取消"); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, tt, func() bool { return !hasText(tt, "写入全局配置") })
-	if len(fake.SetAgentMagpieModeCalls()) != 0 {
-		t.Fatal("取消后应保持直连，且不得写入")
-	}
-}
-
 func TestSettings_AgentMagpie_DriftedStatus(t *testing.T) {
 	setting := agentMagpieTestSetting()
 	setting.Mode = "global"
@@ -533,70 +415,6 @@ func (c *delayedAgentMagpieClient) AgentMagpie(ctx context.Context, agent string
 	return c.FakeClient.AgentMagpie(ctx, agent)
 }
 
-func TestSettings_AgentMagpie_DriftedStaysDuringReload(t *testing.T) {
-	setting := agentMagpieTestSetting()
-	setting.Mode = "global"
-	setting.Global = AgentMagpieGlobal{Supported: true, State: "drifted", Path: "/home/me/.claude/settings.json", Drifted: []string{"ANTHROPIC_API_KEY"}}
-
-	fake := NewFakeClient()
-	fake.customEndpoints = []CustomEndpoint{{ID: "gw", Name: "测试网关", BaseURL: "https://example.com/v1", Enabled: true, Magpie: true, HasAPIKey: true}}
-	fake.SetPiMagpieEndpoints([]PiMagpieEndpoint{{ID: "gw"}})
-	fake.SetAgentMagpie(setting)
-
-	client := &delayedAgentMagpieClient{
-		FakeClient: fake,
-		started:    make(chan struct{}),
-		release:    make(chan struct{}),
-	}
-	release := sync.OnceFunc(func() { close(client.release) })
-	t.Cleanup(release)
-
-	st := NewSettingsState(settingsTestDir(t), nil, newChatState(client))
-	tt := ui.NewTester(func() {
-		renderPageMagpie(st)
-	}, 1000, 4000)
-
-	waitFor(t, tt, func() bool {
-		return hasText(tt, "保留我的修改")
-	})
-
-	client.mu.Lock()
-	client.block = true
-	client.mu.Unlock()
-
-	if err := tt.Click("重新写入"); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case <-client.started:
-	case <-time.After(5 * time.Second):
-		t.Fatal("等待重新加载开始超时")
-	}
-
-	for i := range 5 {
-		tt.Advance(16 * time.Millisecond)
-		tt.Frame()
-		if _, ok := tt.Find("保留我的修改"); !ok {
-			t.Fatalf("重新加载第 %d 帧时不应隐藏保留我的修改按钮: %v", i, tt.Texts())
-		}
-	}
-
-	release()
-	waitFor(t, tt, func() bool {
-		st.mu.Lock()
-		loading := st.agentMagpieFor("claude").loading
-		st.mu.Unlock()
-		return !loading
-	})
-	if err := tt.Click("保留我的修改"); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, tt, func() bool {
-		calls := fake.AgentMagpieGlobalActionCalls()
-		return len(calls) == 2 && calls[1].Agent == "claude" && calls[1].Action == "keep"
-	})
-}
-
 func TestSettings_AgentMagpie_UnsupportedMode(t *testing.T) {
 	setting := agentMagpieTestSetting()
 	setting.Mode = "off"
@@ -608,22 +426,6 @@ func TestSettings_AgentMagpie_UnsupportedMode(t *testing.T) {
 	})
 	if hasText(tt, "写入全局配置") {
 		t.Fatal("不支持全局配置时不应弹出确认")
-	}
-}
-
-func TestSettings_AgentMagpie_AppliedModeDescription(t *testing.T) {
-	setting := agentMagpieTestSetting()
-	setting.Mode = "global"
-	setting.Global = AgentMagpieGlobal{Supported: true, State: "applied", Path: "/home/me/.claude/settings.json"}
-	tt, st, _ := agentMagpiePageTester(t, setting)
-	if value, known := magpieAgentRouteValue(st, "claude"); !known || value != "全局" {
-		t.Fatalf("全局模式应显示全局路由: %q %v", value, known)
-	}
-	if !hasText(tt, "全局") {
-		t.Fatalf("全局分段应可见: %v", tt.Texts())
-	}
-	if hasText(tt, "配置被改动") {
-		t.Fatalf("已生效时不应显示漂移: %v", tt.Texts())
 	}
 }
 

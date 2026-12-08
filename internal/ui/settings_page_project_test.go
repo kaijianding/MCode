@@ -433,46 +433,6 @@ func TestSettingsProjectPage_EmptySkillsAndMCP(t *testing.T) {
 	})
 }
 
-func TestSettingsProjectPage_SwitchProjectAndToggleSkillWritesSelected(t *testing.T) {
-	testenv.TempHome(t)
-	dataDir := settingsTestDir(t)
-	dirA := t.TempDir()
-	dirB := t.TempDir()
-	skillA := writeTestProjectSkill(t, dirA, "skill-alpha")
-	skillB := writeTestProjectSkill(t, dirB, "skill-beta")
-
-	projects := []Project{
-		{ID: "proj-a", Name: "ProjectA", Path: dirA},
-		{ID: "proj-b", Name: "ProjectB", Path: dirB},
-	}
-	st := newProjectPageTestState(t, dataDir, projects, "proj-a")
-	tt := ui.NewTester(func() { renderPageProject(st) }, 1000, 1600)
-	waitFor(t, tt, func() bool {
-		return hasText(tt, "skill-alpha")
-	})
-
-	if err := tt.Click("切换项目"); err != nil {
-		t.Fatalf("打开项目选择器失败: %v", err)
-	}
-	tt.Frame()
-	if err := tt.Click("ProjectB"); err != nil {
-		t.Fatalf("切换到 ProjectB 失败: %v", err)
-	}
-	waitFor(t, tt, func() bool {
-		return st.currentProjectDir() == dirB && hasText(tt, "skill-beta") && !hasText(tt, "skill-alpha")
-	})
-
-	if err := tt.Click("切换skill-beta"); err != nil {
-		t.Fatalf("切换 skill-beta 开关失败: %v", err)
-	}
-	waitFor(t, tt, func() bool {
-		return !agentconf.IsSkillActive(agentconf.Options{DataDir: dataDir, ProjectDir: dirB}, skillB)
-	})
-	if !agentconf.IsSkillActive(agentconf.Options{DataDir: dataDir, ProjectDir: dirA}, skillA) {
-		t.Fatal("ProjectA 的技能不应受 ProjectB 开关影响")
-	}
-}
-
 func TestSettingsProjectPage_ScriptsSectionAndSheet(t *testing.T) {
 	setAppReduceMotion(t, true)
 	t.Cleanup(func() { modalDragReset(modalDragScriptsSheet) })

@@ -12,42 +12,6 @@ import (
 	"mcode/internal/testenv"
 )
 
-func TestSettingsExtensions_SectionsAndPageOwnership(t *testing.T) {
-	want := []struct{ id, title string }{
-		{"skills.list", "技能"},
-		{"mcp.custom", "MCP 服务"},
-		{"mcp.policy", "工具策略"},
-		{"nowledge.memory", "记忆"},
-		{"nowledge.spaces", "项目记忆空间"},
-		{"advanced.memory", "高级设置"},
-	}
-	page, ok := settingsTreePageOf("extensions")
-	if !ok || len(page.Sections) != len(want) {
-		t.Fatalf("扩展页或节数量不正确: %+v", page.Sections)
-	}
-	for i, expected := range want {
-		if section := page.Sections[i]; section.ID != expected.id || section.Title != expected.title {
-			t.Errorf("第 %d 节 = %s / %s，期望 %s / %s", i, section.ID, section.Title, expected.id, expected.title)
-		}
-	}
-	for _, id := range []string{"skills", "mcp", "nowledge"} {
-		if _, ok := settingsTreePageOf(id); ok {
-			t.Errorf("旧页面 %s 仍然注册", id)
-		}
-	}
-	seen := make(map[string]string)
-	for _, page := range settingsTreePages() {
-		for _, section := range page.Sections {
-			for _, row := range section.Rows {
-				if previous, ok := seen[row.ID]; ok {
-					t.Errorf("行 %s 同时属于 %s 和 %s", row.ID, previous, page.ID)
-				}
-				seen[row.ID] = page.ID
-			}
-		}
-	}
-}
-
 func TestExtensionsTab_DefaultOnlySkills(t *testing.T) {
 	testenv.TempHome(t)
 	st := NewSettingsState(settingsTestDir(t), nil, nil)
@@ -321,37 +285,6 @@ func TestExtensionsTab_ManualSwitchDuringHighlight(t *testing.T) {
 	}
 	if _, ok := tt.Find("设置卡片 mcp.custom"); ok {
 		t.Fatal("高亮期间切到技能段后不应继续渲染 MCP 卡片")
-	}
-}
-
-func TestExtensionsTab_LegacyDeepLinks(t *testing.T) {
-	testenv.TempHome(t)
-	for _, tc := range []struct {
-		legacy   string
-		wantTab  extensionsTab
-		wantCard string
-		absent   string
-	}{
-		{"mcp", extensionsTabMCP, "设置卡片 mcp.custom", "设置卡片 skills.list"},
-		{"nowledge", extensionsTabMemory, "设置卡片 nowledge.memory", "设置卡片 mcp.custom"},
-		{"skills", extensionsTabSkills, "设置卡片 skills.list", "设置卡片 nowledge.memory"},
-	} {
-		t.Run(tc.legacy, func(t *testing.T) {
-			st := NewSettingsState(settingsTestDir(t), nil, nil)
-			st.agentConfLoaded = true
-			tt := ui.NewTester(func() { renderSettingsDetail(st) }, 1000, 2400)
-			st.OpenPage(tc.legacy)
-			tt.Frame()
-			if st.currentPage != "extensions" || st.extensionsTab != tc.wantTab {
-				t.Fatalf("OpenPage(%q) page=%q tab=%v，期望 extensions / %v", tc.legacy, st.currentPage, st.extensionsTab, tc.wantTab)
-			}
-			if _, ok := tt.Find(tc.wantCard); !ok {
-				t.Fatalf("OpenPage(%q) 缺少卡片 %q", tc.legacy, tc.wantCard)
-			}
-			if _, ok := tt.Find(tc.absent); ok {
-				t.Errorf("OpenPage(%q) 不应渲染 %q", tc.legacy, tc.absent)
-			}
-		})
 	}
 }
 

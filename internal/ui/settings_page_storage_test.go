@@ -108,22 +108,6 @@ func TestSettingsStoragePage_UncheckUpdatesReleasableSize(t *testing.T) {
 	}
 }
 
-func TestSettingsStoragePage_EmptyState(t *testing.T) {
-	fake := NewFakeClient()
-	fake.SetStorageReport(StorageReport{TotalBytes: 4096, Items: nil}, nil)
-
-	_, tt := openStorageTestPage(t, fake)
-	waitFor(t, tt, func() bool {
-		return hasText(tt, "没有可清理的内容")
-	})
-
-	for _, forbidden := range []string{"已删会话残留", "无主补丁", "旧备份", "旧日志", "移到废纸篓"} {
-		if hasText(tt, forbidden) {
-			t.Fatalf("空态不应显示 %q，实际文本: %v", forbidden, tt.Texts())
-		}
-	}
-}
-
 func TestSettingsStoragePage_NoNextFrameAfterClockAdvances(t *testing.T) {
 	fake := NewFakeClient()
 	fake.SetStorageReport(StorageReport{

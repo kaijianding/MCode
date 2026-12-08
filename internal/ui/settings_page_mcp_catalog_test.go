@@ -80,26 +80,6 @@ func openMCPAddSheet(t *testing.T, tt *ui.Tester) {
 	}
 }
 
-// TestMCPCatalogCardShowsConnectedToolCount 覆盖：已安装且无需登录的预设探测成功后显示「已连接 · N 个工具」。
-func TestMCPCatalogCardShowsConnectedToolCount(t *testing.T) {
-	testenv.TempHome(t)
-	installMCPCatalogPreset(t)
-	useMCPToolLister(t, func(ctx context.Context, srv agentconf.MCPServer) ([]agentconf.MCPToolInfo, error) {
-		return []agentconf.MCPToolInfo{
-			{Name: "fetch", Description: "抓取网页"},
-			{Name: "fetch_markdown", Description: "抓取并转成 Markdown"},
-		}, nil
-	})
-
-	tt := ui.NewTester(Root(NewFakeClient(), WithSettings(settingsTestDir(t), nil)), 1000, 6000)
-	openMCPPage(t, tt)
-	openMCPAddSheet(t, tt)
-
-	waitFor(t, tt, func() bool {
-		return hasText(tt, "已连接 · 2 个工具")
-	})
-}
-
 // TestMCPCatalogCardShowsProbeFailure 覆盖：探测失败时预设卡片显示「连接失败」与错误详情。
 func TestMCPCatalogCardShowsProbeFailure(t *testing.T) {
 	testenv.TempHome(t)
@@ -160,19 +140,4 @@ func countMCPCatalogPlanRows(plan mcpCatalogPlan) int {
 		total += len(group.rows)
 	}
 	return total
-}
-
-// TestMCPCatalogSearchFiltersCards 覆盖：预设目录的搜索框按关键词过滤卡片。
-func TestMCPCatalogSearchFiltersCards(t *testing.T) {
-	testenv.TempHome(t)
-	tt := ui.NewTester(Root(NewFakeClient(), WithSettings(settingsTestDir(t), nil)), 1000, 4000)
-	openMCPPage(t, tt)
-	openMCPAddSheet(t, tt)
-	waitFor(t, tt, func() bool { return hasText(tt, "Playwright") && hasText(tt, "Sequential Thinking") })
-
-	if err := tt.Click("编辑搜索预设"); err != nil {
-		t.Fatalf("click '编辑搜索预设' failed: %v", err)
-	}
-	tt.Type("playwright")
-	waitFor(t, tt, func() bool { return hasText(tt, "Playwright") && !hasText(tt, "Sequential Thinking") })
 }

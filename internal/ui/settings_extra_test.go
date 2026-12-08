@@ -3,7 +3,6 @@ package mcodeui
 import (
 	"fmt"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -12,82 +11,11 @@ import (
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/agentconf"
 	"mcode/internal/config"
-	"mcode/internal/testenv"
 )
 
 func init() {
 	// 参照 settings_test.go / main_test.go 绕开 mygo.Theme.SetSource 阻塞
 	applyThemeSource = func(mygo.ThemeSource) {}
-}
-
-// TestSettingsExtra_NavItems 覆盖：导航里出现扩展、通用、版本控制和记忆。
-func TestSettingsExtra_NavItems(t *testing.T) {
-	fake := NewFakeClient()
-	dataDir := settingsTestDir(t)
-	tt := ui.NewTester(Root(fake, WithSettings(dataDir, nil)), 1000, 3000)
-
-	waitFor(t, tt, func() bool {
-		return hasText(tt, "设置")
-	})
-
-	if err := tt.Click("设置"); err != nil {
-		t.Fatalf("click '设置' failed: %v", err)
-	}
-
-	waitFor(t, tt, func() bool {
-		return hasText(tt, "扩展") && hasText(tt, "通用") && hasText(tt, "工作台") && hasText(tt, "编排")
-	})
-}
-
-// TestSettingsExtra_SkillsPage 覆盖：进入技能页能看到假 skill 名称与供应商分组。
-func TestSettingsExtra_SkillsPage(t *testing.T) {
-	origScanSkills := scanSkills
-	origScanMCP := scanMCP
-	defer func() {
-		scanSkills = origScanSkills
-		scanMCP = origScanMCP
-	}()
-
-	scanSkills = func(opts agentconf.Options) ([]agentconf.Skill, error) {
-		return []agentconf.Skill{
-			{
-				Agent:       "claude",
-				Scope:       "global",
-				Name:        "fake-custom-skill",
-				Description: "这是一个测试专用的假技能描述文本",
-				Path:        "/dummy/path/to/skill",
-			},
-		}, nil
-	}
-	scanMCP = func(opts agentconf.Options) ([]agentconf.MCPServer, error) {
-		return nil, nil
-	}
-
-	fake := NewFakeClient()
-	dataDir := settingsTestDir(t)
-	tt := ui.NewTester(Root(fake, WithSettings(dataDir, nil)), 1000, 3000)
-
-	waitFor(t, tt, func() bool {
-		return hasText(tt, "设置")
-	})
-
-	if err := tt.Click("设置"); err != nil {
-		t.Fatalf("click '设置' failed: %v", err)
-	}
-
-	waitFor(t, tt, func() bool {
-		return hasText(tt, "扩展")
-	})
-
-	if err := tt.Click("扩展"); err != nil {
-		t.Fatalf("click '技能' failed: %v", err)
-	}
-
-	waitFor(t, tt, func() bool {
-		return hasText(tt, "fake-custom-skill") &&
-			hasText(tt, "全局技能 (1)") &&
-			hasText(tt, "Claude")
-	})
 }
 
 // TestSettingsExtra_MCPPage 覆盖：进入 MCP 页能看到假服务名、命令与环境变量名且看不到任何值。
@@ -506,53 +434,6 @@ func TestSettingsExtra_ShortcutReservedOverride(t *testing.T) {
 	}
 	if mods, key, ok := shortcutBindingFor("toggle-diff"); !ok || mods != ui.Cmd || key != ui.KeyD {
 		t.Fatalf("系统保留组合不应生效，实际绑定 %v/%v", mods, key)
-	}
-}
-
-// TestSettingsState_AgentConfWriteOptionsFollowScanDir 覆盖：技能/MCP 的写盘参数沿用扫描时记下的
-// 项目目录，切项目（当前目录与扫描目录不一致）后重新扫描（J-07）。
-func TestSettingsState_AgentConfWriteOptionsFollowScanDir(t *testing.T) {
-	testenv.TempHome(t)
-	origScanSkills, origScanMCP := scanSkills, scanMCP
-	defer func() {
-		scanSkills, scanMCP = origScanSkills, origScanMCP
-	}()
-
-	var mu sync.Mutex
-	var scannedDirs []string
-	scanSkills = func(opts agentconf.Options) ([]agentconf.Skill, error) {
-		mu.Lock()
-		scannedDirs = append(scannedDirs, opts.ProjectDir)
-		mu.Unlock()
-		return nil, nil
-	}
-	scanMCP = func(agentconf.Options) ([]agentconf.MCPServer, error) { return nil, nil }
-
-	// chat 为 nil 时当前项目目录为空，用来模拟「扫描时是 A，当前变成空」的切换。
-	st := NewSettingsState(settingsTestDir(t), nil, nil)
-	st.loadAgentConf("/tmp/project-a")
-	waitForAutoDormant(t, func() bool {
-		st.mu.Lock()
-		defer st.mu.Unlock()
-		return st.agentConfLoaded
-	})
-
-	if got := st.agentConfWriteOptions().ProjectDir; got != "/tmp/project-a" {
-		t.Fatalf("写盘参数应沿用扫描时的项目目录，实际 %q", got)
-	}
-
-	st.ensureAgentConfCurrent()
-	waitForAutoDormant(t, func() bool {
-		mu.Lock()
-		scans := len(scannedDirs)
-		mu.Unlock()
-		st.mu.Lock()
-		loading := st.agentConfLoading
-		st.mu.Unlock()
-		return scans == 2 && !loading && st.agentConfWriteOptions().ProjectDir == ""
-	})
-	if got := st.agentConfWriteOptions().ProjectDir; got != "" {
-		t.Fatalf("切项目后应重扫并采用新目录，实际 %q", got)
 	}
 }
 

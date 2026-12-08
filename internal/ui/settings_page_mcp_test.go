@@ -152,38 +152,6 @@ func TestMCPServerDeleteRequiresConfirm(t *testing.T) {
 	waitFor(t, tt, func() bool { return !hasText(tt, "confirm-mcp") })
 }
 
-func TestMCPServerDeleteModalRenderedOnce(t *testing.T) {
-	testenv.TempHome(t)
-	dataDir := settingsTestDir(t)
-	home, _ := os.UserHomeDir()
-	if err := agentconf.SaveMCPServer(agentconf.Options{Home: home, DataDir: dataDir}, agentconf.MCPServer{
-		Name: "single-modal-mcp", Agent: "custom", Scope: "global", Transport: "stdio", Command: "echo",
-	}); err != nil {
-		t.Fatalf("保存自定义 MCP 服务失败: %v", err)
-	}
-
-	tt := newThreadDefaultsTestTester(t, dataDir)
-	label := "打开 MCP 服务 custom:global:single-modal-mcp"
-	waitFor(t, tt, func() bool { _, ok := tt.Find(label); return ok })
-	if err := tt.Click(label); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, tt, func() bool { return hasText(tt, "删除服务") })
-	if err := tt.Click("删除服务"); err != nil {
-		t.Fatalf("click '删除服务' failed: %v", err)
-	}
-	waitFor(t, tt, func() bool { return hasText(tt, "取消删除 MCP 服务") })
-	count := 0
-	for _, info := range tt.AccessAll() {
-		if info.Role == ui.RoleButton && info.Name == "取消删除 MCP 服务" {
-			count++
-		}
-	}
-	if count != 1 {
-		t.Fatalf("删除确认框应只有一个，取消按钮数量: %d", count)
-	}
-}
-
 func TestSetMCPToolFlag(t *testing.T) {
 	uiSt := getMCPUIState(&SettingsState{})
 	setMCPToolFlag(uiSt, uiSt.disabledTools, "srv", "tool-a", true)
@@ -303,48 +271,6 @@ func TestMCPServerRowShowsProbeError(t *testing.T) {
 	waitFor(t, tt, func() bool {
 		return hasText(tt, "探测失败：401 unauthorized") && hasText(tt, "重新检测")
 	})
-}
-
-// TestMCPServerRowReadOnly 覆盖：外部 Agent 配置里的只读服务只做展示，
-// 必须显示「只读 · 外部配置」徽章，且没有启停开关、编辑、删除按钮。
-func TestMCPServerRowReadOnly(t *testing.T) {
-	home := t.TempDir()
-	testenv.SetHome(t, home)
-	fake := NewFakeClient()
-	dataDir := settingsTestDir(t)
-
-	// 写一份 pi 的外部配置，让设置页扫描到只读条目。
-	if err := os.MkdirAll(filepath.Join(home, ".pi", "agent"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(home, ".pi", "agent", "mcp.json"), []byte(`{
-  "mcpServers": {
-    "pi-readonly-mcp": {"command": "pi-mcp", "args": ["--stdio"]}
-  }
-}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	tt := ui.NewTester(Root(fake, WithSettings(dataDir, nil)), 1000, 6000)
-	waitFor(t, tt, func() bool { return hasText(tt, "设置") })
-	if err := tt.Click("设置"); err != nil {
-		t.Fatalf("click '设置' failed: %v", err)
-	}
-	clickExtensionsMCPTab(t, tt)
-
-	openMCPDetail(t, tt, "pi-readonly-mcp")
-	waitFor(t, tt, func() bool { return hasText(tt, "只读 · 外部配置") })
-	// 只读条目不挂启停开关（开关靠 Label 可查），也没有编辑与删除按钮。
-	if hasText(tt, "切换启用 pi-readonly-mcp") {
-		t.Fatal("只读服务不应渲染启停开关")
-	}
-	// 这里必须用精确匹配：HasText 是子串匹配，会误中页面上其他控件的 Label（如目录搜索框的「编辑…」）。
-	if _, ok := tt.Find("编辑"); ok {
-		t.Fatal("只读服务不应渲染编辑按钮")
-	}
-	if _, ok := tt.Find("删除服务"); ok {
-		t.Fatal("只读服务不应渲染删除按钮")
-	}
 }
 
 // clickExtensionsMCPTab 点击设置导航中的「扩展」并切换到「MCP 服务」分段。

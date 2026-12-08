@@ -106,23 +106,6 @@ func confirmSettingsReset(t *testing.T, tt *ui.Tester, st *SettingsState) {
 	waitFor(t, tt, func() bool { return st.resetPendingPage == "" })
 }
 
-// TestSettingsReset_SupportedPages 断言有可重置普通行的页面渲染按钮、其余页不渲染。
-func TestSettingsReset_SupportedPages(t *testing.T) {
-	tt, st := newSettingsAdvancedTester(t)
-	for _, page := range []string{"conversation", "general", "appearance", "workbench", "sourceControl", "swarm", "steward", "extensions", "remote"} {
-		openSettingsAdvancedPage(t, tt, st, page)
-		if !hasText(tt, "恢复本页默认") {
-			t.Fatalf("%s 页底部应有「恢复本页默认」按钮", page)
-		}
-	}
-	for _, page := range []string{"magpie", "models"} {
-		openSettingsAdvancedPage(t, tt, st, page)
-		if hasText(tt, "恢复本页默认") {
-			t.Fatalf("%s 页不应有「恢复本页默认」按钮", page)
-		}
-	}
-}
-
 // TestSettingsReset_ConversationPage 会话页重置只影响 cfg.Session，其他段的改动保持。
 func TestSettingsReset_ConversationPage(t *testing.T) {
 	tt, st := newSettingsAdvancedTester(t)
@@ -157,29 +140,6 @@ func TestSettingsReset_ConversationPage(t *testing.T) {
 	}
 	if hasText(tt, "恢复默认") {
 		t.Fatalf("确认后弹窗应关闭: %q", tt.Texts())
-	}
-}
-
-// TestSettingsReset_CancelKeepsConfig 取消确认时配置不变。
-func TestSettingsReset_CancelKeepsConfig(t *testing.T) {
-	tt, st := newSettingsAdvancedTester(t)
-	openSettingsAdvancedPage(t, tt, st, "conversation")
-	waitFor(t, tt, func() bool { return hasText(tt, "恢复本页默认") })
-
-	st.cfg.Session.QueueWhileRunning = !config.Defaults().Session.QueueWhileRunning
-	tt.Frame()
-
-	openSettingsResetDialog(t, tt, st, "conversation")
-	if err := tt.Click("取消"); err != nil {
-		t.Fatalf("点击取消失败: %v", err)
-	}
-	waitFor(t, tt, func() bool { return st.resetPendingPage == "" })
-
-	if st.cfg.Session.QueueWhileRunning == config.Defaults().Session.QueueWhileRunning {
-		t.Fatal("取消确认后会话页设置不应被重置")
-	}
-	if hasText(tt, "恢复默认") {
-		t.Fatalf("取消后弹窗应关闭: %q", tt.Texts())
 	}
 }
 

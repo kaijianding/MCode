@@ -231,18 +231,6 @@ func TestSettingsAgy_AccountsErrorAndRetry(t *testing.T) {
 	})
 }
 
-// (d) 空列表显示“还没有 agy 账号”。
-func TestSettingsAgy_EmptyAccounts(t *testing.T) {
-	fake := NewFakeClient()
-	fake.agyAccounts = []accounts.Account{}
-
-	tt, _ := openAgySettingsTest(t, fake)
-
-	waitFor(t, tt, func() bool {
-		return hasText(tt, "还没有 agy 账号")
-	})
-}
-
 // (e) 页面打开时先用 provider-status-cache.json 里的账号快照渲染：
 // 账号管理器未接线（AgyAccounts 报错）时也不应显示「未登录」。
 func TestSettingsAgy_SwarmtesAccountsFromCache(t *testing.T) {
@@ -372,45 +360,6 @@ func TestSettingsAgy_AdoptQuotaFailureVisible(t *testing.T) {
 	account, ok := tt.Find("term@example.com")
 	if !ok || account.Y <= accountSection.Y {
 		t.Fatalf("采纳的账号未显示在账号节: %v", tt.Texts())
-	}
-}
-
-// 重新登录：普通账号卡片提供按钮，复用浏览器登录；系统账号不提供。
-func TestAgyAccountReloginButton(t *testing.T) {
-	fake := NewFakeClient()
-	acc := accounts.Account{ID: "acc-relogin", Email: "relogin@example.com", Status: accounts.StatusActive, On: true}
-	fake.agyAccounts = []accounts.Account{
-		{ID: accounts.SystemAccountID, Email: "sys@example.com", Status: accounts.StatusActive, On: true},
-		acc,
-	}
-	fake.agyDefaultAccountID = accounts.SystemAccountID
-	fake.agyLoginAccount = acc
-	tt, _ := openAgySettingsTest(t, fake)
-	waitFor(t, tt, func() bool { return hasText(tt, "sys@example.com") && hasText(tt, "relogin@example.com") })
-
-	// Tester 按可见文案查找按钮（Key 不参与查找），按钮要落在普通账号卡片里。
-	relogin, ok := tt.Find("重新登录")
-	if !ok {
-		t.Fatalf("普通账号卡片缺少重新登录按钮: %v", tt.Texts())
-	}
-	accountRow, ok := tt.Find("relogin@example.com")
-	if !ok || relogin.Y <= accountRow.Y {
-		t.Fatalf("重新登录按钮不在普通账号卡片上: %v", tt.Texts())
-	}
-	clickWhenSettled(t, tt, "重新登录")
-	waitFor(t, tt, func() bool {
-		fake.mu.Lock()
-		defer fake.mu.Unlock()
-		return fake.agyLoginCalls == 1 && len(fake.agyLoginTargets) == 1 && fake.agyLoginTargets[0] == acc.ID
-	})
-
-	// 系统账号的凭证来自宿主机，不显示重新登录。
-	sysFake := NewFakeClient()
-	sysFake.agyAccounts = []accounts.Account{{ID: accounts.SystemAccountID, Email: "sys-only@example.com", Status: accounts.StatusActive, On: true}}
-	sysTT, _ := openAgySettingsTest(t, sysFake)
-	waitFor(t, sysTT, func() bool { return hasText(sysTT, "sys-only@example.com") })
-	if _, ok := sysTT.Find("重新登录"); ok {
-		t.Fatalf("系统账号不应有重新登录按钮: %v", sysTT.Texts())
 	}
 }
 

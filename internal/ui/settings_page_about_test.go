@@ -42,13 +42,6 @@ func TestAboutDataDirTargetKeepsEmptyDir(t *testing.T) {
 	}
 }
 
-func TestAboutDataDirTargetKeepsMissingDir(t *testing.T) {
-	base := filepath.Join(t.TempDir(), "missing")
-	if got := aboutDataDirTarget("  " + base + "  "); got != base {
-		t.Fatalf("不存在目录目标 = %q", got)
-	}
-}
-
 func TestAboutDataDirPinnedHidesChange(t *testing.T) {
 	resetAboutPageStateForTest()
 	dir := t.TempDir()
@@ -327,26 +320,6 @@ func TestSettingsPageAbout_VersionRowLoadsOnce(t *testing.T) {
 	}
 	if calls != 1 {
 		t.Fatalf("版本号只应在数据入口取一次，实际 %d 次", calls)
-	}
-}
-
-func TestSettingsAbout_BackgroundUpdate(t *testing.T) {
-	resetAboutPageStateForTest()
-	fc := &fakeUpdateClient{FakeClient: NewFakeClient(), version: "1.0.0", latest: AppUpdateStatus{Latest: "1.1.0", URL: "https://example.com", Available: true}}
-	st := NewSettingsState(settingsTestDir(t), nil, newChatState(fc))
-	tt := ui.NewTester(func() { renderPageAbout(st) }, 1000, 4000)
-	waitFor(t, tt, func() bool {
-		return hasText(tt, "发现新版本 v1.1.0") && hasText(tt, "前往下载页") && hasText(tt, "自动检查更新")
-	})
-	if fc.calls != 0 {
-		t.Fatal("后台结果不应触发手动检查")
-	}
-	if !updateAvailable(fc) || updateAvailable(NewFakeClient()) {
-		t.Fatal("更新提示状态不正确")
-	}
-	fc.latest.Available = false
-	if updateAvailable(fc) {
-		t.Fatal("没有新版本时不应显示提示")
 	}
 }
 

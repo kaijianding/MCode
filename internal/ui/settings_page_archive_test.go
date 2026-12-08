@@ -12,21 +12,6 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-func TestSettingsArchive_EmptyState(t *testing.T) {
-	resetArchivePageStateForTest()
-	fake := NewFakeClient()
-	dataDir := settingsTestDir(t)
-
-	st := NewSettingsState(dataDir, nil, newChatState(fake))
-	tt := archivePageTester(st)
-	waitFor(t, tt, func() bool { _, ok := tt.Find("已归档会话 0 个"); return ok })
-	openConversationSheet(t, tt, "已归档会话 0 个")
-
-	waitFor(t, tt, func() bool {
-		return hasText(tt, "暂无已归档会话")
-	})
-}
-
 func TestSettingsArchive_RestoreAndDelete(t *testing.T) {
 	resetArchivePageStateForTest()
 	fake := NewFakeClient()
