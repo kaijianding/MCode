@@ -873,3 +873,55 @@ func TestSwarmSettings_PairEditorRedesignLayoutAndReset(t *testing.T) {
 		t.Fatal("expected UI to remain idle without continuous redraw under ReduceMotion")
 	}
 }
+
+// swarmPairNames 返回当前配对的名称顺序。
+func swarmPairNames(pairs []config.SwarmPair) []string {
+	names := make([]string, len(pairs))
+	for i, p := range pairs {
+		names[i] = p.Name
+	}
+	return names
+}
+
+func TestSwarmPairReorder(t *testing.T) {
+	testenv.TempHome(t)
+	dataDir := settingsTestDir(t)
+	st := NewSettingsState(dataDir, nil, nil)
+	for _, name := range []string{"A", "B", "C", "D"} {
+		swarmPairSave(st, config.SwarmPair{Name: name, LeadProvider: config.ProviderClaude}, true)
+	}
+	assertOrder := func(want ...string) {
+		t.Helper()
+		if got := swarmPairNames(st.cfg.Orchestration.Pairs); !reflect.DeepEqual(got, want) {
+			t.Fatalf("内存顺序 = %v, want %v", got, want)
+		}
+		disk, err := config.Load(dataDir)
+		if err != nil {
+			t.Fatalf("config.Load: %v", err)
+		}
+		if got := swarmPairNames(disk.Orchestration.Pairs); !reflect.DeepEqual(got, want) {
+			t.Fatalf("磁盘顺序 = %v, want %v", got, want)
+		}
+	}
+	assertOrder("A", "B", "C", "D")
+
+	// 正向移动：A 移到下标 2。
+	if !swarmPairReorder(st, 0, 2) {
+		t.Fatal("正向移动应返回 true")
+	}
+	assertOrder("B", "C", "A", "D")
+
+	// 反向移动：D 移到最前。
+	if !swarmPairReorder(st, 3, 0) {
+		t.Fatal("反向移动应返回 true")
+	}
+	assertOrder("D", "B", "C", "A")
+
+	// 越界与原地不动：返回 false，顺序不变。
+	for _, c := range [][2]int{{-1, 1}, {1, -1}, {4, 0}, {0, 4}, {2, 2}} {
+		if swarmPairReorder(st, c[0], c[1]) {
+			t.Fatalf("swarmPairReorder(%d, %d) 应返回 false", c[0], c[1])
+		}
+	}
+	assertOrder("D", "B", "C", "A")
+}

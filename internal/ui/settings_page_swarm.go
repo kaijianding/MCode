@@ -2,6 +2,7 @@ package mcodeui
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -126,6 +127,38 @@ func swarmPairDelete(st *SettingsState, id string) bool {
 	if !ok {
 		return false
 	}
+	if !st.save() {
+		st.mu.Lock()
+		st.cfgMu.Lock()
+		st.cfg.Orchestration.Pairs = oldPairs
+		st.cfgMu.Unlock()
+		st.mu.Unlock()
+		st.publish(settingsDomainSwarm, settingsDomainCfg)
+		return false
+	}
+	st.publish(settingsDomainSwarm, settingsDomainCfg)
+	return true
+}
+
+// swarmPairReorder 把下标 from 的配对移到 to 并持久化保存；越界或 from==to 返回 false 且不保存，保存失败时回滚。
+func swarmPairReorder(st *SettingsState, from, to int) bool {
+	if st == nil {
+		return false
+	}
+	st.mu.Lock()
+	st.cfgMu.Lock()
+	pairs := st.cfg.Orchestration.Pairs
+	if from == to || from < 0 || to < 0 || from >= len(pairs) || to >= len(pairs) {
+		st.cfgMu.Unlock()
+		st.mu.Unlock()
+		return false
+	}
+	oldPairs := cloneSwarmPairsSlice(pairs)
+	moved := pairs[from]
+	pairs = slices.Delete(pairs, from, from+1)
+	st.cfg.Orchestration.Pairs = slices.Insert(pairs, to, moved)
+	st.cfgMu.Unlock()
+	st.mu.Unlock()
 	if !st.save() {
 		st.mu.Lock()
 		st.cfgMu.Lock()
@@ -585,7 +618,7 @@ func resetSwarmPairCapabilities(pair *config.SwarmPair, lead bool) {
 }
 
 // renderSwarmPairRow 渲染单条模型配对行。
-func renderSwarmPairRow(st *SettingsState, uiSt *swarmPairsUIState, p config.SwarmPair, providers []ProviderInfo) {
+func renderSwarmPairRow(st *SettingsState, uiSt *swarmPairsUIState, p config.SwarmPair, providers []ProviderInfo, dragFromSig *ui.Signal[int], dragDySig *ui.Signal[float32]) {
 	findPair := func() config.SwarmPair {
 		for _, cur := range st.cfg.Orchestration.Pairs {
 			if cur.ID == p.ID {
@@ -594,13 +627,116 @@ func renderSwarmPairRow(st *SettingsState, uiSt *swarmPairsUIState, p config.Swa
 		}
 		return p
 	}
+	// 行由 ui.For 按 ID 复用，重排后下标会变，所以每次现算。
+	idxOf := func() int {
+		st.domainSignal(settingsDomainCfg).Get()
+		for i, cur := range st.cfg.Orchestration.Pairs {
+			if cur.ID == p.ID {
+				return i
+			}
+		}
+		return -1
+	}
+	pairCount := func() int {
+		st.domainSignal(settingsDomainCfg).Get()
+		return len(st.cfg.Orchestration.Pairs)
+	}
 	pairName := swarmPairTitle(p, providers)
+
+	targetOffset := func() float32 {
+		from := dragFromSig.Get()
+		if from < 0 {
+			return 0
+		}
+		idx, n, dy := idxOf(), pairCount(), dragDySig.Get()
+		target := modelDragTargetIndex(from, dy, settingsModelRowHeight+1, n)
+		if idx == from {
+			return dy
+		}
+		if idx > from && idx <= target {
+			return -(settingsModelRowHeight + 1)
+		}
+		if idx < from && idx >= target {
+			return settingsModelRowHeight + 1
+		}
+		return 0
+	}
+	animOffset := motionAnimateTo(targetOffset, DurSnap, EaseSnap)
+
 	ui.Row().Key("row-swarm-pair-"+p.ID).
-		Style(style.Padding(settingsRowPadY, settingsRowPadX), style.Align(style.Center), style.Justify(style.SpaceBetween)).
+		Style(
+			style.Height(settingsModelRowHeight),
+			style.Padding(settingsRowPadY, settingsRowPadX),
+			style.Align(style.Center),
+			style.Justify(style.SpaceBetween),
+			style.When(func() bool { return dragFromSig.Get() == idxOf() }, style.Of(
+				style.Background(style.Palette.Surface),
+				style.Radius(RadiusMD),
+			)),
+			ui.LivePose(func() style.Transform {
+				if dragFromSig.Get() == idxOf() {
+					return style.Transform{Y: dragDySig.Get()}
+				}
+				return style.Transform{Y: animOffset.Get()}
+			}),
+		).
 		Children(func() {
 			ui.Row().Key("content-swarm-pair-"+p.ID).
 				Style(style.Gap(Space4), style.Align(style.Center), style.Grow(1)).
 				Children(func() {
+					ui.Show(func() bool { return pairCount() > 1 }, func() {
+						handle := ui.Row().Key("handle-swarm-pair-"+p.ID).
+							Group().
+							Label(locale.T("setExtDragReorderItem", "name", pairName)).
+							Tooltip(locale.T("setExtDragReorder")).
+							Style(
+								style.Width(ControlSM),
+								style.Height(ControlSM),
+								style.Align(style.Center),
+								style.Justify(style.Center),
+								style.When(func() bool { return dragFromSig.Get() == idxOf() }, style.Cursor(style.CursorGrabbing)),
+								style.When(func() bool { return dragFromSig.Get() != idxOf() }, style.Cursor(style.CursorGrab)),
+							)
+						dragging := false
+						var lastY, dy float32
+						handle.OnPointer(func(ev ui.PointerEvent) {
+							if ev.Button != 0 {
+								return
+							}
+							switch ev.Kind {
+							case ui.PointerPress:
+								dragging, lastY, dy = true, ev.Window.Y, 0
+								dragFromSig.Set(idxOf())
+								dragDySig.Set(0)
+							case ui.PointerMove:
+								if !dragging {
+									return
+								}
+								dy += ev.Window.Y - lastY
+								lastY = ev.Window.Y
+								dragDySig.Set(dy)
+							case ui.PointerRelease, ui.PointerCancel:
+								if !dragging {
+									return
+								}
+								dragging = false
+								from := dragFromSig.Peek()
+								swarmPairReorder(st, from, modelDragTargetIndex(from, dy, settingsModelRowHeight+1, pairCount()))
+								dragFromSig.Set(-1)
+								dragDySig.Set(0)
+							}
+						})
+						handle.Children(func() {
+							ui.Icon(iconGrip).Style(
+								style.Width(IconMD),
+								style.Height(IconMD),
+								style.TextColor(style.Palette.TextMuted),
+								style.Opacity(0.7),
+								style.GroupHover(style.Opacity(1)),
+							)
+						})
+					})
+
 					ui.DynamicOn(func() [2]string {
 						st.domainSignal(settingsDomainCfg).Get()
 						st.domainSignal(settingsDomainProviders).Get()
@@ -905,6 +1041,7 @@ func renderSwarmPairsBody(st *SettingsState) {
 	st.bindUI(ui.Current())
 	providers := settingsModelPickerCatalog(st).Providers
 	uiSt := getSwarmUIState(st)
+	dragFromSig, dragDySig := ui.NewSignal(-1), ui.NewSignal(float32(0))
 
 	// 顶部说明文字与操作按钮
 	ui.Row().Key("row-swarm-pairs-header").
@@ -1006,7 +1143,7 @@ func renderSwarmPairsBody(st *SettingsState) {
 			}, func() {
 				renderSettingsDivider("div-swarm-pair-" + id)
 			})
-			renderSwarmPairRow(st, uiSt, pair, providers)
+			renderSwarmPairRow(st, uiSt, pair, providers, dragFromSig, dragDySig)
 		})
 	})
 }
