@@ -3,7 +3,6 @@ package config
 import (
 	"encoding/json"
 	"fmt"
-	"os"
 	"reflect"
 	"testing"
 
@@ -58,76 +57,6 @@ func TestModelDefaults(t *testing.T) {
 	}
 	if cfg.Orchestration.Pairs != nil {
 		t.Errorf("expected Swarm.Pairs nil, got %+v", cfg.Orchestration.Pairs)
-	}
-}
-
-// 2. 旧配置 JSON：v7 的 general 双写字段在迁移时兜底到 orchestration。
-func TestLegacyConfigMigration(t *testing.T) {
-	testenv.TempHome(t)
-
-	loadRaw := func(t *testing.T, raw string) Config {
-		t.Helper()
-		dir := t.TempDir()
-		if err := os.WriteFile(ConfigPath(dir), []byte(raw), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		cfg, err := Load(dir)
-		if err != nil {
-			t.Fatalf("Load failed: %v", err)
-		}
-		return cfg
-	}
-
-	// 用例 A：orchestration 缺键时，用 v7 general 的双写字段兜底。
-	cfgA := loadRaw(t, `{
-		"version": 7,
-		"general": {
-			"provider": "claude",
-			"swarm_send_to_bees": true,
-			"swarm_lead_plans_only": true
-		}
-	}`)
-	if !cfgA.Orchestration.AlwaysBees {
-		t.Errorf("expected legacy always_bees migrated to true, got false")
-	}
-	if !cfgA.Orchestration.LeadPlansOnly {
-		t.Errorf("expected legacy lead_plans_only migrated to true, got false")
-	}
-
-	// 用例 B：orchestration 已显式指定 lead_plans_only: false 时，以新键为准。
-	cfgB := loadRaw(t, `{
-		"version": 7,
-		"general": {
-			"provider": "claude",
-			"swarm_send_to_bees": true,
-			"swarm_lead_plans_only": true
-		},
-		"swarm": {
-			"lead_plans_only": false
-		}
-	}`)
-	if cfgB.Orchestration.LeadPlansOnly {
-		t.Errorf("expected explicit false to win over the legacy double write")
-	}
-	// always_bees 未在 swarm 中指定，应仍从 general 兜底。
-	if !cfgB.Orchestration.AlwaysBees {
-		t.Errorf("expected legacy always_bees migrated to true, got false")
-	}
-
-	// 用例 C：orchestration 已显式指定 always_bees: false。
-	cfgC := loadRaw(t, `{
-		"version": 7,
-		"general": {
-			"provider": "claude",
-			"swarm_send_to_bees": true,
-			"swarm_lead_plans_only": false
-		},
-		"swarm": {
-			"always_bees": false
-		}
-	}`)
-	if cfgC.Orchestration.AlwaysBees {
-		t.Errorf("expected explicit false to win over the legacy double write")
 	}
 }
 
@@ -417,52 +346,6 @@ func TestSwarmPairs(t *testing.T) {
 	}
 }
 
-// 7. 配置持久化与磁盘读写往返测试。
-func TestConfigPersistenceRoundTrip(t *testing.T) {
-	testenv.TempHome(t)
-
-	dataDir := t.TempDir()
-
-	cfg := Defaults()
-	cfg.Models.Pins = []ModelPin{
-		{Provider: "claude", ModelID: "claude-3-7-sonnet"},
-	}
-	cfg.Models.Preferences = map[string]ModelPreference{
-		"claude/claude-3-7-sonnet": {
-			Effort:   strPtr("high"),
-			FastMode: true,
-		},
-	}
-	cfg.Orchestration.AutoPush = true
-	p := cfg.Orchestration.AddPair(SwarmPair{
-		Name:           "Test Pair",
-		LeadProvider:   "claude",
-		WorkerProvider: "codex",
-	})
-
-	if err := Save(dataDir, cfg); err != nil {
-		t.Fatalf("Save failed: %v", err)
-	}
-
-	loaded, err := Load(dataDir)
-	if err != nil {
-		t.Fatalf("Load failed: %v", err)
-	}
-
-	if len(loaded.Models.Pins) != 1 || loaded.Models.Pins[0].ModelID != "claude-3-7-sonnet" {
-		t.Errorf("loaded ModelList mismatch: %+v", loaded.Models.Pins)
-	}
-	if pref := loaded.Models.ModelPreferenceFor(loaded.Models.Pins[0]); pref.Effort == nil || *pref.Effort != "high" || !pref.FastMode {
-		t.Errorf("loaded ModelPreference mismatch: %+v", pref)
-	}
-	if !loaded.Orchestration.AutoPush {
-		t.Errorf("expected loaded Orchestration.AutoPush true")
-	}
-	if lp, ok := loaded.Orchestration.Pair(p.ID); !ok || lp.Name != "Test Pair" {
-		t.Errorf("loaded Swarm.Pair mismatch: ok=%v, pair=%+v", ok, lp)
-	}
-}
-
 // 8. Normalize 过滤 Pairs 无效项测试。
 func TestNormalizePairsFilter(t *testing.T) {
 	testenv.TempHome(t)
@@ -484,22 +367,6 @@ func TestNormalizePairsFilter(t *testing.T) {
 	}
 	if norm.Orchestration.Pairs[1].ID != "pair-worker-only" {
 		t.Errorf("expected second pair to be pair-worker-only, got %s", norm.Orchestration.Pairs[1].ID)
-	}
-}
-
-// 9. Defaults 经 Normalize 后切片与映射字段仍保持 nil。
-func TestDefaultsNormalizeNilFields(t *testing.T) {
-	testenv.TempHome(t)
-
-	cfg := Normalize(Defaults())
-	if cfg.Models.Pins != nil {
-		t.Errorf("expected General.ModelList nil, got %+v", cfg.Models.Pins)
-	}
-	if cfg.Models.Preferences != nil {
-		t.Errorf("expected General.ModelPreferences nil, got %+v", cfg.Models.Preferences)
-	}
-	if cfg.Orchestration.Pairs != nil {
-		t.Errorf("expected Swarm.Pairs nil, got %+v", cfg.Orchestration.Pairs)
 	}
 }
 

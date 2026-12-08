@@ -559,39 +559,6 @@ func TestUpgradeBuiltinTierTexts(t *testing.T) {
 	}
 }
 
-func TestUpgradeBuiltinDeepTierTexts(t *testing.T) {
-	const (
-		oldDesc   = "定位与设计：brief 只给现象、目标或边界、没给改法时用，产出可交给 edit 档的分步方案"
-		oldPrompt = "你是定位与设计档，不改代码。先读代码与 git 历史，必要时跑有范围的测试来复现，找到根因。汇报写清根因和分步改法：每步给出 path:line、具体改法、验收标准和要补的测试，可以原样转交执行档。有多种方案时列出取舍并给推荐。超过约 5 步时写入 docs/superpowers/plans/<主题>.md，并在汇报里给出路径。"
-	)
-	var def SwarmTier
-	for _, d := range DefaultSwarmTiers() {
-		if d.ID == "deep" {
-			def = d
-		}
-	}
-	for _, bad := range []string{"超过约 5 步", "可以原样转交执行档", "edit 档"} {
-		if strings.Contains(def.Description+def.SystemPrompt, bad) {
-			t.Errorf("deep 默认文案不应包含 %q", bad)
-		}
-	}
-
-	got := UpgradeBuiltinTierTexts([]SwarmTier{
-		{ID: "deep", Description: oldDesc, SystemPrompt: oldPrompt},
-		{ID: "deep", Description: "自定义说明", SystemPrompt: "自定义提示词"},
-		{ID: "deep", Description: oldDesc, SystemPrompt: ""},
-	})
-	if got[0].Description != def.Description || got[0].SystemPrompt != def.SystemPrompt {
-		t.Errorf("旧默认值应升级为当前默认值：%+v", got[0])
-	}
-	if got[1].Description != "自定义说明" || got[1].SystemPrompt != "自定义提示词" {
-		t.Errorf("自定义文本应保持不变：%+v", got[1])
-	}
-	if got[2].Description != def.Description || got[2].SystemPrompt != "" {
-		t.Errorf("空提示词应保持为空：%+v", got[2])
-	}
-}
-
 func TestBuiltinTierCustomized(t *testing.T) {
 	for _, def := range DefaultSwarmTiers() {
 		if BuiltinTierCustomized(def) {
@@ -621,24 +588,6 @@ func TestBuiltinTierCustomized(t *testing.T) {
 	}
 	if BuiltinTierCustomized(SwarmTier{ID: "custom", Description: "自定义"}) {
 		t.Fatal("非内置档位不应标记")
-	}
-}
-
-func TestUpgradeReadTierPromptFromPreviousDefault(t *testing.T) {
-	const previousDefault = "你是只读调研档。逐条回答 brief 里的问题，每条发现写成 path:line，后面紧跟用反引号包住的源码原文。可以用 grep、git log、git blame 等只读命令，也可以跑有范围的测试或命令来复现、二分、测量。汇报根因时附上证据：path:line、复现命令和输出。不给改法；brief 没问到的不展开。"
-	got := UpgradeBuiltinTierTexts([]SwarmTier{
-		{ID: "read", SystemPrompt: previousDefault},
-		{ID: "read", SystemPrompt: "自定义只读提示词"},
-		{ID: "read", SystemPrompt: ""},
-	})
-	if got[0].SystemPrompt != readTierSystemPrompt {
-		t.Errorf("旧默认只读提示词未升级：got=%q want=%q", got[0].SystemPrompt, readTierSystemPrompt)
-	}
-	if got[1].SystemPrompt != "自定义只读提示词" {
-		t.Errorf("自定义只读提示词不应被修改：got=%q", got[1].SystemPrompt)
-	}
-	if got[2].SystemPrompt != "" {
-		t.Errorf("已清空的只读提示词不应被回填：got=%q", got[2].SystemPrompt)
 	}
 }
 

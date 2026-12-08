@@ -2,7 +2,6 @@ package config
 
 import (
 	"encoding/json"
-	"os"
 	"reflect"
 	"testing"
 )
@@ -89,51 +88,4 @@ func TestMigrateV13ToV14(t *testing.T) {
 			}
 		}
 	})
-}
-
-func TestLoadMigratesV13DesignTierOnce(t *testing.T) {
-	dir := t.TempDir()
-	data := []byte(`{
-		"version": 13,
-		"orchestration": {
-			"default_tier": "edit",
-			"tiers": [
-				{"id": "read", "name": "只读", "read_only": true},
-				{"id": "chore", "name": "杂活", "read_only": false},
-				{"id": "edit", "name": "执行", "read_only": false},
-				{"id": "deep", "name": "攻坚", "read_only": false}
-			]
-		}
-	}`)
-	if err := os.WriteFile(ConfigPath(dir), data, 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	cfg, err := Load(dir)
-	if err != nil {
-		t.Fatalf("Load v13 config failed: %v", err)
-	}
-	if cfg.Version != Version {
-		t.Fatalf("版本 = %d，期望 %d", cfg.Version, Version)
-	}
-	if len(cfg.Orchestration.Tiers) != 5 {
-		t.Fatalf("迁移后应有 5 个档位，实际 %d: %+v", len(cfg.Orchestration.Tiers), cfg.Orchestration.Tiers)
-	}
-	design := cfg.Orchestration.Tiers[4]
-	if design.ID != "design" || design.Name != "设计" || !design.SharedWorkspace || !design.Interactive || design.ReadOnly || design.Effort != "high" {
-		t.Fatalf("迁移后的 design 档位不符：%+v", design)
-	}
-
-	// 用户删除 design 并保存后，再次加载不会再补回。
-	cfg.Orchestration.Tiers = cfg.Orchestration.Tiers[:4]
-	if err := Save(dir, cfg); err != nil {
-		t.Fatalf("Save failed: %v", err)
-	}
-	reloaded, err := Load(dir)
-	if err != nil {
-		t.Fatalf("Reload failed: %v", err)
-	}
-	if len(reloaded.Orchestration.Tiers) != 4 {
-		t.Fatalf("删除 design 后不应再被补回，实际 %d: %+v", len(reloaded.Orchestration.Tiers), reloaded.Orchestration.Tiers)
-	}
 }

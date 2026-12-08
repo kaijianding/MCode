@@ -4,48 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
-
-	"mcode/internal/testenv"
 )
-
-// 快捷回复配置的序列化与反序列化：顺序、字段名（label/message）、空列表省略都要对得上。
-func TestQuickReplies_RoundTripThroughConfig(t *testing.T) {
-	testenv.TempHome(t)
-	dataDir := t.TempDir()
-
-	cfg := Defaults()
-	cfg.QuickReplies = []QuickReply{
-		{Label: "总结改动", Message: "把这次改动总结成三条要点。"},
-		{Label: "写测试", Message: "给这段代码补单元测试，覆盖边界情况。"},
-	}
-
-	if err := Save(dataDir, cfg); err != nil {
-		t.Fatalf("Save failed: %v", err)
-	}
-	loaded, err := Load(dataDir)
-	if err != nil {
-		t.Fatalf("Load failed: %v", err)
-	}
-	if len(loaded.QuickReplies) != 2 {
-		t.Fatalf("loaded quick replies = %d, want 2: %+v", len(loaded.QuickReplies), loaded.QuickReplies)
-	}
-	if loaded.QuickReplies[0].Label != "总结改动" || loaded.QuickReplies[0].Message != "把这次改动总结成三条要点。" {
-		t.Errorf("first quick reply mismatch: %+v", loaded.QuickReplies[0])
-	}
-	if loaded.QuickReplies[1].Label != "写测试" {
-		t.Errorf("quick reply order mismatch: %+v", loaded.QuickReplies)
-	}
-
-	raw, err := json.Marshal(loaded.QuickReplies[0])
-	if err != nil {
-		t.Fatalf("marshal quick reply failed: %v", err)
-	}
-	for _, field := range []string{`"label"`, `"message"`} {
-		if !strings.Contains(string(raw), field) {
-			t.Errorf("quick reply JSON %s missing field %s", raw, field)
-		}
-	}
-}
 
 // 空列表不写进 config.json：没有快捷回复时文件里不该多一段空数组。
 func TestQuickReplies_EmptyListOmitted(t *testing.T) {

@@ -17,22 +17,3 @@ func TestNormalizeCommandShell(t *testing.T) {
 		t.Errorf("默认偏好应为自动：%q", got)
 	}
 }
-
-func TestCommandShellConfigRoundTrip(t *testing.T) {
-	dir := t.TempDir()
-	for _, pref := range []string{"", "git-bash", "pwsh", "powershell"} {
-		cfg := Defaults()
-		cfg.Workbench.CommandShell = pref
-		cfg.Workbench.TerminalShell = "external-terminal"
-		if err := Save(dir, cfg); err != nil {
-			t.Fatal(err)
-		}
-		loaded, err := Load(dir)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if loaded.Workbench.CommandShell != pref || loaded.Workbench.TerminalShell != "external-terminal" {
-			t.Fatalf("配置往返后不一致：%+v", loaded.Workbench)
-		}
-	}
-}

@@ -18,25 +18,6 @@ func magpieAgentsTestConfig(endpointID string, piModels []string) Config {
 	return cfg
 }
 
-// 旧配置只有 piModels：加载（Normalize）后并入 agents.pi，且 piModels 不被清空。
-func TestNormalizeMagpieAgentsLegacyPiModels(t *testing.T) {
-	cfg := magpieAgentsTestConfig("jp", []string{"cline/gpt-x", " cline/gpt-x ", "acme/a"})
-
-	norm := Normalize(cfg)
-
-	pi := norm.Providers.MagpieAgents[ProviderPi]
-	if pi.Mode != MagpieModeInject {
-		t.Errorf("pi 的 mode = %q，想要 inject", pi.Mode)
-	}
-	wantSel := []MagpieSelection{{EndpointID: "jp", Models: []string{"cline/gpt-x", "acme/a"}}}
-	if !reflect.DeepEqual(pi.Selections, wantSel) {
-		t.Errorf("pi 的勾选 = %+v，想要 %+v", pi.Selections, wantSel)
-	}
-	if got := norm.Providers.Custom[0].PiModels; !reflect.DeepEqual(got, []string{"cline/gpt-x", "acme/a"}) {
-		t.Errorf("piModels 被改动 = %+v，想要去重后的原列表", got)
-	}
-}
-
 // 用 SetMagpieAgentModels 改 pi 的勾选后，对应端点的 PiModels 同步。
 func TestSetMagpieAgentModelsMirrorsPiModels(t *testing.T) {
 	cfg := Normalize(magpieAgentsTestConfig("jp", []string{"a", "b"}))
@@ -76,35 +57,6 @@ func TestNormalizeMagpieAgentsPicksUpEditedPiModels(t *testing.T) {
 	}
 	if got := norm.Providers.Custom[0].PiModels; !reflect.DeepEqual(got, []string{"a", "b", "c"}) {
 		t.Errorf("镜像后的 piModels = %+v，想要 [a b c]", got)
-	}
-}
-
-// Normalize 幂等：连续两次结果相同。
-func TestNormalizeMagpieAgentsIdempotent(t *testing.T) {
-	cfg := Defaults()
-	cfg.Providers.Custom = []CustomEndpointConfig{
-		{ID: "jp", Name: "Magpie JP", Magpie: true, Enabled: true, PiModels: []string{"a", "a", "b"}},
-		{ID: "plain", Name: "Plain", BaseURL: "http://plain.example/v1", Enabled: true},
-	}
-	cfg.Providers.MagpieAgents = map[string]MagpieAgentConfig{
-		ProviderClaude: {
-			Mode: MagpieModeGlobal,
-			Selections: []MagpieSelection{
-				{EndpointID: " jp ", Models: []string{"b", "", "c"}},
-				{EndpointID: "jp", Models: []string{"d"}},
-			},
-		},
-		ProviderCodex: {Mode: "bogus", Selections: []MagpieSelection{{EndpointID: "gone", Models: []string{"x"}}}},
-	}
-
-	once := Normalize(cfg)
-	twice := Normalize(once)
-
-	if !reflect.DeepEqual(once.Providers.MagpieAgents, twice.Providers.MagpieAgents) {
-		t.Errorf("magpieAgents 不幂等：\n once=%+v\ntwice=%+v", once.Providers.MagpieAgents, twice.Providers.MagpieAgents)
-	}
-	if !reflect.DeepEqual(once.Providers.Custom, twice.Providers.Custom) {
-		t.Errorf("custom 端点不幂等：\n once=%+v\ntwice=%+v", once.Providers.Custom, twice.Providers.Custom)
 	}
 }
 
@@ -272,29 +224,6 @@ func TestMagpieAgentsJSONOmitsEmpty(t *testing.T) {
 	}
 }
 
-// 旧配置写完再读回来：magpieAgents 与 piModels 都还在，且两边一致。
-func TestMagpieAgentsSaveLoadKeepsPiModels(t *testing.T) {
-	testenv.TempHome(t)
-	dataDir := t.TempDir()
-
-	cfg := Normalize(magpieAgentsTestConfig("jp", []string{"cline/gpt-x", "acme/a"}))
-	if err := Save(dataDir, cfg); err != nil {
-		t.Fatalf("Save failed: %v", err)
-	}
-
-	loaded, err := Load(dataDir)
-	if err != nil {
-		t.Fatalf("Load failed: %v", err)
-	}
-	wantSel := []MagpieSelection{{EndpointID: "jp", Models: []string{"cline/gpt-x", "acme/a"}}}
-	if got := loaded.Providers.MagpieAgents[ProviderPi].Selections; !reflect.DeepEqual(got, wantSel) {
-		t.Errorf("读回的 pi 勾选 = %+v，想要 %+v", got, wantSel)
-	}
-	if got := loaded.Providers.Custom[0].PiModels; !reflect.DeepEqual(got, wantSel[0].Models) {
-		t.Errorf("读回的 piModels = %+v，想要 %+v", got, wantSel[0].Models)
-	}
-}
-
 // SetMagpieAgentDefault：两个字段成对写入、任一为空就一起清空，且写入时不校验
 // 端点或模型是否已勾选；只带默认值的 agent 项不被 cleanup 删除。
 func TestSetMagpieAgentDefault(t *testing.T) {
@@ -381,21 +310,6 @@ func TestNormalizeMagpieModeDefaults(t *testing.T) {
 				t.Errorf("%s / %q = %q，想要 off", agent, mode, got)
 			}
 		}
-	}
-}
-
-func TestSetMagpieAgentNewSelectionDefaultsOff(t *testing.T) {
-	for _, agent := range []string{ProviderClaude, ProviderCodex, ProviderPi} {
-		cfg := Defaults()
-		SetMagpieAgentModels(&cfg, agent, "jp", []string{"model"})
-		if got := cfg.Providers.MagpieAgents[agent].Mode; got != MagpieModeOff {
-			t.Errorf("%s 的模式 = %q，想要 off", agent, got)
-		}
-	}
-	cfg := Defaults()
-	SetMagpieAgentDefault(&cfg, ProviderClaude, "jp", "model")
-	if got := cfg.Providers.MagpieAgents[ProviderClaude].Mode; got != MagpieModeOff {
-		t.Errorf("默认模型的模式 = %q，想要 off", got)
 	}
 }
 

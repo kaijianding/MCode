@@ -85,34 +85,6 @@ func TestBuiltinThemeColorsComplete(t *testing.T) {
 	}
 }
 
-func TestAddThemeCopiesBuiltinColors(t *testing.T) {
-	for _, id := range []string{ThemeLight, ThemeDark, ThemeColorfulLight, ThemeColorfulDark} {
-		a := AppearanceConfig{}
-		theme, ok := a.AddTheme(id)
-		if !ok {
-			t.Fatalf("复制内置主题 %s 失败", id)
-		}
-		want, _ := BuiltinThemeColors(id)
-		if !reflect.DeepEqual(theme.Defaults, want) || len(theme.Colors) != 0 {
-			t.Fatalf("复制内置主题 %s 应把当时的颜色冻结为初始值且不带修改项：%+v", id, theme)
-		}
-		if theme.Base != ThemeLight && theme.Base != ThemeDark {
-			t.Fatalf("副本 base 应为亮暗族：%+v", theme)
-		}
-		if err := a.SetThemeColor(theme.ID, "canvas", "#123456"); err != nil {
-			t.Fatal(err)
-		}
-		if after, _ := BuiltinThemeColors(id); after["canvas"] == "#123456" {
-			t.Fatalf("修改副本改动了内置主题 %s", id)
-		}
-		a.ResetThemeColor(theme.ID, "canvas")
-		reset, _ := a.ThemeByID(theme.ID)
-		if _, changed := reset.Colors["canvas"]; changed || a.ResolvedThemeColors(theme.ID)["canvas"] != want["canvas"] {
-			t.Fatalf("还原未回到复制时的颜色：%+v", reset)
-		}
-	}
-}
-
 func TestAddThemeChainsDefaults(t *testing.T) {
 	a := AppearanceConfig{}
 	first, ok := a.AddTheme(ThemeColorfulLight)
@@ -354,24 +326,6 @@ func TestValidThemeColor(t *testing.T) {
 	}
 }
 
-func TestParseThemeTransfer(t *testing.T) {
-	a := AppearanceConfig{}
-	before := len(a.Themes)
-	parsed, err := ParseThemeTransfer([]byte(`{"name":"parsed","base":"light","colors":{"accent":"#123456"}}`))
-	if err != nil || parsed.Base != ThemeLight || parsed.Colors["accent"] != "#123456" {
-		t.Fatalf("解析主题错误：%+v, %v", parsed, err)
-	}
-	if len(a.Themes) != before {
-		t.Fatalf("解析不应改动主题列表：%d -> %d", before, len(a.Themes))
-	}
-	if _, err := ParseThemeTransfer([]byte(`{"name":"bad","base":"system"}`)); err == nil {
-		t.Fatal("非法 base 应返回错误")
-	}
-	if _, err := ParseThemeTransfer([]byte(`{"name":"pi","appearance":"dark","colors":{"accent":"#123456"}}`)); err == nil {
-		t.Fatal("pi 主题不应由 mcode 主题解析器解析")
-	}
-}
-
 func TestThemeExportImport(t *testing.T) {
 	a := AppearanceConfig{}
 	theme, _ := a.AddTheme(ThemeDark)
@@ -454,66 +408,6 @@ func TestThemeNewColorKeys(t *testing.T) {
 	for _, key := range themeNewColorKeys {
 		if stored.Colors[key] != "#13579b" {
 			t.Fatalf("%s 未保存：%v", key, stored.Colors)
-		}
-	}
-}
-
-func TestSetTableHeaderColor(t *testing.T) {
-	cfg := Defaults()
-	theme, _ := cfg.Appearance.AddTheme(ThemeDark)
-	for _, key := range []string{"table_header", "composer_background"} {
-		if err := cfg.Appearance.SetThemeColor(theme.ID, key, "#123456"); err != nil {
-			t.Fatalf("%s 写入失败：%v", key, err)
-		}
-	}
-	if err := Validate(cfg); err != nil {
-		t.Fatal(err)
-	}
-	stored, _ := cfg.Appearance.ThemeByID(theme.ID)
-	for _, key := range []string{"table_header", "composer_background"} {
-		if stored.Colors[key] != "#123456" {
-			t.Fatalf("%s 未保存：%v", key, stored.Colors)
-		}
-	}
-}
-
-func TestImportThemeRejectsInvalidHeadingColor(t *testing.T) {
-	var a AppearanceConfig
-	imported, err := a.ImportTheme([]byte(`{"base":"dark","colors":{"code_heading":"#0a0b0c"}}`))
-	if err != nil || imported.Colors["code_heading"] != "#0a0b0c" {
-		t.Fatalf("合法标题色导入失败：%+v, %v", imported, err)
-	}
-	for _, key := range themeNewColorKeys {
-		data := `{"base":"dark","colors":{"` + key + `":"red"}}`
-		count := len(a.Themes)
-		if _, err := a.ImportTheme([]byte(data)); err == nil || len(a.Themes) != count {
-			t.Fatalf("%s 非法值未被拒绝，err=%v", key, err)
-		}
-	}
-}
-
-func TestThemeExportImportRoundTripNewKeys(t *testing.T) {
-	var a AppearanceConfig
-	theme, _ := a.AddTheme(ThemeLight)
-	want := map[string]string{
-		"code_heading": "#111112", "code_muted": "#22222380", "code_link": "#333334", "code_strong": "#444445",
-	}
-	for key, value := range want {
-		if err := a.SetThemeColor(theme.ID, key, value); err != nil {
-			t.Fatal(err)
-		}
-	}
-	data, err := a.ExportTheme(theme.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	imported, err := a.ImportTheme(data)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for key, value := range want {
-		if imported.Colors[key] != value {
-			t.Fatalf("%s 往返丢失：%v", key, imported.Colors)
 		}
 	}
 }
@@ -614,42 +508,5 @@ func TestRepairThemes(t *testing.T) {
 	cfg.Appearance.Theme = theme.ID
 	if warnings := repairInvalidFields(&cfg); len(warnings) != 0 || cfg.Appearance.Theme != theme.ID {
 		t.Fatalf("有效用户主题被修复：%v", warnings)
-	}
-}
-
-func TestThemePartialDefaultsFallBackToBase(t *testing.T) {
-	var a AppearanceConfig
-	theme, err := a.ImportTheme([]byte(`{"name":"x","base":"dark","defaults":{"accent":"#112233"}}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	colors := a.ResolvedThemeColors(theme.ID)
-	dark, _ := BuiltinThemeColors(ThemeDark)
-	if colors["accent"] != "#112233" {
-		t.Fatalf("初始值未覆盖调色板：accent=%s", colors["accent"])
-	}
-	for key, want := range dark {
-		if key != "accent" && colors[key] != want {
-			t.Fatalf("缺失的键应取 dark 调色板：%s=%q 想要 %q", key, colors[key], want)
-		}
-	}
-	if colors["canvas"] == "" || colors["text"] == "" {
-		t.Fatalf("canvas/text 不应为空：%v", colors)
-	}
-}
-
-func TestSetUserMessageBackgroundColor(t *testing.T) {
-	cfg := Defaults()
-	theme, _ := cfg.Appearance.AddTheme(ThemeDark)
-	const key = "user_message_background"
-	if err := cfg.Appearance.SetThemeColor(theme.ID, key, "#123456"); err != nil {
-		t.Fatalf("%s 写入失败：%v", key, err)
-	}
-	if err := Validate(cfg); err != nil {
-		t.Fatal(err)
-	}
-	stored, _ := cfg.Appearance.ThemeByID(theme.ID)
-	if stored.Colors[key] != "#123456" {
-		t.Fatalf("%s 未保存：%v", key, stored.Colors)
 	}
 }

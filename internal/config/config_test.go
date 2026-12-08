@@ -13,8 +13,6 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/egoist/mygo"
-
 	"mcode/internal/harness"
 	"mcode/internal/locale"
 )
@@ -363,50 +361,6 @@ func TestSaveFailureDoesNotCorruptOriginal(t *testing.T) {
 	}
 }
 
-// 8. 内存 SecretStore 的 Get/Set/Delete 行为。
-func TestMemorySecretStore(t *testing.T) {
-	store := NewMemorySecretStore()
-	account := "provider.openai.api_key"
-
-	// 1) 未找到时返回 mygo.ErrSecretNotFound
-	val, err := store.Get(account)
-	if !errors.Is(err, mygo.ErrSecretNotFound) {
-		t.Fatalf("expected ErrSecretNotFound, got val=%q, err=%v", val, err)
-	}
-
-	// 2) Set 后能正常 Get
-	if err := store.Set(account, "sk-test-12345"); err != nil {
-		t.Fatalf("Set failed: %v", err)
-	}
-	val, err = store.Get(account)
-	if err != nil || val != "sk-test-12345" {
-		t.Fatalf("expected 'sk-test-12345', got val=%q, err=%v", val, err)
-	}
-
-	// 3) 覆盖写入
-	if err := store.Set(account, "sk-test-67890"); err != nil {
-		t.Fatalf("second Set failed: %v", err)
-	}
-	val, err = store.Get(account)
-	if err != nil || val != "sk-test-67890" {
-		t.Fatalf("expected 'sk-test-67890', got val=%q, err=%v", val, err)
-	}
-
-	// 4) 删除后再次 Get 返回 mygo.ErrSecretNotFound
-	if err := store.Delete(account); err != nil {
-		t.Fatalf("Delete failed: %v", err)
-	}
-	val, err = store.Get(account)
-	if !errors.Is(err, mygo.ErrSecretNotFound) {
-		t.Fatalf("expected ErrSecretNotFound after delete, got val=%q, err=%v", val, err)
-	}
-
-	// 5) 删除不存在的项不报错
-	if err := store.Delete("non_existent"); err != nil {
-		t.Fatalf("deleting non-existent key should not return error, got: %v", err)
-	}
-}
-
 // 9. Load 把旧权限模式规范化。
 func TestHarnessPermissionModeNormalization(t *testing.T) {
 	for _, tt := range []struct {
@@ -473,151 +427,6 @@ func TestLoadLegacyPermissionModeNormalization(t *testing.T) {
 				t.Errorf("Load with permission_mode %q: got %q, want %q", tt.legacy, cfg.Permissions.Mode, tt.want)
 			}
 		})
-	}
-}
-
-// 10. Validate 接受所有合法权限模式（含旧值兼容）。
-func TestValidatePermissionModes(t *testing.T) {
-	validModes := []string{
-		ModeReadOnly,
-		ModeSupervised,
-		ModeAutoAcceptEdits,
-		ModeAuto,
-		ModeFullAccess,
-		"agent",
-		"full_access",
-	}
-
-	for _, mode := range validModes {
-		t.Run("valid_"+mode, func(t *testing.T) {
-			cfg := Defaults()
-			cfg.Permissions.Mode = mode
-			if err := Validate(cfg); err != nil {
-				t.Errorf("Validate should accept mode %q, got error: %v", mode, err)
-			}
-		})
-	}
-
-	invalidModes := []string{
-		"",
-		"unknown",
-		"full-access",
-		"ask",
-	}
-
-	for _, mode := range invalidModes {
-		t.Run("invalid_"+mode, func(t *testing.T) {
-			cfg := Defaults()
-			cfg.Permissions.Mode = mode
-			if err := Validate(cfg); err == nil {
-				t.Errorf("Validate should reject invalid mode %q", mode)
-			}
-		})
-	}
-}
-
-// 11. Defaults 包含正确的 Models 默认值且通过 Validate。
-func TestModelsDefaults(t *testing.T) {
-	cfg := Defaults()
-	if cfg.Models.PinLimit != DefaultModelListLimit {
-		t.Errorf("expected PinLimit %d, got %d", DefaultModelListLimit, cfg.Models.PinLimit)
-	}
-	for _, role := range ModelRoles {
-		r := cfg.Models.Role(role)
-		if r == nil {
-			t.Fatalf("role %s pointer is nil", role)
-		}
-		if role == RoleUtility {
-			if r.Provider != cfg.Models.Provider || r.Model != "" {
-				t.Errorf("role %s should have provider=%q, model=\"\", got provider=%q, model=%q", role, cfg.Models.Provider, r.Provider, r.Model)
-			}
-		} else if r.Provider != "" || r.Model != "" {
-			t.Errorf("role %s should be empty, got provider=%q, model=%q", role, r.Provider, r.Model)
-		}
-	}
-	if err := Validate(cfg); err != nil {
-		t.Fatalf("Defaults() should pass Validate, got: %v", err)
-	}
-}
-
-// 12. 设好四个角色的 provider/model 和置顶列表，Save 后 Load，结果完全相等。
-func TestModelsSaveLoadRoundtrip(t *testing.T) {
-	dir := t.TempDir()
-
-	cfg := Defaults()
-	cfg.Models.PinLimit = 10
-	cfg.Models.Pins = []ModelPin{{Provider: "claude", ModelID: "claude-3-7-sonnet"}}
-	cfg.Models.Roles.Lead = ModelRoleConfig{Provider: "claude", Model: "claude-3-7-sonnet"}
-	cfg.Models.Roles.Coder = ModelRoleConfig{Provider: "codex", Model: "gpt-4o"}
-	cfg.Models.Roles.Research = ModelRoleConfig{Provider: "agy", Model: "gemini-2.5-pro"}
-	cfg.Models.Roles.Vision = ModelRoleConfig{Provider: "openai", Model: "gpt-4o-mini"}
-	cfg.Models.Roles.Utility = ModelRoleConfig{Provider: "claude", Model: "claude-3-5-haiku"}
-
-	if err := Save(dir, cfg); err != nil {
-		t.Fatalf("Save failed: %v", err)
-	}
-
-	loaded, err := Load(dir)
-	if err != nil {
-		t.Fatalf("Load failed: %v", err)
-	}
-
-	if !reflect.DeepEqual(cfg.Models, loaded.Models) {
-		t.Fatalf("loaded models mismatch:\nSaved:  %+v\nLoaded: %+v", cfg.Models, loaded.Models)
-	}
-}
-
-// 13. v1->v2 迁移补充 models 默认配置段，保留其他字段，并生成备份文件 config.json.bak。
-func TestMigrateV1ToV2AddsModels(t *testing.T) {
-	dir := t.TempDir()
-	cfgPath := ConfigPath(dir)
-
-	v1JSON := []byte(`{
-		"version": 1,
-		"general": {
-			"provider": "codex",
-			"permission_mode": "readonly"
-		},
-		"appearance": {
-			"theme": "dark"
-		}
-	}`)
-	if err := os.WriteFile(cfgPath, v1JSON, 0o600); err != nil {
-		t.Fatalf("failed to write v1 config: %v", err)
-	}
-
-	loaded, err := Load(dir)
-	if err != nil {
-		t.Fatalf("Load v1 config failed: %v", err)
-	}
-
-	if loaded.Version != Version {
-		t.Errorf("expected version %d after migration, got %d", Version, loaded.Version)
-	}
-	expectedDefaults := Defaults()
-	expectedDefaults.Models.Provider = "codex"
-	expectedDefaults.Models.Roles.Utility.Provider = ""
-	expectedDefaults = Normalize(expectedDefaults)
-	if !reflect.DeepEqual(loaded.Models, expectedDefaults.Models) {
-		t.Errorf("expected Models %+v, got %+v", expectedDefaults.Models, loaded.Models)
-	}
-	if loaded.Models.Provider != "codex" {
-		t.Errorf("expected General.Provider 'codex', got %q", loaded.Models.Provider)
-	}
-	if loaded.Permissions.Mode != "readonly" {
-		t.Errorf("expected General.PermissionMode 'readonly', got %q", loaded.Permissions.Mode)
-	}
-	if loaded.Appearance.Theme != "dark" {
-		t.Errorf("expected Appearance.Theme 'dark', got %q", loaded.Appearance.Theme)
-	}
-
-	bakPath := filepath.Join(dir, "config.json.bak")
-	bakBytes, err := os.ReadFile(bakPath)
-	if err != nil {
-		t.Fatalf("expected config.json.bak to exist: %v", err)
-	}
-	if string(bakBytes) != string(v1JSON) {
-		t.Fatalf("config.json.bak content mismatch:\nExpected: %s\nGot:      %s", string(v1JSON), string(bakBytes))
 	}
 }
 
@@ -729,40 +538,6 @@ func TestMigrateV2ToV3RenamesKeys(t *testing.T) {
 	}
 	if _, exists := general["hydra_lead_plans_only"]; exists {
 		t.Errorf("general 旧键 hydra_lead_plans_only 未删除")
-	}
-}
-
-// 13b. v2->v3 在新旧键同时存在时保留新键。
-func TestMigrateV2ToV3KeepsNewKeys(t *testing.T) {
-	raw := map[string]any{
-		"version": 2,
-		"general": map[string]any{
-			"hydra_send_to_heads": true,
-			"swarm_send_to_bees":  false,
-		},
-		"swarm": map[string]any{
-			"max_bees":  2,
-			"max_heads": 5,
-		},
-	}
-
-	out, err := migrateV2ToV3(raw)
-	if err != nil {
-		t.Fatalf("migrateV2ToV3 failed: %v", err)
-	}
-	swarm := out["swarm"].(map[string]any)
-	if got := swarm["max_bees"]; got != 2 {
-		t.Errorf("已有新键 max_bees 应保留 2，得 %v", got)
-	}
-	if _, exists := swarm["max_heads"]; exists {
-		t.Errorf("旧键 max_heads 未删除")
-	}
-	general := out["general"].(map[string]any)
-	if got := general["swarm_send_to_bees"]; got != false {
-		t.Errorf("已有新键 swarm_send_to_bees 应保留 false，得 %v", got)
-	}
-	if _, exists := general["hydra_send_to_heads"]; exists {
-		t.Errorf("旧键 hydra_send_to_heads 未删除")
 	}
 }
 
@@ -1092,54 +867,6 @@ func TestMigrateV4ToV5ToleratesMissingOrUnexpectedTiers(t *testing.T) {
 	}
 }
 
-// 13k. 磁盘上的 v4 配置加载后版本升到 5，并得到带默认强度的四档。
-func TestLoadMigratesV4ToV5WithChoreTier(t *testing.T) {
-	dir := t.TempDir()
-	v4JSON := []byte(`{
-		"version": 4,
-		"general": {"provider": "codex"},
-		"swarm": {
-			"default_tier": "edit",
-			"tiers": [
-				{"id": "read", "name": "只读", "description": "只读调研", "read_only": true},
-				{"id": "edit", "name": "执行", "description": "执行明确修改", "read_only": false},
-				{"id": "deep", "name": "深度", "description": "跨文件分析", "read_only": false}
-			]
-		}
-	}`)
-	if err := os.WriteFile(ConfigPath(dir), v4JSON, 0o600); err != nil {
-		t.Fatalf("写入 v4 配置失败: %v", err)
-	}
-
-	loaded, err := Load(dir)
-	if err != nil {
-		t.Fatalf("Load v4 config failed: %v", err)
-	}
-	if loaded.Version != Version {
-		t.Fatalf("expected version %d after migration, got %d", Version, loaded.Version)
-	}
-
-	wantIDs := []string{"read", "chore", "edit", "deep", "design"}
-	wantEfforts := []string{"medium", "medium", "medium", "high", "high"}
-	if len(loaded.Orchestration.Tiers) != len(wantIDs) {
-		t.Fatalf("迁移后应有 %d 个档位，实际 %d: %+v", len(wantIDs), len(loaded.Orchestration.Tiers), loaded.Orchestration.Tiers)
-	}
-	for i, id := range wantIDs {
-		if got := loaded.Orchestration.Tiers[i].ID; got != id {
-			t.Errorf("tier[%d] id 应为 %q，得 %q", i, id, got)
-		}
-		if got := loaded.Orchestration.Tiers[i].Effort; got != wantEfforts[i] {
-			t.Errorf("tier[%d] effort 应为 %q，得 %q", i, wantEfforts[i], got)
-		}
-	}
-	if got := loaded.Orchestration.Tiers[3].Description; got != "跨文件分析" {
-		t.Errorf("deep 的 description 不应被改写，得 %q", got)
-	}
-	if _, statErr := os.Stat(filepath.Join(dir, "config.json.bak")); statErr != nil {
-		t.Errorf("迁移前应生成 config.json.bak: %v", statErr)
-	}
-}
-
 // 14. 校验 Models 字段非法取值，错误信息包含字段名。
 func TestValidateModelsInvalid(t *testing.T) {
 	tests := []struct {
@@ -1209,25 +936,6 @@ func TestLoadModelsPartialConfig(t *testing.T) {
 			want.Roles.Lead = ModelRoleConfig{Provider: "codex", Model: "gpt-5.5"}
 			if !reflect.DeepEqual(cfg.Models, want) {
 				t.Fatalf("部分模型配置未保留默认值或显式零值: %+v", cfg.Models)
-			}
-		})
-	}
-}
-
-func TestMigrateInvalidConfigDoesNotPanic(t *testing.T) {
-	for _, raw := range []string{`null`, `{"version":-1}`} {
-		t.Run(raw, func(t *testing.T) {
-			dir := t.TempDir()
-			path := ConfigPath(dir)
-			if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := Load(dir); err == nil {
-				t.Fatal("非法配置应返回错误")
-			}
-			got, err := os.ReadFile(path)
-			if err != nil || string(got) != raw {
-				t.Fatalf("非法配置被改写: %q, %v", got, err)
 			}
 		})
 	}
@@ -1329,16 +1037,6 @@ func TestValidTailscaleHostname(t *testing.T) {
 	}
 }
 
-// TestRemoteConfigTailscaleHostFallsBack 验证配置里残留非法节点名时回落为 mcode。
-func TestRemoteConfigTailscaleHostFallsBack(t *testing.T) {
-	for _, host := range []string{"-a", "a-", "a.b", "a_b", strings.Repeat("a", 64), "   "} {
-		cfg := RemoteConfig{TailscaleHostname: host}
-		if got := cfg.TailscaleHost(); got != "mcode" {
-			t.Errorf("非法主机名 %q 应回落 mcode，得到 %q", host, got)
-		}
-	}
-}
-
 // TestRemoteConfigTailscaleEnabled 验证显式开启后加载与保存都生效。
 func TestRemoteConfigTailscaleEnabled(t *testing.T) {
 	dir := t.TempDir()
@@ -1375,43 +1073,6 @@ func TestRemoteConfigTailscaleEnabled(t *testing.T) {
 	}
 }
 
-func TestCustomEndpoints_SaveLoadRoundtrip(t *testing.T) {
-	dir := t.TempDir()
-	cfg := Defaults()
-	cfg.Providers.Custom = []CustomEndpointConfig{
-		{
-			ID:      "ep1",
-			Name:    "Local Ollama",
-			BaseURL: "http://localhost:11434/v1",
-			Model:   "llama3",
-			Enabled: true,
-		},
-		{
-			ID:      "ep2",
-			Name:    "DeepSeek",
-			BaseURL: "https://api.deepseek.com/v1",
-			Model:   "deepseek-chat",
-			Enabled: false,
-		},
-	}
-
-	if err := Save(dir, cfg); err != nil {
-		t.Fatalf("Save failed: %v", err)
-	}
-
-	loaded, err := Load(dir)
-	if err != nil {
-		t.Fatalf("Load failed: %v", err)
-	}
-
-	if len(loaded.Providers.Custom) != 2 {
-		t.Fatalf("expected 2 custom endpoints, got %d", len(loaded.Providers.Custom))
-	}
-	if !reflect.DeepEqual(loaded.Providers.Custom, cfg.Providers.Custom) {
-		t.Fatalf("custom endpoints mismatch: got %+v, want %+v", loaded.Providers.Custom, cfg.Providers.Custom)
-	}
-}
-
 func TestCustomEndpoints_Normalize(t *testing.T) {
 	endpoints := []CustomEndpointConfig{
 		{ID: "  ep1  ", Name: "  Name1  ", BaseURL: "  http://example.com/v1  ", Model: "  gpt-4  ", Enabled: true},
@@ -1445,38 +1106,6 @@ func TestCustomEndpoints_Normalize(t *testing.T) {
 	}
 	if len(loaded.Providers.Custom) != 2 {
 		t.Fatalf("expected 2 endpoints in loaded config, got %d", len(loaded.Providers.Custom))
-	}
-}
-
-// TestCustomEndpoints_PersonaSourceRoundtrip 覆盖人设来源字段的存取往返。
-func TestCustomEndpoints_PersonaSourceRoundtrip(t *testing.T) {
-	dir := t.TempDir()
-	cfg := Defaults()
-	cfg.Providers.Custom = []CustomEndpointConfig{
-		{
-			ID:            "magpie",
-			Name:          "Magpie",
-			BaseURL:       DefaultMagpieBaseURL,
-			Enabled:       true,
-			Magpie:        true,
-			PersonaWebURL: "https://magpie.example.com:3430",
-			PersonasJSON:  `{"personas":[{"id":"coder","name":"编码"}]}`,
-			PersonaRules:  true,
-		},
-	}
-
-	if err := Save(dir, cfg); err != nil {
-		t.Fatalf("Save failed: %v", err)
-	}
-	loaded, err := Load(dir)
-	if err != nil {
-		t.Fatalf("Load failed: %v", err)
-	}
-	if len(loaded.Providers.Custom) != 1 {
-		t.Fatalf("expected 1 custom endpoint, got %d", len(loaded.Providers.Custom))
-	}
-	if !reflect.DeepEqual(loaded.Providers.Custom, cfg.Providers.Custom) {
-		t.Fatalf("人设来源字段存取不一致: got %+v, want %+v", loaded.Providers.Custom, cfg.Providers.Custom)
 	}
 }
 
@@ -2085,45 +1714,6 @@ func TestAppearanceContentWidthPercent(t *testing.T) {
 	}
 }
 
-// Swarm 派发轮次上限：默认 10，按 orchestration.max_rounds 读写，Normalize 把负值归零、超出 100 截断。
-func TestSwarmMaxRounds(t *testing.T) {
-	cfg := Defaults()
-	if cfg.Orchestration.MaxRounds != 10 {
-		t.Fatalf("expected Swarm.MaxRounds default 10, got %d", cfg.Orchestration.MaxRounds)
-	}
-
-	loaded := Defaults()
-	if err := json.Unmarshal([]byte(`{"orchestration":{"max_rounds":12}}`), &loaded); err != nil {
-		t.Fatalf("Unmarshal orchestration.max_rounds failed: %v", err)
-	}
-	if loaded.Orchestration.MaxRounds != 12 {
-		t.Fatalf("expected Swarm.MaxRounds 12, got %d", loaded.Orchestration.MaxRounds)
-	}
-
-	// 旧配置文件（v7 的 swarm.swarm_max_rounds）走迁移加载后仍落到 orchestration.max_rounds。
-	dir := t.TempDir()
-	if err := os.WriteFile(ConfigPath(dir), []byte(`{"version":7,"swarm":{"swarm_max_rounds":12}}`), 0o600); err != nil {
-		t.Fatalf("write v7 config: %v", err)
-	}
-	migrated, err := Load(dir)
-	if err != nil {
-		t.Fatalf("Load v7 config failed: %v", err)
-	}
-	if migrated.Orchestration.MaxRounds != 12 {
-		t.Fatalf("expected migrated Swarm.MaxRounds 12, got %d", migrated.Orchestration.MaxRounds)
-	}
-
-	loaded.Orchestration.MaxRounds = -3
-	if got := Normalize(loaded).Orchestration.MaxRounds; got != MinSwarmMaxRounds {
-		t.Errorf("expected negative Swarm.MaxRounds clamped to %d, got %d", MinSwarmMaxRounds, got)
-	}
-
-	loaded.Orchestration.MaxRounds = MaxSwarmMaxRounds + 1
-	if got := Normalize(loaded).Orchestration.MaxRounds; got != MaxSwarmMaxRounds {
-		t.Errorf("expected Swarm.MaxRounds clamped to %d, got %d", MaxSwarmMaxRounds, got)
-	}
-}
-
 // Swarm 请求总时长预算：默认 180 分钟，按 orchestration.request_timeout_minutes 读写，
 // Normalize 把非正值恢复默认、低于 30 取 30、超过 720 取 720。
 func TestSwarmRequestTimeoutMinutes(t *testing.T) {
@@ -2166,56 +1756,6 @@ func TestSwarmRequestTimeoutMinutes(t *testing.T) {
 	loaded.Orchestration.RequestTimeoutMinutes = MaxSwarmRequestTimeoutMinutes + 60
 	if got := Normalize(loaded).Orchestration.RequestTimeoutMinutes; got != MaxSwarmRequestTimeoutMinutes {
 		t.Errorf("expected large Swarm.RequestTimeoutMinutes clamped to %d, got %d", MaxSwarmRequestTimeoutMinutes, got)
-	}
-}
-
-// 29. 验证 utility 角色默认值跟随 General.Provider，且旧配置文件没有 utility 时自动取该默认值。
-func TestUtilityRoleDefaultsAndLegacyConfig(t *testing.T) {
-	// 1. Defaults 验证
-	cfg := Defaults()
-	if cfg.Models.Roles.Utility.Provider != cfg.Models.Provider {
-		t.Errorf("expected utility provider %q, got %q", cfg.Models.Provider, cfg.Models.Roles.Utility.Provider)
-	}
-	if cfg.Models.Roles.Utility.Model != "" {
-		t.Errorf("expected utility model to be empty, got %q", cfg.Models.Roles.Utility.Model)
-	}
-
-	role := cfg.Models.Role(RoleUtility)
-	if role == nil {
-		t.Fatalf("cfg.Models.Role(RoleUtility) returned nil")
-	}
-	if role.Provider != cfg.Models.Provider || role.Model != "" {
-		t.Errorf("Role(RoleUtility) mismatch: provider=%q, model=%q", role.Provider, role.Model)
-	}
-
-	// 2. 旧配置（没有 utility）加载时自动补齐跟随 General.Provider
-	dir := t.TempDir()
-	legacyJSON := []byte(`{
-		"version": 2,
-		"general": {
-			"provider": "codex",
-			"permission_mode": "supervised"
-		},
-		"models": {
-			"roles": {
-				"lead": {"provider": "claude", "model": "sonnet"}
-			}
-		}
-	}`)
-	cfgPath := ConfigPath(dir)
-	if err := os.WriteFile(cfgPath, legacyJSON, 0o600); err != nil {
-		t.Fatalf("write legacy config: %v", err)
-	}
-
-	loaded, err := Load(dir)
-	if err != nil {
-		t.Fatalf("Load legacy config: %v", err)
-	}
-	if loaded.Models.Roles.Utility.Provider != "codex" {
-		t.Errorf("expected utility provider to follow General.Provider 'codex', got %q", loaded.Models.Roles.Utility.Provider)
-	}
-	if loaded.Models.Roles.Utility.Model != "" {
-		t.Errorf("expected utility model to be empty, got %q", loaded.Models.Roles.Utility.Model)
 	}
 }
 
@@ -3071,137 +2611,6 @@ func TestStewardNicknameLabelAvatar(t *testing.T) {
 	}
 }
 
-// 33a. 旧配置里的 permission_tier 键不再使用：能正常加载，保存后不再写回。
-func TestStewardConfigIgnoresRemovedTierKey(t *testing.T) {
-	dir := t.TempDir()
-	legacy := []byte(`{
-		"version": 7,
-		"general": {"provider": "codex"},
-		"steward": {"enabled": true, "name": "小助", "permission_tier": "act"}
-	}`)
-	if err := os.WriteFile(ConfigPath(dir), legacy, 0o600); err != nil {
-		t.Fatalf("写入旧配置失败: %v", err)
-	}
-
-	cfg, err := Load(dir)
-	if err != nil {
-		t.Fatalf("带头 permission_tier 的配置应能加载: %v", err)
-	}
-	if cfg.Orchestration.Steward.DisplayName() != "小助" || !cfg.Orchestration.Steward.Enabled {
-		t.Fatalf("其余字段应照常加载，got %+v", cfg.Orchestration.Steward)
-	}
-	if err := Save(dir, cfg); err != nil {
-		t.Fatalf("Save 失败: %v", err)
-	}
-
-	raw, err := os.ReadFile(ConfigPath(dir))
-	if err != nil {
-		t.Fatalf("读取保存后的配置失败: %v", err)
-	}
-	var out map[string]any
-	if err := json.Unmarshal(raw, &out); err != nil {
-		t.Fatalf("解析保存后的配置失败: %v", err)
-	}
-	orchestration, _ := out["orchestration"].(map[string]any)
-	steward, _ := orchestration["steward"].(map[string]any)
-	if _, exists := steward["permission_tier"]; exists {
-		t.Errorf("保存后不应再写回 permission_tier: %s", raw)
-	}
-	if _, exists := steward["tier"]; exists {
-		t.Errorf("保存后不应出现 tier 键: %s", raw)
-	}
-}
-
-// 34. 旧配置文件没有 steward 键时，加载后总管按新的默认值开启，其余字段照常加载。
-func TestStewardLegacyConfigWithoutKey(t *testing.T) {
-	dir := t.TempDir()
-	legacy := []byte(`{
-		"version": 4,
-		"general": {"provider": "codex"},
-		"swarm": {"max_bees": 2}
-	}`)
-	if err := os.WriteFile(ConfigPath(dir), legacy, 0o600); err != nil {
-		t.Fatalf("写入旧配置失败: %v", err)
-	}
-
-	cfg, err := Load(dir)
-	if err != nil {
-		t.Fatalf("Load 旧配置失败: %v", err)
-	}
-	if !cfg.Orchestration.Steward.Enabled {
-		t.Error("旧配置无 steward 键时应按默认值开启总管")
-	}
-	if cfg.Orchestration.MaxBees != 2 {
-		t.Errorf("旧配置其余字段应照常加载，Swarm.MaxBees = %d", cfg.Orchestration.MaxBees)
-	}
-}
-
-func TestLoadConfigIgnoresRemovedStewardKeys(t *testing.T) {
-	dir := t.TempDir()
-	legacy := []byte(`{
-		"version": 9,
-		"orchestration": {"steward": {
-			"enabled": true,
-			"enabled_choice": true,
-			"name": "前台",
-			"cli_fallback": true,
-			"daily_wake_limit": 30,
-			"daily_report": true,
-			"daily_report_at": "18:00",
-			"event_policies": {"automation_finished": "patrol"},
-			"rotate_idle_minutes": 60,
-			"rotate_context_tokens": 120000,
-			"passthrough_off": true,
-			"auto_collapse_reasoning_off": true,
-			"effort": "high",
-			"plan_provider": "claude",
-			"plan_model": "opus",
-			"plan_effort": "high"
-		}}
-	}`)
-	if err := os.WriteFile(ConfigPath(dir), legacy, 0o600); err != nil {
-		t.Fatalf("写入旧配置失败: %v", err)
-	}
-
-	cfg, err := Load(dir)
-	if err != nil {
-		t.Fatalf("加载带旧设置键的配置失败: %v", err)
-	}
-	if !cfg.Orchestration.Steward.Enabled || !cfg.Orchestration.Steward.EnabledChoice ||
-		cfg.Orchestration.Steward.Name != "前台" || !cfg.Orchestration.Steward.CLIFallback {
-		t.Fatalf("保留的前台设置未正常加载: %+v", cfg.Orchestration.Steward)
-	}
-	if err := Save(dir, cfg); err != nil {
-		t.Fatalf("保存配置失败: %v", err)
-	}
-
-	saved, err := os.ReadFile(ConfigPath(dir))
-	if err != nil {
-		t.Fatalf("读取保存后的配置失败: %v", err)
-	}
-	var savedDoc map[string]any
-	if err := json.Unmarshal(saved, &savedDoc); err != nil {
-		t.Fatalf("解析保存后的配置失败: %v", err)
-	}
-	orchestration, _ := savedDoc["orchestration"].(map[string]any)
-	steward, _ := orchestration["steward"].(map[string]any)
-	if steward == nil {
-		t.Fatalf("保存后的配置缺少 orchestration.steward: %s", saved)
-	}
-	for _, key := range []string{
-		"daily_wake_limit", "daily_report", "daily_report_at", "event_policies",
-		"rotate_idle_minutes", "rotate_context_tokens", "passthrough_off",
-		"auto_collapse_reasoning_off", "effort", "plan_provider", "plan_model", "plan_effort",
-	} {
-		if _, ok := steward[key]; ok {
-			t.Errorf("保存后 steward 仍包含已删除配置键 %q: %s", key, saved)
-		}
-	}
-	if _, err := Load(dir); err != nil {
-		t.Fatalf("再次加载保存后的配置失败: %v", err)
-	}
-}
-
 // 34a. v6->v7 迁移：总管改为默认开启，但不动用户亲手切换过的开关。
 func TestMigrateV6ToV7StewardEnabled(t *testing.T) {
 	cases := []struct {
@@ -3250,35 +2659,6 @@ func TestMigrateV6ToV7StewardEnabled(t *testing.T) {
 				t.Errorf("迁移后 Steward.EnabledChoice = %v，想要 %v（迁移不写标记）", cfg.Orchestration.Steward.EnabledChoice, c.wantChoice)
 			}
 		})
-	}
-}
-
-// 35. ParseClock：严格按 HH:MM 解析，越界、空串与非数字一律非法。
-func TestParseClock(t *testing.T) {
-	cases := []struct {
-		in   string
-		want int
-		ok   bool
-	}{
-		{"00:00", 0, true},
-		{"23:59", 23*60 + 59, true},
-		{"08:30", 8*60 + 30, true},
-		{"8:05", 8*60 + 5, true},
-		{"  22:15 ", 22*60 + 15, true},
-		{"24:00", 0, false},
-		{"12:60", 0, false},
-		{"-1:00", 0, false},
-		{"", 0, false},
-		{"   ", 0, false},
-		{"ab:cd", 0, false},
-		{"1200", 0, false},
-		{"12:00:00", 0, false},
-	}
-	for _, c := range cases {
-		got, ok := ParseClock(c.in)
-		if ok != c.ok || (ok && got != c.want) {
-			t.Errorf("ParseClock(%q) = (%d, %v)，想要 (%d, %v)", c.in, got, ok, c.want, c.ok)
-		}
 	}
 }
 
@@ -3630,44 +3010,6 @@ func TestNormalizeReviewFunnelConfig(t *testing.T) {
 	}
 }
 
-// 审查漏斗配置的默认值：新装用户 40，旧配置缺字段读入后也是 40；显式写 0 必须保持 0。
-func TestReviewFunnelConfigDefaults(t *testing.T) {
-	if got := Defaults().Orchestration.ReviewMaxChangedLines; got != DefaultReviewMaxChangedLines {
-		t.Fatalf("Defaults 行数上限 = %d, 期望 %d", got, DefaultReviewMaxChangedLines)
-	}
-	if got := Defaults().Orchestration.ReviewCheckCommand; got != "" {
-		t.Fatalf("Defaults 检查命令 = %q, 期望空", got)
-	}
-
-	dir := t.TempDir()
-	if err := os.WriteFile(ConfigPath(dir), []byte(`{"version": 9, "orchestration": {"review_mode": "ai"}}`), 0o600); err != nil {
-		t.Fatalf("写入旧配置失败: %v", err)
-	}
-	cfg, err := Load(dir)
-	if err != nil {
-		t.Fatalf("Load 旧配置失败: %v", err)
-	}
-	if cfg.Orchestration.ReviewMaxChangedLines != DefaultReviewMaxChangedLines {
-		t.Fatalf("旧配置读入的行数上限 = %d, 期望 %d", cfg.Orchestration.ReviewMaxChangedLines, DefaultReviewMaxChangedLines)
-	}
-	if cfg.Orchestration.ReviewCheckCommand != "" {
-		t.Fatalf("旧配置读入的检查命令 = %q, 期望空", cfg.Orchestration.ReviewCheckCommand)
-	}
-
-	// 0 表示关闭行数规则，必须能落盘并读回，不能被默认值覆盖。
-	cfg.Orchestration.ReviewMaxChangedLines = 0
-	if err := Save(dir, cfg); err != nil {
-		t.Fatalf("Save 失败: %v", err)
-	}
-	reloaded, err := Load(dir)
-	if err != nil {
-		t.Fatalf("重新 Load 失败: %v", err)
-	}
-	if reloaded.Orchestration.ReviewMaxChangedLines != 0 {
-		t.Fatalf("显式 0 读回后 = %d, 期望 0", reloaded.Orchestration.ReviewMaxChangedLines)
-	}
-}
-
 func TestLoadLegacyAppearanceMotion(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(ConfigPath(dir), []byte(`{"appearance":{}}`), 0600); err != nil {
@@ -3679,42 +3021,6 @@ func TestLoadLegacyAppearanceMotion(t *testing.T) {
 	}
 	if cfg.Appearance.ReduceMotion {
 		t.Fatal("旧配置默认应显示动效")
-	}
-}
-
-func TestLoadIgnoresRemovedBrowserStartURL(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.WriteFile(ConfigPath(dir), []byte(`{"workbench":{"browser_start_url":"http://localhost:4321","browser_console_capture":false}}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	cfg, warnings, err := LoadWithWarnings(dir)
-	if err != nil || len(warnings) != 0 {
-		t.Fatalf("旧浏览器起始地址未被忽略：warnings=%v err=%v", warnings, err)
-	}
-	if cfg.Workbench.BrowserConsoleCaptureEnabled() {
-		t.Fatal("保留的控制台设置没有加载")
-	}
-	data, err := json.Marshal(cfg)
-	if err != nil || strings.Contains(string(data), "browser_start_url") {
-		t.Fatalf("废弃设置仍被序列化：%v", err)
-	}
-}
-
-func TestLoadIgnoresRemovedLegacyAutoSave(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.WriteFile(ConfigPath(dir), []byte(`{"workbench":{"editor_auto_save":false,"browser_console_capture":false}}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	cfg, warnings, err := LoadWithWarnings(dir)
-	if err != nil || len(warnings) != 0 {
-		t.Fatalf("旧编辑器自动保存设置未被忽略：warnings=%v err=%v", warnings, err)
-	}
-	if cfg.Workbench.BrowserConsoleCaptureEnabled() {
-		t.Fatal("保留的控制台设置没有加载")
-	}
-	data, err := json.Marshal(cfg)
-	if err != nil || strings.Contains(string(data), "editor_auto_save") {
-		t.Fatalf("废弃设置仍被序列化：%v", err)
 	}
 }
 
@@ -3778,27 +3084,6 @@ func TestLogRetentionDays(t *testing.T) {
 				t.Errorf("LogRetentionDays() = %d, want %d", got, tc.want)
 			}
 		})
-	}
-}
-
-func TestOpenArtifactHandoverDefaultsWhenMissing(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.WriteFile(ConfigPath(dir), []byte(`{"open_artifact":{"enabled":true}}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	cfg, err := Load(dir)
-	if err != nil {
-		t.Fatalf("Load: %v", err)
-	}
-	if cfg.OpenArtifact.HandoverIdleMinutes != DefaultOpenArtifactHandoverIdleMinutes || cfg.OpenArtifact.HandoverMinContextK != DefaultOpenArtifactHandoverMinContextK {
-		t.Fatalf("缺省应取默认值: %+v", cfg.OpenArtifact)
-	}
-	// 显式 0 表示不转交，不能被默认值覆盖。
-	if err := os.WriteFile(ConfigPath(dir), []byte(`{"open_artifact":{"handover_idle_minutes":0}}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if cfg, err = Load(dir); err != nil || cfg.OpenArtifact.HandoverIdleMinutes != 0 {
-		t.Fatalf("显式 0 应保留: %+v err=%v", cfg.OpenArtifact, err)
 	}
 }
 

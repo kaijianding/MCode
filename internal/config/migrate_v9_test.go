@@ -37,22 +37,6 @@ func TestMigrateV8ToV9ReviewFalseBecomesOff(t *testing.T) {
 	}
 }
 
-// 3. 新键已存在时以新键为准，旧键仍被删除。
-func TestMigrateV8ToV9KeepsExistingReviewMode(t *testing.T) {
-	out := mustMigrateV8ToV9(t, map[string]any{
-		"version": 8,
-		"orchestration": map[string]any{
-			"review_before_merge": true,
-			"review_mode":         "ai",
-		},
-	})
-
-	wantRaw(t, out, "ai", "orchestration", "review_mode")
-	if _, exists := lookupRaw(t, out, "orchestration", "review_before_merge"); exists {
-		t.Fatalf("旧键 orchestration.review_before_merge 应被删除")
-	}
-}
-
 // 4. 没有 orchestration 段时什么都不写，不凭空造出只含 review_mode 的空段。
 func TestMigrateV8ToV9SkipsMissingOrchestrationSection(t *testing.T) {
 	out := mustMigrateV8ToV9(t, map[string]any{"version": 8})

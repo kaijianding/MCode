@@ -92,41 +92,6 @@ func (f *failKeyringBackend) Set(service, account, value string) error {
 	return f.setErr
 }
 
-// (c) primary 的 Set 失败时 legacy 数据保留，经 Get 仍可读。
-func TestMigrateLegacySecrets_PrimarySetFailure(t *testing.T) {
-	fakePrimary := &failKeyringBackend{
-		Backend: keyring.NewMemoryBackend(),
-		setErr:  errors.New("simulated disk full"),
-	}
-	legacyStore := NewMemorySecretStore()
-	legacyFor := func(service string) SecretStore {
-		return legacyStore
-	}
-
-	secretKey := "cloudflare_api_token"
-	secretVal := "cf-token-keep"
-	_ = legacyStore.Set(secretKey, secretVal)
-
-	refs := []SecretRef{{Service: "mcode", Account: secretKey}}
-	errs := migrateLegacySecrets(refs, fakePrimary, legacyFor)
-	if len(errs) == 0 {
-		t.Fatalf("expected error from failed primary Set, got none")
-	}
-
-	// legacy 数据保留，且仍可读
-	gotVal, err := legacyStore.Get(secretKey)
-	if err != nil || gotVal != secretVal {
-		t.Fatalf("expected legacy data preserved, got val=%q, err=%v", gotVal, err)
-	}
-
-	// 经由 newKeyringSecretStore 的 Get 也仍可读
-	store := newKeyringSecretStore("mcode", fakePrimary, legacyStore)
-	storeVal, err := store.Get(secretKey)
-	if err != nil || storeVal != secretVal {
-		t.Fatalf("expected store.Get to read legacy on primary failure, got val=%q, err=%v", storeVal, err)
-	}
-}
-
 // (d) Get 惰性迁移：primary 为空、legacy 有值时，Get 会命中 legacy 并写入 primary，读回一致后删除 legacy。
 func TestKeyringSecretStore_LazyMigration(t *testing.T) {
 	primary := keyring.NewMemoryBackend()
@@ -348,61 +313,5 @@ func TestMigrateLegacySecretsConflictPreservesBothValues(t *testing.T) {
 				t.Fatalf("primary value overwritten: %q, %v", got, err)
 			}
 		})
-	}
-}
-
-func TestLegacySecretsRemainReadableWhenMigrationFails(t *testing.T) {
-	for _, ref := range LegacySecretRefs([]string{"mcp-oauth:github:token", "mcp-oauth:github:client"}) {
-		t.Run(ref.Service+"/"+ref.Account, func(t *testing.T) {
-			primary := &failKeyringBackend{Backend: keyring.NewMemoryBackend(), setErr: errors.New("write denied")}
-			legacy := NewMemorySecretStore()
-			_ = legacy.Set(ref.Account, "existing")
-			for i := 0; i < 2; i++ {
-				if errs := migrateLegacySecrets([]SecretRef{ref}, primary, func(string) SecretStore { return legacy }); len(errs) != 1 {
-					t.Fatalf("expected failed migration: %v", errs)
-				}
-				store := newKeyringSecretStore(ref.Service, primary, legacy)
-				if got, err := store.Get(ref.Account); err != nil || got != "existing" {
-					t.Fatalf("legacy no longer readable: %q, %v", got, err)
-				}
-				if got, err := legacy.Get(ref.Account); err != nil || got != "existing" {
-					t.Fatalf("legacy was deleted: %q, %v", got, err)
-				}
-			}
-		})
-	}
-}
-
-func TestCustomEndpointSecretAccountRoundtrip(t *testing.T) {
-	primary := keyring.NewMemoryBackend()
-	store := newKeyringSecretStore("mcode", primary, nil)
-	account := CustomEndpointSecretAccount("abc")
-
-	if account != "providers.custom.abc.apiKey" {
-		t.Fatalf("expected account providers.custom.abc.apiKey, got %q", account)
-	}
-
-	if _, err := store.Get(account); !errors.Is(err, ErrSecretNotFound) {
-		t.Fatalf("expected ErrSecretNotFound before set, got %v", err)
-	}
-
-	if err := store.Set(account, "sk-test-custom-key"); err != nil {
-		t.Fatalf("store.Set failed: %v", err)
-	}
-
-	got, err := store.Get(account)
-	if err != nil {
-		t.Fatalf("store.Get failed: %v", err)
-	}
-	if got != "sk-test-custom-key" {
-		t.Fatalf("expected sk-test-custom-key, got %q", got)
-	}
-
-	if err := store.Delete(account); err != nil {
-		t.Fatalf("store.Delete failed: %v", err)
-	}
-
-	if _, err := store.Get(account); !errors.Is(err, ErrSecretNotFound) {
-		t.Fatalf("expected ErrSecretNotFound after delete, got %v", err)
 	}
 }

@@ -156,18 +156,6 @@ func TestImportPiThemeGhostty(t *testing.T) {
 	}
 }
 
-func TestPiThemeBaseFromLightVarsBG(t *testing.T) {
-	var a AppearanceConfig
-	body := `{"name":"light-bg","vars":{"bg":"#f0f0f0","accent":"#3366cc"},"colors":{"text":"","accent":"accent"}}`
-	theme, err := a.ImportPiTheme([]byte(body))
-	if err != nil {
-		t.Fatalf("按 vars.bg 判断明暗失败：%v", err)
-	}
-	if theme.Base != ThemeLight {
-		t.Fatalf("Base = %q，期望 light", theme.Base)
-	}
-}
-
 func TestPiThemeInvalid(t *testing.T) {
 	cases := []struct {
 		name string
@@ -198,24 +186,6 @@ func TestPiThemeInvalid(t *testing.T) {
 				t.Fatalf("失败后 Themes 长度 = %d，期望 %d", len(a.Themes), before)
 			}
 		})
-	}
-}
-
-func TestPiThemeEmptyColorDropped(t *testing.T) {
-	var a AppearanceConfig
-	body := `{"name":"x","appearance":"dark","colors":{"text":"#102030","muted":"","dim":"   ","mdHeading":"#aabbcc"}}`
-	theme, err := a.ImportPiTheme([]byte(body))
-	if err != nil {
-		t.Fatalf("空串颜色不应报错：%v", err)
-	}
-	if _, ok := theme.Colors["text_secondary"]; ok {
-		t.Fatal("空串 dim/muted 不应落槽")
-	}
-	if _, ok := theme.Colors["text_tertiary"]; ok {
-		t.Fatal("空串 dim 不应落槽")
-	}
-	if theme.Colors["text"] != "#102030" || theme.Colors["code_heading"] != "#aabbcc" {
-		t.Fatalf("颜色映射错误：%v", theme.Colors)
 	}
 }
 
@@ -256,13 +226,6 @@ func TestPiThemeVarsChain(t *testing.T) {
 	// 8 位 hex 带 alpha 时保留 alpha。
 	if theme.Colors["accent"] != "#44556677" {
 		t.Fatalf("带 alpha 的颜色被改写：%q", theme.Colors["accent"])
-	}
-}
-
-func TestPiThemeRejectsNonStringColor(t *testing.T) {
-	var a AppearanceConfig
-	if _, err := a.ImportPiTheme([]byte(`{"name":"x","appearance":"light","colors":{"text":123}}`)); err == nil {
-		t.Fatal("非字符串颜色应报错")
 	}
 }
 

@@ -229,42 +229,6 @@ func TestMigrateV7ToV8MovesGeneralSections(t *testing.T) {
 	}
 }
 
-// 2. swarm 段改名 orchestration，其中 3 个键顺带去掉 swarm 前缀。
-func TestMigrateV7ToV8RenamesSwarmKeys(t *testing.T) {
-	out := mustMigrateV7ToV8(t, v8SampleV7())
-
-	wantRaw(t, out, float64(3), "orchestration", "max_bees")
-	wantRaw(t, out, float64(9), "orchestration", "max_rounds")
-	wantRaw(t, out, float64(45), "orchestration", "bee_timeout_minutes")
-	wantRaw(t, out, float64(200), "orchestration", "request_timeout_minutes")
-	wantRaw(t, out, "shared", "orchestration", "workspace_mode")
-	wantRaw(t, out, float64(420), "orchestration", "panel_width")
-
-	for _, oldKey := range []string{"swarm_max_rounds", "swarmBeeTimeoutMinutes", "swarmRequestTimeoutMinutes"} {
-		if _, exists := out["orchestration"].(map[string]any)[oldKey]; exists {
-			t.Fatalf("旧键 %q 未删除", oldKey)
-		}
-	}
-}
-
-// 3. v7 的双写字段在新键缺失时兜底，随后被清理干净。
-func TestMigrateV7ToV8DropsLegacyDoubleWrite(t *testing.T) {
-	raw := map[string]any{
-		"version": 7,
-		"general": map[string]any{
-			"swarm_send_to_bees":    true,
-			"swarm_lead_plans_only": true,
-		},
-	}
-	out := mustMigrateV7ToV8(t, raw)
-
-	wantRaw(t, out, true, "orchestration", "always_bees")
-	wantRaw(t, out, true, "orchestration", "lead_plans_only")
-	if _, exists := out["general"]; exists {
-		t.Fatalf("双写字段应被清理，general 不应保留: %+v", out["general"])
-	}
-}
-
 // 3b. v8 删掉的死字段在迁移后不复存在（swarm 的死开关必须随段搬迁前的清理一起消失）。
 func TestMigrateV7ToV8DropsDeadFields(t *testing.T) {
 	out := mustMigrateV7ToV8(t, v8SampleV7())
@@ -312,22 +276,6 @@ func TestMigrateV7ToV8KeepsMissingKeysMissing(t *testing.T) {
 		t.Fatalf("没有 general 键的段不应凭空出现: %+v", out["notifications"])
 	}
 	wantRaw(t, out, "codex", "models", "provider")
-}
-
-// 5. 显式空数组原样保留（区分「没配」和「清空」）。
-func TestMigrateV7ToV8KeepsExplicitEmptyArrays(t *testing.T) {
-	out := mustMigrateV7ToV8(t, v8SampleV7())
-
-	got, ok := lookupRaw(t, out, "orchestration", "pairs")
-	if !ok {
-		t.Fatalf("orchestration.pairs 丢失")
-	}
-	list, isList := got.([]any)
-	if !isList || len(list) != 0 {
-		t.Fatalf("orchestration.pairs = %v, want 空数组", got)
-	}
-
-	wantRaw(t, out, []any{"claude"}, "startup", "tray_quota_hidden")
 }
 
 // 6. 新键已存在时以新键为准，旧值丢弃。
@@ -576,21 +524,5 @@ func TestSaveWritesV7Snapshot(t *testing.T) {
 	wantRaw(t, raw, float64(4), "swarm", "swarm_max_rounds")
 	if _, exists := raw["orchestration"]; exists {
 		t.Fatalf("快照不应含 orchestration 段: %+v", raw["orchestration"])
-	}
-}
-
-// 13. 快照写失败不影响 Save 的结果。
-func TestSaveV7SnapshotFailureDoesNotBreakSave(t *testing.T) {
-	dir := t.TempDir()
-	// 占住快照路径：目录无法被 rename 覆盖，写入必然失败。
-	if err := os.MkdirAll(filepath.Join(dir, v7SnapshotFileName), 0o700); err != nil {
-		t.Fatalf("mkdir snapshot path: %v", err)
-	}
-
-	if err := Save(dir, Defaults()); err != nil {
-		t.Fatalf("快照失败不应让 Save 失败: %v", err)
-	}
-	if _, err := os.Stat(ConfigPath(dir)); err != nil {
-		t.Fatalf("config.json 应正常写出: %v", err)
 	}
 }

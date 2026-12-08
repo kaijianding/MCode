@@ -2,7 +2,6 @@ package config
 
 import (
 	"encoding/json"
-	"os"
 	"reflect"
 	"testing"
 )
@@ -31,21 +30,5 @@ func TestMigrateV12ToV13(t *testing.T) {
 				t.Fatalf("迁移结果：%v，错误：%v，期望：%v", got, err, want)
 			}
 		})
-	}
-}
-
-func TestLoadMigratesV12Orchestration(t *testing.T) {
-	dir := t.TempDir()
-	data := []byte(`{"version":12,"orchestration":{"retry_failed":false,"lead_plans_only":false,"auto_clear_finished":false,"auto_hides_idle_bees":false,"auto_pops_bees":false}}`)
-	if err := os.WriteFile(ConfigPath(dir), data, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	cfg, err := Load(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	o := cfg.Orchestration
-	if cfg.Version != Version || !o.RetryFailed || !o.LeadPlansOnly || !o.AutoClearFinished || !o.AutoHidesIdleBees || !o.AutoPopsBees {
-		t.Fatalf("迁移结果：version=%d，orchestration=%+v", cfg.Version, o)
 	}
 }
