@@ -79,8 +79,10 @@ type contextPanelState struct {
 	jumpHeadingIdx    int
 	jumpSeq           uint64
 	pendingEditorJump bool
-	previewScroll     ui.ScrollState
+	previewScroll     *ui.ScrollState
 	previewMDOpts     *markdown.Options
+	snapSig           *ui.Signal[contextPanelSnapshot]
+	pubSeq            uint64
 }
 
 type contextDocHeading struct {
@@ -123,9 +125,9 @@ func (cp *contextPanelState) keepDraft() {
 	}
 }
 
-func (cp *contextPanelState) setProject(path string) {
+func (cp *contextPanelState) setProject(path string) bool {
 	if cp.projectPath == path {
-		return
+		return false
 	}
 	cp.keepDraft()
 	cp.generation++
@@ -138,6 +140,7 @@ func (cp *contextPanelState) setProject(path string) {
 	cp.dirty, cp.conflict = false, false
 	cp.section, cp.creating, cp.leaveOpen, cp.leaveClos = "", false, false, false
 	cp.resetHeadingJumpLocked()
+	return true
 }
 
 // activePath 返回当前层的存储根目录；调用方持有 contextPanelMu。
@@ -252,6 +255,8 @@ func (s *chatState) switchContextLayer(global bool) {
 	cp.creating, cp.leaveOpen = false, false
 	cp.resetHeadingJumpLocked()
 	contextPanelMu.Unlock()
+	s.resetContextPreviewScroll()
+	publishContextPanel(s)
 	s.syncContextProject(true)
 	s.invalidate()
 }
@@ -270,7 +275,7 @@ func getContextPanelState(s *chatState) *contextPanelState {
 	defer contextPanelMu.Unlock()
 	st, ok := contextPanelStates[s]
 	if !ok {
-		st = &contextPanelState{editing: true, jumpHeadingIdx: -1, work: &sync.WaitGroup{}}
+		st = &contextPanelState{editing: true, jumpHeadingIdx: -1, work: &sync.WaitGroup{}, previewScroll: ui.NewScrollState()}
 		contextPanelStates[s] = st
 	}
 	return st
@@ -383,12 +388,16 @@ func loadContextDocsSync(s *chatState, projectPath string, targets ...contextTar
 		contextPanelMu.Unlock()
 		return nil
 	}
-	cp.setProject(projectPath)
+	projectChanged := cp.setProject(projectPath)
 	path, global := cp.activePath(), cp.global
 	generation := cp.generation
 	cp.loading = true
 	cp.err = ""
 	contextPanelMu.Unlock()
+	publishContextPanel(s)
+	if projectChanged {
+		s.resetContextPreviewScroll()
+	}
 
 	if strings.TrimSpace(path) == "" {
 		contextPanelMu.Lock()
@@ -399,22 +408,27 @@ func loadContextDocsSync(s *chatState, projectPath string, targets ...contextTar
 			cp.err = locale.T("cmpCtxGlobalPathErr")
 		}
 		contextPanelMu.Unlock()
+		publishContextPanel(s)
 		return nil
 	}
 
 	docs, err := contextDocs(s.client, path, global)
 
 	contextPanelMu.Lock()
-	defer contextPanelMu.Unlock()
 	if cp.closed || cp.generation != generation {
+		contextPanelMu.Unlock()
 		return nil
 	}
 	cp.loading = false
 	if err != nil {
 		cp.err = err.Error()
+		contextPanelMu.Unlock()
+		publishContextPanel(s)
 		return err
 	}
 	cp.manifest = manifestFromDocs(docs)
+	contextPanelMu.Unlock()
+	publishContextPanel(s)
 	return nil
 }
 
@@ -472,12 +486,14 @@ func selectContextDocSync(s *chatState, name string, targets ...contextTarget) e
 	doc, err := readContextDocOrDefault(s.client, path, file, global)
 
 	contextPanelMu.Lock()
-	defer contextPanelMu.Unlock()
 	if cp.closed || cp.generation != generation || cp.selectionSeq != seq {
+		contextPanelMu.Unlock()
 		return nil
 	}
 	if err != nil {
 		cp.err = err.Error()
+		contextPanelMu.Unlock()
+		publishContextPanel(s)
 		return err
 	}
 	cp.keepDraft()
@@ -497,6 +513,9 @@ func selectContextDocSync(s *chatState, name string, targets ...contextTarget) e
 		cp.conflict = doc.Hash != cp.baseHash
 	}
 	cp.ensureHeadingsLocked()
+	contextPanelMu.Unlock()
+	publishContextPanel(s)
+	s.resetContextPreviewScroll()
 	return nil
 }
 
@@ -536,11 +555,13 @@ func (s *chatState) switchContextSection(ref string) {
 	if cp.dirty {
 		cp.leaveOpen, cp.leaveDoc, cp.leaveTo, cp.leaveClos = true, cp.selected, ref, false
 		contextPanelMu.Unlock()
+		publishContextPanel(s)
 		s.invalidate()
 		return
 	}
 	cp.section = ref
 	contextPanelMu.Unlock()
+	publishContextPanel(s)
 	s.invalidate()
 	s.selectContextDoc(ref)
 }
@@ -570,6 +591,7 @@ func (s *chatState) resolveContextLeave(save bool) {
 		contextPanelMu.Lock()
 		cp.discardDraftLocked()
 		contextPanelMu.Unlock()
+		publishContextPanel(s)
 		s.applyPendingContextLeave()
 		return
 	}
@@ -593,6 +615,7 @@ func (s *chatState) applyPendingContextLeave() {
 	leaveOpen := cp.leaveOpen
 	if leaveOpen && cp.dirty {
 		contextPanelMu.Unlock()
+		publishContextPanel(s)
 		s.invalidate()
 		return
 	}
@@ -601,6 +624,7 @@ func (s *chatState) applyPendingContextLeave() {
 		cp.section = to
 	}
 	contextPanelMu.Unlock()
+	publishContextPanel(s)
 
 	if !leaveOpen {
 		return
@@ -624,6 +648,7 @@ func (s *chatState) cancelContextLeave() {
 	contextPanelMu.Lock()
 	cp.leaveOpen, cp.leaveDoc, cp.leaveTo, cp.leaveClos = false, "", "", false
 	contextPanelMu.Unlock()
+	publishContextPanel(s)
 	s.invalidate()
 }
 
@@ -655,6 +680,10 @@ func saveContextDocSync(s *chatState) error {
 // writeContextDocSync 同步调用 Client.WriteContextDoc 写回草稿并更新 baseHash。
 // overwrite 为真时以空哈希强制覆盖。冲突时置 conflict 并返回 ErrContextConflict。
 func writeContextDocSync(s *chatState, overwrite bool, targets ...contextTarget) error {
+	return writeContextDoc(s, overwrite, publishContextPanel, targets...)
+}
+
+func writeContextDoc(s *chatState, overwrite bool, publish func(*chatState), targets ...contextTarget) error {
 	if s == nil || s.client == nil {
 		return nil
 	}
@@ -687,18 +716,19 @@ func writeContextDocSync(s *chatState, overwrite bool, targets ...contextTarget)
 	}
 	cp.saving = true
 	contextPanelMu.Unlock()
+	publish(s)
 
 	if path == "" || selected == "" {
 		contextPanelMu.Lock()
 		cp.saving = false
 		contextPanelMu.Unlock()
+		publish(s)
 		return nil
 	}
 
 	doc, err := contextWrite(s.client, path, selected, draft, baseHash, global)
 
 	contextPanelMu.Lock()
-	defer contextPanelMu.Unlock()
 	cp.saving = false
 	if cp.closed || cp.generation != generation || cp.selectionSeq != seq {
 		// 保存完成前已离开该文档，仍需更新它的草稿基线。
@@ -707,6 +737,8 @@ func writeContextDocSync(s *chatState, overwrite bool, targets ...contextTarget)
 			cached.saved, cached.hash = doc.Content, doc.Hash
 			cp.drafts[key] = cached
 		}
+		contextPanelMu.Unlock()
+		publish(s)
 		return err
 	}
 	if err != nil {
@@ -716,6 +748,8 @@ func writeContextDocSync(s *chatState, overwrite bool, targets ...contextTarget)
 		} else {
 			cp.err = err.Error()
 		}
+		contextPanelMu.Unlock()
+		publish(s)
 		return err
 	}
 
@@ -731,6 +765,8 @@ func writeContextDocSync(s *chatState, overwrite bool, targets ...contextTarget)
 	cp.savedSeq++
 	cp.showSaved = true
 	scheduleSavedBadgeClear(s, cp, cp.savedSeq)
+	contextPanelMu.Unlock()
+	publish(s)
 	return nil
 }
 
@@ -744,7 +780,12 @@ func scheduleSavedBadgeClear(s *chatState, cp *contextPanelState, seq uint64) {
 		}
 		cp.showSaved = false
 		contextPanelMu.Unlock()
-		s.invalidate()
+		if c := s.uiContext(); c != nil {
+			c.Post(func() {
+				publishContextPanel(s)
+				s.invalidate()
+			})
+		}
 	})
 }
 
@@ -776,12 +817,14 @@ func reloadContextDocSync(s *chatState, targets ...contextTarget) error {
 	doc, err := readContextDocOrDefault(s.client, path, selected, global)
 
 	contextPanelMu.Lock()
-	defer contextPanelMu.Unlock()
 	if cp.closed || cp.generation != generation || cp.selectionSeq != seq || cp.draft != draft {
+		contextPanelMu.Unlock()
 		return nil
 	}
 	if err != nil {
 		cp.err = err.Error()
+		contextPanelMu.Unlock()
+		publishContextPanel(s)
 		return err
 	}
 
@@ -794,6 +837,8 @@ func reloadContextDocSync(s *chatState, targets ...contextTarget) error {
 	cp.err = ""
 	delete(cp.drafts, filepath.Join(path, selected))
 	cp.ensureHeadingsLocked()
+	contextPanelMu.Unlock()
+	publishContextPanel(s)
 	return nil
 }
 
@@ -811,6 +856,7 @@ func (s *chatState) dismissContextError() {
 	contextPanelMu.Lock()
 	cp.err = ""
 	contextPanelMu.Unlock()
+	publishContextPanel(s)
 	s.invalidate()
 }
 
@@ -821,14 +867,16 @@ func (s *chatState) editContextDraft(content string, targets ...contextTarget) {
 		return
 	}
 	contextPanelMu.Lock()
-	defer contextPanelMu.Unlock()
 	if !cp.accepts(targets) {
+		contextPanelMu.Unlock()
 		return
 	}
 	cp.draft = content
 	cp.dirty = content != cp.savedContent
 	cp.ensureHeadingsLocked()
 	s.scheduleContextSaveLocked(cp)
+	contextPanelMu.Unlock()
+	publishContextPanel(s)
 }
 
 // 调用方持有 contextPanelMu。
@@ -848,8 +896,14 @@ func (s *chatState) scheduleContextSaveLocked(cp *contextPanelState) {
 		contextPanelMu.Unlock()
 		if current {
 			defer cp.work.Done()
-			_ = writeContextDocSync(s, false, target)
-			s.invalidate()
+			_ = writeContextDoc(s, false, func(s *chatState) {
+				if c := s.uiContext(); c != nil {
+					c.Post(func() {
+						publishContextPanel(s)
+						s.invalidate()
+					})
+				}
+			}, target)
 		}
 	})
 }
@@ -898,6 +952,7 @@ func (s *chatState) requestCreateContextDoc() {
 	contextPanelMu.Lock()
 	cp.creating, cp.newName, cp.err = true, "", ""
 	contextPanelMu.Unlock()
+	publishContextPanel(s)
 	s.invalidate()
 }
 
@@ -910,6 +965,7 @@ func (s *chatState) cancelCreateContextDoc() {
 	contextPanelMu.Lock()
 	cp.creating, cp.newName, cp.err = false, "", ""
 	contextPanelMu.Unlock()
+	publishContextPanel(s)
 	s.invalidate()
 }
 
@@ -939,6 +995,7 @@ func (s *chatState) createContextDoc() {
 			}
 		}
 		contextPanelMu.Unlock()
+		publishContextPanel(s)
 		s.invalidate()
 	}()
 }
@@ -992,6 +1049,7 @@ func createContextDocSync(s *chatState, name string, targets ...contextTarget) e
 		cp.editing = true
 	}
 	contextPanelMu.Unlock()
+	publishContextPanel(s)
 	return nil
 }
 
@@ -1024,6 +1082,7 @@ func (s *chatState) handleContextDocChange() {
 			cp.err = err.Error()
 		}
 		contextPanelMu.Unlock()
+		publishContextPanel(s)
 		s.invalidate()
 		return
 	}
@@ -1051,6 +1110,7 @@ func (s *chatState) handleContextDocChange() {
 	}
 	contextPanelMu.Unlock()
 
+	publishContextPanel(s)
 	s.invalidate()
 }
 
@@ -1077,6 +1137,8 @@ func (s *chatState) toggleContextPanel() {
 		cp.open = true
 		cp.pendingToggle = true
 		contextPanelMu.Unlock()
+		s.publishRootActions()
+		publishContextPanel(s)
 		s.invalidate()
 		return
 	}
@@ -1085,6 +1147,7 @@ func (s *chatState) toggleContextPanel() {
 		cp.pendingToggle = false
 		cp.leaveOpen, cp.leaveDoc, cp.leaveTo, cp.leaveClos = true, cp.selected, "", true
 		contextPanelMu.Unlock()
+		publishContextPanel(s)
 		s.invalidate()
 		return
 	}
@@ -1138,13 +1201,17 @@ func (s *chatState) syncContextProject(force bool) bool {
 	}
 	stop := cp.stopWatch
 	cp.stopWatch = nil
-	cp.setProject(projectPath)
+	projectChanged := cp.setProject(projectPath)
 	path, global := cp.activePath(), cp.global
 	cp.generation++
 	generation := cp.generation
 	cp.loading = path != ""
 	cp.work.Add(1)
 	contextPanelMu.Unlock()
+	publishContextPanel(s)
+	if projectChanged {
+		s.resetContextPreviewScroll()
+	}
 	if stop != nil {
 		stop()
 	}
@@ -1157,6 +1224,7 @@ func (s *chatState) syncContextProject(force bool) bool {
 					cp.err = locale.T("cmpCtxGlobalPathErr")
 				}
 				contextPanelMu.Unlock()
+				publishContextPanel(s)
 			}
 			s.invalidate()
 			return
@@ -1194,6 +1262,7 @@ func (s *chatState) syncContextProject(force bool) bool {
 			cp.err = locale.T("cmpCtxWatchErr", "err", watchErr.Error())
 		}
 		contextPanelMu.Unlock()
+		publishContextPanel(s)
 		s.handleContextDocChange()
 		s.invalidate()
 	}()
@@ -1275,6 +1344,7 @@ func (s *chatState) closeContextPanel() {
 	if stop != nil {
 		stop()
 	}
+	publishContextPanel(s)
 	s.invalidate()
 }
 
@@ -1368,7 +1438,37 @@ func (cp *contextPanelState) resetHeadingJumpLocked() {
 	cp.jumpHeadingIdx = -1
 	cp.jumpSeq = 0
 	cp.pendingEditorJump = false
-	cp.previewScroll = ui.ScrollState{}
+}
+
+// resetContextPreviewScroll 将预览滚动位置重置回顶部。
+// ScrollTo 会标记引擎节点，必须在主线程且不持有 contextPanelMu 时调用。
+func (s *chatState) resetContextPreviewScroll() {
+	if s == nil {
+		return
+	}
+	cp := getContextPanelState(s)
+	if cp == nil {
+		return
+	}
+	reset := func() {
+		contextPanelMu.Lock()
+		var scroll *ui.ScrollState
+		if !cp.closed {
+			if cp.previewScroll == nil {
+				cp.previewScroll = ui.NewScrollState()
+			}
+			scroll = cp.previewScroll
+		}
+		contextPanelMu.Unlock()
+		if scroll != nil {
+			scroll.ScrollTo(0, 0)
+		}
+	}
+	if c := s.uiContext(); c != nil {
+		c.Post(reset)
+		return
+	}
+	reset()
 }
 
 // ensureHeadingsLocked 仅在 draft 内容变化时重算章节标题缓存；调用方持有 contextPanelMu。
@@ -1403,6 +1503,7 @@ func (s *chatState) jumpToContextHeading(idx int) {
 	cp.jumpSeq++
 	cp.pendingEditorJump = cp.editing
 	contextPanelMu.Unlock()
+	publishContextPanel(s)
 	s.invalidate()
 }
 

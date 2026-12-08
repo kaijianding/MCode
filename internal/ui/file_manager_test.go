@@ -111,7 +111,7 @@ func openFileManagerForTest(t *testing.T) (*FakeClient, *chatState, *ui.Tester) 
 // 头部文件按钮打开面板，关闭按钮收起面板。
 func TestFileManagerToggle(t *testing.T) {
 	_, s, tt := openFileManagerForTest(t)
-	waitFor(t, tt, func() bool { return tt.HasText("a.txt") })
+	waitFor(t, tt, func() bool { return hasText(tt, "a.txt") })
 
 	if err := tt.Click("关闭右栏"); err != nil {
 		t.Fatalf("click close button failed: %v", err)
@@ -122,7 +122,7 @@ func TestFileManagerToggle(t *testing.T) {
 // 打开面板即列出工作目录根目录的条目。
 func TestFileManagerListRoot(t *testing.T) {
 	_, s, tt := openFileManagerForTest(t)
-	waitFor(t, tt, func() bool { return tt.HasText("a.txt") && tt.HasText("sub") })
+	waitFor(t, tt, func() bool { return hasText(tt, "a.txt") && hasText(tt, "sub") })
 
 	dir, entries, _ := fileManagerSnapshot(s)
 	if dir != "" {
@@ -136,16 +136,16 @@ func TestFileManagerListRoot(t *testing.T) {
 // 点目录在树里展开，再点一次收起；根目录的条目仍然保留。
 func TestFileManagerTreeExpandAndCollapse(t *testing.T) {
 	_, s, tt := openFileManagerForTest(t)
-	waitFor(t, tt, func() bool { return tt.HasText("sub") })
+	waitFor(t, tt, func() bool { return hasText(tt, "sub") })
 
 	if err := tt.Click("sub"); err != nil {
 		t.Fatalf("click sub dir failed: %v", err)
 	}
-	waitFor(t, tt, func() bool { return tt.HasText("b.go") })
+	waitFor(t, tt, func() bool { return hasText(tt, "b.go") })
 	st := getFileManagerState(s)
 	fileManagerMu.Lock()
 	tree := ensureFileTreeLocked(st)
-	expanded := tree.outline.Open.Has("sub")
+	expanded := tree.open.PeekHas("sub")
 	fileManagerMu.Unlock()
 	if !expanded {
 		t.Fatal("点击目录后应展开")
@@ -154,26 +154,26 @@ func TestFileManagerTreeExpandAndCollapse(t *testing.T) {
 	if err := tt.Click("sub"); err != nil {
 		t.Fatalf("click sub dir again failed: %v", err)
 	}
-	waitFor(t, tt, func() bool { return !tt.HasText("b.go") && tt.HasText("a.txt") })
+	waitFor(t, tt, func() bool { return !hasText(tt, "b.go") && hasText(tt, "a.txt") })
 }
 
 // 搜索结果显示相对路径；清空后回到目录列表。
 func TestFileManagerSearch(t *testing.T) {
 	fake, _, tt := openFileManagerForTest(t)
 	fake.SetFiles([]FileMatch{{Name: "beta.go", Path: "src/beta.go"}})
-	waitFor(t, tt, func() bool { return tt.HasText("a.txt") })
+	waitFor(t, tt, func() bool { return hasText(tt, "a.txt") })
 
 	if err := tt.Click("搜索文件"); err != nil {
 		t.Fatalf("click search input failed: %v", err)
 	}
 	tt.Type("beta")
 
-	waitFor(t, tt, func() bool { return tt.HasText("src/beta.go") })
+	waitFor(t, tt, func() bool { return hasText(tt, "src/beta.go") })
 
 	if err := tt.Click("清除搜索"); err != nil {
 		t.Fatalf("click clear search failed: %v", err)
 	}
-	waitFor(t, tt, func() bool { return tt.HasText("a.txt") })
+	waitFor(t, tt, func() bool { return hasText(tt, "a.txt") })
 }
 
 func TestFileManagerSearchTruncation(t *testing.T) {
@@ -182,12 +182,12 @@ func TestFileManagerSearchTruncation(t *testing.T) {
 	fake.mu.Lock()
 	fake.filesTruncated = true
 	fake.mu.Unlock()
-	waitFor(t, tt, func() bool { return tt.HasText("a.txt") })
+	waitFor(t, tt, func() bool { return hasText(tt, "a.txt") })
 	if err := tt.Click("搜索文件"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Type("beta")
-	waitFor(t, tt, func() bool { return tt.HasText("src/beta.go") && tt.HasText("搜索结果已截断") })
+	waitFor(t, tt, func() bool { return hasText(tt, "src/beta.go") && hasText(tt, "搜索结果已截断") })
 }
 
 func TestFileManagerSearchErrorDoesNotLeakToDirectory(t *testing.T) {
@@ -195,17 +195,17 @@ func TestFileManagerSearchErrorDoesNotLeakToDirectory(t *testing.T) {
 	fake.mu.Lock()
 	fake.searchFilesErr = errors.New("搜索失败测试")
 	fake.mu.Unlock()
-	waitFor(t, tt, func() bool { return tt.HasText("a.txt") })
+	waitFor(t, tt, func() bool { return hasText(tt, "a.txt") })
 	if err := tt.Click("搜索文件"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Type("beta")
-	waitFor(t, tt, func() bool { return tt.HasText("搜索失败测试") })
+	waitFor(t, tt, func() bool { return hasText(tt, "搜索失败测试") })
 	if err := tt.Click("清除搜索"); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, tt, func() bool { return tt.HasText("a.txt") })
-	if tt.HasText("搜索失败测试") {
+	waitFor(t, tt, func() bool { return hasText(tt, "a.txt") })
+	if hasText(tt, "搜索失败测试") {
 		t.Fatal("搜索错误残留在目录中")
 	}
 }
@@ -216,21 +216,19 @@ func TestFileManagerSearchSuccessClearsError(t *testing.T) {
 	fake.mu.Lock()
 	fake.searchFilesErr = errors.New("搜索失败测试")
 	fake.mu.Unlock()
-	waitFor(t, tt, func() bool { return tt.HasText("a.txt") })
+	waitFor(t, tt, func() bool { return hasText(tt, "a.txt") })
 	if err := tt.Click("搜索文件"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Type("bet")
-	waitFor(t, tt, func() bool { return tt.HasText("搜索失败测试") })
+	waitFor(t, tt, func() bool { return hasText(tt, "搜索失败测试") })
 	fake.mu.Lock()
 	fake.searchFilesErr = nil
 	fake.mu.Unlock()
 	tt.Type("a")
-	waitFor(t, tt, func() bool { return tt.HasText("src/beta.go") })
-	fileManagerMu.Lock()
-	errText := getFileManagerStateForTest(s).searchErr
-	fileManagerMu.Unlock()
-	if errText != "" || tt.HasText("搜索失败测试") {
+	waitFor(t, tt, func() bool { return hasText(tt, "src/beta.go") })
+	errText := getFileManagerStateForTest(s).searchSignal().Peek().err
+	if errText != "" || hasText(tt, "搜索失败测试") {
 		t.Fatalf("成功后搜索错误未清除：%q", errText)
 	}
 }
@@ -258,7 +256,10 @@ func (f *delayedFileManagerSearchClient) SearchFileEntries(ctx context.Context, 
 
 func TestFileManagerSearchDropsPreviousThread(t *testing.T) {
 	fake := &delayedFileManagerSearchClient{FakeClient: NewFakeClient(), started: make(chan struct{}), release: make(chan struct{}), done: make(chan struct{})}
-	s := &chatState{client: fake}
+	s := newChatState(fake)
+	t.Cleanup(s.close)
+	tt := ui.NewTester(func() { s.bindUIContext(ui.Current()) }, 100, 100)
+	tt.Frame()
 	st := getFileManagerState(s)
 	s.loadFileManagerDir("old", "")
 	s.fileManagerSearch("old", "go")
@@ -269,34 +270,82 @@ func TestFileManagerSearchDropsPreviousThread(t *testing.T) {
 	}
 	s.loadFileManagerDir("new", "")
 	s.fileManagerSearch("new", "go")
-	deadline := time.After(5 * time.Second)
-	for {
-		fileManagerMu.Lock()
-		ready := !st.searching && len(st.searchResults) == 1 && st.searchResults[0].Path == "new.go"
-		fileManagerMu.Unlock()
-		if ready {
-			break
-		}
-		select {
-		case <-deadline:
-			t.Fatal("新搜索未完成")
-		case <-time.After(10 * time.Millisecond):
-		}
-	}
+	waitFor(t, tt, func() bool {
+		v := st.searchSignal().Peek()
+		return !v.searching && len(v.results) == 1 && v.results[0].Path == "new.go"
+	})
 	close(fake.release)
 	<-fake.done
-	time.Sleep(50 * time.Millisecond)
+	tt.Advance(50 * time.Millisecond)
+	tt.Frame()
 	fileManagerMu.Lock()
-	defer fileManagerMu.Unlock()
-	if st.threadID != "new" || len(st.searchResults) != 1 || st.searchResults[0].Path != "new.go" || st.searchTruncated {
-		t.Fatalf("旧会话结果覆盖了新会话：%+v", st.searchResults)
+	tid := st.threadID
+	fileManagerMu.Unlock()
+	v := st.searchSignal().Peek()
+	if tid != "new" || len(v.results) != 1 || v.results[0].Path != "new.go" || v.truncated {
+		t.Fatalf("旧会话结果覆盖了新会话：%+v", v.results)
+	}
+}
+
+func TestFileManagerSearchResultsUpdateWithoutRebuild(t *testing.T) {
+	fake, s, tt := openFileManagerForTest(t)
+	defer s.close()
+	fake.SetFiles([]FileMatch{{Name: "alpha.go", Path: "src/alpha.go"}})
+	waitFor(t, tt, func() bool { return hasText(tt, "a.txt") })
+
+	if err := tt.Click("搜索文件"); err != nil {
+		t.Fatalf("click search input failed: %v", err)
+	}
+	tt.Type("go")
+	waitFor(t, tt, func() bool { return hasText(tt, "src/alpha.go") })
+
+	info, ok := tt.AccessByRole(ui.RoleTextField, "搜索文件")
+	if !ok || !info.Focused {
+		t.Fatalf("首次结果返回后搜索框应保持聚焦: ok=%v focused=%v", ok, info.Focused)
+	}
+
+	st := getFileManagerState(s)
+	c := s.uiContext()
+	if c == nil {
+		t.Fatal("未绑定 UI 上下文")
+	}
+	madeBefore := tt.Stats().Made
+	c.Post(func() {
+		st.searchSignal().Set(fileManagerSearchView{
+			results: []FileMatch{
+				{Name: "alpha.go", Path: "src/alpha.go"},
+				{Name: "beta.go", Path: "src/beta.go"},
+			},
+		})
+	})
+	waitFor(t, tt, func() bool { return hasText(tt, "src/alpha.go") && hasText(tt, "src/beta.go") })
+
+	infoAfter, okAfter := tt.AccessByRole(ui.RoleTextField, "搜索文件")
+	if !okAfter || !infoAfter.Focused {
+		t.Fatalf("第二次后台结果更新后搜索框失去焦点: ok=%v focused=%v", okAfter, infoAfter.Focused)
+	}
+	if got := tt.TextInputState().Text; got != "go" {
+		t.Fatalf("第二次后台结果更新后搜索词变化: got %q, want %q", got, "go")
+	}
+	madeAfterUpdate := tt.Stats().Made
+	if madeAfterUpdate <= madeBefore {
+		t.Fatalf("追加新搜索结果行后 Made 应增长: before=%d after=%d", madeBefore, madeAfterUpdate)
+	}
+
+	tt.Key(0, ui.KeyDown)
+	tt.Frame()
+	if madeAfterNav := tt.Stats().Made; madeAfterNav != madeAfterUpdate {
+		t.Fatalf("移动搜索选中项不应重建节点: before=%d after=%d", madeAfterUpdate, madeAfterNav)
+	}
+	if got := st.searchSelectedSignal().Peek(); got != 1 {
+		t.Fatalf("KeyDown 后选中下标 = %d，期望 1", got)
 	}
 }
 
 // 点文件读取文本预览，「引用到输入框」生成引用附件并保留正文。
 func TestFileManagerPreviewTextAndMention(t *testing.T) {
 	_, s, tt := openFileManagerForTest(t)
-	waitFor(t, tt, func() bool { return tt.HasText("a.txt") })
+	waitFor(t, tt, func() bool { return hasText(tt, "a.txt") })
 
 	if err := tt.Click("a.txt"); err != nil {
 		t.Fatalf("click file row failed: %v", err)
@@ -316,13 +365,13 @@ func TestFileManagerPreviewTextAndMention(t *testing.T) {
 	if err := tt.Click("返回文件树"); err != nil {
 		t.Fatalf("click back button failed: %v", err)
 	}
-	waitFor(t, tt, func() bool { return tt.HasText("sub") })
+	waitFor(t, tt, func() bool { return hasText(tt, "sub") })
 }
 
 // 预览视图里的关闭按钮（标签栏最右侧）收起文件面板。
 func TestFileManagerPreviewCloseButton(t *testing.T) {
 	_, s, tt := openFileManagerForTest(t)
-	waitFor(t, tt, func() bool { return tt.HasText("a.txt") })
+	waitFor(t, tt, func() bool { return hasText(tt, "a.txt") })
 
 	if err := tt.Click("a.txt"); err != nil {
 		t.Fatalf("click file row failed: %v", err)
@@ -337,7 +386,7 @@ func TestFileManagerPreviewCloseButton(t *testing.T) {
 
 // 预览字号跟随设置里的编辑器字号，未设置回退默认值，越界时被夹到上下限。
 func TestFileManagerPreviewFontSize(t *testing.T) {
-	t.Cleanup(func() { setActiveTheme(config.AppearanceConfig{}) })
+	resetRuntimeTheme(t)
 	tests := []struct {
 		name       string
 		configured int
@@ -363,14 +412,14 @@ func TestFileManagerPreviewFontSize(t *testing.T) {
 // 读取失败时面板内显示错误行，不弹窗。
 func TestFileManagerPreviewError(t *testing.T) {
 	fake, s, tt := openFileManagerForTest(t)
-	waitFor(t, tt, func() bool { return tt.HasText("a.txt") })
+	waitFor(t, tt, func() bool { return hasText(tt, "a.txt") })
 
 	fake.SetFilesError(errors.New("读取文件失败"))
 	if err := tt.Click("a.txt"); err != nil {
 		t.Fatalf("click file row failed: %v", err)
 	}
-	waitFor(t, tt, func() bool { return tt.HasText("无法读取") })
-	waitFor(t, tt, func() bool { return tt.HasText("读取文件失败") })
+	waitFor(t, tt, func() bool { return hasText(tt, "无法读取") })
+	waitFor(t, tt, func() bool { return hasText(tt, "读取文件失败") })
 
 	if _, _, active := fileManagerSnapshot(s); active != "a.txt" {
 		t.Fatalf("读取失败后仍应停在文件视图，得到 %q", active)
@@ -380,7 +429,7 @@ func TestFileManagerPreviewError(t *testing.T) {
 // 受保护条目点击无效：不进入目录、不打开文件。
 func TestFileManagerProtectedEntryIgnoresClick(t *testing.T) {
 	_, s, tt := openFileManagerForTest(t)
-	waitFor(t, tt, func() bool { return tt.HasText("secret.env") })
+	waitFor(t, tt, func() bool { return hasText(tt, "secret.env") })
 
 	if err := tt.Click("secret.env"); err != nil {
 		t.Fatalf("click protected row failed: %v", err)
@@ -396,22 +445,25 @@ func TestFileManagerProtectedEntryIgnoresClick(t *testing.T) {
 // 目录条目被截断时显示截断提示。
 func TestFileManagerTruncatedNotice(t *testing.T) {
 	_, s, tt := openFileManagerForTest(t)
-	waitFor(t, tt, func() bool { return tt.HasText("a.txt") })
+	waitFor(t, tt, func() bool { return hasText(tt, "a.txt") })
 
 	if st := getFileManagerState(s); st != nil {
 		fileManagerMu.Lock()
-		ensureFileTreeLocked(st).rootTruncated = true
+		tree := ensureFileTreeLocked(st)
+		tree.rootTruncated = true
+		fileTreeBumpOutlineGenLocked(tree)
+		notify := fileTreePrepareNotifyLocked(tree)
 		fileManagerMu.Unlock()
+		notify()
 	}
-	s.invalidate()
 
-	waitFor(t, tt, func() bool { return tt.HasText("目录条目已截断（仅显示前 1000 个条目）") })
+	waitFor(t, tt, func() bool { return hasText(tt, "目录条目已截断（仅显示前 1000 个条目）") })
 }
 
 // 目的切换只改变 Active，文件状态仍在原槽中。
 func TestFileManagerClosedByOtherPanels(t *testing.T) {
 	_, s, tt := openFileManagerForTest(t)
-	waitFor(t, tt, func() bool { return tt.HasText("a.txt") })
+	waitFor(t, tt, func() bool { return hasText(tt, "a.txt") })
 	files := getFileManagerState(s)
 
 	s.toggleDiffPanel()
@@ -450,13 +502,13 @@ func TestFileManagerSearchKeyboardNav(t *testing.T) {
 		"src/first.go":  {Path: "src/first.go", Kind: "text", Text: "one", TotalSize: 3},
 		"src/second.go": {Path: "src/second.go", Kind: "text", Text: "two", TotalSize: 3},
 	})
-	waitFor(t, tt, func() bool { return tt.HasText("a.txt") })
+	waitFor(t, tt, func() bool { return hasText(tt, "a.txt") })
 
 	if err := tt.Click("搜索文件"); err != nil {
 		t.Fatalf("click search input failed: %v", err)
 	}
 	tt.Type("go")
-	waitFor(t, tt, func() bool { return tt.HasText("src/first.go") && tt.HasText("src/second.go") })
+	waitFor(t, tt, func() bool { return hasText(tt, "src/first.go") && hasText(tt, "src/second.go") })
 
 	tt.Key(0, ui.KeyDown)
 	tt.Key(0, ui.KeyEnter)

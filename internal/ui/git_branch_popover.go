@@ -4,11 +4,13 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/git"
 	"mcode/internal/locale"
@@ -99,7 +101,7 @@ func loadBranchPopover(s *chatState, id string, p *gitBranchPopupState) {
 	p.loadStarted = time.Now()
 	p.err = git.Failure{}
 	p.mu.Unlock()
-	time.AfterFunc(150*time.Millisecond, s.invalidate)
+	time.AfterFunc(150*time.Millisecond, func() { invalidateGitPaneArea(s, "branch") })
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
@@ -127,7 +129,7 @@ func loadBranchPopover(s *chatState, id string, p *gitBranchPopupState) {
 			}
 		}
 		p.mu.Unlock()
-		s.invalidate()
+		invalidateGitPaneArea(s, "branch")
 	}()
 }
 
@@ -149,6 +151,7 @@ func openBranchPopover(s *chatState, id string) {
 	p.retryBranch = ""
 	p.tab = branchTabLocal
 	p.mu.Unlock()
+	publishHeaderBranchConfirm(s)
 	loadBranchPopover(s, id, p)
 }
 
@@ -169,8 +172,8 @@ type branchPopoverItem struct {
 	branch     git.BranchInfo
 }
 
-func branchPopoverDivider(c *ui.Context) {
-	ui.Box(c).Height(Hairline).FillWidth().Background(ThemeHairline(c))
+func branchPopoverDivider() {
+	ui.Box().Style(style.Height(Hairline), style.Width(style.Fill), style.Background(style.Palette.Text.Alpha(0.10)))
 }
 
 func branchPopoverGitPane(s *chatState, threadID string) *gitPaneState {
@@ -199,36 +202,250 @@ func branchPopoverMonoFont(s *chatState) string {
 	return "monospace"
 }
 
-func renderGitBranchPopoverContent(c *ui.Context, s *chatState, threadID string, width float32, open *bool) {
-	renderGitBranchPopoverBody(c, s, threadID, width, open, false)
+// renderGitBranchPopoverContent 是给旧测试签名（*bool）使用的适配入口。
+func renderGitBranchPopoverContent(s *chatState, threadID string, width float32, open *bool) {
+	openSig := ui.NewSignal(open != nil && *open)
+	if s != nil {
+		ui.Watch(func() uint64 { return gitPaneAreaSignal(s, "branch").Get() }, func(_, _ uint64) {
+			if open != nil && openSig.Peek() != *open {
+				openSig.Set(*open)
+			}
+		})
+	}
+	ui.Watch(openSig.Get, func(v, _ bool) {
+		if open != nil {
+			*open = v
+		}
+		if !v && s != nil {
+			invalidateGitPaneArea(s, "branch")
+		}
+	})
+	renderGitBranchPopoverBodySig(s, threadID, width, openSig, false)
 }
 
-func renderGitBranchPopoverBody(c *ui.Context, s *chatState, threadID string, width float32, open *bool, withCard bool) {
+func renderGitBranchPopoverBodySig(s *chatState, threadID string, width float32, openSig *ui.Signal[bool], withCard bool) {
+	c := ui.Current()
+	bindGitPaneUIContext(s, c)
 	p := branchPopoverFor(s, threadID)
 	client, advanced := s.client.(gitBranchClient)
-	state := s.headerGitState(threadID)
 
-	p.mu.Lock()
-	query, failure, retryBranch, edit, editName, confirm, menu := p.query, p.err, p.retryBranch, p.edit, p.editName, p.confirm, p.menu
-	createOpen, createBase, createName := p.createOpen, p.createBase, p.createName
-	dirtyTarget, dirtyKind := p.dirtyTarget, p.dirtyKind
-	branches := append([]git.BranchInfo(nil), p.branches...)
-	recent := append([]string(nil), p.recent...)
-	tags := append([]git.TagInfo(nil), p.tags...)
-	loaded, busy, tab, selected := p.loaded, p.busy, p.tab, p.selected
-	loading := p.loading && time.Since(p.loadStarted) >= 150*time.Millisecond
-	busyName := p.busyName
-	showBusy := p.busy && time.Since(p.busyStarted) >= 150*time.Millisecond
-	p.mu.Unlock()
+	querySig := ui.NewSignal("")
+	createOpenSig := ui.NewSignal(false)
+	createNameSig := ui.NewSignal("")
+	createBaseSig := ui.NewSignal("")
+	editSig := ui.NewSignal("")
+	editNameSig := ui.NewSignal("")
+	tabSig := ui.NewSignal(branchTabLocal)
+	selectedSig := ui.NewSignal(0)
+	busySig := ui.NewSignal(false)
+	syncingSig := ui.NewSignal(false)
+	listRevSig := ui.NewSignal(uint64(0))
+	footerRevSig := ui.NewSignal(uint64(0))
 
-	if tab == "" {
-		tab = branchTabLocal
+	type branchSnap struct {
+		state        GitState
+		query        string
+		failure      git.Failure
+		retryBranch  string
+		edit         string
+		editName     string
+		confirm      string
+		menu         string
+		createOpen   bool
+		createBase   string
+		createName   string
+		dirtyTarget  string
+		dirtyKind    string
+		branches     []git.BranchInfo
+		recent       []string
+		tags         []git.TagInfo
+		loaded       bool
+		busy         bool
+		tab          string
+		selected     int
+		loading      bool
+		busyName     string
+		showBusy     bool
+		syncing      bool
+		items        []branchPopoverItem
+		recentItems  []branchPopoverItem
+		otherLocals  []branchPopoverItem
+		remotes      []branchPopoverItem
+		tagItems     []branchPopoverItem
+		wtItems      []branchPopoverItem
+		localsCount  int
+		remotesCount int
+		tagsCount    int
+		wtCount      int
+		needle       string
 	}
-	if !advanced || !loaded {
-		branches = nil
-		for _, name := range state.Branches {
-			branches = append(branches, git.BranchInfo{Name: name, Head: name == state.Branch})
+	var curSnap branchSnap
+
+	buildSnap := func() branchSnap {
+		state := s.headerGitState(threadID)
+		p.mu.Lock()
+		query, failure, retryBranch, edit, editName, confirm, menu := p.query, p.err, p.retryBranch, p.edit, p.editName, p.confirm, p.menu
+		createOpen, createBase, createName := p.createOpen, p.createBase, p.createName
+		dirtyTarget, dirtyKind := p.dirtyTarget, p.dirtyKind
+		branches := append([]git.BranchInfo(nil), p.branches...)
+		recent := append([]string(nil), p.recent...)
+		tags := append([]git.TagInfo(nil), p.tags...)
+		loaded, busy, tab, selected := p.loaded, p.busy, p.tab, p.selected
+		loading := p.loading && time.Since(p.loadStarted) >= 150*time.Millisecond
+		busyName := p.busyName
+		showBusy := p.busy && time.Since(p.busyStarted) >= 150*time.Millisecond
+		p.mu.Unlock()
+
+		if tab == "" {
+			tab = branchTabLocal
 		}
+		if !advanced || !loaded {
+			branches = nil
+			for _, name := range state.Branches {
+				branches = append(branches, git.BranchInfo{Name: name, Head: name == state.Branch})
+			}
+		}
+
+		ps := branchPopoverGitPane(s, threadID)
+		syncing := false
+		if ps != nil {
+			ps.mu.Lock()
+			syncing = ps.syncing
+			ps.mu.Unlock()
+		}
+
+		needle := strings.TrimSpace(query)
+		exists := false
+		var localsAll, remotesAll, wtAll []git.BranchInfo
+		var locals, remotes, tagItems, wtItems, recentItems, otherLocals []branchPopoverItem
+		byName := map[string]git.BranchInfo{}
+		for _, b := range branches {
+			if b.Name == needle {
+				exists = true
+			}
+			if !b.Remote {
+				byName[b.Name] = b
+				localsAll = append(localsAll, b)
+			} else {
+				remotesAll = append(remotesAll, b)
+			}
+			if b.WorktreePath != "" {
+				wtAll = append(wtAll, b)
+			}
+			if !branchMatches(b.Name, needle) {
+				continue
+			}
+			item := branchPopoverItem{name: b.Name, kind: "local", branch: b}
+			if b.Remote {
+				item.kind = "remote"
+				remotes = append(remotes, item)
+			} else {
+				locals = append(locals, item)
+				if b.WorktreePath != "" {
+					wtItems = append(wtItems, item)
+				}
+			}
+		}
+		if needle == "" {
+			seenRecent := make(map[string]bool, len(recent))
+			for _, name := range recent {
+				if seenRecent[name] {
+					continue
+				}
+				if b, ok := byName[name]; ok {
+					seenRecent[name] = true
+					recentItems = append(recentItems, branchPopoverItem{name: name, kind: "local", branch: b})
+				}
+			}
+			for _, item := range locals {
+				if !seenRecent[item.name] {
+					otherLocals = append(otherLocals, item)
+				}
+			}
+		}
+		for _, t := range tags {
+			if branchMatches(t.Name, needle) {
+				tagItems = append(tagItems, branchPopoverItem{name: t.Name, kind: "tag"})
+			}
+		}
+
+		var items []branchPopoverItem
+		if needle != "" {
+			if !exists {
+				items = append(items, branchPopoverItem{name: needle, kind: "create"})
+			}
+			items = append(items, locals...)
+			items = append(items, remotes...)
+			items = append(items, tagItems...)
+		} else {
+			switch tab {
+			case branchTabRemote:
+				items = append(items, remotes...)
+			case branchTabTag:
+				items = append(items, tagItems...)
+			case branchTabWT:
+				items = append(items, wtItems...)
+			default:
+				items = append(items, recentItems...)
+				items = append(items, otherLocals...)
+			}
+		}
+		if selected >= len(items) {
+			selected = 0
+		}
+		return branchSnap{
+			state: state, query: query, failure: failure, retryBranch: retryBranch,
+			edit: edit, editName: editName, confirm: confirm, menu: menu,
+			createOpen: createOpen, createBase: createBase, createName: createName,
+			dirtyTarget: dirtyTarget, dirtyKind: dirtyKind, branches: branches,
+			recent: recent, tags: tags, loaded: loaded, busy: busy, tab: tab,
+			selected: selected, loading: loading, busyName: busyName, showBusy: showBusy,
+			syncing: syncing, items: items, recentItems: recentItems, otherLocals: otherLocals,
+			remotes: remotes, tagItems: tagItems, wtItems: wtItems,
+			localsCount: len(localsAll), remotesCount: len(remotesAll), tagsCount: len(tags), wtCount: len(wtAll),
+			needle: needle,
+		}
+	}
+
+	syncSignals := func() {
+		sn := buildSnap()
+		curSnap = sn
+		if sn.confirm == "close" {
+			openSig.Set(false)
+			p.mu.Lock()
+			p.confirm = ""
+			p.mu.Unlock()
+			publishHeaderBranchConfirm(s)
+			return
+		}
+		if querySig.Peek() != sn.query {
+			querySig.Set(sn.query)
+		}
+		createOpenSig.Set(sn.createOpen)
+		if createNameSig.Peek() != sn.createName {
+			createNameSig.Set(sn.createName)
+		}
+		createBaseSig.Set(sn.createBase)
+		editSig.Set(sn.edit)
+		if editNameSig.Peek() != sn.editName {
+			editNameSig.Set(sn.editName)
+		}
+		tabSig.Set(sn.tab)
+		selectedSig.Set(sn.selected)
+		busySig.Set(sn.busy)
+		syncingSig.Set(sn.syncing)
+		listRevSig.Set(listRevSig.Peek() + 1)
+		footerRevSig.Set(footerRevSig.Peek() + 1)
+	}
+
+	if s != nil {
+		hs := getChatHeaderState(s)
+		ui.Watch(func() struct{ pane, git uint64 } {
+			return struct{ pane, git uint64 }{
+				pane: gitPaneAreaSignal(s, "branch").Get(),
+				git:  hs.gitSignal().Get(),
+			}
+		}, func(_, _ struct{ pane, git uint64 }) { syncSignals() })
 	}
 
 	runWithBranch := func(closeOnSuccess bool, branch, kind, toast string, op func(context.Context) error) {
@@ -243,7 +460,7 @@ func renderGitBranchPopoverBody(c *ui.Context, s *chatState, threadID string, wi
 		p.err = git.Failure{}
 		p.retryBranch = ""
 		p.mu.Unlock()
-		s.invalidate()
+		invalidateGitPaneArea(s, "branch")
 		time.AfterFunc(150*time.Millisecond, s.invalidate)
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -267,6 +484,9 @@ func renderGitBranchPopoverBody(c *ui.Context, s *chatState, threadID string, wi
 				}
 			}
 			p.mu.Unlock()
+			if closeOnSuccess && err == nil {
+				publishHeaderBranchConfirm(s)
+			}
 			if err == nil {
 				if toast != "" {
 					s.setToast(toast)
@@ -276,19 +496,12 @@ func renderGitBranchPopoverBody(c *ui.Context, s *chatState, threadID string, wi
 					loadBranchPopover(s, threadID, p)
 				}
 			}
-			s.invalidate()
+			invalidateGitPaneArea(s, "branch")
 		}()
 	}
 
-	if confirm == "close" {
-		*open = false
-		p.mu.Lock()
-		p.confirm = ""
-		p.mu.Unlock()
-		return
-	}
-
 	applyChoose := func(item branchPopoverItem) {
+		state := curSnap.state
 		switch item.kind {
 		case "create":
 			runWithBranch(true, item.name, "local", locale.T("gitBranchCreated", "name", item.name), func(ctx context.Context) error {
@@ -317,14 +530,15 @@ func renderGitBranchPopoverBody(c *ui.Context, s *chatState, threadID string, wi
 	}
 
 	choose := func(item branchPopoverItem) {
-		if busy {
+		sn := curSnap
+		if sn.busy {
 			return
 		}
 		if item.kind == "create" {
 			applyChoose(item)
 			return
 		}
-		current := item.kind == "local" && (item.branch.Head || item.name == state.Branch)
+		current := item.kind == "local" && (item.branch.Head || item.name == sn.state.Branch)
 		if current {
 			p.mu.Lock()
 			p.dirtyTarget = ""
@@ -332,33 +546,35 @@ func renderGitBranchPopoverBody(c *ui.Context, s *chatState, threadID string, wi
 			p.retryBranch = ""
 			p.err = git.Failure{}
 			p.mu.Unlock()
-			*open = false
+			openSig.Set(false)
 			return
 		}
-		if state.Changes > 0 {
+		if sn.state.Changes > 0 {
 			p.mu.Lock()
 			p.dirtyTarget = item.name
 			p.dirtyKind = item.kind
 			p.retryBranch = ""
 			p.err = git.Failure{}
 			p.mu.Unlock()
-			s.invalidate()
+			invalidateGitPaneArea(s, "branch")
 			return
 		}
 		applyChoose(item)
 	}
 
 	submitCreate := func(raw string) {
+		sn := curSnap
 		name := strings.TrimSpace(raw)
-		if name == "" || busy {
+		if name == "" || sn.busy {
 			return
 		}
-		base := createBase
+		base := sn.createBase
 		p.mu.Lock()
 		p.createOpen = false
 		p.createBase = ""
 		p.createName = ""
 		p.mu.Unlock()
+		syncSignals()
 		if base != "" && advanced {
 			runWithBranch(true, name, "local", locale.T("gitBranchCreated", "name", name), func(ctx context.Context) error {
 				return client.GitCreateBranchAt(ctx, threadID, name, base, true)
@@ -370,178 +586,111 @@ func renderGitBranchPopoverBody(c *ui.Context, s *chatState, threadID string, wi
 		})
 	}
 
-	needle := strings.TrimSpace(query)
-	exists := false
-	var localsAll, remotesAll, wtAll []git.BranchInfo
-	var locals, remotes, tagItems, wtItems, recentItems, otherLocals []branchPopoverItem
-	byName := map[string]git.BranchInfo{}
-	for _, b := range branches {
-		if b.Name == needle {
-			exists = true
-		}
-		if !b.Remote {
-			byName[b.Name] = b
-			localsAll = append(localsAll, b)
-		} else {
-			remotesAll = append(remotesAll, b)
-		}
-		if b.WorktreePath != "" {
-			wtAll = append(wtAll, b)
-		}
-		if !branchMatches(b.Name, needle) {
-			continue
-		}
-		item := branchPopoverItem{name: b.Name, kind: "local", branch: b}
-		if b.Remote {
-			item.kind = "remote"
-			remotes = append(remotes, item)
-		} else {
-			locals = append(locals, item)
-			if b.WorktreePath != "" {
-				wtItems = append(wtItems, item)
-			}
-		}
-	}
-	if needle == "" {
-		seenRecent := make(map[string]bool, len(recent))
-		for _, name := range recent {
-			if seenRecent[name] {
-				continue
-			}
-			if b, ok := byName[name]; ok {
-				seenRecent[name] = true
-				recentItems = append(recentItems, branchPopoverItem{name: name, kind: "local", branch: b})
-			}
-		}
-		for _, item := range locals {
-			if !seenRecent[item.name] {
-				otherLocals = append(otherLocals, item)
-			}
-		}
-	}
-	for _, t := range tags {
-		if branchMatches(t.Name, needle) {
-			tagItems = append(tagItems, branchPopoverItem{name: t.Name, kind: "tag"})
-		}
-	}
-
-	var items []branchPopoverItem
-	if needle != "" {
-		if !exists {
-			items = append(items, branchPopoverItem{name: needle, kind: "create"})
-		}
-		items = append(items, locals...)
-		items = append(items, remotes...)
-		items = append(items, tagItems...)
-	} else {
-		switch tab {
-		case branchTabRemote:
-			items = append(items, remotes...)
-		case branchTabTag:
-			items = append(items, tagItems...)
-		case branchTabWT:
-			items = append(items, wtItems...)
-		default:
-			items = append(items, recentItems...)
-			items = append(items, otherLocals...)
-		}
-	}
-	if selected >= len(items) {
-		selected = 0
-	}
-
-	_, winW := c.Size()
-	col := ui.Column(c.Key("git-branch-content"))
+	col := ui.Column().Key("git-branch-content")
 	if withCard {
-		col = popoverCard(c, col).Width(max(280, min(width, 360))).Border(Hairline, ThemeBorder(c))
+		col = popoverCard(col).Style(style.Width(max(280, min(width, 360))), style.MaxWidth(style.Percent(100)), style.BorderWidth(Hairline), style.BorderColor(style.Palette.Border))
 	} else {
-		w := width
-		if winW > 0 {
-			w = max(240, min(width, winW-Space6))
-		}
-		col.Width(w)
+		col.Style(
+			style.Width(func() float32 {
+				winW := c.Size().Get().Width
+				if winW > 0 {
+					return max(240, min(width, winW-Space6))
+				}
+				return width
+			}),
+			style.MaxWidth(style.Percent(100)),
+		)
 	}
 
 	monoFont := branchPopoverMonoFont(s)
-	col.Label(locale.T("gitBranchList")).MaxWidthPercent(100).Children(func() {
+	col.Label(locale.T("gitBranchList")).Children(func() {
 		// a. 搜索栏
-		ui.Row(c.Key("git-branch-search-bar")).FillWidth().Padding(Space2).Gap(Space1).AlignItems(ui.Center).Children(func() {
-			SearchField(c, TextFieldProps{
+		ui.Row().Key("git-branch-search-bar").Style(style.Width(style.Fill), style.Padding(Space2), style.Gap(Space1), style.Align(style.Center)).Children(func() {
+			SearchField(TextFieldProps{
 				Key:         "git-branch-search",
-				Value:       &query,
+				Value:       querySig,
 				Label:       locale.T("gitBranchSearchLabel"),
 				Placeholder: locale.T("gitBranchSearchPlaceholder"),
 				Grow:        true,
-				AutoFocus:   !createOpen && edit == "",
+				AutoFocus:   !curSnap.createOpen && curSnap.edit == "",
 				OnChange: func(v string) {
 					p.mu.Lock()
 					p.query = v
 					p.selected = 0
 					p.mu.Unlock()
+					syncSignals()
 				},
 				OnKeyDown: func(k ui.TextKey) bool {
 					switch k.Key {
 					case ui.KeyEscape:
-						*open = false
+						openSig.Set(false)
 						return true
 					case ui.KeyUp:
 						p.mu.Lock()
 						if p.selected > 0 {
 							p.selected--
 						}
+						sel := p.selected
 						p.mu.Unlock()
+						selectedSig.Set(sel)
 						return true
 					case ui.KeyDown:
 						p.mu.Lock()
-						if p.selected+1 < len(items) {
+						if p.selected+1 < len(curSnap.items) {
 							p.selected++
 						}
+						sel := p.selected
 						p.mu.Unlock()
+						selectedSig.Set(sel)
 						return true
 					case ui.KeyEnter:
-						if len(items) > 0 {
-							choose(items[selected])
+						sel := selectedSig.Peek()
+						if sel >= 0 && sel < len(curSnap.items) {
+							choose(curSnap.items[sel])
 						}
 						return true
 					}
 					return false
 				},
-			}).Radius(RadiusSM).MinWidth(0).Shrink(1)
-			IconButton(c, IconButtonProps{
-				Key:      "git-branch-create-toggle",
-				Icon:     IconPlus(),
-				Label:    locale.T("gitBranchNew"),
-				Tooltip:  locale.T("gitBranchNew"),
-				Size:     ControlMD,
-				Variant:  ButtonGhost,
-				Active:   createOpen,
-				Disabled: busy,
-				OnClick: func() {
-					p.mu.Lock()
-					p.createOpen = !p.createOpen
-					p.createBase = ""
-					if !p.createOpen {
-						p.createName = ""
-					}
-					p.menu = ""
-					p.mu.Unlock()
-				},
-			}).Shrink(0)
+			}).Style(style.Radius(RadiusSM), style.MinWidth(0))
+			ui.Box().Style(style.NoShrink(true)).Children(func() {
+				IconButton(IconButtonProps{
+					Key:      "git-branch-create-toggle",
+					Icon:     IconPlus(),
+					Label:    locale.T("gitBranchNew"),
+					Tooltip:  locale.T("gitBranchNew"),
+					Size:     ControlMD,
+					Variant:  ButtonGhost,
+					Active:   createOpenSig.Get,
+					Disabled: busySig.Get,
+					OnClick: func() {
+						p.mu.Lock()
+						p.createOpen = !p.createOpen
+						p.createBase = ""
+						if !p.createOpen {
+							p.createName = ""
+						}
+						p.menu = ""
+						p.mu.Unlock()
+						syncSignals()
+					},
+				})
+			})
 		})
-		branchPopoverDivider(c)
+		branchPopoverDivider()
 
 		// b. 内联新建表单（展开时渲染）
-		if createOpen {
-			ui.Column(c.Key("git-branch-inline-create")).FillWidth().Padding(Space2).Gap(Space2).Background(ThemeSurfaceMain(c)).Children(func() {
-				TextField(c, TextFieldProps{
+		ui.Show(createOpenSig.Get, func() {
+			ui.Column().Key("git-branch-inline-create").Style(style.Width(style.Fill), style.Padding(Space2), style.Gap(Space2), style.Background(ThemeSurfaceMain)).Children(func() {
+				TextField(TextFieldProps{
 					Key:         "git-branch-create-input",
-					Value:       &createName,
+					Value:       createNameSig,
 					Icon:        IconGitBranch(),
 					Label:       locale.T("gitBranchNewNameLabel"),
 					Placeholder: locale.T("gitBranchNewNamePlaceholder"),
 					FillWidth:   true,
 					AutoFocus:   true,
-					Disabled:    busy,
+					Disabled:    busySig.Get,
 					OnChange: func(v string) {
 						p.mu.Lock()
 						p.createName = v
@@ -555,6 +704,7 @@ func renderGitBranchPopoverBody(c *ui.Context, s *chatState, threadID string, wi
 							p.createBase = ""
 							p.createName = ""
 							p.mu.Unlock()
+							syncSignals()
 							return true
 						case ui.KeyEnter:
 							submitCreate(k.Text())
@@ -562,206 +712,311 @@ func renderGitBranchPopoverBody(c *ui.Context, s *chatState, threadID string, wi
 						}
 						return false
 					},
-				}).Radius(RadiusSM)
-				ui.Row(c.Key("git-branch-create-actions")).FillWidth().AlignItems(ui.Center).Gap(Space2).Children(func() {
-					baseLabel := createBase
-					if baseLabel == "" {
-						baseLabel = state.Branch
-					}
-					if baseLabel == "" {
-						baseLabel = state.Head
-					}
-					ui.Text(c, locale.T("gitBranchBasedOn", "base", baseLabel)).FontSize(uiFont(TypeCaption)).TextColor(ThemeSecondaryText(c)).SingleLine().Ellipsis("…").Grow(1).Shrink(1).MinWidth(0)
-					ui.Row(c.Key("git-branch-create-buttons")).Gap(Space1).Shrink(0).Children(func() {
-						Button(c, ButtonOpts{
+				}).Style(style.Radius(RadiusSM))
+				ui.Row().Key("git-branch-create-actions").Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(Space2)).Children(func() {
+					ui.Text(func() string {
+						baseLabel := createBaseSig.Get()
+						if baseLabel == "" {
+							baseLabel = curSnap.state.Branch
+						}
+						if baseLabel == "" {
+							baseLabel = curSnap.state.Head
+						}
+						return locale.T("gitBranchBasedOn", "base", baseLabel)
+					}).Style(style.FontSize(uiFontBind(TypeCaption)), style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0))
+					ui.Row().Key("git-branch-create-buttons").Style(style.Gap(Space1), style.NoShrink(true)).Children(func() {
+						Button(ButtonOpts{
 							Key:      "git-branch-create-cancel",
 							Text:     locale.T("commonCancel"),
 							Variant:  ButtonSecondary,
 							Size:     ControlSM,
-							Disabled: busy,
+							Disabled: busySig.Get,
 							OnClick: func() {
 								p.mu.Lock()
 								p.createOpen = false
 								p.createBase = ""
 								p.createName = ""
 								p.mu.Unlock()
+								syncSignals()
 							},
 						})
-						Button(c, ButtonOpts{
+						Button(ButtonOpts{
 							Key:      "git-branch-create-submit",
 							Text:     locale.T("gitBranchCreateAndSwitch"),
 							Variant:  ButtonPrimary,
 							Size:     ControlSM,
-							Disabled: busy || strings.TrimSpace(createName) == "",
-							OnClick:  func() { submitCreate(createName) },
+							Disabled: func() bool { return busySig.Get() || strings.TrimSpace(createNameSig.Get()) == "" },
+							OnClick:  func() { submitCreate(createNameSig.Peek()) },
 						})
 					})
 				})
 			})
-			branchPopoverDivider(c)
-		}
+			branchPopoverDivider()
+		})
 
 		// c. 当前分支同步条
-		curBranch := state.Branch
-		if state.Detached || curBranch == "" {
-			curBranch = state.Head
+		curBranchFn := func() string {
+			listRevSig.Get()
+			state := curSnap.state
+			if state.Detached || state.Branch == "" {
+				return state.Head
+			}
+			return state.Branch
 		}
-		syncLabel, syncAction := gitPaneSyncAction(state)
-		if !state.HasUpstream {
-			syncLabel = locale.T("gitBranchPublish")
+		syncStatusFn := func() string {
+			listRevSig.Get()
+			state := curSnap.state
+			switch {
+			case !state.HasUpstream && state.Changes > 0:
+				return locale.T("gitBranchUnpublishedChanges", "count", state.Changes)
+			case !state.HasUpstream:
+				return locale.T("gitBranchUnpublished")
+			case state.Ahead == 0 && state.Behind == 0 && state.Changes > 0:
+				return locale.T("gitBranchUpToDateChanges", "count", state.Changes)
+			case state.Ahead == 0 && state.Behind == 0:
+				return locale.T("gitBranchUpToDate")
+			case state.Changes > 0:
+				return locale.T("gitBranchAheadBehindChanges", "ahead", state.Ahead, "behind", state.Behind, "count", state.Changes)
+			default:
+				return locale.T("gitBranchAheadBehind", "ahead", state.Ahead, "behind", state.Behind)
+			}
 		}
-		ps := branchPopoverGitPane(s, threadID)
-		syncing := false
-		if ps != nil {
-			ps.mu.Lock()
-			syncing = ps.syncing
-			ps.mu.Unlock()
+		syncBtnTextFn := func() string {
+			listRevSig.Get()
+			sn := curSnap
+			if sn.syncing {
+				return locale.T("gitSyncing")
+			}
+			syncLabel, _ := gitPaneSyncAction(sn.state)
+			if !sn.state.HasUpstream {
+				syncLabel = locale.T("gitBranchPublish")
+			}
+			return syncLabel
 		}
-		syncBtnText := syncLabel
-		if syncing {
-			syncBtnText = locale.T("gitSyncing")
-		}
-		var syncStatus string
-		switch {
-		case !state.HasUpstream && state.Changes > 0:
-			syncStatus = locale.T("gitBranchUnpublishedChanges", "count", state.Changes)
-		case !state.HasUpstream:
-			syncStatus = locale.T("gitBranchUnpublished")
-		case state.Ahead == 0 && state.Behind == 0 && state.Changes > 0:
-			syncStatus = locale.T("gitBranchUpToDateChanges", "count", state.Changes)
-		case state.Ahead == 0 && state.Behind == 0:
-			syncStatus = locale.T("gitBranchUpToDate")
-		case state.Changes > 0:
-			syncStatus = locale.T("gitBranchAheadBehindChanges", "ahead", state.Ahead, "behind", state.Behind, "count", state.Changes)
-		default:
-			syncStatus = locale.T("gitBranchAheadBehind", "ahead", state.Ahead, "behind", state.Behind)
-		}
-		ui.Row(c.Key("git-branch-sync-strip")).FillWidth().Padding(Space2, Space3).Gap(Space2).AlignItems(ui.Center).Background(ThemeOverlayHover(c)).Children(func() {
-			ui.Column(c.Key("git-branch-sync-meta")).Grow(1).Shrink(1).MinWidth(0).Gap(Space0).Children(func() {
-				ui.Row(c.Key("git-branch-sync-branch-row")).FillWidth().AlignItems(ui.Center).Gap(Space1).Children(func() {
-					ui.Text(c, curBranch).FontSize(uiFont(TypeFootnote)).FontWeight(weightFor(c, 600)).TextColor(ThemePrimaryText(c)).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
-					IconButton(c, IconButtonProps{
-						Key:      "git-branch-copy-current",
-						Icon:     IconCopy(),
-						Label:    locale.T("gitBranchCopyCurrent"),
-						Tooltip:  locale.T("gitBranchCopyName"),
-						Size:     ControlXS,
-						Variant:  ButtonGhost,
-						Disabled: curBranch == "",
-						OnClick: func() {
-							c.WriteClipboard(curBranch)
-							s.setToast(locale.T("gitBranchCopied"))
-						},
-					}).Shrink(0)
+		ui.Row().Key("git-branch-sync-strip").Style(style.Width(style.Fill), style.Padding(Space2, Space3), style.Gap(Space2), style.Align(style.Center), style.Background(style.Palette.SurfaceHover)).Children(func() {
+			ui.Column().Key("git-branch-sync-meta").Style(style.Grow(1), style.MinWidth(0), style.Gap(Space0)).Children(func() {
+				ui.Row().Key("git-branch-sync-branch-row").Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(Space1)).Children(func() {
+					ui.Text(curBranchFn).Style(style.FontSize(uiFontBind(TypeFootnote)), style.FontWeight(style.Weight(weightFor(600))), style.TextColor(style.Palette.Text), style.SingleLine(true), style.Ellipsis("…"), style.MinWidth(0))
+					ui.Box().Style(style.NoShrink(true)).Children(func() {
+						IconButton(IconButtonProps{
+							Key:      "git-branch-copy-current",
+							Icon:     IconCopy(),
+							Label:    locale.T("gitBranchCopyCurrent"),
+							Tooltip:  locale.T("gitBranchCopyName"),
+							Size:     ControlXS,
+							Variant:  ButtonGhost,
+							Disabled: func() bool { return curBranchFn() == "" },
+							OnClick: func() {
+								b := ui.Untrack(curBranchFn)
+								c.WriteClipboard(b)
+								s.setToast(locale.T("gitBranchCopied"))
+							},
+						})
+					})
 				})
-				ui.Text(c, syncStatus).FontSize(uiFont(TypeCaption)).TextColor(ThemeSecondaryText(c)).SingleLine().Ellipsis("…")
+				ui.Text(syncStatusFn).Style(style.FontSize(uiFontBind(TypeCaption)), style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.Ellipsis("…"))
 			})
-			Button(c, ButtonOpts{
-				Key:      "git-branch-sync-btn",
-				Text:     syncBtnText,
-				Icon:     IconRefreshCw(),
-				Variant:  ButtonPrimary,
-				Size:     ControlSM,
-				Loading:  syncing,
-				Disabled: busy || state.WorkDir == "" || state.Detached,
-				OnClick: func() {
-					if ps != nil {
-						ps.run(syncAction)
-					}
-				},
-			}).Shrink(0)
+			ui.Box().Style(style.NoShrink(true)).Children(func() {
+				ui.DynamicOn(syncBtnTextFn, func(syncBtnText string) {
+					Button(ButtonOpts{
+						Key:     "git-branch-sync-btn",
+						Text:    syncBtnText,
+						Icon:    IconRefreshCw(),
+						Variant: ButtonPrimary,
+						Size:    ControlSM,
+						Loading: syncingSig.Get,
+						Disabled: func() bool {
+							listRevSig.Get()
+							state := curSnap.state
+							return busySig.Get() || state.WorkDir == "" || state.Detached
+						},
+						OnClick: func() {
+							ps := branchPopoverGitPane(s, threadID)
+							if ps != nil {
+								_, syncAction := gitPaneSyncAction(curSnap.state)
+								ps.run(syncAction)
+							}
+						},
+					})
+				})
+			})
 		})
-		branchPopoverDivider(c)
+		branchPopoverDivider()
 
 		// d. 分段 Tab（搜索词为空时显示）
-		if needle == "" {
+		ui.Show(func() bool { return strings.TrimSpace(querySig.Get()) == "" }, func() {
 			tabs := []struct {
 				id, label string
-				count     int
+				countFn   func() int
 			}{
-				{branchTabLocal, locale.T("gitBranchTabLocal"), len(localsAll)},
-				{branchTabRemote, locale.T("gitBranchTabRemote"), len(remotesAll)},
-				{branchTabTag, locale.T("gitBranchTabTag"), len(tags)},
-				{branchTabWT, "Worktree", len(wtAll)},
+				{branchTabLocal, locale.T("gitBranchTabLocal"), func() int { listRevSig.Get(); return curSnap.localsCount }},
+				{branchTabRemote, locale.T("gitBranchTabRemote"), func() int { listRevSig.Get(); return curSnap.remotesCount }},
+				{branchTabTag, locale.T("gitBranchTabTag"), func() int { listRevSig.Get(); return curSnap.tagsCount }},
+				{branchTabWT, "Worktree", func() int { listRevSig.Get(); return curSnap.wtCount }},
 			}
-			ui.Row(c.Key("git-branch-tabs")).Role(ui.RoleTabList).FillWidth().Padding(Space1, Space2).Gap(Space0).AlignItems(ui.Center).Children(func() {
-				for _, tb := range tabs {
-					tb := tb
-					active := tab == tb.id
-					tabBtn := ui.ButtonBase(c.Key("git-branch-tab-"+tb.id)).
+			ui.Row().Key("git-branch-tabs").Role(ui.RoleTabList).Style(style.Width(style.Fill), style.Padding(Space1, Space2), style.Gap(Space0), style.Align(style.Center)).Children(func() {
+				for _, t := range tabs {
+					tb := t
+					active := func() bool { return tabSig.Get() == tb.id }
+					tabBtn := ui.ButtonBase().Key("git-branch-tab-"+tb.id).
 						Role(ui.RoleTab).
 						Label(tb.label).
-						Selected(active).
-						Height(ControlXS).
-						Padding(0, Space2).
-						Radius(RadiusSM).
-						Gap(Space1).
-						AlignItems(ui.Center).
-						Transition(motionFeedback(c)).
+						Style(
+							style.Height(ControlXS),
+							style.Padding(0, Space2),
+							style.Radius(RadiusSM),
+							style.Gap(Space1),
+							style.Align(style.Center),
+							motionFeedback(),
+							style.When(active, style.Background(style.Palette.Text.Alpha(0.10))),
+							style.When(func() bool { return !active() }, style.Hover(style.Background(style.Palette.Text.Alpha(0.05)))),
+						).
 						OnClick(func() {
 							p.mu.Lock()
 							p.tab = tb.id
 							p.selected = 0
 							p.menu = ""
 							p.mu.Unlock()
+							syncSignals()
 						})
-					fg := ThemeSecondaryText(c)
-					if active {
-						tabBtn.Background(ThemeOverlaySelected(c))
-						fg = ThemePrimaryText(c)
-					} else if tabBtn.Hovered() {
-						tabBtn.Background(ThemeOverlayHover(c))
-						fg = ThemePrimaryText(c)
-					}
-					focusRing(c, tabBtn)
+					focusRing(tabBtn)
 					tabBtn.Children(func() {
-						label := ui.Text(c, tb.label).FontSize(uiFont(TypeCaption)).TextColor(fg).SingleLine()
-						if active {
-							label.FontWeight(weightFor(c, 500))
-						}
-						ui.Text(c, strconv.Itoa(tb.count)).FontSize(uiFont(TypeCaption)).TextColor(ThemeTertiaryText(c)).SingleLine()
+						ui.Text(tb.label).Style(
+							style.FontSize(uiFontBind(TypeCaption)),
+							style.TextColor(style.Palette.TextMuted),
+							style.SingleLine(true),
+							style.When(active, style.Of(
+								style.TextColor(style.Palette.Text),
+								style.FontWeight(style.Weight(weightFor(500))),
+							)),
+						)
+						ui.Text(func() string { return strconv.Itoa(tb.countFn()) }).Style(style.FontSize(uiFontBind(TypeCaption)), style.TextColor(ThemeTertiaryText), style.SingleLine(true))
 					})
 				}
 			})
-			branchPopoverDivider(c)
-		}
+			branchPopoverDivider()
+		})
 
 		// e. 列表
-		ui.Scroll(c.Key("git-branch-list-scroll")).Label(locale.T("gitBranch")).FillWidth().MaxHeight(branchPopoverListMaxHeight).Children(func() {
-			ui.Column(c.Key("git-branch-list")).FillWidth().Padding(Space1).Gap(Space0).Children(func() {
-				index := 0
-				renderGroupLabel := func(title string) {
-					ui.Row(c.Key("branch-group-label-"+title)).FillWidth().Padding(Space1, Space2).Children(func() {
-						ui.Text(c, title).FontSize(uiFont(TypeCaption)).FontWeight(weightFor(c, 500)).TextColor(ThemeTertiaryText(c)).SingleLine()
-					})
+		type branchListEntry struct {
+			isLabel  bool
+			title    string
+			item     branchPopoverItem
+			idx      int
+			current  bool
+			editing  bool
+			showBusy bool
+			busy     bool
+			menuOpen bool
+			workDir  string
+			needle   string
+		}
+		listModeMemo := ui.NewMemo(func() string {
+			listRevSig.Get()
+			sn := curSnap
+			if sn.loading && !sn.loaded {
+				return "loading"
+			}
+			if len(sn.items) == 0 && sn.needle == "" {
+				return "empty"
+			}
+			return "list"
+		})
+		listEntriesMemo := ui.NewMemoFunc(func() []branchListEntry {
+			listRevSig.Get()
+			sn := curSnap
+			if (sn.loading && !sn.loaded) || (len(sn.items) == 0 && sn.needle == "") {
+				return nil
+			}
+			state := sn.state
+			var out []branchListEntry
+			idx := 0
+			addItem := func(item branchPopoverItem) {
+				key := fmt.Sprintf("branch-%s-%s-%d", item.kind, item.name, idx)
+				out = append(out, branchListEntry{
+					item:     item,
+					idx:      idx,
+					current:  item.kind == "local" && (item.branch.Head || item.name == state.Branch),
+					editing:  item.kind == "local" && sn.edit == "rename:"+item.name,
+					showBusy: sn.showBusy && sn.busyName == item.name,
+					busy:     sn.busy,
+					menuOpen: sn.menu == key,
+					workDir:  state.WorkDir,
+					needle:   sn.needle,
+				})
+				idx++
+			}
+			if sn.needle == "" && sn.tab == branchTabLocal {
+				if len(sn.recentItems) > 0 {
+					out = append(out, branchListEntry{isLabel: true, title: locale.T("gitBranchRecent")})
+					for _, item := range sn.recentItems {
+						addItem(item)
+					}
+					if len(sn.otherLocals) > 0 {
+						out = append(out, branchListEntry{isLabel: true, title: locale.T("gitBranchAllLocal")})
+					}
 				}
-				renderItem := func(item branchPopoverItem) {
-					idx := index
-					index++
+				for _, item := range sn.otherLocals {
+					addItem(item)
+				}
+			} else {
+				for _, item := range sn.items {
+					addItem(item)
+				}
+			}
+			return out
+		}, slices.Equal)
+
+		ui.ScrollView().Key("git-branch-list-scroll").Label(locale.T("gitBranch")).Style(style.Width(style.Fill), style.MaxHeight(branchPopoverListMaxHeight)).Children(func() {
+			ui.Column().Key("git-branch-list").Style(style.Width(style.Fill), style.Padding(Space1), style.Gap(Space0)).Children(func() {
+				ui.Show(func() bool { return listModeMemo.Get() == "loading" }, func() {
+					ui.Row().Key("git-branch-loading").Style(style.Width(style.Fill), style.Padding(Space2), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+						LoadingIndicator(nil, locale.T("gitLoadingDots"), IconSM)
+					})
+				})
+				ui.Show(func() bool { return listModeMemo.Get() == "empty" }, func() {
+					ui.Row().Key("git-branch-empty").Style(style.Width(style.Fill), style.Padding(Space4), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+						ui.Text(locale.T("gitNoMatches")).Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(ThemeTertiaryText))
+					})
+				})
+				ui.For(listEntriesMemo, func(e branchListEntry) string {
+					if e.isLabel {
+						return "label:" + e.title
+					}
+					return e.item.kind + ":" + e.item.name
+				}, func(e branchListEntry) {
+					if e.isLabel {
+						ui.Row().Key("branch-group-label-"+e.title).Style(style.Width(style.Fill), style.Padding(Space1, Space2)).Children(func() {
+							ui.Text(e.title).Style(style.FontSize(uiFontBind(TypeCaption)), style.FontWeight(style.Weight(weightFor(500))), style.TextColor(ThemeTertiaryText), style.SingleLine(true))
+						})
+						return
+					}
+					item := e.item
+					idx := e.idx
 					key := fmt.Sprintf("branch-%s-%s-%d", item.kind, item.name, idx)
 					if item.kind == "create" {
-						menuRow(c, menuRowProps{
+						menuRow(menuRowProps{
 							Key:         key,
 							Label:       locale.T("gitBranchCreateNamed", "name", item.name),
 							Icon:        IconPlus(),
 							Title:       locale.T("gitBranchCreateQuoted", "name", item.name),
 							Trailing:    "Enter",
-							Highlighted: idx == selected,
-							Disabled:    busy,
+							Highlighted: func() bool { return idx == selectedSig.Get() },
+							Disabled:    e.busy,
 							OnClick:     func() { choose(item) },
 						})
 						return
 					}
-					if item.kind == "local" && edit == "rename:"+item.name {
-						ui.Row(c.Key(key+"-rename")).FillWidth().Padding(Space0, Space1).Children(func() {
-							TextField(c, TextFieldProps{
+					if e.editing {
+						ui.Row().Key(key+"-rename").Style(style.Width(style.Fill), style.Padding(Space0, Space1)).Children(func() {
+							TextField(TextFieldProps{
 								Key:         "branch-rename-input",
-								Value:       &editName,
+								Value:       editNameSig,
 								Label:       locale.T("gitBranchRenameLabel", "name", item.name),
 								Placeholder: locale.T("gitBranchNewNameLabel"),
 								FillWidth:   true,
 								AutoFocus:   true,
-								Disabled:    busy,
+								Disabled:    busySig.Get,
 								OnChange: func(v string) {
 									p.mu.Lock()
 									p.editName = v
@@ -772,6 +1027,7 @@ func renderGitBranchPopoverBody(c *ui.Context, s *chatState, threadID string, wi
 										p.mu.Lock()
 										p.edit = ""
 										p.mu.Unlock()
+										syncSignals()
 										return true
 									}
 									if k.Key == ui.KeyEnter {
@@ -781,6 +1037,7 @@ func renderGitBranchPopoverBody(c *ui.Context, s *chatState, threadID string, wi
 											p.mu.Lock()
 											p.edit = ""
 											p.mu.Unlock()
+											syncSignals()
 											runWithBranch(false, oldName, "local", locale.T("gitBranchRenamed", "name", next), func(ctx context.Context) error {
 												return client.GitBranchRename(ctx, threadID, oldName, next)
 											})
@@ -789,11 +1046,11 @@ func renderGitBranchPopoverBody(c *ui.Context, s *chatState, threadID string, wi
 									}
 									return false
 								},
-							}).Radius(RadiusSM)
+							}).Style(style.Radius(RadiusSM))
 						})
 						return
 					}
-					current := item.kind == "local" && (item.branch.Head || item.name == state.Branch)
+					current := e.current
 					type rowAction struct {
 						label  string
 						danger bool
@@ -809,6 +1066,7 @@ func renderGitBranchPopoverBody(c *ui.Context, s *chatState, threadID string, wi
 								p.createName = item.name + "-copy"
 								p.menu = ""
 								p.mu.Unlock()
+								syncSignals()
 							}},
 							rowAction{label: locale.T("gitBranchCopyName"), run: func() {
 								c.WriteClipboard(item.name)
@@ -820,6 +1078,7 @@ func renderGitBranchPopoverBody(c *ui.Context, s *chatState, threadID string, wi
 								p.editName = item.name
 								p.menu = ""
 								p.mu.Unlock()
+								syncSignals()
 							}},
 						)
 						if !current {
@@ -829,8 +1088,9 @@ func renderGitBranchPopoverBody(c *ui.Context, s *chatState, threadID string, wi
 									p.menu = ""
 									p.confirm = "delete-branch:" + item.name
 									p.mu.Unlock()
-									*open = false
-									s.invalidate()
+									openSig.Set(false)
+									publishHeaderBranchConfirm(s)
+									invalidateGitPaneArea(s, "branch")
 								}},
 								rowAction{label: locale.T("gitBranchMergeIntoCurrent"), run: func() {
 									runWithBranch(false, item.name, item.kind, locale.T("gitBranchMerged", "name", item.name), func(ctx context.Context) error {
@@ -846,157 +1106,161 @@ func renderGitBranchPopoverBody(c *ui.Context, s *chatState, threadID string, wi
 						}
 					}
 
-					row := ui.Row(c.Key(key + "-row")).FillWidth().Height(RowHeight).AlignItems(ui.Center).Radius(RadiusSM).Transition(motionFeedback(c))
-					if idx == selected && needle != "" {
-						row.Background(ThemeHover(c))
-					} else if current {
-						row.Background(ThemeSelected(c))
-					} else if idx == selected {
-						row.Background(ThemeHover(c))
-					} else if row.Hovered() {
-						row.Background(ThemeHover(c))
-					}
+					menuOpenSig := ui.NewSignal(e.menuOpen)
+					rowIsPlain := func() bool { return !current && idx != selectedSig.Get() }
+					row := ui.Row().Key(key+"-row").Group().Style(
+						style.Width(style.Fill),
+						style.Height(RowHeight),
+						style.Align(style.Center),
+						style.Radius(RadiusSM),
+						motionFeedback(),
+						style.Background(func() style.Color {
+							sel := idx == selectedSig.Get()
+							switch {
+							case sel && e.needle != "":
+								return ThemeHover()
+							case current:
+								return ThemeSelected()
+							case sel:
+								return ThemeHover()
+							default:
+								return style.Transparent
+							}
+						}),
+						style.When(rowIsPlain, style.Hover(style.Background(style.Palette.Text.Alpha(0.08)))),
+					)
 					row.Children(func() {
-						btn := ui.ButtonBase(c.Key(key)).Label(locale.T("gitBranchSwitchTo", "name", item.name)).Grow(1).Shrink(1).MinWidth(0).Height(RowHeight).Padding(0, Space2).Justify(ui.Start).Disabled(busy)
-						scale := motionPressScale(c, btn, "button-press-scale", !busy && btn.Pressed())
-						btn.Scale(scale, scale)
+						btn := ui.ButtonBase().Key(key).Label(locale.T("gitBranchSwitchTo", "name", item.name)).Disabled(busySig.Get).Style(
+							style.Grow(1),
+							style.MinWidth(0),
+							style.Height(RowHeight),
+							style.Padding(0, Space2),
+							style.Justify(style.Start),
+							composerPressStyleBind(func() bool { return !busySig.Get() }),
+						)
 						btn.OnClick(func() { choose(item) })
 						if len(actions) > 0 {
 							btn.ContextMenu(func(m *ui.Menu) {
 								for _, a := range actions {
-									entry := m.Item(a.label).Disabled(busy)
-									if entry.Chosen() {
-										a.run()
-									}
+									act := a
+									m.Item(act.label).Disabled(busySig.Peek()).OnClick(act.run)
 								}
 							})
 						}
 						btn.Children(func() {
-							ui.Row(c.Key(key + "-text")).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(Space2).Children(func() {
-								ui.Box(c.Key(key + "-check-slot")).Width(IconSM).Height(IconSM).Center().Shrink(0).Children(func() {
+							ui.Row().Key(key+"-text").Style(style.Width(style.Fill), style.MinWidth(0), style.Align(style.Center), style.Gap(Space2)).Children(func() {
+								ui.Box().Key(key+"-check-slot").Style(style.Width(IconSM), style.Height(IconSM), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true)).Children(func() {
 									if current {
-										ui.Icon(c, IconCheck()).Size(IconSM, IconSM).TextColor(ThemeAccent(c))
+										ui.Icon(IconCheck()).Style(style.Width(IconSM), style.Height(IconSM), style.TextColor(style.Palette.Accent))
 									}
 								})
-								ui.Text(c, item.name).FontSize(uiFont(TypeFootnote)).TextColor(ThemePrimaryText(c)).Grow(1).Shrink(1).MinWidth(0).SingleLine().Ellipsis("…")
-								if showBusy && busyName == item.name {
-									LoadingIndicator(c, nil, "", IconSM)
+								ui.Text(item.name).Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.Text), style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
+								if e.showBusy {
+									LoadingIndicator(nil, "", IconSM)
 								}
-								if branchOtherWorktree(item.branch, state.WorkDir) {
-									ui.Row(c.Key(key+"-wt-badge")).Padding(0, Space1).Radius(RadiusXS).Background(ThemeOverlayHover(c)).Tooltip(item.branch.WorktreePath).Shrink(0).Children(func() {
-										ui.Text(c, "WT").Font(monoFont).FontSize(uiFont(TypeMicro)).TextColor(ThemeSecondaryText(c)).SingleLine()
+								if branchOtherWorktree(item.branch, e.workDir) {
+									ui.Row().Key(key+"-wt-badge").Style(style.Padding(0, Space1), style.Radius(RadiusXS), style.Background(style.Palette.SurfaceHover), style.NoShrink(true)).Tooltip(item.branch.WorktreePath).Children(func() {
+										ui.Text("WT").Style(style.Font(monoFont), style.FontSize(uiFontBind(TypeMicro)), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
 									})
 								}
 								if item.branch.Ahead > 0 {
-									ui.Text(c, fmt.Sprintf("↑%d", item.branch.Ahead)).FontSize(uiFont(TypeCaption)).TextColor(ThemeSuccess(c)).Shrink(0)
+									ui.Textf("↑%d", item.branch.Ahead).Style(style.FontSize(uiFontBind(TypeCaption)), style.TextColor(style.Palette.Success), style.NoShrink(true))
 								}
 								if item.branch.Behind > 0 {
-									ui.Text(c, fmt.Sprintf("↓%d", item.branch.Behind)).FontSize(uiFont(TypeCaption)).TextColor(ThemeWarning(c)).Shrink(0)
+									ui.Textf("↓%d", item.branch.Behind).Style(style.FontSize(uiFontBind(TypeCaption)), style.TextColor(style.Palette.Warning), style.NoShrink(true))
 								}
 								if item.branch.UpstreamGone {
-									ui.Icon(c, IconAlertTriangle()).Size(IconSM, IconSM).TextColor(ThemeWarning(c)).Tooltip(locale.T("gitBranchUpstreamGone"))
+									ui.Icon(IconAlertTriangle()).Style(style.Width(IconSM), style.Height(IconSM), style.TextColor(style.Palette.Warning)).Tooltip(locale.T("gitBranchUpstreamGone"))
 								}
 							})
 						})
 						if len(actions) > 0 {
-							more := IconButton(c, IconButtonProps{Key: key + "-more", Icon: IconMoreHorizontal(), Label: locale.T("gitBranchActionsFor", "name", item.name), Disabled: busy, Variant: ButtonGhost, Size: ControlSM, OnClick: func() {
+							ui.Watch(menuOpenSig.Get, func(on, _ bool) {
 								p.mu.Lock()
-								p.menu = key
-								p.mu.Unlock()
-							}}).Shrink(0)
-							if !row.Hovered() && !more.Hovered() && menu != key {
-								more.Opacity(0)
-							}
-							menuOpen := menu == key
-							appPopover(c.Key(key+"-menu"), more, &menuOpen, func() {
-								p.mu.Lock()
-								if p.menu == key {
+								if on {
+									p.menu = key
+								} else if p.menu == key {
 									p.menu = ""
 								}
 								p.mu.Unlock()
+							})
+							moreWrap := ui.Box().Style(
+								style.NoShrink(true),
+								style.Opacity(0),
+								style.GroupHover(style.Opacity(1)),
+								style.When(menuOpenSig.Get, style.Opacity(1)),
+							)
+							var moreBtn ui.Element
+							moreWrap.Children(func() {
+								moreBtn = IconButton(IconButtonProps{Key: key + "-more", Icon: IconMoreHorizontal(), Label: locale.T("gitBranchActionsFor", "name", item.name), Disabled: busySig.Get, Variant: ButtonGhost, Size: ControlSM, OnClick: func() {
+									menuOpenSig.Set(true)
+								}})
+							})
+							appPopover(moreBtn, menuOpenSig, func() {
+								menuOpenSig.Set(false)
 							}, func() {
-								popoverCard(c, ui.Column(c.Key(key+"-menu-content"))).Padding(Space1).Gap(Space0).FocusGroup(ui.Vertical).Children(func() {
+								popoverCard(ui.Column().Key(key+"-menu-content")).Style(style.Padding(Space1), style.Gap(Space0)).FocusGroup(ui.Vertical).Children(func() {
 									for _, a := range actions {
-										a := a
-										menuRow(c, menuRowProps{
-											Key:      key + a.label,
+										act := a
+										menuRow(menuRowProps{
+											Key:      key + act.label,
 											Label:    a.label,
 											Title:    a.label,
 											Danger:   a.danger,
-											Disabled: busy,
-											OnClick:  func() { p.mu.Lock(); p.menu = ""; p.mu.Unlock(); a.run() },
+											Disabled: e.busy,
+											OnClick:  func() { menuOpenSig.Set(false); act.run() },
 										})
 									}
 								})
 							})
 						}
 					})
-				}
-
-				if loading && !loaded {
-					ui.Row(c.Key("git-branch-loading")).FillWidth().Padding(Space2).Center().Children(func() {
-						LoadingIndicator(c, nil, locale.T("gitLoadingDots"), IconSM)
-					})
-				} else if len(items) == 0 && needle == "" {
-					ui.Row(c.Key("git-branch-empty")).FillWidth().Padding(Space4).Center().Children(func() {
-						ui.Text(c, locale.T("gitNoMatches")).FontSize(uiFont(TypeFootnote)).TextColor(ThemeTertiaryText(c))
-					})
-				} else if needle != "" {
-					for _, item := range items {
-						renderItem(item)
-					}
-				} else if tab == branchTabLocal {
-					if len(recentItems) > 0 {
-						renderGroupLabel(locale.T("gitBranchRecent"))
-						for _, item := range recentItems {
-							renderItem(item)
-						}
-						if len(otherLocals) > 0 {
-							renderGroupLabel(locale.T("gitBranchAllLocal"))
-						}
-					}
-					for _, item := range otherLocals {
-						renderItem(item)
-					}
-				} else {
-					for _, item := range items {
-						renderItem(item)
-					}
-				}
+				})
 			})
 		})
 
 		// f. 脏工作区提示条
-		alertTarget := dirtyTarget
-		alertKind := dirtyKind
-		if alertTarget == "" && failure.Kind == git.FailureWorktree {
-			alertTarget = retryBranch
+		dirtyTargetFn := func() (string, string) {
+			listRevSig.Get()
+			sn := curSnap
+			target := sn.dirtyTarget
+			kind := sn.dirtyKind
+			if target == "" && sn.failure.Kind == git.FailureWorktree {
+				target = sn.retryBranch
+			}
+			return target, kind
 		}
-		if alertTarget != "" {
+		ui.Show(func() bool {
+			target, _ := dirtyTargetFn()
+			return target != ""
+		}, func() {
 			push, canPush := s.client.(gitStashPushClient)
 			stash, canPop := s.client.(gitStashClient)
-			alertMsg := locale.T("gitBranchDirtyAlert", "target", alertTarget)
-			if state.Changes > 0 {
-				alertMsg = locale.T("gitBranchDirtyAlertCount", "count", state.Changes, "target", alertTarget)
-			}
-			ui.Column(c.Key("git-branch-dirty-alert")).FillWidth().Padding(Space1).Children(func() {
-				ui.Column(c.Key("git-branch-dirty-box")).
-					FillWidth().
-					Padding(Space2).
-					Gap(Space2).
-					Radius(RadiusMD).
-					Background(ThemeWarning(c).Alpha(branchPopoverDirtyBgAlpha)).
-					Border(Hairline, ThemeWarning(c).Alpha(branchPopoverDirtyLineAlpha)).
+			ui.Column().Key("git-branch-dirty-alert").Style(style.Width(style.Fill), style.Padding(Space1)).Children(func() {
+				ui.Column().Key("git-branch-dirty-box").
+					Style(style.Width(style.Fill), style.Padding(Space2), style.Gap(Space2), style.Radius(RadiusMD), style.Background(style.Palette.Warning.Alpha(branchPopoverDirtyBgAlpha)), style.BorderWidth(Hairline), style.BorderColor(style.Palette.Warning.Alpha(branchPopoverDirtyLineAlpha))).
 					Children(func() {
-						ui.Text(c, alertMsg).FontSize(uiFont(TypeFootnote)).TextColor(ThemePrimaryText(c))
-						ui.Row(c.Key("git-branch-dirty-actions")).Gap(Space2).AlignItems(ui.Center).Children(func() {
-							Button(c, ButtonOpts{
+						ui.Text(func() string {
+							target, _ := dirtyTargetFn()
+							changes := curSnap.state.Changes
+							if changes > 0 {
+								return locale.T("gitBranchDirtyAlertCount", "count", changes, "target", target)
+							}
+							return locale.T("gitBranchDirtyAlert", "target", target)
+						}).Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.Text))
+						ui.Row().Key("git-branch-dirty-actions").Style(style.Gap(Space2), style.Align(style.Center)).Children(func() {
+							Button(ButtonOpts{
 								Key:      "branch-stash-switch",
 								Text:     locale.T("gitBranchStashAndSwitch"),
 								Variant:  ButtonPrimary,
 								Size:     ControlSM,
-								Disabled: busy || !canPush || !canPop,
+								Disabled: func() bool { return busySig.Get() || !canPush || !canPop },
 								OnClick: func() {
+									pair := ui.Untrack(func() struct{ target, kind string } {
+										t, k := dirtyTargetFn()
+										return struct{ target, kind string }{t, k}
+									})
+									alertTarget, alertKind := pair.target, pair.kind
 									runWithBranch(true, alertTarget, alertKind, "", func(ctx context.Context) error {
 										if err := push.GitStashPush(ctx, threadID, gitSwitchStashMarker); err != nil {
 											return err
@@ -1018,12 +1282,12 @@ func renderGitBranchPopoverBody(c *ui.Context, s *chatState, threadID string, wi
 									})
 								},
 							})
-							Button(c, ButtonOpts{
+							Button(ButtonOpts{
 								Key:      "branch-dirty-view-changes",
 								Text:     locale.T("gitViewChanges"),
 								Variant:  ButtonSecondary,
 								Size:     ControlSM,
-								Disabled: busy,
+								Disabled: busySig.Get,
 								OnClick: func() {
 									p.mu.Lock()
 									p.dirtyTarget = ""
@@ -1031,54 +1295,79 @@ func renderGitBranchPopoverBody(c *ui.Context, s *chatState, threadID string, wi
 									p.retryBranch = ""
 									p.err = git.Failure{}
 									p.mu.Unlock()
-									*open = false
+									openSig.Set(false)
 									inspectorSelect(s, sidePaneGitID, false)
 								},
 							})
 						})
 					})
 			})
-		} else if failure.Title != "" && failure.Kind != git.FailureWorktree {
-			ui.Column(c.Key("git-branch-error-wrap")).FillWidth().Padding(Space1, Space2).Gap(Space1).Children(func() {
-				renderGitError(c, "branch-error", failure.Title)
-				if failure.Hint != "" {
-					ui.Text(c, failure.Hint).FontSize(uiFont(TypeCaption)).TextColor(ThemeSecondaryText(c))
-				}
+		})
+		ui.Show(func() bool {
+			target, _ := dirtyTargetFn()
+			return target == "" && curSnap.failure.Title != "" && curSnap.failure.Kind != git.FailureWorktree
+		}, func() {
+			errTitleMemo := ui.NewMemo(func() string {
+				listRevSig.Get()
+				return curSnap.failure.Title
 			})
-		}
+			errHintMemo := ui.NewMemo(func() string {
+				listRevSig.Get()
+				return curSnap.failure.Hint
+			})
+			ui.Column().Key("git-branch-error-wrap").Style(style.Width(style.Fill), style.Padding(Space1, Space2), style.Gap(Space1)).Children(func() {
+				ui.DynamicOn(errTitleMemo.Get, func(title string) {
+					renderGitError("branch-error", title)
+				})
+				ui.Show(func() bool { return errHintMemo.Get() != "" }, func() {
+					ui.Text(errHintMemo).Style(style.FontSize(uiFontBind(TypeCaption)), style.TextColor(style.Palette.TextMuted))
+				})
+			})
+		})
 
 		// g. 底部
-		branchPopoverDivider(c)
-		ui.Column(c.Key("git-branch-footer")).FillWidth().Padding(Space1).Children(func() {
-			// 客户端不支持 PR 时点击只会打开报错的空弹窗，所以不渲染
-			if _, prOK := s.prClient(); prOK && strings.TrimSpace(state.RemoteURL) != "" {
-				pr, prLoaded := s.headerGitPR(threadID)
-				openPR := prLoaded && pr != nil && strings.EqualFold(strings.TrimSpace(pr.State), "open")
-				trailing := ""
-				if openPR {
-					trailing = fmt.Sprintf("#%d", pr.Number)
-				}
-				menuRow(c, menuRowProps{
-					Key:      "git-branch-open-pr",
-					Icon:     IconGitPullRequest(),
-					Title:    locale.T("gitViewPR"),
-					Trailing: trailing,
-					OnClick: func() {
-						*open = false
-						s.openGitPRDialog()
-						if openPR {
-							s.selectGitPR(pr.Number)
-						}
-					},
-				})
+		branchPopoverDivider()
+		showPRRowMemo := ui.NewMemo(func() bool {
+			footerRevSig.Get()
+			_, prOK := s.prClient()
+			return prOK && strings.TrimSpace(curSnap.state.RemoteURL) != ""
+		})
+		prTrailingMemo := ui.NewMemo(func() string {
+			footerRevSig.Get()
+			pr, prLoaded := s.headerGitPR(threadID)
+			if prLoaded && pr != nil && strings.EqualFold(strings.TrimSpace(pr.State), "open") {
+				return fmt.Sprintf("#%d", pr.Number)
 			}
-			menuRow(c, menuRowProps{
+			return ""
+		})
+		ui.Column().Key("git-branch-footer").Style(style.Width(style.Fill), style.Padding(Space1)).Children(func() {
+			// 客户端不支持 PR 时点击只会打开报错的空弹窗，所以不渲染
+			ui.Show(showPRRowMemo, func() {
+				ui.DynamicOn(prTrailingMemo.Get, func(trailing string) {
+					menuRow(menuRowProps{
+						Key:      "git-branch-open-pr",
+						Icon:     IconGitPullRequest(),
+						Title:    locale.T("gitViewPR"),
+						Trailing: trailing,
+						OnClick: func() {
+							pr, prLoaded := s.headerGitPR(threadID)
+							openPR := prLoaded && pr != nil && strings.EqualFold(strings.TrimSpace(pr.State), "open")
+							openSig.Set(false)
+							s.openGitPRDialog()
+							if openPR {
+								s.selectGitPR(pr.Number)
+							}
+						},
+					})
+				})
+			})
+			menuRow(menuRowProps{
 				Key:      "git-branch-open-pane",
 				Icon:     IconPanelRight(),
 				Title:    locale.T("gitOpenPane"),
 				Trailing: "⇧⌘G",
 				OnClick: func() {
-					*open = false
+					openSig.Set(false)
 					inspectorSelect(s, sidePaneGitID, false)
 				},
 			})
@@ -1087,7 +1376,7 @@ func renderGitBranchPopoverBody(c *ui.Context, s *chatState, threadID string, wi
 }
 
 // renderGitBranchConfirmDialog 在浮层外部渲染分支删除确认框，保证关闭浮层后 DialogBase 仍能显示。
-func renderGitBranchConfirmDialog(c *ui.Context, s *chatState, threadID string) {
+func renderGitBranchConfirmDialog(s *chatState, threadID string) {
 	if s == nil || threadID == "" {
 		return
 	}
@@ -1119,14 +1408,21 @@ func renderGitBranchConfirmDialog(c *ui.Context, s *chatState, threadID string) 
 		confirmTitle = locale.T("gitTagDeleteConfirmTitle", "name", name)
 	}
 
-	dialogOpen := kind != ""
+	if kind == "" {
+		RenderConfirmDialog(ConfirmDialog{Key: "git-branch-confirm"})
+		return
+	}
+	dialogOpen := ui.NewSignal(true)
 	cancelConfirm := func() {
+		dialogOpen.Set(false)
 		p.mu.Lock()
 		p.confirm = ""
 		p.mu.Unlock()
+		publishHeaderBranchConfirm(s)
+		invalidateGitPaneArea(s, "branch")
 	}
 
-	RenderConfirmDialog(c, ConfirmDialog{
+	RenderConfirmDialog(ConfirmDialog{
 		Key:             "git-branch-confirm",
 		Open:            dialogOpen,
 		Tone:            ConfirmDanger,
@@ -1147,7 +1443,8 @@ func renderGitBranchConfirmDialog(c *ui.Context, s *chatState, threadID string) 
 						p.mu.Lock()
 						p.confirm = "force-branch:" + name
 						p.mu.Unlock()
-						s.invalidate()
+						publishHeaderBranchConfirm(s)
+						invalidateGitPaneArea(s, "branch")
 						return
 					}
 				case "force-branch":
@@ -1162,7 +1459,7 @@ func renderGitBranchConfirmDialog(c *ui.Context, s *chatState, threadID string) 
 					s.gitChanged(threadID)
 					loadBranchPopover(s, threadID, p)
 				}
-				s.invalidate()
+				invalidateGitPaneArea(s, "branch")
 			}()
 		},
 		OnCancel: cancelConfirm,
@@ -1170,7 +1467,7 @@ func renderGitBranchConfirmDialog(c *ui.Context, s *chatState, threadID string) 
 }
 
 func init() {
-	gitPaneBranchPopover = func(c *ui.Context, s *chatState, threadID string, width float32, open *bool) {
-		renderGitBranchPopoverBody(c, s, threadID, width, open, true)
+	gitPaneBranchPopover = func(s *chatState, threadID string, width float32, open *ui.Signal[bool]) {
+		renderGitBranchPopoverBodySig(s, threadID, width, open, true)
 	}
 }

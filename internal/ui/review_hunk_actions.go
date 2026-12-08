@@ -9,6 +9,7 @@ import (
 	"time"
 	"weak"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 	"mcode/internal/git"
@@ -63,7 +64,7 @@ func reviewContentHash(text string) string {
 	return hex.EncodeToString(h[:])
 }
 
-func configureReviewHunkActions(c *ui.Context, s *chatState, dp *diffPanelState, tid string, snapshot ReviewSnapshot, file ReviewFile, content ReviewFileContent, view *reviewDiffView) {
+func configureReviewHunkActions(s *chatState, dp *diffPanelState, tid string, snapshot ReviewSnapshot, file ReviewFile, content ReviewFileContent, view *reviewDiffView) {
 	client, ok := s.client.(reviewHunkReverter)
 	diffPanelMu.Lock()
 	isPR := dp.scope == "pr" || snapshot.Scope == "pr"
@@ -74,82 +75,120 @@ func configureReviewHunkActions(c *ui.Context, s *chatState, dp *diffPanelState,
 		return
 	}
 	view.state.HunkActions = true
-	view.state.RenderHunkActions = func(c *ui.Context, bar ui.Element, a *editor.DiffHunkActions) {
+	view.state.RenderHunkActions = func(bar ui.Element, a *editor.DiffHunkActions) {
+		if s != nil {
+			s.bindUIContext(ui.Current())
+		}
 		state := reviewHunkState(view, a.Index)
-		state.mu.Lock()
-		pending := state.pending
-		state.mu.Unlock()
-		bar.Children(func() {
-			btn := ui.ButtonBase(c.Key(fmt.Sprintf("review-revert-hunk-%d", a.Index))).Label(locale.T("gitRevertHunk")).Padding(Space1, Space2).Radius(RadiusXS).Disabled(pending)
-			btnScale := motionPressScale(c, btn, "button-press-scale", !pending && btn.Pressed())
-			btn.Scale(btnScale, btnScale)
-			btn.Children(func() { ui.Icon(c, iconRotateCcw).Size(IconSM, IconSM) })
-			if btn.Clicked() && !pending {
-				state.mu.Lock()
-				state.open, state.err = true, ""
-				state.mu.Unlock()
-				c.Invalidate()
+		isPending := func() bool {
+			if s != nil {
+				gitPaneAreaSignal(s, "pane").Get()
 			}
-		})
-	}
-	// 编辑器只为活动块构建按钮；确认框和错误不能随鼠标离开改动块而消失。
-	states := make(map[int]*reviewHunkActionState)
-	viewKey := weak.Make(view)
-	reviewHunkStates.Lock()
-	for key, state := range reviewHunkStates.entries {
-		if key.view == viewKey {
-			states[key.index] = state
+			state.mu.Lock()
+			p := state.pending
+			state.mu.Unlock()
+			return p
 		}
-	}
-	reviewHunkStates.Unlock()
-	for index, hunk := range view.state.Hunks() {
-		state := states[index]
-		if state == nil {
-			continue
-		}
-		state.mu.Lock()
-		open, pending, actionErr := state.open, state.pending, state.err
-		state.mu.Unlock()
-		start, count := hunk.NewStart+1, hunk.NewEnd-hunk.NewStart
-		RenderConfirmDialog(c, ConfirmDialog{Key: fmt.Sprintf("review-revert-confirm-%p-%d", view, index), Open: open, Title: locale.T("gitRevertHunkConfirmTitle"), ConfirmLabel: locale.T("gitRevertHunkConfirm"), CancelLabel: locale.T("commonCancel"), CancelAutoFocus: true, ConfirmDisabled: pending,
-			OnCancel: func() { state.mu.Lock(); state.open = false; state.mu.Unlock() },
-			OnConfirm: func() {
-				hash, err := reviewHunkHash(content.NewText, start, count)
-				if err != nil {
-					state.mu.Lock()
-					state.open, state.err = false, err.Error()
-					state.mu.Unlock()
-					c.Invalidate()
+		bar.Children(func() {
+			btn := ui.ButtonBase().Key(fmt.Sprintf("review-revert-hunk-%d", a.Index)).Label(locale.T("gitRevertHunk")).Disabled(isPending).Style(
+				style.Padding(Space1, Space2),
+				style.Radius(RadiusXS),
+				composerPressStyleBind(func() bool { return !isPending() }),
+			)
+			btn.Children(func() { ui.Icon(iconRotateCcw).Style(style.Width(IconSM), style.Height(IconSM)) })
+			btn.OnClick(func() {
+				if isPending() {
 					return
 				}
 				state.mu.Lock()
-				state.open, state.pending, state.err = false, true, ""
+				state.open, state.err = true, ""
 				state.mu.Unlock()
-				s.invalidate()
-				go func() {
-					ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-					defer cancel()
-					_, callErr := client.ReviewRevertHunk(ctx, ReviewRevertHunkParams{ThreadID: tid, Scope: reviewBackendScope(snapshot.Scope), TurnID: snapshot.TurnID, Path: file.Path, BaseRevision: snapshot.BaseRevision, HeadRevision: snapshot.HeadRevision, StartLine: start, LineCount: count, HunkHash: hash, ExpectedFileHash: reviewContentHash(content.NewText)})
-					state.mu.Lock()
-					if callErr != nil {
-						state.err = callErr.Error()
-					} else {
-						state.err = ""
-					}
-					state.pending = false
-					state.mu.Unlock()
-					if callErr == nil {
-						fileTreeInvalidate(s, tid, nil)
-						s.loadDiff(tid, snapshot.TurnID)
-						s.gitChanged(tid)
-					}
-					s.invalidate()
-				}()
-			}})
-		if actionErr != "" {
-			ui.Text(c, actionErr).FontSize(uiFont(TypeCaption)).TextColor(ThemeDanger(c))
-		}
+				if s != nil {
+					invalidateGitPaneArea(s, "pane")
+				}
+			})
+		})
 	}
+	// 编辑器只为活动块构建按钮；确认框和错误不能随鼠标离开改动块而消失。
+	ui.Dynamic(func() {
+		if s != nil {
+			gitPaneAreaSignal(s, "pane").Get()
+		}
+		states := make(map[int]*reviewHunkActionState)
+		viewKey := weak.Make(view)
+		reviewHunkStates.Lock()
+		for key, state := range reviewHunkStates.entries {
+			if key.view == viewKey {
+				states[key.index] = state
+			}
+		}
+		reviewHunkStates.Unlock()
+		for index, hunk := range view.state.Hunks() {
+			state := states[index]
+			if state == nil {
+				continue
+			}
+			state.mu.Lock()
+			open, pending, actionErr := state.open, state.pending, state.err
+			state.mu.Unlock()
+			start, count := hunk.NewStart+1, hunk.NewEnd-hunk.NewStart
+			dialogKey := fmt.Sprintf("review-revert-confirm-%p-%d", view, index)
+			if !open {
+				RenderConfirmDialog(ConfirmDialog{Key: dialogKey})
+			} else {
+				confirmOpen := ui.NewSignal(true)
+				RenderConfirmDialog(ConfirmDialog{Key: dialogKey, Open: confirmOpen, Title: locale.T("gitRevertHunkConfirmTitle"), ConfirmLabel: locale.T("gitRevertHunkConfirm"), CancelLabel: locale.T("commonCancel"), CancelAutoFocus: true, ConfirmDisabled: pending,
+					OnCancel: func() {
+						confirmOpen.Set(false)
+						state.mu.Lock()
+						state.open = false
+						state.mu.Unlock()
+						if s != nil {
+							invalidateGitPaneArea(s, "pane")
+						}
+					},
+					OnConfirm: func() {
+						confirmOpen.Set(false)
+						hash, err := reviewHunkHash(content.NewText, start, count)
+						if err != nil {
+							state.mu.Lock()
+							state.open, state.err = false, err.Error()
+							state.mu.Unlock()
+							if s != nil {
+								invalidateGitPaneArea(s, "pane")
+							}
+							return
+						}
+						state.mu.Lock()
+						state.open, state.pending, state.err = false, true, ""
+						state.mu.Unlock()
+						invalidateGitPaneArea(s, "pane")
+						go func() {
+							ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+							defer cancel()
+							_, callErr := client.ReviewRevertHunk(ctx, ReviewRevertHunkParams{ThreadID: tid, Scope: reviewBackendScope(snapshot.Scope), TurnID: snapshot.TurnID, Path: file.Path, BaseRevision: snapshot.BaseRevision, HeadRevision: snapshot.HeadRevision, StartLine: start, LineCount: count, HunkHash: hash, ExpectedFileHash: reviewContentHash(content.NewText)})
+							state.mu.Lock()
+							if callErr != nil {
+								state.err = callErr.Error()
+							} else {
+								state.err = ""
+							}
+							state.pending = false
+							state.mu.Unlock()
+							if callErr == nil {
+								fileTreeInvalidate(s, tid, nil)
+								s.loadDiff(tid, snapshot.TurnID)
+								s.gitChanged(tid)
+							}
+							invalidateGitPaneArea(s, "pane")
+						}()
+					}})
+			}
+			if actionErr != "" {
+				ui.Text(actionErr).Style(style.FontSize(uiFontBind(TypeCaption)), style.TextColor(style.Palette.Danger))
+			}
+		}
+	})
 }
 
 func reviewHunkHash(text string, start, count int) (string, error) {

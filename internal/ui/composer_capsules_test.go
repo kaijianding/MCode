@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	git "mcode/internal/git"
 
@@ -85,10 +86,13 @@ func TestComposerRunningChangesCapsule(t *testing.T) {
 		{NewPath: "b.go", IsDeferred: true, Additions: 1, Deletions: 0},
 	}}
 	s.mu.Unlock()
+	s.publishCatalog()
+	s.publishTimeline()
+	s.publishComposerAux()
 	s.invalidate()
 
-	waitFor(t, tt, func() bool { return tt.HasText("2 个文件") })
-	if !tt.HasText("2 个文件 +3 −1") {
+	waitFor(t, tt, func() bool { return hasText(tt, "2 个文件") })
+	if !hasText(tt, "2 个文件 +3 −1") {
 		t.Fatalf("运行中改动胶囊应显示文件数与增删行数，当前可见文字: %v", tt.Texts())
 	}
 	if _, ok := tt.Find("运行中改动"); !ok {
@@ -105,6 +109,9 @@ func TestComposerRunningChangesCapsule(t *testing.T) {
 	s.mu.Lock()
 	seedCapsuleThread(s, false, "")
 	s.mu.Unlock()
+	s.publishCatalog()
+	s.publishTimeline()
+	s.publishComposerAux()
 	s.invalidate()
 
 	waitFor(t, tt, func() bool { _, ok := tt.Find("运行中改动"); return !ok })
@@ -125,9 +132,9 @@ func TestComposerPlanCapsuleEmbeddedBee(t *testing.T) {
 	if !ok || !view.Visible || view.Done != 2 || view.Total != 3 {
 		t.Fatalf("子代理待办视图 = %+v, ok=%v", view, ok)
 	}
-	tt := ui.NewTester(func(c *ui.Context) { renderComposerPlanBar(c, s, "bee") }, 600, 200)
+	tt := ui.NewTester(func() { renderComposerPlanBar(s, "bee") }, 600, 200)
 	tt.Frame()
-	if _, ok := tt.Find("待办进度 2/3"); ok || tt.HasText("三") {
+	if _, ok := tt.Find("待办进度 2/3"); ok || hasText(tt, "三") {
 		t.Fatalf("子代理输入框不应显示待办条: %v", tt.Texts())
 	}
 	s.messages[0].ToolInput = `{"todos":[{"content":"一","status":"completed"},{"content":"二","status":"completed"},{"content":"三","status":"completed"}]}`
@@ -159,6 +166,9 @@ func TestComposerCapsulesShareOneRow(t *testing.T) {
 	// 上一轮中断 → 继续胶囊；有后台任务在跑 → 后台任务胶囊。
 	seedCapsuleThread(s, false, "interrupted")
 	s.mu.Unlock()
+	s.publishCatalog()
+	s.publishTimeline()
+	s.publishComposerAux()
 	s.invalidate()
 
 	waitFor(t, tt, func() bool { _, ok := tt.Find("后台任务 · 1 个运行中"); return ok })
@@ -183,7 +193,7 @@ func TestComposerCapsulesShareOneRow(t *testing.T) {
 	if math.Abs(float64(planY-continueY)) > 1 {
 		t.Fatalf("两枚胶囊应在同一行，中心 Y 不一致: 后台任务 %.1f / 继续 %.1f", planY, continueY)
 	}
-	if !rowRect.Contains(planRect.X+planRect.W/2, planY) || !rowRect.Contains(continueRect.X+continueRect.W/2, continueY) {
+	if !rowRect.Contains(ui.Point{X: planRect.X + planRect.W/2, Y: planY}) || !rowRect.Contains(ui.Point{X: continueRect.X + continueRect.W/2, Y: continueY}) {
 		t.Fatalf("两枚胶囊都应落在同一个胶囊行容器内: row=%+v plan=%+v continue=%+v", rowRect, planRect, continueRect)
 	}
 }
@@ -206,9 +216,12 @@ func TestComposerCapsuleRowHiddenWhenEmpty(t *testing.T) {
 	s.messagesRev++
 	seedCapsuleThread(s, false, "")
 	s.mu.Unlock()
+	s.publishCatalog()
+	s.publishTimeline()
+	s.publishComposerAux()
 	s.invalidate()
 
-	waitFor(t, tt, func() bool { return tt.HasText("普通回复") })
+	waitFor(t, tt, func() bool { return hasText(tt, "普通回复") })
 	if _, ok := tt.Find("输入区状态胶囊"); ok {
 		t.Fatalf("没有胶囊时不应渲染胶囊行容器，当前可见文字: %v", tt.Texts())
 	}
@@ -282,7 +295,10 @@ func TestComposerBackgroundTasksCapsuleOpensPanel(t *testing.T) {
 	s, view := buildRoot(fake)
 	t.Cleanup(s.close)
 	tt := ui.NewTester(view, 1000, 700)
-	waitChatReady(t, tt)
+	waitFor(t, tt, func() bool {
+		_, ok := tt.Find("会话标题拖动区")
+		return ok && hasText(tt, "测试会话1")
+	})
 
 	s.mu.Lock()
 	s.selectedThreadID = "t1"
@@ -293,6 +309,9 @@ func TestComposerBackgroundTasksCapsuleOpensPanel(t *testing.T) {
 	s.messagesRev++
 	seedCapsuleThread(s, false, "")
 	s.mu.Unlock()
+	s.publishCatalog()
+	s.publishTimeline()
+	s.publishComposerAux()
 	s.invalidate()
 
 	waitFor(t, tt, func() bool { _, ok := tt.Find("后台任务 · 1 个运行中"); return ok })
@@ -301,8 +320,19 @@ func TestComposerBackgroundTasksCapsuleOpensPanel(t *testing.T) {
 	if !s.composerView.backgroundTasksOpen {
 		t.Fatalf("点击后台任务胶囊后应打开浮层")
 	}
-	if !tt.HasText("后台任务") || !tt.HasText("1 个运行中") {
+	openSig := s.composerView.backgroundTasksOpenSignal()
+	if !openSig.Peek() {
+		t.Fatalf("点击后台任务胶囊后信号应为 true")
+	}
+	if !hasText(tt, "后台任务") || !hasText(tt, "1 个运行中") {
 		t.Fatalf("浮层应显示表头与运行中计数，当前可见文字: %v", tt.Texts())
+	}
+
+	tt.Key(0, ui.KeyEscape)
+	tt.Advance(DurBase + 60*time.Millisecond)
+	tt.Frame()
+	if s.composerView.backgroundTasksOpen || openSig.Peek() {
+		t.Fatalf("关闭浮层后字段与信号都应为 false: field=%v sig=%v", s.composerView.backgroundTasksOpen, openSig.Peek())
 	}
 }
 
@@ -316,8 +346,8 @@ func TestComposerCapsulesMergeIntoChangesRow(t *testing.T) {
 		Label: "测试胶囊",
 		Text:  "1 个后台任务",
 	}}
-	tt := ui.NewTester(func(c *ui.Context) {
-		renderThreadChangesTab(c, s, 10, 2, 3, capsules)
+	tt := ui.NewTester(func() {
+		renderThreadChangesTab(s, 10, 2, 3, capsules)
 	}, 800, 200)
 	for i := 0; i < 3; i++ {
 		tt.Frame()
@@ -345,27 +375,26 @@ func TestComposerCapsulesMergeIntoChangesRow(t *testing.T) {
 // 胶囊行贴在窗口底部时，浮层整体落在胶囊上方，不会遮住输入框。
 func TestComposerCapsulePopoverOpensAbove(t *testing.T) {
 	testenv.TempHome(t)
-	open := true
-	tt := ui.NewTester(func(c *ui.Context) {
+	open := ui.NewSignal(true)
+	tt := ui.NewTester(func() {
 		capsules := []composerCapsule{{
 			Key:         "test-pill",
 			Label:       "测试胶囊",
 			Text:        "1 个后台任务",
 			PopoverKey:  "test-popover",
-			PopoverOpen: &open,
+			PopoverOpen: open,
 			PopoverBody: func() {
-				ui.Column(c.Key("test-popover-body")).
+				ui.Column().Key("test-popover-body").
 					Label("测试浮层").
-					Width(200).
-					Padding(8).
+					Style(style.Width(200), style.Padding(8)).
 					Children(func() {
-						ui.Text(c, "浮层内容").FontSize(12)
+						ui.Text("浮层内容").Style(style.FontSize(12))
 					})
 			},
 		}}
-		ui.Column(c.Key("test-host")).Fill().Children(func() {
-			ui.Spacer(c).Grow(1)
-			renderComposerCapsuleRow(c, nil, capsules)
+		ui.Column().Key("test-host").Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			ui.Spacer().Style(style.Grow(1))
+			renderComposerCapsuleRow(nil, capsules)
 		})
 	}, 600, 600)
 	for i := 0; i < 5; i++ {

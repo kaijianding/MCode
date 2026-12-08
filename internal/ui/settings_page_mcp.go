@@ -2,12 +2,16 @@ package mcodeui
 
 import (
 	"context"
+	"maps"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/agentconf"
 	"mcode/internal/locale"
@@ -109,7 +113,7 @@ func startMCPToolProbeIn(st *SettingsState, uiSt *mcpPageUIState, projectDir str
 			uiSt.toolsErr[key] = err.Error()
 		}
 		uiSt.mu.Unlock()
-		st.invalidate()
+		st.publish(settingsDomainMCP)
 	}(srv)
 }
 
@@ -264,9 +268,9 @@ func init() {
 			Title:         "MCP 服务",
 			TitleKey:      "setExtTabMCP",
 			Width:         settingsSheetWideWidth,
-			Header:        renderMCPDetailHeader,
-			Body:          renderMCPDetailSheet,
-			Footer:        renderMCPDetailFooter,
+			Header:        func(st *SettingsState) { renderMCPDetailHeader(st) },
+			Body:          func(st *SettingsState) { renderMCPDetailSheet(st) },
+			Footer:        func(st *SettingsState) { renderMCPDetailFooter(st) },
 			FooterVisible: mcpDetailFooterVisible,
 		},
 		settingsSheet{
@@ -274,8 +278,8 @@ func init() {
 			Title:         "添加服务",
 			TitleKey:      "setExtMcpAddServerTitle",
 			Width:         settingsSheetWideWidth,
-			Body:          renderMCPAddSheet,
-			Footer:        renderMCPAddFooter,
+			Body:          func(st *SettingsState) { renderMCPAddSheet(st) },
+			Footer:        func(st *SettingsState) { renderMCPAddFooter(st) },
 			FooterVisible: mcpAddFooterVisible,
 		},
 	)
@@ -294,6 +298,8 @@ type mcpSnapshot struct {
 }
 
 func mcpPageSnapshot(st *SettingsState) mcpSnapshot {
+	st.domainSignal(settingsDomainMCP).Get()
+	st.domainSignal(settingsDomainSkills).Get()
 	st.ensureAgentConfCurrent()
 	st.mu.Lock()
 	loaded := st.agentConfLoaded
@@ -356,50 +362,65 @@ func mcpScopeLabel(scope string) string {
 }
 
 // renderMCPServerDeleteModal 渲染删除确认框，外部服务写明将改写的来源文件。
-func renderMCPServerDeleteModal(c *ui.Context, st *SettingsState, uiSt *mcpPageUIState) {
-	uiSt.mu.Lock()
-	srv := uiSt.deleteConfirmTarget
-	opts := uiSt.deleteConfirmOptions
-	name, scope := srv.Name, srv.Scope
-	uiSt.mu.Unlock()
-
-	if name == "" {
-		modalDragReset(modalDragMCPDelete)
-		return
+func renderMCPServerDeleteModal(st *SettingsState, uiSt *mcpPageUIState) {
+	type deleteTargetKey struct {
+		agent  string
+		scope  string
+		name   string
+		source string
 	}
-
-	closeModal := func() {
+	ui.DynamicOn(func() deleteTargetKey {
+		st.domainSignal(settingsDomainMCP).Get()
 		uiSt.mu.Lock()
-		uiSt.deleteConfirmTarget = agentconf.MCPServer{}
-		uiSt.deleteConfirmOptions = agentconf.Options{}
+		srv := uiSt.deleteConfirmTarget
 		uiSt.mu.Unlock()
-		st.invalidate()
-	}
-
-	body := locale.T("setExtMcpDeleteBody", "name", name, "scope", mcpScopeLabel(scope))
-	if agentconf.CanDeleteExternalMCPServer(opts, srv) {
-		source := srv.Source
-		if rel, err := filepath.Rel(opts.Home, source); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-			source = filepath.Join("~", rel)
+		return deleteTargetKey{srv.Agent, srv.Scope, srv.Name, srv.Source}
+	}, func(k deleteTargetKey) {
+		if k.name == "" {
+			modalDragReset(modalDragMCPDelete)
+			return
 		}
-		body = locale.T("setExtMcpDeleteExternalBody", "source", source, "name", name)
-	}
-	RenderConfirmDialog(c, ConfirmDialog{
-		Key:          modalDragMCPDelete,
-		Open:         true,
-		Tone:         ConfirmDanger,
-		Title:        locale.T("setExtMcpDeleteServerTitle"),
-		Body:         body,
-		ConfirmLabel: locale.T("commonDelete"),
-		ConfirmA11y:  locale.T("setExtMcpDeleteServerConfirmA11y"),
-		CancelLabel:  locale.T("commonCancel"),
-		CancelA11y:   locale.T("setExtMcpDeleteServerCancelA11y"),
-		OnConfirm: func() {
-			closeModal()
-			confirmMCPServerDelete(st, opts, srv)
-		},
-		// 点遮罩或按 Esc 关闭时同样要清掉待删目标，否则下一帧又会打开。
-		OnCancel: closeModal,
+		uiSt.mu.Lock()
+		srv := uiSt.deleteConfirmTarget
+		opts := uiSt.deleteConfirmOptions
+		name, scope := srv.Name, srv.Scope
+		uiSt.mu.Unlock()
+
+		openSig := ui.NewSignal(true)
+		closeModal := func() {
+			openSig.Set(false)
+			uiSt.mu.Lock()
+			uiSt.deleteConfirmTarget = agentconf.MCPServer{}
+			uiSt.deleteConfirmOptions = agentconf.Options{}
+			uiSt.mu.Unlock()
+			st.publish(settingsDomainMCP)
+		}
+
+		body := locale.T("setExtMcpDeleteBody", "name", name, "scope", mcpScopeLabel(scope))
+		if agentconf.CanDeleteExternalMCPServer(opts, srv) {
+			source := srv.Source
+			if rel, err := filepath.Rel(opts.Home, source); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+				source = filepath.Join("~", rel)
+			}
+			body = locale.T("setExtMcpDeleteExternalBody", "source", source, "name", name)
+		}
+		RenderConfirmDialog(ConfirmDialog{
+			Key:          modalDragMCPDelete,
+			Open:         openSig,
+			Tone:         ConfirmDanger,
+			Title:        locale.T("setExtMcpDeleteServerTitle"),
+			Body:         body,
+			ConfirmLabel: locale.T("commonDelete"),
+			ConfirmA11y:  locale.T("setExtMcpDeleteServerConfirmA11y"),
+			CancelLabel:  locale.T("commonCancel"),
+			CancelA11y:   locale.T("setExtMcpDeleteServerCancelA11y"),
+			OnConfirm: func() {
+				closeModal()
+				confirmMCPServerDelete(st, opts, srv)
+			},
+			// 点遮罩或按 Esc 关闭时同样要清掉待删目标，否则下一帧又会打开。
+			OnCancel: closeModal,
+		})
 	})
 }
 
@@ -427,7 +448,7 @@ func confirmMCPServerDelete(st *SettingsState, opts agentconf.Options, srv agent
 	}
 	if err != nil {
 		st.noteError(locale.T("setExtMcpDeleteErr", "name", srv.Name, "err", err.Error()))
-		st.invalidate()
+		st.publish(settingsDomainMCP)
 		return
 	}
 	st.noteError("")
@@ -509,7 +530,7 @@ func toggleMCPServerEnabledIn(st *SettingsState, uiSt *mcpPageUIState, projectDi
 	// 而开关下次重建又弹回去，用户看不出到底存了什么。
 	if err := agentconf.SetMCPServerEnabledFor(opts, srv, newEnabled); err != nil {
 		st.noteError(locale.T("setExtMcpToggleErr", "name", srv.Name, "err", err.Error()))
-		st.invalidate()
+		st.publish(settingsDomainMCP)
 		return
 	}
 	st.noteError("")
@@ -541,24 +562,24 @@ func toggleMCPServerEnabledIn(st *SettingsState, uiSt *mcpPageUIState, projectDi
 		resetMCPToolProbe(uiSt, mcpProbeKey(projectDir, srv))
 	}
 	st.rescanAfterWrite(projectDir)
-	st.invalidate()
+	st.publish(settingsDomainMCP)
 }
 
 // mcpListStatusDot 返回列表行状态点的颜色与无障碍状态文案，只读渲染缓存并复用状态徽标语义。
-func mcpListStatusDot(c *ui.Context, st *SettingsState, snap mcpSnapshot, staticAuth map[string]bool, srv agentconf.MCPServer, key, probeKey string) (ui.Color, string) {
+func mcpListStatusDot(st *SettingsState, snap mcpSnapshot, staticAuth map[string]bool, srv agentconf.MCPServer, key, probeKey string) (style.Color, string) {
 	if !srv.ReadOnly && (srv.Disabled || srv.Untrusted) {
-		return ThemeTertiaryText(c), locale.T("setExtDisabled")
+		return ThemeTertiaryText(), locale.T("setExtDisabled")
 	}
 	if srv.URL != "" && !srv.ReadOnly {
 		serverID := mcpCachedAuthID(snap.uiSt, srv)
 		if snap.authBusy[serverID] {
-			return ThemeAccent(c), locale.T("setExtAuthorizingShort")
+			return ThemeAccent(), locale.T("setExtAuthorizingShort")
 		}
 		if snap.authErr[serverID] != "" {
-			return ThemeDanger(c), locale.T("setExtAuthFailed")
+			return ThemeDanger(), locale.T("setExtAuthFailed")
 		}
 		if !staticAuth[key] && !mcpServerSignedIn(st, snap.uiSt, srv, snap.client) {
-			return ThemeWarning(c), locale.T("setExtAuthRequired")
+			return ThemeWarning(), locale.T("setExtAuthRequired")
 		}
 	}
 	snap.uiSt.mu.Lock()
@@ -567,13 +588,13 @@ func mcpListStatusDot(c *ui.Context, st *SettingsState, snap mcpSnapshot, static
 	snap.uiSt.mu.Unlock()
 	switch {
 	case probing:
-		return ThemeAccent(c), locale.T("setExtConnectingShort")
+		return ThemeAccent(), locale.T("setExtConnectingShort")
 	case probeErr != "":
-		return ThemeDanger(c), locale.T("setExtConnectFailed")
+		return ThemeDanger(), locale.T("setExtConnectFailed")
 	case srv.ReadOnly:
-		return ThemeSuccess(c), locale.T("setExtReadOnly")
+		return ThemeSuccess(), locale.T("setExtReadOnly")
 	default:
-		return ThemeSuccess(c), locale.T("setExtEnabledState")
+		return ThemeSuccess(), locale.T("setExtEnabledState")
 	}
 }
 
@@ -598,28 +619,97 @@ type projectMCPSnapshotItem struct {
 }
 
 // renderMCPCustomBody 兼容按单卡渲染的测试入口；扩展页主视图走 renderExtensionsMCPTab。
-func renderMCPCustomBody(c *ui.Context, st *SettingsState) {
-	snap := mcpPageSnapshot(st)
-	if snap.loading {
-		ui.Text(c, locale.T("setExtMcpScanning")).FontSize(uiFont(TypeBody)).TextColor(ThemeSecondaryText(c)).Margin(Space2, settingsRowPadX, Space1, settingsRowPadX)
-		return
-	}
-	renderExtensionsMCPContent(c, st, snap, false)
-}
-
-// renderExtensionsMCPTab 渲染扩展页「MCP 服务」页签：工具栏、全局与项目分组卡片及工具策略。
-func renderExtensionsMCPTab(c *ui.Context, st *SettingsState) {
-	snap := mcpPageSnapshot(st)
-	ui.Column(c.Key("mcp-extensions-tab")).FillWidth().Gap(settingsSectionGap).Children(func() {
-		renderExtensionsMCPContent(c, st, snap, true)
-		renderSettingsTreeSection(c, st, mcpSections[1], false)
+func renderMCPCustomBody(st *SettingsState) {
+	st.bindUI(ui.Current())
+	ui.Dynamic(func() {
+		st.domainSignal(settingsDomainMCP).Get()
+		snap := mcpPageSnapshot(st)
+		if snap.loading {
+			ui.Text(locale.T("setExtMcpScanning")).Style(style.FontSize(uiFontBind(TypeBody)), style.TextColor(style.Palette.TextMuted), style.Margin(Space2, settingsRowPadX, Space1, settingsRowPadX))
+			return
+		}
+		renderExtensionsMCPHeader(st, false)
+		renderExtensionsMCPContent(st, snap)
 	})
 }
 
-func renderExtensionsMCPContent(c *ui.Context, st *SettingsState, snap mcpSnapshot, inStandaloneTab bool) {
+// renderExtensionsMCPTab 渲染扩展页「MCP 服务」页签：工具栏、全局与项目分组卡片及工具策略。
+func renderExtensionsMCPTab(st *SettingsState) {
+	st.bindUI(ui.Current())
+	ui.Column().Key("mcp-extensions-tab").Style(style.Width(style.Fill), style.Gap(settingsSectionGap)).Children(func() {
+		renderExtensionsMCPHeader(st, true)
+		ui.Dynamic(func() {
+			renderExtensionsMCPContent(st, mcpPageSnapshot(st))
+		})
+		renderSettingsTreeSection(st, mcpSections[1], false)
+	})
+}
+
+func renderExtensionsMCPHeader(st *SettingsState, inStandaloneTab bool) {
+	headerStyle := style.Of(style.Width(style.Fill), style.Gap(Space2), style.Align(style.Center))
+	if !inStandaloneTab {
+		headerStyle = style.Of(headerStyle, style.Padding(settingsRowPadY, settingsRowPadX))
+	}
+	header := ui.Row().Key("row-mcp-custom-header").Style(headerStyle)
+	header.Children(func() {
+		type scopeOptions struct {
+			currentFilter                string
+			labels                       []string
+			labelToFilter, filterToLabel map[string]string
+		}
+		// 扫描会发布范围信号。只有选项发生变化时才重建 Select，保留已打开的菜单。
+		options := ui.NewMemoFunc(func() *scopeOptions {
+			currentFilter, _, _, labels, labelToFilter, filterToLabel := extensionsScopeState(st)
+			return &scopeOptions{currentFilter, labels, labelToFilter, filterToLabel}
+		}, func(a, b *scopeOptions) bool {
+			return slices.Equal(a.labels, b.labels) && maps.Equal(a.labelToFilter, b.labelToFilter)
+		})
+		ui.DynamicOn(options.Get, func(o *scopeOptions) {
+			renderExtensionsScopeSelect(st, "sel-mcp-scope", o.currentFilter, o.labels, o.labelToFilter, o.filterToLabel)
+		})
+		ui.Spacer()
+
+		addBtn := ui.ButtonBase().Key("btn-mcp-add-server").
+			Style(
+				style.Radius(RadiusSM),
+				style.Height(ControlMD),
+				style.Padding(Space0, Space3),
+				style.Align(style.Center),
+				style.Background(ThemeHover),
+				style.Cursor(style.CursorPointer),
+				style.Hover(style.Background(style.Palette.Text.Alpha(0.08))),
+				composerPressStyle(true),
+			)
+		focusRing(addBtn)
+		addBtn.OnClick(func() {
+			uiSt := getMCPUIState(st)
+			uiSt.mu.Lock()
+			uiSt.isFormOpen = true
+			uiSt.editingServer = ""
+			uiSt.editingScope = ""
+			uiSt.editingProjectDir = ""
+			uiSt.editBaseName = ""
+			uiSt.editBaseTransport = ""
+			uiSt.editBaseCommand = ""
+			uiSt.editBaseArgs = ""
+			uiSt.editBaseURL = ""
+			uiSt.editBaseEnv = ""
+			uiSt.editBaseHeaders = ""
+			uiSt.mu.Unlock()
+			openSettingsSheet(st, "mcp-add", "")
+			st.publish(settingsDomainMCP)
+		})
+		addBtn.Children(func() {
+			ui.Text(locale.T("setExtMcpAddServerBtn")).
+				Style(style.FontSize(uiFontBind(TypeBody)), style.FontWeight(500), style.TextColor(style.Palette.Accent))
+		})
+	})
+}
+
+func renderExtensionsMCPContent(st *SettingsState, snap mcpSnapshot) {
 	uiSt, allServers := snap.uiSt, snap.servers
 
-	currentFilter, showGlobal, projsToShow, scopeLabels, labelToFilter, filterToLabel := extensionsScopeState(st)
+	currentFilter, showGlobal, projsToShow, _, _, _ := extensionsScopeState(st)
 	for _, p := range projsToShow {
 		st.ensureProjectAgentConf(p.Path)
 	}
@@ -649,84 +739,34 @@ func renderExtensionsMCPContent(c *ui.Context, st *SettingsState, snap mcpSnapsh
 	isFormOpen := uiSt.isFormOpen
 	uiSt.mu.Unlock()
 
-	// 工具栏：左侧范围筛选 Select、弹性留白、右侧「+ 添加服务」按钮。
-	header := ui.Row(c.Key("row-mcp-custom-header")).
-		FillWidth().
-		Gap(Space2).
-		AlignItems(ui.Center)
-	if !inStandaloneTab {
-		header.Padding(settingsRowPadY, settingsRowPadX)
-	}
-	header.Children(func() {
-		renderExtensionsScopeSelect(c, st, "sel-mcp-scope", currentFilter, scopeLabels, labelToFilter, filterToLabel)
-		ui.Spacer(c)
-
-		addBtn := ui.ButtonBase(c.Key("btn-mcp-add-server")).
-			Radius(RadiusSM).
-			Height(ControlMD).
-			Padding(Space0, Space3).
-			AlignItems(ui.Center).
-			Background(ThemeOverlay(c, 0.08)).
-			Cursor(ui.CursorPointer)
-		{
-			scale := motionPressScale(c, addBtn, "button-press-scale", addBtn.Pressed())
-			addBtn.Scale(scale, scale)
-		}
-		if addBtn.Hovered() {
-			addBtn.Background(ThemeHover(c))
-		}
-		focusRing(c, addBtn)
-		if addBtn.Clicked() {
-			uiSt.mu.Lock()
-			uiSt.isFormOpen = true
-			uiSt.editingServer = ""
-			uiSt.editingScope = ""
-			uiSt.editingProjectDir = ""
-			uiSt.editBaseName = ""
-			uiSt.editBaseTransport = ""
-			uiSt.editBaseCommand = ""
-			uiSt.editBaseArgs = ""
-			uiSt.editBaseURL = ""
-			uiSt.editBaseEnv = ""
-			uiSt.editBaseHeaders = ""
-			uiSt.mu.Unlock()
-			openSettingsSheet(st, "mcp-add", "")
-			st.invalidate()
-		}
-		addBtn.Children(func() {
-			ui.Text(c, locale.T("setExtMcpAddServerBtn")).
-				FontSize(uiFont(TypeBody)).
-				FontWeight(500).
-				TextColor(ThemeAccent(c))
-		})
-	})
-
 	if snap.loading {
-		ui.Text(c, locale.T("setExtMcpScanning")).FontSize(uiFont(TypeBody)).TextColor(ThemeSecondaryText(c))
+		ui.Text(locale.T("setExtMcpScanning")).Style(style.FontSize(uiFontBind(TypeBody)), style.TextColor(style.Palette.TextMuted))
 	}
 	if snap.errMsg != "" {
-		ui.Text(c, snap.errMsg).FontSize(uiFont(TypeBody)).TextColor(ThemeDanger(c))
+		ui.Text(snap.errMsg).Style(style.FontSize(uiFontBind(TypeBody)), style.TextColor(style.Palette.Danger))
 	}
 	if snap.policyErr != "" {
-		ui.Text(c, snap.policyErr).FontSize(uiFont(TypeBody)).TextColor(ThemeDanger(c))
+		ui.Text(snap.policyErr).Style(style.FontSize(uiFontBind(TypeBody)), style.TextColor(style.Palette.Danger))
 	}
 
 	if showGlobal {
-		ui.Column(c.Key("sec-mcp-global")).FillWidth().Gap(settingsSectionTitleGap).Children(func() {
-			renderSettingsSectionHeading(c, "sec-mcp-global-title", locale.T("setExtMcpGlobalCount", "count", len(globalServers)))
-			SectionCard(c, "mcp.custom-card", "", func() {
+		ui.Column().Key("sec-mcp-global").Style(style.Width(style.Fill), style.Gap(settingsSectionTitleGap)).Children(func() {
+			renderSettingsSectionHeading("sec-mcp-global-title", locale.T("setExtMcpGlobalCount", "count", len(globalServers)))
+			SectionCard("mcp.custom-card", "", func() {
 				if len(globalServers) == 0 {
 					if !snap.loading && !isFormOpen {
-						EmptyState(c, EmptyStateProps{
-							Key:     "mcp-custom-empty",
-							Icon:    IconNetwork(),
-							Title:   locale.T("setExtMcpCustomEmpty"),
-							Compact: true,
-						}).FillWidth().Padding(Space5, settingsRowPadX)
+						ui.Box().Style(style.Width(style.Fill), style.Padding(Space5, settingsRowPadX)).Children(func() {
+							EmptyState(EmptyStateProps{
+								Key:     "mcp-custom-empty",
+								Icon:    IconNetwork(),
+								Title:   locale.T("setExtMcpCustomEmpty"),
+								Compact: true,
+							})
+						})
 					}
 					return
 				}
-				renderMCPServerList(c, st, snap, snap.staticAuth, "global", "", locale.T("setExtScopeGlobal"), globalServers, false)
+				renderMCPServerList(st, snap, snap.staticAuth, "global", "", locale.T("setExtScopeGlobal"), globalServers, false)
 			}).Label(locale.T("setCoreSectionCard", "key", "mcp.custom"))
 		})
 	}
@@ -741,25 +781,22 @@ func renderExtensionsMCPContent(c *ui.Context, st *SettingsState, snap mcpSnapsh
 				continue
 			}
 		}
-		ui.Column(c.Key("sec-mcp-proj-" + psVal.proj.ID)).FillWidth().Gap(settingsSectionTitleGap).Children(func() {
-			renderSettingsSectionHeading(c, "sec-mcp-proj-title-"+psVal.proj.ID, locale.T("setExtScopeProjectCount", "name", psVal.proj.Name, "count", len(psVal.servers)))
-			SectionCard(c, "sec-mcp-proj-"+psVal.proj.ID+"-card", "", func() {
+		ui.Column().Key("sec-mcp-proj-"+psVal.proj.ID).Style(style.Width(style.Fill), style.Gap(settingsSectionTitleGap)).Children(func() {
+			renderSettingsSectionHeading("sec-mcp-proj-title-"+psVal.proj.ID, locale.T("setExtScopeProjectCount", "name", psVal.proj.Name, "count", len(psVal.servers)))
+			SectionCard("sec-mcp-proj-"+psVal.proj.ID+"-card", "", func() {
 				if psVal.loading && !psVal.loaded {
-					ui.Text(c, locale.T("setExtMcpScanning")).FontSize(uiFont(TypeBody)).TextColor(ThemeSecondaryText(c)).Padding(settingsRowPadY, settingsRowPadX)
+					ui.Text(locale.T("setExtMcpScanning")).Style(style.FontSize(uiFontBind(TypeBody)), style.TextColor(style.Palette.TextMuted), style.Padding(settingsRowPadY, settingsRowPadX))
 					return
 				}
 				if psVal.errMsg != "" {
-					ui.Text(c, psVal.errMsg).FontSize(uiFont(TypeBody)).TextColor(ThemeDanger(c)).Padding(settingsRowPadY, settingsRowPadX)
+					ui.Text(psVal.errMsg).Style(style.FontSize(uiFontBind(TypeBody)), style.TextColor(style.Palette.Danger), style.Padding(settingsRowPadY, settingsRowPadX))
 					return
 				}
 				if len(psVal.servers) == 0 {
-					ui.Row(c.Key("mcp-empty-"+psVal.proj.ID)).
-						FillWidth().
-						MinHeight(settingsRowMinHeight).
-						Padding(settingsRowPadY, settingsRowPadX).
-						AlignItems(ui.Center).
+					ui.Row().Key("mcp-empty-"+psVal.proj.ID).
+						Style(style.Width(style.Fill), style.MinHeight(settingsRowMinHeight), style.Padding(settingsRowPadY, settingsRowPadX), style.Align(style.Center)).
 						Children(func() {
-							EmptyState(c, EmptyStateProps{
+							EmptyState(EmptyStateProps{
 								Key:     "mcp-empty-state-" + psVal.proj.ID,
 								Title:   locale.T("setExtMcpProjectEmpty"),
 								Compact: true,
@@ -767,62 +804,64 @@ func renderExtensionsMCPContent(c *ui.Context, st *SettingsState, snap mcpSnapsh
 						})
 					return
 				}
-				renderMCPServerList(c, st, snap, psVal.staticAuth, "project-"+psVal.proj.ID, psVal.proj.Path, locale.T("setExtScopeProject", "name", psVal.proj.Name), psVal.servers, false)
+				renderMCPServerList(st, snap, psVal.staticAuth, "project-"+psVal.proj.ID, psVal.proj.Path, locale.T("setExtScopeProject", "name", psVal.proj.Name), psVal.servers, false)
 			}).Label(locale.T("setCoreSectionCard", "key", "sec-mcp-project-"+psVal.proj.ID))
 		})
 	}
 	if currentFilter == extensionsScopeAll && anyProjLoading {
-		LoadingIndicator(c, "mcp-projects-loading", locale.T("setExtScanningProjects"), IconSM, ThemeSecondaryText(c)).Padding(settingsRowPadY, settingsRowPadX)
+		ui.Box().Style(style.Padding(settingsRowPadY, settingsRowPadX)).Children(func() {
+			LoadingIndicator("mcp-projects-loading", locale.T("setExtScanningProjects"), IconSM, ThemeSecondaryText())
+		})
 	}
 }
 
 // renderProjectMCPBody 渲染项目页的项目级 MCP 服务列表（与扩展页共用按项目缓存）。
-func renderProjectMCPBody(c *ui.Context, st *SettingsState) {
-	snap := mcpPageSnapshot(st)
-	uiSt := snap.uiSt
-	currentDir := st.currentProjectDir()
-	projServers, projStaticAuth, projLoaded, projLoading, projErr := st.projectMCPSnapshot(currentDir)
-	staleProject := currentDir != "" && !projLoaded && snap.scannedDir != currentDir
-	if projLoaded && len(projServers) > 0 {
-		mcpPrefetchAuthState(st, uiSt, projServers, snap.client)
-	}
-
-	if snap.loading || projLoading || staleProject {
-		ui.Text(c, locale.T("setExtMcpScanning")).FontSize(uiFont(TypeBody)).TextColor(ThemeSecondaryText(c)).Margin(Space2, settingsRowPadX, Space1, settingsRowPadX)
-	}
-	errMsg := snap.errMsg
-	if errMsg == "" {
-		errMsg = projErr
-	}
-	if errMsg != "" {
-		ui.Text(c, errMsg).FontSize(uiFont(TypeBody)).TextColor(ThemeDanger(c)).Margin(Space2, settingsRowPadX, Space1, settingsRowPadX)
-	}
-	if snap.policyErr != "" {
-		ui.Text(c, snap.policyErr).FontSize(uiFont(TypeBody)).TextColor(ThemeDanger(c)).Margin(Space2, settingsRowPadX, Space1, settingsRowPadX)
-	}
-	if staleProject {
-		return
-	}
-
-	if len(projServers) == 0 {
-		if !snap.loading && !projLoading {
-			ui.Row(c.Key("project-mcp-empty")).
-				FillWidth().
-				MinHeight(settingsRowMinHeight).
-				Padding(settingsRowPadY, settingsRowPadX).
-				AlignItems(ui.Center).
-				Children(func() {
-					EmptyState(c, EmptyStateProps{
-						Key:     "project-mcp-empty-state",
-						Title:   locale.T("setExtMcpProjectEmpty"),
-						Compact: true,
-					})
-				})
+func renderProjectMCPBody(st *SettingsState) {
+	ui.Dynamic(func() {
+		st.domainSignal(settingsDomainMCP).Get()
+		snap := mcpPageSnapshot(st)
+		uiSt := snap.uiSt
+		currentDir := st.currentProjectDir()
+		projServers, projStaticAuth, projLoaded, projLoading, projErr := st.projectMCPSnapshot(currentDir)
+		staleProject := currentDir != "" && !projLoaded && snap.scannedDir != currentDir
+		if projLoaded && len(projServers) > 0 {
+			mcpPrefetchAuthState(st, uiSt, projServers, snap.client)
 		}
-		return
-	}
 
-	renderMCPServerList(c, st, snap, projStaticAuth, "project-page", currentDir, "", projServers, false)
+		if snap.loading || projLoading || staleProject {
+			ui.Text(locale.T("setExtMcpScanning")).Style(style.FontSize(uiFontBind(TypeBody)), style.TextColor(style.Palette.TextMuted), style.Margin(Space2, settingsRowPadX, Space1, settingsRowPadX))
+		}
+		errMsg := snap.errMsg
+		if errMsg == "" {
+			errMsg = projErr
+		}
+		if errMsg != "" {
+			ui.Text(errMsg).Style(style.FontSize(uiFontBind(TypeBody)), style.TextColor(style.Palette.Danger), style.Margin(Space2, settingsRowPadX, Space1, settingsRowPadX))
+		}
+		if snap.policyErr != "" {
+			ui.Text(snap.policyErr).Style(style.FontSize(uiFontBind(TypeBody)), style.TextColor(style.Palette.Danger), style.Margin(Space2, settingsRowPadX, Space1, settingsRowPadX))
+		}
+		if staleProject {
+			return
+		}
+
+		if len(projServers) == 0 {
+			if !snap.loading && !projLoading {
+				ui.Row().Key("project-mcp-empty").
+					Style(style.Width(style.Fill), style.MinHeight(settingsRowMinHeight), style.Padding(settingsRowPadY, settingsRowPadX), style.Align(style.Center)).
+					Children(func() {
+						EmptyState(EmptyStateProps{
+							Key:     "project-mcp-empty-state",
+							Title:   locale.T("setExtMcpProjectEmpty"),
+							Compact: true,
+						})
+					})
+			}
+			return
+		}
+
+		renderMCPServerList(st, snap, projStaticAuth, "project-page", currentDir, "", projServers, false)
+	})
 }
 
 func mcpRowSubText(source, scopeLabel, dotLabel string) string {
@@ -840,7 +879,7 @@ func mcpRowSubText(source, scopeLabel, dotLabel string) string {
 }
 
 func renderMCPServerList(
-	c *ui.Context,
+
 	st *SettingsState,
 	snap mcpSnapshot,
 	staticAuth map[string]bool,
@@ -851,74 +890,65 @@ func renderMCPServerList(
 	uiSt := snap.uiSt
 	for i, srv := range servers {
 		if i > 0 || leadDivider {
-			renderSettingsDivider(c, "div-mcp-"+groupKey+"-"+strconv.Itoa(i))
+			renderSettingsDivider("div-mcp-" + groupKey + "-" + strconv.Itoa(i))
 		}
 		srvVal := srv
 		key := mcp.EndpointKey(srvVal.Agent, srvVal.Scope, srvVal.Name)
 		probeKey := mcpProbeKey(projectDir, srvVal)
 		rowKey := groupKey + "-" + key
-		dotColor, dotLabel := mcpListStatusDot(c, st, snap, staticAuth, srvVal, key, probeKey)
+		dotColor, dotLabel := mcpListStatusDot(st, snap, staticAuth, srvVal, key, probeKey)
 		subText := mcpRowSubText(mcpSourceLabel(srvVal.Agent), scopeLabel, dotLabel)
-		row := ui.ButtonBase(c.Key("mcp-list-"+rowKey)).
+		row := ui.ButtonBase().Key("mcp-list-"+rowKey).
 			Label(locale.T("setExtMcpOpenA11y", "key", key)).
-			FillWidth().
-			MinHeight(settingsRowMinHeight).
-			Padding(settingsRowPadY, settingsRowPadX).
-			Cursor(ui.CursorPointer)
-		if row.Hovered() {
-			row.Background(ThemeHover(c))
-		}
-		focusRing(c, row)
+			Style(
+				style.Width(style.Fill),
+				style.MinHeight(settingsRowMinHeight),
+				style.Padding(settingsRowPadY, settingsRowPadX),
+				style.Cursor(style.CursorPointer),
+				style.Hover(style.Background(style.Palette.Text.Alpha(0.08))),
+			)
+		focusRing(row)
 		childClicked := false
+		row.OnClick(func() {
+			if !childClicked {
+				openMCPServerDetailIn(st, uiSt, projectDir, srvVal)
+			}
+		})
 		row.Children(func() {
-			ui.Row(c.Key("mcp-list-content-" + rowKey)).FillWidth().Gap(Space3).AlignItems(ui.Center).Children(func() {
-				ui.Column(c.Key("mcp-list-main-" + rowKey)).
-					Grow(1).
-					Shrink(1).
-					MinWidth(0).
-					Gap(Space0).
+			ui.Row().Key("mcp-list-content-"+rowKey).Style(style.Width(style.Fill), style.Gap(Space3), style.Align(style.Center)).Children(func() {
+				ui.Column().Key("mcp-list-main-"+rowKey).
+					Style(style.Grow(1), style.MinWidth(0), style.Gap(Space0)).
 					Children(func() {
-						ui.Row(c.Key("mcp-list-title-row-" + rowKey)).
-							AlignItems(ui.Center).
-							Gap(Space2).
+						ui.Row().Key("mcp-list-title-row-"+rowKey).
+							Style(style.Align(style.Center), style.Gap(Space2)).
 							Children(func() {
-								ui.Text(c, srvVal.Name).
-									FontSize(uiFont(TypeBody)).
-									FontWeight(500).
-									TextColor(ThemePrimaryText(c)).
-									SingleLine().
-									Ellipsis("…")
+								ui.Text(srvVal.Name).
+									Style(style.FontSize(uiFontBind(TypeBody)), style.FontWeight(500), style.TextColor(style.Palette.Text), style.SingleLine(true), style.Ellipsis("…"))
 								if srvVal.ReadOnly {
-									Badge(c, "mcp-list-readonly-"+rowKey, locale.T("setExtReadOnly"), ToneNeutral)
+									Badge("mcp-list-readonly-"+rowKey, locale.T("setExtReadOnly"), ToneNeutral)
 								}
 							})
 						if subText != "" {
-							ui.Text(c, subText).
-								FontSize(uiFont(TypeFootnote)).
-								TextColor(ThemeSecondaryText(c)).
-								SingleLine().
-								Ellipsis("…")
+							ui.Text(subText).
+								Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.Ellipsis("…"))
 						}
 					})
-				ui.Box(c.Key("mcp-list-dot-"+rowKey)).
-					Size(mcpStatusDotSize, mcpStatusDotSize).
-					Radius(RadiusPill).
-					Background(dotColor).
-					Label(dotLabel).
-					Tooltip(dotLabel).
-					Shrink(0)
+				ui.Box().Key("mcp-list-dot-"+rowKey).
+					Style(style.Width(mcpStatusDotSize), style.Height(mcpStatusDotSize), style.Radius(RadiusPill), style.Background(dotColor), style.NoShrink(true)).Label(dotLabel).
+					Tooltip(dotLabel)
+
 				if !srvVal.ReadOnly {
-					enabled := !srvVal.Disabled && !srvVal.Untrusted
-					Switch(c, "mcp-list-sw-"+rowKey, &enabled, locale.T("setExtEnableItem", "name", srvVal.Name), func(newEnabled bool) {
+					enabledSig := ui.NewSignal(!srvVal.Disabled && !srvVal.Untrusted)
+					Switch("mcp-list-sw-"+rowKey, enabledSig, locale.T("setExtEnableItem", "name", srvVal.Name), func(newEnabled bool) {
 						childClicked = true
+						if c := ui.Current(); c != nil {
+							c.Post(func() { childClicked = false })
+						}
 						toggleMCPServerEnabledIn(st, uiSt, projectDir, srvVal, newEnabled, true)
 					})
 				}
 			})
 		})
-		if row.Clicked() && !childClicked {
-			openMCPServerDetailIn(st, uiSt, projectDir, srvVal)
-		}
 	}
 }
 
@@ -980,13 +1010,11 @@ func mcpDetailSheetTitle(st *SettingsState) string {
 	return locale.T("setExtTabMCP")
 }
 
-func renderMCPDetailHeader(c *ui.Context, st *SettingsState) {
-	ui.Text(c, mcpDetailSheetTitle(st)).
-		FontSize(uiFont(TypeTitle)).
-		FontWeight(600).
-		TextColor(ThemePrimaryText(c)).
-		Grow(1).
-		SingleLine()
+func renderMCPDetailHeader(st *SettingsState) {
+	ui.Text(func() string {
+		st.domainSignal(settingsDomainMCP).Get()
+		return mcpDetailSheetTitle(st)
+	}).Style(style.FontSize(uiFontBind(TypeTitle)), style.FontWeight(600), style.TextColor(style.Palette.Text), style.Grow(1), style.SingleLine(true))
 }
 
 func mcpDetailFooterVisible(st *SettingsState) bool {
@@ -994,49 +1022,49 @@ func mcpDetailFooterVisible(st *SettingsState) bool {
 	return ok && mcpCanDeleteServerFor(st, projectDir, srv)
 }
 
-func renderMCPDetailFooter(c *ui.Context, st *SettingsState) {
-	srv, projectDir, ok := mcpSelectedServerWithDir(st)
-	if !ok || !mcpCanDeleteServerFor(st, projectDir, srv) {
-		return
-	}
-	uiSt := getMCPUIState(st)
-	delBtnLabel := locale.T("setExtMcpDeleteServerBtn")
-	delBtn := ui.ButtonBase(c.Key("btn-mcp-detail-delete")).
-		Label(delBtnLabel).
-		Height(ControlMD).
-		PaddingX(Space4).
-		Radius(RadiusSM).
-		Border(Hairline, ThemeBorder(c)).
-		Cursor(ui.CursorPointer)
-	bg := ThemeSurfaceMain(c)
-	if delBtn.Pressed() {
-		bg = ThemeOverlayPressed(c).Over(bg)
-	} else if delBtn.Hovered() {
-		bg = ThemeDanger(c).Alpha(dangerHoverAlpha).Over(bg)
-	}
-	delBtn.Background(bg)
-	focusRing(c, delBtn)
-	{
-		scale := motionPressScale(c, delBtn, "button-press-scale", delBtn.Pressed())
-		delBtn.Scale(scale, scale)
-	}
-	if delBtn.Clicked() {
-		deleteOpts := st.agentConfWriteOptionsFor(projectDir)
-		uiSt.mu.Lock()
-		uiSt.deleteConfirmTarget = srv
-		uiSt.deleteConfirmOptions = deleteOpts
-		uiSt.mu.Unlock()
-		st.invalidate()
-	}
-	delBtn.Children(func() {
-		ui.Text(c, delBtnLabel).
-			FontSize(uiFont(TypeFootnote)).
-			FontWeight(500).
-			TextColor(ThemeDanger(c))
+func renderMCPDetailFooter(st *SettingsState) {
+	ui.Show(func() bool {
+		st.domainSignal(settingsDomainMCP).Get()
+		return mcpDetailFooterVisible(st)
+	}, func() {
+		uiSt := getMCPUIState(st)
+		delBtnLabel := locale.T("setExtMcpDeleteServerBtn")
+		delBtn := ui.ButtonBase().Key("btn-mcp-detail-delete").
+			Label(delBtnLabel).
+			Style(
+				style.Height(ControlMD),
+				style.Padding(Space0, Space4, Space0, Space4),
+				style.Radius(RadiusSM),
+				style.BorderWidth(Hairline),
+				style.BorderColor(style.Palette.Border),
+				style.Cursor(style.CursorPointer),
+				style.Background(ThemeSurfaceMain),
+				style.Hover(style.Background(style.Palette.Danger.Alpha(dangerHoverAlpha))),
+				style.Pressed(style.Background(style.Palette.SurfacePressed)),
+				composerPressStyle(true),
+			)
+		focusRing(delBtn)
+		delBtn.OnClick(func() {
+			srv, projectDir, ok := mcpSelectedServerWithDir(st)
+			if !ok {
+				return
+			}
+			deleteOpts := st.agentConfWriteOptionsFor(projectDir)
+			uiSt.mu.Lock()
+			uiSt.deleteConfirmTarget = srv
+			uiSt.deleteConfirmOptions = deleteOpts
+			uiSt.mu.Unlock()
+			st.publish(settingsDomainMCP)
+		})
+		delBtn.Children(func() {
+			ui.Text(delBtnLabel).
+				Style(style.FontSize(uiFontBind(TypeFootnote)), style.FontWeight(500), style.TextColor(style.Palette.Danger))
+		})
 	})
 }
 
 func mcpAddFooterVisible(st *SettingsState) bool {
+	st.domainSignal(settingsDomainMCP).Get()
 	uiSt := getMCPUIState(st)
 	uiSt.mu.Lock()
 	tab := uiSt.addTab
@@ -1044,72 +1072,111 @@ func mcpAddFooterVisible(st *SettingsState) bool {
 	return tab == 1
 }
 
-func renderMCPAddFooter(c *ui.Context, st *SettingsState) {
+func renderMCPAddFooter(st *SettingsState) {
 	uiSt := getMCPUIState(st)
-	ui.Spacer(c)
-	renderMCPFormActions(c, st, uiSt, "")
+	ui.Spacer()
+	renderMCPFormActions(st, uiSt, "")
 }
 
-func renderMCPDetailSheet(c *ui.Context, st *SettingsState) {
-	snap := mcpPageSnapshot(st)
-	srv, projectDir, ok := mcpSelectedServerWithDir(st)
-	if !ok {
-		return
+func renderMCPDetailSheet(st *SettingsState) {
+	st.bindUI(ui.Current())
+	type detailSnapshot struct {
+		mcpSnapshot
+		server     agentconf.MCPServer
+		projectDir string
+		ok         bool
 	}
-	serverList := snap.servers
-	staticAuth := snap.staticAuth
-	if projectDir != "" {
-		if projServers, projStaticAuth, loaded, _, _ := st.projectMCPSnapshot(projectDir); loaded {
-			serverList = projServers
-			staticAuth = projStaticAuth
+	// 编辑与工具开关共用 MCP 信号。数据相同时保留详情外层，让折叠区从当前高度过渡。
+	detail := ui.NewMemoFunc(func() detailSnapshot {
+		st.domainSignal(settingsDomainMCP).Get()
+		srv, projectDir, ok := mcpSelectedServerWithDir(st)
+		if !ok {
+			return detailSnapshot{}
 		}
-	}
-	key := mcp.EndpointKey(srv.Agent, srv.Scope, srv.Name)
-	probeKey := mcpProbeKey(projectDir, srv)
-	snap.uiSt.mu.Lock()
-	formOpen := snap.uiSt.isFormOpen
-	isExpanded := snap.uiSt.expandedServers[probeKey]
-	snap.uiSt.mu.Unlock()
-	renderSettingsSection(c, "sec-mcp-detail", "", func() {
-		row := ui.Column(c.Key("mcp-detail-server"))
-		for _, other := range serverList {
-			if mcp.EndpointKey(other.Agent, other.Scope, other.Name) != key && other.Name == srv.Name {
-				row.Tooltip(locale.T("setExtMcpSharedToolFlagsTip"))
-				break
+		snap := mcpPageSnapshot(st)
+		if projectDir != "" {
+			if servers, staticAuth, loaded, _, _ := st.projectMCPSnapshot(projectDir); loaded {
+				snap.servers, snap.staticAuth = servers, staticAuth
 			}
 		}
-		row.Children(func() {
-			renderMCPServerRowIn(c, st, snap.uiSt, projectDir, srv, 0, snap.client, snap.authBusy, snap.authErr, staticAuth, strings.EqualFold(srv.Agent, "custom") || strings.EqualFold(srv.Agent, "mcode"))
-			motionUnfoldBody(c, "mcp-detail-edit-unfold-"+probeKey, !srv.ReadOnly && formOpen, func() {
-				renderSettingsDivider(c, "div-mcp-detail-edit")
-				renderMCPCustomForm(c, st, snap.uiSt)
+		return detailSnapshot{snap, srv, projectDir, true}
+	}, func(a, b detailSnapshot) bool {
+		return reflect.DeepEqual(a, b)
+	})
+
+	ui.Dynamic(func() {
+		snap := detail.Get()
+		if !snap.ok {
+			return
+		}
+		srv, projectDir := snap.server, snap.projectDir
+		key := mcp.EndpointKey(srv.Agent, srv.Scope, srv.Name)
+		probeKey := mcpProbeKey(projectDir, srv)
+		renderSettingsSection("sec-mcp-detail", "", func() {
+			row := ui.Column().Key("mcp-detail-server")
+			for _, other := range snap.servers {
+				if mcp.EndpointKey(other.Agent, other.Scope, other.Name) != key && other.Name == srv.Name {
+					row.Tooltip(locale.T("setExtMcpSharedToolFlagsTip"))
+					break
+				}
+			}
+			row.Children(func() {
+				renderMCPServerRowIn(st, snap.uiSt, projectDir, srv, 0, snap.client, snap.authBusy, snap.authErr, snap.staticAuth, strings.EqualFold(srv.Agent, "custom") || strings.EqualFold(srv.Agent, "mcode"))
+				motionUnfoldBody("mcp-detail-edit-unfold-"+probeKey, func() bool {
+					st.domainSignal(settingsDomainMCP).Get()
+					if srv.ReadOnly {
+						return false
+					}
+					snap.uiSt.mu.Lock()
+					open := snap.uiSt.isFormOpen
+					snap.uiSt.mu.Unlock()
+					return open
+				}, func() {
+					renderSettingsDivider("div-mcp-detail-edit")
+					renderMCPCustomForm(st, snap.uiSt)
+				})
 			})
 		})
+		motionUnfoldBody("mcp-tools-unfold-"+probeKey, func() bool {
+			st.domainSignal(settingsDomainMCP).Get()
+			snap.uiSt.mu.Lock()
+			expanded := snap.uiSt.expandedServers[probeKey]
+			snap.uiSt.mu.Unlock()
+			return expanded
+		}, func() {
+			renderMCPServerToolsSectionIn(st, snap.uiSt, projectDir, srv, 0)
+		})
+		// 确认框只在详情中渲染一次，避免重复叠加。
+		renderMCPServerDeleteModal(st, snap.uiSt)
 	})
-	motionUnfoldBody(c, "mcp-tools-unfold-"+probeKey, isExpanded, func() {
-		renderMCPServerToolsSectionIn(c, st, snap.uiSt, projectDir, srv, 0)
-	})
-	// 确认框只在详情中渲染一次，避免重复叠加。
-	renderMCPServerDeleteModal(c, st, snap.uiSt)
 }
 
-func renderMCPAddSheet(c *ui.Context, st *SettingsState) {
+func renderMCPAddSheet(st *SettingsState) {
+	st.bindUI(ui.Current())
 	uiSt := getMCPUIState(st)
-	uiSt.mu.Lock()
-	tab := uiSt.addTab
-	uiSt.mu.Unlock()
-	Segmented(c, "mcp-add-mode", &tab, []Segment{{Label: locale.T("setExtMcpAddFromPreset")}, {Label: locale.T("setExtMcpAddManual")}}, func(next int) {
+	currentTab := func() int {
+		st.domainSignal(settingsDomainMCP).Get()
+		uiSt.mu.Lock()
+		tab := uiSt.addTab
+		uiSt.mu.Unlock()
+		return tab
+	}
+	tabSig := ui.NewSignal(ui.Untrack(currentTab))
+	ui.Watch(currentTab, func(t, _ int) {
+		tabSig.Set(t)
+	})
+	Segmented("mcp-add-mode", tabSig, []Segment{{Label: locale.T("setExtMcpAddFromPreset")}, {Label: locale.T("setExtMcpAddManual")}}, func(next int) {
 		uiSt.mu.Lock()
 		uiSt.addTab = next
 		uiSt.mu.Unlock()
-		st.invalidate()
+		st.publish(settingsDomainMCP)
 	})
-	renderSettingsSection(c, "sec-mcp-add", "", func() {
-		if tab == 0 {
-			renderMCPCatalogBody(c, st)
-		} else {
-			renderMCPCustomForm(c, st, uiSt)
-		}
+	renderSettingsSection("sec-mcp-add", "", func() {
+		ui.Show(func() bool { return tabSig.Get() == 0 }, func() {
+			renderMCPCatalogBody(st)
+		}, func() {
+			renderMCPCustomForm(st, uiSt)
+		})
 	})
 }
 
@@ -1242,7 +1309,7 @@ func (st *SettingsState) startMCPAuth(serverID string, action func() error) {
 	// 放在锁外执行：可能首次创建页面状态并读取策略文件。
 	uiSt := getMCPUIState(st)
 	invalidateMCPSignedIn(uiSt, serverID)
-	st.invalidate()
+	st.publish(settingsDomainMCP)
 	go func() {
 		err := action()
 		invalidateMCPSignedIn(uiSt, serverID)
@@ -1257,7 +1324,7 @@ func (st *SettingsState) startMCPAuth(serverID string, action func() error) {
 			delete(st.mcpAuthErr, serverID)
 		}
 		st.mu.Unlock()
-		st.invalidate()
+		st.publish(settingsDomainMCP)
 	}()
 }
 
@@ -1292,23 +1359,31 @@ func markMCPAuthURLCopied(st *SettingsState, uiSt *mcpPageUIState, serverID stri
 	uiSt.authURLCopiedAt[serverID] = at
 	uiSt.mu.Unlock()
 	if st != nil {
-		st.invalidate()
+		st.publish(settingsDomainMCP)
+		reset := func() { st.publish(settingsDomainMCP) }
+		if c := ui.Current(); c != nil {
+			c.After(1500*time.Millisecond, reset)
+		} else {
+			time.AfterFunc(1500*time.Millisecond, func() { st.publishIfBound(settingsDomainMCP) })
+		}
 	}
 }
 
-// mcpAuthURLCopyLabel 在复制成功后的 1.5 秒内返回完成文案，并安排一次重绘让文案复原。
-func mcpAuthURLCopyLabel(c *ui.Context, uiSt *mcpPageUIState, serverID, idle, copied string) string {
+// mcpAuthURLCopyLabel 在复制成功后的 1.5 秒内返回完成文案，超时后自动恢复默认文案。
+func mcpAuthURLCopyLabel(uiSt *mcpPageUIState, serverID, idle, copied string) string {
 	uiSt.mu.Lock()
 	at := uiSt.authURLCopiedAt[serverID]
 	uiSt.mu.Unlock()
 	if at.IsZero() {
 		return idle
 	}
-	remaining := 1500*time.Millisecond - c.Now().Sub(at)
-	if remaining <= 0 {
+	now := time.Now()
+	if c := ui.Current(); c != nil {
+		now = c.Now()
+	}
+	if 1500*time.Millisecond-now.Sub(at) <= 0 {
 		return idle
 	}
-	c.After(remaining)
 	return copied
 }
 

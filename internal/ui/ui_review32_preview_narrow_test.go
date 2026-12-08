@@ -23,12 +23,12 @@ func TestUIReview32PreviewAnnotateDrawerNarrow(t *testing.T) {
 	tab.annotations = []previewAnnotation{{id: 1, PageID: 1, Selector: selector}}
 	previewMu.Unlock()
 
-	tester := ui.NewTesterWith(func(c *ui.Context) {
+	tester := ui.NewTesterWith(func() {
 		previewMu.Lock()
 		snap := previewSnapshotLocked(tab)
 		previewMu.Unlock()
-		renderPreviewAnnotateDrawer(c, s, snap)
-	}, int(inspectorMinWidth), 300, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+		renderPreviewAnnotateDrawer(s, snap)
+	}, inspectorMinWidth, 300, ui.TesterOptions{ReduceMotion: true})
 	tester.Frame()
 	tester.Advance(time.Second)
 	tester.Frame()
@@ -80,9 +80,9 @@ func TestUIReview32PreviewTabsNarrow(t *testing.T) {
 	pageB.title(&mygo.TitleEvent{Title: longTitle("TabTwo")})
 	pageC.title(&mygo.TitleEvent{Title: longTitle("TabThree")})
 
-	tester := ui.NewTesterWith(func(c *ui.Context) {
-		renderPreviewPanel(c, s)
-	}, int(inspectorMinWidth), 600, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	tester := ui.NewTesterWith(func() {
+		renderPreviewPanel(s)
+	}, inspectorMinWidth, 600, ui.TesterOptions{ReduceMotion: true})
 	tester.Frame()
 	tester.Advance(time.Second)
 	tester.Frame()

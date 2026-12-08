@@ -5,25 +5,32 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mcode/internal/testenv"
 )
+
+var leadingIndentRe = regexp.MustCompile("\n[\t ]+")
 
 func TestComposerQuotaPopoverHorizontalPadding(t *testing.T) {
 	src, err := os.ReadFile("composer_usage_panel.go")
 	if err != nil {
 		t.Fatal(err)
 	}
+	normalizedSrc := leadingIndentRe.ReplaceAllString(strings.ReplaceAll(string(src), "\r\n", "\n"), "\n")
 	for _, want := range []string{
-		"ui.Column(c.Key(\"composer-quota-popover-panel\")).\n\t\tLabel(locale.T(\"cmpUsageDetails\")).\n\t\tFillWidth().\n\t\tPadding(Space4, 0)",
-		"ui.Row(c.Key(\"composer-quota-popover-header\")).\n\t\t\tFillWidth().\n\t\t\tPadding(0, Space4)",
+		"panelStyle := style.Of(style.Width(style.Fill), style.Padding(Space4, 0), style.Gap(Space4))",
+		"ui.Column().Key(\"composer-quota-popover-panel\").\n\t\tLabel(locale.T(\"cmpUsageDetails\")).\n\t\tStyle(panelStyle)",
+		"ui.Row().Key(\"composer-quota-popover-header\").\n\t\t\tStyle(style.Width(style.Fill), style.Padding(0, Space4),",
 	} {
-		if !strings.Contains(strings.ReplaceAll(string(src), "\r\n", "\n"), want) {
+		normalizedWant := leadingIndentRe.ReplaceAllString(want, "\n")
+		if !strings.Contains(normalizedSrc, normalizedWant) {
 			t.Errorf("额度浮层水平内边距约定缺失: %s", want)
 		}
 	}
@@ -94,20 +101,20 @@ func TestRenderUsagePanel_UnknownContextLimit(t *testing.T) {
 
 	SetChatQuotaWindowsForProvider(s, th.Provider, nil)
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		renderUsagePanel(c, s, th)
+	tt := ui.NewTester(func() {
+		renderUsagePanel(s, th)
 	}, 400, 400)
 
-	if !tt.HasText("上下文窗口") {
+	if !hasText(tt, "上下文窗口") {
 		t.Fatalf("expected header '上下文窗口'")
 	}
-	if !tt.HasText("暂无上下文窗口数据") {
+	if !hasText(tt, "暂无上下文窗口数据") {
 		t.Fatalf("unknown context limit must be reported as missing data, got %q", tt.Texts())
 	}
-	if tt.HasText("0 / 200k (0%)") {
+	if hasText(tt, "0 / 200k (0%)") {
 		t.Fatalf("unknown context limit must not fall back to the default budget")
 	}
-	if tt.HasText("额度") {
+	if hasText(tt, "额度") {
 		t.Fatalf("expected quota section to be omitted when none")
 	}
 }
@@ -125,13 +132,13 @@ func TestRenderUsagePanel_UsesLatestTurnForContext(t *testing.T) {
 		Total: TokenUsage{Input: 1200, Output: 80},
 	}
 	SetChatQuotaWindowsForProvider(s, "claude", nil)
-	tt := ui.NewTester(func(c *ui.Context) {
-		renderUsagePanel(c, s, &Thread{ID: "t1", Provider: "claude"})
+	tt := ui.NewTester(func() {
+		renderUsagePanel(s, &Thread{ID: "t1", Provider: "claude"})
 	}, 400, 400)
-	if !tt.HasText("1.3k / 200k (1%)") {
+	if !hasText(tt, "1.3k / 200k (1%)") {
 		t.Fatalf("context usage must come from the latest turn, got %q", tt.Texts())
 	}
-	if !tt.HasText("输入 1.2k · 输出 80 · 缓存命中 0") {
+	if !hasText(tt, "输入 1.2k · 输出 80 · 缓存命中 0") {
 		t.Fatal("recorded token usage must stay visible")
 	}
 }
@@ -149,10 +156,10 @@ func TestRenderUsagePanel_PrefersSingleRequestContext(t *testing.T) {
 		Total: TokenUsage{Input: 9_100_000, Output: 948_000},
 	}
 	SetChatQuotaWindowsForProvider(s, "claude", nil)
-	tt := ui.NewTester(func(c *ui.Context) {
-		renderUsagePanel(c, s, &Thread{ID: "t1", Provider: "claude"})
+	tt := ui.NewTester(func() {
+		renderUsagePanel(s, &Thread{ID: "t1", Provider: "claude"})
 	}, 400, 400)
-	if !tt.HasText("190k / 1M (19%)") {
+	if !hasText(tt, "190k / 1M (19%)") {
 		t.Fatalf("context usage must come from ContextTokens, got %q", tt.Texts())
 	}
 }
@@ -163,10 +170,10 @@ func TestRenderUsagePanel_OmitsQuota(t *testing.T) {
 	th := &Thread{ID: "t1", Provider: "claude"}
 	SetChatQuotaWindowsForProvider(s, th.Provider, []ProviderQuotaWindow{{Label: "5 小时限额", UsedPercent: 62}})
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		renderUsagePanel(c, s, th)
+	tt := ui.NewTester(func() {
+		renderUsagePanel(s, th)
 	}, 400, 400)
-	if !tt.HasText("上下文窗口") || tt.HasText("额度") || tt.HasText("62%") || tt.HasText("38%") {
+	if !hasText(tt, "上下文窗口") || hasText(tt, "额度") || hasText(tt, "62%") || hasText(tt, "38%") {
 		t.Fatalf("浮窗应显示上下文窗口且不显示额度，texts: %q", tt.Texts())
 	}
 }
@@ -182,13 +189,13 @@ func TestRenderUsagePanel_Credits(t *testing.T) {
 	s := newChatState(NewFakeClient())
 	SetChatCreditsForProvider(s, th.Provider, healthy)
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		renderUsagePanel(c, s, th)
+	tt := ui.NewTester(func() {
+		renderUsagePanel(s, th)
 	}, 400, 400)
-	if !tt.HasText("余额") || !tt.HasText("$12.50") {
+	if !hasText(tt, "余额") || !hasText(tt, "$12.50") {
 		t.Fatalf("expected balance row with amount, got %v", tt.Texts())
 	}
-	if tt.HasText("余额不足") {
+	if hasText(tt, "余额不足") {
 		t.Fatal("healthy credits must not be marked as depleted")
 	}
 
@@ -196,12 +203,14 @@ func TestRenderUsagePanel_Credits(t *testing.T) {
 	s2 := newChatState(NewFakeClient())
 	SetChatCreditsForProvider(s2, th.Provider, depleted)
 	var colorOK bool
-	tt2 := ui.NewTester(func(c *ui.Context) {
-		colorOK = creditsAmountColor(c, depleted) == ThemeDanger(c) &&
-			creditsAmountColor(c, healthy) == ThemePrimaryText(c)
-		renderUsagePanel(c, s2, th)
+	tt2 := ui.NewTester(func() {
+		ui.Effect(func() {
+			colorOK = creditsAmountColor(depleted) == ThemeDanger() &&
+				creditsAmountColor(healthy) == ThemePrimaryText()
+		})
+		renderUsagePanel(s2, th)
 	}, 400, 400)
-	if !tt2.HasText("$0.00") || !tt2.HasText("余额不足") {
+	if !hasText(tt2, "$0.00") || !hasText(tt2, "余额不足") {
 		t.Fatalf("depleted credits must render amount and '余额不足', got %v", tt2.Texts())
 	}
 	if !colorOK {
@@ -209,10 +218,10 @@ func TestRenderUsagePanel_Credits(t *testing.T) {
 	}
 
 	s3 := newChatState(NewFakeClient())
-	tt3 := ui.NewTester(func(c *ui.Context) {
-		renderUsagePanel(c, s3, th)
+	tt3 := ui.NewTester(func() {
+		renderUsagePanel(s3, th)
 	}, 400, 400)
-	if tt3.HasText("余额") {
+	if hasText(tt3, "余额") {
 		t.Fatalf("no credits data must omit the balance row, got %v", tt3.Texts())
 	}
 }
@@ -425,8 +434,8 @@ func TestQuotaSoleAccountReadouts(t *testing.T) {
 		th := &Thread{ID: "t1", Provider: provider}
 		SetChatQuotaWindowsForProvider(s, provider, windows)
 		t.Cleanup(func() { SetChatQuotaWindowsForProvider(s, provider, nil) })
-		tt := ui.NewTester(func(c *ui.Context) {
-			renderComposerQuotaStrip(c, s, th)
+		tt := ui.NewTester(func() {
+			renderComposerQuotaStrip(s, th)
 		}, 420, 400)
 		return s, tt
 	}
@@ -441,20 +450,20 @@ func TestQuotaSoleAccountReadouts(t *testing.T) {
 			t.Fatalf("空账号应取到 2 个无名窗口，得到 %+v", got)
 		}
 		s, tt := renderStrip(t, "workbuddy", windows)
-		if tt.HasText("额度未知") {
+		if hasText(tt, "额度未知") {
 			t.Fatalf("单组无名窗口不应显示额度未知，texts: %q", tt.Texts())
 		}
-		if !tt.HasText("40%") || !tt.HasText("60%") {
+		if !hasText(tt, "40%") || !hasText(tt, "60%") {
 			t.Fatalf("应显示无名窗口的读数，texts: %q", tt.Texts())
 		}
 		// 弹层同样视为在用：不提示未知，窗口名照常列出。
 		if err := tt.Click("额度 " + s.providerDisplayName("workbuddy")); err != nil {
 			t.Fatalf("点击额度组失败：%v", err)
 		}
-		if _, ok := tt.Find("额度详情"); !ok || !tt.HasText("额度") || !tt.HasText("40%") || !tt.HasText("60%") {
+		if _, ok := tt.Find("额度详情"); !ok || !hasText(tt, "额度") || !hasText(tt, "40%") || !hasText(tt, "60%") {
 			t.Fatalf("弹层应列出无名窗口的额度读数，texts: %q", tt.Texts())
 		}
-		if tt.HasText("本会话账号未知") || tt.HasText("· 最近使用") {
+		if hasText(tt, "本会话账号未知") || hasText(tt, "· 最近使用") {
 			t.Fatalf("单组无名窗口不应提示账号未知或最近使用，texts: %q", tt.Texts())
 		}
 		// 悬停提示无法从渲染树取到 Tooltip，直接校验拼接函数：
@@ -474,7 +483,7 @@ func TestQuotaSoleAccountReadouts(t *testing.T) {
 				UsedPercent: 85, Source: "magpie"},
 		}
 		s, tt := renderStrip(t, "codex", windows)
-		if !tt.HasText("5h") || !tt.HasText("85%") {
+		if !hasText(tt, "5h") || !hasText(tt, "85%") {
 			t.Fatalf("单账号应显示读数，texts: %q", tt.Texts())
 		}
 		// 悬停提示只在 recent 为真时追加「最近使用」，这里直接校验计划字段。
@@ -485,10 +494,10 @@ func TestQuotaSoleAccountReadouts(t *testing.T) {
 		if err := tt.Click("额度 " + s.providerDisplayName("codex")); err != nil {
 			t.Fatalf("点击额度组失败：%v", err)
 		}
-		if _, ok := tt.Find("额度详情"); !ok || !tt.HasText("85%") {
+		if _, ok := tt.Find("额度详情"); !ok || !hasText(tt, "85%") {
 			t.Fatalf("弹层应显示单账号读数，texts: %q", tt.Texts())
 		}
-		if tt.HasText("本会话账号未知") || tt.HasText("· 最近使用") {
+		if hasText(tt, "本会话账号未知") || hasText(tt, "· 最近使用") {
 			t.Fatalf("单账号不应提示账号未知或最近使用，texts: %q", tt.Texts())
 		}
 		// 账号未知时不能把唯一具名账号的窗口借给空串。
@@ -510,7 +519,7 @@ func TestQuotaSoleAccountReadouts(t *testing.T) {
 		if len(plans) != 1 || plans[0].account != "" || plans[0].recent || len(plans[0].windows) != 0 {
 			t.Fatalf("多账号无线索时不应挑账号：%+v", plans)
 		}
-		if !tt.HasText("额度未知") || tt.HasText("85%") {
+		if !hasText(tt, "额度未知") || hasText(tt, "85%") {
 			t.Fatalf("多账号无线索时应显示额度未知，texts: %q", tt.Texts())
 		}
 		if got := quotaStripGroupTooltip("codex", plans[0]); !strings.Contains(got, "本会话账号未知") {
@@ -525,7 +534,7 @@ func TestQuotaSoleAccountReadouts(t *testing.T) {
 				UsedPercent: 85, Source: "magpie", Provider: "claude", User: "b@y", Kind: "subscription"},
 		}
 		_, tt := renderStrip(t, "claude", windows)
-		if !tt.HasText("额度未知") || tt.HasText("85%") {
+		if !hasText(tt, "额度未知") || hasText(tt, "85%") {
 			t.Fatalf("多账号没有应答线索时应显示额度未知，texts: %q", tt.Texts())
 		}
 	})
@@ -540,7 +549,7 @@ func TestQuotaSoleAccountReadouts(t *testing.T) {
 				Last: true, LastServedAt: servedAt},
 		}
 		_, tt := renderStrip(t, "claude", windows)
-		if !tt.HasText("85%") || tt.HasText("额度未知") {
+		if !hasText(tt, "85%") || hasText(tt, "额度未知") {
 			t.Fatalf("有最近应答线索时应显示该账号读数，texts: %q", tt.Texts())
 		}
 	})
@@ -559,13 +568,13 @@ func TestRenderUsagePanel_TurnCost(t *testing.T) {
 		Total: TokenUsage{Input: 1200, Output: 80},
 	}
 	SetChatQuotaWindowsForProvider(s, "claude", nil)
-	tt := ui.NewTester(func(c *ui.Context) {
-		renderUsagePanel(c, s, &Thread{ID: "t1", Provider: "claude"})
+	tt := ui.NewTester(func() {
+		renderUsagePanel(s, &Thread{ID: "t1", Provider: "claude"})
 	}, 400, 400)
-	if !tt.HasText("本轮费用 $0.1234") {
+	if !hasText(tt, "本轮费用 $0.1234") {
 		t.Fatalf("expected turn cost line, got %q", tt.Texts())
 	}
-	if !tt.HasText("输入 1.2k · 输出 80 · 缓存命中 0") {
+	if !hasText(tt, "输入 1.2k · 输出 80 · 缓存命中 0") {
 		t.Fatal("token usage line must stay visible next to the cost line")
 	}
 }
@@ -583,13 +592,13 @@ func TestRenderUsagePanel_TurnCostHiddenWhenZero(t *testing.T) {
 		Total: TokenUsage{Input: 1200, Output: 80},
 	}
 	SetChatQuotaWindowsForProvider(s, "claude", nil)
-	tt := ui.NewTester(func(c *ui.Context) {
-		renderUsagePanel(c, s, &Thread{ID: "t1", Provider: "claude"})
+	tt := ui.NewTester(func() {
+		renderUsagePanel(s, &Thread{ID: "t1", Provider: "claude"})
 	}, 400, 400)
-	if tt.HasText("本轮费用") {
+	if hasText(tt, "本轮费用") {
 		t.Fatalf("cost line must be omitted when CostUSD is 0, got %q", tt.Texts())
 	}
-	if !tt.HasText("输入 1.2k · 输出 80 · 缓存命中 0") {
+	if !hasText(tt, "输入 1.2k · 输出 80 · 缓存命中 0") {
 		t.Fatal("token usage line must stay visible")
 	}
 }
@@ -609,8 +618,8 @@ func TestUsagePanelCumulativeCostDelta(t *testing.T) {
 			Total: TokenUsage{Input: 1200, Output: 80},
 		}
 		SetChatQuotaWindowsForProvider(s, provider, nil)
-		tt := ui.NewTester(func(c *ui.Context) {
-			renderUsagePanel(c, s, &Thread{ID: "t1", Provider: provider})
+		tt := ui.NewTester(func() {
+			renderUsagePanel(s, &Thread{ID: "t1", Provider: provider})
 		}, 400, 400)
 		return tt.Texts()
 	}
@@ -670,10 +679,10 @@ func TestRenderUsagePanel_PrefersReportedContextWindow(t *testing.T) {
 		Total: TokenUsage{Input: 1200, Output: 80},
 	}
 	SetChatQuotaWindowsForProvider(s, "claude", nil)
-	tt := ui.NewTester(func(c *ui.Context) {
-		renderUsagePanel(c, s, &Thread{ID: "t1", Provider: "claude"})
+	tt := ui.NewTester(func() {
+		renderUsagePanel(s, &Thread{ID: "t1", Provider: "claude"})
 	}, 400, 400)
-	if !tt.HasText("1.2k / 1M (0%)") {
+	if !hasText(tt, "1.2k / 1M (0%)") {
 		t.Fatalf("context limit must come from reported ContextWindow, got %q", tt.Texts())
 	}
 }
@@ -773,44 +782,33 @@ func TestGroupQuotaWindowsByProvider(t *testing.T) {
 	}
 }
 
+// renderTestQuotaAccountPopover 模拟生产浮层随会话、额度与消息快照更新。
+func renderTestQuotaAccountPopover(s *chatState, th Thread, groups ...quotaStripGroup) {
+	ui.Dynamic(func() {
+		_ = s.catalogSignal().Get()
+		_ = s.composerQuotaDataSignal().Get()
+		_ = s.timelineSignal().Get()
+		renderComposerQuotaPopover(s, currentTestThreadSnapshot(s, th.ID, th), "agy", 0, groups...)
+	})
+}
+
 func TestComposerQuotaPopoverAccountsMergedIntoList(t *testing.T) {
 	th := Thread{ID: "t1", ProjectID: "p1", Provider: "agy"}
 	fake, s := newAgyAccountTestState(t, th, agyAccountTestWindows(32))
 	s.composerView.quotaOpen = true
 	s.composerView.quotaPopoverKey = "agy"
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		renderComposerQuotaPopover(c, s, currentTestThreadSnapshot(s, th.ID, th), "agy", 0)
+	tt := ui.NewTester(func() {
+		renderTestQuotaAccountPopover(s, th)
 	}, 480, 480)
 
-	// 账号与额度列表合并后，每个账号只在「额度列表」内出现（ButtonBase.Label + 文本各 1 次，共 2 次），
-	// 「额度列表」之前的顶部区域只有顶栏分段「自动选号」「指定」，不再有逐账号 menuRow 或独立「自动」行。
-	texts := tt.Texts()
-	listIdx := -1
-	for i, txt := range texts {
-		if txt == "额度列表" {
-			listIdx = i
-			break
-		}
+	// 每个账号只有一个按钮和一处文字，按钮必须在额度列表内。
+	list, ok := tt.Find("额度列表")
+	if !ok || list.H <= 0 {
+		t.Fatalf("未找到「额度列表」滚动容器: %+v", list)
 	}
-	if listIdx < 0 {
-		t.Fatalf("未找到「额度列表」滚动容器，texts=%q", texts)
-	}
-	for _, accountName := range []string{"个人账号", "工作账号"} {
-		for _, txt := range texts[:listIdx] {
-			if txt == accountName {
-				t.Fatalf("「额度列表」之前不应再有逐账号菜单行 %q，texts=%q", accountName, texts)
-			}
-		}
-		count := 0
-		for _, txt := range texts {
-			if txt == accountName {
-				count++
-			}
-		}
-		if count != 2 {
-			t.Fatalf("账号 %q 应仅在合并后的额度块中出现（Label + 文本共 2 次），实际=%d，texts=%q", accountName, count, texts)
-		}
+	coversVertically := func(outer, inner ui.Rect) bool {
+		return inner.H > 0 && outer.Y <= inner.Y && inner.Y+inner.H <= outer.Y+outer.H
 	}
 	btnCounts := map[string]int{}
 	for _, node := range tt.AccessAll() {
@@ -821,6 +819,13 @@ func TestComposerQuotaPopoverAccountsMergedIntoList(t *testing.T) {
 	for _, label := range []string{"自动选号", "指定", "个人账号", "工作账号"} {
 		if btnCounts[label] != 1 {
 			t.Fatalf("按钮 %q 应恰好有 1 个，实际=%d", label, btnCounts[label])
+		}
+	}
+	texts := visibleTexts(tt)
+	for _, name := range []string{"个人账号", "工作账号"} {
+		btn, _ := tt.AccessByRole(ui.RoleButton, name)
+		if countExactText(texts, name) != 1 || !coversVertically(list, btn.Bounds) {
+			t.Fatalf("账号 %q 应仅在额度列表内出现: list=%+v btn=%+v texts=%q", name, list, btn.Bounds, texts)
 		}
 	}
 	workBtn, ok := tt.AccessByRole(ui.RoleButton, "工作账号")
@@ -838,9 +843,6 @@ func TestComposerQuotaPopoverAccountsMergedIntoList(t *testing.T) {
 	p40, ok := tt.Find("40%")
 	if !ok {
 		t.Fatalf("找不到「工作账号」的 7d 额度读数 40%%")
-	}
-	coversVertically := func(outer, inner ui.Rect) bool {
-		return inner.H > 0 && outer.Y <= inner.Y && inner.Y+inner.H <= outer.Y+outer.H
 	}
 	if !coversVertically(workBtn.Bounds, workName) || !coversVertically(workBtn.Bounds, p32) || !coversVertically(workBtn.Bounds, p40) {
 		t.Fatalf("「工作账号」按钮应在纵向上覆盖账号名与同行额度条: btn=%+v name=%+v p32=%+v p40=%+v", workBtn.Bounds, workName, p32, p40)
@@ -878,15 +880,14 @@ func TestComposerQuotaPopoverAccountsMergedIntoList(t *testing.T) {
 	s.mu.Lock()
 	s.messages = []Message{{ID: "m1", Role: "user", Text: "hello"}}
 	s.mu.Unlock()
+	s.publishTimeline()
 	tt.Frame()
 
 	personalBtn, ok := tt.AccessByRole(ui.RoleButton, "个人账号")
 	if !ok || !personalBtn.Disabled {
 		t.Fatalf("locked 时「个人账号」额度块应禁用: ok=%v node=%+v", ok, personalBtn)
 	}
-	if err := tt.Click("个人账号"); err != nil {
-		t.Fatalf("点击禁用额度块失败: %v", err)
-	}
+	tt.ClickAt(personalBtn.Bounds.Center())
 	if got := currentTestThreadSnapshot(s, th.ID, th).Account; got != "acc-2" {
 		t.Fatalf("locked 时点击不应修改线程 Account，实际=%q", got)
 	}
@@ -916,8 +917,8 @@ func TestComposerQuotaPopoverBeesAccountSelect(t *testing.T) {
 	s.composerView.quotaPopoverKey = "agy"
 
 	beeGroup := quotaStripGroup{provider: "agy", model: "gemini-2.5-pro"}
-	tt := ui.NewTester(func(c *ui.Context) {
-		renderComposerQuotaPopover(c, s, currentTestThreadSnapshot(s, th.ID, th), "agy", 0, beeGroup)
+	tt := ui.NewTester(func() {
+		renderTestQuotaAccountPopover(s, th, beeGroup)
 	}, 480, 480)
 
 	autoBtn, ok := tt.AccessByRole(ui.RoleButton, "自动选号")
@@ -983,5 +984,83 @@ func TestComposerQuotaPopoverBeesAccountSelect(t *testing.T) {
 	}
 	if manualBtn, ok = tt.AccessByRole(ui.RoleButton, "指定"); !ok || manualBtn.Checked {
 		t.Fatalf("切回自动后「指定」不应选中: ok=%v node=%+v", ok, manualBtn)
+	}
+}
+
+func TestQuotaStripIgnoresUnchangedAuxPublish(t *testing.T) {
+	testenv.TempHome(t)
+	setAppReduceMotion(t, true)
+
+	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+	oldNow := usagePanelNow
+	usagePanelNow = func() time.Time { return now }
+	t.Cleanup(func() { usagePanelNow = oldNow })
+
+	var listBuildCount int
+	prevHook := composerQuotaPopoverListRenderHook
+	composerQuotaPopoverListRenderHook = func() { listBuildCount++ }
+	t.Cleanup(func() { composerQuotaPopoverListRenderHook = prevHook })
+
+	s := newChatState(NewFakeClient())
+	t.Cleanup(s.close)
+	th := &Thread{ID: "t1", Provider: "claude"}
+	SetChatQuotaWindowsForProvider(s, th.Provider, []ProviderQuotaWindow{
+		{Label: "a@example.com · 5 hours", Account: "a@example.com", Period: "5h", UsedPercent: 18, Active: true, ResetsAt: now.Add(2 * time.Hour)},
+		{Label: "b@example.com · 5 hours", Account: "b@example.com", Period: "5h", UsedPercent: 45, ResetsAt: now.Add(3 * time.Hour)},
+	})
+	t.Cleanup(func() { SetChatQuotaWindowsForProvider(s, th.Provider, nil) })
+
+	tt := ui.NewTester(func() {
+		ui.Column().Key("quota-strip-aux-host").Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			ui.Box().Key("quota-strip-aux-spacer").Style(style.Grow(1))
+			renderComposerQuotaStripReactive(s, threadQuotaProvider(th), composerChinFull, func() *Thread {
+				_ = s.composerAuxSignal().Get()
+				_ = s.timelineSignal().Get()
+				cp := *th
+				return &cp
+			})
+		})
+	}, 480, 400)
+
+	if err := tt.Click("额度 " + s.providerDisplayName(th.Provider)); err != nil {
+		t.Fatalf("打开额度弹层失败: %v", err)
+	}
+	tt.Frame()
+	if !hasText(tt, "a@example.com") || !hasText(tt, "b@example.com") {
+		t.Fatalf("弹层应列出账号行: %q", tt.Texts())
+	}
+
+	rowRect, ok := tt.Find("a@example.com")
+	if !ok {
+		t.Fatal("找不到账号行 a@example.com")
+	}
+	tt.MoveTo(ui.Point{X: rowRect.X + rowRect.W/2, Y: rowRect.Y + rowRect.H/2})
+	tt.Frame()
+
+	beforeCount := listBuildCount
+	if beforeCount == 0 {
+		t.Fatal("打开额度浮窗后应渲染过账号列表")
+	}
+
+	for range 3 {
+		s.publishComposerAux()
+		tt.Frame()
+		s.publishTimeline()
+		tt.Frame()
+	}
+	if listBuildCount != beforeCount {
+		t.Fatalf("未变更额度数据时 publishComposerAux/publishTimeline 不应重建账号列表: before=%d after=%d", beforeCount, listBuildCount)
+	}
+
+	SetChatQuotaWindowsForProvider(s, th.Provider, []ProviderQuotaWindow{
+		{Label: "a@example.com · 5 hours", Account: "a@example.com", Period: "5h", UsedPercent: 67, Active: true, ResetsAt: now.Add(2 * time.Hour)},
+		{Label: "b@example.com · 5 hours", Account: "b@example.com", Period: "5h", UsedPercent: 45, ResetsAt: now.Add(3 * time.Hour)},
+	})
+	tt.Frame()
+	if listBuildCount <= beforeCount {
+		t.Fatalf("额度数据更新后应刷新账号列表: before=%d after=%d", beforeCount, listBuildCount)
+	}
+	if !hasText(tt, "67%") {
+		t.Fatalf("额度数据更新后应显示新百分比 67%%: %q", tt.Texts())
 	}
 }

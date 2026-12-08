@@ -5,6 +5,7 @@ import (
 	"math"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -17,9 +18,9 @@ func TestProgressBarRatio(t *testing.T) {
 		{"一半", 0.5, 0.5}, {"完成", 1, 1}, {"超出", 2, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			tester := ui.NewTester(func(c *ui.Context) {
-				ui.Column(c).Width(200).Children(func() {
-					ProgressBar(c, ProgressBarProps{Label: "进度", Ratio: tc.ratio, Height: Space1})
+			tester := ui.NewTester(func() {
+				ui.Column().Style(s.Width(200)).Children(func() {
+					ProgressBar(ProgressBarProps{Label: "进度", Ratio: func() float32 { return tc.ratio }, Height: Space1})
 				})
 			}, 300, 100)
 			track, ok := tester.Find(fmt.Sprintf("进度 %.0f%%", tc.want*100))
@@ -42,18 +43,23 @@ func TestProgressBarRatio(t *testing.T) {
 
 func TestProgressBarReduceMotionUsesTarget(t *testing.T) {
 	setAppReduceMotion(t, true)
-	ratio := float32(0.2)
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		ui.Column(c).Width(200).Children(func() {
-			ProgressBar(c, ProgressBarProps{Key: "reduced-progress", Label: "进度", Ratio: ratio, Height: Space0})
+	ratio := ui.NewSignal(float32(0.2))
+	tt := ui.NewTesterWith(func() {
+		ui.Column().Style(s.Width(200)).Children(func() {
+			ProgressBar(ProgressBarProps{Key: "reduced-progress", Label: "进度", Ratio: ratio.Get, Height: Space0})
 		})
 	}, 300, 100, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 	for _, target := range []float32{0.8, 0.1, 1} {
-		ratio = target
+		ratio.Set(target)
 		tt.Frame()
 		fill, ok := tt.Find("进度 填充")
 		if !ok || math.Abs(float64(fill.W-200*target)) > 0.01 {
 			t.Fatalf("减少动效后的填充 = %+v，目标 = %v", fill, target)
 		}
+	}
+	ratio.Set(0)
+	tt.Frame()
+	if _, ok := tt.Find("进度 填充"); ok {
+		t.Fatal("归零后应移除填充")
 	}
 }

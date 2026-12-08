@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mcode/internal/config"
@@ -52,26 +53,26 @@ func TestChatHeaderRenameOnThreadSwitch(t *testing.T) {
 func TestChatHeaderGitRefreshOnOpen(t *testing.T) {
 	fake := newGitFakeClient()
 	tt := ui.NewTester(Root(fake), 1000, 700)
-	waitFor(t, tt, func() bool { return tt.HasText("feature/login") })
+	waitFor(t, tt, func() bool { return hasText(tt, "feature/login") })
 	fake.mu.Lock()
 	fake.gitState.Branches = append(fake.gitState.Branches, "new-branch")
 	fake.mu.Unlock()
 	if err := tt.Click("切换分支与同步"); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, tt, func() bool { return tt.HasText("new-branch") })
+	waitFor(t, tt, func() bool { return hasText(tt, "new-branch") })
 }
 
 func TestChatHeaderGitRefreshAfterTurn(t *testing.T) {
 	fake := newGitFakeClient()
 	tt := ui.NewTester(Root(fake), 1000, 700)
-	waitFor(t, tt, func() bool { return tt.HasText("feature/login") })
+	waitFor(t, tt, func() bool { return hasText(tt, "feature/login") })
 	fake.TriggerRunningUpdate("t1", true)
 	fake.mu.Lock()
 	fake.gitState.Branch = "agent-branch"
 	fake.mu.Unlock()
 	fake.TriggerRunningUpdate("t1", false)
-	waitFor(t, tt, func() bool { return tt.HasText("agent-branch") })
+	waitFor(t, tt, func() bool { return hasText(tt, "agent-branch") })
 }
 
 func TestChatHeaderGitLongMenuScrolls(t *testing.T) {
@@ -80,11 +81,11 @@ func TestChatHeaderGitLongMenuScrolls(t *testing.T) {
 		fake.gitState.Branches = append(fake.gitState.Branches, fmt.Sprintf("branch-%02d", i))
 	}
 	tt := ui.NewTester(Root(fake), 1000, 700)
-	waitFor(t, tt, func() bool { return tt.HasText("feature/login") })
+	waitFor(t, tt, func() bool { return hasText(tt, "feature/login") })
 	if err := tt.Click("切换分支与同步"); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, tt, func() bool { return tt.HasText("branch-00") })
+	waitFor(t, tt, func() bool { return hasText(tt, "branch-00") })
 	scrollRect, ok := tt.Find("分支")
 	if !ok {
 		t.Fatal("缺少分支列表滚动区")
@@ -98,7 +99,7 @@ func TestChatHeaderGitLongMenuScrolls(t *testing.T) {
 	if lastBefore, ok := tt.Find("切换到分支 branch-49"); ok && lastBefore.Y+lastBefore.H <= scrollRect.Y+scrollRect.H+1 {
 		t.Fatalf("未滚动前末端分支不应已在可视区: before=%+v scroll=%+v", lastBefore, scrollRect)
 	}
-	tt.Scroll(scrollRect.X+scrollRect.W/2, scrollRect.Y+scrollRect.H/2, 0, 10000)
+	tt.Scroll(ui.Point{X: scrollRect.X + scrollRect.W/2, Y: scrollRect.Y + scrollRect.H/2}, 0, 10000)
 	tt.Frame()
 	lastAfter, ok := tt.Find("切换到分支 branch-49")
 	if !ok || lastAfter.H <= 0 || lastAfter.Y < scrollRect.Y-1 || lastAfter.Y+lastAfter.H > scrollRect.Y+scrollRect.H+1 {
@@ -109,7 +110,7 @@ func TestChatHeaderGitLongMenuScrolls(t *testing.T) {
 	}
 	tt.Type("branch-49")
 	tt.Frame()
-	if !tt.HasText("branch-49") || tt.HasText("branch-00") {
+	if !hasText(tt, "branch-49") || hasText(tt, "branch-00") {
 		t.Fatalf("搜索过滤失败: %q", tt.Texts())
 	}
 }
@@ -136,7 +137,7 @@ func TestChatHeaderRenameFailureRollsBack(t *testing.T) {
 		chatHeaderMu.Lock()
 		idle := !hs.renameBusy
 		chatHeaderMu.Unlock()
-		return idle && tt.HasText("测试会话1") && !tt.HasText("失败的标题")
+		return idle && hasText(tt, "测试会话1") && !hasText(tt, "失败的标题")
 	})
 }
 
@@ -185,7 +186,7 @@ func startHeaderTitleEdit(t *testing.T, tt *ui.Tester) *chatHeaderState {
 func startHeaderTitleEditOf(t *testing.T, tt *ui.Tester, title string) {
 	t.Helper()
 	// 侧栏会话名先于异步选中完成出现，需等头部拖动区就绪再操作。
-	waitFor(t, tt, func() bool { return tt.HasText("会话标题拖动区") })
+	waitFor(t, tt, func() bool { return hasText(tt, "会话标题拖动区") })
 	if err := tt.RightClick("会话标题拖动区"); err != nil {
 		t.Fatalf("right click title failed: %v", err)
 	}
@@ -218,7 +219,7 @@ func TestChatHeaderRenameOnEnter(t *testing.T) {
 		calls := renameCallsOf(fake)
 		return len(calls) == 1 && calls[0].ThreadID == "t1" && calls[0].Title == "新标题"
 	})
-	waitFor(t, tt, func() bool { return tt.HasText("新标题") })
+	waitFor(t, tt, func() bool { return hasText(tt, "新标题") })
 	if _, ok := tt.Find("会话标题"); ok {
 		t.Fatal("title input still visible after Enter")
 	}
@@ -242,7 +243,7 @@ func TestChatHeaderRenameEscapeCancels(t *testing.T) {
 	if calls := renameCallsOf(fake); len(calls) != 0 {
 		t.Fatalf("RenameThread called after Escape: %+v", calls)
 	}
-	if !tt.HasText("测试会话1") || tt.HasText("不会提交") {
+	if !hasText(tt, "测试会话1") || hasText(tt, "不会提交") {
 		t.Fatalf("title changed after Escape, texts: %q", tt.Texts())
 	}
 }
@@ -252,7 +253,7 @@ func TestChatHeaderGitCheckout(t *testing.T) {
 	fake := newGitFakeClient()
 	fake.gitState.Changes = 0
 	tt := ui.NewTester(Root(fake), 1000, 700)
-	waitFor(t, tt, func() bool { return tt.HasText("feature/login") })
+	waitFor(t, tt, func() bool { return hasText(tt, "feature/login") })
 	if err := tt.Click("切换分支与同步"); err != nil {
 		t.Fatal(err)
 	}
@@ -273,13 +274,13 @@ func TestChatHeaderGitCheckout(t *testing.T) {
 		defer fake.mu.Unlock()
 		return len(fake.gitCheckoutCalls) == 1 && fake.gitCheckoutCalls[0] == "main"
 	})
-	waitFor(t, tt, func() bool { return tt.HasText("main") && !tt.HasText("feature/login") })
+	waitFor(t, tt, func() bool { return hasText(tt, "main") && !hasText(tt, "feature/login") })
 }
 
 func TestChatHeaderGitNewBranch(t *testing.T) {
 	fake := newGitFakeClient()
 	tt := ui.NewTester(Root(fake), 1000, 700)
-	waitFor(t, tt, func() bool { return tt.HasText("feature/login") })
+	waitFor(t, tt, func() bool { return hasText(tt, "feature/login") })
 	if err := tt.Click("切换分支与同步"); err != nil {
 		t.Fatal(err)
 	}
@@ -289,7 +290,7 @@ func TestChatHeaderGitNewBranch(t *testing.T) {
 	}
 	tt.Type("feat/window")
 	tt.Frame()
-	if !tt.HasText("新建分支 “feat/window”") {
+	if !hasText(tt, "新建分支 “feat/window”") {
 		t.Fatalf("缺少新建项: %q", tt.Texts())
 	}
 	tt.Key(0, ui.KeyEnter)
@@ -297,7 +298,7 @@ func TestChatHeaderGitNewBranch(t *testing.T) {
 		calls := fake.GitCreateBranchCalls()
 		return len(calls) == 1 && calls[0] == [2]string{"t1", "feat/window"}
 	})
-	waitFor(t, tt, func() bool { return tt.HasText("feat/window") })
+	waitFor(t, tt, func() bool { return hasText(tt, "feat/window") })
 }
 
 func TestChatHeaderCopyTitle(t *testing.T) {
@@ -332,7 +333,7 @@ func TestChatHeaderCopyTitle(t *testing.T) {
 		t.Fatalf("copy title failed: %v", err)
 	}
 	waitFor(t, tt, func() bool {
-		return tt.Clipboard() == "测试会话1" && tt.HasText("已复制会话名称")
+		return tt.Clipboard() == "测试会话1" && hasText(tt, "已复制会话名称")
 	})
 }
 
@@ -340,7 +341,7 @@ func TestChatHeaderCopyTitle(t *testing.T) {
 func TestChatHeaderTitleContextMenuRename(t *testing.T) {
 	fake := NewFakeClient()
 	tt := ui.NewTester(Root(fake), 1000, 700)
-	waitFor(t, tt, func() bool { return tt.HasText("会话标题拖动区") })
+	waitFor(t, tt, func() bool { return hasText(tt, "会话标题拖动区") })
 
 	if err := tt.RightClick("会话标题拖动区"); err != nil {
 		t.Fatalf("right click title failed: %v", err)
@@ -648,6 +649,9 @@ func TestOpenInWindows(t *testing.T) {
 
 func TestHeaderOpenInSkipsAppStatWhileClosed(t *testing.T) {
 	testenv.TempHome(t)
+	origGOOS := openInGOOS
+	openInGOOS = "darwin"
+	t.Cleanup(func() { openInGOOS = origGOOS })
 	fake := newGitFakeClient()
 	s, root := buildRoot(fake)
 	t.Cleanup(s.close)
@@ -655,7 +659,7 @@ func TestHeaderOpenInSkipsAppStatWhileClosed(t *testing.T) {
 	st.cfg.Workbench.OpenInApps = []config.OpenInAppConfig{{Name: "Cursor", AppPath: "/Applications/Cursor.app", Enabled: true}}
 	setChatSettings(s, st)
 	tt := ui.NewTester(root, 1200, 700)
-	waitFor(t, tt, func() bool { return tt.HasText("feature/login") })
+	waitFor(t, tt, func() bool { return hasText(tt, "feature/login") })
 
 	origStat := openInStatFn
 	t.Cleanup(func() { openInStatFn = origStat })
@@ -668,9 +672,10 @@ func TestHeaderOpenInSkipsAppStatWhileClosed(t *testing.T) {
 	if got := stats.Load(); got != 0 {
 		t.Fatalf("菜单关闭时检测应用 %d 次，期望 0 次", got)
 	}
-	getChatHeaderState(s).openInMenuOpen = true
-	tt.Frame()
-	waitFor(t, tt, func() bool { return stats.Load() > 0 && tt.HasText("Cursor") })
+	if err := tt.Click("在其它应用中打开"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, tt, func() bool { return stats.Load() > 0 && hasText(tt, "Cursor") })
 }
 
 // 打开方式菜单：点访达传目录，点应用传 -a 加应用路径，复制路径写入剪贴板并 toast。
@@ -690,7 +695,7 @@ func TestChatHeaderOpenInMenu(t *testing.T) {
 	st.cfg.Workbench.OpenInApps = []config.OpenInAppConfig{{Name: "Cursor", AppPath: "/Applications/Cursor.app", Enabled: true}}
 	setChatSettings(s, st)
 	tt := ui.NewTester(root, 1200, 700)
-	waitFor(t, tt, func() bool { return tt.HasText("feature/login") })
+	waitFor(t, tt, func() bool { return hasText(tt, "feature/login") })
 
 	origRunner := openInRunner
 	defer func() { openInRunner = origRunner }()
@@ -709,9 +714,9 @@ func TestChatHeaderOpenInMenu(t *testing.T) {
 	}
 	waitFor(t, tt, func() bool {
 		_, ok := tt.Find("访达")
-		return ok && tt.HasText("Cursor")
+		return ok && hasText(tt, "Cursor")
 	})
-	if !tt.HasText("访达") || !tt.HasText("Cursor") {
+	if !hasText(tt, "访达") || !hasText(tt, "Cursor") {
 		t.Fatalf("打开方式列表不完整, texts: %q", tt.Texts())
 	}
 
@@ -752,7 +757,7 @@ func TestChatHeaderOpenInMenu(t *testing.T) {
 		t.Fatalf("click 复制路径 failed: %v", err)
 	}
 	waitFor(t, tt, func() bool { return tt.Clipboard() == "/repo" })
-	waitFor(t, tt, func() bool { return tt.HasText("已复制路径") })
+	waitFor(t, tt, func() bool { return hasText(tt, "已复制路径") })
 }
 
 // 会话总 token 不再出现在标题栏（改为时间线底部的 session usage 行）。
@@ -762,7 +767,7 @@ func TestChatHeaderOmitsSessionTokenTotal(t *testing.T) {
 	tt := ui.NewTester(Root(fake), 1000, 700)
 	waitChatReady(t, tt)
 	tt.Frame()
-	if tt.HasText("本会话 共") {
+	if hasText(tt, "本会话 共") {
 		t.Fatalf("标题栏不应再显示会话总 token: %q", tt.Texts())
 	}
 }
@@ -776,7 +781,7 @@ func TestChatHeaderScriptsMenu(t *testing.T) {
 	fake := newGitFakeClient()
 	s, root := buildRoot(fake)
 	tt := ui.NewTester(root, 1200, 700)
-	waitFor(t, tt, func() bool { return tt.HasText("feature/login") })
+	waitFor(t, tt, func() bool { return hasText(tt, "feature/login") })
 	waitFor(t, tt, func() bool {
 		_, ok := tt.Find("运行项目脚本")
 		return ok
@@ -786,15 +791,15 @@ func TestChatHeaderScriptsMenu(t *testing.T) {
 	if err := tt.Click("运行项目脚本"); err != nil {
 		t.Fatalf("click scripts button failed: %v", err)
 	}
-	waitFor(t, tt, func() bool { return tt.HasText("添加脚本…") })
-	if !tt.HasText("暂无可用脚本") {
+	waitFor(t, tt, func() bool { return hasText(tt, "添加脚本…") })
+	if !hasText(tt, "暂无可用脚本") {
 		t.Fatalf("没有脚本时菜单应显示空状态, texts: %q", tt.Texts())
 	}
 	if err := tt.Click("添加脚本…"); err != nil {
 		t.Fatalf("click add-script item failed: %v", err)
 	}
 	// 「添加脚本…」改为在应用内弹窗里编辑，不再跳设置页
-	waitFor(t, tt, func() bool { return tt.HasText("项目脚本") })
+	waitFor(t, tt, func() bool { return hasText(tt, "项目脚本") })
 	if err := tt.Click("取消脚本编辑"); err != nil {
 		t.Fatalf("close scripts sheet failed: %v", err)
 	}
@@ -810,15 +815,15 @@ func TestChatHeaderScriptsMenu(t *testing.T) {
 	if err := tt.Click("运行项目脚本"); err != nil {
 		t.Fatalf("reopen scripts button failed: %v", err)
 	}
-	waitFor(t, tt, func() bool { return tt.HasText("npm run dev") })
+	waitFor(t, tt, func() bool { return hasText(tt, "npm run dev") })
 	// 只有 package.json 脚本时仍给「添加脚本…」入口：它只负责维护项目脚本。
-	if !tt.HasText("添加脚本…") {
+	if !hasText(tt, "添加脚本…") {
 		t.Fatalf("只有 package 脚本时菜单应显示「添加脚本…」, texts: %q", tt.Texts())
 	}
-	if tt.HasText("编辑脚本…") {
+	if hasText(tt, "编辑脚本…") {
 		t.Fatalf("没有项目脚本时不应显示「编辑脚本…」, texts: %q", tt.Texts())
 	}
-	if tt.HasText("暂无可用脚本") {
+	if hasText(tt, "暂无可用脚本") {
 		t.Fatalf("有脚本时不应显示空状态, texts: %q", tt.Texts())
 	}
 
@@ -833,11 +838,11 @@ func TestChatHeaderScriptsMenu(t *testing.T) {
 		hs := chatHeaderStates[s]
 		return hs != nil && len(hs.scripts["t1"]) == 2
 	})
-	waitFor(t, tt, func() bool { return tt.HasText("lint") && tt.HasText("编辑脚本…") })
-	if !tt.HasText("make lint") {
+	waitFor(t, tt, func() bool { return hasText(tt, "lint") && hasText(tt, "编辑脚本…") })
+	if !hasText(tt, "make lint") {
 		t.Fatalf("菜单应显示项目脚本命令, texts: %q", tt.Texts())
 	}
-	if tt.HasText("添加脚本…") {
+	if hasText(tt, "添加脚本…") {
 		t.Fatalf("有项目脚本时不再显示「添加脚本…」, texts: %q", tt.Texts())
 	}
 	lintIdx, devIdx := -1, -1
@@ -872,7 +877,7 @@ func TestChatHeaderScriptsMenuScroll(t *testing.T) {
 
 	s, root := buildRoot(fake)
 	tt := ui.NewTesterWith(root, 1200, 700, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true, TextScale: 1}})
-	waitFor(t, tt, func() bool { return tt.HasText("feature/login") })
+	waitFor(t, tt, func() bool { return hasText(tt, "feature/login") })
 	waitFor(t, tt, func() bool {
 		_, ok := tt.Find("运行项目脚本")
 		return ok
@@ -889,12 +894,12 @@ func TestChatHeaderScriptsMenuScroll(t *testing.T) {
 	if err := tt.Click("运行项目脚本"); err != nil {
 		t.Fatalf("打开脚本菜单失败: %v", err)
 	}
-	waitFor(t, tt, func() bool { return tt.HasText("全部脚本（30）") })
+	waitFor(t, tt, func() bool { return hasText(tt, "全部脚本（30）") })
 
 	if err := tt.Click("全部脚本（30）"); err != nil {
 		t.Fatalf("展开全部脚本失败: %v", err)
 	}
-	waitFor(t, tt, func() bool { return tt.HasText("script-29") })
+	waitFor(t, tt, func() bool { return hasText(tt, "script-29") })
 
 	scrollRect, ok := tt.Find("chat-header-scripts-scroll")
 	if !ok {
@@ -915,7 +920,7 @@ func TestChatHeaderScriptsMenuScroll(t *testing.T) {
 	if err := tt.Click("script-29"); err == nil {
 		t.Fatal("未滚动前最后一个脚本不应可直接点击")
 	}
-	tt.Scroll(scrollRect.X+scrollRect.W/2, scrollRect.Y+scrollRect.H/2, 0, 10000)
+	tt.Scroll(ui.Point{X: scrollRect.X + scrollRect.W/2, Y: scrollRect.Y + scrollRect.H/2}, 0, 10000)
 	tt.Frame()
 	lastRect, ok := tt.Find("script-29")
 	if !ok || lastRect.H <= 0 {
@@ -931,7 +936,7 @@ func TestChatHeaderActionGroupDivider(t *testing.T) {
 	fake := newGitFakeClient()
 	s, root := buildRoot(fake)
 	tt := ui.NewTester(root, 1200, 700)
-	waitFor(t, tt, func() bool { return tt.HasText("feature/login") })
+	waitFor(t, tt, func() bool { return hasText(tt, "feature/login") })
 	waitFor(t, tt, func() bool {
 		_, ok := tt.Find("在其它应用中打开")
 		return ok
@@ -1010,22 +1015,27 @@ func TestChatHeaderManualPushPR(t *testing.T) {
 	release := func() { releaseOnce.Do(func() { close(client.release) }) }
 	defer release()
 
-	waitFor(t, tt, func() bool { return tt.HasText("feature/login") })
+	waitFor(t, tt, func() bool { return hasText(tt, "feature/login") })
 	swarmPanelMu.Lock()
 	swarmPanelStates[s] = &swarmPanelState{state: SwarmState{LeadThreadID: "t1", Bees: []SwarmBee{{Status: "completed"}}}}
 	swarmPanelMu.Unlock()
 	ps := getGitPaneState(s)
-	state := GitState{WorkDir: "/repo", Branch: "feature/login"}
-	tt = ui.NewTester(func(c *ui.Context) { renderGitPaneToolbar(c, s, ps, state, 600) }, 1000, 700)
+	ps.mu.Lock()
+	ps.state = s.headerGitState("t1")
+	ps.mu.Unlock()
+	tt = ui.NewTester(func() {
+		bindGitPaneUIContext(s, ui.Current())
+		renderGitPaneToolbar(s, ps, ui.NewSignal[float32](600))
+	}, 1000, 700)
 	if err := tt.Click("Git 更多操作"); err != nil {
 		t.Fatalf("click commit button failed: %v", err)
 	}
-	waitFor(t, tt, func() bool { return tt.HasText("合并子代理改动（PR）") })
+	waitFor(t, tt, func() bool { return hasText(tt, "合并子代理改动（PR）") })
 	if err := tt.Click("合并子代理改动（PR）"); err != nil {
 		t.Fatalf("click push-pr failed: %v", err)
 	}
 	// 点击后先在菜单内弹出确认区，确认后才推送
-	waitFor(t, tt, func() bool { return tt.HasText("确认合并") })
+	waitFor(t, tt, func() bool { return hasText(tt, "确认合并") })
 	if calls := triggerAutoMergeCallsOf(client.FakeClient); len(calls) != 0 {
 		t.Fatalf("确认前不应触发推送, calls=%v", calls)
 	}
@@ -1041,10 +1051,10 @@ func TestChatHeaderManualPushPR(t *testing.T) {
 	if !pushConfirmOf(s) {
 		t.Fatal("执行中确认区应保持打开")
 	}
-	if node, ok := tt.Access("确认合并"); !ok || !node.Disabled {
+	if node, ok := tt.AccessNamed("确认合并"); !ok || !node.Disabled {
 		t.Fatalf("执行中确认按钮应禁用：%+v", node)
 	}
-	if node, ok := tt.Access("取消"); !ok || !node.Disabled {
+	if node, ok := tt.AccessNamed("取消"); !ok || !node.Disabled {
 		t.Fatalf("执行中取消按钮应禁用：%+v", node)
 	}
 
@@ -1077,7 +1087,7 @@ func TestChatHeaderManualPushPRUsesSwarmLeadID(t *testing.T) {
 	fake.SetSwarmState("t1", SwarmState{LeadThreadID: "t9", Available: true, Enabled: true})
 	s, root := buildRoot(fake)
 	tt := ui.NewTester(root, 1000, 700)
-	waitFor(t, tt, func() bool { return tt.HasText("feature/login") })
+	waitFor(t, tt, func() bool { return hasText(tt, "feature/login") })
 
 	s.loadSwarm("t1")
 	waitFor(t, tt, func() bool { return s.swarmTargetLeadID() == "t9" })
@@ -1086,12 +1096,17 @@ func TestChatHeaderManualPushPRUsesSwarmLeadID(t *testing.T) {
 	swarmPanelStates[s] = &swarmPanelState{state: SwarmState{LeadThreadID: "t1", Bees: []SwarmBee{{Status: "completed"}}}}
 	swarmPanelMu.Unlock()
 	ps := getGitPaneState(s)
-	state := GitState{WorkDir: "/repo", Branch: "feature/login"}
-	tt = ui.NewTester(func(c *ui.Context) { renderGitPaneToolbar(c, s, ps, state, 600) }, 1000, 700)
+	ps.mu.Lock()
+	ps.state = s.headerGitState("t1")
+	ps.mu.Unlock()
+	tt = ui.NewTester(func() {
+		bindGitPaneUIContext(s, ui.Current())
+		renderGitPaneToolbar(s, ps, ui.NewSignal[float32](600))
+	}, 1000, 700)
 	if err := tt.Click("Git 更多操作"); err != nil {
 		t.Fatalf("click commit button failed: %v", err)
 	}
-	waitFor(t, tt, func() bool { return tt.HasText("合并子代理改动（PR）") })
+	waitFor(t, tt, func() bool { return hasText(tt, "合并子代理改动（PR）") })
 	if err := tt.Click("合并子代理改动（PR）"); err != nil {
 		t.Fatalf("click push-pr failed: %v", err)
 	}
@@ -1100,7 +1115,7 @@ func TestChatHeaderManualPushPRUsesSwarmLeadID(t *testing.T) {
 	swarmPanelStates[s].loadedFor = "t1"
 	swarmPanelStates[s].state.LeadThreadID = "t9"
 	swarmPanelMu.Unlock()
-	waitFor(t, tt, func() bool { return tt.HasText("确认合并") })
+	waitFor(t, tt, func() bool { return hasText(tt, "确认合并") })
 	if err := tt.Click("确认合并"); err != nil {
 		t.Fatalf("click push-pr confirm failed: %v", err)
 	}
@@ -1302,8 +1317,8 @@ func TestChatHeaderNonGitSwarmCapsule(t *testing.T) {
 		s.selectThread("bee-1")
 		s.loadSwarm("bee-1")
 		tt := ui.NewTester(root, 1000, 700)
-		waitFor(t, tt, func() bool { return tt.HasText("Bee 会话") })
-		if tt.HasText("共享工作区 · 非 Git 项目") {
+		waitFor(t, tt, func() bool { return hasText(tt, "Bee 会话") })
+		if hasText(tt, "共享工作区 · 非 Git 项目") {
 			t.Fatal("非 Git 项目不应显示分支胶囊")
 		}
 	})
@@ -1330,8 +1345,8 @@ func TestChatHeaderNonGitSwarmCapsule(t *testing.T) {
 		s.selectThread("bee-2")
 		s.loadSwarm("bee-2")
 		tt := ui.NewTester(root, 1000, 700)
-		waitFor(t, tt, func() bool { return tt.HasText("Bee 会话") })
-		if tt.HasText("影子仓库 · 非 Git 项目") {
+		waitFor(t, tt, func() bool { return hasText(tt, "Bee 会话") })
+		if hasText(tt, "影子仓库 · 非 Git 项目") {
 			t.Fatal("非 Git 项目不应显示分支胶囊")
 		}
 	})
@@ -1363,8 +1378,8 @@ func TestChatHeaderNonGitSwarmCapsule(t *testing.T) {
 		s.selectThread("t1")
 		s.loadSwarm("t1")
 		tt := ui.NewTester(root, 1000, 700)
-		waitFor(t, tt, func() bool { return tt.HasText("Lead 会话") })
-		if tt.HasText("共享工作区 · 非 Git 项目") {
+		waitFor(t, tt, func() bool { return hasText(tt, "Lead 会话") })
+		if hasText(tt, "共享工作区 · 非 Git 项目") {
 			t.Fatal("非 Git 项目不应显示分支胶囊")
 		}
 	})
@@ -1386,8 +1401,8 @@ func TestChatHeaderNonGitSwarmCapsule(t *testing.T) {
 		s.selectThread("t1")
 		s.loadSwarm("t1")
 		tt := ui.NewTester(root, 1000, 700)
-		waitFor(t, tt, func() bool { return tt.HasText("feature/login") })
-		if tt.HasText("共享工作区 · 非 Git 项目") || tt.HasText("影子仓库 · 非 Git 项目") {
+		waitFor(t, tt, func() bool { return hasText(tt, "feature/login") })
+		if hasText(tt, "共享工作区 · 非 Git 项目") || hasText(tt, "影子仓库 · 非 Git 项目") {
 			t.Fatal("Git 项目中不应显示非 Git 胶囊")
 		}
 	})
@@ -1416,7 +1431,7 @@ func TestChatHeaderLeftClusterOrder(t *testing.T) {
 	tt := ui.NewTester(root, 1400, 700)
 	waitFor(t, tt, func() bool {
 		_, ok := tt.Find("在其它应用中打开")
-		return ok && tt.HasText("feature/login")
+		return ok && hasText(tt, "feature/login")
 	})
 
 	swarm, ok := tt.Find("编排")
@@ -1491,14 +1506,17 @@ func TestChatHeaderCommitBadgeFollowsSetting(t *testing.T) {
 	setChatSettings(s, st)
 	t.Cleanup(func() { setChatSettings(s, nil) })
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		renderChatHeaderInspectorButton(c, s, 27)
+	tt := ui.NewTester(func() {
+		renderChatHeaderInspectorButton(s, 27)
 	}, 400, 100)
 	if _, ok := tt.Find("27 个文件有改动"); ok {
 		t.Fatal("关掉角标后仍渲染出改动小点")
 	}
 
+	st.cfgMu.Lock()
 	st.cfg.SourceControl.ShowChangeBadge = &on
+	st.cfgMu.Unlock()
+	publishHeaderSettings(s)
 	tt.Frame()
 	if _, ok := tt.Find("27 个文件有改动"); !ok {
 		t.Fatal("打开角标后没有渲染出改动小点")
@@ -1514,12 +1532,12 @@ func TestChatHeaderCommitOpensUncommittedReview(t *testing.T) {
 	s, root := buildRoot(fake)
 	t.Cleanup(func() { closeTerminals(s) })
 	tt := ui.NewTester(root, 1200, 700)
-	waitFor(t, tt, func() bool { return tt.HasText("feature/login") })
+	waitFor(t, tt, func() bool { return hasText(tt, "feature/login") })
 
 	if _, ok := tt.Find("提交与推送"); ok {
 		t.Fatal("顶栏不应再显示「提交与推送」按钮")
 	}
-	if !tt.HasText("2") {
+	if !hasText(tt, "2") {
 		t.Fatal("右栏按钮缺少改动数角标")
 	}
 
@@ -1538,16 +1556,16 @@ func TestChatHeaderCommitOpensUncommittedReview(t *testing.T) {
 func TestChatHeaderNoUnmergedBeesMenu(t *testing.T) {
 	s, root := buildRoot(newGitFakeClient())
 	tt := ui.NewTester(root, 1000, 700)
-	waitFor(t, tt, func() bool { return tt.HasText("feature/login") })
+	waitFor(t, tt, func() bool { return hasText(tt, "feature/login") })
 	ps := getGitPaneState(s)
-	tt = ui.NewTester(func(c *ui.Context) {
-		renderGitPaneToolbar(c, s, ps, GitState{WorkDir: "/repo", Branch: "feature/login"}, 600)
+	tt = ui.NewTester(func() {
+		renderGitPaneToolbar(s, ps, ui.NewSignal[float32](600))
 	}, 1000, 700)
 	if err := tt.Click("Git 更多操作"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if tt.HasText("合并子代理改动（PR）") {
+	if hasText(tt, "合并子代理改动（PR）") {
 		t.Fatal("没有待合并子代理时不应显示菜单项")
 	}
 }
@@ -1632,7 +1650,7 @@ func TestFileManagerPlatformLabels(t *testing.T) {
 func TestUIReview2BranchPopoverSingleCard(t *testing.T) {
 	fake := newGitFakeClient()
 	tt := ui.NewTesterWith(Root(fake), 1000, 700, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true, TextScale: 1}})
-	waitFor(t, tt, func() bool { return tt.HasText("feature/login") })
+	waitFor(t, tt, func() bool { return hasText(tt, "feature/login") })
 
 	if err := tt.Click("切换分支与同步"); err != nil {
 		t.Fatalf("click branch capsule failed: %v", err)
@@ -1658,10 +1676,10 @@ func TestUIReview2BranchPopoverSingleCard(t *testing.T) {
 	// 单独通过 gitPaneBranchPopover 打开时仍应保留一层 popoverCard。
 	s := newChatState(fake)
 	defer s.close()
-	open := true
-	paneTT := ui.NewTesterWith(func(c *ui.Context) {
-		ui.Box(c).Fill().Padding(24).Children(func() {
-			gitPaneBranchPopover(c, s, "t1", 320, &open)
+	open := ui.NewSignal(true)
+	paneTT := ui.NewTesterWith(func() {
+		ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(24)).Children(func() {
+			gitPaneBranchPopover(s, "t1", 320, open)
 		})
 	}, 600, 500, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true, TextScale: 1}})
 	paneCard, ok := paneTT.Find("分支列表")
@@ -1685,23 +1703,23 @@ func TestUIReview2NoRedundantHeadersOrWorktreeSuffix(t *testing.T) {
 	s, root := buildRoot(fake)
 	t.Cleanup(s.close)
 	tt := ui.NewTesterWith(root, 1200, 700, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true, TextScale: 1}})
-	waitFor(t, tt, func() bool { return tt.HasText("feature/login") })
+	waitFor(t, tt, func() bool { return hasText(tt, "feature/login") })
 
 	if err := tt.Click("在其它应用中打开"); err != nil {
 		t.Fatalf("click open-in button failed: %v", err)
 	}
-	waitFor(t, tt, func() bool { return tt.HasText("访达") })
-	if tt.HasText("打开方式") {
+	waitFor(t, tt, func() bool { return hasText(tt, "访达") })
+	if hasText(tt, "打开方式") {
 		t.Fatalf("打开方式菜单不应再渲染顶部标题，texts: %q", tt.Texts())
 	}
 	tt.Key(0, ui.KeyEscape)
-	waitFor(t, tt, func() bool { return !tt.HasText("访达") })
+	waitFor(t, tt, func() bool { return !hasText(tt, "访达") })
 
 	if err := tt.Click("运行项目脚本"); err != nil {
 		t.Fatalf("click scripts button failed: %v", err)
 	}
-	waitFor(t, tt, func() bool { return tt.HasText("添加脚本…") })
-	if tt.HasText("执行命令") {
+	waitFor(t, tt, func() bool { return hasText(tt, "添加脚本…") })
+	if hasText(tt, "执行命令") {
 		t.Fatalf("执行命令菜单不应再渲染顶部标题，texts: %q", tt.Texts())
 	}
 
@@ -1714,10 +1732,10 @@ func TestUIReview2NoRedundantHeadersOrWorktreeSuffix(t *testing.T) {
 	aw.found["t1"] = aiWorktreeInfo{Path: "/tmp/ai-wt", Branch: "feat/ai-wt"}
 	aw.revs["t1"] = rev
 	aw.mu.Unlock()
-	s.invalidate()
+	publishHeaderGit(s)
 
-	waitFor(t, tt, func() bool { return tt.HasText("feat/ai-wt") })
-	if tt.HasText("AI Worktree") {
+	waitFor(t, tt, func() bool { return hasText(tt, "feat/ai-wt") })
+	if hasText(tt, "AI Worktree") {
 		t.Fatalf("分支胶囊不应包含「AI Worktree」后缀，texts: %q", tt.Texts())
 	}
 }
@@ -1791,8 +1809,8 @@ func newHeaderPRTestEnv(t *testing.T, branch, remoteURL string, pr *git.PRSummar
 	}}
 	s.mu.Unlock()
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		renderChatHeader(c, s, "t1", ThreadUsage{}, 0)
+	tt := ui.NewTester(func() {
+		renderChatHeader(s, "t1", ThreadUsage{}, 0)
 	}, 1000, 320)
 	return fake, s, tt
 }
@@ -1807,10 +1825,10 @@ func TestChatHeaderPRChipOpenAndClick(t *testing.T) {
 	}
 	_, s, tt := newHeaderPRTestEnv(t, "feature/pr-chip", "https://github.com/org/repo", pr, nil, nil)
 
-	waitFor(t, tt, func() bool { return tt.HasText("#128") })
+	waitFor(t, tt, func() bool { return hasText(tt, "#128") })
 	tt.Advance(time.Second)
 	tt.Frame()
-	if tt.FramePending() {
+	if tt.FrameRequested() {
 		t.Fatalf("PR chip 动画结束后不应再请求下一帧")
 	}
 
@@ -1831,21 +1849,21 @@ func TestChatHeaderPRChipNoPRCreateButton(t *testing.T) {
 
 	waitFor(t, tt, func() bool {
 		_, loaded := s.headerGitPR("t1")
-		return tt.HasText("feature/new-work") && loaded
+		return hasText(tt, "feature/new-work") && loaded
 	})
-	if tt.HasText("创建 PR") {
+	if hasText(tt, "创建 PR") {
 		t.Fatalf("「创建 PR」不应直接出现在标题栏，texts=%q", tt.Texts())
 	}
 	if err := tt.Click("切换分支与同步"); err != nil {
 		t.Fatalf("打开分支菜单失败: %v", err)
 	}
-	waitFor(t, tt, func() bool { return tt.HasText("打开 Git 面板") })
-	if tt.HasText("创建 PR") {
+	waitFor(t, tt, func() bool { return hasText(tt, "打开 Git 面板") })
+	if hasText(tt, "创建 PR") {
 		t.Fatalf("分支浮层不应再包含「创建 PR」，texts=%q", tt.Texts())
 	}
 	tt.Advance(time.Second)
 	tt.Frame()
-	if tt.FramePending() {
+	if tt.FrameRequested() {
 		t.Fatalf("分支菜单动画结束后不应再请求下一帧")
 	}
 }
@@ -1855,33 +1873,33 @@ func TestChatHeaderPRChipHiddenOnMainNoRemoteAndError(t *testing.T) {
 		_, s, tt := newHeaderPRTestEnv(t, "main", "https://github.com/org/repo", nil, nil, nil)
 		waitFor(t, tt, func() bool {
 			_, loaded := s.headerGitPR("t1")
-			return tt.HasText("main") && loaded
+			return hasText(tt, "main") && loaded
 		})
 		tt.Advance(time.Second)
 		tt.Frame()
-		if tt.HasText("创建 PR") {
+		if hasText(tt, "创建 PR") {
 			t.Fatalf("main 分支不应显示「创建 PR」，texts=%q", tt.Texts())
 		}
 		if _, ok := tt.Find("PR #0"); ok {
 			t.Fatalf("main 分支不应显示 PR chip")
 		}
-		if tt.FramePending() {
+		if tt.FrameRequested() {
 			t.Fatalf("main 分支静止后不应有待处理帧")
 		}
 	})
 
 	t.Run("no_remote", func(t *testing.T) {
 		_, s, tt := newHeaderPRTestEnv(t, "feature/no-remote", "", nil, nil, nil)
-		waitFor(t, tt, func() bool { return tt.HasText("feature/no-remote") })
+		waitFor(t, tt, func() bool { return hasText(tt, "feature/no-remote") })
 		tt.Advance(time.Second)
 		tt.Frame()
-		if tt.HasText("创建 PR") {
+		if hasText(tt, "创建 PR") {
 			t.Fatalf("无 remote 时不应显示「创建 PR」，texts=%q", tt.Texts())
 		}
 		if _, loaded := s.headerGitPR("t1"); loaded {
 			t.Fatalf("无 remote 时不应缓存 PR 结果")
 		}
-		if tt.FramePending() {
+		if tt.FrameRequested() {
 			t.Fatalf("无 remote 静止后不应有待处理帧")
 		}
 	})
@@ -1894,7 +1912,7 @@ func TestChatHeaderPRChipHiddenOnMainNoRemoteAndError(t *testing.T) {
 			return nil, errors.New("gh 未安装")
 		})
 
-		waitFor(t, tt, func() bool { return tt.HasText("feature/err") })
+		waitFor(t, tt, func() bool { return hasText(tt, "feature/err") })
 		select {
 		case <-done:
 		case <-time.After(time.Second):
@@ -1902,7 +1920,7 @@ func TestChatHeaderPRChipHiddenOnMainNoRemoteAndError(t *testing.T) {
 		}
 		tt.Advance(time.Second)
 		tt.Frame()
-		if tt.HasText("创建 PR") {
+		if hasText(tt, "创建 PR") {
 			t.Fatalf("GitPRForBranch 报错时不应显示「创建 PR」")
 		}
 		s.mu.Lock()
@@ -1911,7 +1929,7 @@ func TestChatHeaderPRChipHiddenOnMainNoRemoteAndError(t *testing.T) {
 		if toast != "" {
 			t.Fatalf("GitPRForBranch 报错不应弹 toast，got %q", toast)
 		}
-		if tt.FramePending() {
+		if tt.FrameRequested() {
 			t.Fatalf("报错后静止时不应有待处理帧")
 		}
 	})
@@ -1943,7 +1961,7 @@ func TestChatHeaderPRChipStaleBranchDiscarded(t *testing.T) {
 	fake.mu.Unlock()
 	s.loadGitState("t1")
 
-	waitFor(t, tt, func() bool { return tt.HasText("feature/new") && tt.HasText("#202") })
+	waitFor(t, tt, func() bool { return hasText(tt, "feature/new") && hasText(tt, "#202") })
 
 	close(releaseOld)
 	select {
@@ -1954,13 +1972,13 @@ func TestChatHeaderPRChipStaleBranchDiscarded(t *testing.T) {
 
 	tt.Advance(time.Second)
 	tt.Frame()
-	if tt.HasText("#101") {
+	if hasText(tt, "#101") {
 		t.Fatalf("分支变化后过期 PR 结果 #101 应被丢弃，texts=%q", tt.Texts())
 	}
-	if !tt.HasText("#202") {
+	if !hasText(tt, "#202") {
 		t.Fatalf("新分支 PR #202 应保留显示，texts=%q", tt.Texts())
 	}
-	if tt.FramePending() {
+	if tt.FrameRequested() {
 		t.Fatalf("动画结束后不应再请求下一帧")
 	}
 }
@@ -1980,12 +1998,12 @@ func TestChatHeaderRedesign(t *testing.T) {
 	s.sidebarCollapsed = false
 	s.mu.Unlock()
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		renderChatHeader(c, s, "t1", ThreadUsage{}, 0)
+	tt := ui.NewTester(func() {
+		renderChatHeader(s, "t1", ThreadUsage{}, 0)
 	}, 1200, 720)
 	waitFor(t, tt, func() bool {
 		_, loaded := s.headerGitPR("t1")
-		return tt.HasText("feature/redesign") && tt.HasText("5") && loaded
+		return hasText(tt, "feature/redesign") && hasText(tt, "5") && loaded
 	})
 
 	newLabel := "新建会话 " + shortcutDisplay("⌘N")
@@ -2007,7 +2025,7 @@ func TestChatHeaderRedesign(t *testing.T) {
 	if _, ok := tt.Find("提交与推送"); ok {
 		t.Fatal("标题栏不应显示提交与推送按钮")
 	}
-	if tt.HasText("创建 PR") {
+	if hasText(tt, "创建 PR") {
 		t.Fatal("标题栏不应直接显示创建 PR 按钮")
 	}
 
@@ -2034,19 +2052,17 @@ func TestChatHeaderRedesign(t *testing.T) {
 	tt.Frame()
 
 	// 分支浮层不再包含「创建 PR」，保留「打开 Git 面板」。
-	if err := tt.Click("切换分支与同步"); err != nil {
-		t.Fatalf("点击切换分支与同步失败: %v", err)
-	}
-	waitFor(t, tt, func() bool { return tt.HasText("打开 Git 面板") })
-	if tt.HasText("创建 PR") {
+	waitFor(t, tt, func() bool { return tt.Click("切换分支与同步") == nil })
+	waitFor(t, tt, func() bool { return hasText(tt, "打开 Git 面板") })
+	if hasText(tt, "创建 PR") {
 		t.Fatalf("分支浮层不应包含「创建 PR」，texts=%q", tt.Texts())
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
 
 	// 窄屏（<760）只保留单一「…」，弹层平铺无第二个「…」。
-	narrowTT := ui.NewTester(func(c *ui.Context) {
-		renderChatHeader(c, s, "t1", ThreadUsage{}, 0)
+	narrowTT := ui.NewTester(func() {
+		renderChatHeader(s, "t1", ThreadUsage{}, 0)
 	}, 640, 320)
 	waitFor(t, narrowTT, func() bool {
 		_, ok := narrowTT.Find("更多头部操作")
@@ -2062,7 +2078,7 @@ func TestChatHeaderRedesign(t *testing.T) {
 	if err := narrowTT.Click("更多头部操作"); err != nil {
 		t.Fatalf("打开窄屏「…」失败: %v", err)
 	}
-	waitFor(t, narrowTT, func() bool { return narrowTT.HasText("外部打开") })
+	waitFor(t, narrowTT, func() bool { return hasText(narrowTT, "外部打开") })
 	for _, label := range []string{"外部打开", "运行", "终端", "项目文档", memoryEntryLabel(s.client)} {
 		if _, ok := narrowTT.AccessByRole(ui.RoleButton, label); !ok {
 			t.Fatalf("窄屏「…」弹层缺少平铺项 %q", label)
@@ -2089,14 +2105,13 @@ func TestChatHeaderGitDirtyPill(t *testing.T) {
 	waitFor(t, tt, func() bool {
 		_, hasBranch := tt.Find("切换分支与同步")
 		_, hasInspector := tt.Find("右栏")
-		return hasBranch && hasInspector && tt.HasText("3")
+		return hasBranch && hasInspector && hasText(tt, "3")
 	})
 
-	texts := tt.Texts()
-	capsuleIdx := slices.Index(texts, "切换分支与同步")
-	titleIdx := slices.Index(texts, "会话标题拖动区")
-	if capsuleIdx < 0 || titleIdx <= capsuleIdx || !slices.Contains(texts[capsuleIdx+1:titleIdx], "3") {
-		t.Fatalf("分支胶囊缺少未提交改动数小药丸: texts=%q", texts)
+	capsule, _ := tt.Find("切换分支与同步")
+	pill, found := tt.Find("3")
+	if !found || !capsule.Contains(pill.Center()) {
+		t.Fatalf("分支胶囊缺少未提交改动数小药丸: capsule=%+v pill=%+v", capsule, pill)
 	}
 	if _, ok := tt.Find("3 个文件有改动"); ok {
 		t.Fatal("分支胶囊可见时右栏按钮不应再叠改动小点")
@@ -2106,7 +2121,7 @@ func TestChatHeaderGitDirtyPill(t *testing.T) {
 	fake.gitState.Changes = 0
 	fake.mu.Unlock()
 	s.loadGitState("t1")
-	waitFor(t, tt, func() bool { return !tt.HasText("3") })
+	waitFor(t, tt, func() bool { return !hasText(tt, "3") })
 }
 
 func TestChatHeaderGitInitConfirmCard(t *testing.T) {
@@ -2139,14 +2154,14 @@ func TestChatHeaderGitInitConfirmCard(t *testing.T) {
 	waitFor(t, tt, func() bool {
 		_, hasCancel := tt.Find("取消")
 		_, hasConfirm := tt.Find("确认初始化")
-		return tt.HasText("初始化 Git 仓库") && tt.HasText(wantDisplayDir) && hasCancel && hasConfirm
+		return hasText(tt, "初始化 Git 仓库") && hasText(tt, wantDisplayDir) && hasCancel && hasConfirm
 	})
 
 	if err := tt.Click("取消"); err != nil {
 		t.Fatalf("点击「取消」失败: %v", err)
 	}
 	waitFor(t, tt, func() bool {
-		return !tt.HasText("初始化 Git 仓库")
+		return !hasText(tt, "初始化 Git 仓库")
 	})
 	if calls := fake.GitInitCalls(); len(calls) != 0 {
 		t.Fatalf("点击「取消」后不应调用 GitInit: %v", calls)
@@ -2181,8 +2196,8 @@ func TestChatHeaderNarrowMoreGitItems(t *testing.T) {
 	}}
 	s.mu.Unlock()
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		renderChatHeader(c, s, "t1", ThreadUsage{}, 0)
+	tt := ui.NewTester(func() {
+		renderChatHeader(s, "t1", ThreadUsage{}, 0)
 	}, 460, 320)
 	waitFor(t, tt, func() bool {
 		_, hasMore := tt.Find("更多头部操作")
@@ -2202,7 +2217,7 @@ func TestChatHeaderNarrowMoreGitItems(t *testing.T) {
 	if _, ok := tt.AccessByRole(ui.RoleButton, "切换分支与同步"); !ok {
 		t.Fatalf("窄窗更多菜单缺少「切换分支与同步」: %v", tt.Texts())
 	}
-	if !tt.HasText(shortcutDisplay("⇧⌘G")) {
+	if !hasText(tt, shortcutDisplay("⇧⌘G")) {
 		t.Fatalf("窄窗更多菜单「Git 面板 (main)」缺少快捷键说明 %q: %v", shortcutDisplay("⇧⌘G"), tt.Texts())
 	}
 }
@@ -2227,13 +2242,18 @@ func TestChatHeaderPopoverAboveSwarmFloats(t *testing.T) {
 	s.sidebarCollapsed = true
 	s.mu.Unlock()
 
+	// 浮窗默认停在右侧并从底部向上堆叠；把偏好高度撑满可用高度、宽度收至最小，使顶栏与右侧标题栏脚本菜单重叠。
+	st := NewSettingsState(settingsTestDir(t), nil, s)
+	st.cfg.Orchestration.PanelWidth = panelMinWidth
+	st.cfg.Orchestration.PanelHeight = 700
+	setChatSettings(s, st)
+
 	swarmFloatMu.Lock()
-	swarmTeamDock["t1"] = cornerTopTrailing
 	swarmBeeSeenActive["t1"] = map[string]bool{"h-birch": true}
 	swarmFloatMu.Unlock()
 	t.Cleanup(func() {
+		setChatSettings(s, nil)
 		swarmFloatMu.Lock()
-		delete(swarmTeamDock, "t1")
 		delete(swarmFloatPanelDismissed, "t1")
 		delete(swarmFloatDismissedBees, "t1")
 		delete(swarmBeeDoneSince, "t1")
@@ -2252,7 +2272,7 @@ func TestChatHeaderPopoverAboveSwarmFloats(t *testing.T) {
 	waitFor(t, tt, func() bool {
 		_, hasScripts := tt.Find("运行项目脚本")
 		_, hasFloat := tt.Find("子代理列表，共 1 个")
-		return hasScripts && hasFloat && tt.HasText("Birch")
+		return hasScripts && hasFloat && hasText(tt, "实现浮窗卡片")
 	})
 
 	if err := tt.Click("运行项目脚本"); err != nil {
@@ -2282,7 +2302,7 @@ func TestChatHeaderPopoverAboveSwarmFloats(t *testing.T) {
 
 	hitX := (interLeft + interRight) / 2
 	hitY := (interTop + interBottom) / 2
-	tt.ClickAt(hitX, hitY)
+	tt.ClickAt(ui.Point{X: hitX, Y: hitY})
 	tt.Frame()
 
 	termSt := getTerminalState(s)

@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mcode/internal/testenv"
@@ -160,15 +161,15 @@ func TestEffortSignalTip(t *testing.T) {
 
 // TestEffortSignalSampleColor 验证色标首尾取到首尾色。
 func TestEffortSignalSampleColor(t *testing.T) {
-	first, last := ui.RGB(10, 20, 30), ui.RGB(200, 210, 220)
-	colors := []ui.Color{first, last}
+	first, last := s.RGB(10, 20, 30), s.RGB(200, 210, 220)
+	colors := []s.Color{first, last}
 	if got := effortSignalSampleColor(colors, 0, 5); got != first {
 		t.Fatalf("首格取色 = %v, want %v", got, first)
 	}
 	if got := effortSignalSampleColor(colors, 4, 5); got != last {
 		t.Fatalf("末格取色 = %v, want %v", got, last)
 	}
-	if got := effortSignalSampleColor([]ui.Color{first}, 3, 5); got != first {
+	if got := effortSignalSampleColor([]s.Color{first}, 3, 5); got != first {
 		t.Fatalf("单色取色 = %v, want %v", got, first)
 	}
 }
@@ -222,9 +223,9 @@ func TestModelCapsuleShortNames(t *testing.T) {
 	providers := capsuleTestProviders()
 
 	render := func(props ModelPickerProps) *ui.Tester {
-		tt := ui.NewTester(func(c *ui.Context) {
-			ui.Column(c).Width(420).Children(func() {
-				renderModelPicker(c, props)
+		tt := ui.NewTester(func() {
+			ui.Column().Style(s.Width(420)).Children(func() {
+				renderModelPicker(props)
 			})
 		}, 460, 320)
 		tt.Frame()
@@ -232,22 +233,22 @@ func TestModelCapsuleShortNames(t *testing.T) {
 	}
 
 	tt := render(capsuleTestProps(providers))
-	if !tt.HasText("Opus 5.5") || !tt.HasText("V4.1 Flash") {
+	if !hasText(tt, "Opus 5.5") || !hasText(tt, "V4.1 Flash") {
 		t.Fatalf("胶囊应显示两侧短名, got %v", tt.Texts())
 	}
-	if tt.HasText("Claude Opus 5.5") || tt.HasText("(auto)") {
+	if hasText(tt, "Claude Opus 5.5") || hasText(tt, "(auto)") {
 		t.Fatalf("胶囊不应出现品牌全名或 (auto) 后缀, got %v", tt.Texts())
 	}
 
 	hidden := capsuleTestProps(providers)
 	hidden.HideBeeName = true
-	if tt := render(hidden); tt.HasText("V4.1 Flash") {
+	if tt := render(hidden); hasText(tt, "V4.1 Flash") {
 		t.Fatalf("窄宽度时应隐藏子代理短名, got %v", tt.Texts())
 	}
 
 	follow := capsuleTestProps(providers)
 	follow.Bees = ModelSelection{}
-	if tt := render(follow); tt.HasText("V4.1 Flash") {
+	if tt := render(follow); hasText(tt, "V4.1 Flash") {
 		t.Fatalf("子代理跟随主代理时不应显示子代理短名, got %v", tt.Texts())
 	}
 }

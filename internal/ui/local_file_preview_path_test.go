@@ -11,12 +11,12 @@ import (
 )
 
 func renderPreviewTester(dest string, width, height int) *ui.Tester {
-	return ui.NewTester(func(c *ui.Context) {
-		preview := localFileLinkPreview(c, dest)
+	return ui.NewTester(func() {
+		preview := localFileLinkPreview(dest)
 		if preview != nil {
-			preview(ui.Column(c))
+			preview(ui.Column())
 		}
-	}, width, height)
+	}, float32(width), float32(height))
 }
 
 // TestLocalFilePreviewPath 展示悬浮卡片完整路径，并在路径超过上限时换行显示、限制卡片宽度。

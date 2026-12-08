@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
 
@@ -53,6 +54,9 @@ func TestUIReview35ReviewDraftKept(t *testing.T) {
 	}
 	tt.Type("B行草稿")
 	tt.Frame()
+	if dp.commentDraft == nil || !dp.commentDraft.open || dp.commentDraft.lines != lineB || dp.commentDraft.body != "B行草稿" {
+		t.Fatalf("写入 B 行草稿失败: %+v", dp.commentDraft)
+	}
 
 	view.state.OnGutterButton(lineA)
 	tt.Frame()
@@ -62,7 +66,7 @@ func TestUIReview35ReviewDraftKept(t *testing.T) {
 	}
 
 	// 2. 点外面关闭浮层后再点回同一行，正文恢复。
-	tt.ClickAt(1, 1)
+	tt.ClickAt(ui.Point{X: 1, Y: 1})
 	tt.Frame()
 	tt.Advance(DurBase + 50*time.Millisecond)
 	if dp.commentDraft != nil && dp.commentDraft.open {
@@ -79,7 +83,7 @@ func TestUIReview35ReviewDraftKept(t *testing.T) {
 	// 3. 添加评论后再点该行，草稿为空。
 	clickText(t, tt, "添加")
 	tt.Advance(DurBase + 50*time.Millisecond)
-	if !tt.HasText("A行草稿") {
+	if !hasText(tt, "A行草稿") {
 		t.Fatal("添加后评论注解不可见")
 	}
 	diffPanelMu.Lock()

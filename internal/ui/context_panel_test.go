@@ -393,11 +393,11 @@ func TestContextPanel_UIIntegration(t *testing.T) {
 	tt.Key(ui.Cmd|ui.Shift, ui.KeyK)
 	waitFor(t, tt, func() bool {
 		_, open := tt.Find("context-modal-card")
-		return open && tt.HasText("项目文档") &&
-			tt.HasText("Instructions") && tt.HasText("Decisions") && tt.HasText("在"+openInFileManagerName()+"中打开")
+		return open && hasText(tt, "项目文档") &&
+			hasText(tt, "Instructions") && hasText(tt, "Decisions") && hasText(tt, "在"+openInFileManagerName()+"中打开")
 	})
 
-	if tt.HasText("收件箱") {
+	if hasText(tt, "收件箱") {
 		t.Fatal("收件箱不应出现")
 	}
 	tt.Key(ui.Cmd|ui.Shift, ui.KeyK)
@@ -417,7 +417,7 @@ func TestContextPanel_ConflictBannerAndEditor(t *testing.T) {
 	tt := ui.NewTester(view, 1400, 900)
 	waitChatReady(t, tt)
 	tt.Key(ui.Cmd|ui.Shift, ui.KeyK)
-	waitFor(t, tt, func() bool { return tt.HasText("Notes") })
+	waitFor(t, tt, func() bool { return hasText(tt, "Notes") })
 	if err := tt.Click("Notes"); err != nil {
 		t.Fatal(err)
 	}
@@ -431,7 +431,7 @@ func TestContextPanel_ConflictBannerAndEditor(t *testing.T) {
 		_, ok := tt.Find("项目文档内容")
 		return ok
 	})
-	if !tt.HasText("notes.md") || !tt.HasText("工作草稿、设计笔记与零散想法") {
+	if !hasText(tt, "notes.md") || !hasText(tt, "工作草稿、设计笔记与零散想法") {
 		t.Fatal("doc details row should show the file name and subtitle")
 	}
 
@@ -446,8 +446,8 @@ func TestContextPanel_ConflictBannerAndEditor(t *testing.T) {
 	})
 	fake.SetContextDoc("notes.md", "# External")
 	waitFor(t, tt, func() bool {
-		return tt.HasText("文件已被外部修改，存在并发冲突") &&
-			tt.HasText("从磁盘重新加载") && tt.HasText("覆盖磁盘")
+		return hasText(tt, "文件已被外部修改，存在并发冲突") &&
+			hasText(tt, "从磁盘重新加载") && hasText(tt, "覆盖磁盘")
 	})
 	if err := tt.Click("从磁盘重新加载"); err != nil {
 		t.Fatal(err)
@@ -456,7 +456,7 @@ func TestContextPanel_ConflictBannerAndEditor(t *testing.T) {
 		contextPanelMu.Lock()
 		reloaded := cp.draft == "# External" && !cp.conflict
 		contextPanelMu.Unlock()
-		return reloaded && !tt.HasText("从磁盘重新加载")
+		return reloaded && !hasText(tt, "从磁盘重新加载")
 	})
 }
 
@@ -773,11 +773,12 @@ func TestContextPanel_GlobalPathUnavailable(t *testing.T) {
 	}
 
 	tt := ui.NewTester(view, 1000, 700)
-	waitFor(t, tt, func() bool { return tt.HasText(contextGlobalPathErr) })
+	waitFor(t, tt, func() bool { return hasText(tt, contextGlobalPathErr) })
 }
 
 // 点「在编辑器中打开」时通过 openContextDocInEditor 传入当前 *chatState 与文档绝对路径。
 func TestContextPanel_OpenDocInDefaultEditor(t *testing.T) {
+	t.Cleanup(resetThemeGlobals)
 	fake := NewFakeClient()
 	fake.SetContextDoc("instructions.md", "# Rules")
 	s := newChatState(fake)
@@ -804,9 +805,9 @@ func TestContextPanel_OpenDocInDefaultEditor(t *testing.T) {
 	cp.open = true
 	contextPanelMu.Unlock()
 
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		applyAppTheme(c)
-		renderContextDocView(c, s)
+	tt := ui.NewTesterWith(func() {
+		applyAppTheme()
+		renderContextDocView(s)
 	}, 1000, 700, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 	if err := tt.Click("在编辑器中打开"); err != nil {
 		t.Fatalf("点击「在编辑器中打开」失败: %v", err)
@@ -834,7 +835,7 @@ func TestContextModalSidebarNav(t *testing.T) {
 		_, open := tt.Find("context-modal-card")
 		_, nav := tt.Find("context-nav")
 		_, navScroll := tt.Find("context-nav-scroll")
-		return open && nav && navScroll && tt.HasText("Notes") && tt.HasText("Api Spec")
+		return open && nav && navScroll && hasText(tt, "Notes") && hasText(tt, "Api Spec")
 	})
 
 	if _, oldScroll := tt.Find("context-chips-scroll"); oldScroll {
@@ -863,6 +864,7 @@ func TestContextModalSidebarNav(t *testing.T) {
 }
 
 func TestContextModalHeadingJump(t *testing.T) {
+	t.Cleanup(resetThemeGlobals)
 	// 纯函数解析：普通 ##、### 不算、代码块里的 ## 不算、没有标题时返回空。
 	cases := []struct {
 		name    string
@@ -925,9 +927,10 @@ func TestContextModalHeadingJump(t *testing.T) {
 		cp.editing = false
 		contextPanelMu.Unlock()
 
-		tt := ui.NewTesterWith(func(c *ui.Context) {
-			applyAppTheme(c)
-			renderContextModal(c, s)
+		tt := ui.NewTesterWith(func() {
+			s.bindUIContext(ui.Current())
+			applyAppTheme()
+			renderContextModal(s)
 		}, 1000, 700, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 		if _, ok := tt.Find("context-heading-bar"); ok {
 			t.Fatal("没有 ## 标题时不应渲染章节跳转条")
@@ -945,10 +948,119 @@ func TestContextModalHeadingJump(t *testing.T) {
 		}
 		waitFor(t, tt, func() bool {
 			contextPanelMu.Lock()
-			y := cp.previewScroll.Y
+			y := cp.previewScroll.Y()
 			idx := cp.jumpHeadingIdx
 			contextPanelMu.Unlock()
 			return idx == 0 && y > 0
 		})
 	})
+}
+
+// TestContextPanelPreviewScrollResetsToTop 验证切换文档时预览滚动位置重置回顶部，且之后仍可继续滚动。
+func TestContextPanelPreviewScrollResetsToTop(t *testing.T) {
+	t.Cleanup(resetThemeGlobals)
+	fake := NewFakeClient()
+	filler := strings.Repeat("这是一段用于撑开文档高度的占位正文。\n\n", 30)
+	fake.SetContextDoc("instructions.md", "# Rules\n\n"+filler+"## Target Section\n\n到达目标章节。\n")
+	fake.SetContextDoc("notes.md", "# Notes\n\n"+filler+"## Notes Section\n\n笔记目标章节。\n")
+
+	s := newChatState(fake)
+	t.Cleanup(s.close)
+	if err := loadContextDocsSync(s, fakeProjectPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := selectContextDocSync(s, "instructions.md"); err != nil {
+		t.Fatal(err)
+	}
+	cp := getContextPanelState(s)
+	contextPanelMu.Lock()
+	cp.open = true
+	cp.editing = false
+	contextPanelMu.Unlock()
+
+	tt := ui.NewTesterWith(func() {
+		s.bindUIContext(ui.Current())
+		applyAppTheme()
+		renderContextModal(s)
+	}, 1000, 700, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	tt.Frame()
+
+	if err := tt.Click("Target Section"); err != nil {
+		t.Fatalf("点击章节跳转按钮失败: %v", err)
+	}
+	waitFor(t, tt, func() bool {
+		contextPanelMu.Lock()
+		y := cp.previewScroll.Y()
+		contextPanelMu.Unlock()
+		return y > 0
+	})
+
+	// 切换文档会触发 resetHeadingJumpLocked，应通过主线程 ScrollTo(0, 0) 重置滚动而非覆盖 ScrollState。
+	s.switchContextSection("notes.md")
+	waitFor(t, tt, func() bool {
+		contextPanelMu.Lock()
+		selected := cp.selected
+		y := cp.previewScroll.Y()
+		idx := cp.jumpHeadingIdx
+		seq := cp.jumpSeq
+		contextPanelMu.Unlock()
+		return selected == "notes.md" && hasText(tt, "Notes Section") && y == 0 && idx == -1 && seq == 0
+	})
+
+	// 确认重置后 ScrollState 未与滚动容器断开，后续 ScrollTo 仍能生效。
+	cp.previewScroll.ScrollTo(0, 80)
+	waitFor(t, tt, func() bool {
+		contextPanelMu.Lock()
+		y := cp.previewScroll.Y()
+		contextPanelMu.Unlock()
+		return y > 0
+	})
+}
+
+func TestContextPanelNotRebuiltByUnrelatedInvalidate(t *testing.T) {
+	var renderCount int
+	prevHook := contextPanelRenderHook
+	contextPanelRenderHook = func() { renderCount++ }
+	t.Cleanup(func() { contextPanelRenderHook = prevHook })
+
+	fake := NewFakeClient()
+	fake.SetContextDoc("notes.md", "# Notes\n\n## Section\nBody\n")
+
+	s, view := buildRoot(fake)
+	t.Cleanup(s.close)
+	tt := ui.NewTester(view, 1200, 800)
+
+	waitChatReady(t, tt)
+	tt.Key(ui.Cmd|ui.Shift, ui.KeyK)
+	waitFor(t, tt, func() bool {
+		_, open := tt.Find("context-modal-card")
+		return open && hasText(tt, "Notes")
+	})
+
+	if err := tt.Click("Notes"); err != nil {
+		t.Fatalf("点击 Notes 失败: %v", err)
+	}
+	cp := getContextPanelState(s)
+	waitFor(t, tt, func() bool {
+		st := lockedContextPanelCopy(cp)
+		_, hasBar := tt.Find("context-heading-bar")
+		return st.selected == "notes.md" && !st.loading && hasBar
+	})
+	tt.Frame()
+
+	countBefore := renderCount
+	if countBefore == 0 {
+		t.Fatal("打开上下文面板后应至少渲染一次动态区域")
+	}
+
+	for range 3 {
+		s.invalidate()
+		tt.Frame()
+		tt.Advance(50 * time.Millisecond)
+		tt.Frame()
+	}
+	if renderCount != countBefore {
+		t.Fatalf("无关 invalidate 不应重建上下文面板节点：before=%d after=%d", countBefore, renderCount)
+	}
+	assertReactiveClean(t, tt, "context_panel")
 }

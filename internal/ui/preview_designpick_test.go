@@ -289,7 +289,7 @@ func TestPreviewDesignPickLoadAndPolling(t *testing.T) {
 		t.Fatalf("加载完成后未调用 setReduceMotion(true) 或 state(): %v", scripts)
 	}
 
-	// 验证轮询条件：仅标签可见、bee 待定稿且页面有题时轮询。
+	// 验证轮询条件：标签可见且 bee 待定稿时轮询。
 	view := swarmStateViewFor(s)
 	previewMu.Lock()
 	if !previewTabNeedsDesignPickPollingLocked(tab, view) {
@@ -405,7 +405,7 @@ func TestPreviewDesignPickCapsuleAndPopover(t *testing.T) {
 	}
 	previewMu.Unlock()
 
-	tester := ui.NewTesterWith(func(c *ui.Context) { renderPreviewPanel(c, s) }, 800, 600, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	tester := ui.NewTesterWith(func() { renderPreviewPanel(s) }, 800, 600, ui.TesterOptions{ReduceMotion: true})
 	tester.Frame()
 	tester.Advance(time.Second)
 
@@ -419,11 +419,11 @@ func TestPreviewDesignPickCapsuleAndPopover(t *testing.T) {
 	}
 
 	// 点击胶囊展开向上一览浮层。
-	tester.ClickAt(trigger.Bounds.X+trigger.Bounds.W/2, trigger.Bounds.Y+trigger.Bounds.H/2)
+	tester.ClickAt(ui.Point{X: trigger.Bounds.X + trigger.Bounds.W/2, Y: trigger.Bounds.Y + trigger.Bounds.H/2})
 	tester.Frame()
 	tester.Advance(time.Second)
 
-	if !tester.HasText("方案选择（已改 1/1）") {
+	if !hasText(tester, "方案选择（已改 1/1）") {
 		t.Fatalf("未展开方案一览浮层，texts=%q", tester.Texts())
 	}
 
@@ -432,7 +432,7 @@ func TestPreviewDesignPickCapsuleAndPopover(t *testing.T) {
 	if !ok {
 		t.Fatalf("未找到问题行按钮，texts=%q", tester.Texts())
 	}
-	tester.ClickAt(qBtn.Bounds.X+qBtn.Bounds.W/2, qBtn.Bounds.Y+qBtn.Bounds.H/2)
+	tester.ClickAt(ui.Point{X: qBtn.Bounds.X + qBtn.Bounds.W/2, Y: qBtn.Bounds.Y + qBtn.Bounds.H/2})
 	expectedQArg := jsonMarshalMust(specialQ)
 	waitDesignPickUntil(t, 2*time.Second, func() bool {
 		mu.Lock()
@@ -453,7 +453,7 @@ func TestPreviewDesignPickCapsuleAndPopover(t *testing.T) {
 	if !ok {
 		t.Fatalf("未找到选项 A 分段按钮，texts=%q", tester.Texts())
 	}
-	tester.ClickAt(optBtn.Bounds.X+optBtn.Bounds.W/2, optBtn.Bounds.Y+optBtn.Bounds.H/2)
+	tester.ClickAt(ui.Point{X: optBtn.Bounds.X + optBtn.Bounds.W/2, Y: optBtn.Bounds.Y + optBtn.Bounds.H/2})
 
 	waitDesignPickUntil(t, 2*time.Second, func() bool {
 		previewMu.Lock()
@@ -463,7 +463,7 @@ func TestPreviewDesignPickCapsuleAndPopover(t *testing.T) {
 
 	tester.Frame()
 	tester.Advance(time.Second)
-	if !tester.HasText("1 项推荐") {
+	if !hasText(tester, "1 项推荐") {
 		t.Fatalf("改回推荐方案后胶囊应显示「1 项推荐」，texts=%q", tester.Texts())
 	}
 }
@@ -612,10 +612,10 @@ func TestPreviewDesignPickFinalizeStatesAndMotion(t *testing.T) {
 			Choices: []previewDesignPickChoice{{Question: "Q", Option: "A", Recommended: true, Options: []string{"A", "B"}}},
 		}
 		previewMu.Unlock()
-		tt1 := ui.NewTesterWith(func(c *ui.Context) { renderPreviewPanel(c, s1) }, 800, 600, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+		tt1 := ui.NewTesterWith(func() { renderPreviewPanel(s1) }, 800, 600, ui.TesterOptions{ReduceMotion: true})
 		tt1.Frame()
 		tt1.Advance(time.Second)
-		if !tt1.HasText("1 项推荐") || !tt1.HasText("定稿") {
+		if !hasText(tt1, "1 项推荐") || !hasText(tt1, "定稿") {
 			t.Fatalf("待定稿状态应显示进度胶囊和「定稿」，texts=%q", tt1.Texts())
 		}
 
@@ -629,14 +629,14 @@ func TestPreviewDesignPickFinalizeStatesAndMotion(t *testing.T) {
 			Choices: []previewDesignPickChoice{{Question: "Q", Option: "A", Recommended: true, Options: []string{"A", "B"}}},
 		}
 		previewMu.Unlock()
-		tt2 := ui.NewTesterWith(func(c *ui.Context) { renderPreviewPanel(c, s2) }, 800, 600, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+		tt2 := ui.NewTesterWith(func() { renderPreviewPanel(s2) }, 800, 600, ui.TesterOptions{ReduceMotion: true})
 		tt2.Frame()
 		tt2.Advance(time.Second)
 		btn2, ok := tt2.AccessByRole(ui.RoleButton, "定稿中")
 		if !ok || !btn2.Disabled {
 			t.Fatalf("定稿中应显示禁用加载按钮「定稿中」: ok=%v disabled=%v", ok, btn2.Disabled)
 		}
-		if tt2.HasText("1 项推荐") || tt2.HasText("已定稿") {
+		if hasText(tt2, "1 项推荐") || hasText(tt2, "已定稿") {
 			t.Fatalf("定稿中不应显示进度胶囊或「已定稿」，texts=%q", tt2.Texts())
 		}
 
@@ -650,16 +650,16 @@ func TestPreviewDesignPickFinalizeStatesAndMotion(t *testing.T) {
 			Choices: []previewDesignPickChoice{{Question: "Q", Option: "A", Recommended: true, Options: []string{"A", "B"}}},
 		}
 		previewMu.Unlock()
-		tt3 := ui.NewTesterWith(func(c *ui.Context) { renderPreviewPanel(c, s3) }, 800, 600, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+		tt3 := ui.NewTesterWith(func() { renderPreviewPanel(s3) }, 800, 600, ui.TesterOptions{ReduceMotion: true})
 		tt3.Frame()
 		tt3.Advance(time.Second)
-		if !tt3.HasText("已定稿") {
+		if !hasText(tt3, "已定稿") {
 			t.Fatalf("已定稿状态应显示「已定稿」，texts=%q", tt3.Texts())
 		}
 		if _, ok := tt3.AccessByRole(ui.RoleButton, "已定稿"); ok {
 			t.Fatal("「已定稿」状态标记不应为可点击按钮")
 		}
-		if _, ok := tt3.AccessByRole(ui.RoleButton, "定稿"); ok || tt3.HasText("1 项推荐") || slices.Contains(tt3.Texts(), "定稿") {
+		if _, ok := tt3.AccessByRole(ui.RoleButton, "定稿"); ok || hasText(tt3, "1 项推荐") || slices.Contains(tt3.Texts(), "定稿") {
 			t.Fatalf("已定稿状态不应显示进度胶囊或「定稿」，texts=%q", tt3.Texts())
 		}
 	})
@@ -674,13 +674,16 @@ func TestPreviewDesignPickFinalizeStatesAndMotion(t *testing.T) {
 			}
 			previewMu.Unlock()
 
-			tt := ui.NewTesterWith(func(c *ui.Context) { renderPreviewPanel(c, s) }, 800, 600, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: reduced}})
+			tt := ui.NewTesterWith(func() {
+				s.bindUIContext(ui.Current())
+				renderPreviewPanel(s)
+			}, 800, 600, ui.TesterOptions{ReduceMotion: reduced})
 			tt.Frame()
-			if reduced && tt.FramePending() {
+			if reduced && tt.FrameRequested() {
 				t.Fatal("ReduceMotion 开启时首帧不应请求下一帧")
 			}
 			tt.Advance(time.Second)
-			if tt.FramePending() {
+			if tt.FrameRequested() {
 				t.Fatal("进度胶囊进场动画结束后不应继续请求下一帧")
 			}
 
@@ -689,13 +692,13 @@ func TestPreviewDesignPickFinalizeStatesAndMotion(t *testing.T) {
 			if !ok {
 				t.Fatal("未找到进度胶囊")
 			}
-			tt.ClickAt(trigger.Bounds.X+trigger.Bounds.W/2, trigger.Bounds.Y+trigger.Bounds.H/2)
+			tt.ClickAt(ui.Point{X: trigger.Bounds.X + trigger.Bounds.W/2, Y: trigger.Bounds.Y + trigger.Bounds.H/2})
 			tt.Frame()
-			if reduced && tt.FramePending() {
+			if reduced && tt.FrameRequested() {
 				t.Fatal("ReduceMotion 开启时弹出一览不应请求下一帧")
 			}
 			tt.Advance(time.Second)
-			if tt.FramePending() {
+			if tt.FrameRequested() {
 				t.Fatal("一览弹出动画结束后不应继续请求下一帧")
 			}
 
@@ -717,13 +720,14 @@ func TestPreviewDesignPickFinalizeStatesAndMotion(t *testing.T) {
 			swarmPanelMu.Lock()
 			hp.setStateLocked(doneState)
 			swarmPanelMu.Unlock()
+			s.invalidate()
 
 			tt.Frame()
-			if reduced && tt.FramePending() {
+			if reduced && tt.FrameRequested() {
 				t.Fatal("ReduceMotion 开启时切换为已定稿不应请求下一帧")
 			}
 			tt.Advance(time.Second)
-			if tt.FramePending() {
+			if tt.FrameRequested() {
 				t.Fatal("已定稿徽标过渡结束后不应继续请求下一帧")
 			}
 		}

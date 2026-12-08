@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/git"
 	"mcode/internal/locale"
@@ -52,21 +53,59 @@ func setReviewCardOpenLocked(dp *diffPanelState, path string, open bool) {
 	dp.cardOpen[path] = open
 }
 
+type listController struct {
+	visibleFn    func() (int, int)
+	scrollToFn   func(int, style.Alignment)
+	pendingRow   int
+	pendingAlign style.Alignment
+	hasPending   bool
+}
+
+func (c *listController) Visible() (int, int) {
+	if c == nil || c.visibleFn == nil {
+		return 0, -1
+	}
+	return c.visibleFn()
+}
+
+func (c *listController) ScrollTo(row int, align style.Alignment) {
+	if c == nil {
+		return
+	}
+	if c.scrollToFn != nil {
+		c.scrollToFn(row, align)
+		return
+	}
+	c.pendingRow, c.pendingAlign, c.hasPending = row, align, true
+}
+
+func bindListController[T any, K comparable](c *listController, l *ui.ListElement[T, K]) {
+	if c == nil || l == nil {
+		return
+	}
+	c.visibleFn = l.Visible
+	c.scrollToFn = func(i int, align style.Alignment) { l.ScrollTo(i, align) }
+	if c.hasPending {
+		c.hasPending = false
+		l.ScrollTo(c.pendingRow, c.pendingAlign)
+	}
+}
+
 // reviewCardNote 是卡片正文里一行灰字说明（二进制、过大、读取失败等），可带重试。
-func reviewCardNote(c *ui.Context, key, text string, retry func()) {
-	ui.Row(c.Key(key)).FillWidth().Padding(Space3, Space4).Gap(Space2).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, text).FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c)).Grow(1).Shrink(1).MinWidth(0)
+func reviewCardNote(key, text string, retry func()) {
+	ui.Row().Key(key).Style(style.Width(style.Fill), style.Padding(Space3, Space4), style.Gap(Space2), style.Align(style.Center)).Children(func() {
+		ui.Text(text).Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.TextMuted), style.Grow(1), style.MinWidth(0))
 		if retry != nil {
-			Button(c, ButtonOpts{Key: key + "-retry", Text: locale.T("commonRetry"), Variant: ButtonGhost, Size: ControlSM, OnClick: retry})
+			Button(ButtonOpts{Key: key + "-retry", Text: locale.T("commonRetry"), Variant: ButtonGhost, Size: ControlSM, OnClick: retry})
 		}
 	})
 }
 
 // reviewCardLoading 是卡片正文读取中的一行：小号加载指示加灰字，与 reviewCardNote 同一行高。
-func reviewCardLoading(c *ui.Context, key string) {
-	ui.Row(c.Key(key)).FillWidth().Padding(Space3, Space4).Gap(Space2).AlignItems(ui.Center).Children(func() {
-		LoadingIndicator(c, key+"-spinner", "", IconSM)
-		ui.Text(c, locale.T("gitLoading")).FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c))
+func reviewCardLoading(key string) {
+	ui.Row().Key(key).Style(style.Width(style.Fill), style.Padding(Space3, Space4), style.Gap(Space2), style.Align(style.Center)).Children(func() {
+		LoadingIndicator(key+"-spinner", "", IconSM)
+		ui.Text(locale.T("gitLoading")).Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.TextMuted))
 	})
 }
 
@@ -75,12 +114,13 @@ type reviewCardsController struct {
 }
 
 // prepareReviewCards 准备审阅文件卡片列表的按行渲染与快捷键/滚动状态；可在独立列表或统一时间轴列表中按偏移量调用。
-func prepareReviewCards(c *ui.Context, s *chatState, dp *diffPanelState, host ui.Element, tid string, snapshot ReviewSnapshot, g *reviewGit, rh reviewHost, list *ui.ListState, rowOffset int, railWidth float32) reviewCardsController {
+func prepareReviewCards(s *chatState, dp *diffPanelState, host ui.Element, tid string, snapshot ReviewSnapshot, g *reviewGit, rh reviewHost, list *listController, rowOffset int, railWidth float32) reviewCardsController {
+	bindGitPaneUIContext(s, ui.Current())
 	files := snapshot.Files
 	base := reviewKey(s, tid, snapshot, "")
 	scope := reviewScope(snapshot.Scope)
 	diffPanelMu.Lock()
-	selected, scrolled, split, width := dp.selectedPath, dp.scrolledPath, dp.preferSplit, dp.reviewWidth
+	selected := dp.selectedPath
 	readKeys := dp.readKeys
 	reads := make([]bool, len(files))
 	opens := make([]bool, len(files))
@@ -92,30 +132,31 @@ func prepareReviewCards(c *ui.Context, s *chatState, dp *diffPanelState, host ui
 		opens[i] = reviewCardOpen(dp, file.Path)
 		touched[i] = scope == "all" && dp.sessionFiles[file.Path]
 	}
-	// 跟随、时间线或恢复的选中文件：滚到它的文件头并展开。
-	if selected != scrolled {
-		dp.scrolledPath = selected
-		for i, file := range files {
-			if file.Path == selected {
-				setReviewCardOpenLocked(dp, file.Path, true)
-				opens[i] = true
-				list.ScrollTo(rowOffset+2*i, ui.Start)
-				break
-			}
-		}
-	}
-	// 上一帧可见行加前后预建的余量；正文还在加载时每张卡片很矮，一屏能放下很多张。
-	first, last := list.Visible()
-	visFirst := max(first, rowOffset)
-	visLast := min(last, rowOffset+2*len(files)-1)
-	if visLast < visFirst {
-		dp.cacheLimit = 4
-	} else {
-		dp.cacheLimit = (visLast-visFirst)/2 + 4
-	}
 	diffPanelMu.Unlock()
+	// 跟随、时间线或恢复改变选中文件时，展开并滚动到它。
+	ui.Watch(func() uint64 { return gitPaneAreaSignal(s, "pane").Get() }, func(_, _ uint64) {
+		diffPanelMu.Lock()
+		path := dp.selectedPath
+		if path == dp.scrolledPath {
+			diffPanelMu.Unlock()
+			return
+		}
+		dp.scrolledPath = path
+		i := slices.IndexFunc(files, func(file ReviewFile) bool { return file.Path == path })
+		if i >= 0 {
+			setReviewCardOpenLocked(dp, path, true)
+			opens[i] = true
+		}
+		diffPanelMu.Unlock()
+		if i >= 0 {
+			list.ScrollTo(rowOffset+2*i, style.Start)
+		}
+	})
 
 	current := func() int {
+		diffPanelMu.Lock()
+		selected := dp.selectedPath
+		diffPanelMu.Unlock()
 		first, _ := list.Visible()
 		for i, file := range files {
 			if file.Path == selected {
@@ -130,11 +171,12 @@ func prepareReviewCards(c *ui.Context, s *chatState, dp *diffPanelState, host ui
 		diffPanelMu.Lock()
 		dp.scrolledPath = files[i].Path
 		diffPanelMu.Unlock()
-		list.ScrollTo(rowOffset+2*i, ui.Start)
+		list.ScrollTo(rowOffset+2*i, style.Start)
 	}
 	toggleCard := func(i int) {
 		diffPanelMu.Lock()
-		setReviewCardOpenLocked(dp, files[i].Path, !opens[i])
+		curOpen := reviewCardOpen(dp, files[i].Path)
+		setReviewCardOpenLocked(dp, files[i].Path, !curOpen)
 		dp.scrolledPath = files[i].Path
 		diffPanelMu.Unlock()
 		selectReviewFile(s, dp, tid, files[i].Path, rh)
@@ -144,36 +186,44 @@ func prepareReviewCards(c *ui.Context, s *chatState, dp *diffPanelState, host ui
 		key.path = files[i].Path
 		toggleReviewRead(dp, reviewReadKey(key, files[i]))
 		diffPanelMu.Lock()
+		wasRead := slices.Contains(dp.readKeys, reviewReadKey(key, files[i]))
 		// 标记已查看后收起并把文件头顶到最上，下一个文件紧接着出现；取消已查看不自动展开。
-		if !reads[i] {
+		if wasRead {
 			setReviewCardOpenLocked(dp, files[i].Path, false)
 		}
 		diffPanelMu.Unlock()
 		rememberReviewPreference(s, dp, tid)
-		if !reads[i] {
-			list.ScrollTo(rowOffset+2*i, ui.Start)
+		if wasRead {
+			list.ScrollTo(rowOffset+2*i, style.Start)
 		}
-		s.invalidate()
+		invalidateGitPaneArea(s, "pane")
 	}
-	for _, key := range []ui.Key{ui.KeyJ, ui.KeyBracketRight} {
-		if host.Shortcut(0, key) {
-			focus(current() + 1)
-		}
-	}
-	for _, key := range []ui.Key{ui.KeyK, ui.KeyBracketLeft} {
-		if host.Shortcut(0, key) {
-			focus(current() - 1)
-		}
-	}
-	if host.Shortcut(0, ui.KeyV) {
-		toggleRead(current())
-	}
-	commitSelected := list.Selected != nil && *list.Selected >= rowOffset+2*len(files) && list.Focused(c)
-	if !commitSelected && host.Shortcut(0, ui.KeyEnter) {
-		toggleCard(current())
-	}
-	if g != nil && host.Shortcut(0, ui.KeySpace) {
-		g.toggleStage(s, files[current()].Path)
+	if host.Valid() && len(files) > 0 {
+		host.OnKey(func(k ui.KeyEvent) bool {
+			if k.Mods != 0 {
+				return false
+			}
+			switch k.Key {
+			case ui.KeyJ, ui.KeyBracketRight:
+				focus(current() + 1)
+				return true
+			case ui.KeyK, ui.KeyBracketLeft:
+				focus(current() - 1)
+				return true
+			case ui.KeyV:
+				toggleRead(current())
+				return true
+			case ui.KeyEnter:
+				toggleCard(current())
+				return true
+			case ui.KeySpace:
+				if g != nil {
+					g.toggleStage(s, files[current()].Path)
+					return true
+				}
+			}
+			return false
+		})
 	}
 
 	return reviewCardsController{
@@ -181,18 +231,60 @@ func prepareReviewCards(c *ui.Context, s *chatState, dp *diffPanelState, host ui
 			i := relRow / 2
 			file := files[i]
 			if relRow%2 == 0 {
-				renderReviewCardHead(c, s, dp, tid, file, opens[i], reads[i], touched[i], file.Path == selected, railWidth, g, rh, func() { toggleCard(i) }, func() { toggleRead(i) })
+				renderReviewCardHead(s, dp, tid, file, opens[i], reads[i], touched[i], file.Path == selected, railWidth, g, rh, func() { toggleCard(i) }, func() { toggleRead(i) })
 				return
 			}
 			renderBody := func() {
-				motionUnfoldBody(c, "review-card-body-"+file.Path, opens[i], func() {
-					renderReviewFile(c, s, dp, tid, snapshot, file, split, max(0, width-railWidth))
+				openFn := func() bool {
+					if s != nil {
+						gitPaneAreaSignal(s, "pane").Get()
+					}
+					diffPanelMu.Lock()
+					op := reviewCardOpen(dp, file.Path)
+					diffPanelMu.Unlock()
+					return op
+				}
+				motionUnfoldBody("review-card-body-"+file.Path, openFn, func() {
+					diffPanelMu.Lock()
+					if dp.mountedBodies == nil {
+						dp.mountedBodies = make(map[reviewDiffKey]int)
+					}
+					key := base
+					key.path = file.Path
+					dp.mountedBodies[key]++
+					diffPanelMu.Unlock()
+					ui.OnCleanup(func() {
+						diffPanelMu.Lock()
+						if dp.mountedBodies[key]--; dp.mountedBodies[key] == 0 {
+							delete(dp.mountedBodies, key)
+						}
+						dp.contentOrder = trimReviewCache(dp, dp.contents, dp.contentOrder)
+						dp.viewOrder = trimReviewCache(dp, dp.views, dp.viewOrder)
+						diffPanelMu.Unlock()
+					})
+					type editorInput struct {
+						entry reviewContentEntry
+						split bool
+					}
+					// 草稿更新只刷新注解。文件内容或布局变化才重建编辑器。
+					ui.DynamicOn(func() editorInput {
+						gitPaneAreaSignal(s, "pane").Get()
+						diffPanelMu.Lock()
+						defer diffPanelMu.Unlock()
+						input := editorInput{split: dp.preferSplit && dp.reviewWidth-railWidth >= reviewWideWidth}
+						if entry := dp.contents[key]; entry != nil && !entry.loading {
+							input.entry = *entry
+						}
+						return input
+					}, func(input editorInput) {
+						renderReviewFile(s, dp, tid, snapshot, file, input.split, reviewWideWidth)
+					})
 				})
 			}
 			if railWidth > 0 {
-				ui.Row(c.Key("git-all-file-body-row-" + file.Path)).FillWidth().AlignItems(ui.Stretch).Background(ThemeWindowBg(c)).Children(func() {
-					renderGitTimelineRailLine(c, railWidth)
-					ui.Column(c.Key("git-all-file-body-content-" + file.Path)).Grow(1).MinWidth(0).Children(renderBody)
+				ui.Row().Key("git-all-file-body-row-"+file.Path).Style(style.Width(style.Fill), style.Align(style.Stretch), style.Background(style.Palette.Background)).Children(func() {
+					renderGitTimelineRailLine(railWidth)
+					ui.Column().Key("git-all-file-body-content-"+file.Path).Style(style.Grow(1), style.MinWidth(0)).Children(renderBody)
 				})
 				return
 			}
@@ -202,140 +294,224 @@ func prepareReviewCards(c *ui.Context, s *chatState, dp *diffPanelState, host ui
 }
 
 // renderReviewCards 把改动渲染为连续滚动的文件卡片：文件头吸顶，正文展开时才读取全文。
-func renderReviewCards(c *ui.Context, s *chatState, dp *diffPanelState, host ui.Element, tid string, snapshot ReviewSnapshot, g *reviewGit, rh reviewHost) {
+func renderReviewCards(s *chatState, dp *diffPanelState, host ui.Element, tid string, snapshot ReviewSnapshot, g *reviewGit, rh reviewHost) {
 	files := snapshot.Files
-	ctrl := prepareReviewCards(c, s, dp, host, tid, snapshot, g, rh, &dp.rowsList, 0, 0)
-	dp.rowsList.Key = func(i int) any { return reviewRowKey{files[i/2].Path, i%2 == 1} }
-	dp.rowsList.Header = func(i int) bool { return i%2 == 0 }
-	ui.List(c.Key("review-files"), &dp.rowsList, 2*len(files), ctrl.renderRow).Grow(1).MinHeight(0).FillWidth()
+	var ctrlBox listController
+	ctrl := prepareReviewCards(s, dp, host, tid, snapshot, g, rh, &ctrlBox, 0, 0)
+	type reviewCardRowItem struct {
+		relRow int
+		key    reviewRowKey
+		header bool
+	}
+	items := make([]reviewCardRowItem, 2*len(files))
+	for i := range items {
+		items[i] = reviewCardRowItem{
+			relRow: i,
+			key:    reviewRowKey{files[i/2].Path, i%2 == 1},
+			header: i%2 == 0,
+		}
+	}
+	l := ui.List(items, func(it reviewCardRowItem) reviewRowKey { return it.key }, func(it reviewCardRowItem, _ ui.ListRow) {
+		ctrl.renderRow(it.relRow)
+	})
+	l.Header(func(it reviewCardRowItem) bool { return it.header })
+	l.Key("review-files").Style(style.Grow(1), style.MinHeight(0), style.Width(style.Fill))
+	bindListController(&ctrlBox, l)
 }
 
 // renderReviewCardHead 渲染吸顶文件头：暂存勾选、开合箭头、状态、本线程圆点、文件名与目录、增删行数、悬停操作与已查看。
-func renderReviewCardHead(c *ui.Context, s *chatState, dp *diffPanelState, tid string, file ReviewFile, open, read, threadTouched, selected bool, railWidth float32, g *reviewGit, rh reviewHost, onToggle, onRead func()) {
-	// 吸顶时下方正文会滚过，底色必须不透明。
-	bg := ThemeWindowBg(c)
-	if rh.dialog {
-		bg = ThemeSurface(c)
+func renderReviewCardHead(s *chatState, dp *diffPanelState, tid string, file ReviewFile, open, read, threadTouched, selected bool, railWidth float32, g *reviewGit, rh reviewHost, onToggle, onRead func()) {
+	hoveredSig := ui.NewSignal(false)
+	openSig := ui.NewSignal(open)
+	readSig := ui.NewSignal(read)
+	selectedSig := ui.NewSignal(selected)
+	if s != nil && dp != nil {
+		baseKey := reviewDiffKey{workspace: reviewWorkspace(s, tid), threadID: tid, scope: reviewScope(dp.scope), turnID: dp.turnID, base: dp.snapshot.BaseRevision, head: dp.snapshot.HeadRevision, path: file.Path, prNumber: dp.snapshot.Number}
+		ui.Watch(gitPaneAreaSignal(s, "pane").Get, func(_, _ uint64) {
+			diffPanelMu.Lock()
+			openSig.Set(reviewCardOpen(dp, file.Path))
+			readSig.Set(slices.Contains(dp.readKeys, reviewReadKey(baseKey, file)))
+			selectedSig.Set(dp.selectedPath == file.Path)
+			diffPanelMu.Unlock()
+		})
 	}
-	head := ui.Row(c.Key("review-card-head-" + file.Path)).Label(file.Path).FillWidth().Height(reviewCardHeadHeight).AlignItems(ui.Center).Focusable().OnClick(onToggle)
-	hovered := head.Hovered()
-	switch {
-	case selected:
-		bg = bg.Mix(ThemeAccent(c), 0.08)
-	case hovered:
-		bg = bg.Mix(ThemePrimaryText(c), 0.04)
+
+	headBg := func() style.Color {
+		// 吸顶时下方正文会滚过，底色必须不透明。
+		bg := ThemeWindowBg()
+		if rh.dialog {
+			bg = ThemeSurface()
+		}
+		if selectedSig.Get() {
+			bg = bg.Mix(ThemeAccent(), 0.08)
+		}
+		if hoveredSig.Get() {
+			bg = bg.Mix(ThemePrimaryText(), 0.04)
+		}
+		return bg
 	}
-	head.Background(bg)
-	menu := func(m *ui.Menu) { reviewFileMenu(m, c, s, dp, tid, file, g, rh) }
+	var headBorder []style.Attr
+	if railWidth > 0 {
+		headBorder = []style.Attr{style.Gap(0)}
+	} else {
+		headBorder = []style.Attr{
+			style.Padding(0, Space2, 0, Space1),
+			style.Gap(Space1),
+			style.BorderWidth(0, 0, Hairline, 0),
+			style.BorderColor(style.Palette.Border),
+		}
+	}
+	headAttrs := append([]style.Attr{
+		style.Width(style.Fill),
+		style.Height(reviewCardHeadHeight),
+		style.Align(style.Center),
+		style.Background(headBg),
+	}, headBorder...)
+	head := ui.Row().Key("review-card-head-" + file.Path).Label(file.Path).Style(headAttrs...).OnHover(hoveredSig.Set).Focusable().OnClick(onToggle)
+	head.OnKey(func(k ui.KeyEvent) bool {
+		if k.Mods != 0 || k.Key != ui.KeyEnter || !head.Focused() {
+			return false
+		}
+		onToggle()
+		return true
+	})
+	menu := func(m *ui.Menu) { reviewFileMenu(m, s, dp, tid, file, g, rh) }
 	head.ContextMenu(menu)
 	renderContent := func() {
 		if g != nil {
-			g.renderStageBox(c, s, file.Path)
+			g.renderStageBox(s, file.Path)
 		}
-		target := float32(0)
-		if open {
-			target = 1
-		}
-		if reduceMotion(c) {
-			head.Jump("open", target)
-		}
-		turn := head.AnimateTo("open", target, ui.Animation{Duration: animateDuration(c, motionFast), Ease: motionEaseStandard})
-		label := ui.Row(c.Key("review-file-"+file.Path)).Grow(1).MinWidth(0).Height(reviewCardHeadHeight).Padding(0, Space1).Gap(Space2).Justify(ui.Start).AlignItems(ui.Center)
+		label := ui.Row().Key("review-file-"+file.Path).Style(style.Grow(1), style.MinWidth(0), style.Height(reviewCardHeadHeight), style.Padding(0, Space1), style.Gap(Space2), style.Justify(style.Start), style.Align(style.Center))
 		label.Children(func() {
-			ui.Icon(c, IconChevronRight()).Size(IconSM, IconSM).TextColor(ThemeTertiaryText(c)).Rotate(90 * turn).Shrink(0)
-			letter, color := gitStatusPresentation(c, reviewStatusCode(file.Status))
-			ui.Text(c, letter).Font("monospace").FontSize(uiFont(TypeCaption)).FontWeight(600).TextColor(color).Width(Space3).Shrink(0)
+			ui.Icon(IconChevronRight()).Style(
+				style.Width(IconSM),
+				style.Height(IconSM),
+				style.TextColor(ThemeTertiaryText),
+				style.NoShrink(true),
+				style.Rotate(func() float32 {
+					if openSig.Get() {
+						return 90
+					}
+					return 0
+				}),
+				style.When(func() bool { return !reduceMotion() }, motionChevronRotateStyle),
+			)
+			letter, color := gitStatusPresentation(reviewStatusCode(file.Status))
+			ui.Text(letter).Style(style.Font("monospace"), style.FontSize(uiFontBind(TypeCaption)), style.FontWeight(600), style.TextColor(color), style.Width(Space3), style.NoShrink(true))
 			if threadTouched {
-				ui.Box(c.Key("review-thread-dot-"+file.Path)).Label(locale.T("gitReviewChatChangeAria", "path", file.Path)).Size(Space2, Space2).Radius(RadiusPill).Background(ThemeAccent(c)).Shrink(0)
+				ui.Box().Key("review-thread-dot-"+file.Path).Label(locale.T("gitReviewChatChangeAria", "path", file.Path)).Style(style.Width(Space2), style.Height(Space2), style.Radius(RadiusPill), style.Background(style.Palette.Accent), style.NoShrink(true))
 			}
 			name := path.Base(file.Path)
-			nameColor := ThemePrimaryText(c)
-			if read {
-				nameColor = ThemeTertiaryText(c)
-			}
-			ui.Text(c, name).FontSize(uiFont(TypeFootnote)).TextColor(nameColor).SingleLine().Shrink(1).MinWidth(0)
+			ui.Text(name).Style(
+				style.FontSize(uiFontBind(TypeFootnote)),
+				style.TextColor(func() style.Color {
+					if readSig.Get() {
+						return ThemeTertiaryText()
+					}
+					return ThemePrimaryText()
+				}),
+				style.SingleLine(true),
+				style.MinWidth(0),
+			)
 			if dir := path.Dir(file.Path); dir != "." {
-				ui.Text(c, dir).FontSize(uiFont(TypeCaption)).TextColor(ThemeTertiaryText(c)).SingleLine().TruncateStart().Shrink(1).MinWidth(0)
+				ui.Text(dir).Style(style.FontSize(uiFontBind(TypeCaption)), style.TextColor(ThemeTertiaryText), style.SingleLine(true), style.MinWidth(0)).TruncateStart()
 			}
 		})
 		if file.Additions > 0 {
-			ui.Text(c, "+"+strconv.Itoa(file.Additions)).Font("monospace").FontSize(uiFont(TypeCaption)).TextColor(ThemeSuccess(c)).Shrink(0)
+			ui.Text("+"+strconv.Itoa(file.Additions)).Style(style.Font("monospace"), style.FontSize(uiFontBind(TypeCaption)), style.TextColor(style.Palette.Success), style.NoShrink(true))
 		}
 		if file.Deletions > 0 {
-			ui.Text(c, "−"+strconv.Itoa(file.Deletions)).Font("monospace").FontSize(uiFont(TypeCaption)).TextColor(ThemeDanger(c)).Shrink(0)
+			ui.Text("−"+strconv.Itoa(file.Deletions)).Style(style.Font("monospace"), style.FontSize(uiFontBind(TypeCaption)), style.TextColor(style.Palette.Danger), style.NoShrink(true))
 		}
 		if g != nil {
-			g.renderFileAction(c, s, dp, file.Path, hovered)
+			g.renderFileAction(s, dp, file.Path, hoveredSig.Get)
 		}
-		more := IconButton(c, IconButtonProps{Key: "review-file-more-" + file.Path, Icon: IconMoreHorizontal(), Label: locale.T("gitMoreOps"), Variant: ButtonGhost, Size: ControlXS}).Menu(menu)
-		if !hovered && !more.Focused() {
-			more.Opacity(0)
-		}
-		renderReviewReadButton(c, file.Path, read, hovered, onRead)
+		moreFocusedSig := ui.NewSignal(false)
+		ui.Box().Style(style.Opacity(func() float32 {
+			if !hoveredSig.Get() && !moreFocusedSig.Get() {
+				return 0
+			}
+			return 1
+		})).Children(func() {
+			more := IconButton(IconButtonProps{Key: "review-file-more-" + file.Path, Icon: IconMoreHorizontal(), Label: locale.T("gitMoreOps"), Variant: ButtonGhost, Size: ControlXS})
+			more.OnFocus(moreFocusedSig.Set)
+			more.Menu(menu)
+		})
+		renderReviewReadButton(file.Path, readSig.Get, hoveredSig.Get, onRead)
 	}
 	if railWidth > 0 {
-		head.Gap(0).Children(func() {
-			renderGitTimelineRailLine(c, railWidth)
-			ui.Row(c.Key("review-card-head-content-"+file.Path)).Grow(1).MinWidth(0).Height(reviewCardHeadHeight).Padding(0, Space2, 0, Space1).Gap(Space1).AlignItems(ui.Center).BorderWidth(0, 0, Hairline, 0).BorderColor(ThemeBorder(c)).Children(renderContent)
+		head.Children(func() {
+			renderGitTimelineRailLine(railWidth)
+			ui.Row().Key("review-card-head-content-"+file.Path).Style(style.Grow(1), style.MinWidth(0), style.Height(reviewCardHeadHeight), style.Padding(0, Space2, 0, Space1), style.Gap(Space1), style.Align(style.Center), style.BorderColor(style.Palette.Border), style.BorderWidth(0, 0, Hairline, 0)).Children(renderContent)
 		})
 		return
 	}
-	head.Padding(0, Space2, 0, Space1).Gap(Space1).BorderWidth(0, 0, Hairline, 0).BorderColor(ThemeBorder(c)).Children(renderContent)
+	head.Children(renderContent)
 }
 
 // renderReviewReadButton 是文件头末尾的「已查看」：未查看时只在悬停出现，已查看时常驻对勾。
-func renderReviewReadButton(c *ui.Context, filePath string, read, hovered bool, onClick func()) {
-	label := locale.T("gitReviewMarkViewed")
-	if read {
-		label = locale.T("gitReviewMarkUnviewed")
-	}
-	button := ui.ButtonBase(c.Key("review-read-"+filePath)).Label(label).Tooltip(label).Size(ControlXS, ControlXS).Radius(RadiusSM).Justify(ui.Center).AlignItems(ui.Center)
-	scale := motionPressScale(c, button, "button-press-scale", button.Pressed())
-	button.Scale(scale, scale)
-	target := float32(0)
-	if read {
-		target = 1
-	}
-	if reduceMotion(c) {
-		button.Jump("read", target)
-	}
-	amount := button.AnimateTo("read", target, ui.Animation{Duration: animateDuration(c, motionFast), Ease: motionEaseStandard})
-	if !read && !hovered && !button.Focused() {
-		button.Opacity(0)
-	}
-	if button.Clicked() {
-		onClick()
-	}
-	button.Children(func() {
-		icon := IconEye()
-		if read {
-			icon = IconCheck()
+func renderReviewReadButton(filePath string, read, hovered func() bool, onClick func()) {
+	focusedSig := ui.NewSignal(false)
+	label := func() string {
+		if read() {
+			return locale.T("gitReviewMarkUnviewed")
 		}
-		ui.Icon(c, icon).Size(IconSM, IconSM).TextColor(ThemeSecondaryText(c).Mix(ThemeAccent(c), amount))
+		return locale.T("gitReviewMarkViewed")
+	}
+	button := ui.ButtonBase().Key("review-read-"+filePath).Label(label).Tooltip(label).Style(
+		style.Width(ControlXS),
+		style.Height(ControlXS),
+		style.Radius(RadiusSM),
+		style.Justify(style.Center),
+		style.Align(style.Center),
+		style.Opacity(func() float32 {
+			if !read() && !hovered() && !focusedSig.Get() {
+				return 0
+			}
+			return 1
+		}),
+		composerPressStyle(true),
+	)
+	button.OnFocus(focusedSig.Set)
+	button.OnClick(func() {
+		onClick()
+	})
+	button.Children(func() {
+		ui.Dynamic(func() {
+			isRead := read()
+			icon := IconEye()
+			fg := ThemeSecondaryText()
+			if isRead {
+				icon = IconCheck()
+				fg = ThemeAccent()
+			}
+			ui.Icon(icon).Style(style.Width(IconSM), style.Height(IconSM), style.TextColor(fg))
+		})
 	})
 }
 
 // reviewFileMenu 是文件头「⋯」与右键菜单：「未提交」范围复用 Git 文件菜单，其余范围只给通用项。
-func reviewFileMenu(m *ui.Menu, c *ui.Context, s *chatState, dp *diffPanelState, tid string, file ReviewFile, g *reviewGit, rh reviewHost) {
+func reviewFileMenu(m *ui.Menu, s *chatState, dp *diffPanelState, tid string, file ReviewFile, g *reviewGit, rh reviewHost) {
+	c := ui.Current()
 	if g != nil {
-		entry, ok := g.entries[file.Path]
+		entry, ok := g.entry(file.Path)
 		if !ok {
 			entry = git.StatusEntry{Path: file.Path}
 		}
-		gitFileMenu(m, c, s, tid, g.ps, entry, func() {
+		gitFileMenu(m, s, tid, g.ps, entry, func() {
 			diffPanelMu.Lock()
 			dp.gitDetail = file.Path
 			diffPanelMu.Unlock()
-			s.invalidate()
+			invalidateGitPaneArea(s, "pane")
 		})
 		return
 	}
 	deleted := reviewStatusCode(file.Status) == 'D'
 	if !rh.dialog {
-		if m.Item(locale.T("gitOpenInEditor")).Disabled(deleted).Chosen() {
+		m.Item(locale.T("gitOpenInEditor")).Disabled(deleted).OnClick(func() {
 			s.openFileManagerFileExternal(tid, file.Path)
-		}
-		if m.Item(locale.T("gitRevealInFiles")).Disabled(deleted).Chosen() {
+		})
+		m.Item(locale.T("gitRevealInFiles")).Disabled(deleted).OnClick(func() {
 			inspectorSelect(s, sidePaneFileID, false)
 			dir := path.Dir(file.Path)
 			if dir == "." {
@@ -343,11 +519,11 @@ func reviewFileMenu(m *ui.Menu, c *ui.Context, s *chatState, dp *diffPanelState,
 			}
 			s.fileTreeRevealDir(tid, dir)
 			s.fileTreeSelect(file.Path, 0)
-		}
+		})
 	}
-	if m.Item(locale.T("gitCopyPath")).Chosen() {
+	m.Item(locale.T("gitCopyPath")).OnClick(func() {
 		c.WriteClipboard(file.Path)
-	}
+	})
 }
 
 // reviewGit 是「未提交」范围下改动面板借用的 Git 状态：暂存、撤销、冲突与提交框。
@@ -408,8 +584,32 @@ func reviewGitSyncPaths(s *chatState, dp *diffPanelState, g *reviewGit, tid stri
 }
 
 // staged 返回文件的暂存状态：全部暂存、部分暂存（索引与工作区都有改动）。
-func (g *reviewGit) staged(p string) (all, partial bool) {
+func (g *reviewGit) entry(p string) (git.StatusEntry, bool) {
+	if g.ps != nil {
+		g.ps.mu.Lock()
+		defer g.ps.mu.Unlock()
+		for _, e := range g.ps.entries {
+			if e.Path == p {
+				return e, true
+			}
+		}
+		return git.StatusEntry{}, false
+	}
 	e, ok := g.entries[p]
+	return e, ok
+}
+
+func (g *reviewGit) state() (busy bool, pending string, pendingShown bool) {
+	if g.st != nil {
+		g.st.mu.Lock()
+		defer g.st.mu.Unlock()
+		return g.st.busy, g.st.pending, g.st.pendingShown
+	}
+	return g.busy, g.pending, g.pendingShown
+}
+
+func (g *reviewGit) staged(p string) (all, partial bool) {
+	e, ok := g.entry(p)
 	if !ok || e.Index == 0 || e.Index == ' ' || e.Index == '?' {
 		return false, false
 	}
@@ -420,8 +620,9 @@ func (g *reviewGit) staged(p string) (all, partial bool) {
 }
 
 func (g *reviewGit) toggleStage(s *chatState, p string) {
-	e, ok := g.entries[p]
-	if !ok || gitEntryConflicted(e) || g.busy {
+	e, ok := g.entry(p)
+	busy, _, _ := g.state()
+	if !ok || gitEntryConflicted(e) || busy {
 		return
 	}
 	all, _ := g.staged(p)
@@ -435,58 +636,75 @@ func (g *reviewGit) toggleStage(s *chatState, p string) {
 }
 
 // renderStageBox 渲染文件头最左侧的暂存勾选框；冲突文件留空位保持对齐。
-func (g *reviewGit) renderStageBox(c *ui.Context, s *chatState, p string) {
-	e, ok := g.entries[p]
-	if !ok || gitEntryConflicted(e) {
-		ui.Box(c).Size(ControlXS, ControlXS).Shrink(0)
-		return
-	}
-	all, partial := g.staged(p)
-	label := locale.T("gitStage")
-	if all {
-		label = locale.T("gitUnstage")
-	}
-	box := ui.ButtonBase(c.Key("review-stage-"+p)).Label(label).Tooltip(label).Size(ControlXS, ControlXS).Disabled(g.busy).Justify(ui.Center).AlignItems(ui.Center).Shrink(0)
-	if box.Clicked() {
-		g.toggleStage(s, p)
-	}
-	box.Children(func() {
-		if g.pending == "stage:"+p && g.pendingShown {
-			LoadingIndicator(c, "review-stage-loading", "", IconSM, ThemePrimaryText(c))
+func (g *reviewGit) renderStageBox(s *chatState, p string) {
+	ui.Dynamic(func() {
+		if s != nil {
+			gitPaneAreaSignal(s, "pane").Get()
+			gitPaneAreaSignal(s, "changes").Get()
+		}
+		e, ok := g.entry(p)
+		if !ok || gitEntryConflicted(e) {
+			ui.Box().Style(style.Width(ControlXS), style.Height(ControlXS), style.NoShrink(true))
 			return
 		}
-		mark := ui.Box(c.Key("mark")).Size(Space4-Space1, Space4-Space1).Radius(RadiusXS).Justify(ui.Center).AlignItems(ui.Center).Transition(motionFeedback(c))
-		if all || partial {
-			mark.Background(ThemeAccent(c))
-		} else {
-			mark.Border(1, ThemeTertiaryText(c))
-			if box.Hovered() {
-				mark.Border(1, ThemeSecondaryText(c))
-			}
+		all, partial := g.staged(p)
+		_, pending, pendingShown := g.state()
+		label := locale.T("gitStage")
+		if all {
+			label = locale.T("gitUnstage")
 		}
-		mark.Children(func() {
-			switch {
-			case all:
-				ui.Icon(c, IconCheck()).Size(Space3, Space3).TextColor(ThemeOnAccent(c))
-			case partial:
-				ui.Box(c).Size(Space2, Hairline*2).Radius(RadiusPill).Background(ThemeOnAccent(c))
+		box := ui.ButtonBase().Key("review-stage-"+p).Label(label).Tooltip(label).Style(style.Width(ControlXS), style.Height(ControlXS), style.Justify(style.Center), style.Align(style.Center), style.NoShrink(true)).Disabled(func() bool {
+			if s != nil {
+				gitPaneAreaSignal(s, "changes").Get()
 			}
+			busy, _, _ := g.state()
+			return busy
+		})
+		box.OnClick(func() {
+			g.toggleStage(s, p)
+		})
+		box.Children(func() {
+			if pending == "stage:"+p && pendingShown {
+				LoadingIndicator("review-stage-loading", "", IconSM, ThemePrimaryText())
+				return
+			}
+			markStyle := style.Of(
+				style.Width(Space3),
+				style.Height(Space3),
+				style.Radius(RadiusXS),
+				style.Justify(style.Center),
+				style.Align(style.Center), motionFeedback(),
+			)
+			if all || partial {
+				markStyle = style.Of(markStyle, style.Background(style.Palette.Accent))
+			} else {
+				markStyle = style.Of(markStyle, style.BorderWidth(1), style.BorderColor(ThemeTertiaryText), style.Hover(style.BorderColor(style.Palette.TextMuted)))
+			}
+			mark := ui.Box().Key("mark").Style(markStyle)
+			mark.Children(func() {
+				switch {
+				case all:
+					ui.Icon(IconCheck()).Style(style.Width(Space3), style.Height(Space3), style.TextColor(style.Palette.AccentText))
+				case partial:
+					ui.Box().Style(style.Width(Space2), style.Height(Space0), style.Radius(RadiusPill), style.Background(style.Palette.AccentText))
+				}
+			})
 		})
 	})
 }
 
 // renderFileAction 是文件头的悬停操作：冲突文件常驻「解决冲突」，其余文件悬停出现「撤销文件」。
-func (g *reviewGit) renderFileAction(c *ui.Context, s *chatState, dp *diffPanelState, p string, hovered bool) {
-	e, ok := g.entries[p]
+func (g *reviewGit) renderFileAction(s *chatState, dp *diffPanelState, p string, hovered func() bool) {
+	e, ok := g.entry(p)
 	if !ok {
 		return
 	}
 	if gitEntryConflicted(e) {
-		Button(c, ButtonOpts{Key: "review-resolve-" + p, Text: locale.T("gitResolveConflicts"), Variant: ButtonSecondary, Size: ControlXS, OnClick: func() {
+		Button(ButtonOpts{Key: "review-resolve-" + p, Text: locale.T("gitResolveConflicts"), Variant: ButtonSecondary, Size: ControlXS, OnClick: func() {
 			diffPanelMu.Lock()
 			dp.gitDetail = p
 			diffPanelMu.Unlock()
-			s.invalidate()
+			invalidateGitPaneArea(s, "pane")
 		}})
 		return
 	}
@@ -496,15 +714,47 @@ func (g *reviewGit) renderFileAction(c *ui.Context, s *chatState, dp *diffPanelS
 		tip = locale.T("gitAgentBusy")
 	}
 	key := "discard:" + p
-	b := IconButton(c, IconButtonProps{Key: "review-discard-" + p, Icon: iconRotateCcw, Label: locale.T("gitDiscardFileChanges"), Tooltip: tip, Variant: ButtonGhost, Size: ControlXS, Disabled: g.busy || agentBusy, Loading: g.pending == key && g.pendingShown, OnClick: func() {
-		g.st.mu.Lock()
-		g.st.confirmDiscardPath = p
-		g.st.mu.Unlock()
-		s.invalidate()
-	}})
-	if !hovered && !b.Focused() && !(g.pending == key && g.pendingShown) {
-		b.Opacity(0)
-	}
+	focusedSig := ui.NewSignal(false)
+	ui.Box().Style(style.Opacity(func() float32 {
+		if s != nil {
+			gitPaneAreaSignal(s, "changes").Get()
+		}
+		_, pending, pendingShown := g.state()
+		if !hovered() && !focusedSig.Get() && !(pending == key && pendingShown) {
+			return 0
+		}
+		return 1
+	})).Children(func() {
+		b := IconButton(IconButtonProps{
+			Key:     "review-discard-" + p,
+			Icon:    iconRotateCcw,
+			Label:   locale.T("gitDiscardFileChanges"),
+			Tooltip: tip,
+			Variant: ButtonGhost,
+			Size:    ControlXS,
+			Disabled: func() bool {
+				if s != nil {
+					gitPaneAreaSignal(s, "changes").Get()
+				}
+				busy, _, _ := g.state()
+				return busy || agentBusy
+			},
+			Loading: func() bool {
+				if s != nil {
+					gitPaneAreaSignal(s, "changes").Get()
+				}
+				_, pending, pendingShown := g.state()
+				return pending == key && pendingShown
+			},
+			OnClick: func() {
+				g.st.mu.Lock()
+				g.st.confirmDiscardPath = p
+				g.st.mu.Unlock()
+				invalidateGitPaneAreaFor(g.ps, "changes")
+			},
+		})
+		b.OnFocus(focusedSig.Set)
+	})
 }
 
 // openReviewUncommitted 打开 Git Tab 的「全部」范围；path 非空时直接进入该文件的逐行暂存或冲突解决。
@@ -561,7 +811,7 @@ func buildReviewHeaderMenuData(s *chatState, dp *diffPanelState, tid string, dat
 					diffPanelMu.Lock()
 					dp.preferSplit = !split
 					diffPanelMu.Unlock()
-					s.invalidate()
+					invalidateGitPaneArea(s, "pane")
 				},
 			},
 			{
@@ -574,7 +824,7 @@ func buildReviewHeaderMenuData(s *chatState, dp *diffPanelState, tid string, dat
 						setReviewCardOpenLocked(dp, file.Path, true)
 					}
 					diffPanelMu.Unlock()
-					s.invalidate()
+					invalidateGitPaneArea(s, "pane")
 				},
 			},
 			{
@@ -587,7 +837,7 @@ func buildReviewHeaderMenuData(s *chatState, dp *diffPanelState, tid string, dat
 						setReviewCardOpenLocked(dp, file.Path, false)
 					}
 					diffPanelMu.Unlock()
-					s.invalidate()
+					invalidateGitPaneArea(s, "pane")
 				},
 			},
 		},
@@ -654,7 +904,7 @@ func buildReviewHeaderMenuData(s *chatState, dp *diffPanelState, tid string, dat
 			g.st.mu.Lock()
 			g.st.confirm = true
 			g.st.mu.Unlock()
-			s.invalidate()
+			invalidateGitPaneArea(s, "pane")
 		},
 	}
 	return out
@@ -667,21 +917,19 @@ func renderReviewHeaderMenu(m *ui.Menu, s *chatState, dp *diffPanelState, tid st
 	diffPanelMu.Unlock()
 	menuData := buildReviewHeaderMenuData(s, dp, tid, data, turnID, scope)
 	for _, it := range menuData.viewItems {
-		item := m.Item(it.label).Checked(it.checked).Disabled(it.disabled)
-		if it.tooltip != "" {
-			item = item.Tooltip(it.tooltip)
+		cur := it
+		item := m.Item(cur.label).Checked(cur.checked).Disabled(cur.disabled)
+		if cur.tooltip != "" {
+			item = item.Tooltip(cur.tooltip)
 		}
-		if item.Chosen() {
-			it.onClick()
-		}
+		item.OnClick(cur.onClick)
 	}
 	if len(menuData.turns) > 0 {
 		m.Separator()
 		m.Submenu(locale.T("gitTurns"), func(m *ui.Menu) {
 			for _, opt := range menuData.turns {
-				if m.Item(opt.label).Radio(opt.checked).Chosen() {
-					opt.onClick()
-				}
+				o := opt
+				m.Item(o.label).Radio(o.checked).OnClick(o.onClick)
 			}
 		})
 	}
@@ -690,13 +938,11 @@ func renderReviewHeaderMenu(m *ui.Menu, s *chatState, dp *diffPanelState, tid st
 	}
 	m.Separator()
 	for _, it := range menuData.stageItems {
-		if m.Item(it.label).Disabled(it.disabled).Chosen() {
-			it.onClick()
-		}
+		cur := it
+		m.Item(cur.label).Disabled(cur.disabled).OnClick(cur.onClick)
 	}
 	if it := menuData.discardAll; it != nil {
-		if m.Item(it.label).Danger().Disabled(it.disabled).Chosen() {
-			it.onClick()
-		}
+		cur := it
+		m.Item(cur.label).Danger().Disabled(cur.disabled).OnClick(cur.onClick)
 	}
 }

@@ -4,6 +4,7 @@ package mcodeui
 import (
 	"fmt"
 	"github.com/egoist/mygo/i18n"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"math"
 	"mcode/internal/config"
@@ -17,37 +18,55 @@ import (
 	"unicode/utf8"
 )
 
-// afterNextSecond 对齐整秒，避免中间重建推迟计时刷新。
-func afterNextSecond(c *ui.Context) {
-	c.After(time.Second - time.Duration(c.Now().UnixNano()%int64(time.Second)))
+const timelineToolRowIconSize float32 = 11
+
+// timelineSecond supplies a reactive clock aligned to whole seconds.
+func timelineSecond(c *ui.Context) *ui.Signal[time.Time] {
+	now := ui.NewSignal(c.Now())
+	var cancel func()
+	var schedule func()
+	schedule = func() {
+		at := c.Now()
+		cancel = c.After(time.Second-time.Duration(at.UnixNano()%int64(time.Second)), func() {
+			schedule()
+			now.Set(c.Now())
+		})
+	}
+	schedule()
+	ui.OnCleanup(func() { cancel() })
+	return now
 }
 
-// toolBackgroundRunDuration 计算后台任务从创建到现在的运行时长，并按秒请求下一帧，
-// 让时长像运行中的命令一样每秒刷新；时间戳缺失或解析失败时 ok 为 false。
-func toolBackgroundRunDuration(c *ui.Context, m Message) (string, bool) {
+// toolBackgroundRunDurationAt 计算后台任务从创建到 now 的运行时长；时间戳缺失或解析失败时 ok 为 false。
+func toolBackgroundRunDurationAt(now time.Time, m Message) (string, bool) {
 	start, okStart := parseRFC3339Time(m.CreatedAt)
 	if !okStart {
 		return "", false
 	}
-	elapsed := c.Now().Sub(start)
+	elapsed := now.Sub(start)
 	if elapsed < 0 {
 		elapsed = 0
 	}
-	afterNextSecond(c)
 	return formatDuration(elapsed), true
 }
 
-// toolBackgroundBadge 返回后台任务胶囊上的状态文本「后台 · 12s」；不是后台任务时 ok 为 false。
-// 缺少创建时间时只显示「后台」，时长由下一秒的刷新补上。
-func toolBackgroundBadge(c *ui.Context, m Message) (text string, ok bool) {
+// toolBackgroundBadgeAt 返回后台任务胶囊在 now 时刻的状态文本「后台 · 12s」；不是后台任务时 ok 为 false。
+func toolBackgroundBadgeAt(m Message, now time.Time) (text string, ok bool) {
 	if !isToolBackground(m) {
 		return "", false
 	}
-	duration, okStart := toolBackgroundRunDuration(c, m)
+	duration, okStart := toolBackgroundRunDurationAt(now, m)
 	if !okStart {
 		return locale.T("tlBackground"), true
 	}
 	return locale.T("tlBackgroundDuration", "duration", duration), true
+}
+
+func toolBackgroundBadgeWith(c *ui.Context, m Message) (text string, ok bool) {
+	if c == nil {
+		return "", false
+	}
+	return toolBackgroundBadgeAt(m, c.Now())
 }
 
 // toolElapsedText 由工具消息的创建与完成时间计算显示用耗时；缺少时间戳时返回空。
@@ -152,6 +171,9 @@ func (s *chatState) threadIsBusy(threadID string) bool {
 // 当前会话确实还在运行时才按秒取下一帧（与 renderBeeWindow 同一套机制），让时长每秒刷新；
 // 历史/中断会话里状态未知的工具不再触发每秒整窗重建。
 func (s *chatState) runningCommandBadge(c *ui.Context, m Message) (text string, stalled bool) {
+	if c == nil {
+		return "", false
+	}
 	background := isToolBackground(m) && isCommandTool(m)
 	if !background && !toolIsRunningCommand(m) {
 		return "", false
@@ -175,14 +197,9 @@ func (s *chatState) runningCommandBadge(c *ui.Context, m Message) (text string, 
 	ensureCommandActivityLocked(s, m)
 	s.mu.Unlock()
 	if elapsed >= commandActivityStartAfter {
-		requestCommandActivity(c, s, threadID, now)
+		requestCommandActivity(s, threadID, now)
 	}
 	activity := commandActivitySnapshot(s, m.ID)
-	// 后台任务与状态明确为 running 的工具照旧每秒刷新时长；其余靠兜底判为运行中的工具，
-	// 只有当前会话仍在跑（IsRunning 或 SwarmBusy）时才继续每秒重建。
-	if background || isToolRunning(m) || s.threadIsBusy(threadID) {
-		afterNextSecond(c)
-	}
 	text = formatDuration(elapsed)
 	if activity.estimateSet && activity.estimate > elapsed {
 		text += " / ~" + formatDuration(activity.estimate)
@@ -217,7 +234,7 @@ func toolCallRowLabel(verb, target, detail string) string {
 }
 
 // renderSingleToolItem 渲染单条工具调用：一个左对齐的动作胶囊，点开后下方展开详情（按 2.4 节）。
-func renderSingleToolItem(c *ui.Context, s *chatState, m Message) ui.Element {
+func renderSingleToolItem(s *chatState, m Message) ui.Element {
 	// 待办清单只在回合头渲染，活动列表跳过。
 	if _, ok := todoItemsFromMessage(m); ok {
 		return ui.Element{}
@@ -226,21 +243,24 @@ func renderSingleToolItem(c *ui.Context, s *chatState, m Message) ui.Element {
 	// 单条工具没有节拍同伴，传自己即可满足“同一节拍只展开一个”的约定
 	siblings := []Message{m}
 	if isCommandCard(m) {
-		return ui.Column(c.Key("msg-tool-" + m.ID)).FillWidth().MaxWidth(timelineContentMaxWidth(s)).Children(func() {
-			renderCommandCard(c, s, m, siblings)
+		return ui.Column().Key("msg-tool-"+m.ID).Style(style.Width(style.Fill), style.MaxWidth(timelineContentMaxWidth(s))).Children(func() {
+			renderCommandCard(s, m, siblings)
 		})
 	}
-	open := s.toolMessageExpanded(m)
-	return ui.Column(c.Key("msg-tool-" + m.ID)).FillWidth().MaxWidth(timelineContentMaxWidth(s)).Gap(Space1).Children(func() {
-		ui.Row(c.Key("tool-chips-" + m.ID)).
-			Gap(Space2).
-			Wrap().
-			AlignItems(ui.Center).
+	openFn := func() bool {
+		if s != nil {
+			_ = s.timelineExpandedRevSignal().Get()
+		}
+		return s.toolMessageExpanded(m)
+	}
+	return ui.Column().Key("msg-tool-"+m.ID).Style(style.Width(style.Fill), style.MaxWidth(timelineContentMaxWidth(s)), style.Gap(Space1)).Children(func() {
+		ui.Row().Key("tool-chips-"+m.ID).
+			Style(style.Gap(Space2), style.Wrap(true), style.Align(style.Center)).
 			Children(func() {
-				renderToolChip(c, s, m, siblings)
+				renderToolChip(s, m, siblings)
 			})
-		motionUnfoldBody(c, "tool-body-"+m.ID, open, func() {
-			renderToolDetail(c, s, m)
+		motionUnfoldBody("tool-body-"+m.ID, openFn, func() {
+			renderToolDetail(s, m)
 		})
 	})
 }
@@ -271,6 +291,7 @@ func (s *chatState) toggleToolChip(m Message, beatTools []Message) {
 	s.expandedRev++
 	s.mu.Unlock()
 	s.holdChatPlace()
+	s.publishTimeline()
 
 	// 编辑类工具：展开胶囊时直接显示这次调用的改动，收起时一并关掉
 	// （走 toggleToolDiff 以复用它在重新展开时清掉失败缓存的逻辑）。
@@ -280,6 +301,7 @@ func (s *chatState) toggleToolChip(m Message, beatTools []Message) {
 			return
 		}
 	}
+	s.publishTimeline()
 	s.invalidate()
 }
 
@@ -296,6 +318,7 @@ func (s *chatState) hideToolDetail(m Message) {
 	s.expandedRev++
 	s.mu.Unlock()
 	s.holdChatPlace()
+	s.publishTimeline()
 	s.invalidate()
 }
 
@@ -558,34 +581,36 @@ func toolStateMarker(state ToolState) (toolMarkerShape, Tone) {
 }
 
 // renderToolChipStatus 渲染工具状态形状及语义色。
-func renderToolChipStatus(c *ui.Context, m Message) {
+func renderToolChipStatus(m Message) {
 	shape, tone := toolStateMarker(toolMessageState(m))
-	color := ThemeTertiaryText(c)
+	if shape == toolMarkerSpinner {
+		LoadingIndicator(nil, "", IconSM, style.Palette.Accent)
+		return
+	}
+	colorFn := ThemeTertiaryText
 	switch tone {
 	case ToneAccent:
-		color = ThemeAccent(c)
+		colorFn = func() style.Color { return style.Palette.Accent }
 	case ToneSuccess:
-		color = ThemeSuccess(c)
+		colorFn = func() style.Color { return style.Palette.Success }
 	case ToneDanger:
-		color = ThemeDanger(c)
+		colorFn = func() style.Color { return style.Palette.Danger }
 	}
 	switch shape {
-	case toolMarkerSpinner:
-		LoadingIndicator(c, nil, "", IconSM, color)
 	case toolMarkerHollow:
-		ui.Box(c).Size(IconSM, IconSM).Radius(RadiusPill).Border(Space1/4, color)
+		ui.Box().Style(style.Width(IconSM), style.Height(IconSM), style.Radius(RadiusPill), style.BorderWidth(Space1/4), style.BorderColor(colorFn))
 	case toolMarkerCheck:
-		ui.Icon(c, IconCheck()).Size(IconSM, IconSM).TextColor(color)
+		ui.Icon(IconCheck()).Style(style.Width(IconSM), style.Height(IconSM), style.TextColor(colorFn))
 	case toolMarkerAlert:
-		ui.Icon(c, IconAlertTriangle()).Size(IconSM, IconSM).TextColor(color)
+		ui.Icon(IconAlertTriangle()).Style(style.Width(IconSM), style.Height(IconSM), style.TextColor(colorFn))
 	}
 }
 
 // renderToolChipCategoryMark 渲染胶囊里的类别标记：命令用等宽的 $，编辑用笔图标，读取用眼睛图标，
 // 搜索用放大镜图标，其余工具用扳手图标。
-func renderToolChipCategoryMark(c *ui.Context, category toolCategory, isCommand bool, fontFam string) {
+func renderToolChipCategoryMark(category toolCategory, isCommand bool, fontFam string) {
 	if isCommand {
-		ui.Text(c, "$").Font(fontFam).FontSize(scaledFont(TypeFootnote)).TextColor(ThemeSecondaryText(c))
+		ui.Text("$").Style(style.Font(fontFam), style.FontSize(scaledFontBind(TypeFootnote)), style.TextColor(style.Palette.TextMuted))
 		return
 	}
 	icon := IconWrench()
@@ -597,53 +622,96 @@ func renderToolChipCategoryMark(c *ui.Context, category toolCategory, isCommand 
 	case toolCategorySearch:
 		icon = IconGlobe()
 	}
-	ui.Icon(c, icon).Size(11, 11).TextColor(ThemeSecondaryText(c))
+	ui.Icon(icon).Style(style.Width(timelineToolRowIconSize), style.Height(timelineToolRowIconSize), style.TextColor(style.Palette.TextMuted))
 }
 
 // renderToolChipTitle 渲染工具胶囊的标题：运行中时在标题上扫一道高光。扫光动画与常量
 // 统一交给 renderShimmerTitle，与后台任务卡、运行中的回合头共用同一套实现；
 // 离开 running / background 状态后高光消失。
-func renderToolChipTitle(c *ui.Context, m Message, fn func() ui.Element) {
-	renderShimmerTitle(c, "tool-shimmer-"+m.ID, locale.T("tlToolShimmer"), isToolRunning(m) || isToolBackground(m), fn)
+func renderToolChipTitle(m Message, fn func() ui.Element) {
+	renderShimmerTitle("tool-shimmer-"+m.ID, locale.T("tlToolShimmer"), isToolRunning(m) || isToolBackground(m), fn)
 }
 
 // renderToolChip 渲染一个动作胶囊：状态字形、类别标记、短标题、diff 统计与耗时，点击展开或收起这个工具的详情。
 // beatTools 是同一节拍里的全部工具，用于保证同一节拍同时只展开一个胶囊。
 // 编辑类工具的胶囊本身就是这次改动的开关，它的 Label 用「查看改动 <文件名>」/「收起改动 <文件名>」，
 // 其余工具用完整标题（toolCallRowLabel），测试与屏幕阅读器都按它定位。
-func renderToolChip(c *ui.Context, s *chatState, m Message, beatTools []Message) {
+func renderToolChip(s *chatState, m Message, beatTools []Message) {
+	c := ui.Current()
 	verb, target, detail := toolCallTitle(m)
 	// 动词按时态显示：运行中「正在读取」、完成后「已读取」；命令行「$」与未知工具名原样保留。
 	verb = toolCallVerb(verb, m)
 	cmdInfo := parseCommandToolInfo(m)
 	category := classifyToolCategory(toolMessageName(m))
 	adds, dels := toolCallDiffStat(m)
-	duration := cmdInfo.Duration
-	if duration == "" {
-		duration = toolElapsedText(m)
-	}
-	// 运行中的命令工具改显示「已运行多久」；长时间没有新输出时改警告色并标注「无输出」。
-	runStalled := false
-	if toolText, stalled := s.runningCommandBadge(c, m); toolText != "" {
-		duration, runStalled = toolText, stalled
-	}
-	// provider 托管的后台任务还在跑，耗时改成「后台 · 已运行时长」，每秒刷新。
-	if toolText, ok := toolBackgroundBadge(c, m); ok {
-		duration = toolText
+
+	durationTick := ui.NewSignal(0)
+	var cancelDurationTick func()
+	ui.Effect(func() {
+		if cancelDurationTick != nil {
+			cancelDurationTick()
+			cancelDurationTick = nil
+		}
+		_ = durationTick.Get()
+		if c == nil || (!isToolRunning(m) && !isToolBackground(m)) {
+			return
+		}
+		// 若该消息在当前会话里已停止运行（例如已被新状态替代但旧视图尚未卸载），不再继续安排每秒定时器。
+		if s != nil {
+			s.mu.Lock()
+			stillLive := false
+			for i := len(s.messages) - 1; i >= 0; i-- {
+				if s.messages[i].ID == m.ID {
+					stillLive = isToolRunning(s.messages[i]) || isToolBackground(s.messages[i])
+					break
+				}
+			}
+			s.mu.Unlock()
+			if !stillLive {
+				return
+			}
+		}
+		delay := time.Second - time.Duration(c.Now().UnixNano()%int64(time.Second))
+		cancelDurationTick = c.After(delay, func() {
+			durationTick.Set(durationTick.Peek() + 1)
+		})
+	})
+
+	computeDuration := func() (duration string, runStalled bool) {
+		_ = durationTick.Get()
+		duration = cmdInfo.Duration
+		if duration == "" {
+			duration = toolElapsedText(m)
+		}
+		if toolText, stalled := s.runningCommandBadge(c, m); toolText != "" {
+			duration, runStalled = toolText, stalled
+		}
+		if toolText, ok := toolBackgroundBadgeWith(c, m); ok {
+			duration = toolText
+		}
+		return duration, runStalled
 	}
 
-	open := s.toolMessageExpanded(m)
+	openFn := func() bool {
+		if s != nil {
+			_ = s.timelineExpandedRevSignal().Get()
+		}
+		return s.toolMessageExpanded(m)
+	}
 	failed := isToolFailed(m)
 
-	label := toolCallRowLabel(verb, target, detail)
-	if isFileEditTool(m) {
-		label = locale.T("tlViewChanges")
-		if open {
-			label = locale.T("tlHideChanges")
+	labelFn := func() string {
+		if isFileEditTool(m) {
+			label := locale.T("tlViewChanges")
+			if openFn() {
+				label = locale.T("tlHideChanges")
+			}
+			if target != "" {
+				label += " " + target
+			}
+			return label
 		}
-		if target != "" {
-			label += " " + target
-		}
+		return toolCallRowLabel(verb, target, detail)
 	}
 
 	var appCfg config.AppearanceConfig
@@ -652,93 +720,102 @@ func renderToolChip(c *ui.Context, s *chatState, m Message, beatTools []Message)
 	}
 	fontFam := codeFontFamily(appCfg)
 
-	chip := ui.ButtonBase(c.Key("tool-chip-"+m.ID)).
-		Gap(Space2).
-		Height(toolChipHeight).
-		Radius(toolChipHeight/2).
-		Padding(0, Space3).
-		Cursor(ui.CursorPointer).
-		Label(label).
+	chipStyle := style.Of(
+		style.Gap(Space2),
+		style.Height(toolChipHeight),
+		style.Radius(toolChipHeight/2),
+		style.Padding(0, Space3),
+		style.Cursor(style.CursorPointer),
+		style.Background(func() style.Color {
+			if openFn() {
+				return ThemeSurfaceRaised()
+			}
+			return ThemeSurfaceCard()
+		}),
+		style.When(func() bool { return !openFn() }, style.Hover(style.Background(style.Palette.TextMuted.Alpha(0.14)))),
+		style.When(func() bool { return !reduceMotion() }, style.Of(
+			motionPressStyle,
+			style.Pose(style.Transform{Scale: 1}),
+			style.Pressed(style.Scale(0.975)),
+		)),
+	)
+	if failed {
+		chipStyle = style.Of(chipStyle, style.BorderWidth(1), style.BorderColor(style.Palette.Danger))
+	} else if toolMessageState(m) == ToolPending {
+		chipStyle = style.Of(chipStyle, style.BorderWidth(1), style.BorderColor(style.Palette.Text.Alpha(toolPendingBorderOpacity)))
+	}
+	chip := ui.ButtonBase().Key("tool-chip-" + m.ID).
+		Style(chipStyle).
+		Label(labelFn).
 		Tooltip(toolCallRowLabel(verb, target, detail)).
 		OnClick(func() {
 			s.toggleToolChip(m, beatTools)
 		})
-	// 底色按状态分层：常态最淡，悬停加深，详情已展开时最深；失败的工具再加一圈红描边
-	switch {
-	case open:
-		chip.Background(ThemeSurfaceRaised(c))
-	case chip.Hovered():
-		chip.Background(ThemeSecondaryText(c).Alpha(0.14))
-	default:
-		chip.Background(ThemeSurfaceCard(c))
-	}
-	if failed {
-		chip.Border(1, ThemeDanger(c))
-	} else if toolMessageState(m) == ToolPending {
-		chip.Border(1, ThemeOverlay(c, toolPendingBorderOpacity))
-	}
-
-	scale := motionPressScale(c, chip, "button-press-scale", true && chip.Pressed())
-	chip.Scale(scale, scale)
 	chip.Children(func() {
-		renderToolChipStatus(c, m)
-		renderToolChipCategoryMark(c, category, cmdInfo.IsCommand, fontFam)
+		renderToolChipStatus(m)
+		renderToolChipCategoryMark(category, cmdInfo.IsCommand, fontFam)
 		// 运行中的工具在标题上扫一道高光，动词时态也在这里变成「正在读取」这类现在进行时。
-		renderToolChipTitle(c, m, func() ui.Element {
-			title := ui.Text(c, toolChipShortTitle(m, verb, target)).
-				FontSize(scaledFont(TypeFootnote)).
-				TextColor(ThemePrimaryText(c)).
-				SingleLine()
+		renderToolChipTitle(m, func() ui.Element {
+			titleStyle := style.Of(style.FontSize(scaledFontBind(TypeFootnote)), style.TextColor(style.Palette.Text), style.SingleLine(true))
 			if cmdInfo.IsCommand && toolChipDescription(m) == "" {
 				// 命令文本用等宽字体，和终端的观感保持一致；有 description 时是自然语言，用默认字体
-				title.Font(fontFam)
+				titleStyle = style.Of(titleStyle, style.Font(fontFam))
 			}
-			return title
+			return ui.Text(toolChipShortTitle(m, verb, target)).Style(titleStyle)
 		})
 		if adds > 0 || dels > 0 {
-			ui.Row(c.Key("tool-chip-diff-" + m.ID)).Gap(Space1).AlignItems(ui.Center).Children(func() {
+			ui.Row().Key("tool-chip-diff-"+m.ID).Style(style.Gap(Space1), style.Align(style.Center)).Children(func() {
 				if adds > 0 {
-					ui.Text(c, fmt.Sprintf("+%d", adds)).
-						Font(fontFam).
-						FontSize(scaledFont(TypeCaption)).
-						FontWeight(500).
-						TextColor(ThemeSuccess(c))
+					ui.Textf("+%d", adds).
+						Style(style.Font(fontFam), style.FontSize(scaledFontBind(TypeCaption)), style.FontWeight(500), style.TextColor(style.Palette.Success))
 				}
 				if dels > 0 {
-					ui.Text(c, fmt.Sprintf("−%d", dels)).
-						Font(fontFam).
-						FontSize(scaledFont(TypeCaption)).
-						FontWeight(500).
-						TextColor(ThemeDanger(c))
+					ui.Textf("−%d", dels).
+						Style(style.Font(fontFam), style.FontSize(scaledFontBind(TypeCaption)), style.FontWeight(500), style.TextColor(style.Palette.Danger))
 				}
 			})
 		}
-		if duration != "" {
-			color := ThemeSecondaryText(c).Alpha(0.85)
-			if runStalled {
-				color = ThemeWarning(c)
-			}
-			ui.Text(c, duration).FontSize(scaledFont(TypeCaption)).TextColor(color)
-		}
+		ui.Show(func() bool {
+			d, _ := computeDuration()
+			return d != ""
+		}, func() {
+			ui.Text(func() string {
+				d, _ := computeDuration()
+				return d
+			}).Style(
+				style.FontSize(scaledFontBind(TypeCaption)),
+				style.TextColor(style.Palette.TextMuted.Alpha(0.85)),
+				style.When(func() bool { _, stalled := computeDuration(); return stalled }, style.TextColor(style.Palette.Warning)),
+			)
+		})
 	})
 }
 
 // timelineGutter 给时间线展开容器左侧加上发丝宽（Hairline）的导引竖线，
 // 竖线与正文之间留 Space3 内边距，外侧按 marginLeft 与折叠头对齐。
-func timelineGutter(c *ui.Context, e ui.Element, marginLeft float32) ui.Element {
+func timelineGutter(e ui.Element, marginLeft float32) ui.Element {
+	st := style.Of(
+		style.BorderColor(style.Palette.Border),
+		style.Padding(0, 0, 0, Space3),
+		style.BorderWidth(0, 0, 0, Hairline),
+	)
 	if marginLeft > 0 {
-		e.Margin(0, 0, 0, marginLeft)
+		// Width(Fill) 加 MarginLeft 会让元素占宽超出父容器，改用 Auto+Stretch 扣除左外边距。
+		st = style.Of(st, style.Width(style.Auto), style.AlignSelf(style.Stretch), style.Margin(0, 0, 0, marginLeft))
+	} else {
+		st = style.Of(st, style.Width(style.Fill))
 	}
-	return e.BorderStartWidth(Hairline).
-		BorderColor(ThemeBorder(c)).
-		Padding(0, 0, 0, Space3)
+	return e.Style(st)
 }
 
 // renderToolDetail 渲染一个工具调用的详情区：左侧加发丝导引线的圆角浅底卡片，
 // 编辑类工具先在顶部给「收起改动」按钮与这次调用的行级 diff，下面是等宽小号字体的输出正文
 // （超过 300 字符时默认折叠，用户可就地展开全文）。
 // 工具组里的胶囊详情与未分组的单条工具共用这套渲染。
-func renderToolDetail(c *ui.Context, s *chatState, m Message) {
+func renderToolDetail(s *chatState, m Message) {
+	if s != nil {
+		s.bindUIContext(ui.Current())
+	}
 	// 被 hook 拦截/改道的结果末尾会跟一行 [failed]，它只是改道的标记，详情区不显示这一行
 	text := m.Text
 	if isToolBlockedByHook(m) {
@@ -757,47 +834,52 @@ func renderToolDetail(c *ui.Context, s *chatState, m Message) {
 		appCfg = st.cfg.Appearance
 	}
 	fontFam := codeFontFamily(appCfg)
-	codeSz := codeFontSize()
 
 	// 详情区卡片的内边距跟界面密度走；outputMax 是正文滚动区的最大高度，紧凑档更矮，避免占满时间线。
-	dens := currentDensity(c, s)
+	dens := currentDensity(s)
 	detailPad := dens.PadX
 	outputMax := toolOutputMaxHeight
 	if dens.isCompact() {
 		outputMax = toolOutputMaxHeightCompact
 	}
 
-	timelineGutter(c, ui.Column(c.Key("tool-detail-wrap-"+m.ID)).FillWidth(), Space3).
+	timelineGutter(ui.Column().Key("tool-detail-wrap-"+m.ID).Style(style.Width(style.Fill)), Space3).
 		Children(func() {
-			ui.Column(c.Key("tool-detail-"+m.ID)).
-				FillWidth().
-				Padding(detailPad).
-				Radius(RadiusMD).
-				Background(ThemeHover(c)).
-				Border(1, ThemeBorder(c)).
-				Gap(Space2).
+			ui.Column().Key("tool-detail-"+m.ID).
+				Style(style.Width(style.Fill), style.Padding(detailPad), style.Radius(RadiusMD), style.Background(style.Palette.Text.Alpha(0.08)), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Gap(Space2)).
 				Children(func() {
 					if toolMessageState(m) == ToolPending && strings.TrimSpace(m.ToolInput) != "" {
-						ui.Text(c, m.ToolInput).Font(fontFam).FontSize(scaledFont(codeSz)).TextColor(ThemeSecondaryText(c)).Selectable()
+						ui.Text(m.ToolInput).Style(style.Font(fontFam), style.FontSize(scaledCodeFontBind), style.TextColor(style.Palette.TextMuted)).Selectable()
 					}
 					// 编辑类工具：胶囊展开后直接看到这次改动的行级 diff，顶部保留收起入口
 					if diffOpen {
-						pressButton0 := ui.ButtonBase(c.Key("tool-detail-diff-toggle-"+m.ID)).
+						diffBtnStyle := style.Of(style.Padding(0, Space0), style.Cursor(style.CursorPointer), motionPressStyle)
+						if !reduceMotionPeek() {
+							diffBtnStyle = style.Of(diffBtnStyle, style.Pressed(style.Scale(0.975)))
+						}
+						ui.ButtonBase().Key("tool-detail-diff-toggle-" + m.ID).
 							Label(locale.T("tlHideChanges")).
 							Tooltip(locale.T("tlHideChanges")).
-							Padding(0, Space0).
-							Cursor(ui.CursorPointer).
+							Style(diffBtnStyle).
 							OnClick(func() {
 								s.hideToolDetail(m)
+							}).
+							Children(func() {
+								ui.Text(locale.T("tlHideChanges")).
+									Style(style.FontSize(scaledFontBind(TypeCaption)), style.TextColor(style.Palette.Accent))
 							})
-						pressScale0 := motionPressScale(c, pressButton0, "button-press-scale", true && pressButton0.Pressed())
-						pressButton0.Scale(pressScale0, pressScale0)
-						pressButton0.Children(func() {
-							ui.Text(c, locale.T("tlHideChanges")).
-								FontSize(scaledFont(TypeCaption)).
-								TextColor(ThemeAccent(c))
-						})
-						renderInlineToolDiff(c, s, m)
+						if _, ok := s.client.(reviewClient); ok && (m.TurnID != "" || toolEmbeddedDiff(m.Text) == "") {
+							renderTimelineReview(s, m)
+						} else {
+							ui.DynamicOn(func() uint64 {
+								if s != nil {
+									return s.timelineToolDiffSignal().Get()
+								}
+								return 0
+							}, func(uint64) {
+								renderInlineToolDiff(s, m)
+							})
+						}
 					}
 
 					if strings.TrimSpace(m.Text) != "" {
@@ -805,29 +887,40 @@ func renderToolDetail(c *ui.Context, s *chatState, m Message) {
 						// 正文区限高后可滚动，运行中默认贴底跟随新输出，用户上滚则停止跟随。
 						// 拦截标记那行已从 text 去掉；展开全部时仍限制最大字节与行数，避免单次渲染超大文本卡顿。
 						foldKey := "tool-output-fold-" + m.ID
-						s.mu.Lock()
-						expanded := s.expandedTool[foldKey]
-						s.mu.Unlock()
-						preview, overFold := truncateFoldPrefix(text, foldRunThreshold)
-						folded := overFold && !expanded
-						if !folded {
-							preview = toolExpandedOutputPreview(m.ID, text)
+						foldedFn := func() bool {
+							if s != nil {
+								_ = s.timelineExpandedRevSignal().Get()
+							}
+							s.mu.Lock()
+							expanded := s.expandedTool[foldKey]
+							s.mu.Unlock()
+							_, overFold := truncateFoldPrefix(text, foldRunThreshold)
+							return overFold && !expanded
+						}
+						previewText := func() string {
+							preview, _ := truncateFoldPrefix(text, foldRunThreshold)
+							if !foldedFn() {
+								return toolExpandedOutputPreview(m.ID, text)
+							}
+							return preview
 						}
 						st := s.toolOutputScrollStateFor(m.ID)
-						if !folded && isToolRunning(m) && (st.MaxY <= 0 || st.Y >= st.MaxY-toolOutputFollowThreshold) {
-							st.Y = math.MaxFloat32
+						if ui.Untrack(func() bool {
+							return !foldedFn() && isToolRunning(m) && (st.MaxY() <= 0 || st.Y() >= st.MaxY()-toolOutputFollowThreshold)
+						}) {
+							st.ScrollTo(0, math.MaxFloat32)
 						}
-						ui.Box(c.Key("tool-output-wrap-" + m.ID)).FillWidth().Children(func() {
-							ui.Scroll(c.Key("tool-output-scroll-" + m.ID)).FillWidth().MaxHeight(outputMax).TrackScroll(st).Children(func() {
-								ui.Text(c, preview).Font(fontFam).FontSize(scaledFont(codeSz)).LineHeight(1.4).TextColor(ThemeSecondaryText(c)).Selectable()
+						ui.Box().Key("tool-output-wrap-" + m.ID).Style(style.Width(style.Fill)).Children(func() {
+							ui.ScrollView().Key("tool-output-scroll-"+m.ID).Style(style.Width(style.Fill), style.MaxHeight(outputMax)).TrackScroll(st).Children(func() {
+								ui.Text(previewText).Style(style.Font(fontFam), style.FontSize(scaledCodeFontBind), style.LineHeight(1.4), style.TextColor(style.Palette.TextMuted)).Selectable()
 							})
-							if folded {
-								color := ThemeHover(c)
-								ui.Box(c.Key("tool-output-fade-" + m.ID)).Absolute().Left(0).Right(0).Bottom(0).Height(toolOutputFadeHeight).LinearGradient(ui.LinearGradient{Angle: 180, From: color.Alpha(0), To: color}).PassThrough()
-							}
+							ui.Show(foldedFn, func() {
+								color := style.Palette.Text.Alpha(0.08)
+								ui.Box().Key("tool-output-fade-"+m.ID).Style(style.Position(style.Absolute), style.Left(0), style.Right(0), style.Bottom(0), style.Height(toolOutputFadeHeight), ui.GradientFill(&ui.LinearGradient{Angle: 180, From: color.Alpha(0), To: color})).PassThrough(true)
+							})
 						})
-						if folded {
-							Capsule(c, CapsuleProps{Text: locale.T("tlExpandAll"), Interactive: true, OnClick: func() {
+						ui.Show(foldedFn, func() {
+							Capsule(CapsuleProps{Text: locale.T("tlExpandAll"), Interactive: true, OnClick: func() {
 								s.mu.Lock()
 								if s.expandedTool == nil {
 									s.expandedTool = make(map[string]bool)
@@ -836,9 +929,10 @@ func renderToolDetail(c *ui.Context, s *chatState, m Message) {
 								s.expandedRev++
 								s.mu.Unlock()
 								s.holdChatPlace()
+								s.publishTimeline()
 								s.invalidate()
 							}})
-						}
+						})
 					}
 				})
 		})

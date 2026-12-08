@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/apisource"
 	"mcode/internal/config"
@@ -82,9 +83,9 @@ func newSwarmCapsuleTester(t *testing.T) (*SettingsState, *ui.Tester) {
 		time.Sleep(10 * time.Millisecond)
 	}
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Width(1100).Children(func() {
-			renderPageSwarm(c, st)
+	tt := ui.NewTester(func() {
+		ui.Column().Style(s.Width(1100)).Children(func() {
+			renderPageSwarm(st)
 		})
 	}, 1200, 6000)
 	tt.Frame()
@@ -117,7 +118,7 @@ func TestSwarmModelCapsule_PairEditorLeadSelection(t *testing.T) {
 		t.Fatalf("click '添加配对' failed: %v", err)
 	}
 	tt.Frame()
-	if !tt.HasText("添加模型配对") {
+	if !hasText(tt, "添加模型配对") {
 		t.Fatalf("expected '添加模型配对' popover to be open")
 	}
 
@@ -128,7 +129,7 @@ func TestSwarmModelCapsule_PairEditorLeadSelection(t *testing.T) {
 	tt.Frame()
 
 	// 3. 断言 fixture provider 中的模型名称出现在已展开的模型列表中
-	if !tt.HasText("Claude 3.7 Sonnet") {
+	if !hasText(tt, "Claude 3.7 Sonnet") {
 		t.Fatalf("expected 'Claude 3.7 Sonnet' to appear in model list: %v", tt.Texts())
 	}
 
@@ -139,7 +140,7 @@ func TestSwarmModelCapsule_PairEditorLeadSelection(t *testing.T) {
 	tt.Frame()
 
 	// 5. 断言模型列表已收起（未选中的 o3-mini 不再可见），且 Lead 草稿已更新
-	if tt.HasText("o3-mini") {
+	if hasText(tt, "o3-mini") {
 		t.Fatal("expected model list to be closed after picking model, but 'o3-mini' is still visible")
 	}
 	draft := getSwarmUIState(st).draft
@@ -148,14 +149,14 @@ func TestSwarmModelCapsule_PairEditorLeadSelection(t *testing.T) {
 	}
 
 	// 6. 滚动到底部并保存（断言外层配对编辑器弹层保持打开）
-	if !tt.HasText("添加模型配对") {
+	if !hasText(tt, "添加模型配对") {
 		t.Fatal("expected '添加模型配对' popover to remain open after picking model")
 	}
 	title, ok := tt.Find("添加模型配对")
 	if !ok {
 		t.Fatal("pair editor must be visible")
 	}
-	tt.Scroll(title.X+100, title.Y+60, 0, 10000)
+	tt.Scroll(ui.Point{X: title.X + 100, Y: title.Y + 60}, 0, 10000)
 	tt.Frame()
 
 	if err := tt.Click("保存"); err != nil {
@@ -206,7 +207,7 @@ func TestSwarmModelCapsule_TierMappingOverride(t *testing.T) {
 	settleModelPickerPage(tt)
 
 	// 3. 断言 fixture provider 中的模型名称出现在已展开的模型列表中
-	if !tt.HasText("o3-mini") {
+	if !hasText(tt, "o3-mini") {
 		t.Fatalf("expected 'o3-mini' to appear in tier model list: %v", tt.Texts())
 	}
 
@@ -221,7 +222,7 @@ func TestSwarmModelCapsule_TierMappingOverride(t *testing.T) {
 	if !ok {
 		t.Fatal("pair editor must be visible after picking tier model")
 	}
-	tt.Scroll(title.X+100, title.Y+60, 0, 10000)
+	tt.Scroll(ui.Point{X: title.X + 100, Y: title.Y + 60}, 0, 10000)
 	tt.Frame()
 	if err := tt.Click("保存"); err != nil {
 		t.Fatalf("click '保存' failed: %v", err)
@@ -257,7 +258,7 @@ func TestSwarmModelCapsule_DefaultModel(t *testing.T) {
 	st, tt := newSwarmCapsuleTester(t)
 
 	// 初始默认状态下显示“跟随主代理”
-	if !tt.HasText("跟随主代理") {
+	if !hasText(tt, "跟随主代理") {
 		t.Fatalf("expected '跟随主代理' capsule text: %v", tt.Texts())
 	}
 
@@ -267,7 +268,7 @@ func TestSwarmModelCapsule_DefaultModel(t *testing.T) {
 	}
 	tt.Frame()
 
-	if !tt.HasText("Claude 3.7 Sonnet") {
+	if !hasText(tt, "Claude 3.7 Sonnet") {
 		t.Fatalf("expected 'Claude 3.7 Sonnet' to appear in list: %v", tt.Texts())
 	}
 	if err := tt.Click("Claude 3.7 Sonnet"); err != nil {
@@ -280,7 +281,7 @@ func TestSwarmModelCapsule_DefaultModel(t *testing.T) {
 	if stPicker.MenuOpen {
 		t.Fatal("expected model picker popup to be closed after picking model")
 	}
-	if tt.HasText("o3-mini") {
+	if hasText(tt, "o3-mini") {
 		t.Fatal("expected model picker popup to be closed, but 'o3-mini' is still visible")
 	}
 
@@ -322,9 +323,9 @@ func TestSwarmModelCapsule_TierEditor(t *testing.T) {
 			break
 		}
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Width(360).Children(func() {
-			renderSwarmTierEditorForm(c, st, uiSt, "edit-read")
+	tt := ui.NewTester(func() {
+		ui.Column().Style(s.Width(360)).Children(func() {
+			renderSwarmTierEditorForm(st, uiSt, "edit-read")
 		})
 	}, 400, 1200)
 	tt.Frame()
@@ -341,7 +342,7 @@ func TestSwarmModelCapsule_TierEditor(t *testing.T) {
 	}
 	tt.Frame()
 
-	if !tt.HasText("Claude 3.7 Sonnet") {
+	if !hasText(tt, "Claude 3.7 Sonnet") {
 		t.Fatalf("expected 'Claude 3.7 Sonnet' in tier editor list: %v", tt.Texts())
 	}
 	if err := tt.Click("Claude 3.7 Sonnet"); err != nil {
@@ -350,12 +351,12 @@ func TestSwarmModelCapsule_TierEditor(t *testing.T) {
 	tt.Frame()
 
 	// 断言档位编辑弹层未被关闭
-	if !tt.HasText("编辑子代理档位") {
+	if !hasText(tt, "编辑子代理档位") {
 		t.Fatal("tier editor popover was prematurely closed after nested model pick")
 	}
 
 	// 断言原位展开的模型列表已收起（未选中的 o3-mini 不再可见）
-	if tt.HasText("o3-mini") {
+	if hasText(tt, "o3-mini") {
 		t.Fatal("expected tier model list to be closed after picking model, but 'o3-mini' is still visible")
 	}
 
@@ -401,7 +402,7 @@ func TestSwarmPairEditor_StaysOpenAfterNestedPick(t *testing.T) {
 		t.Fatalf("click '添加配对' failed: %v", err)
 	}
 	tt.Frame()
-	if !tt.HasText("添加模型配对") {
+	if !hasText(tt, "添加模型配对") {
 		t.Fatalf("expected '添加模型配对' popover to be open")
 	}
 
@@ -412,7 +413,7 @@ func TestSwarmPairEditor_StaysOpenAfterNestedPick(t *testing.T) {
 	tt.Frame()
 
 	// 3. 点击选择模型
-	if !tt.HasText("Claude 3.7 Sonnet") {
+	if !hasText(tt, "Claude 3.7 Sonnet") {
 		t.Fatalf("expected 'Claude 3.7 Sonnet' in picker list: %v", tt.Texts())
 	}
 	if err := tt.Click("Claude 3.7 Sonnet"); err != nil {
@@ -421,10 +422,10 @@ func TestSwarmPairEditor_StaysOpenAfterNestedPick(t *testing.T) {
 	tt.Frame()
 
 	// 4. 断言配对编辑器弹层依然打开，列表已收起，且 Lead 草稿已更新
-	if !tt.HasText("添加模型配对") {
+	if !hasText(tt, "添加模型配对") {
 		t.Fatal("pair editor popover was prematurely closed after nested model pick")
 	}
-	if tt.HasText("o3-mini") {
+	if hasText(tt, "o3-mini") {
 		t.Fatal("expected model picker list to be closed after picking model, but 'o3-mini' is still visible")
 	}
 	uiSt := getSwarmUIState(st)
@@ -440,7 +441,7 @@ func TestSwarmPairEditor_StaysOpenAfterNestedPick(t *testing.T) {
 	if !ok {
 		t.Fatal("pair editor title must be visible")
 	}
-	tt.Scroll(title.X+100, title.Y+60, 0, 10000)
+	tt.Scroll(ui.Point{X: title.X + 100, Y: title.Y + 60}, 0, 10000)
 	tt.Frame()
 
 	if err := tt.Click("保存"); err != nil {
@@ -487,10 +488,10 @@ func TestSwarmModelCapsuleListOnly(t *testing.T) {
 	}
 
 	t.Run("noEffort_selected_opens_list_directly", func(t *testing.T) {
-		tt := ui.NewTester(func(c *ui.Context) {
-			ui.Column(c).Width(420).Height(700).Children(func() {
+		tt := ui.NewTester(func() {
+			ui.Column().Style(s.Width(420), s.Height(700)).Children(func() {
 				renderSwarmModelCapsuleCatalog(
-					c, st, "list-only-no-effort", "list-only-no-effort",
+					st, "list-only-no-effort", "list-only-no-effort",
 					ModelSelection{Provider: "claude", Model: "claude-3-7-sonnet"},
 					"自动", "选择前台模型", nil, catalog, true,
 				)
@@ -516,10 +517,10 @@ func TestSwarmModelCapsuleListOnly(t *testing.T) {
 	})
 
 	t.Run("empty_selection_opens_list_directly", func(t *testing.T) {
-		tt := ui.NewTester(func(c *ui.Context) {
-			ui.Column(c).Width(420).Height(700).Children(func() {
+		tt := ui.NewTester(func() {
+			ui.Column().Style(s.Width(420), s.Height(700)).Children(func() {
 				renderSwarmModelCapsuleCatalog(
-					c, st, "list-only-empty", "list-only-empty",
+					st, "list-only-empty", "list-only-empty",
 					ModelSelection{},
 					"跟随主代理", "选择子代理默认模型", nil, catalog, false,
 				)

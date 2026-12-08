@@ -120,19 +120,19 @@ func TestTaskStatusDictCompleteness(t *testing.T) {
 		}
 	}
 
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
 		for _, tc := range colCases {
-			if col := kanbanStatusColor(c, tc.key); col.A == 0 {
+			if col := kanbanStatusColor(tc.key); col.A == 0 {
 				t.Errorf("kanbanStatusColor(%q) returned transparent color", tc.key)
 			}
 		}
 		for _, tc := range taskCases {
-			if col := semanticStatusColor(c, taskStatusSemantic(tc.status)); col.A == 0 {
+			if col := semanticStatusColor(taskStatusSemantic(tc.status)); col.A == 0 {
 				t.Errorf("task semantic color(%q) returned transparent color", tc.status)
 			}
 		}
 		for _, tc := range goalCases {
-			if col := goalStatusBadgeColor(c, tc.status); col.A == 0 {
+			if col := goalStatusBadgeColor(tc.status); col.A == 0 {
 				t.Errorf("goalStatusBadgeColor(%q) returned transparent color", tc.status)
 			}
 		}
@@ -163,7 +163,7 @@ func TestKanbanOriginFilterAndBadge(t *testing.T) {
 
 	tt, _ := newWorkspaceTester(t, fake, "tasks")
 	waitFor(t, tt, func() bool {
-		return tt.HasText("总管派发任务") && tt.HasText("目标分解任务") && tt.HasText("手动创建任务")
+		return hasText(tt, "总管派发任务") && hasText(tt, "目标分解任务") && hasText(tt, "手动创建任务")
 	})
 
 	if _, ok := tt.Find("kanban-task-origin-owner-1"); !ok {
@@ -180,21 +180,21 @@ func TestKanbanOriginFilterAndBadge(t *testing.T) {
 		t.Fatalf("点击总管筛选失败: %v", err)
 	}
 	waitFor(t, tt, func() bool {
-		return tt.HasText("总管派发任务") && !tt.HasText("目标分解任务") && !tt.HasText("手动创建任务")
+		return hasText(tt, "总管派发任务") && !hasText(tt, "目标分解任务") && !hasText(tt, "手动创建任务")
 	})
 
 	if err := tt.Click("kanban-origin-goal"); err != nil {
 		t.Fatalf("点击目标筛选失败: %v", err)
 	}
 	waitFor(t, tt, func() bool {
-		return tt.HasText("目标分解任务") && !tt.HasText("总管派发任务") && !tt.HasText("手动创建任务")
+		return hasText(tt, "目标分解任务") && !hasText(tt, "总管派发任务") && !hasText(tt, "手动创建任务")
 	})
 
 	if err := tt.Click("kanban-origin-all"); err != nil {
 		t.Fatalf("点击全部筛选失败: %v", err)
 	}
 	waitFor(t, tt, func() bool {
-		return tt.HasText("总管派发任务") && tt.HasText("目标分解任务") && tt.HasText("手动创建任务")
+		return hasText(tt, "总管派发任务") && hasText(tt, "目标分解任务") && hasText(tt, "手动创建任务")
 	})
 
 	// 验证自动化列表的总管来源标识
@@ -202,8 +202,8 @@ func TestKanbanOriginFilterAndBadge(t *testing.T) {
 		{ID: "a-steward", Name: "总管巡检", Origin: "steward", Enabled: true, Schedule: AutomationSchedule{Type: "daily"}},
 		{ID: "a-plain", Name: "常规巡检", Origin: "", Enabled: true, Schedule: AutomationSchedule{Type: "daily"}},
 	}
-	autoTT := ui.NewTester(func(c *ui.Context) {
-		renderAutomationList(c, automationListProps{Visible: autos, Now: time.Now()})
+	autoTT := ui.NewTester(func() {
+		renderAutomationList(automationListProps{Visible: autos, Now: time.Now()})
 	}, 360, 320)
 	autoTT.Frame()
 	if _, ok := autoTT.Find("automation-origin-a-steward"); !ok {
@@ -212,7 +212,7 @@ func TestKanbanOriginFilterAndBadge(t *testing.T) {
 	if _, ok := autoTT.Find("automation-origin-a-plain"); ok {
 		t.Fatal("普通自动化列表项不应渲染总管来源标识")
 	}
-	if !autoTT.HasText("总管") {
+	if !hasText(autoTT, "总管") {
 		t.Fatal("自动化列表项应显示总管文案")
 	}
 }

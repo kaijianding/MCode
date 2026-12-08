@@ -5,16 +5,17 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 func TestButtonVariantsRender(t *testing.T) {
 	for _, variant := range []ButtonVariant{ButtonPrimary, ButtonSecondary, ButtonGhost, ButtonDanger} {
 		t.Run(fmt.Sprint(variant), func(t *testing.T) {
-			tester := ui.NewTester(func(c *ui.Context) {
-				Button(c, ButtonOpts{Text: "操作", Variant: variant})
+			tester := ui.NewTester(func() {
+				Button(ButtonOpts{Text: "操作", Variant: variant})
 			}, 200, 100)
-			if !tester.HasText("操作") {
+			if !hasText(tester, "操作") {
 				t.Fatal("按钮文字未渲染")
 			}
 		})
@@ -31,8 +32,8 @@ func TestButtonSizesAndHitArea(t *testing.T) {
 	}
 	for _, size := range []float32{ControlXS, ControlSM, ControlMD, ControlLG} {
 		t.Run(fmt.Sprint(size), func(t *testing.T) {
-			tester := ui.NewTester(func(c *ui.Context) {
-				IconButton(c, IconButtonProps{Label: "图标按钮", Size: size})
+			tester := ui.NewTester(func() {
+				IconButton(IconButtonProps{Label: "图标按钮", Size: size})
 			}, 200, 100)
 			bounds, ok := tester.Find("图标按钮")
 			if !ok || bounds.W != size || bounds.H != size {
@@ -44,8 +45,8 @@ func TestButtonSizesAndHitArea(t *testing.T) {
 
 func TestButtonDisabled(t *testing.T) {
 	clicked := false
-	tester := ui.NewTester(func(c *ui.Context) {
-		Button(c, ButtonOpts{Text: "禁用按钮", Disabled: true, OnClick: func() { clicked = true }})
+	tester := ui.NewTester(func() {
+		Button(ButtonOpts{Text: "禁用按钮", Disabled: func() bool { return true }, OnClick: func() { clicked = true }})
 	}, 200, 100)
 	if err := tester.Click("禁用按钮"); err != nil {
 		t.Fatal(err)
@@ -68,24 +69,16 @@ func TestWindowActive(t *testing.T) {
 	if !s.windowActive.Load() {
 		t.Fatal("窗口应恢复激活状态")
 	}
-	if !windowActiveFor(nil) {
-		t.Fatal("没有上下文时应默认为激活")
-	}
-	ui.NewTester(func(c *ui.Context) {
-		if !windowActiveFor(c) {
-			t.Error("没有关联状态时应默认为激活")
-		}
-	}, 100, 100)
 }
 
 func TestButtonBackground(t *testing.T) {
 	colors := buttonColors{
-		accent:          ui.Color{R: 200, A: 255},
-		tertiary:        ui.Color{R: 100, A: 255},
-		overlaySelected: ui.Color{R: 255, A: 26},
-		overlayHover:    ui.Color{R: 255, A: 13},
-		overlayPressed:  ui.Color{R: 255, A: 36},
-		danger:          ui.Color{R: 255, A: 255},
+		accent:          style.RGBA(200, 0, 0, 1),
+		tertiary:        style.RGBA(100, 0, 0, 1),
+		overlaySelected: style.RGBA(255, 0, 0, 0.10),
+		overlayHover:    style.RGBA(255, 0, 0, 0.05),
+		overlayPressed:  style.RGBA(255, 0, 0, 0.14),
+		danger:          style.RGBA(255, 0, 0, 1),
 	}
 	for _, variant := range []ButtonVariant{ButtonSecondary, ButtonGhost} {
 		base := buttonBackground(variant, true, true, 0, 0, colors)
@@ -93,7 +86,7 @@ func TestButtonBackground(t *testing.T) {
 			t.Errorf("变体 %v 选中底色 = %v", variant, base)
 		}
 		hover := buttonBackground(variant, true, true, 1, 0, colors)
-		if hover == ui.Transparent || hover.A <= base.A {
+		if hover == style.Transparent || hover.A <= base.A {
 			t.Errorf("变体 %v 悬停丢失选中底色：%v", variant, hover)
 		}
 	}
@@ -111,8 +104,8 @@ func TestIconButtonLabelFallback(t *testing.T) {
 		{tooltip: "提示文字", label: "提示文字"},
 		{label: "按钮"},
 	} {
-		tester := ui.NewTester(func(c *ui.Context) {
-			IconButton(c, IconButtonProps{Tooltip: tc.tooltip})
+		tester := ui.NewTester(func() {
+			IconButton(IconButtonProps{Tooltip: tc.tooltip})
 		}, 200, 100)
 		if _, ok := tester.Find(tc.label); !ok {
 			t.Errorf("未找到回退标签 %q", tc.label)
@@ -121,7 +114,7 @@ func TestIconButtonLabelFallback(t *testing.T) {
 }
 
 func TestButtonPrimaryInactiveColor(t *testing.T) {
-	accent, tertiary := ui.Color{R: 18, G: 52, B: 86, A: 255}, ui.Color{R: 171, G: 205, B: 239, A: 255}
+	accent, tertiary := style.RGB(18, 52, 86), style.RGB(171, 205, 239)
 	if got := buttonPrimaryColor(true, accent, tertiary); got != accent {
 		t.Errorf("激活颜色 = %v", got)
 	}
@@ -131,7 +124,7 @@ func TestButtonPrimaryInactiveColor(t *testing.T) {
 }
 
 func TestInactiveAccent(t *testing.T) {
-	accent, tertiary := ui.Color{R: 18, G: 52, B: 86, A: 255}, ui.Color{R: 171, G: 205, B: 239, A: 255}
+	accent, tertiary := style.RGB(18, 52, 86), style.RGB(171, 205, 239)
 	if got := inactiveAccentFor(true, accent, tertiary); got != accent {
 		t.Errorf("聚焦颜色 = %v", got)
 	}
@@ -141,21 +134,67 @@ func TestInactiveAccent(t *testing.T) {
 	if got := buttonPrimaryColor(false, accent, tertiary); got != inactiveAccentFor(false, accent, tertiary) {
 		t.Errorf("主按钮失焦颜色与通用降级不一致：%v", got)
 	}
-	ui.NewTester(func(c *ui.Context) {
-		if got := inactiveAccent(c, accent); got != accent {
-			t.Errorf("没有窗口状态时应保持强调色：%v", got)
-		}
+	ui.NewTester(func() {
+		winActive := ui.Current().WindowActive()
+		ui.Effect(func() {
+			if got := inactiveAccent(winActive.Get(), accent); got != accent {
+				t.Errorf("激活窗口时应保持强调色：%v", got)
+			}
+		})
 	}, 100, 100)
+}
+
+func TestControlsFollowOwnWindowActive(t *testing.T) {
+	setAppReduceMotion(t, true)
+	t1 := ui.NewTester(func() {
+		Button(ButtonOpts{Text: "确定", Variant: ButtonPrimary})
+	}, 200, 100)
+	t2 := ui.NewTester(func() {
+		Button(ButtonOpts{Text: "确定", Variant: ButtonPrimary})
+	}, 200, 100)
+	b1, ok := t1.Find("确定")
+	if !ok {
+		t.Fatal("窗口 1 未找到按钮")
+	}
+	b2, ok := t2.Find("确定")
+	if !ok {
+		t.Fatal("窗口 2 未找到按钮")
+	}
+	px1, py1 := int(b1.X+4), int(b1.Y+b1.H/2)
+	px2, py2 := int(b2.X+4), int(b2.Y+b2.H/2)
+	activeColor := t1.Image().RGBAAt(px1, py1)
+	if got := t2.Image().RGBAAt(px2, py2); got != activeColor {
+		t.Fatalf("初始激活底色不一致：窗口1=%v 窗口2=%v", activeColor, got)
+	}
+	t2.SetWindowActive(false)
+	t2.Advance(time.Second)
+	t1.Advance(time.Second)
+	if got := t2.Image().RGBAAt(px2, py2); got == activeColor {
+		t.Fatalf("窗口 2 失焦后按钮底色未降级：%v", got)
+	}
+	if got := t1.Image().RGBAAt(px1, py1); got != activeColor {
+		t.Fatalf("窗口 2 失焦影响了窗口 1 按钮底色：得到=%v 期望=%v", got, activeColor)
+	}
+	t1.SetWindowActive(false)
+	t2.SetWindowActive(true)
+	t1.Advance(time.Second)
+	t2.Advance(time.Second)
+	if got := t1.Image().RGBAAt(px1, py1); got == activeColor {
+		t.Fatalf("窗口 1 失焦后按钮底色未降级：%v", got)
+	}
+	if got := t2.Image().RGBAAt(px2, py2); got != activeColor {
+		t.Fatalf("窗口 2 重新激活后按钮底色未恢复：得到=%v 期望=%v", got, activeColor)
+	}
 }
 
 func TestButtonDisabledTooltip(t *testing.T) {
 	clicked := false
-	tester := ui.NewTester(func(c *ui.Context) {
-		ui.Row(c).Children(func() {
-			Button(c, ButtonOpts{
+	tester := ui.NewTester(func() {
+		ui.Row().Children(func() {
+			Button(ButtonOpts{
 				Key:      "disabled-tip-btn",
 				Text:     "禁用按钮",
-				Disabled: true,
+				Disabled: func() bool { return true },
 				Tooltip:  "先完成前置操作",
 				OnClick:  func() { clicked = true },
 			})
@@ -165,9 +204,9 @@ func TestButtonDisabledTooltip(t *testing.T) {
 	if !ok {
 		t.Fatal("未找到禁用按钮")
 	}
-	tester.Move(bounds.X+bounds.W/2, bounds.Y+bounds.H/2)
+	tester.MoveTo(ui.Point{X: bounds.X + bounds.W/2, Y: bounds.Y + bounds.H/2})
 	tester.Advance(time.Second)
-	if !tester.HasText("先完成前置操作") {
+	if !hasText(tester, "先完成前置操作") {
 		t.Fatalf("悬停后未显示禁用原因提示：%v", tester.Texts())
 	}
 	if err := tester.Click("禁用按钮"); err != nil {
@@ -179,18 +218,18 @@ func TestButtonDisabledTooltip(t *testing.T) {
 }
 
 func TestButtonForegroundMuted(t *testing.T) {
-	primary := ui.Color{R: 255, G: 255, B: 255, A: 255}
-	secondary := ui.Color{R: 160, G: 160, B: 160, A: 255}
-	tertiary := ui.Color{R: 100, G: 100, B: 100, A: 255}
-	onAccent := ui.Color{R: 250, G: 250, B: 255, A: 255}
-	danger := ui.Color{R: 240, G: 80, B: 80, A: 255}
+	primary := style.RGB(255, 255, 255)
+	secondary := style.RGB(160, 160, 160)
+	tertiary := style.RGB(100, 100, 100)
+	onAccent := style.RGB(250, 250, 255)
+	danger := style.RGB(240, 80, 80)
 
 	tests := []struct {
 		name     string
 		variant  ButtonVariant
 		muted    bool
 		disabled bool
-		want     ui.Color
+		want     style.Color
 	}{
 		{name: "ghost muted", variant: ButtonGhost, muted: true, want: secondary},
 		{name: "ghost normal", variant: ButtonGhost, muted: false, want: primary},

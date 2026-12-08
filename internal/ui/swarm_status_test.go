@@ -3,6 +3,7 @@ package mcodeui
 import (
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -81,9 +82,9 @@ func TestSwarmStatusLabelAndTone(t *testing.T) {
 		swarmStatusErrored:       StatusError,
 		"unknown":                StatusIdle,
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
 		for status, want := range wantTone {
-			if got, _ := swarmStatusTone(c, status); got != want {
+			if got, _ := swarmStatusTone(status); got != want {
 				t.Errorf("swarmStatusTone(%q) = %v, 期望 %v", status, got, want)
 			}
 		}
@@ -92,32 +93,32 @@ func TestSwarmStatusLabelAndTone(t *testing.T) {
 }
 
 func TestSemanticStatusColors(t *testing.T) {
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
 		for _, tc := range []struct {
 			name string
 			in   string
-			want ui.Color
+			want s.Color
 		}{
-			{"cancelled", "cancelled", ThemeSecondaryText(c)},
-			{"stopped", "stopped", ThemeSecondaryText(c)},
-			{"review", swarmStatusWaitingReview, ThemeWarning(c)},
-			{"failed", swarmStatusErrored, ThemeDanger(c)},
+			{"cancelled", "cancelled", s.Palette.TextMuted},
+			{"stopped", "stopped", s.Palette.TextMuted},
+			{"review", swarmStatusWaitingReview, s.Palette.Warning},
+			{"failed", swarmStatusErrored, s.Palette.Danger},
 		} {
-			_, got := swarmStatusTone(c, tc.in)
+			_, got := swarmStatusTone(tc.in)
 			if got != tc.want {
 				t.Errorf("%s color = %v, 期望 %v", tc.name, got, tc.want)
 			}
 		}
-		if got := automationCardStatusColor(c, "stopped"); got != ThemeSecondaryText(c) {
+		if got := automationCardStatusColor("stopped"); got != s.Palette.TextMuted {
 			t.Errorf("automation stopped color = %v", got)
 		}
-		if got := kanbanStatusColor(c, "todo"); got != ThemeSecondaryText(c) {
+		if got := kanbanStatusColor("todo"); got != s.Palette.TextMuted {
 			t.Errorf("kanban todo color = %v", got)
 		}
-		if got := kanbanStatusColor(c, "in_progress"); got != ThemeAccent(c) {
+		if got := kanbanStatusColor("in_progress"); got != s.Palette.Accent {
 			t.Errorf("kanban in_progress color = %v", got)
 		}
-		if got := kanbanStatusColor(c, "cancelled"); got != ThemeSecondaryText(c) {
+		if got := kanbanStatusColor("cancelled"); got != s.Palette.TextMuted {
 			t.Errorf("kanban cancelled color = %v", got)
 		}
 	}, 200, 200)
@@ -145,10 +146,10 @@ func TestSwarmStatusAwaitingFinalize(t *testing.T) {
 		t.Fatalf("swarmStatusLabel(completed) = %q, want 已完成", got)
 	}
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		dot, col := swarmStatusTone(c, swarmStatusAwaitingFinalize)
-		if dot != StatusAttention || col != ThemeWarning(c) {
-			t.Errorf("swarmStatusTone(%q) = (%v, %v), want (%v, %v)", swarmStatusAwaitingFinalize, dot, col, StatusAttention, ThemeWarning(c))
+	tt := ui.NewTester(func() {
+		dot, col := swarmStatusTone(swarmStatusAwaitingFinalize)
+		if dot != StatusAttention || col != s.Palette.Warning {
+			t.Errorf("swarmStatusTone(%q) = (%v, %v), want (%v, %v)", swarmStatusAwaitingFinalize, dot, col, StatusAttention, s.Palette.Warning)
 		}
 	}, 200, 200)
 	tt.Frame()

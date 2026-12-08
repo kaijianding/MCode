@@ -2,13 +2,17 @@ package mcodeui
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/agentconf"
 	"mcode/internal/locale"
@@ -91,7 +95,7 @@ func runSkillOperationFor(st *SettingsState, projectDir string, operation func()
 	page.busy = true
 	st.agentConfWriteErr = ""
 	st.mu.Unlock()
-	st.invalidate()
+	st.publish(settingsDomainSkills)
 	go func() {
 		changed, err := operation()
 		st.mu.Lock()
@@ -114,11 +118,11 @@ func runSkillOperationFor(st *SettingsState, projectDir string, operation func()
 				st.setAgentConfWriteErr(err.Error())
 			}
 		}
-		st.invalidate()
+		st.publish(settingsDomainSkills)
 	}()
 }
 
-func renderSkillDeleteDialog(c *ui.Context, st *SettingsState) {
+func renderSkillDeleteDialog(st *SettingsState) {
 	st.mu.Lock()
 	page := st.skillsPage
 	var skill *agentconf.Skill
@@ -142,24 +146,29 @@ func renderSkillDeleteDialog(c *ui.Context, st *SettingsState) {
 		page.deleteProjectDir = ""
 		page.deleteBrokenLinks = 0
 		st.mu.Unlock()
-		st.invalidate()
+		st.publish(settingsDomainSkills)
 	}
 	body := locale.T("setExtSkillsDeleteBody", "name", skill.Name)
 	if brokenLinks > 0 {
 		body += locale.T("setExtSkillsDeleteBrokenLinks", "count", brokenLinks)
 	}
-	RenderConfirmDialog(c, ConfirmDialog{
-		Key: "skill-delete", Open: true, Tone: ConfirmDanger,
+	openSig := ui.NewSignal(true)
+	RenderConfirmDialog(ConfirmDialog{
+		Key: "skill-delete", Open: openSig, Tone: ConfirmDanger,
 		Title: locale.T("setExtSkillsDeleteTitle"), Body: body,
 		ConfirmLabel: locale.T("setExtMoveToTrash"), ConfirmA11y: locale.T("setExtSkillsDeleteConfirmA11y"),
 		CancelLabel: locale.T("commonCancel"), CancelA11y: locale.T("setExtSkillsDeleteCancelA11y"),
 		OnConfirm: func() {
+			openSig.Set(false)
 			closeModal()
 			runSkillOperationFor(st, projectDir, func() (bool, error) {
 				return true, agentconf.DeleteSkill(opts, *skill)
 			})
 		},
-		OnCancel: closeModal,
+		OnCancel: func() {
+			openSig.Set(false)
+			closeModal()
+		},
 	})
 }
 
@@ -344,13 +353,12 @@ func filterSkillEntries(entries []skillEntry, query string) []skillEntry {
 	return out
 }
 
-// getSkillsSearchText 返回技能页搜索框的文本指针：首次访问时在 st.mu 锁内创建，
-// SettingsState.Close 收尾时清空，页面状态不再常驻进程。调用方不要持有 st.mu。
-func getSkillsSearchText(st *SettingsState) *string {
+// getSkillsSearchText 返回输入框和列表共享的搜索信号。SettingsState.Close 会清空该信号的引用。
+func getSkillsSearchText(st *SettingsState) *ui.Signal[string] {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	if st.skillsSearch == nil {
-		st.skillsSearch = new(string)
+		st.skillsSearch = ui.NewSignal("")
 	}
 	return st.skillsSearch
 }
@@ -362,7 +370,7 @@ var sectionSkills = settingsSection{
 	Rows: []setting{{
 		ID:      "block-skills",
 		Aliases: []string{"skill", "启用", "停用", "项目", "全局", "外部", "插件", "SKILL.md", "领域规则", "工作流", "提示词", "斜杠命令", "Claude", "Codex", "Cursor", "Antigravity", "自动发现", "搜索", "目录"},
-		Control: custom(renderSkillsContent),
+		Control: custom(func(st *SettingsState) { renderSkillsContent(st) }),
 	}},
 }
 
@@ -424,233 +432,253 @@ type projectSkillsSnapshotItem struct {
 	errMsg  string
 }
 
-func renderSkillsContent(c *ui.Context, st *SettingsState) {
-	snap := snapshotSkillsState(st)
-	page := snap.page
-
-	currentFilter, showGlobal, projsToShow, scopeLabels, labelToFilter, filterToLabel := extensionsScopeState(st)
-	for _, p := range projsToShow {
-		st.ensureProjectAgentConf(p.Path)
-	}
-
-	globalRaw := filterSettingsSkillsByScope(snap.skills, "global")
-	globalEntries := mergeSkills(globalRaw)
-
-	projSnaps := make([]projectSkillsSnapshotItem, 0, len(projsToShow))
-	anyProjLoading := false
-	for _, p := range projsToShow {
-		pRaw, pLoaded, pLoading, pErr := st.projectSkillsSnapshot(p.Path)
-		pEntries := mergeSkills(pRaw)
-		if pLoading && !pLoaded {
-			anyProjLoading = true
-		}
-		projSnaps = append(projSnaps, projectSkillsSnapshotItem{
-			proj:    p,
-			raw:     pRaw,
-			entries: pEntries,
-			loaded:  pLoaded,
-			loading: pLoading,
-			errMsg:  pErr,
-		})
-	}
-
-	st.mu.Lock()
-	jumpProjectID := st.extensionsJumpHighlightProjectID
-	jumpSeq := st.extensionsJumpHighlightSeq
-	st.mu.Unlock()
-
-	defer renderSkillDeleteDialog(c, st)
-
+func renderSkillsContent(st *SettingsState) {
+	st.bindUI(ui.Current())
 	searchText := getSkillsSearchText(st)
-	searchQuery := strings.TrimSpace(*searchText)
 
-	ui.Column(c.Key("skills-content")).FillWidth().Gap(settingsSectionGap).Children(func() {
+	ui.DynamicOn(func() string {
+		st.domainSignal(settingsDomainSkills).Get()
+		st.mu.Lock()
+		page := st.skillsPage
+		var key string
+		if page != nil && page.deleteSkill != nil {
+			key = page.deleteSkill.Name + "|" + page.deleteSkill.Path + "|" + page.deleteProjectDir + "|" + strconv.Itoa(page.deleteBrokenLinks)
+		}
+		st.mu.Unlock()
+		return key
+	}, func(string) {
+		renderSkillDeleteDialog(st)
+	})
+
+	ui.Column().Key("skills-content").Style(style.Width(style.Fill), style.Gap(settingsSectionGap)).Children(func() {
 		// 工具栏：搜索框（占满剩余宽度）、范围 Select、「导入」。
-		ui.Row(c.Key("skills-search-row")).
-			FillWidth().
-			AlignItems(ui.Center).
-			Gap(Space2).
+		ui.Row().Key("skills-search-row").
+			Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(Space2)).
 			Children(func() {
-				renderSkillsSearchBox(c, st, searchText)
-				renderExtensionsScopeSelect(c, st, "sel-skills-scope", currentFilter, scopeLabels, labelToFilter, filterToLabel)
+				renderSkillsSearchBox(searchText)
+				type scopeOptions struct {
+					currentFilter                string
+					labels                       []string
+					labelToFilter, filterToLabel map[string]string
+				}
+				options := ui.NewMemoFunc(func() *scopeOptions {
+					currentFilter, _, _, labels, labelToFilter, filterToLabel := extensionsScopeState(st)
+					return &scopeOptions{currentFilter, labels, labelToFilter, filterToLabel}
+				}, func(a, b *scopeOptions) bool {
+					return slices.Equal(a.labels, b.labels) && maps.Equal(a.labelToFilter, b.labelToFilter)
+				})
+				ui.DynamicOn(options.Get, func(o *scopeOptions) {
+					renderExtensionsScopeSelect(st, "sel-skills-scope", o.currentFilter, o.labels, o.labelToFilter, o.filterToLabel)
+				})
 				importLabel := locale.T("setExtImport")
-				Button(c, ButtonOpts{
-					Key:      "btn-skills-import",
-					Text:     importLabel,
-					Label:    importLabel,
-					Variant:  ButtonSecondary,
-					Size:     ControlMD,
-					Disabled: skillOperationBusy(st),
+				Button(ButtonOpts{
+					Key:     "btn-skills-import",
+					Text:    importLabel,
+					Label:   importLabel,
+					Variant: ButtonSecondary,
+					Size:    ControlMD,
+					Disabled: func() bool {
+						st.domainSignal(settingsDomainSkills).Get()
+						return skillOperationBusy(st)
+					},
 					OnClick: func() {
 						importSkillFolder(st)
 					},
 				})
 			})
 
-		if snap.loading || snap.operating || (anyProjLoading && currentFilter != extensionsScopeAll) {
-			LoadingIndicator(c, "skills-loading", "", IconSM)
-		}
-		if snap.errMsg != "" {
-			ui.Text(c, snap.errMsg).
-				FontSize(uiFont(TypeBody)).
-				TextColor(ThemeDanger(c))
-		}
-		if snap.writeErr != "" {
-			ui.Text(c, snap.writeErr).
-				FontSize(uiFont(TypeBody)).
-				TextColor(ThemeDanger(c))
-		}
+		ui.Dynamic(func() {
+			st.domainSignal(settingsDomainSkills).Get()
+			snap := snapshotSkillsState(st)
+			page := snap.page
 
-		isFiltered := searchQuery != ""
-		if showGlobal {
-			filteredGlobal := filterSkillEntries(globalEntries, searchQuery)
-			globalTitle := locale.T("setExtSkillsGlobalCount", "count", len(filteredGlobal))
-			ui.Column(c.Key("sec-skills-global")).FillWidth().Gap(settingsSectionTitleGap).Children(func() {
-				renderSettingsSectionHeading(c, "sec-skills-global-title", globalTitle)
-				SectionCard(c, "skills.list-card", "", func() {
-					if len(filteredGlobal) == 0 && !snap.loading {
-						emptyTitle := locale.T("setExtSkillsEmpty")
-						if isFiltered {
-							emptyTitle = locale.T("setExtSkillsGlobalNoMatch")
-						}
-						EmptyState(c, EmptyStateProps{
-							Key:     "skills-empty",
-							Icon:    IconSparkles(),
-							Title:   emptyTitle,
-							Compact: true,
-						}).FillWidth().Padding(Space5, settingsRowPadX)
-						return
-					}
-					if len(filteredGlobal) > 0 {
-						renderSkillList(c, st, page, "global", "", locale.T("setExtScopeGlobal"), filteredGlobal)
-					}
-				}).Label(locale.T("setCoreSectionCard", "key", "skills.list"))
-			})
-		}
-
-		for _, ps := range projSnaps {
-			psVal := ps
-			filteredProj := filterSkillEntries(psVal.entries, searchQuery)
-			if currentFilter == extensionsScopeAll {
-				if psVal.loading && !psVal.loaded {
-					continue
-				}
-				if len(filteredProj) == 0 && psVal.errMsg == "" {
-					continue
-				}
+			filterNow, showGlobal, projsToShow, _, _, _ := extensionsScopeState(st)
+			for _, p := range projsToShow {
+				st.ensureProjectAgentConf(p.Path)
 			}
-			groupKey := "project-" + psVal.proj.ID
-			title := locale.T("setExtScopeProjectCount", "name", psVal.proj.Name, "count", len(filteredProj))
-			highlightActive := jumpProjectID != "" && jumpProjectID == psVal.proj.ID
 
-			ui.Column(c.Key("sec-skills-" + groupKey)).FillWidth().Gap(settingsSectionTitleGap).Children(func() {
-				renderSettingsSectionHeading(c, "sec-skills-"+groupKey+"-title", title)
-				renderHighlightableSectionCard(
-					c,
-					"sec-skills-"+groupKey+"-card",
-					"sec-skills-"+groupKey,
-					highlightActive,
-					jumpSeq,
-					func() { clearExtensionsJumpHighlight(st, psVal.proj.ID, jumpSeq) },
-					func() {
-						if psVal.loading && !psVal.loaded {
-							LoadingIndicator(c, "skills-loading-"+groupKey, "", IconSM).Margin(settingsRowPadY, settingsRowPadX)
-							return
-						}
-						if psVal.errMsg != "" {
-							ui.Text(c, psVal.errMsg).
-								FontSize(uiFont(TypeBody)).
-								TextColor(ThemeDanger(c)).
-								Margin(settingsRowPadY, settingsRowPadX)
-							return
-						}
-						if len(filteredProj) == 0 {
-							emptyTitle := locale.T("setExtSkillsProjectEmpty")
-							if len(psVal.entries) > 0 && isFiltered {
-								emptyTitle = locale.T("setExtSkillsNoMatch")
+			globalRaw := filterSettingsSkillsByScope(snap.skills, "global")
+			globalEntries := mergeSkills(globalRaw)
+
+			projSnaps := make([]projectSkillsSnapshotItem, 0, len(projsToShow))
+			anyProjLoading := false
+			for _, p := range projsToShow {
+				pRaw, pLoaded, pLoading, pErr := st.projectSkillsSnapshot(p.Path)
+				pEntries := mergeSkills(pRaw)
+				if pLoading && !pLoaded {
+					anyProjLoading = true
+				}
+				projSnaps = append(projSnaps, projectSkillsSnapshotItem{
+					proj:    p,
+					raw:     pRaw,
+					entries: pEntries,
+					loaded:  pLoaded,
+					loading: pLoading,
+					errMsg:  pErr,
+				})
+			}
+
+			st.mu.Lock()
+			jumpProjectID := st.extensionsJumpHighlightProjectID
+			jumpSeq := st.extensionsJumpHighlightSeq
+			st.mu.Unlock()
+
+			searchQuery := strings.TrimSpace(searchText.Get())
+
+			if snap.loading || snap.operating || (anyProjLoading && filterNow != extensionsScopeAll) {
+				LoadingIndicator("skills-loading", "", IconSM)
+			}
+			if snap.errMsg != "" {
+				ui.Text(snap.errMsg).
+					Style(style.FontSize(uiFontBind(TypeBody)), style.TextColor(style.Palette.Danger))
+			}
+			if snap.writeErr != "" {
+				ui.Text(snap.writeErr).
+					Style(style.FontSize(uiFontBind(TypeBody)), style.TextColor(style.Palette.Danger))
+			}
+
+			isFiltered := searchQuery != ""
+			if showGlobal {
+				filteredGlobal := filterSkillEntries(globalEntries, searchQuery)
+				globalTitle := locale.T("setExtSkillsGlobalCount", "count", len(filteredGlobal))
+				ui.Column().Key("sec-skills-global").Style(style.Width(style.Fill), style.Gap(settingsSectionTitleGap)).Children(func() {
+					renderSettingsSectionHeading("sec-skills-global-title", globalTitle)
+					SectionCard("skills.list-card", "", func() {
+						if len(filteredGlobal) == 0 && !snap.loading {
+							emptyTitle := locale.T("setExtSkillsEmpty")
+							if isFiltered {
+								emptyTitle = locale.T("setExtSkillsGlobalNoMatch")
 							}
-							ui.Row(c.Key("skills-empty-"+groupKey)).
-								FillWidth().
-								MinHeight(settingsRowMinHeight).
-								Padding(settingsRowPadY, settingsRowPadX).
-								AlignItems(ui.Center).
-								Children(func() {
-									EmptyState(c, EmptyStateProps{
-										Key:     "skills-empty-state-" + groupKey,
-										Title:   emptyTitle,
-										Compact: true,
-									})
-								})
+							EmptyState(EmptyStateProps{
+								Key:     "skills-empty",
+								Icon:    IconSparkles(),
+								Title:   emptyTitle,
+								Compact: true,
+							}).Style(style.Width(style.Fill), style.Padding(Space5, settingsRowPadX))
 							return
 						}
-						renderSkillList(c, st, page, groupKey, psVal.proj.Path, locale.T("setExtScopeProject", "name", psVal.proj.Name), filteredProj)
-					},
-				)
-			})
-		}
-		if currentFilter == extensionsScopeAll && anyProjLoading {
-			LoadingIndicator(c, "skills-projects-loading", locale.T("setExtScanningProjects"), IconSM, ThemeSecondaryText(c)).Padding(settingsRowPadY, settingsRowPadX)
-		}
+						if len(filteredGlobal) > 0 {
+							renderSkillList(st, page, "global", "", locale.T("setExtScopeGlobal"), filteredGlobal)
+						}
+					}).Label(locale.T("setCoreSectionCard", "key", "skills.list"))
+				})
+			}
+
+			for _, ps := range projSnaps {
+				psVal := ps
+				filteredProj := filterSkillEntries(psVal.entries, searchQuery)
+				if filterNow == extensionsScopeAll {
+					if psVal.loading && !psVal.loaded {
+						continue
+					}
+					if len(filteredProj) == 0 && psVal.errMsg == "" {
+						continue
+					}
+				}
+				groupKey := "project-" + psVal.proj.ID
+				title := locale.T("setExtScopeProjectCount", "name", psVal.proj.Name, "count", len(filteredProj))
+				highlightActive := jumpProjectID != "" && jumpProjectID == psVal.proj.ID
+
+				ui.Column().Key("sec-skills-"+groupKey).Style(style.Width(style.Fill), style.Gap(settingsSectionTitleGap)).Children(func() {
+					renderSettingsSectionHeading("sec-skills-"+groupKey+"-title", title)
+					renderHighlightableSectionCard(
+						"sec-skills-"+groupKey+"-card",
+						"sec-skills-"+groupKey,
+						highlightActive,
+						jumpSeq,
+						func() { clearExtensionsJumpHighlight(st, psVal.proj.ID, jumpSeq) },
+						func() {
+							if psVal.loading && !psVal.loaded {
+								LoadingIndicator("skills-loading-"+groupKey, "", IconSM).Style(style.Margin(settingsRowPadY, settingsRowPadX))
+								return
+							}
+							if psVal.errMsg != "" {
+								ui.Text(psVal.errMsg).
+									Style(style.FontSize(uiFontBind(TypeBody)), style.TextColor(style.Palette.Danger), style.Margin(settingsRowPadY, settingsRowPadX))
+								return
+							}
+							if len(filteredProj) == 0 {
+								emptyTitle := locale.T("setExtSkillsProjectEmpty")
+								if len(psVal.entries) > 0 && isFiltered {
+									emptyTitle = locale.T("setExtSkillsNoMatch")
+								}
+								ui.Row().Key("skills-empty-"+groupKey).
+									Style(style.Width(style.Fill), style.MinHeight(settingsRowMinHeight), style.Padding(settingsRowPadY, settingsRowPadX), style.Align(style.Center)).
+									Children(func() {
+										EmptyState(EmptyStateProps{
+											Key:     "skills-empty-state-" + groupKey,
+											Title:   emptyTitle,
+											Compact: true,
+										})
+									})
+								return
+							}
+							renderSkillList(st, page, groupKey, psVal.proj.Path, locale.T("setExtScopeProject", "name", psVal.proj.Name), filteredProj)
+						},
+					)
+				})
+			}
+			if filterNow == extensionsScopeAll && anyProjLoading {
+				LoadingIndicator("skills-projects-loading", locale.T("setExtScanningProjects"), IconSM, ThemeSecondaryText()).Style(style.Padding(settingsRowPadY, settingsRowPadX))
+			}
+		})
 	})
 }
 
-func renderProjectSkillsBody(c *ui.Context, st *SettingsState) {
-	snap := snapshotSkillsState(st)
-	defer renderSkillDeleteDialog(c, st)
+func renderProjectSkillsBody(st *SettingsState) {
+	st.bindUI(ui.Current())
+	ui.Dynamic(func() {
+		st.domainSignal(settingsDomainSkills).Get()
+		snap := snapshotSkillsState(st)
+		renderSkillDeleteDialog(st)
 
-	currentDir := st.currentProjectDir()
-	projSkills, projLoaded, projLoading, projErr := st.projectSkillsSnapshot(currentDir)
-	staleProject := currentDir != "" && !projLoaded && snap.scannedDir != currentDir
+		currentDir := st.currentProjectDir()
+		projSkills, projLoaded, projLoading, projErr := st.projectSkillsSnapshot(currentDir)
+		staleProject := currentDir != "" && !projLoaded && snap.scannedDir != currentDir
 
-	if snap.loading || snap.operating || projLoading || staleProject {
-		LoadingIndicator(c, "project-skills-loading", "", IconSM).Margin(Space3, settingsRowPadX, Space1, settingsRowPadX)
-	}
-	errMsg := snap.errMsg
-	if errMsg == "" {
-		errMsg = projErr
-	}
-	if errMsg != "" {
-		ui.Text(c, errMsg).
-			FontSize(uiFont(TypeBody)).
-			TextColor(ThemeDanger(c)).
-			Margin(Space3, settingsRowPadX, Space1, settingsRowPadX)
-	}
-	if snap.writeErr != "" {
-		ui.Text(c, snap.writeErr).
-			FontSize(uiFont(TypeBody)).
-			TextColor(ThemeDanger(c)).
-			Margin(Space3, settingsRowPadX, Space1, settingsRowPadX)
-	}
-	if staleProject {
-		return
-	}
-
-	projectEntries := mergeSkills(projSkills)
-	if len(projectEntries) == 0 {
-		if !snap.loading && !projLoading {
-			ui.Row(c.Key("project-skills-empty")).
-				FillWidth().
-				MinHeight(settingsRowMinHeight).
-				Padding(settingsRowPadY, settingsRowPadX).
-				AlignItems(ui.Center).
-				Children(func() {
-					EmptyState(c, EmptyStateProps{
-						Key:     "project-skills-empty-state",
-						Title:   locale.T("setExtSkillsThisProjectEmpty"),
-						Compact: true,
-					})
-				})
+		if snap.loading || snap.operating || projLoading || staleProject {
+			LoadingIndicator("project-skills-loading", "", IconSM).Style(style.Margin(Space3, settingsRowPadX, Space1, settingsRowPadX))
 		}
-		return
-	}
+		errMsg := snap.errMsg
+		if errMsg == "" {
+			errMsg = projErr
+		}
+		if errMsg != "" {
+			ui.Text(errMsg).
+				Style(style.FontSize(uiFontBind(TypeBody)), style.TextColor(style.Palette.Danger), style.Margin(Space3, settingsRowPadX, Space1, settingsRowPadX))
+		}
+		if snap.writeErr != "" {
+			ui.Text(snap.writeErr).
+				Style(style.FontSize(uiFontBind(TypeBody)), style.TextColor(style.Palette.Danger), style.Margin(Space3, settingsRowPadX, Space1, settingsRowPadX))
+		}
+		if staleProject {
+			return
+		}
 
-	renderSkillList(c, st, snap.page, "project-page", currentDir, "", projectEntries)
+		projectEntries := mergeSkills(projSkills)
+		if len(projectEntries) == 0 {
+			if !snap.loading && !projLoading {
+				ui.Row().Key("project-skills-empty").
+					Style(style.Width(style.Fill), style.MinHeight(settingsRowMinHeight), style.Padding(settingsRowPadY, settingsRowPadX), style.Align(style.Center)).
+					Children(func() {
+						EmptyState(EmptyStateProps{
+							Key:     "project-skills-empty-state",
+							Title:   locale.T("setExtSkillsThisProjectEmpty"),
+							Compact: true,
+						})
+					})
+			}
+			return
+		}
+
+		renderSkillList(st, snap.page, "project-page", currentDir, "", projectEntries)
+	})
 }
 
 // renderSkillGroupTitle 渲染卡片内的来源标题。
-func renderSkillGroupTitle(c *ui.Context, title string) {
-	SectionHeading(c, nil, title).
-		Margin(Space3, Space0, Space0, settingsRowPadX)
+func renderSkillGroupTitle(title string) {
+	SectionHeading(nil, title).
+		Style(style.Margin(Space3, Space0, Space0, settingsRowPadX))
 }
 
 // setSkillsEnabled 批量设置一组技能的启用状态：沿用默认写选项，供测试和单项目入口调用。
@@ -806,7 +834,7 @@ func countSkillBrokenSymlinks(target agentconf.Skill, members []agentconf.Skill)
 }
 
 // renderSkillAgentMenu 渲染技能行右侧「Agent (启用数/总数)」幽灵按钮及浮层，列出每个 Agent 的启停状态并支持单独切换。
-func renderSkillAgentMenu(c *ui.Context, st *SettingsState, page *skillsPageState, skillKey, projectDir string, entryVal skillEntry) {
+func renderSkillAgentMenu(st *SettingsState, page *skillsPageState, skillKey, projectDir string, entryVal skillEntry) {
 	total := len(entryVal.Members)
 	if total == 0 {
 		return
@@ -818,66 +846,54 @@ func renderSkillAgentMenu(c *ui.Context, st *SettingsState, page *skillsPageStat
 		}
 	}
 	btnText := locale.T("setExtSkillsAgentCount", "enabled", enabledCount, "total", total)
-	btn := ui.ButtonBase(c.Key(skillKey+"-btn-agent")).
-		Height(ControlSM).
-		Padding(Space0, Space2).
-		Radius(RadiusSM).
-		Gap(Space1).
-		AlignItems(ui.Center).
+	agentOpenSig := ui.NewSignal(page.agentMenuKey == skillKey && page.agentMenuOpen)
+	baseBg := style.Transparent
+	if page.agentMenuOpen && page.agentMenuKey == skillKey {
+		baseBg = ThemeOverlaySelected()
+	}
+	btn := ui.ButtonBase().Key(skillKey+"-btn-agent").
+		Style(
+			style.Height(ControlSM),
+			style.Padding(Space0, Space2),
+			style.Radius(RadiusSM),
+			style.Gap(Space1),
+			style.Align(style.Center),
+			style.Cursor(style.CursorPointer),
+			style.Background(baseBg),
+			style.Hover(style.Background(style.Palette.SurfaceHover)),
+			style.Pressed(style.Background(style.Palette.SurfacePressed), style.Scale(buttonPressScale)), motionFeedback(), motionPressScale(false),
+		).
 		Label(locale.T("setExtSkillsAgentMenuA11y", "name", entryVal.Name)).
-		Tooltip(locale.T("setExtSkillsAgentMenuTip")).
-		Cursor(ui.CursorPointer)
-	hoverTarget, pressTarget := float32(0), float32(0)
-	if btn.Hovered() {
-		hoverTarget = 1
-	}
-	if btn.Pressed() {
-		pressTarget = 1
-	}
-	hover := btn.AnimateTo("agent-btn-hover", hoverTarget, ui.Animation{Duration: animateDuration(c, DurSnap), Ease: EaseSnap})
-	press := btn.AnimateTo("agent-btn-press", pressTarget, ui.Animation{Duration: animateDuration(c, DurFast), Ease: EaseSnap})
-	bg := buttonBackground(ButtonGhost, page.agentMenuOpen && page.agentMenuKey == skillKey, windowActiveFor(c), hover, press, buttonColors{
-		accent: ThemeAccent(c), accentHover: ThemeAccentHover(c), accentPressed: ThemeAccentPressed(c),
-		tertiary: ThemeTertiaryText(c), overlaySelected: ThemeOverlaySelected(c),
-		overlayHover: ThemeOverlayHover(c), overlayPressed: ThemeOverlayPressed(c), danger: ThemeDanger(c),
-	})
-	btn.Background(bg)
-	focusRing(c, btn)
-	scale := motionPressScale(c, btn, "button-press-scale", btn.Pressed())
-	btn.Scale(scale, scale)
+		Tooltip(locale.T("setExtSkillsAgentMenuTip"))
+	focusRing(btn)
 	btn.OnClick(func() {
 		page.rowMenuOpen = false
 		page.rowMenuLinks = nil
 		if page.agentMenuKey == skillKey {
-			togglePopoverOpen(&page.agentMenuOpen)
+			togglePopoverOpen(agentOpenSig)
+			page.agentMenuOpen = agentOpenSig.Peek()
 		} else {
 			page.agentMenuKey = skillKey
 			page.agentMenuOpen = true
+			agentOpenSig.Set(true)
 		}
-		st.invalidate()
+		st.publish(settingsDomainSkills)
 	})
 	btn.Children(func() {
-		ui.Text(c, btnText).
-			FontSize(uiFont(TypeFootnote)).
-			FontWeight(500).
-			TextColor(ThemeSecondaryText(c)).
-			SingleLine()
-		ui.Icon(c, IconChevronDown()).
-			Size(skillAgentChevronSize, skillAgentChevronSize).
-			TextColor(ThemeSecondaryText(c)).
-			Shrink(0)
+		ui.Text(btnText).
+			Style(style.FontSize(uiFontBind(TypeFootnote)), style.FontWeight(500), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
+		ui.Icon(IconChevronDown()).
+			Style(style.Width(skillAgentChevronSize), style.Height(skillAgentChevronSize), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
 	})
 	if page.agentMenuKey != skillKey {
 		return
 	}
-	appPopover(c.Key(skillKey+"-agent-popover"), btn, &page.agentMenuOpen, func() {
-		st.invalidate()
+	appPopover(btn, agentOpenSig, func() {
+		page.agentMenuOpen = false
+		st.publish(settingsDomainSkills)
 	}, func() {
-		popoverCard(c, ui.Column(c.Key(skillKey+"-agent-menu"))).
-			MinWidth(skillAgentMenuMinWidth).
-			MaxWidth(skillAgentMenuMaxWidth).
-			Padding(Space1).
-			Gap(Space0).
+		popoverCard(ui.Column().Key(skillKey+"-agent-menu")).
+			Style(style.MinWidth(skillAgentMenuMinWidth), style.MaxWidth(skillAgentMenuMaxWidth), style.Padding(Space1), style.Gap(Space0)).
 			FocusGroup(ui.Vertical).
 			Children(func() {
 				for j, m := range entryVal.Members {
@@ -895,33 +911,27 @@ func renderSkillAgentMenu(c *ui.Context, st *SettingsState, page *skillsPageStat
 					}
 					a11yLabel := locale.T("setExtSkillsAgentItemA11y", "agent", agentText, "state", stateText, "name", entryVal.Name)
 					optKey := fmt.Sprintf("%s-agent-%d-%s-%s-%s", skillKey, j, mVal.Agent, mVal.Scope, mVal.Plugin)
-					optBtn := ui.ButtonBase(c.Key(optKey)).
+					optBtn := ui.ButtonBase().Key(optKey).
 						Label(a11yLabel).
-						Padding(Space2, Space3).
-						Radius(RadiusSM).
-						FillWidth().
-						Justify(ui.SpaceBetween).
-						AlignItems(ui.Center).
-						Gap(Space3).
-						Cursor(ui.CursorPointer).
-						Transition(motionFeedback(c))
-					if optBtn.Hovered() {
-						optBtn.Background(ThemeHover(c))
-					}
-					focusRing(c, optBtn)
+						Style(
+							style.Padding(Space2, Space3),
+							style.Radius(RadiusSM),
+							style.Width(style.Fill),
+							style.Justify(style.SpaceBetween),
+							style.Align(style.Center),
+							style.Gap(Space3),
+							style.Cursor(style.CursorPointer),
+							style.Hover(style.Background(style.Palette.Text.Alpha(0.08))), motionFeedback(),
+						)
+					focusRing(optBtn)
 					optBtn.OnClick(func() {
 						applySkillEnabledIn(st, projectDir, mVal, !enabled)
 					})
 					optBtn.Children(func() {
-						ui.Text(c, agentText).
-							FontSize(uiFont(TypeBody)).
-							TextColor(ThemePrimaryText(c)).
-							Grow(1).
-							Shrink(1).
-							MinWidth(0).
-							SingleLine().
-							Ellipsis("…")
-						Badge(c, optKey+"-state", stateText, tone)
+						ui.Text(agentText).
+							Style(style.FontSize(uiFontBind(TypeBody)), style.TextColor(style.Palette.Text), style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
+
+						Badge(optKey+"-state", stateText, tone)
 					})
 				}
 			})
@@ -955,11 +965,11 @@ func skillRowSubText(scopeLabel, projectDir, home string, members []agentconf.Sk
 }
 
 // renderSkillList 渲染一组归并后的技能行（行间细分隔线）；项目与全局组共用。
-func renderSkillList(c *ui.Context, st *SettingsState, page *skillsPageState, groupKey, projectDir, scopeLabel string, entries []skillEntry) {
+func renderSkillList(st *SettingsState, page *skillsPageState, groupKey, projectDir, scopeLabel string, entries []skillEntry) {
 	opts := st.agentConfWriteOptionsFor(projectDir)
 	for i, entry := range entries {
 		if i > 0 {
-			renderSettingsDivider(c, fmt.Sprintf("div-skill-%s-%d", groupKey, i))
+			renderSettingsDivider(fmt.Sprintf("div-skill-%s-%d", groupKey, i))
 		}
 		entryVal := entry
 		digest := ""
@@ -969,49 +979,29 @@ func renderSkillList(c *ui.Context, st *SettingsState, page *skillsPageState, gr
 		skillKey := fmt.Sprintf("skill-%s-%s-%s-%d", groupKey, entryVal.Name, digest, i)
 		subText := skillRowSubText(scopeLabel, opts.ProjectDir, opts.Home, entryVal.Members)
 
-		ui.Row(c.Key(skillKey)).
-			FillWidth().
-			MinHeight(settingsRowMinHeight).
-			Padding(settingsRowPadY, settingsRowPadX).
-			AlignItems(ui.Center).
-			Gap(Space3).
+		ui.Row().Key(skillKey).
+			Style(style.Width(style.Fill), style.MinHeight(settingsRowMinHeight), style.Padding(settingsRowPadY, settingsRowPadX), style.Align(style.Center), style.Gap(Space3)).
 			Children(func() {
 				// 左侧展示技能名与精简状态摘要，窄窗下自动截断。
-				ui.Column(c.Key(skillKey + "-main")).
-					Grow(1).
-					Shrink(1).
-					MinWidth(0).
-					Gap(Space0).
+				ui.Column().Key(skillKey+"-main").
+					Style(style.Grow(1), style.MinWidth(0), style.Gap(Space0)).
 					Children(func() {
-						ui.Text(c, entryVal.Name).
-							FontSize(uiFont(TypeProse)).
-							FontWeight(500).
-							TextColor(ThemePrimaryText(c)).
-							Shrink(1).
-							MinWidth(0).
-							SingleLine().
-							Ellipsis("…").
+						ui.Text(entryVal.Name).
+							Style(style.FontSize(uiFontBind(TypeProse)), style.FontWeight(500), style.TextColor(style.Palette.Text), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…")).
 							Tooltip(entryVal.Name)
 						if subText != "" {
-							ui.Text(c, subText).
-								FontSize(uiFont(TypeFootnote)).
-								TextColor(ThemeSecondaryText(c)).
-								Shrink(1).
-								MinWidth(0).
-								SingleLine().
-								Ellipsis("…")
+							ui.Text(subText).
+								Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.TextMuted), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
 						}
 					})
 
-				settingRowRight(c, skillKey+"-actions", func() {
-					ui.Row(c.Key(skillKey + "-controls")).
-						Shrink(0).
-						AlignItems(ui.Center).
-						Gap(Space2).
+				settingRowRight(skillKey+"-actions", func() {
+					ui.Row().Key(skillKey+"-controls").
+						Style(style.NoShrink(true), style.Align(style.Center), style.Gap(Space2)).
 						Children(func() {
-							renderSkillAgentMenu(c, st, page, skillKey, projectDir, entryVal)
-							renderSkillRowMenu(c, st, page, skillKey, projectDir, entryVal)
-							renderSkillToggleIn(c, st, skillKey, projectDir, entryVal.Name, entryVal.Members)
+							renderSkillAgentMenu(st, page, skillKey, projectDir, entryVal)
+							renderSkillRowMenu(st, page, skillKey, projectDir, entryVal)
+							renderSkillToggleIn(st, skillKey, projectDir, entryVal.Name, entryVal.Members)
 						})
 				})
 			})
@@ -1019,8 +1009,9 @@ func renderSkillList(c *ui.Context, st *SettingsState, page *skillsPageState, gr
 }
 
 // renderSkillRowMenu 渲染技能行右侧 ··· 按钮及其浮层菜单（逐成员列出 Agent 来源、路径、真实目录、在访达中显示、移到废纸篓）。
-func renderSkillRowMenu(c *ui.Context, st *SettingsState, page *skillsPageState, skillKey, projectDir string, entryVal skillEntry) {
-	moreBtn := IconButton(c, IconButtonProps{
+func renderSkillRowMenu(st *SettingsState, page *skillsPageState, skillKey, projectDir string, entryVal skillEntry) {
+	rowOpenSig := ui.NewSignal(page.rowMenuKey == skillKey && page.rowMenuOpen)
+	moreBtn := IconButton(IconButtonProps{
 		Key:     skillKey + "-btn-more",
 		Icon:    IconMoreHorizontal(),
 		Label:   locale.T("setExtMoreActionsItem", "name", entryVal.Name),
@@ -1030,10 +1021,12 @@ func renderSkillRowMenu(c *ui.Context, st *SettingsState, page *skillsPageState,
 		OnClick: func() {
 			page.agentMenuOpen = false
 			if page.rowMenuKey == skillKey {
-				togglePopoverOpen(&page.rowMenuOpen)
+				togglePopoverOpen(rowOpenSig)
+				page.rowMenuOpen = rowOpenSig.Peek()
 			} else {
 				page.rowMenuKey = skillKey
 				page.rowMenuOpen = true
+				rowOpenSig.Set(true)
 			}
 			if page.rowMenuOpen {
 				links := make([]skillMemberLinkInfo, len(entryVal.Members))
@@ -1047,21 +1040,19 @@ func renderSkillRowMenu(c *ui.Context, st *SettingsState, page *skillsPageState,
 			} else {
 				page.rowMenuLinks = nil
 			}
-			st.invalidate()
+			st.publish(settingsDomainSkills)
 		},
 	})
 	if page.rowMenuKey != skillKey {
 		return
 	}
-	appPopover(c.Key(skillKey+"-popover"), moreBtn, &page.rowMenuOpen, func() {
+	appPopover(moreBtn, rowOpenSig, func() {
+		page.rowMenuOpen = false
 		page.rowMenuLinks = nil
-		st.invalidate()
+		st.publish(settingsDomainSkills)
 	}, func() {
-		popoverCard(c, ui.Column(c.Key(skillKey+"-menu"))).
-			MinWidth(240).
-			MaxWidth(360).
-			Padding(Space1).
-			Gap(Space0).
+		popoverCard(ui.Column().Key(skillKey+"-menu")).
+			Style(style.MinWidth(240), style.MaxWidth(360), style.Padding(Space1), style.Gap(Space0)).
 			FocusGroup(ui.Vertical).
 			Children(func() {
 				hasMeta := false
@@ -1072,10 +1063,8 @@ func renderSkillRowMenu(c *ui.Context, st *SettingsState, page *skillsPageState,
 					}
 				}
 				if hasMeta {
-					ui.Column(c.Key(skillKey+"-menu-meta")).
-						FillWidth().
-						Padding(Space1, Space3).
-						Gap(Space2).
+					ui.Column().Key(skillKey+"-menu-meta").
+						Style(style.Width(style.Fill), style.Padding(Space1, Space3), style.Gap(Space2)).
 						Children(func() {
 							for j, m := range entryVal.Members {
 								agentText := skillMemberAgentLabel(m)
@@ -1083,45 +1072,35 @@ func renderSkillRowMenu(c *ui.Context, st *SettingsState, page *skillsPageState,
 								if agentText == "" && m.Path == "" && !hasLink {
 									continue
 								}
-								ui.Column(c.Key(fmt.Sprintf("%s-menu-meta-%d", skillKey, j))).
-									FillWidth().
-									Gap(Space0).
+								ui.Column().Key(fmt.Sprintf("%s-menu-meta-%d", skillKey, j)).
+									Style(style.Width(style.Fill), style.Gap(Space0)).
 									Children(func() {
 										if agentText != "" || m.Plugin != "" {
-											ui.Row(c.Key(fmt.Sprintf("%s-menu-agent-%d", skillKey, j))).
-												AlignItems(ui.Center).
-												Gap(Space1).
+											ui.Row().Key(fmt.Sprintf("%s-menu-agent-%d", skillKey, j)).
+												Style(style.Align(style.Center), style.Gap(Space1)).
 												Children(func() {
 													if agentText != "" {
-														settingBadge(c, fmt.Sprintf("%s-menu-badge-%d", skillKey, j), agentText)
+														settingBadge(fmt.Sprintf("%s-menu-badge-%d", skillKey, j), agentText)
 													}
 													if m.Plugin != "" {
-														ui.Text(c, m.Plugin).
-															FontSize(uiFont(TypeCaption)).
-															TextColor(ThemeSecondaryText(c))
+														ui.Text(m.Plugin).
+															Style(style.FontSize(uiFontBind(TypeCaption)), style.TextColor(style.Palette.TextMuted))
 													}
 												})
 										}
 										if m.Path != "" {
-											ui.Text(c, m.Path).
-												FontSize(uiFont(TypeCaption)).
-												TextColor(ThemeTertiaryText(c)).
-												FillWidth()
+											ui.Text(m.Path).
+												Style(style.FontSize(uiFontBind(TypeCaption)), style.TextColor(ThemeTertiaryText), style.Width(style.Fill))
 										}
 										if hasLink {
-											ui.Text(c, locale.T("setExtSkillsRealDir", "dir", page.rowMenuLinks[j].realDir)).
-												FontSize(uiFont(TypeCaption)).
-												TextColor(ThemeTertiaryText(c)).
-												FillWidth()
+											ui.Text(locale.T("setExtSkillsRealDir", "dir", page.rowMenuLinks[j].realDir)).
+												Style(style.FontSize(uiFontBind(TypeCaption)), style.TextColor(ThemeTertiaryText), style.Width(style.Fill))
 										}
 									})
 							}
 						})
-					ui.Box(c.Key(skillKey+"-menu-div")).
-						FillWidth().
-						Height(Hairline).
-						Background(ThemeHairline(c)).
-						Margin(Space1, Space0)
+					ui.Box().Key(skillKey+"-menu-div").
+						Style(style.Width(style.Fill), style.Height(Hairline), style.Background(style.Palette.Text.Alpha(0.10)), style.Margin(Space1, Space0))
 				}
 
 				for j, m := range entryVal.Members {
@@ -1131,14 +1110,14 @@ func renderSkillRowMenu(c *ui.Context, st *SettingsState, page *skillsPageState,
 					if agentText != "" {
 						revealTitle += " · " + agentText
 					}
-					menuRow(c, menuRowProps{
+					menuRow(menuRowProps{
 						Key:   fmt.Sprintf("%s-menu-reveal-%d", skillKey, j),
 						Icon:  IconFolderOpen(),
 						Title: revealTitle,
 						OnClick: func() {
 							page.rowMenuOpen = false
 							page.rowMenuLinks = nil
-							st.invalidate()
+							st.publish(settingsDomainSkills)
 							openItemInFinder(mVal.Path)
 						},
 					})
@@ -1152,7 +1131,7 @@ func renderSkillRowMenu(c *ui.Context, st *SettingsState, page *skillsPageState,
 						if len(entryVal.Members) > 1 && agentText != "" {
 							deleteLabel += " · " + agentText
 						}
-						menuRow(c, menuRowProps{
+						menuRow(menuRowProps{
 							Key:      fmt.Sprintf("%s-menu-delete-%d", skillKey, j),
 							Icon:     IconTrash2(),
 							Title:    deleteTitle,
@@ -1171,7 +1150,7 @@ func renderSkillRowMenu(c *ui.Context, st *SettingsState, page *skillsPageState,
 								p.deleteProjectDir = projectDir
 								p.deleteBrokenLinks = broken
 								st.mu.Unlock()
-								st.invalidate()
+								st.publish(settingsDomainSkills)
 							},
 						})
 					}

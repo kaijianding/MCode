@@ -32,14 +32,14 @@ func TestUIReview4UserMessageMentions(t *testing.T) {
 	t.Run("不含@跳过快照", func(t *testing.T) {
 		snapshotCalls = 0
 		msg := Message{ID: "u-plain", Role: "user", Text: "普通提问不需要查会话", TurnIndex: 1, IsFinal: true}
-		tt := ui.NewTester(func(c *ui.Context) {
-			renderUserMessage(c, s, msg)
+		tt := ui.NewTester(func() {
+			renderUserMessage(s, msg)
 		}, 700, 200)
 		tt.Frame()
 		if snapshotCalls != 0 {
 			t.Fatalf("不含 '@' 时不应调用快照函数，实际调用 %d 次", snapshotCalls)
 		}
-		if !tt.HasText("普通提问不需要查会话") {
+		if !hasText(tt, "普通提问不需要查会话") {
 			t.Fatalf("应渲染纯文本正文，当前文案: %q", tt.Texts())
 		}
 	})
@@ -47,14 +47,14 @@ func TestUIReview4UserMessageMentions(t *testing.T) {
 	t.Run("含@会话标题渲染引用胶囊", func(t *testing.T) {
 		snapshotCalls = 0
 		msg := Message{ID: "u-mention", Role: "user", Text: "接着 @发布计划 继续做", TurnIndex: 2, IsFinal: true}
-		tt := ui.NewTester(func(c *ui.Context) {
-			renderUserMessage(c, s, msg)
+		tt := ui.NewTester(func() {
+			renderUserMessage(s, msg)
 		}, 700, 200)
 		tt.Frame()
 		if snapshotCalls == 0 {
 			t.Fatalf("含 '@' 时应调用快照函数")
 		}
-		if !tt.HasText("@发布计划") {
+		if !hasText(tt, "@发布计划") {
 			t.Fatalf("应渲染 @发布计划 引用胶囊，当前文案: %q", tt.Texts())
 		}
 	})

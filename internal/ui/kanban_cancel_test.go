@@ -13,7 +13,7 @@ func TestKanbanDetailCancelTask(t *testing.T) {
 	fake.SetKanbanBoard(KanbanBoard{Tasks: []KanbanTask{inProgress, review}})
 	tt, s := newWorkspaceTester(t, fake, "tasks")
 
-	waitFor(t, tt, func() bool { return tt.HasText(inProgress.Title) })
+	waitFor(t, tt, func() bool { return hasText(tt, inProgress.Title) })
 	s.openTaskDetail(inProgress)
 	waitFor(t, tt, func() bool { _, ok := tt.Find("任务更多操作"); return ok })
 	if err := tt.Click("任务更多操作"); err != nil {
@@ -25,7 +25,7 @@ func TestKanbanDetailCancelTask(t *testing.T) {
 	}
 	waitFor(t, tt, func() bool {
 		_, ok := tt.Find("kanban-detail-cancel-dialog-confirm")
-		return ok && tt.HasText("会停止正在运行的执行会话")
+		return ok && hasText(tt, "会停止正在运行的执行会话")
 	})
 	if err := tt.Click("kanban-detail-cancel-dialog-confirm"); err != nil {
 		t.Fatal(err)
@@ -37,7 +37,7 @@ func TestKanbanDetailCancelTask(t *testing.T) {
 	}
 
 	s.openTaskDetail(review)
-	waitFor(t, tt, func() bool { return tt.HasText(review.Title) })
+	waitFor(t, tt, func() bool { return hasText(tt, review.Title) })
 	if err := tt.Click("任务更多操作"); err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +59,7 @@ func TestStewardTaskBandCancel(t *testing.T) {
 	s.stewardTask = stewardTaskSnapshot{ID: "task-1", Status: "in_progress"}
 	s.mu.Unlock()
 
-	tt := ui.NewTesterWith(func(c *ui.Context) { renderStewardTaskBand(c, s, "t1") }, 800, 300, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	tt := ui.NewTesterWith(func() { renderStewardTaskBand(s, "t1") }, 800, 300, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 	if _, ok := tt.Find("取消任务"); !ok {
 		t.Fatal("in_progress 状态总管任务状态带应显示取消任务按钮")
 	}
@@ -68,7 +68,7 @@ func TestStewardTaskBandCancel(t *testing.T) {
 	}
 	waitFor(t, tt, func() bool {
 		_, ok := tt.Find("steward-task-cancel-dialog-task-1-confirm")
-		return ok && tt.HasText("会停止正在运行的执行会话")
+		return ok && hasText(tt, "会停止正在运行的执行会话")
 	})
 	if err := tt.Click("steward-task-cancel-dialog-task-1-confirm"); err != nil {
 		t.Fatal(err)
@@ -82,7 +82,7 @@ func TestStewardTaskBandCancel(t *testing.T) {
 	s.mu.Lock()
 	s.stewardTask = stewardTaskSnapshot{ID: "task-1", Status: "done"}
 	s.mu.Unlock()
-	s.invalidate()
+	invalidateStewardState(s)
 	tt.Frame()
 	if _, ok := tt.Find("取消任务"); ok {
 		t.Fatal("done 状态总管任务状态带不应显示取消任务按钮")

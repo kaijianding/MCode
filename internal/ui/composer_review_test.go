@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mcode/internal/testenv"
@@ -22,7 +23,7 @@ func TestComposer_EditingCmdReturnSavesWhileRunning(t *testing.T) {
 	s.beginEditQueued("q")
 	// 编辑排队消息的状态提示落在底栏胶囊上（Label 同样是该文本），卡片顶部不再有独立提示行。
 	waitFor(t, tt, func() bool {
-		return tt.HasText("保存修改") && tt.HasText("编辑排队消息 · Esc 取消")
+		return hasText(tt, "保存修改") && hasText(tt, "编辑排队消息 · Esc 取消")
 	})
 	tt.Key(ui.Cmd, ui.KeyEnter)
 	waitFor(t, tt, func() bool {
@@ -131,11 +132,11 @@ func TestComposer_HeroFitsNarrowViewport(t *testing.T) {
 	t.Cleanup(s.close)
 	s.selectedThreadID = "t1"
 	for _, width := range []int{480, 800} {
-		tt := ui.NewTester(func(c *ui.Context) {
-			ui.Column(c.Key("hero-host")).Fill().AlignItems(ui.Center).Children(func() {
-				renderComposer(c, s)
+		tt := ui.NewTester(func() {
+			ui.Column().Key("hero-host").Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center)).Children(func() {
+				renderComposer(s)
 			})
-		}, width, 500)
+		}, float32(width), 500)
 		rect, ok := tt.Find("消息输入框")
 		wantWidth := min(float32(width-40), composerDockMaxWidth)
 		if !ok || rect.X < 0 || rect.X+rect.W > float32(width) || rect.W != wantWidth {
@@ -151,7 +152,10 @@ type composerQuotaClient struct {
 
 func (f *composerQuotaClient) ProviderQuota(ctx context.Context, provider string) ([]ProviderQuotaWindow, error) {
 	f.calls <- provider
-	return []ProviderQuotaWindow{{Label: provider + " quota", UsedPercent: 25}}, nil
+	if provider == "agy" {
+		return []ProviderQuotaWindow{{Label: "Gemini Models", Period: "5h", UsedPercent: 25}}, nil
+	}
+	return []ProviderQuotaWindow{{Label: "5 hours", Period: "5h", UsedPercent: 60}}, nil
 }
 
 func (f *composerQuotaClient) ProviderCredits(ctx context.Context, provider string) (ProviderCredits, error) {
@@ -163,19 +167,21 @@ func TestComposer_QuotaLoadsFromClientAndChangesProvider(t *testing.T) {
 	fake := &composerQuotaClient{NewFakeClient(), make(chan string, 2)}
 	s := newChatState(fake)
 	t.Cleanup(s.close)
-	th := &Thread{ID: "t1", Provider: "agy"}
-	tt := ui.NewTester(func(c *ui.Context) { renderComposerQuotaStrip(c, s, th) }, 400, 400)
+	provider := ui.NewSignal("agy")
+	tt := ui.NewTester(func() {
+		ui.DynamicOn(provider.Get, func(id string) {
+			renderComposerQuotaStrip(s, &Thread{ID: "t1", Provider: id})
+		})
+	}, 400, 400)
 	waitFor(t, tt, func() bool {
-		windows := getChatQuotaWindowsForProvider(s, "agy")
-		return len(windows) == 1 && windows[0].Label == "agy quota"
+		return hasExactQuotaText(tt, "25%")
 	})
 	if provider := <-fake.calls; provider != "agy" {
 		t.Fatalf("unexpected provider: %s", provider)
 	}
-	th.Provider = "claude"
+	provider.Set("claude")
 	waitFor(t, tt, func() bool {
-		windows := getChatQuotaWindowsForProvider(s, "claude")
-		return len(windows) == 1 && windows[0].Label == "claude quota"
+		return hasExactQuotaText(tt, "60%") && !hasExactQuotaText(tt, "25%")
 	})
 	if provider := <-fake.calls; provider != "claude" {
 		t.Fatalf("unexpected provider: %s", provider)
@@ -208,7 +214,7 @@ func TestComposer_QueueAttachmentEditingRestoresDraftAttachments(t *testing.T) {
 	s.attachments = []composerAttachment{{ID: "draft-image", LocalID: "original", Name: "draft.png"}}
 	s.queue["t1"] = []QueuedFollowUp{{ID: "q", Text: "queued", AttachmentCount: 1}}
 	s.beginEditQueued("q")
-	tt := ui.NewTester(func(c *ui.Context) { renderComposer(c, s) }, 800, 500)
+	tt := ui.NewTester(func() { renderComposer(s) }, 800, 500)
 	waitFor(t, tt, func() bool {
 		s.mu.Lock()
 		defer s.mu.Unlock()

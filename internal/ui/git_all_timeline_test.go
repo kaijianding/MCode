@@ -12,7 +12,7 @@ import (
 	"mcode/internal/git"
 )
 
-func gitAllTimelineSetup(t *testing.T, width, height int) (*chatState, *gitPaneState, *gitHistoryState, *gitTabMergedFakeClient, *diffPanelState, func() *ui.Tester) {
+func gitAllTimelineSetup(t *testing.T, width, height float32) (*chatState, *gitPaneState, *gitHistoryState, *gitTabMergedFakeClient, *diffPanelState, func() *ui.Tester) {
 	t.Helper()
 	s, ps, h, histClient := gitHistoryTestState(t)
 	client := &gitTabMergedFakeClient{gitHistoryFakeClient: histClient}
@@ -27,7 +27,7 @@ func gitAllTimelineSetup(t *testing.T, width, height int) (*chatState, *gitPaneS
 	dp.scope = "all"
 	diffPanelMu.Unlock()
 	start := func() *ui.Tester {
-		return ui.NewTester(func(c *ui.Context) { renderGitPane(c, s) }, width, height)
+		return ui.NewTester(func() { renderGitPane(s) }, width, height)
 	}
 	return s, ps, h, client, dp, start
 }
@@ -59,10 +59,10 @@ func TestGitAllTimeline_DirtyOrderAndCleanWorkspace(t *testing.T) {
 	tt := start()
 	gitHistoryWaitLoaded(t, h)
 	waitFor(t, tt, func() bool {
-		return tt.HasText("未提交") && tt.HasText("a.go") && tt.HasText("b.go") && tt.HasText("提交信息") && tt.HasText("最新提交") && tt.HasText("初始提交")
+		return hasText(tt, "未提交") && hasText(tt, "a.go") && hasText(tt, "b.go") && hasText(tt, "提交信息") && hasText(tt, "最新提交") && hasText(tt, "初始提交")
 	})
 
-	if !tt.HasText("2 个文件") || !tt.HasText("+8") || !tt.HasText("−1") {
+	if !hasText(tt, "2 个文件") || !hasText(tt, "+8") || !hasText(tt, "−1") {
 		t.Fatalf("工作区节点头统计缺失：texts=%v", tt.Texts())
 	}
 	if _, ok := tt.Find("git-pane-uncommitted"); ok {
@@ -78,7 +78,7 @@ func TestGitAllTimeline_DirtyOrderAndCleanWorkspace(t *testing.T) {
 	if !(wipRect.Y < aRect.Y && aRect.Y < bRect.Y && bRect.Y < compRect.Y && compRect.Y < c1Rect.Y && c1Rect.Y < c2Rect.Y) {
 		t.Fatalf("统一列表行序异常：wip=%v a=%v b=%v comp=%v c1=%v c2=%v", wipRect.Y, aRect.Y, bRect.Y, compRect.Y, c1Rect.Y, c2Rect.Y)
 	}
-	if tt.FramePending() {
+	if tt.FrameRequested() {
 		t.Fatal("静止状态下不应持续请求下一帧")
 	}
 
@@ -90,9 +90,9 @@ func TestGitAllTimeline_DirtyOrderAndCleanWorkspace(t *testing.T) {
 	client.SetReviewSnapshot("git-test", "uncommitted", "", "", ReviewSnapshot{Scope: "uncommitted", HeadRevision: "clean-head"})
 	s.loadDiff(ps.threadID, "")
 	waitFor(t, tt, func() bool {
-		return !tt.HasText("未提交") && !tt.HasText("提交信息") && tt.HasText("最新提交")
+		return !hasText(tt, "未提交") && !hasText(tt, "提交信息") && hasText(tt, "最新提交")
 	})
-	if tt.HasText("a.go") || tt.HasText("b.go") {
+	if hasText(tt, "a.go") || hasText(tt, "b.go") {
 		t.Fatalf("工作区干净时不应显示文件行：texts=%v", tt.Texts())
 	}
 	diffPanelMu.Lock()
@@ -126,7 +126,7 @@ func TestGitAllTimeline_OffsetPaginationAndSubmitted(t *testing.T) {
 	tt := start()
 	gitHistoryWaitLoaded(t, h)
 	waitFor(t, tt, func() bool {
-		return tt.HasText("f0.go") && tt.HasText("提交 000")
+		return hasText(tt, "f0.go") && hasText(tt, "提交 000")
 	})
 
 	client.historyMu.Lock()
@@ -136,7 +136,7 @@ func TestGitAllTimeline_OffsetPaginationAndSubmitted(t *testing.T) {
 		t.Fatalf("到达底部前请求数=%d，期望 1", beforeCount)
 	}
 
-	h.list.ScrollToEnd()
+	tt.Scroll(ui.Point{X: 350, Y: 250}, 0, 20000)
 	tt.Frame()
 	tt.Frame()
 	gitPaneWait(t, func() bool {
@@ -153,17 +153,19 @@ func TestGitAllTimeline_OffsetPaginationAndSubmitted(t *testing.T) {
 	}
 
 	// 滚回顶部选中提交并用键盘 Enter 打开，验证偏移换算后打开正确 SHA 且宽屏分栏保留统一列表
-	h.list.ScrollTo(0, ui.Start)
+	tt.Scroll(ui.Point{X: 350, Y: 250}, 0, -20000)
 	tt.Frame()
 	waitFor(t, tt, func() bool {
-		return tt.HasText("提交 000") && tt.HasText("提交 001")
+		first, firstOK := tt.AccessByRole(ui.RoleListItem, "提交 000")
+		second, secondOK := tt.AccessByRole(ui.RoleListItem, "提交 001")
+		return firstOK && secondOK && !first.Offscreen && !second.Offscreen
 	})
 	if err := tt.Click("提交 000"); err != nil {
 		t.Fatal(err)
 	}
 	const commitOffset = 6 // 节点头(1) + 2*2文件(4) + 提交框(1)
-	if h.selected != commitOffset {
-		t.Fatalf("选中第 0 条提交行索引=%d，期望 %d", h.selected, commitOffset)
+	if row, ok := tt.AccessByRole(ui.RoleListItem, "提交 000"); !ok || !row.Selected || row.PosInSet != commitOffset+1 {
+		t.Fatalf("第 0 条提交应选中，且位于第 %d 行：%+v", commitOffset+1, row)
 	}
 	tt.Key(0, ui.KeyDown)
 	tt.Key(0, ui.KeyEnter)
@@ -176,7 +178,7 @@ func TestGitAllTimeline_OffsetPaginationAndSubmitted(t *testing.T) {
 	}
 	// 宽屏分栏时上半部分仍保留统一列表中的工作区与提交
 	waitFor(t, tt, func() bool {
-		return tt.HasText("提交详情") && tt.HasText("未提交")
+		return hasText(tt, "提交详情") && hasText(tt, "未提交")
 	})
 }
 
@@ -206,7 +208,7 @@ func TestGitAllTimeline_ThreadTouchedDot(t *testing.T) {
 	gitHistoryWaitLoaded(t, h)
 	waitFor(t, tt, func() bool {
 		_, hasDot := tt.Find("本线程改动:touched.go")
-		return tt.HasText("touched.go") && tt.HasText("other.go") && hasDot
+		return hasText(tt, "touched.go") && hasText(tt, "other.go") && hasDot
 	})
 
 	if _, ok := tt.Find("本线程改动:other.go"); ok {
@@ -247,9 +249,9 @@ func TestGitAllTimeline_CommitHoverMoreMenu(t *testing.T) {
 
 	tt := start()
 	gitHistoryWaitLoaded(t, h)
-	waitFor(t, tt, func() bool { return tt.HasText("悬停测试提交") })
+	waitFor(t, tt, func() bool { return hasText(tt, "悬停测试提交") })
 
-	if !tt.HasText(relTime) {
+	if !hasText(tt, relTime) {
 		t.Fatalf("静止时应显示相对时间 %q，texts=%v", relTime, tt.Texts())
 	}
 	if _, ok := tt.Find("提交操作"); ok {
@@ -260,17 +262,17 @@ func TestGitAllTimeline_CommitHoverMoreMenu(t *testing.T) {
 	if !ok {
 		t.Fatal("找不到提交行")
 	}
-	tt.Move(rowRect.X+rowRect.W/2, rowRect.Y+rowRect.H/2)
+	tt.MoveTo(ui.Point{X: rowRect.X + rowRect.W/2, Y: rowRect.Y + rowRect.H/2})
 	tt.Frame()
 
-	if tt.HasText(relTime) {
+	if hasText(tt, relTime) {
 		t.Fatalf("悬停时应用更多按钮替换相对时间 %q", relTime)
 	}
 	moreRect, ok := tt.Find("提交操作")
 	if !ok {
 		t.Fatal("悬停时应显示「提交操作」按钮")
 	}
-	tt.ClickAt(moreRect.X+moreRect.W/2, moreRect.Y+moreRect.H/2)
+	tt.ClickAt(ui.Point{X: moreRect.X + moreRect.W/2, Y: moreRect.Y + moreRect.H/2})
 	tt.Frame()
 	menu := tt.Menu()
 	if menu == nil || !slices.Contains(menu, "复制 SHA") || !slices.Contains(menu, "让 AI 解释此提交") {
@@ -285,4 +287,175 @@ func TestGitAllTimeline_CommitHoverMoreMenu(t *testing.T) {
 	if draft != "解释提交 abcdef012345：悬停测试提交" {
 		t.Fatalf("菜单操作未生效：draft=%q", draft)
 	}
+}
+
+type gitTimelineCommitClient struct {
+	*gitTabMergedFakeClient
+	onCommit func(message string, amend bool) (string, error)
+}
+
+func (f *gitTimelineCommitClient) GitCommitIndex(_ context.Context, _ string, message string, amend bool) (string, error) {
+	if f.onCommit != nil {
+		return f.onCommit(message, amend)
+	}
+	return f.gitTabMergedFakeClient.GitCommitIndex(context.Background(), "", message, amend)
+}
+
+func TestGitAllTimeline_CommitRefreshesWorkspaceAndHistory(t *testing.T) {
+	setAppReduceMotion(t, true)
+	s, ps, h, baseClient, _, start := gitAllTimelineSetup(t, 480, 760)
+	now := time.Now()
+	commitClient := &gitTimelineCommitClient{gitTabMergedFakeClient: baseClient}
+	s.client = commitClient
+
+	baseClient.log = []git.LogCommit{
+		{SHA: "sha-0", Subject: "初始提交", AuthorTime: now.Add(-time.Hour)},
+	}
+	baseClient.entries = []git.StatusEntry{
+		{Path: "a.go", Worktree: 'M'},
+		{Path: "b.go", Worktree: 'M'},
+	}
+	baseClient.SetReviewSnapshot("git-test", "uncommitted", "", "", ReviewSnapshot{
+		Scope:        "uncommitted",
+		HeadRevision: "work-0",
+		Files: []ReviewFile{
+			{Path: "a.go", Status: "M", Additions: 4, Deletions: 1},
+			{Path: "b.go", Status: "M", Additions: 2},
+		},
+	})
+	ps.mu.Lock()
+	ps.entries = slices.Clone(baseClient.entries)
+	ps.pathsSig = gitPanePathsSig(baseClient.state.Head, baseClient.entries)
+	ps.mu.Unlock()
+	st := gitChangesStateFor(ps)
+	st.root, st.autoGenerated = baseClient.state.WorkDir, true
+	t.Cleanup(func() {
+		gitChangesStates.Delete(ps)
+		gitChangesDrafts.Delete(baseClient.state.WorkDir)
+	})
+
+	commitClient.onCommit = func(message string, _ bool) (string, error) {
+		baseClient.paneMu.Lock()
+		baseClient.state.Head = "sha-1"
+		baseClient.state.Ahead++
+		baseClient.entries = nil
+		baseClient.paneMu.Unlock()
+		baseClient.historyMu.Lock()
+		baseClient.log = append([]git.LogCommit{{SHA: "sha-1", Subject: message, AuthorTime: now}}, baseClient.log...)
+		baseClient.historyMu.Unlock()
+		baseClient.SetReviewSnapshot("git-test", "uncommitted", "", "", ReviewSnapshot{
+			Scope:        "uncommitted",
+			HeadRevision: "clean-1",
+		})
+		return "sha-1", nil
+	}
+
+	tt := start()
+	gitHistoryWaitLoaded(t, h)
+	waitFor(t, tt, func() bool {
+		return hasText(tt, "未提交") && hasText(tt, "a.go") && hasText(tt, "b.go") && hasText(tt, "提交全部 2 个文件") && hasText(tt, "初始提交")
+	})
+
+	waitFor(t, tt, func() bool {
+		return tt.Click("提交信息") == nil && tt.Focused("提交信息")
+	})
+	tt.Type("完成新功能")
+	tt.Frame()
+	if err := tt.Click("提交全部 2 个文件"); err != nil {
+		t.Fatal(err)
+	}
+
+	waitFor(t, tt, func() bool {
+		return !hasText(tt, "未提交") && !hasText(tt, "提交信息") && !hasText(tt, "a.go") && !hasText(tt, "b.go") && hasText(tt, "完成新功能") && hasText(tt, "初始提交")
+	})
+
+	newRect, _ := tt.Find("完成新功能")
+	oldRect, _ := tt.Find("初始提交")
+	if !(newRect.Y < oldRect.Y) {
+		t.Fatalf("新提交应排在旧提交上方：new=%v old=%v", newRect.Y, oldRect.Y)
+	}
+	assertReactiveClean(t, tt, "git_pane.go", "git_pane_history.go", "git_pane_changes.go")
+}
+
+func TestGitAllTimeline_PartialCommitUpdatesDiffAndHistory(t *testing.T) {
+	setAppReduceMotion(t, true)
+	s, ps, h, baseClient, _, start := gitAllTimelineSetup(t, 480, 760)
+	now := time.Now()
+	commitClient := &gitTimelineCommitClient{gitTabMergedFakeClient: baseClient}
+	s.client = commitClient
+
+	baseClient.log = []git.LogCommit{
+		{SHA: "sha-0", Subject: "初始提交", AuthorTime: now.Add(-time.Hour)},
+	}
+	baseClient.entries = []git.StatusEntry{
+		{Path: "a.go", Index: 'M', Worktree: 'M'},
+	}
+	baseClient.SetReviewSnapshot("git-test", "uncommitted", "", "", ReviewSnapshot{
+		Scope:        "uncommitted",
+		HeadRevision: "work-0",
+		Files: []ReviewFile{
+			{Path: "a.go", Status: "M", Additions: 10, Deletions: 2},
+		},
+	})
+	ps.mu.Lock()
+	ps.entries = slices.Clone(baseClient.entries)
+	ps.pathsSig = gitPanePathsSig(baseClient.state.Head, baseClient.entries)
+	ps.mu.Unlock()
+	st := gitChangesStateFor(ps)
+	st.root, st.autoGenerated = baseClient.state.WorkDir, true
+	t.Cleanup(func() {
+		gitChangesStates.Delete(ps)
+		gitChangesDrafts.Delete(baseClient.state.WorkDir)
+	})
+
+	commitClient.onCommit = func(message string, _ bool) (string, error) {
+		baseClient.paneMu.Lock()
+		baseClient.state.Head = "sha-1"
+		baseClient.state.Ahead++
+		baseClient.entries = []git.StatusEntry{{Path: "a.go", Index: ' ', Worktree: 'M'}}
+		baseClient.paneMu.Unlock()
+		baseClient.historyMu.Lock()
+		baseClient.log = append([]git.LogCommit{{SHA: "sha-1", Subject: message, AuthorTime: now}}, baseClient.log...)
+		baseClient.historyMu.Unlock()
+		baseClient.SetReviewSnapshot("git-test", "uncommitted", "", "", ReviewSnapshot{
+			Scope:        "uncommitted",
+			HeadRevision: "work-1",
+			Files: []ReviewFile{
+				{Path: "a.go", Status: "M", Additions: 3},
+			},
+		})
+		return "sha-1", nil
+	}
+
+	tt := start()
+	gitHistoryWaitLoaded(t, h)
+	waitFor(t, tt, func() bool {
+		return hasText(tt, "a.go") && hasText(tt, "+10") && hasText(tt, "−2") && hasText(tt, "提交 1 个文件") && hasText(tt, "初始提交")
+	})
+
+	waitFor(t, tt, func() bool {
+		return tt.Click("提交信息") == nil && tt.Focused("提交信息")
+	})
+	tt.Type("部分提交")
+	tt.Frame()
+	if err := tt.Click("提交 1 个文件"); err != nil {
+		t.Fatal(err)
+	}
+
+	waitFor(t, tt, func() bool {
+		return !hasText(tt, "+10") && !hasText(tt, "−2") && hasText(tt, "+3") && hasText(tt, "提交全部 1 个文件") && hasText(tt, "部分提交")
+	})
+	if _, ok := tt.Find("暂存"); !ok {
+		t.Fatalf("部分提交后暂存按钮文案应为「暂存」：%v", tt.Texts())
+	}
+	plus3Count := 0
+	for _, txt := range visibleTexts(tt) {
+		if txt == "+3" {
+			plus3Count++
+		}
+	}
+	if plus3Count != 2 {
+		t.Fatalf("部分提交后节点头与文件行均应显示 +3（共 2 处），实际 %d 处：%v", plus3Count, visibleTexts(tt))
+	}
+	assertReactiveClean(t, tt, "git_pane.go", "git_pane_history.go", "git_pane_changes.go")
 }

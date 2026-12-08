@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -115,13 +116,13 @@ func browserServerObserveToolOutput(s *chatState, update ThreadUpdate) {
 	workspace := root + "\x00" + main
 	d := browserServerDiscoveryFor(s)
 	d.mu.Lock()
-	defer d.mu.Unlock()
 	if d.threadID != update.ThreadID || d.workspace != workspace {
 		d.stopLocked()
 		d.threadID, d.workspace = update.ThreadID, workspace
 		d.candidates = make(map[string]*browserServerCandidate)
 	}
 	d.visible = true
+	previousCount := d.newCount
 	for _, m := range update.Messages {
 		if m.Role != "tool" || m.Text == "" {
 			continue
@@ -129,6 +130,11 @@ func browserServerObserveToolOutput(s *chatState, update ThreadUpdate) {
 		for _, origin := range browserServerURLs(m.Text) {
 			d.addLocked(update.ThreadID, workspace, origin, "tool")
 		}
+	}
+	added := d.newCount != previousCount
+	d.mu.Unlock()
+	if added {
+		s.previewInvalidate()
 	}
 }
 func (d *browserServerDiscovery) addLocked(tid, workspace, origin, source string) {
@@ -191,7 +197,8 @@ func browserServerProbe(ctx context.Context, url string) bool {
 	resp.Body.Close()
 	return true
 }
-func browserServerDiscoveryTick(c *ui.Context, s *chatState, threadID string) {
+func browserServerDiscoveryTick(s *chatState, threadID string) {
+	c := ui.Current()
 	if c == nil || s == nil || threadID == "" {
 		return
 	}
@@ -254,7 +261,7 @@ func browserServerDiscoveryTick(c *ui.Context, s *chatState, threadID string) {
 					return
 				}
 				if changed {
-					s.invalidate()
+					s.previewInvalidate()
 				}
 			}
 			timer := time.NewTimer(interval)
@@ -268,68 +275,82 @@ func browserServerDiscoveryTick(c *ui.Context, s *chatState, threadID string) {
 	}()
 }
 
-func renderBrowserServerCandidates(c *ui.Context, s *chatState, threadID string, quickPorts []string) {
-	if s != nil && threadID != "" {
-		s.mu.Lock()
-		active := s.selectedThreadID == threadID
-		if slot := inspectorExistingSessionLocked(s, threadID); slot == nil || !slot.Open || slot.Active != sidePanePreviewID {
-			active = false
+func renderBrowserServerCandidates(s *chatState, threadID string, quickPorts []string) {
+	prevCount := 0
+	numAnim := newMotionNumber()
+	ui.Dynamic(func() {
+		if s != nil {
+			s.previewSignal().Get()
 		}
-		s.mu.Unlock()
-		if active {
-			_, root, main := getSelectedThreadDirs(s)
-			d := browserServerDiscoveryFor(s)
-			d.mu.Lock()
-			if d.threadID != threadID || d.workspace != root+"\x00"+main {
-				d.stopLocked()
-				d.threadID, d.workspace = threadID, root+"\x00"+main
-				d.candidates = make(map[string]*browserServerCandidate)
+		if s != nil && threadID != "" {
+			s.mu.Lock()
+			active := s.selectedThreadID == threadID
+			if slot := inspectorExistingSessionLocked(s, threadID); slot == nil || !slot.Open || slot.Active != sidePanePreviewID {
+				active = false
 			}
-			d.visible = true
-			d.mu.Unlock()
+			s.mu.Unlock()
+			if active {
+				_, root, main := getSelectedThreadDirs(s)
+				d := browserServerDiscoveryFor(s)
+				d.mu.Lock()
+				if d.threadID != threadID || d.workspace != root+"\x00"+main {
+					d.stopLocked()
+					d.threadID, d.workspace = threadID, root+"\x00"+main
+					d.candidates = make(map[string]*browserServerCandidate)
+				}
+				d.visible = true
+				d.mu.Unlock()
+			}
 		}
-	}
-	browserServerDiscoveryTick(c, s, threadID)
-	d := browserServerDiscoveryFor(s)
-	d.mu.Lock()
-	var discovered []browserServerCandidate
-	for _, x := range d.candidates {
-		if x.evidence && x.alive {
-			discovered = append(discovered, *x)
+		browserServerDiscoveryTick(s, threadID)
+		d := browserServerDiscoveryFor(s)
+		d.mu.Lock()
+		var discovered []browserServerCandidate
+		for _, x := range d.candidates {
+			if x.evidence && x.alive {
+				discovered = append(discovered, *x)
+			}
 		}
-	}
-	newCount := d.newCount
-	d.newCount = 0
-	d.mu.Unlock()
-	render := func(key, label, target string) {
-		btn := ui.ButtonBase(c.Key(key)).Label(label).Tooltip(target).Radius(RadiusXS).Padding(Space0, Space2).Background(ThemeOverlay(c, .06)).Transition(motionListItem(c))
-		btnScale := motionPressScale(c, btn, "button-press-scale", btn.Pressed())
-		btn.Scale(btnScale, btnScale)
-		if btn.Hovered() {
-			btn.Background(ThemeHover(c))
+		newCount := d.newCount
+		d.newCount = 0
+		d.mu.Unlock()
+		render := func(key, label, target string) {
+			btn := ui.ButtonBase().Key(key).Label(label).Tooltip(target).
+				Style(
+					style.Radius(RadiusXS),
+					style.Padding(Space0, Space2),
+					style.Background(style.Palette.Text.Alpha(0.06)),
+					style.Hover(style.Background(style.Palette.Text.Alpha(0.08))),
+					style.When(func() bool { return !reduceMotion() }, style.Of(
+						motionPressStyle,
+						style.Pose(style.Transform{Scale: 1}),
+						style.Pressed(style.Scale(0.975)),
+					)),
+					motionListItem(),
+				).
+				OnClick(func() {
+					openPreviewURL(s, target)
+				})
+			btn.Children(func() {
+				ui.Text(label).Style(style.FontSize(codeFontSize), style.Font("monospace"), style.FontWeight(500), style.TextColor(style.Palette.TextMuted))
+			})
 		}
-		if btn.Clicked() {
-			openPreviewURL(s, target)
+		for _, x := range discovered {
+			render("preview-server-"+x.url, x.url, x.url)
 		}
-		btn.Children(func() {
-			ui.Text(c, label).FontSize(codeFontSize()).Font("monospace").FontWeight(500).TextColor(ThemeSecondaryText(c))
-		})
-	}
-	for _, x := range discovered {
-		render("preview-server-"+x.url, x.url, x.url)
-	}
-	for _, port := range quickPorts {
-		render("preview-port-"+port, port, "http://localhost:"+port)
-	}
-	if newCount > 0 {
-		count := newCount
-		badge := ui.Row(c.Key("preview-server-discovery-badge")).Gap(Space1).AlignItems(ui.Center)
-		badge.Children(func() {
-			ui.Text(c, "+").FontSize(uiFont(TypeCaption))
-			prev := ui.Local(badge, "server-count", func() int { return count })
-			_, fade := motionNumberProgress(c, badge, *prev != count)
-			*prev = count
-			ui.Text(c, strconv.Itoa(count)).FontSize(codeFontSize()).TextColor(ThemeAccent(c).Alpha(fade))
-		})
-	}
+		for _, port := range quickPorts {
+			render("preview-port-"+port, port, "http://localhost:"+port)
+		}
+		if newCount > 0 {
+			count := newCount
+			if prevCount != count {
+				prevCount = count
+				numAnim.Play()
+			}
+			ui.Row().Key("preview-server-discovery-badge").Style(style.Gap(Space1), style.Align(style.Center)).Children(func() {
+				ui.Text("+").Style(style.FontSize(uiFontBind(TypeCaption)))
+				ui.Text(strconv.Itoa(count)).Style(style.FontSize(codeFontSize), style.TextColor(func() style.Color { return ThemeAccent().Alpha(numAnim.fade.Get()) }))
+			})
+		}
+	})
 }

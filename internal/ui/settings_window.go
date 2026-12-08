@@ -12,7 +12,7 @@ type settingsWindowEntry struct {
 	win      *mygo.Window
 	owner    *chatState
 	state    *SettingsState
-	services ui.Services
+	ctx      *ui.Context
 	visitors map[*chatState]bool
 }
 
@@ -130,6 +130,7 @@ func openSettingsWindowHeadless(owner *chatState, page string) *mygo.Window {
 		st.selectSettingsPage(page)
 		st.openLegacySettingsSheet(page)
 	}
+	bumpSidebarSettingsSignal(owner)
 	return nil
 }
 
@@ -148,6 +149,17 @@ func resetSettingsWindowForTest() {
 	settingsWindowMu.Lock()
 	settingsWindow = nil
 	settingsWindowMu.Unlock()
+}
+
+func isSettingsWindowContext(c *ui.Context) bool {
+	if c == nil {
+		return false
+	}
+	settingsWindowMu.Lock()
+	entry := settingsWindow
+	settingsWindowMu.Unlock()
+	// flyout 测试会用 state == nil 的占位 entry 模拟宿主窗口，不视为独立设置窗。
+	return entry != nil && entry.win != nil && entry.state != nil && entry.ctx == c
 }
 
 func openSettingsWindowNative(owner *chatState, page string) *mygo.Window {
@@ -188,12 +200,15 @@ func openSettingsWindowNative(owner *chatState, page string) *mygo.Window {
 			TrafficLightPosition: &mygo.Point{X: 18, Y: 16},
 			TitleBarHeight:       hiddenTitleBarHeight(titleBarGOOS, int(HeaderHeight)),
 			StateKey:             "settings-window",
-			Content: ui.View(func(c *ui.Context) {
-				applyAppTheme(c)
+			Content: ui.View(func() {
+				c := ui.Current()
+				markAuxiliaryUIContext(c)
+				applyAppTheme()
+				st.bindUI(c)
 				settingsWindowMu.Lock()
-				entry.services = c.Services()
+				entry.ctx = c
 				settingsWindowMu.Unlock()
-				renderSettingsWindow(c, st)
+				renderSettingsWindow(st)
 			}),
 		})
 		entry.win = win
@@ -210,9 +225,12 @@ func openSettingsWindowNative(owner *chatState, page string) *mygo.Window {
 			if settingsWindow == entry {
 				settingsWindow = nil
 			}
-			entry.services = ui.Services{}
+			entry.ctx = nil
 			settingsWindowMu.Unlock()
 			st.Close()
+			if entry.owner != nil {
+				st.bindUI(entry.owner.uiContext())
+			}
 			for visitor := range entry.visitors {
 				visitor.invalidate()
 			}
@@ -222,13 +240,9 @@ func openSettingsWindowNative(owner *chatState, page string) *mygo.Window {
 }
 
 func invalidateSettingsWindow(st *SettingsState) {
-	settingsWindowMu.Lock()
-	var services ui.Services
-	if settingsWindow != nil && settingsWindow.state == st {
-		services = settingsWindow.services
+	if st != nil {
+		st.publish(settingsDomainShell)
 	}
-	settingsWindowMu.Unlock()
-	services.Invalidate()
 }
 
 func closeSettingsWindowForOwner(owner *chatState) bool {
@@ -248,6 +262,11 @@ func closeSettingsWindowForOwner(owner *chatState) bool {
 		}
 		settingsWindowMu.Unlock()
 		entry.state.Close()
+		for visitor := range entry.visitors {
+			if visitor != owner {
+				bumpSidebarSettingsSignal(visitor)
+			}
+		}
 		return true
 	}
 	entry.win.Close()

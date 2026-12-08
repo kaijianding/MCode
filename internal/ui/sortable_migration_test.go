@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mcode/internal/testenv"
@@ -21,14 +22,14 @@ func TestSortableNativeDrop(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var moves []string
-			tt := ui.NewTester(func(c *ui.Context) {
-				ui.Column(c).Children(func() {
-					source := ui.Row(c.Key("source")).Label("拖拽源").Width(200).Height(50)
+			tt := ui.NewTester(func() {
+				ui.Column().Children(func() {
+					source := ui.Row().Key("source").Label("拖拽源").Style(s.Width(200), s.Height(50))
 					SortableSource(source, tc.sourceScope, "a")
-					target := ui.Row(c.Key("target")).Label("拖拽目标").Width(200).Height(50)
-					if _, id := SortableTarget(target, tc.targetScope, tc.targetID); id != "" {
+					target := ui.Row().Key("target").Label("拖拽目标").Style(s.Width(200), s.Height(50))
+					SortableTarget(target, tc.targetScope, tc.targetID, nil, func(id string) {
 						moves = append(moves, id)
-					}
+					})
 				})
 			}, 300, 200)
 			from, ok := tt.Find("拖拽源")
@@ -41,12 +42,12 @@ func TestSortableNativeDrop(t *testing.T) {
 			}
 			x, y := from.X+from.W/2, from.Y+from.H/2
 			tx, ty := to.X+to.W/2, to.Y+to.H/2
-			tt.Press(x, y)
+			tt.Press(ui.Point{X: x, Y: y}, 0)
 			for step := 1; step <= 4; step++ {
 				fraction := float32(step) / 4
-				tt.Move(x+(tx-x)*fraction, y+(ty-y)*fraction)
+				tt.MoveTo(ui.Point{X: x + (tx-x)*fraction, Y: y + (ty-y)*fraction})
 			}
-			tt.Release(tx, ty)
+			tt.Release(ui.Point{X: tx, Y: ty})
 			tt.Frame()
 			if !reflect.DeepEqual(moves, tc.want) {
 				t.Fatalf("移动 = %v，期望 %v", moves, tc.want)
@@ -70,18 +71,23 @@ func TestSortableQueueWindowScopes(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var overOnDrop, dropped string
 			var crossScopeOver bool
-			tt := ui.NewTester(func(c *ui.Context) {
-				ui.Column(c).Children(func() {
-					source := ui.Row(c).Label("拖拽源").Width(200).Height(50)
+			tt := ui.NewTester(func() {
+				ui.Column().Children(func() {
+					source := ui.Row().Label("拖拽源").Style(s.Width(200), s.Height(50))
 					SortableSource(source, tc.source, "a")
-					target := ui.Row(c).Label("队列容器").Width(200).Height(50)
-					over, id := SortableTarget(target, tc.target, "")
-					if tc.source != tc.target && over != "" {
-						crossScopeOver = true
-					}
-					if id != "" {
-						overOnDrop, dropped = over, id
-					}
+					target := ui.Row().Label("队列容器").Style(s.Width(200), s.Height(50))
+					SortableTarget(target, tc.target, "", func(draggedID string, over bool) {
+						if over && tc.source != tc.target {
+							crossScopeOver = true
+						}
+						if over {
+							overOnDrop = draggedID
+						} else if overOnDrop == draggedID {
+							overOnDrop = ""
+						}
+					}, func(id string) {
+						dropped = id
+					})
 				})
 			}, 300, 200)
 			from, ok := tt.Find("拖拽源")
@@ -94,12 +100,12 @@ func TestSortableQueueWindowScopes(t *testing.T) {
 			}
 			x, y := from.X+from.W/2, from.Y+from.H/2
 			tx, ty := to.X+to.W/2, to.Y+to.H/2
-			tt.Press(x, y)
+			tt.Press(ui.Point{X: x, Y: y}, 0)
 			for step := 1; step <= 4; step++ {
 				fraction := float32(step) / 4
-				tt.Move(x+(tx-x)*fraction, y+(ty-y)*fraction)
+				tt.MoveTo(ui.Point{X: x + (tx-x)*fraction, Y: y + (ty-y)*fraction})
 			}
-			tt.Release(tx, ty)
+			tt.Release(ui.Point{X: tx, Y: ty})
 			tt.Frame()
 			if dropped != tc.want || overOnDrop != "" || crossScopeOver {
 				t.Fatalf("容器落点 over=%q，drop=%q，跨域悬停=%v，期望 drop=%q", overOnDrop, dropped, crossScopeOver, tc.want)
@@ -137,22 +143,22 @@ func TestSidebarProjectsNotDraggable(t *testing.T) {
 		}
 		x, y := from.X+from.W/2, from.Y+from.H/2
 		tx, ty := to.X+to.W/2, to.Y+to.H/2
-		tt.Press(x, y)
+		tt.Press(ui.Point{X: x, Y: y}, 0)
 		for step := 1; step <= 4; step++ {
 			fraction := float32(step) / 4
-			tt.Move(x+(tx-x)*fraction, y+(ty-y)*fraction)
+			tt.MoveTo(ui.Point{X: x + (tx-x)*fraction, Y: y + (ty-y)*fraction})
 		}
-		tt.Release(tx, ty)
+		tt.Release(ui.Point{X: tx, Y: ty})
 		tt.Frame()
 	}
-	*getSearchQuery(state) = "共同项目"
+	setSidebarSearchQuery(state, "共同项目")
 	state.invalidate()
 	tt.Frame()
 	drag("共同项目二", "共同项目一")
 	if order := sidebarProjectOrder(state); len(order) != 0 {
 		t.Fatalf("搜索期间不应排序：%v", order)
 	}
-	*getSearchQuery(state) = ""
+	setSidebarSearchQuery(state, "")
 	state.invalidate()
 	tt.Frame()
 	drag("共同项目二", "共同项目一")

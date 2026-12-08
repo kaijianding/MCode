@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mcode/internal/testenv"
@@ -56,8 +57,8 @@ func TestUIReview29SessionStatsConcurrentSwarm(t *testing.T) {
 		}
 	}()
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		renderSessionStatsPopover(c, s, "t1", "review29-stats", true)
+	tt := ui.NewTester(func() {
+		renderSessionStatsPopover(s, "t1", "review29-stats", true)
 	}, 360, 480)
 	for i := 0; i < 40; i++ {
 		tt.Frame()
@@ -65,7 +66,7 @@ func TestUIReview29SessionStatsConcurrentSwarm(t *testing.T) {
 	close(stop)
 	wg.Wait()
 
-	if !tt.HasText("估算费用") {
+	if !hasText(tt, "估算费用") {
 		t.Fatalf("会话统计应保留估算费用行: %v", tt.Texts())
 	}
 	if hasExactText(tt, "费用") {
@@ -107,17 +108,17 @@ func TestUIReview29CreditsErrorAndRetry(t *testing.T) {
 	})
 	t.Cleanup(func() { SetChatQuotaWindowsForProvider(s, th.Provider, nil) })
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c.Key("host")).Fill().Children(func() {
-			ui.Box(c.Key("spacer")).Grow(1)
-			renderComposerQuotaStrip(c, s, th)
+	tt := ui.NewTester(func() {
+		ui.Column().Key("host").Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			ui.Box().Key("spacer").Style(style.Grow(1))
+			renderComposerQuotaStrip(s, th)
 		})
 	}, 520, 400)
 
 	if err := tt.Click("额度 " + s.providerDisplayName(th.Provider)); err != nil {
 		t.Fatalf("打开额度弹层失败: %v", err)
 	}
-	waitFor(t, tt, func() bool { return tt.HasText("credits boom") })
+	waitFor(t, tt, func() bool { return hasText(tt, "credits boom") })
 
 	client.mu.Lock()
 	hasDeadline := client.hasDeadl
@@ -143,10 +144,10 @@ func TestUIReview29CreditsErrorAndRetry(t *testing.T) {
 	t.Run("context usage panel shows credits error", func(t *testing.T) {
 		s2 := newChatState(client)
 		t.Cleanup(s2.close)
-		tt2 := ui.NewTester(func(c *ui.Context) {
-			renderUsagePanel(c, s2, &Thread{ID: "t2", Provider: "deepseek"})
+		tt2 := ui.NewTester(func() {
+			renderUsagePanel(s2, &Thread{ID: "t2", Provider: "deepseek"})
 		}, 400, 400)
-		waitFor(t, tt2, func() bool { return tt2.HasText("credits boom") })
+		waitFor(t, tt2, func() bool { return hasText(tt2, "credits boom") })
 	})
 
 	t.Run("settingsRPCTimeout triggers deadline error", func(t *testing.T) {
@@ -160,10 +161,10 @@ func TestUIReview29CreditsErrorAndRetry(t *testing.T) {
 		}
 		s3 := newChatState(timeoutClient)
 		t.Cleanup(s3.close)
-		tt3 := ui.NewTester(func(c *ui.Context) {
-			renderUsagePanel(c, s3, &Thread{ID: "t3", Provider: "deepseek"})
+		tt3 := ui.NewTester(func() {
+			renderUsagePanel(s3, &Thread{ID: "t3", Provider: "deepseek"})
 		}, 400, 400)
-		waitFor(t, tt3, func() bool { return tt3.HasText("余额读取超时") })
+		waitFor(t, tt3, func() bool { return hasText(tt3, "余额读取超时") })
 	})
 }
 
@@ -172,19 +173,23 @@ func TestUIReview29ReduceMotionEndsImmediately(t *testing.T) {
 	options := ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}}
 
 	t.Run("quota ring", func(t *testing.T) {
-		used := 10.0
-		actual := ui.NewTesterWith(func(c *ui.Context) {
-			renderComposerQuotaRing(c, "rm-ring", "额度", &quotaRingWindow{used: used}, nil)
+		used := ui.NewSignal(10.0)
+		actual := ui.NewTesterWith(func() {
+			renderComposerQuotaRing("rm-ring", "额度", func() (outer, inner *quotaRingWindow) {
+				return &quotaRingWindow{used: used.Get()}, nil
+			})
 		}, 40, 40, options)
-		used = 85.0
+		used.Set(85.0)
 		actual.Frame()
 
-		expected := ui.NewTesterWith(func(c *ui.Context) {
-			color := quotaLevelColor(c, used)
-			ui.Box(c.Key("expected")).Size(IconMD, IconMD).Children(func() {
-				ui.Image(c, makeQuotaRingSVG(isDark(c), used/100, 0, true, false, color, ThemeSecondaryText(c))).
-					Size(IconMD, IconMD).
-					Fit(ui.Contain)
+		expected := ui.NewTesterWith(func() {
+			u := used.Peek()
+			ui.Box().Key("expected").Style(style.Width(IconMD), style.Height(IconMD)).Children(func() {
+				ui.Image(func() ui.ImageSource {
+					return makeQuotaRingSVG(isDark(), u/100, 0, true, false, quotaLevelColor(u), ThemeSecondaryText())
+				}).
+					Fit(ui.Contain).
+					Style(style.Width(IconMD), style.Height(IconMD))
 			})
 		}, 40, 40, options)
 		expected.Frame()
@@ -192,41 +197,46 @@ func TestUIReview29ReduceMotionEndsImmediately(t *testing.T) {
 		if !bytes.Equal(actual.Image().Pix, expected.Image().Pix) {
 			t.Fatal("开启 ReduceMotion 后额度环应在第一帧即到达终值")
 		}
-		if actual.FramePending() {
+		if actual.FrameRequested() {
 			t.Fatal("开启 ReduceMotion 后额度环不应再请求下一帧")
 		}
 	})
 
 	t.Run("model picker page", func(t *testing.T) {
-		depth := 0
+		depth := ui.NewSignal(0)
 		state := &ModelPickerState{}
-		tt := ui.NewTesterWith(func(c *ui.Context) {
-			page := ui.Column(c.Key("rm-page"))
-			modelPickerPageTransition(c, page, state, depth)
-			page.Children(func() { ui.Text(c, "模型列表页") })
+		tt := ui.NewTesterWith(func() {
+			ui.Dynamic(func() {
+				d := depth.Get()
+				ui.Column().Key("rm-page").
+					Style(modelPickerPageTransitionStyle(state, d)).
+					Children(func() { ui.Text("模型列表页") })
+			})
 		}, 240, 120, options)
-		depth = 1
+		depth.Set(1)
 		tt.Frame()
-		if !tt.HasText("模型列表页") {
+		if !hasText(tt, "模型列表页") {
 			t.Fatal("模型选择器翻页未渲染目标页")
 		}
-		if tt.FramePending() {
+		if tt.FrameRequested() {
 			t.Fatal("开启 ReduceMotion 后模型选择器翻页不应再请求下一帧")
 		}
 	})
 
 	t.Run("effort signal", func(t *testing.T) {
-		current := "low"
-		tt := ui.NewTesterWith(func(c *ui.Context) {
-			renderEffortSignal(c, "rm-signal", EffortSliderCardProps{
-				Efforts:       []string{"low", "medium", "high"},
-				Current:       current,
-				DefaultEffort: "medium",
+		current := ui.NewSignal("low")
+		tt := ui.NewTesterWith(func() {
+			ui.Dynamic(func() {
+				renderEffortSignal("rm-signal", EffortSliderCardProps{
+					Efforts:       []string{"low", "medium", "high"},
+					Current:       current.Get(),
+					DefaultEffort: "medium",
+				})
 			})
 		}, 80, 40, options)
-		current = "high"
+		current.Set("high")
 		tt.Frame()
-		if tt.FramePending() {
+		if tt.FrameRequested() {
 			t.Fatal("开启 ReduceMotion 后推理强度信号格不应再请求下一帧")
 		}
 	})
@@ -267,22 +277,23 @@ func TestUIReview29NarrowLayoutBounds(t *testing.T) {
 			})
 			t.Cleanup(func() { SetChatQuotaWindowsForProvider(s, th.Provider, nil) })
 
-			tt := ui.NewTester(func(c *ui.Context) {
-				ui.Row(c.Key("shell")).Fill().Children(func() {
+			tt := ui.NewTester(func() {
+				s.bindUIContext(ui.Current())
+				ui.Row().Key("shell").Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
 					if float32(tc.winW) > tc.mainW {
-						ui.Box(c.Key("left-pane")).Grow(1).FillHeight()
+						ui.Box().Key("left-pane").Style(style.Grow(1), style.Height(style.Fill))
 					}
-					ui.Column(c.Key("main-pane")).Width(tc.mainW).FillHeight().Children(func() {
-						ui.Box(c.Key("main-spacer")).Grow(1)
-						ui.Row(c.Key("bottom-bar")).FillWidth().AlignItems(ui.Center).Children(func() {
-							ui.Row(c.Key("quota-slot")).Grow(1).MinWidth(0).Shrink(1).ClipX().Children(func() {
-								renderComposerQuotaStrip(c, s, th)
+					ui.Column().Key("main-pane").Style(style.Width(tc.mainW), style.Height(style.Fill)).Children(func() {
+						ui.Box().Key("main-spacer").Style(style.Grow(1))
+						ui.Row().Key("bottom-bar").Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
+							ui.Row().Key("quota-slot").Style(style.Grow(1), style.MinWidth(0), style.Overflow(style.Clip)).Children(func() {
+								renderComposerQuotaStrip(s, th)
 							})
-							renderContextMeter(c, s, th)
+							renderContextMeter(s, th)
 						})
 					})
 				})
-			}, tc.winW, winH)
+			}, float32(tc.winW), winH)
 
 			winRect := ui.Rect{X: 0, Y: 0, W: float32(tc.winW), H: winH}
 

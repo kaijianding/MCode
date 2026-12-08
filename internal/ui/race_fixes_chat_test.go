@@ -32,8 +32,8 @@ func TestRaceQuickRepliesRender(t *testing.T) {
 	st.cfgMu.Unlock()
 	st.mu.Unlock()
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		renderQuickReplies(c, s)
+	tt := ui.NewTester(func() {
+		renderQuickReplies(s)
 	}, 800, 200)
 
 	done := make(chan struct{})
@@ -215,10 +215,10 @@ func TestComposerPRBarReduceMotionJumps(t *testing.T) {
 
 	s, tt := composerPRTestHarness(t, fake, Thread{ID: "t1", Title: "审查 PR #31"}, true)
 	waitComposerPRLoaded(t, tt, s, "t1")
-	if tt.HasText("#31") {
+	if hasText(tt, "#31") {
 		t.Fatalf("初始非 PR 状态不应显示 PR 条: %v", tt.Texts())
 	}
-	if tt.FramePending() {
+	if tt.FrameRequested() {
 		t.Fatal("初始非 PR 状态不应请求下一帧")
 	}
 
@@ -226,10 +226,10 @@ func TestComposerPRBarReduceMotionJumps(t *testing.T) {
 	refreshComposerPRThreadState(s, "t1")
 	waitComposerPRSettledWithoutFrame(t, s, "t1")
 	tt.Frame()
-	if !tt.HasText("#31") || !tt.HasText("推送并合并") {
+	if !hasText(tt, "#31") || !hasText(tt, "推送并合并") {
 		t.Fatalf("减少动效下切换显示 PR 条后单帧应立即呈现: %v", tt.Texts())
 	}
-	if tt.FramePending() {
+	if tt.FrameRequested() {
 		t.Fatal("减少动效下显示 PR 条推进一帧后不应再请求下一帧")
 	}
 
@@ -237,10 +237,10 @@ func TestComposerPRBarReduceMotionJumps(t *testing.T) {
 	refreshComposerPRThreadState(s, "t1")
 	waitComposerPRSettledWithoutFrame(t, s, "t1")
 	tt.Frame()
-	if tt.HasText("#31") {
+	if hasText(tt, "#31") {
 		t.Fatalf("减少动效下隐藏 PR 条后单帧应立即收起: %v", tt.Texts())
 	}
-	if tt.FramePending() {
+	if tt.FrameRequested() {
 		t.Fatal("减少动效下隐藏 PR 条推进一帧后不应再请求下一帧")
 	}
 }

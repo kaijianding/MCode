@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -113,27 +114,27 @@ func TestPlanMarkdownExecutionDetailsFold(t *testing.T) {
 	t.Run("带展开收起动效", func(t *testing.T) {
 		setAppReduceMotion(t, false)
 		s := newChatState(nil)
-		tt := ui.NewTester(func(c *ui.Context) {
-			ui.Column(c).FillWidth().Gap(Space3).Children(func() {
-				renderPlanMarkdown(c, s, "plan-fold-test", plan, 0)
+		tt := ui.NewTester(func() {
+			ui.Column().Style(style.Width(style.Fill), style.Gap(Space3)).Children(func() {
+				renderPlanMarkdown(s, "plan-fold-test", plan, 0)
 			})
 		}, 800, 600)
 		tt.Frame()
 
-		if !tt.HasText("这是计划摘要文字。") {
+		if !hasText(tt, "这是计划摘要文字。") {
 			t.Fatalf("默认应显示摘要文字，texts=%v", tt.Texts())
 		}
-		if tt.HasText("这里是默认收起的执行细节正文。") {
+		if hasText(tt, "这里是默认收起的执行细节正文。") {
 			t.Fatalf("执行细节正文默认应不可见，texts=%v", tt.Texts())
 		}
-		if !tt.HasText("执行细节") {
+		if !hasText(tt, "执行细节") {
 			t.Fatalf("应存在「执行细节」开关，texts=%v", tt.Texts())
 		}
 
 		if err := tt.Click("执行细节"); err != nil {
 			t.Fatalf("点击「执行细节」开关失败: %v", err)
 		}
-		if !tt.FramePending() {
+		if !tt.FrameRequested() {
 			t.Fatal("点击展开后应启动动效并请求下一帧")
 		}
 
@@ -141,10 +142,10 @@ func TestPlanMarkdownExecutionDetailsFold(t *testing.T) {
 			tt.Advance(16 * time.Millisecond)
 			tt.Frame()
 		}
-		if !tt.HasText("这里是默认收起的执行细节正文。") {
+		if !hasText(tt, "这里是默认收起的执行细节正文。") {
 			t.Fatalf("展开动画结束后应可见执行细节正文，texts=%v", tt.Texts())
 		}
-		if tt.FramePending() {
+		if tt.FrameRequested() {
 			t.Fatal("展开动画结束后不应继续请求下一帧")
 		}
 	})
@@ -152,9 +153,9 @@ func TestPlanMarkdownExecutionDetailsFold(t *testing.T) {
 	t.Run("减少动效直接展开", func(t *testing.T) {
 		setAppReduceMotion(t, true)
 		s := newChatState(nil)
-		tt := ui.NewTester(func(c *ui.Context) {
-			ui.Column(c).FillWidth().Gap(Space3).Children(func() {
-				renderPlanMarkdown(c, s, "plan-fold-reduce", plan, 0)
+		tt := ui.NewTester(func() {
+			ui.Column().Style(style.Width(style.Fill), style.Gap(Space3)).Children(func() {
+				renderPlanMarkdown(s, "plan-fold-reduce", plan, 0)
 			})
 		}, 800, 600)
 		tt.Frame()
@@ -162,10 +163,10 @@ func TestPlanMarkdownExecutionDetailsFold(t *testing.T) {
 		if err := tt.Click("执行细节"); err != nil {
 			t.Fatalf("点击「执行细节」开关失败: %v", err)
 		}
-		if !tt.HasText("这里是默认收起的执行细节正文。") {
+		if !hasText(tt, "这里是默认收起的执行细节正文。") {
 			t.Fatalf("减少动效开启时点击后应直接可见执行细节正文，texts=%v", tt.Texts())
 		}
-		if tt.FramePending() {
+		if tt.FrameRequested() {
 			t.Fatal("减少动效开启时不应持续请求帧")
 		}
 	})

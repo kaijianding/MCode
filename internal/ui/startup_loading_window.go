@@ -4,6 +4,7 @@ import (
 	"sync"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/locale"
 )
@@ -18,11 +19,13 @@ const (
 )
 
 // StartupLoadingWindow 是启动加载窗口的句柄。进度由 app.Open 所在的后台 goroutine
-// 写入，因此状态用 mu 保护，重绘通过 ui.Services 请求（Invalidate 允许跨 goroutine 调用）。
+// 写入，因此状态用 mu 保护，重绘通过 ui.Context.Post 更新信号。
 type StartupLoadingWindow struct {
 	mu       sync.Mutex
 	win      *mygo.Window
-	services ui.Services
+	ctx      *ui.Context
+	doneSig  *ui.Signal[int64]
+	totalSig *ui.Signal[int64]
 	done     int64
 	total    int64
 	closed   bool
@@ -39,7 +42,7 @@ func OpenStartupLoadingWindow() *StartupLoadingWindow {
 			Height:          startupLoadingWindowHeight,
 			DisableResize:   true,
 			DisableMaximize: true,
-			Content:         ui.View(func(c *ui.Context) { w.render(c) }),
+			Content:         ui.View(func() { w.render() }),
 		})
 		w.mu.Lock()
 		w.win = win
@@ -56,19 +59,33 @@ func OpenStartupLoadingWindow() *StartupLoadingWindow {
 	return w
 }
 
-// SetProgress 记录最新进度并请求重绘；任意 goroutine 都可以调用。
+// SetProgress 记录最新进度并请求更新；任意 goroutine 都可以调用。
 func (w *StartupLoadingWindow) SetProgress(done, total int64) {
 	if w == nil {
 		return
 	}
 	w.mu.Lock()
 	w.done, w.total = done, total
-	services, closed := w.services, w.closed
+	c, closed := w.ctx, w.closed
 	w.mu.Unlock()
-	if closed || services == (ui.Services{}) {
+	if closed || c == nil {
 		return
 	}
-	services.Invalidate()
+	c.Post(func() {
+		w.mu.Lock()
+		d, t, isClosed := w.done, w.total, w.closed
+		doneSig, totalSig := w.doneSig, w.totalSig
+		w.mu.Unlock()
+		if isClosed {
+			return
+		}
+		if doneSig != nil {
+			doneSig.Set(d)
+		}
+		if totalSig != nil {
+			totalSig.Set(t)
+		}
+	})
 }
 
 // Close 关闭加载窗口；窗口已经关掉或还没创建时什么也不做。任意 goroutine 都可以调用
@@ -87,17 +104,24 @@ func (w *StartupLoadingWindow) Close() {
 	}
 }
 
-// render 是窗口每帧的内容：记下本窗口的 ui.Services 供 SetProgress 请求重绘，并按最新进度渲染。
-func (w *StartupLoadingWindow) render(c *ui.Context) {
-	applyAppTheme(c)
+// render 是窗口的内容构建入口：记下本窗口的 *ui.Context 供 SetProgress 投递信号更新，并随进度动态重绘。
+func (w *StartupLoadingWindow) render() {
+	c := ui.Current()
+	applyAppTheme()
 	w.mu.Lock()
-	if w.services == (ui.Services{}) {
-		w.services = c.Services()
+	w.ctx = c
+	if w.doneSig == nil {
+		w.doneSig = ui.NewSignal(w.done)
 	}
-	done, total := w.done, w.total
+	if w.totalSig == nil {
+		w.totalSig = ui.NewSignal(w.total)
+	}
+	doneSig, totalSig := w.doneSig, w.totalSig
 	w.mu.Unlock()
 
-	renderStartupLoading(c, done, total)
+	ui.Dynamic(func() {
+		renderStartupLoading(doneSig.Get(), totalSig.Get())
+	})
 }
 
 // startupMB 把字节换成 MB 并四舍五入到整数：进度文字里的用量只保留到 MB。
@@ -127,7 +151,7 @@ func startupProgressLabel(done, total int64) string {
 
 // renderStartupLoading 渲染加载窗口内容：主文字、副文字、进度条与进度文字。
 // 抽成不依赖窗口对象的函数，方便测试直接构建内容树。
-func renderStartupLoading(c *ui.Context, done, total int64) {
+func renderStartupLoading(done, total int64) {
 	// total 未知时进度条保持空：不确定状态靠「请稍候…」说明，不做动画，避免额外定时器。
 	ratio := float32(0)
 	if total > 0 && done > 0 {
@@ -137,26 +161,22 @@ func renderStartupLoading(c *ui.Context, done, total int64) {
 		}
 	}
 
-	ui.Column(c.Key("startup-loading-root")).
-		Fill().
-		Background(ThemeWindowBg(c)).
-		Padding(Space6, startupCardPaddingX).
-		Justify(ui.Center).
+	ui.Column().Key("startup-loading-root").
+		Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.Palette.Background), s.Padding(Space6, startupCardPaddingX), s.Justify(s.Center)).
 		Children(func() {
-			ui.Column(c.Key("startup-loading-text")).
-				FillWidth().
-				Gap(Space1).
+			ui.Column().Key("startup-loading-text").
+				Style(s.Width(s.Fill), s.Gap(Space1)).
 				Children(func() {
-					ui.Text(c, locale.T("miscStartupCompactingDB")).FontSize(uiFont(TypeProse)).FontWeight(600).TextColor(ThemePrimaryText(c))
-					ui.Text(c, locale.T("miscStartupUpgradeHint")).FontSize(uiFont(TypeCaption)).TextColor(ThemeSecondaryText(c))
+					ui.Text(locale.T("miscStartupCompactingDB")).Style(s.FontSize(uiFontBind(TypeProse)), s.FontWeight(600), s.TextColor(s.Palette.Text))
+					ui.Text(locale.T("miscStartupUpgradeHint")).Style(s.FontSize(uiFontBind(TypeCaption)), s.TextColor(s.Palette.TextMuted))
 				})
 
 			// 进度条：高 6、圆角 3，轨道是低透明度主文本色，填充用强调色。
-			ProgressBar(c, ProgressBarProps{
-				Key: "startup-loading-bar", Label: locale.T("miscStartupProgressLabel"), Ratio: ratio, Height: Space2,
-				Track: ThemeOverlay(c, 0.1), Fill: ThemeAccent(c),
-			}).MarginY(12).Clip()
+			ProgressBar(ProgressBarProps{
+				Key: "startup-loading-bar", Label: locale.T("miscStartupProgressLabel"), Ratio: func() float32 { return ratio }, Height: Space2,
+				Track: s.Palette.Text.Alpha(0.1), Fill: s.Palette.Accent,
+			}).Style(s.Margin(12, 0, 12, 0), s.Overflow(s.Clip))
 
-			ui.Text(c, startupProgressLabel(done, total)).FontSize(uiFont(TypeCaption)).TextColor(ThemeSecondaryText(c))
+			ui.Text(startupProgressLabel(done, total)).Style(s.FontSize(uiFontBind(TypeCaption)), s.TextColor(s.Palette.TextMuted))
 		})
 }

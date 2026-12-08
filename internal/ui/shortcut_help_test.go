@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -79,19 +80,19 @@ func TestShortcutHelpOverlaySearchAndOpenSettings(t *testing.T) {
 	st := getShortcutHelpState(state)
 	waitFor(t, tt, func() bool {
 		return st.IsOpen() &&
-			tt.HasText("显示快捷键") &&
-			tt.HasText("新建会话") &&
-			tt.HasText("停止当前回复") &&
-			tt.HasText("在设置中编辑")
+			hasText(tt, "显示快捷键") &&
+			hasText(tt, "新建会话") &&
+			hasText(tt, "停止当前回复") &&
+			hasText(tt, "在设置中编辑")
 	})
 
 	tt.Click("搜索快捷键")
 	tt.Type("新建")
 	waitFor(t, tt, func() bool {
-		return tt.HasText("新建会话") &&
-			tt.HasText("在 Worktree 新建会话") &&
-			!tt.HasText("停止当前回复") &&
-			!tt.HasText("显示快捷键")
+		return hasText(tt, "新建会话") &&
+			hasText(tt, "在 Worktree 新建会话") &&
+			!hasText(tt, "停止当前回复") &&
+			!hasText(tt, "显示快捷键")
 	})
 
 	tt.Click("在设置中编辑")
@@ -119,9 +120,9 @@ func TestShortcutHelpHidesSettingsButtonWithoutSettingsState(t *testing.T) {
 	state.toggleShortcutHelp()
 	st := getShortcutHelpState(state)
 	waitFor(t, tt, func() bool {
-		return st.IsOpen() && tt.HasText("显示快捷键")
+		return st.IsOpen() && hasText(tt, "显示快捷键")
 	})
-	if tt.HasText("在设置中编辑") {
+	if hasText(tt, "在设置中编辑") {
 		t.Fatal("没有设置状态时不应显示「在设置中编辑」按钮")
 	}
 }
@@ -181,15 +182,17 @@ func TestInspectorDefaultShortcut(t *testing.T) {
 }
 
 func TestShortcutHelpRowWithoutKey(t *testing.T) {
-	tt := ui.NewTester(func(c *ui.Context) {
-		renderShortcutHelpRow(c, appShortcut{id: "unbound", title: "无绑定"}, nil)
+	tt := ui.NewTester(func() {
+		applyAppTheme()
+		renderShortcutHelpRow(appShortcut{id: "unbound", title: "无绑定"}, nil)
 	}, 400, 50)
 	if _, ok := tt.Find("无绑定"); !ok {
 		t.Fatal("未渲染标题")
 	}
-	baseline := ui.NewTester(func(c *ui.Context) {
-		ui.Row(c.Key("baseline")).FillWidth().Height(ControlMD).Gap(Space3).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "无绑定").FontSize(uiFont(TypeBody)).TextColor(ThemePrimaryText(c)).Grow(1).SingleLine()
+	baseline := ui.NewTester(func() {
+		applyAppTheme()
+		ui.Row().Key("baseline").Style(s.Width(s.Fill), s.Height(ControlMD), s.Gap(Space3), s.Align(s.Center)).Children(func() {
+			ui.Text("无绑定").Style(s.FontSize(uiFontBind(TypeBody)), s.TextColor(s.Palette.Text), s.Grow(1), s.MaxLines(1))
 		})
 	}, 400, 50)
 	if !bytes.Equal(tt.Image().Pix, baseline.Image().Pix) {
@@ -211,12 +214,12 @@ func TestUIReview26_ShortcutHelpIncludesContextDoc(t *testing.T) {
 	state.toggleShortcutHelp()
 	st := getShortcutHelpState(state)
 	waitFor(t, tt, func() bool {
-		return st.IsOpen() && tt.HasText("显示快捷键") && tt.HasText("停止当前回复")
+		return st.IsOpen() && hasText(tt, "显示快捷键") && hasText(tt, "停止当前回复")
 	})
 
 	tt.Click("搜索快捷键")
 	tt.Type("项目文档")
 	waitFor(t, tt, func() bool {
-		return tt.HasText("项目文档") && tt.HasText("⇧⌘K") && !tt.HasText("停止当前回复")
+		return hasText(tt, "项目文档") && hasText(tt, "⇧⌘K") && !hasText(tt, "停止当前回复")
 	})
 }

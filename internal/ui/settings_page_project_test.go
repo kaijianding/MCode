@@ -49,10 +49,10 @@ func TestSettingsProjectPage_DefaultSelectsCurrentThreadProject(t *testing.T) {
 		{ID: "proj-b", Name: "ProjectB", Path: dirB},
 	}
 	st := newProjectPageTestState(t, dataDir, projects, "proj-b")
-	tt := ui.NewTester(func(c *ui.Context) { renderPageProject(c, st) }, 1000, 1600)
+	tt := ui.NewTester(func() { renderPageProject(st) }, 1000, 1600)
 	tt.Frame()
 
-	if !tt.HasText("ProjectB") {
+	if !hasText(tt, "ProjectB") {
 		t.Fatalf("默认应选中当前会话所属项目 ProjectB，实际文本：%v", tt.Texts())
 	}
 	if got := st.currentProjectDir(); got != dirB {
@@ -87,7 +87,7 @@ func TestSettingsProjectPage_SwitchFlushesDraftAndLoadsTarget(t *testing.T) {
 	}
 	st := newProjectPageTestState(t, dataDir, projects, "proj-a")
 	st.cfg.Orchestration.ReviewMode = config.ReviewModeAI
-	tt := ui.NewTester(func(c *ui.Context) { renderPageProject(c, st) }, 1000, 1600)
+	tt := ui.NewTester(func() { renderPageProject(st) }, 1000, 1600)
 	tt.Frame()
 
 	if err := tt.Click("编辑合并前格式化"); err != nil {
@@ -131,10 +131,10 @@ func TestSettingsProjectPage_NonAIModeDisablesReviewCheckAndJumpsToSwarm(t *test
 		t.Run(mode, func(t *testing.T) {
 			st := newProjectPageTestState(t, dataDir, projects, "proj-a")
 			st.cfg.Orchestration.ReviewMode = mode
-			tt := ui.NewTester(func(c *ui.Context) { renderSettingsDetail(c, st) }, 1000, 1600)
+			tt := ui.NewTester(func() { renderSettingsDetail(st) }, 1000, 1600)
 			tt.Frame()
 
-			if !tt.HasText("未开启 AI 审查") || !tt.HasText("前往开启") {
+			if !hasText(tt, "未开启 AI 审查") || !hasText(tt, "前往开启") {
 				t.Fatalf("%s 档应显示「未开启 AI 审查」标签与「前往开启」按钮: %v", mode, tt.Texts())
 			}
 
@@ -160,14 +160,14 @@ func TestSettingsProjectPage_NonAIModeDisablesReviewCheckAndJumpsToSwarm(t *test
 func TestSettingsProjectPage_EmptyState(t *testing.T) {
 	testenv.TempHome(t)
 	st := newProjectPageTestState(t, settingsTestDir(t), nil, "")
-	tt := ui.NewTester(func(c *ui.Context) { renderPageProject(c, st) }, 1000, 1600)
+	tt := ui.NewTester(func() { renderPageProject(st) }, 1000, 1600)
 	tt.Frame()
 
-	if !tt.HasText("还没有项目") {
+	if !hasText(tt, "还没有项目") {
 		t.Fatalf("无项目时应显示「还没有项目」，实际文本：%v", tt.Texts())
 	}
 	for _, hidden := range []string{"子代理完成时检查", "记忆空间", "合并前格式化", "项目脚本", "项目技能", "项目 MCP 服务"} {
-		if tt.HasText(hidden) {
+		if hasText(tt, hidden) {
 			t.Fatalf("无项目空态不应显示 %q", hidden)
 		}
 	}
@@ -189,7 +189,7 @@ func TestSettingsProjectPage_SwarmPageNoLongerRendersProjectCommands(t *testing.
 			"检查命令（本项目）",
 			"审查检查命令",
 		} {
-			if tt.HasText(removed) {
+			if hasText(tt, removed) {
 				t.Fatalf("编排页（%s）不应再出现 %q: %v", mode, removed, tt.Texts())
 			}
 		}
@@ -212,7 +212,7 @@ func TestSettingsProjectPage_SwitchAnimationSettles(t *testing.T) {
 		{ID: "proj-b", Name: "ProjectB", Path: dirB},
 	}
 	st := newProjectPageTestState(t, dataDir, projects, "proj-a")
-	tt := ui.NewTester(func(c *ui.Context) { renderPageProject(c, st) }, 1000, 1600)
+	tt := ui.NewTester(func() { renderPageProject(st) }, 1000, 1600)
 	tt.Frame()
 	waitFor(t, tt, func() bool {
 		ps := getNowledgeSpacePageState(st)
@@ -230,7 +230,7 @@ func TestSettingsProjectPage_SwitchAnimationSettles(t *testing.T) {
 		t.Fatalf("切换到 ProjectB 失败: %v", err)
 	}
 	tt.Frame()
-	if !tt.FramePending() {
+	if !tt.FrameRequested() {
 		t.Fatal("标准动效下切换项目后应播放入场过渡")
 	}
 
@@ -248,7 +248,7 @@ func TestSettingsProjectPage_SwitchAnimationSettles(t *testing.T) {
 
 	tt.Advance(DurBase + 50*time.Millisecond)
 	tt.Frame()
-	if tt.FramePending() {
+	if tt.FrameRequested() {
 		t.Fatal("切换动画推进时钟到结束后不应继续请求下一帧")
 	}
 }
@@ -280,6 +280,7 @@ func writeTestGlobalSkill(t *testing.T, home, name string) {
 }
 
 func TestSettingsProjectPage_ScopeSeparationAndMCPDetail(t *testing.T) {
+	setAppReduceMotion(t, true)
 	home := testenv.TempHome(t)
 	dataDir := settingsTestDir(t)
 	dirA := t.TempDir()
@@ -303,15 +304,15 @@ func TestSettingsProjectPage_ScopeSeparationAndMCPDetail(t *testing.T) {
 
 	projects := []Project{{ID: "proj-a", Name: "ProjectA", Path: dirA}}
 	st := newProjectPageTestState(t, dataDir, projects, "proj-a")
-	tt := ui.NewTester(func(c *ui.Context) { renderSettingsWindow(c, st) }, 1100, 2000)
+	tt := ui.NewTester(func() { renderSettingsWindow(st) }, 1100, 2000)
 	waitFor(t, tt, func() bool {
-		return tt.HasText("proj-only-skill") && tt.HasText("proj-mcp-srv")
+		return hasText(tt, "proj-only-skill") && hasText(tt, "proj-mcp-srv")
 	})
 
-	if tt.HasText("global-only-skill") || tt.HasText("global-mcp-srv") {
+	if hasText(tt, "global-only-skill") || hasText(tt, "global-mcp-srv") {
 		t.Fatalf("项目页不应显示全局技能或全局 MCP：%v", tt.Texts())
 	}
-	if tt.HasText("+ 添加服务") || tt.HasText("添加服务") {
+	if hasText(tt, "+ 添加服务") || hasText(tt, "添加服务") {
 		t.Fatalf("项目页 MCP 分组不应显示添加服务按钮：%v", tt.Texts())
 	}
 
@@ -320,12 +321,12 @@ func TestSettingsProjectPage_ScopeSeparationAndMCPDetail(t *testing.T) {
 		t.Fatalf("打开项目 MCP 详情失败: %v", err)
 	}
 	waitFor(t, tt, func() bool {
-		return tt.HasText("启用") && tt.HasText("项目") && tt.HasText("删除服务")
+		return hasText(tt, "启用") && hasText(tt, "项目") && hasText(tt, "删除服务")
 	})
 	if err := tt.Click("编辑"); err != nil {
 		t.Fatalf("点击编辑失败: %v", err)
 	}
-	waitFor(t, tt, func() bool { return tt.HasText("编辑执行命令") })
+	waitFor(t, tt, func() bool { return hasText(tt, "编辑执行命令") })
 	if err := tt.Click("编辑执行命令"); err != nil {
 		t.Fatal(err)
 	}
@@ -348,7 +349,7 @@ func TestSettingsProjectPage_ScopeSeparationAndMCPDetail(t *testing.T) {
 				break
 			}
 		}
-		tt.Scroll(sheet.X+sheet.W/2, sheet.Y+sheet.H/2, 0, 160)
+		tt.Scroll(ui.Point{X: sheet.X + sheet.W/2, Y: sheet.Y + sheet.H/2}, 0, 160)
 		tt.Advance(50 * time.Millisecond)
 		tt.Frame()
 	}
@@ -374,9 +375,9 @@ func TestSettingsProjectPage_ScopeSeparationAndMCPDetail(t *testing.T) {
 	// 切到扩展页：默认「全部范围」能看到项目技能和项目 MCP；选「仅全局」后看不到项目技能和项目 MCP。
 	st.selectSettingsPage("extensions")
 	waitFor(t, tt, func() bool {
-		return tt.HasText("global-only-skill") && tt.HasText("proj-only-skill")
+		return hasText(tt, "global-only-skill") && hasText(tt, "proj-only-skill")
 	})
-	if err := tt.Click("全部范围"); err != nil {
+	if err := tt.Click("按范围筛选"); err != nil {
 		t.Fatalf("打开技能范围筛选下拉框失败: %v", err)
 	}
 	tt.Frame()
@@ -384,13 +385,13 @@ func TestSettingsProjectPage_ScopeSeparationAndMCPDetail(t *testing.T) {
 		t.Fatalf("技能页签选择仅全局失败: %v", err)
 	}
 	tt.Frame()
-	if !tt.HasText("global-only-skill") {
+	if !hasText(tt, "global-only-skill") {
 		t.Fatalf("技能页签选仅全局后缺少全局技能：%v", tt.Texts())
 	}
-	if tt.HasText("proj-only-skill") {
+	if hasText(tt, "proj-only-skill") {
 		t.Fatalf("技能页签选仅全局后不应显示项目技能：%v", tt.Texts())
 	}
-	if err := tt.Click("仅全局"); err != nil {
+	if err := tt.Click("按范围筛选"); err != nil {
 		t.Fatalf("打开技能范围筛选下拉框失败: %v", err)
 	}
 	tt.Frame()
@@ -403,9 +404,9 @@ func TestSettingsProjectPage_ScopeSeparationAndMCPDetail(t *testing.T) {
 		t.Fatalf("切换 MCP 页签失败: %v", err)
 	}
 	waitFor(t, tt, func() bool {
-		return tt.HasText("global-mcp-srv") && tt.HasText("proj-mcp-srv")
+		return hasText(tt, "global-mcp-srv") && hasText(tt, "proj-mcp-srv")
 	})
-	if err := tt.Click("全部范围"); err != nil {
+	if err := tt.Click("按范围筛选"); err != nil {
 		t.Fatalf("打开 MCP 范围筛选下拉框失败: %v", err)
 	}
 	tt.Frame()
@@ -413,10 +414,10 @@ func TestSettingsProjectPage_ScopeSeparationAndMCPDetail(t *testing.T) {
 		t.Fatalf("MCP 页签选择仅全局失败: %v", err)
 	}
 	tt.Frame()
-	if !tt.HasText("global-mcp-srv") {
+	if !hasText(tt, "global-mcp-srv") {
 		t.Fatalf("MCP 页签选仅全局后缺少全局 MCP：%v", tt.Texts())
 	}
-	if tt.HasText("proj-mcp-srv") {
+	if hasText(tt, "proj-mcp-srv") {
 		t.Fatalf("MCP 页签选仅全局后不应显示项目 MCP：%v", tt.Texts())
 	}
 }
@@ -426,9 +427,9 @@ func TestSettingsProjectPage_EmptySkillsAndMCP(t *testing.T) {
 	dataDir := settingsTestDir(t)
 	projects := []Project{{ID: "proj-empty", Name: "EmptyProj", Path: t.TempDir()}}
 	st := newProjectPageTestState(t, dataDir, projects, "proj-empty")
-	tt := ui.NewTester(func(c *ui.Context) { renderPageProject(c, st) }, 1000, 1600)
+	tt := ui.NewTester(func() { renderPageProject(st) }, 1000, 1600)
 	waitFor(t, tt, func() bool {
-		return tt.HasText("此项目暂无项目技能") && tt.HasText("暂无项目级 MCP 服务")
+		return hasText(tt, "此项目暂无项目技能") && hasText(tt, "暂无项目级 MCP 服务")
 	})
 }
 
@@ -445,9 +446,9 @@ func TestSettingsProjectPage_SwitchProjectAndToggleSkillWritesSelected(t *testin
 		{ID: "proj-b", Name: "ProjectB", Path: dirB},
 	}
 	st := newProjectPageTestState(t, dataDir, projects, "proj-a")
-	tt := ui.NewTester(func(c *ui.Context) { renderPageProject(c, st) }, 1000, 1600)
+	tt := ui.NewTester(func() { renderPageProject(st) }, 1000, 1600)
 	waitFor(t, tt, func() bool {
-		return tt.HasText("skill-alpha")
+		return hasText(tt, "skill-alpha")
 	})
 
 	if err := tt.Click("切换项目"); err != nil {
@@ -458,7 +459,7 @@ func TestSettingsProjectPage_SwitchProjectAndToggleSkillWritesSelected(t *testin
 		t.Fatalf("切换到 ProjectB 失败: %v", err)
 	}
 	waitFor(t, tt, func() bool {
-		return st.currentProjectDir() == dirB && tt.HasText("skill-beta") && !tt.HasText("skill-alpha")
+		return st.currentProjectDir() == dirB && hasText(tt, "skill-beta") && !hasText(tt, "skill-alpha")
 	})
 
 	if err := tt.Click("切换skill-beta"); err != nil {
@@ -473,17 +474,27 @@ func TestSettingsProjectPage_SwitchProjectAndToggleSkillWritesSelected(t *testin
 }
 
 func TestSettingsProjectPage_ScriptsSectionAndSheet(t *testing.T) {
+	setAppReduceMotion(t, true)
 	t.Cleanup(func() { modalDragReset(modalDragScriptsSheet) })
 	t.Cleanup(resetSettingsWindowForTest)
+	countSaveButtons := func(tt *ui.Tester) int {
+		count := 0
+		for _, info := range tt.AccessAll() {
+			if info.Role == ui.RoleButton && info.Name == "保存脚本" {
+				count++
+			}
+		}
+		return count
+	}
 
 	t.Run("无会话时不显示项目脚本分组", func(t *testing.T) {
 		testenv.TempHome(t)
 		dataDir := settingsTestDir(t)
 		projects := []Project{{ID: "proj-no-threads", Name: "NoThreads", Path: t.TempDir()}}
 		st := newProjectPageTestState(t, dataDir, projects, "")
-		tt := ui.NewTester(func(c *ui.Context) { renderSettingsWindow(c, st) }, 1000, 1600)
+		tt := ui.NewTester(func() { renderSettingsWindow(st) }, 1000, 1600)
 		tt.Frame()
-		if tt.HasText("项目脚本") || tt.HasText("编辑脚本…") {
+		if hasText(tt, "项目脚本") || hasText(tt, "编辑脚本…") {
 			t.Fatalf("无会话项目不应显示项目脚本分组：%v", tt.Texts())
 		}
 	})
@@ -507,17 +518,17 @@ func TestSettingsProjectPage_ScriptsSectionAndSheet(t *testing.T) {
 		st.open = true
 		st.currentPage = "project"
 
-		tt := ui.NewTester(func(c *ui.Context) { renderSettingsWindow(c, st) }, 1000, 1600)
+		tt := ui.NewTester(func() { renderSettingsWindow(st) }, 1000, 1600)
 		waitFor(t, tt, func() bool {
-			return tt.HasText("项目脚本") && tt.HasText("编辑脚本…") && tt.HasText("lint") && tt.HasText("go vet ./...")
+			return hasText(tt, "项目脚本 (1)") && hasText(tt, "编辑脚本…") && hasText(tt, "lint") && hasText(tt, "go vet ./...")
 		})
 		if err := tt.Click("编辑脚本…"); err != nil {
 			t.Fatalf("点击编辑脚本失败: %v", err)
 		}
 		waitFor(t, tt, func() bool {
-			return tt.HasText("添加脚本") && tt.HasText("保存脚本")
+			return hasText(tt, "添加脚本") && hasText(tt, "保存脚本")
 		})
-		if got := countExactText(tt.Texts(), "保存脚本"); got != 1 {
+		if got := countSaveButtons(tt); got != 1 {
 			t.Fatalf("脚本弹窗在设置窗口应只渲染一次，实际保存脚本按钮数量=%d", got)
 		}
 	})
@@ -536,20 +547,24 @@ func TestSettingsProjectPage_ScriptsSectionAndSheet(t *testing.T) {
 		st.open = true
 		st.currentPage = "project"
 
-		tt := ui.NewTester(func(c *ui.Context) { renderSettingsWindow(c, st) }, 1000, 1600)
+		tt := ui.NewTester(func() { renderSettingsWindow(st) }, 1000, 1600)
 		waitFor(t, tt, func() bool {
-			return tt.HasText("暂无项目脚本") && tt.HasText("添加脚本…")
+			return hasText(tt, "暂无项目脚本") && hasText(tt, "添加脚本…")
 		})
 		if err := tt.Click("添加脚本…"); err != nil {
 			t.Fatalf("点击添加脚本失败: %v", err)
 		}
 		waitFor(t, tt, func() bool {
-			return tt.HasText("添加脚本")
+			_, ok := tt.Find("添加脚本")
+			return ok
 		})
 		if err := tt.Click("添加脚本"); err != nil {
 			t.Fatalf("点击添加脚本失败: %v", err)
 		}
-		tt.Frame()
+		waitFor(t, tt, func() bool {
+			_, ok := tt.Find("脚本命令")
+			return ok
+		})
 		if err := tt.Click("脚本命令"); err != nil {
 			t.Fatalf("点击脚本命令输入框失败: %v", err)
 		}
@@ -559,7 +574,7 @@ func TestSettingsProjectPage_ScriptsSectionAndSheet(t *testing.T) {
 			t.Fatalf("点击保存脚本失败: %v", err)
 		}
 		waitFor(t, tt, func() bool {
-			return tt.HasText("新建脚本") && tt.HasText("make test")
+			return hasText(tt, "项目脚本 (1)") && hasText(tt, "新建脚本") && hasText(tt, "make test")
 		})
 	})
 
@@ -589,20 +604,20 @@ func TestSettingsProjectPage_ScriptsSectionAndSheet(t *testing.T) {
 			s.mu.Unlock()
 		}), 1100, 1800)
 
-		waitFor(t, tt, func() bool { return tt.HasText("设置") })
+		waitFor(t, tt, func() bool { return hasText(tt, "设置") })
 		if err := tt.Click("设置"); err != nil {
 			t.Fatalf("点击设置失败: %v", err)
 		}
-		waitFor(t, tt, func() bool { return tt.HasText("项目") })
+		waitFor(t, tt, func() bool { return hasText(tt, "项目") })
 		if err := tt.Click("项目"); err != nil {
 			t.Fatalf("点击项目失败: %v", err)
 		}
-		waitFor(t, tt, func() bool { return tt.HasText("编辑脚本…") })
+		waitFor(t, tt, func() bool { return hasText(tt, "编辑脚本…") })
 		if err := tt.Click("编辑脚本…"); err != nil {
 			t.Fatalf("点击编辑脚本失败: %v", err)
 		}
-		waitFor(t, tt, func() bool { return tt.HasText("保存脚本") })
-		if got := countExactText(tt.Texts(), "保存脚本"); got != 1 {
+		waitFor(t, tt, func() bool { return hasText(tt, "保存脚本") })
+		if got := countSaveButtons(tt); got != 1 {
 			t.Fatalf("内联设置模式下脚本弹窗应只渲染一次，实际保存脚本按钮数量=%d", got)
 		}
 	})
@@ -642,7 +657,7 @@ func TestSettingsProjectPageHeader(t *testing.T) {
 	st.open = true
 	st.currentPage = "project"
 
-	tt := ui.NewTester(func(c *ui.Context) { renderPageProject(c, st) }, 1000, 1600)
+	tt := ui.NewTester(func() { renderPageProject(st) }, 1000, 1600)
 	waitFor(t, tt, func() bool {
 		ps := getNowledgeSpacePageState(st)
 		st.mu.Lock()
@@ -651,7 +666,7 @@ func TestSettingsProjectPageHeader(t *testing.T) {
 		return ps.loaded && confReady
 	})
 
-	if !tt.HasText("AlphaProj") || !tt.HasText("feat/header") || !tt.HasText(dirA) {
+	if !hasText(tt, "AlphaProj") || !hasText(tt, "feat/header") || !hasText(tt, dirA) {
 		t.Fatalf("信息头应显示项目名、缓存分支和路径，实际文本：%v", tt.Texts())
 	}
 
@@ -660,12 +675,12 @@ func TestSettingsProjectPageHeader(t *testing.T) {
 		t.Fatalf("点击切换项目失败: %v", err)
 	}
 	tt.Frame()
-	if !tt.HasText("BetaProj") || !tt.HasText(dirB) {
+	if !hasText(tt, "BetaProj") || !hasText(tt, dirB) {
 		t.Fatalf("浮层应列出所有项目，实际文本：%v", tt.Texts())
 	}
 	tt.Advance(DurBase + 50*time.Millisecond)
 	tt.Frame()
-	if tt.FramePending() {
+	if tt.FrameRequested() {
 		t.Fatal("浮层升起动画结束后不应继续请求下一帧")
 	}
 
@@ -679,21 +694,22 @@ func TestSettingsProjectPageHeader(t *testing.T) {
 		st.mu.Unlock()
 		return st.currentProjectDir() == dirB && confReady
 	})
-	if !tt.HasText("BetaProj") || !tt.HasText(dirB) {
+	if !hasText(tt, "BetaProj") || !hasText(tt, dirB) {
 		t.Fatalf("切换后信息头应显示 BetaProj 和路径，实际文本：%v", tt.Texts())
 	}
-	if tt.HasText("feat/header") {
+	if hasText(tt, "feat/header") {
 		t.Fatalf("无缓存分支的 BetaProj 不应显示旧分支：%v", tt.Texts())
 	}
 
 	tt.Advance(DurBase + 50*time.Millisecond)
 	tt.Frame()
-	if tt.FramePending() {
+	if tt.FrameRequested() {
 		t.Fatal("切换项目与浮层收起动画结束后不应继续请求下一帧")
 	}
 }
 
 func TestProjectPageDesignFidelity(t *testing.T) {
+	setAppReduceMotion(t, true)
 	testenv.TempHome(t)
 	dataDir := settingsTestDir(t)
 	dirA := t.TempDir()
@@ -739,13 +755,13 @@ func TestProjectPageDesignFidelity(t *testing.T) {
 	st.open = true
 	st.currentPage = "project"
 
-	tt := ui.NewTester(func(c *ui.Context) { renderPageProject(c, st) }, 1000, 2000)
+	tt := ui.NewTester(func() { renderPageProject(st) }, 1000, 2000)
 	waitFor(t, tt, func() bool {
-		return tt.HasText("项目脚本 (2)") && tt.HasText("项目技能 (1)") && tt.HasText("项目 MCP 服务 (1)")
+		return hasText(tt, "项目脚本 (2)") && hasText(tt, "项目技能 (1)") && hasText(tt, "项目 MCP 服务 (1)")
 	})
 
 	for _, want := range []string{"切换项目", "当前会话", "未开启 AI 审查", "前往开启", "编辑脚本…", "worktree 时运行"} {
-		if !tt.HasText(want) {
+		if !hasText(tt, want) {
 			t.Fatalf("项目页缺少 %q: %v", want, tt.Texts())
 		}
 	}
@@ -758,12 +774,12 @@ func TestProjectPageDesignFidelity(t *testing.T) {
 		t.Fatalf("切换到 BetaProj 失败: %v", err)
 	}
 	waitFor(t, tt, func() bool {
-		return st.currentProjectDir() == dirB && tt.HasText("暂无项目脚本")
+		return st.currentProjectDir() == dirB && hasText(tt, "暂无项目脚本")
 	})
-	if tt.HasText("当前会话") {
+	if hasText(tt, "当前会话") {
 		t.Fatalf("非当前会话项目不应显示「当前会话」: %v", tt.Texts())
 	}
-	if !tt.HasText("项目脚本") || tt.HasText("项目脚本 (0)") {
+	if !hasText(tt, "项目脚本") || hasText(tt, "项目脚本 (0)") {
 		t.Fatalf("空脚本分组标题不应显示 (0): %v", tt.Texts())
 	}
 }

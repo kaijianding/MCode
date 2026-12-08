@@ -7,11 +7,12 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/i18n"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/locale"
 )
 
-var automationHistoryPopovers = make(map[*automationState]*struct{ filter, more bool })
+var automationRunHistoryPopoverBuildHook func(kind string)
 
 func automationRunStatus(status string) (string, string) {
 	switch status {
@@ -160,247 +161,389 @@ func openAutomationRun(as *automationState, runID string) {
 	as.openRunID = runID
 }
 
-func renderAutomationRunHistory(c *ui.Context, s *chatState, as *automationState, isNew bool, selectedID string, selectedUnread int, includeArchived, runsLoading bool, runsErr string, runs []AutomationRun, runRead map[string]time.Time, runArchived map[string]bool, openRunID string) {
+func renderAutomationRunHistory(s *chatState, as *automationState, isNew bool, selectedID string, selectedUnread int, includeArchived, runsLoading bool, runsErr string, runs []AutomationRun, runRead map[string]time.Time, runArchived map[string]bool, openRunID string) {
+	c := ui.Current()
+	if s != nil {
+		if s.uiContext() == nil {
+			s.bindUIContext(c)
+		}
+		ui.Watch(kanbanStateSignal(s).Get, func(_, _ uint64) {
+			s.applyWorkspaceUpdates()
+		})
+	}
 	if isNew || selectedID == "" {
 		return
 	}
-	automationMu.Lock()
-	view := automationRunsViewFor(as, selectedID)
-	popovers := automationHistoryPopovers[as]
-	if popovers == nil {
-		popovers = &struct{ filter, more bool }{}
-		automationHistoryPopovers[as] = popovers
+	useStateOpen := false
+	if s != nil && as != nil {
+		automationMu.Lock()
+		useStateOpen = openRunID == as.openRunID
+		automationMu.Unlock()
 	}
-	failedOnly, unreadOnly := view.failedOnly, view.unreadOnly
-	errText, retry := view.err, view.retry
-	running := as.runningIDs[selectedID]
-	automationMu.Unlock()
-	ui.Column(c.Key("automation-runs-section")).FillWidth().Gap(Space3).Children(func() {
-		if errText != "" {
-			ui.Row(c.Key("automation-runs-action-error")).FillWidth().Gap(Space2).Children(func() {
-				ui.Text(c, errText).FontSize(uiFont(TypeCaption)).TextColor(ThemeDanger(c)).Grow(1)
-				Button(c.Key("automation-runs-retry"), ButtonOpts{Text: locale.T("commonRetry"), Label: locale.T("commonRetry"), OnClick: retry, Variant: ButtonSecondary, Size: ControlXS})
-			})
+	filterOpenSig := ui.NewSignal(false)
+	moreOpenSig := ui.NewSignal(false)
+	includeArchivedSig := ui.NewSignal(includeArchived)
+	watchChange(includeArchivedSig.Get, func(v, _ bool) {
+		automationMu.Lock()
+		as.includeArchived = v
+		as.openRunID = ""
+		automationMu.Unlock()
+		s.invalidateKanban()
+		s.loadAutomationRuns(selectedID)
+	})
+	type runsSnapshot struct {
+		failedOnly, unreadOnly bool
+		includeArchived        bool
+		runsLoading            bool
+		runsErr                string
+		runs                   []AutomationRun
+		runRead                map[string]time.Time
+		runArchived            map[string]bool
+		openRunID              string
+		selectedUnread         int
+		running                bool
+		errText                string
+		retry                  func()
+		selectedRun            *AutomationRun
+	}
+	readHistory := func() runsSnapshot {
+		if s != nil {
+			kanbanStateSignal(s).Get()
 		}
+		automationMu.Lock()
+		view := automationRunsViewFor(as, selectedID)
+		curIncludeArchived := includeArchived
+		curRunsLoading := runsLoading
+		curRunsErr := runsErr
+		curRuns := runs
+		curRunRead := runRead
+		curRunArchived := runArchived
+		curUnread := selectedUnread
+		var running bool
+		if as != nil {
+			running = as.runningIDs[selectedID]
+			if as.selectedID == selectedID {
+				curIncludeArchived = as.includeArchived
+				curRunsLoading = as.runsLoading
+				curRunsErr = as.runsErr
+				curRuns = as.runs
+				curRunRead = as.runRead
+				curRunArchived = as.runArchived
+				curUnread = 0
+				for _, r := range curRuns {
+					if automationRunUnread(curRunRead, r.ID) {
+						curUnread++
+					}
+				}
+			}
+		}
+		curOpenRunID := openRunID
+		if useStateOpen && as != nil {
+			curOpenRunID = as.openRunID
+		}
+		automationMu.Unlock()
 		var selected *AutomationRun
-		for i := range runs {
-			if runs[i].ID == openRunID && openRunID != "" {
-				selected = &runs[i]
+		for i := range curRuns {
+			if curRuns[i].ID == curOpenRunID && curOpenRunID != "" {
+				r := curRuns[i]
+				selected = &r
 				break
 			}
 		}
-		if selected != nil {
-			run := *selected
-			ui.Column(c.Key("automation-run-detail-" + run.ID)).FillWidth().Gap(Space3).Transition(motionTransition(c, ui.ElementTransition{Duration: DurBase, Enter: &ui.Motion{Opacity: 0}})).Children(func() {
-				ui.Row(c.Key("run-detail-header")).FillWidth().AlignItems(ui.Center).Gap(Space2).Children(func() {
-					Button(c.Key("run-detail-back"), ButtonOpts{Text: locale.T("swmAutoBackToRuns"), Label: locale.T("swmAutoBackToRunsA11y"), OnClick: func() { automationMu.Lock(); as.openRunID = ""; automationMu.Unlock(); s.invalidate() }, Variant: ButtonGhost, Size: ControlXS})
-					status, kind := automationRunStatus(run.Status)
-					ui.Text(c, status).TextColor(automationCardStatusColor(c, kind)).Grow(1)
-					Button(c.Key("run-again"), ButtonOpts{Text: locale.T("swmAutoRunAgain"), Disabled: running, OnClick: func() { s.requestAutomationRun(selectedID) }, Variant: ButtonSecondary, Size: ControlXS})
-					if run.ThreadID != "" {
-						Button(c.Key("run-open-thread-"+run.ID), ButtonOpts{Text: locale.T("swmOpenThread"), Label: "run-open-thread-" + run.ID, OnClick: func() { s.revealThread(run.ThreadID) }, Variant: ButtonSecondary, Size: ControlXS})
-					}
-					IconButton(c.Key("run-detail-more"), IconButtonProps{Icon: IconMoreHorizontal(), Label: locale.T("swmAutoRunDetailMoreA11y"), Variant: ButtonGhost, Size: ControlXS}).Menu(func(m *ui.Menu) {
-						if m.Item(locale.T("swmAutoCopyRunID")).Chosen() {
-							c.WriteClipboard(run.ID)
-						}
-					})
-				})
-				end := locale.T("swmAutoRunStatusRunning")
-				if !run.FinishedAt.IsZero() {
-					end = run.FinishedAt.Local().Format("2006-01-02 15:04:05")
-				} else if run.Status != "running" {
-					end = "—"
-				}
-				ui.Text(c, run.StartedAt.Local().Format("2006-01-02 15:04:05")+" → "+end+" · "+automationRunDuration(run)).FontSize(uiFont(TypeCaption)).TextColor(ThemeSecondaryText(c))
-				if badge := automationRunTriggerBadge(run); badge != "" {
-					ui.Text(c, badge).FontSize(uiFont(TypeCaption)).TextColor(ThemeSecondaryText(c))
-				} else if run.Trigger == "scheduled" {
-					ui.Text(c, locale.T("swmAutoSectionSchedule")).FontSize(uiFont(TypeCaption)).TextColor(ThemeSecondaryText(c))
-				}
-				for _, part := range []struct{ key, label, text string }{{"summary", locale.T("swmAutoRunSummary"), run.Summary}, {"error", locale.T("swmAutoRunError"), run.Error}} {
-					if part.text == "" {
-						continue
-					}
-					part := part
-					ui.Column(c.Key("run-detail-" + part.key)).FillWidth().Gap(Space1).Children(func() {
-						ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-							if part.key == "error" {
-								ui.Icon(c, IconCircleX()).Size(IconSM, IconSM).TextColor(ThemeDanger(c))
-							}
-							ui.Text(c, part.label).Grow(1).FontSize(uiFont(TypeCaption)).TextColor(ThemeSecondaryText(c))
-							CopyButton(c, CopyButtonProps{Key: "run-copy-" + part.key, Label: locale.T("swmAutoCopyPartA11y", "part", part.label), Text: locale.T("commonCopy"), Value: func() string { return part.text }})
-						})
-						ui.Text(c, part.text).FillWidth().Shrink(1).FontSize(uiFont(TypeBody)).TextColor(ThemePrimaryText(c)).Selectable()
-					})
-				}
-			})
-			return
+		return runsSnapshot{
+			failedOnly:      view.failedOnly,
+			unreadOnly:      view.unreadOnly,
+			includeArchived: curIncludeArchived,
+			runsLoading:     curRunsLoading,
+			runsErr:         curRunsErr,
+			runs:            curRuns,
+			runRead:         curRunRead,
+			runArchived:     curRunArchived,
+			openRunID:       curOpenRunID,
+			selectedUnread:  curUnread,
+			running:         running,
+			errText:         view.err,
+			retry:           view.retry,
+			selectedRun:     selected,
 		}
-		ui.Row(c.Key("automation-runs-header")).FillWidth().AlignItems(ui.Center).Gap(Space2).Children(func() {
-			filterLabel := locale.T("swmAll")
-			if failedOnly {
-				filterLabel = locale.T("swmAutoRunStatusFailed")
-			}
-			if unreadOnly || includeArchived {
-				filterLabel += " •"
-			}
-			filter := Button(c.Key("automation-runs-filter-trigger"), ButtonOpts{Text: filterLabel + " ▾", Label: locale.T("swmAutoFilterRunsA11y"), Variant: ButtonSecondary, Size: ControlXS, OnClick: func() { popovers.filter = true }})
-			appPopover(c.Key("automation-runs-filter-popover"), filter, &popovers.filter, nil, func() {
-				popoverCard(c, ui.Column(c.Key("automation-runs-filters"))).Padding(Space2).Gap(Space1).Children(func() {
-					for _, f := range []struct {
-						keySuffix, label string
-						active           bool
-						click            func()
-					}{
-						{"全部", locale.T("swmAll"), !failedOnly, func() { view.failedOnly = false }}, {"失败", locale.T("swmAutoRunStatusFailed"), failedOnly, func() { view.failedOnly = true }}, {"未读", locale.T("swmAutoUnread"), unreadOnly, func() { view.unreadOnly = !view.unreadOnly }},
-					} {
-						f := f
-						variant := ButtonGhost
-						if f.active {
-							variant = ButtonSecondary
+	}
+	ui.Column().Key("automation-runs-section").Style(style.Width(style.Fill), style.Gap(Space3)).Children(func() {
+		ui.Show(func() bool {
+			return readHistory().selectedRun != nil
+		}, func() {
+			ui.Dynamic(func() {
+				snap := readHistory()
+				if snap.errText != "" {
+					ui.Row().Key("automation-runs-action-error").Style(style.Width(style.Fill), style.Gap(Space2)).Children(func() {
+						ui.Text(snap.errText).Style(style.FontSize(uiFontBind(TypeCaption)), style.TextColor(style.Palette.Danger), style.Grow(1))
+						Button(ButtonOpts{Text: locale.T("commonRetry"), Label: locale.T("commonRetry"), OnClick: snap.retry, Variant: ButtonSecondary, Size: ControlXS})
+					})
+				}
+				if snap.selectedRun == nil {
+					return
+				}
+				run := *snap.selectedRun
+				running := snap.running
+				fadeEnter := motionTransition(ui.Transition{Animation: ui.Animation{Duration: DurBase, Ease: EaseOut}, Opacity: true}, style.Opacity(0), style.Attr{})
+				ui.Column().Key("automation-run-detail-"+run.ID).Style(style.Width(style.Fill), style.Gap(Space3), fadeEnter).Children(func() {
+					ui.Row().Key("run-detail-header").Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(Space2)).Children(func() {
+						Button(ButtonOpts{Text: locale.T("swmAutoBackToRuns"), Label: locale.T("swmAutoBackToRunsA11y"), OnClick: func() { automationMu.Lock(); as.openRunID = ""; automationMu.Unlock(); s.invalidateKanban() }, Variant: ButtonGhost, Size: ControlXS})
+						status, kind := automationRunStatus(run.Status)
+						ui.Text(status).Style(style.TextColor(automationCardStatusColor(kind)), style.Grow(1))
+						Button(ButtonOpts{Text: locale.T("swmAutoRunAgain"), Disabled: func() bool { return running }, OnClick: func() { s.requestAutomationRun(selectedID) }, Variant: ButtonSecondary, Size: ControlXS})
+						if run.ThreadID != "" {
+							Button(ButtonOpts{Text: locale.T("swmOpenThread"), Label: "run-open-thread-" + run.ID, OnClick: func() { s.revealThread(run.ThreadID) }, Variant: ButtonSecondary, Size: ControlXS})
 						}
-						Button(c.Key("automation-runs-filter-"+f.keySuffix), ButtonOpts{Text: f.label, Label: locale.T("swmAutoFilterOptionA11y", "label", f.label), OnClick: func() { automationMu.Lock(); f.click(); automationMu.Unlock(); s.invalidate() }, Variant: variant, Size: ControlXS})
+						IconButton(IconButtonProps{Icon: IconMoreHorizontal(), Label: locale.T("swmAutoRunDetailMoreA11y"), Variant: ButtonGhost, Size: ControlXS}).Menu(func(m *ui.Menu) {
+							m.Item(locale.T("swmAutoCopyRunID")).OnClick(func() {
+								c.WriteClipboard(run.ID)
+							})
+						})
+					})
+					end := locale.T("swmAutoRunStatusRunning")
+					if !run.FinishedAt.IsZero() {
+						end = run.FinishedAt.Local().Format("2006-01-02 15:04:05")
+					} else if run.Status != "running" {
+						end = "—"
 					}
-					value := includeArchived
-					ui.Switch(c.Key("automation-runs-include-archived"), &value).Label(locale.T("swmAutoShowArchived"))
-					ui.Text(c, locale.T("swmAutoShowArchived")).FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c))
-					if value != includeArchived {
-						automationMu.Lock()
-						as.includeArchived = value
-						as.openRunID = ""
-						automationMu.Unlock()
-						s.invalidate()
-						s.loadAutomationRuns(selectedID)
+					ui.Text(run.StartedAt.Local().Format("2006-01-02 15:04:05")+" → "+end+" · "+automationRunDuration(run)).Style(style.FontSize(uiFontBind(TypeCaption)), style.TextColor(style.Palette.TextMuted))
+					if badge := automationRunTriggerBadge(run); badge != "" {
+						ui.Text(badge).Style(style.FontSize(uiFontBind(TypeCaption)), style.TextColor(style.Palette.TextMuted))
+					} else if run.Trigger == "scheduled" {
+						ui.Text(locale.T("swmAutoSectionSchedule")).Style(style.FontSize(uiFontBind(TypeCaption)), style.TextColor(style.Palette.TextMuted))
 					}
-				})
-			})
-			ui.Box(c).Grow(1)
-			more := IconButton(c.Key("automation-runs-more"), IconButtonProps{Icon: IconMoreHorizontal(), Label: locale.T("swmAutoRunsMoreA11y"), Variant: ButtonGhost, Size: ControlXS, OnClick: func() { popovers.more = true }})
-			appPopover(c.Key("automation-runs-more-popover"), more, &popovers.more, nil, func() {
-				popoverCard(c, ui.Column(c.Key("automation-runs-more-menu"))).Padding(Space2).Gap(Space1).Children(func() {
-					Button(c.Key("automation-runs-mark-all-read"), ButtonOpts{Text: locale.T("swmAutoMarkAllRead"), Label: locale.T("swmAutoMarkAllRead"), Disabled: selectedUnread == 0, OnClick: func() { popovers.more = false; s.markAllAutomationRunsRead(selectedID) }, Variant: ButtonGhost, Size: ControlXS})
-					Button(c.Key("automation-runs-refresh"), ButtonOpts{Text: locale.T("swmAutoRefreshRuns"), Label: locale.T("swmAutoRefreshRuns"), Loading: runsLoading, OnClick: func() { popovers.more = false; s.loadAutomationRuns(selectedID) }, Variant: ButtonGhost, Size: ControlXS})
+					for _, part := range []struct{ key, label, text string }{{"summary", locale.T("swmAutoRunSummary"), run.Summary}, {"error", locale.T("swmAutoRunError"), run.Error}} {
+						if part.text == "" {
+							continue
+						}
+						part := part
+						ui.Column().Key("run-detail-"+part.key).Style(style.Width(style.Fill), style.Gap(Space1)).Children(func() {
+							ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
+								if part.key == "error" {
+									ui.Icon(IconCircleX()).Style(style.Width(IconSM), style.Height(IconSM), style.TextColor(style.Palette.Danger))
+								}
+								ui.Text(part.label).Style(style.Grow(1), style.FontSize(uiFontBind(TypeCaption)), style.TextColor(style.Palette.TextMuted))
+								CopyButton(CopyButtonProps{Key: "run-copy-" + part.key, Label: locale.T("swmAutoCopyPartA11y", "part", part.label), Text: locale.T("commonCopy"), Value: func() string { return part.text }})
+							})
+							ui.Text(part.text).Style(style.Width(style.Fill), style.FontSize(uiFontBind(TypeBody)), style.TextColor(style.Palette.Text)).Selectable()
+						})
+					}
 				})
 			})
 		})
-		if runsLoading && len(runs) == 0 {
-			LoadingIndicator(c, nil, locale.T("swmAutoLoadingRuns"), IconSM)
-			return
-		}
-		if runsErr != "" {
-			ui.Text(c, locale.T("swmAutoLoadRunsFailed", "err", runsErr)).FontSize(uiFont(TypeCaption)).TextColor(ThemeDanger(c))
-			Button(c.Key("automation-runs-retry"), ButtonOpts{Text: locale.T("commonRetry"), OnClick: func() { s.loadAutomationRuns(selectedID) }, Variant: ButtonSecondary, Size: ControlXS})
-			return
-		}
-		if len(runs) == 0 {
-			ui.Text(c, locale.T("swmAutoNoRuns")).FontSize(uiFont(TypeCaption)).TextColor(ThemeSecondaryText(c))
-			return
-		}
-		ordered := sortedAutomationRuns(selectedID, runs)
-		shown, lastDay := 0, ""
-		ui.Column(c.Key("runs-list-col")).FillWidth().Gap(Space0).Transition(motionTransition(c, ui.ElementTransition{Duration: DurBase, Enter: &ui.Motion{Opacity: 0}})).Children(func() {
-			for _, run := range ordered {
-				run := run
-				unread := automationRunUnread(runRead, run.ID)
-				archived := runArchived[run.ID]
-				_, kind := automationRunStatus(run.Status)
-				if (failedOnly && kind != "failed") || (unreadOnly && !unread) || (archived && !includeArchived) {
-					continue
+		ui.Show(func() bool {
+			return readHistory().selectedRun == nil
+		}, func() {
+			ui.Dynamic(func() {
+				snap := readHistory()
+				if snap.errText == "" {
+					return
 				}
-				shown++
-				day := automationRunDate(run.StartedAt, time.Now())
-				if day != lastDay {
-					ui.Text(c, day).FontSize(uiFont(TypeFootnote)).FontWeight(weightFor(c, 500)).TextColor(ThemeSecondaryText(c)).Margin(Space5, 0, Space2, 0)
-					lastDay = day
-				}
-				open := func() {
-					automationMu.Lock()
-					openAutomationRun(as, run.ID)
-					automationMu.Unlock()
-					s.invalidate()
-					if unread {
-						s.markAutomationRunRead(selectedID, run.ID)
-					}
-				}
-				row := ui.Column(c.Key("run-item-"+run.ID)).Focusable().Label(locale.T("swmAutoRunItemA11y", "id", run.ID)).FillWidth().Padding(Space2, Space3).Radius(RadiusSM).Gap(Space1).Transition(motionListItem(c))
-				if row.Hovered() {
-					row.Background(ThemeHover(c))
-				}
-				if row.Clicked() {
-					open()
-				}
-				row.Children(func() {
-					summary := run.Summary
-					if kind == "failed" && run.Error != "" {
-						summary = run.Error
-					}
-					narrow := row.Bounds().W < 700
-					renderSummary := func() {
-						if summary != "" {
-							ui.Text(c, summary).FontSize(uiFont(TypeBody)).TextColor(ThemeSecondaryText(c)).Grow(1).Shrink(1).MinWidth(0).SingleLine().Ellipsis("…")
+				ui.Row().Key("automation-runs-action-error").Style(style.Width(style.Fill), style.Gap(Space2)).Children(func() {
+					ui.Text(snap.errText).Style(style.FontSize(uiFontBind(TypeCaption)), style.TextColor(style.Palette.Danger), style.Grow(1))
+					Button(ButtonOpts{Text: locale.T("commonRetry"), Label: locale.T("commonRetry"), OnClick: snap.retry, Variant: ButtonSecondary, Size: ControlXS})
+				})
+			})
+			ui.Row().Key("automation-runs-header").Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(Space2)).Children(func() {
+				filter := Button(ButtonOpts{Label: locale.T("swmAutoFilterRunsA11y"), Variant: ButtonSecondary, Size: ControlXS, OnClick: func() {
+					togglePopoverOpen(filterOpenSig)
+				}})
+				filter.Children(func() {
+					ui.Text(func() string {
+						snap := readHistory()
+						filterLabel := locale.T("swmAll")
+						if snap.failedOnly {
+							filterLabel = locale.T("swmAutoRunStatusFailed")
 						}
+						if snap.unreadOnly || snap.includeArchived {
+							filterLabel += " •"
+						}
+						return filterLabel + " ▾"
+					}).Style(style.FontSize(uiFontBind(TypeCaption)))
+				})
+				appPopover(filter, filterOpenSig, nil, func() {
+					if automationRunHistoryPopoverBuildHook != nil {
+						automationRunHistoryPopoverBuildHook("filter")
 					}
-					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(Space2).Children(func() {
-						status, kind := automationRunStatus(run.Status)
-						ui.Row(c.Key("run-status-" + run.ID)).Shrink(0).AlignItems(ui.Center).Gap(Space2).Children(func() {
-							if unread {
-								StatusDot(c, "run-unread-dot-"+run.ID, StatusAttention, locale.T("swmAutoUnreadRunA11y"))
-							}
-							icon := IconCircleSmall()
-							switch kind {
-							case "running":
-								icon = IconLoader()
-							case "succeeded":
-								icon = IconCircleCheck()
-							case "failed":
-								icon = IconCircleX()
-							case "stopped":
-								icon = IconCircleStop()
-							}
-							ui.Icon(c, icon).Size(IconSM, IconSM).TextColor(automationCardStatusColor(c, kind))
-							weight := 400
-							if unread {
-								weight = weightFor(c, 500)
-							}
-							ui.Text(c, status).FontSize(uiFont(TypeBody)).FontWeight(weight).TextColor(ThemePrimaryText(c)).SingleLine()
-						})
-						ui.Row(c.Key("run-start-" + run.ID)).Shrink(0).Children(func() {
-							ui.Text(c, run.StartedAt.Local().Format("15:04")).FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c))
-						})
-						duration := automationRunDuration(run)
-						if run.FinishedAt.IsZero() && run.Status == "running" {
-							duration = "—"
-						}
-						ui.Row(c.Key("run-duration-" + run.ID)).Shrink(0).Children(func() { ui.Text(c, duration).FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c)) })
-						if narrow || summary == "" {
-							ui.Box(c).Grow(1)
-						} else {
-							renderSummary()
-						}
-						IconButton(c.Key("run-more-"+run.ID), IconButtonProps{Icon: IconMoreHorizontal(), Label: locale.T("swmAutoRunMoreItemA11y", "id", run.ID), Variant: ButtonGhost, Size: ControlXS}).Menu(func(m *ui.Menu) {
-							if m.Item(locale.T("swmViewDetails")).Chosen() {
-								open()
-							}
-							if m.Item(locale.T("swmArchive")).Disabled(archived).Chosen() {
-								s.setAutomationRunArchived(run.ID, true)
-							}
-							if m.Item(locale.T("swmUnarchive")).Disabled(!archived).Chosen() {
-								s.setAutomationRunArchived(run.ID, false)
+					popoverCard(ui.Column().Key("automation-runs-filters")).Style(style.Padding(Space2), style.Gap(Space1)).Children(func() {
+						ui.Dynamic(func() {
+							snap := readHistory()
+							automationMu.Lock()
+							view := automationRunsViewFor(as, selectedID)
+							automationMu.Unlock()
+							for _, f := range []struct {
+								keySuffix, label string
+								active           bool
+								click            func()
+							}{
+								{"全部", locale.T("swmAll"), !snap.failedOnly, func() { view.failedOnly = false }}, {"失败", locale.T("swmAutoRunStatusFailed"), snap.failedOnly, func() { view.failedOnly = true }}, {"未读", locale.T("swmAutoUnread"), snap.unreadOnly, func() { view.unreadOnly = !view.unreadOnly }},
+							} {
+								f := f
+								variant := ButtonGhost
+								if f.active {
+									variant = ButtonSecondary
+								}
+								Button(ButtonOpts{Text: f.label, Label: locale.T("swmAutoFilterOptionA11y", "label", f.label), OnClick: func() { automationMu.Lock(); f.click(); automationMu.Unlock(); s.invalidateKanban() }, Variant: variant, Size: ControlXS})
 							}
 						})
+						ui.Switch(includeArchivedSig, locale.T("swmAutoShowArchived")).Key("automation-runs-include-archived")
+						ui.Text(locale.T("swmAutoShowArchived")).Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.TextMuted))
 					})
-					if narrow && summary != "" {
-						ui.Row(c).FillWidth().Padding(0, Space5).Children(renderSummary)
+				})
+				ui.Box().Style(style.Grow(1))
+				more := IconButton(IconButtonProps{Icon: IconMoreHorizontal(), Label: locale.T("swmAutoRunsMoreA11y"), Variant: ButtonGhost, Size: ControlXS, OnClick: func() {
+					togglePopoverOpen(moreOpenSig)
+				}})
+				appPopover(more, moreOpenSig, nil, func() {
+					if automationRunHistoryPopoverBuildHook != nil {
+						automationRunHistoryPopoverBuildHook("more")
+					}
+					popoverCard(ui.Column().Key("automation-runs-more-menu")).Style(style.Padding(Space2), style.Gap(Space1)).Children(func() {
+						Button(ButtonOpts{Text: locale.T("swmAutoMarkAllRead"), Label: locale.T("swmAutoMarkAllRead"), Disabled: func() bool { return readHistory().selectedUnread == 0 }, OnClick: func() {
+							moreOpenSig.Set(false)
+							s.markAllAutomationRunsRead(selectedID)
+						}, Variant: ButtonGhost, Size: ControlXS})
+						Button(ButtonOpts{Text: locale.T("swmAutoRefreshRuns"), Label: locale.T("swmAutoRefreshRuns"), Loading: func() bool { return readHistory().runsLoading }, OnClick: func() {
+							moreOpenSig.Set(false)
+							s.loadAutomationRuns(selectedID)
+						}, Variant: ButtonGhost, Size: ControlXS})
+					})
+				})
+			})
+			ui.Dynamic(func() {
+				snap := readHistory()
+				if snap.selectedRun != nil {
+					return
+				}
+				if snap.runsLoading && len(snap.runs) == 0 {
+					LoadingIndicator(nil, locale.T("swmAutoLoadingRuns"), IconSM)
+					return
+				}
+				if snap.runsErr != "" {
+					ui.Text(locale.T("swmAutoLoadRunsFailed", "err", snap.runsErr)).Style(style.FontSize(uiFontBind(TypeCaption)), style.TextColor(style.Palette.Danger))
+					Button(ButtonOpts{Text: locale.T("commonRetry"), OnClick: func() { s.loadAutomationRuns(selectedID) }, Variant: ButtonSecondary, Size: ControlXS})
+					return
+				}
+				if len(snap.runs) == 0 {
+					ui.Text(locale.T("swmAutoNoRuns")).Style(style.FontSize(uiFontBind(TypeCaption)), style.TextColor(style.Palette.TextMuted))
+					return
+				}
+				ordered := sortedAutomationRuns(selectedID, snap.runs)
+				shown, lastDay := 0, ""
+				listFadeEnter := motionTransition(ui.Transition{Animation: ui.Animation{Duration: DurBase, Ease: EaseOut}, Opacity: true}, style.Opacity(0), style.Attr{})
+				winSize := c.Size()
+				ui.Column().Key("runs-list-col").Style(style.Width(style.Fill), style.Gap(Space0), listFadeEnter).Children(func() {
+					for _, run := range ordered {
+						run := run
+						unread := automationRunUnread(snap.runRead, run.ID)
+						archived := snap.runArchived[run.ID]
+						_, kind := automationRunStatus(run.Status)
+						if (snap.failedOnly && kind != "failed") || (snap.unreadOnly && !unread) || (archived && !snap.includeArchived) {
+							continue
+						}
+						shown++
+						day := automationRunDate(run.StartedAt, time.Now())
+						if day != lastDay {
+							ui.Text(day).Style(style.FontSize(uiFontBind(TypeFootnote)), style.FontWeight(style.Weight(weightFor(500))), style.TextColor(style.Palette.TextMuted), style.Margin(Space5, 0, Space2, 0))
+							lastDay = day
+						}
+						open := func() {
+							automationMu.Lock()
+							openAutomationRun(as, run.ID)
+							automationMu.Unlock()
+							s.invalidateKanban()
+							if unread {
+								s.markAutomationRunRead(selectedID, run.ID)
+							}
+						}
+						row := ui.Column().Key("run-item-"+run.ID).Focusable().Label(locale.T("swmAutoRunItemA11y", "id", run.ID)).
+							Style(
+								style.Width(style.Fill), style.Padding(Space2, Space3), style.Radius(RadiusSM), style.Gap(Space1),
+								style.Hover(style.Background(style.Palette.Text.Alpha(0.08))), motionListItem(),
+							)
+						rowSize := row.Size()
+						row.OnClick(func() {
+							open()
+						})
+						row.Children(func() {
+							summary := run.Summary
+							if kind == "failed" && run.Error != "" {
+								summary = run.Error
+							}
+							isNarrow := func() bool {
+								if w := rowSize.Get().Width; w > 0 {
+									return w < 700
+								}
+								return winSize.Get().Width < 1100
+							}
+							renderSummary := func() {
+								if summary != "" {
+									ui.Text(summary).Style(style.FontSize(uiFontBind(TypeBody)), style.TextColor(style.Palette.TextMuted), style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
+								}
+							}
+							ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(Space2)).Children(func() {
+								status, kind := automationRunStatus(run.Status)
+								ui.Row().Key("run-status-"+run.ID).Style(style.NoShrink(true), style.Align(style.Center), style.Gap(Space2)).Children(func() {
+									if unread {
+										StatusDot("run-unread-dot-"+run.ID, StatusAttention, locale.T("swmAutoUnreadRunA11y"))
+									}
+									icon := IconCircleSmall()
+									switch kind {
+									case "running":
+										icon = IconLoader()
+									case "succeeded":
+										icon = IconCircleCheck()
+									case "failed":
+										icon = IconCircleX()
+									case "stopped":
+										icon = IconCircleStop()
+									}
+									ui.Icon(icon).Style(style.Width(IconSM), style.Height(IconSM), style.TextColor(automationCardStatusColor(kind)))
+									weight := 400
+									if unread {
+										weight = weightFor(500)
+									}
+									ui.Text(status).Style(style.FontSize(uiFontBind(TypeBody)), style.FontWeight(style.Weight(weight)), style.TextColor(style.Palette.Text), style.SingleLine(true))
+								})
+								ui.Row().Key("run-start-" + run.ID).Style(style.NoShrink(true)).Children(func() {
+									ui.Text(run.StartedAt.Local().Format("15:04")).Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.TextMuted))
+								})
+								duration := automationRunDuration(run)
+								if run.FinishedAt.IsZero() && run.Status == "running" {
+									duration = "—"
+								}
+								ui.Row().Key("run-duration-" + run.ID).Style(style.NoShrink(true)).Children(func() {
+									ui.Text(duration).Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.TextMuted))
+								})
+								ui.Show(func() bool { return isNarrow() || summary == "" }, func() {
+									ui.Box().Style(style.Grow(1))
+								})
+								ui.Show(func() bool { return !isNarrow() && summary != "" }, renderSummary)
+								IconButton(IconButtonProps{Icon: IconMoreHorizontal(), Label: locale.T("swmAutoRunMoreItemA11y", "id", run.ID), Variant: ButtonGhost, Size: ControlXS}).Menu(func(m *ui.Menu) {
+									m.Item(locale.T("swmViewDetails")).OnClick(func() {
+										open()
+									})
+									m.Item(locale.T("swmArchive")).Disabled(archived).OnClick(func() {
+										s.setAutomationRunArchived(run.ID, true)
+									})
+									m.Item(locale.T("swmUnarchive")).Disabled(!archived).OnClick(func() {
+										s.setAutomationRunArchived(run.ID, false)
+									})
+								})
+							})
+							ui.Show(func() bool { return isNarrow() && summary != "" }, func() {
+								ui.Row().Style(style.Width(style.Fill), style.Padding(0, Space5)).Children(renderSummary)
+							})
+						})
+					}
+					if shown == 0 {
+						ui.Text(locale.T("swmAutoNoMatchingRuns")).Style(style.FontSize(uiFontBind(TypeCaption)), style.TextColor(style.Palette.TextMuted))
+					}
+					if len(snap.runs) >= 100 {
+						ui.Text(locale.T("swmAutoRecentLimitHint")).Style(style.FontSize(uiFontBind(TypeCaption)), style.TextColor(style.Palette.TextMuted))
 					}
 				})
-			}
-			if shown == 0 {
-				ui.Text(c, locale.T("swmAutoNoMatchingRuns")).FontSize(uiFont(TypeCaption)).TextColor(ThemeSecondaryText(c))
-			}
-			if len(runs) >= 100 {
-				ui.Text(c, locale.T("swmAutoRecentLimitHint")).FontSize(uiFont(TypeCaption)).TextColor(ThemeSecondaryText(c))
-			}
+			})
 		})
 	})
 }

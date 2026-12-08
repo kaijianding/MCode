@@ -3,6 +3,7 @@ package mcodeui
 import (
 	"fmt"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mcode/internal/locale"
@@ -30,29 +31,38 @@ func retryPiMagpieLoad(st *SettingsState) {
 	st.piMagpie.loaded = false
 	st.mu.Unlock()
 	magpieLoadFor(st, "pi")()
-	st.invalidate()
+	st.publish(settingsDomainProviders)
 }
 
 var pageMagpie = settingsPage{
 	ID: "magpie", Title: "Magpie", Icon: IconNetwork(),
 	Sections: []settingsSection{
-		{ID: "sec-magpie-gateways", Title: "网关", TitleKey: "setExtMagpieSecGateways", Rows: []setting{{ID: "row-magpie-gateways", Control: customFullWidth(func(c *ui.Context, st *SettingsState) {
-			connected, known := magpieConnected(st)
-			if !known {
+		{ID: "sec-magpie-gateways", Title: "网关", TitleKey: "setExtMagpieSecGateways", Rows: []setting{{ID: "row-magpie-gateways", Control: customFullWidth(func(st *SettingsState) {
+			phase := func() string {
+				st.domainSignal(settingsDomainProviders).Get()
+				connected, known := magpieConnected(st)
+				if !known {
+					return "unknown"
+				}
+				if !connected {
+					return "connect"
+				}
+				return "list"
+			}
+			errMsg := ui.NewMemo(func() string {
+				st.domainSignal(settingsDomainProviders).Get()
 				_, _, _, errText, _ := magpieEndpointsFor(st, "pi")
-				if errText != "" {
-					ui.Row(c.Key("row-magpie-gateways-load-err")).
-						FillWidth().
-						Padding(settingsRowPadY, settingsRowPadX).
-						AlignItems(ui.Center).
-						Gap(Space3).
+				return errText
+			})
+			ui.Show(func() bool { return phase() == "unknown" }, func() {
+				ui.Show(func() bool { return errMsg.Get() != "" }, func() {
+					ui.Row().Key("row-magpie-gateways-load-err").
+						Style(s.Width(s.Fill), s.Padding(settingsRowPadY, settingsRowPadX), s.Align(s.Center), s.Gap(Space3)).
 						Children(func() {
-							ui.Text(c, locale.T("setExtLoadFailed", "err", errText)).
-								FontSize(uiFont(TypeFootnote)).
-								TextColor(ThemeDanger(c)).
-								Grow(1)
+							ui.Text(func() string { return locale.T("setExtLoadFailed", "err", errMsg.Get()) }).
+								Style(s.FontSize(uiFontBind(TypeFootnote)), s.TextColor(s.Palette.Danger), s.Grow(1))
 							retryLabel := locale.T("commonRetry")
-							Button(c, ButtonOpts{
+							Button(ButtonOpts{
 								Key:     "btn-magpie-gateways-retry",
 								Text:    retryLabel,
 								Label:   retryLabel,
@@ -61,44 +71,38 @@ var pageMagpie = settingsPage{
 								OnClick: func() { retryPiMagpieLoad(st) },
 							})
 						})
-					return
-				}
-				ui.Row(c.Key("row-magpie-gateways-loading")).
-					Padding(settingsRowPadY, settingsRowPadX).
-					Children(func() {
-						LoadingIndicator(c, "magpie-gateways-loading-indicator", locale.T("setExtLoadingEllipsis"), IconSM)
+				}, func() {
+					ui.Row().Key("row-magpie-gateways-loading").
+						Style(s.Padding(settingsRowPadY, settingsRowPadX)).
+						Children(func() {
+							LoadingIndicator("magpie-gateways-loading-indicator", locale.T("setExtLoadingEllipsis"), IconSM)
+						})
+				})
+			})
+			ui.Show(func() bool { return phase() == "connect" }, func() {
+				renderMagpieConnectForm(st)
+			})
+			ui.Show(func() bool { return phase() == "list" }, func() {
+				ui.For(func() []CustomEndpoint {
+					st.domainSignal(settingsDomainProviders).Get()
+					gateways, _ := magpieGateways(st)
+					return gateways
+				}, func(gw CustomEndpoint) string { return gw.ID }, func(gw CustomEndpoint) {
+					renderMagpieGatewayListRow(st, gw, func() { openMagpieGatewaySheet(st, gw.ID) })
+					renderSettingsDivider("div-magpie-gateway-" + gw.ID)
+				})
+				addGatewayLabel := locale.T("setExtMagpieAddGateway")
+				button := ui.ButtonBase().Key("row-magpie-gateway-add").Label(addGatewayLabel).
+					Style(s.Width(s.Fill), s.Padding(settingsRowPadY, settingsRowPadX), s.MinHeight(settingsRowMinHeight), s.Cursor(s.CursorPointer), s.Hover(s.Background(s.Palette.Text.Alpha(0.08))))
+				focusRing(button)
+				button.OnClick(func() {
+					openMagpieGatewaySheet(st, "")
+				})
+				button.Children(func() {
+					ui.Row().Key("row-magpie-gateway-add-content").Style(s.Width(s.Fill), s.Align(s.Center)).Children(func() {
+						ui.Text(addGatewayLabel).Style(s.FontSize(uiFontBind(TypeBody)), s.TextColor(s.Palette.Accent))
+						ui.Box().Key("row-magpie-gateway-add-spacer").Style(s.Grow(1))
 					})
-				return
-			}
-			if !connected {
-				renderMagpieConnectForm(c, st)
-				return
-			}
-			gateways, _ := magpieGateways(st)
-			for i, gateway := range gateways {
-				gw := gateway
-				if i > 0 {
-					renderSettingsDivider(c, "div-magpie-gateway-"+gw.ID)
-				}
-				renderMagpieGatewayListRow(c, st, gw, func() { openMagpieGatewaySheet(st, gw.ID) })
-			}
-			if len(gateways) > 0 {
-				renderSettingsDivider(c, "div-magpie-gateway-add")
-			}
-			addGatewayLabel := locale.T("setExtMagpieAddGateway")
-			button := ui.ButtonBase(c.Key("row-magpie-gateway-add")).Label(addGatewayLabel).FillWidth().
-				Padding(settingsRowPadY, settingsRowPadX).MinHeight(settingsRowMinHeight).Cursor(ui.CursorPointer)
-			if button.Hovered() {
-				button.Background(ThemeHover(c))
-			}
-			focusRing(c, button)
-			if button.Clicked() {
-				openMagpieGatewaySheet(st, "")
-			}
-			button.Children(func() {
-				ui.Row(c.Key("row-magpie-gateway-add-content")).FillWidth().AlignItems(ui.Center).Children(func() {
-					ui.Text(c, addGatewayLabel).FontSize(uiFont(TypeBody)).TextColor(ThemeAccent(c))
-					ui.Box(c.Key("row-magpie-gateway-add-spacer")).Grow(1)
 				})
 			})
 		})}, {ID: "row-magpie-personas", TitleKey: "setExtMagpiePersonas", Visible: magpiePageConnected, Control: link(func(st *SettingsState) string {
@@ -120,4 +124,4 @@ var pageMagpie = settingsPage{
 
 func init() { settingsTreePageDefs = append(settingsTreePageDefs, pageMagpie) }
 
-func renderPageMagpie(c *ui.Context, st *SettingsState) { renderSettingsTreePage(c, st, pageMagpie) }
+func renderPageMagpie(st *SettingsState) { renderSettingsTreePage(st, pageMagpie) }

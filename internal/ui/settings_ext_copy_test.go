@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/agentconf"
 	"mcode/internal/mcp"
@@ -32,10 +33,10 @@ func TestMCPToolRowsNoRepeatedLabels(t *testing.T) {
 		{Name: "tool-three", Description: "third"},
 	}
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Width(900).Children(func() {
-			renderMCPServerRow(c, st, uiSt, srv, 0, nil, nil, nil, nil, true)
-			renderMCPServerToolsSection(c, st, uiSt, srv, 0)
+	tt := ui.NewTester(func() {
+		ui.Column().Style(s.Width(900)).Children(func() {
+			renderMCPServerRow(st, uiSt, srv, 0, nil, nil, nil, nil, true)
+			renderMCPServerToolsSection(st, uiSt, srv, 0)
 		})
 	}, 1000, 1000)
 
@@ -85,23 +86,23 @@ func TestMCPProbedNoToolsShowsEmpty(t *testing.T) {
 	key := mcp.EndpointKey(srv.Agent, srv.Scope, srv.Name)
 	uiSt.expandedServers[key] = true
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Width(900).Children(func() {
-			renderMCPServerRow(c, st, uiSt, srv, 0, nil, nil, nil, nil, true)
-			renderMCPServerToolsSection(c, st, uiSt, srv, 0)
+	tt := ui.NewTester(func() {
+		ui.Column().Style(s.Width(900)).Children(func() {
+			renderMCPServerRow(st, uiSt, srv, 0, nil, nil, nil, nil, true)
+			renderMCPServerToolsSection(st, uiSt, srv, 0)
 		})
 	}, 1000, 800)
 
-	if !tt.HasText("连接后可见") || tt.HasText("无可用工具") {
+	if !hasText(tt, "连接后可见") || hasText(tt, "无可用工具") {
 		t.Fatalf("未探测时应显示「连接后可见」，实际文本=%v", tt.Texts())
 	}
 
 	startMCPToolProbe(st, uiSt, srv)
 	waitFor(t, tt, func() bool {
-		return tt.HasText("无可用工具")
+		return hasText(tt, "无可用工具")
 	})
 
-	if tt.HasText("连接后可见") {
+	if hasText(tt, "连接后可见") {
 		t.Fatalf("已探测且工具为空时不应显示「连接后可见」，实际文本=%v", tt.Texts())
 	}
 }
@@ -117,23 +118,23 @@ func TestSkillSearchMatchesDescription(t *testing.T) {
 		{Agent: "claude", Scope: "global", Name: "beta-skill", Description: "生成单元测试", Enabled: true},
 	}
 
-	tt := ui.NewTester(func(c *ui.Context) { renderPageExtensions(c, st) }, 1000, 4000)
+	tt := ui.NewTester(func() { renderPageExtensions(st) }, 1000, 4000)
 	if err := tt.Click("搜索技能"); err != nil {
 		t.Fatalf("点击搜索框失败: %v", err)
 	}
 	tt.Type("数据库迁移")
 
-	if !tt.HasText("alpha-skill") {
+	if !hasText(tt, "alpha-skill") {
 		t.Fatalf("按描述关键字搜索应命中 alpha-skill: %v", tt.Texts())
 	}
-	if tt.HasText("beta-skill") {
+	if hasText(tt, "beta-skill") {
 		t.Fatalf("不匹配描述关键字的 beta-skill 应被过滤: %v", tt.Texts())
 	}
 
 	if err := tt.Click("清除搜索"); err != nil {
 		t.Fatalf("点击清除搜索失败: %v", err)
 	}
-	if !tt.HasText("alpha-skill") || !tt.HasText("beta-skill") {
+	if !hasText(tt, "alpha-skill") || !hasText(tt, "beta-skill") {
 		t.Fatalf("清除搜索后应恢复显示全部技能: %v", tt.Texts())
 	}
 }
@@ -151,7 +152,7 @@ func TestSkillBadgesDeduplicatedByGroup(t *testing.T) {
 		{Agent: "cursor", Scope: "external", Plugin: "demo-plugin", Name: "e-skill", Path: "/tmp/cursor/e-skill/SKILL.md", Enabled: true},
 	}
 
-	tt := ui.NewTester(func(c *ui.Context) { renderSkillsContent(c, st) }, 1000, 2000)
+	tt := ui.NewTester(func() { renderSkillsContent(st) }, 1000, 2000)
 
 	// 作用域不单独做成徽标而是写进副标题；技能页默认「全部范围」，没有项目目录的项目技能不显示。
 	for _, hidden := range []string{"全局", "项目", "外部", "项目技能 (1)", "p-skill"} {
@@ -172,7 +173,7 @@ func TestSkillBadgesDeduplicatedByGroup(t *testing.T) {
 	}
 	tt.Advance(motionPop + 60*time.Millisecond)
 	tt.Frame()
-	if !tt.HasText("/tmp/claude/g-skill/SKILL.md") {
+	if !hasText(tt, "/tmp/claude/g-skill/SKILL.md") {
 		t.Fatalf("全局技能菜单应显示成员路径；全部文本=%v", tt.Texts())
 	}
 	tt.Key(0, ui.KeyEscape)
@@ -185,19 +186,19 @@ func TestSkillBadgesDeduplicatedByGroup(t *testing.T) {
 	}
 	tt.Advance(motionPop + 60*time.Millisecond)
 	tt.Frame()
-	if !tt.HasText("/tmp/cursor/e-skill/SKILL.md") || !tt.HasText("demo-plugin") {
+	if !hasText(tt, "/tmp/cursor/e-skill/SKILL.md") || !hasText(tt, "demo-plugin") {
 		t.Fatalf("插件技能行菜单应显示路径与插件名；全部文本=%v", tt.Texts())
 	}
-	if tt.HasText("/tmp/claude/g-skill/SKILL.md") {
+	if hasText(tt, "/tmp/claude/g-skill/SKILL.md") {
 		t.Fatalf("切换行菜单后上一行的路径不应继续显示；全部文本=%v", tt.Texts())
 	}
 
 	// 项目技能只在项目页渲染：保留 Codex 摘要、Agent (1/1) 按钮与行菜单路径。
-	projTT := ui.NewTester(func(c *ui.Context) { renderProjectSkillsBody(c, st) }, 1000, 2000)
-	if !projTT.HasText("p-skill") || !projTT.HasText("Codex") || !projTT.HasText("Agent (1/1)") {
+	projTT := ui.NewTester(func() { renderProjectSkillsBody(st) }, 1000, 2000)
+	if !hasText(projTT, "p-skill") || !hasText(projTT, "Codex") || !hasText(projTT, "Agent (1/1)") {
 		t.Fatalf("项目技能列表缺少 p-skill、Codex 或 Agent 按钮；全部文本=%v", projTT.Texts())
 	}
-	if projTT.HasText("g-skill") || projTT.HasText("e-skill") {
+	if hasText(projTT, "g-skill") || hasText(projTT, "e-skill") {
 		t.Fatalf("项目技能列表不应包含全局或外部技能；全部文本=%v", projTT.Texts())
 	}
 	if err := projTT.Click("更多操作「p-skill」"); err != nil {
@@ -205,7 +206,7 @@ func TestSkillBadgesDeduplicatedByGroup(t *testing.T) {
 	}
 	projTT.Advance(motionPop + 60*time.Millisecond)
 	projTT.Frame()
-	if !projTT.HasText("/tmp/proj/p-skill/SKILL.md") {
+	if !hasText(projTT, "/tmp/proj/p-skill/SKILL.md") {
 		t.Fatalf("项目组行菜单应显示路径；全部文本=%v", projTT.Texts())
 	}
 }

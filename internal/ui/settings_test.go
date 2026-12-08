@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/config"
 	"mcode/internal/testenv"
@@ -20,7 +21,7 @@ func TestSettings_EnterAndPageList(t *testing.T) {
 	tt := ui.NewTester(Root(fake, WithSettings(dataDir, nil)), 1000, 700)
 
 	waitFor(t, tt, func() bool {
-		return tt.HasText("设置")
+		return hasText(tt, "设置")
 	})
 
 	if err := tt.Click("设置"); err != nil {
@@ -50,7 +51,7 @@ func TestSettings_EnterAndPageList(t *testing.T) {
 			if title == "Magpie" {
 				continue
 			}
-			if !tt.HasText(title) {
+			if !hasText(tt, title) {
 				return false
 			}
 		}
@@ -101,14 +102,15 @@ func TestSettings_EnterAndPageList(t *testing.T) {
 // Magpie 账号入口；只有它是唯一可见项时才切过去。
 func TestSettingsNav_SearchSkipsPinnedMagpie(t *testing.T) {
 	newTester := func(st *SettingsState) *ui.Tester {
-		return ui.NewTester(func(c *ui.Context) {
+		return ui.NewTester(func() {
+			st.bindUI(ui.Current())
 			// 与设置面板真实布局一致：左导航、右详情，导航的切页请求下一帧由详情区执行。
-			ui.Row(c.Key("test-settings-split")).Fill().Children(func() {
-				ui.Column(c.Key("test-settings-nav")).Width(300).FillHeight().Children(func() {
-					renderSettingsNav(c, st)
+			ui.Row().Key("test-settings-split").Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+				ui.Column().Key("test-settings-nav").Style(style.Width(300), style.Height(style.Fill)).Children(func() {
+					renderSettingsNav(st)
 				})
-				ui.Column(c.Key("test-settings-main")).Grow(1).Children(func() {
-					renderSettingsDetail(c, st)
+				ui.Column().Key("test-settings-main").Style(style.Grow(1)).Children(func() {
+					renderSettingsDetail(st)
 				})
 			})
 		}, 1200, 1600)
@@ -122,7 +124,7 @@ func TestSettingsNav_SearchSkipsPinnedMagpie(t *testing.T) {
 		tt := newTester(st)
 		tt.Frame()
 
-		st.navSearch = query
+		st.navSearch.Set(query)
 		tt.Frame() // 导航请求切页
 		tt.Frame() // 详情区渲染前执行切页
 		st.mu.Lock()
@@ -146,7 +148,7 @@ func TestSettings_SwitchPermissionMode(t *testing.T) {
 	tt := ui.NewTester(Root(fake, WithSettings(dataDir, nil)), 1000, 700)
 
 	waitFor(t, tt, func() bool {
-		return tt.HasText("设置")
+		return hasText(tt, "设置")
 	})
 
 	if err := tt.Click("设置"); err != nil {
@@ -154,14 +156,14 @@ func TestSettings_SwitchPermissionMode(t *testing.T) {
 	}
 
 	waitFor(t, tt, func() bool {
-		return tt.HasText("默认权限") && tt.HasText("完全访问")
+		return hasText(tt, "默认权限") && hasText(tt, "完全访问")
 	})
 
 	// 五档权限走下拉：先点开显示当前档位的触发器，再选「监督」。
 	if err := tt.Click("完全访问"); err != nil {
 		t.Fatalf("open permission picker failed: %v", err)
 	}
-	waitFor(t, tt, func() bool { return tt.HasText("监督") })
+	waitFor(t, tt, func() bool { return hasText(tt, "监督") })
 	if err := tt.Click("监督"); err != nil {
 		t.Fatalf("click option '监督' failed: %v", err)
 	}
@@ -189,7 +191,7 @@ func TestSettings_NoDefaultProviderRow(t *testing.T) {
 	tt := ui.NewTester(Root(fake, WithSettings(dataDir, locked)), 1000, 700)
 
 	waitFor(t, tt, func() bool {
-		return tt.HasText("设置")
+		return hasText(tt, "设置")
 	})
 
 	if err := tt.Click("设置"); err != nil {
@@ -197,9 +199,9 @@ func TestSettings_NoDefaultProviderRow(t *testing.T) {
 	}
 
 	waitFor(t, tt, func() bool {
-		return tt.HasText("默认权限")
+		return hasText(tt, "默认权限")
 	})
-	if tt.HasText("默认 Agent") {
+	if hasText(tt, "默认 Agent") {
 		t.Fatalf("通用设置不应再出现“默认 Agent”行")
 	}
 
@@ -220,20 +222,20 @@ func TestSettings_ReadOnlyPermissionMode(t *testing.T) {
 	tt := ui.NewTester(Root(fake, WithSettings(dataDir, nil)), 1000, 700)
 
 	waitFor(t, tt, func() bool {
-		return tt.HasText("设置")
+		return hasText(tt, "设置")
 	})
 	if err := tt.Click("设置"); err != nil {
 		t.Fatalf("click '设置' failed: %v", err)
 	}
 	waitFor(t, tt, func() bool {
-		return tt.HasText("默认权限") && tt.HasText("完全访问")
+		return hasText(tt, "默认权限") && hasText(tt, "完全访问")
 	})
 
 	// 只读也是合法档位，必须出现在下拉里并可选。
 	if err := tt.Click("完全访问"); err != nil {
 		t.Fatalf("open permission picker failed: %v", err)
 	}
-	waitFor(t, tt, func() bool { return tt.HasText("只读") })
+	waitFor(t, tt, func() bool { return hasText(tt, "只读") })
 	if err := tt.Click("只读"); err != nil {
 		t.Fatalf("click option '只读' failed: %v", err)
 	}
@@ -242,7 +244,7 @@ func TestSettings_ReadOnlyPermissionMode(t *testing.T) {
 		cfg, err := config.Load(dataDir)
 		return err == nil && cfg.Permissions.Mode == config.ModeReadOnly
 	})
-	if tt.HasText("（未知档位）") {
+	if hasText(tt, "（未知档位）") {
 		t.Fatalf("只读档应在选项里，不应被当成未知档位")
 	}
 }
@@ -252,8 +254,8 @@ func TestSettings_UnknownPermissionModeHint(t *testing.T) {
 	st := NewSettingsState(settingsTestDir(t), nil, nil)
 	st.cfg.Permissions.Mode = "bogus"
 
-	tt := ui.NewTester(func(c *ui.Context) { renderPageGeneral(c, st) }, 1000, 2400)
-	if !tt.HasText("当前：bogus（未知档位）") {
+	tt := ui.NewTester(func() { renderPageGeneral(st) }, 1000, 2400)
+	if !hasText(tt, "当前：bogus（未知档位）") {
 		t.Fatalf("未知权限档应兜底显示当前值: %v", tt.Texts())
 	}
 }
@@ -265,7 +267,7 @@ func TestSettings_EscClosesSettings(t *testing.T) {
 	tt := ui.NewTester(Root(fake, WithSettings(dataDir, nil)), 1000, 700)
 
 	waitFor(t, tt, func() bool {
-		return tt.HasText("设置")
+		return hasText(tt, "设置")
 	})
 
 	if err := tt.Click("设置"); err != nil {
@@ -273,14 +275,14 @@ func TestSettings_EscClosesSettings(t *testing.T) {
 	}
 
 	waitFor(t, tt, func() bool {
-		return tt.HasText("搜索设置")
+		return hasText(tt, "搜索设置")
 	})
 
 	tt.Key(0, ui.KeyEscape)
 
 	waitFor(t, tt, func() bool {
 		_, input := tt.Find("消息输入框")
-		return !tt.HasText("搜索设置") && input
+		return !hasText(tt, "搜索设置") && input
 	})
 }
 
@@ -290,10 +292,10 @@ func TestSettings_WithoutOptionNoGear(t *testing.T) {
 	tt := ui.NewTester(Root(fake), 1000, 700)
 
 	waitFor(t, tt, func() bool {
-		return tt.HasText("添加项目")
+		return hasText(tt, "添加项目")
 	})
 
-	if tt.HasText("设置") {
+	if hasText(tt, "设置") {
 		t.Fatalf("expected gear button '设置' not to be shown when WithSettings is omitted")
 	}
 }
@@ -305,7 +307,7 @@ func TestSettings_NavSearchFilter(t *testing.T) {
 	tt := ui.NewTester(Root(fake, WithSettings(dataDir, nil)), 1000, 700)
 
 	waitFor(t, tt, func() bool {
-		return tt.HasText("设置")
+		return hasText(tt, "设置")
 	})
 
 	if err := tt.Click("设置"); err != nil {
@@ -313,11 +315,11 @@ func TestSettings_NavSearchFilter(t *testing.T) {
 	}
 
 	waitFor(t, tt, func() bool {
-		return tt.HasText("通用") &&
-			tt.HasText("模型与供应商") &&
-			tt.HasText("远程控制") &&
-			tt.HasText("工作台") &&
-			tt.HasText("扩展")
+		return hasText(tt, "通用") &&
+			hasText(tt, "模型与供应商") &&
+			hasText(tt, "远程控制") &&
+			hasText(tt, "工作台") &&
+			hasText(tt, "扩展")
 	})
 
 	// 点击搜索框聚焦并输入 "供应商" 进行筛选
@@ -327,7 +329,7 @@ func TestSettings_NavSearchFilter(t *testing.T) {
 	tt.Type("供应商")
 
 	waitFor(t, tt, func() bool {
-		return tt.HasText("模型与供应商") && !tt.HasText("工作台") && !tt.HasText("远程控制")
+		return hasText(tt, "模型与供应商") && !hasText(tt, "工作台") && !hasText(tt, "远程控制")
 	})
 }
 
@@ -341,7 +343,7 @@ func TestSettings_NavRealPages(t *testing.T) {
 	}), 1000, 700)
 
 	waitFor(t, tt, func() bool {
-		return tt.HasText("设置")
+		return hasText(tt, "设置")
 	})
 
 	if err := tt.Click("设置"); err != nil {
@@ -365,9 +367,11 @@ func TestSettings_NavRealPages(t *testing.T) {
 			t.Fatalf("click %q failed: %v", p.title, err)
 		}
 		waitFor(t, tt, func() bool {
-			return tt.HasText(p.expectedTxt) && !tt.HasText("该页面尚在建设中")
+			return hasText(tt, p.expectedTxt) && !hasText(tt, "该页面尚在建设中")
 		})
 	}
+
+	assertReactiveClean(t, tt, "internal/ui/settings")
 }
 
 // 测试用例 9：模型页不再提供采样温度与上下文预算滑块，这些值不再由界面写入配置。
@@ -394,7 +398,7 @@ func TestSettings_ModelsPageBudget(t *testing.T) {
 	}
 
 	waitFor(t, tt, func() bool {
-		return tt.HasText("模型")
+		return hasText(tt, "模型")
 	})
 
 	if err := tt.Click("模型与供应商"); err != nil {
@@ -402,10 +406,10 @@ func TestSettings_ModelsPageBudget(t *testing.T) {
 	}
 
 	waitFor(t, tt, func() bool {
-		return tt.HasText("收藏模型")
+		return hasText(tt, "收藏模型")
 	})
 	for _, label := range []string{"采样温度", "Temperature 滑块", "上下文窗口上限", "最大输出 Token 滑块"} {
-		if tt.HasText(label) {
+		if hasText(tt, label) {
 			t.Fatalf("模型页不应再出现 %q", label)
 		}
 	}
@@ -582,8 +586,8 @@ func TestSettingsNav_SearchPageKeywords(t *testing.T) {
 	} {
 		t.Run(tc.query, func(t *testing.T) {
 			st := NewSettingsState(settingsTestDir(t), nil, nil)
-			st.navSearch = tc.query
-			tt := ui.NewTester(func(c *ui.Context) { renderSettingsNav(c, st) }, 400, 1600)
+			st.navSearch.Set(tc.query)
+			tt := ui.NewTester(func() { renderSettingsNav(st) }, 400, 1600)
 			tt.Frame()
 			if _, ok := tt.Find(tc.want); !ok {
 				t.Errorf("搜索 %q 应显示页面 %q", tc.query, tc.want)
@@ -654,28 +658,28 @@ func TestConversationPageMovedRows(t *testing.T) {
 		"删除会话前确认",
 	}
 	st := NewSettingsState(settingsTestDir(t), nil, nil)
-	conv := ui.NewTester(func(c *ui.Context) {
-		renderPageConversation(c, st)
+	conv := ui.NewTester(func() {
+		renderPageConversation(st)
 	}, 1000, 2800)
 	for _, title := range titles {
-		if !conv.HasText(title) {
+		if !hasText(conv, title) {
 			t.Fatalf("会话页缺少行 %q: %v", title, conv.Texts())
 		}
 	}
 
-	general := ui.NewTester(func(c *ui.Context) { renderPageGeneral(c, st) }, 1000, 2800)
+	general := ui.NewTester(func() { renderPageGeneral(st) }, 1000, 2800)
 	for _, title := range titles {
-		if general.HasText(title) {
+		if hasText(general, title) {
 			t.Fatalf("通用页不应再包含行 %q", title)
 		}
 	}
 	for _, title := range []string{"启动与托盘", "通知与提示音", "权限", "默认权限", "关闭窗口时"} {
-		if !general.HasText(title) {
+		if !hasText(general, title) {
 			t.Fatalf("通用页缺少 %q: %v", title, general.Texts())
 		}
 	}
 	// 默认终端搬到工作台页。
-	if general.HasText("默认终端") {
+	if hasText(general, "默认终端") {
 		t.Fatalf("通用页不应再包含默认终端")
 	}
 }
@@ -773,37 +777,42 @@ func TestRememberUsedProviderRacesWithRenderReaders(t *testing.T) {
 	}
 }
 
-// TestChatStateServicesRaceWithInvalidate 覆盖未 init 的 chatState 上 invalidate 与 setUIServices 的竞争：
-// invalidate 会从后台 goroutine 调用（调用方可能已持有 s.mu），所以 services 由独立的 servicesMu 保护，
-// 不能读在 servicesMu 外、写却在 s.mu 里。go test -race 下这里不应报竞争。
-// 两个并发方都只能用 ui.Services 零值（包外无法构造非零句柄），但读写下的是同一字段，足以暴露竞争。
-func TestChatStateServicesRaceWithInvalidate(t *testing.T) {
+func TestChatStateUIContextConcurrentBinding(t *testing.T) {
 	state := newChatState(NewFakeClient())
+	t.Cleanup(state.close)
+	if got := state.uiContext(); got != nil {
+		t.Fatal("未绑定时上下文应为 nil")
+	}
+	var ctx1, ctx2 *ui.Context
+	ui.NewTester(func() { ctx1 = ui.Current() }, 10, 10)
+	ui.NewTester(func() { ctx2 = ui.Current() }, 10, 10)
 
-	stop := make(chan struct{})
 	var wg sync.WaitGroup
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		for {
-			select {
-			case <-stop:
-				return
-			default:
-				// 和 selectThread 起的后台 goroutine 一样，只是要求重绘。
-				state.invalidate()
-			}
+		for range 200 {
+			state.mu.Lock()
+			state.uiContext()
+			state.invalidate()
+			state.mu.Unlock()
 		}
 	}()
-	// 主 goroutine 反复登记服务句柄，模拟 init 与子窗口绑定。
-	for i := 0; i < 200; i++ {
-		state.setUIServices(ui.Services{})
+	for range 200 {
+		state.bindUIContext(ctx1)
+		state.bindUIContext(ctx2)
 	}
-	close(stop)
 	wg.Wait()
 
-	if got := state.uiServices(); got != (ui.Services{}) {
-		t.Fatalf("uiServices 应读回最后一次登记的句柄")
+	if got := state.uiContext(); got != ctx2 {
+		t.Fatalf("uiContext 应读回最后一次登记的上下文")
+	}
+	state.mu.Lock()
+	state.bindUIContext(ctx1)
+	state.bindUIContext(nil)
+	state.mu.Unlock()
+	if got := state.uiContext(); got != ctx1 {
+		t.Fatal("重新绑定旧上下文后，nil 绑定应保留该上下文")
 	}
 }
 
@@ -932,8 +941,8 @@ func TestSettings_NavSearchFieldHeight(t *testing.T) {
 	st := NewSettingsState(settingsTestDir(t), nil, s)
 	st.open = true
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		renderSettingsNav(c, st)
+	tt := ui.NewTester(func() {
+		renderSettingsNav(st)
 	}, 900, 1400)
 	tt.Frame()
 
@@ -953,8 +962,8 @@ func TestSettings_AppearanceSectionsUseCards(t *testing.T) {
 	st.open = true
 	st.currentPage = "appearance"
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		renderSettingsDetail(c, st)
+	tt := ui.NewTester(func() {
+		renderSettingsDetail(st)
 	}, 1200, 1600)
 	tt.Frame()
 
@@ -965,8 +974,8 @@ func TestSettings_AppearanceSectionsUseCards(t *testing.T) {
 	}
 
 	cards := 0
-	for _, text := range tt.Texts() {
-		if strings.HasPrefix(text, "设置卡片 ") {
+	for _, info := range tt.AccessAll() {
+		if strings.HasPrefix(info.Name, "设置卡片 ") {
 			cards++
 		}
 	}
@@ -980,8 +989,8 @@ func TestSettings_ExtensionsRefreshLoading(t *testing.T) {
 	st.open = true
 	st.currentPage = "extensions"
 	st.agentConfLoading = true
-	tt := ui.NewTester(func(c *ui.Context) { renderSettingsDetail(c, st) }, 1200, 1600)
-	if !tt.HasText("刷新中…") {
+	tt := ui.NewTester(func() { renderSettingsDetail(st) }, 1200, 1600)
+	if !hasText(tt, "刷新中…") {
 		t.Fatalf("未显示刷新状态：%v", tt.Texts())
 	}
 }
@@ -1004,7 +1013,7 @@ func TestSettingsErrorBannerStaysOutsideScroll(t *testing.T) {
 	st := NewSettingsState(settingsTestDir(t), nil, nil)
 	st.currentPage = "general"
 	st.noteError("保存失败")
-	tt := ui.NewTester(func(c *ui.Context) { renderSettingsDetail(c, st) }, 800, 350)
+	tt := ui.NewTester(func() { renderSettingsDetail(st) }, 800, 350)
 	tt.Frame()
 	banner, ok := tt.Find("设置错误")
 	if !ok {
@@ -1014,7 +1023,7 @@ func TestSettingsErrorBannerStaysOutsideScroll(t *testing.T) {
 	if !ok {
 		t.Fatal("缺少设置行")
 	}
-	tt.Scroll(400, 250, 0, 1000)
+	tt.Scroll(ui.Point{X: 400, Y: 250}, 0, 1000)
 	tt.Frame()
 	afterBanner, ok := tt.Find("设置错误")
 	if !ok || afterBanner.Y != banner.Y {
@@ -1043,17 +1052,18 @@ func TestSettingsQuickReplySearchAliases(t *testing.T) {
 func TestSettingsCompactSuggestRows(t *testing.T) {
 	dataDir := settingsTestDir(t)
 	st := NewSettingsState(dataDir, nil, newChatState(NewFakeClient()))
-	tt := ui.NewTester(func(c *ui.Context) { renderPageConversation(c, st) }, 1200, 3000)
+	tt := ui.NewTester(func() { renderPageConversation(st) }, 1200, 3000)
 	waitFor(t, tt, func() bool {
-		return tt.HasText("建议压缩比例") && tt.HasText("建议压缩上限")
+		return hasText(tt, "建议压缩比例") && hasText(tt, "建议压缩上限")
 	})
 
 	disabled := false
 	st.cfgMu.Lock()
 	st.cfg.Session.AskCompactBeforeResume = &disabled
 	st.cfgMu.Unlock()
+	st.publish(settingsDomainCfg)
 	tt.Frame()
-	if tt.HasText("建议压缩比例") || tt.HasText("建议压缩上限") {
+	if hasText(tt, "建议压缩比例") || hasText(tt, "建议压缩上限") {
 		t.Fatalf("关闭「恢复旧会话前询问压缩」后不应显示阈值设置行: %v", tt.Texts())
 	}
 }

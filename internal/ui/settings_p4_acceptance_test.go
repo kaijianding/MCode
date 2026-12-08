@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -15,12 +16,12 @@ func providerSheetForTest(t *testing.T, st *SettingsState, kind, id string) *ui.
 		t.Fatal("供应商面板未注册")
 	}
 	openProviderSheet(st, kind, id)
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
 		if openID, _ := settingsTreeSheetState(st); openID == sheet.ID {
-			renderSettingsTreeSheet(c, st, sheet)
+			renderSettingsTreeSheet(st, sheet)
 			return
 		}
-		ui.Text(c, "settings-sheet-closed").FontSize(13)
+		ui.Text("settings-sheet-closed").Style(s.FontSize(13))
 	}, 1000, 4000)
 	tt.Frame()
 	return tt
@@ -65,7 +66,7 @@ func TestSettingsModels_ProviderListOrder(t *testing.T) {
 		{ID: "gateway-p4", Name: "P4 gateway", Magpie: true},
 	}
 	st.cfg.Providers.Claude.Enabled = false
-	tt := ui.NewTester(func(c *ui.Context) { renderProvidersCard(c, st, nil) }, 1000, 4000)
+	tt := ui.NewTester(func() { renderProvidersCard(st, nil) }, 1000, 4000)
 	tt.Frame()
 	texts := tt.Texts()
 	positions := map[string]int{}
@@ -79,7 +80,7 @@ func TestSettingsModels_ProviderListOrder(t *testing.T) {
 			t.Fatalf("缺少供应商 %q: %v", text, texts)
 		}
 	}
-	if !tt.HasText("未安装") {
+	if !hasText(tt, "未安装") {
 		t.Fatalf("未安装的 CLI 应出现在列表里并标注未安装: %v", texts)
 	}
 	// 智能体和 API Key 分组各自按启用状态、名称排序。
@@ -125,7 +126,7 @@ func TestSettingsModels_ProviderSheetSections(t *testing.T) {
 	// agy 调试堆叠仍保留账号与调度，模型和命令行不属于 agy。
 	agyState := NewSettingsState(settingsTestDir(t), nil, newChatState(NewFakeClient()))
 	agyState.agy.loaded = true
-	agyTT := ui.NewTester(func(c *ui.Context) { renderAgyProviderSheetSections(c, agyState) }, 1000, 4000)
+	agyTT := ui.NewTester(func() { renderAgyProviderSheetSections(agyState) }, 1000, 4000)
 	agyTT.Frame()
 	agyTexts := agyTT.Texts()
 	agyPositions := sheetSectionOrder(t, agyTexts, []string{"账号", "调度"})
@@ -140,7 +141,7 @@ func TestSettingsModels_ProviderSheetSections(t *testing.T) {
 	escState := NewSettingsState(settingsTestDir(t), nil, newChatState(NewFakeClient()))
 	escState.agy.loaded = true
 	escTT := providerSheetForTest(t, escState, "cli", "agy")
-	if !escTT.HasText("调度策略") {
+	if !hasText(escTT, "调度策略") {
 		t.Fatalf("agy 面板未打开: %v", escTT.Texts())
 	}
 	escTT.Key(0, ui.KeyEscape)
@@ -157,11 +158,11 @@ func TestSettingsModels_MagpieSourceBadge(t *testing.T) {
 	st.piMagpie.endpoints = []PiMagpieEndpoint{{ID: "jp", ProviderID: "magpie-jp", Selected: []string{"auto/x"}}}
 	pin := ModelPin{Provider: "pi", ModelID: "magpie-jp/auto/x"}
 	ps := newModelsPageState()
-	tt := ui.NewTester(func(c *ui.Context) {
-		renderPinnedModelRow(c, st, &ps, nil, []ProviderInfo{{ID: "pi", Models: []ModelInfo{{ID: pin.ModelID, Name: "P4 注入模型"}}}}, []ModelPin{pin}, 0, pin)
+	tt := ui.NewTester(func() {
+		renderPinnedModelRow(st, &ps, nil, []ProviderInfo{{ID: "pi", Models: []ModelInfo{{ID: pin.ModelID, Name: "P4 注入模型"}}}}, []ModelPin{pin}, 0, pin, ui.NewSignal(-1), ui.NewSignal(float32(0)))
 	}, 1000, 4000)
 	tt.Frame()
-	if !tt.HasText("P4 注入模型") || !tt.HasText("Magpie") {
+	if !hasText(tt, "P4 注入模型") || !hasText(tt, "Magpie") {
 		t.Fatalf("收藏行缺少模型名称或来源徽标: %v", tt.Texts())
 	}
 }
@@ -178,8 +179,8 @@ func TestSettingsModels_LockedProviderReadOnlyInSheet(t *testing.T) {
 
 	// 直接渲染「账号」节：避开弹窗滚动区，点击能稳定落在开关上。
 	accountTester := func(st *SettingsState) *ui.Tester {
-		tt := ui.NewTester(func(c *ui.Context) {
-			renderProviderAccountTab(c, st, "claude", providerDetailState{}, st.isLocked("claude-enabled"))
+		tt := ui.NewTester(func() {
+			renderProviderAccountTab(st, "claude", providerDetailState{}, st.isLocked("claude-enabled"))
 		}, 1000, 4000)
 		tt.Frame()
 		return tt
@@ -253,13 +254,13 @@ func TestSettingsSheets_MaxDepth(t *testing.T) {
 	settingsSheetOpenHook = func(sheet string) { opened = append(opened, sheet) }
 	t.Cleanup(func() { settingsSheetOpenHook = nil })
 
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
 		openID, _ := settingsTreeSheetState(st)
 		if sheet, ok := settingsTreeSheetOf(openID); ok && openID != "" {
-			renderSettingsTreeSheet(c, st, sheet)
+			renderSettingsTreeSheet(st, sheet)
 			return
 		}
-		ui.Text(c, "settings-sheet-closed").FontSize(13)
+		ui.Text("settings-sheet-closed").Style(s.FontSize(13))
 	}, 1000, 4000)
 
 	sheets := settingsTreeSheets()

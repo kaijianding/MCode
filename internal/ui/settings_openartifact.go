@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/locale"
 	"mcode/internal/openartifact"
@@ -209,7 +210,7 @@ func loadOpenArtifactStatus(st *SettingsState, client OpenArtifactClient) {
 	applyOpenArtifactStateLocked(ready, stateErr)
 	openArtifactUI.mu.Unlock()
 
-	st.invalidate()
+	st.publish(settingsDomainPage)
 }
 
 func setOpenArtifactEnabled(st *SettingsState, enabled bool) {
@@ -244,7 +245,7 @@ func setOpenArtifactEnabled(st *SettingsState, enabled bool) {
 	st.base.OpenArtifact.Enabled = enabled
 	st.cfgMu.Unlock()
 	st.mu.Unlock()
-	st.invalidate()
+	st.publish(settingsDomainPage, settingsDomainCfg)
 
 	go func() {
 		if err := client.SetOpenArtifactEnabled(enabled); err != nil {
@@ -261,7 +262,7 @@ func setOpenArtifactEnabled(st *SettingsState, enabled bool) {
 				openArtifactUI.toggleErr = err.Error()
 			}
 			openArtifactUI.mu.Unlock()
-			st.invalidate()
+			st.publish(settingsDomainPage, settingsDomainCfg)
 			return
 		}
 
@@ -274,7 +275,7 @@ func setOpenArtifactEnabled(st *SettingsState, enabled bool) {
 		openArtifactUI.toggleBusy = false
 		applyOpenArtifactStateLocked(ready, stateErr)
 		openArtifactUI.mu.Unlock()
-		st.invalidate()
+		st.publish(settingsDomainPage, settingsDomainCfg)
 
 		if enabled && !ready && stateErr == nil && client.OpenArtifactStarting() {
 			pollOpenArtifactState(st, client, pollGen)
@@ -320,7 +321,7 @@ func setOpenArtifactPrewarm(st *SettingsState, enabled bool) {
 	st.base.OpenArtifact.Prewarm = enabled
 	st.cfgMu.Unlock()
 	st.mu.Unlock()
-	st.invalidate()
+	st.publish(settingsDomainPage, settingsDomainCfg)
 
 	go func() {
 		if err := client.SetOpenArtifactPrewarm(enabled); err != nil {
@@ -337,7 +338,7 @@ func setOpenArtifactPrewarm(st *SettingsState, enabled bool) {
 				openArtifactUI.prewarmErr = err.Error()
 			}
 			openArtifactUI.mu.Unlock()
-			st.invalidate()
+			st.publish(settingsDomainPage, settingsDomainCfg)
 			return
 		}
 
@@ -350,7 +351,7 @@ func setOpenArtifactPrewarm(st *SettingsState, enabled bool) {
 		openArtifactUI.prewarmBusy = false
 		applyOpenArtifactStateLocked(ready, stateErr)
 		openArtifactUI.mu.Unlock()
-		st.invalidate()
+		st.publish(settingsDomainPage, settingsDomainCfg)
 
 		if enabled && !ready && stateErr == nil && client.OpenArtifactStarting() {
 			pollOpenArtifactState(st, client, pollGen)
@@ -391,7 +392,7 @@ func pollOpenArtifactState(st *SettingsState, client OpenArtifactClient, pollGen
 		openArtifactUI.mu.Unlock()
 
 		if changed {
-			st.invalidate()
+			st.publish(settingsDomainPage)
 		}
 		if ready || stateErr != nil || !starting {
 			return
@@ -421,7 +422,7 @@ func startOpenArtifactNodeDownload(st *SettingsState) {
 	openArtifactUI.downloadCancel = cancel
 	openArtifactUI.downloadErr = ""
 	openArtifactUI.mu.Unlock()
-	st.invalidate()
+	st.publish(settingsDomainPage)
 
 	go func() {
 		defer cancel()
@@ -448,7 +449,7 @@ func startOpenArtifactNodeDownload(st *SettingsState) {
 			}
 			openArtifactUI.downloadPct = pct
 			openArtifactUI.mu.Unlock()
-			st.invalidate()
+			st.publish(settingsDomainPage)
 		})
 
 		openArtifactUI.mu.Lock()
@@ -464,7 +465,7 @@ func startOpenArtifactNodeDownload(st *SettingsState) {
 				openArtifactUI.downloadErr = err.Error()
 			}
 			openArtifactUI.mu.Unlock()
-			st.invalidate()
+			st.publish(settingsDomainPage)
 			return
 		}
 		openArtifactUI.downloadErr = ""
@@ -484,7 +485,7 @@ func startOpenArtifactNodeDownload(st *SettingsState) {
 		}
 		applyOpenArtifactStateLocked(ready, stateErr)
 		openArtifactUI.mu.Unlock()
-		st.invalidate()
+		st.publish(settingsDomainPage)
 
 		if enabled && !ready {
 			if startErr := client.SetOpenArtifactEnabled(true); startErr != nil {
@@ -493,7 +494,7 @@ func startOpenArtifactNodeDownload(st *SettingsState) {
 					openArtifactUI.toggleErr = startErr.Error()
 				}
 				openArtifactUI.mu.Unlock()
-				st.invalidate()
+				st.publish(settingsDomainPage)
 				return
 			}
 			ready, stateErr = client.OpenArtifactState()
@@ -506,7 +507,7 @@ func startOpenArtifactNodeDownload(st *SettingsState) {
 			openArtifactUI.pollGen++
 			pollGen := openArtifactUI.pollGen
 			openArtifactUI.mu.Unlock()
-			st.invalidate()
+			st.publish(settingsDomainPage)
 
 			if !ready && stateErr == nil && client.OpenArtifactStarting() {
 				pollOpenArtifactState(st, client, pollGen)
@@ -542,7 +543,7 @@ func checkOpenArtifactUpdate(st *SettingsState) {
 	openArtifactUI.updateUpToDate = false
 	openArtifactUI.updateErr = ""
 	openArtifactUI.mu.Unlock()
-	st.invalidate()
+	st.publish(settingsDomainPage)
 
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
@@ -570,21 +571,16 @@ func checkOpenArtifactUpdate(st *SettingsState) {
 			applyOpenArtifactStateLocked(ready, stateErr)
 		}
 		openArtifactUI.mu.Unlock()
-		st.invalidate()
+		st.publish(settingsDomainPage)
 	}()
 }
 
-func renderOpenArtifactErrorText(c *ui.Context, errText string) {
-	if errText == "" {
-		return
-	}
-	ui.Text(c, errText).
-		FontSize(uiFont(TypeFootnote)).
-		TextColor(ThemeDanger(c)).
-		SingleLine().
-		Shrink(1).
-		MinWidth(0).
-		Tooltip(errText)
+func renderOpenArtifactErrorText(errFn func() string) {
+	ui.Show(func() bool { return errFn() != "" }, func() {
+		ui.Text(errFn).
+			Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.Danger), style.SingleLine(true), style.MinWidth(0)).
+			Tooltip(errFn)
+	})
 }
 
 // openArtifactFeatureEnabled 供设置行判断 OpenArtifact 是否启用，未启用时该行禁用。
@@ -596,188 +592,292 @@ func openArtifactFeatureEnabled(st *SettingsState) bool {
 
 type openArtifactEnabledControl struct{}
 
-func (openArtifactEnabledControl) render(c *ui.Context, st *SettingsState, s setting) {
+func (openArtifactEnabledControl) render(st *SettingsState, s setting) {
 	ensureOpenArtifactLoaded(st)
 
-	var enabled bool
-	if st != nil {
-		st.cfgMu.Lock()
-		enabled = st.cfg.OpenArtifact.Enabled
-		st.cfgMu.Unlock()
+	readState := func() (enabled, busy bool, errText string) {
+		if st != nil {
+			st.cfgMu.Lock()
+			enabled = st.cfg.OpenArtifact.Enabled
+			st.cfgMu.Unlock()
+		}
+		openArtifactUI.mu.Lock()
+		busy = openArtifactUI.toggleBusy
+		errText = openArtifactUI.toggleErr
+		if errText == "" && enabled && !openArtifactUI.bridgeReady {
+			errText = openArtifactUI.bridgeErr
+		}
+		openArtifactUI.mu.Unlock()
+		return enabled, busy, errText
 	}
 
-	openArtifactUI.mu.Lock()
-	busy := openArtifactUI.toggleBusy
-	errText := openArtifactUI.toggleErr
-	if errText == "" && enabled && !openArtifactUI.bridgeReady {
-		errText = openArtifactUI.bridgeErr
-	}
-	openArtifactUI.mu.Unlock()
-
-	renderOpenArtifactErrorText(c, errText)
+	renderOpenArtifactErrorText(func() string {
+		st.domainSignal(settingsDomainPage).Get()
+		st.domainSignal(settingsDomainCfg).Get()
+		_, _, errText := readState()
+		return errText
+	})
 
 	label := locale.T("setExtToggleItem", "title", s.resolved().Title)
-	if busy {
-		SwitchDisabled(c, s.ID+"-switch", enabled, label)
-		return
-	}
-	val := enabled
-	Switch(c, s.ID+"-switch", &val, label, func(next bool) {
-		setOpenArtifactEnabled(st, next)
+	initOn, _, _ := readState()
+	valSig := ui.NewSignal(initOn)
+	ui.Watch(func() bool {
+		st.domainSignal(settingsDomainPage).Get()
+		st.domainSignal(settingsDomainCfg).Get()
+		on, _, _ := readState()
+		return on
+	}, func(on, _ bool) {
+		valSig.Set(on)
+	})
+	ui.Show(func() bool {
+		st.domainSignal(settingsDomainPage).Get()
+		st.domainSignal(settingsDomainCfg).Get()
+		_, busy, _ := readState()
+		return busy
+	}, func() {
+		SwitchDisabled(s.ID+"-switch", func() bool {
+			st.domainSignal(settingsDomainPage).Get()
+			st.domainSignal(settingsDomainCfg).Get()
+			on, _, _ := readState()
+			return on
+		}, label)
+	}, func() {
+		Switch(s.ID+"-switch", valSig, label, func(next bool) {
+			cur, _, _ := readState()
+			if cur != next {
+				setOpenArtifactEnabled(st, next)
+			}
+		})
 	})
 }
 
 type openArtifactPrewarmControl struct{}
 
-func (openArtifactPrewarmControl) render(c *ui.Context, st *SettingsState, s setting) {
+func (openArtifactPrewarmControl) render(st *SettingsState, s setting) {
 	ensureOpenArtifactLoaded(st)
 
-	var featureEnabled, prewarm bool
-	if st != nil {
-		st.cfgMu.Lock()
-		featureEnabled = st.cfg.OpenArtifact.Enabled
-		prewarm = st.cfg.OpenArtifact.Prewarm
-		st.cfgMu.Unlock()
+	readState := func() (featureEnabled, prewarm, busy bool, errText string) {
+		if st != nil {
+			st.cfgMu.Lock()
+			featureEnabled = st.cfg.OpenArtifact.Enabled
+			prewarm = st.cfg.OpenArtifact.Prewarm
+			st.cfgMu.Unlock()
+		}
+		openArtifactUI.mu.Lock()
+		busy = openArtifactUI.prewarmBusy
+		errText = openArtifactUI.prewarmErr
+		openArtifactUI.mu.Unlock()
+		return featureEnabled, prewarm, busy, errText
 	}
 
-	openArtifactUI.mu.Lock()
-	busy := openArtifactUI.prewarmBusy
-	errText := openArtifactUI.prewarmErr
-	openArtifactUI.mu.Unlock()
-
-	renderOpenArtifactErrorText(c, errText)
+	renderOpenArtifactErrorText(func() string {
+		st.domainSignal(settingsDomainPage).Get()
+		st.domainSignal(settingsDomainCfg).Get()
+		_, _, _, errText := readState()
+		return errText
+	})
 
 	label := locale.T("setExtToggleItem", "title", s.resolved().Title)
-	if busy || !featureEnabled {
-		SwitchDisabled(c, s.ID+"-switch", prewarm, label)
-		return
-	}
-	val := prewarm
-	Switch(c, s.ID+"-switch", &val, label, func(next bool) {
-		setOpenArtifactPrewarm(st, next)
+	_, initPrewarm, _, _ := readState()
+	valSig := ui.NewSignal(initPrewarm)
+	ui.Watch(func() bool {
+		st.domainSignal(settingsDomainPage).Get()
+		st.domainSignal(settingsDomainCfg).Get()
+		_, prewarm, _, _ := readState()
+		return prewarm
+	}, func(on, _ bool) {
+		valSig.Set(on)
+	})
+	ui.Show(func() bool {
+		st.domainSignal(settingsDomainPage).Get()
+		st.domainSignal(settingsDomainCfg).Get()
+		fe, _, busy, _ := readState()
+		return busy || !fe
+	}, func() {
+		SwitchDisabled(s.ID+"-switch", func() bool {
+			st.domainSignal(settingsDomainPage).Get()
+			st.domainSignal(settingsDomainCfg).Get()
+			_, prewarm, _, _ := readState()
+			return prewarm
+		}, label)
+	}, func() {
+		Switch(s.ID+"-switch", valSig, label, func(next bool) {
+			_, cur, _, _ := readState()
+			if cur != next {
+				setOpenArtifactPrewarm(st, next)
+			}
+		})
 	})
 }
 
 type openArtifactNodeControl struct{}
 
-func (openArtifactNodeControl) render(c *ui.Context, st *SettingsState, s setting) {
+func (openArtifactNodeControl) render(st *SettingsState, s setting) {
 	ensureOpenArtifactLoaded(st)
 
-	openArtifactUI.mu.Lock()
-	loaded := openArtifactUI.nodeLoaded
-	status := openArtifactUI.nodeStatus
-	downloading := openArtifactUI.downloading
-	pct := openArtifactUI.downloadPct
-	downloadErr := openArtifactUI.downloadErr
-	openArtifactUI.mu.Unlock()
-
-	if downloading {
-		ui.Text(c, locale.T("setExtDownloadingPct", "pct", pct)).
-			FontSize(uiFont(TypeFootnote)).
-			TextColor(ThemeSecondaryText(c)).
-			SingleLine()
-		ui.Column(c.Key("artifact-node-progress-wrap")).Width(96).Children(func() {
-			ProgressBar(c, ProgressBarProps{
-				Key:    "artifact-node-progress",
-				Label:  locale.T("setExtDownloadNode"),
-				Ratio:  float32(pct) / 100,
-				Height: Space0,
-				Track:  ThemeAccent(c).Alpha(0.22),
-				Fill:   ThemeAccent(c),
+	type nodeViewKey struct {
+		mode string
+		ver  string
+		path string
+		err  string
+	}
+	ui.DynamicOn(func() nodeViewKey {
+		st.domainSignal(settingsDomainPage).Get()
+		st.domainSignal(settingsDomainCfg).Get()
+		openArtifactUI.mu.Lock()
+		loaded := openArtifactUI.nodeLoaded
+		status := openArtifactUI.nodeStatus
+		downloading := openArtifactUI.downloading
+		downloadErr := openArtifactUI.downloadErr
+		openArtifactUI.mu.Unlock()
+		if downloading {
+			return nodeViewKey{mode: "downloading"}
+		}
+		if !loaded {
+			return nodeViewKey{mode: "loading"}
+		}
+		if status.OK {
+			return nodeViewKey{mode: "ok", ver: status.Version, path: status.Path}
+		}
+		return nodeViewKey{mode: "err", ver: status.Version, err: downloadErr}
+	}, func(k nodeViewKey) {
+		switch k.mode {
+		case "downloading":
+			ui.Text(func() string {
+				st.domainSignal(settingsDomainPage).Get()
+				st.domainSignal(settingsDomainCfg).Get()
+				openArtifactUI.mu.Lock()
+				pct := openArtifactUI.downloadPct
+				openArtifactUI.mu.Unlock()
+				return locale.T("setExtDownloadingPct", "pct", pct)
+			}).
+				Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
+			ui.Column().Key("artifact-node-progress-wrap").Style(style.Width(96)).Children(func() {
+				ProgressBar(ProgressBarProps{
+					Key:   "artifact-node-progress",
+					Label: locale.T("setExtDownloadNode"),
+					Ratio: func() float32 {
+						st.domainSignal(settingsDomainPage).Get()
+						st.domainSignal(settingsDomainCfg).Get()
+						openArtifactUI.mu.Lock()
+						p := openArtifactUI.downloadPct
+						openArtifactUI.mu.Unlock()
+						return float32(p) / 100
+					},
+					Height: Space0,
+					Track:  style.Palette.Accent.Alpha(0.22),
+					Fill:   style.Palette.Accent,
+				})
 			})
-		})
-		Button(c, ButtonOpts{
-			Key:     "btn-artifact-cancel-download",
-			Text:    locale.T("commonCancel"),
-			Variant: ButtonSecondary,
-			OnClick: cancelOpenArtifactNodeDownload,
-		})
-		return
-	}
-
-	if !loaded {
-		ui.Text(c, locale.T("setExtDetecting")).
-			FontSize(uiFont(TypeFootnote)).
-			TextColor(ThemeSecondaryText(c)).
-			SingleLine()
-		return
-	}
-
-	if status.OK {
-		verText := locale.T("setExtAvailable")
-		if ver := strings.TrimPrefix(strings.TrimSpace(status.Version), "v"); ver != "" {
-			verText = "v" + ver
+			Button(ButtonOpts{
+				Key:     "btn-artifact-cancel-download",
+				Text:    locale.T("commonCancel"),
+				Variant: ButtonSecondary,
+				OnClick: cancelOpenArtifactNodeDownload,
+			})
+		case "loading":
+			ui.Text(locale.T("setExtDetecting")).
+				Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
+		case "ok":
+			verText := locale.T("setExtAvailable")
+			if ver := strings.TrimPrefix(strings.TrimSpace(k.ver), "v"); ver != "" {
+				verText = "v" + ver
+			}
+			ui.Text(verText).
+				Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
+			if k.path != "" {
+				ui.Text(k.path).
+					Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.MinWidth(0)).
+					Tooltip(k.path)
+			}
+		default:
+			statusText := locale.T("setExtNodeNotFound", "min", noderuntime.MinVersion)
+			if ver := strings.TrimPrefix(strings.TrimSpace(k.ver), "v"); ver != "" {
+				statusText = locale.T("setExtNodeTooOld", "version", ver, "min", noderuntime.MinVersion)
+			}
+			ui.Text(statusText).
+				Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
+			if k.err != "" {
+				renderOpenArtifactErrorText(func() string { return k.err })
+			}
+			Button(ButtonOpts{
+				Key:     "btn-artifact-download-node",
+				Text:    locale.T("setExtDownloadNode"),
+				Variant: ButtonSecondary,
+				OnClick: func() { startOpenArtifactNodeDownload(st) },
+			})
 		}
-		ui.Text(c, verText).
-			FontSize(uiFont(TypeFootnote)).
-			TextColor(ThemeSecondaryText(c)).
-			SingleLine()
-		if status.Path != "" {
-			ui.Text(c, status.Path).
-				FontSize(uiFont(TypeFootnote)).
-				TextColor(ThemeSecondaryText(c)).
-				SingleLine().
-				Shrink(1).
-				MinWidth(0).
-				Tooltip(status.Path)
-		}
-		return
-	}
-
-	statusText := locale.T("setExtNodeNotFound", "min", noderuntime.MinVersion)
-	if ver := strings.TrimPrefix(strings.TrimSpace(status.Version), "v"); ver != "" {
-		statusText = locale.T("setExtNodeTooOld", "version", ver, "min", noderuntime.MinVersion)
-	}
-	ui.Text(c, statusText).
-		FontSize(uiFont(TypeFootnote)).
-		TextColor(ThemeSecondaryText(c)).
-		SingleLine()
-	renderOpenArtifactErrorText(c, downloadErr)
-	Button(c, ButtonOpts{
-		Key:     "btn-artifact-download-node",
-		Text:    locale.T("setExtDownloadNode"),
-		Variant: ButtonSecondary,
-		OnClick: func() { startOpenArtifactNodeDownload(st) },
 	})
 }
 
 type openArtifactVersionControl struct{}
 
-func (openArtifactVersionControl) render(c *ui.Context, st *SettingsState, s setting) {
+func (openArtifactVersionControl) render(st *SettingsState, s setting) {
 	ensureOpenArtifactLoaded(st)
 
-	openArtifactUI.mu.Lock()
-	nodeOK := openArtifactUI.nodeStatus.OK
-	version := openArtifactUI.version
-	updating := openArtifactUI.updating
-	upToDate := openArtifactUI.updateUpToDate
-	updateErr := openArtifactUI.updateErr
-	openArtifactUI.mu.Unlock()
+	readVerState := func() (nodeOK bool, version string, updating bool, upToDate bool, updateErr string) {
+		st.domainSignal(settingsDomainPage).Get()
+		st.domainSignal(settingsDomainCfg).Get()
+		openArtifactUI.mu.Lock()
+		nodeOK = openArtifactUI.nodeStatus.OK
+		version = openArtifactUI.version
+		updating = openArtifactUI.updating
+		upToDate = openArtifactUI.updateUpToDate
+		updateErr = openArtifactUI.updateErr
+		openArtifactUI.mu.Unlock()
+		return
+	}
 
-	if ver := strings.TrimPrefix(strings.TrimSpace(version), "v"); ver != "" {
-		ui.Text(c, "v"+ver).
-			FontSize(uiFont(TypeFootnote)).
-			TextColor(ThemeSecondaryText(c)).
-			SingleLine()
-	}
-	if upToDate && updateErr == "" && !updating {
-		ui.Text(c, locale.T("setExtLatestShort")).
-			FontSize(uiFont(TypeFootnote)).
-			TextColor(ThemeSecondaryText(c)).
-			SingleLine()
-	}
-	renderOpenArtifactErrorText(c, updateErr)
+	ui.Show(func() bool {
+		_, version, _, _, _ := readVerState()
+		return strings.TrimPrefix(strings.TrimSpace(version), "v") != ""
+	}, func() {
+		ui.Text(func() string {
+			_, version, _, _, _ := readVerState()
+			return "v" + strings.TrimPrefix(strings.TrimSpace(version), "v")
+		}).
+			Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
+	})
 
-	label := locale.T("setExtCheckUpdate")
-	if updating {
-		label = locale.T("setExtChecking")
-	}
-	Button(c, ButtonOpts{
-		Key:      "btn-artifact-check-update",
-		Text:     label,
-		Variant:  ButtonSecondary,
-		Disabled: !nodeOK || updating,
-		Loading:  updating,
-		OnClick:  func() { checkOpenArtifactUpdate(st) },
+	ui.Show(func() bool {
+		_, _, updating, upToDate, updateErr := readVerState()
+		return upToDate && updateErr == "" && !updating
+	}, func() {
+		ui.Text(locale.T("setExtLatestShort")).
+			Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
+	})
+
+	ui.Show(func() bool {
+		_, _, _, _, updateErr := readVerState()
+		return updateErr != ""
+	}, func() {
+		renderOpenArtifactErrorText(func() string {
+			_, _, _, _, updateErr := readVerState()
+			return updateErr
+		})
+	})
+
+	ui.DynamicOn(func() bool {
+		_, _, updating, _, _ := readVerState()
+		return updating
+	}, func(updating bool) {
+		label := locale.T("setExtCheckUpdate")
+		if updating {
+			label = locale.T("setExtChecking")
+		}
+		Button(ButtonOpts{
+			Key:     "btn-artifact-check-update",
+			Text:    label,
+			Variant: ButtonSecondary,
+			Disabled: func() bool {
+				nodeOK, _, updatingNow, _, _ := readVerState()
+				return !nodeOK || updatingNow
+			},
+			Loading: func() bool {
+				_, _, updatingNow, _, _ := readVerState()
+				return updatingNow
+			},
+			OnClick: func() { checkOpenArtifactUpdate(st) },
+		})
 	})
 }

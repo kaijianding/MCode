@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync/atomic"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mcode/internal/locale"
@@ -25,6 +26,8 @@ const magpieBuiltinAgent = "mcode"
 var magpieMatrixAgents = []string{magpieBuiltinAgent, "claude", "codex", "pi"}
 
 func magpieInstalledAgents(st *SettingsState) []string {
+	st.domainSignal(settingsDomainProviders).Get()
+	st.domainSignal(settingsDomainCfg).Get()
 	st.mu.Lock()
 	cfg := st.cfg
 	providerRows := make(map[string]ProviderSetting, len(st.providerRows.settings))
@@ -306,12 +309,9 @@ func magpieMatrixData(st *SettingsState, query string) []magpieMatrixGateway {
 }
 
 // magpieMatrixCell 画矩阵里一个智能体列：固定宽度、内容水平居中，空单元格也占位。
-func magpieMatrixCell(c *ui.Context, key string, children func()) ui.Element {
-	cell := ui.Row(c.Key(key)).
-		Width(magpieMatrixColWidth).
-		Shrink(0).
-		Justify(ui.Center).
-		AlignItems(ui.Center)
+func magpieMatrixCell(key string, children func()) ui.Element {
+	cell := ui.Row().Key(key).
+		Style(s.Width(magpieMatrixColWidth), s.NoShrink(true), s.Justify(s.Center), s.Align(s.Center))
 	cell.Children(children)
 	return cell
 }
@@ -390,148 +390,136 @@ func retryMagpieMatrixAgent(st *SettingsState, agent string) {
 }
 
 // renderMagpieModelMatrix 画 Magpie 页的模型矩阵：搜索框、每个网关的模型家族与逐列勾选。
-func renderMagpieModelMatrix(c *ui.Context, st *SettingsState) {
+func renderMagpieModelMatrix(st *SettingsState) {
+	st.bindUI(ui.Current())
 	st.mu.Lock()
-	query := &st.magpieMatrixSearch
+	initQuery := st.magpieMatrixSearch
 	st.mu.Unlock()
-
-	agents := magpieInstalledAgents(st)
-	for _, agent := range agents {
-		ensureAgentMagpieLoaded(st, agent)
-	}
-	ui.Column(c.Key("magpie-model-matrix")).FillWidth().Gap(Space2).Padding(Space0, Space0, Space3, Space0).Children(func() {
-		ui.Row(c.Key("magpie-matrix-search")).FillWidth().AlignItems(ui.Center).Gap(Space2).Padding(Space2, Space3).Children(func() {
+	querySig := ui.NewSignal(initQuery)
+	watchChange(querySig.Get, func(v, _ string) {
+		st.mu.Lock()
+		st.magpieMatrixSearch = v
+		st.mu.Unlock()
+	})
+	ui.Column().Key("magpie-model-matrix").Style(s.Width(s.Fill), s.Gap(Space2), s.Padding(Space0, Space0, Space3, Space0)).Children(func() {
+		ui.Row().Key("magpie-matrix-search").Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(Space2), s.Padding(Space2, Space3)).Children(func() {
 			// 复用供应商页的搜索框，避免在 settings_controls.go 之外直接调用 ui.TextInput。
-			renderProviderModelSearchBox(c, st, "magpie-matrix", query).Grow(1)
+			renderProviderModelSearchBox(st, "magpie-matrix", querySig)
 		})
-		loadErrs := make(map[string]string, len(agents))
-		matrixErrs := make(map[string]string, len(agents))
-		allLoaded := true
-		anyLoading := false
-		for _, agent := range agents {
-			st.mu.Lock()
-			state := st.agentMagpieFor(agent)
-			loading, loaded, loadErr := state.loading, state.loaded, state.err
-			if agent == "pi" {
-				loading = st.piMagpie.loading
-				loaded = st.piMagpie.loaded
-				loadErr = st.piMagpie.err
+		ui.Dynamic(func() {
+			st.domainSignal(settingsDomainProviders).Get()
+			q := querySig.Get()
+			curAgents := magpieInstalledAgents(st)
+			for _, agent := range curAgents {
+				ensureAgentMagpieLoaded(st, agent)
 			}
-			matrixErr := state.matrixErr
-			if state.loading || !state.loaded || state.err != "" {
-				allLoaded = false
-			}
-			st.mu.Unlock()
-			if loading || !loaded {
-				allLoaded = false
-			}
-			if !loaded {
-				anyLoading = true
-			}
-			if loadErr != "" {
-				loadErrs[agent] = locale.T("setExtLoadFailed", "err", loadErr)
-			}
-			if matrixErr != "" {
-				matrixErrs[agent] = matrixErr
-			}
-		}
-		if anyLoading {
-			ui.Text(c, locale.T("setExtLoadingEllipsis")).
-				FontSize(uiFont(TypeFootnote)).
-				TextColor(ThemeSecondaryText(c)).
-				PaddingX(settingsRowPadX)
-		}
-		if lines := magpieMatrixErrorLines(agents, loadErrs); len(lines) > 0 {
-			ui.Row(c.Key("magpie-matrix-load-err")).Gap(Space2).PaddingX(settingsRowPadX).Children(func() {
-				ui.Column(c.Key("magpie-matrix-load-err-lines")).Gap(Space1).Children(func() {
-					for _, line := range lines {
-						ui.Text(c, line).FontSize(uiFont(TypeFootnote)).TextColor(ThemeDanger(c))
-					}
-				})
-				retryLabel := locale.T("commonRetry")
-				retry := ui.ButtonBase(c.Key("retry-magpie-matrix")).Label(retryLabel)
-				if retry.Clicked() {
-					for _, agent := range agents {
-						if loadErrs[agent] == "" {
-							continue
-						}
-						retryMagpieMatrixAgent(st, agent)
-					}
+			loadErrs := make(map[string]string, len(curAgents))
+			matrixErrs := make(map[string]string, len(curAgents))
+			allLoaded := true
+			anyLoading := false
+			for _, agent := range curAgents {
+				st.mu.Lock()
+				state := st.agentMagpieFor(agent)
+				loading, loaded, loadErr := state.loading, state.loaded, state.err
+				if agent == "pi" {
+					loading = st.piMagpie.loading
+					loaded = st.piMagpie.loaded
+					loadErr = st.piMagpie.err
 				}
-				retry.Children(func() {
-					ui.Text(c, retryLabel).FontSize(uiFont(TypeFootnote)).TextColor(ThemeAccent(c))
-				})
-			})
-		}
-		for _, line := range magpieMatrixErrorLines(agents, matrixErrs) {
-			ui.Text(c, line).
-				FontSize(uiFont(TypeFootnote)).
-				TextColor(ThemeDanger(c)).
-				PaddingX(settingsRowPadX)
-		}
-		ui.Row(c.Key("magpie-matrix-head")).
-			FillWidth().
-			Gap(Space2).
-			AlignItems(ui.Center).
-			Padding(Space2, settingsRowPadX).
-			Children(func() {
-				ui.Text(c, locale.T("setExtModelCol")).
-					Grow(1).
-					FontSize(uiFont(TypeFootnote)).
-					FontWeight(600).
-					TextColor(ThemeSecondaryText(c)).
-					SingleLine()
-				for _, agent := range agents {
-					magpieMatrixCell(c, "magpie-matrix-head-"+agent, func() {
-						ui.Text(c, magpieMatrixAgentTitle(agent)).
-							FontSize(uiFont(TypeFootnote)).
-							FontWeight(600).
-							TextColor(ThemeSecondaryText(c)).
-							SingleLine()
+				matrixErr := state.matrixErr
+				if state.loading || !state.loaded || state.err != "" {
+					allLoaded = false
+				}
+				st.mu.Unlock()
+				if loading || !loaded {
+					allLoaded = false
+				}
+				if !loaded {
+					anyLoading = true
+				}
+				if loadErr != "" {
+					loadErrs[agent] = locale.T("setExtLoadFailed", "err", loadErr)
+				}
+				if matrixErr != "" {
+					matrixErrs[agent] = matrixErr
+				}
+			}
+			if anyLoading {
+				ui.Text(locale.T("setExtLoadingEllipsis")).
+					Style(s.FontSize(uiFontBind(TypeFootnote)), s.TextColor(s.Palette.TextMuted), s.Padding(Space0, settingsRowPadX, Space0, settingsRowPadX))
+			}
+			if lines := magpieMatrixErrorLines(curAgents, loadErrs); len(lines) > 0 {
+				ui.Row().Key("magpie-matrix-load-err").Style(s.Gap(Space2), s.Padding(Space0, settingsRowPadX, Space0, settingsRowPadX)).Children(func() {
+					ui.Column().Key("magpie-matrix-load-err-lines").Style(s.Gap(Space1)).Children(func() {
+						for _, line := range lines {
+							ui.Text(line).Style(s.FontSize(uiFontBind(TypeFootnote)), s.TextColor(s.Palette.Danger))
+						}
 					})
-				}
-			})
-		renderSettingsDivider(c, "magpie-matrix-head-divider")
-		gateways := magpieMatrixData(st, *query)
-		if len(gateways) == 0 {
-			if len(agents) > 0 && allLoaded && len(loadErrs) == 0 && strings.TrimSpace(*query) == "" {
-				ui.Text(c, locale.T("setExtMagpieMatrixEmpty")).
-					FontSize(uiFont(TypeFootnote)).
-					TextColor(ThemeSecondaryText(c)).
-					PaddingX(settingsRowPadX)
+					retryLabel := locale.T("commonRetry")
+					retry := ui.ButtonBase().Key("retry-magpie-matrix").Label(retryLabel)
+					retry.OnClick(func() {
+						for _, agent := range curAgents {
+							if loadErrs[agent] == "" {
+								continue
+							}
+							retryMagpieMatrixAgent(st, agent)
+						}
+					})
+					retry.Children(func() {
+						ui.Text(retryLabel).Style(s.FontSize(uiFontBind(TypeFootnote)), s.TextColor(s.Palette.Accent))
+					})
+				})
 			}
-			return
-		}
-		showGateway := len(gateways) > 1
-		firstFamily := true
-		ui.Column(c.Key("magpie-matrix-scroll")).FillWidth().Children(func() {
-			ui.Column(c.Key("magpie-matrix-groups")).FillWidth().Gap(Space1).Children(func() {
-				for _, gateway := range gateways {
-					if showGateway {
-						ui.Text(c, gateway.name).
-							FontSize(uiFont(TypeFootnote)).
-							FontWeight(600).
-							TextColor(ThemeSecondaryText(c)).
-							SingleLine().
-							Padding(Space2, settingsRowPadX)
+			for _, line := range magpieMatrixErrorLines(curAgents, matrixErrs) {
+				ui.Text(line).
+					Style(s.FontSize(uiFontBind(TypeFootnote)), s.TextColor(s.Palette.Danger), s.Padding(Space0, settingsRowPadX, Space0, settingsRowPadX))
+			}
+			ui.Row().Key("magpie-matrix-head").
+				Style(s.Width(s.Fill), s.Gap(Space2), s.Align(s.Center), s.Padding(Space2, settingsRowPadX)).
+				Children(func() {
+					ui.Text(locale.T("setExtModelCol")).
+						Style(s.Grow(1), s.FontSize(uiFontBind(TypeFootnote)), s.FontWeight(600), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
+					for _, agent := range curAgents {
+						magpieMatrixCell("magpie-matrix-head-"+agent, func() {
+							ui.Text(magpieMatrixAgentTitle(agent)).
+								Style(s.FontSize(uiFontBind(TypeFootnote)), s.FontWeight(600), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
+						})
 					}
-					epErrs := make(map[string]string, len(gateway.endpoints))
-					for _, agent := range agents {
-						if ep, ok := gateway.endpoints[agent]; ok && ep.Err != "" {
-							epErrs[agent] = ep.Err
+				})
+			renderSettingsDivider("magpie-matrix-head-divider")
+			gateways := magpieMatrixData(st, q)
+			if len(gateways) == 0 {
+				if len(curAgents) > 0 && allLoaded && len(loadErrs) == 0 && strings.TrimSpace(q) == "" {
+					ui.Text(locale.T("setExtMagpieMatrixEmpty")).
+						Style(s.FontSize(uiFontBind(TypeFootnote)), s.TextColor(s.Palette.TextMuted), s.Padding(Space0, settingsRowPadX, Space0, settingsRowPadX))
+				}
+				return
+			}
+			showGateway := len(gateways) > 1
+			firstFamily := true
+			ui.Column().Key("magpie-matrix-scroll").Style(s.Width(s.Fill)).Children(func() {
+				ui.Column().Key("magpie-matrix-groups").Style(s.Width(s.Fill), s.Gap(Space1)).Children(func() {
+					for _, gateway := range gateways {
+						if showGateway {
+							ui.Text(gateway.name).
+								Style(s.FontSize(uiFontBind(TypeFootnote)), s.FontWeight(600), s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.Padding(Space2, settingsRowPadX))
+						}
+						epErrs := make(map[string]string, len(gateway.endpoints))
+						for _, agent := range curAgents {
+							if ep, ok := gateway.endpoints[agent]; ok && ep.Err != "" {
+								epErrs[agent] = ep.Err
+							}
+						}
+						for _, line := range magpieMatrixErrorLines(curAgents, epErrs) {
+							ui.Text(line).
+								Style(s.FontSize(uiFontBind(TypeFootnote)), s.TextColor(s.Palette.Danger), s.Padding(Space0, settingsRowPadX, Space0, settingsRowPadX))
+						}
+						for _, family := range gateway.families {
+							renderMagpieMatrixFamily(st, curAgents, gateway, family, q, !firstFamily)
+							firstFamily = false
 						}
 					}
-					for _, line := range magpieMatrixErrorLines(agents, epErrs) {
-						ui.Text(c, line).
-							FontSize(uiFont(TypeFootnote)).
-							TextColor(ThemeDanger(c)).
-							PaddingX(settingsRowPadX)
-					}
-					for _, family := range gateway.families {
-						renderMagpieMatrixFamily(c, st, gateway, family, *query, !firstFamily)
-						firstFamily = false
-					}
-				}
+				})
 			})
 		})
 	})
@@ -539,28 +527,21 @@ func renderMagpieModelMatrix(c *ui.Context, st *SettingsState) {
 
 // renderMagpieMatrixFamily 画一个模型家族：家族标题行带批量勾选，下面逐行列出模型。
 // separated 为真时在家族上方留出间距，把不同模型组隔开。
-func renderMagpieMatrixFamily(c *ui.Context, st *SettingsState, gateway magpieMatrixGateway, family magpieMatrixFamily, query string, separated bool) {
-	agents := magpieInstalledAgents(st)
-	ui.Column(c.Key("magpie-family-" + gateway.id + "-" + family.title)).FillWidth().Children(func() {
+func renderMagpieMatrixFamily(st *SettingsState, agents []string, gateway magpieMatrixGateway, family magpieMatrixFamily, query string, separated bool) {
+	ui.Column().Key("magpie-family-" + gateway.id + "-" + family.title).Style(s.Width(s.Fill)).Children(func() {
 		if separated {
-			ui.Box(c.Key("magpie-family-gap-" + gateway.id + "-" + family.title)).Height(Space2)
+			ui.Box().Key("magpie-family-gap-" + gateway.id + "-" + family.title).Style(s.Height(Space2))
 		}
-		ui.Row(c.Key("magpie-family-head-"+gateway.id+"-"+family.title)).
-			FillWidth().
-			Gap(Space2).
-			AlignItems(ui.Center).
-			Padding(Space1, settingsRowPadX).
+		ui.Row().Key("magpie-family-head-"+gateway.id+"-"+family.title).
+			Style(s.Width(s.Fill), s.Gap(Space2), s.Align(s.Center), s.Padding(Space1, settingsRowPadX)).
 			Children(func() {
-				ui.Text(c, family.title).
-					Grow(1).
-					FontSize(uiFont(TypeFootnote)).
-					FontWeight(600).
-					TextColor(ThemeSecondaryText(c)).
-					SingleLine()
+				ui.Text(family.title).
+					Style(s.Grow(1), s.FontSize(uiFontBind(TypeFootnote)), s.FontWeight(600), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
 				for _, agent := range agents {
+					agentCap := agent
 					checked, total, picked := true, 0, 0
 					for _, row := range family.models {
-						ep, ok := gateway.endpoints[agent]
+						ep, ok := gateway.endpoints[agentCap]
 						if !ok {
 							continue
 						}
@@ -568,7 +549,7 @@ func renderMagpieMatrixFamily(c *ui.Context, st *SettingsState, gateway magpieMa
 							continue
 						}
 						total++
-						if row.selected[agent] {
+						if row.selected[agentCap] {
 							picked++
 						} else {
 							checked = false
@@ -576,94 +557,90 @@ func renderMagpieMatrixFamily(c *ui.Context, st *SettingsState, gateway magpieMa
 					}
 					checked = checked && total > 0
 					mixed := picked > 0 && picked < total
-					magpieMatrixCell(c, "magpie-family-bulk-"+gateway.id+"-"+family.title+"-"+agent, func() {
-						value := checked
+					magpieMatrixCell("magpie-family-bulk-"+gateway.id+"-"+family.title+"-"+agentCap, func() {
 						if total == 0 {
 							return
 						}
-						label := locale.T("setExtMagpieMatrixBulkToggle", "agent", magpieMatrixAgentTitle(agent), "family", family.title)
+						label := locale.T("setExtMagpieMatrixBulkToggle", "agent", magpieMatrixAgentTitle(agentCap), "family", family.title)
 						if mixed {
 							label = locale.T("setExtMagpieMatrixPartial", "label", label)
 						}
-						box := ui.Checkbox(c.Key("magpie-bulk-"+gateway.id+"-"+family.title+"-"+agent), &value, "").
-							Label(label)
+						initState := ui.CheckOff
 						if mixed {
-							box = box.Mixed()
+							initState = ui.CheckMixed
+						} else if checked {
+							initState = ui.CheckOn
 						}
-						if box.Changed() {
-							saveMagpieMatrixFamily(st, agent, gateway, family, value, query)
-						}
+						stateSig := ui.NewSignal(initState)
+						ui.CheckboxState(stateSig, "").Key("magpie-bulk-" + gateway.id + "-" + family.title + "-" + agentCap).
+							Label(label)
+						mounted := false
+						ui.Watch(stateSig.Get, func(next, _ ui.CheckState) {
+							if !mounted {
+								mounted = true
+								return
+							}
+							if next == ui.CheckMixed {
+								return
+							}
+							saveMagpieMatrixFamily(st, agentCap, gateway, family, next == ui.CheckOn, query)
+						})
 					})
 				}
 			})
 		for _, row := range family.models {
-			modelRow := ui.Row(c.Key("magpie-model-"+gateway.id+"-"+row.model.ID)).
-				FillWidth().
-				Gap(Space2).
-				AlignItems(ui.Center).
-				Padding(Space1, settingsRowPadX).
-				MinHeight(RowHeight)
-			if modelRow.Hovered() {
-				modelRow.Background(ThemeHover(c)).Radius(RadiusSM)
-			}
+			rowVal := row
+			modelRow := ui.Row().Key("magpie-model-"+gateway.id+"-"+rowVal.model.ID).
+				Style(
+					s.Width(s.Fill), s.Gap(Space2), s.Align(s.Center), s.Padding(Space1, settingsRowPadX),
+					s.MinHeight(RowHeight), s.Radius(RadiusSM),
+					s.Hover(s.Background(s.Palette.Text.Alpha(0.08))),
+				)
 			modelRow.Children(func() {
-				ui.Row(c.Key("magpie-model-name-" + gateway.id + "-" + row.model.ID)).
-					Grow(1).
-					Shrink(1).
-					MinWidth(0).
-					AlignItems(ui.Center).
-					Gap(Space1).
+				ui.Row().Key("magpie-model-name-"+gateway.id+"-"+rowVal.model.ID).
+					Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Gap(Space1)).
 					Children(func() {
-						ui.Text(c, row.model.Name).
-							FontSize(uiFont(TypeBody)).
-							TextColor(ThemePrimaryText(c)).
-							SingleLine().
-							Shrink(1).
-							MinWidth(0)
-						if id := magpieMatrixModelIDLabel(row.model); id != "" {
-							ui.Text(c, id).
-								FontSize(uiFont(TypeCaption)).
-								TextColor(ThemeTertiaryText(c)).
-								SingleLine().
-								Shrink(1).
-								MinWidth(0)
+						ui.Text(rowVal.model.Name).
+							Style(s.FontSize(uiFontBind(TypeBody)), s.TextColor(s.Palette.Text), s.SingleLine(true), s.MinWidth(0))
+
+						if id := magpieMatrixModelIDLabel(rowVal.model); id != "" {
+							ui.Text(id).
+								Style(s.FontSize(uiFontBind(TypeCaption)), s.TextColor(ThemeTertiaryText), s.SingleLine(true), s.MinWidth(0))
 						}
 						var defaults []string
 						for _, agent := range agents {
 							ep, ok := gateway.endpoints[agent]
-							if ok && matrixDefaultMatches(st, agent, ep, row.model.ID) {
+							if ok && matrixDefaultMatches(st, agent, ep, rowVal.model.ID) {
 								defaults = append(defaults, agent)
 							}
 						}
 						if badge := magpieMatrixDefaultBadge(defaults); badge != "" {
-							ui.Text(c, badge).
-								FontSize(uiFont(TypeCaption)).
-								TextColor(ThemeAccent(c)).
-								Background(ThemeAccent(c).Alpha(0.12)).
-								Radius(RadiusPill).
-								Padding(Space0, settingsPillPadX).
-								SingleLine().
-								Shrink(0)
+							ui.Text(badge).
+								Style(s.FontSize(uiFontBind(TypeCaption)), s.TextColor(s.Palette.Accent), s.Background(s.Palette.Accent.Alpha(0.12)), s.Radius(RadiusPill), s.Padding(Space0, settingsPillPadX), s.SingleLine(true), s.NoShrink(true))
 						}
 					})
 				for _, agent := range agents {
-					magpieMatrixCell(c, "magpie-cell-"+gateway.id+"-"+row.model.ID+"-"+agent, func() {
-						ep, ok := gateway.endpoints[agent]
-						if !ok || !matrixEndpointHasModel(ep, row.model.ID) {
+					agentCap := agent
+					magpieMatrixCell("magpie-cell-"+gateway.id+"-"+rowVal.model.ID+"-"+agentCap, func() {
+						ep, ok := gateway.endpoints[agentCap]
+						if !ok || !matrixEndpointHasModel(ep, rowVal.model.ID) {
 							return
 						}
 						st.mu.Lock()
-						saving := st.agentMagpieFor(agent).modelSaving[ep.ID]
+						saving := st.agentMagpieFor(agentCap).modelSaving[ep.ID]
 						st.mu.Unlock()
-						value := row.selected[agent]
-						box := ui.Checkbox(c.Key("magpie-checkbox-"+gateway.id+"-"+row.model.ID+"-"+agent), &value, "").
-							Label(locale.T("setExtMagpieMatrixToggleModel", "agent", magpieMatrixAgentTitle(agent), "model", row.model.Name))
-						if saving {
-							box.Disabled(true)
-						}
-						if box.Changed() {
-							magpieToggleFor(st, agent)(ep.ID, row.model.ID, value)
-						}
+						valSig := ui.NewSignal(rowVal.selected[agentCap])
+						ui.Checkbox(valSig, "").Key("magpie-checkbox-" + gateway.id + "-" + rowVal.model.ID + "-" + agentCap).
+							Label(locale.T("setExtMagpieMatrixToggleModel", "agent", magpieMatrixAgentTitle(agentCap), "model", rowVal.model.Name)).
+							Disabled(saving)
+						mounted := false
+						ui.Watch(valSig.Get, func(on, _ bool) {
+							if !mounted {
+								mounted = true
+								return
+							}
+							magpieToggleFor(st, agentCap)(ep.ID, rowVal.model.ID, on)
+						})
 					})
 				}
 			})
@@ -744,7 +721,7 @@ func saveMagpieMatrixFamily(st *SettingsState, agent string, gateway magpieMatri
 }
 
 // renderMagpieAgentDefaultPicker 画某 agent 的默认模型选择器：自动或手选某个端点的模型。
-func renderMagpieAgentDefaultPicker(c *ui.Context, st *SettingsState, agent string, endpoints []PiMagpieEndpoint, setting AgentMagpieSetting) {
+func renderMagpieAgentDefaultPicker(st *SettingsState, agent string, endpoints []PiMagpieEndpoint, setting AgentMagpieSetting) {
 	rows := magpieEnabledRows(nil, endpoints)
 	labels := []string{locale.T("setExtAuto")}
 	for _, row := range rows {
@@ -764,32 +741,34 @@ func renderMagpieAgentDefaultPicker(c *ui.Context, st *SettingsState, agent stri
 			}
 		}
 	}
-	ui.Row(c.Key("magpie-default-" + agent)).
-		FillWidth().
-		AlignItems(ui.Center).
-		Gap(Space2).
-		MinHeight(RowHeight).
+	pickSig := ui.NewSignal(selected)
+	ui.Row().Key("magpie-default-"+agent).
+		Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(Space2), s.MinHeight(RowHeight)).
 		Children(func() {
-			ui.Text(c, locale.T("setExtDefaultModel")).
-				FontSize(uiFont(TypeFootnote)).
-				TextColor(ThemeSecondaryText(c)).
-				SingleLine()
-			pick := ui.Select(c.Key("magpie-default-select-"+agent), &selected, labels).
+			ui.Text(locale.T("setExtDefaultModel")).
+				Style(s.FontSize(uiFontBind(TypeFootnote)), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
+			ui.Select(pickSig, labels).Key("magpie-default-select-"+agent).
 				Label(locale.T("setExtSelectDefaultModel")).
-				Width(260).
-				Height(RowHeight)
-			if !pick.Changed() {
-				return
-			}
-			if selected == labels[0] {
-				st.setAgentMagpieDefault(agent, "", "")
-				return
-			}
-			for i, row := range rows {
-				if selected == labels[i+1] {
-					st.setAgentMagpieDefault(agent, row.Endpoint.ID, row.EndpointModelID)
-					break
+				Style(s.Width(260), s.Height(RowHeight))
+			mounted := false
+			ui.Watch(pickSig.Get, func(sel, _ string) {
+				if !mounted {
+					mounted = true
+					return
 				}
-			}
+				if sel == selected {
+					return
+				}
+				if sel == labels[0] {
+					st.setAgentMagpieDefault(agent, "", "")
+					return
+				}
+				for i, row := range rows {
+					if sel == labels[i+1] {
+						st.setAgentMagpieDefault(agent, row.Endpoint.ID, row.EndpointModelID)
+						break
+					}
+				}
+			})
 		})
 }

@@ -5,6 +5,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -15,9 +16,10 @@ func TestUIReview23ConcurrentInspectorBodyReadWrite(t *testing.T) {
 	stubSidePanePanelRender(t, sidePaneGitID)
 	inspectorSelect(s, sidePaneFileID, false)
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c.Key("review23-root")).Fill().Children(func() {
-			renderInspectorBody(c, s, 320, false)
+	tt := ui.NewTester(func() {
+		s.bindUIContext(ui.Current())
+		ui.Column().Key("review23-root").Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			renderInspectorBody(s, func() float32 { return 320 }, false)
 		})
 	}, 400, 600)
 

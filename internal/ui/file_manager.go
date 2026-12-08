@@ -3,10 +3,13 @@ package mcodeui
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 	"mcode/internal/locale"
@@ -17,6 +20,7 @@ const (
 	fileManagerHeaderHeight  float32 = 40  // 列表头与文件头的高度
 	fileManagerErrorMaxWidth float32 = 300 // 错误文案的最大宽度
 	fileManagerIconTiny      float32 = 8   // 清除搜索的叉号
+	fileManagerIconLock      float32 = 12  // 受保护文件锁图标
 	fileManagerIconAlert     float32 = 24  // 错误占位图标
 )
 
@@ -36,6 +40,25 @@ var (
 	fileManagerStates = make(map[*chatState]*fileManagerState)
 )
 
+type fileManagerSearchView struct {
+	searching bool
+	results   []FileMatch
+	truncated bool
+	err       string
+}
+
+func fileManagerSearchViewEqual(a, b fileManagerSearchView) bool {
+	return a.searching == b.searching &&
+		a.truncated == b.truncated &&
+		a.err == b.err &&
+		slices.Equal(a.results, b.results)
+}
+
+type fileManagerSearchShape struct {
+	kind   string
+	errMsg string
+}
+
 // fileManagerState 维护文件管理面板的状态。
 // 树导航（tree）与文件预览共用一个面板：tabs 里是按打开顺序排列的预览 tab，
 // active 是当前 tab 的路径，showList 为 true 时窄栏显示树而不是内容。
@@ -45,21 +68,19 @@ type fileManagerState struct {
 	dir      string // 树的当前目录：新建入口与目录菜单使用
 	err      string // 根目录读取错误
 
-	query              string
-	searchGen          int
-	searching          bool
-	searchResults      []FileMatch
-	searchTruncated    bool
-	searchErr          string
-	searchSelected     int
-	searchReveal       bool
-	searchFocusPending bool
-	panelFocused       bool
+	querySig          *ui.Signal[string]
+	searchFocusSig    *ui.Signal[bool]
+	searchSig         *ui.Signal[fileManagerSearchView]
+	searchSelectedSig *ui.Signal[int]
+	searchRevealSig   *ui.Signal[bool]
+	searchGen         int
+	panelFocused      bool
+	panel             ui.Element
 
 	// 预览 tab 与拆分状态：拆分时第一栏固定为 splitAnchor，第二栏为 splitSide；
 	// splitVertical 为 true 表示上下分栏，false（默认）表示左右分栏，取消拆分后保留这个偏好。
 	tabs               []*fileManagerTab
-	tabsScroll         ui.ScrollState
+	tabsScroll         *ui.ScrollState
 	active             string
 	showList           bool
 	splitAnchor        string
@@ -69,6 +90,7 @@ type fileManagerState struct {
 	previewFocusPath   string // 当前拥有键盘焦点的可搜索预览栏 tab 路径
 	previewFocusPrefix string // 当前拥有键盘焦点的可搜索预览栏 keyPrefix
 	pendingFindKey     string // 切回源码或等待编辑器状态建立后待打开的查找栏 keyPrefix+path
+	pendingPaneFocus   bool   // 快捷键切标签后把焦点保持在内容栏
 
 	// tree 是文件树导航状态；宽栏并排时与内容共用右栏，窄栏与内容二选一。
 	tree *fileTreeState
@@ -81,23 +103,209 @@ type fileManagerState struct {
 	codeViews map[string]*fileManagerCodePreview
 
 	// 新建 / 移到废纸篓的弹窗；同一时刻只开一个。
-	ops fileManagerOpsDialog
-	// opsNameDraft 是写操作弹窗输入框绑定的草稿文字，只在 UI 线程读写、后台不碰。
-	opsNameDraft string
+	opsSig *ui.Signal[fileManagerOpsDialog]
+	// opsNameDraftSig 是写操作弹窗输入框绑定的草稿文字，只在 UI 线程读写、后台不碰。
+	opsNameDraftSig *ui.Signal[string]
 	// opsSeq 是弹窗的代数计数器，只增不减：关掉再开时旧请求不会撞上新弹窗。
 	opsSeq int
 
-	// rename 是文件树与搜索列表的行内重命名状态。
-	rename    fileManagerInlineRename
-	renameSeq int
+	// renameSig / renameDraftSig 是文件树与搜索列表的行内重命名状态。
+	renameSig      *ui.Signal[fileManagerInlineRename]
+	renameDraftSig *ui.Signal[string]
+	renameSeq      int
 
-	// discardConfirm 是关闭未保存标签页时的丢弃确认弹窗状态。
-	discardConfirm fileManagerDiscardConfirm
-	// updates 保存后台文件保存等操作完成后待在 UI 线程执行的回调。
-	updates []func()
+	// discardConfirmSig 是关闭未保存标签页时的丢弃确认弹窗状态。
+	discardConfirmSig *ui.Signal[fileManagerDiscardConfirm]
 
-	width float32 // 内容的实际布局宽度；偏好宽度只存于 Inspector。
-	gen   int
+	tabsRev  *ui.Signal[uint64]
+	width    float32 // 内容的实际布局宽度；偏好宽度只存于 Inspector。
+	widthSig *ui.Signal[float32]
+	gen      int
+}
+
+func initFileManagerSignalsLocked(st *fileManagerState) {
+	if st == nil {
+		return
+	}
+	if st.querySig == nil {
+		st.querySig = ui.NewSignal("")
+	}
+	if st.searchFocusSig == nil {
+		st.searchFocusSig = ui.NewSignal(false)
+	}
+	if st.searchSig == nil {
+		st.searchSig = ui.NewSignalFunc(fileManagerSearchView{}, fileManagerSearchViewEqual)
+	}
+	if st.searchSelectedSig == nil {
+		st.searchSelectedSig = ui.NewSignal(0)
+	}
+	if st.searchRevealSig == nil {
+		st.searchRevealSig = ui.NewSignal(false)
+	}
+	if st.opsSig == nil {
+		st.opsSig = ui.NewSignal(fileManagerOpsDialog{})
+	}
+	if st.opsNameDraftSig == nil {
+		st.opsNameDraftSig = ui.NewSignal("")
+	}
+	if st.renameSig == nil {
+		st.renameSig = ui.NewSignal(fileManagerInlineRename{})
+	}
+	if st.renameDraftSig == nil {
+		st.renameDraftSig = ui.NewSignal("")
+	}
+	if st.discardConfirmSig == nil {
+		st.discardConfirmSig = ui.NewSignal(fileManagerDiscardConfirm{})
+	}
+	if st.tabsRev == nil {
+		st.tabsRev = ui.NewSignal(uint64(0))
+	}
+	if st.widthSig == nil {
+		st.widthSig = ui.NewSignal(st.width)
+	}
+}
+
+func (st *fileManagerState) querySignal() *ui.Signal[string] {
+	if st.querySig == nil {
+		st.querySig = ui.NewSignal("")
+	}
+	return st.querySig
+}
+
+func (st *fileManagerState) searchFocusSignal() *ui.Signal[bool] {
+	if st.searchFocusSig == nil {
+		st.searchFocusSig = ui.NewSignal(false)
+	}
+	return st.searchFocusSig
+}
+
+func (st *fileManagerState) searchSignal() *ui.Signal[fileManagerSearchView] {
+	if st.searchSig == nil {
+		st.searchSig = ui.NewSignalFunc(fileManagerSearchView{}, fileManagerSearchViewEqual)
+	}
+	return st.searchSig
+}
+
+func (st *fileManagerState) searchSelectedSignal() *ui.Signal[int] {
+	if st.searchSelectedSig == nil {
+		st.searchSelectedSig = ui.NewSignal(0)
+	}
+	return st.searchSelectedSig
+}
+
+func (st *fileManagerState) searchRevealSignal() *ui.Signal[bool] {
+	if st.searchRevealSig == nil {
+		st.searchRevealSig = ui.NewSignal(false)
+	}
+	return st.searchRevealSig
+}
+
+func (st *fileManagerState) opsSignal() *ui.Signal[fileManagerOpsDialog] {
+	if st.opsSig == nil {
+		st.opsSig = ui.NewSignal(fileManagerOpsDialog{})
+	}
+	return st.opsSig
+}
+
+func (st *fileManagerState) opsNameDraftSignal() *ui.Signal[string] {
+	if st.opsNameDraftSig == nil {
+		st.opsNameDraftSig = ui.NewSignal("")
+	}
+	return st.opsNameDraftSig
+}
+
+func (st *fileManagerState) renameSignal() *ui.Signal[fileManagerInlineRename] {
+	if st.renameSig == nil {
+		st.renameSig = ui.NewSignal(fileManagerInlineRename{})
+	}
+	return st.renameSig
+}
+
+func (st *fileManagerState) renameDraftSignal() *ui.Signal[string] {
+	if st.renameDraftSig == nil {
+		st.renameDraftSig = ui.NewSignal("")
+	}
+	return st.renameDraftSig
+}
+
+func (st *fileManagerState) discardConfirmSignal() *ui.Signal[fileManagerDiscardConfirm] {
+	if st.discardConfirmSig == nil {
+		st.discardConfirmSig = ui.NewSignal(fileManagerDiscardConfirm{})
+	}
+	return st.discardConfirmSig
+}
+
+func (st *fileManagerState) widthSignal() *ui.Signal[float32] {
+	if st.widthSig == nil {
+		st.widthSig = ui.NewSignal(st.width)
+	}
+	return st.widthSig
+}
+
+func (st *fileManagerState) tabsRevSignal() *ui.Signal[uint64] {
+	if st.tabsRev == nil {
+		st.tabsRev = ui.NewSignal(uint64(0))
+	}
+	return st.tabsRev
+}
+
+func fileManagerTabsChanged(s *chatState) {
+	st := getFileManagerState(s)
+	if st == nil {
+		return
+	}
+	postFileManagerUI(s, s.uiContext(), func() {
+		sig := st.tabsRevSignal()
+		sig.Set(sig.Peek() + 1)
+	})
+}
+
+func postFileManagerUI(s *chatState, c *ui.Context, fn func()) {
+	if c != nil {
+		c.Post(fn)
+		return
+	}
+	if s == nil {
+		fn()
+		return
+	}
+	hostCtx, flyCtx := s.uiContexts()
+	if hostCtx == nil && flyCtx == nil {
+		fn()
+		return
+	}
+	if flyCtx == nil || flyCtx == hostCtx {
+		hostCtx.Post(fn)
+		return
+	}
+	if hostCtx == nil {
+		flyCtx.Post(fn)
+		return
+	}
+	var ran atomic.Bool
+	runOnce := func() {
+		if ran.CompareAndSwap(false, true) {
+			fn()
+		}
+	}
+	hostCtx.Post(runOnce)
+	flyCtx.Post(runOnce)
+}
+
+func fileManagerResetSignals(st *fileManagerState) {
+	if st == nil {
+		return
+	}
+	st.querySignal().Set("")
+	st.searchFocusSignal().Set(false)
+	st.searchSignal().Set(fileManagerSearchView{})
+	st.searchSelectedSignal().Set(0)
+	st.searchRevealSignal().Set(false)
+	st.opsSignal().Set(fileManagerOpsDialog{})
+	st.opsNameDraftSignal().Set("")
+	st.renameSignal().Set(fileManagerInlineRename{})
+	st.renameDraftSignal().Set("")
+	st.discardConfirmSignal().Set(fileManagerDiscardConfirm{})
 }
 
 // getFileManagerState 获取或初始化当前 chatState 的文件管理面板状态。
@@ -111,6 +319,7 @@ func getFileManagerState(s *chatState) *fileManagerState {
 	}
 	fileManagerMu.Lock()
 	defer fileManagerMu.Unlock()
+	initFileManagerSignalsLocked(slot.Files)
 	fileManagerStates[s] = slot.Files
 	return slot.Files
 }
@@ -163,28 +372,59 @@ func (s *chatState) loadFileManagerDir(threadID, dir string) {
 
 	fileManagerMu.Lock()
 	if threadID == "" {
-		fileManagerResetForThreadLocked(st, "")
+		reset := fileManagerResetForThreadLocked(st, "")
 		st.loadingResetLocked()
+		if st.tree != nil && st.tree.uiCtx == nil {
+			st.tree.uiCtx = s.uiContext()
+		}
+		notify := fileTreePrepareNotifyLocked(st.tree)
 		fileManagerMu.Unlock()
+		notify()
+		if reset {
+			fileManagerResetSignals(st)
+			fileManagerTabsChanged(s)
+		}
 		s.invalidate()
 		return
 	}
+	reset := false
 	if st.threadID != threadID {
-		fileManagerResetForThreadLocked(st, threadID)
+		reset = fileManagerResetForThreadLocked(st, threadID)
 	}
 	tree := ensureFileTreeLocked(st)
-	addedOpen := false
+	if tree.uiCtx == nil {
+		tree.uiCtx = s.uiContext()
+	}
+	if tree.open == nil {
+		tree.open = ui.NewSet[string]()
+	}
+	var toOpen []string
+	var openSet *ui.Set[string]
 	for _, path := range fileTreeAncestors(dir) {
-		if path != "" && !tree.outline.Open.Has(path) {
-			tree.outline.Open.Add(path)
-			addedOpen = true
+		if path != "" && !tree.open.PeekHas(path) {
+			toOpen = append(toOpen, path)
 		}
 	}
-	if addedOpen {
+	var notify func()
+	if len(toOpen) > 0 {
+		openSet = tree.open
 		fileTreeBumpOutlineGenLocked(tree)
+		notify = fileTreePrepareNotifyLocked(tree)
 	}
 	st.dir = dir
 	fileManagerMu.Unlock()
+	if reset {
+		fileManagerResetSignals(st)
+		fileManagerTabsChanged(s)
+	}
+	if openSet != nil {
+		for _, path := range toOpen {
+			openSet.Add(path)
+		}
+	}
+	if notify != nil {
+		notify()
+	}
 
 	// 兼容旧入口的刷新语义：目标目录标记过期后重新读取，其它已加载目录不受影响。
 	fileTreeInvalidate(s, threadID, []string{dir})
@@ -198,12 +438,20 @@ func (s *chatState) prepareFileManagerTree(threadID string) {
 		return
 	}
 	fileManagerMu.Lock()
+	reset := false
 	if st.threadID != threadID {
-		fileManagerResetForThreadLocked(st, threadID)
+		reset = fileManagerResetForThreadLocked(st, threadID)
 	}
 	tree := ensureFileTreeLocked(st)
+	if tree.uiCtx == nil {
+		tree.uiCtx = s.uiContext()
+	}
 	needRoot := tree.children[""] == nil && !tree.loading[""]
 	fileManagerMu.Unlock()
+	if reset {
+		fileManagerResetSignals(st)
+		fileManagerTabsChanged(s)
+	}
 	if needRoot {
 		s.fileTreeLoadDir(threadID, "")
 	}
@@ -211,19 +459,21 @@ func (s *chatState) prepareFileManagerTree(threadID string) {
 
 // fileManagerResetForThreadLocked 清空上一个会话的 tab 与树缓存，保留当前会话的恢复偏好。
 // 调用方持 fileManagerMu。
-func fileManagerResetForThreadLocked(st *fileManagerState, threadID string) {
+func fileManagerResetForThreadLocked(st *fileManagerState, threadID string) bool {
 	prev := st.threadID
 	if prev == threadID {
-		return
+		return false
 	}
 	st.gen++
 	st.searchGen++
+	st.opsSeq++
+	st.renameSeq++
 	st.threadID = threadID
 	st.dir = ""
 	st.showList = true
 	st.err = ""
 	st.tabs = nil
-	st.tabsScroll = ui.ScrollState{}
+	st.tabsScroll = ui.NewScrollState()
 	st.active = ""
 	st.splitAnchor = ""
 	st.splitSide = ""
@@ -231,19 +481,8 @@ func fileManagerResetForThreadLocked(st *fileManagerState, threadID string) {
 	st.previewFocusPath = ""
 	st.previewFocusPrefix = ""
 	st.pendingFindKey = ""
+	st.pendingPaneFocus = false
 	st.panelFocused = false
-	st.ops = fileManagerOpsDialog{}
-	st.rename = fileManagerInlineRename{}
-	st.discardConfirm = fileManagerDiscardConfirm{}
-	st.updates = nil
-	st.query = ""
-	st.searchResults = nil
-	st.searchTruncated = false
-	st.searchErr = ""
-	st.searchSelected = 0
-	st.searchReveal = false
-	st.searchFocusPending = false
-	st.searching = false
 	// 新会话的树从空缓存开始；若刚由会话偏好初始化且未加载数据，保留其恢复字段与排序设置。
 	var seeded *fileTreeState
 	if prev == "" && threadID != "" {
@@ -261,12 +500,13 @@ func fileManagerResetForThreadLocked(st *fileManagerState, threadID string) {
 		tree.hideIgnored = seeded.hideIgnored
 	}
 	modalDragReset(modalDragFileManagerOp)
+	return true
 }
 
 // loadingResetLocked 清除根目录加载状态，用于没有工作区的空会话。
 func (st *fileManagerState) loadingResetLocked() {
 	if st.tree != nil {
-		if st.tree.loading[""] {
+		if st.tree.loading[""] || st.err != "" {
 			delete(st.tree.loading, "")
 			fileTreeBumpOutlineGenLocked(st.tree)
 		}
@@ -285,31 +525,23 @@ func (s *chatState) fileManagerSearch(threadID, query string) {
 	st.searchGen++
 	gen := st.searchGen
 	dirGen := st.gen
-	st.query = query
-	st.searchErr = ""
+	fileManagerMu.Unlock()
+
+	st.querySignal().Set(query)
+	st.searchSelectedSignal().Set(0)
+	st.searchRevealSignal().Set(false)
 	trimmed := strings.TrimSpace(query)
 	if trimmed == "" {
-		st.searching = false
-		st.searchResults = nil
-		st.searchTruncated = false
-		st.searchSelected = 0
-		st.searchReveal = false
-		fileManagerMu.Unlock()
-		s.invalidate()
+		st.searchSignal().Set(fileManagerSearchView{})
 		return
 	}
-	st.searching = true
-	st.searchResults = nil
-	st.searchTruncated = false
-	st.searchSelected = 0
-	st.searchReveal = false
-	fileManagerMu.Unlock()
-	s.invalidate()
+	st.searchSignal().Set(fileManagerSearchView{searching: true})
 
+	c := s.uiContext()
 	go func(tid, q string) {
 		time.Sleep(fileManagerSearchDebounce)
 		fileManagerMu.Lock()
-		if st.searchGen != gen || st.gen != dirGen || st.threadID != tid || strings.TrimSpace(st.query) != q {
+		if st.searchGen != gen || st.gen != dirGen || st.threadID != tid {
 			fileManagerMu.Unlock()
 			return
 		}
@@ -323,149 +555,286 @@ func (s *chatState) fileManagerSearch(threadID, query string) {
 			result.Entries, err = s.client.SearchFiles(context.Background(), tid, q)
 		}
 
-		fileManagerMu.Lock()
-		defer fileManagerMu.Unlock()
-		if st.searchGen != gen || st.gen != dirGen || st.threadID != tid || strings.TrimSpace(st.query) != q {
-			return
-		}
-		st.searching = false
-		st.searchSelected = 0
-		st.searchReveal = false
+		nextView := fileManagerSearchView{}
 		if err != nil {
-			st.searchErr = err.Error()
-			st.searchResults = nil
-			st.searchTruncated = false
+			nextView.err = err.Error()
 		} else {
-			st.searchErr = ""
-			st.searchResults = result.Entries
-			st.searchTruncated = result.Truncated
+			nextView.results = append([]FileMatch(nil), result.Entries...)
+			nextView.truncated = result.Truncated
 		}
-		s.invalidate()
+
+		postFileManagerUI(s, c, func() {
+			fileManagerMu.Lock()
+			stale := st.searchGen != gen || st.gen != dirGen || st.threadID != tid
+			fileManagerMu.Unlock()
+			if stale || strings.TrimSpace(st.querySignal().Peek()) != q {
+				return
+			}
+			st.searchRevealSignal().Set(false)
+			st.searchSelectedSignal().Set(0)
+			st.searchSignal().Set(nextView)
+		})
 	}(threadID, trimmed)
 }
 
 // renderFileManagerPanel 渲染右侧只读文件管理面板。
 // 宽于 560 DIP 且用户展开导航时，树与内容并排；窄栏两者二选一，由内容头部的返回按钮切换。
-func renderFileManagerPanel(c *ui.Context, s *chatState) {
+func renderFileManagerPanel(s *chatState) {
 	if s == nil {
 		return
 	}
+	c := ui.Current()
+	s.bindUIContext(c)
 	st := getFileManagerState(s)
 	if st == nil {
 		return
 	}
-
-	s.applyFileManagerUpdates()
-
-	threadID, workDir := getSelectedThreadWorkDir(s)
-	if threadID != "" && workDir != "" {
-		s.prepareFileManagerTree(threadID)
-	}
-
-	fileManagerMu.Lock()
-	syncFileManagerDirtyLocked(st)
-	width := st.width
-	navOpen := st.treeNavOpen
-	rawNavWidth := float32(0)
-	if st.tree != nil {
-		rawNavWidth = st.tree.navWidth
-	}
-	snap := fileManagerSnapshotLocked(st)
-	fileManagerMu.Unlock()
-
-	hasActive := false
-	if _, ok := snap.activeTab(); ok {
-		hasActive = true
-	}
-	narrow := width < fileTreeSplitMinWidth
-	treeOnly := !hasActive
-	if narrow {
-		treeOnly = !hasActive || snap.showList
-	}
-
-	// 单栏树切换到并排导航（或关闭最后标签切回单栏树）时，树节点会随父容器重挂；
-	// 若切屏前树持有焦点，需要把焦点带回重挂后的树节点。
 	fileManagerMu.Lock()
 	if st.tree != nil {
-		if st.tree.lastTreeOnlyInit && st.tree.lastTreeOnly != treeOnly && st.tree.wasFocused {
-			st.tree.focusPending = true
-		}
-		st.tree.lastTreeOnlyInit = true
-		st.tree.lastTreeOnly = treeOnly
+		fileTreeBindContextLocked(st.tree, c)
 	}
 	fileManagerMu.Unlock()
 
-	if treeOnly {
+	type fileManagerThreadDir struct {
+		threadID string
+		workDir  string
+	}
+	threadDirMemo := ui.NewMemo(func() fileManagerThreadDir {
+		s.selectionSignal().Get()
+		s.catalogSignal().Get()
+		getChatHeaderState(s).gitSignal().Get()
+		tid, wdir := getSelectedThreadWorkDir(s)
+		return fileManagerThreadDir{threadID: tid, workDir: wdir}
+	})
+
+	type fileManagerLayoutKey struct {
+		treeOnly bool
+		narrow   bool
+		navOpen  bool
+		threadID string
+		workDir  string
+	}
+	widthSig := st.widthSignal()
+	tabsRevSig := st.tabsRevSignal()
+	readLayout := func() (fileManagerLayoutKey, fileManagerPanelSnapshot, float32, float32) {
+		tabsRevSig.Get()
+		sigWidth := widthSig.Get()
+		td := threadDirMemo.Get()
+		tid, wdir := td.threadID, td.workDir
 		fileManagerMu.Lock()
-		st.previewFocusPath = ""
-		st.previewFocusPrefix = ""
+		syncFileManagerDirtyLocked(st)
+		width := st.width
+		if sigWidth > 0 {
+			width = sigWidth
+		}
+		navOpen := st.treeNavOpen
+		rawNavWidth := float32(0)
+		if st.tree != nil {
+			rawNavWidth = st.tree.navWidth
+		}
+		snap := fileManagerSnapshotLocked(st)
+		hasActive := false
+		if _, ok := snap.activeTab(); ok {
+			hasActive = true
+		}
+		narrow := width < fileTreeSplitMinWidth
+		treeOnly := !hasActive
+		if narrow {
+			treeOnly = !hasActive || snap.showList
+		}
+		if st.tree != nil {
+			if st.tree.lastTreeOnlyInit && st.tree.lastTreeOnly != treeOnly && st.tree.wasFocused {
+				st.tree.focusPending = true
+			}
+			st.tree.lastTreeOnlyInit = true
+			st.tree.lastTreeOnly = treeOnly
+		}
+		if treeOnly {
+			st.previewFocusPath = ""
+			st.previewFocusPrefix = ""
+		}
 		fileManagerMu.Unlock()
+		return fileManagerLayoutKey{
+			treeOnly: treeOnly,
+			narrow:   narrow,
+			navOpen:  navOpen,
+			threadID: tid,
+			workDir:  wdir,
+		}, snap, width, rawNavWidth
 	}
 
-	panel := inspectorFollowSurface(c, s, threadID, "file-manager-panel").
-		Fill().
-		Background(ThemeWindowBg(c)).
-		BorderWidth(0, 0, 0, Hairline).
-		BorderColor(ThemeBorder(c)).
-		Children(func() {
-			switch {
-			case treeOnly:
-				renderFileManagerNavigation(c, s, threadID, workDir)
-			case narrow:
-				renderFileManagerContent(c, s, snap, true, navOpen)
-			default:
-				ui.Row(c.Key("file-manager-split-nav")).
-					FillWidth().
-					FillHeight().
-					Children(func() {
-						if navOpen {
-							navWidth := fileTreeClampNavWidth(rawNavWidth, width)
-							navCol := ui.Column(c.Key("file-manager-nav-column")).
-								Label(locale.T("sideFileNavLabel")).
-								Width(navWidth).
-								Shrink(0).
-								FillHeight().
-								Clip().
-								Transition(motionCollapse(c)).
-								Children(func() {
-									renderFileManagerNavigation(c, s, threadID, workDir)
-								})
-							renderFileManagerNavHandle(c, s, width, navCol)
-						}
-						ui.Column(c.Key("file-manager-content-column")).
-							Grow(1).
-							MinWidth(0).
-							FillHeight().
-							Transition(motionCollapse(c)).
-							Children(func() {
-								renderFileManagerContent(c, s, snap, false, navOpen)
-							})
-					})
+	if ins := inspectorSession(s); ins != nil {
+		tabsSig, _ := s.inspectorTabsSignal(readInspectorTabsSnapshot(s, ins))
+		type fileManagerActiveWatch struct {
+			threadID string
+			workDir  string
+			visible  bool
+		}
+		ui.Watch(func() fileManagerActiveWatch {
+			tabsSig.Get()
+			td := threadDirMemo.Get()
+			curIns := inspectorSession(s)
+			visible := false
+			if curIns != nil {
+				s.mu.Lock()
+				visible = curIns.Open && curIns.Active == sidePaneFileID
+				s.mu.Unlock()
+			}
+			return fileManagerActiveWatch{
+				threadID: td.threadID,
+				workDir:  td.workDir,
+				visible:  visible,
+			}
+		}, func(cur, _ fileManagerActiveWatch) {
+			if cur.threadID == "" || cur.workDir == "" {
+				return
+			}
+			s.prepareFileManagerTree(cur.threadID)
+			if cur.visible {
+				if curIns := inspectorSession(s); curIns != nil {
+					s.mu.Lock()
+					files := curIns.Files
+					s.mu.Unlock()
+					fileTreeWatchTick(s, files, cur.threadID)
+				}
 			}
 		})
-
-	panelFocused := panel.FocusWithin()
-	fileManagerMu.Lock()
-	st.panelFocused = panelFocused
-	fileManagerMu.Unlock()
-	if !fileManagerOpsOpen(s) {
-		if panel.Shortcut(ui.Cmd, ui.KeyF) {
-			fileManagerFocusSearch(s)
-		}
-		if panel.Shortcut(ui.Cmd, ui.KeyR) {
-			fileManagerRefresh(s)
-		}
-		if panel.Shortcut(ui.Cmd|ui.Shift, ui.KeyBracketLeft) {
-			fileManagerStepTab(s, -1)
-		}
-		if panel.Shortcut(ui.Cmd|ui.Shift, ui.KeyBracketRight) {
-			fileManagerStepTab(s, 1)
-		}
+	} else {
+		ui.Watch(threadDirMemo.Get, func(td, _ fileManagerThreadDir) {
+			if td.threadID != "" && td.workDir != "" {
+				s.prepareFileManagerTree(td.threadID)
+			}
+		})
 	}
 
+	layoutMemo := ui.NewMemo(func() fileManagerLayoutKey {
+		k, _, _, _ := readLayout()
+		return k
+	})
+
+	initThreadID, _ := getSelectedThreadWorkDir(s)
+	panel := inspectorFollowSurface(s, initThreadID, "file-manager-panel").
+		Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(style.Palette.Background), style.BorderColor(style.Palette.Border), style.BorderWidth(0, 0, 0, Hairline))
+	fileManagerMu.Lock()
+	st.panel = panel
+	fileManagerMu.Unlock()
+	ui.OnCleanup(func() {
+		fileManagerMu.Lock()
+		if st.panel == panel {
+			st.panel = ui.Element{}
+			st.panelFocused = false
+		}
+		fileManagerMu.Unlock()
+	})
+	ui.Watch(panel.FocusWithin, func(on, _ bool) {
+		fileManagerMu.Lock()
+		if st.panel == panel {
+			st.panelFocused = on
+		}
+		fileManagerMu.Unlock()
+	})
+	panel.OnKey(func(k ui.KeyEvent) bool {
+		if fileManagerOpsOpen(s) {
+			return false
+		}
+		switch {
+		case k.Mods == ui.Cmd && k.Key == ui.KeyF:
+			return fileManagerFocusSearch(s)
+		case k.Mods == ui.Cmd && k.Key == ui.KeyR:
+			return fileManagerRefresh(s)
+		case k.Mods == (ui.Cmd|ui.Shift) && k.Key == ui.KeyBracketLeft:
+			return fileManagerStepTab(s, -1)
+		case k.Mods == (ui.Cmd|ui.Shift) && k.Key == ui.KeyBracketRight:
+			return fileManagerStepTab(s, 1)
+		}
+		return false
+	})
+
+	peekSnap := func() fileManagerPanelSnapshot {
+		fileManagerMu.Lock()
+		defer fileManagerMu.Unlock()
+		return fileManagerSnapshotLocked(st)
+	}
+
+	type fileManagerContentKey struct {
+		narrow bool
+	}
+	navVisible := func() bool {
+		lk := layoutMemo.Get()
+		return lk.treeOnly || (!lk.narrow && lk.navOpen)
+	}
+	showNavHandle := func() bool {
+		lk := layoutMemo.Get()
+		return !lk.treeOnly && !lk.narrow && lk.navOpen
+	}
+	showContent := func() bool {
+		return !layoutMemo.Get().treeOnly
+	}
+
+	panel.Children(func() {
+		ui.DynamicOn(threadDirMemo.Get, func(td fileManagerThreadDir) {
+			ui.Row().Key("file-manager-split-nav").
+				Style(style.Width(style.Fill), style.Height(style.Fill)).
+				Children(func() {
+					ui.Show(navVisible, func() {
+						navCol := ui.Column().Key("file-manager-nav-column").
+							Label(locale.T("sideFileNavLabel"))
+						if !layoutMemo.Peek().treeOnly {
+							navCol.Style(motionCollapse())
+						}
+						isTreeOnly := func() bool {
+							lk, _, _, _ := readLayout()
+							return lk.treeOnly
+						}
+						navWidth := func() float32 {
+							_, _, curW, curNavW := readLayout()
+							if st.tree != nil && st.tree.navWidthSig != nil {
+								if sigNavW := st.tree.navWidthSig.Get(); sigNavW > 0 {
+									curNavW = sigNavW
+								}
+							}
+							return fileTreeClampNavWidth(curNavW, curW)
+						}
+						navCol.Style(
+							style.Height(style.Fill),
+							style.Width(func() style.Length {
+								if isTreeOnly() {
+									return style.Fill
+								}
+								return style.Length(navWidth())
+							}),
+							style.NoShrink(func() bool { return !isTreeOnly() }),
+							style.When(func() bool { return !isTreeOnly() }, style.Overflow(style.Clip)),
+						).
+							Children(func() {
+								renderFileManagerNavigation(s, td.threadID, td.workDir)
+							})
+					})
+					ui.Show(showNavHandle, func() {
+						fileManagerMu.Lock()
+						initWidth := st.width
+						fileManagerMu.Unlock()
+						renderFileManagerNavHandle(s, initWidth)
+					})
+					ui.Show(showContent, func() {
+						ui.Column().Key("file-manager-content-column").
+							Style(style.Grow(1), style.MinWidth(0), style.Height(style.Fill)).
+							Children(func() {
+								ui.DynamicOn(func() fileManagerContentKey {
+									lk := layoutMemo.Get()
+									return fileManagerContentKey{narrow: lk.narrow}
+								}, func(ck fileManagerContentKey) {
+									renderFileManagerContent(s, peekSnap(), ck.narrow, layoutMemo.Peek().navOpen)
+								})
+							})
+					})
+				})
+		})
+	})
+
 	// 写操作弹窗与未保存丢弃确认弹窗挂在面板末尾：DialogBase 自己挂到 overlay root，不受面板裁剪影响。
-	renderFileManagerOpsDialog(c, s)
-	renderFileManagerDiscardDialog(c, s)
+	renderFileManagerOpsDialog(s)
+	renderFileManagerDiscardDialog(s)
 }
 
 // fileManagerThreadID 返回面板当前绑定的会话 ID（面包屑跳转等即时操作使用）。
@@ -480,85 +849,110 @@ func fileManagerThreadID(s *chatState) string {
 }
 
 // renderFileManagerSearchResults 渲染搜索结果列表：结果与目录列表共用同一套行渲染。
-func renderFileManagerSearchResults(c *ui.Context, s *chatState, searching bool, errMsg string, results []FileMatch, truncated bool) {
-	if errMsg != "" {
-		renderFileManagerError(c, s, "", errMsg, nil)
+func renderFileManagerSearchResults(s *chatState, st *fileManagerState, threadID string) {
+	if st == nil {
 		return
 	}
-	if searching && len(results) == 0 {
-		LoadingIndicator(c, "file-manager-search-loading", locale.T("sideFileSearching"), IconSM).Margin(ui.Auto)
-		return
-	}
-	if len(results) == 0 {
-		if truncated {
-			ui.Text(c, locale.T("sideFileSearchTruncated")).FontSize(uiFont(TypeFootnote)).TextColor(ThemeWarning(c)).Margin(ui.Auto)
-			return
-		}
-		EmptyState(c, EmptyStateProps{Icon: iconFileSearch, Title: locale.T("sideFileNoMatchingFiles"), Compact: true}).Margin(ui.Auto)
-		return
-	}
+	searchSig := st.searchSignal()
+	selectedSig := st.searchSelectedSignal()
+	revealSig := st.searchRevealSignal()
 
-	st := getFileManagerState(s)
-	selectedIdx := 0
-	reveal := false
-	threadID := ""
-	if st != nil {
-		fileManagerMu.Lock()
-		threadID = st.threadID
-		selectedIdx = st.searchSelected
-		if selectedIdx < 0 {
-			selectedIdx = 0
-		} else if selectedIdx >= len(results) {
-			selectedIdx = len(results) - 1
+	shapeMemo := ui.NewMemo(func() fileManagerSearchShape {
+		v := searchSig.Get()
+		switch {
+		case v.err != "":
+			return fileManagerSearchShape{kind: "err", errMsg: v.err}
+		case v.searching && len(v.results) == 0:
+			return fileManagerSearchShape{kind: "loading"}
+		case len(v.results) == 0 && v.truncated:
+			return fileManagerSearchShape{kind: "truncated-empty"}
+		case len(v.results) == 0:
+			return fileManagerSearchShape{kind: "empty"}
+		default:
+			return fileManagerSearchShape{kind: "results"}
 		}
-		st.searchSelected = selectedIdx
-		reveal = st.searchReveal
-		st.searchReveal = false
-		fileManagerMu.Unlock()
-	}
+	})
 
-	ui.Column(c.Key("file-manager-search-results")).
-		Gap(Hairline).
-		FillWidth().
-		Children(func() {
-			for i, match := range results {
-				idx := i
-				item := match
-				icon := IconFile()
-				if item.IsDir {
-					icon = IconFolder()
-				}
-				isSelected := idx == selectedIdx
-				renderFileManagerRow(c, s, fileManagerRowProps{
-					key:            "file-manager-search-item-" + item.Path,
-					icon:           icon,
-					name:           item.Path,
-					isDir:          item.IsDir,
-					selected:       isSelected,
-					scrollIntoView: isSelected && reveal,
-					threadID:       threadID,
-					entry:          FileEntry{Name: item.Name, Path: item.Path, IsDir: item.IsDir},
-					onOpen: func(pin bool, _ ui.Modifiers) {
-						if st != nil {
-							fileManagerMu.Lock()
-							st.searchSelected = idx
-							fileManagerMu.Unlock()
-						}
+	selectedPathMemo := ui.NewMemo(func() string {
+		res := searchSig.Get().results
+		if len(res) == 0 {
+			return ""
+		}
+		idx := selectedSig.Get()
+		if idx < 0 {
+			idx = 0
+		} else if idx >= len(res) {
+			idx = len(res) - 1
+		}
+		return res[idx].Path
+	})
+
+	ui.Dynamic(func() {
+		shape := shapeMemo.Get()
+		switch shape.kind {
+		case "err":
+			renderFileManagerError(s, "", shape.errMsg, nil)
+		case "loading":
+			LoadingIndicator("file-manager-search-loading", locale.T("sideFileSearching"), IconSM).Style(style.Margin(style.AutoMargin))
+		case "truncated-empty":
+			ui.Text(locale.T("sideFileSearchTruncated")).Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.Warning), style.Margin(style.AutoMargin))
+		case "empty":
+			EmptyState(EmptyStateProps{Icon: iconFileSearch, Title: locale.T("sideFileNoMatchingFiles"), Compact: true}).Style(style.Margin(style.AutoMargin))
+		case "results":
+			ui.Column().Key("file-manager-search-results").
+				Style(style.Gap(Hairline), style.Width(style.Fill)).
+				Children(func() {
+					ui.For(func() []FileMatch { return searchSig.Get().results }, func(item FileMatch) string {
+						return item.Path
+					}, func(item FileMatch) {
+						icon := IconFile()
 						if item.IsDir {
-							s.fileTreeRevealDir(threadID, item.Path)
-							return
+							icon = IconFolder()
 						}
-						s.openFileManagerFile(threadID, item.Path, pin)
-					},
+						row := renderFileManagerRow(s, fileManagerRowProps{
+							key:          "file-manager-search-item-" + item.Path,
+							icon:         icon,
+							name:         item.Path,
+							isDir:        item.IsDir,
+							selectedFn:   func() bool { return selectedPathMemo.Get() == item.Path },
+							threadID:     threadID,
+							entry:        FileEntry{Name: item.Name, Path: item.Path, IsDir: item.IsDir},
+							dblClickPins: true,
+							onOpen: func(pin bool, _ ui.Modifiers) {
+								res := searchSig.Peek().results
+								for i, m := range res {
+									if m.Path == item.Path {
+										selectedSig.Set(i)
+										break
+									}
+								}
+								revealSig.Set(false)
+								if item.IsDir {
+									s.fileTreeRevealDir(threadID, item.Path)
+									return
+								}
+								s.openFileManagerFile(threadID, item.Path, pin)
+							},
+						})
+						if row.Valid() {
+							mountedReveal := false
+							ui.Watch(func() bool {
+								return selectedPathMemo.Get() == item.Path && revealSig.Get()
+							}, func(on, _ bool) {
+								if mountedReveal && on && row.Valid() {
+									row.ScrollIntoView(ui.ScrollIntoViewOptions{})
+								}
+								mountedReveal = true
+							})
+						}
+					})
+					ui.Show(func() bool { return searchSig.Get().truncated }, func() {
+						ui.Text(locale.T("sideFileSearchTruncated")).
+							Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.Warning), style.Padding(Space2, Space1, 0, Space1))
+					})
 				})
-			}
-			if truncated {
-				ui.Text(c, locale.T("sideFileSearchTruncated")).
-					FontSize(uiFont(TypeFootnote)).
-					TextColor(ThemeWarning(c)).
-					Padding(Space2, Space1, 0, Space1)
-			}
-		})
+		}
+	})
 }
 
 // fileManagerRowProps 是列表行需要的展示与回调字段。
@@ -575,294 +969,420 @@ type fileManagerRowProps struct {
 	sortField      fileSortField
 	selected       bool
 	focused        bool
+	selectedFn     func() bool
+	focusedFn      func() bool
+	dropValidFn    func() bool
 	scrollIntoView bool
 	hasGit         bool
 	git            GitChangedFile
 	// threadID 与 entry 供右键菜单使用：菜单里的打开、复制路径与写操作都按它们做。
-	threadID string
-	entry    FileEntry
+	threadID     string
+	entry        FileEntry
+	dblClickPins bool
 	// onOpen 打开文件：pin 为 false 表示单击（临时预览），true 表示双击（固定 tab）。
 	onOpen func(pin bool, mods ui.Modifiers)
 }
 
 // renderFileManagerRow 渲染单行条目：图标、名称（或行内重命名输入框）、可选锁图标、Git 标记与悬停「更多操作」按钮。
 // Protected 条目点击无效（次要文字色、不绑定打开回调）。
-func renderFileManagerRow(c *ui.Context, s *chatState, props fileManagerRowProps) ui.Element {
+func renderFileManagerRow(s *chatState, props fileManagerRowProps) ui.Element {
 	st := getFileManagerState(s)
-	isRenaming := false
-	renameErr := ""
-	renameBusy := false
+	var isRenaming func() bool
+	var renameErr func() string
+	var renameBusy func() bool
+	var renameSig *ui.Signal[fileManagerInlineRename]
+	var renameDraftSig *ui.Signal[string]
 	if st != nil {
-		fileManagerMu.Lock()
-		if st.rename.active && st.rename.path == props.entry.Path && st.threadID == props.threadID {
-			isRenaming = true
-			renameErr = st.rename.err
-			renameBusy = st.rename.busy
+		renameSig = st.renameSignal()
+		renameDraftSig = st.renameDraftSignal()
+		isRenamingMemo := ui.NewMemo(func() bool {
+			rn := renameSig.Get()
+			return rn.active && rn.path == props.entry.Path && rn.threadID == props.threadID
+		})
+		renameErrMemo := ui.NewMemo(func() string {
+			rn := renameSig.Get()
+			if rn.active && rn.path == props.entry.Path && rn.threadID == props.threadID {
+				return rn.err
+			}
+			return ""
+		})
+		isRenaming = isRenamingMemo.Get
+		renameErr = renameErrMemo.Get
+		renameBusy = func() bool {
+			rn := renameSig.Get()
+			return rn.active && rn.path == props.entry.Path && rn.threadID == props.threadID && rn.busy
 		}
-		fileManagerMu.Unlock()
+	} else {
+		isRenaming = func() bool { return false }
+		renameErr = func() string { return "" }
+		renameBusy = func() bool { return false }
+	}
+	isSelected := func() bool {
+		if props.selectedFn != nil {
+			return props.selectedFn()
+		}
+		return props.selected
+	}
+	isFocused := func() bool {
+		if props.focusedFn != nil {
+			return props.focusedFn()
+		}
+		return props.focused
+	}
+	isDropValid := func() bool {
+		if props.dropValidFn != nil {
+			return props.dropValidFn()
+		}
+		return props.dropValid
 	}
 
 	buildRow := func() ui.Element {
-		row := ui.Row(c.Key(props.key)).
-			FillWidth().
-			Height(RowHeightCompact).
-			Padding(0, Space2).
-			Radius(RadiusXS).
-			Gap(Space2).
-			AlignItems(ui.Center)
-		rowHovered := row.Hovered()
-		if props.inTree && !props.deleted {
-			row.BorderWidth(1.5).BorderColor(ui.Color{}).Transition(motionFeedback(c))
-		}
-		if props.dropValid {
-			row.Background(ThemeAccentSubtle(c)).BorderColor(ThemeAccent(c))
-		} else if props.selected && !props.inTree {
-			row.Selected(true)
-		} else if !props.selected && rowHovered && !props.protected && !isRenaming {
-			row.Background(ThemeHover(c))
-		}
-		if props.scrollIntoView {
-			row.ScrollIntoView()
-		}
-
-		nameColor := ThemePrimaryText(c)
-		if props.ignored || props.protected {
-			nameColor = ThemeSecondaryText(c)
-		}
-
+		rowHovered := ui.NewSignal(false)
 		morePressed := false
-		showMore := !isRenaming && (rowHovered || props.selected || props.focused || row.FocusWithin())
+		var row ui.Element
+		hasRenameErr := func() bool { return isRenaming() && renameErr() != "" }
+		canRowHover := func() bool { return !isDropValid() && !isSelected() && !props.protected && !isRenaming() }
+		rowAttrs := []style.Attr{
+			style.Width(style.Fill),
+			style.Radius(RadiusXS),
+			style.Gap(Space2),
+			style.Height(func() style.Length {
+				if hasRenameErr() {
+					return style.Auto
+				}
+				return style.Length(RowHeightCompact)
+			}),
+			style.When(hasRenameErr, style.Of(
+				style.MinHeight(RowHeightCompact),
+				style.Padding(Space0, Space2),
+				style.Align(style.Start),
+			)),
+			style.When(func() bool { return !hasRenameErr() }, style.Of(
+				style.Padding(0, Space2),
+				style.Align(style.Center),
+			)),
+			style.Background(func() style.Color {
+				if isDropValid() {
+					return ThemeAccentSubtle()
+				}
+				if isSelected() && !props.inTree {
+					return ThemeSelected()
+				}
+				return style.Transparent
+			}),
+			style.When(canRowHover, style.Hover(style.Background(style.Palette.Text.Alpha(0.08)))),
+		}
+		if props.inTree && !props.deleted {
+			rowAttrs = append(rowAttrs,
+				style.BorderWidth(1.5),
+				style.BorderColor(func() style.Color {
+					if isDropValid() {
+						return ThemeAccent()
+					}
+					return style.Transparent
+				}),
+				motionFeedback(),
+			)
+		}
+		row = ui.Row().Key(props.key).
+			Style(rowAttrs...).
+			OnHover(rowHovered.Set)
+		if props.scrollIntoView {
+			row.ScrollIntoView(ui.ScrollIntoViewOptions{})
+		}
+
+		nameColor := func() style.Color {
+			if props.ignored || props.protected {
+				return ThemeSecondaryText()
+			}
+			return ThemePrimaryText()
+		}
+
+		var more ui.Element
+		moreFocused := ui.NewSignal(false)
+		showMore := func() bool {
+			_ = moreFocused.Get()
+			return !isRenaming() && (rowHovered.Get() || isSelected() || isFocused() || (more.Valid() && more.FocusVisible()))
+		}
 
 		// 右键菜单与行尾「更多操作」按钮共用同一套菜单项；重命名编辑中不抢右键。
-		if !isRenaming {
-			row.ContextMenu(fileManagerEntryMenu(c, s, props.threadID, props.entry))
+		row.ContextMenu(func(m *ui.Menu) {
+			if isRenaming() {
+				return
+			}
+			fileManagerEntryMenu(s, props.threadID, props.entry)(m)
+		})
+		if !props.protected && props.onOpen != nil {
+			if props.dblClickPins {
+				row.OnPointer(func(ev ui.PointerEvent) {
+					if isRenaming() {
+						return
+					}
+					if ev.Kind == ui.PointerRelease && ev.Button == 0 && !morePressed {
+						if ev.Clicks >= 2 {
+							props.onOpen(true, ev.Mods)
+						} else if ev.Clicks == 1 {
+							props.onOpen(false, ev.Mods)
+						}
+					}
+				})
+			} else {
+				c := ui.Current()
+				row.OnClick(func() {
+					if isRenaming() {
+						return
+					}
+					props.onOpen(false, c.Modifiers())
+				})
+			}
 		}
 
 		row.Children(func() {
-			iconColor := ThemeSecondaryText(c)
+			iconColor := style.Palette.TextMuted
 			if props.isDir {
-				iconColor = ThemeAccent(c)
+				iconColor = style.Palette.Accent
 			}
-			ui.Icon(c, props.icon).Size(IconSM, IconSM).TextColor(iconColor).Shrink(0)
+			ui.Icon(props.icon).Style(style.Width(IconSM), style.Height(IconSM), style.TextColor(iconColor), style.NoShrink(true))
 
-			if isRenaming && st != nil {
-				borderColor := ThemeAccent(c)
-				if renameErr != "" {
-					borderColor = ThemeDanger(c)
+			ui.Show(isRenaming, func() {
+				if st == nil {
+					return
 				}
-				in := ui.TextInput(c.Key(props.key+"-rename-input"), &st.rename.draft).
-					Label(locale.T("commonRename")).
-					FontSize(uiFont(TypeFootnote)).
-					TextColor(ThemePrimaryText(c)).
-					Background(ThemeSurfaceCard(c)).
-					BorderWidth(1.5).
-					BorderColor(borderColor).
-					Radius(RadiusXS).
-					Padding(0, Space1).
-					Height(ControlXS).
-					Grow(1).
-					MinWidth(0).
-					Disabled(renameBusy).
-					AutoFocus()
-				if in.Changed() {
-					fileManagerMu.Lock()
-					if st.rename.active && st.rename.path == props.entry.Path {
-						st.rename.err = ""
-					}
-					fileManagerMu.Unlock()
-				}
-				in.OnTextKey(func(k ui.TextKey) bool {
-					if k.Key == ui.KeyEnter && k.Mods == 0 {
-						fileManagerMu.Lock()
-						if st.rename.active && st.rename.path == props.entry.Path {
-							st.rename.draft = k.Text()
-						}
-						fileManagerMu.Unlock()
-						s.submitFileManagerInlineRename(true)
-						return true
-					}
-					if k.Key == ui.KeyEscape {
-						s.cancelFileManagerInlineRename(true)
-						return true
-					}
-					return false
-				})
-				// 失焦提交：获得过焦点后又失去才算失焦，避免 AutoFocus 生效前的首帧误提交。
-				focused := in.Focused()
-				fileManagerMu.Lock()
-				stillRenaming := st.rename.active && st.rename.path == props.entry.Path
-				blurred := stillRenaming && !st.rename.busy && st.rename.hadFocus && !focused
-				if stillRenaming {
-					if focused {
-						if !st.rename.hadFocus && st.rename.needSelect {
-							in.SetTextSelection(0, fileManagerRenameSelectEnd(st.rename.draft, props.isDir))
-							st.rename.needSelect = false
-						}
-						st.rename.hadFocus = true
-					} else {
-						st.rename.hadFocus = false
-					}
-				}
-				fileManagerMu.Unlock()
-				if blurred {
-					s.submitFileManagerInlineRename(false)
-				}
-				return
-			}
-
-			renderName := func(grow bool) {
-				nameText := ui.Text(c, props.name).
-					FontSize(uiFont(TypeFootnote)).
-					TextColor(nameColor).
-					SingleLine().
-					TruncateMiddle().
-					MinWidth(0)
-				if grow {
-					nameText.Grow(1)
-				} else {
-					nameText.Shrink(1)
-				}
-				if props.entry.Path != "" && nameText.Truncated() {
-					nameText.Tooltip(props.entry.Path)
-				}
-			}
-			if props.protected {
-				ui.Row(c.Key(props.key + "-name-wrap")).
-					Grow(1).
-					MinWidth(0).
-					AlignItems(ui.Center).
-					Gap(Space1).
+				ui.Column().Key(props.key+"-rename-box").
+					Style(style.Grow(1), style.MinWidth(0), style.Gap(Space0)).
 					Children(func() {
-						renderName(false)
-						ui.Icon(c, IconLock()).
-							Size(12, 12).
-							TextColor(ThemeSecondaryText(c)).
-							Shrink(0)
+						var in *ui.TextInputElement
+						in = ui.TextInput(renameDraftSig).
+							OnTextKey(func(k ui.TextKey) bool {
+								if k.Key == ui.KeyEnter && k.Mods == 0 {
+									renameDraftSig.Set(k.Text())
+									s.submitFileManagerInlineRename(true)
+									return true
+								}
+								if k.Key == ui.KeyEscape {
+									s.cancelFileManagerInlineRename(true)
+									return true
+								}
+								return false
+							})
+						in.Key(props.key+"-rename-input").
+							Label(locale.T("commonRename")).
+							Style(
+								style.FontSize(uiFontBind(TypeFootnote)),
+								style.TextColor(style.Palette.Text),
+								style.Background(style.Palette.Surface),
+								style.BorderWidth(1.5),
+								style.BorderColor(func() style.Color {
+									if renameErr() != "" {
+										return ThemeDanger()
+									}
+									return ThemeAccent()
+								}),
+								style.Radius(RadiusXS),
+								style.Padding(0, Space1),
+								style.Height(ControlXS),
+								style.Width(style.Fill),
+								style.MinWidth(0),
+							).
+							Disabled(renameBusy).
+							AutoFocus().
+							OnFocus(func(focused bool) {
+								rn := renameSig.Peek()
+								stillRenaming := rn.active && rn.path == props.entry.Path && rn.threadID == props.threadID
+								blurred := stillRenaming && !rn.busy && rn.hadFocus && !focused
+								if stillRenaming {
+									if focused {
+										if !rn.hadFocus && rn.needSelect {
+											in.SetTextSelection(0, fileManagerRenameSelectEnd(renameDraftSig.Peek(), props.isDir))
+											rn.needSelect = false
+										}
+										rn.hadFocus = true
+									} else {
+										rn.hadFocus = false
+									}
+									renameSig.Set(rn)
+								}
+								if blurred {
+									s.submitFileManagerInlineRename(false)
+								}
+							})
+						watchValue(renameDraftSig, func(_ string) {
+							rn := renameSig.Peek()
+							if rn.active && rn.path == props.entry.Path && rn.threadID == props.threadID && rn.err != "" {
+								rn.err = ""
+								renameSig.Set(rn)
+							}
+						})
+						ui.Show(func() bool {
+							return renameErr() != ""
+						}, func() {
+							ui.Row().Key(props.key+"-rename-error").
+								Style(
+									style.Width(style.Fill),
+									style.Padding(Space0, Space2),
+									style.Radius(RadiusXS),
+									style.Background(style.Palette.Danger.Alpha(0.10)),
+									style.BorderWidth(Hairline),
+									style.BorderColor(style.Palette.Danger.Alpha(0.28)),
+								).
+								Children(func() {
+									ui.Text(renameErr).Style(style.FontSize(uiFontBind(TypeCaption)), style.TextColor(style.Palette.Danger))
+								})
+						})
 					})
-			} else {
-				renderName(true)
-			}
-
-			metaText := ""
-			if props.inTree && !props.isDir && !props.entry.IsSymlink && !props.deleted {
-				if props.sortField == fileSortModTime {
-					if !props.entry.ModTime.IsZero() {
-						metaText = formatRelativeTime(props.entry.ModTime)
+			}, func() {
+				renderName := func(grow bool) {
+					var growAttr style.Attr
+					if grow {
+						growAttr = style.Grow(1)
 					}
+					nameText := ui.Text(props.name).
+						Style(
+							style.FontSize(uiFontBind(TypeFootnote)),
+							style.TextColor(nameColor),
+							style.SingleLine(true),
+							style.MinWidth(0),
+							growAttr,
+						).TruncateMiddle()
+					if props.entry.Path != "" {
+						trunc := nameText.Truncated()
+						nameText.Tooltip(func() string {
+							if trunc.Get() {
+								return props.entry.Path
+							}
+							return ""
+						})
+					}
+				}
+				if props.protected {
+					ui.Row().Key(props.key+"-name-wrap").
+						Style(style.Grow(1), style.MinWidth(0), style.Align(style.Center), style.Gap(Space1)).
+						Children(func() {
+							renderName(false)
+							ui.Icon(IconLock()).
+								Style(style.Width(fileManagerIconLock), style.Height(fileManagerIconLock), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
+						})
 				} else {
-					metaText = formatFileSize(props.entry.Size)
+					renderName(true)
 				}
-			}
+			})
 
-			if metaText != "" || props.hasGit {
-				trailing := ui.Row(c.Key(props.key + "-trailing")).
-					Shrink(0).
-					AlignItems(ui.Center).
-					Gap(Space1)
-				if showMore {
-					trailing.Opacity(0)
+			ui.Dynamic(func() {
+				entry := props.entry
+				sortField := props.sortField
+				hasGit := props.hasGit
+				git := props.git
+				deleted := props.deleted
+				if props.inTree && st != nil {
+					fileManagerMu.Lock()
+					tree := st.tree
+					fileManagerMu.Unlock()
+					if tree != nil {
+						if tree.treeRev != nil {
+							tree.treeRev.Get()
+						}
+						if tree.sortSig != nil {
+							tree.sortSig.Get()
+						}
+						fileManagerMu.Lock()
+						sortField = tree.sort.Field
+						if tree.onlyChanged {
+							_, _, changedEntries := fileTreeChangedRowsLocked(tree)
+							if ce, ok := changedEntries[props.entry.Path]; ok {
+								entry = ce
+							}
+						} else if te, ok := tree.entries[props.entry.Path]; ok {
+							entry = te
+						}
+						git, hasGit = fileTreeStatusLocked(tree, entry.Path, entry.IsDir)
+						deleted = tree.onlyChanged && hasGit && git.Status == "D"
+						fileManagerMu.Unlock()
+					}
 				}
-				trailing.Children(func() {
-					if metaText != "" {
-						ui.Text(c, metaText).
-							FontSize(uiFont(TypeCaption)).
-							FontFeatures("tnum").
-							TextColor(ThemeSecondaryText(c)).
-							SingleLine().
-							Shrink(0)
+				metaText := ""
+				if props.inTree && !props.isDir && !entry.IsSymlink && !deleted {
+					if sortField == fileSortModTime {
+						if !entry.ModTime.IsZero() {
+							metaText = formatRelativeTime(entry.ModTime)
+						}
+					} else {
+						metaText = formatFileSize(entry.Size)
 					}
-					if props.hasGit {
-						renderFileTreeGitTag(c, "file-tree-git-"+props.entry.Path, props.git)
-					}
-				})
-			}
+				}
+				if metaText != "" || hasGit {
+					ui.Row().Key(props.key+"-trailing").
+						Style(
+							style.NoShrink(true),
+							style.Align(style.Center),
+							style.Gap(Space1),
+							style.Opacity(func() float32 {
+								if showMore() {
+									return 0
+								}
+								return 1
+							}),
+						).
+						Hidden(isRenaming).
+						Children(func() {
+							if metaText != "" {
+								ui.Text(metaText).
+									Style(style.FontSize(uiFontBind(TypeCaption)), style.FontFeatures("tnum"), style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.NoShrink(true))
+							}
+							if hasGit {
+								renderFileTreeGitTag("file-tree-git-"+entry.Path, git)
+							}
+						})
+				}
+			})
 
 			// 菜单选中项只交给下一帧仍构建的按钮，指针移进菜单后行不再悬停，所以常驻构建并用 Hidden 隐藏。
 			// 按钮叠在行尾，避免悬停时行宽与文件名截断位置跳动。
-			moreWrap := ui.Row(c.Key(props.key + "-more-wrap")).
-				Absolute().
-				Right(Space2).
-				Top(0).
-				Bottom(0).
-				AlignItems(ui.Center).
-				Hidden(!showMore)
+			moreWrap := ui.Row().Key(props.key+"-more-wrap").
+				Style(style.Position(style.Absolute), style.Right(Space2), style.Top(0), style.Bottom(0), style.Align(style.Center)).
+				Hidden(func() bool { return !showMore() })
 			moreWrap.Children(func() {
-				more := ui.ButtonBase(c.Key(props.key+"-more")).
+				more = ui.ButtonBase().Key(props.key+"-more").
 					Label(locale.T("sideSidebarMoreActions")).
 					Tooltip(locale.T("sideSidebarMoreActions")).
-					KeepFocus().
-					Radius(RadiusXS).
-					Padding(Hairline, Space1).
-					Cursor(ui.CursorPointer)
-				focusRing(c, more)
-				moreScale := motionPressScale(c, more, "button-press-scale", more.Pressed())
-				more.Scale(moreScale, moreScale)
-				if more.Hovered() {
-					more.Background(ThemeSelected(c))
-				}
-				if more.Pressed() {
-					morePressed = true
-				}
-				more.Menu(fileManagerEntryMenu(c, s, props.threadID, props.entry))
+					Style(
+						style.Radius(RadiusXS),
+						style.Padding(Hairline, Space1),
+						style.Cursor(style.CursorPointer),
+						style.Hover(style.Background(style.Palette.Text.Alpha(0.12))),
+						composerPressStyle(true),
+					).
+					OnFocus(moreFocused.Set).
+					OnPointer(func(ev ui.PointerEvent) {
+						switch ev.Kind {
+						case ui.PointerPress:
+							if ev.Button == 0 {
+								morePressed = true
+							}
+						case ui.PointerRelease, ui.PointerCancel:
+							morePressed = false
+						}
+					})
+				focusRing(more)
+				more.Menu(fileManagerEntryMenu(s, props.threadID, props.entry))
 				more.Children(func() {
-					ui.Icon(c, IconMoreHorizontal()).
-						Size(IconSM, IconSM).
-						TextColor(ThemeSecondaryText(c))
+					ui.Icon(IconMoreHorizontal()).
+						Style(style.Width(IconSM), style.Height(IconSM), style.TextColor(style.Palette.TextMuted))
 				})
 			})
-
-			if !props.protected && !morePressed && props.onOpen != nil {
-				// 双击固定预览，单击只开临时 tab；双击先于 Clicked 拦下。
-				if row.DoubleClicked() {
-					props.onOpen(true, 0)
-				} else if row.Clicked() {
-					props.onOpen(false, row.ClickModifiers())
-				}
-			}
 		})
 		return row
 	}
 
-	if !isRenaming {
-		return buildRow()
-	}
-
-	var rowEl ui.Element
-	ui.Column(c.Key(props.key + "-rename-box")).
-		FillWidth().
-		Children(func() {
-			rowEl = buildRow()
-			if renameErr != "" {
-				ui.Row(c.Key(props.key+"-rename-error")).
-					FillWidth().
-					Margin(Space0, Space2, Space1, Space7).
-					Padding(Space0, Space2).
-					Radius(RadiusXS).
-					Background(ThemeDanger(c).Alpha(0.10)).
-					Border(Hairline, ThemeDanger(c).Alpha(0.28)).
-					Children(func() {
-						ui.Text(c, renameErr).
-							FontSize(uiFont(TypeCaption)).
-							TextColor(ThemeDanger(c)).
-							Wrap()
-					})
-			}
-		})
-	return rowEl
+	return buildRow()
 }
 
 // renderFileManagerTag 渲染行内单字母状态标签。
-func renderFileManagerTag(c *ui.Context, key, label string, color ui.Color) {
-	ui.Row(c.Key(key)).
-		Padding(Hairline, Space1).
-		Radius(RadiusXS).
-		Background(color.Alpha(0.12)).
-		Shrink(0).
+func renderFileManagerTag(key, label string, color style.Color) {
+	ui.Row().Key(key).
+		Style(style.Padding(Hairline, Space1), style.Radius(RadiusXS), style.Background(color.Alpha(0.12)), style.NoShrink(true)).
 		Children(func() {
-			ui.Text(c, label).
-				FontSize(uiFont(TypeCaption)).
-				FontWeight(500).
-				TextColor(color)
+			ui.Text(label).
+				Style(style.FontSize(uiFontBind(TypeCaption)), style.FontWeight(500), style.TextColor(color))
 		})
 }
 
@@ -876,27 +1396,18 @@ func fileManagerEntryIcon(entry FileEntry) *ui.SVG {
 
 // renderFileManagerError 渲染面板内的错误行（不弹窗），可选重试按钮。
 // keyPrefix 用于区分同时渲染的两栏。
-func renderFileManagerError(c *ui.Context, s *chatState, keyPrefix, errMsg string, onRetry func()) {
-	ui.Column(c.Key(keyPrefix + "file-manager-error")).
-		Center().
-		Gap(Space3).
-		Margin(ui.Auto).
+func renderFileManagerError(s *chatState, keyPrefix, errMsg string, onRetry func()) {
+	ui.Column().Key(keyPrefix+"file-manager-error").
+		Style(style.Align(style.Center), style.Justify(style.Center), style.Gap(Space3), style.Margin(style.AutoMargin)).
 		Children(func() {
-			ui.Icon(c, IconOctagonAlert()).
-				Size(fileManagerIconAlert, fileManagerIconAlert).
-				TextColor(ThemeDanger(c).Alpha(0.6))
-			ui.Text(c, locale.T("sideFileReadFailed")).
-				FontSize(uiFont(TypeBody)).
-				FontWeight(500).
-				TextColor(ThemePrimaryText(c))
-			ui.Text(c, errMsg).
-				FontSize(uiFont(TypeFootnote)).
-				MaxWidth(fileManagerErrorMaxWidth).
-				TextAlign(ui.Center).
-				Wrap().
-				TextColor(ThemeSecondaryText(c))
+			ui.Icon(IconOctagonAlert()).
+				Style(style.Width(fileManagerIconAlert), style.Height(fileManagerIconAlert), style.TextColor(style.Palette.Danger.Alpha(0.6)))
+			ui.Text(locale.T("sideFileReadFailed")).
+				Style(style.FontSize(uiFontBind(TypeBody)), style.FontWeight(500), style.TextColor(style.Palette.Text))
+			ui.Text(errMsg).
+				Style(style.FontSize(uiFontBind(TypeFootnote)), style.MaxWidth(fileManagerErrorMaxWidth), style.TextAlign(style.Center), style.TextColor(style.Palette.TextMuted))
 			if onRetry != nil {
-				Button(c, ButtonOpts{
+				Button(ButtonOpts{
 					Key:     keyPrefix + "file-manager-error-retry",
 					Text:    locale.T("commonRetry"),
 					Variant: ButtonSecondary,
@@ -912,39 +1423,38 @@ func fileManagerPreviewFontSize(s *chatState) float32 {
 }
 
 // renderFileManagerPreviewToggle 渲染文件预览区的「预览/源码」分段切换。
-func renderFileManagerPreviewToggle(c *ui.Context, key string, preview bool, onToggle func(bool)) {
+func renderFileManagerPreviewToggle(key string, preview bool, onToggle func(bool)) {
 	selected := 1
 	if preview {
 		selected = 0
 	}
-	Segmented(c, key, &selected, []Segment{
+	selectedSig := ui.NewSignal(selected)
+	Segmented(key, selectedSig, []Segment{
 		{Label: locale.T("sideFileModePreview")},
 		{Label: locale.T("sideFileModeSource")},
 	}, func(idx int) {
 		onToggle(idx == 0)
-	}).Shrink(0)
+	}).Style(style.NoShrink(true))
 }
 
 // renderFileManagerMarkdownToggle 渲染 Markdown 文件的「预览/源码」切换。
-func renderFileManagerMarkdownToggle(c *ui.Context, s *chatState, tab fileManagerTabSnapshot, keyPrefix string) {
-	renderFileManagerPreviewToggle(c, keyPrefix+"file-manager-md-toggle", tab.mdPreview, func(preview bool) {
+func renderFileManagerMarkdownToggle(s *chatState, tab fileManagerTabSnapshot, keyPrefix string) {
+	renderFileManagerPreviewToggle(keyPrefix+"file-manager-md-toggle", tab.mdPreview, func(preview bool) {
 		s.setFileManagerTabMarkdownPreview(tab.path, preview)
 	})
 }
 
 // renderFileManagerFileBody 渲染某一栏的预览主体：文本（含 Markdown 预览）、图片或二进制提示。
-func renderFileManagerFileBody(c *ui.Context, s *chatState, tab fileManagerTabSnapshot, keyPrefix string) {
+func renderFileManagerFileBody(s *chatState, tab fileManagerTabSnapshot, keyPrefix string) {
 	if tab.fileErr != "" {
-		renderFileManagerError(c, s, keyPrefix, tab.fileErr, nil)
+		renderFileManagerError(s, keyPrefix, tab.fileErr, nil)
 		return
 	}
 	if tab.fileLoading && tab.content == "" && tab.imageBmp == nil {
-		ui.Row(c.Key(keyPrefix + "file-manager-file-loading")).
-			Gap(Space3).
-			AlignItems(ui.Center).
-			Margin(ui.Auto).
+		ui.Row().Key(keyPrefix+"file-manager-file-loading").
+			Style(style.Gap(Space3), style.Align(style.Center), style.Margin(style.AutoMargin)).
 			Children(func() {
-				LoadingIndicator(c, nil, locale.T("sideFileReading"), IconSM)
+				LoadingIndicator(nil, locale.T("sideFileReading"), IconSM)
 			})
 		return
 	}
@@ -952,34 +1462,28 @@ func renderFileManagerFileBody(c *ui.Context, s *chatState, tab fileManagerTabSn
 	switch tab.kind {
 	case "image":
 		if tab.imageBmp == nil {
-			LoadingIndicator(c, keyPrefix+"file-manager-image-loading", "", IconSM, ThemeAccent(c)).
-				Margin(ui.Auto)
+			LoadingIndicator(keyPrefix+"file-manager-image-loading", "", IconSM, ThemeAccent()).
+				Style(style.Margin(style.AutoMargin))
 			return
 		}
-		ui.Column(c.Key(keyPrefix + "file-manager-image-col")).
-			AlignItems(ui.Center).
-			Gap(Space3).
-			FillWidth().
+		ui.Column().Key(keyPrefix+"file-manager-image-col").
+			Style(style.Align(style.Center), style.Gap(Space3), style.Width(style.Fill)).
 			Children(func() {
-				img := ui.Image(c.Key(keyPrefix+"file-manager-image"), tab.imageBmp).
-					MaxWidthPercent(100).
-					Radius(RadiusXS)
+				stImg := style.Of(style.MaxWidth(style.Percent(100)), style.Radius(RadiusXS))
 				if w, h := tab.imageBmp.Size(); w > 0 && h > 0 {
-					img.AspectRatio(float32(w) / float32(h))
+					stImg = style.Of(stImg, style.AspectRatio(float32(w)/float32(h)))
 				}
+				ui.Image(tab.imageBmp).Key(keyPrefix + "file-manager-image").Style(stImg)
 			})
 	case "binary":
 		abs := fileManagerWorkspacePath(s, fileManagerThreadID(s), tab.path)
-		ui.Column(c.Key(keyPrefix + "file-manager-binary")).
-			Center().
-			Gap(Space3).
-			Margin(ui.Auto).
+		ui.Column().Key(keyPrefix+"file-manager-binary").
+			Style(style.Align(style.Center), style.Justify(style.Center), style.Gap(Space3), style.Margin(style.AutoMargin)).
 			Children(func() {
-				ui.Text(c, locale.T("sideFileCannotPreview")).
-					FontSize(uiFont(TypeFootnote)).
-					TextColor(ThemeSecondaryText(c))
+				ui.Text(locale.T("sideFileCannotPreview")).
+					Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.TextMuted))
 				if tab.binaryLocal {
-					Button(c, ButtonOpts{
+					Button(ButtonOpts{
 						Key:     keyPrefix + "file-manager-binary-open",
 						Text:    locale.T("sideFileOpenDefault"),
 						Variant: ButtonSecondary,
@@ -995,48 +1499,55 @@ func renderFileManagerFileBody(c *ui.Context, s *chatState, tab fileManagerTabSn
 			return
 		}
 		if tab.svgPreview && isInspectorSVGPath(tab.path) && tab.svg != nil {
-			renderFileManagerSVGPreview(c, tab, keyPrefix)
+			renderFileManagerSVGPreview(tab, keyPrefix)
 			return
 		}
 		mdPreview := tab.mdPreview && isMarkdownPath(tab.path)
 		if mdPreview && tab.content == "" {
-			ui.Text(c, locale.T("sideFileEmptyFile")).
-				FontSize(uiFont(TypeFootnote)).
-				TextColor(ThemeSecondaryText(c)).
-				Margin(ui.Auto)
+			ui.Text(locale.T("sideFileEmptyFile")).
+				Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.TextMuted), style.Margin(style.AutoMargin))
 			return
 		}
 		if mdPreview {
-			// Markdown 交给 markdown.View：表格、列表、代码块高亮都由它渲染，
-			// 正文默认可选中复制。配置按被预览文件所在目录绑定相对路径解析，正文比代码字号大一档。
 			baseDir := ""
 			if abs := fileManagerWorkspacePath(s, fileManagerThreadID(s), tab.path); abs != "" {
 				baseDir = filepath.Dir(abs)
 			} else if filepath.IsAbs(tab.path) {
 				baseDir = filepath.Dir(tab.path)
 			}
-			markdown.View(c.Key(keyPrefix+"file-manager-md-view"), tab.content, markdownDocOptions(c, s, fileManagerPreviewFontSize(s)+1, baseDir)).
-				FillWidth()
-		} else {
-			// 文本预览用只读代码编辑器：语法高亮、行号、可选中复制，滚动也由它管理。
-			inspectorFollowCodePreview(c, s, tab, keyPrefix)
-		}
-		if tab.limitReached {
-			ui.Text(c, locale.T("sideFilePreviewLimitReached")).
-				FontSize(uiFont(TypeFootnote)).
-				TextColor(ThemeWarning(c)).
-				Padding(Space3, 0, 0, 0)
-			return
-		}
-		if tab.hasMore {
-			Button(c, ButtonOpts{
-				Key:     keyPrefix + "file-manager-load-more",
-				Text:    locale.T("sideFileLoadMore"),
-				Loading: tab.fileLoading,
-				Variant: ButtonSecondary,
-				OnClick: func() { s.loadMoreFileManagerTab(tab.path) },
+			themedMarkdownBlock(func() {
+				markdown.View(tab.content, markdownDocOptions(s, fileManagerPreviewFontSize(s)+1, baseDir)).
+					Key(keyPrefix + "file-manager-md-view").
+					Style(style.Width(style.Fill))
 			})
+		} else {
+			inspectorFollowCodePreview(s, tab, keyPrefix)
 		}
+		ui.Dynamic(func() {
+			cur := tab
+			if st := getFileManagerState(s); st != nil {
+				st.tabsRevSignal().Get()
+				fileManagerMu.Lock()
+				if live, ok := fileManagerSnapshotLocked(st).tabByPath(tab.path); ok {
+					cur = live
+				}
+				fileManagerMu.Unlock()
+			}
+			if cur.limitReached {
+				ui.Text(locale.T("sideFilePreviewLimitReached")).
+					Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.Warning), style.Padding(Space3, 0, 0, 0))
+				return
+			}
+			if cur.hasMore {
+				Button(ButtonOpts{
+					Key:     keyPrefix + "file-manager-load-more",
+					Text:    locale.T("sideFileLoadMore"),
+					Loading: func() bool { return cur.fileLoading },
+					Variant: ButtonSecondary,
+					OnClick: func() { s.loadMoreFileManagerTab(cur.path) },
+				})
+			}
+		})
 	}
 }
 

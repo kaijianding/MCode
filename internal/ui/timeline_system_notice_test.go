@@ -3,6 +3,7 @@ package mcodeui
 import (
 	"testing"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -23,9 +24,9 @@ type systemNoticeTestRects struct {
 func renderSystemNoticeForTest(t *testing.T, id, text string) (*ui.Tester, systemNoticeTestRects) {
 	t.Helper()
 	s := &chatState{}
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c.Key("sys-notice-test-col")).Width(systemNoticeTestWidth).Children(func() {
-			renderSystemMessage(c, s, Message{ID: id, Role: "system", Text: text})
+	tt := ui.NewTester(func() {
+		ui.Column().Key("sys-notice-test-col").Style(style.Width(systemNoticeTestWidth)).Children(func() {
+			renderSystemMessage(s, Message{ID: id, Role: "system", Text: text})
 		})
 	}, 800, 200)
 	find := func(label string) ui.Rect {
@@ -59,7 +60,7 @@ func assertRulesCentered(t *testing.T, rects systemNoticeTestRects) {
 func TestRenderSystemMessageLongTextShrinksPill(t *testing.T) {
 	const text = "[编排] 已在本地提交 3cf1882；自动推送未开启，可在 Git 菜单手动推送"
 	tt, rects := renderSystemNoticeForTest(t, "sys-notice-long", text)
-	if !tt.HasText(text) {
+	if !hasText(tt, text) {
 		t.Fatalf("长文本通知未渲染，当前文本：%v", tt.Texts())
 	}
 	if rects.pill.X < -0.5 || rects.pill.W > systemNoticeTestWidth+0.5 || rects.pill.X+rects.pill.W > systemNoticeTestWidth+0.5 {

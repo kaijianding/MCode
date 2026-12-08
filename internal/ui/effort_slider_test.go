@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mcode/internal/testenv"
@@ -57,8 +58,8 @@ func TestEffortSliderCardInteraction(t *testing.T) {
 	testenv.TempHome(t)
 	efforts := []string{"low", "medium", "high", "max"}
 	current := "low"
-	tt := ui.NewTester(func(c *ui.Context) {
-		renderEffortSliderCard(c, EffortSliderCardProps{
+	tt := ui.NewTester(func() {
+		renderEffortSliderCard(EffortSliderCardProps{
 			ModelTitle: "Claude 3.7 Sonnet",
 			Efforts:    efforts,
 			Current:    current,
@@ -71,7 +72,7 @@ func TestEffortSliderCardInteraction(t *testing.T) {
 		t.Fatalf("missing slider: %+v", r)
 	}
 	// 滑轨左右各留半个滑块宽度（32）的内边距，点击 0.55 处吸附到 high。
-	tt.ClickAt(r.X+40+(r.W-80)*0.55, r.Y+r.H/2)
+	tt.ClickAt(ui.Point{X: r.X + 40 + (r.W-80)*0.55, Y: r.Y + r.H/2})
 	if current != "high" {
 		t.Fatalf("click must snap to high, got %q", current)
 	}
@@ -90,10 +91,10 @@ func TestEffortSliderCardInteraction(t *testing.T) {
 			t.Fatalf("tier label %q must not be rendered as standalone text", label)
 		}
 	}
-	if !tt.HasText("Claude 3.7 Sonnet") {
+	if !hasText(tt, "Claude 3.7 Sonnet") {
 		t.Fatalf("expected model title Claude 3.7 Sonnet, got %v", tt.Texts())
 	}
-	info, ok := tt.Access("推理强度")
+	info, ok := tt.AccessNamed("推理强度")
 	if !ok || info.Value != "Max" {
 		t.Fatalf("expected slider value Max, got (%+v, %v)", info, ok)
 	}
@@ -102,22 +103,22 @@ func TestEffortSliderCardInteraction(t *testing.T) {
 func TestEffortSliderCardSingleLevel(t *testing.T) {
 	testenv.TempHome(t)
 	// 无档位或只有 1 档时不显示说明文字也不渲染滑轨。
-	tt := ui.NewTester(func(c *ui.Context) {
-		renderEffortSliderCard(c, EffortSliderCardProps{})
+	tt := ui.NewTester(func() {
+		renderEffortSliderCard(EffortSliderCardProps{})
 	}, 330, 240)
 	tt.Frame()
-	if tt.HasText("不支持调节强度") {
+	if hasText(tt, "不支持调节强度") {
 		t.Fatalf("model without efforts must not show no-effort hint: %v", tt.Texts())
 	}
 	if _, ok := tt.Find("推理强度"); ok {
 		t.Fatalf("model without efforts must hide slider: %v", tt.Texts())
 	}
 
-	tt = ui.NewTester(func(c *ui.Context) {
-		renderEffortSliderCard(c, EffortSliderCardProps{Efforts: []string{"medium"}})
+	tt = ui.NewTester(func() {
+		renderEffortSliderCard(EffortSliderCardProps{Efforts: []string{"medium"}})
 	}, 330, 240)
 	tt.Frame()
-	if tt.HasText("不支持调节强度") {
+	if hasText(tt, "不支持调节强度") {
 		t.Fatalf("single-level model must not show the no-effort hint: %v", tt.Texts())
 	}
 	if _, ok := tt.Find("推理强度"); ok {
@@ -137,17 +138,17 @@ func TestEffortSliderHidesSingleEffort(t *testing.T) {
 		{name: "two", efforts: []string{"low", "high"}, wantSlider: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			tt := ui.NewTester(func(c *ui.Context) {
-				renderEffortSliderCard(c, EffortSliderCardProps{
+			tt := ui.NewTester(func() {
+				renderEffortSliderCard(EffortSliderCardProps{
 					ModelTitle: "Test Model",
 					Efforts:    tc.efforts,
 				})
 			}, 330, 240)
 			tt.Frame()
-			if tt.HasText("不支持调节强度") {
+			if hasText(tt, "不支持调节强度") {
 				t.Fatalf("unexpected no-effort hint: %v", tt.Texts())
 			}
-			_, hasSlider := tt.Access("推理强度")
+			_, hasSlider := tt.AccessNamed("推理强度")
 			if hasSlider != tc.wantSlider {
 				t.Fatalf("hasSlider = %v, want %v (texts=%v)", hasSlider, tc.wantSlider, tt.Texts())
 			}
@@ -308,19 +309,19 @@ func TestEffortThumbLabel(t *testing.T) {
 
 // 测试 effortBrandColor：已知 provider 映射与未知 provider 回退主题 accent。
 func TestEffortBrandColor(t *testing.T) {
-	white := ui.RGB(255, 255, 255)
+	white := style.RGB(255, 255, 255)
 	cases := []struct {
 		provider string
-		want     ui.Color
+		want     style.Color
 	}{
-		{provider: "claude", want: ui.Hex("#D97757")},
-		{provider: "Claude", want: ui.Hex("#D97757")},
-		{provider: "codex", want: ui.Hex("#10A37F")},
-		{provider: "gemini", want: ui.Hex("#4285F4")},
-		{provider: "antigravity", want: ui.Hex("#4285F4")},
-		{provider: "agy", want: ui.Hex("#4285F4")},
-		{provider: "deepseek", want: ui.Hex("#4D6BFE")},
-		{provider: "meta", want: ui.Hex("#0082FB")},
+		{provider: "claude", want: style.Hex("#D97757")},
+		{provider: "Claude", want: style.Hex("#D97757")},
+		{provider: "codex", want: style.Hex("#10A37F")},
+		{provider: "gemini", want: style.Hex("#4285F4")},
+		{provider: "antigravity", want: style.Hex("#4285F4")},
+		{provider: "agy", want: style.Hex("#4285F4")},
+		{provider: "deepseek", want: style.Hex("#4D6BFE")},
+		{provider: "meta", want: style.Hex("#0082FB")},
 		// 黑白标识品牌统一白色
 		{provider: "cursor", want: white},
 		{provider: "opencode", want: white},
@@ -330,9 +331,9 @@ func TestEffortBrandColor(t *testing.T) {
 		{provider: "omp", want: white},
 		{provider: "commandcode", want: white},
 		{provider: "zai", want: white},
-		// 未知 provider 回退深色主题 accent
-		{provider: "no-such-provider", want: ColorAccentDark},
-		{provider: "", want: ColorAccentDark},
+		// 未知 provider 回退当前主题 accent
+		{provider: "no-such-provider", want: ThemeAccent()},
+		{provider: "", want: ThemeAccent()},
 	}
 	for _, tc := range cases {
 		if got := effortBrandColor(tc.provider); got != tc.want {
@@ -366,14 +367,14 @@ func TestEffortTrackEffect(t *testing.T) {
 func TestEffortTitleColors(t *testing.T) {
 	plain := effortTitleColor(EffortSliderCardProps{}) // 普通档：accent 提亮色
 	gold := effortFastColor()
-	claude := ui.Hex("#D97757")
-	codex := ui.Hex("#10A37F")
+	claude := style.Hex("#D97757")
+	codex := style.Hex("#10A37F")
 
 	cases := []struct {
 		name       string
 		mutate     func(p *EffortSliderCardProps)
-		wantFrom   ui.Color
-		wantTo     ui.Color
+		wantFrom   style.Color
+		wantTo     style.Color
 		wantColors int // 去重后颜色数量：实色 1，渐变 2
 	}{
 		{
@@ -454,7 +455,7 @@ func TestEffortTitleColors(t *testing.T) {
 				SupportsFast: true,
 			}
 			tc.mutate(&p)
-			from, to := effortTitleColors(nil, p)
+			from, to := effortTitleColors(p)
 			if from != tc.wantFrom || to != tc.wantTo {
 				t.Fatalf("effortTitleColors = (%v, %v), want (%v, %v)", from, to, tc.wantFrom, tc.wantTo)
 			}
@@ -473,8 +474,8 @@ func TestEffortTitleColors(t *testing.T) {
 func TestEffortSliderCardShowsCurrentTierTitle(t *testing.T) {
 	testenv.TempHome(t)
 	current := "low"
-	tt := ui.NewTester(func(c *ui.Context) {
-		renderEffortSliderCard(c, EffortSliderCardProps{
+	tt := ui.NewTester(func() {
+		renderEffortSliderCard(EffortSliderCardProps{
 			ModelTitle: "Claude 3.7 Sonnet",
 			Efforts:    []string{"low", "medium", "high", "max"},
 			Current:    current,
@@ -482,13 +483,13 @@ func TestEffortSliderCardShowsCurrentTierTitle(t *testing.T) {
 		})
 	}, 352, 260)
 	tt.Frame()
-	if !tt.HasText("Claude 3.7 Sonnet") {
+	if !hasText(tt, "Claude 3.7 Sonnet") {
 		t.Fatalf("expected title 'Claude 3.7 Sonnet', got %v", tt.Texts())
 	}
 	if tt.HasText("Low") || tt.HasText("当前：") {
 		t.Fatalf("tier text and current-tier row must not appear as card text, got %v", tt.Texts())
 	}
-	if info, ok := tt.Access("推理强度"); !ok || info.Value != "Low" {
+	if info, ok := tt.AccessNamed("推理强度"); !ok || info.Value != "Low" {
 		t.Fatalf("expected initial slider value 'Low', got (%+v, %v)", info, ok)
 	}
 
@@ -496,15 +497,15 @@ func TestEffortSliderCardShowsCurrentTierTitle(t *testing.T) {
 	if !ok {
 		t.Fatal("missing slider")
 	}
-	tt.ClickAt(r.X+40+(r.W-80), r.Y+r.H/2)
+	tt.ClickAt(ui.Point{X: r.X + 40 + (r.W - 80), Y: r.Y + r.H/2})
 	if current != "max" {
 		t.Fatalf("click must snap to max, got %q", current)
 	}
 	tt.Frame()
-	if !tt.HasText("Claude 3.7 Sonnet") || tt.HasText("Max") {
+	if !tt.HasExactText("Claude 3.7 Sonnet") || tt.HasText("Max") {
 		t.Fatalf("title must remain model name and not show 'Max' as card text, got %v", tt.Texts())
 	}
-	if info, ok := tt.Access("推理强度"); !ok || info.Value != "Max" {
+	if info, ok := tt.AccessNamed("推理强度"); !ok || info.Value != "Max" {
 		t.Fatalf("expected slider value 'Max' after change, got (%+v, %v)", info, ok)
 	}
 }
@@ -513,8 +514,8 @@ func TestEffortSliderCardShowsCurrentTierTitle(t *testing.T) {
 func TestEffortSliderCardShowsModelTitleAndPillTier(t *testing.T) {
 	testenv.TempHome(t)
 	current := "low"
-	tt := ui.NewTester(func(c *ui.Context) {
-		renderEffortSliderCard(c, EffortSliderCardProps{
+	tt := ui.NewTester(func() {
+		renderEffortSliderCard(EffortSliderCardProps{
 			ProviderID: "claude",
 			ModelTitle: "Claude Opus 4.6",
 			Efforts:    []string{"low", "medium", "high", "max"},
@@ -537,7 +538,7 @@ func TestEffortSliderCardShowsModelTitleAndPillTier(t *testing.T) {
 	if got := countText("Claude Opus 4.6"); got != 1 {
 		t.Fatalf("expected single model title without duplicate subtitle, got count=%d texts=%v", got, tt.Texts())
 	}
-	if tt.FramePending() {
+	if tt.FrameRequested() {
 		t.Fatal("idle effort slider card must not request another frame")
 	}
 
@@ -546,7 +547,7 @@ func TestEffortSliderCardShowsModelTitleAndPillTier(t *testing.T) {
 		t.Fatal("missing slider")
 	}
 	// 点击首档聚焦滑块，再依次右移档位验证 Low -> Med -> High -> Max。
-	tt.ClickAt(r.X+32, r.Y+r.H/2)
+	tt.ClickAt(ui.Point{X: r.X + 32, Y: r.Y + r.H/2})
 	wantTiers := []string{"Low", "Med", "High", "Max"}
 	for i, want := range wantTiers {
 		if i > 0 {
@@ -556,7 +557,7 @@ func TestEffortSliderCardShowsModelTitleAndPillTier(t *testing.T) {
 		if got := countText("Claude Opus 4.6"); got != 1 {
 			t.Fatalf("step %d: expected model title once, got count=%d texts=%v", i, got, tt.Texts())
 		}
-		info, ok := tt.Access("推理强度")
+		info, ok := tt.AccessNamed("推理强度")
 		if !ok || info.Value != want {
 			t.Fatalf("step %d: slider value = (%q, %v), want %q", i, info.Value, ok, want)
 		}
@@ -576,8 +577,8 @@ func TestEffortLockedTip(t *testing.T) {
 // 测试配对说明行：主模型在标题行、加号与子代理模型在副标题行，主模型不重复出现。
 func TestEffortSliderCardPairedSubtitleRow(t *testing.T) {
 	testenv.TempHome(t)
-	tt := ui.NewTester(func(c *ui.Context) {
-		renderEffortSliderCard(c, EffortSliderCardProps{
+	tt := ui.NewTester(func() {
+		renderEffortSliderCard(EffortSliderCardProps{
 			Paired:         true,
 			IsBees:         false,
 			ModelTitle:     "模型A",
@@ -608,9 +609,9 @@ func TestEffortSliderCardRosterPairedLayout(t *testing.T) {
 	testenv.TempHome(t)
 	var selectBeesCalls, openLeadCalls int
 	var favClicked bool
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Width(modelPickerPanelWidth).Background(modelPickerPanelBg).Children(func() {
-			renderEffortSliderCard(c, EffortSliderCardProps{
+	tt := ui.NewTester(func() {
+		ui.Column().Style(style.Width(modelPickerPanelWidth), style.Background(modelPickerPanelBg)).Children(func() {
+			renderEffortSliderCard(EffortSliderCardProps{
 				KeyPrefix:     "roster-",
 				ProviderID:    "claude",
 				SwarmOn:       true,
@@ -657,13 +658,13 @@ func TestEffortSliderCardRosterPairedLayout(t *testing.T) {
 			t.Fatalf("缺少文案 %q, texts=%v", want, tt.Texts())
 		}
 	}
-	if tt.HasText("+") {
+	if hasText(tt, "+") {
 		t.Fatalf("双槽配对卡不应渲染多余的 '+': %v", tt.Texts())
 	}
-	if _, ok := tt.Access("编排开关"); !ok {
+	if _, ok := tt.AccessNamed("编排开关"); !ok {
 		t.Fatalf("缺少顶栏编排开关按钮: %v", tt.AccessAll())
 	}
-	if _, ok := tt.Access("存为配对"); !ok {
+	if _, ok := tt.AccessNamed("存为配对"); !ok {
 		t.Fatalf("缺少顶栏收藏配对按钮: %v", tt.AccessAll())
 	}
 
@@ -690,7 +691,7 @@ func TestEffortSliderCardRosterPairedLayout(t *testing.T) {
 
 	tt.Advance(time.Second)
 	tt.Frame()
-	if tt.FramePending() {
+	if tt.FrameRequested() {
 		t.Fatal("静止的双槽配对卡片不应持续请求重绘")
 	}
 }

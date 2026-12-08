@@ -1,39 +1,38 @@
 package mcodeui
 
-import "github.com/egoist/mygo/ui"
+import (
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+)
 
 type TabButtonProps struct {
 	Key     any
 	Label   string
 	Tooltip string
-	Active  bool
+	Active  func() bool // 可变状态：传 sig.Get 或闭包；nil 为否
 }
 
-func TabButton(c *ui.Context, p TabButtonProps, body func()) ui.Element {
-	ctx := c
+func TabButton(p TabButtonProps, body func()) ui.Element {
+	activeFn := func() bool { return isOn(p.Active) }
+	inactiveFn := func() bool { return !isOn(p.Active) }
+	btn := ui.ButtonBase().Label(p.Label).Style(
+		s.When(func() bool { return !reduceMotion() }, tabButtonMotionStyle),
+		s.Radius(RadiusSM), s.Padding(Space1, Space2), s.NoShrink(true),
+		s.When(activeFn, s.Background(s.Palette.Text.Alpha(0.12))),
+		s.When(inactiveFn, s.Hover(s.Background(s.Palette.Text.Alpha(0.08)))),
+	)
 	if p.Key != nil {
-		ctx = c.Key(p.Key)
+		btn.Key(p.Key)
 	}
-	btn := ui.ButtonBase(ctx).Label(p.Label).Radius(RadiusSM).Padding(Space1, Space2).Shrink(0)
 	if p.Tooltip != "" {
 		btn.Tooltip(p.Tooltip)
 	}
-	background := ui.Transparent
-	if p.Active {
-		background = ThemeSelected(c)
-	} else if btn.Hovered() {
-		background = ThemeHover(c)
-	}
-	feedback, list := motionFeedback(c), motionListItem(c)
-	feedback.Enter, feedback.Exit = list.Enter, list.Exit
-	feedback.ExitDuration, feedback.ExitEase = list.ExitDuration, list.ExitEase
-	btn.Background(background).Transition(feedback)
 	btn.Children(func() {
 		if body != nil {
 			body()
 			return
 		}
-		ui.Text(c, p.Label).FontSize(uiFont(TypeFootnote)).TextColor(ThemePrimaryText(c)).SingleLine()
+		ui.Text(p.Label).Style(s.FontSize(uiFontBind(TypeFootnote)), s.TextColor(s.Palette.Text), s.SingleLine(true))
 	})
 	return btn
 }

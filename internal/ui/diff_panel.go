@@ -3,10 +3,12 @@ package mcodeui
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/git"
 	"mcode/internal/locale"
@@ -64,28 +66,24 @@ type diffPanelState struct {
 	contentOrder  []reviewDiffKey
 	views         map[reviewDiffKey]*reviewDiffView
 	viewOrder     []reviewDiffKey
-	// cacheLimit 随一屏可见的卡片数增长；低于同屏正文数时缓存会互相挤掉、反复取数。
-	cacheLimit int
-	patchLists map[string]*ui.ListState
-	patchOrder []string
-	owner      *chatState
-	requestGen uint64
-	threadID   string
-	turnID     string
-	loading    bool
-	err        string
-	data       ThreadDiff
-	files      []git.FileDiff
-	collapsed  map[string]bool
+	// 已挂载的卡片正文不参与缓存淘汰。
+	mountedBodies map[reviewDiffKey]int
+	owner         *chatState
+	requestGen    uint64
+	threadID      string
+	turnID        string
+	loading       bool
+	err           string
+	data          ThreadDiff
+	files         []git.FileDiff
+	collapsed     map[string]bool
 	// expandedDeferred 缓存大文件延迟补丁点开后的展开结果，键为文件路径（见 expandDeferredDiffFile）。
 	expandedDeferred map[string]git.FileDiff
 	// expandingDeferred 记录正在后台展开的大文件，重复点开只排队一次解析。
 	expandingDeferred map[string]bool
 	// expandedLarge 记录用户显式展开过的大文件（超过 diffLargeFileLineThreshold 行），跨轮次保留。
 	expandedLarge map[string]bool
-	// rowsList 只虚拟化文件列表，代码行由 DiffView 自身虚拟化。
-	rowsList     ui.ListState
-	turnMenuOpen bool
+	turnMenuOpen  bool
 	// worktreePath 是加载这批改动时识别到的 AI 自建 worktree；
 	// 非空表示改动取自那个 worktree（见 ai_worktree.go）。
 	worktreePath string
@@ -176,7 +174,7 @@ func (s *chatState) toggleGitTabScope(targetScope string) {
 	targetScope = reviewScope(targetScope)
 	if inspectorPaneOpen(s, sidePaneGitID) && gitPaneCurrentScope(dp) == targetScope {
 		inspectorClose(s)
-		s.invalidate()
+		invalidateGitPaneArea(s, "pane")
 		return
 	}
 	diffPanelMu.Lock()
@@ -194,7 +192,7 @@ func (s *chatState) toggleGitTabScope(targetScope string) {
 			s.loadDiff(tid, "")
 		}
 	}
-	s.invalidate()
+	invalidateGitPaneArea(s, "pane")
 }
 
 // cancelDiffLoad 让进行中的差异/审阅加载失效并复位 loading 状态；过期回包到达时会因 requestGen 不匹配而丢弃。
@@ -207,7 +205,7 @@ func (s *chatState) cancelDiffLoad(dp *diffPanelState) {
 	dp.loading = false
 	diffPanelMu.Unlock()
 	if s != nil {
-		s.invalidate()
+		invalidateGitPaneArea(s, "pane")
 	}
 }
 
@@ -240,13 +238,13 @@ func (s *chatState) loadDiff(threadID, turnID string) {
 		dp.worktreeResolved = false
 		dp.sessionFiles = nil
 		diffPanelMu.Unlock()
-		s.invalidate()
+		invalidateGitPaneArea(s, "pane")
 		return
 	}
 	dp.loading = true
 	dp.err = ""
 	diffPanelMu.Unlock()
-	s.invalidate()
+	invalidateGitPaneArea(s, "pane")
 
 	go func(tid, turn string) {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -297,7 +295,7 @@ func (s *chatState) loadDiff(threadID, turnID string) {
 			prefillDiffStats(files)
 			dp.files = files
 		}
-		s.invalidate()
+		invalidateGitPaneArea(s, "pane")
 	}(threadID, turnID)
 }
 
@@ -323,165 +321,153 @@ func diffWorktreeReloadNeeded(loadedWorktree string, resolved bool, current stri
 }
 
 // renderDiffPanel 渲染右侧代码改动面板。
-func renderDiffPanel(c *ui.Context, s *chatState) {
-	renderDiffPanelWithHeader(c, s, true)
+func renderDiffPanel(s *chatState) {
+	renderDiffPanelWithHeader(s, true)
 }
 
 // renderDiffPanelBody 渲染供 Git Tab 复用的改动正文（modern 客户端不含外层范围选择器，由 Git Tab 过滤条承载）。
-func renderDiffPanelBody(c *ui.Context, s *chatState) {
-	renderDiffPanelWithHeader(c, s, false)
+func renderDiffPanelBody(s *chatState) {
+	renderDiffPanelWithHeader(s, false)
 }
 
-func renderDiffPanelWithHeader(c *ui.Context, s *chatState, showHeader bool) {
+func renderDiffPanelWithHeader(s *chatState, showHeader bool) {
 	if s == nil {
 		return
 	}
+	bindGitPaneUIContext(s, ui.Current())
 	dp := getDiffPanelState(s)
 	if dp == nil {
 		return
 	}
+	paneSig := gitPaneAreaSignal(s, "pane")
 	if _, ok := s.client.(reviewClient); ok {
 		if showHeader {
-			inspectorFollowSurface(c, s, fileManagerThreadID(s), "review-follow-surface").Children(func() { renderReviewPanel(c, s, dp) })
+			inspectorFollowSurface(s, fileManagerThreadID(s), "review-follow-surface").Children(func() { renderReviewPanel(s, dp) })
 			return
 		}
-		renderReviewPanelBody(c, s, dp)
+		renderReviewPanelBody(s, dp)
 		return
 	}
 
 	s.mu.Lock()
-	selectedTid := s.selectedThreadID
+	initTid := s.selectedThreadID
 	s.mu.Unlock()
+	syncLegacyDiff := func() (threadID, turnID string, loading bool, errMsg string, data ThreadDiff, worktreePath string, files []git.FileDiff) {
+		s.mu.Lock()
+		selectedTid := s.selectedThreadID
+		s.mu.Unlock()
 
-	diffPanelMu.Lock()
-	panelTid := dp.threadID
-	loadedWorktree := dp.worktreePath
-	worktreeResolved := dp.worktreeResolved
-	panelTurn := dp.turnID
-	needReload := selectedTid != "" && selectedTid != panelTid && !dp.loading
-	if selectedTid == "" && panelTid != "" {
-		dp.threadID = ""
-		dp.turnID = ""
-		dp.worktreePath = ""
-		dp.worktreeResolved = false
-		dp.data = ThreadDiff{}
-		dp.files = nil
-	}
-	panelLoading := dp.loading
-	diffPanelMu.Unlock()
+		diffPanelMu.Lock()
+		panelTid := dp.threadID
+		loadedWorktree := dp.worktreePath
+		worktreeResolved := dp.worktreeResolved
+		panelTurn := dp.turnID
+		needReload := selectedTid != "" && selectedTid != panelTid && !dp.loading
+		if selectedTid == "" && panelTid != "" {
+			dp.threadID = ""
+			dp.turnID = ""
+			dp.worktreePath = ""
+			dp.worktreeResolved = false
+			dp.data = ThreadDiff{}
+			dp.files = nil
+		}
+		panelLoading := dp.loading
+		diffPanelMu.Unlock()
 
-	if needReload {
-		s.loadDiff(selectedTid, "")
-	} else if !panelLoading && panelTid != "" {
-		// AI 自建 worktree 的识别可能晚于这次改动加载：识别结果变了就重取一次，让改动归属跟上。
-		// 识别偶尔会短暂返回空串，不能当作「worktree 变了」，否则反复取数并触发整片内容重帧。
-		reloadWorktree, resolvedWorktree := diffWorktreeReloadNeeded(loadedWorktree, worktreeResolved, s.aiWorktreePath(panelTid))
-		if reloadWorktree {
-			diffPanelMu.Lock()
-			stillCurrent := !dp.loading && dp.threadID == panelTid && dp.turnID == panelTurn
-			if stillCurrent {
-				dp.worktreeResolved = resolvedWorktree
-			}
-			diffPanelMu.Unlock()
-			if stillCurrent {
-				s.loadDiff(panelTid, panelTurn)
+		if needReload {
+			s.loadDiff(selectedTid, "")
+		} else if !panelLoading && panelTid != "" {
+			reloadWorktree, resolvedWorktree := diffWorktreeReloadNeeded(loadedWorktree, worktreeResolved, s.aiWorktreePath(panelTid))
+			if reloadWorktree {
+				diffPanelMu.Lock()
+				stillCurrent := !dp.loading && dp.threadID == panelTid && dp.turnID == panelTurn
+				if stillCurrent {
+					dp.worktreeResolved = resolvedWorktree
+				}
+				diffPanelMu.Unlock()
+				if stillCurrent {
+					s.loadDiff(panelTid, panelTurn)
+				}
 			}
 		}
+
+		diffPanelMu.Lock()
+		threadID = dp.threadID
+		turnID = dp.turnID
+		loading = dp.loading
+		errMsg = dp.err
+		data = dp.data
+		worktreePath = dp.worktreePath
+		files = dp.files
+		diffPanelMu.Unlock()
+		return
 	}
 
-	diffPanelMu.Lock()
-	threadID := dp.threadID
-	turnID := dp.turnID
-	loading := dp.loading
-	errMsg := dp.err
-	data := dp.data
-	worktreePath := dp.worktreePath
-	// 行模型不可变，直接引用已发布的数据，不再每帧复制整个文件切片
-	files := dp.files
-	diffPanelMu.Unlock()
-
-	viewState := diffPanelViewState(loading, errMsg, len(files))
-	// 未选会话、加载、错误、非 Git、失败原因与空态仍是普通滚动容器；文件行才走虚拟列表
-	showStatus := threadID == "" || viewState != "files" || data.FailureReason != ""
-
-	inspectorFollowSurface(c, s, selectedTid, "diff-panel-root").
-		Fill().
-		Background(ThemeWindowBg(c)).
-		BorderWidth(0, 0, 0, Hairline).
-		BorderColor(ThemeBorder(c)).
+	inspectorFollowSurface(s, initTid, "diff-panel-root").
+		Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(style.Palette.Background), style.BorderColor(style.Palette.Border), style.BorderWidth(0, 0, 0, Hairline)).
 		Children(func() {
-			// 顶部标题栏与控制项
-			renderDiffHeader(c, s, dp, threadID, turnID, data, loading)
+			threadID, turnID, _, _, data, _, _ := syncLegacyDiff()
+			renderDiffHeader(s, dp, threadID, turnID, data, false)
 
-			// AI 在自建 worktree 里干活时，说明改动取自哪个目录
-			renderDiffWorktreeNotice(c, worktreePath, turnID)
+			ui.Dynamic(func() {
+				paneSig.Get()
+				threadID, turnID, loading, errMsg, data, worktreePath, files := syncLegacyDiff()
+				viewState := diffPanelViewState(loading, errMsg, len(files))
+				showStatus := threadID == "" || viewState != "files" || data.FailureReason != ""
 
-			// 状态类视图（未选会话 / 加载 / 错误 / 非 Git / 空态）仍是普通滚动容器
-			if showStatus {
-				ui.Scroll(c.Key("diff-scroll")).
-					Grow(1).
-					FillWidth().
-					Padding(Space4, Space4).
-					Children(func() {
-						if threadID == "" {
-							renderDiffEmptyState(c)
-							return
-						}
-						switch viewState {
-						case "loading":
-							LoadingIndicator(c, "diff-loading-row", locale.T("gitDiffLoading"), IconSM).Margin(ui.Auto)
-							return
-						case "error":
-							renderDiffStatusState(c, "diff-error-state", IconOctagonAlert(),
-								locale.T("gitDiffLoadError"), errMsg, func() {
-									s.loadDiff(threadID, turnID)
-								})
-							return
-						case "not-git":
-							renderDiffStatusState(c, "diff-not-git-state", IconGitBranch(),
-								locale.T("gitNotGitRepo"), locale.T("gitDiffInitHint"), nil)
-							return
-						}
-						if data.FailureReason != "" {
-							ui.Row(c.Key("diff-failure-row")).
-								Padding(Space3, Space4).
-								Radius(RadiusMD).
-								Background(ThemeHover(c)).
-								Children(func() {
-									ui.Text(c, data.FailureReason).
-										FontSize(uiFont(TypeBody)).
-										TextColor(ThemeSecondaryText(c))
-								})
-							return
-						}
-						renderDiffEmptyState(c)
-					})
-				return
-			}
+				renderDiffWorktreeNotice(worktreePath, turnID)
 
-			dp.rowsList.Key = func(i int) any {
-				return diffRowFilePath(files[i])
-			}
-			ui.List(c.Key("diff-rows"), &dp.rowsList, len(files), func(i int) {
-				renderLegacyDiffFile(c, s, dp, files[i])
-			}).
-				Grow(1).
-				MinHeight(0).
-				FillWidth().
-				Padding(Space4, Space4)
+				if showStatus {
+					ui.ScrollView().Key("diff-scroll").
+						Style(style.Grow(1), style.Width(style.Fill), style.Padding(Space4, Space4)).
+						Children(func() {
+							if threadID == "" {
+								renderDiffEmptyState()
+								return
+							}
+							switch viewState {
+							case "loading":
+								LoadingIndicator("diff-loading-row", locale.T("gitDiffLoading"), IconSM).Style(style.Margin(style.AutoMargin))
+								return
+							case "error":
+								renderDiffStatusState("diff-error-state", IconOctagonAlert(),
+									locale.T("gitDiffLoadError"), errMsg, func() {
+										s.loadDiff(threadID, turnID)
+									})
+								return
+							case "not-git":
+								renderDiffStatusState("diff-not-git-state", IconGitBranch(),
+									locale.T("gitNotGitRepo"), locale.T("gitDiffInitHint"), nil)
+								return
+							}
+							if data.FailureReason != "" {
+								ui.Row().Key("diff-failure-row").
+									Style(style.Padding(Space3, Space4), style.Radius(RadiusMD), style.Background(style.Palette.Text.Alpha(0.08))).
+									Children(func() {
+										ui.Text(data.FailureReason).
+											Style(style.FontSize(uiFontBind(TypeBody)), style.TextColor(style.Palette.TextMuted))
+									})
+								return
+							}
+							renderDiffEmptyState()
+						})
+					return
+				}
 
-			if data.Truncated {
-				ui.Row(c.Key("diff-truncated-banner")).
-					Padding(Space3, Space4).
-					Radius(RadiusSM).
-					Background(ThemeWarning(c).Alpha(0.12)).
-					Margin(0, Space4, Space3, Space4).
-					Children(func() {
-						ui.Text(c, locale.T("gitDiffTruncated")).
-							FontSize(uiFont(TypeFootnote)).
-							TextColor(ThemeWarning(c))
-					})
-			}
+				ui.List(files, diffRowFilePath, func(f git.FileDiff, _ ui.ListRow) {
+					renderLegacyDiffFile(s, dp, f)
+				}).Key("diff-rows").
+					Style(style.Grow(1), style.MinHeight(0), style.Width(style.Fill), style.Padding(Space4, Space4))
+
+				if data.Truncated {
+					ui.Row().Key("diff-truncated-banner").
+						Style(style.Padding(Space3, Space4), style.Radius(RadiusSM), style.Background(style.Palette.Warning.Alpha(0.12)), style.Margin(0, Space4, Space3, Space4)).
+						Children(func() {
+							ui.Text(locale.T("gitDiffTruncated")).
+								Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.Warning))
+						})
+				}
+			})
 		})
 }
 
@@ -509,87 +495,110 @@ func diffPanelViewState(loading bool, err string, fileCount int) string {
 
 // renderDiffEmptyState 渲染无改动文件时的图文空态卡片：文档搜索图标 + 标题 + 灰色副标题，
 // 颜色与字号复用主题 token。
-func renderDiffEmptyState(c *ui.Context) {
-	renderDiffStatusState(c, "diff-empty-box", iconFileSearch, locale.T("gitDiffEmpty"), "", nil)
+func renderDiffEmptyState() {
+	renderDiffStatusState("diff-empty-box", iconFileSearch, locale.T("gitDiffEmpty"), "", nil)
 }
 
 // renderDiffStatusState 渲染居中的状态卡片：图标 + 标题 + 次要色副标题，
 // onRetry 非 nil 时在下方追加“重试”按钮，复用标题栏刷新所用的 loadDiff。
 // 加载、错误、非 Git 与空态共用同一套布局。
-func renderDiffStatusState(c *ui.Context, key string, icon *ui.SVG, title, subtitle string, onRetry func()) {
+func renderDiffStatusState(key string, icon *ui.SVG, title, subtitle string, onRetry func()) {
 	var action func()
 	if onRetry != nil {
 		action = func() {
-			Button(c, ButtonOpts{Key: key + "-retry", Text: locale.T("commonRetry"), Variant: ButtonSecondary, OnClick: onRetry})
+			Button(ButtonOpts{Key: key + "-retry", Text: locale.T("commonRetry"), Variant: ButtonSecondary, OnClick: onRetry})
 		}
 	}
 	if onRetry != nil && subtitle != "" {
 		title = subtitle
 	}
-	EmptyState(c, EmptyStateProps{Key: key, Icon: icon, Title: title, Action: action}).
-		Center().Margin(ui.Auto)
+	EmptyState(EmptyStateProps{Key: key, Icon: icon, Title: title, Action: action}).
+		Style(style.Align(style.Center), style.Justify(style.Center), style.Margin(style.AutoMargin))
 }
 
 // renderDiffHeader 渲染顶部标题栏：左侧范围（或旧接口的轮次），右侧评论、刷新与更多。
-func renderDiffHeader(c *ui.Context, s *chatState, dp *diffPanelState, threadID, turnID string, data ThreadDiff, loading bool) {
+func renderDiffHeader(s *chatState, dp *diffPanelState, threadID, turnID string, data ThreadDiff, loading bool) {
 	_, modern := s.client.(reviewClient)
-	ui.Row(c.Key("diff-panel-header")).
-		FillWidth().
-		Height(diffHeaderHeight).
-		Shrink(0).
-		Padding(0, Space2, 0, Space3).
-		BorderWidth(0, 0, Hairline, 0).
-		BorderColor(ThemeBorder(c)).
-		AlignItems(ui.Center).
-		Gap(Space1).
+	ui.Row().Key("diff-panel-header").
+		Style(style.Width(style.Fill), style.Height(diffHeaderHeight), style.NoShrink(true), style.Padding(0, Space2, 0, Space3), style.BorderColor(style.Palette.Border), style.Align(style.Center), style.Gap(Space1), style.BorderWidth(0, 0, Hairline, 0)).
 		Children(func() {
 			if modern {
-				renderReviewScope(c, s, dp)
+				renderReviewScope(s, dp)
 			} else {
-				renderDiffTurnSelector(c, s, dp, data, turnID)
+				renderDiffTurnSelector(s, dp, data, turnID)
 			}
-			ui.Spacer(c)
-			renderDiffHeaderActions(c, s, dp, threadID, turnID, data, loading, modern)
+			ui.Spacer()
+			renderDiffHeaderActions(s, dp, threadID, turnID, data, loading, modern)
 		})
 }
 
-func renderDiffHeaderActions(c *ui.Context, s *chatState, dp *diffPanelState, threadID, turnID string, data ThreadDiff, loading, modern bool) {
+func renderDiffHeaderActions(s *chatState, dp *diffPanelState, threadID, turnID string, data ThreadDiff, loading, modern bool) {
+	paneSig := gitPaneAreaSignal(s, "pane")
 	if modern {
-		renderReviewCommentsAction(c, s, dp, threadID)
+		ui.Dynamic(func() {
+			if s != nil {
+				paneSig.Get()
+			}
+			renderReviewCommentsAction(s, dp, threadID)
+		})
 	}
-	refresh := ui.ButtonBase(c.Key("diff-refresh-btn")).
+	isLoading := func() bool {
+		if s != nil {
+			paneSig.Get()
+		}
+		diffPanelMu.Lock()
+		ld := dp.loading
+		diffPanelMu.Unlock()
+		return ld || loading
+	}
+	refresh := ui.ButtonBase().Key("diff-refresh-btn").
 		Label(locale.T("gitRefresh")).
 		Tooltip(locale.T("gitRefreshChanges")).
-		Disabled(loading).
-		Size(ControlSM, ControlSM).
-		Radius(RadiusSM).
-		Justify(ui.Center).
-		AlignItems(ui.Center)
-	scale := motionPressScale(c, refresh, "button-press-scale", !loading && refresh.Pressed())
-	refresh.Scale(scale, scale)
-	if refresh.Hovered() {
-		refresh.Background(ThemeHover(c))
-	}
-	if refresh.Clicked() {
-		s.loadDiff(threadID, turnID)
-	}
-	refresh.Children(func() {
-		if loading {
-			renderGitSyncSpin(c)
-			return
+		Disabled(isLoading).
+		Style(
+			style.Width(ControlSM),
+			style.Height(ControlSM),
+			style.Radius(RadiusSM),
+			style.Justify(style.Center),
+			style.Align(style.Center),
+			style.Hover(style.Background(style.Palette.Text.Alpha(0.08))),
+			composerPressStyleBind(func() bool { return !isLoading() }),
+		)
+	refresh.OnClick(func() {
+		diffPanelMu.Lock()
+		tid, curTurn := dp.threadID, dp.turnID
+		diffPanelMu.Unlock()
+		if tid == "" {
+			tid, curTurn = threadID, turnID
 		}
-		ui.Icon(c, IconRefreshCw()).Size(IconSM, IconSM).TextColor(ThemeSecondaryText(c))
+		s.loadDiff(tid, curTurn)
+	})
+	refresh.Children(func() {
+		ui.Dynamic(func() {
+			if isLoading() {
+				renderGitSyncSpin()
+				return
+			}
+			ui.Icon(IconRefreshCw()).Style(style.Width(IconSM), style.Height(IconSM), style.TextColor(style.Palette.TextMuted))
+		})
 	})
 	if modern {
-		IconButton(c, IconButtonProps{Key: "diff-more-btn", Icon: IconMoreHorizontal(), Label: locale.T("gitDiffMoreActions"), Variant: ButtonGhost, Size: ControlSM}).Menu(func(m *ui.Menu) {
-			renderReviewHeaderMenu(m, s, dp, threadID, data, turnID)
+		IconButton(IconButtonProps{Key: "diff-more-btn", Icon: IconMoreHorizontal(), Label: locale.T("gitDiffMoreActions"), Variant: ButtonGhost, Size: ControlSM}).Menu(func(m *ui.Menu) {
+			diffPanelMu.Lock()
+			tid, curTurn := dp.threadID, dp.turnID
+			d := dp.data
+			diffPanelMu.Unlock()
+			if tid == "" {
+				tid, curTurn, d = threadID, turnID, data
+			}
+			renderReviewHeaderMenu(m, s, dp, tid, d, curTurn)
 		})
 	}
 }
 
 // renderDiffWorktreeNotice 在会话的 AI 在自建 worktree 里干活时，指明改动取自哪个目录。
 // 整个会话的改动直接取自那个 worktree（见 loadDiff）；单轮改动仍来自会话记录的改动，不含该处。
-func renderDiffWorktreeNotice(c *ui.Context, worktreePath, turnID string) {
+func renderDiffWorktreeNotice(worktreePath, turnID string) {
 	if worktreePath == "" {
 		return
 	}
@@ -597,162 +606,168 @@ func renderDiffWorktreeNotice(c *ui.Context, worktreePath, turnID string) {
 	if turnID != "" {
 		text = locale.T("gitDiffWorktreeTurnNotice", "name", filepath.Base(worktreePath))
 	}
-	ui.Row(c.Key("diff-worktree-notice")).
-		FillWidth().
-		Padding(0, Space4, Space3, Space4).
+	ui.Row().Key("diff-worktree-notice").
+		Style(style.Width(style.Fill), style.Padding(0, Space4, Space3, Space4)).
 		Children(func() {
-			ui.Text(c, text).
-				FontSize(uiFont(TypeCaption)).
-				TextColor(ThemeSecondaryText(c)).
-				SingleLine().
+			ui.Text(text).
+				Style(style.FontSize(uiFontBind(TypeCaption)), style.TextColor(style.Palette.TextMuted), style.SingleLine(true)).
 				Tooltip(worktreePath)
 		})
 }
 
 // renderDiffTurnSelector 渲染轮次选择 Popover。
-func renderDiffTurnSelector(c *ui.Context, s *chatState, dp *diffPanelState, data ThreadDiff, currentTurnID string) {
-	var changedTurns []DiffTurn
-	for _, t := range data.Turns {
-		if t.HasChanges {
-			changedTurns = append(changedTurns, t)
-		}
-	}
-
-	currentTitle := locale.T("gitDiffWholeChat")
+func renderDiffTurnSelector(s *chatState, dp *diffPanelState, data ThreadDiff, currentTurnID string) {
+	paneSig := gitPaneAreaSignal(s, "pane")
+	c := ui.Current()
 	_, modern := s.client.(reviewClient)
-	if modern {
-		if len(changedTurns) == 0 {
-			return
-		}
-		currentTitle = locale.T("gitDiffTurnN", "n", changedTurns[len(changedTurns)-1].Index+1)
+	turnMenuSig := ui.NewSignal(false)
+	curTitleSig := ui.NewSignal(locale.T("gitDiffWholeChat"))
+	curTurnSig := ui.NewSignal(currentTurnID)
+	type turnListItem struct {
+		turnID string
+		index  int
 	}
-	if currentTurnID != "" {
-		for _, t := range changedTurns {
-			if t.TurnID == currentTurnID {
-				currentTitle = locale.T("gitDiffTurnN", "n", t.Index+1)
-				break
+	turnsSig := ui.NewSignalFunc([]turnListItem(nil), slices.Equal)
+
+	syncTurnMenu := func() {
+		diffPanelMu.Lock()
+		d := dp.data
+		curTurn := dp.turnID
+		open := dp.turnMenuOpen
+		diffPanelMu.Unlock()
+		if len(d.Turns) == 0 && len(data.Turns) > 0 {
+			d = data
+		}
+		if curTurn == "" {
+			curTurn = currentTurnID
+		}
+		var changed []turnListItem
+		for _, t := range d.Turns {
+			if t.HasChanges {
+				changed = append(changed, turnListItem{turnID: t.TurnID, index: t.Index})
 			}
 		}
+		title := locale.T("gitDiffWholeChat")
+		if modern && len(changed) > 0 {
+			title = locale.T("gitDiffTurnN", "n", changed[len(changed)-1].index+1)
+		}
+		if curTurn != "" {
+			for _, t := range changed {
+				if t.turnID == curTurn {
+					title = locale.T("gitDiffTurnN", "n", t.index+1)
+					break
+				}
+			}
+		}
+		turnsSig.Set(changed)
+		curTitleSig.Set(title)
+		curTurnSig.Set(curTurn)
+		if turnMenuSig.Peek() != open {
+			turnMenuSig.Set(open)
+		}
+	}
+	if s != nil {
+		ui.Watch(paneSig.Get, func(_, _ uint64) { syncTurnMenu() })
+	}
+	ui.Watch(turnMenuSig.Get, func(v, _ bool) {
+		diffPanelMu.Lock()
+		dp.turnMenuOpen = v
+		diffPanelMu.Unlock()
+	})
+
+	if modern && len(turnsSig.Peek()) == 0 {
+		return
 	}
 
-	trigger := ui.ButtonBase(c.Key("diff-turn-trigger")).
-		Label(currentTitle).
+	trigger := ui.ButtonBase().Key("diff-turn-trigger").
+		Label(curTitleSig.Get).
 		Tooltip(locale.T("gitDiffSelectTurn")).
-		Padding(Space0, Space3).
-		Radius(RadiusSM).
-		Background(ThemeHover(c)).
+		Style(
+			style.Padding(Space0, Space3),
+			style.Radius(RadiusSM),
+			style.Background(style.Palette.Text.Alpha(0.08)),
+			composerPressStyle(true),
+		).
 		OnClick(func() {
-			diffPanelMu.Lock()
-			dp.turnMenuOpen = !dp.turnMenuOpen
-			diffPanelMu.Unlock()
-			s.invalidate()
+			next := !turnMenuSig.Peek()
+			turnMenuSig.Set(next)
+			invalidateGitPaneArea(s, "pane")
 		})
-	triggerScale := motionPressScale(c, trigger, "button-press-scale", trigger.Pressed())
-	trigger.Scale(triggerScale, triggerScale)
 	trigger.Children(func() {
-		ui.Row(c.Key("diff-turn-trigger-content")).
-			Gap(Space1).
-			AlignItems(ui.Center).
+		ui.Row().Key("diff-turn-trigger-content").
+			Style(style.Gap(Space1), style.Align(style.Center)).
 			Children(func() {
-				ui.Text(c, currentTitle).
-					FontSize(uiFont(TypeFootnote)).
-					TextColor(ThemePrimaryText(c))
-				ui.Icon(c, IconChevronDown()).
-					Size(diffTurnChevronSize, diffTurnChevronSize).
-					TextColor(ThemeSecondaryText(c))
+				ui.Text(curTitleSig.Get).
+					Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.Text))
+				ui.Icon(IconChevronDown()).
+					Style(style.Width(diffTurnChevronSize), style.Height(diffTurnChevronSize), style.TextColor(style.Palette.TextMuted))
 			})
 	})
 
-	diffPanelMu.Lock()
-	menuOpen := dp.turnMenuOpen
-	diffPanelMu.Unlock()
-
-	background := ThemeSurfacePopover(c)
-	native := flyoutHostWindow(c.Services()) != nil
-	host := c.Services()
-	appFlyoutPopover(c, "diff-turn-popover", trigger, &menuOpen, func() {
-		diffPanelMu.Lock()
-		dp.turnMenuOpen = false
-		diffPanelMu.Unlock()
-	}, appFlyoutProps{Width: int(diffTurnMenuMinWidth), Background: &background}, func(c *ui.Context) {
-		card := ui.Column(c.Key("diff-turn-menu"))
+	background := style.Palette.Inverse
+	native := flyoutHostWindow(c) != nil
+	appFlyoutPopover("diff-turn-popover", trigger, turnMenuSig, func() {
+		turnMenuSig.Set(false)
+	}, appFlyoutProps{Width: int(diffTurnMenuMinWidth), Background: &background}, func() {
+		card := ui.Column().Key("diff-turn-menu")
 		if !native {
-			card = popoverCard(c, card)
+			card = popoverCard(card)
 		}
-		card.
-			Gap(Space0).
-			Padding(Space1).
-			MinWidth(diffTurnMenuMinWidth).
-			Children(func() {
-				// “整个会话”选项
-				isAllSelected := (currentTurnID == "")
-				allBtn := ui.ButtonBase(c.Key("diff-turn-opt-all")).
-					Label(func() string {
-						if modern {
-							return locale.T("gitScopeTurn")
-						}
-						return locale.T("gitDiffWholeChat")
-					}()).
-					Padding(Space1, Space3).
-					Radius(RadiusXS).
-					FillWidth()
-				if isAllSelected {
-					allBtn.Background(ThemeSelected(c))
-				} else if allBtn.Hovered() {
-					allBtn.Background(ThemeHover(c))
-				}
-				if allBtn.Clicked() {
+		card.Style(
+			style.Gap(Space0),
+			style.Padding(Space1),
+			style.MinWidth(diffTurnMenuMinWidth),
+		).Children(func() {
+			allLabel := locale.T("gitDiffWholeChat")
+			if modern {
+				allLabel = locale.T("gitScopeTurn")
+			}
+			allBtn := ui.ButtonBase().Key("diff-turn-opt-all").
+				Label(allLabel).
+				Style(
+					style.Padding(Space1, Space3),
+					style.Radius(RadiusXS),
+					style.Width(style.Fill),
+					style.Hover(style.Background(style.Palette.Text.Alpha(0.08))),
+					style.When(func() bool { return curTurnSig.Get() == "" }, style.Background(style.Palette.Text.Alpha(0.12))),
+				).
+				OnClick(func() {
 					inspectorFollowPause(s, "")
-					closeAppFlyoutPopover(host, "diff-turn-popover")
-					diffPanelMu.Lock()
-					dp.turnMenuOpen = false
-					diffPanelMu.Unlock()
-					host.Invalidate()
+					closeAppFlyoutPopover(c, "diff-turn-popover")
+					turnMenuSig.Set(false)
+					invalidateGitPaneArea(s, "pane")
 					s.loadDiff(dp.threadID, "")
-				}
-				allBtn.Children(func() {
-					ui.Text(c, func() string {
-						if modern {
-							return locale.T("gitScopeTurn")
-						}
-						return locale.T("gitDiffWholeChat")
-					}()).
-						FontSize(uiFont(TypeFootnote)).
-						TextColor(ThemePrimaryText(c))
 				})
-
-				// 各轮次选项
-				for _, t := range changedTurns {
-					turnItem := t
-					turnTitle := locale.T("gitDiffTurnN", "n", turnItem.Index+1)
-					isSelected := (currentTurnID == turnItem.TurnID)
-
-					optBtn := ui.ButtonBase(c.Key("diff-turn-opt-"+turnItem.TurnID)).
-						Label(turnTitle).
-						Padding(Space1, Space3).
-						Radius(RadiusXS).
-						FillWidth()
-					if isSelected {
-						optBtn.Background(ThemeSelected(c))
-					} else if optBtn.Hovered() {
-						optBtn.Background(ThemeHover(c))
-					}
-					if optBtn.Clicked() {
-						inspectorFollowPause(s, "")
-						closeAppFlyoutPopover(host, "diff-turn-popover")
-						diffPanelMu.Lock()
-						dp.turnMenuOpen = false
-						diffPanelMu.Unlock()
-						host.Invalidate()
-						s.loadDiff(dp.threadID, turnItem.TurnID)
-					}
-					optBtn.Children(func() {
-						ui.Text(c, turnTitle).
-							FontSize(uiFont(TypeFootnote)).
-							TextColor(ThemePrimaryText(c))
-					})
-				}
+			allBtn.Children(func() {
+				ui.Text(allLabel).
+					Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.Text))
 			})
+
+			ui.For(turnsSig, func(t turnListItem) string { return t.turnID }, func(t turnListItem) {
+				turnItem := t
+				turnTitle := locale.T("gitDiffTurnN", "n", turnItem.index+1)
+				optBtn := ui.ButtonBase().Key("diff-turn-opt-"+turnItem.turnID).
+					Label(turnTitle).
+					Style(
+						style.Padding(Space1, Space3),
+						style.Radius(RadiusXS),
+						style.Width(style.Fill),
+						style.Hover(style.Background(style.Palette.Text.Alpha(0.08))),
+						style.When(func() bool { return curTurnSig.Get() == turnItem.turnID }, style.Background(style.Palette.Text.Alpha(0.12))),
+					).
+					OnClick(func() {
+						inspectorFollowPause(s, "")
+						closeAppFlyoutPopover(c, "diff-turn-popover")
+						turnMenuSig.Set(false)
+						invalidateGitPaneArea(s, "pane")
+						s.loadDiff(dp.threadID, turnItem.turnID)
+					})
+				optBtn.Children(func() {
+					ui.Text(turnTitle).
+						Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.Text))
+				})
+			})
+		})
 	})
 }
 
@@ -811,6 +826,6 @@ func expandDeferredDiffFile(s *chatState, dp *diffPanelState, filePath string, f
 		}
 		dp.expandedLarge[filePath] = true
 		diffPanelMu.Unlock()
-		s.invalidate()
+		invalidateGitPaneArea(s, "pane")
 	}()
 }

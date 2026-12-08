@@ -4,6 +4,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -177,102 +178,89 @@ func stewardFocusTasks(groups stewardGroups) []KanbanTask {
 	return tasks
 }
 
-func renderStewardFocusStrip(c *ui.Context, s *chatState, groups stewardGroups) {
+func renderStewardFocusStrip(s *chatState, groups stewardGroups) {
 	if s == nil {
 		return
 	}
 	s.mu.Lock()
 	selectedID := s.selectedThreadID
 	s.mu.Unlock()
-	if !stewardSelected(s, selectedID) || (stewardBoardWide(chatAreaWidth(c, s)) && stewardBoardCount(groups) > 0) {
+	if !stewardSelected(s, selectedID) || (stewardBoardWide(chatAreaWidth(s)) && stewardBoardCount(groups) > 0) {
 		return
 	}
 	tasks := stewardFocusTasks(groups)
 	if len(tasks) == 0 {
 		return
 	}
-	ui.Row(c.Key("steward-focus-strip")).FillWidth().MaxWidth(timelineContentMaxWidth(s)).AlignSelf(ui.Center).
-		Gap(Space2).Wrap().PassThrough().Transition(motionListItem(c)).Children(func() {
-		for _, task := range tasks {
-			renderStewardTaskChip(c, s, "steward-focus-task-"+task.ID, task)
-		}
-	})
+	ui.Row().Key("steward-focus-strip").
+		Style(style.Width(style.Fill), style.MaxWidth(func() float32 { return float32(timelineContentMaxWidth(s)) }), style.AlignSelf(style.Center), style.Gap(Space2), style.Wrap(true), motionListItem()).
+		PassThrough(true).
+		Children(func() {
+			for _, task := range tasks {
+				renderStewardTaskChip(s, "steward-focus-task-"+task.ID, task)
+			}
+		})
 }
 
-func renderStewardTaskDot(c *ui.Context, key string, task KanbanTask) {
-	ui.Box(c.Key(key)).Size(Space2, Space2).Radius(RadiusPill).Background(kanbanStatusColor(c, kanbanDisplayColumn(task))).Shrink(0).Transition(motionFeedback(c))
+func renderStewardTaskDot(key string, task KanbanTask) {
+	ui.Box().Key(key).Style(style.Width(Space2), style.Height(Space2), style.Radius(RadiusPill), style.Background(func() style.Color { return kanbanStatusColor(kanbanDisplayColumn(task)) }), style.NoShrink(true), motionFeedback())
 }
 
-func renderStewardTaskCard(c *ui.Context, s *chatState, key string, task KanbanTask) {
-	card := ui.Column(c.Key(key)).FillWidth().MaxWidth(timelineContentMaxWidth(s)).AlignSelf(ui.Center).
-		Padding(Space3, Space3).Gap(Space1).Radius(RadiusSM).BorderWidth(1, 1, 1, 1).BorderColor(ThemeBorder(c)).
-		Focusable().KeepFocus().Label(task.Title).Cursor(ui.CursorPointer).Transition(motionListItem(c))
-	if card.Hovered() {
-		card.Background(ThemeHover(c))
-	}
-	focusRing(c, card)
-	if card.Clicked() {
+func renderStewardTaskCard(s *chatState, key string, task KanbanTask) {
+	card := ui.Column().Key(key).Style(style.Width(style.Fill), style.MaxWidth(func() float32 { return float32(timelineContentMaxWidth(s)) }), style.AlignSelf(style.Center), style.Padding(Space3, Space3), style.Gap(Space1), style.Radius(RadiusSM), style.BorderColor(style.Palette.Border), style.Cursor(style.CursorPointer), style.Hover(style.Background(style.Palette.Text.Alpha(0.08))), style.BorderWidth(1, 1, 1, 1), motionListItem()).Focusable().Label(task.Title)
+	focusRing(card)
+	card.OnClick(func() {
 		stewardTaskOpen(s, task)
-	}
+	})
 	card.Children(func() {
-		ui.Row(c.Key(key + "-title")).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(Space2).Children(func() {
-			if stewardTaskUnread(s, task) {
-				ui.Box(c.Key(key+"-unread")).Size(Space1, Space1).Radius(RadiusPill).Background(ThemeAccent(c)).Shrink(0)
-			}
-			renderStewardTaskDot(c, key+"-dot", task)
-			titleText := ui.Text(c, task.Title).FontSize(uiFont(TypeBody)).TextColor(ThemePrimaryText(c)).Grow(1).Shrink(1).MinWidth(0).SingleLine().Ellipsis("…")
-			if titleText.Truncated() {
-				titleText.Tooltip(task.Title)
-			}
+		ui.Row().Key(key+"-title").Style(style.Width(style.Fill), style.MinWidth(0), style.Align(style.Center), style.Gap(Space2)).Children(func() {
+			ui.Show(func() bool { _ = stewardStateSignal(s).Get(); return stewardTaskUnread(s, task) }, func() {
+				ui.Box().Key(key+"-unread").Style(style.Width(Space1), style.Height(Space1), style.Radius(RadiusPill), style.Background(style.Palette.Accent), style.NoShrink(true))
+			})
+			renderStewardTaskDot(key+"-dot", task)
+			ui.Text(task.Title).Style(style.FontSize(uiFontBind(TypeBody)), style.TextColor(style.Palette.Text), style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…")).TooltipTruncated()
 			status := kanbanStatusBadge(task)
 			if task.Status == "waiting" && task.WaitKind == "human" {
 				status = kanbanColumnLabel("needs_you")
 			}
-			ui.Text(c.Key(key+"-status-"+status), status).FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c)).Shrink(0).Transition(motionListItem(c))
+			ui.Text(status).Key(key+"-status-"+status).Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.TextMuted), style.NoShrink(true), motionListItem())
 		})
 		if signal := stewardTaskSignal(task); signal != "" {
-			signalText := ui.Text(c, signal).FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c)).FillWidth().MinWidth(0).SingleLine().Ellipsis("…")
-			if signalText.Truncated() {
-				signalText.Tooltip(signal)
-			}
+			ui.Text(signal).Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.TextMuted), style.Width(style.Fill), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…")).TooltipTruncated()
 		}
 	})
 }
 
-func renderStewardTaskChip(c *ui.Context, s *chatState, key string, task KanbanTask) {
-	chip := ui.Row(c.Key(key)).MaxWidth(240).MinWidth(0).AlignItems(ui.Center).Gap(Space2).
-		Padding(Space1, Space3).Radius(RadiusPill).BorderWidth(1, 1, 1, 1).BorderColor(ThemeBorder(c)).
-		Focusable().KeepFocus().Label(task.Title).Cursor(ui.CursorPointer).Transition(motionListItem(c))
-	if chip.Hovered() {
-		chip.Background(ThemeHover(c).Over(ThemeSurface(c)))
-	} else {
-		chip.Background(ThemeSurface(c))
-	}
-	focusRing(c, chip)
-	if chip.Clicked() {
+func renderStewardTaskChip(s *chatState, key string, task KanbanTask) {
+	chip := ui.Row().Key(key).Style(
+		style.MaxWidth(240), style.MinWidth(0), style.Align(style.Center), style.Gap(Space2),
+		style.Padding(Space1, Space3), style.Radius(RadiusPill), style.BorderColor(style.Palette.Border),
+		style.Background(style.Palette.Surface), style.Cursor(style.CursorPointer),
+		style.Hover(style.Background(style.Palette.SurfaceHover)),
+		style.BorderWidth(1, 1, 1, 1), motionListItem(),
+	).Focusable().Label(task.Title)
+	focusRing(chip)
+	chip.OnClick(func() {
 		if strings.HasPrefix(key, "steward-result-open-") {
 			markStewardTaskSeen(s, task)
 			openStewardTaskDetail(s, task)
 		} else {
 			stewardTaskOpen(s, task)
 		}
-	}
+	})
 	chip.Children(func() {
-		if stewardTaskUnread(s, task) {
-			ui.Box(c.Key(key+"-unread")).Size(Space1, Space1).Radius(RadiusPill).Background(ThemeAccent(c)).Shrink(0)
-		}
-		renderStewardTaskDot(c, key+"-dot", task)
-		titleText := ui.Text(c, task.Title).FontSize(uiFont(TypeFootnote)).TextColor(ThemePrimaryText(c)).Shrink(1).MinWidth(0).SingleLine().Ellipsis("…")
-		if titleText.Truncated() {
-			titleText.Tooltip(task.Title)
-		}
+		ui.Show(func() bool { _ = stewardStateSignal(s).Get(); return stewardTaskUnread(s, task) }, func() {
+			ui.Box().Key(key+"-unread").Style(style.Width(Space1), style.Height(Space1), style.Radius(RadiusPill), style.Background(style.Palette.Accent), style.NoShrink(true))
+		})
+		renderStewardTaskDot(key+"-dot", task)
+		ui.Text(task.Title).Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.Text), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…")).TooltipTruncated()
 	})
 }
 
-func renderStewardTaskChips(c *ui.Context, s *chatState, key string, tasks []KanbanTask) {
-	ui.Row(c.Key(key)).FillWidth().MaxWidth(timelineContentMaxWidth(s)).AlignSelf(ui.Center).Wrap().Gap(Space2).Children(func() {
+func renderStewardTaskChips(s *chatState, key string, tasks []KanbanTask) {
+	ui.Row().Key(key).Style(style.Width(style.Fill), style.MaxWidth(timelineContentMaxWidth(s)), style.AlignSelf(style.Center), style.Wrap(true), style.Gap(Space2)).Children(func() {
 		for _, task := range tasks {
-			renderStewardTaskChip(c, s, key+"-"+task.ID, task)
+			renderStewardTaskChip(s, key+"-"+task.ID, task)
 		}
 	})
 }

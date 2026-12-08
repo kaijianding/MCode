@@ -14,6 +14,7 @@ import (
 
 	"mcode/internal/fsutil"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 	"github.com/egoist/mygo/ui/markdown/parser"
@@ -142,12 +143,12 @@ func TestInstallLocalFileLinkPreview(t *testing.T) {
 	}
 
 	called := false
-	o = &markdown.Options{Preview: func(*ui.Context, string) func(ui.Element) {
+	o = &markdown.Options{Preview: func(string) func(ui.Element) {
 		called = true
 		return nil
 	}}
 	installLocalFileLinkHook(o, s)
-	o.Preview(nil, "")
+	o.Preview("")
 	if !called {
 		t.Fatal("不应覆盖已有的预览钩子")
 	}
@@ -173,7 +174,7 @@ func TestLocalFileLinkPreviewDest(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := localFileLinkPreview(nil, tc.dest) != nil
+			got := localFileLinkPreview(tc.dest) != nil
 			if got != tc.want {
 				t.Fatalf("localFileLinkPreview(%q) 有内容 = %v，期望 %v", tc.dest, got, tc.want)
 			}
@@ -225,6 +226,15 @@ func TestLocalFilePreviewLineWindow(t *testing.T) {
 	}
 }
 
+func rightClickLocalFileLink(t *testing.T, tt *ui.Tester, name string) {
+	t.Helper()
+	link, ok := tt.AccessByRole(ui.RoleLink, name)
+	if !ok || link.Bounds.W <= 0 || link.Bounds.H <= 0 {
+		t.Fatalf("未找到可见链接 %q：%+v", name, link)
+	}
+	tt.RightClickAt(link.Bounds.Center())
+}
+
 // TestLocalFileLinkContextMenu 校验右键本地文件链接弹出文件菜单，右键普通文字不弹。
 func TestLocalFileLinkContextMenu(t *testing.T) {
 	dir := t.TempDir()
@@ -235,18 +245,15 @@ func TestLocalFileLinkContextMenu(t *testing.T) {
 	// 真实消息里两种写法都会出现：绝对路径与 file:// URL。
 	for _, dest := range []string{file, fsutil.FileURL(file).String()} {
 		t.Run(dest, func(t *testing.T) {
-			// 链接文字不能是整段文字：Tester.RightClick 取第一个文字相同的元素，
-			// 段落文字与链接文字相同时会点到段落的宽标签上，落点在链接外。
-			src := "附件见 [报告](" + dest + ")，请查收。\n\n普通文字\n"
+			src := "附件见 [报告](" + dest + ")，请查收。"
 			o := &markdown.Options{}
 			installLocalFileLinkHook(o, &chatState{})
-			tt := ui.NewTester(func(c *ui.Context) {
-				markdown.View(c, src, o)
+			tt := ui.NewTester(func() {
+				markdown.View(src, o)
+				markdown.View("普通文字", o).Label("普通文字")
 			}, 900, 400)
 
-			if err := tt.RightClick("报告"); err != nil {
-				t.Fatalf("右键链接失败: %v", err)
-			}
+			rightClickLocalFileLink(t, tt, "报告")
 			tt.Frame()
 			menu := tt.Menu()
 			for _, want := range []string{revealInFileManagerLabel(), "复制路径"} {
@@ -308,13 +315,11 @@ func TestLocalFileLinkMarkdownIntegration(t *testing.T) {
 	// 2. ui.Tester 验证：渲染后右键弹出包含文件项的上下文菜单（文件菜单入口，不触发外部程序）
 	o := &markdown.Options{}
 	installLocalFileLinkHook(o, &chatState{})
-	tt := ui.NewTester(func(c *ui.Context) {
-		markdown.View(c, src, o)
+	tt := ui.NewTester(func() {
+		markdown.View(src, o)
 	}, 900, 400)
 
-	if err := tt.RightClick("文件"); err != nil {
-		t.Fatalf("右键链接失败: %v", err)
-	}
+	rightClickLocalFileLink(t, tt, "文件")
 	tt.Frame()
 	menu := tt.Menu()
 	for _, want := range []string{revealInFileManagerLabel(), "复制路径", "侧边栏预览"} {
@@ -333,7 +338,7 @@ func TestLocalFileLinkMarkdownIntegration(t *testing.T) {
 	if first != 173 || last != 173 {
 		t.Fatalf("localFileLinkLineRange(%q) = %d, %d，期望 173, 173", rawDest, first, last)
 	}
-	previewFn := o.Preview(nil, rawDest)
+	previewFn := o.Preview(rawDest)
 	if previewFn == nil {
 		t.Fatalf("o.Preview(nil, %q) 应返回卡片填充函数", rawDest)
 	}
@@ -547,15 +552,17 @@ func TestMissingLocalLinkColor(t *testing.T) {
 		s := &chatState{}
 		installLocalFileLinkHookWithBaseDir(o, s, dir)
 
-		var secondary ui.Color
-		tt := ui.NewTester(func(c *ui.Context) {
-			secondary = ThemeSecondaryText(c)
-			applyDocMarkdownTheme(c, s, o, TypeBody)
+		var secondary style.Color
+		tt := ui.NewTester(func() {
+			ui.Effect(func() {
+				secondary = ThemeSecondaryText()
+				applyDocMarkdownTheme(s, o, TypeBody)
+			})
 		}, 400, 200)
 		tt.Frame()
 
 		themeMissing := filepath.Join(dir, "theme_missing.go")
-		if col, ok := o.LinkColor(themeMissing); ok || col != (ui.Color{}) {
+		if col, ok := o.LinkColor(themeMissing); ok || col != (style.Color{}) {
 			t.Fatalf("未命中缓存时 LinkColor 应返回 (zero, false)，得到 (%v, %v)", col, ok)
 		}
 		deadline := time.Now().Add(2 * time.Second)

@@ -8,10 +8,11 @@ import (
 
 func TestTaskDetailDrawerSplitAndSheet(t *testing.T) {
 	t.Run("宽屏分栏支持拖拽与键盘调宽", func(t *testing.T) {
+		setAppReduceMotion(t, true)
 		width := float32(480)
 		committed := float32(0)
-		tt := ui.NewTester(func(c *ui.Context) {
-			renderTaskDetailDrawerSplit(c, taskDetailDrawerSplitOpts{
+		tt := ui.NewTester(func() {
+			renderTaskDetailDrawerSplit(taskDetailDrawerSplitOpts{
 				AvailableWidth: 1219,
 				PreferredWidth: width,
 				SplitKey:       "test-split",
@@ -20,12 +21,12 @@ func TestTaskDetailDrawerSplitAndSheet(t *testing.T) {
 				PaneKey:        "test-pane",
 				OnWidthChange:  func(w float32) { width = w },
 				OnWidthCommit:  func(w float32) { committed = w },
-				Board:          func(float32) { ui.Text(c, "board") },
-				Detail:         func() { ui.Text(c, "detail") },
+				Board:          func(float32) { ui.Text("board") },
+				Detail:         func() { ui.Text("detail") },
 			})
 		}, 1219, 700)
 		tt.Frame()
-		if !tt.HasText("board") || !tt.HasText("detail") {
+		if !hasText(tt, "board") || !hasText(tt, "detail") {
 			t.Fatalf("宽屏应同时渲染主区与详情: %v", tt.Texts())
 		}
 		r, ok := tt.Find("调整详情宽度")
@@ -33,9 +34,9 @@ func TestTaskDetailDrawerSplitAndSheet(t *testing.T) {
 			t.Fatal("找不到详情分隔手柄")
 		}
 		x, y := r.X+r.W/2, r.Y+r.H/2
-		tt.Press(x, y)
-		tt.Move(x-40, y)
-		tt.Release(x-40, y)
+		tt.PressButton(ui.Point{X: x, Y: y}, 0, 1)
+		tt.MoveTo(ui.Point{X: x - 40, Y: y})
+		tt.ReleaseButton(ui.Point{X: x - 40, Y: y}, 0)
 		if width != 520 || committed != 520 {
 			t.Fatalf("拖拽后宽度异常: width=%v committed=%v", width, committed)
 		}
@@ -46,29 +47,38 @@ func TestTaskDetailDrawerSplitAndSheet(t *testing.T) {
 	})
 
 	t.Run("窄屏不足时仅渲染主区且Sheet支持背景点击与Esc关闭", func(t *testing.T) {
+		setAppReduceMotion(t, true)
 		closed := 0
-		tt := ui.NewTester(func(c *ui.Context) {
-			renderTaskDetailDrawerSplit(c, taskDetailDrawerSplitOpts{
+		open := ui.NewSignal(true)
+		tt := ui.NewTester(func() {
+			renderTaskDetailDrawerSplit(taskDetailDrawerSplitOpts{
 				AvailableWidth: 640,
 				PreferredWidth: 480,
-				Board:          func(float32) { ui.Text(c, "board-only") },
-				Detail:         func() { ui.Text(c, "detail-hidden") },
+				Board:          func(float32) { ui.Text("board-only") },
+				Detail:         func() { ui.Text("detail-hidden") },
 			})
-			renderTaskDetailDrawerSheet(c, taskDetailDrawerSheetOpts{
-				SheetKey: "test-sheet",
-				OnClose:  func() { closed++ },
-				Content:  func() { ui.Text(c, "sheet-body") },
+			ui.Show(open.Get, func() {
+				renderTaskDetailDrawerSheet(taskDetailDrawerSheetOpts{
+					SheetKey: "test-sheet",
+					OnClose:  func() { closed++; open.Set(false) },
+					Content:  func() { ui.Text("sheet-body") },
+				})
 			})
 		}, 640, 480)
 		tt.Frame()
-		if !tt.HasText("board-only") || tt.HasText("detail-hidden") || !tt.HasText("sheet-body") {
+		if !hasText(tt, "board-only") || hasText(tt, "detail-hidden") || !hasText(tt, "sheet-body") {
 			t.Fatalf("窄屏渲染不符合预期: %v", tt.Texts())
 		}
 		tt.Key(0, ui.KeyEscape)
 		if closed != 1 {
 			t.Fatalf("按 Esc 应触发 OnClose 一次，实际 %d", closed)
 		}
-		tt.ClickAt(4, 4)
+		if _, ok := tt.Find("test-sheet"); ok {
+			t.Fatal("按 Esc 后 Sheet 仍打开")
+		}
+		open.Set(true)
+		tt.Frame()
+		tt.ClickAt(ui.Point{X: 4, Y: 4})
 		if closed != 2 {
 			t.Fatalf("点击遮罩背景应触发 OnClose，实际 %d", closed)
 		}
@@ -98,10 +108,10 @@ func TestTaskDetailDrawerTaskHeaderAndEmptyState(t *testing.T) {
 	ks.board.Tasks = []KanbanTask{task}
 	ks.detailTaskID = task.ID
 
-	tt := ui.NewTester(func(c *ui.Context) { renderTaskDetailContent(c, s, ks) }, 900, 700)
+	tt := ui.NewTester(func() { renderTaskDetailContent(s, ks) }, 900, 700)
 	tt.Frame()
 	for _, want := range []string{"总管", "进行中", "核心项目", "打开会话", "总管派发任务"} {
-		if !tt.HasText(want) {
+		if !hasText(tt, want) {
 			t.Fatalf("详情顶栏缺少 %q: %v", want, tt.Texts())
 		}
 	}
@@ -113,8 +123,9 @@ func TestTaskDetailDrawerTaskHeaderAndEmptyState(t *testing.T) {
 	}
 
 	ks.detailTaskID = "missing-task"
+	s.invalidateKanban()
 	tt.Frame()
-	if !tt.HasText("任务已不存在") {
+	if !hasText(tt, "任务已不存在") {
 		t.Fatalf("任务不存在时应展示空态文案: %v", tt.Texts())
 	}
 }
@@ -127,9 +138,9 @@ func TestTaskDetailDrawerGoalEmptyAndBadge(t *testing.T) {
 	ks.goalID = "missing-goal"
 	ks.goalDetailOpen = true
 
-	tt := ui.NewTester(func(c *ui.Context) { renderGoalDetailContent(c, s, ks) }, 840, 520)
+	tt := ui.NewTester(func() { renderGoalDetailContent(s, ks) }, 840, 520)
 	tt.Frame()
-	if !tt.HasText("目标已不存在") {
+	if !hasText(tt, "目标已不存在") {
 		t.Fatalf("目标不存在时应展示空态文案: %v", tt.Texts())
 	}
 
@@ -140,8 +151,9 @@ func TestTaskDetailDrawerGoalEmptyAndBadge(t *testing.T) {
 		Status:    "plan_review",
 	}}
 	ks.goalID = "goal-1"
+	s.invalidateKanban()
 	tt.Frame()
-	if !tt.HasText("方案待审") || !tt.HasText("Phase 3A 目标") {
+	if !hasText(tt, "方案待审") || !hasText(tt, "Phase 3A 目标") {
 		t.Fatalf("目标详情未显示状态译名或标题: %v", tt.Texts())
 	}
 	if _, ok := tt.Find("kanban-goal-detail-header-status"); !ok {

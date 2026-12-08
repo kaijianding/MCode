@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/config"
 )
@@ -133,6 +134,7 @@ func (s *chatState) applyQuickReply(message string) {
 	if threadID != "" {
 		s.noteComposerDraft(threadID, message)
 	}
+	s.publishComposerInput()
 	s.invalidate()
 }
 
@@ -150,44 +152,63 @@ var quickReplyItemsFor = func(s *chatState) []quickReplyItem {
 }
 
 // renderQuickReplies 渲染输入卡片上方的快捷回复行；配置为空或当前不该显示时什么都不画。
-func renderQuickReplies(c *ui.Context, s *chatState) {
+func renderQuickReplies(s *chatState) {
 	if s == nil || s.embeddedBee {
 		return
 	}
-	items := quickReplyItemsFor(s)
-	if len(items) == 0 || !s.quickRepliesVisible() {
-		return
+	type indexedQuickReply struct {
+		idx  int
+		item quickReplyItem
 	}
-	ui.Row(c.Key("composer-quick-replies")).
-		Wrap().
-		Gap(Space3).
-		PassThrough().
-		Children(func() {
-			for i, item := range items {
-				item := item
-				btn := ui.ButtonBase(c.Key(fmt.Sprintf("composer-quick-reply-%d", i))).
-					Label(item.Label).
-					Tooltip(item.Message).
-					Height(ControlLG).
-					Radius(RadiusPill).
-					Padding(0, Space4).
-					MaxWidth(composerQuickReplyMaxWidth).
-					Background(ThemeSurface(c)).
-					Border(Hairline, ThemeBorder(c)).
-					OnClick(func() {
-						s.applyQuickReply(item.Message)
+	itemsMemo := ui.NewMemoFunc(func() []indexedQuickReply {
+		_ = s.selectionSignal().Get()
+		_ = s.catalogSignal().Get()
+		_ = s.timelineSignal().Get()
+		_ = s.composerInputSignal().Get()
+		_ = s.composerAuxSignal().Get()
+		if !s.quickRepliesVisible() {
+			return nil
+		}
+		raw := quickReplyItemsFor(s)
+		out := make([]indexedQuickReply, len(raw))
+		for i, item := range raw {
+			out[i] = indexedQuickReply{idx: i, item: item}
+		}
+		return out
+	}, slices.Equal)
+
+	ui.Show(func() bool { return len(itemsMemo.Get()) > 0 }, func() {
+		ui.Row().Key("composer-quick-replies").
+			Style(style.Wrap(true), style.Gap(Space3)).
+			PassThrough(true).
+			Children(func() {
+				ui.For(itemsMemo.Get, func(entry indexedQuickReply) string {
+					return fmt.Sprintf("%d\x00%s\x00%s", entry.idx, entry.item.Label, entry.item.Message)
+				}, func(entry indexedQuickReply) {
+					item := entry.item
+					var btn ui.Element
+					btn = ui.ButtonBase().Key(fmt.Sprintf("composer-quick-reply-%d", entry.idx)).
+						Label(item.Label).
+						Tooltip(item.Message).
+						OnClick(func() {
+							s.applyQuickReply(item.Message)
+						})
+					btn.Group().Style(
+						style.Height(ControlLG),
+						style.Radius(RadiusPill),
+						style.Padding(0, Space4),
+						style.MaxWidth(composerQuickReplyMaxWidth),
+						style.Background(style.Palette.Surface),
+						style.BorderWidth(Hairline),
+						style.BorderColor(style.Palette.Border),
+						composerPressStyle(true),
+					)
+					btn.Children(func() {
+						composerFloatingOverlay(fmt.Sprintf("composer-quick-reply-%d-hover", entry.idx), RadiusPill, nil)
+						ui.Text(item.Label).
+							Style(style.FontSize(uiFontBind(TypeFootnote)), style.MaxLines(1), style.TextColor(style.Palette.TextMuted))
 					})
-				if btn.Hovered() {
-					btn.Background(ThemeHover(c).Over(ThemeSurface(c)))
-				}
-				scale := motionPressScale(c, btn, "button-press-scale", btn.Pressed())
-				btn.Scale(scale, scale)
-				btn.Children(func() {
-					ui.Text(c, item.Label).
-						FontSize(uiFont(TypeFootnote)).
-						MaxLines(1).
-						TextColor(ThemeSecondaryText(c))
 				})
-			}
-		})
+			})
+	})
 }

@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/agentconf"
 	"mcode/internal/config"
@@ -175,7 +176,7 @@ func (s *SettingsState) loadAgentConf(projectDir string) {
 	s.agentConfWriteErr = ""
 	dataDir := s.dataDir
 	s.mu.Unlock()
-	s.invalidate()
+	s.publishIfBound(settingsDomainSkills)
 
 	go func() {
 		home, _ := os.UserHomeDir()
@@ -248,7 +249,7 @@ func (s *SettingsState) loadAgentConf(projectDir string) {
 		}
 		s.mu.Unlock()
 
-		s.invalidate()
+		s.publish(settingsDomainSkills)
 		if reload {
 			s.loadAgentConf(reloadDir)
 		}
@@ -289,7 +290,7 @@ func (s *SettingsState) loadProjectAgentConf(projectDir string) {
 	entry.err = ""
 	dataDir := s.dataDir
 	s.mu.Unlock()
-	s.invalidate()
+	s.publishIfBound(settingsDomainSkills)
 
 	go func() {
 		home, _ := os.UserHomeDir()
@@ -343,7 +344,7 @@ func (s *SettingsState) loadProjectAgentConf(projectDir string) {
 		entry.reload = false
 		s.mu.Unlock()
 
-		s.invalidate()
+		s.publish(settingsDomainSkills)
 		if needReload {
 			s.loadProjectAgentConf(projectDir)
 		}
@@ -484,6 +485,7 @@ const (
 )
 
 func extensionsScopeState(st *SettingsState) (currentFilter string, showGlobal bool, projsToShow []Project, labels []string, labelToFilter map[string]string, filterToLabel map[string]string) {
+	st.domainSignal(settingsDomainSkills).Get()
 	projects := st.projects()
 	nameCounts := make(map[string]int, len(projects))
 	for _, p := range projects {
@@ -541,27 +543,45 @@ func extensionsScopeState(st *SettingsState) (currentFilter string, showGlobal b
 	return currentFilter, showGlobal, projsToShow, labels, labelToFilter, filterToLabel
 }
 
-func renderExtensionsScopeSelect(c *ui.Context, st *SettingsState, key, currentFilter string, labels []string, labelToFilter, filterToLabel map[string]string) {
+func renderExtensionsScopeSelect(st *SettingsState, key, currentFilter string, labels []string, labelToFilter, filterToLabel map[string]string) {
 	current := filterToLabel[currentFilter]
 	if current == "" {
 		current = locale.T("setExtScopeAll")
 	}
-	initial := current
-	sel := ui.Select(c.Key(key), &current, labels).
+	sig := ui.NewSignal(current)
+	ui.Select(sig, labels).Key(key).
 		Label(locale.T("setExtFilterByScope")).
-		Width(extensionsScopeSelectWidth).
-		MinWidth(96).
-		MaxWidth(extensionsScopeSelectWidth).
-		Shrink(1)
-	if sel.Changed() && current != initial {
-		if next, ok := labelToFilter[current]; ok && next != currentFilter {
+		Style(style.Width(extensionsScopeSelectWidth), style.MinWidth(96), style.MaxWidth(extensionsScopeSelectWidth))
+	ui.Watch(func() string {
+		st.domainSignal(settingsDomainSkills).Get()
+		st.mu.Lock()
+		defer st.mu.Unlock()
+		return st.extensionsScopeFilter
+	}, func(filter, _ string) {
+		label := filterToLabel[filter]
+		if label == "" {
+			label = filterToLabel[extensionsScopeAll]
+		}
+		sig.Set(label)
+	})
+	mounted := false
+	ui.Watch(sig.Get, func(cur, _ string) {
+		if !mounted {
+			mounted = true
+			return
+		}
+		if next, ok := labelToFilter[cur]; ok {
 			st.mu.Lock()
+			if st.extensionsScopeFilter == next || st.extensionsScopeFilter == "" && next == extensionsScopeAll {
+				st.mu.Unlock()
+				return
+			}
 			st.extensionsScopeFilter = next
 			st.extensionsJumpHighlightProjectID = ""
 			st.mu.Unlock()
-			st.invalidate()
+			st.publish(settingsDomainSkills)
 		}
-	}
+	})
 }
 
 func jumpProjectSkillsToExtensions(st *SettingsState) {
@@ -581,7 +601,7 @@ func jumpProjectSkillsToExtensions(st *SettingsState) {
 		st.extensionsJumpHighlightProjectID = ""
 	}
 	st.mu.Unlock()
-	st.invalidate()
+	st.publish(settingsDomainSkills)
 }
 
 func clearExtensionsJumpHighlight(st *SettingsState, projectID string, seq uint64) {
@@ -595,43 +615,44 @@ func clearExtensionsJumpHighlight(st *SettingsState, projectID string, seq uint6
 	st.mu.Unlock()
 }
 
-func renderHighlightableSectionCard(c *ui.Context, key, label string, highlightActive bool, seq uint64, onSettled func(), body func()) {
-	card := ui.Column(c.Key(key)).
-		FillWidth().
-		Radius(RadiusLG).
-		Background(ThemeSurfaceCard(c)).
-		Label(locale.T("setCoreSectionCard", "key", label))
+func renderHighlightableSectionCard(key, label string, highlightActive bool, seq uint64, onSettled func(), body func()) {
+	_ = seq
+	var progress *ui.Animated
 	if highlightActive {
-		if reduceMotion(c) {
-			card.Border(Hairline, ThemeHairline(c))
+		if reduceMotionPeek() {
 			if onSettled != nil {
 				onSettled()
 			}
 		} else {
-			progress := card.Keyframes(
-				fmt.Sprintf("ext-jump-highlight-%s-%d", label, seq),
-				[]ui.Keyframe{
-					{Value: 1},
-					{At: DurBase, Value: 0, Ease: EaseOut},
-				},
-			)
-			if progress > 0 {
-				card.Border(Hairline, ThemeHairline(c).Mix(ThemeAccent(c), progress))
-			} else {
-				card.Border(Hairline, ThemeHairline(c))
-				if onSettled != nil {
-					onSettled()
-				}
+			progress = motionKeyframes([]ui.Keyframe{{Value: 1}, {At: DurBase, Value: 0, Ease: EaseOut}})
+			if onSettled != nil {
+				cancel := ui.Current().After(DurBase, onSettled)
+				ui.OnCleanup(cancel)
 			}
 		}
-	} else {
-		card.Border(Hairline, ThemeHairline(c))
 	}
-	card.Children(func() {
-		if body != nil {
-			body()
-		}
-	})
+	ui.Column().Key(key).
+		Style(
+			style.Width(style.Fill),
+			style.Radius(RadiusLG),
+			style.Background(style.Palette.Surface),
+			style.BorderWidth(Hairline),
+			style.BorderColor(func() style.Color {
+				borderColor := ThemeHairline()
+				if progress != nil {
+					if p := progress.Get(); p > 0 {
+						borderColor = borderColor.Mix(ThemeAccent(), p)
+					}
+				}
+				return borderColor
+			}),
+		).
+		Label(locale.T("setCoreSectionCard", "key", label)).
+		Children(func() {
+			if body != nil {
+				body()
+			}
+		})
 }
 
 // ensureAgentConfCurrent 在扫描时的项目目录与当前项目不一致（或尚未扫过）时重扫技能与 MCP，
@@ -673,46 +694,64 @@ func (s *SettingsState) setAgentConfWriteErr(msg string) {
 	s.mu.Lock()
 	s.agentConfWriteErr = msg
 	s.mu.Unlock()
-	s.invalidate()
+	s.publish(settingsDomainSkills)
 }
 
 // renderBadge 渲染小号圆角浅底标签
 // renderBadge 渲染小号圆角浅底标签
-func renderBadge(c *ui.Context, key string, text string) {
-	ui.Box(c.Key(key)).
-		Padding(Space0, Space2).
-		Radius(RadiusXS).
-		Background(ThemeOverlay(c, 0.08)).
+func renderBadge(key string, text string) {
+	ui.Box().Key(key).
+		Style(style.Padding(Space0, Space2), style.Radius(RadiusXS), style.Background(style.Palette.Text.Alpha(0.08))).
 		Children(func() {
-			ui.Text(c, text).
-				FontSize(uiFont(TypeCaption)).
-				TextColor(ThemeSecondaryText(c))
+			ui.Text(text).
+				Style(style.FontSize(uiFontBind(TypeCaption)), style.TextColor(style.Palette.TextMuted))
 		})
 }
 
 // renderGlobalShortcutControl 渲染全局快捷键的开关与组合输入框（「通用」页的一行）。
-func renderGlobalShortcutControl(c *ui.Context, st *SettingsState) {
-	ui.Row(c.Key("global-shortcut-control")).
-		Gap(Space4).
-		AlignItems(ui.Center).
+func renderGlobalShortcutControl(st *SettingsState) {
+	st.bindUI(ui.Current())
+	ui.Row().Key("global-shortcut-control").
+		Style(style.Gap(Space4), style.Align(style.Center)).
 		Children(func() {
 			toggle(val(func(cfg *config.Config) *bool { return &cfg.Shortcuts.GlobalShortcutEnabled }, false)).
-				render(c, st, setting{ID: "sw-global-shortcut", Title: locale.T("setExtGlobalShortcut")})
+				render(st, setting{ID: "sw-global-shortcut", Title: locale.T("setExtGlobalShortcut")})
 
 			// 输入框只绑稳定的草稿指针，不直接绑 st.cfg 字段；改动在锁内写回 cfg，落盘走文本防抖。
 			st.cfgMu.Lock()
 			draft := st.globalShortcutDraft
+			var initText string
+			if draft != nil {
+				initText = *draft
+			}
 			st.cfgMu.Unlock()
 			if draft == nil {
 				return
 			}
-			TextField(c, TextFieldProps{
+			sig := ui.NewSignal(initText)
+			ui.Watch(func() string {
+				st.domainSignal(settingsDomainSave).Get()
+				st.cfgMu.Lock()
+				v := *draft
+				st.cfgMu.Unlock()
+				return v
+			}, func(v, _ string) {
+				sig.Set(v)
+			})
+			TextField(TextFieldProps{
 				Key:         "input-global-shortcut",
-				Value:       draft,
+				Value:       sig,
 				Label:       locale.T("setExtGlobalShortcutInputA11y"),
 				Placeholder: globalShortcutPlaceholder(),
 				Width:       settingsTextFieldWidth,
-				Disabled:    !st.cfg.Shortcuts.GlobalShortcutEnabled,
+				Disabled: func() bool {
+					st.domainSignal(settingsDomainSave).Get()
+					st.domainSignal(settingsDomainCfg).Get()
+					st.cfgMu.Lock()
+					off := !st.cfg.Shortcuts.GlobalShortcutEnabled
+					st.cfgMu.Unlock()
+					return off
+				},
 				OnChange: func(text string) {
 					st.setGlobalShortcutDraft(text)
 				},
@@ -756,129 +795,158 @@ func groupAppShortcuts(shortcuts []appShortcut) ([]string, map[string][]appShort
 }
 
 // renderShortcutGroup 渲染一个功能分组的快捷键表。
-func renderShortcutGroup(c *ui.Context, st *SettingsState, grp string, items []appShortcut, conflicts map[string][]string) {
-	renderSettingsSection(c, "sec-shortcuts-"+grp, grp, func() {
+func renderShortcutGroup(st *SettingsState, grp string, items []appShortcut, conflicts map[string][]string) {
+	renderSettingsSection("sec-shortcuts-"+grp, grp, func() {
 		for i, it := range items {
 			if i > 0 {
-				renderSettingsDivider(c, "div-shortcut-"+it.id)
+				renderSettingsDivider("div-shortcut-" + it.id)
 			}
 			itVal := it
-			renderSettingRow(c, "row-shortcut-"+itVal.id, itVal.title, func() {
+			renderSettingRow("row-shortcut-"+itVal.id, itVal.title, func() {
 				if itVal.customizable {
-					renderShortcutOverrideControl(c, st, itVal, conflicts[itVal.id])
+					renderShortcutOverrideControl(st, itVal, conflicts[itVal.id])
 					return
 				}
-				renderShortcutKeysBadge(c, itVal)
+				renderShortcutKeysBadge(itVal)
 			})
 		}
 	})
 }
 
 // renderShortcutResetAll 渲染「全部恢复默认」按钮。
-func renderShortcutResetAll(c *ui.Context, st *SettingsState) {
+func renderShortcutResetAll(st *SettingsState) {
 	resetAllLabel := locale.T("setExtShortcutsResetAll")
-	resetAll := ui.ButtonBase(c.Key("btn-reset-all-shortcuts")).
+	resetAll := ui.ButtonBase().Key("btn-reset-all-shortcuts").
 		Label(resetAllLabel).
-		Radius(RadiusSM).
-		Padding(settingsPillPadX, Space4).
-		Background(ThemeHover(c)).
-		Cursor(ui.CursorPointer)
-	{
-		scale := motionPressScale(c, resetAll, "button-press-scale", resetAll.Pressed())
-		resetAll.Scale(scale, scale)
-	}
-	if resetAll.Hovered() {
-		resetAll.Background(ThemeOverlay(c, 0.15))
-	}
-	focusRing(c, resetAll)
-	if resetAll.Clicked() {
+		Style(
+			style.Radius(RadiusSM), style.Padding(settingsPillPadX, Space4),
+			style.Background(ThemeHover), style.Cursor(style.CursorPointer),
+			style.Hover(style.Background(style.Palette.Text.Alpha(0.15))),
+			composerPressStyle(true),
+		)
+	focusRing(resetAll)
+	resetAll.OnClick(func() {
+		st.mu.Lock()
 		st.shortcutResetConfirmOpen = true
-		st.invalidate()
-	}
+		st.mu.Unlock()
+		st.publish(settingsDomainSave)
+	})
 	resetAll.Children(func() {
-		ui.Text(c, resetAllLabel).
-			FontSize(uiFont(TypeFootnote)).
-			FontWeight(500).
-			TextColor(ThemePrimaryText(c))
+		ui.Text(resetAllLabel).
+			Style(style.FontSize(uiFontBind(TypeFootnote)), style.FontWeight(500), style.TextColor(style.Palette.Text))
 	})
 }
 
 // renderShortcutTable 渲染完整快捷键表：各分组卡片及全部恢复默认确认弹窗。
 // 「全部恢复默认」按钮已移至面板 Footer；hint 非空时在顶部显示一句用法说明。
-func renderShortcutTable(c *ui.Context, st *SettingsState, hint string) {
+func renderShortcutTable(st *SettingsState, hint string) {
 	shortcuts := appShortcuts()
 	conflicts := shortcutConflicts(effectiveShortcutBindings())
 	groups, grouped := groupAppShortcuts(shortcuts)
 
 	if hint != "" {
-		ui.Row(c.Key("shortcuts-toolbar")).
-			Justify(ui.SpaceBetween).
-			AlignItems(ui.Center).
-			Margin(Space4, 0, Space1, 0).
+		ui.Row().Key("shortcuts-toolbar").
+			Style(style.Justify(style.SpaceBetween), style.Align(style.Center), style.Margin(Space4, 0, Space1, 0)).
 			Children(func() {
-				ui.Text(c, hint).
-					FontSize(uiFont(TypeBody)).
-					TextColor(ThemeSecondaryText(c)).
-					Grow(1)
+				ui.Text(hint).
+					Style(style.FontSize(uiFontBind(TypeBody)), style.TextColor(style.Palette.TextMuted), style.Grow(1))
 			})
 	}
 
 	for _, grp := range groups {
-		renderShortcutGroup(c, st, grp, grouped[grp], conflicts)
+		renderShortcutGroup(st, grp, grouped[grp], conflicts)
 	}
 
-	RenderConfirmDialog(c, ConfirmDialog{
+	readConfirmOpen := func() bool {
+		st.domainSignal(settingsDomainSave).Get()
+		st.mu.Lock()
+		open := st.shortcutResetConfirmOpen
+		st.mu.Unlock()
+		return open
+	}
+	confirmOpenSig := ui.NewSignal(ui.Untrack(readConfirmOpen))
+	ui.Watch(readConfirmOpen, func(v, _ bool) {
+		confirmOpenSig.Set(v)
+	})
+	RenderConfirmDialog(ConfirmDialog{
 		Key:          "settings-shortcuts-reset-all",
-		Open:         st.shortcutResetConfirmOpen,
+		Open:         confirmOpenSig,
 		Tone:         ConfirmDanger,
 		Title:        locale.T("setExtShortcutsResetAllTitle"),
 		Body:         locale.T("setExtShortcutsResetAllBody"),
 		ConfirmLabel: locale.T("setExtRestoreDefaults"),
 		CancelLabel:  locale.T("commonCancel"),
 		OnConfirm: func() {
+			confirmOpenSig.Set(false)
+			st.mu.Lock()
 			st.shortcutResetConfirmOpen = false
+			st.mu.Unlock()
 			st.resetShortcutOverrides()
 		},
 		OnCancel: func() {
+			confirmOpenSig.Set(false)
+			st.mu.Lock()
 			st.shortcutResetConfirmOpen = false
-			st.invalidate()
+			st.mu.Unlock()
+			st.publish(settingsDomainSave)
 		},
 	})
 }
 
 // renderShortcutKeysBadge 渲染快捷键键位小标签。
-func renderShortcutKeysBadge(c *ui.Context, sc appShortcut) {
-	ui.Box(c.Key("badge-shortcut-"+sc.id)).
-		Padding(settingsBadgePadY, Space3).
-		Radius(RadiusSM).
-		Background(ThemeHover(c)).
+func renderShortcutKeysBadge(sc appShortcut) {
+	renderShortcutKeysBadgeText(sc.id, func() string { return sc.keys })
+}
+
+func renderShortcutKeysBadgeText(id string, keys func() string) {
+	ui.Box().Key("badge-shortcut-"+id).
+		Style(style.Padding(settingsBadgePadY, Space3), style.Radius(RadiusSM), style.Background(style.Palette.Text.Alpha(0.08))).
 		Children(func() {
-			ui.Text(c, sc.keys).
-				FontSize(uiFont(TypeFootnote)).
-				FontWeight(500).
-				TextColor(ThemePrimaryText(c))
+			ui.Text(keys).
+				Style(style.FontSize(uiFontBind(TypeFootnote)), style.FontWeight(500), style.TextColor(style.Palette.Text))
 		})
 }
 
 // renderShortcutOverrideControl 渲染可自定义快捷键行的输入框、当前有效键位、重置按钮与冲突/错误提示。
-func renderShortcutOverrideControl(c *ui.Context, st *SettingsState, sc appShortcut, conflicts []string) {
+func renderShortcutOverrideControl(st *SettingsState, sc appShortcut, conflicts []string) {
 	draft := shortcutDraftFor(sc.id)
+	defaultKeys := sc.keys
+	for _, item := range shortcutDefaults() {
+		if item.id == sc.id {
+			defaultKeys = defaultShortcutKeys(item)
+			break
+		}
+	}
+	shortcutDraftsMu.Lock()
+	initVal := *draft
+	shortcutDraftsMu.Unlock()
+	sig := ui.NewSignal(initVal)
+	ui.Watch(func() string {
+		st.domainSignal(settingsDomainSave).Get()
+		shortcutDraftsMu.Lock()
+		v := *draft
+		shortcutDraftsMu.Unlock()
+		return v
+	}, func(v, _ string) {
+		sig.Set(v)
+	})
 
-	ui.Column(c.Key("ctl-shortcut-" + sc.id)).
-		Gap(Space1).
-		AlignItems(ui.End).
+	ui.Column().Key("ctl-shortcut-"+sc.id).
+		Style(style.Gap(Space1), style.Align(style.End)).
 		Children(func() {
-			ui.Row(c.Key("ctl-shortcut-row-" + sc.id)).
-				Gap(Space3).
-				AlignItems(ui.Center).
+			ui.Row().Key("ctl-shortcut-row-"+sc.id).
+				Style(style.Gap(Space3), style.Align(style.Center)).
 				Children(func() {
-					TextField(c, TextFieldProps{
+					TextField(TextFieldProps{
 						Key:         "input-shortcut-" + sc.id,
-						Value:       draft,
+						Value:       sig,
 						Label:       locale.T("setExtShortcutA11y", "title", sc.title),
-						Placeholder: defaultShortcutKeys(sc),
+						Placeholder: defaultKeys,
 						Width:       160,
-						OnChange: func(string) {
+						OnChange: func(text string) {
+							shortcutDraftsMu.Lock()
+							*draft = text
+							shortcutDraftsMu.Unlock()
 							// 输入只更新草稿；落盘推迟到失焦或防抖到期，避免每个按键都写一次盘。
 							st.noteShortcutDraftEdit(sc.id)
 						},
@@ -890,43 +958,77 @@ func renderShortcutOverrideControl(c *ui.Context, st *SettingsState, sc appShort
 						},
 					})
 
-					renderShortcutKeysBadge(c, sc)
+					renderShortcutKeysBadgeText(sc.id, func() string {
+						st.domainSignal(settingsDomainSave).Get()
+						overrides := shortcutOverridesSnapshot()
+						if !sc.bound {
+							if overrideMods, overrideKey, err := parseShortcutSpec(overrides[sc.id]); err == nil {
+								return formatShortcutKeys(overrideMods, overrideKey)
+							}
+							return defaultKeys
+						}
+						mods, key := resolveShortcutBinding(sc, overrides)
+						return formatShortcutKeys(mods, key)
+					})
 
-					if strings.TrimSpace(st.cfg.Shortcuts.ShortcutOverrides[sc.id]) != "" {
-						reset := ui.ButtonBase(c.Key("btn-reset-shortcut-"+sc.id)).
+					ui.Show(func() bool {
+						st.domainSignal(settingsDomainSave).Get()
+						st.domainSignal(settingsDomainCfg).Get()
+						st.cfgMu.Lock()
+						hasOverride := strings.TrimSpace(st.cfg.Shortcuts.ShortcutOverrides[sc.id]) != ""
+						st.cfgMu.Unlock()
+						return hasOverride
+					}, func() {
+						reset := ui.ButtonBase().Key("btn-reset-shortcut-"+sc.id).
 							Label(locale.T("setExtResetItem", "title", sc.title)).
-							Radius(RadiusSM).
-							Padding(settingsBadgePadY, settingsCompactPadX).
-							Background(ThemeOverlay(c, 0.06)).
-							Cursor(ui.CursorPointer)
-						{
-							scale := motionPressScale(c, reset, "button-press-scale", reset.Pressed())
-							reset.Scale(scale, scale)
-						}
-						if reset.Hovered() {
-							reset.Background(ThemeHover(c))
-						}
-						focusRing(c, reset)
-						if reset.Clicked() {
+							Style(
+								style.Radius(RadiusSM), style.Padding(settingsBadgePadY, settingsCompactPadX),
+								style.Background(func() style.Color { return ThemeOverlay(0.06) }), style.Cursor(style.CursorPointer),
+								style.Hover(style.Background(style.Palette.Text.Alpha(0.08))),
+								composerPressStyle(true),
+							)
+						focusRing(reset)
+						reset.OnClick(func() {
 							st.applyShortcutOverride(sc.id, "")
-						}
-						reset.Children(func() {
-							ui.Text(c, locale.T("setExtReset")).
-								FontSize(uiFont(TypeFootnote)).
-								TextColor(ThemeSecondaryText(c))
 						})
-					}
+						reset.Children(func() {
+							ui.Text(locale.T("setExtReset")).
+								Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.TextMuted))
+						})
+					})
 				})
 
-			if msg := shortcutOverrideError(*draft); msg != "" {
-				ui.Text(c, msg).
-					FontSize(uiFont(TypeCaption)).
-					TextColor(ThemeDanger(c))
-			} else if len(conflicts) > 0 {
-				ui.Text(c, shortcutConflictMessage(conflicts)).
-					FontSize(uiFont(TypeCaption)).
-					TextColor(ThemeWarning(c))
+			shortcutNotice := func() (string, bool) {
+				st.domainSignal(settingsDomainSave).Get()
+				if msg := shortcutOverrideError(sig.Get()); msg != "" {
+					return msg, true
+				}
+				if curConflicts := shortcutConflicts(effectiveShortcutBindings())[sc.id]; len(curConflicts) > 0 {
+					return shortcutConflictMessage(curConflicts), false
+				}
+				if len(conflicts) > 0 && strings.TrimSpace(sig.Get()) == initVal {
+					return shortcutConflictMessage(conflicts), false
+				}
+				return "", false
 			}
+			ui.Show(func() bool {
+				msg, _ := shortcutNotice()
+				return msg != ""
+			}, func() {
+				ui.Text(func() string {
+					msg, _ := shortcutNotice()
+					return msg
+				}).Style(
+					style.FontSize(uiFontBind(TypeCaption)),
+					style.TextColor(func() style.Color {
+						_, isErr := shortcutNotice()
+						if isErr {
+							return ThemeDanger()
+						}
+						return ThemeWarning()
+					}),
+				)
+			})
 		})
 }
 
@@ -980,7 +1082,7 @@ func (st *SettingsState) setGlobalShortcutDraft(text string) {
 	if changed {
 		st.noteTextEdit()
 	}
-	st.invalidate()
+	st.publish(settingsDomainSave, settingsDomainCfg)
 }
 
 // shortcutOverrideError 返回输入文本的提示：解析失败或属于系统保留组合时给出原因，
@@ -1022,7 +1124,7 @@ func (st *SettingsState) noteShortcutDraftEdit(id string) {
 	st.shortcutSaveDue = time.Now().Add(settingsShortcutSaveDebounce)
 	st.mu.Unlock()
 
-	time.AfterFunc(settingsShortcutSaveDebounce+settingsTextSaveGrace, st.invalidate)
+	time.AfterFunc(settingsShortcutSaveDebounce+settingsTextSaveGrace, func() { st.publishIfBound(settingsDomainSave) })
 }
 
 // trackShortcutDraftFocus 记录输入框的焦点状态，返回是否刚刚失焦（获得过焦点后失去）。
@@ -1108,7 +1210,7 @@ func (st *SettingsState) flushShortcutDrafts(force bool) bool {
 	}
 	st.mu.Unlock()
 	setShortcutOverrides(next)
-	st.invalidate()
+	st.publish(settingsDomainSave, settingsDomainCfg)
 	return true
 }
 
@@ -1143,7 +1245,7 @@ func (st *SettingsState) applyShortcutOverride(id string, text string) {
 	})
 
 	setShortcutOverrides(next)
-	st.invalidate()
+	st.publish(settingsDomainSave, settingsDomainCfg)
 }
 
 // resetShortcutOverrides 清空全部快捷键覆盖并立即生效、持久化。
@@ -1157,5 +1259,5 @@ func (st *SettingsState) resetShortcutOverrides() {
 		cfg.Shortcuts.ShortcutOverrides = nil
 	})
 	setShortcutOverrides(nil)
-	st.invalidate()
+	st.publish(settingsDomainSave, settingsDomainCfg)
 }

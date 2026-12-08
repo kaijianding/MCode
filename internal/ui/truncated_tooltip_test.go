@@ -2,11 +2,29 @@ package mcodeui
 
 import (
 	"testing"
+	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
+func tooltipHasText(tt *ui.Tester, text string) bool {
+	tree := tt.Access()
+	for i, node := range tree.Nodes {
+		if node.Label != text {
+			continue
+		}
+		for parent := i; parent >= 0; parent = tree.Nodes[parent].Parent {
+			if tree.Nodes[parent].Role == ui.RoleTooltip {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func TestTruncatedTooltip(t *testing.T) {
+	setAppReduceMotion(t, true)
 	const (
 		fileName    = "very_long_component_filename_that_must_truncate_in_narrow_sidebar.tsx"
 		filePath    = "src/components/" + fileName
@@ -20,7 +38,7 @@ func TestTruncatedTooltip(t *testing.T) {
 		wantTip     string
 		narrowW     float32
 		wideW       float32
-		render      func(c *ui.Context, s *chatState)
+		render      func(s *chatState)
 	}{
 		{
 			name:        "file_manager_row",
@@ -28,8 +46,8 @@ func TestTruncatedTooltip(t *testing.T) {
 			wantTip:     filePath,
 			narrowW:     120,
 			wideW:       800,
-			render: func(c *ui.Context, s *chatState) {
-				renderFileManagerRow(c, s, fileManagerRowProps{
+			render: func(s *chatState) {
+				renderFileManagerRow(s, fileManagerRowProps{
 					key:   "trunc-row",
 					icon:  IconFile(),
 					name:  fileName,
@@ -43,8 +61,8 @@ func TestTruncatedTooltip(t *testing.T) {
 			wantTip:     planHeading,
 			narrowW:     240,
 			wideW:       900,
-			render: func(c *ui.Context, s *chatState) {
-				renderPlanCard(c, s, Approval{
+			render: func(s *chatState) {
+				renderPlanCard(s, Approval{
 					RequestID: "req-plan-trunc",
 					Detail:    "# " + planHeading,
 				}, false)
@@ -56,8 +74,8 @@ func TestTruncatedTooltip(t *testing.T) {
 			wantTip:     procObject,
 			narrowW:     160,
 			wideW:       900,
-			render: func(c *ui.Context, s *chatState) {
-				renderCommandProcessRow(c, "cmd-trunc", 0, commandProcessView{
+			render: func(s *chatState) {
+				renderCommandProcessRow("cmd-trunc", 0, commandProcessView{
 					name:   "go",
 					object: procObject,
 					cpu:    25,
@@ -71,19 +89,23 @@ func TestTruncatedTooltip(t *testing.T) {
 			runWidth := func(width float32, wantTip string) {
 				t.Helper()
 				s := &chatState{}
-				tester := ui.NewTester(func(c *ui.Context) {
-					ui.Box(c).Width(width).Children(func() {
-						tc.render(c, s)
+				tester := ui.NewTester(func() {
+					ui.Box().Style(style.Width(width)).Children(func() {
+						tc.render(s)
 					})
-				}, int(width)+80, 120)
+				}, width+80, 120)
 				tester.Frame()
 
-				info, ok := tester.Access(tc.accessLabel)
+				rect, ok := tester.Find(tc.accessLabel)
 				if !ok {
 					t.Fatalf("width=%g: access node %q not found: %v", width, tc.accessLabel, tester.AccessAll())
 				}
-				if info.Description != wantTip {
-					t.Fatalf("width=%g: Tooltip/Description = %q, want %q", width, info.Description, wantTip)
+				tester.MoveTo(rect.Center())
+				tester.Advance(time.Second)
+				tester.Frame()
+				tip, found := tester.AccessByRole(ui.RoleTooltip, "")
+				if found != (wantTip != "") || (found && !tooltipHasText(tester, wantTip)) {
+					t.Fatalf("width=%g: Tooltip = %+v, found=%v, want %q", width, tip, found, wantTip)
 				}
 			}
 
@@ -91,4 +113,30 @@ func TestTruncatedTooltip(t *testing.T) {
 			runWidth(tc.wideW, "")
 		})
 	}
+
+	t.Run("command_process_object_after_resize", func(t *testing.T) {
+		tester := ui.NewTester(func() {
+			ui.Box().Style(style.Width(style.Fill)).Children(func() {
+				renderCommandProcessRow("cmd-resize", 0, commandProcessView{name: "go", object: procObject, cpu: 25}, false)
+			})
+		}, 900, 120)
+		for _, tc := range []struct {
+			width   float32
+			wantTip bool
+		}{{900, false}, {160, true}, {900, false}} {
+			tester.MoveTo(ui.Point{X: 0, Y: 100})
+			tester.Resize(tc.width, 120)
+			tester.Frame()
+			rect, ok := tester.Find(procObject)
+			if !ok {
+				t.Fatalf("width=%g: access node %q not found", tc.width, procObject)
+			}
+			tester.MoveTo(rect.Center())
+			tester.Advance(time.Second)
+			tester.Frame()
+			if _, found := tester.AccessByRole(ui.RoleTooltip, ""); found != tc.wantTip || (found && !tooltipHasText(tester, procObject)) {
+				t.Fatalf("width=%g: Tooltip found=%v, want=%v", tc.width, found, tc.wantTip)
+			}
+		}
+	})
 }

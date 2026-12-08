@@ -112,6 +112,7 @@ func markCopyFeedback(s *chatState, key string) {
 	if s == nil {
 		return
 	}
+	s.publishTimeline()
 	s.invalidate()
 	time.AfterFunc(copyFeedbackDuration, func() {
 		copyFeedbackMu.Lock()
@@ -119,7 +120,12 @@ func markCopyFeedback(s *chatState, key string) {
 			delete(copyFeedbackAt, key)
 		}
 		copyFeedbackMu.Unlock()
-		s.invalidate()
+		if c := s.uiContext(); c != nil {
+			c.Post(func() {
+				s.publishTimeline()
+				s.invalidate()
+			})
+		}
 	})
 }
 
@@ -156,6 +162,7 @@ const (
 	timelineItemSwarmDispatch // 派发占位行：派单块正在写、或已写完但子代理还没出现时占位，不可点击
 	timelineItemResolvedPlan
 	timelineItemPendingPlan
+	timelineItemPlanHandoff
 	timelineItemAnsweredQuestion // 已答复提问的历史态卡片：提问卡片消灭后在时间线里留一条问答记录
 	timelineItemRunning
 	timelineItemSessionUsage
@@ -182,17 +189,19 @@ const (
 
 // timelineItem 表示时间线中的一个渲染项（单条消息、连续工具合并组或组内的一个节拍）。
 type timelineItem struct {
-	kind         timelineItemKind
-	stewardTask  KanbanTask
-	stewardTasks []KanbanTask
-	msg          Message
-	tools        []Message // 组头项与组内各节拍共用的整组消息
-	reportMsgs   []Message // 合并后的连续 Swarm 汇报消息（汇报行专有，首条与 msg 相同）
-	beatTools    []Message // 节拍内由这条思考触发的连续工具调用（没有前置思考的节拍只带工具）
-	id           string
-	threadID     string // 该行所属会话 ID（会话统计行用它定位数据），其它行可为空
-	turnIndex    int
-	resolvedPlan resolvedPlan
+	kind            timelineItemKind
+	stewardTask     KanbanTask
+	stewardTasks    []KanbanTask
+	msg             Message
+	tools           []Message // 组头项与组内各节拍共用的整组消息
+	reportMsgs      []Message // 合并后的连续 Swarm 汇报消息（汇报行专有，首条与 msg 相同）
+	beatTools       []Message // 节拍内由这条思考触发的连续工具调用（没有前置思考的节拍只带工具）
+	id              string
+	threadID        string // 该行所属会话 ID（会话统计行用它定位数据），其它行可为空
+	turnIndex       int
+	resolvedPlan    resolvedPlan
+	planHandoffKind planHandoffKind
+	planHandoff     string // exit_plan_mode/enter_plan_mode 阶段卡正文（只有 timelineItemPlanHandoff 用它）
 	// answeredQuestion 是已答复提问的历史态（只有 timelineItemAnsweredQuestion 用它）。
 	answeredQuestion answeredQuestion
 	// 该项消息的完成时间，由消息 CreatedAt 解析得到，拿不到时为零值。
@@ -397,7 +406,7 @@ type CommandToolInfo struct {
 // todoItem 表示待办清单中的一项。
 type todoItem struct {
 	Text   string // 待办正文
-	Status string // pending / in_progress / completed
+	Status string // pending / in_progress / completed / skipped / failed
 }
 
 // todoTextKeys 是待办项正文的候选字段名；plan 类工具用 step，todos 类用 content。

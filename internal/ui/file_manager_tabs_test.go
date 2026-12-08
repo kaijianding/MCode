@@ -102,7 +102,7 @@ func TestFileManagerTemporaryTabReplaced(t *testing.T) {
 		"a.txt": {Path: "a.txt", Kind: "text", Text: "hello", TotalSize: 5},
 		"b.txt": {Path: "b.txt", Kind: "text", Text: "world", TotalSize: 5},
 	})
-	waitFor(t, tt, func() bool { return tt.HasText("a.txt") })
+	waitFor(t, tt, func() bool { return hasText(tt, "a.txt") })
 
 	openTestFileManagerFile(t, s, "a.txt", false)
 	waitForFileManagerText(t, tt, s, "a.txt", "hello")
@@ -131,7 +131,7 @@ func TestFileManagerPinnedTabNotReplaced(t *testing.T) {
 		"a.txt": {Path: "a.txt", Kind: "text", Text: "hello", TotalSize: 5},
 		"b.txt": {Path: "b.txt", Kind: "text", Text: "world", TotalSize: 5},
 	})
-	waitFor(t, tt, func() bool { return tt.HasText("a.txt") })
+	waitFor(t, tt, func() bool { return hasText(tt, "a.txt") })
 
 	openTestFileManagerFile(t, s, "a.txt", true)
 	waitForFileManagerText(t, tt, s, "a.txt", "hello")
@@ -153,7 +153,7 @@ func TestFileManagerTabDedupAndPin(t *testing.T) {
 	fake.SetFileContents(map[string]FileContent{
 		"a.txt": {Path: "a.txt", Kind: "text", Text: "hello", TotalSize: 5},
 	})
-	waitFor(t, tt, func() bool { return tt.HasText("a.txt") })
+	waitFor(t, tt, func() bool { return hasText(tt, "a.txt") })
 
 	openTestFileManagerFile(t, s, "a.txt", false)
 	openTestFileManagerFile(t, s, "a.txt", false)
@@ -177,7 +177,7 @@ func TestFileManagerCloseTabActivatesNeighbor(t *testing.T) {
 		"b.txt": {Path: "b.txt", Kind: "text", Text: "world", TotalSize: 5},
 		"c.txt": {Path: "c.txt", Kind: "text", Text: "again", TotalSize: 5},
 	})
-	waitFor(t, tt, func() bool { return tt.HasText("a.txt") })
+	waitFor(t, tt, func() bool { return hasText(tt, "a.txt") })
 
 	for _, path := range []string{"a.txt", "b.txt", "c.txt"} {
 		openTestFileManagerFile(t, s, path, true)
@@ -205,13 +205,14 @@ func TestFileManagerCloseTabActivatesNeighbor(t *testing.T) {
 	if !isFileManagerOpen(s) {
 		t.Fatal("关完最后一个 tab 后文件面板应保持打开")
 	}
-	waitFor(t, tt, func() bool { return tt.HasText("sub") })
+	waitFor(t, tt, func() bool { return hasText(tt, "sub") })
+	assertReactiveClean(t, tt, "file_manager")
 }
 
 // 外部入口打开的最后一个 tab 关掉后回到文件树，侧栏保持打开。
 func TestFileManagerCloseLastExternalTabReturnsToTree(t *testing.T) {
 	_, s, tt := openFileManagerForTest(t)
-	waitFor(t, tt, func() bool { return tt.HasText("a.txt") })
+	waitFor(t, tt, func() bool { return hasText(tt, "a.txt") })
 
 	openTestFileManagerFileExternal(t, s, "a.txt")
 	waitForFileManagerText(t, tt, s, "a.txt", "hello")
@@ -223,7 +224,8 @@ func TestFileManagerCloseLastExternalTabReturnsToTree(t *testing.T) {
 	if paths, _, _, _, _, showList := fileManagerTabsForTest(s); len(paths) != 0 || !showList {
 		t.Fatalf("关掉最后一个 tab 后应回到树，得到 %v / showList=%v", paths, showList)
 	}
-	waitFor(t, tt, func() bool { return tt.HasText("sub") })
+	waitFor(t, tt, func() bool { return hasText(tt, "sub") })
+	assertReactiveClean(t, tt, "file_manager")
 }
 
 // 从侧栏打开的最后一个 tab 关掉后回到目录列表，面板保持打开。
@@ -237,7 +239,7 @@ func TestFileManagerCloseLastListTabKeepsPanel(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, s, tt := openFileManagerForTest(t)
-			waitFor(t, tt, func() bool { return tt.HasText("a.txt") })
+			waitFor(t, tt, func() bool { return hasText(tt, "a.txt") })
 
 			openTestFileManagerFile(t, s, "a.txt", tc.pin)
 			waitForFileManagerText(t, tt, s, "a.txt", "hello")
@@ -264,7 +266,7 @@ func TestFileManagerCloseExternalTabBeforeListTab(t *testing.T) {
 		"a.txt": {Path: "a.txt", Kind: "text", Text: "hello", TotalSize: 5},
 		"b.txt": {Path: "b.txt", Kind: "text", Text: "world", TotalSize: 5},
 	})
-	waitFor(t, tt, func() bool { return tt.HasText("a.txt") })
+	waitFor(t, tt, func() bool { return hasText(tt, "a.txt") })
 
 	openTestFileManagerFileExternal(t, s, "b.txt")
 	waitForFileManagerText(t, tt, s, "b.txt", "world")
@@ -298,7 +300,7 @@ func TestFileManagerSplitTabs(t *testing.T) {
 		"b.txt": {Path: "b.txt", Kind: "text", Text: "world", TotalSize: 5},
 		"c.txt": {Path: "c.txt", Kind: "text", Text: "again", TotalSize: 5},
 	})
-	waitFor(t, tt, func() bool { return tt.HasText("a.txt") })
+	waitFor(t, tt, func() bool { return hasText(tt, "a.txt") })
 
 	for _, path := range []string{"a.txt", "b.txt", "c.txt"} {
 		openTestFileManagerFile(t, s, path, true)
@@ -340,7 +342,7 @@ func TestFileManagerSplitSingleTab(t *testing.T) {
 	fake.SetFileContents(map[string]FileContent{
 		"a.txt": {Path: "a.txt", Kind: "text", Text: "hello", TotalSize: 5},
 	})
-	waitFor(t, tt, func() bool { return tt.HasText("a.txt") })
+	waitFor(t, tt, func() bool { return hasText(tt, "a.txt") })
 
 	openTestFileManagerFile(t, s, "a.txt", true)
 	s.splitFileManager()
@@ -362,7 +364,7 @@ func TestFileManagerSplitUI(t *testing.T) {
 		"a.txt":    {Path: "a.txt", Kind: "text", Text: "hello", TotalSize: 5},
 		"sub/b.go": {Path: "sub/b.go", Kind: "text", Text: "world", TotalSize: 5},
 	})
-	waitFor(t, tt, func() bool { return tt.HasText("a.txt") })
+	waitFor(t, tt, func() bool { return hasText(tt, "a.txt") })
 
 	openTestFileManagerFile(t, s, "a.txt", true)
 	openTestFileManagerFile(t, s, "sub/b.go", true)
@@ -378,7 +380,7 @@ func TestFileManagerSplitUI(t *testing.T) {
 	if err := tt.Click("返回文件树"); err != nil {
 		t.Fatalf("click back button failed: %v", err)
 	}
-	waitFor(t, tt, func() bool { return tt.HasText("sub") })
+	waitFor(t, tt, func() bool { return hasText(tt, "sub") })
 	if paths, _, _, _, _, _ := fileManagerTabsForTest(s); len(paths) != 2 {
 		t.Fatalf("返回文件树后应保留 tab，得到 %v", paths)
 	}
@@ -386,7 +388,7 @@ func TestFileManagerSplitUI(t *testing.T) {
 	if err := tt.Click("sub"); err != nil {
 		t.Fatalf("click sub dir failed: %v", err)
 	}
-	waitFor(t, tt, func() bool { return tt.HasText("b.go") })
+	waitFor(t, tt, func() bool { return hasText(tt, "b.go") })
 	tt.Advance(motionUnfold + time.Second)
 	if err := tt.Click("b.go"); err != nil {
 		t.Fatalf("click file row failed: %v", err)
@@ -403,7 +405,7 @@ func TestFileManagerSessionSwitchClearsTabs(t *testing.T) {
 	fake.SetFileContents(map[string]FileContent{
 		"a.txt": {Path: "a.txt", Kind: "text", Text: "hello", TotalSize: 5},
 	})
-	waitFor(t, tt, func() bool { return tt.HasText("a.txt") })
+	waitFor(t, tt, func() bool { return hasText(tt, "a.txt") })
 
 	openTestFileManagerFile(t, s, "a.txt", true)
 	threadID, _ := getSelectedThreadWorkDir(s)
@@ -455,7 +457,7 @@ func TestFileManagerMergedHeader(t *testing.T) {
 	s, root := buildRoot(fake)
 	defer s.close()
 	tt := ui.NewTester(root, 1500, 700)
-	waitFor(t, tt, func() bool { return threadReady(s) && tt.HasText("测试会话1") })
+	waitFor(t, tt, func() bool { return threadReady(s) && hasText(tt, "测试会话1") })
 
 	tt.Key(ui.Cmd|ui.Shift, ui.KeyF)
 	waitFor(t, tt, func() bool { return isFileManagerOpen(s) })
@@ -464,6 +466,7 @@ func TestFileManagerMergedHeader(t *testing.T) {
 		sess.Width = fileTreeSplitMinWidth + 80
 	}
 	s.mu.Unlock()
+	publishInspectorTabs(s)
 	tt.Advance(DurSheet + 50*time.Millisecond)
 
 	openTestFileManagerFile(t, s, "dir1/a.go", true)
@@ -484,7 +487,7 @@ func TestFileManagerMergedHeader(t *testing.T) {
 	if mentionCount != 1 {
 		t.Fatalf("「引用到输入框」按钮数量 = %d，期望恰好 1 个", mentionCount)
 	}
-	if tt.HasText("sub/b.go") {
+	if hasText(tt, "sub/b.go") {
 		t.Fatalf("未拆分时不应显示路径副标题文本，Texts=%v", tt.Texts())
 	}
 
@@ -500,7 +503,7 @@ func TestFileManagerMergedHeader(t *testing.T) {
 		t.Fatalf("点击「拆分」失败: %v", err)
 	}
 	waitFor(t, tt, func() bool {
-		return tt.HasText("dir1/a.go") && tt.HasText("sub/b.go")
+		return hasText(tt, "dir1/a.go") && hasText(tt, "sub/b.go")
 	})
 }
 
@@ -577,7 +580,7 @@ func TestFileManagerTabDragReorder(t *testing.T) {
 		"b.txt": {Path: "b.txt", Kind: "text", Text: "world", TotalSize: 5},
 		"c.txt": {Path: "c.txt", Kind: "text", Text: "again", TotalSize: 5},
 	})
-	waitFor(t, tt, func() bool { return tt.HasText("a.txt") })
+	waitFor(t, tt, func() bool { return hasText(tt, "a.txt") })
 
 	for _, path := range []string{"a.txt", "b.txt", "c.txt"} {
 		openTestFileManagerFile(t, s, path, true)
@@ -597,12 +600,12 @@ func TestFileManagerTabDragReorder(t *testing.T) {
 
 	x, y := from.X+from.W/2, from.Y+from.H/2
 	tx, ty := to.X+to.W*0.75, to.Y+to.H/2
-	tt.Press(x, y)
+	tt.Press(ui.Point{X: x, Y: y}, 0)
 	for step := 1; step <= 4; step++ {
 		fraction := float32(step) / 4
-		tt.Move(x+(tx-x)*fraction, y+(ty-y)*fraction)
+		tt.MoveTo(ui.Point{X: x + (tx-x)*fraction, Y: y + (ty-y)*fraction})
 	}
-	tt.Release(tx, ty)
+	tt.Release(ui.Point{X: tx, Y: ty})
 	tt.Frame()
 
 	paths, active, _, _, _, _ := fileManagerTabsForTest(s)
@@ -613,8 +616,77 @@ func TestFileManagerTabDragReorder(t *testing.T) {
 		t.Fatalf("拖动重排后激活标签应不变，got %q", active)
 	}
 
+	tt.MoveTo(ui.Point{X: 0, Y: 0})
 	tt.Advance(DurBase + time.Second)
-	if tt.FramePending() {
+	if tt.FrameRequested() {
 		t.Fatal("标签重排动画结束后不应继续请求下一帧")
+	}
+}
+
+func TestFileManagerTabDragInsertLineFollowsPointer(t *testing.T) {
+	setAppReduceMotion(t, true)
+	fake, s, tt := openFileManagerForTest(t)
+	fake.SetFileContents(map[string]FileContent{
+		"a.txt": {Path: "a.txt", Kind: "text", Text: "hello", TotalSize: 5},
+		"b.txt": {Path: "b.txt", Kind: "text", Text: "world", TotalSize: 5},
+		"c.txt": {Path: "c.txt", Kind: "text", Text: "again", TotalSize: 5},
+	})
+	waitFor(t, tt, func() bool { return hasText(tt, "a.txt") })
+
+	for _, path := range []string{"a.txt", "b.txt", "c.txt"} {
+		openTestFileManagerFile(t, s, path, true)
+	}
+	waitForFileManagerText(t, tt, s, "c.txt", "again")
+	tt.Frame()
+
+	from, ok := tt.Find("a.txt")
+	if !ok {
+		t.Fatalf("找不到标签 a.txt")
+	}
+	bBox, ok := tt.Find("b.txt")
+	if !ok {
+		t.Fatalf("找不到标签 b.txt")
+	}
+	cBox, ok := tt.Find("c.txt")
+	if !ok {
+		t.Fatalf("找不到标签 c.txt")
+	}
+	findAccentX := func(minX, maxX, yMid float32) (int, bool) {
+		img := tt.Image()
+		y := int(yMid + 0.5)
+		// 拖动时上方会叠 0.75 不透明度的拖拽缩影，按蓝色强调色主导程度定位插入线 X。
+		bestX, bestScore := -1, 0
+		for x := int(minX); x <= int(maxX); x++ {
+			got := img.RGBAAt(x, y)
+			score := int(got.B) - max(int(got.R), int(got.G))
+			if int(got.B)-int(got.R) >= 60 && int(got.B)-int(got.G) >= 30 && score > bestScore {
+				bestScore = score
+				bestX = x
+			}
+		}
+		return bestX, bestX >= 0
+	}
+
+	// 按住 a.txt 并拖到 c.txt 左半区，插入线应在 b.txt 与 c.txt 之间。
+	tt.Press(ui.Point{X: from.X + from.W/2, Y: from.Y + from.H/2}, 0)
+	tt.MoveTo(ui.Point{X: cBox.X + 2, Y: cBox.Y + cBox.H/2})
+	leftInsertX, ok := findAccentX(bBox.X, cBox.X+cBox.W+40, cBox.Y+cBox.H/2)
+	if !ok || float32(leftInsertX) < bBox.X+bBox.W-4 || float32(leftInsertX) > cBox.X+8 {
+		t.Fatalf("拖到 c.txt 左半区时插入线 X=%d (ok=%v)，期望落在 b.txt(%v) 与 c.txt(%v) 之间", leftInsertX, ok, bBox, cBox)
+	}
+
+	// 再拖到 c.txt 右侧空白区（tabsScroll 范围内），插入线应移动到 c.txt 末尾并同步落点。
+	tailPt := ui.Point{X: cBox.X + cBox.W + 24, Y: cBox.Y + cBox.H/2}
+	tt.MoveTo(tailPt)
+	tailInsertX, ok := findAccentX(bBox.X, cBox.X+cBox.W+40, cBox.Y+cBox.H/2)
+	if !ok || float32(tailInsertX) < cBox.X+cBox.W-4 || tailInsertX <= leftInsertX {
+		t.Fatalf("拖到末尾空白区时插入线 X=%d (ok=%v)，期望移动到 c.txt(%v) 右侧且大于 %d", tailInsertX, ok, cBox, leftInsertX)
+	}
+	tt.Release(tailPt)
+	tt.Frame()
+
+	paths, _, _, _, _, _ := fileManagerTabsForTest(s)
+	if len(paths) != 3 || paths[0] != "b.txt" || paths[1] != "c.txt" || paths[2] != "a.txt" {
+		t.Fatalf("尾部空白区松手后顺序不符：got %v", paths)
 	}
 }

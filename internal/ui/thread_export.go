@@ -629,7 +629,8 @@ func threadCopySource(id, selectedID string, threads []Thread, messages []Messag
 // 当前会话直接用已加载的消息；其它会话在后台取历史，避免复制错会话的正文。
 // 剪贴板没有保存对话框这一层保护，直接用预算版（threadExportBudgetChars），
 // 避免几十万字符粘进输入框把界面卡住；写剪贴板与提示都回到主线程执行。
-func (s *chatState) copyThreadMarkdown(c *ui.Context, threadID string) {
+func (s *chatState) copyThreadMarkdown(threadID string) {
+	c := ui.Current()
 	if s == nil || c == nil {
 		return
 	}
@@ -646,12 +647,10 @@ func (s *chatState) copyThreadMarkdown(c *ui.Context, threadID string) {
 	}
 	thread, msgs, needFetch := threadCopySource(id, s.selectedThreadID, s.threads, s.messages)
 	client := s.client
-	// ui.Context 只在当前构建帧有效，取出持久的 Services 供后台回写剪贴板使用。
-	services := c.Services()
 	s.mu.Unlock()
 
 	if !needFetch {
-		s.writeThreadMarkdownClipboard(services, thread, msgs)
+		s.writeThreadMarkdownClipboard(c, thread, msgs)
 		return
 	}
 
@@ -669,16 +668,18 @@ func (s *chatState) copyThreadMarkdown(c *ui.Context, threadID string) {
 			return
 		}
 		mygo.RunOnMain(func() {
-			s.writeThreadMarkdownClipboard(services, thread, msgs)
+			s.writeThreadMarkdownClipboard(c, thread, msgs)
 		})
 	}()
 }
 
 // writeThreadMarkdownClipboard 生成预算版 Markdown 写入剪贴板，并提示复制结果。
-// 剪贴板要求在主线程写入，调用方负责线程约束；services 跨帧有效，可在后台回调里使用。
-func (s *chatState) writeThreadMarkdownClipboard(services ui.Services, thread Thread, msgs []Message) {
+// 剪贴板要求在主线程写入，调用方负责线程约束；c 来自主线程捕获的上下文。
+func (s *chatState) writeThreadMarkdownClipboard(c *ui.Context, thread Thread, msgs []Message) {
 	md, trimmed := buildThreadExportMarkdownBudgeted(thread, msgs, time.Now(), threadExportBudgetChars)
-	services.WriteClipboard(md)
+	if c != nil {
+		c.WriteClipboard(md)
+	}
 	if trimmed {
 		s.setToast(locale.T("tlCopyChatMarkdownTrimmed"))
 		return

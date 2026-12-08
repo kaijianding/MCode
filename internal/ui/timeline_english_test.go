@@ -49,7 +49,7 @@ func TestTimelineEnglish_SessionAndApproval(t *testing.T) {
 	})
 
 	waitFor(t, tt, func() bool {
-		return tt.HasText("All good") && tt.HasText("Allow All")
+		return hasText(tt, "All good") && hasText(tt, "Allow All")
 	})
 
 	texts := make(map[string]bool)
@@ -58,7 +58,7 @@ func TestTimelineEnglish_SessionAndApproval(t *testing.T) {
 	}
 
 	for _, want := range []string{
-		"Read main.go",
+		"main.go",
 		"Process",
 		"Copy",
 		"Branch",
@@ -72,6 +72,9 @@ func TestTimelineEnglish_SessionAndApproval(t *testing.T) {
 		if !texts[want] {
 			t.Fatalf("英文时间线/审批缺少 %q: %v", want, tt.Texts())
 		}
+	}
+	if _, ok := tt.AccessNamed("Read main.go"); !ok {
+		t.Fatalf("英文时间线缺少无障碍标签 %q", "Read main.go")
 	}
 
 	for _, unwanted := range []string{

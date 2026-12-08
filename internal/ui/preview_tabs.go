@@ -3,10 +3,12 @@ package mcodeui
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/locale"
 )
@@ -55,8 +57,6 @@ type browserTab struct {
 	consoleOpen, consolePolling bool
 	consoleLastPoll             time.Time
 	consoleResetSeq             uint64
-	consoleList                 ui.ListState
-	consoleListReady            bool
 	consoleListResetSeq         uint64
 	annotating                  bool
 	annotations                 []previewAnnotation
@@ -83,7 +83,7 @@ type browserTab struct {
 	findFocusPending            bool
 	findOps                     previewAnnotationOps
 	addressFocusPending         bool
-	addressInput                ui.Handle
+	addressInput                *ui.TextInputElement
 	pollDone                    chan struct{}
 	pollCancel                  context.CancelFunc
 }
@@ -97,6 +97,7 @@ type previewState struct {
 	captureMenuOpen  bool
 	visible          bool
 	focused          bool
+	panel            ui.Element
 	lastUsed         time.Time
 }
 
@@ -123,7 +124,7 @@ func browserActiveTabLocked(st *previewState) *browserTab {
 		}
 	}
 	if st.empty == nil {
-		st.empty = &browserTab{owner: st, threadID: st.threadID, viewport: previewViewportDesktop, visible: st.visible, consoleList: ui.ListState{FollowEnd: true}, consoleListReady: true}
+		st.empty = &browserTab{owner: st, threadID: st.threadID, viewport: previewViewportDesktop, visible: st.visible}
 	}
 	return st.empty
 }
@@ -149,10 +150,10 @@ func browserNewTab(s *chatState) *browserTab {
 	st := current.owner
 	hideBrowserTab(s, current)
 	previewMu.Lock()
-	tab := &browserTab{owner: st, threadID: st.threadID, viewport: previewViewportDesktop, visible: st.visible, consoleList: ui.ListState{FollowEnd: true}, consoleListReady: true}
+	tab := &browserTab{owner: st, threadID: st.threadID, viewport: previewViewportDesktop, visible: st.visible}
 	browserPromoteTabLocked(tab)
 	previewMu.Unlock()
-	s.invalidate()
+	s.previewInvalidate()
 	return tab
 }
 
@@ -185,7 +186,7 @@ func browserActivateTab(s *chatState, st *previewState, id uint64) {
 	st.lastUsed = time.Now()
 	target.visible = st.visible
 	previewMu.Unlock()
-	s.invalidate()
+	s.previewInvalidate()
 }
 
 func browserCloseTab(s *chatState, st *previewState, id uint64) bool {
@@ -211,7 +212,7 @@ func browserCloseTab(s *chatState, st *previewState, id uint64) bool {
 		return false
 	}
 	disposeBrowserTab(s, removed)
-	s.invalidate()
+	s.previewInvalidate()
 	return true
 }
 
@@ -261,7 +262,7 @@ func browserBindTitle(s *chatState, token previewPageToken, page previewPage) fu
 		}
 		previewMu.Unlock()
 		if changed {
-			s.invalidate()
+			s.previewInvalidate()
 		}
 	})
 }
@@ -328,7 +329,7 @@ func browserNavigateHistory(s *chatState, tab *browserTab, forward bool) {
 	} else {
 		page.GoBack()
 	}
-	s.invalidate()
+	s.previewInvalidate()
 }
 
 func browserReloadOrStop(s *chatState, tab *browserTab) {
@@ -369,7 +370,7 @@ func browserReloadOrStopWith(s *chatState, tab *browserTab, allowStop bool) {
 	} else if !ensureWebView(s, tab) {
 		loadPreviewPage(s, tab)
 	}
-	s.invalidate()
+	s.previewInvalidate()
 }
 
 func browserFocusAddressBar(s *chatState, tab *browserTab) {
@@ -379,7 +380,7 @@ func browserFocusAddressBar(s *chatState, tab *browserTab) {
 	previewMu.Lock()
 	tab.addressFocusPending = true
 	previewMu.Unlock()
-	s.invalidate()
+	s.previewInvalidate()
 }
 
 func browserStepTab(s *chatState, tab *browserTab, delta int) {
@@ -456,20 +457,52 @@ func handleBrowserShortcut(s *chatState, mods ui.Modifiers, key ui.Key) bool {
 	}
 }
 
-func renderBrowserHistory(c *ui.Context, s *chatState, tab *browserTab, snap previewSnapshot) {
-	IconButton(c, IconButtonProps{Key: "preview-back", Icon: IconArrowLeft(), Label: locale.T("sidePreviewTabBack"), Tooltip: locale.T("sidePreviewTabBack"), Size: ControlXS, Variant: ButtonGhost, Disabled: !snap.canGoBack, OnClick: func() { browserNavigateHistory(s, tab, false) }}).Shrink(0)
-	IconButton(c, IconButtonProps{Key: "preview-forward", Icon: IconArrowRight(), Label: locale.T("sidePreviewTabForward"), Tooltip: locale.T("sidePreviewTabForward"), Size: ControlXS, Variant: ButtonGhost, Disabled: !snap.canGoForward, OnClick: func() { browserNavigateHistory(s, tab, true) }}).Shrink(0)
-	label, icon := locale.T("sideFileRefresh"), IconRefreshCw()
-	if snap.loading {
-		label, icon = locale.T("sidePreviewTabStop"), IconX()
+func renderBrowserHistory(s *chatState, tab *browserTab, snap previewSnapshot) {
+	readSnap := func() previewSnapshot {
+		if s != nil {
+			s.previewSignal().Get()
+		}
+		if tab == nil {
+			return snap
+		}
+		previewMu.Lock()
+		defer previewMu.Unlock()
+		return previewSnapshotLocked(tab)
 	}
-	IconButton(c, IconButtonProps{Key: "preview-reload-btn", Icon: icon, Label: label, Tooltip: label, Size: ControlXS, Variant: ButtonGhost, Disabled: snap.url == "" && snap.html == "", OnClick: func() { browserReloadOrStop(s, tab) }}).Shrink(0)
+	IconButton(IconButtonProps{
+		Key: "preview-back", Icon: IconArrowLeft(), Label: locale.T("sidePreviewTabBack"), Tooltip: locale.T("sidePreviewTabBack"),
+		Size: ControlXS, Variant: ButtonGhost,
+		Disabled: func() bool { return !readSnap().canGoBack },
+		OnClick:  func() { browserNavigateHistory(s, tab, false) },
+	}).Style(style.NoShrink(true))
+	IconButton(IconButtonProps{
+		Key: "preview-forward", Icon: IconArrowRight(), Label: locale.T("sidePreviewTabForward"), Tooltip: locale.T("sidePreviewTabForward"),
+		Size: ControlXS, Variant: ButtonGhost,
+		Disabled: func() bool { return !readSnap().canGoForward },
+		OnClick:  func() { browserNavigateHistory(s, tab, true) },
+	}).Style(style.NoShrink(true))
+	ui.Dynamic(func() {
+		cur := readSnap()
+		label, icon := locale.T("sideFileRefresh"), IconRefreshCw()
+		if cur.loading {
+			label, icon = locale.T("sidePreviewTabStop"), IconX()
+		}
+		IconButton(IconButtonProps{
+			Key: "preview-reload-btn", Icon: icon, Label: label, Tooltip: label,
+			Size: ControlXS, Variant: ButtonGhost,
+			Disabled: func() bool {
+				c := readSnap()
+				return c.url == "" && c.html == ""
+			},
+			OnClick: func() { browserReloadOrStop(s, tab) },
+		}).Style(style.NoShrink(true))
+	})
 }
 
 var previewDesignPickPollInterval = 400 * time.Millisecond
 
 func previewTabNeedsDesignPickPollingLocked(tab *browserTab, view *swarmStateView) bool {
-	if tab == nil || !tab.visible || tab.page == nil || len(tab.designPick.Choices) == 0 || view == nil {
+	if tab == nil || !tab.visible || tab.page == nil || view == nil {
 		return false
 	}
 	beeID := previewFeedbackThreadIDLocked(tab, "")
@@ -590,139 +623,175 @@ func browserStartPolling(s *chatState, tab *browserTab) {
 	}()
 }
 
-func renderBrowserTabs(c *ui.Context, s *chatState, st *previewState) {
-	type item struct {
-		id     uint64
-		title  string
-		hasErr bool
-	}
-	previewMu.Lock()
-	items := make([]item, 0, len(st.tabs))
-	selected := 0
-	for i, tab := range st.tabs {
-		title := tab.title
-		if title == "" {
-			title = tab.url
+type browserTabBarItem struct {
+	id     uint64
+	title  string
+	hasErr bool
+}
+
+func renderBrowserTabs(s *chatState, st *previewState) {
+	readTabs := func() ([]browserTabBarItem, uint64) {
+		if s != nil {
+			s.previewSignal().Get()
 		}
-		if title == "" {
-			title = locale.T("sidePreviewTabNew")
+		previewMu.Lock()
+		defer previewMu.Unlock()
+		if st == nil {
+			return nil, 0
 		}
-		items = append(items, item{tab.tabID, title, tab.err != ""})
-		if tab.tabID == st.activeTabID {
-			selected = i
+		items := make([]browserTabBarItem, 0, len(st.tabs))
+		for _, tab := range st.tabs {
+			title := tab.title
+			if title == "" {
+				title = tab.url
+			}
+			if title == "" {
+				title = locale.T("sidePreviewTabNew")
+			}
+			items = append(items, browserTabBarItem{tab.tabID, title, tab.err != ""})
 		}
+		return items, st.activeTabID
 	}
-	previewMu.Unlock()
-	if len(items) < 2 {
-		return
-	}
-	row := ui.Row(c.Key("browser-tabs-row")).
-		FillWidth().
-		Height(ControlLG).
-		Padding(Space1, Space2, 0, Space2).
-		Gap(Space1).
-		AlignItems(ui.Center).
-		Background(ThemeSurfaceCanvas(c)).
-		BorderWidth(0, 0, Hairline, 0).
-		BorderColor(ThemeHairline(c)).
-		Shrink(0)
-	selection := ui.Local(row, "selection", func() int { return selected })
-	*selection = selected
-	row.Children(func() {
-		tabs := ui.TabsBase(c.Key("browser-tabs"), selection, len(items))
-		tabs.List.Gap(Space0).FillHeight().Shrink(1).MinWidth(0).Children(func() {
+	itemsMemo := ui.NewMemoFunc(func() []browserTabBarItem {
+		items, _ := readTabs()
+		return items
+	}, slices.Equal)
+	activeIDMemo := ui.NewMemo(func() uint64 {
+		_, activeID := readTabs()
+		return activeID
+	})
+	ui.Show(func() bool { return len(itemsMemo.Get()) >= 2 }, func() {
+		selection := ui.NewSignal(0)
+		ui.Watch(func() int {
+			items := itemsMemo.Get()
+			activeID := activeIDMemo.Get()
 			for i, item := range items {
-				id := item.id
-				active := *selection == i
-				tabRow := ui.Row(c.Key(fmt.Sprintf("browser-tab-%d", id))).
-					Transition(motionListItem(c)).
-					FillHeight().
-					AlignItems(ui.Center).
-					MinWidth(0).
-					MaxWidth(184).
-					Shrink(1).
-					Padding(0, Space1, 0, 0).
-					Radius(RadiusSM, RadiusSM, 0, 0)
-				if active {
-					tabRow.Background(ThemeSurfaceMain(c)).
-						BorderWidth(Hairline, Hairline, 0, Hairline).
-						BorderColor(ThemeHairline(c))
-				} else if tabRow.Hovered() {
-					tabRow.Background(ThemeOverlayHover(c))
+				if item.id == activeID {
+					return i
 				}
-				target := float32(0)
-				if active {
-					target = 1
-				}
-				if reduceMotion(c) {
-					tabRow.Jump("indicator", target)
-				}
-				ink := tabRow.AnimateTo("indicator", target, springSnappy)
-				tabRow.Children(func() {
-					tab := tabs.Tab(i).
-						Label(item.title).
-						FillHeight().
-						Padding(0, Space1, 0, Space2).
-						Gap(Space1).
-						AlignItems(ui.Center).
-						MinWidth(0).
-						Shrink(1)
-					dotColor := ThemeTertiaryText(c)
-					if item.hasErr {
-						dotColor = ThemeDanger(c)
-					} else if active {
-						dotColor = ThemeSuccess(c)
-					}
-					textColor := ThemeSecondaryText(c)
-					if active || tabRow.Hovered() {
-						textColor = ThemePrimaryText(c)
-					}
-					tab.Children(func() {
-						ui.Box(c).Size(Space1+Space0, Space1+Space0).Radius(RadiusPill).Background(dotColor).Shrink(0)
-						text := ui.Text(c, item.title).
-							FontSize(uiFont(TypeCaption)).
-							TextColor(textColor).
-							SingleLine().
-							Ellipsis("…").
-							MinWidth(0).
-							Shrink(1)
-						if active {
-							text.FontWeight(weightFor(c, 500))
-						}
-					})
-					IconButton(c, IconButtonProps{
-						Key:     fmt.Sprintf("browser-close-%d", id),
-						Icon:    IconX(),
-						Label:   locale.T("sidePreviewTabClose"),
-						Tooltip: locale.T("sidePreviewTabClose"),
-						Size:    ControlXS,
-						Variant: ButtonGhost,
-						OnClick: func() { browserCloseTab(s, st, id) },
-					}).Shrink(0)
-					ui.Box(c).
-						Absolute().
-						Left(Space2).
-						Right(Space2).
-						Bottom(0).
-						Height(Space0).
-						Radius(RadiusPill).
-						Background(ThemeAccent(c).Alpha(ink))
-				})
+			}
+			return -1
+		}, func(idx, _ int) {
+			if idx >= 0 && selection.Peek() != idx {
+				selection.Set(idx)
 			}
 		})
-		IconButton(c, IconButtonProps{
-			Key:     "browser-tabs-new",
-			Icon:    IconPlus(),
-			Label:   locale.T("sidePreviewNewTab"),
-			Tooltip: locale.T("sidePreviewNewTab"),
-			Size:    ControlSM,
-			Variant: ButtonGhost,
-			OnClick: func() { browserNewTab(s) },
-		}).Shrink(0)
+		ui.Watch(selection.Get, func(idx, prev int) {
+			items := itemsMemo.Peek()
+			if idx != prev && idx >= 0 && idx < len(items) && items[idx].id != activeIDMemo.Peek() {
+				browserActivateTab(s, st, items[idx].id)
+			}
+		})
+		ui.Row().Key("browser-tabs-row").
+			Style(style.Width(style.Fill), style.Height(ControlLG), style.Padding(Space1, Space2, 0, Space2), style.Gap(Space1), style.Align(style.Center), style.Background(style.Palette.Background), style.BorderColor(style.Palette.Text.Alpha(0.10)), style.NoShrink(true), style.BorderWidth(0, 0, Hairline, 0)).
+			Children(func() {
+				ui.Dynamic(func() {
+					items := itemsMemo.Get()
+					tabs := ui.TabsBase(selection)
+					tabs.List.Key("browser-tabs").
+						Style(style.Direction(style.Horizontal), style.Gap(Space0), style.Height(style.Fill), style.MinWidth(0)).
+						Children(func() {
+							for i, item := range items {
+								idx := i
+								id := item.id
+								isActive := func() bool { return selection.Get() == idx }
+								ink := motionAnimateTo(func() float32 {
+									if isActive() {
+										return 1
+									}
+									return 0
+								}, DurSheet, EaseOut)
+								tabRow := ui.Row().Key(fmt.Sprintf("browser-tab-%d", id)).
+									Group().
+									Style(
+										style.Height(style.Fill),
+										style.Align(style.Center),
+										style.MinWidth(0),
+										style.MaxWidth(184),
+										style.Padding(0, Space1, 0, 0),
+										style.Radius(RadiusSM, RadiusSM, 0, 0),
+										style.Background(func() style.Color {
+											if isActive() {
+												return ThemeSurfaceMain()
+											}
+											return style.Transparent
+										}),
+										style.When(func() bool { return !isActive() }, style.Hover(style.Background(style.Palette.Text.Alpha(0.05)))),
+										style.When(isActive, style.Of(
+											style.BorderWidth(Hairline, Hairline, 0, Hairline),
+											style.BorderColor(style.Palette.Text.Alpha(0.10)),
+										)),
+										motionListItem(),
+									)
+								tabRow.Children(func() {
+									tabs.Tab().
+										Label(item.title).
+										Style(
+											style.Height(style.Fill),
+											style.Padding(0, Space1, 0, Space2),
+											style.Gap(Space1),
+											style.Align(style.Center),
+											style.MinWidth(0),
+										).
+										Children(func() {
+											ui.Box().Style(
+												style.Width(Space2),
+												style.Height(Space2),
+												style.Radius(RadiusPill),
+												style.Background(func() style.Color {
+													if item.hasErr {
+														return ThemeDanger()
+													}
+													if isActive() {
+														return ThemeSuccess()
+													}
+													return ThemeTertiaryText()
+												}),
+												style.NoShrink(true),
+											)
+											ui.Text(item.title).
+												Style(
+													style.FontSize(uiFontBind(TypeCaption)),
+													style.TextColor(style.Palette.TextMuted),
+													style.GroupHover(style.TextColor(style.Palette.Text)),
+													style.When(isActive, style.TextColor(style.Palette.Text)),
+													style.SingleLine(true),
+													style.Ellipsis("…"),
+													style.MinWidth(0),
+													style.FontWeight(func() style.Weight {
+														if isActive() {
+															return style.Weight(weightFor(500))
+														}
+														return style.Weight(400)
+													}),
+												)
+										})
+									IconButton(IconButtonProps{
+										Key:     fmt.Sprintf("browser-close-%d", id),
+										Icon:    IconX(),
+										Label:   locale.T("sidePreviewTabClose"),
+										Tooltip: locale.T("sidePreviewTabClose"),
+										Size:    ControlXS,
+										Variant: ButtonGhost,
+										OnClick: func() { browserCloseTab(s, st, id) },
+									}).Style(style.NoShrink(true))
+									ui.Box().
+										Style(style.Position(style.Absolute), style.Left(Space2), style.Right(Space2), style.Bottom(0), style.Height(Space0), style.Radius(RadiusPill), style.Background(func() style.Color { return ThemeAccent().Alpha(ink.Get()) }))
+								})
+							}
+						})
+				})
+				IconButton(IconButtonProps{
+					Key:     "browser-tabs-new",
+					Icon:    IconPlus(),
+					Label:   locale.T("sidePreviewNewTab"),
+					Tooltip: locale.T("sidePreviewNewTab"),
+					Size:    ControlSM,
+					Variant: ButtonGhost,
+					OnClick: func() { browserNewTab(s) },
+				}).Style(style.NoShrink(true))
+			})
 	})
-	if *selection >= 0 && *selection < len(items) && *selection != selected {
-		browserActivateTab(s, st, items[*selection].id)
-	}
 }
 
 func browserEnforceSessionLimit(s *chatState) {

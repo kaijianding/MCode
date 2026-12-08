@@ -3,11 +3,12 @@ package mcodeui
 import (
 	"context"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/locale"
 )
 
-func buildTasksRoot(client Client, opts ...Option) (*chatState, func(*ui.Context)) {
+func buildTasksRoot(client Client, opts ...Option) (*chatState, func()) {
 	s := newChatState(client)
 	for _, opt := range opts {
 		if opt != nil {
@@ -17,70 +18,86 @@ func buildTasksRoot(client Client, opts ...Option) (*chatState, func(*ui.Context
 	return s, tasksRootView(s)
 }
 
-func tasksRootView(s *chatState) func(*ui.Context) {
+func tasksRootView(s *chatState) func() {
 	ks := getKanbanState(s)
 	ks.persistTasksDetailWidth = true
 	ks.detailWidth = loadTasksDetailWidth()
-	started := false
-	return func(c *ui.Context) {
-		applyAppTheme(c)
-		if !started {
-			started = true
-			s.setUIServices(c.Services())
-			if s.tasksWindowView != "" && !kanbanModalOpen(s) {
-				s.openWorkspace("tasks")
-			}
-			if s.client != nil {
-				go func() {
-					ctx, cancel := context.WithTimeout(context.Background(), settingsRPCTimeout)
-					projects, err := s.client.Projects(ctx)
-					cancel()
-					s.updateWorkspace(func() {
-						if err != nil {
-							s.setToast(locale.T("sideTasksGetProjectsFailed", "err", err.Error()))
-							return
-						}
-						s.mu.Lock()
-						if !s.closed {
-							s.projects = projects
-						}
-						s.mu.Unlock()
-					})
-				}()
-				go func() {
-					if providers, ok := s.reloadProviderCatalog(); ok {
-						s.initNewThreadProvider(providers)
-						s.invalidate()
+	return func() {
+		c := ui.Current()
+		applyAppTheme()
+		s.bindUIContext(c)
+		if s.tasksWindowView != "" && !kanbanModalOpen(s) {
+			s.openWorkspace("tasks")
+		}
+		if s.client != nil {
+			go func() {
+				ctx, cancel := context.WithTimeout(context.Background(), settingsRPCTimeout)
+				projects, err := s.client.Projects(ctx)
+				cancel()
+				s.updateWorkspace(func() {
+					if err != nil {
+						s.setToast(locale.T("sideTasksGetProjectsFailed", "err", err.Error()))
+						return
 					}
-				}()
-				if _, ok := s.attentionClient(); ok {
-					s.refreshAttentionInbox()
-					s.ensureAttentionWatch()
+					s.mu.Lock()
+					if !s.closed {
+						s.projects = projects
+					}
+					s.mu.Unlock()
+					s.publishCatalog()
+				})
+			}()
+			go func() {
+				if providers, ok := s.reloadProviderCatalog(); ok {
+					s.initNewThreadProvider(providers)
+					s.invalidateKanban()
 				}
-				if _, ok := s.client.(stewardDecisionListClient); ok {
-					refreshStewardOpenDecisions(s)
-				}
-				kanbanMu.Lock()
-				scopeID := ks.scopeID
-				kanbanMu.Unlock()
-				as := getAutomationState(s)
-				automationMu.Lock()
-				needAuto := as != nil && !as.initialized && !as.loading
-				if needAuto {
-					as.projectID = scopeID
-				}
-				automationMu.Unlock()
-				if needAuto {
-					s.startAutomationWatch(scopeID)
-					s.loadAutomations(scopeID)
-				}
+			}()
+			if _, ok := s.attentionClient(); ok {
+				s.refreshAttentionInbox()
+				s.ensureAttentionWatch()
+			}
+			if _, ok := s.client.(stewardDecisionListClient); ok {
+				refreshStewardOpenDecisions(s)
+			}
+			kanbanMu.Lock()
+			scopeID := ks.scopeID
+			kanbanMu.Unlock()
+			as := getAutomationState(s)
+			automationMu.Lock()
+			needAuto := as != nil && !as.initialized && !as.loading
+			if needAuto {
+				as.projectID = scopeID
+			}
+			automationMu.Unlock()
+			if needAuto {
+				s.startAutomationWatch(scopeID)
+				s.loadAutomations(scopeID)
 			}
 		}
-		s.applyWorkspaceUpdates()
-		if c.Shortcut(ui.Cmd, ui.KeyF) {
-			kanbanKeyboardSearchFocus(s, true)
+		type tasksRootSyncKey struct {
+			kanban uint64
+			toast  uint64
 		}
-		if c.Shortcut(0, ui.KeyEscape) {
+		ui.Watch(func() tasksRootSyncKey {
+			return tasksRootSyncKey{
+				kanban: kanbanStateSignal(s).Get(),
+				toast:  s.revisionSignal(&s.rootActionsPub).Get(),
+			}
+		}, func(_, _ tasksRootSyncKey) {
+			s.applyWorkspaceUpdates()
+			s.mu.Lock()
+			msg := s.toastMessage
+			s.toastMessage = ""
+			s.mu.Unlock()
+			if msg != "" {
+				c.Toast(msg)
+			}
+		})
+		ui.Shortcut(ui.Cmd, ui.KeyF, func() {
+			kanbanKeyboardSearchFocus(s, true)
+		})
+		ui.Shortcut(0, ui.KeyEscape, func() {
 			kanbanMu.Lock()
 			automations := ks.destination == "automations"
 			hasModal := ks.newMenuOpen || ks.showNewTask || ks.showNewGoal || ks.quickAddOpen
@@ -91,27 +108,21 @@ func tasksRootView(s *chatState) func(*ui.Context) {
 				// handled by automation escape chain
 			} else if !automations && !hasModal && !hasOtherDetail && hasDecision {
 				if kanbanKeyboardClearSelection(s) {
-					s.invalidate()
+					s.invalidateKanban()
 				} else {
 					kanbanMu.Lock()
 					ks.detailDecisionID = ""
 					kanbanMu.Unlock()
-					s.invalidate()
+					s.invalidateKanban()
 				}
-			} else {
-				consumeKanbanEscape(s)
+			} else if consumeKanbanEscape(s) {
+				s.invalidateKanban()
 			}
-		}
-		ui.Column(c.Key("root-shell")).Fill().Children(func() {
-			s.mu.Lock()
-			if s.toastMessage != "" {
-				c.Toast(s.toastMessage)
-				s.toastMessage = ""
-			}
-			s.mu.Unlock()
-			renderTasksShell(c, s)
-			renderKanbanNewTaskSheet(c, s)
-			renderKanbanNewGoalSheet(c, s)
+		})
+		ui.Column().Key("root-shell").Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			renderTasksShell(s)
+			renderKanbanNewTaskSheet(s)
+			renderKanbanNewGoalSheet(s)
 		})
 	}
 }

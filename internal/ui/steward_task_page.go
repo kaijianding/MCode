@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/locale"
 )
@@ -41,13 +42,16 @@ func parseStewardResult(text string) (stewardResult, bool) {
 	return result, true
 }
 
-func renderStewardResult(c *ui.Context, s *chatState, m Message, liveID, lastLiveID string, isLastAssistant, hasUsage bool, turnUsage TokenUsage, turnDur time.Duration, suppressTurnEnd bool) ui.Element {
+func renderStewardResult(s *chatState, m Message, liveID, lastLiveID string, isLastAssistant, hasUsage bool, turnUsage TokenUsage, turnDur time.Duration, suppressTurnEnd bool) ui.Element {
+	if s != nil {
+		s.bindUIContext(ui.Current())
+	}
 	if m.Role == "system" {
-		return renderSystemMessage(c, s, m)
+		return renderSystemMessage(s, m)
 	}
 	result, ok := parseStewardResult(m.Text)
 	if !ok {
-		return renderAssistantMessage(c, s, m, liveID, lastLiveID, isLastAssistant, hasUsage, turnUsage, turnDur, suppressTurnEnd)
+		return renderAssistantMessage(s, m, liveID, lastLiveID, isLastAssistant, hasUsage, turnUsage, turnDur, suppressTurnEnd)
 	}
 
 	text := result.Title + "：" + result.Summary
@@ -57,20 +61,21 @@ func renderStewardResult(c *ui.Context, s *chatState, m Message, liveID, lastLiv
 		text = result.Summary
 	}
 	m.Text = text
-	return ui.Column(c.Key("steward-result-" + m.ID)).
-		FillWidth().MaxWidth(timelineContentMaxWidth(s)).AlignSelf(ui.Center).
+	return ui.Column().Key("steward-result-"+m.ID).
+		Style(style.Width(style.Fill), style.MaxWidth(timelineContentMaxWidth(s)), style.AlignSelf(style.Center)).
 		Children(func() {
-			renderAssistantMessage(c, s, m, liveID, lastLiveID, isLastAssistant, hasUsage, turnUsage, turnDur, suppressTurnEnd)
+			renderAssistantMessage(s, m, liveID, lastLiveID, isLastAssistant, hasUsage, turnUsage, turnDur, suppressTurnEnd)
 			if result.Thread != "" {
-				ui.Row(c.Key("steward-result-actions-"+m.ID)).Margin(Space0, 0, 0, 0).Children(func() {
+				ui.Row().Key("steward-result-actions-" + m.ID).Style(style.Margin(Space0, 0, 0, 0)).Children(func() {
 					if result.Owner {
-						task := KanbanTask{ID: result.Task, ThreadID: result.Thread, Title: result.Title, Status: result.Status, ResultSummary: result.Summary}
+						task := KanbanTask{ID: result.Task, ThreadID: result.Thread, Title: result.Title, Status: result.Status, ResultSummary: result.Summary, Origin: "owner"}
 						if live, ok := s.stewardBoardTaskByID(result.Task); ok {
 							task.Status, task.Column = live.Status, live.Column
 						}
-						renderStewardTaskChip(c, s, "steward-result-open-"+m.ID, task)
+						renderStewardTaskChip(s, "steward-result-open-"+m.ID, task)
 					} else {
-						Button(c.Key("steward-result-open-"+m.ID), ButtonOpts{
+						Button(ButtonOpts{
+							Key:     "steward-result-open-btn-" + m.ID,
 							Text:    locale.T("tlStewardOpenTask"),
 							Variant: ButtonSecondary,
 							Size:    ControlMD,
@@ -169,7 +174,7 @@ func loadStewardTaskForThread(s *chatState, threadID string) {
 				}
 			}
 			s.mu.Unlock()
-			s.invalidate()
+			invalidateStewardState(s)
 			if started {
 				// 补拉订阅建立前可能发生的变更。
 				loadStewardTaskForThread(s, threadID)
@@ -184,7 +189,7 @@ func loadStewardTaskForThread(s *chatState, threadID string) {
 			stopStewardTaskWatchLocked(s)
 		}
 		s.mu.Unlock()
-		s.invalidate()
+		invalidateStewardState(s)
 	}()
 }
 
@@ -208,95 +213,97 @@ func (s *chatState) stewardTaskRevision(snapshot stewardTaskSnapshot) int {
 	return 0
 }
 
-func renderStewardTaskBand(c *ui.Context, s *chatState, selectedID string) {
+func renderStewardTaskBand(s *chatState, selectedID string) {
 	if s == nil {
 		return
 	}
-	s.mu.Lock()
-	if selectedID == "" || selectedID != s.stewardTaskThreadID {
+	s.bindUIContext(ui.Current())
+	alpha := motionEnter(0)
+	ui.Dynamic(func() {
+		_ = stewardStateSignal(s).Get()
+		s.mu.Lock()
+		if selectedID == "" || selectedID != s.stewardTaskThreadID {
+			s.mu.Unlock()
+			return
+		}
+		snapshot := s.stewardTask
+		cancelOpen := s.stewardTaskCancelID == snapshot.ID
 		s.mu.Unlock()
-		return
-	}
-	snapshot := s.stewardTask
-	cancelOpen := s.stewardTaskCancelID == snapshot.ID
-	s.mu.Unlock()
 
-	task := KanbanTask{ID: snapshot.ID, Status: snapshot.Status, Column: snapshot.Column}
-	if task.Status == "needs_approval" && task.Column == "" {
-		task.Column = "needs_you"
-	}
-	label := kanbanStatusBadge(task)
-	if label == "" {
-		label = locale.T("tlStewardUnknownStatus")
-	}
-	reason := strings.TrimSpace(snapshot.ResultSummary)
-	if snapshot.Status == "waiting" {
-		if reason == "" {
-			switch snapshot.WaitKind {
-			case "human":
-				reason = locale.T("tlStewardWaitHuman")
-			case "machine":
-				reason = locale.T("tlStewardWaitMachine")
-			case "children":
-				reason = locale.T("tlStewardWaitChildren")
-			default:
-				reason = locale.T("tlStewardWaiting")
+		task := KanbanTask{ID: snapshot.ID, Status: snapshot.Status, Column: snapshot.Column}
+		if task.Status == "needs_approval" && task.Column == "" {
+			task.Column = "needs_you"
+		}
+		label := kanbanStatusBadge(task)
+		if label == "" {
+			label = locale.T("tlStewardUnknownStatus")
+		}
+		reason := strings.TrimSpace(snapshot.ResultSummary)
+		if snapshot.Status == "waiting" {
+			if reason == "" {
+				switch snapshot.WaitKind {
+				case "human":
+					reason = locale.T("tlStewardWaitHuman")
+				case "machine":
+					reason = locale.T("tlStewardWaitMachine")
+				case "children":
+					reason = locale.T("tlStewardWaitChildren")
+				default:
+					reason = locale.T("tlStewardWaiting")
+				}
+			}
+			if at := stewardWakeLocalTime(snapshot.WakeAt); at != "" {
+				reason += " · " + at
 			}
 		}
-		if at := stewardWakeLocalTime(snapshot.WakeAt); at != "" {
-			reason += " · " + at
-		}
-	}
-	canCancel := kanbanTaskCanCancel(snapshot.Status)
-	var busy bool
-	if ks := getKanbanState(s); ks != nil {
-		busy = kanbanTaskBusy(ks, snapshot.ID)
-	}
-	band := ui.Row(c.Key("steward-task-band-"+snapshot.ID)).
-		FillWidth().MaxWidth(timelineContentMaxWidth(s)).AlignSelf(ui.Center).
-		AlignItems(ui.Center).Gap(Space3).Padding(Space2, Space3).
-		Radius(RadiusSM).Background(ThemeHover(c))
-	alpha := band.AnimateTo("enter", 1, ui.Animation{Duration: animateDuration(c, DurBase), Ease: motionEaseStandard})
-	band.Opacity(alpha).Children(func() {
-		kanbanToneBadge(c, "steward-task-status-"+snapshot.ID, label, kanbanStatusColor(c, snapshot.Status))
-		if reason != "" {
-			reasonText := ui.Text(c, reason).Grow(1).Shrink(1).MinWidth(0).SingleLine().Ellipsis("…").
-				FontSize(scaledFont(TypeBody)).TextColor(ThemeSecondaryText(c))
-			if reasonText.Truncated() {
-				reasonText.Tooltip(reason)
+		canCancel := kanbanTaskCanCancel(snapshot.Status)
+		busy := func() bool {
+			_ = stewardStateSignal(s).Get()
+			if ks := getKanbanState(s); ks != nil {
+				return kanbanTaskBusy(ks, snapshot.ID)
 			}
-		} else if canCancel {
-			ui.Box(c.Key("steward-task-band-spacer-" + snapshot.ID)).Grow(1)
+			return false
 		}
-		if canCancel {
-			Button(c.Key("steward-task-cancel-"+snapshot.ID), ButtonOpts{
-				Text:     locale.T("tlStewardCancelTask"),
-				Variant:  ButtonSecondary,
-				Size:     ControlSM,
-				Disabled: busy,
-				OnClick: func() {
-					s.mu.Lock()
-					s.stewardTaskCancelID = snapshot.ID
-					s.mu.Unlock()
-					s.invalidate()
-				},
-			})
-		}
+		band := ui.Row().Key("steward-task-band-"+snapshot.ID).
+			Style(style.Width(style.Fill), style.MaxWidth(func() float32 { return float32(timelineContentMaxWidth(s)) }), style.AlignSelf(style.Center), style.Align(style.Center), style.Gap(Space3), style.Padding(Space2, Space3), style.Radius(RadiusSM), style.Background(style.Palette.Text.Alpha(0.08)), style.Opacity(func() float32 { return float32(alpha.Get()) }))
+		band.Children(func() {
+			kanbanToneBadge("steward-task-status-"+snapshot.ID, label, kanbanStatusColor(snapshot.Status))
+			if reason != "" {
+				ui.Text(reason).Style(style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"), style.FontSize(scaledFontBind(TypeBody)), style.TextColor(style.Palette.TextMuted)).TooltipTruncated()
+			} else if canCancel {
+				ui.Box().Key("steward-task-band-spacer-" + snapshot.ID).Style(style.Grow(1))
+			}
+			if canCancel {
+				Button(ButtonOpts{
+					Key:      "steward-task-cancel-btn-" + snapshot.ID,
+					Text:     locale.T("tlStewardCancelTask"),
+					Variant:  ButtonSecondary,
+					Size:     ControlSM,
+					Disabled: busy,
+					OnClick: func() {
+						s.mu.Lock()
+						s.stewardTaskCancelID = snapshot.ID
+						s.mu.Unlock()
+						invalidateStewardState(s)
+					},
+				})
+			}
+		})
+		renderCancelTaskConfirmDialog("steward-task-cancel-dialog-"+snapshot.ID, ui.NewSignal(cancelOpen && canCancel), busy(),
+			func() {
+				s.mu.Lock()
+				s.stewardTaskCancelID = ""
+				s.mu.Unlock()
+				s.cancelKanbanTask(snapshot.ID, s.stewardTaskRevision(snapshot))
+			},
+			func() {
+				s.mu.Lock()
+				s.stewardTaskCancelID = ""
+				s.mu.Unlock()
+				invalidateStewardState(s)
+			},
+		)
 	})
-	renderCancelTaskConfirmDialog(c, "steward-task-cancel-dialog-"+snapshot.ID, cancelOpen && canCancel, busy,
-		func() {
-			s.mu.Lock()
-			s.stewardTaskCancelID = ""
-			s.mu.Unlock()
-			s.cancelKanbanTask(snapshot.ID, s.stewardTaskRevision(snapshot))
-		},
-		func() {
-			s.mu.Lock()
-			s.stewardTaskCancelID = ""
-			s.mu.Unlock()
-			s.invalidate()
-		},
-	)
 }
 
 func stewardWakeLocalTime(value string) string {

@@ -2,19 +2,16 @@ package mcodeui
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"mcode/internal/fsutil"
 	"mcode/internal/locale"
 	"mcode/internal/providers/agy/accounts"
 )
@@ -92,140 +89,6 @@ var cliProviderIDs = []string{"copilot", "pi", "omp", "commandcode", "droid", "c
 // 避免任一调用挂住时行永远停在「检查中」。
 const providerRowsLoadTimeout = 15 * time.Second
 
-// providerStatusCacheFileName 是模型供应商状态缓存的文件名，保存在 mcode 数据目录下
-// （与 ui-state.json 同目录，见 ui_state.go 的 uiStatePath）。
-const providerStatusCacheFileName = "provider-status-cache.json"
-
-// providerStatusCacheVersion 是缓存文件的结构版本；读到其他版本时视为没有缓存。
-const providerStatusCacheVersion = 2
-
-// providerStatusCache 是模型供应商页最近一次成功加载的结果快照：页面打开时先同步读它立即渲染，
-// 再在后台刷新并在完成后写回。嵌套结构复用 UI 侧的类型，字段名即 Go 字段名。
-type providerStatusCache struct {
-	Version    int                              `json:"version"`
-	SavedAt    string                           `json:"savedAt"`
-	Available  map[string]bool                  `json:"available,omitempty"`
-	Versions   map[string]ProviderVersionInfo   `json:"versions,omitempty"`
-	VersionErr map[string]string                `json:"versionErr,omitempty"`
-	Account    map[string]ProviderAccountInfo   `json:"account,omitempty"`
-	Quota      map[string][]ProviderQuotaWindow `json:"quota,omitempty"`
-	Credits    map[string]ProviderCredits       `json:"credits,omitempty"`
-	Settings   map[string]ProviderSetting       `json:"settings,omitempty"`
-	CLIIDs     []string                         `json:"cliIDs,omitempty"`
-
-	// agy（Antigravity）账号快照：账号列表、默认账号与「本机已登录」状态。
-	AgyAccounts   []accounts.Account `json:"agyAccounts,omitempty"`
-	AgyDefaultID  string             `json:"agyDefaultID,omitempty"`
-	AgyLocalLogin bool               `json:"agyLocalLogin,omitempty"`
-}
-
-// providerStatusCachePath 返回缓存文件路径：优先用设置页的数据目录，缺失时沿用
-// ui_state.go 的 resolveDataDirFallback（MCODE_DATA 或 ~/.mcode）；都取不到时返回空串。
-func providerStatusCachePath(dataDir string) string {
-	if dataDir == "" {
-		dataDir = resolveDataDirFallback()
-	}
-	if dataDir == "" {
-		return ""
-	}
-	return filepath.Join(dataDir, providerStatusCacheFileName)
-}
-
-// loadProviderStatusCache 读取缓存；文件缺失、损坏或版本不符时返回 false。
-func loadProviderStatusCache(dataDir string) (providerStatusCache, bool) {
-	path := providerStatusCachePath(dataDir)
-	if path == "" {
-		return providerStatusCache{}, false
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return providerStatusCache{}, false
-	}
-	var cache providerStatusCache
-	if err := json.Unmarshal(data, &cache); err != nil {
-		return providerStatusCache{}, false
-	}
-	if cache.Version != providerStatusCacheVersion {
-		return providerStatusCache{}, false
-	}
-	return cache, true
-}
-
-// providerStatusCacheMu 串行化缓存文件的读改写，避免供应商行与 agy 账号两个刷新流程互相覆盖。
-var providerStatusCacheMu sync.Mutex
-
-// providerStatusCacheWriters 跟踪可能写供应商状态缓存的后台 goroutine，测试删除数据目录前据此等待写完。
-var providerStatusCacheWriters sync.WaitGroup
-
-// updateProviderStatusCache 读入现有缓存、交给 mutate 修改后原子写回；写盘失败静默。
-func updateProviderStatusCache(dataDir string, mutate func(*providerStatusCache)) {
-	providerStatusCacheMu.Lock()
-	defer providerStatusCacheMu.Unlock()
-
-	path := providerStatusCachePath(dataDir)
-	if path == "" {
-		return
-	}
-	cache, _ := loadProviderStatusCache(dataDir)
-	cache.Version = providerStatusCacheVersion
-	mutate(&cache)
-	cache.SavedAt = time.Now().UTC().Format(time.RFC3339)
-	_ = saveProviderStatusCache(path, cache)
-}
-
-// saveProviderStatusCache 原子写入缓存文件：先写同目录临时文件再重命名覆盖，
-// 与 ui_state.go 的 saveUIStateFile 同一套落盘方式。
-func saveProviderStatusCache(path string, cache providerStatusCache) error {
-	data, err := json.MarshalIndent(cache, "", "  ")
-	if err != nil {
-		return err
-	}
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
-	return fsutil.WriteFileAtomic(path, data, 0o600)
-}
-
-// applyProviderStatusCache 用缓存快照填充供应商行状态，供页面打开时立即渲染（调用方需持有 st.mu）。
-func applyProviderStatusCache(st *SettingsState, cache providerStatusCache) {
-	st.providerRows.loaded = true
-	st.providerRows.available = cache.Available
-	st.providerRows.versions = cache.Versions
-	st.providerRows.versionErr = cache.VersionErr
-	st.providerRows.account = cache.Account
-	st.providerRows.quota = cache.Quota
-	st.providerRows.credits = cache.Credits
-	st.providerRows.settings = cache.Settings
-	st.providerRows.cliIDs = cache.CLIIDs
-	if st.providerRows.binDraft == nil {
-		st.providerRows.binDraft = make(map[string]string)
-	}
-	for _, id := range cache.CLIIDs {
-		st.providerRows.binDraft[id] = cache.Settings[id].Bin
-	}
-	if st.providerRows.visionDraft == nil {
-		st.providerRows.visionDraft = make(map[string]string)
-	}
-	for _, id := range cache.CLIIDs {
-		st.providerRows.visionDraft[id] = cache.Settings[id].PiVisionModel
-	}
-	if st.providerRows.saveErr == nil {
-		st.providerRows.saveErr = make(map[string]string)
-	}
-	if st.providerRows.saving == nil {
-		st.providerRows.saving = make(map[string]bool)
-	}
-	if st.providerRows.updateBusy == nil {
-		st.providerRows.updateBusy = make(map[string]bool)
-	}
-	if st.providerRows.updateMsg == nil {
-		st.providerRows.updateMsg = make(map[string]string)
-	}
-}
-
-// providerVersionResolved 表示版本探测已经解析到可执行文件：即使 --version 执行失败
-// （例如命令不支持该参数），路径解析成功也说明该 Provider 已安装。
 func providerVersionResolved(v ProviderVersionInfo) bool {
 	return strings.TrimSpace(v.Installed) != "" || strings.TrimSpace(v.ExecutablePath) != ""
 }
@@ -373,7 +236,7 @@ func (st *SettingsState) loadProviderRows() {
 	dataDir := st.dataDir
 	st.providerRows.loading = true
 	st.mu.Unlock()
-	st.invalidate()
+	st.publishIfBound(settingsDomainProviders)
 
 	providerStatusCacheWriters.Add(1)
 	go func() {
@@ -385,7 +248,7 @@ func (st *SettingsState) loadProviderRows() {
 					applyProviderStatusCache(st, cached)
 				}
 				st.mu.Unlock()
-				st.invalidate()
+				st.publish(settingsDomainProviders)
 			}
 		})
 		// 无论中途哪个调用失败，都要把 loading 复位，否则行会一直停在「检查中…」。
@@ -393,7 +256,7 @@ func (st *SettingsState) loadProviderRows() {
 			st.mu.Lock()
 			st.providerRows.loading = false
 			st.mu.Unlock()
-			st.invalidate()
+			st.publish(settingsDomainProviders)
 		}()
 
 		ctx, cancel := context.WithTimeout(context.Background(), providerRowsLoadTimeout)
@@ -574,7 +437,7 @@ func (st *SettingsState) loadProviderRows() {
 			})
 		}
 
-		st.invalidate()
+		st.publish(settingsDomainProviders)
 	}()
 }
 
@@ -603,7 +466,7 @@ func openProviderSheet(st *SettingsState, kind, id string) {
 		// 记下来源行，Esc 关闭面板后高亮回到这一行。
 		openSettingsSheetFrom(st, "provider", "", "provider-row-"+kind+"-"+id)
 	} else {
-		st.invalidate()
+		st.publish(settingsDomainProviders)
 	}
 }
 
@@ -1069,6 +932,7 @@ func providerUpdateCommand(st *SettingsState, id string) string {
 
 // providerConfiguredBin 返回设置里指定的可执行文件：claude/codex 用固定配置，其余用 CLI harness 设置。
 func providerConfiguredBin(st *SettingsState, id string) string {
+	st.domainSignal(settingsDomainCfg).Get()
 	switch id {
 	case "claude":
 		return strings.TrimSpace(st.cfg.Providers.Claude.Bin)
@@ -1102,7 +966,7 @@ func (st *SettingsState) checkProviderUpdate(id string) {
 	}
 	st.providerRows.updateMsg[id] = ""
 	st.mu.Unlock()
-	st.invalidate()
+	st.publish(settingsDomainProviders)
 
 	go func() {
 		ver, err := client.CheckProviderUpdate(context.Background(), id)
@@ -1126,7 +990,7 @@ func (st *SettingsState) checkProviderUpdate(id string) {
 			}
 		}
 		st.mu.Unlock()
-		st.invalidate()
+		st.publish(settingsDomainProviders)
 	}()
 }
 
@@ -1169,7 +1033,7 @@ func saveProviderRowSettingMarked(st *SettingsState, id, apiKey, marker string, 
 	mutate(&s)
 	enabledChanged := s.Enabled != previousEnabled
 	st.mu.Unlock()
-	st.invalidate()
+	st.publish(settingsDomainProviders)
 
 	go func() {
 		saved, err := client.SaveProviderSetting(context.Background(), s, apiKey)
@@ -1184,7 +1048,7 @@ func saveProviderRowSettingMarked(st *SettingsState, id, apiKey, marker string, 
 					st.providerRows.savedAt = make(map[string]time.Time)
 				}
 				st.providerRows.savedAt[id+":"+marker] = time.Now()
-				time.AfterFunc(1500*time.Millisecond, st.invalidate)
+				time.AfterFunc(1500*time.Millisecond, st.invalidateIfBound)
 			}
 			// 草稿未被继续编辑时同步为保存结果
 			if st.providerRows.binDraft != nil && strings.TrimSpace(st.providerRows.binDraft[id]) == strings.TrimSpace(s.Bin) {
@@ -1202,7 +1066,7 @@ func saveProviderRowSettingMarked(st *SettingsState, id, apiKey, marker string, 
 			}
 			st.markSaved()
 		}
-		st.invalidate()
+		st.publish(settingsDomainProviders)
 	}()
 }
 
@@ -1254,90 +1118,87 @@ func providerAuthFromIndex(index int) string {
 }
 
 // renderProviderRowIcon 渲染供应商行首彩色图标；无彩色资源时回落到单色 ProviderIcon。
-func renderProviderRowIcon(c *ui.Context, id string, size float32) {
-	renderProviderIconColor(c, id, size, ThemeSecondaryText(c))
+func renderProviderRowIcon(id string, size float32) {
+	renderProviderIconColor(id, size, ThemeSecondaryText)
 }
 
 // renderProviderBalancePanel 渲染余额面板：预付费余额与额度窗口。
 // claude/codex/agy 的额度窗口已在各自展开区渲染，这里不重复展示；两者都没有时不渲染。
-func renderProviderBalancePanel(c *ui.Context, st *SettingsState, id string) {
-	st.mu.Lock()
-	var credits ProviderCredits
-	hasCredits := false
-	if st.providerRows.credits != nil {
-		credits, hasCredits = st.providerRows.credits[id]
-	}
-	var quotaWindows []ProviderQuotaWindow
-	if st.providerRows.quota != nil {
-		quotaWindows = st.providerRows.quota[id]
-	}
-	quotaErr := st.providerRows.quotaErr[id]
-	plan := ""
-	if st.providerRows.account != nil {
-		plan = st.providerRows.account[id].Plan
-	}
-	loading := st.providerRows.loading
-	st.mu.Unlock()
-
-	showQuota := len(quotaWindows) > 0 && id != "claude" && id != "codex" && id != "agy"
-	if !hasCredits && !showQuota {
-		return
-	}
-
-	if hasCredits {
-		amount := strings.TrimSpace(credits.AmountText)
-		if amount == "" {
-			amount = strings.TrimSpace(fmt.Sprintf("%.2f %s", credits.Total, credits.Currency))
+func renderProviderBalancePanel(st *SettingsState, id string) {
+	ui.Dynamic(func() {
+		st.domainSignal(settingsDomainProviders).Get()
+		st.mu.Lock()
+		var credits ProviderCredits
+		hasCredits := false
+		if st.providerRows.credits != nil {
+			credits, hasCredits = st.providerRows.credits[id]
 		}
-		depleted := credits.Depleted()
-		renderSettingRow(c, "row-provider-balance", locale.T("setExtBalance"), func() {
-			ui.Row(c.Key("balance-" + id)).
-				AlignItems(ui.Center).
-				Gap(Space3).
-				Children(func() {
-					amountColor := ThemePrimaryText(c)
-					if depleted {
-						amountColor = ThemeWarning(c)
-					}
-					ui.Text(c, amount).
-						FontSize(uiFont(TypeBody)).
-						FontWeight(500).
-						TextColor(amountColor)
-					if depleted {
-						ui.Row(c.Key("badge-balance-depleted-"+id)).
-							Padding(Space0, Space2).
-							Radius(RadiusXS).
-							Background(ThemeWarning(c).Alpha(0.12)).
-							Children(func() {
-								ui.Text(c, locale.T("setExtLowBalance")).
-									FontSize(uiFont(TypeCaption)).
-									FontWeight(500).
-									TextColor(ThemeWarning(c))
-							})
-					}
-				})
-		})
-	}
+		var quotaWindows []ProviderQuotaWindow
+		if st.providerRows.quota != nil {
+			quotaWindows = st.providerRows.quota[id]
+		}
+		quotaErr := st.providerRows.quotaErr[id]
+		plan := ""
+		if st.providerRows.account != nil {
+			plan = st.providerRows.account[id].Plan
+		}
+		loading := st.providerRows.loading
+		st.mu.Unlock()
 
-	if showQuota {
-		limits := make([]planLimit, 0, len(quotaWindows))
-		for _, w := range quotaWindows {
-			limits = append(limits, planLimit{
-				Label:       w.Label,
-				UsedPercent: w.UsedPercent,
-				ResetsAt:    w.ResetsAt,
-				RefreshedAt: w.ReadAt,
+		showQuota := len(quotaWindows) > 0 && id != "claude" && id != "codex" && id != "agy"
+		if !hasCredits && !showQuota {
+			return
+		}
+
+		if hasCredits {
+			amount := strings.TrimSpace(credits.AmountText)
+			if amount == "" {
+				amount = strings.TrimSpace(fmt.Sprintf("%.2f %s", credits.Total, credits.Currency))
+			}
+			depleted := credits.Depleted()
+			renderSettingRow("row-provider-balance", locale.T("setExtBalance"), func() {
+				ui.Row().Key("balance-"+id).
+					Style(style.Align(style.Center), style.Gap(Space3)).
+					Children(func() {
+						amountColor := ThemePrimaryText()
+						if depleted {
+							amountColor = ThemeWarning()
+						}
+						ui.Text(amount).
+							Style(style.FontSize(uiFontBind(TypeBody)), style.FontWeight(500), style.TextColor(amountColor))
+						if depleted {
+							ui.Row().Key("badge-balance-depleted-"+id).
+								Style(style.Padding(Space0, Space2), style.Radius(RadiusXS), style.Background(style.Palette.Warning.Alpha(0.12))).
+								Children(func() {
+									ui.Text(locale.T("setExtLowBalance")).
+										Style(style.FontSize(uiFontBind(TypeCaption)), style.FontWeight(500), style.TextColor(style.Palette.Warning))
+								})
+						}
+					})
 			})
 		}
-		withPlanLimitsErr(limits, quotaErr)
-		renderPlanLimitsView(c, "balance-limits-"+id, plan, limits, 0, loading)
-	}
+
+		if showQuota {
+			limits := make([]planLimit, 0, len(quotaWindows))
+			for _, w := range quotaWindows {
+				limits = append(limits, planLimit{
+					Label:       w.Label,
+					UsedPercent: w.UsedPercent,
+					ResetsAt:    w.ResetsAt,
+					RefreshedAt: w.ReadAt,
+				})
+			}
+			withPlanLimitsErr(limits, quotaErr)
+			renderPlanLimitsView("balance-limits-"+id, plan, limits, 0, loading)
+		}
+	})
 }
 
 // renderProviderCLIExpanded 渲染 CLI harness 展开区：启用开关、可执行文件路径、
 // 更新监控、版本信息、droid 认证方式与 Copilot 登录引导；pi 额外有长缓存与视觉模型两项。
 // locked 为真时写配置的控件一律禁用，只读展示照常渲染。
-func renderProviderCLIExpanded(c *ui.Context, st *SettingsState, id string, accountSection bool, locked bool) {
+func renderProviderCLIExpanded(st *SettingsState, id string, accountSection bool, locked bool) {
+	st.bindUI(ui.Current())
 	st.mu.Lock()
 	var provSetting ProviderSetting
 	if st.providerRows.settings != nil {
@@ -1352,20 +1213,9 @@ func renderProviderCLIExpanded(c *ui.Context, st *SettingsState, id string, acco
 		visionValue = st.providerRows.visionDraft[id]
 	}
 	saving := st.providerRows.saving != nil && st.providerRows.saving[id]
-	binSaved := time.Since(st.providerRows.savedAt[id+":bin"]) < 1500*time.Millisecond
-	visionSaved := time.Since(st.providerRows.savedAt[id+":vision"]) < 1500*time.Millisecond
-	saveErr := ""
-	if st.providerRows.saveErr != nil {
-		saveErr = st.providerRows.saveErr[id]
-	}
 	var ver ProviderVersionInfo
 	if st.providerRows.versions != nil {
 		ver = st.providerRows.versions[id]
-	}
-	updateBusy := st.providerRows.updateBusy != nil && st.providerRows.updateBusy[id]
-	updateMsg := ""
-	if st.providerRows.updateMsg != nil {
-		updateMsg = st.providerRows.updateMsg[id]
 	}
 	var acc ProviderAccountInfo
 	hasAccount := false
@@ -1378,27 +1228,52 @@ func renderProviderCLIExpanded(c *ui.Context, st *SettingsState, id string, acco
 
 	if !accountSection {
 		if providerNeedsRestart(id) {
-			ui.Column(c.Key("provider-restart-hint-"+id)).FillWidth().Padding(settingsRowPadY, settingsRowPadX).Tooltip(locale.T("setExtRestartRequiredTip")).Children(func() {
-				ui.Text(c, locale.T("setExtRestartRequired")).
-					FontSize(uiFont(TypeFootnote)).
-					TextColor(ThemeSecondaryText(c))
+			ui.Column().Key("provider-restart-hint-"+id).Style(style.Width(style.Fill), style.Padding(settingsRowPadY, settingsRowPadX)).Tooltip(locale.T("setExtRestartRequiredTip")).Children(func() {
+				ui.Text(locale.T("setExtRestartRequired")).
+					Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.TextMuted))
 			})
 		}
 
 		// (b) 可执行文件路径：placeholder 显示自动检测到的路径，
 		// 输入值仍以用户填写为准，留空表示按检测链自动解析。
-		renderSettingRow(c, "row-provider-bin", locale.T("setExtExecutablePath"), func() {
-			ui.Row(c.Key("provider-bin-controls-" + id)).
-				AlignItems(ui.Center).
-				Gap(Space3).
+		binSig := ui.NewSignal(binValue)
+		mountedBin := false
+		ui.Watch(func() string {
+			st.domainSignal(settingsDomainProviders).Get()
+			st.mu.Lock()
+			v := ""
+			if st.providerRows.binDraft != nil {
+				v = st.providerRows.binDraft[id]
+			}
+			st.mu.Unlock()
+			return v
+		}, func(v, _ string) {
+			if !mountedBin {
+				mountedBin = true
+				return
+			}
+			if binSig.Peek() != v {
+				binSig.Set(v)
+			}
+		})
+		isBinSaveDisabled := func() bool {
+			st.domainSignal(settingsDomainProviders).Get()
+			st.mu.Lock()
+			s := st.providerRows.saving != nil && st.providerRows.saving[id]
+			st.mu.Unlock()
+			return s || locked
+		}
+		renderSettingRow("row-provider-bin", locale.T("setExtExecutablePath"), func() {
+			ui.Row().Key("provider-bin-controls-"+id).
+				Style(style.Align(style.Center), style.Gap(Space3)).
 				Children(func() {
-					TextField(c, TextFieldProps{
+					TextField(TextFieldProps{
 						Key:         "input-provider-bin-" + id,
-						Value:       &binValue,
+						Value:       binSig,
 						Label:       locale.T("setExtExecutablePathA11y", "name", name),
 						Placeholder: providerBinPlaceholder(ver),
 						Width:       280,
-						Disabled:    locked,
+						Disabled:    func() bool { return locked },
 						ReadOnly:    locked,
 						OnChange: func(text string) {
 							st.mu.Lock()
@@ -1410,28 +1285,33 @@ func renderProviderCLIExpanded(c *ui.Context, st *SettingsState, id string, acco
 						},
 					})
 
-					saveBtn := ui.ButtonBase(c.Key("btn-provider-bin-save-"+id)).
+					saveBtn := ui.ButtonBase().Key("btn-provider-bin-save-"+id).
 						Label(locale.T("commonSave")).
-						Disabled(saving || locked).
-						Radius(RadiusSM).
-						Padding(settingsPillPadX, Space4).
-						Background(ThemeHover(c))
-					scale := motionPressScale(c, saveBtn, "button-press-scale", !saving && !locked && saveBtn.Pressed())
-					saveBtn.Scale(scale, scale)
-					if saveBtn.Hovered() {
-						saveBtn.Background(ThemeOverlay(c, 0.15))
-					}
-					if saveBtn.Clicked() && !saving && !locked {
-						saveProviderRowBin(st, id)
-					}
+						Disabled(isBinSaveDisabled).
+						Style(
+							style.Radius(RadiusSM),
+							style.Padding(settingsPillPadX, Space4),
+							style.Background(style.Palette.Text.Alpha(0.08)),
+							style.Hover(style.Background(style.Palette.Text.Alpha(0.15))),
+							style.Pressed(style.Scale(buttonPressScale)), motionPressScale(false),
+						).
+						OnClick(func() {
+							if !isBinSaveDisabled() {
+								saveProviderRowBin(st, id)
+							}
+						})
 					saveBtn.Children(func() {
-						label := locale.T("commonSave")
-						if binSaved {
-							label = locale.T("setExtSaved")
-						}
-						ui.Text(c, label).
-							FontSize(uiFont(TypeBody)).
-							TextColor(ThemeAccent(c))
+						ui.Text(func() string {
+							st.domainSignal(settingsDomainProviders).Get()
+							st.mu.Lock()
+							saved := time.Since(st.providerRows.savedAt[id+":bin"]) < 1500*time.Millisecond
+							st.mu.Unlock()
+							if saved {
+								return locale.T("setExtSaved")
+							}
+							return locale.T("commonSave")
+						}).
+							Style(style.FontSize(uiFontBind(TypeBody)), style.TextColor(style.Palette.Accent))
 					})
 				})
 		})
@@ -1439,9 +1319,9 @@ func renderProviderCLIExpanded(c *ui.Context, st *SettingsState, id string, acco
 		// (c1) 仅 pi：长缓存开关与视觉模型输入框，保存后走同一个 SaveProviderSetting 流程
 		// （这个流程会热重建 pi 的 harness）。
 		if id == "pi" {
-			renderSettingsDivider(c, "div-provider-pi-cache-"+id)
+			renderSettingsDivider("div-provider-pi-cache-" + id)
 
-			renderSettingsTreeSetting(c, st, setting{
+			renderSettingsTreeSetting(st, setting{
 				ID:      "row-provider-pi-cache",
 				Title:   locale.T("setExtPiLongCache"),
 				Enabled: func(*SettingsState) bool { return !locked },
@@ -1453,20 +1333,46 @@ func renderProviderCLIExpanded(c *ui.Context, st *SettingsState, id string, acco
 				),
 			})
 
-			renderSettingsDivider(c, "div-provider-pi-vision-"+id)
+			renderSettingsDivider("div-provider-pi-vision-" + id)
 
-			renderSettingRow(c, "row-provider-pi-vision", locale.T("setExtPiVisionModel"), func() {
-				ui.Row(c.Key("provider-vision-controls-" + id)).
-					AlignItems(ui.Center).
-					Gap(Space3).
+			visionSig := ui.NewSignal(visionValue)
+			mountedVision := false
+			ui.Watch(func() string {
+				st.domainSignal(settingsDomainProviders).Get()
+				st.mu.Lock()
+				v := ""
+				if st.providerRows.visionDraft != nil {
+					v = st.providerRows.visionDraft[id]
+				}
+				st.mu.Unlock()
+				return v
+			}, func(v, _ string) {
+				if !mountedVision {
+					mountedVision = true
+					return
+				}
+				if visionSig.Peek() != v {
+					visionSig.Set(v)
+				}
+			})
+			isVisionSaveDisabled := func() bool {
+				st.domainSignal(settingsDomainProviders).Get()
+				st.mu.Lock()
+				s := st.providerRows.saving != nil && st.providerRows.saving[id]
+				st.mu.Unlock()
+				return s || locked
+			}
+			renderSettingRow("row-provider-pi-vision", locale.T("setExtPiVisionModel"), func() {
+				ui.Row().Key("provider-vision-controls-"+id).
+					Style(style.Align(style.Center), style.Gap(Space3)).
 					Children(func() {
-						TextField(c, TextFieldProps{
+						TextField(TextFieldProps{
 							Key:         "input-provider-vision-" + id,
-							Value:       &visionValue,
+							Value:       visionSig,
 							Label:       locale.T("setExtPiVisionModelA11y", "name", name),
 							Placeholder: "provider/model",
 							Width:       280,
-							Disabled:    locked,
+							Disabled:    func() bool { return locked },
 							ReadOnly:    locked,
 							OnChange: func(text string) {
 								st.mu.Lock()
@@ -1478,28 +1384,33 @@ func renderProviderCLIExpanded(c *ui.Context, st *SettingsState, id string, acco
 							},
 						})
 
-						saveBtn := ui.ButtonBase(c.Key("btn-provider-vision-save-"+id)).
+						saveBtn := ui.ButtonBase().Key("btn-provider-vision-save-"+id).
 							Label(locale.T("setExtSaveVisionModel")).
-							Disabled(saving || locked).
-							Radius(RadiusSM).
-							Padding(settingsPillPadX, Space4).
-							Background(ThemeHover(c))
-						scale := motionPressScale(c, saveBtn, "button-press-scale", !saving && !locked && saveBtn.Pressed())
-						saveBtn.Scale(scale, scale)
-						if saveBtn.Hovered() {
-							saveBtn.Background(ThemeOverlay(c, 0.15))
-						}
-						if saveBtn.Clicked() && !saving && !locked {
-							saveProviderRowVision(st, id)
-						}
+							Disabled(isVisionSaveDisabled).
+							Style(
+								style.Radius(RadiusSM),
+								style.Padding(settingsPillPadX, Space4),
+								style.Background(style.Palette.Text.Alpha(0.08)),
+								style.Hover(style.Background(style.Palette.Text.Alpha(0.15))),
+								style.Pressed(style.Scale(buttonPressScale)), motionPressScale(false),
+							).
+							OnClick(func() {
+								if !isVisionSaveDisabled() {
+									saveProviderRowVision(st, id)
+								}
+							})
 						saveBtn.Children(func() {
-							label := locale.T("commonSave")
-							if visionSaved {
-								label = locale.T("setExtSaved")
-							}
-							ui.Text(c, label).
-								FontSize(uiFont(TypeBody)).
-								TextColor(ThemeAccent(c))
+							ui.Text(func() string {
+								st.domainSignal(settingsDomainProviders).Get()
+								st.mu.Lock()
+								saved := time.Since(st.providerRows.savedAt[id+":vision"]) < 1500*time.Millisecond
+								st.mu.Unlock()
+								if saved {
+									return locale.T("setExtSaved")
+								}
+								return locale.T("commonSave")
+							}).
+								Style(style.FontSize(uiFontBind(TypeBody)), style.TextColor(style.Palette.Accent))
 						})
 					})
 			})
@@ -1521,49 +1432,15 @@ func renderProviderCLIExpanded(c *ui.Context, st *SettingsState, id string, acco
 		if latest == "" {
 			latest = locale.T("setExtUnknown")
 		}
-		renderStackedSettingRow(c, "row-provider-version", locale.T("setExtVersionInfo"), func() {
-			ui.Column(c.Key("provider-version-info-" + id)).
-				Gap(Space1).
+		renderStackedSettingRow("row-provider-version", locale.T("setExtVersionInfo"), func() {
+			ui.Column().Key("provider-version-info-" + id).
+				Style(style.Gap(Space1)).
 				Children(func() {
-					settingStatus(c, "provider-version-status-"+id, locale.T("setExtVersionStatusLine", "installed", installed, "latest", latest, "bin", binPath))
-					ui.Row(c.Key("provider-version-actions-" + id)).
-						AlignItems(ui.Center).
-						Gap(Space3).
+					settingStatus("provider-version-status-"+id, locale.T("setExtVersionStatusLine", "installed", installed, "latest", latest, "bin", binPath))
+					ui.Row().Key("provider-version-actions-"+id).
+						Style(style.Align(style.Center), style.Gap(Space3)).
 						Children(func() {
-							checkBtn := ui.ButtonBase(c.Key("btn-provider-check-update-"+id)).
-								Label(locale.T("setExtCheckUpdate")).
-								Radius(RadiusSM).
-								Padding(settingsPillPadX, Space4).
-								Background(ThemeHover(c))
-							if updateBusy {
-								checkBtn.Disabled(true)
-							} else if checkBtn.Hovered() {
-								checkBtn.Background(ThemeOverlay(c, 0.12))
-							}
-							if checkBtn.Clicked() && !updateBusy {
-								st.checkProviderUpdate(id)
-							}
-							checkBtn.Children(func() {
-								label := locale.T("setExtCheckUpdate")
-								if updateBusy {
-									label = locale.T("setExtCheckingUpdates")
-								}
-								ui.Text(c, label).
-									FontSize(uiFont(TypeBody)).
-									TextColor(ThemePrimaryText(c))
-							})
-
-							if updateMsg != "" {
-								msgColor := ThemeSecondaryText(c)
-								if strings.Contains(updateMsg, "失败") || strings.Contains(strings.ToLower(updateMsg), "error") || strings.Contains(strings.ToLower(updateMsg), "failed") {
-									msgColor = ThemeDanger(c)
-								} else if strings.Contains(updateMsg, "新版本") || strings.Contains(strings.ToLower(updateMsg), "update available") {
-									msgColor = ThemeAccent(c)
-								}
-								ui.Text(c, updateMsg).
-									FontSize(uiFont(TypeFootnote)).
-									TextColor(msgColor)
-							}
+							renderProviderCheckUpdateControls(st, id, "btn-provider-check-update-"+id)
 						})
 				})
 		})
@@ -1571,7 +1448,7 @@ func renderProviderCLIExpanded(c *ui.Context, st *SettingsState, id string, acco
 	if accountSection {
 		// (e) droid 认证方式（网页登录 / API Key）
 		if id == "droid" {
-			renderSettingsTreeSetting(c, st, setting{
+			renderSettingsTreeSetting(st, setting{
 				ID:      "row-provider-auth",
 				Title:   locale.T("setExtAuthMethod"),
 				Enabled: func(*SettingsState) bool { return !locked },
@@ -1591,39 +1468,37 @@ func renderProviderCLIExpanded(c *ui.Context, st *SettingsState, id string, acco
 		// 只有拿不到邮箱（未登录）时才显示引导行与「在终端登录」按钮。
 		if id == "copilot" {
 			if hasAccount && acc.Email != "" {
-				renderStackedSettingRow(c, "row-provider-copilot-account", locale.T("setExtCopilotSignIn"), func() {
-					ui.Column(c.Key("provider-copilot-account-" + id)).
-						Gap(Space0).
+				renderStackedSettingRow("row-provider-copilot-account", locale.T("setExtCopilotSignIn"), func() {
+					ui.Column().Key("provider-copilot-account-" + id).
+						Style(style.Gap(Space0)).
 						Children(func() {
-							settingStatus(c, "provider-copilot-account-status-"+id, locale.T("setExtSignedInColon", "email", acc.Email))
+							settingStatus("provider-copilot-account-status-"+id, locale.T("setExtSignedInColon", "email", acc.Email))
 							if acc.Plan != "" {
-								ui.Text(c, acc.Plan).
-									FontSize(uiFont(TypeFootnote)).
-									TextColor(ThemeSecondaryText(c))
+								ui.Text(acc.Plan).
+									Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.TextMuted))
 							}
 						})
 				})
 			} else {
-				renderStackedSettingRow(c, "row-provider-copilot-login", locale.T("setExtCopilotSignIn"), func() {
-					ui.Column(c.Key("provider-copilot-login-" + id)).
-						Gap(Space1).
+				renderStackedSettingRow("row-provider-copilot-login", locale.T("setExtCopilotSignIn"), func() {
+					ui.Column().Key("provider-copilot-login-" + id).
+						Style(style.Gap(Space1)).
 						Children(func() {
-							settingStatus(c, "provider-copilot-login-status-"+id, locale.T("setExtCopilotNotSignedIn"))
-							loginBtn := ui.ButtonBase(c.Key("btn-provider-copilot-login")).
+							settingStatus("provider-copilot-login-status-"+id, locale.T("setExtCopilotNotSignedIn"))
+							loginBtn := ui.ButtonBase().Key("btn-provider-copilot-login").
 								Label(locale.T("setExtSignInInTerminal")).
-								Radius(RadiusSM).
-								Padding(settingsPillPadX, Space4).
-								Background(ThemeHover(c))
-							if loginBtn.Hovered() {
-								loginBtn.Background(ThemeOverlay(c, 0.15))
-							}
-							if loginBtn.Clicked() {
-								launchProviderTerminalAction(st, "copilot", "login")
-							}
+								Style(
+									style.Radius(RadiusSM),
+									style.Padding(settingsPillPadX, Space4),
+									style.Background(style.Palette.Text.Alpha(0.08)),
+									style.Hover(style.Background(style.Palette.Text.Alpha(0.15))),
+								).
+								OnClick(func() {
+									launchProviderTerminalAction(st, "copilot", "login")
+								})
 							loginBtn.Children(func() {
-								ui.Text(c, locale.T("setExtSignInInTerminal")).
-									FontSize(uiFont(TypeBody)).
-									TextColor(ThemeAccent(c))
+								ui.Text(locale.T("setExtSignInInTerminal")).
+									Style(style.FontSize(uiFontBind(TypeBody)), style.TextColor(style.Palette.Accent))
 							})
 						})
 				})
@@ -1631,17 +1506,27 @@ func renderProviderCLIExpanded(c *ui.Context, st *SettingsState, id string, acco
 		}
 
 		// (g) 已连接账号
-		renderProviderAccountsSection(c, st, id)
+		renderProviderAccountsSection(st, id)
 	}
 
-	if !accountSection && saveErr != "" {
-		ui.Row(c.Key("row-provider-save-err-"+id)).
-			Padding(0, settingsRowPadX).
-			Children(func() {
-				ui.Text(c, saveErr).
-					FontSize(uiFont(TypeFootnote)).
-					TextColor(ThemeDanger(c))
-			})
+	if !accountSection {
+		errMemo := ui.NewMemo(func() string {
+			st.domainSignal(settingsDomainProviders).Get()
+			st.mu.Lock()
+			defer st.mu.Unlock()
+			if st.providerRows.saveErr != nil {
+				return st.providerRows.saveErr[id]
+			}
+			return ""
+		})
+		ui.Show(func() bool { return errMemo.Get() != "" }, func() {
+			ui.Row().Key("row-provider-save-err-" + id).
+				Style(style.Padding(0, settingsRowPadX)).
+				Children(func() {
+					ui.Text(errMemo.Get).
+						Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.Danger))
+				})
+		})
 	}
 }
 
@@ -1653,11 +1538,12 @@ func retryCustomEndpointsLoad(st *SettingsState) {
 	st.endpoints.failedAt = time.Time{}
 	st.mu.Unlock()
 	loadCustomEndpoints(st)
-	st.invalidate()
+	st.publish(settingsDomainProviders)
 }
 
 // renderProvidersCard 渲染全部模型供应商单卡片折叠行列表；lib 用于在供应商行里展示各自的模型。
-func renderProvidersCard(c *ui.Context, st *SettingsState, lib *modelsLibraryView) {
+func renderProvidersCard(st *SettingsState, lib *modelsLibraryView) {
+	st.bindUI(ui.Current())
 	settingsWindowMu.Lock()
 	var win *mygo.Window
 	if settingsWindow != nil && settingsWindow.state == st {
@@ -1674,49 +1560,157 @@ func renderProvidersCard(c *ui.Context, st *SettingsState, lib *modelsLibraryVie
 		}
 	}
 	st.mu.Lock()
-	load := !st.providerRows.loaded && !st.providerRows.loading
-	loadErr := st.providerRows.loadErr
+	initLoad := !st.providerRows.loaded && !st.providerRows.loading
 	st.mu.Unlock()
-	if load {
+	if initLoad {
 		st.loadProviderRows()
 	}
-	agents := cliProviderListEntries(st, lib)
-	api := apiProviderListEntries(st)
-	st.mu.Lock()
-	presetErr := st.presets.saveErr
-	endpointsErr := st.endpoints.err
-	st.mu.Unlock()
-	for i := range api {
-		if api[i].Kind == "preset" {
-			switch api[i].ID {
-			case "anthropic", "deepseek", "zai", "z.ai", "meta", "openai":
-				api[i].Name = providerRowName(st, api[i].ID)
-			}
-		}
+
+	type providerRowItem struct {
+		Kind       string
+		ID         string
+		Name       string
+		Status     string
+		Enabled    bool
+		Locked     bool
+		CanToggle  bool
+		RouteBadge bool
 	}
-	for _, entries := range [][]providerListEntry{agents, api} {
+	toRowItems := func(entries []providerListEntry) []providerRowItem {
 		sort.SliceStable(entries, func(i, j int) bool {
 			if entries[i].Enabled != entries[j].Enabled {
 				return entries[i].Enabled
 			}
 			return entries[i].Name < entries[j].Name
 		})
+		items := make([]providerRowItem, len(entries))
+		for i, e := range entries {
+			var routeBadge bool
+			if e.Kind == "cli" {
+				route, routeKnown := magpieAgentRouteValue(st, e.ID)
+				routeBadge = routeKnown && (route == locale.T("setExtMagpieRouteMcode") || route == locale.T("setExtMagpieRouteGlobal"))
+			}
+			items[i] = providerRowItem{
+				Kind:       e.Kind,
+				ID:         e.ID,
+				Name:       e.Name,
+				Status:     e.Status,
+				Enabled:    e.Enabled,
+				Locked:     e.Locked,
+				CanToggle:  e.CanToggle,
+				RouteBadge: routeBadge,
+			}
+		}
+		return items
 	}
-	if loadErr != "" {
-		ui.Text(c, loadErr).FontSize(uiFont(TypeFootnote)).TextColor(ThemeDanger(c)).Margin(Space2, settingsRowPadX)
+	loadErrMemo := ui.NewMemo(func() string {
+		st.domainSignal(settingsDomainProviders).Get()
+		st.mu.Lock()
+		defer st.mu.Unlock()
+		return st.providerRows.loadErr
+	})
+	endpointsErrMemo := ui.NewMemo(func() string {
+		st.domainSignal(settingsDomainProviders).Get()
+		st.mu.Lock()
+		defer st.mu.Unlock()
+		return st.endpoints.err
+	})
+	presetErrMemo := ui.NewMemo(func() string {
+		st.domainSignal(settingsDomainProviders).Get()
+		st.mu.Lock()
+		defer st.mu.Unlock()
+		return st.presets.saveErr
+	})
+	agentsMemo := ui.NewMemoFunc(func() []providerRowItem {
+		st.domainSignal(settingsDomainProviders).Get()
+		st.domainSignal(settingsDomainCfg).Get()
+		return toRowItems(cliProviderListEntries(st, lib))
+	}, nil)
+	apiMemo := ui.NewMemoFunc(func() []providerRowItem {
+		st.domainSignal(settingsDomainProviders).Get()
+		st.domainSignal(settingsDomainCfg).Get()
+		api := apiProviderListEntries(st)
+		for i := range api {
+			if api[i].Kind == "preset" {
+				switch api[i].ID {
+				case "anthropic", "deepseek", "zai", "z.ai", "meta", "openai":
+					api[i].Name = providerRowName(st, api[i].ID)
+				}
+			}
+		}
+		return toRowItems(api)
+	}, nil)
+
+	renderEntryRow := func(e providerRowItem) {
+		rowKey := "provider-row-" + e.Kind + "-" + e.ID
+		row := applySettingsRowFocus(ui.Row().Key(rowKey).
+			Label(e.Name).
+			Style(
+				style.Padding(Space3, settingsRowPadX),
+				style.MinHeight(settingsRowMinHeight),
+				style.Align(style.Center),
+				style.Gap(Space4),
+				style.Width(style.Fill),
+				style.Cursor(style.CursorPointer),
+				style.Hover(style.Background(style.Palette.Text.Alpha(0.08))),
+			).Focusable(), rowKey)
+		focusRing(row)
+		var childClickAt time.Time
+		row.Children(func() {
+			renderProviderRowIcon(e.ID, 16)
+			ui.Text(e.Name).Style(style.FontSize(uiFontBind(TypeBody)), style.FontWeight(500), style.TextColor(style.Palette.Text))
+			ui.Box().Key("provider-list-spacer-" + e.Kind + "-" + e.ID).Style(style.Grow(1))
+			ui.Text(e.Status).Style(style.FontSize(uiFontBind(TypeCaption)), style.TextColor(style.Palette.TextMuted))
+			if e.RouteBadge {
+				ui.Text(locale.T("setExtRouteMagpieBadge")).Style(style.FontSize(uiFontBind(TypeCaption)), style.TextColor(style.Palette.Accent))
+			}
+			if e.Locked {
+				ui.Text(locale.T("setExtLocked")).Style(style.FontSize(uiFontBind(TypeCaption)), style.TextColor(style.Palette.TextMuted))
+			}
+			if e.CanToggle {
+				valueSig := ui.NewSignal(e.Enabled)
+				if e.Locked {
+					SwitchDisabled("sw-provider-list-"+e.Kind+"-"+e.ID, valueSig, locale.T("setExtEnableItem", "name", e.Name))
+				} else {
+					sw := Switch("sw-provider-list-"+e.Kind+"-"+e.ID, valueSig, locale.T("setExtEnableItem", "name", e.Name), func(on bool) {
+						childClickAt = time.Now()
+						var entries []providerListEntry
+						if e.Kind == "cli" {
+							entries = cliProviderListEntries(st, lib)
+						} else {
+							entries = apiProviderListEntries(st)
+						}
+						for _, cur := range entries {
+							if cur.Kind == e.Kind && cur.ID == e.ID && cur.Toggle != nil {
+								cur.Toggle(on)
+								break
+							}
+						}
+					})
+					if e.Kind == "cli" && providerNeedsRestart(e.ID) {
+						sw.Tooltip(locale.T("setExtRestartAppRequiredTip"))
+					}
+				}
+			}
+			ui.Icon(IconChevronRight()).Style(style.Width(IconSM), style.Height(IconSM), style.TextColor(style.Palette.TextMuted))
+		})
+		row.OnClick(func() {
+			if time.Since(childClickAt) > 50*time.Millisecond {
+				openProviderSheet(st, e.Kind, e.ID)
+			}
+		})
 	}
-	if endpointsErr != "" {
-		ui.Row(c.Key("row-providers-endpoints-err")).
-			FillWidth().
-			Padding(Space2, settingsRowPadX).
-			AlignItems(ui.Center).
-			Gap(Space3).
+
+	ui.Show(func() bool { return loadErrMemo.Get() != "" }, func() {
+		ui.Text(loadErrMemo.Get).Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.Danger), style.Margin(Space2, settingsRowPadX))
+	})
+	ui.Show(func() bool { return endpointsErrMemo.Get() != "" }, func() {
+		ui.Row().Key("row-providers-endpoints-err").
+			Style(style.Width(style.Fill), style.Padding(Space2, settingsRowPadX), style.Align(style.Center), style.Gap(Space3)).
 			Children(func() {
-				ui.Text(c, endpointsErr).
-					FontSize(uiFont(TypeFootnote)).
-					TextColor(ThemeDanger(c)).
-					Grow(1)
-				Button(c, ButtonOpts{
+				ui.Text(endpointsErrMemo.Get).
+					Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.Danger), style.Grow(1))
+				Button(ButtonOpts{
 					Key:     "btn-providers-endpoints-retry",
 					Text:    locale.T("commonRetry"),
 					Label:   locale.T("commonRetry"),
@@ -1725,80 +1719,45 @@ func renderProvidersCard(c *ui.Context, st *SettingsState, lib *modelsLibraryVie
 					OnClick: func() { retryCustomEndpointsLoad(st) },
 				})
 			})
-	}
-	for groupIndex, group := range []struct {
-		title   string
-		entries []providerListEntry
-	}{{locale.T("setExtAgents"), agents}, {"API Key", api}} {
-		renderSkillGroupTitle(c, group.title)
-		if groupIndex == 1 && presetErr != "" {
-			ui.Text(c, presetErr).FontSize(uiFont(TypeFootnote)).TextColor(ThemeDanger(c)).Margin(Space2, settingsRowPadX)
-		}
-		for i, entry := range group.entries {
-			if i > 0 {
-				renderSettingsDivider(c, fmt.Sprintf("div-provider-list-%d-%d", groupIndex, i))
-			}
-			e := entry
-			rowKey := "provider-row-" + e.Kind + "-" + e.ID
-			row := applySettingsRowFocus(c, ui.Row(c.Key(rowKey)).
-				Label(e.Name).Padding(Space3, settingsRowPadX).MinHeight(settingsRowMinHeight).AlignItems(ui.Center).Gap(Space4).FillWidth().Focusable().Cursor(ui.CursorPointer), rowKey)
-			if row.Hovered() {
-				row.Background(ThemeHover(c))
-			}
-			focusRing(c, row)
-			childClicked := false
-			row.Children(func() {
-				renderProviderRowIcon(c, e.ID, 16)
-				ui.Text(c, e.Name).FontSize(uiFont(TypeBody)).FontWeight(500).TextColor(ThemePrimaryText(c))
-				ui.Box(c.Key("provider-list-spacer-" + e.Kind + "-" + e.ID)).Grow(1)
-				ui.Text(c, e.Status).FontSize(uiFont(TypeCaption)).TextColor(ThemeSecondaryText(c))
-				if e.Kind == "cli" {
-					if route, known := magpieAgentRouteValue(st, e.ID); known && (route == locale.T("setExtMagpieRouteMcode") || route == locale.T("setExtMagpieRouteGlobal")) {
-						ui.Text(c, locale.T("setExtRouteMagpieBadge")).FontSize(uiFont(TypeCaption)).TextColor(ThemeAccent(c))
-					}
-				}
-				if e.Locked {
-					ui.Text(c, locale.T("setExtLocked")).FontSize(uiFont(TypeCaption)).TextColor(ThemeSecondaryText(c))
-				}
-				if e.CanToggle {
-					value := e.Enabled
-					if e.Locked {
-						SwitchDisabled(c, "sw-provider-list-"+e.Kind+"-"+e.ID, value, locale.T("setExtEnableItem", "name", e.Name))
-					} else {
-						sw := Switch(c, "sw-provider-list-"+e.Kind+"-"+e.ID, &value, locale.T("setExtEnableItem", "name", e.Name), func(on bool) {
-							childClicked = true
-							if e.Toggle != nil {
-								e.Toggle(on)
-							}
-						})
-						if e.Kind == "cli" && providerNeedsRestart(e.ID) {
-							sw.Tooltip(locale.T("setExtRestartAppRequiredTip"))
-						}
-					}
-				}
-				ui.Icon(c, IconChevronRight()).Size(IconSM, IconSM).TextColor(ThemeSecondaryText(c))
-			})
-			if row.Clicked() && !childClicked {
-				openProviderSheet(st, e.Kind, e.ID)
-			}
-		}
-	}
-	if len(agents)+len(api) > 0 || loadErr != "" || endpointsErr != "" {
-		renderSettingsDivider(c, "div-provider-add")
-	}
-	row := applySettingsRowFocus(c, ui.Row(c.Key("row-provider-add")).Label(locale.T("setExtAddProvider")).Padding(Space3, settingsRowPadX).MinHeight(settingsRowMinHeight).AlignItems(ui.Center).FillWidth().Focusable().Cursor(ui.CursorPointer), "row-provider-add")
-	if row.Hovered() {
-		row.Background(ThemeHover(c))
-	}
-	focusRing(c, row)
-	row.Children(func() {
-		ui.Text(c, locale.T("setExtAddProvider")).FontSize(uiFont(TypeBody)).TextColor(ThemePrimaryText(c))
-		ui.Box(c.Key("provider-add-spacer")).Grow(1)
-		ui.Icon(c, IconChevronRight()).Size(IconSM, IconSM).TextColor(ThemeSecondaryText(c))
 	})
-	if row.Clicked() {
+
+	renderSkillGroupTitle(locale.T("setExtAgents"))
+	ui.For(agentsMemo, func(e providerRowItem) string { return e.Kind + ":" + e.ID }, func(e providerRowItem) {
+		renderEntryRow(e)
+		renderSettingsDivider("div-provider-list-0-" + e.ID)
+	})
+
+	renderSkillGroupTitle("API Key")
+	ui.Show(func() bool { return presetErrMemo.Get() != "" }, func() {
+		ui.Text(presetErrMemo.Get).Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.Danger), style.Margin(Space2, settingsRowPadX))
+	})
+	ui.For(apiMemo, func(e providerRowItem) string { return e.Kind + ":" + e.ID }, func(e providerRowItem) {
+		renderEntryRow(e)
+		renderSettingsDivider("div-provider-list-1-" + e.ID)
+	})
+
+	ui.Show(func() bool {
+		return len(agentsMemo.Get())+len(apiMemo.Get()) > 0 || loadErrMemo.Get() != "" || endpointsErrMemo.Get() != ""
+	}, func() {
+		renderSettingsDivider("div-provider-add")
+	})
+	row := applySettingsRowFocus(ui.Row().Key("row-provider-add").Label(locale.T("setExtAddProvider")).Style(
+		style.Padding(Space3, settingsRowPadX),
+		style.MinHeight(settingsRowMinHeight),
+		style.Align(style.Center),
+		style.Width(style.Fill),
+		style.Cursor(style.CursorPointer),
+		style.Hover(style.Background(style.Palette.Text.Alpha(0.08))),
+	).Focusable(), "row-provider-add")
+	focusRing(row)
+	row.Children(func() {
+		ui.Text(locale.T("setExtAddProvider")).Style(style.FontSize(uiFontBind(TypeBody)), style.TextColor(style.Palette.Text))
+		ui.Box().Key("provider-add-spacer").Style(style.Grow(1))
+		ui.Icon(IconChevronRight()).Style(style.Width(IconSM), style.Height(IconSM), style.TextColor(style.Palette.TextMuted))
+	})
+	row.OnClick(func() {
 		openSettingsSheet(st, "provider-add", "")
-	}
+	})
 }
 
 func (st *SettingsState) recheckProvidersOnFocus() {
@@ -1813,19 +1772,32 @@ func (st *SettingsState) recheckProvidersOnFocus() {
 	st.mu.Unlock()
 	if recheck {
 		refreshProviderCatalogAsync(st)
-		st.invalidate()
+		st.publish(settingsDomainProviders)
 	}
 }
 
 // providerDetailState 是 renderProviderSingleRow 已经取好的行状态快照，供详情页签渲染使用。
 type providerDetailState struct {
-	models     ProviderInfo
-	hasModels  bool
-	quota      []ProviderQuotaWindow
-	quotaErr   string
-	loading    bool
-	updateBusy bool
-	updateMsg  string
+	models    ProviderInfo
+	hasModels bool
+	quota     []ProviderQuotaWindow
+	quotaErr  string
+	loading   bool
+}
+
+func providerSheetMagpieRouteAvailable(st *SettingsState, id string) bool {
+	switch id {
+	case "claude", "codex", "pi":
+		connected, _ := magpieConnected(st)
+		if connected {
+			return true
+		}
+		// 目录为空时，仍须加载智能体的设置，才能判断是否有路由可管。
+		magpieAgentRouteValue(st, id)
+		return agentMagpieRouteConfigured(st, id)
+	default:
+		return false
+	}
 }
 
 // cliProviderSheetSections 返回 CLI 供应商面板的分节定义：按供应商实际存在的节生成，
@@ -1834,7 +1806,7 @@ func cliProviderSheetSections(st *SettingsState, id string, lib *modelsLibraryVi
 	// 供应商被锁定时，面板内所有会写配置的控件统一禁用；只读展示照常渲染。
 	locked := st.isLocked(id + "-enabled")
 	st.mu.Lock()
-	view := providerDetailState{quota: st.providerRows.quota[id], quotaErr: st.providerRows.quotaErr[id], loading: st.providerRows.loading, updateBusy: st.providerRows.updateBusy[id], updateMsg: st.providerRows.updateMsg[id]}
+	view := providerDetailState{quota: st.providerRows.quota[id], quotaErr: st.providerRows.quotaErr[id], loading: st.providerRows.loading}
 	st.mu.Unlock()
 	view.models, view.hasModels = providerModelsFor(lib, id)
 	if id == "agy" {
@@ -1846,74 +1818,70 @@ func cliProviderSheetSections(st *SettingsState, id string, lib *modelsLibraryVi
 		sections = append(sections, providerSheetSection{
 			ID:    "sec-provider-account",
 			Title: locale.T("setExtAccounts"),
-			Render: func(c *ui.Context, st *SettingsState) {
-				renderSettingsSection(c, "sec-provider-account", "", func() {
-					renderProviderAccountTab(c, st, id, view, locked)
+			Render: func(st *SettingsState) {
+				st.bindUI(ui.Current())
+				renderSettingsSection("sec-provider-account", "", func() {
+					renderProviderAccountTab(st, id, view, locked)
 					if isCLIProviderID(id) {
-						renderProviderCLIExpanded(c, st, id, true, locked)
+						renderProviderCLIExpanded(st, id, true, locked)
 					}
 				})
 			},
 		})
 	}
-	routeAgent := false
-	switch id {
-	case "claude", "codex", "pi":
-		connected, _ := magpieConnected(st)
-		// 已连接网关，或该 agent 的 Magpie 设置里已有端点、已写全局配置时
-		// 才有路由可管：未连接、未登录且目录为空的供应商不新增空的模型节。
-		routeAgent = connected || agentMagpieRouteConfigured(st, id)
-	}
+	routeAgent := ui.Untrack(func() bool { return providerSheetMagpieRouteAvailable(st, id) })
 	if view.hasModels || routeAgent {
 		sections = append(sections, providerSheetSection{
 			ID:    "sec-provider-models",
 			Title: locale.T("setExtModelsTab"),
-			Render: func(c *ui.Context, st *SettingsState) {
-				renderSettingsSection(c, "sec-provider-models", "", func() {
+			Render: func(st *SettingsState) {
+				st.bindUI(ui.Current())
+				renderSettingsSection("sec-provider-models", "", func() {
 					if routeAgent {
-						value, known := magpieAgentRouteValue(st, id)
-						if !known {
-							value = "…"
-						}
-						renderSettingRow(c, "row-provider-magpie", locale.T("setExtMagpieIntegration"), func() {
-							btn := ui.ButtonBase(c.Key("row-provider-magpie-open")).
+						renderSettingRow("row-provider-magpie", locale.T("setExtMagpieIntegration"), func() {
+							btn := ui.ButtonBase().Key("row-provider-magpie-open").
 								Label(locale.T("setExtMagpieIntegration")).
-								Padding(Space1, Space2).
-								Radius(RadiusSM)
-							if btn.Hovered() {
-								btn.Background(ThemeHover(c))
-							} else {
-								btn.Background(ui.Transparent)
-							}
-							if btn.Clicked() {
-								openMagpieSettingsPage(st)
-							}
+								Style(
+									style.Padding(Space1, Space2),
+									style.Radius(RadiusSM),
+									style.Background(style.Transparent),
+									style.Hover(style.Background(style.Palette.Text.Alpha(0.08))),
+								).
+								OnClick(func() {
+									st.selectSettingsPage("magpie")
+								})
 							btn.Children(func() {
-								ui.Row(c.Key("row-provider-magpie-open-body")).
-									AlignItems(ui.Center).
-									Gap(Space1).
+								ui.Row().Key("row-provider-magpie-open-body").
+									Style(style.Align(style.Center), style.Gap(Space1)).
 									Children(func() {
-										ui.Text(c, value).FontSize(uiFont(TypeBody)).TextColor(ThemeSecondaryText(c))
-										ui.Icon(c, IconChevronRight()).Size(IconSM, IconSM).TextColor(ThemeSecondaryText(c))
+										ui.Text(func() string {
+											st.domainSignal(settingsDomainProviders).Get()
+											v, known := magpieAgentRouteValue(st, id)
+											if !known {
+												return "…"
+											}
+											return v
+										}).Style(style.FontSize(uiFontBind(TypeBody)), style.TextColor(style.Palette.TextMuted))
+										ui.Icon(IconChevronRight()).Style(style.Width(IconSM), style.Height(IconSM), style.TextColor(style.Palette.TextMuted))
 									})
 							})
 						})
 					}
 					if len(view.models.Models) == 0 {
-						renderSettingRow(c, "provider-models-empty", locale.T("setExtNoModels"), func() {})
+						renderSettingRow("provider-models-empty", locale.T("setExtNoModels"), func() {})
 						return
 					}
 					for i, model := range view.models.Models {
 						if i > 0 {
-							renderSettingsDivider(c, fmt.Sprintf("div-provider-model-%d", i))
+							renderSettingsDivider(fmt.Sprintf("div-provider-model-%d", i))
 						}
 						title := model.Name
 						if strings.TrimSpace(title) == "" {
 							title = model.ID
 						}
-						renderSettingRow(c, "provider-model-"+model.ID, title, func() {
+						renderSettingRow("provider-model-"+model.ID, title, func() {
 							if strings.TrimSpace(model.ID) != strings.TrimSpace(title) {
-								ui.Text(c, model.ID).FontSize(uiFont(TypeCaption)).TextColor(ThemeTertiaryText(c)).SingleLine()
+								ui.Text(model.ID).Style(style.FontSize(uiFontBind(TypeCaption)), style.TextColor(ThemeTertiaryText), style.SingleLine(true))
 							}
 						})
 					}
@@ -1925,9 +1893,10 @@ func cliProviderSheetSections(st *SettingsState, id string, lib *modelsLibraryVi
 		sections = append(sections, providerSheetSection{
 			ID:    "sec-provider-cli",
 			Title: locale.T("setExtCLI"),
-			Render: func(c *ui.Context, st *SettingsState) {
-				renderSettingsSection(c, "sec-provider-cli", "", func() {
-					renderProviderAdvancedTab(c, st, id, view, locked)
+			Render: func(st *SettingsState) {
+				st.bindUI(ui.Current())
+				renderSettingsSection("sec-provider-cli", "", func() {
+					renderProviderAdvancedTab(st, id, locked)
 				})
 			},
 		})
@@ -1935,21 +1904,14 @@ func cliProviderSheetSections(st *SettingsState, id string, lib *modelsLibraryVi
 	return sections
 }
 
-func openMagpieSettingsPage(st *SettingsState) {
-	st.mu.Lock()
-	loadProviders, disposeEditor := st.switchSettingsPageLocked("magpie")
-	st.mu.Unlock()
-	if disposeEditor != nil {
-		disposeEditor()
-	}
-	st.loadSettingsPageData(loadProviders)
-}
-
 // renderCLIProviderSheetSections 把各节整块堆叠，仅供测试与调试；生产路径走 renderProviderSheetBody。
-func renderCLIProviderSheetSections(c *ui.Context, st *SettingsState, id string, lib *modelsLibraryView) {
-	for _, def := range cliProviderSheetSections(st, id, lib) {
-		def.Render(c, st)
-	}
+func renderCLIProviderSheetSections(st *SettingsState, id string, lib *modelsLibraryView) {
+	st.bindUI(ui.Current())
+	ui.DynamicOn(func() bool { return providerSheetMagpieRouteAvailable(st, id) }, func(bool) {
+		for _, def := range cliProviderSheetSections(st, id, lib) {
+			def.Render(st)
+		}
+	})
 }
 
 // ACP 类 Provider 只在启动时注册，配置改动需要重启生效
@@ -1989,31 +1951,41 @@ func providerHasAccountTab(st *SettingsState, id string, view providerDetailStat
 }
 
 // renderProviderTrayQuotaRow 渲染「菜单栏额度」行：左侧文字、右侧开关；没有该开关的 Provider 不渲染。
-func renderProviderTrayQuotaRow(c *ui.Context, st *SettingsState, id string) {
-	renderProviderTrayQuotaRowLocked(c, st, id, st.isLocked(id+"-enabled"))
+func renderProviderTrayQuotaRow(st *SettingsState, id string) {
+	renderProviderTrayQuotaRowLocked(st, id, st.isLocked(id+"-enabled"))
 }
 
 // renderProviderTrayQuotaRowLocked 按调用方算好的锁定状态渲染「菜单栏额度」行。
-func renderProviderTrayQuotaRowLocked(c *ui.Context, st *SettingsState, id string, locked bool) {
+func renderProviderTrayQuotaRowLocked(st *SettingsState, id string, locked bool) {
 	if !providerHasTrayQuotaSwitch(id) {
 		return
 	}
-	st.mu.Lock()
-	shown := trayQuotaShown(st.cfg, id)
-	st.mu.Unlock()
-	renderSettingRow(c, "row-provider-tray-quota", locale.T("setExtMenuBarQuota"), func() {
-		if locked {
-			SwitchDisabled(c, "sw-tray-quota-"+id, shown, locale.T("setExtShowMenuBarQuotaA11y")).Shrink(0)
-		} else {
-			Switch(c, "sw-tray-quota-"+id, &shown, locale.T("setExtShowMenuBarQuotaA11y"), func(on bool) {
-				setTrayQuotaShown(st, id, on)
-			}).Shrink(0)
-		}
+	readShown := func() bool {
+		st.domainSignal(settingsDomainCfg).Get()
+		st.mu.Lock()
+		shown := trayQuotaShown(st.cfg, id)
+		st.mu.Unlock()
+		return shown
+	}
+	renderSettingRow("row-provider-tray-quota", locale.T("setExtMenuBarQuota"), func() {
+		shownSig := ui.NewSignal(ui.Untrack(readShown))
+		ui.Watch(readShown, func(v, _ bool) {
+			shownSig.Set(v)
+		})
+		ui.Box().Key("sw-tray-quota-wrap-" + id).Style(style.NoShrink(true)).Children(func() {
+			if locked {
+				SwitchDisabled("sw-tray-quota-"+id, shownSig, locale.T("setExtShowMenuBarQuotaA11y"))
+			} else {
+				Switch("sw-tray-quota-"+id, shownSig, locale.T("setExtShowMenuBarQuotaA11y"), func(on bool) {
+					setTrayQuotaShown(st, id, on)
+				})
+			}
+		})
 	})
 }
 
 // renderProviderQuotaPanel 渲染 claude/codex 的限额面板（Codex 经 Magpie 时按账号分组）。
-func renderProviderQuotaPanel(c *ui.Context, st *SettingsState, id string, quotaWindows []ProviderQuotaWindow, quotaErr string, loading bool) {
+func renderProviderQuotaPanel(st *SettingsState, id string, quotaWindows []ProviderQuotaWindow, quotaErr string, loading bool) {
 	if len(quotaWindows) == 0 {
 		return
 	}
@@ -2041,7 +2013,7 @@ func renderProviderQuotaPanel(c *ui.Context, st *SettingsState, id string, quota
 				planName += " · " + p
 			}
 			withPlanLimitsErr(limits, quotaErr)
-			renderPlanLimitsView(c, fmt.Sprintf("limits-%s-%d", id, i), planName, limits, 0, loading)
+			renderPlanLimitsView(fmt.Sprintf("limits-%s-%d", id, i), planName, limits, 0, loading)
 		}
 		return
 	}
@@ -2055,176 +2027,220 @@ func renderProviderQuotaPanel(c *ui.Context, st *SettingsState, id string, quota
 		})
 	}
 	withPlanLimitsErr(limits, quotaErr)
-	renderPlanLimitsView(c, "limits-"+id, localPlan, limits, 0, loading)
+	renderPlanLimitsView("limits-"+id, localPlan, limits, 0, loading)
+}
+
+// renderProviderCheckUpdateControls 渲染「检查更新」按钮与结果文案。
+func renderProviderCheckUpdateControls(st *SettingsState, id, btnKey string) {
+	busyMemo := ui.NewMemo(func() bool {
+		st.domainSignal(settingsDomainProviders).Get()
+		st.mu.Lock()
+		defer st.mu.Unlock()
+		return st.providerRows.updateBusy != nil && st.providerRows.updateBusy[id]
+	})
+	msgMemo := ui.NewMemo(func() string {
+		st.domainSignal(settingsDomainProviders).Get()
+		st.mu.Lock()
+		defer st.mu.Unlock()
+		if st.providerRows.updateMsg != nil {
+			return st.providerRows.updateMsg[id]
+		}
+		return ""
+	})
+	checkBtn := ui.ButtonBase().Key(btnKey).
+		Label(locale.T("setExtCheckUpdate")).
+		Disabled(busyMemo.Get).
+		Style(
+			style.Radius(RadiusSM),
+			style.Padding(settingsPillPadX, Space4),
+			style.Background(style.Palette.Text.Alpha(0.08)),
+			style.Hover(style.Background(style.Palette.Text.Alpha(0.12))),
+		).
+		OnClick(func() {
+			if !busyMemo.Peek() {
+				st.checkProviderUpdate(id)
+			}
+		})
+	checkBtn.Children(func() {
+		ui.Text(func() string {
+			if busyMemo.Get() {
+				return locale.T("setExtCheckingUpdates")
+			}
+			return locale.T("setExtCheckUpdate")
+		}).
+			Style(style.FontSize(uiFontBind(TypeBody)), style.TextColor(style.Palette.Text))
+	})
+
+	ui.Show(func() bool { return msgMemo.Get() != "" }, func() {
+		ui.Text(msgMemo.Get).
+			Style(
+				style.FontSize(uiFontBind(TypeFootnote)),
+				style.TextColor(func() style.Color {
+					updateMsg := msgMemo.Get()
+					if updateMsg == locale.T("setExtUpdateCheckUnsupported") {
+						return ThemeSecondaryText()
+					}
+					if strings.Contains(updateMsg, "失败") || strings.Contains(strings.ToLower(updateMsg), "error") || strings.Contains(strings.ToLower(updateMsg), "failed") {
+						return ThemeDanger()
+					}
+					if strings.Contains(updateMsg, "新版本") || strings.Contains(strings.ToLower(updateMsg), "update available") {
+						return ThemeAccent()
+					}
+					return ThemeSecondaryText()
+				}),
+			)
+	})
 }
 
 // renderProviderCheckUpdateRow 渲染 claude/codex 的「检查更新」行与结果文案。
-func renderProviderCheckUpdateRow(c *ui.Context, st *SettingsState, id string, updateBusy bool, updateMsg string) {
-	ui.Row(c.Key("row-check-update-"+id)).
-		Padding(settingsRowPadY, settingsRowPadX).
-		AlignItems(ui.Center).
-		Gap(Space4).
+func renderProviderCheckUpdateRow(st *SettingsState, id string) {
+	ui.Row().Key("row-check-update-"+id).
+		Style(style.Padding(settingsRowPadY, settingsRowPadX), style.Align(style.Center), style.Gap(Space4)).
 		Children(func() {
-			checkBtn := ui.ButtonBase(c.Key("btn-check-update-"+id)).
-				Label(locale.T("setExtCheckUpdate")).
-				Radius(RadiusSM).
-				Padding(settingsPillPadX, Space4).
-				Background(ThemeHover(c))
-			if updateBusy {
-				checkBtn.Disabled(true)
-			} else if checkBtn.Hovered() {
-				checkBtn.Background(ThemeOverlay(c, 0.12))
-			}
-			if checkBtn.Clicked() && !updateBusy {
-				st.checkProviderUpdate(id)
-			}
-			checkBtn.Children(func() {
-				btnLabel := locale.T("setExtCheckUpdate")
-				if updateBusy {
-					btnLabel = locale.T("setExtCheckingUpdates")
-				}
-				ui.Text(c, btnLabel).
-					FontSize(uiFont(TypeBody)).
-					TextColor(ThemePrimaryText(c))
-			})
-
-			if updateMsg != "" {
-				msgColor := ThemeSecondaryText(c)
-				if updateMsg == locale.T("setExtUpdateCheckUnsupported") {
-					msgColor = ThemeSecondaryText(c)
-				} else if strings.Contains(updateMsg, "失败") || strings.Contains(strings.ToLower(updateMsg), "error") || strings.Contains(strings.ToLower(updateMsg), "failed") {
-					msgColor = ThemeDanger(c)
-				} else if strings.Contains(updateMsg, "新版本") || strings.Contains(strings.ToLower(updateMsg), "update available") {
-					msgColor = ThemeAccent(c)
-				}
-				ui.Text(c, updateMsg).
-					FontSize(uiFont(TypeFootnote)).
-					TextColor(msgColor)
-			}
+			renderProviderCheckUpdateControls(st, id, "btn-check-update-"+id)
 		})
 }
 
 // renderProviderAccountTab 渲染「账号」节：额度、账号、菜单栏额度开关与余额面板；
 // locked 为真时写配置的开关禁用，只读展示照常渲染。
-func renderProviderAccountTab(c *ui.Context, st *SettingsState, id string, view providerDetailState, locked bool) {
+func renderProviderAccountTab(st *SettingsState, id string, view providerDetailState, locked bool) {
+	st.bindUI(ui.Current())
 	if id == "agy" {
 		// (d) agy 刷新额度行
-		renderAgyRefreshQuota(c, st)
+		renderAgyRefreshQuota(st)
 		// (c) 多账号区
-		renderProviderAccountsSection(c, st, id)
-		renderProviderTrayQuotaRowLocked(c, st, id, locked)
+		renderProviderAccountsSection(st, id)
+		renderProviderTrayQuotaRowLocked(st, id, locked)
 		return
 	}
-	if len(view.quota) == 0 && view.quotaErr != "" {
-		ui.Column(c.Key("provider-quota-status-"+id)).FillWidth().Padding(settingsRowPadY, settingsRowPadX).Children(func() {
-			renderUsageStatusLine(c, usageStatusForData(view.quotaErr, false, time.Time{}, time.Now()), 11)
-		})
-	}
+	ui.Dynamic(func() {
+		st.domainSignal(settingsDomainProviders).Get()
+		st.mu.Lock()
+		quota := st.providerRows.quota[id]
+		quotaErr := st.providerRows.quotaErr[id]
+		loading := st.providerRows.loading
+		st.mu.Unlock()
+		if len(quota) == 0 && len(view.quota) > 0 {
+			quota = view.quota
+		}
+		if quotaErr == "" {
+			quotaErr = view.quotaErr
+		}
+		if !loading {
+			loading = view.loading
+		}
+		if len(quota) == 0 && quotaErr != "" {
+			ui.Column().Key("provider-quota-status-"+id).Style(style.Width(style.Fill), style.Padding(settingsRowPadY, settingsRowPadX)).Children(func() {
+				renderUsageStatusLine(usageStatusForData(quotaErr, false, time.Time{}, time.Now()), 11)
+			})
+		}
+		if !isCLIProviderID(id) {
+			// (a) 限额面板
+			renderProviderQuotaPanel(st, id, quota, quotaErr, loading)
+		}
+	})
 	if !isCLIProviderID(id) {
-		// (a) 限额面板
-		renderProviderQuotaPanel(c, st, id, view.quota, view.quotaErr, view.loading)
 		// (c) 多账号区
-		renderProviderAccountsSection(c, st, id)
+		renderProviderAccountsSection(st, id)
 	}
-	renderProviderTrayQuotaRowLocked(c, st, id, locked)
+	renderProviderTrayQuotaRowLocked(st, id, locked)
 	// 余额面板只在「账号与额度」页签出现一次。
-	renderProviderBalancePanel(c, st, id)
+	renderProviderBalancePanel(st, id)
 }
 
 // renderProviderAdvancedTab 渲染「高级」页签：检查更新、可执行文件路径与 Magpie 全局配置。
-func renderProviderAdvancedTab(c *ui.Context, st *SettingsState, id string, view providerDetailState, locked bool) {
+func renderProviderAdvancedTab(st *SettingsState, id string, locked bool) {
 	if isCLIProviderID(id) {
 		// CLI harness 的路径、版本与认证方式。
-		renderProviderCLIExpanded(c, st, id, false, locked)
+		renderProviderCLIExpanded(st, id, false, locked)
 		return
 	}
 	// (e) 检查更新按钮
-	renderProviderCheckUpdateRow(c, st, id, view.updateBusy, view.updateMsg)
+	renderProviderCheckUpdateRow(st, id)
 	// (f) 可执行文件路径
-	renderNativeProviderBinRow(c, st, id)
+	renderNativeProviderBinRow(st, id)
 }
 
 // renderProviderAccountsSection 渲染指定供应商的账号小节。
-func renderProviderAccountsSection(c *ui.Context, st *SettingsState, id string) {
+func renderProviderAccountsSection(st *SettingsState, id string) {
 	if id == "agy" {
-		renderAgyAccountsSection(c, st)
+		renderAgyAccountsSection(st)
 		return
 	}
 
-	st.mu.Lock()
-	var acc ProviderAccountInfo
-	hasAcc := false
-	if st.providerRows.account != nil {
-		acc, hasAcc = st.providerRows.account[id]
-	}
-	st.mu.Unlock()
+	accMemo := ui.NewMemo(func() ProviderAccountInfo {
+		st.domainSignal(settingsDomainProviders).Get()
+		st.mu.Lock()
+		defer st.mu.Unlock()
+		if st.providerRows.account != nil {
+			if acc, ok := st.providerRows.account[id]; ok {
+				return acc
+			}
+		}
+		return ProviderAccountInfo{}
+	})
 
-	if !hasAcc || (acc.Email == "" && acc.Plan == "") {
-		return
-	}
+	ui.Show(func() bool {
+		acc := accMemo.Get()
+		return acc.Email != "" || acc.Plan != ""
+	}, func() {
+		ui.Column().Key("sec-accounts-" + id).Children(func() {
+			ui.Row().Key("row-acc-"+id).
+				Style(style.Padding(Space4, settingsRowPadX), style.Align(style.Center), style.Gap(Space4)).
+				Children(func() {
+					ui.Column().Key("col-acc-info-"+id).
+						Style(style.Grow(1), style.Gap(Space0)).
+						Children(func() {
+							ui.Text(func() string {
+								email := accMemo.Get().Email
+								if email == "" {
+									return locale.T("setExtConnected")
+								}
+								return email
+							}).
+								Style(style.FontSize(uiFontBind(TypeBody)), style.FontWeight(500), style.TextColor(style.Palette.Text), style.SingleLine(true))
+							ui.Show(func() bool { return accMemo.Get().Plan != "" }, func() {
+								ui.Text(func() string { return accMemo.Get().Plan }).
+									Style(style.FontSize(uiFontBind(TypeCaption)), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
+							})
+						})
 
-	ui.Column(c.Key("sec-accounts-" + id)).Children(func() {
-		ui.Row(c.Key("row-acc-"+id)).
-			Padding(Space4, settingsRowPadX).
-			AlignItems(ui.Center).
-			Gap(Space4).
-			Children(func() {
-				ui.Column(c.Key("col-acc-info-" + id)).
-					Grow(1).
-					Gap(Space0).
-					Children(func() {
-						email := acc.Email
-						if email == "" {
-							email = locale.T("setExtConnected")
-						}
-						ui.Text(c, email).
-							FontSize(uiFont(TypeBody)).
-							FontWeight(500).
-							TextColor(ThemePrimaryText(c)).
-							SingleLine()
-						if acc.Plan != "" {
-							ui.Text(c, acc.Plan).
-								FontSize(uiFont(TypeCaption)).
-								TextColor(ThemeSecondaryText(c)).
-								SingleLine()
-						}
-					})
-
-				// 本机登录标签：这里的账号/套餐来自本机 Codex/Claude 登录，
-				// 与 Magpie 网关额度里的账号无关，不能看成同一个账号。
-				ui.Row(c.Key("badge-current-"+id)).
-					Padding(Space0, Space2).
-					Radius(RadiusXS).
-					Background(ThemeAccent(c).Alpha(0.12)).
-					Children(func() {
-						ui.Text(c, locale.T("setExtLocalSignInBadge")).
-							FontSize(uiFont(TypeCaption)).
-							FontWeight(500).
-							TextColor(ThemeAccent(c))
-					})
-			})
+					// 本机登录标签：这里的账号/套餐来自本机 Codex/Claude 登录，
+					// 与 Magpie 网关额度里的账号无关，不能看成同一个账号。
+					ui.Row().Key("badge-current-"+id).
+						Style(style.Padding(Space0, Space2), style.Radius(RadiusXS), style.Background(style.Palette.Accent.Alpha(0.12))).
+						Children(func() {
+							ui.Text(locale.T("setExtLocalSignInBadge")).
+								Style(style.FontSize(uiFontBind(TypeCaption)), style.FontWeight(500), style.TextColor(style.Palette.Accent))
+						})
+				})
+		})
 	})
 }
 
 // renderNativeProviderBinRow 渲染内置 Claude / Codex 供应商展开区里的「可执行文件路径」行：
 // row key、输入框 key 与 Label 保持不变。
-func renderNativeProviderBinRow(c *ui.Context, st *SettingsState, id string) {
+func renderNativeProviderBinRow(st *SettingsState, id string) {
 	locked := st.isLocked(id + "-bin")
-	st.mu.Lock()
-	st.cfgMu.Lock()
-	var bin string
-	switch id {
-	case "claude":
-		bin = st.cfg.Providers.Claude.Bin
-	case "codex":
-		bin = st.cfg.Providers.Codex.Bin
+	readBin := func() string {
+		st.domainSignal(settingsDomainCfg).Get()
+		st.mu.Lock()
+		st.cfgMu.Lock()
+		var bin string
+		switch id {
+		case "claude":
+			bin = st.cfg.Providers.Claude.Bin
+		case "codex":
+			bin = st.cfg.Providers.Codex.Bin
+		}
+		st.cfgMu.Unlock()
+		st.mu.Unlock()
+		return bin
 	}
-	st.cfgMu.Unlock()
-	st.mu.Unlock()
 	switch id {
 	case "claude":
-		renderSettingRow(c, "row-claude-bin", locale.T("setExtClaudeBinPath"), func() {
-			renderNativeProviderBinInput(c, st, bin, "input-claude-bin", locale.T("setExtExecutablePathA11y", "name", "Claude"), locked, func(text string) {
+		renderSettingRow("row-claude-bin", locale.T("setExtClaudeBinPath"), func() {
+			renderNativeProviderBinInput(st, readBin, "input-claude-bin", locale.T("setExtExecutablePathA11y", "name", "Claude"), locked, func(text string) {
 				st.mu.Lock()
 				st.cfgMu.Lock()
 				st.cfg.Providers.Claude.Bin = text
@@ -2234,8 +2250,8 @@ func renderNativeProviderBinRow(c *ui.Context, st *SettingsState, id string) {
 			})
 		})
 	case "codex":
-		renderSettingRow(c, "row-codex-bin", locale.T("setExtCodexBinPath"), func() {
-			renderNativeProviderBinInput(c, st, bin, "input-codex-bin", locale.T("setExtExecutablePathA11y", "name", "Codex"), locked, func(text string) {
+		renderSettingRow("row-codex-bin", locale.T("setExtCodexBinPath"), func() {
+			renderNativeProviderBinInput(st, readBin, "input-codex-bin", locale.T("setExtExecutablePathA11y", "name", "Codex"), locked, func(text string) {
 				st.mu.Lock()
 				st.cfgMu.Lock()
 				st.cfg.Providers.Codex.Bin = text
@@ -2247,15 +2263,25 @@ func renderNativeProviderBinRow(c *ui.Context, st *SettingsState, id string) {
 	}
 }
 
-func renderNativeProviderBinInput(c *ui.Context, st *SettingsState, bin, key, label string, locked bool, onChange func(string)) {
-	draft := bin
-	TextField(c, TextFieldProps{
+func renderNativeProviderBinInput(st *SettingsState, readBin func() string, key, label string, locked bool, onChange func(string)) {
+	draftSig := ui.NewSignal(ui.Untrack(readBin))
+	mounted := false
+	ui.Watch(readBin, func(v, _ string) {
+		if !mounted {
+			mounted = true
+			return
+		}
+		if draftSig.Peek() != v {
+			draftSig.Set(v)
+		}
+	})
+	TextField(TextFieldProps{
 		Key:         key,
-		Value:       &draft,
+		Value:       draftSig,
 		Label:       label,
 		Placeholder: locale.T("setExtBinPathEmptyPlaceholder"),
 		Width:       280,
-		Disabled:    locked,
+		Disabled:    func() bool { return locked },
 		ReadOnly:    locked,
 		OnChange:    onChange,
 		OnSubmit: func(string) {

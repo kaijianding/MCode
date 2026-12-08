@@ -9,12 +9,14 @@ import (
 	"errors"
 	"fmt"
 	"image/png"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 	"unicode"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mcode/internal/locale"
@@ -24,14 +26,15 @@ import (
 // 标注列表与各字段的上限：页面由用户随手点击产生，本地必须限长限数，
 // 否则一次误点连发就会把超长的 DOM 文本整段塞进提示词。
 const (
-	previewAnnotationMaxItems    = 32
-	previewAnnotationMaxSelector = 300
-	previewAnnotationMaxTag      = 40
-	previewAnnotationMaxRole     = 40
-	previewAnnotationMaxName     = 80
-	previewAnnotationMaxText     = 200
-	previewAnnotationMaxURL      = 300
-	previewAnnotationMaxComment  = 500
+	previewAnnotationMaxItems            = 32
+	previewAnnotationMaxSelector         = 300
+	previewAnnotateChevronSize   float32 = 12
+	previewAnnotationMaxTag              = 40
+	previewAnnotationMaxRole             = 40
+	previewAnnotationMaxName             = 80
+	previewAnnotationMaxText             = 200
+	previewAnnotationMaxURL              = 300
+	previewAnnotationMaxComment          = 500
 
 	// previewAnnotationMaxField 是送入提示词前单个网页字段的 rune 上限（含截断省略号）。
 	previewAnnotationMaxField = 200
@@ -379,7 +382,7 @@ func previewPollAnnotations(s *chatState, token previewPageToken, page previewPa
 		go previewCaptureAnnotationThumbs(s, thumbToken, thumbPage)
 	}
 	if changed && s != nil {
-		s.invalidate()
+		s.previewInvalidate()
 	}
 }
 
@@ -603,7 +606,7 @@ func previewCaptureThumbBatch(s *chatState, token previewPageToken, page preview
 	}
 	previewMu.Unlock()
 	if updated && s != nil {
-		s.invalidate()
+		s.previewInvalidate()
 	}
 	return true
 }
@@ -662,7 +665,7 @@ func previewStopAnnotateMode(s *chatState, st *browserTab) {
 		go previewEvalAnnotations(s, token, page, previewAnnotateStopScript)
 	}
 	if s != nil {
-		s.invalidate()
+		s.previewInvalidate()
 	}
 }
 
@@ -708,6 +711,7 @@ func togglePreviewAnnotate(s *chatState, st *browserTab) {
 	previewMu.Unlock()
 	go previewEvalAnnotations(s, token, page, previewAnnotateStartScript)
 	if s != nil {
+		s.previewInvalidate()
 		s.setToast(locale.T("sidePreviewAnnotateHint"))
 	}
 }
@@ -736,7 +740,7 @@ func previewClearAnnotations(s *chatState, st *browserTab) {
 		go previewEvalAnnotations(s, token, page, previewAnnotateClearMarksScript+previewAnnotationSetLabelsScript(nil))
 	}
 	if s != nil {
-		s.invalidate()
+		s.previewInvalidate()
 	}
 }
 
@@ -765,7 +769,7 @@ func previewRemoveAnnotation(s *chatState, st *browserTab, idx int) {
 		go previewEvalAnnotations(s, token, page, script)
 	}
 	if s != nil {
-		s.invalidate()
+		s.previewInvalidate()
 	}
 }
 
@@ -846,6 +850,9 @@ func (s *chatState) sendToTargetThread(threadID, text string, attachmentIDs []st
 	}
 	s.removeThreadAttachmentsLocked(threadID, nil, attachmentIDs)
 	s.mu.Unlock()
+	s.publishTimeline()
+	s.publishCatalog()
+	s.publishComposerInput()
 	return nil
 }
 
@@ -856,14 +863,18 @@ func (s *chatState) previewFeedbackLeadID(beeThreadID string) string {
 		return ""
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	for _, th := range s.threads {
 		parentID := strings.TrimSpace(th.ParentThreadID)
 		if th.ID == beeID && parentID != "" && parentID != beeID {
+			s.mu.Unlock()
 			return parentID
 		}
 	}
-	return ""
+	s.mu.Unlock()
+
+	getSwarmPanelState(s)
+	leadID, _ := swarmLeadForPreviewBee([]previewWindowEntry{{state: s}}, nil, beeID)
+	return leadID
 }
 
 // previewSwarmLeadEnabled 只读内存中的当前窗口编排状态，判断指定主会话是否开启了编排。
@@ -900,7 +911,7 @@ func (s *chatState) revealPreviewFeedbackBee(ownerThreadID, targetThreadID strin
 		return
 	}
 	revealSwarmFloatForBee(leadID, beeID)
-	s.invalidate()
+	s.previewInvalidate()
 }
 
 // previewSendAnnotations 把已标注元素作为附件加入发起时的会话。
@@ -950,9 +961,9 @@ func previewSubmitAnnotationsInternal(s *chatState, token previewPageToken, send
 	pendingLeadID := ""
 	if send && !isBee && ownerThreadID != "" && s.previewSwarmLeadEnabled(ownerThreadID) {
 		pendingLeadID = ownerThreadID
-		markSwarmFloatPending(pendingLeadID)
+		markSwarmFloatPending(s, pendingLeadID)
 	}
-	s.invalidate()
+	s.previewInvalidate()
 	go func() {
 		// 与已开始的 drain、页面标记操作串行，截图与文本取同一批编号。
 		st.annotOps.Lock()
@@ -963,12 +974,12 @@ func previewSubmitAnnotationsInternal(s *chatState, token previewPageToken, send
 				current.annotSending = false
 			}
 			previewMu.Unlock()
-			s.invalidate()
+			s.previewInvalidate()
 		}()
 		pendingSent := false
 		defer func() {
 			if pendingLeadID != "" && !pendingSent {
-				clearSwarmFloatPending(pendingLeadID)
+				clearSwarmFloatPending(s, pendingLeadID)
 			}
 		}()
 		previewMu.Lock()
@@ -1076,6 +1087,7 @@ func previewSubmitAnnotationsInternal(s *chatState, token previewPageToken, send
 				s.mu.Lock()
 				s.removeThreadAttachmentsLocked(targetThreadID, addedLocalIDs, nil)
 				s.mu.Unlock()
+				s.publishComposerInput()
 				s.setToast(locale.T("sidePreviewAnnotUploadFailed", "err", err.Error()))
 				return
 			}
@@ -1083,15 +1095,17 @@ func previewSubmitAnnotationsInternal(s *chatState, token previewPageToken, send
 				s.mu.Lock()
 				s.removeThreadAttachmentsLocked(targetThreadID, addedLocalIDs, nil)
 				s.mu.Unlock()
+				s.publishComposerInput()
 				s.setToast(locale.T("sidePreviewSendFailed", "err", err.Error()))
 				return
 			}
 			s.mu.Lock()
 			s.removeThreadAttachmentsLocked(targetThreadID, addedLocalIDs, nil)
 			s.mu.Unlock()
+			s.publishComposerInput()
 			if pendingLeadID != "" {
 				pendingSent = true
-				markSwarmFloatPendingSent(pendingLeadID)
+				markSwarmFloatPendingSent(s, pendingLeadID)
 			}
 			previewMu.Lock()
 			if token.state != nil && token.state.feedbackText == feedbackText {
@@ -1125,7 +1139,7 @@ func previewSubmitAnnotationsInternal(s *chatState, token previewPageToken, send
 		s.sendDraft(ownerThreadID, plan.draftText)
 		if pendingLeadID != "" {
 			pendingSent = true
-			markSwarmFloatPendingSent(pendingLeadID)
+			markSwarmFloatPendingSent(s, pendingLeadID)
 		}
 		s.setToast(plan.toast)
 	}()
@@ -1178,17 +1192,17 @@ func previewSubmitFeedback(s *chatState, token previewPageToken) {
 		s.revealPreviewFeedbackBee(ownerThreadID, feedbackThreadID)
 	} else if s.previewSwarmLeadEnabled(ownerThreadID) {
 		pendingLeadID = ownerThreadID
-		markSwarmFloatPending(pendingLeadID)
+		markSwarmFloatPending(s, pendingLeadID)
 	}
-	s.invalidate()
+	s.previewInvalidate()
 
 	go func() {
 		err := s.sendToTargetThread(feedbackThreadID, text, nil)
 		if pendingLeadID != "" {
 			if err == nil {
-				markSwarmFloatPendingSent(pendingLeadID)
+				markSwarmFloatPendingSent(s, pendingLeadID)
 			} else {
-				clearSwarmFloatPending(pendingLeadID)
+				clearSwarmFloatPending(s, pendingLeadID)
 			}
 		}
 		previewMu.Lock()
@@ -1204,7 +1218,7 @@ func previewSubmitFeedback(s *chatState, token previewPageToken) {
 		} else {
 			s.setToast(locale.T("sidePreviewSent"))
 		}
-		s.invalidate()
+		s.previewInvalidate()
 	}()
 }
 
@@ -1373,6 +1387,7 @@ func previewInitDesignPickOnLoad(s *chatState, token previewPageToken, page prev
 		_, _ = page.Eval(previewDesignPickLockScript)
 	}
 	previewPollDesignPickLockedOps(s, token, page)
+	browserStartPolling(s, token.state)
 }
 
 func previewClearDesignPickPolling(s *chatState, token previewPageToken) {
@@ -1397,8 +1412,12 @@ func previewPollDesignPick(s *chatState, token previewPageToken, page previewPag
 func previewPollDesignPickLockedOps(s *chatState, token previewPageToken, page previewPage) {
 	previewMu.Lock()
 	current := previewStateForTokenLocked(s, token)
-	valid := current != nil && current.page != nil
-	if !valid {
+	if current == nil {
+		previewMu.Unlock()
+		return
+	}
+	if current.page == nil {
+		current.designPickPolling = false
 		previewMu.Unlock()
 		return
 	}
@@ -1413,11 +1432,15 @@ func previewPollDesignPickLockedOps(s *chatState, token previewPageToken, page p
 
 	previewMu.Lock()
 	st := previewStateForTokenLocked(s, token)
-	if st == nil || st.page == nil {
+	if st == nil {
 		previewMu.Unlock()
 		return
 	}
 	st.designPickPolling = false
+	if st.page == nil {
+		previewMu.Unlock()
+		return
+	}
 	var changed, startPolling bool
 	if ok {
 		hadValid := st.designPickValid
@@ -1435,7 +1458,7 @@ func previewPollDesignPickLockedOps(s *chatState, token previewPageToken, page p
 		browserStartPolling(s, st)
 	}
 	if changed && s != nil {
-		s.invalidate()
+		s.previewInvalidate()
 	}
 }
 
@@ -1532,10 +1555,12 @@ func previewFinalizeFeedback(s *chatState, token previewPageToken) {
 	beeID := previewFeedbackThreadIDLocked(st, ownerThreadID)
 	previewMu.Unlock()
 	if beeID == "" {
+		s.setToast(locale.T("sidePreviewFinalizeNoBee"))
 		return
 	}
 	leadID := s.previewFeedbackLeadID(beeID)
 	if leadID == "" {
+		s.setToast(locale.T("sidePreviewFinalizeNoLead"))
 		return
 	}
 
@@ -1548,7 +1573,7 @@ func previewFinalizeFeedback(s *chatState, token previewPageToken) {
 	previewFinalizing[st] = true
 	token = previewPageTokenLocked(st)
 	previewMu.Unlock()
-	s.invalidate()
+	s.previewInvalidate()
 
 	go func() {
 		previewMu.Lock()
@@ -1556,11 +1581,13 @@ func previewFinalizeFeedback(s *chatState, token previewPageToken) {
 		var page previewPage
 		var rawText string
 		var items []previewAnnotation
+		var cachedPick previewDesignPickState
 		annotRev := token.annotRevision
 		if current != nil {
 			page = current.page
 			rawText = current.feedbackText
 			items = append([]previewAnnotation(nil), current.annotations...)
+			cachedPick = previewDesignPickClone(current.designPick)
 			annotRev = current.annotRevision
 		}
 		previewMu.Unlock()
@@ -1573,6 +1600,9 @@ func previewFinalizeFeedback(s *chatState, token previewPageToken) {
 					choices = previewDesignChoicesFromState(parsed)
 				}
 			}
+		}
+		if len(choices) == 0 {
+			choices = previewDesignChoicesFromState(cachedPick)
 		}
 
 		note := strings.TrimSpace(rawText)
@@ -1615,231 +1645,302 @@ func previewFinalizeFeedback(s *chatState, token previewPageToken) {
 			}
 			s.revealPreviewFeedbackBee(ownerThreadID, beeID)
 		}
-		s.invalidate()
+		s.previewInvalidate()
 	}()
 }
 
 // renderPreviewFeedbackBar 在本地预览标签底部渲染单行意见输入栏与发送按钮。
-func renderPreviewFeedbackBar(c *ui.Context, s *chatState, snap previewSnapshot) {
-	previewMu.Lock()
-	finalizing := previewFinalizing[snap.token.state]
-	previewMu.Unlock()
-	sending := snap.feedbackSending || snap.annotSending
-	busy := sending || finalizing
-	draft := snap.feedbackText
-	hasContent := strings.TrimSpace(draft) != "" || len(snap.annotations) > 0
-	finalizeState := previewFeedbackFinalizeState(s, snap.feedbackThreadID)
-	submit := func() {
-		previewSubmitFeedback(s, snap.token)
-	}
-	row := ui.Row(c.Key("preview-feedback-bar")).
-		Transition(motionCollapse(c)).
-		FillWidth().
-		Shrink(0).
-		Padding(Space2, Space3).
-		Gap(Space2).
-		AlignItems(ui.Center).
-		Background(ThemeWindowBg(c)).
-		BorderWidth(Hairline, 0, 0, 0).
-		BorderColor(ThemeBorder(c))
-	summaryOpen := ui.Local(row, "design-pick-summary-open", func() bool { return false })
-	lastGen := ui.Local(row, "design-pick-summary-gen", func() uint64 { return snap.token.generation })
-	if *lastGen != snap.token.generation {
-		*lastGen = snap.token.generation
-		*summaryOpen = false
-	}
-	showChoiceCapsule := finalizeState == previewFinalizeAwaiting && len(snap.designPick.Choices) > 0
-	if !showChoiceCapsule {
-		*summaryOpen = false
-	}
-	row.Children(func() {
-		in := ui.TextInput(c.Key(fmt.Sprintf("preview-feedback-input-%p", snap.token.state)), &draft).
-			Label(locale.T("sidePreviewFeedbackLabel")).
-			Placeholder(locale.T("sidePreviewFeedbackPlaceholder")).
-			Disabled(busy).
-			FontSize(uiFont(TypeFootnote)).
-			MinWidth(0).
-			Grow(1)
-		if draft != snap.feedbackText {
+func renderPreviewFeedbackBar(s *chatState, snap previewSnapshot) {
+	readSnap := func() (previewSnapshot, bool) {
+		if s != nil {
+			s.previewSignal().Get()
+			swarmStateSignal(s).Get()
+		}
+		cur := snap
+		if s != nil && snap.token.state != nil {
 			previewMu.Lock()
-			if current := previewStateForTokenLocked(s, snap.token); current != nil && previewFeedbackThreadIDLocked(current, "") == snap.feedbackThreadID {
-				current.feedbackText = draft
+			if tab := previewStateForTokenLocked(s, snap.token); tab != nil {
+				cur = previewSnapshotLocked(tab)
 			}
 			previewMu.Unlock()
-			hasContent = strings.TrimSpace(draft) != "" || len(snap.annotations) > 0
 		}
-		if in.Submitted() && !busy && hasContent {
-			submit()
+		previewMu.Lock()
+		finalizing := previewFinalizing[cur.token.state]
+		previewMu.Unlock()
+		return cur, finalizing
+	}
+	ui.Effect(func() {
+		cur, _ := readSnap()
+		if cur.token.state != nil {
+			browserStartPolling(s, cur.token.state)
 		}
-		if showChoiceCapsule {
-			renderPreviewDesignPickTrigger(c, s, snap, busy, summaryOpen)
-		}
-		switch finalizeState {
-		case previewFinalizeAwaiting:
-			Button(c, ButtonOpts{
-				Key:      "preview-feedback-finalize",
-				Text:     locale.T("sidePreviewFinalize"),
-				Label:    locale.T("sidePreviewFinalize"),
-				Size:     ControlXS,
-				Variant:  ButtonSecondary,
-				Disabled: busy,
-				Loading:  finalizing,
-				OnClick: func() {
-					previewFinalizeFeedback(s, snap.token)
-				},
-			})
-		case previewFinalizeRunning:
-			Button(c, ButtonOpts{
-				Key:      "preview-feedback-finalizing",
-				Text:     locale.T("sidePreviewFinalizing"),
-				Label:    locale.T("sidePreviewFinalizing"),
-				Size:     ControlXS,
-				Variant:  ButtonSecondary,
-				Disabled: true,
-				Loading:  true,
-			})
-		case previewFinalizeDone:
-			renderPreviewFinalizedBadge(c)
-		}
-		Button(c, ButtonOpts{
-			Key:      "preview-feedback-send",
-			Text:     locale.T("sidePreviewSend"),
-			Label:    locale.T("sidePreviewSend"),
-			Size:     ControlXS,
-			Variant:  ButtonPrimary,
-			Disabled: busy || !hasContent,
-			Loading:  sending,
-			OnClick:  submit,
-		})
 	})
+	initSnap := ui.Untrack(func() previewSnapshot {
+		cur, _ := readSnap()
+		return cur
+	})
+	draftSig := ui.NewSignal(initSnap.feedbackText)
+	lastSyncedDraft := initSnap.feedbackText
+	summaryOpen := ui.NewSignal(false)
+
+	isBusy := func() bool {
+		cur, finalizing := readSnap()
+		return cur.feedbackSending || cur.annotSending || finalizing
+	}
+	isSending := func() bool {
+		cur, _ := readSnap()
+		return cur.feedbackSending || cur.annotSending
+	}
+	isFinalizing := func() bool {
+		_, finalizing := readSnap()
+		return finalizing
+	}
+	hasContent := func() bool {
+		cur, _ := readSnap()
+		return strings.TrimSpace(draftSig.Get()) != "" || len(cur.annotations) > 0
+	}
+	showChoiceCapsule := func() bool {
+		cur, _ := readSnap()
+		return previewFeedbackFinalizeState(s, cur.feedbackThreadID) == previewFinalizeAwaiting && len(cur.designPick.Choices) > 0
+	}
+	submit := func() {
+		cur, _ := readSnap()
+		previewSubmitFeedback(s, cur.token)
+	}
+
+	watchChange(draftSig.Get, func(draft, _ string) {
+		if draft == lastSyncedDraft {
+			return
+		}
+		lastSyncedDraft = draft
+		cur, _ := readSnap()
+		previewMu.Lock()
+		if current := previewStateForTokenLocked(s, cur.token); current != nil && previewFeedbackThreadIDLocked(current, "") == cur.feedbackThreadID {
+			current.feedbackText = draft
+		}
+		previewMu.Unlock()
+		if s != nil {
+			s.previewInvalidate()
+		}
+	})
+	type feedbackSummaryKey struct {
+		generation uint64
+		canShow    bool
+	}
+	ui.Watch(func() feedbackSummaryKey {
+		cur, _ := readSnap()
+		return feedbackSummaryKey{
+			generation: cur.token.generation,
+			canShow:    previewFeedbackFinalizeState(s, cur.feedbackThreadID) == previewFinalizeAwaiting && len(cur.designPick.Choices) > 0,
+		}
+	}, func(v, prev feedbackSummaryKey) {
+		if v.generation != prev.generation || !v.canShow {
+			if summaryOpen.Peek() {
+				summaryOpen.Set(false)
+			}
+		}
+	})
+	ui.WatchFunc(func() string {
+		cur, _ := readSnap()
+		return cur.feedbackText
+	}, func(text, _ string) {
+		if text != lastSyncedDraft {
+			lastSyncedDraft = text
+			if draftSig.Peek() != text {
+				draftSig.Set(text)
+			}
+		}
+	}, nil)
+
+	ui.Row().Key("preview-feedback-bar").
+		Style(
+			style.Width(style.Fill),
+			style.NoShrink(true),
+			style.Padding(Space2, Space3),
+			style.Gap(Space2),
+			style.Align(style.Center),
+			style.Background(style.Palette.Background),
+			style.BorderColor(style.Palette.Border),
+			style.BorderWidth(Hairline, 0, 0, 0),
+			motionCollapse(),
+		).
+		Children(func() {
+			in := ui.TextInput(draftSig).
+				Placeholder(locale.T("sidePreviewFeedbackPlaceholder")).
+				OnSubmit(func() {
+					if !isBusy() && hasContent() {
+						submit()
+					}
+				})
+			in.Key(fmt.Sprintf("preview-feedback-input-%p", initSnap.token.state)).
+				Label(locale.T("sidePreviewFeedbackLabel")).
+				Disabled(isBusy).
+				Style(style.FontSize(uiFontBind(TypeFootnote)), style.MinWidth(0), style.Grow(1))
+			ui.Show(showChoiceCapsule, func() {
+				renderPreviewDesignPickTrigger(s, readSnap, isBusy, summaryOpen)
+			})
+			ui.Dynamic(func() {
+				cur, _ := readSnap()
+				switch previewFeedbackFinalizeState(s, cur.feedbackThreadID) {
+				case previewFinalizeAwaiting:
+					Button(ButtonOpts{
+						Key:      "preview-feedback-finalize",
+						Text:     locale.T("sidePreviewFinalize"),
+						Label:    locale.T("sidePreviewFinalize"),
+						Size:     ControlXS,
+						Variant:  ButtonSecondary,
+						Disabled: isBusy,
+						Loading:  isFinalizing,
+						OnClick: func() {
+							latest, _ := readSnap()
+							previewFinalizeFeedback(s, latest.token)
+						},
+					})
+				case previewFinalizeRunning:
+					Button(ButtonOpts{
+						Key:      "preview-feedback-finalizing",
+						Text:     locale.T("sidePreviewFinalizing"),
+						Label:    locale.T("sidePreviewFinalizing"),
+						Size:     ControlXS,
+						Variant:  ButtonSecondary,
+						Disabled: func() bool { return true },
+						Loading:  func() bool { return true },
+					})
+				case previewFinalizeDone:
+					renderPreviewFinalizedBadge()
+				}
+			})
+			Button(ButtonOpts{
+				Key:      "preview-feedback-send",
+				Text:     locale.T("sidePreviewSend"),
+				Label:    locale.T("sidePreviewSend"),
+				Size:     ControlXS,
+				Variant:  ButtonPrimary,
+				Disabled: func() bool { return isBusy() || !hasContent() },
+				Loading:  isSending,
+				OnClick:  submit,
+			})
+		})
 }
 
-func renderPreviewFinalizedBadge(c *ui.Context) ui.Element {
-	fg := ThemeSuccess(c)
-	bg := fg.Alpha(0.1)
-	badge := ui.Row(c.Key("preview-feedback-finalized")).
+func renderPreviewFinalizedBadge() ui.Element {
+	badge := ui.Row().Key("preview-feedback-finalized").
 		Label(locale.T("sidePreviewFinalized")).
-		Height(ControlXS).
-		Padding(0, Space2).
-		Gap(Space1).
-		Radius(RadiusSM).
-		AlignItems(ui.Center).
-		Shrink(0).
-		Background(bg).
-		Border(Hairline, fg.Alpha(0.24)).
-		Transition(motionCapsule(c))
+		Style(
+			style.Height(ControlXS),
+			style.Padding(0, Space2),
+			style.Gap(Space1),
+			style.Radius(RadiusSM),
+			style.Align(style.Center),
+			style.NoShrink(true),
+			style.Background(style.Palette.Success.Alpha(0.1)),
+			style.BorderWidth(Hairline),
+			style.BorderColor(style.Palette.Success.Alpha(0.24)),
+			motionCapsule(),
+		)
 	badge.Children(func() {
-		ui.Icon(c, IconCheck()).Size(IconSM, IconSM).TextColor(fg)
-		ui.Text(c, locale.T("sidePreviewFinalized")).
-			FontSize(uiFont(TypeCaption)).
-			FontWeight(weightFor(c, 500)).
-			TextColor(fg).
-			SingleLine()
+		ui.Icon(IconCheck()).Style(style.Width(IconSM), style.Height(IconSM), style.TextColor(style.Palette.Success))
+		ui.Text(locale.T("sidePreviewFinalized")).
+			Style(style.FontSize(uiFontBind(TypeCaption)), style.FontWeight(style.Weight(weightFor(500))), style.TextColor(style.Palette.Success), style.SingleLine(true))
 	})
 	return badge
 }
 
-func renderPreviewDesignPickTrigger(c *ui.Context, s *chatState, snap previewSnapshot, busy bool, open *bool) {
-	total := len(snap.designPick.Choices)
-	changed := max(snap.designPick.Changed, 0)
-	triggerText := locale.T("sidePreviewDesignPickCount", "count", total)
-	if changed > 0 {
-		triggerText = locale.T("sidePreviewDesignPickChanged", "changed", changed, "total", total)
+func renderPreviewDesignPickTrigger(s *chatState, readSnap func() (previewSnapshot, bool), isBusy func() bool, open *ui.Signal[bool]) {
+	triggerText := func() string {
+		cur, _ := readSnap()
+		total := len(cur.designPick.Choices)
+		changed := max(cur.designPick.Changed, 0)
+		if changed > 0 {
+			return locale.T("sidePreviewDesignPickChanged", "changed", changed, "total", total)
+		}
+		return locale.T("sidePreviewDesignPickCount", "count", total)
 	}
-	trigger := ui.ButtonBase(c.Key("preview-design-pick-trigger")).
+	fgColor := func() style.Color {
+		cur, _ := readSnap()
+		if isBusy() {
+			return ThemeTertiaryText()
+		}
+		if cur.designPick.Changed > 0 {
+			return ThemeAccent()
+		}
+		return ThemeSecondaryText()
+	}
+	chevronAngle := motionAnimateTo(func() float32 {
+		if open.Get() {
+			return 0
+		}
+		return 180
+	}, DurSnap, EaseSnap)
+	hasChanged := func() bool {
+		cur, _ := readSnap()
+		return cur.designPick.Changed > 0
+	}
+	notBusy := func() bool { return !isBusy() }
+	trigger := ui.ButtonBase().Key("preview-design-pick-trigger").
 		Label(triggerText).
 		Tooltip(locale.T("sidePreviewDesignPickTip")).
-		Height(ControlXS).
-		Padding(0, Space2).
-		Gap(Space1).
-		Radius(RadiusPill).
-		AlignItems(ui.Center).
-		Shrink(0).
-		Disabled(busy).
-		Transition(motionCapsule(c))
-	fg := ThemeSecondaryText(c)
-	bg := ThemeSurfaceCard(c)
-	border := ThemeBorder(c)
-	if changed > 0 {
-		fg = ThemeAccent(c)
-		bg = ThemeAccentSubtle(c)
-		border = ThemeAccent(c)
-	} else if trigger.Hovered() && !busy {
-		fg = ThemePrimaryText(c)
-		bg = ThemeOverlayHover(c)
-	}
-	if *open {
-		border = ThemeAccent(c)
-	}
-	if busy {
-		fg = ThemeTertiaryText(c)
-	}
-	trigger.Background(bg).Border(Hairline, border)
-	focusRing(c, trigger)
-	scale := motionPressScale(c, trigger, "button-press-scale", !busy && trigger.Pressed())
-	trigger.Scale(scale, scale)
-	if !busy {
-		trigger.OnClick(func() {
+		Disabled(isBusy).
+		Style(
+			style.Height(ControlXS),
+			style.Padding(0, Space2),
+			style.Gap(Space1),
+			style.Radius(RadiusPill),
+			style.Align(style.Center),
+			style.NoShrink(true),
+			style.Background(func() style.Color {
+				if hasChanged() {
+					return ThemeAccentSubtle()
+				}
+				return ThemeSurfaceCard()
+			}),
+			style.BorderWidth(Hairline),
+			style.BorderColor(func() style.Color {
+				if hasChanged() || open.Get() {
+					return ThemeAccent()
+				}
+				return ThemeBorder()
+			}),
+			style.When(func() bool { return notBusy() && !hasChanged() }, style.Hover(style.Background(style.Palette.Text.Alpha(0.05)))),
+			composerPressStyleBind(notBusy),
+			motionCapsule(),
+		).
+		OnClick(func() {
+			if isBusy() {
+				return
+			}
 			togglePopoverOpen(open)
 			if s != nil {
-				s.invalidate()
+				s.previewInvalidate()
 			}
 		})
-	}
+	focusRing(trigger)
 	trigger.Children(func() {
-		ui.Text(c, triggerText).
-			FontSize(uiFont(TypeCaption)).
-			FontWeight(weightFor(c, 600)).
-			FontFeatures("tnum").
-			TextColor(fg).
-			SingleLine()
-		chevronAngle := float32(180)
-		if *open {
-			chevronAngle = 0
-		}
-		chev := ui.Icon(c, IconChevronDown()).Size(12, 12).TextColor(fg)
-		if reduceMotion(c) {
-			chev.Rotate(chevronAngle)
-		} else {
-			chev.Rotate(chev.AnimateTo("preview-design-pick-chevron", chevronAngle, ui.Animation{Duration: DurSnap, Ease: EaseSnap}))
-		}
+		ui.Text(triggerText).
+			Style(style.FontSize(uiFontBind(TypeCaption)), style.FontWeight(style.Weight(weightFor(600))), style.FontFeatures("tnum"), style.TextColor(func() style.Color { return fgColor() }), style.SingleLine(true))
+		ui.Icon(IconChevronDown()).Style(style.Width(previewAnnotateChevronSize), style.Height(previewAnnotateChevronSize), style.TextColor(func() style.Color { return fgColor() }), style.Rotate(func() float32 { return float32(chevronAngle.Get()) }))
 	})
-	appPopoverAbove(c.Key("preview-design-pick-popover"), trigger, open, func() {
+	appPopoverAbove(trigger, open, func() {
 		if s != nil {
-			s.invalidate()
+			s.previewInvalidate()
 		}
 	}, func() {
-		renderPreviewDesignPickPopoverCard(c, s, snap, open)
+		renderPreviewDesignPickPopoverCard(s, readSnap, open)
 	})
 }
 
-func renderPreviewDesignPickPopoverCard(c *ui.Context, s *chatState, snap previewSnapshot, open *bool) {
-	choices := snap.designPick.Choices
-	total := len(choices)
-	changed := max(snap.designPick.Changed, 0)
-	card := popoverCard(c, ui.Column(c.Key("preview-design-pick-card"))).
-		MinWidth(280).
-		MaxWidth(420).
-		MaxHeight(320).
-		Padding(Space2).
-		Gap(Space1)
+func renderPreviewDesignPickPopoverCard(s *chatState, readSnap func() (previewSnapshot, bool), open *ui.Signal[bool]) {
+	card := popoverCard(ui.Column().Key("preview-design-pick-card")).
+		Style(style.MinWidth(280), style.MaxWidth(420), style.MaxHeight(320), style.Padding(Space2), style.Gap(Space1))
 	card.Children(func() {
-		ui.Row(c.Key("preview-design-pick-head")).
-			FillWidth().
-			Padding(0, Space1, Space1, Space1).
-			AlignItems(ui.Center).
-			BorderWidth(0, 0, Hairline, 0).
-			BorderColor(ThemeHairline(c)).
+		ui.Row().Key("preview-design-pick-head").
+			Style(style.Width(style.Fill), style.Padding(0, Space1, Space1, Space1), style.Align(style.Center), style.BorderColor(style.Palette.Text.Alpha(0.10)), style.BorderWidth(0, 0, Hairline, 0)).
 			Children(func() {
-				ui.Text(c, locale.T("sidePreviewDesignPickHeader", "changed", changed, "total", total)).
-					FontSize(uiFont(TypeFootnote)).
-					FontWeight(weightFor(c, 600)).
-					FontFeatures("tnum").
-					TextColor(ThemePrimaryText(c)).
-					Grow(1).
-					MinWidth(0).
-					SingleLine()
-				IconButton(c, IconButtonProps{
+				ui.Text(func() string {
+					cur, _ := readSnap()
+					return locale.T("sidePreviewDesignPickHeader", "changed", max(cur.designPick.Changed, 0), "total", len(cur.designPick.Choices))
+				}).Style(style.FontSize(uiFontBind(TypeFootnote)), style.FontWeight(style.Weight(weightFor(600))), style.FontFeatures("tnum"), style.TextColor(style.Palette.Text), style.Grow(1), style.MinWidth(0), style.SingleLine(true))
+				IconButton(IconButtonProps{
 					Key:     "preview-design-pick-close",
 					Icon:    IconX(),
 					Label:   locale.T("sidePreviewDesignPickClose"),
@@ -1847,76 +1948,66 @@ func renderPreviewDesignPickPopoverCard(c *ui.Context, s *chatState, snap previe
 					Size:    ControlXS,
 					Variant: ButtonGhost,
 					OnClick: func() {
-						*open = false
+						open.Set(false)
 						if s != nil {
-							s.invalidate()
+							s.previewInvalidate()
 						}
 					},
 				})
 			})
-		ui.Scroll(c.Key("preview-design-pick-scroll")).
-			FillWidth().
-			MaxHeight(260).
-			Gap(Space1).
+		ui.ScrollView().Key("preview-design-pick-scroll").
+			Style(style.Width(style.Fill), style.MaxHeight(260), style.Gap(Space1)).
 			Children(func() {
-				for idx, ch := range choices {
-					q := ch.Question
-					selectedOpt := ch.Option
-					opts := ch.Options
-					row := ui.Row(c.Key(fmt.Sprintf("preview-design-pick-row-%d", idx))).
-						Transition(motionFeedback(c)).
-						FillWidth().
-						Gap(Space2).
-						Padding(Space1, Space1).
-						Radius(RadiusSM).
-						AlignItems(ui.Center)
-					if row.Hovered() {
-						row.Background(ThemeOverlayHover(c))
-					}
-					row.Children(func() {
-						qBtn := ui.ButtonBase(c.Key(fmt.Sprintf("preview-design-pick-q-%d", idx))).
-							Label(fmt.Sprintf("%d. %s", idx+1, q)).
-							Tooltip(q).
-							Grow(1).
-							MinWidth(0).
-							Padding(Space0, Space1).
-							Radius(RadiusXS).
-							AlignItems(ui.Center).
-							Cursor(ui.CursorPointer).
-							OnClick(func() {
-								previewScrollToDesignPick(s, snap.token, q)
+				ui.Dynamic(func() {
+					cur, _ := readSnap()
+					choices := cur.designPick.Choices
+					for idx, ch := range choices {
+						q := ch.Question
+						selectedOpt := ch.Option
+						opts := ch.Options
+						row := ui.Row().Key(fmt.Sprintf("preview-design-pick-row-%d", idx)).
+							Style(style.Width(style.Fill), style.Gap(Space2), style.Padding(Space1, Space1), style.Radius(RadiusSM), style.Align(style.Center), style.Hover(style.Background(style.Palette.SurfaceHover)), motionFeedback())
+						row.Children(func() {
+							qBtn := ui.ButtonBase().Key(fmt.Sprintf("preview-design-pick-q-%d", idx)).
+								Group().
+								Label(fmt.Sprintf("%d. %s", idx+1, q)).
+								Tooltip(q).
+								Style(style.Grow(1), style.MinWidth(0), style.Padding(Space0, Space1), style.Radius(RadiusXS), style.Align(style.Center), style.Cursor(style.CursorPointer)).
+								OnClick(func() {
+									previewScrollToDesignPick(s, cur.token, q)
+								})
+							focusRing(qBtn)
+							qBtn.Children(func() {
+								ui.Textf("%d. %s", idx+1, q).
+									Style(
+										style.FontSize(uiFontBind(TypeFootnote)),
+										style.TextColor(style.Palette.Text),
+										style.GroupHover(style.TextColor(style.Palette.Accent)),
+										style.SingleLine(true),
+										style.Ellipsis("…"),
+										style.MinWidth(0),
+										style.Width(style.Fill),
+									)
 							})
-						focusRing(c, qBtn)
-						qBtn.Children(func() {
-							qColor := ThemePrimaryText(c)
-							if qBtn.Hovered() {
-								qColor = ThemeAccent(c)
+							if len(opts) > 0 {
+								selectedIdx := -1
+								segments := make([]Segment, len(opts))
+								for oi, opt := range opts {
+									segments[oi] = Segment{Label: opt}
+									if opt == selectedOpt {
+										selectedIdx = oi
+									}
+								}
+								selectedIdxSig := ui.NewSignal(selectedIdx)
+								Segmented(fmt.Sprintf("preview-design-pick-seg-%d", idx), selectedIdxSig, segments, func(next int) {
+									if next >= 0 && next < len(opts) && opts[next] != selectedOpt {
+										previewSelectDesignPick(s, cur.token, q, opts[next])
+									}
+								}).Style(style.NoShrink(true))
 							}
-							ui.Text(c, fmt.Sprintf("%d. %s", idx+1, q)).
-								FontSize(uiFont(TypeFootnote)).
-								TextColor(qColor).
-								SingleLine().
-								Ellipsis("…").
-								MinWidth(0).
-								FillWidth()
 						})
-						if len(opts) > 0 {
-							selectedIdx := -1
-							segments := make([]Segment, len(opts))
-							for oi, opt := range opts {
-								segments[oi] = Segment{Label: opt}
-								if opt == selectedOpt {
-									selectedIdx = oi
-								}
-							}
-							Segmented(c, fmt.Sprintf("preview-design-pick-seg-%d", idx), &selectedIdx, segments, func(next int) {
-								if next >= 0 && next < len(opts) && opts[next] != selectedOpt {
-									previewSelectDesignPick(s, snap.token, q, opts[next])
-								}
-							}).Shrink(0)
-						}
-					})
-				}
+					}
+				})
 			})
 	})
 }
@@ -1935,243 +2026,345 @@ func previewAnnotationDescription(item previewAnnotation) string {
 	return desc
 }
 
-func renderPreviewAnnotateThumb(c *ui.Context, s *chatState, item previewAnnotation, number int, desc string) {
+func renderPreviewAnnotateThumb(s *chatState, item previewAnnotation, numberFn func() int, desc string) {
 	if item.Thumb == nil {
-		ui.Row(c.Key(fmt.Sprintf("preview-annotate-thumb-empty-%d", item.id))).
-			Width(previewAnnotateThumbWidth).
-			Height(previewAnnotateThumbHeight).
-			Radius(RadiusXS).
-			Background(ThemeOverlay(c, OverlaySubtle)).
-			Border(Hairline, ThemeHairline(c)).
-			Shrink(0)
+		ui.Row().Key(fmt.Sprintf("preview-annotate-thumb-empty-%d", item.id)).
+			Style(style.Width(previewAnnotateThumbWidth), style.Height(previewAnnotateThumbHeight), style.Radius(RadiusXS), style.Background(style.Palette.Text.Alpha(OverlaySubtle)), style.BorderWidth(Hairline), style.BorderColor(style.Palette.Text.Alpha(0.10)), style.NoShrink(true))
 		return
 	}
-	btn := ui.ButtonBase(c.Key(fmt.Sprintf("preview-annotate-thumb-%d", item.id))).
-		Label(locale.T("sidePreviewThumbEnlargeLabel", "number", number)).
+	btn := ui.ButtonBase().Key(fmt.Sprintf("preview-annotate-thumb-%d", item.id)).
+		Label(func() string { return locale.T("sidePreviewThumbEnlargeLabel", "number", numberFn()) }).
 		Tooltip(locale.T("sidePreviewThumbEnlargeTip")).
-		Width(previewAnnotateThumbWidth).
-		Height(previewAnnotateThumbHeight).
-		Padding(0).
-		Radius(RadiusXS).
-		Clip().
-		Cursor(ui.CursorPointer).
-		Shrink(0)
-	borderColor := ThemeBorder(c)
-	if btn.Hovered() {
-		borderColor = ThemeAccent(c)
-	}
-	btn.Border(Hairline, borderColor)
-	scale := motionPressScale(c, btn, "button-press-scale", btn.Pressed())
-	btn.Scale(scale, scale)
+		Style(
+			style.Width(previewAnnotateThumbWidth),
+			style.Height(previewAnnotateThumbHeight),
+			style.Padding(0),
+			style.Radius(RadiusXS),
+			style.Overflow(style.Clip),
+			style.Cursor(style.CursorPointer),
+			style.NoShrink(true),
+			style.BorderWidth(Hairline),
+			style.BorderColor(style.Palette.Border),
+			style.Hover(style.BorderColor(style.Palette.Accent)),
+			composerPressStyle(true),
+		).
+		OnClick(func() {
+			if s == nil {
+				return
+			}
+			setImagePreview(s, &imagePreviewState{src: item.Thumb, alt: desc})
+		})
 	btn.Children(func() {
-		ui.Image(c, item.Thumb).
+		ui.Image(func() ui.ImageSource { return item.Thumb }).
+			Fit(ui.Cover).
 			Key(fmt.Sprintf("preview-annotate-thumb-img-%d", item.id)).
-			Width(previewAnnotateThumbWidth).
-			Height(previewAnnotateThumbHeight).
-			Fit(ui.Cover)
-	})
-	btn.OnClick(func() {
-		if s == nil {
-			return
-		}
-		setImagePreview(s, &imagePreviewState{src: item.Thumb, alt: desc})
+			Style(style.Width(previewAnnotateThumbWidth), style.Height(previewAnnotateThumbHeight))
 	})
 }
 
 // renderPreviewAnnotateDrawer 渲染底部标注抽屉：可折叠标题条、缩略图、描述、单行备注与操作按钮。
-// 评论输入框绑定在本帧快照上，渲染结束后把快照里的评论写回状态，避免并发追加让指针悬空。
-func renderPreviewAnnotateDrawer(c *ui.Context, s *chatState, snap previewSnapshot) {
-	items := append([]previewAnnotation(nil), snap.annotations...)
-	var removeID, hoveredPID uint64
-	sending := snap.annotSending || snap.feedbackSending
+func renderPreviewAnnotateDrawer(s *chatState, snap previewSnapshot) {
+	readSnap := func() previewSnapshot {
+		if s != nil {
+			s.previewSignal().Get()
+		}
+		if s != nil && snap.token.state != nil {
+			previewMu.Lock()
+			defer previewMu.Unlock()
+			if tab := previewStateForTokenLocked(s, snap.token); tab != nil {
+				return previewSnapshotLocked(tab)
+			}
+		}
+		return snap
+	}
+	itemsMemo := ui.NewMemoFunc(func() []previewAnnotation {
+		return append([]previewAnnotation(nil), readSnap().annotations...)
+	}, slices.Equal)
+	isSending := func() bool {
+		cur := readSnap()
+		return cur.annotSending || cur.feedbackSending
+	}
+	isAnnotSending := func() bool {
+		return readSnap().annotSending
+	}
 	submit := func(send bool) {
-		if previewCommitAnnotationEdits(s, snap.token, items, 0, false) {
-			previewSubmitAnnotations(s, snap.token, send)
+		cur := readSnap()
+		if previewCommitAnnotationEdits(s, cur.token, nil, 0, false) {
+			previewSubmitAnnotations(s, cur.token, send)
 		}
 	}
-	headerBorder := Hairline
-	if snap.annotCollapsed {
-		headerBorder = 0
-	}
-	ui.Column(c.Key("preview-annotate-drawer")).
-		Transition(motionCollapse(c)).Shrink(0).
-		FillWidth().Background(ThemeWindowBg(c)).
-		BorderWidth(Hairline, 0, 0, 0).BorderColor(ThemeBorder(c)).Children(func() {
-		ui.Row(c.Key("preview-annotate-header")).Height(ControlMD).Padding(0, Space3).
-			Gap(Space2).AlignItems(ui.Center).BorderWidth(0, 0, headerBorder, 0).BorderColor(ThemeBorder(c)).Children(func() {
-			toggleLabel := locale.T("sidePreviewCollapseAnnotations")
-			chevronAngle := float32(0)
-			if snap.annotCollapsed {
-				toggleLabel = locale.T("sidePreviewExpandAnnotations")
-				chevronAngle = -90
-			}
-			toggleBtn := ui.ButtonBase(c.Key("preview-annotate-toggle")).
-				Label(toggleLabel).
-				Tooltip(toggleLabel).
-				Height(ControlSM).
-				Padding(0, Space1).
-				Gap(Space1).
-				Radius(RadiusSM).
-				AlignItems(ui.Center).
-				Cursor(ui.CursorPointer)
-			if toggleBtn.Hovered() {
-				toggleBtn.Background(ThemeOverlayHover(c))
-			}
-			toggleBtn.OnClick(func() {
-				previewMu.Lock()
-				if current := previewStateForTokenLocked(s, snap.token); current != nil {
-					current.annotCollapsed = !snap.annotCollapsed
-				}
-				previewMu.Unlock()
-				if s != nil {
-					s.invalidate()
-				}
-			})
-			toggleBtn.Children(func() {
-				chev := ui.Icon(c, IconChevronDown()).Size(12, 12).TextColor(ThemeSecondaryText(c))
-				if reduceMotion(c) {
-					chev.Rotate(chevronAngle)
-				} else {
-					chev.Rotate(chev.AnimateTo("preview-annotate-chevron", chevronAngle, ui.Animation{Duration: DurBase, Ease: EaseOut}))
-				}
-				ui.Text(c, locale.T("sidePreviewAnnotationsCount", "count", len(items))).FontSize(uiFont(TypeFootnote)).FontWeight(weightFor(c, 600)).FontFeatures("tnum").TextColor(ThemePrimaryText(c))
-			})
-			ui.Spacer(c)
-			IconButton(c, IconButtonProps{Key: "preview-annotate-clear", Icon: IconTrash2(), Label: locale.T("sideFileClearShort"), Tooltip: locale.T("sidePreviewClearAllAnnotations"), Size: ControlXS, Variant: ButtonGhost, Disabled: sending, OnClick: func() { previewCommitAnnotationEdits(s, snap.token, items, 0, true) }})
-			Button(c, ButtonOpts{
-				Key:      "preview-annotate-send",
-				Text:     locale.T("sidePreviewAddToChat"),
-				Label:    locale.T("sidePreviewAddToChat"),
-				Size:     ControlXS,
-				Variant:  ButtonSecondary,
-				Disabled: sending,
-				OnClick:  func() { submit(false) },
-			})
-			Button(c, ButtonOpts{
-				Key:      "preview-annotate-send-now",
-				Text:     locale.T("sidePreviewSend"),
-				Label:    locale.T("sidePreviewSend"),
-				Size:     ControlXS,
-				Variant:  ButtonPrimary,
-				Disabled: sending,
-				OnClick:  func() { submit(true) },
-			})
-		})
-		if !snap.annotCollapsed {
-			ui.Column(c.Key("preview-annotate-body")).
-				Transition(motionCollapse(c)).
-				Height(previewAnnotateBodyHeight).
-				FillWidth().
+	chevronAngle := motionAnimateTo(func() float32 {
+		if readSnap().annotCollapsed {
+			return -90
+		}
+		return 0
+	}, DurBase, EaseOut)
+
+	ui.Column().Key("preview-annotate-drawer").
+		Style(
+			style.NoShrink(true),
+			style.Width(style.Fill),
+			style.Background(style.Palette.Background),
+			style.BorderColor(style.Palette.Border),
+			style.BorderWidth(Hairline, 0, 0, 0),
+			motionCollapse(),
+		).
+		Children(func() {
+			ui.Row().Key("preview-annotate-header").
+				Style(
+					style.Height(ControlMD),
+					style.Padding(0, Space3),
+					style.Gap(Space2),
+					style.Align(style.Center),
+					style.BorderColor(style.Palette.Border),
+					style.When(func() bool { return !readSnap().annotCollapsed }, style.BorderWidth(0, 0, Hairline, 0)),
+				).
 				Children(func() {
-					ui.Scroll(c.Key("preview-annotate-scroll")).Grow(1).FillWidth().Padding(Space1, Space2).Gap(Space1).Children(func() {
-						for i := range items {
-							idx, item := i, items[i]
-							row := ui.Row(c.Key(fmt.Sprintf("preview-annotate-item-%d", item.id))).
-								Transition(motionListItem(c)).
-								FillWidth().
-								Gap(Space2).
-								AlignItems(ui.Center).
-								Padding(Space1, Space2).
-								Radius(RadiusMD)
-							rowHovered := row.Hovered()
-							if rowHovered {
-								hoveredPID = item.PageID
-							}
-							pageHovered := snap.annotPageHover != 0 && item.PageID != 0 && snap.annotPageHover == item.PageID
-							isHighlighted := rowHovered || pageHovered
-							rowBg := ThemeSurfaceCard(c)
-							rowBorder := ThemeHairline(c)
-							if isHighlighted {
-								rowBg = ThemeOverlayHover(c)
-								rowBorder = ThemeBorder(c).Mix(ThemeWarning(c), 0.55)
-							}
-							row.Background(rowBg).Border(Hairline, rowBorder)
-							row.Children(func() {
-								number := idx + 1
-								badgeBg := ThemeAccentSubtle(c)
-								badgeFg := ThemeAccent(c)
-								if isHighlighted {
-									badgeBg = ThemeWarning(c).Alpha(0.18)
-									badgeFg = ThemeWarning(c)
-								}
-								ui.Row(c.Key(fmt.Sprintf("preview-annotate-badge-%d", item.id))).
-									Size(previewAnnotateBadgeSize, previewAnnotateBadgeSize).
-									Radius(RadiusXS).
-									Background(badgeBg).
-									AlignItems(ui.Center).
-									Justify(ui.Center).
-									Shrink(0).
-									Children(func() {
-										ui.Text(c, fmt.Sprint(number)).
-											FontSize(uiFont(TypeCaption)).
-											FontWeight(weightFor(c, 600)).
-											Font("monospace").
-											FontFeatures("tnum").
-											TextColor(badgeFg)
-									})
-								desc := previewAnnotationDescription(item)
-								renderPreviewAnnotateThumb(c, s, item, number, desc)
-								ui.Column(c.Key(fmt.Sprintf("preview-annotate-main-%d", item.id))).
-									Grow(1).
-									MinWidth(0).
-									Gap(Space0).
-									Children(func() {
-										descText := ui.Text(c, previewClipRunes(desc, 60)).
-											FontSize(uiFont(TypeCaption)).
-											Font("monospace").
-											TextColor(ThemeSecondaryText(c)).
-											SingleLine().
-											MinWidth(0).
-											FillWidth().
-											Ellipsis("…")
-										if item.Kind != "region" && item.Selector != "" {
-											descText.Tooltip(item.Selector)
-										}
-										input := ui.TextInput(c.Key(fmt.Sprintf("preview-annotate-comment-%d", item.id)), &items[idx].Comment).
-											Label(locale.T("sidePreviewAnnotNoteLabel", "number", number)).
-											Placeholder(locale.T("sidePreviewAnnotNotePlaceholder")).
-											Disabled(snap.annotSending).
-											FontSize(uiFont(TypeCaption)).
-											MinWidth(0).
-											FillWidth()
-										if snap.annotFocus == item.id && !snap.annotSending {
-											input.Focus()
-										}
-									})
-								remove := ui.ButtonBase(c.Key(fmt.Sprintf("preview-annotate-remove-%d", item.id))).
-									Label(locale.T("commonDelete")).
-									Tooltip(locale.T("sidePreviewDeleteAnnotationTip")).
-									Disabled(snap.annotSending).
-									Size(previewAnnotateRemoveSize, previewAnnotateRemoveSize).
-									Radius(RadiusXS).
-									AlignItems(ui.Center).
-									Justify(ui.Center).
-									Shrink(0)
-								scale := motionPressScale(c, remove, "button-press-scale", remove.Pressed())
-								remove.Scale(scale, scale)
-								if remove.Hovered() {
-									remove.Background(ThemeDanger(c).Alpha(0.14))
-								}
-								if remove.Clicked() && !snap.annotSending {
-									removeID = item.id
-								}
-								remove.Children(func() {
-									iconColor := ThemeTertiaryText(c)
-									if remove.Hovered() {
-										iconColor = ThemeDanger(c)
-									}
-									ui.Icon(c, IconX()).Size(previewAnnotateRemoveIconSize, previewAnnotateRemoveIconSize).TextColor(iconColor)
-								})
-							})
+					toggleLabel := func() string {
+						if readSnap().annotCollapsed {
+							return locale.T("sidePreviewExpandAnnotations")
 						}
+						return locale.T("sidePreviewCollapseAnnotations")
+					}
+					toggleBtn := ui.ButtonBase().Key("preview-annotate-toggle").
+						Label(toggleLabel).
+						Tooltip(toggleLabel).
+						Style(style.Height(ControlSM), style.Padding(0, Space1), style.Gap(Space1), style.Radius(RadiusSM), style.Align(style.Center), style.Cursor(style.CursorPointer), style.Hover(style.Background(style.Palette.SurfaceHover))).
+						OnClick(func() {
+							cur := readSnap()
+							previewMu.Lock()
+							if current := previewStateForTokenLocked(s, cur.token); current != nil {
+								current.annotCollapsed = !current.annotCollapsed
+							}
+							previewMu.Unlock()
+							if s != nil {
+								s.previewInvalidate()
+							}
+						})
+					toggleBtn.Children(func() {
+						ui.Icon(IconChevronDown()).Style(style.Width(previewAnnotateChevronSize), style.Height(previewAnnotateChevronSize), style.TextColor(style.Palette.TextMuted), style.Rotate(func() float32 { return float32(chevronAngle.Get()) }))
+						ui.Text(func() string {
+							return locale.T("sidePreviewAnnotationsCount", "count", len(itemsMemo.Get()))
+						}).Style(style.FontSize(uiFontBind(TypeFootnote)), style.FontWeight(style.Weight(weightFor(600))), style.FontFeatures("tnum"), style.TextColor(style.Palette.Text))
+					})
+					ui.Spacer()
+					IconButton(IconButtonProps{
+						Key: "preview-annotate-clear", Icon: IconTrash2(), Label: locale.T("sideFileClearShort"), Tooltip: locale.T("sidePreviewClearAllAnnotations"),
+						Size: ControlXS, Variant: ButtonGhost, Disabled: isSending,
+						OnClick: func() {
+							cur := readSnap()
+							previewCommitAnnotationEdits(s, cur.token, nil, 0, true)
+						},
+					})
+					Button(ButtonOpts{
+						Key:      "preview-annotate-send",
+						Text:     locale.T("sidePreviewAddToChat"),
+						Label:    locale.T("sidePreviewAddToChat"),
+						Size:     ControlXS,
+						Variant:  ButtonSecondary,
+						Disabled: isSending,
+						OnClick:  func() { submit(false) },
+					})
+					Button(ButtonOpts{
+						Key:      "preview-annotate-send-now",
+						Text:     locale.T("sidePreviewSend"),
+						Label:    locale.T("sidePreviewSend"),
+						Size:     ControlXS,
+						Variant:  ButtonPrimary,
+						Disabled: isSending,
+						OnClick:  func() { submit(true) },
 					})
 				})
-		}
-	})
-	if !previewCommitAnnotationEdits(s, snap.token, items, removeID, false) {
-		return
-	}
-	previewHighlightAnnotation(s, snap.token, hoveredPID)
+			ui.Show(func() bool { return !readSnap().annotCollapsed }, func() {
+				ui.Column().Key("preview-annotate-body").
+					Style(style.Height(previewAnnotateBodyHeight), style.Width(style.Fill), motionCollapse()).
+					Children(func() {
+						ui.ScrollView().Key("preview-annotate-scroll").
+							Style(style.Grow(1), style.Width(style.Fill), style.Padding(Space1, Space2), style.Gap(Space1)).
+							Children(func() {
+								ui.For(itemsMemo, func(it previewAnnotation) uint64 { return it.id }, func(item previewAnnotation) {
+									rowHovered := ui.NewSignal(false)
+									commentSig := ui.NewSignal(item.Comment)
+									lastSyncedComment := item.Comment
+									isHighlighted := func() bool {
+										cur := readSnap()
+										pageHovered := cur.annotPageHover != 0 && item.PageID != 0 && cur.annotPageHover == item.PageID
+										return rowHovered.Get() || pageHovered
+									}
+									itemNumber := func() int {
+										items := itemsMemo.Get()
+										for i, it := range items {
+											if it.id == item.id {
+												return i + 1
+											}
+										}
+										return 1
+									}
+									row := ui.Row().Key(fmt.Sprintf("preview-annotate-item-%d", item.id)).
+										Style(
+											style.Width(style.Fill),
+											style.Gap(Space2),
+											style.Align(style.Center),
+											style.Padding(Space1, Space2),
+											style.Radius(RadiusMD),
+											style.Background(func() style.Color {
+												if isHighlighted() {
+													return ThemeOverlayHover()
+												}
+												return ThemeSurfaceCard()
+											}),
+											style.BorderWidth(Hairline),
+											style.BorderColor(func() style.Color {
+												if isHighlighted() {
+													return ThemeBorder().Mix(ThemeWarning(), 0.55)
+												}
+												return ThemeHairline()
+											}),
+											motionListItem(),
+										).
+										OnHover(func(in bool) {
+											rowHovered.Set(in)
+											cur := readSnap()
+											pid := uint64(0)
+											if in {
+												pid = item.PageID
+											}
+											previewHighlightAnnotation(s, cur.token, pid)
+										})
+									row.Children(func() {
+										ui.Row().Key(fmt.Sprintf("preview-annotate-badge-%d", item.id)).
+											Style(
+												style.Width(previewAnnotateBadgeSize),
+												style.Height(previewAnnotateBadgeSize),
+												style.Radius(RadiusXS),
+												style.Background(func() style.Color {
+													if isHighlighted() {
+														return ThemeWarning().Alpha(0.18)
+													}
+													return ThemeAccentSubtle()
+												}),
+												style.Align(style.Center),
+												style.Justify(style.Center),
+												style.NoShrink(true),
+											).
+											Children(func() {
+												ui.Text(func() string { return fmt.Sprint(itemNumber()) }).
+													Style(
+														style.FontSize(uiFontBind(TypeCaption)),
+														style.FontWeight(style.Weight(weightFor(600))),
+														style.Font("monospace"),
+														style.FontFeatures("tnum"),
+														style.TextColor(func() style.Color {
+															if isHighlighted() {
+																return ThemeWarning()
+															}
+															return ThemeAccent()
+														}),
+													)
+											})
+										desc := previewAnnotationDescription(item)
+										renderPreviewAnnotateThumb(s, item, itemNumber, desc)
+										ui.Column().Key(fmt.Sprintf("preview-annotate-main-%d", item.id)).
+											Style(style.Grow(1), style.MinWidth(0), style.Gap(Space0)).
+											Children(func() {
+												descText := ui.Text(previewClipRunes(desc, 60)).
+													Style(style.FontSize(uiFontBind(TypeCaption)), style.Font("monospace"), style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.MinWidth(0), style.Width(style.Fill), style.Ellipsis("…"))
+												if item.Kind != "region" && item.Selector != "" {
+													descText.Tooltip(item.Selector)
+												}
+												input := ui.TextInput(commentSig).
+													Placeholder(locale.T("sidePreviewAnnotNotePlaceholder"))
+												input.Key(fmt.Sprintf("preview-annotate-comment-%d", item.id)).
+													Label(func() string { return locale.T("sidePreviewAnnotNoteLabel", "number", itemNumber()) }).
+													Disabled(isAnnotSending).
+													Style(style.FontSize(uiFontBind(TypeCaption)), style.MinWidth(0), style.Width(style.Fill))
+												watchChange(commentSig.Get, func(comment, _ string) {
+													if comment == lastSyncedComment {
+														return
+													}
+													lastSyncedComment = comment
+													cur := readSnap()
+													previewMu.Lock()
+													if current := previewStateForTokenLocked(s, cur.token); current != nil && current.annotRevision == cur.token.annotRevision && !current.annotSending {
+														for idx := range current.annotations {
+															if current.annotations[idx].id == item.id {
+																current.annotations[idx].Comment = comment
+																break
+															}
+														}
+													}
+													previewMu.Unlock()
+												})
+												type annotCommentSync struct {
+													found   bool
+													comment string
+												}
+												ui.WatchFunc(func() annotCommentSync {
+													cur := readSnap()
+													for _, it := range cur.annotations {
+														if it.id == item.id {
+															return annotCommentSync{found: true, comment: it.Comment}
+														}
+													}
+													return annotCommentSync{}
+												}, func(v, _ annotCommentSync) {
+													if !v.found {
+														return
+													}
+													if v.comment != lastSyncedComment {
+														lastSyncedComment = v.comment
+														if commentSig.Peek() != v.comment {
+															commentSig.Set(v.comment)
+														}
+													}
+												}, nil)
+												ui.Effect(func() {
+													cur := readSnap()
+													if cur.annotFocus == item.id && !cur.annotSending {
+														input.Focus()
+														previewMu.Lock()
+														if current := previewStateForTokenLocked(s, cur.token); current != nil && current.annotFocus == item.id {
+															current.annotFocus = 0
+														}
+														previewMu.Unlock()
+													}
+												})
+											})
+										remove := ui.ButtonBase().Key(fmt.Sprintf("preview-annotate-remove-%d", item.id)).
+											Group().
+											Label(locale.T("commonDelete")).
+											Tooltip(locale.T("sidePreviewDeleteAnnotationTip")).
+											Disabled(isAnnotSending).
+											Style(
+												style.Width(previewAnnotateRemoveSize),
+												style.Height(previewAnnotateRemoveSize),
+												style.Radius(RadiusXS),
+												style.Align(style.Center),
+												style.Justify(style.Center),
+												style.NoShrink(true),
+												style.Hover(style.Background(style.Palette.Danger.Alpha(0.14))),
+												composerPressStyle(true),
+											).
+											OnClick(func() {
+												cur := readSnap()
+												if !cur.annotSending {
+													previewCommitAnnotationEdits(s, cur.token, nil, item.id, false)
+												}
+											})
+										remove.Children(func() {
+											ui.Icon(IconX()).Style(
+												style.Width(previewAnnotateRemoveIconSize),
+												style.Height(previewAnnotateRemoveIconSize),
+												style.TextColor(ThemeTertiaryText),
+												style.GroupHover(style.TextColor(style.Palette.Danger)),
+											)
+										})
+									})
+								})
+							})
+					})
+			})
+		})
 }
 
 // previewHighlightAnnotation 只在悬停编号改变时排队执行页面脚本。
@@ -2261,7 +2454,7 @@ func previewCommitAnnotationEdits(s *chatState, token previewPageToken, items []
 		go previewEvalAnnotations(s, token, page, script)
 	}
 	if s != nil && (clear || removeID != 0) {
-		s.invalidate()
+		s.previewInvalidate()
 	}
 	return true
 }

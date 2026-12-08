@@ -3,11 +3,13 @@ package mcodeui
 import (
 	"context"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/locale"
 )
@@ -67,9 +69,10 @@ var attentionInboxKnownKinds = func() map[string]bool {
 }()
 
 // attentionInboxState 维护侧栏「待处理」入口的数量、列表、浮层开合与订阅，按 chatState 附加。
-// open 只由 UI 线程读写（appPopover 关闭时会写回）；其余字段由 mu 保护，后台 goroutine 也会写。
+// open 只由 UI 线程读写；列表字段由 mu 保护，后台 goroutine 也会写。
 type attentionInboxState struct {
-	open bool
+	open *ui.Signal[bool]
+	view *ui.Signal[attentionInboxView]
 
 	mu        sync.Mutex
 	count     int
@@ -85,6 +88,52 @@ type attentionInboxState struct {
 	watching  bool
 	watchFor  Client
 	watchStop func()
+}
+
+type attentionInboxView struct {
+	items  []AttentionItem
+	loaded bool
+	count  int
+	err    string
+}
+
+func (st *attentionInboxState) openSignal() *ui.Signal[bool] {
+	if st.open == nil {
+		st.open = ui.NewSignal(false)
+	}
+	return st.open
+}
+
+// viewLocked copies the list because optimistic removal reuses the backing array.
+func (st *attentionInboxState) viewLocked() attentionInboxView {
+	return attentionInboxView{slices.Clone(st.items), st.loaded, st.count, st.err}
+}
+
+func (st *attentionInboxState) viewSignal() *ui.Signal[attentionInboxView] {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if st.view == nil {
+		st.view = ui.NewSignalFunc(st.viewLocked(), func(a, b attentionInboxView) bool {
+			return a.loaded == b.loaded && a.count == b.count && a.err == b.err && slices.Equal(a.items, b.items)
+		})
+	}
+	return st.view
+}
+
+func (st *attentionInboxState) publish(s *chatState) {
+	st.mu.Lock()
+	sig := st.view
+	st.mu.Unlock()
+	if sig == nil {
+		return
+	}
+	// Capture the latest state at delivery so an older callback cannot revert the list.
+	postFileManagerUI(s, nil, func() {
+		st.mu.Lock()
+		view := st.viewLocked()
+		st.mu.Unlock()
+		sig.Set(view)
+	})
 }
 
 // attentionClient 返回实现了收件箱接口的客户端；旧客户端或测试替身返回 false。
@@ -122,7 +171,7 @@ func (s *chatState) toggleAttentionInbox() {
 	if st == nil {
 		return
 	}
-	st.open = !st.open
+	togglePopoverOpen(st.openSignal())
 	s.invalidate()
 }
 
@@ -229,8 +278,12 @@ func (s *chatState) loadAttentionInboxWithInterval(queued bool, refreshInterval 
 		pending := st.pending
 		st.pending = false
 		st.mu.Unlock()
-
-		s.invalidate()
+		if c := s.uiContext(); c != nil {
+			c.Post(func() {
+				st.publish(s)
+				s.invalidate()
+			})
+		}
 		if pending {
 			// 加载期间又来了变更：补拉一次，仍受节流窗口约束。
 			s.loadAttentionInboxWithInterval(true, refreshInterval)
@@ -365,6 +418,7 @@ func (s *chatState) resolveAttentionItem(id string) {
 	}
 	st.err = ""
 	st.mu.Unlock()
+	st.publish(s)
 	s.invalidate()
 
 	refreshInterval := attentionInboxRefreshInterval
@@ -383,6 +437,7 @@ func (s *chatState) resolveAttentionItem(id string) {
 			st.count++
 			st.err = locale.T("miscAttentionResolveErr")
 			st.mu.Unlock()
+			st.publish(s)
 			s.invalidate()
 			return
 		}
@@ -410,7 +465,7 @@ func attentionInsertItem(list []AttentionItem, index int, item AttentionItem) []
 // 跳转不自动标记已处理，用户处理完再手动点「标记已处理」。
 func (s *chatState) openAttentionItem(item AttentionItem) {
 	if st := getAttentionInboxState(s); st != nil {
-		st.open = false
+		st.openSignal().Set(false)
 	}
 	switch item.SubjectType {
 	case "steward_decision", "decision":
@@ -525,28 +580,23 @@ func attentionKindMark(kind string) (symbol string, tone Tone) {
 	}
 }
 
-func attentionToneColor(c *ui.Context, tone Tone) ui.Color {
+func attentionToneColor(tone Tone) style.Color {
 	switch tone {
 	case ToneDanger:
-		return ThemeDanger(c)
+		return style.Palette.Danger
 	case ToneWarning:
-		return ThemeWarning(c)
+		return style.Palette.Warning
 	case ToneAccent:
-		return ThemeAccent(c)
+		return style.Palette.Accent
 	default:
-		return ThemeSecondaryText(c)
+		return style.Palette.TextMuted
 	}
 }
 
-func renderAttentionKindMark(c *ui.Context, kind string) {
+func renderAttentionKindMark(kind string) {
 	symbol, tone := attentionKindMark(kind)
-	ui.Text(c, symbol).
-		FontSize(scaledFont(TypeCaption)).
-		TextColor(attentionToneColor(c, tone)).
-		Width(IconSM).
-		TextAlign(ui.Center).
-		SingleLine().
-		Shrink(0)
+	ui.Text(symbol).
+		Style(style.FontSize(scaledFontBind(TypeCaption)), style.TextColor(attentionToneColor(tone)), style.Width(IconSM), style.TextAlign(style.Center), style.SingleLine(true), style.NoShrink(true))
 }
 
 func attentionInboxShortcutLabel() string {
@@ -560,20 +610,22 @@ func attentionInboxShortcutLabel() string {
 
 // renderAttentionCountBadge 渲染数量胶囊，label 是徽标的可访问性标签；count <= 0 时不渲染。
 // 返回徽标元素，调用方可以再给它挂点击（总管段里的徽标就是弹浮层的按钮）。
-func renderAttentionCountBadge(c *ui.Context, key, label string, count int) ui.Element {
+func renderAttentionCountBadge(key, label string, count int) ui.Element {
 	if count <= 0 {
 		return ui.Element{}
 	}
 	label = strings.Replace(label, "待处理", "待你处理", 1)
-	return Badge(c, key, strconv.Itoa(count), ToneAccent).Label(label)
+	return Badge(key, strconv.Itoa(count), ToneAccent).Label(label)
 }
 
 // renderAttentionInboxEntry 渲染侧栏「待处理」固定入口行：图标、文字与未处理数量胶囊，
 // 点击展开按类型分组的列表浮层。客户端未实现 AttentionClient 时整行不渲染。
-func renderAttentionInboxEntry(c *ui.Context, s *chatState) {
+func renderAttentionInboxEntry(s *chatState) {
 	if _, ok := s.attentionClient(); !ok {
 		return
 	}
+	c := ui.Current()
+	s.bindUIContext(c)
 	// 首次渲染拉取数量与列表并建立订阅；后续帧由节流挡住重复请求。
 	s.refreshAttentionInbox()
 	s.ensureAttentionWatch()
@@ -582,133 +634,126 @@ func renderAttentionInboxEntry(c *ui.Context, s *chatState) {
 	if st == nil {
 		return
 	}
-	st.mu.Lock()
-	actionable, infoOnly := attentionBadgeCounts(st.items, st.loaded, st.count)
-	st.mu.Unlock()
-
-	row := ui.Row(c.Key("sidebar-attention-inbox")).
-		MinHeight(HeightThreadRow).
-		Padding(Space1, ListInset, Space1, ListInset).
-		Margin(Space0, ListInset, 0, ListInset).
-		Gap(Space3).
-		AlignItems(ui.Center).
-		Radius(RowCornerRadius).
+	openSig := st.openSignal()
+	view := st.viewSignal()
+	hoverSig := ui.NewSignal(false)
+	type badgeCounts struct{ act, info int }
+	badge := ui.NewMemo(func() badgeCounts {
+		v := view.Get()
+		act, info := attentionBadgeCounts(v.items, v.loaded, v.count)
+		return badgeCounts{act, info}
+	})
+	var row ui.Element
+	row = ui.Row().Key("sidebar-attention-inbox").
+		OnHover(func(in bool) { hoverSig.Set(in) }).
+		Style(
+			style.MinHeight(HeightThreadRow),
+			style.Padding(Space1, ListInset, Space1, ListInset),
+			style.Margin(Space0, ListInset, 0, ListInset),
+			style.Gap(Space3),
+			style.Align(style.Center),
+			style.Radius(RowCornerRadius),
+			style.Hover(style.Background(style.Palette.Text.Alpha(0.08))),
+			style.When(openSig.Get, style.Background(style.Palette.Text.Alpha(0.12))),
+		).
 		Label(locale.T("miscAttentionTitle")).
-		Focusable().
-		KeepFocus()
+		Focusable()
 
-	if st.open {
-		row.Background(ThemeSelected(c))
-	} else if row.Hovered() {
-		row.Background(ThemeHover(c))
-	}
-	focusRing(c, row)
+	focusRing(row)
 
-	if row.Clicked() {
-		st.open = !st.open
-		s.invalidate()
-	}
-
-	showShortcut := row.Hovered() || row.FocusWithin()
+	row.OnClick(s.toggleAttentionInbox)
 
 	row.Children(func() {
-		ui.Icon(c, IconTray()).Size(IconSM, IconSM).TextColor(ThemeSecondaryText(c))
-		ui.Text(c, locale.T("miscAttentionTitle")).
-			FontSize(scaledFont(TypeBody)).
-			TextColor(ThemePrimaryText(c).Alpha(0.92)).
-			Grow(1).
-			SingleLine()
-		if showShortcut {
-			Kbd(c, "sidebar-attention-inbox-kbd", attentionInboxShortcutLabel()).Shrink(0)
-		}
-		if actionable > 0 {
-			renderAttentionCountBadge(c, "sidebar-attention-inbox-count", locale.T("miscAttentionCountLabel", "count", actionable), actionable)
-		} else if infoOnly > 0 {
-			ui.Row(c.Key("sidebar-attention-inbox-info-dot")).
-				Label(locale.T("miscAttentionNewResults")).
-				Tooltip(locale.T("miscAttentionNewResultsTooltip")).
-				AlignItems(ui.Center).
-				Shrink(0).
-				Children(func() {
-					ui.Text(c, "○").
-						FontSize(scaledFont(TypeCaption)).
-						TextColor(ThemeSecondaryText(c)).
-						SingleLine()
-				})
-		}
+		ui.Icon(IconTray()).Style(style.Width(IconSM), style.Height(IconSM), style.TextColor(style.Palette.TextMuted))
+		ui.Text(locale.T("miscAttentionTitle")).
+			Style(style.FontSize(scaledFontBind(TypeBody)), style.TextColor(style.Palette.Text.Alpha(0.92)), style.Grow(1), style.SingleLine(true))
+		ui.Show(func() bool {
+			return hoverSig.Get() || row.FocusWithin()
+		}, func() {
+			Kbd("sidebar-attention-inbox-kbd", attentionInboxShortcutLabel()).Style(style.NoShrink(true))
+		})
+		ui.Dynamic(func() {
+			counts := badge.Get()
+			act, info := counts.act, counts.info
+			if act > 0 {
+				renderAttentionCountBadge("sidebar-attention-inbox-count", locale.T("miscAttentionCountLabel", "count", act), act)
+			} else if info > 0 {
+				ui.Row().Key("sidebar-attention-inbox-info-dot").
+					Label(locale.T("miscAttentionNewResults")).
+					Tooltip(locale.T("miscAttentionNewResultsTooltip")).
+					Style(style.Align(style.Center), style.NoShrink(true)).
+					Children(func() {
+						ui.Text("○").
+							Style(style.FontSize(scaledFontBind(TypeCaption)), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
+					})
+			}
+		})
 	})
 
-	appPopover(c.Key("sidebar-attention-inbox-popover"), row, &st.open, func() {
-		st.open = false
-	}, func() {
-		renderAttentionInboxPopover(c, s)
-	})
+	appPopover(row, openSig, nil, func() { renderAttentionInboxPopover(s) })
 }
 
 // renderAttentionInboxPopover 渲染收件箱浮层：按类型分组列出未处理事件，逐条提供跳转与「标记已处理」。
-func renderAttentionInboxPopover(c *ui.Context, s *chatState) {
+func renderAttentionInboxPopover(s *chatState) {
 	st := getAttentionInboxState(s)
 	if st == nil {
 		return
 	}
-	st.mu.Lock()
-	items := make([]AttentionItem, len(st.items))
-	copy(items, st.items)
-	loaded := st.loaded
-	errText := st.err
-	st.mu.Unlock()
+	c := ui.Current()
+	s.bindUIContext(c)
+	view := st.viewSignal()
+	groups := ui.NewMemoFunc(func() map[string][]AttentionItem {
+		return groupAttentionItems(view.Get().items)
+	}, func(a, b map[string][]AttentionItem) bool {
+		return reflect.DeepEqual(a, b)
+	})
 
-	groups := groupAttentionItems(items)
-
-	popoverCard(c, ui.Column(c.Key("sidebar-attention-inbox-menu")).
-		MinWidth(attentionInboxMinWidth).
-		MaxWidth(attentionInboxMaxWidth).
-		Padding(Space2).
-		Gap(Space0)).
+	popoverCard(ui.Column().Key("sidebar-attention-inbox-menu").
+		Style(style.MinWidth(attentionInboxMinWidth), style.MaxWidth(attentionInboxMaxWidth), style.Padding(Space2), style.Gap(Space0))).
 		Children(func() {
-			header := ui.Row(c.Key("sidebar-attention-inbox-header")).
-				FillWidth().
-				AlignItems(ui.Center).
-				Gap(Space2).
-				Padding(Space0, Space2, Space1, Space2)
-			headerHovered := header.Hovered()
+			headerHoverSig := ui.NewSignal(false)
+			header := ui.Row().Key("sidebar-attention-inbox-header").
+				OnHover(func(in bool) { headerHoverSig.Set(in) }).
+				Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(Space2), style.Padding(Space0, Space2, Space1, Space2))
 			header.Children(func() {
-				ui.Text(c, locale.T("miscAttentionTitle")).
-					FontSize(scaledFont(TypeBody)).
-					FontWeight(600).
-					TextColor(ThemePrimaryText(c)).
-					Grow(1)
-				if headerHovered {
-					Kbd(c, "sidebar-attention-inbox-header-kbd", attentionInboxShortcutLabel()).Shrink(0)
-				}
+				ui.Text(locale.T("miscAttentionTitle")).
+					Style(style.FontSize(scaledFontBind(TypeBody)), style.FontWeight(600), style.TextColor(style.Palette.Text), style.Grow(1))
+				ui.Show(headerHoverSig.Get, func() {
+					Kbd("sidebar-attention-inbox-header-kbd", attentionInboxShortcutLabel()).Style(style.NoShrink(true))
+				})
 				// 总管入口：只用于查看已存在的总管会话，还没有会话时不显示。
-				if s.stewardThreadID() != "" {
+				steward := ui.NewMemo(func() string {
+					s.catalogSignal().Get()
+					getChatHeaderState(s).stewardSignal().Get()
+					if s.stewardThreadID() == "" {
+						return ""
+					}
 					nickname, _ := s.stewardIdentity()
-					name := stewardName(nickname)
-					Button(c.Key("sidebar-attention-inbox-steward"), ButtonOpts{
-						Text:    name,
-						Label:   locale.T("miscAttentionOpenStewardLabel", "name", name),
-						Size:    ControlXS,
-						Variant: ButtonSecondary,
-						OnClick: func() {
-							st.open = false
-							s.openStewardThread()
-						},
-					}).Margin(0, Space2, 0, 0)
-				}
+					return stewardName(nickname)
+				})
+				ui.Dynamic(func() {
+					if name := steward.Get(); name != "" {
+						Button(ButtonOpts{
+							Text:    name,
+							Label:   locale.T("miscAttentionOpenStewardLabel", "name", name),
+							Size:    ControlXS,
+							Variant: ButtonSecondary,
+							OnClick: func() {
+								st.openSignal().Set(false)
+								s.openStewardThread()
+							},
+						}).Style(style.Margin(0, Space2, 0, 0))
+					}
+				})
 			})
 
-			if errText != "" {
-				ui.Row(c.Key("sidebar-attention-inbox-error")).
-					FillWidth().
-					AlignItems(ui.Center).
-					Padding(Space0, Space2, Space1, Space2).
+			ui.Show(func() bool { return view.Get().err != "" }, func() {
+				ui.Row().Key("sidebar-attention-inbox-error").
+					Style(style.Width(style.Fill), style.Align(style.Center), style.Padding(Space0, Space2, Space1, Space2)).
 					Children(func() {
-						ui.Text(c, errText).
-							FontSize(scaledFont(TypeCaption)).
-							TextColor(ThemeDanger(c)).
-							Grow(1)
-						Button(c.Key("sidebar-attention-inbox-retry"), ButtonOpts{
+						ui.Text(func() string { return view.Get().err }).
+							Style(style.FontSize(scaledFontBind(TypeCaption)), style.TextColor(style.Palette.Danger), style.Grow(1))
+						Button(ButtonOpts{
 							Text:    locale.T("commonRetry"),
 							Label:   locale.T("miscAttentionRetryLabel"),
 							Size:    ControlXS,
@@ -718,141 +763,125 @@ func renderAttentionInboxPopover(c *ui.Context, s *chatState) {
 							},
 						})
 					})
-			}
+			})
 
-			if !loaded {
-				// 首次加载失败时上面已经显示错误行与重试按钮，不能再显示「加载中…」。
-				if errText == "" {
-					renderSkeletonRows(c, "attention-inbox-skeleton", 3, max(ControlXS, scaledFont(TypeFootnote)+scaledFont(TypeCaption))+2*Space1, Space0)
-				}
-				return
-			}
-			if len(items) == 0 {
-				ui.Text(c, locale.T("miscAttentionEmpty")).
-					FontSize(scaledFont(TypeCaption)).
-					TextColor(ThemeSecondaryText(c)).
-					Padding(Space2, Space2)
-				return
-			}
-
-			ui.Scroll(c.Key("sidebar-attention-inbox-scroll")).
-				MaxHeight(attentionInboxPopoverMaxHeight).
-				Children(func() {
-					ui.Column(c.Key("sidebar-attention-inbox-list")).
-						Gap(Space0).
-						Children(func() {
-							for _, g := range attentionInboxGroups {
-								if list := groups[g.kind]; len(list) > 0 {
-									renderAttentionInboxGroup(c, s, g.kind, attentionKindTitle(g.kind), list)
+			ui.Show(func() bool {
+				v := view.Get()
+				return !v.loaded && v.err == ""
+			}, func() {
+				renderSkeletonRows("attention-inbox-skeleton", 3, max(ControlXS, scaledFontPeek(TypeFootnote)+scaledFontPeek(TypeCaption))+2*Space1, Space0)
+			})
+			ui.Show(func() bool {
+				v := view.Get()
+				return v.loaded && len(v.items) == 0
+			}, func() {
+				ui.Text(locale.T("miscAttentionEmpty")).
+					Style(style.FontSize(scaledFontBind(TypeCaption)), style.TextColor(style.Palette.TextMuted), style.Padding(Space2, Space2))
+			})
+			ui.Show(func() bool {
+				v := view.Get()
+				return v.loaded && len(v.items) > 0
+			}, func() {
+				ui.ScrollView().Key("sidebar-attention-inbox-scroll").
+					Style(style.MaxHeight(attentionInboxPopoverMaxHeight)).
+					Children(func() {
+						ui.Column().Key("sidebar-attention-inbox-list").
+							Style(style.Gap(Space0)).
+							Children(func() {
+								for _, group := range attentionInboxGroups {
+									renderAttentionInboxGroup(s, group.kind, attentionKindTitle(group.kind), func() []AttentionItem {
+										return groups.Get()[group.kind]
+									})
 								}
-							}
-							if rest := groups[attentionInboxOtherKind]; len(rest) > 0 {
-								renderAttentionInboxGroup(c, s, "other", locale.T("miscOther"), rest)
-							}
-						})
-				})
-
-			if len(items) >= attentionInboxLimit {
-				ui.Text(c, locale.T("miscAttentionLimitHint", "limit", attentionInboxLimit)).
-					FontSize(scaledFont(TypeCaption)).
-					TextColor(ThemeSecondaryText(c)).
-					Padding(Space1, Space2, Space0, Space2)
-			}
+								renderAttentionInboxGroup(s, "other", locale.T("miscOther"), func() []AttentionItem {
+									return groups.Get()[attentionInboxOtherKind]
+								})
+							})
+					})
+			})
+			ui.Show(func() bool { return len(view.Get().items) >= attentionInboxLimit }, func() {
+				ui.Text(locale.T("miscAttentionLimitHint", "limit", attentionInboxLimit)).
+					Style(style.FontSize(scaledFontBind(TypeCaption)), style.TextColor(style.Palette.TextMuted), style.Padding(Space1, Space2, Space0, Space2))
+			})
 		})
 }
 
 // renderAttentionInboxGroup 渲染一组事件：标题行带该组条数，下面是逐条事件。
-func renderAttentionInboxGroup(c *ui.Context, s *chatState, key, title string, items []AttentionItem) {
-	ui.Row(c.Key("attention-group-"+key)).
-		FillWidth().
-		AlignItems(ui.Center).
-		Gap(Space2).
-		Padding(Space1, Space2, Space0, Space2).
-		Children(func() {
-			renderAttentionKindMark(c, key)
-			ui.Text(c, title).
-				FontSize(scaledFont(TypeCaption)).
-				FontWeight(600).
-				TextColor(ThemeSecondaryText(c)).
-				Grow(1)
-			ui.Text(c, strconv.Itoa(len(items))).
-				FontSize(scaledFont(TypeCaption)).
-				TextColor(ThemeSecondaryText(c))
+func renderAttentionInboxGroup(s *chatState, key, title string, items func() []AttentionItem) {
+	list := ui.NewMemoFunc(items, slices.Equal)
+	ui.Show(func() bool { return len(list.Get()) > 0 }, func() {
+		ui.Row().Key("attention-group-"+key).
+			Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(Space2), style.Padding(Space1, Space2, Space0, Space2)).
+			Children(func() {
+				renderAttentionKindMark(key)
+				ui.Text(title).
+					Style(style.FontSize(scaledFontBind(TypeCaption)), style.FontWeight(600), style.TextColor(style.Palette.TextMuted), style.Grow(1))
+				ui.Text(func() string { return strconv.Itoa(len(list.Get())) }).
+					Style(style.FontSize(scaledFontBind(TypeCaption)), style.TextColor(style.Palette.TextMuted))
+			})
+		ui.For(list, func(item AttentionItem) string { return item.ID }, func(item AttentionItem) {
+			renderAttentionInboxItem(s, item)
 		})
-	for _, item := range items {
-		renderAttentionInboxItem(c, s, item)
-	}
+	})
 }
 
 // renderAttentionInboxItem 渲染一条事件：标题、单行详情与相对时间，右侧是「标记已处理」。
 // 点击行本身按所属对象跳转，不自动标记已处理。
-func renderAttentionInboxItem(c *ui.Context, s *chatState, item AttentionItem) {
+func renderAttentionInboxItem(s *chatState, item AttentionItem) {
 	title := item.Title
 	if title == "" {
 		title = locale.T("miscAttentionUntitled")
 	}
 
-	row := ui.Row(c.Key("attention-item-"+item.ID)).
-		FillWidth().
+	hoverSig := ui.NewSignal(false)
+	focusSig := ui.NewSignal(false)
+	row := ui.Row().Key("attention-item-"+item.ID).
+		OnHover(func(in bool) { hoverSig.Set(in) }).
+		OnFocus(focusSig.Set).
+		Style(
+			style.Width(style.Fill), style.Padding(Space1, Space2),
+			style.Radius(RadiusSM), style.Gap(Space3), style.Align(style.Center),
+			style.Hover(style.Background(style.Palette.Text.Alpha(0.08))), motionListItem(),
+		).
 		Focusable().
-		KeepFocus().
-		Transition(motionListItem(c)).
-		Padding(Space1, Space2).
-		Radius(RadiusSM).
-		Gap(Space3).
-		AlignItems(ui.Center).
 		Label(locale.T("miscAttentionItemLabel", "title", title))
-	rowHovered := row.Hovered()
-	showRowActions := rowHovered || row.FocusWithin()
-	if rowHovered {
-		row.Background(ThemeHover(c))
-	}
-	focusRing(c, row)
-	if row.Clicked() {
+	focusRing(row)
+	row.OnClick(func() {
 		s.openAttentionItem(item)
-	}
+	})
 
 	row.Children(func() {
-		renderAttentionKindMark(c, item.Kind)
-		ui.Column(c.Key("attention-item-text-" + item.ID)).
-			Gap(Space0).
-			Grow(1).
+		renderAttentionKindMark(item.Kind)
+		ui.Column().Key("attention-item-text-"+item.ID).
+			Style(style.Gap(Space0), style.Grow(1)).
 			Children(func() {
-				ui.Text(c, title).
-					FontSize(scaledFont(TypeFootnote)).
-					FontWeight(500).
-					TextColor(ThemePrimaryText(c)).
-					SingleLine()
-				ui.Row(c.Key("attention-item-meta-" + item.ID)).
-					FillWidth().
-					Gap(Space2).
-					AlignItems(ui.Center).
+				ui.Text(title).
+					Style(style.FontSize(scaledFontBind(TypeFootnote)), style.FontWeight(500), style.TextColor(style.Palette.Text), style.SingleLine(true))
+				ui.Row().Key("attention-item-meta-"+item.ID).
+					Style(style.Width(style.Fill), style.Gap(Space2), style.Align(style.Center)).
 					Children(func() {
 						if item.Detail != "" {
-							ui.Text(c, item.Detail).
-								FontSize(scaledFont(TypeCaption)).
-								TextColor(ThemeSecondaryText(c)).
-								Grow(1).
-								SingleLine()
+							ui.Text(item.Detail).
+								Style(style.FontSize(scaledFontBind(TypeCaption)), style.TextColor(style.Palette.TextMuted), style.Grow(1), style.SingleLine(true))
 						}
 						if rel := formatRelativeTime(item.CreatedAt); rel != "" {
-							ui.Text(c, rel).
-								FontSize(scaledFont(TypeCaption)).
-								TextColor(ThemeSecondaryText(c))
+							ui.Text(rel).
+								Style(style.FontSize(scaledFontBind(TypeCaption)), style.TextColor(style.Palette.TextMuted))
 						}
 					})
 			})
 
-		if showRowActions {
+		ui.Show(func() bool {
+			return hoverSig.Get() || focusSig.Get() || row.FocusWithin()
+		}, func() {
 			id := item.ID
-			Button(c.Key("attention-resolve-"+id), ButtonOpts{
-				Text:     locale.T("miscAttentionMarkDone"),
-				Label:    locale.T("miscAttentionMarkDoneLabel", "title", title),
-				Size:     ControlXS,
-				Variant:  ButtonSecondary,
-				OnClick:  func() { s.resolveAttentionItem(id) },
-				Disabled: false,
+			Button(ButtonOpts{
+				Text:    locale.T("miscAttentionMarkDone"),
+				Label:   locale.T("miscAttentionMarkDoneLabel", "title", title),
+				Size:    ControlXS,
+				Variant: ButtonSecondary,
+				OnClick: func() { s.resolveAttentionItem(id) },
 			})
-		}
+		})
 	})
 }

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/locale"
 )
@@ -108,11 +109,11 @@ func (s *chatState) openInspectorPreview(threadID, filePath string) bool {
 			if !ensureWebView(s, existingTab) {
 				loadPreviewPage(s, existingTab)
 			}
-			s.invalidate()
+			s.previewInvalidate()
 		}
 		return true
 	}
-	s.invalidate()
+	s.previewInvalidate()
 	go func() {
 		defer func() {
 			previewMu.Lock()
@@ -121,7 +122,7 @@ func (s *chatState) openInspectorPreview(threadID, filePath string) bool {
 				delete(inspectorPreviewInflight, s)
 			}
 			previewMu.Unlock()
-			s.invalidate()
+			s.previewInvalidate()
 		}()
 		ctx, cancel := context.WithTimeout(context.Background(), fileManagerPreviewTimeout)
 		defer cancel()
@@ -143,35 +144,45 @@ func (s *chatState) openInspectorPreview(threadID, filePath string) bool {
 }
 
 // renderFileManagerBrowserOpenButton 渲染文件头的「在浏览器打开」图标按钮。
-func renderFileManagerBrowserOpenButton(c *ui.Context, s *chatState, tab fileManagerTabSnapshot, keyPrefix string) {
+func renderFileManagerBrowserOpenButton(s *chatState, tab fileManagerTabSnapshot, keyPrefix string) {
 	threadID := fileManagerThreadID(s)
-	previewMu.Lock()
-	loading := inspectorPreviewInflight[s][threadID+"\x00"+tab.path]
-	previewMu.Unlock()
-	btn := ui.ButtonBase(c.Key(keyPrefix+"file-manager-open-browser")).
+	isLoading := func() bool {
+		if s != nil {
+			s.previewSignal().Get()
+		}
+		previewMu.Lock()
+		defer previewMu.Unlock()
+		return inspectorPreviewInflight[s][threadID+"\x00"+tab.path]
+	}
+	btn := ui.ButtonBase().Key(keyPrefix+"file-manager-open-browser").
 		Label(locale.T("sideFileOpenInBrowser")).
-		Disabled(loading).
+		Disabled(isLoading).
 		Tooltip(locale.T("sideFileOpenInBrowser")).
-		Size(ControlSM, ControlSM).
-		Radius(RadiusSM).
-		Center().
-		Shrink(0)
-	scale := motionPressScale(c, btn, "button-press-scale", !loading && btn.Pressed())
-	btn.Scale(scale, scale)
-	if btn.Hovered() {
-		btn.Background(ThemeHover(c))
-	}
-	if btn.Clicked() {
-		if threadID := fileManagerThreadID(s); threadID != "" {
-			s.openInspectorPreview(threadID, tab.path)
-		}
-	}
+		Style(
+			style.Width(ControlSM),
+			style.Height(ControlSM),
+			style.Radius(RadiusSM),
+			style.Align(style.Center),
+			style.Justify(style.Center),
+			style.NoShrink(true),
+			style.Hover(style.Background(style.Palette.Text.Alpha(0.08))),
+			style.When(func() bool { return !isLoading() && !reduceMotion() }, style.Of(
+				motionPressStyle,
+				style.Pose(style.Transform{Scale: 1}),
+				style.Pressed(style.Scale(0.975)),
+			)),
+		).
+		OnClick(func() {
+			if tid := fileManagerThreadID(s); tid != "" {
+				s.openInspectorPreview(tid, tab.path)
+			}
+		})
 	btn.Children(func() {
-		if loading {
-			LoadingIndicator(c, nil, "", IconSM)
-		} else {
-			ui.Icon(c, IconExternalLink()).Size(IconSM, IconSM).TextColor(ThemeSecondaryText(c))
-		}
+		ui.Show(isLoading, func() {
+			LoadingIndicator(nil, "", IconSM)
+		}, func() {
+			ui.Icon(IconExternalLink()).Style(style.Width(IconSM), style.Height(IconSM), style.TextColor(style.Palette.TextMuted))
+		})
 	})
 }
 
@@ -227,27 +238,24 @@ func fileManagerSVGHasExternalReference(data []byte) bool {
 }
 
 // renderFileManagerSVGPreview 用 mygo 的 SVG 绘制能力显示矢量图，按栏宽等比缩放。
-func renderFileManagerSVGPreview(c *ui.Context, tab fileManagerTabSnapshot, keyPrefix string) {
+func renderFileManagerSVGPreview(tab fileManagerTabSnapshot, keyPrefix string) {
 	if tab.svg == nil {
 		return
 	}
-	ui.Column(c.Key(keyPrefix + "file-manager-svg-col")).
-		Fill().
-		Center().
-		Padding(Space3).
+	ui.Column().Key(keyPrefix+"file-manager-svg-col").
+		Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Center), style.Padding(Space3)).
 		Children(func() {
-			img := ui.Image(c.Key(keyPrefix+"file-manager-svg"), tab.svg).
-				MaxWidthPercent(100).
-				MaxHeightPercent(100)
+			stImg := style.Of(style.MaxWidth(style.Percent(100)), style.MaxHeight(style.Percent(100)))
 			if w, h := tab.svg.Size(); w > 0 && h > 0 {
-				img.AspectRatio(w / h)
+				stImg = style.Of(stImg, style.AspectRatio(w/h))
 			}
+			ui.Image(tab.svg).Key(keyPrefix + "file-manager-svg").Style(stImg)
 		})
 }
 
 // renderFileManagerSVGToggle 渲染 SVG 的「预览/源码」切换，与 Markdown 的切换同构。
-func renderFileManagerSVGToggle(c *ui.Context, s *chatState, tab fileManagerTabSnapshot, keyPrefix string) {
-	renderFileManagerPreviewToggle(c, keyPrefix+"file-manager-svg-toggle", tab.svgPreview, func(preview bool) {
+func renderFileManagerSVGToggle(s *chatState, tab fileManagerTabSnapshot, keyPrefix string) {
+	renderFileManagerPreviewToggle(keyPrefix+"file-manager-svg-toggle", tab.svgPreview, func(preview bool) {
 		s.setFileManagerTabSVGPreview(tab.path, preview)
 	})
 }

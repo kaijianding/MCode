@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 	"mcode/internal/git"
@@ -160,16 +161,19 @@ func reviewLineSelectionHandler(dragging func() bool, begin func(editor.DiffLine
 	}
 }
 
-func configureReviewComments(c *ui.Context, s *chatState, dp *diffPanelState, key reviewDiffKey, content ReviewFileContent, view *reviewDiffView) {
+func configureReviewComments(s *chatState, dp *diffPanelState, key reviewDiffKey, content ReviewFileContent, view *reviewDiffView) {
 	refreshReviewComments(dp, key, content)
 	d := view.state
 	d.LineSelection = true
 	begin := func(lines editor.DiffLineRange) {
 		if text, ok := reviewSelectedText(content, lines); ok {
 			saveReviewCommentDraft(dp, dp.commentDraft)
+			if prev := dp.commentDraft; prev != nil {
+				prev.open = false
+			}
 			body := dp.commentDrafts[reviewCommentDraftKey{key: key, lines: lines}]
 			dp.commentDraft = &reviewCommentDraft{key: key, lines: lines, original: text, body: body, open: true}
-			s.invalidate()
+			invalidateGitPaneArea(s, "pane")
 		}
 	}
 	handleReviewLineDragFrame(dp, key, d.DraggingLines(), d.SelectedLines, begin)
@@ -189,14 +193,36 @@ func configureReviewComments(c *ui.Context, s *chatState, dp *diffPanelState, ke
 	}
 	diffPanelMu.Unlock()
 	draft := dp.commentDraft
+	var draftKey string
 	if draft != nil && draft.open && reviewSameFile(draft.key, key) {
-		d.Annotations = append(d.Annotations, editor.DiffAnnotation{Side: draft.lines.Side, Line: draft.lines.End, Height: Space1, Key: "comment-draft"})
+		// 同一行可以重新打开草稿，注解必须挂载到这次创建的草稿。
+		draftKey = fmt.Sprintf("comment-draft-%p", draft)
+		d.Annotations = append(d.Annotations, editor.DiffAnnotation{Side: draft.lines.Side, Line: draft.lines.End, Height: Space1, Key: draftKey})
 	}
-	d.RenderAnnotation = func(c *ui.Context, annotation editor.DiffAnnotation) {
-		if annotation.Key == "comment-draft" {
-			anchor := ui.Row(c.Key("review-comment-anchor")).FillWidth().Height(Space1)
-			appPopover(c, anchor, &draft.open, func() {
+	d.RenderAnnotation = func(annotation editor.DiffAnnotation) {
+		if annotation.Key == draftKey && draftKey != "" {
+			openSig := ui.NewSignal(draft.open)
+			bodySig := ui.NewSignal(draft.body)
+			if s != nil {
+				ui.Watch(gitPaneAreaSignal(s, "pane").Get, func(_, _ uint64) {
+					if openSig.Peek() != draft.open {
+						openSig.Set(draft.open)
+					}
+					if bodySig.Peek() != draft.body {
+						bodySig.Set(draft.body)
+					}
+				})
+			}
+			ui.Watch(bodySig.Get, func(v, _ string) {
+				draft.body = v
+			})
+			anchor := ui.Row().Key("review-comment-anchor").Style(style.Width(style.Fill), style.Height(Space1))
+			appPopover(anchor, openSig, func() {
+				if dp.commentDraft != draft || !draft.open {
+					return
+				}
 				draft.open = false
+				openSig.Set(false)
 				saveReviewCommentDraft(dp, draft)
 				if draft.editID > 0 {
 					draft.editID = 0
@@ -204,67 +230,106 @@ func configureReviewComments(c *ui.Context, s *chatState, dp *diffPanelState, ke
 						dp.commentDraft = nil
 					}
 				}
+				invalidateGitPaneArea(s, "pane")
 			}, func() {
-				popoverCard(c, ui.Column(c.Key("review-comment-card"))).Width(reviewCommentPopoverWidth).Padding(Space3).Gap(Space2).Children(func() {
-					ui.TextArea(c.Key("review-comment-input"), &draft.body).Label(locale.T("gitComment")).FillWidth().Height(reviewCommentBodyHeight)
+				popoverCard(ui.Column().Key("review-comment-card")).Style(style.Width(reviewCommentPopoverWidth), style.Padding(Space3), style.Gap(Space2)).Children(func() {
+					ui.TextArea(bodySig).Key("review-comment-input").Label(locale.T("gitComment")).Style(style.Width(style.Fill), style.Height(reviewCommentBodyHeight))
 					isEdit := draft.editID > 0
 					actionLabel := locale.T("commonAdd")
 					if isEdit {
 						actionLabel = locale.T("commonSave")
 					}
-					button := ui.ButtonBase(c.Key("review-comment-add")).Label(actionLabel).Disabled(strings.TrimSpace(draft.body) == "").Padding(Space2)
-					buttonScale := motionPressScale(c, button, "button-press-scale", strings.TrimSpace(draft.body) != "" && button.Pressed())
-					button.Scale(buttonScale, buttonScale)
-					if button.Clicked() && addReviewComment(dp, *draft) {
-						if !isEdit {
-							delete(dp.commentDrafts, reviewCommentDraftKey{key: draft.key, lines: draft.lines})
+					isDisabled := func() bool { return strings.TrimSpace(bodySig.Get()) == "" }
+					button := ui.ButtonBase().Key("review-comment-add").Label(actionLabel).Disabled(isDisabled).Style(
+						style.Padding(Space2),
+						composerPressStyleBind(func() bool { return !isDisabled() }),
+					)
+					button.OnClick(func() {
+						if isDisabled() {
+							return
 						}
-						draft.editID = 0
-						draft.body = ""
-						draft.open = false
-						if dp.commentDraft == draft {
-							dp.commentDraft = nil
+						draft.body = bodySig.Peek()
+						if addReviewComment(dp, *draft) {
+							if !isEdit {
+								delete(dp.commentDrafts, reviewCommentDraftKey{key: draft.key, lines: draft.lines})
+							}
+							draft.editID = 0
+							draft.body = ""
+							draft.open = false
+							bodySig.Set("")
+							openSig.Set(false)
+							if dp.commentDraft == draft {
+								dp.commentDraft = nil
+							}
+							invalidateGitPaneArea(s, "pane")
 						}
-						s.invalidate()
-					}
-					button.Children(func() { ui.Text(c, actionLabel).FontSize(uiFont(TypeFootnote)) })
+					})
+					button.Children(func() { ui.Text(actionLabel).Style(style.FontSize(uiFontBind(TypeFootnote))) })
 				})
 			})
 			return
 		}
 		if id, ok := annotation.Key.(uint64); ok {
-			renderReviewComment(c, s, dp, comments[id])
+			renderReviewComment(s, dp, comments[id])
 		}
 	}
 }
 
-func renderReviewComment(c *ui.Context, s *chatState, dp *diffPanelState, comment reviewComment) {
-	ui.Column(c.Key(fmt.Sprintf("review-comment-%d", comment.id))).FillWidth().Transition(motionCollapse(c)).Background(ThemeHover(c)).Children(func() {
-		color := ThemePrimaryText(c)
-		if comment.stale {
-			color = ThemeSecondaryText(c)
+func renderReviewComment(s *chatState, dp *diffPanelState, comment reviewComment) {
+	bindGitPaneUIContext(s, ui.Current())
+	expandedSig := ui.NewSignal(comment.expanded)
+	confirmSig := ui.NewSignal(comment.confirmDelete)
+	staleSig := ui.NewSignal(comment.stale)
+	bodySig := ui.NewSignal(comment.body)
+	syncComment := func() {
+		diffPanelMu.Lock()
+		for _, current := range dp.comments {
+			if current.id == comment.id {
+				expandedSig.Set(current.expanded)
+				confirmSig.Set(current.confirmDelete)
+				staleSig.Set(current.stale)
+				bodySig.Set(current.body)
+				break
+			}
 		}
-		ui.Row(c.Key("header")).FillWidth().Height(ControlLG).Padding(Space2).Gap(Space2).AlignItems(ui.Center).Children(func() {
-			if comment.stale {
-				ui.Text(c, locale.T("gitCommentOutdated")).FontSize(uiFont(TypeCaption)).TextColor(ThemeWarning(c))
+		diffPanelMu.Unlock()
+	}
+	if s != nil {
+		ui.Watch(gitPaneAreaSignal(s, "pane").Get, func(_, _ uint64) { syncComment() })
+	}
+
+	ui.Column().Key(fmt.Sprintf("review-comment-%d", comment.id)).Style(style.Width(style.Fill), style.Background(style.Palette.Text.Alpha(0.08)), motionCollapse()).Children(func() {
+		fg := func() style.Color {
+			if staleSig.Get() {
+				return ThemeSecondaryText()
 			}
-			label := locale.T("gitExpandComment")
-			if comment.expanded {
-				label = locale.T("gitCollapseComment")
-			}
-			summary := ui.ButtonBase(c.Key("expand")).Label(label).Grow(1).MinWidth(0)
-			if summary.Clicked() {
+			return ThemePrimaryText()
+		}
+		ui.Row().Key("header").Style(style.Width(style.Fill), style.Height(ControlLG), style.Padding(Space2), style.Gap(Space2), style.Align(style.Center)).Children(func() {
+			ui.Show(staleSig.Get, func() {
+				ui.Text(locale.T("gitCommentOutdated")).Style(style.FontSize(uiFontBind(TypeCaption)), style.TextColor(style.Palette.Warning))
+			})
+			summary := ui.ButtonBase().Key("expand").Label(func() string {
+				if expandedSig.Get() {
+					return locale.T("gitCollapseComment")
+				}
+				return locale.T("gitExpandComment")
+			}).Style(style.Grow(1), style.MinWidth(0))
+			summary.OnClick(func() {
 				diffPanelMu.Lock()
 				for _, current := range dp.comments {
 					if current.id == comment.id {
 						current.expanded = !current.expanded
+						expandedSig.Set(current.expanded)
 						break
 					}
 				}
 				diffPanelMu.Unlock()
-				s.invalidate()
-			}
-			summary.Children(func() { ui.Text(c, comment.body).SingleLine().FontSize(uiFont(TypeFootnote)).TextColor(color) })
+				invalidateGitPaneArea(s, "pane")
+			})
+			summary.Children(func() {
+				ui.Text(bodySig.Get).Style(style.SingleLine(true), style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(func() style.Color { return fg() }))
+			})
 			if comment.key.path != "" {
 				line := max(1, comment.lines.Start+1)
 				endLine := max(line, comment.lines.End+1)
@@ -273,29 +338,31 @@ func renderReviewComment(c *ui.Context, s *chatState, dp *diffPanelState, commen
 					lineText = fmt.Sprintf("L%d-%d", line, endLine)
 				}
 				jumpLabel := locale.T("gitJumpToLocation", "path", comment.key.path, "line", line)
-				Button(c, ButtonOpts{
-					Key:     "jump",
-					Text:    lineText,
-					Label:   jumpLabel,
-					Tooltip: jumpLabel,
-					Variant: ButtonGhost,
-					Size:    ControlXS,
-					OnClick: func() {
-						if s != nil {
-							s.openFileAtLocation(fileJumpRequest{
-								Path:     comment.key.path,
-								WorkDir:  comment.key.workspace,
-								ThreadID: comment.key.threadID,
-								Line:     line,
-								EndLine:  endLine,
-								Target:   fileJumpBuiltIn,
-							})
-						}
-					},
-				}).Shrink(0)
+				ui.Box().Style(style.NoShrink(true)).Children(func() {
+					Button(ButtonOpts{
+						Key:     "jump",
+						Text:    lineText,
+						Label:   jumpLabel,
+						Tooltip: jumpLabel,
+						Variant: ButtonGhost,
+						Size:    ControlXS,
+						OnClick: func() {
+							if s != nil {
+								s.openFileAtLocation(fileJumpRequest{
+									Path:     comment.key.path,
+									WorkDir:  comment.key.workspace,
+									ThreadID: comment.key.threadID,
+									Line:     line,
+									EndLine:  endLine,
+									Target:   fileJumpBuiltIn,
+								})
+							}
+						},
+					})
+				})
 			}
-			if comment.confirmDelete {
-				Button(c, ButtonOpts{
+			ui.Show(confirmSig.Get, func() {
+				Button(ButtonOpts{
 					Key:     "delete-confirm",
 					Text:    locale.T("gitConfirmDelete"),
 					Label:   locale.T("gitConfirmDelete"),
@@ -305,10 +372,10 @@ func renderReviewComment(c *ui.Context, s *chatState, dp *diffPanelState, commen
 						diffPanelMu.Lock()
 						dp.comments = slices.DeleteFunc(dp.comments, func(item *reviewComment) bool { return item.id == comment.id })
 						diffPanelMu.Unlock()
-						s.invalidate()
+						invalidateGitPaneArea(s, "pane")
 					},
 				})
-				Button(c, ButtonOpts{
+				Button(ButtonOpts{
 					Key:     "delete-cancel",
 					Text:    locale.T("commonCancel"),
 					Label:   locale.T("gitCancelDelete"),
@@ -319,53 +386,62 @@ func renderReviewComment(c *ui.Context, s *chatState, dp *diffPanelState, commen
 						for _, current := range dp.comments {
 							if current.id == comment.id {
 								current.confirmDelete = false
+								confirmSig.Set(false)
 								break
 							}
 						}
 						diffPanelMu.Unlock()
-						s.invalidate()
+						invalidateGitPaneArea(s, "pane")
 					},
 				})
-			} else {
-				editButton := ui.ButtonBase(c.Key("edit")).Label(locale.T("commonEdit")).Padding(Space1)
-				editScale := motionPressScale(c, editButton, "button-press-scale", editButton.Pressed())
-				editButton.Scale(editScale, editScale)
-				if editButton.Clicked() {
+			})
+			ui.Show(func() bool { return !confirmSig.Get() }, func() {
+				editButton := ui.ButtonBase().Key("edit").Label(locale.T("commonEdit")).Style(
+					style.Padding(Space1),
+					composerPressStyle(true),
+				)
+				editButton.OnClick(func() {
 					saveReviewCommentDraft(dp, dp.commentDraft)
 					dp.commentDraft = &reviewCommentDraft{
 						editID:   int(comment.id),
 						key:      comment.key,
 						lines:    comment.lines,
 						original: comment.original,
-						body:     comment.body,
+						body:     bodySig.Peek(),
 						open:     true,
 					}
-					s.invalidate()
-				}
-				editButton.Children(func() { ui.Icon(c, IconPencilLine()).Size(IconSM, IconSM).TextColor(ThemeSecondaryText(c)) })
+					invalidateGitPaneArea(s, "pane")
+				})
+				editButton.Children(func() {
+					ui.Icon(IconPencilLine()).Style(style.Width(IconSM), style.Height(IconSM), style.TextColor(style.Palette.TextMuted))
+				})
 
-				button := ui.ButtonBase(c.Key("delete")).Label(locale.T("gitDeleteComment")).Padding(Space1)
-				buttonScale := motionPressScale(c, button, "button-press-scale", button.Pressed())
-				button.Scale(buttonScale, buttonScale)
-				if button.Clicked() {
+				button := ui.ButtonBase().Key("delete").Label(locale.T("gitDeleteComment")).Style(
+					style.Padding(Space1),
+					composerPressStyle(true),
+				)
+				button.OnClick(func() {
 					diffPanelMu.Lock()
 					for _, current := range dp.comments {
 						if current.id == comment.id {
 							current.confirmDelete = true
+							confirmSig.Set(true)
 							break
 						}
 					}
 					diffPanelMu.Unlock()
-					s.invalidate()
-				}
-				button.Children(func() { ui.Icon(c, IconX()).Size(IconSM, IconSM).TextColor(ThemeSecondaryText(c)) })
-			}
-		})
-		if comment.expanded {
-			ui.Scroll(c.Key("body")).FillWidth().Height(reviewCommentBodyHeight).Padding(Space2).Transition(motionCollapse(c)).Children(func() {
-				ui.Text(c, comment.body).FontSize(uiFont(TypeFootnote)).TextColor(color)
+					invalidateGitPaneArea(s, "pane")
+				})
+				button.Children(func() {
+					ui.Icon(IconX()).Style(style.Width(IconSM), style.Height(IconSM), style.TextColor(style.Palette.TextMuted))
+				})
 			})
-		}
+		})
+		ui.Show(expandedSig.Get, func() {
+			ui.ScrollView().Key("body").Style(style.Width(style.Fill), style.Height(reviewCommentBodyHeight), style.Padding(Space2), motionCollapse()).Children(func() {
+				ui.Text(bodySig.Get).Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(func() style.Color { return fg() }))
+			})
+		})
 	})
 }
 
@@ -376,7 +452,7 @@ func reviewCommentHeight(comment reviewComment) float32 {
 	return ControlLG
 }
 
-func renderReviewOrphanComments(c *ui.Context, s *chatState, dp *diffPanelState, key reviewDiffKey, content ReviewFileContent) {
+func renderReviewOrphanComments(s *chatState, dp *diffPanelState, key reviewDiffKey, content ReviewFileContent) {
 	diffPanelMu.Lock()
 	var comments []reviewComment
 	for _, comment := range dp.comments {
@@ -388,9 +464,9 @@ func renderReviewOrphanComments(c *ui.Context, s *chatState, dp *diffPanelState,
 	}
 	diffPanelMu.Unlock()
 	if len(comments) > 0 {
-		ui.Scroll(c.Key("review-expired-comments")).FillWidth().MaxHeight(reviewExpiredCommentsMaxHeight).Children(func() {
+		ui.ScrollView().Key("review-expired-comments").Style(style.Width(style.Fill), style.MaxHeight(reviewExpiredCommentsMaxHeight)).Children(func() {
 			for _, comment := range comments {
-				renderReviewComment(c, s, dp, comment)
+				renderReviewComment(s, dp, comment)
 			}
 		})
 	}
@@ -478,7 +554,7 @@ func reviewCommentsAddToConversation(s *chatState, dp *diffPanelState, threadID 
 			diffPanelMu.Lock()
 			dp.commentBatch = false
 			diffPanelMu.Unlock()
-			s.invalidate()
+			invalidateGitPaneArea(s, "pane")
 		}()
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
@@ -584,17 +660,17 @@ func reviewCommentsActionState(s *chatState, dp *diffPanelState, tid string) (co
 	return count, queueable, busy, count > 0
 }
 
-func renderReviewCommentsActionButton(c *ui.Context, s *chatState, dp *diffPanelState, tid string, count, queueable int, busy bool) {
+func renderReviewCommentsActionButton(s *chatState, dp *diffPanelState, tid string, count, queueable int, busy bool) {
 	label := locale.T("gitAddCommentsToChatCount", "count", count)
-	Button(c, ButtonOpts{Key: "review-comments-attach", Text: label, Variant: ButtonSecondary, Size: ControlSM, Disabled: busy || queueable == 0, OnClick: func() { reviewCommentsAddToConversation(s, dp, tid) }})
+	Button(ButtonOpts{Key: "review-comments-attach", Text: label, Variant: ButtonSecondary, Size: ControlSM, Disabled: func() bool { return busy || queueable == 0 }, OnClick: func() { reviewCommentsAddToConversation(s, dp, tid) }})
 }
 
-func renderReviewCommentsAction(c *ui.Context, s *chatState, dp *diffPanelState, tid string) {
+func renderReviewCommentsAction(s *chatState, dp *diffPanelState, tid string) {
 	count, queueable, busy, show := reviewCommentsActionState(s, dp, tid)
 	if !show {
 		return
 	}
-	renderReviewCommentsActionButton(c, s, dp, tid, count, queueable, busy)
+	renderReviewCommentsActionButton(s, dp, tid, count, queueable, busy)
 }
 
 func reviewCommentsToPR(comments []reviewComment) []git.PRReviewComment {
@@ -649,7 +725,7 @@ func startReviewPRAI(s *chatState, dp *diffPanelState, tid string) bool {
 	dp.prAIBusy = number
 	dp.prAIErr, dp.prAIErrNumber = "", 0
 	diffPanelMu.Unlock()
-	s.invalidate()
+	invalidateGitPaneArea(s, "pane")
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 		defer cancel()
@@ -688,13 +764,13 @@ func startReviewPRAI(s *chatState, dp *diffPanelState, tid string) bool {
 		dp.prAIBusy = 0
 		if dp.scope != "pr" || dp.prNumber != number {
 			diffPanelMu.Unlock()
-			s.invalidate()
+			invalidateGitPaneArea(s, "pane")
 			return
 		}
 		if err != nil {
 			dp.prAIErr, dp.prAIErrNumber = err.Error(), number
 			diffPanelMu.Unlock()
-			s.invalidate()
+			invalidateGitPaneArea(s, "pane")
 			return
 		}
 		dp.prAIErr, dp.prAIErrNumber = "", 0
@@ -720,7 +796,7 @@ func startReviewPRAI(s *chatState, dp *diffPanelState, tid string) bool {
 		if len(comments) == 0 {
 			s.setToast(locale.T("gitPRAIReviewNoIssues"))
 		}
-		s.invalidate()
+		invalidateGitPaneArea(s, "pane")
 	}()
 	return true
 }
@@ -744,7 +820,7 @@ func submitReviewPR(s *chatState, dp *diffPanelState, tid, event string) bool {
 	number := dp.prNumber
 	dp.prReviewNumber, dp.prReviewEvent, dp.prReviewErr = number, event, ""
 	diffPanelMu.Unlock()
-	s.invalidate()
+	invalidateGitPaneArea(s, "pane")
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
@@ -773,112 +849,162 @@ func submitReviewPR(s *chatState, dp *diffPanelState, tid, event string) bool {
 				s.setToast(msg)
 			}
 		}
-		s.invalidate()
+		invalidateGitPaneArea(s, "pane")
 	}()
 	return true
 }
 
-func renderReviewPRAction(c *ui.Context, s *chatState, dp *diffPanelState, tid string) {
+func renderReviewPRAction(s *chatState, dp *diffPanelState, tid string) {
 	if _, ok := s.client.(reviewPRClient); !ok {
 		return
 	}
+	bindGitPaneUIContext(s, ui.Current())
 	_, ai := s.client.(reviewPRAIClient)
 	workspace := reviewWorkspace(s, tid)
-	diffPanelMu.Lock()
-	count := len(reviewPRComments(dp, tid, workspace))
-	body := dp.prReviewBody
-	busy, errText := dp.prReviewEvent, dp.prReviewErr
-	approveConfirm := dp.prApproveConfirm
-	current := dp.prReviewNumber == dp.prNumber
-	if !current {
-		errText = ""
+	bodySig := ui.NewSignal("")
+	countSig := ui.NewSignal(0)
+	busySig := ui.NewSignal("")
+	errTextSig := ui.NewSignal("")
+	approveConfirmSig := ui.NewSignal(0)
+	currentSig := ui.NewSignal(false)
+	aiBusySig := ui.NewSignal(0)
+	aiErrSig := ui.NewSignal("")
+	numberSig := ui.NewSignal(0)
+
+	syncPR := func() {
+		diffPanelMu.Lock()
+		count := len(reviewPRComments(dp, tid, workspace))
+		body := dp.prReviewBody
+		busy, errText := dp.prReviewEvent, dp.prReviewErr
+		approveConfirm := dp.prApproveConfirm
+		current := dp.prReviewNumber == dp.prNumber
+		if !current {
+			errText = ""
+		}
+		aiBusy, aiErr, aiErrNumber, number := dp.prAIBusy, dp.prAIErr, dp.prAIErrNumber, dp.prNumber
+		diffPanelMu.Unlock()
+		if aiErrNumber != number {
+			aiErr = ""
+		}
+		if bodySig.Peek() != body {
+			bodySig.Set(body)
+		}
+		countSig.Set(count)
+		busySig.Set(busy)
+		errTextSig.Set(errText)
+		approveConfirmSig.Set(approveConfirm)
+		currentSig.Set(current)
+		aiBusySig.Set(aiBusy)
+		aiErrSig.Set(aiErr)
+		numberSig.Set(number)
 	}
-	aiBusy, aiErr, aiErrNumber, number := dp.prAIBusy, dp.prAIErr, dp.prAIErrNumber, dp.prNumber
-	diffPanelMu.Unlock()
-	if aiErrNumber != number {
-		aiErr = ""
+	if s != nil {
+		ui.Watch(gitPaneAreaSignal(s, "pane").Get, func(_, _ uint64) { syncPR() })
 	}
-	confirmingApprove := number > 0 && approveConfirm == number
-	showLoading := ai && number > 0 && aiBusy == number
-	canSubmit := count > 0 || strings.TrimSpace(body) != ""
-	ui.Row(c.Key("review-pr-actions")).FillWidth().Wrap().Gap(Space2).AlignItems(ui.Center).Children(func() {
-		TextField(c, TextFieldProps{
-			Key:         "review-pr-body",
-			Value:       &body,
-			Placeholder: locale.T("gitPRReviewSummaryPlaceholder"),
-			Label:       locale.T("gitPRReviewSummaryPlaceholder"),
-			Size:        ControlSM,
-			Grow:        true,
-			MinWidth:    120,
-			Disabled:    current && busy != "",
-			OnChange: func(v string) {
-				diffPanelMu.Lock()
-				dp.prReviewBody = v
-				diffPanelMu.Unlock()
-				s.invalidate()
-			},
+
+	canSubmit := func() bool { return countSig.Get() > 0 || strings.TrimSpace(bodySig.Get()) != "" }
+	ui.Column().Key("review-pr-actions").Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(Space2)).Children(func() {
+		ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(Space2)).Children(func() {
+			TextField(TextFieldProps{
+				Key:         "review-pr-body",
+				Value:       bodySig,
+				Placeholder: locale.T("gitPRReviewSummaryPlaceholder"),
+				Label:       locale.T("gitPRReviewSummaryPlaceholder"),
+				Size:        ControlSM,
+				Grow:        true,
+				MinWidth:    120,
+				Disabled:    func() bool { return currentSig.Get() && busySig.Get() != "" },
+				OnChange: func(v string) {
+					diffPanelMu.Lock()
+					dp.prReviewBody = v
+					diffPanelMu.Unlock()
+					invalidateGitPaneArea(s, "pane")
+				},
+			})
+			ui.Show(func() bool { return countSig.Get() > 0 }, func() {
+				ui.Text(func() string {
+					return locale.T("gitReviewCommentsCount", "count", countSig.Get())
+				}).Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.NoShrink(true))
+			})
 		})
-		if count > 0 {
-			ui.Text(c, locale.T("gitReviewCommentsCount", "count", count)).FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c)).SingleLine().Shrink(0)
-		}
-		for _, action := range []struct{ event, title string }{{"comment", locale.T("gitComment")}, {"request-changes", locale.T("gitRequestChanges")}} {
-			event := action.event
-			disabled := (busy != "" && (!current || busy != event)) || !canSubmit
-			Button(c, ButtonOpts{Key: "review-pr-" + event, Text: action.title, Variant: ButtonSecondary, Size: ControlSM, Loading: current && busy == event, Disabled: disabled, OnClick: func() { submitReviewPR(s, dp, tid, event) }})
-		}
-		if confirmingApprove {
-			Button(c, ButtonOpts{
-				Key:      "review-pr-approve-confirm",
-				Text:     locale.T("gitConfirmApprove"),
-				Variant:  ButtonPrimary,
-				Size:     ControlSM,
-				Loading:  current && busy == "approve",
-				Disabled: busy != "" && (!current || busy != "approve"),
-				OnClick:  func() { submitReviewPR(s, dp, tid, "approve") },
-			})
-			Button(c, ButtonOpts{
-				Key:      "review-pr-approve-cancel",
-				Text:     locale.T("commonCancel"),
-				Variant:  ButtonGhost,
-				Size:     ControlSM,
-				Disabled: busy != "",
-				OnClick: func() {
-					diffPanelMu.Lock()
-					dp.prApproveConfirm = 0
-					diffPanelMu.Unlock()
-					s.invalidate()
-				},
-			})
-		} else {
-			Button(c, ButtonOpts{
-				Key:      "review-pr-approve",
-				Text:     locale.T("gitApprove"),
-				Variant:  ButtonPrimary,
-				Size:     ControlSM,
-				Loading:  current && busy == "approve",
-				Disabled: busy != "" && (!current || busy != "approve"),
-				OnClick: func() {
-					diffPanelMu.Lock()
-					if dp.scope == "pr" && dp.prNumber > 0 && dp.prReviewEvent == "" {
-						dp.prApproveConfirm = dp.prNumber
-					}
-					diffPanelMu.Unlock()
-					s.invalidate()
-				},
-			})
-		}
-		if showLoading {
-			LoadingIndicator(c, "review-pr-ai-loading", locale.T("gitPRAIReviewing"), IconSM)
-		}
-		if aiErr != "" {
-			ui.Text(c, aiErr).FontSize(uiFont(TypeCaption)).TextColor(ThemeDanger(c)).Shrink(1).MinWidth(0)
-			if ai {
-				Button(c, ButtonOpts{Key: "review-pr-ai-retry", Text: locale.T("commonRetry"), Variant: ButtonGhost, Size: ControlSM, Disabled: aiBusy != 0, OnClick: func() { startReviewPRAI(s, dp, tid) }})
+		ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Wrap(true), style.Gap(Space2)).Children(func() {
+			actionPadding := style.Padding(0, Space4)
+			for _, action := range []struct{ event, title string }{{"comment", locale.T("gitComment")}, {"request-changes", locale.T("gitRequestChanges")}} {
+				event := action.event
+				Button(ButtonOpts{
+					Key:      "review-pr-" + event,
+					Text:     action.title,
+					Variant:  ButtonSecondary,
+					Size:     ControlSM,
+					Loading:  func() bool { return currentSig.Get() && busySig.Get() == event },
+					Disabled: func() bool { b := busySig.Get(); return (b != "" && (!currentSig.Get() || b != event)) || !canSubmit() },
+					OnClick:  func() { submitReviewPR(s, dp, tid, event) },
+				}).Style(style.NoShrink(true), actionPadding)
 			}
-		}
-		if errText != "" {
-			ui.Text(c, errText).FontSize(uiFont(TypeCaption)).TextColor(ThemeDanger(c)).Shrink(1).MinWidth(0)
-		}
+			confirmingApprove := func() bool {
+				n := numberSig.Get()
+				return n > 0 && approveConfirmSig.Get() == n
+			}
+			ui.Show(confirmingApprove, func() {
+				Button(ButtonOpts{
+					Key:      "review-pr-approve-confirm",
+					Text:     locale.T("gitConfirmApprove"),
+					Variant:  ButtonPrimary,
+					Size:     ControlSM,
+					Loading:  func() bool { return currentSig.Get() && busySig.Get() == "approve" },
+					Disabled: func() bool { b := busySig.Get(); return b != "" && (!currentSig.Get() || b != "approve") },
+					OnClick:  func() { submitReviewPR(s, dp, tid, "approve") },
+				}).Style(style.NoShrink(true), actionPadding)
+				Button(ButtonOpts{
+					Key:      "review-pr-approve-cancel",
+					Text:     locale.T("commonCancel"),
+					Variant:  ButtonGhost,
+					Size:     ControlSM,
+					Disabled: func() bool { return busySig.Get() != "" },
+					OnClick: func() {
+						diffPanelMu.Lock()
+						dp.prApproveConfirm = 0
+						diffPanelMu.Unlock()
+						invalidateGitPaneArea(s, "pane")
+					},
+				}).Style(style.NoShrink(true), actionPadding)
+			})
+			ui.Show(func() bool { return !confirmingApprove() }, func() {
+				Button(ButtonOpts{
+					Key:      "review-pr-approve",
+					Text:     locale.T("gitApprove"),
+					Variant:  ButtonPrimary,
+					Size:     ControlSM,
+					Loading:  func() bool { return currentSig.Get() && busySig.Get() == "approve" },
+					Disabled: func() bool { b := busySig.Get(); return b != "" && (!currentSig.Get() || b != "approve") },
+					OnClick: func() {
+						diffPanelMu.Lock()
+						if dp.scope == "pr" && dp.prNumber > 0 && dp.prReviewEvent == "" {
+							dp.prApproveConfirm = dp.prNumber
+						}
+						diffPanelMu.Unlock()
+						invalidateGitPaneArea(s, "pane")
+					},
+				}).Style(style.NoShrink(true), actionPadding)
+			})
+			ui.Show(func() bool {
+				n := numberSig.Get()
+				return ai && n > 0 && aiBusySig.Get() == n
+			}, func() {
+				LoadingIndicator("review-pr-ai-loading", locale.T("gitPRAIReviewing"), IconSM)
+			})
+			ui.Show(func() bool { return aiErrSig.Get() != "" }, func() {
+				if ai {
+					Button(ButtonOpts{Key: "review-pr-ai-retry", Text: locale.T("commonRetry"), Variant: ButtonGhost, Size: ControlSM, Disabled: func() bool { return aiBusySig.Get() != 0 }, OnClick: func() { startReviewPRAI(s, dp, tid) }}).Style(style.NoShrink(true), actionPadding)
+				}
+			})
+		})
+		ui.Show(func() bool { return aiErrSig.Get() != "" }, func() {
+			ui.Text(aiErrSig.Get).Style(style.Width(style.Fill), style.FontSize(uiFontBind(TypeCaption)), style.TextColor(style.Palette.Danger), style.MinWidth(0))
+		})
+		ui.Show(func() bool { return errTextSig.Get() != "" }, func() {
+			ui.Text(errTextSig.Get).Style(style.Width(style.Fill), style.FontSize(uiFontBind(TypeCaption)), style.TextColor(style.Palette.Danger), style.MinWidth(0))
+		})
 	})
 }
 
@@ -931,5 +1057,5 @@ func selectReviewFileAt(s *chatState, dp *diffPanelState, tid, path string) {
 	dp.selectedPath = path
 	diffPanelMu.Unlock()
 	rememberReviewPreference(s, dp, tid)
-	s.invalidate()
+	invalidateGitPaneArea(s, "pane")
 }

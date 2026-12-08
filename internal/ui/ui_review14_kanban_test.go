@@ -11,7 +11,7 @@ func TestUIReview14_AutomationDeleteConfirm(t *testing.T) {
 	auto := testAutomation("auto-del-1", "p1")
 	fake.SetAutomations([]Automation{auto})
 	tt, _ := newWorkspaceTester(t, fake, "automations")
-	waitFor(t, tt, func() bool { return tt.HasText(auto.Name) })
+	waitFor(t, tt, func() bool { return hasText(tt, auto.Name) })
 
 	if err := tt.Click(auto.Name); err != nil {
 		t.Fatal(err)
@@ -25,7 +25,7 @@ func TestUIReview14_AutomationDeleteConfirm(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	waitFor(t, tt, func() bool { return tt.HasText("删除自动化？") })
+	waitFor(t, tt, func() bool { return hasText(tt, "删除自动化？") })
 	if got := len(fake.DeleteAutomationCalls()); got != 0 {
 		t.Fatalf("点删除后不应立即调用 DeleteAutomation，实际调用 %d 次", got)
 	}
@@ -33,7 +33,7 @@ func TestUIReview14_AutomationDeleteConfirm(t *testing.T) {
 	if err := tt.Click("取消"); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, tt, func() bool { return !tt.HasText("删除自动化？") })
+	waitFor(t, tt, func() bool { return !hasText(tt, "删除自动化？") })
 	if got := len(fake.DeleteAutomationCalls()); got != 0 {
 		t.Fatalf("取消后不应调用 DeleteAutomation，实际调用 %d 次", got)
 	}
@@ -45,7 +45,7 @@ func TestUIReview14_AutomationDeleteConfirm(t *testing.T) {
 	if err := tt.Click("删除"); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, tt, func() bool { return tt.HasText("删除自动化？") })
+	waitFor(t, tt, func() bool { return hasText(tt, "删除自动化？") })
 	if err := tt.Click("删除"); err != nil {
 		t.Fatal(err)
 	}
@@ -94,9 +94,9 @@ func TestUIReview14_KanbanDetailEmptyNotesHidesLabel(t *testing.T) {
 		ks.detailTaskID = task.ID
 		ks.detailTab = "result"
 
-		tt := ui.NewTester(func(c *ui.Context) { renderTaskDetailContent(c, s, ks) }, 640, 480)
+		tt := ui.NewTester(func() { renderTaskDetailContent(s, ks) }, 640, 480)
 		tt.Frame()
-		if tt.HasText("需求") {
+		if hasText(tt, "需求") {
 			t.Fatalf("Notes=%q 时不应显示「需求」: %v", notes, tt.Texts())
 		}
 		s.close()
@@ -117,12 +117,12 @@ func TestUIReview14_KanbanDetailEmptyNotesHidesLabel(t *testing.T) {
 	ks.detailTaskID = task.ID
 	ks.detailTab = "result"
 
-	tt := ui.NewTester(func(c *ui.Context) { renderTaskDetailContent(c, s, ks) }, 640, 480)
+	tt := ui.NewTester(func() { renderTaskDetailContent(s, ks) }, 640, 480)
 	tt.Frame()
-	if !tt.HasText("实现缓存逻辑") {
+	if !hasText(tt, "实现缓存逻辑") {
 		t.Fatalf("应显示备注正文，实际文本：%v", tt.Texts())
 	}
-	if tt.HasText("需求:") || tt.HasText("需求：") {
+	if hasText(tt, "需求:") || hasText(tt, "需求：") {
 		t.Fatalf("不应再显示「需求:」前缀，实际文本：%v", tt.Texts())
 	}
 }
@@ -141,7 +141,7 @@ func TestUIReview14_KanbanInterruptConfirm(t *testing.T) {
 	fake.SetKanbanBoard(KanbanBoard{Tasks: []KanbanTask{task}})
 
 	tt, _ := newWorkspaceTester(t, fake, "tasks")
-	waitFor(t, tt, func() bool { return tt.HasText(task.Title) })
+	waitFor(t, tt, func() bool { return hasText(tt, task.Title) })
 	hoverKanbanCard(t, tt, task.Title)
 
 	if err := tt.Click("kanban-task-" + task.ID + "-more"); err != nil {
@@ -152,7 +152,7 @@ func TestUIReview14_KanbanInterruptConfirm(t *testing.T) {
 		t.Fatalf("click interrupt failed: %v", err)
 	}
 
-	waitFor(t, tt, func() bool { return tt.HasText("中断并重置为待办？") })
+	waitFor(t, tt, func() bool { return hasText(tt, "中断并重置为待办？") })
 	if got := len(fake.MoveTaskCalls()); got != 0 {
 		t.Fatalf("点中断后不应立即调用 MoveTask，实际调用 %d 次", got)
 	}
@@ -187,7 +187,7 @@ func TestUIReview14_KanbanInterruptComplete(t *testing.T) {
 	fake.SetKanbanBoard(KanbanBoard{Tasks: []KanbanTask{task}})
 
 	tt, _ := newWorkspaceTester(t, fake, "tasks")
-	waitFor(t, tt, func() bool { return tt.HasText(task.Title) })
+	waitFor(t, tt, func() bool { return hasText(tt, task.Title) })
 	hoverKanbanCard(t, tt, task.Title)
 
 	if err := tt.Click("kanban-task-" + task.ID + "-more"); err != nil {
@@ -198,7 +198,7 @@ func TestUIReview14_KanbanInterruptComplete(t *testing.T) {
 		t.Fatalf("click rescue complete failed: %v", err)
 	}
 
-	waitFor(t, tt, func() bool { return tt.HasText("中断并标记完成？") })
+	waitFor(t, tt, func() bool { return hasText(tt, "中断并标记完成？") })
 	if got := len(fake.MoveTaskCalls()); got != 0 {
 		t.Fatalf("点中断并标记完成后不应立即调用 MoveTask，实际调用 %d 次", got)
 	}
@@ -220,6 +220,7 @@ func TestUIReview14_KanbanInterruptComplete(t *testing.T) {
 }
 
 func TestUIReview14_KanbanGoalCancelConfirm(t *testing.T) {
+	setAppReduceMotion(t, true)
 	fake := NewFakeClient()
 	goal := KanbanGoal{ID: "goal-cancel-1", ProjectID: "p1", Title: "待取消目标", Status: "running", Revision: 3}
 	fake.SetKanbanBoard(KanbanBoard{Goals: []KanbanGoal{goal}})
@@ -231,16 +232,16 @@ func TestUIReview14_KanbanGoalCancelConfirm(t *testing.T) {
 	ks.goalDetailOpen = true
 	ks.board.Goals = []KanbanGoal{goal}
 
-	tt := ui.NewTester(func(c *ui.Context) { renderGoalDetailContent(c, s, ks) }, 840, 520)
+	tt := ui.NewTester(func() { renderGoalDetailContent(s, ks) }, 840, 520)
 	tt.Frame()
 	if err := tt.Click("取消目标"); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, tt, func() bool { return tt.HasText("取消该目标？") })
+	waitFor(t, tt, func() bool { return hasText(tt, "取消该目标？") })
 	if len(fake.GoalCalls()) != 0 {
 		t.Fatalf("点取消目标后不应立即调用 CancelGoal: %+v", fake.GoalCalls())
 	}
-	if err := tt.Click("kanban-goal-cancel-confirm-yes-" + goal.ID); err != nil {
+	if err := tt.Click("kanban-goal-cancel-confirm-yes"); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, tt, func() bool { return len(fake.GoalCalls()) == 1 })
@@ -251,11 +252,12 @@ func TestUIReview14_KanbanGoalCancelConfirm(t *testing.T) {
 }
 
 func TestUIReview14_KanbanCardEmptyTitleFallbackAndBusy(t *testing.T) {
+	setAppReduceMotion(t, true)
 	s := newChatState(NewFakeClient())
 	defer s.close()
 	ks := getKanbanState(s)
 	task := KanbanTask{ID: "empty-title", ProjectID: "p1", Title: "", Status: "todo", Column: "todo", CanStart: true, CanMove: true}
-	tt := ui.NewTester(func(c *ui.Context) { renderTaskCard(c, s, ks, task, kanbanTaskCardState{}) }, 400, 200)
+	tt := ui.NewTester(func() { renderTaskCard(s, ks, task, kanbanTaskCardState{}) }, 400, 200)
 	tt.Frame()
 	if _, ok := tt.Find("任务"); !ok {
 		t.Fatal("空标题卡片应回退到无障碍标签「任务」")
@@ -269,9 +271,13 @@ func TestUIReview14_KanbanCardEmptyTitleFallbackAndBusy(t *testing.T) {
 	if err := tt.RightClick("任务"); err != nil {
 		t.Fatal(err)
 	}
-	for _, item := range tt.Menu() {
+	items := tt.Menu()
+	if len(items) == 0 {
+		t.Fatal("忙碌卡片仍应提供查看详情的右键菜单")
+	}
+	for _, item := range items {
 		if item == "开始" || item == "移动到 待审阅" || item == "移动到 已完成" {
-			t.Fatalf("忙碌卡片右键菜单不应出现可操作项: %v", tt.Menu())
+			t.Fatalf("忙碌卡片右键菜单不应出现可操作项: %v", items)
 		}
 	}
 }

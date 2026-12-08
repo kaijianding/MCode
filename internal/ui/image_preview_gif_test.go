@@ -36,15 +36,13 @@ func waitForPreviewCondition(t *testing.T, tt *ui.Tester, desc string, cond func
 	t.Helper()
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
-		if tt.FramePending() {
-			tt.Frame()
-		}
+		tt.Frame()
 		if cond() {
 			return
 		}
 		time.Sleep(2 * time.Millisecond)
 	}
-	if tt.FramePending() {
+	if tt.FrameRequested() {
 		tt.Frame()
 	}
 	if !cond() {
@@ -63,9 +61,10 @@ func TestImagePreviewGIF_AnimatedPlaysAndCloses(t *testing.T) {
 	s.imagePreview = &imagePreviewState{url: path, alt: "anim-gif"}
 
 	builds := 0
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		s.bindUIContext(ui.Current())
 		builds++
-		renderImagePreviewOverlay(c, s)
+		renderImagePreviewOverlay(s)
 	}, 400, 300)
 
 	waitForPreviewCondition(t, tt, "多帧 GIF 创建播放器", func() bool {
@@ -93,7 +92,7 @@ func TestImagePreviewGIF_AnimatedPlaysAndCloses(t *testing.T) {
 	switched := false
 	for time.Now().Before(deadline) {
 		tt.Advance(110 * time.Millisecond)
-		if tt.FramePending() {
+		if tt.FrameRequested() {
 			tt.Frame()
 		}
 		if tt.Image().RGBAAt(cx, cy) != firstPixel {
@@ -116,7 +115,7 @@ func TestImagePreviewGIF_AnimatedPlaysAndCloses(t *testing.T) {
 	if builds != buildsAfterClose {
 		t.Fatalf("关闭预览并推进时钟后不应继续重建视图：%d -> %d", buildsAfterClose, builds)
 	}
-	if tt.FramePending() {
+	if tt.FrameRequested() {
 		t.Fatal("关闭预览后不应继续请求下一帧")
 	}
 }
@@ -132,9 +131,10 @@ func TestImagePreviewGIF_SingleFrameNoPlayer(t *testing.T) {
 	s.imagePreview = &imagePreviewState{url: path, alt: "single-gif"}
 
 	builds := 0
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		s.bindUIContext(ui.Current())
 		builds++
-		renderImagePreviewOverlay(c, s)
+		renderImagePreviewOverlay(s)
 	}, 400, 300)
 
 	waitForPreviewCondition(t, tt, "单帧 GIF 加载完成", func() bool {
@@ -154,8 +154,8 @@ func TestImagePreviewGIF_SingleFrameNoPlayer(t *testing.T) {
 	}
 	buildsDone := builds
 	tt.Advance(time.Second)
-	if builds != buildsDone || tt.FramePending() {
-		t.Fatalf("单帧 GIF 推进时钟后不应请求下一帧：builds %d->%d, pending=%v", buildsDone, builds, tt.FramePending())
+	if builds != buildsDone || tt.FrameRequested() {
+		t.Fatalf("单帧 GIF 推进时钟后不应请求下一帧：builds %d->%d, pending=%v", buildsDone, builds, tt.FrameRequested())
 	}
 }
 
@@ -170,9 +170,10 @@ func TestImagePreviewGIF_ReduceMotionNoPlayer(t *testing.T) {
 	s.imagePreview = &imagePreviewState{url: path, alt: "reduced-gif"}
 
 	builds := 0
-	tt := ui.NewTesterWith(func(c *ui.Context) {
+	tt := ui.NewTesterWith(func() {
+		s.bindUIContext(ui.Current())
 		builds++
-		renderImagePreviewOverlay(c, s)
+		renderImagePreviewOverlay(s)
 	}, 400, 300, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 
 	waitForPreviewCondition(t, tt, "减少动效下 GIF 首帧加载完成", func() bool {
@@ -197,8 +198,8 @@ func TestImagePreviewGIF_ReduceMotionNoPlayer(t *testing.T) {
 	}
 	buildsDone := builds
 	tt.Advance(time.Second)
-	if builds != buildsDone || tt.FramePending() {
-		t.Fatalf("减少动效开启时推进时钟不应请求下一帧：builds %d->%d, pending=%v", buildsDone, builds, tt.FramePending())
+	if builds != buildsDone || tt.FrameRequested() {
+		t.Fatalf("减少动效开启时推进时钟不应请求下一帧：builds %d->%d, pending=%v", buildsDone, builds, tt.FrameRequested())
 	}
 
 	// 运行时关闭减少动效后创建播放器，再次开启减少动效后立即关闭播放器并停帧。
@@ -225,8 +226,8 @@ func TestImagePreviewGIF_ReduceMotionNoPlayer(t *testing.T) {
 	}
 	buildsStopped := builds
 	tt.Advance(time.Second)
-	if builds != buildsStopped || tt.FramePending() {
-		t.Fatalf("切换减少动效后推进时钟不应再请求帧：builds %d->%d, pending=%v", buildsStopped, builds, tt.FramePending())
+	if builds != buildsStopped || tt.FrameRequested() {
+		t.Fatalf("切换减少动效后推进时钟不应再请求帧：builds %d->%d, pending=%v", buildsStopped, builds, tt.FrameRequested())
 	}
 }
 
@@ -256,9 +257,10 @@ func TestImagePreviewGIF_SwitchImageClosesPlayer(t *testing.T) {
 	s.imagePreview = &imagePreviewState{url: gifPath, alt: "gif"}
 
 	builds := 0
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		s.bindUIContext(ui.Current())
 		builds++
-		renderImagePreviewOverlay(c, s)
+		renderImagePreviewOverlay(s)
 	}, 400, 300)
 
 	waitForPreviewCondition(t, tt, "切换前 GIF 创建播放器", func() bool {
@@ -290,8 +292,8 @@ func TestImagePreviewGIF_SwitchImageClosesPlayer(t *testing.T) {
 
 	buildsDone := builds
 	tt.Advance(time.Second)
-	if builds != buildsDone || tt.FramePending() {
-		t.Fatalf("切换到静态图片并推进时钟后不应继续请求下一帧：builds %d->%d, pending=%v", buildsDone, builds, tt.FramePending())
+	if builds != buildsDone || tt.FrameRequested() {
+		t.Fatalf("切换到静态图片并推进时钟后不应继续请求下一帧：builds %d->%d, pending=%v", buildsDone, builds, tt.FrameRequested())
 	}
 }
 
@@ -312,13 +314,14 @@ func TestImagePreviewGIF_CorruptFallbackToStatic(t *testing.T) {
 	s.imagePreview = &imagePreviewState{url: path, alt: "broken-gif"}
 
 	builds := 0
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		s.bindUIContext(ui.Current())
 		builds++
-		renderImagePreviewOverlay(c, s)
+		renderImagePreviewOverlay(s)
 	}, 400, 300)
 
 	waitForPreviewCondition(t, tt, "损坏 GIF 回退错误提示", func() bool {
-		return tt.HasText("图片加载失败")
+		return hasText(tt, "图片加载失败")
 	})
 
 	s.mu.Lock()
@@ -329,8 +332,8 @@ func TestImagePreviewGIF_CorruptFallbackToStatic(t *testing.T) {
 	}
 	buildsDone := builds
 	tt.Advance(time.Second)
-	if builds != buildsDone || tt.FramePending() {
-		t.Fatalf("解码失败后不应请求下一帧：builds %d->%d, pending=%v", buildsDone, builds, tt.FramePending())
+	if builds != buildsDone || tt.FrameRequested() {
+		t.Fatalf("解码失败后不应请求下一帧：builds %d->%d, pending=%v", buildsDone, builds, tt.FrameRequested())
 	}
 }
 

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/agentconf"
 	"mcode/internal/config"
@@ -102,7 +103,7 @@ func TestSettingsIndex_HiddenRows(t *testing.T) {
 }
 
 // settingsRowCall 是源码里一次行渲染调用的静态信息。
-// 行渲染原语（renderSettingRow / renderStackedSettingRow）前三个参数都是 c、key、title，扫描时按位置取用。
+// 行渲染原语（renderSettingRow / renderStackedSettingRow）前两个参数是 key、title，扫描时按位置取用。
 type settingsRowCall struct {
 	file  string
 	line  int
@@ -169,11 +170,11 @@ func collectSettingsRowCalls(t *testing.T) []settingsRowCall {
 			if len(call.Args) < 3 {
 				return true
 			}
-			key, keyLiteral, keyConcat := settingsStringPrefix(call.Args[1])
+			key, keyLiteral, keyConcat := settingsStringPrefix(call.Args[0])
 			if key == "" {
 				return true
 			}
-			title, titleLiteral, titleConcat := settingsTitlePrefix(call.Args[2])
+			title, titleLiteral, titleConcat := settingsTitlePrefix(call.Args[1])
 			calls = append(calls, settingsRowCall{
 				file:         name,
 				line:         fset.Position(call.Pos()).Line,
@@ -618,12 +619,12 @@ func TestSettingsNav_ItemJumpAndHighlight(t *testing.T) {
 	st.open = true
 	st.currentPage = "conversation"
 
-	tt := ui.NewTester(func(c *ui.Context) { renderSettingsNav(c, st) }, 900, 1400)
+	tt := ui.NewTester(func() { renderSettingsNav(st) }, 900, 1400)
 	tt.Frame()
 
-	st.navSearch = "排队"
+	st.navSearch.Set("排队")
 	tt.Frame()
-	if !tt.HasText("运行中排队消息") {
+	if !hasText(tt, "运行中排队消息") {
 		t.Fatalf("导航里没有列出命中项「运行中排队消息」: %v", tt.Texts())
 	}
 
@@ -646,7 +647,7 @@ func TestSettingsNav_ItemJumpAndHighlight(t *testing.T) {
 	}
 
 	// 清空搜索后点页名「通用」，跳转与高亮都要被清掉。
-	st.navSearch = ""
+	st.navSearch.Set("")
 	tt.Frame()
 	if err := tt.Click("通用"); err != nil {
 		t.Fatalf("点击页名「通用」失败: %v", err)
@@ -688,20 +689,21 @@ func TestSettingsNav_SearchSwitchUsesLazyLoad(t *testing.T) {
 	st.endpoints.loaded = true
 	st.mu.Unlock()
 
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		st.bindUI(ui.Current())
 		// 与设置面板真实布局一致：左导航、右详情，导航的切页请求下一帧由详情区执行。
-		ui.Row(c.Key("test-settings-split")).Fill().Children(func() {
-			ui.Column(c.Key("test-settings-nav")).Width(300).FillHeight().Children(func() {
-				renderSettingsNav(c, st)
+		ui.Row().Key("test-settings-split").Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			ui.Column().Key("test-settings-nav").Style(style.Width(300), style.Height(style.Fill)).Children(func() {
+				renderSettingsNav(st)
 			})
-			ui.Column(c.Key("test-settings-main")).Grow(1).Children(func() {
-				renderSettingsDetail(c, st)
+			ui.Column().Key("test-settings-main").Style(style.Grow(1)).Children(func() {
+				renderSettingsDetail(st)
 			})
 		})
 	}, 1200, 1600)
 	tt.Frame()
 
-	st.navSearch = "模型"
+	st.navSearch.Set("模型")
 	tt.Frame() // 导航把当前页（关于）过滤掉，请求切到第一个可见页
 	tt.Frame() // 详情区渲染前执行切页
 	st.mu.Lock()
@@ -713,7 +715,7 @@ func TestSettingsNav_SearchSwitchUsesLazyLoad(t *testing.T) {
 	if loaded {
 		t.Fatal("切到模型页时应重置懒加载状态（走 selectSettingsPage），实际仍是已加载")
 	}
-	if st.navSearch != "模型" {
-		t.Fatalf("切页不应清掉搜索词，实际 %q", st.navSearch)
+	if got := st.navSearch.Peek(); got != "模型" {
+		t.Fatalf("切页不应清掉搜索词，实际 %q", got)
 	}
 }

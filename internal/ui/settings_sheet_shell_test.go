@@ -3,6 +3,7 @@ package mcodeui
 import (
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -13,14 +14,14 @@ func TestSettingsSheetHeaderFooterHooks(t *testing.T) {
 		Title:          "外壳",
 		MinWidth:       720,
 		BodyOwnsScroll: true,
-		Header: func(c *ui.Context, st *SettingsState) {
-			ui.Text(c, "身份区").Grow(1).SingleLine()
+		Header: func(st *SettingsState) {
+			ui.Text("身份区").Style(s.Grow(1), s.MaxLines(1))
 		},
-		Footer: func(c *ui.Context, st *SettingsState) {
-			ui.Text(c, "底栏")
+		Footer: func(st *SettingsState) {
+			ui.Text("底栏")
 		},
-		Body: func(c *ui.Context, st *SettingsState) {
-			ui.Text(c, "正文")
+		Body: func(st *SettingsState) {
+			ui.Text("正文")
 		},
 	}
 	settingsTreeSheetDefs = append(settingsTreeSheetDefs, shell)
@@ -32,18 +33,18 @@ func TestSettingsSheetHeaderFooterHooks(t *testing.T) {
 		settingsTreeSheetDefs = settingsTreeSheetDefs[:origLen]
 	})
 
-	tt := ui.NewTester(func(c *ui.Context) { renderSettingsTreeSheet(c, st, shell) }, 1200, 1000)
+	tt := ui.NewTester(func() { renderSettingsTreeSheet(st, shell) }, 1200, 1000)
 	tt.Frame()
-	if !tt.HasText("身份区") {
+	if !hasText(tt, "身份区") {
 		t.Fatal("缺少 Header 内容")
 	}
-	if !tt.HasText("底栏") {
+	if !hasText(tt, "底栏") {
 		t.Fatal("缺少 Footer 内容")
 	}
 	if _, ok := tt.Find("设置面板 外壳"); !ok {
 		t.Fatal("卡片无障碍 Label 未使用 Title")
 	}
-	if !tt.HasText("正文") {
+	if !hasText(tt, "正文") {
 		t.Fatal("缺少正文内容")
 	}
 }

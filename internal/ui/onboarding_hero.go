@@ -3,6 +3,7 @@ package mcodeui
 import (
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/locale"
 )
@@ -16,10 +17,14 @@ const (
 	onboardingHeroFrameInterval = 33 * time.Millisecond
 )
 
-// onboardingEntry 为列表项提供交错淡入和升起效果。
-func onboardingEntry(c *ui.Context, el ui.Element, index int) {
-	k := motionEnter(c, el, "entry", index)
-	el.Translate(0, (1-k)*motionRiseOffset).Opacity(k)
+// onboardingEntryStyle 把交错淡入和升起动画合入基础样式。
+func onboardingEntryStyle(base s.Attr, index int) s.Attr {
+	k := motionEnter(index)
+	return s.Of(
+		base,
+		s.Y(func() float32 { return (1 - k.Get()) * motionRiseOffset }),
+		ui.LiveOpacity(k),
+	)
 }
 
 // onboardingPulsePhase 按绘制时间计算循环动效相位：单向在 [0, 1) 内按 motionSweep 线性前进，
@@ -48,20 +53,18 @@ func onboardingPulsePhase(now time.Time, alternate bool) float32 {
 }
 
 // renderOnboardingHero 展示引导首页的两个连接节点。
-func renderOnboardingHero(c *ui.Context) {
-	accent := ThemeAccent(c)
-	border := ThemeBorder(c)
-	reduced := reduceMotion(c)
-	ui.Row(c.Key("onboarding-illustration")).FillWidth().AlignItems(ui.Center).Children(func() {
+func renderOnboardingHero() {
+	ui.Row().Key("onboarding-illustration").Style(s.Width(s.Fill), s.Align(s.Center)).Children(func() {
 		for i, label := range []string{"mcode", "Magpie"} {
 			if i > 0 {
-				ui.Box(c.Key("onboarding-link-" + label)).Grow(1).Height(Space2).Draw(func(p *ui.Painter, r ui.Rect) {
+				ui.Box().Key("onboarding-link-"+label).Style(s.Grow(1), s.Height(Space2)).Draw(func(p *ui.Painter, r ui.Rect) {
+					t := p.Theme()
 					lineRect := ui.Rect{X: r.X, Y: r.Y + (r.H-onboardingLinkHeight)/2, W: r.W, H: onboardingLinkHeight}
-					p.Fill(lineRect, border, 0)
+					p.Fill(lineRect, t.Resolve(s.Palette.Border), 0)
 					k := float32(0)
-					if !reduced {
+					if !reduceMotionPeek() && !p.ReduceMotion() {
 						k = onboardingPulsePhase(p.Now(), false)
-						p.After(onboardingHeroFrameInterval)
+						p.AnimationFrameRate(30)
 					}
 					dotRect := ui.Rect{
 						X: r.X + k*max(float32(0), r.W-Space2),
@@ -69,55 +72,56 @@ func renderOnboardingHero(c *ui.Context) {
 						W: Space2,
 						H: Space2,
 					}
-					p.Fill(dotRect, accent, Space2/2)
+					p.Fill(dotRect, t.Resolve(s.Palette.Accent), Space2/2)
 				})
 			}
-			ui.Column(c.Key("onboarding-node-" + label)).AlignItems(ui.Center).Gap(Space2).Children(func() {
-				node := ui.Row(c.Key("onboarding-node-icon-" + label)).Width(onboardingNodeSize).Height(onboardingNodeSize).Radius(RadiusPill).AlignItems(ui.Center).Justify(ui.Center)
+			ui.Column().Key("onboarding-node-"+label).Style(s.Align(s.Center), s.Gap(Space2)).Children(func() {
+				node := ui.Row().Key("onboarding-node-icon-"+label).Style(s.Width(onboardingNodeSize), s.Height(onboardingNodeSize), s.Radius(RadiusPill), s.Align(s.Center), s.Justify(s.Center))
 				node.Draw(func(p *ui.Painter, r ui.Rect) {
+					accent := p.Theme().Resolve(s.Palette.Accent)
 					glow := float32(0)
-					if !reduced {
+					if !reduceMotionPeek() && !p.ReduceMotion() {
 						glow = onboardingPulsePhase(p.Now(), true)
-						p.After(onboardingHeroFrameInterval)
+						p.AnimationFrameRate(30)
 					}
 					p.Fill(r, accent.Alpha(0.08+0.1*glow), r.H/2)
-					p.Stroke(r, accent.Alpha(0.25+0.3*glow), r.H/2, Hairline)
+					p.Border(r, accent.Alpha(0.25+0.3*glow), Hairline, r.H/2)
 				})
 				node.Children(func() {
 					if label == "mcode" {
-						renderProviderRowIcon(c, "mcode", IconMD)
+						renderProviderRowIcon("mcode", IconMD)
 					} else if label == "Magpie" {
-						ui.Icon(c, IconNetwork()).Size(IconMD, IconMD).TextColor(accent)
+						ui.Icon(IconNetwork()).Style(s.Width(IconMD), s.Height(IconMD), s.TextColor(s.Palette.Accent))
 					} else {
-						ui.Icon(c, IconSparkles()).Size(IconMD, IconMD).TextColor(accent)
+						ui.Icon(IconSparkles()).Style(s.Width(IconMD), s.Height(IconMD), s.TextColor(s.Palette.Accent))
 					}
 				})
-				ui.Text(c, label).FontSize(uiFont(TypeCaption)).TextColor(ThemeSecondaryText(c))
+				ui.Text(label).Style(s.FontSize(uiFontBind(TypeCaption)), s.TextColor(s.Palette.TextMuted))
 			})
 		}
 	})
 }
 
 // onboardingBadge 为状态变化提供淡入，并为检查中状态显示脉冲。
-func onboardingBadge(c *ui.Context, key, text string, tone Tone) {
-	row := ui.Row(c.Key(key + "-" + text)).Gap(Space1).AlignItems(ui.Center)
-	if !reduceMotion(c) {
-		k := row.Keyframes("fade", []ui.Keyframe{{Value: 0}, {At: animateDuration(c, motionIconFade), Value: 1, Ease: ui.Linear}})
-		row.Opacity(k)
+func onboardingBadge(key, text string, tone Tone) {
+	var row ui.Element
+	if !reduceMotionPeek() {
+		k := motionKeyframes([]ui.Keyframe{{Value: 0}, {At: motionIconFade, Value: 1, Ease: ui.Linear}})
+		row = ui.Row().Key(key+"-"+text).Style(s.Gap(Space1), s.Align(s.Center), ui.LiveOpacity(k))
+	} else {
+		row = ui.Row().Key(key+"-"+text).Style(s.Gap(Space1), s.Align(s.Center))
 	}
 	row.Children(func() {
 		if text == locale.T("miscOnboardingChecking") || text == locale.T("setExtChecking") {
-			accent := ThemeAccent(c)
-			reduced := reduceMotion(c)
-			ui.Box(c.Key(key + "-checking")).Width(Space2).Height(Space2).Radius(RadiusPill).Draw(func(p *ui.Painter, r ui.Rect) {
+			ui.Box().Key(key+"-checking").Style(s.Width(Space2), s.Height(Space2), s.Radius(RadiusPill)).Draw(func(p *ui.Painter, r ui.Rect) {
 				glow := float32(0)
-				if !reduced {
+				if !reduceMotionPeek() && !p.ReduceMotion() {
 					glow = onboardingPulsePhase(p.Now(), true)
-					p.After(onboardingHeroFrameInterval)
+					p.AnimationFrameRate(30)
 				}
-				p.Fill(r, accent.Alpha(0.4+0.6*glow), r.H/2)
+				p.Fill(r, p.Theme().Resolve(s.Palette.Accent).Alpha(0.4+0.6*glow), r.H/2)
 			})
 		}
-		Badge(c, nil, text, tone)
+		Badge(nil, text, tone)
 	})
 }

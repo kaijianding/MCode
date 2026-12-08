@@ -4,6 +4,7 @@ import (
 	"reflect"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/config"
 	"mcode/internal/testenv"
@@ -15,23 +16,23 @@ func TestSwarmTiers_DefaultRender(t *testing.T) {
 	dataDir := settingsTestDir(t)
 	st := NewSettingsState(dataDir, nil, nil)
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Width(1100).Children(func() {
-			renderPageSwarm(c, st)
+	tt := ui.NewTester(func() {
+		ui.Column().Style(s.Width(1100)).Children(func() {
+			renderPageSwarm(st)
 		})
 	}, 1200, 6000)
 	tt.Frame()
 
-	if !tt.HasText("子代理档位") {
+	if !hasText(tt, "子代理档位") {
 		t.Fatalf("expected 'Bee 档位' section header to be rendered")
 	}
-	if !tt.HasText("只读") || !tt.HasText("执行") || !tt.HasText("攻坚") {
+	if !hasText(tt, "只读") || !hasText(tt, "执行") || !hasText(tt, "攻坚") {
 		t.Fatalf("expected default tiers '只读', '执行', '攻坚' to be rendered: %v", tt.Texts())
 	}
-	if !tt.HasText("跟随会话子代理模型") {
+	if !hasText(tt, "跟随会话子代理模型") {
 		t.Fatalf("expected '跟随会话子代理模型' capsule text to be rendered: %v", tt.Texts())
 	}
-	if !tt.HasText("默认档") {
+	if !hasText(tt, "默认档") {
 		t.Fatalf("expected '默认档' label to be rendered")
 	}
 }
@@ -59,8 +60,8 @@ func TestSwarmTierRowCustomizedIndicator(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			state := &swarmTiersUIState{}
-			tester := ui.NewTester(func(c *ui.Context) {
-				renderSwarmTierRow(c, st, state, tc.tier, nil)
+			tester := ui.NewTester(func() {
+				renderSwarmTierRow(st, state, tc.tier, nil)
 			}, 1000, 200)
 			tester.Frame()
 			if _, got := tester.Find("已修改"); got != tc.want {
@@ -107,14 +108,14 @@ func TestSwarmTiers_AddTierPersists(t *testing.T) {
 	}
 
 	// 验证界面渲染新增的档位
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Width(1100).Children(func() {
-			renderPageSwarm(c, st)
+	tt := ui.NewTester(func() {
+		ui.Column().Style(s.Width(1100)).Children(func() {
+			renderPageSwarm(st)
 		})
 	}, 1200, 6000)
 	tt.Frame()
 
-	if !tt.HasText("审查") || !tt.HasText("review") {
+	if !hasText(tt, "审查") || !hasText(tt, "review") {
 		t.Fatalf("expected newly added tier to render in UI: %v", tt.Texts())
 	}
 }
@@ -140,9 +141,9 @@ func TestSwarmTiers_DeleteDefaultTierBlocked(t *testing.T) {
 		}
 	}
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Width(1100).Children(func() {
-			renderPageSwarm(c, st)
+	tt := ui.NewTester(func() {
+		ui.Column().Style(s.Width(1100)).Children(func() {
+			renderPageSwarm(st)
 		})
 	}, 1200, 6000)
 	tt.Frame()
@@ -216,9 +217,9 @@ func TestSwarmTiers_PairOverridePersistenceAndReset(t *testing.T) {
 	pairUISt.isNew = false
 	pairUISt.draft = saved
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Width(1100).Children(func() {
-			renderPageSwarm(c, st)
+	tt := ui.NewTester(func() {
+		ui.Column().Style(s.Width(1100)).Children(func() {
+			renderPageSwarm(st)
 		})
 	}, 1200, 6000)
 	tt.Frame()
@@ -245,8 +246,8 @@ func TestSwarmTiers_PairOverridePersistenceAndReset(t *testing.T) {
 
 // 测试 swarmTierColor 对相同 ID 始终返回稳定一致的颜色。
 func TestSwarmTierColor_Stable(t *testing.T) {
-	cRead1 := swarmTierColor(nil, "read")
-	cRead2 := swarmTierColor(nil, "read")
+	cRead1 := swarmTierColor("read")
+	cRead2 := swarmTierColor("read")
 	if cRead1 != cRead2 {
 		t.Fatalf("swarmTierColor for 'read' must be stable: %v vs %v", cRead1, cRead2)
 	}
@@ -254,8 +255,8 @@ func TestSwarmTierColor_Stable(t *testing.T) {
 		t.Fatalf("expected read color (48, 176, 199), got: %v", cRead1)
 	}
 
-	cDeep1 := swarmTierColor(nil, "deep")
-	cDeep2 := swarmTierColor(nil, "deep")
+	cDeep1 := swarmTierColor("deep")
+	cDeep2 := swarmTierColor("deep")
 	if cDeep1 != cDeep2 {
 		t.Fatalf("swarmTierColor for 'deep' must be stable: %v vs %v", cDeep1, cDeep2)
 	}
@@ -264,8 +265,8 @@ func TestSwarmTierColor_Stable(t *testing.T) {
 	}
 
 	for _, id := range []string{"custom-tier-1", "custom-tier-2", "arbitrary-id"} {
-		colA := swarmTierColor(nil, id)
-		colB := swarmTierColor(nil, id)
+		colA := swarmTierColor(id)
+		colB := swarmTierColor(id)
 		if colA != colB {
 			t.Fatalf("swarmTierColor for %q must be stable: %v vs %v", id, colA, colB)
 		}

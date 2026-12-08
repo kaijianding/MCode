@@ -2,10 +2,12 @@ package mcodeui
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/locale"
 )
@@ -263,29 +265,29 @@ func modelCapsuleFullNameTip(base string, providers []ProviderInfo, sel ModelSel
 }
 
 // renderModelBrandIcon 按品牌绘制模型图标：品牌有彩色资源时用品牌图标，否则退回 Provider 图标。
-func renderModelBrandIcon(c *ui.Context, providerID, brand string, size float32) {
+func renderModelBrandIcon(providerID, brand string, size float32) {
 	if _, ok := colorProviderIcons[brand]; ok {
-		renderProviderIcon(c, brand, size)
+		renderProviderIcon(brand, size)
 		return
 	}
-	renderProviderIcon(c, providerID, size)
+	renderProviderIcon(providerID, size)
 }
 
 // renderModelPairIcons 并排绘制主代理与子代理的品牌图标（各一个完整图标）：
 // 子代理未配置模型、或两侧 provider 与 model 完全相同时只画一个。
-func renderModelPairIcons(c *ui.Context, key string, providers []ProviderInfo, leadProvider, leadModel, beesProvider, beesModel string, size float32) {
+func renderModelPairIcons(key string, providers []ProviderInfo, leadProvider, leadModel, beesProvider, beesModel string, size float32) {
 	beesProvider = strings.TrimSpace(beesProvider)
 	beesModel = strings.TrimSpace(beesModel)
-	row := ui.Row(c.Key(key)).Gap(Space0).AlignItems(ui.Center)
+	row := ui.Row().Key(key).Style(style.Gap(Space0), style.Align(style.Center))
 	row.Children(func() {
-		renderModelBrandIcon(c, leadProvider, modelBrandForModel(providers, leadProvider, leadModel), size)
+		renderModelBrandIcon(leadProvider, modelBrandForModel(providers, leadProvider, leadModel), size)
 		if beesModel == "" {
 			return
 		}
 		if providerIconKey(beesProvider) == providerIconKey(leadProvider) && beesModel == leadModel {
 			return
 		}
-		renderModelBrandIcon(c, beesProvider, modelBrandForModel(providers, beesProvider, beesModel), size)
+		renderModelBrandIcon(beesProvider, modelBrandForModel(providers, beesProvider, beesModel), size)
 	})
 }
 
@@ -310,9 +312,9 @@ func effortSignalFilled(efforts []string, current, def string) int {
 }
 
 // effortSignalSampleColor 在等距色标 colors 上按 i/(n-1) 线性插值取色；只有一个色时直接返回。
-func effortSignalSampleColor(colors []ui.Color, i, n int) ui.Color {
+func effortSignalSampleColor(colors []style.Color, i, n int) style.Color {
 	if len(colors) == 0 {
-		return ui.Transparent
+		return style.Transparent
 	}
 	if len(colors) == 1 || n < 2 {
 		return colors[0]
@@ -331,14 +333,14 @@ func effortSignalSampleColor(colors []ui.Color, i, n int) ui.Color {
 
 // effortSignalThemeColor 把信号格颜色适配到当前主题：深色原样返回，
 // 浅色下近白色改用主文字色、其余颜色压暗，保证在浅色底上可辨。
-func effortSignalThemeColor(c *ui.Context, col ui.Color) ui.Color {
-	if isDark(c) {
+func effortSignalThemeColor(col style.Color) style.Color {
+	if isDark() {
 		return col
 	}
 	if col.R >= 200 && col.G >= 200 && col.B >= 200 {
-		return ThemePrimaryText(c)
+		return ThemePrimaryText()
 	}
-	return col.Mix(ThemePrimaryText(c), 0.25)
+	return col.Mix(ThemePrimaryText(), 0.25)
 }
 
 // effortSignalTip 返回信号格的悬停提示：当前档位与最高档，档位不足两档时为空串。
@@ -356,33 +358,46 @@ const effortSignalDuration = 220 * time.Millisecond
 
 // renderEffortSignal 渲染胶囊里的推理强度信号格：从低到高排列的细竖条，
 // 已选到的档位实心（颜色取自 effortTitleGradient），未选到的空心。
-func renderEffortSignal(c *ui.Context, key string, props EffortSliderCardProps) {
+func renderEffortSignal(key string, props EffortSliderCardProps) {
 	n := len(props.Efforts)
 	if n < 2 {
 		return
 	}
 	filled := effortSignalFilled(props.Efforts, props.Current, props.DefaultEffort)
 	heights := effortSignalHeights(n)
-	colors := effortTitleGradient(props)
+	colorsMemo := ui.NewMemoFunc(func() []style.Color {
+		return effortTitleGradient(props)
+	}, slices.Equal)
 
-	row := ui.Row(c.Key(key)).Height(IconSM).Gap(Space0).AlignItems(ui.End)
-	progress := float32(filled)
-	if !reduceMotion(c) {
-		progress = row.AnimateWith(key+"/progress", float32(filled), animateDuration(c, effortSignalDuration), ui.EaseOut)
-	}
+	row := ui.Row().Key(key).Style(style.Height(IconSM), style.Gap(Space0), style.Align(style.End))
+	progress := motionAnimateTo(func() float32 { return float32(filled) }, effortSignalDuration, ui.EaseOut)
 	row.Children(func() {
 		for i := 0; i < n; i++ {
-			bar := ui.Box(c.Key(fmt.Sprintf("%s/bar-%d", key, i))).
-				Width(3).
-				Height(heights[i]).
-				Radius(RadiusXS).
-				Transition(motionFeedback(c))
-			if progress >= float32(i)+0.5 {
-				col := effortSignalThemeColor(c, effortSignalSampleColor(colors, i, n))
-				bar.Background(col).Border(1, col)
-			} else {
-				bar.Border(1, ThemeSecondaryText(c).Alpha(0.4))
+			idx := i
+			on := func() bool { return progress.Get() >= float32(idx)+0.5 }
+			colFn := func() style.Color {
+				return effortSignalThemeColor(effortSignalSampleColor(colorsMemo.Get(), idx, n))
 			}
+			ui.Box().Key(fmt.Sprintf("%s/bar-%d", key, idx)).
+				Style(
+					style.Width(3),
+					style.Height(heights[idx]),
+					style.Radius(RadiusXS),
+					style.BorderWidth(1),
+					motionFeedback(),
+					style.Background(func() style.Color {
+						if on() {
+							return colFn()
+						}
+						return style.Transparent
+					}),
+					style.BorderColor(func() style.Color {
+						if on() {
+							return colFn()
+						}
+						return ThemeSecondaryText().Alpha(0.4)
+					}),
+				)
 		}
 	})
 }

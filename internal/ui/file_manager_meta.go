@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/locale"
 )
@@ -43,7 +44,7 @@ func fileManagerMetaSegmentsAt(tab fileManagerTabSnapshot, now time.Time) []stri
 
 // renderFileManagerMetaBar 在文件预览正文上方渲染 24px 高的元信息细行。
 // 正在加载、加载出错或没有任何可显示项时不渲染。
-func renderFileManagerMetaBar(c *ui.Context, tab fileManagerTabSnapshot, keyPrefix string) {
+func renderFileManagerMetaBar(tab fileManagerTabSnapshot, keyPrefix string) {
 	if tab.fileLoading || tab.fileErr != "" {
 		return
 	}
@@ -51,35 +52,19 @@ func renderFileManagerMetaBar(c *ui.Context, tab fileManagerTabSnapshot, keyPref
 	if len(segments) == 0 && !tab.hasGit {
 		return
 	}
-	ui.Row(c.Key(keyPrefix+"meta-bar")).
-		FillWidth().
-		Height(RowHeightCompact).
-		Padding(0, Space3).
-		BorderWidth(0, 0, Hairline, 0).
-		BorderColor(ThemeBorder(c)).
-		AlignItems(ui.Center).
-		Gap(Space2).
-		Clip().
-		Shrink(0).
+	ui.Row().Key(keyPrefix+"meta-bar").
+		Style(s.Width(s.Fill), s.Height(RowHeightCompact), s.Padding(0, Space3), s.BorderColor(s.Palette.Border), s.Align(s.Center), s.Gap(Space2), s.Overflow(s.Clip), s.NoShrink(true), s.BorderWidth(0, 0, Hairline, 0)).
 		Children(func() {
 			if len(segments) > 0 {
-				ui.Text(c, strings.Join(segments, " · ")).
-					FontSize(uiFont(TypeCaption)).
-					FontFeatures("tnum").
-					TextColor(ThemeSecondaryText(c)).
-					SingleLine().
-					MinWidth(0).
-					Shrink(1)
+				ui.Text(strings.Join(segments, " · ")).
+					Style(s.FontSize(uiFontBind(TypeCaption)), s.FontFeatures("tnum"), s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.MinWidth(0))
 			}
 			if tab.hasGit {
 				if len(segments) > 0 {
-					ui.Text(c, "·").
-						FontSize(uiFont(TypeCaption)).
-						TextColor(ThemeTertiaryText(c)).
-						SingleLine().
-						Shrink(0)
+					ui.Text("·").
+						Style(s.FontSize(uiFontBind(TypeCaption)), s.TextColor(ThemeTertiaryText), s.SingleLine(true), s.NoShrink(true))
 				}
-				renderFileTreeGitTag(c, keyPrefix+"meta-git-"+tab.path, tab.git)
+				renderFileTreeGitTag(keyPrefix+"meta-git-"+tab.path, tab.git)
 			}
 		})
 }

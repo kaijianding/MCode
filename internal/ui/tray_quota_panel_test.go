@@ -8,19 +8,22 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/providers/agy/quota"
 )
 
 func TestTrayPanelRootBackground(t *testing.T) {
 	for _, dark := range []bool{false, true} {
-		tester := ui.NewTester(func(c *ui.Context) {
-			if got := trayPanelRootBackground(c, "darwin"); got != ui.Transparent {
-				t.Errorf("dark=%v: macOS 背景应透明，得到 %v", dark, got)
-			}
-			if got := trayPanelRootBackground(c, "windows"); got.A != 255 {
-				t.Errorf("dark=%v: Windows 背景应不透明，得到 %v", dark, got)
-			}
+		tester := ui.NewTester(func() {
+			ui.Effect(func() {
+				if got := trayPanelRootBackground("darwin"); got != s.Transparent {
+					t.Errorf("dark=%v: macOS 背景应透明，得到 %v", dark, got)
+				}
+				if got := trayPanelRootBackground("windows"); got.A != 255 {
+					t.Errorf("dark=%v: Windows 背景应不透明，得到 %v", dark, got)
+				}
+			})
 		}, 100, 100)
 		tester.SetDark(dark)
 		tester.Frame()
@@ -759,19 +762,19 @@ func TestTrayQuotaPanel_CommandCodeOrder(t *testing.T) {
 	tt := ui.NewTester(panel.renderView, 400, 480)
 	tt.Frame()
 
-	if !tt.HasText("Command Code") {
+	if !hasText(tt, "Command Code") {
 		t.Errorf("expected 'Command Code'")
 	}
-	if !tt.HasText("5h") {
+	if !hasText(tt, "5h") {
 		t.Errorf("expected '5h'")
 	}
-	if !tt.HasText("周") {
+	if !hasText(tt, "周") {
 		t.Errorf("expected '周'")
 	}
-	if !tt.HasText("额度") {
+	if !hasText(tt, "额度") {
 		t.Errorf("expected '额度'")
 	}
-	if !tt.HasText("$4.78 / $10.00") {
+	if !hasText(tt, "$4.78 / $10.00") {
 		t.Errorf("expected '$4.78 / $10.00'")
 	}
 }
@@ -814,13 +817,13 @@ func TestTrayQuotaPanel_WorkbuddyCredits(t *testing.T) {
 	tt := ui.NewTester(panel.renderView, 400, 480)
 	tt.Frame()
 
-	if !tt.HasText("WorkBuddy") {
+	if !hasText(tt, "WorkBuddy") {
 		t.Errorf("expected 'WorkBuddy'")
 	}
-	if !tt.HasText("额度") {
+	if !hasText(tt, "额度") {
 		t.Errorf("expected '额度'")
 	}
-	if !tt.HasText("17.6 / 2250") {
+	if !hasText(tt, "17.6 / 2250") {
 		t.Errorf("expected '17.6 / 2250'")
 	}
 }
@@ -888,18 +891,18 @@ func TestTrayQuotaPanel_TextAndBalanceNoBar(t *testing.T) {
 	tt := ui.NewTester(panel.renderView, 400, 480)
 	tt.Frame()
 
-	if !tt.HasText("1,234 积分") {
+	if !hasText(tt, "1,234 积分") {
 		t.Errorf("expected '1,234 积分'")
 	}
-	if !tt.HasText("剩余 6291 积分") {
+	if !hasText(tt, "剩余 6291 积分") {
 		t.Errorf("expected '剩余 6291 积分'")
 	}
 
 	// 进度条未绘制，也不显示百分比
-	if tt.HasText("0%") {
+	if hasText(tt, "0%") {
 		t.Errorf("Text 窗口不应绘制进度条")
 	}
-	if tt.HasText("0%") {
+	if hasText(tt, "0%") {
 		t.Errorf("Balance 窗口不应绘制进度条")
 	}
 }
@@ -921,13 +924,13 @@ func TestTrayQuotaPanel_AccountVisibility(t *testing.T) {
 	tt1 := ui.NewTester(panel1.renderView, 400, 480)
 	tt1.Frame()
 
-	if tt1.HasText("single-user@test.com") {
+	if hasText(tt1, "single-user@test.com") {
 		t.Errorf("单账号分组不应出现账号名 'single-user@test.com'")
 	}
-	if !tt1.HasText("Claude") {
+	if !hasText(tt1, "Claude") {
 		t.Errorf("应出现提供方标题 'Claude'")
 	}
-	if !tt1.HasText("5h") {
+	if !hasText(tt1, "5h") {
 		t.Errorf("应出现窗口标签 '5h'")
 	}
 
@@ -948,10 +951,10 @@ func TestTrayQuotaPanel_AccountVisibility(t *testing.T) {
 	tt2 := ui.NewTester(panel2.renderView, 400, 480)
 	tt2.Frame()
 
-	if !tt2.HasText("alpha@test.com") {
+	if !hasText(tt2, "alpha@test.com") {
 		t.Errorf("多账号分组应出现账号名 'alpha@test.com'")
 	}
-	if !tt2.HasText("beta@test.com") {
+	if !hasText(tt2, "beta@test.com") {
 		t.Errorf("多账号分组应出现账号名 'beta@test.com'")
 	}
 }
@@ -1125,13 +1128,13 @@ func TestTrayQuotaPanel_AccountRowLayout(t *testing.T) {
 		t.Errorf("账号 2 的 5h 列未与账号 1 对齐：p20.right=%v, p60.right=%v", right(p20), right(p60))
 	}
 
-	if tt.HasText("○") || tt.HasText("●") {
+	if hasText(tt, "○") || hasText(tt, "●") {
 		t.Errorf("面板不应再出现 ○/● 文字，texts: %q", tt.Texts())
 	}
-	if !tt.HasText("a@x.com") || !tt.HasText("b@y.com") {
+	if !hasText(tt, "a@x.com") || !hasText(tt, "b@y.com") {
 		t.Errorf("应出现去掉前缀的账号名，texts: %q", tt.Texts())
 	}
-	if tt.HasText("codex · a@x.com") {
+	if hasText(tt, "codex · a@x.com") {
 		t.Errorf("账号名不应再带 'codex · ' 前缀，texts: %q", tt.Texts())
 	}
 }
@@ -1201,13 +1204,13 @@ func TestTrayQuotaPanel_MagpieRecentBadge(t *testing.T) {
 	tt := ui.NewTester(panel.renderView, 400, 480)
 	tt.Frame()
 
-	if !tt.HasText("{{EMAIL_t3kv8s2p}} · 最近使用") {
+	if !hasText(tt, "{{EMAIL_t3kv8s2p}} · 最近使用") {
 		t.Errorf("最近应答账号应显示『最近使用』，texts: %q", tt.Texts())
 	}
-	if !tt.HasText("{{EMAIL_m7hq2x9r}}") {
+	if !hasText(tt, "{{EMAIL_m7hq2x9r}}") {
 		t.Errorf("未应答账号应正常显示，texts: %q", tt.Texts())
 	}
-	if tt.HasText("{{EMAIL_m7hq2x9r}} · 最近使用") {
+	if hasText(tt, "{{EMAIL_m7hq2x9r}} · 最近使用") {
 		t.Errorf("未应答账号不应显示『最近使用』，texts: %q", tt.Texts())
 	}
 }
@@ -1266,7 +1269,7 @@ func TestTrayQuotaPanel_WideRowLayout(t *testing.T) {
 	tt.Frame()
 
 	// a) Display 不再被模型截断
-	if !tt.HasText("31.31 / 70.00 credits") {
+	if !hasText(tt, "31.31 / 70.00 credits") {
 		t.Errorf("expected full display '31.31 / 70.00 credits', texts: %q", tt.Texts())
 	}
 
@@ -1340,7 +1343,7 @@ func TestTrayQuotaPanelKeepsGroupsOnEmptyRefresh(t *testing.T) {
 
 	tt := ui.NewTester(panel.renderView, 400, 480)
 	tt.Frame()
-	if !tt.HasText("刷新失败，显示的是上次数据") {
+	if !hasText(tt, "刷新失败，显示的是上次数据") {
 		t.Fatalf("面板应用次要文字提示旧数据，当前文本: %q", tt.Texts())
 	}
 
@@ -1449,10 +1452,10 @@ func TestTrayQuotaPanel_GroupPlanText(t *testing.T) {
 	tt := ui.NewTester(panel.renderView, 400, 480)
 	tt.Frame()
 
-	if !tt.HasText("Claude") {
+	if !hasText(tt, "Claude") {
 		t.Errorf("应出现供应商名 'Claude'，texts: %q", tt.Texts())
 	}
-	if !tt.HasText("· plus") {
+	if !hasText(tt, "· plus") {
 		t.Errorf("单账号分组应在供应商名后显示套餐名 '· plus'，texts: %q", tt.Texts())
 	}
 }
@@ -1613,7 +1616,7 @@ func TestUIReview26_TrayQuotaPanelButtons(t *testing.T) {
 	}
 
 	tt := ui.NewTesterWith(panel.renderView, 400, 480, ui.TesterOptions{
-		Preferences: ui.Preferences{ReduceMotion: true},
+		ReduceMotion: true,
 	})
 	tt.Frame()
 
@@ -1637,7 +1640,7 @@ func TestUIReview26_TrayQuotaPanelButtons(t *testing.T) {
 
 	tt.Advance(time.Second)
 	tt.Frame()
-	if tt.FramePending() {
+	if tt.FrameRequested() {
 		t.Fatal("托盘面板静止时不应有动画继续请求下一帧")
 	}
 }
@@ -1734,30 +1737,29 @@ func TestQuotaRedesign_TrayPanelWidthAndIconRefresh(t *testing.T) {
 	}
 
 	setAppReduceMotion(t, true)
-	tt := ui.NewTesterWith(panel.renderView, trayQuotaPanelWidth, 480, ui.TesterOptions{
-		Preferences: ui.Preferences{ReduceMotion: true},
+	tt := ui.NewTesterWith(func() {
+		panel.renderView()
+	}, trayQuotaPanelWidth, 480, ui.TesterOptions{
+		ReduceMotion: true,
 	})
 	tt.Frame()
 
-	// 刷新按钮为纯图标按钮：Texts() 里仅出现 1 次（ButtonBase.Label），没有额外文字子元素。
-	refreshCount := 0
-	for _, txt := range tt.Texts() {
-		if txt == "刷新" {
-			refreshCount++
-		}
+	// 刷新按钮必须有无障碍名称，且没有可见文字。
+	if btn, ok := tt.AccessByRole(ui.RoleButton, "刷新"); !ok || btn.Disabled {
+		t.Fatalf("未找到可用的刷新按钮：%+v", btn)
 	}
-	if refreshCount != 1 {
-		t.Fatalf("刷新按钮应为纯图标（仅 Label 出现 1 次），实际 %d 次: %v", refreshCount, tt.Texts())
+	if texts := visibleTexts(tt); countExactText(texts, "刷新") > 0 {
+		t.Fatalf("刷新按钮应为纯图标：%v", texts)
 	}
 
 	// 单账号分组省略账号名，套餐移到分组标题行。
-	if tt.HasText("user@example.com") {
+	if hasText(tt, "user@example.com") {
 		t.Fatalf("单账号分组不应显示冗余账号行: %v", tt.Texts())
 	}
-	if !tt.HasText("Codex") || !tt.HasText("· plus") {
+	if !hasText(tt, "Codex") || !hasText(tt, "· plus") {
 		t.Fatalf("单账号分组标题应包含 Codex 与 · plus: %v", tt.Texts())
 	}
-	if tt.FramePending() {
+	if tt.FrameRequested() {
 		t.Fatal("静止态下托盘面板不应请求下一帧")
 	}
 
@@ -1765,16 +1767,24 @@ func TestQuotaRedesign_TrayPanelWidthAndIconRefresh(t *testing.T) {
 	panel.mu.Lock()
 	panel.loading = true
 	panel.mu.Unlock()
+	panel.publishPanel()
 	tt.Frame()
-	if tt.FramePending() {
+	if btn, ok := tt.AccessByRole(ui.RoleButton, "刷新"); !ok || !btn.Disabled {
+		t.Fatalf("加载时刷新按钮应禁用：%+v", btn)
+	}
+	if tt.FrameRequested() {
 		t.Fatal("减少动效下加载图标不应请求下一帧")
 	}
 
 	panel.mu.Lock()
 	panel.loading = false
 	panel.mu.Unlock()
+	panel.publishPanel()
 	tt.Frame()
-	if tt.FramePending() {
+	if btn, ok := tt.AccessByRole(ui.RoleButton, "刷新"); !ok || btn.Disabled {
+		t.Fatalf("加载后刷新按钮应恢复：%+v", btn)
+	}
+	if tt.FrameRequested() {
 		t.Fatal("加载结束后不应继续请求下一帧")
 	}
 }
@@ -1901,7 +1911,7 @@ func TestTrayQuotaPanelOpenRefreshesAgy(t *testing.T) {
 
 		setAppReduceMotion(t, true)
 		tt := ui.NewTesterWith(panel.renderView, trayQuotaPanelWidth, 480, ui.TesterOptions{
-			Preferences: ui.Preferences{ReduceMotion: true},
+			ReduceMotion: true,
 		})
 		tt.Frame()
 
@@ -1926,7 +1936,7 @@ func TestTrayQuotaPanelOpenRefreshesAgy(t *testing.T) {
 		// 保持打开再渲染多帧不重复触发，且 ReduceMotion 下静止不重绘。
 		tt.Frame()
 		tt.Frame()
-		if tt.FramePending() {
+		if tt.FrameRequested() {
 			t.Fatal("ReduceMotion 下加载态不应请求下一帧")
 		}
 		mu.Lock()
@@ -1947,7 +1957,7 @@ func TestTrayQuotaPanelOpenRefreshesAgy(t *testing.T) {
 			return fc == 1 && !busy
 		})
 		tt.Frame()
-		if !tt.HasText("55%") {
+		if !hasText(tt, "55%") {
 			t.Fatalf("刷新完成后应重拉并展示新额度 55%%，texts=%q", tt.Texts())
 		}
 
@@ -2041,5 +2051,115 @@ func TestTrayQuotaPanelFlyoutDismissesOnOutsideClick(t *testing.T) {
 	}
 	if gotOpts.CornerRadius <= 0 {
 		t.Fatalf("opts.CornerRadius = %d, want > 0", gotOpts.CornerRadius)
+	}
+}
+
+func TestTrayQuotaPollUnchangedSkipsPublish(t *testing.T) {
+	oldRunOnMain := trayPanelRunOnMain
+	trayPanelRunOnMain = func(fn func()) { fn() }
+	t.Cleanup(func() { trayPanelRunOnMain = oldRunOnMain })
+
+	var mu sync.Mutex
+	var fetchCalls int
+	groups := []TrayQuotaGroup{
+		{
+			Provider: "codex",
+			Title:    "Codex",
+			Windows: []ProviderQuotaWindow{
+				{Account: "user@example.com", Label: "5h", Period: "5h", UsedPercent: 20},
+			},
+		},
+	}
+
+	panel := NewTrayQuotaPanel(TrayQuotaPanelOptions{
+		Fetch: func(context.Context) []TrayQuotaGroup {
+			mu.Lock()
+			defer mu.Unlock()
+			fetchCalls++
+			return cloneTrayQuotaGroups(groups)
+		},
+	})
+	t.Cleanup(panel.Stop)
+
+	waitPoll := func(wantCalls int) {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			mu.Lock()
+			calls := fetchCalls
+			mu.Unlock()
+			panel.mu.Lock()
+			loading := panel.loading
+			panel.mu.Unlock()
+			if calls >= wantCalls && !loading {
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		t.Fatalf("等待第 %d 次轮询完成超时", wantCalls)
+	}
+
+	panel.Refresh(true)
+	waitPoll(1)
+	if got := panel.dataSignal.Peek(); got != 1 {
+		t.Fatalf("首次轮询后 dataSignal = %d, want 1", got)
+	}
+
+	// 第二次轮询返回相同数据，dataSignal 不应递增。
+	panel.Refresh(true)
+	waitPoll(2)
+	if got := panel.dataSignal.Peek(); got != 1 {
+		t.Fatalf("相同数据轮询后 dataSignal = %d, want 1", got)
+	}
+
+	// 第三次轮询返回不同数据时应递增。
+	mu.Lock()
+	groups = []TrayQuotaGroup{
+		{
+			Provider: "codex",
+			Title:    "Codex",
+			Windows: []ProviderQuotaWindow{
+				{Account: "user@example.com", Label: "5h", Period: "5h", UsedPercent: 65},
+			},
+		},
+	}
+	mu.Unlock()
+	panel.Refresh(true)
+	waitPoll(3)
+	if got := panel.dataSignal.Peek(); got != 2 {
+		t.Fatalf("不同数据轮询后 dataSignal = %d, want 2", got)
+	}
+
+	// 正常变为错误状态应递增；错误状态不变时不递增；恢复正常再递增。
+	mu.Lock()
+	groups = nil
+	mu.Unlock()
+	panel.Refresh(true)
+	waitPoll(4)
+	if got := panel.dataSignal.Peek(); got != 3 {
+		t.Fatalf("正常变为错误状态后 dataSignal = %d, want 3", got)
+	}
+
+	panel.Refresh(true)
+	waitPoll(5)
+	if got := panel.dataSignal.Peek(); got != 3 {
+		t.Fatalf("错误状态未变时 dataSignal = %d, want 3", got)
+	}
+
+	mu.Lock()
+	groups = []TrayQuotaGroup{
+		{
+			Provider: "codex",
+			Title:    "Codex",
+			Windows: []ProviderQuotaWindow{
+				{Account: "user@example.com", Label: "5h", Period: "5h", UsedPercent: 65},
+			},
+		},
+	}
+	mu.Unlock()
+	panel.Refresh(true)
+	waitPoll(6)
+	if got := panel.dataSignal.Peek(); got != 4 {
+		t.Fatalf("错误恢复正常后 dataSignal = %d, want 4", got)
 	}
 }

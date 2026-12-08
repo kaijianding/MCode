@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/backup"
 )
@@ -251,8 +252,8 @@ func TestBackupStartupResult(t *testing.T) {
 				return backup.Result{SecretFailures: tc.failures, Error: tc.errorText}, nil
 			}
 			s := newChatState(nil)
-			tester := ui.NewTester(func(c *ui.Context) { renderBackupStartupResult(c, s) }, 400, 200)
-			tester.HasText("unused")
+			tester := ui.NewTester(func() { renderBackupStartupResult(s) }, 400, 200)
+			hasText(tester, "unused")
 			close(release)
 			deadline := time.Now().Add(2 * time.Second)
 			for {
@@ -348,9 +349,9 @@ func TestUIReview14_BackupRestoreConfirmAndPasswordDialog(t *testing.T) {
 	backupUI.confirm = true
 	backupUI.mu.Unlock()
 
-	ttRestore := ui.NewTester(func(c *ui.Context) { renderRestoreControl(c, st) }, 800, 600)
+	ttRestore := ui.NewTester(func() { renderRestoreControl(st) }, 800, 600)
 	ttRestore.Frame()
-	if !ttRestore.HasText("当前数据会被备份内容覆盖。") {
+	if !hasText(ttRestore, "当前数据会被备份内容覆盖。") {
 		t.Fatalf("恢复确认框缺少说明 Body: %v", ttRestore.Texts())
 	}
 	if !ttRestore.Focused("取消") || ttRestore.Focused("恢复并重启") {
@@ -370,15 +371,15 @@ func TestUIReview14_BackupRestoreConfirmAndPasswordDialog(t *testing.T) {
 	}
 	backupCreate = func(context.Context, backup.CreateOptions) error { return nil }
 
-	ttBackup := ui.NewTester(func(c *ui.Context) { renderBackupControl(c, st) }, 800, 600)
+	ttBackup := ui.NewTester(func() { renderBackupControl(st) }, 800, 600)
 	ttBackup.Frame()
-	if ttBackup.HasText("两次密码不一致") {
+	if hasText(ttBackup, "两次密码不一致") {
 		t.Fatal("初始空密码时不应显示不一致提示")
 	}
 
 	ttBackup.Type("secret")
 	ttBackup.Frame()
-	if ttBackup.HasText("两次密码不一致") {
+	if hasText(ttBackup, "两次密码不一致") {
 		t.Fatal("确认密码为空时不应显示不一致提示")
 	}
 	ttBackup.Key(0, ui.KeyEnter)
@@ -392,7 +393,7 @@ func TestUIReview14_BackupRestoreConfirmAndPasswordDialog(t *testing.T) {
 	}
 	ttBackup.Type("other")
 	ttBackup.Frame()
-	if !ttBackup.HasText("两次密码不一致") {
+	if !hasText(ttBackup, "两次密码不一致") {
 		t.Fatalf("密码不一致时应显示提示: %v", ttBackup.Texts())
 	}
 	ttBackup.Key(0, ui.KeyEnter)
@@ -401,10 +402,10 @@ func TestUIReview14_BackupRestoreConfirmAndPasswordDialog(t *testing.T) {
 		t.Fatalf("密码不一致时按 Enter 不应提交: saveCalls=%d mode=%q", saveCalls, backupUI.mode)
 	}
 
-	ttBackup.Key(ui.Cmd, ui.KeyA)
+	ttBackup.Command("selectAll")
 	ttBackup.Type("secret")
 	ttBackup.Frame()
-	if ttBackup.HasText("两次密码不一致") {
+	if hasText(ttBackup, "两次密码不一致") {
 		t.Fatal("密码一致后不应显示不一致提示")
 	}
 	ttBackup.Key(0, ui.KeyEnter)
@@ -418,6 +419,7 @@ func TestUIReview14_BackupRestoreConfirmAndPasswordDialog(t *testing.T) {
 	backupUI.mode = "backup"
 	backupUI.mu.Unlock()
 	backupPasswordDraft.password, backupPasswordDraft.repeat = "", ""
+	st.publish(settingsDomainPage)
 	ttBackup.Frame()
 	ttBackup.Key(0, ui.KeyEscape)
 	ttBackup.Frame()
@@ -430,13 +432,15 @@ func TestUIReview14_BackupFailureColorAndLoading(t *testing.T) {
 	preserveBackupUI(t)
 	st := NewSettingsState(t.TempDir(), nil, nil)
 
-	var gotErrColor, gotOkColor, wantDanger, wantSecondary ui.Color
-	tt := ui.NewTester(func(c *ui.Context) {
-		gotErrColor = backupResultColor(c, true)
-		gotOkColor = backupResultColor(c, false)
-		wantDanger = ThemeDanger(c)
-		wantSecondary = ThemeSecondaryText(c)
-		renderBackupControl(c, st)
+	var gotErrColor, gotOkColor, wantDanger, wantSecondary style.Color
+	tt := ui.NewTester(func() {
+		ui.Effect(func() {
+			gotErrColor = backupResultColor(true)
+			gotOkColor = backupResultColor(false)
+			wantDanger = ThemeDanger()
+			wantSecondary = ThemeSecondaryText()
+		})
+		renderBackupControl(st)
 	}, 800, 200)
 	tt.Frame()
 	if gotErrColor != wantDanger {
@@ -452,11 +456,12 @@ func TestUIReview14_BackupFailureColorAndLoading(t *testing.T) {
 	backupUI.working = true
 	backupUI.operation = "backup"
 	backupUI.mu.Unlock()
+	st.publish(settingsDomainPage)
 	tt.Frame()
-	if !tt.HasText("磁盘空间不足") {
+	if !hasText(tt, "磁盘空间不足") {
 		t.Fatal("应显示备份失败文本")
 	}
-	info, ok := tt.Access("备份中…")
+	info, ok := tt.AccessNamed("备份中…")
 	if !ok || !info.Disabled {
 		t.Fatalf("备份进行中按钮应禁用并显示备份中…: %+v ok=%v", info, ok)
 	}

@@ -5,14 +5,16 @@ import (
 	"fmt"
 	"runtime"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/locale"
 )
 
 const (
-	previewFindHighlightAllName     = "mcode-find-all"
-	previewFindHighlightCurrentName = "mcode-find-current"
-	previewFindStyleElementID       = "__mcode-find-style"
+	previewFindHighlightAllName             = "mcode-find-all"
+	previewFindHighlightCurrentName         = "mcode-find-current"
+	previewFindStyleElementID               = "__mcode-find-style"
+	previewFindClearIconSize        float32 = 12
 )
 
 type previewFindResult struct {
@@ -240,7 +242,7 @@ func previewRunFind(s *chatState, token previewPageToken, page previewPage, quer
 	}
 	previewMu.Unlock()
 	if s != nil {
-		s.invalidate()
+		s.previewInvalidate()
 	}
 }
 
@@ -290,7 +292,7 @@ func openPreviewFind(s *chatState, st *browserTab) bool {
 		go previewRunFind(s, token, page, query, target)
 	}
 	if s != nil {
-		s.invalidate()
+		s.previewInvalidate()
 	}
 	return true
 }
@@ -311,7 +313,7 @@ func closePreviewFind(s *chatState, st *browserTab) {
 		go previewRunFindClear(s, token, page)
 	}
 	if s != nil {
-		s.invalidate()
+		s.previewInvalidate()
 	}
 }
 
@@ -345,7 +347,7 @@ func setPreviewFindQuery(s *chatState, st *browserTab, query string) {
 			go previewRunFindClear(s, token, page)
 		}
 		if s != nil {
-			s.invalidate()
+			s.previewInvalidate()
 		}
 		return
 	}
@@ -356,7 +358,7 @@ func setPreviewFindQuery(s *chatState, st *browserTab, query string) {
 		go previewRunFind(s, token, page, query, 1)
 	}
 	if s != nil {
-		s.invalidate()
+		s.previewInvalidate()
 	}
 }
 
@@ -393,7 +395,7 @@ func stepPreviewFind(s *chatState, st *browserTab, backward bool) {
 		go previewRunFind(s, token, page, query, nextIndex)
 	}
 	if s != nil {
-		s.invalidate()
+		s.previewInvalidate()
 	}
 }
 
@@ -406,7 +408,7 @@ func openPreviewFindIfFocused(s *chatState) bool {
 		return false
 	}
 	previewMu.Lock()
-	focused := st.owner != nil && st.owner.focused
+	focused := st.owner != nil && (st.owner.focused || (st.owner.panel.Valid() && st.owner.panel.FocusWithin()))
 	previewMu.Unlock()
 	if !focused {
 		return false
@@ -441,107 +443,161 @@ func handlePreviewFindKey(s *chatState, mods ui.Modifiers, key ui.Key) bool {
 	return true
 }
 
-func renderPreviewFindBar(c *ui.Context, s *chatState, st *browserTab, snap previewSnapshot) {
-	if !snap.findOpen || !previewSnapshotCanSearch(snap) {
-		return
+func renderPreviewFindBar(s *chatState, st *browserTab, snap previewSnapshot) {
+	readSnap := func() (previewSnapshot, *browserTab) {
+		if s != nil {
+			s.previewSignal().Get()
+		}
+		cur := getPreviewState(s)
+		if cur == nil {
+			cur = st
+		}
+		if cur == nil {
+			return snap, nil
+		}
+		previewMu.Lock()
+		defer previewMu.Unlock()
+		return previewSnapshotLocked(cur), cur
 	}
-	query := snap.findQuery
-	ui.Row(c.Key("preview-find-bar")).
-		FillWidth().
-		Height(previewToolbarHeight).
-		Padding(0, Space2).
-		Gap(Space1).
-		Shrink(0).
-		AlignItems(ui.Center).
-		Background(ThemeSurfaceMain(c)).
-		BorderWidth(0, 0, Hairline, 0).
-		BorderColor(ThemeHairline(c)).
-		Transition(motionCollapse(c)).
-		Children(func() {
-			ui.Icon(c, IconSearch()).
-				Size(12, 12).
-				TextColor(ThemeSecondaryText(c)).
-				Shrink(0)
-			in := ui.TextInput(c.Key(fmt.Sprintf("preview-find-input-%p-%d", st.owner, st.tabID)), &query).
-				Label(locale.T("sidePreviewFindInPage")).
-				Placeholder(locale.T("sidePreviewFindInPage")).
-				FontSize(uiFont(TypeFootnote)).
-				TextColor(ThemePrimaryText(c)).
-				PlaceholderColor(ThemeTertiaryText(c)).
-				BorderWidth(0).
-				Background(ui.Transparent).
-				Padding(0).
-				Grow(1).
-				MinWidth(0).
-				AutoFocus()
-			if snap.findFocusPending {
-				in.Focus()
-				previewMu.Lock()
-				if current := previewStateForTokenLocked(s, snap.token); current != nil {
-					current.findFocusPending = false
-				}
-				previewMu.Unlock()
-			}
-			if in.Changed() && query != snap.findQuery {
-				setPreviewFindQuery(s, st, query)
-			}
-			composing := in.Composing()
-			in.OnTextKey(func(k ui.TextKey) bool {
-				if composing {
-					return false
-				}
-				switch k.Key {
-				case ui.KeyEnter:
-					stepPreviewFind(s, st, k.Mods&ui.Shift != 0)
-					return true
-				case ui.KeyEscape:
-					closePreviewFind(s, st)
-					return true
-				}
-				return false
-			})
-			if !composing && in.Shortcut(0, ui.KeyEscape) {
-				closePreviewFind(s, st)
-			}
-			if counter := previewFindCounterText(snap.findQuery, snap.findIndex, snap.findTotal); counter != "" {
-				ui.Text(c, counter).
-					FontSize(uiFont(TypeFootnote)).
-					TextColor(ThemeSecondaryText(c)).
-					SingleLine().
-					Shrink(0)
-			}
-			IconButton(c, IconButtonProps{
-				Key:     "preview-find-prev-btn",
-				Icon:    IconArrowUp(),
-				Label:   locale.T("sidePreviewFindPrev"),
-				Tooltip: locale.T("sidePreviewFindPrevTip", "keys", shortcutDisplay("⇧↩")),
-				Size:    ControlSM,
-				Variant: ButtonGhost,
-				OnClick: func() {
-					stepPreviewFind(s, st, true)
-				},
-			}).Shrink(0)
-			IconButton(c, IconButtonProps{
-				Key:     "preview-find-next-btn",
-				Icon:    IconChevronDown(),
-				Label:   locale.T("sidePreviewFindNext"),
-				Tooltip: locale.T("sidePreviewFindNextTip", "keys", shortcutDisplay("↩")),
-				Size:    ControlSM,
-				Variant: ButtonGhost,
-				OnClick: func() {
-					stepPreviewFind(s, st, false)
-				},
-			}).Shrink(0)
-			IconButton(c, IconButtonProps{
-				Key:     "preview-find-close-btn",
-				Icon:    IconX(),
-				Label:   locale.T("sidePreviewFindClose"),
-				Tooltip: locale.T("sidePreviewFindCloseTip"),
-				Size:    ControlSM,
-				Variant: ButtonGhost,
-				OnClick: func() {
-					closePreviewFind(s, st)
-				},
-			}).Shrink(0)
+	ui.Show(func() bool {
+		cur, _ := readSnap()
+		return cur.findOpen && previewSnapshotCanSearch(cur)
+	}, func() {
+		type findBarInit struct {
+			snap previewSnapshot
+			tab  *browserTab
+		}
+		init := ui.Untrack(func() findBarInit {
+			curSnap, curTab := readSnap()
+			return findBarInit{snap: curSnap, tab: curTab}
 		})
+		curSnap, curTab := init.snap, init.tab
+		querySig := ui.NewSignal(curSnap.findQuery)
+		lastSyncedQuery := curSnap.findQuery
+		ui.Row().Key("preview-find-bar").
+			Style(
+				style.Width(style.Fill),
+				style.Height(previewToolbarHeight),
+				style.Padding(0, Space2),
+				style.Gap(Space1),
+				style.NoShrink(true),
+				style.Align(style.Center),
+				style.Background(ThemeSurfaceMain),
+				style.BorderColor(style.Palette.Text.Alpha(0.10)),
+				style.BorderWidth(0, 0, Hairline, 0),
+				motionCollapse(),
+			).
+			Children(func() {
+				ui.Icon(IconSearch()).
+					Style(style.Width(previewFindClearIconSize), style.Height(previewFindClearIconSize), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
+				in := ui.TextInput(querySig).
+					Placeholder(locale.T("sidePreviewFindInPage")).
+					OnTextKey(func(k ui.TextKey) bool {
+						_, activeTab := readSnap()
+						if activeTab == nil {
+							activeTab = curTab
+						}
+						switch k.Key {
+						case ui.KeyEnter:
+							stepPreviewFind(s, activeTab, k.Mods&ui.Shift != 0)
+							return true
+						case ui.KeyEscape:
+							closePreviewFind(s, activeTab)
+							return true
+						}
+						return false
+					})
+				in.Key(fmt.Sprintf("preview-find-input-%p-%d", curTab.owner, curTab.tabID)).
+					Label(locale.T("sidePreviewFindInPage")).
+					Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.Text), style.PlaceholderColor(ThemeTertiaryText), style.Background(style.Transparent), style.Padding(0), style.Grow(1), style.MinWidth(0), style.BorderWidth(0)).
+					AutoFocus()
+				watchChange(querySig.Get, func(q, _ string) {
+					if q == lastSyncedQuery {
+						return
+					}
+					lastSyncedQuery = q
+					_, activeTab := readSnap()
+					if activeTab == nil {
+						activeTab = curTab
+					}
+					setPreviewFindQuery(s, activeTab, q)
+				})
+				ui.WatchFunc(func() string {
+					latest, _ := readSnap()
+					return latest.findQuery
+				}, func(q, _ string) {
+					if q != lastSyncedQuery {
+						lastSyncedQuery = q
+						if querySig.Peek() != q {
+							querySig.Set(q)
+						}
+					}
+				}, nil)
+				ui.Effect(func() {
+					latest, activeTab := readSnap()
+					if latest.findFocusPending && activeTab != nil {
+						in.Focus()
+						previewMu.Lock()
+						if current := previewStateForTokenLocked(s, latest.token); current != nil {
+							current.findFocusPending = false
+						}
+						previewMu.Unlock()
+					}
+				})
+				ui.Show(func() bool {
+					latest, _ := readSnap()
+					return previewFindCounterText(latest.findQuery, latest.findIndex, latest.findTotal) != ""
+				}, func() {
+					ui.Text(func() string {
+						latest, _ := readSnap()
+						return previewFindCounterText(latest.findQuery, latest.findIndex, latest.findTotal)
+					}).Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.NoShrink(true))
+				})
+				IconButton(IconButtonProps{
+					Key:     "preview-find-prev-btn",
+					Icon:    IconArrowUp(),
+					Label:   locale.T("sidePreviewFindPrev"),
+					Tooltip: locale.T("sidePreviewFindPrevTip", "keys", shortcutDisplay("⇧↩")),
+					Size:    ControlSM,
+					Variant: ButtonGhost,
+					OnClick: func() {
+						_, activeTab := readSnap()
+						if activeTab == nil {
+							activeTab = curTab
+						}
+						stepPreviewFind(s, activeTab, true)
+					},
+				}).Style(style.NoShrink(true))
+				IconButton(IconButtonProps{
+					Key:     "preview-find-next-btn",
+					Icon:    IconChevronDown(),
+					Label:   locale.T("sidePreviewFindNext"),
+					Tooltip: locale.T("sidePreviewFindNextTip", "keys", shortcutDisplay("↩")),
+					Size:    ControlSM,
+					Variant: ButtonGhost,
+					OnClick: func() {
+						_, activeTab := readSnap()
+						if activeTab == nil {
+							activeTab = curTab
+						}
+						stepPreviewFind(s, activeTab, false)
+					},
+				}).Style(style.NoShrink(true))
+				IconButton(IconButtonProps{
+					Key:     "preview-find-close-btn",
+					Icon:    IconX(),
+					Label:   locale.T("sidePreviewFindClose"),
+					Tooltip: locale.T("sidePreviewFindCloseTip"),
+					Size:    ControlSM,
+					Variant: ButtonGhost,
+					OnClick: func() {
+						_, activeTab := readSnap()
+						if activeTab == nil {
+							activeTab = curTab
+						}
+						closePreviewFind(s, activeTab)
+					},
+				}).Style(style.NoShrink(true))
+			})
+	})
 }

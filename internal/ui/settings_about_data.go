@@ -23,7 +23,7 @@ func runAppUpdateInstall(st *SettingsState, client appUpdateInstallClient) {
 		globalAboutState.progress = progress
 		globalAboutState.mu.Unlock()
 		if st != nil {
-			st.invalidate()
+			st.publish(settingsDomainPage)
 		}
 	})
 	globalAboutState.mu.Lock()
@@ -33,7 +33,7 @@ func runAppUpdateInstall(st *SettingsState, client appUpdateInstallClient) {
 	}
 	globalAboutState.mu.Unlock()
 	if st != nil {
-		st.invalidate()
+		st.publish(settingsDomainPage)
 	}
 }
 
@@ -59,7 +59,7 @@ func startAppUpdateInstall(st *SettingsState, client appUpdateInstallClient) {
 	globalAboutState.errMsg = ""
 	globalAboutState.mu.Unlock()
 	if st != nil {
-		st.invalidate()
+		st.publish(settingsDomainPage)
 	}
 	go runAppUpdateInstall(st, client)
 }
@@ -210,7 +210,7 @@ func requestAppUpdateInstallFromAbout(st *SettingsState, installer appUpdateInst
 	}
 	globalAboutState.mu.Unlock()
 	if st != nil {
-		st.invalidate()
+		st.publish(settingsDomainPage)
 	}
 }
 
@@ -225,7 +225,6 @@ func requestAppUpdateInstallFromPopover(s *chatState, st *SettingsState, install
 	}
 	fs := getSidebarFooterState(s)
 	sidebarFooterMu.Lock()
-	fs.updateOpen = false
 	fs.updateConfirm = appUpdateConfirmState{
 		open:      true,
 		counts:    counts,
@@ -233,17 +232,18 @@ func requestAppUpdateInstallFromPopover(s *chatState, st *SettingsState, install
 		installer: installer,
 	}
 	sidebarFooterMu.Unlock()
+	fs.updateOpen.Set(false)
 	s.invalidate()
+	if st != nil {
+		st.publish(settingsDomainPage)
+	}
 }
 
-func renderAppUpdateConfirmDialog(c *ui.Context, key string, state appUpdateConfirmState, onClear, onConfirm func()) {
-	var body string
-	if state.open {
-		body = appUpdateConfirmBody(state.counts)
-	}
-	RenderConfirmDialog(c, ConfirmDialog{
+func renderAppUpdateConfirmDialog(key string, openSig *ui.Signal[bool], state appUpdateConfirmState, onClear, onConfirm func()) {
+	body := appUpdateConfirmBody(state.counts)
+	RenderConfirmDialog(ConfirmDialog{
 		Key:             key,
-		Open:            state.open,
+		Open:            openSig,
 		Tone:            ConfirmDanger,
 		Title:           locale.T("setExtUpdateConfirmTitle"),
 		Body:            body,
@@ -255,56 +255,94 @@ func renderAppUpdateConfirmDialog(c *ui.Context, key string, state appUpdateConf
 	})
 }
 
-func renderAboutUpdateConfirmDialog(c *ui.Context, st *SettingsState) {
-	globalAboutState.mu.Lock()
-	confirm := globalAboutState.updateConfirm
-	globalAboutState.mu.Unlock()
-	clear := func() {
-		globalAboutState.mu.Lock()
-		globalAboutState.updateConfirm = appUpdateConfirmState{}
-		globalAboutState.mu.Unlock()
+func renderAboutUpdateConfirmDialog(st *SettingsState) {
+	c := ui.Current()
+	readConfirm := func() appUpdateConfirmState {
 		if st != nil {
-			st.invalidate()
+			st.bindUI(c)
+			st.domainSignal(settingsDomainPage).Get()
 		}
+		globalAboutState.mu.Lock()
+		confirm := globalAboutState.updateConfirm
+		globalAboutState.mu.Unlock()
+		return confirm
 	}
-	renderAppUpdateConfirmDialog(c, "about-update-confirm", confirm, clear, func() {
-		targetSt := confirm.st
-		if targetSt == nil {
-			targetSt = st
+	ui.Show(func() bool {
+		return readConfirm().open
+	}, func() {
+		confirm := ui.Untrack(readConfirm)
+		openSig := ui.NewSignal(true)
+		clear := func() {
+			openSig.Set(false)
+			globalAboutState.mu.Lock()
+			globalAboutState.updateConfirm = appUpdateConfirmState{}
+			globalAboutState.mu.Unlock()
+			if st != nil {
+				st.publish(settingsDomainPage)
+			}
 		}
-		targetInstaller := confirm.installer
-		clear()
-		if targetInstaller != nil {
-			startAppUpdateInstall(targetSt, targetInstaller)
-		}
+		renderAppUpdateConfirmDialog("about-update-confirm", openSig, confirm, clear, func() {
+			targetSt := confirm.st
+			if targetSt == nil {
+				targetSt = st
+			}
+			targetInstaller := confirm.installer
+			clear()
+			if targetInstaller != nil {
+				startAppUpdateInstall(targetSt, targetInstaller)
+			}
+		})
+	}, func() {
+		modalDragReset("about-update-confirm")
 	})
 }
 
-func renderSidebarUpdateConfirmModal(c *ui.Context, s *chatState) {
+func renderSidebarUpdateConfirmModal(s *chatState) {
 	if s == nil {
 		return
 	}
-	sidebarFooterMu.Lock()
-	fs := sidebarFooterStates[s]
-	var confirm appUpdateConfirmState
-	if fs != nil {
-		confirm = fs.updateConfirm
-	}
-	sidebarFooterMu.Unlock()
-	clear := func() {
+	c := ui.Current()
+	readConfirm := func() appUpdateConfirmState {
+		if st := getChatSettings(s); st != nil {
+			st.bindUI(c)
+			st.domainSignal(settingsDomainPage).Get()
+		}
 		sidebarFooterMu.Lock()
-		if fs := sidebarFooterStates[s]; fs != nil {
-			fs.updateConfirm = appUpdateConfirmState{}
+		fs := sidebarFooterStates[s]
+		var confirm appUpdateConfirmState
+		if fs != nil {
+			confirm = fs.updateConfirm
 		}
 		sidebarFooterMu.Unlock()
-		s.invalidate()
+		return confirm
 	}
-	renderAppUpdateConfirmDialog(c, "sidebar-update-confirm", confirm, clear, func() {
-		targetSt := confirm.st
-		targetInstaller := confirm.installer
-		clear()
-		if targetInstaller != nil {
-			startAppUpdateInstall(targetSt, targetInstaller)
+	ui.Show(func() bool {
+		return readConfirm().open
+	}, func() {
+		confirm := ui.Untrack(readConfirm)
+		openSig := ui.NewSignal(true)
+		clear := func() {
+			openSig.Set(false)
+			sidebarFooterMu.Lock()
+			if fs := sidebarFooterStates[s]; fs != nil {
+				fs.updateConfirm = appUpdateConfirmState{}
+			}
+			sidebarFooterMu.Unlock()
+			if st := getChatSettings(s); st != nil {
+				st.publish(settingsDomainPage)
+			} else {
+				s.invalidate()
+			}
 		}
+		renderAppUpdateConfirmDialog("sidebar-update-confirm", openSig, confirm, clear, func() {
+			targetSt := confirm.st
+			targetInstaller := confirm.installer
+			clear()
+			if targetInstaller != nil {
+				startAppUpdateInstall(targetSt, targetInstaller)
+			}
+		})
+	}, func() {
+		modalDragReset("sidebar-update-confirm")
 	})
 }

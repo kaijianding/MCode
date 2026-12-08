@@ -446,7 +446,7 @@ func TestReviewCommentPopoverAndReadButton(t *testing.T) {
 	tt.Frame()
 	clickText(t, tt, "添加")
 	tt.Advance(DurBase + 50*time.Millisecond)
-	if !tt.HasText("删除侧行内评论") || !tt.HasText("添加到对话 1") {
+	if !hasText(tt, "删除侧行内评论") || !hasText(tt, "添加到对话 1") {
 		t.Fatal("评论注解或批量入口不可见")
 	}
 	diffPanelMu.Lock()
@@ -462,34 +462,40 @@ func TestReviewCommentPopoverAndReadButton(t *testing.T) {
 	clickText(t, tt, "收起评论")
 	tt.Advance(DurBase + 50*time.Millisecond)
 	clickText(t, tt, "删除评论")
-	if !tt.HasText("确认删除") {
+	if !hasText(tt, "确认删除") {
 		t.Fatal("点击删除评论后应显示二次确认按钮")
 	}
 	clickText(t, tt, "确认删除")
 	tt.Advance(DurBase + 50*time.Millisecond)
-	if tt.HasText("添加到对话 1") {
+	if hasText(tt, "添加到对话 1") {
 		t.Fatal("删除后批量入口应消失")
 	}
+	assertReviewReactivityClean(t, tt)
+}
+
+func assertReviewReactivityClean(t *testing.T, tt *ui.Tester) {
+	t.Helper()
+	assertReactiveClean(t, tt, "diff_panel.go", "diff_rows.go", "review_comments.go", "review_diff_view.go", "review_scope.go", "git_pr_ui.go")
 }
 
 func TestReviewReadButtonSettles(t *testing.T) {
 	for _, reduce := range []bool{false, true} {
 		t.Run(fmt.Sprint(reduce), func(t *testing.T) {
 			setAppReduceMotion(t, reduce)
-			read := false
-			tt := ui.NewTesterWith(func(c *ui.Context) {
-				renderReviewReadButton(c, "a.go", read, true, func() { read = !read })
-			}, 320, 100, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: reduce}})
+			read := ui.NewSignal(false)
+			tt := ui.NewTesterWith(func() {
+				renderReviewReadButton("a.go", read.Get, func() bool { return true }, func() { read.Set(!read.Peek()) })
+			}, 320, 100, ui.TesterOptions{ReduceMotion: reduce})
 			tt.Frame()
 			clickText(t, tt, "标记为已查看")
 			tt.Frame()
-			if _, ok := tt.Find("标记为未查看"); !ok || !read {
+			if _, ok := tt.Find("标记为未查看"); !ok || !read.Peek() {
 				t.Fatal("点击后没有变为已查看")
 			}
 			// 动画结束后界面静止，不得继续请求下一帧（AGENTS.md 第 11 条）。
 			tt.Advance(DurSlow)
 			tt.Frame()
-			if tt.FramePending() {
+			if tt.FrameRequested() {
 				t.Fatal("已查看动画结束后仍在请求下一帧")
 			}
 		})
@@ -565,18 +571,19 @@ func TestReviewCommentEditPopover(t *testing.T) {
 	diffPanelMu.Lock()
 	origID := dp.comments[0].id
 	diffPanelMu.Unlock()
+	invalidateGitPaneArea(s, "pane")
 	tt.Frame()
-	if !tt.HasText("原始评论正文") {
+	if !hasText(tt, "原始评论正文") {
 		t.Fatal("未显示原评论")
 	}
 
 	// 确认删除态不显示「编辑」按钮。
 	clickText(t, tt, "删除评论")
-	if _, ok := tt.Access("编辑"); ok {
+	if _, ok := tt.AccessNamed("编辑"); ok {
 		t.Fatal("确认删除状态不应显示编辑按钮")
 	}
 	clickText(t, tt, "取消删除")
-	if _, ok := tt.Access("编辑"); !ok {
+	if _, ok := tt.AccessNamed("编辑"); !ok {
 		t.Fatal("取消删除后应恢复编辑按钮")
 	}
 
@@ -586,7 +593,7 @@ func TestReviewCommentEditPopover(t *testing.T) {
 	if dp.commentDraft == nil || !dp.commentDraft.open || dp.commentDraft.editID != int(origID) || dp.commentDraft.body != "原始评论正文" {
 		t.Fatalf("点击编辑后草稿预填错误: %+v", dp.commentDraft)
 	}
-	tt.ClickAt(1, 1)
+	tt.ClickAt(ui.Point{X: 1, Y: 1})
 	tt.Frame()
 	tt.Advance(DurBase + 50*time.Millisecond)
 	diffPanelMu.Lock()
@@ -599,7 +606,10 @@ func TestReviewCommentEditPopover(t *testing.T) {
 	// 再次点击「编辑」，修改正文并点击「保存」。
 	clickText(t, tt, "编辑")
 	tt.Advance(DurBase + 50*time.Millisecond)
-	if err := tt.Click("评论"); err != nil {
+	if field, ok := tt.AccessByRole(ui.RoleTextField, "评论"); !ok || field.Value != "原始评论正文" {
+		t.Fatalf("评论输入框未显示原文：%+v", field)
+	}
+	if err := tt.Focus("评论"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Type("·已改")
@@ -707,7 +717,7 @@ func TestReviewLineDragConfigureClickAndGutter(t *testing.T) {
 		t.Fatalf("单击行选择未立即打开草稿: %+v", dp.commentDraft)
 	}
 
-	tt.ClickAt(1, 1)
+	tt.ClickAt(ui.Point{X: 1, Y: 1})
 	tt.Frame()
 	tt.Advance(DurBase + 50*time.Millisecond)
 	if dp.commentDraft != nil && dp.commentDraft.open {

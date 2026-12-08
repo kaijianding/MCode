@@ -96,7 +96,7 @@ func g(c *ui.Context) ui.Color { return ThemeDanger(c) }
 // 注意：popoverCardShadow(...) 是统一的外阴影辅助函数，不是 Shadow 方法调用，不计入本表。
 var shadowBaseline = map[string]int{
 	"controls_button.go":        2, // 焦点环：零模糊 spread 描边，不是投影
-	"controls_toggle.go":        1, // 选中分段控件的微弱投影
+	"controls_toggle.go":        2, // 选中分段控件与开关滑块的微弱投影
 	"elevation.go":              1, // 阴影令牌定义文件，applyElevation 逐层调用
 	"popover.go":                1,
 	"settings_page_swarm.go":    1,
@@ -173,13 +173,6 @@ var bareStatusColorNames = map[string]bool{
 	"ColorAccentDark":   true,
 }
 
-// fixedDarkSurfaceFiles 是固定画在模型选择浮层深色面板（modelPickerPanelBg 取自 ColorSurfaceMainDark，即 28,28,28）上的文件：
-// effort 卡片与分段控件都用深色 token 才是正确取值，换成 Theme* 会在浅色主题下取到浅色值、对比度不足。
-var fixedDarkSurfaceFiles = map[string]bool{
-	"effort_slider.go": true,
-	"model_picker.go":  true,
-}
-
 // bareStatusColorBaseline 是裸用固定状态色的过渡基线，只允许减少：
 // 目前没有文件欠账，保留空表与守卫逻辑，后续再有欠账时再登记。
 var bareStatusColorBaseline = map[string]int{}
@@ -204,9 +197,6 @@ func statusColorViolations(t *testing.T, dir string) []styleViolation {
 					"禁止复用状态色 " + hex + " 作为字面量：改用 ThemeAccent/ThemeDanger/ThemeWarning/ThemeSuccess/ThemePlan"})
 			case *ast.Ident:
 				if !bareStatusColorNames[node.Name] {
-					return true
-				}
-				if strings.HasSuffix(node.Name, "Dark") && fixedDarkSurfaceFiles[name] {
 					return true
 				}
 				bareCount++

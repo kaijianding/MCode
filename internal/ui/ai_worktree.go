@@ -128,7 +128,13 @@ func (s *chatState) aiWorktree(threadID string) aiWorktreeInfo {
 			st.mu.Lock()
 			st.redetectArmed[threadID] = false
 			st.mu.Unlock()
-			s.invalidate()
+			if c := s.uiContext(); c != nil {
+				c.Post(func() {
+					publishHeaderGit(s)
+					invalidateGitPaneArea(s, "pane")
+					s.invalidate()
+				})
+			}
 		})
 	}
 	return info
@@ -207,6 +213,9 @@ func (s *chatState) runAIWorktreeQueue() {
 		}
 		delete(st.pending, threadID)
 		st.mu.Unlock()
+		publishHeaderGit(s)
+		bumpSidebarAIWorktreeSignal(s)
+		invalidateGitPaneArea(s, "pane")
 		s.invalidate()
 	}
 }

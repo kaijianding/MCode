@@ -32,22 +32,27 @@ func resolveTitleBarInsets(goos string, bar ui.TitleBar) titleBarInsets {
 	return titleBarInsets{Leading: bar.Left, Top: top, Trailing: bar.Right}
 }
 
-// titleBarInsetsOf 取当前窗口的标题栏避让距离。
-func titleBarInsetsOf(c *ui.Context) titleBarInsets {
+// titleBarInsetsFor 取指定窗口上下文的标题栏避让距离；c 为 nil 时返回零值。
+func titleBarInsetsFor(c *ui.Context) titleBarInsets {
 	if c == nil {
 		return titleBarInsets{}
 	}
-	return resolveTitleBarInsets(titleBarGOOS, c.TitleBar())
+	return resolveTitleBarInsets(titleBarGOOS, c.TitleBar().Get())
+}
+
+// titleBarInsetsOf 取当前窗口的标题栏避让距离；只能在视图构建、事件处理或 effect 中调用。
+func titleBarInsetsOf() titleBarInsets {
+	return titleBarInsetsFor(ui.Current())
 }
 
 // titleBarLeadingInset 是标题栏左侧要空出的宽度：macOS 为交通灯，Windows 为 0。
-func titleBarLeadingInset(c *ui.Context) float32 { return titleBarInsetsOf(c).Leading }
+func titleBarLeadingInset() float32 { return titleBarInsetsOf().Leading }
 
 // titleBarTopOffset 是内容顶部要空出的高度：macOS 为交通灯，Windows 的按钮在右侧，为 0。
-func titleBarTopOffset(c *ui.Context) float32 { return titleBarInsetsOf(c).Top }
+func titleBarTopOffset() float32 { return titleBarInsetsOf().Top }
 
 // titleBarTrailingInset 是标题栏右侧要空出的宽度：Windows 为系统按钮的宽度，macOS 为 0。
-func titleBarTrailingInset(c *ui.Context) float32 { return titleBarInsetsOf(c).Trailing }
+func titleBarTrailingInset() float32 { return titleBarInsetsOf().Trailing }
 
 // hiddenTitleBarHeight 返回窗口选项 TitleBarHeight 的取值：Windows 上系统按钮画在自绘
 // 标题栏里并填满这个高度，设成标题行的实际高度才能和标题行里的按钮垂直居中对齐；

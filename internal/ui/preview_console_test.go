@@ -371,11 +371,11 @@ func TestBrowserConsoleDrawerFiltersCopyAndAdd(t *testing.T) {
 	}
 	tab.consoleSelected = map[uint64]bool{5: true}
 	previewMu.Unlock()
-	tester := ui.NewTester(func(c *ui.Context) {
+	tester := ui.NewTester(func() {
 		previewMu.Lock()
 		snap := previewSnapshotLocked(tab)
 		previewMu.Unlock()
-		renderPreviewConsoleDrawer(c, s, tab, snap)
+		renderPreviewConsoleDrawer(s, tab, snap)
 	}, 700, 250)
 	tester.Advance(DurSheet + 50*time.Millisecond)
 	for _, level := range []string{"log", "info", "debug", "warn", "error"} {
@@ -429,13 +429,14 @@ func TestBrowserVisibleIdleNoFrames(t *testing.T) {
 	previewMu.Unlock()
 	inspectorSelect(s, sidePanePreviewID, false)
 	frames := 0
-	tester := ui.NewTester(func(c *ui.Context) {
+	tester := ui.NewTester(func() {
 		frames++
-		s.setUIServices(c.Services())
-		renderPreviewPanel(c, s)
+		s.bindUIContext(ui.Current())
+		renderPreviewPanel(s)
 	}, 800, 600)
 	tester.Advance(time.Second)
 	initial := frames
+	initialGen := s.invalidateGen.Load()
 	for range 3 {
 		select {
 		case <-polled:
@@ -443,8 +444,8 @@ func TestBrowserVisibleIdleNoFrames(t *testing.T) {
 			t.Fatal("可见空闲页没有在后台轮询")
 		}
 		tester.Advance(2 * previewConsolePollInterval)
-		if tester.FramePending() || frames != initial {
-			t.Fatalf("无新记录仍请求了帧：%d -> %d", initial, frames)
+		if gen := s.invalidateGen.Load(); tester.FrameRequested() || frames != initial || gen != initialGen {
+			t.Fatalf("无新记录仍请求了帧：%d -> %d (invalidateGen %d -> %d)", initial, frames, initialGen, gen)
 		}
 	}
 	previewMu.Lock()
@@ -473,13 +474,14 @@ func TestBrowserPollingNewRecordInvalidates(t *testing.T) {
 	tab.page, tab.url = page, "https://example.test/new"
 	previewMu.Unlock()
 	inspectorSelect(s, sidePanePreviewID, false)
-	tester := ui.NewTester(func(c *ui.Context) {
-		s.setUIServices(c.Services())
-		renderPreviewPanel(c, s)
+	beforeGen := s.invalidateGen.Load()
+	tester := ui.NewTester(func() {
+		s.bindUIContext(ui.Current())
+		renderPreviewPanel(s)
 	}, 800, 600)
 	tester.Advance(time.Second)
 	deadline := time.Now().Add(500 * time.Millisecond)
-	for !tester.FramePending() {
+	for s.invalidateGen.Load() == beforeGen && !tester.FrameRequested() {
 		if time.Now().After(deadline) {
 			t.Fatal("新记录没有触发 invalidate")
 		}
@@ -490,8 +492,9 @@ func TestBrowserPollingNewRecordInvalidates(t *testing.T) {
 		t.Fatal("新错误未显示徽标，或页面没有轮询")
 	}
 	// 同一水位的重复回包不再请求帧。
+	afterGen := s.invalidateGen.Load()
 	time.Sleep(previewConsolePollInterval + 20*time.Millisecond)
-	if tester.FramePending() {
+	if s.invalidateGen.Load() != afterGen || tester.FrameRequested() {
 		t.Fatal("重复记录触发了 invalidate")
 	}
 }

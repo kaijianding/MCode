@@ -1,6 +1,7 @@
 package mcodeui
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/config"
 	"mcode/internal/locale"
@@ -55,12 +56,12 @@ func themeColorTitle(key string) string {
 }
 
 // themeColorBases 把 palette 按 colorSections 的键摊平，供颜色行显示与拾色面板取基准色。
-func themeColorBases(palette themePalette) map[string]ui.Color {
+func themeColorBases(palette themePalette) map[string]s.Color {
 	codeLink := palette.CodeLink
-	if codeLink == (ui.Color{}) {
+	if codeLink == (s.Color{}) {
 		codeLink = palette.Accent
 	}
-	return map[string]ui.Color{
+	return map[string]s.Color{
 		"canvas": palette.Canvas, "main": palette.Main, "card": palette.Card, "raised": palette.Raised, "popover": palette.Popover,
 		"code_background": palette.CodeBackground, "table_header": palette.TableHeader, "composer_background": palette.ComposerBackground,
 		"user_message_background": palette.UserMessageBackground,
@@ -73,50 +74,77 @@ func themeColorBases(palette themePalette) map[string]ui.Color {
 }
 
 // renderColorSectionRows 按索引登记的顺序渲染一组颜色行，行之间用细线分隔。
-func renderColorSectionRows(c *ui.Context, st *SettingsState, page *themesSheetState, id string, section themeColorSection) {
+func renderColorSectionRows(st *SettingsState, page *themesSheetState, id string, section themeColorSection) {
 	bases := themeColorBases(resolvePalette(st.cfg.Appearance, id))
 	for i, key := range section.keys {
 		if i > 0 {
-			renderSettingsDivider(c, "theme-divider-"+key)
+			renderSettingsDivider("theme-divider-" + key)
 		}
 		title := themeColorTitle(key)
-		renderThemeColorRow(c, themeColorRowPrefix+key, "theme-color-row-"+key, title, func() {
-			renderThemeColor(c, st, page, id, key, title, bases[key])
+		renderThemeColorRow(themeColorRowPrefix+key, "theme-color-row-"+key, title, func() {
+			renderThemeColor(st, page, id, key, title, bases[key])
 		})
 	}
 }
 
 // renderThemeColorRow 渲染一行颜色设置：布局与普通设置行一致（左侧标题、右侧控件），
 // 行自身的 key 用索引里登记的 row-theme-color-<key>，让设置搜索能定位到这一行。
-func renderThemeColorRow(c *ui.Context, rowKey, controlKey, title string, body func()) {
+func renderThemeColorRow(rowKey, controlKey, title string, body func()) {
 	var row ui.Element
 	if settingsRowFocus.jumpID != "" || settingsRowFocus.highlightID != "" {
-		row = settingRowPartsTall(c, rowKey, controlKey, title, func(row ui.Element) ui.Element {
-			return applySettingsRowFocus(c, row, rowKey)
+		row = settingRowPartsTall(rowKey, controlKey, title, func(row ui.Element) ui.Element {
+			return applySettingsRowFocus(row, rowKey)
 		}, body)
 	} else {
-		row = SettingRowKeyedTall(c, rowKey, controlKey, title, body)
+		row = SettingRowKeyedTall(rowKey, controlKey, title, body)
 	}
 	// 行写成 Group 角色并以行 key 为无障碍名：搜索定位需要它作为可寻址目标。
 	row.Label(rowKey).Role(ui.RoleGroup)
 }
 
-func renderThemeColor(c *ui.Context, st *SettingsState, page *themesSheetState, id, key, title string, color ui.Color) {
-	theme, _ := st.cfg.Appearance.ThemeByID(id)
-	follows := theme.Colors[key] == config.ThemeAccentSystem
-	_, changed := theme.Colors[key]
-	renderThemeReset(c, "theme-reset-color-"+key, title, changed, func() { mutateTheme(st, func(a *config.AppearanceConfig) { a.ResetThemeColor(id, key) }) })
-	label := formatThemeColor(color)
-	if follows {
-		label = locale.T("setCoreThemeColorSystemValue")
+// themeColorPickerOpen 只在 UI 线程读取。应用主题会重建窗口，取消取色器的指针操作。
+func (st *SettingsState) themeColorPickerOpen() bool {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if st.openSheet != "themes" || st.themesPage == nil {
+		return false
 	}
-	ui.Text(c, label).FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c))
+	for _, open := range st.themesPage.colorOpen {
+		if *open {
+			return true
+		}
+	}
+	return false
+}
+
+func renderThemeColor(st *SettingsState, page *themesSheetState, id, key, title string, color s.Color) {
+	currentColor := func() (s.Color, bool, bool) {
+		t, _ := st.cfg.Appearance.ThemeByID(id)
+		cur := themeColorBases(resolvePalette(st.cfg.Appearance, id))[key]
+		_, chg := t.Colors[key]
+		return cur, t.Colors[key] == config.ThemeAccentSystem, chg
+	}
+	renderThemeReset("theme-reset-color-"+key, title, func() bool {
+		st.domainSignal(settingsDomainPage).Get()
+		st.domainSignal(settingsDomainCfg).Get()
+		_, _, chg := currentColor()
+		return chg
+	}, func() { mutateTheme(st, func(a *config.AppearanceConfig) { a.ResetThemeColor(id, key) }) })
+	ui.Text(func() string {
+		st.domainSignal(settingsDomainPage).Get()
+		st.domainSignal(settingsDomainCfg).Get()
+		cur, sys, _ := currentColor()
+		if sys {
+			return locale.T("setCoreThemeColorSystemValue")
+		}
+		return formatThemeColor(cur)
+	}).Style(s.FontSize(uiFontBind(TypeFootnote)), s.TextColor(s.Palette.TextMuted))
 	// 颜色地址必须跨帧保留，供拾色面板持续写入；开关地址同样取自参数求值，
 	// 不经过随后就地改写过的局部变量，面板才能跨帧保持打开。
 	valueKey := id + "/" + key
 	value := page.colors[valueKey]
 	if value == nil {
-		value = new(ui.Color)
+		value = new(s.Color)
 		page.colors[valueKey] = value
 	}
 	*value = color
@@ -125,21 +153,77 @@ func renderThemeColor(c *ui.Context, st *SettingsState, page *themesSheetState, 
 		open = new(bool)
 		page.colorOpen[valueKey] = open
 	}
-	// 按钮与色块都取 Space6 并量在色块自身：行高由 SettingRowKeyedTall 的右侧控件决定，按钮始终落在行内。
-	trigger := ui.ButtonBase(c.Key("theme-color-"+id+"-"+key)).Label(locale.T("setCoreEditLabel", "title", title)).Disabled(follows).Size(Space6, Space6).Radius(RadiusXS).Cursor(ui.CursorPointer).OnClick(func() { *open = true })
-	if !follows && trigger.Hovered() {
-		trigger.Background(ThemeHover(c))
-	}
-	focusRing(c, trigger)
-	scale := motionPressScale(c, trigger, "button-press-scale", !follows && trigger.Pressed())
-	trigger.Scale(scale, scale)
-	trigger.Children(func() {
-		ui.Box(c.Key("theme-color-swatch-"+key)).Size(Space6, Space6).Radius(RadiusXS).Background(color).Border(Hairline, ThemeBorder(c))
-	})
-	PopoverCard(c, trigger, PopoverProps{Key: "theme-color-picker-" + id + "/" + key, Open: open}, func() {
-		if ui.ColorPicker(c.Key("picker"), value).Changed() && !follows {
-			next := formatThemeColor(*value)
-			mutateTheme(st, func(a *config.AppearanceConfig) { _ = a.SetThemeColor(id, key, next) })
+	openSig := ui.NewSignal(*open)
+	colorSig := ui.NewSignal(*value)
+	ui.OnCleanup(func() {
+		if *open {
+			*open = false
+			st.publish(settingsDomainSave)
 		}
+	})
+	ui.Watch(openSig.Get, func(v, wasOpen bool) {
+		*open = v
+		if v {
+			cur, _, _ := currentColor()
+			*value = cur
+			if colorSig.Peek() != cur {
+				colorSig.Set(cur)
+			}
+		} else if wasOpen {
+			st.publish(settingsDomainSave)
+		}
+	})
+	isFollows := func() bool {
+		st.domainSignal(settingsDomainPage).Get()
+		st.domainSignal(settingsDomainCfg).Get()
+		_, sys, _ := currentColor()
+		return sys
+	}
+	// 按钮与色块都取 Space6 并量在色块自身：行高由 SettingRowKeyedTall 的右侧控件决定，按钮始终落在行内。
+	trigger := ui.ButtonBase().Key("theme-color-"+id+"-"+key).
+		Label(locale.T("setCoreEditLabel", "title", title)).
+		Disabled(isFollows).
+		Style(
+			s.Width(Space6),
+			s.Height(Space6),
+			s.Radius(RadiusXS),
+			s.Cursor(s.CursorPointer),
+			s.Hover(s.Background(s.Palette.Text.Alpha(0.08))),
+			s.Pressed(s.Scale(buttonPressScale)), motionPressScale(false),
+		).
+		OnClick(func() {
+			if isFollows() {
+				return
+			}
+			*open = true
+			openSig.Set(true)
+		})
+	focusRing(trigger)
+	trigger.Children(func() {
+		ui.Box().Key("theme-color-swatch-"+key).Style(
+			s.Width(Space6), s.Height(Space6), s.Radius(RadiusXS),
+			s.Background(func() s.Color {
+				st.domainSignal(settingsDomainPage).Get()
+				st.domainSignal(settingsDomainCfg).Get()
+				cur, _, _ := currentColor()
+				return cur
+			}),
+			s.BorderWidth(Hairline), s.BorderColor(s.Palette.Border),
+		)
+	})
+	PopoverCard(trigger, PopoverProps{Key: "theme-color-picker-" + id + "/" + key, Open: openSig}, func() {
+		mountedColor := false
+		ui.Watch(colorSig.Get, func(nextColor, _ s.Color) {
+			if !mountedColor {
+				mountedColor = true
+				return
+			}
+			*value = nextColor
+			if _, sys, _ := currentColor(); !sys {
+				next := formatThemeColor(nextColor)
+				mutateTheme(st, func(a *config.AppearanceConfig) { _ = a.SetThemeColor(id, key, next) })
+			}
+		})
+		ui.ColorPicker(colorSig).Key("picker")
 	})
 }

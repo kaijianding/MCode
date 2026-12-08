@@ -51,7 +51,7 @@ func waitForThreadReady(t *testing.T, tt *ui.Tester, s *chatState) {
 // waitChatReady 等默认会话被选中、聊天头部渲染出来；只等侧栏会话名会在选中前就开始操作。
 func waitChatReady(t *testing.T, tt *ui.Tester) {
 	t.Helper()
-	waitFor(t, tt, func() bool { return tt.HasText("测试会话1") && tt.HasText("会话标题拖动区") })
+	waitFor(t, tt, func() bool { return hasText(tt, "测试会话1") && hasText(tt, "会话标题拖动区") })
 }
 
 // 场景 1：初始渲染能看到会话标题
@@ -60,7 +60,7 @@ func TestRootInitialRenderTitle(t *testing.T) {
 	tt := ui.NewTester(Root(fake), 1000, 700)
 
 	waitFor(t, tt, func() bool {
-		return tt.HasText("测试会话1")
+		return hasText(tt, "测试会话1")
 	})
 }
 
@@ -158,7 +158,7 @@ func TestRootApprovalRespond(t *testing.T) {
 	fake.TriggerApprovals("t1", []Approval{appr})
 
 	waitFor(t, tt, func() bool {
-		return tt.HasText("允许")
+		return hasText(tt, "允许")
 	})
 
 	if err := tt.Click("允许"); err != nil {
@@ -194,12 +194,13 @@ func TestRootOnUpdateAssistantMessage(t *testing.T) {
 	fake.TriggerUpdate(update)
 
 	waitFor(t, tt, func() bool {
-		return tt.HasText(replyText)
+		return hasText(tt, replyText)
 	})
 }
 
 // 场景 7：流式接收中文文本时按字符逐步展示（非整段一次性出现）
 func TestRootStreamingChineseRevealsPartially(t *testing.T) {
+	setAppReduceMotion(t, false)
 	fake := NewFakeClient()
 	tt := ui.NewTester(Root(fake), 1000, 700)
 
@@ -231,16 +232,19 @@ func TestRootStreamingChineseRevealsPartially(t *testing.T) {
 
 	tt.Advance(100 * time.Millisecond)
 
-	if !tt.HasText("秋天") {
+	if !hasText(tt, "秋天") {
 		t.Fatalf("expected prefix '秋天' to be visible at 100ms, current texts: %q", tt.Texts())
 	}
-	if tt.HasText(chineseText) {
+	if hasText(tt, chineseText) {
 		t.Fatalf("expected text to reveal partially at 100ms, but full text is already visible: %q", tt.Texts())
 	}
 
-	tt.Advance(500 * time.Millisecond)
+	// Markdown bounds reveal progress per frame; one large clock step runs only one tick.
+	for range 25 {
+		tt.Advance(16 * time.Millisecond)
+	}
 
-	if !tt.HasText(chineseText) {
+	if !hasText(tt, chineseText) {
 		t.Fatalf("expected full text %q to be visible after advance, current texts: %q", chineseText, tt.Texts())
 	}
 }
@@ -263,12 +267,12 @@ func TestRootHistoryMessagesNoReveal(t *testing.T) {
 	tt := ui.NewTester(Root(fake), 1000, 700)
 
 	waitFor(t, tt, func() bool {
-		return tt.HasText("测试会话1") && tt.HasText(historyText)
+		return hasText(tt, "测试会话1") && hasText(tt, historyText)
 	})
 
 	// 不推进时钟（或仅推进 1ms），断言整段文字立即可见
 	tt.Advance(time.Millisecond)
-	if !tt.HasText(historyText) {
+	if !hasText(tt, historyText) {
 		t.Fatalf("expected full history text %q to be immediately visible without advancing clock, current texts: %q", historyText, tt.Texts())
 	}
 }
@@ -295,7 +299,7 @@ func TestRootStopButton(t *testing.T) {
 
 	// 界面上能看到“停止”
 	waitFor(t, tt, func() bool {
-		return tt.HasText("停止")
+		return hasText(tt, "停止")
 	})
 
 	// 点击后假 Client 收到带正确 threadID 的 Interrupt 调用
@@ -321,7 +325,7 @@ func TestRootStopButton(t *testing.T) {
 	fake.TriggerUpdate(updateStopped)
 
 	waitFor(t, tt, func() bool {
-		return !tt.HasText("停止")
+		return !hasText(tt, "停止")
 	})
 }
 
@@ -343,8 +347,8 @@ func TestRootMultipleProjectsAndThreadsVisible(t *testing.T) {
 	tt := ui.NewTester(Root(fake), 1000, 700)
 
 	waitFor(t, tt, func() bool {
-		return tt.HasText("项目Alpha") && tt.HasText("会话Alpha1") &&
-			tt.HasText("项目Beta") && tt.HasText("会话Beta1")
+		return hasText(tt, "项目Alpha") && hasText(tt, "会话Alpha1") &&
+			hasText(tt, "项目Beta") && hasText(tt, "会话Beta1")
 	})
 }
 
@@ -367,7 +371,7 @@ func TestRootCreateThreadForProject(t *testing.T) {
 	tt := ui.NewTester(view, 1000, 700)
 
 	waitFor(t, tt, func() bool {
-		return tt.HasText("项目Alpha") && tt.HasText("项目Beta")
+		return hasText(tt, "项目Alpha") && hasText(tt, "项目Beta")
 	})
 
 	// 1. 点击第一个项目的加号按钮
@@ -394,7 +398,7 @@ func TestRootCreateThreadForProject(t *testing.T) {
 	if !ok {
 		t.Fatalf("element for '项目Beta' not found")
 	}
-	tt.ClickAt(SidebarDefaultWidth-ListInset-RowHorizontalPadding-11, betaBox.Y+betaBox.H/2)
+	tt.ClickAt(ui.Point{X: SidebarDefaultWidth - ListInset - RowHorizontalPadding - 11, Y: betaBox.Y + betaBox.H/2})
 
 	waitFor(t, tt, func() bool { return pendingProject() == "p2" })
 
@@ -424,7 +428,7 @@ func TestRootAddProjectWithDialog(t *testing.T) {
 	tt := ui.NewTester(view, 1000, 700)
 
 	waitFor(t, tt, func() bool {
-		return tt.HasText("测试会话1")
+		return hasText(tt, "测试会话1")
 	})
 
 	if err := tt.Click("添加项目"); err != nil {
@@ -445,7 +449,7 @@ func TestRootAddProjectWithDialog(t *testing.T) {
 
 	// 新项目名可见
 	waitFor(t, tt, func() bool {
-		return tt.HasText("new-awesome-project")
+		return hasText(tt, "new-awesome-project")
 	})
 
 	// 添加后右侧默认打开新项目的临时会话
@@ -496,7 +500,7 @@ func TestRootMultiProvidersSelectionAndDisplay(t *testing.T) {
 
 	// 1. 界面上能看到会话标题
 	waitFor(t, tt, func() bool {
-		return tt.HasText("会话Alpha1")
+		return hasText(tt, "会话Alpha1")
 	})
 
 	// 2. 点击项目的加号按钮新建会话（进入临时会话）
@@ -573,9 +577,9 @@ func TestRootThreadUsageDisplay(t *testing.T) {
 	tt := ui.NewTester(Root(fake), 1000, 700)
 
 	waitFor(t, tt, func() bool {
-		return tt.HasText("已完成 · 输出 356") &&
-			tt.HasText("已完成 · 输出 600") &&
-			tt.HasText("会话统计")
+		return hasText(tt, "已完成 · 输出 356") &&
+			hasText(tt, "已完成 · 输出 600") &&
+			hasText(tt, "会话统计")
 	})
 }
 
@@ -645,7 +649,7 @@ func TestRootSidebarSlideAnimation(t *testing.T) {
 	// 推进到动画结束：不再渲染侧边栏且不再请求下一帧
 	tt.Advance(400 * time.Millisecond)
 	tt.Frame()
-	if tt.FramePending() {
+	if tt.FrameRequested() {
 		t.Fatalf("折叠动画结束后不应继续请求下一帧")
 	}
 	if p := sidebarVisibleProgress(state); p > 0.02 {
@@ -666,7 +670,7 @@ func TestRootSidebarSlideAnimation(t *testing.T) {
 	tt.Key(ui.Cmd, ui.KeyB)
 	tt.Advance(400 * time.Millisecond)
 	tt.Frame()
-	if tt.FramePending() {
+	if tt.FrameRequested() {
 		t.Fatalf("展开动画结束后不应继续请求下一帧")
 	}
 	if p := sidebarVisibleProgress(state); p < 0.98 {
@@ -721,7 +725,7 @@ func TestRootSidebarSlideKeepsMainFullHeight(t *testing.T) {
 
 	tt.Advance(400 * time.Millisecond)
 	tt.Frame()
-	if tt.FramePending() {
+	if tt.FrameRequested() {
 		t.Fatalf("折叠动画结束后不应继续请求下一帧")
 	}
 
@@ -733,7 +737,7 @@ func TestRootSidebarSlideKeepsMainFullHeight(t *testing.T) {
 
 	tt.Advance(400 * time.Millisecond)
 	tt.Frame()
-	if tt.FramePending() {
+	if tt.FrameRequested() {
 		t.Fatalf("展开动画结束后不应继续请求下一帧")
 	}
 }
@@ -749,7 +753,7 @@ func TestRootSidebarToggleKeepsMainState(t *testing.T) {
 	tt := ui.NewTester(view, 1000, 700)
 
 	waitFor(t, tt, func() bool {
-		if !tt.HasText("测试会话1") {
+		if !hasText(tt, "测试会话1") {
 			return false
 		}
 		state.mu.Lock()
@@ -766,7 +770,7 @@ func TestRootSidebarToggleKeepsMainState(t *testing.T) {
 	tt.Key(ui.Cmd, ui.KeyB)
 	tt.Advance(400 * time.Millisecond)
 	tt.Frame()
-	if tt.FramePending() {
+	if tt.FrameRequested() {
 		t.Fatalf("折叠动画结束后不应继续请求下一帧")
 	}
 
@@ -774,7 +778,7 @@ func TestRootSidebarToggleKeepsMainState(t *testing.T) {
 	tt.Key(ui.Cmd, ui.KeyB)
 	tt.Advance(400 * time.Millisecond)
 	tt.Frame()
-	if tt.FramePending() {
+	if tt.FrameRequested() {
 		t.Fatalf("展开动画结束后不应继续请求下一帧")
 	}
 
@@ -795,6 +799,7 @@ func TestRootSidebarToggleKeepsMainState(t *testing.T) {
 
 // TestRootSidebarResizeHandle 验证侧边栏调宽手柄支持向右拖拽增宽（受上限夹取）与键盘右箭头调宽。
 func TestRootSidebarResizeHandle(t *testing.T) {
+	setAppReduceMotion(t, false)
 	withShortcutGOOS(t, "darwin")
 	t.Setenv("MCODE_DATA", t.TempDir())
 	t.Cleanup(waitUIStateWrites)
@@ -803,7 +808,8 @@ func TestRootSidebarResizeHandle(t *testing.T) {
 	t.Cleanup(state.close)
 	tt := ui.NewTester(view, 1000, 700)
 
-	waitFor(t, tt, func() bool { return tt.HasText("测试会话1") })
+	waitChatReady(t, tt)
+	waitForThreadReady(t, tt, state)
 
 	info, ok := tt.AccessByRole(ui.RoleSplitter, sidebarResizeHandleLabel)
 	if !ok {
@@ -815,12 +821,12 @@ func TestRootSidebarResizeHandle(t *testing.T) {
 
 	before := state.sidebarWidth
 	hx, hy := info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2
-	tt.Press(hx, hy)
-	tt.Move(hx+40, hy)
-	tt.Release(hx+40, hy)
+	tt.Press(ui.Point{X: hx, Y: hy}, 0)
+	tt.MoveTo(ui.Point{X: hx + 40, Y: hy})
+	tt.Release(ui.Point{X: hx + 40, Y: hy})
 	tt.Advance(400 * time.Millisecond)
 	tt.Frame()
-	if tt.FramePending() {
+	if tt.FrameRequested() {
 		t.Fatalf("拖拽结束后不应继续请求下一帧")
 	}
 
@@ -829,6 +835,12 @@ func TestRootSidebarResizeHandle(t *testing.T) {
 	if afterDrag <= before || afterDrag > maxAllowed {
 		t.Fatalf("向右拖拽 40 DIP 后宽度 = %v, 应在 (%v, %v] 内", afterDrag, before, maxAllowed)
 	}
+	tt.MoveTo(ui.Point{X: hx + 80, Y: hy})
+	tt.Advance(2 * motionFast)
+	tt.Frame()
+	if state.sidebarWidth != afterDrag || tt.FrameRequested() {
+		t.Fatalf("松手后移开指针应保持宽度并结束高亮过渡: width=%v want=%v frame=%v", state.sidebarWidth, afterDrag, tt.FrameRequested())
+	}
 
 	if !tt.Focused(sidebarResizeHandleLabel) {
 		t.Fatalf("按下并拖拽手柄后焦点应在手柄上")
@@ -836,7 +848,7 @@ func TestRootSidebarResizeHandle(t *testing.T) {
 	tt.Key(0, ui.KeyRight)
 	tt.Advance(400 * time.Millisecond)
 	tt.Frame()
-	if tt.FramePending() {
+	if tt.FrameRequested() {
 		t.Fatalf("键盘调宽后不应继续请求下一帧")
 	}
 	wantAfterKey := clampSidebarWidthForWindow(1000, afterDrag+sidePaneHandleStep)
@@ -856,7 +868,7 @@ func TestRootSidebarStatePersisted(t *testing.T) {
 	t.Cleanup(state.close)
 	tt := ui.NewTester(view, 1000, 700)
 
-	waitFor(t, tt, func() bool { return tt.HasText("测试会话1") })
+	waitFor(t, tt, func() bool { return hasText(tt, "测试会话1") })
 
 	tt.Key(ui.Cmd, ui.KeyB)
 	tt.Advance(400 * time.Millisecond)
@@ -888,7 +900,7 @@ func TestThreadReadyWaitsForHistory(t *testing.T) {
 	tt := ui.NewTester(view, 1000, 700)
 
 	waitFor(t, tt, func() bool {
-		return tt.HasText("测试会话1") && len(fake.HistoryCalls()) > 0
+		return hasText(tt, "测试会话1") && len(fake.HistoryCalls()) > 0
 	})
 	if threadReady(s) {
 		t.Fatalf("History 未返回时 threadReady 应为 false")

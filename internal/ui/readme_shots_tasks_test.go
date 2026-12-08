@@ -374,12 +374,12 @@ func newReadmeTasksShowcaseClient() *readmeTasksShowcaseClient {
 }
 
 // writeReadmeShotWithSize 用指定宽高（DIP）、scale 2、ReduceMotion 渲染指定视图并写入 docs/images/<name>.png。
-func writeReadmeShotWithSize(t *testing.T, name string, view func(*ui.Context), dark bool, width, height int) {
+func writeReadmeShotWithSize(t *testing.T, name string, view func(), dark bool, width, height float32) {
 	t.Helper()
 	setAppReduceMotion(t, true)
 	tt := ui.NewTesterWith(view, width, height, ui.TesterOptions{
-		Preferences: ui.Preferences{ReduceMotion: true},
-		Dark:        dark,
+		ReduceMotion: true,
+		Dark:         dark,
 	})
 	tt.SetScale(2)
 
@@ -388,18 +388,18 @@ func writeReadmeShotWithSize(t *testing.T, name string, view func(*ui.Context), 
 		time.Sleep(12 * time.Millisecond)
 		tt.Advance(50 * time.Millisecond)
 		tt.Frame()
-		if i >= 28 && !tt.FramePending() {
+		if i >= 28 && !tt.FrameRequested() {
 			break
 		}
 	}
 	// 取图前移走窗口键盘焦点，避免输入框占位文字或输入内容前出现闪烁光标。
 	tt.SetFocused(false)
-	if active, _ := tt.TextInputActive(); active {
+	if tt.TextInputState().Active {
 		t.Fatalf("screenshot %s still has active text input focus", name)
 	}
 
 	img := tt.Image()
-	wantW, wantH := width*2, height*2
+	wantW, wantH := int(width)*2, int(height)*2
 	if gotW, gotH := img.Bounds().Dx(), img.Bounds().Dy(); gotW != wantW || gotH != wantH {
 		t.Fatalf("screenshot %s dimensions = %dx%d, want %dx%d", name, gotW, gotH, wantW, wantH)
 	}

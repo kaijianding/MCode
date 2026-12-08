@@ -61,7 +61,9 @@ func startGitInit(s *chatState, threadID string) {
 	hs.initBusy[threadID] = true
 	hs.initConfirmOpen = false
 	chatHeaderMu.Unlock()
-	s.invalidate()
+	publishHeaderGit(s)
+	publishHeaderMenus(s)
+	invalidateGitPaneState(s)
 
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -70,12 +72,15 @@ func startGitInit(s *chatState, threadID string) {
 		chatHeaderMu.Lock()
 		delete(hs.initBusy, threadID)
 		chatHeaderMu.Unlock()
+		invalidateGitPaneState(s)
 		if err != nil {
+			publishHeaderGit(s)
 			s.setToast(locale.T("gitInitFailed", "err", err.Error()))
 			s.invalidate()
 			return
 		}
 		st, stateErr := fetchGitInitState(ctx, s, threadID)
+		publishHeaderGit(s)
 		toast := locale.T("gitInitSuccess")
 		if stateErr == nil {
 			if branch := strings.TrimSpace(st.Branch); branch != "" {

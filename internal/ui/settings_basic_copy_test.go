@@ -26,8 +26,8 @@ func TestWorkbenchDocsNoCountLabel(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 
-	tt := ui.NewTester(func(c *ui.Context) { renderPageWorkbench(c, st) }, 1000, 4000)
-	if !tt.HasText("Instructions") {
+	tt := ui.NewTester(func() { renderPageWorkbench(st) }, 1000, 4000)
+	if !hasText(tt, "Instructions") {
 		t.Fatalf("工作台页应列出项目文档: %v", tt.Texts())
 	}
 	for _, txt := range tt.Texts() {
@@ -39,7 +39,7 @@ func TestWorkbenchDocsNoCountLabel(t *testing.T) {
 
 func TestOpenInAddFormVisibleFieldTitles(t *testing.T) {
 	st := NewSettingsState(settingsTestDir(t), nil, newChatState(NewFakeClient()))
-	tt := ui.NewTester(func(c *ui.Context) { renderPageOpenIn(c, st) }, 800, 600)
+	tt := ui.NewTester(func() { renderPageOpenIn(st) }, 800, 600)
 
 	if err := tt.Click("添加应用…"); err != nil {
 		t.Fatalf("点击添加应用失败: %v", err)
@@ -47,7 +47,7 @@ func TestOpenInAddFormVisibleFieldTitles(t *testing.T) {
 	tt.Frame()
 
 	for _, want := range []string{"应用名称", "应用路径"} {
-		if !tt.HasText(want) {
+		if !hasText(tt, want) {
 			t.Fatalf("添加表单缺少可见字段标题 %q: %v", want, tt.Texts())
 		}
 	}
@@ -60,7 +60,7 @@ func TestOpenInRowButtonA11yLabelsUnique(t *testing.T) {
 		{Name: "Zed", AppPath: "/Applications/Zed.app", Enabled: true},
 	}
 
-	tt := ui.NewTester(func(c *ui.Context) { renderPageOpenIn(c, st) }, 800, 600)
+	tt := ui.NewTester(func() { renderPageOpenIn(st) }, 800, 600)
 
 	delCursor, ok := tt.Find("删除 Cursor")
 	if !ok {

@@ -4,12 +4,13 @@ import (
 	"testing"
 	"unicode/utf8"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/agentconf"
 )
 
 func TestComposerTagRunDeletesWhole(t *testing.T) {
-	tagColor := ui.RGB(0, 100, 200)
+	tagColor := style.RGB(0, 100, 200)
 	setupMention := func(t *testing.T) (*chatState, *ui.Tester) {
 		t.Helper()
 		fake := NewFakeClient()
@@ -21,7 +22,7 @@ func TestComposerTagRunDeletesWhole(t *testing.T) {
 			tt.Key(0, ui.KeyLeft)
 		}
 		tt.Type("@docs")
-		waitFor(t, tt, func() bool { return tt.HasText("docs/my file.md") })
+		waitFor(t, tt, func() bool { return hasText(tt, "docs/my file.md") })
 		tt.Key(0, ui.KeyEnter)
 		wantDraft := "hello @docs/my file.md world"
 		wantCaret := utf8.RuneCountInString("hello @docs/my file.md")
@@ -145,7 +146,7 @@ func TestComposerTagRunDeletesWhole(t *testing.T) {
 			tt.Key(0, ui.KeyLeft)
 		}
 		tt.Type("$")
-		waitFor(t, tt, func() bool { return tt.HasText("$design-mockup") })
+		waitFor(t, tt, func() bool { return hasText(tt, "$design-mockup") })
 		tt.Key(0, ui.KeyEnter)
 		if s.draft != "hello $design-mockup world" {
 			t.Fatalf("skill draft after confirm = %q", s.draft)

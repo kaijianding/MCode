@@ -18,14 +18,14 @@ func TestBeeMessageRetentionSwitch(t *testing.T) {
 	s := newChatState(NewFakeClient())
 	dataDir := settingsTestDir(t)
 	st := NewSettingsState(dataDir, nil, s)
-	tt := ui.NewTester(func(c *ui.Context) {
-		renderPageConversation(c, st)
+	tt := ui.NewTester(func() {
+		renderPageConversation(st)
 	}, 1000, 2200)
 
 	if !st.cfg.Retention.BeeMessagesEnabled() {
 		t.Fatalf("默认应显示为开启")
 	}
-	if !tt.HasText("自动压缩历史消息") {
+	if !hasText(tt, "自动压缩历史消息") {
 		t.Fatalf("会话页缺少子代理消息保留行: %v", tt.Texts())
 	}
 	if err := tt.Click(beeRetentionSwitchLabel); err != nil {

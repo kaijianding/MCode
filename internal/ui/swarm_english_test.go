@@ -49,8 +49,8 @@ func TestSwarmEnglish_PanelRender(t *testing.T) {
 	})
 	swarmPanelMu.Unlock()
 
-	tt := ui.NewTester(func(c *ui.Context) { renderSwarmPanel(c, s) }, 1000, 700)
-	waitFor(t, tt, func() bool { return tt.HasText("Bees Summary") })
+	tt := ui.NewTester(func() { renderSwarmPanel(s) }, 1000, 700)
+	waitFor(t, tt, func() bool { return hasText(tt, "Bees Summary") })
 
 	texts := collectTesterTexts(tt)
 	for _, want := range []string{"Bees Summary", "Running", "Completed", "Disable", "1 running"} {
@@ -88,16 +88,15 @@ func TestSwarmEnglish_KanbanRender(t *testing.T) {
 		},
 	})
 	tt, _ := newWorkspaceTester(t, fake, "tasks")
-	waitFor(t, tt, func() bool { return tt.HasText("Task Alpha") && tt.HasText("To Do") })
+	waitFor(t, tt, func() bool { return hasText(tt, "Task Alpha") && hasText(tt, "To Do") })
 
-	texts := collectTesterTexts(tt)
 	for _, want := range []string{"To Do", "In Progress", "Needs You", "In Review", "Done", "New Task", "In Progress is empty"} {
-		if !texts[want] {
+		if _, ok := tt.Find(want); !ok {
 			t.Fatalf("英文看板缺少 %q: %v", want, tt.Texts())
 		}
 	}
 	for _, forbid := range []string{"待办", "进行中", "待审阅", "已完成", "新建任务", "进行中为空"} {
-		if texts[forbid] {
+		if _, ok := tt.Find(forbid); ok {
 			t.Fatalf("英文看板不应出现中文 %q: %v", forbid, tt.Texts())
 		}
 	}
@@ -109,12 +108,14 @@ func TestSwarmEnglish_AutomationRender(t *testing.T) {
 	auto := testAutomation("auto-en-1", "p1")
 	fake.SetAutomations([]Automation{auto})
 	tt, _ := newWorkspaceTester(t, fake, "automations")
-	waitFor(t, tt, func() bool { return tt.HasText(auto.Name) && tt.HasText("All Sources") })
+	waitFor(t, tt, func() bool { return hasText(tt, auto.Name) && hasText(tt, "All Sources") })
 
 	if err := tt.Click(auto.Name); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, tt, func() bool { return tt.HasText("Run History") && tt.HasText("Configuration") })
+	waitFor(t, tt, func() bool {
+		return hasText(tt, "Run History") && hasText(tt, "Configuration") && hasText(tt, "No run history yet")
+	})
 
 	texts := collectTesterTexts(tt)
 	for _, want := range []string{"All Sources", "Steward", "Run Now", "Daily at 09:00", "Run History", "Configuration", "No run history yet"} {

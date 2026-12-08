@@ -73,28 +73,28 @@ func TestRenderDoesNotLoadConfigSync(t *testing.T) {
 		if gid := renderGID.Load(); gid != 0 && testGoroutineID() == gid {
 			syncCalls.Add(1)
 		}
-		totalCalls.Add(1)
+		call := totalCalls.Add(1)
 		select {
 		case loadCh <- struct{}{}:
 		default:
 		}
 		cfg := config.Defaults()
-		cfg.Session.ComposerSendKey = config.ComposerSendKeyShiftEnter
+		cfg.Session.ComposerSendKey = config.ComposerSendKeyEnter
+		if call == 1 {
+			cfg.Session.ComposerSendKey = config.ComposerSendKeyShiftEnter
+		}
 		return cfg, nil
 	}
 
 	s := newChatState(NewFakeClient())
 	t.Cleanup(s.close)
-	s.mu.Lock()
-	s.selectedThreadID = "t1"
-	s.threads = []Thread{{ID: "t1", ProjectID: "p1", Title: "测试会话1"}}
-	s.mu.Unlock()
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		s.setUIServices(c.Services())
+	tt := ui.NewTester(func() {
+		s.bindUIContext(ui.Current())
 		renderGID.Store(testGoroutineID())
-		ui.Column(c).Fill().Children(func() {
-			renderComposer(c, s)
+		snap := &composerSnapCache{s: s}
+		ui.Text(func() string {
+			return snap.Get().sendKey
 		})
 	}, 1000, 700)
 
@@ -104,17 +104,21 @@ func TestRenderDoesNotLoadConfigSync(t *testing.T) {
 		t.Fatal("等待首次后台加载配置超时")
 	}
 	waitFor(t, tt, func() bool {
-		return !fallbackConfigInFlight.Load() && s.composerSendKey() == config.ComposerSendKeyShiftEnter
+		return tt.HasText(config.ComposerSendKeyShiftEnter) && !fallbackConfigInFlight.Load()
 	})
 
-	// 推进超过 2 秒并再次渲染多帧，触发第二次后台刷新。
+	s.publishComposerAux()
+	tt.Frame()
+	if got := totalCalls.Load(); got != 1 || fallbackConfigInFlight.Load() {
+		t.Fatalf("缓存到期前应复用首次加载的配置，got %d 次加载", got)
+	}
+
+	// 推进缓存时钟，再通过信号让已挂载的输入框重新读取配置。
 	clockMu.Lock()
 	curNow = curNow.Add(2500 * time.Millisecond)
 	clockMu.Unlock()
+	s.publishComposerAux()
 	tt.Advance(2500 * time.Millisecond)
-	s.invalidate()
-	tt.Frame()
-	tt.Frame()
 
 	select {
 	case <-loadCh:
@@ -122,7 +126,7 @@ func TestRenderDoesNotLoadConfigSync(t *testing.T) {
 		t.Fatal("推进时钟超过 2 秒后等待后台重新加载配置超时")
 	}
 	waitFor(t, tt, func() bool {
-		return !fallbackConfigInFlight.Load()
+		return tt.HasText(config.ComposerSendKeyEnter) && !fallbackConfigInFlight.Load()
 	})
 
 	if got := syncCalls.Load(); got != 0 {
@@ -130,9 +134,6 @@ func TestRenderDoesNotLoadConfigSync(t *testing.T) {
 	}
 	if got := totalCalls.Load(); got < 2 {
 		t.Fatalf("推进时钟超过 2 秒后应触发至少 2 次后台加载，got %d 次", got)
-	}
-	if got := s.composerSendKey(); got != config.ComposerSendKeyShiftEnter {
-		t.Fatalf("后台加载完成后应读到 shift_enter，got %q", got)
 	}
 }
 
@@ -165,23 +166,27 @@ func TestToolDiffStatCached(t *testing.T) {
 		ToolInput: `{"file_path":"a.go","old_string":"a","new_string":"a\nb\nc"}`,
 	}
 
-	var renderFrames atomic.Int32
-	tt := ui.NewTester(func(c *ui.Context) {
-		s.setUIServices(c.Services())
-		renderFrames.Add(1)
-		renderToolChip(c, s, m, nil)
+	var renderCount int
+	refresh := ui.NewSignal(false)
+	tt := ui.NewTester(func() {
+		s.bindUIContext(ui.Current())
+		ui.Dynamic(func() {
+			_ = refresh.Get()
+			renderCount++
+			renderToolChip(s, m, nil)
+		})
 	}, 800, 600)
 
-	s.invalidate()
+	refresh.Set(true)
 	tt.Frame()
 
-	if renderFrames.Load() < 2 {
-		t.Fatalf("应至少渲染 2 帧，got %d", renderFrames.Load())
+	if renderCount < 2 {
+		t.Fatalf("应至少渲染 2 次工具胶囊，got %d", renderCount)
 	}
 	if got := parseCalls.Load(); got != 1 {
 		t.Fatalf("同一条消息连续渲染两帧时 diff 解析应只发生 1 次，got %d", got)
 	}
-	if !tt.HasText("+2") {
+	if !hasText(tt, "+2") {
 		t.Fatalf("应渲染缓存的 diff 统计 +2，got %q", tt.Texts())
 	}
 }
@@ -213,17 +218,17 @@ func TestToolOutputExpandTruncated(t *testing.T) {
 			t.Cleanup(s.close)
 			m := Message{ID: "expand-trunc-" + tc.name, Role: "tool", Text: tc.text}
 
-			tt := ui.NewTester(func(c *ui.Context) {
-				s.setUIServices(c.Services())
-				renderToolDetail(c, s, m)
+			tt := ui.NewTester(func() {
+				s.bindUIContext(ui.Current())
+				renderToolDetail(s, m)
 			}, 800, 600)
 
-			if !tt.HasText("展开全部") {
+			if !hasText(tt, "展开全部") {
 				t.Fatalf("超长输出折叠时应显示「展开全部」，got %q", tt.Texts())
 			}
 			clickText(t, tt, "展开全部")
 			waitFor(t, tt, func() bool {
-				return tt.HasText(toolOutputTruncatedNotice)
+				return hasText(tt, toolOutputTruncatedNotice)
 			})
 
 			for _, txt := range tt.Texts() {
@@ -247,17 +252,17 @@ func TestToolOutputExpandLongUnbrokenLine(t *testing.T) {
 		Text: strings.Repeat("a", 500_000),
 	}
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		s.setUIServices(c.Services())
-		renderToolDetail(c, s, m)
+	tt := ui.NewTester(func() {
+		s.bindUIContext(ui.Current())
+		renderToolDetail(s, m)
 	}, 800, 600)
 
-	if !tt.HasText("展开全部") {
+	if !hasText(tt, "展开全部") {
 		t.Fatalf("超长输出折叠时应显示「展开全部」，got %q", tt.Texts())
 	}
 	clickText(t, tt, "展开全部")
 	waitFor(t, tt, func() bool {
-		return tt.HasText(toolOutputTruncatedNotice)
+		return hasText(tt, toolOutputTruncatedNotice)
 	})
 }
 

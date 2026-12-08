@@ -1,6 +1,7 @@
 package mcodeui
 
 import (
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/git"
 )
@@ -44,9 +45,16 @@ func gitGraphWidth(rows []git.GraphRow) float32 {
 	return float32(lanes)*gitGraphLaneWidth + Space1*2
 }
 
-func renderGitGraphRow(c *ui.Context, row git.GraphRow, width float32, unpushed bool, background ui.Color, connectTop bool) {
-	colors := gitLaneColors(c)
-	ui.Box(c).Width(width).Height(RowHeight).Shrink(0).Draw(func(p *ui.Painter, r ui.Rect) {
+func renderGitGraphRow(row git.GraphRow, width float32, unpushed bool, background func() style.Color, connectTop bool) {
+	graph := ui.Box().Style(style.Width(width), style.Height(RowHeight), style.NoShrink(true))
+	var bg style.Color
+	var colors [6]style.Color
+	ui.Effect(func() {
+		bg = background()
+		colors = gitLaneColors()
+		graph.Repaint()
+	})
+	graph.Draw(func(p *ui.Painter, r ui.Rect) {
 		x, y := r.X+gitGraphLaneX(row.Lane), r.Y+r.H/2
 		if connectTop {
 			x0 := r.X + gitGraphLaneX(0)
@@ -76,7 +84,7 @@ func renderGitGraphRow(c *ui.Context, row git.GraphRow, width float32, unpushed 
 		}
 		var halo, node ui.Path
 		halo.Circle(x, y, gitGraphNodeRadius+Space0)
-		p.FillPath(&halo, background)
+		p.FillPath(&halo, bg)
 		if unpushed {
 			node.Circle(x, y, gitGraphNodeRadius-Space0/2)
 			p.StrokePath(&node, Space0, colors[row.Color%len(colors)])
@@ -87,10 +95,9 @@ func renderGitGraphRow(c *ui.Context, row git.GraphRow, width float32, unpushed 
 	})
 }
 
-func renderGitTimelineRailNode(c *ui.Context, width float32, background ui.Color, connectDown bool) {
-	colors := gitLaneColors(c)
-	laneColor := colors[0]
-	ui.Box(c).Width(width).AlignSelf(ui.Stretch).Shrink(0).Draw(func(p *ui.Painter, r ui.Rect) {
+func renderGitTimelineRailNode(width float32, background style.Color, connectDown bool) {
+	laneColor := style.Palette.Accent
+	ui.Box().Style(style.Width(width), style.AlignSelf(style.Stretch), style.NoShrink(true)).Draw(func(p *ui.Painter, r ui.Rect) {
 		if r.H <= 0 {
 			return
 		}
@@ -106,10 +113,9 @@ func renderGitTimelineRailNode(c *ui.Context, width float32, background ui.Color
 	})
 }
 
-func renderGitTimelineRailLine(c *ui.Context, width float32) {
-	colors := gitLaneColors(c)
-	laneColor := colors[0]
-	ui.Box(c).Width(width).AlignSelf(ui.Stretch).Shrink(0).Draw(func(p *ui.Painter, r ui.Rect) {
+func renderGitTimelineRailLine(width float32) {
+	laneColor := style.Palette.Accent
+	ui.Box().Style(style.Width(width), style.AlignSelf(style.Stretch), style.NoShrink(true)).Draw(func(p *ui.Painter, r ui.Rect) {
 		if r.H <= 0 {
 			return
 		}

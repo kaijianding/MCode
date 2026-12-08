@@ -4,6 +4,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 	"golang.org/x/net/html"
@@ -23,36 +24,37 @@ func installMarkdownHTMLImageHook(o *markdown.Options, s *chatState, baseDir str
 		return
 	}
 	if o.HTML == nil {
-		o.HTML = func(c *ui.Context, raw string) {
-			renderHTMLImageBlock(c, s, o, baseDir, raw)
+		o.HTML = func(raw string) {
+			renderHTMLImageBlock(s, o, baseDir, raw)
 		}
 	}
 }
 
 // renderHTMLImageBlock 渲染 HTMLBlock：注释块直接跳过；提取到图片则按图片段落外观渲染，
 // 提取不到图片时按 mygo 默认样式绘制原文。
-func renderHTMLImageBlock(c *ui.Context, s *chatState, o *markdown.Options, baseDir, raw string) {
+func renderHTMLImageBlock(s *chatState, o *markdown.Options, baseDir, raw string) {
 	if isHTMLCommentOnly(raw) {
 		return
 	}
-	items := htmlImageItems(raw, isDark(c))
-	if len(items) > 0 {
-		for idx := range items {
-			items[idx].url = resolveMarkdownImage(baseDir, items[idx].url)
+	ui.DynamicOn(isDark, func(dark bool) {
+		items := htmlImageItems(raw, dark)
+		if len(items) > 0 {
+			for idx := range items {
+				items[idx].url = resolveMarkdownImage(baseDir, items[idx].url)
+			}
+			renderMarkdownImages(s, items)
+			return
 		}
-		renderMarkdownImages(c, s, items)
-		return
-	}
-	renderRawHTMLFallback(c, o, raw)
+		renderRawHTMLFallback(o, raw)
+	})
 }
 
 // renderRawHTMLFallback 按 mygo 默认样式（等宽字体、Muted 色）渲染未接管的 HTML 原文。
-func renderRawHTMLFallback(c *ui.Context, o *markdown.Options, raw string) {
-	def := markdown.DefaultTheme(c.Theme())
-	codeFont := def.CodeFont
-	fontSize := def.FontSize
-	codeSize := def.CodeSize
-	muted := def.Muted
+func renderRawHTMLFallback(o *markdown.Options, raw string) {
+	codeFont := "monospace"
+	fontSize := float32(14)
+	codeSize := float32(0.875)
+	muted := style.Palette.TextMuted
 	if o != nil && o.Theme != nil {
 		if o.Theme.CodeFont != "" {
 			codeFont = o.Theme.CodeFont
@@ -67,7 +69,7 @@ func renderRawHTMLFallback(c *ui.Context, o *markdown.Options, raw string) {
 			muted = o.Theme.Muted
 		}
 	}
-	ui.Text(c, raw).Font(codeFont).FontSize(fontSize * codeSize).TextColor(muted)
+	ui.Text(raw).Style(style.Font(codeFont), style.FontSize(fontSize*codeSize), style.TextColor(muted))
 }
 
 // htmlImageRefs 从 HTML 片段里按出现顺序提取图片引用（支持 <img> 与 <picture> 深浅色切换）。

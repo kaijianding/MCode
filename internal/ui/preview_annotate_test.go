@@ -16,7 +16,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/testenv"
 )
@@ -527,23 +526,32 @@ func TestBrowserAnnotationDrawerAndToolbar(t *testing.T) {
 	scripts := make(chan string, 8)
 	page := &previewTestPage{eval: func(script string) (any, error) { scripts <- script; return `null`, nil }}
 	previewMu.Lock()
-	tab.page, tab.web, tab.visible = page, &mygo.WebView{}, true
+	tab.page, tab.visible = page, true
 	tab.annotations = []previewAnnotation{{id: 1, PageID: 8, Selector: "#app"}}
 	previewMu.Unlock()
-	tester := ui.NewTester(func(c *ui.Context) { renderPreviewPanel(c, s) }, 1100, 600)
+	tester := ui.NewTester(func() { renderPreviewPanel(s) }, 1100, 600)
 	tester.Advance(time.Second)
-	if !tester.HasText("标注 1") || !tester.HasText("添加到对话") || !tester.HasText("1") || tester.HasText("收起") {
+	if !hasText(tester, "标注 1") || !hasText(tester, "添加到对话") || !hasText(tester, "1") || hasText(tester, "收起") {
 		t.Fatalf("抽屉内容错误: %v", tester.Texts())
 	}
 	if err := tester.Click("选择元素"); err != nil {
 		t.Fatal(err)
 	}
 	annotationScript(t, scripts, "state.active = true")
+	tester.Frame()
 	previewMu.Lock()
 	kept := len(tab.annotations) == 1 && tab.annotating
 	previewMu.Unlock()
-	if !kept || !tester.HasText("退出选择") || !tester.HasText("添加到对话") {
+	if !kept || !hasText(tester, "退出选择") || !hasText(tester, "添加到对话") {
 		t.Fatal("工具栏按钮发送了标注或抽屉消失")
+	}
+	previewMu.Lock()
+	tab.page = nil
+	previewMu.Unlock()
+	s.previewInvalidate()
+	tester.Frame()
+	if hasText(tester, "标注 1") || hasText(tester, "添加到对话") {
+		t.Fatal("无页面时不应显示标注抽屉")
 	}
 }
 
@@ -554,13 +562,13 @@ func TestBrowserAnnotationClearButton(t *testing.T) {
 	scripts := make(chan string, 8)
 	page := &previewTestPage{eval: func(script string) (any, error) { scripts <- script; return `null`, nil }}
 	previewMu.Lock()
-	tab.page, tab.web, tab.visible, tab.annotating = page, &mygo.WebView{}, true, true
+	tab.page, tab.visible, tab.annotating = page, true, true
 	tab.annotations = []previewAnnotation{
 		{id: 1, PageID: 8, Selector: "#app"},
 		{id: 2, PageID: 9, Selector: "#nav"},
 	}
 	previewMu.Unlock()
-	tester := ui.NewTester(func(c *ui.Context) { renderPreviewPanel(c, s) }, 1100, 600)
+	tester := ui.NewTester(func() { renderPreviewPanel(s) }, 1100, 600)
 	tester.Advance(time.Second)
 	if err := tester.Click("清空"); err != nil {
 		t.Fatal(err)
@@ -601,21 +609,26 @@ func TestBrowserAnnotationMotionSettles(t *testing.T) {
 			setAppReduceMotion(t, reduced)
 			s := &chatState{}
 			tab := getPreviewState(s)
-			tester := ui.NewTesterWith(func(c *ui.Context) {
-				previewMu.Lock()
-				snap := previewSnapshotLocked(tab)
-				previewMu.Unlock()
-				if len(snap.annotations) > 0 {
-					renderPreviewAnnotateDrawer(c, s, snap)
-				}
+			tester := ui.NewTesterWith(func() {
+				s.bindUIContext(ui.Current())
+				ui.Dynamic(func() {
+					s.previewSignal().Get()
+					previewMu.Lock()
+					snap := previewSnapshotLocked(tab)
+					previewMu.Unlock()
+					if len(snap.annotations) > 0 {
+						renderPreviewAnnotateDrawer(s, snap)
+					}
+				})
 			}, 1000, 300, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: reduced}})
 			for _, count := range []int{1, 2, 1, 0} {
 				previewMu.Lock()
 				tab.annotations = []previewAnnotation{{id: 1, PageID: 1}, {id: 2, PageID: 2}}[:count]
 				previewMu.Unlock()
+				s.previewInvalidate()
 				tester.Frame()
 				tester.Advance(time.Second)
-				if tester.FramePending() {
+				if tester.FrameRequested() {
 					t.Fatalf("%d 条标注的过渡结束后仍请求帧", count)
 				}
 			}
@@ -658,11 +671,11 @@ func TestBrowserAnnotationFocusAndHover(t *testing.T) {
 	previewMu.Lock()
 	tab.page, tab.annotations, tab.annotFocus = page, []previewAnnotation{{id: 1, PageID: 12, Selector: "#focus"}}, 1
 	previewMu.Unlock()
-	tester := ui.NewTester(func(c *ui.Context) {
+	tester := ui.NewTester(func() {
 		previewMu.Lock()
 		snap := previewSnapshotLocked(tab)
 		previewMu.Unlock()
-		renderPreviewAnnotateDrawer(c, s, snap)
+		renderPreviewAnnotateDrawer(s, snap)
 	}, 1000, 300)
 	if !tester.Focused("标注 1 备注") {
 		t.Fatal("新标注的备注未自动获得焦点")
@@ -678,7 +691,7 @@ func TestBrowserAnnotationFocusAndHover(t *testing.T) {
 	if !ok {
 		t.Fatal("缺少标注行")
 	}
-	tester.Move(r.X+r.W/2, r.Y+r.H/2)
+	tester.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	annotationScript(t, scripts, "highlightMark(12)")
 	tester.Frame()
 	select {
@@ -686,7 +699,7 @@ func TestBrowserAnnotationFocusAndHover(t *testing.T) {
 		t.Fatalf("悬停不变却重复执行脚本: %s", script)
 	default:
 	}
-	tester.Move(999, 299)
+	tester.MoveTo(ui.Point{X: 999, Y: 299})
 	annotationScript(t, scripts, "unhighlightMark()")
 }
 
@@ -943,12 +956,13 @@ func TestPreviewAnnotateSendNow(t *testing.T) {
 		s.draft = "来自抽屉按钮"
 		s.mu.Unlock()
 
-		tester := ui.NewTesterWith(func(c *ui.Context) {
+		tester := ui.NewTesterWith(func() {
+			s.bindUIContext(ui.Current())
 			previewMu.Lock()
 			snap := previewSnapshotLocked(tab)
 			previewMu.Unlock()
 			if len(snap.annotations) > 0 {
-				renderPreviewAnnotateDrawer(c, s, snap)
+				renderPreviewAnnotateDrawer(s, snap)
 			}
 		}, 600, 300, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 		tester.Frame()
@@ -969,17 +983,19 @@ func TestPreviewAnnotateSendNow(t *testing.T) {
 		previewMu.Lock()
 		tab.annotSending = true
 		previewMu.Unlock()
+		s.previewInvalidate()
 		tester.Frame()
-		if btn, ok := tester.Access("添加到对话"); !ok || !btn.Disabled {
+		if btn, ok := tester.AccessNamed("添加到对话"); !ok || !btn.Disabled {
 			t.Fatalf("annotSending 时「添加到对话」应禁用: ok=%v disabled=%v", ok, btn.Disabled)
 		}
-		if btn, ok := tester.Access("发送"); !ok || !btn.Disabled {
+		if btn, ok := tester.AccessNamed("发送"); !ok || !btn.Disabled {
 			t.Fatalf("annotSending 时「发送」应禁用: ok=%v disabled=%v", ok, btn.Disabled)
 		}
 
 		previewMu.Lock()
 		tab.annotSending = false
 		previewMu.Unlock()
+		s.previewInvalidate()
 		tester.Frame()
 		if err := tester.Click("发送"); err != nil {
 			t.Fatalf("点击「发送」失败: %v", err)
@@ -1032,7 +1048,7 @@ func TestPreviewFeedbackSendsToBee(t *testing.T) {
 		tab.previewThreadID = "t1"
 		previewMu.Unlock()
 
-		tester := ui.NewTesterWith(func(c *ui.Context) { renderPreviewPanel(c, s) }, 800, 600, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+		tester := ui.NewTesterWith(func() { renderPreviewPanel(s) }, 800, 600, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 		tester.Frame()
 		tester.Advance(time.Second)
 		if _, ok := tester.Find("修改意见"); ok {
@@ -1055,13 +1071,16 @@ func TestPreviewFeedbackSendsToBee(t *testing.T) {
 				tab.previewThreadID = "bee-1"
 				previewMu.Unlock()
 
-				tester := ui.NewTesterWith(func(c *ui.Context) { renderPreviewPanel(c, s) }, 800, 600, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: reduced}})
+				tester := ui.NewTesterWith(func() {
+					s.bindUIContext(ui.Current())
+					renderPreviewPanel(s)
+				}, 800, 600, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: reduced}})
 				tester.Frame()
 				tester.Advance(time.Second)
-				if tester.FramePending() {
+				if tester.FrameRequested() {
 					t.Fatal("输入栏静止后仍在请求帧")
 				}
-				if btn, ok := tester.Access("发送"); !ok || !btn.Disabled {
+				if btn, ok := tester.AccessNamed("发送"); !ok || !btn.Disabled {
 					t.Fatalf("空输入时「发送」应禁用: ok=%v disabled=%v", ok, btn.Disabled)
 				}
 
@@ -1070,32 +1089,43 @@ func TestPreviewFeedbackSendsToBee(t *testing.T) {
 				}
 				tester.Type("把按钮改大")
 				tester.Frame()
-				if btn, ok := tester.Access("发送"); !ok || btn.Disabled {
+				if btn, ok := tester.AccessNamed("发送"); !ok || btn.Disabled {
 					t.Fatalf("输入文字后「发送」应启用: ok=%v disabled=%v", ok, btn.Disabled)
 				}
 
 				previewMu.Lock()
 				tab.feedbackSending = true
 				previewMu.Unlock()
+				s.previewInvalidate()
 				tester.Frame()
-				if in, ok := tester.Access("修改意见"); !ok || !in.Disabled {
+				if in, ok := tester.AccessNamed("修改意见"); !ok || !in.Disabled {
 					t.Fatalf("发送中输入框应禁用: ok=%v disabled=%v", ok, in.Disabled)
 				}
-				if btn, ok := tester.Access("发送"); !ok || !btn.Disabled {
+				if btn, ok := tester.AccessNamed("发送"); !ok || !btn.Disabled {
 					t.Fatalf("发送中「发送」应禁用: ok=%v disabled=%v", ok, btn.Disabled)
 				}
 
 				previewMu.Lock()
 				tab.feedbackSending = false
 				previewMu.Unlock()
+				s.previewInvalidate()
 				tester.Frame()
 				if err := tester.Click("发送"); err != nil {
 					t.Fatalf("点击「发送」失败: %v", err)
 				}
 				waitSent(t, client, 1)
+				waitFor(t, tester, func() bool {
+					previewMu.Lock()
+					sending := tab.feedbackSending
+					previewMu.Unlock()
+					s.mu.Lock()
+					toast := s.toastMessage
+					s.mu.Unlock()
+					return !sending && toast != ""
+				})
 				tester.Frame()
 				tester.Advance(time.Second)
-				if tester.FramePending() {
+				if tester.FrameRequested() {
 					t.Fatal("发送完成静止后仍在请求帧")
 				}
 
@@ -1130,7 +1160,7 @@ func TestPreviewFeedbackSendsToBee(t *testing.T) {
 		page := &screenshotTestPage{data: screenshotPNG(t)}
 		page.eval = func(string) (any, error) { return nil, nil }
 		previewMu.Lock()
-		tab.page, tab.web, tab.visible, tab.annotating = page, &mygo.WebView{}, true, true
+		tab.page, tab.visible, tab.annotating = page, true, true
 		tab.localPreview = true
 		tab.previewThreadID = "bee-1"
 		tab.feedbackText = "按标注调整"
@@ -1140,7 +1170,7 @@ func TestPreviewFeedbackSendsToBee(t *testing.T) {
 		s.draft = "主会话草稿保留"
 		s.mu.Unlock()
 
-		tester := ui.NewTesterWith(func(c *ui.Context) { renderPreviewPanel(c, s) }, 900, 700, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+		tester := ui.NewTesterWith(func() { renderPreviewPanel(s) }, 900, 700, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 		tester.Frame()
 		tester.Advance(time.Second)
 
@@ -1242,7 +1272,7 @@ func TestPreviewFeedbackManualOpen(t *testing.T) {
 			t.Fatalf("feedbackThreadID = %q, want %q", snap.feedbackThreadID, "bee-1")
 		}
 
-		tester := ui.NewTesterWith(func(c *ui.Context) { renderPreviewPanel(c, s) }, 800, 600, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+		tester := ui.NewTesterWith(func() { renderPreviewPanel(s) }, 800, 600, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 		tester.Frame()
 		tester.Advance(time.Second)
 
@@ -1289,7 +1319,7 @@ func TestPreviewFeedbackManualOpen(t *testing.T) {
 			t.Fatalf("feedbackThreadID = %q, want %q", snap.feedbackThreadID, "t1")
 		}
 
-		tester := ui.NewTesterWith(func(c *ui.Context) { renderPreviewPanel(c, s) }, 800, 600, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+		tester := ui.NewTesterWith(func() { renderPreviewPanel(s) }, 800, 600, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 		tester.Frame()
 		tester.Advance(time.Second)
 
@@ -1385,7 +1415,7 @@ func TestPreviewFeedbackManualOpen(t *testing.T) {
 			t.Fatalf("普通网页标签 feedbackThreadID 应为空, got=%q", snap.feedbackThreadID)
 		}
 
-		tester := ui.NewTesterWith(func(c *ui.Context) { renderPreviewPanel(c, s) }, 800, 600, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+		tester := ui.NewTesterWith(func() { renderPreviewPanel(s) }, 800, 600, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 		tester.Frame()
 		tester.Advance(time.Second)
 		if _, ok := tester.Find("修改意见"); ok {
@@ -1451,7 +1481,7 @@ func TestPreviewFeedbackRevealsBeeFloat(t *testing.T) {
 
 	t.Run("text_feedback_bar", func(t *testing.T) {
 		s, client, tab := setupDismissed(t)
-		tester := ui.NewTesterWith(func(c *ui.Context) { renderPreviewPanel(c, s) }, 800, 600, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+		tester := ui.NewTesterWith(func() { renderPreviewPanel(s) }, 800, 600, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 		tester.Frame()
 		tester.Advance(time.Second)
 
@@ -1773,7 +1803,7 @@ func TestPreviewFinalizeButton(t *testing.T) {
 
 	t.Run("awaiting_finalize_shows_button_and_calls_api", func(t *testing.T) {
 		s, client, tab := setup(t, true, "completed")
-		tester := ui.NewTesterWith(func(c *ui.Context) { renderPreviewPanel(c, s) }, 800, 600, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+		tester := ui.NewTesterWith(func() { renderPreviewPanel(s) }, 800, 600, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 		tester.Frame()
 		tester.Advance(time.Second)
 
@@ -1789,7 +1819,7 @@ func TestPreviewFinalizeButton(t *testing.T) {
 			t.Fatalf("「定稿」应在「发送」左侧: finalize=%+v send=%+v", finalizeBtn.Bounds, sendBtn.Bounds)
 		}
 
-		tester.ClickAt(finalizeBtn.Bounds.X+finalizeBtn.Bounds.W/2, finalizeBtn.Bounds.Y+finalizeBtn.Bounds.H/2)
+		tester.ClickAt(finalizeBtn.Bounds.Center())
 
 		deadline := time.Now().Add(3 * time.Second)
 		for time.Now().Before(deadline) {
@@ -1799,7 +1829,10 @@ func TestPreviewFinalizeButton(t *testing.T) {
 			previewMu.Lock()
 			inFlight := previewFinalizing[tab]
 			previewMu.Unlock()
-			if count >= 1 && !inFlight {
+			swarmFloatMu.Lock()
+			selectedReady := swarmSelectedBeeID[leadID] == beeID
+			swarmFloatMu.Unlock()
+			if count >= 1 && !inFlight && selectedReady {
 				break
 			}
 			time.Sleep(time.Millisecond)
@@ -1835,7 +1868,7 @@ func TestPreviewFinalizeButton(t *testing.T) {
 
 	t.Run("running_bee_hides_finalize_button", func(t *testing.T) {
 		s, _, _ := setup(t, false, "running")
-		tester := ui.NewTesterWith(func(c *ui.Context) { renderPreviewPanel(c, s) }, 800, 600, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+		tester := ui.NewTesterWith(func() { renderPreviewPanel(s) }, 800, 600, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 		tester.Frame()
 		tester.Advance(time.Second)
 
@@ -1843,6 +1876,134 @@ func TestPreviewFinalizeButton(t *testing.T) {
 			t.Fatal("非待定稿 bee 不应显示「定稿」按钮")
 		}
 	})
+}
+
+func TestPreviewDesignPickPollsWhileAwaitingWithoutChoices(t *testing.T) {
+	s, _, tab := setupPreviewDesignPickState(t, "completed", true, false)
+	page := &designPickTestPage{evalFn: func(script string) (any, error) {
+		if strings.Contains(script, "window.__mcodePick.state()") {
+			return `{"version":1,"changed":0,"choices":[{"question":"布局","option":"B","recommended":false,"options":["A","B"]}]}`, nil
+		}
+		return nil, nil
+	}}
+	view := swarmStateViewFor(s)
+	previewMu.Lock()
+	tab.page = page
+	tab.designPick = previewDesignPickState{}
+	if !previewTabNeedsDesignPickPollingLocked(tab, view) {
+		previewMu.Unlock()
+		t.Fatal("待定稿且尚无方案时应允许轮询")
+	}
+	token := previewPageTokenLocked(tab)
+	previewMu.Unlock()
+
+	previewPollDesignPick(s, token, page)
+	previewMu.Lock()
+	defer previewMu.Unlock()
+	if len(tab.designPick.Choices) != 1 || tab.designPick.Choices[0].Option != "B" {
+		t.Fatalf("轮询未写入页面方案: %+v", tab.designPick)
+	}
+}
+
+func TestPreviewFinalizeLeadFromSwarmPanel(t *testing.T) {
+	s, client, tab := setupPreviewDesignPickState(t, "completed", true, false)
+	s.mu.Lock()
+	for i, thread := range s.threads {
+		if thread.ID == "bee-1" {
+			s.threads = append(s.threads[:i], s.threads[i+1:]...)
+			break
+		}
+	}
+	s.mu.Unlock()
+	page := &designPickTestPage{evalFn: func(script string) (any, error) {
+		if strings.Contains(script, "window.__mcodePick.state()") {
+			return `{"version":2,"changed":1,"choices":[{"question":"主色","option":"B","recommended":false,"options":["A","B"]}]}`, nil
+		}
+		return nil, nil
+	}}
+	previewMu.Lock()
+	tab.page = page
+	tab.designPick = previewDesignPickState{Choices: []previewDesignPickChoice{{Question: "主色", Option: "A"}}}
+	token := previewPageTokenLocked(tab)
+	previewMu.Unlock()
+
+	if leadID := s.previewFeedbackLeadID("bee-1"); leadID != "t1" {
+		t.Fatalf("previewFeedbackLeadID = %q, want t1", leadID)
+	}
+	previewFinalizeFeedback(s, token)
+	waitDesignPickUntil(t, 2*time.Second, func() bool {
+		client.mu.Lock()
+		defer client.mu.Unlock()
+		previewMu.Lock()
+		defer previewMu.Unlock()
+		return len(client.calls) == 1 && !previewFinalizing[tab]
+	})
+
+	client.mu.Lock()
+	call := client.calls[0]
+	client.mu.Unlock()
+	if call.LeadID != "t1" || call.BeeID != "bee-1" {
+		t.Fatalf("FinalizeDesignBee target = lead %q bee %q", call.LeadID, call.BeeID)
+	}
+	if len(call.Choices) != 1 || call.Choices[0].Question != "主色" || call.Choices[0].Option != "B" {
+		t.Fatalf("FinalizeDesignBee choices = %+v, want page selection B", call.Choices)
+	}
+}
+
+func TestPreviewFeedbackBarShowsFinalizeAfterSwarmStateChange(t *testing.T) {
+	const leadID = "preview-finalize-lead"
+	const beeID = "preview-finalize-bee"
+
+	s, _ := inspectorContextSetup(t)
+	s.mu.Lock()
+	s.threads = append(s.threads, Thread{ID: beeID, ProjectID: "p1", ParentThreadID: leadID})
+	s.mu.Unlock()
+
+	hp := getSwarmPanelState(s)
+	state := SwarmState{
+		LeadThreadID: leadID,
+		Available:    true,
+		Enabled:      true,
+		Bees: []SwarmBee{{
+			ThreadID: beeID,
+			Status:   "running",
+		}},
+	}
+	swarmPanelMu.Lock()
+	hp.loadedFor = leadID
+	hp.setStateLocked(state)
+	swarmPanelMu.Unlock()
+
+	tab := getPreviewState(s)
+	previewMu.Lock()
+	tab.visible = true
+	tab.localPreview = true
+	tab.owner = &previewState{threadID: leadID}
+	tab.previewThreadID = beeID
+	tab.designPick.Choices = []previewDesignPickChoice{{Question: "主视觉", Options: []string{"A", "B", "C"}}}
+	snap := previewSnapshotLocked(tab)
+	previewMu.Unlock()
+	if snap.feedbackThreadID != beeID {
+		t.Fatalf("feedbackThreadID = %q, want %q", snap.feedbackThreadID, beeID)
+	}
+
+	tester := ui.NewTesterWith(func() { renderPreviewFeedbackBar(s, snap) }, 800, 120, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	tester.Frame()
+	if _, ok := tester.AccessByRole(ui.RoleButton, "定稿"); ok {
+		t.Fatal("未待定稿的 bee 不应显示「定稿」按钮")
+	}
+
+	state.Bees[0].Status = "completed"
+	state.Bees[0].AwaitingFinalize = true
+	swarmPanelMu.Lock()
+	hp.setStateLocked(state)
+	swarmPanelMu.Unlock()
+	publishSwarmState(s)
+	tester.Frame()
+	if _, ok := tester.AccessByRole(ui.RoleButton, "定稿"); !ok {
+		t.Fatal("Swarm 状态更新后应显示「定稿」按钮")
+	}
+	assertReactiveClean(t, tester, "preview_annotate.go")
 }
 
 func TestPreviewLocalPathBeesPersist(t *testing.T) {
@@ -1965,7 +2126,7 @@ func TestPreviewFinalizeButtonFromBeeThread(t *testing.T) {
 	tab.previewThreadID = beeID
 	previewMu.Unlock()
 
-	tester := ui.NewTesterWith(func(c *ui.Context) { renderPreviewPanel(c, s) }, 800, 600, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	tester := ui.NewTesterWith(func() { renderPreviewPanel(s) }, 800, 600, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 	tester.Frame()
 	tester.Advance(time.Second)
 
@@ -2383,20 +2544,20 @@ func TestPreviewAnnotateDrawerThumb(t *testing.T) {
 	}
 	previewMu.Unlock()
 
-	tester := ui.NewTesterWith(func(c *ui.Context) {
+	tester := ui.NewTesterWith(func() {
 		previewMu.Lock()
 		snap := previewSnapshotLocked(tab)
 		previewMu.Unlock()
 		if len(snap.annotations) > 0 {
-			renderPreviewAnnotateDrawer(c, s, snap)
+			renderPreviewAnnotateDrawer(s, snap)
 		}
 	}, 600, 300, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: false}})
 	tester.Frame()
 	tester.Advance(time.Second)
-	if tester.FramePending() {
+	if tester.FrameRequested() {
 		t.Fatal("初始展开动画结束后仍请求下一帧")
 	}
-	if !tester.HasText("区域 120×40") {
+	if !hasText(tester, "区域 120×40") {
 		t.Fatalf("区域条目应显示「区域 120×40」: %v", tester.Texts())
 	}
 
@@ -2414,10 +2575,10 @@ func TestPreviewAnnotateDrawerThumb(t *testing.T) {
 		t.Fatalf("点击折叠失败: %v", err)
 	}
 	tester.Advance(time.Second)
-	if tester.FramePending() {
+	if tester.FrameRequested() {
 		t.Fatal("折叠动画结束后仍请求下一帧")
 	}
-	if !tester.HasText("标注 2") || tester.HasText("#hero") || tester.HasText("区域 120×40") {
+	if !hasText(tester, "标注 2") || hasText(tester, "#hero") || hasText(tester, "区域 120×40") {
 		t.Fatalf("折叠后应只渲染计数条: %v", tester.Texts())
 	}
 
@@ -2425,10 +2586,10 @@ func TestPreviewAnnotateDrawerThumb(t *testing.T) {
 		t.Fatalf("点击展开失败: %v", err)
 	}
 	tester.Advance(time.Second)
-	if tester.FramePending() {
+	if tester.FrameRequested() {
 		t.Fatal("展开动画结束后仍请求下一帧")
 	}
-	if !tester.HasText("#hero") || !tester.HasText("区域 120×40") {
+	if !hasText(tester, "#hero") || !hasText(tester, "区域 120×40") {
 		t.Fatalf("展开后未恢复标注列表: %v", tester.Texts())
 	}
 }

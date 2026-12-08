@@ -89,7 +89,7 @@ func TestBrowserServerCandidatesRenderedInBlankPage(t *testing.T) {
 	tab.url, tab.addr = "", ""
 	previewMu.Unlock()
 	inspectorSelect(s, sidePanePreviewID, false)
-	tester := ui.NewTester(func(c *ui.Context) { renderPreviewPanel(c, s) }, 1800, 600)
+	tester := ui.NewTester(func() { renderPreviewPanel(s) }, 1800, 600)
 	tester.Frame()
 	tester.Advance(DurSheet + 50*time.Millisecond)
 	if _, ok := tester.Find("3000"); !ok {
@@ -144,7 +144,7 @@ func TestBrowserServerDiscoveryIdleWhenHidden(t *testing.T) {
 	s := sidePaneTestState(t)
 	defer s.close()
 	inspectorSelect(s, sidePanePreviewID, false)
-	tester := ui.NewTester(func(c *ui.Context) { renderPreviewPanel(c, s) }, 1800, 600)
+	tester := ui.NewTester(func() { renderPreviewPanel(s) }, 1800, 600)
 	tester.Frame()
 	tester.Advance(DurSheet + 50*time.Millisecond)
 	browserServerObserveToolOutput(s, ThreadUpdate{ThreadID: "t1", Messages: []Message{{Role: "tool", Text: srv.URL}}})
@@ -168,15 +168,15 @@ func TestBrowserServerDiscoveryIdleWhenHidden(t *testing.T) {
 		t.Fatal("隐藏后发现状态仍在运行")
 	}
 	frames := 0
-	idle := ui.NewTester(func(c *ui.Context) {
+	idle := ui.NewTester(func() {
 		frames++
-		browserServerDiscoveryTick(c, s, "t1")
+		browserServerDiscoveryTick(s, "t1")
 	}, 100, 100)
 	idle.Frame()
 	initialFrames := frames
 	idle.Advance(3 * browserServerProbeInterval)
-	if frames != initialFrames {
-		t.Fatalf("隐藏后仍调度了 %d 帧", frames-initialFrames)
+	if frames != initialFrames || idle.FrameRequested() {
+		t.Fatalf("隐藏后仍调度帧：构建增加 %d，待绘制 = %v", frames-initialFrames, idle.FrameRequested())
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -207,18 +207,18 @@ func TestBrowserServerProbeChangesInvalidateWithoutTicks(t *testing.T) {
 	s := sidePaneTestState(t)
 	defer s.close()
 	inspectorSelect(s, sidePanePreviewID, false)
-	tester := ui.NewTester(func(c *ui.Context) {
-		s.setUIServices(c.Services())
-		renderPreviewPanel(c, s)
+	tester := ui.NewTester(func() {
+		s.bindUIContext(ui.Current())
+		renderPreviewPanel(s)
 	}, 800, 600)
 	tester.Advance(time.Second)
 	browserServerObserveToolOutput(s, ThreadUpdate{ThreadID: "t1", Messages: []Message{{Role: "tool", Text: srv.URL}}})
 	tester.Frame()
 	tester.Advance(time.Second)
 	deadline := time.Now().Add(3 * time.Second)
-	for !tester.HasText(srv.URL) {
+	for !hasText(tester, srv.URL) {
 		// 第一次结果变化允许一次重绘，先把候选渲染与入场动画推进完。
-		if tester.FramePending() {
+		if tester.FrameRequested() {
 			tester.Advance(time.Second)
 		}
 		if time.Now().After(deadline) {
@@ -226,6 +226,7 @@ func TestBrowserServerProbeChangesInvalidateWithoutTicks(t *testing.T) {
 		}
 		time.Sleep(time.Millisecond)
 	}
+	tester.Advance(time.Second)
 	stableTarget := max(int32(2), requests.Load()+1)
 	for requests.Load() < stableTarget {
 		if time.Now().After(deadline) {
@@ -233,11 +234,11 @@ func TestBrowserServerProbeChangesInvalidateWithoutTicks(t *testing.T) {
 		}
 		time.Sleep(time.Millisecond)
 	}
-	if tester.FramePending() {
+	if tester.FrameRequested() {
 		t.Fatal("稳定探测结果仍请求帧")
 	}
 	tester.Advance(3 * browserServerProbeInterval)
-	if tester.FramePending() {
+	if tester.FrameRequested() {
 		t.Fatal("稳定探测结果仍请求帧")
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 	"mcode/internal/git"
@@ -41,10 +42,11 @@ func TestGitPaneForcePushLock(t *testing.T) {
 	ps.failure = &git.Failure{Kind: git.FailureLease, Title: "远端分支已更新"}
 	ps.mu.Unlock()
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		renderGitPaneToolbar(c, s, ps, ps.state, 420)
-		renderGitPaneFailure(c, ps)
-		renderGitPaneForceConfirm(c, ps)
+	tt := ui.NewTester(func() {
+		s.bindUIContext(ui.Current())
+		renderGitPaneToolbar(s, ps, ui.NewSignal(float32(420)))
+		renderGitPaneFailure(ps)
+		renderGitPaneForceConfirm(ps)
 	}, 700, 400)
 	tt.Frame()
 
@@ -63,7 +65,7 @@ func TestGitPaneForcePushLock(t *testing.T) {
 	if !open || branch != "feature" {
 		t.Fatalf("强推弹窗状态异常: open=%v branch=%q", open, branch)
 	}
-	if !tt.HasText("强制推送 feature？") || !tt.Focused("取消") {
+	if !hasText(tt, "强制推送 feature？") || !tt.Focused("取消") {
 		t.Fatal("强推确认弹窗标题或默认焦点不在取消")
 	}
 
@@ -161,7 +163,7 @@ func TestScriptsSheetUnsavedConfirm(t *testing.T) {
 		return !st.loading && len(st.rows) == 1
 	})
 
-	tt := ui.NewTester(func(c *ui.Context) { renderScriptsSheet(c, s) }, 1000, 800)
+	tt := ui.NewTester(func() { renderScriptsSheet(s) }, 1000, 800)
 	tt.Frame()
 
 	// 干净表单点取消应直接关闭，不弹出确认框。
@@ -200,7 +202,7 @@ func TestScriptsSheetUnsavedConfirm(t *testing.T) {
 	if !open || !confirmDiscard {
 		t.Fatalf("脏表单应触发确认框: open=%v confirmDiscard=%v", open, confirmDiscard)
 	}
-	if !tt.HasText("放弃未保存修改？") || !tt.Focused("继续编辑") {
+	if !hasText(tt, "放弃未保存修改？") || !tt.Focused("继续编辑") {
 		t.Fatal("未显示放弃确认弹窗或默认焦点不在继续编辑")
 	}
 
@@ -246,11 +248,11 @@ func TestWorkbenchP0DestructiveConfirm(t *testing.T) {
 		s.client = client
 		sha := "abcdef012345"
 
-		tt := ui.NewTester(func(c *ui.Context) {
-			ui.ButtonBase(c.Key("p0-history-row")).Label("提交行").Size(300, RowHeight).
-				ContextMenu(gitHistoryMenu(c, s, ps, h, client, git.LogCommit{SHA: sha})).
-				Children(func() { ui.Text(c, "提交行") })
-			renderGitHistoryDialog(c, s, ps, h, client)
+		tt := ui.NewTester(func() {
+			ui.ButtonBase().Key("p0-history-row").Label("提交行").Style(style.Width(300), style.Height(RowHeight)).
+				ContextMenu(gitHistoryMenu(s, ps, h, client, git.LogCommit{SHA: sha})).
+				Children(func() { ui.Text("提交行") })
+			renderGitHistoryDialog(s, ps, h, client)
 		}, 600, 360)
 
 		cases := []struct {
@@ -338,7 +340,7 @@ func TestWorkbenchP0DestructiveConfirm(t *testing.T) {
 			if tc.verify() {
 				t.Fatalf("%s 在确认前不应执行", tc.wantTitle)
 			}
-			if !tt.HasText(tc.wantTitle) {
+			if !hasText(tt, tc.wantTitle) {
 				t.Fatalf("缺少确认标题 %q，实际文本：%v", tc.wantTitle, tt.Texts())
 			}
 			if !tt.Focused("取消") {
@@ -362,6 +364,7 @@ func TestWorkbenchP0DestructiveConfirm(t *testing.T) {
 		ps.mu.Lock()
 		ps.op.Conflicts = conflicts
 		ps.mu.Unlock()
+		invalidateGitPane(ps)
 		tt.Frame()
 
 		// 整文件覆盖先弹窗确认，取消不调用客户端。
@@ -373,7 +376,7 @@ func TestWorkbenchP0DestructiveConfirm(t *testing.T) {
 			t.Fatal(err)
 		}
 		tt.Frame()
-		if !tt.HasText("整个文件用「当前」覆盖？") || !tt.Focused("取消") {
+		if !hasText(tt, "整个文件用「当前」覆盖？") || !tt.Focused("取消") {
 			t.Fatalf("整文件覆盖确认弹窗异常，文本：%v", tt.Texts())
 		}
 		f.diffMu.Lock()
@@ -396,7 +399,7 @@ func TestWorkbenchP0DestructiveConfirm(t *testing.T) {
 			t.Fatal(err)
 		}
 		tt.Frame()
-		if !tt.HasText("全部 2 个冲突文件用「当前」覆盖？") || !tt.Focused("取消") {
+		if !hasText(tt, "全部 2 个冲突文件用「当前」覆盖？") || !tt.Focused("取消") {
 			t.Fatalf("全部覆盖确认弹窗异常，文本：%v", tt.Texts())
 		}
 		if err := tt.Click("全部覆盖"); err != nil {
@@ -431,7 +434,7 @@ func TestWorkbenchP0DestructiveConfirm(t *testing.T) {
 		st.detail = &pr
 		st.mu.Unlock()
 
-		tt := ui.NewTester(func(c *ui.Context) { renderGitPRDetail(c, s, pr, 600) }, 760, 620)
+		tt := ui.NewTester(func() { renderGitPRDetail(s, pr, 600) }, 760, 620)
 		tt.Frame()
 
 		for _, item := range []struct {
@@ -453,7 +456,7 @@ func TestWorkbenchP0DestructiveConfirm(t *testing.T) {
 				t.Fatal(err)
 			}
 			tt.Frame()
-			if !tt.HasText("确认合并") || !tt.HasText("取消") {
+			if !hasText(tt, "确认合并") || !hasText(tt, "取消") {
 				t.Fatalf("合并后未进入二次确认：%v", tt.Texts())
 			}
 			select {
@@ -491,7 +494,7 @@ func TestWorkbenchP0DestructiveConfirm(t *testing.T) {
 			submitCalls <- call
 			return nil
 		}
-		rt := ui.NewTester(func(c *ui.Context) { renderReviewPRAction(c, rs, dp, "t1") }, 800, 100)
+		rt := ui.NewTester(func() { renderReviewPRAction(rs, dp, "t1") }, 800, 100)
 		rt.Frame()
 
 		if err := rt.Click("批准"); err != nil {
@@ -503,14 +506,14 @@ func TestWorkbenchP0DestructiveConfirm(t *testing.T) {
 			t.Fatalf("未确认前不应直接批准 PR：%+v", got)
 		default:
 		}
-		if !rt.HasText("确认批准") || !rt.HasText("取消") {
+		if !hasText(rt, "确认批准") || !hasText(rt, "取消") {
 			t.Fatalf("批准后未进入确认态：%v", rt.Texts())
 		}
 		if err := rt.Click("取消"); err != nil {
 			t.Fatal(err)
 		}
 		rt.Frame()
-		if !rt.HasText("批准") || rt.HasText("确认批准") {
+		if !hasText(rt, "批准") || hasText(rt, "确认批准") {
 			t.Fatalf("取消批准确认后应恢复「批准」按钮：%v", rt.Texts())
 		}
 
@@ -547,7 +550,7 @@ func TestWorkbenchP0DestructiveConfirm(t *testing.T) {
 		}}
 		diffPanelMu.Unlock()
 
-		tt := ui.NewTester(func(c *ui.Context) {
+		tt := ui.NewTester(func() {
 			diffPanelMu.Lock()
 			var list []reviewComment
 			for _, item := range dp.comments {
@@ -555,7 +558,7 @@ func TestWorkbenchP0DestructiveConfirm(t *testing.T) {
 			}
 			diffPanelMu.Unlock()
 			for _, item := range list {
-				renderReviewComment(c, s, dp, item)
+				renderReviewComment(s, dp, item)
 			}
 		}, 480, 120)
 		tt.Frame()
@@ -567,7 +570,7 @@ func TestWorkbenchP0DestructiveConfirm(t *testing.T) {
 		diffPanelMu.Lock()
 		count := len(dp.comments)
 		diffPanelMu.Unlock()
-		if count != 1 || !tt.HasText("确认删除") {
+		if count != 1 || !hasText(tt, "确认删除") {
 			t.Fatalf("首次点击删除不应立即删掉评论：count=%d texts=%v", count, tt.Texts())
 		}
 
@@ -578,7 +581,7 @@ func TestWorkbenchP0DestructiveConfirm(t *testing.T) {
 		diffPanelMu.Lock()
 		count = len(dp.comments)
 		diffPanelMu.Unlock()
-		if count != 1 || tt.HasText("确认删除") {
+		if count != 1 || hasText(tt, "确认删除") {
 			t.Fatalf("取消删除后状态异常：count=%d texts=%v", count, tt.Texts())
 		}
 
@@ -631,8 +634,9 @@ func TestWorkbenchP0DestructiveConfirm(t *testing.T) {
 		t.Cleanup(s.close)
 		ps := &gitPaneState{owner: s}
 		t.Cleanup(func() { gitBlameStates.Delete(ps) })
-		tt := ui.NewTester(func(c *ui.Context) {
-			renderGitBlameView(c, s, "thread", ps, "file.go", nil)
+		tt := ui.NewTester(func() {
+			s.bindUIContext(ui.Current())
+			renderGitBlameView(s, "thread", ps, "file.go", nil)
 		}, 600, 300)
 		st := gitBlameStateFor(ps)
 		gitPaneWait(t, func() bool {
@@ -643,7 +647,7 @@ func TestWorkbenchP0DestructiveConfirm(t *testing.T) {
 		tt.Frame()
 		tt.Advance(DurSlow)
 		tt.Frame()
-		if tt.FramePending() {
+		if tt.FrameRequested() {
 			t.Fatal("Blame 视图静止后仍在请求下一帧")
 		}
 	})

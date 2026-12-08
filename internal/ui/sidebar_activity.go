@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/i18n"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/locale"
 )
@@ -50,7 +51,9 @@ func (s *chatState) toggleActivityView() {
 	st := getSidebarActivityState(s)
 	st.mu.Lock()
 	st.enabled = !st.enabled
+	next := st.enabled
 	st.mu.Unlock()
+	publishSidebarActivitySignal(s, next)
 	s.invalidate()
 }
 
@@ -231,12 +234,11 @@ func searchHasAnyMatch(projects []Project, threadsByProj map[string][]Thread, qu
 
 // renderSidebarNoResultsCard 渲染搜索无结果的弱化卡片：
 // 放大镜图标 + 「无结果」标题，在列表区居中展示。
-func renderSidebarNoResultsCard(c *ui.Context) {
-	ui.Column(c.Key("sidebar-no-results")).
-		Padding(sidebarNoResultsPadY, Space5).
-		AlignItems(ui.Center).
+func renderSidebarNoResultsCard() {
+	ui.Column().Key("sidebar-no-results").
+		Style(style.Padding(sidebarNoResultsPadY, Space5), style.Align(style.Center)).
 		Children(func() {
-			EmptyState(c, EmptyStateProps{
+			EmptyState(EmptyStateProps{
 				Icon: IconSearch(), Title: locale.T("sideActivityNoResults"),
 			})
 		})
@@ -261,7 +263,7 @@ type sidebarActivityListOptions struct {
 
 // renderActivityThreadList 渲染动态视图列表：按活跃时间分组，每组一个小节标题，
 // 行内附带所属项目名；搜索词非空时按会话标题过滤，过滤后为空则显示「无结果」卡片。
-func renderActivityThreadList(c *ui.Context, s *chatState, o sidebarActivityListOptions) {
+func renderActivityThreadList(s *chatState, o sidebarActivityListOptions) {
 	var groups []activityGroup
 	if o.query == "" && o.groupsCached {
 		groups = o.groups
@@ -277,10 +279,10 @@ func renderActivityThreadList(c *ui.Context, s *chatState, o sidebarActivityList
 	}
 	if len(groups) == 0 {
 		if o.query != "" {
-			renderSidebarNoResultsCard(c)
+			renderSidebarNoResultsCard()
 			return
 		}
-		EmptyState(c, EmptyStateProps{Title: locale.T("sideActivityEmptyChats"), Compact: true}).Padding(Space1, sidebarEmptyPadX)
+		EmptyState(EmptyStateProps{Title: locale.T("sideActivityEmptyChats"), Compact: true}).Style(style.Padding(Space1, sidebarEmptyPadX))
 		return
 	}
 
@@ -293,12 +295,12 @@ func renderActivityThreadList(c *ui.Context, s *chatState, o sidebarActivityList
 		if keyID == "" {
 			keyID = title
 		}
-		renderActivityGroupHeader(c, title, keyID, gi == 0, o.padX)
+		renderActivityGroupHeader(title, keyID, gi == 0, o.padX)
 		for _, th := range g.Threads {
 			highlighted := o.query != "" &&
 				o.highlightIndex >= 0 && o.highlightIndex < len(o.matchingThreads) &&
 				o.matchingThreads[o.highlightIndex].ID == th.ID
-			renderSidebarThreadRow(c, s, sidebarThreadRowOptions{
+			renderSidebarThreadRow(s, sidebarThreadRowOptions{
 				projectID:   th.ProjectID,
 				thread:      th,
 				selected:    th.ID == o.selectedID,
@@ -315,20 +317,15 @@ func renderActivityThreadList(c *ui.Context, s *chatState, o sidebarActivityList
 }
 
 // renderActivityGroupHeader 渲染动态视图的小节标题（沿用次要色小号分组标题样式）。
-func renderActivityGroupHeader(c *ui.Context, title, keyID string, isFirst bool, padX float32) {
+func renderActivityGroupHeader(title, keyID string, isFirst bool, padX float32) {
 	top := Space4
 	if isFirst {
 		top = Space0
 	}
-	ui.Row(c.Key("activity-header-"+keyID)).
-		Padding(top, padX, Space1, padX).
-		AlignItems(ui.Center).
+	ui.Row().Key("activity-header-"+keyID).
+		Style(style.Padding(top, padX, Space1, padX), style.Align(style.Center)).
 		Children(func() {
-			ui.Text(c, title).
-				FontSize(sidebarFont(FontSizeDormantTitle)).
-				FontWeight(600).
-				TextColor(ThemeSecondaryText(c)).
-				Grow(1).
-				SingleLine()
+			ui.Text(title).
+				Style(style.FontSize(sidebarFontBind(FontSizeDormantTitle)), style.FontWeight(600), style.TextColor(style.Palette.TextMuted), style.Grow(1), style.SingleLine(true))
 		})
 }

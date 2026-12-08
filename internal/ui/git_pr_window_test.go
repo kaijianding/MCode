@@ -13,7 +13,7 @@ func resetGitPRWindowStateForTest() {
 	gitPRWindowMu.Lock()
 	gitPRWindow = nil
 	gitPRWindowOwner = nil
-	gitPRWindowServices = ui.Services{}
+	gitPRWindowContext = nil
 	gitPRWindowClosing = false
 	gitPRWindowMu.Unlock()
 }
@@ -54,24 +54,24 @@ func TestGitPRWindowRenderAndWidth(t *testing.T) {
 		return st.selected == 7 && st.detail != nil && !st.detailLoading
 	})
 
-	ttNarrow := ui.NewTester(func(c *ui.Context) { renderGitPRWindow(c, s) }, 900, 720)
+	ttNarrow := ui.NewTester(func() { renderGitPRWindow(s) }, 900, 720)
 	ttNarrow.Advance(time.Second)
 
-	ttWide := ui.NewTester(func(c *ui.Context) { renderGitPRWindow(c, s) }, 1300, 720)
+	ttWide := ui.NewTester(func() { renderGitPRWindow(s) }, 1300, 720)
 	ttWide.Advance(time.Second)
 
 	for _, text := range []string{"Pull Request", "第一条 PR", "这是 PR 详情正文", "可以合并"} {
-		if !ttWide.HasText(text) {
+		if !hasText(ttWide, text) {
 			t.Fatalf("PR 窗口缺少文案 %q", text)
 		}
 	}
 	if _, ok := ttWide.Find("PR 弹窗卡片"); ok {
 		t.Fatal("PR 窗口不应再包含弹窗卡片")
 	}
-	if _, ok := ttWide.Access("关闭"); ok {
+	if _, ok := ttWide.AccessNamed("关闭"); ok {
 		t.Fatal("PR 窗口标题栏不应包含应用内关闭按钮")
 	}
-	if ttWide.FramePending() {
+	if ttWide.FrameRequested() {
 		t.Fatal("PR 窗口渲染静止后仍在请求下一帧")
 	}
 
@@ -96,7 +96,7 @@ func TestGitPRWindowRenderAndWidth(t *testing.T) {
 	}
 
 	// 没有 DialogBase 遮罩：点击窗口角落不会关闭窗口。
-	ttWide.ClickAt(1, 1)
+	ttWide.ClickAt(ui.Point{X: 1, Y: 1})
 	ttWide.Frame()
 	st := getGitPRDialogState(s)
 	st.mu.Lock()
@@ -117,6 +117,50 @@ func TestGitPRWindowRenderAndWidth(t *testing.T) {
 	}
 }
 
+func TestGitPRWindowInvalidateRefreshesList(t *testing.T) {
+	stubGitPRWindowHooks(t)
+	s := newGitPRDialogTestState(t, &gitPRDialogFake{FakeClient: NewFakeClient()})
+	st := getGitPRDialogState(s)
+	st.mu.Lock()
+	st.open = true
+	st.prs = []git.PRSummary{{Number: 7, Title: "原有 PR", State: "open"}}
+	st.mu.Unlock()
+	win := &mygo.Window{}
+	gitPRWindowMu.Lock()
+	gitPRWindow, gitPRWindowOwner = win, s
+	gitPRWindowMu.Unlock()
+	pr := ui.NewTester(func() {
+		setGitPRWindowContext(win, ui.Current())
+		renderGitPRWindow(s)
+	}, 1200, 800)
+	if !hasText(pr, "原有 PR") {
+		t.Fatal("PR 窗口缺少原有列表项")
+	}
+
+	updated := make(chan struct{})
+	go func() {
+		st.mu.Lock()
+		st.prs = []git.PRSummary{
+			{Number: 8, Title: "最新 PR", State: "open"},
+			{Number: 9, Title: "其他 PR", State: "open"},
+		}
+		st.query = "最新"
+		st.mu.Unlock()
+		s.mu.Lock()
+		s.invalidate()
+		s.mu.Unlock()
+		close(updated)
+	}()
+	<-updated
+	// 主窗口重新绑定后，待发布的信号仍由 PR 窗口投递。
+	main := ui.NewTester(func() { s.bindUIContext(ui.Current()) }, 100, 100)
+	main.Frame()
+	pr.Advance(time.Second)
+	if !hasText(pr, "最新 PR") || hasText(pr, "原有 PR") || hasText(pr, "其他 PR") {
+		t.Fatalf("PR 列表与搜索状态未同步：%v", pr.Texts())
+	}
+}
+
 // TestGitPRWindowClosesOnThreadChange 覆盖主窗口切换会话后同步检查会关闭 PR 状态与窗口。
 func TestGitPRWindowClosesOnThreadChange(t *testing.T) {
 	openCalls, closeCalls := stubGitPRWindowHooks(t)
@@ -134,8 +178,8 @@ func TestGitPRWindowClosesOnThreadChange(t *testing.T) {
 	s.threads = append(s.threads, Thread{ID: "thread-2", ProjectID: "p1"})
 	s.mu.Unlock()
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		syncChatHeaderGit(c, s, "thread-2")
+	tt := ui.NewTester(func() {
+		syncChatHeaderGit(s, "thread-2")
 	}, 800, 120)
 	tt.Frame()
 

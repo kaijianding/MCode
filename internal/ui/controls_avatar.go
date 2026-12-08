@@ -3,6 +3,7 @@ package mcodeui
 import (
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -11,24 +12,27 @@ type AvatarProps struct {
 	Name, Text             string
 	Icon                   *ui.SVG
 	Size, FontSize         float32
-	Foreground, Background ui.Color
-	Border                 ui.Color
+	Foreground, Background s.Color
+	Border                 s.Color
 	Gradient               bool
 }
 
-func Avatar(c *ui.Context, p AvatarProps) ui.Element {
-	ctx := c
-	if p.Key != nil {
-		ctx = c.Key(p.Key)
+func Avatar(p AvatarProps) ui.Element {
+	st := s.Of(s.Width(p.Size), s.Height(p.Size), s.Radius(p.Size/2), s.Justify(s.Center), s.Align(s.Center))
+	gradient := p.Gradient && p.Background.A > 0
+	if !gradient {
+		st = s.Of(st, s.Background(p.Background))
+		if p.Border.A != 0 {
+			st = s.Of(st, s.BorderWidth(1), s.BorderColor(p.Border))
+		}
 	}
-	box := ui.Box(ctx).
-		Size(p.Size, p.Size).
-		Radius(p.Size / 2).
-		Justify(ui.Center).
-		AlignItems(ui.Center)
-	if p.Gradient && p.Background.A > 0 {
+	box := ui.Box().Style(st)
+	if p.Key != nil {
+		box.Key(p.Key)
+	}
+	if gradient {
 		box.Draw(func(painter *ui.Painter, r ui.Rect) {
-			var top, bottom ui.Color
+			var top, bottom s.Color
 			if float32(p.Background.A)/255 < 0.9 {
 				top = p.Background
 				bottom = p.Background.Alpha(0.45)
@@ -41,18 +45,13 @@ func Avatar(c *ui.Context, p AvatarProps) ui.Element {
 				Stops: []ui.GradientStop{{Color: top, At: 0}, {Color: bottom, At: 1}},
 			}, r.W/2)
 			if p.Border.A > 0 {
-				painter.Stroke(ui.Rect{X: r.X + 0.5, Y: r.Y + 0.5, W: r.W - 1, H: r.H - 1}, p.Border, (r.W-1)/2, 1)
+				painter.Border(ui.Rect{X: r.X + 0.5, Y: r.Y + 0.5, W: r.W - 1, H: r.H - 1}, p.Border, 1, (r.W-1)/2)
 			}
 		})
-	} else {
-		box.Background(p.Background)
-		if p.Border.A != 0 {
-			box.Border(1, p.Border)
-		}
 	}
 	box.Children(func() {
 		if p.Icon != nil {
-			ui.Icon(c, p.Icon).Size(p.Size*0.66, p.Size*0.66).TextColor(p.Foreground)
+			ui.Icon(p.Icon).Style(s.Width(p.Size*0.66), s.Height(p.Size*0.66), s.TextColor(p.Foreground))
 			return
 		}
 		text := p.Text
@@ -63,7 +62,7 @@ func Avatar(c *ui.Context, p AvatarProps) ui.Element {
 			}
 		}
 		if text != "" {
-			ui.Text(c, text).FontSize(p.FontSize).FontWeight(600).TextColor(p.Foreground)
+			ui.Text(text).Style(s.FontSize(p.FontSize), s.FontWeight(600), s.TextColor(p.Foreground))
 		}
 	})
 	return box

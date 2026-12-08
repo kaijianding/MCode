@@ -22,7 +22,7 @@ func TestSettingsRedesignSheets_ShortcutsResetInFooter(t *testing.T) {
 	t.Cleanup(func() { modalDragReset("settings-sheet-shortcuts") })
 
 	openSettingsSheet(st, "shortcuts", "")
-	tt := ui.NewTester(func(c *ui.Context) { renderSettingsTreeSheet(c, st, sheetShortcuts) }, 1200, 1000)
+	tt := ui.NewTester(func() { renderSettingsTreeSheet(st, sheetShortcuts) }, 1200, 1000)
 	tt.Frame()
 
 	footer, ok := tt.Find("面板操作栏 快捷键")
@@ -46,7 +46,7 @@ func TestSettingsRedesignSheets_ThemesHeaderAndAccentFirst(t *testing.T) {
 	t.Cleanup(func() { modalDragReset("settings-sheet-themes") })
 
 	openSettingsSheet(st, "themes", "")
-	tt := ui.NewTester(func(c *ui.Context) { renderSettingsTreeSheet(c, st, sheetThemes) }, 1200, 1400)
+	tt := ui.NewTester(func() { renderSettingsTreeSheet(st, sheetThemes) }, 1200, 1400)
 	tt.Frame()
 
 	title, ok := tt.Find("主题")
@@ -97,13 +97,13 @@ func TestSettingsRedesignSheets_ProviderAddNoBackAndAddInFooter(t *testing.T) {
 	t.Cleanup(func() { modalDragReset("settings-sheet-provider-add") })
 
 	openSettingsSheet(st, "provider-add", "")
-	tt := ui.NewTester(func(c *ui.Context) { renderSettingsTreeSheet(c, st, sh) }, 1200, 1000)
+	tt := ui.NewTester(func() { renderSettingsTreeSheet(st, sh) }, 1200, 1000)
 	tt.Frame()
 
-	if tt.HasText("← API Key") {
+	if hasText(tt, "← API Key") {
 		t.Fatalf("provider-add 不应有返回按钮「← API Key」：%v", tt.Texts())
 	}
-	if !tt.HasText("预设") || !tt.HasText("DeepSeek") || !tt.HasText("自定义端点") {
+	if !hasText(tt, "预设") || !hasText(tt, "DeepSeek") || !hasText(tt, "自定义端点") {
 		t.Fatalf("provider-add 应在同张卡片内提供「预设」切换：%v", tt.Texts())
 	}
 	footer, ok := tt.Find("面板操作栏 添加供应商")
@@ -126,10 +126,10 @@ func TestSettingsRedesignSheets_QuickRepliesFooterDone(t *testing.T) {
 	t.Cleanup(func() { modalDragReset("settings-sheet-quick-replies") })
 
 	openSettingsSheet(st, "quick-replies", "")
-	tt := ui.NewTester(func(c *ui.Context) { renderSettingsTreeSheet(c, st, sheetQuickReplies) }, 1200, 1000)
+	tt := ui.NewTester(func() { renderSettingsTreeSheet(st, sheetQuickReplies) }, 1200, 1000)
 	tt.Frame()
 
-	if tt.HasText("快捷回复列表") {
+	if hasText(tt, "快捷回复列表") {
 		t.Fatalf("quick-replies 不应显示分节标题「快捷回复列表」：%v", tt.Texts())
 	}
 	footer, ok := tt.Find("面板操作栏 快捷回复")
@@ -166,10 +166,10 @@ func TestSettingsRedesignSheets_OpenInDefaultBadgeAndFooter(t *testing.T) {
 	t.Cleanup(func() { modalDragReset("settings-sheet-open-in") })
 
 	openSettingsSheet(st, "open-in", "")
-	tt := ui.NewTester(func(c *ui.Context) { renderSettingsTreeSheet(c, st, sheetOpenIn) }, 1200, 1000)
+	tt := ui.NewTester(func() { renderSettingsTreeSheet(st, sheetOpenIn) }, 1200, 1000)
 	tt.Frame()
 
-	if tt.HasText("应用列表") {
+	if hasText(tt, "应用列表") {
 		t.Fatalf("open-in 不应显示分节标题「应用列表」：%v", tt.Texts())
 	}
 	defBadge, ok := tt.Find("默认")
@@ -217,7 +217,7 @@ func TestSettingsRedesignSheets_MagpieFootersAndPersonaOrder(t *testing.T) {
 	})
 
 	openMagpieGatewaySheet(st, "gw")
-	ttGw := ui.NewTester(func(c *ui.Context) { renderSettingsTreeSheet(c, st, sheetMagpieGateway) }, 1200, 1200)
+	ttGw := ui.NewTester(func() { renderSettingsTreeSheet(st, sheetMagpieGateway) }, 1200, 1200)
 	ttGw.Frame()
 
 	gwFooter, ok := ttGw.Find("面板操作栏 Magpie 网关")
@@ -233,7 +233,7 @@ func TestSettingsRedesignSheets_MagpieFootersAndPersonaOrder(t *testing.T) {
 	closeSettingsSheet(st)
 
 	openSettingsSheet(st, "magpie-personas", "")
-	ttPersona := ui.NewTester(func(c *ui.Context) { renderSettingsTreeSheet(c, st, sheetMagpiePersonas) }, 1200, 1200)
+	ttPersona := ui.NewTester(func() { renderSettingsTreeSheet(st, sheetMagpiePersonas) }, 1200, 1200)
 	ttPersona.Frame()
 
 	pFooter, ok := ttPersona.Find("面板操作栏 人设")

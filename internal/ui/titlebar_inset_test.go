@@ -2,6 +2,7 @@ package mcodeui
 
 import (
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -44,9 +45,12 @@ func TestTitleBarInsetsHelpers(t *testing.T) {
 	// 而不是复用第一帧回调里留下的 ctx（那样读到的是过期数据）。
 	var ctx *ui.Context
 	var leading, top, trailing float32
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		ctx = c
-		leading, top, trailing = titleBarLeadingInset(c), titleBarTopOffset(c), titleBarTrailingInset(c)
+		ui.Effect(func() {
+			leading, top, trailing = titleBarLeadingInset(), titleBarTopOffset(), titleBarTrailingInset()
+		})
 	}, 800, 600)
 	tt.Frame()
 	if ctx == nil {
@@ -86,15 +90,17 @@ func TestTitleBarInsetsHelpers(t *testing.T) {
 	}
 
 	// 没有上下文的兜底：不 panic，返回全 0。
-	if got := titleBarInsetsOf(nil); got != (titleBarInsets{}) {
-		t.Errorf("titleBarInsetsOf(nil) = %+v, want 零值", got)
+	if got := titleBarInsetsFor(nil); got != (titleBarInsets{}) {
+		t.Errorf("titleBarInsetsFor(nil) = %+v, want 零值", got)
 	}
 }
 
 func TestSidebarTopBarHeight(t *testing.T) {
 	var height float32
-	tt := ui.NewTester(func(c *ui.Context) {
-		height = sidebarTopBarHeight(titleBarTopOffset(c))
+	tt := ui.NewTester(func() {
+		ui.Effect(func() {
+			height = sidebarTopBarHeight(titleBarTopOffset())
+		})
 	}, 800, 600)
 
 	withTitleBarGOOS(t, "windows")
@@ -146,4 +152,29 @@ func TestChatHeaderLeadingInsetFrom(t *testing.T) {
 	if got := chatHeaderLeadingInset(0.5); got != chatHeaderLeadingInsetFrom(TrafficLightInset, 0.5) {
 		t.Errorf("chatHeaderLeadingInset 与 macOS 前导边距版本不一致: %v", got)
 	}
+}
+
+// TestChatHeaderStyleSurvivesSignalSetOutsideWindow 验证窗口外写入全局信号触发
+// reactive.flush 重算对话头 Style 时，不会因为调用 ui.Current() 而 panic。
+func TestChatHeaderStyleSurvivesSignalSetOutsideWindow(t *testing.T) {
+	t.Setenv("MCODE_DATA", t.TempDir())
+	t.Cleanup(waitUIStateWrites)
+	setAppReduceMotion(t, false)
+
+	fake := NewFakeClient()
+	now := time.Now()
+	fake.SetProjectsAndThreads([]Project{
+		{ID: "p1", Name: "项目Alpha", Path: "/path/to/alpha"},
+	}, map[string][]Thread{
+		"p1": {{ID: "t1", ProjectID: "p1", Title: "会话标题", UpdatedAt: now}},
+	})
+
+	state, view := buildRoot(fake, WithInitialThread("t1"))
+	t.Cleanup(state.close)
+
+	tt := ui.NewTester(view, 1200, 800)
+	tt.Frame()
+
+	storeReduceMotion(true)
+	storeReduceMotion(false)
 }

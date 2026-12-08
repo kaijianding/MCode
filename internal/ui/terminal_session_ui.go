@@ -4,11 +4,10 @@ import (
 	"context"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/locale"
 )
-
-const emptyTerminalPreviewLimit = 3
 
 // terminalSessionAgentName 返回终端会话所属代理的显示名称。
 func terminalSessionAgentName(agent string) string {
@@ -105,22 +104,15 @@ func (s *chatState) terminalOriginPreviewTurns(threadID, projectID, agent, sessi
 		s.terminalOriginPreview[threadID] = cloned
 		s.mu.Unlock()
 		if len(cloned) > 0 {
+			s.publishTimeline()
 			s.invalidate()
 		}
 	}()
 	return nil
 }
 
-// terminalSessionProjectLocked 判断会话是否处于通用新会话空态并可展示项目终端会话；调用方需持有 s.mu。
-func (s *chatState) terminalSessionProjectLocked(threadID string) string {
-	if s == nil || s.embeddedBee || threadID == "" {
-		return ""
-	}
-	th, ok := s.threadSnapshotLocked(threadID)
-	if !ok || th.ProjectID == "" || th.IsHelper || th.ForkedFromThreadID != "" || strings.TrimSpace(th.SessionID) != "" {
-		return ""
-	}
-	return th.ProjectID
+func (s *chatState) publishTerminalSessions() {
+	s.publishRevision(&s.terminalSessionsPub)
 }
 
 // refreshTerminalSessions 在后台刷新指定项目的终端会话列表并写入缓存。
@@ -161,6 +153,8 @@ func (s *chatState) refreshTerminalSessions(projectID string) {
 		}
 		s.mu.Unlock()
 		if err == nil {
+			s.publishTimeline()
+			s.publishTerminalSessions()
 			s.invalidate()
 		}
 	}()
@@ -191,7 +185,9 @@ func (s *chatState) openTerminalSessionsModal(projectID string) {
 	s.terminalSessionsAllOpen = true
 	s.terminalSessionsProject = projectID
 	s.mu.Unlock()
+	s.publishTerminalSessions()
 	s.invalidate()
+	s.refreshTerminalSessions(projectID)
 }
 
 func (s *chatState) closeTerminalSessionsModal() {
@@ -202,6 +198,7 @@ func (s *chatState) closeTerminalSessionsModal() {
 	s.terminalSessionsAllOpen = false
 	s.terminalSessionsProject = ""
 	s.mu.Unlock()
+	s.publishTerminalSessions()
 	s.invalidate()
 }
 
@@ -226,6 +223,7 @@ func (s *chatState) resumeTerminalSession(projectID string, session TerminalSess
 	s.terminalResumeInflight[inflightKey] = true
 	seq := s.watchSeq
 	s.mu.Unlock()
+	s.publishTerminalSessions()
 	s.invalidate()
 
 	go func() {
@@ -233,6 +231,7 @@ func (s *chatState) resumeTerminalSession(projectID string, session TerminalSess
 			s.mu.Lock()
 			delete(s.terminalResumeInflight, inflightKey)
 			s.mu.Unlock()
+			s.publishTerminalSessions()
 			s.invalidate()
 		}()
 
@@ -264,6 +263,7 @@ func (s *chatState) resumeTerminalSession(projectID string, session TerminalSess
 			s.terminalSessionsProject = ""
 		}
 		s.mu.Unlock()
+		s.publishTerminalSessions()
 
 		if err := s.refreshProjectThreads(ctx, projectID); err != nil {
 			s.setToast(locale.T("cmpErrFetchChats", "err", err.Error()))
@@ -275,103 +275,7 @@ func (s *chatState) resumeTerminalSession(projectID string, session TerminalSess
 	}()
 }
 
-// renderTerminalSessionsEntry 在新会话空白页输入框下方渲染最近几条终端会话与「全部」入口；列表为空时不渲染任何内容。
-func renderTerminalSessionsEntry(c *ui.Context, s *chatState, selectedID string, isRunning, hasForwardedContext bool) {
-	if s == nil || s.embeddedBee || isRunning || hasForwardedContext || selectedID == "" || stewardSelected(s, selectedID) {
-		return
-	}
-	s.mu.Lock()
-	hasMessages := len(s.messages) > 0
-	projectID := s.terminalSessionProjectLocked(selectedID)
-	s.mu.Unlock()
-	if hasMessages || projectID == "" {
-		return
-	}
-	sessions := s.cachedTerminalSessions(projectID)
-	if len(sessions) == 0 {
-		return
-	}
-
-	shown := sessions
-	if len(shown) > emptyTerminalPreviewLimit {
-		shown = shown[:emptyTerminalPreviewLimit]
-	}
-
-	wrap := ui.Row(c.Key("terminal-sessions-entry-wrap")).
-		FillWidth().
-		Justify(ui.Center).
-		Padding(0, Space6, 0, Space6).
-		Transition(motionTransition(c, ui.ElementTransition{
-			Duration: composerHeroExitDuration,
-			Colors:   true,
-			Exit:     &ui.Motion{Opacity: 0},
-		}))
-	wrap.Children(func() {
-		ui.Column(c.Key("terminal-sessions-entry")).
-			Grow(1).
-			MaxWidth(composerDockMaxWidth).
-			Margin(Space4, 0, 0, 0).
-			Gap(Space1).
-			Children(func() {
-				ui.Row(c.Key("terminal-sessions-header")).
-					FillWidth().
-					AlignItems(ui.Center).
-					Justify(ui.SpaceBetween).
-					Padding(0, Space2).
-					Children(func() {
-						ui.Row(c.Key("terminal-sessions-title-row")).
-							AlignItems(ui.Center).
-							Gap(Space2).
-							Children(func() {
-								ui.Icon(c, IconTerminal()).
-									Size(IconSM, IconSM).
-									TextColor(ThemeSecondaryText(c))
-								ui.Text(c, locale.T("cmpTerminalSessionsTitle")).
-									FontSize(uiFont(TypeFootnote)).
-									FontWeight(weightFor(c, 500)).
-									TextColor(ThemeSecondaryText(c)).
-									SingleLine()
-							})
-
-						allLabel := locale.T("cmpTerminalSessionsAll")
-						allBtn := ui.ButtonBase(c.Key("terminal-sessions-all-btn")).
-							Label(allLabel).
-							Padding(Space0, Space2).
-							Radius(RadiusXS).
-							OnClick(func() {
-								s.openTerminalSessionsModal(projectID)
-							})
-						scale := motionPressScale(c, allBtn, "button-press-scale", allBtn.Pressed())
-						allBtn.Scale(scale, scale)
-						if allBtn.Hovered() {
-							allBtn.Background(ThemeHover(c))
-						}
-						focusRing(c, allBtn)
-						allBtn.Children(func() {
-							textColor := ThemeSecondaryText(c)
-							if allBtn.Hovered() {
-								textColor = ThemePrimaryText(c)
-							}
-							ui.Text(c, locale.T("cmpTerminalSessionsAllCount", "count", len(sessions))).
-								FontSize(uiFont(TypeCaption)).
-								TextColor(textColor).
-								SingleLine()
-						})
-					})
-
-				ui.Column(c.Key("terminal-sessions-list")).
-					FillWidth().
-					Gap(Space0).
-					Children(func() {
-						for _, sess := range shown {
-							renderTerminalSessionRow(c, s, projectID, sess, "entry", true)
-						}
-					})
-			})
-	})
-}
-
-func renderTerminalSessionRow(c *ui.Context, s *chatState, projectID string, sess TerminalSession, scope string, compact bool) {
+func renderTerminalSessionRow(s *chatState, projectID string, sess TerminalSession, scope string) {
 	rowKey := "terminal-session-row-" + scope + "-" + sess.ID
 	title := strings.TrimSpace(sess.Title)
 	if title == "" {
@@ -383,180 +287,162 @@ func renderTerminalSessionRow(c *ui.Context, s *chatState, projectID string, ses
 	disabled := s.terminalResumeInflight[inflightKey]
 	s.mu.Unlock()
 
-	padY := Space2
-	padX := Space3
-	if compact {
-		padY = Space1
-		padX = Space2
+	rowAttrs := []style.Attr{
+		style.Width(style.Fill),
+		style.Radius(RadiusMD),
+		style.Padding(Space2, Space3),
+		motionListItem(),
 	}
-
-	row := ui.ButtonBase(c.Key(rowKey)).
+	if !disabled {
+		rowAttrs = append(rowAttrs,
+			style.Hover(style.Background(style.Palette.Text.Alpha(0.08))),
+			composerPressStyle(true),
+		)
+	} else {
+		rowAttrs = append(rowAttrs, style.Opacity(settingsRowDisabledOpacity))
+	}
+	row := ui.ButtonBase().Key(rowKey).
 		Label(title).
 		Tooltip(title).
 		Disabled(disabled).
-		FillWidth().
-		Radius(RadiusMD).
-		Padding(padY, padX).
-		Transition(motionListItem(c))
-	scale := motionPressScale(c, row, "button-press-scale", !disabled && row.Pressed())
-	row.Scale(scale, scale)
-	if row.Hovered() && !disabled {
-		row.Background(ThemeHover(c))
-	}
-	if disabled {
-		row.Opacity(settingsRowDisabledOpacity)
-	}
-	focusRing(c, row)
+		Style(rowAttrs...)
+	focusRing(row)
 	row.OnClick(func() {
 		s.resumeTerminalSession(projectID, sess)
 	})
 
 	row.Children(func() {
-		ui.Row(c.Key(rowKey + "-content")).
-			FillWidth().
-			AlignItems(ui.Center).
-			Gap(Space3).
+		ui.Row().Key(rowKey+"-content").
+			Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(Space3)).
 			Children(func() {
-				ui.Box(c.Key(rowKey+"-icon")).
-					Size(IconLG, IconLG).
-					Center().
-					Shrink(0).
+				ui.Box().Key(rowKey+"-icon").
+					Style(style.Width(IconLG), style.Height(IconLG), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true)).
 					Children(func() {
 						if sess.Active {
-							renderRunningGlyph(c, rowKey+"-running", IconSM, ThemeAccent(c))
+							renderRunningGlyph(rowKey+"-running", IconSM, style.Palette.Accent)
 						} else {
-							renderProviderIcon(c, sess.Agent, IconSM)
+							renderProviderIcon(sess.Agent, IconSM)
 						}
 					})
 
-				ui.Column(c.Key(rowKey + "-main")).
-					Grow(1).
-					MinWidth(0).
-					Gap(Space0).
+				ui.Column().Key(rowKey+"-main").
+					Style(style.Grow(1), style.MinWidth(0), style.Gap(Space0)).
 					Children(func() {
-						ui.Text(c, title).
-							FontSize(uiFont(TypeBody)).
-							TextColor(ThemePrimaryText(c)).
-							SingleLine().
-							Ellipsis("…")
+						ui.Text(title).
+							Style(style.FontSize(uiFontBind(TypeBody)), style.TextColor(style.Palette.Text), style.SingleLine(true), style.Ellipsis("…"))
 
-						ui.Row(c.Key(rowKey + "-meta")).
-							AlignItems(ui.Center).
-							Gap(Space2).
+						ui.Row().Key(rowKey+"-meta").
+							Style(style.Align(style.Center), style.Gap(Space2)).
 							Children(func() {
-								ui.Text(c, terminalSessionAgentName(sess.Agent)).
-									FontSize(uiFont(TypeCaption)).
-									TextColor(ThemeSecondaryText(c)).
-									SingleLine()
+								ui.Text(terminalSessionAgentName(sess.Agent)).
+									Style(style.FontSize(uiFontBind(TypeCaption)), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
 								if sess.Active {
-									ui.Row(c.Key(rowKey+"-active-tag")).
-										Height(ControlKbd).
-										Padding(0, Space2).
-										Radius(RadiusPill).
-										Background(ThemeAccentSubtle(c)).
-										AlignItems(ui.Center).
+									ui.Row().Key(rowKey+"-active-tag").
+										Style(style.Height(ControlKbd), style.Padding(0, Space2), style.Radius(RadiusPill), style.Background(style.Palette.Selection), style.Align(style.Center)).
 										Children(func() {
-											ui.Text(c, locale.T("cmpTerminalSessionsRunningBranch")).
-												FontSize(uiFont(TypeCaption)).
-												FontWeight(weightFor(c, 500)).
-												TextColor(ThemeAccent(c)).
-												SingleLine()
+											ui.Text(locale.T("cmpTerminalSessionsRunningBranch")).
+												Style(style.FontSize(uiFontBind(TypeCaption)), style.FontWeight(style.Weight(weightFor(500))), style.TextColor(style.Palette.Accent), style.SingleLine(true))
 										})
 								}
 							})
 					})
 
 				if !sess.UpdatedAt.IsZero() {
-					ui.Text(c, formatRelativeTime(sess.UpdatedAt)).
-						FontSize(uiFont(TypeCaption)).
-						TextColor(ThemeTertiaryText(c)).
-						SingleLine().
-						Shrink(0)
+					ui.Text(formatRelativeTime(sess.UpdatedAt)).
+						Style(style.FontSize(uiFontBind(TypeCaption)), style.TextColor(ThemeTertiaryText), style.SingleLine(true), style.NoShrink(true))
 				}
 			})
 	})
 }
 
 // renderTerminalSessionsModal 渲染「全部」终端会话列表弹窗（使用 modalDragModal / ui.DialogBase）。
-func renderTerminalSessionsModal(c *ui.Context, s *chatState) {
+func renderTerminalSessionsModal(s *chatState) {
 	if s == nil {
 		return
 	}
-	s.mu.Lock()
-	open := s.terminalSessionsAllOpen
-	projectID := s.terminalSessionsProject
-	s.mu.Unlock()
-	if !open {
-		modalDragReset(modalDragTerminalSessions)
-		return
+	if s.uiContext() == nil {
+		s.bindUIContext(ui.Current())
 	}
+	viewSig := s.revisionSignal(&s.terminalSessionsPub)
+	readOpen := func() (bool, string) {
+		viewSig.Get()
+		s.selectionSignal().Get()
+		s.mu.Lock()
+		open := s.terminalSessionsAllOpen
+		projectID := s.terminalSessionsProject
+		s.mu.Unlock()
+		return open, projectID
+	}
+	s.mu.Lock()
+	initOpen := s.terminalSessionsAllOpen
+	s.mu.Unlock()
+	if !initOpen {
+		modalDragReset(modalDragTerminalSessions)
+	}
+	openSig := ui.NewSignal(initOpen)
+	ui.Watch(func() bool {
+		open, _ := readOpen()
+		return open
+	}, func(on, _ bool) {
+		if !on {
+			modalDragReset(modalDragTerminalSessions)
+		}
+		if openSig.Peek() != on {
+			openSig.Set(on)
+		}
+	})
+	ui.Watch(openSig.Get, func(on, prev bool) {
+		if prev && !on {
+			modalDragReset(modalDragTerminalSessions)
+			s.closeTerminalSessionsModal()
+		}
+	})
 
-	sessions := s.cachedTerminalSessions(projectID)
-	_, winH := c.Size()
-	modalDragModal(c, modalDragTerminalSessions, &open, func() {
-		ui.Column(c.Key("terminal-sessions-modal-card")).
-			Width(settingsSheetNarrowWidth).
-			Background(ThemeSurfacePopover(c)).
-			Border(Hairline, ThemeBorder(c)).
-			Radius(RadiusLG).
-			Clip().
-			Transition(motionDialog(c)).
+	winSize := ui.Current().Size()
+	modalDragModal(modalDragTerminalSessions, openSig, func() {
+		ui.Column().Key("terminal-sessions-modal-card").
+			Style(style.Width(settingsSheetNarrowWidth), style.Background(style.Palette.Inverse), style.BorderWidth(Hairline), style.BorderColor(style.Palette.Border), style.Radius(RadiusLG), style.Overflow(style.Clip), motionDialog()).
 			Children(func() {
-				modalDragHandle(c, modalDragTerminalSessions, ui.Row(c.Key("terminal-sessions-modal-head")).
-					FillWidth().
-					AlignItems(ui.Center).
-					Justify(ui.SpaceBetween).
-					Padding(Space4, Space4, Space3, Space4).
+				modalDragHandle(modalDragTerminalSessions, ui.Row().Key("terminal-sessions-modal-head").
+					Style(style.Width(style.Fill), style.Align(style.Center), style.Justify(style.SpaceBetween), style.Padding(Space4, Space4, Space3, Space4)).
 					Children(func() {
-						ui.Text(c, locale.T("cmpTerminalSessionsModalTitle")).
-							FontSize(uiFont(TypeTitle)).
-							FontWeight(weightFor(c, 600)).
-							TextColor(ThemePrimaryText(c)).
-							SingleLine()
+						ui.Text(locale.T("cmpTerminalSessionsModalTitle")).
+							Style(style.FontSize(uiFontBind(TypeTitle)), style.FontWeight(style.Weight(weightFor(600))), style.TextColor(style.Palette.Text), style.SingleLine(true))
 
-						closeBtn := ui.ButtonBase(c.Key("terminal-sessions-modal-close")).
+						closeBtn := ui.ButtonBase().Key("terminal-sessions-modal-close").
 							Label(locale.T("commonClose")).
-							Size(ControlMD, ControlMD).
-							Radius(RadiusSM).
-							Center().
+							Style(style.Width(ControlMD), style.Height(ControlMD), style.Radius(RadiusSM), style.Align(style.Center), style.Justify(style.Center), style.Hover(style.Background(style.Palette.Text.Alpha(0.08)))).
 							OnClick(func() {
 								s.closeTerminalSessionsModal()
 							})
-						if closeBtn.Hovered() {
-							closeBtn.Background(ThemeHover(c))
-						}
-						focusRing(c, closeBtn)
+						focusRing(closeBtn)
 						closeBtn.Children(func() {
-							ui.Icon(c, IconX()).
-								Size(IconSM, IconSM).
-								TextColor(ThemeSecondaryText(c))
+							ui.Icon(IconX()).
+								Style(style.Width(IconSM), style.Height(IconSM), style.TextColor(style.Palette.TextMuted))
 						})
 					}))
 
-				ui.Box(c.Key("terminal-sessions-modal-divider")).
-					Height(Hairline).
-					FillWidth().
-					Background(ThemeHairline(c))
+				ui.Box().Key("terminal-sessions-modal-divider").
+					Style(style.Height(Hairline), style.Width(style.Fill), style.Background(style.Palette.Text.Alpha(0.10)))
 
-				ui.Scroll(c.Key("terminal-sessions-modal-scroll")).
-					MaxHeight(composerCardMaxHeight(winH)).
-					FillWidth().
-					Padding(Space3).
+				ui.ScrollView().Key("terminal-sessions-modal-scroll").
+					Style(style.MaxHeight(func() float32 { return float32(composerCardMaxHeight(winSize.Get().Height)) }), style.Width(style.Fill), style.Padding(Space3)).
 					Children(func() {
-						ui.Column(c.Key("terminal-sessions-modal-list")).
-							FillWidth().
-							Gap(Space0).
-							Children(func() {
-								for _, sess := range sessions {
-									renderTerminalSessionRow(c, s, projectID, sess, "modal", false)
-								}
-							})
+						ui.Dynamic(func() {
+							_, projectID := readOpen()
+							sessions := s.cachedTerminalSessions(projectID)
+							ui.Column().Key("terminal-sessions-modal-list").
+								Style(style.Width(style.Fill), style.Gap(Space0)).
+								Children(func() {
+									if len(sessions) == 0 {
+										ui.Text(locale.T("cmpTerminalSessionsEmpty")).Style(style.Padding(Space3), style.TextColor(style.Palette.TextMuted))
+									}
+									for _, sess := range sessions {
+										renderTerminalSessionRow(s, projectID, sess, "modal")
+									}
+								})
+						})
 					})
 			})
 	})
-
-	if !open {
-		modalDragReset(modalDragTerminalSessions)
-		s.closeTerminalSessionsModal()
-	}
 }

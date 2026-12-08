@@ -32,7 +32,7 @@ func TestSettings_MCPAddAndDelete(t *testing.T) {
 	tt := ui.NewTester(Root(fake, WithSettings(dataDir, nil)), 1000, 6000)
 
 	waitFor(t, tt, func() bool {
-		return tt.HasText("设置")
+		return hasText(tt, "设置")
 	})
 
 	if err := tt.Click("设置"); err != nil {
@@ -43,13 +43,13 @@ func TestSettings_MCPAddAndDelete(t *testing.T) {
 
 	// 1. 打开添加面板并选择手动填写。
 	openMCPAddSheet(t, tt)
-	waitFor(t, tt, func() bool { return tt.HasText("手动填写") })
+	waitFor(t, tt, func() bool { return hasText(tt, "手动填写") })
 	if err := tt.Click("手动填写"); err != nil {
 		t.Fatalf("click '手动填写' failed: %v", err)
 	}
 
 	waitFor(t, tt, func() bool {
-		return tt.HasText("服务名称") && tt.HasText("保存")
+		return hasText(tt, "服务名称") && hasText(tt, "保存")
 	})
 
 	// 2. 填写表单
@@ -71,7 +71,7 @@ func TestSettings_MCPAddAndDelete(t *testing.T) {
 	// 4. 服务出现在列表后打开详情，工具默认展开。
 	openMCPDetail(t, tt, "my-test-mcp")
 	waitFor(t, tt, func() bool {
-		return tt.HasText("删除服务") && (tt.HasText("连接后可见") || tt.HasText("收起工具") || tt.HasText("探测失败"))
+		return hasText(tt, "删除服务") && (hasText(tt, "连接后可见") || hasText(tt, "收起工具") || hasText(tt, "探测失败"))
 	})
 
 	// 6. 点击删除：删除会连凭据一起清掉，必须先出现二次确认框
@@ -80,7 +80,7 @@ func TestSettings_MCPAddAndDelete(t *testing.T) {
 	}
 
 	waitFor(t, tt, func() bool {
-		return tt.HasText("将删除 my-test-mcp（全局）的配置与已保存的凭据")
+		return hasText(tt, "将删除 my-test-mcp（全局）的配置与已保存的凭据")
 	})
 
 	// 7. 确认后才真正删除
@@ -90,7 +90,7 @@ func TestSettings_MCPAddAndDelete(t *testing.T) {
 
 	// 8. 验证服务已从列表中移除
 	waitFor(t, tt, func() bool {
-		return !tt.HasText("my-test-mcp")
+		return !hasText(tt, "my-test-mcp")
 	})
 }
 
@@ -118,19 +118,19 @@ func TestMCPServerDeleteRequiresConfirm(t *testing.T) {
 	}
 
 	tt := ui.NewTester(Root(fake, WithSettings(dataDir, nil)), 1000, 6000)
-	waitFor(t, tt, func() bool { return tt.HasText("设置") })
+	waitFor(t, tt, func() bool { return hasText(tt, "设置") })
 	if err := tt.Click("设置"); err != nil {
 		t.Fatalf("click '设置' failed: %v", err)
 	}
 	clickExtensionsMCPTab(t, tt)
 	openMCPDetail(t, tt, "confirm-mcp")
-	waitFor(t, tt, func() bool { return tt.HasText("删除服务") })
+	waitFor(t, tt, func() bool { return hasText(tt, "删除服务") })
 
 	if err := tt.Click("删除服务"); err != nil {
 		t.Fatalf("click '删除服务' failed: %v", err)
 	}
 	waitFor(t, tt, func() bool {
-		return tt.HasText("将删除 confirm-mcp（全局）的配置与已保存的凭据")
+		return hasText(tt, "将删除 confirm-mcp（全局）的配置与已保存的凭据")
 	})
 
 	// 取消后什么都没删。
@@ -138,18 +138,18 @@ func TestMCPServerDeleteRequiresConfirm(t *testing.T) {
 		t.Fatalf("click '取消删除 MCP 服务' failed: %v", err)
 	}
 	waitFor(t, tt, func() bool {
-		return !tt.HasText("将删除") && tt.HasText("confirm-mcp")
+		return !hasText(tt, "将删除") && hasText(tt, "confirm-mcp")
 	})
 
 	// 再点一次删除并确认，服务消失。
 	if err := tt.Click("删除服务"); err != nil {
 		t.Fatalf("click '删除服务' failed: %v", err)
 	}
-	waitFor(t, tt, func() bool { return tt.HasText("确认删除 MCP 服务") })
+	waitFor(t, tt, func() bool { return hasText(tt, "确认删除 MCP 服务") })
 	if err := tt.Click("确认删除 MCP 服务"); err != nil {
 		t.Fatalf("click '确认删除 MCP 服务' failed: %v", err)
 	}
-	waitFor(t, tt, func() bool { return !tt.HasText("confirm-mcp") })
+	waitFor(t, tt, func() bool { return !hasText(tt, "confirm-mcp") })
 }
 
 func TestMCPServerDeleteModalRenderedOnce(t *testing.T) {
@@ -163,15 +163,19 @@ func TestMCPServerDeleteModalRenderedOnce(t *testing.T) {
 	}
 
 	tt := newThreadDefaultsTestTester(t, dataDir)
-	openMCPDetail(t, tt, "single-modal-mcp")
-	waitFor(t, tt, func() bool { return tt.HasText("删除服务") })
+	label := "打开 MCP 服务 custom:global:single-modal-mcp"
+	waitFor(t, tt, func() bool { _, ok := tt.Find(label); return ok })
+	if err := tt.Click(label); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, tt, func() bool { return hasText(tt, "删除服务") })
 	if err := tt.Click("删除服务"); err != nil {
 		t.Fatalf("click '删除服务' failed: %v", err)
 	}
-	waitFor(t, tt, func() bool { return tt.HasText("取消删除 MCP 服务") })
+	waitFor(t, tt, func() bool { return hasText(tt, "取消删除 MCP 服务") })
 	count := 0
-	for _, text := range tt.Texts() {
-		if text == "取消删除 MCP 服务" {
+	for _, info := range tt.AccessAll() {
+		if info.Role == ui.RoleButton && info.Name == "取消删除 MCP 服务" {
 			count++
 		}
 	}
@@ -290,14 +294,14 @@ func TestMCPServerRowShowsProbeError(t *testing.T) {
 	t.Cleanup(func() { agentconf.DefaultToolLister = oldLister })
 
 	tt := ui.NewTester(Root(fake, WithSettings(dataDir, nil)), 1000, 6000)
-	waitFor(t, tt, func() bool { return tt.HasText("设置") })
+	waitFor(t, tt, func() bool { return hasText(tt, "设置") })
 	if err := tt.Click("设置"); err != nil {
 		t.Fatalf("click '设置' failed: %v", err)
 	}
 	clickExtensionsMCPTab(t, tt)
 	openMCPDetail(t, tt, "broken-mcp")
 	waitFor(t, tt, func() bool {
-		return tt.HasText("探测失败：401 unauthorized") && tt.HasText("重新检测")
+		return hasText(tt, "探测失败：401 unauthorized") && hasText(tt, "重新检测")
 	})
 }
 
@@ -322,16 +326,16 @@ func TestMCPServerRowReadOnly(t *testing.T) {
 	}
 
 	tt := ui.NewTester(Root(fake, WithSettings(dataDir, nil)), 1000, 6000)
-	waitFor(t, tt, func() bool { return tt.HasText("设置") })
+	waitFor(t, tt, func() bool { return hasText(tt, "设置") })
 	if err := tt.Click("设置"); err != nil {
 		t.Fatalf("click '设置' failed: %v", err)
 	}
 	clickExtensionsMCPTab(t, tt)
 
 	openMCPDetail(t, tt, "pi-readonly-mcp")
-	waitFor(t, tt, func() bool { return tt.HasText("只读 · 外部配置") })
+	waitFor(t, tt, func() bool { return hasText(tt, "只读 · 外部配置") })
 	// 只读条目不挂启停开关（开关靠 Label 可查），也没有编辑与删除按钮。
-	if tt.HasText("切换启用 pi-readonly-mcp") {
+	if hasText(tt, "切换启用 pi-readonly-mcp") {
 		t.Fatal("只读服务不应渲染启停开关")
 	}
 	// 这里必须用精确匹配：HasText 是子串匹配，会误中页面上其他控件的 Label（如目录搜索框的「编辑…」）。
@@ -346,22 +350,22 @@ func TestMCPServerRowReadOnly(t *testing.T) {
 // clickExtensionsMCPTab 点击设置导航中的「扩展」并切换到「MCP 服务」分段。
 func clickExtensionsMCPTab(t *testing.T, tt *ui.Tester) {
 	t.Helper()
-	waitFor(t, tt, func() bool { return tt.HasText("扩展") })
+	waitFor(t, tt, func() bool { return hasText(tt, "扩展") })
 	if err := tt.Click("扩展"); err != nil {
 		t.Fatalf("click '扩展' failed: %v", err)
 	}
-	waitFor(t, tt, func() bool { return tt.HasText("MCP 服务") })
+	waitFor(t, tt, func() bool { return hasText(tt, "MCP 服务") })
 	if err := tt.Click("MCP 服务"); err != nil {
 		t.Fatalf("click 'MCP 服务' failed: %v", err)
 	}
-	waitFor(t, tt, func() bool { return tt.HasText("+ 添加服务") })
+	waitFor(t, tt, func() bool { return hasText(tt, "+ 添加服务") })
 }
 
 // newThreadDefaultsTestTester 打开设置页的 MCP 页，供「新会话默认」相关用例复用。
 func newThreadDefaultsTestTester(t *testing.T, dataDir string) *ui.Tester {
 	t.Helper()
 	tt := ui.NewTester(Root(NewFakeClient(), WithSettings(dataDir, nil)), 1000, 6000)
-	waitFor(t, tt, func() bool { return tt.HasText("设置") })
+	waitFor(t, tt, func() bool { return hasText(tt, "设置") })
 	if err := tt.Click("设置"); err != nil {
 		t.Fatalf("click '设置' failed: %v", err)
 	}
@@ -374,19 +378,19 @@ func newThreadDefaultsTestTester(t *testing.T, dataDir string) *ui.Tester {
 func clickNewThreadToggle(t *testing.T, tt *ui.Tester, label string) {
 	t.Helper()
 	const width, height float32 = 1000, 6000
-	tt.Scroll(width/2, height/2, 0, -1e6)
+	tt.Scroll(ui.Point{X: width / 2, Y: height / 2}, 0, -1e6)
 	tt.Frame()
 	deadline := time.Now().Add(2 * time.Second)
 	for {
 		if r, ok := tt.Find(label); ok && r.W > 0 && r.H > 0 &&
 			r.X >= 0 && r.Y >= 0 && r.X+r.W <= width && r.Y+r.H <= height {
-			tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+			tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 			return
 		}
 		if time.Now().After(deadline) {
 			t.Fatalf("元素 %q 始终不可见: %v", label, tt.Texts())
 		}
-		tt.Scroll(width/2, height/2, 0, 120)
+		tt.Scroll(ui.Point{X: width / 2, Y: height / 2}, 0, 120)
 		tt.Frame()
 	}
 }
@@ -410,14 +414,14 @@ func TestMCPNewThreadDefaults(t *testing.T) {
 
 	tt := newThreadDefaultsTestTester(t, dataDir)
 	openMCPDetail(t, tt, "ctx7")
-	waitFor(t, tt, func() bool { return tt.HasText("新会话与批量策略") })
+	waitFor(t, tt, func() bool { return hasText(tt, "新会话与批量策略") })
 	if err := tt.Click("新会话与批量策略"); err != nil {
 		t.Fatalf("展开高级策略失败: %v", err)
 	}
-	waitFor(t, tt, func() bool { return tt.HasText("新会话默认启用") })
+	waitFor(t, tt, func() bool { return hasText(tt, "新会话默认启用") })
 
 	// 只读服务不会注入会话，小节里不应出现它的默认开关。
-	if tt.HasText("切换pi-readonly") {
+	if hasText(tt, "切换pi-readonly") {
 		t.Fatal("只读服务不应出现在新会话默认小节")
 	}
 
@@ -464,13 +468,13 @@ func TestMCPServerRowShowsEngineDisabledBadge(t *testing.T) {
 
 	tt := newThreadDefaultsTestTester(t, dataDir)
 	openMCPDetail(t, tt, "ctx7")
-	waitFor(t, tt, func() bool { return tt.HasText("已在 Claude Code 关闭") })
-	if tt.HasText("这个服务在 Claude Code 里被关掉了（~/.claude.json 的 disabledMcpServers）。MCode 是否注入仍由这里的开关决定。") {
+	waitFor(t, tt, func() bool { return hasText(tt, "已在 Claude Code 关闭") })
+	if hasText(tt, "这个服务在 Claude Code 里被关掉了（~/.claude.json 的 disabledMcpServers）。MCode 是否注入仍由这里的开关决定。") {
 		t.Fatal("重复的 Claude Code 关闭说明不应显示在展开面板")
 	}
 
 	// 引擎侧关闭只做展示：mcode 自己的启停开关仍要在。
-	if !tt.HasText("切换启用 ctx7") {
+	if !hasText(tt, "切换启用 ctx7") {
 		t.Fatal("引擎侧关闭不应隐藏 mcode 的启停开关")
 	}
 }
@@ -515,11 +519,11 @@ func TestMCPToolBatchSwitchWritesPolicy(t *testing.T) {
 	tt := ui.NewTester(Root(NewFakeClient(), WithSettings(dataDir, nil)), 1000, 4000)
 	openMCPPage(t, tt)
 	openMCPDetail(t, tt, "batch-mcp")
-	waitFor(t, tt, func() bool { return tt.HasText("支持的工具 (2):") && tt.HasText("新会话与批量策略") })
+	waitFor(t, tt, func() bool { return hasText(tt, "支持的工具 (2):") && hasText(tt, "新会话与批量策略") })
 	if err := tt.Click("新会话与批量策略"); err != nil {
 		t.Fatalf("展开高级策略失败: %v", err)
 	}
-	waitFor(t, tt, func() bool { return tt.HasText("切换全部工具可用") })
+	waitFor(t, tt, func() bool { return hasText(tt, "切换全部工具可用") })
 
 	policyPath := agentconf.MCPToolPolicyPath(dataDir)
 	// 单个工具：只禁用 tool-a。
@@ -568,12 +572,12 @@ func TestMCPExternalServerDeleteUI(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, tt, func() bool {
-		return tt.HasText("将从 ~" + string(filepath.Separator) + ".claude.json 删除 claude-delete，删除后无法恢复。")
+		return hasText(tt, "将从 ~"+string(filepath.Separator)+".claude.json 删除 claude-delete，删除后无法恢复。")
 	})
 	if err := tt.Click("确认删除 MCP 服务"); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, tt, func() bool { return !tt.HasText("claude-delete") })
+	waitFor(t, tt, func() bool { return !hasText(tt, "claude-delete") })
 	got, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
@@ -604,7 +608,7 @@ func TestMCPPluginServerCannotDeleteUI(t *testing.T) {
 	}
 	tt := newThreadDefaultsTestTester(t, dataDir)
 	openMCPDetail(t, tt, "plugin_p_remote")
-	waitFor(t, tt, func() bool { return tt.HasText("plugin_p_remote") && tt.HasText("收起工具") })
+	waitFor(t, tt, func() bool { return hasText(tt, "plugin_p_remote") && hasText(tt, "收起工具") })
 	if _, ok := tt.Find("删除服务"); ok {
 		t.Fatal("插件来源不应显示删除按钮")
 	}
@@ -617,13 +621,13 @@ func TestMCPCustomSourceBadge(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt := newThreadDefaultsTestTester(t, dataDir)
-	waitFor(t, tt, func() bool { return tt.HasText("badge-server") })
+	waitFor(t, tt, func() bool { return hasText(tt, "badge-server") })
 	for _, text := range tt.Texts() {
 		if text == "custom" || strings.HasPrefix(text, "custom ·") {
 			t.Fatalf("副标题不应显示 custom: %q", text)
 		}
 	}
-	if !tt.HasText("mcode · 全局") {
+	if !hasText(tt, "mcode · 全局") {
 		t.Fatalf("未在副标题显示 mcode · 全局: %v", tt.Texts())
 	}
 	for _, agent := range []string{"custom", "CUSTOM", "mcode", "MCode", "claude", "codex"} {
@@ -699,7 +703,7 @@ func TestMCPQuickToggle(t *testing.T) {
 
 		tt := ui.NewTester(Root(NewFakeClient(), WithSettings(dataDir, nil)), 1000, 6000)
 		openMCPPage(t, tt)
-		waitFor(t, tt, func() bool { return tt.HasText("quick-mcp") && tt.HasText("已启用") })
+		waitFor(t, tt, func() bool { return hasText(tt, "quick-mcp") && hasText(tt, "已启用") })
 
 		// 第一次点快捷开关：停用服务，且不打开详情弹窗。
 		if err := tt.Click("启用 quick-mcp"); err != nil {
@@ -707,9 +711,9 @@ func TestMCPQuickToggle(t *testing.T) {
 		}
 		waitFor(t, tt, func() bool {
 			srv, ok := findScannedMCPServer(t, opts, "quick-mcp")
-			return ok && srv.Disabled && tt.HasText("已停用")
+			return ok && srv.Disabled && hasText(tt, "已停用")
 		})
-		if tt.HasText("删除服务") || tt.HasText("新会话与批量策略") {
+		if hasText(tt, "删除服务") || hasText(tt, "新会话与批量策略") {
 			t.Fatalf("点击列表快捷开关不应打开详情弹窗: %v", tt.Texts())
 		}
 
@@ -719,15 +723,15 @@ func TestMCPQuickToggle(t *testing.T) {
 		}
 		waitFor(t, tt, func() bool {
 			srv, ok := findScannedMCPServer(t, opts, "quick-mcp")
-			return ok && !srv.Disabled && tt.HasText("已启用")
+			return ok && !srv.Disabled && hasText(tt, "已启用")
 		})
-		if tt.HasText("删除服务") || tt.HasText("新会话与批量策略") {
+		if hasText(tt, "删除服务") || hasText(tt, "新会话与批量策略") {
 			t.Fatalf("点击列表快捷开关不应打开详情弹窗: %v", tt.Texts())
 		}
 
 		// 点击整行其余区域仍打开详情弹窗。
 		openMCPDetail(t, tt, "quick-mcp")
-		waitFor(t, tt, func() bool { return tt.HasText("删除服务") })
+		waitFor(t, tt, func() bool { return hasText(tt, "删除服务") })
 	})
 
 	t.Run("只读来源无开关", func(t *testing.T) {
@@ -749,11 +753,11 @@ func TestMCPQuickToggle(t *testing.T) {
 
 		tt := ui.NewTester(Root(NewFakeClient(), WithSettings(dataDir, nil)), 1000, 6000)
 		openMCPPage(t, tt)
-		waitFor(t, tt, func() bool { return tt.HasText("pi-readonly-quick") && tt.HasText("只读") })
+		waitFor(t, tt, func() bool { return hasText(tt, "pi-readonly-quick") && hasText(tt, "只读") })
 		if _, ok := tt.Find("启用 pi-readonly-quick"); ok {
 			t.Fatal("只读服务列表行不应显示快捷开关")
 		}
-		if tt.HasText("切换启用 pi-readonly-quick") {
+		if hasText(tt, "切换启用 pi-readonly-quick") {
 			t.Fatal("只读服务不应显示启停开关")
 		}
 	})
@@ -793,22 +797,22 @@ func TestMCPQuickToggle(t *testing.T) {
 			s.selectedThreadID = "t1"
 			s.mu.Unlock()
 		}), 1000, 6000)
-		waitFor(t, tt, func() bool { return tt.HasText("设置") })
+		waitFor(t, tt, func() bool { return hasText(tt, "设置") })
 		if err := tt.Click("设置"); err != nil {
 			t.Fatalf("click '设置' failed: %v", err)
 		}
-		waitFor(t, tt, func() bool { return tt.HasText("项目") })
+		waitFor(t, tt, func() bool { return hasText(tt, "项目") })
 		if err := tt.Click("项目"); err != nil {
 			t.Fatalf("click '项目' failed: %v", err)
 		}
-		waitFor(t, tt, func() bool { return tt.HasText("repo-untrusted") && tt.HasText("已停用") })
+		waitFor(t, tt, func() bool { return hasText(tt, "repo-untrusted") && hasText(tt, "已停用") })
 
 		// 在列表点快捷开关：不得静默信任/启用，改为进入现有详情信任流程。
 		if err := tt.Click("启用 repo-untrusted"); err != nil {
 			t.Fatalf("点击未信任服务快捷开关失败: %v", err)
 		}
 		waitFor(t, tt, func() bool {
-			return tt.HasText("来自仓库配置，未信任：启用即表示信任该命令")
+			return hasText(tt, "来自仓库配置，未信任：启用即表示信任该命令")
 		})
 		afterQuick, ok := findScannedMCPServer(t, opts, "repo-untrusted")
 		if !ok || !afterQuick.Untrusted || !afterQuick.Disabled {
@@ -835,6 +839,11 @@ func TestMCPDetailCollapsed(t *testing.T) {
 			setAppReduceMotion(t, reduced)
 			home := testenv.TempHome(t)
 			dataDir := settingsTestDir(t)
+			cfg := config.Defaults()
+			cfg.Appearance.ReduceMotion = reduced
+			if err := config.Save(dataDir, cfg); err != nil {
+				t.Fatal(err)
+			}
 			memSecrets := config.NewMemorySecretStore()
 			agentconf.SetSecretStore(memSecrets)
 			defer func() {
@@ -857,18 +866,21 @@ func TestMCPDetailCollapsed(t *testing.T) {
 				Preferences: ui.Preferences{ReduceMotion: reduced},
 			})
 			openMCPPage(t, tt)
-			openMCPDetail(t, tt, "collapse-mcp")
+			waitFor(t, tt, func() bool { _, ok := tt.Find("打开 MCP 服务 custom:global:collapse-mcp"); return ok })
+			if err := tt.Click("打开 MCP 服务 custom:global:collapse-mcp"); err != nil {
+				t.Fatal(err)
+			}
 			waitFor(t, tt, func() bool {
-				return tt.HasText("支持的工具 (1):") && tt.HasText("切换启用 collapse-mcp") && tt.HasText("新会话与批量策略")
+				return hasText(tt, "支持的工具 (1):") && hasText(tt, "切换启用 collapse-mcp") && hasText(tt, "新会话与批量策略")
 			})
 			settleFrames(t, tt)
-			if tt.FramePending() {
+			if tt.FrameRequested() {
 				t.Fatal("详情弹出落位后不应继续请求帧")
 			}
 
 			// 默认折叠：只见「启用」与折叠行标题，不见三项细则。
 			for _, hidden := range []string{"新会话默认启用", "全部工具可用", "全部免审批"} {
-				if tt.HasText(hidden) {
+				if hasText(tt, hidden) {
 					t.Fatalf("默认折叠状态下不应显示 %q", hidden)
 				}
 			}
@@ -877,26 +889,26 @@ func TestMCPDetailCollapsed(t *testing.T) {
 			if err := tt.Click("新会话与批量策略"); err != nil {
 				t.Fatalf("点击展开行失败: %v", err)
 			}
-			if !reduced && !tt.FramePending() {
+			if !reduced && !tt.FrameRequested() {
 				t.Fatal("正常模式下展开折叠行应请求动效帧")
 			}
-			if reduced && tt.FramePending() {
+			if reduced && tt.FrameRequested() {
 				t.Fatal("ReduceMotion 开启时展开不应请求后续帧")
 			}
 			tt.Advance(DurBase + 50*time.Millisecond)
 			tt.Frame()
-			if tt.FramePending() {
+			if tt.FrameRequested() {
 				t.Fatal("展开动画结束后不应继续请求下一帧")
 			}
 			for _, shown := range []string{"新会话默认启用", "全部工具可用", "全部免审批"} {
-				if !tt.HasText(shown) {
+				if !hasText(tt, shown) {
 					t.Fatalf("展开后应显示 %q: %v", shown, tt.Texts())
 				}
 			}
 
 			// 静止推进时钟不再重启动效。
 			tt.Advance(DurBase)
-			if tt.FramePending() {
+			if tt.FrameRequested() {
 				t.Fatal("展开静止状态下不应继续请求下一帧")
 			}
 
@@ -905,20 +917,24 @@ func TestMCPDetailCollapsed(t *testing.T) {
 				t.Fatalf("关闭详情失败: %v", err)
 			}
 			settleFrames(t, tt)
-			openMCPDetail(t, tt, "other-mcp")
-			waitFor(t, tt, func() bool { return tt.HasText("切换启用 other-mcp") })
+			if err := tt.Click("打开 MCP 服务 custom:global:other-mcp"); err != nil {
+				t.Fatal(err)
+			}
+			waitFor(t, tt, func() bool { return hasText(tt, "切换启用 other-mcp") })
 			settleFrames(t, tt)
-			if tt.HasText("新会话默认启用") {
+			if hasText(tt, "新会话默认启用") {
 				t.Fatal("未展开过的服务应保持默认折叠")
 			}
 			if err := tt.Click("关闭MCP 服务"); err != nil {
 				t.Fatalf("关闭详情失败: %v", err)
 			}
 			settleFrames(t, tt)
-			openMCPDetail(t, tt, "collapse-mcp")
-			waitFor(t, tt, func() bool { return tt.HasText("切换启用 collapse-mcp") })
+			if err := tt.Click("打开 MCP 服务 custom:global:collapse-mcp"); err != nil {
+				t.Fatal(err)
+			}
+			waitFor(t, tt, func() bool { return hasText(tt, "切换启用 collapse-mcp") })
 			settleFrames(t, tt)
-			if !tt.HasText("新会话默认启用") {
+			if !hasText(tt, "新会话默认启用") {
 				t.Fatal("同一服务应记住上次展开状态")
 			}
 
@@ -926,19 +942,19 @@ func TestMCPDetailCollapsed(t *testing.T) {
 			if err := tt.Click("新会话与批量策略"); err != nil {
 				t.Fatalf("点击收起行失败: %v", err)
 			}
-			if !reduced && !tt.FramePending() {
+			if !reduced && !tt.FrameRequested() {
 				t.Fatal("正常模式下收起折叠行应请求动效帧")
 			}
-			if reduced && tt.FramePending() {
+			if reduced && tt.FrameRequested() {
 				t.Fatal("ReduceMotion 开启时收起不应请求后续帧")
 			}
 			tt.Advance(DurBase + 50*time.Millisecond)
 			tt.Frame()
-			if tt.FramePending() {
+			if tt.FrameRequested() {
 				t.Fatal("收起动画结束后不应继续请求下一帧")
 			}
 			for _, hidden := range []string{"新会话默认启用", "全部工具可用", "全部免审批"} {
-				if tt.HasText(hidden) {
+				if hasText(tt, hidden) {
 					t.Fatalf("收起后不应继续显示 %q", hidden)
 				}
 			}

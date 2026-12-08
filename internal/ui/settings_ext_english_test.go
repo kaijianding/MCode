@@ -14,9 +14,9 @@ func TestSettingsExtEnglishPages(t *testing.T) {
 	t.Run("extensions", func(t *testing.T) {
 		useTestLocale(t, "en")
 		st := NewSettingsState(settingsTestDir(t), nil, newChatState(NewFakeClient()))
-		tt := ui.NewTester(func(c *ui.Context) { renderPageExtensions(c, st) }, 1000, 3000)
+		tt := ui.NewTester(func() { renderPageExtensions(st) }, 1000, 3000)
 		for _, want := range []string{"Skills", "MCP Servers", "Memory", "Filter by scope", "All Scopes", "Import"} {
-			if !tt.HasText(want) {
+			if !hasText(tt, want) {
 				t.Fatalf("missing English text %q: %v", want, tt.Texts())
 			}
 		}
@@ -32,14 +32,14 @@ func TestSettingsExtEnglishPages(t *testing.T) {
 		resetAboutPageStateForTest()
 		useTestLocale(t, "en")
 		st := NewSettingsState(settingsTestDir(t), nil, newChatState(NewFakeClient()))
-		tt := ui.NewTester(func(c *ui.Context) { renderPageAbout(c, st) }, 1000, 3000)
+		tt := ui.NewTester(func() { renderPageAbout(st) }, 1000, 3000)
 		for _, want := range []string{"About MCode", "Version", "Data Directory", "Change…", "Changelog"} {
-			if !tt.HasText(want) {
+			if !hasText(tt, want) {
 				t.Fatalf("missing English text %q: %v", want, tt.Texts())
 			}
 		}
 		for _, zh := range []string{"关于 MCode", "版本号", "数据目录", "更改…", "更新日志"} {
-			if tt.HasText(zh) {
+			if hasText(tt, zh) {
 				t.Fatalf("unexpected Chinese text %q in English UI: %v", zh, tt.Texts())
 			}
 		}
@@ -48,14 +48,14 @@ func TestSettingsExtEnglishPages(t *testing.T) {
 	t.Run("source_control", func(t *testing.T) {
 		useTestLocale(t, "en")
 		st := NewSettingsState(settingsTestDir(t), nil, newChatState(NewFakeClient()))
-		tt := ui.NewTester(func(c *ui.Context) { renderPageSourceControl(c, st) }, 1000, 3000)
+		tt := ui.NewTester(func() { renderPageSourceControl(st) }, 1000, 3000)
 		for _, want := range []string{"Commit Message Generation", "Auto-Generate Commit Messages", "Workspaces & Worktrees", "Toolbar"} {
-			if !tt.HasText(want) {
+			if !hasText(tt, want) {
 				t.Fatalf("missing English text %q: %v", want, tt.Texts())
 			}
 		}
 		for _, zh := range []string{"提交信息生成", "自动生成提交信息", "工作区与工作树", "工具栏"} {
-			if tt.HasText(zh) {
+			if hasText(tt, zh) {
 				t.Fatalf("unexpected Chinese text %q in English UI: %v", zh, tt.Texts())
 			}
 		}
@@ -64,14 +64,14 @@ func TestSettingsExtEnglishPages(t *testing.T) {
 	t.Run("models", func(t *testing.T) {
 		useTestLocale(t, "en")
 		st := NewSettingsState(settingsTestDir(t), nil, newChatState(NewFakeClient()))
-		tt := ui.NewTester(func(c *ui.Context) { renderSettingsTreePage(c, st, pageModels) }, 1000, 3000)
+		tt := ui.NewTester(func() { renderSettingsTreePage(st, pageModels) }, 1000, 3000)
 		for _, want := range []string{"Pinned Models", "Providers", "No pinned models yet", "Add Provider"} {
-			if !tt.HasText(want) {
+			if !hasText(tt, want) {
 				t.Fatalf("missing English text %q: %v", want, tt.Texts())
 			}
 		}
 		for _, zh := range []string{"收藏模型", "供应商", "尚未选择模型", "添加供应商"} {
-			if tt.HasText(zh) {
+			if hasText(tt, zh) {
 				t.Fatalf("unexpected Chinese text %q in English UI: %v", zh, tt.Texts())
 			}
 		}
@@ -80,14 +80,12 @@ func TestSettingsExtEnglishPages(t *testing.T) {
 	t.Run("storage", func(t *testing.T) {
 		useTestLocale(t, "en")
 		st := NewSettingsState(settingsTestDir(t), nil, newChatState(NewFakeClient()))
-		tt := ui.NewTester(func(c *ui.Context) { renderSettingsTreePage(c, st, pageStorage) }, 1000, 3000)
-		for _, want := range []string{"Storage Cleanup", "Scan"} {
-			if !tt.HasText(want) {
-				t.Fatalf("missing English text %q: %v", want, tt.Texts())
-			}
-		}
+		tt := ui.NewTester(func() { renderSettingsTreePage(st, pageStorage) }, 1000, 3000)
+		waitFor(t, tt, func() bool {
+			return hasText(tt, "Storage Cleanup") && (hasText(tt, "Scanning") || hasText(tt, "Nothing to clean up"))
+		})
 		for _, zh := range []string{"存储清理", "扫描"} {
-			if tt.HasText(zh) {
+			if hasText(tt, zh) {
 				t.Fatalf("unexpected Chinese text %q in English UI: %v", zh, tt.Texts())
 			}
 		}

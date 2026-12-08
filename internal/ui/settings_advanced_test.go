@@ -14,7 +14,7 @@ func newSettingsAdvancedTester(t *testing.T) (*ui.Tester, *SettingsState) {
 	tt := ui.NewTester(Root(NewFakeClient(), WithSettings(settingsTestDir(t), nil), func(s *chatState) {
 		st = getChatSettings(s)
 	}), 1400, 4200)
-	waitFor(t, tt, func() bool { return tt.HasText("设置") })
+	waitFor(t, tt, func() bool { return hasText(tt, "设置") })
 	clickWhenSettled(t, tt, "设置")
 	waitFor(t, tt, func() bool { return st != nil })
 	return tt, st
@@ -66,20 +66,20 @@ func TestSettingsAdvanced_PersonaRowsInMagpieForm(t *testing.T) {
 	st := &SettingsState{}
 	st.endpoints.loaded = true
 	st.endpoints.endpoints = []CustomEndpoint{{ID: "gateway", Name: "Magpie", Magpie: true, Enabled: true}}
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Children(func() {
-			renderMagpiePersonasSheetBody(c, st)
-			ui.Row(c).Children(func() { renderMagpiePersonasSheetFooter(c, st) })
+	tt := ui.NewTester(func() {
+		ui.Column().Children(func() {
+			renderMagpiePersonasSheetBody(st)
+			ui.Row().Children(func() { renderMagpiePersonasSheetFooter(st) })
 		})
 	}, 1000, 4000)
 	tt.Frame()
 
 	waitFor(t, tt, func() bool {
-		return tt.HasText("人设规则") &&
-			tt.HasText("人设管理地址") &&
-			tt.HasText("人设管理密钥") &&
-			tt.HasText("手动人设列表") &&
-			tt.HasText("测试人设")
+		return hasText(tt, "人设规则") &&
+			hasText(tt, "人设管理地址") &&
+			hasText(tt, "人设管理密钥") &&
+			hasText(tt, "手动人设列表") &&
+			hasText(tt, "测试人设")
 	})
 }
 
@@ -87,7 +87,7 @@ func TestSettingsAdvanced_PersonaRowsInMagpieForm(t *testing.T) {
 func TestSettingsModels_NoAdvancedArea(t *testing.T) {
 	tt, st := newSettingsAdvancedTester(t)
 	openSettingsAdvancedPage(t, tt, st, "models")
-	waitFor(t, tt, func() bool { return tt.HasText("收藏模型") && tt.HasText("添加供应商") })
+	waitFor(t, tt, func() bool { return hasText(tt, "收藏模型") && hasText(tt, "添加供应商") })
 	if _, ok := tt.Find("高级（"); ok {
 		t.Fatal("模型页不应有高级折叠区")
 	}
@@ -105,9 +105,9 @@ func TestSettingsModels_AgyDispatchSubsection(t *testing.T) {
 	clickProviderDetailTabForTest(t, tt, "agy", "")
 	// 调度策略直接可见，终端登录需要展开高级。
 	selectProviderSheetSectionForTest(t, tt, st, "sec-agy-strategy")
-	waitFor(t, tt, func() bool { return tt.HasText("调度策略") })
+	waitFor(t, tt, func() bool { return hasText(tt, "调度策略") })
 	selectProviderSheetSectionForTest(t, tt, st, "sec-agy-advanced-login")
-	waitFor(t, tt, func() bool { return tt.HasText("终端登录（备用）") })
+	waitFor(t, tt, func() bool { return hasText(tt, "终端登录（备用）") })
 }
 
 // TestSettingsModels_ClaudeBinRowInExpandedArea 覆盖 Claude 面板的可执行文件路径输入框。
@@ -126,9 +126,7 @@ func TestSettingsModels_ClaudeBinRowInExpandedArea(t *testing.T) {
 func TestSettingsModels_SearchExpandsProviderRow(t *testing.T) {
 	tt, st := newSettingsAdvancedTester(t)
 	openSettingsAdvancedPage(t, tt, st, "models")
-	st.mu.Lock()
-	st.navSearch = "调度策略"
-	st.mu.Unlock()
+	st.navSearch.Set("调度策略")
 	tt.Frame()
 	if _, ok := tt.Find("调度策略"); !ok {
 		t.Fatalf("没有调度策略搜索结果: %v", tt.Texts())

@@ -14,8 +14,8 @@ import (
 func TestPreviewEmptyState(t *testing.T) {
 	s := sidePaneTestState(t)
 	defer s.close()
-	tt := ui.NewTester(func(c *ui.Context) { renderPreviewPanel(c, s) }, 800, 600)
-	if !tt.HasText("3000") {
+	tt := ui.NewTester(func() { renderPreviewPanel(s) }, 800, 600)
+	if !hasText(tt, "3000") {
 		t.Fatal("缺少网页空状态")
 	}
 }
@@ -578,7 +578,7 @@ func TestBrowserToolbarRedesign(t *testing.T) {
 		browserNewTab(s)
 		browserAttachTestPage(s, "https://example.test/b")
 
-		tester := ui.NewTester(func(c *ui.Context) { renderPreviewPanel(c, s) }, 800, 600)
+		tester := ui.NewTester(func() { renderPreviewPanel(s) }, 800, 600)
 		tester.Frame()
 		tester.Advance(time.Second)
 
@@ -603,7 +603,7 @@ func TestBrowserToolbarRedesign(t *testing.T) {
 			t.Fatalf("新建标签按钮仍固定在标签条右端：newBtn=%+v", newBtn.Bounds)
 		}
 
-		tester.ClickAt(newBtn.Bounds.X+newBtn.Bounds.W/2, newBtn.Bounds.Y+newBtn.Bounds.H/2)
+		tester.ClickAt(ui.Point{X: newBtn.Bounds.X + newBtn.Bounds.W/2, Y: newBtn.Bounds.Y + newBtn.Bounds.H/2})
 		tester.Frame()
 		previewMu.Lock()
 		count := len(first.owner.tabs)
@@ -619,7 +619,7 @@ func TestBrowserToolbarRedesign(t *testing.T) {
 		tab := getPreviewState(s)
 		inspectorSelect(s, sidePanePreviewID, false)
 
-		tester := ui.NewTester(func(c *ui.Context) { renderPreviewPanel(c, s) }, 800, 600)
+		tester := ui.NewTester(func() { renderPreviewPanel(s) }, 800, 600)
 		tester.Frame()
 		tester.Advance(time.Second)
 
@@ -676,13 +676,13 @@ func TestBrowserToolbarRedesign(t *testing.T) {
 		previewMu.Unlock()
 		inspectorSelect(s, sidePanePreviewID, false)
 
-		tester := ui.NewTester(func(c *ui.Context) { renderPreviewPanel(c, s) }, 800, 600)
+		tester := ui.NewTester(func() { renderPreviewPanel(s) }, 800, 600)
 		tester.Frame()
 		tester.Advance(time.Second)
 		if _, ok := tester.Find("选择元素"); !ok {
 			t.Fatal("缺少标注按钮")
 		}
-		if tester.HasText("3") {
+		if hasText(tester, "3") {
 			t.Fatal("0 条标注时不应显示数量角标")
 		}
 
@@ -693,6 +693,7 @@ func TestBrowserToolbarRedesign(t *testing.T) {
 			{id: 3, PageID: 3, Selector: "#c"},
 		}
 		previewMu.Unlock()
+		s.previewInvalidate()
 		tester.Frame()
 		tester.Advance(time.Second)
 
@@ -716,13 +717,13 @@ func TestBrowserToolbarRedesign(t *testing.T) {
 		previewMu.Unlock()
 		inspectorSelect(s, sidePanePreviewID, false)
 
-		tester := ui.NewTester(func(c *ui.Context) { renderPreviewPanel(c, s) }, 800, 600)
+		tester := ui.NewTester(func() { renderPreviewPanel(s) }, 800, 600)
 		tester.Frame()
 		tester.Advance(time.Second)
 		if _, ok := tester.Find("控制台"); !ok {
 			t.Fatal("控制台按钮未常驻显示")
 		}
-		if tester.HasText("0") {
+		if hasText(tester, "0") {
 			t.Fatal("无错误时控制台按钮不应显示 0")
 		}
 
@@ -733,6 +734,7 @@ func TestBrowserToolbarRedesign(t *testing.T) {
 			{Sequence: 3, Kind: "error", Message: "err2"},
 		}
 		previewMu.Unlock()
+		s.previewInvalidate()
 		tester.Frame()
 		tester.Advance(time.Second)
 
@@ -756,7 +758,7 @@ func TestBrowserToolbarRedesign(t *testing.T) {
 		previewMu.Unlock()
 		inspectorSelect(s, sidePanePreviewID, false)
 
-		tester := ui.NewTester(func(c *ui.Context) { renderPreviewPanel(c, s) }, 800, 600)
+		tester := ui.NewTester(func() { renderPreviewPanel(s) }, 800, 600)
 		tester.Frame()
 		tester.Advance(time.Second)
 
@@ -792,10 +794,10 @@ func TestBrowserToolbarRedesign(t *testing.T) {
 			previewMu.Unlock()
 			inspectorSelect(s, sidePanePreviewID, false)
 
-			tester := ui.NewTesterWith(func(c *ui.Context) { renderPreviewPanel(c, s) }, 800, 600, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: reduced}})
+			tester := ui.NewTesterWith(func() { renderPreviewPanel(s) }, 800, 600, ui.TesterOptions{ReduceMotion: reduced})
 			tester.Frame()
 			tester.Advance(2 * time.Second)
-			if tester.FramePending() {
+			if tester.FrameRequested() {
 				t.Fatalf("reduceMotion=%v 静止后仍请求下一帧", reduced)
 			}
 			inspectorDisposeAllSessions(s)

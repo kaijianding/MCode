@@ -32,11 +32,11 @@ func TestChatHeaderActionsStayTopRightWithInspectorOnWindows(t *testing.T) {
 			_, hasOpenIn := tt.Find("在其它应用中打开")
 			_, hasScripts := tt.Find("运行项目脚本")
 			_, hasInspector := tt.Find("右栏")
-			return hasOpenIn && hasScripts && hasInspector && tt.HasText("feature/login")
+			return hasOpenIn && hasScripts && hasInspector && hasText(tt, "feature/login")
 		})
 		tt.Advance(time.Second)
 		tt.Frame()
-		if tt.FramePending() {
+		if tt.FrameRequested() {
 			t.Fatalf("右栏关闭动画结束后不应再请求下一帧")
 		}
 
@@ -59,7 +59,7 @@ func TestChatHeaderActionsStayTopRightWithInspectorOnWindows(t *testing.T) {
 		})
 		tt.Advance(DurSheet + 100*time.Millisecond)
 		tt.Frame()
-		if tt.FramePending() {
+		if tt.FrameRequested() {
 			t.Fatalf("右栏打开动画结束后不应再请求下一帧")
 		}
 
@@ -129,19 +129,19 @@ func TestChatHeaderActionsStayTopRightWithInspectorOnWindows(t *testing.T) {
 		if err := tt.Click("运行项目脚本"); err != nil {
 			t.Fatalf("点击工具组内「运行项目脚本」失败: %v", err)
 		}
-		waitFor(t, tt, func() bool { return tt.HasText("添加脚本…") || tt.HasText("暂无可用脚本") })
+		waitFor(t, tt, func() bool { return hasText(tt, "添加脚本…") || hasText(tt, "暂无可用脚本") })
 
 		// 开关右栏时已打开的工具组弹层不丢失。
 		toggleInspector(s)
 		tt.Advance(DurSheet + 100*time.Millisecond)
 		tt.Frame()
-		if tt.FramePending() {
+		if tt.FrameRequested() {
 			t.Fatalf("关闭右栏动画结束后不应再请求下一帧")
 		}
 		if _, ok := tt.Find("文件"); ok {
 			t.Fatal("右栏应已关闭")
 		}
-		if !tt.HasText("添加脚本…") && !tt.HasText("暂无可用脚本") {
+		if !hasText(tt, "添加脚本…") && !hasText(tt, "暂无可用脚本") {
 			t.Fatal("关闭右栏后工具组弹层状态不应丢失")
 		}
 
@@ -153,8 +153,10 @@ func TestChatHeaderActionsStayTopRightWithInspectorOnWindows(t *testing.T) {
 		s.mu.Lock()
 		s.sidebarCollapsed = true
 		s.mu.Unlock()
-		tt.SetSize(1000, 700)
+		s.publishSidebarLayout()
+		tt.Resize(1000, 700)
 		tt.SetTitleBar(ui.TitleBar{Height: HeaderHeight, Right: trailing})
+		tt.Advance(sidebarSlideDuration + 50*time.Millisecond)
 		if err := tt.Click("右栏"); err != nil {
 			t.Fatalf("窄窗点击右栏按钮失败: %v", err)
 		}
@@ -164,7 +166,7 @@ func TestChatHeaderActionsStayTopRightWithInspectorOnWindows(t *testing.T) {
 		})
 		tt.Advance(DurSheet + 100*time.Millisecond)
 		tt.Frame()
-		if tt.FramePending() {
+		if tt.FrameRequested() {
 			t.Fatalf("窄窗右栏动画结束后不应再请求下一帧")
 		}
 		narrowOpenIn, ok := tt.Find("在其它应用中打开")
@@ -190,11 +192,17 @@ func TestChatHeaderActionsStayTopRightWithInspectorOnWindows(t *testing.T) {
 		}
 		tt.Advance(DurSheet + 100*time.Millisecond)
 		tt.Frame()
-		if tt.FramePending() {
+		if tt.FrameRequested() {
 			t.Fatalf("再次关闭右栏动画结束后不应再请求下一帧")
 		}
 		if _, ok := tt.Find("文件"); ok {
 			t.Fatal("再次点击右栏按钮后右栏应关闭")
+		}
+		tt.SetTitleBar(ui.TitleBar{})
+		tt.Advance(DurSheet + 100*time.Millisecond)
+		fullScreenInspector, ok := tt.Find("右栏")
+		if !ok || math.Abs(float64(fullScreenInspector.X+fullScreenInspector.W-(1000-chatHeaderBaseInset))) > 0.5 {
+			t.Fatalf("全屏时工具组应贴到标题栏右侧: %+v, ok=%v", fullScreenInspector, ok)
 		}
 	})
 
@@ -222,7 +230,7 @@ func TestChatHeaderActionsStayTopRightWithInspectorOnWindows(t *testing.T) {
 		})
 		tt.Advance(DurSheet + 100*time.Millisecond)
 		tt.Frame()
-		if tt.FramePending() {
+		if tt.FrameRequested() {
 			t.Fatalf("macOS 右栏动画结束后不应再请求下一帧")
 		}
 

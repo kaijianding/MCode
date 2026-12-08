@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mcode/internal/config"
@@ -39,7 +40,7 @@ func TestComposerDockFloatsOverTimeline(t *testing.T) {
 		state.mu.Lock()
 		dockH := state.chatBottomDockH
 		state.mu.Unlock()
-		return dockH > 0 && state.chatListState.AtEnd() && tt.HasText("消息-79")
+		return dockH > 0 && state.chatList.AtEnd() && hasText(tt, "消息-79")
 	})
 
 	// 推进时钟等待入场过渡与迷你地图空闲变淡都落定。
@@ -83,9 +84,9 @@ func TestComposerDockFloatsOverTimeline(t *testing.T) {
 
 	// 验证悬浮区两侧空隙不拦截时间线滚轮（可穿透到底下 message-list），且「跳到最新」保持在悬浮区上方。
 	if composerRect.X > dockRect.X+8 {
-		tt.Scroll(dockRect.X+4, composerRect.Y+composerRect.H/2, 0, -1200)
+		tt.Scroll(ui.Point{X: dockRect.X + 4, Y: composerRect.Y + composerRect.H/2}, 0, -1200)
 		tt.Frame()
-		if state.chatListState.AtEnd() {
+		if state.chatList.AtEnd() {
 			t.Fatalf("在悬浮区左侧空隙滚动应穿透到时间线并离开底部")
 		}
 		jumpRect, ok := tt.Find("跳到最新")
@@ -98,12 +99,12 @@ func TestComposerDockFloatsOverTimeline(t *testing.T) {
 		if err := tt.Click("跳到最新"); err != nil {
 			t.Fatalf("点击跳到最新失败: %v", err)
 		}
-		waitFor(t, tt, func() bool { return state.chatListState.AtEnd() })
+		waitFor(t, tt, func() bool { return state.chatList.AtEnd() })
 	}
 
 	// (c) 推进时钟后不再请求下一帧（静止不重绘）。
 	tt.Advance(3 * time.Second)
-	if tt.FramePending() {
+	if tt.FrameRequested() {
 		t.Fatalf("静止后不应再请求下一帧")
 	}
 }
@@ -134,17 +135,18 @@ func TestComposerDockNoOpaqueMask(t *testing.T) {
 	setChatSettings(state, &SettingsState{cfg: config.Config{Appearance: config.AppearanceConfig{ContentWidth: config.ContentWidthWide}}})
 	t.Cleanup(func() { setChatSettings(state, nil) })
 
-	var mainBg ui.Color
-	tt := ui.NewTester(func(c *ui.Context) {
-		view(c)
-		mainBg = ThemeSurfaceMain(c)
+	var mainBg s.Color
+	tt := ui.NewTester(func() {
+		view()
+		mainBg = ui.Untrack(ThemeSurfaceMain)
 	}, 1400, 700)
 
 	waitFor(t, tt, func() bool {
 		state.mu.Lock()
 		dockH := state.chatBottomDockH
 		state.mu.Unlock()
-		return dockH > 0 && state.chatListState.AtEnd() && tt.HasText("消息-79")
+		_, hasLast := tt.Find(msgs[len(msgs)-1].Text)
+		return dockH > 0 && state.chatList.AtEnd() && hasLast
 	})
 
 	tt.Advance(3 * time.Second)
@@ -157,11 +159,11 @@ func TestComposerDockNoOpaqueMask(t *testing.T) {
 		t.Fatalf("时间线几何矩形未就绪: %+v", timelineRect)
 	}
 
-	// 向上滚动离开底部，使时间线内容穿过悬浮区下方。
-	tt.Scroll(timelineRect.X+timelineRect.W/2, timelineRect.Y+timelineRect.H/2, 0, -500)
+	// 从末尾向上滚动，使时间线内容进入底部留白并经过悬浮区。
+	tt.Scroll(timelineRect.Center(), 0, -500)
 	tt.Advance(500 * time.Millisecond)
 	tt.Frame()
-	if state.chatListState.AtEnd() {
+	if state.chatList.AtEnd() {
 		t.Fatalf("向上滚动后列表应离开末尾位置")
 	}
 
@@ -170,14 +172,15 @@ func TestComposerDockNoOpaqueMask(t *testing.T) {
 		t.Fatalf("找不到消息输入框")
 	}
 
-	// (b) 至少有一个时间线行的纵向范围与 composer-card 的纵向范围相交，且优先选取在卡片左侧有足够交叠的一行。
+	// (b) 找到与卡片同高、且在卡片左侧外有正文可取样的时间线行。
 	var bestHit ui.Rect
 	var bestOverlap float32
 	for _, m := range msgs {
 		r, ok := tt.Find(m.Text)
-		if !ok {
+		if !ok || int(r.X) >= int(composerRect.X)-32 {
 			continue
 		}
+		r = r.Intersect(timelineRect)
 		overlap := min(r.Y+r.H, composerRect.Y+composerRect.H) - max(r.Y, composerRect.Y)
 		if overlap > bestOverlap {
 			bestOverlap = overlap
@@ -239,17 +242,17 @@ func TestComposerDockChipsOpaque(t *testing.T) {
 	state, view := buildRoot(fake, WithInitialThread("t1"))
 	t.Cleanup(state.close)
 
-	var wantBg ui.Color
-	tt := ui.NewTester(func(c *ui.Context) {
-		view(c)
-		wantBg = ThemeHover(c).Over(ThemeSurface(c))
+	var wantBg s.Color
+	tt := ui.NewTester(func() {
+		view()
+		wantBg = ui.Untrack(func() s.Color { return buttonOverlay(ThemeSurface(), ThemeHover()) })
 	}, 1200, 700)
 
 	waitFor(t, tt, func() bool {
 		state.mu.Lock()
 		dockH := state.chatBottomDockH
 		state.mu.Unlock()
-		return dockH > 0 && state.chatListState.AtEnd() && tt.HasText("消息-79")
+		return dockH > 0 && state.chatList.AtEnd() && hasText(tt, "消息-79")
 	})
 
 	state.mu.Lock()

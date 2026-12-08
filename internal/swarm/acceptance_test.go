@@ -21,6 +21,26 @@ type noMessengerDriver struct {
 	kanban.SessionDriver
 }
 
+func TestGoTestRanAnyTest(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		output string
+		want   bool
+	}{
+		{name: "pass line", output: "--- PASS: TestX (0.00s)", want: true},
+		{name: "package passed", output: "ok  \tmcode/internal/x\t0.1s", want: true},
+		{name: "no tests to run", output: "ok  \tmcode/internal/x\t0.1s [no tests to run]", want: false},
+		{name: "empty", output: "", want: false},
+		{name: "windows newline", output: "ok \tpkg\t0.1s\r\n", want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := goTestRanAnyTest(tc.output); got != tc.want {
+				t.Fatalf("goTestRanAnyTest(%q) = %t, want %t", tc.output, got, tc.want)
+			}
+		})
+	}
+}
+
 // Windows 上 git 子进程启动慢，将等待上限与超时放大 5 倍。
 func slowOS(d time.Duration) time.Duration {
 	if runtime.GOOS == "windows" {
@@ -794,6 +814,23 @@ func TestAcceptanceProblem(t *testing.T) {
 				t.Fatalf("acceptanceProblem(%q) = %q, want %q", tc.command, got, tc.want)
 			}
 		})
+	}
+}
+
+func TestAcceptanceRejectionListsAllProblems(t *testing.T) {
+	first := "go test ./internal/x -count=1"
+	second := "go test ./internal/x -run '^TestA$' -v | grep -q PASS"
+	got := AcceptanceRejection(Delegation{Task: "T", Acceptance: []string{first, second}})
+	for _, want := range []string{first, acceptanceErrGoTestRun, second, acceptanceErrGrepQuiet} {
+		if !strings.Contains(got, want) {
+			t.Errorf("AcceptanceRejection missing %q in %q", want, got)
+		}
+	}
+
+	single := AcceptanceRejection(Delegation{Task: "T", Acceptance: []string{first}})
+	wantSingle := "Entry \"T\" was not started: acceptance command `" + first + "` is rejected: " + acceptanceErrGoTestRun + ". Fix it and dispatch again."
+	if single != wantSingle {
+		t.Errorf("single-problem output changed: got %q, want %q", single, wantSingle)
 	}
 }
 

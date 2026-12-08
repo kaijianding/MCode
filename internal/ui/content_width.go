@@ -103,13 +103,37 @@ func chatPaneWidth(s *chatState) float32 {
 	return math.Float32frombits(s.chatPaneWidthBits.Load())
 }
 
+func chatPaneWidthSignal(s *chatState) *ui.Signal[float32] {
+	s.mu.Lock()
+	if s.chatPaneWidthSig == nil {
+		s.chatPaneWidthSig = ui.NewSignal(chatPaneWidth(s))
+	}
+	sig := s.chatPaneWidthSig
+	s.mu.Unlock()
+	return sig
+}
+
 // setChatPaneWidth 记录本帧聊天区可用宽度。用原子量存 float32 的位模式：
 // 时间线逐行渲染都要读它，不该为这个值抢 s.mu。
 func setChatPaneWidth(s *chatState, width float32) {
 	if s == nil {
 		return
 	}
-	s.chatPaneWidthBits.Store(math.Float32bits(max(width, 0)))
+	width = max(width, 0)
+	if s.chatPaneWidthBits.Swap(math.Float32bits(width)) == math.Float32bits(width) {
+		return
+	}
+	s.mu.Lock()
+	sig := s.chatPaneWidthSig
+	s.mu.Unlock()
+	if sig == nil {
+		return
+	}
+	if c := s.hostUIContext(); c != nil {
+		c.Post(func() { sig.Set(chatPaneWidth(s)) })
+	} else {
+		sig.Set(width)
+	}
 }
 
 // clampSidebarWidthForWindow 在 clampSidebarWidth 的基础上按窗口宽度收紧上限，
@@ -128,11 +152,12 @@ func clampSidebarWidthForWindow(winW, sidebarW float32) float32 {
 
 // chatAreaWidth 是聊天区与子代理浮窗共用的主区宽度口径：窗口宽度先扣掉左侧边栏，
 // 再按 inspectorLayout 扣掉右侧分栏（内联模式扣实际宽度与手柄；浮层模式不扣减）。
-func chatAreaWidth(c *ui.Context, s *chatState) float32 {
+func chatAreaWidth(s *chatState) float32 {
+	c := s.hostUIContext()
 	if s == nil || c == nil {
 		return 0
 	}
-	winW, _ := c.Size()
+	winW := c.Size().Peek().Width
 	s.mu.Lock()
 	sidebarW, sidebarHidden := s.sidebarWidth, s.sidebarCollapsed
 	s.mu.Unlock()
@@ -148,10 +173,12 @@ func chatAreaWidth(c *ui.Context, s *chatState) float32 {
 	return paneW
 }
 
-// updateChatPaneWidth 在渲染入口记录本帧聊天区可用宽度，口径见 chatAreaWidth。
-func updateChatPaneWidth(c *ui.Context, s *chatState) {
+// updateChatPaneWidth 在渲染入口记录聊天区可用宽度，口径见 chatAreaWidth。
+// 调用方已在 ui.Effect 中追踪状态与窗口尺寸变化。
+func updateChatPaneWidth(s *chatState) {
+	c := s.hostUIContext()
 	if s == nil || c == nil {
 		return
 	}
-	setChatPaneWidth(s, chatAreaWidth(c, s))
+	setChatPaneWidth(s, ui.Untrack(func() float32 { return chatAreaWidth(s) }))
 }

@@ -21,8 +21,8 @@ func TestConfirmDeleteSwitchWritesConfig(t *testing.T) {
 	s := newChatState(NewFakeClient())
 	dataDir := settingsTestDir(t)
 	st := NewSettingsState(dataDir, nil, s)
-	tt := ui.NewTester(func(c *ui.Context) {
-		renderPageConversation(c, st)
+	tt := ui.NewTester(func() {
+		renderPageConversation(st)
 	}, 1000, 2200)
 
 	if !st.cfg.Archive.ConfirmBeforeDeleting {
@@ -62,12 +62,12 @@ func TestConfirmDeleteSwitchWritesConfig(t *testing.T) {
 func TestNotifySwitchWritesConfig(t *testing.T) {
 	st := NewSettingsState(settingsTestDir(t), nil, nil)
 	dataDir := st.dataDir
-	tt := ui.NewTester(func(c *ui.Context) { renderPageGeneral(c, st) }, 1000, 2400)
+	tt := ui.NewTester(func() { renderPageGeneral(st) }, 1000, 2400)
 
 	if !st.cfg.Notifications.NotifyWhenFinished {
 		t.Fatalf("默认应显示为开启")
 	}
-	if !tt.HasText("完成后通知") {
+	if !hasText(tt, "完成后通知") {
 		t.Fatalf("通知分节缺少开关行: %v", tt.Texts())
 	}
 	if err := tt.Click(notifyFinishedSwitchLabel); err != nil {

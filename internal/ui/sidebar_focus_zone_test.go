@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mcode/internal/testenv"
@@ -20,9 +21,20 @@ func countExactSidebarText(tt *ui.Tester, exact string) int {
 	return n
 }
 
+func countExactSidebarLabel(tt *ui.Tester, exact string) int {
+	n := 0
+	for _, a := range tt.AccessAll() {
+		if a.Name == exact {
+			n++
+		}
+	}
+	return n
+}
+
 func buildSidebarFocusZoneFixture(t *testing.T, reduceMotion bool) (*ui.Tester, *chatState) {
 	t.Helper()
 	testenv.TempHome(t)
+	setAppReduceMotion(t, reduceMotion)
 	resetSidebarStateGroupLatch()
 	resetSidebarHoverCardForTest()
 	t.Cleanup(func() {
@@ -66,13 +78,13 @@ func buildSidebarFocusZoneFixture(t *testing.T, reduceMotion bool) (*ui.Tester, 
 		Now:         time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
 	})
 	waitFor(t, tt, func() bool {
-		return tt.HasText("总管") &&
-			tt.HasText("甲待审批") &&
-			tt.HasText("对话运行") &&
-			tt.HasText("乙运行") &&
-			tt.HasText("甲空闲") &&
-			tt.HasText("乙空闲") &&
-			tt.HasText("对话空闲")
+		return hasText(tt, "总管") &&
+			hasText(tt, "甲待审批") &&
+			hasText(tt, "对话运行") &&
+			hasText(tt, "乙运行") &&
+			hasText(tt, "甲空闲") &&
+			hasText(tt, "乙空闲") &&
+			hasText(tt, "对话空闲")
 	})
 	return tt, state
 }
@@ -146,15 +158,16 @@ func TestSidebarFocusZoneDefaultAndDeduplication(t *testing.T) {
 
 	// 运行中会话不在聚焦区渲染（不带聚焦区项目标签），且各会话都不重复渲染。
 	for _, title := range []string{"甲待审批", "对话运行", "乙运行"} {
-		if n := countExactSidebarText(tt, "打开会话 "+title); n != 1 {
+		if n := countExactSidebarLabel(tt, "打开会话 "+title); n != 1 {
 			t.Fatalf("会话 %q 应仅渲染 1 次，不能重复: got %d", title, n)
 		}
 	}
-	if n := countText(tt, "项目甲"); n < 3 {
-		t.Fatalf("项目甲名称应同时出现在聚焦区行内与项目标题行: got %d, texts=%q", n, tt.Texts())
+	texts := visibleTexts(tt)
+	if n := countVisibleTextContaining(texts, "项目甲"); n < 2 {
+		t.Fatalf("项目甲名称应同时出现在聚焦区行内与项目标题行: got %d, texts=%q", n, texts)
 	}
-	if n := countText(tt, "项目乙"); n != 2 {
-		t.Fatalf("项目乙名称应仅出现在项目标题行与标签中，不应出现在聚焦区: got %d, texts=%q", n, tt.Texts())
+	if n := countVisibleTextContaining(texts, "项目乙"); n != 1 {
+		t.Fatalf("项目乙名称应仅出现在项目标题行，不应出现在聚焦区: got %d, texts=%q", n, texts)
 	}
 }
 
@@ -163,7 +176,7 @@ func TestSidebarFocusZoneDefaultAndDeduplication(t *testing.T) {
 func TestSidebarFocusZoneFallbackModes(t *testing.T) {
 	t.Run("search_query", func(t *testing.T) {
 		tt, state := buildSidebarFocusZoneFixture(t, true)
-		*getSearchQuery(state) = "运行"
+		setSidebarSearchQuery(state, "运行")
 		state.invalidate()
 		tt.Frame()
 
@@ -189,10 +202,10 @@ func TestSidebarFocusZoneFallbackModes(t *testing.T) {
 		if projBRunRow.Y <= projBHeader.Y {
 			t.Fatalf("搜索态应回到单一列表，「乙运行」应位于项目乙下方: header=%v, row=%v", projBHeader.Y, projBRunRow.Y)
 		}
-		if n := countExactSidebarText(tt, "打开会话 对话运行"); n != 1 {
+		if n := countExactSidebarLabel(tt, "打开会话 对话运行"); n != 1 {
 			t.Fatalf("搜索态不应重复渲染「对话运行」: got %d", n)
 		}
-		if n := countExactSidebarText(tt, "打开会话 乙运行"); n != 1 {
+		if n := countExactSidebarLabel(tt, "打开会话 乙运行"); n != 1 {
 			t.Fatalf("搜索态不应重复渲染「乙运行」: got %d", n)
 		}
 	})
@@ -234,9 +247,9 @@ func TestSidebarFocusZoneFallbackModes(t *testing.T) {
 		if _, ok := tt.Find("打开会话 甲空闲"); ok {
 			t.Fatalf("过滤运行中不应显示空闲会话: %q", tt.Texts())
 		}
-		if n := countExactSidebarText(tt, "打开会话 对话运行"); n != 1 || countExactSidebarText(tt, "打开会话 乙运行") != 1 {
+		if n := countExactSidebarLabel(tt, "打开会话 对话运行"); n != 1 || countExactSidebarLabel(tt, "打开会话 乙运行") != 1 {
 			t.Fatalf("过滤态不应重复渲染会话: chatRun=%d, bRun=%d",
-				countExactSidebarText(tt, "打开会话 对话运行"), countExactSidebarText(tt, "打开会话 乙运行"))
+				countExactSidebarLabel(tt, "打开会话 对话运行"), countExactSidebarLabel(tt, "打开会话 乙运行"))
 		}
 	})
 
@@ -251,11 +264,11 @@ func TestSidebarFocusZoneFallbackModes(t *testing.T) {
 		if _, ok := tt.Find("新建对话"); ok {
 			t.Fatalf("动态视图不应渲染「对话」段: %q", tt.Texts())
 		}
-		if !tt.HasText("今天") {
+		if !hasText(tt, "今天") {
 			t.Fatalf("动态视图应显示时间分组「今天」: %q", tt.Texts())
 		}
 		for _, title := range []string{"甲待审批", "对话运行", "乙运行", "甲空闲"} {
-			if n := countExactSidebarText(tt, "打开会话 "+title); n != 1 {
+			if n := countExactSidebarLabel(tt, "打开会话 "+title); n != 1 {
 				t.Fatalf("动态视图下 %q 应只出现 1 次: got %d", title, n)
 			}
 		}
@@ -280,6 +293,7 @@ func TestSidebarFocusZoneFallbackModes(t *testing.T) {
 func TestSidebarFocusZoneHoverLatchAndSettle(t *testing.T) {
 	t.Run("hover_on_focus_row", func(t *testing.T) {
 		tt, state := buildSidebarFocusZoneFixture(t, false)
+		settleSidebarUnfoldMotion(tt)
 
 		chatsHeader, ok := tt.Find("临时会话")
 		if !ok {
@@ -294,7 +308,7 @@ func TestSidebarFocusZoneHoverLatchAndSettle(t *testing.T) {
 		}
 
 		// 指针悬停在聚焦区行上，此时待处理请求解除。
-		tt.Move(pendingRow.X+pendingRow.W/2, pendingRow.Y+pendingRow.H/2)
+		tt.MoveTo(ui.Point{X: pendingRow.X + pendingRow.W/2, Y: pendingRow.Y + pendingRow.H/2})
 		tt.Frame()
 		state.applyThreadSummary(Thread{ID: "a-pending", ProjectID: "pa", HasPendingRequest: false})
 		tt.Frame()
@@ -306,12 +320,12 @@ func TestSidebarFocusZoneHoverLatchAndSettle(t *testing.T) {
 		if held.Y >= chatsHeader.Y {
 			t.Fatalf("指针悬停时刚解除待处理的会话应留在聚焦区: held=%v, chatsHeader=%v", held.Y, chatsHeader.Y)
 		}
-		if n := countExactSidebarText(tt, "打开会话 甲待审批"); n != 1 {
+		if n := countExactSidebarLabel(tt, "打开会话 甲待审批"); n != 1 {
 			t.Fatalf("悬停冻结期间不应在下方重复: got %d", n)
 		}
 
 		// 指针离开列表，等待折叠退场动画完成后归位到项目甲下方。
-		tt.Move(900, 600)
+		tt.MoveTo(ui.Point{X: 900, Y: 600})
 		tt.Frame()
 		tt.Advance(DurBase + DurSnap + 50*time.Millisecond)
 		tt.Frame()
@@ -327,13 +341,14 @@ func TestSidebarFocusZoneHoverLatchAndSettle(t *testing.T) {
 		if settled.Y <= projAHeader.Y {
 			t.Fatalf("指针离开后「甲待审批」应归位到项目甲下方: settled=%v, projA=%v", settled.Y, projAHeader.Y)
 		}
-		if n := countExactSidebarText(tt, "打开会话 甲待审批"); n != 1 {
+		if n := countExactSidebarLabel(tt, "打开会话 甲待审批"); n != 1 {
 			t.Fatalf("归位后不应重复渲染: got %d", n)
 		}
 	})
 
 	t.Run("hover_on_project_row", func(t *testing.T) {
 		tt, state := buildSidebarFocusZoneFixture(t, false)
+		settleSidebarUnfoldMotion(tt)
 
 		chatsHeader, ok := tt.Find("临时会话")
 		if !ok {
@@ -345,7 +360,7 @@ func TestSidebarFocusZoneHoverLatchAndSettle(t *testing.T) {
 		}
 
 		// 指针停在下方项目树行上，聚焦区的「甲待审批」解除时也不应立刻缩回导致列表上移。
-		tt.Move(idleRow.X+idleRow.W/2, idleRow.Y+idleRow.H/2)
+		tt.MoveTo(ui.Point{X: idleRow.X + idleRow.W/2, Y: idleRow.Y + idleRow.H/2})
 		tt.Frame()
 		state.applyThreadSummary(Thread{ID: "a-pending", ProjectID: "pa", HasPendingRequest: false})
 		tt.Frame()
@@ -359,7 +374,7 @@ func TestSidebarFocusZoneHoverLatchAndSettle(t *testing.T) {
 			t.Fatalf("悬停的项目树行位置不应跳变: before=%v, after=%v", idleRow.Y, idleHeld.Y)
 		}
 
-		tt.Move(900, 600)
+		tt.MoveTo(ui.Point{X: 900, Y: 600})
 		tt.Frame()
 		tt.Advance(DurBase + DurSnap + 50*time.Millisecond)
 		tt.Frame()
@@ -433,21 +448,25 @@ func TestSidebarFocusZoneMotionAndReduceMotion(t *testing.T) {
 		testenv.TempHome(t)
 		resetSidebarStateGroupLatch()
 		resetSidebarHoverCardForTest()
-		fake := NewFakeClient()
-		now := time.Now()
-		fake.SetProjectsAndThreads(
-			[]Project{{ID: "pa", Name: "项目甲", Path: "/tmp/mcode-fz-motion"}},
-			map[string][]Thread{
-				"pa": {{ID: "t1", ProjectID: "pa", Title: "动效会话", UpdatedAt: now}},
-			},
-		)
-		state, view := buildRoot(fake)
+		state := newChatState(nil)
 		t.Cleanup(state.close)
-		tt := ui.NewTesterWith(view, 1000, 700, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: reduceMotion}})
-		waitFor(t, tt, func() bool {
-			_, ok := tt.Find("打开会话 动效会话")
-			return ok
-		})
+		th := Thread{ID: "t1", ProjectID: "pa", Title: "动效会话", UpdatedAt: time.Now()}
+		state.projects = []Project{{ID: "pa", Name: "项目甲"}}
+		state.threads = []Thread{th}
+		state.threadsByProj["pa"] = []Thread{th}
+		// FrameRequested 也计入后台投递。直接挂载列表，排除主窗口启动任务。
+		tt := ui.NewTesterWith(func() {
+			bindSidebarUIContext(state)
+			catalog := state.catalogSignal()
+			frame := ui.NewMemo(func() *sidebarFrameData {
+				_ = catalog.Get()
+				return buildSidebarFrame(state)
+			})
+			ui.ScrollView().Style(style.Grow(1)).Children(func() { renderSidebarTreeMode(state, frame) })
+		}, SidebarDefaultWidth, 700, ui.TesterOptions{ReduceMotion: reduceMotion})
+		if _, ok := tt.Find("打开会话 动效会话"); !ok {
+			t.Fatalf("找不到项目内会话: %q", tt.Texts())
+		}
 		return tt, state
 	}
 
@@ -461,7 +480,7 @@ func TestSidebarFocusZoneMotionAndReduceMotion(t *testing.T) {
 		tt.Frame()
 		tt.Advance(DurBase + DurSnap + 50*time.Millisecond)
 		tt.Frame()
-		if tt.FramePending() {
+		if tt.FrameRequested() {
 			t.Fatal("聚焦区行进入动画结束后不应继续请求下一帧")
 		}
 		projA, _ := tt.Find("收起项目 项目甲")
@@ -475,7 +494,7 @@ func TestSidebarFocusZoneMotionAndReduceMotion(t *testing.T) {
 		tt.Frame()
 		tt.Advance(DurBase + DurSnap + 50*time.Millisecond)
 		tt.Frame()
-		if tt.FramePending() {
+		if tt.FrameRequested() {
 			t.Fatal("聚焦区行退出动画结束后不应继续请求下一帧")
 		}
 		projA, _ = tt.Find("收起项目 项目甲")
@@ -492,7 +511,7 @@ func TestSidebarFocusZoneMotionAndReduceMotion(t *testing.T) {
 
 		state.applyThreadSummary(Thread{ID: "t1", ProjectID: "pa", HasPendingRequest: true})
 		tt.Frame()
-		if tt.FramePending() {
+		if tt.FrameRequested() {
 			t.Fatal("ReduceMotion 开启时聚焦区进入不应请求过渡帧")
 		}
 		projA, _ := tt.Find("收起项目 项目甲")
@@ -503,13 +522,32 @@ func TestSidebarFocusZoneMotionAndReduceMotion(t *testing.T) {
 
 		state.applyThreadSummary(Thread{ID: "t1", ProjectID: "pa", HasPendingRequest: false})
 		tt.Frame()
-		if tt.FramePending() {
+		if tt.FrameRequested() {
 			t.Fatal("ReduceMotion 开启时聚焦区退出不应请求过渡帧")
 		}
 		projA, _ = tt.Find("收起项目 项目甲")
 		rowOut, _ := tt.Find("打开会话 动效会话")
 		if rowOut.Y <= projA.Y {
 			t.Fatalf("ReduceMotion 下会话应立即回到项目甲下方: row=%v, projA=%v", rowOut.Y, projA.Y)
+		}
+	})
+
+	t.Run("reduce_motion_after_mount", func(t *testing.T) {
+		setAppReduceMotion(t, false)
+		tt, state := newIdleFixture(false)
+		t.Cleanup(func() { resetSidebarStateGroupLatch(); resetSidebarHoverCardForTest() })
+
+		state.applyThreadSummary(Thread{ID: "t1", ProjectID: "pa", HasPendingRequest: true})
+		tt.Frame()
+		tt.Advance(DurBase + DurSnap)
+		storeReduceMotion(true)
+		state.applyThreadSummary(Thread{ID: "t1", ProjectID: "pa", HasPendingRequest: false})
+		tt.Frame()
+		if tt.FrameRequested() {
+			t.Fatal("聚焦区挂载后开启减少动效，退出也不应请求过渡帧")
+		}
+		if n := countVisibleTextContaining(visibleTexts(tt), "项目甲"); n != 1 {
+			t.Fatalf("聚焦区应立即移除，项目名出现 %d 次", n)
 		}
 	})
 }
@@ -535,11 +573,11 @@ func TestSidebarRunningThreadStaysInProjectFolder(t *testing.T) {
 	if row.Y <= chatsHeader.Y || row.Y <= projBHeader.Y {
 		t.Fatalf("运行中会话应位于项目乙标题行下方而非聚焦区: row=%v, chats=%v, projB=%v", row.Y, chatsHeader.Y, projBHeader.Y)
 	}
-	if n := countExactSidebarText(tt, "打开会话 乙运行"); n != 1 {
+	if n := countExactSidebarLabel(tt, "打开会话 乙运行"); n != 1 {
 		t.Fatalf("运行中会话应只渲染 1 次: got %d", n)
 	}
-	if n := countText(tt, "项目乙"); n != 2 {
-		t.Fatalf("运行中会话不应在聚焦区带项目名渲染: got %d, texts=%q", n, tt.Texts())
+	if texts := visibleTexts(tt); countVisibleTextContaining(texts, "项目乙") != 1 {
+		t.Fatalf("运行中会话不应在聚焦区带项目名渲染: texts=%q", texts)
 	}
 
 	// 行首运行点阵图标在正常动效下随时间变化。
@@ -557,6 +595,7 @@ func TestSidebarRunningThreadStaysInProjectFolder(t *testing.T) {
 func TestSidebarCollapsedProjectShowsRunningGlyph(t *testing.T) {
 	setAppReduceMotion(t, false)
 	tt, state := buildSidebarFocusZoneFixture(t, false)
+	settleSidebarUnfoldMotion(tt)
 
 	// 展开状态下文件夹头显示静态文件夹图标，不显示运行点阵。
 	expandedHeader, ok := tt.Find("收起项目 项目乙")

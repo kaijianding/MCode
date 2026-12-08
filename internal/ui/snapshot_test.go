@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/config"
 )
@@ -38,9 +39,9 @@ type snapshotTheme struct {
 // 保证浅色与深色两次渲染互不影响；setup 用于需要先交互（例如输入 "/"）才会有画面的界面。
 type snapshotView struct {
 	name  string
-	w, h  int
+	w, h  float32
 	text  string
-	build func(t *testing.T) (func(c *ui.Context), func(tt *ui.Tester))
+	build func(t *testing.T) (func(), func(tt *ui.Tester))
 }
 
 // snapshotViews 返回要导出的代表界面。
@@ -116,7 +117,7 @@ func TestSnapshotViews(t *testing.T) {
 
 // snapshotHasText 检查当前帧文本或无障碍控件值（如输入框内容）是否包含 want。
 func snapshotHasText(tt *ui.Tester, want string) bool {
-	if tt.HasText(want) {
+	if hasText(tt, want) {
 		return true
 	}
 	for _, info := range tt.AccessAll() {
@@ -168,7 +169,7 @@ func resetSnapshotUIState() {
 
 // buildSnapshotMain 主界面：三个项目、若干会话（含 bee 子代理会话、派生会话、置顶与未读），
 // 当前会话里有一段带工具调用的对话。
-func buildSnapshotMain(t *testing.T) (func(c *ui.Context), func(tt *ui.Tester)) {
+func buildSnapshotMain(t *testing.T) (func(), func(tt *ui.Tester)) {
 	t.Helper()
 	fake := NewFakeClient()
 	now := time.Now()
@@ -193,15 +194,17 @@ func buildSnapshotMain(t *testing.T) (func(c *ui.Context), func(tt *ui.Tester)) 
 		{ID: "a2", Role: "assistant", Text: "改完了：状态位只留一个槽位，测试通过。", TurnIndex: 1, IsFinal: true},
 	})
 	// 显式选中 t1，不依赖排序结果。
-	view := Root(fake, func(cs *chatState) { cs.initialThreadID = "t1" })
+	s, view := buildRoot(fake, func(cs *chatState) { cs.initialThreadID = "t1" })
+	t.Cleanup(s.close)
 	return view, nil
 }
 
 // buildSnapshotComposer 输入 "/" 后弹出的补全面板；命令列表预先塞进缓存，面板同步就能出来。
-func buildSnapshotComposer(t *testing.T) (func(c *ui.Context), func(tt *ui.Tester)) {
+func buildSnapshotComposer(t *testing.T) (func(), func(tt *ui.Tester)) {
 	t.Helper()
 	fake := NewFakeClient()
 	s := newChatState(fake)
+	t.Cleanup(s.close)
 	s.threads = []Thread{{ID: "t1", ProjectID: "p1", Title: "侧边栏状态位"}}
 	s.selectedThreadID = "t1"
 	s.commandsCache["t1"] = []SlashCommand{
@@ -210,7 +213,7 @@ func buildSnapshotComposer(t *testing.T) (func(c *ui.Context), func(tt *ui.Teste
 		{Name: "compact", Detail: "压缩当前会话的上下文"},
 		{Name: "export", Detail: "导出这份会话记录"},
 	}
-	view := func(c *ui.Context) { renderComposer(c, s) }
+	view := func() { renderComposer(s) }
 	setup := func(tt *ui.Tester) {
 		tt.Type("/")
 		tt.Advance(snapshotSettle)
@@ -220,7 +223,7 @@ func buildSnapshotComposer(t *testing.T) (func(c *ui.Context), func(tt *ui.Teste
 }
 
 // buildSnapshotQuickReplies 设置页「会话」页打开的快捷回复面板。
-func buildSnapshotQuickReplies(t *testing.T) (func(c *ui.Context), func(tt *ui.Tester)) {
+func buildSnapshotQuickReplies(t *testing.T) (func(), func(tt *ui.Tester)) {
 	t.Helper()
 	st := NewSettingsState(settingsTestDir(t), nil, nil)
 	st.currentPage = "conversation"
@@ -229,13 +232,9 @@ func buildSnapshotQuickReplies(t *testing.T) (func(c *ui.Context), func(tt *ui.T
 		{Label: "补测试", Message: "为这段逻辑补单元测试，覆盖边界情况。"},
 		{Label: "解释报错", Message: "解释这个报错的原因并给出修复方案。"},
 	}
-	view := func(c *ui.Context) {
-		renderSettingsDetail(c, st)
-		if id, _ := settingsTreeSheetState(st); id != "" {
-			if sheet, ok := settingsTreeSheetOf(id); ok {
-				renderSettingsTreeSheet(c, st, sheet)
-			}
-		}
+	view := func() {
+		renderSettingsDetail(st)
+		renderActiveSettingsTreeSheet(st)
 	}
 	setup := func(tt *ui.Tester) {
 		if err := settingsClick(t, tt, "快捷回复 3 个"); err != nil {
@@ -248,10 +247,11 @@ func buildSnapshotQuickReplies(t *testing.T) (func(c *ui.Context), func(tt *ui.T
 }
 
 // buildSnapshotArchive 设置页的「归档」页，预置三条已归档会话。
-func buildSnapshotArchive(t *testing.T) (func(c *ui.Context), func(tt *ui.Tester)) {
+func buildSnapshotArchive(t *testing.T) (func(), func(tt *ui.Tester)) {
 	t.Helper()
 	fake := NewFakeClient()
 	chat := newChatState(fake)
+	t.Cleanup(chat.close)
 	st := NewSettingsState(settingsTestDir(t), nil, chat)
 	now := time.Now()
 	globalArchiveState.mu.Lock()
@@ -264,20 +264,20 @@ func buildSnapshotArchive(t *testing.T) (func(c *ui.Context), func(tt *ui.Tester
 	globalArchiveState.projects = map[string]string{"p1": "mcode", "p2": "lody-mygo"}
 	globalArchiveState.mu.Unlock()
 	t.Cleanup(resetArchivePageStateForTest)
-	view := func(c *ui.Context) {
-		ui.Column(c.Key("snapshot-archive")).Width(900).Children(func() {
-			renderPageArchive(c, st)
+	view := func() {
+		ui.Column().Key("snapshot-archive").Style(style.Width(900)).Children(func() {
+			renderPageArchive(st)
 		})
 	}
 	return view, nil
 }
 
 // buildSnapshotConfirm 一个危险态确认弹窗。
-func buildSnapshotConfirm(t *testing.T) (func(c *ui.Context), func(tt *ui.Tester)) {
+func buildSnapshotConfirm(t *testing.T) (func(), func(tt *ui.Tester)) {
 	t.Helper()
 	d := ConfirmDialog{
 		Key:          "snapshot-confirm",
-		Open:         true,
+		Open:         ui.NewSignal(true),
 		Tone:         ConfirmDanger,
 		Title:        "删除这个会话？",
 		Body:         "会话记录会一并删除，删除后无法恢复。",
@@ -285,6 +285,6 @@ func buildSnapshotConfirm(t *testing.T) (func(c *ui.Context), func(tt *ui.Tester
 		ConfirmLabel: "删除",
 		CancelLabel:  "取消",
 	}
-	view := func(c *ui.Context) { RenderConfirmDialog(c, d) }
+	view := func() { RenderConfirmDialog(d) }
 	return view, nil
 }

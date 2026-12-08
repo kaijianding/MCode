@@ -227,18 +227,15 @@ func (d panelDocks) at(c panelCorner) panelPoint {
 	}
 }
 
-// stacked 是面板在某侧 slots 个槽位里的位置：槽位在上下两个停靠位置之间均分；
-// 上角里 below=b 的面板落在第 b 槽，下角里的落在第 slots-1-b 槽，即从底部向上堆叠。
-func (d panelDocks) stacked(corner panelCorner, below, slots int) panelPoint {
-	var step float32
-	if slots > 1 {
-		step = (d.bottomLeading.y - d.topLeading.y) / float32(slots-1)
+// stacked 是面板在某侧自下而上第 below 个位置：below=0 在底部停靠位置，往上依次紧贴间隔 panelGap，
+// 最上面的面板不高于该侧顶部停靠位置的 y。
+func (d panelDocks) stacked(corner panelCorner, below int, height float32) panelPoint {
+	bottom := d.at(makePanelCorner(corner.side(), false))
+	if below <= 0 {
+		return bottom
 	}
-	index := slots - 1 - below
-	if corner.isTop() {
-		index = below
-	}
-	return panelPoint{d.at(corner).x, d.topLeading.y + float32(max(0, index))*step}
+	top := d.at(makePanelCorner(corner.side(), true))
+	return panelPoint{bottom.x, max(top.y, bottom.y-float32(below)*(height+panelGap))}
 }
 
 // panelCornerForSlot 是某侧第 index 个槽位所属的角与其中的堆叠深度：上半在上角自上而下数，下半在下角自下而上数。
@@ -540,7 +537,7 @@ func computeSwarmScene(in sceneInput) swarmScene {
 		stackDepth = max(stackDepth, count)
 	}
 
-	// 同一侧的面板按槽位从上到下排名次：均分槽位得到的位置据此收紧成紧挨排列。
+	// 同一侧的面板按槽位从上到下排名次，并统一落到该侧下角，从底部向上紧挨堆叠。
 	for _, side := range []panelSide{panelSideLeading, panelSideTrailing} {
 		var ids []panelID
 		for id, slot := range slots {
@@ -550,8 +547,11 @@ func computeSwarmScene(in sceneInput) swarmScene {
 		}
 		n := slotsOnSide[side]
 		sort.Slice(ids, func(a, b int) bool { return slotTop(slots[ids[a]], n) < slotTop(slots[ids[b]], n) })
+		bottomCorner := makePanelCorner(side, false)
 		for fromTop, id := range ids {
 			slot := slots[id]
+			slot.corner = bottomCorner
+			slot.below = len(ids) - 1 - fromTop
 			slot.fromTop, slot.sideCount = fromTop, len(ids)
 			slots[id] = slot
 		}
@@ -597,15 +597,11 @@ func (sc swarmScene) restOrigin(id panelID) (panelPoint, bool) {
 	if !ok {
 		return panelPoint{}, false
 	}
-	p := sc.docks.stacked(slot.corner, slot.below, sc.slotsOnSide[slot.corner.side()])
-	// 均分到的位置再收紧：空间够时保持原槽位，面板变高后同侧面板紧挨排列、互不压住。
+	below := slot.below
 	if slot.sideCount > 0 {
-		step := sc.layout.height() + panelGap
-		top, bottom := sc.docks.topLeading.y, sc.docks.bottomLeading.y
-		p.y = max(p.y, top+float32(slot.fromTop)*step)
-		p.y = min(p.y, bottom-float32(slot.sideCount-1-slot.fromTop)*step)
+		below = max(0, slot.sideCount-1-slot.fromTop)
 	}
-	return p, true
+	return sc.docks.stacked(slot.corner, below, sc.layout.height()), true
 }
 
 // reorderedPanels 让被拖动的面板占据它所在一侧的当前槽位，并返回改写后的角与堆叠顺序：

@@ -4,17 +4,16 @@ import (
 	"bytes"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-func newMenuRowTester(build func(c *ui.Context)) *ui.Tester {
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c.Key("menu-row-test-wrap")).
-			Width(280).
-			Padding(Space2).
-			Gap(Space1).
+func newMenuRowTester(build func()) *ui.Tester {
+	tt := ui.NewTester(func() {
+		ui.Column().Key("menu-row-test-wrap").
+			Style(s.Width(280), s.Padding(Space2), s.Gap(Space1)).
 			Children(func() {
-				build(c)
+				build()
 			})
 	}, 360, 240)
 	tt.Frame()
@@ -24,8 +23,8 @@ func newMenuRowTester(build func(c *ui.Context)) *ui.Tester {
 func TestMenuRow(t *testing.T) {
 	t.Run("ClickAndLabelFallback", func(t *testing.T) {
 		clicked := 0
-		tt := newMenuRowTester(func(c *ui.Context) {
-			menuRow(c, menuRowProps{
+		tt := newMenuRowTester(func() {
+			menuRow(menuRowProps{
 				Key:   "row-open",
 				Title: "打开文件",
 				OnClick: func() {
@@ -54,8 +53,8 @@ func TestMenuRow(t *testing.T) {
 
 	t.Run("Disabled", func(t *testing.T) {
 		clicked := 0
-		tt := newMenuRowTester(func(c *ui.Context) {
-			menuRow(c, menuRowProps{
+		tt := newMenuRowTester(func() {
+			menuRow(menuRowProps{
 				Key:      "row-disabled",
 				Label:    "禁用操作",
 				Title:    "删除",
@@ -72,7 +71,7 @@ func TestMenuRow(t *testing.T) {
 		if !info.Disabled {
 			t.Fatal("Disabled 行无障碍节点应标记为 Disabled")
 		}
-		tt.ClickAt(info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2)
+		tt.ClickAt(ui.Point{X: info.Bounds.X + info.Bounds.W/2, Y: info.Bounds.Y + info.Bounds.H/2})
 		tt.Frame()
 		if clicked != 0 {
 			t.Fatalf("Disabled 时点击不应触发 OnClick，实际=%d", clicked)
@@ -80,8 +79,8 @@ func TestMenuRow(t *testing.T) {
 	})
 
 	t.Run("TrailingVisible", func(t *testing.T) {
-		tt := newMenuRowTester(func(c *ui.Context) {
-			menuRow(c, menuRowProps{
+		tt := newMenuRowTester(func() {
+			menuRow(menuRowProps{
 				Key:      "row-trailing",
 				Title:    "命令面板",
 				Trailing: "⌘K",
@@ -89,26 +88,25 @@ func TestMenuRow(t *testing.T) {
 				Checked:  true,
 			})
 		})
-		if !tt.HasText("命令面板") {
+		if !hasText(tt, "命令面板") {
 			t.Fatalf("标题文字应可见，实际 Texts=%v", tt.Texts())
 		}
-		if !tt.HasText("⌘K") {
+		if !hasText(tt, "⌘K") {
 			t.Fatalf("Trailing 文字「⌘K」应可见，实际 Texts=%v", tt.Texts())
 		}
 	})
 }
 
 func TestUIReview5MenuRowFocusRing(t *testing.T) {
-	var focusVisible bool
-	tt := newMenuRowTester(func(c *ui.Context) {
-		btn := menuRow(c, menuRowProps{
+	var btn ui.Element
+	tt := newMenuRowTester(func() {
+		btn = menuRow(menuRowProps{
 			Key:   "row-focus",
 			Title: "焦点行",
 		})
-		focusVisible = btn.FocusVisible()
 	})
 
-	if tt.Focused("焦点行") || focusVisible {
+	if tt.Focused("焦点行") || btn.FocusVisible() {
 		t.Fatal("未聚焦时菜单行不应处于键盘焦点可见状态")
 	}
 	rect, ok := tt.Find("焦点行")
@@ -127,8 +125,8 @@ func TestUIReview5MenuRowFocusRing(t *testing.T) {
 
 	tt.Key(0, ui.KeyTab)
 	tt.Frame()
-	if !tt.Focused("焦点行") || !focusVisible {
-		t.Fatalf("按 Tab 后菜单行应获得 FocusVisible 键盘焦点，focused=%v focusVisible=%v", tt.Focused("焦点行"), focusVisible)
+	if !tt.Focused("焦点行") || !btn.FocusVisible() {
+		t.Fatalf("按 Tab 后菜单行应获得 FocusVisible 键盘焦点，focused=%v focusVisible=%v", tt.Focused("焦点行"), btn.FocusVisible())
 	}
 	focusedImg := tt.Image()
 	if bytes.Equal(unfocusedPix, focusedImg.Pix) {
@@ -152,13 +150,16 @@ func TestMenuRowLongTrailingKeepsTitle(t *testing.T) {
 		longCmd = "./scripts/package_personal.sh --no-relaunch --window-size 1200x800 --verbose --skip-notarize"
 	)
 
-	assertRow := func(t *testing.T, wrap func(c *ui.Context, child func())) {
+	assertRow := func(t *testing.T, wrap func(child func())) {
 		t.Helper()
 		var naturalTitleW float32
-		tt := ui.NewTester(func(c *ui.Context) {
-			naturalTitleW, _ = c.MeasureText(0, ui.Span{Text: title, Size: uiFont(TypeBody)})
-			wrap(c, func() {
-				menuRow(c, menuRowProps{
+		tt := ui.NewTester(func() {
+			naturalTitleW = ui.Untrack(func() float32 {
+				w, _ := cachedMeasureText(0, ui.Span{Text: title, Style: s.FontSize(uiFontPeek(TypeBody))})
+				return w
+			})
+			wrap(func() {
+				menuRow(menuRowProps{
 					Key:      "row-long-trailing",
 					Label:    "脚本：打包发布",
 					Icon:     IconTerminal(),
@@ -169,7 +170,7 @@ func TestMenuRowLongTrailingKeepsTitle(t *testing.T) {
 		}, 400, 240)
 		tt.Frame()
 
-		if !tt.HasText(title) {
+		if !hasText(tt, title) {
 			t.Fatalf("标题文字 %q 应可见，实际 Texts=%v", title, tt.Texts())
 		}
 		if naturalTitleW <= 0 {
@@ -192,47 +193,44 @@ func TestMenuRowLongTrailingKeepsTitle(t *testing.T) {
 	}
 
 	t.Run("MaxWidth320", func(t *testing.T) {
-		assertRow(t, func(c *ui.Context, child func()) {
-			ui.Column(c.Key("menu-row-long-trailing-wrap")).
-				MaxWidth(320).
-				Padding(Space1).
+		assertRow(t, func(child func()) {
+			ui.Column().Key("menu-row-long-trailing-wrap").
+				Style(s.MaxWidth(320), s.Padding(Space1)).
 				Children(child)
 		})
 	})
 
 	t.Run("NarrowWidth180", func(t *testing.T) {
-		assertRow(t, func(c *ui.Context, child func()) {
-			ui.Column(c.Key("menu-row-long-trailing-narrow")).
-				Width(180).
-				Padding(Space1).
+		assertRow(t, func(child func()) {
+			ui.Column().Key("menu-row-long-trailing-narrow").
+				Style(s.Width(180), s.Padding(Space1)).
 				Children(child)
 		})
 	})
 }
 
 func TestUIReview8MenuFocusGroupArrows(t *testing.T) {
-	open := true
+	open := ui.NewSignal(true)
 	clicked2 := 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c.Key("menu-focus-group-wrap")).
-			Width(320).
-			Padding(Space2).
+	tt := ui.NewTester(func() {
+		ui.Column().Key("menu-focus-group-wrap").
+			Style(s.Width(320), s.Padding(Space2)).
 			Children(func() {
-				trigger := Button(c.Key("menu-focus-group-trigger"), ButtonOpts{
+				trigger := Button(ButtonOpts{
 					Text:  "菜单",
 					Label: "菜单",
-				})
-				anchoredMenu(c, "menu-focus-group", trigger, &open, nil, 180, 240, 200, func() {
-					popoverCard(c, ui.Column(c.Key("menu-focus-group-card")).Padding(Space1).Gap(Space0).Children(func() {
-						menuRow(c, menuRowProps{Key: "row-1", Title: "第一项"})
-						menuRow(c, menuRowProps{
+				}).Key("menu-focus-group-trigger")
+				anchoredMenu("menu-focus-group", trigger, open, nil, 180, 240, 200, func() {
+					popoverCard(ui.Column().Key("menu-focus-group-card").Style(s.Padding(Space1), s.Gap(Space0)).Children(func() {
+						menuRow(menuRowProps{Key: "row-1", Title: "第一项"})
+						menuRow(menuRowProps{
 							Key:   "row-2",
 							Title: "第二项",
 							OnClick: func() {
 								clicked2++
 							},
 						})
-						menuRow(c, menuRowProps{Key: "row-3", Title: "第三项"})
+						menuRow(menuRowProps{Key: "row-3", Title: "第三项"})
 					}))
 				})
 			})

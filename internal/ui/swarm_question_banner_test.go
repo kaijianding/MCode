@@ -62,23 +62,23 @@ func TestSwarmQuestionBannerShowsPendingQuestion(t *testing.T) {
 	swarmPanelMu.Unlock()
 	closeSwarmFloatForBannerTest(t, "lead", st.Bees)
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		s.init(c)
-		renderSwarmQuestionBanner(c, s)
+	tt := ui.NewTester(func() {
+		s.init()
+		renderSwarmQuestionBanner(s)
 	}, 900, 400)
 
 	tt.Frame()
-	if !tt.HasText("快手 在提问") {
+	if !hasText(tt, "快手 在提问") {
 		t.Fatalf("banner missing bee name header, got %v", tt.Texts())
 	}
-	if !tt.HasText("要不要删掉旧配置？") {
+	if !hasText(tt, "要不要删掉旧配置？") {
 		t.Fatalf("banner missing inline question prompt, got %v", tt.Texts())
 	}
-	if !tt.HasText("第 1 题，共 2 题") {
+	if !hasText(tt, "第 1 题，共 2 题") {
 		t.Fatalf("banner missing inline question progress trigger, got %v", tt.Texts())
 	}
 	// 没有提问的 bee 不占行
-	if tt.HasText("疾风") {
+	if hasText(tt, "疾风") {
 		t.Fatalf("banner rendered a bee without pending question, got %v", tt.Texts())
 	}
 
@@ -111,17 +111,17 @@ func TestSwarmQuestionBannerForwarded(t *testing.T) {
 	swarmPanelMu.Unlock()
 	closeSwarmFloatForBannerTest(t, "lead", st.Bees)
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		s.init(c)
-		renderSwarmQuestionBanner(c, s)
+	tt := ui.NewTester(func() {
+		s.init()
+		renderSwarmQuestionBanner(s)
 	}, 900, 400)
 
 	tt.Frame()
-	if !tt.HasText("已交给主线程") {
+	if !hasText(tt, "已交给主线程") {
 		t.Fatalf("banner missing forwarded hint, got %v", tt.Texts())
 	}
 	// 已转交后仍可自己去回答
-	if !tt.HasText("去回答") {
+	if !hasText(tt, "去回答") {
 		t.Fatalf("banner missing open-float action, got %v", tt.Texts())
 	}
 }
@@ -138,13 +138,13 @@ func TestSwarmQuestionBannerSkipsEmbeddedBee(t *testing.T) {
 	hp.setStateLocked(st)
 	swarmPanelMu.Unlock()
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		s.init(c)
-		renderSwarmQuestionBanner(c, s)
+	tt := ui.NewTester(func() {
+		s.init()
+		renderSwarmQuestionBanner(s)
 	}, 900, 400)
 
 	tt.Frame()
-	if tt.HasText("在提问") {
+	if hasText(tt, "在提问") {
 		t.Fatalf("embedded bee state should not render the banner, got %v", tt.Texts())
 	}
 }
@@ -199,8 +199,7 @@ func TestUIReview4_SwarmQuestionCountdownNextChange(t *testing.T) {
 
 	// 2. headless 渲染：使用 c.Now() 与按需 c.After，且数字等宽、已到期后不再重绘
 	setAppReduceMotion(t, true)
-	fake := NewFakeClient()
-	s := newChatState(fake)
+	s := newChatState(NewFakeClient())
 	t.Cleanup(func() {
 		closeEmbeddedBees(s)
 		s.close()
@@ -208,77 +207,65 @@ func TestUIReview4_SwarmQuestionCountdownNextChange(t *testing.T) {
 	s.selectedThreadID = "lead"
 	hp := getSwarmPanelState(s)
 
+	// 模拟已打开的子会话，倒计时帧数不受异步历史加载影响。
+	child := newEmbeddedBeeState(s)
+	child.selectedThreadID = "h1"
+	child.initialized = true
+	embeddedMu.Lock()
+	embeddedBees[embeddedBeeKey{s, "h1"}] = &embeddedBeeEntry{state: child}
+	embeddedMu.Unlock()
+
+	var hostCtx *ui.Context
 	var baseTime time.Time
 	setCountdown := func(d time.Duration) {
 		st := swarmQuestionBannerState(false)
+		if d < time.Minute {
+			st.Bees[1].PendingQuestion.RequestID = "req-2"
+		}
 		st.Bees[1].PendingQuestion.AutoForwardAt = baseTime.Add(d)
 		swarmPanelMu.Lock()
 		hp.loadedFor = "lead"
 		hp.setStateLocked(st)
 		swarmPanelMu.Unlock()
+		publishSwarmState(s)
 	}
 	closeSwarmFloatForBannerTest(t, "lead", swarmQuestionBannerState(false).Bees)
 
-	builds := 0
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		if baseTime.IsZero() {
-			baseTime = c.Now()
-			setCountdown(150 * time.Second)
-		}
-		builds++
-		s.init(c)
-		renderSwarmQuestionBanner(c, s)
+	tt := ui.NewTesterWith(func() {
+		hostCtx = ui.Current()
+		s.bindUIContext(hostCtx)
+		baseTime = hostCtx.Now()
+		setCountdown(150 * time.Second)
+		renderSwarmQuestionBanner(s)
 	}, 900, 400, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 
-	tt.Frame()
-	// 等待嵌入子会话首次 selectThread 完成并消化其异步 invalidate，避免干扰后续倒计时帧数断言。
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		embeddedMu.Lock()
-		entry := embeddedBees[embeddedBeeKey{s, "h1"}]
-		var child *chatState
-		if entry != nil {
-			child = entry.state
-		}
-		embeddedMu.Unlock()
-		if child != nil {
-			child.mu.Lock()
-			ready := child.watchStop != nil
-			child.mu.Unlock()
-			if ready {
-				break
-			}
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	tt.Frame()
-	if !tt.HasText("3 分钟后自动交给主线程") {
+	if !hasText(tt, "3 分钟后自动交给主线程") {
 		t.Fatalf("应显示 3 分钟倒计时，got %v", tt.Texts())
 	}
 	// ≥1 分钟期间（距下一次分钟边界 30s 前）推进 29s 不应重绘
-	before := builds
+	before := tt.Stats().Frames
 	tt.Advance(29 * time.Second)
-	if builds != before {
-		t.Fatalf("剩余 ≥1 分钟时不应每秒重绘：builds %d -> %d", before, builds)
+	if frames := tt.Stats().Frames; frames != before {
+		t.Fatalf("剩余 ≥1 分钟时不应每秒重绘：frames %d -> %d", before, frames)
 	}
 	// 到达 30s 边界时触发一次重绘并更新为 2 分钟
 	tt.Advance(time.Second)
-	if !tt.HasText("2 分钟后自动交给主线程") {
+	if !hasText(tt, "2 分钟后自动交给主线程") {
 		t.Fatalf("到达分钟边界后应更新为 2 分钟，got %v", tt.Texts())
 	}
 
 	// 切到 <1 分钟（42s）：等宽数字、按秒边界刷新
-	baseTime = tt.Now()
+	baseTime = hostCtx.Now()
 	setCountdown(42 * time.Second)
 	tt.Frame()
 	r42, ok := tt.Find("42 秒后自动交给主线程")
 	if !ok {
 		t.Fatalf("应显示 42 秒倒计时，got %v", tt.Texts())
 	}
-	before = builds
+	before = tt.Stats().Frames
 	tt.Advance(900 * time.Millisecond)
-	if builds != before {
-		t.Fatalf("未到整秒边界不应提前重绘：builds %d -> %d", before, builds)
+	if frames := tt.Stats().Frames; frames != before {
+		t.Fatalf("未到整秒边界不应提前重绘：frames %d -> %d", before, frames)
 	}
 	tt.Advance(100 * time.Millisecond)
 	r41, ok := tt.Find("41 秒后自动交给主线程")
@@ -291,13 +278,13 @@ func TestUIReview4_SwarmQuestionCountdownNextChange(t *testing.T) {
 
 	// 推进到已到期：显示即将自动转交，之后不再请求下一帧
 	tt.Advance(45 * time.Second)
-	if !tt.HasText("即将自动交给主线程") {
+	if !hasText(tt, "即将自动交给主线程") {
 		t.Fatalf("到期后应显示即将自动转交，got %v", tt.Texts())
 	}
-	before = builds
+	before = tt.Stats().Frames
 	tt.Advance(10 * time.Second)
-	if builds != before {
-		t.Fatalf("已到期后不应再请求下一帧：builds %d -> %d", before, builds)
+	if frames := tt.Stats().Frames; frames != before || tt.FrameRequested() {
+		t.Fatalf("已到期后不应再请求下一帧：frames %d -> %d", before, frames)
 	}
 }
 
@@ -357,7 +344,8 @@ func TestSwarmQuestionBannerNarrowWrap(t *testing.T) {
 				baseTime    time.Time
 				summaryText string
 			)
-			tt := ui.NewTester(func(c *ui.Context) {
+			tt := ui.NewTester(func() {
+				c := ui.Current()
 				if baseTime.IsZero() {
 					baseTime = c.Now()
 					st := makeState(baseTime)
@@ -367,9 +355,9 @@ func TestSwarmQuestionBannerNarrowWrap(t *testing.T) {
 					hp.setStateLocked(st)
 					swarmPanelMu.Unlock()
 				}
-				s.init(c)
-				renderSwarmQuestionBanner(c, s)
-			}, winW, 560)
+				s.init()
+				renderSwarmQuestionBanner(s)
+			}, float32(winW), 560)
 
 			tt.Frame()
 
@@ -434,6 +422,12 @@ func TestSwarmQuestionBannerNarrowWrap(t *testing.T) {
 				}
 				if max(headerRect.Y, openRect.Y) >= min(headerRect.Y+headerRect.H, openRect.Y+openRect.H) {
 					t.Fatalf("winW=%d: 宽窗下标题与按钮应同一行对齐，header=%+v open=%+v", winW, headerRect, openRect)
+				}
+				tt.Resize(460, 560)
+				resizedHeader, headerOK := tt.Find("快手 在提问")
+				resizedHint, hintOK := tt.Find("3 分钟后自动交给主线程")
+				if !headerOK || !hintOK || resizedHint.Y < resizedHeader.Y+resizedHeader.H-0.5 {
+					t.Fatalf("窗口缩窄后倒计时应移到标题下方，header=%+v hint=%+v", resizedHeader, resizedHint)
 				}
 			} else {
 				if summaryRect.W < 120 {
@@ -530,19 +524,19 @@ func TestSwarmQuestionBannerInlineAnswer(t *testing.T) {
 		swarmPanelMu.Unlock()
 		closeSwarmFloatForBannerTest(t, "lead", st.Bees)
 
-		tt := ui.NewTester(func(c *ui.Context) {
-			s.init(c)
-			renderSwarmQuestionBanner(c, s)
+		tt := ui.NewTester(func() {
+			s.init()
+			renderSwarmQuestionBanner(s)
 		}, 900, 600)
 
 		tt.Frame()
 		// 第一位待答 bee 内联渲染提问卡，保留名称与转交按钮；第二位保持摘要行
 		for _, want := range []string{"快手 在提问", "要不要删掉旧配置？", "保留", "删除", "提交", "交给主线程回答", "巧手 在提问：是否合并旧分支？"} {
-			if !tt.HasText(want) {
+			if !hasText(tt, want) {
 				t.Fatalf("missing %q in banner texts: %v", want, tt.Texts())
 			}
 		}
-		if tt.HasText("直接合并") || tt.HasText("暂缓处理") {
+		if hasText(tt, "直接合并") || hasText(tt, "暂缓处理") {
 			t.Fatalf("second bee choices should not be rendered inline while first is pending, got %v", tt.Texts())
 		}
 
@@ -570,7 +564,7 @@ func TestSwarmQuestionBannerInlineAnswer(t *testing.T) {
 
 		// 第一位答完后，第二位自动升级为内联提问卡
 		waitFor(t, tt, func() bool {
-			return tt.HasText("巧手 在提问") && tt.HasText("直接合并") && !tt.HasText("快手 在提问")
+			return hasText(tt, "巧手 在提问") && hasText(tt, "直接合并") && !hasText(tt, "快手 在提问")
 		})
 
 		// 用户点「去回答」仍可打开该 bee 的浮窗
@@ -612,10 +606,10 @@ func TestSwarmQuestionBannerInlineAnswer(t *testing.T) {
 				closeSwarmFloatForBannerTest(t, "lead", st.Bees)
 
 				builds := 0
-				tt := ui.NewTesterWith(func(c *ui.Context) {
+				tt := ui.NewTesterWith(func() {
 					builds++
-					s.init(c)
-					renderSwarmQuestionBanner(c, s)
+					s.init()
+					renderSwarmQuestionBanner(s)
 				}, 900, 500, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: reduced}})
 
 				tt.Frame()
@@ -641,7 +635,7 @@ func TestSwarmQuestionBannerInlineAnswer(t *testing.T) {
 					tt.Advance(DurBase + DurSnap + 50*time.Millisecond)
 				}
 				tt.Frame()
-				if tt.FramePending() {
+				if tt.FrameRequested() {
 					t.Fatalf("reduced=%v: 静止时不应有动画继续调度下一帧", reduced)
 				}
 				before := builds
@@ -659,7 +653,7 @@ func TestSwarmQuestionBannerInlineAnswer(t *testing.T) {
 					tt.Advance(DurBase + DurSnap + 50*time.Millisecond)
 					tt.Frame()
 				}
-				if tt.FramePending() {
+				if tt.FrameRequested() {
 					t.Fatalf("reduced=%v: 收起结束后不应继续调度下一帧", reduced)
 				}
 			})
@@ -727,15 +721,15 @@ func TestSwarmQuestionBannerSkipsBeeShownInFloat(t *testing.T) {
 	swarmPanelMu.Unlock()
 	dismissSwarmFloatPanel(leadID, st.Bees)
 
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		s.init(c)
-		renderSwarmBeeFloats(c, s)
-		renderSwarmQuestionBanner(c, s)
+	tt := ui.NewTesterWith(func() {
+		s.init()
+		renderSwarmBeeFloats(s)
+		renderSwarmQuestionBanner(s)
 	}, 1600, 900, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 
 	// a. 浮窗未打开时，提示条显示待答提问。
 	tt.Frame()
-	if !tt.HasText("快手 在提问") || !tt.HasText("交给主线程回答") || !tt.HasText("要不要删掉旧配置？") {
+	if !hasText(tt, "快手 在提问") || !hasText(tt, "交给主线程回答") || !hasText(tt, "要不要删掉旧配置？") {
 		t.Fatalf("浮窗未打开时提示条应显示提问内容，got %v", tt.Texts())
 	}
 	// 等子会话完成首次线程加载，避免后续异步回调覆盖测试注入的审批列表。
@@ -759,9 +753,9 @@ func TestSwarmQuestionBannerSkipsBeeShownInFloat(t *testing.T) {
 	// b. 打开浮窗且子会话 approvals 含同一 RequestID 的提问时，提示条不再重复显示。
 	openSwarmFloatForBee(leadID, "h1")
 	fake.TriggerApprovals("h1", []Approval{appr})
-	s.invalidate()
+	invalidateSwarmState(s)
 	tt.Frame()
-	if tt.HasText("快手 在提问") || tt.HasText("交给主线程回答") {
+	if hasText(tt, "快手 在提问") || hasText(tt, "交给主线程回答") {
 		t.Fatalf("浮窗已显示该提问时提示条不应再渲染该 bee，got %v", tt.Texts())
 	}
 	promptCount := 0
@@ -776,9 +770,9 @@ func TestSwarmQuestionBannerSkipsBeeShownInFloat(t *testing.T) {
 
 	// c. 关闭浮窗后，提示条重新显示该提问。
 	dismissSwarmFloatPanel(leadID, st.Bees)
-	s.invalidate()
+	invalidateSwarmState(s)
 	tt.Frame()
-	if !tt.HasText("快手 在提问") || !tt.HasText("交给主线程回答") || !tt.HasText("要不要删掉旧配置？") {
+	if !hasText(tt, "快手 在提问") || !hasText(tt, "交给主线程回答") || !hasText(tt, "要不要删掉旧配置？") {
 		t.Fatalf("关闭浮窗后提示条应重新显示提问，got %v", tt.Texts())
 	}
 }

@@ -5,6 +5,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/i18n"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/config"
 	"mcode/internal/locale"
@@ -12,41 +13,85 @@ import (
 
 type themeControl struct{}
 
-func (themeControl) render(c *ui.Context, st *SettingsState, s setting) {
-	themeControl{}.renderDisabled(c, st, s, false)
+func (themeControl) render(st *SettingsState, s setting) {
+	themeControl{}.renderDisabled(st, s, false)
 }
 
-func (themeControl) renderDisabled(c *ui.Context, st *SettingsState, s setting, disabled bool) {
-	ids := []string{config.ThemeSystem, config.ThemeLight, config.ThemeDark}
-	selected := -1
-	for i, id := range ids {
-		if st.cfg.Appearance.Theme == id || (i == 0 && st.cfg.Appearance.Theme == "") {
-			selected = i
-		}
+func (themeControl) renderDisabled(st *SettingsState, s setting, disabled bool) {
+	if st != nil {
+		st.bindUI(ui.Current())
 	}
-	ui.Column(c.Key(s.ID + "-choices")).Gap(Space2).AlignItems(ui.End).Children(func() {
-		Segmented(c, s.ID+"-seg", &selected, []Segment{
+	ids := []string{config.ThemeSystem, config.ThemeLight, config.ThemeDark}
+	currentIdx := func() int {
+		st.domainSignal(settingsDomainCfg).Get()
+		if st == nil {
+			return -1
+		}
+		for i, id := range ids {
+			if st.cfg.Appearance.Theme == id || (i == 0 && st.cfg.Appearance.Theme == "") {
+				return i
+			}
+		}
+		return -1
+	}
+	selected := ui.NewSignal(ui.Untrack(currentIdx))
+	ui.Watch(currentIdx, func(idx, _ int) {
+		selected.Set(idx)
+	})
+	ui.Column().Key(s.ID+"-choices").Style(style.Gap(Space2), style.Align(style.End)).Children(func() {
+		Segmented(s.ID+"-seg", selected, []Segment{
 			{Label: locale.T("commonSystem"), Disabled: disabled},
 			{Label: locale.T("setCoreThemeLight"), Disabled: disabled},
 			{Label: locale.T("setCoreThemeDark"), Disabled: disabled},
 		}, func(i int) {
 			commitSettingsControl(st, func(cfg *config.Config) { cfg.Appearance.Theme = ids[i] })
 		}).Label(locale.T("setCoreRowTheme"))
-		ui.Row(c.Key(s.ID + "-custom")).Wrap().Gap(Space2).Children(func() {
-			for _, id := range builtinThemeOrder()[2:] {
-				Capsule(c, CapsuleProps{Key: id, Text: themeDisplayName(st.cfg.Appearance, id), Selected: st.cfg.Appearance.Theme == id, Interactive: !disabled, OnClick: func() {
-					commitSettingsControl(st, func(cfg *config.Config) { cfg.Appearance.Theme = id })
-				}}).Transition(motionFeedback(c))
-			}
+		if st == nil {
+			return
+		}
+		customThemes := func() []config.ThemeDef {
+			st.domainSignal(settingsDomainCfg).Get()
+			var out []config.ThemeDef
 			for _, theme := range st.cfg.Appearance.Themes {
-				if config.IsBuiltinTheme(theme.ID) {
-					continue
+				if !config.IsBuiltinTheme(theme.ID) {
+					out = append(out, theme)
 				}
-				id := theme.ID
-				Capsule(c, CapsuleProps{Key: id, Text: themeDisplayName(st.cfg.Appearance, id), Selected: st.cfg.Appearance.Theme == id, Interactive: !disabled, OnClick: func() {
-					commitSettingsControl(st, func(cfg *config.Config) { cfg.Appearance.Theme = id })
-				}}).Transition(motionFeedback(c))
 			}
+			return out
+		}
+		ui.Row().Key(s.ID+"-custom").Style(style.Wrap(true), style.Gap(Space2)).Children(func() {
+			for _, id := range builtinThemeOrder()[2:] {
+				id := id
+				Capsule(CapsuleProps{
+					Key:  id,
+					Text: themeDisplayName(st.cfg.Appearance, id),
+					Selected: func() bool {
+						st.domainSignal(settingsDomainCfg).Get()
+						return st.cfg.Appearance.Theme == id
+					},
+					Interactive: !disabled,
+					OnClick: func() {
+						commitSettingsControl(st, func(cfg *config.Config) { cfg.Appearance.Theme = id })
+					},
+				})
+			}
+			ui.For(customThemes, func(t config.ThemeDef) string {
+				return t.ID + "\x00" + t.Name
+			}, func(theme config.ThemeDef) {
+				id := theme.ID
+				Capsule(CapsuleProps{
+					Key:  id,
+					Text: themeDisplayName(st.cfg.Appearance, id),
+					Selected: func() bool {
+						st.domainSignal(settingsDomainCfg).Get()
+						return st.cfg.Appearance.Theme == id
+					},
+					Interactive: !disabled,
+					OnClick: func() {
+						commitSettingsControl(st, func(cfg *config.Config) { cfg.Appearance.Theme = id })
+					},
+				})
+			})
 		})
 	})
 }
@@ -68,10 +113,6 @@ func themeDisplayName(a config.AppearanceConfig, id string) string {
 
 func (themeControl) reset(cfg *config.Config) { cfg.Appearance.Theme = config.ThemeSystem }
 
-// appearanceThemeApplied 记录最近一次同步到运行时主题源的值：主题控件与整页重置都只改配置，
-// 页面渲染时发现配置里的主题变了就立刻应用，避免要重启才生效。
-var appearanceThemeApplied string
-
 // appearanceThemeKey 计算配置对应的运行时主题源与去重键。
 func appearanceThemeKey(appearance config.AppearanceConfig) (source, key string) {
 	source = appearance.Theme
@@ -92,32 +133,33 @@ func appearanceThemeKey(appearance config.AppearanceConfig) (source, key string)
 	return source, source + string(content)
 }
 
-// syncAppearanceTheme 把配置里的主题同步到运行时主题源；值没变就不重复设置。
+// syncAppearanceTheme 仅在当前设置实例的主题键变化时同步运行时主题。
 func syncAppearanceTheme(st *SettingsState) {
 	st.cfgMu.Lock()
 	appearance := st.cfg.Appearance
 	source, key := appearanceThemeKey(appearance)
-	if key == appearanceThemeApplied {
+	if key == st.appliedThemeKey {
 		st.cfgMu.Unlock()
 		return
 	}
-	appearanceThemeApplied = key
-	setActiveTheme(appearance)
+	st.appliedThemeKey = key
 	st.cfgMu.Unlock()
+	// 动效设置在加载或保存配置时发布。同步主题时保留当前动效设置。
+	st.applyAppearance(appearance, false)
 	applyThemeSource(mygo.ThemeSource(source))
 }
 
 type motionControl struct{}
 
-func (motionControl) render(c *ui.Context, st *SettingsState, s setting) {
-	motionControl{}.renderDisabled(c, st, s, false)
+func (motionControl) render(st *SettingsState, s setting) {
+	motionControl{}.renderDisabled(st, s, false)
 }
 
-func (motionControl) renderDisabled(c *ui.Context, st *SettingsState, s setting, disabled bool) {
+func (motionControl) renderDisabled(st *SettingsState, s setting, disabled bool) {
 	toggleFunc(func(st *SettingsState) (bool, bool) { return !st.cfg.Appearance.ReduceMotion, false },
 		func(st *SettingsState, on bool) {
 			commitSettingsControl(st, func(cfg *config.Config) { cfg.Appearance.ReduceMotion = !on })
-		}).renderDisabled(c, st, s, disabled)
+		}).renderDisabled(st, s, disabled)
 }
 
 func (motionControl) reset(cfg *config.Config) { cfg.Appearance.ReduceMotion = false }
@@ -242,7 +284,8 @@ func init() {
 }
 
 // renderPageAppearance 渲染外观页；渲染器只认页面树，保留这个入口给既有调用方。
-func renderPageAppearance(c *ui.Context, st *SettingsState) {
+func renderPageAppearance(st *SettingsState) {
+	st.bindUI(ui.Current())
 	syncAppearanceTheme(st)
-	renderSettingsTreePage(c, st, pageAppearance)
+	renderSettingsTreePage(st, pageAppearance)
 }

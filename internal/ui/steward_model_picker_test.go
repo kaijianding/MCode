@@ -33,18 +33,20 @@ func TestStewardComposerModelCachesAutoLabel(t *testing.T) {
 		{ID: "openai", Name: "OpenAI", Models: []ModelInfo{{ID: "gpt-test", Name: "GPT Test"}}},
 		{ID: "anthropic", Name: "Anthropic", Models: []ModelInfo{{ID: "claude-opus-5-5", Name: "Opus Test"}}},
 	}
-	tt := ui.NewTester(func(c *ui.Context) { renderStewardComposerModel(c, s) }, 1000, 700)
-	waitFor(t, tt, func() bool { return tt.HasText("GPT Test") && secrets.gets.Load() == 1 })
+	tt := ui.NewTester(func() { renderStewardComposerModel(s) }, 1000, 700)
+	waitFor(t, tt, func() bool { return hasText(tt, "GPT Test") && secrets.gets.Load() == 1 })
 	for i := 0; i < 20; i++ {
 		tt.Frame()
 	}
-	if !tt.HasText("GPT Test") || secrets.gets.Load() != 1 {
+	if !hasText(tt, "GPT Test") || secrets.gets.Load() != 1 {
 		t.Fatalf("缓存标签或解析次数不正确: %v, %d", tt.Texts(), secrets.gets.Load())
 	}
-	st.cfg.Orchestration.Steward.Provider = "anthropic"
+	commitSettingsControl(st, func(cfg *config.Config) {
+		cfg.Orchestration.Steward.Provider = "anthropic"
+	})
+	waitFor(t, tt, func() bool { return hasText(tt, "Opus Test") && secrets.gets.Load() == 2 })
 	st.save()
-	waitFor(t, tt, func() bool { return tt.HasText("Opus Test") && secrets.gets.Load() == 2 })
-	st.save()
+	st.publish(settingsDomainCfg)
 	waitFor(t, tt, func() bool { return secrets.gets.Load() == 3 })
 }
 
@@ -84,6 +86,7 @@ func TestStewardModelEmptyLabel(t *testing.T) {
 }
 
 func TestStewardComposerModel(t *testing.T) {
+	setAppReduceMotion(t, true)
 	fake := newStewardFakeClient("")
 	fake.threadID = "steward"
 	s := newChatState(fake)
@@ -98,11 +101,11 @@ func TestStewardComposerModel(t *testing.T) {
 	}
 	s.selectedThreadID = "steward"
 	s.threads = []Thread{{ID: "steward"}, {ID: "ordinary", Provider: "claude", Model: "cli-test"}}
-	tt := ui.NewTester(func(c *ui.Context) { renderComposer(c, s) }, 1000, 700)
+	tt := ui.NewTester(func() { renderComposer(s) }, 1000, 700)
 	if _, ok := tt.Find("选择前台模型"); !ok {
 		t.Fatal("总管输入框缺少前台模型胶囊")
 	}
-	waitFor(t, tt, func() bool { return tt.HasText("GPT Test") })
+	waitFor(t, tt, func() bool { return hasText(tt, "GPT Test") })
 	for _, label := range []string{"构建", "计划", "上下文用量"} {
 		if _, ok := tt.Find(label); ok {
 			t.Fatalf("总管输入框不应显示 %s", label)
@@ -112,7 +115,7 @@ func TestStewardComposerModel(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if tt.HasText("CLI Test") || !tt.HasText("GPT Test") {
+	if hasText(tt, "CLI Test") || !hasText(tt, "GPT Test") {
 		t.Fatalf("前台模型候选不正确: %v", tt.Texts())
 	}
 	if err := tt.Click("GPT Other"); err != nil {
@@ -122,6 +125,7 @@ func TestStewardComposerModel(t *testing.T) {
 		t.Fatalf("前台模型未保存: %+v", st.cfg.Orchestration.Steward)
 	}
 	s.selectedThreadID = "ordinary"
+	s.publishSelection()
 	tt.Frame()
 	if _, ok := tt.Find("构建"); !ok {
 		t.Fatal("普通会话缺少模式切换")
@@ -131,6 +135,8 @@ func TestStewardComposerModel(t *testing.T) {
 	}
 	s.selectedThreadID = "steward"
 	s.threads = nil
+	s.publishSelection()
+	s.publishCatalog()
 	tt.Frame()
 	if _, ok := tt.Find("选择前台模型"); !ok {
 		t.Fatal("总管会话尚未载入时缺少前台模型胶囊")
@@ -146,18 +152,20 @@ func TestStewardComposerModelLegacySelection(t *testing.T) {
 	s.providers = []ProviderInfo{{ID: "openai", Name: "OpenAI", Models: []ModelInfo{{ID: "gpt-test", Name: "GPT Test"}}}}
 	st.cfg.Orchestration.Steward.Provider = "pi"
 	st.cfg.Orchestration.Steward.Model = "magpie-jp/auto/deepseek-v4.1-flash"
-	tt := ui.NewTester(func(c *ui.Context) { renderStewardComposerModel(c, s) }, 1000, 700)
-	waitFor(t, tt, func() bool { return tt.HasText("GPT Test") })
-	if tt.HasText("pi") || tt.HasText(st.cfg.Orchestration.Steward.Model) {
+	tt := ui.NewTester(func() { renderStewardComposerModel(s) }, 1000, 700)
+	waitFor(t, tt, func() bool { return hasText(tt, "GPT Test") })
+	if hasText(tt, "pi") || hasText(tt, st.cfg.Orchestration.Steward.Model) {
 		t.Fatalf("旧来源应显示回退模型: %v", tt.Texts())
 	}
 	if st.cfg.Orchestration.Steward.Provider != "pi" || st.cfg.Orchestration.Steward.Model != "magpie-jp/auto/deepseek-v4.1-flash" {
 		t.Fatal("显示旧来源时不应修改配置")
 	}
-	st.cfg.Orchestration.Steward.Provider = "openai"
-	st.cfg.Orchestration.Steward.Model = "gpt-test"
+	commitSettingsControl(st, func(cfg *config.Config) {
+		cfg.Orchestration.Steward.Provider = "openai"
+		cfg.Orchestration.Steward.Model = "gpt-test"
+	})
 	tt.Frame()
-	if !tt.HasText("GPT Test") {
+	if !hasText(tt, "GPT Test") {
 		t.Fatalf("API 模型应显示原值: %v", tt.Texts())
 	}
 }
@@ -183,12 +191,12 @@ func TestStewardComposerModelShowsMagpieSource(t *testing.T) {
 	if len(filtered) != 1 || filtered[0].ID != id {
 		t.Fatalf("前台 Magpie 来源被隐藏: %+v", filtered)
 	}
-	tt := ui.NewTester(func(c *ui.Context) { renderStewardComposerModel(c, s) }, 1000, 700)
+	tt := ui.NewTester(func() { renderStewardComposerModel(s) }, 1000, 700)
 	if err := tt.Click("选择前台模型"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !tt.HasText("DeepSeek Flash") || tt.HasText("CLI Test") {
+	if !hasText(tt, "DeepSeek Flash") || hasText(tt, "CLI Test") {
 		t.Fatalf("前台模型候选不正确: %v", tt.Texts())
 	}
 	if err := tt.Click("DeepSeek Flash"); err != nil {
@@ -269,19 +277,19 @@ func TestUIReview12_StewardAutoLabelAsyncNoRenderIO(t *testing.T) {
 	}
 	t.Cleanup(func() { computeStewardModelEmptyLabel = origCompute })
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		renderStewardComposerModel(c, s)
+	tt := ui.NewTester(func() {
+		renderStewardComposerModel(s)
 	}, 1000, 700)
 
 	// 首帧返回时异步计算仍在阻塞，证明渲染线程未同步等待凭据读取；同 key 多次重绘不重复起 goroutine。
-	if tt.HasText("GPT Test") {
+	if hasText(tt, "GPT Test") {
 		t.Fatalf("首帧不应同步完成模型标签计算: %v", tt.Texts())
 	}
 	for i := 0; i < 5; i++ {
 		tt.Frame()
 	}
 	<-entered
-	if tt.HasText("GPT Test") {
+	if hasText(tt, "GPT Test") {
 		t.Fatalf("阻塞释放前不应出现计算后标签: %v", tt.Texts())
 	}
 	if got := calls.Load(); got != 1 {
@@ -291,7 +299,7 @@ func TestUIReview12_StewardAutoLabelAsyncNoRenderIO(t *testing.T) {
 	if releaseClosed.CompareAndSwap(false, true) {
 		close(release)
 	}
-	waitFor(t, tt, func() bool { return tt.HasText("GPT Test") })
+	waitFor(t, tt, func() bool { return hasText(tt, "GPT Test") })
 }
 
 func TestUIReview12_StewardAutoLabelDiscardsStale(t *testing.T) {
@@ -332,19 +340,21 @@ func TestUIReview12_StewardAutoLabelDiscardsStale(t *testing.T) {
 	}
 	t.Cleanup(func() { computeStewardModelEmptyLabel = origCompute })
 
-	tt := ui.NewTester(func(c *ui.Context) { renderStewardComposerModel(c, s) }, 1000, 700)
+	tt := ui.NewTester(func() { renderStewardComposerModel(s) }, 1000, 700)
 	<-enteredOld
 
-	st.cfg.Orchestration.Steward.Provider = "anthropic"
+	commitSettingsControl(st, func(cfg *config.Config) {
+		cfg.Orchestration.Steward.Provider = "anthropic"
+	})
 	tt.Frame()
-	waitFor(t, tt, func() bool { return tt.HasText("Opus Test") })
+	waitFor(t, tt, func() bool { return hasText(tt, "Opus Test") })
 
 	if releaseOldClosed.CompareAndSwap(false, true) {
 		close(releaseOld)
 	}
 	<-doneOld
 	tt.Frame()
-	if !tt.HasText("Opus Test") || tt.HasText("Stale OpenAI") {
+	if !hasText(tt, "Opus Test") || hasText(tt, "Stale OpenAI") {
 		t.Fatalf("过期异步结果应被丢弃: %v", tt.Texts())
 	}
 }

@@ -22,8 +22,8 @@ func TestChatHeaderForwardButtonVisibilityAndAction(t *testing.T) {
 	s.threads = []Thread{{ID: "t1", ProjectID: "p1", Title: "长对话"}}
 	s.mu.Unlock()
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		renderChatHeader(c, s, "t1", ThreadUsage{}, 0)
+	tt := ui.NewTester(func() {
+		renderChatHeader(s, "t1", ThreadUsage{}, 0)
 	}, 1000, 120)
 
 	fwdLabel := "转发到新会话 " + shortcutKeysDisplay("forward-thread", "⇧⌘D")
@@ -88,8 +88,8 @@ func TestChatHeaderForwardButtonVisibilityAndAction(t *testing.T) {
 	sSteward.messages = []Message{{ID: "m1", Role: "user", Text: "hello"}}
 	sSteward.mu.Unlock()
 
-	ttSteward := ui.NewTester(func(c *ui.Context) {
-		renderChatHeader(c, sSteward, "steward-1", ThreadUsage{}, 0)
+	ttSteward := ui.NewTester(func() {
+		renderChatHeader(sSteward, "steward-1", ThreadUsage{}, 0)
 	}, 1000, 120)
 	if err := ttSteward.RightClick("会话标题拖动区"); err != nil {
 		t.Fatalf("右键总管标题失败: %v", err)
@@ -106,6 +106,7 @@ func TestRenderUsagePanel_ForwardAction(t *testing.T) {
 
 	fake := NewFakeClient()
 	s := newChatState(fake)
+	t.Cleanup(s.close)
 	th := &Thread{ID: "t1", ProjectID: "p1", Provider: "claude", Model: "claude-sonnet-4-6"}
 	s.mu.Lock()
 	s.selectedThreadID = "t1"
@@ -113,24 +114,25 @@ func TestRenderUsagePanel_ForwardAction(t *testing.T) {
 	s.composerView.usageOpen = true
 	s.mu.Unlock()
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		renderUsagePanel(c, s, th)
+	tt := ui.NewTester(func() {
+		renderUsagePanel(s, th)
 	}, 420, 420)
 
-	if tt.HasText("转发到新会话") {
+	if hasText(tt, "转发到新会话") {
 		t.Fatalf("空会话用量浮层不应显示转发按钮")
 	}
 
 	s.mu.Lock()
 	s.messages = []Message{{ID: "m1", Role: "user", Text: "hello"}}
 	s.mu.Unlock()
+	s.publishTimeline()
 	tt.Frame()
 
-	if !tt.HasText("转发到新会话") {
+	if !hasText(tt, "转发到新会话") {
 		t.Fatalf("有消息时用量浮层应显示「转发到新会话」，实际 %v", tt.Texts())
 	}
 	shortcutText := shortcutKeysDisplay("forward-thread", "⇧⌘D")
-	if !tt.HasText(shortcutText) {
+	if !hasText(tt, shortcutText) {
 		t.Fatalf("用量浮层转发操作应展示快捷键 %q，实际 %v", shortcutText, tt.Texts())
 	}
 	if err := tt.Click("转发到新会话"); err != nil {
@@ -182,7 +184,7 @@ func TestSlashForwardLocalCommand(t *testing.T) {
 		t.Fatalf("执行 /forward 后应清空草稿，实际 %q", draftAfter)
 	}
 
-	tt := ui.NewTester(func(c *ui.Context) {}, 100, 100)
+	tt := ui.NewTester(func() {}, 100, 100)
 	waitFor(t, tt, func() bool {
 		return forwardCallsContain(fake, "t1")
 	})

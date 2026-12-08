@@ -20,14 +20,14 @@ func TestCurrentDensity(t *testing.T) {
 		settingsMu.Unlock()
 	})
 
-	if got := currentDensity(nil, state); got != DensityComfortable {
+	if got := currentDensity(state); got != DensityComfortable {
 		t.Fatalf("默认密度 = %+v，期望舒适档", got)
 	}
 	st.cfg.Appearance.ConversationDensity = config.DensityCompact
-	if got := currentDensity(nil, state); got != DensityCompact {
+	if got := currentDensity(state); got != DensityCompact {
 		t.Fatalf("紧凑配置下的密度 = %+v，期望紧凑档", got)
 	}
-	if got := currentDensity(nil, nil); got != DensityComfortable {
+	if got := currentDensity(nil); got != DensityComfortable {
 		t.Fatalf("没有会话状态时的密度 = %+v，期望舒适档", got)
 	}
 }
@@ -47,7 +47,7 @@ func TestSidebarRowHeightFollowsDensity(t *testing.T) {
 		setChatSettings(state, st)
 
 		tt := ui.NewTester(view, 1000, 700)
-		waitFor(t, tt, func() bool { return tt.HasText(title) })
+		waitFor(t, tt, func() bool { return hasText(tt, title) })
 		row, ok := tt.Find("打开会话 " + title)
 		if !ok {
 			t.Fatalf("找不到会话行: %v", tt.Texts())

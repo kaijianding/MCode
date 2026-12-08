@@ -5,6 +5,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/locale"
 )
@@ -101,6 +102,8 @@ func (s *chatState) pasteLongText(text string) bool {
 	s.mu.Unlock()
 	s.persistDraftsAsync()
 	go s.retainProvisionalThread(threadID)
+	s.publishComposerInput()
+	s.publishComposerAttachExtra()
 	s.invalidate()
 	return true
 }
@@ -142,6 +145,7 @@ func (s *chatState) removeSnippet(id int) {
 	}
 	s.mu.Unlock()
 	s.persistDraftsAsync()
+	s.publishComposerInput()
 	s.invalidate()
 }
 
@@ -171,6 +175,8 @@ func (s *chatState) expandSnippet(id int) {
 	s.snippetPreviewID = 0
 	s.dropSnippetsLocked([]int{id})
 	s.mu.Unlock()
+	s.publishComposerInput()
+	s.publishComposerExternal()
 	s.invalidate()
 }
 
@@ -203,43 +209,57 @@ func snippetChipTitle(text string) string {
 
 // renderSnippetChip 渲染附件行里的一张长文本卡片：点卡片在上方弹出全文预览，
 // 预览里可以把原文放回输入框；右侧 × 直接移除。
-func renderSnippetChip(c *ui.Context, s *chatState, sn composerSnippet, previewOpen, sending bool) {
+func renderSnippetChip(s *chatState, sn composerSnippet, previewOpen, sending bool) {
 	key := "composer-snippet-" + strconv.Itoa(sn.ID)
 	title := snippetChipTitle(sn.Text)
-	chip := ui.ButtonBase(c.Key(key)).
+	listMotion := motionListItem()
+	var chip ui.Element
+	chip = ui.ButtonBase().Key(key).
 		Label(locale.T("cmpPastePreviewLabel", "title", title)).
-		Transition(motionListItem(c)).
-		Padding(Space0, Space3, Space0, Space3).
-		Radius(RadiusLG).
-		Border(Hairline, ThemeBorder(c)).
 		OnClick(func() {
 			openAttachmentPreviewForComposer(s, "", sn.ID)
 		})
-	if previewOpen || chip.Hovered() {
-		chip.Background(ThemeBorder(c).Over(ThemeSurface(c)))
-	} else {
-		chip.Background(ThemeHover(c).Over(ThemeSurface(c)))
+	chipStyle := style.Of(
+		style.Padding(Space0, Space3, Space0, Space3),
+		style.Radius(RadiusLG),
+		style.BorderWidth(Hairline),
+		style.BorderColor(style.Palette.Border),
+		style.Background(func() style.Color {
+			surface := ThemeSurface()
+			if previewOpen {
+				return buttonOverlay(surface, ThemeBorder())
+			}
+			return buttonOverlay(surface, ThemeHover())
+		}),
+		composerPressStyle(true),
+		listMotion,
+	)
+	if !previewOpen {
+		chip.Group()
 	}
-	scale := motionPressScale(c, chip, "button-press-scale", true && chip.Pressed())
-	chip.Scale(scale, scale)
+	chip.Style(chipStyle)
 	chip.Children(func() {
-		ui.Row(c.Key(key + "-content")).
-			Gap(Space2).
-			AlignItems(ui.Center).
+		if !previewOpen {
+			ui.Box().Key(key+"-hover").IgnoreInput(true).Style(
+				style.Position(style.Absolute),
+				style.Left(0), style.Top(0), style.Right(0), style.Bottom(0),
+				style.Radius(RadiusLG),
+				style.GroupHover(style.Background(style.Palette.Border)),
+			)
+		}
+		ui.Row().Key(key+"-content").
+			Style(style.Gap(Space2), style.Align(style.Center)).
 			Children(func() {
-				ui.Icon(c, IconFile()).Size(IconSM, IconSM).TextColor(ThemeSecondaryText(c))
-				ui.Text(c, title).FontSize(uiFont(TypeFootnote)).TextColor(ThemePrimaryText(c)).SingleLine()
-				pressButton0 := ui.ButtonBase(c.Key(key+"-remove")).
+				ui.Icon(IconFile()).Style(style.Width(IconSM), style.Height(IconSM), style.TextColor(style.Palette.TextMuted))
+				ui.Text(title).Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.Text), style.SingleLine(true))
+				var removeBtn ui.Element
+				removeBtn = ui.ButtonBase().Key(key + "-remove").
 					Label(locale.T("cmpPasteRemoveLabel", "title", title)).
 					Disabled(sending).
-					Size(IconMD, IconMD).
-					Radius(RadiusMD).
-					Background(ui.Transparent).
 					OnClick(func() { s.removeSnippet(sn.ID) })
-				pressScale0 := motionPressScale(c, pressButton0, "button-press-scale", true && pressButton0.Pressed())
-				pressButton0.Scale(pressScale0, pressScale0)
-				pressButton0.Children(func() {
-					ui.Text(c, "×").FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c))
+				removeBtn.Style(style.Width(IconMD), style.Height(IconMD), style.Radius(RadiusMD), style.Background(style.Transparent), composerPressStyle(!sending))
+				removeBtn.Children(func() {
+					ui.Text("×").Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.TextMuted))
 				})
 			})
 	})

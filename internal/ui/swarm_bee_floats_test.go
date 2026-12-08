@@ -3,12 +3,16 @@ package mcodeui
 import (
 	"fmt"
 	"maps"
+	"math"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
 )
 
 func TestSwarmPersonaLookup(t *testing.T) {
@@ -63,6 +67,8 @@ func newFloatTestState(t *testing.T) *chatState {
 		delete(swarmBeeAutoHideHandled, "lead-thread-1")
 		delete(swarmBeeSeenActive, "lead-thread-1")
 		delete(swarmBeeKeptOpen, "lead-thread-1")
+		delete(swarmMenuOpen, "lead-thread-1|"+string(teamPanelID))
+		delete(swarmSelectedBeeID, "lead-thread-1")
 		for key, timer := range swarmAutoHideTimers {
 			if strings.HasPrefix(key, "lead-thread-1|") {
 				timer.Stop()
@@ -83,35 +89,47 @@ func newFloatTestState(t *testing.T) *chatState {
 // TestRenderSwarmBeeFloats_StripShowsRunningBee 验证面板顶栏显示子代理计数和运行中的子代理。
 func TestRenderSwarmBeeFloats_StripShowsRunningBee(t *testing.T) {
 	s := newFloatTestState(t)
-	tt := ui.NewTester(func(c *ui.Context) {
-		renderSwarmBeeFloats(c, s)
+	tt := ui.NewTester(func() {
+		renderSwarmBeeFloats(s)
 	}, 1600, 900)
 
-	if !tt.HasText("2") {
+	if !hasText(tt, "2") {
 		t.Fatal("顶栏应显示子代理计数 2")
 	}
-	if !tt.HasText("Birch") || !tt.HasText("正在工作") {
-		t.Fatal("顶栏应显示运行中的子代理 Birch")
+	if !hasText(tt, "实现浮窗卡片") || !hasText(tt, "正在工作") {
+		t.Fatal("顶栏应显示当前子代理任务标题 实现浮窗卡片")
+	}
+	if err := tt.Click("子代理列表，共 2 个"); err != nil {
+		t.Fatalf("打开切换菜单失败: %v", err)
+	}
+	tt.Frame()
+	if !hasText(tt, "Birch") {
+		t.Fatal("切换菜单应显示花名 Birch")
 	}
 }
 
 func TestSwarmFloatAcceptanceProgress(t *testing.T) {
 	s := newFloatTestState(t)
 	hp := getSwarmPanelState(s)
+	var now time.Time
 	setStep := func(step int) {
 		swarmPanelMu.Lock()
 		st := hp.state
 		st.Bees = slices.Clone(st.Bees)
 		st.Bees[0].Acceptance = []string{"true", "go test ./internal/ui/"}
 		st.Bees[0].AcceptanceStep = step
-		st.Bees[0].AcceptanceStartedAt = time.Now()
+		st.Bees[0].AcceptanceStartedAt = now
 		hp.setStateLocked(st)
 		swarmPanelMu.Unlock()
+		publishSwarmState(s)
 	}
-	setStep(2)
-	tt := ui.NewTester(func(c *ui.Context) { renderSwarmBeeFloats(c, s) }, 1600, 900)
+	tt := ui.NewTester(func() {
+		now = ui.Current().Now()
+		setStep(2)
+		renderSwarmBeeFloats(s)
+	}, 1600, 900)
 	tt.Frame()
-	if !tt.HasText("验收 2/2 · go test ./internal/ui/") {
+	if !hasText(tt, "验收 2/2 · go test ./internal/ui/") {
 		t.Fatalf("浮窗未显示验收进度: %v", tt.Texts())
 	}
 	setStep(0)
@@ -121,12 +139,61 @@ func TestSwarmFloatAcceptanceProgress(t *testing.T) {
 	}
 }
 
+func TestSwarmFloatTimelineRowsNoOverlap(t *testing.T) {
+	setAppReduceMotion(t, true)
+	s := newChatState(NewFakeClient())
+	t.Cleanup(s.close)
+	longText := strings.Join([]string{
+		"--- FAIL: TestExample (0.00s)",
+		"panic: unexpected error [recovered]",
+		"goroutine 18 [running]:",
+		"example.com/project/internal/ui.TestExample(0xc00012)",
+		"/tmp/project/internal/ui/example_test.go:42 +0x1a",
+		"Fix it in the current worktree so the acceptance command passes. Please inspect the complete stack trace, update the implementation, and report the result after the command succeeds.",
+	}, "\n")
+	long := Message{ID: "bee-long-user", Role: "user", Text: longText, TurnIndex: 1, IsFinal: true}
+	next := Message{ID: "bee-next-assistant", Role: "assistant", Text: "后续助手正文", TurnIndex: 1, IsFinal: true}
+	toggleUserMessageExpanded(nil, long.ID)
+	t.Cleanup(func() {
+		if isUserMessageExpanded(long.ID) {
+			toggleUserMessageExpanded(nil, long.ID)
+		}
+	})
+	items := []timelineItem{
+		{kind: timelineItemSingle, id: long.ID, msg: long},
+		{kind: timelineItemSingle, id: next.ID, msg: next},
+	}
+	ids := []string{long.ID, next.ID}
+	rows := map[string]timelineRowData{
+		long.ID: {item: items[0]},
+		next.ID: {item: items[1]},
+	}
+	elements := map[string]ui.Element{}
+	width := ui.NewSignal(float32(0))
+	tt := ui.NewTester(func() {
+		list := ui.List(ui.NewSignalFunc(ids, slices.Equal[[]string]), func(id string) string { return id }, func(id string, r ui.ListRow) {
+			elements[id] = r.Element()
+			mountTimelineRow(s, ui.NewSignalFunc(rows[id], timelineRowDataEqual), width)
+		})
+		list.OnWidth(func(w float32) { width.Set(w) })
+		list.Key("bee-overlap-test").Style(style.Width(style.Fill), style.Height(style.Fill))
+	}, 900, 900)
+	tt.Frame()
+	tt.Resize(420, 900)
+	settleLayoutFrames(tt)
+	longRect, nextRect := elements[long.ID].Bounds(), elements[next.ID].Bounds()
+	if nextRect.Y+0.5 < longRect.Y+longRect.H {
+		t.Fatalf("窄浮窗时间线行重叠: long=%+v next=%+v", longRect, nextRect)
+	}
+	assertReactiveClean(t, tt, "timeline_rows_context.go", "swarm_bee_floats.go")
+}
+
 // TestSwarmFloatFrameReservesSpaceBesideComposer 验证面板按场景从聊天列右侧让出宽度，关闭后归还。
 func TestSwarmFloatFrameReservesSpaceBesideComposer(t *testing.T) {
 	s := newFloatTestState(t)
 	var reserve panelReserve
-	tt := ui.NewTester(func(c *ui.Context) {
-		reserve = swarmFloatReserve(c, s)
+	tt := ui.NewTester(func() {
+		reserve = swarmFloatReserve(s)
 	}, 1600, 900)
 	_ = tt
 	if reserve.trailing != panelDefaultWidth+panelSideGap || reserve.leading != 0 {
@@ -134,8 +201,8 @@ func TestSwarmFloatFrameReservesSpaceBesideComposer(t *testing.T) {
 	}
 
 	dismissSwarmFloatPanel("lead-thread-1", getActiveSwarmBees(getSwarmPanelState(s).state))
-	ui.NewTester(func(c *ui.Context) {
-		reserve = swarmFloatReserve(c, s)
+	ui.NewTester(func() {
+		reserve = swarmFloatReserve(s)
 	}, 1600, 900)
 	if reserve != (panelReserve{}) {
 		t.Fatalf("关闭面板后不应让出宽度: %+v", reserve)
@@ -149,8 +216,8 @@ func TestSwarmFloatFrameExcludesSidePane(t *testing.T) {
 	// 打开自动分散展示，让不开分栏时两个子代理分别停到左右两侧。
 	withFloatSettings(t, s, func(st *SettingsState) { st.cfg.Orchestration.AutoPopsBees = true })
 	var frame swarmFloatFrame
-	ui.NewTester(func(c *ui.Context) {
-		frame = swarmFloatFrameFor(c, s)
+	ui.NewTester(func() {
+		frame = swarmFloatFrameFor(s)
 	}, 1600, 900)
 	baseW := frame.scene.layout.paneW
 	if baseW <= 0 {
@@ -164,8 +231,8 @@ func TestSwarmFloatFrameExcludesSidePane(t *testing.T) {
 	inspector.Width = paneW
 	s.mu.Unlock()
 
-	ui.NewTester(func(c *ui.Context) {
-		frame = swarmFloatFrameFor(c, s)
+	ui.NewTester(func() {
+		frame = swarmFloatFrameFor(s)
 	}, 1600, 900)
 	if got, want := frame.scene.layout.paneW, baseW-paneW-sidePaneHandleWidth; got != want {
 		t.Fatalf("打开分栏后 paneW = %v，want %v", got, want)
@@ -182,6 +249,33 @@ func TestSwarmFloatFrameExcludesSidePane(t *testing.T) {
 		if origin.x+w > frame.scene.layout.paneW {
 			t.Fatalf("面板 %v 右缘 %v 超出主区宽度 %v", id, origin.x+w, frame.scene.layout.paneW)
 		}
+	}
+}
+
+func TestSwarmFloatFollowsPaneWidth(t *testing.T) {
+	s := newFloatTestState(t)
+	label := locale.T("swmFloatDragA11y", "name", "Birch")
+	var ctx *ui.Context
+	tt := ui.NewTesterWith(func() {
+		ctx = ui.Current()
+		renderSwarmBeeFloats(s)
+	}, 1600, 900, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true, TextScale: 1}})
+	tt.Frame()
+
+	before, ok := tt.Find(label)
+	if !ok {
+		t.Fatalf("找不到子代理浮窗拖动手柄 %q", label)
+	}
+
+	ctx.Post(func() { setChatPaneWidth(s, 1100) })
+	tt.Frame()
+	tt.Frame()
+	after, ok := tt.Find(label)
+	if !ok {
+		t.Fatalf("主区宽度变化后找不到子代理浮窗拖动手柄 %q", label)
+	}
+	if after.X >= before.X {
+		t.Fatalf("主区变窄后浮窗未向左贴齐新右缘: before=%+v after=%+v", before, after)
 	}
 }
 
@@ -239,15 +333,15 @@ func TestRenderSwarmBeeFloats_AutoPopsKeepsPanelsOnTrailingSide(t *testing.T) {
 	withFloatSettings(t, s, func(st *SettingsState) { st.cfg.Orchestration.AutoPopsBees = true })
 
 	var reserve panelReserve
-	tt := ui.NewTester(func(c *ui.Context) {
-		reserve = swarmFloatReserve(c, s)
-		renderSwarmBeeFloats(c, s)
+	tt := ui.NewTester(func() {
+		reserve = swarmFloatReserve(s)
+		renderSwarmBeeFloats(s)
 	}, 1800, 900)
 	if reserve.leading != 0 || reserve.trailing == 0 {
 		t.Fatalf("面板应都在右侧，reserve = %+v", reserve)
 	}
-	// 团队面板只留第一个子代理（Birch），Isle 单独成面板，两者的名字同时可见。
-	if !tt.HasText("Birch") || !tt.HasText("Isle") {
+	// 团队面板只留第一个子代理（实现浮窗卡片），Isle 单独成面板（核对自适应布局），两者的任务标题同时可见。
+	if !hasText(tt, "实现浮窗卡片") || !hasText(tt, "核对自适应布局") {
 		t.Fatal("两个子代理应各有面板")
 	}
 }
@@ -255,16 +349,16 @@ func TestRenderSwarmBeeFloats_AutoPopsKeepsPanelsOnTrailingSide(t *testing.T) {
 // TestRenderSwarmBeeFloats_ShowsTimeline 验证面板显示对话时间线。
 func TestRenderSwarmBeeFloats_ShowsTimeline(t *testing.T) {
 	s := newFloatTestState(t)
-	tt := ui.NewTester(func(c *ui.Context) {
-		renderSwarmBeeFloats(c, s)
+	tt := ui.NewTester(func() {
+		renderSwarmBeeFloats(s)
 	}, 1600, 900)
 	if _, ok := tt.Find("swarm-progress"); ok {
 		t.Fatal("面板不应包含进度视图")
 	}
-	if tt.HasText("任务目标: 实现浮窗卡片") {
+	if hasText(tt, "任务目标: 实现浮窗卡片") {
 		t.Fatal("对话视图不应再显示进度视图的任务目标条")
 	}
-	if !tt.HasText("正在执行任务…") {
+	if !hasText(tt, "正在执行任务…") {
 		t.Fatal("没有记录时对话视图应显示等待提示")
 	}
 }
@@ -739,8 +833,8 @@ func TestTurnWorkHeaderAccessibleLabel(t *testing.T) {
 		if open {
 			want = "工具调用，用时 5.0s，点按收起"
 		}
-		tt := ui.NewTester(func(c *ui.Context) {
-			renderTurnWorkItem(c, s, item, TokenUsage{}, false)
+		tt := ui.NewTester(func() {
+			renderTurnWorkItem(s, item, TokenUsage{}, false)
 		}, 900, 600)
 		if _, ok := tt.AccessByRole(ui.RoleButton, want); !ok {
 			t.Fatalf("组头应带无障碍按钮标签 %q", want)
@@ -748,22 +842,42 @@ func TestTurnWorkHeaderAccessibleLabel(t *testing.T) {
 	}
 }
 
-// TestSwarmCapsuleText 验证胶囊文案：名字加状态标签，已完成且带结论时返回结论首行，汇报正文按摘要、活动、任务的顺序退回。
+// TestSwarmCapsuleText 验证胶囊文案、悬停提示与终态标记：优先任务标题，无任务标题时退回「花名 状态」，汇报正文按摘要、活动、任务的顺序退回。
 func TestSwarmCapsuleText(t *testing.T) {
 	h := SwarmBee{Name: "Aspen", Status: "completed", Task: "实现胶囊", Activity: "编写代码中", Summary: "胶囊已接好"}
-	if got := swarmCapsuleTitle(h); got != "Aspen 已完成" {
-		t.Fatalf("swarmCapsuleTitle() = %q, want %q", got, "Aspen 已完成")
+	if got := swarmCapsuleTitle(h); got != "实现胶囊" {
+		t.Fatalf("swarmCapsuleTitle() = %q, want %q", got, "实现胶囊")
 	}
-	structured := SwarmBee{Name: "Aspen", Status: "completed", Summary: "## 结论\n第一行总结\n\n## 详情\n详细说明"}
-	if got := swarmCapsuleTitle(structured); got != "第一行总结" {
-		t.Fatalf("已完成且有结论时应返回结论首行：%q", got)
+	structuredWithTask := SwarmBee{Name: "Aspen", Status: "completed", Task: "实现胶囊", Summary: "## 结论\n第一行总结\n\n## 详情\n详细说明"}
+	if got := swarmCapsuleTitle(structuredWithTask); got != "实现胶囊" {
+		t.Fatalf("有任务标题时不应被结论首行覆盖：%q", got)
 	}
-	failedStructured := SwarmBee{Name: "Aspen", Status: "failed", Summary: structured.Summary}
+	structuredNoTask := SwarmBee{Name: "Aspen", Status: "completed", Summary: "## 结论\n第一行总结\n\n## 详情\n详细说明"}
+	if got := swarmCapsuleTitle(structuredNoTask); got != "Aspen 已完成" {
+		t.Fatalf("无任务标题时应退回「花名 状态」：%q", got)
+	}
+	failedStructured := SwarmBee{Name: "Aspen", Status: "failed", Summary: structuredNoTask.Summary}
 	if got := swarmCapsuleTitle(failedStructured); got != "Aspen 失败" {
-		t.Fatalf("失败状态有结论时仍应返回名字加失败：%q", got)
+		t.Fatalf("失败状态无任务标题时应返回名字加失败：%q", got)
 	}
 	if got := swarmCapsuleTitle(SwarmBee{Status: "running"}); got != "子线程 运行中" {
 		t.Fatalf("缺少名字时应用「子线程」：%q", got)
+	}
+	tip := swarmCapsuleTooltip(structuredWithTask)
+	if !strings.Contains(tip, "实现胶囊") || !strings.Contains(tip, "Aspen · 已完成") || !strings.Contains(tip, "第一行总结") {
+		t.Fatalf("swarmCapsuleTooltip 应包含任务标题、花名状态与结论首行: %q", tip)
+	}
+	if got := swarmCapsuleStatusMark(SwarmBee{Status: "completed"}); got != swarmStatusCompleted {
+		t.Fatalf("completed 状态标记 = %q, want %q", got, swarmStatusCompleted)
+	}
+	if got := swarmCapsuleStatusMark(SwarmBee{Status: "failed"}); got != swarmStatusErrored {
+		t.Fatalf("failed 状态标记 = %q, want %q", got, swarmStatusErrored)
+	}
+	if got := swarmCapsuleStatusMark(SwarmBee{Status: "stopped"}); got != "stopped" {
+		t.Fatalf("stopped 状态标记 = %q, want stopped", got)
+	}
+	if got := swarmCapsuleStatusMark(SwarmBee{Status: "running"}); got != "" {
+		t.Fatalf("running 状态标记应为空串，实际 %q", got)
 	}
 	if got := swarmCapsuleReport(h); got != "胶囊已接好" {
 		t.Fatalf("swarmCapsuleReport() = %q, want 汇报摘要优先", got)
@@ -898,8 +1012,8 @@ func TestSwarmQuestionNoAutoPop(t *testing.T) {
 	})
 
 	dismissSwarmFloatPanel("lead-thread-1", bees)
-	tt := ui.NewTester(func(c *ui.Context) {
-		renderSwarmBeeFloats(c, s)
+	tt := ui.NewTester(func() {
+		renderSwarmBeeFloats(s)
 	}, 1600, 900)
 	tt.Frame()
 
@@ -999,8 +1113,8 @@ func TestSwarmQuestionKeepsDismissedDoneHidden(t *testing.T) {
 		t.Fatal("用户关闭后浮窗应先隐藏")
 	}
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		renderSwarmBeeFloats(c, s)
+	tt := ui.NewTester(func() {
+		renderSwarmBeeFloats(s)
 	}, 1600, 900)
 	tt.Frame()
 	if swarmFloatVisible(leadID, bees) {
@@ -1203,8 +1317,8 @@ func TestBeesMenuScroll(t *testing.T) {
 		reset()
 	})
 
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		renderSwarmBeeFloats(c, s)
+	tt := ui.NewTesterWith(func() {
+		renderSwarmBeeFloats(s)
 	}, 1600, 900, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true, TextScale: 1}})
 	tt.Frame()
 
@@ -1233,7 +1347,7 @@ func TestBeesMenuScroll(t *testing.T) {
 		t.Fatal("未滚动前最后一个子代理行不应可直接点击")
 	}
 
-	tt.Scroll(scrollRect.X+scrollRect.W/2, scrollRect.Y+scrollRect.H/2, 0, 10000)
+	tt.Scroll(ui.Point{X: scrollRect.X + scrollRect.W/2, Y: scrollRect.Y + scrollRect.H/2}, 0, 10000)
 	tt.Frame()
 
 	lastRect, ok := tt.Find(lastLabel)
@@ -1273,6 +1387,7 @@ func TestSwarmFloatPendingLead(t *testing.T) {
 			Bees:         bees,
 		})
 		swarmPanelMu.Unlock()
+		publishSwarmState(s)
 	}
 	setBees(nil)
 	t.Cleanup(func() {
@@ -1281,14 +1396,17 @@ func TestSwarmFloatPendingLead(t *testing.T) {
 	})
 
 	var frame swarmFloatFrame
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		frame = swarmFloatFrameFor(c, s)
-		renderSwarmBeeFloats(c, s)
+	tt := ui.NewTesterWith(func() {
+		ui.Effect(func() {
+			_ = swarmStateSignal(s).Get()
+			frame = swarmFloatFrameFor(s)
+		})
+		renderSwarmBeeFloats(s)
 	}, 1600, 900, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true, TextScale: 1}})
 
 	// 先模拟之前关闭过浮窗；标记待派发后应立即清除关闭记录并弹出空团队面板。
 	dismissSwarmFloatPanel(leadID, nil)
-	markSwarmFloatPending(leadID)
+	markSwarmFloatPending(s, leadID)
 	tt.Frame()
 
 	if !swarmFloatPendingFor(leadID) {
@@ -1297,7 +1415,7 @@ func TestSwarmFloatPendingLead(t *testing.T) {
 	if !frame.scene.has() || !frame.scene.showsTeam || !swarmFloatVisible(leadID, nil) {
 		t.Fatalf("标记待派发且无 bees 时浮窗应可见: has=%v showsTeam=%v", frame.scene.has(), frame.scene.showsTeam)
 	}
-	if !tt.HasText(swarmDispatchPendingText) {
+	if !hasText(tt, swarmDispatchPendingText) {
 		t.Fatalf("待派发空团队面板应显示 %q, got %v", swarmDispatchPendingText, tt.Texts())
 	}
 
@@ -1321,8 +1439,8 @@ func TestSwarmFloatPendingLead(t *testing.T) {
 	s.mu.Lock()
 	s.threads[0].IsRunning = true
 	s.mu.Unlock()
-	markSwarmFloatPending(leadID)
-	markSwarmFloatPendingSent(leadID)
+	markSwarmFloatPending(s, leadID)
+	markSwarmFloatPendingSent(s, leadID)
 	tt.Frame()
 
 	if !swarmFloatPendingFor(leadID) || !frame.scene.has() {
@@ -1332,6 +1450,7 @@ func TestSwarmFloatPendingLead(t *testing.T) {
 	s.mu.Lock()
 	s.threads[0].IsRunning = false
 	s.mu.Unlock()
+	s.publishCatalog()
 	tt.Frame()
 
 	if swarmFloatPendingFor(leadID) {
@@ -1342,7 +1461,7 @@ func TestSwarmFloatPendingLead(t *testing.T) {
 	}
 
 	// 用户点击关闭浮窗时应一并清除 pending。
-	markSwarmFloatPending(leadID)
+	markSwarmFloatPending(s, leadID)
 	tt.Frame()
 	if err := tt.Click("关闭编排面板"); err != nil {
 		t.Fatalf("点击关闭面板失败: %v", err)
@@ -1392,9 +1511,9 @@ func TestSwarmFloatHiddenWhenBeeSelected(t *testing.T) {
 	})
 
 	var frame swarmFloatFrame
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		frame = swarmFloatFrameFor(c, s)
-		renderSwarmBeeFloats(c, s)
+	tt := ui.NewTesterWith(func() {
+		frame = swarmFloatFrameFor(s)
+		renderSwarmBeeFloats(s)
 	}, 1600, 900, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true, TextScale: 1}})
 	tt.Frame()
 
@@ -1425,8 +1544,8 @@ func TestSwarmPanelStripMergedSwitcher(t *testing.T) {
 		swarmFloatMu.Unlock()
 	})
 
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		renderSwarmBeeFloats(c, s)
+	tt := ui.NewTesterWith(func() {
+		renderSwarmBeeFloats(s)
 	}, 1600, 900, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true, TextScale: 1}})
 	tt.Frame()
 
@@ -1437,13 +1556,13 @@ func TestSwarmPanelStripMergedSwitcher(t *testing.T) {
 	if _, ok := tt.AccessByRole(ui.RoleMenuButton, "子代理列表，共 2 个"); !ok {
 		t.Fatal("切换入口应具备菜单按钮无障碍角色")
 	}
-	nameRect, ok := tt.Find("Birch")
+	nameRect, ok := tt.Find("实现浮窗卡片")
 	if !ok {
-		t.Fatal("切换入口内应显示当前 bee 名字 Birch")
+		t.Fatal("切换入口内应显示当前 bee 任务标题 实现浮窗卡片")
 	}
 	if nameRect.X < switcherRect.X || nameRect.X+nameRect.W > switcherRect.X+switcherRect.W ||
 		nameRect.Y < switcherRect.Y || nameRect.Y+nameRect.H > switcherRect.Y+switcherRect.H {
-		t.Fatalf("当前 bee 名字 %+v 应位于切换入口 %+v 之内", nameRect, switcherRect)
+		t.Fatalf("当前 bee 任务标题 %+v 应位于切换入口 %+v 之内", nameRect, switcherRect)
 	}
 	if _, ok := tt.AccessByRole(ui.RoleButton, "Birch 面板，可拖动"); ok {
 		t.Fatal("顶栏拖拽空白区不应作为第二个切换/按钮入口")
@@ -1458,8 +1577,8 @@ func TestSwarmPanelStripMergedSwitcher(t *testing.T) {
 		t.Fatal("顶栏右侧应保留「关闭面板」按钮")
 	}
 
-	// 点击切换器内的当前 bee 名字，应打开 bees 菜单且不触发面板拖动。
-	if err := tt.Click("Birch"); err != nil {
+	// 点击切换器内的当前 bee 任务标题，应打开 bees 菜单且不触发面板拖动。
+	if err := tt.Click("实现浮窗卡片"); err != nil {
 		t.Fatalf("点击合并切换器失败: %v", err)
 	}
 	tt.Frame()
@@ -1469,7 +1588,8 @@ func TestSwarmPanelStripMergedSwitcher(t *testing.T) {
 		t.Fatalf("点击切换器后应打开 bees 菜单 %q", menuKey)
 	}
 	swarmFloatMu.Lock()
-	menuOpen := *swarmMenuOpen[leadID+"|"+string(teamPanelID)]
+	menuSig := swarmMenuOpen[leadID+"|"+string(teamPanelID)]
+	menuOpen := menuSig != nil && menuSig.Peek()
 	dragActive := len(swarmDragPos) > 0
 	dockBefore := swarmTeamDock[leadID]
 	swarmFloatMu.Unlock()
@@ -1487,7 +1607,7 @@ func TestSwarmPanelStripMergedSwitcher(t *testing.T) {
 	}
 
 	// 点菜单外空白收起菜单，再从拖动手柄的空白处把面板拖到左上角。
-	tt.ClickAt(10, 10)
+	tt.ClickAt(ui.Point{X: 10, Y: 10})
 	tt.Frame()
 
 	handleRect, ok := tt.Find("Birch 面板，可拖动")
@@ -1498,9 +1618,9 @@ func TestSwarmPanelStripMergedSwitcher(t *testing.T) {
 		t.Fatalf("空白拖动手柄 %+v 应位于切换器 %+v 右侧", handleRect, switcherRect)
 	}
 	hx, hy := handleRect.X+handleRect.W/2, handleRect.Y+handleRect.H/2
-	tt.Press(hx, hy)
-	tt.Move(hx-1000, hy-500)
-	tt.Release(hx-1000, hy-500)
+	tt.Press(ui.Point{X: hx, Y: hy}, 0)
+	tt.MoveTo(ui.Point{X: hx - 1000, Y: hy - 500})
+	tt.Release(ui.Point{X: hx - 1000, Y: hy - 500})
 	tt.Frame()
 
 	swarmFloatMu.Lock()
@@ -1523,7 +1643,7 @@ func TestSwarmPanelStripMergedSwitcher(t *testing.T) {
 	swarmPanelMu.Unlock()
 	tt.Frame()
 	tt.Advance(time.Second)
-	if tt.FramePending() {
+	if tt.FrameRequested() {
 		t.Fatal("全部子代理完成且静止后不应继续请求下一帧")
 	}
 
@@ -1536,7 +1656,7 @@ func TestSwarmPanelStripMergedSwitcher(t *testing.T) {
 	hp.setStateLocked(st2)
 	swarmPanelMu.Unlock()
 	tt.Frame()
-	if tt.FramePending() {
+	if tt.FrameRequested() {
 		t.Fatal("ReduceMotion 开启时状态切换不应继续请求下一帧")
 	}
 }
@@ -1586,9 +1706,9 @@ func TestSwarmFloatShowsClearedKeptOpenBee(t *testing.T) {
 	openSwarmFloatForBee(leadID, "bee-cleared")
 
 	var frame swarmFloatFrame
-	tt := ui.NewTester(func(c *ui.Context) {
-		frame = swarmFloatFrameFor(c, s)
-		renderSwarmBeeFloats(c, s)
+	tt := ui.NewTester(func() {
+		frame = swarmFloatFrameFor(s)
+		renderSwarmBeeFloats(s)
 	}, 1600, 900)
 	tt.Frame()
 
@@ -1602,7 +1722,7 @@ func TestSwarmFloatShowsClearedKeptOpenBee(t *testing.T) {
 	if !found {
 		t.Fatalf("浮窗帧应包含已清理但手动打开的子代理 bee-cleared，got=%+v", frame.bees)
 	}
-	if !tt.HasText("Dune") {
+	if !hasText(tt, "Dune") {
 		t.Fatalf("浮窗渲染应显示子线程名 Dune，texts=%v", tt.Texts())
 	}
 }
@@ -1647,21 +1767,20 @@ func TestSwarmFloatPulseGlow(t *testing.T) {
 	}
 
 	t.Run("脉冲期内重绘并在结束后停止", func(t *testing.T) {
-		prevReduce := appReduceMotion.Swap(false)
-		t.Cleanup(func() { appReduceMotion.Store(prevReduce) })
+		setAppReduceMotion(t, false)
 
 		const leadID = "lead-pulse-glow-normal"
 		s := setup(t, leadID)
 		openSwarmFloatForBee(leadID, "h-birch")
 
 		builds := 0
-		tt := ui.NewTester(func(c *ui.Context) {
+		tt := ui.NewTester(func() {
 			builds++
-			renderSwarmBeeFloats(c, s)
+			renderSwarmBeeFloats(s)
 		}, 1600, 900)
 		tt.Frame()
-		// p.After 走 repaintAt 定时器，不经由 FramePending 请求整窗重建。
-		if tt.FramePending() {
+		// p.After 走 repaintAt 定时器，不经由 FrameRequested 请求整窗重建。
+		if tt.FrameRequested() {
 			t.Fatal("打开浮窗后不应触发整窗帧循环")
 		}
 
@@ -1676,8 +1795,8 @@ func TestSwarmFloatPulseGlow(t *testing.T) {
 		}
 
 		tt.Advance(swarmPulseDuration)
-		if tt.FramePending() {
-			t.Fatal("越过 swarmPulseDuration 后 FramePending() 应为 false")
+		if tt.FrameRequested() {
+			t.Fatal("越过 swarmPulseDuration 后 FrameRequested() 应为 false")
 		}
 		swarmFloatMu.Lock()
 		glowDone := swarmPulseGlow[leadID+"|h-birch"].done
@@ -1696,8 +1815,8 @@ func TestSwarmFloatPulseGlow(t *testing.T) {
 		tt.Frame()
 		// 脉冲结束后重建视图时，卡片边框从强调色向常规边框做 DurBase 颜色过渡，推进后应完全静止。
 		tt.Advance(DurBase + 50*time.Millisecond)
-		if tt.FramePending() {
-			t.Fatal("光效及边框过渡结束后 FramePending() 应为 false")
+		if tt.FrameRequested() {
+			t.Fatal("光效及边框过渡结束后 FrameRequested() 应为 false")
 		}
 		afterRebuild := cloneImage(tt.Image())
 		tt.Advance(500 * time.Millisecond)
@@ -1707,23 +1826,22 @@ func TestSwarmFloatPulseGlow(t *testing.T) {
 	})
 
 	t.Run("减少动效开启时不因光效重绘", func(t *testing.T) {
-		prevReduce := appReduceMotion.Swap(true)
-		t.Cleanup(func() { appReduceMotion.Store(prevReduce) })
+		setAppReduceMotion(t, true)
 
 		const leadID = "lead-pulse-glow-reduced"
 		s := setup(t, leadID)
 		openSwarmFloatForBee(leadID, "h-birch")
 
-		tt := ui.NewTester(func(c *ui.Context) {
-			renderSwarmBeeFloats(c, s)
+		tt := ui.NewTester(func() {
+			renderSwarmBeeFloats(s)
 		}, 1600, 900)
 		tt.Frame()
-		if tt.FramePending() {
+		if tt.FrameRequested() {
 			t.Fatal("开启 reduceMotion 时不应因光效请求下一帧")
 		}
 		frame0 := cloneImage(tt.Image())
 		tt.Advance(500 * time.Millisecond)
-		if tt.FramePending() || bandDiffers(frame0, tt.Image(), frame0.Bounds()) {
+		if tt.FrameRequested() || bandDiffers(frame0, tt.Image(), frame0.Bounds()) {
 			t.Fatal("开启 reduceMotion 后推进时钟不应绘制或重绘光效")
 		}
 	})
@@ -1849,8 +1967,8 @@ func TestDismissSwarmFloatBee(t *testing.T) {
 		withFloatSettings(t, s, func(st *SettingsState) { st.cfg.Orchestration.AutoPopsBees = true })
 		t.Cleanup(func() { cleanLead("lead-thread-1") })
 
-		tt := ui.NewTester(func(c *ui.Context) {
-			renderSwarmBeeFloats(c, s)
+		tt := ui.NewTester(func() {
+			renderSwarmBeeFloats(s)
 		}, 1800, 900)
 		tt.Frame()
 
@@ -1867,11 +1985,375 @@ func TestDismissSwarmFloatBee(t *testing.T) {
 		if _, ok := tt.Find("关闭 Isle"); ok {
 			t.Fatal("点击关闭后 Isle 卡片按钮应消失")
 		}
-		if tt.HasText("Isle") {
-			t.Fatal("点击关闭后 Isle 卡片文本应消失")
+		if hasText(tt, "核对自适应布局") {
+			t.Fatal("点击关闭后 Isle 卡片任务标题应消失")
 		}
-		if !tt.HasText("Birch") {
-			t.Fatal("关闭独立卡片 Isle 后团队面板 Birch 应保持显示")
+		if !hasText(tt, "实现浮窗卡片") {
+			t.Fatal("关闭独立卡片 Isle 后团队面板 Birch 任务标题应保持显示")
 		}
 	})
+}
+
+func TestSwarmFloatFrameIgnoresFlyoutContext(t *testing.T) {
+	s := newFloatTestState(t)
+	hp := getSwarmPanelState(s)
+	swarmPanelMu.Lock()
+	st := hp.state
+	st.Bees = []SwarmBee{
+		{ThreadID: "h-birch", Name: "Birch", Task: "实现浮窗卡片", Status: "running", Activity: "编写代码中"},
+		{ThreadID: "h-isle", Name: "Isle", Task: "核对自适应布局", Status: "running", Activity: "运行中"},
+	}
+	hp.setStateLocked(st)
+	swarmPanelMu.Unlock()
+	withFloatSettings(t, s, func(st *SettingsState) { st.cfg.Orchestration.AutoPopsBees = true })
+
+	var mainCtx *ui.Context
+	var baseFrame swarmFloatFrame
+	ui.NewTester(func() {
+		mainCtx = ui.Current()
+		s.bindUIContext(mainCtx)
+		baseFrame = swarmFloatFrameFor(s)
+	}, 1600, 900)
+	if mainCtx == nil {
+		t.Fatal("主窗口上下文未就绪")
+	}
+
+	var flyoutCtx *ui.Context
+	var flyoutFrame swarmFloatFrame
+	k := appFlyoutPopoverKey{host: mainCtx, key: "test-swarm-float-frame-flyout"}
+	t.Cleanup(func() {
+		appFlyoutPopoverMu.Lock()
+		delete(appFlyoutPopovers, k)
+		appFlyoutPopoverMu.Unlock()
+	})
+	ui.NewTester(func() {
+		flyoutCtx = ui.Current()
+		appFlyoutPopoverMu.Lock()
+		appFlyoutPopovers[k] = &appFlyoutPopoverEntry{
+			appFlyout: appFlyout{
+				window: new(mygo.Window),
+				host:   flyoutCtx,
+			},
+		}
+		appFlyoutPopoverMu.Unlock()
+		s.bindUIContext(flyoutCtx)
+		flyoutFrame = swarmFloatFrameFor(s)
+	}, 320, 400)
+	if flyoutCtx == nil {
+		t.Fatal("浮层上下文未就绪")
+	}
+
+	autoID := autoPanelID("h-isle")
+	baseSlot, ok := baseFrame.scene.slots[autoID]
+	if !ok {
+		t.Fatalf("基准场景缺少自动面板 %v: slots=%+v", autoID, baseFrame.scene.slots)
+	}
+	flyoutSlot, ok := flyoutFrame.scene.slots[autoID]
+	if !ok {
+		t.Fatalf("浮层上下文场景缺少自动面板 %v: baseSlots=%+v flyoutSlots=%+v", autoID, baseFrame.scene.slots, flyoutFrame.scene.slots)
+	}
+	if flyoutSlot != baseSlot {
+		t.Fatalf("浮层上下文改变了自动面板槽位: got=%+v want=%+v", flyoutSlot, baseSlot)
+	}
+	if flyoutFrame.scene.reserve != baseFrame.scene.reserve {
+		t.Fatalf("浮层上下文改变了聊天列让出宽度: got=%+v want=%+v", flyoutFrame.scene.reserve, baseFrame.scene.reserve)
+	}
+}
+
+func TestSwarmFloatIgnoresNonLayoutSwarmUpdates(t *testing.T) {
+	s := newFloatTestState(t)
+	hp := getSwarmPanelState(s)
+	swarmPanelMu.Lock()
+	st := hp.state
+	st.Bees = []SwarmBee{
+		{ThreadID: "h-birch", Name: "Birch", Task: "实现浮窗卡片", Status: "running", Activity: "编写代码中", ToolCalls: 1},
+	}
+	hp.setStateLocked(st)
+	swarmPanelMu.Unlock()
+
+	var rowRenders int
+	prevHook := timelineRowRenderHook
+	timelineRowRenderHook = func(timelineItem) { rowRenders++ }
+	t.Cleanup(func() { timelineRowRenderHook = prevHook })
+
+	tt := ui.NewTesterWith(func() {
+		renderSwarmBeeFloats(s)
+	}, 1400, 900, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true, TextScale: 1}})
+	tt.Frame()
+	tt.Frame()
+	if !hasText(tt, "实现浮窗卡片") {
+		t.Fatalf("浮窗未显示任务标题 实现浮窗卡片: %v", tt.Texts())
+	}
+
+	rendersBefore := rowRenders
+	for i := 2; i <= 5; i++ {
+		swarmPanelMu.Lock()
+		next := hp.state
+		next.Bees = append([]SwarmBee(nil), next.Bees...)
+		next.Bees[0].ToolCalls = i
+		next.Bees[0].Tokens = i * 300
+		next.Bees[0].Activity = "工具运行中"
+		hp.setStateLocked(next)
+		swarmPanelMu.Unlock()
+
+		invalidateSwarmState(s)
+		tt.Frame()
+		tt.Frame()
+	}
+
+	if rowRenders != rendersBefore {
+		t.Fatalf("无关 swarm 轮询（ToolCalls/Activity）不应重建浮窗时间线行: before=%d after=%d", rendersBefore, rowRenders)
+	}
+}
+
+// TestSwarmFloatKeepsMainScrollbarAtRightEdge 验证存在右侧停靠的子代理浮窗时：
+// 主消息列表铺满主聊天区全宽（滚动条贴最右缘），而正文、输入框、迷你地图、跳到最新与查找条仍留在浮窗左侧。
+func TestSwarmFloatKeepsMainScrollbarAtRightEdge(t *testing.T) {
+	t.Setenv("MCODE_DATA", t.TempDir())
+	t.Cleanup(waitUIStateWrites)
+
+	const (
+		winW float32 = 1400
+		winH float32 = 800
+	)
+	fake := NewFakeClient()
+	var msgs []Message
+	for i := 0; i < 40; i++ {
+		msgs = append(msgs, Message{
+			ID:        fmt.Sprintf("u%02d", i),
+			Role:      "user",
+			Text:      fmt.Sprintf("消息-%02d", i),
+			TurnIndex: i + 1,
+			IsFinal:   true,
+		})
+	}
+	fake.SetMessages("t1", msgs)
+	fake.SetSwarmState("t1", SwarmState{
+		Available:    true,
+		Enabled:      true,
+		LeadThreadID: "t1",
+		Bees: []SwarmBee{
+			{ThreadID: "h-birch", Name: "Birch", Task: "检查主滚动条", Status: "running", Activity: "运行中"},
+		},
+	})
+
+	t.Cleanup(func() {
+		swarmFloatMu.Lock()
+		delete(swarmFloatPanelDismissed, "t1")
+		delete(swarmFloatDismissedBees, "t1")
+		delete(swarmSelectedBeeID, "t1")
+		delete(swarmBeeDoneSince, "t1")
+		delete(swarmBeeAutoHideHandled, "t1")
+		delete(swarmBeeSeenActive, "t1")
+		delete(swarmBeeKeptOpen, "t1")
+		for key, timer := range swarmAutoHideTimers {
+			if strings.HasPrefix(key, "t1|") {
+				timer.Stop()
+				delete(swarmAutoHideTimers, key)
+			}
+		}
+		swarmFloatMu.Unlock()
+	})
+
+	state, view := buildRoot(fake, WithInitialThread("t1"))
+	t.Cleanup(func() {
+		closeEmbeddedBees(state)
+		state.close()
+	})
+	state.loadSwarm("t1")
+
+	var frame swarmFloatFrame
+	tt := ui.NewTesterWith(func() {
+		c := ui.Current()
+		view()
+		ui.Effect(func() {
+			_ = swarmStateSignal(state).Get()
+			_ = c.Size().Get()
+			frame = ui.Untrack(func() swarmFloatFrame { return swarmFloatFrameFor(state) })
+		})
+	}, winW, winH, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true, TextScale: 1}})
+	dragLabel := locale.T("swmFloatDragA11y", "name", "Birch")
+	waitFor(t, tt, func() bool {
+		state.mu.Lock()
+		dockH := state.chatBottomDockH
+		listRect := state.chatListBounds
+		state.mu.Unlock()
+		_, hasPanel := tt.Find(dragLabel)
+		return dockH > 0 && listRect.W > 0 && hasPanel && state.chatList.AtEnd() && hasText(tt, "消息-39")
+	})
+
+	tt.Advance(500 * time.Millisecond)
+	tt.Frame()
+
+	rest, ok := frame.scene.restOrigin(teamPanelID)
+	if !ok {
+		t.Fatalf("未找到团队浮窗停靠位置: slots=%+v", frame.scene.slots)
+	}
+	panelLeft := frame.mainLeft + rest.x
+	panelW := frame.scene.layout.width()
+	panelRight := panelLeft + panelW
+	panelTop := rest.y
+
+	handleRect, ok := tt.Find(dragLabel)
+	if !ok {
+		t.Fatalf("找不到子代理浮窗拖动手柄 %q", dragLabel)
+	}
+	if handleRect.X < panelLeft-1 || handleRect.X+handleRect.W > panelRight+1 {
+		t.Fatalf("浮窗句柄 %+v 超出理论停靠区间 [%.1f, %.1f]", handleRect, panelLeft, panelRight)
+	}
+
+	state.mu.Lock()
+	listRect := state.chatListBounds
+	state.mu.Unlock()
+	listRight := listRect.X + listRect.W
+	if math.Abs(float64(listRight-winW)) > 1 {
+		t.Fatalf("message-list 右缘 %.1f 应贴近窗口右缘 %.1f", listRight, winW)
+	}
+	if listRight <= panelRight {
+		t.Fatalf("message-list 右缘 %.1f 应位于浮窗右缘 %.1f 右侧", listRight, panelRight)
+	}
+
+	lastMsgRect, ok := tt.Find("消息-39")
+	if !ok {
+		t.Fatalf("找不到最新消息 消息-39")
+	}
+	if lastMsgRect.X+lastMsgRect.W > panelLeft {
+		t.Fatalf("最新消息右缘 %.1f 不应越过浮窗左缘 %.1f", lastMsgRect.X+lastMsgRect.W, panelLeft)
+	}
+
+	// 子代理浮窗也有同名内嵌输入框，改用主输入框独有的交互模式按钮定位主输入框。
+	modeRect, ok := tt.Find(locale.T("miscModeBuild"))
+	if !ok {
+		t.Fatalf("找不到主输入框模式按钮")
+	}
+	if modeRect.X+modeRect.W > panelLeft {
+		t.Fatalf("主输入框控件右缘 %.1f 不应越过浮窗左缘 %.1f", modeRect.X+modeRect.W, panelLeft)
+	}
+
+	minimapRect, ok := tt.Find(locale.T("tlMinimapLabel"))
+	if !ok {
+		t.Fatalf("找不到时间线迷你地图")
+	}
+	if minimapRect.X+minimapRect.W > panelLeft {
+		t.Fatalf("迷你地图右缘 %.1f 不应越过浮窗左缘 %.1f", minimapRect.X+minimapRect.W, panelLeft)
+	}
+
+	// 在浮窗上方的空白背景区滚动鼠标滚轮，应滚动主聊天并展示「跳到最新」于浮窗左侧。
+	scrollPtY := max(HeaderHeight+24, panelTop-24)
+	if scrollPtY >= panelTop {
+		t.Fatalf("浮窗上方留白不足以测试滚轮穿透: panelTop=%.1f HeaderHeight=%.1f", panelTop, HeaderHeight)
+	}
+	tt.Scroll(ui.Point{X: panelLeft + panelW/2, Y: scrollPtY}, 0, -1200)
+	tt.Frame()
+	if state.chatList.AtEnd() {
+		t.Fatalf("在浮窗上方空白区滚动应滚动主聊天列表离开底部")
+	}
+
+	jumpRect, ok := tt.Find(locale.T("cmpChatJumpToLatest"))
+	if !ok {
+		t.Fatalf("离开底部后应显示跳到最新按钮")
+	}
+	if jumpRect.X+jumpRect.W > panelLeft {
+		t.Fatalf("跳到最新按钮右缘 %.1f 不应越过浮窗左缘 %.1f", jumpRect.X+jumpRect.W, panelLeft)
+	}
+
+	// 会话内查找条也应停留在主聊天列内（浮窗左侧）。
+	state.openChatFind()
+	tt.Frame()
+	findInputRect, ok := tt.Find(locale.T("cmpFindInChat"))
+	if !ok {
+		t.Fatalf("找不到会话内查找输入框")
+	}
+	findCloseRect, ok := tt.Find(locale.T("cmpFindCloseEsc"))
+	if !ok {
+		t.Fatalf("找不到会话内查找关闭按钮")
+	}
+	if findInputRect.X+findInputRect.W > panelLeft || findCloseRect.X+findCloseRect.W > panelLeft {
+		t.Fatalf("查找条（input=%.1f close=%.1f）不应越过浮窗左缘 %.1f", findInputRect.X+findInputRect.W, findCloseRect.X+findCloseRect.W, panelLeft)
+	}
+
+	assertReactiveClean(t, tt, "chat.go")
+}
+
+// TestSwarmFloatStripLongChineseTaskNarrow 验证窄浮窗与时间线胶囊在长中文任务标题下完整截断且不重叠。
+func TestSwarmFloatStripLongChineseTaskNarrow(t *testing.T) {
+	fake := NewFakeClient()
+	s := newChatState(fake)
+	const leadID = "lead-long-zh-task"
+	s.selectedThreadID = leadID
+	longTask := strings.Repeat("排查右栏提交后改动列表未刷新问题", 4)
+	hp := getSwarmPanelState(s)
+	swarmPanelMu.Lock()
+	hp.loadedFor = leadID
+	hp.setStateLocked(SwarmState{
+		Available:    true,
+		Enabled:      true,
+		LeadThreadID: leadID,
+		Bees: []SwarmBee{
+			{
+				ThreadID:  "bee-long-zh",
+				Index:     1,
+				Name:      "Cora",
+				Task:      longTask,
+				Status:    "running",
+				StartedAt: time.Now().Add(-531 * time.Second),
+			},
+		},
+	})
+	swarmPanelMu.Unlock()
+
+	reset := func() {
+		swarmFloatMu.Lock()
+		delete(swarmFloatPanelDismissed, leadID)
+		delete(swarmFloatDismissedBees, leadID)
+		delete(swarmBeeDoneSince, leadID)
+		delete(swarmBeeAutoHideHandled, leadID)
+		delete(swarmBeeSeenActive, leadID)
+		delete(swarmBeeKeptOpen, leadID)
+		delete(swarmMenuOpen, leadID+"|"+string(teamPanelID))
+		delete(swarmSelectedBeeID, leadID)
+		swarmFloatMu.Unlock()
+	}
+	reset()
+	swarmFloatMu.Lock()
+	swarmBeeSeenActive[leadID] = map[string]bool{"bee-long-zh": true}
+	swarmFloatMu.Unlock()
+	t.Cleanup(func() {
+		closeEmbeddedBees(s)
+		reset()
+		s.close()
+	})
+
+	const winW float32 = 420
+	const winH float32 = 600
+	tt := ui.NewTesterWith(func() {
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			renderSwarmTimelineCapsules(s, swarmCapsuleRowID, leadID, hp.state.Bees)
+			renderSwarmBeeFloats(s)
+		})
+	}, winW, winH, ui.TesterOptions{ReduceMotion: true, Preferences: ui.Preferences{TextScale: 1}})
+	tt.Frame()
+
+	winBounds := ui.Rect{X: 0, Y: 0, W: winW, H: winH}
+	countRect, ok := tt.Find("子代理列表，共 1 个")
+	if !ok {
+		t.Fatal("未找到浮窗切换器")
+	}
+	popRect, ok := tt.Find("在独立窗口打开 Cora")
+	if !ok {
+		t.Fatal("未找到独立窗口按钮")
+	}
+	closeRect, ok := tt.Find("关闭面板")
+	if !ok {
+		t.Fatal("未找到关闭面板按钮")
+	}
+	assertInsideBounds(t, "switcher", countRect, winBounds)
+	assertInsideBounds(t, "pop", popRect, winBounds)
+	assertInsideBounds(t, "close", closeRect, winBounds)
+	assertNoHorizOverlap(t, "switcher", countRect, "pop", popRect)
+	assertNoHorizOverlap(t, "pop", popRect, "close", closeRect)
+	if !hasText(tt, longTask) {
+		t.Fatalf("应显示长中文任务标题，texts=%v", tt.Texts())
+	}
+	assertReactiveClean(t, tt, "swarm_bee_floats.go", "swarm_timeline_capsule.go")
 }

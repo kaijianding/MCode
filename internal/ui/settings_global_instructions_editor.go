@@ -4,9 +4,11 @@ import (
 	"os"
 	"path/filepath"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 
+	"mcode/internal/config"
 	"mcode/internal/locale"
 )
 
@@ -41,7 +43,7 @@ func openGlobalInstructionsEditor(st *SettingsState) {
 	buf.SetLanguage(editor.LanguageFor(langPath))
 	edState := &editor.State{
 		Buffer:      buf,
-		Font:        ui.Font{Family: codeFontFamily(appCfg), Size: codeFontSize()},
+		Font:        editor.Font{Family: codeFontFamily(appCfg), Size: codeFontSize()},
 		LineNumbers: editor.LineNumbersOn,
 		ReadOnly:    false,
 		SoftWrap:    true,
@@ -57,7 +59,7 @@ func openGlobalInstructionsEditor(st *SettingsState) {
 	if loadErr != nil {
 		st.noteError(loadErr.Error())
 	}
-	st.invalidate()
+	st.publish(settingsDomainPage)
 }
 
 func saveGlobalInstructionsEditor(st *SettingsState) bool {
@@ -75,7 +77,7 @@ func saveGlobalInstructionsEditor(st *SettingsState) bool {
 		if err := st.loadGlobalInstructions(); err != nil {
 			st.mu.Unlock()
 			st.noteError(err.Error())
-			st.invalidate()
+			st.publish(settingsDomainPage)
 			return false
 		}
 	}
@@ -85,7 +87,7 @@ func saveGlobalInstructionsEditor(st *SettingsState) bool {
 
 	st.noteTextEdit()
 	if !st.flushTextSave(true) {
-		st.invalidate()
+		st.publish(settingsDomainPage)
 		return false
 	}
 
@@ -95,7 +97,7 @@ func saveGlobalInstructionsEditor(st *SettingsState) bool {
 		ed.Buffer.MarkSaved()
 	}
 	st.mu.Unlock()
-	st.invalidate()
+	st.publish(settingsDomainPage)
 	return true
 }
 
@@ -114,12 +116,12 @@ func requestCloseGlobalInstructionsEditor(st *SettingsState) {
 		st.globalInstructionsEditor = globalInstructionsEditorState{}
 		st.mu.Unlock()
 		modalDragReset(modalDragGlobalInstructionsEditor)
-		st.invalidate()
+		st.publish(settingsDomainPage)
 		return
 	}
 	st.globalInstructionsEditor.confirm = true
 	st.mu.Unlock()
-	st.invalidate()
+	st.publish(settingsDomainPage)
 }
 
 func closeGlobalInstructionsEditor(st *SettingsState) {
@@ -130,191 +132,278 @@ func closeGlobalInstructionsEditor(st *SettingsState) {
 	st.globalInstructionsEditor = globalInstructionsEditorState{}
 	st.mu.Unlock()
 	modalDragReset(modalDragGlobalInstructionsEditor)
-	st.invalidate()
+	st.publish(settingsDomainPage)
 }
 
-func renderGlobalInstructionsEditor(c *ui.Context, st *SettingsState) {
+func renderGlobalInstructionsEditor(st *SettingsState) {
 	if st == nil {
 		return
 	}
-	st.mu.Lock()
-	open := st.globalInstructionsEditor.open
-	confirmOpenBefore := st.globalInstructionsEditor.confirm
-	ed := st.globalInstructionsEditor.state
-	base := st.globalInstructionsEditor.base
-	path := st.globalInstructions.path
-	inlineDirty := st.globalInstructions.dirty
-	st.mu.Unlock()
+	c := ui.Current()
+	winSize := c.Size()
 
-	if !open || ed == nil || ed.Buffer == nil {
-		modalDragReset(modalDragGlobalInstructionsEditor)
-		RenderConfirmDialog(c, ConfirmDialog{
-			Key:  modalDragGlobalInstructionsEditor + "-discard",
-			Open: false,
-		})
-		return
+	snapshot := func() (open, confirmOpen bool, ed *editor.State, base, path string, inlineDirty bool) {
+		st.mu.Lock()
+		defer st.mu.Unlock()
+		return st.globalInstructionsEditor.open,
+			st.globalInstructionsEditor.confirm,
+			st.globalInstructionsEditor.state,
+			st.globalInstructionsEditor.base,
+			st.globalInstructions.path,
+			st.globalInstructions.dirty
+	}
+	syncOpen := func() bool {
+		st.domainSignal(settingsDomainPage).Get()
+		open, _, ed, _, _, _ := snapshot()
+		return open && ed != nil && ed.Buffer != nil
 	}
 
-	st.cfgMu.Lock()
-	errMsg := st.errorMessage
-	st.cfgMu.Unlock()
-
-	modified := ed.Buffer.String() != base || inlineDirty
-	displayPath := formatDisplayPathHome(path)
-	winW, winH := c.Size()
-	width, height := modalResizeSize(
-		modalDragGlobalInstructionsEditor,
-		globalInstructionsEditorMaxW,
-		globalInstructionsEditorMaxH,
-		globalInstructionsEditorMinW,
-		globalInstructionsEditorMinH,
-		winW,
-		winH,
-	)
-
-	dialogOpen := true
-	Sheet(c, SheetProps{
-		Key:     modalDragGlobalInstructionsEditor,
-		CardKey: "global-instructions-editor-card",
-		Label:   locale.T("setExtGlobalInstrEditor"),
-		Open:    &dialogOpen,
-		Width:   width,
-		Height:  height,
-	}, func() {
-		modalDragHandle(c, modalDragGlobalInstructionsEditor, ui.Row(c.Key("global-instructions-editor-head")).
-			Padding(Space4, Space5).
-			AlignItems(ui.Center).
-			Gap(Space3).
-			Shrink(0)).Children(func() {
-			ui.Text(c, "AGENTS.md").
-				FontSize(uiFont(TypeTitle)).
-				FontWeight(600).
-				TextColor(ThemePrimaryText(c)).
-				SingleLine()
-			if modified {
-				dotStatus := StatusAttention
-				Capsule(c, CapsuleProps{
-					Key:        "global-instructions-editor-dirty",
-					Text:       locale.T("setExtUnsaved"),
-					LeadingDot: &dotStatus,
-					Tone:       ToneWarning,
-					Size:       ControlXS,
-				})
+	openSig := ui.NewSignal(ui.Untrack(syncOpen))
+	ui.Watch(syncOpen, func(on, _ bool) {
+		openSig.Set(on)
+	})
+	ui.Watch(openSig.Get, func(on, prev bool) {
+		if prev && !on {
+			open, confirmOpen, _, _, _, _ := snapshot()
+			if open && !confirmOpen {
+				requestCloseGlobalInstructionsEditor(st)
+				stillOpen, _, _, _, _, _ := snapshot()
+				if stillOpen {
+					openSig.Set(true)
+				}
 			}
-			if displayPath != "" {
-				Button(c, ButtonOpts{
-					Key:     "global-instructions-editor-path",
-					Text:    displayPath,
-					Icon:    IconFolderOpen(),
-					Variant: ButtonGhost,
-					Size:    ControlSM,
-					Tooltip: displayPath,
-					OnClick: func() { revealGlobalInstructionsPath(path) },
-				})
-			}
-			ui.Spacer(c)
-			IconButton(c, IconButtonProps{
-				Key:     "global-instructions-editor-close",
-				Icon:    IconX(),
-				Label:   locale.T("setExtCloseEditor"),
-				Size:    ControlSM,
-				Variant: ButtonGhost,
-				OnClick: func() { requestCloseGlobalInstructionsEditor(st) },
-			}).Shrink(0).Cursor(ui.CursorPointer)
-		})
-
-		ui.Box(c.Key("global-instructions-editor-head-rule")).
-			Height(Hairline).
-			Background(ThemeHairline(c)).
-			Shrink(0)
-
-		if errMsg != "" {
-			ui.Row(c.Key("global-instructions-editor-error")).
-				FillWidth().
-				Padding(Space2, Space5).
-				Background(ThemeDanger(c).Alpha(0.15)).
-				Shrink(0).
-				Children(func() {
-					ui.Text(c, errMsg).
-						FontSize(uiFont(TypeFootnote)).
-						TextColor(ThemeDanger(c))
-				})
 		}
+	})
 
-		ui.Column(c.Key("global-instructions-editor-body")).
-			Grow(1).
-			FillWidth().
-			MinWidth(0).
-			MinHeight(0).
-			Background(ThemeSurfaceCanvas(c)).
-			Clip().
-			Children(func() {
-				editor.View(c.Key("global-instructions-editor-view"), ed).
-					Grow(1).
-					FillWidth().
-					MinWidth(0).
-					MinHeight(0)
+	modalDragModal(modalDragGlobalInstructionsEditor, openSig, func() {
+		st.mu.Lock()
+		current := &st.globalInstructionsEditor
+		old := current.state
+		if old == nil || old.Buffer == nil {
+			st.mu.Unlock()
+			return
+		}
+		ed := old
+		if current.mounted {
+			// 主题切换先挂载新视图，旧视图清理时会清空 Editor State 的挂载数据。
+			ed = &editor.State{
+				Buffer:      old.Buffer,
+				Font:        old.Font,
+				LineNumbers: old.LineNumbers,
+				ReadOnly:    old.ReadOnly,
+				SoftWrap:    old.SoftWrap,
+				Label:       old.Label,
+			}
+			current.state = ed
+		}
+		current.mounted = true
+		path := st.globalInstructions.path
+		st.mu.Unlock()
+
+		if ed != old {
+			ui.Untrack(func() struct{} {
+				ed.SetSelections(old.Selections()...)
+				if y := old.ScrollY(); y != 0 {
+					ed.SetScrollY(y)
+				}
+				if x := old.ScrollX(); x != 0 {
+					ed.SetScrollX(x)
+				}
+				return struct{}{}
 			})
+		}
+		ui.OnCleanup(func() {
+			st.mu.Lock()
+			defer st.mu.Unlock()
+			if st.globalInstructionsEditor.state == ed {
+				st.globalInstructionsEditor.mounted = false
+			}
+		})
 
-		ui.Box(c.Key("global-instructions-editor-foot-rule")).
-			Height(Hairline).
-			Background(ThemeHairline(c)).
-			Shrink(0)
+		ui.Shortcut(ui.Cmd, ui.KeyS, func() {
+			_, confirmOpen, _, _, _, _ := snapshot()
+			if !confirmOpen {
+				saveGlobalInstructionsEditor(st)
+			}
+		})
 
-		ui.Row(c.Key("global-instructions-editor-footer")).
-			FillWidth().
-			Padding(Space3, Space5).
-			AlignItems(ui.Center).
-			Gap(Space3).
-			Shrink(0).
-			Children(func() {
-				ui.Spacer(c)
-				Button(c, ButtonOpts{
-					Key:     "global-instructions-editor-cancel",
-					Text:    locale.T("commonCancel"),
-					Variant: ButtonSecondary,
-					OnClick: func() { requestCloseGlobalInstructionsEditor(st) },
-				})
-				Button(c, ButtonOpts{
-					Key:     "global-instructions-editor-save",
-					Text:    locale.T("commonSave"),
-					Variant: ButtonPrimary,
-					OnClick: func() { saveGlobalInstructionsEditor(st) },
-				})
-			})
-
-		modalResizeGripsMin(
-			c,
-			modalDragGlobalInstructionsEditor,
-			width,
-			height,
-			globalInstructionsEditorMinW,
-			globalInstructionsEditorMinH,
+		displayPath := formatDisplayPathHome(path)
+		cardMotion := settingsSheetTransition()
+		editorDim := func() (float32, float32) {
+			sz := winSize.Get()
+			return modalResizeSize(
+				modalDragGlobalInstructionsEditor,
+				globalInstructionsEditorMaxW,
+				globalInstructionsEditorMaxH,
+				globalInstructionsEditorMinW,
+				globalInstructionsEditorMinH,
+				sz.Width,
+				sz.Height,
+			)
+		}
+		card := ui.Column().Key("global-instructions-editor-card").Label(locale.T("setExtGlobalInstrEditor")).Style(
+			s.Width(func() float32 { w, _ := editorDim(); return w }),
+			s.Height(func() float32 { _, h := editorDim(); return h }),
+			s.Radius(RadiusLG), s.Background(s.Palette.Background), s.BorderWidth(Hairline), s.BorderColor(ThemeHairline), s.Overflow(s.Clip),
+			elevationShadowAttr(ElevDialog), cardMotion,
 		)
-	}).Clip()
 
-	if !confirmOpenBefore && c.Shortcut(ui.Cmd, ui.KeyS) {
-		saveGlobalInstructionsEditor(st)
-	}
-	if !dialogOpen && !confirmOpenBefore {
-		requestCloseGlobalInstructionsEditor(st)
-	}
+		card.Children(func() {
+			modalDragHandle(modalDragGlobalInstructionsEditor, ui.Row().Key("global-instructions-editor-head").
+				Style(s.Padding(Space4, Space5), s.Align(s.Center), s.Gap(Space3), s.NoShrink(true), modalDragHandleStyle)).Children(func() {
+				ui.Text("AGENTS.md").
+					Style(s.FontSize(uiFontBind(TypeTitle)), s.FontWeight(600), s.TextColor(s.Palette.Text), s.SingleLine(true))
+				ui.Show(func() bool {
+					st.domainSignal(settingsDomainPage).Get()
+					_, _, curEd, base, _, inlineDirty := snapshot()
+					if curEd == nil || curEd.Buffer == nil {
+						return false
+					}
+					curEd.Version()
+					return curEd.Buffer.String() != base || inlineDirty
+				}, func() {
+					dotStatus := StatusAttention
+					Capsule(CapsuleProps{
+						Key:        "global-instructions-editor-dirty",
+						Text:       locale.T("setExtUnsaved"),
+						LeadingDot: &dotStatus,
+						Tone:       ToneWarning,
+						Size:       ControlXS,
+					})
+				})
+				if displayPath != "" {
+					Button(ButtonOpts{
+						Key:     "global-instructions-editor-path",
+						Text:    displayPath,
+						Icon:    IconFolderOpen(),
+						Variant: ButtonGhost,
+						Size:    ControlSM,
+						Tooltip: displayPath,
+						OnClick: func() { revealGlobalInstructionsPath(path) },
+					})
+				}
+				ui.Spacer()
+				IconButton(IconButtonProps{
+					Key:     "global-instructions-editor-close",
+					Icon:    IconX(),
+					Label:   locale.T("setExtCloseEditor"),
+					Size:    ControlSM,
+					Variant: ButtonGhost,
+					OnClick: func() { requestCloseGlobalInstructionsEditor(st) },
+				}).Style(s.NoShrink(true), s.Cursor(s.CursorPointer))
+			})
 
-	RenderConfirmDialog(c, ConfirmDialog{
+			ui.Box().Key("global-instructions-editor-head-rule").
+				Style(s.Height(Hairline), s.Background(s.Palette.Text.Alpha(0.10)), s.NoShrink(true))
+
+			errMsgFn := func() string {
+				st.domainSignal(settingsDomainPage).Get()
+				st.domainSignal(settingsDomainCfg).Get()
+				st.cfgMu.Lock()
+				defer st.cfgMu.Unlock()
+				return st.errorMessage
+			}
+			ui.Show(func() bool { return errMsgFn() != "" }, func() {
+				ui.Row().Key("global-instructions-editor-error").
+					Style(s.Width(s.Fill), s.Padding(Space2, Space5), s.Background(s.Palette.Danger.Alpha(0.15)), s.NoShrink(true)).
+					Children(func() {
+						ui.Text(errMsgFn).
+							Style(s.FontSize(uiFontBind(TypeFootnote)), s.TextColor(s.Palette.Danger))
+					})
+			})
+
+			ui.Column().Key("global-instructions-editor-body").
+				Style(s.Grow(1), s.Width(s.Fill), s.MinWidth(0), s.MinHeight(0), s.Background(s.Palette.Background), s.Overflow(s.Clip)).
+				Children(func() {
+					editor.View(ed).Key("global-instructions-editor-view").
+						Style(s.Grow(1), s.Width(s.Fill), s.MinWidth(0), s.MinHeight(0))
+					type edFontKey struct {
+						family string
+						size   float32
+					}
+					ui.Watch(func() edFontKey {
+						_ = activeTheme()
+						var appCfg config.AppearanceConfig
+						st.cfgMu.Lock()
+						appCfg = st.cfg.Appearance
+						st.cfgMu.Unlock()
+						return edFontKey{family: codeFontFamily(appCfg), size: codeFontSize()}
+					}, func(k, _ edFontKey) {
+						if ed.Font.Family != k.family || ed.Font.Size != k.size {
+							ed.Font.Family = k.family
+							ed.Font.Size = k.size
+							ed.Refresh()
+						}
+					})
+				})
+
+			ui.Box().Key("global-instructions-editor-foot-rule").
+				Style(s.Height(Hairline), s.Background(s.Palette.Text.Alpha(0.10)), s.NoShrink(true))
+
+			ui.Row().Key("global-instructions-editor-footer").
+				Style(s.Width(s.Fill), s.Padding(Space3, Space5), s.Align(s.Center), s.Gap(Space3), s.NoShrink(true)).
+				Children(func() {
+					ui.Spacer()
+					Button(ButtonOpts{
+						Key:     "global-instructions-editor-cancel",
+						Text:    locale.T("commonCancel"),
+						Variant: ButtonSecondary,
+						OnClick: func() { requestCloseGlobalInstructionsEditor(st) },
+					})
+					Button(ButtonOpts{
+						Key:     "global-instructions-editor-save",
+						Text:    locale.T("commonSave"),
+						Variant: ButtonPrimary,
+						OnClick: func() { saveGlobalInstructionsEditor(st) },
+					})
+				})
+
+			sz := winSize.Peek()
+			initW, initH := modalResizeSizePeek(
+				modalDragGlobalInstructionsEditor,
+				globalInstructionsEditorMaxW,
+				globalInstructionsEditorMaxH,
+				globalInstructionsEditorMinW,
+				globalInstructionsEditorMinH,
+				sz.Width,
+				sz.Height,
+			)
+			modalResizeGripsMin(
+				modalDragGlobalInstructionsEditor,
+				initW,
+				initH,
+				globalInstructionsEditorMinW,
+				globalInstructionsEditorMinH,
+			)
+		})
+	})
+
+	readConfirmOpen := func() bool {
+		st.domainSignal(settingsDomainPage).Get()
+		open, confirmOpen, ed, _, _, _ := snapshot()
+		return open && ed != nil && ed.Buffer != nil && confirmOpen
+	}
+	confirmOpenSig := ui.NewSignal(ui.Untrack(readConfirmOpen))
+	ui.Watch(readConfirmOpen, func(v, _ bool) {
+		confirmOpenSig.Set(v)
+	})
+	RenderConfirmDialog(ConfirmDialog{
 		Key:          modalDragGlobalInstructionsEditor + "-discard",
-		Open:         confirmOpenBefore,
+		Open:         confirmOpenSig,
 		Tone:         ConfirmDanger,
 		Title:        locale.T("setExtDiscardUnsavedTitle"),
 		Body:         locale.T("setExtDiscardUnsavedBody"),
 		ConfirmLabel: locale.T("setExtDiscard"),
 		CancelLabel:  locale.T("setExtKeepEditing"),
 		OnCancel: func() {
+			confirmOpenSig.Set(false)
 			st.mu.Lock()
 			st.globalInstructionsEditor.confirm = false
 			st.mu.Unlock()
-			st.invalidate()
+			st.publish(settingsDomainPage)
 		},
 		OnConfirm: func() {
+			confirmOpenSig.Set(false)
 			closeGlobalInstructionsEditor(st)
 		},
 	})

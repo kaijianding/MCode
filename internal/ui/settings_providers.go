@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mcode/internal/config"
@@ -268,7 +269,7 @@ func loadCustomEndpoints(st *SettingsState) {
 	st.endpoints.loading = true
 	st.endpoints.err = ""
 	st.mu.Unlock()
-	st.invalidate()
+	st.publishIfBound(settingsDomainProviders)
 
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), settingsRPCTimeout)
@@ -286,7 +287,7 @@ func loadCustomEndpoints(st *SettingsState) {
 			st.endpoints.endpoints = list
 		}
 		st.mu.Unlock()
-		st.invalidate()
+		st.publish(settingsDomainProviders)
 	}()
 }
 
@@ -308,7 +309,7 @@ func saveCustomEndpoint(st *SettingsState) {
 	st.endpoints.saving = true
 	st.endpoints.editErr = ""
 	st.mu.Unlock()
-	st.invalidate()
+	st.publish(settingsDomainProviders)
 
 	go func() {
 		saved, err := client.SaveCustomEndpoint(context.Background(), ep, apiKey, webKey)
@@ -317,7 +318,7 @@ func saveCustomEndpoint(st *SettingsState) {
 			st.endpoints.saving = false
 			st.endpoints.editErr = err.Error()
 			st.mu.Unlock()
-			st.invalidate()
+			st.publish(settingsDomainProviders)
 			return
 		}
 
@@ -347,7 +348,7 @@ func saveCustomEndpoint(st *SettingsState) {
 			st.refreshModels()
 		}
 		st.markSaved()
-		st.invalidate()
+		st.publish(settingsDomainProviders)
 	}()
 }
 
@@ -372,7 +373,7 @@ func deleteCustomEndpoint(st *SettingsState, id string) {
 		}
 	}
 	st.mu.Unlock()
-	st.invalidate()
+	st.publish(settingsDomainProviders)
 
 	go func() {
 		err := client.DeleteCustomEndpoint(context.Background(), id)
@@ -381,7 +382,7 @@ func deleteCustomEndpoint(st *SettingsState, id string) {
 			st.endpoints.deletingID = ""
 			st.endpoints.err = err.Error()
 			st.mu.Unlock()
-			st.invalidate()
+			st.publish(settingsDomainProviders)
 			return
 		}
 
@@ -411,7 +412,7 @@ func deleteCustomEndpoint(st *SettingsState, id string) {
 		if wasMagpie {
 			refreshMagpieGatewaySnapshots(st, client)
 		}
-		st.invalidate()
+		st.publish(settingsDomainProviders)
 	}()
 }
 
@@ -443,7 +444,7 @@ func toggleCustomEndpointEnabled(st *SettingsState, ep CustomEndpoint, enabled b
 		}
 	}
 	st.mu.Unlock()
-	st.invalidate()
+	st.publish(settingsDomainProviders)
 
 	go func() {
 		// ep 是列表里读回的完整端点，PersonaWebURL/PersonasJSON/PersonaRules/QuotaProviders 随原值写回；
@@ -463,7 +464,7 @@ func toggleCustomEndpointEnabled(st *SettingsState, ep CustomEndpoint, enabled b
 				st.endpoints.editEnabled = draftEnabled
 			}
 			st.mu.Unlock()
-			st.invalidate()
+			st.publish(settingsDomainProviders)
 			return
 		}
 
@@ -489,7 +490,7 @@ func toggleCustomEndpointEnabled(st *SettingsState, ep CustomEndpoint, enabled b
 		if ep.Magpie {
 			refreshMagpieGatewaySnapshots(st, client)
 		}
-		st.invalidate()
+		st.publish(settingsDomainProviders)
 	}()
 }
 
@@ -510,7 +511,7 @@ func testCustomEndpoint(st *SettingsState) {
 	st.endpoints.testResult = nil
 	st.endpoints.testErr = ""
 	st.mu.Unlock()
-	st.invalidate()
+	st.publish(settingsDomainProviders)
 
 	go func() {
 		res, err := client.TestCustomEndpoint(context.Background(), ep, apiKey)
@@ -524,7 +525,7 @@ func testCustomEndpoint(st *SettingsState) {
 			st.endpoints.testResult = &res
 		}
 		st.mu.Unlock()
-		st.invalidate()
+		st.publish(settingsDomainProviders)
 	}()
 }
 
@@ -546,7 +547,7 @@ func testMagpiePersonas(st *SettingsState) {
 	st.endpoints.personaTestShown = false
 	st.endpoints.personaTestErr = ""
 	st.mu.Unlock()
-	st.invalidate()
+	st.publish(settingsDomainProviders)
 
 	go func() {
 		res, err := client.TestMagpiePersonas(context.Background(), ep, webKey)
@@ -561,7 +562,7 @@ func testMagpiePersonas(st *SettingsState) {
 			st.endpoints.personaTestShown = true
 		}
 		st.mu.Unlock()
-		st.invalidate()
+		st.publish(settingsDomainProviders)
 	}()
 }
 
@@ -580,7 +581,7 @@ func loadMagpieQuotaProviders(st *SettingsState, endpointID string) {
 	st.endpoints.quotaProviderErr = ""
 	st.endpoints.quotaProviderLoadedFor = endpointID
 	st.mu.Unlock()
-	st.invalidate()
+	st.publishIfBound(settingsDomainProviders)
 
 	go func() {
 		list, err := client.MagpieQuotaProviders(context.Background(), endpointID)
@@ -598,46 +599,17 @@ func loadMagpieQuotaProviders(st *SettingsState, endpointID string) {
 			st.endpoints.quotaProviderList = list
 		}
 		st.mu.Unlock()
-		st.invalidate()
+		st.publish(settingsDomainProviders)
 	}()
 }
 
 // renderPageCustomEndpoints 渲染自定义 OpenAI 兼容端点设置区域。
-func renderPageCustomEndpoints(c *ui.Context, st *SettingsState) {
+func renderPageCustomEndpoints(st *SettingsState) {
+	st.bindUI(ui.Current())
 	st.mu.Lock()
 	loaded := st.endpoints.loaded
 	loading := st.endpoints.loading
-	eps := make([]CustomEndpoint, len(st.endpoints.endpoints))
-	copy(eps, st.endpoints.endpoints)
 	errText := st.endpoints.err
-	// Magpie 网关由顶部 hub 管理，这里只列普通端点。
-	kept := eps[:0]
-	for _, ep := range eps {
-		if !ep.Magpie {
-			kept = append(kept, ep)
-		}
-	}
-	eps = kept
-	// 只在当前表单归属本区时展开；空归属按 custom 处理。
-	editing := st.endpoints.editing && st.endpoints.editScope != endpointFormScopeMagpie
-	editID := st.endpoints.editID
-	editErr := st.endpoints.editErr
-	saving := st.endpoints.saving
-	testing := st.endpoints.testing
-	var testResult *CustomEndpointTestResult
-	if st.endpoints.testResult != nil {
-		r := *st.endpoints.testResult
-		testResult = &r
-	}
-	testErr := st.endpoints.testErr
-	deleteConfirmID := st.endpoints.deleteConfirmID
-	deletingID := st.endpoints.deletingID
-	// API Key 草稿在后台保存成功的协程里会被清空，输入框不能绑裸指针，
-	// 否则 UI 线程与协程会同时读写同一个字符串（数据竞争）。
-	keyDraft := st.endpoints.editAPIKey
-	nameDraft, baseDraft, modelDraft := st.endpoints.editName, st.endpoints.editBaseURL, st.endpoints.editModel
-	personaTestBusy := st.endpoints.personaTestBusy
-	busy := saving || testing || personaTestBusy || st.endpoints.toggling || st.endpoints.deletingID != ""
 	st.mu.Unlock()
 
 	// 首次渲染且未加载时触发加载
@@ -645,336 +617,354 @@ func renderPageCustomEndpoints(c *ui.Context, st *SettingsState) {
 		loadCustomEndpoints(st)
 	}
 
-	renderSettingsSection(c, "sec-custom-endpoints", locale.T("setExtCustomEndpointsSection"), func() {
-		// 客户端全局错误显示在区块内
-		if errText != "" {
-			ui.Row(c.Key("custom-endpoints-err-row")).
-				Padding(Space4, Space5).
-				Children(func() {
-					ui.Text(c, errText).
-						FontSize(uiFont(TypeBody)).
-						TextColor(ThemeDanger(c))
-				})
-			renderSettingsDivider(c, "div-custom-endpoints-err")
-		}
-
-		// 空列表提示
-		if len(eps) == 0 {
-			ui.Row(c.Key("custom-endpoints-empty-row")).
-				Padding(Space4, Space5).
-				Children(func() {
-					text := locale.T("setExtCustomEndpointsEmpty")
-					if loading || !loaded {
-						text = locale.T("setExtLoadingEndpoints")
-					}
-					ui.Text(c, text).
-						FontSize(uiFont(TypeBody)).
-						TextColor(ThemeSecondaryText(c))
-				})
-		} else {
-			// 端点列表
-			for i, ep := range eps {
-				if i > 0 {
-					renderSettingsDivider(c, fmt.Sprintf("div-custom-ep-%d", i))
+	renderSettingsSection("sec-custom-endpoints", locale.T("setExtCustomEndpointsSection"), func() {
+		ui.Dynamic(func() {
+			st.domainSignal(settingsDomainProviders).Get()
+			st.mu.Lock()
+			eps := make([]CustomEndpoint, len(st.endpoints.endpoints))
+			copy(eps, st.endpoints.endpoints)
+			kept := eps[:0]
+			for _, ep := range eps {
+				if !ep.Magpie {
+					kept = append(kept, ep)
 				}
-				epVal := ep
+			}
+			eps = kept
+			loaded := st.endpoints.loaded
+			loading := st.endpoints.loading
+			errText := st.endpoints.err
+			editing := st.endpoints.editing && st.endpoints.editScope != endpointFormScopeMagpie
+			editID := st.endpoints.editID
+			editErr := st.endpoints.editErr
+			saving := st.endpoints.saving
+			testing := st.endpoints.testing
+			var testResult *CustomEndpointTestResult
+			if st.endpoints.testResult != nil {
+				r := *st.endpoints.testResult
+				testResult = &r
+			}
+			testErr := st.endpoints.testErr
+			deleteConfirmID := st.endpoints.deleteConfirmID
+			deletingID := st.endpoints.deletingID
+			keyDraft := st.endpoints.editAPIKey
+			nameDraft, baseDraft, modelDraft := st.endpoints.editName, st.endpoints.editBaseURL, st.endpoints.editModel
+			personaTestBusy := st.endpoints.personaTestBusy
+			busy := saving || testing || personaTestBusy || st.endpoints.toggling || st.endpoints.deletingID != ""
+			st.mu.Unlock()
 
-				renderCustomEndpointRow(c, "row-custom-ep-"+epVal.ID, epVal.ID, epVal.Name, epVal, busy,
-					func(enabled bool) { toggleCustomEndpointEnabled(st, epVal, enabled) },
-					func() {
-						// 编辑按钮
-						editBtn := ui.ButtonBase(c.Key("btn-edit-ep-"+epVal.ID)).
-							Label(locale.T("setExtEditItem", "name", epVal.Name)).
-							Disabled(busy).
-							Radius(RadiusSM).
-							Padding(Space1, Space4).
-							Background(ThemeHover(c)).
-							Cursor(ui.CursorPointer)
-						if !busy && editBtn.Hovered() {
-							editBtn.Background(ThemeOverlay(c, 0.15))
-						}
-						focusRing(c, editBtn)
-						if editBtn.Clicked() {
-							epCopy := epVal
-							st.mu.Lock()
-							openCustomEndpointForm(st, &epCopy, endpointFormScopeCustom)
-							st.mu.Unlock()
-							st.invalidate()
-						}
-						editBtn.Children(func() {
-							ui.Text(c, locale.T("commonEdit")).
-								FontSize(uiFont(TypeFootnote)).
-								TextColor(ThemeAccent(c))
-						})
+			// 客户端全局错误显示在区块内
+			if errText != "" {
+				ui.Row().Key("custom-endpoints-err-row").
+					Style(style.Padding(Space4, Space5)).
+					Children(func() {
+						ui.Text(errText).
+							Style(style.FontSize(uiFontBind(TypeBody)), style.TextColor(style.Palette.Danger))
+					})
+				renderSettingsDivider("div-custom-endpoints-err")
+			}
 
-						// 删除按钮（需二次确认）
-						isConfirm := (deleteConfirmID == epVal.ID)
-						delLabel := locale.T("commonDelete")
-						if isConfirm {
-							delLabel = locale.T("setExtConfirmDelete")
+			// 空列表提示
+			if len(eps) == 0 {
+				ui.Row().Key("custom-endpoints-empty-row").
+					Style(style.Padding(Space4, Space5)).
+					Children(func() {
+						text := locale.T("setExtCustomEndpointsEmpty")
+						if loading || !loaded {
+							text = locale.T("setExtLoadingEndpoints")
 						}
-						if deletingID == epVal.ID {
-							delLabel = locale.T("setExtDeletingShort")
-						}
-						var delA11y string
-						switch {
-						case strings.TrimSpace(epVal.Name) != "" && deletingID == epVal.ID:
-							delA11y = locale.T("setExtDeletingItem", "name", epVal.Name)
-						case strings.TrimSpace(epVal.Name) != "" && isConfirm:
-							delA11y = locale.T("setExtConfirmDeleteItem", "name", epVal.Name)
-						case strings.TrimSpace(epVal.Name) != "":
-							delA11y = locale.T("setExtDeleteItem", "name", epVal.Name)
-						case deletingID == epVal.ID:
-							delA11y = delLabel
-						default:
-							delA11y = locale.T("setExtActionEndpoint", "action", delLabel)
-						}
-						delBtn := ui.ButtonBase(c.Key("btn-del-ep-"+epVal.ID)).
-							Label(delA11y).
-							Disabled(busy).
-							Radius(RadiusSM).
-							Padding(Space1, Space4).
-							Cursor(ui.CursorPointer)
-						scale := motionPressScale(c, delBtn, "button-press-scale", !busy && delBtn.Pressed())
-						delBtn.Scale(scale, scale)
-						if isConfirm {
-							delBtn.Background(ThemeDanger(c).Alpha(0.12))
-						} else {
-							delBtn.Background(ThemeHover(c))
-						}
-						if !busy && delBtn.Hovered() {
-							if isConfirm {
-								delBtn.Background(ThemeDanger(c).Alpha(0.2))
-							} else {
-								delBtn.Background(ThemeOverlay(c, 0.15))
-							}
-						}
-						focusRing(c, delBtn)
-						if delBtn.Clicked() {
-							if isConfirm {
-								deleteCustomEndpoint(st, epVal.ID)
-							} else {
+						ui.Text(text).
+							Style(style.FontSize(uiFontBind(TypeBody)), style.TextColor(style.Palette.TextMuted))
+					})
+			} else {
+				// 端点列表
+				for i, ep := range eps {
+					if i > 0 {
+						renderSettingsDivider(fmt.Sprintf("div-custom-ep-%d", i))
+					}
+					epVal := ep
+
+					renderCustomEndpointRow("row-custom-ep-"+epVal.ID, epVal.ID, epVal.Name, epVal, busy,
+						func(enabled bool) { toggleCustomEndpointEnabled(st, epVal, enabled) },
+						func() {
+							// 编辑按钮
+							editBtn := ui.ButtonBase().Key("btn-edit-ep-"+epVal.ID).
+								Label(locale.T("setExtEditItem", "name", epVal.Name)).
+								Disabled(busy).
+								Style(
+									style.Radius(RadiusSM),
+									style.Padding(Space1, Space4),
+									style.Background(style.Palette.Text.Alpha(0.08)),
+									style.Hover(style.Background(style.Palette.Text.Alpha(0.15))),
+									style.Cursor(style.CursorPointer),
+								)
+							focusRing(editBtn)
+							editBtn.OnClick(func() {
+								epCopy := epVal
 								st.mu.Lock()
-								st.endpoints.deleteConfirmID = epVal.ID
+								openCustomEndpointForm(st, &epCopy, endpointFormScopeCustom)
 								st.mu.Unlock()
-								st.invalidate()
-							}
-						}
-						delBtn.Children(func() {
-							delColor := ThemeSecondaryText(c)
+								st.publish(settingsDomainProviders)
+							})
+							editBtn.Children(func() {
+								ui.Text(locale.T("commonEdit")).
+									Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.Accent))
+							})
+
+							// 删除按钮（需二次确认）
+							isConfirm := (deleteConfirmID == epVal.ID)
+							delLabel := locale.T("commonDelete")
 							if isConfirm {
-								delColor = ThemeDanger(c)
+								delLabel = locale.T("setExtConfirmDelete")
 							}
-							ui.Text(c, delLabel).
-								FontSize(uiFont(TypeFootnote)).
-								TextColor(delColor)
+							if deletingID == epVal.ID {
+								delLabel = locale.T("setExtDeletingShort")
+							}
+							var delA11y string
+							switch {
+							case strings.TrimSpace(epVal.Name) != "" && deletingID == epVal.ID:
+								delA11y = locale.T("setExtDeletingItem", "name", epVal.Name)
+							case strings.TrimSpace(epVal.Name) != "" && isConfirm:
+								delA11y = locale.T("setExtConfirmDeleteItem", "name", epVal.Name)
+							case strings.TrimSpace(epVal.Name) != "":
+								delA11y = locale.T("setExtDeleteItem", "name", epVal.Name)
+							case deletingID == epVal.ID:
+								delA11y = delLabel
+							default:
+								delA11y = locale.T("setExtActionEndpoint", "action", delLabel)
+							}
+							baseBg := ThemeHover()
+							hoverBg := ThemeOverlay(0.15)
+							if isConfirm {
+								baseBg = ThemeDanger().Alpha(0.12)
+								hoverBg = ThemeDanger().Alpha(0.2)
+							}
+							delBtn := ui.ButtonBase().Key("btn-del-ep-"+epVal.ID).
+								Label(delA11y).
+								Disabled(busy).
+								Style(
+									style.Radius(RadiusSM),
+									style.Padding(Space1, Space4),
+									style.Background(baseBg),
+									style.Hover(style.Background(hoverBg)),
+									style.Pressed(style.Scale(buttonPressScale)),
+									style.Cursor(style.CursorPointer), motionPressScale(false),
+								)
+							focusRing(delBtn)
+							delBtn.OnClick(func() {
+								if isConfirm {
+									deleteCustomEndpoint(st, epVal.ID)
+								} else {
+									st.mu.Lock()
+									st.endpoints.deleteConfirmID = epVal.ID
+									st.mu.Unlock()
+									st.publish(settingsDomainProviders)
+								}
+							})
+							delBtn.Children(func() {
+								delColor := ThemeSecondaryText()
+								if isConfirm {
+									delColor = ThemeDanger()
+								}
+								ui.Text(delLabel).
+									Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(delColor))
+							})
+						})
+				}
+			}
+
+			// “添加端点”按钮（未在编辑表单时展示）
+			if !editing {
+				renderSettingsDivider("div-custom-ep-add")
+				ui.Row().Key("row-custom-ep-add").
+					Style(style.Padding(Space4, Space5)).
+					Children(func() {
+						addBtn := ui.ButtonBase().Key("btn-add-custom-ep").
+							Label(locale.T("setExtAddEndpoint")).
+							Disabled(busy).
+							Style(
+								style.Radius(RadiusSM),
+								style.Padding(Space2, Space4),
+								style.Background(style.Palette.Text.Alpha(0.08)),
+								style.Hover(style.Background(style.Palette.Text.Alpha(0.15))),
+								style.Cursor(style.CursorPointer),
+							)
+						focusRing(addBtn)
+						addBtn.OnClick(func() {
+							st.mu.Lock()
+							openCustomEndpointForm(st, nil, endpointFormScopeCustom)
+							st.mu.Unlock()
+							st.publish(settingsDomainProviders)
+						})
+						addBtn.Children(func() {
+							ui.Text(locale.T("setExtAddEndpoint")).
+								Style(style.FontSize(uiFontBind(TypeBody)), style.TextColor(style.Palette.Accent))
+						})
+					})
+			} else {
+				// 编辑表单展开
+				renderSettingsDivider("div-custom-ep-form-start")
+
+				formTitle := locale.T("setExtAddCustomEndpoint")
+				if editID != "" {
+					formTitle = locale.T("setExtEditCustomEndpoint")
+				}
+				ui.Row().Key("row-ep-form-title").
+					Style(style.Padding(Space4, Space5, Space1, Space5)).
+					Children(func() {
+						ui.Text(formTitle).
+							Style(style.FontSize(uiFontBind(TypeProse)), style.FontWeight(600), style.TextColor(style.Palette.Text))
+					})
+
+				// 1. 名称
+				renderSettingRow("row-ep-form-name", locale.T("setExtName"), func() {
+					providerDraftInput(st, "input-ep-name", locale.T("setExtEndpointName"), locale.T("setExtEndpointName"), nameDraft, false, func(v string) { st.endpoints.editName = v })
+				})
+
+				renderSettingsDivider("div-ep-form-1")
+
+				// 2. BaseURL
+				renderSettingRow("row-ep-form-baseurl", locale.T("setExtBaseURL"), func() {
+					providerDraftInput(st, "input-ep-baseurl", locale.T("setExtEndpointBaseURL"), "https://host/v1", baseDraft, false, func(v string) { st.endpoints.editBaseURL = v })
+				})
+
+				renderSettingsDivider("div-ep-form-2")
+
+				// 3. 默认模型（可选，留空则由端点自动选择）
+				renderSettingRow("row-ep-form-model", locale.T("setExtDefaultModel"), func() {
+					providerDraftInput(st, "input-ep-model", locale.T("setExtEndpointDefaultModel"), locale.T("setExtEndpointModelPlaceholder"), modelDraft, false, func(v string) { st.endpoints.editModel = v })
+				})
+
+				renderSettingsDivider("div-ep-form-3")
+
+				// 4. API Key（编辑已有端点时 Key 框留空并提示“留空则保留已保存的 Key”）
+				keyPlaceholder := "API Key"
+				if editID != "" {
+					keyPlaceholder = locale.T("setExtKeepSavedKeyPlaceholder")
+				}
+				renderSettingRow("row-ep-form-apikey", locale.T("setExtAPIKey"), func() {
+					providerDraftInput(st, "input-ep-apikey", locale.T("setExtEndpointAPIKey"), keyPlaceholder, keyDraft, true, func(v string) { st.endpoints.editAPIKey = v })
+				})
+
+				// 测试结果展示
+				if testErr != "" {
+					renderSettingsDivider("div-ep-form-test-err")
+					ui.Row().Key("row-ep-form-test-err").
+						Style(style.Padding(Space3, Space5)).
+						Children(func() {
+							ui.Text(testErr).
+								Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.Danger))
+						})
+				} else if testResult != nil {
+					renderSettingsDivider("div-ep-form-test-res")
+					ui.Row().Key("row-ep-form-test-res").
+						Style(style.Padding(Space3, Space5)).
+						Children(func() {
+							if testResult.OK {
+								msg := locale.T("setExtConnectSuccessModels", "ms", testResult.Latency.Milliseconds(), "count", len(testResult.Models))
+								ui.Text(msg).
+									Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.Success))
+							} else {
+								msg := testResult.Message
+								if msg == "" {
+									msg = locale.T("setExtConnectFailed")
+								}
+								ui.Text(msg).
+									Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.Danger))
+							}
+						})
+				}
+
+				// 保存表单错误
+				if editErr != "" {
+					renderSettingsDivider("div-ep-form-edit-err")
+					ui.Row().Key("row-ep-form-edit-err").
+						Style(style.Padding(Space3, Space5)).
+						Children(func() {
+							ui.Text(editErr).
+								Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.Danger))
+						})
+				}
+
+				renderSettingsDivider("div-ep-form-actions")
+
+				// 操作按钮栏：“测试连接”“保存”“取消”
+				ui.Row().Key("row-ep-form-buttons").
+					Style(style.Padding(Space4, Space5), style.Gap(Space4)).
+					Children(func() {
+						// 测试连接
+						testBtnText := locale.T("setExtTestConnection")
+						if testing {
+							testBtnText = locale.T("setExtTesting")
+						}
+						testBtn := ui.ButtonBase().Key("btn-ep-test").
+							Label(testBtnText).
+							Style(
+								style.Radius(RadiusSM),
+								style.Padding(Space2, Space4),
+								style.Background(style.Palette.Text.Alpha(0.08)),
+								style.Hover(style.Background(style.Palette.Text.Alpha(0.15))),
+								style.Cursor(style.CursorPointer),
+							).Disabled(busy).
+							OnClick(func() {
+								if !testing {
+									testCustomEndpoint(st)
+								}
+							})
+						focusRing(testBtn)
+						testBtn.Children(func() {
+							ui.Text(testBtnText).
+								Style(style.FontSize(uiFontBind(TypeBody)), style.TextColor(style.Palette.Text))
+						})
+
+						// 保存按钮
+						saveBtnText := locale.T("commonSave")
+						if saving {
+							saveBtnText = locale.T("setExtSaving")
+						}
+						saveBtn := ui.ButtonBase().Key("btn-ep-save").
+							Label(saveBtnText).
+							Style(
+								style.Radius(RadiusSM),
+								style.Padding(Space2, Space4),
+								style.Background(style.Palette.Accent),
+								style.Hover(style.Background(style.Palette.Accent.Alpha(0.85))),
+								style.Cursor(style.CursorPointer),
+							).Disabled(busy).
+							OnClick(func() {
+								if !saving {
+									saveCustomEndpoint(st)
+								}
+							})
+						focusRing(saveBtn)
+						saveBtn.Children(func() {
+							ui.Text(saveBtnText).
+								Style(style.FontSize(uiFontBind(TypeBody)), style.TextColor(style.Palette.AccentText))
+						})
+
+						// 取消按钮
+						cancelBtn := ui.ButtonBase().Key("btn-ep-cancel").
+							Label(locale.T("commonCancel")).
+							Style(
+								style.Radius(RadiusSM),
+								style.Padding(Space2, Space4),
+								style.Background(style.Palette.Text.Alpha(0.08)),
+								style.Hover(style.Background(style.Palette.Text.Alpha(0.15))),
+								style.Cursor(style.CursorPointer),
+							).Disabled(busy)
+						focusRing(cancelBtn)
+						cancelBtn.OnClick(func() {
+							st.mu.Lock()
+							closeCustomEndpointForm(st)
+							st.mu.Unlock()
+							st.publish(settingsDomainProviders)
+						})
+						cancelBtn.Children(func() {
+							ui.Text(locale.T("commonCancel")).
+								Style(style.FontSize(uiFontBind(TypeBody)), style.TextColor(style.Palette.TextMuted))
 						})
 					})
 			}
-		}
-
-		// “添加端点”按钮（未在编辑表单时展示）
-		if !editing {
-			renderSettingsDivider(c, "div-custom-ep-add")
-			ui.Row(c.Key("row-custom-ep-add")).
-				Padding(Space4, Space5).
-				Children(func() {
-					addBtn := ui.ButtonBase(c.Key("btn-add-custom-ep")).
-						Label(locale.T("setExtAddEndpoint")).
-						Disabled(busy).
-						Radius(RadiusSM).
-						Padding(Space2, Space4).
-						Background(ThemeHover(c)).
-						Cursor(ui.CursorPointer)
-					if !busy && addBtn.Hovered() {
-						addBtn.Background(ThemeOverlay(c, 0.15))
-					}
-					focusRing(c, addBtn)
-					if addBtn.Clicked() {
-						st.mu.Lock()
-						openCustomEndpointForm(st, nil, endpointFormScopeCustom)
-						st.mu.Unlock()
-						st.invalidate()
-					}
-					addBtn.Children(func() {
-						ui.Text(c, locale.T("setExtAddEndpoint")).
-							FontSize(uiFont(TypeBody)).
-							TextColor(ThemeAccent(c))
-					})
-				})
-		} else {
-			// 编辑表单展开
-			renderSettingsDivider(c, "div-custom-ep-form-start")
-
-			formTitle := locale.T("setExtAddCustomEndpoint")
-			if editID != "" {
-				formTitle = locale.T("setExtEditCustomEndpoint")
-			}
-			ui.Row(c.Key("row-ep-form-title")).
-				Padding(Space4, Space5, Space1, Space5).
-				Children(func() {
-					ui.Text(c, formTitle).
-						FontSize(uiFont(TypeProse)).
-						FontWeight(600).
-						TextColor(ThemePrimaryText(c))
-				})
-
-			// 1. 名称
-			renderSettingRow(c, "row-ep-form-name", locale.T("setExtName"), func() {
-				providerDraftInput(c, st, "input-ep-name", locale.T("setExtEndpointName"), locale.T("setExtEndpointName"), nameDraft, false, func(v string) { st.endpoints.editName = v })
-			})
-
-			renderSettingsDivider(c, "div-ep-form-1")
-
-			// 2. BaseURL
-			renderSettingRow(c, "row-ep-form-baseurl", locale.T("setExtBaseURL"), func() {
-				providerDraftInput(c, st, "input-ep-baseurl", locale.T("setExtEndpointBaseURL"), "https://host/v1", baseDraft, false, func(v string) { st.endpoints.editBaseURL = v })
-			})
-
-			renderSettingsDivider(c, "div-ep-form-2")
-
-			// 3. 默认模型（可选，留空则由端点自动选择）
-			renderSettingRow(c, "row-ep-form-model", locale.T("setExtDefaultModel"), func() {
-				providerDraftInput(c, st, "input-ep-model", locale.T("setExtEndpointDefaultModel"), locale.T("setExtEndpointModelPlaceholder"), modelDraft, false, func(v string) { st.endpoints.editModel = v })
-			})
-
-			renderSettingsDivider(c, "div-ep-form-3")
-
-			// 4. API Key（编辑已有端点时 Key 框留空并提示“留空则保留已保存的 Key”）
-			keyPlaceholder := "API Key"
-			if editID != "" {
-				keyPlaceholder = locale.T("setExtKeepSavedKeyPlaceholder")
-			}
-			renderSettingRow(c, "row-ep-form-apikey", locale.T("setExtAPIKey"), func() {
-				providerDraftInput(c, st, "input-ep-apikey", locale.T("setExtEndpointAPIKey"), keyPlaceholder, keyDraft, true, func(v string) { st.endpoints.editAPIKey = v })
-			})
-
-			// 测试结果展示
-			if testErr != "" {
-				renderSettingsDivider(c, "div-ep-form-test-err")
-				ui.Row(c.Key("row-ep-form-test-err")).
-					Padding(Space3, Space5).
-					Children(func() {
-						ui.Text(c, testErr).
-							FontSize(uiFont(TypeFootnote)).
-							TextColor(ThemeDanger(c))
-					})
-			} else if testResult != nil {
-				renderSettingsDivider(c, "div-ep-form-test-res")
-				ui.Row(c.Key("row-ep-form-test-res")).
-					Padding(Space3, Space5).
-					Children(func() {
-						if testResult.OK {
-							msg := locale.T("setExtConnectSuccessModels", "ms", testResult.Latency.Milliseconds(), "count", len(testResult.Models))
-							ui.Text(c, msg).
-								FontSize(uiFont(TypeFootnote)).
-								TextColor(ThemeSuccess(c))
-						} else {
-							msg := testResult.Message
-							if msg == "" {
-								msg = locale.T("setExtConnectFailed")
-							}
-							ui.Text(c, msg).
-								FontSize(uiFont(TypeFootnote)).
-								TextColor(ThemeDanger(c))
-						}
-					})
-			}
-
-			// 保存表单错误
-			if editErr != "" {
-				renderSettingsDivider(c, "div-ep-form-edit-err")
-				ui.Row(c.Key("row-ep-form-edit-err")).
-					Padding(Space3, Space5).
-					Children(func() {
-						ui.Text(c, editErr).
-							FontSize(uiFont(TypeFootnote)).
-							TextColor(ThemeDanger(c))
-					})
-			}
-
-			renderSettingsDivider(c, "div-ep-form-actions")
-
-			// 操作按钮栏：“测试连接”“保存”“取消”
-			ui.Row(c.Key("row-ep-form-buttons")).
-				Padding(Space4, Space5).
-				Gap(Space4).
-				Children(func() {
-					// 测试连接
-					testBtnText := locale.T("setExtTestConnection")
-					if testing {
-						testBtnText = locale.T("setExtTesting")
-					}
-					testBtn := ui.ButtonBase(c.Key("btn-ep-test")).
-						Label(testBtnText).
-						Radius(RadiusSM).
-						Padding(Space2, Space4).
-						Background(ThemeHover(c)).
-						Disabled(busy).
-						Cursor(ui.CursorPointer)
-					if !busy && testBtn.Hovered() {
-						testBtn.Background(ThemeOverlay(c, 0.15))
-					}
-					focusRing(c, testBtn)
-					if !testing && testBtn.Clicked() {
-						testCustomEndpoint(st)
-					}
-					testBtn.Children(func() {
-						ui.Text(c, testBtnText).
-							FontSize(uiFont(TypeBody)).
-							TextColor(ThemePrimaryText(c))
-					})
-
-					// 保存按钮
-					saveBtnText := locale.T("commonSave")
-					if saving {
-						saveBtnText = locale.T("setExtSaving")
-					}
-					saveBtn := ui.ButtonBase(c.Key("btn-ep-save")).
-						Label(saveBtnText).
-						Radius(RadiusSM).
-						Padding(Space2, Space4).
-						Background(ThemeAccent(c)).
-						Disabled(busy).
-						Cursor(ui.CursorPointer)
-					if !busy && saveBtn.Hovered() {
-						saveBtn.Background(ThemeAccent(c).Alpha(0.85))
-					}
-					focusRing(c, saveBtn)
-					if !saving && saveBtn.Clicked() {
-						saveCustomEndpoint(st)
-					}
-					saveBtn.Children(func() {
-						ui.Text(c, saveBtnText).
-							FontSize(uiFont(TypeBody)).
-							TextColor(ThemeOnAccent(c))
-					})
-
-					// 取消按钮
-					cancelBtn := ui.ButtonBase(c.Key("btn-ep-cancel")).
-						Label(locale.T("commonCancel")).
-						Radius(RadiusSM).
-						Padding(Space2, Space4).
-						Background(ThemeHover(c)).
-						Disabled(busy).
-						Cursor(ui.CursorPointer)
-					if !busy && cancelBtn.Hovered() {
-						cancelBtn.Background(ThemeOverlay(c, 0.15))
-					}
-					focusRing(c, cancelBtn)
-					if cancelBtn.Clicked() {
-						st.mu.Lock()
-						closeCustomEndpointForm(st)
-						st.mu.Unlock()
-						st.invalidate()
-					}
-					cancelBtn.Children(func() {
-						ui.Text(c, locale.T("commonCancel")).
-							FontSize(uiFont(TypeBody)).
-							TextColor(ThemeSecondaryText(c))
-					})
-				})
-		}
+		})
 	})
 }
 
@@ -1026,21 +1016,24 @@ func apiProviderListEntries(st *SettingsState) []providerListEntry {
 	return entries
 }
 
-// providerDraftInput 只把本帧快照交给控件，避免与后台保存协程竞争。
-func providerDraftInput(c *ui.Context, st *SettingsState, key, label, placeholder string, value string, password bool, set func(string)) {
-	ctl := textFunc(
-		func(*SettingsState) (string, bool) { return value, false },
-		func(_ *SettingsState, v string) {
+// providerDraftInput 从草稿快照初始化控件；清空输入也写回草稿。
+func providerDraftInput(st *SettingsState, key, label, placeholder string, value string, password bool, set func(string), domains ...settingsDomain) {
+	TextField(TextFieldProps{
+		Key:         key + "-input",
+		Label:       locale.T("setCoreEditLabel", "title", label),
+		Placeholder: placeholder,
+		Value:       ui.NewSignal(value),
+		Width:       settingsTextFieldWidth,
+		Password:    password,
+		OnChange: func(v string) {
 			st.mu.Lock()
 			set(v)
 			st.mu.Unlock()
+			if len(domains) > 0 {
+				st.publish(domains...)
+			}
 		},
-		placeholder,
-	).withWidth(settingsTextFieldWidth)
-	if password {
-		ctl = ctl.withSecret()
-	}
-	ctl.render(c, st, setting{ID: key, Title: label})
+	})
 }
 
 // providerDefaultPlaceholder 用供应商默认值当占位符；没有默认值时说明可以留空。
@@ -1051,32 +1044,40 @@ func providerDefaultPlaceholder(defaultValue string) string {
 	return defaultValue
 }
 
-func providerSheetButton(c *ui.Context, key, label string, disabled bool, action func()) {
-	providerSheetButtonWithColor(c, key, label, disabled, ThemePrimaryText(c), action)
+func providerSheetButton(key, label string, disabled bool, action func()) {
+	providerSheetButtonWithColor(key, label, disabled, style.Palette.Text, action)
 }
 
-func providerSheetButtonWithColor(c *ui.Context, key, label string, disabled bool, textColor ui.Color, action func()) {
-	b := ui.ButtonBase(c.Key(key)).Label(label).Disabled(disabled).Radius(RadiusSM).Padding(Space2, Space4).Background(ThemeHover(c)).Cursor(ui.CursorPointer)
-	if !disabled && b.Hovered() {
-		b.Background(ThemeOverlay(c, 0.15))
-	}
-	focusRing(c, b)
-	if b.Clicked() {
+func providerSheetButtonWithColor(key, label string, disabled bool, textColor style.Color, action func()) {
+	b := ui.ButtonBase().Key(key).Label(label).Disabled(disabled).Style(
+		style.Radius(RadiusSM),
+		style.Padding(Space2, Space4),
+		style.Background(style.Palette.Text.Alpha(0.08)),
+		style.Hover(style.Background(style.Palette.Text.Alpha(0.15))),
+		style.Cursor(style.CursorPointer),
+	)
+	focusRing(b)
+	b.OnClick(func() {
 		action()
-	}
-	b.Children(func() { ui.Text(c, label).FontSize(uiFont(TypeBody)).TextColor(textColor) })
+	})
+	b.Children(func() { ui.Text(label).Style(style.FontSize(uiFontBind(TypeBody)), style.TextColor(textColor)) })
 }
 
-func providerSheetPrimaryButton(c *ui.Context, key, label string, disabled bool, action func()) {
-	b := ui.ButtonBase(c.Key(key)).Label(label).Disabled(disabled).Radius(RadiusSM).Padding(Space2, Space4).Background(ThemeAccent(c)).Cursor(ui.CursorPointer)
-	if !disabled && b.Hovered() {
-		b.Background(ThemeAccent(c).Alpha(0.85))
-	}
-	focusRing(c, b)
-	if b.Clicked() {
+func providerSheetPrimaryButton[D ui.BoolValue](key, label string, disabled D, action func()) {
+	b := ui.ButtonBase().Key(key).Label(label).Disabled(disabled).Style(
+		style.Radius(RadiusSM),
+		style.Padding(Space2, Space4),
+		style.Background(style.Palette.Accent),
+		style.Hover(style.Background(style.Palette.Accent.Alpha(0.85))),
+		style.Cursor(style.CursorPointer),
+	)
+	focusRing(b)
+	b.OnClick(func() {
 		action()
-	}
-	b.Children(func() { ui.Text(c, label).FontSize(uiFont(TypeBody)).TextColor(ThemeOnAccent(c)) })
+	})
+	b.Children(func() {
+		ui.Text(label).Style(style.FontSize(uiFontBind(TypeBody)), style.TextColor(style.Palette.AccentText))
+	})
 }
 
 // apiProviderSheetState 是 API 供应商面板一帧的状态快照；草稿字段来自编辑态，避免与后台保存竞争。
@@ -1176,173 +1177,217 @@ func apiProviderSheetSections(st *SettingsState, kind, id string) []providerShee
 		{
 			ID:    "sec-provider-account",
 			Title: locale.T("setExtAccounts"),
-			Render: func(c *ui.Context, st *SettingsState) {
+			Render: func(st *SettingsState) {
+				st.bindUI(ui.Current())
 				state, ok := apiProviderSheetStateFor(st, kind, id)
 				if !ok {
 					return
 				}
-				renderSettingsSection(c, "sec-provider-account", "", func() {
+				renderSettingsSection("sec-provider-account", "", func() {
 					rowIndex := 0
 					nextRow := func(divKey string, render func()) {
 						if rowIndex > 0 {
-							renderSettingsDivider(c, divKey)
+							renderSettingsDivider(divKey)
 						}
 						render()
 						rowIndex++
 					}
-					if providerSheetHasStatusRow(c, st, kind, id) {
+					if providerSheetHasStatusRow(st, kind, id) {
 						nextRow("div-provider-status", func() {
-							renderProviderSheetStatusRow(c, st, kind, id)
+							renderProviderSheetStatusRow(st, kind, id)
 						})
 					}
 					if kind == "custom" {
 						nextRow("div-ep-form-name", func() {
-							renderSettingRow(c, "row-ep-form-name", locale.T("setExtName"), func() {
-								providerDraftInput(c, st, "input-ep-sheet-name", locale.T("setExtEndpointName"), locale.T("setExtEndpointName"), state.name, false, func(v string) { st.endpoints.editName = v })
+							renderSettingRow("row-ep-form-name", locale.T("setExtName"), func() {
+								providerDraftInput(st, "input-ep-sheet-name", locale.T("setExtEndpointName"), locale.T("setExtEndpointName"), state.name, false, func(v string) { st.endpoints.editName = v })
 							})
 						})
 						nextRow("div-ep-form-baseurl", func() {
-							renderSettingRow(c, "row-ep-form-baseurl", locale.T("setExtBaseURL"), func() {
-								providerDraftInput(c, st, "input-ep-sheet-baseurl", locale.T("setExtEndpointBaseURL"), "https://host/v1", state.base, false, func(v string) { st.endpoints.editBaseURL = v })
+							renderSettingRow("row-ep-form-baseurl", locale.T("setExtBaseURL"), func() {
+								providerDraftInput(st, "input-ep-sheet-baseurl", locale.T("setExtEndpointBaseURL"), "https://host/v1", state.base, false, func(v string) { st.endpoints.editBaseURL = v })
 							})
 						})
 						nextRow("div-ep-form-model", func() {
-							renderSettingRow(c, "row-ep-form-model", locale.T("setExtDefaultModel"), func() {
-								providerDraftInput(c, st, "input-ep-sheet-model", locale.T("setExtEndpointDefaultModel"), locale.T("setExtDefaultModel"), state.model, false, func(v string) { st.endpoints.editModel = v })
+							renderSettingRow("row-ep-form-model", locale.T("setExtDefaultModel"), func() {
+								providerDraftInput(st, "input-ep-sheet-model", locale.T("setExtEndpointDefaultModel"), locale.T("setExtDefaultModel"), state.model, false, func(v string) { st.endpoints.editModel = v })
 							})
 						})
 						nextRow("div-ep-form-apikey", func() {
-							renderSettingRow(c, "row-ep-form-apikey", locale.T("setExtAPIKey"), func() {
-								providerDraftInput(c, st, "input-ep-sheet-apikey", locale.T("setExtEndpointAPIKey"), locale.T("setExtKeepSavedKeyPlaceholder"), state.key, true, func(v string) { st.endpoints.editAPIKey = v })
+							renderSettingRow("row-ep-form-apikey", locale.T("setExtAPIKey"), func() {
+								providerDraftInput(st, "input-ep-sheet-apikey", locale.T("setExtEndpointAPIKey"), locale.T("setExtKeepSavedKeyPlaceholder"), state.key, true, func(v string) { st.endpoints.editAPIKey = v })
 							})
 						})
 						return
 					}
 					if needsEndpoint {
 						nextRow("div-preset-form-baseurl", func() {
-							renderSettingRow(c, "row-preset-form-baseurl", locale.T("setExtBaseURL"), func() {
-								providerDraftInput(c, st, "input-preset-sheet-baseurl", locale.T("setExtPresetBaseURL"), providerDefaultPlaceholder(state.provider.DefaultBaseURL), state.base, false, func(v string) { st.presets.baseURLDraft = v })
+							renderSettingRow("row-preset-form-baseurl", locale.T("setExtBaseURL"), func() {
+								providerDraftInput(st, "input-preset-sheet-baseurl", locale.T("setExtPresetBaseURL"), providerDefaultPlaceholder(state.provider.DefaultBaseURL), state.base, false, func(v string) { st.presets.baseURLDraft = v })
 							})
 						})
 						nextRow("div-preset-form-model", func() {
-							renderSettingRow(c, "row-preset-form-model", locale.T("setExtDefaultModel"), func() {
-								providerDraftInput(c, st, "input-preset-sheet-model", locale.T("setExtPresetDefaultModel"), providerDefaultPlaceholder(state.provider.DefaultModel), state.model, false, func(v string) { st.presets.modelDraft = v })
+							renderSettingRow("row-preset-form-model", locale.T("setExtDefaultModel"), func() {
+								providerDraftInput(st, "input-preset-sheet-model", locale.T("setExtPresetDefaultModel"), providerDefaultPlaceholder(state.provider.DefaultModel), state.model, false, func(v string) { st.presets.modelDraft = v })
 							})
 						})
 					}
 					nextRow("div-preset-form-apikey", func() {
-						renderSettingRow(c, "row-preset-form-apikey", locale.T("setExtAPIKey"), func() {
-							providerDraftInput(c, st, "input-preset-sheet-apikey", locale.T("setExtPresetAPIKey"), locale.T("setExtKeepSavedKeyPlaceholder"), state.key, true, func(v string) { st.presets.apiKeyDraft = v })
+						renderSettingRow("row-preset-form-apikey", locale.T("setExtAPIKey"), func() {
+							providerDraftInput(st, "input-preset-sheet-apikey", locale.T("setExtPresetAPIKey"), locale.T("setExtKeepSavedKeyPlaceholder"), state.key, true, func(v string) { st.presets.apiKeyDraft = v })
 						})
 					})
-					renderProviderBalancePanel(c, st, id)
-					if state.credits.BreakdownText != "" {
-						renderSettingsDivider(c, "div-provider-balance-breakdown")
-						renderSettingRow(c, "row-provider-balance-breakdown", locale.T("setExtBalanceBreakdown"), func() {
-							ui.Text(c, state.credits.BreakdownText).FontSize(uiFont(TypeBody)).TextColor(ThemeSecondaryText(c))
+					renderProviderBalancePanel(st, id)
+					breakdownMemo := ui.NewMemo(func() string {
+						st.domainSignal(settingsDomainProviders).Get()
+						cur, ok := apiProviderSheetStateFor(st, kind, id)
+						if !ok {
+							return ""
+						}
+						return cur.credits.BreakdownText
+					})
+					ui.Show(func() bool { return breakdownMemo.Get() != "" }, func() {
+						renderSettingsDivider("div-provider-balance-breakdown")
+						renderSettingRow("row-provider-balance-breakdown", locale.T("setExtBalanceBreakdown"), func() {
+							ui.Text(breakdownMemo.Get).Style(style.FontSize(uiFontBind(TypeBody)), style.TextColor(style.Palette.TextMuted))
 						})
-					}
+					})
 				})
 			},
 		},
 	}
 }
 
-func renderAPIProviderSheetFooter(c *ui.Context, st *SettingsState, kind, id string) {
-	state, ok := apiProviderSheetStateFor(st, kind, id)
-	if !ok {
-		return
+func renderAPIProviderSheetFooter(st *SettingsState, kind, id string) {
+	st.bindUI(ui.Current())
+	type footerStatusKey struct {
+		kind string // "", "err", "ok", "fail"
+		text string
 	}
-	ui.Column(c.Key("provider-sheet-status")).
-		Shrink(1).
-		Children(func() {
-			switch {
-			case state.errText != "":
-				ui.Text(c, state.errText).FontSize(uiFont(TypeCaption)).TextColor(ThemeDanger(c)).SingleLine()
-			case state.testErr != "":
-				ui.Text(c, state.testErr).FontSize(uiFont(TypeCaption)).TextColor(ThemeDanger(c)).SingleLine()
-			case state.result != nil && state.result.OK:
-				ui.Row(c.Key("provider-sheet-status-ok")).
-					AlignItems(ui.Center).
-					Gap(Space2).
-					Children(func() {
-						ui.Icon(c, IconCheck()).Size(IconSM, IconSM).TextColor(ThemeSuccess(c))
-						ui.Text(c, locale.T("setExtLatencyModels", "ms", state.result.Latency.Milliseconds(), "count", len(state.result.Models))).
-							FontSize(uiFont(TypeCaption)).
-							TextColor(ThemeSecondaryText(c))
-					})
-			case state.result != nil:
-				msg := state.result.Message
-				if msg == "" {
-					msg = locale.T("setExtConnectFailed")
-				}
-				ui.Text(c, msg).FontSize(uiFont(TypeCaption)).TextColor(ThemeDanger(c)).SingleLine()
+	type footerActionsKey struct {
+		ok      bool
+		busy    bool
+		testing bool
+		confirm bool
+	}
+	ui.DynamicOn(func() footerStatusKey {
+		st.domainSignal(settingsDomainProviders).Get()
+		state, ok := apiProviderSheetStateFor(st, kind, id)
+		if !ok {
+			return footerStatusKey{}
+		}
+		switch {
+		case state.errText != "":
+			return footerStatusKey{kind: "err", text: state.errText}
+		case state.testErr != "":
+			return footerStatusKey{kind: "err", text: state.testErr}
+		case state.result != nil && state.result.OK:
+			return footerStatusKey{kind: "ok", text: locale.T("setExtLatencyModels", "ms", state.result.Latency.Milliseconds(), "count", len(state.result.Models))}
+		case state.result != nil:
+			msg := state.result.Message
+			if msg == "" {
+				msg = locale.T("setExtConnectFailed")
 			}
-		})
-	ui.Row(c.Key("provider-sheet-actions")).
-		Grow(1).
-		AlignItems(ui.Center).
-		Gap(Space4).
-		Children(func() {
-			if kind == "custom" {
-				label := locale.T("commonDelete")
-				if state.confirm {
-					label = locale.T("setExtConfirmDelete")
+			return footerStatusKey{kind: "fail", text: msg}
+		default:
+			return footerStatusKey{}
+		}
+	}, func(k footerStatusKey) {
+		ui.Column().Key("provider-sheet-status").
+			Children(func() {
+				switch k.kind {
+				case "err", "fail":
+					ui.Text(k.text).Style(style.FontSize(uiFontBind(TypeCaption)), style.TextColor(style.Palette.Danger), style.SingleLine(true))
+				case "ok":
+					ui.Row().Key("provider-sheet-status-ok").
+						Style(style.Align(style.Center), style.Gap(Space2)).
+						Children(func() {
+							ui.Icon(IconCheck()).Style(style.Width(IconSM), style.Height(IconSM), style.TextColor(style.Palette.Success))
+							ui.Text(k.text).
+								Style(style.FontSize(uiFontBind(TypeCaption)), style.TextColor(style.Palette.TextMuted))
+						})
 				}
-				providerSheetButtonWithColor(c, "provider-sheet-delete", label, state.busy, ThemeDanger(c), func() {
-					if state.confirm {
-						deleteCustomEndpoint(st, id)
-						return
+			})
+	})
+	ui.DynamicOn(func() footerActionsKey {
+		st.domainSignal(settingsDomainProviders).Get()
+		state, ok := apiProviderSheetStateFor(st, kind, id)
+		if !ok {
+			return footerActionsKey{}
+		}
+		return footerActionsKey{ok: true, busy: state.busy, testing: state.testing, confirm: state.confirm}
+	}, func(k footerActionsKey) {
+		if !k.ok {
+			return
+		}
+		state, ok := apiProviderSheetStateFor(st, kind, id)
+		if !ok {
+			return
+		}
+		ui.Row().Key("provider-sheet-actions").
+			Style(style.Grow(1), style.Align(style.Center), style.Gap(Space4)).
+			Children(func() {
+				if kind == "custom" {
+					label := locale.T("commonDelete")
+					if k.confirm {
+						label = locale.T("setExtConfirmDelete")
 					}
+					providerSheetButtonWithColor("provider-sheet-delete", label, k.busy, style.Palette.Danger, func() {
+						if k.confirm {
+							deleteCustomEndpoint(st, id)
+							return
+						}
+						st.mu.Lock()
+						st.endpoints.deleteConfirmID = id
+						st.mu.Unlock()
+						st.publish(settingsDomainProviders)
+					})
+				}
+				ui.Box().Key("provider-sheet-footer-spacer").Style(style.Grow(1))
+				providerSheetButton("provider-sheet-cancel", locale.T("commonCancel"), k.busy, func() {
 					st.mu.Lock()
-					st.endpoints.deleteConfirmID = id
+					if kind == "custom" {
+						closeCustomEndpointForm(st)
+						st.endpoints.deleteConfirmID = ""
+					} else {
+						st.presets.editingID = ""
+						st.presets.apiKeyDraft = ""
+					}
 					st.mu.Unlock()
-					st.invalidate()
+					closeSettingsSheet(st)
 				})
-			}
-			ui.Box(c.Key("provider-sheet-footer-spacer")).Grow(1)
-			providerSheetButton(c, "provider-sheet-cancel", locale.T("commonCancel"), state.busy, func() {
-				st.mu.Lock()
 				if kind == "custom" {
-					closeCustomEndpointForm(st)
-					st.endpoints.deleteConfirmID = ""
-				} else {
-					st.presets.editingID = ""
-					st.presets.apiKeyDraft = ""
+					label := locale.T("setExtTestConnection")
+					if k.testing {
+						label = locale.T("setExtTesting")
+					}
+					providerSheetButton("provider-sheet-test", label, k.busy, func() { testCustomEndpoint(st) })
 				}
-				st.mu.Unlock()
-				closeSettingsSheet(st)
+				label := locale.T("commonSave")
+				if k.busy && !k.testing {
+					label = locale.T("setExtSaving")
+				}
+				providerSheetPrimaryButton("provider-sheet-save", label, k.busy, func() {
+					if kind == "custom" {
+						saveCustomEndpoint(st)
+					} else {
+						savePresetProvider(st, state.provider)
+					}
+				})
 			})
-			if kind == "custom" {
-				label := locale.T("setExtTestConnection")
-				if state.testing {
-					label = locale.T("setExtTesting")
-				}
-				providerSheetButton(c, "provider-sheet-test", label, state.busy, func() { testCustomEndpoint(st) })
-			}
-			label := locale.T("commonSave")
-			if state.busy && !state.testing {
-				label = locale.T("setExtSaving")
-			}
-			providerSheetPrimaryButton(c, "provider-sheet-save", label, state.busy, func() {
-				if kind == "custom" {
-					saveCustomEndpoint(st)
-				} else {
-					savePresetProvider(st, state.provider, state.key)
-				}
-			})
-		})
+	})
 }
 
 // renderAPIProviderSheetSections 整块堆叠，仅供测试与调试；生产路径由 providerSheet 外壳按节渲染。
-func renderAPIProviderSheetSections(c *ui.Context, st *SettingsState, kind, id string) {
+func renderAPIProviderSheetSections(st *SettingsState, kind, id string) {
+	st.bindUI(ui.Current())
 	if _, ok := apiProviderSheetStateFor(st, kind, id); !ok {
 		return
 	}
 	for _, def := range apiProviderSheetSections(st, kind, id) {
-		def.Render(c, st)
+		def.Render(st)
 	}
-	renderAPIProviderSheetFooter(c, st, kind, id)
+	renderAPIProviderSheetFooter(st, kind, id)
 }
 
 func providerAddAvailablePresets(presets []ProviderSetting) []ProviderSetting {
@@ -1370,7 +1415,46 @@ func providerAddSelectedPreset(available []ProviderSetting, selected string) (*P
 	return &p, 0
 }
 
-func renderProviderAddSheetBody(c *ui.Context, st *SettingsState, cliCandidates []providerListEntry) {
+func renderProviderAddSheetBody(st *SettingsState, cliCandidates func() []providerListEntry) {
+	st.bindUI(ui.Current())
+	if cliCandidates == nil {
+		cliCandidates = func() []providerListEntry { return nil }
+	}
+	type addBodyKey struct {
+		kind           int
+		customMode     bool
+		selected       string
+		availableCount int
+		errText        string
+		cliCount       int
+	}
+	ui.DynamicOn(func() addBodyKey {
+		st.domainSignal(settingsDomainProviders).Get()
+		st.mu.Lock()
+		kind := st.presets.addType
+		selected := st.presets.addPresetID
+		presets := append([]ProviderSetting(nil), st.presets.items...)
+		available := providerAddAvailablePresets(presets)
+		customMode := kind == 2 || (kind == 1 && len(available) == 0)
+		errText := st.endpoints.editErr
+		if kind == 1 && !customMode {
+			errText = st.presets.saveErr
+		}
+		st.mu.Unlock()
+		return addBodyKey{
+			kind:           kind,
+			customMode:     customMode,
+			selected:       selected,
+			availableCount: len(available),
+			errText:        errText,
+			cliCount:       len(cliCandidates()),
+		}
+	}, func(addBodyKey) {
+		renderProviderAddForm(st, cliCandidates)
+	})
+}
+
+func renderProviderAddForm(st *SettingsState, cliCandidates func() []providerListEntry) {
 	st.mu.Lock()
 	kind := st.presets.addType
 	selected := st.presets.addPresetID
@@ -1391,9 +1475,9 @@ func renderProviderAddSheetBody(c *ui.Context, st *SettingsState, cliCandidates 
 	load := !st.presets.loaded && !st.presets.loading
 	name, base, model, key := st.endpoints.editName, st.endpoints.editBaseURL, st.endpoints.editModel, st.endpoints.editAPIKey
 	presetKey := st.presets.apiKeyDraft
-	busy, errText := st.endpoints.saving, st.endpoints.editErr
+	busy := st.endpoints.saving
 	if kind == 1 && !customMode {
-		busy, errText = st.presets.saving, st.presets.saveErr
+		busy = st.presets.saving
 	}
 	st.mu.Unlock()
 	if load {
@@ -1403,8 +1487,8 @@ func renderProviderAddSheetBody(c *ui.Context, st *SettingsState, cliCandidates 
 	if choice == 2 {
 		choice = 1
 	}
-	renderSettingsSection(c, "sec-provider-add", "", func() {
-		renderSettingRow(c, "row-provider-add-type", locale.T("setExtType"), func() {
+	renderSettingsSection("sec-provider-add", "", func() {
+		renderSettingRow("row-provider-add-type", locale.T("setExtType"), func() {
 			choiceFunc(
 				[]string{locale.T("setExtAgents"), "API Key"},
 				func(*SettingsState) (int, bool) { return choice, false },
@@ -1427,21 +1511,21 @@ func renderProviderAddSheetBody(c *ui.Context, st *SettingsState, cliCandidates 
 						st.endpoints.editErr = ""
 					}
 					st.mu.Unlock()
-					st.invalidate()
+					st.publish(settingsDomainProviders)
 				},
-			).render(c, st, setting{ID: "provider-add-type", Title: locale.T("setExtType")})
+			).render(st, setting{ID: "provider-add-type", Title: locale.T("setExtType")})
 		})
 
 		switch kind {
 		case 0:
-			for _, entry := range cliCandidates {
+			for _, entry := range cliCandidates() {
 				if entry.Enabled {
 					continue
 				}
 				e := entry
-				renderSettingsDivider(c, "div-provider-add-cli-"+e.ID)
-				renderSettingRow(c, "row-provider-add-cli-"+e.ID, e.Name, func() {
-					providerSheetButton(c, "provider-add-cli-"+e.ID, locale.T("setExtEnableItem", "name", e.Name), e.Locked || !e.CanToggle || e.Toggle == nil, func() { e.Toggle(true) })
+				renderSettingsDivider("div-provider-add-cli-" + e.ID)
+				renderSettingRow("row-provider-add-cli-"+e.ID, e.Name, func() {
+					providerSheetButton("provider-add-cli-"+e.ID, locale.T("setExtEnableItem", "name", e.Name), e.Locked || !e.CanToggle || e.Toggle == nil, func() { e.Toggle(true) })
 				})
 			}
 		case 1, 2:
@@ -1454,9 +1538,9 @@ func renderProviderAddSheetBody(c *ui.Context, st *SettingsState, cliCandidates 
 			if customMode {
 				presetIdx = len(available)
 			}
-			renderSettingsDivider(c, "div-provider-add-preset")
+			renderSettingsDivider("div-provider-add-preset")
 			// 沿用 row-provider-add-preset- 前缀以匹配 settings.go 的搜索定位分支。
-			renderSettingRow(c, "row-provider-add-preset-select", locale.T("setExtPreset"), func() {
+			renderSettingRow("row-provider-add-preset-select", locale.T("setExtPreset"), func() {
 				choiceFunc(
 					presetOptions,
 					func(*SettingsState) (int, bool) { return presetIdx, busy },
@@ -1481,70 +1565,103 @@ func renderProviderAddSheetBody(c *ui.Context, st *SettingsState, cliCandidates 
 							st.presets.saveErr = ""
 						}
 						st.mu.Unlock()
-						st.invalidate()
+						st.publish(settingsDomainProviders)
 					},
-				).render(c, st, setting{ID: "provider-add-preset", Title: locale.T("setExtPreset")})
+				).render(st, setting{ID: "provider-add-preset", Title: locale.T("setExtPreset")})
 			})
 
 			if customMode {
-				renderSettingsDivider(c, "div-provider-add-name")
-				renderSettingRow(c, "row-provider-add-name", locale.T("setExtName"), func() {
-					providerDraftInput(c, st, "provider-add-name", locale.T("setExtEndpointName"), locale.T("setExtEndpointName"), name, false, func(v string) { st.endpoints.editName = v })
+				renderSettingsDivider("div-provider-add-name")
+				renderSettingRow("row-provider-add-name", locale.T("setExtName"), func() {
+					providerDraftInput(st, "provider-add-name", locale.T("setExtEndpointName"), locale.T("setExtEndpointName"), name, false, func(v string) { st.endpoints.editName = v })
 				})
-				renderSettingsDivider(c, "div-provider-add-baseurl")
-				renderSettingRow(c, "row-provider-add-baseurl", locale.T("setExtBaseURL"), func() {
-					providerDraftInput(c, st, "provider-add-baseurl", locale.T("setExtEndpointBaseURL"), "https://api.example.com/v1", base, false, func(v string) { st.endpoints.editBaseURL = v })
+				renderSettingsDivider("div-provider-add-baseurl")
+				renderSettingRow("row-provider-add-baseurl", locale.T("setExtBaseURL"), func() {
+					providerDraftInput(st, "provider-add-baseurl", locale.T("setExtEndpointBaseURL"), "https://api.example.com/v1", base, false, func(v string) { st.endpoints.editBaseURL = v })
 				})
-				renderSettingsDivider(c, "div-provider-add-model")
-				renderSettingRow(c, "row-provider-add-model", locale.T("setExtDefaultModel"), func() {
-					providerDraftInput(c, st, "provider-add-model", locale.T("setExtEndpointDefaultModel"), locale.T("setExtDefaultModel"), model, false, func(v string) { st.endpoints.editModel = v })
+				renderSettingsDivider("div-provider-add-model")
+				renderSettingRow("row-provider-add-model", locale.T("setExtDefaultModel"), func() {
+					providerDraftInput(st, "provider-add-model", locale.T("setExtEndpointDefaultModel"), locale.T("setExtDefaultModel"), model, false, func(v string) { st.endpoints.editModel = v })
 				})
-				renderSettingsDivider(c, "div-provider-add-apikey")
-				renderSettingRow(c, "row-provider-add-apikey", locale.T("setExtAPIKey"), func() {
-					providerDraftInput(c, st, "provider-add-key", locale.T("setExtEndpointAPIKey"), "API Key", key, true, func(v string) { st.endpoints.editAPIKey = v })
+				renderSettingsDivider("div-provider-add-apikey")
+				renderSettingRow("row-provider-add-apikey", locale.T("setExtAPIKey"), func() {
+					providerDraftInput(st, "provider-add-key", locale.T("setExtEndpointAPIKey"), "API Key", key, true, func(v string) { st.endpoints.editAPIKey = v })
 				})
 			} else if chosen, _ := providerAddSelectedPreset(available, selected); chosen != nil {
-				renderSettingsDivider(c, "div-provider-add-apikey")
-				renderSettingRow(c, "row-provider-add-apikey", locale.T("setExtAPIKey"), func() {
-					providerDraftInput(c, st, "provider-add-preset-key", locale.T("setExtPresetAPIKey"), "API Key", presetKey, true, func(v string) { st.presets.apiKeyDraft = v })
+				renderSettingsDivider("div-provider-add-apikey")
+				renderSettingRow("row-provider-add-apikey", locale.T("setExtAPIKey"), func() {
+					providerDraftInput(st, "provider-add-preset-key", locale.T("setExtPresetAPIKey"), "API Key", presetKey, true, func(v string) {
+						st.presets.apiKeyDraft = v
+					}, settingsDomainSave)
 				})
 			}
 		}
 
+		st.mu.Lock()
+		errText := st.endpoints.editErr
+		if kind == 1 && !customMode {
+			errText = st.presets.saveErr
+		}
+		st.mu.Unlock()
 		if errText != "" {
-			renderSettingsDivider(c, "div-provider-add-err")
-			ui.Row(c.Key("row-provider-add-err")).
-				Padding(settingsRowPadY, settingsRowPadX).
+			renderSettingsDivider("div-provider-add-err")
+			ui.Row().Key("row-provider-add-err").
+				Style(style.Padding(settingsRowPadY, settingsRowPadX)).
 				Children(func() {
-					ui.Text(c, errText).FontSize(uiFont(TypeFootnote)).TextColor(ThemeDanger(c))
+					ui.Text(errText).Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.Danger))
 				})
 		}
 	})
 }
 
-func renderProviderAddSheetFooter(c *ui.Context, st *SettingsState) {
-	st.mu.Lock()
-	kind := st.presets.addType
-	selected := st.presets.addPresetID
-	presets := append([]ProviderSetting(nil), st.presets.items...)
-	presetKey := st.presets.apiKeyDraft
-	available := providerAddAvailablePresets(presets)
-	customMode := kind == 2 || (kind == 1 && len(available) == 0)
-	busy := st.endpoints.saving
-	if kind == 1 && !customMode {
-		busy = st.presets.saving
+func renderProviderAddSheetFooter(st *SettingsState) {
+	st.bindUI(ui.Current())
+	type addFooterKey struct {
+		kind     int
+		isCustom bool
+		chosenID string
 	}
-	st.mu.Unlock()
-
-	ui.Box(c.Key("provider-add-footer-spacer")).Grow(1)
-	if customMode {
-		providerSheetPrimaryButton(c, "provider-add-custom-save", locale.T("commonAdd"), busy, func() { saveCustomEndpoint(st) })
-		return
-	}
-	if chosen, _ := providerAddSelectedPreset(available, selected); chosen != nil {
+	ui.DynamicOn(func() addFooterKey {
+		st.domainSignal(settingsDomainProviders).Get()
+		st.mu.Lock()
+		kind := st.presets.addType
+		chosen, _ := providerAddSelectedPreset(providerAddAvailablePresets(st.presets.items), st.presets.addPresetID)
+		st.mu.Unlock()
+		chosenID := ""
+		if chosen != nil {
+			chosenID = chosen.ID
+		}
+		return addFooterKey{kind: kind, isCustom: kind == 2 || chosen == nil, chosenID: chosenID}
+	}, func(k addFooterKey) {
+		if k.kind == 0 {
+			return
+		}
+		ui.Box().Key("provider-add-footer-spacer").Style(style.Grow(1))
+		if k.isCustom {
+			providerSheetPrimaryButton("provider-add-custom-save", locale.T("commonAdd"), func() bool {
+				st.domainSignal(settingsDomainProviders).Get()
+				st.mu.Lock()
+				defer st.mu.Unlock()
+				return st.endpoints.saving
+			}, func() { saveCustomEndpoint(st) })
+			return
+		}
+		st.mu.Lock()
+		chosen, _ := providerAddSelectedPreset(providerAddAvailablePresets(st.presets.items), st.presets.addPresetID)
+		st.mu.Unlock()
+		if chosen == nil {
+			return
+		}
 		p := *chosen
-		providerSheetPrimaryButton(c, "provider-add-preset-save", locale.T("commonAdd"), busy || strings.TrimSpace(presetKey) == "", func() { p.Enabled = true; savePresetProvider(st, p, presetKey) })
-	}
+		p.Enabled = true
+		providerSheetPrimaryButton("provider-add-preset-save", locale.T("commonAdd"), func() bool {
+			st.domainSignal(settingsDomainProviders).Get()
+			st.domainSignal(settingsDomainSave).Get()
+			st.mu.Lock()
+			defer st.mu.Unlock()
+			return st.presets.saving || strings.TrimSpace(st.presets.apiKeyDraft) == ""
+		}, func() { savePresetProvider(st, p) })
+	})
 }
 
 // presetProvidersState 维护「API 供应商」预设区域的交互状态。
@@ -1588,7 +1705,7 @@ func loadPresetProviders(st *SettingsState) {
 	}
 	st.presets.loading = true
 	st.mu.Unlock()
-	st.invalidate()
+	st.publishIfBound(settingsDomainProviders)
 
 	go func() {
 		list, err := client.ProviderSettings(context.Background())
@@ -1602,13 +1719,13 @@ func loadPresetProviders(st *SettingsState) {
 			st.presets.saveErr = err.Error()
 		}
 		st.mu.Unlock()
-		st.invalidate()
+		st.publish(settingsDomainProviders)
 	}()
 }
 
 // savePresetProvider 异步保存预设供应商的 BaseURL、模型与可选的新 API Key；
-// BaseURL 与模型取表单草稿（留空表示用默认），apiKey 为空表示保留已保存的 Key。
-func savePresetProvider(st *SettingsState, s ProviderSetting, apiKey string) {
+// 地址、模型与密钥在点击保存时读取草稿；密钥留空时保留已保存的值。
+func savePresetProvider(st *SettingsState, s ProviderSetting) {
 	client := st.customEndpointsClient()
 	if client == nil {
 		return
@@ -1620,11 +1737,11 @@ func savePresetProvider(st *SettingsState, s ProviderSetting, apiKey string) {
 	}
 	s.BaseURL = strings.TrimSpace(st.presets.baseURLDraft)
 	s.Model = strings.TrimSpace(st.presets.modelDraft)
-	apiKey = strings.TrimSpace(apiKey)
+	apiKey := strings.TrimSpace(st.presets.apiKeyDraft)
 	st.presets.saving = true
 	st.presets.saveErr = ""
 	st.mu.Unlock()
-	st.invalidate()
+	st.publish(settingsDomainProviders)
 
 	go func() {
 		_, err := client.SaveProviderSetting(context.Background(), s, apiKey)
@@ -1633,7 +1750,7 @@ func savePresetProvider(st *SettingsState, s ProviderSetting, apiKey string) {
 			st.presets.saving = false
 			st.presets.saveErr = err.Error()
 			st.mu.Unlock()
-			st.invalidate()
+			st.publish(settingsDomainProviders)
 			return
 		}
 
@@ -1654,7 +1771,7 @@ func savePresetProvider(st *SettingsState, s ProviderSetting, apiKey string) {
 		st.mu.Unlock()
 		st.refreshModels()
 		st.markSaved()
-		st.invalidate()
+		st.publish(settingsDomainProviders)
 	}()
 }
 
@@ -1677,7 +1794,7 @@ func togglePresetProviderEnabled(st *SettingsState, s ProviderSetting, enabled b
 		}
 	}
 	st.mu.Unlock()
-	st.invalidate()
+	st.publish(settingsDomainProviders)
 
 	go func() {
 		_, err := client.SaveProviderSetting(context.Background(), s, "")
@@ -1691,7 +1808,7 @@ func togglePresetProviderEnabled(st *SettingsState, s ProviderSetting, enabled b
 				}
 			}
 			st.mu.Unlock()
-			st.invalidate()
+			st.publish(settingsDomainProviders)
 			return
 		}
 
@@ -1704,81 +1821,64 @@ func togglePresetProviderEnabled(st *SettingsState, s ProviderSetting, enabled b
 			st.presets.loaded = true
 		}
 		st.mu.Unlock()
-		st.invalidate()
+		st.publish(settingsDomainProviders)
 	}()
 }
 
 // renderCustomEndpointRow 渲染单个自定义端点的行头部：左侧图标 + 名称 + 一行状态摘要
 // （与 API Key 型 Provider 同一套文案），右侧固定列宽的启用开关与操作区。
 // extra 为调用方追加的状态行（如 Magpie 网关的连通状态）。
-func renderCustomEndpointRow(c *ui.Context, key, id, name string, ep CustomEndpoint, disabled bool, toggle func(enabled bool), controls func(), extra ...string) {
+func renderCustomEndpointRow(key, id, name string, ep CustomEndpoint, disabled bool, toggle func(enabled bool), controls func(), extra ...string) {
 	status := providerStatusSummary(providerStatusInput{Kind: providerKindAPIKey, HasAPIKey: ep.HasAPIKey})
-	summaryColor := ThemeSecondaryText(c)
+	summaryColor := ThemeSecondaryText()
 	if !status.Ready {
-		summaryColor = ThemeWarning(c)
+		summaryColor = ThemeWarning()
 	}
 	// 端点地址与模型名单独占一行，便于识别当前指向哪个服务。
 	endpointText := ep.BaseURL
 	if model := strings.TrimSpace(ep.Model); model != "" {
 		endpointText += " · " + model
 	}
-	ui.Row(c.Key(key)).
-		Padding(Space4, Space5).
-		Gap(Space5).
-		AlignItems(ui.Center).
+	ui.Row().Key(key).
+		Style(style.Padding(Space4, Space5), style.Gap(Space5), style.Align(style.Center)).
 		Children(func() {
-			ui.Row(c.Key(key + "-info")).
-				Grow(1).
-				MinWidth(160).
-				Gap(Space4).
-				AlignItems(ui.Center).
+			ui.Row().Key(key+"-info").
+				Style(style.Grow(1), style.MinWidth(160), style.Gap(Space4), style.Align(style.Center)).
 				Children(func() {
-					ui.Icon(c, ProviderIcon(id)).
-						Size(IconMD, IconMD).
-						TextColor(ThemeSecondaryText(c))
-					ui.Column(c.Key(key + "-texts")).
-						Gap(Space1).
+					ui.Icon(ProviderIcon(id)).
+						Style(style.Width(IconMD), style.Height(IconMD), style.TextColor(style.Palette.TextMuted))
+					ui.Column().Key(key + "-texts").
+						Style(style.Gap(Space1)).
 						Children(func() {
-							ui.Text(c, name).
-								FontSize(uiFont(TypeProse)).
-								FontWeight(500).
-								TextColor(ThemePrimaryText(c)).
-								SingleLine()
-							ui.Text(c, providerSubtitleText(status)).
-								FontSize(uiFont(TypeFootnote)).
-								TextColor(summaryColor).
-								SingleLine()
+							ui.Text(name).
+								Style(style.FontSize(uiFontBind(TypeProse)), style.FontWeight(500), style.TextColor(style.Palette.Text), style.SingleLine(true))
+							ui.Text(providerSubtitleText(status)).
+								Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(summaryColor), style.SingleLine(true))
 							if endpointText != "" {
-								ui.Text(c, endpointText).
-									FontSize(uiFont(TypeFootnote)).
-									TextColor(ThemeSecondaryText(c)).
-									SingleLine()
+								ui.Text(endpointText).
+									Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
 							}
 							for _, line := range extra {
 								if strings.TrimSpace(line) == "" {
 									continue
 								}
-								ui.Text(c, line).
-									FontSize(uiFont(TypeFootnote)).
-									TextColor(ThemeSecondaryText(c)).
-									SingleLine()
+								ui.Text(line).
+									Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
 							}
 						})
 				})
 
-			ui.Box(c.Key(key + "-switch-slot")).
-				Width(providerSwitchSlotWidth).
-				AlignItems(ui.Center).
+			ui.Box().Key(key+"-switch-slot").
+				Style(style.Width(providerSwitchSlotWidth), style.Align(style.Center)).
 				Children(func() {
 					toggleFunc(
 						func(*SettingsState) (bool, bool) { return ep.Enabled, false },
 						func(_ *SettingsState, on bool) { toggle(on) },
-					).withDisabled(func(*SettingsState) bool { return disabled }).render(c, nil, setting{ID: key, Title: name})
+					).withDisabled(func(*SettingsState) bool { return disabled }).render(nil, setting{ID: key, Title: name})
 				})
 
-			ui.Row(c.Key(key + "-actions")).
-				AlignItems(ui.Center).
-				Gap(Space4).
+			ui.Row().Key(key+"-actions").
+				Style(style.Align(style.Center), style.Gap(Space4)).
 				Children(controls)
 		})
 }

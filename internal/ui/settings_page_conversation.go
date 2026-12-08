@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/egoist/mygo/i18n"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/config"
 	"mcode/internal/locale"
@@ -209,25 +210,21 @@ var pageConversation = settingsPage{
 func init() { settingsTreePageDefs = append(settingsTreePageDefs, pageConversation) }
 
 // renderPageConversation 渲染会话页；渲染器只认页面树，保留这个入口给既有调用方。
-func renderPageConversation(c *ui.Context, st *SettingsState) {
-	renderSettingsTreePage(c, st, pageConversation)
+func renderPageConversation(st *SettingsState) {
+	renderSettingsTreePage(st, pageConversation)
 }
 
 type logRetentionControl struct{}
 
-func (logRetentionControl) render(c *ui.Context, st *SettingsState, _ setting) {
-	renderLogRetentionControl(c, st)
+func (logRetentionControl) render(st *SettingsState, _ setting) {
+	renderLogRetentionControl(st)
 }
 
 func (logRetentionControl) reset(cfg *config.Config) {
 	cfg.Retention.LogDays = nil
 }
 
-func renderLogRetentionControl(c *ui.Context, st *SettingsState) {
-	st.cfgMu.Lock()
-	days := st.cfg.Retention.LogRetentionDays()
-	st.cfgMu.Unlock()
-
+func renderLogRetentionControl(st *SettingsState) {
 	offLabel := locale.T("setPageOff")
 	options := []string{
 		offLabel,
@@ -236,9 +233,23 @@ func renderLogRetentionControl(c *ui.Context, st *SettingsState) {
 		locale.T("setPageDaysCount", "count", 180),
 		locale.T("setPageDaysCount", "count", 365),
 	}
-	curOpt := offLabel
+	readOpt := func() (int, string) {
+		st.domainSignal(settingsDomainCfg).Get()
+		st.cfgMu.Lock()
+		days := st.cfg.Retention.LogRetentionDays()
+		st.cfgMu.Unlock()
+		if days > 0 {
+			return days, locale.T("setPageDaysCount", "count", days)
+		}
+		return 0, offLabel
+	}
+	var days int
+	var curOpt string
+	ui.Untrack(func() struct{} {
+		days, curOpt = readOpt()
+		return struct{}{}
+	})
 	if days > 0 {
-		curOpt = locale.T("setPageDaysCount", "count", days)
 		known := false
 		for _, opt := range options {
 			if opt == curOpt {
@@ -250,17 +261,27 @@ func renderLogRetentionControl(c *ui.Context, st *SettingsState) {
 			options = append(options, curOpt)
 		}
 	}
-	sel := ui.Select(c.Key("sel-log-retention-days"), &curOpt, options).
-		Label(locale.T("setPageConvLogRetention")).MinWidth(settingsFieldWidth).MaxWidth(180)
-	if sel.Changed() {
+	curSig := ui.NewSignal(curOpt)
+	ui.Watch(func() string {
+		_, opt := readOpt()
+		return opt
+	}, func(next, _ string) {
+		curSig.Set(next)
+	})
+	ui.Select(curSig, options).Key("sel-log-retention-days").
+		Label(locale.T("setPageConvLogRetention")).Style(s.MinWidth(settingsFieldWidth), s.MaxWidth(180))
+	ui.Watch(curSig.Get, func(next, _ string) {
 		val := 0
-		if curOpt != offLabel {
-			fmt.Sscanf(curOpt, "%d", &val)
+		if next != offLabel {
+			fmt.Sscanf(next, "%d", &val)
 		}
-		if val != days {
+		st.cfgMu.Lock()
+		curDays := st.cfg.Retention.LogRetentionDays()
+		st.cfgMu.Unlock()
+		if val != curDays {
 			commitSettingsControl(st, func(cfg *config.Config) {
 				cfg.Retention.LogDays = &val
 			})
 		}
-	}
+	})
 }

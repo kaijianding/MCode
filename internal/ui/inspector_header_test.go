@@ -30,8 +30,8 @@ func TestInspectorMoreMenuPreservesMemoryBadge(t *testing.T) {
 	memoryPanelMu.Lock()
 	memory.pendingCount, memory.pendingCountAt = 17, time.Now()
 	memoryPanelMu.Unlock()
-	tt := ui.NewTester(func(c *ui.Context) { renderChatHeaderAuxGroup(c, s) }, 500, 200)
-	if !tt.HasText("17") {
+	tt := ui.NewTester(func() { renderChatHeaderAuxGroup(s) }, 500, 200)
+	if !hasText(tt, "17") {
 		t.Fatal("更多入口缺少待审数量")
 	}
 	if err := tt.Click("更多工具"); err != nil {
@@ -44,14 +44,14 @@ func TestInspectorMoreMenuPreservesMemoryBadge(t *testing.T) {
 	if _, ok := tt.Find("任务"); ok {
 		t.Fatal("更多菜单不应再有任务入口")
 	}
-	if !tt.HasText("17") {
+	if !hasText(tt, "17") {
 		t.Fatal("更多菜单缺少待审数量")
 	}
 }
 
 func TestInspectorEmptyStatesNoDescriptions(t *testing.T) {
-	tt := ui.NewTester(func(c *ui.Context) { renderDiffEmptyState(c) }, 400, 300)
-	if !tt.HasText(diffEmptyTitle) || tt.HasText("每轮对话后，Agent 改动的文件会显示在这里。") {
+	tt := ui.NewTester(func() { renderDiffEmptyState() }, 400, 300)
+	if !hasText(tt, diffEmptyTitle) || hasText(tt, "每轮对话后，Agent 改动的文件会显示在这里。") {
 		t.Fatal("改动空态应只有简短标题")
 	}
 }
@@ -108,16 +108,23 @@ func TestInspectorHeaderShortcutOverride(t *testing.T) {
 	t.Cleanup(func() { setShortcutOverrides(nil) })
 	s := sidePaneTestState(t)
 	defer s.close()
-	tt := ui.NewTester(func(c *ui.Context) { renderInspectorHeader(c, s, inspectorSession(s), false) }, 500, 60)
-	if node, ok := tt.Access("关闭右栏"); !ok || node.Description != "关闭（"+shortcutDisplay("⌥⌘B")+"）" {
+	rev := ui.NewSignal(0)
+	tt := ui.NewTester(func() {
+		ui.Dynamic(func() {
+			rev.Get()
+			renderInspectorHeader(s, inspectorSession(s), false)
+		})
+	}, 500, 60)
+	if node, ok := tt.AccessNamed("关闭右栏"); !ok || node.Description != "关闭（"+shortcutDisplay("⌥⌘B")+"）" {
 		t.Fatalf("默认关闭按钮说明：%+v %v", node, ok)
 	}
 	if got := shortcutTitleWithKey("toggle-inspector", "关闭"); got != "关闭（"+shortcutDisplay("⌥⌘B")+"）" {
 		t.Fatalf("默认提示：%q", got)
 	}
 	setShortcutOverrides(map[string]string{"toggle-inspector": "Cmd+Shift+Y"})
+	rev.Set(1)
 	tt.Frame()
-	if node, ok := tt.Access("关闭右栏"); !ok || node.Description != "关闭（"+shortcutDisplay("⇧⌘Y")+"）" {
+	if node, ok := tt.AccessNamed("关闭右栏"); !ok || node.Description != "关闭（"+shortcutDisplay("⇧⌘Y")+"）" {
 		t.Fatalf("覆盖后的关闭按钮说明：%+v %v", node, ok)
 	}
 	if got := shortcutTitleWithKey("toggle-inspector", "关闭"); got != "关闭（"+shortcutDisplay("⇧⌘Y")+"）" {
@@ -134,7 +141,7 @@ func TestInspectorHeaderCloseRightInset(t *testing.T) {
 			s := sidePaneTestState(t)
 			defer s.close()
 			const width = 500
-			tt := ui.NewTester(func(c *ui.Context) { renderInspectorHeader(c, s, inspectorSession(s), topAligned) }, width, 60)
+			tt := ui.NewTester(func() { renderInspectorHeader(s, inspectorSession(s), topAligned) }, width, 60)
 			img := tt.Image()
 			y := int(diffHeaderHeight) - 1
 			if topAligned {
@@ -155,7 +162,7 @@ func TestInspectorHeaderAccessibleTabs(t *testing.T) {
 	s := sidePaneTestState(t)
 	defer s.close()
 	inspectorSelect(s, sidePaneFileID, false)
-	tt := ui.NewTester(func(c *ui.Context) { renderInspectorHeader(c, s, inspectorSession(s), false) }, 500, 60)
+	tt := ui.NewTester(func() { renderInspectorHeader(s, inspectorSession(s), false) }, 500, 60)
 	if err := tt.Click("文件"); err != nil {
 		t.Fatal(err)
 	}
@@ -171,5 +178,50 @@ func TestInspectorHeaderAccessibleTabs(t *testing.T) {
 	tt.Advance(0)
 	if st := inspectorSession(s); st.Active != sidePanePreviewID {
 		t.Fatalf("右方向键后标签：%s", st.Active)
+	}
+}
+
+func TestInspectorTabsNotRebuiltByUnrelatedInvalidate(t *testing.T) {
+	var renderCount int
+	prev := inspectorTabsRenderHook
+	inspectorTabsRenderHook = func() { renderCount++ }
+	t.Cleanup(func() { inspectorTabsRenderHook = prev })
+
+	s := sidePaneTestState(t)
+	defer s.close()
+	inspectorSelect(s, sidePaneFileID, false)
+
+	tt := ui.NewTester(func() { renderInspectorHeader(s, inspectorSession(s), false) }, 500, 60)
+	tt.Frame()
+	countBefore := renderCount
+	if countBefore == 0 {
+		t.Fatal("渲染右栏标签区后应至少构建一次标签列表")
+	}
+
+	for range 3 {
+		s.invalidate()
+		tt.Frame()
+		tt.Advance(50 * time.Millisecond)
+	}
+	if renderCount != countBefore {
+		t.Fatalf("无关 invalidate 不应重建标签区：before=%d after=%d", countBefore, renderCount)
+	}
+
+	inspectorSelect(s, sidePaneGitID, false)
+	tt.Frame()
+	tt.Advance(DurSheet + 50*time.Millisecond)
+	if tt.FrameRequested() {
+		t.Fatal("切换标签动画完成后不应继续请求下一帧")
+	}
+	if renderCount != countBefore {
+		t.Fatalf("切换 Active 不应重建标签区：before=%d after=%d", countBefore, renderCount)
+	}
+	gitNode, ok := tt.AccessByRole(ui.RoleTab, "Git")
+	if !ok || !gitNode.Selected {
+		t.Fatalf("切换 Active 后 Git 标签选中态未更新：%+v %v", gitNode, ok)
+	}
+	fileNode, ok := tt.AccessByRole(ui.RoleTab, "文件")
+	if !ok || fileNode.Selected {
+		t.Fatalf("切换 Active 后文件标签应取消选中态：%+v %v", fileNode, ok)
 	}
 }

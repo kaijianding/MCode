@@ -94,15 +94,18 @@ func TestTasksAttentionCountDeduplicatesAndTracksGoals(t *testing.T) {
 func TestTasksRootEscapeChain(t *testing.T) {
 	for _, width := range []int{840, 1440} {
 		t.Run(fmt.Sprint(width), func(t *testing.T) {
+			setAppReduceMotion(t, true)
 			s, view := buildTasksRoot(nil, WithTasksWindowMode("tasks"))
 			defer s.close()
 			ks := getKanbanState(s)
 			ks.initialized = true
 			ks.board.Tasks = []KanbanTask{{ID: "a", Title: "任务 A", Column: "todo"}}
-			tt := ui.NewTester(view, width, 720)
+			tt := ui.NewTester(view, float32(width), 720)
 			tt.Frame()
 			kanbanKeyboardSelect(s, "a", "toggle")
 			ks.detailTaskID, ks.newMenuOpen, ks.searchText = "a", true, "任务"
+			s.invalidateKanban()
+			tt.Frame()
 			escape := func() { tt.Key(0, ui.KeyEscape); tt.Frame() }
 			escape()
 			if ks.newMenuOpen || !kanbanKeyboardSelected(s, "a") || ks.detailTaskID != "a" {
@@ -125,9 +128,12 @@ func TestTasksRootEscapeChain(t *testing.T) {
 				t.Fatal("空闲 Esc 关闭窗口")
 			}
 			s.setTasksWindowView("automations")
+			tt.Frame()
 			as := getAutomationState(s)
 			as.chooseProjectOpen = true
 			ks.automationSearch = "自动化"
+			s.invalidateKanban()
+			tt.Frame()
 			escape()
 			if as.chooseProjectOpen || ks.automationSearch != "自动化" {
 				t.Fatal("自动化未优先消费 Esc")

@@ -5,13 +5,15 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-
 	"mcode/internal/config"
 	"mcode/internal/locale"
 )
 
 // renderPageModels 渲染模型设置页：已启用模型列表、搜索过滤及采样参数，并把过滤后的供应商目录交给模型供应商卡片渲染。
-func modelsPageLibrary(c *ui.Context, st *SettingsState) *modelsLibraryView {
+func modelsPageLibrary(st *SettingsState) *modelsLibraryView {
+	if c := ui.Current(); c != nil {
+		st.bindUI(c)
+	}
 	ps := modelsPageStateOf(st)
 	ps.applyOperations()
 	if modelsPageStateHook != nil {
@@ -121,7 +123,7 @@ func modelsPageLibrary(c *ui.Context, st *SettingsState) *modelsLibraryView {
 				}
 			}
 			results <- r
-			st.invalidate()
+			st.publish(settingsDomainProviders)
 		}()
 	}
 	// 结果迟迟不到（调用了不理会 ctx 的路径）时放弃等待，转成可重试的错误。
@@ -164,7 +166,7 @@ func modelsPageLibrary(c *ui.Context, st *SettingsState) *modelsLibraryView {
 					if r.limit > 0 && r.limit < ps.limit {
 						ps.limit = r.limit
 					}
-					ps.syncSettings(st)
+					ps.syncSettingsOnRender(st)
 				}
 			}
 		default:
@@ -185,7 +187,7 @@ func modelsPageStateOf(st *SettingsState) *modelsPageState {
 	return st.modelsPage
 }
 
-// pinBusy 与完成队列共用锁，不能在此锁内调用 RPC、回调或 invalidate。
+// pinBusy 与完成队列共用锁，不能在此锁内调用 RPC、回调或 publish。
 func (ps *modelsPageState) pinBusy(pin ModelPin) bool {
 	ps.opMu.Lock()
 	defer ps.opMu.Unlock()
@@ -207,7 +209,7 @@ func (ps *modelsPageState) runOperation(st *SettingsState, key string, work func
 		ps.busy[key] = true
 	}
 	ps.opMu.Unlock()
-	st.invalidate()
+	st.publish(settingsDomainProviders)
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), modelsPageLoadTimeout)
 		defer cancel()
@@ -220,7 +222,7 @@ func (ps *modelsPageState) runOperation(st *SettingsState, key string, work func
 			ps.opMu.Unlock()
 		})
 		ps.opMu.Unlock()
-		st.invalidate()
+		st.publish(settingsDomainProviders)
 	}()
 	return true
 }
@@ -329,9 +331,9 @@ func (ps *modelsPageState) savePreference(st *SettingsState, client Client, pin 
 				ps.preferences[pinKey] = pref
 				ps.opErr = ""
 			}
-			ps.syncSettings(st)
+			ps.syncSettingsOnRender(st)
 		})
 		ps.opMu.Unlock()
-		st.invalidate()
+		st.publish(settingsDomainProviders)
 	}()
 }

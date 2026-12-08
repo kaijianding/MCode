@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/config"
 )
@@ -199,10 +200,10 @@ func TestSettingsTreeRender_Basic(t *testing.T) {
 		}},
 	}
 
-	tt := ui.NewTester(func(c *ui.Context) { renderSettingsTreePage(c, st, page) }, 1000, 800)
+	tt := ui.NewTester(func() { renderSettingsTreePage(st, page) }, 1000, 800)
 
 	for _, text := range []string{"权限", "自动化防休眠", "锁定开关", "锁定", "切换自动化防休眠", "切换锁定开关"} {
-		if !tt.HasText(text) {
+		if !hasText(tt, text) {
 			t.Fatalf("页面缺少文案 %q: %v", text, tt.Texts())
 		}
 	}
@@ -251,14 +252,14 @@ func TestSettingsTreeSheet_NoLinkRow(t *testing.T) {
 	}
 	openSettingsSheet(st, "shortcuts", "")
 
-	tt := ui.NewTester(func(c *ui.Context) { renderSettingsTreeSheet(c, st, sheet) }, 1000, 900)
+	tt := ui.NewTester(func() { renderSettingsTreeSheet(st, sheet) }, 1000, 900)
 
 	for _, text := range []string{"快捷键", "按键", "目标开关"} {
-		if !tt.HasText(text) {
+		if !hasText(tt, text) {
 			t.Fatalf("面板缺少文案 %q: %v", text, tt.Texts())
 		}
 	}
-	if tt.HasText("全局快捷键") || tt.HasText("⌘K") {
+	if hasText(tt, "全局快捷键") || hasText(tt, "⌘K") {
 		t.Fatalf("面板内不应出现入口行: %v", tt.Texts())
 	}
 }
@@ -275,9 +276,9 @@ func TestSettingsTreeRowJumpOnce(t *testing.T) {
 		}
 		count++
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Scroll(c).Fill().Children(func() {
-			renderSettingRow(c, "jump-row", "跳转标题", func() { ui.Text(c, "跳转控件") })
+	tt := ui.NewTester(func() {
+		ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			renderSettingRow("jump-row", "跳转标题", func() { ui.Text("跳转控件") })
 		})
 	}, 320, 200)
 	tt.Frame()
@@ -296,13 +297,13 @@ func TestSettingsTree_RowVisibility(t *testing.T) {
 		{ID: "last", Title: "末行", Control: ctl, Visible: func(*SettingsState) bool { return false }},
 	}}
 	page := settingsPage{ID: "visibility", Sections: []settingsSection{section}}
-	tt := ui.NewTester(func(c *ui.Context) { renderSettingsTreePage(c, st, page) }, 1000, 800)
-	if tt.HasText("可见分组") || tt.HasText("设置卡片 visibility") {
+	tt := ui.NewTester(func() { renderSettingsTreePage(st, page) }, 1000, 800)
+	if hasText(tt, "可见分组") || hasText(tt, "设置卡片 visibility") {
 		t.Fatal("全部隐藏时不应渲染分组或卡片")
 	}
 	showMiddle = true
-	tt = ui.NewTester(func(c *ui.Context) { renderSettingsTreePage(c, st, page) }, 1000, 800)
-	if !tt.HasText("中行") || tt.HasText("首行") || tt.HasText("末行") {
+	tt = ui.NewTester(func() { renderSettingsTreePage(st, page) }, 1000, 800)
+	if !hasText(tt, "中行") || hasText(tt, "首行") || hasText(tt, "末行") {
 		t.Fatalf("行可见性错误: %v", tt.Texts())
 	}
 	section.Rows = append(section.Rows, setting{ID: "second", Title: "第二行", Control: ctl})
@@ -311,8 +312,8 @@ func TestSettingsTree_RowVisibility(t *testing.T) {
 		t.Fatalf("分隔线应只放在相邻可见行之间: %#v", rows)
 	}
 	showSection = false
-	tt = ui.NewTester(func(c *ui.Context) { renderSettingsTreePage(c, st, page) }, 1000, 800)
-	if tt.HasText("可见分组") || tt.HasText("中行") {
+	tt = ui.NewTester(func() { renderSettingsTreePage(st, page) }, 1000, 800)
+	if hasText(tt, "可见分组") || hasText(tt, "中行") {
 		t.Fatal("隐藏分组不应渲染")
 	}
 }
@@ -371,10 +372,10 @@ func TestSettingsLayout_Tokens(t *testing.T) {
 	}
 	st := NewSettingsState(settingsTestDir(t), nil, newChatState(NewFakeClient()))
 	page, _ := settingsTreeFixture()
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Scroll(c.Key("layout-scroll")).Fill().Children(func() {
-			ui.Column(c.Key("layout-content")).FillWidth().MaxWidth(settingsContentMaxWidth).Children(func() {
-				renderSettingsTreePage(c, st, page)
+	tt := ui.NewTester(func() {
+		ui.ScrollView().Key("layout-scroll").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			ui.Column().Key("layout-content").Style(s.Width(s.Fill), s.MaxWidth(settingsContentMaxWidth)).Children(func() {
+				renderSettingsTreePage(st, page)
 			})
 		})
 	}, 320, 120)
@@ -386,14 +387,14 @@ func TestSettingsLayout_Tokens(t *testing.T) {
 	if !ok {
 		t.Fatal("缺少行标题")
 	}
-	tt.Scroll(160, 60, 0, 120)
+	tt.Scroll(ui.Point{X: 160, Y: 60}, 0, 120)
 	after, ok := tt.Find("保留天数")
 	if !ok || after.Y >= before.Y {
 		t.Fatal("内容没有向上滚动")
 	}
 	textRow := setting{ID: "layout-text", Title: "长文本", Control: textFunc(
 		func(*SettingsState) (string, bool) { return "", false }, nil, "")}
-	stacked := ui.NewTester(func(c *ui.Context) { renderSettingsTreeSetting(c, st, textRow) }, 320, 200)
+	stacked := ui.NewTester(func() { renderSettingsTreeSetting(st, textRow) }, 320, 200)
 	title, titleOK := stacked.Find("长文本")
 	input, inputOK := stacked.Find("编辑长文本")
 	if !titleOK || !inputOK || input.Y < title.Y+title.H {
@@ -466,6 +467,11 @@ func TestSettingsSectionCollapsed_ToggleAndMotion(t *testing.T) {
 			t.Cleanup(func() { setSettingsSectionExpanded(secID, false) })
 
 			st := NewSettingsState(settingsTestDir(t), nil, newChatState(NewFakeClient()))
+			if tc.reduced {
+				st.cfgMu.Lock()
+				st.cfg.Appearance.ReduceMotion = true
+				st.cfgMu.Unlock()
+			}
 			page := settingsPage{
 				ID:    "test-collapsed",
 				Title: "折叠测试",
@@ -481,17 +487,20 @@ func TestSettingsSectionCollapsed_ToggleAndMotion(t *testing.T) {
 				}},
 			}
 
-			tt := ui.NewTesterWith(func(c *ui.Context) {
-				renderSettingsTreePage(c, st, page)
-			}, 800, 600, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: tc.reduced}})
+			tt := ui.NewTesterWith(func() {
+				renderSettingsTreePage(st, page)
+			}, 800, 600, ui.TesterOptions{
+				Preferences:  ui.Preferences{ReduceMotion: tc.reduced},
+				ReduceMotion: tc.reduced,
+			})
 			tt.Frame()
-			if tt.FramePending() {
+			if tt.FrameRequested() {
 				t.Fatal("初始静止时不应请求下一帧")
 			}
-			if !tt.HasText("高级设置") {
+			if !hasText(tt, "高级设置") {
 				t.Fatalf("缺少折叠分节标题: %v", tt.Texts())
 			}
-			if tt.HasText("折叠内开关") {
+			if hasText(tt, "折叠内开关") {
 				t.Fatalf("默认折叠分节不应显示内部行: %v", tt.Texts())
 			}
 
@@ -502,10 +511,10 @@ func TestSettingsSectionCollapsed_ToggleAndMotion(t *testing.T) {
 				tt.Advance(DurBase + time.Second)
 			}
 			tt.Frame()
-			if tt.FramePending() {
+			if tt.FrameRequested() {
 				t.Fatal("展开动画完成后不应继续请求下一帧")
 			}
-			if !tt.HasText("折叠内开关") {
+			if !hasText(tt, "折叠内开关") {
 				t.Fatalf("点击标题后应显示内部行: %v", tt.Texts())
 			}
 
@@ -523,14 +532,14 @@ func TestSettingsSectionCollapsed_ToggleAndMotion(t *testing.T) {
 				tt.Advance(DurBase + time.Second)
 			}
 			tt.Frame()
-			if tt.FramePending() {
+			if tt.FrameRequested() {
 				tt.Advance(time.Millisecond)
-				t.Logf("after +1ms pending=%v", tt.FramePending())
+				t.Logf("after +1ms pending=%v", tt.FrameRequested())
 				tt.Advance(DurBase)
-				t.Logf("after +DurBase pending=%v", tt.FramePending())
+				t.Logf("after +DurBase pending=%v", tt.FrameRequested())
 				t.Fatal("收起动画完成后不应继续请求下一帧")
 			}
-			if tt.HasText("折叠内开关") {
+			if hasText(tt, "折叠内开关") {
 				t.Fatalf("收起后不应再显示内部行: %v", tt.Texts())
 			}
 		})
@@ -574,15 +583,15 @@ func TestSettingsSectionCollapsed_SearchJumpAndHighlight(t *testing.T) {
 				}},
 			}
 
-			tt := ui.NewTester(func(c *ui.Context) {
+			tt := ui.NewTester(func() {
 				st.syncSettingsRowFocus()
-				ui.Scroll(c.Key("test-collapsed-scroll")).Fill().Children(func() {
-					renderSettingsTreePage(c, st, page)
+				ui.ScrollView().Key("test-collapsed-scroll").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+					renderSettingsTreePage(st, page)
 				})
 			}, 800, 600)
 			tt.Frame()
 
-			if !tt.HasText("目标高级项") {
+			if !hasText(tt, "目标高级项") {
 				t.Fatalf("%s 命中折叠分节后应自动展开并渲染目标行: %v", mode, tt.Texts())
 			}
 			if mode == "jump" {
@@ -596,7 +605,7 @@ func TestSettingsSectionCollapsed_SearchJumpAndHighlight(t *testing.T) {
 
 			tt.Advance(settingsItemHighlightDuration + DurBase + time.Second)
 			tt.Frame()
-			if tt.FramePending() {
+			if tt.FrameRequested() {
 				t.Fatal("搜索展开与高亮动画结束后不应继续请求下一帧")
 			}
 		})

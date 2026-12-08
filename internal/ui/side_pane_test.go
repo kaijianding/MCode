@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mcode/internal/testenv"
@@ -19,15 +20,17 @@ func TestSidePaneWindowsChatBounds(t *testing.T) {
 	defer s.close()
 	message := strings.Repeat("长消息", 100)
 	s.mu.Lock()
-	s.messages = []Message{{ID: "m1", Role: "user", Text: message, TurnIndex: 1}}
+	s.messages = []Message{{ID: "m1", Role: "user", Text: message, TurnIndex: 1, IsFinal: true}}
+	s.messagesRev++
+	s.markRevealBaselineLocked(s.messages)
 	s.mu.Unlock()
 	stubSidePanePanelRender(t, sidePaneFileID)
 	openFilePaneForTest(t, s)
-	tt := ui.NewTester(func(c *ui.Context) {
-		renderSidePaneSplit(c, s, func() { renderChat(c, s) })
+	tt := ui.NewTester(func() {
+		renderSidePaneSplit(s, func() { renderChat(s) })
 	}, 900, 700)
 	tt.SetTitleBar(ui.TitleBar{Height: HeaderHeight, Right: 138})
-	tt.Frame()
+	tt.Advance(DurSheet + 50*time.Millisecond)
 	handle, ok := tt.Find(sidePaneHandleLabel)
 	if !ok {
 		t.Fatal("找不到分栏手柄")
@@ -477,8 +480,8 @@ func stubSidePanePanelRender(t *testing.T, id string) {
 		t.Fatalf("注册表里缺少面板 %q", id)
 	}
 	orig := p.render
-	p.render = func(c *ui.Context, s *chatState) {
-		ui.Text(c, "面板占位")
+	p.render = func(s *chatState) {
+		ui.Text("面板占位")
 	}
 	t.Cleanup(func() { p.render = orig })
 }
@@ -488,9 +491,9 @@ func stubSidePanePanelRender(t *testing.T, id string) {
 // AnimateTo 会被 ReduceMotion 直接跳到目标值，高亮线看不到淡入。
 func newSidePaneSplitTester(t *testing.T, s *chatState) *ui.Tester {
 	t.Helper()
-	tt := ui.NewTester(func(c *ui.Context) {
-		renderSidePaneSplit(c, s, func() { ui.Text(c, "会话主区") })
-	}, int(sidePaneSplitTestWidth), int(sidePaneSplitTestHeight))
+	tt := ui.NewTester(func() {
+		renderSidePaneSplit(s, func() { ui.Text("会话主区") })
+	}, sidePaneSplitTestWidth, sidePaneSplitTestHeight)
 	tt.Frame()
 	return tt
 }
@@ -511,7 +514,7 @@ func TestInspectorTopInsetByPlatform(t *testing.T) {
 		name      string
 		goos      string
 		bar       ui.TitleBar
-		width     int
+		width     float32
 		inset     float32
 		tabHeight float32
 		overlay   bool
@@ -527,10 +530,10 @@ func TestInspectorTopInsetByPlatform(t *testing.T) {
 			defer s.close()
 			stubSidePanePanelRender(t, sidePaneFileID)
 			openFilePaneForTest(t, s)
-			tt := ui.NewTester(func(c *ui.Context) {
-				renderSidePaneSplit(c, s, func() {
-					ui.Column(c).Fill().Children(func() {
-						ui.Row(c.Key("chat-header")).FillWidth().Height(HeaderHeight).Label("测试聊天标题栏")
+			tt := ui.NewTester(func() {
+				renderSidePaneSplit(s, func() {
+					ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+						ui.Row().Key("chat-header").Style(style.Width(style.Fill), style.Height(HeaderHeight)).Label("测试聊天标题栏")
 					})
 				})
 			}, tc.width, 700)
@@ -549,7 +552,7 @@ func TestInspectorTopInsetByPlatform(t *testing.T) {
 			}
 			if tc.overlay {
 				img := tt.Image()
-				x, y := tc.width-3, int(tab.Y+tab.H)-1
+				x, y := int(tc.width)-3, int(tab.Y+tab.H)-1
 				if img.At(x, y) == img.At(x, y-1) {
 					t.Fatal("浮层标签行底部应有分隔线")
 				}
@@ -652,7 +655,7 @@ func TestSidePaneSplit_HandleHighlightsAfterDelay(t *testing.T) {
 		t.Fatal("未悬停时不应有高亮线")
 	}
 
-	tt.Move(hx, hy)
+	tt.MoveTo(ui.Point{X: hx, Y: hy})
 	if _, ok := tt.Find(sidePaneHandleHighlightLabel); ok {
 		t.Fatal("刚移入手柄时不应有高亮线")
 	}
@@ -666,7 +669,7 @@ func TestSidePaneSplit_HandleHighlightsAfterDelay(t *testing.T) {
 		t.Fatalf("悬停满 150ms 后应出现高亮线, texts=%v", tt.Texts())
 	}
 
-	tt.Move(hx-200, hy)
+	tt.MoveTo(ui.Point{X: hx - 200, Y: hy})
 	tt.Advance(2 * motionFast)
 	tt.Frame()
 	if _, ok := tt.Find(sidePaneHandleHighlightLabel); ok {
@@ -707,16 +710,16 @@ func TestSidePaneSplit_AutoCollapsesWhenTooNarrow(t *testing.T) {
 	tt := newSidePaneSplitTester(t, s)
 	hx, hy := sidePaneHandlePoint(t, tt)
 
-	tt.Press(hx, hy)
+	tt.Press(ui.Point{X: hx, Y: hy}, 0)
 	// 分三次往右拖，把 420 DIP 的面板压到 80 DIP（< 220/2）。
-	tt.Move(hx+150, hy)
-	tt.Move(hx+300, hy)
-	tt.Move(hx+340, hy)
+	tt.MoveTo(ui.Point{X: hx + 150, Y: hy})
+	tt.MoveTo(ui.Point{X: hx + 300, Y: hy})
+	tt.MoveTo(ui.Point{X: hx + 340, Y: hy})
 	file, _, _ := paneOpenFlags(s)
 	if !file {
 		t.Fatal("拖动过程中面板不应提前收起")
 	}
-	tt.Release(hx+340, hy)
+	tt.Release(ui.Point{X: hx + 340, Y: hy})
 
 	file, _, _ = paneOpenFlags(s)
 	if file {
@@ -744,13 +747,16 @@ func TestSidePaneSplit_DragPersistsWidth(t *testing.T) {
 	tt := newSidePaneSplitTester(t, s)
 	hx, hy := sidePaneHandlePoint(t, tt)
 
-	tt.Press(hx, hy)
-	tt.Move(hx-40, hy) // 手柄左移 40：面板加宽 40
-	tt.Release(hx-40, hy)
+	tt.Press(ui.Point{X: hx, Y: hy}, 0)
+	tt.MoveTo(ui.Point{X: hx - 40, Y: hy}) // 手柄左移 40：面板加宽 40
+	tt.Release(ui.Point{X: hx - 40, Y: hy})
 
 	width := inspectorSession(s).Width
 	if width != start+40 {
 		t.Fatalf("拖动 40 DIP 后面板宽度应为 %v, got %v", start+40, width)
+	}
+	if gotX, _ := sidePaneHandlePoint(t, tt); gotX != hx-40 {
+		t.Fatalf("拖动后分栏手柄中心应为 %v, got %v", hx-40, gotX)
 	}
 
 	waitUIStateWrites()
@@ -770,23 +776,69 @@ func TestSidePaneSplit_DragKeepsChatMinimum(t *testing.T) {
 	stubSidePanePanelRender(t, sidePaneFileID)
 	openFilePaneForTest(t, s)
 
-	var chatWidth float32
-	tt := ui.NewTester(func(c *ui.Context) {
-		renderSidePaneSplit(c, s, func() {
-			chatWidth = ui.Box(c).Fill().Label("主对话区").Bounds().W
+	var chatBox ui.Element
+	tt := ui.NewTester(func() {
+		renderSidePaneSplit(s, func() {
+			chatBox = ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill)).Label("主对话区")
 		})
-	}, int(sidePaneSplitTestWidth), int(sidePaneSplitTestHeight))
+	}, sidePaneSplitTestWidth, sidePaneSplitTestHeight)
 	tt.Frame()
 	hx, hy := sidePaneHandlePoint(t, tt)
-	tt.Press(hx, hy)
-	tt.Move(hx-500, hy)
-	tt.Release(hx-500, hy)
+	tt.Press(ui.Point{X: hx, Y: hy}, 0)
+	tt.MoveTo(ui.Point{X: hx - 500, Y: hy})
+	tt.Release(ui.Point{X: hx - 500, Y: hy})
 
+	chatWidth := chatBox.Bounds().W
 	if chatWidth < inspectorChatMinWidth {
 		t.Fatalf("拖动后主对话区宽度=%v, 小于最小值 %v", chatWidth, inspectorChatMinWidth)
 	}
 	wantMax := sidePaneSplitTestWidth - inspectorChatMinWidth - sidePaneHandleWidth
 	if got := inspectorSession(s).Width; got > wantMax {
 		t.Fatalf("拖动后右栏宽度=%v, 超过可用上限 %v", got, wantMax)
+	}
+}
+
+// 挂载后开关文件面板，右栏随之出现与消失，且主区 renderChat 全程只调用一次。
+func TestSidePaneSplitFollowsPaneToggle(t *testing.T) {
+	resetSidePaneHandlesForTest()
+	s := sidePaneTestState(t)
+	defer s.close()
+	stubSidePanePanelRender(t, sidePaneFileID)
+
+	renderChatCalls := 0
+	tt := ui.NewTester(func() {
+		s.bindUIContext(ui.Current())
+		renderSidePaneSplit(s, func() {
+			renderChatCalls++
+			ui.Text("会话主区")
+		})
+	}, sidePaneSplitTestWidth, sidePaneSplitTestHeight)
+	tt.Frame()
+
+	if renderChatCalls != 1 {
+		t.Fatalf("初始挂载 renderChat 调用次数 = %d, want 1", renderChatCalls)
+	}
+	if hasText(tt, "面板占位") {
+		t.Fatal("初始未打开面板时不应渲染右栏")
+	}
+
+	inspectorSelect(s, sidePaneFileID, false)
+	tt.Frame()
+	tt.Advance(DurSheet + 50*time.Millisecond)
+	if !hasText(tt, "面板占位") {
+		t.Fatalf("打开文件面板后右栏内容应出现, texts=%v", tt.Texts())
+	}
+	if renderChatCalls != 1 {
+		t.Fatalf("打开面板后 renderChat 调用次数 = %d, want 1", renderChatCalls)
+	}
+
+	inspectorClose(s)
+	tt.Frame()
+	tt.Advance(DurSheet + 50*time.Millisecond)
+	if hasText(tt, "面板占位") {
+		t.Fatalf("关闭面板后右栏内容应消失, texts=%v", tt.Texts())
+	}
+	if renderChatCalls != 1 {
+		t.Fatalf("关闭面板后 renderChat 调用次数 = %d, want 1", renderChatCalls)
 	}
 }

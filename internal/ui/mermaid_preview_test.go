@@ -57,18 +57,19 @@ func TestMermaidPreviewCodeBlockStreamingAndClosed(t *testing.T) {
 		t.Fatal("mermaid 渲染器未注册到 mdOpts.Code 或 mdStaticOpts.Code")
 	}
 
-	source := "```mermaid\ngraph TD\nA-->B\n"
-	tester := ui.NewTester(func(c *ui.Context) {
-		markdown.View(c, source, &s.mdOpts)
+	source := ui.NewSignal("```mermaid\ngraph TD\nA-->B\n")
+	s.mdOpts.Reveal = &markdown.Reveal{Unit: markdown.AtOnce, Fade: -1}
+	tester := ui.NewTester(func() {
+		markdown.Stream(source, false, &s.mdOpts)
 	}, 500, 300)
 
-	if tester.HasText("预览") {
+	if hasText(tester, "预览") {
 		t.Fatal("流式未闭合的 mermaid 代码块不应显示预览按钮")
 	}
 
-	source += "```\n"
+	source.Set(source.Peek() + "```\n")
 	tester.Frame()
-	if !tester.HasText("预览") {
+	if !hasText(tester, "预览") {
 		t.Fatal("闭合后的 mermaid 代码块应显示预览按钮")
 	}
 }

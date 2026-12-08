@@ -77,8 +77,8 @@ func TestModelPickerPersonaButton(t *testing.T) {
 		var picked []string
 		curPersona := ""
 		state := &ModelPickerState{MenuOpen: true}
-		tt := ui.NewTester(func(c *ui.Context) {
-			renderModelPicker(c, ModelPickerProps{
+		tt := ui.NewTester(func() {
+			renderModelPicker(ModelPickerProps{
 				Mode:         ModelPickerSwarm,
 				KeyPrefix:    "test-persona-",
 				ScopeKey:     "test-persona",
@@ -137,8 +137,8 @@ func TestModelPickerPersonaButton(t *testing.T) {
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				state := &ModelPickerState{MenuOpen: true}
-				tt := ui.NewTester(func(c *ui.Context) {
-					renderModelPicker(c, ModelPickerProps{
+				tt := ui.NewTester(func() {
+					renderModelPicker(ModelPickerProps{
 						Mode:          ModelPickerSwarm,
 						KeyPrefix:     "test-hide-persona-",
 						ScopeKey:      "test-hide-persona",
@@ -151,7 +151,7 @@ func TestModelPickerPersonaButton(t *testing.T) {
 						OnPersona:     tc.onPersona,
 					})
 				}, 900, 700)
-				waitFor(t, tt, func() bool { return tt.HasText("编排") })
+				waitFor(t, tt, func() bool { return hasText(tt, "编排") })
 				if _, ok := tt.Find("人设"); ok {
 					t.Fatalf("%s 时不应渲染人设按钮, texts=%v", tc.name, tt.Texts())
 				}

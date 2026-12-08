@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/git"
 	"mcode/internal/locale"
@@ -470,6 +471,7 @@ func (s *chatState) toggleToolDiff(m Message) {
 	}
 	s.mu.Unlock()
 	s.holdChatPlace()
+	s.publishTimeline()
 	s.invalidate()
 }
 
@@ -665,13 +667,15 @@ func (s *chatState) loadToolDiff(threadID string, turnIndex int, turnID string, 
 		s.toolDiff.entries[idxKey] = entry
 	}
 	s.mu.Unlock()
+	s.publishComposerAux()
+	s.publishTimeline()
 	s.invalidate()
 }
 
 // renderInlineToolDiff 在文件修改工具步骤下方渲染该步骤涉及文件的行级 diff。
-func renderInlineToolDiff(c *ui.Context, s *chatState, m Message) {
+func renderInlineToolDiff(s *chatState, m Message) {
 	if _, ok := s.client.(reviewClient); ok && (m.TurnID != "" || toolEmbeddedDiff(m.Text) == "") {
-		renderTimelineReview(c, s, m)
+		renderTimelineReview(s, m)
 		return
 	}
 	var (
@@ -709,48 +713,37 @@ func renderInlineToolDiff(c *ui.Context, s *chatState, m Message) {
 		}
 	}
 
-	ui.Column(c.Key("tool-diff-" + m.ID)).
-		FillWidth().
-		Gap(Space3).
+	ui.Column().Key("tool-diff-"+m.ID).
+		Style(style.Width(style.Fill), style.Gap(Space3)).
 		Children(func() {
 			switch {
 			case entry.loading:
-				ui.Row(c.Key("tool-diff-loading-"+m.ID)).
-					Gap(Space3).
-					AlignItems(ui.Center).
-					Padding(Space2, Space3).
+				ui.Row().Key("tool-diff-loading-"+m.ID).
+					Style(style.Gap(Space3), style.Align(style.Center), style.Padding(Space2, Space3)).
 					Children(func() {
-						LoadingIndicator(c, nil, locale.T("tlDiffLoading"), IconSM)
+						LoadingIndicator(nil, locale.T("tlDiffLoading"), IconSM)
 					})
 				return
 			case entry.err != "":
-				ui.Row(c.Key("tool-diff-error-"+m.ID)).
-					Padding(Space3, Space3).
-					Radius(RadiusMD).
-					Background(ThemeDanger(c).Alpha(0.12)).
+				ui.Row().Key("tool-diff-error-"+m.ID).
+					Style(style.Padding(Space3, Space3), style.Radius(RadiusMD), style.Background(style.Palette.Danger.Alpha(0.12))).
 					Children(func() {
-						ui.Text(c, locale.T("tlDiffReadFailed", "err", entry.err)).
-							FontSize(scaledFont(TypeFootnote)).
-							TextColor(ThemeDanger(c)).
+						ui.Text(locale.T("tlDiffReadFailed", "err", entry.err)).
+							Style(style.FontSize(scaledFontBind(TypeFootnote)), style.TextColor(style.Palette.Danger)).
 							Selectable()
 					})
 				return
 			case entry.failure != "":
-				ui.Row(c.Key("tool-diff-failure-"+m.ID)).
-					Padding(Space3, Space3).
-					Radius(RadiusMD).
-					Background(ThemeHover(c)).
+				ui.Row().Key("tool-diff-failure-"+m.ID).
+					Style(style.Padding(Space3, Space3), style.Radius(RadiusMD), style.Background(style.Palette.Text.Alpha(0.08))).
 					Children(func() {
-						ui.Text(c, entry.failure).
-							FontSize(scaledFont(TypeFootnote)).
-							TextColor(ThemeSecondaryText(c))
+						ui.Text(entry.failure).
+							Style(style.FontSize(scaledFontBind(TypeFootnote)), style.TextColor(style.Palette.TextMuted))
 					})
 				return
 			case len(data.files) == 0:
-				ui.Text(c, locale.T("tlDiffEmptyStep")).
-					FontSize(scaledFont(TypeFootnote)).
-					TextColor(ThemeSecondaryText(c)).
-					Padding(Space2, Space3)
+				ui.Text(locale.T("tlDiffEmptyStep")).
+					Style(style.FontSize(scaledFontBind(TypeFootnote)), style.TextColor(style.Palette.TextMuted), style.Padding(Space2, Space3))
 				return
 			}
 
@@ -760,12 +753,11 @@ func renderInlineToolDiff(c *ui.Context, s *chatState, m Message) {
 				if idx < len(data.stats) {
 					stats = data.stats[idx]
 				}
-				renderInlineToolDiffFileData(c, s, m.ID, idx, file, stats, m.TurnID)
+				renderInlineToolDiffFileData(s, m.ID, idx, file, stats, m.TurnID)
 			}
 			if entry.truncated {
-				ui.Text(c, locale.T("tlDiffTruncated")).
-					FontSize(scaledFont(TypeCaption)).
-					TextColor(ThemeWarning(c))
+				ui.Text(locale.T("tlDiffTruncated")).
+					Style(style.FontSize(scaledFontBind(TypeCaption)), style.TextColor(style.Palette.Warning))
 			}
 		})
 }
@@ -841,72 +833,111 @@ func (s *chatState) loadToolReview(client reviewClient, tid string, index int, t
 		s.toolDiff.reviews[requestKey] = entry
 	}
 	s.mu.Unlock()
+	s.publishComposerAux()
+	s.publishTimeline()
 	s.invalidate()
 }
 
 // 工具摘要只在拿不到该轮完整版本时回退为 patch，绝不把上下文片段交给 DiffState。
-func renderTimelineReview(c *ui.Context, s *chatState, m Message) {
-	s.mu.Lock()
-	tid := s.selectedThreadID
-	s.mu.Unlock()
-	entry := s.toolReviewEntryFor(tid, m)
-	ui.Column(c.Key("timeline-review-" + m.ID)).FillWidth().Transition(motionCollapse(c)).Children(func() {
-		if entry.loading {
-			reviewBusy(c, "timeline-review-loading")
-			return
-		}
-		if entry.snapshot == nil || entry.failure != "" || entry.err != "" {
-			data, ok := s.toolDiffDataFor(m, "fallback", func() []git.FileDiff {
-				if raw := toolEmbeddedDiff(m.Text); raw != "" {
-					files, _ := toolDiffParse([]byte(raw))
-					return files
+func renderTimelineReview(s *chatState, m Message) {
+	if s != nil {
+		s.bindUIContext(ui.Current())
+	}
+	type timelineReviewKey struct {
+		diffRev uint64
+		tid     string
+	}
+	ui.Column().Key("timeline-review-"+m.ID).Style(style.Width(style.Fill), motionCollapse()).Children(func() {
+		ui.DynamicOn(func() timelineReviewKey {
+			var diffRev uint64
+			if s != nil {
+				diffRev = s.timelineToolDiffSignal().Get()
+				_ = s.selectionSignal().Get()
+			}
+			s.mu.Lock()
+			tid := s.selectedThreadID
+			s.mu.Unlock()
+			return timelineReviewKey{diffRev: diffRev, tid: tid}
+		}, func(k timelineReviewKey) {
+			tid := k.tid
+			entry := s.toolReviewEntryFor(tid, m)
+			if entry.loading {
+				reviewBusy("timeline-review-loading")
+				return
+			}
+			if entry.snapshot == nil || entry.failure != "" || entry.err != "" {
+				data, ok := s.toolDiffDataFor(m, "fallback", func() []git.FileDiff {
+					if raw := toolEmbeddedDiff(m.Text); raw != "" {
+						files, _ := toolDiffParse([]byte(raw))
+						return files
+					}
+					return toolInputFileDiff(m)
+				})
+				if ok {
+					for i, file := range data.files {
+						// 拿不到文件版本时改动面板同样打不开，不给「在改动中打开」
+						renderInlineToolDiffFileData(nil, m.ID, i, file, data.stats[i], m.TurnID)
+					}
+					return
 				}
-				return toolInputFileDiff(m)
-			})
-			if ok {
-				for i, file := range data.files {
-					// 拿不到文件版本时改动面板同样打不开，不给「在改动中打开」
-					renderInlineToolDiffFileData(c, nil, m.ID, i, file, data.stats[i], m.TurnID)
+				reason := entry.failure
+				if entry.err != "" {
+					reason = entry.err
+				}
+				if reason == "" {
+					reason = locale.T("tlDiffFileUnavailable")
+				}
+				renderDiffStatusState("timeline-review-unavailable", IconFile(), reason, "", nil)
+				for _, path := range toolEditedPaths(m) {
+					path := path
+					Button(ButtonOpts{Key: "timeline-open-" + path, Text: locale.T("tlDiffOpenInChanges"), Variant: ButtonSecondary, OnClick: func() { openReviewPath(s, m.TurnID, path) }})
 				}
 				return
 			}
-			reason := entry.failure
-			if entry.err != "" {
-				reason = entry.err
+			snapshot := *entry.snapshot
+			paths := toolEditedPaths(m)
+			dp := getDiffPanelState(s)
+			shown := false
+			for _, file := range snapshot.Files {
+				matched := len(paths) == 0
+				for _, path := range paths {
+					matched = matched || toolDiffPathMatch(file.Path, path) || toolDiffPathMatch(file.OrigPath, path)
+				}
+				if !matched {
+					continue
+				}
+				file := file
+				ui.Text(file.Path).Style(style.FontSize(TypeFootnote), style.SingleLine(true))
+				if !shown {
+					shown = true
+					ui.Column().Key("timeline-review-file-"+m.ID).Style(style.Width(style.Fill), style.Height(timelineReviewViewportHeight)).Children(func() {
+						type timelineReviewFileKey struct {
+							loading bool
+							err     string
+							ready   bool
+						}
+						rKey := reviewKey(s, tid, snapshot, file.Path)
+						ui.DynamicOn(func() timelineReviewFileKey {
+							if s != nil {
+								_ = gitPaneAreaSignal(s, "pane").Get()
+							}
+							contentEntry := reviewContentFor(s, dp, rKey)
+							return timelineReviewFileKey{
+								loading: contentEntry.loading,
+								err:     contentEntry.err,
+								ready:   contentEntry.content != nil,
+							}
+						}, func(timelineReviewFileKey) {
+							renderReviewFile(s, dp, tid, snapshot, file, false, 0, m.ID)
+						})
+					})
+				}
+				Button(ButtonOpts{Key: "timeline-open-" + m.ID + file.Path, Text: locale.T("tlDiffOpenInChanges"), Variant: ButtonSecondary, OnClick: func() { openReviewPath(s, m.TurnID, file.Path) }})
 			}
-			if reason == "" {
-				reason = locale.T("tlDiffFileUnavailable")
-			}
-			renderDiffStatusState(c, "timeline-review-unavailable", IconFile(), reason, "", nil)
-			for _, path := range toolEditedPaths(m) {
-				path := path
-				Button(c, ButtonOpts{Key: "timeline-open-" + path, Text: locale.T("tlDiffOpenInChanges"), Variant: ButtonSecondary, OnClick: func() { openReviewPath(s, m.TurnID, path) }})
-			}
-			return
-		}
-		snapshot := *entry.snapshot
-		paths := toolEditedPaths(m)
-		dp := getDiffPanelState(s)
-		shown := false
-		for _, file := range snapshot.Files {
-			matched := len(paths) == 0
-			for _, path := range paths {
-				matched = matched || toolDiffPathMatch(file.Path, path) || toolDiffPathMatch(file.OrigPath, path)
-			}
-			if !matched {
-				continue
-			}
-			file := file
-			ui.Text(c, file.Path).FontSize(TypeFootnote).SingleLine()
 			if !shown {
-				shown = true
-				ui.Column(c.Key("timeline-review-file-" + m.ID)).FillWidth().Height(timelineReviewViewportHeight).Children(func() { renderReviewFile(c, s, dp, tid, snapshot, file, false, 0, m.ID) })
+				ui.Text(locale.T("tlDiffEmptyStep")).Style(style.FontSize(TypeFootnote))
 			}
-			Button(c, ButtonOpts{Key: "timeline-open-" + m.ID + file.Path, Text: locale.T("tlDiffOpenInChanges"), Variant: ButtonSecondary, OnClick: func() { openReviewPath(s, m.TurnID, file.Path) }})
-		}
-		if !shown {
-			ui.Text(c, locale.T("tlDiffEmptyStep")).FontSize(TypeFootnote)
-		}
+		})
 	})
 }
 
@@ -989,13 +1020,13 @@ func openReviewPath(s *chatState, turn, path string) {
 }
 
 // renderInlineToolDiffFile 按当前折叠状态现算统计与显示行，供未接入缓存的调用方使用。
-func renderInlineToolDiffFile(c *ui.Context, s *chatState, msgID string, fileIdx int, file git.FileDiff) {
-	renderInlineToolDiffFileData(c, s, msgID, fileIdx, file, toolDiffFileStatsFor(file))
+func renderInlineToolDiffFile(s *chatState, msgID string, fileIdx int, file git.FileDiff) {
+	renderInlineToolDiffFileData(s, msgID, fileIdx, file, toolDiffFileStatsFor(file))
 }
 
 // renderInlineToolDiffFileData 渲染单个文件：一行路径与 +N/-M，下面逐行显示 hunk，行样式与改动面板一致。
 // stats 为预先算好的增删统计，hunkLines 返回某个 hunk 的显示行，两者由调用方从缓存取出。
-func renderInlineToolDiffFileData(c *ui.Context, s *chatState, msgID string, fileIdx int, file git.FileDiff, stats toolDiffFileStats, turn ...string) {
+func renderInlineToolDiffFileData(s *chatState, msgID string, fileIdx int, file git.FileDiff, stats toolDiffFileStats, turn ...string) {
 	filePath := file.NewPath
 	if file.Status == "deleted" || filePath == "" {
 		filePath = file.OldPath
@@ -1004,43 +1035,28 @@ func renderInlineToolDiffFileData(c *ui.Context, s *chatState, msgID string, fil
 
 	adds, dels := stats.adds, stats.dels
 
-	ui.Column(c.Key("tool-diff-file-"+fileKey)).
-		Radius(RadiusMD).
-		Background(ThemeSurface(c)).
-		Border(Hairline, ThemeBorder(c)).
-		Clip().
-		FillWidth().
+	ui.Column().Key("tool-diff-file-"+fileKey).
+		Style(style.Radius(RadiusMD), style.Background(style.Palette.Surface), style.BorderWidth(Hairline), style.BorderColor(style.Palette.Border), style.Overflow(style.Clip), style.Width(style.Fill)).
 		Children(func() {
-			ui.Row(c.Key("tool-diff-file-hdr-"+fileKey)).
-				Gap(Space2).
-				AlignItems(ui.Center).
-				FillWidth().
-				Padding(Space2, Space3).
+			ui.Row().Key("tool-diff-file-hdr-"+fileKey).
+				Style(style.Gap(Space2), style.Align(style.Center), style.Width(style.Fill), style.Padding(Space2, Space3)).
 				Children(func() {
-					ui.Icon(c, IconFile()).Size(IconSM, IconSM).TextColor(ThemeSecondaryText(c))
-					ui.Text(c, filePath).
-						FontSize(scaledFont(TypeFootnote)).
-						FontWeight(500).
-						TextColor(ThemePrimaryText(c)).
-						Grow(1).
-						SingleLine()
-					ui.Text(c, fmt.Sprintf("+%d", adds)).
-						FontSize(scaledFont(TypeFootnote)).
-						FontWeight(500).
-						TextColor(ThemeSuccess(c))
-					ui.Text(c, fmt.Sprintf("-%d", dels)).
-						FontSize(scaledFont(TypeFootnote)).
-						FontWeight(500).
-						TextColor(ThemeDanger(c))
+					ui.Icon(IconFile()).Style(style.Width(IconSM), style.Height(IconSM), style.TextColor(style.Palette.TextMuted))
+					ui.Text(filePath).
+						Style(style.FontSize(scaledFontBind(TypeFootnote)), style.FontWeight(500), style.TextColor(style.Palette.Text), style.Grow(1), style.SingleLine(true))
+					ui.Textf("+%d", adds).
+						Style(style.FontSize(scaledFontBind(TypeFootnote)), style.FontWeight(500), style.TextColor(style.Palette.Success))
+					ui.Textf("-%d", dels).
+						Style(style.FontSize(scaledFontBind(TypeFootnote)), style.FontWeight(500), style.TextColor(style.Palette.Danger))
 				})
 
-			renderPatchSummary(c, "tool-patch-"+fileKey, file)
+			renderPatchSummary("tool-patch-"+fileKey, file)
 			if s != nil {
 				turnID := ""
 				if len(turn) > 0 {
 					turnID = turn[0]
 				}
-				Button(c, ButtonOpts{Key: "tool-open-review-" + fileKey, Text: locale.T("tlDiffOpenInChanges"), Variant: ButtonSecondary, OnClick: func() { openReviewPath(s, turnID, filePath) }})
+				Button(ButtonOpts{Key: "tool-open-review-" + fileKey, Text: locale.T("tlDiffOpenInChanges"), Variant: ButtonSecondary, OnClick: func() { openReviewPath(s, turnID, filePath) }})
 			}
 		})
 }

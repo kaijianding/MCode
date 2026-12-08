@@ -3,10 +3,12 @@ package mcodeui
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/git"
 	"mcode/internal/locale"
@@ -49,7 +51,7 @@ type gitStashPushClient interface {
 	GitStashPush(ctx context.Context, threadID, message string) error
 }
 
-func (f *gitStashDialog) invalidate() { f.s.invalidate() }
+func (f *gitStashDialog) invalidate() { invalidateGitPaneArea(f.s, "stash") }
 
 // stashClient 从当前会话客户端里取出贮藏能力，客户端不支持时返回 false。
 func (f *gitStashDialog) stashClient() (gitStashClient, bool) {
@@ -294,105 +296,177 @@ func (f *gitStashDialog) cancelDropStash() {
 	f.invalidate()
 }
 
-// renderGitStashDialog 渲染「贮藏列表」弹窗，由 Git 面板每帧调用。
-func renderGitStashDialog(c *ui.Context, f *gitStashDialog) {
+// renderGitStashDialog 渲染「贮藏列表」弹窗，必须在组件挂载时调用。
+func renderGitStashDialog(f *gitStashDialog) {
 	if f == nil {
 		return
 	}
-	st := f
-	st.mu.Lock()
-	open := st.open
-	loading := st.loading
-	errText := st.err
-	busy := st.busy
-	confirmAt := st.confirmAt
-	entries := append([]git.StashEntry(nil), st.entries...)
-	st.mu.Unlock()
-	if !open {
-		modalDragReset(modalDragGitStash)
-		return
-	}
+	bindGitPaneUIContext(f.s, ui.Current())
+	openSig := ui.NewSignal(false)
+	msgSig := ui.NewSignal(f.message)
 
-	winW, winH := c.Size()
-	width, height := modalResizeSize(modalDragGitStash, gitStashCardWidth, max(400, winH-120), 360, 240, winW, winH)
-	modalDragModal(c, modalDragGitStash, &open, func() {
-		ui.Column(c.Key("modal-git-stash-card")).
-			Width(width).
-			Height(height).
-			Background(ThemeSurface(c)).
-			BorderColor(ThemeBorder(c)).
-			BorderWidth(Hairline).
-			Radius(RadiusLG).
-			Transition(motionDialog(c)).
-			Padding(Space5).
-			Gap(Space4).
+	ui.Watch(func() bool {
+		gitPaneAreaSignal(f.s, "stash").Get()
+		f.mu.Lock()
+		open := f.open
+		f.mu.Unlock()
+		return open
+	}, func(open, _ bool) {
+		openSig.Set(open)
+		if open && msgSig.Peek() != f.message {
+			msgSig.Set(f.message)
+		}
+		if !open {
+			modalDragReset(modalDragGitStash)
+		}
+	})
+	ui.Watch(openSig.Get, func(open, wasOpen bool) {
+		if wasOpen && !open {
+			f.closeStashDialog()
+		}
+	})
+	ui.Watch(msgSig.Get, func(v, _ string) {
+		f.message = v
+	})
+
+	size := ui.Current().Size()
+	modalDragModal(modalDragGitStash, openSig, func() {
+		ui.Column().Key("modal-git-stash-card").
+			Style(
+				style.Width(func() float32 {
+					sz := size.Get()
+					w, _ := modalResizeSize(modalDragGitStash, gitStashCardWidth, max(400, sz.Height-120), 360, 240, sz.Width, sz.Height)
+					return w
+				}),
+				style.Height(func() float32 {
+					sz := size.Get()
+					_, h := modalResizeSize(modalDragGitStash, gitStashCardWidth, max(400, sz.Height-120), 360, 240, sz.Width, sz.Height)
+					return h
+				}),
+				style.Background(style.Palette.Surface),
+				style.BorderColor(style.Palette.Border),
+				style.BorderWidth(Hairline),
+				style.Radius(RadiusLG),
+				style.Padding(Space5),
+				style.Gap(Space4),
+				motionDialog(),
+			).
 			Children(func() {
 				// 标题行同时是弹窗的拖拽把手。
-				modalDragHandle(c, modalDragGitStash, ui.Row(c.Key("modal-git-stash-title-row")).FillWidth().AlignItems(ui.Center).Children(func() {
-					ui.Text(c, locale.T("gitStashListTitle")).
-						FontSize(uiFont(TypeTitle)).
-						FontWeight(600).
-						TextColor(ThemePrimaryText(c))
-					ui.Spacer(c)
-					if busy != "" {
-						LoadingIndicator(c, nil, "", IconSM)
-					}
+				modalDragHandle(modalDragGitStash, ui.Row().Key("modal-git-stash-title-row").Style(style.Width(style.Fill), style.Align(style.Center), modalDragHandleStyle).Children(func() {
+					ui.Text(locale.T("gitStashListTitle")).
+						Style(style.FontSize(uiFontBind(TypeTitle)), style.FontWeight(600), style.TextColor(style.Palette.Text))
+					ui.Spacer()
+					ui.Show(func() bool {
+						gitPaneAreaSignal(f.s, "stash").Get()
+						f.mu.Lock()
+						b := f.busy != ""
+						f.mu.Unlock()
+						return b
+					}, func() {
+						LoadingIndicator(nil, "", IconSM)
+					})
 				}))
 
-				ui.Row(c.Key("modal-git-stash-create")).FillWidth().Gap(Space2).AlignItems(ui.Center).Children(func() {
-					TextField(c, TextFieldProps{Key: "modal-git-stash-message", Value: &f.message, Label: locale.T("gitStashMessage"), Placeholder: locale.T("gitStashMessage"), FillWidth: true})
-					_, supported := f.s.client.(gitStashPushClient)
-					running := f.s.isThreadRunning(f.threadID)
-					tip := ""
-					if !supported {
-						tip = locale.T("gitStashPushUnsupported")
-					} else if running {
-						tip = locale.T("gitAgentBusy")
-					} else if busy != "" {
-						tip = locale.T("gitOpInProgress")
-					}
-					Button(c, ButtonOpts{Key: "modal-git-stash-push", Text: locale.T("gitStash"), Variant: ButtonPrimary, Disabled: !supported || running || busy != "", Tooltip: tip, OnClick: f.pushStash})
+				ui.Row().Key("modal-git-stash-create").Style(style.Width(style.Fill), style.Gap(Space2), style.Align(style.Center)).Children(func() {
+					TextField(TextFieldProps{Key: "modal-git-stash-message", Value: msgSig, Label: locale.T("gitStashMessage"), Placeholder: locale.T("gitStashMessage"), FillWidth: true})
+					pushTipMemo := ui.NewMemo(func() string {
+						gitPaneAreaSignal(f.s, "stash").Get()
+						f.mu.Lock()
+						busy := f.busy
+						f.mu.Unlock()
+						_, supported := f.s.client.(gitStashPushClient)
+						running := f.s.isThreadRunning(f.threadID)
+						if !supported {
+							return locale.T("gitStashPushUnsupported")
+						}
+						if running {
+							return locale.T("gitAgentBusy")
+						}
+						if busy != "" {
+							return locale.T("gitOpInProgress")
+						}
+						return ""
+					})
+					ui.DynamicOn(pushTipMemo.Get, func(tip string) {
+						Button(ButtonOpts{
+							Key:     "modal-git-stash-push",
+							Text:    locale.T("gitStash"),
+							Variant: ButtonPrimary,
+							Disabled: func() bool {
+								gitPaneAreaSignal(f.s, "stash").Get()
+								f.mu.Lock()
+								busy := f.busy
+								f.mu.Unlock()
+								_, supported := f.s.client.(gitStashPushClient)
+								return !supported || f.s.isThreadRunning(f.threadID) || busy != ""
+							},
+							Tooltip: tip,
+							OnClick: f.pushStash,
+						})
+					})
 				})
 
-				switch {
-				case loading:
-					ui.Row(c.Key("modal-git-stash-loading")).
-						Gap(Space2).
-						AlignItems(ui.Center).
-						Children(func() {
-							LoadingIndicator(c, nil, locale.T("gitStashLoading"), IconSM)
-						})
-				case len(entries) == 0:
-					ui.Text(c, locale.T("gitStashEmpty")).
-						FontSize(uiFont(TypeBody)).
-						TextColor(ThemeSecondaryText(c))
-				default:
-					renderGitStashList(c, f, entries, busy, confirmAt, height)
-				}
+				stashModeMemo := ui.NewMemo(func() string {
+					gitPaneAreaSignal(f.s, "stash").Get()
+					f.mu.Lock()
+					loading := f.loading
+					empty := len(f.entries) == 0
+					f.mu.Unlock()
+					if loading {
+						return "loading"
+					}
+					if empty {
+						return "empty"
+					}
+					return "list"
+				})
+				ui.DynamicOn(stashModeMemo.Get, func(mode string) {
+					switch mode {
+					case "loading":
+						ui.Row().Key("modal-git-stash-loading").
+							Style(style.Gap(Space2), style.Align(style.Center)).
+							Children(func() {
+								LoadingIndicator(nil, locale.T("gitStashLoading"), IconSM)
+							})
+					case "empty":
+						ui.Text(locale.T("gitStashEmpty")).
+							Style(style.FontSize(uiFontBind(TypeBody)), style.TextColor(style.Palette.TextMuted))
+					case "list":
+						renderGitStashList(f)
+					}
+				})
+				errMemo := ui.NewMemo(func() string {
+					gitPaneAreaSignal(f.s, "stash").Get()
+					f.mu.Lock()
+					errText := f.err
+					f.mu.Unlock()
+					return errText
+				})
+				ui.Show(func() bool { return errMemo.Get() != "" }, func() {
+					ui.Text(errMemo).
+						Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.Danger), style.MaxLines(3))
+				})
 
-				if errText != "" {
-					ui.Text(c, errText).
-						FontSize(uiFont(TypeFootnote)).
-						TextColor(ThemeDanger(c)).
-						MaxLines(3)
-				}
-
-				ui.Row(c.Key("modal-git-stash-actions")).
-					FillWidth().
-					Gap(Space3).
-					AlignItems(ui.Center).
-					Justify(ui.End).
+				ui.Row().Key("modal-git-stash-actions").
+					Style(style.Width(style.Fill), style.Gap(Space3), style.Align(style.Center), style.Justify(style.End)).
 					Children(func() {
-						Button(c, ButtonOpts{
-							Key:      "modal-git-stash-refresh",
-							Text:     locale.T("gitRefresh"),
-							Variant:  ButtonSecondary,
-							Disabled: loading || busy != "",
+						Button(ButtonOpts{
+							Key:     "modal-git-stash-refresh",
+							Text:    locale.T("gitRefresh"),
+							Variant: ButtonSecondary,
+							Disabled: func() bool {
+								gitPaneAreaSignal(f.s, "stash").Get()
+								f.mu.Lock()
+								disabled := f.loading || f.busy != ""
+								f.mu.Unlock()
+								return disabled
+							},
 							OnClick: func() {
 								f.fetchStashEntries()
 							},
 						})
-						Button(c, ButtonOpts{
+						Button(ButtonOpts{
 							Key:     "modal-git-stash-close",
 							Text:    locale.T("commonClose"),
 							Variant: ButtonPrimary,
@@ -401,120 +475,129 @@ func renderGitStashDialog(c *ui.Context, f *gitStashDialog) {
 							},
 						})
 					})
-				modalResizeGrips(c, modalDragGitStash, width, height)
+				modalResizeGrips(modalDragGitStash, gitStashCardWidth, max(400, size.Peek().Height-120))
 			})
 	})
-	// DialogBase 已经把遮罩点击与 Esc 写回 open，这里据此关闭。
-	if !open {
-		f.closeStashDialog()
-	}
 }
 
 // renderGitStashList 渲染贮藏条目列表：消息在上，序号、分支与相对时间在下，右侧是操作按钮。
-func renderGitStashList(c *ui.Context, f *gitStashDialog, entries []git.StashEntry, busy string, confirmAt int, winH float32) {
-	ui.Scroll(c.Key("modal-git-stash-scroll")).
-		FillWidth().
-		Grow(1).
-		MinHeight(0).
+func renderGitStashList(f *gitStashDialog) {
+	entriesMemo := ui.NewMemoFunc(func() []git.StashEntry {
+		gitPaneAreaSignal(f.s, "stash").Get()
+		f.mu.Lock()
+		entries := append([]git.StashEntry(nil), f.entries...)
+		f.mu.Unlock()
+		return entries
+	}, slices.Equal)
+	ui.ScrollView().Key("modal-git-stash-scroll").
+		Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0)).
 		Children(func() {
-			ui.Column(c.Key("modal-git-stash-list")).
-				FillWidth().
-				Gap(Space2).
+			ui.Column().Key("modal-git-stash-list").
+				Style(style.Width(style.Fill), style.Gap(Space2)).
 				Children(func() {
-					for _, entry := range entries {
-						renderGitStashRow(c, f, entry, busy, confirmAt == entry.Index)
-					}
+					ui.For(entriesMemo, func(entry git.StashEntry) string {
+						if entry.Ref != "" {
+							return entry.Ref
+						}
+						return fmt.Sprintf("stash@{%d}", entry.Index)
+					}, func(entry git.StashEntry) {
+						renderGitStashRow(f, entry)
+					})
 				})
 		})
 }
 
 // renderGitStashRow 渲染一条贮藏记录；待确认删除的那一行把按钮换成「确认删除 / 取消」。
-func renderGitStashRow(c *ui.Context, f *gitStashDialog, entry git.StashEntry, busy string, confirming bool) {
+func renderGitStashRow(f *gitStashDialog, entry git.StashEntry) {
 	key := fmt.Sprintf("modal-git-stash-row-%d", entry.Index)
 	title := strings.TrimSpace(entry.Message)
 	if title == "" {
 		title = entry.Ref
 	}
+	isBusy := func() bool {
+		gitPaneAreaSignal(f.s, "stash").Get()
+		f.mu.Lock()
+		b := f.busy != ""
+		f.mu.Unlock()
+		return b
+	}
+	isConfirming := func() bool {
+		gitPaneAreaSignal(f.s, "stash").Get()
+		f.mu.Lock()
+		ok := f.confirmAt == entry.Index
+		f.mu.Unlock()
+		return ok
+	}
 
-	ui.Row(c.Key(key)).
-		Transition(motionListItem(c)).
-		FillWidth().
-		Padding(Space3, Space3).
-		Radius(RadiusMD).
-		Gap(Space3).
-		AlignItems(ui.Center).
-		Background(ThemeHover(c).Alpha(0.35)).
+	ui.Row().Key(key).
+		Style(style.Width(style.Fill), style.Padding(Space3, Space3), style.Radius(RadiusMD), style.Gap(Space3), style.Align(style.Center), style.Background(style.Palette.Text.Alpha(0.08).Alpha(0.35)), motionListItem()).
 		Children(func() {
-			ui.Column(c.Key(key + "-text")).
-				Grow(1).
-				Gap(Space0).
+			ui.Column().Key(key+"-text").
+				Style(style.Grow(1), style.Gap(Space0)).
 				Children(func() {
-					ui.Text(c, title).
-						FontSize(uiFont(TypeFootnote)).
-						TextColor(ThemePrimaryText(c)).
-						SingleLine()
-					ui.Text(c, gitStashEntryMeta(entry)).
-						FontSize(uiFont(TypeCaption)).
-						TextColor(ThemeSecondaryText(c)).
-						SingleLine()
+					ui.Text(title).
+						Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.Text), style.SingleLine(true))
+					ui.Text(gitStashEntryMeta(entry)).
+						Style(style.FontSize(uiFontBind(TypeCaption)), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
 				})
 
-			disabled := busy != ""
-			if confirming {
-				Button(c, ButtonOpts{
+			ui.Show(isConfirming, func() {
+				Button(ButtonOpts{
 					Key:      key + "-confirm",
 					Text:     locale.T("gitConfirmDelete"),
 					Variant:  ButtonDanger,
-					Disabled: disabled,
+					Disabled: isBusy,
 					OnClick: func() {
 						f.dropStash(entry.Index)
 					},
 				})
-				Button(c, ButtonOpts{
+				Button(ButtonOpts{
 					Key:      key + "-cancel",
 					Text:     locale.T("commonCancel"),
 					Variant:  ButtonSecondary,
-					Disabled: disabled,
+					Disabled: isBusy,
 					OnClick: func() {
 						f.cancelDropStash()
 					},
 				})
-				return
-			}
-
-			running := f.s.isThreadRunning(f.threadID)
-			tip := ""
-			if running {
-				tip = locale.T("gitAgentBusy")
-			}
-			Button(c, ButtonOpts{
-				Key:      key + "-apply",
-				Text:     locale.T("gitStashApply"),
-				Variant:  ButtonSecondary,
-				Disabled: disabled || running,
-				Tooltip:  tip,
-				OnClick: func() {
-					f.applyStash(entry.Index)
-				},
-			})
-			Button(c, ButtonOpts{
-				Key:      key + "-pop",
-				Text:     locale.T("gitStashPop"),
-				Variant:  ButtonSecondary,
-				Disabled: disabled || running,
-				Tooltip:  tip,
-				OnClick: func() {
-					f.popStash(entry.Index)
-				},
-			})
-			Button(c, ButtonOpts{
-				Key:      key + "-drop",
-				Text:     locale.T("commonDelete"),
-				Variant:  ButtonDanger,
-				Disabled: disabled,
-				OnClick: func() {
-					f.confirmDropStash(entry.Index)
-				},
+			}, func() {
+				tipMemo := ui.NewMemo(func() string {
+					if f.s.isThreadRunning(f.threadID) {
+						return locale.T("gitAgentBusy")
+					}
+					return ""
+				})
+				ui.DynamicOn(tipMemo.Get, func(tip string) {
+					Button(ButtonOpts{
+						Key:      key + "-apply",
+						Text:     locale.T("gitStashApply"),
+						Variant:  ButtonSecondary,
+						Disabled: func() bool { return isBusy() || f.s.isThreadRunning(f.threadID) },
+						Tooltip:  tip,
+						OnClick: func() {
+							f.applyStash(entry.Index)
+						},
+					})
+					Button(ButtonOpts{
+						Key:      key + "-pop",
+						Text:     locale.T("gitStashPop"),
+						Variant:  ButtonSecondary,
+						Disabled: func() bool { return isBusy() || f.s.isThreadRunning(f.threadID) },
+						Tooltip:  tip,
+						OnClick: func() {
+							f.popStash(entry.Index)
+						},
+					})
+				})
+				Button(ButtonOpts{
+					Key:      key + "-drop",
+					Text:     locale.T("commonDelete"),
+					Variant:  ButtonDanger,
+					Disabled: isBusy,
+					OnClick: func() {
+						f.confirmDropStash(entry.Index)
+					},
+				})
 			})
 		})
 }

@@ -4,13 +4,14 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 func TestToneColors(t *testing.T) {
 	for _, tone := range []Tone{ToneNeutral, ToneAccent, ToneSuccess, ToneWarning, ToneDanger} {
-		fg, bg, border := toneColors(nil, tone)
-		if fg == (ui.Color{}) || bg == (ui.Color{}) || border == (ui.Color{}) {
+		fg, bg, border := toneColors(tone)
+		if fg == (s.Color{}) || bg == (s.Color{}) || border == (s.Color{}) {
 			t.Fatalf("色调 %v 的颜色不得为空：%v %v %v", tone, fg, bg, border)
 		}
 		if fg == bg {
@@ -20,10 +21,10 @@ func TestToneColors(t *testing.T) {
 }
 
 func TestStatusDotColors(t *testing.T) {
-	seen := make(map[ui.Color]Status)
+	seen := make(map[s.Color]Status)
 	for _, status := range []Status{StatusIdle, StatusRunning, StatusAttention, StatusError} {
-		color := statusDotColor(nil, status)
-		if color == (ui.Color{}) {
+		color := statusDotColor(status)
+		if color == (s.Color{}) {
 			t.Fatalf("状态 %v 的颜色为空", status)
 		}
 		if previous, ok := seen[color]; ok {
@@ -35,13 +36,13 @@ func TestStatusDotColors(t *testing.T) {
 
 func TestCapsuleRendersAndDismisses(t *testing.T) {
 	clicked, dismissed := 0, 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		Capsule(c, CapsuleProps{
+	tt := ui.NewTester(func() {
+		Capsule(CapsuleProps{
 			Text: "测试胶囊", Size: ControlSM, Interactive: true, Dismissible: true,
 			OnClick: func() { clicked++ }, OnDismiss: func() { dismissed++ },
 		})
 	}, 300, 100)
-	if !tt.HasText("测试胶囊") {
+	if !hasText(tt, "测试胶囊") {
 		t.Fatalf("未渲染胶囊文字：%q", tt.Texts())
 	}
 	closeBounds, ok := tt.Find("关闭 测试胶囊")
@@ -57,30 +58,32 @@ func TestCapsuleRendersAndDismisses(t *testing.T) {
 }
 
 func TestCapsuleSelectedColors(t *testing.T) {
-	ui.NewTester(func(c *ui.Context) {
-		fg, bg := capsuleSelectedColors(c, true)
-		if fg != ThemeAccent(c) {
-			t.Errorf("聚焦选中前景 = %v", fg)
-		}
-		if bg != ThemeAccentSubtle(c) {
-			t.Errorf("聚焦选中底色 = %v", bg)
-		}
-		fg, bg = capsuleSelectedColors(c, false)
-		if fg != ThemeAccent(c) {
-			t.Errorf("失焦选中前景应保持不变：%v", fg)
-		}
-		if bg != ThemeTertiaryText(c).Alpha(inactiveAccentAlpha) {
-			t.Errorf("失焦选中底色 = %v", bg)
-		}
+	ui.NewTester(func() {
+		ui.Effect(func() {
+			fg, bg := capsuleSelectedColors(true)
+			if fg != ThemeAccent() {
+				t.Errorf("聚焦选中前景 = %v", fg)
+			}
+			if bg != ThemeAccentSubtle() {
+				t.Errorf("聚焦选中底色 = %v", bg)
+			}
+			fg, bg = capsuleSelectedColors(false)
+			if fg != ThemeAccent() {
+				t.Errorf("失焦选中前景应保持不变：%v", fg)
+			}
+			if bg != ThemeTertiaryText().Alpha(inactiveAccentAlpha) {
+				t.Errorf("失焦选中底色 = %v", bg)
+			}
+		})
 	}, 200, 100)
 }
 
 func TestStatusDotReduceMotion(t *testing.T) {
 	setAppReduceMotion(t, true)
 	var duration time.Duration
-	tt := ui.NewTester(func(c *ui.Context) {
-		duration = animateDuration(c, statusDotPulsePeriod)
-		StatusDot(c, nil, StatusRunning, "运行中")
+	tt := ui.NewTester(func() {
+		duration = animateDuration(statusDotPulsePeriod)
+		StatusDot(nil, StatusRunning, "运行中")
 	}, 100, 100)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	if duration != 0 {

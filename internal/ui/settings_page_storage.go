@@ -1,6 +1,10 @@
 package mcodeui
 
 import (
+	"fmt"
+	"strings"
+
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mcode/internal/locale"
@@ -73,7 +77,7 @@ var storageCleanupSection = settingsSection{
 	TitleKey: "setExtStorageCleanupSection",
 	Rows: []setting{{
 		ID:      "row-storage-cleanup",
-		Control: customFullWidth(renderStorageCleanupSection),
+		Control: customFullWidth(func(st *SettingsState) { renderStorageCleanupSection(st) }),
 	}},
 }
 
@@ -141,7 +145,7 @@ func setStorageCategorySelected(st *SettingsState, cat StorageCategory, checked 
 	}
 	ps.selected[cat] = checked
 	st.mu.Unlock()
-	st.invalidate()
+	st.publish(settingsDomainPage)
 }
 
 func toggleStorageCategoryExpanded(st *SettingsState, cat StorageCategory) {
@@ -152,7 +156,7 @@ func toggleStorageCategoryExpanded(st *SettingsState, cat StorageCategory) {
 	}
 	ps.expanded[cat] = !ps.expanded[cat]
 	st.mu.Unlock()
-	st.invalidate()
+	st.publish(settingsDomainPage)
 }
 
 func openStorageConfirm(st *SettingsState) {
@@ -160,7 +164,7 @@ func openStorageConfirm(st *SettingsState) {
 	ps := storageStateLocked(st)
 	ps.confirmOpen = true
 	st.mu.Unlock()
-	st.invalidate()
+	st.publish(settingsDomainPage)
 }
 
 func closeStorageConfirm(st *SettingsState) {
@@ -169,7 +173,7 @@ func closeStorageConfirm(st *SettingsState) {
 		st.storagePage.confirmOpen = false
 	}
 	st.mu.Unlock()
-	st.invalidate()
+	st.publish(settingsDomainPage)
 }
 
 func groupStorageItems(items []StorageItem) []storageGroupView {
@@ -194,239 +198,259 @@ func groupStorageItems(items []StorageItem) []storageGroupView {
 	return groups
 }
 
-func renderStorageCleanupSection(c *ui.Context, st *SettingsState) {
+func renderStorageCleanupSection(st *SettingsState) {
 	ensureStorageScan(st)
-	client := archiveClient(st)
-	snap := snapshotStoragePage(st)
+	snapMemo := ui.NewMemoFunc(func() storagePageSnapshot {
+		st.domainSignal(settingsDomainPage).Get()
+		return snapshotStoragePage(st)
+	}, nil)
+	stateKey := ui.NewMemo(func() string {
+		client := archiveClient(st)
+		snap := snapMemo.Get()
+		if client == nil {
+			return "no_client"
+		}
+		var b strings.Builder
+		fmt.Fprintf(&b, "%t|%t|%s|%s|%t|%d|%d",
+			snap.loaded, snap.scanning, snap.scanErr, snap.cleanErr, snap.cleaning,
+			snap.report.TotalBytes, len(snap.report.Items))
+		for _, g := range groupStorageItems(snap.report.Items) {
+			fmt.Fprintf(&b, "|%s:%d:%d:%t:%t",
+				g.def.cat, len(g.items), g.bytes, snap.selected[g.def.cat], snap.expanded[g.def.cat])
+		}
+		return b.String()
+	})
+	ui.DynamicOn(stateKey.Get, func(_ string) {
+		client := archiveClient(st)
+		snap := snapMemo.Peek()
 
-	groups := groupStorageItems(snap.report.Items)
-	var selectedBytes int64
-	var selectedIDs []string
-	for _, g := range groups {
-		if snap.selected[g.def.cat] {
-			selectedBytes += g.bytes
-			for _, it := range g.items {
-				selectedIDs = append(selectedIDs, it.ID)
+		groups := groupStorageItems(snap.report.Items)
+		var selectedBytes int64
+		var selectedIDs []string
+		for _, g := range groups {
+			if snap.selected[g.def.cat] {
+				selectedBytes += g.bytes
+				for _, it := range g.items {
+					selectedIDs = append(selectedIDs, it.ID)
+				}
 			}
 		}
-	}
 
-	renderScanError := func() {
-		ui.Row(c.Key("storage-scan-error-row")).
-			Label("storage-scan-error-row").
-			Padding(settingsRowPadY, settingsRowPadX).
-			Gap(Space3).
-			AlignItems(ui.Center).
-			Children(func() {
-				ui.Text(c, snap.scanErr).
-					FontSize(uiFont(TypeBody)).
-					TextColor(ThemeDanger(c)).
-					Grow(1)
-				Button(c, ButtonOpts{
-					Key:     "btn-storage-retry",
-					Text:    locale.T("commonRetry"),
-					Variant: ButtonSecondary,
-					Size:    ControlMD,
-					OnClick: func() { startStorageScan(st) },
-				})
-			})
-	}
-
-	ui.Column(c.Key("storage-cleanup-root")).FillWidth().Children(func() {
-		switch {
-		case client == nil:
-			ui.Text(c, locale.T("setExtClientUnavailable")).
-				FontSize(uiFont(TypeBody)).
-				TextColor(ThemeSecondaryText(c)).
-				Padding(settingsRowPadY, settingsRowPadX)
-		case snap.scanning && !snap.loaded:
-			ui.Row(c.Key("storage-scanning-row")).
-				Padding(settingsRowPadY, settingsRowPadX).
-				AlignItems(ui.Center).
+		renderScanError := func() {
+			ui.Row().Key("storage-scan-error-row").
+				Label("storage-scan-error-row").
+				Style(s.Padding(settingsRowPadY, settingsRowPadX), s.Gap(Space3), s.Align(s.Center)).
 				Children(func() {
-					LoadingIndicator(c, "storage-scanning-indicator", locale.T("setExtScanning"), IconSM)
+					ui.Text(snap.scanErr).
+						Style(s.FontSize(uiFontBind(TypeBody)), s.TextColor(s.Palette.Danger), s.Grow(1))
+					Button(ButtonOpts{
+						Key:     "btn-storage-retry",
+						Text:    locale.T("commonRetry"),
+						Variant: ButtonSecondary,
+						Size:    ControlMD,
+						OnClick: func() { startStorageScan(st) },
+					})
 				})
-		case snap.scanErr != "" && !snap.loaded:
-			renderScanError()
-		case snap.loaded && len(snap.report.Items) == 0:
-			if snap.scanErr != "" {
-				renderScanError()
-			}
-			EmptyState(c, EmptyStateProps{
-				Key:   "storage-empty-state",
-				Icon:  IconArchive(),
-				Title: locale.T("setExtStorageEmpty"),
-			}).Padding(Space7, Space5)
-		default:
-			if snap.scanErr != "" {
-				renderScanError()
-			}
-			ui.Row(c.Key("storage-summary-row")).
-				Padding(settingsRowPadY, settingsRowPadX).
-				AlignItems(ui.Center).
-				Gap(Space3).
-				Children(func() {
-					ui.Row(c.Key("storage-summary-numbers")).
-						AlignItems(ui.Baseline).
-						Gap(Space3).
-						Grow(1).
-						Children(func() {
-							ui.Text(c, formatFileSize(selectedBytes)).
-								FontSize(uiFont(settingsStorageHeadlineFont)).
-								FontWeight(600).
-								TextColor(ThemePrimaryText(c)).
-								SingleLine()
-							ui.Text(c, locale.T("setExtStorageTotalUsed", "size", formatFileSize(snap.report.TotalBytes))).
-								FontSize(uiFont(TypeFootnote)).
-								TextColor(ThemeSecondaryText(c)).
-								SingleLine()
-						})
-					if snap.scanning {
-						LoadingIndicator(c, "storage-rescanning-indicator", locale.T("setExtScanning"), IconSM)
-					} else if snap.cleaning {
-						LoadingIndicator(c, "storage-cleaning-indicator", locale.T("setExtMovingToTrash"), IconSM)
-					}
-				})
+		}
 
-			for _, g := range groups {
-				renderSettingsDivider(c, "storage-div-"+string(g.def.cat))
-				renderStorageGroup(c, st, g, snap.selected[g.def.cat], snap.expanded[g.def.cat], snap.cleaning)
-			}
-
-			if snap.cleanErr != "" {
-				renderSettingsDivider(c, "storage-div-clean-err")
-				ui.Row(c.Key("storage-clean-error-row")).
-					Padding(settingsRowPadY, settingsRowPadX).
+		ui.Column().Key("storage-cleanup-root").Style(s.Width(s.Fill)).Children(func() {
+			switch {
+			case client == nil:
+				ui.Text(locale.T("setExtClientUnavailable")).
+					Style(s.FontSize(uiFontBind(TypeBody)), s.TextColor(s.Palette.TextMuted), s.Padding(settingsRowPadY, settingsRowPadX))
+			case snap.scanning && !snap.loaded:
+				ui.Row().Key("storage-scanning-row").
+					Style(s.Padding(settingsRowPadY, settingsRowPadX), s.Align(s.Center)).
 					Children(func() {
-						ui.Text(c, snap.cleanErr).
-							FontSize(uiFont(TypeFootnote)).
-							TextColor(ThemeDanger(c))
+						LoadingIndicator("storage-scanning-indicator", locale.T("setExtScanning"), IconSM)
+					})
+			case snap.scanErr != "" && !snap.loaded:
+				renderScanError()
+			case snap.loaded && len(snap.report.Items) == 0:
+				if snap.scanErr != "" {
+					renderScanError()
+				}
+				EmptyState(EmptyStateProps{
+					Key:   "storage-empty-state",
+					Icon:  IconArchive(),
+					Title: locale.T("setExtStorageEmpty"),
+				}).Style(s.Padding(Space7, Space5))
+			default:
+				if snap.scanErr != "" {
+					renderScanError()
+				}
+				ui.Row().Key("storage-summary-row").
+					Style(s.Padding(settingsRowPadY, settingsRowPadX), s.Align(s.Center), s.Gap(Space3)).
+					Children(func() {
+						ui.Row().Key("storage-summary-numbers").
+							Style(s.Align(s.Baseline), s.Gap(Space3), s.Grow(1)).
+							Children(func() {
+								ui.Text(formatFileSize(selectedBytes)).
+									Style(s.FontSize(uiFontBind(settingsStorageHeadlineFont)), s.FontWeight(600), s.TextColor(s.Palette.Text), s.SingleLine(true))
+								ui.Text(locale.T("setExtStorageTotalUsed", "size", formatFileSize(snap.report.TotalBytes))).
+									Style(s.FontSize(uiFontBind(TypeFootnote)), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
+							})
+						if snap.scanning {
+							LoadingIndicator("storage-rescanning-indicator", locale.T("setExtScanning"), IconSM)
+						} else if snap.cleaning {
+							LoadingIndicator("storage-cleaning-indicator", locale.T("setExtMovingToTrash"), IconSM)
+						}
+					})
+
+				for _, g := range groups {
+					renderSettingsDivider("storage-div-" + string(g.def.cat))
+					renderStorageGroup(st, g, snap.selected[g.def.cat], snap.expanded[g.def.cat], snap.cleaning)
+				}
+
+				if snap.cleanErr != "" {
+					renderSettingsDivider("storage-div-clean-err")
+					ui.Row().Key("storage-clean-error-row").
+						Style(s.Padding(settingsRowPadY, settingsRowPadX)).
+						Children(func() {
+							ui.Text(snap.cleanErr).
+								Style(s.FontSize(uiFontBind(TypeFootnote)), s.TextColor(s.Palette.Danger))
+						})
+				}
+
+				renderSettingsDivider("storage-div-actions")
+				ui.Row().Key("storage-actions-row").
+					Style(s.Padding(settingsRowPadY, settingsRowPadX), s.Justify(s.End), s.Align(s.Center)).
+					Children(func() {
+						btnText := locale.T("setExtMoveToTrash")
+						if len(selectedIDs) > 0 {
+							btnText = locale.T("setExtMoveToTrashSize", "size", formatFileSize(selectedBytes))
+						}
+						Button(ButtonOpts{
+							Key:      "btn-storage-trash",
+							Icon:     IconTrash2(),
+							Text:     btnText,
+							Variant:  ButtonPrimary,
+							Size:     ControlMD,
+							Loading:  func() bool { return snap.cleaning },
+							Disabled: func() bool { return snap.scanning || snap.cleaning || len(selectedIDs) == 0 },
+							OnClick: func() {
+								openStorageConfirm(st)
+							},
+						})
 					})
 			}
-
-			renderSettingsDivider(c, "storage-div-actions")
-			ui.Row(c.Key("storage-actions-row")).
-				Padding(settingsRowPadY, settingsRowPadX).
-				Justify(ui.End).
-				AlignItems(ui.Center).
-				Children(func() {
-					btnText := locale.T("setExtMoveToTrash")
-					if len(selectedIDs) > 0 {
-						btnText = locale.T("setExtMoveToTrashSize", "size", formatFileSize(selectedBytes))
-					}
-					Button(c, ButtonOpts{
-						Key:      "btn-storage-trash",
-						Icon:     IconTrash2(),
-						Text:     btnText,
-						Variant:  ButtonPrimary,
-						Size:     ControlMD,
-						Loading:  snap.cleaning,
-						Disabled: snap.scanning || snap.cleaning || len(selectedIDs) == 0,
-						OnClick: func() {
-							openStorageConfirm(st)
-						},
-					})
-				})
-		}
+		})
 	})
 
-	RenderConfirmDialog(c, ConfirmDialog{
-		Key:             modalDragStorageClean,
-		Open:            snap.confirmOpen && len(selectedIDs) > 0,
-		Tone:            ConfirmDanger,
-		CancelAutoFocus: true,
-		Title:           locale.T("setExtConfirmCleanup"),
-		Body:            locale.T("setExtStorageConfirmBody", "count", len(selectedIDs), "size", formatFileSize(selectedBytes)),
-		ConfirmLabel:    locale.T("setExtMoveToTrash"),
-		ConfirmA11y:     locale.T("setExtConfirmMoveToTrashA11y"),
-		CancelLabel:     locale.T("commonCancel"),
-		OnConfirm: func() {
-			startStorageClean(st, selectedIDs)
-		},
-		OnCancel: func() {
-			closeStorageConfirm(st)
-		},
+	ui.Show(func() bool {
+		snap := snapMemo.Get()
+		if !snap.confirmOpen {
+			modalDragReset(modalDragStorageClean)
+			return false
+		}
+		for _, g := range groupStorageItems(snap.report.Items) {
+			if snap.selected[g.def.cat] && len(g.items) > 0 {
+				return true
+			}
+		}
+		modalDragReset(modalDragStorageClean)
+		return false
+	}, func() {
+		snap := snapMemo.Peek()
+		var selectedBytes int64
+		var selectedIDs []string
+		for _, g := range groupStorageItems(snap.report.Items) {
+			if snap.selected[g.def.cat] {
+				selectedBytes += g.bytes
+				for _, it := range g.items {
+					selectedIDs = append(selectedIDs, it.ID)
+				}
+			}
+		}
+		openSig := ui.NewSignal(true)
+		RenderConfirmDialog(ConfirmDialog{
+			Key:             modalDragStorageClean,
+			Open:            openSig,
+			Tone:            ConfirmDanger,
+			CancelAutoFocus: true,
+			Title:           locale.T("setExtConfirmCleanup"),
+			Body:            locale.T("setExtStorageConfirmBody", "count", len(selectedIDs), "size", formatFileSize(selectedBytes)),
+			ConfirmLabel:    locale.T("setExtMoveToTrash"),
+			ConfirmA11y:     locale.T("setExtConfirmMoveToTrashA11y"),
+			CancelLabel:     locale.T("commonCancel"),
+			OnConfirm: func() {
+				openSig.Set(false)
+				startStorageClean(st, selectedIDs)
+			},
+			OnCancel: func() {
+				openSig.Set(false)
+				closeStorageConfirm(st)
+			},
+		})
 	})
 }
 
-func renderStorageGroup(c *ui.Context, st *SettingsState, g storageGroupView, checked, expanded, disabled bool) {
+func renderStorageGroup(st *SettingsState, g storageGroupView, checked, expanded, disabled bool) {
 	cat := g.def.cat
-	ui.Column(c.Key("storage-group-" + string(cat))).FillWidth().Children(func() {
-		ui.Row(c.Key("storage-group-row-"+string(cat))).
-			Padding(settingsRowPadY, settingsRowPadX).
-			Gap(Space3).
-			AlignItems(ui.Center).
+	ui.Column().Key("storage-group-" + string(cat)).Style(s.Width(s.Fill)).Children(func() {
+		ui.Row().Key("storage-group-row-"+string(cat)).
+			Style(s.Padding(settingsRowPadY, settingsRowPadX), s.Gap(Space3), s.Align(s.Center)).
 			Children(func() {
 				catTitle := g.def.title()
-				val := checked
-				cb := ui.Checkbox(c.Key("storage-check-"+string(cat)), &val, "").
-					Label(locale.T("setExtSelectItem", "name", catTitle))
-				if disabled {
-					cb.Disabled(true)
-				}
-				if cb.Changed() && !disabled {
-					setStorageCategorySelected(st, cat, val)
-				}
+				valSig := ui.NewSignal(checked)
+				ui.Checkbox(valSig, "").Key("storage-check-" + string(cat)).
+					Label(locale.T("setExtSelectItem", "name", catTitle)).
+					Disabled(disabled)
+				mounted := false
+				ui.Watch(valSig.Get, func(v, _ bool) {
+					if !mounted {
+						mounted = true
+						return
+					}
+					if !disabled {
+						setStorageCategorySelected(st, cat, v)
+					}
+				})
 
-				btn := ui.ButtonBase(c.Key("storage-expand-"+string(cat))).
-					Grow(1).
-					Expanded(expanded).
-					Label(locale.T("setExtExpandItem", "name", catTitle)).
-					Padding(Space1, Space2).
-					Radius(RadiusSM)
-				if btn.Hovered() {
-					btn.Background(ThemeHover(c))
-				}
-				if btn.Clicked() {
+				btn := ui.ButtonBase().Key("storage-expand-"+string(cat)).
+					Style(
+						s.Grow(1),
+						s.Padding(Space1, Space2),
+						s.Radius(RadiusSM),
+						s.Hover(s.Background(s.Palette.Text.Alpha(0.08))),
+					).Expanded(expanded).
+					Label(locale.T("setExtExpandItem", "name", catTitle))
+				btn.OnClick(func() {
 					toggleStorageCategoryExpanded(st, cat)
-				}
+				})
 				btn.Children(func() {
-					ui.Row(c.Key("storage-expand-inner-" + string(cat))).
-						FillWidth().
-						Gap(Space3).
-						AlignItems(ui.Center).
+					ui.Row().Key("storage-expand-inner-"+string(cat)).
+						Style(s.Width(s.Fill), s.Gap(Space3), s.Align(s.Center)).
 						Children(func() {
-							ui.Text(c, catTitle).
-								FontSize(uiFont(TypeBody)).
-								FontWeight(500).
-								TextColor(ThemePrimaryText(c)).
-								Grow(1).
-								SingleLine()
-							ui.Text(c, locale.T("setExtStorageGroupSummary", "count", len(g.items), "size", formatFileSize(g.bytes))).
-								FontSize(uiFont(TypeFootnote)).
-								TextColor(ThemeSecondaryText(c)).
-								SingleLine()
+							ui.Text(catTitle).
+								Style(s.FontSize(uiFontBind(TypeBody)), s.FontWeight(500), s.TextColor(s.Palette.Text), s.Grow(1), s.SingleLine(true))
+							ui.Text(locale.T("setExtStorageGroupSummary", "count", len(g.items), "size", formatFileSize(g.bytes))).
+								Style(s.FontSize(uiFontBind(TypeFootnote)), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
 							chevron := IconChevronRight()
 							if expanded {
 								chevron = IconChevronDown()
 							}
-							ui.Icon(c, chevron).Size(IconSM, IconSM).TextColor(ThemeSecondaryText(c))
+							ui.Icon(chevron).Style(s.Width(IconSM), s.Height(IconSM), s.TextColor(s.Palette.TextMuted))
 						})
 				})
 			})
 
 		if expanded {
-			ui.Column(c.Key("storage-paths-"+string(cat))).
-				FillWidth().
-				Padding(Space0, settingsRowPadX, Space3, Space8).
-				Gap(Space1).
-				Transition(motionCollapse(c)).
+			ui.Column().Key("storage-paths-"+string(cat)).
+				Style(
+					s.Width(s.Fill),
+					s.Padding(Space0, settingsRowPadX, Space3, Space8),
+					s.Gap(Space1), motionCollapse(),
+				).
 				Children(func() {
 					for _, it := range g.items {
-						ui.Row(c.Key("storage-item-" + it.ID)).
-							FillWidth().
-							Gap(Space3).
-							AlignItems(ui.Center).
+						ui.Row().Key("storage-item-"+it.ID).
+							Style(s.Width(s.Fill), s.Gap(Space3), s.Align(s.Center)).
 							Children(func() {
-								ui.Text(c, it.ID).
-									FontSize(uiFont(TypeFootnote)).
-									TextColor(ThemeSecondaryText(c)).
-									Grow(1).
-									SingleLine()
-								ui.Text(c, formatFileSize(it.Bytes)).
-									FontSize(uiFont(TypeCaption)).
-									TextColor(ThemeTertiaryText(c)).
-									SingleLine()
+								ui.Text(it.ID).
+									Style(s.FontSize(uiFontBind(TypeFootnote)), s.TextColor(s.Palette.TextMuted), s.Grow(1), s.SingleLine(true))
+								ui.Text(formatFileSize(it.Bytes)).
+									Style(s.FontSize(uiFontBind(TypeCaption)), s.TextColor(ThemeTertiaryText), s.SingleLine(true))
 							})
 					}
 				})

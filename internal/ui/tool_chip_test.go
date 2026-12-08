@@ -22,11 +22,12 @@ func TestConversationArrowsAnimate(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			s := newChatState(NewFakeClient())
 			s.embeddedBee = true
-			view := func(c *ui.Context) {
+			view := func() {
+				s.bindUIContext(ui.Current())
 				if name == "group" {
-					renderToolGroupItem(c, s, []Message{{ID: "tool", ToolName: "read", ToolStatus: "completed"}}, "group", "", false)
+					renderToolGroupItem(s, []Message{{ID: "tool", ToolName: "read", ToolStatus: "completed"}}, "group", "", false)
 				} else {
-					renderComposerTabSlot(c, s, "thread", []QueuedFollowUp{{ID: "item", Text: "排队内容"}}, false, nil)
+					renderComposerTabSlot(s, "thread", []QueuedFollowUp{{ID: "item", Text: "排队内容"}}, false, nil)
 				}
 			}
 			tt := ui.NewTester(view, 800, 600)
@@ -50,7 +51,7 @@ func TestConversationArrowsAnimate(t *testing.T) {
 			fresh.Frame()
 			want := fresh.Image().SubImage(image.Rect(0, 0, 800, 24)).(*image.RGBA).Pix
 			if bytes.Equal(start, middle) || bytes.Equal(middle, end) || !bytes.Equal(end, want) {
-				t.Fatal("箭头应逐步旋转并到达展开角度")
+				t.Fatalf("%s 箭头应逐步旋转并到达展开角度", name)
 			}
 		})
 	}
@@ -69,16 +70,16 @@ func TestChatOverlaysReducedMotion(t *testing.T) {
 		t.Cleanup(func() { setChatSettings(s, nil) })
 		s.threads = []Thread{{ID: "t1", UpdatedAt: time.Now().Add(-2 * time.Hour)}}
 		s.threadUsage = ThreadUsage{Turns: map[int]TokenUsage{1: {Input: 180_000, ContextWindow: 200_000}}}
-		show := false
-		tt := ui.NewTesterWith(func(c *ui.Context) {
-			if show {
-				renderCompactSuggestionCard(c, s, "t1")
-			}
+		show := ui.NewSignal(false)
+		tt := ui.NewTesterWith(func() {
+			ui.Show(show, func() {
+				renderCompactSuggestionCard(s, "t1")
+			})
 		}, 800, 600, options)
 		tt.Frame()
-		show = true
+		show.Set(true)
 		tt.Frame()
-		if !tt.HasText("这个会话较长，继续之前要先压缩上下文吗？") || tt.FramePending() {
+		if !hasText(tt, "这个会话较长，继续之前要先压缩上下文吗？") || tt.FrameRequested() {
 			t.Fatal("减少动效时压缩建议应立即出现且不请求帧")
 		}
 	})
@@ -92,10 +93,10 @@ func TestChatOverlaysReducedMotion(t *testing.T) {
 		s, view := buildRoot(fake, WithInitialThread("t1"))
 		t.Cleanup(s.close)
 		tt := ui.NewTesterWith(view, 1000, 700, options)
-		waitFor(t, tt, func() bool { return tt.HasText("消息-79") })
-		tt.Scroll(600, 300, 0, -3000)
+		waitFor(t, tt, func() bool { return hasText(tt, "消息-79") })
+		tt.Scroll(ui.Point{X: 600, Y: 300}, 0, -3000)
 		tt.Frame()
-		if !tt.HasText("跳到最新") || tt.FramePending() {
+		if !hasText(tt, "跳到最新") || tt.FrameRequested() {
 			t.Fatal("减少动效时跳到最新应立即出现且不请求帧")
 		}
 	})
@@ -108,14 +109,16 @@ func TestConversationArrowsReducedMotion(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			s := newChatState(NewFakeClient())
 			s.embeddedBee = true
-			view := func(c *ui.Context) {
+			view := func() {
+				s.bindUIContext(ui.Current())
 				if name == "group" {
-					renderToolGroupItem(c, s, []Message{{ID: "tool", ToolName: "read", ToolStatus: "completed"}}, "group", "", false)
+					renderToolGroupItem(s, []Message{{ID: "tool", ToolName: "read", ToolStatus: "completed"}}, "group", "", false)
 				} else {
-					renderComposerTabSlot(c, s, "thread", []QueuedFollowUp{{ID: "item", Text: "排队内容"}}, false, nil)
+					renderComposerTabSlot(s, "thread", []QueuedFollowUp{{ID: "item", Text: "排队内容"}}, false, nil)
 				}
 			}
 			tester := ui.NewTesterWith(view, 800, 600, options)
+			ctx := s.uiContext()
 			tester.Frame()
 			if name == "group" {
 				s.setToolGroupOpen("group", true)
@@ -125,8 +128,17 @@ func TestConversationArrowsReducedMotion(t *testing.T) {
 			tester.Frame()
 			fresh := ui.NewTesterWith(view, 800, 600, options)
 			fresh.Frame()
-			if !bytes.Equal(tester.Image().Pix, fresh.Image().Pix) || tester.FramePending() {
+			if !bytes.Equal(tester.Image().Pix, fresh.Image().Pix) || tester.FrameRequested() {
 				t.Fatal("减少动效时展开应立即到达终态且不请求帧")
+			}
+			if name == "group" {
+				s.bindUIContext(ctx)
+				if err := tester.Click("收起"); err != nil {
+					t.Fatal(err)
+				}
+				if _, ok := tester.Find("展开"); !ok {
+					t.Fatal("同一个组头应支持再次点击收起")
+				}
 			}
 		})
 	}
@@ -136,18 +148,21 @@ func TestToolDetailUnfoldMotion(t *testing.T) {
 	setAppReduceMotion(t, false)
 	s := newChatState(NewFakeClient())
 	m := Message{ID: "motion-tool", Role: "tool", ToolName: "read", ToolStatus: "completed", ToolInput: `{"path":"motion-detail-file"}`}
-	tt := ui.NewTester(func(c *ui.Context) { renderSingleToolItem(c, s, m) }, 800, 600)
+	tt := ui.NewTester(func() {
+		s.bindUIContext(ui.Current())
+		renderSingleToolItem(s, m)
+	}, 800, 600)
 	tt.Frame()
 	s.toggleToolChip(m, []Message{m})
 	tt.Frame()
 	tt.Advance(motionUnfold / 2)
-	if !tt.FramePending() {
+	if !tt.FrameRequested() {
 		t.Fatal("展开时应请求动画帧")
 	}
 	tt.Advance(motionUnfold + time.Millisecond)
 	s.toggleToolChip(m, []Message{m})
 	tt.Frame()
-	if !tt.FramePending() {
+	if !tt.FrameRequested() {
 		t.Fatal("收起时应请求动画帧")
 	}
 }
@@ -155,18 +170,24 @@ func TestToolDetailUnfoldMotion(t *testing.T) {
 func TestChatFindReducedMotion(t *testing.T) {
 	setAppReduceMotion(t, true)
 	s := newChatState(NewFakeClient())
-	tester := ui.NewTesterWith(func(c *ui.Context) {
-		renderChatFindBar(c, s, "thread", 0, nil, nil)
+	tester := ui.NewTesterWith(func() {
+		s.bindUIContext(ui.Current())
+		renderChatFindBar(s, func() chatFindSnapshot { return chatFindSnapshot{threadID: "thread"} })
 	}, 800, 600, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 	tester.Frame()
 	s.openChatFind()
 	tester.Frame()
-	if tester.FramePending() {
+	if !tester.Focused("在会话中查找") {
+		t.Fatal("查找条打开后应聚焦输入框")
+	}
+	// AutoFocus can request one final paint for the caret, not an animation.
+	tester.Frame()
+	if tester.FrameRequested() {
 		t.Fatal("减少动效时查找条出现不应请求动画帧")
 	}
 	s.closeChatFind()
 	tester.Frame()
-	if tester.FramePending() {
+	if tester.FrameRequested() {
 		t.Fatal("减少动效时查找条消失不应请求动画帧")
 	}
 }
@@ -188,13 +209,13 @@ func TestToolMessageState(t *testing.T) {
 func TestPendingToolInputClosesOnCompletion(t *testing.T) {
 	s := newChatState(NewFakeClient())
 	m := Message{ID: "pending-input", Role: "tool", ToolName: "read", ToolStatus: "pending", ToolInput: `{"path":"unique-pending-file"}`}
-	tt := ui.NewTester(func(c *ui.Context) { renderSingleToolItem(c, s, m) }, 800, 600)
-	if !tt.HasText("unique-pending-file") {
+	tt := ui.NewTester(func() { renderSingleToolItem(s, m) }, 800, 600)
+	if !hasText(tt, "unique-pending-file") {
 		t.Fatal("等待时应显示入参")
 	}
 	m.ToolStatus = "completed"
-	tt = ui.NewTester(func(c *ui.Context) { renderSingleToolItem(c, s, m) }, 800, 600)
-	if tt.HasText(m.ToolInput) {
+	tt = ui.NewTester(func() { renderSingleToolItem(s, m) }, 800, 600)
+	if hasText(tt, m.ToolInput) {
 		t.Fatal("完成后应收起入参")
 	}
 	s.toggleToolChip(m, []Message{m})

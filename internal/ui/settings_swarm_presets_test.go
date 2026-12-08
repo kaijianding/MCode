@@ -338,14 +338,14 @@ func TestSwarmPreset_ReadyPresetClickPersists(t *testing.T) {
 			{ID: "opus", Name: "Opus"},
 		}},
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
-		renderSwarmPresetsPanel(c, st, providers)
+	tt := ui.NewTester(func() {
+		renderSwarmPresetsPanel(st, providers)
 	}, 900, 900)
 	tt.Frame()
 	if err := tt.Click("预设组合"); err != nil {
 		t.Fatal(err)
 	}
-	if !tt.HasText("就绪") {
+	if !hasText(tt, "就绪") {
 		t.Fatal("available preset must be ready")
 	}
 	if err := tt.Click("添加配对"); err != nil {
@@ -358,7 +358,7 @@ func TestSwarmPreset_ReadyPresetClickPersists(t *testing.T) {
 	if err := tt.Click("预设组合"); err != nil {
 		t.Fatal(err)
 	}
-	if !tt.HasText("已添加") {
+	if !hasText(tt, "已添加") {
 		t.Fatal("added preset must no longer offer another add action")
 	}
 }
@@ -370,9 +370,9 @@ func TestSwarmPreset_Flyout(t *testing.T) {
 	providers := []ProviderInfo{{ID: config.ProviderClaude, Available: true, Models: []ModelInfo{
 		{ID: "fable", Name: "Fable"}, {ID: "opus", Name: "Opus"},
 	}}}
-	host := ui.NewTester(func(c *ui.Context) {
-		entry.services = c.Services()
-		renderSwarmPresetsPanel(c, st, providers)
+	host := ui.NewTester(func() {
+		entry.ctx = ui.Current()
+		renderSwarmPresetsPanel(st, providers)
 	}, 900, 900)
 	if err := host.Click("预设组合"); err != nil {
 		t.Fatal(err)
@@ -380,7 +380,7 @@ func TestSwarmPreset_Flyout(t *testing.T) {
 	if len(capture.options) != 1 || capture.options[0].Width != int(settingsPresetPopoverWidth) || capture.options[0].Content == nil {
 		t.Fatalf("浮层参数错误: %+v", capture.options)
 	}
-	menu := ui.NewTester(popoverTestView(t, entry.services, "swarm-preset-popover"), 480, 4000)
+	menu := ui.NewTester(popoverTestView(t, entry.ctx, "swarm-preset-popover"), 480, 4000)
 	first, ok := menu.Find(swarmPresets[0].Title)
 	if !ok {
 		t.Fatalf("缺少预设: %v", menu.Texts())

@@ -5,6 +5,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/locale"
 )
@@ -53,7 +54,8 @@ func swarmInterruptedBannerTitle(interrupted int) string {
 }
 
 // renderSwarmInterruptedBanner 在 bee 列表上方渲染续跑横幅；没有中断条目时不占布局。
-func renderSwarmInterruptedBanner(c *ui.Context, s *chatState, leadThreadID string, interrupted int) {
+func renderSwarmInterruptedBanner(s *chatState, leadThreadID string, interrupted int) {
+	c := ui.Current()
 	if s == nil || c == nil {
 		return
 	}
@@ -70,30 +72,30 @@ func renderSwarmInterruptedBanner(c *ui.Context, s *chatState, leadThreadID stri
 		return
 	}
 	busy := swarmResumeBusyFor(s)
-	accent := ThemeWarning(c)
 	key := "swarm-interrupted-banner"
 
-	ui.Row(c.Key(key)).
-		FillWidth().
-		Radius(RadiusLG).
-		Background(accent.Alpha(0.10).Over(ThemeSurface(c))).
-		Border(1, accent.Alpha(0.40)).
-		Padding(Space2, Space4, Space2, Space3).
-		Gap(Space3).
-		AlignItems(ui.Center).
-		Margin(0, 0, Space3, 0).
+	ui.Row().Key(key).
+		Style(
+			style.Width(style.Fill),
+			style.Radius(RadiusLG),
+			style.Background(func() style.Color {
+				return buttonOverlay(ThemeSurface(), ThemeWarning().Alpha(0.10))
+			}),
+			style.BorderWidth(1),
+			style.BorderColor(style.Palette.Warning.Alpha(0.40)),
+			style.Padding(Space2, Space4, Space2, Space3),
+			style.Gap(Space3),
+			style.Align(style.Center),
+			style.Margin(0, 0, Space3, 0),
+		).
 		Children(func() {
-			ui.Text(c, title).
-				Grow(1).
-				MinWidth(0).
-				FontSize(uiFont(TypeFootnote)).
-				TextColor(ThemePrimaryText(c)).
-				MaxLines(2)
-			ui.Row(c.Key(key + "-actions")).Gap(Space3).AlignItems(ui.Center).Children(func() {
-				renderApprovalButton(c, key+"-resume", locale.T("swmResumeAction"), locale.T("swmResumeTip"), true, busy, func() {
+			ui.Text(title).
+				Style(style.Grow(1), style.MinWidth(0), style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.Text), style.MaxLines(2))
+			ui.Row().Key(key+"-actions").Style(style.Gap(Space3), style.Align(style.Center)).Children(func() {
+				renderApprovalButton(key+"-resume", locale.T("swmResumeAction"), locale.T("swmResumeTip"), true, busy, func() {
 					resumeInterruptedSwarm(s, leadID)
 				})
-				renderApprovalButton(c, key+"-dismiss", locale.T("swmDiscard"), locale.T("swmResumeDismissTip"), false, busy, func() {
+				renderApprovalButton(key+"-dismiss", locale.T("swmDiscard"), locale.T("swmResumeDismissTip"), false, busy, func() {
 					dismissInterruptedSwarm(s, leadID)
 				})
 			})
@@ -123,7 +125,7 @@ func resumeInterruptedSwarm(s *chatState, leadID string) {
 			s.setToast(locale.T("swmResumedToast", "count", n))
 		}
 		s.refreshSwarm()
-		s.invalidate()
+		invalidateSwarmState(s)
 	}(leadID)
 }
 
@@ -150,6 +152,6 @@ func dismissInterruptedSwarm(s *chatState, leadID string) {
 			s.setToast(locale.T("swmDismissedResumeToast", "count", n))
 		}
 		s.refreshSwarm()
-		s.invalidate()
+		invalidateSwarmState(s)
 	}(leadID)
 }

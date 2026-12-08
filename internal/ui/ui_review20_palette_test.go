@@ -47,25 +47,15 @@ func TestUIReview20PaletteFilterCache(t *testing.T) {
 	fake := NewFakeClient()
 	state := newChatState(fake)
 	t.Cleanup(state.close)
+	state.projects = []Project{{ID: "p1", Name: "缓存项目"}}
+	state.threads = []Thread{{ID: "t1", ProjectID: "p1", Title: "缓存会话"}}
+	state.selectedThreadID = "t1"
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		state.init(c)
-		state.applyWorkspaceUpdates()
-		renderCommandPalette(c, state)
-	}, 1000, 700)
+	tt := ui.NewTester(func() { renderCommandPalette(state) }, 1000, 700)
 
-	tt.Frame()
-	waitFor(t, tt, func() bool {
-		state.mu.Lock()
-		defer state.mu.Unlock()
-		return len(state.projects) > 0 &&
-			state.catalogAppliedSeq > 0 &&
-			state.selectedThreadID != "" &&
-			state.timelineLoadingThread == ""
-	})
-
-	openPalette(state)
 	paletteVisibleBuildCount.Store(0)
+	openPalette(state)
+	waitFor(t, tt, func() bool { return tt.Focused("搜索会话、任务、自动化、项目或消息") })
 
 	for i := 0; i < 5; i++ {
 		tt.Frame()
@@ -77,8 +67,7 @@ func TestUIReview20PaletteFilterCache(t *testing.T) {
 		t.Fatalf("query 不变连续渲染多帧及上下键后重算次数 = %d，期望 1", got)
 	}
 
-	p := getPaletteState(state)
-	p.query = "新建"
+	tt.Type("新建")
 	tt.Frame()
 	tt.Frame()
 	if got := paletteVisibleBuildCount.Load(); got != 2 {
@@ -97,13 +86,13 @@ func TestUIReview20PaletteMessageSearchLoadingAndError(t *testing.T) {
 	state := newChatState(client)
 	t.Cleanup(state.close)
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		state.init(c)
+	tt := ui.NewTester(func() {
+		state.init()
 		state.applyWorkspaceUpdates()
-		if c.Shortcut(ui.Cmd, ui.KeyK) {
+		ui.Shortcut(ui.Cmd, ui.KeyK, func() {
 			togglePalette(state)
-		}
-		renderCommandPalette(c, state)
+		})
+		renderCommandPalette(state)
 	}, 1000, 700)
 
 	tt.Frame()
@@ -111,10 +100,10 @@ func TestUIReview20PaletteMessageSearchLoadingAndError(t *testing.T) {
 	tt.Type("zzzz_no_cmd_match")
 	tt.Frame()
 
-	if !tt.HasText("搜索中…") {
+	if !hasText(tt, "搜索中…") {
 		t.Fatalf("搜索在途应显示「搜索中…」，实际：%v", tt.Texts())
 	}
-	if tt.HasText("没有匹配项") {
+	if hasText(tt, "没有匹配项") {
 		t.Fatalf("搜索在途不应显示「没有匹配项」，实际：%v", tt.Texts())
 	}
 
@@ -125,11 +114,11 @@ func TestUIReview20PaletteMessageSearchLoadingAndError(t *testing.T) {
 	}
 	close(client.release)
 
-	waitFor(t, tt, func() bool { return tt.HasText("搜索失败") })
-	if !tt.HasText("后端搜索失败") {
+	waitFor(t, tt, func() bool { return hasText(tt, "搜索失败") })
+	if !hasText(tt, "后端搜索失败") {
 		t.Fatalf("应显示具体错误信息，实际：%v", tt.Texts())
 	}
-	if tt.HasText("搜索中…") || tt.HasText("没有匹配项") {
+	if hasText(tt, "搜索中…") || hasText(tt, "没有匹配项") {
 		t.Fatalf("搜索结束后不应再显示加载中或没有匹配项：%v", tt.Texts())
 	}
 
@@ -138,7 +127,7 @@ func TestUIReview20PaletteMessageSearchLoadingAndError(t *testing.T) {
 	openPalette(state)
 	tt.Frame()
 	tt.Type("打开设置")
-	waitFor(t, tt, func() bool { return tt.HasText("打开设置") && tt.HasText("后端搜索失败") })
+	waitFor(t, tt, func() bool { return hasText(tt, "打开设置") && hasText(tt, "后端搜索失败") })
 }
 
 // TestUIReview20PaletteMessageSearchContextDeadline 验证 SearchMessages 收到的 context 带 Deadline。
@@ -180,13 +169,13 @@ func TestUIReview20PaletteHoverSelectsAndEnterRuns(t *testing.T) {
 	state := newChatState(fake)
 	t.Cleanup(state.close)
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		state.init(c)
+	tt := ui.NewTester(func() {
+		state.init()
 		state.applyWorkspaceUpdates()
-		if c.Shortcut(ui.Cmd, ui.KeyK) {
+		ui.Shortcut(ui.Cmd, ui.KeyK, func() {
 			togglePalette(state)
-		}
-		renderCommandPalette(c, state)
+		})
+		renderCommandPalette(state)
 	}, 1000, 700)
 
 	waitFor(t, tt, func() bool {
@@ -204,7 +193,7 @@ func TestUIReview20PaletteHoverSelectsAndEnterRuns(t *testing.T) {
 		t.Fatalf("未找到「悬停会话二」条目: ok=%v bounds=%+v", ok, target.Bounds)
 	}
 
-	tt.Move(target.Bounds.X+target.Bounds.W/2, target.Bounds.Y+target.Bounds.H/2)
+	tt.MoveTo(ui.Point{X: target.Bounds.X + target.Bounds.W/2, Y: target.Bounds.Y + target.Bounds.H/2})
 	tt.Frame()
 
 	p := getPaletteState(state)
@@ -251,14 +240,14 @@ func TestUIReview20OnboardingMagpieErrorStatus(t *testing.T) {
 	}
 
 	setAppReduceMotion(t, false)
-	tt := ui.NewTester(func(c *ui.Context) { onboardingMagpieRow(c, s, st, 0) }, 800, 700)
+	tt := ui.NewTester(func() { onboardingMagpieRow(s, func() *SettingsState { return st }, 0) }, 800, 700)
 	tt.Frame()
 	tt.Advance(2 * time.Second)
 	tt.Frame()
-	if !tt.HasText("连接失败") || tt.HasText("检查中") {
+	if !hasText(tt, "连接失败") || hasText(tt, "检查中") {
 		t.Fatalf("Magpie 错误行应显示「连接失败」而非「检查中」：%v", tt.Texts())
 	}
-	if tt.FramePending() {
+	if tt.FrameRequested() {
 		t.Fatal("Magpie 连接失败时不应继续请求下一帧")
 	}
 	before := append([]byte(nil), tt.Image().Pix...)

@@ -8,17 +8,18 @@ import (
 
 func TestSettingsDetailScrollResetsOnPageSwitch(t *testing.T) {
 	const winH = 420
+	setAppReduceMotion(t, true)
 	st := NewSettingsState(settingsTestDir(t), nil, nil)
 	st.open = true
 	st.currentPage = "general"
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		renderSettingsWindow(c, st)
+	tt := ui.NewTester(func() {
+		renderSettingsWindow(st)
 	}, 960, winH)
 	tt.Frame()
 
-	firstBefore, ok := tt.Find("默认权限")
-	if !ok {
+	firstBefore, ok := tt.AccessByRole(ui.RolePopUpButton, "默认权限")
+	if !ok || firstBefore.Offscreen {
 		t.Fatalf("未找到通用页第一行：%v", tt.Texts())
 	}
 
@@ -26,17 +27,17 @@ func TestSettingsDetailScrollResetsOnPageSwitch(t *testing.T) {
 	if !ok {
 		t.Fatalf("未找到设置详情列：%v", tt.Texts())
 	}
-	tt.Scroll(detail.X+detail.W/2, 200, 0, 10000)
+	tt.Scroll(ui.Point{X: detail.X + detail.W/2, Y: 200}, 0, 10000)
 	tt.Frame()
 
-	firstAfterScroll, ok := tt.Find("默认权限")
+	firstAfterScroll, ok := tt.AccessByRole(ui.RolePopUpButton, "默认权限")
 	if !ok {
 		t.Fatalf("滚动后未找到通用页第一行：%v", tt.Texts())
 	}
-	if firstAfterScroll.H != 0 || firstAfterScroll.Y >= firstBefore.Y {
+	if !firstAfterScroll.Offscreen {
 		t.Fatalf("通用页滚到底后第一行应移出顶部可视区：before=%+v after=%+v", firstBefore, firstAfterScroll)
 	}
-	bottomAfterScroll, ok := tt.Find("全部快捷键")
+	bottomAfterScroll, ok := tt.Find("恢复…")
 	if !ok || bottomAfterScroll.H <= 0 || bottomAfterScroll.Y+bottomAfterScroll.H > float32(winH) {
 		t.Fatalf("通用页滚到底后底部行应在窗口内：ok=%v rect=%+v", ok, bottomAfterScroll)
 	}
@@ -44,7 +45,7 @@ func TestSettingsDetailScrollResetsOnPageSwitch(t *testing.T) {
 	// 切换到同一页不重置滚动位置。
 	st.selectSettingsPage("general")
 	tt.Frame()
-	bottomSamePage, ok := tt.Find("全部快捷键")
+	bottomSamePage, ok := tt.Find("恢复…")
 	if !ok {
 		t.Fatalf("同页切换后未找到通用页底部行：%v", tt.Texts())
 	}
@@ -57,7 +58,7 @@ func TestSettingsDetailScrollResetsOnPageSwitch(t *testing.T) {
 	if !ok || navAppearance.X >= 220 {
 		t.Fatalf("未在侧栏找到外观导航项：ok=%v rect=%+v", ok, navAppearance)
 	}
-	tt.ClickAt(navAppearance.X+navAppearance.W/2, navAppearance.Y+navAppearance.H/2)
+	tt.ClickAt(ui.Point{X: navAppearance.X + navAppearance.W/2, Y: navAppearance.Y + navAppearance.H/2})
 	tt.Frame()
 	if st.currentPage != "appearance" {
 		t.Fatalf("点击外观后当前页 = %q，期望 appearance", st.currentPage)
@@ -71,7 +72,7 @@ func TestSettingsDetailScrollResetsOnPageSwitch(t *testing.T) {
 	if !ok {
 		t.Fatalf("切到外观页后未找到第一行：%v", tt.Texts())
 	}
-	if firstAppearance.H <= 0 || firstAppearance.Y < detail.Y || firstAppearance.Y+firstAppearance.H > detail.Y+detail.H {
+	if firstAppearance.H <= 0 || firstAppearance.Y < HeaderHeight || firstAppearance.Y+firstAppearance.H > winH {
 		t.Fatalf("切到外观页后第一行应在详情区内可见：got %+v detail=%+v", firstAppearance, detail)
 	}
 
@@ -96,8 +97,8 @@ func TestSettingsNavAboutPinnedBottom(t *testing.T) {
 	st.open = true
 	st.currentPage = "general"
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		renderSettingsWindow(c, st)
+	tt := ui.NewTester(func() {
+		renderSettingsWindow(st)
 	}, 960, winH)
 	tt.Frame()
 
@@ -121,14 +122,14 @@ func TestSettingsNavAboutPinnedBottom(t *testing.T) {
 	}
 
 	// 搜索过滤掉关于时，底部不显示关于项。
-	st.navSearch = "外观"
+	st.navSearch.Set("外观")
 	tt.Frame()
 	if _, ok := tt.Find("关于"); ok {
 		t.Fatal("搜索过滤掉关于时，侧栏底部不应显示关于导航项")
 	}
 
 	// 搜索命中关于时，底部仍固定在侧栏底边。
-	st.navSearch = "关于"
+	st.navSearch.Set("关于")
 	tt.Frame()
 	aboutFiltered, ok := tt.Find("关于")
 	if !ok {

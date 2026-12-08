@@ -46,7 +46,7 @@ func buildSidebarStateGroupsFixture(t *testing.T) (*ui.Tester, *chatState) {
 	waitFor(t, tt, func() bool {
 		_, pendingRow := tt.Find("打开会话 A-待审批")
 		_, runningRow := tt.Find("打开会话 A-运行中")
-		return pendingRow && runningRow && tt.HasText("B-空闲")
+		return pendingRow && runningRow && hasText(tt, "B-空闲")
 	})
 	return tt, state
 }
@@ -64,7 +64,7 @@ func TestSidebarStateGroupsRenderWithPagination(t *testing.T) {
 	if !ok {
 		t.Fatalf("项目 A 内应展示运行中会话，texts: %q", tt.Texts())
 	}
-	if n := countExactSidebarText(tt, "打开会话 A-运行中"); n != 1 {
+	if n := countExactSidebarLabel(tt, "打开会话 A-运行中"); n != 1 {
 		t.Fatalf("运行中会话应只渲染 1 次，got %d", n)
 	}
 	projAHeader, ok := tt.Find("收起项目 A")
@@ -90,7 +90,7 @@ func TestSidebarStateGroupsRenderWithPagination(t *testing.T) {
 	}
 
 	// 行尾保留「等你审批」状态提示。
-	if !tt.HasText("等你审批") {
+	if !hasText(tt, "等你审批") {
 		t.Fatalf("聚焦区待审批行应显示「等你审批」，texts: %q", tt.Texts())
 	}
 
@@ -104,7 +104,7 @@ func TestSidebarStateGroupsRenderWithPagination(t *testing.T) {
 	if _, ok := tt.Find("打开会话 A-空闲9"); ok {
 		t.Fatalf("A-空闲9 应被初始分页隐藏")
 	}
-	if !tt.HasText("加载更多") {
+	if !hasText(tt, "加载更多") {
 		t.Fatalf("项目内会话超过一页时应出现「加载更多」")
 	}
 
@@ -112,23 +112,14 @@ func TestSidebarStateGroupsRenderWithPagination(t *testing.T) {
 	if err := tt.Click("加载更多"); err != nil {
 		t.Fatalf("click 加载更多 failed: %v", err)
 	}
-	waitFor(t, tt, func() bool { return tt.HasText("A-空闲9") })
-	if tt.HasText("加载更多") {
+	waitFor(t, tt, func() bool { return hasText(tt, "A-空闲9") })
+	if hasText(tt, "加载更多") {
 		t.Fatalf("全部展开后不应再有「加载更多」")
 	}
-	countRow := func(label string) int {
-		n := 0
-		for _, txt := range tt.Texts() {
-			if txt == label {
-				n++
-			}
-		}
-		return n
-	}
-	if n := countRow("打开会话 A-待审批"); n != 1 {
+	if n := countExactSidebarLabel(tt, "打开会话 A-待审批"); n != 1 {
 		t.Fatalf("展开后 A-待审批应只出现 1 次，got %d", n)
 	}
-	if n := countRow("打开会话 A-运行中"); n != 1 {
+	if n := countExactSidebarLabel(tt, "打开会话 A-运行中"); n != 1 {
 		t.Fatalf("展开后 A-运行中应只出现 1 次，got %d", n)
 	}
 }
@@ -138,6 +129,18 @@ func TestSidebarStateGroupsRenderWithPagination(t *testing.T) {
 func TestSidebarStateGroupsLatchHoverKeepsRowInPlace(t *testing.T) {
 	tt, state := buildSidebarStateGroupsFixture(t)
 
+	// 等聚焦区入场折叠动画（motionCollapseStyle）完成，行位置稳定后再记录坐标并悬停。
+	var prevY float32 = -1
+	waitFor(t, tt, func() bool {
+		r, ok := tt.Find("打开会话 A-空闲2")
+		if !ok {
+			return false
+		}
+		settled := prevY >= 0 && r.Y == prevY
+		prevY = r.Y
+		return settled
+	})
+
 	projAHeader, ok := tt.Find("收起项目 A")
 	if !ok {
 		t.Fatalf("找不到项目 A 标题行，texts: %q", tt.Texts())
@@ -146,7 +149,7 @@ func TestSidebarStateGroupsLatchHoverKeepsRowInPlace(t *testing.T) {
 	if !ok {
 		t.Fatalf("找不到待悬停的空闲会话，texts: %q", tt.Texts())
 	}
-	tt.Move(rect.X+rect.W/2, rect.Y+rect.H/2)
+	tt.MoveTo(ui.Point{X: rect.X + rect.W/2, Y: rect.Y + rect.H/2})
 	tt.Frame()
 
 	// 指针停在行上时，会话从空闲变为待审批。
@@ -162,7 +165,7 @@ func TestSidebarStateGroupsLatchHoverKeepsRowInPlace(t *testing.T) {
 	}
 
 	// 指针移出列表后，重新归组，行进入顶部聚焦区（位于项目 A 标题行上方）。
-	tt.Move(900, 600)
+	tt.MoveTo(ui.Point{X: 900, Y: 600})
 	tt.Frame()
 	tt.Advance(DurBase + 50*time.Millisecond)
 	tt.Frame()
@@ -188,11 +191,7 @@ func TestSidebarStateGroupsSearchFlattens(t *testing.T) {
 	if err := tt.Click("搜索对话..."); err != nil {
 		t.Fatalf("click 搜索对话... failed: %v", err)
 	}
-	q := getSearchQuery(state)
-	if q == nil {
-		t.Fatal("搜索框状态未初始化")
-	}
-	*q = "空闲"
+	setSidebarSearchQuery(state, "空闲")
 	state.invalidate()
 	waitFor(t, tt, func() bool {
 		_, ok := tt.Find("打开会话 A-空闲6")
@@ -208,7 +207,7 @@ func TestSidebarStateGroupsSearchFlattens(t *testing.T) {
 	if _, ok := tt.Find("打开会话 A-待审批"); ok {
 		t.Fatalf("搜索态应过滤掉不匹配的待审批会话")
 	}
-	if tt.HasText("加载更多") {
+	if hasText(tt, "加载更多") {
 		t.Fatalf("搜索态不应出现「加载更多」")
 	}
 	if _, ok := tt.Find("打开会话 B-空闲"); !ok {
@@ -234,6 +233,8 @@ func TestSidebarVisibleThreadsMatchRenderedOrder(t *testing.T) {
 	state.collapsedProj["pa"] = true
 	state.threadsByProj["pb"] = append(state.threadsByProj["pb"], Thread{ID: "sleep", ProjectID: "pb", Title: "休眠", Dormant: true})
 	state.mu.Unlock()
+	state.publishCatalog()
+	state.publishSidebarLayout()
 	state.invalidate()
 	tt.Frame()
 	tt.Advance(motionUnfold + time.Second)

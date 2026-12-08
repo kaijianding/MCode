@@ -134,8 +134,8 @@ func TestRenderDownloadsPanel_Empty(t *testing.T) {
 	fake := NewFakeClient()
 	s := newChatState(fake)
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		renderDownloadsPanel(c, s, nil)
+	tt := ui.NewTester(func() {
+		renderDownloadsPanel(s, nil)
 	}, 400, 400)
 	waitFor(t, tt, func() bool {
 		downloadsCacheMu.Lock()
@@ -144,10 +144,10 @@ func TestRenderDownloadsPanel_Empty(t *testing.T) {
 		return ok && !e.lastScan.IsZero() && !e.scanning
 	})
 
-	if !tt.HasText("最近下载") {
+	if !hasText(tt, "最近下载") {
 		t.Fatalf("expected title '最近下载'")
 	}
-	if !tt.HasText("下载目录中没有文件") {
+	if !hasText(tt, "下载目录中没有文件") {
 		t.Fatalf("expected empty note '下载目录中没有文件'")
 	}
 }
@@ -165,7 +165,10 @@ func TestComposerDownloadFlyout(t *testing.T) {
 	entry, capture := setupPopoverFlyoutTest(t)
 	s, view := buildRoot(newStewardFakeClient("other"), WithInitialThread("t1"))
 	t.Cleanup(s.close)
-	host := ui.NewTester(func(c *ui.Context) { entry.services = c.Services(); view(c) }, 1000, 700)
+	host := ui.NewTester(func() {
+		entry.ctx = ui.Current()
+		view()
+	}, 1000, 700)
 	waitChatReady(t, host)
 	if err := host.Click("添加附件"); err != nil {
 		t.Fatal(err)
@@ -173,8 +176,8 @@ func TestComposerDownloadFlyout(t *testing.T) {
 	if len(capture.options) != 1 || capture.options[0].Width != 360 || capture.options[0].Placement != mygo.PlacementTopStart {
 		t.Fatalf("窗口参数: %+v", capture.options)
 	}
-	menu := ui.NewTester(popoverTestView(t, entry.services, "composer-downloads-popover"), 360, 500)
-	waitFor(t, menu, func() bool { return menu.HasText("sample.txt") })
+	menu := ui.NewTester(popoverFlyoutTestView(t, entry.ctx, "composer-downloads-popover"), 360, 500)
+	waitFor(t, menu, func() bool { return hasText(menu, "sample.txt") })
 	if err := menu.Click("sample.txt"); err != nil {
 		t.Fatal(err)
 	}
@@ -208,11 +211,11 @@ func TestRenderDownloadsPanel_ClickItemAndFooter(t *testing.T) {
 		doneCalls++
 	}
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		renderAttachMenuPanel(c, s, "", onDone)
+	tt := ui.NewTester(func() {
+		renderAttachMenuPanel(s, "", onDone)
 	}, 400, 500)
 
-	waitFor(t, tt, func() bool { return tt.HasText("snap.png") })
+	waitFor(t, tt, func() bool { return hasText(tt, "snap.png") })
 
 	// 点击该行
 	if err := tt.Click("snap.png"); err != nil {
@@ -306,8 +309,8 @@ func TestDownloadsPanelScroll(t *testing.T) {
 	}
 
 	s := newChatState(NewFakeClient())
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		renderDownloadsPanel(c, s, nil)
+	tt := ui.NewTesterWith(func() {
+		renderDownloadsPanel(s, nil)
 	}, 400, 600, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true, TextScale: 1}})
 	waitFor(t, tt, func() bool {
 		_, ok := tt.Find("composer-downloads-scroll")
@@ -324,7 +327,7 @@ func TestDownloadsPanelScroll(t *testing.T) {
 	if err := tt.Click("download_14.txt"); err == nil {
 		t.Fatal("未滚动前最后一项不应可直接点击")
 	}
-	tt.Scroll(scrollRect.X+scrollRect.W/2, scrollRect.Y+scrollRect.H/2, 0, 10000)
+	tt.Scroll(ui.Point{X: scrollRect.X + scrollRect.W/2, Y: scrollRect.Y + scrollRect.H/2}, 0, 10000)
 	tt.Frame()
 	lastRect, ok := tt.Find("download_14.txt")
 	if !ok || lastRect.H <= 0 {

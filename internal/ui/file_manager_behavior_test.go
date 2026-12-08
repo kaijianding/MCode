@@ -69,8 +69,8 @@ func TestFileManagerPreviewInflightAndError(t *testing.T) {
 		t.Run(path, func(t *testing.T) {
 			client := newBehaviorClient()
 			s := newInspectorPreviewState(t, client)
-			tt := ui.NewTester(func(c *ui.Context) {
-				renderFileManagerBrowserOpenButton(c, s, fileManagerTabSnapshot{path: path}, "test-")
+			tt := ui.NewTester(func() {
+				renderFileManagerBrowserOpenButton(s, fileManagerTabSnapshot{path: path}, "test-")
 			}, 100, 100)
 			tt.Frame()
 			if path == "doc.pdf" {
@@ -84,7 +84,7 @@ func TestFileManagerPreviewInflightAndError(t *testing.T) {
 				t.Fatal("请求未开始")
 			}
 			tt.Frame()
-			info, ok := tt.Access("在浏览器打开")
+			info, ok := tt.AccessNamed("在浏览器打开")
 			if !ok || !info.Disabled {
 				t.Fatalf("按钮未禁用: %+v", info)
 			}
@@ -101,7 +101,7 @@ func TestFileManagerPreviewInflightAndError(t *testing.T) {
 				t.Fatalf("toast = %q", got)
 			}
 			tt.Frame()
-			info, ok = tt.Access("在浏览器打开")
+			info, ok = tt.AccessNamed("在浏览器打开")
 			if !ok || info.Disabled {
 				t.Fatalf("按钮未恢复: %+v", info)
 			}
@@ -119,12 +119,12 @@ func TestFileManagerDuplicateFailureToast(t *testing.T) {
 func TestFileManagerOnlyChangedFailure(t *testing.T) {
 	client := newBehaviorClient()
 	_, tt := openFileTreeWatchForTest(t, client)
-	waitFor(t, tt, func() bool { return tt.HasText("a.txt") })
+	waitFor(t, tt, func() bool { return hasText(tt, "a.txt") })
 	if err := tt.Click("只看改动"); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, tt, func() bool { return tt.HasText("读取改动失败") })
-	if tt.HasText("没有改动") {
+	waitFor(t, tt, func() bool { return hasText(tt, "读取改动失败") })
+	if hasText(tt, "没有改动") {
 		t.Fatal("读取失败显示为空改动")
 	}
 }
@@ -141,11 +141,11 @@ func TestPreviewConsoleFeedback(t *testing.T) {
 	s.mu.Lock()
 	s.attachments = make([]composerAttachment, limit)
 	s.mu.Unlock()
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
 		previewMu.Lock()
 		snap := previewSnapshotLocked(tab)
 		previewMu.Unlock()
-		renderPreviewConsoleDrawer(c, s, tab, snap)
+		renderPreviewConsoleDrawer(s, tab, snap)
 	}, 700, 250)
 	tt.Advance(DurSheet + 50*time.Millisecond)
 	if err := tt.Click("复制"); err != nil {
@@ -166,19 +166,19 @@ func TestPaletteMessageSearchFailure(t *testing.T) {
 	client := newBehaviorClient()
 	s := newChatState(client)
 	t.Cleanup(s.close)
-	tt := ui.NewTester(func(c *ui.Context) {
-		s.init(c)
+	tt := ui.NewTester(func() {
+		s.init()
 		s.applyWorkspaceUpdates()
-		if c.Shortcut(ui.Cmd, ui.KeyK) {
+		ui.Shortcut(ui.Cmd, ui.KeyK, func() {
 			togglePalette(s)
-		}
-		renderCommandPalette(c, s)
+		})
+		renderCommandPalette(s)
 	}, 1000, 700)
 	tt.Frame()
 	tt.Key(ui.Cmd, ui.KeyK)
 	tt.Type("不存在的搜索内容")
-	waitFor(t, tt, func() bool { return tt.HasText("搜索失败") })
-	if tt.HasText("没有匹配项") {
+	waitFor(t, tt, func() bool { return hasText(tt, "搜索失败") })
+	if hasText(tt, "没有匹配项") {
 		t.Fatal("搜索失败显示为没有匹配项")
 	}
 }

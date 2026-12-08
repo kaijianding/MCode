@@ -4,6 +4,7 @@ import (
 	"reflect"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/locale"
 )
@@ -104,86 +105,102 @@ func settingsResetTargetFor(page string, st *SettingsState) (settingsResetTarget
 
 // renderSettingsResetArea 在支持重置的页面底部（高级区之后）渲染「恢复本页默认」按钮，
 // 点击后弹出二次确认，确认时才真正重置本页对应的配置段。
-func renderSettingsResetArea(c *ui.Context, st *SettingsState, page string) {
+func renderSettingsResetArea(st *SettingsState, page string) {
 	if st == nil {
 		return
 	}
-	if _, ok := settingsResetTargetFor(page, st); !ok {
-		return
-	}
+	st.bindUI(ui.Current())
 	// 切到别的页时把残留的待确认状态清掉，否则回到原页会突然弹出旧确认框。
 	if st.resetPendingPage != "" && st.resetPendingPage != page {
 		st.resetPendingPage = ""
 	}
 
-	ui.Row(c.Key("settings-reset-row-" + page)).
-		FillWidth().
-		Justify(ui.End).
-		AlignItems(ui.Center).
-		Gap(Space4).
-		Children(func() {
-			resetText := locale.T("setCoreResetPageButton")
-			btn := ui.ButtonBase(c.Key("btn-settings-reset-"+page)).
-				Label(resetText).
-				Height(ControlMD).
-				PaddingX(Space4).
-				Radius(RadiusSM).
-				Border(Hairline, ThemeBorder(c)).
-				Cursor(ui.CursorPointer)
-			bg := ThemeSurfaceMain(c)
-			if btn.Pressed() {
-				bg = ThemeOverlayPressed(c).Over(bg)
-			} else if btn.Hovered() {
-				bg = ThemeOverlayHover(c).Over(bg)
-			}
-			btn.Background(bg)
-			focusRing(c, btn)
-			{
-				scale := motionPressScale(c, btn, "button-press-scale", btn.Pressed())
-				btn.Scale(scale, scale)
-			}
-			if btn.Clicked() {
-				st.resetPendingPage = page
-				st.invalidate()
-			}
-			btn.Children(func() {
-				ui.Text(c, resetText).
-					FontSize(uiFont(TypeFootnote)).
-					FontWeight(500).
-					TextColor(ThemePrimaryText(c))
+	ui.Show(func() bool {
+		st.domainSignal(settingsDomainPage).Get()
+		st.domainSignal(settingsDomainCfg).Get()
+		st.domainSignal(settingsDomainRemote).Get()
+		st.domainSignal(settingsDomainProviders).Get()
+		_, ok := settingsResetTargetFor(page, st)
+		return ok
+	}, func() {
+		ui.Row().Key("settings-reset-row-"+page).
+			Style(style.Width(style.Fill), style.Justify(style.End), style.Align(style.Center), style.Gap(Space4)).
+			Children(func() {
+				resetText := locale.T("setCoreResetPageButton")
+				btn := ui.ButtonBase().Key("btn-settings-reset-"+page).
+					Label(resetText).
+					Style(
+						style.Height(ControlMD),
+						style.Padding(Space0, Space4, Space0, Space4),
+						style.Radius(RadiusSM),
+						style.BorderWidth(Hairline),
+						style.BorderColor(style.Palette.Border),
+						style.Cursor(style.CursorPointer),
+						style.Background(ThemeSurfaceMain),
+						style.Hover(style.Background(style.Palette.SurfaceHover)),
+						style.Pressed(style.Background(style.Palette.SurfacePressed)),
+						composerPressStyle(true),
+					)
+				focusRing(btn)
+				btn.OnClick(func() {
+					st.resetPendingPage = page
+					st.publish(settingsDomainPage)
+				})
+				btn.Children(func() {
+					ui.Text(resetText).
+						Style(style.FontSize(uiFontBind(TypeFootnote)), style.FontWeight(500), style.TextColor(style.Palette.Text))
+				})
 			})
-		})
-
+	})
 }
 
 // renderSettingsResetConfirm 把确认框放在设置卡片及二级面板之上。
-func renderSettingsResetConfirm(c *ui.Context, st *SettingsState) {
-	if st == nil || st.resetPendingPage == "" {
+func renderSettingsResetConfirm(st *SettingsState) {
+	if st == nil {
 		return
 	}
-	page := st.resetPendingPage
-	target, ok := settingsResetTargetFor(page, st)
-	if !ok {
-		return
-	}
-	RenderConfirmDialog(c, ConfirmDialog{
-		Key:   "settings-reset-" + page,
-		Open:  true,
-		Tone:  ConfirmDanger,
-		Title: locale.T("setCoreResetPageTitle", "title", target.title),
-		Body:  locale.T("setCoreResetPageBody"),
-		Detail: []string{
-			locale.T("setCoreResetPageDetail", "sections", strings.Join(target.sections, locale.T("setCoreWarningSep"))),
-		},
-		ConfirmLabel:    locale.T("setCoreResetDefault"),
-		ConfirmA11y:     locale.T("setCoreResetPageConfirmA11y"),
-		CancelLabel:     locale.T("commonCancel"),
-		CancelAutoFocus: true,
-		OnConfirm:       func() { applySettingsPageReset(st, page) },
-		OnCancel: func() {
-			st.resetPendingPage = ""
-			st.invalidate()
-		},
+	pending := ui.NewMemo(func() string {
+		st.domainSignal(settingsDomainPage).Get()
+		return st.resetPendingPage
+	})
+	ui.DynamicOn(pending.Get, func(page string) {
+		if page == "" {
+			modalDragReset("settings-reset-" + page)
+			return
+		}
+		var target settingsResetTarget
+		var ok bool
+		ui.Untrack(func() struct{} {
+			target, ok = settingsResetTargetFor(page, st)
+			return struct{}{}
+		})
+		if !ok {
+			return
+		}
+		openSig := ui.NewSignal(true)
+		RenderConfirmDialog(ConfirmDialog{
+			Key:   "settings-reset-" + page,
+			Open:  openSig,
+			Tone:  ConfirmDanger,
+			Title: locale.T("setCoreResetPageTitle", "title", target.title),
+			Body:  locale.T("setCoreResetPageBody"),
+			Detail: []string{
+				locale.T("setCoreResetPageDetail", "sections", strings.Join(target.sections, locale.T("setCoreWarningSep"))),
+			},
+			ConfirmLabel:    locale.T("setCoreResetDefault"),
+			ConfirmA11y:     locale.T("setCoreResetPageConfirmA11y"),
+			CancelLabel:     locale.T("commonCancel"),
+			CancelAutoFocus: true,
+			OnConfirm: func() {
+				openSig.Set(false)
+				applySettingsPageReset(st, page)
+			},
+			OnCancel: func() {
+				openSig.Set(false)
+				st.resetPendingPage = ""
+				st.publish(settingsDomainPage)
+			},
+		})
 	})
 }
 

@@ -20,6 +20,7 @@ func (h *hangingRevertPreviewClient) PreviewRevert(ctx context.Context, threadID
 
 // TestUIReview28RevertDialogConcurrentCloseAndRender 验证撤销弹窗后台关闭与渲染并发执行时无数据竞争。
 func TestUIReview28RevertDialogConcurrentCloseAndRender(t *testing.T) {
+	t.Cleanup(resetThemeGlobals)
 	t.Cleanup(func() { modalDragReset(modalDragRevert) })
 
 	fake := NewFakeClient()
@@ -27,9 +28,9 @@ func TestUIReview28RevertDialogConcurrentCloseAndRender(t *testing.T) {
 	t.Cleanup(s.close)
 	st := getRevertDialogState(s)
 
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		applyAppTheme(c)
-		renderRevertDialog(c, s)
+	tt := ui.NewTesterWith(func() {
+		applyAppTheme()
+		renderRevertDialog(s)
 	}, 800, 600, ui.TesterOptions{
 		Preferences: ui.Preferences{ReduceMotion: true},
 	})
@@ -68,6 +69,7 @@ func TestUIReview28RevertDialogConcurrentCloseAndRender(t *testing.T) {
 
 // TestUIReview28RevertPreviewTimeout 验证预览请求超时后弹窗离开加载态并显示错误。
 func TestUIReview28RevertPreviewTimeout(t *testing.T) {
+	t.Cleanup(resetThemeGlobals)
 	t.Cleanup(func() { modalDragReset(modalDragRevert) })
 
 	oldTimeout := revertPreviewTimeout
@@ -78,16 +80,16 @@ func TestUIReview28RevertPreviewTimeout(t *testing.T) {
 	t.Cleanup(s.close)
 	st := getRevertDialogState(s)
 
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		applyAppTheme(c)
-		renderRevertDialog(c, s)
+	tt := ui.NewTesterWith(func() {
+		applyAppTheme()
+		renderRevertDialog(s)
 	}, 800, 600, ui.TesterOptions{
 		Preferences: ui.Preferences{ReduceMotion: true},
 	})
 
 	s.openRevertPreview("thread-1", "turn-1")
 	tt.Frame()
-	if !tt.HasText("正在预览改动…") {
+	if !hasText(tt, "正在预览改动…") {
 		t.Fatalf("刚打开预览时应处于加载态: %v", tt.Texts())
 	}
 
@@ -105,10 +107,10 @@ func TestUIReview28RevertPreviewTimeout(t *testing.T) {
 	}
 
 	tt.Frame()
-	if tt.HasText("正在预览改动…") {
+	if hasText(tt, "正在预览改动…") {
 		t.Fatalf("超时后应离开加载态: %v", tt.Texts())
 	}
-	if !tt.HasText("关闭") {
+	if !hasText(tt, "关闭") {
 		t.Fatalf("超时出错后应显示关闭按钮: %v", tt.Texts())
 	}
 	joined := strings.Join(tt.Texts(), "\n")
@@ -119,6 +121,7 @@ func TestUIReview28RevertPreviewTimeout(t *testing.T) {
 
 // TestUIReview28LongPathTruncationAndButtonBounds 验证窄容器下超长路径截断且右侧状态与按钮仍在容器内。
 func TestUIReview28LongPathTruncationAndButtonBounds(t *testing.T) {
+	t.Cleanup(resetThemeGlobals)
 	t.Cleanup(func() { modalDragReset(modalDragRevert) })
 
 	// 400 宽窗口减去 40 留白，撤销弹窗卡片实际宽度为 360（居于 [20, 380]）。
@@ -144,14 +147,14 @@ func TestUIReview28LongPathTruncationAndButtonBounds(t *testing.T) {
 	}
 	rst.mu.Unlock()
 
-	revertTester := ui.NewTesterWith(func(c *ui.Context) {
-		applyAppTheme(c)
-		renderRevertDialog(c, s)
+	revertTester := ui.NewTesterWith(func() {
+		applyAppTheme()
+		renderRevertDialog(s)
 	}, 400, 560, ui.TesterOptions{
 		Preferences: ui.Preferences{ReduceMotion: true},
 	})
 
-	if revertTester.HasText("已保留（轮次结束后被修改过）") {
+	if hasText(revertTester, "已保留（轮次结束后被修改过）") {
 		t.Fatalf("不应再显示旧的冗长保留文案: %v", revertTester.Texts())
 	}
 	keptRect, ok := revertTester.Find("已保留")
@@ -186,6 +189,7 @@ func TestUIReview28LongPathTruncationAndButtonBounds(t *testing.T) {
 
 // TestUIReview28_RevertDialogClosesByUser 验证撤销弹窗打开后可通过 Esc 与点击“取消”按钮关闭。
 func TestUIReview28_RevertDialogClosesByUser(t *testing.T) {
+	t.Cleanup(resetThemeGlobals)
 	t.Cleanup(func() { modalDragReset(modalDragRevert) })
 
 	s := newChatState(NewFakeClient())
@@ -203,17 +207,18 @@ func TestUIReview28_RevertDialogClosesByUser(t *testing.T) {
 			Files:  []RevertFile{{Path: "a.go", Additions: 1}},
 		}
 		st.mu.Unlock()
+		publishRevertDialog(s, st)
 	}
 
 	openDialog()
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		applyAppTheme(c)
-		renderRevertDialog(c, s)
+	tt := ui.NewTesterWith(func() {
+		applyAppTheme()
+		renderRevertDialog(s)
 	}, 800, 600, ui.TesterOptions{
 		Preferences: ui.Preferences{ReduceMotion: true},
 	})
 
-	if !tt.HasText("撤销此轮改动") {
+	if !hasText(tt, "撤销此轮改动") {
 		t.Fatalf("打开撤销弹窗后应显示标题: %v", tt.Texts())
 	}
 
@@ -226,13 +231,13 @@ func TestUIReview28_RevertDialogClosesByUser(t *testing.T) {
 	if openAfterEsc {
 		t.Fatalf("按 Esc 后 st.open 应变为 false")
 	}
-	if tt.HasText("撤销此轮改动") || tt.HasText("取消") {
+	if hasText(tt, "撤销此轮改动") || hasText(tt, "取消") {
 		t.Fatalf("按 Esc 后弹窗元素应消失: %v", tt.Texts())
 	}
 
 	openDialog()
 	tt.Frame()
-	if !tt.HasText("撤销此轮改动") || !tt.HasText("取消") {
+	if !hasText(tt, "撤销此轮改动") || !hasText(tt, "取消") {
 		t.Fatalf("重新打开撤销弹窗后应显示标题与取消按钮: %v", tt.Texts())
 	}
 
@@ -247,7 +252,7 @@ func TestUIReview28_RevertDialogClosesByUser(t *testing.T) {
 	if openAfterCancel {
 		t.Fatalf("点击取消按钮后 st.open 应变为 false")
 	}
-	if tt.HasText("撤销此轮改动") || tt.HasText("取消") {
+	if hasText(tt, "撤销此轮改动") || hasText(tt, "取消") {
 		t.Fatalf("点击取消按钮后弹窗元素应消失: %v", tt.Texts())
 	}
 }

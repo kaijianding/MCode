@@ -22,8 +22,8 @@ func TestSwarmCapsuleActions_StopAndDiscard(t *testing.T) {
 		t.Cleanup(s.close)
 		s.selectedThreadID = leadID
 
-		tt := ui.NewTester(func(c *ui.Context) {
-			renderSwarmCapsuleOpenFloatButton(c, s, leadID, bee, "cap-run", nil)
+		tt := ui.NewTester(func() {
+			renderSwarmCapsuleOpenFloatButton(s, leadID, bee, "cap-run", nil)
 		}, 500, 200)
 		tt.Frame()
 
@@ -63,8 +63,8 @@ func TestSwarmCapsuleActions_StopAndDiscard(t *testing.T) {
 		t.Cleanup(s.close)
 		s.selectedThreadID = leadID
 
-		tt := ui.NewTester(func(c *ui.Context) {
-			renderSwarmCapsuleOpenFloatButton(c, s, leadID, bee, key, nil)
+		tt := ui.NewTester(func() {
+			renderSwarmCapsuleOpenFloatButton(s, leadID, bee, key, nil)
 		}, 500, 260)
 		tt.Frame()
 
@@ -78,7 +78,7 @@ func TestSwarmCapsuleActions_StopAndDiscard(t *testing.T) {
 		if err := tt.Click("放弃改动"); err != nil {
 			t.Fatalf("点击放弃改动按钮失败: %v", err)
 		}
-		waitFor(t, tt, func() bool { return tt.HasText("放弃这些改动？") })
+		waitFor(t, tt, func() bool { return hasText(tt, "放弃这些改动？") })
 		if calls := fake.DiscardMergeCalls(); len(calls) != 0 {
 			t.Fatalf("二次确认前不应调用 DiscardSwarmMerge，实际: %v", calls)
 		}
@@ -99,8 +99,8 @@ func TestSwarmCapsuleActions_StopAndDiscard(t *testing.T) {
 		t.Cleanup(s.close)
 		s.selectedThreadID = leadID
 
-		tt := ui.NewTester(func(c *ui.Context) {
-			renderSwarmCapsuleOpenFloatButton(c, s, leadID, bee, "cap-done", nil)
+		tt := ui.NewTester(func() {
+			renderSwarmCapsuleOpenFloatButton(s, leadID, bee, "cap-done", nil)
 		}, 500, 200)
 		tt.Frame()
 

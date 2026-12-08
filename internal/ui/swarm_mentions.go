@@ -8,6 +8,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 	"mcode/internal/locale"
@@ -404,16 +405,13 @@ func swarmMentionIconSize() float32 {
 // 图标与颜色由段落在绘制时叠画，图标缺失时退化成同色圆点。
 // 字框只有布局之后才有，所以坐标不能在建视图时算，只能留到 DrawOver 里取。
 type mentionIconSlot struct {
-	// 只留占位元素的字框读取函数，在 DrawOver 里取本帧布局。
-	box   func() ui.Rect
 	icon  *ui.SVG
-	color ui.Color
+	color mygostyle.Color
 	size  float32
 }
 
 // paint 在占位框（本帧字框）里叠画头像：图标按 12pt 缩放后垂直居中，颜色用人设色。
-func (slot mentionIconSlot) paint(p *ui.Painter) {
-	box := slot.box()
+func (slot mentionIconSlot) paint(p *ui.Painter, box ui.Rect) {
 	if box.W <= 0 || box.H <= 0 {
 		return
 	}
@@ -426,11 +424,10 @@ func (slot mentionIconSlot) paint(p *ui.Painter) {
 	p.Fill(r, slot.color, slot.size/2)
 }
 
-// renderSwarmMentionInline 把 bee 名字建成段落里的行内文字：名字前是 12pt 的行内对象占位
-// （U+FFFC，按对象宽度占位、行会绕开它折行），名字本身仍是专属人设颜色加粗、悬停时叠加
+// renderSwarmMentionInline 把 bee 名字建成段落里的行内元素：名字前是 12pt 的行内 Box 占位
+// （按对象宽度占位、行会绕开它折行），名字本身仍是专属人设颜色加粗、悬停时叠加
 // 主题悬停底色、Tooltip 与点击打开子代理浮窗，与前后正文连排、一起折行。
-// 段落里只放得下文本元素，图标画不进来：返回占位元素，段落用 DrawOver 把头像叠画在它的字框里。
-func renderSwarmMentionInline(c *ui.Context, s *chatState, key string, bee SwarmBee, label string) mentionIconSlot {
+func renderSwarmMentionInline(s *chatState, bee SwarmBee, label string) {
 	persona := findSwarmPersona(bee.Name)
 	color := persona.Color
 	if color.A == 0 {
@@ -446,43 +443,41 @@ func renderSwarmMentionInline(c *ui.Context, s *chatState, key string, bee Swarm
 		}
 	}
 
-	// 占位元素自己的文字是对象替换符，只有它的对象宽高算进段落；点图标与点文字一样打开浮窗。
 	openFloatTip := locale.T("swmOpenFloat")
-	size := swarmMentionIconSize()
-	slot := ui.RichText(c.Key(key+"-icon"), ui.Span{
-		Text:         "\uFFFC",
-		ObjectWidth:  size,
-		ObjectHeight: size,
-	}).Tooltip(openFloatTip).OnClick(open)
-
-	name := ui.Text(c.Key(key), label).
-		FontWeight(700).
-		TextColor(color).
-		Radius(RadiusSM).
-		PaddingX(Space0).
+	size := scaledFontPeek(12)
+	slot := mentionIconSlot{icon: safePersonaIcon(persona.Asset), color: color, size: size}
+	ui.Box().
+		Label("\uFFFC").
+		Style(
+			mygostyle.Width(func() float32 { return scaledFont(12) }),
+			mygostyle.Height(func() float32 { return scaledFont(12) }),
+			mygostyle.NoShrink(true),
+			mygostyle.Cursor(mygostyle.CursorPointer),
+		).
+		Draw(func(p *ui.Painter, b ui.Rect) {
+			slot.paint(p, b)
+		}).
 		Tooltip(openFloatTip).
 		OnClick(open)
-	if name.Hovered() {
-		name.Background(ThemeHover(c))
-	} else {
-		name.Background(color.Alpha(0.12))
-	}
-	return mentionIconSlot{box: slot.LayoutBounds, icon: safePersonaIcon(persona.Asset), color: color, size: size}
+	ui.Text(label).
+		Style(mygostyle.FontWeight(700), mygostyle.TextColor(color), mygostyle.Padding(0, Space0), mygostyle.Radius(RadiusSM), mygostyle.Background(color.Alpha(0.12)), mygostyle.Cursor(mygostyle.CursorPointer), mygostyle.Hover(mygostyle.Background(mygostyle.Palette.Text.Alpha(0.08)))).
+		Tooltip(openFloatTip).
+		OnClick(open)
 }
 
 // renderSwarmPersonaIcon 画 bee 的人设图标：正文行内与底部胶囊共用同一套图标，无圆底，
 // 颜色用人设色（人设为空时退回按名字取色），图标资源缺失时退化成同色圆点。
-func renderSwarmPersonaIcon(c *ui.Context, key, name string, size float32) {
+func renderSwarmPersonaIcon(key, name string, size float32) {
 	persona := findSwarmPersona(name)
 	color := persona.Color
 	if color.A == 0 {
 		color = swarmAvatarColor(name)
 	}
 	if icon := safePersonaIcon(persona.Asset); icon != nil {
-		ui.Icon(c.Key(key), icon).Size(size, size).TextColor(color)
+		ui.Icon(icon).Key(key).Style(mygostyle.Width(size), mygostyle.Height(size), mygostyle.TextColor(color))
 		return
 	}
-	ui.Box(c.Key(key)).Size(size, size).Radius(size / 2).Background(color)
+	ui.Box().Key(key).Style(mygostyle.Width(size), mygostyle.Height(size), mygostyle.Radius(size/2), mygostyle.Background(color))
 }
 
 // mentionPiece 表示单行富文本中的切图片段。
@@ -749,13 +744,38 @@ func mentionBlockUsesMarkdown(block mentionBlock) bool {
 	return block.kind == mentionBlockCode || block.kind == mentionBlockTable || !block.hasBee
 }
 
+// renderMentionBlocks 按分块结果渲染 Markdown 块与 bee 提及混排块，返回本帧 Markdown 块是否均已揭示。
+func renderMentionBlocks(s *chatState, msgID string, blocks []mentionBlock, trackReveal bool) bool {
+	// 只有走 Markdown 的块带揭示动画：所有块都显示完才算整条正文已完全显示。
+	revealed := true
+	for blockIdx, block := range blocks {
+		blockKey := fmt.Sprintf("mention-block-%s-%d", msgID, blockIdx)
+		if mentionBlockUsesMarkdown(block) {
+			blockText := block.text
+			blockRevealed := true
+			themedMarkdownBlock(func() {
+				ensureChatMarkdown(s)
+				md := markdown.View(blockText, &s.mdStaticOpts)
+				md.Key(blockKey)
+				blockRevealed = observeMarkdownReveal(s, msgID, trackReveal, md)
+			})
+			if !blockRevealed {
+				revealed = false
+			}
+			continue
+		}
+		renderMentionBlock(s, blockKey, block.text)
+	}
+	return revealed
+}
+
 // renderAssistantContentWithMentions 为助手回复正文渲染 Markdown 与 Swarm Bee 提及富文本，
-// 返回正文这一帧是否已完全显示（markdown.Revealed），供上层决定何时露出时间与操作栏。
-func renderAssistantContentWithMentions(c *ui.Context, s *chatState, m Message, isStreamingNow bool, lastLiveID string) bool {
+// 返回正文这一帧是否已完全显示（md.Revealed().Get()），供上层决定何时露出时间与操作栏。
+func renderAssistantContentWithMentions(s *chatState, m Message, isStreamingNow bool, lastLiveID string) bool {
 	bees := getSwarmBeesForChat(s)
 	// 若无已派出 bee，或正文中未提及任何 bee，完全走原有 markdown 渲染
 	if len(bees) == 0 || len(s.swarmMentionMatches(m.Text)) == 0 {
-		return renderAssistantMarkdownDefault(c, s, m, isStreamingNow, lastLiveID)
+		return renderAssistantMarkdownDefault(s, m, isStreamingNow, lastLiveID)
 	}
 
 	// 按块渲染：代码块、表格块与不含 bee 名字的块交给 Markdown，表格中的 bee 名字显示为普通文字，
@@ -763,39 +783,52 @@ func renderAssistantContentWithMentions(c *ui.Context, s *chatState, m Message, 
 	// 流式只会在末尾追加新块，已有块的 key 不变，避免整段重建闪烁。
 	blocks := splitMentionBlocks(m.Text, bees)
 	if len(blocks) == 0 {
-		return renderAssistantMarkdownDefault(c, s, m, isStreamingNow, lastLiveID)
+		return renderAssistantMarkdownDefault(s, m, isStreamingNow, lastLiveID)
 	}
-	// 只有走 Markdown 的块带揭示动画：所有块都显示完才算整条正文已完全显示。
-	revealed := true
-	for blockIdx, block := range blocks {
-		blockKey := fmt.Sprintf("mention-block-%s-%d", m.ID, blockIdx)
-		if mentionBlockUsesMarkdown(block) {
-			if !markdown.Revealed(markdown.View(c.Key(blockKey), block.text, &s.mdStaticOpts)) {
-				revealed = false
+	trackReveal := isStreamingNow || (lastLiveID != "" && m.ID == lastLiveID)
+	src := lookupStreamRowSource(s, m.ID)
+	var revealed bool
+	if src != nil && !m.IsFinal {
+		if isStreamingNow {
+			// takeStreamReveal 会推进基线，每帧只调用一次；后续正文增量由 watchStreamRevealSource 同步推进。
+			s.takeStreamReveal(m)
+			if !src.done.Peek() {
+				watchStreamRevealSource(s, m, src)
 			}
-			continue
 		}
-		renderMentionBlock(c, s, blockKey, block.text)
+		revealed = true
+		ui.Dynamic(func() {
+			curBees := getSwarmBeesForChat(s)
+			curBlocks := splitMentionBlocks(src.text.Get(), curBees)
+			if len(curBlocks) == 0 {
+				return
+			}
+			revealed = renderMentionBlocks(s, m.ID, curBlocks, trackReveal)
+		})
+	} else {
+		if isStreamingNow {
+			s.takeStreamReveal(m)
+		}
+		revealed = renderMentionBlocks(s, m.ID, blocks, trackReveal)
 	}
 
 	// 流式输出末尾光标
 	if isStreamingNow {
-		ui.Text(c.Key("msg-cursor-"+m.ID), streamingCursor).
-			FontSize(scaledFont(13)).
-			TextColor(ThemePrimaryText(c))
+		ui.Text(streamingCursor).Key("msg-cursor-"+m.ID).
+			Style(mygostyle.FontSize(scaledFontBind(13)), mygostyle.TextColor(mygostyle.Palette.Text))
 	}
 	return revealed
 }
 
 // renderMentionBlock 渲染含 bee 提及的块：逐行做「正文+bee 名字」行内混排。
-func renderMentionBlock(c *ui.Context, s *chatState, blockKey, text string) {
+func renderMentionBlock(s *chatState, blockKey, text string) {
 	lines := strings.Split(text, "\n")
-	ui.Column(c.Key(blockKey)).AlignSelf(ui.Stretch).Gap(4).Margin(2, 0).Children(func() {
+	ui.Column().Key(blockKey).Style(mygostyle.AlignSelf(mygostyle.Stretch), mygostyle.Gap(4), mygostyle.Margin(2, 0)).Children(func() {
 		for lineIdx, line := range lines {
 			if strings.TrimSpace(line) == "" {
 				continue
 			}
-			renderMentionLine(c, s, fmt.Sprintf("%s-l-%d", blockKey, lineIdx), line)
+			renderMentionLine(s, fmt.Sprintf("%s-l-%d", blockKey, lineIdx), line)
 		}
 	})
 }
@@ -804,80 +837,72 @@ func renderMentionBlock(c *ui.Context, s *chatState, blockKey, text string) {
 // 列表项补上与正文列表一致的圆点缩进，行内 ** 粗体标记剥离后加粗，bee 名字是段落里的行内文字。
 // 每行只建一个段落：普通文字与 bee 名字同属一段、一起自然折行，
 // 不会因为标签放不下就整块换行、把后面的正文挤到下一行行首。
-func renderMentionLine(c *ui.Context, s *chatState, lineKey, line string) {
-	style := parseMentionLineStyle(line)
+func renderMentionLine(s *chatState, lineKey, line string) {
+	lineStyle := parseMentionLineStyle(line)
 	// 正文基准字号同样跟随「文字大小」，与同一块里的 Markdown 正文保持一致。
-	baseSize := scaledFont(13)
-	size := baseSize
+	sizeScale := float32(1)
 	weight := 0
-	if style.heading > 0 {
-		size = baseSize * mentionHeadingEm(style.heading)
+	if lineStyle.heading > 0 {
+		sizeScale = mentionHeadingEm(lineStyle.heading)
 		weight = mentionStrongWeight
 	}
+	sizeFn := func() float32 { return scaledFont(13) * sizeScale }
 
-	pieces := splitLineByMentions(style.content, s.swarmMentionMatches(style.content))
-	if !style.list {
-		para := renderMentionParagraph(c, s, lineKey, pieces, size, weight)
-		if style.heading > 0 {
+	pieces := splitLineByMentions(lineStyle.content, s.swarmMentionMatches(lineStyle.content))
+	if !lineStyle.list {
+		var extra mygostyle.Attr
+		if lineStyle.heading > 0 {
 			// 标题上方留白略大，与 Markdown 标题一致
-			para.Margin(baseSize*0.46, 0, 0, 0)
+			extra = mygostyle.Of(extra, mygostyle.Margin(scaledFontPeek(13)*0.46, 0, 0, 0))
 		}
+		renderMentionParagraphStyledFn(s, lineKey, pieces, sizeFn, weight, extra)
 		return
 	}
 
 	// 列表项：圆点占固定宽度、位于行首，正文是可伸缩的段落，
 	// 折行时留在圆点右侧，不会回到圆点下方。
-	row := ui.Row(c.Key(lineKey)).AlignSelf(ui.Stretch).Gap(2)
+	row := ui.Row().Key(lineKey).Style(mygostyle.AlignSelf(mygostyle.Stretch), mygostyle.Gap(2))
 	row.Children(func() {
-		ui.Text(c, "•").
-			FontSize(baseSize).
-			TextColor(ThemeSecondaryText(c)).
-			Width(baseSize * mentionListIndentEm).
-			TextAlign(ui.Center).
-			AlignSelf(ui.Start)
-		renderMentionParagraph(c, s, lineKey+"-text", pieces, size, weight).Grow(1)
+		ui.Text("•").
+			Style(mygostyle.FontSize(scaledFontBind(13)), mygostyle.TextColor(mygostyle.Palette.TextMuted), mygostyle.Width(func() float32 { return scaledFont(13) * mentionListIndentEm }), mygostyle.TextAlign(mygostyle.Center), mygostyle.AlignSelf(mygostyle.Start))
+		renderMentionParagraphStyledFn(s, lineKey+"-text", pieces, sizeFn, weight, mygostyle.Grow(1))
 	})
 }
 
-// renderMentionParagraph 把一行的片段建成一个段落：普通文字按 ** 切分加粗，bee 名字是段落里的
-// 行内文字，名字前是 12pt 的头像占位（行内对象），头像本身在段落画完文字后叠画在占位框上。
+func renderMentionParagraph(s *chatState, key string, pieces []mentionPiece, size float32, weight int) ui.Element {
+	return renderMentionParagraphStyled(s, key, pieces, size, weight, mygostyle.Attr{})
+}
+
+func renderMentionParagraphStyled(s *chatState, key string, pieces []mentionPiece, size float32, weight int, extra mygostyle.Attr) ui.Element {
+	return renderMentionParagraphStyledFn(s, key, pieces, func() float32 { return size }, weight, extra)
+}
+
+// renderMentionParagraphStyledFn 把一行的片段建成一个段落：普通文字按 ** 切分加粗，bee 名字是段落里的
+// 行内文字，名字前是 12pt 的行内头像 Box，与段落文字一起排版折行。
 // 字号、行高与字重由段落统一给出，行内片段只覆盖自己的颜色与粗细。
-func renderMentionParagraph(c *ui.Context, s *chatState, key string, pieces []mentionPiece, size float32, weight int) ui.Element {
-	para := ui.RichText(c.Key(key)).
-		AlignSelf(ui.Stretch).
-		FontSize(size).
-		LineHeight(1.45).
-		TextColor(ThemePrimaryText(c))
-	if weight > 0 {
-		para.FontWeight(weight)
-	}
-	var icons []mentionIconSlot
-	para.Children(func() {
+func renderMentionParagraphStyledFn(s *chatState, key string, pieces []mentionPiece, sizeFn func() float32, weight int, extra mygostyle.Attr) ui.Element {
+	return ui.RichText(func() {
 		bold := false
-		for pIdx, piece := range pieces {
-			itemKey := fmt.Sprintf("%s-it-%d", key, pIdx)
+		for _, piece := range pieces {
 			if piece.isBee {
-				icons = append(icons, renderSwarmMentionInline(c, s, itemKey, piece.bee, piece.text))
+				renderSwarmMentionInline(s, piece.bee, piece.text)
 				continue
 			}
-			bold = renderMentionText(c, itemKey, piece.text, size, weight, bold)
+			bold = renderMentionTextRuns(piece.text, weight, bold)
 		}
-	})
-	if len(icons) > 0 {
-		// 头像叠画在占位框上：占位框的位置要等布局定下折行才知道，
-		// 段落画完文字与子元素之后按本帧字框补画图标。
-		para.DrawOver(func(p *ui.Painter, _ ui.Rect) {
-			for _, slot := range icons {
-				slot.paint(p)
-			}
-		})
-	}
-	return para
+	}).Key(key).Style(
+		mygostyle.AlignSelf(mygostyle.Stretch),
+		mygostyle.FontSize(sizeFn),
+		mygostyle.LineHeight(1.45),
+		mygostyle.TextColor(mygostyle.Palette.Text),
+		mygostyle.FontWeight(mygostyle.Weight(weight)),
+		extra,
+	)
 }
 
-// renderMentionText 渲染一段不含 bee 名字的文本，作为段落的行内子元素：** 粗体标记被剥离并按加粗渲染。
+// renderMentionTextRuns 在段落内构造一段不含 bee 名字的文本元素：** 粗体标记被剥离并按加粗渲染。
 // 返回值是这段文本末尾的加粗状态，供同一行的后续片段延续（** 可以跨过 bee 名字）。
-func renderMentionText(c *ui.Context, key, text string, size float32, weight int, bold bool) bool {
+func renderMentionTextRuns(text string, weight int, bold bool) bool {
 	for segIdx, seg := range strings.Split(text, "**") {
 		if segIdx > 0 {
 			bold = !bold
@@ -889,25 +914,83 @@ func renderMentionText(c *ui.Context, key, text string, size float32, weight int
 		if bold && w < mentionStrongWeight {
 			w = mentionStrongWeight
 		}
-		el := ui.Text(c.Key(fmt.Sprintf("%s-b-%d", key, segIdx)), seg).
-			FontSize(size).
-			LineHeight(1.45).
-			TextColor(ThemePrimaryText(c))
-		if w > 0 {
-			el.FontWeight(w)
-		}
+		ui.Text(seg).Style(mygostyle.FontWeight(mygostyle.Weight(w)))
 	}
 	return bold
+}
+
+// observeMarkdownReveal 在挂载时取当前揭示态，并在流式/渐显完成时同步更新助手消息的揭示标记。
+func observeMarkdownReveal(s *chatState, msgID string, track bool, md *markdown.ViewElement) bool {
+	if s != nil && msgID != "" && track {
+		ui.Watch(md.Revealed().Get, func(rev, prev bool) {
+			if rev != prev {
+				s.markAssistantRevealed(msgID, true, rev)
+			}
+		})
+	}
+	return md.Revealed().Peek()
+}
+
+// watchStreamRevealSource 在流式行保持挂载期间监听响应式正文变化，
+// 补上原本由行重建触发的 takeStreamReveal 基线推进；首次挂载那次 Watch 回调必须跳过，避免同帧重复调用。
+func watchStreamRevealSource(s *chatState, m Message, src *streamRowSource) {
+	if s == nil || src == nil || m.ID == "" {
+		return
+	}
+	initial := true
+	ui.Watch(src.text.Get, func(text, _ string) {
+		if initial {
+			initial = false
+			return
+		}
+		if src.done.Peek() {
+			return
+		}
+		updated := m
+		updated.Text = text
+		s.takeStreamReveal(updated)
+	})
 }
 
 // renderLiveMarkdown 渲染正在流式输出的正文：需要逐字揭示时走 markdown.Stream，
 // 否则（打开会话时已有的正文、视图重建后已显示过的正文）整段显示，不重播打字机动画。
 // takeStreamReveal 会推进基线，每帧每条消息只调用一次。
-func renderLiveMarkdown(c *ui.Context, s *chatState, m Message, o *markdown.Options) bool {
-	if s.takeStreamReveal(m) {
-		return markdown.Revealed(markdown.Stream(c, m.Text, o))
-	}
-	return markdown.Revealed(markdown.View(c, m.Text, o))
+func renderLiveMarkdown(s *chatState, m Message, optsFn func() *markdown.Options) bool {
+	src := lookupStreamRowSource(s, m.ID)
+	revealed := false
+	firstMount := true
+	themedMarkdownBlock(func() {
+		ensureChatMarkdown(s)
+		var o *markdown.Options
+		if optsFn != nil {
+			o = optsFn()
+		} else {
+			o = &s.mdOpts
+		}
+		var md *markdown.ViewElement
+		if firstMount && s.takeStreamReveal(m) {
+			if src != nil {
+				md = markdown.Stream(src.text, src.done, o)
+			} else {
+				md = markdown.Stream(m.Text, m.IsFinal, o)
+			}
+		} else {
+			if src != nil {
+				md = markdown.View(src.text, o)
+			} else {
+				md = markdown.View(m.Text, o)
+			}
+		}
+		if src != nil && !src.done.Peek() {
+			watchStreamRevealSource(s, m, src)
+		}
+		if firstMount {
+			revealed = md.Revealed().Peek()
+			firstMount = false
+		}
+	})
+	// 仅返回构建当下是否已揭示的快照，调用方不据此订阅后续变化。
+	return revealed
 }
 
 // renderAssistantMarkdownDefault 执行原本的 Markdown 渲染，分三种情况：
@@ -918,19 +1001,55 @@ func renderLiveMarkdown(c *ui.Context, s *chatState, m Message, o *markdown.Opti
 //
 // 四处文本都包一层 findHighlightSource：查找条打开且本条命中时它会在源码层注入 <mark>，
 // 查找条关闭时原样返回、不扫描（字级高亮的来源见 chat_find.go）。
-func renderAssistantMarkdownDefault(c *ui.Context, s *chatState, m Message, isStreamingNow bool, lastLiveID string) bool {
+func renderAssistantMarkdownDefault(s *chatState, m Message, isStreamingNow bool, lastLiveID string) bool {
 	key := "msg-body-" + m.ID
-	if isStreamingNow {
-		// takeStreamReveal 会推进基线，每帧只调用一次。
-		if s.takeStreamReveal(m) {
-			return markdown.Revealed(markdown.Stream(c.Key(key), findHighlightSource(s, m.ID, m.Text+streamingCursor), &s.mdOpts))
+	trackReveal := isStreamingNow || (lastLiveID != "" && m.ID == lastLiveID)
+	src := lookupStreamRowSource(s, m.ID)
+	revealed := false
+	firstMount := true
+	themedMarkdownBlock(func() {
+		ensureChatMarkdown(s)
+		if isStreamingNow {
+			opts := &s.mdStaticOpts
+			// takeStreamReveal 会推进基线，首次挂载时调用一次，切主题重建不再重播打字机。
+			if firstMount && s.takeStreamReveal(m) {
+				opts = &s.mdOpts
+			}
+			var md *markdown.ViewElement
+			if src != nil {
+				md = markdown.Stream(func() string {
+					txt := src.text.Get()
+					if src.done.Get() {
+						return findHighlightSource(s, m.ID, linkifyMessageText(s, txt))
+					}
+					return findHighlightSource(s, m.ID, txt+streamingCursor)
+				}, src.done, opts)
+			} else {
+				md = markdown.Stream(findHighlightSource(s, m.ID, m.Text+streamingCursor), false, opts)
+			}
+			if src != nil && !src.done.Peek() {
+				watchStreamRevealSource(s, m, src)
+			}
+			md.Key(key)
+			revealed = observeMarkdownReveal(s, m.ID, trackReveal, md)
+			firstMount = false
+			return
 		}
-		return markdown.Revealed(markdown.View(c.Key(key), findHighlightSource(s, m.ID, m.Text+streamingCursor), &s.mdStaticOpts))
-	}
-	switch {
-	case lastLiveID != "" && m.ID == lastLiveID:
-		return markdown.Revealed(markdown.View(c.Key(key), findHighlightSource(s, m.ID, linkifyMessageText(s, m.Text)), &s.mdOpts))
-	default:
-		return markdown.Revealed(markdown.View(c.Key(key), findHighlightSource(s, m.ID, linkifyMessageText(s, m.Text)), &s.mdStaticOpts))
-	}
+		opts := &s.mdStaticOpts
+		if lastLiveID != "" && m.ID == lastLiveID {
+			opts = &s.mdOpts
+		}
+		var md *markdown.ViewElement
+		if src != nil && !m.IsFinal {
+			md = markdown.View(func() string {
+				return findHighlightSource(s, m.ID, linkifyMessageText(s, src.text.Get()))
+			}, opts)
+		} else {
+			md = markdown.View(findHighlightSource(s, m.ID, linkifyMessageText(s, m.Text)), opts)
+		}
+		md.Key(key)
+		revealed = observeMarkdownReveal(s, m.ID, trackReveal, md)
+		firstMount = false
+	})
+	return revealed
 }

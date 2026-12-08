@@ -9,30 +9,31 @@ import (
 )
 
 func TestTablePopup_PublicResize(t *testing.T) {
+	setAppReduceMotion(t, true)
 	s := newChatState(NewFakeClient())
 	t.Cleanup(s.close)
 	t.Cleanup(func() { closeTablePopup(nil, "table") })
 	src := "| A | B |\n| --- | --- |\n" + strings.Repeat("| a | b |\n", 100)
 	openTablePopup(s, "table", src, &markdown.Options{}, nil)
-	tt := ui.NewTester(func(c *ui.Context) { renderTablePopupOverlay(c, s) }, 1200, 1000)
+	tt := ui.NewTester(func() { renderTablePopupOverlay(s) }, 1200, 1000)
 	tt.Frame()
 	initial, ok := tt.Find("table-popup-card")
 	if !ok {
 		t.Fatal("未找到表格弹窗")
 	}
 	x, y := initial.X+initial.W-4, initial.Y+initial.H-4
-	tt.Press(x, y)
-	tt.Move(x+30, y+30)
-	tt.Release(x+30, y+30)
+	tt.Press(ui.Point{X: x, Y: y}, 0)
+	tt.MoveTo(ui.Point{X: x + 30, Y: y + 30})
+	tt.Release(ui.Point{X: x + 30, Y: y + 30})
 	tt.Frame()
 	larger, ok := tt.Find("table-popup-card")
 	if !ok || larger.W != initial.W+30 || larger.H != initial.H+30 {
 		t.Fatalf("单次拖动前 %v，拖动后 %v", initial, larger)
 	}
 	x, y = larger.X+larger.W-4, larger.Y+larger.H-4
-	tt.Press(x, y)
-	tt.Move(x, y-900)
-	tt.Release(x, y-900)
+	tt.Press(ui.Point{X: x, Y: y}, 0)
+	tt.MoveTo(ui.Point{X: x, Y: y - 900})
+	tt.Release(ui.Point{X: x, Y: y - 900})
 	tt.Frame()
 	small, ok := tt.Find("table-popup-card")
 	if !ok || small.H != tablePopupMinHeight {
@@ -57,9 +58,9 @@ func TestDialog_ResizeOptIn(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			key := "resize-dialog-" + name
 			t.Cleanup(func() { modalDragReset(key) })
-			open := true
-			tt := ui.NewTester(func(c *ui.Context) {
-				testDraggableSheet(c, key, &open, "测试", 500, false, resizable, func() { ui.Text(c, "正文") })
+			open := ui.NewSignal(true)
+			tt := ui.NewTester(func() {
+				testDraggableSheet(key, open, "测试", 500, false, resizable, func() { ui.Text("正文") })
 			}, 1200, 1000)
 			tt.Frame()
 			initial, ok := tt.Find("dialog-card-" + key)
@@ -67,9 +68,9 @@ func TestDialog_ResizeOptIn(t *testing.T) {
 				t.Fatal("未找到弹窗")
 			}
 			x, y := initial.X+initial.W-4, initial.Y+initial.H-4
-			tt.Press(x, y)
-			tt.Move(x+30, y+30)
-			tt.Release(x+30, y+30)
+			tt.Press(ui.Point{X: x, Y: y}, 0)
+			tt.MoveTo(ui.Point{X: x + 30, Y: y + 30})
+			tt.Release(ui.Point{X: x + 30, Y: y + 30})
 			tt.Frame()
 			after, ok := tt.Find("dialog-card-" + key)
 			if !ok {

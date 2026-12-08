@@ -9,15 +9,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/config"
 )
 
 func restoreActiveTheme(t *testing.T) {
 	t.Helper()
-	prev := activeTheme.Load()
-	// t.Cleanup 按后进先出执行，需在 st.Close 之前注册，以在 Close 写入主题后再还原全局 activeTheme。
-	t.Cleanup(func() { activeTheme.Store(prev) })
+	// t.Cleanup 按后进先出执行，需在 st.Close 之前注册，以在 Close 写入主题后再重置全局主题状态。
+	t.Cleanup(resetThemeGlobals)
 }
 
 func newThemesTester(t *testing.T) (*SettingsState, *ui.Tester) {
@@ -26,12 +26,28 @@ func newThemesTester(t *testing.T) (*SettingsState, *ui.Tester) {
 	st.cfg.Appearance.Theme = config.ThemeLight
 	restoreActiveTheme(t)
 	t.Cleanup(st.Close)
-	return st, ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Children(func() {
-			renderThemesSheet(c, st)
-			renderThemeActions(c, st, getThemesSheetState(st))
+	return st, ui.NewTester(func() {
+		ui.Column().Children(func() {
+			renderThemesSheet(st)
+			renderThemeActions(st, getThemesSheetState(st))
 		})
 	}, 1000, 4000)
+}
+
+func TestSettingsThemesRefreshOutsideWindow(t *testing.T) {
+	st, tt := newThemesTester(t)
+	page := getThemesSheetState(st)
+	page.pendingFileTheme.Store(&config.ThemeDef{Name: "文件主题", Base: config.ThemeLight})
+	// 直接发布信号，覆盖窗口事件处理器之外的响应式重算。
+	st.domainSignal(settingsDomainPage).Update(func(v uint64) uint64 { return v + 1 })
+	tt.Frame()
+	theme, ok := st.cfg.Appearance.ThemeByID(page.editingID)
+	if !ok || theme.Name != "文件主题" {
+		t.Fatalf("刷新后未选中导入的主题：%+v", theme)
+	}
+	if tile, ok := tt.AccessByRole(ui.RoleButton, theme.Name); !ok || !tile.Checked {
+		t.Fatal("刷新后导入的主题缩略块未显示选中状态")
+	}
 }
 
 func TestThemeControl_ColorfulBuiltinSelection(t *testing.T) {
@@ -40,11 +56,11 @@ func TestThemeControl_ColorfulBuiltinSelection(t *testing.T) {
 	restoreActiveTheme(t)
 	setAppReduceMotion(t, true)
 	t.Cleanup(st.Close)
-	tt := ui.NewTester(func(c *ui.Context) {
-		themeControl{}.render(c, st, appearanceThemeSection.Rows[0])
+	tt := ui.NewTester(func() {
+		themeControl{}.render(st, appearanceThemeSection.Rows[0])
 	}, 1000, 600)
 
-	if !tt.HasText("多彩浅色") || !tt.HasText("多彩深色") {
+	if !hasText(tt, "多彩浅色") || !hasText(tt, "多彩深色") {
 		t.Fatalf("外观页缺少内置彩色主题：%v", tt.Texts())
 	}
 	for _, name := range []string{"跟随系统", "浅色", "深色"} {
@@ -65,8 +81,8 @@ func TestThemeControl_CustomSelectionAndReset(t *testing.T) {
 	before := cloneConfig(st.cfg).Appearance.Themes
 	restoreActiveTheme(t)
 	t.Cleanup(st.Close)
-	tt := ui.NewTester(func(c *ui.Context) {
-		themeControl{}.render(c, st, appearanceThemeSection.Rows[0])
+	tt := ui.NewTester(func() {
+		themeControl{}.render(st, appearanceThemeSection.Rows[0])
 	}, 1000, 600)
 	if err := tt.Click("测试主题"); err != nil {
 		t.Fatal(err)
@@ -130,7 +146,7 @@ func TestThemesSheet_BuiltinAndAdd(t *testing.T) {
 			t.Fatal(err)
 		}
 		tt.Frame()
-		if tt.HasText("删除主题") {
+		if hasText(tt, "删除主题") {
 			t.Fatalf("内置主题 %s 不应提供删除按钮", name)
 		}
 	}
@@ -144,7 +160,7 @@ func TestThemesSheet_BuiltinAndAdd(t *testing.T) {
 	tt.Frame()
 	page := getThemesSheetState(st)
 	theme, ok := st.cfg.Appearance.ThemeByID(page.editingID)
-	if !ok || config.IsBuiltinTheme(theme.ID) || theme.Base != config.ThemeDark || !tt.HasText("删除主题") {
+	if !ok || config.IsBuiltinTheme(theme.ID) || theme.Base != config.ThemeDark || !hasText(tt, "删除主题") {
 		t.Fatalf("新增后未进入副本编辑：id=%q, theme=%+v", page.editingID, theme)
 	}
 	if _, ok := tt.Find("主题名称"); !ok {
@@ -185,7 +201,7 @@ func TestThemeAddMenuClosesPiMenu(t *testing.T) {
 	if page.piMenuOpen {
 		t.Fatal("点击添加主题后 piMenuOpen 应已关闭")
 	}
-	if tt.HasText("没有主题") {
+	if hasText(tt, "没有主题") {
 		t.Fatal("点击添加主题后 pi 主题列表仍显示")
 	}
 }
@@ -226,12 +242,12 @@ func TestThemesSheet_ExportImport(t *testing.T) {
 
 func TestFormatThemeColor(t *testing.T) {
 	for _, tc := range []struct {
-		color ui.Color
+		color style.Color
 		want  string
 	}{
-		{ui.Color{R: 18, G: 52, B: 86, A: 255}, "#123456"},
-		{ui.Color{R: 18, G: 52, B: 86, A: 128}, "#12345680"},
-		{ui.Color{}, "#00000000"},
+		{style.RGB(18, 52, 86), "#123456"},
+		{style.Hex("#12345680"), "#12345680"},
+		{style.Color{}, "#00000000"},
 	} {
 		if got := formatThemeColor(tc.color); got != tc.want {
 			t.Errorf("formatThemeColor(%+v) = %s, want %s", tc.color, got, tc.want)
@@ -328,14 +344,14 @@ func TestThemesSheet_LayoutAndValues(t *testing.T) {
 		_ = a.SetThemeFont(config.ThemeDark, "sidebar", 107)
 	})
 	tt.Frame()
-	if !tt.HasText("#123456") || !tt.HasText("107%") {
+	if !hasText(tt, "#123456") || !hasText(tt, "107%") {
 		t.Fatal("未显示颜色或字号")
 	}
 	if err := tt.Click("强调色跟随系统"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !tt.HasText("系统") {
+	if !hasText(tt, "系统") {
 		t.Fatal("未显示系统强调色")
 	}
 	if st.cfg.Appearance.ThemeFonts(config.ThemeDark)["sidebar"] != 107 {
@@ -357,7 +373,7 @@ func TestThemesSheet_LayoutAndValues(t *testing.T) {
 	tt.Frame()
 	tt.Key(0, ui.KeyRight)
 	tt.Frame()
-	if got := st.cfg.Appearance.ThemeFonts(config.ThemeDark)["sidebar"]; got != 190 || !tt.HasText("190%") {
+	if got := st.cfg.Appearance.ThemeFonts(config.ThemeDark)["sidebar"]; got != 190 || !hasText(tt, "190%") {
 		t.Fatalf("滑块字号或显示不正确：%d", got)
 	}
 	st.flushTextSave(true)
@@ -368,11 +384,11 @@ func TestThemesSheet_LayoutAndValues(t *testing.T) {
 
 	mutateTheme(st, func(a *config.AppearanceConfig) { _ = a.SetThemeFont(config.ThemeDark, "sidebar", 250) })
 	tt.Frame()
-	if !tt.HasText("200%") {
+	if !hasText(tt, "200%") {
 		t.Fatal("字号未限制到上限")
 	}
-	reference := ui.NewTester(func(c *ui.Context) {
-		SettingRow(c, "reference", "普通行", func() { ui.Box(c).Size(Space6, Space6) }).Label("reference")
+	reference := ui.NewTester(func() {
+		SettingRow("reference", "普通行", func() { ui.Box().Style(style.Width(Space6), style.Height(Space6)) }).Label("reference")
 	}, 1000, 200)
 	normal, ok := reference.Find("reference")
 	if !ok {
@@ -438,34 +454,34 @@ func TestUIReview14_ThemeSheetA11yAndResetPlaceholder(t *testing.T) {
 			t.Fatalf("缺少 %s 的显示名，请在 colorTitles 里补齐", key)
 		}
 		editLabel := "编辑" + colorTitles
-		if _, ok := tt.Access(editLabel); !ok {
+		if _, ok := tt.AccessNamed(editLabel); !ok {
 			t.Errorf("缺少颜色按钮无障碍标签 %q", editLabel)
 		}
 		resetLabel := "还原" + colorTitles
-		if _, ok := tt.Access(resetLabel); !ok {
+		if _, ok := tt.AccessNamed(resetLabel); !ok {
 			t.Errorf("缺少颜色还原按钮无障碍标签 %q", resetLabel)
 		}
-		if _, ok := tt.Access("编辑" + key); ok {
+		if _, ok := tt.AccessNamed("编辑" + key); ok {
 			t.Errorf("颜色按钮不应暴露内部 key: 编辑%s", key)
 		}
-		if _, ok := tt.Access("theme-reset-color-" + key); ok {
+		if _, ok := tt.AccessNamed("theme-reset-color-" + key); ok {
 			t.Errorf("颜色还原按钮不应暴露内部 key: theme-reset-color-%s", key)
 		}
 	}
 
 	for i, key := range config.ThemeFontKeys {
 		sliderLabel := fontTitles[i] + "字号"
-		if _, ok := tt.Access(sliderLabel); !ok {
+		if _, ok := tt.AccessNamed(sliderLabel); !ok {
 			t.Errorf("缺少字号滑块无障碍标签 %q", sliderLabel)
 		}
 		resetLabel := "还原" + fontTitles[i]
-		if _, ok := tt.Access(resetLabel); !ok {
+		if _, ok := tt.AccessNamed(resetLabel); !ok {
 			t.Errorf("缺少字号还原按钮无障碍标签 %q", resetLabel)
 		}
-		if _, ok := tt.Access(key + "字号"); ok {
+		if _, ok := tt.AccessNamed(key + "字号"); ok {
 			t.Errorf("字号滑块不应暴露内部 key: %s字号", key)
 		}
-		if _, ok := tt.Access("theme-reset-font-" + key); ok {
+		if _, ok := tt.AccessNamed("theme-reset-font-" + key); ok {
 			t.Errorf("字号还原按钮不应暴露内部 key: theme-reset-font-%s", key)
 		}
 	}

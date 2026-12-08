@@ -12,8 +12,8 @@ func TestSettingsNavHitA11yLabelIsTitle(t *testing.T) {
 	st.open = true
 	st.currentPage = "general"
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		renderSettingsNav(c, st)
+	tt := ui.NewTester(func() {
+		renderSettingsNav(st)
 	}, 900, 1400)
 	tt.Frame()
 
@@ -23,7 +23,7 @@ func TestSettingsNavHitA11yLabelIsTitle(t *testing.T) {
 	tt.Type("排队")
 	tt.Frame()
 
-	info, ok := tt.Access("运行中排队消息")
+	info, ok := tt.AccessNamed("运行中排队消息")
 	if !ok {
 		t.Fatalf("未找到命中行的无障碍信息: %v", tt.Texts())
 	}
@@ -48,8 +48,8 @@ func TestSettingsShortcutResetConfirmEscKeepsWindow(t *testing.T) {
 	openSettingsWindowHeadless(owner, "")
 	openSettingsSheet(st, "shortcuts", "")
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		renderSettingsWindow(c, st)
+	tt := ui.NewTester(func() {
+		renderSettingsWindow(st)
 	}, 960, 680)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
 	tt.Frame()
@@ -58,13 +58,13 @@ func TestSettingsShortcutResetConfirmEscKeepsWindow(t *testing.T) {
 		t.Fatalf("点击全部恢复默认失败: %v", err)
 	}
 	waitFor(t, tt, func() bool {
-		return st.shortcutResetConfirmOpen && tt.HasText("全部恢复默认快捷键？")
+		return st.shortcutResetConfirmOpen && hasText(tt, "全部恢复默认快捷键？")
 	})
 
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
 
-	if st.shortcutResetConfirmOpen || tt.HasText("全部恢复默认快捷键？") {
+	if st.shortcutResetConfirmOpen || hasText(tt, "全部恢复默认快捷键？") {
 		t.Fatal("按 Esc 后「全部恢复默认快捷键」确认框应关闭")
 	}
 	if !st.IsOpen() || currentSettingsWindowState() != st {
@@ -92,20 +92,20 @@ func TestSettingsVisualTileA11yLabel(t *testing.T) {
 		{value: "shared", label: "共享工作区 (Shared)", icon: IconFolder()},
 	}
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		renderVisualPicker(c, "picker-test-visual", &selected, opts, false, nil)
+	tt := ui.NewTester(func() {
+		renderVisualPicker("picker-test-visual", &selected, opts, false, nil)
 	}, 600, 200)
 	tt.Frame()
 
 	for _, opt := range opts {
-		info, ok := tt.Access(opt.label)
+		info, ok := tt.AccessNamed(opt.label)
 		if !ok {
 			t.Fatalf("未找到方块读屏标签 %q", opt.label)
 		}
 		if info.Name != opt.label {
 			t.Fatalf("方块读屏标签 = %q，期望 %q", info.Name, opt.label)
 		}
-		if _, leaked := tt.Access(opt.value); leaked {
+		if _, leaked := tt.AccessNamed(opt.value); leaked {
 			t.Fatalf("方块不应以内部枚举值 %q 作为读屏标签", opt.value)
 		}
 	}

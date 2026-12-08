@@ -342,23 +342,27 @@ func TestReadmeShotsGit(t *testing.T) {
 	state.toggleTodoCard("pag-todo1", true)
 
 	opened := false
-	wrappedView := func(c *ui.Context) {
-		view(c)
-		if !opened {
-			state.mu.Lock()
-			tid := state.selectedThreadID
-			state.mu.Unlock()
-			if tid == readmePaginationThreadID {
-				opened = true
-				toggleGitPane(state)
-				dp := getDiffPanelState(state)
-				diffPanelMu.Lock()
-				dp.selectedPath = "internal/order/repository.go"
-				setReviewCardOpenLocked(dp, "internal/order/repository.go", true)
-				diffPanelMu.Unlock()
-				c.Invalidate()
+	wrappedView := func() {
+		view()
+		ui.Effect(func() {
+			state.selectionSignal().Get()
+			if !opened {
+				state.mu.Lock()
+				tid := state.selectedThreadID
+				state.mu.Unlock()
+				if tid == readmePaginationThreadID {
+					opened = true
+					toggleGitPane(state)
+					dp := getDiffPanelState(state)
+					diffPanelMu.Lock()
+					dp.selectedPath = "internal/order/repository.go"
+					setReviewCardOpenLocked(dp, "internal/order/repository.go", true)
+					diffPanelMu.Unlock()
+					publishGitPaneArea(getGitPaneState(state), "pane")
+					state.invalidate()
+				}
 			}
-		}
+		})
 	}
 
 	writeReadmeShot(t, "git", wrappedView, false)

@@ -66,8 +66,8 @@ func TestUIReview13MenuOpensSwarmPanel(t *testing.T) {
 		reset()
 	})
 
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		renderSwarmBeeFloats(c, s)
+	tt := ui.NewTesterWith(func() {
+		renderSwarmBeeFloats(s)
 	}, 1600, 900, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true, TextScale: 1}})
 	tt.Frame()
 
@@ -124,15 +124,15 @@ func TestUIReview13ReportCardChineseAndScroll(t *testing.T) {
 	entry.statsRecorded = true
 	entry.filesRecorded = true
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		renderSwarmReportEntryCard(c, s, nil, "msg-r13", 0, entry)
+	tt := ui.NewTester(func() {
+		renderSwarmReportEntryCard(s, nil, "msg-r13", 0, entry)
 	}, 800, 600)
 	tt.Frame()
 
-	if !tt.HasText("3 次工具调用") {
+	if !hasText(tt, "3 次工具调用") {
 		t.Fatalf("期望显示 '3 次工具调用'，实际文本: %v", tt.Texts())
 	}
-	if !tt.HasText("2 个文件") {
+	if !hasText(tt, "2 个文件") {
 		t.Fatalf("期望显示 '2 个文件'，实际文本: %v", tt.Texts())
 	}
 	scrollRect, ok := tt.Find("swarm-report-card-msg-r13-0-body-scroll")

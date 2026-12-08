@@ -113,8 +113,8 @@ func TestUIReview17_MagpieGatewayFormDraftLockRace(t *testing.T) {
 	st.endpoints.editModel = "auto"
 	st.mu.Unlock()
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		renderMagpieFormSnapshot(c, st, "", "hub")
+	tt := ui.NewTester(func() {
+		renderMagpieFormSnapshot(st, "", "hub")
 	}, 900, 1200)
 
 	done := make(chan struct{})
@@ -163,14 +163,15 @@ func TestUIReview17_RemotePushToggleRollback(t *testing.T) {
 	}
 
 	row := setting{ID: "row-remote-push", Title: "手机离线时推送", Control: remotePushToggleControl{}}
-	tt := ui.NewTester(func(c *ui.Context) {
-		renderSettingsTreeSetting(c, st, row)
+	tt := ui.NewTester(func() {
+		renderSettingsTreeSetting(st, row)
 	}, 900, 200)
 
 	if err := tt.Click("切换手机离线时推送"); err != nil {
 		t.Fatalf("点击推送开关失败: %v", err)
 	}
 	settingsSaveWriters.Wait()
+	tt.Frame()
 
 	st.mu.Lock()
 	st.cfgMu.Lock()
@@ -185,11 +186,16 @@ func TestUIReview17_RemotePushToggleRollback(t *testing.T) {
 		t.Fatal("保存失败后应记录 remote.pushErr")
 	}
 
+	if info, ok := tt.AccessByRole(ui.RoleSwitch, "切换手机离线时推送"); !ok || !info.Checked {
+		t.Fatalf("保存失败后应显示回滚后的开关状态: %+v", info)
+	}
+
 	st.saveConfigFn = nil
 	if err := tt.Click("切换手机离线时推送"); err != nil {
 		t.Fatalf("再次点击推送开关失败: %v", err)
 	}
 	settingsSaveWriters.Wait()
+	tt.Frame()
 
 	st.mu.Lock()
 	st.cfgMu.Lock()

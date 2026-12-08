@@ -45,8 +45,8 @@ func TestShouldShowBackgroundWait(t *testing.T) {
 // 任务清空后等待条整行不渲染。
 func TestRenderBackgroundWaitBar(t *testing.T) {
 	s := backgroundWaitTestState(backgroundTasksTestBackground("bg1"))
-	tt := ui.NewTester(func(c *ui.Context) {
-		renderBackgroundWaitBar(c, s, "background-wait-t1")
+	tt := ui.NewTester(func() {
+		renderBackgroundWaitBar(s, "background-wait-t1")
 	}, 800, 300)
 	for i := 0; i < 3; i++ {
 		tt.Frame()
@@ -55,23 +55,23 @@ func TestRenderBackgroundWaitBar(t *testing.T) {
 	if _, ok := tt.Find("等待后台任务"); !ok {
 		t.Fatalf("等待条应带「等待后台任务」Label，当前文本 %v", tt.Texts())
 	}
-	if !tt.HasText("等待 1 个后台任务") {
+	if !hasText(tt, "等待 1 个后台任务") {
 		t.Fatalf("等待条应显示后台任务数，当前文本 %v", tt.Texts())
 	}
-	if !tt.HasText("npm run build") {
+	if !hasText(tt, "npm run build") {
 		t.Fatalf("等待条应显示最早任务名，当前文本 %v", tt.Texts())
 	}
 	if _, ok := tt.Find(backgroundWaitShimmerLabel); !ok {
 		t.Fatalf("等待条应渲染扫光条，当前文本 %v", tt.Texts())
 	}
-	if tt.HasText("完成后 AI 会自动继续") {
+	if hasText(tt, "完成后 AI 会自动继续") {
 		t.Fatalf("等待条不应再重复续跑提示，当前文本 %v", tt.Texts())
 	}
 
 	// 后台任务结束：命令已完成，不再有后台项，等待条整行不渲染。
 	finished := backgroundWaitTestState(backgroundTasksTestCommand("c1", 1, "completed"))
-	empty := ui.NewTester(func(c *ui.Context) {
-		renderBackgroundWaitBar(c, finished, "background-wait-t1")
+	empty := ui.NewTester(func() {
+		renderBackgroundWaitBar(finished, "background-wait-t1")
 	}, 800, 300)
 	for i := 0; i < 3; i++ {
 		empty.Frame()
@@ -79,7 +79,7 @@ func TestRenderBackgroundWaitBar(t *testing.T) {
 	if _, ok := empty.Find("等待后台任务"); ok {
 		t.Fatalf("没有后台项时不应渲染等待条，当前文本 %v", empty.Texts())
 	}
-	if empty.HasText("等待") {
+	if hasText(empty, "等待") {
 		t.Fatalf("没有后台项时不应出现等待文案，当前文本 %v", empty.Texts())
 	}
 }
@@ -91,14 +91,14 @@ func TestRenderBackgroundWaitBarCount(t *testing.T) {
 		backgroundTasksTestBackground("bg1"),
 		backgroundTasksTestBackground("bg2"),
 	)
-	tt := ui.NewTester(func(c *ui.Context) {
-		renderBackgroundWaitBar(c, s, "background-wait-t1")
+	tt := ui.NewTester(func() {
+		renderBackgroundWaitBar(s, "background-wait-t1")
 	}, 800, 300)
 	for i := 0; i < 3; i++ {
 		tt.Frame()
 	}
 
-	if !tt.HasText("等待 2 个后台任务") {
+	if !hasText(tt, "等待 2 个后台任务") {
 		t.Fatalf("等待条应显示后台任务总数，当前文本 %v", tt.Texts())
 	}
 	for _, text := range tt.Texts() {
@@ -113,8 +113,8 @@ func TestRenderBackgroundWaitBarCount(t *testing.T) {
 func TestRenderBackgroundWaitBarHasNoHint(t *testing.T) {
 	render := func(messages ...Message) *ui.Tester {
 		s := backgroundWaitTestState(messages...)
-		tt := ui.NewTester(func(c *ui.Context) {
-			renderBackgroundWaitBar(c, s, "background-wait-t1")
+		tt := ui.NewTester(func() {
+			renderBackgroundWaitBar(s, "background-wait-t1")
 		}, 800, 300)
 		for i := 0; i < 3; i++ {
 			tt.Frame()
@@ -124,16 +124,16 @@ func TestRenderBackgroundWaitBarHasNoHint(t *testing.T) {
 
 	// 回合结束后仍在跑的命令：不显示提示。
 	commands := render(backgroundTasksTestCommand("c1", 1, "running"))
-	if !commands.HasText("等待 1 个后台任务") {
+	if !hasText(commands, "等待 1 个后台任务") {
 		t.Fatalf("等待条应显示后台命令，当前文本 %v", commands.Texts())
 	}
-	if commands.HasText("完成后 AI 会自动继续") {
+	if hasText(commands, "完成后 AI 会自动继续") {
 		t.Fatalf("后台命令不应显示续跑提示，当前文本 %v", commands.Texts())
 	}
 
 	// provider 托管的后台任务：同样不显示提示。
 	tasks := render(backgroundTasksTestBackground("bg1"))
-	if tasks.HasText("完成后 AI 会自动继续") {
+	if hasText(tasks, "完成后 AI 会自动继续") {
 		t.Fatalf("等待条不应显示续跑提示，当前文本 %v", tasks.Texts())
 	}
 }
@@ -141,8 +141,8 @@ func TestRenderBackgroundWaitBarHasNoHint(t *testing.T) {
 // TestBackgroundWaitBarOpensTasksPanel 验证点击等待条会打开输入区胶囊上已有的后台任务浮层。
 func TestBackgroundWaitBarOpensTasksPanel(t *testing.T) {
 	s := backgroundWaitTestState(backgroundTasksTestBackground("bg1"))
-	tt := ui.NewTester(func(c *ui.Context) {
-		renderBackgroundWaitBar(c, s, "background-wait-t1")
+	tt := ui.NewTester(func() {
+		renderBackgroundWaitBar(s, "background-wait-t1")
 	}, 800, 300)
 	for i := 0; i < 3; i++ {
 		tt.Frame()
@@ -166,7 +166,7 @@ func TestBackgroundTaskExpandedCommandAndProcess(t *testing.T) {
 		hasProcess: true, cpu: 12, history: []float64{12},
 		processes: []commandProcessView{{name: "compiler", cpu: 12}},
 	}}
-	tt := ui.NewTester(func(c *ui.Context) { renderBackgroundTaskRow(c, s, "tasks", "", m, false) }, 800, 500)
+	tt := ui.NewTester(func() { renderBackgroundTaskRow(s, "tasks", "", m, false) }, 800, 500)
 	for i := 0; i < 3; i++ {
 		tt.Frame()
 	}
@@ -175,5 +175,5 @@ func TestBackgroundTaskExpandedCommandAndProcess(t *testing.T) {
 	}
 	// 进程行只在悬停 CPU 仪表时出现在浮层里。
 	commandCardHover(t, tt, "资源占用")
-	waitFor(t, tt, func() bool { return tt.HasText("compiler") })
+	waitFor(t, tt, func() bool { return hasText(tt, "compiler") })
 }

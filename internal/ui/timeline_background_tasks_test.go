@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/testenv"
 )
 
 // backgroundTasksTestCommandLine 造一条命令类工具消息。
@@ -44,6 +45,7 @@ func backgroundTasksTestBackgroundAt(id, description string, createdAt time.Time
 
 // TestBackgroundTaskExpandAndStop 验证展开拉日志、收起，以及任务停止失败时保留行。
 func TestBackgroundTaskExpandAndStop(t *testing.T) {
+	setAppReduceMotion(t, true)
 	client := NewFakeClient()
 	client.backgroundTaskLogText = "日志内容"
 	client.backgroundTaskLogAvailable = true
@@ -52,7 +54,10 @@ func TestBackgroundTaskExpandAndStop(t *testing.T) {
 	s.selectedThreadID = "t1"
 	s.composerView.backgroundTasksOpen = true
 	data := backgroundTasksItem{threadID: "t1", tasks: []Message{backgroundTasksTestBackground("bg1")}, commands: []Message{backgroundTasksTestCommandLine("c1", 1, "running", "echo command")}}
-	tt := ui.NewTester(func(c *ui.Context) { renderBackgroundTasksPanel(c, s, "tasks", data, nil) }, 800, 500)
+	tt := ui.NewTester(func() {
+		s.bindUIContext(ui.Current())
+		renderBackgroundTasksPanel(s, "tasks", data, nil)
+	}, 800, 500)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
 	tt.Frame()
 	clickText(t, tt, "npm run build")
@@ -87,14 +92,14 @@ func TestBackgroundTaskExpandAndStop(t *testing.T) {
 	s.mu.Lock()
 	s.composerView.backgroundTaskLogNext = time.Time{}
 	s.mu.Unlock()
-	tt.Frame()
+	tt.Advance(time.Second)
 	client.mu.Lock()
 	after := len(client.backgroundTaskLogCalls)
 	client.mu.Unlock()
 	if after != before {
 		t.Fatal("收起后不应继续请求日志")
 	}
-	tt.Move(0, 0)
+	tt.MoveTo(ui.Point{})
 	tt.Frame()
 	if _, ok := tt.Find("停止"); !ok {
 		t.Fatal("任务行未悬停时应显示停止按钮")
@@ -137,15 +142,15 @@ func TestBackgroundTaskExpandAndStop(t *testing.T) {
 	if _, ok := tt.Find("npm run build"); !ok {
 		t.Fatal("停止失败应保留任务行")
 	}
-	commandOnly := ui.NewTester(func(c *ui.Context) {
-		renderBackgroundTasksPanel(c, s, "commands", backgroundTasksItem{threadID: "t1", commands: data.commands}, nil)
+	commandOnly := ui.NewTester(func() {
+		renderBackgroundTasksPanel(s, "commands", backgroundTasksItem{threadID: "t1", commands: data.commands}, nil)
 	}, 800, 500)
 	commandOnly.Frame()
 	command, ok := commandOnly.Find("echo command")
 	if !ok {
 		t.Fatal("找不到命令行")
 	}
-	commandOnly.Move(command.X+command.W/2, command.Y+command.H/2)
+	commandOnly.MoveTo(ui.Point{X: command.X + command.W/2, Y: command.Y + command.H/2})
 	commandOnly.Frame()
 	if _, ok := commandOnly.Find("停止"); ok {
 		t.Fatal("命令行不应有停止按钮")
@@ -154,6 +159,7 @@ func TestBackgroundTaskExpandAndStop(t *testing.T) {
 
 // TestBackgroundTaskSingleLogScroll 验证切换任务时只有当前任务绑定日志滚动句柄。
 func TestBackgroundTaskSingleLogScroll(t *testing.T) {
+	setAppReduceMotion(t, true)
 	client := NewFakeClient()
 	client.backgroundTaskLogText = "日志内容"
 	client.backgroundTaskLogAvailable = true
@@ -167,7 +173,7 @@ func TestBackgroundTaskSingleLogScroll(t *testing.T) {
 	empty := newChatState(nil)
 	empty.composerView.backgroundTasksOpen = true
 	empty.composerView.backgroundTaskExpanded = "bg1"
-	emptyTester := ui.NewTester(func(c *ui.Context) { renderBackgroundTasksPanel(c, empty, "tasks", data, nil) }, 800, 500)
+	emptyTester := ui.NewTester(func() { renderBackgroundTasksPanel(empty, "tasks", data, nil) }, 800, 500)
 	emptyTester.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
 	emptyTester.Frame()
 	if _, ok := emptyTester.Find("后台任务日志 bg1"); ok {
@@ -176,7 +182,10 @@ func TestBackgroundTaskSingleLogScroll(t *testing.T) {
 	if _, ok := emptyTester.Find("暂无输出"); ok {
 		t.Fatal("空日志不应显示暂无输出")
 	}
-	tt := ui.NewTester(func(c *ui.Context) { renderBackgroundTasksPanel(c, s, "tasks", data, nil) }, 800, 500)
+	tt := ui.NewTester(func() {
+		s.bindUIContext(ui.Current())
+		renderBackgroundTasksPanel(s, "tasks", data, nil)
+	}, 800, 500)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
 	tt.Frame()
 	clickText(t, tt, "first task")
@@ -187,8 +196,8 @@ func TestBackgroundTaskSingleLogScroll(t *testing.T) {
 			s.mu.Lock()
 			ready := s.composerView.backgroundTaskLogID == id && s.composerView.backgroundTaskLog != ""
 			s.mu.Unlock()
-			if ready {
-				tt.Frame()
+			tt.Frame()
+			if _, shown := tt.Find("后台任务日志 " + id); ready && shown {
 				return
 			}
 			if time.Now().After(deadline) {
@@ -488,46 +497,46 @@ func TestRenderBackgroundTasksPanelCard(t *testing.T) {
 	}
 	title := "后台任务 · 3 个运行中"
 
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		renderBackgroundTasksPanel(c, s, "background-tasks-t1", data, nil)
+	tt := ui.NewTesterWith(func() {
+		renderBackgroundTasksPanel(s, "background-tasks-t1", data, nil)
 	}, 800, 500, ui.TesterOptions{Now: fixedNow})
 	for i := 0; i < 3; i++ {
 		tt.Frame()
 	}
 
-	if !tt.HasText(title) {
+	if !hasText(tt, title) {
 		t.Fatalf("缺少后台任务面板标题，当前文本 %v", tt.Texts())
 	}
 	// 表头单独显示「后台任务」与计数胶囊，标题 Label 之外也能看到这两段可见文本。
-	if !tt.HasText("后台任务") || !tt.HasText("3 个运行中") {
+	if !hasText(tt, "后台任务") || !hasText(tt, "3 个运行中") {
 		t.Fatalf("表头应显示标题与计数胶囊，当前文本 %v", tt.Texts())
 	}
 	if _, ok := tt.Find(backgroundTasksShimmerLabel); !ok {
 		t.Fatalf("有项在跑时应渲染扫光条，当前文本 %v", tt.Texts())
 	}
 	// 面板体始终展开：不点任何东西就能看到条目、实时时长与续跑提示。
-	if !tt.HasText("npm run build") {
+	if !hasText(tt, "npm run build") {
 		t.Fatalf("面板应直接列出命令短标题，当前文本 %v", tt.Texts())
 	}
 	// 面板里的条目只显示实时时长（90 秒前创建，固定时钟下精确为 1m 30s），没有「后台 ·」前缀。
-	if !tt.HasText("1m 30s") {
+	if !hasText(tt, "1m 30s") {
 		t.Fatalf("面板里的后台任务应显示实时运行时长 1m 30s，当前文本 %v", tt.Texts())
 	}
-	if !tt.HasText("Birch") || !tt.HasText("运行中") {
+	if !hasText(tt, "Birch") || !hasText(tt, "运行中") {
 		t.Fatalf("面板应直接列出 bee 名字与状态，当前文本 %v", tt.Texts())
 	}
-	if tt.HasText("完成后 AI 会自动继续") {
+	if hasText(tt, "完成后 AI 会自动继续") {
 		t.Fatalf("后台任务浮层不应显示续跑提示，当前文本 %v", tt.Texts())
 	}
 
 	// 没有后台项时面板不渲染，页面上不出现「后台」。
-	empty := ui.NewTester(func(c *ui.Context) {
-		renderBackgroundTasksPanel(c, s, "background-tasks-t1", backgroundTasksItem{threadID: "t1"}, nil)
+	empty := ui.NewTester(func() {
+		renderBackgroundTasksPanel(s, "background-tasks-t1", backgroundTasksItem{threadID: "t1"}, nil)
 	}, 800, 400)
 	for i := 0; i < 3; i++ {
 		empty.Frame()
 	}
-	if empty.HasText("后台") {
+	if hasText(empty, "后台") {
 		t.Fatalf("没有后台项时不应渲染，当前文本 %v", empty.Texts())
 	}
 	if _, ok := empty.Find(backgroundTasksShimmerLabel); ok {
@@ -547,23 +556,23 @@ func TestRenderBackgroundTasksPanelLimitsRows(t *testing.T) {
 	}
 	data := backgroundTasksItem{threadID: "t1", tasks: tasks}
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		renderBackgroundTasksPanel(c, s, "background-tasks-t1", data, nil)
+	tt := ui.NewTester(func() {
+		renderBackgroundTasksPanel(s, "background-tasks-t1", data, nil)
 	}, 800, 600)
 	for i := 0; i < 3; i++ {
 		tt.Frame()
 	}
 
-	if !tt.HasText("后台任务 · 6 个运行中") {
+	if !hasText(tt, "后台任务 · 6 个运行中") {
 		t.Fatalf("标题应显示全部 6 个，当前文本 %v", tt.Texts())
 	}
-	if !tt.HasText("pkg5") {
+	if !hasText(tt, "pkg5") {
 		t.Fatalf("前 5 条应完整列出，当前文本 %v", tt.Texts())
 	}
-	if tt.HasText("pkg6") {
+	if hasText(tt, "pkg6") {
 		t.Fatalf("第 6 条不应单独列出，当前文本 %v", tt.Texts())
 	}
-	if !tt.HasText("还有 1 个") {
+	if !hasText(tt, "还有 1 个") {
 		t.Fatalf("超出条目应汇总为「还有 1 个」，当前文本 %v", tt.Texts())
 	}
 }
@@ -590,13 +599,13 @@ func TestRenderBackgroundTasksPanelBeeClickOpensFloat(t *testing.T) {
 	}
 
 	navigated := false
-	tt := ui.NewTester(func(c *ui.Context) {
-		renderBackgroundTasksPanel(c, s, "background-tasks-t1", data, func() { navigated = true })
+	tt := ui.NewTester(func() {
+		renderBackgroundTasksPanel(s, "background-tasks-t1", data, func() { navigated = true })
 	}, 800, 400)
 	tt.Frame()
 
 	label := backgroundTasksBeeLabel("Birch")
-	if !tt.HasText(label) {
+	if !hasText(tt, label) {
 		t.Fatalf("面板应直接显示 bee 行按钮 Label %q，当前文本 %v", label, tt.Texts())
 	}
 	if err := tt.Click(label); err != nil {
@@ -626,8 +635,8 @@ func TestRenderBackgroundTasksPanelBeeAlignedLeft(t *testing.T) {
 		leadID:   "lead-bg-align",
 		bees:     []SwarmBee{{ThreadID: "b1", Name: "Birch", Status: "running", Activity: "编写代码中"}},
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
-		renderBackgroundTasksPanel(c, s, "background-tasks-t1", data, nil)
+	tt := ui.NewTester(func() {
+		renderBackgroundTasksPanel(s, "background-tasks-t1", data, nil)
 	}, 800, 400)
 	for i := 0; i < 3; i++ {
 		tt.Frame()
@@ -654,14 +663,14 @@ func TestRenderBackgroundTasksPanelReduceMotion(t *testing.T) {
 		threadID: "t1",
 		commands: []Message{backgroundTasksTestCommand("c1", 1, "running")},
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
-		renderBackgroundTasksPanel(c, s, "background-tasks-t1", data, nil)
+	tt := ui.NewTester(func() {
+		renderBackgroundTasksPanel(s, "background-tasks-t1", data, nil)
 	}, 800, 400)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
 	for i := 0; i < 3; i++ {
 		tt.Frame()
 	}
-	if !tt.HasText("后台任务 · 1 个运行中") {
+	if !hasText(tt, "后台任务 · 1 个运行中") {
 		t.Fatalf("减少动效时标题仍应显示，当前文本 %v", tt.Texts())
 	}
 	if _, ok := tt.Find(backgroundTasksShimmerLabel); ok {
@@ -672,6 +681,7 @@ func TestRenderBackgroundTasksPanelReduceMotion(t *testing.T) {
 // TestRenderBackgroundTasksPanelBeeShowsElapsed 验证 bee 行右侧显示运行时长：
 // 90 秒前启动的 bee 渲染成「1m 30s」这类文本，减少动效时也能看到，不依赖扫光。
 func TestRenderBackgroundTasksPanelBeeShowsElapsed(t *testing.T) {
+	setAppReduceMotion(t, true)
 	s := newChatState(NewFakeClient())
 	s.selectedThreadID = "t1"
 	data := backgroundTasksItem{
@@ -685,16 +695,17 @@ func TestRenderBackgroundTasksPanelBeeShowsElapsed(t *testing.T) {
 		}},
 	}
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		renderBackgroundTasksPanel(c, s, "background-tasks-t1", data, nil)
-	}, 800, 400)
-	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
-	for i := 0; i < 3; i++ {
-		tt.Frame()
-	}
+	tt := ui.NewTesterWith(func() {
+		renderBackgroundTasksPanel(s, "background-tasks-t1", data, nil)
+	}, 800, 400, ui.TesterOptions{
+		Now:         time.Unix(0, 0),
+		Preferences: ui.Preferences{ReduceMotion: true, TextScale: 1},
+	})
+	// 虚拟时钟触发刷新，bee 的运行时长仍按真实时间计算。
+	tt.Advance(2 * time.Minute)
 
 	// 按可见文字定位，不用 c.Key。
-	if !tt.HasText("Birch") {
+	if !hasText(tt, "Birch") {
 		t.Fatalf("面板应直接列出 bee 名字，当前文本 %v", tt.Texts())
 	}
 	// 允许测试执行耗时让秒数多走 1~2 秒，只校验分钟前缀与秒数后缀。
@@ -753,7 +764,7 @@ func TestTimelineBackgroundTaskCard(t *testing.T) {
 	if hasExactText(tt, "1 个运行中") {
 		t.Fatalf("时间线末尾不应再出现后台任务卡片或浮层: %v", tt.Texts())
 	}
-	if tt.HasText("完成后 AI 会自动继续") {
+	if hasText(tt, "完成后 AI 会自动继续") {
 		t.Fatalf("时间线不应再提示完成后自动继续: %v", tt.Texts())
 	}
 
@@ -789,16 +800,16 @@ func TestTimelineBackgroundToolChip(t *testing.T) {
 	s := newChatState(NewFakeClient())
 	s.selectedThreadID = "t1"
 	s.expandedTool[m.ID] = true
-	tt := ui.NewTester(func(c *ui.Context) {
-		renderSingleToolItem(c, s, m)
+	tt := ui.NewTester(func() {
+		renderSingleToolItem(s, m)
 	}, 900, 500)
 	for i := 0; i < 3; i++ {
 		tt.Frame()
 	}
-	if !tt.HasText("后台 ·") {
+	if !hasText(tt, "后台 ·") {
 		t.Fatalf("命令卡片应显示后台运行时长，当前文本 %v", tt.Texts())
 	}
-	if tt.HasText("终止此命令") {
+	if hasText(tt, "终止此命令") {
 		t.Fatalf("background 工具不应出现终止按钮，当前文本 %v", tt.Texts())
 	}
 }
@@ -808,5 +819,138 @@ func TestToolCallVerbTenseBackground(t *testing.T) {
 	m := Message{ID: "bg-read", Role: "tool", ToolName: "Read", ToolStatus: "background", ToolInput: `{"file_path":"/workspace/main.go"}`}
 	if got := toolCallVerb("读取", m); got != "正在读取" {
 		t.Fatalf("background 读取工具动词 = %q, want 正在读取", got)
+	}
+}
+
+// TestBackgroundTaskTickKeepsCapsulePopoverMounted 验证后台任务运行且浮层与任务行展开时，
+// 推进时钟与日志轮询返回相同内容不会重建胶囊浮层卡片与进程子浮窗，同时胶囊耗时持续刷新。
+func TestBackgroundTaskTickKeepsCapsulePopoverMounted(t *testing.T) {
+	testenv.TempHome(t)
+	setAppReduceMotion(t, true)
+
+	var panelBuildCount, gaugePopoverBuildCount, composerBuildCount int
+	prevPanel := backgroundTasksPanelRenderHook
+	backgroundTasksPanelRenderHook = func() { panelBuildCount++ }
+	t.Cleanup(func() { backgroundTasksPanelRenderHook = prevPanel })
+
+	prevGauge := commandGaugePopoverRenderHook
+	commandGaugePopoverRenderHook = func() { gaugePopoverBuildCount++ }
+	t.Cleanup(func() { commandGaugePopoverRenderHook = prevGauge })
+
+	prevComposer := composerControlsRenderHook
+	composerControlsRenderHook = func() { composerBuildCount++ }
+	t.Cleanup(func() { composerControlsRenderHook = prevComposer })
+
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	fake := NewFakeClient()
+	fake.backgroundTaskLogText = "日志内容"
+	fake.backgroundTaskLogAvailable = true
+	s, view := buildRoot(fake)
+	t.Cleanup(s.close)
+	tt := ui.NewTesterWith(view, 1000, 700, ui.TesterOptions{Now: now})
+	waitFor(t, tt, func() bool {
+		_, ok := tt.Find("会话标题拖动区")
+		return ok && hasText(tt, "测试会话1")
+	})
+
+	m2 := backgroundTasksTestBackgroundAt("m2", "跑测试", now.Add(-10*time.Second))
+	fake.SetRunningCommandActivity("t1", map[string][]CommandProc{
+		"m2": {{PID: 101, Command: "/go/compile -p ui", StartTime: now.Add(-10 * time.Second), CPUTime: 2 * time.Second, RSS: 4 << 20}},
+	})
+	s.mu.Lock()
+	s.selectedThreadID = "t1"
+	s.messages = []Message{
+		{ID: "m1", Role: "user", Text: "跑个后台任务", TurnIndex: 1},
+		m2,
+	}
+	s.messagesRev++
+	seedCapsuleThread(s, false, "")
+	s.mu.Unlock()
+	s.publishTimeline()
+	s.publishComposerAux()
+	s.invalidate()
+
+	waitFor(t, tt, func() bool { _, ok := tt.Find("后台任务 · 1 个运行中"); return ok })
+	clickText(t, tt, "后台任务 · 1 个运行中")
+	waitFor(t, tt, func() bool { return hasText(tt, "后台任务") && hasText(tt, "1 个运行中") })
+
+	clickText(t, tt, "跑测试")
+	waitFor(t, tt, func() bool {
+		if !hasText(tt, "日志内容") {
+			return false
+		}
+		if commandActivitySnapshot(s, "m2").sampleCount == 0 {
+			return false
+		}
+		_, hasGauge := tt.Find("资源占用")
+		return hasGauge
+	})
+
+	gaugeRect, ok := tt.Find("资源占用")
+	if !ok {
+		t.Fatalf("展开后应显示 CPU 仪表，当前文本: %v", tt.Texts())
+	}
+	tt.MoveTo(ui.Point{X: gaugeRect.X + gaugeRect.W/2, Y: gaugeRect.Y + gaugeRect.H/2})
+	waitFor(t, tt, func() bool { return hasText(tt, "compile") })
+
+	findCapsuleText := func() string {
+		for _, text := range tt.Texts() {
+			if strings.HasPrefix(text, "跑测试 · ") {
+				return text
+			}
+		}
+		return ""
+	}
+	initialCapsuleText := findCapsuleText()
+	if initialCapsuleText == "" {
+		t.Fatalf("应找到后台任务胶囊耗时文本，当前文本: %v", tt.Texts())
+	}
+
+	panelBefore := panelBuildCount
+	gaugePopoverBefore := gaugePopoverBuildCount
+	composerBefore := composerBuildCount
+	fake.mu.Lock()
+	logCallsBefore := len(fake.backgroundTaskLogCalls)
+	fake.mu.Unlock()
+	if panelBefore == 0 || gaugePopoverBefore == 0 {
+		t.Fatalf("基线构建次数应大于 0: panel=%d gaugePopover=%d", panelBefore, gaugePopoverBefore)
+	}
+
+	for step := 1; step <= 3; step++ {
+		wantCalls := logCallsBefore + step
+		tt.Advance(time.Second)
+		tt.Frame()
+		deadline := time.Now().Add(2 * time.Second)
+		for {
+			fake.mu.Lock()
+			calls := len(fake.backgroundTaskLogCalls)
+			fake.mu.Unlock()
+			if calls >= wantCalls {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("第 %d 秒未触发日志轮询: calls=%d want>=%d", step, calls, wantCalls)
+			}
+			time.Sleep(time.Millisecond)
+		}
+		tt.Frame()
+	}
+
+	if panelBuildCount != panelBefore {
+		t.Fatalf("推进时钟与相同日志轮询不应重建胶囊浮层卡片: before=%d after=%d", panelBefore, panelBuildCount)
+	}
+	if gaugePopoverBuildCount != gaugePopoverBefore {
+		t.Fatalf("推进时钟不应重建进程子浮窗: before=%d after=%d", gaugePopoverBefore, gaugePopoverBuildCount)
+	}
+	if composerBuildCount != composerBefore {
+		t.Fatalf("推进时钟与相同日志轮询不应重建输入框状态: before=%d after=%d", composerBefore, composerBuildCount)
+	}
+
+	updatedCapsuleText := findCapsuleText()
+	if updatedCapsuleText == "" || updatedCapsuleText == initialCapsuleText {
+		t.Fatalf("胶囊耗时文本应随秒级时钟更新: before=%q after=%q texts=%v", initialCapsuleText, updatedCapsuleText, tt.Texts())
+	}
+	if !hasText(tt, "日志内容") || !hasText(tt, "compile") {
+		t.Fatalf("浮层展开内容应保持可见: %v", tt.Texts())
 	}
 }

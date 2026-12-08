@@ -7,15 +7,23 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/egoist/mygo/plugins/terminal"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/config"
 	"mcode/internal/locale"
 	"mcode/internal/procattr"
 )
+
+// terminalViewMounted is set by tests to observe terminal view lifetimes.
+var terminalViewMounted func(ui.Element)
+
+const terminalActionIconSize float32 = 12
 
 var (
 	terminalMu     sync.Mutex
@@ -71,10 +79,14 @@ func setTerminalDockHeightPreference(s *chatState, h float32) {
 	}
 	terminalMu.Lock()
 	terminalDockPrefs[s] = h
-	if st, ok := terminalStates[s]; ok && h > 0 {
+	st := terminalStates[s]
+	if st != nil && h > 0 {
 		st.height = h
 	}
 	terminalMu.Unlock()
+	if st != nil && h > 0 {
+		publishTerminalState(s, st)
+	}
 }
 
 // terminalDockHeightForPersist 返回写盘用的 dock 高度：优先当前终端状态的高度，
@@ -184,7 +196,17 @@ type terminalState struct {
 	restored   map[string]bool
 	closed     bool
 	// search 是终端搜索条的状态，作用于 active 标签。
-	search terminalSearchState
+	search  terminalSearchState
+	viewPub snapPub[uint64]
+}
+
+func publishTerminalState(s *chatState, st *terminalState) {
+	publishViewRevision(s, &terminalMu, &st.viewPub)
+}
+
+func invalidateTerminalState(s *chatState, st *terminalState) {
+	publishTerminalState(s, st)
+	s.invalidate()
 }
 
 // getTerminalState 获取或初始化当前 chatState 的终端面板状态。
@@ -291,8 +313,8 @@ func clampTerminalFontSize(size int) int {
 	return size
 }
 
-// getTerminalFontSize 读取当前主题的终端字号。
-func getTerminalFontSize(s *chatState) int { return terminalFontSize() }
+// getTerminalFontSize 为终端启动和后台恢复读取主题快照。
+func getTerminalFontSize(s *chatState) int { return currentThemeFontsPeek().terminal }
 
 // getTerminalConfiguredShell 从 chatState 关联的设置状态读取当前配置的终端 Shell。
 func getTerminalConfiguredShell(s *chatState) string {
@@ -603,8 +625,16 @@ func startTerminalProcess(s *chatState, dir string) (*terminal.Terminal, error) 
 		// 字体族里带上 Nerd Font 回退，否则 oh-my-zsh 等主题的图标会显示成方块。
 		Font: terminal.Font{Family: terminalFontFamily(), Size: float32(getTerminalFontSize(s))},
 		// 减少动效时禁用终端光标闪烁，避免每 600ms 触发一次重绘。
-		NoBlink: appReduceMotion.Load(),
+		NoBlink: reduceMotionPeek(),
 		// 搜索状态回报给搜索条的匹配计数；按键里处理 ⌘F 打开搜索条。
+		OnTitle: func(string) {
+			terminalMu.Lock()
+			st := terminalStates[s]
+			terminalMu.Unlock()
+			if st != nil {
+				publishTerminalState(s, st)
+			}
+		},
 		OnSearch: func(status terminal.SearchStatus) { handleTerminalSearchStatus(s, status) },
 		OnKey:    func(mods ui.Modifiers, key ui.Key) bool { return handleTerminalSearchKey(s, mods, key) },
 		// Command+click 打开链接：URL 交回 mygo 用系统浏览器打开，文件路径在 handleTerminalOpenLink 里处理。
@@ -639,7 +669,8 @@ func attachTerminalListener(s *chatState, threadID string, tab *terminalTab, ter
 		lastOut := captureTerminalOutput(t)
 		terminalMu.Lock()
 		owned := false
-		if curSt, ok := terminalStates[s]; ok {
+		curSt := terminalStates[s]
+		if curSt != nil {
 			for _, tb := range curSt.tabs[tid] {
 				if tb == targetTab && tb.term == t {
 					tb.lastOutput = lastOut
@@ -654,7 +685,7 @@ func attachTerminalListener(s *chatState, threadID string, tab *terminalTab, ter
 		if owned {
 			persistTerminalState(s, tid)
 			_ = closeTerm(t)
-			s.invalidate()
+			invalidateTerminalState(s, curSt)
 		}
 	}(threadID, term, tab)
 	return finished
@@ -681,6 +712,7 @@ func createTerminalTab(s *chatState, st *terminalState, dir string, main bool) (
 		terminalMu.Lock()
 		st.errors[threadID] = err.Error()
 		terminalMu.Unlock()
+		publishTerminalState(s, st)
 		return nil, err
 	}
 
@@ -715,6 +747,7 @@ func createTerminalTab(s *chatState, st *terminalState, dir string, main bool) (
 
 	attachTerminalListener(s, threadID, tab, term)
 	persistTerminalState(s, threadID)
+	publishTerminalState(s, st)
 	return tab, nil
 }
 
@@ -754,7 +787,7 @@ func switchTerminalTab(s *chatState, st *terminalState, threadID string, id int)
 	terminalMu.Unlock()
 	if found {
 		persistTerminalState(s, threadID)
-		s.invalidate()
+		invalidateTerminalState(s, st)
 	}
 }
 
@@ -791,6 +824,7 @@ func closeTerminalTab(s *chatState, st *terminalState, threadID string, id int) 
 		delete(st.errors, threadID)
 		delete(st.restored, threadID)
 		st.visible = false
+		st.focused = false
 		st.newTabOpen = false
 	} else if wasActive {
 		if idx < len(newTabs) {
@@ -805,7 +839,8 @@ func closeTerminalTab(s *chatState, st *terminalState, threadID string, id int) 
 		_ = closeTerminal(termToClose)
 	}
 	persistTerminalState(s, threadID)
-	s.invalidate()
+	publishHeaderTerminalVisible(s)
+	invalidateTerminalState(s, st)
 }
 
 // restartTerminalTab 对已退出的标签重新启动终端。
@@ -844,7 +879,7 @@ func restartTerminalTab(s *chatState, st *terminalState, threadID string, id int
 			targetTab.err = err.Error()
 		}
 		terminalMu.Unlock()
-		s.invalidate()
+		invalidateTerminalState(s, st)
 		return nil, err
 	}
 
@@ -874,7 +909,7 @@ func restartTerminalTab(s *chatState, st *terminalState, threadID string, id int
 	terminalMu.Unlock()
 
 	attachTerminalListener(s, threadID, targetTab, term)
-	s.invalidate()
+	invalidateTerminalState(s, st)
 	return term, nil
 }
 
@@ -919,7 +954,7 @@ func getOrCreateTerminal(s *chatState, st *terminalState, workDir string) (*term
 	return term, nil
 }
 
-// toggleTerminal 切换显示状态，然后 s.invalidate()。
+// toggleTerminal 切换终端面板的显示状态。
 func toggleTerminal(s *chatState) {
 	if s == nil {
 		return
@@ -927,8 +962,12 @@ func toggleTerminal(s *chatState) {
 	st := getTerminalState(s)
 	terminalMu.Lock()
 	st.visible = !st.visible
+	if !st.visible {
+		st.focused = false
+	}
 	terminalMu.Unlock()
-	s.invalidate()
+	publishHeaderTerminalVisible(s)
+	invalidateTerminalState(s, st)
 }
 
 // runTerminalSearch 把搜索词交给 mygo 终端搜索：高亮匹配并滚动到最新的一个；空词表示结束搜索。
@@ -973,7 +1012,7 @@ func handleTerminalSearchStatus(s *chatState, status terminal.SearchStatus) {
 	st.search = next
 	terminalMu.Unlock()
 	if changed {
-		s.invalidate()
+		invalidateTerminalState(s, st)
 	}
 }
 
@@ -1051,7 +1090,7 @@ func openTerminalSearch(s *chatState, requireFocus bool) bool {
 	terminalMu.Unlock()
 	// 重新打开时清掉上一次的高亮，搜索词从空开始。
 	term.EndSearch()
-	s.invalidate()
+	invalidateTerminalState(s, st)
 	return true
 }
 
@@ -1092,7 +1131,7 @@ func handleTerminalSearchKey(s *chatState, mods ui.Modifiers, key ui.Key) bool {
 	if term != nil {
 		term.EndSearch()
 	}
-	s.invalidate()
+	invalidateTerminalState(s, st)
 	return true
 }
 
@@ -1117,7 +1156,7 @@ func closeTerminalSearch(s *chatState, st *terminalState) {
 		term.EndSearch()
 	}
 	if s != nil {
-		s.invalidate()
+		invalidateTerminalState(s, st)
 	}
 }
 
@@ -1148,106 +1187,110 @@ func syncTerminalFontSize(st *terminalState, threadID string, size int) {
 
 // renderTerminalSearchBar 渲染终端搜索条：输入框、匹配计数、上一个/下一个、大小写开关与关闭按钮。
 // 样式跟 dock 顶栏保持一致：底部一条分隔线、12 号文本，颜色全部取自主题。
-func renderTerminalSearchBar(c *ui.Context, s *chatState, st *terminalState, tab *terminalTab) {
-	terminalMu.Lock()
-	state := st.search
-	terminalMu.Unlock()
-
-	var term *terminal.Terminal
-	if tab != nil {
-		term = tab.term
+func renderTerminalSearchBar(s *chatState, st *terminalState, getActTab func() *terminalTab) {
+	viewSig := headerUint64Signal(&terminalMu, &st.viewPub)
+	readSearch := func() terminalSearchState {
+		viewSig.Get()
+		terminalMu.Lock()
+		search := st.search
+		terminalMu.Unlock()
+		return search
 	}
-	text := state.text
-
-	ui.Row(c.Key("terminal-search-bar")).
-		FillWidth().
-		Height(ControlLG).
-		Padding(0, Space4).
-		Gap(Space3).
-		AlignItems(ui.Center).
-		BorderWidth(0, 0, 1, 0).
-		BorderColor(ThemeBorder(c)).
-		Children(func() {
-			ui.Icon(c, IconSearch()).
-				Size(12, 12).
-				TextColor(ThemeSecondaryText(c)).
-				Shrink(0)
-
-			in := ui.TextInput(c.Key("terminal-search-input"), &text).
-				Label(locale.T("sideTermSearchLabel")).
-				Placeholder(locale.T("sideTermSearchLabel")).
-				FontSize(uiFont(TypeFootnote)).
-				TextColor(ThemePrimaryText(c)).
-				BorderWidth(0).
-				Background(ui.Transparent).
-				Padding(0).
-				Grow(1).
-				MaxWidth(220).
-				MinWidth(0).
-				Shrink(1).
-				AutoFocus()
-
-			if in.Changed() && text != state.text {
-				terminalMu.Lock()
-				st.search = st.search.withText(text)
-				current := st.search.text
-				terminalMu.Unlock()
-				runTerminalSearch(term, current)
-				s.invalidate()
+	initSearch := ui.Untrack(readSearch)
+	textSig := ui.NewSignal(initSearch.text)
+	lastText := initSearch.text
+	ui.Watch(func() string {
+		return readSearch().text
+	}, func(t, _ string) {
+		if t != lastText {
+			lastText = t
+			if textSig.Peek() != t {
+				textSig.Set(t)
 			}
+		}
+	})
+	watchChange(textSig.Get, func(t, _ string) {
+		if t == lastText {
+			return
+		}
+		lastText = t
+		terminalMu.Lock()
+		st.search = st.search.withText(t)
+		current := st.search.text
+		terminalMu.Unlock()
+		if tab := getActTab(); tab != nil && tab.term != nil {
+			runTerminalSearch(tab.term, current)
+		}
+		invalidateTerminalState(s, st)
+	})
 
-			in.OnTextKey(func(k ui.TextKey) bool {
-				if k.Key != ui.KeyEnter {
-					return false
-				}
-				// Shift+Enter 与「上一个」一致，直接回车即「下一个」。
-				terminalSearchStep(term, k.Mods&ui.Shift != 0)
-				s.invalidate()
-				return true
+	ui.Row().Key("terminal-search-bar").
+		Style(style.Width(style.Fill), style.Height(ControlLG), style.Padding(0, Space4), style.Gap(Space3), style.Align(style.Center), style.BorderColor(style.Palette.Border), style.BorderWidth(0, 0, 1, 0)).
+		Children(func() {
+			ui.Icon(IconSearch()).
+				Style(style.Width(terminalActionIconSize), style.Height(terminalActionIconSize), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
+
+			in := ui.TextInput(textSig)
+			in.Placeholder(locale.T("sideTermSearchLabel")).
+				OnTextKey(func(k ui.TextKey) bool {
+					if k.Key == ui.KeyEscape {
+						closeTerminalSearch(s, st)
+						return true
+					}
+					if k.Key != ui.KeyEnter {
+						return false
+					}
+					// Shift+Enter 与「上一个」一致，直接回车即「下一个」。
+					if tab := getActTab(); tab != nil && tab.term != nil {
+						terminalSearchStep(tab.term, k.Mods&ui.Shift != 0)
+					}
+					invalidateTerminalState(s, st)
+					return true
+				}).
+				AutoFocus()
+			in.Key("terminal-search-input").
+				Label(locale.T("sideTermSearchLabel")).
+				Style(
+					style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.Text),
+					style.Background(style.Transparent), style.BorderColor(style.Transparent),
+					style.Padding(0), style.Grow(1), style.MaxWidth(220), style.MinWidth(0),
+				)
+
+			ui.Show(func() bool { return readSearch().matchLabel() != "" }, func() {
+				ui.Text(func() string { return readSearch().matchLabel() }).
+					Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.TextMuted), style.MaxWidth(72), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
 			})
 
-			// Esc 登记为输入框自己的快捷键：根窗口的 Esc 会先于 OnTextKey 收到按键。
-			if in.Shortcut(0, ui.KeyEscape) {
-				closeTerminalSearch(s, st)
-			}
-
-			if label := state.matchLabel(); label != "" {
-				ui.Text(c, label).
-					FontSize(uiFont(TypeFootnote)).
-					TextColor(ThemeSecondaryText(c)).
-					MaxWidth(72).
-					MinWidth(0).
-					Shrink(1).
-					SingleLine().
-					Ellipsis("…")
-			}
-
-			Button(c, ButtonOpts{
+			Button(ButtonOpts{
 				Key:   "terminal-search-prev",
 				Text:  locale.T("sideTermPrevShort"),
 				Label: locale.T("sidePreviewFindPrev"),
 				OnClick: func() {
-					terminalSearchStep(term, true)
-					s.invalidate()
+					if tab := getActTab(); tab != nil && tab.term != nil {
+						terminalSearchStep(tab.term, true)
+					}
+					invalidateTerminalState(s, st)
 				},
 				Variant: ButtonSecondary,
-			}).Shrink(0)
-			Button(c, ButtonOpts{
+			}).Style(style.NoShrink(true))
+			Button(ButtonOpts{
 				Key:   "terminal-search-next",
 				Text:  locale.T("sideTermNextShort"),
 				Label: locale.T("sidePreviewFindNext"),
 				OnClick: func() {
-					terminalSearchStep(term, false)
-					s.invalidate()
+					if tab := getActTab(); tab != nil && tab.term != nil {
+						terminalSearchStep(tab.term, false)
+					}
+					invalidateTerminalState(s, st)
 				},
 				Variant: ButtonSecondary,
-			}).Shrink(0)
+			}).Style(style.NoShrink(true))
 
 			// 不提供「区分大小写」开关：mygo 终端搜索固定忽略 ASCII 大小写，上游支持后再加。
 
-			ui.Spacer(c)
+			ui.Spacer()
 
-			IconButton(c, IconButtonProps{
+			IconButton(IconButtonProps{
 				Key:   "terminal-search-close",
 				Icon:  IconX(),
 				Label: locale.T("sideTermCloseSearch"),
@@ -1255,47 +1298,98 @@ func renderTerminalSearchBar(c *ui.Context, s *chatState, st *terminalState, tab
 					closeTerminalSearch(s, st)
 				},
 				Variant: ButtonGhost,
-			}).Shrink(0)
+			}).Style(style.NoShrink(true))
 		})
 }
 
 // renderTerminalDockResizer 渲染 dock 上边缘的拖拽条：它位于 dock 列最顶部、横跨整宽。
-// Dragged 只报每帧增量，向上拖 dy 为负而 dock 应变高，所以每帧 height -= dy；
+// 指针移动只算增量，向上拖 dy 为负而 dock 应变高，所以 height -= dy；
 // 写入后立即钳制并触发重绘。拖拽结束时写盘，重启后沿用同一高度。
-func renderTerminalDockResizer(c *ui.Context, s *chatState, st *terminalState, winHeight float32) {
-	resizer := ui.Box(c.Key("terminal-dock-resizer")).
-		FillWidth().
-		Height(terminalDockResizerHeight).
-		Shrink(0).
-		Cursor(ui.CursorResizeNS).
-		Label(locale.T("sideTermDragHeight"))
-
-	_, dy, held := resizer.Dragged()
-	if held && dy != 0 {
-		terminalMu.Lock()
-		next := clampTerminalDockHeight(st.height-dy, winHeight)
-		changed := next != st.height
-		st.height = next
-		terminalMu.Unlock()
-		if changed {
-			s.invalidate()
+func renderTerminalDockResizer(s *chatState, st *terminalState, winHeight func() float32) {
+	c := ui.Current()
+	hovered := ui.NewSignal(false)
+	held := ui.NewSignal(false)
+	armed := ui.NewSignal(false)
+	var cancel func()
+	stop := func() {
+		if cancel != nil {
+			cancel()
+			cancel = nil
 		}
 	}
-
-	hovered := resizer.Hovered()
-	elapsed, wait := sidePaneHandles.observe(c, "terminal-dock-resizer", c.Now(), hovered)
-	if wait > 0 {
-		c.After(wait)
-	}
-	ink := resizer.AnimateTo("ink", sidePaneHandleInkTarget(hovered, held, elapsed), ui.Animation{Duration: animateDuration(c, motionFast), Ease: motionEaseStandard})
-	resizer.Draw(func(p *ui.Painter, r ui.Rect) {
-		p.Fill(ui.Rect{X: r.X, Y: r.Y + (r.H-1)/2, W: r.W, H: 1}, ThemeAccent(c).Alpha(ink), 0)
+	ui.OnCleanup(stop)
+	ui.Watch(hovered.Get, func(in, _ bool) {
+		stop()
+		armed.Set(false)
+		if in {
+			cancel = c.After(motionHoverDelay, func() {
+				cancel = nil
+				armed.Set(true)
+			})
+		}
 	})
+	ink := motionAnimateTo(func() float32 {
+		var elapsed time.Duration
+		if armed.Get() {
+			elapsed = motionHoverDelay
+		}
+		return sidePaneHandleInkTarget(hovered.Get(), held.Get(), elapsed)
+	}, motionFast, motionEaseStandard)
 
-	// 拖拽结束（按住后松开且确实移动过）时持久化高度。
-	if _, _, done := resizer.DragEnded(); done {
-		persistUIState(s)
-	}
+	var lastY float32
+	moved := false
+	resizer := ui.Box().Key("terminal-dock-resizer").
+		Style(style.Width(style.Fill), style.Height(terminalDockResizerHeight), style.NoShrink(true), style.Cursor(style.CursorResizeNS)).
+		Label(locale.T("sideTermDragHeight")).
+		OnHover(hovered.Set).
+		OnPointer(func(ev ui.PointerEvent) {
+			switch ev.Kind {
+			case ui.PointerPress:
+				if ev.Button != 0 {
+					return
+				}
+				lastY = ev.Window.Y
+				moved = false
+				held.Set(true)
+			case ui.PointerMove:
+				if !held.Peek() {
+					return
+				}
+				dy := ev.Window.Y - lastY
+				lastY = ev.Window.Y
+				if dy != 0 {
+					moved = true
+					winH := winHeight()
+					terminalMu.Lock()
+					next := clampTerminalDockHeight(st.height-dy, winH)
+					changed := next != st.height
+					st.height = next
+					terminalMu.Unlock()
+					if changed {
+						invalidateTerminalState(s, st)
+					}
+				}
+			case ui.PointerRelease, ui.PointerCancel:
+				if !held.Peek() {
+					return
+				}
+				held.Set(false)
+				if moved {
+					moved = false
+					persistUIState(s)
+				}
+			}
+		}).
+		Draw(func(p *ui.Painter, r ui.Rect) {
+			if a := ink.Peek(); a > 0 {
+				p.Fill(ui.Rect{X: r.X, Y: r.Y + (r.H-1)/2, W: r.W, H: 1}, ThemeAccent().Alpha(a), 0)
+			}
+		})
+	ui.Effect(func() {
+		_ = ink.Get()
+		_ = ThemeAccent()
+		resizer.Repaint()
+	})
 }
 
 // terminalDockOccupiedHeight 是终端 dock 当前在窗口底部实际占用的高度，供浮窗等窗口级布局避让。
@@ -1321,7 +1415,7 @@ func terminalDockOccupiedHeight(s *chatState, winHeight float32) float32 {
 }
 
 // renderTerminalDock 未显示时什么都不渲染。显示时渲染一个高度为 height 的面板，背景取 ThemeWindowBg、上边框取 ThemeBorder。
-func renderTerminalDock(c *ui.Context, s *chatState) {
+func renderTerminalDock(s *chatState) {
 	if s == nil {
 		return
 	}
@@ -1330,370 +1424,451 @@ func renderTerminalDock(c *ui.Context, s *chatState) {
 		return
 	}
 
-	terminalMu.Lock()
-	visible := st.visible
-	height := st.height
-	if !visible && st.focused {
-		st.focused = false
+	viewSig := headerUint64Signal(&terminalMu, &st.viewPub)
+	c := ui.Current()
+	if s.uiContext() == nil {
+		s.bindUIContext(c)
 	}
-	terminalMu.Unlock()
-
-	if !visible {
-		return
-	}
-
-	// 窗口可能在拖拽后被缩小，渲染前先钳制高度，保证聊天区至少保留一段空间。
-	_, winHeight := c.Size()
-	if clamped := clampTerminalDockHeight(height, winHeight); clamped != height {
-		height = clamped
+	winSize := c.Size()
+	type terminalDirs struct{ threadID, workDir, mainDir string }
+	dirs := ui.NewMemo(func() terminalDirs {
+		s.selectionSignal().Get()
+		s.catalogSignal().Get()
+		getChatHeaderState(s).gitSignal().Get()
+		threadID, workDir, mainDir := getSelectedThreadDirs(s)
+		return terminalDirs{threadID, workDir, mainDir}
+	})
+	ui.Show(func() bool {
+		viewSig.Get()
 		terminalMu.Lock()
-		st.height = clamped
-		terminalMu.Unlock()
-	}
+		defer terminalMu.Unlock()
+		return st.visible
+	}, func() {
+		ui.Watch(func() terminalDirs {
+			viewSig.Get()
+			dir := dirs.Get()
+			terminalMu.Lock()
+			defer terminalMu.Unlock()
+			id := dir.threadID
+			if st.closed || len(st.tabs[id]) != 0 || st.errors[id] != "" || st.restoring[id] || st.restored[id] {
+				return terminalDirs{}
+			}
+			return dir
+		}, func(dir, _ terminalDirs) {
+			if dir.workDir == "" || dir.threadID == "" {
+				return
+			}
+			terminalMu.Lock()
+			st.restoring[dir.threadID] = true
+			terminalMu.Unlock()
+			c.Post(func() { publishTerminalState(s, st) })
+			startTerminalRestoreAsync(s, st, dir.threadID, dir.workDir)
+		})
+		ui.Effect(func() {
+			viewSig.Get()
+			syncTerminalFontSize(st, dirs.Get().threadID, terminalFontSize())
+		})
 
-	threadID, workDir, mainDir := getSelectedThreadDirs(s)
-
-	if workDir != "" && threadID != "" {
-		terminalMu.Lock()
-		shouldRestore := !st.closed && len(st.tabs[threadID]) == 0 && st.errors[threadID] == "" && !st.restoring[threadID] && !st.restored[threadID]
-		if shouldRestore {
-			st.restoring[threadID] = true
+		type terminalDockSnap struct {
+			threadID  string
+			workDir   string
+			mainDir   string
+			tabs      []terminalTab
+			actTab    *terminalTab
+			errText   string
+			restoring bool
+			search    terminalSearchState
 		}
-		terminalMu.Unlock()
-
-		if shouldRestore {
-			// 读盘与目录探测放到后台 goroutine，避免在渲染调用栈里同步做 IO。
-			startTerminalRestoreAsync(s, st, threadID, workDir)
+		readSnap := func() terminalDockSnap {
+			viewSig.Get()
+			dir := dirs.Get()
+			threadID := dir.threadID
+			terminalMu.Lock()
+			tabs := make([]terminalTab, len(st.tabs[threadID]))
+			var actTab *terminalTab
+			for i, tab := range st.tabs[threadID] {
+				tabs[i] = *tab
+				if tab.id == st.active[threadID] {
+					actTab = &tabs[i]
+				}
+			}
+			errText := st.errors[threadID]
+			restoring := st.restoring[threadID]
+			search := st.search
+			terminalMu.Unlock()
+			return terminalDockSnap{
+				threadID:  threadID,
+				workDir:   dir.workDir,
+				mainDir:   dir.mainDir,
+				tabs:      tabs,
+				actTab:    actTab,
+				errText:   errText,
+				restoring: restoring,
+				search:    search,
+			}
 		}
-	}
 
-	terminalMu.Lock()
-	// 退出监听会修改标签字段，渲染必须在锁内取得值快照。
-	tabs := make([]terminalTab, len(st.tabs[threadID]))
-	var actTab *terminalTab
-	for i, tab := range st.tabs[threadID] {
-		tabs[i] = *tab
-		if tab.id == st.active[threadID] {
-			actTab = &tabs[i]
+		dockHeight := func() float32 {
+			viewSig.Get()
+			winHeight := winSize.Get().Height
+			terminalMu.Lock()
+			height := st.height
+			if clamped := clampTerminalDockHeight(height, winHeight); clamped != height {
+				height = clamped
+				st.height = clamped
+			}
+			terminalMu.Unlock()
+			return height
 		}
-	}
-	currentErrText := st.errors[threadID]
-	restoring := st.restoring[threadID]
-	newTabOpen := st.newTabOpen
-	searchState := st.search
-	terminalMu.Unlock()
 
-	// 设置里的字号变化同步到已打开的终端；只在字号真的变了时才调用 SetFont。
-	syncTerminalFontSize(st, threadID, getTerminalFontSize(s))
+		ui.Column().Key("terminal-dock").
+			Style(
+				style.Width(style.Fill), style.Height(dockHeight),
+				style.Background(style.Palette.Background), style.BorderColor(style.Palette.Border), style.BorderWidth(1, 0, 0, 0), motionCollapse(),
+			).
+			Children(func() {
+				renderTerminalDockResizer(s, st, func() float32 { return winSize.Get().Height })
 
-	focused := false
-	ui.Column(c.Key("terminal-dock")).
-		FillWidth().
-		Height(height).
-		Background(ThemeWindowBg(c)).
-		BorderWidth(1, 0, 0, 0).
-		BorderColor(ThemeBorder(c)).
-		Transition(motionCollapse(c)).
-		Children(func() {
-			renderTerminalDockResizer(c, s, st, winHeight)
+				// 标签栏只订阅标签、目录和标题，搜索与拖拽时保留按钮锚点。
+				type terminalHeader struct {
+					dir    terminalDirs
+					tabs   []terminalTab
+					titles []string
+					active int
+				}
+				header := ui.NewMemoFunc(func() terminalHeader {
+					snap := readSnap()
+					value := terminalHeader{dir: terminalDirs{snap.threadID, snap.workDir, snap.mainDir}, tabs: snap.tabs, titles: make([]string, len(snap.tabs))}
+					if snap.actTab != nil {
+						value.active = snap.actTab.id
+					}
+					for i, tab := range snap.tabs {
+						if tab.term != nil {
+							value.titles[i] = tab.term.Title()
+						}
+					}
+					return value
+				}, func(a, b terminalHeader) bool {
+					return a.dir == b.dir && a.active == b.active && slices.Equal(a.tabs, b.tabs) && slices.Equal(a.titles, b.titles)
+				})
 
-			// 顶栏
-			ui.Row(c.Key("terminal-dock-header")).
-				FillWidth().
-				Height(terminalHeaderHeight).
-				Padding(0, Space4).
-				BorderWidth(0, 0, 1, 0).
-				BorderColor(ThemeBorder(c)).
-				AlignItems(ui.Center).
-				Gap(Space3).
-				Children(func() {
-					ui.Icon(c, IconTerminal()).
-						Size(14, 14).
-						TextColor(ThemeSecondaryText(c))
+				// 顶栏
+				ui.Row().Key("terminal-dock-header").
+					Style(style.Width(style.Fill), style.Height(terminalHeaderHeight), style.Padding(0, Space4), style.BorderColor(style.Palette.Border), style.Align(style.Center), style.Gap(Space3), style.BorderWidth(0, 0, 1, 0)).
+					Children(func() {
+						ui.Icon(IconTerminal()).
+							Style(style.Width(IconSM), style.Height(IconSM), style.TextColor(style.Palette.TextMuted))
 
-					// 标签栏水平滚动容器
-					ui.ScrollHorizontal(c.Key("terminal-tabs-scroll")).
-						Shrink(1).
-						Children(func() {
-							ui.Row(c.Key("terminal-tabs")).
-								Gap(Space1).
-								AlignItems(ui.Center).
-								Children(func() {
-									for i, tab := range tabs {
-										idx := i
-										tb := tab
-										isActive := actTab != nil && tb.id == actTab.id
+						// 标签栏水平滚动容器
+						ui.Row().Key("terminal-tabs-scroll").
+							Style(style.Grow(1), style.MinWidth(0), style.Overflow(style.ScrollX)).
+							Children(func() {
+								ui.Dynamic(func() {
+									snap := header.Get()
+									ui.Row().Key("terminal-tabs").
+										Style(style.Gap(Space1), style.Align(style.Center)).
+										Children(func() {
+											for i, tab := range snap.tabs {
+												idx := i
+												tb := tab
+												isActive := tb.id == snap.active
 
-										tabTitle := ""
-										if tb.term != nil && tb.term.Title() != "" {
-											tabTitle = tb.term.Title()
-										} else if tb.dir != "" {
-											tabTitle = filepath.Base(tb.dir)
-										} else {
-											tabTitle = locale.T("sideTermTitle")
-										}
-										if tb.main {
-											tabTitle += locale.T("sideTermMainDirSuffix")
-										}
-										label := fmt.Sprintf("%d %s", idx+1, tabTitle)
+												tabTitle := snap.titles[i]
+												if tabTitle == "" {
+													if tb.dir != "" {
+														tabTitle = filepath.Base(tb.dir)
+													} else {
+														tabTitle = locale.T("sideTermTitle")
+													}
+												}
+												if tb.main {
+													tabTitle += locale.T("sideTermMainDirSuffix")
+												}
+												label := fmt.Sprintf("%d %s", idx+1, tabTitle)
 
-										textColor := ThemePrimaryText(c)
-										if tb.err != "" || tb.term == nil {
-											textColor = ThemeSecondaryText(c)
-										}
+												textColor := ThemePrimaryText()
+												if tb.err != "" || tb.term == nil {
+													textColor = ThemeSecondaryText()
+												}
 
-										closeClicked := false
-										tabBtn := TabButton(c, TabButtonProps{
-											Key: fmt.Sprintf("terminal-tab-%d", tb.id), Label: label, Tooltip: tb.dir, Active: isActive,
-										}, func() {
-											ui.Row(c.Key(fmt.Sprintf("terminal-tab-inner-%d", tb.id))).
-												Gap(Space1).
-												AlignItems(ui.Center).
-												Children(func() {
-													ui.Text(c, label).
-														FontSize(uiFont(TypeFootnote)).
-														TextColor(textColor)
+												TabButton(TabButtonProps{
+													Key: fmt.Sprintf("terminal-tab-%d", tb.id), Label: label, Tooltip: tb.dir, Active: func() bool { return isActive },
+												}, func() {
+													ui.Row().Key(fmt.Sprintf("terminal-tab-inner-%d", tb.id)).
+														Style(style.Gap(Space1), style.Align(style.Center)).
+														Children(func() {
+															ui.Text(label).
+																Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(textColor))
 
-													if IconButton(c, IconButtonProps{
-														Key:     fmt.Sprintf("terminal-tab-close-%d", tb.id),
-														Icon:    IconX(),
-														Label:   locale.T("sideTermCloseTab"),
-														Variant: ButtonGhost,
-													}).Clicked() {
-														closeClicked = true
+															IconButton(IconButtonProps{
+																Key:     fmt.Sprintf("terminal-tab-close-%d", tb.id),
+																Icon:    IconX(),
+																Label:   locale.T("sideTermCloseTab"),
+																Variant: ButtonGhost,
+																OnClick: func() {
+																	closeTerminalTab(s, st, snap.dir.threadID, tb.id)
+																},
+															})
+														})
+												}).OnClick(func() {
+													switchTerminalTab(s, st, snap.dir.threadID, tb.id)
+												})
+											}
+
+											// 新建按钮（+）
+											isWorktree := snap.dir.workDir != "" && snap.dir.mainDir != "" && snap.dir.workDir != snap.dir.mainDir
+											if isWorktree {
+												newTabOpenSig := ui.NewSignal(false)
+												ui.Watch(func() bool {
+													viewSig.Get()
+													terminalMu.Lock()
+													open := st.newTabOpen
+													terminalMu.Unlock()
+													return open
+												}, func(on, _ bool) {
+													if newTabOpenSig.Peek() != on {
+														newTabOpenSig.Set(on)
 													}
 												})
-										})
-										if closeClicked {
-											closeTerminalTab(s, st, threadID, tb.id)
-										} else if tabBtn.Clicked() {
-											switchTerminalTab(s, st, threadID, tb.id)
-										}
-									}
-
-									// 新建按钮（+）
-									isWorktree := workDir != "" && mainDir != "" && workDir != mainDir
-									if isWorktree {
-										trigger := ui.ButtonBase(c.Key("terminal-tab-new")).
-											Label(locale.T("sideTermNew")).
-											Tooltip(locale.T("sideTermNew")).
-											Radius(RowCornerRadius).
-											Padding(Space1, Space1)
-										{
-											scale := motionPressScale(c, trigger, "button-press-scale", trigger.Pressed())
-											trigger.Scale(scale, scale)
-										}
-										if trigger.Hovered() {
-											trigger.Background(ThemeHover(c))
-										}
-										if trigger.Clicked() {
-											terminalMu.Lock()
-											st.newTabOpen = !st.newTabOpen
-											newTabOpen = st.newTabOpen
-											terminalMu.Unlock()
-											s.invalidate()
-										}
-										trigger.Children(func() {
-											ui.Icon(c, IconPlus()).
-												Size(12, 12).
-												TextColor(ThemeSecondaryText(c))
-										})
-
-										appPopover(c.Key("terminal-tab-new-popover"), trigger, &newTabOpen, func() {
-											newTabOpen = false
-										}, func() {
-											popoverCard(c, ui.Column(c.Key("terminal-tab-new-menu"))).
-												Gap(Space0).
-												Padding(Space1).
-												MinWidth(140).
-												FocusGroup(ui.Vertical).
-												Children(func() {
-													menuRow(c, menuRowProps{
-														Key:   "terminal-tab-new-worktree",
-														Label: locale.T("sideTermWorktreeDir"),
-														Title: locale.T("sideTermWorktreeDir"),
-														OnClick: func() {
-															terminalMu.Lock()
-															st.newTabOpen = false
-															newTabOpen = false
-															terminalMu.Unlock()
-															_, _ = createTerminalTab(s, st, workDir, false)
-															s.invalidate()
-														},
-													})
-													menuRow(c, menuRowProps{
-														Key:   "terminal-tab-new-main",
-														Label: locale.T("sideTermMainProjectDir"),
-														Title: locale.T("sideTermMainProjectDir"),
-														OnClick: func() {
-															terminalMu.Lock()
-															st.newTabOpen = false
-															newTabOpen = false
-															terminalMu.Unlock()
-															_, _ = createTerminalTab(s, st, mainDir, true)
-															s.invalidate()
-														},
-													})
+												ui.Watch(newTabOpenSig.Get, func(on, prev bool) {
+													if on != prev {
+														terminalMu.Lock()
+														st.newTabOpen = on
+														terminalMu.Unlock()
+													}
 												})
-										})
 
-										terminalMu.Lock()
-										st.newTabOpen = newTabOpen
-										terminalMu.Unlock()
-									} else {
-										newBtn := ui.ButtonBase(c.Key("terminal-tab-new")).
-											Label(locale.T("sideTermNew")).
-											Tooltip(locale.T("sideTermNew")).
-											Radius(RowCornerRadius).
-											Padding(Space1, Space1)
-										if newBtn.Hovered() {
-											newBtn.Background(ThemeHover(c))
-										}
-										if newBtn.Clicked() {
-											targetDir := workDir
-											if targetDir == "" {
-												targetDir = mainDir
+												trigger := ui.ButtonBase().Key("terminal-tab-new").
+													Label(locale.T("sideTermNew")).
+													Tooltip(locale.T("sideTermNew")).
+													Style(
+														style.Radius(RowCornerRadius),
+														style.Padding(Space1, Space1),
+														style.Hover(style.Background(style.Palette.Text.Alpha(0.08))),
+														composerPressStyle(true),
+													).
+													OnClick(func() {
+														terminalMu.Lock()
+														st.newTabOpen = !st.newTabOpen
+														open := st.newTabOpen
+														terminalMu.Unlock()
+														newTabOpenSig.Set(open)
+														s.invalidate()
+													})
+												trigger.Children(func() {
+													ui.Icon(IconPlus()).
+														Style(style.Width(terminalActionIconSize), style.Height(terminalActionIconSize), style.TextColor(style.Palette.TextMuted))
+												})
+
+												appPopover(trigger, newTabOpenSig, func() {
+													terminalMu.Lock()
+													st.newTabOpen = false
+													terminalMu.Unlock()
+												}, func() {
+													popoverCard(ui.Column().Key("terminal-tab-new-menu")).
+														Style(style.Gap(Space0), style.Padding(Space1), style.MinWidth(140)).
+														FocusGroup(ui.Vertical).
+														Children(func() {
+															menuRow(menuRowProps{
+																Key:   "terminal-tab-new-worktree",
+																Label: locale.T("sideTermWorktreeDir"),
+																Title: locale.T("sideTermWorktreeDir"),
+																OnClick: func() {
+																	terminalMu.Lock()
+																	st.newTabOpen = false
+																	terminalMu.Unlock()
+																	newTabOpenSig.Set(false)
+																	_, _ = createTerminalTab(s, st, snap.dir.workDir, false)
+																	s.invalidate()
+																},
+															})
+															menuRow(menuRowProps{
+																Key:   "terminal-tab-new-main",
+																Label: locale.T("sideTermMainProjectDir"),
+																Title: locale.T("sideTermMainProjectDir"),
+																OnClick: func() {
+																	terminalMu.Lock()
+																	st.newTabOpen = false
+																	terminalMu.Unlock()
+																	newTabOpenSig.Set(false)
+																	_, _ = createTerminalTab(s, st, snap.dir.mainDir, true)
+																	s.invalidate()
+																},
+															})
+														})
+												})
+											} else {
+												newBtn := ui.ButtonBase().Key("terminal-tab-new").
+													Label(locale.T("sideTermNew")).
+													Tooltip(locale.T("sideTermNew")).
+													Style(
+														style.Radius(RowCornerRadius),
+														style.Padding(Space1, Space1),
+														style.Hover(style.Background(style.Palette.Text.Alpha(0.08))),
+													).
+													OnClick(func() {
+														targetDir := snap.dir.workDir
+														if targetDir == "" {
+															targetDir = snap.dir.mainDir
+														}
+														_, _ = createTerminalTab(s, st, targetDir, false)
+														s.invalidate()
+													})
+												newBtn.Children(func() {
+													ui.Icon(IconPlus()).
+														Style(style.Width(terminalActionIconSize), style.Height(terminalActionIconSize), style.TextColor(style.Palette.TextMuted))
+												})
 											}
-											_, _ = createTerminalTab(s, st, targetDir, false)
-											s.invalidate()
-										}
-										newBtn.Children(func() {
-											ui.Icon(c, IconPlus()).
-												Size(12, 12).
-												TextColor(ThemeSecondaryText(c))
 										})
-									}
 								})
+							})
+
+						ui.Spacer()
+
+						// 收起按钮
+						IconButton(IconButtonProps{
+							Key:   "terminal-dock-close",
+							Icon:  IconX(),
+							Label: locale.T("sideTermCollapse"),
+							OnClick: func() {
+								toggleTerminal(s)
+							},
+							Variant: ButtonGhost,
 						})
+					})
 
-					ui.Spacer(c)
-
-					// 收起按钮
-					IconButton(c, IconButtonProps{
-						Key:   "terminal-dock-close",
-						Icon:  IconX(),
-						Label: locale.T("sideTermCollapse"),
-						OnClick: func() {
-							toggleTerminal(s)
-						},
-						Variant: ButtonGhost,
+				// 搜索条：绑定在打开时的标签上；切到别的标签或该终端已退出时收起。
+				searchOpenMemo := ui.NewMemo(func() bool {
+					snap := readSnap()
+					if !snap.search.open {
+						return false
+					}
+					return snap.actTab != nil && snap.actTab.id == snap.search.tabID && snap.actTab.term != nil
+				})
+				ui.Watch(func() bool { return readSnap().search.open && !searchOpenMemo.Get() }, func(closeSearch, _ bool) {
+					if closeSearch {
+						closeTerminalSearch(s, st)
+					}
+				})
+				ui.Show(searchOpenMemo.Get, func() {
+					renderTerminalSearchBar(s, st, func() *terminalTab {
+						return readSnap().actTab
 					})
 				})
 
-			// 搜索条：绑定在打开时的标签上；切到别的标签或该终端已退出时收起。
-			if searchState.open {
-				if actTab != nil && actTab.id == searchState.tabID && actTab.term != nil {
-					renderTerminalSearchBar(c, s, st, actTab)
-				} else {
-					closeTerminalSearch(s, st)
+				ui.Show(func() bool {
+					snap := readSnap()
+					return snap.errText != "" && snap.actTab != nil
+				}, func() {
+					ui.Text(func() string {
+						return locale.T("sideTermNewFailedPrefix", "err", readSnap().errText)
+					}).Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.Danger), style.Padding(Space1, Space4))
+				})
+
+				// 主体只随当前终端实例或占位状态切换。
+				type terminalBody struct {
+					threadID  string
+					tabID     int
+					term      *terminal.Terminal
+					errText   string
+					tabErr    string
+					restoring bool
 				}
-			}
-
-			if currentErrText != "" && actTab != nil {
-				ui.Text(c, locale.T("sideTermNewFailedPrefix", "err", currentErrText)).
-					FontSize(uiFont(TypeFootnote)).
-					TextColor(ThemeDanger(c)).
-					Padding(Space1, Space4)
-			}
-
-			// 主体区域
-			if threadID == "" {
-				ui.Column(c.Key("terminal-dock-empty")).
-					Grow(1).
-					FillWidth().
-					Justify(ui.Center).
-					AlignItems(ui.Center).
-					Children(func() {
-						EmptyState(c, EmptyStateProps{Icon: IconTerminal(), Title: locale.T("sideTermErrNoChat"), Compact: true})
-					})
-			} else if currentErrText != "" && actTab == nil {
-				ui.Column(c.Key("terminal-dock-error")).
-					Grow(1).
-					FillWidth().
-					Justify(ui.Center).
-					AlignItems(ui.Center).
-					Children(func() {
-						ui.Text(c, currentErrText).
-							FontSize(uiFont(TypeBody)).
-							TextColor(ThemeDanger(c))
-						Button(c, ButtonOpts{
-							Key:   "terminal-retry",
-							Text:  locale.T("commonRetry"),
-							Label: locale.T("sideTermRecreate"),
-							OnClick: func() {
-								terminalMu.Lock()
-								delete(st.errors, threadID)
-								terminalMu.Unlock()
-								s.invalidate()
-							},
-							Variant: ButtonSecondary,
-						})
-					})
-			} else if actTab != nil && actTab.err != "" {
-				ui.Column(c.Key("terminal-dock-tab-error")).
-					Grow(1).
-					FillWidth().
-					Justify(ui.Center).
-					AlignItems(ui.Center).
-					Gap(Space3).
-					Children(func() {
-						ui.Text(c, actTab.err).
-							FontSize(uiFont(TypeBody)).
-							TextColor(ThemeDanger(c))
-						ui.Row(c.Key("terminal-dock-tab-actions")).
-							Gap(Space3).
+				body := ui.NewMemo(func() terminalBody {
+					snap := readSnap()
+					if tab := snap.actTab; tab != nil {
+						return terminalBody{threadID: snap.threadID, tabID: tab.id, term: tab.term, tabErr: tab.err, restoring: tab.term == nil && tab.err == "" && snap.restoring}
+					}
+					return terminalBody{threadID: snap.threadID, errText: snap.errText, restoring: snap.restoring && snap.errText == ""}
+				})
+				ui.For(func() []terminalBody { return []terminalBody{body.Get()} }, func(terminalBody) int { return 0 }, func(snap terminalBody) {
+					switch {
+					case snap.threadID == "":
+						ui.Column().Key("terminal-dock-empty").
+							Style(style.Grow(1), style.Width(style.Fill), style.Justify(style.Center), style.Align(style.Center)).
 							Children(func() {
-								Button(c, ButtonOpts{
-									Key:   "terminal-tab-restart",
-									Text:  locale.T("sideTermRestart"),
-									Label: locale.T("sideTermRestartLabel"),
+								EmptyState(EmptyStateProps{Icon: IconTerminal(), Title: locale.T("sideTermErrNoChat"), Compact: true})
+							})
+					case snap.errText != "":
+						ui.Column().Key("terminal-dock-error").
+							Style(style.Grow(1), style.Width(style.Fill), style.Justify(style.Center), style.Align(style.Center)).
+							Children(func() {
+								ui.Text(snap.errText).
+									Style(style.FontSize(uiFontBind(TypeBody)), style.TextColor(style.Palette.Danger))
+								Button(ButtonOpts{
+									Key:   "terminal-retry",
+									Text:  locale.T("commonRetry"),
+									Label: locale.T("sideTermRecreate"),
 									OnClick: func() {
-										restartTerminalTab(s, st, threadID, actTab.id)
-									},
-									Variant: ButtonSecondary,
-								})
-								Button(c, ButtonOpts{
-									Key:   "terminal-tab-close-exited",
-									Text:  locale.T("commonClose"),
-									Label: locale.T("sideTermCloseTab"),
-									OnClick: func() {
-										closeTerminalTab(s, st, threadID, actTab.id)
+										terminalMu.Lock()
+										delete(st.errors, snap.threadID)
+										terminalMu.Unlock()
+										invalidateTerminalState(s, st)
 									},
 									Variant: ButtonSecondary,
 								})
 							})
-					})
-			} else if actTab != nil && actTab.term != nil {
-				termView := terminal.View(c, actTab.term).Fill()
-				focused = termView.Focused()
-			} else if restoring {
-				ui.Column(c.Key("terminal-dock-restoring")).
-					Grow(1).
-					FillWidth()
-			} else {
-				ui.Column(c.Key("terminal-dock-empty-dir")).
-					Grow(1).
-					FillWidth().
-					Justify(ui.Center).
-					AlignItems(ui.Center).
-					Children(func() {
-						ui.Text(c, locale.T("sideTermNoWorkspaceDir")).
-							FontSize(uiFont(TypeBody)).
-							TextColor(ThemeSecondaryText(c))
-					})
-			}
-		})
-
-	focusedChanged := false
-	terminalMu.Lock()
-	if st.focused != focused {
-		st.focused = focused
-		focusedChanged = true
-	}
-	terminalMu.Unlock()
-	if focusedChanged {
-		s.invalidate()
-	}
+					case snap.tabErr != "":
+						ui.Column().Key("terminal-dock-tab-error").
+							Style(style.Grow(1), style.Width(style.Fill), style.Justify(style.Center), style.Align(style.Center), style.Gap(Space3)).
+							Children(func() {
+								ui.Text(snap.tabErr).
+									Style(style.FontSize(uiFontBind(TypeBody)), style.TextColor(style.Palette.Danger))
+								ui.Row().Key("terminal-dock-tab-actions").
+									Style(style.Gap(Space3)).
+									Children(func() {
+										Button(ButtonOpts{
+											Key:   "terminal-tab-restart",
+											Text:  locale.T("sideTermRestart"),
+											Label: locale.T("sideTermRestartLabel"),
+											OnClick: func() {
+												restartTerminalTab(s, st, snap.threadID, snap.tabID)
+											},
+											Variant: ButtonSecondary,
+										})
+										Button(ButtonOpts{
+											Key:   "terminal-tab-close-exited",
+											Text:  locale.T("commonClose"),
+											Label: locale.T("sideTermCloseTab"),
+											OnClick: func() {
+												closeTerminalTab(s, st, snap.threadID, snap.tabID)
+											},
+											Variant: ButtonSecondary,
+										})
+									})
+							})
+					case snap.term != nil:
+						termView := terminal.View(snap.term).
+							Key(fmt.Sprintf("terminal-view-%d", snap.tabID)).
+							Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0))
+						if terminalViewMounted != nil {
+							terminalViewMounted(termView)
+						}
+						ui.Watch(func() bool { return termView.Focused() || termView.FocusWithin() }, func(focused, _ bool) {
+							terminalMu.Lock()
+							focusedChanged := st.focused != focused
+							if focusedChanged {
+								st.focused = focused
+							}
+							terminalMu.Unlock()
+							if focusedChanged {
+								s.invalidate()
+							}
+						})
+					case snap.restoring:
+						ui.Column().Key("terminal-dock-restoring").
+							Style(style.Grow(1), style.Width(style.Fill))
+					default:
+						ui.Column().Key("terminal-dock-empty-dir").
+							Style(style.Grow(1), style.Width(style.Fill), style.Justify(style.Center), style.Align(style.Center)).
+							Children(func() {
+								ui.Text(locale.T("sideTermNoWorkspaceDir")).
+									Style(style.FontSize(uiFontBind(TypeBody)), style.TextColor(style.Palette.TextMuted))
+							})
+					}
+				})
+			})
+	})
 }
 
 // runScriptInTerminal 确保当前工作目录的终端存在并可见，然后发送脚本命令行。
@@ -1711,6 +1886,8 @@ func (s *chatState) runScriptInTerminal(sc Script) {
 	terminalMu.Lock()
 	st.visible = true
 	terminalMu.Unlock()
+	publishHeaderTerminalVisible(s)
+	publishTerminalState(s, st)
 
 	threadID, workDir := getSelectedThreadWorkDir(s)
 	if workDir == "" {
@@ -1781,7 +1958,8 @@ func closeThreadTerminals(s *chatState, threadID string, removeSnapshot bool) {
 
 	terminalMu.Lock()
 	var terms []*terminal.Terminal
-	if st, ok := terminalStates[s]; ok {
+	st := terminalStates[s]
+	if st != nil {
 		for _, tab := range st.tabs[threadID] {
 			if tab == nil {
 				continue
@@ -1801,6 +1979,9 @@ func closeThreadTerminals(s *chatState, threadID string, removeSnapshot bool) {
 		delete(st.restored, threadID)
 	}
 	terminalMu.Unlock()
+	if st != nil {
+		publishTerminalState(s, st)
+	}
 
 	for _, term := range terms {
 		_ = closeTerminal(term)

@@ -18,11 +18,15 @@ type workspaceState struct {
 
 // 表单绑定只能由 UI 线程修改，后台结果在下一次构建前应用。
 func (s *chatState) updateWorkspace(fn func()) {
+	s.queueWorkspaceUpdate(fn)
+	s.invalidateKanban()
+}
+
+func (s *chatState) queueWorkspaceUpdate(fn func()) {
 	ws := getWorkspaceState(s)
 	workspaceMu.Lock()
 	ws.updates = append(ws.updates, fn)
 	workspaceMu.Unlock()
-	s.invalidate()
 }
 
 func (s *chatState) applyWorkspaceUpdates() {
@@ -34,7 +38,6 @@ func (s *chatState) applyWorkspaceUpdates() {
 	for _, fn := range updates {
 		fn()
 	}
-	s.applyFileManagerUpdates()
 }
 
 func getWorkspaceState(s *chatState) *workspaceState {
@@ -80,7 +83,6 @@ func (s *chatState) openWorkspace(view string) {
 	s.mu.Unlock()
 
 	workspaceMu.Lock()
-	defer workspaceMu.Unlock()
 
 	ws.view = view
 	if ws.projectID == "" {
@@ -100,8 +102,9 @@ func (s *chatState) openWorkspace(view string) {
 			ws.projectID = pid
 		}
 	}
+	workspaceMu.Unlock()
 
-	s.invalidate()
+	s.invalidateKanban()
 }
 
 // closeWorkspace 将当前工作区视图恢复为聊天视图 ("chat")。
@@ -118,7 +121,7 @@ func (s *chatState) closeWorkspace() {
 	workspaceMu.Unlock()
 	stopKanbanWatch(s)
 	stopAutomationWatch(s)
-	s.invalidate()
+	s.invalidateKanban()
 }
 
 // currentWorkspaceProjectID 获取当前工作区生效的项目 ID。

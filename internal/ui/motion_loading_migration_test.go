@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -12,32 +13,32 @@ func TestMotionLoadingMigrationReduced(t *testing.T) {
 	cases := []struct {
 		name  string
 		label string
-		view  func(*ui.Context, bool)
+		view  func(bool)
 	}{
-		{"文件预览", "正在读取文件…", func(c *ui.Context, loading bool) {
-			renderFileManagerFileBody(c, nil, fileManagerTabSnapshot{fileLoading: loading}, "test-")
+		{"文件预览", "正在读取文件…", func(loading bool) {
+			renderFileManagerFileBody(nil, fileManagerTabSnapshot{fileLoading: loading}, "test-")
 		}},
-		{"PR 列表", "正在读取 PR 列表…", func(c *ui.Context, loading bool) {
-			renderGitPRListPane(c, nil, nil, 0, loading, "", 200)
+		{"PR 列表", "正在读取 PR 列表…", func(loading bool) {
+			renderGitPRListPane(nil, nil, 0, loading, "", 200)
 		}},
-		{"PR 详情", "正在读取 PR 详情…", func(c *ui.Context, loading bool) {
-			renderGitPRDetailPane(c, nil, nil, 1, loading, "", 200)
+		{"PR 详情", "正在读取 PR 详情…", func(loading bool) {
+			renderGitPRDetailPane(nil, nil, 1, loading, "", 200)
 		}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			loading := true
-			tester := ui.NewTesterWith(func(c *ui.Context) {
-				tc.view(c, loading)
-			}, 500, 300, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+			loading := ui.NewSignal(true)
+			tester := ui.NewTesterWith(func() {
+				ui.Dynamic(func() { tc.view(loading.Get()) })
+			}, 500, 300, ui.TesterOptions{ReduceMotion: true})
 			tester.Frame()
 			if _, ok := tester.Find(tc.label); !ok {
 				t.Fatalf("找不到加载状态 %q", tc.label)
 			}
-			if tester.FramePending() {
+			if tester.FrameRequested() {
 				t.Fatal("减少动效时加载状态仍请求后续帧")
 			}
-			loading = false
+			loading.Set(false)
 			tester.Frame()
 			if _, ok := tester.Find(tc.label); ok {
 				t.Fatalf("加载结束后仍显示 %q", tc.label)
@@ -55,18 +56,20 @@ func TestSettingsSearchFocusReduced(t *testing.T) {
 	settingsRowFocus.dynamicJump = false
 	jumps := 0
 	settingsRowFocus.onJump = func(string) { jumps++ }
-	options := ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}}
-	actual := ui.NewTesterWith(func(c *ui.Context) {
-		ui.Scroll(c).Fill().Children(func() {
-			row := ui.Row(c.Key("target")).FillWidth().Height(ControlMD).Background(ThemeSelected(c))
-			applySettingsRowFocus(c, row, "target").Children(func() { ui.Text(c, "目标") })
+	options := ui.TesterOptions{ReduceMotion: true}
+	actual := ui.NewTesterWith(func() {
+		ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			row := ui.Row().Key("target").Style(s.Width(s.Fill), s.Height(ControlMD), s.Background(ThemeSelected))
+			applySettingsRowFocus(row, "target").Children(func() { ui.Text("目标") })
 		})
 	}, 300, 100, options)
-	expected := ui.NewTesterWith(func(c *ui.Context) {
-		ui.Scroll(c).Fill().Children(func() {
-			ui.Row(c.Key("target")).FillWidth().Height(ControlMD).Background(ThemeSelected(c)).
-				Border(settingsSearchPulseBorder, ThemeAccent(c).Alpha(settingsSearchPulseMaxAlpha)).Radius(settingsSearchPulseRadius).
-				Children(func() { ui.Text(c, "目标") })
+	expected := ui.NewTesterWith(func() {
+		ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			accent := ui.Untrack(ThemeAccent)
+			ui.Row().Key("target").Style(s.Width(s.Fill), s.Height(ControlMD), s.Background(ThemeSelected)).
+				DrawOver(func(p *ui.Painter, r ui.Rect) {
+					p.Border(r, accent.Alpha(settingsSearchPulseMaxAlpha), settingsSearchPulseBorder, settingsSearchPulseRadius)
+				}).Children(func() { ui.Text("目标") })
 		})
 	}, 300, 100, options)
 	actual.Frame()
@@ -77,7 +80,7 @@ func TestSettingsSearchFocusReduced(t *testing.T) {
 	if !bytes.Equal(actual.Image().Pix, expected.Image().Pix) {
 		t.Fatal("减少动效时搜索高亮未显示静态描边或改变了选中底色")
 	}
-	if actual.FramePending() {
+	if actual.FrameRequested() {
 		t.Fatal("减少动效时搜索高亮仍请求后续帧")
 	}
 }

@@ -3,6 +3,7 @@ package mcodeui
 import (
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mcode/internal/config"
@@ -18,8 +19,8 @@ func TestSwarmSwitchRetryFailedPersists(t *testing.T) {
 	testenv.TempHome(t)
 	st := NewSettingsState(settingsTestDir(t), nil, nil)
 	st.cfg.Orchestration.RetryFailed = false
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Width(1100).Children(func() { renderPageSwarm(c, st) })
+	tt := ui.NewTester(func() {
+		ui.Column().Style(s.Width(1100)).Children(func() { renderPageSwarm(st) })
 	}, 1200, 7000)
 	tt.Frame()
 
@@ -46,8 +47,8 @@ func TestSwarmSwitchAutoMergePersists(t *testing.T) {
 	testenv.TempHome(t)
 	st := NewSettingsState(settingsTestDir(t), nil, nil)
 	st.cfg.Orchestration.AutoMerge = false
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Width(1100).Children(func() { renderPageSwarm(c, st) })
+	tt := ui.NewTester(func() {
+		ui.Column().Style(s.Width(1100)).Children(func() { renderPageSwarm(st) })
 	}, 1200, 7000)
 	tt.Frame()
 

@@ -25,7 +25,7 @@ func waitFileImport(t *testing.T, tt interface {
 	for time.Now().Before(deadline) {
 		tt.Frame()
 		page := getThemesSheetState(st)
-		if len(st.cfg.Appearance.Themes) != before || (page.message != "" && time.Now().Before(page.messageUntil)) {
+		if len(st.cfg.Appearance.Themes) != before || (page.message != "" && tt.HasText(page.message)) {
 			return true
 		}
 		time.Sleep(10 * time.Millisecond)
@@ -57,7 +57,7 @@ func TestThemesImportFromFile(t *testing.T) {
 		if len(st.cfg.Appearance.Themes) != before {
 			t.Fatalf("导入后主题数 = %d，期望保持 %d", len(st.cfg.Appearance.Themes), before)
 		}
-		if !tt.HasText("无法导入") {
+		if !hasText(tt, "无法导入") {
 			t.Fatal("从文件导入 pi 主题应提示无法导入")
 		}
 	})
@@ -88,7 +88,7 @@ func TestThemesImportFromFile(t *testing.T) {
 		if len(st.cfg.Appearance.Themes) != before {
 			t.Fatal("取消选择不应新增主题")
 		}
-		if page.message != "" || tt.HasText("无法导入") {
+		if page.message != "" || hasText(tt, "无法导入") {
 			t.Fatalf("取消选择不应提示失败：%q", page.message)
 		}
 	})
@@ -110,7 +110,7 @@ func TestThemesImportFromFile(t *testing.T) {
 		if len(st.cfg.Appearance.Themes) != before {
 			t.Fatal("超过 1 MiB 的文件不应被导入")
 		}
-		if !tt.HasText("无法导入") {
+		if !hasText(tt, "无法导入") {
 			t.Fatal("超大文件应提示无法导入")
 		}
 	})

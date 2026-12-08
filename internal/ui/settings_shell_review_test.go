@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/config"
 )
@@ -24,24 +25,25 @@ func TestSettingsSearchHighlightVisibleWithReduceMotion(t *testing.T) {
 	}
 
 	opts := ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}}
-	actual := ui.NewTesterWith(func(c *ui.Context) {
-		ui.Scroll(c).Fill().Children(func() {
-			row := ui.Row(c.Key("target-row")).FillWidth().Height(ControlMD)
-			applySettingsRowFocus(c, row, "target-row").Children(func() { ui.Text(c, "命中行") })
+	actual := ui.NewTesterWith(func() {
+		ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			row := ui.Row().Key("target-row").Style(s.Width(s.Fill), s.Height(ControlMD))
+			applySettingsRowFocus(row, "target-row").Children(func() { ui.Text("命中行") })
 		})
 	}, 300, 100, opts)
-	expected := ui.NewTesterWith(func(c *ui.Context) {
-		ui.Scroll(c).Fill().Children(func() {
-			ui.Row(c.Key("target-row")).FillWidth().Height(ControlMD).
-				Border(settingsSearchPulseBorder, ThemeAccent(c).Alpha(settingsSearchPulseMaxAlpha)).
-				Radius(settingsSearchPulseRadius).
-				Children(func() { ui.Text(c, "命中行") })
+	expected := ui.NewTesterWith(func() {
+		ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			accent := ui.Untrack(ThemeAccent).Alpha(settingsSearchPulseMaxAlpha)
+			ui.Row().Key("target-row").Style(s.Width(s.Fill), s.Height(ControlMD)).
+				DrawOver(func(p *ui.Painter, r ui.Rect) {
+					p.Border(r, accent, settingsSearchPulseBorder, settingsSearchPulseRadius)
+				}).Children(func() { ui.Text("命中行") })
 		})
 	}, 300, 100, opts)
-	noHighlight := ui.NewTesterWith(func(c *ui.Context) {
-		ui.Scroll(c).Fill().Children(func() {
-			ui.Row(c.Key("target-row")).FillWidth().Height(ControlMD).
-				Children(func() { ui.Text(c, "命中行") })
+	noHighlight := ui.NewTesterWith(func() {
+		ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			ui.Row().Key("target-row").Style(s.Width(s.Fill), s.Height(ControlMD)).
+				Children(func() { ui.Text("命中行") })
 		})
 	}, 300, 100, opts)
 
@@ -55,7 +57,7 @@ func TestSettingsSearchHighlightVisibleWithReduceMotion(t *testing.T) {
 	if bytes.Equal(actual.Image().Pix, noHighlight.Image().Pix) {
 		t.Fatal("减少动效时搜索命中行描边不可见")
 	}
-	if actual.FramePending() {
+	if actual.FrameRequested() {
 		t.Fatal("减少动效时搜索高亮不应请求下一帧动画")
 	}
 }
@@ -65,8 +67,8 @@ func TestSettingsNavSearchClearable(t *testing.T) {
 	st.open = true
 	st.currentPage = "general"
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		renderSettingsWindow(c, st)
+	tt := ui.NewTester(func() {
+		renderSettingsWindow(st)
 	}, 960, 680)
 	tt.Frame()
 
@@ -89,8 +91,8 @@ func TestSettingsNavSearchClearable(t *testing.T) {
 	}
 	tt.Frame()
 
-	if st.navSearch != "" {
-		t.Fatalf("点击清除后搜索词应为空，实际 %q", st.navSearch)
+	if got := st.navSearch.Peek(); got != "" {
+		t.Fatalf("点击清除后搜索词应为空，实际 %q", got)
 	}
 	if _, ok := tt.Find("清除搜索"); ok {
 		t.Fatal("清空后不应再显示清除按钮")
@@ -100,7 +102,7 @@ func TestSettingsNavSearchClearable(t *testing.T) {
 func TestSettingsReset_CancelAutoFocus(t *testing.T) {
 	tt, st := newSettingsAdvancedTester(t)
 	openSettingsAdvancedPage(t, tt, st, "conversation")
-	waitFor(t, tt, func() bool { return tt.HasText("恢复本页默认") })
+	waitFor(t, tt, func() bool { return hasText(tt, "恢复本页默认") })
 
 	def := config.Defaults()
 	st.cfg.Session.QueueWhileRunning = !def.Session.QueueWhileRunning

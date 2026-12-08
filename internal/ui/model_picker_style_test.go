@@ -5,6 +5,7 @@ import (
 	"go/token"
 	"testing"
 
+	"github.com/egoist/mygo/ui"
 	"mcode/internal/testenv"
 )
 
@@ -76,7 +77,7 @@ func TestComposerQuotaPopoverOpensAndClosesOnOutsideClick(t *testing.T) {
 	})
 
 	// 选项可见：两个账号的窗口都在列表里。
-	if !tt.HasText("账号0") || !tt.HasText("账号1") {
+	if !hasText(tt, "账号0") || !hasText(tt, "账号1") {
 		t.Fatalf("弹层选项不可见，texts: %q", tt.Texts())
 	}
 	if _, ok := tt.Find("额度列表"); !ok {
@@ -85,7 +86,7 @@ func TestComposerQuotaPopoverOpensAndClosesOnOutsideClick(t *testing.T) {
 
 	// 额度条贴底，面板从锚点往上长；左上角与右上角都在面板之外。
 	for _, pt := range [][2]float32{{width - 2, 2}, {2, 2}} {
-		tt.ClickAt(pt[0], pt[1])
+		tt.ClickAt(ui.Point{X: pt[0], Y: pt[1]})
 		tt.Frame()
 		if _, ok := tt.Find("额度详情"); !ok {
 			break

@@ -18,8 +18,9 @@ var (
 	gitPRWindowMu       sync.Mutex
 	gitPRWindow         *mygo.Window
 	gitPRWindowOwner    *chatState
-	gitPRWindowServices ui.Services
+	gitPRWindowContext  *ui.Context
 	gitPRWindowClosing  bool
+	gitPRWindowOwnerSig = ui.NewSignal[*chatState](nil)
 )
 
 // gitPRWindowOpener 和 gitPRWindowCloser 是 openGitPRWindow / closeGitPRWindow 的出口，
@@ -54,12 +55,12 @@ func openGitPRWindowImpl(s *chatState) {
 			if prevOwner != s {
 				gitPRWindowOwner = s
 			}
-			services := gitPRWindowServices
 			gitPRWindowMu.Unlock()
 			if prevOwner != nil && prevOwner != s {
 				prevOwner.resetGitPRDialogState()
 			}
-			services.Invalidate()
+			gitPRWindowOwnerSig.Set(s)
+			s.invalidate()
 			if win.IsMinimized() {
 				win.Restore()
 			}
@@ -69,6 +70,7 @@ func openGitPRWindowImpl(s *chatState) {
 		}
 		gitPRWindowMu.Unlock()
 
+		gitPRWindowOwnerSig.Set(s)
 		var created *mygo.Window
 		created = mygo.NewWindow(mygo.WindowOptions{
 			Title:                "Pull Request",
@@ -80,9 +82,18 @@ func openGitPRWindowImpl(s *chatState) {
 			TrafficLightPosition: &mygo.Point{X: int(beeWindowTrafficX), Y: int(beeWindowTrafficY)},
 			TitleBarHeight:       hiddenTitleBarHeight(titleBarGOOS, int(beeWindowStripHeight)),
 			StateKey:             gitPRWindowStateKey,
-			Content: ui.View(func(c *ui.Context) {
-				setGitPRWindowServices(created, c.Services())
-				renderGitPRWindow(c, currentGitPRWindowOwner(s))
+			Content: ui.View(func() {
+				c := ui.Current()
+				markAuxiliaryUIContext(c)
+				setGitPRWindowContext(created, c)
+				ui.DynamicOn(gitPRWindowOwnerSig.Get, func(owner *chatState) {
+					if owner == nil {
+						owner = currentGitPRWindowOwner(s)
+					}
+					if owner != nil {
+						renderGitPRWindow(owner)
+					}
+				})
 			}),
 		})
 
@@ -125,8 +136,9 @@ func closeGitPRWindowImpl() {
 		gitPRWindowClosing = true
 		gitPRWindow = nil
 		gitPRWindowOwner = nil
-		gitPRWindowServices = ui.Services{}
+		gitPRWindowContext = nil
 		gitPRWindowMu.Unlock()
+		gitPRWindowOwnerSig.Set(nil)
 
 		win.Close()
 
@@ -150,8 +162,9 @@ func handleGitPRWindowClosed(win *mygo.Window, fallbackOwner *chatState) {
 	gitPRWindowClosing = true
 	gitPRWindow = nil
 	gitPRWindowOwner = nil
-	gitPRWindowServices = ui.Services{}
+	gitPRWindowContext = nil
 	gitPRWindowMu.Unlock()
+	gitPRWindowOwnerSig.Set(nil)
 
 	if owner != nil {
 		owner.closeGitPRDialog()
@@ -162,12 +175,22 @@ func handleGitPRWindowClosed(win *mygo.Window, fallbackOwner *chatState) {
 	gitPRWindowMu.Unlock()
 }
 
-func setGitPRWindowServices(win *mygo.Window, services ui.Services) {
+func setGitPRWindowContext(win *mygo.Window, c *ui.Context) {
 	gitPRWindowMu.Lock()
 	if gitPRWindow == win {
-		gitPRWindowServices = services
+		gitPRWindowContext = c
 	}
 	gitPRWindowMu.Unlock()
+}
+
+// isGitPRWindowContext 报告 c 是否属于独立 PR 窗口的渲染上下文。
+func isGitPRWindowContext(c *ui.Context) bool {
+	if c == nil {
+		return false
+	}
+	gitPRWindowMu.Lock()
+	defer gitPRWindowMu.Unlock()
+	return gitPRWindowContext == c
 }
 
 func currentGitPRWindowOwner(fallback *chatState) *chatState {
@@ -185,10 +208,21 @@ func invalidateGitPRWindow(s *chatState) {
 		return
 	}
 	gitPRWindowMu.Lock()
-	var services ui.Services
-	if gitPRWindow != nil && gitPRWindowOwner == s {
-		services = gitPRWindowServices
+	win := gitPRWindow
+	var ctx *ui.Context
+	if win != nil && gitPRWindowOwner == s {
+		ctx = gitPRWindowContext
 	}
 	gitPRWindowMu.Unlock()
-	services.Invalidate()
+	if ctx != nil {
+		// 调用方可能已持有 s.mu，投递后再查找 Git 面板状态。
+		ctx.Post(func() {
+			gitPRWindowMu.Lock()
+			current := gitPRWindow == win && gitPRWindowOwner == s && gitPRWindowContext == ctx
+			gitPRWindowMu.Unlock()
+			if current {
+				publishGitPaneAreaInContext(getGitPaneState(s), "pr", ctx)
+			}
+		})
+	}
 }

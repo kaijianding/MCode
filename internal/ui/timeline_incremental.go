@@ -24,11 +24,13 @@ type messageFingerprint struct {
 // makeMessageFingerprint 为单条消息生成变更指纹。
 func makeMessageFingerprint(m Message) messageFingerprint {
 	var todoInput string
-	if _, ok := todoItemsFromMessage(m); ok {
-		if m.ToolInput != "" {
-			todoInput = m.ToolInput
-		} else {
-			todoInput = m.Text
+	if mayHaveTodoItems(m) {
+		if _, ok := todoItemsFromMessage(m); ok {
+			if m.ToolInput != "" {
+				todoInput = m.ToolInput
+			} else {
+				todoInput = m.Text
+			}
 		}
 	}
 	return messageFingerprint{
@@ -119,17 +121,22 @@ func (s *chatState) rebuildTimelineIncremental(threadID string, messages []Messa
 	}
 	// 关闭「自动折叠思考内容」时，用户未显式设置过的工具组默认展开。
 	groupsOpen := !isAutoCollapseReasoningEnabled(s)
+	planDecisionTurns := planDecisionTurnSet(messages)
 	newFps := computeMessageFingerprints(messages)
+
+	oldRunningTurn := s.timelineSnapshotRunningTurn
+	hasTaskTiming := len(taskTimingIndexFor(s)) > 0
 
 	// 失效退回全量重建条件：
 	// 1. 快照不可用（历史 items 为空、历史指纹为空，或历史消息多于当前消息）；
 	// 2. 线程发生切换；
 	// 3. 工具组展开/折叠状态发生变化；
-	// 4. 工具组的默认展开值发生变化（切换「自动折叠思考内容」后首帧必须全量重建）。
+	// 4. 工具组的默认展开值发生变化（切换「自动折叠思考内容」后首帧必须全量重建）；
+	// 5. 存在报告续跑接管旧回合（taskTiming）且运行回合发生变化。
 	if len(s.timelineCacheItems) == 0 ||
 		len(s.timelineSnapshotMsgs) == 0 ||
 		s.timelineSnapshotThreadID != threadID ||
-		s.timelineSnapshotRunningTurn != runningTurn ||
+		(oldRunningTurn != runningTurn && hasTaskTiming) ||
 		len(s.timelineSnapshotMsgs) > len(messages) ||
 		s.timelineSnapshotGroupsOpen != groupsOpen ||
 		hasExpandedChanged(s.timelineSnapshotExpanded, expanded) {
@@ -150,6 +157,19 @@ func (s *chatState) rebuildTimelineIncremental(threadID string, messages []Messa
 		}
 	}
 
+	// 运行回合切换（空闲↔运行中或换回合）时，把受影响的旧/新运行回合纳入后缀重建，避免前缀 200+ 条退回全量。
+	if oldRunningTurn != runningTurn {
+		for i, m := range messages {
+			if (oldRunningTurn >= 0 && m.TurnIndex == oldRunningTurn) ||
+				(runningTurn >= 0 && m.TurnIndex == runningTurn) {
+				if diffMsgIdx == -1 || i < diffMsgIdx {
+					diffMsgIdx = i
+				}
+				break
+			}
+		}
+	}
+
 	if diffMsgIdx == -1 {
 		// 历史指纹全部吻合
 		if len(s.timelineSnapshotMsgs) == len(messages) {
@@ -163,10 +183,30 @@ func (s *chatState) rebuildTimelineIncremental(threadID string, messages []Messa
 	}
 
 	// 计算安全的独立重建起点：
-	// 活动消息（工具/推理）会与同回合活动消息聚合为组项，
+	// 1. 若变更后缀里新增或改动了 plan_decision，把同回合之前可能已升级的 exit_plan_mode 纳入重建；
+	// 2. 活动消息（工具/推理）会与同回合活动消息聚合为组项，
 	// 只要变更点前一条仍是活动消息，就需持续向前回退到整段活动消息的起始下标，
 	// 否则缓存前缀会把本应同组的推理/工具项拆开。
 	safeMsgStart := diffMsgIdx
+	if diffMsgIdx < len(messages) {
+		var decisionTurns map[int]bool
+		for _, m := range messages[diffMsgIdx:] {
+			if _, ok := parsePlanDecisionMessage(m); ok {
+				if decisionTurns == nil {
+					decisionTurns = make(map[int]bool)
+				}
+				decisionTurns[m.TurnIndex] = true
+			}
+		}
+		if len(decisionTurns) > 0 {
+			for i := 0; i < safeMsgStart; i++ {
+				if decisionTurns[messages[i].TurnIndex] {
+					safeMsgStart = i
+					break
+				}
+			}
+		}
+	}
 	for safeMsgStart > 0 && isActivityMessage(messages[safeMsgStart-1]) {
 		safeMsgStart--
 	}
@@ -197,20 +237,46 @@ func (s *chatState) rebuildTimelineIncremental(threadID string, messages []Messa
 		itemCutIdx, safeMsgStart = nextCut, nextStart
 	}
 
+	canFoldSuffixOnly := !hasTaskTiming && len(s.turnWorkFoldSkipIDs(threadID)) == 0
+	if canFoldSuffixOnly && oldRunningTurn != runningTurn {
+		for safeMsgStart < len(messages) && itemCutIdx > 0 {
+			prevTurn := prevItems[itemCutIdx-1].turnIndex
+			if prevTurn != messages[safeMsgStart].TurnIndex {
+				break
+			}
+			turnStart := safeMsgStart
+			for turnStart > 0 && messages[turnStart-1].TurnIndex == prevTurn {
+				turnStart--
+			}
+			nextCut, nextStart := cutTimelineAt(prevItems, stepBackHiddenMessages(messages, turnStart))
+			nextStart = stepBackHiddenMessages(messages, nextStart)
+			if nextCut >= itemCutIdx && nextStart >= safeMsgStart {
+				break
+			}
+			itemCutIdx, safeMsgStart = nextCut, nextStart
+		}
+	}
+
 	// 复制复用前半部分 items
 	reusedItems := make([]timelineItem, itemCutIdx)
 	copy(reusedItems, prevItems[:itemCutIdx])
 
 	// 对 safeMsgStart 之后的后缀消息生成新 items
 	suffixMessages := messages[safeMsgStart:]
-	suffixItems := buildTimelineItemsFiltered(suffixMessages, expanded, liveID, groupsOpen)
+	suffixItems := buildTimelineItemsFilteredWithDecisions(suffixMessages, expanded, liveID, groupsOpen, planDecisionTurns)
 	for i := range suffixItems {
 		suffixItems[i].msgIndex += safeMsgStart
 	}
 
-	result := append(reusedItems, suffixItems...)
 	s.timelineSnapshotGroupsOpen = groupsOpen
-	result = applyTurnWorkFold(s, threadID, result)
+	var result []timelineItem
+	if canFoldSuffixOnly && (itemCutIdx == 0 || len(suffixItems) == 0 || prevItems[itemCutIdx-1].turnIndex != suffixItems[0].turnIndex) {
+		foldedSuffix := applyTurnWorkFold(s, threadID, suffixItems)
+		result = append(reusedItems, foldedSuffix...)
+	} else {
+		result = append(reusedItems, suffixItems...)
+		result = applyTurnWorkFold(s, threadID, result)
+	}
 	s.timelineSnapshotRunningTurn = runningTurn
 	return result, newFps
 }

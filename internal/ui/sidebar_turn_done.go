@@ -3,6 +3,7 @@ package mcodeui
 import (
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -17,6 +18,8 @@ const (
 	turnDoneKindDone = "done"
 	// turnDoneKindFailed 表示这一轮以错误结束。
 	turnDoneKindFailed = "failed"
+	// turnDoneDotSize 是角标外圈点尺寸。
+	turnDoneDotSize float32 = 7
 )
 
 // turnDoneKindFromStatus 把后端给的回合终态映射成角标种类。
@@ -69,28 +72,26 @@ func (s *chatState) threadTurnFinished(threadID string) string {
 }
 
 // turnDoneColor 返回完成角标与标题的颜色：正常完成用强调色，报错的回合才用红色。
-func turnDoneColor(c *ui.Context, kind string) ui.Color {
+func turnDoneColor(kind string) style.Color {
 	if kind == turnDoneKindFailed {
-		return ThemeDanger(c)
+		return style.Palette.Danger
 	}
-	return ThemeAccent(c)
+	return style.Palette.Accent
 }
 
 // renderProviderIconDone 渲染会话行的供应商图标，并在右上角叠一个完成小圆点（颜色按结束状态取）。
 // 角标贴图标框内侧，不依赖 overflow，任何布局下都不会被裁掉；先铺一圈侧栏底色再造圆点，
 // 否则图标本身的鲜艳颜色会和圆点糊在一起。
-func renderProviderIconDone(c *ui.Context, key, provider string, size float32, kind string) {
-	ringColor := ThemeWindowBg(c)
-	dotColor := turnDoneColor(c, kind)
-	ui.Row(c.Key(key)).
-		Size(size, size).
-		Shrink(0).
-		AlignItems(ui.Center).
+func renderProviderIconDone(key, provider string, size float32, kind string) {
+	ringColor := style.Palette.Background
+	dotColor := turnDoneColor(kind)
+	ui.Row().Key(key).
+		Style(style.Width(size), style.Height(size), style.NoShrink(true), style.Align(style.Center)).
 		Children(func() {
-			renderProviderIcon(c, provider, size)
-			ui.Box(c.Key(key+"-dot")).
-				Size(7, 7).
-				Attach(ui.AnchorTopRight, ui.AnchorTopRight).
+			renderProviderIcon(provider, size)
+			ui.Box().Key(key+"-dot").
+				Style(style.Width(turnDoneDotSize), style.Height(turnDoneDotSize), style.Attach(
+					style.AnchorTopRight, style.AnchorTopRight)).
 				Draw(func(p *ui.Painter, r ui.Rect) {
 					p.Fill(r, ringColor, 3.5)
 					p.Fill(ui.Rect{X: r.X + 1, Y: r.Y + 1, W: 5, H: 5}, dotColor, 2.5)

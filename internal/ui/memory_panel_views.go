@@ -1,12 +1,14 @@
 package mcodeui
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
 
 	"mcode/internal/locale"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 )
@@ -143,24 +145,51 @@ func snapshotMemoryPanel(s *chatState) memoryPanelSnapshot {
 	}
 }
 
+func memoryProposalsEqual(a, b []MemoryProposal) bool {
+	return slices.EqualFunc(a, b, func(x, y MemoryProposal) bool {
+		return x.ID == y.ID && x.Title == y.Title && x.Content == y.Content &&
+			x.UnitType == y.UnitType && x.Importance == y.Importance &&
+			x.Source == y.Source && x.ThreadID == y.ThreadID &&
+			x.Scope == y.Scope && x.TargetMemoryID == y.TargetMemoryID &&
+			x.Error == y.Error && slices.Equal(x.Labels, y.Labels)
+	})
+}
+
+func memoryItemsEqual(a, b []MemoryItem) bool {
+	return slices.EqualFunc(a, b, func(x, y MemoryItem) bool {
+		return x.ID == y.ID && x.Title == y.Title && x.Content == y.Content &&
+			x.UnitType == y.UnitType && x.Importance == y.Importance &&
+			x.CreatedAt.Equal(y.CreatedAt)
+	})
+}
+
 // renderMemoryModal 在根层挂载记忆面板（680×600，居中卡片）。外层用 DialogBase，避免卡片外多一圈黑边。
-func renderMemoryModal(c *ui.Context, s *chatState) {
+func renderMemoryModal(s *chatState) {
 	st := getMemoryPanelState(s)
 	if st == nil {
 		return
 	}
-	memoryPanelMu.Lock()
-	open := st.open
-	loadedPath := st.projectPath
-	tab := st.tab
-	emptyQuery := strings.TrimSpace(st.searchQuery) == ""
-	memoryPanelMu.Unlock()
-	if !open {
-		modalDragReset(modalDragMemoryPanel)
-		return
+	if s.uiContext() == nil {
+		s.bindUIContext(ui.Current())
 	}
-	// 面板可能在项目列表异步加载完成前打开：路径就绪后补一次加载，避免一直停在空态。
-	if loadedPath == "" {
+	viewSig := headerUint64Signal(&memoryPanelMu, &st.viewPub)
+	readSnap := func() memoryPanelSnapshot {
+		viewSig.Get()
+		s.selectionSignal().Get()
+		sidebarSettingsSignal(s).Get()
+		return snapshotMemoryPanel(s)
+	}
+	syncProjectPath := func() {
+		memoryPanelMu.Lock()
+		open := st.open
+		loadedPath := st.projectPath
+		tab := st.tab
+		emptyQuery := strings.TrimSpace(st.searchQuery) == ""
+		memoryPanelMu.Unlock()
+		if !open || loadedPath != "" {
+			return
+		}
+		// 面板可能在项目列表异步加载完成前打开：路径就绪后补一次加载，避免一直停在空态。
 		if path := s.getSelectedProjectPath(); path != "" {
 			s.reloadMemoryProposals()
 			if tab == memoryTabSearch && emptyQuery {
@@ -169,57 +198,89 @@ func renderMemoryModal(c *ui.Context, s *chatState) {
 		}
 	}
 
-	windowWidth, windowHeight := c.Size()
-	width, height := modalResizeSize(modalDragMemoryPanel, min(MemoryPanelWidth, windowWidth-80), min(MemoryPanelHeight, windowHeight-80), min(360, max(0, windowWidth-modalDragPanelInset)), min(240, max(0, windowHeight-modalDragPanelInset)), windowWidth, windowHeight)
+	initSnap := snapshotMemoryPanel(s)
+	openSig := ui.NewSignal(initSnap.open)
+	ui.Watch(func() bool {
+		return readSnap().open
+	}, func(on, _ bool) {
+		if !on {
+			modalDragReset(modalDragMemoryPanel)
+		}
+		if openSig.Peek() != on {
+			openSig.Set(on)
+		}
+	})
+	ui.Watch(func() string {
+		if !openSig.Get() {
+			return ""
+		}
+		s.selectionSignal().Get()
+		s.catalogSignal().Get()
+		return s.getSelectedProjectPath()
+	}, func(path, _ string) {
+		if path != "" {
+			syncProjectPath()
+		}
+	})
+	ui.Watch(openSig.Get, func(on, prev bool) {
+		if prev && !on {
+			modalDragReset(modalDragMemoryPanel)
+			s.closeMemoryPanel()
+		}
+	})
 
-	Sheet(c, SheetProps{Key: modalDragMemoryPanel, CardKey: "memory-modal-card", Label: "memory-modal-card", Open: &open, Width: width, Height: height}, func() {
-		renderMemoryHeader(c, s)
-		renderMemoryTabs(c, s)
-		renderMemoryBody(c, s)
-		modalResizeGrips(c, modalDragMemoryPanel, width, height)
-	}).Clip()
-	if !open {
-		modalDragReset(modalDragMemoryPanel)
-		s.closeMemoryPanel()
-	}
+	winSize := ui.Current().Size()
+	Sheet(SheetProps{Key: modalDragMemoryPanel, CardKey: "memory-modal-card", Label: "memory-modal-card", Open: openSig}, func() {
+		ui.Column().
+			Style(
+				style.Width(func() float32 {
+					sz := winSize.Get()
+					w, _ := modalResizeSheetContentSize(modalDragMemoryPanel, min(MemoryPanelWidth, sz.Width-80), min(MemoryPanelHeight, sz.Height-80), min(360, max(0, sz.Width-modalDragPanelInset)), min(240, max(0, sz.Height-modalDragPanelInset)), sz.Width, sz.Height)
+					return w
+				}),
+				style.Height(func() float32 {
+					sz := winSize.Get()
+					_, h := modalResizeSheetContentSize(modalDragMemoryPanel, min(MemoryPanelWidth, sz.Width-80), min(MemoryPanelHeight, sz.Height-80), min(360, max(0, sz.Width-modalDragPanelInset)), min(240, max(0, sz.Height-modalDragPanelInset)), sz.Width, sz.Height)
+					return h
+				}),
+				style.Overflow(style.Clip),
+			).
+			Children(func() {
+				renderMemoryHeader(s)
+				renderMemoryTabs(s, readSnap)
+				renderMemoryBody(s, readSnap)
+				modalResizeGrips(modalDragMemoryPanel, MemoryPanelWidth, MemoryPanelHeight)
+			})
+	})
+
+	renderMemoryCreateDialog(s, readSnap)
 }
 
 // renderMemoryHeader 渲染头部（56 高）：图标块、标题与副标题、「完成」。
-func renderMemoryHeader(c *ui.Context, s *chatState) {
-	snap := snapshotMemoryPanel(s)
-	modalDragHandle(c, modalDragMemoryPanel, ui.Row(c.Key("memory-modal-header")).
-		Height(panelHeaderHeight).
-		FillWidth().
-		Padding(0, memoryModalPadding).
-		Gap(Space4).
-		AlignItems(ui.Center).
-		BorderWidth(0, 0, Hairline, 0).
-		BorderColor(ThemeBorder(c)).
+func renderMemoryHeader(s *chatState) {
+	modalDragHandle(modalDragMemoryPanel, ui.Row().Key("memory-modal-header").
+		Style(style.Height(panelHeaderHeight), style.Width(style.Fill), style.Padding(0, memoryModalPadding), style.Gap(Space4), style.Align(style.Center), style.BorderColor(style.Palette.Border), style.BorderWidth(0, 0, Hairline, 0)).
 		Children(func() {
-			ui.Row(c.Key("memory-header-icon")).
-				Size(ControlLG, ControlLG).
-				Radius(RadiusMD).
-				Center().
-				Background(ThemeAccent(c).Alpha(0.18)).
+			ui.Row().Key("memory-header-icon").
+				Style(style.Width(ControlLG), style.Height(ControlLG), style.Radius(RadiusMD), style.Align(style.Center), style.Justify(style.Center), style.Background(style.Palette.Accent.Alpha(0.18))).
 				Children(func() {
-					ui.Icon(c, IconBrain()).Size(IconMD, IconMD).TextColor(ThemeAccent(c))
+					ui.Icon(IconBrain()).Style(style.Width(IconMD), style.Height(IconMD), style.TextColor(style.Palette.Accent))
 				})
 
-			ui.Column(c.Key("memory-header-titles")).
-				Justify(ui.Center).
+			ui.Column().Key("memory-header-titles").
+				Style(style.Justify(style.Center)).
 				Children(func() {
-					ui.Text(c, locale.T("sideMemoryTitle")).
-						FontSize(uiFont(TypeProse)).
-						FontWeight(600).
-						TextColor(ThemePrimaryText(c))
+					ui.Text(locale.T("sideMemoryTitle")).
+						Style(style.FontSize(uiFontBind(TypeProse)), style.FontWeight(600), style.TextColor(style.Palette.Text))
 				})
 
-			ui.Spacer(c)
+			ui.Spacer()
 
-			Button(c.Key("memory-refresh-btn"), ButtonOpts{
+			Button(ButtonOpts{
 				Icon: IconRefreshCw(),
 				Text: locale.T("sideFileRefresh"),
 				OnClick: func() {
+					snap := snapshotMemoryPanel(s)
 					s.reloadMemoryProposals()
 					s.refreshPendingMemoryCount(true)
 					if snap.tab == memoryTabSearch {
@@ -233,51 +294,43 @@ func renderMemoryHeader(c *ui.Context, s *chatState) {
 					}
 				},
 				Variant: ButtonSecondary,
-			})
+			}).Key("memory-refresh-btn")
 
-			Button(c.Key("memory-done-btn"), ButtonOpts{
+			Button(ButtonOpts{
 				Text:    locale.T("commonDone"),
 				Variant: ButtonPrimary,
 				OnClick: func() { s.closeMemoryPanel() },
-			})
+			}).Key("memory-done-btn")
 		}))
 }
 
 // renderMemoryTabs 渲染三个标签页：待审、全部记忆、Working Memory。
-func renderMemoryTabs(c *ui.Context, s *chatState) {
-	snap := snapshotMemoryPanel(s)
-	allCount := 0
-	if snap.allLoaded && !snap.allLoading {
-		allCount = len(snap.allMemories)
-	}
-	ui.Row(c.Key("memory-modal-tabs")).
-		FillWidth().
-		Padding(Space3, memoryModalPadding).
-		Gap(Space2).
-		AlignItems(ui.Center).
-		BorderWidth(0, 0, Hairline, 0).
-		BorderColor(ThemeBorder(c)).
+func renderMemoryTabs(s *chatState, readSnap func() memoryPanelSnapshot) {
+	ui.Row().Key("memory-modal-tabs").
+		Style(style.Width(style.Fill), style.Padding(Space3, memoryModalPadding), style.Gap(Space2), style.Align(style.Center), style.BorderColor(style.Palette.Border), style.BorderWidth(0, 0, Hairline, 0)).
 		Children(func() {
-			renderMemoryTabButton(c, s, memoryTabPending, locale.T("sideMemoryTabPending"), snap.tab == memoryTabPending, snap.pendingCount)
-			renderMemoryTabButton(c, s, memoryTabSearch, locale.T("sideMemoryTabAll"), snap.tab == memoryTabSearch, allCount)
-			if snap.backend != "local" {
-				renderMemoryTabButton(c, s, memoryTabWorking, "Working Memory", snap.tab == memoryTabWorking, 0)
-			}
-			ui.Spacer(c)
-			ui.Text(c, snap.projectPath).
-				FontSize(uiFont(TypeCaption)).
-				Font("monospace").
-				SingleLine().
-				Shrink(1).
-				MinWidth(0).
-				TextColor(ThemeSecondaryText(c))
+			ui.Dynamic(func() {
+				snap := readSnap()
+				allCount := 0
+				if snap.allLoaded && !snap.allLoading {
+					allCount = len(snap.allMemories)
+				}
+				renderMemoryTabButton(s, memoryTabPending, locale.T("sideMemoryTabPending"), snap.tab == memoryTabPending, snap.pendingCount)
+				renderMemoryTabButton(s, memoryTabSearch, locale.T("sideMemoryTabAll"), snap.tab == memoryTabSearch, allCount)
+				if snap.backend != "local" {
+					renderMemoryTabButton(s, memoryTabWorking, "Working Memory", snap.tab == memoryTabWorking, 0)
+				}
+			})
+			ui.Spacer()
+			ui.Text(func() string { return readSnap().projectPath }).
+				Style(style.FontSize(uiFontBind(TypeCaption)), style.Font("monospace"), style.SingleLine(true), style.MinWidth(0), style.TextColor(style.Palette.TextMuted))
 		})
 }
 
 // renderMemoryTabButton 渲染单个标签页按钮，count>0 时显示数量徽标。
-func renderMemoryTabButton(c *ui.Context, s *chatState, tab int, label string, active bool, count int) {
-	TabButton(c, TabButtonProps{Key: "memory-tab-" + strconv.Itoa(tab), Label: label, Active: active}, func() {
-		ui.Text(c, label).FontSize(uiFont(TypeFootnote)).SingleLine().TextColor(ThemePrimaryText(c))
+func renderMemoryTabButton(s *chatState, tab int, label string, active bool, count int) {
+	TabButton(TabButtonProps{Key: "memory-tab-" + strconv.Itoa(tab), Label: label, Active: func() bool { return active }}, func() {
+		ui.Text(label).Style(style.FontSize(uiFontBind(TypeFootnote)), style.SingleLine(true), style.TextColor(style.Palette.Text))
 		if count > 0 {
 			tone := ToneNeutral
 			if active {
@@ -287,27 +340,29 @@ func renderMemoryTabButton(c *ui.Context, s *chatState, tab int, label string, a
 			if tab == memoryTabPending {
 				badgeKey = "memory-pending-count"
 			}
-			Badge(c, badgeKey, strconv.Itoa(count), tone)
+			Badge(badgeKey, strconv.Itoa(count), tone)
 		}
-	}).Height(memoryTabHeight).Gap(Space2).AlignItems(ui.Center).OnClick(func() { s.switchMemoryTab(tab) })
+	}).Style(style.Height(memoryTabHeight), style.Gap(Space2), style.Align(style.Center)).OnClick(func() { s.switchMemoryTab(tab) })
 }
 
 // renderMemoryBody 渲染当前标签页内容。
-func renderMemoryBody(c *ui.Context, s *chatState) {
-	snap := snapshotMemoryPanel(s)
-	switch snap.tab {
-	case memoryTabSearch:
-		renderMemorySearchTab(c, s, snap)
-	case memoryTabWorking:
-		renderMemoryWorkingTab(c, s, snap)
-	default:
-		renderMemoryPendingTab(c, s, snap)
-	}
+func renderMemoryBody(s *chatState, readSnap func() memoryPanelSnapshot) {
+	tabMemo := ui.NewMemo(func() int { return readSnap().tab })
+	ui.Dynamic(func() {
+		switch tabMemo.Get() {
+		case memoryTabSearch:
+			renderMemorySearchTab(s, readSnap)
+		case memoryTabWorking:
+			renderMemoryWorkingTab(s, readSnap)
+		default:
+			renderMemoryPendingTab(s, readSnap)
+		}
+	})
 }
 
 // renderMemoryErrorBanner 渲染红色错误条，带「忽略」。
-func renderMemoryErrorBanner(c *ui.Context, s *chatState, key, msg string) {
-	Banner(c, BannerProps{
+func renderMemoryErrorBanner(s *chatState, key, msg string) {
+	Banner(BannerProps{
 		Key:      "memory-error-banner-" + key,
 		Tone:     ToneDanger,
 		Text:     msg,
@@ -317,79 +372,79 @@ func renderMemoryErrorBanner(c *ui.Context, s *chatState, key, msg string) {
 }
 
 // renderMemoryPendingTab 渲染待审页：提议列表与底部「新建记忆」。
-func renderMemoryPendingTab(c *ui.Context, s *chatState, snap memoryPanelSnapshot) {
+func renderMemoryPendingTab(s *chatState, readSnap func() memoryPanelSnapshot) {
 	ms := getMemoryPanelState(s)
-	if ms != nil && takeMemoryListReset(ms, false) {
-		ms.pendingList = ui.ListState{}
-	}
-	ui.Column(c.Key("memory-pending-view")).Grow(1).MinHeight(0).FillWidth().Children(func() {
-		if snap.err != "" && !snap.creating {
-			renderMemoryErrorBanner(c, s, "panel", snap.err)
-		}
+	proposalsMemo := ui.NewMemoFunc(func() []MemoryProposal {
+		return readSnap().proposals
+	}, memoryProposalsEqual)
+	ui.Column().Key("memory-pending-view").Style(style.Grow(1), style.MinHeight(0), style.Width(style.Fill)).Children(func() {
+		ui.Dynamic(func() {
+			snap := readSnap()
+			if snap.err != "" && !snap.creating {
+				renderMemoryErrorBanner(s, "panel", snap.err)
+			}
+		})
 
-		if len(snap.proposals) == 0 {
-			ui.Column(c.Key("memory-pending-empty")).
-				Grow(1).
-				FillWidth().
-				Justify(ui.Center).
-				AlignItems(ui.Center).
-				Gap(Space3).
+		ui.Show(func() bool { return len(proposalsMemo.Get()) == 0 }, func() {
+			ui.Column().Key("memory-pending-empty").
+				Style(style.Grow(1), style.Width(style.Fill), style.Justify(style.Center), style.Align(style.Center), style.Gap(Space3)).
 				Children(func() {
-					if snap.loading {
-						LoadingIndicator(c, "memory-pending-loading", "", IconMD)
-						return
-					}
-					EmptyState(c, EmptyStateProps{Icon: IconBrain(), Title: locale.T("sideMemoryNoPendingTitle"), Description: locale.T("sideMemoryNoPendingDesc")})
+					ui.Dynamic(func() {
+						if readSnap().loading {
+							LoadingIndicator("memory-pending-loading", "", IconMD)
+							return
+						}
+						EmptyState(EmptyStateProps{Icon: IconBrain(), Title: locale.T("sideMemoryNoPendingTitle"), Description: locale.T("sideMemoryNoPendingDesc")})
+					})
 				})
-		} else if ms != nil {
-			ms.pendingList.Key = func(i int) any { return snap.proposals[i].ID }
-			ui.List(c.Key("memory-pending-list"), &ms.pendingList, len(snap.proposals), func(i int) {
-				renderMemoryProposalCard(c, s, snap, snap.proposals[i])
-			}).
-				Grow(1).
-				MinHeight(0).
-				FillWidth().
-				Gap(Space3).
-				Padding(memoryModalPadding)
-		}
-
-		ui.Row(c.Key("memory-pending-footer")).
-			FillWidth().
-			Padding(Space3, memoryModalPadding).
-			Gap(Space3).
-			AlignItems(ui.Center).
-			BorderWidth(Hairline, 0, 0, 0).
-			BorderColor(ThemeBorder(c)).
-			Children(func() {
-				ui.Text(c, locale.T("sideMemoryPendingCount", "count", len(snap.proposals))).
-					FontSize(uiFont(TypeCaption)).
-					TextColor(ThemeSecondaryText(c))
-				ui.Spacer(c)
-				if snap.backend != "local" {
-					distillText := locale.T("sideMemoryDistillThread")
-					if snap.distilling {
-						distillText = locale.T("sideMemoryDistilling")
+		})
+		if ms != nil {
+			ui.Show(func() bool { return len(proposalsMemo.Get()) > 0 }, func() {
+				list := ui.List(proposalsMemo, func(p MemoryProposal) string { return p.ID }, func(p MemoryProposal, _ ui.ListRow) {
+					renderMemoryProposalCard(s, readSnap, p)
+				}).Key("memory-pending-list").
+					Style(style.Grow(1), style.MinHeight(0), style.Width(style.Fill), style.Gap(Space3), style.Padding(memoryModalPadding))
+				if listEl, ok := any(list).(*ui.ListElement[MemoryProposal, string]); ok {
+					if takeMemoryListReset(ms, false) {
+						listEl.ScrollTo(0, style.Start)
 					}
-					Button(c.Key("memory-distill-btn"), ButtonOpts{
-						Icon:     IconSparkles(),
-						Text:     distillText,
-						Disabled: !snap.hasThread || snap.distilling,
-						OnClick:  func() { s.distillCurrentThread() },
-						Variant:  ButtonSecondary,
+					ui.Effect(func() {
+						_ = readSnap()
+						if takeMemoryListReset(ms, false) {
+							listEl.ScrollTo(0, style.Start)
+						}
 					})
 				}
-				Button(c.Key("memory-new-btn"), ButtonOpts{
+			})
+		}
+
+		ui.Row().Key("memory-pending-footer").
+			Style(style.Width(style.Fill), style.Padding(Space3, memoryModalPadding), style.Gap(Space3), style.Align(style.Center), style.BorderColor(style.Palette.Border), style.BorderWidth(Hairline, 0, 0, 0)).
+			Children(func() {
+				ui.Text(func() string {
+					return locale.T("sideMemoryPendingCount", "count", len(proposalsMemo.Get()))
+				}).Style(style.FontSize(uiFontBind(TypeCaption)), style.TextColor(style.Palette.TextMuted))
+				ui.Spacer()
+				ui.Show(func() bool { return readSnap().backend != "local" }, func() {
+					Button(ButtonOpts{
+						Icon: IconSparkles(),
+						Text: locale.T("sideMemoryDistillThread"),
+						Disabled: func() bool {
+							snap := readSnap()
+							return !snap.hasThread || snap.distilling
+						},
+						OnClick: func() { s.distillCurrentThread() },
+						Variant: ButtonSecondary,
+					}).Key("memory-distill-btn")
+				})
+				Button(ButtonOpts{
 					Icon:    IconPlus(),
 					Text:    locale.T("sideMemoryNew"),
 					Variant: ButtonPrimary,
 					OnClick: func() { s.requestCreateMemoryProposal() },
-				})
+				}).Key("memory-new-btn")
 			})
 	})
-
-	if snap.creating {
-		renderMemoryCreateDialog(c, s, snap)
-	}
 }
 
 // memoryUnitTypeOptions 是编辑区可选的固定记忆类型，顺序即展示顺序。
@@ -397,372 +452,357 @@ var memoryUnitTypeOptions = []string{"fact", "preference", "decision", "plan", "
 
 // renderMemoryProposalCard 渲染一张提议卡片：标题、类型、重要度、来源、线程、
 // 内容摘要（展开后编辑标题/内容/类型/重要度）、错误条，以及写入空间与「接受并写入」「拒绝」。
-func renderMemoryProposalCard(c *ui.Context, s *chatState, snap memoryPanelSnapshot, p MemoryProposal) {
-	expanded := snap.expanded == p.ID
-	busy := snap.busyID == p.ID
-	ui.Column(c.Key("memory-proposal-card-" + p.ID)).
-		FillWidth().
-		Padding(Space4).
-		Gap(Space3).
-		Radius(RadiusMD).
-		Background(ThemeOverlay(c, 0.22)).
+func renderMemoryProposalCard(s *chatState, readSnap func() memoryPanelSnapshot, p MemoryProposal) {
+	isExpanded := func() bool { return readSnap().expanded == p.ID }
+	isBusy := func() bool { return readSnap().busyID == p.ID }
+	ui.Column().Key("memory-proposal-card-"+p.ID).
+		Style(style.Width(style.Fill), style.Padding(Space4), style.Gap(Space3), style.Radius(RadiusMD), style.Background(style.Palette.Text.Alpha(0.22))).
 		Children(func() {
 			// 标题独占一行，点击展开编辑；长标题最多两行，不与元信息、按钮抢宽度。
-			ui.Row(c.Key("memory-proposal-header-" + p.ID)).
-				FillWidth().
-				Gap(Space3).
-				AlignItems(ui.Start).
+			ui.Row().Key("memory-proposal-header-"+p.ID).
+				Style(style.Width(style.Fill), style.Gap(Space3), style.Align(style.Start)).
 				Children(func() {
-					contextBaseButton(c, "memory-proposal-toggle-"+p.ID, p.Title).
-						FillWidth().
-						Grow(1).
-						Shrink(1).
-						MinWidth(0).
+					contextBaseButton("memory-proposal-toggle-"+p.ID, p.Title).
+						Style(contextBaseButtonStyle(), style.Width(style.Fill), style.Grow(1), style.MinWidth(0)).
 						OnClick(func() { s.toggleMemoryProposalExpand(p.ID) }).
 						Children(func() {
-							ui.Icon(c, IconBrain()).Size(IconSM, IconSM).Shrink(0).TextColor(ThemeAccent(c))
-							ui.Text(c, p.Title).
-								FontSize(uiFont(TypeFootnote)).
-								FontWeight(600).
-								MaxLines(2).
-								Grow(1).
-								Shrink(1).
-								MinWidth(0).
-								TextColor(ThemePrimaryText(c))
+							ui.Icon(IconBrain()).Style(style.Width(IconSM), style.Height(IconSM), style.NoShrink(true), style.TextColor(style.Palette.Accent))
+							ui.Text(p.Title).
+								Style(style.FontSize(uiFontBind(TypeFootnote)), style.FontWeight(600), style.MaxLines(2), style.Grow(1), style.MinWidth(0), style.TextColor(style.Palette.Text))
 						})
 				})
 
 			// 元信息允许换行，窄面板下收缩为多行而不是溢出卡片。
-			ui.Row(c.Key("memory-proposal-meta-" + p.ID)).
-				FillWidth().
-				Wrap().
-				Gap(Space2).
-				GapY(Space1).
-				AlignItems(ui.Center).
+			ui.Row().Key("memory-proposal-meta-"+p.ID).
+				Style(style.Width(style.Fill), style.Wrap(true), style.Gap(Space2), style.GapY(Space1), style.Align(style.Center)).
 				Children(func() {
-					memoryChip(c, memoryUnitTypeLabel(p.UnitType))
-					memoryChip(c, locale.T("sideMemoryImportanceValue", "value", formatImportance(p.Importance)))
-					memoryChip(c, memorySourceLabel(p.Source))
+					memoryChip(memoryUnitTypeLabel(p.UnitType))
+					memoryChip(locale.T("sideMemoryImportanceValue", "value", formatImportance(p.Importance)))
+					memoryChip(memorySourceLabel(p.Source))
 					threadText, threadLabel := memoryThreadChip(p.ThreadID)
-					memoryChipLabel(c, threadText, threadLabel)
+					memoryChipLabel(threadText, threadLabel)
 					if p.TargetMemoryID != "" {
-						memoryChip(c, locale.T("sideMemoryOverwriteBadge"))
+						memoryChip(locale.T("sideMemoryOverwriteBadge"))
 					}
 				})
 
 			if p.Error != "" {
-				Banner(c, BannerProps{
+				Banner(BannerProps{
 					Key:  "memory-proposal-error-" + p.ID,
 					Tone: ToneDanger,
 					Text: p.Error,
 				})
 			}
 
-			motionUnfoldBody(c, "memory-proposal-editor-unfold-"+p.ID, expanded, func() {
-				ui.Column(c.Key("memory-proposal-editor-wrap-" + p.ID)).FillWidth().Gap(Space3).Children(func() {
-					title := snap.editTitle
-					content := snap.editContent
-					unit := strings.TrimSpace(snap.editUnitType)
-					importance := snap.editImportance
-					contentRunes := utf8.RuneCountInString(content)
-					ui.Column(c.Key("memory-proposal-editor-" + p.ID)).FillWidth().Gap(Space3).Children(func() {
+			motionUnfoldBody("memory-proposal-editor-unfold-"+p.ID, isExpanded, func() {
+				initSnap := snapshotMemoryPanel(s)
+				titleSig := ui.NewSignal(initSnap.editTitle)
+				contentSig := ui.NewSignal(initSnap.editContent)
+				impSig := ui.NewSignal(initSnap.editImportance)
+				lastTitle := initSnap.editTitle
+				lastContent := initSnap.editContent
+				lastImp := initSnap.editImportance
+
+				ui.Watch(func() string { return readSnap().editTitle }, func(v, _ string) {
+					if v != lastTitle {
+						lastTitle = v
+						if titleSig.Peek() != v {
+							titleSig.Set(v)
+						}
+					}
+				})
+				watchChange(titleSig.Get, func(v, _ string) {
+					if v == lastTitle {
+						return
+					}
+					lastTitle = v
+					s.setMemoryEdit("title", v)
+				})
+
+				ui.Watch(func() string { return readSnap().editContent }, func(v, _ string) {
+					if v != lastContent {
+						lastContent = v
+						if contentSig.Peek() != v {
+							contentSig.Set(v)
+						}
+					}
+				})
+				watchChange(contentSig.Get, func(v, _ string) {
+					if v == lastContent {
+						return
+					}
+					lastContent = v
+					s.setMemoryEdit("content", v)
+				})
+
+				ui.Watch(func() string { return readSnap().editImportance }, func(v, _ string) {
+					if v != lastImp {
+						lastImp = v
+						if impSig.Peek() != v {
+							impSig.Set(v)
+						}
+					}
+				})
+				watchChange(impSig.Get, func(v, _ string) {
+					if v == lastImp {
+						return
+					}
+					lastImp = v
+					s.setMemoryEdit("importance", v)
+				})
+
+				ui.Column().Key("memory-proposal-editor-wrap-"+p.ID).Style(style.Width(style.Fill), style.Gap(Space3)).Children(func() {
+					ui.Column().Key("memory-proposal-editor-"+p.ID).Style(style.Width(style.Fill), style.Gap(Space3)).Children(func() {
 						// 已选合并目标时提醒：接受会用当前草稿覆盖已有记忆。
 						if p.TargetMemoryID != "" {
-							Banner(c, BannerProps{
+							Banner(BannerProps{
 								Key:  "memory-edit-target-hint-" + p.ID,
 								Tone: ToneWarning,
 								Text: locale.T("sideMemoryOverwriteHint"),
 							})
 						}
-						ui.TextInput(c.Key("memory-edit-title-"+p.ID), &title).
+						ui.TextInput(titleSig).
+							Key("memory-edit-title-" + p.ID).
 							Label(locale.T("sideMemoryFieldTitle")).
-							FillWidth().
-							OnChange(func() { s.setMemoryEdit("title", title) })
-						ui.TextArea(c.Key("memory-edit-content-"+p.ID), &content).
+							Style(style.Width(style.Fill))
+						ui.TextArea(contentSig).
+							Key("memory-edit-content-"+p.ID).
 							Label(locale.T("sideMemoryFieldContent")).
-							Height(memoryEditTextAreaHeight).
-							FillWidth().
-							FontSize(uiFont(TypeFootnote)).
-							Font("monospace").
-							LineHeight(1.4).
-							TextColor(ThemePrimaryText(c)).
-							OnChange(func() { s.setMemoryEdit("content", content) })
-						ui.Row(c.Key("memory-edit-count-" + p.ID)).
-							FillWidth().
-							Wrap().
-							Gap(Space3).
-							GapY(Space1).
-							AlignItems(ui.Center).
+							Style(style.Height(memoryEditTextAreaHeight), style.Width(style.Fill), style.FontSize(uiFontBind(TypeFootnote)), style.Font("monospace"), style.LineHeight(1.4), style.TextColor(style.Palette.Text))
+						ui.Row().Key("memory-edit-count-"+p.ID).
+							Style(style.Width(style.Fill), style.Wrap(true), style.Gap(Space3), style.GapY(Space1), style.Align(style.Center)).
 							Children(func() {
-								countColor := ThemeSecondaryText(c)
-								if contentRunes > 600 {
-									countColor = ThemeWarning(c)
+								contentRunes := func() int {
+									return utf8.RuneCountInString(contentSig.Get())
 								}
-								ui.Text(c, locale.T("sideMemoryCharCount", "count", contentRunes)).
-									FontSize(uiFont(TypeCaption)).
-									TextColor(countColor)
-								if contentRunes > 600 {
-									ui.Text(c, locale.T("sideMemoryCharLimitHint")).
-										FontSize(uiFont(TypeCaption)).
-										TextColor(ThemeWarning(c))
-								}
-								ui.Spacer(c).Grow(1).Shrink(1).MinWidth(0)
-								if snap.condensing {
-									LoadingIndicator(c, nil, "", IconSM)
-								}
+								ui.Text(func() string {
+									return locale.T("sideMemoryCharCount", "count", contentRunes())
+								}).Style(
+									style.FontSize(uiFontBind(TypeCaption)),
+									style.TextColor(style.Palette.TextMuted),
+									style.When(func() bool { return contentRunes() > 600 }, style.TextColor(style.Palette.Warning)),
+								)
+								ui.Show(func() bool { return contentRunes() > 600 }, func() {
+									ui.Text(locale.T("sideMemoryCharLimitHint")).
+										Style(style.FontSize(uiFontBind(TypeCaption)), style.TextColor(style.Palette.Warning))
+								})
+								ui.Spacer().Style(style.Grow(1), style.MinWidth(0))
+								ui.Show(func() bool { return readSnap().condensing }, func() {
+									LoadingIndicator(nil, "", IconSM)
+								})
 								condenseText := locale.T("sideMemoryAICondense")
 								if p.TargetMemoryID != "" {
 									condenseText = locale.T("sideMemoryAIMergeCondense")
 								}
-								Button(c.Key("memory-edit-condense-"+p.ID), ButtonOpts{
+								Button(ButtonOpts{
 									Text:     condenseText,
 									Size:     ControlXS,
-									Disabled: snap.condensing || busy,
+									Disabled: func() bool { return readSnap().condensing || isBusy() },
 									OnClick:  func() { s.condenseMemoryDraft() },
 									Variant:  ButtonSecondary,
-								}).Shrink(0)
-								if snap.condenseErr != "" {
-									ui.Text(c, snap.condenseErr).FontSize(uiFont(TypeCaption)).TextColor(ThemeDanger(c))
-								}
-							})
-						ui.Column(c.Key("memory-edit-unit-" + p.ID)).FillWidth().Gap(Space2).Children(func() {
-							ui.Text(c, locale.T("sideMemoryFieldType")).FontSize(uiFont(TypeCaption)).TextColor(ThemeSecondaryText(c))
-							ui.Row(c.Key("memory-edit-unit-options-" + p.ID)).
-								FillWidth().
-								Wrap().
-								Gap(Space2).
-								GapY(Space2).
-								AlignItems(ui.Center).
-								Children(func() {
-									for _, option := range memoryUnitTypeOptions {
-										unitOption := option
-										variant := ButtonSecondary
-										if unitOption == unit {
-											variant = ButtonPrimary
-										}
-										Button(c.Key("memory-edit-unit-"+p.ID+"-"+unitOption), ButtonOpts{
-											Text:     memoryUnitTypeLabel(unitOption),
-											Variant:  variant,
-											Size:     ControlXS,
-											Disabled: busy,
-											OnClick: func() {
-												s.setMemoryEdit("unit", unitOption)
-												s.invalidate()
-											},
-										}).Shrink(0)
-									}
+								}).Key("memory-condense-btn-" + p.ID).Style(style.NoShrink(true))
+								ui.Show(func() bool { return readSnap().condenseErr != "" }, func() {
+									ui.Text(func() string { return readSnap().condenseErr }).
+										Style(style.FontSize(uiFontBind(TypeCaption)), style.TextColor(style.Palette.Danger))
 								})
+							})
+						ui.Column().Key("memory-edit-unit-"+p.ID).Style(style.Width(style.Fill), style.Gap(Space2)).Children(func() {
+							ui.Text(locale.T("sideMemoryFieldType")).Style(style.FontSize(uiFontBind(TypeCaption)), style.TextColor(style.Palette.TextMuted))
+							ui.Dynamic(func() {
+								unit := strings.TrimSpace(readSnap().editUnitType)
+								ui.Row().Key("memory-edit-unit-options-"+p.ID).
+									Style(style.Width(style.Fill), style.Wrap(true), style.Gap(Space2), style.GapY(Space2), style.Align(style.Center)).
+									Children(func() {
+										for _, option := range memoryUnitTypeOptions {
+											unitOption := option
+											variant := ButtonSecondary
+											if unitOption == unit {
+												variant = ButtonPrimary
+											}
+											Button(ButtonOpts{
+												Text:     memoryUnitTypeLabel(unitOption),
+												Variant:  variant,
+												Size:     ControlXS,
+												Disabled: isBusy,
+												OnClick: func() {
+													s.setMemoryEdit("unit", unitOption)
+													s.invalidate()
+												},
+											}).Key("memory-edit-unit-" + p.ID + "-" + unitOption).Style(style.NoShrink(true))
+										}
+									})
+							})
 						})
 						if len(p.Labels) > 0 {
-							ui.Row(c.Key("memory-edit-labels-" + p.ID)).
-								FillWidth().
-								Wrap().
-								Gap(Space2).
-								GapY(Space1).
-								AlignItems(ui.Center).
+							ui.Row().Key("memory-edit-labels-"+p.ID).
+								Style(style.Width(style.Fill), style.Wrap(true), style.Gap(Space2), style.GapY(Space1), style.Align(style.Center)).
 								Children(func() {
-									ui.Text(c, locale.T("sideMemoryFieldTags")).FontSize(uiFont(TypeCaption)).TextColor(ThemeSecondaryText(c))
+									ui.Text(locale.T("sideMemoryFieldTags")).Style(style.FontSize(uiFontBind(TypeCaption)), style.TextColor(style.Palette.TextMuted))
 									for _, label := range p.Labels {
-										memoryChip(c, label)
+										memoryChip(label)
 									}
 								})
 						}
-						ui.Row(c.Key("memory-edit-actions-" + p.ID)).
-							FillWidth().
-							Wrap().
-							Gap(Space3).
-							GapY(Space2).
-							AlignItems(ui.Center).
+						ui.Row().Key("memory-edit-actions-"+p.ID).
+							Style(style.Width(style.Fill), style.Wrap(true), style.Gap(Space3), style.GapY(Space2), style.Align(style.Center)).
 							Children(func() {
-								ui.TextInput(c.Key("memory-edit-importance-"+p.ID), &importance).
-									Label(locale.T("sideMemoryImportanceLabel")).
+								ui.TextInput(impSig).
 									Placeholder("0.5").
-									Width(140).
-									Shrink(0).
-									OnChange(func() { s.setMemoryEdit("importance", importance) })
-								ui.Spacer(c).Grow(1).Shrink(1).MinWidth(0)
-								Button(c.Key("memory-edit-save-"+p.ID), ButtonOpts{
+									Key("memory-edit-importance-"+p.ID).
+									Label(locale.T("sideMemoryImportanceLabel")).
+									Style(style.Width(140), style.NoShrink(true))
+								ui.Spacer().Style(style.Grow(1), style.MinWidth(0))
+								Button(ButtonOpts{
 									Text:     locale.T("sideMemorySaveEdits"),
 									Variant:  ButtonPrimary,
-									Disabled: busy,
+									Disabled: isBusy,
 									OnClick:  func() { s.saveMemoryProposalEdits() },
-								}).Shrink(0)
-								Button(c.Key("memory-edit-collapse-"+p.ID), ButtonOpts{
+								}).Key("memory-save-edits-btn-" + p.ID).Style(style.NoShrink(true))
+								Button(ButtonOpts{
 									Text:    locale.T("sideSidebarCollapse"),
 									OnClick: func() { s.toggleMemoryProposalExpand(p.ID) },
 									Variant: ButtonSecondary,
-								}).Shrink(0)
+								}).Key("memory-collapse-btn-" + p.ID).Style(style.NoShrink(true))
 							})
 					})
 					// 相似记忆区块放在编辑区下方，供一键设为合并目标。
-					renderMemorySimilarBlock(c, s, snap, p, busy)
+					ui.Dynamic(func() {
+						snap := readSnap()
+						renderMemorySimilarBlock(s, snap, p, snap.busyID == p.ID)
+					})
 				})
 			})
-			if !expanded {
-				contextBaseButton(c, "memory-proposal-summary-"+p.ID, locale.T("sideMemoryExpandEdit", "title", p.Title)).
-					FillWidth().
-					AlignItems(ui.Start).
+			ui.Show(func() bool { return !isExpanded() }, func() {
+				contextBaseButton("memory-proposal-summary-"+p.ID, locale.T("sideMemoryExpandEdit", "title", p.Title)).
+					Style(contextBaseButtonStyle(), style.Width(style.Fill), style.Align(style.Start)).
 					OnClick(func() { s.toggleMemoryProposalExpand(p.ID) }).
 					Children(func() {
-						ui.Text(c, p.Content).
-							FontSize(uiFont(TypeCaption)).
-							Font("monospace").
-							MaxLines(2).
-							FillWidth().
-							TextColor(ThemeSecondaryText(c))
+						ui.Text(p.Content).
+							Style(style.FontSize(uiFontBind(TypeCaption)), style.Font("monospace"), style.MaxLines(2), style.Width(style.Fill), style.TextColor(style.Palette.TextMuted))
 					})
-			}
+			})
 
 			// 写入空间与操作按钮单独一行：左侧两个选项始终可见，右侧按钮不收缩。
-			ui.Row(c.Key("memory-proposal-actions-" + p.ID)).
-				FillWidth().
-				Wrap().
-				Gap(Space2).
-				GapY(Space2).
-				AlignItems(ui.Center).
+			ui.Row().Key("memory-proposal-actions-"+p.ID).
+				Style(style.Width(style.Fill), style.Wrap(true), style.Gap(Space2), style.GapY(Space2), style.Align(style.Center)).
 				Children(func() {
 					if p.TargetMemoryID == "" {
-						ui.Text(c, locale.T("sideMemoryWriteTo")).FontSize(uiFont(TypeCaption)).Shrink(0).TextColor(ThemeSecondaryText(c))
-						renderMemoryScopeOption(c, s, p, memoryScopeProject, locale.T("sideMemoryScopeProject"), busy)
-						renderMemoryScopeOption(c, s, p, memoryScopeGlobal, locale.T("sideMemoryScopeGlobal"), busy)
+						ui.Text(locale.T("sideMemoryWriteTo")).Style(style.FontSize(uiFontBind(TypeCaption)), style.NoShrink(true), style.TextColor(style.Palette.TextMuted))
+						renderMemoryScopeOption(s, p, memoryScopeProject, locale.T("sideMemoryScopeProject"), isBusy)
+						renderMemoryScopeOption(s, p, memoryScopeGlobal, locale.T("sideMemoryScopeGlobal"), isBusy)
 					}
-					ui.Spacer(c).Grow(1).Shrink(1).MinWidth(0)
+					ui.Spacer().Style(style.Grow(1), style.MinWidth(0))
 
-					editText := locale.T("sideMemoryViewEdit")
-					if expanded {
-						editText = locale.T("sideSidebarCollapse")
+					editText := func() string {
+						if isExpanded() {
+							return locale.T("sideSidebarCollapse")
+						}
+						return locale.T("sideMemoryViewEdit")
 					}
-					Button(c.Key("memory-proposal-edit-"+p.ID), ButtonOpts{
-						Text:    editText,
-						OnClick: func() { s.toggleMemoryProposalExpand(p.ID) },
-						Variant: ButtonSecondary,
-					}).Shrink(0)
-					if busy {
-						LoadingIndicator(c, nil, "", IconSM)
-					}
-					Button(c.Key("memory-proposal-reject-"+p.ID), ButtonOpts{
+					ui.Dynamic(func() {
+						Button(ButtonOpts{
+							Text:    editText(),
+							OnClick: func() { s.toggleMemoryProposalExpand(p.ID) },
+							Variant: ButtonSecondary,
+						}).Key("memory-view-edit-btn-" + p.ID).Style(style.NoShrink(true))
+					})
+					ui.Show(isBusy, func() {
+						LoadingIndicator(nil, "", IconSM)
+					})
+					Button(ButtonOpts{
 						Icon:     IconX(),
 						Text:     locale.T("sideMemoryReject"),
 						Variant:  ButtonDanger,
-						Disabled: busy,
+						Disabled: isBusy,
 						OnClick:  func() { s.rejectMemoryProposal(p.ID) },
-					}).Shrink(0)
-					Button(c.Key("memory-proposal-accept-"+p.ID), ButtonOpts{
+					}).Key("memory-reject-btn-" + p.ID).Style(style.NoShrink(true))
+					Button(ButtonOpts{
 						Icon:     IconCheck(),
 						Text:     locale.T("sideMemoryAcceptWrite"),
 						Variant:  ButtonPrimary,
-						Disabled: busy,
+						Disabled: isBusy,
 						OnClick:  func() { s.acceptMemoryProposal(p.ID) },
-					}).Shrink(0)
+					}).Key("memory-accept-btn-" + p.ID).Style(style.NoShrink(true))
 				})
 		})
 }
 
 // renderMemorySimilarBlock 渲染「相似的已有记忆」：加载中显示 spinner，无结果显示空态，
 // 否则逐条列出标题、内容前两行与类型，并在右侧提供设为/取消合并目标的按钮。
-func renderMemorySimilarBlock(c *ui.Context, s *chatState, snap memoryPanelSnapshot, p MemoryProposal, busy bool) {
+func renderMemorySimilarBlock(s *chatState, snap memoryPanelSnapshot, p MemoryProposal, busy bool) {
 	if snap.similarFor != p.ID {
 		return
 	}
-	ui.Column(c.Key("memory-similar-" + p.ID)).FillWidth().Gap(Space2).Children(func() {
-		ui.Text(c, locale.T("sideMemorySimilarTitle")).FontSize(uiFont(TypeCaption)).FontWeight(600).TextColor(ThemeSecondaryText(c))
+	ui.Column().Key("memory-similar-"+p.ID).Style(style.Width(style.Fill), style.Gap(Space2)).Children(func() {
+		ui.Text(locale.T("sideMemorySimilarTitle")).Style(style.FontSize(uiFontBind(TypeCaption)), style.FontWeight(600), style.TextColor(style.Palette.TextMuted))
 		switch {
 		case snap.similarLoading:
-			ui.Row(c.Key("memory-similar-loading-" + p.ID)).
-				FillWidth().
-				Gap(Space2).
-				AlignItems(ui.Center).
+			ui.Row().Key("memory-similar-loading-"+p.ID).
+				Style(style.Width(style.Fill), style.Gap(Space2), style.Align(style.Center)).
 				Children(func() {
-					LoadingIndicator(c, nil, locale.T("sideMemorySearchingSimilar"), IconSM).Grow(1).Shrink(1).MinWidth(0)
+					LoadingIndicator(nil, locale.T("sideMemorySearchingSimilar"), IconSM).Style(style.Grow(1), style.MinWidth(0))
 				})
 		case snap.similarErr != "":
-			ui.Text(c, snap.similarErr).FontSize(uiFont(TypeCaption)).FillWidth().TextColor(ThemeDanger(c))
+			ui.Text(snap.similarErr).Style(style.FontSize(uiFontBind(TypeCaption)), style.Width(style.Fill), style.TextColor(style.Palette.Danger))
 		case len(snap.similarItems) == 0:
-			ui.Text(c, locale.T("sideMemoryNoSimilar")).FontSize(uiFont(TypeCaption)).FillWidth().TextColor(ThemeSecondaryText(c))
+			ui.Text(locale.T("sideMemoryNoSimilar")).Style(style.FontSize(uiFontBind(TypeCaption)), style.Width(style.Fill), style.TextColor(style.Palette.TextMuted))
 		default:
 			for _, item := range snap.similarItems {
-				renderMemorySimilarItem(c, s, p, item, busy)
+				renderMemorySimilarItem(s, p, item, busy)
 			}
 		}
 	})
 }
 
 // renderMemorySimilarItem 渲染一条相似记忆；已选为合并目标时改为 accent 文字加「取消合并」。
-func renderMemorySimilarItem(c *ui.Context, s *chatState, p MemoryProposal, item MemoryItem, busy bool) {
+func renderMemorySimilarItem(s *chatState, p MemoryProposal, item MemoryItem, busy bool) {
 	selected := p.TargetMemoryID != "" && p.TargetMemoryID == item.ID
-	ui.Row(c.Key("memory-similar-item-"+p.ID+"-"+item.ID)).
-		FillWidth().
-		Padding(Space2, Space3).
-		Gap(Space3).
-		AlignItems(ui.Start).
-		Radius(RadiusSM).
-		Background(ThemeOverlay(c, 0.16)).
+	ui.Row().Key("memory-similar-item-"+p.ID+"-"+item.ID).
+		Style(style.Width(style.Fill), style.Padding(Space2, Space3), style.Gap(Space3), style.Align(style.Start), style.Radius(RadiusSM), style.Background(style.Palette.Text.Alpha(0.16))).
 		Children(func() {
-			ui.Column(c.Key("memory-similar-body-" + p.ID + "-" + item.ID)).
-				Grow(1).
-				Shrink(1).
-				MinWidth(0).
-				Gap(Space1).
+			ui.Column().Key("memory-similar-body-"+p.ID+"-"+item.ID).
+				Style(style.Grow(1), style.MinWidth(0), style.Gap(Space1)).
 				Children(func() {
-					ui.Text(c, item.Title).
-						FontSize(uiFont(TypeCaption)).
-						FontWeight(600).
-						SingleLine().
-						FillWidth().
-						Shrink(1).
-						MinWidth(0).
-						TextColor(ThemePrimaryText(c))
-					ui.Text(c, item.Content).
-						FontSize(uiFont(TypeCaption)).
-						Font("monospace").
-						MaxLines(2).
-						FillWidth().
-						Shrink(1).
-						MinWidth(0).
-						TextColor(ThemeSecondaryText(c))
-					ui.Row(c.Key("memory-similar-meta-" + p.ID + "-" + item.ID)).
-						FillWidth().
-						Wrap().
-						Gap(Space2).
-						GapY(Space1).
-						AlignItems(ui.Center).
+					ui.Text(item.Title).
+						Style(style.FontSize(uiFontBind(TypeCaption)), style.FontWeight(600), style.SingleLine(true), style.Width(style.Fill), style.MinWidth(0), style.TextColor(style.Palette.Text))
+
+					ui.Text(item.Content).
+						Style(style.FontSize(uiFontBind(TypeCaption)), style.Font("monospace"), style.MaxLines(2), style.Width(style.Fill), style.MinWidth(0), style.TextColor(style.Palette.TextMuted))
+
+					ui.Row().Key("memory-similar-meta-"+p.ID+"-"+item.ID).
+						Style(style.Width(style.Fill), style.Wrap(true), style.Gap(Space2), style.GapY(Space1), style.Align(style.Center)).
 						Children(func() {
-							memoryChip(c, memoryUnitTypeLabel(item.UnitType))
+							memoryChip(memoryUnitTypeLabel(item.UnitType))
 						})
 				})
-			ui.Column(c.Key("memory-similar-action-" + p.ID + "-" + item.ID)).
-				Shrink(0).
-				Gap(Space1).
-				AlignItems(ui.End).
+			ui.Column().Key("memory-similar-action-"+p.ID+"-"+item.ID).
+				Style(style.NoShrink(true), style.Gap(Space1), style.Align(style.End)).
 				Children(func() {
 					if selected {
-						ui.Text(c, locale.T("sideMemorySelectedMergeTarget")).
-							FontSize(uiFont(TypeCaption)).
-							SingleLine().
-							Shrink(0).
-							TextColor(ThemeAccent(c))
-						Button(c.Key("memory-similar-clear-"+p.ID+"-"+item.ID), ButtonOpts{
+						ui.Text(locale.T("sideMemorySelectedMergeTarget")).
+							Style(style.FontSize(uiFontBind(TypeCaption)), style.SingleLine(true), style.NoShrink(true), style.TextColor(style.Palette.Accent))
+						Button(ButtonOpts{
 							Text:     locale.T("sideMemoryCancelMerge"),
 							Size:     ControlSM,
-							Disabled: busy,
+							Disabled: func() bool { return busy },
 							OnClick:  func() { s.setMemoryProposalTarget(p.ID, "") },
 							Variant:  ButtonSecondary,
-						}).Shrink(0)
+						}).Key("memory-cancel-merge-btn-" + p.ID + "-" + item.ID).Style(style.NoShrink(true))
 						return
 					}
-					Button(c.Key("memory-similar-target-"+p.ID+"-"+item.ID), ButtonOpts{
+					Button(ButtonOpts{
 						Text:     locale.T("sideMemoryMergeIntoThis"),
 						Size:     ControlSM,
-						Disabled: busy,
+						Disabled: func() bool { return busy },
 						OnClick:  func() { s.setMemoryProposalTarget(p.ID, item.ID) },
 						Variant:  ButtonSecondary,
-					}).Shrink(0)
+					}).Key("memory-merge-btn-" + p.ID + "-" + item.ID).Style(style.NoShrink(true))
 				})
 		})
 }
 
 // renderMemoryScopeOption 渲染写入空间的单个选项：选中项用主色高亮，点击未选中项才切换。
-func renderMemoryScopeOption(c *ui.Context, s *chatState, p MemoryProposal, scope, text string, busy bool) {
+func renderMemoryScopeOption(s *chatState, p MemoryProposal, scope, text string, busy func() bool) {
 	selected := (p.Scope == memoryScopeGlobal) == (scope == memoryScopeGlobal)
 	variant := ButtonSecondary
 	if selected {
@@ -778,17 +818,17 @@ func renderMemoryScopeOption(c *ui.Context, s *chatState, p MemoryProposal, scop
 	if !selected {
 		props.OnClick = func() { s.toggleMemoryProposalScope(p.ID) }
 	}
-	Button(c.Key("memory-proposal-scope-"+scope+"-"+p.ID), props).Shrink(0)
+	Button(props).Key("memory-scope-" + p.ID + "-" + scope).Style(style.NoShrink(true))
 }
 
 // memoryChip 渲染一枚只读元信息徽标。
-func memoryChip(c *ui.Context, text string) {
-	memoryChipLabel(c, text, text)
+func memoryChip(text string) {
+	memoryChipLabel(text, text)
 }
 
 // memoryChipLabel 渲染徽标，并单独指定悬停/无障碍名称（用于完整线程 ID 等）。
-func memoryChipLabel(c *ui.Context, text, label string) {
-	chip := Badge(c, nil, text, ToneNeutral)
+func memoryChipLabel(text, label string) {
+	chip := Badge(nil, text, ToneNeutral)
 	if label != "" {
 		chip.Label(label)
 	}
@@ -858,193 +898,295 @@ func memoryThreadChip(threadID string) (text, label string) {
 }
 
 // renderMemoryCreateDialog 渲染「新建记忆」表单（来源记为用户，仍需接受后才写入）。
-func renderMemoryCreateDialog(c *ui.Context, s *chatState, snap memoryPanelSnapshot) {
-	title := snap.newTitle
-	content := snap.newContent
-	unit := snap.newUnitType
-	winW, winH := c.Size()
-	width, height := modalResizeSize(modalDragMemoryCreate, 480, 450, min(360, max(0, winW-modalDragPanelInset)), min(240, max(0, winH-modalDragPanelInset)), winW, winH)
-	open := true
-	Sheet(c, SheetProps{Key: modalDragMemoryCreate, CardKey: "memory-create-card", Label: "memory-create-card", Open: &open, Width: width, Height: height}, func() {
-		ui.Column(c).
-			FillWidth().Grow(1).
-			Padding(Space5).
-			Gap(Space4).
-			Children(func() {
-				modalDragHandle(c, modalDragMemoryCreate, ui.Row(c.Key("memory-create-title-row")).FillWidth().Children(func() {
-					ui.Text(c, locale.T("sideMemoryNew")).FontSize(uiFont(TypeTitle)).FontWeight(600).TextColor(ThemePrimaryText(c))
-				}))
-				TextField(c, TextFieldProps{Key: "memory-new-title", Value: &title, Label: locale.T("sideMemoryFieldTitle"), Placeholder: locale.T("sideMemoryNewTitlePlaceholder"), FillWidth: true, AutoFocus: true, OnChange: func(value string) { s.setMemoryNewField("title", value) }})
-				ui.TextArea(c.Key("memory-new-content"), &content).
-					Label(locale.T("sideMemoryFieldContent")).
-					Height(max(40, height-330)).
-					FillWidth().
-					FontSize(uiFont(TypeFootnote)).
-					Font("monospace").
-					LineHeight(1.4).
-					TextColor(ThemePrimaryText(c)).
-					OnChange(func() { s.setMemoryNewField("content", content) })
-				TextField(c, TextFieldProps{Key: "memory-new-unit", Value: &unit, Label: locale.T("sideMemoryFieldType"), Placeholder: "fact / insight / preference", FillWidth: true, OnChange: func(value string) { s.setMemoryNewField("unit", value) }})
-				if snap.err != "" {
-					ui.Text(c, snap.err).FontSize(uiFont(TypeFootnote)).TextColor(ThemeDanger(c)).FillWidth()
+func renderMemoryCreateDialog(s *chatState, readSnap func() memoryPanelSnapshot) {
+	creatingSig := ui.NewSignal(snapshotMemoryPanel(s).creating)
+	ui.Watch(func() bool {
+		return readSnap().creating
+	}, func(on, _ bool) {
+		if creatingSig.Peek() != on {
+			creatingSig.Set(on)
+		}
+	})
+	ui.Watch(creatingSig.Get, func(on, prev bool) {
+		if prev && !on {
+			modalDragReset(modalDragMemoryCreate)
+			if readSnap().creating {
+				s.cancelCreateMemoryProposal()
+			}
+		}
+	})
+
+	winSize := ui.Current().Size()
+	Sheet(SheetProps{Key: modalDragMemoryCreate, CardKey: "memory-create-card", Label: "memory-create-card", Open: creatingSig}, func() {
+		initSnap := snapshotMemoryPanel(s)
+		titleSig := ui.NewSignal(initSnap.newTitle)
+		contentSig := ui.NewSignal(initSnap.newContent)
+		unitSig := ui.NewSignal(initSnap.newUnitType)
+		lastTitle, lastContent, lastUnit := initSnap.newTitle, initSnap.newContent, initSnap.newUnitType
+
+		ui.Watch(func() string { return readSnap().newTitle }, func(v, _ string) {
+			if v != lastTitle {
+				lastTitle = v
+				if titleSig.Peek() != v {
+					titleSig.Set(v)
 				}
-				FormActions(c, "memory-create-actions", func() {
-					Button(c.Key("memory-create-cancel-btn"), ButtonOpts{
+			}
+		})
+		watchChange(titleSig.Get, func(v, _ string) {
+			if v != lastTitle {
+				lastTitle = v
+				s.setMemoryNewField("title", v)
+			}
+		})
+		ui.Watch(func() string { return readSnap().newContent }, func(v, _ string) {
+			if v != lastContent {
+				lastContent = v
+				if contentSig.Peek() != v {
+					contentSig.Set(v)
+				}
+			}
+		})
+		watchChange(contentSig.Get, func(v, _ string) {
+			if v != lastContent {
+				lastContent = v
+				s.setMemoryNewField("content", v)
+			}
+		})
+		ui.Watch(func() string { return readSnap().newUnitType }, func(v, _ string) {
+			if v != lastUnit {
+				lastUnit = v
+				if unitSig.Peek() != v {
+					unitSig.Set(v)
+				}
+			}
+		})
+		watchChange(unitSig.Get, func(v, _ string) {
+			if v != lastUnit {
+				lastUnit = v
+				s.setMemoryNewField("unit", v)
+			}
+		})
+
+		ui.Column().
+			Style(
+				style.Width(func() float32 {
+					sz := winSize.Get()
+					w, _ := modalResizeSize(modalDragMemoryCreate, 480, 450, min(360, max(0, sz.Width-modalDragPanelInset)), min(240, max(0, sz.Height-modalDragPanelInset)), sz.Width, sz.Height)
+					return w
+				}),
+				style.Height(func() float32 {
+					sz := winSize.Get()
+					_, h := modalResizeSize(modalDragMemoryCreate, 480, 450, min(360, max(0, sz.Width-modalDragPanelInset)), min(240, max(0, sz.Height-modalDragPanelInset)), sz.Width, sz.Height)
+					return h
+				}),
+				style.Grow(1),
+				style.Padding(Space5),
+				style.Gap(Space4),
+			).
+			Children(func() {
+				modalDragHandle(modalDragMemoryCreate, ui.Row().Key("memory-create-title-row").Style(style.Width(style.Fill)).Children(func() {
+					ui.Text(locale.T("sideMemoryNew")).Style(style.FontSize(uiFontBind(TypeTitle)), style.FontWeight(600), style.TextColor(style.Palette.Text))
+				}))
+				TextField(TextFieldProps{Key: "memory-new-title", Value: titleSig, Label: locale.T("sideMemoryFieldTitle"), Placeholder: locale.T("sideMemoryNewTitlePlaceholder"), FillWidth: true, AutoFocus: true, OnChange: func(value string) {
+					lastTitle = value
+					s.setMemoryNewField("title", value)
+				}})
+				ui.TextArea(contentSig).
+					Key("memory-new-content").
+					Label(locale.T("sideMemoryFieldContent")).
+					Style(
+						style.Height(func() float32 {
+							sz := winSize.Get()
+							_, height := modalResizeSize(modalDragMemoryCreate, 480, 450, min(360, max(0, sz.Width-modalDragPanelInset)), min(240, max(0, sz.Height-modalDragPanelInset)), sz.Width, sz.Height)
+							return max(40, height-330)
+						}),
+						style.Width(style.Fill),
+						style.FontSize(uiFontBind(TypeFootnote)),
+						style.Font("monospace"),
+						style.LineHeight(1.4),
+						style.TextColor(style.Palette.Text),
+					)
+				TextField(TextFieldProps{Key: "memory-new-unit", Value: unitSig, Label: locale.T("sideMemoryFieldType"), Placeholder: "fact / insight / preference", FillWidth: true, OnChange: func(value string) {
+					lastUnit = value
+					s.setMemoryNewField("unit", value)
+				}})
+				ui.Show(func() bool { return readSnap().err != "" }, func() {
+					ui.Text(func() string { return readSnap().err }).
+						Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.Danger), style.Width(style.Fill))
+				})
+				FormActions("memory-create-actions", func() {
+					Button(ButtonOpts{
 						Text: locale.T("commonCancel"),
 						OnClick: func() {
 							modalDragReset(modalDragMemoryCreate)
 							s.cancelCreateMemoryProposal()
 						},
 						Variant: ButtonSecondary,
-					})
-					Button(c.Key("memory-create-confirm-btn"), ButtonOpts{
+					}).Key("memory-create-cancel-btn")
+					Button(ButtonOpts{
 						Text:    locale.T("sideMemoryAddToPending"),
 						Variant: ButtonPrimary,
 						OnClick: func() {
 							modalDragReset(modalDragMemoryCreate)
 							s.createMemoryProposal()
 						},
-					})
+					}).Key("memory-create-submit-btn")
 				})
-				modalResizeGrips(c, modalDragMemoryCreate, width, height)
+				modalResizeGripsMin(modalDragMemoryCreate, 480, 450, 360, 240)
 			})
 	})
-	if !open {
-		modalDragReset(modalDragMemoryCreate)
-		s.cancelCreateMemoryProposal()
-	}
 }
 
 // renderMemorySearchTab 渲染全部记忆/搜索页：搜索框、导出按钮与列表（查询为空时按创建时间倒序列出全部记忆）。
-func renderMemorySearchTab(c *ui.Context, s *chatState, snap memoryPanelSnapshot) {
+func renderMemorySearchTab(s *chatState, readSnap func() memoryPanelSnapshot) {
 	ms := getMemoryPanelState(s)
-	if ms != nil && takeMemoryListReset(ms, true) {
-		ms.searchList = ui.ListState{}
-	}
-	query := snap.searchQuery
-	ui.Column(c.Key("memory-search-view")).Grow(1).MinHeight(0).FillWidth().Children(func() {
-		ui.Row(c.Key("memory-search-bar")).
-			FillWidth().
-			Padding(Space3, memoryModalPadding).
-			Gap(Space3).
-			AlignItems(ui.Center).
+	initQuery := snapshotMemoryPanel(s).searchQuery
+	querySig := ui.NewSignal(initQuery)
+	lastQuery := initQuery
+	ui.Watch(func() string { return readSnap().searchQuery }, func(v, _ string) {
+		if v != lastQuery {
+			lastQuery = v
+			if querySig.Peek() != v {
+				querySig.Set(v)
+			}
+		}
+	})
+
+	itemsMemo := ui.NewMemoFunc(func() []MemoryItem {
+		snap := readSnap()
+		if snap.searched {
+			return snap.searchResults
+		}
+		return snap.allMemories
+	}, memoryItemsEqual)
+
+	ui.Column().Key("memory-search-view").Style(style.Grow(1), style.MinHeight(0), style.Width(style.Fill)).Children(func() {
+		ui.Row().Key("memory-search-bar").
+			Style(style.Width(style.Fill), style.Padding(Space3, memoryModalPadding), style.Gap(Space3), style.Align(style.Center)).
 			Children(func() {
-				SearchField(c, TextFieldProps{
+				SearchField(TextFieldProps{
 					Key:         "memory-search-input",
-					Value:       &query,
+					Value:       querySig,
 					Label:       locale.T("sideMemorySearchLabel"),
 					Placeholder: locale.T("sideMemorySearchPlaceholder"),
 					Clearable:   true,
 					ClearLabel:  locale.T("sideFileClearShort"),
 					Grow:        true,
-					OnChange:    func(value string) { s.editMemorySearchQuery(value) },
-					OnSubmit:    func(string) { s.searchMemories() },
+					OnChange: func(value string) {
+						lastQuery = value
+						s.editMemorySearchQuery(value)
+					},
+					OnSubmit: func(string) { s.searchMemories() },
 				})
-				Button(c.Key("memory-search-btn"), ButtonOpts{
+				Button(ButtonOpts{
 					Icon:    IconSearch(),
 					Text:    locale.T("commonSearch"),
 					Label:   locale.T("sideMemoryRunSearch"),
 					Variant: ButtonSecondary,
 					OnClick: func() { s.searchMemories() },
-				})
-				exportText := locale.T("sideMemoryExport")
-				if snap.exporting {
-					exportText = locale.T("sideMemoryExporting")
-				}
-				Button(c.Key("memory-search-export-btn"), ButtonOpts{
+				}).Key("memory-search-btn")
+				Button(ButtonOpts{
 					Icon:     IconFile(),
-					Text:     exportText,
+					Text:     locale.T("sideMemoryExport"),
 					Label:    locale.T("sideMemoryExportTitle"),
-					Disabled: snap.exporting,
+					Disabled: func() bool { return readSnap().exporting },
 					OnClick:  func() { s.exportMemories() },
 					Variant:  ButtonSecondary,
-				}).Shrink(0)
+				}).Key("memory-export-btn").Style(style.NoShrink(true))
 			})
 
-		errMsg := snap.allErr
-		if snap.searched {
-			errMsg = snap.searchErr
-		}
-		if errMsg != "" {
-			renderMemoryErrorBanner(c, s, "search", errMsg)
-		}
+		ui.Dynamic(func() {
+			snap := readSnap()
+			errMsg := snap.allErr
+			if snap.searched {
+				errMsg = snap.searchErr
+			}
+			if errMsg != "" {
+				renderMemoryErrorBanner(s, "search", errMsg)
+			}
+		})
 
-		if snap.searchNotice != "" {
-			ui.Row(c.Key("memory-search-notice")).
-				FillWidth().
-				Padding(Space2, memoryModalPadding).
-				Gap(Space3).
-				AlignItems(ui.Center).
+		ui.Show(func() bool { return readSnap().searchNotice != "" }, func() {
+			ui.Row().Key("memory-search-notice").
+				Style(style.Width(style.Fill), style.Padding(Space2, memoryModalPadding), style.Gap(Space3), style.Align(style.Center)).
 				Children(func() {
-					ui.Icon(c, IconCheck()).Size(IconSM, IconSM).Shrink(0).TextColor(ThemeAccent(c))
-					ui.Text(c, snap.searchNotice).
-						FontSize(uiFont(TypeCaption)).
-						Grow(1).
-						Shrink(1).
-						MinWidth(0).
-						TextColor(ThemeSecondaryText(c))
+					ui.Icon(IconCheck()).Style(style.Width(IconSM), style.Height(IconSM), style.NoShrink(true), style.TextColor(style.Palette.Accent))
+					ui.Text(func() string { return readSnap().searchNotice }).
+						Style(style.FontSize(uiFontBind(TypeCaption)), style.Grow(1), style.MinWidth(0), style.TextColor(style.Palette.TextMuted))
 				})
-		}
+		})
 
-		isLoading := snap.allLoading
-		loadingText := locale.T("sideMemoryLoadingList")
-		if snap.searched {
-			isLoading = snap.searchLoading
-			loadingText = locale.T("sideMemorySearchingList")
-		}
-		if isLoading {
-			ui.Column(c.Key("memory-search-loading")).
-				Grow(1).
-				FillWidth().
-				Justify(ui.Center).
-				AlignItems(ui.Center).
-				Gap(Space3).
-				Children(func() {
-					LoadingIndicator(c, "memory-search-spinner", loadingText, IconMD)
-				})
-			return
-		}
+		searchStateMemo := ui.NewMemo(func() string {
+			snap := readSnap()
+			isLoading := snap.allLoading
+			if snap.searched {
+				isLoading = snap.searchLoading
+			}
+			switch {
+			case isLoading:
+				if snap.searched {
+					return "loading-search"
+				}
+				return "loading-all"
+			case len(itemsMemo.Get()) == 0:
+				return "empty"
+			default:
+				return "list"
+			}
+		})
 
-		items := snap.allMemories
-		if snap.searched {
-			items = snap.searchResults
-		}
-
-		if len(items) == 0 {
-			ui.Column(c.Key("memory-search-empty")).
-				Grow(1).
-				FillWidth().
-				Justify(ui.Center).
-				AlignItems(ui.Center).
-				Gap(Space3).
-				Children(func() {
-					EmptyState(c, EmptyStateProps{Icon: IconSearch(), Title: memorySearchEmptyTitle(snap), Description: memorySearchEmptyDesc(snap)})
-				})
-			return
-		}
-
-		if ms == nil {
-			return
-		}
-		countText := locale.T("sideMemoryTotalCount", "count", len(items))
-		if snap.searched {
-			countText = locale.T("sideMemoryMatchedCount", "count", len(items))
-		}
-		ui.Row(c.Key("memory-search-count")).
-			FillWidth().
-			Padding(Space2, memoryModalPadding, 0, memoryModalPadding).
-			Children(func() {
-				ui.Text(c, countText).FontSize(uiFont(TypeCaption)).TextColor(ThemeSecondaryText(c))
-			})
-		ms.searchList.Key = func(i int) any { return items[i].ID }
-		ui.List(c.Key("memory-search-list"), &ms.searchList, len(items), func(i int) {
-			renderMemoryItemCard(c, s, snap, items[i])
-		}).
-			Grow(1).
-			MinHeight(0).
-			FillWidth().
-			Gap(Space3).
-			Padding(memoryModalPadding)
+		ui.Dynamic(func() {
+			switch searchStateMemo.Get() {
+			case "loading-search", "loading-all":
+				loadingText := locale.T("sideMemoryLoadingList")
+				if readSnap().searched {
+					loadingText = locale.T("sideMemorySearchingList")
+				}
+				ui.Column().Key("memory-search-loading").
+					Style(style.Grow(1), style.Width(style.Fill), style.Justify(style.Center), style.Align(style.Center), style.Gap(Space3)).
+					Children(func() {
+						LoadingIndicator("memory-search-spinner", loadingText, IconMD)
+					})
+			case "empty":
+				snap := readSnap()
+				ui.Column().Key("memory-search-empty").
+					Style(style.Grow(1), style.Width(style.Fill), style.Justify(style.Center), style.Align(style.Center), style.Gap(Space3)).
+					Children(func() {
+						EmptyState(EmptyStateProps{Icon: IconSearch(), Title: memorySearchEmptyTitle(snap), Description: memorySearchEmptyDesc(snap)})
+					})
+			default:
+				if ms == nil {
+					return
+				}
+				ui.Row().Key("memory-search-count").
+					Style(style.Width(style.Fill), style.Padding(Space2, memoryModalPadding, 0, memoryModalPadding)).
+					Children(func() {
+						ui.Text(func() string {
+							snap := readSnap()
+							items := itemsMemo.Get()
+							if snap.searched {
+								return locale.T("sideMemoryMatchedCount", "count", len(items))
+							}
+							return locale.T("sideMemoryTotalCount", "count", len(items))
+						}).Style(style.FontSize(uiFontBind(TypeCaption)), style.TextColor(style.Palette.TextMuted))
+					})
+				list := ui.List(itemsMemo, func(item MemoryItem) string { return item.ID }, func(item MemoryItem, _ ui.ListRow) {
+					renderMemoryItemCard(s, readSnap, item)
+				}).Key("memory-search-list").
+					Style(style.Grow(1), style.MinHeight(0), style.Width(style.Fill), style.Gap(Space3), style.Padding(memoryModalPadding))
+				if listEl, ok := any(list).(*ui.ListElement[MemoryItem, string]); ok {
+					if takeMemoryListReset(ms, true) {
+						listEl.ScrollTo(0, style.Start)
+					}
+					ui.Effect(func() {
+						_ = readSnap()
+						if takeMemoryListReset(ms, true) {
+							listEl.ScrollTo(0, style.Start)
+						}
+					})
+				}
+			}
+		})
 	})
 }
 
@@ -1068,131 +1210,127 @@ func memorySearchEmptyDesc(snap memoryPanelSnapshot) string {
 }
 
 // renderMemoryItemCard 渲染一条记忆卡片：标题、元信息与两行正文预览，支持两步确认「忘掉」。
-func renderMemoryItemCard(c *ui.Context, s *chatState, snap memoryPanelSnapshot, item MemoryItem) {
-	confirming := snap.forgetConfirmID == item.ID
-	forgetting := snap.forgettingID == item.ID
-	forgetText := locale.T("sideMemoryForget")
-	if confirming {
-		forgetText = locale.T("sideMemoryConfirmForget")
+func renderMemoryItemCard(s *chatState, readSnap func() memoryPanelSnapshot, item MemoryItem) {
+	confirming := func() bool { return readSnap().forgetConfirmID == item.ID }
+	forgetting := func() bool { return readSnap().forgettingID == item.ID }
+	disabled := func() bool {
+		snap := readSnap()
+		return snap.forgettingID == item.ID || snap.forgettingID != ""
 	}
-	ui.Column(c.Key("memory-item-card-" + item.ID)).
-		FillWidth().
-		Padding(Space4).
-		Gap(Space2).
-		Radius(RadiusMD).
-		Background(ThemeOverlay(c, 0.22)).
+	ui.Column().Key("memory-item-card-"+item.ID).
+		Style(style.Width(style.Fill), style.Padding(Space4), style.Gap(Space2), style.Radius(RadiusMD), style.Background(style.Palette.Text.Alpha(0.22))).
 		Children(func() {
-			ui.Row(c.Key("memory-item-header-" + item.ID)).
-				FillWidth().
-				Gap(Space3).
-				AlignItems(ui.Center).
+			ui.Row().Key("memory-item-header-"+item.ID).
+				Style(style.Width(style.Fill), style.Gap(Space3), style.Align(style.Center)).
 				Children(func() {
-					ui.Icon(c, IconNote()).Size(IconSM, IconSM).Shrink(0).TextColor(ThemeAccent(c))
-					ui.Text(c, item.Title).
-						FontSize(uiFont(TypeFootnote)).
-						FontWeight(600).
-						SingleLine().
-						Grow(1).
-						Shrink(1).
-						MinWidth(0).
-						TextColor(ThemePrimaryText(c))
-					if forgetting {
-						LoadingIndicator(c, nil, "", IconSM)
-					}
-					if confirming {
-						Button(c.Key("memory-item-forget-cancel-"+item.ID), ButtonOpts{
+					ui.Icon(IconNote()).Style(style.Width(IconSM), style.Height(IconSM), style.NoShrink(true), style.TextColor(style.Palette.Accent))
+					ui.Text(item.Title).
+						Style(style.FontSize(uiFontBind(TypeFootnote)), style.FontWeight(600), style.SingleLine(true), style.Grow(1), style.MinWidth(0), style.TextColor(style.Palette.Text))
+
+					ui.Show(forgetting, func() {
+						LoadingIndicator(nil, "", IconSM)
+					})
+					ui.Show(confirming, func() {
+						Button(ButtonOpts{
 							Text:     locale.T("commonCancel"),
 							Label:    locale.T("sideMemoryCancelForgetLabel", "title", item.Title),
 							Size:     ControlSM,
-							Disabled: forgetting || snap.forgettingID != "",
+							Disabled: disabled,
 							OnClick:  func() { s.cancelForgetMemory() },
 							Variant:  ButtonSecondary,
-						}).Shrink(0)
-					}
-					Button(c.Key("memory-item-forget-"+item.ID), ButtonOpts{
-						Icon:     IconTrash2(),
-						Text:     forgetText,
-						Label:    locale.T("sideMemoryForgetLabel", "title", item.Title),
-						Variant:  ButtonDanger,
-						Size:     ControlSM,
-						Disabled: forgetting || snap.forgettingID != "",
-						OnClick:  func() { s.requestForgetMemory(item.ID) },
-					}).Shrink(0)
+						}).Key("memory-item-cancel-forget-" + item.ID).Style(style.NoShrink(true))
+					})
+					ui.Dynamic(func() {
+						forgetText := locale.T("sideMemoryForget")
+						if confirming() {
+							forgetText = locale.T("sideMemoryConfirmForget")
+						}
+						Button(ButtonOpts{
+							Icon:     IconTrash2(),
+							Text:     forgetText,
+							Label:    locale.T("sideMemoryForgetLabel", "title", item.Title),
+							Variant:  ButtonDanger,
+							Size:     ControlSM,
+							Disabled: disabled,
+							OnClick:  func() { s.requestForgetMemory(item.ID) },
+						}).Key("memory-item-forget-" + item.ID).Style(style.NoShrink(true))
+					})
 				})
-			ui.Row(c.Key("memory-item-meta-" + item.ID)).
-				FillWidth().
-				Wrap().
-				Gap(Space2).
-				GapY(Space1).
-				AlignItems(ui.Center).
+			ui.Row().Key("memory-item-meta-"+item.ID).
+				Style(style.Width(style.Fill), style.Wrap(true), style.Gap(Space2), style.GapY(Space1), style.Align(style.Center)).
 				Children(func() {
-					memoryChip(c, memoryUnitTypeLabel(item.UnitType))
-					memoryChip(c, locale.T("sideMemoryImportanceValue", "value", formatImportance(item.Importance)))
+					memoryChip(memoryUnitTypeLabel(item.UnitType))
+					memoryChip(locale.T("sideMemoryImportanceValue", "value", formatImportance(item.Importance)))
 					if !item.CreatedAt.IsZero() {
-						ui.Text(c, item.CreatedAt.Format("2006-01-02 15:04")).
-							FontSize(uiFont(TypeCaption)).
-							Shrink(0).
-							TextColor(ThemeSecondaryText(c))
+						ui.Text(item.CreatedAt.Format("2006-01-02 15:04")).
+							Style(style.FontSize(uiFontBind(TypeCaption)), style.NoShrink(true), style.TextColor(style.Palette.TextMuted))
 					}
 				})
-			ui.Text(c, item.Content).
-				FontSize(uiFont(TypeCaption)).
-				Font("monospace").
-				MaxLines(2).
-				FillWidth().
-				TextColor(ThemeSecondaryText(c))
+			ui.Text(item.Content).
+				Style(style.FontSize(uiFontBind(TypeCaption)), style.Font("monospace"), style.MaxLines(2), style.Width(style.Fill), style.TextColor(style.Palette.TextMuted))
 		})
 }
 
 // renderMemoryWorkingTab 渲染 Working Memory 只读页。
-func renderMemoryWorkingTab(c *ui.Context, s *chatState, snap memoryPanelSnapshot) {
-	ui.Column(c.Key("memory-working-view")).Grow(1).FillWidth().Children(func() {
-		ui.Row(c.Key("memory-working-hint")).
-			FillWidth().
-			Padding(Space3, memoryModalPadding).
-			Gap(Space3).
-			AlignItems(ui.Center).
+func renderMemoryWorkingTab(s *chatState, readSnap func() memoryPanelSnapshot) {
+	ui.Column().Key("memory-working-view").Style(style.Grow(1), style.Width(style.Fill)).Children(func() {
+		ui.Row().Key("memory-working-hint").
+			Style(style.Width(style.Fill), style.Padding(Space3, memoryModalPadding), style.Gap(Space3), style.Align(style.Center)).
 			Children(func() {
-				ui.Icon(c, IconSparkles()).Size(IconSM, IconSM).TextColor(ThemeAccent(c))
-				ui.Text(c, locale.T("sideMemoryWorkingReadOnly")).
-					FontSize(uiFont(TypeCaption)).
-					TextColor(ThemeSecondaryText(c))
-				ui.Spacer(c)
-				Button(c.Key("memory-working-refresh-btn"), ButtonOpts{
+				ui.Icon(IconSparkles()).Style(style.Width(IconSM), style.Height(IconSM), style.TextColor(style.Palette.Accent))
+				ui.Text(locale.T("sideMemoryWorkingReadOnly")).
+					Style(style.FontSize(uiFontBind(TypeCaption)), style.TextColor(style.Palette.TextMuted))
+				ui.Spacer()
+				Button(ButtonOpts{
 					Icon:    IconRefreshCw(),
 					Text:    locale.T("sideFileRefresh"),
 					OnClick: func() { s.reloadWorkingMemory() },
 					Variant: ButtonSecondary,
-				})
+				}).Key("memory-working-refresh-btn")
 			})
 
-		if snap.wmErr != "" {
-			renderMemoryErrorBanner(c, s, "working", snap.wmErr)
-		}
+		ui.Show(func() bool { return readSnap().wmErr != "" }, func() {
+			ui.Dynamic(func() {
+				if msg := readSnap().wmErr; msg != "" {
+					renderMemoryErrorBanner(s, "working", msg)
+				}
+			})
+		})
 
-		if snap.wmLoading {
-			ui.Column(c.Key("memory-working-loading")).
-				Grow(1).
-				FillWidth().
-				Justify(ui.Center).
-				AlignItems(ui.Center).
-				Children(func() {
-					LoadingIndicator(c, nil, "", IconMD)
+		wmStateMemo := ui.NewMemo(func() string {
+			snap := readSnap()
+			switch {
+			case snap.wmLoading:
+				return "loading"
+			case strings.TrimSpace(snap.wmText) == "":
+				return "empty"
+			default:
+				return "ready"
+			}
+		})
+
+		ui.Dynamic(func() {
+			switch wmStateMemo.Get() {
+			case "loading":
+				ui.Column().Key("memory-working-loading").
+					Style(style.Grow(1), style.Width(style.Fill), style.Justify(style.Center), style.Align(style.Center)).
+					Children(func() {
+						LoadingIndicator(nil, "", IconMD)
+					})
+			case "empty":
+				EmptyState(EmptyStateProps{
+					Key:   "memory-working-empty",
+					Icon:  IconNotebook(),
+					Title: locale.T("sideMemoryWorkingEmpty"),
+				}).Style(style.Grow(1), style.Width(style.Fill), style.Justify(style.Center))
+			default:
+				ui.ScrollView().Key("memory-working-scroll").Style(style.Grow(1), style.Width(style.Fill), style.Padding(memoryModalPadding)).Children(func() {
+					themedMarkdownBlock(func() {
+						ensureChatMarkdown(s)
+						markdown.View(func() string { return readSnap().wmText }, &s.mdStaticOpts).Key("memory-working-markdown")
+					})
 				})
-			return
-		}
-
-		if strings.TrimSpace(snap.wmText) == "" {
-			EmptyState(c, EmptyStateProps{
-				Key:   "memory-working-empty",
-				Icon:  IconNotebook(),
-				Title: locale.T("sideMemoryWorkingEmpty"),
-			}).Grow(1).FillWidth().Justify(ui.Center)
-			return
-		}
-
-		ui.Scroll(c.Key("memory-working-scroll")).Grow(1).FillWidth().Padding(memoryModalPadding).Children(func() {
-			markdown.View(c.Key("memory-working-markdown"), snap.wmText, &s.mdStaticOpts)
+			}
 		})
 	})
 }

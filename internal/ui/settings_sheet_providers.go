@@ -17,13 +17,18 @@ func init() {
 				return id != "" && (kind == "preset" || kind == "custom")
 			},
 			Header: renderProviderSheetHero,
-			Body:   renderProviderSheetBody,
-			Footer: func(c *ui.Context, st *SettingsState) {
+			Body: func(st *SettingsState) {
+				kind, id := currentProviderSheet(st)
+				ui.DynamicOn(func() bool {
+					return kind == "cli" && providerSheetMagpieRouteAvailable(st, id)
+				}, func(bool) { renderProviderSheetBody(st) })
+			},
+			Footer: func(st *SettingsState) {
 				kind, id := currentProviderSheet(st)
 				if id == "" || (kind != "preset" && kind != "custom") {
 					return
 				}
-				renderAPIProviderSheetFooter(c, st, kind, id)
+				renderAPIProviderSheetFooter(st, kind, id)
 			},
 		},
 		settingsSheet{
@@ -31,10 +36,13 @@ func init() {
 			Width:    720,
 			Title:    "添加供应商",
 			TitleKey: "setCoreSheetProviderAdd",
-			Body: func(c *ui.Context, st *SettingsState) {
-				renderProviderAddSheetBody(c, st, cliProviderListEntries(st, modelsPageLibrary(c, st)))
+			Body: func(st *SettingsState) {
+				renderProviderAddSheetBody(st, func() []providerListEntry {
+					return cliProviderListEntries(st, modelsPageLibrary(st))
+				})
 			},
 			FooterVisible: func(st *SettingsState) bool {
+				st.domainSignal(settingsDomainProviders).Get()
 				st.mu.Lock()
 				kind := st.presets.addType
 				st.mu.Unlock()

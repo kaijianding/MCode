@@ -27,7 +27,7 @@ func TestGitPRCreatePrefillsAndOpensURL(t *testing.T) {
 	if title != "feat: 登录" || body != "修复登录流程" {
 		t.Fatalf("预填内容 = %q/%q", title, body)
 	}
-	tt := ui.NewTester(func(c *ui.Context) { renderGitPRCreateDialog(c, d) }, 800, 700)
+	tt := ui.NewTester(func() { renderGitPRCreateDialog(d) }, 800, 700)
 	tt.Advance(DurSheet)
 	if err := tt.Click("创建"); err != nil {
 		t.Fatal(err)
@@ -58,9 +58,9 @@ func TestGitPRCreateErrorsAndEscape(t *testing.T) {
 	openGitPRCreateDialog(s, ps.threadID)
 	d := ps.prCreate
 	gitPaneWait(t, func() bool { d.mu.Lock(); defer d.mu.Unlock(); return !d.generating })
-	tt := ui.NewTester(func(c *ui.Context) { renderGitPRCreateDialog(c, d) }, 800, 700)
+	tt := ui.NewTester(func() { renderGitPRCreateDialog(d) }, 800, 700)
 	tt.Advance(DurSheet)
-	if !tt.HasText("AI 生成失败: 模型不可用") {
+	if !hasText(tt, "AI 生成失败: 模型不可用") {
 		t.Fatal("生成错误未显示")
 	}
 	if err := tt.Click("标题"); err != nil {
@@ -72,7 +72,7 @@ func TestGitPRCreateErrorsAndEscape(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !tt.HasText("没有识别到可用的远端仓库地址") || len(tt.OpenedURLs()) != 0 {
+	if !hasText(tt, "没有识别到可用的远端仓库地址") || len(tt.OpenedURLs()) != 0 {
 		t.Fatal("无效远端应保留弹窗并显示错误")
 	}
 	tt.Key(0, ui.KeyEscape)
@@ -117,7 +117,7 @@ func TestGitPRCreateLateGenerationPreservesDraftAndClose(t *testing.T) {
 			if closeDialog {
 				ps.dispose()
 			} else {
-				tt := ui.NewTester(func(c *ui.Context) { renderGitPRCreateDialog(c, d) }, 800, 700)
+				tt := ui.NewTester(func() { renderGitPRCreateDialog(d) }, 800, 700)
 				tt.Advance(DurSheet)
 				if err := tt.Click("标题"); err != nil {
 					t.Fatal(err)
@@ -200,7 +200,7 @@ func TestGitPRCreatePushBeforeOpen(t *testing.T) {
 			openGitPRCreateDialog(s, ps.threadID)
 			d := ps.prCreate
 			gitPaneWait(t, func() bool { d.mu.Lock(); defer d.mu.Unlock(); return !d.generating })
-			tt := ui.NewTester(func(c *ui.Context) { renderGitPRCreateDialog(c, d) }, 800, 700)
+			tt := ui.NewTester(func() { renderGitPRCreateDialog(d) }, 800, 700)
 			tt.Advance(DurSheet)
 			if err := tt.Click("推送并创建"); err != nil {
 				t.Fatal(err)
@@ -338,9 +338,9 @@ func TestGitPRCreateDialogInAppPushedCreatesAndOpensPR(t *testing.T) {
 	d := ps.prCreate
 	gitPaneWait(t, func() bool { d.mu.Lock(); defer d.mu.Unlock(); return !d.generating })
 
-	tt := ui.NewTester(func(c *ui.Context) { renderGitPRCreateDialog(c, d) }, 800, 700)
+	tt := ui.NewTester(func() { renderGitPRCreateDialog(d) }, 800, 700)
 	tt.Advance(DurSheet)
-	if !tt.HasText("创建") || tt.HasText("推送并创建") {
+	if !hasText(tt, "创建") || hasText(tt, "推送并创建") {
 		t.Fatal("已推送时主按钮应为「创建」")
 	}
 	if err := tt.Click("创建"); err != nil {
@@ -348,7 +348,7 @@ func TestGitPRCreateDialogInAppPushedCreatesAndOpensPR(t *testing.T) {
 	}
 	gitPaneWait(t, func() bool { d.mu.Lock(); defer d.mu.Unlock(); return !d.creating && d.createdNumber == 129 })
 	tt.Advance(DurSlow)
-	if tt.FramePending() {
+	if tt.FrameRequested() {
 		t.Fatal("成功态切换动画结束后不应继续排帧")
 	}
 
@@ -365,7 +365,7 @@ func TestGitPRCreateDialogInAppPushedCreatesAndOpensPR(t *testing.T) {
 	if len(tt.OpenedURLs()) != 0 {
 		t.Fatalf("应用内创建不应打开浏览器: %v", tt.OpenedURLs())
 	}
-	if !tt.HasText("#129 已创建") {
+	if !hasText(tt, "#129 已创建") {
 		t.Fatal("未显示「#129 已创建」")
 	}
 
@@ -411,7 +411,7 @@ func TestGitPRCreateDialogInAppUnpushedPushesThenCreates(t *testing.T) {
 			d := ps.prCreate
 			gitPaneWait(t, func() bool { d.mu.Lock(); defer d.mu.Unlock(); return !d.generating })
 
-			tt := ui.NewTester(func(c *ui.Context) { renderGitPRCreateDialog(c, d) }, 800, 700)
+			tt := ui.NewTester(func() { renderGitPRCreateDialog(d) }, 800, 700)
 			tt.Advance(DurSheet)
 			if err := tt.Click("推送并创建"); err != nil {
 				t.Fatal(err)
@@ -439,7 +439,7 @@ func TestGitPRCreateDialogInAppUnpushedPushesThenCreates(t *testing.T) {
 			if len(calls) != 1 || calls[0].base != "main" {
 				t.Fatalf("GitPRCreate 参数 = %+v", calls)
 			}
-			if !tt.HasText("#88 已创建") || len(tt.OpenedURLs()) != 0 {
+			if !hasText(tt, "#88 已创建") || len(tt.OpenedURLs()) != 0 {
 				t.Fatal("未进入成功态或误开浏览器")
 			}
 		})
@@ -474,13 +474,13 @@ func TestGitPRCreateDialogInAppSwitchBaseBranch(t *testing.T) {
 		return !d.generating && len(d.branches) == 2 && d.base == "main"
 	})
 
-	tt := ui.NewTester(func(c *ui.Context) { renderGitPRCreateDialog(c, d) }, 800, 700)
+	tt := ui.NewTester(func() { renderGitPRCreateDialog(d) }, 800, 700)
 	tt.Advance(DurSheet)
 	if err := tt.Click("目标分支"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if _, ok := tt.Access("origin/develop"); ok {
+	if _, ok := tt.AccessNamed("origin/develop"); ok {
 		t.Fatal("基分支列表不应包含远端跟踪分支")
 	}
 	if err := tt.Click("develop"); err != nil {
@@ -519,7 +519,7 @@ func TestGitPRCreateDialogInAppUnsupportedFallsBackToBrowser(t *testing.T) {
 	d := ps.prCreate
 	gitPaneWait(t, func() bool { d.mu.Lock(); defer d.mu.Unlock(); return !d.generating })
 
-	tt := ui.NewTester(func(c *ui.Context) { renderGitPRCreateDialog(c, d) }, 800, 700)
+	tt := ui.NewTester(func() { renderGitPRCreateDialog(d) }, 800, 700)
 	tt.Advance(DurSheet)
 	if err := tt.Click("创建"); err != nil {
 		t.Fatal(err)
@@ -560,14 +560,14 @@ func TestGitPRCreateDialogInAppErrorKeepsDialogAndInput(t *testing.T) {
 	d := ps.prCreate
 	gitPaneWait(t, func() bool { d.mu.Lock(); defer d.mu.Unlock(); return !d.generating })
 
-	tt := ui.NewTester(func(c *ui.Context) { renderGitPRCreateDialog(c, d) }, 800, 700)
+	tt := ui.NewTester(func() { renderGitPRCreateDialog(d) }, 800, 700)
 	tt.Advance(DurSheet)
 	if err := tt.Click("创建"); err != nil {
 		t.Fatal(err)
 	}
 	gitPaneWait(t, func() bool { d.mu.Lock(); defer d.mu.Unlock(); return !d.creating && d.err != "" })
 	tt.Frame()
-	if !tt.HasText("当前分支已存在开放 PR") {
+	if !hasText(tt, "当前分支已存在开放 PR") {
 		t.Fatal("弹窗内未显示创建错误")
 	}
 	if len(tt.OpenedURLs()) != 0 {
@@ -600,15 +600,15 @@ func TestGitPRCreateDialogInAppAIGenerateEmptyDisableAndReduceMotion(t *testing.
 	d := ps.prCreate
 	gitPaneWait(t, func() bool { d.mu.Lock(); defer d.mu.Unlock(); return !d.generating })
 
-	tt := ui.NewTester(func(c *ui.Context) { renderGitPRCreateDialog(c, d) }, 800, 700)
+	tt := ui.NewTester(func() { renderGitPRCreateDialog(d) }, 800, 700)
 	setAppReduceMotion(t, true)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	tt.Advance(DurSheet)
 
-	if node, ok := tt.Access("创建"); !ok || !node.Disabled {
+	if node, ok := tt.AccessNamed("创建"); !ok || !node.Disabled {
 		t.Fatalf("标题为空时创建按钮应禁用: %+v, ok=%v", node, ok)
 	}
-	if !tt.HasText("master") {
+	if !hasText(tt, "master") {
 		t.Fatal("无 main 时默认基分支应为 master")
 	}
 
@@ -618,7 +618,7 @@ func TestGitPRCreateDialogInAppAIGenerateEmptyDisableAndReduceMotion(t *testing.
 	}
 	gitPaneWait(t, func() bool { d.mu.Lock(); defer d.mu.Unlock(); return !d.generating && d.title == "feat: AI 重生成" })
 	tt.Frame()
-	if node, ok := tt.Access("创建"); !ok || node.Disabled {
+	if node, ok := tt.AccessNamed("创建"); !ok || node.Disabled {
 		t.Fatalf("生成标题后创建按钮应启用: %+v, ok=%v", node, ok)
 	}
 	if err := tt.Click("创建"); err != nil {
@@ -626,10 +626,10 @@ func TestGitPRCreateDialogInAppAIGenerateEmptyDisableAndReduceMotion(t *testing.
 	}
 	gitPaneWait(t, func() bool { d.mu.Lock(); defer d.mu.Unlock(); return !d.creating && d.createdURL != "" })
 	tt.Frame()
-	if tt.FramePending() {
+	if tt.FrameRequested() {
 		t.Fatal("ReduceMotion 开启时成功态切换不应继续排帧")
 	}
-	if !tt.HasText("已创建") || tt.HasText("#") {
+	if !hasText(tt, "已创建") || hasText(tt, "#") {
 		t.Fatal("无法解析编号时应只显示「已创建」")
 	}
 	if err := tt.Click("查看"); err != nil {
@@ -661,7 +661,7 @@ func TestGitPRCreateDialogInAppCloseCancelsAndDropsLateResult(t *testing.T) {
 	d := ps.prCreate
 	gitPaneWait(t, func() bool { d.mu.Lock(); defer d.mu.Unlock(); return !d.generating })
 
-	tt := ui.NewTester(func(c *ui.Context) { renderGitPRCreateDialog(c, d) }, 800, 700)
+	tt := ui.NewTester(func() { renderGitPRCreateDialog(d) }, 800, 700)
 	tt.Advance(DurSheet)
 	if err := tt.Click("创建"); err != nil {
 		t.Fatal(err)

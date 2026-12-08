@@ -14,12 +14,17 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/locale"
 	"mcode/internal/providers/agy/quota"
 )
 
 var usagePanelNow = time.Now
+
+var composerQuotaPopoverListRenderHook func()
+
+var composerUsageContextRenderHook func()
 
 // usageStripSmallSize 是额度条里状态图标与加载转圈的边长，比 IconSM 更小以免撑高单行。
 const usageStripSmallSize float32 = 10
@@ -61,6 +66,7 @@ func SetChatCreditsForProvider(s *chatState, provider string, credits ProviderCr
 	}
 	composerCreditsByChat[s][provider] = composerCreditsEntry{credits: credits, ok: true, loadedAt: time.Now()}
 	composerCreditsMu.Unlock()
+	s.publishComposerQuotaData()
 }
 
 // getChatCreditsForProvider 读取 provider 的余额缓存；ok 为假表示没有可展示的余额。
@@ -164,6 +170,16 @@ func formatComposerCreditsErr(err error) string {
 	return locale.T("cmpBalanceReadFailedWithErr", "err", msg)
 }
 
+func providerCreditsEqual(a, b ProviderCredits) bool {
+	return a.Provider == b.Provider &&
+		a.Total == b.Total &&
+		a.Currency == b.Currency &&
+		a.AmountText == b.AmountText &&
+		a.BreakdownText == b.BreakdownText &&
+		a.Usable == b.Usable &&
+		a.ReadAt.Equal(b.ReadAt)
+}
+
 // loadComposerCreditsForProvider 后台加载 provider 的余额：同一 provider 一分钟内不重复请求。
 // 后端未实现或不支持余额时不写入数据，因此这类 provider 不会出现在面板上。
 func (s *chatState) loadComposerCreditsForProvider(provider string, force bool) {
@@ -192,6 +208,9 @@ func (s *chatState) loadComposerCreditsForProvider(provider string, force bool) 
 		composerCreditsMu.Unlock()
 		return
 	}
+	prevCredits := prev.credits
+	prevOK := prev.ok
+	prevErr := prev.err
 	// 先写入 loading 占位，避免同一并发渲染重复发起请求；不提前写 loadedAt，失败时保持零值。
 	entries[provider] = composerCreditsEntry{credits: prev.credits, ok: prev.ok, loading: true, loadedAt: prev.loadedAt}
 	composerCreditsMu.Unlock()
@@ -222,8 +241,12 @@ func (s *chatState) loadComposerCreditsForProvider(provider string, force bool) 
 			}
 		}
 		entries[provider] = entry
+		changed := prevOK != entry.ok || prevErr != entry.err || (entry.ok && !providerCreditsEqual(prevCredits, entry.credits))
 		composerCreditsMu.Unlock()
-		s.invalidate()
+		if changed {
+			s.publishComposerQuotaData()
+			s.invalidate()
+		}
 	}()
 }
 
@@ -256,6 +279,9 @@ func SetChatQuotaWindowsForProvider(s *chatState, provider string, windows []Pro
 	s.quotaLoading = false
 	s.quotaLoadedAt = time.Now()
 	s.mu.Unlock()
+	if s != nil {
+		s.publishComposerQuotaData()
+	}
 }
 
 // chatQuotaCacheKey 把 provider 归一化为额度缓存键：为空时回退到当前会话 provider。
@@ -297,9 +323,90 @@ func getChatQuotaWindowsForProvider(s *chatState, provider string) []ProviderQuo
 	return append([]ProviderQuotaWindow(nil), s.quotaWindowsByProvider[provider]...)
 }
 
-// composerQuotaLoadTimeout 是一次额度请求的最长等待时间：超时按失败/空态处理，
-// 停止加载动画并允许重新发起请求。
+// composerQuotaLoadTimeout 是一次后台额度读取的超时。
 const composerQuotaLoadTimeout = 15 * time.Second
+
+const quotaChangeReadDelay = 200 * time.Millisecond
+
+type composerQuotaRead struct {
+	provider string
+	threadID string
+	model    string
+}
+
+func (s *chatState) subscribeComposerQuotaChanges() {
+	if s.client == nil {
+		return
+	}
+	s.quotaSubscribeOnce.Do(func() {
+		stop := s.client.SubscribeQuotaChanges(s.queueComposerQuotaReload)
+		s.mu.Lock()
+		if s.closed {
+			s.mu.Unlock()
+			if stop != nil {
+				stop()
+			}
+			return
+		}
+		s.stopQuotaWatch = stop
+		s.mu.Unlock()
+	})
+}
+
+// 通知在发布方的 goroutine 上执行。这里只记录缓存键，读取由 UI 投递启动。
+func (s *chatState) queueComposerQuotaReload(provider string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return
+	}
+	if s.quotaReads == nil {
+		s.quotaReads = make(map[string]composerQuotaRead)
+	}
+	if s.quotaReloadPending == nil {
+		s.quotaReloadPending = make(map[string]bool)
+	}
+	for key, read := range s.quotaReads {
+		if read.provider == provider || read.provider == "pi:"+provider || read.provider == "mcode:"+provider {
+			s.quotaReloadPending[key] = true
+		}
+	}
+	if _, ok := s.quotaLoadedProviders[provider]; ok && s.quotaReads[provider].provider == "" {
+		s.quotaReads[provider] = composerQuotaRead{provider: provider, threadID: s.selectedThreadID}
+		s.quotaReloadPending[provider] = true
+	}
+	s.scheduleComposerQuotaReloadLocked()
+}
+
+func (s *chatState) scheduleComposerQuotaReloadLocked() {
+	if len(s.quotaReloadPending) == 0 || s.quotaReloadTimer != nil {
+		return
+	}
+	s.quotaReloadTimer = time.AfterFunc(quotaChangeReadDelay, func() {
+		postFileManagerUI(s, nil, s.reloadNotifiedComposerQuotas)
+	})
+}
+
+func (s *chatState) reloadNotifiedComposerQuotas() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.quotaReloadTimer = nil
+	if s.closed {
+		return
+	}
+	busy := make(map[string]bool)
+	for key := range s.quotaLoadingProviders {
+		busy[s.quotaReads[key].provider] = true
+	}
+	for key := range s.quotaReloadPending {
+		read := s.quotaReads[key]
+		if busy[read.provider] {
+			continue // 读取结束后再处理这批通知。
+		}
+		s.startComposerQuotaReadLocked(key, read, true)
+		busy[read.provider] = true
+	}
+}
 
 // quotaLoadingKey 是额度请求发起时间旁挂表的键：会话对象 + provider。
 type quotaLoadingKey struct {
@@ -336,25 +443,6 @@ func quotaLoadingExpired(s *chatState, provider string) bool {
 	return ok && time.Since(since) >= composerQuotaLoadTimeout
 }
 
-// quotaLoadedThread 记录各 provider 上次额度请求对应的会话：切换会话后「在用」账号
-// 可能变了（多账号路由按会话绑定），缓存必须跟着会话失效，否则弹窗会沿用上一个会话的标记。
-// 与 quotaLoadingSince 共用同一把锁与键类型。
-var quotaLoadedThread = make(map[quotaLoadingKey]string)
-
-// quotaLoadedThreadFor 返回某 provider 上次额度请求对应的会话 ID。
-func quotaLoadedThreadFor(s *chatState, provider string) string {
-	quotaLoadingSinceMu.Lock()
-	defer quotaLoadingSinceMu.Unlock()
-	return quotaLoadedThread[quotaLoadingKey{chat: s, provider: provider}]
-}
-
-// markQuotaLoadedThread 记录某 provider 本次额度请求对应的会话 ID。
-func markQuotaLoadedThread(s *chatState, provider, threadID string) {
-	quotaLoadingSinceMu.Lock()
-	defer quotaLoadingSinceMu.Unlock()
-	quotaLoadedThread[quotaLoadingKey{chat: s, provider: provider}] = threadID
-}
-
 // composerQuotaStatus 返回指定 provider 的加载中与错误状态。
 func composerQuotaStatus(s *chatState, provider string) (loading bool, errText string) {
 	s.mu.Lock()
@@ -380,6 +468,34 @@ func (s *chatState) loadComposerQuotaForProvider(provider, threadID, model strin
 		return
 	}
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return
+	}
+	if threadID == "" && model == "" {
+		threadID = s.selectedThreadID
+	}
+	key := quotaGroupKey(provider, threadID, model, s.selectedThreadID)
+	read := composerQuotaRead{provider: provider, threadID: threadID, model: model}
+	lastRead, ok := s.quotaReads[key]
+	// 同一个缓存键可能随当前会话切换，必须保留最新的读取参数。
+	if s.quotaLoadingProviders[key] {
+		if force || read != lastRead {
+			s.quotaReads[key] = read
+			if s.quotaReloadPending == nil {
+				s.quotaReloadPending = make(map[string]bool)
+			}
+			s.quotaReloadPending[key] = true
+		}
+		return
+	}
+	if !force && time.Since(s.quotaLoadedProviders[key]) < time.Minute && (lastRead == read || !ok && threadID == "") {
+		return
+	}
+	s.startComposerQuotaReadLocked(key, read, force)
+}
+
+func (s *chatState) startComposerQuotaReadLocked(key string, read composerQuotaRead, force bool) {
 	if s.quotaLoadingProviders == nil {
 		s.quotaLoadingProviders = make(map[string]bool)
 	}
@@ -392,41 +508,40 @@ func (s *chatState) loadComposerQuotaForProvider(provider, threadID, model strin
 	if s.quotaWindowsByProvider == nil {
 		s.quotaWindowsByProvider = make(map[string][]ProviderQuotaWindow)
 	}
-	if threadID == "" && model == "" {
-		threadID = s.selectedThreadID
+	if s.quotaReads == nil {
+		s.quotaReads = make(map[string]composerQuotaRead)
 	}
-	key := quotaGroupKey(chatQuotaCacheKey(s, provider), threadID, model, s.selectedThreadID)
-	loadedAt := s.quotaLoadedProviders[key]
-	// 会话切走后「在用」账号可能变了：会话变了就当作缓存过期，重新拉一次。
-	if s.quotaLoadingProviders[key] {
-		// 超过 15 秒仍在加载视为卡死：清掉状态并允许重新发起请求。
-		if !quotaLoadingExpired(s, key) {
-			s.mu.Unlock()
-			return
-		}
-		delete(s.quotaLoadingProviders, key)
-		clearQuotaLoadingSince(s, key)
-	} else if !force && !loadedAt.IsZero() && time.Since(loadedAt) < time.Minute && quotaLoadedThreadFor(s, key) == threadID {
-		s.mu.Unlock()
-		return
-	}
+	s.quotaReads[key] = read
+	delete(s.quotaReloadPending, key)
 	s.quotaLoadingProviders[key] = true
 	markQuotaLoadingSince(s, key)
-	markQuotaLoadedThread(s, key, threadID)
+	provider := read.provider
 	s.quotaProvider = provider
 	s.quotaWindows = append([]ProviderQuotaWindow(nil), s.quotaWindowsByProvider[key]...)
 	s.quotaErr = ""
 	s.quotaLoading = true
-	s.mu.Unlock()
 	go func() {
 		// 15 秒超时：RPC 无论如何返回（成功/失败/超时）都会清掉加载状态，不会无限转圈。
 		ctx, cancel := context.WithTimeout(context.Background(), composerQuotaLoadTimeout)
 		defer cancel()
 		// 带上会话 ID：agy 多账号按会话绑定账号，「在用」要标在当前会话真正用的那个号上。
-		ctx = WithQuotaModel(WithQuotaThread(ctx, threadID), model)
+		ctx = WithQuotaModel(WithQuotaThread(ctx, read.threadID), read.model)
 		windows, err := s.client.ProviderQuota(ctx, provider)
 		s.mu.Lock()
+		delete(s.quotaLoadingProviders, key)
+		clearQuotaLoadingSince(s, key)
+		if s.closed {
+			s.mu.Unlock()
+			return
+		}
+		if s.quotaReads[key] != read {
+			s.scheduleComposerQuotaReloadLocked()
+			s.mu.Unlock()
+			return
+		}
 		prevWindows := s.quotaWindowsByProvider[key]
+		prevErr := s.quotaErrs[key]
+		wasLoaded := !s.quotaLoadedProviders[key].IsZero()
 		if len(windows) > 0 || (err == nil && (!force || len(prevWindows) == 0)) {
 			s.quotaWindowsByProvider[key] = windows
 		}
@@ -434,16 +549,21 @@ func (s *chatState) loadComposerQuotaForProvider(provider, threadID, model strin
 		if err != nil && !errors.Is(err, ErrNotImplemented) {
 			s.quotaErrs[key] = err.Error()
 		}
-		delete(s.quotaLoadingProviders, key)
-		clearQuotaLoadingSince(s, key)
+		nextWindows := s.quotaWindowsByProvider[key]
+		nextErr := s.quotaErrs[key]
+		changed := !wasLoaded || (force && len(nextWindows) == 0 && nextErr == "") || prevErr != nextErr || !providerQuotaWindowsEqual(prevWindows, nextWindows)
 		s.quotaLoadedProviders[key] = time.Now()
 		s.quotaProvider = provider
-		s.quotaWindows = append([]ProviderQuotaWindow(nil), s.quotaWindowsByProvider[key]...)
-		s.quotaErr = s.quotaErrs[key]
+		s.quotaWindows = append([]ProviderQuotaWindow(nil), nextWindows...)
+		s.quotaErr = nextErr
 		s.quotaLoading = false
 		s.quotaLoadedAt = time.Now()
+		s.scheduleComposerQuotaReloadLocked()
 		s.mu.Unlock()
-		s.invalidate()
+		if changed {
+			s.publishComposerQuotaData()
+			s.invalidate()
+		}
 	}()
 }
 
@@ -494,6 +614,7 @@ func (s *chatState) startComposerQuotaRefresh(provider, threadID, model string, 
 	}
 	delete(s.quotaRefreshErrs, provider)
 	s.mu.Unlock()
+	s.publishComposerQuotaData()
 	s.invalidate()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
@@ -514,6 +635,7 @@ func (s *chatState) startComposerQuotaRefresh(provider, threadID, model string, 
 		if reloadCredits {
 			s.loadComposerCreditsForProvider(provider, true)
 		}
+		s.publishComposerQuotaData()
 		s.invalidate()
 	}()
 }
@@ -548,10 +670,11 @@ type quotaUsageSnapshot struct {
 
 // quotaAccountGroup 是某个账户下的一组额度窗口（窗口名已去掉账户前缀）。
 type quotaAccountGroup struct {
-	account  string
-	active   bool
-	disabled bool
-	windows  []ProviderQuotaWindow
+	account      string
+	active       bool
+	disabled     bool
+	refreshState string
+	windows      []ProviderQuotaWindow
 }
 
 // quotaWindowAccount 返回窗口所属账户与去掉账户前缀后的窗口名：
@@ -586,6 +709,9 @@ func groupQuotaWindowsByAccount(windows []ProviderQuotaWindow) []quotaAccountGro
 		cp.Label = name
 		cp.Account = account
 		groups[i].windows = append(groups[i].windows, cp)
+		if groups[i].refreshState == "" {
+			groups[i].refreshState = w.RefreshState
+		}
 		if w.Active {
 			groups[i].active = true
 		}
@@ -753,58 +879,43 @@ func quotaGroupPlan(windows []ProviderQuotaWindow) string {
 }
 
 // creditsAmountColor 返回余额金额文本颜色：余额不足（Depleted）时用错误色，否则主文本色。
-func creditsAmountColor(c *ui.Context, credits ProviderCredits) ui.Color {
+func creditsAmountColor(credits ProviderCredits) style.Color {
 	if credits.Depleted() {
-		return ThemeDanger(c)
+		return ThemeDanger()
 	}
-	return ThemePrimaryText(c)
+	return ThemePrimaryText()
 }
 
 // renderComposerCreditsRow 渲染一行预付费余额：金额与设置页余额面板同格式（AmountText 优先，
 // 缺失时用「金额 + 币种」），余额不足时金额标红并跟一个「余额不足」标记。
-func renderComposerCreditsRow(c *ui.Context, key string, credits ProviderCredits) {
+func renderComposerCreditsRow(key string, credits ProviderCredits) {
 	amount := strings.TrimSpace(credits.AmountText)
 	if amount == "" {
 		amount = strings.TrimSpace(fmt.Sprintf("%.2f %s", credits.Total, credits.Currency))
 	}
 	depleted := credits.Depleted()
-	ui.Row(c.Key(key)).
-		FillWidth().
-		AlignItems(ui.Center).
-		Gap(Space3).
+	ui.Row().Key(key).
+		Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(Space3)).
 		Children(func() {
-			ui.Text(c, locale.T("cmpBalance")).
-				FontSize(uiFont(TypeFootnote)).
-				TextColor(ThemeSecondaryText(c))
-			ui.Box(c.Key(key + "-spacer")).Grow(1)
-			ui.Text(c, amount).
-				FontSize(uiFont(TypeFootnote)).
-				FontWeight(500).
-				TextColor(creditsAmountColor(c, credits)).
-				SingleLine()
+			ui.Text(locale.T("cmpBalance")).
+				Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.TextMuted))
+			ui.Box().Key(key + "-spacer").Style(style.Grow(1))
+			ui.Text(amount).
+				Style(style.FontSize(uiFontBind(TypeFootnote)), style.FontWeight(500), style.TextColor(func() style.Color { return creditsAmountColor(credits) }), style.SingleLine(true))
 			if depleted {
-				ui.Text(c, locale.T("cmpBalanceInsufficient")).
-					FontSize(uiFont(TypeCaption)).
-					TextColor(ThemeDanger(c)).
-					SingleLine()
+				ui.Text(locale.T("cmpBalanceInsufficient")).
+					Style(style.FontSize(uiFontBind(TypeCaption)), style.TextColor(style.Palette.Danger), style.SingleLine(true))
 			}
 		})
 }
 
 // renderComposerCreditsErrRow 在原本显示余额的位置展示一行错误色简短提示。
-func renderComposerCreditsErrRow(c *ui.Context, key, errText string) {
-	ui.Row(c.Key(key)).
-		FillWidth().
-		AlignItems(ui.Center).
-		Gap(Space3).
+func renderComposerCreditsErrRow(key, errText string) {
+	ui.Row().Key(key).
+		Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(Space3)).
 		Children(func() {
-			ui.Text(c, errText).
-				FontSize(uiFont(TypeFootnote)).
-				TextColor(ThemeDanger(c)).
-				SingleLine().
-				Ellipsis("…").
-				MinWidth(0).
-				Shrink(1)
+			ui.Text(errText).
+				Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.Danger), style.SingleLine(true), style.Ellipsis("…"), style.MinWidth(0))
 		})
 }
 
@@ -871,7 +982,11 @@ func latestTurnCostLocked(u ThreadUsage, cumulative bool) float64 {
 const usagePopoverWidth float32 = 360
 
 // renderUsagePanel 渲染上下文用量浮窗内容（卡片外观由 PopoverBase 的外层面板提供）。
-func renderUsagePanel(c *ui.Context, s *chatState, th *Thread) {
+func renderUsagePanel(s *chatState, th *Thread) {
+	c := ui.Current()
+	if s != nil {
+		s.bindUIContext(c)
+	}
 	if s != nil && s.composerView.usageOpen {
 		markComposerCreditsPopoverOpen(s, true, false)
 	}
@@ -879,170 +994,236 @@ func renderUsagePanel(c *ui.Context, s *chatState, th *Thread) {
 	if th != nil {
 		threadProvider = th.Provider
 	}
-	popoverCardShadow(ui.Column(c.Key("composer-usage-panel")).
+	ui.Column().Key("composer-usage-panel").
 		Label(locale.T("cmpUsagePanelLabel")).
-		Width(clampPopoverWidth(c, usagePopoverWidth)).
-		Padding(Space4, Space5, Space4, Space5).
-		Gap(Space4).
-		Radius(RadiusMD).
-		Background(ThemeSurface(c)).
-		Border(Hairline, ThemeBorder(c)).
+		Style(style.Width(func() float32 { return float32(clampPopoverWidth(c, usagePopoverWidth)) }), style.Padding(Space4, Space5, Space4, Space5), style.Gap(Space4), style.Radius(RadiusMD), style.Background(style.Palette.Surface), style.BorderWidth(Hairline), style.BorderColor(style.Palette.Border), elevationShadowAttr(ElevPopover)).
 		Children(func() {
-			// 1. 上下文窗口区域
-			used, limit, ok := currentThreadContextTokens(s, th)
-			hasContextData := ok && limit > 0
-			s.mu.Lock()
-			total := s.threadUsage.Total
-			costUSD := latestTurnCostLocked(s.threadUsage, sessionCostIsCumulative(s.providers, threadProvider))
-			canForward := th != nil && th.ID != "" && len(s.messages) > 0 && (s.selectedThreadID == "" || s.selectedThreadID == th.ID)
-			forwarding := th != nil && s.forwardInflight[th.ID]
-			s.mu.Unlock()
-			if th != nil && stewardSelected(s, th.ID) {
-				canForward = false
+			if s == nil {
+				return
 			}
-
-			ui.Column(c.Key("composer-usage-context-section")).
-				FillWidth().
-				Gap(Space3).
-				Children(func() {
-					// 标题行与数字
-					ui.Row(c.Key("composer-usage-context-header")).
-						FillWidth().
-						AlignItems(ui.Center).
-						Children(func() {
-							ui.Text(c, locale.T("cmpUsageContextWindow")).
-								FontSize(uiFont(TypeBody)).
-								FontWeight(600).
-								TextColor(ThemePrimaryText(c))
-
-							ui.Box(c.Key("composer-usage-context-spacer")).Grow(1)
-
-							if hasContextData {
-								pct := int(math.Round(contextUsagePercent(used, limit)))
-								txt := fmt.Sprintf("%s / %s (%d%%)", formatTokenCount(used), formatTokenCount(limit), pct)
-								ui.Text(c, txt).
-									FontSize(uiFont(TypeFootnote)).
-									TextColor(ThemeSecondaryText(c))
-							}
-						})
-
-					if hasContextData {
-						fraction := contextUsageFraction(used, limit)
-						clamped := math.Max(0, math.Min(1.0, fraction))
-						ratio := float32(clamped)
-						barColor := ThemeAccent(c)
-						if fraction > 0.85 {
-							barColor = ThemeWarning(c)
-						}
-						if fraction > 0.95 {
-							barColor = ThemeDanger(c)
-						}
-
-						ui.Row(c.Key("composer-usage-context-bar")).
-							FillWidth().
-							Height(Space2).
-							Radius(RadiusPill).
-							Background(ThemeOverlay(c, 0.1)).
-							Clip().
-							Children(func() {
-								if ratio > 0 {
-									ui.Box(c.Key("composer-usage-context-bar-fill")).
-										FillHeight().
-										Width(0).
-										Grow(ratio).
-										Radius(RadiusPill).
-										Background(barColor)
-								}
-								if ratio < 1 {
-									ui.Box(c.Key("composer-usage-context-bar-empty")).
-										Width(0).
-										Grow(1 - ratio)
-								}
-							})
-					} else {
-						ui.Text(c, locale.T("cmpUsageNoContextData")).
-							FontSize(uiFont(TypeFootnote)).
-							TextColor(ThemeSecondaryText(c))
-					}
-					if total.Input > 0 || total.Output > 0 || total.Cached > 0 {
-						ui.Text(c, locale.T("cmpUsageTokensSummary",
-							"in", formatTokenCount(total.Input),
-							"out", formatTokenCount(total.Output),
-							"cached", formatTokenCount(total.Cached),
-							"rate", cacheHitRateText(total.Input, total.Cached))).
-							FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c))
-					}
-					if costLine := formatTurnCostUSD(costUSD); costLine != "" {
-						ui.Text(c, costLine).
-							FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c))
-					}
-					if canForward {
-						ui.Row(c.Key("composer-usage-forward-divider")).
-							FillWidth().
-							Height(Hairline).
-							Background(ThemeDivider(c))
-
-						btnLabel := locale.T("cmpChatForwardToNew")
-						if forwarding {
-							btnLabel = locale.T("cmpUsageForwarding")
-						}
-						fwdBtn := ui.ButtonBase(c.Key("composer-usage-forward-btn")).
-							Label(btnLabel).
-							Disabled(forwarding).
-							FillWidth().
-							Height(ControlMD).
-							Padding(0, Space2).
-							Radius(RadiusSM).
-							Cursor(ui.CursorPointer).
-							OnClick(func() {
-								s.composerView.usageOpen = false
-								s.forwardThread(th.ProjectID, th.ID)
-							})
-						if !forwarding && fwdBtn.Hovered() {
-							fwdBtn.Background(ThemeHover(c))
-						}
-						if forwarding {
-							fwdBtn.Opacity(0.55)
-						}
-						scale := motionPressScale(c, fwdBtn, "button-press-scale", !forwarding && fwdBtn.Pressed())
-						fwdBtn.Scale(scale, scale)
-						fwdBtn.Children(func() {
-							ui.Row(c.Key("composer-usage-forward-row")).
-								FillWidth().
-								AlignItems(ui.Center).
-								Gap(Space2).
-								Children(func() {
-									ui.Icon(c, IconForward()).Size(IconSM, IconSM).TextColor(ThemeSecondaryText(c))
-									ui.Text(c, btnLabel).
-										FontSize(uiFont(TypeBody)).
-										TextColor(ThemePrimaryText(c)).
-										SingleLine()
-									ui.Spacer(c)
-									ui.Text(c, shortcutKeysDisplay("forward-thread", "⇧⌘D")).
-										FontSize(uiFont(TypeFootnote)).
-										TextColor(ThemeSecondaryText(c)).
-										SingleLine()
-								})
-						})
-					}
-				})
-
-			// 预付费余额：仅当 provider 支持余额接口时出现（如 DeepSeek、Z.ai）。
-			s.loadComposerCreditsForProvider(threadProvider, false)
-			credits, hasCredits := getChatCreditsForProvider(s, threadProvider)
-			creditsErr := getChatCreditsErrForProvider(s, threadProvider)
-			if creditsErr != "" || hasCredits {
-				ui.Row(c.Key("composer-usage-credits-divider")).
-					FillWidth().
-					Height(Hairline).
-					Background(ThemeDivider(c))
-				if creditsErr != "" {
-					renderComposerCreditsErrRow(c, "composer-usage-credits-err", creditsErr)
-				} else {
-					renderComposerCreditsRow(c, "composer-usage-credits", credits)
+			ui.Effect(func() {
+				_ = s.selectionSignal().Get()
+				_ = s.catalogSignal().Get()
+				s.loadComposerCreditsForProvider(threadProvider, false)
+			})
+			type usagePanelSnap struct {
+				hasContextData bool
+				used           int64
+				limit          int64
+				pct            int
+				fraction       float64
+				ratio          float32
+				tokensSummary  string
+				costLine       string
+				canForward     bool
+				forwarding     bool
+				credits        ProviderCredits
+				hasCredits     bool
+				creditsErr     string
+			}
+			snapMemo := ui.NewMemoFunc(func() usagePanelSnap {
+				_ = s.selectionSignal().Get()
+				_ = s.catalogSignal().Get()
+				_ = s.timelineSignal().Get()
+				_ = s.composerQuotaDataSignal().Get()
+				_ = s.composerAuxSignal().Get()
+				used, limit, ok := currentThreadContextTokens(s, th)
+				hasContextData := ok && limit > 0
+				var pct int
+				var fraction float64
+				var ratio float32
+				if hasContextData {
+					pct = int(math.Round(contextUsagePercent(used, limit)))
+					fraction = contextUsageFraction(used, limit)
+					ratio = float32(math.Max(0, math.Min(1.0, fraction)))
 				}
-			}
-		}))
+				s.mu.Lock()
+				total := s.threadUsage.Total
+				costUSD := latestTurnCostLocked(s.threadUsage, sessionCostIsCumulative(s.providers, threadProvider))
+				canForward := th != nil && th.ID != "" && len(s.messages) > 0 && (s.selectedThreadID == "" || s.selectedThreadID == th.ID)
+				forwarding := th != nil && s.forwardInflight[th.ID]
+				s.mu.Unlock()
+				if th != nil && stewardSelected(s, th.ID) {
+					canForward = false
+				}
+				tokensSummary := ""
+				if total.Input > 0 || total.Output > 0 || total.Cached > 0 {
+					tokensSummary = locale.T("cmpUsageTokensSummary",
+						"in", formatTokenCount(total.Input),
+						"out", formatTokenCount(total.Output),
+						"cached", formatTokenCount(total.Cached),
+						"rate", cacheHitRateText(total.Input, total.Cached))
+				}
+				credits, hasCredits := getChatCreditsForProvider(s, threadProvider)
+				creditsErr := getChatCreditsErrForProvider(s, threadProvider)
+				return usagePanelSnap{
+					hasContextData: hasContextData,
+					used:           used,
+					limit:          limit,
+					pct:            pct,
+					fraction:       fraction,
+					ratio:          ratio,
+					tokensSummary:  tokensSummary,
+					costLine:       formatTurnCostUSD(costUSD),
+					canForward:     canForward,
+					forwarding:     forwarding,
+					credits:        credits,
+					hasCredits:     hasCredits,
+					creditsErr:     creditsErr,
+				}
+			}, func(a, b usagePanelSnap) bool {
+				return a.hasContextData == b.hasContextData &&
+					a.used == b.used &&
+					a.limit == b.limit &&
+					a.pct == b.pct &&
+					a.fraction == b.fraction &&
+					a.ratio == b.ratio &&
+					a.tokensSummary == b.tokensSummary &&
+					a.costLine == b.costLine &&
+					a.canForward == b.canForward &&
+					a.forwarding == b.forwarding &&
+					a.hasCredits == b.hasCredits &&
+					a.creditsErr == b.creditsErr &&
+					providerCreditsEqual(a.credits, b.credits)
+			})
+
+			ui.Column().Style(style.Width(style.Fill), style.Gap(Space4)).Children(func() {
+				ui.Column().Key("composer-usage-context-section").
+					Style(style.Width(style.Fill), style.Gap(Space3)).
+					Children(func() {
+						if composerUsageContextRenderHook != nil {
+							composerUsageContextRenderHook()
+						}
+						// 标题行与数字
+						ui.Row().Key("composer-usage-context-header").
+							Style(style.Width(style.Fill), style.Align(style.Center)).
+							Children(func() {
+								ui.Text(locale.T("cmpUsageContextWindow")).
+									Style(style.FontSize(uiFontBind(TypeBody)), style.FontWeight(600), style.TextColor(style.Palette.Text))
+
+								ui.Box().Key("composer-usage-context-spacer").Style(style.Grow(1))
+
+								ui.Show(func() bool { return snapMemo.Get().hasContextData }, func() {
+									ui.Text(func() string {
+										st := snapMemo.Get()
+										return fmt.Sprintf("%s / %s (%d%%)", formatTokenCount(st.used), formatTokenCount(st.limit), st.pct)
+									}).
+										Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.TextMuted))
+								})
+							})
+
+						ui.Show(func() bool { return snapMemo.Get().hasContextData }, func() {
+							ui.Row().Key("composer-usage-context-bar").
+								Style(style.Width(style.Fill), style.Height(Space2), style.Radius(RadiusPill), style.Background(style.Palette.Text.Alpha(0.1)), style.Overflow(style.Clip)).
+								Children(func() {
+									ui.Show(func() bool { return snapMemo.Get().ratio > 0 }, func() {
+										ui.Box().Key("composer-usage-context-bar-fill").
+											Style(
+												style.Height(style.Fill),
+												style.Width(0),
+												style.Grow(func() float32 { return float32(snapMemo.Get().ratio) }),
+												style.Radius(RadiusPill),
+												style.Background(func() style.Color {
+													f := snapMemo.Get().fraction
+													if f > 0.95 {
+														return ThemeDanger()
+													}
+													if f > 0.85 {
+														return ThemeWarning()
+													}
+													return ThemeAccent()
+												}),
+											)
+									})
+									ui.Show(func() bool { return snapMemo.Get().ratio < 1 }, func() {
+										ui.Box().Key("composer-usage-context-bar-empty").
+											Style(style.Width(0), style.Grow(func() float32 { return float32(1 - snapMemo.Get().ratio) }))
+									})
+								})
+						}, func() {
+							ui.Text(locale.T("cmpUsageNoContextData")).
+								Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.TextMuted))
+						})
+
+						ui.Show(func() bool { return snapMemo.Get().tokensSummary != "" }, func() {
+							ui.Text(func() string { return snapMemo.Get().tokensSummary }).
+								Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.TextMuted))
+						})
+
+						ui.Show(func() bool { return snapMemo.Get().costLine != "" }, func() {
+							ui.Text(func() string { return snapMemo.Get().costLine }).
+								Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.TextMuted))
+						})
+
+						ui.Show(func() bool { return snapMemo.Get().canForward }, func() {
+							ui.Row().Key("composer-usage-forward-divider").
+								Style(style.Width(style.Fill), style.Height(Hairline), style.Background(style.Palette.BorderStrong))
+
+							fwdBtn := ui.ButtonBase().Key("composer-usage-forward-btn").
+								Label(func() string {
+									if snapMemo.Get().forwarding {
+										return locale.T("cmpUsageForwarding")
+									}
+									return locale.T("cmpChatForwardToNew")
+								}).
+								Disabled(func() bool { return snapMemo.Get().forwarding }).
+								Style(
+									style.Width(style.Fill),
+									style.Height(ControlMD),
+									style.Padding(0, Space2),
+									style.Radius(RadiusSM),
+									style.Cursor(style.CursorPointer),
+									style.Hover(style.Background(style.Palette.Text.Alpha(0.08))),
+									style.When(func() bool { return snapMemo.Get().forwarding }, style.Of(
+										style.Opacity(0.55),
+										style.Background(style.Transparent),
+									)),
+									composerPressStyleBind(func() bool { return !snapMemo.Get().forwarding }),
+								).
+								OnClick(func() {
+									s.composerView.setUsageOpen(false)
+									s.invalidate()
+									s.forwardThread(th.ProjectID, th.ID)
+								})
+							fwdBtn.Children(func() {
+								ui.Row().Key("composer-usage-forward-row").
+									Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(Space2)).
+									Children(func() {
+										ui.Icon(IconForward()).Style(style.Width(IconSM), style.Height(IconSM), style.TextColor(style.Palette.TextMuted))
+										ui.Text(func() string {
+											if snapMemo.Get().forwarding {
+												return locale.T("cmpUsageForwarding")
+											}
+											return locale.T("cmpChatForwardToNew")
+										}).
+											Style(style.FontSize(uiFontBind(TypeBody)), style.TextColor(style.Palette.Text), style.SingleLine(true))
+										ui.Spacer()
+										ui.Text(shortcutKeysDisplay("forward-thread", "⇧⌘D")).
+											Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
+									})
+							})
+						})
+					})
+
+				// 预付费余额：仅当 provider 支持余额接口时出现（如 DeepSeek、Z.ai）。
+				ui.Show(func() bool {
+					st := snapMemo.Get()
+					return st.creditsErr != "" || st.hasCredits
+				}, func() {
+					ui.Row().Key("composer-usage-credits-divider").
+						Style(style.Width(style.Fill), style.Height(Hairline), style.Background(style.Palette.BorderStrong))
+					ui.Show(func() bool { return snapMemo.Get().creditsErr != "" }, func() {
+						ui.DynamicOn(func() string { return snapMemo.Get().creditsErr }, func(errText string) {
+							renderComposerCreditsErrRow("composer-usage-credits-err", errText)
+						})
+					}, func() {
+						ui.DynamicOn(func() ProviderCredits { return snapMemo.Get().credits }, func(c ProviderCredits) {
+							renderComposerCreditsRow("composer-usage-credits", c)
+						})
+					})
+				})
+			})
+		})
 }
 
 // magpieQuotaProviderName 返回 Magpie 供应商展示名：
@@ -1219,7 +1400,7 @@ func clampPopoverWidth(c *ui.Context, ideal float32) float32 {
 	if c == nil {
 		return ideal
 	}
-	winW, _ := c.Size()
+	winW := c.Size().Peek().Width
 	if winW <= 0 {
 		return ideal
 	}
@@ -1418,7 +1599,7 @@ func quotaStripPlans(s *chatState, groups []quotaStripGroup) []quotaStripPlan {
 // 有唯一在用账户时显示它，否则显示 Magpie 记录的最近应答账户（悬停注明最近使用）；
 // 两者都没有时这组显示「额度未知」，不借用其他账户的数字。
 // 嵌入状态（浮动面板里的子代理输入框）同样渲染，用的是该子代理会话的供应商。
-func renderComposerQuotaStrip(c *ui.Context, s *chatState, th *Thread, tiers ...composerChinSize) {
+func renderComposerQuotaStrip(s *chatState, th *Thread, tiers ...composerChinSize) {
 	syncComposerCreditsPopoverState(s)
 	tier := composerChinFull
 	if len(tiers) > 0 {
@@ -1427,111 +1608,163 @@ func renderComposerQuotaStrip(c *ui.Context, s *chatState, th *Thread, tiers ...
 	if s == nil || th == nil || strings.TrimSpace(th.Provider) == "" {
 		return
 	}
+	renderComposerQuotaStripReactive(s, threadQuotaProvider(th), tier, func() *Thread { return th })
+}
 
-	groups := quotaStripProviders(s, th)
-	for _, g := range groups {
-		s.loadComposerQuotaForProvider(g.provider, g.threadID, g.model, false)
-	}
-
-	anyWindows := false
-	for _, g := range groups {
-		if windows := quotaGroupWindows(s, g); len(windows) > 0 {
-			anyWindows = true
-			s.observeQuotaAccounts(g.provider, windows)
+func renderComposerQuotaStripReactive(s *chatState, provider string, tier composerChinSize, thread func() *Thread) {
+	// 额度条也可以独立挂载。先登记窗口，再订阅后台额度通知。
+	s.bindUIContext(ui.Current())
+	s.subscribeComposerQuotaChanges()
+	quotaOpenSig := s.composerQuotaOpenSignal()
+	groups := ui.NewMemoFunc(func() []quotaStripGroup {
+		_ = s.catalogSignal().Get()
+		_ = s.composerAuxSignal().Get()
+		return quotaStripProviders(s, thread())
+	}, slices.Equal)
+	ui.Effect(func() {
+		for _, g := range groups.Get() {
+			s.loadComposerQuotaForProvider(g.provider, g.threadID, g.model, false)
 		}
-	}
-	// 只有全部组都没有额度数据时，才由主 provider 的状态决定整体显示加载中或不可用；
-	// 任一组已有数据时按组渲染，仍在加载或无数据的附加组直接跳过。
-	loading, quotaErr := composerQuotaStatus(s, threadQuotaProvider(th))
-	stripStatus := chatUsageStatus(s, threadQuotaProvider(th), usagePanelNow())
+	})
+	plans := ui.NewMemoFunc(func() []quotaStripDisplayPlan {
+		_ = s.selectionSignal().Get()
+		_ = s.composerQuotaDataSignal().Get()
+		providers := groups.Get()
+		for _, g := range providers {
+			s.observeQuotaAccounts(g.provider, quotaGroupWindows(s, g))
+		}
+		return quotaStripDisplayPlans(s, providers, tier, quotaOpenSig)
+	}, quotaStripDisplayPlansEqual)
+	ui.Show(func() bool {
+		_ = s.composerQuotaDataSignal().Get()
+		loading, err := composerQuotaStatus(s, provider)
+		return len(plans.Get()) > 0 || loading || err != ""
+	}, func() {
+		ui.Row().Style(style.Align(style.Center)).Children(func() {
+			ui.Row().Key("composer-quota-chip").
+				Label(locale.T("cmpUsageProviderQuotaLabel")).
+				Style(style.Align(style.Center)).
+				Children(func() {
+					ui.Row().Key("composer-quota-chip-content").
+						Style(style.Align(style.Center)).
+						Children(func() {
+							ui.Show(func() bool { return len(plans.Get()) == 0 }, func() {
+								type stripStatusKey struct {
+									loading  bool
+									quotaErr string
+									state    usageState
+									label    string
+								}
+								ui.DynamicOn(func() stripStatusKey {
+									_ = s.composerQuotaDataSignal().Get()
+									loading, quotaErr := composerQuotaStatus(s, provider)
+									stripStatus := chatUsageStatus(s, provider, usagePanelNow())
+									if stripStatus.State == usageStateOK && quotaErr != "" {
+										stripStatus = usageStatusFor(quotaErr, nil, time.Time{}, usagePanelNow())
+									}
+									return stripStatusKey{
+										loading:  loading,
+										quotaErr: quotaErr,
+										state:    stripStatus.State,
+										label:    usageStatusStripLabel(stripStatus),
+									}
+								}, func(stripStatusKey) {
+									renderComposerQuotaStripStatus(s, provider, tier)
+								})
+							})
+							ui.Show(func() bool {
+								items := plans.Get()
+								return len(items) > 0 && !slices.ContainsFunc(items, quotaStripDisplayPlan.visible)
+							}, func() {
+								ui.Text(locale.T("cmpUsageNoData")).
+									Style(style.FontSize(uiFontBind(FontSizeProjectName)), style.FontWeight(500), style.TextColor(style.Palette.TextMuted))
+							})
+							ui.ForStore(func() []quotaStripDisplayPlan {
+								return slices.DeleteFunc(slices.Clone(plans.Get()), func(p quotaStripDisplayPlan) bool { return !p.visible() })
+							}, func(p quotaStripDisplayPlan) string { return p.key }, func(p *ui.Store[quotaStripDisplayPlan]) {
+								renderComposerQuotaProviderGroup(s, thread, p, tier)
+							})
+						})
+				})
+		})
+	})
+}
+
+func renderComposerQuotaStripStatus(s *chatState, provider string, tier composerChinSize) {
+	loading, quotaErr := composerQuotaStatus(s, provider)
+	stripStatus := chatUsageStatus(s, provider, usagePanelNow())
 	if stripStatus.State == usageStateOK && quotaErr != "" {
-		// 加载中与状态读取之间可能刚好翻转，这里按错误文本兑一个可用状态，避免短标签为空。
 		stripStatus = usageStatusFor(quotaErr, nil, time.Time{}, usagePanelNow())
 	}
-	if !anyWindows && quotaErr == "" && !loading {
-		return
-	}
-
-	viewport := ui.Row(c.Key("composer-quota-chip")).
-		Label(locale.T("cmpUsageProviderQuotaLabel")).
-		Gap(0).
-		AlignItems(ui.Center)
-
-	viewport.Children(func() {
-		ui.Row(c.Key("composer-quota-chip-content")).
-			Gap(0).
-			AlignItems(ui.Center).
+	switch {
+	case quotaErr != "":
+		// 没有任何一组数据时才落在整体状态上：图标 + 状态短标签，不可点击。
+		ui.Row().Key("composer-quota-status").
+			Style(style.Gap(Space2), style.Align(style.Center)).
 			Children(func() {
-				switch {
-				case !anyWindows && quotaErr != "":
-					// 没有任何一组数据时才落在整体状态上：图标 + 状态短标签，不可点击。
-					ui.Row(c.Key("composer-quota-status")).
-						Gap(Space2).
-						AlignItems(ui.Center).
-						Children(func() {
-							ui.Icon(c, IconOctagonAlert()).
-								Size(usageStripSmallSize, usageStripSmallSize).
-								TextColor(usageStatusColor(c, stripStatus))
-							ui.Text(c, usageStatusStripLabel(stripStatus)).
-								FontSize(uiFont(FontSizeProjectName)).
-								FontWeight(500).
-								TextColor(usageStatusColor(c, stripStatus))
-						})
-				case !anyWindows && loading:
-					ui.Row(c.Key("composer-quota-status")).
-						Gap(Space2).
-						AlignItems(ui.Center).
-						Children(func() {
-							if tier >= composerChinIcons {
-								renderComposerQuotaRing(c, "loading", locale.T("cmpUsageLabel"), &quotaRingWindow{}, nil)
-								return
-							}
-							renderRunningGlyph(c, "quota-loading", usageStripSmallSize, ThemeSecondaryText(c))
-							ui.Text(c, locale.T("commonLoading")).
-								FontSize(uiFont(FontSizeProjectName)).
-								FontWeight(500).
-								TextColor(ThemeSecondaryText(c))
-						})
-				default:
-					// 最窄档只保留使用率最高的供应商组。
-					plans := quotaStripPlans(s, groups)
-					if tier == composerChinNarrow && len(plans) > 1 {
-						best, maxUsed := -1, -1.0
-						for i, plan := range plans {
-							for _, w := range plan.windows {
-								if !quotaWindowIsAuxiliary(w) && w.UsedPercent > maxUsed {
-									if plan.group.provider == "agy" {
-										if _, ok := agyQuotaStripWindowKey(w.Label); !ok {
-											continue
-										}
-									}
-									best, maxUsed = i, w.UsedPercent
-								}
-							}
-						}
-						if best >= 0 {
-							plans = plans[best : best+1]
-						} else {
-							plans = plans[:1]
-						}
-					}
-					rendered := false
-					for _, plan := range plans {
-						if !renderComposerQuotaProviderGroup(c, s, th, plan, rendered, tier, len(plans) > 1) {
-							continue
-						}
-						rendered = true
-					}
-					if !rendered {
-						// 有窗口但都无法映射成短标签时，不能再显示「加载中…」。
-						ui.Text(c, locale.T("cmpUsageNoData")).
-							FontSize(uiFont(FontSizeProjectName)).
-							FontWeight(500).
-							TextColor(ThemeSecondaryText(c))
+				ui.Icon(IconOctagonAlert()).
+					Style(style.Width(usageStripSmallSize), style.Height(usageStripSmallSize), style.TextColor(usageStatusColor(stripStatus)))
+				ui.Text(usageStatusStripLabel(stripStatus)).
+					Style(style.FontSize(uiFontBind(FontSizeProjectName)), style.FontWeight(500), style.TextColor(usageStatusColor(stripStatus)))
+			})
+	case loading:
+		ui.Row().Key("composer-quota-status").
+			Style(style.Gap(Space2), style.Align(style.Center)).
+			Children(func() {
+				if tier >= composerChinIcons {
+					renderComposerQuotaRing("loading", locale.T("cmpUsageLabel"), func() (*quotaRingWindow, *quotaRingWindow) {
+						return &quotaRingWindow{}, nil
+					})
+					return
+				}
+				renderRunningGlyph("quota-loading", usageStripSmallSize, style.Palette.TextMuted)
+				ui.Text(locale.T("commonLoading")).
+					Style(style.FontSize(uiFontBind(FontSizeProjectName)), style.FontWeight(500), style.TextColor(style.Palette.TextMuted))
+			})
+	}
+}
+
+func quotaStripDisplayPlans(s *chatState, groups []quotaStripGroup, tier composerChinSize, quotaOpenSig *ui.Signal[quotaOpenSnapshot]) []quotaStripDisplayPlan {
+	plans := quotaStripPlans(s, groups)
+	if tier == composerChinNarrow && len(plans) > 1 {
+		// 窄档有浮窗时保留它的锚点，关闭后再按最新用量排序。
+		var open quotaOpenSnapshot
+		if quotaOpenSig != nil {
+			open = quotaOpenSig.Get()
+		}
+		best, maxUsed := 0, -1.0
+		for i, plan := range plans {
+			if open.open && plan.key == open.key {
+				best = i
+				break
+			}
+			for _, w := range plan.windows {
+				if quotaWindowIsAuxiliary(w) || w.UsedPercent <= maxUsed {
+					continue
+				}
+				if plan.group.provider == "agy" {
+					if _, ok := agyQuotaStripWindowKey(w.Label); !ok {
+						continue
 					}
 				}
-			})
-	})
+				best, maxUsed = i, w.UsedPercent
+			}
+		}
+		plans = plans[best : best+1]
+	}
+	items := make([]quotaStripDisplayPlan, 0, len(plans))
+	separated := false
+	for _, plan := range plans {
+		item := quotaStripDisplayPlan{
+			quotaStripPlan: plan,
+			readouts:       composerQuotaReadouts(plan.group.provider, plan.windows, tier),
+			separated:      separated,
+			showProvider:   len(plans) > 1,
+		}
+		items = append(items, item)
+		separated = separated || item.visible()
+	}
+	return items
 }
 
 // quotaStripGroupTooltip 拼接额度条一个分组的悬停提示。一组只展示一个账号的额度：
@@ -1710,8 +1943,7 @@ func selectComposerAgyAccount(s *chatState, th *Thread, provider, targetThreadID
 	if s == nil {
 		return
 	}
-	s.composerView.quotaOpen = false
-	s.composerView.quotaPopoverKey = ""
+	s.composerView.setQuotaOpen(false, "")
 
 	prevAccount := ""
 	if th != nil && (targetThreadID == "" || th.ID == targetThreadID) {
@@ -1746,6 +1978,7 @@ func selectComposerAgyAccount(s *chatState, th *Thread, provider, targetThreadID
 		}
 	}
 	s.mu.Unlock()
+	s.publishCatalog()
 	s.invalidate()
 
 	if s.client == nil {
@@ -1768,6 +2001,7 @@ func selectComposerAgyAccount(s *chatState, th *Thread, provider, targetThreadID
 			}
 			s.mu.Unlock()
 			s.setToast(locale.T("cmpUsageSwitchAccountFailed", "err", err.Error()))
+			s.publishCatalog()
 			s.invalidate()
 			return
 		}
@@ -1781,8 +2015,7 @@ func selectComposerBeesAccount(s *chatState, th *Thread, targetAccountID string)
 	if s == nil {
 		return
 	}
-	s.composerView.quotaOpen = false
-	s.composerView.quotaPopoverKey = ""
+	s.composerView.setQuotaOpen(false, "")
 
 	leadID := ""
 	if th != nil {
@@ -1825,6 +2058,7 @@ func selectComposerBeesAccount(s *chatState, th *Thread, targetAccountID string)
 		}
 	}
 	s.mu.Unlock()
+	s.publishCatalog()
 	s.invalidate()
 
 	if s.client == nil {
@@ -1847,36 +2081,163 @@ func selectComposerBeesAccount(s *chatState, th *Thread, targetAccountID string)
 			}
 			s.mu.Unlock()
 			s.setToast(locale.T("cmpUsageSwitchAccountFailed", "err", err.Error()))
+			s.publishCatalog()
 			s.invalidate()
 			return
 		}
 	}()
 }
 
-// renderComposerQuotaProviderGroup 渲染额度条里一个供应商的读数（点击组打开该 provider 的额度弹层），
-// 以及组间的 secondary 色竖线（竖线属于组外，不可点击）。不是第一组时前置竖线。
-// 组内顺序：供应商图标，然后每个窗口「短标签 + 迷你进度条 + 已用百分比」。
-// 没有可展示的窗口时返回 false。
-func renderComposerQuotaProviderGroup(c *ui.Context, s *chatState, th *Thread, plan quotaStripPlan, separated bool, tier composerChinSize, showProvider bool) bool {
-	windows := plan.windows
-	// 账户未知时 windows 为空（quotaAccountWindows 不再回退第一组），这组仍要渲染，
-	// 只是把读数换成「额度未知」，不能整组消失。
-	unknownAccount := len(windows) == 0
-	provider := plan.group.provider
-	keySuffix := plan.key
+type composerQuotaReadout struct {
+	label    string
+	text     string
+	used     float64
+	minutes  int // 推断出的周期时长，未知为 0
+	resetsAt time.Time
+	scope    int // 0 = 账户/全模型窗口，1 = 按模型限定的窗口
+	order    int
+}
+type quotaStripDisplayPlan struct {
+	quotaStripPlan
+	readouts     []composerQuotaReadout
+	separated    bool
+	showProvider bool
+}
 
-	type readout struct {
-		label    string
-		text     string
-		used     float64
-		minutes  int // 推断出的周期时长，未知为 0
-		resetsAt time.Time
-		scope    int // 0 = 账户/全模型窗口，1 = 按模型限定的窗口
-		order    int
+func floatPtrEqual(a, b *float64) bool {
+	if a == nil || b == nil {
+		return a == b
 	}
-	var candidates []readout
+	return *a == *b
+}
+
+func providerQuotaWindowEqual(a, b ProviderQuotaWindow) bool {
+	return a.ID == b.ID &&
+		a.Period == b.Period &&
+		a.Label == b.Label &&
+		a.UsedPercent == b.UsedPercent &&
+		a.ResetsAt.Equal(b.ResetsAt) &&
+		a.Account == b.Account &&
+		a.AccountID == b.AccountID &&
+		a.RefreshState == b.RefreshState &&
+		a.Active == b.Active &&
+		a.Disabled == b.Disabled &&
+		a.Source == b.Source &&
+		a.Plan == b.Plan &&
+		a.ReadAt.Equal(b.ReadAt) &&
+		a.Provider == b.Provider &&
+		a.User == b.User &&
+		a.Kind == b.Kind &&
+		a.Alias == b.Alias &&
+		a.Last == b.Last &&
+		a.LastServedAt.Equal(b.LastServedAt) &&
+		a.Display == b.Display &&
+		a.Text == b.Text &&
+		a.Unlimited == b.Unlimited &&
+		floatPtrEqual(a.Balance, b.Balance) &&
+		a.Unit == b.Unit
+}
+
+func providerQuotaWindowsEqual(a, b []ProviderQuotaWindow) bool {
+	return slices.EqualFunc(a, b, providerQuotaWindowEqual)
+}
+
+func composerQuotaReadoutEqual(a, b composerQuotaReadout) bool {
+	return a.label == b.label &&
+		a.text == b.text &&
+		a.used == b.used &&
+		a.minutes == b.minutes &&
+		a.resetsAt.Equal(b.resetsAt) &&
+		a.scope == b.scope &&
+		a.order == b.order
+}
+
+func quotaStripDisplayPlanEqual(a, b quotaStripDisplayPlan) bool {
+	return a.group == b.group &&
+		a.account == b.account &&
+		a.recent == b.recent &&
+		a.key == b.key &&
+		a.separated == b.separated &&
+		a.showProvider == b.showProvider &&
+		providerQuotaWindowsEqual(a.windows, b.windows) &&
+		slices.EqualFunc(a.readouts, b.readouts, composerQuotaReadoutEqual)
+}
+
+func quotaStripDisplayPlansEqual(a, b []quotaStripDisplayPlan) bool {
+	return slices.EqualFunc(a, b, quotaStripDisplayPlanEqual)
+}
+
+func trayQuotaWindowModelEqual(a, b trayQuotaWindowModel) bool {
+	return a.ShortLabel == b.ShortLabel &&
+		a.UsedPercent == b.UsedPercent &&
+		a.RightText == b.RightText &&
+		a.ResetDayText == b.ResetDayText &&
+		a.CompactStatus == b.CompactStatus &&
+		a.HoverDetail == b.HoverDetail &&
+		a.IsEarlyRunOut == b.IsEarlyRunOut &&
+		a.Wide == b.Wide &&
+		a.Tooltip == b.Tooltip &&
+		a.resetsAt.Equal(b.resetsAt) &&
+		a.sortMinutes == b.sortMinutes &&
+		a.statusTone == b.statusTone &&
+		a.statusPriority == b.statusPriority &&
+		a.hoverLeft == b.hoverLeft &&
+		a.hoverRight == b.hoverRight &&
+		a.hoverTone == b.hoverTone &&
+		a.elapsedRatio == b.elapsedRatio &&
+		a.hasElapsed == b.hasElapsed &&
+		a.paceKnown == b.paceKnown &&
+		a.NoBar == b.NoBar &&
+		a.Text == b.Text &&
+		a.Unlimited == b.Unlimited &&
+		a.BalanceText == b.BalanceText &&
+		a.Display == b.Display
+}
+
+func trayQuotaAccountModelEqual(a, b trayQuotaAccountModel) bool {
+	return a.Account == b.Account &&
+		a.DisplayName == b.DisplayName &&
+		a.RefreshState == b.RefreshState &&
+		a.Plan == b.Plan &&
+		a.IsActive == b.IsActive &&
+		a.IsRecent == b.IsRecent &&
+		a.HeadText == b.HeadText &&
+		a.HeadWarn == b.HeadWarn &&
+		a.CompactStatus == b.CompactStatus &&
+		a.HoverDetail == b.HoverDetail &&
+		a.statusTone == b.statusTone &&
+		a.hoverLeft == b.hoverLeft &&
+		a.hoverRight == b.hoverRight &&
+		a.hoverTone == b.hoverTone &&
+		slices.EqualFunc(a.Windows, b.Windows, trayQuotaWindowModelEqual)
+}
+
+func trayQuotaGroupModelEqual(a, b trayQuotaGroupModel) bool {
+	return a.Provider == b.Provider &&
+		a.IconID == b.IconID &&
+		a.Title == b.Title &&
+		a.Plan == b.Plan &&
+		a.HeadText == b.HeadText &&
+		a.HeadWarn == b.HeadWarn &&
+		a.MultiAccount == b.MultiAccount &&
+		a.HasErr == b.HasErr &&
+		a.ErrText == b.ErrText &&
+		a.ErrFull == b.ErrFull &&
+		slices.Equal(a.Columns, b.Columns) &&
+		slices.Equal(a.NoReadings, b.NoReadings) &&
+		slices.EqualFunc(a.Accounts, b.Accounts, trayQuotaAccountModelEqual)
+}
+
+func trayQuotaGroupModelsEqual(a, b []trayQuotaGroupModel) bool {
+	return slices.EqualFunc(a, b, trayQuotaGroupModelEqual)
+}
+
+func (p quotaStripDisplayPlan) visible() bool { return len(p.windows) == 0 || len(p.readouts) > 0 }
+
+func composerQuotaReadouts(provider string, windows []ProviderQuotaWindow, tier composerChinSize) []composerQuotaReadout {
+	var candidates []composerQuotaReadout
 	appendReadout := func(label string, used float64, minutes, scope int, resetsAt time.Time) {
-		candidates = append(candidates, readout{
+		candidates = append(candidates, composerQuotaReadout{
 			label:    label,
 			used:     math.Max(0, math.Min(100, used)),
 			minutes:  minutes,
@@ -1913,7 +2274,7 @@ func renderComposerQuotaProviderGroup(c *ui.Context, s *chatState, th *Thread, p
 		appendReadout(key, w.UsedPercent, minutes, quotaWindowScopeRank(w.Label), w.ResetsAt)
 	}
 	// 周期短的排前面；同一周期优先账户/全模型窗口，其次保持接口返回顺序。
-	slices.SortStableFunc(candidates, func(a, b readout) int {
+	slices.SortStableFunc(candidates, func(a, b composerQuotaReadout) int {
 		if a.minutes != b.minutes {
 			return a.minutes - b.minutes
 		}
@@ -1923,7 +2284,7 @@ func renderComposerQuotaProviderGroup(c *ui.Context, s *chatState, th *Thread, p
 		return a.order - b.order
 	})
 	seen := make(map[string]bool, 2)
-	var readouts []readout
+	var readouts []composerQuotaReadout
 	for _, r := range candidates {
 		if seen[r.label] {
 			continue
@@ -1940,7 +2301,7 @@ func renderComposerQuotaProviderGroup(c *ui.Context, s *chatState, th *Thread, p
 			}
 			if w.Text || w.Display != "" {
 				if w.Display != "" {
-					readouts = append(readouts, readout{text: w.Display, order: i})
+					readouts = append(readouts, composerQuotaReadout{text: w.Display, order: i})
 				}
 				continue
 			}
@@ -1948,11 +2309,8 @@ func renderComposerQuotaProviderGroup(c *ui.Context, s *chatState, th *Thread, p
 			if i > 0 {
 				label = locale.T("cmpUsageLabelIndexed", "index", i+1)
 			}
-			readouts = append(readouts, readout{label: label, used: math.Max(0, math.Min(100, w.UsedPercent)), resetsAt: w.ResetsAt, order: i})
+			readouts = append(readouts, composerQuotaReadout{label: label, used: math.Max(0, math.Min(100, w.UsedPercent)), resetsAt: w.ResetsAt, order: i})
 		}
-	}
-	if len(readouts) == 0 && !unknownAccount {
-		return false
 	}
 	if tier == composerChinNarrow && len(readouts) > 1 {
 		best := 0
@@ -1964,200 +2322,229 @@ func renderComposerQuotaProviderGroup(c *ui.Context, s *chatState, th *Thread, p
 		readouts = readouts[best : best+1]
 	}
 
-	if separated {
+	return readouts
+}
+
+func renderComposerQuotaProviderGroup(s *chatState, thread func() *Thread, plan *ui.Store[quotaStripDisplayPlan], tier composerChinSize) {
+	item := plan.Peek()
+	provider, keySuffix := item.group.provider, item.key
+
+	ui.Show(func() bool { return plan.Get().separated }, func() {
 		// 竖线两侧各留 Space2，与组内更紧的 Gap(0) 区分开分组边界。
-		ui.Row(c.Key("composer-quota-separator-"+keySuffix)).
-			Gap(0).
-			Margin(0, Space2).
-			AlignItems(ui.Center).
+		ui.Row().Key("composer-quota-separator-"+keySuffix).
+			Style(style.Margin(0, Space2), style.Align(style.Center)).
 			Children(func() {
-				ui.Text(c, "｜").
-					FontSize(uiFont(FontSizeProjectName)).
-					TextColor(ThemeTertiaryText(c)).
-					SingleLine()
+				ui.Text("｜").
+					Style(style.FontSize(uiFontBind(FontSizeProjectName)), style.TextColor(ThemeTertiaryText), style.SingleLine(true))
 			})
-	}
+	})
 
 	groupOpen := s.composerView.quotaOpen && s.composerView.quotaPopoverKey == keySuffix
-	accountLabel := ""
-	// 嵌入子代理浮窗很窄，不渲染账号名以免挤占或裁掉额度读数（账号仍可在悬停提示和弹层里看到）。
-	if (s == nil || !s.embeddedBee) && th != nil && strings.TrimSpace(th.Account) != "" {
-		allWindows := quotaGroupWindows(s, plan.group)
-		if agyAccountSelectable(th, provider, allWindows) {
-			accountLabel = agyAccountDisplayNameForID(provider, th.Account, allWindows)
-		}
-	}
-	groupTooltip := quotaStripGroupTooltip(s.providerDisplayName(provider), plan)
-	outer, inner := quotaRingWindows(provider, windows)
-	if tier >= composerChinIcons && outer != nil {
-		parts := []string{fmt.Sprintf("%s %d%%", outer.label, int(math.Round(outer.used)))}
-		if inner != nil {
-			parts = append(parts, fmt.Sprintf("%s %d%%", inner.label, int(math.Round(inner.used))))
-		}
-		groupTooltip = strings.Join(parts, " · ")
-	}
-	group := ui.ButtonBase(c.Key("composer-quota-provider-"+keySuffix)).
-		Label(locale.T("cmpUsageItemLabel", "name", s.providerDisplayName(provider))).
-		Tooltip(groupTooltip).
-		// 纵向与横向都取半格间距：额度条在输入框上方的行高里只占一行，保持紧凑。
-		Padding(Space0, Space0, Space0, Space0).
-		Radius(RadiusXS).
-		Background(ui.Transparent).
-		OnClick(func() {
-			if s.composerView.quotaOpen && s.composerView.quotaPopoverKey == keySuffix {
-				s.composerView.quotaOpen = false
-				s.composerView.quotaPopoverKey = ""
-				return
+	groupTooltip := func() string {
+		item := plan.Get()
+		if outer, inner := quotaRingWindows(provider, item.windows); tier >= composerChinIcons && outer != nil {
+			value := fmt.Sprintf("%s %d%%", outer.label, int(math.Round(outer.used)))
+			if inner != nil {
+				value += fmt.Sprintf(" · %s %d%%", inner.label, int(math.Round(inner.used)))
 			}
-			s.composerView.quotaOpen = true
-			s.composerView.quotaPopoverKey = keySuffix
-			s.clearComposerCreditsErr(provider)
-			if provider == "agy" {
-				s.refreshComposerAgyQuotaOnOpen(provider, plan.group.threadID, plan.group.model)
-			} else {
-				s.loadComposerQuotaForProvider(provider, plan.group.threadID, plan.group.model, false)
-			}
-		})
-	if groupOpen || group.Hovered() {
-		group.Background(ThemeHover(c))
+			return value
+		}
+		return quotaStripGroupTooltip(s.providerDisplayName(provider), item.quotaStripPlan)
 	}
 
+	var quotaOpenSig *ui.Signal[quotaOpenSnapshot]
+	if s != nil {
+		quotaOpenSig = s.composerQuotaOpenSignal()
+	}
+
+	groupOpenSig := ui.NewSignal(groupOpen)
+	watchChange(func() bool {
+		if quotaOpenSig == nil {
+			return false
+		}
+		snap := quotaOpenSig.Get()
+		return snap.open && snap.key == keySuffix
+	}, func(open, _ bool) {
+		groupOpenSig.Set(open)
+	})
+
+	group := ui.ButtonBase().Key("composer-quota-provider-"+keySuffix).
+		Label(func() string { return locale.T("cmpUsageItemLabel", "name", s.providerDisplayName(provider)) }).
+		Tooltip(groupTooltip).
+		// 纵向与横向都取半格间距：额度条在输入框上方的行高里只占一行，保持紧凑。
+		Style(
+			style.Padding(Space0, Space0, Space0, Space0),
+			style.Radius(RadiusXS),
+			style.Background(style.Transparent),
+			style.Hover(style.Background(style.Palette.Text.Alpha(0.08))),
+			style.When(func() bool {
+				if quotaOpenSig == nil {
+					return false
+				}
+				snap := quotaOpenSig.Get()
+				return snap.open && snap.key == keySuffix
+			}, style.Background(style.Palette.Text.Alpha(0.08))),
+		).
+		OnClick(func() {
+			if s.composerView.quotaOpen && s.composerView.quotaPopoverKey == keySuffix {
+				s.composerView.setQuotaOpen(false, "")
+				s.invalidate()
+				return
+			}
+			s.composerView.setQuotaOpen(true, keySuffix)
+			s.clearComposerCreditsErr(provider)
+			g := plan.Peek().group
+			if provider == "agy" {
+				s.refreshComposerAgyQuotaOnOpen(provider, g.threadID, g.model)
+			} else {
+				s.loadComposerQuotaForProvider(provider, g.threadID, g.model, false)
+			}
+			s.invalidate()
+		})
+
 	group.Children(func() {
-		ui.Row(c.Key("composer-quota-provider-content-" + keySuffix)).
-			Gap(Space2).
-			AlignItems(ui.Center).
+		ui.Row().Key("composer-quota-provider-content-"+keySuffix).
+			Style(style.Gap(Space2), style.Align(style.Center)).
 			Children(func() {
-				if showProvider {
-					ui.Box(c.Key("composer-quota-provider-icon-" + keySuffix)).
+				ui.Show(func() bool { return plan.Get().showProvider }, func() {
+					ui.Box().Key("composer-quota-provider-icon-" + keySuffix).
 						Label(s.providerDisplayName(provider)).
-						Children(func() { renderProviderIconColor(c, provider, IconSM, ThemeSecondaryText(c)) })
+						Children(func() { renderProviderIconColor(provider, IconSM, ThemeSecondaryText) })
+				})
+				type quotaGroupReadoutSnap struct {
+					plan         quotaStripDisplayPlan
+					accountLabel string
 				}
-				if tier < composerChinIcons && accountLabel != "" {
-					ui.Text(c, accountLabel).
-						FontSize(uiFont(FontSizeProjectName)).
-						FontWeight(500).
-						TextColor(ThemeSecondaryText(c)).
-						SingleLine().
-						Ellipsis("…").
-						Shrink(1).
-						MinWidth(0).
-						MaxWidth(120)
-				}
-				if unknownAccount {
-					ui.Text(c, locale.T("cmpUsageUnknown")).
-						FontSize(uiFont(FontSizeProjectName)).
-						FontWeight(500).
-						TextColor(ThemeSecondaryText(c)).
-						SingleLine()
-					return
-				}
-				if tier >= composerChinIcons && outer != nil {
-					renderComposerQuotaRing(c, keySuffix, groupTooltip, outer, inner)
-					if tier == composerChinIcons {
-						used := outer.used
-						if inner != nil && inner.used > used {
-							used = inner.used
+				readoutSnap := ui.NewMemoFunc(func() quotaGroupReadoutSnap {
+					if s != nil {
+						_ = s.composerQuotaDataSignal().Get()
+					}
+					item := plan.Get()
+					th := thread()
+					accountLabel := ""
+					// 嵌入子代理浮窗很窄，不渲染账号名以免挤占或裁掉额度读数（账号仍可在悬停提示和弹层里看到）。
+					if (s == nil || !s.embeddedBee) && th != nil && strings.TrimSpace(th.Account) != "" {
+						allWindows := quotaGroupWindows(s, item.group)
+						if agyAccountSelectable(th, provider, allWindows) {
+							accountLabel = agyAccountDisplayNameForID(provider, th.Account, allWindows)
 						}
-						ui.Row(c.Key("composer-quota-ring-percent-" + keySuffix)).Label(fmt.Sprintf("%d%%", int(math.Round(used)))).FontSize(uiFont(FontSizeProjectName)).FontWeight(500).TextColor(ThemeSecondaryText(c)).Children(func() {
-							rollingNumber(c, "composer-quota-ring-number-"+keySuffix, int(math.Round(used)))
-							ui.Text(c, "%")
+					}
+					return quotaGroupReadoutSnap{plan: item, accountLabel: accountLabel}
+				}, func(a, b quotaGroupReadoutSnap) bool {
+					return a.accountLabel == b.accountLabel && quotaStripDisplayPlanEqual(a.plan, b.plan)
+				})
+				ui.Dynamic(func() {
+					snap := readoutSnap.Get()
+					item := snap.plan
+					accountLabel := snap.accountLabel
+					outer, inner := quotaRingWindows(provider, item.windows)
+					if tier < composerChinIcons && accountLabel != "" {
+						ui.Text(accountLabel).
+							Style(style.FontSize(uiFontBind(FontSizeProjectName)), style.FontWeight(500), style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.Ellipsis("…"), style.MinWidth(0), style.MaxWidth(120))
+					}
+					if len(item.windows) == 0 {
+						ui.Text(locale.T("cmpUsageUnknown")).
+							Style(style.FontSize(uiFontBind(FontSizeProjectName)), style.FontWeight(500), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
+						return
+					}
+					if tier >= composerChinIcons && outer != nil {
+						o, in := outer, inner
+						renderComposerQuotaRing(keySuffix, groupTooltip(), func() (*quotaRingWindow, *quotaRingWindow) {
+							return o, in
 						})
-					}
-					return
-				}
-				for _, r := range readouts {
-					if r.text != "" {
-						ui.Text(c, r.text).
-							FontSize(uiFont(FontSizeProjectName)).
-							FontWeight(500).
-							TextColor(ThemeSecondaryText(c)).
-							SingleLine()
-						continue
-					}
-					// 每个窗口自己一组：短标签、迷你进度条、已用百分比，窗口之间靠外层 Gap 留白。
-					ui.Row(c.Key(fmt.Sprintf("composer-quota-provider-window-%s-%s", keySuffix, r.label))).
-						Gap(Space0).
-						AlignItems(ui.Center).
-						Children(func() {
-							if tier != composerChinNarrow {
-								ui.Text(c, r.label).
-									FontSize(uiFont(FontSizeProjectName)).
-									FontWeight(500).
-									TextColor(ThemeSecondaryText(c)).
-									SingleLine()
-								if tier < composerChinIcons {
-									renderComposerQuotaMiniGauge(c, keySuffix+"-"+r.label, r.used, r.resetsAt, r.minutes)
-								}
+						if tier == composerChinIcons {
+							used := outer.used
+							if inner != nil && inner.used > used {
+								used = inner.used
 							}
-							ui.Row(c.Key("composer-quota-percent-" + keySuffix + "-" + r.label)).Label(fmt.Sprintf("%d%%", int(math.Round(r.used)))).FontSize(uiFont(FontSizeProjectName)).FontWeight(500).TextColor(ThemeSecondaryText(c)).Children(func() {
-								rollingNumber(c, "composer-quota-number-"+keySuffix+"-"+r.label, int(math.Round(r.used)))
-								ui.Text(c, "%")
+							ringPct := int(math.Round(used))
+							ui.Row().Key("composer-quota-ring-percent-"+keySuffix).Label(fmt.Sprintf("%d%%", ringPct)).Style(style.FontSize(uiFontBind(FontSizeProjectName)), style.FontWeight(500), style.TextColor(style.Palette.TextMuted)).Children(func() {
+								rollingNumber("composer-quota-ring-number-"+keySuffix, func() int { return ringPct })
+								ui.Text("%")
 							})
-						})
-				}
+						}
+						return
+					}
+					for _, r := range item.readouts {
+						r := r
+						if r.text != "" {
+							ui.Text(r.text).
+								Style(style.FontSize(uiFontBind(FontSizeProjectName)), style.FontWeight(500), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
+							continue
+						}
+						// 每个窗口自己一组：短标签、迷你进度条、已用百分比，窗口之间靠外层 Gap 留白。
+						ui.Row().Key(fmt.Sprintf("composer-quota-provider-window-%s-%s", keySuffix, r.label)).
+							Style(style.Gap(Space0), style.Align(style.Center)).
+							Children(func() {
+								if tier != composerChinNarrow {
+									ui.Text(r.label).
+										Style(style.FontSize(uiFontBind(FontSizeProjectName)), style.FontWeight(500), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
+									if tier < composerChinIcons {
+										renderComposerQuotaMiniGauge(keySuffix+"-"+r.label, r.used, r.resetsAt, r.minutes)
+									}
+								}
+								pctVal := int(math.Round(r.used))
+								ui.Row().Key("composer-quota-percent-"+keySuffix+"-"+r.label).Label(fmt.Sprintf("%d%%", pctVal)).Style(style.FontSize(uiFontBind(FontSizeProjectName)), style.FontWeight(500), style.TextColor(style.Palette.TextMuted)).Children(func() {
+									rollingNumber("composer-quota-number-"+keySuffix+"-"+r.label, func() int { return pctVal })
+									ui.Text("%")
+								})
+							})
+					}
+				})
 			})
 	})
 
 	// 弹层锚定在被点击的组上。点击打开时由 OnClick 写入状态，这里不能再把标记取反；
 	// 各组用各自的局部开关，避免共享 quotaOpen 导致点一组时其他组的弹层也打开；
 	// 点外部或 Esc 时 PopoverCard 会把局部开关置回 false，仅当本组原本打开时才据此清空全局状态。
-	// 卡片贴在锚点下方左对齐，与原来 PopoverBase 的默认位置一致，圆角、边框、Popover 阴影与入场动画由 PopoverCard 统一负责。
-	open := groupOpen
-	popoverMaxHeight := composerQuotaPopoverMaxHeight(c, group)
+	// 卡片贴在锚点下方左对齐，圆角、边框、Popover 阴影与入场动画由 PopoverCard 统一负责。
+	popoverMaxHeight := composerQuotaPopoverMaxHeight(group)
 	// PopoverCard 的卡片自带 Space2 内边距，内容可用高度要扣掉它，否则内容会顶出卡片。
 	contentMaxHeight := popoverMaxHeight
 	if contentMaxHeight > Space2*2 {
 		contentMaxHeight -= Space2 * 2
 	}
-	popoverW := clampPopoverWidth(c, quotaPopoverWidth)
-	popover := PopoverCard(c, group, PopoverProps{
+	popoverW := clampPopoverWidth(ui.Current(), quotaPopoverWidth)
+	PopoverCard(group, PopoverProps{
 		Key:       "composer-quota-popover-" + keySuffix,
-		Open:      &open,
+		Open:      groupOpenSig,
 		Width:     popoverW,
 		MaxWidth:  popoverW,
 		MaxHeight: popoverMaxHeight,
+		OnDismiss: func() {
+			if s.composerView.quotaPopoverKey == keySuffix {
+				s.composerView.setQuotaOpen(false, "")
+				s.clearComposerCreditsErr(provider)
+				s.invalidate()
+			}
+		},
 	}, func() {
-		renderComposerQuotaPopover(c, s, th, provider, contentMaxHeight, plan.group)
+		renderComposerQuotaPopoverForGroup(s, thread, provider, contentMaxHeight, func() quotaStripGroup { return plan.Get().group })
 	})
-	popover.Margin(Space1, 0, 0, 0)
-	if groupOpen && popover.Dismissed() {
-		s.composerView.quotaOpen = false
-		s.composerView.quotaPopoverKey = ""
-		s.clearComposerCreditsErr(provider)
-	}
-	return true
 }
 
 // renderComposerQuotaMiniGauge 渲染额度条里的迷你进度条：宽 18 高 3、圆角 1.5，底色 ThemeBorder。
 // 有重置时间与周期时按时间进度分段渲染（竖线 1px，整条同色，虚影为同色 35% 透明）；
 // 没有时间信息时按已用比例填充，颜色取配额分档色。
-func renderComposerQuotaMiniGauge(c *ui.Context, key string, used float64, resetsAt time.Time, minutes int) {
+func renderComposerQuotaMiniGauge(key string, used float64, resetsAt time.Time, minutes int) {
 	const width, height = 18.0, 3.0
 	ratio := float32(1)
 	if used < 100 {
 		ratio = float32(used / 100)
 	}
-	fill := quotaLevelColor(c, used)
+	fillFn := func() style.Color { return quotaLevelColor(used) }
 	elapsed, hasElapsed := quotaElapsedRatioAt(usagePanelNow(), resetsAt, minutes)
 	// 竖线固定 1px，从总宽里扣掉，其余段按比例分配，保证整条仍是 18px。
 	const markerWidth = 1.0
 	contentWidth := float32(width - markerWidth)
-	ui.Row(c.Key("composer-quota-gauge-"+key)).
+	ui.Row().Key("composer-quota-gauge-"+key).
 		Label("composer-quota-gauge-"+key).
-		Size(width, height).
-		Radius(RadiusPill).
-		Background(ThemeBorder(c)).
-		Clip().
-		AlignItems(ui.Center).
+		Style(style.Width(width), style.Height(height), style.Radius(RadiusPill), style.Background(style.Palette.Border), style.Overflow(style.Clip), style.Align(style.Center)).
 		Children(func() {
 			if !hasElapsed {
 				// 零填充也保留一个等高的空盒，保证进度条元素始终存在。
-				box := ui.Box(c.Key("composer-quota-gauge-" + key + "-fill"))
-				if reduceMotion(c) {
-					box.Jump("ratio", ratio)
-				}
-				ratio = box.AnimateTo("ratio", ratio, ui.Animation{Duration: animateDuration(c, DurBase), Ease: ui.EaseOut})
-				box.Size(width*ratio, height).Background(fill)
+				ui.Box().Key("composer-quota-gauge-"+key+"-fill").
+					Style(style.Width(width*ratio), style.Height(height), style.Background(fillFn))
 				return
 			}
 			usedRatio := float64(used) / 100
@@ -2168,24 +2555,22 @@ func renderComposerQuotaMiniGauge(c *ui.Context, key string, used float64, reset
 			for i, seg := range segs {
 				segKey := fmt.Sprintf("composer-quota-gauge-%s-seg-%d", key, i)
 				if seg.kind == quotaBarSegmentMarker {
-					ui.Box(c.Key(segKey)).
+					ui.Box().Key(segKey).
 						Label("composer-quota-gauge-"+key+"-marker").
-						Size(markerWidth, height).
-						Background(ThemePrimaryText(c))
+						Style(style.Width(markerWidth), style.Height(height), style.Background(style.Palette.Text))
 					continue
 				}
-				box := ui.Box(c.Key(segKey))
-				if reduceMotion(c) {
-					box.Jump("grow", seg.grow)
+				attrs := []style.Attr{
+					style.Width(contentWidth * seg.grow),
+					style.Height(height),
 				}
-				grow := box.AnimateTo("grow", seg.grow, ui.Animation{Duration: animateDuration(c, DurBase), Ease: ui.EaseOut})
-				box.Size(contentWidth*grow, height)
 				switch seg.kind {
 				case quotaBarSegmentNormal, quotaBarSegmentOver:
-					box.Background(fill)
+					attrs = append(attrs, style.Background(fillFn))
 				case quotaBarSegmentGhost, quotaBarSegmentGhostOver:
-					box.Background(fill.Alpha(0.35))
+					attrs = append(attrs, style.Background(func() style.Color { return quotaLevelColor(used).Alpha(0.35) }))
 				}
+				ui.Box().Key(segKey).Style(attrs...)
 			}
 		})
 }
@@ -2488,11 +2873,28 @@ type composerQuotaAccountState struct {
 	onSelect         func(accountID string)
 	pickManualID     func() string
 	listOpts         quotaGroupListOptions
+	group            quotaStripGroup
+	targetThreadID   string
+	inUseAccount     string
+	windows          []ProviderQuotaWindow
+}
+
+func composerQuotaAccountStateEqual(a, b composerQuotaAccountState) bool {
+	return a.selectable == b.selectable &&
+		a.locked == b.locked &&
+		a.currentAccountID == b.currentAccountID &&
+		a.listOpts.HideSingleGroupTitle == b.listOpts.HideSingleGroupTitle &&
+		a.listOpts.SelectedAccount == b.listOpts.SelectedAccount &&
+		a.group == b.group &&
+		a.targetThreadID == b.targetThreadID &&
+		a.inUseAccount == b.inUseAccount &&
+		providerQuotaWindowsEqual(a.windows, b.windows)
 }
 
 func buildComposerQuotaAccountState(s *chatState, th *Thread, provider string, g quotaStripGroup, windows []ProviderQuotaWindow) composerQuotaAccountState {
 	state := composerQuotaAccountState{
 		listOpts: quotaGroupListOptions{HideSingleGroupTitle: true},
+		group:    g,
 	}
 	if len(windows) == 0 {
 		return state
@@ -2506,9 +2908,18 @@ func buildComposerQuotaAccountState(s *chatState, th *Thread, provider string, g
 	if !state.selectable {
 		return state
 	}
+	state.windows = windows
+	if s != nil {
+		state.inUseAccount = s.quotaInUseAccount(provider, windows)
+	}
 	options := agyAccountOptions(provider, windows)
 	if isBeeGroup {
 		state.currentAccountID = strings.TrimSpace(th.BeesAccount)
+		leadID := th.ID
+		if leadID == "" && s != nil {
+			leadID = s.selectedThreadID
+		}
+		state.targetThreadID = leadID
 		state.onSelect = func(accountID string) {
 			selectComposerBeesAccount(s, th, accountID)
 		}
@@ -2525,6 +2936,7 @@ func buildComposerQuotaAccountState(s *chatState, th *Thread, provider string, g
 		if targetThreadID == "" && s != nil {
 			targetThreadID = s.selectedThreadID
 		}
+		state.targetThreadID = targetThreadID
 		state.onSelect = func(accountID string) {
 			selectComposerAgyAccount(s, th, provider, targetThreadID, g.threadID, g.model, accountID)
 		}
@@ -2590,18 +3002,24 @@ func buildComposerQuotaAccountState(s *chatState, th *Thread, provider string, g
 	return state
 }
 
-func renderComposerQuotaRouteSeg(c *ui.Context, acct composerQuotaAccountState) {
-	track := ui.Row(c.Key("composer-quota-route-seg")).
-		Label(locale.T("cmpUsageAccountRouting")).
-		Height(ControlSM).
-		Padding(Space0).
-		Gap(Space0).
-		Radius(RadiusPill).
-		Background(ThemeHover(c)).
-		AlignItems(ui.Center).
-		Shrink(0)
+func renderComposerQuotaRouteSeg(acct composerQuotaAccountState) {
+	trackStyle := style.Of(
+		style.Height(ControlSM),
+		style.Padding(Space0),
+		style.Gap(Space0),
+		style.Radius(RadiusPill),
+		style.Background(style.Palette.Text.Alpha(0.08)),
+		style.Align(style.Center),
+		style.NoShrink(true),
+	)
 	if acct.locked {
-		track.Disabled(true).Opacity(switchDisabledOpacity)
+		trackStyle = style.Of(trackStyle, style.Opacity(switchDisabledOpacity))
+	}
+	track := ui.Row().Key("composer-quota-route-seg").
+		Label(locale.T("cmpUsageAccountRouting")).
+		Style(trackStyle)
+	if acct.locked {
+		track.Disabled(true)
 	}
 	segments := []struct {
 		key      string
@@ -2636,83 +3054,120 @@ func renderComposerQuotaRouteSeg(c *ui.Context, acct composerQuotaAccountState) 
 	}
 	track.Children(func() {
 		for _, seg := range segments {
-			item := ui.ButtonBase(c.Key("composer-quota-route-"+seg.key)).
+			seg := seg
+			itemStyle := style.Of(
+				style.Height(ControlXS),
+				style.Padding(0, Space2),
+				style.Radius(RadiusPill),
+				style.Align(style.Center),
+				style.Justify(style.Center),
+				style.NoShrink(true),
+				motionFeedback(),
+			)
+			textStyle := style.Of(
+				style.FontSize(uiFontBind(TypeFootnote)),
+				style.FontWeight(style.Weight(weightFor(500))),
+				style.SingleLine(true),
+				motionFeedback(),
+			)
+			if seg.selected {
+				itemStyle = style.Of(itemStyle, style.Background(style.Palette.Surface))
+				textStyle = style.Of(textStyle, style.TextColor(style.Palette.Text))
+			} else if !acct.locked {
+				itemStyle = style.Of(itemStyle, style.Background(style.Transparent), style.Hover(style.Background(style.Palette.Text.Alpha(OverlayFaint))))
+				textStyle = style.Of(textStyle, style.TextColor(style.Palette.TextMuted), style.GroupHover(style.TextColor(style.Palette.Text)))
+			} else {
+				itemStyle = style.Of(itemStyle, style.Background(style.Transparent))
+				textStyle = style.Of(textStyle, style.TextColor(style.Palette.TextMuted))
+			}
+			item := ui.ButtonBase().Key("composer-quota-route-" + seg.key).
+				Group().
 				Label(seg.label).
-				Height(ControlXS).
-				Padding(0, Space2).
-				Radius(RadiusPill).
-				Center().
-				Shrink(0).
 				Checked(seg.selected).
 				Disabled(acct.locked).
-				Transition(motionFeedback(c)).
+				Style(itemStyle).
 				OnClick(seg.onClick)
-			bg := ui.Transparent
-			textColor := ThemeSecondaryText(c)
-			if seg.selected {
-				bg = ThemeSurface(c)
-				textColor = ThemePrimaryText(c)
-			} else if item.Hovered() && !acct.locked {
-				bg = ThemeOverlay(c, OverlayFaint)
-				textColor = ThemePrimaryText(c)
-			}
-			item.Background(bg)
 			item.Children(func() {
-				ui.Text(c, seg.label).
-					FontSize(uiFont(TypeFootnote)).
-					FontWeight(weightFor(c, 500)).
-					TextColor(textColor).
-					SingleLine().
-					Transition(motionFeedback(c))
+				ui.Text(seg.label).Style(textStyle)
 			})
 		}
 	})
 }
 
-func renderComposerQuotaRefreshButton(c *ui.Context, s *chatState, provider string, g quotaStripGroup) {
-	refreshing := composerQuotaRefreshing(s, provider)
-	refresh := ui.ButtonBase(c.Key("composer-quota-refresh")).
+func renderComposerQuotaRefreshButton(s *chatState, provider string, group func() quotaStripGroup) {
+	refresh := ui.ButtonBase().Key("composer-quota-refresh").
+		Group().
 		Label(locale.T("cmpUsageRefresh")).
 		Tooltip(locale.T("cmpUsageRefresh")).
-		Size(ControlSM, ControlSM).
-		Center().
-		Radius(RadiusSM).
-		Shrink(0).
+		Style(
+			style.Width(ControlSM),
+			style.Height(ControlSM),
+			style.Align(style.Center),
+			style.Justify(style.Center),
+			style.Radius(RadiusSM),
+			style.NoShrink(true),
+			style.Background(style.Transparent),
+			style.Hover(style.Background(style.Palette.Text.Alpha(0.08))),
+		).
 		OnClick(func() {
+			var g quotaStripGroup
+			if group != nil {
+				g = ui.Untrack(group)
+			}
 			// 先让网关重新向厂商读取，结束后无论成败都会重新拉额度与余额。
 			s.refreshComposerQuotaForProvider(provider, g.threadID, g.model)
 		})
-	iconColor := ThemeSecondaryText(c)
-	if refresh.Hovered() {
-		refresh.Background(ThemeHover(c))
-		iconColor = ThemePrimaryText(c)
-	}
 	refresh.Children(func() {
-		if refreshing && !reduceMotion(c) {
-			// 仅重绘图标本身，不重建组件树；静止或减少动效时退回静态图标。
-			ui.Box(c.Key("composer-quota-refresh-spin")).
-				Size(IconSM, IconSM).
-				Shrink(0).
-				Draw(func(p *ui.Painter, r ui.Rect) {
-					const periodMs, frameMs = 900, 33
-					ms := int(p.Now().UnixMilli() % periodMs)
-					p.After(time.Duration(frameMs-ms%frameMs) * time.Millisecond)
-					angle := float32(ms) / float32(periodMs) * 360
-					p.Transform(ui.Rotation(angle), r.X+r.W/2, r.Y+r.H/2, func() {
-						p.Icon(IconRefreshCw(), r, iconColor)
-					})
+		ui.DynamicOn(func() bool {
+			if s != nil {
+				_ = s.composerQuotaDataSignal().Get()
+			}
+			return composerQuotaRefreshing(s, provider) && !reduceMotion()
+		}, func(spinning bool) {
+			if spinning {
+				// 仅重绘图标本身，不重建组件树；静止或减少动效时退回静态图标。
+				var secondaryColor, primaryColor style.Color
+				ui.Effect(func() {
+					secondaryColor = ThemeSecondaryText()
+					primaryColor = ThemePrimaryText()
 				})
-			return
-		}
-		ui.Icon(c, IconRefreshCw()).Size(IconSM, IconSM).TextColor(iconColor)
+				ui.Box().Key("composer-quota-refresh-spin").
+					Style(style.Width(IconSM), style.Height(IconSM), style.NoShrink(true)).
+					Draw(func(p *ui.Painter, r ui.Rect) {
+						color := secondaryColor
+						if p.Hovered() {
+							color = primaryColor
+						}
+						if reduceMotionPeek() || p.ReduceMotion() {
+							p.Icon(IconRefreshCw(), r, color)
+							return
+						}
+						const periodMs = 900
+						ms := int(p.Now().UnixMilli() % periodMs)
+						p.AnimationFrameRate(30)
+						angle := float32(ms) / float32(periodMs) * 360
+						p.Transform(ui.Rotation(angle).Around(r.X+r.W/2, r.Y+r.H/2), func() {
+							p.Icon(IconRefreshCw(), r, color)
+						})
+					})
+				return
+			}
+			ui.Icon(IconRefreshCw()).Style(
+				style.Width(IconSM),
+				style.Height(IconSM),
+				style.TextColor(style.Palette.TextMuted),
+				style.GroupHover(style.TextColor(style.Palette.Text)),
+			)
+		})
 	})
 }
 
 // composerQuotaPopoverMaxHeight 返回额度弹层的最大高度：弹层在额度条上方展开，优先用
 // 锚点上方到窗口顶部的空间（留 16 像素呼吸空间），拿不到锚点位置时退回窗口高度的 70%。
-func composerQuotaPopoverMaxHeight(c *ui.Context, anchor ui.Element) float32 {
+func composerQuotaPopoverMaxHeight(anchor ui.Element) float32 {
+	c := ui.Current()
 	const margin = 8
-	_, winH := c.Size()
+	winH := c.Size().Peek().Height
 	if winH <= 0 {
 		return 0
 	}
@@ -2730,155 +3185,251 @@ func composerQuotaPopoverMaxHeight(c *ui.Context, anchor ui.Element) float32 {
 // renderComposerQuotaPopover 渲染额度详情浮窗：标题行固定，下面是可滚动的按账户分组的
 // 额度列表。弹层由额度条里被点击的 provider 组锚定，因此只展示这一个 provider 的额度。
 // maxHeight 大于 0 时面板与列表都不超过它，供应商再多也不会长出窗口。
-func renderComposerQuotaPopover(c *ui.Context, s *chatState, th *Thread, provider string, maxHeight float32, quotaGroups ...quotaStripGroup) {
-	if s != nil && s.composerView.quotaOpen {
-		markComposerCreditsPopoverOpen(s, false, true)
-	}
+func renderComposerQuotaPopover(s *chatState, th *Thread, provider string, maxHeight float32, quotaGroups ...quotaStripGroup) {
 	g := quotaStripGroup{provider: provider}
 	if len(quotaGroups) > 0 {
 		g = quotaGroups[0]
 	}
+	renderComposerQuotaPopoverForGroup(s, func() *Thread { return th }, provider, maxHeight, func() quotaStripGroup { return g })
+}
+
+func renderComposerQuotaPopoverForGroup(s *chatState, thread func() *Thread, provider string, maxHeight float32, group func() quotaStripGroup) {
+	s.bindUIContext(ui.Current())
+	if s.composerView.quotaOpen {
+		markComposerCreditsPopoverOpen(s, false, true)
+	}
 	settingsProvider := provider
-	if th != nil && (strings.HasPrefix(provider, "pi:") || strings.HasPrefix(provider, "mcode:")) {
+	if th := ui.Untrack(thread); th != nil && (strings.HasPrefix(provider, "pi:") || strings.HasPrefix(provider, "mcode:")) {
 		settingsProvider = th.Provider
 	}
-	// 卡片外观（圆角、边框、Popover 阴影、背景）由外层 PopoverCard 统一提供，这里只排内容。
-	// 面板保留上下内边距，水平内边距由各行和列表提供；字号不随全局字号缩放。
-	panel := ui.Column(c.Key("composer-quota-popover-panel")).
-		Label(locale.T("cmpUsageDetails")).
-		FillWidth().
-		Padding(Space4, 0).
-		Gap(Space4)
+	watchData := func() {
+		_ = s.catalogSignal().Get()
+		_ = s.composerQuotaDataSignal().Get()
+		_ = s.composerAuxSignal().Get()
+	}
+	windows := ui.NewMemoFunc(func() []ProviderQuotaWindow {
+		watchData()
+		return quotaGroupWindows(s, group())
+	}, providerQuotaWindowsEqual)
+	models := ui.NewMemoFunc(func() []trayQuotaGroupModel {
+		ws := windows.Get()
+		if len(ws) == 0 {
+			return nil
+		}
+		return composerQuotaGroupModels(provider, s.providerDisplayName(provider), ws, s.quotaInUseAccount(provider, ws), quotaRecentAccount(ws), usagePanelNow())
+	}, trayQuotaGroupModelsEqual)
+	account := ui.NewMemoFunc(func() composerQuotaAccountState {
+		return buildComposerQuotaAccountState(s, thread(), provider, group(), windows.Get())
+	}, composerQuotaAccountStateEqual)
+	panelStyle := style.Of(style.Width(style.Fill), style.Padding(Space4, 0), style.Gap(Space4))
 	if maxHeight > 0 {
-		panel.MaxHeight(maxHeight)
+		panelStyle = style.Of(panelStyle, style.MaxHeight(maxHeight))
 	}
-	windows := quotaGroupWindows(s, g)
-	title := s.providerDisplayName(provider)
-	var groups []trayQuotaGroupModel
-	if len(windows) > 0 {
-		groups = composerQuotaGroupModels(provider, title, windows, s.quotaInUseAccount(provider, windows), quotaRecentAccount(windows), usagePanelNow())
-		if len(groups) == 1 && len(groupQuotaWindowsByProvider(windows)) == 1 {
-			title += " · " + groups[0].Title
-		}
-	}
-	acct := buildComposerQuotaAccountState(s, th, provider, g, windows)
+	panel := ui.Column().Key("composer-quota-popover-panel").
+		Label(locale.T("cmpUsageDetails")).
+		Style(panelStyle)
 	panel.Children(func() {
-		ui.Row(c.Key("composer-quota-popover-header")).
-			FillWidth().
-			Padding(0, Space4).
-			Shrink(0).
-			AlignItems(ui.Center).
-			Gap(Space2).
+		ui.Row().Key("composer-quota-popover-header").
+			Style(style.Width(style.Fill), style.Padding(0, Space4), style.NoShrink(true), style.Align(style.Center), style.Gap(Space2)).
 			Children(func() {
-				ui.Box(c.Key("composer-quota-popover-icon")).
-					Size(IconMD, IconMD).
-					Center().
-					Shrink(0).
+				ui.Box().Key("composer-quota-popover-icon").
+					Style(style.Width(IconMD), style.Height(IconMD), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true)).
 					Children(func() {
-						renderProviderIconColor(c, provider, IconMD, ThemeSecondaryText(c))
+						renderProviderIconColor(provider, IconMD, ThemeSecondaryText)
 					})
-				ui.Text(c, title).
-					FontSize(uiFont(FontSizeTitle3)).
-					FontWeight(600).
-					TextColor(ThemePrimaryText(c)).
-					SingleLine().
-					MinWidth(0).
-					Shrink(1).
-					Ellipsis("…")
+				ui.Text(func() string {
+					groups := models.Get()
+					title := s.providerDisplayName(provider)
+					if len(groups) == 1 && len(groupQuotaWindowsByProvider(windows.Get())) == 1 {
+						title += " · " + groups[0].Title
+					}
+					return title
+				}).
+					Style(style.FontSize(uiFontBind(FontSizeTitle3)), style.FontWeight(600), style.TextColor(style.Palette.Text), style.SingleLine(true), style.MinWidth(0), style.Ellipsis("…"))
 
-				if len(groups) == 1 && groups[0].Plan != "" {
-					ui.Text(c, "· "+groups[0].Plan).
-						FontSize(uiFont(TypeFootnote)).
-						TextColor(ThemeSecondaryText(c)).
-						SingleLine().
-						Shrink(0)
+				ui.Show(func() bool {
+					groups := models.Get()
+					return len(groups) == 1 && groups[0].Plan != ""
+				}, func() {
+					ui.Text(func() string {
+						groups := models.Get()
+						if len(groups) == 1 && groups[0].Plan != "" {
+							return "· " + groups[0].Plan
+						}
+						return ""
+					}).
+						Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.NoShrink(true))
+				})
+				ui.Spacer()
+				type routeSegKey struct {
+					selectable       bool
+					locked           bool
+					currentAccountID string
+					targetThreadID   string
 				}
-				ui.Spacer(c)
-				if acct.selectable {
-					renderComposerQuotaRouteSeg(c, acct)
-				}
-				renderComposerQuotaRefreshButton(c, s, provider, g)
+				ui.Show(func() bool { return account.Get().selectable }, func() {
+					ui.DynamicOn(func() routeSegKey {
+						acct := account.Get()
+						return routeSegKey{
+							selectable:       acct.selectable,
+							locked:           acct.locked,
+							currentAccountID: acct.currentAccountID,
+							targetThreadID:   acct.targetThreadID,
+						}
+					}, func(routeSegKey) {
+						renderComposerQuotaRouteSeg(account.Peek())
+					})
+				})
+				renderComposerQuotaRefreshButton(s, provider, group)
 			})
 
-		// 预付费余额：仅当 provider 支持余额接口时出现，与额度列表并列。
+		// 预付费余额仅在供应商支持时与额度列表并列。
 		s.loadComposerCreditsForProvider(provider, false)
-		credits, hasCredits := getChatCreditsForProvider(s, provider)
-		creditsErr := getChatCreditsErrForProvider(s, provider)
-		if creditsErr != "" {
-			ui.Row(c.Key("composer-quota-credits-wrapper")).FillWidth().Padding(0, Space4).Children(func() {
-				renderComposerCreditsErrRow(c, "composer-quota-credits-err", creditsErr)
-			})
-		} else if hasCredits {
-			ui.Row(c.Key("composer-quota-credits-wrapper")).FillWidth().Padding(0, Space4).Children(func() {
-				renderComposerCreditsRow(c, "composer-quota-credits", credits)
-			})
+		type popoverCreditsSnap struct {
+			credits    ProviderCredits
+			hasCredits bool
+			creditsErr string
 		}
+		creditsMemo := ui.NewMemoFunc(func() popoverCreditsSnap {
+			_ = s.composerQuotaDataSignal().Get()
+			credits, hasCredits := getChatCreditsForProvider(s, provider)
+			return popoverCreditsSnap{
+				credits:    credits,
+				hasCredits: hasCredits,
+				creditsErr: getChatCreditsErrForProvider(s, provider),
+			}
+		}, func(a, b popoverCreditsSnap) bool {
+			return a.hasCredits == b.hasCredits &&
+				a.creditsErr == b.creditsErr &&
+				providerCreditsEqual(a.credits, b.credits)
+		})
+		ui.Show(func() bool {
+			st := creditsMemo.Get()
+			return st.creditsErr != "" || st.hasCredits
+		}, func() {
+			ui.Row().Key("composer-quota-credits-wrapper").Style(style.Width(style.Fill), style.Padding(0, Space4)).Children(func() {
+				ui.Show(func() bool { return creditsMemo.Get().creditsErr != "" }, func() {
+					ui.DynamicOn(func() string { return creditsMemo.Get().creditsErr }, func(errText string) {
+						renderComposerCreditsErrRow("composer-quota-credits-err", errText)
+					})
+				}, func() {
+					ui.DynamicOn(func() ProviderCredits { return creditsMemo.Get().credits }, func(c ProviderCredits) {
+						renderComposerCreditsRow("composer-quota-credits", c)
+					})
+				})
+			})
+		})
 
-		if len(windows) > 0 {
-			errText := composerQuotaRefreshErr(s, provider)
-			if errText != "" {
+		refreshErrMemo := ui.NewMemo(func() string {
+			_ = s.composerQuotaDataSignal().Get()
+			return composerQuotaRefreshErr(s, provider)
+		})
+		ui.Show(func() bool { return len(windows.Get()) > 0 }, func() {
+			ui.Show(func() bool { return refreshErrMemo.Get() != "" }, func() {
 				// 有旧数据时列表照常展示，但刷新失败要看得见。
-				ui.Row(c.Key("composer-quota-popover-refresh-error")).FillWidth().Padding(0, Space4).Children(func() {
-					renderUsageStatusLine(c, usageStatusFor(errText, nil, time.Time{}, usagePanelNow()), FontSizeCallout, usageSettingsTarget{s, settingsProvider})
+				ui.DynamicOn(refreshErrMemo.Get, func(errText string) {
+					ui.Row().Key("composer-quota-popover-refresh-error").Style(style.Width(style.Fill), style.Padding(0, Space4)).Children(func() {
+						renderUsageStatusLine(usageStatusFor(errText, nil, time.Time{}, usagePanelNow()), FontSizeCallout, usageSettingsTarget{s, settingsProvider})
+					})
 				})
-			}
-			// 标题行固定在面板顶部，账户列表放进滚动容器：窗口矮或供应商多时只滚列
-			// 表，不把弹层顶出屏幕。列表高度扣掉面板内边距、标题行与间距后不超过上限。
-			listMax := maxHeight
-			if listMax > 0 {
-				// 面板上下内边距 Space4*2、标题行 ControlSM、列表上方间距 Space4；余额行约 ControlXS 再加同样的间距。
-				listMax -= Space4*2 + ControlSM + Space4
-				if hasCredits || creditsErr != "" {
-					listMax -= ControlXS + Space4
-				}
-				if errText != "" {
-					listMax -= ControlXS + Space4
-				}
-				listMax = max(listMax, 40)
-			}
-			list := ui.Scroll(c.Key("composer-quota-popover-scroll")).
+			})
+			// 额度更新时保留滚动位置与分组展开状态。
+			listView := make(map[string]quotaGroupExpansion)
+			ui.ScrollView().Key("composer-quota-popover-scroll").
 				Label(locale.T("cmpUsageList")).
-				FillWidth().
-				Grow(1).
-				Shrink(1).
-				ScrollbarInsets(4, 0, 4, 0)
-			if listMax > 0 {
-				list.MaxHeight(listMax)
-			}
-			list.Children(func() {
-				renderQuotaGroupList(c, "composer-quota-", groups, acct.listOpts)
-			})
-			return
-		}
-
-		loading, quotaErr := composerQuotaStatus(s, quotaGroupKey(provider, g.threadID, g.model, s.selectedThreadID))
-		status := chatUsageStatus(s, provider, usagePanelNow())
-		switch {
-		case quotaErr != "":
-			if status.State == usageStateOK {
-				status = usageStatusFor(quotaErr, nil, time.Time{}, usagePanelNow())
-			}
-			ui.Row(c.Key("composer-quota-popover-error")).FillWidth().Padding(0, Space4).Children(func() {
-				renderUsageStatusLine(c, status, FontSizeCallout, usageSettingsTarget{s, settingsProvider})
-			})
-		case loading:
-			ui.Row(c.Key("composer-quota-popover-loading")).
-				FillWidth().
-				Padding(0, Space4).
-				Gap(Space2).
-				AlignItems(ui.Center).
+				Style(
+					style.Width(style.Fill),
+					style.Grow(1),
+					style.MaxHeight(func() style.Length {
+						_ = s.composerQuotaDataSignal().Get()
+						if maxHeight <= 0 {
+							return style.Auto
+						}
+						listMax := maxHeight - Space4*2 - ControlSM - Space4
+						_, hasCredits := getChatCreditsForProvider(s, provider)
+						if hasCredits || getChatCreditsErrForProvider(s, provider) != "" {
+							listMax -= ControlXS + Space4
+						}
+						if composerQuotaRefreshErr(s, provider) != "" {
+							listMax -= ControlXS + Space4
+						}
+						return style.Px(max(listMax, 40))
+					}),
+				).
+				ScrollbarInsets(style.Pad(4, 0, 4, 0)).
 				Children(func() {
-					renderRunningGlyph(c, "quota-popover-loading", IconSM, ThemeSecondaryText(c))
-					ui.Text(c, locale.T("cmpUsageLoading")).
-						FontSize(uiFont(FontSizeCallout)).
-						TextColor(ThemeSecondaryText(c))
+					ui.Dynamic(func() {
+						opts := account.Get().listOpts
+						opts.expansions = listView
+						if composerQuotaPopoverListRenderHook != nil {
+							composerQuotaPopoverListRenderHook()
+						}
+						renderQuotaGroupList("composer-quota-", models.Get(), opts)
+					})
 				})
-		default:
-			ui.Row(c.Key("composer-quota-popover-empty")).FillWidth().Padding(0, Space4).Children(func() {
-				ui.Text(c, locale.T("cmpUsageNoData")).
-					FontSize(uiFont(FontSizeCallout)).
-					TextColor(ThemeSecondaryText(c))
+		}, func() {
+			type quotaPopoverEmptyState struct {
+				loading bool
+				errText string
+				status  usageStatus
+			}
+			emptyState := ui.NewMemo(func() quotaPopoverEmptyState {
+				_ = s.catalogSignal().Get()
+				_ = s.selectionSignal().Get()
+				_ = s.composerQuotaDataSignal().Get()
+				g := group()
+				loading, quotaErr := composerQuotaStatus(s, quotaGroupKey(provider, g.threadID, g.model, s.selectedThreadID))
+				status := chatUsageStatus(s, provider, usagePanelNow())
+				if quotaErr != "" && status.State == usageStateOK {
+					status = usageStatusFor(quotaErr, nil, time.Time{}, usagePanelNow())
+				}
+				return quotaPopoverEmptyState{
+					loading: loading,
+					errText: quotaErr,
+					status:  status,
+				}
 			})
-		}
+			type emptyKey struct {
+				mode    uint8
+				errText string
+				status  usageStatus
+			}
+			ui.DynamicOn(func() emptyKey {
+				st := emptyState.Get()
+				switch {
+				case st.errText != "":
+					return emptyKey{
+						mode:    1,
+						errText: st.errText,
+						status:  st.status,
+					}
+				case st.loading:
+					return emptyKey{mode: 2}
+				default:
+					return emptyKey{mode: 0}
+				}
+			}, func(k emptyKey) {
+				switch k.mode {
+				case 1:
+					st := emptyState.Peek()
+					ui.Row().Key("composer-quota-popover-error").Style(style.Width(style.Fill), style.Padding(0, Space4)).Children(func() {
+						renderUsageStatusLine(st.status, FontSizeCallout, usageSettingsTarget{s, settingsProvider})
+					})
+				case 2:
+					ui.Row().Key("composer-quota-popover-loading").
+						Style(style.Width(style.Fill), style.Padding(0, Space4), style.Gap(Space2), style.Align(style.Center)).
+						Children(func() {
+							renderRunningGlyph("quota-popover-loading", IconSM, style.Palette.TextMuted)
+							ui.Text(locale.T("cmpUsageLoading")).
+								Style(style.FontSize(uiFontBind(FontSizeCallout)), style.TextColor(style.Palette.TextMuted))
+						})
+				default:
+					ui.Row().Key("composer-quota-popover-empty").Style(style.Width(style.Fill), style.Padding(0, Space4)).Children(func() {
+						ui.Text(locale.T("cmpUsageNoData")).
+							Style(style.FontSize(uiFontBind(FontSizeCallout)), style.TextColor(style.Palette.TextMuted))
+					})
+				}
+			})
+		})
 	})
 }

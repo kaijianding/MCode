@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mcode/internal/config"
@@ -31,7 +32,7 @@ func loadRemoteTailscaleStatus(st *SettingsState) {
 	}
 	st.remote.tailscaleBusy = true
 	st.mu.Unlock()
-	st.invalidate()
+	st.publishIfBound(settingsDomainRemote)
 
 	go func() {
 		status, err := client.RemoteTailscaleStatus(context.Background())
@@ -46,7 +47,7 @@ func loadRemoteTailscaleStatus(st *SettingsState) {
 			st.remote.tailscaleErr = ""
 		}
 		st.mu.Unlock()
-		st.invalidate()
+		st.publish(settingsDomainRemote)
 	}()
 }
 
@@ -79,7 +80,7 @@ func refreshRemoteTailscaleStatus(st *SettingsState) {
 			st.remote.tailscaleStatus = status
 		}
 		st.mu.Unlock()
-		st.invalidate()
+		st.publish(settingsDomainRemote)
 	}()
 }
 
@@ -107,7 +108,7 @@ func setRemoteTailscaleEnabled(st *SettingsState, enabled bool) {
 	// 启停时递增代号，让在途的静默刷新结果作废。
 	st.remote.tailscaleGen++
 	st.mu.Unlock()
-	st.invalidate()
+	st.publish(settingsDomainRemote, settingsDomainCfg)
 
 	st.save()
 	// st.errorMessage 与 cfg 共用 cfgMu：save 成功会把它清空，非空就是这次保存失败。
@@ -123,7 +124,7 @@ func setRemoteTailscaleEnabled(st *SettingsState, enabled bool) {
 		st.remote.tailscaleBusy = false
 		st.remote.tailscaleErr = saveErr
 		st.mu.Unlock()
-		st.invalidate()
+		st.publish(settingsDomainRemote, settingsDomainCfg)
 		return
 	}
 
@@ -140,7 +141,7 @@ func setRemoteTailscaleEnabled(st *SettingsState, enabled bool) {
 			st.remote.tailscaleErr = ""
 		}
 		st.mu.Unlock()
-		st.invalidate()
+		st.publish(settingsDomainRemote)
 	}()
 }
 
@@ -169,7 +170,7 @@ func resetRemoteTailscale(st *SettingsState) {
 	// 重置也会整体换掉状态，递增代号让在途的静默刷新结果作废。
 	st.remote.tailscaleGen++
 	st.mu.Unlock()
-	st.invalidate()
+	st.publish(settingsDomainRemote, settingsDomainCfg)
 
 	st.save()
 	// st.errorMessage 与 cfg 共用 cfgMu：save 成功会把它清空，非空就是这次保存失败。
@@ -185,7 +186,7 @@ func resetRemoteTailscale(st *SettingsState) {
 		st.remote.tailscaleBusy = false
 		st.remote.tailscaleErr = saveErr
 		st.mu.Unlock()
-		st.invalidate()
+		st.publish(settingsDomainRemote, settingsDomainCfg)
 		return
 	}
 
@@ -203,7 +204,7 @@ func resetRemoteTailscale(st *SettingsState) {
 		st.mu.Unlock()
 
 		if err != nil {
-			st.invalidate()
+			st.publish(settingsDomainRemote)
 			return
 		}
 		loadRemoteTailscaleStatus(st)
@@ -261,40 +262,98 @@ func remoteTailscaleWhoisDesc(status RemoteTailscaleStatus) string {
 
 // renderRemoteCopyButton 渲染复制某个值的小按钮：按钮文字、提示与复制完成后的回执文案
 // 都由调用方给出，写进剪贴板的是 value 原文。
-func renderRemoteCopyButton(c *ui.Context, st *SettingsState, key, label, copiedLabel, tooltip, value, copiedKey string, copiedAt time.Time) {
-	shown := pairingCopyLabel(c, key, label, copiedLabel, copiedKey, copiedAt)
-	CopyButton(c, CopyButtonProps{
+func renderRemoteCopyButton(st *SettingsState, key, label, copiedLabel, tooltip, value, copiedKey string, copiedAt time.Time) {
+	c := ui.Current()
+	shown := pairingCopyLabel(key, label, copiedLabel, copiedKey, copiedAt)
+	copied := copiedKey == key && !copiedAt.IsZero() && c.Now().Sub(copiedAt) < 1500*time.Millisecond
+	if copied {
+		if remaining := 1500*time.Millisecond - c.Now().Sub(copiedAt); remaining > 0 {
+			ui.OnCleanup(c.After(remaining, st.invalidate))
+		}
+	}
+	CopyButton(CopyButtonProps{
 		Key: key, Label: label, Tooltip: tooltip, Text: shown, Mode: CopyText,
-		Copied: copiedKey == key && !copiedAt.IsZero() && c.Now().Sub(copiedAt) < 1500*time.Millisecond,
+		Copied: func() bool { return copied },
 		Value:  func() string { return value },
 		OnCopy: func() {
 			markRemoteCopied(st, key, c.Now())
-			st.invalidate()
+			st.publish(settingsDomainRemote)
 		},
 	})
 }
 
+// renderRemoteCopyButtonBound 渲染复制按钮并绑定 valueFn 与 copiedKey/copiedAt 状态。
+func renderRemoteCopyButtonBound(st *SettingsState, key, label, copiedLabel, tooltip string, valueFn func() string) {
+	c := ui.Current()
+	readCopy := func() (string, time.Time) {
+		st.domainSignal(settingsDomainRemote).Get()
+		st.mu.Lock()
+		copiedKey := st.remote.copiedKey
+		copiedAt := st.remote.copiedAt
+		st.mu.Unlock()
+		return copiedKey, copiedAt
+	}
+	copiedMemo := ui.NewMemo(func() bool {
+		copiedKey, copiedAt := readCopy()
+		return copiedKey == key && !copiedAt.IsZero() && c.Now().Sub(copiedAt) < 1500*time.Millisecond
+	})
+	ui.Effect(func() {
+		if !copiedMemo.Get() {
+			return
+		}
+		var copiedAt time.Time
+		ui.Untrack(func() struct{} {
+			_, copiedAt = readCopy()
+			return struct{}{}
+		})
+		if remaining := 1500*time.Millisecond - c.Now().Sub(copiedAt); remaining > 0 {
+			ui.OnCleanup(c.After(remaining, st.invalidate))
+		}
+	})
+	ui.DynamicOn(copiedMemo.Get, func(copied bool) {
+		shown := label
+		if copied && copiedLabel != "" {
+			shown = copiedLabel
+		}
+		CopyButton(CopyButtonProps{
+			Key: key, Label: label, Tooltip: tooltip, Text: shown, Mode: CopyText,
+			Copied: func() bool { return copied },
+			Value:  valueFn,
+			OnCopy: func() {
+				markRemoteCopied(st, key, c.Now())
+				st.publish(settingsDomainRemote)
+			},
+		})
+	})
+}
+
 // renderRemoteTailscaleRetryButton 渲染「重试」按钮：启动失败或拉取失败时再来一次。
-func renderRemoteTailscaleRetryButton(c *ui.Context, busy bool, tooltip string, onClick func()) {
+func renderRemoteTailscaleRetryButton(st *SettingsState, tooltip string, onClick func()) {
+	busy := func() bool {
+		st.domainSignal(settingsDomainRemote).Get()
+		st.mu.Lock()
+		b := st.remote.tailscaleBusy
+		st.mu.Unlock()
+		return b
+	}
 	retryLabel := locale.T("commonRetry")
-	btn := ui.ButtonBase(c.Key("btn-remote-tailscale-retry")).
+	btn := ui.ButtonBase().Key("btn-remote-tailscale-retry").
 		Label(retryLabel).
 		Tooltip(tooltip).
-		Radius(RadiusSM).
-		Padding(Space1, settingsCompactPadX).
-		Background(ThemeHover(c))
-	{
-		scale := motionPressScale(c, btn, "button-press-scale", btn.Pressed())
-		btn.Scale(scale, scale)
-	}
-	if busy {
-		btn.Disabled(true)
-	}
-	if btn.Clicked() && !busy {
-		onClick()
-	}
+		Disabled(busy).
+		Style(
+			style.Radius(RadiusSM),
+			style.Padding(Space1, settingsCompactPadX),
+			style.Background(ThemeHover),
+			composerPressStyleBind(func() bool { return !busy() }),
+		)
+	btn.OnClick(func() {
+		if !ui.Untrack(busy) {
+			onClick()
+		}
+	})
 	btn.Children(func() {
-		ui.Text(c, retryLabel).FontSize(uiFont(TypeFootnote)).TextColor(ThemeAccent(c))
+		ui.Text(retryLabel).Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.Accent))
 	})
 }
 
@@ -336,6 +395,7 @@ var remoteTailscaleErrorSection = settingsSection{
 		Aliases:  []string{"失败", "原因"},
 		Control:  remoteValueControl{},
 		Status: func(st *SettingsState, _ bool) string {
+			st.domainSignal(settingsDomainRemote).Get()
 			st.mu.Lock()
 			defer st.mu.Unlock()
 			return st.remote.tailscaleErr
@@ -354,6 +414,7 @@ var remoteTailscaleLoginSection = settingsSection{
 		Aliases:  []string{"登录", "授权", "打开", "复制"},
 		Control:  remoteTailscaleLoginControl{},
 		Status: func(st *SettingsState, _ bool) string {
+			st.domainSignal(settingsDomainRemote).Get()
 			st.mu.Lock()
 			defer st.mu.Unlock()
 			return st.remote.tailscaleStatus.AuthURL
@@ -372,6 +433,7 @@ var remoteTailscaleEntrySection = settingsSection{
 		Aliases:  []string{"入口", "地址", "复制"},
 		Control:  remoteTailscaleEntryControl{},
 		Status: func(st *SettingsState, _ bool) string {
+			st.domainSignal(settingsDomainRemote).Get()
 			st.mu.Lock()
 			defer st.mu.Unlock()
 			return st.remote.tailscaleStatus.URL
@@ -390,6 +452,7 @@ var remoteTailscaleWhoisSection = settingsSection{
 		Aliases:  []string{"设备", "账号", "节点"},
 		Control:  remoteValueControl{},
 		Status: func(st *SettingsState, _ bool) string {
+			st.domainSignal(settingsDomainRemote).Get()
 			st.mu.Lock()
 			defer st.mu.Unlock()
 			return remoteTailscaleWhoisDesc(st.remote.tailscaleStatus)
@@ -422,6 +485,8 @@ var remoteTailscaleNodeSection = settingsSection{
 
 // remoteTailscaleVisible 判断 Tailscale 开关区块是否出现：停服且从未启用时整块收起。
 func remoteTailscaleVisible(st *SettingsState) bool {
+	st.domainSignal(settingsDomainRemote).Get()
+	st.domainSignal(settingsDomainCfg).Get()
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	return remoteServiceRunning(st.remote.status) || st.cfg.Remote.TailscaleEnabled() || st.remote.tailscaleErr != ""
@@ -429,6 +494,7 @@ func remoteTailscaleVisible(st *SettingsState) bool {
 
 // remoteTailscaleEnabledState 判断开关是否打开。
 func remoteTailscaleEnabledState(st *SettingsState) bool {
+	st.domainSignal(settingsDomainCfg).Get()
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	return st.cfg.Remote.TailscaleEnabled()
@@ -436,6 +502,7 @@ func remoteTailscaleEnabledState(st *SettingsState) bool {
 
 // remoteTailscaleErrorVisible 只在有错误原文时出现。
 func remoteTailscaleErrorVisible(st *SettingsState) bool {
+	st.domainSignal(settingsDomainRemote).Get()
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	return st.remote.tailscaleErr != ""
@@ -443,6 +510,7 @@ func remoteTailscaleErrorVisible(st *SettingsState) bool {
 
 // remoteTailscaleLoginVisible 只有等待授权且拿到授权链接时才出现。
 func remoteTailscaleLoginVisible(st *SettingsState) bool {
+	st.domainSignal(settingsDomainRemote).Get()
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	status := st.remote.tailscaleStatus
@@ -451,6 +519,7 @@ func remoteTailscaleLoginVisible(st *SettingsState) bool {
 
 // remoteTailscaleEntryVisible 只有节点运行且入口就绪时才出现。
 func remoteTailscaleEntryVisible(st *SettingsState) bool {
+	st.domainSignal(settingsDomainRemote).Get()
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	status := st.remote.tailscaleStatus
@@ -459,6 +528,7 @@ func remoteTailscaleEntryVisible(st *SettingsState) bool {
 
 // remoteTailscaleWhoisVisible 只有节点运行时才有最近连接。
 func remoteTailscaleWhoisVisible(st *SettingsState) bool {
+	st.domainSignal(settingsDomainRemote).Get()
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	return st.remote.tailscaleStatus.State == RemoteTailscaleRunning
@@ -466,6 +536,7 @@ func remoteTailscaleWhoisVisible(st *SettingsState) bool {
 
 // remoteTailscaleStateValue 写出连接状态；错误原文并进同一行。
 func remoteTailscaleStateValue(st *SettingsState, _ bool) string {
+	st.domainSignal(settingsDomainRemote).Get()
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	return remoteTailscaleStateDesc(st.remote.tailscaleStatus, st.remote.tailscaleErr)
@@ -474,21 +545,23 @@ func remoteTailscaleStateValue(st *SettingsState, _ bool) string {
 // remoteTailscaleToggleControl 是 Tailscale 开关：启停内嵌节点。
 type remoteTailscaleToggleControl struct{}
 
-func (remoteTailscaleToggleControl) render(c *ui.Context, st *SettingsState, s setting) {
+func (remoteTailscaleToggleControl) render(st *SettingsState, s setting) {
 	toggleFunc(
 		func(st *SettingsState) (bool, bool) {
+			st.domainSignal(settingsDomainRemote).Get()
 			st.mu.Lock()
 			defer st.mu.Unlock()
 			return st.cfg.Remote.TailscaleEnabled(), st.remote.tailscaleBusy
 		},
 		setRemoteTailscaleEnabled,
-	).render(c, st, s)
+	).render(st, s)
 }
 
 func (remoteTailscaleToggleControl) reset(cfg *config.Config) { cfg.Remote.TailscaleOn = nil }
 
 // remoteTailscalePoll 在需要时安排状态刷新：瞬态每 2 秒、运行中每 5 秒。
-func remoteTailscalePoll(c *ui.Context, st *SettingsState) {
+func remoteTailscalePoll(st *SettingsState) {
+	c := ui.Current()
 	st.mu.Lock()
 	status := st.remote.tailscaleStatus
 	polledAt := st.remote.tailscalePolledAt
@@ -507,7 +580,7 @@ func remoteTailscalePoll(c *ui.Context, st *SettingsState) {
 			// 用静默刷新：整页重载会置 tailscaleBusy，login_required 期间开关会每 2 秒变灰一次，点击被丢弃。
 			refreshRemoteTailscaleStatus(st)
 		}
-		c.After(2 * time.Second)
+		ui.OnCleanup(c.After(2*time.Second, st.invalidate))
 		return
 	}
 	if enabled && status.State == RemoteTailscaleRunning {
@@ -518,146 +591,191 @@ func remoteTailscalePoll(c *ui.Context, st *SettingsState) {
 			st.mu.Unlock()
 			refreshRemoteTailscaleStatus(st)
 		}
-		c.After(5 * time.Second)
+		ui.OnCleanup(c.After(5*time.Second, st.invalidate))
 	}
 }
 
 // remoteTailscaleStateControl 是状态行的操作：打开管理台或在失败后重试。
 type remoteTailscaleStateControl struct{}
 
-func (remoteTailscaleStateControl) render(c *ui.Context, st *SettingsState, s setting) {
-	remoteTailscalePoll(c, st)
+func (remoteTailscaleStateControl) render(st *SettingsState, s setting) {
+	c := ui.Current()
+	ui.Effect(func() {
+		st.domainSignal(settingsDomainRemote).Get()
+		remoteTailscalePoll(st)
+	})
 
-	st.mu.Lock()
-	status := st.remote.tailscaleStatus
-	busy := st.remote.tailscaleBusy
-	errText := st.remote.tailscaleErr
-	st.mu.Unlock()
-
-	ui.Row(c.Key("row-remote-tailscale-state-actions")).Gap(Space3).AlignItems(ui.Center).Children(func() {
-		if status.State == RemoteTailscaleNeedsHTTPS {
-			consoleLabel := locale.T("setPageRemoteTSOpenConsole")
-			btn := ui.ButtonBase(c.Key("btn-remote-tailscale-console")).
-				Label(consoleLabel).
-				Tooltip(locale.T("setPageRemoteTSOpenConsoleTip")).
-				Radius(RadiusSM).
-				Padding(Space1, settingsCompactPadX).
-				Background(ThemeHover(c))
-			{
-				scale := motionPressScale(c, btn, "button-press-scale", btn.Pressed())
-				btn.Scale(scale, scale)
-			}
-			if btn.Clicked() {
-				c.OpenURL(tailscaleAdminConsoleURL)
-			}
-			btn.Children(func() {
-				ui.Text(c, consoleLabel).FontSize(uiFont(TypeFootnote)).TextColor(ThemeAccent(c))
-			})
-		}
-
+	stateKey := ui.NewMemo(func() string {
+		st.domainSignal(settingsDomainRemote).Get()
+		st.mu.Lock()
+		status := st.remote.tailscaleStatus
+		errText := st.remote.tailscaleErr
+		st.mu.Unlock()
 		switch {
-		case status.State == RemoteTailscaleNeedsHTTPS || status.State == RemoteTailscaleFailed:
-			// 失败与待开启 HTTPS 都能只靠再次启用重试：后者先去管理台打开开关，回来再点。
-			renderRemoteTailscaleRetryButton(c, busy, locale.T("setPageRemoteTSRetryStartTip"), func() {
-				setRemoteTailscaleEnabled(st, true)
-			})
+		case status.State == RemoteTailscaleNeedsHTTPS:
+			return "needs_https"
+		case status.State == RemoteTailscaleFailed:
+			return "failed"
 		case status.State == "" && errText != "":
-			// 首次拉取状态就失败：状态为空串，重试等于再拉一次。
-			renderRemoteTailscaleRetryButton(c, busy, locale.T("setPageRemoteTSRetryFetchTip"), func() {
-				loadRemoteTailscaleStatus(st)
-			})
+			return "fetch_err"
+		default:
+			return ""
 		}
+	})
+
+	ui.Row().Key("row-remote-tailscale-state-actions").Style(style.Gap(Space3), style.Align(style.Center)).Children(func() {
+		ui.DynamicOn(stateKey.Get, func(k string) {
+			switch k {
+			case "needs_https":
+				consoleLabel := locale.T("setPageRemoteTSOpenConsole")
+				btn := ui.ButtonBase().Key("btn-remote-tailscale-console").
+					Label(consoleLabel).
+					Tooltip(locale.T("setPageRemoteTSOpenConsoleTip")).
+					Style(
+						style.Radius(RadiusSM),
+						style.Padding(Space1, settingsCompactPadX),
+						style.Background(style.Palette.Text.Alpha(0.08)),
+						style.Pressed(style.Scale(buttonPressScale)), motionPressScale(false),
+					)
+				btn.OnClick(func() {
+					c.OpenURL(tailscaleAdminConsoleURL)
+				})
+				btn.Children(func() {
+					ui.Text(consoleLabel).Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.Accent))
+				})
+				renderRemoteTailscaleRetryButton(st, locale.T("setPageRemoteTSRetryStartTip"), func() {
+					setRemoteTailscaleEnabled(st, true)
+				})
+			case "failed":
+				renderRemoteTailscaleRetryButton(st, locale.T("setPageRemoteTSRetryStartTip"), func() {
+					setRemoteTailscaleEnabled(st, true)
+				})
+			case "fetch_err":
+				renderRemoteTailscaleRetryButton(st, locale.T("setPageRemoteTSRetryFetchTip"), func() {
+					loadRemoteTailscaleStatus(st)
+				})
+			}
+		})
 	})
 }
 
 // remoteTailscaleLoginControl 是授权链接的两个操作按钮。
 type remoteTailscaleLoginControl struct{}
 
-func (remoteTailscaleLoginControl) render(c *ui.Context, st *SettingsState, s setting) {
-	st.mu.Lock()
-	authURL := st.remote.tailscaleStatus.AuthURL
-	copiedKey := st.remote.copiedKey
-	copiedAt := st.remote.copiedAt
-	st.mu.Unlock()
-	if authURL == "" {
-		return
-	}
+func (remoteTailscaleLoginControl) render(st *SettingsState, s setting) {
+	c := ui.Current()
+	authURL := ui.NewMemo(func() string {
+		st.domainSignal(settingsDomainRemote).Get()
+		st.mu.Lock()
+		u := st.remote.tailscaleStatus.AuthURL
+		st.mu.Unlock()
+		return u
+	})
+	ui.Show(func() bool { return authURL.Get() != "" }, func() {
+		ui.Row().Key("row-remote-tailscale-login-actions").Style(style.Gap(Space3), style.Align(style.Center)).Children(func() {
+			openAuthLabel := locale.T("setPageRemoteTSOpenAuth")
+			openBtn := ui.ButtonBase().Key("btn-remote-tailscale-login-open").
+				Label(openAuthLabel).
+				Tooltip(locale.T("setPageRemoteTSOpenAuthTip")).
+				Style(
+					style.Radius(RadiusSM),
+					style.Padding(Space1, settingsCompactPadX),
+					style.Background(style.Palette.Text.Alpha(0.08)),
+					style.Pressed(style.Scale(buttonPressScale)), motionPressScale(false),
+				)
+			openBtn.OnClick(func() {
+				if u := authURL.Peek(); u != "" {
+					c.OpenURL(u)
+				}
+			})
+			openBtn.Children(func() {
+				ui.Text(openAuthLabel).Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.Accent))
+			})
 
-	ui.Row(c.Key("row-remote-tailscale-login-actions")).Gap(Space3).AlignItems(ui.Center).Children(func() {
-		openAuthLabel := locale.T("setPageRemoteTSOpenAuth")
-		openBtn := ui.ButtonBase(c.Key("btn-remote-tailscale-login-open")).
-			Label(openAuthLabel).
-			Tooltip(locale.T("setPageRemoteTSOpenAuthTip")).
-			Radius(RadiusSM).
-			Padding(Space1, settingsCompactPadX).
-			Background(ThemeHover(c))
-		{
-			scale := motionPressScale(c, openBtn, "button-press-scale", openBtn.Pressed())
-			openBtn.Scale(scale, scale)
-		}
-		if openBtn.Clicked() {
-			c.OpenURL(authURL)
-		}
-		openBtn.Children(func() {
-			ui.Text(c, openAuthLabel).FontSize(uiFont(TypeFootnote)).TextColor(ThemeAccent(c))
+			renderRemoteCopyButtonBound(st, "btn-remote-tailscale-login-copy", locale.T("setPageRemoteTSCopyAuthLink"), locale.T("setPageRemoteCopiedLink"), locale.T("setPageRemoteTSCopyAuthLinkTip"), authURL.Peek)
 		})
-
-		renderRemoteCopyButton(c, st, "btn-remote-tailscale-login-copy", locale.T("setPageRemoteTSCopyAuthLink"), locale.T("setPageRemoteCopiedLink"), locale.T("setPageRemoteTSCopyAuthLinkTip"), authURL, copiedKey, copiedAt)
 	})
 }
 
 // remoteTailscaleEntryControl 是 HTTPS 入口的复制按钮。
 type remoteTailscaleEntryControl struct{}
 
-func (remoteTailscaleEntryControl) render(c *ui.Context, st *SettingsState, s setting) {
-	st.mu.Lock()
-	entryURL := st.remote.tailscaleStatus.URL
-	copiedKey := st.remote.copiedKey
-	copiedAt := st.remote.copiedAt
-	st.mu.Unlock()
-	if entryURL == "" {
-		return
-	}
-	// 可见文字与 a11y Label 都写成「复制入口」：局域网区块的复制按钮也叫「复制」，
-	// 同名会让 tt.Find 命中上面那个按钮，这里必须保持唯一。
-	renderRemoteCopyButton(c, st, "btn-remote-tailscale-copy-entry", locale.T("setPageRemoteTSCopyEntry"), locale.T("setPageRemoteTSCopiedEntry"), locale.T("setPageRemoteTLSCopyEntry"), entryURL, copiedKey, copiedAt)
+func (remoteTailscaleEntryControl) render(st *SettingsState, s setting) {
+	entryURL := ui.NewMemo(func() string {
+		st.domainSignal(settingsDomainRemote).Get()
+		st.mu.Lock()
+		u := st.remote.tailscaleStatus.URL
+		st.mu.Unlock()
+		return u
+	})
+	ui.Show(func() bool { return entryURL.Get() != "" }, func() {
+		// 可见文字与 a11y Label 都写成「复制入口」：局域网区块的复制按钮也叫「复制」，
+		// 同名会让 tt.Find 命中上面那个按钮，这里必须保持唯一。
+		renderRemoteCopyButtonBound(st, "btn-remote-tailscale-copy-entry", locale.T("setPageRemoteTSCopyEntry"), locale.T("setPageRemoteTSCopiedEntry"), locale.T("setPageRemoteTLSCopyEntry"), entryURL.Peek)
+	})
 }
 
 // remoteTailscaleHostnameControl 是 tailnet 里的节点名，非法输入只提示、不落盘。
 type remoteTailscaleHostnameControl struct{}
 
-func (remoteTailscaleHostnameControl) render(c *ui.Context, st *SettingsState, s setting) {
-	remoteTailscaleHostnameControl{}.renderDisabled(c, st, s, false)
+func (remoteTailscaleHostnameControl) render(st *SettingsState, s setting) {
+	remoteTailscaleHostnameControl{}.renderDisabled(st, s, false)
 }
 
-func (remoteTailscaleHostnameControl) renderDisabled(c *ui.Context, st *SettingsState, s setting, disabled bool) {
+func (remoteTailscaleHostnameControl) renderDisabled(st *SettingsState, s setting, disabled bool) {
 	st.mu.Lock()
 	if !st.remote.tailscaleHostInit {
 		st.remote.tailscaleHostnameText = st.cfg.Remote.TailscaleHostname
 		st.remote.tailscaleHostInit = true
 	}
+	initText := st.remote.tailscaleHostnameText
 	st.mu.Unlock()
 
-	textFunc(
-		func(st *SettingsState) (string, bool) {
+	hostSig := ui.NewSignal(initText)
+	ui.Watch(func() string {
+		st.domainSignal(settingsDomainRemote).Get()
+		st.mu.Lock()
+		v := st.remote.tailscaleHostnameText
+		st.mu.Unlock()
+		return v
+	}, func(v, _ string) {
+		if hostSig.Peek() != v {
+			hostSig.Set(v)
+		}
+	})
+	TextField(TextFieldProps{
+		Key:         s.ID + "-input",
+		Value:       hostSig,
+		Placeholder: "mcode",
+		Width:       settingsTextFieldWidth,
+		Label:       locale.T("setCoreEditLabel", "title", s.Title),
+		Disabled: func() bool {
+			st.domainSignal(settingsDomainRemote).Get()
 			st.mu.Lock()
-			defer st.mu.Unlock()
-			return st.remote.tailscaleHostnameText, st.remote.tailscaleBusy
+			busy := st.remote.tailscaleBusy
+			st.mu.Unlock()
+			return disabled || busy
 		},
-		func(st *SettingsState, text string) {
+		OnChange: func(text string) {
 			st.mu.Lock()
 			st.remote.tailscaleHostnameText = text
 			st.mu.Unlock()
 			applyRemoteTailscaleHostname(st, text)
 		},
-		"mcode",
-	).withWidth(settingsTextFieldWidth).renderDisabled(c, st, s, disabled)
+		OnSubmit: func(text string) {
+			st.mu.Lock()
+			st.remote.tailscaleHostnameText = text
+			st.mu.Unlock()
+			applyRemoteTailscaleHostname(st, text)
+		},
+	})
 }
 
 func (remoteTailscaleHostnameControl) reset(cfg *config.Config) { cfg.Remote.TailscaleHostname = "" }
 
 // remoteTailscaleHostnameStatus 只在节点名不合法时写出原因。
 func remoteTailscaleHostnameStatus(st *SettingsState, _ bool) string {
+	st.domainSignal(settingsDomainRemote).Get()
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	return st.remote.tailscaleHostnameErr
@@ -666,50 +784,62 @@ func remoteTailscaleHostnameStatus(st *SettingsState, _ bool) string {
 // remoteTailscaleResetControl 是退出 tailnet 并删除节点状态，执行前必须确认。
 type remoteTailscaleResetControl struct{}
 
-func (remoteTailscaleResetControl) render(c *ui.Context, st *SettingsState, s setting) {
-	st.mu.Lock()
-	busy := st.remote.tailscaleBusy
-	resetConfirm := st.remote.tailscaleResetConfirm
-	// 确认框只由本行渲染，而本行只在 Tailscale 块出现时才算：服务没跑时按钮必须禁用，
-	// 否则点了只会置一个看不见的标记，等服务启动后突然弹出确认框。
-	running := remoteServiceRunning(st.remote.status)
-	st.mu.Unlock()
+func (remoteTailscaleResetControl) render(st *SettingsState, s setting) {
+	isDisabled := func() bool {
+		st.mu.Lock()
+		defer st.mu.Unlock()
+		// 确认框只由本行渲染，而本行只在 Tailscale 块出现时才算：服务没跑时按钮必须禁用，
+		// 否则点了只会置一个看不见的标记，等服务启动后突然弹出确认框。
+		return st.remote.tailscaleBusy || !remoteServiceRunning(st.remote.status)
+	}
 
 	// Label 用行内按钮文字「重置」而不是行标题「重置节点」：
 	// 行标题是普通文本、点了没有任何作用，同名会让 tt.Find 命中标题。
 	resetLabel := locale.T("setPageReset")
-	btn := ui.ButtonBase(c.Key("btn-remote-tailscale-reset")).
+	btn := ui.ButtonBase().Key("btn-remote-tailscale-reset").
 		Label(resetLabel).
 		Tooltip(locale.T("setPageRemoteTSResetTip")).
-		Radius(RadiusSM).
-		Padding(Space1, settingsCompactPadX).
-		Background(ThemeHover(c))
-	{
-		scale := motionPressScale(c, btn, "button-press-scale", btn.Pressed())
-		btn.Scale(scale, scale)
-	}
-	if busy || !running {
-		btn.Disabled(true)
-	}
-	if btn.Clicked() && !busy && running {
-		st.mu.Lock()
-		st.remote.tailscaleResetConfirm = true
-		st.mu.Unlock()
-		st.invalidate()
-	}
+		Disabled(func() bool {
+			st.domainSignal(settingsDomainRemote).Get()
+			return isDisabled()
+		}).
+		Style(
+			style.Radius(RadiusSM),
+			style.Padding(Space1, settingsCompactPadX),
+			style.Background(ThemeHover),
+			composerPressStyleBind(func() bool {
+				st.domainSignal(settingsDomainRemote).Get()
+				return !isDisabled()
+			}),
+		)
+	btn.OnClick(func() {
+		if !isDisabled() {
+			st.mu.Lock()
+			st.remote.tailscaleResetConfirm = true
+			st.mu.Unlock()
+			st.publish(settingsDomainRemote)
+		}
+	})
 	btn.Children(func() {
-		ui.Text(c, resetLabel).FontSize(uiFont(TypeFootnote)).TextColor(ThemeDanger(c))
+		ui.Text(resetLabel).Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.Danger))
 	})
 
-	if resetConfirm {
-		renderRemoteTailscaleResetConfirmModal(c, st)
-	}
+	ui.Show(func() bool {
+		st.domainSignal(settingsDomainRemote).Get()
+		st.mu.Lock()
+		confirm := st.remote.tailscaleResetConfirm
+		st.mu.Unlock()
+		return confirm
+	}, func() {
+		renderRemoteTailscaleResetConfirmModal(st)
+	})
 }
 
 func (remoteTailscaleResetControl) reset(cfg *config.Config) { cfg.Remote.TailscaleOn = nil }
 
 // remoteTailscaleResetStatus 在服务没跑时写明重置为什么不可用。
 func remoteTailscaleResetStatus(st *SettingsState, _ bool) string {
+	st.domainSignal(settingsDomainRemote).Get()
 	if remoteRunningState(st) {
 		return ""
 	}
@@ -717,16 +847,18 @@ func remoteTailscaleResetStatus(st *SettingsState, _ bool) string {
 }
 
 // renderRemoteTailscaleResetConfirmModal 渲染重置节点前的确认框。
-func renderRemoteTailscaleResetConfirmModal(c *ui.Context, st *SettingsState) {
+func renderRemoteTailscaleResetConfirmModal(st *SettingsState) {
+	openSig := ui.NewSignal(true)
 	closeModal := func() {
+		openSig.Set(false)
 		st.mu.Lock()
 		st.remote.tailscaleResetConfirm = false
 		st.mu.Unlock()
-		st.invalidate()
+		st.publish(settingsDomainRemote)
 	}
-	RenderConfirmDialog(c, ConfirmDialog{
+	RenderConfirmDialog(ConfirmDialog{
 		Key:             modalDragRemoteTailscaleReset,
-		Open:            true,
+		Open:            openSig,
 		Tone:            ConfirmDanger,
 		Title:           locale.T("setPageRemoteTSResetConfirmTitle"),
 		Body:            locale.T("setPageRemoteTSResetConfirmBody"),
@@ -736,6 +868,7 @@ func renderRemoteTailscaleResetConfirmModal(c *ui.Context, st *SettingsState) {
 		CancelA11y:      locale.T("setPageRemoteTSResetCancelA11y"),
 		CancelAutoFocus: true,
 		OnConfirm: func() {
+			openSig.Set(false)
 			st.mu.Lock()
 			st.remote.tailscaleResetConfirm = false
 			st.mu.Unlock()
@@ -756,7 +889,7 @@ func applyRemoteTailscaleHostname(st *SettingsState, hostname string) {
 		st.mu.Lock()
 		st.remote.tailscaleHostnameErr = locale.T("setPageRemoteTSHostnameErr")
 		st.mu.Unlock()
-		st.invalidate()
+		st.publish(settingsDomainRemote)
 		return
 	}
 
@@ -765,11 +898,11 @@ func applyRemoteTailscaleHostname(st *SettingsState, hostname string) {
 	changed := hostname != st.cfg.Remote.TailscaleHostname
 	st.mu.Unlock()
 	if !changed {
-		st.invalidate()
+		st.publish(settingsDomainRemote)
 		return
 	}
 	st.updateAndSave(func(cfg *config.Config) {
 		cfg.Remote.TailscaleHostname = hostname
 	})
-	st.invalidate()
+	st.publish(settingsDomainRemote)
 }

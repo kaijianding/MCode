@@ -1,12 +1,16 @@
 package mcodeui
 
 import (
+	"slices"
 	"strconv"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/locale"
 )
+
+const sidebarChatsPinIconSize float32 = 12
 
 // chatsClient 是「对话」内置项目的可选客户端能力，只返回内置对话项目 ID。
 type chatsClient interface {
@@ -164,332 +168,391 @@ func (s *chatState) filterSidebarThreads(threads []Thread, filter sidebarThreadF
 	return filtered
 }
 
-// renderSidebarChatsSection 渲染侧栏的「临时会话」一级行：气泡图标、标题、计数与常驻「+」按钮，
-// 下方平铺置顶与今天有活动的会话，其余收进「更早（N）」折叠行；threadsFilter 非 nil 时只列传入的会话（搜索态过滤结果），
-// 为 nil 时直接复用侧栏快照里算好的对话会话；focusZoneActive 为真时剔除已进入顶部聚焦区的会话。
-// 非「全部」过滤且无命中会话时整段不渲染；聚焦区开启且本段会话全进聚焦区时仍保留标题行与分隔线。
-// chatsProjectID 为空时整段不渲染。
-func renderSidebarChatsSection(
-	c *ui.Context,
-	s *chatState,
-	snap *sidebarSnapshot,
-	selectedID string,
-	threadsFilter []Thread,
-	focusZoneActive bool,
-	stateGroups map[string]sidebarStateGroup,
-	resolvedTop []Thread,
-	resolvedBees map[string][]Thread,
-) {
-	chatsProjID := s.chatsProjectID()
-	if chatsProjID == "" {
-		return
-	}
-
-	providers := snap.providers
-	isSearching := threadsFilter != nil
-	var topThs []Thread
-	var recentThs []Thread
-	var earlierActiveThs []Thread
-	var earlierDormantThs []Thread
-	var beesByParent map[string][]Thread
-	if isSearching {
-		rawThreads := withoutProvisional(threadsFilter)
-		rawThreads = s.filterSidebarThreads(rawThreads, s.sidebarFilter, time.Now(), s.threadStillBusy)
-		topThs, beesByParent = GroupThreadsByParent(rawThreads)
-		topThs = SortThreads(topThs)
-	} else {
-		if resolvedTop != nil {
-			recentThs, earlierActiveThs, earlierDormantThs = splitChatsThreadsByDay(resolvedTop, snap.key.today)
-		} else {
-			recentThs = snap.chatsRecentThreads
-			earlierActiveThs = snap.chatsEarlierActiveThreads
-			earlierDormantThs = snap.chatsEarlierDormantThreads
-		}
-		if resolvedBees != nil {
-			beesByParent = resolvedBees
-		} else {
-			beesByParent = snap.chatsBeesByParent
-		}
-		if focusZoneActive && len(stateGroups) > 0 {
-			recentThs = filterOutFocusZone(recentThs, stateGroups)
-			earlierActiveThs = filterOutFocusZone(earlierActiveThs, stateGroups)
-			earlierDormantThs = filterOutFocusZone(earlierDormantThs, stateGroups)
-		}
-		if selectedID != "" {
-			promoteSelected := func(ths []Thread) ([]Thread, bool) {
-				for i, th := range ths {
-					if th.ID != selectedID {
-						continue
-					}
-					recentWithSel := make([]Thread, len(recentThs)+1)
-					copy(recentWithSel, recentThs)
-					recentWithSel[len(recentThs)] = th
-					recentThs = recentWithSel
-
-					rest := make([]Thread, 0, len(ths)-1)
-					rest = append(rest, ths[:i]...)
-					rest = append(rest, ths[i+1:]...)
-					return rest, true
-				}
-				return ths, false
-			}
-			var promoted bool
-			earlierActiveThs, promoted = promoteSelected(earlierActiveThs)
-			if !promoted {
-				earlierDormantThs, _ = promoteSelected(earlierDormantThs)
-			}
-		}
-	}
-
-	filter := snap.key.filter
-	totalCount := len(topThs)
-	if !isSearching {
-		totalCount = len(recentThs) + len(earlierActiveThs) + len(earlierDormantThs)
-	}
-	if (isSearching || filter != sidebarFilterAll) && totalCount == 0 {
-		return
-	}
-
-	beesByParent, allBeesByParent, hiddenBeeCountByParent := filterSidebarBeesForAutoHide(s, beesByParent, selectedID)
-
-	m := currentSidebarMetrics(c, s)
-	canCollapse := !isSearching && filter == sidebarFilterAll
-	isCollapsed := snap.collapsed[chatsProjID] && canCollapse
-
-	createChatsThread := func() {
-		s.mu.Lock()
-		if s.newThreadProvider == "" {
-			s.newThreadProvider = defaultNewThreadProvider(s.providers, newThreadProviderContext{threads: s.threads, stewardThreadID: s.stewardThreadID()})
-		}
-		s.mu.Unlock()
-		s.closeWorkspace()
-		s.createThread(chatsProjID)
-	}
-
-	// 一级标题行：气泡图标 + 「临时会话」（与项目标题行同字号字重），右侧是会话计数与常驻「+」图标按钮。
-	headerRow := ui.Row(c.Key("chats-section-header")).
-		Height(m.rowHeight).
-		Padding(0, m.padX).
-		Margin(1, ListInset, 1, ListInset).
-		Radius(RowCornerRadius).
-		AlignItems(ui.Center)
-
-	if headerRow.Hovered() {
-		headerRow.Background(ThemeOverlayHover(c))
-	}
-
-	headerRow.ContextMenu(func(menu *ui.Menu) {
-		if menu.Item(locale.T("sideChatsNewChat")).Chosen() {
-			createChatsThread()
-		}
-		appendSidebarBulkMenuItems(menu, c, s, chatsProjID, snap.bulkThreadsByProj[chatsProjID])
+// renderSidebarChatsSectionTree 渲染侧栏的「临时会话」一级行：气泡图标、标题、计数与常驻「+」按钮，
+// 下方平铺置顶与今天有活动的会话，其余收进「更早（N）」折叠行。
+func renderSidebarChatsSectionTree(s *chatState, frameMemo *ui.Memo[*sidebarFrameData]) {
+	showSectionMemo := ui.NewMemo(func() bool {
+		return frameMemo.Get().chatsData.showSection
 	})
 
-	mountSidebarBulkPopover(c, s, headerRow, chatsProjID)
-
-	headerRow.Children(func() {
-		toggleLabel := locale.T("sideChatsExpand")
-		if !isCollapsed {
-			toggleLabel = locale.T("sideChatsCollapse")
-		}
-		titleArea := ui.Row(c.Key("chats-section-toggle")).
-			AlignItems(ui.Center).
-			Grow(1).
-			Gap(Space3).
-			Radius(RadiusXS).
-			Label(toggleLabel).
-			Focusable().
-			KeepFocus()
-		focusRing(c, titleArea)
-
-		if titleArea.Clicked() && canCollapse {
-			s.mu.Lock()
-			if s.collapsedProj == nil {
-				s.collapsedProj = make(map[string]bool)
-			}
-			s.collapsedProj[chatsProjID] = !isCollapsed
-			s.mu.Unlock()
-			s.invalidate()
-		}
-
-		titleArea.Children(func() {
-			ui.Icon(c, IconMessageCircle()).
-				Size(12, 12).
-				TextColor(ThemeSecondaryText(c))
-
-			ui.Text(c, locale.T("sideChatsTitle")).
-				FontSize(sidebarFont(FontSizeThreadTitle)).
-				FontWeight(500).
-				TextColor(ThemePrimaryText(c)).
-				Grow(1).
-				SingleLine()
-		})
-
-		if totalCount > 0 {
-			ui.Text(c, "("+strconv.Itoa(totalCount)+")").
-				FontSize(sidebarFont(TypeCaption)).
-				TextColor(ThemeTertiaryText(c)).
-				Margin(0, Space1, 0, 0)
-		}
-
-		IconButton(c.Key("chats-add-thread"), IconButtonProps{
-			Icon:    IconPlus(),
-			Size:    ControlMD,
-			Variant: ButtonGhost,
-			Label:   locale.T("sideChatsNewChat"),
-			OnClick: createChatsThread,
-		})
-	})
-
-	motionUnfoldBody(c, "chats-section-body", !isCollapsed, func() {
-		renderChatRow := func(th Thread, isDormant bool) {
-			renderSidebarThreadRow(c, s, sidebarThreadRowOptions{
-				projectID:      chatsProjID,
-				thread:         th,
-				bees:           beesByParent[th.ID],
-				allBees:        allBeesByParent[th.ID],
-				hiddenBeeCount: hiddenBeeCountByParent[th.ID],
-				dormant:        isDormant,
-				selected:       th.ID == selectedID,
-				rowHeight:      m.rowHeight,
-				padY:           m.padY,
-				padX:           m.padX,
-				indent:         m.folderIndent,
-				compact:        m.compact,
-				providers:      providers,
-				latchHover:     focusZoneActive,
-			})
-		}
-
-		if isSearching {
-			for _, th := range topThs {
-				renderChatRow(th, th.Dormant)
-			}
+	ui.Show(showSectionMemo, func() {
+		chatsProjID := frameMemo.Peek().chatsData.chatsProjID
+		if chatsProjID == "" {
 			return
 		}
 
-		for _, th := range recentThs {
-			renderChatRow(th, th.Dormant)
+		headerMemo := ui.NewMemo(func() struct {
+			rowHeight   float32
+			padX        float32
+			isCollapsed bool
+			totalCount  int
+			compact     bool
+		} {
+			f := frameMemo.Get()
+			cd := f.chatsData
+			return struct {
+				rowHeight   float32
+				padX        float32
+				isCollapsed bool
+				totalCount  int
+				compact     bool
+			}{
+				rowHeight:   f.metrics.rowHeight,
+				padX:        f.metrics.padX,
+				isCollapsed: cd.isCollapsed,
+				totalCount:  cd.totalCount,
+				compact:     f.metrics.compact,
+			}
+		})
+		expandedMemo := ui.NewMemo(func() bool { return !headerMemo.Get().isCollapsed })
+		hasCountMemo := ui.NewMemo(func() bool { return headerMemo.Get().totalCount > 0 })
+
+		createChatsThread := func() {
+			s.mu.Lock()
+			changedProvider := false
+			if s.newThreadProvider == "" {
+				s.newThreadProvider = defaultNewThreadProvider(s.providers, newThreadProviderContext{threads: s.threads, stewardThreadID: s.stewardThreadID()})
+				changedProvider = s.newThreadProvider != ""
+			}
+			s.mu.Unlock()
+			if changedProvider {
+				s.publishCatalog()
+			}
+			s.closeWorkspace()
+			s.createThread(chatsProjID)
 		}
 
-		earlierCount := len(earlierActiveThs) + len(earlierDormantThs)
-		if earlierCount > 0 {
-			s.mu.Lock()
-			earlierOpen := s.chatsEarlierOpen
-			s.mu.Unlock()
-
-			earlierLabel := locale.T("sideChatsExpandEarlier")
-			if earlierOpen {
-				earlierLabel = locale.T("sideChatsCollapseEarlier")
-			}
-			renderSidebarFoldRow(
-				c, m,
-				"chats-earlier-toggle",
-				locale.T("sideChatsEarlierCount", "count", earlierCount),
-				earlierLabel,
-				earlierOpen,
-				func() {
-					s.mu.Lock()
-					s.chatsEarlierOpen = !earlierOpen
-					s.mu.Unlock()
-					s.invalidate()
-				},
+		// 一级标题行：气泡图标 + 「临时会话」（与项目标题行同字号字重），右侧是会话计数与常驻「+」图标按钮。
+		headerRow := ui.Row().Key("chats-section-header").
+			Style(
+				style.Height(func() float32 { return headerMemo.Get().rowHeight }),
+				style.Padding(func() style.Edges {
+					px := headerMemo.Get().padX
+					return style.Edges{Left: px, Right: px}
+				}),
+				style.Margin(1, ListInset, 1, ListInset),
+				style.Radius(RowCornerRadius),
+				style.Align(style.Center),
+				style.Hover(style.Background(style.Palette.Text.Alpha(0.05))),
 			)
 
-			motionUnfoldBody(c, "chats-earlier-body", earlierOpen, func() {
-				if len(earlierActiveThs) > 0 {
+		headerRow.ContextMenu(func(menu *ui.Menu) {
+			menu.Item(locale.T("sideChatsNewChat")).OnClick(func() {
+				createChatsThread()
+			})
+			appendSidebarBulkMenuItems(menu, s, chatsProjID, frameMemo.Peek().snap.bulkThreadsByProj[chatsProjID])
+		})
+
+		mountSidebarBulkPopover(s, headerRow, chatsProjID)
+
+		headerRow.Children(func() {
+			titleArea := ui.Row().Key("chats-section-toggle").
+				Style(style.Align(style.Center), style.Grow(1), style.Gap(Space3), style.Radius(RadiusXS)).
+				Label(func() string {
+					if headerMemo.Get().isCollapsed {
+						return locale.T("sideChatsExpand")
+					}
+					return locale.T("sideChatsCollapse")
+				}).
+				Focusable()
+			focusRing(titleArea)
+
+			titleArea.OnClick(func() {
+				cd := frameMemo.Peek().chatsData
+				if cd.canCollapse {
 					s.mu.Lock()
-					threadLimit := s.visibleThreadsProj[chatsProjID]
-					pageEnter := s.threadPageEnterProj == chatsProjID &&
-						!s.threadPageEnterAt.IsZero() &&
-						time.Since(s.threadPageEnterAt) < 2*DurBase
+					if s.collapsedProj == nil {
+						s.collapsedProj = make(map[string]bool)
+					}
+					s.collapsedProj[chatsProjID] = !s.collapsedProj[chatsProjID]
 					s.mu.Unlock()
-					if threadLimit <= 0 {
-						threadLimit = sidebarThreadPageInit
-					}
-					visibleThs, hiddenThs := visibleThreadWindow(earlierActiveThs, threadLimit, selectedID, false)
-					for _, th := range visibleThs {
-						enterCol := ui.Column(c.Key("thread-enter-" + th.ID)).
-							FillWidth()
-						if pageEnter {
-							enterCol.Transition(motionCollapse(c))
-						}
-						enterCol.Children(func() {
-							renderChatRow(th, false)
-						})
-					}
-					if len(earlierActiveThs) > sidebarThreadPageInit {
-						renderSidebarThreadLimitBar(c, s, m, chatsProjID, threadLimit, hiddenThs)
-					}
+					s.publishSidebarLayout()
+					s.invalidate()
 				}
+			})
 
-				if len(earlierDormantThs) > 0 {
-					s.mu.Lock()
-					isDormantOpen := s.expandedDormantProj[chatsProjID]
-					s.mu.Unlock()
+			titleArea.Children(func() {
+				ui.Icon(IconMessageCircle()).
+					Style(style.Width(sidebarChatsPinIconSize), style.Height(sidebarChatsPinIconSize), style.TextColor(style.Palette.TextMuted))
 
-					dormantGroupLabel := locale.T("sideProjExpandDormant")
-					if isDormantOpen {
-						dormantGroupLabel = locale.T("sideProjCollapseDormant")
+				ui.Text(locale.T("sideChatsTitle")).
+					Style(style.FontSize(sidebarFontBind(FontSizeThreadTitle)), style.FontWeight(500), style.TextColor(style.Palette.Text), style.Grow(1), style.SingleLine(true))
+			})
+
+			ui.Show(hasCountMemo, func() {
+				ui.Text(func() string {
+					return "(" + strconv.Itoa(headerMemo.Get().totalCount) + ")"
+				}).Style(style.FontSize(sidebarFontBind(TypeCaption)), style.TextColor(ThemeTertiaryText), style.Margin(0, Space1, 0, 0))
+			})
+
+			IconButton(IconButtonProps{
+				Key:     "chats-section-add",
+				Icon:    IconPlus(),
+				Size:    ControlMD,
+				Variant: ButtonGhost,
+				Label:   locale.T("sideChatsNewChat"),
+				OnClick: createChatsThread,
+			})
+		})
+
+		topOrRecentIDsMemo := ui.NewMemoFunc(func() []string {
+			cd := frameMemo.Get().chatsData
+			list := cd.recentThs
+			if cd.isSearching {
+				list = cd.topThs
+			}
+			ids := make([]string, len(list))
+			for i, th := range list {
+				ids[i] = th.ID
+			}
+			return ids
+		}, slices.Equal[[]string])
+
+		hasEarlierMemo := ui.NewMemo(func() bool {
+			cd := frameMemo.Get().chatsData
+			return !cd.isSearching && len(cd.earlierActiveThs)+len(cd.earlierDormantThs) > 0
+		})
+		earlierCountMemo := ui.NewMemo(func() int {
+			cd := frameMemo.Get().chatsData
+			return len(cd.earlierActiveThs) + len(cd.earlierDormantThs)
+		})
+		earlierOpenMemo := ui.NewMemo(func() bool {
+			return frameMemo.Get().chatsData.earlierOpen
+		})
+		hasEarlierActiveMemo := ui.NewMemo(func() bool {
+			return len(frameMemo.Get().chatsData.earlierActiveThs) > 0
+		})
+		earlierActiveVisibleIDsMemo := ui.NewMemoFunc(func() []string {
+			cd := frameMemo.Get().chatsData
+			ids := make([]string, len(cd.visibleEarlierThs))
+			for i, th := range cd.visibleEarlierThs {
+				ids[i] = th.ID
+			}
+			return ids
+		}, slices.Equal[[]string])
+		showChatsLimitBarMemo := ui.NewMemo(func() bool {
+			return len(frameMemo.Get().chatsData.earlierActiveThs) > sidebarThreadPageInit
+		})
+		hasMoreChatsMemo := ui.NewMemo(func() bool {
+			return frameMemo.Get().chatsData.hiddenEarlierThs > 0
+		})
+		canFoldChatsMemo := ui.NewMemo(func() bool {
+			return frameMemo.Get().chatsData.threadLimit > sidebarThreadPageInit
+		})
+
+		hasEarlierDormantMemo := ui.NewMemo(func() bool {
+			return len(frameMemo.Get().chatsData.earlierDormantThs) > 0
+		})
+		dormantCountMemo := ui.NewMemo(func() int {
+			return len(frameMemo.Get().chatsData.earlierDormantThs)
+		})
+		dormantOpenMemo := ui.NewMemo(func() bool {
+			return frameMemo.Get().chatsData.dormantOpen
+		})
+		earlierDormantIDsMemo := ui.NewMemoFunc(func() []string {
+			cd := frameMemo.Get().chatsData
+			ids := make([]string, len(cd.earlierDormantThs))
+			for i, th := range cd.earlierDormantThs {
+				ids[i] = th.ID
+			}
+			return ids
+		}, slices.Equal[[]string])
+
+		findChatThread := func(cd sidebarChatsFrameData, tid string) (Thread, bool) {
+			for _, th := range cd.topThs {
+				if th.ID == tid {
+					return th, true
+				}
+			}
+			for _, th := range cd.recentThs {
+				if th.ID == tid {
+					return th, true
+				}
+			}
+			for _, th := range cd.visibleEarlierThs {
+				if th.ID == tid {
+					return th, true
+				}
+			}
+			for _, th := range cd.earlierDormantThs {
+				if th.ID == tid {
+					return th, true
+				}
+			}
+			return Thread{}, false
+		}
+
+		makeChatRow := func(tid string, forceDormant bool) {
+			f0 := frameMemo.Peek()
+			initTh, _ := findChatThread(f0.chatsData, tid)
+			renderSidebarThreadRow(s, sidebarThreadRowOptions{
+				projectID: chatsProjID,
+				thread:    initTh,
+				dormant:   forceDormant || initTh.Dormant,
+				frameMemo: frameMemo,
+				resolve: func() sidebarThreadRowOptions {
+					f := frameMemo.Get()
+					th, ok := findChatThread(f.chatsData, tid)
+					if !ok {
+						th = f.liveThread(chatsProjID, initTh)
 					}
-					renderSidebarFoldRow(
-						c, m,
-						"dormant-group-"+chatsProjID,
-						locale.T("sideProjDormantGroupCount", "count", len(earlierDormantThs)),
-						dormantGroupLabel,
-						isDormantOpen,
-						func() {
+					return sidebarThreadRowOptions{
+						projectID:      chatsProjID,
+						thread:         th,
+						bees:           f.chatsData.beesByParent[tid],
+						allBees:        f.chatsData.allBeesByParent[tid],
+						hiddenBeeCount: f.chatsData.hiddenBeeCount[tid],
+						dormant:        forceDormant || th.Dormant,
+						rowHeight:      f.metrics.rowHeight,
+						padY:           f.metrics.padY,
+						padX:           f.metrics.padX,
+						indent:         f.metrics.folderIndent,
+						compact:        f.metrics.compact,
+						providers:      f.snap.providers,
+						latchHover:     f.focusZoneActive,
+					}
+				},
+			})
+		}
+
+		motionUnfoldBody("chats-section-body", expandedMemo, func() {
+			ui.For(topOrRecentIDsMemo, func(tid string) string { return tid }, func(tid string) {
+				makeChatRow(tid, false)
+			})
+
+			ui.Show(hasEarlierMemo, func() {
+				renderSidebarFoldRowReactive(
+					frameMemo.Peek().metrics,
+					"chats-earlier-toggle",
+					func() string {
+						return locale.T("sideChatsEarlierCount", "count", earlierCountMemo.Get())
+					},
+					func() string {
+						if earlierOpenMemo.Get() {
+							return locale.T("sideChatsCollapseEarlier")
+						}
+						return locale.T("sideChatsExpandEarlier")
+					},
+					earlierOpenMemo.Get,
+					func() {
+						s.mu.Lock()
+						s.chatsEarlierOpen = !s.chatsEarlierOpen
+						s.mu.Unlock()
+						s.publishSidebarLayout()
+						s.invalidate()
+					},
+				)
+
+				motionUnfoldBody("chats-earlier-body", earlierOpenMemo, func() {
+					ui.Show(hasEarlierActiveMemo, func() {
+						ui.For(earlierActiveVisibleIDsMemo, func(tid string) string { return tid }, func(tid string) {
+							cd0 := frameMemo.Peek().chatsData
+							colStyle := style.Width(style.Fill)
+							if cd0.pageEnter {
+								colStyle = style.Of(colStyle, motionCollapse())
+							}
+							ui.Column().Key("thread-enter-" + tid).
+								Style(colStyle).
+								Children(func() {
+									makeChatRow(tid, false)
+								})
+						})
+					})
+
+					ui.Show(func() bool { return showChatsLimitBarMemo.Get() || hasEarlierDormantMemo.Get() }, func() {
+						renderSidebarFooterBar(s, frameMemo.Peek().metrics, chatsProjID, hasMoreChatsMemo.Get, canFoldChatsMemo.Get, func() int {
+							return frameMemo.Get().chatsData.hiddenEarlierThs
+						}, hasEarlierDormantMemo.Get, dormantCountMemo.Get, dormantOpenMemo.Get, func() {
 							s.mu.Lock()
 							if s.expandedDormantProj == nil {
 								s.expandedDormantProj = make(map[string]bool)
 							}
-							s.expandedDormantProj[chatsProjID] = !isDormantOpen
+							s.expandedDormantProj[chatsProjID] = !s.expandedDormantProj[chatsProjID]
 							s.mu.Unlock()
+							s.publishSidebarLayout()
 							s.invalidate()
-						},
-					)
+						})
 
-					motionUnfoldBody(c, "dormant-group-body-"+chatsProjID, isDormantOpen, func() {
-						for _, th := range earlierDormantThs {
-							renderChatRow(th, true)
-						}
+						motionUnfoldBody("dormant-group-body-"+chatsProjID, dormantOpenMemo, func() {
+							ui.For(earlierDormantIDsMemo, func(tid string) string { return tid }, func(tid string) {
+								makeChatRow(tid, true)
+							})
+						})
 					})
-				}
+				})
 			})
-		}
-	})
+		})
 
-	dividerPadY := Space2
-	if m.compact {
-		dividerPadY = Space1
-	}
-	ui.Box(c.Key("chats-section-divider")).
-		FillWidth().
-		Height(Hairline).
-		Background(ThemeHairline(c)).
-		Margin(dividerPadY, ListInset, dividerPadY, ListInset)
+		ui.Box().Key("chats-section-divider").
+			Style(
+				style.Width(style.Fill),
+				style.Height(Hairline),
+				style.Background(style.Palette.Text.Alpha(0.10)),
+				style.Margin(func() style.Edges {
+					dividerPadY := Space2
+					if headerMemo.Get().compact {
+						dividerPadY = Space1
+					}
+					return style.Edges{Top: dividerPadY, Right: ListInset, Bottom: dividerPadY, Left: ListInset}
+				}),
+			)
+	})
 }
 
 // renderSidebarFilterControl 渲染过滤按钮与下拉框，内嵌置于侧栏搜索框右侧，
 // 确保任何视图下过滤状态都可见、可清除。
-func renderSidebarFilterControl(c *ui.Context, s *chatState) {
-	trigger := IconButton(c.Key("chats-filter"), IconButtonProps{
+func renderSidebarFilterControl(s *chatState) {
+	bindSidebarUIContext(s)
+	layoutSig := s.sidebarLayoutSignal()
+	s.mu.Lock()
+	initOpen := s.sidebarFilterOpen
+	s.mu.Unlock()
+	filterOpen := ui.NewSignal(initOpen)
+	ui.Watch(func() bool {
+		return layoutSig.Get().sidebarFilterOpen
+	}, func(want, _ bool) {
+		if filterOpen.Peek() != want {
+			filterOpen.Set(want)
+		}
+	})
+	ui.Watch(filterOpen.Get, func(open, _ bool) {
+		s.mu.Lock()
+		changed := s.sidebarFilterOpen != open
+		if changed {
+			s.sidebarFilterOpen = open
+		}
+		s.mu.Unlock()
+		if changed {
+			s.publishSidebarLayout()
+			s.invalidate()
+		}
+	})
+
+	filterMemo := ui.NewMemo(func() sidebarThreadFilter {
+		return layoutSig.Get().sidebarFilter
+	})
+	trigger := IconButton(IconButtonProps{
+		Key:     "chats-filter-btn",
 		Icon:    IconFilter(),
 		Size:    ControlXS,
 		Variant: ButtonGhost,
 		Label:   locale.T("sideChatsFilterLabel"),
-		Tooltip: locale.T("sideChatsFilterTooltip", "filter", sidebarFilterLabel(s.sidebarFilter)),
-		Active:  s.sidebarFilter != sidebarFilterAll,
-		OnClick: func() { s.sidebarFilterOpen = true },
+		Active:  func() bool { return filterMemo.Get() != sidebarFilterAll },
+		OnClick: func() {
+			filterOpen.Set(true)
+		},
 	})
-	appPopover(c.Key("chats-filter-popover"), trigger, &s.sidebarFilterOpen, nil, func() {
-		popoverCard(c, ui.Column(c.Key("chats-filter-menu"))).
-			Padding(Space1).
-			Gap(Space0).
-			MinWidth(210).
+	trigger.Tooltip(func() string {
+		return locale.T("sideChatsFilterTooltip", "filter", sidebarFilterLabel(filterMemo.Get()))
+	})
+	appPopover(trigger, filterOpen, nil, func() {
+		popoverCard(ui.Column().Key("chats-filter-menu")).
+			Style(style.Padding(Space1), style.Gap(Space0), style.MinWidth(210)).
 			FocusGroup(ui.Vertical).
 			Children(func() {
+				s.mu.Lock()
 				current := s.sidebarFilter
+				s.mu.Unlock()
 				for _, opt := range sidebarThreadFilterOptions {
 					opt := opt
 					isCurrent := current == opt.value
@@ -497,17 +560,20 @@ func renderSidebarFilterControl(c *ui.Context, s *chatState) {
 					var onClick func()
 					if !isCurrent {
 						onClick = func() {
+							s.mu.Lock()
 							s.sidebarFilter = opt.value
-							s.sidebarFilterOpen = false
+							s.mu.Unlock()
+							filterOpen.Set(false)
+							s.publishSidebarLayout()
 							s.invalidate()
 						}
 					}
-					menuRow(c, menuRowProps{
+					menuRow(menuRowProps{
 						Key:         "chats-filter-" + opt.key,
 						Label:       locale.T("sideChatsFilterOptionLabel", "filter", optLabel),
 						Title:       optLabel,
 						Checked:     isCurrent,
-						Highlighted: isCurrent,
+						Highlighted: func() bool { return isCurrent },
 						OnClick:     onClick,
 					})
 				}

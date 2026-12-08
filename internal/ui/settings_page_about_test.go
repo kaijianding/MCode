@@ -57,7 +57,7 @@ func TestAboutDataDirPinnedHidesChange(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = datadir.Export("", false) })
 	st := NewSettingsState(dir, nil, nil)
-	tt := ui.NewTester(func(c *ui.Context) { renderAboutDataDirValue(c, st) }, 800, 120)
+	tt := ui.NewTester(func() { renderAboutDataDirValue(st) }, 800, 120)
 	tt.Frame()
 	if _, ok := tt.Find("更改…"); ok {
 		t.Fatal("固定目录不应显示更改按钮")
@@ -108,20 +108,21 @@ func TestAboutDataDirMigrationError(t *testing.T) {
 		t.Fatal("应记录迁移错误")
 	}
 	st := NewSettingsState(old, nil, nil)
-	tt := ui.NewTester(func(c *ui.Context) { renderAboutDataDirValue(c, st) }, 800, 200)
+	tt := ui.NewTester(func() { renderAboutDataDirValue(st) }, 800, 200)
 	tt.Frame()
-	if !tt.HasText(old) || !tt.HasText("迁移失败："+err.Error()) {
+	if !hasText(tt, old) || !hasText(tt, "迁移失败："+err.Error()) {
 		t.Fatalf("应在数据目录下显示迁移错误: %v", tt.Texts())
 	}
 	if _, err := datadir.ApplyPending(); err != nil {
 		t.Fatal(err)
 	}
+	st.publish(settingsDomainPage)
 	tt.Frame()
-	if tt.HasText("迁移失败：" + err.Error()) {
+	if hasText(tt, "迁移失败："+err.Error()) {
 		t.Fatal("错误清除后不应显示迁移失败")
 	}
-	if _, ok := tt.Find("about-data-dir-path"); ok {
-		t.Fatal("没有错误时应保留原有路径布局")
+	if _, ok := tt.Find(old); !ok {
+		t.Fatal("错误清除后应继续显示当前数据目录")
 	}
 }
 
@@ -179,9 +180,9 @@ func TestAboutInstallUpdate(t *testing.T) {
 		latest: AppUpdateStatus{Latest: "2.0.0", URL: "https://example.com", Available: true, Installable: true},
 	}}
 	st := NewSettingsState(settingsTestDir(t), nil, newChatState(fc))
-	tt := ui.NewTester(func(c *ui.Context) { renderPageAbout(c, st) }, 1000, 4000)
-	waitFor(t, tt, func() bool { return tt.HasText("更新并重启") })
-	if _, ok := tt.Find("更新并重启"); !ok || tt.HasText("前往下载页") {
+	tt := ui.NewTester(func() { renderPageAbout(st) }, 1000, 4000)
+	waitFor(t, tt, func() bool { return hasText(tt, "更新并重启") })
+	if _, ok := tt.Find("更新并重启"); !ok || hasText(tt, "前往下载页") {
 		t.Fatal("可安装更新应显示更新按钮而不是下载页")
 	}
 	globalAboutState.mu.Lock()
@@ -315,13 +316,13 @@ func TestSettingsPageAbout_VersionRowLoadsOnce(t *testing.T) {
 
 	fc := &fakeUpdateClient{FakeClient: NewFakeClient(), version: "3.2.1"}
 	st := NewSettingsState(settingsTestDir(t), nil, newChatState(fc))
-	tt := ui.NewTester(func(c *ui.Context) { renderPageAbout(c, st) }, 1000, 4000)
+	tt := ui.NewTester(func() { renderPageAbout(st) }, 1000, 4000)
 
-	waitFor(t, tt, func() bool { return tt.HasText("版本号") && tt.HasText("3.2.1") })
+	waitFor(t, tt, func() bool { return hasText(tt, "版本号") && hasText(tt, "3.2.1") })
 	for i := 0; i < 3; i++ {
 		tt.Frame()
 	}
-	if !tt.HasText("版本号") || !tt.HasText("3.2.1") {
+	if !hasText(tt, "版本号") || !hasText(tt, "3.2.1") {
 		t.Fatalf("版本号行应持续可见: %v", tt.Texts())
 	}
 	if calls != 1 {
@@ -333,9 +334,9 @@ func TestSettingsAbout_BackgroundUpdate(t *testing.T) {
 	resetAboutPageStateForTest()
 	fc := &fakeUpdateClient{FakeClient: NewFakeClient(), version: "1.0.0", latest: AppUpdateStatus{Latest: "1.1.0", URL: "https://example.com", Available: true}}
 	st := NewSettingsState(settingsTestDir(t), nil, newChatState(fc))
-	tt := ui.NewTester(func(c *ui.Context) { renderPageAbout(c, st) }, 1000, 4000)
+	tt := ui.NewTester(func() { renderPageAbout(st) }, 1000, 4000)
 	waitFor(t, tt, func() bool {
-		return tt.HasText("发现新版本 v1.1.0") && tt.HasText("前往下载页") && tt.HasText("自动检查更新")
+		return hasText(tt, "发现新版本 v1.1.0") && hasText(tt, "前往下载页") && hasText(tt, "自动检查更新")
 	})
 	if fc.calls != 0 {
 		t.Fatal("后台结果不应触发手动检查")
@@ -352,18 +353,25 @@ func TestSettingsAbout_BackgroundUpdate(t *testing.T) {
 func TestSettingsNavUpdateDot(t *testing.T) {
 	fc := &fakeUpdateClient{FakeClient: NewFakeClient()}
 	st := NewSettingsState(settingsTestDir(t), nil, newChatState(fc))
-	tt := ui.NewTester(func(c *ui.Context) {
-		renderSettingsNavItem(c, st, settingsNavDef{id: "about", title: "关于", icon: IconInfo()}, nil)
+	tt := ui.NewTester(func() {
+		renderSettingsNavItem(st, settingsNavDef{id: "about", title: "关于", icon: IconInfo()}, nil)
 	}, 400, 100)
 	tt.Frame()
-	if _, ok := tt.Find("settings-nav-update-dot"); ok {
+	if _, ok := tt.Find("有新版本"); ok {
 		t.Fatal("没有新版本时不应显示圆点")
 	}
 	fc.latest.Available = true
+	st.handleConfigChanged()
 	tt.Frame()
 	tt.Advance(200 * time.Millisecond)
 	if _, ok := tt.Find("有新版本"); !ok {
 		t.Fatal("发现新版本时应显示圆点")
+	}
+	fc.latest.Available = false
+	st.handleConfigChanged()
+	tt.Frame()
+	if _, ok := tt.Find("有新版本"); ok {
+		t.Fatal("更新状态清除后应隐藏圆点")
 	}
 }
 
@@ -372,7 +380,7 @@ func TestSidebarUpdateCapsule(t *testing.T) {
 	chat := newChatState(fc)
 	st := NewSettingsState(settingsTestDir(t), nil, chat)
 	setChatSettings(chat, st)
-	tt := ui.NewTester(func(c *ui.Context) { renderSidebarBottomBar(c, chat) }, 400, 100)
+	tt := ui.NewTester(func() { renderSidebarBottomBar(chat) }, 400, 100)
 
 	tt.Frame()
 	if _, ok := tt.Find("有新版本 9.9.9"); ok {
@@ -380,6 +388,7 @@ func TestSidebarUpdateCapsule(t *testing.T) {
 	}
 	fc.latest.Available = true
 	fc.latest.Latest = "9.9.9"
+	bumpSidebarSettingsSignal(chat)
 	tt.Frame()
 	tt.Advance(200 * time.Millisecond)
 	if _, ok := tt.Find("有新版本 9.9.9"); !ok {
@@ -396,20 +405,20 @@ func TestSettingsAbout_CheckUpdateRow(t *testing.T) {
 		status:     AppUpdateStatus{Current: "1.2.3", Latest: "1.2.4", URL: "https://example.com/dl", Available: true},
 	}
 	st := NewSettingsState(settingsTestDir(t), nil, newChatState(fc))
-	tt := ui.NewTester(func(c *ui.Context) { renderPageAbout(c, st) }, 1000, 4000)
+	tt := ui.NewTester(func() { renderPageAbout(st) }, 1000, 4000)
 
 	waitFor(t, tt, func() bool {
-		return tt.HasText("1.2.3") && tt.HasText("检查更新")
+		return hasText(tt, "1.2.3") && hasText(tt, "检查更新")
 	})
 
 	checkBtn, ok := tt.AccessByRole(ui.RoleButton, "检查更新")
 	if !ok {
 		t.Fatalf("找不到检查更新按钮: %v", tt.Texts())
 	}
-	tt.ClickAt(checkBtn.Bounds.X+checkBtn.Bounds.W/2, checkBtn.Bounds.Y+checkBtn.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: checkBtn.Bounds.X + checkBtn.Bounds.W/2, Y: checkBtn.Bounds.Y + checkBtn.Bounds.H/2})
 
 	waitFor(t, tt, func() bool {
-		return tt.HasText("发现新版本 v1.2.4") && tt.HasText("前往下载页")
+		return hasText(tt, "发现新版本 v1.2.4") && hasText(tt, "前往下载页")
 	})
 }
 
@@ -431,18 +440,18 @@ func TestUIReview14_AboutButtonsAndChangelogA11y(t *testing.T) {
 		status:     AppUpdateStatus{Current: "1.2.3", Latest: "1.2.4", URL: "https://example.com/dl", Available: true},
 	}}
 	st := NewSettingsState(filepath.Join(t.TempDir(), "very/long/data/directory/path/for/mcode/settings"), nil, newChatState(fc))
-	tt := ui.NewTester(func(c *ui.Context) { renderPageAbout(c, st) }, 640, 4000)
+	tt := ui.NewTester(func() { renderPageAbout(st) }, 640, 4000)
 
 	label := "版本 " + firstVer
 	waitFor(t, tt, func() bool {
-		_, ok := tt.Access(label)
-		return ok && tt.HasText("检查更新") && tt.HasText("导出…") && tt.HasText("更改…")
+		_, ok := tt.AccessNamed(label)
+		return ok && hasText(tt, "检查更新") && hasText(tt, "导出…") && hasText(tt, "更改…")
 	})
-	if _, ok := tt.Access("about-changelog-header-" + firstVer); ok {
+	if _, ok := tt.AccessNamed("about-changelog-header-" + firstVer); ok {
 		t.Fatal("更新日志行无障碍标签不应暴露内部 key")
 	}
 
-	info, ok := tt.Access(label)
+	info, ok := tt.AccessNamed(label)
 	if !ok || info.Expanded {
 		t.Fatalf("初始版本行应为未展开状态: %+v ok=%v", info, ok)
 	}
@@ -450,7 +459,7 @@ func TestUIReview14_AboutButtonsAndChangelogA11y(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	info, ok = tt.Access(label)
+	info, ok = tt.AccessNamed(label)
 	if !ok || !info.Expanded {
 		t.Fatalf("点击版本行后 Expanded 应为 true: %+v ok=%v", info, ok)
 	}
@@ -458,7 +467,7 @@ func TestUIReview14_AboutButtonsAndChangelogA11y(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	info, ok = tt.Access(label)
+	info, ok = tt.AccessNamed(label)
 	if !ok || info.Expanded {
 		t.Fatalf("再次点击版本行后 Expanded 应恢复为 false: %+v ok=%v", info, ok)
 	}
@@ -467,6 +476,7 @@ func TestUIReview14_AboutButtonsAndChangelogA11y(t *testing.T) {
 	globalAboutState.checking = true
 	globalAboutState.exporting = true
 	globalAboutState.mu.Unlock()
+	st.publish(settingsDomainPage)
 	tt.Frame()
 	checkInfo, ok := tt.AccessByRole(ui.RoleButton, "检查更新")
 	if !ok || !checkInfo.Disabled {
@@ -514,10 +524,10 @@ func TestAboutCLIInstall(t *testing.T) {
 	}
 
 	st := NewSettingsState(settingsTestDir(t), nil, newChatState(&fakeUpdateClient{FakeClient: NewFakeClient(), version: "1.0.0"}))
-	tt := ui.NewTester(func(c *ui.Context) { renderPageAbout(c, st) }, 1000, 4000)
+	tt := ui.NewTester(func() { renderPageAbout(st) }, 1000, 4000)
 
 	waitFor(t, tt, func() bool {
-		return tt.HasText("命令行工具") && tt.HasText("安装 mcode 命令")
+		return hasText(tt, "命令行工具") && hasText(tt, "安装 mcode 命令")
 	})
 
 	clickInstall := func() {
@@ -525,7 +535,7 @@ func TestAboutCLIInstall(t *testing.T) {
 		if !ok {
 			t.Fatalf("找不到安装 mcode 命令按钮: %v", tt.Texts())
 		}
-		tt.ClickAt(btn.Bounds.X+btn.Bounds.W/2, btn.Bounds.Y+btn.Bounds.H/2)
+		tt.ClickAt(ui.Point{X: btn.Bounds.X + btn.Bounds.W/2, Y: btn.Bounds.Y + btn.Bounds.H/2})
 	}
 
 	// 1. 进行中禁用按钮，成功后显示安装路径。
@@ -545,7 +555,7 @@ func TestAboutCLIInstall(t *testing.T) {
 
 	waitFor(t, tt, func() bool {
 		btn, ok := tt.AccessByRole(ui.RoleButton, "安装 mcode 命令")
-		return ok && !btn.Disabled && tt.HasText("已安装到 "+installedPath)
+		return ok && !btn.Disabled && hasText(tt, "已安装到 "+installedPath)
 	})
 	mu.Lock()
 	if gotExe != fakeExe {
@@ -567,9 +577,9 @@ func TestAboutCLIInstall(t *testing.T) {
 		msg := globalAboutState.cliMsg
 		errText := globalAboutState.cliErr
 		globalAboutState.mu.Unlock()
-		return !installing && msg == "" && errText == "" && !tt.HasText("已安装到 "+installedPath)
+		return !installing && msg == "" && errText == "" && !hasText(tt, "已安装到 "+installedPath)
 	})
-	if tt.HasText(clishim.ErrCanceled.Error()) {
+	if hasText(tt, clishim.ErrCanceled.Error()) {
 		t.Fatalf("取消授权不应显示错误文本: %v", tt.Texts())
 	}
 
@@ -581,7 +591,7 @@ func TestAboutCLIInstall(t *testing.T) {
 	clickInstall()
 	<-called
 	waitFor(t, tt, func() bool {
-		return tt.HasText("permission denied")
+		return hasText(tt, "permission denied")
 	})
 
 	if aboutFooterRowVisible("row-about-cli", true, true, false) {

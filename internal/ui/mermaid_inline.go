@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 	"mcode/internal/locale"
@@ -42,11 +43,11 @@ type mermaidCacheEntry struct {
 }
 
 type mermaidRenderTask struct {
-	key      mermaidCacheKey
-	code     string
-	dark     bool
-	entry    *mermaidCacheEntry
-	services ui.Services
+	key   mermaidCacheKey
+	code  string
+	dark  bool
+	entry *mermaidCacheEntry
+	ctx   *ui.Context
 }
 
 type mermaidInlineRendererState struct {
@@ -58,12 +59,11 @@ type mermaidInlineRendererState struct {
 	seq       uint64
 	idleTimer *time.Timer
 	idleSeq   uint64
-
-	win     *mygo.Window
-	wv      *mygo.WebView
-	wvHost  *mygo.Window
-	loadCh  chan struct{}
-	loadOff func()
+	win       *mygo.Window
+	wv        *mygo.WebView
+	wvHost    *mygo.Window
+	loadCh    chan struct{}
+	loadOff   func()
 }
 
 var mermaidInlineRenderer = &mermaidInlineRendererState{
@@ -340,7 +340,7 @@ func (r *mermaidInlineRendererState) evictOldEntriesLocked() {
 	r.order = kept
 }
 
-func (r *mermaidInlineRendererState) lookupOrStart(services ui.Services, win *mygo.Window, code string, dark bool) mermaidCacheEntry {
+func (r *mermaidInlineRendererState) lookupOrStart(c *ui.Context, win *mygo.Window, code string, dark bool) mermaidCacheEntry {
 	key := makeMermaidCacheKey(code, dark)
 
 	r.mu.Lock()
@@ -361,11 +361,11 @@ func (r *mermaidInlineRendererState) lookupOrStart(services ui.Services, win *my
 	r.order = append(r.order, key)
 	r.evictOldEntriesLocked()
 	r.queue = append(r.queue, mermaidRenderTask{
-		key:      key,
-		code:     code,
-		dark:     dark,
-		entry:    e,
-		services: services,
+		key:   key,
+		code:  code,
+		dark:  dark,
+		entry: e,
+		ctx:   c,
 	})
 	if !r.running {
 		r.running = true
@@ -410,9 +410,7 @@ func (r *mermaidInlineRendererState) runWorker() {
 		r.evictOldEntriesLocked()
 		r.mu.Unlock()
 
-		if task.services != (ui.Services{}) {
-			task.services.Invalidate()
-		}
+		publishMermaidInline(task.ctx)
 	}
 }
 
@@ -460,13 +458,13 @@ func (s *chatState) toggleMermaidSource(key string) {
 	}
 	s.mermaidShowSource[key] = !s.mermaidShowSource[key]
 	s.mu.Unlock()
-	s.invalidate()
+	s.mermaidInvalidate()
 }
 
-func renderMermaidFallbackCodeBlock(c *ui.Context, s *chatState, b *markdown.CodeBlockView, code string) {
-	ui.Column(c).AlignSelf(ui.Stretch).Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Justify(ui.End).Padding(0, 0, Space1, 0).Children(func() {
-			Button(c, ButtonOpts{
+func renderMermaidFallbackCodeBlock(s *chatState, b *markdown.CodeBlockView, code string) {
+	ui.Column().Style(style.AlignSelf(style.Stretch)).Children(func() {
+		ui.Row().Style(style.Align(style.Center), style.Justify(style.End), style.Padding(0, 0, Space1, 0)).Children(func() {
+			Button(ButtonOpts{
 				Text:    locale.T("miscPreview"),
 				Label:   locale.T("miscPreviewMermaid"),
 				Size:    ControlXS,
@@ -476,95 +474,88 @@ func renderMermaidFallbackCodeBlock(c *ui.Context, s *chatState, b *markdown.Cod
 				},
 			})
 		})
-		markdown.DefaultCodeBlock(c, b)
+		markdown.DefaultCodeBlock(b)
 	})
 }
 
 // renderMermaidCodeBlock 渲染时间线中的 mermaid 代码块：流式保持源码，闭合后内联显示 SVG 并支持源码/右栏预览切换。
-func renderMermaidCodeBlock(c *ui.Context, s *chatState, b *markdown.CodeBlockView) {
+func renderMermaidCodeBlock(s *chatState, b *markdown.CodeBlockView) {
 	if b == nil {
 		return
 	}
-	if b.Open {
-		markdown.DefaultCodeBlock(c, b)
-		return
-	}
+	c := ui.Current()
+	ui.Dynamic(func() {
+		mermaidInlineSignal.Get()
+		if s != nil {
+			s.mermaidSignal().Get()
+		}
+		if b.Open() {
+			markdown.DefaultCodeBlock(b)
+			return
+		}
 
-	code := b.Code()
-	key := makeMermaidCacheKey(code, themeDark.Load())
-	entry := mermaidInlineRenderer.lookupOrStart(c.Services(), s.currentWindow(), code, key.dark)
-	if entry.status != mermaidStatusDone || entry.svg == nil {
-		renderMermaidFallbackCodeBlock(c, s, b, code)
-		return
-	}
+		code := b.Code()
+		key := makeMermaidCacheKey(code, themeDark.Load())
+		entry := mermaidInlineRenderer.lookupOrStart(c, s.currentWindow(), code, key.dark)
+		if entry.status != mermaidStatusDone || entry.svg == nil {
+			renderMermaidFallbackCodeBlock(s, b, code)
+			return
+		}
 
-	toggleKey := fmt.Sprintf("%x:%d", key.digest, b.Index)
-	showSource := s.isMermaidSourceShown(toggleKey)
-	services := c.Services()
-	cardKey := fmt.Sprintf("mermaid-inline-%d", b.Index)
+		blockID := b.SourceLine()
+		toggleKey := fmt.Sprintf("%x:%d", key.digest, blockID)
+		showSource := s.isMermaidSourceShown(toggleKey)
+		cardKey := fmt.Sprintf("mermaid-inline-%d", blockID)
 
-	ui.Column(c.Key(cardKey)).
-		Direction(ui.LeftToRight).
-		AlignSelf(ui.Stretch).
-		Background(ThemeSurface(c)).
-		Border(1, ThemeBorder(c)).
-		Radius(RadiusLG).
-		Clip().
-		Children(func() {
-			ui.Row(c.Key(cardKey+"-header")).
-				Height(codeBlockHeaderHeight).
-				AlignItems(ui.Center).
-				Padding(Space1, Space2).
-				Gap(Space1).
-				Background(ThemeHover(c)).
-				BorderWidth(0, 0, 1, 0).
-				BorderColor(ThemeBorder(c)).
-				Children(func() {
-					ui.Text(c, "mermaid").FontSize(scaledFont(TypeCaption)).TextColor(ThemeSecondaryText(c)).Unselectable()
-					ui.Spacer(c)
-					toggleText, toggleLabel := locale.T("miscMermaidSource"), locale.T("miscShowMermaidSource")
-					if showSource {
-						toggleText, toggleLabel = locale.T("miscMermaidDiagram"), locale.T("miscShowMermaidDiagram")
-					}
-					Button(c.Key(cardKey+"-toggle"), ButtonOpts{
-						Text:    toggleText,
-						Label:   toggleLabel,
-						Size:    ControlXS,
-						Variant: ButtonSecondary,
-						OnClick: func() {
-							s.toggleMermaidSource(toggleKey)
-							if services != (ui.Services{}) {
-								services.Invalidate()
-							}
-						},
+		ui.Column().Key(cardKey).
+			Direction(ui.LeftToRight).
+			Style(style.AlignSelf(style.Stretch), style.Background(style.Palette.Surface), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Radius(RadiusLG), style.Overflow(style.Clip)).
+			Children(func() {
+				ui.Row().Key(cardKey+"-header").
+					Style(style.Height(codeBlockHeaderHeight), style.Align(style.Center), style.Padding(Space1, Space2), style.Gap(Space1), style.Background(ThemeHover), style.BorderColor(style.Palette.Border), style.BorderWidth(0, 0, 1, 0)).
+					Children(func() {
+						ui.Text("mermaid").Style(style.FontSize(scaledFontBind(TypeCaption)), style.TextColor(ThemeSecondaryText)).Unselectable()
+						ui.Spacer()
+						toggleText, toggleLabel := locale.T("miscMermaidSource"), locale.T("miscShowMermaidSource")
+						if showSource {
+							toggleText, toggleLabel = locale.T("miscMermaidDiagram"), locale.T("miscShowMermaidDiagram")
+						}
+						Button(ButtonOpts{
+							Text:    toggleText,
+							Label:   toggleLabel,
+							Size:    ControlXS,
+							Variant: ButtonSecondary,
+							OnClick: func() {
+								s.toggleMermaidSource(toggleKey)
+								publishMermaidInline(c)
+							},
+						}).Key(cardKey + "-toggle")
+						Button(ButtonOpts{
+							Text:    locale.T("miscPreview"),
+							Label:   locale.T("miscPreviewMermaid"),
+							Size:    ControlXS,
+							Variant: ButtonSecondary,
+							OnClick: func() {
+								openPreviewMermaid(s, code)
+							},
+						}).Key(cardKey + "-preview")
 					})
-					Button(c.Key(cardKey+"-preview"), ButtonOpts{
-						Text:    locale.T("miscPreview"),
-						Label:   locale.T("miscPreviewMermaid"),
-						Size:    ControlXS,
-						Variant: ButtonSecondary,
-						OnClick: func() {
-							openPreviewMermaid(s, code)
-						},
+				if showSource {
+					b.Body()
+					return
+				}
+				ui.Column().Key(cardKey+"-body").
+					Style(style.AlignSelf(style.Stretch), style.Align(style.Center), style.Padding(Space3), style.Cursor(style.CursorPointer)).
+					OnClick(func() {
+						openPreviewMermaid(s, code)
+					}).
+					Children(func() {
+						imgStyle := style.MaxWidth(style.Percent(100))
+						if w, h := entry.svg.Size(); w > 0 && h > 0 {
+							imgStyle = style.Of(imgStyle, style.AspectRatio(w/h))
+						}
+						ui.Image(entry.svg).Style(imgStyle).Role(ui.RoleImage).Label(locale.T("miscMermaidDiagramLabel"))
 					})
-				})
-			if showSource {
-				b.Body(c)
-				return
-			}
-			ui.Column(c.Key(cardKey + "-body")).
-				AlignSelf(ui.Stretch).
-				AlignItems(ui.Center).
-				Padding(Space3).
-				Cursor(ui.CursorPointer).
-				OnClick(func() {
-					openPreviewMermaid(s, code)
-				}).
-				Children(func() {
-					img := ui.Image(c, entry.svg).MaxWidthPercent(100).Role(ui.RoleImage).Label(locale.T("miscMermaidDiagramLabel"))
-					if w, h := entry.svg.Size(); w > 0 && h > 0 {
-						img.AspectRatio(w / h)
-					}
-				})
-		})
+			})
+	})
 }

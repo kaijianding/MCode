@@ -12,7 +12,7 @@ func TestSidebarFooterLabels(t *testing.T) {
 	state, view := buildRoot(NewFakeClient(), WithSettings(settingsTestDir(t), nil))
 	t.Cleanup(state.close)
 	tt := ui.NewTester(view, 1000, 700)
-	waitFor(t, tt, func() bool { return tt.HasText("测试会话1") })
+	waitFor(t, tt, func() bool { return hasText(tt, "测试会话1") })
 	for _, label := range []string{"添加项目", "任务", "自动化", "设置"} {
 		if _, ok := tt.Find(label); !ok {
 			t.Errorf("找不到底栏按钮 %q", label)
@@ -37,14 +37,14 @@ func TestSidebarFooter_WorkspaceButtons(t *testing.T) {
 			tt := ui.NewTester(view, 1000, 700)
 			waitFor(t, tt, func() bool {
 				_, ok := tt.Find(tc.label)
-				return tt.HasText("测试会话1") && ok
+				return hasText(tt, "测试会话1") && ok
 			})
 
 			if err := tt.Click(tc.label); err != nil {
 				t.Fatalf("点击底栏 %q 失败: %v", tc.label, err)
 			}
 			waitFor(t, tt, func() bool {
-				return tt.HasText(tc.empty)
+				return hasText(tt, tc.empty)
 			})
 		})
 	}
@@ -108,7 +108,7 @@ func TestSidebarFooter_AttentionBadge(t *testing.T) {
 	)
 	s := newChatState(fake)
 	t.Cleanup(s.close)
-	tt := ui.NewTester(func(c *ui.Context) { renderSidebarBottomBar(c, s) }, 500, 100)
+	tt := ui.NewTester(func() { renderSidebarBottomBar(s) }, 500, 100)
 	waitFor(t, tt, func() bool { _, ok := tt.Find("2"); return ok })
 	if fake.KanbanBoardCalls() != 0 || fake.watchCount() != 1 {
 		t.Fatal("收件箱可用时应订阅收件箱，不应轮询看板")
@@ -131,7 +131,7 @@ func TestSidebarFooter_AttentionBadgeFallback(t *testing.T) {
 	if count, ok := sidebarKanbanAttentionCount(s); ok || count != 0 {
 		t.Fatalf("无收件箱客户端时应返回 (0, false)，得到 (%d, %v)", count, ok)
 	}
-	tt := ui.NewTester(func(c *ui.Context) { renderSidebarBottomBar(c, s) }, 500, 100)
+	tt := ui.NewTester(func() { renderSidebarBottomBar(s) }, 500, 100)
 	waitFor(t, tt, func() bool { _, ok := tt.Find("1"); return ok })
 	if fake.KanbanBoardCalls() != 1 {
 		t.Fatalf("应轮询看板一次，实际 %d 次", fake.KanbanBoardCalls())
@@ -144,19 +144,20 @@ func TestEmptyChatAddProject(t *testing.T) {
 	state, view := buildRoot(fake)
 	t.Cleanup(state.close)
 	tt := ui.NewTester(view, 1000, 700)
-	waitFor(t, tt, func() bool { return tt.HasText("暂无项目") })
-	if tt.HasText("新用户引导") || tt.HasText("选择或新建一个会话") {
+	waitFor(t, tt, func() bool { return hasText(tt, "暂无项目") })
+	if hasText(tt, "新用户引导") || hasText(tt, "选择或新建一个会话") {
 		t.Fatalf("无项目时应显示添加项目入口: %q", tt.Texts())
 	}
-	count := 0
-	for _, text := range tt.Texts() {
-		if text == "添加项目" {
-			count++
+	main, ok := tt.AccessByRole(ui.RoleMain, "主工作区")
+	if !ok {
+		t.Fatal("找不到主工作区")
+	}
+	for _, node := range tt.AccessAll() {
+		if node.Role == ui.RoleButton && node.Name == "添加项目" && main.Bounds.Contains(node.Bounds.Center()) {
+			return
 		}
 	}
-	if count < 4 {
-		t.Fatalf("主区缺少添加项目按钮: %q", tt.Texts())
-	}
+	t.Fatalf("主区缺少添加项目按钮: %v", tt.AccessAll())
 }
 
 func TestEmptyChatAddProjectCloneClosesPopover(t *testing.T) {
@@ -165,11 +166,11 @@ func TestEmptyChatAddProjectCloneClosesPopover(t *testing.T) {
 	state, view := buildRoot(fake)
 	t.Cleanup(state.close)
 	tt := ui.NewTester(view, 1000, 700)
-	waitFor(t, tt, func() bool { return tt.HasText("暂无项目") })
+	waitFor(t, tt, func() bool { return hasText(tt, "暂无项目") })
 	clicked := false
 	for _, node := range tt.AccessAll() {
 		if node.Role == ui.RoleButton && node.Name == "添加项目" && node.Bounds.X > SidebarDefaultWidth {
-			tt.ClickAt(node.Bounds.X+node.Bounds.W/2, node.Bounds.Y+node.Bounds.H/2)
+			tt.ClickAt(ui.Point{X: node.Bounds.X + node.Bounds.W/2, Y: node.Bounds.Y + node.Bounds.H/2})
 			clicked = true
 			break
 		}
@@ -177,7 +178,7 @@ func TestEmptyChatAddProjectCloneClosesPopover(t *testing.T) {
 	if !clicked {
 		t.Fatal("找不到主区域添加项目按钮")
 	}
-	waitFor(t, tt, func() bool { return tt.HasText("从 GitHub 克隆…") })
+	waitFor(t, tt, func() bool { return hasText(tt, "从 GitHub 克隆…") })
 	if err := tt.Click("从 GitHub 克隆…"); err != nil {
 		t.Fatalf("点击克隆失败: %v", err)
 	}
@@ -207,20 +208,20 @@ func TestSidebarFooterUnified(t *testing.T) {
 				s.sidebarWidth = float32(width)
 				s.mu.Unlock()
 
-				tt := ui.NewTester(func(c *ui.Context) { renderSidebarBottomBar(c, s) }, width, 100)
+				tt := ui.NewTester(func() { renderSidebarBottomBar(s) }, float32(width), 100)
 				tt.Frame()
 
-				texts := tt.Texts()
+				texts := visibleTexts(tt)
 				addBtn, ok := tt.AccessByRole(ui.RoleButton, "添加项目")
 				if !ok {
 					t.Fatalf("宽度 %d 缺少「添加项目」按钮: texts=%q", width, texts)
 				}
-				if countText(texts, "添加项目") < 2 || addBtn.Bounds.W <= ControlSM {
+				if countText(texts, "添加项目") < 1 || addBtn.Bounds.W <= ControlSM {
 					t.Fatalf("宽度 %d 左侧「添加项目」应保持带文字主按钮形态: bounds=%+v texts=%q", width, addBtn.Bounds, texts)
 				}
 
 				for _, label := range []string{"任务", "自动化", "设置"} {
-					if countText(texts, label) > 1 {
+					if countText(texts, label) > 0 {
 						t.Fatalf("宽度 %d 不应出现右侧文字按钮 %q: texts=%q", width, label, texts)
 					}
 				}
@@ -270,10 +271,10 @@ func TestSidebarFooterUnified(t *testing.T) {
 			fake := newAttentionFakeClient()
 			s := newChatState(fake)
 			t.Cleanup(s.close)
-			tt := ui.NewTester(func(c *ui.Context) { renderSidebarBottomBar(c, s) }, 280, 100)
+			tt := ui.NewTester(func() { renderSidebarBottomBar(s) }, 280, 100)
 			tt.Frame()
 
-			if tt.HasText("0") {
+			if hasText(tt, "0") {
 				t.Fatalf("任务角标计数为 0 时不应显示: texts=%q", tt.Texts())
 			}
 			if _, ok := tt.Find("0"); ok {
@@ -289,11 +290,11 @@ func TestSidebarFooterUnified(t *testing.T) {
 			)
 			s := newChatState(fake)
 			t.Cleanup(s.close)
-			tt := ui.NewTester(func(c *ui.Context) { renderSidebarBottomBar(c, s) }, 280, 100)
+			tt := ui.NewTester(func() { renderSidebarBottomBar(s) }, 280, 100)
 			waitFor(t, tt, func() bool { _, ok := tt.Find("3"); return ok })
 
-			texts := tt.Texts()
-			if countText(texts, "任务") > 1 {
+			texts := visibleTexts(tt)
+			if countText(texts, "任务") > 0 {
 				t.Fatalf("任务按钮与角标不应包含文字标签「任务」: texts=%q", texts)
 			}
 			if countText(texts, "3") < 1 {

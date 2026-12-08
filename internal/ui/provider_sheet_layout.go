@@ -4,6 +4,7 @@ import (
 	"net/url"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/locale"
 )
@@ -14,7 +15,7 @@ type providerSheetSection struct {
 	Title string
 	// Advanced 为真时这一节放进页面底部默认收起的「高级」折叠区。
 	Advanced bool
-	Render   func(c *ui.Context, st *SettingsState)
+	Render   func(st *SettingsState)
 }
 
 // providerSheetSections 按供应商类型分发正文的分节集合。
@@ -29,14 +30,14 @@ func providerSheetSections(st *SettingsState, kind, id string, lib *modelsLibrar
 }
 
 // renderProviderSheetBody 画供应商面板的单页内容与高级折叠区。
-func renderProviderSheetBody(c *ui.Context, st *SettingsState) {
+func renderProviderSheetBody(st *SettingsState) {
 	kind, id := currentProviderSheet(st)
 	if id == "" {
 		return
 	}
 	var lib *modelsLibraryView
 	if kind == "cli" {
-		lib = modelsPageLibrary(c, st)
+		lib = modelsPageLibrary(st)
 	}
 	defs := providerSheetSections(st, kind, id, lib)
 	if len(defs) == 0 {
@@ -44,40 +45,37 @@ func renderProviderSheetBody(c *ui.Context, st *SettingsState) {
 	}
 	// 高级设置已全部平铺展开，直接消费一次性跳转行标记即可。
 	consumeProviderSheetJumpRow(st)
-	ui.Scroll(c.Key("settings-sheet-provider-scroll")).
-		Grow(1).
-		Shrink(1).
-		FillWidth().
-		Clip().
+	ui.ScrollView().Key("settings-sheet-provider-scroll").
+		Style(s.Grow(1), s.Width(s.Fill), s.Overflow(s.Clip)).
 		Children(func() {
-			content := ui.Column(c.Key("settings-sheet-provider-content")).
-				FillWidth().
-				Gap(settingsSectionGap).
-				Padding(0, Space5, Space5, Space5)
+			content := ui.Column().Key("settings-sheet-provider-content").
+				Style(s.Width(s.Fill), s.Gap(settingsSectionGap), s.Padding(0, Space5, Space5, Space5))
+			contentSize := content.Size()
 			content.Children(func() {
-				if kind == "cli" && providerSheetHasStatusRow(c, st, kind, id) {
-					renderSettingsSection(c, "sec-provider-status", "", func() {
-						renderProviderSheetStatusRow(c, st, kind, id)
+				if kind == "cli" && providerSheetHasStatusRow(st, kind, id) {
+					renderSettingsSection("sec-provider-status", "", func() {
+						renderProviderSheetStatusRow(st, kind, id)
 					})
 				}
 				renderSection := func(def providerSheetSection) {
-					ui.Column(c.Key("provider-sheet-section-" + def.ID)).FillWidth().Gap(Space2).Children(func() {
+					ui.Column().Key("provider-sheet-section-"+def.ID).Style(s.Width(s.Fill), s.Gap(Space2)).Children(func() {
 						// agy 与 API 供应商卡片不重复画小节外标题；仅普通 CLI 保留节标题以便区分账号/模型/命令行。
 						if kind == "cli" && id != "agy" {
-							ui.Text(c, def.Title).
-								FontSize(uiFont(TypeCaption)).
-								FontWeight(500).
-								TextColor(ThemeTertiaryText(c)).
-								Margin(0, 0, 0, settingsRowPadX)
+							ui.Text(def.Title).
+								Style(s.FontSize(uiFontBind(TypeCaption)), s.FontWeight(500), s.TextColor(ThemeTertiaryText), s.Margin(0, 0, 0, settingsRowPadX))
 						}
-						def.Render(c, st)
+						def.Render(st)
 					})
 				}
 				for _, def := range defs {
 					renderSection(def)
 				}
 			})
-			reportSettingsSheetContentHeight("provider", content.Bounds().H)
+			ui.Effect(func() {
+				if h := contentSize.Get().Height; h > 0 {
+					reportSettingsSheetContentHeight("provider", h)
+				}
+			})
 		})
 }
 
@@ -157,89 +155,72 @@ func providerSheetSectionForRow(kind, id, rowID string) string {
 }
 
 // renderProviderSheetHero 画面板头部标题：仅显示当前供应商名称。
-func renderProviderSheetHero(c *ui.Context, st *SettingsState) {
+func renderProviderSheetHero(st *SettingsState) {
 	kind, id := currentProviderSheet(st)
 	name := locale.T("setCoreSheetProvider")
 	if id != "" {
-		entry := providerSheetListEntry(c, st, kind, id)
+		entry := providerSheetListEntry(st, kind, id)
 		name = entry.Name
 		if name == "" {
 			name = providerDisplayName(id)
 		}
 	}
-	ui.Text(c, name).
-		FontSize(uiFont(TypeTitle)).
-		FontWeight(600).
-		TextColor(ThemePrimaryText(c)).
-		Grow(1).
-		SingleLine()
+	ui.Text(name).
+		Style(s.FontSize(uiFontBind(TypeTitle)), s.FontWeight(600), s.TextColor(s.Palette.Text), s.Grow(1), s.SingleLine(true))
 }
 
 // providerSheetHasStatusRow 判断供应商面板正文第一行是否需要渲染状态与主操作。
-func providerSheetHasStatusRow(c *ui.Context, st *SettingsState, kind, id string) bool {
-	entry := providerSheetListEntry(c, st, kind, id)
+func providerSheetHasStatusRow(st *SettingsState, kind, id string) bool {
+	entry := providerSheetListEntry(st, kind, id)
 	subtitle := providerSheetSubtitle(st, kind, id)
 	_, _, ok := providerSheetPrimaryAction(st, id)
 	return entry.Status != "" || subtitle != "" || ok
 }
 
 // renderProviderSheetStatusRow 在供应商面板正文第一行渲染状态胶囊、副标题与主操作按钮。
-func renderProviderSheetStatusRow(c *ui.Context, st *SettingsState, kind, id string) {
-	entry := providerSheetListEntry(c, st, kind, id)
+func renderProviderSheetStatusRow(st *SettingsState, kind, id string) {
+	entry := providerSheetListEntry(st, kind, id)
 	subtitle := providerSheetSubtitle(st, kind, id)
 	label, action, ok := providerSheetPrimaryAction(st, id)
 	if entry.Status == "" && subtitle == "" && !ok {
 		return
 	}
-	ui.Row(c.Key("row-provider-status")).
-		Padding(settingsRowPadY, settingsRowPadX).
-		MinHeight(settingsRowMinHeight).
-		Gap(Space4).
-		AlignItems(ui.Center).
+	ui.Row().Key("row-provider-status").
+		Style(s.Padding(settingsRowPadY, settingsRowPadX), s.MinHeight(settingsRowMinHeight), s.Gap(Space4), s.Align(s.Center)).
 		Children(func() {
-			ui.Row(c.Key("row-provider-status-left")).
-				MinWidth(0).
-				Grow(1).
-				Gap(Space3).
-				AlignItems(ui.Center).
+			ui.Row().Key("row-provider-status-left").
+				Style(s.MinWidth(0), s.Grow(1), s.Gap(Space3), s.Align(s.Center)).
 				Children(func() {
-					renderProviderSheetStatusPill(c, entry.Status)
+					renderProviderSheetStatusPill(entry.Status)
 					if subtitle != "" {
-						ui.Text(c, subtitle).
-							FontSize(uiFont(TypeCaption)).
-							TextColor(ThemeSecondaryText(c)).
-							SingleLine().
-							Shrink(1)
+						ui.Text(subtitle).
+							Style(s.FontSize(uiFontBind(TypeCaption)), s.TextColor(ThemeSecondaryText), s.SingleLine(true))
 					}
 				})
 			if ok {
-				btn := ui.ButtonBase(c.Key("provider-action-"+id)).
+				btn := ui.ButtonBase().Key("provider-action-"+id).
 					Label(label).
-					Radius(RadiusSM).
-					Padding(settingsPillPadX, Space4).
-					Background(ThemeHover(c)).
-					Cursor(ui.CursorPointer).
-					Shrink(0)
-				if btn.Hovered() {
-					btn.Background(ThemeOverlay(c, 0.15))
-				}
-				focusRing(c, btn)
-				if btn.Clicked() {
+					Style(
+						s.Radius(RadiusSM), s.Padding(settingsPillPadX, Space4),
+						s.Background(ThemeHover), s.Cursor(s.CursorPointer), s.NoShrink(true),
+						s.Hover(s.Background(s.Palette.Text.Alpha(0.15))),
+					)
+				focusRing(btn)
+				btn.OnClick(func() {
 					launchProviderTerminalAction(st, id, action)
-				}
+				})
 				btn.Children(func() {
-					ui.Text(c, label).
-						FontSize(uiFont(TypeBody)).
-						TextColor(ThemeAccent(c))
+					ui.Text(label).
+						Style(s.FontSize(uiFontBind(TypeBody)), s.TextColor(s.Palette.Accent))
 				})
 			}
 		})
 }
 
 // providerSheetListEntry 在供应商列表快照里找当前供应商，拿名称与状态；找不到时返回零值。
-func providerSheetListEntry(c *ui.Context, st *SettingsState, kind, id string) providerListEntry {
+func providerSheetListEntry(st *SettingsState, kind, id string) providerListEntry {
 	if kind == "cli" {
-		for _, entry := range cliProviderListEntries(st, modelsPageLibrary(c, st)) {
+		for _, entry := range cliProviderListEntries(st, modelsPageLibrary(st)) {
 			if entry.Kind == kind && entry.ID == id {
 				return entry
 			}
@@ -279,27 +260,22 @@ func providerSheetListEntry(c *ui.Context, st *SettingsState, kind, id string) p
 }
 
 // renderProviderSheetStatusPill 画状态胶囊：健康状态用成功色，需要处理的状态用危险色。
-func renderProviderSheetStatusPill(c *ui.Context, status string) {
+func renderProviderSheetStatusPill(status string) {
 	if status == "" {
 		return
 	}
-	color := ThemeSecondaryText(c)
+	color := ThemeSecondaryText
 	switch {
 	case strings.HasPrefix(status, "已连接"), strings.HasPrefix(status, "已配置"), strings.HasPrefix(status, "已登录"):
-		color = ThemeSuccess(c)
+		color = ThemeSuccess
 	case strings.HasPrefix(status, "版本错误"), strings.HasPrefix(status, "未安装"), strings.HasPrefix(status, "需登录"):
-		color = ThemeDanger(c)
+		color = ThemeDanger
 	}
-	ui.Box(c.Key("settings-sheet-provider-status")).
-		Shrink(0).
-		Background(ThemeHover(c)).
-		Radius(RadiusPill).
-		Padding(settingsPillPadX, Space2).
+	ui.Box().Key("settings-sheet-provider-status").
+		Style(s.NoShrink(true), s.Background(ThemeHover), s.Radius(RadiusPill), s.Padding(settingsPillPadX, Space2)).
 		Children(func() {
-			ui.Text(c, status).
-				FontSize(uiFont(TypeCaption)).
-				TextColor(color).
-				SingleLine()
+			ui.Text(status).
+				Style(s.FontSize(uiFontBind(TypeCaption)), s.TextColor(color), s.SingleLine(true))
 		})
 }
 

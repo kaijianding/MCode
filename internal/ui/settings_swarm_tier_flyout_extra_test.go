@@ -15,7 +15,7 @@ func TestSwarmTierFlyoutSaveUpdatesHost(t *testing.T) {
 	if state.editor == nil {
 		t.Fatal("没有打开编辑窗口")
 	}
-	editor := ui.NewTester(state.editor.view, 360, 1200)
+	editor := ui.NewTester(state.editor.view, swarmTierEditorWidth, 1200)
 	editor.Frame()
 	if err := editor.Click("编辑档位名称"); err != nil {
 		t.Fatal(err)
@@ -26,7 +26,7 @@ func TestSwarmTierFlyoutSaveUpdatesHost(t *testing.T) {
 		t.Fatal(err)
 	}
 	host.Frame()
-	if !host.HasText("已更新档位") {
+	if !hasText(host, "已更新档位") {
 		t.Fatalf("宿主没有更新: %v", host.Texts())
 	}
 	if capture.destroyed != 1 {
@@ -63,9 +63,9 @@ func TestSwarmTierFlyoutScroll(t *testing.T) {
 		t.Fatal(err)
 	}
 	state := getSwarmTiersUIState(st)
-	editor := ui.NewTester(state.editor.view, 360, 260)
+	editor := ui.NewTester(state.editor.view, swarmTierEditorWidth, 260)
 	editor.Frame()
-	editor.Scroll(180, 130, 0, 2000)
+	editor.Scroll(ui.Point{X: 180, Y: 130}, 0, 2000)
 	if err := editor.Click("保存"); err != nil {
 		t.Fatalf("受限高度无法滚动到操作按钮: %v", err)
 	}
@@ -97,7 +97,7 @@ func TestSwarmTierFlyoutValidationFailureKeepsWindow(t *testing.T) {
 		t.Fatal(err)
 	}
 	state := getSwarmTiersUIState(st)
-	editor := ui.NewTester(state.editor.view, 360, 1200)
+	editor := ui.NewTester(state.editor.view, swarmTierEditorWidth, 1200)
 	editor.Frame()
 	if err := editor.Click("保存"); err != nil {
 		t.Fatal(err)

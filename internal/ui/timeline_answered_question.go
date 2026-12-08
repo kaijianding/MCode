@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/locale"
 )
@@ -255,45 +256,51 @@ func (s *chatState) toggleAnsweredQuestion(id string) {
 	}
 	k := answeredQuestionExpandedKey(id)
 	s.expandedReasoning[k] = !s.expandedReasoning[k]
+	s.expandedRev++
 	s.mu.Unlock()
 	s.holdChatPlace()
+	s.publishTimeline()
 	s.invalidate()
 }
 
 // renderAnsweredQuestionCard 渲染已答复提问的静态历史态卡片（设计稿 A 版）：收成一行；
 // 单题一行显示「题目 答案」，多题显示「N 个问题」，点开后逐题列出问答；整次跳过时只显示「已跳过提问」。
-func renderAnsweredQuestionCard(c *ui.Context, s *chatState, q answeredQuestion) {
+func renderAnsweredQuestionCard(s *chatState, q answeredQuestion) {
+	if s != nil {
+		s.bindUIContext(ui.Current())
+	}
 	id := q.ID
 	if id == "" {
 		id = fmt.Sprintf("question-%d", q.Time.UnixNano())
 	}
 	key := "answered-question-" + id
 	many := !q.Skip && len(q.Items) > 1
-	open := false
-	if many {
+	openFn := func() bool {
+		if !many {
+			return false
+		}
+		if s != nil {
+			_ = s.timelineExpandedRevSignal().Get()
+		}
 		s.mu.Lock()
-		open = s.expandedReasoning[answeredQuestionExpandedKey(id)]
+		v := s.expandedReasoning[answeredQuestionExpandedKey(id)]
 		s.mu.Unlock()
+		return v
 	}
-	ui.Column(c.Key(key)).
-		Clip().
-		Radius(RadiusLG).
-		Background(ThemeSurfaceCard(c)).
-		Border(Hairline, ThemeBorder(c)).
-		MaxWidth(timelineContentMaxWidth(s)).
+	ui.Column().Key(key).
+		Style(style.Overflow(style.Clip), style.Radius(RadiusLG), style.Background(style.Palette.Surface), style.BorderWidth(Hairline), style.BorderColor(style.Palette.Border), style.MaxWidth(timelineContentMaxWidth(s))).
 		Children(func() {
 			switch {
 			case q.Skip:
-				renderAnsweredQuestionHead(c, key, IconCircleEllipsis(), ThemeSecondaryText(c), func() {
-					ui.Text(c, locale.T("tlQuestionSkipped")).FontSize(scaledFont(TypeBody)).TextColor(ThemeSecondaryText(c)).MaxLines(1).Ellipsis("…").MinWidth(0).Shrink(1).Selectable()
+				renderAnsweredQuestionHead(key, IconCircleEllipsis(), style.Palette.TextMuted, func() {
+					ui.Text(locale.T("tlQuestionSkipped")).Style(style.FontSize(scaledFontBind(TypeBody)), style.TextColor(style.Palette.TextMuted), style.MaxLines(1), style.Ellipsis("…"), style.MinWidth(0)).Selectable()
 				})
 			case many:
-				renderAnsweredQuestionToggle(c, s, key, id, len(q.Items), open)
-				motionUnfoldBody(c, key+"-fold", open, func() {
-					ui.Column(c.Key(key+"-list")).FillWidth().Gap(Space4).
-						Padding(Space1, Space4, Space4, answeredEntryIndent).Children(func() {
+				renderAnsweredQuestionToggle(s, key, id, len(q.Items), ui.Untrack(openFn))
+				motionUnfoldBody(key+"-fold", openFn, func() {
+					ui.Column().Key(key+"-list").Style(style.Width(style.Fill), style.Gap(Space4), style.Padding(Space1, Space4, Space4, answeredEntryIndent)).Children(func() {
 						for i, item := range q.Items {
-							renderAnsweredQuestionEntry(c, id, i, item)
+							renderAnsweredQuestionEntry(id, i, item)
 						}
 					})
 				})
@@ -302,76 +309,98 @@ func renderAnsweredQuestionCard(c *ui.Context, s *chatState, q answeredQuestion)
 				if len(q.Items) > 0 {
 					item = q.Items[0]
 				}
-				renderAnsweredQuestionHead(c, key, IconCircleCheck(), ThemeSuccess(c), func() {
+				renderAnsweredQuestionHead(key, IconCircleCheck(), style.Palette.Success, func() {
 					if len(q.Items) == 0 {
-						ui.Text(c, locale.T("tlApprovalQuestion")).FontSize(scaledFont(TypeBody)).TextColor(ThemePrimaryText(c)).Selectable()
+						ui.Text(locale.T("tlApprovalQuestion")).Style(style.FontSize(scaledFontBind(TypeBody)), style.TextColor(style.Palette.Text)).Selectable()
 						return
 					}
-					renderAnsweredQuestionSummary(c, key, item)
+					renderAnsweredQuestionSummary(key, item)
 				})
 			}
 		})
 }
 
 // renderAnsweredQuestionHead 渲染卡片的一行静态头：左侧状态图标，其余由 body 填充。
-func renderAnsweredQuestionHead(c *ui.Context, key string, icon *ui.SVG, iconColor ui.Color, body func()) {
-	ui.Row(c.Key(key+"-head")).FillWidth().MinHeight(ControlLG+Space2).Padding(Space3, Space4).Gap(Space3).AlignItems(ui.Center).Children(func() {
-		ui.Icon(c, icon).Size(IconMD, IconMD).TextColor(iconColor).Shrink(0)
+func renderAnsweredQuestionHead(key string, icon *ui.SVG, iconColor style.Color, body func()) {
+	ui.Row().Key(key+"-head").Style(style.Width(style.Fill), style.MinHeight(ControlLG+Space2), style.Padding(Space3, Space4), style.Gap(Space3), style.Align(style.Center)).Children(func() {
+		ui.Icon(icon).Style(style.Width(IconMD), style.Height(IconMD), style.TextColor(iconColor), style.NoShrink(true))
 		body()
 	})
 }
 
 // renderAnsweredQuestionSummary 在一行里排出「题目 答案」：题目用次要色，答案用主色，放不下时一起省略；
 // 没有答案显示第三级色的「未回答」。
-func renderAnsweredQuestionSummary(c *ui.Context, key string, item answeredQuestionItem) {
+func renderAnsweredQuestionSummary(key string, item answeredQuestionItem) {
 	answer := answeredQuestionAnswerText(item.Answers)
 	full := strings.TrimSpace(item.Prompt + " " + answer)
-	ui.Row(c.Key(key + "-summary")).Grow(1).MinWidth(0).Gap(Space2).Tooltip(full).Children(func() {
+	ui.Row().Key(key+"-summary").Style(style.Grow(1), style.MinWidth(0), style.Gap(Space2)).Tooltip(full).Children(func() {
 		if item.Prompt != "" {
-			ui.Text(c, item.Prompt).FontSize(scaledFont(TypeBody)).TextColor(ThemeSecondaryText(c)).MaxLines(1).Ellipsis("…").MinWidth(0).Shrink(1).Selectable()
+			ui.Text(item.Prompt).Style(style.FontSize(scaledFontBind(TypeBody)), style.TextColor(style.Palette.TextMuted), style.MaxLines(1), style.Ellipsis("…"), style.MinWidth(0)).Selectable()
 		}
 		if answer == "" {
-			ui.Text(c, locale.T("tlQuestionUnanswered")).FontSize(scaledFont(TypeBody)).TextColor(ThemeTertiaryText(c)).Shrink(0)
+			ui.Text(locale.T("tlQuestionUnanswered")).Style(style.FontSize(scaledFontBind(TypeBody)), style.TextColor(ThemeTertiaryText), style.NoShrink(true))
 			return
 		}
-		ui.Text(c, answer).FontSize(scaledFont(TypeBody)).TextColor(ThemePrimaryText(c)).MaxLines(1).Ellipsis("…").MinWidth(0).Shrink(1).Selectable()
+		ui.Text(answer).Style(style.FontSize(scaledFontBind(TypeBody)), style.TextColor(style.Palette.Text), style.MaxLines(1), style.Ellipsis("…"), style.MinWidth(0)).Selectable()
 	})
 }
 
 // renderAnsweredQuestionToggle 渲染多题卡片的头：「N 个问题」与展开箭头，点击展开或收起。
-func renderAnsweredQuestionToggle(c *ui.Context, s *chatState, key, id string, n int, open bool) {
+func renderAnsweredQuestionToggle(s *chatState, key, id string, n int, open bool) {
+	openFn := func() bool {
+		if s == nil {
+			return open
+		}
+		_ = s.timelineExpandedRevSignal().Get()
+		s.mu.Lock()
+		v := s.expandedReasoning[answeredQuestionExpandedKey(id)]
+		s.mu.Unlock()
+		return v
+	}
 	label := locale.T("tlQuestionCount", "count", n)
-	head := ui.ButtonBase(c.Key(key+"-head")).
+	headStyle := style.Of(
+		style.Width(style.Fill),
+		style.MinHeight(ControlLG+Space2),
+		style.Padding(Space3, Space4),
+		style.Hover(style.Background(style.Palette.SurfaceHover)),
+		style.When(func() bool { return !reduceMotion() }, motionFastColorStyle),
+	)
+	head := ui.ButtonBase().Key(key + "-head").
 		Label(label).
 		Role(ui.RoleDisclosure).
-		Expanded(open).
-		FillWidth().
-		MinHeight(ControlLG+Space2).
-		Padding(Space3, Space4).
+		Expanded(openFn).
+		Style(headStyle).
 		OnClick(func() { s.toggleAnsweredQuestion(id) })
-	hover := head.AnimateTo("answered-hover", questionStep(head.Hovered()), questionAnim(c, DurFast))
-	head.Background(ui.Transparent.Mix(ThemeOverlayHover(c), hover))
-	focusRing(c, head)
+	focusRing(head)
+
+	chevronAnim := ui.NewAnimated(180*questionStep(ui.Untrack(openFn)), questionAnim(DurBase))
+	ui.Watch(openFn, func(v, _ bool) {
+		target := 180 * questionStep(v)
+		if reduceMotionPeek() {
+			chevronAnim.Jump(target)
+		} else {
+			chevronAnim.Set(target)
+		}
+	})
 	head.Children(func() {
-		ui.Row(c.Key(key + "-head-row")).FillWidth().Gap(Space3).AlignItems(ui.Center).Children(func() {
-			ui.Icon(c, IconCircleCheck()).Size(IconMD, IconMD).TextColor(ThemeSuccess(c)).Shrink(0)
-			ui.Text(c, label).FontSize(scaledFont(TypeBody)).TextColor(ThemePrimaryText(c)).Grow(1).MinWidth(0)
-			chevron := ui.Icon(c, IconChevronDown()).Size(IconMD, IconMD).TextColor(ThemeTertiaryText(c)).Shrink(0)
-			chevron.Rotate(chevron.AnimateTo("answered-chevron", 180*questionStep(open), questionAnim(c, DurBase)))
+		ui.Row().Key(key+"-head-row").Style(style.Width(style.Fill), style.Gap(Space3), style.Align(style.Center)).Children(func() {
+			ui.Icon(IconCircleCheck()).Style(style.Width(IconMD), style.Height(IconMD), style.TextColor(style.Palette.Success), style.NoShrink(true))
+			ui.Text(label).Style(style.FontSize(scaledFontBind(TypeBody)), style.TextColor(style.Palette.Text), style.Grow(1), style.MinWidth(0))
+			ui.Icon(IconChevronDown()).Style(style.Width(IconMD), style.Height(IconMD), style.TextColor(ThemeTertiaryText), style.NoShrink(true), style.Rotate(func() float32 { return float32(chevronAnim.Get()) }))
 		})
 	})
 }
 
 // renderAnsweredQuestionEntry 渲染展开后一道题的问答：题目用次要色小字，答案用主色；
 // 没有答案的题显示第三级色的「未回答」。
-func renderAnsweredQuestionEntry(c *ui.Context, cardID string, idx int, item answeredQuestionItem) {
+func renderAnsweredQuestionEntry(cardID string, idx int, item answeredQuestionItem) {
 	key := fmt.Sprintf("%s-%d", cardID, idx)
-	ui.Column(c.Key("answered-question-entry-" + key)).FillWidth().Gap(Space1).Children(func() {
-		ui.Text(c, item.Prompt).FontSize(scaledFont(TypeFootnote)).TextColor(ThemeSecondaryText(c)).MaxLines(answeredQuestionAnswerLimit).Ellipsis("…").Selectable()
+	ui.Column().Key("answered-question-entry-"+key).Style(style.Width(style.Fill), style.Gap(Space1)).Children(func() {
+		ui.Text(item.Prompt).Style(style.FontSize(scaledFontBind(TypeFootnote)), style.TextColor(style.Palette.TextMuted), style.MaxLines(answeredQuestionAnswerLimit), style.Ellipsis("…")).Selectable()
 		if answer := answeredQuestionAnswerText(item.Answers); answer != "" {
-			ui.Text(c, answer).FontSize(scaledFont(TypeBody)).TextColor(ThemePrimaryText(c)).MaxLines(answeredQuestionAnswerLimit).Ellipsis("…").Selectable()
+			ui.Text(answer).Style(style.FontSize(scaledFontBind(TypeBody)), style.TextColor(style.Palette.Text), style.MaxLines(answeredQuestionAnswerLimit), style.Ellipsis("…")).Selectable()
 			return
 		}
-		ui.Text(c, locale.T("tlQuestionUnanswered")).FontSize(scaledFont(TypeBody)).TextColor(ThemeTertiaryText(c))
+		ui.Text(locale.T("tlQuestionUnanswered")).Style(style.FontSize(scaledFontBind(TypeBody)), style.TextColor(ThemeTertiaryText))
 	})
 }

@@ -47,6 +47,7 @@ type previewPageToken struct {
 type previewSnapshot struct {
 	token                            previewPageToken
 	visible                          bool
+	hasPage                          bool
 	url, html                        string
 	web                              *mygo.WebView
 	addr, err                        string
@@ -105,7 +106,7 @@ func previewSnapshotLocked(st *browserTab) previewSnapshot {
 		selected[seq] = value
 	}
 	return previewSnapshot{
-		token: previewPageTokenLocked(st), visible: st.visible,
+		token: previewPageTokenLocked(st), visible: st.visible, hasPage: st.page != nil,
 		url: st.url, html: st.html, web: st.web,
 		addr: st.addr, err: st.err, webFailed: st.webFailed, viewport: st.viewport,
 		addressEditing: st.addressEditing, canGoBack: st.canGoBack, canGoForward: st.canGoForward, loading: st.loading,
@@ -189,7 +190,7 @@ func previewBindPageCallbacks(s *chatState, token previewPageToken, page preview
 			off()
 		}
 		previewBindPageCallbacks(s, next, page)
-		s.invalidate()
+		s.previewInvalidate()
 	})
 	finishOff := page.OnDidFinishLoad(func() {
 		previewMu.Lock()
@@ -200,7 +201,7 @@ func previewBindPageCallbacks(s *chatState, token previewPageToken, page preview
 		}
 		captureConsole := previewConsoleCaptureEnabled(s)
 		view := swarmStateViewFor(s)
-		reduced := appReduceMotion.Load()
+		reduced := reduceMotionPeek()
 		back, forward := browserPageHistory(page)
 		previewMu.Lock()
 		st := previewStateForTokenLocked(s, token)
@@ -248,7 +249,7 @@ func previewBindPageCallbacks(s *chatState, token previewPageToken, page preview
 		if runFind {
 			go previewRunFind(s, findToken, page, findQuery, 1)
 		}
-		s.invalidate()
+		s.previewInvalidate()
 	})
 	titleOff := browserBindTitle(s, token, page)
 	off := func() { navigateOff(); finishOff(); titleOff() }

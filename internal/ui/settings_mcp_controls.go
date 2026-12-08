@@ -6,7 +6,9 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/agentconf"
 	"mcode/internal/locale"
@@ -34,7 +36,7 @@ func setMCPFoldEnabled(st *SettingsState, on bool) {
 		uiSt.foldThreshold = prevThreshold
 	}
 	uiSt.mu.Unlock()
-	st.invalidate()
+	st.publish(settingsDomainMCP)
 }
 
 // mcpFormTextField 把表单里的某个输入字段包装成回调控件的读写函数；
@@ -57,28 +59,49 @@ func mcpFormTextField(field func(*mcpPageUIState) *string) (func(*SettingsState)
 
 // renderMCPNewThreadDefaultRow 渲染「新会话默认启用」开关行，
 // 关掉的服务在新建会话时默认关闭；只读来源不会注入会话，不调用本函数。
-func renderMCPNewThreadDefaultRow(c *ui.Context, st *SettingsState, uiSt *mcpPageUIState, srv agentconf.MCPServer, key string) {
-	renderMCPNewThreadDefaultRowIn(c, st, uiSt, st.agentConfWriteOptions().ProjectDir, srv, key)
+func renderMCPNewThreadDefaultRow(st *SettingsState, uiSt *mcpPageUIState, srv agentconf.MCPServer, key string) {
+	renderMCPNewThreadDefaultRowIn(st, uiSt, st.agentConfWriteOptions().ProjectDir, srv, key)
 }
 
-func renderMCPNewThreadDefaultRowIn(c *ui.Context, st *SettingsState, uiSt *mcpPageUIState, projectDir string, srv agentconf.MCPServer, key string) {
-	// 渲染路径只读缓存快照，避免逐帧读盘。
-	uiSt.mu.Lock()
-	enabled := !uiSt.newThreadDisabled[key]
-	saveErr := uiSt.newThreadDisabledErr
-	uiSt.mu.Unlock()
+func mcpSmallBtnStyle() style.Attr {
+	pressed := motionPressScale(true)
+	return style.Of(
+		style.Radius(RadiusSM),
+		style.Padding(Space1, Space3),
+		style.Cursor(style.CursorPointer),
+		style.Hover(style.Background(style.Palette.Text.Alpha(0.08))),
+		style.Pressed(pressed), motionPressScale(false),
+	)
+}
 
-	if saveErr != "" {
-		ui.Text(c, saveErr).
-			FontSize(uiFont(TypeFootnote)).
-			TextColor(ThemeDanger(c)).
-			Margin(0, Space5, Space3, Space5)
-	}
+func renderMCPNewThreadDefaultRowIn(st *SettingsState, uiSt *mcpPageUIState, projectDir string, srv agentconf.MCPServer, key string) {
+	st.bindUI(ui.Current())
+	// 渲染路径只读缓存快照，避免逐帧读盘。
+	ui.Show(func() bool {
+		st.domainSignal(settingsDomainMCP).Get()
+		uiSt.mu.Lock()
+		err := uiSt.newThreadDisabledErr
+		uiSt.mu.Unlock()
+		return err != ""
+	}, func() {
+		ui.Text(func() string {
+			st.domainSignal(settingsDomainMCP).Get()
+			uiSt.mu.Lock()
+			defer uiSt.mu.Unlock()
+			return uiSt.newThreadDisabledErr
+		}).Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.Danger), style.Margin(Space0, Space5, Space3, Space5))
+	})
 
 	srvKey := key + "-0"
-	renderSettingRow(c, "row-mcp-newthread-"+srvKey, locale.T("setExtMcpNewChatDefault"), func() {
+	renderSettingRow("row-mcp-newthread-"+srvKey, locale.T("setExtMcpNewChatDefault"), func() {
 		toggleFunc(
-			func(*SettingsState) (bool, bool) { return enabled, false },
+			func(*SettingsState) (bool, bool) {
+				st.domainSignal(settingsDomainMCP).Get()
+				uiSt.mu.Lock()
+				enabled := !uiSt.newThreadDisabled[key]
+				uiSt.mu.Unlock()
+				return enabled, false
+			},
 			func(st *SettingsState, on bool) {
 				opts := st.agentConfWriteOptionsFor(projectDir)
 				uiSt.mu.Lock()
@@ -102,55 +125,79 @@ func renderMCPNewThreadDefaultRowIn(c *ui.Context, st *SettingsState, uiSt *mcpP
 					}
 				}
 				uiSt.mu.Unlock()
-				st.invalidate()
+				st.publish(settingsDomainMCP)
 			},
-		).render(c, st, setting{ID: "row-mcp-newthread-" + srvKey, Title: srv.Name})
+		).render(st, setting{ID: "row-mcp-newthread-" + srvKey, Title: srv.Name})
 	})
 }
 
 // renderMCPCustomForm 渲染新增/编辑自定义 MCP 服务的表单。
-func renderMCPCustomForm(c *ui.Context, st *SettingsState, uiSt *mcpPageUIState) {
-	uiSt.mu.Lock()
-	editingName := uiSt.editingServer
-	trans := uiSt.transportInput
-	formErr := uiSt.formError
-	uiSt.mu.Unlock()
+func renderMCPCustomForm(st *SettingsState, uiSt *mcpPageUIState) {
+	isEditing := func() bool {
+		st.domainSignal(settingsDomainMCP).Get()
+		uiSt.mu.Lock()
+		editing := uiSt.editingServer
+		uiSt.mu.Unlock()
+		return editing != ""
+	}
+	hasFormErr := func() bool {
+		st.domainSignal(settingsDomainMCP).Get()
+		uiSt.mu.Lock()
+		err := uiSt.formError
+		uiSt.mu.Unlock()
+		return err != ""
+	}
+	currentTransIdx := func() int {
+		st.domainSignal(settingsDomainMCP).Get()
+		uiSt.mu.Lock()
+		t := uiSt.transportInput
+		uiSt.mu.Unlock()
+		if strings.EqualFold(t, "http") || strings.EqualFold(t, "sse") {
+			return 1
+		}
+		return 0
+	}
+	transSig := ui.NewSignal(ui.Untrack(currentTransIdx))
+	ui.Watch(currentTransIdx, func(idx, _ int) {
+		transSig.Set(idx)
+	})
 
-	ui.Column(c.Key("mcp-form-container")).
+	ui.Column().Key("mcp-form-container").
 		Children(func() {
-			if editingName != "" {
-				ui.Text(c, locale.T("setExtMcpEditServer", "name", editingName)).
-					Padding(settingsRowPadY, settingsRowPadX).
-					FontSize(uiFont(TypeProse)).
-					FontWeight(600).
-					TextColor(ThemePrimaryText(c))
-				renderSettingsDivider(c, "div-form-title")
-			}
+			ui.Show(isEditing, func() {
+				ui.Text(func() string {
+					st.domainSignal(settingsDomainMCP).Get()
+					uiSt.mu.Lock()
+					editingName := uiSt.editingServer
+					uiSt.mu.Unlock()
+					return locale.T("setExtMcpEditServer", "name", editingName)
+				}).Style(style.Padding(settingsRowPadY, settingsRowPadX), style.FontSize(uiFontBind(TypeProse)), style.FontWeight(600), style.TextColor(style.Palette.Text))
+				renderSettingsDivider("div-form-title")
+			})
 
-			if formErr != "" {
-				ui.Text(c, formErr).
-					Padding(Space2, settingsRowPadX).
-					FontSize(uiFont(TypeFootnote)).
-					TextColor(ThemeDanger(c))
-				renderSettingsDivider(c, "div-form-err")
-			}
+			ui.Show(hasFormErr, func() {
+				ui.Text(func() string {
+					st.domainSignal(settingsDomainMCP).Get()
+					uiSt.mu.Lock()
+					err := uiSt.formError
+					uiSt.mu.Unlock()
+					return err
+				}).Style(style.Padding(Space2, settingsRowPadX), style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.Danger))
+				renderSettingsDivider("div-form-err")
+			})
 
 			// 1. 服务名称
 			serverNameLabel := locale.T("setExtMcpServerName")
-			SettingRow(c, "row-form-name", serverNameLabel, func() {
+			SettingRow("row-form-name", serverNameLabel, func() {
 				get, set := mcpFormTextField(func(s *mcpPageUIState) *string { return &s.nameInput })
-				textFunc(get, set, locale.T("setExtMcpServerNamePlaceholder")).render(c, st, setting{ID: "row-form-name", Title: serverNameLabel})
+				textFunc(get, set, locale.T("setExtMcpServerNamePlaceholder")).render(st, setting{ID: "row-form-name", Title: serverNameLabel})
 			})
-			renderSettingsDivider(c, "div-form-transport")
+			renderSettingsDivider("div-form-transport")
 
 			// 2. 传输方式（本地命令 stdio vs 远程地址 http）
 			transportLabel := locale.T("setExtMcpTransport")
-			SettingRow(c, "row-form-transport", transportLabel, func() {
-				transIdx := 0
-				if strings.EqualFold(trans, "http") || strings.EqualFold(trans, "sse") {
-					transIdx = 1
-				}
-				Segmented(c, "btn-form-trans", &transIdx, []Segment{
+			SettingRow("row-form-transport", transportLabel, func() {
+				Segmented("btn-form-trans", transSig, []Segment{
 					{Label: "stdio"},
 					{Label: "http"},
 				}, func(idx int) {
@@ -161,88 +208,86 @@ func renderMCPCustomForm(c *ui.Context, st *SettingsState, uiSt *mcpPageUIState)
 						uiSt.transportInput = "stdio"
 					}
 					uiSt.mu.Unlock()
-					st.invalidate()
+					st.publish(settingsDomainMCP)
 				}).Label(transportLabel)
 			})
 
 			// 3. 模式对应输入项
-			if strings.EqualFold(trans, "http") || strings.EqualFold(trans, "sse") {
-				renderSettingsDivider(c, "div-form-url")
+			ui.Show(func() bool { return transSig.Get() == 1 }, func() {
+				renderSettingsDivider("div-form-url")
 				urlLabel := locale.T("setExtMcpServerURL")
-				SettingRow(c, "row-form-url", urlLabel, func() {
+				SettingRow("row-form-url", urlLabel, func() {
 					get, set := mcpFormTextField(func(s *mcpPageUIState) *string { return &s.urlInput })
-					textFunc(get, set, locale.T("setExtMcpServerURLPlaceholder")).render(c, st, setting{ID: "row-form-url", Title: urlLabel})
+					textFunc(get, set, locale.T("setExtMcpServerURLPlaceholder")).render(st, setting{ID: "row-form-url", Title: urlLabel})
 				})
 
-				renderSettingsDivider(c, "div-form-headers")
+				renderSettingsDivider("div-form-headers")
 				headersLabel := locale.T("setExtMcpHeaders")
-				SettingRow(c, "row-form-headers", headersLabel, func() {
+				SettingRow("row-form-headers", headersLabel, func() {
 					get, set := mcpFormTextField(func(s *mcpPageUIState) *string { return &s.headersInput })
 					textFunc(get, set, locale.T("setExtMcpHeadersPlaceholder")).
 						withSecret().
-						render(c, st, setting{ID: "row-form-headers", Title: headersLabel})
+						render(st, setting{ID: "row-form-headers", Title: headersLabel})
 				})
-			} else {
-				renderSettingsDivider(c, "div-form-command")
+			}, func() {
+				renderSettingsDivider("div-form-command")
 				cmdLabel := locale.T("setExtMcpCommand")
-				SettingRow(c, "row-form-command", cmdLabel, func() {
+				SettingRow("row-form-command", cmdLabel, func() {
 					get, set := mcpFormTextField(func(s *mcpPageUIState) *string { return &s.commandInput })
-					textFunc(get, set, locale.T("setExtMcpCommandPlaceholder")).render(c, st, setting{ID: "row-form-command", Title: cmdLabel})
+					textFunc(get, set, locale.T("setExtMcpCommandPlaceholder")).render(st, setting{ID: "row-form-command", Title: cmdLabel})
 				})
 
-				renderSettingsDivider(c, "div-form-args")
+				renderSettingsDivider("div-form-args")
 				argsLabel := locale.T("setExtMcpArgs")
-				SettingRow(c, "row-form-args", argsLabel, func() {
+				SettingRow("row-form-args", argsLabel, func() {
 					get, set := mcpFormTextField(func(s *mcpPageUIState) *string { return &s.argsInput })
-					textFunc(get, set, locale.T("setExtMcpArgsPlaceholder")).render(c, st, setting{ID: "row-form-args", Title: argsLabel})
+					textFunc(get, set, locale.T("setExtMcpArgsPlaceholder")).render(st, setting{ID: "row-form-args", Title: argsLabel})
 				})
 
-				renderSettingsDivider(c, "div-form-env")
+				renderSettingsDivider("div-form-env")
 				envLabel := locale.T("setExtMcpEnv")
-				SettingRow(c, "row-form-env", envLabel, func() {
+				SettingRow("row-form-env", envLabel, func() {
 					get, set := mcpFormTextField(func(s *mcpPageUIState) *string { return &s.envInput })
 					textFunc(get, set, locale.T("setExtMcpEnvPlaceholder")).
 						withSecret().
-						render(c, st, setting{ID: "row-form-env", Title: envLabel})
+						render(st, setting{ID: "row-form-env", Title: envLabel})
 				})
-			}
+			})
 
-			if editingName != "" {
-				renderSettingsDivider(c, "div-form-actions")
-				ui.Row(c.Key("row-form-actions")).
-					Padding(settingsRowPadY, settingsRowPadX).
-					AlignItems(ui.Center).
-					Gap(Space4).
+			ui.Show(isEditing, func() {
+				renderSettingsDivider("div-form-actions")
+				ui.Row().Key("row-form-actions").
+					Style(style.Padding(settingsRowPadY, settingsRowPadX), style.Align(style.Center), style.Gap(Space4)).
 					Children(func() {
-						renderMCPFormActions(c, st, uiSt, editingName)
+						uiSt.mu.Lock()
+						editingName := uiSt.editingServer
+						uiSt.mu.Unlock()
+						renderMCPFormActions(st, uiSt, editingName)
 					})
-			}
+			})
 		})
 }
 
-func renderMCPFormActions(c *ui.Context, st *SettingsState, uiSt *mcpPageUIState, editingName string) {
+func renderMCPFormActions(st *SettingsState, uiSt *mcpPageUIState, editingName string) {
 	cancelLabel := locale.T("commonCancel")
-	cancelBtn := ui.ButtonBase(c.Key("btn-mcp-form-cancel")).
+	cancelBtn := ui.ButtonBase().Key("btn-mcp-form-cancel").
 		Label(cancelLabel).
-		Height(ControlMD).
-		PaddingX(Space4).
-		Radius(RadiusSM).
-		Border(Hairline, ThemeBorder(c)).
-		Cursor(ui.CursorPointer)
-	cancelBg := ThemeSurfaceMain(c)
-	if cancelBtn.Pressed() {
-		cancelBg = ThemeOverlayPressed(c).Over(cancelBg)
-	} else if cancelBtn.Hovered() {
-		cancelBg = ThemeOverlayHover(c).Over(cancelBg)
-	}
-	cancelBtn.Background(cancelBg)
-	focusRing(c, cancelBtn)
-	{
-		scale := motionPressScale(c, cancelBtn, "button-press-scale", cancelBtn.Pressed())
-		cancelBtn.Scale(scale, scale)
-	}
-	if cancelBtn.Clicked() {
+		Style(
+			style.Height(ControlMD),
+			style.Padding(Space0, Space4, Space0, Space4),
+			style.Radius(RadiusSM),
+			style.BorderWidth(Hairline),
+			style.BorderColor(style.Palette.Border),
+			style.Cursor(style.CursorPointer),
+			style.Background(ThemeSurfaceMain),
+			style.Hover(style.Background(style.Palette.SurfaceHover)),
+			style.Pressed(style.Background(style.Palette.SurfacePressed)),
+			composerPressStyle(true),
+		)
+	focusRing(cancelBtn)
+	cancelBtn.OnClick(func() {
 		uiSt.mu.Lock()
+		wasEditing := editingName != "" || uiSt.editingServer != ""
 		uiSt.isFormOpen = false
 		uiSt.formError = ""
 		uiSt.editingServer = ""
@@ -263,45 +308,36 @@ func renderMCPFormActions(c *ui.Context, st *SettingsState, uiSt *mcpPageUIState
 		uiSt.editBaseEnv = ""
 		uiSt.editBaseHeaders = ""
 		uiSt.mu.Unlock()
-		if editingName == "" {
+		if !wasEditing {
 			closeSettingsSheet(st)
 		}
-		st.invalidate()
-	}
+		st.publish(settingsDomainMCP)
+	})
 	cancelBtn.Children(func() {
-		ui.Text(c, cancelLabel).
-			FontSize(uiFont(TypeFootnote)).
-			FontWeight(500).
-			TextColor(ThemePrimaryText(c))
+		ui.Text(cancelLabel).
+			Style(style.FontSize(uiFontBind(TypeFootnote)), style.FontWeight(500), style.TextColor(style.Palette.Text))
 	})
 
 	saveLabel := locale.T("commonSave")
-	saveBtn := ui.ButtonBase(c.Key("btn-mcp-form-save")).
+	saveBtn := ui.ButtonBase().Key("btn-mcp-form-save").
 		Label(saveLabel).
-		Height(ControlMD).
-		PaddingX(Space4).
-		Radius(RadiusSM).
-		Cursor(ui.CursorPointer)
-	saveBg := ThemeAccent(c)
-	if saveBtn.Pressed() {
-		saveBg = ThemeAccentPressed(c)
-	} else if saveBtn.Hovered() {
-		saveBg = ThemeAccentHover(c)
-	}
-	saveBtn.Background(saveBg)
-	focusRing(c, saveBtn)
-	{
-		scale := motionPressScale(c, saveBtn, "button-press-scale", saveBtn.Pressed())
-		saveBtn.Scale(scale, scale)
-	}
-	if saveBtn.Clicked() {
+		Style(
+			style.Height(ControlMD),
+			style.Padding(Space0, Space4, Space0, Space4),
+			style.Radius(RadiusSM),
+			style.Cursor(style.CursorPointer),
+			style.Background(style.Palette.Accent),
+			style.Hover(style.Background(style.Palette.AccentHover)),
+			style.Pressed(style.Background(style.Palette.AccentPressed)),
+			composerPressStyle(true),
+		)
+	focusRing(saveBtn)
+	saveBtn.OnClick(func() {
 		saveMCPCustomForm(st, uiSt)
-	}
+	})
 	saveBtn.Children(func() {
-		ui.Text(c, saveLabel).
-			FontSize(uiFont(TypeFootnote)).
-			FontWeight(500).
-			TextColor(ThemeOnAccent(c))
+		ui.Text(saveLabel).
+			Style(style.FontSize(uiFontBind(TypeFootnote)), style.FontWeight(500), style.TextColor(style.Palette.AccentText))
 	})
 }
 
@@ -323,7 +359,7 @@ func saveMCPCustomForm(st *SettingsState, uiSt *mcpPageUIState) {
 		uiSt.mu.Lock()
 		uiSt.formError = locale.T("setExtMcpErrNameRequired")
 		uiSt.mu.Unlock()
-		st.invalidate()
+		st.publish(settingsDomainMCP)
 		return
 	}
 	isStdio := !strings.EqualFold(transVal, "http") && !strings.EqualFold(transVal, "sse")
@@ -331,14 +367,14 @@ func saveMCPCustomForm(st *SettingsState, uiSt *mcpPageUIState) {
 		uiSt.mu.Lock()
 		uiSt.formError = locale.T("setExtMcpErrCmdRequired")
 		uiSt.mu.Unlock()
-		st.invalidate()
+		st.publish(settingsDomainMCP)
 		return
 	}
 	if !isStdio && strings.TrimSpace(rawURLVal) == "" {
 		uiSt.mu.Lock()
 		uiSt.formError = locale.T("setExtMcpErrURLRequired")
 		uiSt.mu.Unlock()
-		st.invalidate()
+		st.publish(settingsDomainMCP)
 		return
 	}
 
@@ -399,7 +435,7 @@ func saveMCPCustomForm(st *SettingsState, uiSt *mcpPageUIState) {
 		uiSt.mu.Lock()
 		uiSt.formError = err.Error()
 		uiSt.mu.Unlock()
-		st.invalidate()
+		st.publish(settingsDomainMCP)
 		return
 	}
 
@@ -411,7 +447,7 @@ func saveMCPCustomForm(st *SettingsState, uiSt *mcpPageUIState) {
 			uiSt.formError = locale.T("setExtMcpErrRenameFailed", "name", editingNameVal, "err", err.Error())
 			uiSt.mu.Unlock()
 			st.rescanAfterWrite(writeProjectDir)
-			st.invalidate()
+			st.publish(settingsDomainMCP)
 			return
 		}
 	}
@@ -446,7 +482,7 @@ func saveMCPCustomForm(st *SettingsState, uiSt *mcpPageUIState) {
 
 // renderMCPServerRow 渲染单条 MCP 服务详情卡片内容：顶部启用开关、默认折叠的策略行、状态徽标与操作。
 func renderMCPServerRow(
-	c *ui.Context,
+
 	st *SettingsState,
 	uiSt *mcpPageUIState,
 	srv agentconf.MCPServer,
@@ -457,11 +493,13 @@ func renderMCPServerRow(
 	staticAuth map[string]bool,
 	isCustom bool,
 ) {
-	renderMCPServerRowIn(c, st, uiSt, st.agentConfWriteOptions().ProjectDir, srv, index, client, authBusy, authErr, staticAuth, isCustom)
+	renderMCPServerRowIn(st, uiSt, st.agentConfWriteOptions().ProjectDir, srv, index, client, authBusy, authErr, staticAuth, isCustom)
 }
 
+var mcpServerRowRenderHook func()
+
 func renderMCPServerRowIn(
-	c *ui.Context,
+
 	st *SettingsState,
 	uiSt *mcpPageUIState,
 	projectDir string,
@@ -473,6 +511,7 @@ func renderMCPServerRowIn(
 	staticAuth map[string]bool,
 	isCustom bool,
 ) {
+	st.bindUI(ui.Current())
 	srvVal := srv
 	// 逐帧拼接的 key 用直接拼接代替 fmt.Sprintf，减少每帧的格式化开销。
 	mcpKey := "mcp-" + srvVal.Agent + "-" + srvVal.Scope + "-" + srvVal.Name + "-" + strconv.Itoa(index)
@@ -480,679 +519,744 @@ func renderMCPServerRowIn(
 	uiSt.mu.Lock()
 	serverKey := mcp.EndpointKey(srvVal.Agent, srvVal.Scope, srvVal.Name)
 	probeKey := mcpProbeKey(projectDir, srvVal)
-	isExpanded := uiSt.expandedServers[probeKey]
-	advExpanded := uiSt.detailAdvancedExpanded[probeKey]
-	tools := uiSt.toolsCache[probeKey]
-	disabledFlags := uiSt.disabledTools[srvVal.Name]
-	autoApproveFlags := uiSt.autoApproveTools[srvVal.Name]
+	initialAdvExpanded := uiSt.detailAdvancedExpanded[probeKey]
 	uiSt.mu.Unlock()
+	advSig := ui.NewSignal(initialAdvExpanded)
 
 	if !srvVal.ReadOnly {
-		allToolsAvailable := len(tools) > 0
-		allApprove := len(tools) > 0
-		toolNames := make([]string, 0, len(tools))
-		for _, t := range tools {
-			toolNames = append(toolNames, t.Name)
-			if disabledFlags[t.Name] {
-				allToolsAvailable = false
+		toolPolicyStats := func() (allToolsAvailable, allApprove bool, toolNames []string) {
+			uiSt.mu.Lock()
+			tools := uiSt.toolsCache[probeKey]
+			disabledFlags := uiSt.disabledTools[srvVal.Name]
+			autoApproveFlags := uiSt.autoApproveTools[srvVal.Name]
+			uiSt.mu.Unlock()
+			allToolsAvailable = len(tools) > 0
+			allApprove = len(tools) > 0
+			toolNames = make([]string, 0, len(tools))
+			for _, t := range tools {
+				toolNames = append(toolNames, t.Name)
+				if disabledFlags[t.Name] {
+					allToolsAvailable = false
+				}
+				if !autoApproveFlags[t.Name] {
+					allApprove = false
+				}
 			}
-			if !autoApproveFlags[t.Name] {
-				allApprove = false
-			}
+			return allToolsAvailable, allApprove, toolNames
 		}
 
-		SettingRow(c, mcpKey+"-row-enabled", locale.T("setExtEnabled"), func() {
-			enabled := !srvVal.Disabled && !srvVal.Untrusted
+		SettingRow(mcpKey+"-row-enabled", locale.T("setExtEnabled"), func() {
 			toggleFunc(
-				func(*SettingsState) (bool, bool) { return enabled, false },
+				func(st *SettingsState) (bool, bool) {
+					st.domainSignal(settingsDomainMCP).Get()
+					curSrv := srvVal
+					if st != nil {
+						if liveSrv, _, ok := mcpSelectedServerWithDir(st); ok && mcp.EndpointKey(liveSrv.Agent, liveSrv.Scope, liveSrv.Name) == serverKey {
+							curSrv = liveSrv
+						}
+					}
+					return !curSrv.Disabled && !curSrv.Untrusted, false
+				},
 				func(st *SettingsState, newEnabled bool) {
 					toggleMCPServerEnabledIn(st, uiSt, projectDir, srvVal, newEnabled, false)
 				},
-			).render(c, st, setting{ID: mcpKey + "-sw", Title: locale.T("setExtEnableItem", "name", srvVal.Name)})
+			).render(st, setting{ID: mcpKey + "-sw", Title: locale.T("setExtEnableItem", "name", srvVal.Name)})
 		})
-		renderSettingsDivider(c, mcpKey+"-div-enabled")
+		renderSettingsDivider(mcpKey + "-div-enabled")
 
 		advPolicyLabel := locale.T("setExtMcpAdvancedPolicy")
-		advToggleBtn := ui.ButtonBase(c.Key(mcpKey+"-adv-toggle")).
+		advToggleBtn := ui.ButtonBase().Key(mcpKey+"-adv-toggle").
 			Label(advPolicyLabel).
-			Expanded(advExpanded).
-			FillWidth().
-			Padding(settingsRowPadY, settingsRowPadX).
-			MinHeight(settingsRowMinHeight).
-			Gap(Space4).
-			AlignItems(ui.Center).
-			Cursor(ui.CursorPointer)
-		if advToggleBtn.Hovered() {
-			advToggleBtn.Background(ThemeHover(c))
-		}
-		focusRing(c, advToggleBtn)
-		if advToggleBtn.Clicked() {
+			Expanded(advSig.Get).
+			Style(
+				style.Width(style.Fill),
+				style.Padding(settingsRowPadY, settingsRowPadX),
+				style.MinHeight(settingsRowMinHeight),
+				style.Gap(Space4),
+				style.Align(style.Center),
+				style.Cursor(style.CursorPointer),
+				style.Hover(style.Background(style.Palette.Text.Alpha(0.08))),
+			)
+		focusRing(advToggleBtn)
+		advToggleBtn.OnClick(func() {
+			next := !advSig.Get()
 			uiSt.mu.Lock()
 			if uiSt.detailAdvancedExpanded == nil {
 				uiSt.detailAdvancedExpanded = make(map[string]bool)
 			}
-			uiSt.detailAdvancedExpanded[probeKey] = !advExpanded
+			uiSt.detailAdvancedExpanded[probeKey] = next
 			uiSt.mu.Unlock()
-			st.invalidate()
-		}
+			advSig.Set(next)
+		})
+		arrowAngle := motionAnimateTo(func() float32 {
+			if advSig.Get() {
+				return 90
+			}
+			return 0
+		}, DurFast, EaseOut)
 		advToggleBtn.Children(func() {
-			ui.Text(c, advPolicyLabel).
-				FontSize(uiFont(TypeBody)).
-				FontWeight(400).
-				TextColor(ThemePrimaryText(c)).
-				Grow(1).
-				SingleLine()
-			angle := float32(0)
-			if advExpanded {
-				angle = 90
-			}
-			arrow := ui.Icon(c.Key(mcpKey+"-adv-arrow"), IconChevronRight()).
-				Size(IconSM, IconSM).
-				TextColor(ThemeSecondaryText(c)).
-				Shrink(0)
-			if reduceMotion(c) {
-				arrow.Rotate(angle)
-			} else {
-				arrow.Rotate(arrow.AnimateTo(mcpKey+"-adv-arrow", angle, ui.Animation{Duration: DurFast, Ease: EaseOut}))
-			}
+			ui.Text(advPolicyLabel).
+				Style(style.FontSize(uiFontBind(TypeBody)), style.FontWeight(400), style.TextColor(style.Palette.Text), style.Grow(1), style.SingleLine(true))
+			ui.Icon(IconChevronRight()).Key(mcpKey+"-adv-arrow").
+				Style(style.Width(IconSM), style.Height(IconSM), style.TextColor(style.Palette.TextMuted), style.NoShrink(true), style.Rotate(func() float32 { return float32(arrowAngle.Get()) }))
 		})
 
-		if advExpanded {
-			ui.Column(c.Key(mcpKey + "-adv-body")).
-				FillWidth().
-				Transition(motionCollapse(c)).
-				Children(func() {
-					renderSettingsDivider(c, mcpKey+"-div-adv-top")
-					renderMCPNewThreadDefaultRowIn(c, st, uiSt, projectDir, srvVal, serverKey)
-					renderSettingsDivider(c, mcpKey+"-div-tools-available")
+		motionUnfoldBody(mcpKey+"-adv-body", advSig.Get, func() {
+			renderSettingsDivider(mcpKey + "-div-adv-top")
+			renderMCPNewThreadDefaultRowIn(st, uiSt, projectDir, srvVal, serverKey)
+			renderSettingsDivider(mcpKey + "-div-tools-available")
 
-					allToolsAvailLabel := locale.T("setExtMcpAllToolsAvailable")
-					SettingRow(c, mcpKey+"-row-tools-available", allToolsAvailLabel, func() {
-						toggleFunc(
-							func(*SettingsState) (bool, bool) { return allToolsAvailable, false },
-							func(st *SettingsState, on bool) {
-								setMCPToolFlags(uiSt, uiSt.disabledTools, srvVal.Name, toolNames, !on)
-								st.invalidate()
-							},
-						).withDisabled(func(*SettingsState) bool { return len(toolNames) == 0 }).
-							render(c, st, setting{ID: mcpKey + "-batch-available", Title: allToolsAvailLabel})
-					})
-					renderSettingsDivider(c, mcpKey+"-div-tools-approve")
+			allToolsAvailLabel := locale.T("setExtMcpAllToolsAvailable")
+			SettingRow(mcpKey+"-row-tools-available", allToolsAvailLabel, func() {
+				toggleFunc(
+					func(*SettingsState) (bool, bool) {
+						st.domainSignal(settingsDomainMCP).Get()
+						allToolsAvailable, _, _ := toolPolicyStats()
+						return allToolsAvailable, false
+					},
+					func(st *SettingsState, on bool) {
+						_, _, toolNames := toolPolicyStats()
+						setMCPToolFlags(uiSt, uiSt.disabledTools, srvVal.Name, toolNames, !on)
+						st.publish(settingsDomainMCP)
+					},
+				).withDisabled(func(*SettingsState) bool {
+					st.domainSignal(settingsDomainMCP).Get()
+					_, _, toolNames := toolPolicyStats()
+					return len(toolNames) == 0
+				}).render(st, setting{ID: mcpKey + "-batch-available", Title: allToolsAvailLabel})
+			})
+			renderSettingsDivider(mcpKey + "-div-tools-approve")
 
-					allToolsApproveLabel := locale.T("setExtMcpAllToolsApprove")
-					SettingRow(c, mcpKey+"-row-tools-approve", allToolsApproveLabel, func() {
-						toggleFunc(
-							func(*SettingsState) (bool, bool) { return allApprove, false },
-							func(st *SettingsState, on bool) {
-								setMCPToolFlags(uiSt, uiSt.autoApproveTools, srvVal.Name, toolNames, on)
-								st.invalidate()
-							},
-						).withDisabled(func(*SettingsState) bool { return len(toolNames) == 0 }).
-							render(c, st, setting{ID: mcpKey + "-batch-approve", Title: allToolsApproveLabel})
-					})
-				})
-		}
-		renderSettingsDivider(c, mcpKey+"-div-newthread")
+			allToolsApproveLabel := locale.T("setExtMcpAllToolsApprove")
+			SettingRow(mcpKey+"-row-tools-approve", allToolsApproveLabel, func() {
+				toggleFunc(
+					func(*SettingsState) (bool, bool) {
+						st.domainSignal(settingsDomainMCP).Get()
+						_, allApprove, _ := toolPolicyStats()
+						return allApprove, false
+					},
+					func(st *SettingsState, on bool) {
+						_, _, toolNames := toolPolicyStats()
+						setMCPToolFlags(uiSt, uiSt.autoApproveTools, srvVal.Name, toolNames, on)
+						st.publish(settingsDomainMCP)
+					},
+				).withDisabled(func(*SettingsState) bool {
+					st.domainSignal(settingsDomainMCP).Get()
+					_, _, toolNames := toolPolicyStats()
+					return len(toolNames) == 0
+				}).render(st, setting{ID: mcpKey + "-batch-approve", Title: allToolsApproveLabel})
+			})
+		})
+		renderSettingsDivider(mcpKey + "-div-newthread")
 	}
 
-	// 授权 ID 与登录状态都从缓存读取：AuthID 需要 sha256，登录状态需要访问钥匙串，
-	// 两者都不允许直接出现在逐帧渲染路径上。
-	// 只读来源不渲染授权控件，不必白白读一次钥匙串。
-	serverID := ""
-	if srvVal.URL != "" && !srvVal.ReadOnly {
-		serverID = mcpCachedAuthID(uiSt, srvVal)
-	}
-	signedIn := false
-	if srvVal.URL != "" && !srvVal.ReadOnly {
-		signedIn = mcpServerSignedIn(st, uiSt, srvVal, client)
-	}
-
-	ui.Column(c.Key(mcpKey)).
-		Padding(settingsRowPadY, settingsRowPadX).
-		Gap(Space1).
+	ui.Column().Key(mcpKey).
+		Style(style.Padding(settingsRowPadY, settingsRowPadX), style.Gap(Space1)).
 		Children(func() {
-			// 静态请求头鉴权的服务不走 OAuth：未登录（也没在授权中）时不画登录按钮，
-			// 否则用户点进去只会在「授权中…」上白等五分钟。
-			staticAuthHere := srvVal.URL != "" && staticAuth[srvVal.Agent+":"+srvVal.Scope+":"+srvVal.Name]
-			busy := authBusy[serverID]
-			// 取消按钮与授权链接来自可选接口，实现方没提供就不显示，不影响现有登录流程。
-			var authInspector mcpAuthInspector
-			if inspector, ok := client.(mcpAuthInspector); ok {
-				authInspector = inspector
+			type rowStructKey struct {
+				transport        string
+				url              string
+				command          string
+				args             string
+				envKeys          string
+				source           string
+				readOnly         bool
+				disabledByEngine bool
+				untrusted        bool
+				signedIn         bool
+				busy             bool
+				staticAuth       bool
+				hasClient        bool
+				hasInspector     bool
+				authLink         string
+				userCode         string
+				verifyURI        string
+				hasDevice        bool
+				authErr          string
+				authLinkCopied   bool
+				deviceCodeCopied bool
 			}
-			// 授权链接与设备码都由客户端返回当前挂起的授权状态，只在等待授权期间读取。
-			// 设备流也会写 authURL（便于旧界面展示），此时用设备码行取代链接行，避免两行重复。
-			authLink := ""
-			userCode, verifyURI, hasDevice := "", "", false
-			if busy && authInspector != nil {
-				authLink = strings.TrimSpace(authInspector.MCPAuthURL(serverID))
-				userCode, verifyURI, hasDevice = authInspector.MCPDeviceCode(serverID)
+			type rowResolved struct {
+				curSrv         agentconf.MCPServer
+				curClient      Client
+				curAuthErr     map[string]string
+				serverID       string
+				signedIn       bool
+				busy           bool
+				staticAuthHere bool
+				authInspector  mcpAuthInspector
+				authLink       string
+				userCode       string
+				verifyURI      string
+				hasDevice      bool
+				key            rowStructKey
 			}
-
-			// 徽标与操作行：作用域徽标 + 传输方式徽标 + 授权状态/按钮 + 工具展开 + 编辑
-			ui.Row(c.Key(mcpKey + "-header")).
-				AlignItems(ui.Center).
-				Gap(Space3).
-				Children(func() {
-					scopeLabel := locale.T("setExtScopeGlobal")
-					if strings.EqualFold(srvVal.Scope, "project") {
-						scopeLabel = locale.T("setExtProject")
-					}
-					Badge(c, mcpKey+"-scope", scopeLabel, ToneNeutral)
-
-					trans := srvVal.Transport
-					if trans == "" {
-						if srvVal.URL != "" {
-							trans = "http"
-						} else {
-							trans = "stdio"
+			resolveRow := func() rowResolved {
+				curSrv := srvVal
+				curClient := client
+				curAuthBusy := authBusy
+				curAuthErr := authErr
+				curStaticAuth := staticAuth
+				if st != nil {
+					if liveSrv, _, ok := mcpSelectedServerWithDir(st); ok && mcp.EndpointKey(liveSrv.Agent, liveSrv.Scope, liveSrv.Name) == serverKey {
+						curSrv = liveSrv
+						liveSnap := mcpPageSnapshot(st)
+						curClient = liveSnap.client
+						curAuthBusy = liveSnap.authBusy
+						curAuthErr = liveSnap.authErr
+						curStaticAuth = liveSnap.staticAuth
+						if projectDir != "" {
+							if _, pStaticAuth, pLoaded, _, _ := st.projectMCPSnapshot(projectDir); pLoaded {
+								curStaticAuth = pStaticAuth
+							}
 						}
 					}
-					Badge(c, mcpKey+"-trans", trans, ToneNeutral)
+				}
 
-					// 只读来源的标记：来自外部 Agent 配置，不可编辑、不可停用、不注入会话。
-					if srvVal.ReadOnly {
-						Badge(c, mcpKey+"-readonly", locale.T("setExtMcpReadOnlyExternal"), ToneNeutral)
-					}
+				serverID := ""
+				signedIn := false
+				if curSrv.URL != "" && !curSrv.ReadOnly {
+					serverID = mcpCachedAuthID(uiSt, curSrv)
+					signedIn = mcpServerSignedIn(st, uiSt, curSrv, curClient)
+				}
+				staticAuthHere := curSrv.URL != "" && curStaticAuth[curSrv.Agent+":"+curSrv.Scope+":"+curSrv.Name]
+				busy := curAuthBusy[serverID]
+				var authInspector mcpAuthInspector
+				if inspector, ok := curClient.(mcpAuthInspector); ok {
+					authInspector = inspector
+				}
+				authLink := ""
+				userCode, verifyURI, hasDevice := "", "", false
+				if busy && authInspector != nil {
+					authLink = strings.TrimSpace(authInspector.MCPAuthURL(serverID))
+					userCode, verifyURI, hasDevice = authInspector.MCPDeviceCode(serverID)
+				}
+				errStr := ""
+				if curAuthErr != nil {
+					errStr = curAuthErr[serverID]
+				}
+				authLinkCopied := authLink != "" && !hasDevice && mcpAuthURLCopyLabel(uiSt, serverID, "copy", "copied") == "copied"
+				deviceCodeCopied := hasDevice && mcpAuthURLCopyLabel(uiSt, serverID+"#device", "copy", "copied") == "copied"
+				return rowResolved{
+					curSrv:         curSrv,
+					curClient:      curClient,
+					curAuthErr:     curAuthErr,
+					serverID:       serverID,
+					signedIn:       signedIn,
+					busy:           busy,
+					staticAuthHere: staticAuthHere,
+					authInspector:  authInspector,
+					authLink:       authLink,
+					userCode:       userCode,
+					verifyURI:      verifyURI,
+					hasDevice:      hasDevice,
+					key: rowStructKey{
+						transport:        curSrv.Transport,
+						url:              curSrv.URL,
+						command:          curSrv.Command,
+						args:             strings.Join(curSrv.Args, "\x00"),
+						envKeys:          strings.Join(curSrv.EnvKeys, "\x00"),
+						source:           curSrv.Source,
+						readOnly:         curSrv.ReadOnly,
+						disabledByEngine: curSrv.DisabledByEngine,
+						untrusted:        curSrv.Untrusted,
+						signedIn:         signedIn,
+						busy:             busy,
+						staticAuth:       staticAuthHere,
+						hasClient:        curClient != nil,
+						hasInspector:     authInspector != nil,
+						authLink:         authLink,
+						userCode:         userCode,
+						verifyURI:        verifyURI,
+						hasDevice:        hasDevice,
+						authErr:          errStr,
+						authLinkCopied:   authLinkCopied,
+						deviceCodeCopied: deviceCodeCopied,
+					},
+				}
+			}
 
-					// 引擎侧关闭标记：Claude Code 配置里已停用该服务，仅做展示，不与 mcode 的开关联动。
-					if srvVal.DisabledByEngine {
-						Badge(c, mcpKey+"-engine-off", locale.T("setExtMcpDisabledInClaude"), ToneWarning).
-							Tooltip(locale.T("setExtMcpDisabledInClaudeTip"))
-					}
+			ui.DynamicOn(func() rowStructKey {
+				st.domainSignal(settingsDomainMCP).Get()
+				return resolveRow().key
+			}, func(rowStructKey) {
+				if mcpServerRowRenderHook != nil {
+					mcpServerRowRenderHook()
+				}
+				r := ui.Untrack(resolveRow)
+				curSrv, curClient, curAuthErr := r.curSrv, r.curClient, r.curAuthErr
+				serverID, signedIn, busy, staticAuthHere := r.serverID, r.signedIn, r.busy, r.staticAuthHere
+				authInspector, authLink, userCode, verifyURI, hasDevice := r.authInspector, r.authLink, r.userCode, r.verifyURI, r.hasDevice
 
-					// 对 URL 非空的远程服务器（http/sse），显示“已登录 / 未登录”及登录按钮
-					// 只读来源不展示登录：凭据由外部 Agent 自己管理，mcode 代授权只会写错地方。
-					if srvVal.URL != "" && !srvVal.ReadOnly {
-						if staticAuthHere && !signedIn && !busy {
-							Badge(c, mcpKey+"-auth-status", locale.T("setExtMcpHeaderAuth"), ToneNeutral)
-						} else {
-							statusLabel, statusTone := locale.T("setExtNotSignedIn"), ToneWarning
-							if signedIn {
-								statusLabel, statusTone = locale.T("setExtSignedIn"), ToneSuccess
+				// 徽标与操作行：作用域徽标 + 传输方式徽标 + 授权状态/按钮 + 工具展开 + 编辑
+				ui.Row().Key(mcpKey+"-header").
+					Style(style.Align(style.Center), style.Gap(Space3)).
+					Children(func() {
+						scopeLabel := locale.T("setExtScopeGlobal")
+						if strings.EqualFold(curSrv.Scope, "project") {
+							scopeLabel = locale.T("setExtProject")
+						}
+						Badge(mcpKey+"-scope", scopeLabel, ToneNeutral)
+
+						trans := curSrv.Transport
+						if trans == "" {
+							if curSrv.URL != "" {
+								trans = "http"
+							} else {
+								trans = "stdio"
 							}
-							Badge(c, mcpKey+"-auth-status", statusLabel, statusTone)
+						}
+						Badge(mcpKey+"-trans", trans, ToneNeutral)
 
-							if client != nil {
-								if busy {
-									btn := ui.ButtonBase(c.Key(mcpKey+"-btn-busy")).
-										Radius(RadiusSM).
-										Padding(Space1, Space3).
-										Disabled(true)
-									{
-										scale := motionPressScale(c, btn, "button-press-scale", false)
-										btn.Scale(scale, scale)
-									}
-									btn.Children(func() {
-										busyLabel := locale.T("setExtAuthorizing")
-										if hasDevice {
-											busyLabel = locale.T("setExtWaitingAuth")
-										}
-										ui.Text(c, busyLabel).
-											FontSize(uiFont(TypeFootnote)).
-											TextColor(ThemeSecondaryText(c))
-									})
+						// 只读来源的标记：来自外部 Agent 配置，不可编辑、不可停用、不注入会话。
+						if curSrv.ReadOnly {
+							Badge(mcpKey+"-readonly", locale.T("setExtMcpReadOnlyExternal"), ToneNeutral)
+						}
 
-									// 等待中随时可以放弃：否则用户只能干等最长五分钟。
-									if authInspector != nil {
-										cancelBtn := ui.ButtonBase(c.Key(mcpKey+"-btn-auth-cancel")).
-											Radius(RadiusSM).
-											Padding(Space1, Space3).
-											Cursor(ui.CursorPointer)
-										{
-											scale := motionPressScale(c, cancelBtn, "button-press-scale", cancelBtn.Pressed())
-											cancelBtn.Scale(scale, scale)
-										}
-										if cancelBtn.Hovered() {
-											cancelBtn.Background(ThemeHover(c))
-										}
-										focusRing(c, cancelBtn)
-										if cancelBtn.Clicked() {
-											authInspector.MCPCancelSignIn(serverID)
-											st.invalidate()
-										}
-										cancelBtn.Children(func() {
-											ui.Text(c, locale.T("commonCancel")).
-												FontSize(uiFont(TypeFootnote)).
-												TextColor(ThemeSecondaryText(c))
-										})
-									}
-								} else if !signedIn {
-									btn := ui.ButtonBase(c.Key(mcpKey+"-btn-signin")).
-										Radius(RadiusSM).
-										Padding(Space1, Space3).
-										Cursor(ui.CursorPointer)
-									{
-										scale := motionPressScale(c, btn, "button-press-scale", btn.Pressed())
-										btn.Scale(scale, scale)
-									}
-									if btn.Hovered() {
-										btn.Background(ThemeHover(c))
-									}
-									focusRing(c, btn)
-									if btn.Clicked() {
-										st.startMCPAuth(serverID, func() error {
-											return client.MCPSignInWithAuth(context.Background(), serverID, srvVal.URL, srvVal.Auth)
-										})
-									}
-									btn.Children(func() {
-										ui.Text(c, locale.T("setExtSignIn")).
-											FontSize(uiFont(TypeFootnote)).
-											TextColor(ThemeAccent(c))
-									})
-								} else {
-									reauthBtn := ui.ButtonBase(c.Key(mcpKey+"-btn-reauth")).
-										Radius(RadiusSM).
-										Padding(Space1, Space3).
-										Cursor(ui.CursorPointer)
-									{
-										scale := motionPressScale(c, reauthBtn, "button-press-scale", reauthBtn.Pressed())
-										reauthBtn.Scale(scale, scale)
-									}
-									if reauthBtn.Hovered() {
-										reauthBtn.Background(ThemeHover(c))
-									}
-									focusRing(c, reauthBtn)
-									if reauthBtn.Clicked() {
-										st.startMCPAuth(serverID, func() error {
-											return client.MCPSignInWithAuth(context.Background(), serverID, srvVal.URL, srvVal.Auth)
-										})
-									}
-									reauthBtn.Children(func() {
-										ui.Text(c, locale.T("setExtReauthorize")).
-											FontSize(uiFont(TypeFootnote)).
-											TextColor(ThemeAccent(c))
-									})
+						// 引擎侧关闭标记：Claude Code 配置里已停用该服务，仅做展示，不与 mcode 的开关联动。
+						if curSrv.DisabledByEngine {
+							Badge(mcpKey+"-engine-off", locale.T("setExtMcpDisabledInClaude"), ToneWarning).
+								Tooltip(locale.T("setExtMcpDisabledInClaudeTip"))
+						}
 
-									signoutBtn := ui.ButtonBase(c.Key(mcpKey+"-btn-signout")).
-										Radius(RadiusSM).
-										Padding(Space1, Space3).
-										Cursor(ui.CursorPointer)
-									{
-										scale := motionPressScale(c, signoutBtn, "button-press-scale", signoutBtn.Pressed())
-										signoutBtn.Scale(scale, scale)
-									}
-									if signoutBtn.Hovered() {
-										signoutBtn.Background(ThemeHover(c))
-									}
-									focusRing(c, signoutBtn)
-									if signoutBtn.Clicked() {
-										st.startMCPAuth(serverID, func() error {
-											return client.MCPSignOut(serverID)
+						// 对 URL 非空的远程服务器（http/sse），显示“已登录 / 未登录”及登录按钮
+						// 只读来源不展示登录：凭据由外部 Agent 自己管理，mcode 代授权只会写错地方。
+						if curSrv.URL != "" && !curSrv.ReadOnly {
+							if staticAuthHere && !signedIn && !busy {
+								Badge(mcpKey+"-auth-status", locale.T("setExtMcpHeaderAuth"), ToneNeutral)
+							} else {
+								statusLabel, statusTone := locale.T("setExtNotSignedIn"), ToneWarning
+								if signedIn {
+									statusLabel, statusTone = locale.T("setExtSignedIn"), ToneSuccess
+								}
+								Badge(mcpKey+"-auth-status", statusLabel, statusTone)
+
+								if curClient != nil {
+									if busy {
+										btn := ui.ButtonBase().Key(mcpKey+"-btn-busy").
+											Style(style.Radius(RadiusSM), style.Padding(Space1, Space3), motionPressScale(false)).
+											Disabled(true)
+										btn.Children(func() {
+											busyLabel := locale.T("setExtAuthorizing")
+											if hasDevice {
+												busyLabel = locale.T("setExtWaitingAuth")
+											}
+											ui.Text(busyLabel).
+												Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.TextMuted))
+										})
+
+										// 等待中随时可以放弃：否则用户只能干等最长五分钟。
+										if authInspector != nil {
+											cancelBtn := ui.ButtonBase().Key(mcpKey + "-btn-auth-cancel").
+												Style(mcpSmallBtnStyle())
+											focusRing(cancelBtn)
+											cancelBtn.OnClick(func() {
+												authInspector.MCPCancelSignIn(serverID)
+												st.publish(settingsDomainMCP)
+											})
+											cancelBtn.Children(func() {
+												ui.Text(locale.T("commonCancel")).
+													Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.TextMuted))
+											})
+										}
+									} else if !signedIn {
+										btn := ui.ButtonBase().Key(mcpKey + "-btn-signin").
+											Style(mcpSmallBtnStyle())
+										focusRing(btn)
+										btn.OnClick(func() {
+											st.startMCPAuth(serverID, func() error {
+												return curClient.MCPSignInWithAuth(context.Background(), serverID, curSrv.URL, curSrv.Auth)
+											})
+										})
+										btn.Children(func() {
+											ui.Text(locale.T("setExtSignIn")).
+												Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.Accent))
+										})
+									} else {
+										reauthBtn := ui.ButtonBase().Key(mcpKey + "-btn-reauth").
+											Style(mcpSmallBtnStyle())
+										focusRing(reauthBtn)
+										reauthBtn.OnClick(func() {
+											st.startMCPAuth(serverID, func() error {
+												return curClient.MCPSignInWithAuth(context.Background(), serverID, curSrv.URL, curSrv.Auth)
+											})
+										})
+										reauthBtn.Children(func() {
+											ui.Text(locale.T("setExtReauthorize")).
+												Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.Accent))
+										})
+
+										signoutBtn := ui.ButtonBase().Key(mcpKey + "-btn-signout").
+											Style(mcpSmallBtnStyle())
+										focusRing(signoutBtn)
+										signoutBtn.OnClick(func() {
+											st.startMCPAuth(serverID, func() error {
+												return curClient.MCPSignOut(serverID)
+											})
+										})
+										signoutBtn.Children(func() {
+											ui.Text(locale.T("setExtSignOut")).
+												Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.TextMuted))
 										})
 									}
-									signoutBtn.Children(func() {
-										ui.Text(c, locale.T("setExtSignOut")).
-											FontSize(uiFont(TypeFootnote)).
-											TextColor(ThemeSecondaryText(c))
-									})
 								}
 							}
 						}
-					}
 
-					// 弹性占位推至右侧控制按钮
-					ui.Spacer(c)
+						// 弹性占位推至右侧控制按钮
+						ui.Spacer()
 
-					// 工具列表展开/折叠按钮
-					toolsToggleBtn := ui.ButtonBase(c.Key(mcpKey+"-btn-tools")).
-						Radius(RadiusSM).
-						Padding(Space1, Space3).
-						Cursor(ui.CursorPointer)
-					{
-						scale := motionPressScale(c, toolsToggleBtn, "button-press-scale", toolsToggleBtn.Pressed())
-						toolsToggleBtn.Scale(scale, scale)
-					}
-					if toolsToggleBtn.Hovered() {
-						toolsToggleBtn.Background(ThemeHover(c))
-					}
-					focusRing(c, toolsToggleBtn)
-					if toolsToggleBtn.Clicked() {
-						uiSt.mu.Lock()
-						newExp := !uiSt.expandedServers[probeKey]
-						uiSt.expandedServers[probeKey] = newExp
-						uiSt.mu.Unlock()
-						st.invalidate()
-
-						if newExp {
-							startMCPToolProbeIn(st, uiSt, projectDir, srvVal)
-						}
-					}
-					toolsToggleBtn.Children(func() {
-						btnText := locale.T("setExtExpandTools")
-						if isExpanded {
-							btnText = locale.T("setExtCollapseTools")
-						}
-						ui.Text(c, btnText).
-							FontSize(uiFont(TypeFootnote)).
-							TextColor(ThemeSecondaryText(c))
-					})
-
-					// 编辑只适用于自定义服务。
-					if isCustom && !srvVal.ReadOnly {
-						editBtn := ui.ButtonBase(c.Key(mcpKey+"-btn-edit")).
-							Radius(RadiusSM).
-							Padding(Space1, Space3).
-							Cursor(ui.CursorPointer)
-						{
-							scale := motionPressScale(c, editBtn, "button-press-scale", editBtn.Pressed())
-							editBtn.Scale(scale, scale)
-						}
-						if editBtn.Hovered() {
-							editBtn.Background(ThemeHover(c))
-						}
-						focusRing(c, editBtn)
-						if editBtn.Clicked() {
-							// 列表扫描不带凭据，编辑前按 Agent/Scope/Name 重新读一次带凭据的完整配置，
-							// 否则敏感环境变量与 Authorization 头回填为空，保存时会把凭据库里的值覆盖掉。
-							editSrv := srvVal
-							credOpts := st.agentConfWriteOptionsFor(projectDir)
-							credOpts.WithCredentials = true
-							if fullList, err := scanMCP(credOpts); err == nil {
-								for _, cand := range fullList {
-									if cand.Agent == srvVal.Agent && cand.Scope == srvVal.Scope && cand.Name == srvVal.Name {
-										editSrv = cand
-										break
-									}
-								}
-							}
+						// 工具列表展开/折叠按钮
+						toolsToggleBtn := ui.ButtonBase().Key(mcpKey + "-btn-tools").
+							Style(mcpSmallBtnStyle())
+						focusRing(toolsToggleBtn)
+						toolsToggleBtn.OnClick(func() {
 							uiSt.mu.Lock()
-							uiSt.isFormOpen = true
-							uiSt.editingServer = srvVal.Name
-							uiSt.editingScope = srvVal.Scope
-							uiSt.editingProjectDir = projectDir
-							uiSt.nameInput = srvVal.Name
-							uiSt.transportInput = editSrv.Transport
-							if uiSt.transportInput == "" {
-								if editSrv.URL != "" {
-									uiSt.transportInput = "http"
-								} else {
-									uiSt.transportInput = "stdio"
-								}
-							}
-							uiSt.commandInput = editSrv.Command
-							uiSt.argsInput = strings.Join(editSrv.Args, " ")
-							uiSt.urlInput = editSrv.URL
-							var envParts []string
-							for _, k := range editSrv.EnvKeys {
-								envParts = append(envParts, fmt.Sprintf("%s=%s", k, editSrv.Env[k]))
-							}
-							uiSt.envInput = strings.Join(envParts, ", ")
-							var headerParts []string
-							for k, v := range editSrv.Headers {
-								headerParts = append(headerParts, fmt.Sprintf("%s: %s", k, v))
-							}
-							sort.Strings(headerParts)
-							uiSt.headersInput = strings.Join(headerParts, ", ")
-							uiSt.editBaseName = uiSt.nameInput
-							uiSt.editBaseTransport = uiSt.transportInput
-							uiSt.editBaseCommand = uiSt.commandInput
-							uiSt.editBaseArgs = uiSt.argsInput
-							uiSt.editBaseURL = uiSt.urlInput
-							uiSt.editBaseEnv = uiSt.envInput
-							uiSt.editBaseHeaders = uiSt.headersInput
-							uiSt.formError = ""
+							newExp := !uiSt.expandedServers[probeKey]
+							uiSt.expandedServers[probeKey] = newExp
 							uiSt.mu.Unlock()
-							st.invalidate()
+							st.publish(settingsDomainMCP)
+
+							if newExp {
+								startMCPToolProbeIn(st, uiSt, projectDir, curSrv)
+							}
+						})
+						toolsToggleBtn.Children(func() {
+							ui.Text(func() string {
+								st.domainSignal(settingsDomainMCP).Get()
+								uiSt.mu.Lock()
+								isExpanded := uiSt.expandedServers[probeKey]
+								uiSt.mu.Unlock()
+								if isExpanded {
+									return locale.T("setExtCollapseTools")
+								}
+								return locale.T("setExtExpandTools")
+							}).
+								Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.TextMuted))
+						})
+
+						// 编辑只适用于自定义服务。
+						if isCustom && !curSrv.ReadOnly {
+							editBtn := ui.ButtonBase().Key(mcpKey + "-btn-edit").
+								Style(mcpSmallBtnStyle())
+							focusRing(editBtn)
+							editBtn.OnClick(func() {
+								// 列表扫描不带凭据，编辑前按 Agent/Scope/Name 重新读一次带凭据的完整配置，
+								// 否则敏感环境变量与 Authorization 头回填为空，保存时会把凭据库里的值覆盖掉。
+								editSrv := curSrv
+								credOpts := st.agentConfWriteOptionsFor(projectDir)
+								credOpts.WithCredentials = true
+								if fullList, err := scanMCP(credOpts); err == nil {
+									for _, cand := range fullList {
+										if cand.Agent == curSrv.Agent && cand.Scope == curSrv.Scope && cand.Name == curSrv.Name {
+											editSrv = cand
+											break
+										}
+									}
+								}
+								uiSt.mu.Lock()
+								uiSt.isFormOpen = true
+								uiSt.editingServer = curSrv.Name
+								uiSt.editingScope = curSrv.Scope
+								uiSt.editingProjectDir = projectDir
+								uiSt.nameInput = curSrv.Name
+								uiSt.transportInput = editSrv.Transport
+								if uiSt.transportInput == "" {
+									if editSrv.URL != "" {
+										uiSt.transportInput = "http"
+									} else {
+										uiSt.transportInput = "stdio"
+									}
+								}
+								uiSt.commandInput = editSrv.Command
+								uiSt.argsInput = strings.Join(editSrv.Args, " ")
+								uiSt.urlInput = editSrv.URL
+								var envParts []string
+								for _, k := range editSrv.EnvKeys {
+									envParts = append(envParts, fmt.Sprintf("%s=%s", k, editSrv.Env[k]))
+								}
+								uiSt.envInput = strings.Join(envParts, ", ")
+								var headerParts []string
+								for k, v := range editSrv.Headers {
+									headerParts = append(headerParts, fmt.Sprintf("%s: %s", k, v))
+								}
+								sort.Strings(headerParts)
+								uiSt.headersInput = strings.Join(headerParts, ", ")
+								uiSt.editBaseName = uiSt.nameInput
+								uiSt.editBaseTransport = uiSt.transportInput
+								uiSt.editBaseCommand = uiSt.commandInput
+								uiSt.editBaseArgs = uiSt.argsInput
+								uiSt.editBaseURL = uiSt.urlInput
+								uiSt.editBaseEnv = uiSt.envInput
+								uiSt.editBaseHeaders = uiSt.headersInput
+								uiSt.formError = ""
+								uiSt.mu.Unlock()
+								st.publish(settingsDomainMCP)
+							})
+							editBtn.Children(func() {
+								ui.Text(locale.T("commonEdit")).
+									Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.TextMuted))
+							})
 						}
-						editBtn.Children(func() {
-							ui.Text(c, locale.T("commonEdit")).
-								FontSize(uiFont(TypeFootnote)).
-								TextColor(ThemeSecondaryText(c))
-						})
+					})
+
+				// 详情展示（stdio 命令参数或远程 URL）
+				detailLine := ""
+				if strings.EqualFold(curSrv.Transport, "http") || strings.EqualFold(curSrv.Transport, "sse") || curSrv.URL != "" {
+					detailLine = curSrv.URL
+				} else {
+					detailLine = curSrv.Command
+					if len(curSrv.Args) > 0 {
+						detailLine += " " + strings.Join(curSrv.Args, " ")
 					}
-				})
-
-			// 详情展示（stdio 命令参数或远程 URL）
-			detailLine := ""
-			if strings.EqualFold(srvVal.Transport, "http") || strings.EqualFold(srvVal.Transport, "sse") || srvVal.URL != "" {
-				detailLine = srvVal.URL
-			} else {
-				detailLine = srvVal.Command
-				if len(srvVal.Args) > 0 {
-					detailLine += " " + strings.Join(srvVal.Args, " ")
 				}
-			}
-			if detailLine != "" {
-				ui.Text(c, detailLine).
-					FontSize(uiFont(TypeFootnote)).
-					TextColor(ThemeSecondaryText(c)).
-					SingleLine()
-			}
-
-			// 环境变量提示
-			if len(srvVal.EnvKeys) > 0 {
-				ui.Text(c, locale.T("setExtMcpEnvPrefix", "vars", strings.Join(srvVal.EnvKeys, ", "))).
-					FontSize(uiFont(TypeFootnote)).
-					TextColor(ThemeSecondaryText(c)).
-					SingleLine()
-			}
-
-			// 仓库内配置未信任时提示用户：启用开关即代表确认信任该命令
-			if srvVal.Untrusted {
-				ui.Text(c, locale.T("setExtMcpUntrustedHint")).
-					FontSize(uiFont(TypeFootnote)).
-					TextColor(ThemeSecondaryText(c)).
-					SingleLine()
-			}
-
-			// 配置文件路径
-			if srvVal.Source != "" {
-				ui.Text(c, srvVal.Source).
-					FontSize(uiFont(TypeCaption)).
-					TextColor(ThemeSecondaryText(c).Alpha(0.8)).
-					SingleLine()
-			}
-
-			// 授权中把链接摆出来：用户要自己到浏览器里完成授权，只写「授权中…」等于干等。
-			// 设备流已在下面单独展示验证码，这里隐藏链接行避免重复。
-			if authLink != "" && !hasDevice {
-				ui.Row(c.Key(mcpKey + "-auth-link-row")).
-					AlignItems(ui.Center).
-					Gap(Space3).
-					Children(func() {
-						ui.Text(c, mcpAuthLinkDisplay(authLink)).
-							FontSize(uiFont(TypeCaption)).
-							TextColor(ThemeSecondaryText(c)).
-							SingleLine()
-
-						copiedLabel := locale.T("commonCopied")
-						label := mcpAuthURLCopyLabel(c, uiSt, serverID, locale.T("setExtCopyLink"), copiedLabel)
-						CopyButton(c, CopyButtonProps{
-							Key: mcpKey + "-btn-auth-copy", Text: label, Mode: CopyText, Copied: label == copiedLabel,
-							Value:  func() string { return authLink },
-							OnCopy: func() { markMCPAuthURLCopied(st, uiSt, serverID, c.Now()) },
-						})
-					})
-			}
-
-			// 设备流把验证码直接摆在行内：用户要在别的设备上输入，只写「等待授权…」等于干等。
-			// 验证码用等宽字体；复制回执的缓存键加 #device，与链接复制互不影响。
-			if hasDevice {
-				ui.Row(c.Key(mcpKey + "-device-code-row")).
-					AlignItems(ui.Center).
-					Gap(Space3).
-					Children(func() {
-						ui.Text(c, locale.T("setExtDeviceCode")).
-							FontSize(uiFont(TypeCaption)).
-							TextColor(ThemeSecondaryText(c))
-
-						ui.Text(c, userCode).
-							FontSize(uiFont(TypeBody)).
-							Font(codeFontFamily(st.cfg.Appearance)).
-							TextColor(ThemePrimaryText(c)).
-							SingleLine()
-
-						ui.Text(c, locale.T("setExtDeviceCodeEnterAt", "uri", verifyURI)).
-							FontSize(uiFont(TypeCaption)).
-							TextColor(ThemeSecondaryText(c)).
-							SingleLine()
-
-						copiedLabel := locale.T("commonCopied")
-						label := mcpAuthURLCopyLabel(c, uiSt, serverID+"#device", locale.T("setExtCopyCode"), copiedLabel)
-						CopyButton(c, CopyButtonProps{
-							Key: mcpKey + "-btn-device-copy", Text: label, Mode: CopyText, Copied: label == copiedLabel,
-							Value:  func() string { return userCode },
-							OnCopy: func() { markMCPAuthURLCopied(st, uiSt, serverID+"#device", c.Now()) },
-						})
-					})
-			}
-
-			// 错误信息展示：授权失败的原因（含上游 401 报文）通常很长，
-			// 不能 SingleLine 截断，靠父列宽度自然换行，让用户能读全。
-			if authErr != nil {
-				if errStr, ok := authErr[serverID]; ok && errStr != "" {
-					ui.Text(c, errStr).
-						FontSize(uiFont(TypeFootnote)).
-						TextColor(ThemeDanger(c))
+				if detailLine != "" {
+					ui.Text(detailLine).
+						Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
 				}
-			}
+
+				// 环境变量提示
+				if len(curSrv.EnvKeys) > 0 {
+					ui.Text(locale.T("setExtMcpEnvPrefix", "vars", strings.Join(curSrv.EnvKeys, ", "))).
+						Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
+				}
+
+				// 仓库内配置未信任时提示用户：启用开关即代表确认信任该命令
+				if curSrv.Untrusted {
+					ui.Text(locale.T("setExtMcpUntrustedHint")).
+						Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
+				}
+
+				// 配置文件路径
+				if curSrv.Source != "" {
+					ui.Text(curSrv.Source).
+						Style(style.FontSize(uiFontBind(TypeCaption)), style.TextColor(style.Palette.TextMuted.Alpha(0.8)), style.SingleLine(true))
+				}
+
+				// 授权中把链接摆出来：用户要自己到浏览器里完成授权，只写「授权中…」等于干等。
+				// 设备流已在下面单独展示验证码，这里隐藏链接行避免重复。
+				if authLink != "" && !hasDevice {
+					ui.Row().Key(mcpKey+"-auth-link-row").
+						Style(style.Align(style.Center), style.Gap(Space3)).
+						Children(func() {
+							ui.Text(mcpAuthLinkDisplay(authLink)).
+								Style(style.FontSize(uiFontBind(TypeCaption)), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
+
+							copiedLabel := locale.T("commonCopied")
+							label := mcpAuthURLCopyLabel(uiSt, serverID, locale.T("setExtCopyLink"), copiedLabel)
+							CopyButton(CopyButtonProps{
+								Key:  mcpKey + "-btn-auth-copy",
+								Text: label,
+								Mode: CopyText,
+								Copied: func() bool {
+									st.domainSignal(settingsDomainMCP).Get()
+									return mcpAuthURLCopyLabel(uiSt, serverID, locale.T("setExtCopyLink"), copiedLabel) == copiedLabel
+								},
+								Value:  func() string { return authLink },
+								OnCopy: func() { markMCPAuthURLCopied(st, uiSt, serverID, time.Now()) },
+							})
+						})
+				}
+
+				// 设备流把验证码直接摆在行内：用户要在别的设备上输入，只写「等待授权…」等于干等。
+				// 验证码用等宽字体；复制回执的缓存键加 #device，与链接复制互不影响。
+				if hasDevice {
+					ui.Row().Key(mcpKey+"-device-code-row").
+						Style(style.Align(style.Center), style.Gap(Space3)).
+						Children(func() {
+							ui.Text(locale.T("setExtDeviceCode")).
+								Style(style.FontSize(uiFontBind(TypeCaption)), style.TextColor(style.Palette.TextMuted))
+
+							ui.Text(userCode).
+								Style(style.FontSize(uiFontBind(TypeBody)), style.Font(codeFontFamily(st.cfg.Appearance)), style.TextColor(style.Palette.Text), style.SingleLine(true))
+
+							ui.Text(locale.T("setExtDeviceCodeEnterAt", "uri", verifyURI)).
+								Style(style.FontSize(uiFontBind(TypeCaption)), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
+
+							copiedLabel := locale.T("commonCopied")
+							label := mcpAuthURLCopyLabel(uiSt, serverID+"#device", locale.T("setExtCopyCode"), copiedLabel)
+							CopyButton(CopyButtonProps{
+								Key:  mcpKey + "-btn-device-copy",
+								Text: label,
+								Mode: CopyText,
+								Copied: func() bool {
+									st.domainSignal(settingsDomainMCP).Get()
+									return mcpAuthURLCopyLabel(uiSt, serverID+"#device", locale.T("setExtCopyCode"), copiedLabel) == copiedLabel
+								},
+								Value:  func() string { return userCode },
+								OnCopy: func() { markMCPAuthURLCopied(st, uiSt, serverID+"#device", time.Now()) },
+							})
+						})
+				}
+
+				// 错误信息展示：授权失败的原因（含上游 401 报文）通常很长，
+				// 不能 SingleLine 截断，靠父列宽度自然换行，让用户能读全。
+				if curAuthErr != nil {
+					if errStr, ok := curAuthErr[serverID]; ok && errStr != "" {
+						ui.Text(errStr).
+							Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.Danger))
+					}
+				}
+			})
 		})
 }
 
 // renderMCPServerToolsSection 在详情卡片下方渲染工具明细列表。
-func renderMCPServerToolsSection(c *ui.Context, st *SettingsState, uiSt *mcpPageUIState, srv agentconf.MCPServer, index int) {
-	renderMCPServerToolsSectionIn(c, st, uiSt, st.agentConfWriteOptions().ProjectDir, srv, index)
+func renderMCPServerToolsSection(st *SettingsState, uiSt *mcpPageUIState, srv agentconf.MCPServer, index int) {
+	renderMCPServerToolsSectionIn(st, uiSt, st.agentConfWriteOptions().ProjectDir, srv, index)
 }
 
-func renderMCPServerToolsSectionIn(c *ui.Context, st *SettingsState, uiSt *mcpPageUIState, projectDir string, srv agentconf.MCPServer, index int) {
+func renderMCPServerToolsSectionIn(st *SettingsState, uiSt *mcpPageUIState, projectDir string, srv agentconf.MCPServer, index int) {
+	st.bindUI(ui.Current())
 	srvVal := srv
 	mcpKey := "mcp-" + srvVal.Agent + "-" + srvVal.Scope + "-" + srvVal.Name + "-" + strconv.Itoa(index)
-
-	uiSt.mu.Lock()
 	serverKey := mcpProbeKey(projectDir, srvVal)
-	tools, toolsProbed := uiSt.toolsCache[serverKey]
-	isLoadingTools := uiSt.toolsLoading[serverKey]
-	toolsErr := uiSt.toolsErr[serverKey]
-	uiSt.mu.Unlock()
 
-	renderSettingsSection(c, "sec-mcp-tools", "", func() {
-		ui.Column(c.Key(mcpKey+"-tools-panel")).
-			Padding(settingsRowPadY, settingsRowPadX).
-			Gap(Space1).
+	renderSettingsSection("sec-mcp-tools", "", func() {
+		ui.Column().Key(mcpKey+"-tools-panel").
+			Style(style.Padding(settingsRowPadY, settingsRowPadX), style.Gap(Space1)).
 			Children(func() {
-				if isLoadingTools {
-					LoadingIndicator(c, mcpKey+"-tools-loading", locale.T("setExtMcpProbingTools"), IconSM)
-				} else if len(tools) > 0 {
+				type toolsSectionKey struct {
+					mode   string
+					errMsg string
+				}
+				toolsMemo := ui.NewMemoFunc(func() []agentconf.MCPToolInfo {
+					st.domainSignal(settingsDomainMCP).Get()
 					uiSt.mu.Lock()
-					disabledFlags := uiSt.disabledTools[srvVal.Name]
-					autoApproveFlags := uiSt.autoApproveTools[srvVal.Name]
+					tools := uiSt.toolsCache[serverKey]
 					uiSt.mu.Unlock()
-
-					ui.Row(c.Key(mcpKey + "-tools-header-row")).
-						FillWidth().
-						Gap(Space3).
-						AlignItems(ui.Center).
-						Children(func() {
-							ui.Text(c, locale.T("setExtMcpSupportedTools", "count", len(tools))).
-								FontSize(uiFont(TypeFootnote)).
-								FontWeight(500).
-								TextColor(ThemePrimaryText(c))
-							ui.Spacer(c)
-
-							if srvVal.ReadOnly {
-								return
-							}
-							mcpToolColumn(c, mcpKey+"-col-disable", func() {
-								ui.Text(c, locale.T("setExtDisable")).
-									FontSize(uiFont(TypeFootnote)).
-									TextColor(ThemeSecondaryText(c)).
-									Tooltip(settingHint("mcp-tool-disable"))
-							})
-							mcpToolColumn(c, mcpKey+"-col-approve", func() {
-								ui.Text(c, locale.T("setExtAutoApprove")).
-									FontSize(uiFont(TypeFootnote)).
-									TextColor(ThemeSecondaryText(c)).
-									Tooltip(settingHint("mcp-tool-approve"))
-							})
-						})
-
-					for tIdx, t := range tools {
-						toolKey := mcpKey + "-tool-" + strconv.Itoa(tIdx)
-						toolDisabled := disabledFlags[t.Name]
-						toolAutoApprove := autoApproveFlags[t.Name]
-						ui.Row(c.Key(toolKey)).
-							FillWidth().
-							Gap(Space3).
-							AlignItems(ui.Center).
+					out := make([]agentconf.MCPToolInfo, len(tools))
+					copy(out, tools)
+					return out
+				}, nil)
+				ui.DynamicOn(func() toolsSectionKey {
+					st.domainSignal(settingsDomainMCP).Get()
+					uiSt.mu.Lock()
+					tools, toolsProbed := uiSt.toolsCache[serverKey]
+					isLoadingTools := uiSt.toolsLoading[serverKey]
+					toolsErr := uiSt.toolsErr[serverKey]
+					uiSt.mu.Unlock()
+					switch {
+					case isLoadingTools:
+						return toolsSectionKey{mode: "loading"}
+					case len(tools) > 0:
+						return toolsSectionKey{mode: "tools"}
+					case toolsErr != "":
+						return toolsSectionKey{mode: "err", errMsg: toolsErr}
+					case toolsProbed:
+						return toolsSectionKey{mode: "probed"}
+					default:
+						return toolsSectionKey{mode: "idle"}
+					}
+				}, func(k toolsSectionKey) {
+					switch k.mode {
+					case "loading":
+						LoadingIndicator(mcpKey+"-tools-loading", locale.T("setExtMcpProbingTools"), IconSM)
+					case "tools":
+						ui.Row().Key(mcpKey+"-tools-header-row").
+							Style(style.Width(style.Fill), style.Gap(Space3), style.Align(style.Center)).
 							Children(func() {
-								ui.Text(c, "• "+t.Name).
-									FontSize(uiFont(TypeFootnote)).
-									FontWeight(500).
-									TextColor(ThemePrimaryText(c))
-								if t.Description != "" {
-									ui.Text(c, "- "+t.Description).
-										FontSize(uiFont(TypeFootnote)).
-										TextColor(ThemeSecondaryText(c)).
-										SingleLine()
-								}
-
-								ui.Spacer(c)
+								ui.Text(func() string {
+									return locale.T("setExtMcpSupportedTools", "count", len(toolsMemo.Get()))
+								}).
+									Style(style.FontSize(uiFontBind(TypeFootnote)), style.FontWeight(500), style.TextColor(style.Palette.Text))
+								ui.Spacer()
 
 								if srvVal.ReadOnly {
 									return
 								}
-								mcpToolColumn(c, toolKey+"-disable-col", func() {
-									toggleFunc(
-										func(*SettingsState) (bool, bool) { return toolDisabled, false },
-										func(st *SettingsState, on bool) {
-											setMCPToolFlag(uiSt, uiSt.disabledTools, srvVal.Name, t.Name, on)
-											st.invalidate()
-										},
-									).render(c, st, setting{ID: toolKey + "-disable", Title: locale.T("setExtDisableItem", "name", t.Name)})
+								mcpToolColumn(mcpKey+"-col-disable", func() {
+									ui.Text(locale.T("setExtDisable")).
+										Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.TextMuted)).
+										Tooltip(settingHint("mcp-tool-disable"))
 								})
+								mcpToolColumn(mcpKey+"-col-approve", func() {
+									ui.Text(locale.T("setExtAutoApprove")).
+										Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.TextMuted)).
+										Tooltip(settingHint("mcp-tool-approve"))
+								})
+							})
 
-								mcpToolColumn(c, toolKey+"-approve-col", func() {
-									toggleFunc(
-										func(*SettingsState) (bool, bool) { return toolAutoApprove, false },
-										func(st *SettingsState, on bool) {
-											setMCPToolFlag(uiSt, uiSt.autoApproveTools, srvVal.Name, t.Name, on)
-											st.invalidate()
-										},
-									).render(c, st, setting{ID: toolKey + "-approve", Title: locale.T("setExtAutoApproveItem", "name", t.Name)})
+						ui.For(toolsMemo, func(t agentconf.MCPToolInfo) string {
+							return t.Name
+						}, func(t agentconf.MCPToolInfo) {
+							toolKey := mcpKey + "-tool-" + t.Name
+							ui.Row().Key(toolKey).
+								Style(style.Width(style.Fill), style.Gap(Space3), style.Align(style.Center)).
+								Children(func() {
+									ui.Text("• "+t.Name).
+										Style(style.FontSize(uiFontBind(TypeFootnote)), style.FontWeight(500), style.TextColor(style.Palette.Text))
+									if t.Description != "" {
+										ui.Text("- "+t.Description).
+											Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
+									}
+
+									ui.Spacer()
+
+									if srvVal.ReadOnly {
+										return
+									}
+									mcpToolColumn(toolKey+"-disable-col", func() {
+										toggleFunc(
+											func(st *SettingsState) (bool, bool) {
+												st.domainSignal(settingsDomainMCP).Get()
+												uiSt.mu.Lock()
+												on := uiSt.disabledTools[srvVal.Name][t.Name]
+												uiSt.mu.Unlock()
+												return on, false
+											},
+											func(st *SettingsState, on bool) {
+												setMCPToolFlag(uiSt, uiSt.disabledTools, srvVal.Name, t.Name, on)
+												st.publish(settingsDomainMCP)
+											},
+										).render(st, setting{ID: toolKey + "-disable", Title: locale.T("setExtDisableItem", "name", t.Name)})
+									})
+
+									mcpToolColumn(toolKey+"-approve-col", func() {
+										toggleFunc(
+											func(st *SettingsState) (bool, bool) {
+												st.domainSignal(settingsDomainMCP).Get()
+												uiSt.mu.Lock()
+												on := uiSt.autoApproveTools[srvVal.Name][t.Name]
+												uiSt.mu.Unlock()
+												return on, false
+											},
+											func(st *SettingsState, on bool) {
+												setMCPToolFlag(uiSt, uiSt.autoApproveTools, srvVal.Name, t.Name, on)
+												st.publish(settingsDomainMCP)
+											},
+										).render(st, setting{ID: toolKey + "-approve", Title: locale.T("setExtAutoApproveItem", "name", t.Name)})
+									})
+								})
+						})
+					case "err":
+						ui.Text(locale.T("setExtMcpProbeFailed", "err", k.errMsg)).
+							Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.Danger))
+						ui.Row().Key(mcpKey + "-tools-retry-row").
+							Children(func() {
+								reprobeLabel := locale.T("setExtMcpReprobe")
+								retryBtn := ui.ButtonBase().Key(mcpKey + "-btn-tools-retry").
+									Label(reprobeLabel).
+									Style(mcpSmallBtnStyle())
+								focusRing(retryBtn)
+								retryBtn.OnClick(func() {
+									resetMCPToolProbe(uiSt, serverKey)
+									startMCPToolProbeIn(st, uiSt, projectDir, srvVal)
+									st.publish(settingsDomainMCP)
+								})
+								retryBtn.Children(func() {
+									ui.Text(reprobeLabel).
+										Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.Accent))
 								})
 							})
+					case "probed":
+						ui.Text(locale.T("setExtMcpNoTools")).
+							Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.TextMuted))
+					default:
+						ui.Text(locale.T("setExtMcpVisibleAfterConnect")).
+							Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.TextMuted))
 					}
-				} else if toolsErr != "" {
-					ui.Text(c, locale.T("setExtMcpProbeFailed", "err", toolsErr)).
-						FontSize(uiFont(TypeFootnote)).
-						TextColor(ThemeDanger(c))
-					ui.Row(c.Key(mcpKey + "-tools-retry-row")).
-						Children(func() {
-							reprobeLabel := locale.T("setExtMcpReprobe")
-							retryBtn := ui.ButtonBase(c.Key(mcpKey+"-btn-tools-retry")).
-								Label(reprobeLabel).
-								Radius(RadiusSM).
-								Padding(Space1, Space3).
-								Cursor(ui.CursorPointer)
-							{
-								scale := motionPressScale(c, retryBtn, "button-press-scale", retryBtn.Pressed())
-								retryBtn.Scale(scale, scale)
-							}
-							if retryBtn.Hovered() {
-								retryBtn.Background(ThemeHover(c))
-							}
-							focusRing(c, retryBtn)
-							if retryBtn.Clicked() {
-								resetMCPToolProbe(uiSt, serverKey)
-								startMCPToolProbeIn(st, uiSt, projectDir, srvVal)
-								st.invalidate()
-							}
-							retryBtn.Children(func() {
-								ui.Text(c, reprobeLabel).
-									FontSize(uiFont(TypeFootnote)).
-									TextColor(ThemeAccent(c))
-							})
-						})
-				} else if toolsProbed {
-					ui.Text(c, locale.T("setExtMcpNoTools")).
-						FontSize(uiFont(TypeFootnote)).
-						TextColor(ThemeSecondaryText(c))
-				} else {
-					ui.Text(c, locale.T("setExtMcpVisibleAfterConnect")).
-						FontSize(uiFont(TypeFootnote)).
-						TextColor(ThemeSecondaryText(c))
-				}
+				})
 			})
 	})
 }
@@ -1160,12 +1264,9 @@ func renderMCPServerToolsSectionIn(c *ui.Context, st *SettingsState, uiSt *mcpPa
 const mcpToolColWidth = float32(88)
 
 // mcpToolColumn 为工具列表的表头、批量行与各工具行提供固定宽度的居中列，保证开关与表头纵向对齐。
-func mcpToolColumn(c *ui.Context, key string, content func()) ui.Element {
-	return ui.Row(c.Key(key)).
-		Width(mcpToolColWidth).
-		Shrink(0).
-		Justify(ui.Center).
-		AlignItems(ui.Center).
+func mcpToolColumn(key string, content func()) ui.Element {
+	return ui.Row().Key(key).
+		Style(style.Width(mcpToolColWidth), style.NoShrink(true), style.Justify(style.Center), style.Align(style.Center)).
 		Children(content)
 }
 

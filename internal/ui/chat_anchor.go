@@ -4,6 +4,7 @@ import (
 	"math"
 	"sync"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -39,12 +40,10 @@ const anchorGlideWaitFrames = 3
 type anchorGeometry struct {
 	rowTop, listTop, padTop float32
 	reduceMotion            bool
+	padSettled              bool
 }
 
-// anchorPinTries 是顶对齐最多下发几次滚动。列表在布局阶段才消费滚动请求，而且一帧里
-// 可能构建多次（每次构建都会走一遍 applyChatAnchor），所以这里按“调用次数”给足余量：
-// 只要有一帧真的把锚点行放到顶部，下一次调用就会确认 pinned；都顶不上去时
-// （内容确实不够一屏，列表会把整段内容贴底）再把控制权交还给跟随到底。
+// anchorPinTries 限制贴顶尝试的帧数。列表消费滚动请求后，下一帧确认是否贴顶。
 const anchorPinTries = 12
 
 // anchorVisibleRowsFallback 是列表还没排过版时估算的可视行数（下一页判定用）。
@@ -73,10 +72,11 @@ type chatAnchor struct {
 	// 底部垫高动画：垫出来的那块空白既是“让锚点行停得住”的空白，也是把锚点行
 	// 从底部平滑顶到顶部的动画量。
 	padAnimating bool    // 动画正在推进
-	padJumped    bool    // 本段动画已经把通道起点写回 0（首帧瞬跳防护）
 	padHeld      bool    // 动画已到位，垫高按 chatAnchorBottomPad 常驻到解除锚定
 	padTarget    float32 // 本段动画的垫高目标（点）
 	padItems     int     // 本段动画开始时的条目数，变了就说明列表结构动了，要提前收口
+	revSig       *ui.Signal[uint64]
+	revSeq       uint64
 }
 
 // release 解除锚定；保留 messageID，这样同一条消息不会在下一帧又被锚定一次。
@@ -91,11 +91,14 @@ func (a *chatAnchor) release() {
 	a.resetPad()
 }
 
+func (a *chatAnchor) reset(threadID string) {
+	*a = chatAnchor{threadID: threadID, row: -1, revSig: a.revSig, revSeq: a.revSeq}
+}
+
 // resetPad 清掉底部垫高动画的状态，让下一段锚定从零重新滑起。
 // 留着 padHeld 会让下一段锚定一上来就“已到位”，动画不会启动。
 func (a *chatAnchor) resetPad() {
 	a.padAnimating = false
-	a.padJumped = false
 	a.padHeld = false
 	a.padTarget = 0
 	a.padItems = 0
@@ -135,7 +138,7 @@ func (s *chatState) armChatAnchor(selectedThreadID string) {
 	a := getChatAnchorState(s)
 	if a.threadID != selectedThreadID {
 		// 切了会话：上一个会话的锚定直接作废，只留下这次的发送窗口。
-		*a = chatAnchor{threadID: selectedThreadID}
+		a.reset(selectedThreadID)
 	}
 	a.sendWindow = true
 }
@@ -229,7 +232,7 @@ func anchorGlideActionFor(a *chatAnchor, geom anchorGeometry, sameList bool) anc
 		// 动画已经到位：每帧只做一次精确收口，直到列表确认贴顶。
 		return anchorGlideSettle
 	case a.padAnimating:
-		if sameList {
+		if sameList && !geom.padSettled {
 			return anchorGlideHold
 		}
 		return anchorGlideSettle
@@ -286,7 +289,7 @@ func (s *chatState) syncChatAnchorLocked(selectedThreadID string, enabled bool) 
 	a := getChatAnchorState(s)
 	if a.threadID != selectedThreadID {
 		// 切了会话：上一个会话的锚定直接作废。
-		*a = chatAnchor{threadID: selectedThreadID}
+		a.reset(selectedThreadID)
 	}
 	// 计划沿用同一套垫高、贴顶和 ReduceMotion 逻辑，避免与发送锚定同时争夺滚动。
 	for _, approval := range s.approvals {
@@ -300,7 +303,9 @@ func (s *chatState) syncChatAnchorLocked(selectedThreadID string, enabled bool) 
 		}
 		if !s.planAnchorSeen[approval.RequestID] {
 			s.planAnchorSeen[approval.RequestID] = true
-			*a = chatAnchor{threadID: selectedThreadID, messageID: key, row: -1, holding: true}
+			a.reset(selectedThreadID)
+			a.messageID = key
+			a.holding = true
 		}
 		if a.messageID == key {
 			return a.holding
@@ -366,43 +371,6 @@ func (s *chatState) chatAnchorRowID() string {
 	return a.messageID
 }
 
-// chatAnchorPadExtra 返回这一帧要额外垫在时间线列表底部的空白，并推进垫高动画。
-// 必须在构建列表之前调用（列表的 Padding 只能用当前帧就绪的值），host 用时间线的 chatBody。
-// 通道第一次建立时会直接停在目标值上，所以首帧先用 Jump 把起点写回 0，动画才能从底部滑起。
-func (s *chatState) chatAnchorPadExtra(c *ui.Context, host ui.Element) float32 {
-	if s == nil {
-		return 0
-	}
-	chatAnchorMu.Lock()
-	defer chatAnchorMu.Unlock()
-	a := getChatAnchorState(s)
-	if a.padHeld {
-		// 动画已到位：垫高常驻到解除锚定，否则列表底部没有空白，锚点行就停不住。
-		return chatAnchorBottomPad
-	}
-	if !a.padAnimating {
-		return 0
-	}
-	if !a.padJumped {
-		host.Jump(anchorPadKey, 0)
-		a.padJumped = true
-	}
-	var v float32
-	if reduceMotion(c) {
-		// 减少动效：垫高直接到位，不走弹簧。
-		v = host.Jump(anchorPadKey, a.padTarget)
-	} else {
-		v = host.AnimateTo(anchorPadKey, a.padTarget, ui.Smooth)
-	}
-	// Settled 对未知 key 返回 true，兼做宿主元素没有状态时的兜底。
-	if host.Arrived(anchorPadKey) || host.Settled(anchorPadKey) {
-		a.padAnimating = false
-		a.padHeld = true
-		return chatAnchorBottomPad
-	}
-	return v
-}
-
 // applyChatAnchor 在时间线列表构建之后处理锚定：未顶对齐时先启动/推进底部垫高动画，
 // 让 follow-end 排版把锚点行平滑顶到视口顶部，动画停稳后再用一次 ScrollTo(row, ui.Start)
 // 精确收口；顶上去之后只观察是否需要解除，不再干预用户的滚动。
@@ -420,24 +388,30 @@ func (s *chatState) applyChatAnchor(selectedThreadID string, items []timelineIte
 	if row < 0 {
 		return
 	}
-	first, last := s.chatListState.Visible()
+	first, last := s.chatList.Visible()
 	visibleRows := anchorVisibleRowsFallback
-	if last >= first {
-		visibleRows = last - first + 1
+	if last > first {
+		visibleRows = last - first
 	}
-	if anchorShouldRelease(row, len(items)-1, visibleRows) {
+	if a.pinned && anchorShouldRelease(row, len(items)-1, visibleRows) {
 		// 回复已经超过一屏：停在这里看不到新内容，直接回到底部跟随。
 		a.release()
-		s.chatListState.FollowEnd = true
-		s.chatListState.ScrollToEnd()
+		s.chatList.SetFollowEnd(true)
+		s.chatList.ScrollToEnd()
 		return
 	}
 	// 锚点行上方可能有连续的空占位行（子线程胶囊行、派发占位行）：它们高度为 0，
 	// 却会把可见首行顶到更上面，先数出来交给贴顶判定当余量。
 	a.lead = anchorLeadPlaceholders(items, row)
 	switch {
-	case a.pinnedAtTop(first, last, row):
+	case a.padHeld && a.pinnedAtTop(first, last-1, row):
 		// 已经停在锚点行顶部：记下行号，之后只等用户滚动或回复满屏。
+		if !a.pinned {
+			s.chatList.SetFollowEnd(false)
+			if l := s.chatList.list; l != nil {
+				l.HoldPlace()
+			}
+		}
 		a.pinned = true
 		a.row = row
 		a.tries = 0
@@ -445,16 +419,16 @@ func (s *chatState) applyChatAnchor(selectedThreadID string, items []timelineIte
 		// 停稳过又离开锚点行：用户自己滚走了，解除锚定但不再强行回到底部
 		// （这里不能 ScrollToEnd，否则会把用户刚滚到的位置又拽回末尾）。
 		a.release()
-		s.chatListState.FollowEnd = true
+		s.chatList.followEnd = true
 	case a.tries >= anchorPinTries:
 		// 试了这么多次还顶不到（内容不足一屏时列表会把整段内容贴底）：交还给跟随到底。
 		a.release()
-		s.chatListState.FollowEnd = true
-		s.chatListState.ScrollToEnd()
+		s.chatList.SetFollowEnd(true)
+		s.chatList.ScrollToEnd()
 	default:
 		// 还没顶到：几何量齐了就启动/推进底部垫高动画，让 follow-end 排版把锚点行
 		// 一路推到视口顶部；动画期间绝不下发 ScrollTo(row, …)，否则会瞬跳到位。
-		sameList := len(items) == a.padItems && s.chatListState.AtEnd()
+		sameList := len(items) == a.padItems && s.chatList.AtEnd()
 		switch anchorGlideActionFor(a, geom, sameList) {
 		case anchorGlideWait:
 			// 上一帧没排出锚点行的位置（虚拟化到视口外）：只记账，保持现有滚动位置。
@@ -464,16 +438,15 @@ func (s *chatState) applyChatAnchor(selectedThreadID string, items []timelineIte
 			a.row = row
 			a.padTarget = anchorPadTarget(geom)
 			a.padAnimating = true
-			a.padJumped = false
 			a.padHeld = false
 			a.padItems = len(items)
 			// 动画靠“最后一行”就是锚点行：动画期间必须每帧跟随到底，否则垫高推不动它。
-			s.chatListState.FollowEnd = true
-			s.chatListState.ScrollToEnd()
+			s.chatList.SetFollowEnd(true)
+			s.chatList.ScrollToEnd()
 		case anchorGlideHold:
 			a.row = row
-			s.chatListState.FollowEnd = true
-			s.chatListState.ScrollToEnd()
+			s.chatList.SetFollowEnd(true)
+			s.chatList.ScrollToEnd()
 		case anchorGlideSettle:
 			// 垫高已到位，或者动画被打断（用户滚走、回复行已进列表）：先让垫高停在
 			// chatAnchorBottomPad 常驻，再把锚点行精确对到视口顶部。同帧下发 req.set，
@@ -483,17 +456,16 @@ func (s *chatState) applyChatAnchor(selectedThreadID string, items []timelineIte
 			a.tries++
 			a.padAnimating = false
 			a.padHeld = true
-			s.chatListState.FollowEnd = false
-			s.chatListState.ScrollTo(row, ui.Start)
+			s.chatList.SetFollowEnd(false)
+			s.chatList.ScrollTo(row, style.Start)
 		default: // anchorGlideInstant
-			// 退化路径：与改动前的即时跳转一致，垫高直接给足（本帧已算过，下一帧生效），
-			// 之后由 padHeld 每帧走一次收口，直到列表确认贴顶。
+			// 即时跳转：同帧给足垫高并下发滚动请求，随后确认贴顶。
 			a.row = row
 			a.tries++
 			a.padAnimating = false
 			a.padHeld = true
-			s.chatListState.FollowEnd = false
-			s.chatListState.ScrollTo(row, ui.Start)
+			s.chatList.SetFollowEnd(false)
+			s.chatList.ScrollTo(row, style.Start)
 		}
 	}
 }
@@ -520,6 +492,9 @@ func (s *chatState) chatSelectedThreadID() string {
 	return s.selectedThreadID
 }
 
+// chatJumpEndTolerance 是跳到最新时可以直接收口的剩余距离（DIP）。
+const chatJumpEndTolerance float32 = 0.5
+
 // jumpChatToLatest 回到时间线最新处：清空未读并解除锚定后，减少动效时直接到底，
 // 否则平滑滚到底；「跳到最新」按钮与同名快捷键共用这一条路径。
 func (s *chatState) jumpChatToLatest(selectedThreadID string) {
@@ -527,27 +502,75 @@ func (s *chatState) jumpChatToLatest(selectedThreadID string) {
 		return
 	}
 	s.clearTimelineUnread(selectedThreadID)
-	s.releaseChatAnchor(selectedThreadID, false)
-	if reduceMotion(nil) {
-		s.chatListState.ScrollToEnd()
+	if reduceMotionPeek() {
+		s.releaseChatAnchor(selectedThreadID, true)
 		return
+	}
+	s.clearChatAnchor(selectedThreadID)
+	// 保留跟随模式；调用 FollowEnd() 会立即滚到底。
+	s.chatList.followEnd = true
+	if l := s.chatList.list; l != nil {
+		l.HoldPlace()
 	}
 	s.chatScroll.ScrollTo(0, math.MaxFloat32, springGentle)
 }
 
-// releaseChatAnchor 解除锚定并恢复跟随；toEnd 为真时顺手直接滚到底。
-func (s *chatState) releaseChatAnchor(selectedThreadID string, toEnd bool) {
+func (s *chatState) chatAnchorSignal() *ui.Signal[uint64] {
+	if s == nil {
+		return ui.NewSignal(uint64(0))
+	}
+	chatAnchorMu.Lock()
+	a := getChatAnchorState(s)
+	if a.revSig == nil {
+		a.revSig = ui.NewSignal(a.revSeq)
+	}
+	sig := a.revSig
+	chatAnchorMu.Unlock()
+	return sig
+}
+
+func (s *chatState) bumpChatAnchorSignal() {
 	if s == nil {
 		return
 	}
+	chatAnchorMu.Lock()
+	a := getChatAnchorState(s)
+	sig := a.revSig
+	if sig == nil {
+		chatAnchorMu.Unlock()
+		return
+	}
+	a.revSeq++
+	seq := a.revSeq
+	chatAnchorMu.Unlock()
+	postFileManagerUI(s, nil, func() {
+		if s.isClosed() {
+			return
+		}
+		sig.Set(seq)
+	})
+}
+
+// releaseChatAnchor 解除锚定并恢复跟随；toEnd 为真时顺手直接滚到底。
+func (s *chatState) clearChatAnchor(selectedThreadID string) {
 	chatAnchorMu.Lock()
 	a := getChatAnchorState(s)
 	if a.threadID == selectedThreadID {
 		a.release()
 	}
 	chatAnchorMu.Unlock()
-	s.chatListState.FollowEnd = true
-	if toEnd {
-		s.chatListState.ScrollToEnd()
+	s.bumpChatAnchorSignal()
+}
+
+func (s *chatState) releaseChatAnchor(selectedThreadID string, toEnd bool) {
+	if s == nil {
+		return
 	}
+	s.clearChatAnchor(selectedThreadID)
+	if toEnd {
+		s.chatList.ScrollToEnd()
+		return
+	}
+	// 解除锚定后保留当前位置。用户滚到底时，列表会恢复跟随。
+	s.chatList.followEnd = true
 }

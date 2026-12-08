@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"testing"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -20,15 +21,14 @@ func TestUIReview3FlashTimelineRowReduceMotion(t *testing.T) {
 		msg:  Message{ID: "m1", Role: "assistant", Text: "目标消息"},
 	}
 
-	view := func(c *ui.Context) {
-		row := ui.Row(c.Key("timeline-row-"+item.id)).Size(120, 40)
-		flashTimelineRow(c, s, item, row)
+	view := func() {
+		s.bindUIContext(ui.Current())
+		base := style.Of(style.Width(120), style.Height(40))
+		ui.Row().Key("timeline-row-" + item.id).Style(flashTimelineRowStyle(s, item, base))
 	}
-	expectedView := func(c *ui.Context) {
-		ui.Row(c.Key("timeline-row-"+item.id)).
-			Size(120, 40).
-			Background(ThemeAccent(c).Alpha(0.14)).
-			Border(2, ThemeAccent(c).Alpha(0.5))
+	expectedView := func() {
+		ui.Row().Key("timeline-row-"+item.id).
+			Style(style.Width(120), style.Height(40), style.Background(func() style.Color { return ThemeAccent().Alpha(0.14) }), style.BorderWidth(2), style.BorderColor(func() style.Color { return ThemeAccent().Alpha(0.5) }))
 	}
 
 	tester := ui.NewTesterWith(view, 160, 80, options)
@@ -39,9 +39,10 @@ func TestUIReview3FlashTimelineRowReduceMotion(t *testing.T) {
 	s.flashMessageID = "m1"
 	s.flashSeq = 1
 	s.mu.Unlock()
+	s.publishTimeline()
 
 	tester.Frame()
-	if tester.FramePending() {
+	if tester.FrameRequested() {
 		t.Fatal("ReduceMotion 开启时落点高亮不应请求下一帧动画")
 	}
 	if bytes.Equal(tester.Image().Pix, baselinePix) {
@@ -56,7 +57,7 @@ func TestUIReview3FlashTimelineRowReduceMotion(t *testing.T) {
 
 	clearJumpFlash(s, 1)
 	tester.Frame()
-	if tester.FramePending() {
+	if tester.FrameRequested() {
 		t.Fatal("清除落点高亮后不应请求下一帧动画")
 	}
 	if !bytes.Equal(tester.Image().Pix, baselinePix) {

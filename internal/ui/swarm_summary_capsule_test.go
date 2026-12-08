@@ -27,9 +27,6 @@ func TestSwarmReportCapsuleReopen(t *testing.T) {
 		for k := range swarmCapsuleOpen {
 			delete(swarmCapsuleOpen, k)
 		}
-		for k := range swarmCapsuleDismissed {
-			delete(swarmCapsuleDismissed, k)
-		}
 		swarmFloatMu.Unlock()
 	})
 
@@ -124,12 +121,12 @@ func TestSwarmReportCapsuleReopen(t *testing.T) {
 			{Name: "Dune", Task: "验证已清理卡片重开", Status: swarm.StatusFailed, Summary: "执行失败"},
 		}))
 
-		tt := ui.NewTesterWith(func(c *ui.Context) {
-			renderSwarmReportEntryCard(c, s, hp, "msg-cleared", 0, entries[0])
+		tt := ui.NewTesterWith(func() {
+			renderSwarmReportEntryCard(s, hp, "msg-cleared", 0, entries[0])
 		}, 600, 400, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true, TextScale: 1}})
 		tt.Frame()
 
-		if !tt.HasText("打开浮窗") || !tt.HasText("查看会话") {
+		if !hasText(tt, "打开浮窗") || !hasText(tt, "查看会话") {
 			t.Fatalf("缺少打开浮窗/查看会话按钮，texts=%v", tt.Texts())
 		}
 
@@ -188,8 +185,8 @@ func TestSwarmReportCapsuleReopen(t *testing.T) {
 			{Name: "Cove", Task: "验证仍在 Bees 中重开浮窗", Status: swarm.StatusCompleted, Summary: "已完成"},
 		}))
 
-		tt := ui.NewTesterWith(func(c *ui.Context) {
-			renderSwarmReportEntryCard(c, s, hp, "msg-active", 0, entries[0])
+		tt := ui.NewTesterWith(func() {
+			renderSwarmReportEntryCard(s, hp, "msg-active", 0, entries[0])
 		}, 600, 400, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true, TextScale: 1}})
 		tt.Frame()
 
@@ -223,8 +220,8 @@ func TestSwarmReportCapsuleReopen(t *testing.T) {
 			Status:   "failed",
 			Summary:  "失败原因",
 		}
-		tt := ui.NewTesterWith(func(c *ui.Context) {
-			renderSwarmTimelineCapsules(c, s, swarmCapsuleRowID, leadID, []SwarmBee{bee})
+		tt := ui.NewTesterWith(func() {
+			renderSwarmTimelineCapsules(s, swarmCapsuleRowID, leadID, []SwarmBee{bee})
 		}, 800, 600, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true, TextScale: 1}})
 		tt.Frame()
 
@@ -232,7 +229,7 @@ func TestSwarmReportCapsuleReopen(t *testing.T) {
 			t.Fatalf("点击时间线失败胶囊失败: %v", err)
 		}
 		tt.Frame()
-		if !tt.HasText("打开浮窗") || !tt.HasText("查看会话") {
+		if !hasText(tt, "打开浮窗") || !hasText(tt, "查看会话") {
 			t.Fatalf("时间线胶囊浮层缺少打开浮窗/查看会话按钮，texts=%v", tt.Texts())
 		}
 		if err := tt.Click("查看会话"); err != nil {
@@ -281,8 +278,8 @@ func TestSwarmSummaryPanelEntryAndFilter(t *testing.T) {
 		hp.setStateLocked(reviewOnly)
 		swarmPanelMu.Unlock()
 
-		tt := ui.NewTesterWith(func(c *ui.Context) {
-			renderSwarmHeaderButton(c, s)
+		tt := ui.NewTesterWith(func() {
+			renderSwarmHeaderButton(s)
 		}, 900, 120, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true, TextScale: 1}})
 		tt.Frame()
 
@@ -292,7 +289,7 @@ func TestSwarmSummaryPanelEntryAndFilter(t *testing.T) {
 		if _, ok := tt.Find("chat-header-swarm-panel-btn"); ok {
 			t.Fatal("不应再存在独立四宫格按钮 chat-header-swarm-panel-btn")
 		}
-		if !tt.HasText("1") {
+		if !hasText(tt, "1") {
 			t.Fatalf("应显示待审查角标 1，实际文本：%v", tt.Texts())
 		}
 
@@ -321,6 +318,7 @@ func TestSwarmSummaryPanelEntryAndFilter(t *testing.T) {
 		swarmPanelMu.Lock()
 		hp.setStateLocked(doneOnly)
 		swarmPanelMu.Unlock()
+		publishSwarmState(s)
 		tt.Frame()
 
 		if err := tt.Click("编排"); err != nil {
@@ -358,12 +356,12 @@ func TestSwarmSummaryPanelEntryAndFilter(t *testing.T) {
 		hp.setStateLocked(st)
 		swarmPanelMu.Unlock()
 
-		tt := ui.NewTesterWith(func(c *ui.Context) {
-			renderSwarmPanel(c, s)
+		tt := ui.NewTesterWith(func() {
+			renderSwarmPanel(s)
 		}, 900, 700, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true, TextScale: 1}})
 		tt.Frame()
 
-		if !tt.HasText("#1 RunBee") || !tt.HasText("#2 RevBee") || !tt.HasText("#3 DoneBee") {
+		if !hasText(tt, "#1 RunBee") || !hasText(tt, "#2 RevBee") || !hasText(tt, "#3 DoneBee") {
 			t.Fatalf("全部筛选应显示全部 3 个成员，texts=%v", tt.Texts())
 		}
 
@@ -372,7 +370,7 @@ func TestSwarmSummaryPanelEntryAndFilter(t *testing.T) {
 			t.Fatalf("点击运行中分段失败: %v", err)
 		}
 		tt.Frame()
-		if !tt.HasText("#1 RunBee") || tt.HasText("#2 RevBee") || tt.HasText("#3 DoneBee") {
+		if !hasText(tt, "#1 RunBee") || hasText(tt, "#2 RevBee") || hasText(tt, "#3 DoneBee") {
 			t.Fatalf("运行中筛选结果有误，texts=%v", tt.Texts())
 		}
 
@@ -381,7 +379,7 @@ func TestSwarmSummaryPanelEntryAndFilter(t *testing.T) {
 			t.Fatalf("点击待审查分段失败: %v", err)
 		}
 		tt.Frame()
-		if tt.HasText("#1 RunBee") || !tt.HasText("#2 RevBee") || tt.HasText("#3 DoneBee") {
+		if hasText(tt, "#1 RunBee") || !hasText(tt, "#2 RevBee") || hasText(tt, "#3 DoneBee") {
 			t.Fatalf("待审查筛选结果有误，texts=%v", tt.Texts())
 		}
 
@@ -390,7 +388,7 @@ func TestSwarmSummaryPanelEntryAndFilter(t *testing.T) {
 			t.Fatalf("点击已结束分段失败: %v", err)
 		}
 		tt.Frame()
-		if tt.HasText("#1 RunBee") || !tt.HasText("#2 RevBee") || !tt.HasText("#3 DoneBee") {
+		if hasText(tt, "#1 RunBee") || !hasText(tt, "#2 RevBee") || !hasText(tt, "#3 DoneBee") {
 			t.Fatalf("已结束筛选结果有误，texts=%v", tt.Texts())
 		}
 
@@ -404,8 +402,9 @@ func TestSwarmSummaryPanelEntryAndFilter(t *testing.T) {
 			Bees:         []SwarmBee{{ThreadID: "b-done", Index: 1, Name: "DoneBee", Status: "completed"}},
 		})
 		swarmPanelMu.Unlock()
+		publishSwarmState(s)
 		tt.Frame()
-		if !tt.HasText("无运行中子代理") {
+		if !hasText(tt, "无运行中子代理") {
 			t.Fatalf("筛选空态文本缺失，texts=%v", tt.Texts())
 		}
 
@@ -439,18 +438,18 @@ func TestSwarmSummaryPanelEntryAndFilter(t *testing.T) {
 				hp.err = tc.errMsg
 				swarmPanelMu.Unlock()
 
-				tt := ui.NewTesterWith(func(c *ui.Context) {
-					renderSwarmPanel(c, s)
+				tt := ui.NewTesterWith(func() {
+					renderSwarmPanel(s)
 				}, 800, 600, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true, TextScale: 1}})
 				tt.Frame()
 
-				if !tt.HasText("子代理汇总") {
+				if !hasText(tt, "子代理汇总") {
 					t.Fatalf("%s 分支缺少固定顶栏标题，texts=%v", tc.name, tt.Texts())
 				}
 				if _, ok := tt.Find("关闭汇总面板"); !ok {
 					t.Fatalf("%s 分支缺少关闭按钮", tc.name)
 				}
-				if tc.errMsg != "" && !tt.HasText(tc.errMsg) {
+				if tc.errMsg != "" && !hasText(tt, tc.errMsg) {
 					t.Fatalf("error 分支缺少错误信息 %q，texts=%v", tc.errMsg, tt.Texts())
 				}
 
@@ -499,8 +498,8 @@ func TestSwarmSummaryPanelEntryAndFilter(t *testing.T) {
 		hp.setStateLocked(st)
 		swarmPanelMu.Unlock()
 
-		tt := ui.NewTesterWith(func(c *ui.Context) {
-			renderSwarmPanel(c, s)
+		tt := ui.NewTesterWith(func() {
+			renderSwarmPanel(s)
 		}, 900, 700, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true, TextScale: 1}})
 		tt.Frame()
 

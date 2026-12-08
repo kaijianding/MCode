@@ -3,6 +3,7 @@ package mcodeui
 import (
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 	"mcode/internal/locale"
@@ -79,23 +80,29 @@ func splitPlanDetails(plan string) (summary, details string) {
 }
 
 // renderPlanMarkdown 渲染计划正文；maxHeight > 0 时放进限高滚动区，否则整篇铺开。
-func renderPlanMarkdown(c *ui.Context, s *chatState, key, plan string, maxHeight float32) {
+func renderPlanMarkdown(s *chatState, key, plan string, maxHeight float32) {
 	if plan == "" {
 		return
 	}
 	summary, details := splitPlanDetails(plan)
 	renderBody := func() {
 		if details == "" {
-			markdown.View(c.Key(key+"-md"), plan, &s.mdStaticOpts)
+			themedMarkdownBlock(func() {
+				ensureChatMarkdown(s)
+				markdown.View(plan, &s.mdStaticOpts).Key(key + "-md")
+			})
 			return
 		}
 		if summary != "" {
-			markdown.View(c.Key(key+"-md"), summary, &s.mdStaticOpts)
+			themedMarkdownBlock(func() {
+				ensureChatMarkdown(s)
+				markdown.View(summary, &s.mdStaticOpts).Key(key + "-md")
+			})
 		}
 		s.mu.Lock()
 		open := s.planDetailsOpen[key]
 		s.mu.Unlock()
-		renderDetailFold(c, key+"-details", locale.T("miscPlanDetails"), open, func(next bool) {
+		renderDetailFold(key+"-details", locale.T("miscPlanDetails"), open, func(next bool) {
 			s.mu.Lock()
 			if s.planDetailsOpen == nil {
 				s.planDetailsOpen = make(map[string]bool)
@@ -103,12 +110,15 @@ func renderPlanMarkdown(c *ui.Context, s *chatState, key, plan string, maxHeight
 			s.planDetailsOpen[key] = next
 			s.mu.Unlock()
 		}, func() {
-			markdown.View(c.Key(key+"-details-md"), details, &s.mdStaticOpts)
+			themedMarkdownBlock(func() {
+				ensureChatMarkdown(s)
+				markdown.View(details, &s.mdStaticOpts).Key(key + "-details-md")
+			})
 		})
 	}
 	if maxHeight <= 0 {
 		renderBody()
 		return
 	}
-	ui.Scroll(c.Key(key)).FillWidth().MaxHeight(maxHeight).Children(renderBody)
+	ui.ScrollView().Key(key).Style(style.Width(style.Fill), style.MaxHeight(maxHeight)).Children(renderBody)
 }

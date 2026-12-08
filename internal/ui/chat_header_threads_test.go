@@ -25,7 +25,7 @@ func TestChatHeaderPanelButtonsResponsive(t *testing.T) {
 			fake := NewFakeClient()
 			s, root := buildRoot(fake)
 			t.Cleanup(func() { closeTerminals(s) })
-			tt := ui.NewTester(root, tc.width, 700)
+			tt := ui.NewTester(root, float32(tc.width), 700)
 			waitFor(t, tt, func() bool {
 				_, ok := tt.Find("显示/隐藏侧边栏 " + shortcutDisplay("⌘B"))
 				return ok
@@ -94,11 +94,11 @@ func TestChatHeaderClickRenameAndCancel(t *testing.T) {
 		{"空白", area.X + area.W - 2},
 	} {
 		tt.Advance(time.Second)
-		tt.ClickAt(point.x, area.Y+area.H/2)
+		tt.ClickAt(ui.Point{X: point.x, Y: area.Y + area.H/2})
 		if _, ok := tt.Find("会话标题"); ok {
 			t.Fatalf("单击%s后进入了编辑", point.name)
 		}
-		tt.ClickAt(point.x, area.Y+area.H/2)
+		tt.ClickAt(ui.Point{X: point.x, Y: area.Y + area.H/2})
 		if _, ok := tt.Find("会话标题"); ok {
 			t.Fatalf("双击%s后进入了编辑", point.name)
 		}
@@ -108,7 +108,7 @@ func TestChatHeaderClickRenameAndCancel(t *testing.T) {
 	chatHeaderMu.Lock()
 	hs.renameBusy = true
 	chatHeaderMu.Unlock()
-	tt.RightClickAt(area.X+Space2+5, area.Y+area.H/2)
+	tt.RightClickAt(ui.Point{X: area.X + Space2 + 5, Y: area.Y + area.H/2})
 	if err := tt.ChooseMenuItem("重命名"); err != nil {
 		t.Fatal(err)
 	}
@@ -160,7 +160,7 @@ func TestChatHeaderThreadsLongTitle(t *testing.T) {
 	if err := tt.Click("会话列表"); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, tt, func() bool { return tt.HasText(title) })
+	waitFor(t, tt, func() bool { return hasText(tt, title) })
 }
 
 // TestChatHeaderIconButtonsHaveNoFill 验证头部图标按钮常态透明：按钮内缘与按钮左侧的头部底色一致。

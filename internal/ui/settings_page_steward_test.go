@@ -21,7 +21,7 @@ func clearStewardTestDefaults(st *SettingsState) {
 
 func newStewardSettingsTester(t *testing.T, st *SettingsState, _ bool) *ui.Tester {
 	t.Helper()
-	return ui.NewTester(func(c *ui.Context) { renderPageSteward(c, st) }, 1000, 4000)
+	return ui.NewTester(func() { renderPageSteward(st) }, 1000, 4000)
 }
 
 func assertNoStewardWord(t *testing.T, tt *ui.Tester, forbidden string) {
@@ -51,9 +51,9 @@ func TestStewardSettingsModelLegacySelection(t *testing.T) {
 	st := NewSettingsState(t.TempDir(), nil, s)
 	st.cfg.Orchestration.Steward.Provider = "pi"
 	st.cfg.Orchestration.Steward.Model = "magpie-jp/auto/deepseek-v4.1-flash"
-	tt := ui.NewTester(func(c *ui.Context) { renderStewardModelControl(c, st) }, 1000, 700)
-	waitFor(t, tt, func() bool { return tt.HasText("GPT Test") })
-	if tt.HasText("自动") || tt.HasText("pi") || tt.HasText(st.cfg.Orchestration.Steward.Model) {
+	tt := ui.NewTester(func() { renderStewardModelControl(st) }, 1000, 700)
+	waitFor(t, tt, func() bool { return hasText(tt, "GPT Test") })
+	if hasText(tt, "自动") || hasText(tt, "pi") || hasText(tt, st.cfg.Orchestration.Steward.Model) {
 		t.Fatalf("旧来源应显示自动解析出的模型: %v", tt.Texts())
 	}
 	if st.cfg.Orchestration.Steward.Provider != "pi" || st.cfg.Orchestration.Steward.Model != "magpie-jp/auto/deepseek-v4.1-flash" {
@@ -61,7 +61,7 @@ func TestStewardSettingsModelLegacySelection(t *testing.T) {
 	}
 	st.cfg.Orchestration.Steward.Provider = "openai"
 	st.cfg.Orchestration.Steward.Model = "gpt-test"
-	waitFor(t, tt, func() bool { return tt.HasText("GPT Test") })
+	waitFor(t, tt, func() bool { return hasText(tt, "GPT Test") })
 }
 
 func TestStewardSettings_SectionsAndKeys(t *testing.T) {
@@ -74,12 +74,12 @@ func TestStewardSettings_SectionsAndKeys(t *testing.T) {
 		"昵称", "头像", "启用总管", "没有 API Key 时用本机 CLI", "前台模型",
 		"启用安静时段", "无进展提醒", "主目录", filepath.Join(st.dataDir, "steward"),
 	} {
-		if !tt.HasText(text) {
+		if !hasText(tt, text) {
 			t.Fatalf("总管设置页缺少文案 %q: %v", text, tt.Texts())
 		}
 	}
 	for _, text := range []string{"日报", "每天主动提醒上限", "方案模型", "话题事件直通", "自动折叠思考过程", "建议计分"} {
-		if tt.HasText(text) {
+		if hasText(tt, text) {
 			t.Fatalf("失效设置行仍渲染 %q: %v", text, tt.Texts())
 		}
 	}
@@ -103,10 +103,10 @@ func TestStewardSettings_AdvancedAtEnd(t *testing.T) {
 		t.Fatalf("总管高级节应位于安静时段之后、总管页末尾：quiet=%d adv=%d total=%d", quietIdx, advIdx, len(sections))
 	}
 	tt := newStewardSettingsTester(t, st, false)
-	if !tt.HasText("主目录") {
+	if !hasText(tt, "主目录") {
 		t.Fatalf("总管面板缺少主目录: %v", tt.Texts())
 	}
-	if tt.HasText("每天主动提醒上限") {
+	if hasText(tt, "每天主动提醒上限") {
 		t.Fatal("提醒上限行已删除")
 	}
 }
@@ -115,11 +115,11 @@ func TestStewardSettings_Disabled(t *testing.T) {
 	st := NewSettingsState(settingsTestDir(t), nil, newChatState(NewFakeClient()))
 	st.cfg.Orchestration.Steward.Enabled = false
 	tt := newStewardSettingsTester(t, st, false)
-	if !tt.HasText("启用总管") {
+	if !hasText(tt, "启用总管") {
 		t.Fatalf("未启用时缺少总开关: %v", tt.Texts())
 	}
 	for _, text := range []string{"前台模型", "启用安静时段", "无进展提醒", "方案模型", "尚未启用"} {
-		if tt.HasText(text) {
+		if hasText(tt, text) {
 			t.Fatalf("未启用时不应显示 %q", text)
 		}
 	}
@@ -128,7 +128,7 @@ func TestStewardSettings_Disabled(t *testing.T) {
 	}
 	tt.Frame()
 	for _, text := range []string{"前台模型", "启用安静时段", "无进展提醒"} {
-		if !tt.HasText(text) {
+		if !hasText(tt, text) {
 			t.Fatalf("启用后缺少 %q: %v", text, tt.Texts())
 		}
 	}
@@ -140,10 +140,10 @@ func TestStewardSettings_NoProgress(t *testing.T) {
 	st.cfg.Orchestration.Steward.NoProgressOff = false
 	st.cfg.Orchestration.Steward.NoProgressMinutes = 0
 	tt := newStewardSettingsTester(t, st, false)
-	if !tt.HasText("45 分钟") {
+	if !hasText(tt, "45 分钟") {
 		t.Fatalf("默认应显示 45 分钟: %v", tt.Texts())
 	}
-	if err := tt.Click("45 分钟"); err != nil {
+	if err := tt.Click("无进展提醒"); err != nil {
 		t.Fatal(err)
 	}
 	if err := tt.Click("关闭"); err != nil {
@@ -152,7 +152,7 @@ func TestStewardSettings_NoProgress(t *testing.T) {
 	if !st.cfg.Orchestration.Steward.NoProgressOff {
 		t.Fatal("选择关闭后提醒仍然开启")
 	}
-	if err := tt.Click("关闭"); err != nil {
+	if err := tt.Click("无进展提醒"); err != nil {
 		t.Fatal(err)
 	}
 	if err := tt.Click("30 分钟"); err != nil {
@@ -162,8 +162,9 @@ func TestStewardSettings_NoProgress(t *testing.T) {
 		t.Fatalf("选择 30 分钟后配置不正确: %+v", st.cfg.Orchestration.Steward)
 	}
 	st.cfg.Orchestration.Steward.NoProgressMinutes = 37
+	st.publish(settingsDomainCfg)
 	tt.Frame()
-	if !tt.HasText("37 分钟") {
+	if !hasText(tt, "37 分钟") {
 		t.Fatalf("自定义值应显示在选择框中: %v", tt.Texts())
 	}
 }
@@ -250,7 +251,7 @@ func TestStewardSettings_QuietHours(t *testing.T) {
 	clearStewardTestDefaults(st)
 	st.cfg.Orchestration.Steward.Enabled = true
 	tt := newStewardSettingsTester(t, st, false)
-	if !tt.HasText("启用安静时段") || tt.HasText("时间范围") {
+	if !hasText(tt, "启用安静时段") || hasText(tt, "时间范围") {
 		t.Fatalf("关闭时只显示开关: %v", tt.Texts())
 	}
 	if err := tt.Click("切换启用安静时段"); err != nil {
@@ -260,11 +261,11 @@ func TestStewardSettings_QuietHours(t *testing.T) {
 	if st.cfg.Orchestration.Steward.QuietStart != stewardQuietDefaultStart || st.cfg.Orchestration.Steward.QuietEnd != stewardQuietDefaultEnd {
 		t.Fatalf("打开后应写入默认时段")
 	}
-	if !tt.HasText("时间范围") {
+	if !hasText(tt, "时间范围") {
 		t.Fatalf("打开后应显示时间范围: %v", tt.Texts())
 	}
 	for _, label := range []string{"安静时段开始", "安静时段结束"} {
-		if textIndex(tt, label) < 0 {
+		if _, ok := tt.AccessByRole(ui.RolePopUpButton, label); !ok {
 			t.Fatalf("缺少 %q 选择框: %v", label, tt.Texts())
 		}
 	}
@@ -334,7 +335,7 @@ func TestSettingsSteward_PageOperations(t *testing.T) {
 		t.Fatal(err)
 	}
 	st.OpenPage("steward")
-	tt := ui.NewTester(func(c *ui.Context) { renderPageSteward(c, st) }, 1000, 4000)
+	tt := ui.NewTester(func() { renderPageSteward(st) }, 1000, 4000)
 	if id, _ := settingsTreeSheetState(st); st.currentPage != "steward" || id != "" {
 		t.Fatalf("页面或面板不正确: %s/%s", st.currentPage, id)
 	}
@@ -388,7 +389,7 @@ func TestStewardEffort_ModelCapsules(t *testing.T) {
 	})
 
 	// 1. 设置页「前台模型」胶囊通过 OnEffort 写入 Steward.Effort，点「自动」一并清空。
-	ttFront := ui.NewTester(func(c *ui.Context) { renderStewardModelControl(c, st) }, 1000, 700)
+	ttFront := ui.NewTester(func() { renderStewardModelControl(st) }, 1000, 700)
 	if err := ttFront.Click("选择前台模型"); err != nil {
 		t.Fatalf("打开前台模型胶囊失败: %v", err)
 	}
@@ -398,7 +399,7 @@ func TestStewardEffort_ModelCapsules(t *testing.T) {
 	if st.cfg.Orchestration.Steward.Effort != "high" {
 		t.Fatalf("前台模型推理强度未写入配置: %+v", st.cfg.Orchestration.Steward)
 	}
-	modelPickerStateFor("steward-model-steward-model").MenuOpen = false
+	modelPickerStateFor("steward-model-steward-model").setMenuOpen(false)
 	ttFront.Frame()
 	if err := ttFront.Click("自动"); err != nil {
 		t.Fatalf("点击前台模型自动按钮失败: %v", err)
@@ -408,7 +409,7 @@ func TestStewardEffort_ModelCapsules(t *testing.T) {
 	}
 
 	// 2. 设置页「任务模型」胶囊通过 OnEffort 写入 TaskEffort，点「自动」一并清空。
-	ttTask := ui.NewTester(func(c *ui.Context) { renderStewardTaskModelControl(c, st) }, 1000, 700)
+	ttTask := ui.NewTester(func() { renderStewardTaskModelControl(st) }, 1000, 700)
 	if err := ttTask.Click("选择任务模型"); err != nil {
 		t.Fatalf("打开任务模型胶囊失败: %v", err)
 	}
@@ -418,7 +419,7 @@ func TestStewardEffort_ModelCapsules(t *testing.T) {
 	if st.cfg.Orchestration.Steward.TaskEffort != "high" {
 		t.Fatalf("任务模型推理强度未写入配置: %+v", st.cfg.Orchestration.Steward)
 	}
-	modelPickerStateFor("steward-task-model-steward-task-model").MenuOpen = false
+	modelPickerStateFor("steward-task-model-steward-task-model").setMenuOpen(false)
 	ttTask.Frame()
 	if err := ttTask.Click("自动"); err != nil {
 		t.Fatalf("点击任务模型自动按钮失败: %v", err)
@@ -433,7 +434,7 @@ func TestStewardEffort_ModelCapsules(t *testing.T) {
 	st.cfg.Orchestration.Steward.Provider = "openai"
 	st.cfg.Orchestration.Steward.Model = "gpt-test"
 	st.cfg.Orchestration.Steward.Effort = "low"
-	ttComp := ui.NewTester(func(c *ui.Context) { renderStewardComposerModel(c, s) }, 1000, 700)
+	ttComp := ui.NewTester(func() { renderStewardComposerModel(s) }, 1000, 700)
 	if err := ttComp.Click("选择前台模型"); err != nil {
 		t.Fatalf("打开输入区前台模型胶囊失败: %v", err)
 	}

@@ -60,6 +60,7 @@ func (s *chatState) loadReview(dp *diffPanelState, client reviewClient, threadID
 		dp.sessionFiles = nil
 	}
 	diffPanelMu.Unlock()
+	publishGitPaneArea(getGitPaneState(s), "pane")
 	s.invalidate()
 	if threadID == "" {
 		return
@@ -86,6 +87,7 @@ func (s *chatState) loadReview(dp *diffPanelState, client reviewClient, threadID
 			}
 			diffPanelMu.Unlock()
 			if changed {
+				publishGitPaneArea(getGitPaneState(s), "pane")
 				s.invalidate()
 			}
 		}()
@@ -134,6 +136,7 @@ func (s *chatState) loadReview(dp *diffPanelState, client reviewClient, threadID
 			dp.pendingPath = ""
 		}
 		diffPanelMu.Unlock()
+		publishGitPaneArea(getGitPaneState(s), "pane")
 		if err == nil {
 			rememberReviewPreference(s, dp, threadID)
 		}
@@ -158,27 +161,69 @@ func (s *chatState) selectReviewScope(dp *diffPanelState, scope string) {
 }
 
 // renderReviewScope 用分段控件切换范围：全部、本轮、会话，有 PR 时追加 PR。
-func renderReviewScope(c *ui.Context, s *chatState, dp *diffPanelState) {
-	diffPanelMu.Lock()
-	scope, number := reviewScope(dp.scope), dp.prNumber
-	diffPanelMu.Unlock()
-	values := []string{"all", "turn", "session"}
-	if _, ok := s.client.(reviewPRClient); ok && number > 0 {
-		values = append(values, "pr")
+func renderReviewScope(s *chatState, dp *diffPanelState) {
+	bindGitPaneUIContext(s, ui.Current())
+	type scopeMeta struct {
+		hasPR  bool
+		number int
 	}
-	segments := make([]Segment, len(values))
-	selected := 0
-	for i, value := range values {
-		segments[i].Label = reviewScopeTitle(value)
-		if value == "pr" {
-			segments[i].Label = fmt.Sprintf("PR #%d", number)
+	metaSig := ui.NewSignal(scopeMeta{})
+	selectedSig := ui.NewSignal(0)
+	var curValues []string
+
+	syncScope := func() {
+		diffPanelMu.Lock()
+		scope, number := reviewScope(dp.scope), dp.prNumber
+		diffPanelMu.Unlock()
+		_, ok := s.client.(reviewPRClient)
+		hasPR := ok && number > 0
+		values := []string{"all", "turn", "session"}
+		if hasPR {
+			values = append(values, "pr")
 		}
-		if value == scope {
-			selected = i
+		curValues = values
+		sel := 0
+		for i, value := range values {
+			if value == scope {
+				sel = i
+				break
+			}
+		}
+		metaSig.Set(scopeMeta{hasPR: hasPR, number: number})
+		if selectedSig.Peek() != sel {
+			selectedSig.Set(sel)
 		}
 	}
-	Segmented(c, "review-scope", &selected, segments, func(i int) {
-		s.selectReviewScope(dp, values[i])
+
+	if s != nil {
+		ui.Watch(func() uint64 { return gitPaneAreaSignal(s, "pane").Get() }, func(_, _ uint64) { syncScope() })
+	}
+
+	selectScope := func(i int) {
+		if i < 0 || i >= len(curValues) {
+			return
+		}
+		target := curValues[i]
+		diffPanelMu.Lock()
+		cur := reviewScope(dp.scope)
+		diffPanelMu.Unlock()
+		if cur != target {
+			s.selectReviewScope(dp, target)
+		}
+	}
+	ui.Show(func() bool { return !metaSig.Get().hasPR }, func() {
+		Segmented("review-scope", selectedSig, []Segment{
+			{Label: reviewScopeTitle("all")},
+			{Label: reviewScopeTitle("turn")},
+			{Label: reviewScopeTitle("session")},
+		}, selectScope)
+	}, func() {
+		Segmented("review-scope-pr", selectedSig, []Segment{
+			{Label: reviewScopeTitle("all")},
+			{Label: reviewScopeTitle("turn")},
+			{Label: reviewScopeTitle("session")},
+			{Label: fmt.Sprintf("PR #%d", metaSig.Get().number)},
+		}, selectScope)
 	})
 }
 

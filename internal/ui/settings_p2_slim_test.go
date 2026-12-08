@@ -3,6 +3,7 @@ package mcodeui
 import (
 	"testing"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mcode/internal/config"
@@ -25,11 +26,11 @@ func TestSettingsP2Slim_NinePagesAndThreeGroups(t *testing.T) {
 
 	st := NewSettingsState(settingsTestDir(t), nil, newChatState(NewFakeClient()))
 	st.open = true
-	tt := ui.NewTester(func(c *ui.Context) { renderSettingsNav(c, st) }, 320, 1000)
+	tt := ui.NewTester(func() { renderSettingsNav(st) }, 320, 1000)
 	tt.Frame()
 
 	for _, want := range []string{"基础", "通用", "外观", "远程控制", "模型与代理", "模型与供应商", "Magpie", "会话", "编排", "总管", "能力与工作区", "项目", "扩展", "工作台", "版本与存储", "关于"} {
-		if !tt.HasText(want) {
+		if !hasText(tt, want) {
 			t.Fatalf("设置导航缺少 %q: %v", want, tt.Texts())
 		}
 	}
@@ -67,7 +68,7 @@ func TestSettingsP2Slim_LegacyPageDeepLinksAndJump(t *testing.T) {
 			chat := newChatState(fake)
 			t.Cleanup(chat.close)
 			st := NewSettingsState(settingsTestDir(t), nil, chat)
-			tt := ui.NewTester(func(c *ui.Context) { renderSettingsDetail(c, st) }, 1000, 1200)
+			tt := ui.NewTester(func() { renderSettingsDetail(st) }, 1000, 1200)
 
 			st.OpenPage(tc.legacy)
 			st.mu.Lock()
@@ -88,15 +89,19 @@ func TestSettingsP2Slim_SwarmReviewCheckAutoSave(t *testing.T) {
 	testenv.TempHome(t)
 	dataDir := settingsTestDir(t)
 	projectDir := t.TempDir()
+	cfg := config.Defaults()
+	cfg.Orchestration.ReviewMode = config.ReviewModeAI
+	if err := config.Save(dataDir, cfg); err != nil {
+		t.Fatal(err)
+	}
 	st := newSwarmReviewSettingsWithProject(t, dataDir, projectDir)
 	st.open = true
 	st.currentPage = "project"
-	st.cfg.Orchestration.ReviewMode = config.ReviewModeAI
 
-	tt := ui.NewTester(func(c *ui.Context) { renderSettingsWindow(c, st) }, 1100, 7000)
+	tt := ui.NewTester(func() { renderSettingsWindow(st) }, 1100, 7000)
 	tt.Frame()
 
-	if tt.HasText("保存检查命令") {
+	if hasText(tt, "保存检查命令") {
 		t.Fatal("项目页面检查命令不应渲染独立保存按钮")
 	}
 
@@ -116,6 +121,10 @@ func TestSettingsP2Slim_SwarmReviewCheckAutoSave(t *testing.T) {
 	if !st.savedBadgeVisible() {
 		t.Fatal("保存检查命令后应点亮顶部「已保存」徽标")
 	}
+	waitFor(t, tt, func() bool {
+		field, ok := tt.AccessByRole(ui.RoleTextField, "编辑审查检查命令")
+		return ok && !field.Disabled && field.Value == "go vet ./..."
+	})
 
 	// 防抖自动保存同样能在不点任何按钮的情况下落盘并点亮「已保存」徽标。
 	st.cfgMu.Lock()
@@ -136,38 +145,47 @@ func TestSettingsP2Slim_SwarmReviewCheckAutoSave(t *testing.T) {
 }
 
 func TestSettingsP2Slim_SheetUnsavedCloseConfirm(t *testing.T) {
+	resetRuntimeTheme(t)
+	setAppReduceMotion(t, true)
 	testenv.TempHome(t)
-	st := NewSettingsState(settingsTestDir(t), nil, newChatState(NewFakeClient()))
+	// 用预置快照验证关闭流程，后台目录更新会重建表单并移走输入焦点。
+	st := NewSettingsState(settingsTestDir(t), nil, nil)
+	t.Cleanup(st.Close)
+	st.cfg.Appearance.ReduceMotion = true
 	st.open = true
 	st.currentPage = "models"
+	modelsPageStateOf(st).loaded = true
 	st.mu.Lock()
 	st.presets.loaded = true
 	st.presets.items = []ProviderSetting{{ID: "deepseek", Name: "DeepSeek", Kind: "api"}}
 	st.mu.Unlock()
 
-	tt := ui.NewTester(func(c *ui.Context) { renderSettingsWindow(c, st) }, 1100, 900)
+	tt := ui.NewTester(func() { renderSettingsWindow(st) }, 1100, 900)
 
 	// 1. 无未保存修改时，Esc 直接关闭面板。
 	openSettingsSheet(st, "provider-add", "")
-	waitFor(t, tt, func() bool { return tt.HasText("设置面板 添加供应商") })
+	waitFor(t, tt, func() bool { return hasText(tt, "设置面板 添加供应商") })
 	tt.Key(0, ui.KeyEscape)
 	waitFor(t, tt, func() bool {
 		sheet, _ := settingsTreeSheetState(st)
 		return sheet == ""
 	})
-	if tt.HasText("放弃未保存修改？") {
+	if hasText(tt, "放弃未保存修改？") {
 		t.Fatal("无未保存修改时不应弹出放弃确认框")
 	}
 
 	// 2. 有未保存修改时，关闭按钮与 Esc 都触发「放弃未保存修改？」确认框。
 	openSettingsSheet(st, "provider-add", "")
-	waitFor(t, tt, func() bool { return tt.HasText("设置面板 添加供应商") })
+	waitFor(t, tt, func() bool { return hasText(tt, "设置面板 添加供应商") })
 	if err := tt.Click("API Key"); err != nil {
 		t.Fatalf("选择 API Key 类型失败: %v", err)
 	}
-	waitFor(t, tt, func() bool { return tt.HasText("DeepSeek") && tt.HasText("编辑预设 API Key") })
+	waitFor(t, tt, func() bool { return hasText(tt, "DeepSeek") && hasText(tt, "编辑预设 API Key") })
 	if err := tt.Click("编辑预设 API Key"); err != nil {
 		t.Fatalf("点击预设 API Key 输入框失败: %v", err)
+	}
+	if !tt.Focused("编辑预设 API Key") {
+		t.Fatal("预设 API Key 输入框未保留焦点")
 	}
 	tt.Type("sk-draft-unsaved")
 	waitFor(t, tt, func() bool {
@@ -177,7 +195,7 @@ func TestSettingsP2Slim_SheetUnsavedCloseConfirm(t *testing.T) {
 	})
 
 	tt.Key(0, ui.KeyEscape)
-	waitFor(t, tt, func() bool { return tt.HasText("放弃未保存修改？") })
+	waitFor(t, tt, func() bool { return hasText(tt, "放弃未保存修改？") })
 	if sheet, _ := settingsTreeSheetState(st); sheet != "provider-add" {
 		t.Fatalf("确认框弹出时面板应保持打开，实际 %q", sheet)
 	}
@@ -186,7 +204,7 @@ func TestSettingsP2Slim_SheetUnsavedCloseConfirm(t *testing.T) {
 	if err := tt.Click("继续编辑"); err != nil {
 		t.Fatalf("点击继续编辑失败: %v", err)
 	}
-	waitFor(t, tt, func() bool { return !tt.HasText("放弃未保存修改？") })
+	waitFor(t, tt, func() bool { return !hasText(tt, "放弃未保存修改？") })
 	st.mu.Lock()
 	draft := st.presets.apiKeyDraft
 	openSheet := st.openSheet
@@ -199,13 +217,13 @@ func TestSettingsP2Slim_SheetUnsavedCloseConfirm(t *testing.T) {
 	if err := tt.Click("关闭添加供应商"); err != nil {
 		t.Fatalf("点击关闭添加供应商失败: %v", err)
 	}
-	waitFor(t, tt, func() bool { return tt.HasText("放弃未保存修改？") })
+	waitFor(t, tt, func() bool { return hasText(tt, "放弃未保存修改？") })
 	if err := tt.Click("放弃"); err != nil {
 		t.Fatalf("点击放弃失败: %v", err)
 	}
 	waitFor(t, tt, func() bool {
 		sheet, _ := settingsTreeSheetState(st)
-		return sheet == "" && !tt.HasText("放弃未保存修改？")
+		return sheet == "" && !hasText(tt, "放弃未保存修改？")
 	})
 	st.mu.Lock()
 	afterDraft := st.presets.apiKeyDraft
@@ -291,20 +309,20 @@ func TestSettingsP2Slim_NoDuplicateOnboardingButtons(t *testing.T) {
 	t.Cleanup(s.close)
 	u := onboardingState(s)
 	u.open = true
-	onboardTT := ui.NewTester(func(c *ui.Context) { renderOnboardingDialog(c, s) }, 800, 900)
+	onboardTT := ui.NewTester(func() { renderOnboardingDialog(s) }, 800, 900)
 	onboardTT.Frame()
-	if !onboardTT.HasText("开始使用") {
+	if !hasText(onboardTT, "开始使用") {
 		t.Fatal("引导弹窗应保留「开始使用」主按钮")
 	}
-	if onboardTT.HasText("稍后") {
+	if hasText(onboardTT, "稍后") {
 		t.Fatal("引导弹窗不应再显示重复的「稍后」按钮")
 	}
 
 	st := NewSettingsState(settingsTestDir(t), nil, s)
 	st.open = true
-	navTT := ui.NewTester(func(c *ui.Context) { renderSettingsNav(c, st) }, 320, 900)
+	navTT := ui.NewTester(func() { renderSettingsNav(st) }, 320, 900)
 	navTT.Frame()
-	if navTT.HasText("新用户引导") {
+	if hasText(navTT, "新用户引导") {
 		t.Fatal("设置导航底部不应再显示重复的「新用户引导」按钮")
 	}
 }
@@ -353,9 +371,9 @@ func TestSettingsModuleDividers_MergedPages(t *testing.T) {
 			st.cfg.Orchestration.Steward.Enabled = true
 			st.agentConfLoaded = true
 
-			tt := ui.NewTester(func(c *ui.Context) {
-				ui.Column(c).FillWidth().MaxWidth(settingsContentMaxWidth).Children(func() {
-					renderSettingsTreePage(c, st, page)
+			tt := ui.NewTester(func() {
+				ui.Column().Style(style.Width(style.Fill), style.MaxWidth(settingsContentMaxWidth)).Children(func() {
+					renderSettingsTreePage(st, page)
 				})
 			}, 1000, 4000)
 			tt.Frame()
@@ -399,9 +417,9 @@ func TestSettingsModuleDividers_MergedPages(t *testing.T) {
 				}
 			}
 
-			ttNarrow := ui.NewTester(func(c *ui.Context) {
-				ui.Column(c).FillWidth().MaxWidth(settingsContentMaxWidth).Children(func() {
-					renderSettingsTreePage(c, st, page)
+			ttNarrow := ui.NewTester(func() {
+				ui.Column().Style(style.Width(style.Fill), style.MaxWidth(settingsContentMaxWidth)).Children(func() {
+					renderSettingsTreePage(st, page)
 				})
 			}, 640, 4000)
 			ttNarrow.Frame()
@@ -438,19 +456,19 @@ func TestSettingsModuleDividers_HiddenModuleNoOrphanRule(t *testing.T) {
 				{ID: "sec-c", Title: "丙一", Module: "模块丙", Rows: []setting{{ID: "r-c", Title: "丙行", Control: ctl}}},
 			},
 		}
-		tt := ui.NewTester(func(c *ui.Context) { renderSettingsTreePage(c, st, page) }, 1000, 1200)
+		tt := ui.NewTester(func() { renderSettingsTreePage(st, page) }, 1000, 1200)
 		tt.Frame()
 
-		if _, ok := tt.Find("模块分隔 模块乙"); ok || tt.HasText("模块乙") {
+		if _, ok := tt.Find("模块分隔 模块乙"); ok || hasText(tt, "模块乙") {
 			t.Fatalf("隐藏模块不应渲染分隔线或标题: %v", tt.Texts())
 		}
 		if _, ok := tt.Find("模块分隔 模块甲"); ok || countExactText(tt.Texts(), "模块甲") != 0 {
 			t.Fatalf("不应渲染模块分隔线或模块标题: %v", tt.Texts())
 		}
-		if _, ok := tt.Find("模块分隔 模块丙"); ok || tt.HasText("模块丙") {
+		if _, ok := tt.Find("模块分隔 模块丙"); ok || hasText(tt, "模块丙") {
 			t.Fatalf("分节统一只显示自身标题，不应渲染模块分隔线或模块名: %v", tt.Texts())
 		}
-		if !tt.HasText("甲一") || !tt.HasText("丙一") {
+		if !hasText(tt, "甲一") || !hasText(tt, "丙一") {
 			t.Fatalf("可见分节应显示自身分节标题: %v", tt.Texts())
 		}
 	})
@@ -466,11 +484,11 @@ func TestSettingsModuleDividers_HiddenModuleNoOrphanRule(t *testing.T) {
 				{ID: "sec-a2", Title: "甲二", Module: "测试页", Rows: []setting{{ID: "r-a2", Title: "行二", Control: ctl}}},
 			},
 		}
-		tt := ui.NewTester(func(c *ui.Context) { renderSettingsTreePage(c, st, page) }, 1000, 1200)
+		tt := ui.NewTester(func() { renderSettingsTreePage(st, page) }, 1000, 1200)
 		tt.Frame()
 
 		for _, forbidden := range []string{"隐藏首", "模块分隔 隐藏首", "隐藏中", "模块分隔 隐藏中", "模块分隔 测试页"} {
-			if tt.HasText(forbidden) {
+			if hasText(tt, forbidden) {
 				t.Fatalf("不应出现 %q: %v", forbidden, tt.Texts())
 			}
 		}

@@ -3,6 +3,7 @@ package mcodeui
 
 import (
 	"fmt"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/locale"
 	"path/filepath"
@@ -10,6 +11,26 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+)
+
+const (
+	timelineUserWarnIconSize      float32 = 18
+	timelineUserFileIconSize      float32 = 11
+	timelineUserExpandChevronSize float32 = 10
+)
+
+var (
+	userRowBaseStyle   = style.Of(style.Width(style.Fill), style.Justify(style.End))
+	userActionBarStyle = style.Of(
+		style.Align(style.Center),
+		style.Gap(Space3),
+		style.MaxWidth(style.Percent(100)),
+		style.Wrap(true),
+		style.Justify(style.End),
+		style.Opacity(0),
+		style.GroupHover(style.Opacity(1)),
+		style.GroupFocusWithin(style.Opacity(1)),
+	)
 )
 
 // userCollapseLimits 返回当前会话的折叠阈值（行数、字数）。
@@ -69,8 +90,8 @@ func userHiddenLineCount(text, preview string) int {
 }
 
 // userBubbleColor 保证气泡和渐隐终点使用相同底色。
-func userBubbleColor(c *ui.Context) ui.Color {
-	return ThemeUserMessageBackground(c)
+func userBubbleColor() style.Color {
+	return ThemeUserMessageBackground()
 }
 
 func isUserMessageExpanded(msgID string) bool {
@@ -91,6 +112,7 @@ func toggleUserMessageExpanded(s *chatState, msgID string) {
 	userMsgExpandedMu.Unlock()
 	if s != nil {
 		s.holdChatPlace()
+		s.publishTimeline()
 		s.invalidate()
 	}
 }
@@ -116,67 +138,90 @@ func isImageMedia(media MessageMedia) bool {
 // renderUserMessageAttachments 在用户气泡顶部渲染附件条：图片媒体加载好缩略图后显示可点击
 // 放大的预览图，加载中显示转圈占位卡，加载失败显示可点击重试的失败占位卡；
 // PDF、docx、zip 等非图片媒体只显示文件胶囊，不做内容预览。
-func renderUserMessageAttachments(c *ui.Context, s *chatState, m Message) {
+func renderUserMessageAttachments(s *chatState, m Message) {
 	if len(m.Media) == 0 {
 		return
 	}
 
 	threadID := selectedThreadIDSnapshot(s)
-	services := c.Services()
 
-	ui.Row(c.Key("msg-user-attachments-"+m.ID)).
-		Gap(Space2).
-		Padding(Space0, 0, Space1, 0).
-		Wrap().
-		AlignItems(ui.Center).
+	ui.Row().Key("msg-user-attachments-"+m.ID).
+		Style(style.Gap(Space2), style.Padding(Space0, 0, Space1, 0), style.Wrap(true), style.Align(style.Center)).
 		Children(func() {
 			for i, med := range m.Media {
-				name := med.Name
-				if !isImageMedia(med) {
+				idx := i
+				media := med
+				name := media.Name
+				if !isImageMedia(media) {
 					// 非图片附件不会解码或加载缩略图，只在图片之后补一个文件胶囊。
-					renderUserMessageFileCapsule(c, s, threadID, m, i, med)
+					renderUserMessageFileCapsule(s, threadID, m, idx, media)
 					continue
 				}
 				if name == "" {
 					name = "image"
 				}
-				thumb := cachedMessageMedia(c, s, threadID, m.ID, med.ID, "thumb")
-				if thumb != nil {
+				if _, ok := s.client.(messageMediaReader); !ok || media.ID == "" || threadID == "" {
+					// 客户端不支持读取消息媒体或缺少 ID，缩略图永远不会就绪，保持回形针胶囊。
+					renderUserMessageFileCapsule(s, threadID, m, idx, media)
+					continue
+				}
+				type userMediaAttachKey struct {
+					ready  bool
+					failed bool
+					err    string
+				}
+				ui.DynamicOn(func() userMediaAttachKey {
+					if s != nil {
+						_ = s.timelineMessageMediaSignal().Get()
+					}
+					if cachedMessageMedia(s, threadID, m.ID, media.ID, "thumb") != nil {
+						return userMediaAttachKey{ready: true}
+					}
+					state, errText := messageMediaStatus(threadID, m.ID, media.ID, "thumb")
+					return userMediaAttachKey{failed: state == messageMediaFailed, err: errText}
+				}, func(st userMediaAttachKey) {
+					if !st.ready {
+						// 缩略图未就绪：加载中与加载失败各用一张可区分的占位卡。
+						renderUserMessageImagePlaceholder(s, m, idx, media, threadID, name)
+						return
+					}
+					thumb := cachedMessageMedia(s, threadID, m.ID, media.ID, "thumb")
+					if thumb == nil {
+						renderUserMessageImagePlaceholder(s, m, idx, media, threadID, name)
+						return
+					}
 					// 缩略图最大 160×160，按原始比例等比缩小。
-					img := ui.Image(c.Key(fmt.Sprintf("msg-user-attach-%s-%d", m.ID, i)), thumb).
-						MaxWidth(160).
-						MaxHeight(160).
-						Radius(RadiusMD).
-						Border(1, ThemeBorder(c)).
-						Label(name).
-						Tooltip(name)
 					w, h := imageSourceSize(thumb)
 					if w <= 0 || h <= 0 {
 						// 位图尺寸未知时退回消息自带的宽高比。
-						w, h = float32(med.Width), float32(med.Height)
+						w, h = float32(media.Width), float32(media.Height)
 					}
+					imgStyle := style.Of(
+						style.MaxWidth(160),
+						style.MaxHeight(160),
+						style.Radius(RadiusMD),
+						style.BorderWidth(1),
+						style.BorderColor(style.Palette.Border),
+						style.Cursor(style.CursorPointer),
+					)
 					if w > 0 && h > 0 {
-						img.AspectRatio(w / h)
+						imgStyle = style.Of(imgStyle, style.AspectRatio(w/h))
 					}
-					// 点击看大图：先用已加载的缩略图顶上，原图加载完成后由浮层替换。
 					thumbSrc := thumb
-					img.Cursor(ui.CursorPointer).OnClick(func() {
-						setImagePreview(s, &imagePreviewState{
-							src:  thumbSrc,
-							alt:  name,
-							full: &messageMediaRef{threadID: threadID, messageID: m.ID, mediaID: med.ID},
+					ui.Image(func() ui.ImageSource { return thumbSrc }).
+						Key(fmt.Sprintf("msg-user-attach-%s-%d", m.ID, idx)).
+						Style(imgStyle).
+						Label(name).
+						Tooltip(name).
+						OnClick(func() {
+							setImagePreview(s, &imagePreviewState{
+								src:  thumbSrc,
+								alt:  name,
+								full: &messageMediaRef{threadID: threadID, messageID: m.ID, mediaID: media.ID},
+							})
+							prefetchMessageMedia(s, threadID, m.ID, media.ID, "full")
 						})
-						prefetchMessageMedia(services, s, threadID, m.ID, med.ID, "full")
-					})
-					continue
-				}
-				if _, ok := s.client.(messageMediaReader); !ok || med.ID == "" || threadID == "" {
-					// 客户端不支持读取消息媒体或缺少 ID，缩略图永远不会就绪，保持回形针胶囊。
-					renderUserMessageFileCapsule(c, s, threadID, m, i, med)
-					continue
-				}
-				// 缩略图未就绪：加载中与加载失败各用一张可区分的占位卡。
-				renderUserMessageImagePlaceholder(c, s, m, i, med, threadID, name)
+				})
 			}
 		})
 }
@@ -208,66 +253,73 @@ func userAttachmentPlaceholderSize(med MessageMedia) (float32, float32) {
 // renderUserMessageImagePlaceholder 在缩略图未就绪时渲染与缩略图同尺寸的占位卡：
 // 加载中显示转圈；失败时用危险色描边，中间一个告警图标加「图片加载失败」「点击重试」，
 // 整张卡可点击，点击后清掉失败缓存让下一帧重新加载；悬停提示给出文件名与错误文本。
-func renderUserMessageImagePlaceholder(c *ui.Context, s *chatState, m Message, idx int, med MessageMedia, threadID, name string) {
+func renderUserMessageImagePlaceholder(s *chatState, m Message, idx int, med MessageMedia, threadID, name string) {
 	key := fmt.Sprintf("msg-user-attach-%s-%d", m.ID, idx)
 	w, h := userAttachmentPlaceholderSize(med)
 	state, errText := messageMediaStatus(threadID, m.ID, med.ID, "thumb")
-
-	card := ui.Row(c.Key(key)).
-		Gap(Space1).
-		Width(w).
-		Height(h).
-		Radius(RadiusMD).
-		Justify(ui.Center).
-		AlignItems(ui.Center)
 
 	if state == messageMediaFailed {
 		tip := name
 		if errText != "" {
 			tip = name + "\n" + errText
 		}
-		services := c.Services()
-		card.
-			Background(ThemeDanger(c).Alpha(0.06)).
-			Border(1, ThemeDanger(c)).
+		ui.Row().Key(key).
+			Style(
+				style.Gap(Space1),
+				style.Width(w),
+				style.Height(h),
+				style.Radius(RadiusMD),
+				style.Justify(style.Center),
+				style.Align(style.Center),
+				style.Background(style.Palette.Danger.Alpha(0.06)),
+				style.BorderWidth(1),
+				style.BorderColor(style.Palette.Danger),
+				style.Cursor(style.CursorPointer),
+			).
 			Label(locale.T("tlImageRetryLabel")).
 			Tooltip(tip).
-			Cursor(ui.CursorPointer).
 			OnClick(func() {
-				retryMessageMedia(services, threadID, m.ID, med.ID, "thumb")
+				retryMessageMedia(s.uiContext(), threadID, m.ID, med.ID, "thumb")
+				s.publishTimeline()
 				s.invalidate()
+			}).
+			Children(func() {
+				ui.Column().Key(key+"-failed").
+					Style(style.Align(style.Center), style.Gap(Space0)).
+					Children(func() {
+						ui.Icon(IconAlertTriangle()).Style(style.Width(timelineUserWarnIconSize), style.Height(timelineUserWarnIconSize), style.TextColor(style.Palette.Danger))
+						ui.Text(locale.T("tlImageLoadFailed")).
+							Style(style.FontSize(scaledFontBind(TypeCaption)), style.TextColor(style.Palette.Danger))
+						ui.Text(locale.T("tlClickToRetry")).
+							Style(style.FontSize(scaledFontBind(TypeCaption)), style.TextColor(style.Palette.TextMuted))
+					})
 			})
-		card.Children(func() {
-			ui.Column(c.Key(key + "-failed")).
-				AlignItems(ui.Center).
-				Gap(Space0).
-				Children(func() {
-					ui.Icon(c, IconAlertTriangle()).Size(18, 18).TextColor(ThemeDanger(c))
-					ui.Text(c, locale.T("tlImageLoadFailed")).
-						FontSize(scaledFont(TypeCaption)).
-						TextColor(ThemeDanger(c))
-					ui.Text(c, locale.T("tlClickToRetry")).
-						FontSize(scaledFont(TypeCaption)).
-						TextColor(ThemeSecondaryText(c))
-				})
-		})
 		return
 	}
 
-	card.
-		Background(ThemeHover(c)).
-		Border(1, ThemeBorder(c)).
+	ui.Row().Key(key).
+		Style(
+			style.Gap(Space1),
+			style.Width(w),
+			style.Height(h),
+			style.Radius(RadiusMD),
+			style.Justify(style.Center),
+			style.Align(style.Center),
+			style.Background(style.Palette.Text.Alpha(0.08)),
+			style.BorderWidth(1),
+			style.BorderColor(style.Palette.Border),
+		).
 		Label(name).
 		Tooltip(name).
 		Children(func() {
-			LoadingIndicator(c, nil, "", 18, ThemeSecondaryText(c))
+			LoadingIndicator(nil, "", 18, style.Palette.TextMuted)
 		})
 }
 
 // renderUserMessageFileCapsule 在用户气泡顶部为非图片附件渲染文件胶囊：
 // 显示文件图标与文件名（或解析出的工作区引用路径），完整名称放 hover 提示，
 // 挂上右键菜单，左键点击打开只读附件预览弹窗。
-func renderUserMessageFileCapsule(c *ui.Context, s *chatState, threadID string, m Message, idx int, med MessageMedia) {
+func renderUserMessageFileCapsule(s *chatState, threadID string, m Message, idx int, med MessageMedia) {
 	prefetchTimelineAttachmentRef(s, threadID, m.ID, med)
 	ref := cachedTimelineAttachmentRef(threadID, m.ID, med.ID)
 	name := timelineFileCapsuleDisplayName(med, ref)
@@ -276,16 +328,9 @@ func renderUserMessageFileCapsule(c *ui.Context, s *chatState, threadID string, 
 	if isDir {
 		label = locale.T("tlOpenFolder", "name", name)
 	}
-	row := ui.Row(c.Key(fmt.Sprintf("msg-user-attach-%s-%d", m.ID, idx))).
-		Gap(Space2).
-		Padding(Space0, Space3, Space0, Space3).
-		Radius(RadiusLG).
-		Background(ThemeHover(c)).
-		Border(1, ThemeBorder(c)).
-		AlignItems(ui.Center).
-		Label(label).
+	row := ui.Row().Key(fmt.Sprintf("msg-user-attach-%s-%d", m.ID, idx)).
+		Style(style.Gap(Space2), style.Padding(Space0, Space3, Space0, Space3), style.Radius(RadiusLG), style.Background(style.Palette.Text.Alpha(0.08)), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Align(style.Center), style.Cursor(style.CursorPointer)).Label(label).
 		Tooltip(name).
-		Cursor(ui.CursorPointer).
 		OnClick(func() {
 			if isDir {
 				openTimelinePathAttachment(s, med.Path, fileManagerOpenDefault)
@@ -293,16 +338,15 @@ func renderUserMessageFileCapsule(c *ui.Context, s *chatState, threadID string, 
 			}
 			openTimelineAttachmentPreview(s, threadID, m, idx)
 		}).
-		ContextMenu(timelineFileCapsuleMenu(c, s, threadID, m, med))
+		ContextMenu(timelineFileCapsuleMenu(s, threadID, m, med))
 	row.Children(func() {
 		icon := IconFile()
 		if isDir {
 			icon = IconFolder()
 		}
-		ui.Icon(c, icon).Size(11, 11).TextColor(ThemeSecondaryText(c))
-		ui.Text(c, truncateAttachmentName(name, 18)).
-			FontSize(scaledFont(TypeFootnote)).
-			TextColor(ThemePrimaryText(c))
+		ui.Icon(icon).Style(style.Width(timelineUserFileIconSize), style.Height(timelineUserFileIconSize), style.TextColor(style.Palette.TextMuted))
+		ui.Text(truncateAttachmentName(name, 18)).
+			Style(style.FontSize(scaledFontBind(TypeFootnote)), style.TextColor(style.Palette.Text))
 	})
 }
 
@@ -346,12 +390,11 @@ func (s *chatState) beginMessageEnter(m Message, streaming bool, now time.Time) 
 }
 
 // animateMessageEnter 给消息行挂入场动画：Y 方向从 messageEnterShift 上落到 0、透明度从 0 淡入到 1。
-func animateMessageEnter(c *ui.Context, el ui.Element, msgID string, play bool) ui.Element {
-	if !play {
-		return el
+func animateMessageEnter(el ui.Element, _ string, play bool) ui.Element {
+	if st := motionMessageEnterAttr(messageEnterShift, play); st != (style.Attr{}) {
+		return el.Style(st)
 	}
-	k := motionEnter(c, el, "msg-enter-"+msgID, 0)
-	return el.Translate(0, (1-k)*messageEnterShift).Opacity(k)
+	return el
 }
 
 var userMentionThreadsSnapshot = mentionThreadsSnapshot
@@ -361,92 +404,118 @@ var userMentionThreadsSnapshot = mentionThreadsSnapshot
 // 正文底部渐隐，气泡内右下角给「展开 · 还有 N 行」胶囊；展开后同一位置改为「收起」，
 // 操作栏里也补一个「收起」。若带图片附件在顶部展示缩略图条。
 // 就地编辑中时原位改为多行输入框（见 timeline_menu.go 的 inlineEditState）。
-func renderUserMessage(c *ui.Context, s *chatState, m Message) ui.Element {
-	if st, ok := inlineEditOf(s); ok && st.msgID == m.ID {
-		return renderUserMessageInlineEdit(c, s, m, st)
-	}
+func renderUserMessage(s *chatState, m Message) ui.Element {
+	editingMemo := ui.NewMemo(func() *inlineEditState {
+		if s != nil {
+			_ = s.timelineInlineEditSignal().Get()
+		}
+		if st, ok := inlineEditOf(s); ok && st.msgID == m.ID {
+			return st
+		}
+		return nil
+	})
+	return ui.Column().Key("msg-user-slot-" + m.ID).
+		Style(style.Width(style.Fill)).
+		Children(func() {
+			ui.Show(func() bool { return editingMemo.Get() != nil }, func() {
+				if st := editingMemo.Peek(); st != nil {
+					renderUserMessageInlineEdit(s, m, st)
+				}
+			}, func() {
+				renderUserMessageBubble(s, m)
+			})
+		})
+}
+
+func renderUserMessageBubble(s *chatState, m Message) ui.Element {
+	c := ui.Current()
 	enter := s.beginMessageEnter(m, false, c.Now())
 
 	maxLines, maxRunes := userCollapseLimits(s)
 	collapsible := shouldCollapseUserText(m.Text, maxLines, maxRunes)
-	expanded := false
-	if collapsible {
-		expanded = isUserMessageExpanded(m.ID)
+	expandedFn := func() bool {
+		if !collapsible {
+			return false
+		}
+		if s != nil {
+			_ = s.timelineUserExpandedSignal().Get()
+		}
+		return isUserMessageExpanded(m.ID)
 	}
 
-	displayText := m.Text
-	hiddenLines := 0
-	if collapsible && !expanded {
-		displayText = userPromptPreviewWithLimits(m.Text, maxLines, maxRunes)
-		hiddenLines = userHiddenLineCount(m.Text, displayText)
-	}
-
-	row := ui.Row(c.Key("msg-user-" + m.ID)).FillWidth().Justify(ui.End).ContextMenu(messageContextMenu(c, s, m))
-	// 整行 hover 或键盘焦点进入：指针停在这个消息行上，或键盘聚焦其中按钮时，操作栏据此显隐
-	rowHovered := row.Hovered() || row.FocusWithin()
+	row := ui.Row().Key("msg-user-"+m.ID).
+		Style(userRowBaseStyle, motionMessageEnterAttr(messageEnterShift, enter)).
+		Group().
+		ContextMenu(messageContextMenu(s, m))
 
 	row.Children(func() {
-		ui.Spacer(c)
-		ui.Column(c.Key("msg-user-box-" + m.ID)).AlignItems(ui.End).Gap(Space1).MaxWidth(userBubbleMaxWidth(s)).Children(func() {
+		ui.Spacer()
+		ui.Column().Key("msg-user-box-"+m.ID).Style(style.Align(style.End), style.Gap(Space1), style.MinWidth(0), style.MaxWidth(userBubbleMaxWidth(s))).Children(func() {
 			// 顶部图片附件缩略图条
-			renderUserMessageAttachments(c, s, m)
+			renderUserMessageAttachments(s, m)
 
 			// 保留用户气泡自身的对齐与间距。
-			bubble := ui.Column(c.Key("msg-user-bubble-"+m.ID)).
-				AlignItems(ui.End).
-				Gap(Space1).
-				MaxWidth(userBubbleMaxWidth(s)).
-				Padding(Space4, Space5).
-				Radius(RadiusLG).
-				Background(userBubbleColor(c))
+			bubble := ui.Column().Key("msg-user-bubble-"+m.ID).
+				Style(style.Align(style.End), style.Gap(Space1), style.MinWidth(0), style.MaxWidth(style.Percent(100)), style.Padding(Space4, Space5), style.Radius(RadiusLG), style.Background(userBubbleColor))
 			bubble.Children(func() {
 				// 正文包一层，方便把渐隐层错定在正文底部（而不是气泡底部，那里是胶囊）。
 				// MaxWidthPercent(100)：气泡是 AlignItems(End) 的列，子元素不拉伸，只按固有宽度排版，
 				// 固有宽度又是 min-content（最长不可断词）算的；含超宽表格行、长行内代码的正文
 				// min-content 远大于气泡宽度，展开后会按那个宽度排版并因右对齐而向左溢出气泡。
 				// 用百分比上限把正文宽度压回气泡内容宽度，随气泡/窗口变窄一起缩小。
-				body := ui.Column(c.Key("msg-user-body-" + m.ID)).AlignItems(ui.End).MaxWidthPercent(100).Selectable()
-				body = body.ContextMenu(messageContextMenuWithSelection(c, s, m, func() []ui.SelectedText {
+				body := ui.Column().Key("msg-user-body-"+m.ID).Style(style.Align(style.End), style.MaxWidth(style.Percent(100))).Selectable()
+				body = body.ContextMenu(messageContextMenuWithSelection(s, m, func() []ui.SelectedText {
 					return body.SelectedTexts()
 				}))
 				body.Children(func() {
-					// 正文里命中当前会话列表的 @会话引用渲染为可点击胶囊，其余文本原样渲染；不含 '@' 时跳过快照与拆分。
-					var segments []mentionSegment
-					if strings.Contains(displayText, "@") {
-						segments = splitThreadMentions(displayText, userMentionThreadsSnapshot(s))
+					renderUserBodyText := func(displayText string) {
+						// 正文里命中当前会话列表的 @会话引用渲染为可点击胶囊，其余文本原样渲染；不含 '@' 时跳过快照与拆分。
+						var segments []mentionSegment
+						if strings.Contains(displayText, "@") {
+							segments = splitThreadMentions(displayText, userMentionThreadsSnapshot(s))
+						}
+						if hasThreadMention(segments) {
+							renderUserMentionParagraph(s, m, segments)
+						} else {
+							ui.Text(displayText).
+								Style(style.MaxWidth(style.Percent(100)), style.FontSize(scaledFontBind(TypeBody)), style.LineHeight(1.45), style.TextColor(style.Palette.Text))
+						}
 					}
-					if hasThreadMention(segments) {
-						renderUserMentionParagraph(c, s, m, segments)
-					} else {
-						ui.Text(c, displayText).
-							MaxWidthPercent(100).
-							FontSize(scaledFont(TypeBody)).
-							LineHeight(1.45).
-							TextColor(ThemePrimaryText(c))
+					if !collapsible {
+						renderUserBodyText(m.Text)
+						return
 					}
-
-					// 折叠态在正文底部叠一层渐隐：左右负偏移越过气泡内边距，和气泡内框对齐；
-					// PassThrough 让指针落到底下的文字上，不影响选中。
-					if collapsible && !expanded {
-						fadeColor := userBubbleColor(c)
-						ui.Box(c.Key("msg-user-fade-" + m.ID)).
-							Absolute().
-							Left(-Space5).
-							Right(-Space5).
-							Bottom(0).
-							Height(userFadeHeight).
-							LinearGradient(ui.LinearGradient{
+					previewText := userPromptPreviewWithLimits(m.Text, maxLines, maxRunes)
+					ui.Show(expandedFn, func() {
+						renderUserBodyText(m.Text)
+					}, func() {
+						renderUserBodyText(previewText)
+						// 折叠态在正文底部叠一层渐隐：左右负偏移越过气泡内边距，和气泡内框对齐；
+						// PassThrough 让指针落到底下的文字上，不影响选中。
+						fadeBox := ui.Box().Key("msg-user-fade-"+m.ID).
+							Style(style.Position(style.Absolute), style.Left(-Space5), style.Right(-Space5), style.Bottom(0), style.Height(userFadeHeight)).
+							PassThrough(true)
+						ui.Effect(func() {
+							_ = userBubbleColor()
+							fadeBox.Repaint()
+						})
+						fadeBox.Draw(func(p *ui.Painter, r ui.Rect) {
+							fadeColor := userBubbleColor()
+							p.FillGradient(r, ui.LinearGradient{
 								Angle: 180,
-								From:  fadeColor.Alpha(0),
-								To:    fadeColor,
-							}).
-							PassThrough()
-					}
+								Stops: []ui.GradientStop{
+									{Color: fadeColor.Alpha(0), At: 0},
+									{Color: fadeColor, At: 1},
+								},
+							}, 0)
+						})
+					})
 				})
 
 				// 气泡内右下角的展开/收起胶囊
 				if collapsible {
-					renderUserMessageToggle(c, s, m, expanded, hiddenLines)
+					hiddenLines := userHiddenLineCount(m.Text, userPromptPreviewWithLimits(m.Text, maxLines, maxRunes))
+					renderUserMessageToggle(s, m, expandedFn, hiddenLines)
 				}
 			})
 
@@ -455,116 +524,149 @@ func renderUserMessage(c *ui.Context, s *chatState, m Message) ui.Element {
 			// 与助手操作栏一样默认隐藏、hover 这一行才显示，
 			// 隐藏时只把不透明度置零以保留占位。
 			copyKey := "copy-btn-" + m.ID
-			bar := ui.Row(c.Key("msg-user-actions-" + m.ID)).AlignItems(ui.Center).Gap(Space3)
-			if !messageActionBarVisible(rowHovered, copyFeedbackActive(copyKey, time.Now())) {
-				bar.Opacity(0)
-			}
-			bar.Children(func() {
-				renderCopyMessageButton(c, s, m, copyKey)
-				renderEditMessageButton(c, s, m)
-				if collapsible && expanded {
-					renderUserMessageCollapseButton(c, s, m)
+			copyActiveFn := func() bool {
+				if s != nil {
+					_ = s.timelineCopyFeedbackSignal().Get()
 				}
-				renderMessageMoreButton(c, s, m)
+				return copyFeedbackActive(copyKey, time.Now())
+			}
+			bar := ui.Row().Key("msg-user-actions-"+m.ID).
+				Style(userActionBarStyle, style.When(copyActiveFn, style.Opacity(1)))
+			bar.Children(func() {
+				renderCopyMessageButton(s, m, copyKey)
+				renderEditMessageButton(s, m)
+				ui.Show(func() bool { return collapsible && expandedFn() }, func() {
+					renderUserMessageCollapseButton(s, m)
+				})
+				renderMessageMoreButton(s, m)
 			})
 		})
 	})
 
-	return animateMessageEnter(c, row, m.ID, enter)
+	return row
 }
 
 // renderUserMessageToggle 渲染用户气泡内右下角的展开/收起胶囊：
 // 折叠态显示「展开 · 还有 N 行」（只因字数折叠时显示「展开全文」）加向下 chevron，展开态显示「收起」加向上 chevron。
-func renderUserMessageToggle(c *ui.Context, s *chatState, m Message, expanded bool, hiddenLines int) {
-	label := locale.T("tlExpandFull")
-	var chevron float32 // 0 表示 chevron 向下，180 表示向上
-	if expanded {
-		label = locale.T("tlCollapse")
-		chevron = 180
-	} else if hiddenLines > 0 {
-		label = locale.T("tlExpandMoreLines", "count", hiddenLines)
+func renderUserMessageToggle(s *chatState, m Message, expandedFn func() bool, hiddenLines int) {
+	labelFn := func() string {
+		if expandedFn() {
+			return locale.T("tlCollapse")
+		}
+		if hiddenLines > 0 {
+			return locale.T("tlExpandMoreLines", "count", hiddenLines)
+		}
+		return locale.T("tlExpandFull")
 	}
 
-	btn := ui.ButtonBase(c.Key("msg-user-toggle-"+m.ID)).
-		Label(label).
-		Tooltip(label).
-		Padding(Space0, Space3).
-		Radius(RadiusMD).
-		Background(ThemePrimaryText(c).Alpha(0.06)).
-		Cursor(ui.CursorPointer).
-		OnClick(func() {
-			toggleUserMessageExpanded(s, m.ID)
-		})
-	if btn.Hovered() {
-		btn.Background(ThemePrimaryText(c).Alpha(0.12))
-	}
-	btn.Children(func() {
-		ui.Row(c.Key("msg-user-toggle-row-" + m.ID)).Gap(Space1).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, label).
-				FontSize(scaledFont(TypeCaption)).
-				TextColor(ThemeSecondaryText(c))
-			ui.Icon(c, IconChevronDown()).Size(10, 10).TextColor(ThemeSecondaryText(c)).Rotate(chevron)
-		})
-	})
-}
-
-// renderUserMessageCollapseButton 渲染用户消息操作栏里的「收起」按钮，样式与 renderEditMessageButton 一致。
-func renderUserMessageCollapseButton(c *ui.Context, s *chatState, m Message) {
-	ui.ButtonBase(c.Key("msg-user-collapse-"+m.ID)).
-		Label(locale.T("tlCollapse")).
-		Tooltip(locale.T("tlCollapsePromptTooltip")).
-		Padding(Space0, Space2).
-		Radius(RadiusXS).
-		Background(ThemeHover(c)).
+	ui.ButtonBase().Key("msg-user-toggle-"+m.ID).
+		Label(labelFn).
+		Tooltip(labelFn).
+		Style(
+			style.Padding(Space0, Space3),
+			style.Radius(RadiusMD),
+			style.Background(style.Palette.Text.Alpha(0.06)),
+			style.Hover(style.Background(style.Palette.Text.Alpha(0.12))),
+			style.Cursor(style.CursorPointer),
+		).
 		OnClick(func() {
 			toggleUserMessageExpanded(s, m.ID)
 		}).
 		Children(func() {
-			ui.Row(c.Key("msg-user-collapse-row-" + m.ID)).Gap(Space1).AlignItems(ui.Center).Children(func() {
-				ui.Icon(c, IconChevronDown()).Size(11, 11).TextColor(ThemeSecondaryText(c)).Rotate(180)
-				ui.Text(c, locale.T("tlCollapse")).FontSize(scaledFont(TypeCaption)).TextColor(ThemeSecondaryText(c))
+			ui.Row().Key("msg-user-toggle-row-"+m.ID).Style(style.Gap(Space1), style.Align(style.Center)).Children(func() {
+				ui.Text(labelFn).
+					Style(style.FontSize(scaledFontBind(TypeCaption)), style.TextColor(style.Palette.TextMuted))
+				ui.Icon(IconChevronDown()).Style(
+					style.Width(timelineUserExpandChevronSize),
+					style.Height(timelineUserExpandChevronSize),
+					style.TextColor(style.Palette.TextMuted),
+					style.Rotate(func() float32 {
+						if expandedFn() {
+							return 180
+						}
+						return 0
+					}),
+				)
+			})
+		})
+}
+
+// renderUserMessageCollapseButton 渲染用户消息操作栏里的「收起」按钮，样式与 renderEditMessageButton 一致。
+func renderUserMessageCollapseButton(s *chatState, m Message) {
+	ui.ButtonBase().Key("msg-user-collapse-"+m.ID).
+		Label(locale.T("tlCollapse")).
+		Tooltip(locale.T("tlCollapsePromptTooltip")).
+		Style(style.Padding(Space0, Space2), style.Radius(RadiusXS), style.Background(style.Palette.Text.Alpha(0.08))).
+		OnClick(func() {
+			toggleUserMessageExpanded(s, m.ID)
+		}).
+		Children(func() {
+			ui.Row().Key("msg-user-collapse-row-"+m.ID).Style(style.Gap(Space1), style.Align(style.Center)).Children(func() {
+				ui.Icon(IconChevronDown()).Style(style.Width(timelineUserFileIconSize), style.Height(timelineUserFileIconSize), style.TextColor(style.Palette.TextMuted), style.Rotate(180))
+				ui.Text(locale.T("tlCollapse")).Style(style.FontSize(scaledFontBind(TypeCaption)), style.TextColor(style.Palette.TextMuted))
 			})
 		})
 }
 
 // renderUserMessageInlineEdit 渲染用户消息的就地编辑框：预填原文的多行输入框，下方是取消与发送按钮。
 // Esc 取消，⌘Enter 发送；发送后从该消息之前最近的助手最终答复分支出新会话并直接发送编辑后的文本。
-func renderUserMessageInlineEdit(c *ui.Context, s *chatState, m Message, st *inlineEditState) ui.Element {
+func renderUserMessageInlineEdit(s *chatState, m Message, st *inlineEditState) ui.Element {
+	draftSig := ui.NewSignal(st.draft)
+	ui.WatchFunc(func() string {
+		if s != nil {
+			_ = s.timelineInlineEditSignal().Get()
+		}
+		return st.draft
+	}, func(draft, _ string) {
+		if draft != draftSig.Peek() {
+			draftSig.Set(draft)
+		}
+	}, nil)
+	ui.Effect(func() {
+		st.draft = draftSig.Get()
+	})
 	submit := func() {
-		s.submitInlineEdit(st.msgID, st.draft)
+		s.submitInlineEdit(st.msgID, draftSig.Peek())
 	}
 
-	return ui.Row(c.Key("msg-user-edit-" + m.ID)).FillWidth().Justify(ui.End).Children(func() {
-		ui.Spacer(c)
-		ui.Column(c.Key("msg-user-edit-box-" + m.ID)).AlignItems(ui.End).Gap(Space2).FillWidth().MaxWidth(userBubbleMaxWidth(s)).Children(func() {
-			in := ui.TextArea(c.Key("msg-user-edit-input-"+m.ID), &st.draft).
-				Lines(2, 8).
-				FontSize(scaledFont(TypeBody)).
-				LineHeight(1.45).
-				TextColor(ThemePrimaryText(c)).
-				Background(ThemeSurface(c)).
-				Border(1, ThemeBorder(c)).
-				Radius(RadiusLG).
-				Padding(Space3, Space4).
-				FillWidth().
-				AutoFocus()
-			in.OnTextKey(func(k ui.TextKey) bool {
-				st.draft = k.Text()
-				if k.Key == ui.KeyEscape && k.Mods == 0 {
-					cancelInlineEdit(s)
-					return true
-				}
-				if k.Key == ui.KeyEnter && (k.Mods&ui.Cmd != 0 || k.Mods&ui.Super != 0) {
-					submit()
-					return true
-				}
-				return false
-			})
+	lineHeight := func() float32 { return scaledFont(TypeBody) * 1.45 }
 
-			ui.Row(c.Key("msg-user-edit-actions-" + m.ID)).Gap(Space3).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, locale.T("tlInlineEditHint", "shortcut", shortcutDisplay("⌘Enter"))).FontSize(scaledFont(TypeCaption)).TextColor(ThemeSecondaryText(c))
-				ui.Spacer(c)
-				Button(c, ButtonOpts{
+	return ui.Row().Key("msg-user-edit-"+m.ID).Style(style.Width(style.Fill), style.Justify(style.End)).Children(func() {
+		ui.Spacer()
+		ui.Column().Key("msg-user-edit-box-"+m.ID).Style(style.Align(style.End), style.Gap(Space2), style.Width(style.Fill), style.MaxWidth(userBubbleMaxWidth(s))).Children(func() {
+			ui.TextArea(draftSig).
+				OnTextKey(func(k ui.TextKey) bool {
+					st.draft = k.Text()
+					if k.Key == ui.KeyEscape && k.Mods == 0 {
+						cancelInlineEdit(s)
+						return true
+					}
+					if k.Key == ui.KeyEnter && (k.Mods&ui.Cmd != 0 || k.Mods&ui.Super != 0) {
+						submit()
+						return true
+					}
+					return false
+				}).
+				Key("msg-user-edit-input-"+m.ID).
+				Style(
+					style.FontSize(scaledFontBind(TypeBody)),
+					style.LineHeight(1.45),
+					style.TextColor(style.Palette.Text),
+					style.Background(style.Palette.Surface),
+					style.BorderWidth(1),
+					style.BorderColor(style.Palette.Border),
+					style.Radius(RadiusLG),
+					style.Padding(Space3, Space4),
+					style.Width(style.Fill),
+					style.MinHeight(func() float32 { return 2*lineHeight() + 2*Space3 }),
+					style.MaxHeight(func() float32 { return 8*lineHeight() + 2*Space3 }),
+				).
+				AutoFocus()
+
+			ui.Row().Key("msg-user-edit-actions-"+m.ID).Style(style.Gap(Space3), style.Align(style.Center)).Children(func() {
+				ui.Text(locale.T("tlInlineEditHint", "shortcut", shortcutDisplay("⌘Enter"))).Style(style.FontSize(scaledFontBind(TypeCaption)), style.TextColor(style.Palette.TextMuted))
+				ui.Spacer()
+				Button(ButtonOpts{
 					Key:     "msg-user-edit-cancel-" + m.ID,
 					Text:    locale.T("commonCancel"),
 					Label:   locale.T("tlInlineEditCancelLabel"),
@@ -574,7 +676,7 @@ func renderUserMessageInlineEdit(c *ui.Context, s *chatState, m Message, st *inl
 						cancelInlineEdit(s)
 					},
 				})
-				Button(c, ButtonOpts{
+				Button(ButtonOpts{
 					Key:     "msg-user-edit-send-" + m.ID,
 					Text:    locale.T("tlSend"),
 					Label:   locale.T("tlInlineEditSendLabel"),

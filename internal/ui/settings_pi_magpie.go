@@ -3,10 +3,7 @@ package mcodeui
 import (
 	"context"
 	"errors"
-	"strings"
 	"time"
-
-	"github.com/egoist/mygo/ui"
 
 	"mcode/internal/locale"
 )
@@ -43,7 +40,7 @@ func (st *SettingsState) loadPiMagpieEndpoints() {
 	st.piMagpie.loading = true
 	generation := st.piMagpie.generation
 	st.mu.Unlock()
-	st.invalidate()
+	st.publishIfBound(settingsDomainProviders)
 
 	go func() {
 		for {
@@ -92,7 +89,7 @@ func (st *SettingsState) loadPiMagpieEndpoints() {
 			}
 			st.piMagpie.loading = false
 			st.mu.Unlock()
-			st.invalidate()
+			st.publish(settingsDomainProviders)
 			return
 		}
 	}()
@@ -179,7 +176,7 @@ func (st *SettingsState) togglePiMagpieModel(endpointID, modelID string, selecte
 	}
 	st.piMagpie.saveErr[endpointID] = ""
 	st.mu.Unlock()
-	st.invalidate()
+	st.publish(settingsDomainProviders)
 
 	go func() {
 		err := client.SetPiMagpieModels(endpointID, ids)
@@ -202,7 +199,7 @@ func (st *SettingsState) togglePiMagpieModel(endpointID, modelID string, selecte
 			break
 		}
 		st.mu.Unlock()
-		st.invalidate()
+		st.publish(settingsDomainProviders)
 		// 勾选变化同时影响 pi 自己的端点快照与 agentMagpie["pi"]，两份都要重读。
 		refreshPiMagpieSnapshots(st)
 		if err == nil {
@@ -238,11 +235,6 @@ func refreshCatalogProviders(st *SettingsState, client Client) {
 	refreshCustomEndpointProviders(st, client)
 }
 
-// magpieAgentOwnModelTitle 返回自身配置分组的标题：<agent> 自身配置。
-func magpieAgentOwnModelTitle(agent string) string {
-	return locale.T("setExtMagpieAgentOwnConfig", "agent", agent)
-}
-
 // magpieAgentMode 返回指定 agent 当前的 Magpie 使用方式；未加载时按运行时注入处理。
 func magpieAgentMode(st *SettingsState, agent string) string {
 	st.mu.Lock()
@@ -259,6 +251,7 @@ func magpieAgentMode(st *SettingsState, agent string) string {
 // magpieEndpointsFor 返回指定 agent 的 Magpie 端点快照、加载状态与保存错误。
 // pi 用独立的 piMagpie 状态，其它 agent 用 agentMagpie 状态。
 func magpieEndpointsFor(st *SettingsState, agent string) (endpoints []PiMagpieEndpoint, loading, loaded bool, errMsg string, saveErr map[string]string) {
+	st.domainSignal(settingsDomainProviders).Get()
 	st.mu.Lock()
 	defer st.mu.Unlock()
 
@@ -308,232 +301,4 @@ func magpieToggleFor(st *SettingsState, agent string) func(endpointID, modelID s
 	return func(endpointID, modelID string, selected bool) {
 		st.toggleAgentMagpieModel(agent, endpointID, modelID, selected)
 	}
-}
-
-// piModelRow 是 pi 模型列表里的一行：Model 承载展示信息，EndpointModelID 是端点侧模型 ID，
-// Injected 表示该模型已勾选（会注入 pi）。
-type piModelRow struct {
-	Model           ModelInfo
-	EndpointModelID string
-	Injected        bool
-}
-
-// piModelGroup 是一组 pi 模型：Endpoint 为 nil 表示 pi 自身配置里的模型。
-type piModelGroup struct {
-	Endpoint *PiMagpieEndpoint
-	Title    string
-	Rows     []piModelRow
-}
-
-// piMagpieEndpointTitle 返回端点分组标题：<Name> · <ProviderID>。
-func piMagpieEndpointTitle(ep PiMagpieEndpoint) string {
-	name := strings.TrimSpace(ep.Name)
-	if name == "" {
-		name = ep.ID
-	}
-	providerID := strings.TrimSpace(ep.ProviderID)
-	if providerID != "" && providerID != name {
-		return name + " · " + providerID
-	}
-	return name
-}
-
-// buildMagpieModelGroups 纯函数：把 Magpie 端点与 agent 的模型目录合并成分组。
-// 每个端点一组，先按 ep.Models 顺序生成行（目录里有同 ID 条目时并进来并消耗掉），
-// 再追加 ep.Selected 里网关没列出的已选模型；剩余目录条目放进最后一组「<agent> 自身配置」。
-func buildMagpieModelGroups(catalog []ModelInfo, endpoints []PiMagpieEndpoint, agent string) []piModelGroup {
-	remaining := make([]ModelInfo, len(catalog))
-	copy(remaining, catalog)
-
-	// consume 从剩余目录里取出同 ID 条目，保证每个目录条目只进一个分组。
-	consume := func(fullID string) (ModelInfo, bool) {
-		for i, m := range remaining {
-			if m.ID != fullID {
-				continue
-			}
-			remaining = append(remaining[:i], remaining[i+1:]...)
-			return m, true
-		}
-		return ModelInfo{}, false
-	}
-
-	groups := make([]piModelGroup, 0, len(endpoints)+1)
-	for i := range endpoints {
-		ep := endpoints[i]
-		providerID := strings.TrimSpace(ep.ProviderID)
-		group := piModelGroup{Endpoint: &ep, Title: piMagpieEndpointTitle(ep)}
-
-		selected := make(map[string]bool, len(ep.Selected))
-		for _, id := range ep.Selected {
-			selected[id] = true
-		}
-		listed := make(map[string]bool, len(ep.Models))
-		group.Rows = make([]piModelRow, 0, len(ep.Models)+len(ep.Selected))
-
-		for _, m := range ep.Models {
-			listed[m.ID] = true
-			fullID := providerID + "/" + m.ID
-			model, ok := consume(fullID)
-			if !ok {
-				// 目录里没有同 ID 条目时用网关侧名称，避免丢掉网关给出的模型名。
-				model = ModelInfo{ID: fullID, Name: m.Name}
-			}
-			// 行里展示的说明固定用端点侧模型 ID（即 pi 目录里 ID 的最后一段）。
-			model.Detail = m.ID
-			if strings.TrimSpace(model.Name) == "" {
-				model.Name = m.ID
-			}
-			group.Rows = append(group.Rows, piModelRow{
-				Model:           model,
-				EndpointModelID: m.ID,
-				Injected:        selected[m.ID],
-			})
-		}
-
-		for _, id := range ep.Selected {
-			if listed[id] {
-				continue
-			}
-			fullID := providerID + "/" + id
-			model, ok := consume(fullID)
-			if !ok {
-				model = ModelInfo{ID: fullID}
-			}
-			model.Detail = id
-			if strings.TrimSpace(model.Name) == "" {
-				model.Name = id
-			}
-			group.Rows = append(group.Rows, piModelRow{
-				Model:           model,
-				EndpointModelID: id,
-				Injected:        true,
-			})
-		}
-
-		groups = append(groups, group)
-	}
-
-	if len(remaining) > 0 {
-		rows := make([]piModelRow, 0, len(remaining))
-		for _, m := range remaining {
-			rows = append(rows, piModelRow{Model: m})
-		}
-		groups = append(groups, piModelGroup{Title: magpieAgentOwnModelTitle(agent), Rows: rows})
-	}
-	return groups
-}
-
-// dropMagpieOwnGroup 去掉 agent 自身配置分组（Endpoint == nil 的那组）。
-// 写全局配置时，分组里的目录模型只是全局配置的回显，不再重复列在模型列表里。
-func dropMagpieOwnGroup(groups []piModelGroup) []piModelGroup {
-	res := make([]piModelGroup, 0, len(groups))
-	for _, g := range groups {
-		if g.Endpoint == nil {
-			continue
-		}
-		res = append(res, g)
-	}
-	return res
-}
-
-// filterPiModelGroups 纯函数：行须命中全部 query（名称、ID、说明任一命中即算命中该 query）。
-// 查询全为空时原样返回；有查询时去掉零命中的组，但端点出错的组保留（好让用户看到错误）。
-func filterPiModelGroups(groups []piModelGroup, queries ...string) []piModelGroup {
-	var active []string
-	for _, q := range queries {
-		if trimmed := strings.TrimSpace(q); trimmed != "" {
-			active = append(active, trimmed)
-		}
-	}
-	if len(active) == 0 {
-		return groups
-	}
-
-	res := make([]piModelGroup, 0, len(groups))
-	for _, g := range groups {
-		rows := make([]piModelRow, 0, len(g.Rows))
-		for _, r := range g.Rows {
-			hit := true
-			for _, q := range active {
-				if !modelMatchesQuery(r.Model.Name, r.Model.ID, r.Model.Detail, q) {
-					hit = false
-					break
-				}
-			}
-			if hit {
-				rows = append(rows, r)
-			}
-		}
-		if len(rows) == 0 {
-			if g.Endpoint != nil && g.Endpoint.Err != "" {
-				// 出错端点的组保留标题和错误提示，但不带未命中的行。
-				g.Rows = nil
-				res = append(res, g)
-			}
-			continue
-		}
-		g.Rows = rows
-		res = append(res, g)
-	}
-	return res
-}
-
-// renderMagpieAgentModels 渲染某个 agent 的模型列表：已启用模型 + agent 自身配置的模型，
-// 由公共的 Magpie 模型面板统一渲染。首次渲染时异步加载端点。
-func renderMagpieAgentModels(c *ui.Context, st *SettingsState, lib *modelsLibraryView, catalog ProviderInfo, agent string) {
-	opts := magpieModelPanelOptions{}
-	if agent == "pi" {
-		opts.Footer = locale.T("setExtMagpiePiFooter")
-	} else {
-		opts.ShowDefault = true
-		// 只有 claude 写全局配置时后端会给出各档位实际指向的模型；codex 只写一个默认模型。
-		opts.ShowTiers = agent == "claude"
-		if agent == "codex" {
-			opts.Footer = locale.T("setExtMagpieCodexFooter")
-		}
-	}
-	renderMagpieModelPanel(c, st, lib, catalog, agent, opts)
-}
-
-// renderMagpieRefreshButton 渲染端点卡片头部右侧的刷新按钮；刷新期间禁用并显示进度文案。
-func renderMagpieRefreshButton(c *ui.Context, st *SettingsState, agent, key string, loading bool) {
-	refreshLabel := locale.T("setExtRefresh")
-	btn := ui.ButtonBase(c.Key(key)).
-		Label(refreshLabel).
-		Radius(RadiusXS).
-		Padding(0, Space0)
-	{
-		scale := motionPressScale(c, btn, "button-press-scale", btn.Pressed())
-		btn.Scale(scale, scale)
-	}
-	if loading {
-		btn.Disabled(true)
-	}
-	if btn.Clicked() && !loading {
-		magpieLoadFor(st, agent)()
-	}
-	btn.Children(func() {
-		label := refreshLabel
-		if loading {
-			label = locale.T("setExtRefreshing")
-		}
-		color := ThemeSecondaryText(c)
-		if btn.Hovered() && !loading {
-			color = ThemeAccent(c)
-		}
-		ui.Text(c, label).
-			FontSize(uiFont(TypeFootnote)).
-			TextColor(color)
-	})
-}
-
-// renderPiMagpieNotice 渲染区块内的一行提示文字（加载中或加载失败）。
-func renderPiMagpieNotice(c *ui.Context, key, text string, color ui.Color) {
-	ui.Row(c.Key("row-"+key)).
-		Padding(0, Space5, Space4, Space5).
-		Children(func() {
-			ui.Text(c, text).
-				FontSize(uiFont(TypeFootnote)).
-				TextColor(color)
-		})
 }

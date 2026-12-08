@@ -167,7 +167,7 @@ func TestChatEmptyStatePromptAndProjectSwitch(t *testing.T) {
 
 	// 空态显示大标语与项目名
 	waitFor(t, tt, func() bool {
-		return tt.HasText(" 中构建什么？") && tt.HasText("项目Alpha")
+		return hasText(tt, " 中构建什么？") && hasText(tt, "项目Alpha")
 	})
 
 	// 点击项目名弹出切换浮层
@@ -177,7 +177,7 @@ func TestChatEmptyStatePromptAndProjectSwitch(t *testing.T) {
 	for i := 0; i < 3; i++ {
 		tt.Frame()
 	}
-	if !tt.HasText("添加项目…") || !tt.HasText("从 GitHub 克隆…") {
+	if !hasText(tt, "添加项目…") || !hasText(tt, "从 GitHub 克隆…") {
 		t.Fatalf("项目切换浮层缺少入口: %q", tt.Texts())
 	}
 
@@ -186,7 +186,7 @@ func TestChatEmptyStatePromptAndProjectSwitch(t *testing.T) {
 	if !ok {
 		t.Fatalf("未找到项目 Beta 选项: %q", tt.Texts())
 	}
-	tt.ClickAt(betaBtn.Bounds.X+betaBtn.Bounds.W/2, betaBtn.Bounds.Y+betaBtn.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: betaBtn.Bounds.X + betaBtn.Bounds.W/2, Y: betaBtn.Bounds.Y + betaBtn.Bounds.H/2})
 	waitFor(t, tt, func() bool {
 		state.mu.Lock()
 		defer state.mu.Unlock()
@@ -213,7 +213,7 @@ func TestNewThreadProjectPickerSearch(t *testing.T) {
 	tt := ui.NewTester(view, 1200, 800)
 
 	waitFor(t, tt, func() bool {
-		return tt.HasText(" 中构建什么？") && tt.HasText("项目Alpha")
+		return hasText(tt, " 中构建什么？") && hasText(tt, "项目Alpha")
 	})
 
 	if err := tt.Click("切换项目"); err != nil {
@@ -263,7 +263,7 @@ func TestChatJumpToLatestButton(t *testing.T) {
 	t.Cleanup(state.close)
 	tt := ui.NewTester(view, 1000, 700)
 
-	waitFor(t, tt, func() bool { return tt.HasText("消息-79") })
+	waitFor(t, tt, func() bool { return hasText(tt, "消息-79") })
 	// 按按钮的无障碍 Label 定位。
 	jumpLabel := "跳到最新"
 
@@ -273,7 +273,7 @@ func TestChatJumpToLatestButton(t *testing.T) {
 	}
 
 	// 上滚后按钮出现
-	tt.Scroll(600, 300, 0, -3000)
+	tt.Scroll(ui.Point{X: 600, Y: 300}, 0, -3000)
 	for i := 0; i < 5; i++ {
 		tt.Frame()
 	}
@@ -285,9 +285,65 @@ func TestChatJumpToLatestButton(t *testing.T) {
 	if err := tt.Click(jumpLabel); err != nil {
 		t.Fatalf("点击回到底部按钮失败: %v", err)
 	}
-	waitFor(t, tt, func() bool { return tt.HasText("消息-79") })
-	if !tt.HasText("消息-79") {
+	waitFor(t, tt, func() bool { return hasText(tt, "消息-79") })
+	if !hasText(tt, "消息-79") {
 		t.Fatalf("点击回到底部后应显示最新消息")
+	}
+	waitFor(t, tt, func() bool {
+		_, ok := tt.Find(jumpLabel)
+		return !ok
+	})
+}
+
+// TestChatJumpToLatestButtonHidesAtScale 验证非整数缩放与窗口高度下点击「跳到最新」后胶囊消失。
+func TestChatJumpToLatestButtonHidesAtScale(t *testing.T) {
+	scales := []float32{2, 1.5}
+	for _, scale := range scales {
+		t.Run(fmt.Sprintf("scale_%.1f", scale), func(t *testing.T) {
+			t.Setenv("MCODE_DATA", t.TempDir())
+			t.Cleanup(waitUIStateWrites)
+			fake := NewFakeClient()
+			var msgs []Message
+			for i := 0; i < 80; i++ {
+				msgs = append(msgs, Message{
+					ID:        fmt.Sprintf("u%02d", i),
+					Role:      "user",
+					Text:      fmt.Sprintf("消息-%02d", i),
+					TurnIndex: i + 1,
+					IsFinal:   true,
+				})
+			}
+			fake.SetMessages("t1", msgs)
+
+			state, view := buildRoot(fake, WithInitialThread("t1"))
+			t.Cleanup(state.close)
+			tt := ui.NewTester(view, 1000, 700.5)
+			tt.SetScale(scale)
+
+			waitFor(t, tt, func() bool { return hasText(tt, "消息-79") })
+			jumpLabel := "跳到最新"
+
+			if _, ok := tt.Find(jumpLabel); ok {
+				t.Fatalf("停在底部时不应显示回到底部按钮")
+			}
+
+			tt.Scroll(ui.Point{X: 600, Y: 300}, 0, -3000)
+			for i := 0; i < 5; i++ {
+				tt.Frame()
+			}
+			if _, ok := tt.Find(jumpLabel); !ok {
+				t.Fatalf("上滚后应显示回到底部按钮，当前文本: %q", tt.Texts())
+			}
+
+			if err := tt.Click(jumpLabel); err != nil {
+				t.Fatalf("点击回到底部按钮失败: %v", err)
+			}
+			waitFor(t, tt, func() bool { return hasText(tt, "消息-79") })
+			waitFor(t, tt, func() bool {
+				_, ok := tt.Find(jumpLabel)
+				return !ok
+			})
+		})
 	}
 }
 
@@ -312,9 +368,9 @@ func TestChatJumpToLatestUnreadLabel(t *testing.T) {
 	t.Cleanup(state.close)
 	tt := ui.NewTester(view, 1000, 700)
 
-	waitFor(t, tt, func() bool { return tt.HasText("消息-79") })
+	waitFor(t, tt, func() bool { return hasText(tt, "消息-79") })
 	// 上滚离开底部，这一帧记下未读基线。
-	tt.Scroll(600, 300, 0, -3000)
+	tt.Scroll(ui.Point{X: 600, Y: 300}, 0, -3000)
 	for i := 0; i < 5; i++ {
 		tt.Frame()
 	}
@@ -326,7 +382,7 @@ func TestChatJumpToLatestUnreadLabel(t *testing.T) {
 		Messages: []Message{{ID: "u80", Role: "user", Text: "消息-80", TurnIndex: 81, IsFinal: true}},
 	})
 	want := unreadJumpLabel(1)
-	waitFor(t, tt, func() bool { return tt.HasText(want) })
+	waitFor(t, tt, func() bool { return hasText(tt, want) })
 
 	// 点击未读胶囊回到最新并清空未读。
 	if err := tt.Click(want); err != nil {
@@ -335,7 +391,7 @@ func TestChatJumpToLatestUnreadLabel(t *testing.T) {
 	for i := 0; i < 5; i++ {
 		tt.Frame()
 	}
-	if tt.HasText(want) {
+	if hasText(tt, want) {
 		t.Fatalf("回到最新后未读胶囊应消失")
 	}
 }
@@ -357,7 +413,7 @@ func TestCompactSuggestionCardDismissAndCompact(t *testing.T) {
 	tt := ui.NewTester(view, 1000, 700)
 
 	waitFor(t, tt, func() bool {
-		return tt.HasText("这个会话较长，继续之前要先压缩上下文吗？")
+		return hasText(tt, "这个会话较长，继续之前要先压缩上下文吗？")
 	})
 
 	// 点击“不用了”后卡片消失，本会话不再提示
@@ -365,7 +421,7 @@ func TestCompactSuggestionCardDismissAndCompact(t *testing.T) {
 	for i := 0; i < 3; i++ {
 		tt.Frame()
 	}
-	if tt.HasText("这个会话较长，继续之前要先压缩上下文吗？") {
+	if hasText(tt, "这个会话较长，继续之前要先压缩上下文吗？") {
 		t.Fatalf("忽略后卡片应消失")
 	}
 	if !compactSuggestionDismissed(state, "t1") {
@@ -390,7 +446,7 @@ func TestCompactSuggestionCardAcceptsCompact(t *testing.T) {
 	tt := ui.NewTester(view, 1000, 700)
 
 	waitFor(t, tt, func() bool {
-		return tt.HasText("这个会话较长，继续之前要先压缩上下文吗？")
+		return hasText(tt, "这个会话较长，继续之前要先压缩上下文吗？")
 	})
 	finishUnfold(tt)
 
@@ -416,7 +472,7 @@ func forwardCallsContain(fake *FakeClient, threadID string) bool {
 
 // newForwardSuggestionFixture 构造一个上下文占用 85%（窗口 100k）、最近刚活动的会话，
 // 使压缩卡片因“会话不够久未活动”不显示，只剩转发建议卡片。
-func newForwardSuggestionFixture(t *testing.T) (*FakeClient, *chatState, func(c *ui.Context)) {
+func newForwardSuggestionFixture(t *testing.T) (*FakeClient, *chatState, func()) {
 	t.Helper()
 	t.Setenv("MCODE_DATA", t.TempDir())
 	t.Cleanup(waitUIStateWrites)
@@ -452,7 +508,7 @@ func TestForwardSuggestionCardDismiss(t *testing.T) {
 	tt := ui.NewTester(view, 1000, 700)
 
 	waitFor(t, tt, func() bool {
-		return tt.HasText("上下文已用 85%，可以转发到新会话继续。")
+		return hasText(tt, "上下文已用 85%，可以转发到新会话继续。")
 	})
 
 	if err := tt.Click("不用了"); err != nil {
@@ -461,7 +517,7 @@ func TestForwardSuggestionCardDismiss(t *testing.T) {
 	for i := 0; i < 3; i++ {
 		tt.Frame()
 	}
-	if tt.HasText("上下文已用 85%，可以转发到新会话继续。") {
+	if hasText(tt, "上下文已用 85%，可以转发到新会话继续。") {
 		t.Fatalf("忽略后卡片应消失")
 	}
 	if !forwardSuggestionDismissed(state, "t1") {
@@ -475,7 +531,7 @@ func TestForwardSuggestionCardAcceptsForward(t *testing.T) {
 	tt := ui.NewTester(view, 1000, 700)
 
 	waitFor(t, tt, func() bool {
-		return tt.HasText("上下文已用 85%，可以转发到新会话继续。")
+		return hasText(tt, "上下文已用 85%，可以转发到新会话继续。")
 	})
 
 	if err := tt.Click("转发到新会话"); err != nil {
@@ -520,9 +576,9 @@ func TestCompactSuggestionCardForwards(t *testing.T) {
 	tt := ui.NewTester(view, 1000, 700)
 
 	waitFor(t, tt, func() bool {
-		return tt.HasText("这个会话较长，继续之前要先压缩上下文吗？")
+		return hasText(tt, "这个会话较长，继续之前要先压缩上下文吗？")
 	})
-	if tt.HasText("上下文已用 90%，可以转发到新会话继续。") {
+	if hasText(tt, "上下文已用 90%，可以转发到新会话继续。") {
 		t.Fatalf("压缩卡片显示时不应再出现转发建议卡片")
 	}
 

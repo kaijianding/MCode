@@ -3,6 +3,7 @@ package mcodeui
 import (
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mcode/internal/locale"
@@ -153,29 +154,40 @@ func setExtensionsTab(st *SettingsState, tab extensionsTab) {
 	}
 	st.mu.Unlock()
 	if changed {
-		st.invalidate()
+		st.publish(settingsDomainPage)
 	}
 }
 
-func renderPageExtensions(c *ui.Context, st *SettingsState) {
+func renderPageExtensions(st *SettingsState) {
+	st.bindUI(ui.Current())
 	tab := syncExtensionsTab(st)
-	ui.Column(c.Key("extensions-page")).FillWidth().Gap(settingsSectionGap).Children(func() {
-		selected := int(tab)
-		SegmentedFill(c, "extensions-tab", &selected, []Segment{
+	selected := ui.NewSignal(int(tab))
+	ui.Watch(func() int {
+		st.domainSignal(settingsDomainPage).Get()
+		return int(syncExtensionsTab(st))
+	}, func(v, _ int) {
+		selected.Set(v)
+	})
+	ui.Column().Key("extensions-page").Style(s.Width(s.Fill), s.Gap(settingsSectionGap)).Children(func() {
+		SegmentedFill("extensions-tab", selected, []Segment{
 			{Label: locale.T("setExtTabSkills")},
 			{Label: locale.T("setExtTabMCP")},
 			{Label: locale.T("setExtTabMemory")},
 		}, func(next int) {
-			setExtensionsTab(st, extensionsTab(next))
-		}).FillWidth()
+			if int(syncExtensionsTab(st)) != next {
+				setExtensionsTab(st, extensionsTab(next))
+			}
+		})
 
-		switch tab {
-		case extensionsTabMCP:
-			renderExtensionsMCPTab(c, st)
-		case extensionsTabMemory:
-			renderExtensionsMemoryTab(c, st)
-		default:
-			renderSkillsContent(c, st)
-		}
+		ui.Dynamic(func() {
+			switch extensionsTab(selected.Get()) {
+			case extensionsTabMCP:
+				renderExtensionsMCPTab(st)
+			case extensionsTabMemory:
+				renderExtensionsMemoryTab(st)
+			default:
+				renderSkillsContent(st)
+			}
+		})
 	})
 }

@@ -11,16 +11,16 @@ import (
 func TestSkeletonRepaintsWithoutRebuild(t *testing.T) {
 	for _, tc := range []struct {
 		name string
-		view func(*ui.Context)
+		view func()
 	}{
-		{"rows", func(c *ui.Context) { renderSkeletonRows(c, "repaint", 3, 14, 8) }},
+		{"rows", func() { renderSkeletonRows("repaint", 3, 14, 8) }},
 		{"timeline", renderTimelineSkeleton},
 	} {
 		for _, reduced := range []bool{false, true} {
 			t.Run(tc.name+map[bool]string{false: "/animated", true: "/reduced"}[reduced], func(t *testing.T) {
 				setAppReduceMotion(t, reduced)
 				builds := 0
-				tt := ui.NewTesterWith(func(c *ui.Context) { builds++; tc.view(c) }, 300, 200, ui.TesterOptions{
+				tt := ui.NewTesterWith(func() { builds++; tc.view() }, 300, 200, ui.TesterOptions{
 					Now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
 				})
 				tt.Frame()
@@ -30,7 +30,7 @@ func TestSkeletonRepaintsWithoutRebuild(t *testing.T) {
 				if builds != beforeBuilds {
 					t.Errorf("组件重建: builds %d -> %d", beforeBuilds, builds)
 				}
-				if reduced && tt.FramePending() {
+				if reduced && tt.FrameRequested() {
 					t.Error("减少动效时请求了下一帧")
 				}
 				if same := bytes.Equal(before, tt.Image().Pix); same != reduced {
@@ -46,9 +46,9 @@ func TestGitSyncSpinRepaintsWithoutRebuild(t *testing.T) {
 		t.Run(map[bool]string{false: "animated", true: "reduced"}[reduced], func(t *testing.T) {
 			setAppReduceMotion(t, reduced)
 			builds := 0
-			tt := ui.NewTesterWith(func(c *ui.Context) {
+			tt := ui.NewTesterWith(func() {
 				builds++
-				renderGitSyncSpin(c)
+				renderGitSyncSpin()
 			}, 100, 100, ui.TesterOptions{
 				Now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
 			})
@@ -59,7 +59,7 @@ func TestGitSyncSpinRepaintsWithoutRebuild(t *testing.T) {
 			if builds != beforeBuilds {
 				t.Errorf("组件重建: builds %d -> %d", beforeBuilds, builds)
 			}
-			if reduced && tt.FramePending() {
+			if reduced && tt.FrameRequested() {
 				t.Error("减少动效时请求了下一帧")
 			}
 			if same := bytes.Equal(before, tt.Image().Pix); same != reduced {

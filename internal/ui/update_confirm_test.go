@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/locale"
 )
@@ -86,7 +87,7 @@ func assertDialogAnimationSettled(t *testing.T, tt *ui.Tester, msg string) {
 	t.Helper()
 	tt.Advance(time.Second)
 	tt.Frame()
-	if tt.FramePending() {
+	if tt.FrameRequested() {
 		t.Fatalf("%s: 动画结束后仍请求下一帧", msg)
 	}
 }
@@ -95,14 +96,14 @@ func TestAppUpdateInstallConfirmsWhenBusy(t *testing.T) {
 	t.Run("idle state calls installer directly without dialog", func(t *testing.T) {
 		setAppReduceMotion(t, false)
 		fc, _, st := newUpdateConfirmFixture(t)
-		tt := ui.NewTester(func(c *ui.Context) { renderPageAbout(c, st) }, 1000, 4000)
-		waitFor(t, tt, func() bool { return tt.HasText("更新并重启") })
+		tt := ui.NewTester(func() { renderPageAbout(st) }, 1000, 4000)
+		waitFor(t, tt, func() bool { return hasText(tt, "更新并重启") })
 
 		if err := tt.Click("更新并重启"); err != nil {
 			t.Fatalf("点击更新并重启失败: %v", err)
 		}
 		waitUpdateInstallDone(t, tt, fc, 1)
-		if tt.HasText("重启以完成更新？") {
+		if hasText(tt, "重启以完成更新？") {
 			t.Fatal("空闲状态下不应弹出确认框")
 		}
 		assertDialogAnimationSettled(t, tt, "空闲安装后")
@@ -115,14 +116,14 @@ func TestAppUpdateInstallConfirmsWhenBusy(t *testing.T) {
 		chat.threads = []Thread{{ID: "t1", IsRunning: true}}
 		chat.mu.Unlock()
 
-		tt := ui.NewTester(func(c *ui.Context) { renderPageAbout(c, st) }, 1000, 4000)
-		waitFor(t, tt, func() bool { return tt.HasText("更新并重启") })
+		tt := ui.NewTester(func() { renderPageAbout(st) }, 1000, 4000)
+		waitFor(t, tt, func() bool { return hasText(tt, "更新并重启") })
 
 		if err := tt.Click("更新并重启"); err != nil {
 			t.Fatalf("点击更新并重启失败: %v", err)
 		}
-		waitFor(t, tt, func() bool { return tt.HasText("重启以完成更新？") })
-		if !tt.HasText("1 个会话正在运行。重启会中断正在进行的回合。") {
+		waitFor(t, tt, func() bool { return hasText(tt, "重启以完成更新？") })
+		if !hasText(tt, "1 个会话正在运行。重启会中断正在进行的回合。") {
 			t.Fatalf("确认框正文缺少预期计数文案，实际Texts=%q", tt.Texts())
 		}
 		if got := fc.installCalls.Load(); got != 0 {
@@ -138,12 +139,12 @@ func TestAppUpdateInstallConfirmsWhenBusy(t *testing.T) {
 		chat.threads = []Thread{{ID: "t1", IsRunning: true}}
 		chat.mu.Unlock()
 
-		tt := ui.NewTester(func(c *ui.Context) { renderPageAbout(c, st) }, 1000, 4000)
-		waitFor(t, tt, func() bool { return tt.HasText("更新并重启") })
+		tt := ui.NewTester(func() { renderPageAbout(st) }, 1000, 4000)
+		waitFor(t, tt, func() bool { return hasText(tt, "更新并重启") })
 		if err := tt.Click("更新并重启"); err != nil {
 			t.Fatalf("点击更新并重启失败: %v", err)
 		}
-		waitFor(t, tt, func() bool { return tt.HasText("仍然更新") })
+		waitFor(t, tt, func() bool { return hasText(tt, "仍然更新") })
 		assertDialogAnimationSettled(t, tt, "确认前弹窗动画")
 
 		if err := tt.Click("仍然更新"); err != nil {
@@ -151,7 +152,7 @@ func TestAppUpdateInstallConfirmsWhenBusy(t *testing.T) {
 		}
 		waitUpdateInstallDone(t, tt, fc, 1)
 		tt.Frame()
-		if tt.HasText("重启以完成更新？") {
+		if hasText(tt, "重启以完成更新？") {
 			t.Fatal("点击仍然更新后确认框应关闭")
 		}
 		assertDialogAnimationSettled(t, tt, "点击仍然更新后")
@@ -164,18 +165,18 @@ func TestAppUpdateInstallConfirmsWhenBusy(t *testing.T) {
 		chat.threads = []Thread{{ID: "t1", IsRunning: true}}
 		chat.mu.Unlock()
 
-		tt := ui.NewTester(func(c *ui.Context) { renderPageAbout(c, st) }, 1000, 4000)
-		waitFor(t, tt, func() bool { return tt.HasText("更新并重启") })
+		tt := ui.NewTester(func() { renderPageAbout(st) }, 1000, 4000)
+		waitFor(t, tt, func() bool { return hasText(tt, "更新并重启") })
 		if err := tt.Click("更新并重启"); err != nil {
 			t.Fatalf("点击更新并重启失败: %v", err)
 		}
-		waitFor(t, tt, func() bool { return tt.HasText("取消") })
+		waitFor(t, tt, func() bool { return hasText(tt, "取消") })
 		assertDialogAnimationSettled(t, tt, "取消前弹窗动画")
 
 		if err := tt.Click("取消"); err != nil {
 			t.Fatalf("点击取消失败: %v", err)
 		}
-		waitFor(t, tt, func() bool { return !tt.HasText("重启以完成更新？") })
+		waitFor(t, tt, func() bool { return !hasText(tt, "重启以完成更新？") })
 		if got := fc.installCalls.Load(); got != 0 {
 			t.Fatalf("点击取消后不应调用安装器，实际调用 %d 次", got)
 		}
@@ -194,12 +195,12 @@ func TestAppUpdateInstallConfirmsWhenBusy(t *testing.T) {
 		chat.selectedThreadID = "t1"
 		chat.mu.Unlock()
 
-		tt := ui.NewTester(func(c *ui.Context) {
-			ui.Column(c.Key("update-popover-test-root")).Fill().Children(func() {
-				ui.Spacer(c)
-				renderSidebarBottomBar(c, chat)
+		tt := ui.NewTester(func() {
+			ui.Column().Key("update-popover-test-root").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+				ui.Spacer()
+				renderSidebarBottomBar(chat)
 			})
-			renderSidebarModals(c, chat)
+			renderSidebarModals(chat)
 		}, 900, 700)
 		waitFor(t, tt, func() bool {
 			_, ok := tt.Find("有新版本 2.0.0")
@@ -208,13 +209,13 @@ func TestAppUpdateInstallConfirmsWhenBusy(t *testing.T) {
 		if err := tt.Click("有新版本 2.0.0"); err != nil {
 			t.Fatalf("点击更新胶囊失败: %v", err)
 		}
-		waitFor(t, tt, func() bool { return tt.HasText("更新并重启") })
+		waitFor(t, tt, func() bool { return hasText(tt, "更新并重启") })
 		if err := tt.Click("更新并重启"); err != nil {
 			t.Fatalf("点击浮层更新并重启失败: %v", err)
 		}
-		waitFor(t, tt, func() bool { return tt.HasText("重启以完成更新？") })
+		waitFor(t, tt, func() bool { return hasText(tt, "重启以完成更新？") })
 		wantBody := "1 个会话正在运行，1 个审批待处理，1 个 bee 正在工作。重启会中断正在进行的回合。"
-		if !tt.HasText(wantBody) {
+		if !hasText(tt, wantBody) {
 			t.Fatalf("浮层确认框正文不匹配，期望 %q，实际 Texts=%q", wantBody, tt.Texts())
 		}
 		if got := fc.installCalls.Load(); got != 0 {
@@ -272,11 +273,13 @@ func TestAppUpdateInstallConfirmsWhenBusy(t *testing.T) {
 		if got := appUpdateConfirmBody(counts); got != wantZh {
 			t.Fatalf("中文正文不匹配: got=%q want=%q", got, wantZh)
 		}
-		locale.SetLocaleFunc(func() string { return "en" })
-		t.Cleanup(func() { locale.SetLocaleFunc(func() string { return "" }) })
+		useTestLocale(t, "en")
 		wantEn := "2 chats are running, 1 approval is pending, 3 bees are working. Relaunching will interrupt active turns."
 		if got := appUpdateConfirmBody(counts); got != wantEn {
 			t.Fatalf("英文正文不匹配: got=%q want=%q", got, wantEn)
 		}
 	})
+	if got := locale.Current(); got != "zh-Hans" {
+		t.Fatalf("子测试结束后界面语言 = %q，期望 zh-Hans", got)
+	}
 }

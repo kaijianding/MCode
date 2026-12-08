@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/git"
 )
@@ -65,20 +66,20 @@ func TestInlineToolDiffLineLimitAndBinary(t *testing.T) {
 	for i := range lines {
 		lines[i] = git.Line{Kind: '+', Text: fmt.Sprintf("LINE-%d", i)}
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Children(func() {
-			renderInlineToolDiffFile(c, nil, "m1", 0, git.FileDiff{
+	tt := ui.NewTester(func() {
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			renderInlineToolDiffFile(nil, "m1", 0, git.FileDiff{
 				NewPath: "large.go", Hunks: []git.Hunk{{Lines: lines}},
 			})
 		})
 	}, 1000, 10000)
-	if !tt.HasText("LINE-199") || tt.HasText("LINE-200") || !tt.HasText("已截断，还有 1 行未显示") {
+	if !hasText(tt, "LINE-199") || hasText(tt, "LINE-200") || !hasText(tt, "已截断，还有 1 行未显示") {
 		t.Fatal("单文件 diff 未按 200 行限制显示")
 	}
-	binary := ui.NewTester(func(c *ui.Context) {
-		renderInlineToolDiffFile(c, nil, "m2", 0, git.FileDiff{OldPath: "old.bin", Status: "deleted", Binary: true})
+	binary := ui.NewTester(func() {
+		renderInlineToolDiffFile(nil, "m2", 0, git.FileDiff{OldPath: "old.bin", Status: "deleted", Binary: true})
 	}, 1000, 700)
-	if !binary.HasText("old.bin") || !binary.HasText("二进制文件") {
+	if !hasText(binary, "old.bin") || !hasText(binary, "二进制文件") {
 		t.Fatal("二进制删除应显示原路径及文件类型提示")
 	}
 }
@@ -104,13 +105,13 @@ func TestInlineDiffFourDigitLineNumbers(t *testing.T) {
 		{Kind: '-', OldNo: 1234, Text: "old"},
 		{Kind: '+', NewNo: 5678, Text: "new"},
 	}}}}
-	tt := ui.NewTester(func(c *ui.Context) { renderInlineToolDiffFile(c, nil, "number-test", 0, file) }, 800, 600)
+	tt := ui.NewTester(func() { renderInlineToolDiffFile(nil, "number-test", 0, file) }, 800, 600)
 	oldRect, oldOK := tt.Find("1234")
 	newRect, newOK := tt.Find("5678")
 	if !oldOK || !newOK || oldRect.W != toolDiffLineNumberWidth || newRect.W != toolDiffLineNumberWidth {
 		t.Fatal("四位行号应显示在固定宽度列中")
 	}
-	if !tt.HasText("+1") || !tt.HasText("-1") {
+	if !hasText(tt, "+1") || !hasText(tt, "-1") {
 		t.Fatal("应显示增删统计")
 	}
 }
@@ -119,7 +120,7 @@ func TestInlineDiffFourDigitLineNumbers(t *testing.T) {
 func newToolDiffTester(t *testing.T, client Client, ready string) *ui.Tester {
 	t.Helper()
 	tt := ui.NewTester(Root(legacyDiffClient{client}), 1000, 700)
-	waitFor(t, tt, func() bool { return tt.HasText(ready) })
+	waitFor(t, tt, func() bool { return hasText(tt, ready) })
 	return tt
 }
 
@@ -137,22 +138,22 @@ func TestInlineToolDiff_ExpandShowsLines(t *testing.T) {
 	fake.SetThreadDiff("t1", "turn-1", ThreadDiff{Diff: toolDiffTestUnified})
 
 	tt := newToolDiffTester(t, fake, "改一下加法")
-	if tt.HasText("return a - b") {
+	if hasText(tt, "return a - b") {
 		t.Fatalf("默认应折叠内嵌 diff")
 	}
 
 	clickText(t, tt, "查看改动 math.go")
 	waitFor(t, tt, func() bool {
-		return tt.HasText("pkg/math.go") && tt.HasText("return a - b") && tt.HasText("return a + b")
+		return hasText(tt, "pkg/math.go") && hasText(tt, "return a - b") && hasText(tt, "return a + b")
 	})
-	if tt.HasText("OTHER-NEW-LINE") {
+	if hasText(tt, "OTHER-NEW-LINE") {
 		t.Fatalf("不应显示本步骤未修改的文件: %q", tt.Texts())
 	}
 
 	finishUnfold(tt)
 	clickText(t, tt, "收起改动")
 	finishUnfold(tt)
-	if tt.HasText("return a - b") {
+	if hasText(tt, "return a - b") {
 		t.Fatalf("收起后不应再显示 diff 行")
 	}
 }
@@ -168,7 +169,7 @@ func TestInlineToolDiff_EmbeddedDiff(t *testing.T) {
 
 	clickText(t, tt, "查看改动 x.go")
 	waitFor(t, tt, func() bool {
-		return tt.HasText("x.go") && tt.HasText("EMBED-OLD") && tt.HasText("EMBED-NEW")
+		return hasText(tt, "x.go") && hasText(tt, "EMBED-OLD") && hasText(tt, "EMBED-NEW")
 	})
 }
 
@@ -185,11 +186,11 @@ func TestInlineToolDiff_NonEditToolHasNoToggle(t *testing.T) {
 	})
 	tt := newToolDiffTester(t, fake, "看看目录")
 
-	if tt.HasText("查看改动") {
+	if hasText(tt, "查看改动") {
 		t.Fatalf("非文件修改工具不应显示内嵌 diff 开关")
 	}
 	clickText(t, tt, "$ ls")
-	if tt.HasText("查看改动") || tt.HasText("return a - b") {
+	if hasText(tt, "查看改动") || hasText(tt, "return a - b") {
 		t.Fatalf("展开非文件修改工具后不应出现内嵌 diff: %q", tt.Texts())
 	}
 }
@@ -213,9 +214,9 @@ func TestInlineToolDiff_InToolGroup(t *testing.T) {
 	tt.Advance(motionUnfold + time.Second)
 	clickText(t, tt, "查看改动 other.go")
 	waitFor(t, tt, func() bool {
-		return tt.HasText("OTHER-OLD-LINE") && tt.HasText("OTHER-NEW-LINE")
+		return hasText(tt, "OTHER-OLD-LINE") && hasText(tt, "OTHER-NEW-LINE")
 	})
-	if tt.HasText("return a - b") {
+	if hasText(tt, "return a - b") {
 		t.Fatalf("不应显示本步骤未修改的文件")
 	}
 }
@@ -242,7 +243,7 @@ func TestInlineToolDiff_LoadError(t *testing.T) {
 
 	clickText(t, tt, "查看改动 math.go")
 	waitFor(t, tt, func() bool {
-		return tt.HasText("读取改动失败") && tt.HasText("DIFF-BOOM")
+		return hasText(tt, "读取改动失败") && hasText(tt, "DIFF-BOOM")
 	})
 }
 
@@ -257,7 +258,7 @@ func TestInlineToolDiffUsesMessageTurnID(t *testing.T) {
 	fake.SetThreadDiff("t1", "turn-51", ThreadDiff{Diff: toolDiffTestUnified})
 	tt := newToolDiffTester(t, fake, "第 51 轮")
 	clickText(t, tt, "查看改动 math.go")
-	waitFor(t, tt, func() bool { return tt.HasText("return a + b") })
+	waitFor(t, tt, func() bool { return hasText(tt, "return a + b") })
 }
 
 func TestInlineToolDiffRefreshesAfterToolUpdate(t *testing.T) {
@@ -270,15 +271,15 @@ func TestInlineToolDiffRefreshesAfterToolUpdate(t *testing.T) {
 	s, view := buildRoot(legacyDiffClient{fake})
 	t.Cleanup(s.close)
 	tt := ui.NewTester(view, 1000, 700)
-	waitFor(t, tt, func() bool { return tt.HasText("等待修改") })
+	waitFor(t, tt, func() bool { return hasText(tt, "等待修改") })
 	clickText(t, tt, "查看改动 math.go")
-	waitFor(t, tt, func() bool { return tt.HasText("这一步没有可显示的改动") })
+	waitFor(t, tt, func() bool { return hasText(tt, "这一步没有可显示的改动") })
 	fake.SetThreadDiff("t1", "turn-1", ThreadDiff{Diff: toolDiffTestUnified})
 	s.onWatchUpdate(ThreadUpdate{
 		ThreadID: "t1", Thread: Thread{ID: "t1", ProjectID: "p1"},
 		Messages: []Message{m},
 	})
-	waitFor(t, tt, func() bool { return tt.HasText("return a + b") })
+	waitFor(t, tt, func() bool { return hasText(tt, "return a + b") })
 }
 
 func TestToolDiffDiscardsInvalidatedLoad(t *testing.T) {
@@ -333,15 +334,15 @@ func TestInlineToolDiffParseOnce(t *testing.T) {
 	}
 	t.Cleanup(func() { toolDiffParse = orig })
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Children(func() { renderInlineToolDiff(c, s, msg) })
+	tt := ui.NewTester(func() {
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() { renderInlineToolDiff(s, msg) })
 	}, 900, 700)
 
 	tt.Frame()
 	if parses != 1 {
 		t.Fatalf("首帧应解析一次，实际 %d 次", parses)
 	}
-	if !tt.HasText("OLD-AAA") || !tt.HasText("NEW-AAA") {
+	if !hasText(tt, "OLD-AAA") || !hasText(tt, "NEW-AAA") {
 		t.Fatalf("首帧应显示补丁内容: %q", tt.Texts())
 	}
 
@@ -355,7 +356,7 @@ func TestInlineToolDiffParseOnce(t *testing.T) {
 // TestInlineToolDiffReparsesWhenPatchChanges 验证补丁内容变化后重新解析并更新显示。
 func TestInlineToolDiffReparsesWhenPatchChanges(t *testing.T) {
 	s := newChatState(NewFakeClient())
-	msg := inlineToolDiffMsg("patch-change", inlineToolDiffTinyPatch("AAA"))
+	msg := ui.NewSignalFunc(inlineToolDiffMsg("patch-change", inlineToolDiffTinyPatch("AAA")), nil)
 
 	orig := toolDiffParse
 	var parses int
@@ -365,8 +366,10 @@ func TestInlineToolDiffReparsesWhenPatchChanges(t *testing.T) {
 	}
 	t.Cleanup(func() { toolDiffParse = orig })
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Children(func() { renderInlineToolDiff(c, s, msg) })
+	tt := ui.NewTester(func() {
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			ui.Dynamic(func() { renderInlineToolDiff(s, msg.Get()) })
+		})
 	}, 900, 700)
 	tt.Frame()
 	tt.Frame()
@@ -375,12 +378,12 @@ func TestInlineToolDiffReparsesWhenPatchChanges(t *testing.T) {
 	}
 
 	// 长度相同、只有内容不同，也必须重新解析（不能只按长度判定缓存有效）
-	msg.Text = "apply_patch {}\n" + inlineToolDiffTinyPatch("BBB")
+	msg.Set(inlineToolDiffMsg("patch-change", inlineToolDiffTinyPatch("BBB")))
 	tt.Frame()
 	if parses != 2 {
 		t.Fatalf("补丁内容变化后应重新解析，实际解析 %d 次", parses)
 	}
-	if !tt.HasText("OLD-BBB") || tt.HasText("OLD-AAA") {
+	if !hasText(tt, "OLD-BBB") || hasText(tt, "OLD-AAA") {
 		t.Fatalf("补丁内容变化后应显示新补丁: %q", tt.Texts())
 	}
 }
@@ -409,11 +412,11 @@ func TestInlineToolDiffPatchContext(t *testing.T) {
 	s := newChatState(NewFakeClient())
 	msg := inlineToolDiffMsg("fold-1", inlineToolDiffFoldPatch)
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Children(func() { renderInlineToolDiff(c, s, msg) })
+	tt := ui.NewTester(func() {
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() { renderInlineToolDiff(s, msg) })
 	}, 900, 700)
 	tt.Frame()
-	if !tt.HasText("CTX-A2") || !tt.HasText("CTX-A9") || !tt.HasText("在改动中打开") {
+	if !hasText(tt, "CTX-A2") || !hasText(tt, "CTX-A9") || !hasText(tt, "在改动中打开") {
 		t.Fatalf("patch 摘要应保留真实上下文并提供全文入口: %q", tt.Texts())
 	}
 }

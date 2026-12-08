@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/config"
 	"mcode/internal/locale"
@@ -97,6 +98,7 @@ func commitSettingsControl(st *SettingsState, write func(cfg *config.Config)) {
 	st.cfgMu.Unlock()
 	st.mu.Unlock()
 	st.save()
+	st.publish(settingsDomainCfg)
 }
 
 // ---------------------------------------------------------------------------
@@ -110,19 +112,25 @@ type toggleControl struct {
 // toggle 声明一个开关行。
 func toggle(b bind[bool]) toggleControl { return toggleControl{b: b} }
 
-func (t toggleControl) render(c *ui.Context, st *SettingsState, s setting) {
-	t.renderDisabled(c, st, s, false)
+func (t toggleControl) render(st *SettingsState, s setting) {
+	t.renderDisabled(st, s, false)
 }
 
-func (t toggleControl) renderDisabled(c *ui.Context, st *SettingsState, s setting, disabled bool) {
-	val := t.b.value(&st.cfg)
+func (t toggleControl) renderDisabled(st *SettingsState, s setting, disabled bool) {
 	label := locale.T("setCoreToggleLabel", "title", s.Title)
 	if disabled {
 		// 锁定或条件禁用时只画禁用态，不给回调，值不会被改。
-		SwitchDisabled(c, s.ID+"-switch", val, label)
+		SwitchDisabled(s.ID+"-switch", func() bool { st.domainSignal(settingsDomainCfg).Get(); return t.b.value(&st.cfg) }, label)
 		return
 	}
-	Switch(c, s.ID+"-switch", &val, label, func(next bool) {
+	val := ui.NewSignal(t.b.value(&st.cfg))
+	ui.Watch(func() bool { st.domainSignal(settingsDomainCfg).Get(); return t.b.value(&st.cfg) }, func(v, _ bool) {
+		val.Set(v)
+	})
+	Switch(s.ID+"-switch", val, label, func(next bool) {
+		if t.b.value(&st.cfg) == next {
+			return
+		}
 		commitSettingsControl(st, func(cfg *config.Config) { t.b.write(cfg, next) })
 	})
 }
@@ -175,22 +183,34 @@ func (ch choiceControl) current(st *SettingsState) string {
 	return ch.b.value(&st.cfg)
 }
 
-func (ch choiceControl) render(c *ui.Context, st *SettingsState, s setting) {
-	ch.renderDisabled(c, st, s, false)
+func (ch choiceControl) render(st *SettingsState, s setting) {
+	ch.renderDisabled(st, s, false)
 }
 
-func (ch choiceControl) renderDisabled(c *ui.Context, st *SettingsState, s setting, disabled bool) {
+func (ch choiceControl) choiceIndexAndLabel(st *SettingsState) (int, string) {
+	cur := ch.current(st)
+	idx := 0
+	for i, opt := range ch.opts {
+		if opt.Value == cur {
+			idx = i
+			break
+		}
+	}
+	sel := ch.opts[idx].text()
+	if cur != "" && cur != ch.opts[idx].Value {
+		// 配置里是不认识的档位：不假装选中第一项，把原值写出来，状态行负责解释。
+		sel = cur
+	}
+	return idx, sel
+}
+
+func (ch choiceControl) renderDisabled(st *SettingsState, s setting, disabled bool) {
 	if len(ch.opts) == 0 {
 		return
 	}
-	cur := ch.current(st)
-	idx := 0
 	labels := make([]string, len(ch.opts))
 	for i, opt := range ch.opts {
 		labels[i] = opt.text()
-		if opt.Value == cur {
-			idx = i
-		}
 	}
 
 	if len(ch.opts) <= 3 {
@@ -198,40 +218,60 @@ func (ch choiceControl) renderDisabled(c *ui.Context, st *SettingsState, s setti
 		for i, opt := range ch.opts {
 			segments[i] = Segment{Label: opt.text(), Disabled: disabled}
 		}
-		Segmented(c, s.ID+"-seg", &idx, segments, func(next int) {
+		initIdx, _ := ch.choiceIndexAndLabel(st)
+		idxSig := ui.NewSignal(initIdx)
+		ui.Watch(func() int {
+			st.domainSignal(settingsDomainCfg).Get()
+			i, _ := ch.choiceIndexAndLabel(st)
+			return i
+		}, func(v, _ int) {
+			idxSig.Set(v)
+		})
+		Segmented(s.ID+"-seg", idxSig, segments, func(next int) {
 			if next < 0 || next >= len(ch.opts) {
 				return
 			}
 			value := ch.opts[next].Value
+			if ch.current(st) == value {
+				return
+			}
 			commitSettingsControl(st, func(cfg *config.Config) { ch.b.write(cfg, value) })
 		}).Label(s.Title)
 		return
 	}
 
-	sel := labels[idx]
-	if cur != "" && cur != ch.opts[idx].Value {
-		// 配置里是不认识的档位：不假装选中第一项，把原值写出来，状态行负责解释。
-		sel = cur
-	}
-	oldSel := sel
-	pick := ui.Select(c.Key(s.ID+"-select"), &sel, labels).
+	_, initSel := ch.choiceIndexAndLabel(st)
+	selSig := ui.NewSignal(initSel)
+	ui.Watch(func() string {
+		st.domainSignal(settingsDomainCfg).Get()
+		_, label := ch.choiceIndexAndLabel(st)
+		return label
+	}, func(v, _ string) {
+		selSig.Set(v)
+	})
+	ui.Select(selSig, labels).Key(s.ID+"-select").
 		Label(s.Title).
-		Width(160).
-		MinWidth(96).
-		MaxWidth(160).
-		Shrink(1).
-		Height(RowHeight).
+		Style(style.Width(160), style.MinWidth(96), style.MaxWidth(160), style.Height(RowHeight)).
 		Disabled(disabled)
-	if disabled || (sel == oldSel && !pick.Changed()) {
-		return
-	}
-	for _, opt := range ch.opts {
-		if opt.text() == sel {
-			next := opt.Value
-			commitSettingsControl(st, func(cfg *config.Config) { ch.b.write(cfg, next) })
+	mounted := false
+	ui.Watch(selSig.Get, func(sel, _ string) {
+		if !mounted {
+			mounted = true
 			return
 		}
-	}
+		if disabled {
+			return
+		}
+		for _, opt := range ch.opts {
+			if opt.text() == sel {
+				next := opt.Value
+				if ch.current(st) != next {
+					commitSettingsControl(st, func(cfg *config.Config) { ch.b.write(cfg, next) })
+				}
+				return
+			}
+		}
+	})
 }
 
 func (ch choiceControl) reset(cfg *config.Config) { ch.b.reset(cfg) }
@@ -240,8 +280,18 @@ func (ch choiceControl) reset(cfg *config.Config) { ch.b.reset(cfg) }
 // 数值
 // ---------------------------------------------------------------------------
 
-func settingsSlider(c *ui.Context, key string, value *float64, min, max float64, label string) bool {
-	return ui.Slider(c.Key(key), value, min, max).Step(1).Width(settingsPreviewTileW * 2).Label(label).Changed()
+func settingsSlider(key string, value *ui.Signal[float64], min, max float64, label string, onChange func(float64)) ui.Element {
+	el := ui.StepSlider(value, min, max, 1).Key(key).Style(style.Width(settingsPreviewTileW * 2)).Label(label)
+	if onChange != nil {
+		mounted := false
+		ui.Watch(value.Get, func(v, _ float64) {
+			if mounted {
+				onChange(v)
+			}
+			mounted = true
+		})
+	}
+	return el
 }
 
 type numberControl struct {
@@ -257,64 +307,88 @@ func number(b bind[int], unit string, minV, maxV int) numberControl {
 	return numberControl{b: b, unit: unit, min: minV, max: maxV}
 }
 
-func (n numberControl) render(c *ui.Context, st *SettingsState, s setting) {
-	n.renderDisabled(c, st, s, false)
+func (n numberControl) render(st *SettingsState, s setting) {
+	n.renderDisabled(st, s, false)
 }
 
-func (n numberControl) renderDisabled(c *ui.Context, st *SettingsState, s setting, disabled bool) {
+func (n numberControl) renderDisabled(st *SettingsState, s setting, disabled bool) {
 	if disabled {
 		st.clearNumberDraft(s.ID)
 		st.clearNumberError(s.ID)
 	}
-	txt, editing := st.numberDraft(s.ID)
+	initTxt, editing := st.numberDraft(s.ID)
 	if disabled || !editing {
-		txt = n.displayText(st)
+		initTxt = n.displayText(st)
 	}
-	oldTxt := txt
-	errMsg := st.numberError(s.ID)
-	ui.Column(c.Key(s.ID + "-wrap")).AlignItems(ui.End).Gap(Space1).Children(func() {
-		ui.Row(c.Key(s.ID + "-value")).AlignItems(ui.Center).Gap(Space2).Children(func() {
-			TextField(c, TextFieldProps{
+	txtSig := ui.NewSignal(initTxt)
+	errSig := ui.NewSignal(st.numberError(s.ID))
+	ui.Watch(func() string {
+		st.domainSignal(settingsDomainCfg).Get()
+		if disabled {
+			return n.displayText(st)
+		}
+		if d, ok := st.numberDraft(s.ID); ok {
+			return d
+		}
+		return n.displayText(st)
+	}, func(v, _ string) {
+		txtSig.Set(v)
+	})
+	ui.Watch(func() string {
+		st.domainSignal(settingsDomainCfg).Get()
+		return st.numberError(s.ID)
+	}, func(v, _ string) {
+		errSig.Set(v)
+	})
+	ui.Column().Key(s.ID+"-wrap").Style(style.Align(style.End), style.Gap(Space1)).Children(func() {
+		ui.Row().Key(s.ID+"-value").Style(style.Align(style.Center), style.Gap(Space2)).Children(func() {
+			TextField(TextFieldProps{
 				Key:         s.ID + "-input",
-				Value:       &txt,
+				Value:       txtSig,
 				Placeholder: strconv.Itoa(n.b.def),
 				Width:       90,
 				Label:       locale.T("setCoreEditLabel", "title", s.Title),
-				Disabled:    disabled,
-				OnSubmit:    func(string) { n.commit(c, st, s) },
+				Disabled:    func() bool { return disabled },
+				OnChange: func(txt string) {
+					if disabled {
+						return
+					}
+					if txt == n.displayText(st) {
+						st.clearNumberDraft(s.ID)
+						return
+					}
+					// 还没定稿的输入只留在草稿里：中间值可能是「90」这种区间内但不完整的值，
+					// 边打边写会把用户还在敲的数字当成结果。
+					st.clearNumberError(s.ID)
+					errSig.Set("")
+					st.setNumberDraft(s.ID, txt)
+				},
+				OnSubmit: func(string) {
+					n.commit(st, s)
+					txtSig.Set(n.displayText(st))
+					errSig.Set(st.numberError(s.ID))
+				},
 				OnFocusChange: func(f bool) {
 					if !f {
-						n.commit(c, st, s)
+						n.commit(st, s)
+						txtSig.Set(n.displayText(st))
+						errSig.Set(st.numberError(s.ID))
 					}
 				},
 			})
 			if n.unit != "" {
-				ui.Text(c, n.unit).FontSize(uiFont(TypeBody)).TextColor(ThemeSecondaryText(c))
+				ui.Text(n.unit).Style(style.FontSize(uiFontBind(TypeBody)), style.TextColor(style.Palette.TextMuted))
 			}
 		})
-		if errMsg != "" {
-			ui.Text(c, errMsg).FontSize(uiFont(TypeCaption)).TextColor(ThemeDanger(c))
-		}
+		ui.Show(func() bool { return errSig.Get() != "" }, func() {
+			ui.Text(errSig).Style(style.FontSize(uiFontBind(TypeCaption)), style.TextColor(style.Palette.Danger))
+		})
 	})
-	if txt == oldTxt {
-		// 没有新文本：已经显示配置值就收掉草稿，否则留着草稿等下一帧。
-		if txt == n.displayText(st) {
-			st.clearNumberDraft(s.ID)
-		}
-		return
-	}
-	// 还没定稿的输入只留在草稿里：中间值可能是「90」这种区间内但不完整的值，
-	// 边打边写会把用户还在敲的数字当成结果。
-	st.clearNumberError(s.ID)
-	st.setNumberDraft(s.ID, txt)
-	if errMsg != "" {
-		c.Invalidate()
-	}
 }
 
 // commit 在失焦或回车时定稿：区间内的值写进配置，其余丢掉输入框里的内容，
 // 显示回到配置当前值——不替用户改成边界值，并记录范围校验错误供界面展示。
-func (n numberControl) commit(c *ui.Context, st *SettingsState, s setting) {
+func (n numberControl) commit(st *SettingsState, s setting) {
 	txt, ok := st.numberDraft(s.ID)
 	if !ok {
 		return
@@ -337,8 +411,8 @@ func (n numberControl) commit(c *ui.Context, st *SettingsState, s setting) {
 	if committed && strings.TrimSpace(txt) == n.displayText(st) {
 		return
 	}
-	// 显示要变（越界被丢弃，或写法不同，或需要展示错误提示），补一帧让它立刻画出来。
-	c.Invalidate()
+	// 显示要变（越界被丢弃，或写法不同，或需要展示错误提示），刷新界面让它立刻画出来。
+	st.invalidate()
 }
 
 // displayText 是输入框在编辑之外显示的值。
@@ -391,24 +465,30 @@ func textKey(b bind[string], placeholderKey string) textControl {
 	return textControl{b: b, placeholderKey: placeholderKey}
 }
 
-func (t textControl) render(c *ui.Context, st *SettingsState, s setting) {
-	t.renderDisabled(c, st, s, false)
+func (t textControl) render(st *SettingsState, s setting) {
+	t.renderDisabled(st, s, false)
 }
 
-func (t textControl) renderDisabled(c *ui.Context, st *SettingsState, s setting, disabled bool) {
-	val := t.b.value(&st.cfg)
+func (t textControl) renderDisabled(st *SettingsState, s setting, disabled bool) {
+	val := ui.NewSignal(t.b.value(&st.cfg))
+	ui.Watch(func() string { st.domainSignal(settingsDomainCfg).Get(); return t.b.value(&st.cfg) }, func(v, _ string) {
+		val.Set(v)
+	})
 	placeholder := t.placeholder
 	if t.placeholderKey != "" {
 		placeholder = locale.T(t.placeholderKey)
 	}
-	TextField(c, TextFieldProps{
+	TextField(TextFieldProps{
 		Key:         s.ID + "-input",
-		Value:       &val,
+		Value:       val,
 		Placeholder: placeholder,
 		Grow:        true,
 		Label:       locale.T("setCoreEditLabel", "title", s.Title),
-		Disabled:    disabled,
+		Disabled:    func() bool { return disabled },
 		OnChange: func(text string) {
+			if t.b.value(&st.cfg) == text {
+				return
+			}
 			st.mu.Lock()
 			st.cfgMu.Lock()
 			t.b.write(&st.cfg, text)
@@ -448,26 +528,68 @@ func (t toggleFuncControl) withDisabled(fn func(st *SettingsState) bool) toggleF
 	return t
 }
 
-func (t toggleFuncControl) render(c *ui.Context, st *SettingsState, s setting) {
-	t.renderDisabled(c, st, s, false)
+func (t toggleFuncControl) render(st *SettingsState, s setting) {
+	t.renderDisabled(st, s, false)
 }
 
-func (t toggleFuncControl) renderDisabled(c *ui.Context, st *SettingsState, s setting, disabled bool) {
+func trackSettings(st *SettingsState) {
+	if st != nil {
+		st.domainSignal(settingsDomainCfg).Get()
+	}
+}
+
+func (t toggleFuncControl) renderDisabled(st *SettingsState, s setting, disabled bool) {
+	t.renderWithRevision(st, s, disabled, nil)
+}
+
+func (t toggleFuncControl) renderWithRevision(st *SettingsState, s setting, disabled bool, revision *ui.Signal[uint64]) {
 	if t.get == nil {
 		return
 	}
-	on, busy := t.get(st)
-	val := on
-	off := disabled || busy || (t.disabled != nil && t.disabled(st))
 	label := locale.T("setCoreToggleLabel", "title", s.Title)
-	if off {
-		SwitchDisabled(c, s.ID+"-switch", on, label)
-		return
-	}
-	Switch(c, s.ID+"-switch", &val, label, func(next bool) {
-		if t.set != nil {
-			t.set(st, next)
+	initOn := ui.Untrack(func() bool {
+		on, _ := t.get(st)
+		return on
+	})
+	val := ui.NewSignal(initOn)
+	if st != nil {
+		type switchSnapshot struct {
+			on       bool
+			revision uint64
 		}
+		ui.Watch(func() switchSnapshot {
+			trackSettings(st)
+			on, _ := t.get(st)
+			snapshot := switchSnapshot{on: on}
+			if revision != nil {
+				snapshot.revision = revision.Get()
+			}
+			return snapshot
+		}, func(v, _ switchSnapshot) {
+			val.Set(v.on)
+		})
+	}
+	isOff := func() bool {
+		trackSettings(st)
+		_, busy := t.get(st)
+		return disabled || busy || (t.disabled != nil && t.disabled(st))
+	}
+	ui.Show(isOff, func() {
+		SwitchDisabled(s.ID+"-switch", func() bool {
+			trackSettings(st)
+			on, _ := t.get(st)
+			return on
+		}, label)
+	}, func() {
+		Switch(s.ID+"-switch", val, label, func(next bool) {
+			cur, _ := t.get(st)
+			if cur == next {
+				return
+			}
+			if t.set != nil {
+				t.set(st, next)
+			}
+		})
 	})
 }
 
@@ -499,59 +621,116 @@ func (ch choiceFuncControl) itemOff(st *SettingsState, idx int) bool {
 	return ch.itemDisabled != nil && ch.itemDisabled(st, idx)
 }
 
-func (ch choiceFuncControl) render(c *ui.Context, st *SettingsState, s setting) {
-	ch.renderDisabled(c, st, s, false)
+func (ch choiceFuncControl) render(st *SettingsState, s setting) {
+	ch.renderDisabled(st, s, false)
 }
 
-func (ch choiceFuncControl) renderDisabled(c *ui.Context, st *SettingsState, s setting, disabled bool) {
-	if len(ch.options) == 0 || ch.get == nil {
-		return
-	}
+func (ch choiceFuncControl) clampedIndex(st *SettingsState) (int, bool) {
 	idx, busy := ch.get(st)
 	if idx < 0 || idx >= len(ch.options) {
 		idx = 0
 	}
-	off := disabled || busy || (ch.disabled != nil && ch.disabled(st))
+	return idx, busy
+}
 
+func (ch choiceFuncControl) renderDisabled(st *SettingsState, s setting, disabled bool) {
+	if len(ch.options) == 0 || ch.get == nil {
+		return
+	}
 	if len(ch.options) <= 3 {
-		segments := make([]Segment, len(ch.options))
-		for i, opt := range ch.options {
-			segments[i] = Segment{Label: opt, Disabled: off || ch.itemOff(st, i)}
+		initIdx := ui.Untrack(func() int {
+			idx, _ := ch.clampedIndex(st)
+			return idx
+		})
+		idxSig := ui.NewSignal(initIdx)
+		if st != nil {
+			ui.Watch(func() int {
+				trackSettings(st)
+				idx, _ := ch.clampedIndex(st)
+				return idx
+			}, func(v, _ int) {
+				idxSig.Set(v)
+			})
 		}
-		apply := func(next int) {
-			if ch.set != nil && next >= 0 && next < len(ch.options) {
-				ch.set(st, next)
+		disabledKey := func() [4]bool {
+			trackSettings(st)
+			_, busy := ch.clampedIndex(st)
+			off := disabled || busy || (ch.disabled != nil && ch.disabled(st))
+			var k [4]bool
+			k[0] = off
+			for i := range ch.options {
+				k[i+1] = off || ch.itemOff(st, i)
 			}
+			return k
 		}
-		if ch.fill {
-			SegmentedFill(c, s.ID+"-seg", &idx, segments, apply).Label(s.Title)
-			return
-		}
-		Segmented(c, s.ID+"-seg", &idx, segments, apply).Label(s.Title)
+		ui.DynamicOn(disabledKey, func(k [4]bool) {
+			segments := make([]Segment, len(ch.options))
+			for i, opt := range ch.options {
+				segments[i] = Segment{Label: opt, Disabled: k[i+1]}
+			}
+			apply := func(next int) {
+				cur, _ := ch.clampedIndex(st)
+				if cur == next {
+					return
+				}
+				if ch.set != nil && next >= 0 && next < len(ch.options) {
+					ch.set(st, next)
+				}
+				if after, _ := ch.clampedIndex(st); after != next {
+					idxSig.Set(after)
+				}
+			}
+			if ch.fill {
+				SegmentedFill(s.ID+"-seg", idxSig, segments, apply).Label(s.Title)
+				return
+			}
+			Segmented(s.ID+"-seg", idxSig, segments, apply).Label(s.Title)
+		})
 		return
 	}
 
-	sel := ch.options[idx]
-	oldSel := sel
-	pick := ui.Select(c.Key(s.ID+"-select"), &sel, ch.options).
-		Label(s.Title).
-		Width(160).
-		MinWidth(96).
-		MaxWidth(160).
-		Shrink(1).
-		Height(RowHeight).
-		Disabled(off)
-	if off || (sel == oldSel && !pick.Changed()) {
-		return
+	initIdx := ui.Untrack(func() int {
+		idx, _ := ch.clampedIndex(st)
+		return idx
+	})
+	selSig := ui.NewSignal(ch.options[initIdx])
+	if st != nil {
+		ui.Watch(func() string {
+			trackSettings(st)
+			i, _ := ch.clampedIndex(st)
+			return ch.options[i]
+		}, func(v, _ string) {
+			selSig.Set(v)
+		})
 	}
-	for i, opt := range ch.options {
-		if opt == sel {
-			if ch.set != nil {
-				ch.set(st, i)
-			}
+	isOff := func() bool {
+		trackSettings(st)
+		_, busy := ch.get(st)
+		return disabled || busy || (ch.disabled != nil && ch.disabled(st))
+	}
+	ui.Select(selSig, ch.options).Key(s.ID+"-select").
+		Label(s.Title).
+		Style(style.Width(160), style.MinWidth(96), style.MaxWidth(160), style.Height(RowHeight)).
+		Disabled(isOff)
+	mounted := false
+	ui.Watch(selSig.Get, func(sel, _ string) {
+		if !mounted {
+			mounted = true
 			return
 		}
-	}
+		if isOff() {
+			return
+		}
+		cur, _ := ch.clampedIndex(st)
+		for i, opt := range ch.options {
+			if opt == sel {
+				if i != cur && ch.set != nil {
+					ch.set(st, i)
+				}
+				return
+			}
+		}
+	})
 }
 
 // textFuncControl 用于值不在 config 里、或保存是异步且期间要显示忙碌的文本行：
@@ -598,26 +777,45 @@ func (t textFuncControl) withDisabled(fn func(st *SettingsState) bool) textFuncC
 	return t
 }
 
-func (t textFuncControl) render(c *ui.Context, st *SettingsState, s setting) {
-	t.renderDisabled(c, st, s, false)
+func (t textFuncControl) render(st *SettingsState, s setting) {
+	t.renderDisabled(st, s, false)
 }
 
-func (t textFuncControl) renderDisabled(c *ui.Context, st *SettingsState, s setting, disabled bool) {
+func (t textFuncControl) renderDisabled(st *SettingsState, s setting, disabled bool) {
 	if t.get == nil {
 		return
 	}
-	val, busy := t.get(st)
-	off := disabled || busy || (t.disabled != nil && t.disabled(st))
-	TextField(c, TextFieldProps{
+	initVal := ui.Untrack(func() string {
+		v, _ := t.get(st)
+		return v
+	})
+	val := ui.NewSignal(initVal)
+	if st != nil {
+		ui.Watch(func() string {
+			trackSettings(st)
+			v, _ := t.get(st)
+			return v
+		}, func(v, _ string) {
+			val.Set(v)
+		})
+	}
+	TextField(TextFieldProps{
 		Key:         s.ID + "-input",
-		Value:       &val,
+		Value:       val,
 		Placeholder: t.placeholder,
 		Width:       t.width,
 		Grow:        t.width <= 0,
 		Label:       locale.T("setCoreEditLabel", "title", s.Title),
 		Password:    t.secret,
-		Disabled:    off,
+		Disabled: func() bool {
+			trackSettings(st)
+			_, busy := t.get(st)
+			return disabled || busy || (t.disabled != nil && t.disabled(st))
+		},
 		OnChange: func(text string) {
+			if cur, _ := t.get(st); cur == text {
+				return
+			}
 			if t.set != nil {
 				t.set(st, text)
 			}
@@ -649,14 +847,17 @@ func link(value func(st *SettingsState) string, sheet string) linkControl {
 	return linkControl{value: value, sheet: sheet}
 }
 
-func (l linkControl) render(c *ui.Context, st *SettingsState, s setting) {
-	l.renderValue(c, s, l.value(st))
+func (l linkControl) render(st *SettingsState, s setting) {
+	ui.Row().Key(s.ID+"-link-body").Style(style.Align(style.Center), style.Gap(Space1)).Children(func() {
+		ui.Text(func() string { st.domainSignal(settingsDomainCfg).Get(); return l.value(st) }).Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.TextMuted), style.MaxLines(1))
+		ui.Icon(IconChevronRight()).Style(style.Width(IconSM), style.Height(IconSM), style.TextColor(style.Palette.TextMuted))
+	})
 }
 
-func (l linkControl) renderValue(c *ui.Context, s setting, val string) {
-	ui.Row(c.Key(s.ID + "-link-body")).AlignItems(ui.Center).Gap(Space1).Children(func() {
-		ui.Text(c, val).FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c)).SingleLine()
-		ui.Icon(c, IconChevronRight()).Size(IconSM, IconSM).TextColor(ThemeSecondaryText(c))
+func (l linkControl) renderValue(s setting, val func() string) {
+	ui.Row().Key(s.ID+"-link-body").Style(style.Align(style.Center), style.Gap(Space1)).Children(func() {
+		ui.Text(val).Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
+		ui.Icon(IconChevronRight()).Style(style.Width(IconSM), style.Height(IconSM), style.TextColor(style.Palette.TextMuted))
 	})
 }
 
@@ -680,11 +881,16 @@ func list(prefix string, rows func(st *SettingsState) []settingListRow) listCont
 	return listControl{prefix: prefix, rows: rows}
 }
 
-func (l listControl) render(c *ui.Context, st *SettingsState, s setting) {
-	ui.Column(c.Key(s.ID + "-list")).Gap(Space0).Children(func() {
-		for _, r := range l.rows(st) {
-			renderSettingRow(c, l.prefix+r.ID, r.Title, func() {})
-		}
+func (l listControl) render(st *SettingsState, s setting) {
+	ui.Column().Key(s.ID + "-list").Style(style.Gap(Space0)).Children(func() {
+		ui.For(func() []settingListRow {
+			st.domainSignal(settingsDomainCfg).Get()
+			return l.rows(st)
+		}, func(r settingListRow) string {
+			return r.ID + "\x00" + r.Title
+		}, func(r settingListRow) {
+			renderSettingRow(l.prefix+r.ID, r.Title, func() {})
+		})
 	})
 }
 
@@ -693,35 +899,35 @@ func (l listControl) render(c *ui.Context, st *SettingsState, s setting) {
 // ---------------------------------------------------------------------------
 
 type customControl struct {
-	renderFn  func(c *ui.Context, st *SettingsState)
+	renderFn  func(st *SettingsState)
 	fullWidth bool
 }
 
 // custom 声明一行完全自定义的内容，由调用方负责绘制。
-func custom(renderFn func(c *ui.Context, st *SettingsState)) customControl {
+func custom(renderFn func(st *SettingsState)) customControl {
 	return customControl{renderFn: renderFn}
 }
 
-func customFullWidth(renderFn func(c *ui.Context, st *SettingsState)) customControl {
+func customFullWidth(renderFn func(st *SettingsState)) customControl {
 	return customControl{renderFn: renderFn, fullWidth: true}
 }
 
-func (cc customControl) render(c *ui.Context, st *SettingsState, s setting) {
+func (cc customControl) render(st *SettingsState, s setting) {
 	if s.Title == "" {
 		// 没有行标题时内容占满整行，不留一列空白去挤压右侧内容。
-		row := ui.Column(c.Key(s.ID))
+		row := ui.Column().Key(s.ID)
 		if !cc.fullWidth {
-			row.Padding(settingsRowPadY, settingsRowPadX)
+			row.Style(style.Padding(settingsRowPadY, settingsRowPadX))
 		}
-		applySettingsRowFocus(c, row, s.ID).Children(func() {
-			cc.renderFn(c, st)
+		applySettingsRowFocus(row, s.ID).Children(func() {
+			cc.renderFn(st)
 		})
 		return
 	}
 	if cc.fullWidth {
 		// 整宽的自定义内容把标题放到上方，避免和内容挤在同一行。
-		renderStackedSettingRow(c, s.ID, s.Title, func() { cc.renderFn(c, st) })
+		renderStackedSettingRow(s.ID, s.Title, func() { cc.renderFn(st) })
 		return
 	}
-	renderSettingRow(c, s.ID, s.Title, func() { cc.renderFn(c, st) })
+	renderSettingRow(s.ID, s.Title, func() { cc.renderFn(st) })
 }

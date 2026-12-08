@@ -54,7 +54,7 @@ func TestExtensionsTab_DefaultOnlySkills(t *testing.T) {
 	st.agentConfLoaded = true
 	st.selectSettingsPage("extensions")
 
-	tt := ui.NewTester(func(c *ui.Context) { renderSettingsDetail(c, st) }, 1000, 2000)
+	tt := ui.NewTester(func() { renderSettingsDetail(st) }, 1000, 2000)
 	tt.Frame()
 
 	for _, label := range []string{"技能", "MCP 服务", "记忆"} {
@@ -85,7 +85,7 @@ func TestExtensionsTab_DefaultOnlySkills(t *testing.T) {
 		}
 	}
 	for _, text := range []string{"折叠大量工具", "记忆后端", "Working Memory 字数上限"} {
-		if tt.HasText(text) {
+		if hasText(tt, text) {
 			t.Errorf("默认技能段不应渲染 %q", text)
 		}
 	}
@@ -104,7 +104,7 @@ func TestExtensionsTab_SwitchTabsAndMotionSettles(t *testing.T) {
 		st.agentConfLoaded = true
 		st.selectSettingsPage("extensions")
 
-		tt := ui.NewTester(func(c *ui.Context) { renderSettingsDetail(c, st) }, 1000, 2400)
+		tt := ui.NewTester(func() { renderSettingsDetail(st) }, 1000, 2400)
 		tt.Frame()
 
 		if err := tt.Click("MCP 服务"); err != nil {
@@ -112,10 +112,10 @@ func TestExtensionsTab_SwitchTabsAndMotionSettles(t *testing.T) {
 		}
 		tt.Advance(DurSnap + 50*time.Millisecond)
 		tt.Frame()
-		if tt.FramePending() {
+		if tt.FrameRequested() {
 			t.Fatal("切换到 MCP 服务后动画未停止")
 		}
-		if _, ok := tt.Find("设置卡片 mcp.custom"); !ok || !tt.HasText("折叠大量工具") {
+		if _, ok := tt.Find("设置卡片 mcp.custom"); !ok || !hasText(tt, "折叠大量工具") {
 			t.Fatalf("切换到 MCP 服务后未渲染 MCP section: %v", tt.Texts())
 		}
 		for _, absent := range []string{"设置卡片 skills.list", "设置卡片 nowledge.memory", "设置卡片 nowledge.spaces", "设置卡片 advanced.memory"} {
@@ -129,16 +129,16 @@ func TestExtensionsTab_SwitchTabsAndMotionSettles(t *testing.T) {
 		}
 		tt.Advance(DurSnap + 50*time.Millisecond)
 		tt.Frame()
-		if tt.FramePending() {
+		if tt.FrameRequested() {
 			t.Fatal("切换到记忆后动画未停止")
 		}
-		if _, ok := tt.Find("设置卡片 nowledge.memory"); !ok || !tt.HasText("记忆后端") {
+		if _, ok := tt.Find("设置卡片 nowledge.memory"); !ok || !hasText(tt, "记忆后端") {
 			t.Fatalf("切换到记忆后未渲染 nowledgeSections: %v", tt.Texts())
 		}
-		if _, ok := tt.Find("设置卡片 nowledge.spaces"); !ok || !tt.HasText("项目记忆空间") {
+		if _, ok := tt.Find("设置卡片 nowledge.spaces"); !ok || !hasText(tt, "项目记忆空间") {
 			t.Fatalf("切换到记忆后未渲染 nowledge.spaces: %v", tt.Texts())
 		}
-		if _, ok := tt.Find("设置卡片 advanced.memory"); !ok || !tt.HasText("高级设置") {
+		if _, ok := tt.Find("设置卡片 advanced.memory"); !ok || !hasText(tt, "高级设置") {
 			t.Fatalf("切换到记忆后未渲染 advancedMemory: %v", tt.Texts())
 		}
 		if err := tt.Click("高级设置"); err != nil {
@@ -146,10 +146,10 @@ func TestExtensionsTab_SwitchTabsAndMotionSettles(t *testing.T) {
 		}
 		tt.Advance(DurBase + time.Second)
 		tt.Frame()
-		if tt.FramePending() {
+		if tt.FrameRequested() {
 			t.Fatal("展开高级设置后动画未停止")
 		}
-		if !tt.HasText("Working Memory 字数上限") {
+		if !hasText(tt, "Working Memory 字数上限") {
 			t.Fatalf("展开高级设置后未渲染 Working Memory 字数上限: %v", tt.Texts())
 		}
 		for _, absent := range []string{"设置卡片 skills.list", "设置卡片 mcp.custom"} {
@@ -163,7 +163,7 @@ func TestExtensionsTab_SwitchTabsAndMotionSettles(t *testing.T) {
 		}
 		tt.Advance(DurSnap + 50*time.Millisecond)
 		tt.Frame()
-		if tt.FramePending() {
+		if tt.FrameRequested() {
 			t.Fatal("切回技能后动画未停止")
 		}
 		if _, ok := tt.Find("设置卡片 skills.list"); !ok {
@@ -182,7 +182,7 @@ func TestExtensionsTab_SwitchTabsAndMotionSettles(t *testing.T) {
 		st.agentConfLoaded = true
 		st.selectSettingsPage("extensions")
 
-		tt := ui.NewTesterWith(func(c *ui.Context) { renderPageExtensions(c, st) }, 1000, 2000, ui.TesterOptions{
+		tt := ui.NewTesterWith(func() { renderPageExtensions(st) }, 1000, 2000, ui.TesterOptions{
 			Preferences: ui.Preferences{ReduceMotion: true},
 		})
 		tt.Frame()
@@ -190,17 +190,21 @@ func TestExtensionsTab_SwitchTabsAndMotionSettles(t *testing.T) {
 		if err := tt.Click("MCP 服务"); err != nil {
 			t.Fatalf("点击 MCP 服务失败: %v", err)
 		}
-		if tt.FramePending() {
+		if tt.FrameRequested() {
 			t.Fatal("ReduceMotion 开启时切换到 MCP 服务不应请求后续帧")
 		}
 		if _, ok := tt.Find("设置卡片 mcp.custom"); !ok {
 			t.Fatalf("切换到 MCP 服务后未渲染 MCP 卡片: %v", tt.Texts())
 		}
 
+		// 预置加载完成状态，避免 FrameRequested 把异步刷新误计为动效帧。
+		spacePage := getNowledgeSpacePageState(st)
+		spacePage.loaded = true
+		spacePage.load = nil
 		if err := tt.Click("记忆"); err != nil {
 			t.Fatalf("点击记忆失败: %v", err)
 		}
-		if tt.FramePending() {
+		if tt.FrameRequested() {
 			t.Fatal("ReduceMotion 开启时切换到记忆不应请求后续帧")
 		}
 		if _, ok := tt.Find("设置卡片 nowledge.memory"); !ok {
@@ -217,7 +221,7 @@ func TestExtensionsTab_SearchJumpAutoSwitches(t *testing.T) {
 	st.open = true
 	st.agentConfLoaded = true
 
-	tt := ui.NewTester(func(c *ui.Context) { renderSettingsDetail(c, st) }, 1000, 2400)
+	tt := ui.NewTester(func() { renderSettingsDetail(st) }, 1000, 2400)
 
 	findHit := func(query, wantID string) settingsItemHit {
 		for _, hit := range matchVisibleSettingsItemsIn(st, query, settingsItems()) {
@@ -235,7 +239,7 @@ func TestExtensionsTab_SearchJumpAutoSwitches(t *testing.T) {
 	if st.currentPage != "extensions" || st.extensionsTab != extensionsTabMCP {
 		t.Fatalf("命中 MCP 行后 page=%q tab=%v", st.currentPage, st.extensionsTab)
 	}
-	if !tt.HasText("折叠大量工具") {
+	if !hasText(tt, "折叠大量工具") {
 		t.Fatalf("命中 MCP 行后未渲染目标行: %v", tt.Texts())
 	}
 	if _, ok := tt.Find("设置卡片 skills.list"); ok {
@@ -248,7 +252,7 @@ func TestExtensionsTab_SearchJumpAutoSwitches(t *testing.T) {
 	if st.currentPage != "extensions" || st.extensionsTab != extensionsTabMemory {
 		t.Fatalf("命中记忆行后 page=%q tab=%v", st.currentPage, st.extensionsTab)
 	}
-	if !tt.HasText("同步编排子代理会话") {
+	if !hasText(tt, "同步编排子代理会话") {
 		t.Fatalf("命中记忆行后未渲染目标行: %v", tt.Texts())
 	}
 	if _, ok := tt.Find("设置卡片 mcp.custom"); ok {
@@ -261,8 +265,9 @@ func TestExtensionsTab_SearchJumpAutoSwitches(t *testing.T) {
 	st.jumpToItemID = "row-mcp-fold-tools"
 	st.highlightItemID = ""
 	st.mu.Unlock()
+	st.publish(settingsDomainShell, settingsDomainPage)
 	tt.Frame()
-	if st.extensionsTab != extensionsTabMCP || !tt.HasText("折叠大量工具") {
+	if st.extensionsTab != extensionsTabMCP || !hasText(tt, "折叠大量工具") {
 		t.Fatalf("jumpToItemID 未在渲染前切到 MCP 段: tab=%v", st.extensionsTab)
 	}
 
@@ -271,8 +276,9 @@ func TestExtensionsTab_SearchJumpAutoSwitches(t *testing.T) {
 	st.jumpToItemID = ""
 	st.highlightItemID = "row-nowledge-working-memory-budget"
 	st.mu.Unlock()
+	st.publish(settingsDomainShell, settingsDomainPage)
 	tt.Frame()
-	if st.extensionsTab != extensionsTabMemory || !tt.HasText("Working Memory 字数上限") {
+	if st.extensionsTab != extensionsTabMemory || !hasText(tt, "Working Memory 字数上限") {
 		t.Fatalf("highlightItemID 未在渲染前切到记忆段: tab=%v", st.extensionsTab)
 	}
 }
@@ -291,9 +297,9 @@ func TestExtensionsTab_ManualSwitchDuringHighlight(t *testing.T) {
 	st.highlightStartedAt = startedAt
 	st.mu.Unlock()
 
-	tt := ui.NewTester(func(c *ui.Context) { renderSettingsDetail(c, st) }, 1000, 2400)
+	tt := ui.NewTester(func() { renderSettingsDetail(st) }, 1000, 2400)
 	tt.Frame()
-	if st.extensionsTab != extensionsTabMCP || !tt.HasText("折叠大量工具") {
+	if st.extensionsTab != extensionsTabMCP || !hasText(tt, "折叠大量工具") {
 		t.Fatalf("高亮 MCP 行时应切到 MCP 段: tab=%v", st.extensionsTab)
 	}
 
@@ -333,7 +339,7 @@ func TestExtensionsTab_LegacyDeepLinks(t *testing.T) {
 		t.Run(tc.legacy, func(t *testing.T) {
 			st := NewSettingsState(settingsTestDir(t), nil, nil)
 			st.agentConfLoaded = true
-			tt := ui.NewTester(func(c *ui.Context) { renderSettingsDetail(c, st) }, 1000, 2400)
+			tt := ui.NewTester(func() { renderSettingsDetail(st) }, 1000, 2400)
 			st.OpenPage(tc.legacy)
 			tt.Frame()
 			if st.currentPage != "extensions" || st.extensionsTab != tc.wantTab {
@@ -350,6 +356,7 @@ func TestExtensionsTab_LegacyDeepLinks(t *testing.T) {
 }
 
 func TestSettingsExtensionsScopeFilter(t *testing.T) {
+	setAppReduceMotion(t, true)
 	home := testenv.TempHome(t)
 	dataDir := settingsTestDir(t)
 	dirA := t.TempDir()
@@ -397,27 +404,27 @@ func TestSettingsExtensionsScopeFilter(t *testing.T) {
 	st.open = true
 	st.currentPage = "extensions"
 
-	tt := ui.NewTester(func(c *ui.Context) { renderSettingsDetail(c, st) }, 1000, 4000)
+	tt := ui.NewTester(func() { renderSettingsDetail(st) }, 1000, 4000)
 
 	// 默认「全部范围」：显示全局分组和有内容的项目分组，隐藏空项目分组，作用域写在行副标题里。
 	waitFor(t, tt, func() bool {
 		return !st.anyAgentConfLoading() &&
-			tt.HasText("全局技能 (1)") &&
-			tt.HasText("global-ext-skill") &&
-			tt.HasText("全局 · Claude") &&
-			tt.HasText("项目 · ProjectA (1)") &&
-			tt.HasText("skill-alpha") &&
-			tt.HasText("项目 · ProjectA · Claude") &&
-			tt.HasText("项目 · ProjectB (1)") &&
-			tt.HasText("skill-beta") &&
-			tt.HasText("项目 · ProjectB · Claude")
+			hasText(tt, "全局技能 (1)") &&
+			hasText(tt, "global-ext-skill") &&
+			hasText(tt, "全局 · Claude") &&
+			hasText(tt, "项目 · ProjectA (1)") &&
+			hasText(tt, "skill-alpha") &&
+			hasText(tt, "项目 · ProjectA · Claude") &&
+			hasText(tt, "项目 · ProjectB (1)") &&
+			hasText(tt, "skill-beta") &&
+			hasText(tt, "项目 · ProjectB · Claude")
 	})
-	if tt.HasText("项目 · ProjectEmpty (0)") || tt.HasText("暂无项目技能") {
+	if hasText(tt, "项目 · ProjectEmpty (0)") || hasText(tt, "暂无项目技能") {
 		t.Fatalf("全部范围下不应显示空项目分组或空态: %v", tt.Texts())
 	}
 
 	// 选「仅全局」后，只剩全局分组。
-	if err := tt.Click("全部范围"); err != nil {
+	if err := tt.Click("按范围筛选"); err != nil {
 		t.Fatalf("打开范围筛选下拉框失败: %v", err)
 	}
 	tt.Frame()
@@ -425,24 +432,24 @@ func TestSettingsExtensionsScopeFilter(t *testing.T) {
 		t.Fatalf("选择仅全局失败: %v", err)
 	}
 	tt.Frame()
-	if !tt.HasText("全局技能 (1)") || !tt.HasText("global-ext-skill") {
+	if !hasText(tt, "全局技能 (1)") || !hasText(tt, "global-ext-skill") {
 		t.Fatalf("选仅全局后缺少全局分组: %v", tt.Texts())
 	}
 	for _, hidden := range []string{"项目 · ProjectA (1)", "项目 · ProjectB (1)", "skill-alpha", "skill-beta"} {
-		if tt.HasText(hidden) {
+		if hasText(tt, hidden) {
 			t.Fatalf("选仅全局后不应再显示 %q: %v", hidden, tt.Texts())
 		}
 	}
 
 	// 切回「全部范围」并在扩展页关闭 B 项目的技能：写入 B 的目录，不影响 A。
-	if err := tt.Click("仅全局"); err != nil {
+	if err := tt.Click("按范围筛选"); err != nil {
 		t.Fatalf("打开范围筛选下拉框失败: %v", err)
 	}
 	tt.Frame()
 	if err := tt.Click("全部范围"); err != nil {
 		t.Fatalf("切回全部范围失败: %v", err)
 	}
-	waitFor(t, tt, func() bool { return tt.HasText("skill-beta") })
+	waitFor(t, tt, func() bool { return hasText(tt, "skill-beta") })
 
 	if err := tt.Click("切换skill-beta"); err != nil {
 		t.Fatalf("切换 B 项目技能失败: %v", err)
@@ -456,30 +463,33 @@ func TestSettingsExtensionsScopeFilter(t *testing.T) {
 		t.Fatalf("切到 MCP 页签失败: %v", err)
 	}
 	waitFor(t, tt, func() bool {
-		return tt.HasText("全局 MCP 服务 (1)") &&
-			tt.HasText("global-ext-mcp") &&
-			tt.HasText("mcode · 全局") &&
-			tt.HasText("项目 · ProjectB (1)") &&
-			tt.HasText("proj-b-mcp") &&
-			tt.HasText("mcode · 项目 · ProjectB")
+		return hasText(tt, "全局 MCP 服务 (1)") &&
+			hasText(tt, "global-ext-mcp") &&
+			hasText(tt, "mcode · 全局") &&
+			hasText(tt, "项目 · ProjectB (1)") &&
+			hasText(tt, "proj-b-mcp") &&
+			hasText(tt, "mcode · 项目 · ProjectB")
 	})
-	if err := tt.Click("全部范围"); err != nil {
+	if err := tt.Click("按范围筛选"); err != nil {
 		t.Fatalf("打开 MCP 范围筛选失败: %v", err)
 	}
+	waitFor(t, tt, func() bool { _, ok := tt.Find("仅全局"); return ok })
+	// 模拟扩展扫描完成时发布的刷新，确认打开的菜单仍可选择。
+	st.publish(settingsDomainSkills)
 	tt.Frame()
 	if err := tt.Click("仅全局"); err != nil {
-		t.Fatalf("MCP 选仅全局失败: %v", err)
+		t.Fatalf("扩展扫描刷新后 MCP 选仅全局失败: %v", err)
 	}
 	tt.Frame()
-	if !tt.HasText("global-ext-mcp") || tt.HasText("proj-b-mcp") {
+	if !hasText(tt, "global-ext-mcp") || hasText(tt, "proj-b-mcp") {
 		t.Fatalf("MCP 选仅全局后结果不符: %v", tt.Texts())
 	}
 
 	// 切到记忆页签并切回「全部范围」，验证范围筛选与项目记忆空间数量标题。
-	if err := tt.Click("仅全局"); err != nil {
+	if err := tt.Click("按范围筛选"); err != nil {
 		t.Fatalf("打开 MCP 范围筛选失败: %v", err)
 	}
-	tt.Frame()
+	waitFor(t, tt, func() bool { _, ok := tt.Find("全部范围"); return ok })
 	if err := tt.Click("全部范围"); err != nil {
 		t.Fatalf("MCP 切回全部范围失败: %v", err)
 	}
@@ -488,9 +498,9 @@ func TestSettingsExtensionsScopeFilter(t *testing.T) {
 		t.Fatalf("切到记忆页签失败: %v", err)
 	}
 	waitFor(t, tt, func() bool {
-		return tt.HasText("全局记忆设置") && tt.HasText("项目记忆空间 (3)")
+		return hasText(tt, "全局记忆设置") && hasText(tt, "项目记忆空间 (3)")
 	})
-	if err := tt.Click("全部范围"); err != nil {
+	if err := tt.Click("按范围筛选"); err != nil {
 		t.Fatalf("打开记忆范围筛选失败: %v", err)
 	}
 	tt.Frame()
@@ -498,7 +508,7 @@ func TestSettingsExtensionsScopeFilter(t *testing.T) {
 		t.Fatalf("记忆页签选择 ProjectA 失败: %v", err)
 	}
 	tt.Frame()
-	if tt.HasText("全局记忆设置") || !tt.HasText("项目记忆空间 (1)") || !tt.HasText("ProjectA") || tt.HasText("ProjectB") {
+	if hasText(tt, "全局记忆设置") || !hasText(tt, "项目记忆空间 (1)") || !hasText(tt, "ProjectA") || hasText(tt, "ProjectB") {
 		t.Fatalf("记忆页签筛选 ProjectA 后结果不符: %v", tt.Texts())
 	}
 
@@ -511,7 +521,7 @@ func TestSettingsExtensionsScopeFilter(t *testing.T) {
 		st.mu.Lock()
 		ready := !st.agentConfLoading && st.agentConfProjectDir == dirB
 		st.mu.Unlock()
-		return ready && tt.HasText("skill-beta") && !tt.HasText("skill-alpha")
+		return ready && hasText(tt, "skill-beta") && !hasText(tt, "skill-alpha")
 	})
 	st.mu.Lock()
 	var foundDisabled bool
@@ -571,9 +581,9 @@ func TestExtensionsNoDuplicateScanOnRender(t *testing.T) {
 	st.open = true
 	st.currentPage = "extensions"
 
-	tt := ui.NewTester(func(c *ui.Context) { renderSettingsDetail(c, st) }, 1000, 3000)
+	tt := ui.NewTester(func() { renderSettingsDetail(st) }, 1000, 3000)
 	waitFor(t, tt, func() bool {
-		return tt.HasText("skill-a") && tt.HasText("skill-b") && !st.anyAgentConfLoading()
+		return hasText(tt, "skill-a") && hasText(tt, "skill-b") && !st.anyAgentConfLoading()
 	})
 
 	beforeA, beforeB, beforeG := scansA.Load(), scansB.Load(), scansGlobal.Load()
@@ -631,11 +641,11 @@ func TestProjectSkillsJumpToExtensions(t *testing.T) {
 		st.extensionsTab = extensionsTabMemory
 		st.mu.Unlock()
 
-		tt := ui.NewTesterWith(func(c *ui.Context) { renderSettingsDetail(c, st) }, 1000, 3000, ui.TesterOptions{
+		tt := ui.NewTesterWith(func() { renderSettingsDetail(st) }, 1000, 3000, ui.TesterOptions{
 			Preferences: ui.Preferences{ReduceMotion: reduce},
 		})
 		waitFor(t, tt, func() bool {
-			return tt.HasText("jump-skill-b") && tt.HasText("在扩展页集中看 →")
+			return hasText(tt, "jump-skill-b") && hasText(tt, "在扩展页集中看 →")
 		})
 		return st, tt
 	}
@@ -649,15 +659,15 @@ func TestProjectSkillsJumpToExtensions(t *testing.T) {
 			return st.currentPage == "extensions" &&
 				st.extensionsTab == extensionsTabSkills &&
 				st.extensionsScopeFilter == "proj-b" &&
-				tt.HasText("项目 · ProjectB (1)") &&
-				tt.HasText("jump-skill-b")
+				hasText(tt, "项目 · ProjectB (1)") &&
+				hasText(tt, "jump-skill-b")
 		})
-		if tt.HasText("全局技能") || tt.HasText("jump-skill-a") {
+		if hasText(tt, "全局技能") || hasText(tt, "jump-skill-a") {
 			t.Fatalf("跳到扩展页后应只筛选当前项目: %v", tt.Texts())
 		}
 		tt.Advance(DurBase + 50*time.Millisecond)
 		tt.Frame()
-		if tt.FramePending() {
+		if tt.FrameRequested() {
 			t.Fatal("跳转高亮结束后不应继续请求下一帧")
 		}
 		if st.extensionsJumpHighlightProjectID != "" {
@@ -674,10 +684,10 @@ func TestProjectSkillsJumpToExtensions(t *testing.T) {
 			return st.currentPage == "extensions" &&
 				st.extensionsTab == extensionsTabSkills &&
 				st.extensionsScopeFilter == "proj-b" &&
-				tt.HasText("项目 · ProjectB (1)")
+				hasText(tt, "项目 · ProjectB (1)")
 		})
 		tt.Frame()
-		if tt.FramePending() {
+		if tt.FrameRequested() {
 			t.Fatal("ReduceMotion 开启时跳转后不应请求下一帧")
 		}
 		if st.extensionsJumpHighlightProjectID != "" {
@@ -687,6 +697,7 @@ func TestProjectSkillsJumpToExtensions(t *testing.T) {
 }
 
 func TestExtensionsAllScopeHidesEmptyProjects(t *testing.T) {
+	setAppReduceMotion(t, true)
 	home := testenv.TempHome(t)
 	dataDir := settingsTestDir(t)
 	dirSkill := t.TempDir()
@@ -713,16 +724,16 @@ func TestExtensionsAllScopeHidesEmptyProjects(t *testing.T) {
 	st.open = true
 	st.currentPage = "extensions"
 
-	tt := ui.NewTester(func(c *ui.Context) { renderSettingsDetail(c, st) }, 1000, 4000)
+	tt := ui.NewTester(func() { renderSettingsDetail(st) }, 1000, 4000)
 
 	// 技能页签：全部范围只显示有技能的项目分组，隐藏空项目和正在扫描提示。
 	waitFor(t, tt, func() bool {
 		return !st.anyAgentConfLoading() &&
-			tt.HasText("项目 · SkillProj (1)") &&
-			tt.HasText("proj-only-skill")
+			hasText(tt, "项目 · SkillProj (1)") &&
+			hasText(tt, "proj-only-skill")
 	})
 	for _, hidden := range []string{"项目 · MCPProj (0)", "项目 · EmptyProj (0)", "暂无项目技能", "正在扫描项目…"} {
-		if tt.HasText(hidden) {
+		if hasText(tt, hidden) {
 			t.Fatalf("全部范围下技能页签不应显示 %q: %v", hidden, tt.Texts())
 		}
 	}
@@ -736,7 +747,7 @@ func TestExtensionsAllScopeHidesEmptyProjects(t *testing.T) {
 		t.Fatalf("选择 EmptyProj 失败: %v", err)
 	}
 	tt.Frame()
-	if !tt.HasText("项目 · EmptyProj (0)") || !tt.HasText("暂无项目技能") {
+	if !hasText(tt, "项目 · EmptyProj (0)") || !hasText(tt, "暂无项目技能") {
 		t.Fatalf("单项目筛选后应显示 EmptyProj 分组与紧凑空态: %v", tt.Texts())
 	}
 
@@ -754,11 +765,11 @@ func TestExtensionsAllScopeHidesEmptyProjects(t *testing.T) {
 	}
 	waitFor(t, tt, func() bool {
 		return !st.anyAgentConfLoading() &&
-			tt.HasText("项目 · MCPProj (1)") &&
-			tt.HasText("proj-only-mcp")
+			hasText(tt, "项目 · MCPProj (1)") &&
+			hasText(tt, "proj-only-mcp")
 	})
 	for _, hidden := range []string{"项目 · SkillProj (0)", "项目 · EmptyProj (0)", "暂无项目级 MCP 服务", "正在扫描项目…"} {
-		if tt.HasText(hidden) {
+		if hasText(tt, hidden) {
 			t.Fatalf("全部范围下 MCP 页签不应显示 %q: %v", hidden, tt.Texts())
 		}
 	}
@@ -772,7 +783,7 @@ func TestExtensionsAllScopeHidesEmptyProjects(t *testing.T) {
 		t.Fatalf("MCP 选择 EmptyProj 失败: %v", err)
 	}
 	tt.Frame()
-	if !tt.HasText("项目 · EmptyProj (0)") || !tt.HasText("暂无项目级 MCP 服务") {
+	if !hasText(tt, "项目 · EmptyProj (0)") || !hasText(tt, "暂无项目级 MCP 服务") {
 		t.Fatalf("单项目筛选后应显示 EmptyProj 分组与紧凑空态: %v", tt.Texts())
 	}
 }

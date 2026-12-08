@@ -7,17 +7,18 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
 )
 
 func TestSettingsMagpieHub_EmptyState(t *testing.T) {
 	tt, _ := magpiePageWithFake(t, NewFakeClient(), false)
 	for _, text := range []string{"接口地址（BaseURL）", "密钥（API Key）", "连接"} {
-		if !tt.HasText(text) {
+		if !hasText(tt, text) {
 			t.Fatalf("缺少 %q: %v", text, tt.Texts())
 		}
 	}
 	for _, text := range []string{"智能体路由", "人设", "添加网关"} {
-		if tt.HasText(text) {
+		if hasText(tt, text) {
 			t.Fatalf("未连接时不应显示 %q", text)
 		}
 	}
@@ -34,7 +35,7 @@ func TestSettingsMagpieHub_GatewayStatus(t *testing.T) {
 	fake.SetPiMagpieEndpoints([]PiMagpieEndpoint{{ID: "ok", Models: []PiMagpieModel{{ID: "alpha"}, {ID: "beta"}}}, {ID: "err", Err: "connection refused"}})
 	tt, _ := magpiePageWithFake(t, fake, false)
 	for _, text := range []string{"已连接 · 2 个模型", "未启用", "连接失败：connection refused", "未设置 API Key"} {
-		if !tt.HasText(text) {
+		if !hasText(tt, text) {
 			t.Fatalf("缺少状态 %q: %v", text, tt.Texts())
 		}
 	}
@@ -64,7 +65,7 @@ func TestSettingsMagpieHub_PersonaAndQuota(t *testing.T) {
 	if id, _ := settingsTreeSheetState(st); id != "magpie-gateway" {
 		t.Fatalf("面板未打开: %q", id)
 	}
-	waitMagpie(t, tt, func() bool { return tt.HasText("菜单栏额度") && tt.HasText("刷新供应商") })
+	waitMagpie(t, tt, func() bool { return hasText(tt, "菜单栏额度") && hasText(tt, "刷新供应商") })
 	waitMagpie(t, tt, func() bool {
 		st.mu.Lock()
 		defer st.mu.Unlock()
@@ -129,16 +130,15 @@ func TestSettingsMagpieHub_AgentRowsInlineRoute(t *testing.T) {
 		agent, title := agent, title
 		waitMagpie(t, tt, func() bool {
 			_, known := magpieAgentRouteValue(st, agent)
-			return known && tt.HasText(title)
+			return known && hasText(tt, title)
 		})
 	}
-	if tt.HasText("Cline") {
+	if hasText(tt, "Cline") {
 		t.Fatalf("页面不应再有 Cline 行: %v", tt.Texts())
 	}
 	for _, option := range []string{"直连", "仅 mcode", "全局"} {
-		// 每个分段选项在 Texts() 里出现两次（无障碍标签 + 文本），三个智能体合计 6 次。
-		if count := countExactText(tt.Texts(), option); count != 6 {
-			t.Fatalf("三个智能体都应有 %s，实际 %d: %v", option, count, tt.Texts())
+		if count := countMagpieRouteSegments(tt, option); count != 3 {
+			t.Fatalf("三个智能体都应有 %s，实际 %d: %v", option, count, tt.AccessAll())
 		}
 	}
 	for _, title := range []string{"Claude", "Codex", "pi"} {
@@ -146,6 +146,20 @@ func TestSettingsMagpieHub_AgentRowsInlineRoute(t *testing.T) {
 			t.Fatalf("缺少 %s 的路由控件: %v", title, tt.Texts())
 		}
 	}
+}
+
+func countMagpieRouteSegments(tt *ui.Tester, option string) int {
+	count := 0
+	for _, node := range tt.AccessAll() {
+		if node.Role == ui.RoleRadio && node.Name == option {
+			count++
+		}
+	}
+	return count
+}
+
+func magpieGatewayModelInputLabel() string {
+	return locale.T("setExtEditItem", "name", locale.T("setExtGatewayDefaultModel"))
 }
 
 func TestSettingsMagpieHub_CodexRowShowsGlobalMode(t *testing.T) {
@@ -158,11 +172,11 @@ func TestSettingsMagpieHub_CodexRowShowsGlobalMode(t *testing.T) {
 	tt, st := magpiePageWithFake(t, fake, true)
 	waitMagpie(t, tt, func() bool {
 		value, known := magpieAgentRouteValue(st, "codex")
-		return known && value == "全局" && tt.HasText("Codex")
+		return known && value == "全局" && hasText(tt, "Codex")
 	})
 	// 漂移状态与操作内嵌在 Codex 行的路由区块里。
 	waitMagpie(t, tt, func() bool {
-		return tt.HasText("配置被改动：model") && tt.HasText("重新写入") && tt.HasText("保留我的修改")
+		return hasText(tt, "配置被改动：model") && hasText(tt, "重新写入") && hasText(tt, "保留我的修改")
 	})
 }
 
@@ -172,9 +186,9 @@ func TestSettingsMagpieHub_ClaudeSnapshot(t *testing.T) {
 	tt, st := magpiePageWithFake(t, fake, true)
 	waitMagpie(t, tt, func() bool {
 		value, known := magpieAgentRouteValue(st, "claude")
-		return known && value == "全局" && tt.HasText("Claude")
+		return known && value == "全局" && hasText(tt, "Claude")
 	})
-	waitMagpie(t, tt, func() bool { return tt.HasText("配置文件不存在：/tmp/claude-settings.json") })
+	waitMagpie(t, tt, func() bool { return hasText(tt, "配置文件不存在：/tmp/claude-settings.json") })
 }
 
 func TestSettingsMagpieHub_GatewayMoreMenu(t *testing.T) {
@@ -184,11 +198,13 @@ func TestSettingsMagpieHub_GatewayMoreMenu(t *testing.T) {
 	if err := tt.Click("打开 测试网关"); err != nil {
 		t.Fatal(err)
 	}
-	waitMagpie(t, tt, func() bool { return tt.HasText("启用 测试网关") && tt.HasText("删除") && tt.HasText("刷新") })
+	waitMagpie(t, tt, func() bool {
+		return hasText(tt, "启用 测试网关") && hasText(tt, "删除") && hasText(tt, "刷新")
+	})
 	if err := tt.Click("删除"); err != nil {
 		t.Fatal(err)
 	}
-	waitMagpie(t, tt, func() bool { return tt.HasText("确认删除") })
+	waitMagpie(t, tt, func() bool { return hasText(tt, "确认删除") })
 	fake.mu.Lock()
 	count := len(fake.deleteCustomEndpointCalls)
 	fake.mu.Unlock()
@@ -261,17 +277,17 @@ func TestMagpieGatewaySheetBody_SaveKeepsKey(t *testing.T) {
 	st := NewSettingsState(settingsTestDir(t), nil, newChatState(&catalogRefreshWatchClient{Client: fake}))
 	st.endpoints.loaded = true
 	st.endpoints.endpoints = []CustomEndpoint{gw}
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Children(func() {
-			renderMagpieGatewaySheetBody(c, st, "gw")
-			ui.Row(c).Children(func() { renderMagpieGatewaySheetFooter(c, st) })
+	tt := ui.NewTester(func() {
+		ui.Column().Children(func() {
+			renderMagpieGatewaySheetBody(st, "gw")
+			ui.Row().Children(func() { renderMagpieGatewaySheetFooter(st) })
 		})
 	}, 1200, 4000)
 	if err := tt.Click("网关名称"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Type("新名称")
-	if err := tt.Click("编辑网关默认模型"); err != nil {
+	if err := tt.Click(magpieGatewayModelInputLabel()); err != nil {
 		t.Fatal(err)
 	}
 	tt.Type("magpie-model")
@@ -295,12 +311,12 @@ func TestMagpieGatewaySheetBody_SaveKeepsKey(t *testing.T) {
 type magpieGatewaySaveErrClient struct {
 	*FakeClient
 	err       error
-	saveCalls int
+	saveCalls []CustomEndpoint
 }
 
-func (c *magpieGatewaySaveErrClient) SaveCustomEndpoint(_ context.Context, _ CustomEndpoint, _, _ string) (CustomEndpoint, error) {
+func (c *magpieGatewaySaveErrClient) SaveCustomEndpoint(_ context.Context, ep CustomEndpoint, _, _ string) (CustomEndpoint, error) {
 	c.FakeClient.mu.Lock()
-	c.saveCalls++
+	c.saveCalls = append(c.saveCalls, ep)
 	c.FakeClient.mu.Unlock()
 	return CustomEndpoint{}, c.err
 }
@@ -324,20 +340,13 @@ func TestMagpieGatewayToggleSave_KeepsToggledEnabled(t *testing.T) {
 			st.endpoints.endpoints = []CustomEndpoint{gw}
 			st.mu.Unlock()
 			openMagpieGatewaySheet(st, "gw")
-			tt := ui.NewTester(func(c *ui.Context) {
-				if id, _ := settingsTreeSheetState(st); id == "magpie-gateway" {
-					ui.Column(c).Children(func() {
-						renderMagpieGatewaySheetBody(c, st, "gw")
-						ui.Row(c).Children(func() { renderMagpieGatewaySheetFooter(c, st) })
-					})
-				}
-			}, 1200, 4000)
-			waitMagpie(t, tt, func() bool { return tt.HasText("切换启用 测试网关") })
+			tt := ui.NewTester(func() { renderActiveSettingsTreeSheet(st) }, 1200, 4000)
+			waitFor(t, tt, func() bool { return hasText(tt, "切换启用 测试网关") })
 			if err := tt.Click("网关名称"); err != nil {
 				t.Fatal(err)
 			}
 			tt.Type(" 草稿")
-			if err := tt.Click("编辑网关默认模型"); err != nil {
+			if err := tt.Click(magpieGatewayModelInputLabel()); err != nil {
 				t.Fatal(err)
 			}
 			tt.Type("draft-model")
@@ -397,6 +406,7 @@ func TestMagpieGatewayToggleSave_KeepsToggledEnabled(t *testing.T) {
 				return st.endpoints.editing && st.endpoints.editID == "gw" && st.endpoints.editEnabled == tc.target &&
 					len(st.endpoints.endpoints) == 1 && st.endpoints.endpoints[0].Enabled == tc.target
 			})
+			assertMagpieGatewaySwitch(t, tt, formSaved.Name, tc.target)
 		})
 	}
 }
@@ -411,18 +421,18 @@ func TestMagpieGatewayToggleSave_RollbackOnFailure(t *testing.T) {
 	st.endpoints.loaded = true
 	st.endpoints.endpoints = []CustomEndpoint{gw}
 	st.mu.Unlock()
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Children(func() {
-			renderMagpieGatewaySheetBody(c, st, "gw")
-			ui.Row(c).Children(func() { renderMagpieGatewaySheetFooter(c, st) })
+	tt := ui.NewTester(func() {
+		ui.Column().Children(func() {
+			renderMagpieGatewaySheetBody(st, "gw")
+			ui.Row().Children(func() { renderMagpieGatewaySheetFooter(st) })
 		})
 	}, 1200, 4000)
-	waitMagpie(t, tt, func() bool { return tt.HasText("切换启用 测试网关") })
+	waitMagpie(t, tt, func() bool { return hasText(tt, "切换启用 测试网关") })
 	if err := tt.Click("网关名称"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Type(" 草稿")
-	if err := tt.Click("编辑网关默认模型"); err != nil {
+	if err := tt.Click(magpieGatewayModelInputLabel()); err != nil {
 		t.Fatal(err)
 	}
 	tt.Type("draft-model")
@@ -431,12 +441,18 @@ func TestMagpieGatewayToggleSave_RollbackOnFailure(t *testing.T) {
 	}
 	waitMagpie(t, tt, func() bool {
 		client.mu.Lock()
-		calls := client.saveCalls
+		calls := len(client.saveCalls)
 		client.mu.Unlock()
 		st.mu.Lock()
 		defer st.mu.Unlock()
 		return calls == 1 && !st.endpoints.toggling
 	})
+	client.mu.Lock()
+	saved := client.saveCalls[0]
+	client.mu.Unlock()
+	if saved.ID != gw.ID || saved.Enabled {
+		t.Fatalf("应请求停用网关 %q，实际 ID=%q enabled=%v", gw.ID, saved.ID, saved.Enabled)
+	}
 	st.mu.Lock()
 	draftEnabled, draftName, draftModel := st.endpoints.editEnabled, st.endpoints.editName, st.endpoints.editModel
 	listEnabled := st.endpoints.endpoints[0].Enabled
@@ -447,6 +463,16 @@ func TestMagpieGatewayToggleSave_RollbackOnFailure(t *testing.T) {
 	if !strings.Contains(draftName, "草稿") || draftModel != "draft-model" {
 		t.Fatalf("切换失败重置了草稿: name=%q model=%q", draftName, draftModel)
 	}
+	assertMagpieGatewaySwitch(t, tt, gw.Name, true)
+}
+
+func assertMagpieGatewaySwitch(t *testing.T, tt *ui.Tester, name string, on bool) {
+	t.Helper()
+	label := locale.T("setCoreToggleLabel", "title", locale.T("setExtEnableItem", "name", name))
+	waitFor(t, tt, func() bool {
+		node, ok := tt.AccessNamed(label)
+		return ok && !node.Disabled && node.Checked == on
+	})
 }
 
 func TestCustomEndpointToggle_LeavesOtherDraftUntouched(t *testing.T) {
@@ -465,7 +491,7 @@ func TestCustomEndpointToggle_LeavesOtherDraftUntouched(t *testing.T) {
 	st.mu.Unlock()
 	beforeRefresh := catalogRefreshCount(st)
 	toggleCustomEndpointEnabled(st, a, false)
-	tt := ui.NewTester(func(c *ui.Context) {}, 100, 100)
+	tt := ui.NewTester(func() {}, 100, 100)
 	waitMagpie(t, tt, func() bool {
 		fake.mu.Lock()
 		saves := len(fake.saveCustomEndpointCalls)

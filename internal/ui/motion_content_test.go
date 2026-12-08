@@ -5,21 +5,22 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 func TestMotionContentReducedAttachment(t *testing.T) {
 	setAppReduceMotion(t, true)
-	show := false
-	tester := ui.NewTesterWith(func(c *ui.Context) {
-		ui.Column(c.Key("attachment-shell")).Fill().Children(func() {
-			if show {
-				renderImageAttachmentCard(c, &chatState{}, composerAttachment{LocalID: "motion-content", Name: "图片"}, false)
-			}
+	show := ui.NewSignal(false)
+	tester := ui.NewTesterWith(func() {
+		ui.Column().Key("attachment-shell").Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			ui.Show(show, func() {
+				renderImageAttachmentCard(&chatState{}, composerAttachment{LocalID: "motion-content", Name: "图片"}, false)
+			})
 		})
-	}, 200, 100, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	}, 200, 100, ui.TesterOptions{ReduceMotion: true})
 	empty := append([]byte(nil), tester.Image().Pix...)
-	show = true
+	show.Set(true)
 	tester.Frame()
 	first := append([]byte(nil), tester.Image().Pix...)
 	if bytes.Equal(empty, first) {
@@ -34,27 +35,22 @@ func TestMotionContentReducedAttachment(t *testing.T) {
 func TestMotionContentReducedNumber(t *testing.T) {
 	setAppReduceMotion(t, true)
 	const key = "motion-content-reduced-number"
-	t.Cleanup(func() {
-		rollingNumbers.mu.Lock()
-		delete(rollingNumbers.items, key)
-		rollingNumbers.mu.Unlock()
-	})
-	value := 9
-	tester := ui.NewTesterWith(func(c *ui.Context) {
-		rollingNumber(c, key, value)
-	}, 200, 100, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	value := ui.NewSignal(9)
+	tester := ui.NewTesterWith(func() {
+		rollingNumber(key, value.Get)
+	}, 200, 100, ui.TesterOptions{ReduceMotion: true})
 	for _, tc := range []struct {
 		value int
 		label string
 		old   string
 	}{{10, "10", "9"}, {9, "9", "0"}, {-2, "-2", "9"}} {
-		value = tc.value
+		value.Set(tc.value)
 		tester.Frame()
 		if _, ok := tester.Find(tc.label); !ok || rollingLabelShown(tester, tc.old) {
 			t.Fatalf("减少动效应只显示终值 %s：%q", tc.label, tester.Texts())
 		}
 		tester.Frame()
-		if tester.FramePending() {
+		if tester.FrameRequested() {
 			t.Fatal("减少动效下数字不应持续排帧")
 		}
 	}
@@ -62,39 +58,34 @@ func TestMotionContentReducedNumber(t *testing.T) {
 
 func TestMotionContentNumberAnimation(t *testing.T) {
 	const key = "motion-content-normal-number"
-	t.Cleanup(func() {
-		rollingNumbers.mu.Lock()
-		delete(rollingNumbers.items, key)
-		rollingNumbers.mu.Unlock()
-	})
-	value := 9
-	tester := ui.NewTester(func(c *ui.Context) {
-		rollingNumber(c, key, value)
+	value := ui.NewSignal(9)
+	tester := ui.NewTester(func() {
+		rollingNumber(key, value.Get)
 	}, 200, 100)
 	tester.Frame()
-	if tester.FramePending() {
+	if tester.FrameRequested() {
 		t.Fatal("首次显示数字不应滚动")
 	}
-	value = 10
+	value.Set(10)
 	tester.Frame()
-	if !rollingLabelShown(tester, "9") || !rollingLabelShown(tester, "0") || !tester.FramePending() {
+	if !rollingLabelShown(tester, "9") || !rollingLabelShown(tester, "0") || !tester.FrameRequested() {
 		t.Fatalf("数字变化应播放滚动：%q", tester.Texts())
 	}
 	tester.Advance(motionRoll + 100*time.Millisecond)
 	tester.Frame()
-	if rollingLabelShown(tester, "9") || tester.FramePending() {
+	if rollingLabelShown(tester, "9") || tester.FrameRequested() {
 		t.Fatalf("滚动结束后不应重播：%q", tester.Texts())
 	}
-	value = 9
+	value.Set(9)
 	tester.Frame()
 	setAppReduceMotion(t, true)
-	tester.SetPreferences(ui.Preferences{ReduceMotion: true})
+	tester.SetReduceMotion(true)
 	tester.Frame()
 	if rollingLabelShown(tester, "0") || !rollingLabelShown(tester, "9") {
 		t.Fatalf("切换减少动效后应立即显示终值：%q", tester.Texts())
 	}
 	tester.Advance(time.Second)
-	if tester.FramePending() {
+	if tester.FrameRequested() {
 		t.Fatal("切换减少动效后数字不应持续排帧")
 	}
 }
@@ -105,17 +96,17 @@ func TestMotionContentReducedOnboarding(t *testing.T) {
 	t.Cleanup(s.close)
 	u := onboardingState(s)
 	u.open = true
-	tester := ui.NewTesterWith(func(c *ui.Context) {
-		renderOnboardingDialog(c, s)
-	}, 800, 700, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	tester := ui.NewTesterWith(func() {
+		renderOnboardingDialog(s)
+	}, 800, 700, ui.TesterOptions{ReduceMotion: true})
 	for _, want := range []string{"欢迎使用 mcode", "Claude", "Codex", "Antigravity", "Magpie"} {
-		if !tester.HasText(want) {
+		if !hasText(tester, want) {
 			t.Fatalf("减少动效下未立即显示 %s", want)
 		}
 	}
 	first := append([]byte(nil), tester.Image().Pix...)
 	tester.Advance(time.Second)
-	if !bytes.Equal(first, tester.Image().Pix) || tester.FramePending() {
+	if !bytes.Equal(first, tester.Image().Pix) || tester.FrameRequested() {
 		t.Fatal("减少动效时引导弹窗应立即到达最终画面且不继续排帧")
 	}
 }

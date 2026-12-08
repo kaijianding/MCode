@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/config"
 )
@@ -14,11 +15,11 @@ func TestSettingsRedesignShell_SwarmIconDistinctFromMagpie(t *testing.T) {
 	if IconSwarm() == IconNetwork() {
 		t.Fatal("IconSwarm 与 IconNetwork 不应指向同一图标")
 	}
-	swarmTT := ui.NewTester(func(c *ui.Context) {
-		ui.Icon(c, IconSwarm()).Size(IconLG, IconLG).TextColor(ThemePrimaryText(c))
+	swarmTT := ui.NewTester(func() {
+		ui.Icon(IconSwarm()).Style(s.Width(IconLG), s.Height(IconLG), s.TextColor(ThemePrimaryText))
 	}, 48, 48)
-	networkTT := ui.NewTester(func(c *ui.Context) {
-		ui.Icon(c, IconNetwork()).Size(IconLG, IconLG).TextColor(ThemePrimaryText(c))
+	networkTT := ui.NewTester(func() {
+		ui.Icon(IconNetwork()).Style(s.Width(IconLG), s.Height(IconLG), s.TextColor(ThemePrimaryText))
 	}, 48, 48)
 	swarmTT.Frame()
 	networkTT.Frame()
@@ -28,29 +29,29 @@ func TestSettingsRedesignShell_SwarmIconDistinctFromMagpie(t *testing.T) {
 }
 
 func TestSettingsRedesignShell_SidebarWidth220(t *testing.T) {
-	for _, winW := range []int{960, 480} {
+	for _, winW := range []float32{960, 480} {
 		st := NewSettingsState(settingsTestDir(t), nil, nil)
 		st.open = true
 		st.currentPage = "appearance"
 
-		tt := ui.NewTester(func(c *ui.Context) {
-			renderSettingsWindow(c, st)
+		tt := ui.NewTester(func() {
+			renderSettingsWindow(st)
 		}, winW, 680)
 		tt.Frame()
 
 		navItem, ok := tt.Find("通用")
 		if !ok {
-			t.Fatalf("winW=%d 找不到侧栏导航项: %v", winW, tt.Texts())
+			t.Fatalf("winW=%.0f 找不到侧栏导航项: %v", winW, tt.Texts())
 		}
 		if navItem.X+navItem.W > 220 {
-			t.Fatalf("winW=%d 侧栏导航项越过 220: %+v", winW, navItem)
+			t.Fatalf("winW=%.0f 侧栏导航项越过 220: %+v", winW, navItem)
 		}
 		detail, ok := tt.Find("设置详情列")
 		if !ok {
-			t.Fatalf("winW=%d 找不到设置详情列", winW)
+			t.Fatalf("winW=%.0f 找不到设置详情列", winW)
 		}
 		if detail.X < 220 {
-			t.Fatalf("winW=%d 详情列起点应不小于 220，实际 %+v", winW, detail)
+			t.Fatalf("winW=%.0f 详情列起点应不小于 220，实际 %+v", winW, detail)
 		}
 		if winW == 480 && detail.X != 220+Space7 {
 			t.Fatalf("winW=480 窄窗下侧栏应保持 220 且详情区左侧保留 24pt 内边距: detail=%+v", detail)
@@ -76,8 +77,8 @@ func TestSettingsRedesignShell_RowMinHeight44(t *testing.T) {
 			},
 		},
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
-		renderSettingsTreeSection(c, st, section, false)
+	tt := ui.NewTester(func() {
+		renderSettingsTreeSection(st, section, false)
 	}, 680, 400)
 	tt.Frame()
 
@@ -92,25 +93,25 @@ func TestSettingsRedesignShell_RowMinHeight44(t *testing.T) {
 }
 
 func TestSettingsRedesignShell_ContentMaxWidth680(t *testing.T) {
-	for _, winW := range []int{1400, 960} {
+	for _, winW := range []float32{1400, 960} {
 		st := NewSettingsState(settingsTestDir(t), nil, nil)
 		st.open = true
 		st.currentPage = "general"
 
-		tt := ui.NewTester(func(c *ui.Context) {
-			renderSettingsWindow(c, st)
+		tt := ui.NewTester(func() {
+			renderSettingsWindow(st)
 		}, winW, 680)
 		tt.Frame()
 
 		detail, ok := tt.Find("设置详情列")
 		if !ok {
-			t.Fatalf("winW=%d 找不到设置详情列", winW)
+			t.Fatalf("winW=%.0f 找不到设置详情列", winW)
 		}
 		if detail.W > 680 {
-			t.Fatalf("winW=%d 内容列宽 %.1f 超过 680", winW, detail.W)
+			t.Fatalf("winW=%.0f 内容列宽 %.1f 超过 680", winW, detail.W)
 		}
 		if detail.W != 680 {
-			t.Fatalf("winW=%d 内容列宽 = %.1f，期望 680", winW, detail.W)
+			t.Fatalf("winW=%.0f 内容列宽 = %.1f，期望 680", winW, detail.W)
 		}
 	}
 }
@@ -144,13 +145,13 @@ func TestSettingsRedesignShell_SheetWidthDefaults(t *testing.T) {
 				ID:    id,
 				Title: tc.name,
 				Width: tc.widthSpec,
-				Body:  func(c *ui.Context, st *SettingsState) { ui.Text(c, "内容") },
+				Body:  func(st *SettingsState) { ui.Text("内容") },
 			}
 			openSettingsSheet(st, id, "")
 			t.Cleanup(func() { closeSettingsSheet(st) })
 
-			tt := ui.NewTester(func(c *ui.Context) {
-				renderSettingsTreeSheet(c, st, sh)
+			tt := ui.NewTester(func() {
+				renderSettingsTreeSheet(st, sh)
 			}, 1200, 800)
 			tt.Frame()
 
@@ -173,18 +174,18 @@ func TestSettingsRedesignShell_MagpieDisconnectedTitle(t *testing.T) {
 	st.open = true
 	st.currentPage = "general"
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		renderSettingsWindow(c, st)
+	tt := ui.NewTester(func() {
+		renderSettingsWindow(st)
 	}, 960, 680)
 	waitMagpie(t, tt, func() bool {
 		_, known := magpieConnected(st)
 		return known
 	})
 
-	if !tt.HasText("Magpie") {
+	if !hasText(tt, "Magpie") {
 		t.Fatalf("未连接时 Magpie 导航项应显示「Magpie」: %v", tt.Texts())
 	}
-	if tt.HasText("连接 Magpie") {
+	if hasText(tt, "连接 Magpie") {
 		t.Fatalf("未连接时不应再显示「连接 Magpie」: %v", tt.Texts())
 	}
 	if _, ok := tt.Find("已连接"); ok {
@@ -210,19 +211,19 @@ func TestSettingsRedesignShell_DisabledRowTitleHalfOpacity(t *testing.T) {
 	}
 
 	st := NewSettingsState(settingsTestDir(t), nil, nil)
-	disabledTT := ui.NewTesterWith(func(c *ui.Context) {
-		ui.Column(c).FillWidth().Children(func() {
-			renderSettingsTreeSetting(c, st, disabledRow)
+	disabledTT := ui.NewTesterWith(func() {
+		ui.Column().Style(s.Width(s.Fill)).Children(func() {
+			renderSettingsTreeSetting(st, disabledRow)
 		})
 	}, 500, 120, opts)
-	enabledTT := ui.NewTesterWith(func(c *ui.Context) {
-		ui.Column(c).FillWidth().Children(func() {
-			renderSettingsTreeSetting(c, st, enabledRow)
+	enabledTT := ui.NewTesterWith(func() {
+		ui.Column().Style(s.Width(s.Fill)).Children(func() {
+			renderSettingsTreeSetting(st, enabledRow)
 		})
 	}, 500, 120, opts)
-	refHalfTT := ui.NewTesterWith(func(c *ui.Context) {
-		ui.Column(c).FillWidth().Opacity(0.5).Children(func() {
-			renderSettingsTreeSetting(c, st, enabledRow)
+	refHalfTT := ui.NewTesterWith(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Opacity(0.5)).Children(func() {
+			renderSettingsTreeSetting(st, enabledRow)
 		})
 	}, 500, 120, opts)
 
@@ -272,7 +273,7 @@ func TestSettingsRedesignShell_SheetEnterAnimationSettles(t *testing.T) {
 	sh := settingsSheet{
 		ID:    id,
 		Title: "动效测试面板",
-		Body:  func(c *ui.Context, st *SettingsState) { ui.Text(c, "面板正文") },
+		Body:  func(st *SettingsState) { ui.Text("面板正文") },
 	}
 
 	t.Run("开启动效时推进到结束后停止续帧", func(t *testing.T) {
@@ -280,20 +281,20 @@ func TestSettingsRedesignShell_SheetEnterAnimationSettles(t *testing.T) {
 		st := NewSettingsState(settingsTestDir(t), nil, newChatState(NewFakeClient()))
 		t.Cleanup(func() { closeSettingsSheet(st) })
 
-		tt := ui.NewTester(func(c *ui.Context) {
-			renderSettingsTreeSheet(c, st, sh)
+		tt := ui.NewTester(func() {
+			renderSettingsTreeSheet(st, sh)
 		}, 1200, 800)
 		tt.Frame()
 
 		openSettingsSheet(st, id, "")
 		tt.Frame()
-		if !tt.FramePending() {
+		if !tt.FrameRequested() {
 			t.Fatal("面板刚打开时入场动效应当仍在运行")
 		}
 
 		tt.Advance(DurSheet + 100*time.Millisecond)
 		tt.Frame()
-		if tt.FramePending() {
+		if tt.FrameRequested() {
 			t.Fatal("面板入场动画超过 280ms 后仍未停止请求下一帧")
 		}
 	})
@@ -304,11 +305,11 @@ func TestSettingsRedesignShell_SheetEnterAnimationSettles(t *testing.T) {
 		openSettingsSheet(st, id, "")
 		t.Cleanup(func() { closeSettingsSheet(st) })
 
-		tt := ui.NewTesterWith(func(c *ui.Context) {
-			renderSettingsTreeSheet(c, st, sh)
+		tt := ui.NewTesterWith(func() {
+			renderSettingsTreeSheet(st, sh)
 		}, 1200, 800, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 		tt.Frame()
-		if tt.FramePending() {
+		if tt.FrameRequested() {
 			t.Fatal("减少动效时面板打开首帧不应请求下一帧")
 		}
 	})
@@ -322,8 +323,8 @@ func TestSettingsRedesignShell_SavedBadgeCenteredInTitlebar(t *testing.T) {
 	st.showSaved = true
 	st.cfgMu.Unlock()
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		renderSettingsWindow(c, st)
+	tt := ui.NewTester(func() {
+		renderSettingsWindow(st)
 	}, 960, 680)
 	tt.Frame()
 

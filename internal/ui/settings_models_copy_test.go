@@ -24,8 +24,8 @@ func TestSwarmPresetAddedShownOnce(t *testing.T) {
 		},
 	}
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		renderSwarmPresetsPanel(c, st, providers)
+	tt := ui.NewTester(func() {
+		renderSwarmPresetsPanel(st, providers)
 	}, 900, 4000)
 	tt.Frame()
 	if err := tt.Click("预设组合"); err != nil {
@@ -46,16 +46,16 @@ func TestSwarmPresetAddedShownOnce(t *testing.T) {
 func TestMagpieNewGatewayHidesQuotaRow(t *testing.T) {
 	testenv.TempHome(t)
 	st := NewSettingsState(settingsTestDir(t), nil, newChatState(NewFakeClient()))
-	tt := ui.NewTester(func(c *ui.Context) {
-		renderMagpieGatewaySheetBody(c, st, "")
+	tt := ui.NewTester(func() {
+		renderMagpieGatewaySheetBody(st, "")
 	}, 1200, 4000)
 	tt.Frame()
 
-	if !tt.HasText("名称") {
+	if !hasText(tt, "名称") {
 		t.Fatalf("新建网关表单未渲染：%v", tt.Texts())
 	}
 	for _, forbidden := range []string{"菜单栏额度", "刷新供应商", "保存后可选"} {
-		if tt.HasText(forbidden) {
+		if hasText(tt, forbidden) {
 			t.Fatalf("新建网关不应出现 %q：%v", forbidden, tt.Texts())
 		}
 	}
@@ -73,14 +73,14 @@ func TestModelsCatalogNoReadonlyLabel(t *testing.T) {
 			},
 		},
 	}
-	panel := ui.NewTester(func(c *ui.Context) {
+	panel := ui.NewTester(func() {
 		for _, def := range cliProviderSheetSections(st, "claude", lib) {
-			def.Render(c, st)
+			def.Render(st)
 		}
 	}, 1000, 4000)
 	panel.Frame()
 
-	if !panel.HasText("Claude 测试模型") {
+	if !hasText(panel, "Claude 测试模型") {
 		t.Fatalf("模型目录未渲染：%v", panel.Texts())
 	}
 	for _, txt := range panel.Texts() {

@@ -39,15 +39,18 @@ func TestAttachTrayEmbeddedInComposerCard(t *testing.T) {
 		Size:     18 * 1024,
 	}}
 	s.mu.Unlock()
-	s.invalidate()
+	s.publishComposerInput()
 
-	var chipRect, cardWithAtt ui.Rect
 	waitFor(t, tt, func() bool {
-		var okChip, okCard bool
-		chipRect, okChip = tt.Find("附件 composer.go")
-		cardWithAtt, okCard = tt.Find("消息输入框")
-		return okChip && okCard && chipRect.H > 0
+		chip, ok := tt.Find("附件 composer.go")
+		return ok && chip.H > 0
 	})
+	tt.Advance(DurBase)
+	chipRect, okChip := tt.Find("附件 composer.go")
+	cardWithAtt, okCard := tt.Find("消息输入框")
+	if !okChip || !okCard {
+		t.Fatalf("附件条展开后应显示附件和输入卡片: chip=%v card=%v", okChip, okCard)
+	}
 
 	if chipRect.X < cardWithAtt.X || chipRect.X+chipRect.W > cardWithAtt.X+cardWithAtt.W {
 		t.Fatalf("附件胶囊不在输入卡片横向范围内: chip=%+v card=%+v", chipRect, cardWithAtt)
@@ -109,9 +112,9 @@ func TestAttachTrayFileChipBadgeNameSizeAndCrossfade(t *testing.T) {
 
 	tt := composerTester(s)
 	waitFor(t, tt, func() bool {
-		return tt.HasText("GO") && tt.HasText("main.go") && tt.HasText("18 KB") &&
-			tt.HasText("PDF") && tt.HasText("report.pdf") && tt.HasText("2 KB") &&
-			tt.HasText("failed.go") && tt.HasText("网络超时")
+		return hasText(tt, "GO") && hasText(tt, "main.go") && hasText(tt, "18 KB") &&
+			hasText(tt, "PDF") && hasText(tt, "report.pdf") && hasText(tt, "2 KB") &&
+			hasText(tt, "failed.go") && hasText(tt, "网络超时")
 	})
 
 	chipBefore, ok := tt.Find("附件 main.go")
@@ -124,7 +127,7 @@ func TestAttachTrayFileChipBadgeNameSizeAndCrossfade(t *testing.T) {
 	}
 
 	// 悬停普通胶囊：× 与文件大小在同一位置交叉淡入，宽度不变。
-	tt.Move(chipBefore.X+chipBefore.W/2, chipBefore.Y+chipBefore.H/2)
+	tt.MoveTo(ui.Point{X: chipBefore.X + chipBefore.W/2, Y: chipBefore.Y + chipBefore.H/2})
 	tt.Advance(DurFast + 20*time.Millisecond)
 	tt.Frame()
 	chipAfter, ok := tt.Find("附件 main.go")
@@ -136,7 +139,7 @@ func TestAttachTrayFileChipBadgeNameSizeAndCrossfade(t *testing.T) {
 	}
 
 	// 悬停失败胶囊：宽度不变，且 × 可点击移除。
-	tt.Move(errBefore.X+errBefore.W/2, errBefore.Y+errBefore.H/2)
+	tt.MoveTo(ui.Point{X: errBefore.X + errBefore.W/2, Y: errBefore.Y + errBefore.H/2})
 	tt.Advance(DurFast + 20*time.Millisecond)
 	tt.Frame()
 	errAfter, ok := tt.Find("附件 failed.go")
@@ -150,7 +153,7 @@ func TestAttachTrayFileChipBadgeNameSizeAndCrossfade(t *testing.T) {
 		t.Fatalf("点击悬停后的删除按钮失败: %v", err)
 	}
 	waitFor(t, tt, func() bool {
-		return !tt.HasText("failed.go")
+		return !hasText(tt, "failed.go")
 	})
 }
 
@@ -171,8 +174,8 @@ func TestAttachTrayOverflowMoreModalAndClear(t *testing.T) {
 	s.mu.Unlock()
 
 	tt := composerTester(s)
-	waitFor(t, tt, func() bool { return tt.HasText("file-01-alpha.go") })
-	if tt.HasText("清空") {
+	waitFor(t, tt, func() bool { return hasText(tt, "file-01-alpha.go") })
+	if hasText(tt, "清空") {
 		t.Fatal("只有 1 个附件时不应显示「清空」")
 	}
 
@@ -186,8 +189,8 @@ func TestAttachTrayOverflowMoreModalAndClear(t *testing.T) {
 		Size:     10 * 1024,
 	})
 	s.mu.Unlock()
-	s.invalidate()
-	waitFor(t, tt, func() bool { return tt.HasText("清空") })
+	s.publishComposerInput()
+	waitFor(t, tt, func() bool { return hasText(tt, "清空") })
 
 	// 10 个附件超出两行：显示「+N 个」，且 N 与可见附件数之和等于总数 10。
 	s.mu.Lock()
@@ -201,7 +204,7 @@ func TestAttachTrayOverflowMoreModalAndClear(t *testing.T) {
 		})
 	}
 	s.mu.Unlock()
-	s.invalidate()
+	s.publishComposerInput()
 
 	moreRe := regexp.MustCompile(`^\+(\d+) 个$`)
 	var moreText string
@@ -226,7 +229,7 @@ func TestAttachTrayOverflowMoreModalAndClear(t *testing.T) {
 	s.mu.Unlock()
 	visibleCount := 0
 	for _, a := range allAtts {
-		if tt.HasText(a.Name) {
+		if _, ok := tt.Find("附件 " + a.Name); ok {
 			visibleCount++
 		}
 	}
@@ -235,18 +238,19 @@ func TestAttachTrayOverflowMoreModalAndClear(t *testing.T) {
 	}
 
 	// 点开「+N 个」弹出管理弹窗（全部附件），可逐个移除或清空全部。
-	if err := tt.Click(moreText); err != nil {
+	if err := tt.Click("查看全部 10 个附件"); err != nil {
 		t.Fatalf("点击 %q 失败: %v", moreText, err)
 	}
 	waitFor(t, tt, func() bool {
-		return tt.HasText("全部附件（10）") && tt.HasText("module-handler-10.go")
+		return hasText(tt, "全部附件（10）") && hasText(tt, "module-handler-10.go")
 	})
+	tt.Advance(DurSlow)
 
 	if err := tt.Click("移除 file-01-alpha.go"); err != nil {
 		t.Fatalf("管理弹窗移除单个附件失败: %v", err)
 	}
 	waitFor(t, tt, func() bool {
-		return tt.HasText("全部附件（9）") && !tt.HasText("file-01-alpha.go")
+		return hasText(tt, "全部附件（9）") && !hasText(tt, "file-01-alpha.go")
 	})
 
 	if err := tt.Click("清空全部附件"); err != nil {
@@ -256,7 +260,7 @@ func TestAttachTrayOverflowMoreModalAndClear(t *testing.T) {
 		s.mu.Lock()
 		n := len(s.attachments)
 		s.mu.Unlock()
-		return n == 0 && !tt.HasText("全部附件（")
+		return n == 0 && !hasText(tt, "全部附件（")
 	})
 
 	// 再加 2 个附件验证外露「清空」按钮可用。
@@ -266,8 +270,8 @@ func TestAttachTrayOverflowMoreModalAndClear(t *testing.T) {
 		{LocalID: "c2", ID: "a2", Name: "two.go", MimeType: "text/plain", Size: 1024},
 	}
 	s.mu.Unlock()
-	s.invalidate()
-	waitFor(t, tt, func() bool { return tt.HasText("清空") })
+	s.publishComposerInput()
+	waitFor(t, tt, func() bool { return hasText(tt, "清空") })
 	if err := tt.Click("清空附件"); err != nil {
 		t.Fatalf("点击清空按钮失败: %v", err)
 	}
@@ -275,7 +279,7 @@ func TestAttachTrayOverflowMoreModalAndClear(t *testing.T) {
 		s.mu.Lock()
 		n := len(s.attachments)
 		s.mu.Unlock()
-		return n == 0 && !tt.HasText("one.go")
+		return n == 0 && !hasText(tt, "one.go")
 	})
 }
 
@@ -288,12 +292,12 @@ func TestAttachTrayNoticePersistsUntilClosed(t *testing.T) {
 	s.setAttachmentNotice(notice)
 
 	tt := composerTester(s)
-	waitFor(t, tt, func() bool { return tt.HasText(notice) })
+	waitFor(t, tt, func() bool { return hasText(tt, notice) })
 
 	// 超过原 4 秒自动清理时长后仍保持可见。
 	tt.Advance(10 * time.Second)
 	tt.Frame()
-	if !tt.HasText(notice) {
+	if !hasText(tt, notice) {
 		t.Fatal("附件提示条不应定时自动清除")
 	}
 
@@ -301,7 +305,7 @@ func TestAttachTrayNoticePersistsUntilClosed(t *testing.T) {
 		t.Fatalf("点击关闭提示按钮失败: %v", err)
 	}
 	waitFor(t, tt, func() bool {
-		return !tt.HasText(notice) && s.attachmentNotice() == ""
+		return !hasText(tt, notice) && s.attachmentNotice() == ""
 	})
 }
 
@@ -321,14 +325,82 @@ func TestAttachTraySendBlockHint(t *testing.T) {
 	s.mu.Unlock()
 
 	tt := composerTester(s)
-	waitFor(t, tt, func() bool { return tt.HasText("有附件上传失败") })
+	waitFor(t, tt, func() bool { return hasText(tt, "有附件上传失败") })
 
 	// 清除错误后阻塞提示消失。
 	s.mu.Lock()
 	s.attachments[0].Err = ""
 	s.mu.Unlock()
-	s.invalidate()
+	s.publishComposerInput()
 	waitFor(t, tt, func() bool {
-		return !tt.HasText("有附件上传失败")
+		return !hasText(tt, "有附件上传失败")
 	})
+}
+
+func TestComposerAttachmentsMemoStableOnDraft(t *testing.T) {
+	testenv.TempHome(t)
+
+	var attachRenders int
+	prevHook := composerAttachmentsRenderHook
+	composerAttachmentsRenderHook = func() { attachRenders++ }
+	t.Cleanup(func() { composerAttachmentsRenderHook = prevHook })
+
+	s := newChatState(NewFakeClient())
+	t.Cleanup(s.close)
+
+	s.mu.Lock()
+	s.attachments = []composerAttachment{{
+		LocalID:  "att-stable-1",
+		ID:       "up-1",
+		Name:     "note.txt",
+		MimeType: "text/plain",
+		Size:     128,
+	}}
+	s.mu.Unlock()
+
+	tt := composerTester(s)
+	waitFor(t, tt, func() bool {
+		chip, ok := tt.Find("附件 note.txt")
+		return ok && chip.H > 0
+	})
+	tt.Advance(DurBase)
+	tt.Frame()
+
+	rendersBefore := attachRenders
+	if rendersBefore == 0 {
+		t.Fatal("渲染附件条后应至少触发一次下游渲染")
+	}
+
+	for _, draft := range []string{"a", "ab", "abc", ""} {
+		s.mu.Lock()
+		s.draft = draft
+		s.mu.Unlock()
+		s.publishComposerInput()
+		waitFor(t, tt, func() bool {
+			return s.composerInputSignal().Peek().draft == draft
+		})
+		tt.Advance(50 * time.Millisecond)
+		tt.Frame()
+	}
+	if attachRenders != rendersBefore {
+		t.Fatalf("只改草稿不应重跑附件 memo 下游：before=%d after=%d", rendersBefore, attachRenders)
+	}
+
+	s.mu.Lock()
+	s.attachments = append(s.attachments, composerAttachment{
+		LocalID:  "att-stable-2",
+		ID:       "up-2",
+		Name:     "plan.md",
+		MimeType: "text/markdown",
+		Size:     256,
+	})
+	s.mu.Unlock()
+	s.publishComposerInput()
+	waitFor(t, tt, func() bool {
+		_, ok := tt.Find("附件 plan.md")
+		return ok
+	})
+	if attachRenders <= rendersBefore {
+		t.Fatalf("新增附件后应重跑附件 memo 下游：before=%d after=%d", rendersBefore, attachRenders)
+	}
 }

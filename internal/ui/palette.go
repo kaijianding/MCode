@@ -3,6 +3,7 @@ package mcodeui
 import (
 	"context"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/i18n"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mcode/internal/config"
@@ -38,6 +40,8 @@ type paletteState struct {
 	prevQuery       string
 	selected        int
 	scrollSelection bool
+	openPub         snapPub[uint64]
+	resultsPub      snapPub[uint64]
 
 	// 消息正文搜索结果：msgHits 是 msgQuery 的命中，msgPending 是已经排上防抖的查询串，
 	// msgSeq 是请求序号（只有最新一次的异步结果会被采纳），msgTimer 是防抖定时器，
@@ -53,7 +57,7 @@ type paletteState struct {
 	// 候选列表缓存：只在面板打开、query 变化、语言变化或消息搜索结果到达时重算。
 	cachedItems  []paletteItem
 	cachedQuery  string
-	cachedGen    uint64
+	cachedInputs paletteInputs
 	cachedLocale string
 	cacheValid   bool
 
@@ -91,7 +95,7 @@ type paletteItem struct {
 	title       string
 	subtitle    string
 	statusText  string
-	statusColor func(c *ui.Context) ui.Color
+	statusColor func() style.Color
 	keywords    string
 	shortcutID  string
 	run         func(s *chatState)
@@ -436,14 +440,23 @@ func buildPaletteItems(s *chatState) []paletteItem {
 
 	s.mu.Lock()
 	selectedTID := s.selectedThreadID
-	var selectedThread Thread
-	for _, th := range s.threads {
-		if th.ID == selectedTID {
-			selectedThread = th
-			break
-		}
-	}
+	selectedThread, _ := s.threadSnapshotLocked(selectedTID)
 	s.mu.Unlock()
+	for _, sess := range s.cachedTerminalSessions(selectedThread.ProjectID) {
+		title := strings.TrimSpace(sess.Title)
+		if title == "" {
+			title = sess.ID
+		}
+		subtitle := terminalSessionAgentName(sess.Agent)
+		if sess.Active {
+			subtitle += " · " + locale.T("cmpTerminalSessionsRunningBranch")
+		}
+		projectID := selectedThread.ProjectID
+		items = append(items, paletteItem{
+			id: "terminal-session-" + sess.ID, kind: "thread", title: title, subtitle: subtitle,
+			run: func(cs *chatState) { cs.resumeTerminalSession(projectID, sess) },
+		})
+	}
 	if selectedTID != "" {
 		pinTitle, dormantTitle := locale.T("sidePalPinChat"), locale.T("sidePalDormantChat")
 		if selectedThread.Pinned {
@@ -620,8 +633,8 @@ func buildPaletteItems(s *chatState) []paletteItem {
 			title:      title,
 			subtitle:   subtitle,
 			statusText: locale.T("sidePalNeedsYou"),
-			statusColor: func(c *ui.Context) ui.Color {
-				return ThemeWarning(c)
+			statusColor: func() style.Color {
+				return ThemeWarning()
 			},
 			keywords: strings.Join(kwParts, " "),
 			run: func(cs *chatState) {
@@ -659,8 +672,8 @@ func buildPaletteItems(s *chatState) []paletteItem {
 			title:      title,
 			subtitle:   projName,
 			statusText: badge,
-			statusColor: func(c *ui.Context) ui.Color {
-				return kanbanStatusColor(c, task.Status)
+			statusColor: func() style.Color {
+				return kanbanStatusColor(task.Status)
 			},
 			keywords: strings.Join(kwParts, " "),
 			run: func(cs *chatState) {
@@ -696,8 +709,8 @@ func buildPaletteItems(s *chatState) []paletteItem {
 			title:      title,
 			subtitle:   projName,
 			statusText: statusText,
-			statusColor: func(c *ui.Context) ui.Color {
-				return goalStatusBadgeColor(c, goal.Status)
+			statusColor: func() style.Color {
+				return goalStatusBadgeColor(goal.Status)
 			},
 			keywords: strings.Join(kwParts, " "),
 			run: func(cs *chatState) {
@@ -735,8 +748,8 @@ func buildPaletteItems(s *chatState) []paletteItem {
 			title:      title,
 			subtitle:   projName,
 			statusText: statusText,
-			statusColor: func(c *ui.Context) ui.Color {
-				return automationCardStatusColor(c, statusKind)
+			statusColor: func() style.Color {
+				return automationCardStatusColor(statusKind)
 			},
 			keywords: strings.Join(kwParts, " "),
 			run: func(cs *chatState) {
@@ -883,31 +896,58 @@ func paletteVisibleItems(s *chatState, p *paletteState, query string) []paletteI
 	return merged
 }
 
-// paletteCachedVisibleItems 返回缓存的可见条目，仅在缓存失效、任务缓存更新、数据变化（经 invalidate）或 query 变化时重算。
+type paletteInputs struct {
+	threadID                                    string
+	catalog, tasks, steward, settings, terminal uint64
+	artifacts                                   bool
+}
+
+// paletteInputState reads the domains that supply command candidates.
+func paletteInputState(s *chatState, tracked bool) paletteInputs {
+	if s == nil {
+		return paletteInputs{}
+	}
+	tasks := kanbanStateSignal(paletteTasksState(s))
+	catalog := s.catalogSignal()
+	selection := s.selectionSignal()
+	steward := stewardStateSignal(s)
+	settings := sidebarSettingsSignal(s)
+	terminal := s.revisionSignal(&s.terminalSessionsPub)
+	if tracked {
+		tasks.Get()
+		catalog.Get()
+		selection.Get()
+		steward.Get()
+		settings.Get()
+		terminal.Get()
+	}
+	return paletteInputs{selection.Peek(), catalog.Peek().rev, tasks.Peek(), steward.Peek(), settings.Peek(), terminal.Peek(), s.openArtifactEnabled()}
+}
+
+// paletteCachedVisibleItems recomputes candidates when a source or query changes.
 func paletteCachedVisibleItems(s *chatState, p *paletteState, query string) []paletteItem {
+	return paletteCachedItems(s, p, query, paletteInputState(s, false))
+}
+
+func paletteCachedItems(s *chatState, p *paletteState, query string, inputs paletteInputs) []paletteItem {
 	if p == nil {
 		return nil
 	}
 	paletteMu.Lock()
 	ver := p.taskCacheVer
 	paletteMu.Unlock()
-	var gen uint64
-	if s != nil {
-		gen = s.invalidateGen.Load()
-	}
 	loc := i18n.Locale()
-	if !p.cacheValid || p.cachedQuery != query || p.cachedTaskVer != ver || p.cachedGen != gen || p.cachedLocale != loc {
+	if !p.cacheValid || p.cachedQuery != query || p.cachedTaskVer != ver || p.cachedInputs != inputs || p.cachedLocale != loc {
 		p.cachedItems = paletteVisibleItems(s, p, query)
 		p.cachedQuery = query
 		p.cachedTaskVer = ver
-		p.cachedGen = gen
+		p.cachedInputs = inputs
 		p.cachedLocale = loc
 		p.cacheValid = true
 	}
 	return p.cachedItems
 }
 
-// move 移动选中的条目索引，并在 [0, n-1] 范围内 clamp。
 func (p *paletteState) move(delta, n int) {
 	p.scrollSelection = true
 	if n <= 0 {
@@ -928,6 +968,10 @@ func openPalette(s *chatState) {
 	if p == nil {
 		return
 	}
+	s.mu.Lock()
+	selected, _ := s.threadSnapshotLocked(s.selectedThreadID)
+	s.mu.Unlock()
+	s.refreshTerminalSessions(selected.ProjectID)
 	p.open = true
 	p.query = ""
 	p.prevQuery = ""
@@ -1051,12 +1095,14 @@ func openPalette(s *chatState) {
 			paletteMu.Unlock()
 
 			if changed {
+				publishViewRevision(s, &paletteMu, &p.resultsPub)
 				s.invalidate()
 			}
 		}()
 	}
 
 	if s != nil {
+		publishViewRevision(s, &paletteMu, &p.openPub)
 		s.invalidate()
 	}
 }
@@ -1077,6 +1123,7 @@ func closePalette(s *chatState) {
 	paletteMu.Unlock()
 	clearMessageSearch(p)
 	if s != nil {
+		publishViewRevision(s, &paletteMu, &p.openPub)
 		s.invalidate()
 	}
 }
@@ -1111,303 +1158,397 @@ func executePaletteSelection(s *chatState, items []paletteItem) {
 }
 
 // renderCommandPalette 渲染命令面板模态框。
-func renderCommandPalette(c *ui.Context, s *chatState) {
+func renderCommandPalette(s *chatState) {
+	c := ui.Current()
 	if s == nil {
 		return
 	}
 	p := getPaletteState(s)
-	if p == nil || !p.open {
+	if p == nil {
 		return
 	}
 
-	filtered := paletteCachedVisibleItems(s, p, p.query)
-
-	if len(filtered) > 0 {
-		if p.selected < 0 {
-			p.selected = 0
-		} else if p.selected >= len(filtered) {
-			p.selected = len(filtered) - 1
-		}
-	} else {
-		p.selected = 0
+	if s.uiContext() == nil {
+		s.bindUIContext(c)
 	}
+	openRev := headerUint64Signal(&paletteMu, &p.openPub)
+	resultsRev := headerUint64Signal(&paletteMu, &p.resultsPub)
+	inspectorSig, _ := s.inspectorTabsSignal(readInspectorTabsSnapshot(s, nil))
+	openSig := ui.NewSignal(p.open)
+	querySig := ui.NewSignal(p.query)
+	selSig := ui.NewSignal(p.selected)
 
-	width, _ := c.Size()
-	// 这里用 DialogBase 而不是 Modal，因为 Modal 给面板自带背景与内边距，卡片外会多出一圈黑框，
-	// 面板只负责限制大小，外观全部由卡片自己负责。
-	ui.DialogBase(c, &p.open, func(backdrop, panel ui.Element) {
-		backdrop.Background(ui.Color{}.Alpha(ScrimOpacity))
-		winW, winH := c.Size()
-		panel.MaxWidth(winW - paletteWindowInset).MaxHeight(winH - paletteWindowInset)
-		if mods, key, ok := shortcutBindingFor("command-palette"); ok && backdrop.OverlayShortcut(mods, key) {
+	ui.Watch(openSig.Get, func(v, prev bool) {
+		if !v && prev && p.open {
 			closePalette(s)
 		}
-		ui.Column(c.Key("command-palette-card")).
-			Width(paletteWidth).
-			MaxWidth(width - paletteCardInset).
-			Background(ThemeSurface(c)).
-			BorderColor(ThemeBorder(c)).
-			BorderWidth(Hairline).
-			Radius(RadiusLG).
-			Padding(Space3).
-			Gap(Space3).
+	})
+	ui.Watch(querySig.Get, func(v, _ string) {
+		if p.query != v {
+			p.query = v
+			p.prevQuery = v
+			p.selected = 0
+			selSig.Set(0)
+			p.scrollSelection = true
+			if p.open {
+				scheduleMessageSearch(s, p, v)
+			}
+		}
+	})
+	type paletteSync struct {
+		open     bool
+		query    string
+		selected int
+	}
+	ui.WatchFunc(func() paletteSync {
+		openRev.Get()
+		return paletteSync{
+			open:     p.open,
+			query:    p.query,
+			selected: p.selected,
+		}
+	}, func(v, _ paletteSync) {
+		if !v.open {
+			paletteMu.Lock()
+			p.taskCacheOpen = false
+			p.taskCacheSeq++
+			paletteMu.Unlock()
+		}
+		if openSig.Peek() != v.open {
+			openSig.Set(v.open)
+		}
+		if querySig.Peek() != v.query {
+			querySig.Set(v.query)
+		}
+		if selSig.Peek() != v.selected {
+			selSig.Set(v.selected)
+		}
+	}, nil)
+
+	winSize := c.Size()
+	// 这里用 DialogBase 而不是 Modal，因为 Modal 给面板自带背景与内边距，卡片外会多出一圈黑框，
+	// 面板只负责限制大小，外观全部由卡片自己负责。
+	ui.DialogBase(openSig, func(backdrop, panel ui.Element) {
+		backdrop.Style(
+			style.Align(style.Center),
+			style.Justify(style.Center),
+			style.Background(style.RGBA(0, 0, 0, ScrimOpacity)),
+		)
+		panel.Style(
+			style.MaxWidth(func() float32 { return winSize.Get().Width - paletteWindowInset }),
+			style.MaxHeight(func() float32 { return winSize.Get().Height - paletteWindowInset }),
+		)
+		ui.DynamicOn(shortcutBindingsSignal.Get, func(_ uint64) {
+			if mods, key, ok := shortcutBindingFor("command-palette"); ok {
+				backdrop.OverlayShortcut(mods, key, func() { closePalette(s) })
+			}
+		})
+
+		currentItemsMemo := ui.NewMemoFunc(func() []paletteItem {
+			resultsRev.Get()
+			inspectorSig.Get()
+			return paletteCachedItems(s, p, querySig.Get(), paletteInputState(s, true))
+		}, nil)
+		currentItems := currentItemsMemo.Get
+		rowSpecsMemo := ui.NewMemoFunc(func() []paletteRowSpec {
+			items := currentItemsMemo.Get()
+			shortcutBindingsSignal.Get()
+			specs := make([]paletteRowSpec, len(items))
+			for i, it := range items {
+				specs[i] = makePaletteRowSpec(it)
+			}
+			return specs
+		}, slices.Equal)
+		selectedIDMemo := ui.NewMemo(func() string {
+			specs := rowSpecsMemo.Get()
+			idx := selSig.Get()
+			if idx >= 0 && idx < len(specs) {
+				return specs[idx].id
+			}
+			return ""
+		})
+		isSelected := ui.NewSelector(selectedIDMemo)
+		ui.WatchFunc(func() int {
+			return len(currentItems())
+		}, func(n, _ int) {
+			if n > 0 {
+				if p.selected < 0 {
+					p.selected = 0
+				} else if p.selected >= n {
+					p.selected = n - 1
+				}
+			} else {
+				p.selected = 0
+			}
+			if selSig.Peek() != p.selected {
+				selSig.Set(p.selected)
+			}
+		}, nil)
+
+		ui.Column().Key("command-palette-card").
+			Style(
+				style.Width(paletteWidth),
+				style.MaxWidth(func() float32 { return winSize.Get().Width - paletteCardInset }),
+				style.Background(style.Palette.Surface),
+				style.BorderColor(style.Palette.Border),
+				style.BorderWidth(Hairline),
+				style.Radius(RadiusLG),
+				style.Padding(Space3),
+				style.Gap(Space3),
+			).
 			Children(func() {
 				// 顶部搜索输入框
-				ui.Row(c.Key("palette-input-wrapper")).
-					FillWidth().
-					Radius(RadiusMD).
-					Background(ThemeHover(c).Alpha(0.25)).
-					BorderColor(ThemeBorder(c)).
-					BorderWidth(Hairline).
-					Padding(Space2, Space3).
-					AlignItems(ui.Center).
-					Gap(Space3).
+				ui.Row().Key("palette-input-wrapper").
+					Style(style.Width(style.Fill), style.Radius(RadiusMD), style.Background(style.Palette.Text.Alpha(0.08).Alpha(0.25)), style.BorderColor(style.Palette.Border), style.BorderWidth(Hairline), style.Padding(Space2, Space3), style.Align(style.Center), style.Gap(Space3)).
 					Children(func() {
-						ui.Icon(c, IconSearch()).
-							Size(IconSM, IconSM).
-							TextColor(ThemeSecondaryText(c))
+						ui.Icon(IconSearch()).
+							Style(style.Width(IconSM), style.Height(IconSM), style.TextColor(style.Palette.TextMuted))
 
-						in := ui.TextInput(c.Key("palette-query-input"), &p.query).
-							Label(locale.T("sidePalSearchPlaceholder")).
+						in := ui.TextInput(querySig).
 							Placeholder(locale.T("sidePalSearchPlaceholder")).
-							FontSize(uiFont(TypeFootnote)).
-							TextColor(ThemePrimaryText(c)).
-							Background(ui.Transparent).
-							BorderWidth(0).
-							Grow(1).
+							OnTextKey(func(k ui.TextKey) bool {
+								if k.Text() != p.prevQuery {
+									p.prevQuery = k.Text()
+									p.selected = 0
+									selSig.Set(0)
+									scheduleMessageSearch(s, p, k.Text())
+								}
+								current := paletteCachedVisibleItems(s, p, k.Text())
+								if k.Key == ui.KeyUp {
+									p.move(-1, len(current))
+									selSig.Set(p.selected)
+									return true
+								}
+								if k.Key == ui.KeyDown {
+									p.move(1, len(current))
+									selSig.Set(p.selected)
+									return true
+								}
+								if k.Key == ui.KeyEnter {
+									executePaletteSelection(s, current)
+									return true
+								}
+								if k.Key == ui.KeyEscape {
+									closePalette(s)
+									return true
+								}
+								return false
+							})
+						in.Key("palette-query-input").
+							Label(locale.T("sidePalSearchPlaceholder")).
+							Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.Text), style.Background(style.Transparent), style.Grow(1)).
 							AutoFocus()
-
-						if in.Changed() || p.query != p.prevQuery {
-							p.prevQuery = p.query
-							p.selected = 0
-							p.scrollSelection = true
-							scheduleMessageSearch(s, p, p.query)
-						}
-
-						in.OnTextKey(func(k ui.TextKey) bool {
-							if k.Text() != p.prevQuery {
-								p.prevQuery = k.Text()
-								p.selected = 0
-								scheduleMessageSearch(s, p, k.Text())
-							}
-							current := paletteCachedVisibleItems(s, p, k.Text())
-							if k.Key == ui.KeyUp {
-								p.move(-1, len(current))
-								// 选中项移动不是数据变化，不能递增 invalidateGen，否则候选缓存重算。
-								s.uiServices().Invalidate()
-								return true
-							}
-							if k.Key == ui.KeyDown {
-								p.move(1, len(current))
-								// 选中项移动不是数据变化，不能递增 invalidateGen，否则候选缓存重算。
-								s.uiServices().Invalidate()
-								return true
-							}
-							if k.Key == ui.KeyEnter {
-								executePaletteSelection(s, current)
-								return true
-							}
-							if k.Key == ui.KeyEscape {
-								closePalette(s)
-								return true
-							}
-							return false
-						})
 					})
 
 				// 候选项列表或空状态
-				if len(filtered) == 0 {
-					ui.Row(c.Key("palette-empty-row")).
-						FillWidth().
-						Padding(Space7, 0).
-						Justify(ui.Center).
+				hasItems := ui.NewMemo(func() bool { return len(rowSpecsMemo.Get()) != 0 })
+				ui.Show(func() bool { return !hasItems.Get() }, func() {
+					ui.Dynamic(func() {
+						resultsRev.Get()
+						ui.Row().Key("palette-empty-row").
+							Style(style.Width(style.Fill), style.Padding(Space7, 0), style.Justify(style.Center)).
+							Children(func() {
+								title := locale.T("sidePalNoMatches")
+								color := ThemeSecondaryText()
+								if p.msgSearching {
+									title = locale.T("sidePalSearching")
+								} else if p.msgErr != "" {
+									title = locale.T("sidePalSearchFailed", "err", p.msgErr)
+									color = ThemeDanger()
+								}
+								ui.Text(title).
+									Style(style.SingleLine(true), style.MinWidth(0), style.Ellipsis("…"), style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(color))
+							})
+					})
+				})
+				ui.Show(hasItems.Get, func() {
+					ui.ScrollView().Key("palette-scroll").
+						Style(style.MaxHeight(paletteListMaxHeight), style.Width(style.Fill)).
 						Children(func() {
-							title := locale.T("sidePalNoMatches")
-							color := ThemeSecondaryText(c)
-							if p.msgSearching {
-								title = locale.T("sidePalSearching")
-							} else if p.msgErr != "" {
-								title = locale.T("sidePalSearchFailed", "err", p.msgErr)
-								color = ThemeDanger(c)
-							}
-							ui.Text(c, title).
-								SingleLine().
-								MinWidth(0).
-								Shrink(1).
-								Ellipsis("…").
-								FontSize(uiFont(TypeFootnote)).
-								TextColor(color)
-						})
-				} else {
-					ui.Scroll(c.Key("palette-scroll")).
-						MaxHeight(paletteListMaxHeight).
-						FillWidth().
-						Children(func() {
-							ui.Column(c.Key("palette-items-list")).
-								FillWidth().
-								Gap(Space0).
+							ui.Column().Key("palette-items-list").
+								Style(style.Width(style.Fill), style.Gap(Space0)).
 								Children(func() {
-									for i, it := range filtered {
-										idx := i
-										item := it
-										isSelected := (p.selected == idx)
-
-										row := ui.ButtonBase(c.Key("palette-item-"+item.id)).
+									ui.For(rowSpecsMemo, func(it paletteRowSpec) string { return it.id }, func(item paletteRowSpec) {
+										row := ui.ButtonBase().Key("palette-item-"+item.id).
 											Label(item.title).
-											FillWidth().
-											Padding(Space3, Space3).
-											Radius(RadiusSM).
-											AlignItems(ui.Center).
-											Justify(ui.Start).
-											Gap(Space3).
-											Cursor(ui.CursorPointer)
+											Style(
+												style.Width(style.Fill),
+												style.Padding(Space3, Space3),
+												style.Radius(RadiusSM),
+												style.Align(style.Center),
+												style.Justify(style.Start),
+												style.Gap(Space3),
+												style.Cursor(style.CursorPointer),
+												style.Hover(style.Background(style.Palette.Text.Alpha(0.08))),
+												style.When(func() bool { return isSelected.Is(item.id) }, style.Background(style.Palette.Text.Alpha(0.12))),
+											).
+											OnHover(func(in bool) {
+												if !in {
+													return
+												}
+												if idx := paletteSpecIndex(rowSpecsMemo.Peek(), item.id); idx >= 0 && selSig.Peek() != idx {
+													p.scrollSelection = false
+													p.selected = idx
+													selSig.Set(idx)
+												}
+											}).
+											OnClick(func() {
+												items := paletteCachedVisibleItems(s, p, querySig.Peek())
+												if idx := paletteItemIndex(items, item.id); idx >= 0 {
+													p.selected = idx
+													selSig.Set(idx)
+												}
+												executePaletteSelection(s, items)
+											})
 
-										if row.Hovered() && p.selected != idx {
-											p.selected = idx
-											isSelected = true
-											s.invalidate()
-										}
-										if isSelected {
-											row.Background(ThemeSelected(c))
-											if p.scrollSelection {
-												row.ScrollIntoView()
+										ui.Effect(func() {
+											if isSelected.Is(item.id) && p.scrollSelection {
+												p.scrollSelection = false
+												row.ScrollIntoView(ui.ScrollIntoViewOptions{})
 											}
-										} else if row.Hovered() {
-											row.Background(ThemeHover(c))
-										}
+										})
 
-										if row.Clicked() {
-											p.selected = idx
-											executePaletteSelection(s, filtered)
-										}
-
-										kindLabel := locale.T("sidePalKindCommand")
-										switch item.kind {
-										case "thread":
-											kindLabel = locale.T("sidePalKindChat")
-										case "decision":
-											kindLabel = locale.T("sidePalKindDecision")
-										case "task":
-											kindLabel = locale.T("sidePalKindTask")
-										case "goal":
-											kindLabel = locale.T("sidePalKindGoal")
-										case "automation":
-											kindLabel = locale.T("sidePalKindAutomation")
-										case "project":
-											kindLabel = locale.T("sidePalKindProject")
-										case "message":
-											kindLabel = locale.T("sidePalKindMessage")
-										}
-
+										kindLabel := paletteKindLabel(item.kind)
 										row.Children(func() {
-											ui.Box(c.Key("palette-kind-tag-"+item.id)).
-												Padding(Space0, Space2).
-												Radius(RadiusXS).
-												Background(ThemeHover(c)).
+											ui.Box().Key("palette-kind-tag-"+item.id).
+												Style(style.Padding(Space0, Space2), style.Radius(RadiusXS), style.Background(style.Palette.Text.Alpha(0.08))).
 												Children(func() {
-													ui.Text(c, kindLabel).
-														FontSize(uiFont(TypeCaption)).
-														TextColor(ThemeSecondaryText(c))
+													ui.Text(kindLabel).
+														Style(style.FontSize(uiFontBind(TypeCaption)), style.TextColor(style.Palette.TextMuted))
 												})
 
-											ui.Text(c, item.title).
-												FontSize(uiFont(TypeFootnote)).
-												TextColor(ThemePrimaryText(c)).
-												Grow(1).
-												Shrink(1).
-												MinWidth(0).
-												SingleLine().
-												Ellipsis("…")
+											ui.Text(item.title).
+												Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.Text), style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
 
 											if item.statusText != "" {
-												statusCol := ThemeSecondaryText(c)
-												if item.statusColor != nil {
-													statusCol = item.statusColor(c)
-												}
-												ui.Text(c, item.statusText).
-													FontSize(uiFont(TypeCaption)).
-													TextColor(statusCol).
-													Shrink(0).
-													SingleLine()
+												ui.Text(item.statusText).
+													Style(style.FontSize(uiFontBind(TypeCaption)), style.TextColor(item.statusColor), style.NoShrink(true), style.SingleLine(true))
 											}
 
 											if item.subtitle != "" {
-												ui.Text(c, item.subtitle).
-													FontSize(uiFont(TypeCaption)).
-													TextColor(ThemeSecondaryText(c)).
-													Shrink(1).
-													MinWidth(0).
-													SingleLine().
-													Ellipsis("…")
+												ui.Text(item.subtitle).
+													Style(style.FontSize(uiFontBind(TypeCaption)), style.TextColor(style.Palette.TextMuted), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
 											}
-											if mods, key, ok := shortcutBindingFor(item.shortcutID); ok {
-												Kbd(c, "palette-kbd-"+item.id, formatShortcutKeys(mods, key))
+											if item.shortcut != "" {
+												Kbd("palette-kbd-"+item.id, item.shortcut)
 											}
 										})
-									}
-									if p.msgSearching {
-										renderPaletteStatusRow(c, "palette-msg-searching", locale.T("sidePalSearching"), ThemeSecondaryText(c))
-									} else if p.msgErr != "" {
-										renderPaletteStatusRow(c, "palette-msg-error", locale.T("sidePalSearchFailed", "err", p.msgErr), ThemeDanger(c))
-									}
+									})
+									ui.Dynamic(func() {
+										resultsRev.Get()
+										if p.msgSearching {
+											renderPaletteStatusRow("palette-msg-searching", locale.T("sidePalSearching"), ThemeSecondaryText())
+										} else if p.msgErr != "" {
+											renderPaletteStatusRow("palette-msg-error", locale.T("sidePalSearchFailed", "err", p.msgErr), ThemeDanger())
+										}
+									})
 								})
 						})
-				}
+				})
 
 				// 面板页脚：左侧按键提示，右侧当前可见结果数。
-				ui.Column(c.Key("palette-footer")).FillWidth().Gap(0).Children(func() {
-					ui.Box(c.Key("palette-footer-divider")).FillWidth().Height(Hairline).Background(ThemeBorder(c))
-					ui.Row(c.Key("palette-footer-row")).
-						FillWidth().
-						Height(ControlMD).
-						AlignItems(ui.Center).
-						Gap(Space4).
+				ui.Column().Key("palette-footer").Style(style.Width(style.Fill)).Children(func() {
+					ui.Box().Key("palette-footer-divider").Style(style.Width(style.Fill), style.Height(Hairline), style.Background(style.Palette.Border))
+					ui.Row().Key("palette-footer-row").
+						Style(style.Width(style.Fill), style.Height(ControlMD), style.Align(style.Center), style.Gap(Space4)).
 						Children(func() {
-							renderPaletteFooterHint(c, "palette-footer-nav", "↑↓", locale.T("sidePalFooterSelect"))
-							renderPaletteFooterHint(c, "palette-footer-enter", "↵", locale.T("sidePalFooterRun"))
-							renderPaletteFooterHint(c, "palette-footer-esc", "esc", locale.T("commonClose"))
-							ui.Spacer(c)
-							ui.Text(c, locale.T("sidePalResultsCount", "count", len(filtered))).
-								FontSize(uiFont(TypeCaption)).
-								TextColor(ThemeSecondaryText(c))
+							renderPaletteFooterHint("palette-footer-nav", "↑↓", locale.T("sidePalFooterSelect"))
+							renderPaletteFooterHint("palette-footer-enter", "↵", locale.T("sidePalFooterRun"))
+							renderPaletteFooterHint("palette-footer-esc", "esc", locale.T("commonClose"))
+							ui.Spacer()
+							ui.Text(func() string {
+								return locale.T("sidePalResultsCount", "count", len(rowSpecsMemo.Get()))
+							}).Style(style.FontSize(uiFontBind(TypeCaption)), style.TextColor(style.Palette.TextMuted))
 						})
 				})
 			})
 	})
-	if !p.open {
-		paletteMu.Lock()
-		p.taskCacheOpen = false
-		p.taskCacheSeq++
-		paletteMu.Unlock()
+}
+
+type paletteRowSpec struct {
+	id          string
+	kind        string
+	title       string
+	subtitle    string
+	statusText  string
+	statusColor style.Color
+	shortcut    string
+}
+
+func makePaletteRowSpec(it paletteItem) paletteRowSpec {
+	sc := ""
+	if mods, key, ok := shortcutBindingFor(it.shortcutID); ok {
+		sc = formatShortcutKeys(mods, key)
 	}
-	p.scrollSelection = false
+	statusCol := ThemeSecondaryText()
+	if it.statusColor != nil {
+		statusCol = it.statusColor()
+	}
+	return paletteRowSpec{
+		id:          it.id,
+		kind:        it.kind,
+		title:       it.title,
+		subtitle:    it.subtitle,
+		statusText:  it.statusText,
+		statusColor: statusCol,
+		shortcut:    sc,
+	}
+}
+
+func paletteSpecIndex(specs []paletteRowSpec, id string) int {
+	for i, sp := range specs {
+		if sp.id == id {
+			return i
+		}
+	}
+	return -1
+}
+
+func paletteItemIndex(items []paletteItem, id string) int {
+	for i, it := range items {
+		if it.id == id {
+			return i
+		}
+	}
+	return -1
+}
+
+func paletteKindLabel(kind string) string {
+	switch kind {
+	case "thread":
+		return locale.T("sidePalKindChat")
+	case "decision":
+		return locale.T("sidePalKindDecision")
+	case "task":
+		return locale.T("sidePalKindTask")
+	case "goal":
+		return locale.T("sidePalKindGoal")
+	case "automation":
+		return locale.T("sidePalKindAutomation")
+	case "project":
+		return locale.T("sidePalKindProject")
+	case "message":
+		return locale.T("sidePalKindMessage")
+	default:
+		return locale.T("sidePalKindCommand")
+	}
 }
 
 // renderPaletteStatusRow 在命令面板列表末尾渲染非交互的状态/错误提示行。
-func renderPaletteStatusRow(c *ui.Context, key, text string, color ui.Color) {
-	ui.Row(c.Key(key)).
-		FillWidth().
-		Padding(Space3, Space3).
-		Radius(RadiusSM).
-		AlignItems(ui.Center).
-		Justify(ui.Start).
-		Gap(Space3).
+func renderPaletteStatusRow(key, text string, color style.Color) {
+	ui.Row().Key(key).
+		Style(style.Width(style.Fill), style.Padding(Space3, Space3), style.Radius(RadiusSM), style.Align(style.Center), style.Justify(style.Start), style.Gap(Space3)).
 		Children(func() {
-			ui.Text(c, text).
-				SingleLine().
-				MinWidth(0).
-				Shrink(1).
-				Ellipsis("…").
-				FontSize(uiFont(TypeFootnote)).
-				TextColor(color)
+			ui.Text(text).
+				Style(style.SingleLine(true), style.MinWidth(0), style.Ellipsis("…"), style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(color))
 		})
 }
 
 // renderPaletteFooterHint 渲染页脚的一组键帽加说明文字，整组带无障碍标签便于测试与读屏。
-func renderPaletteFooterHint(c *ui.Context, key, kbd, label string) {
-	ui.Row(c.Key(key)).Gap(Space1).AlignItems(ui.Center).Label(kbd + " " + label).Children(func() {
-		Kbd(c, key+"-kbd", kbd)
-		ui.Text(c, label).FontSize(uiFont(TypeCaption)).TextColor(ThemeSecondaryText(c))
+func renderPaletteFooterHint(key, kbd, label string) {
+	ui.Row().Key(key).Style(style.Gap(Space1), style.Align(style.Center)).Label(kbd + " " + label).Children(func() {
+		Kbd(key+"-kbd", kbd)
+		ui.Text(label).Style(style.FontSize(uiFontBind(TypeCaption)), style.TextColor(style.Palette.TextMuted))
 	})
 }
 

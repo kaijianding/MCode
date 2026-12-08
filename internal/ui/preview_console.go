@@ -7,6 +7,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/locale"
 )
@@ -146,7 +147,7 @@ func previewPollConsoleErrors(s *chatState, token previewPageToken, page preview
 	changed := ok && previewApplyConsoleDrainLocked(tab, packet, back, forward)
 	previewMu.Unlock()
 	if changed && s != nil {
-		s.invalidate()
+		s.previewInvalidate()
 	}
 }
 
@@ -209,145 +210,238 @@ type previewConsoleRowKey struct {
 	sequence   uint64
 }
 
-func renderPreviewConsoleDrawer(c *ui.Context, s *chatState, st *browserTab, snap previewSnapshot) {
+func renderPreviewConsoleDrawer(s *chatState, st *browserTab, snap previewSnapshot) {
 	// 框架保留退出阶段；高速追加的条目不播放逐条入场动画。
-	if snap.consoleOpen {
-		ui.Column(c.Key("preview-console-drawer")).Transition(motionCollapse(c)).Height(previewConsoleDrawerHeight).FillWidth().Shrink(0).
-			Background(ThemeWindowBg(c)).BorderWidth(Hairline, 0, 0, 0).BorderColor(ThemeBorder(c)).Children(func() {
-			ui.Row(c.Key("preview-console-header")).Height(ControlMD).AlignItems(ui.Center).Children(func() {
-				levels := []string{"", "log", "info", "debug", "warn", "error"}
-				segments := []Segment{
-					{Label: locale.T("sideChatsFilterAll")},
-					{Label: "log"},
-					{Label: "info"},
-					{Label: "debug"},
-					{Label: "warn"},
-					{Label: "error"},
-				}
-				filterIdx := 0
-				for i, level := range levels {
-					if snap.consoleFilter == level {
-						filterIdx = i
-						break
-					}
-				}
-				Segmented(c, "preview-console-filter-", &filterIdx, segments, func(idx int) {
-					if idx < 0 || idx >= len(levels) {
-						return
-					}
-					previewMu.Lock()
-					if tab := previewStateForTokenLocked(s, snap.token); tab != nil {
-						tab.consoleFilter = levels[idx]
-					}
-					previewMu.Unlock()
-				})
-			})
-			ui.Row(c.Key("preview-console-actions")).Height(ControlMD).Gap(Space2).Padding(0, Space2).AlignItems(ui.Center).Children(func() {
-				ui.Spacer(c)
-				selected := previewConsoleSelectedEntries(snap)
-				copyBtn := ui.ButtonBase(c.Key("preview-console-copy")).Label(locale.T("commonCopy")).Disabled(len(selected) == 0)
-				copyBtnScale := motionPressScale(c, copyBtn, "button-press-scale", len(selected) != 0 && copyBtn.Pressed())
-				copyBtn.Scale(copyBtnScale, copyBtnScale)
-				if copyBtn.Clicked() {
-					var lines []string
-					for _, entry := range selected {
-						lines = append(lines, entry.Time+" "+previewConsoleEntryLine(entry))
-					}
-					c.WriteClipboard(strings.Join(lines, "\n"))
-					s.setToast(locale.T("commonCopied"))
-				}
-				copyBtn.Children(func() { ui.Text(c, locale.T("commonCopy")).FontSize(uiFont(TypeCaption)) })
-				add := ui.ButtonBase(c.Key("preview-console-add")).Label(locale.T("sidePreviewAddToChat")).Disabled(len(selected) == 0)
-				addScale := motionPressScale(c, add, "button-press-scale", len(selected) != 0 && add.Pressed())
-				add.Scale(addScale, addScale)
-				s.mu.Lock()
-				threadID := s.selectedThreadID
-				s.mu.Unlock()
-				if add.Clicked() {
-					if !previewConsoleAddToConversation(s, threadID, snap) {
-						s.setToast(locale.T("sidePreviewConsoleAddFailed"))
-					}
-				}
-				add.Children(func() { ui.Text(c, locale.T("sidePreviewAddToChat")).FontSize(uiFont(TypeCaption)) })
-				clear := ui.ButtonBase(c.Key("preview-console-clear")).Label(locale.T("sideFileClearShort"))
-				clearScale := motionPressScale(c, clear, "button-press-scale", clear.Pressed())
-				clear.Scale(clearScale, clearScale)
-				if clear.Clicked() {
-					clearPreviewConsoleErrors(s, st)
-				}
-				clear.Children(func() { ui.Text(c, locale.T("sideFileClearShort")).FontSize(uiFont(TypeCaption)) })
-			})
-			visible := snap.consoleErrors
-			if snap.consoleFilter != "" {
-				visible = make([]previewConsoleError, 0, len(snap.consoleErrors))
-				for _, entry := range snap.consoleErrors {
-					if entry.Kind == snap.consoleFilter {
-						visible = append(visible, entry)
-					}
-				}
-			}
-			if !st.consoleListReady || st.consoleListResetSeq != snap.consoleResetSeq {
-				st.consoleList = ui.ListState{FollowEnd: true}
-				st.consoleListReady = true
-				st.consoleListResetSeq = snap.consoleResetSeq
-			}
-			st.consoleList.Key = func(i int) any {
-				return previewConsoleRowKey{generation: snap.token.generation, sequence: visible[i].Sequence}
-			}
-			threadID, workDir := getSelectedThreadWorkDir(s)
-			ui.List(c.Key("preview-console-scroll"), &st.consoleList, len(visible), func(i int) {
-				entry := visible[i]
-				checked := snap.consoleSelected[entry.Sequence]
-				absPath, resolvedLine, canJump := parseConsoleSourceLocation(entry.Source, entry.Line, workDir)
-				ui.Row(c.Key(fmt.Sprintf("preview-console-row-%d-%d", snap.token.generation, entry.Sequence))).FillWidth().Gap(Space2).AlignItems(ui.Center).Children(func() {
-					ui.Checkbox(c.Key(fmt.Sprintf("preview-console-entry-%d-%d", snap.token.generation, entry.Sequence)), &checked, entry.Time+" "+previewConsoleEntryLine(entry)).Grow(1).MinWidth(0)
-					if canJump {
-						relPath := filepath.ToSlash(turnFilePreviewPath(workDir, turnEditedFile{path: absPath, abs: absPath}))
-						if relPath == "" {
-							relPath = filepath.Base(absPath)
-						}
-						btnText := filepath.Base(absPath)
-						tip := relPath
-						if resolvedLine > 0 {
-							btnText = fmt.Sprintf("%s:%d", btnText, resolvedLine)
-							tip = fmt.Sprintf("%s:%d", tip, resolvedLine)
-						}
-						Button(c, ButtonOpts{
-							Key:     fmt.Sprintf("preview-console-jump-%d-%d", snap.token.generation, entry.Sequence),
-							Text:    btnText,
-							Label:   locale.T("sidePreviewConsoleJumpTo", "target", tip),
-							Tooltip: tip,
-							Variant: ButtonGhost,
-							Size:    ControlSM,
-							OnClick: func() {
-								if s != nil {
-									s.openFileAtLocation(fileJumpRequest{
-										Path:     absPath,
-										WorkDir:  workDir,
-										ThreadID: threadID,
-										Line:     resolvedLine,
-										Target:   fileJumpBuiltIn,
-									})
-								}
-							},
-						}).Shrink(0)
-					}
-				})
-				if checked != snap.consoleSelected[entry.Sequence] {
-					previewMu.Lock()
-					if tab := previewStateForTokenLocked(s, snap.token); tab != nil && tab.consoleRevision == snap.token.consoleRevision {
-						if tab.consoleSelected == nil {
-							tab.consoleSelected = make(map[uint64]bool)
-						}
-						if checked {
-							tab.consoleSelected[entry.Sequence] = true
-						} else {
-							delete(tab.consoleSelected, entry.Sequence)
-						}
-					}
-					previewMu.Unlock()
-				}
-			}).Grow(1).FillWidth().MinHeight(0)
-		})
+	c := ui.Current()
+	readSnap := func() (previewSnapshot, *browserTab) {
+		if s != nil {
+			s.previewSignal().Get()
+		}
+		cur := getPreviewState(s)
+		if cur == nil {
+			cur = st
+		}
+		if cur == nil {
+			return snap, nil
+		}
+		previewMu.Lock()
+		defer previewMu.Unlock()
+		return previewSnapshotLocked(cur), cur
 	}
+	ui.Show(func() bool {
+		cur, _ := readSnap()
+		return cur.consoleOpen
+	}, func() {
+		type consoleDrawerInit struct {
+			snap previewSnapshot
+			tab  *browserTab
+		}
+		drawerInit := ui.Untrack(func() consoleDrawerInit {
+			initSnap, initTab := readSnap()
+			return consoleDrawerInit{snap: initSnap, tab: initTab}
+		})
+		initSnap, initTab := drawerInit.snap, drawerInit.tab
+		levels := []string{"", "log", "info", "debug", "warn", "error"}
+		segments := []Segment{
+			{Label: locale.T("sideChatsFilterAll")},
+			{Label: "log"},
+			{Label: "info"},
+			{Label: "debug"},
+			{Label: "warn"},
+			{Label: "error"},
+		}
+		filterIdxFor := func(filter string) int {
+			for i, level := range levels {
+				if filter == level {
+					return i
+				}
+			}
+			return 0
+		}
+		filterIdx := ui.NewSignal(filterIdxFor(initSnap.consoleFilter))
+		visibleSig := ui.NewMemoFunc(func() []previewConsoleError {
+			cur, _ := readSnap()
+			if cur.consoleFilter == "" {
+				return cur.consoleErrors
+			}
+			out := make([]previewConsoleError, 0, len(cur.consoleErrors))
+			for _, entry := range cur.consoleErrors {
+				if entry.Kind == cur.consoleFilter {
+					out = append(out, entry)
+				}
+			}
+			return out
+		}, previewConsoleErrorsEqual)
+		hasSelected := func() bool {
+			cur, _ := readSnap()
+			return len(previewConsoleSelectedEntries(cur)) > 0
+		}
+
+		ui.Watch(func() int {
+			cur, _ := readSnap()
+			return filterIdxFor(cur.consoleFilter)
+		}, func(idx, _ int) {
+			if filterIdx.Peek() != idx {
+				filterIdx.Set(idx)
+			}
+		})
+
+		ui.Column().Key("preview-console-drawer").
+			Style(
+				style.Height(previewConsoleDrawerHeight),
+				style.Width(style.Fill),
+				style.NoShrink(true),
+				style.Background(style.Palette.Background),
+				style.BorderColor(style.Palette.Border),
+				style.BorderWidth(Hairline, 0, 0, 0),
+				motionCollapse(),
+			).
+			Children(func() {
+				ui.Row().Key("preview-console-header").Style(style.Height(ControlMD), style.Align(style.Center)).Children(func() {
+					Segmented("preview-console-filter-", filterIdx, segments, func(idx int) {
+						if idx < 0 || idx >= len(levels) {
+							return
+						}
+						cur, _ := readSnap()
+						previewMu.Lock()
+						if tab := previewStateForTokenLocked(s, cur.token); tab != nil {
+							tab.consoleFilter = levels[idx]
+						}
+						previewMu.Unlock()
+						if s != nil {
+							s.previewInvalidate()
+						}
+					})
+				})
+				ui.Row().Key("preview-console-actions").Style(style.Height(ControlMD), style.Gap(Space2), style.Padding(0, Space2), style.Align(style.Center)).Children(func() {
+					ui.Spacer()
+					copyBtn := ui.ButtonBase().Key("preview-console-copy").Label(locale.T("commonCopy")).Disabled(func() bool { return !hasSelected() }).
+						Style(composerPressStyle(true)).
+						OnClick(func() {
+							cur, _ := readSnap()
+							selected := previewConsoleSelectedEntries(cur)
+							var lines []string
+							for _, entry := range selected {
+								lines = append(lines, entry.Time+" "+previewConsoleEntryLine(entry))
+							}
+							c.WriteClipboard(strings.Join(lines, "\n"))
+							s.setToast(locale.T("commonCopied"))
+						})
+					copyBtn.Children(func() { ui.Text(locale.T("commonCopy")).Style(style.FontSize(uiFontBind(TypeCaption))) })
+
+					add := ui.ButtonBase().Key("preview-console-add").Label(locale.T("sidePreviewAddToChat")).Disabled(func() bool { return !hasSelected() }).
+						Style(composerPressStyle(true)).
+						OnClick(func() {
+							cur, _ := readSnap()
+							var threadID string
+							if s != nil {
+								s.mu.Lock()
+								threadID = s.selectedThreadID
+								s.mu.Unlock()
+							}
+							if !previewConsoleAddToConversation(s, threadID, cur) {
+								s.setToast(locale.T("sidePreviewConsoleAddFailed"))
+							}
+						})
+					add.Children(func() { ui.Text(locale.T("sidePreviewAddToChat")).Style(style.FontSize(uiFontBind(TypeCaption))) })
+
+					clear := ui.ButtonBase().Key("preview-console-clear").Label(locale.T("sideFileClearShort")).
+						Style(composerPressStyle(true)).
+						OnClick(func() {
+							_, activeTab := readSnap()
+							if activeTab == nil {
+								activeTab = initTab
+							}
+							clearPreviewConsoleErrors(s, activeTab)
+						})
+					clear.Children(func() { ui.Text(locale.T("sideFileClearShort")).Style(style.FontSize(uiFontBind(TypeCaption))) })
+				})
+				threadID, workDir := getSelectedThreadWorkDir(s)
+				list := ui.List(visibleSig, func(entry previewConsoleError) previewConsoleRowKey {
+					cur, _ := readSnap()
+					return previewConsoleRowKey{generation: cur.token.generation, sequence: entry.Sequence}
+				}, func(entry previewConsoleError, _ ui.ListRow) {
+					cur := ui.Untrack(func() previewSnapshot {
+						snap, _ := readSnap()
+						return snap
+					})
+					checked := ui.NewSignal(cur.consoleSelected[entry.Sequence])
+					mounted := false
+					ui.Watch(checked.Get, func(on, _ bool) {
+						if !mounted {
+							mounted = true
+							return
+						}
+						latest, _ := readSnap()
+						previewMu.Lock()
+						if tab := previewStateForTokenLocked(s, latest.token); tab != nil && tab.consoleRevision == latest.token.consoleRevision {
+							if tab.consoleSelected == nil {
+								tab.consoleSelected = make(map[uint64]bool)
+							}
+							if on {
+								tab.consoleSelected[entry.Sequence] = true
+							} else {
+								delete(tab.consoleSelected, entry.Sequence)
+							}
+						}
+						previewMu.Unlock()
+						if s != nil {
+							s.previewInvalidate()
+						}
+					})
+					ui.Watch(func() bool {
+						latest, _ := readSnap()
+						return latest.consoleSelected[entry.Sequence]
+					}, func(want, _ bool) {
+						if checked.Peek() != want {
+							checked.Set(want)
+						}
+					})
+					absPath, resolvedLine, canJump := parseConsoleSourceLocation(entry.Source, entry.Line, workDir)
+					ui.Row().Key(fmt.Sprintf("preview-console-row-%d-%d", cur.token.generation, entry.Sequence)).Style(style.Width(style.Fill), style.Gap(Space2), style.Align(style.Center)).Children(func() {
+						ui.Checkbox(checked, entry.Time+" "+previewConsoleEntryLine(entry)).Key(fmt.Sprintf("preview-console-entry-%d-%d", cur.token.generation, entry.Sequence)).Style(style.Grow(1), style.MinWidth(0))
+						if canJump {
+							relPath := filepath.ToSlash(turnFilePreviewPath(workDir, turnEditedFile{path: absPath, abs: absPath}))
+							if relPath == "" {
+								relPath = filepath.Base(absPath)
+							}
+							btnText := filepath.Base(absPath)
+							tip := relPath
+							if resolvedLine > 0 {
+								btnText = fmt.Sprintf("%s:%d", btnText, resolvedLine)
+								tip = fmt.Sprintf("%s:%d", tip, resolvedLine)
+							}
+							Button(ButtonOpts{
+								Key:     fmt.Sprintf("preview-console-jump-%d-%d", cur.token.generation, entry.Sequence),
+								Text:    btnText,
+								Label:   locale.T("sidePreviewConsoleJumpTo", "target", tip),
+								Tooltip: tip,
+								Variant: ButtonGhost,
+								Size:    ControlSM,
+								OnClick: func() {
+									if s != nil {
+										s.openFileAtLocation(fileJumpRequest{
+											Path:     absPath,
+											WorkDir:  workDir,
+											ThreadID: threadID,
+											Line:     resolvedLine,
+											Target:   fileJumpBuiltIn,
+										})
+									}
+								},
+							}).Style(style.NoShrink(true))
+						}
+					})
+				}).FollowEnd()
+				ui.Effect(func() {
+					cur, activeTab := readSnap()
+					if activeTab != nil && activeTab.consoleListResetSeq != cur.consoleResetSeq {
+						activeTab.consoleListResetSeq = cur.consoleResetSeq
+						list.ScrollToEnd()
+					}
+				})
+				list.Key("preview-console-scroll").
+					Style(style.Grow(1), style.Width(style.Fill), style.MinHeight(0))
+			})
+	})
 }

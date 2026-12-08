@@ -3,6 +3,7 @@ package mcodeui
 import (
 	"testing"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mcode/internal/testenv"
@@ -35,9 +36,9 @@ func TestSidebarEdgeHandleDrag(t *testing.T) {
 	t.Cleanup(s.close)
 	s.sidebarCollapsed = true
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Box(c.Key("edge-test-shell")).Fill().Children(func() {
-			renderSidebarEdgeHandle(c, s)
+	tt := ui.NewTester(func() {
+		ui.Box().Key("edge-test-shell").Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			renderSidebarEdgeHandle(s)
 		})
 	}, 400, 300)
 
@@ -54,9 +55,9 @@ func TestSidebarEdgeHandleDrag(t *testing.T) {
 
 	// 未达阈值的拖拽不展开。
 	x, y := r.X+2, r.Y+r.H/2
-	tt.Press(x, y)
-	tt.Move(x+10, y)
-	tt.Release(x+10, y)
+	tt.Press(ui.Point{X: x, Y: y}, 0)
+	tt.MoveTo(ui.Point{X: x + 10, Y: y})
+	tt.Release(ui.Point{X: x + 10, Y: y})
 	tt.Frame()
 	s.mu.Lock()
 	collapsed := s.sidebarCollapsed
@@ -66,9 +67,9 @@ func TestSidebarEdgeHandleDrag(t *testing.T) {
 	}
 
 	// 超过阈值的拖拽展开侧边栏。
-	tt.Press(x, y)
-	tt.Move(x+30, y)
-	tt.Release(x+30, y)
+	tt.Press(ui.Point{X: x, Y: y}, 0)
+	tt.MoveTo(ui.Point{X: x + 30, Y: y})
+	tt.Release(ui.Point{X: x + 30, Y: y})
 	tt.Frame()
 	s.mu.Lock()
 	collapsed = s.sidebarCollapsed

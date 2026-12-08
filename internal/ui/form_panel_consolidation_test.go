@@ -12,7 +12,7 @@ func TestMemoryCreateFormAndCancel(t *testing.T) {
 	s, view := buildRoot(fake)
 	t.Cleanup(s.close)
 	tt, path := openMemoryPanel(t, fake, s, view)
-	waitFor(t, tt, func() bool { return tt.HasText("新建记忆") })
+	waitFor(t, tt, func() bool { return hasText(tt, "新建记忆") })
 	if err := tt.Click("新建记忆"); err != nil {
 		t.Fatal(err)
 	}
@@ -50,18 +50,28 @@ func TestMemoryCreateFormAndCancel(t *testing.T) {
 }
 
 func TestMemoryTabsAndPendingBadge(t *testing.T) {
+	setAppReduceMotion(t, true)
 	s := newChatState(NewFakeClient())
 	t.Cleanup(s.close)
 	st := getMemoryPanelState(s)
-	tt := ui.NewTester(func(c *ui.Context) { renderMemoryTabs(c, s) }, 800, 200)
-	if _, ok := tt.Find("0"); ok {
+	tt := ui.NewTester(func() {
+		s.bindUIContext(ui.Current())
+		viewSig := headerUint64Signal(&memoryPanelMu, &st.viewPub)
+		renderMemoryTabs(s, func() memoryPanelSnapshot {
+			viewSig.Get()
+			return snapshotMemoryPanel(s)
+		})
+	}, 800, 200)
+	if tt.HasText("0") {
 		t.Fatal("待审数量为零时不应显示徽标")
 	}
 	memoryPanelMu.Lock()
 	st.pendingCount = 17
 	memoryPanelMu.Unlock()
+	publishViewRevision(s, &memoryPanelMu, &st.viewPub)
+	s.invalidate()
 	tt.Frame()
-	if _, ok := tt.Find("17"); !ok {
+	if !tt.HasText("17") {
 		t.Fatal("待审数量非零时缺少徽标")
 	}
 	if err := tt.Click("全部记忆"); err != nil {
@@ -76,7 +86,7 @@ func TestMemoryTabsAndPendingBadge(t *testing.T) {
 	if snapshotMemoryPanel(s).tab != memoryTabPending {
 		t.Fatal("点击待审后没有切换标签")
 	}
-	if _, ok := tt.Find("17"); !ok {
+	if !tt.HasText("17") {
 		t.Fatal("切换标签后徽标消失")
 	}
 }
@@ -85,11 +95,12 @@ func TestContextCreateFormNameSync(t *testing.T) {
 	s := newChatState(NewFakeClient())
 	t.Cleanup(s.close)
 	cp := getContextPanelState(s)
-	tt := ui.NewTester(func(c *ui.Context) {
-		contextPanelMu.Lock()
-		name := cp.newName
-		contextPanelMu.Unlock()
-		renderContextCreateDialog(c, s, name)
+	contextPanelMu.Lock()
+	cp.creating = true
+	contextPanelMu.Unlock()
+	tt := ui.NewTester(func() {
+		s.bindUIContext(ui.Current())
+		renderContextCreateDialog(s)
 	}, 800, 600)
 	if err := tt.Click("文档名称"); err != nil {
 		t.Fatal(err)
@@ -110,9 +121,12 @@ func TestContextCloseConfirmationEscapeOrder(t *testing.T) {
 	contextPanelMu.Lock()
 	cp.open, cp.dirty, cp.draft = true, true, "未保存"
 	contextPanelMu.Unlock()
-	tt := ui.NewTester(func(c *ui.Context) { renderContextModal(c, s) }, 1000, 700)
+	tt := ui.NewTester(func() {
+		s.bindUIContext(ui.Current())
+		renderContextModal(s)
+	}, 1000, 700)
 	tt.Key(0, ui.KeyEscape)
-	waitFor(t, tt, func() bool { return tt.HasText("保存这次编辑？") })
+	waitFor(t, tt, func() bool { return hasText(tt, "保存这次编辑？") })
 	if st := lockedContextPanelCopy(cp); !st.open || !st.leaveOpen || !st.dirty {
 		t.Fatal("关闭未保存文档时没有保留面板和确认框")
 	}
@@ -129,13 +143,16 @@ func TestFileOperationEnterOnceAndErrorKeepsDialog(t *testing.T) {
 	s := newChatState(fake)
 	t.Cleanup(s.close)
 	s.openFileManagerOpsDialog(fileManagerOpsNewFile, "", "")
-	tt := ui.NewTester(func(c *ui.Context) { renderFileManagerOpsDialog(c, s) }, 800, 600)
+	tt := ui.NewTester(func() {
+		s.bindUIContext(ui.Current())
+		renderFileManagerOpsDialog(s)
+	}, 800, 600)
 	if err := tt.Click("文件名"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Type("example.txt")
 	tt.Key(0, ui.KeyEnter)
-	waitFor(t, tt, func() bool { return tt.HasText("创建失败") })
+	waitFor(t, tt, func() bool { return hasText(tt, "创建失败") })
 	if calls := fake.FileOpCalls(); len(calls) != 1 || calls[0].Path != "example.txt" {
 		t.Fatalf("Enter 提交次数或路径错误：%v", calls)
 	}

@@ -9,6 +9,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/agentconf"
 	"mcode/internal/testenv"
@@ -323,8 +324,8 @@ func TestCompletion_DismissEsc(t *testing.T) {
 func composerTester(s *chatState) *ui.Tester {
 	s.selectedThreadID = "t1"
 	s.threads = []Thread{{ID: "t1"}}
-	return ui.NewTester(func(c *ui.Context) {
-		renderComposer(c, s)
+	return ui.NewTester(func() {
+		renderComposer(s)
 	}, 900, 500)
 }
 
@@ -335,7 +336,7 @@ func TestComposerCompletionKeyboard(t *testing.T) {
 			s.commandsCache["t1"] = []SlashCommand{{Name: "plan"}, {Name: "plugin"}}
 			tt := composerTester(s)
 			tt.Type("/pl")
-			waitFor(t, tt, func() bool { return tt.HasText("/plan") })
+			waitFor(t, tt, func() bool { return hasText(tt, "/plan") })
 			tt.Key(0, ui.KeyDown)
 			tt.Key(0, key)
 			tt.Frame()
@@ -354,18 +355,18 @@ func TestComposerCompletionEscapeAndIME(t *testing.T) {
 	s.commandsCache["t1"] = []SlashCommand{{Name: "plan"}}
 	tt := composerTester(s)
 	tt.Type("/pl")
-	waitFor(t, tt, func() bool { return tt.HasText("/plan") })
+	waitFor(t, tt, func() bool { return hasText(tt, "/plan") })
 	tt.Key(0, ui.KeyEscape)
 	// 关闭带渐隐收起动画，需等动画结束。
 	tt.Advance(400 * time.Millisecond) // 等收起动画走完（测试时钟需手动推进）
-	if tt.HasText("/plan") {
+	if hasText(tt, "/plan") {
 		t.Fatal("completion still visible after close animation")
 	}
 	tt.Type("a")
-	waitFor(t, tt, func() bool { return tt.HasText("/plan") })
+	waitFor(t, tt, func() bool { return hasText(tt, "/plan") })
 	tt.Compose("ni", 2)
 	tt.Advance(400 * time.Millisecond)
-	if tt.HasText("/plan") {
+	if hasText(tt, "/plan") {
 		t.Fatal("completion is visible during composition")
 	}
 	tt.Key(0, ui.KeyEnter)
@@ -381,7 +382,7 @@ func TestComposerMentionTagAndMouseConfirmation(t *testing.T) {
 	s := newChatState(fake)
 	tt := composerTester(s)
 	tt.Type("查看　@文件")
-	waitFor(t, tt, func() bool { return tt.HasText("文件 名.go") })
+	waitFor(t, tt, func() bool { return hasText(tt, "文件 名.go") })
 	if err := tt.Click("文件 名.go"); err != nil {
 		t.Fatal(err)
 	}
@@ -389,13 +390,17 @@ func TestComposerMentionTagAndMouseConfirmation(t *testing.T) {
 	if s.draft != "查看　@src/文件 名.go " {
 		t.Fatalf("mention = %q", s.draft)
 	}
-	ranges := s.mentionRanges(ui.RGB(0, 100, 200))
+	wantColor := style.RGB(0, 100, 200)
+	ranges := s.mentionRanges(wantColor)
 	if len(ranges) != 1 || s.draftText.AttributesAt(ranges[0].Start).Tag != "src/文件 名.go" {
 		t.Fatalf("missing file Tag: %+v", ranges)
 	}
+	if ranges[0].Color != wantColor || ranges[0].Weight != 600 {
+		t.Fatalf("mentionRange style = %+v, want Color=%+v Weight=600", ranges[0], wantColor)
+	}
 	s.draft += "说明"
 	s.syncDraftTags()
-	if len(s.mentionRanges(ui.RGB(0, 100, 200))) != 1 {
+	if len(s.mentionRanges(style.RGB(0, 100, 200))) != 1 {
 		t.Fatal("editing after mention lost its Tag")
 	}
 }
@@ -453,7 +458,7 @@ func TestCompletionRejectsStaleResults(t *testing.T) {
 	second := nextCompletionRequest(t, fake)
 	first.reply <- []FileMatch{{Name: "old.go", Path: "old.go"}}
 	second.reply <- []FileMatch{{Name: "new.go", Path: "new.go"}}
-	tt := ui.NewTester(func(c *ui.Context) {}, 100, 100)
+	tt := ui.NewTester(func() {}, 100, 100)
 	waitFor(t, tt, func() bool {
 		s.mu.Lock()
 		defer s.mu.Unlock()
@@ -485,10 +490,10 @@ func TestComposerCompletionDoesNotReplaceAtMiddleCaret(t *testing.T) {
 	s.commandsCache["t1"] = []SlashCommand{{Name: "plan"}}
 	tt := composerTester(s)
 	tt.Type("/pl")
-	waitFor(t, tt, func() bool { return tt.HasText("/plan") })
+	waitFor(t, tt, func() bool { return hasText(tt, "/plan") })
 	tt.Key(0, ui.KeyLeft)
 	tt.Advance(400 * time.Millisecond) // 等收起动画走完（测试时钟需手动推进）
-	if tt.HasText("/plan") {
+	if hasText(tt, "/plan") {
 		t.Fatal("completion still visible after close animation")
 	}
 }
@@ -904,7 +909,7 @@ func TestConfirmCompletion_ThreadMention(t *testing.T) {
 	if len(s.draftThreadMentions) != 1 || s.draftThreadMentions[0].ThreadID != "t9" || s.draftThreadMentions[0].Title != "新会话" {
 		t.Fatalf("missing draftThreadMentions entry: %+v", s.draftThreadMentions)
 	}
-	if ranges := s.mentionRanges(ui.RGB(0, 0, 0)); len(ranges) != 0 {
+	if ranges := s.mentionRanges(style.RGB(0, 0, 0)); len(ranges) != 0 {
 		t.Fatalf("thread mention must not tag the draft text, got %+v", ranges)
 	}
 
@@ -1204,7 +1209,7 @@ func TestSkillScopeSegments(t *testing.T) {
 	tt := composerTester(s)
 
 	tt.Type("$")
-	waitFor(t, tt, func() bool { return tt.HasText("$proj-skill") })
+	waitFor(t, tt, func() bool { return hasText(tt, "$proj-skill") })
 
 	s.mu.Lock()
 	items := append([]completionItem(nil), s.completionItems...)
@@ -1243,7 +1248,7 @@ func TestSkillScopeSegments(t *testing.T) {
 	tt.Advance(DurFast + 50*time.Millisecond)
 	tt.Frame()
 	tt.Type(" $")
-	waitFor(t, tt, func() bool { return tt.HasText("$ext-skill") })
+	waitFor(t, tt, func() bool { return hasText(tt, "$ext-skill") })
 	s.mu.Lock()
 	scope = s.completionSkillScope
 	s.mu.Unlock()
@@ -1297,7 +1302,7 @@ func TestSkillConfirmInsertsTag(t *testing.T) {
 		t.Fatalf("confirm skill = (%v, %q), draft=%q", handled, newText, s.draft)
 	}
 
-	ranges := s.mentionRanges(ui.RGB(0, 100, 200))
+	ranges := s.mentionRanges(style.RGB(0, 100, 200))
 	if len(ranges) != 1 {
 		t.Fatalf("expected 1 tag range, got %+v", ranges)
 	}
@@ -1308,12 +1313,12 @@ func TestSkillConfirmInsertsTag(t *testing.T) {
 	// 后续输入保留已有技能 Tag；删改 Token 区间后清除 Tag。
 	s.draft += "出稿"
 	s.syncDraftTags()
-	if len(s.mentionRanges(ui.RGB(0, 100, 200))) != 1 {
+	if len(s.mentionRanges(style.RGB(0, 100, 200))) != 1 {
 		t.Fatal("editing after skill token lost its Tag")
 	}
 	s.draft = "请用 出稿"
 	s.syncDraftTags()
-	if len(s.mentionRanges(ui.RGB(0, 100, 200))) != 0 {
+	if len(s.mentionRanges(style.RGB(0, 100, 200))) != 0 {
 		t.Fatal("deleting skill token must remove its Tag")
 	}
 }
@@ -1335,15 +1340,15 @@ func TestSlashArgHintBarSettles(t *testing.T) {
 
 	tt.Type("/effort ")
 	tt.Frame()
-	if !tt.FramePending() {
+	if !tt.FrameRequested() {
 		t.Fatal("参数提示条入场动画应请求下一帧")
 	}
 	tt.Advance(DurBase + 50*time.Millisecond)
 	tt.Frame()
-	if tt.FramePending() {
+	if tt.FrameRequested() {
 		t.Fatal("参数提示条入场动画结束后不应继续请求下一帧")
 	}
-	if !tt.HasText("/effort") || !tt.HasText("low | medium | high") {
+	if !hasText(tt, "/effort") || !hasText(tt, "low | medium | high") {
 		t.Fatalf("参数提示条未显示预期内容: %v", tt.Texts())
 	}
 
@@ -1352,10 +1357,10 @@ func TestSlashArgHintBarSettles(t *testing.T) {
 	tt.Frame()
 	tt.Advance(DurFast + 50*time.Millisecond)
 	tt.Frame()
-	if tt.FramePending() {
+	if tt.FrameRequested() {
 		t.Fatal("参数提示条退场动画结束后不应继续请求下一帧")
 	}
-	if tt.HasText("low | medium | high") {
+	if hasText(tt, "low | medium | high") {
 		t.Fatalf("参数提示条退场后不应仍可见: %v", tt.Texts())
 	}
 }
@@ -1369,13 +1374,16 @@ func TestCompletionRowKeepsLabelWidth(t *testing.T) {
 	s.commandsCache["t1"] = []SlashCommand{{Name: "dispatching", Detail: longDetail}}
 
 	var naturalLabelW float32
-	tt := ui.NewTester(func(c *ui.Context) {
-		naturalLabelW, _ = c.MeasureText(0, ui.Span{Text: label, Size: uiFont(TypeBody)})
-		renderComposer(c, s)
+	tt := ui.NewTester(func() {
+		naturalLabelW = ui.Untrack(func() float32 {
+			w, _ := cachedMeasureText(0, ui.Span{Text: label, Style: style.FontSize(uiFontPeek(TypeBody))})
+			return w
+		})
+		renderComposer(s)
 	}, 900, 500)
 
 	tt.Type("/dis")
-	waitFor(t, tt, func() bool { return tt.HasText(label) })
+	waitFor(t, tt, func() bool { return hasText(tt, label) })
 	tt.Advance(DurBase + 50*time.Millisecond)
 	tt.Frame()
 
@@ -1397,10 +1405,13 @@ func TestCompletionPreviewWrapsLongText(t *testing.T) {
 	longItems := []completionItem{{Label: "/dispatching", Insert: "/dispatching", Detail: longDetail}}
 
 	var shortH, longH, maxAllowed float32
-	tt := ui.NewTester(func(c *ui.Context) {
-		shortH = completionPreviewHeight(c, completionSlash, shortItems, composerCompleteWidth)
-		longH = completionPreviewHeight(c, completionSlash, longItems, composerCompleteWidth)
-		_, threeLineH := cachedMeasureText(c, 0, ui.Span{Text: "A\nA\nA", Size: uiFont(TypeFootnote)})
+	tt := ui.NewTester(func() {
+		shortH = completionPreviewHeight(completionSlash, shortItems, composerCompleteWidth)
+		longH = completionPreviewHeight(completionSlash, longItems, composerCompleteWidth)
+		threeLineH := ui.Untrack(func() float32 {
+			_, h := cachedMeasureText(0, ui.Span{Text: "A\nA\nA", Style: style.FontSize(uiFontPeek(TypeFootnote))})
+			return h
+		})
 		maxAllowed = threeLineH + 2*Space1 + Hairline
 	}, 400, 200)
 	tt.Frame()
@@ -1428,12 +1439,12 @@ func TestCompletionPreviewSingleLineCentered(t *testing.T) {
 		t.Fatalf("预期说明包含参数提示，实际=%q", wantPreview)
 	}
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		renderComposer(c, s)
+	tt := ui.NewTester(func() {
+		renderComposer(s)
 	}, 900, 500)
 
 	tt.Type("/pl")
-	waitFor(t, tt, func() bool { return tt.HasText("/plan") })
+	waitFor(t, tt, func() bool { return hasText(tt, "/plan") })
 	tt.Advance(DurBase + 50*time.Millisecond)
 	tt.Frame()
 
@@ -1467,12 +1478,12 @@ func TestCompletionPreviewHeightStableAcrossSelection(t *testing.T) {
 		t.Fatalf("无说明命令应返回空说明，实际=%q", got)
 	}
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		renderComposer(c, s)
+	tt := ui.NewTester(func() {
+		renderComposer(s)
 	}, 900, 500)
 
 	tt.Type("/zz")
-	waitFor(t, tt, func() bool { return tt.HasText("/zz-short") })
+	waitFor(t, tt, func() bool { return hasText(tt, "/zz-short") })
 	tt.Advance(DurBase + 50*time.Millisecond)
 	tt.Frame()
 
@@ -1531,7 +1542,7 @@ func TestCompletionTriggersAtCaretMidText(t *testing.T) {
 		ttSkill.Key(0, ui.KeyLeft)
 	}
 	ttSkill.Type("$")
-	waitFor(t, ttSkill, func() bool { return ttSkill.HasText("$design-mockup") })
+	waitFor(t, ttSkill, func() bool { return hasText(ttSkill, "$design-mockup") })
 	sSkill.mu.Lock()
 	kind := sSkill.completionKind
 	start := sSkill.completionStart
@@ -1550,7 +1561,7 @@ func TestCompletionTriggersAtCaretMidText(t *testing.T) {
 		ttMention.Key(0, ui.KeyLeft)
 	}
 	ttMention.Type("@")
-	waitFor(t, ttMention, func() bool { return ttMention.HasText("main.go") })
+	waitFor(t, ttMention, func() bool { return hasText(ttMention, "main.go") })
 	sMention.mu.Lock()
 	kind = sMention.completionKind
 	start = sMention.completionStart
@@ -1563,13 +1574,13 @@ func TestCompletionTriggersAtCaretMidText(t *testing.T) {
 	ttMention.Key(0, ui.KeyEscape)
 	ttMention.Advance(DurFast + 50*time.Millisecond)
 	ttMention.Frame()
-	if ttMention.HasText("main.go") {
+	if hasText(ttMention, "main.go") {
 		t.Fatal("completion must stay dismissed at the same caret position")
 	}
 	ttMention.Key(0, ui.KeyLeft)
 	ttMention.Frame()
 	ttMention.Key(0, ui.KeyRight)
-	waitFor(t, ttMention, func() bool { return ttMention.HasText("main.go") })
+	waitFor(t, ttMention, func() bool { return hasText(ttMention, "main.go") })
 }
 
 func TestCompletionConfirmMidTextKeepsTail(t *testing.T) {
@@ -1595,7 +1606,7 @@ func TestCompletionConfirmMidTextKeepsTail(t *testing.T) {
 		ttSkill.Key(0, ui.KeyLeft)
 	}
 	ttSkill.Type("$")
-	waitFor(t, ttSkill, func() bool { return ttSkill.HasText("$design-mockup") })
+	waitFor(t, ttSkill, func() bool { return hasText(ttSkill, "$design-mockup") })
 	ttSkill.Key(0, ui.KeyEnter)
 	wantSkillDraft := "hello $design-mockup world"
 	wantSkillCaret := utf8.RuneCountInString("hello $design-mockup")
@@ -1717,40 +1728,48 @@ func TestCompletionWheelScrollKeepsOffset(t *testing.T) {
 	}
 	s.commandsCache["t1"] = cmds
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		renderComposer(c, s)
+	tt := ui.NewTester(func() {
+		renderComposer(s)
 	}, 900, 500)
 
 	// "/" 空查询展示全部命令，不会被过滤上限（8 条）截断，从而触发内部滚动。
 	tt.Type("/")
-	waitFor(t, tt, func() bool { return tt.HasText("/cmd01") })
+	waitFor(t, tt, func() bool { return hasText(tt, "/cmd01") })
 	tt.Advance(DurBase + 50*time.Millisecond)
 	tt.Frame()
 
-	if r15, ok := tt.Find("/cmd15"); ok && r15.H > 0 {
+	shownBounds := func(name string) (ui.Rect, bool) {
+		info, ok := tt.AccessNamed(name)
+		if !ok {
+			return ui.Rect{}, false
+		}
+		return info.Bounds, true
+	}
+
+	if r15, ok := shownBounds("/cmd15"); ok && r15.H > 0 {
 		t.Fatalf("初始未滚动时 /cmd15 不应有可见高度: %+v", r15)
 	}
-	rect0, ok := tt.Find("/cmd01")
+	rect0, ok := shownBounds("/cmd01")
 	if !ok {
 		t.Fatalf("未找到列表项 /cmd01，Texts=%v", tt.Texts())
 	}
 
 	cx, cy := rect0.X+rect0.W/2, rect0.Y+rect0.H/2
-	tt.Move(cx, cy)
+	tt.MoveTo(ui.Point{X: cx, Y: cy})
 	tt.Frame()
-	tt.Wheel(cx, cy, 0, 200)
+	tt.Wheel(ui.Point{X: cx, Y: cy}, 0, 200, true, 0)
 	tt.Advance(300 * time.Millisecond)
 	tt.Frame()
 
-	r02Scrolled, _ := tt.Find("/cmd02")
-	r15Scrolled, ok15 := tt.Find("/cmd15")
+	r02Scrolled, _ := shownBounds("/cmd02")
+	r15Scrolled, ok15 := shownBounds("/cmd15")
 	if !ok15 || r15Scrolled.H <= 0 || r02Scrolled.H > 0 {
 		t.Fatalf("滚轮向下后列表未滚动到下方区域: cmd15=(%v,%+v) cmd02=%+v", ok15, r15Scrolled, r02Scrolled)
 	}
 
 	tt.Advance(200 * time.Millisecond)
 	tt.Frame()
-	r15Settled, ok15Settled := tt.Find("/cmd15")
+	r15Settled, ok15Settled := shownBounds("/cmd15")
 	if !ok15Settled || r15Settled.H <= 0 || math.Abs(float64(r15Settled.Y-r15Scrolled.Y)) > 0.5 {
 		t.Fatalf("列表滚动位置发生回弹: ok=%v before=%+v after=%+v", ok15Settled, r15Scrolled, r15Settled)
 	}
@@ -1758,7 +1777,7 @@ func TestCompletionWheelScrollKeepsOffset(t *testing.T) {
 	tt.Key(0, ui.KeyDown)
 	tt.Advance(300 * time.Millisecond)
 	tt.Frame()
-	r02AfterDown, ok02 := tt.Find("/cmd02")
+	r02AfterDown, ok02 := shownBounds("/cmd02")
 	if !ok02 || r02AfterDown.H <= 0 {
 		t.Fatalf("按 Down 后未把选中行 /cmd02 滚回可见区域: ok=%v rect=%+v", ok02, r02AfterDown)
 	}
@@ -1774,12 +1793,12 @@ func TestCompletionHoverSelectsRow(t *testing.T) {
 		{Name: "zz-third", Detail: "第三项说明"},
 	}
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		renderComposer(c, s)
+	tt := ui.NewTester(func() {
+		renderComposer(s)
 	}, 900, 500)
 
 	tt.Type("/zz")
-	waitFor(t, tt, func() bool { return tt.HasText("/zz-first") })
+	waitFor(t, tt, func() bool { return hasText(tt, "/zz-first") })
 	tt.Advance(DurBase + 50*time.Millisecond)
 	tt.Frame()
 
@@ -1787,7 +1806,7 @@ func TestCompletionHoverSelectsRow(t *testing.T) {
 	if !ok {
 		t.Fatalf("未找到第二项 /zz-second，Texts=%v", tt.Texts())
 	}
-	tt.Move(row2.X+row2.W/2, row2.Y+row2.H/2)
+	tt.MoveTo(ui.Point{X: row2.X + row2.W/2, Y: row2.Y + row2.H/2})
 	tt.Frame()
 
 	s.mu.Lock()
@@ -1796,10 +1815,10 @@ func TestCompletionHoverSelectsRow(t *testing.T) {
 	if selected != 1 {
 		t.Fatalf("悬停第二项后 completionSelected = %d, want 1", selected)
 	}
-	if tt.Cursor() != ui.CursorPointer {
+	if tt.Cursor() != style.CursorPointer {
 		t.Fatalf("悬停可点击行时指针样式 = %v, want ui.CursorPointer", tt.Cursor())
 	}
-	if !tt.HasText("第二项说明") {
+	if !hasText(tt, "第二项说明") {
 		t.Fatalf("底部说明条未更新为第二项说明，Texts=%v", tt.Texts())
 	}
 
@@ -1833,7 +1852,7 @@ func TestCompletionClickKeepsComposerFocus(t *testing.T) {
 	tt := composerTester(s)
 
 	tt.Type("$")
-	waitFor(t, tt, func() bool { return tt.HasText("$proj-skill") })
+	waitFor(t, tt, func() bool { return hasText(tt, "$proj-skill") })
 	tt.Advance(DurBase + 50*time.Millisecond)
 	tt.Frame()
 
@@ -1856,7 +1875,7 @@ func TestCompletionClickKeepsComposerFocus(t *testing.T) {
 	tt.Key(0, ui.KeyEscape)
 	tt.Advance(DurFast + 50*time.Millisecond)
 	tt.Frame()
-	if tt.HasText("$proj-skill") {
+	if hasText(tt, "$proj-skill") {
 		t.Fatalf("点击页签后按 Esc 浮层未收起，Texts=%v", tt.Texts())
 	}
 }
@@ -1867,15 +1886,15 @@ func TestCompletionHidesWhenComposerBlurred(t *testing.T) {
 	s.threads = []Thread{{ID: "t1"}}
 	s.commandsCache["t1"] = []SlashCommand{{Name: "plan", Detail: "制定计划"}}
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).FillWidth().Children(func() {
-			ui.Button(c, "外部按钮").OnClick(func() {})
-			renderComposer(c, s)
+	tt := ui.NewTester(func() {
+		ui.Column().Style(style.Width(style.Fill)).Children(func() {
+			ui.Button("外部按钮").OnClick(func() {})
+			renderComposer(s)
 		})
 	}, 900, 500)
 
 	tt.Type("/pl")
-	waitFor(t, tt, func() bool { return tt.HasText("/plan") })
+	waitFor(t, tt, func() bool { return hasText(tt, "/plan") })
 	tt.Advance(DurBase + 50*time.Millisecond)
 	tt.Frame()
 
@@ -1897,7 +1916,7 @@ func TestCompletionHidesWhenComposerBlurred(t *testing.T) {
 	if !suspended || kind != completionNone {
 		t.Fatalf("失焦后补全状态未挂起收起: suspended=%v kind=%v", suspended, kind)
 	}
-	if tt.HasText("/plan") {
+	if hasText(tt, "/plan") {
 		t.Fatalf("输入框失焦后补全浮层未收起，Texts=%v", tt.Texts())
 	}
 }

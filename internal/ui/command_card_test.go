@@ -55,7 +55,7 @@ func commandCardHover(t *testing.T, tt *ui.Tester, label string) {
 	if !ok {
 		t.Fatalf("找不到 %q，当前文本 %q", label, tt.Texts())
 	}
-	tt.Move(r.X+r.W/2, r.Y+r.H/2)
+	tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	tt.Advance(DurSlow)
 	tt.Frame()
 }
@@ -74,7 +74,7 @@ func TestCommandCardRunningMultiStep(t *testing.T) {
 	setAppReduceMotion(t, true)
 	m := commandCardTestMessage("card-multi", commandCardTestMultiStep, "running", 10*time.Second)
 	s := commandCardTestState(m, commandCardTestActivity(commandCardTestMultiStep, true))
-	tt := ui.NewTester(func(c *ui.Context) { renderSingleToolItem(c, s, m) }, 900, 500)
+	tt := ui.NewTester(func() { renderSingleToolItem(s, m) }, 900, 500)
 	for i := 0; i < 3; i++ {
 		tt.Frame()
 	}
@@ -89,16 +89,16 @@ func TestCommandCardRunningMultiStep(t *testing.T) {
 		t.Fatalf("CPU 百分比应只出现一次，实际 %d 次: %q", n, tt.Texts())
 	}
 	for _, banned := range []string{"1/3", "CPU "} {
-		if tt.HasText(banned) {
+		if hasText(tt, banned) {
 			t.Fatalf("卡片不应出现 %q: %q", banned, tt.Texts())
 		}
 	}
 	for _, step := range []string{"go build ./...", "go vet ./...", "go test ./..."} {
-		if !tt.HasText(step) {
+		if !hasText(tt, step) {
 			t.Fatalf("展开后应列出步骤 %q: %q", step, tt.Texts())
 		}
 	}
-	if tt.HasText("compile") {
+	if hasText(tt, "compile") {
 		t.Fatalf("进程行只在悬停浮层里出现: %q", tt.Texts())
 	}
 	commandCardHover(t, tt, commandCardTestTitle(m))
@@ -111,11 +111,11 @@ func TestCommandCardBackground(t *testing.T) {
 	setAppReduceMotion(t, true)
 	m := backgroundTasksTestBackground("card-bg")
 	s := commandCardTestState(m, commandCardTestActivity("npm run build", false))
-	tt := ui.NewTester(func(c *ui.Context) { renderSingleToolItem(c, s, m) }, 900, 500)
+	tt := ui.NewTester(func() { renderSingleToolItem(s, m) }, 900, 500)
 	for i := 0; i < 3; i++ {
 		tt.Frame()
 	}
-	if !tt.HasText("后台 ·") {
+	if !hasText(tt, "后台 ·") {
 		t.Fatalf("后台命令的耗时应带「后台」: %q", tt.Texts())
 	}
 	commandCardHover(t, tt, commandCardTestTitle(m))
@@ -127,34 +127,75 @@ func TestCommandCardBackground(t *testing.T) {
 	}
 }
 
+func TestCommandCardExpandsWithoutOutput(t *testing.T) {
+	setAppReduceMotion(t, true)
+	command := "printf 'complete command'"
+	m := commandCardTestMessage("card-no-output", command, "running", time.Second)
+	m.Text = "Bash " + m.ToolInput
+	s := commandCardTestState(m, commandCardTestActivity(command, false))
+	s.expandedTool[m.ID] = false
+	t.Cleanup(s.close)
+	tt := ui.NewTester(func() { renderSingleToolItem(s, m) }, 900, 500)
+	for i := 0; i < 3; i++ {
+		tt.Frame()
+	}
+	if err := tt.Click("$ " + command); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, tt, func() bool { return hasText(tt, command) })
+	assertReactiveClean(t, tt, "command_activity_view")
+}
+
+func TestCommandCardBackgroundShowsLog(t *testing.T) {
+	setAppReduceMotion(t, true)
+	client := NewFakeClient()
+	client.backgroundTaskLogText = "后台命令日志"
+	client.backgroundTaskLogAvailable = true
+	m := backgroundTasksTestBackground("card-background-log")
+	s := commandCardTestState(m, commandCardTestActivity("npm run build", false))
+	s.client = client
+	s.selectedThreadID = "thread-1"
+	s.expandedTool[m.ID] = false
+	t.Cleanup(s.close)
+	tt := ui.NewTester(func() { renderSingleToolItem(s, m) }, 900, 500)
+	for i := 0; i < 3; i++ {
+		tt.Frame()
+	}
+	if err := tt.Click(commandCardTestTitle(m)); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, tt, func() bool { return hasText(tt, "后台命令日志") })
+	assertReactiveClean(t, tt, "command_activity_view")
+}
+
 func TestCommandCardGaugePopover(t *testing.T) {
 	setAppReduceMotion(t, true)
 	m := commandCardTestMessage("card-gauge", commandCardTestMultiStep, "running", 10*time.Second)
 	st := commandCardTestActivity(commandCardTestMultiStep, true)
 	s := commandCardTestState(m, st)
-	tt := ui.NewTester(func(c *ui.Context) { renderSingleToolItem(c, s, m) }, 900, 500)
+	tt := ui.NewTester(func() { renderSingleToolItem(s, m) }, 900, 500)
 	for i := 0; i < 3; i++ {
 		tt.Frame()
 	}
 	memory := formatFileSize(st.rss)
-	if tt.HasText("compile") || tt.HasText(memory) {
+	if hasText(tt, "compile") || hasText(tt, memory) {
 		t.Fatalf("未悬停时不应显示进程与内存: %q", tt.Texts())
 	}
 	r, ok := tt.Find("资源占用")
 	if !ok {
 		t.Fatalf("有进程采样时应显示 CPU 仪表: %q", tt.Texts())
 	}
-	tt.Move(r.X+r.W/2, r.Y+r.H/2)
-	waitFor(t, tt, func() bool { return tt.HasText("compile") && tt.HasText(memory) })
-	tt.Move(890, 490)
-	waitFor(t, tt, func() bool { return !tt.HasText("compile") })
+	tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
+	waitFor(t, tt, func() bool { return hasText(tt, "compile") && hasText(tt, memory) })
+	tt.MoveTo(ui.Point{X: 890, Y: 490})
+	waitFor(t, tt, func() bool { return !hasText(tt, "compile") })
 }
 
 func TestCommandCardNoGaugeWithoutSample(t *testing.T) {
 	setAppReduceMotion(t, true)
 	m := commandCardTestMessage("card-nosample", "go test ./...", "running", 10*time.Second)
 	s := commandCardTestState(m, commandCardTestActivity("go test ./...", false))
-	tt := ui.NewTester(func(c *ui.Context) { renderSingleToolItem(c, s, m) }, 900, 500)
+	tt := ui.NewTester(func() { renderSingleToolItem(s, m) }, 900, 500)
 	for i := 0; i < 3; i++ {
 		tt.Frame()
 	}
@@ -172,7 +213,7 @@ func TestCommandCardUnknownStatusStaysChip(t *testing.T) {
 		t.Fatal("状态为空且没有完成时间的命令不应是运行中卡片")
 	}
 	s := commandCardTestState(m, commandCardTestActivity("go test ./...", true))
-	tt := ui.NewTester(func(c *ui.Context) { renderSingleToolItem(c, s, m) }, 900, 500)
+	tt := ui.NewTester(func() { renderSingleToolItem(s, m) }, 900, 500)
 	for i := 0; i < 3; i++ {
 		tt.Frame()
 	}
@@ -182,27 +223,32 @@ func TestCommandCardUnknownStatusStaysChip(t *testing.T) {
 	if _, ok := tt.Find("资源占用"); ok {
 		t.Fatalf("胶囊不应有 CPU 仪表: %q", tt.Texts())
 	}
-	if !tt.HasText("输出一行") {
+	if !hasText(tt, "输出一行") {
 		t.Fatalf("胶囊展开后应显示输出正文: %q", tt.Texts())
 	}
 }
 
 func TestCommandCardIdleAfterSampleAnimation(t *testing.T) {
 	setAppReduceMotion(t, false)
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	m := commandCardTestMessage("card-anim", commandCardTestMultiStep, "running", 2*time.Second)
 	s := commandCardTestState(m, commandCardTestActivity(commandCardTestMultiStep, true))
-	tt := ui.NewTester(func(c *ui.Context) { renderSingleToolItem(c, s, m) }, 900, 500)
+	tt := ui.NewTesterWith(func() {
+		s.bindUIContext(ui.Current())
+		renderSingleToolItem(s, m)
+	}, 900, 500, ui.TesterOptions{Now: now})
 	tt.Frame()
 	s.mu.Lock()
 	updateCommandActivity(s.commandActivity[m.ID], []CommandProc{
-		{PID: 2, Command: "/go/compile -p ui", StartTime: tt.Now().Add(-10 * time.Second), CPUTime: 8 * time.Second, RSS: 1 << 30},
-	}, tt.Now())
+		{PID: 2, Command: "/go/compile -p ui", StartTime: now.Add(-10 * time.Second), CPUTime: 8 * time.Second, RSS: 1 << 30},
+	}, now)
 	s.mu.Unlock()
+	s.invalidate()
 	tt.Frame()
 	for i := 0; i < 20; i++ {
 		tt.Advance(50 * time.Millisecond)
 	}
-	if tt.FramePending() {
+	if tt.FrameRequested() {
 		t.Fatal("采样更新的动画结束后不应再请求动画帧（每秒刷新耗时的定时除外）")
 	}
 }
@@ -219,16 +265,19 @@ func TestCommandCardStalled(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			now := time.Unix(1000, 0)
 			m := commandCardTestMessage("card-stalled-"+tc.name, "go test ./...", "running", 5*time.Minute)
+			m.CreatedAt = now.Add(-5 * time.Minute).Format(time.RFC3339Nano)
 			st := commandCardTestActivity("go test ./...", tc.sampled)
-			st.lastBusyAt = time.Now().Add(-2 * time.Minute)
+			st.lastBusyAt = now.Add(-2 * time.Minute)
 			s := commandCardTestState(m, st)
-			s.toolRunIdle = map[string]toolRunIdleState{m.ID: {textLen: len(m.Text), changedAt: time.Now().Add(-2 * time.Minute)}}
-			tt := ui.NewTester(func(c *ui.Context) { renderSingleToolItem(c, s, m) }, 900, 500)
+			t.Cleanup(s.close)
+			s.toolRunIdle = map[string]toolRunIdleState{m.ID: {textLen: len(m.Text), changedAt: now.Add(-2 * time.Minute)}}
+			tt := ui.NewTesterWith(func() { renderSingleToolItem(s, m) }, 900, 500, ui.TesterOptions{Now: now})
 			for i := 0; i < 3; i++ {
 				tt.Frame()
 			}
-			if !tt.HasText(tc.want) {
+			if !hasText(tt, tc.want) {
 				t.Fatalf("长时间无输出时应显示 %q: %q", tc.want, tt.Texts())
 			}
 		})
@@ -240,7 +289,7 @@ func TestCommandCardBadgeHasNoStepsOrCPU(t *testing.T) {
 	s := commandCardTestState(m, commandCardTestActivity(commandCardTestMultiStep, true))
 	var badge string
 	var stalled bool
-	tt := ui.NewTester(func(c *ui.Context) { badge, stalled = s.runningCommandBadge(c, m) }, 400, 200)
+	tt := ui.NewTester(func() { badge, stalled = s.runningCommandBadge(ui.Current(), m) }, 400, 200)
 	tt.Frame()
 	if stalled || badge == "" || strings.Contains(badge, "CPU") || strings.Contains(badge, "/3") {
 		t.Fatalf("badge = %q, stalled = %v", badge, stalled)
@@ -293,4 +342,18 @@ func TestCommandCardTitleNotRuneTruncated(t *testing.T) {
 	if got := toolChipShortTitle(cmdMsg, verb, target); got != truncateRunes(longCmd, 48) || !strings.Contains(got, "…") {
 		t.Fatalf("toolChipShortTitle(cmd) = %q, want %q", got, truncateRunes(longCmd, 48))
 	}
+}
+
+func TestCommandCardToolChipThemeResetDoesNotPanic(t *testing.T) {
+	resetRuntimeTheme(t)
+	runMsg := commandCardTestMessage("chip-theme-run", "go test ./...", "running", 2*time.Second)
+	bgMsg := commandCardTestMessage("chip-theme-bg", "go test ./...", "background", 2*time.Second)
+	s := commandCardTestState(runMsg, commandCardTestActivity("go test ./...", true))
+	s.messages = []Message{runMsg, bgMsg}
+	tt := ui.NewTester(func() {
+		renderToolChip(s, runMsg, s.messages)
+		renderToolChip(s, bgMsg, s.messages)
+	}, 600, 200)
+	tt.Frame()
+	resetThemeGlobals()
 }

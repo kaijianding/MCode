@@ -9,6 +9,7 @@ import (
 	"time"
 	"weak"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
@@ -27,17 +28,17 @@ func newReviewHunkTester(t *testing.T, client Client, snapshot ReviewSnapshot, f
 	ensureFileTreeLocked(fm)
 	fileManagerMu.Unlock()
 	view := newReviewDiffView(content, "go")
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Children(func() {
-			configureReviewHunkActions(c, s, dp, "t1", snapshot, file, content, view)
-			renderReviewDiffView(c, "hunk-test", view, false, 800, false).Label("review-hunk-viewer")
+	tt := ui.NewTester(func() {
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			configureReviewHunkActions(s, dp, "t1", snapshot, file, content, view)
+			renderReviewDiffView("hunk-test", view, false, 800, false).Label("review-hunk-viewer")
 		})
 	}, 800, 400)
 	tt.Frame()
 	tt.Advance(DurSheet + 50*time.Millisecond)
 	// 点击新侧变更行，让光标保持该块为活动块，弹窗接管指针后也不会丢失。
 	y := float32(view.state.LineTop(editor.DiffNew, 1)) + 5
-	tt.ClickAt(200, y)
+	tt.ClickAt(ui.Point{X: 200, Y: y})
 	tt.Frame()
 	return s, tt, view
 }
@@ -49,7 +50,7 @@ func hoverReviewHunk(t *testing.T, tt *ui.Tester, view *reviewDiffView) {
 	if !ok {
 		t.Fatal("缺少 diff 视口")
 	}
-	tt.Move(r.X+200, r.Y+float32(view.state.LineTop(editor.DiffNew, 1))+5)
+	tt.MoveTo(ui.Point{X: r.X + 200, Y: r.Y + float32(view.state.LineTop(editor.DiffNew, 1)) + 5})
 	tt.Frame()
 }
 
@@ -63,7 +64,7 @@ func reviewHunkTreeGeneration(s *chatState) int {
 func confirmReviewHunkRevert(t *testing.T, tt *ui.Tester, fake *FakeClient) {
 	t.Helper()
 	clickText(t, tt, "撤销此块")
-	if !tt.HasText("撤销此块？") || len(fake.ReviewRevertHunkCalls()) != 0 {
+	if !hasText(tt, "撤销此块？") || len(fake.ReviewRevertHunkCalls()) != 0 {
 		t.Fatal("点击块按钮必须先确认，不能提前调用服务端")
 	}
 	tt.Advance(DurSheet + 50*time.Millisecond)
@@ -110,9 +111,9 @@ func TestReviewHunkRevertWaitsForServer(t *testing.T) {
 	if !ok {
 		t.Fatal("请求中缺少块按钮")
 	}
-	tt.ClickAt(button.X+button.W/2, button.Y+button.H/2)
+	tt.ClickAt(ui.Point{X: button.X + button.W/2, Y: button.Y + button.H/2})
 	tt.Frame()
-	if tt.HasText("撤销此块？") {
+	if hasText(tt, "撤销此块？") {
 		t.Fatal("请求中仍能点击块按钮")
 	}
 	if view.state.Old != oldBuffer || view.state.New != newBuffer || view.state.New.String() != full.File.NewText || len(view.state.Hunks()) != 1 || reviewHunkTreeGeneration(s) != beforeTree || len(fake.ReviewGetCalls()) != beforeCalls {
@@ -149,13 +150,13 @@ func TestReviewHunkRevertFailureKeepsDiff(t *testing.T) {
 	beforeTree := reviewHunkTreeGeneration(s)
 	oldBuffer, newBuffer := view.state.Old, view.state.New
 	confirmReviewHunkRevert(t, tt, fake)
-	waitFor(t, tt, func() bool { return tt.HasText("工作区文件已改变") })
+	waitFor(t, tt, func() bool { return hasText(tt, "工作区文件已改变") })
 	if view.state.Old != oldBuffer || view.state.New != newBuffer || view.state.New.String() != full.File.NewText || len(view.state.Hunks()) != 1 || reviewHunkTreeGeneration(s) != beforeTree || len(fake.ReviewGetCalls()) != 0 {
 		t.Fatal("失败时修改了 diff 或刷新了文件树")
 	}
 	hoverReviewHunk(t, tt, view)
 	clickText(t, tt, "撤销此块")
-	if !tt.HasText("撤销此块？") || len(fake.ReviewRevertHunkCalls()) != 1 {
+	if !hasText(tt, "撤销此块？") || len(fake.ReviewRevertHunkCalls()) != 1 {
 		t.Fatal("失败后按钮不可重试或跳过确认")
 	}
 }
@@ -192,15 +193,15 @@ func TestReviewHunkActionsHiddenWhenUnsupported(t *testing.T) {
 			t.Cleanup(s.close)
 			view := newReviewDiffView(*full.File, "go")
 			view.state.HunkActions = true
-			tt := ui.NewTester(func(c *ui.Context) {
-				configureReviewHunkActions(c, s, &diffPanelState{}, "t1", list, file, content, view)
-				renderReviewDiffView(c, "unsupported", view, false, 800, false)
+			tt := ui.NewTester(func() {
+				configureReviewHunkActions(s, &diffPanelState{}, "t1", list, file, content, view)
+				renderReviewDiffView("unsupported", view, false, 800, false)
 			}, 800, 400)
 			tt.Frame()
 			tt.Advance(DurSheet + 50*time.Millisecond)
-			tt.ClickAt(200, float32(view.state.LineTop(editor.DiffNew, 1))+5)
+			tt.ClickAt(ui.Point{X: 200, Y: float32(view.state.LineTop(editor.DiffNew, 1)) + 5})
 			tt.Frame()
-			if view.state.HunkActions || view.state.RenderHunkActions != nil || tt.HasText("撤销此块") || tt.HasText("Revert") || tt.HasText("Keep") {
+			if view.state.HunkActions || view.state.RenderHunkActions != nil || hasText(tt, "撤销此块") || hasText(tt, "Revert") || hasText(tt, "Keep") {
 				t.Fatal("不支持撤销时显示了自定义或默认块动作")
 			}
 		})

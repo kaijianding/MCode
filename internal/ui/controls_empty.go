@@ -1,6 +1,9 @@
 package mcodeui
 
-import "github.com/egoist/mygo/ui"
+import (
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+)
 
 type EmptyStateProps struct {
 	Key                any
@@ -10,30 +13,22 @@ type EmptyStateProps struct {
 	Action             func()
 }
 
-func EmptyState(c *ui.Context, p EmptyStateProps) ui.Element {
-	ctx := c
+func EmptyState(p EmptyStateProps) ui.Element {
+	col := ui.Column().Style(s.Align(s.Center), s.Gap(Space3))
 	if p.Key != nil {
-		ctx = c.Key(p.Key)
+		col.Key(p.Key)
 	}
-	col := ui.Column(ctx).AlignItems(ui.Center).Gap(Space3)
 	col.Children(func() {
 		if p.Icon != nil {
-			ui.Icon(c, p.Icon).
-				Size(diffStatusIconSize, diffStatusIconSize).
-				TextColor(ThemeSecondaryText(c).Alpha(0.40))
+			ui.Icon(p.Icon).Style(s.Width(diffStatusIconSize), s.Height(diffStatusIconSize), s.TextColor(s.Palette.TextMuted.Alpha(0.40)))
 		}
 		font := TypeTitle
 		if p.Compact {
 			font = TypeFootnote
 		}
-		ui.Text(c, p.Title).FontSize(uiFont(font)).FontWeight(500).TextColor(ThemePrimaryText(c))
+		ui.Text(p.Title).Style(s.FontSize(uiFontBind(font)), s.FontWeight(500), s.TextColor(s.Palette.Text))
 		if p.Description != "" {
-			ui.Text(c, p.Description).
-				FontSize(uiFont(TypeFootnote)).
-				MaxWidth(diffStatusSubtitleMaxWidth).
-				TextAlign(ui.Center).
-				Wrap().
-				TextColor(ThemeSecondaryText(c))
+			ui.Text(p.Description).Style(s.FontSize(uiFontBind(TypeFootnote)), s.MaxWidth(diffStatusSubtitleMaxWidth), s.TextAlign(s.Center), s.TextColor(s.Palette.TextMuted))
 		}
 		if p.Action != nil {
 			p.Action()

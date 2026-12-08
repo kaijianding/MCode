@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/locale"
 )
@@ -71,6 +72,7 @@ var remoteErrorSection = settingsSection{
 		Aliases:  []string{"错误", "失败", "原因", "启动失败"},
 		Control:  remoteValueControl{},
 		Status: func(st *SettingsState, _ bool) string {
+			st.domainSignal(settingsDomainRemote).Get()
 			st.mu.Lock()
 			defer st.mu.Unlock()
 			msg := st.remote.status.Error
@@ -120,7 +122,7 @@ var remotePairingSection = settingsSection{
 		ID:      "row-remote-pairing",
 		Title:   "",
 		Aliases: []string{"配对码", "配对", "二维码", "授权", "设备"},
-		Control: custom(renderRemotePairingBlock),
+		Control: custom(func(st *SettingsState) { renderRemotePairingBlock(st) }),
 	}},
 }
 
@@ -133,7 +135,7 @@ var remoteDeviceListSection = settingsSection{
 		ID:      "row-remote-devices",
 		Title:   "",
 		Aliases: []string{"已授权设备", "设备", "撤销", "重命名", "授权"},
-		Control: custom(renderRemoteDevicesBlock),
+		Control: custom(func(st *SettingsState) { renderRemoteDevicesBlock(st) }),
 	}},
 }
 
@@ -241,12 +243,13 @@ func remotePageLoad(st *SettingsState) {
 
 // renderPageRemote 渲染远程控制页；结构与运行时区块都在 pageRemote 里声明。
 // 三个确认框由触发的行自己渲染，页面这里不再兜底。
-func renderPageRemote(c *ui.Context, st *SettingsState) {
-	renderSettingsTreePage(c, st, pageRemote)
+func renderPageRemote(st *SettingsState) {
+	renderSettingsTreePage(st, pageRemote)
 }
 
 // remoteRunningState 是“服务运行中”的可见性判断，供各 section 共用。
 func remoteRunningState(st *SettingsState) bool {
+	st.domainSignal(settingsDomainRemote).Get()
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	return remoteServiceRunning(st.remote.status)
@@ -254,6 +257,8 @@ func remoteRunningState(st *SettingsState) bool {
 
 // remoteErrorVisible 判断是否要显示启动失败区块。
 func remoteErrorVisible(st *SettingsState) bool {
+	st.domainSignal(settingsDomainRemote).Get()
+	st.domainSignal(settingsDomainCfg).Get()
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	if st.remote.status.State == RemoteStateError {
@@ -264,6 +269,7 @@ func remoteErrorVisible(st *SettingsState) bool {
 
 // remotePairingVisible 判断配对卡片是否要出现：只有配对进行中且服务在跑时才有码可扫。
 func remotePairingVisible(st *SettingsState) bool {
+	st.domainSignal(settingsDomainRemote).Get()
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	return st.remote.pairingOpen && remoteServiceRunning(st.remote.status)
@@ -271,8 +277,14 @@ func remotePairingVisible(st *SettingsState) bool {
 
 // remoteStatusValue 把服务状态写成一行值；停服时运行态信息没有意义，只写「已停止」。
 func remoteStatusValue(st *SettingsState, _ bool) string {
+	st.domainSignal(settingsDomainRemote).Get()
+	st.domainSignal(settingsDomainCfg).Get()
+	hasClient := st.remoteClient() != nil
 	st.mu.Lock()
 	defer st.mu.Unlock()
+	if hasClient && !st.remote.statusLoaded {
+		return ""
+	}
 	status := st.remote.status
 	switch status.State {
 	case RemoteStateRunning:
@@ -293,6 +305,7 @@ func remoteStatusValue(st *SettingsState, _ bool) string {
 
 // remoteEntryStatus 给出入口地址行下方需要补的一句运行时提示：没有局域网地址，或地址变了。
 func remoteEntryStatus(st *SettingsState, _ bool) string {
+	st.domainSignal(settingsDomainRemote).Get()
 	st.mu.Lock()
 	status := st.remote.status
 	running := remoteServiceRunning(status)
@@ -325,6 +338,8 @@ func remoteEntryStatus(st *SettingsState, _ bool) string {
 
 // remotePortStatus 提示端口或访问域名的改动还没生效。
 func remotePortStatus(st *SettingsState, _ bool) string {
+	st.domainSignal(settingsDomainRemote).Get()
+	st.domainSignal(settingsDomainCfg).Get()
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	status := st.remote.status
@@ -346,6 +361,7 @@ func remotePortStatus(st *SettingsState, _ bool) string {
 
 // remotePushStatus 写出订阅数与最近一次测试推送的回执。
 func remotePushStatus(st *SettingsState, _ bool) string {
+	st.domainSignal(settingsDomainRemote).Get()
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	text := ""
@@ -365,277 +381,319 @@ func remotePushStatus(st *SettingsState, _ bool) string {
 }
 
 // renderRemotePairingBlock 渲染配对进行中的卡片：二维码、配对码、入口切换与操作按钮。
-func renderRemotePairingBlock(c *ui.Context, st *SettingsState) {
-	st.mu.Lock()
-	pairing := st.remote.pairing
-	pairingErr := st.remote.pairingErr
-	pairingPolledAt := st.remote.pairingPolledAt
-	pairingTarget := st.remote.pairingTarget
-	tailscaleFQDN := ""
-	// MagicDNS 域名只在开关打开时展示：关掉 Tailscale 后状态里的旧域名没有意义。
-	if st.cfg.Remote.TailscaleEnabled() {
-		tailscaleFQDN = st.remote.tailscaleStatus.FQDN
-	}
-	copiedKey := st.remote.copiedKey
-	copiedAt := st.remote.copiedAt
-	qr := st.remote.qr
-	busy := st.remote.busy
-	st.mu.Unlock()
-
-	pairingState := remotePairingState(pairing, c.Now())
-	if pairingState == "active" && !pairing.ExpiresAt.IsZero() && !pairing.ExpiresAt.After(c.Now()) {
-		pairingState = "expired"
-	}
-
-	renderPairNewButton := func() {
-		btn := ui.ButtonBase(c.Key("btn-remote-pair-new")).
-			Label(locale.T("setPageRemotePairNew")).
-			Radius(RadiusSM).
-			Padding(Space1, Space4).
-			Background(ThemeAccent(c).Alpha(0.12))
-		stylePairingButton(c, btn, busy)
-		focusRing(c, btn)
-		if btn.Clicked() && !busy {
-			loadRemotePairing(st, false, false)
+func renderRemotePairingBlock(st *SettingsState) {
+	c := ui.Current()
+	ui.Dynamic(func() {
+		st.domainSignal(settingsDomainRemote).Get()
+		st.mu.Lock()
+		pairing := st.remote.pairing
+		pairingErr := st.remote.pairingErr
+		pairingPolledAt := st.remote.pairingPolledAt
+		pairingTarget := st.remote.pairingTarget
+		tailscaleFQDN := ""
+		// MagicDNS 域名只在开关打开时展示：关掉 Tailscale 后状态里的旧域名没有意义。
+		if st.cfg.Remote.TailscaleEnabled() {
+			tailscaleFQDN = st.remote.tailscaleStatus.FQDN
 		}
-		btn.Children(func() {
-			label := locale.T("setPageRemotePairNew")
-			if busy {
-				label = locale.T("setPageRemotePairingBusy")
-			}
-			ui.Text(c, label).FontSize(uiFont(TypeBody)).TextColor(ThemeAccent(c))
-		})
-	}
+		copiedKey := st.remote.copiedKey
+		copiedAt := st.remote.copiedAt
+		qr := st.remote.qr
+		busy := st.remote.busy
+		st.mu.Unlock()
 
-	switch pairingState {
-	case "active":
-		// 每 2 秒静默确认一次配对状态：手机扫码授权后无需手动刷新即可看到结果。
-		if c.Now().Sub(pairingPolledAt) >= 2*time.Second {
-			st.mu.Lock()
-			st.remote.pairingPolledAt = c.Now()
-			st.mu.Unlock()
-			pollRemotePairing(st)
-		}
-		c.After(2 * time.Second)
-
-		// 先算出实际生效的入口：所选入口的链接没就绪时二维码会回退到别的入口，
-		// 高亮要跟着落在真正生效的那个上，否则会出现“已禁用却高亮”的按钮。
-		selectedTarget := remotePairingEffectiveTarget(pairing, remotePairingTargetValue(pairingTarget))
-		targetURL := remotePairingTargetURL(pairing, selectedTarget)
-		targetOptions := remotePairingTargetOptions(pairing)
-		availableTargets := 0
-		for _, opt := range targetOptions {
-			if opt.URL != "" {
-				availableTargets++
-			}
+		pairingState := remotePairingState(pairing, c.Now())
+		if pairingState == "active" && !pairing.ExpiresAt.IsZero() && !pairing.ExpiresAt.After(c.Now()) {
+			pairingState = "expired"
 		}
 
-		ui.Column(c.Key("card-remote-pairing")).
-			Padding(Space1, 0).
-			Gap(Space4).
-			AlignItems(ui.Center).
-			Children(func() {
-				if qr != nil {
-					ui.Image(c, qr).Size(settingsQRCodeSize, settingsQRCodeSize)
-				}
-
-				ui.Row(c.Key("row-remote-shortcode")).
-					Gap(Space4).
-					AlignItems(ui.Center).
-					Children(func() {
-						ui.Text(c, formatShortCode(pairing.ShortCode)).
-							Font("monospace").
-							FontSize(settingsRemoteHeadlineFont).
-							FontWeight(600).
-							TextColor(ThemePrimaryText(c))
-
-						copyCode := locale.T("setPageRemoteCopyCode")
-						renderRemoteCopyButton(c, st, "btn-remote-copy-code", copyCode, locale.T("setPageRemoteCopiedCode"), copyCode, pairing.ShortCode, copiedKey, copiedAt)
-					})
-
-				if !pairing.ExpiresAt.IsZero() {
-					remaining := pairing.ExpiresAt.Sub(c.Now())
-					if remaining > 0 {
-						c.After(time.Second)
-					}
-					countdownText := locale.T("setPageRemoteExpiresIn", "time", formatCountdown(remaining))
-					if remaining <= 0 {
-						countdownText = locale.T("setPageRemoteExpiredRefresh")
-					}
-					ui.Text(c, countdownText).
-						FontSize(uiFont(TypeBody)).
-						TextColor(ThemeSecondaryText(c))
-				}
-
-				if availableTargets >= 2 {
-					ui.Row(c.Key("row-remote-pairing-target")).
-						Gap(Space3).
-						AlignItems(ui.Center).
-						Children(func() {
-							ui.Text(c, locale.T("setPageRemoteQRTarget")).FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c)).Tooltip(settingHint("row-remote-pairing-target"))
-							for _, opt := range targetOptions {
-								selected := opt.Value == selectedTarget
-								btn := ui.ButtonBase(c.Key("btn-remote-pairing-target-"+opt.Value)).
-									Label(opt.Label).
-									Tooltip(locale.T("setPageRemoteQRTargetTip", "target", opt.Label)).
-									Padding(Space1, settingsCompactPadX).
-									Radius(RadiusSM)
-								if selected {
-									btn.Background(ThemeAccent(c).Alpha(0.14).Over(ThemeSurface(c)))
-								} else {
-									btn.Background(ThemeHover(c))
-								}
-								if opt.URL == "" {
-									btn.Disabled(true)
-								} else {
-									btn.Cursor(ui.CursorPointer)
-									if !selected && btn.Hovered() {
-										btn.Background(ThemeSelected(c))
-									}
-								}
-								focusRing(c, btn)
-								if btn.Clicked() && opt.URL != "" && !selected {
-									setRemotePairingTarget(st, pairing, opt.Value)
-								}
-								btn.Children(func() {
-									color := ThemeSecondaryText(c)
-									if selected {
-										color = ThemeAccent(c)
-									}
-									ui.Text(c, opt.Label).FontSize(uiFont(TypeFootnote)).TextColor(color)
-								})
-							}
-						})
-				}
-
-				// 只要有域名就单独给一行，不管二维码入口有多少个。
-				// 按钮文字要足够独特：UI 测试按文字定位，和其它复制按钮重名会命中别的按钮。
-				if tailscaleFQDN != "" {
-					fqdn := tailscaleFQDN
-					ui.Row(c.Key("row-remote-pairing-magicdns")).
-						Gap(Space3).
-						AlignItems(ui.Center).
-						Children(func() {
-							ui.Text(c, locale.T("setPageRemoteMagicDNSDomain")).FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c))
-							ui.Text(c, fqdn).FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c)).SingleLine()
-							copyFQDN := locale.T("setPageRemoteCopyFQDN")
-							renderRemoteCopyButton(c, st, "btn-remote-pairing-copy-fqdn", copyFQDN, locale.T("setPageRemoteCopiedFQDN"), copyFQDN, fqdn, copiedKey, copiedAt)
-						})
-				}
-
-				ui.Row(c.Key("row-remote-pairing-actions")).
-					Gap(Space3).
-					AlignItems(ui.Center).
-					Children(func() {
-						btnRefresh := ui.ButtonBase(c.Key("btn-remote-pair-refresh")).
-							Label(locale.T("setPageRemoteRefreshCode")).
-							Tooltip(locale.T("setPageRemoteRefreshTip")).
-							Padding(Space1, settingsCompactPadX).
-							Radius(RadiusSM).
-							Background(ThemeHover(c))
-						stylePairingButton(c, btnRefresh, busy)
-						focusRing(c, btnRefresh)
-						if btnRefresh.Clicked() && !busy {
-							st.mu.Lock()
-							st.remote.pairingConfirm = true
-							st.mu.Unlock()
-							st.invalidate()
-						}
-						btnRefresh.Children(func() {
-							label := locale.T("setPageRemoteRefreshCode")
-							if busy {
-								label = locale.T("setPageRemoteRefreshing")
-							}
-							ui.Text(c, label).FontSize(uiFont(TypeFootnote)).TextColor(ThemeAccent(c))
-						})
-
-						copyLink := locale.T("setPageRemoteCopyLink")
-						if targetURL != "" {
-							renderRemoteCopyButton(c, st, "btn-remote-copy-link", copyLink, locale.T("setPageRemoteCopiedLink"), copyLink, targetURL, copiedKey, copiedAt)
-						} else {
-							disabledCopyButton(c, "btn-remote-copy-link", copyLink)
-						}
-
-						copyLANLink := locale.T("setPageRemoteCopyLANLink")
-						if pairing.LANPairingURL != "" {
-							renderRemoteCopyButton(c, st, "btn-remote-copy-lan-link", copyLANLink, locale.T("setPageRemoteCopiedLANLink"), locale.T("setPageRemoteCopyLANLinkTip"), pairing.LANPairingURL, copiedKey, copiedAt)
-						} else {
-							disabledCopyButton(c, "btn-remote-copy-lan-link", copyLANLink)
-						}
-					})
-
-				if pairingErr != "" {
-					ui.Text(c, pairingErr).FontSize(uiFont(TypeFootnote)).TextColor(ThemeDanger(c))
+		renderPairNewButton := func() {
+			btn := ui.ButtonBase().Key("btn-remote-pair-new").
+				Label(locale.T("setPageRemotePairNew")).
+				Disabled(busy).
+				Style(remotePairingBtnStyle(s.Of(
+					s.Radius(RadiusSM),
+					s.Padding(Space1, Space4),
+					s.Background(s.Palette.Accent.Alpha(0.12)),
+				), busy))
+			focusRing(btn)
+			btn.OnClick(func() {
+				if !busy {
+					loadRemotePairing(st, false, false)
 				}
 			})
+			btn.Children(func() {
+				label := locale.T("setPageRemotePairNew")
+				if busy {
+					label = locale.T("setPageRemotePairingBusy")
+				}
+				ui.Text(label).Style(s.FontSize(uiFontBind(TypeBody)), s.TextColor(s.Palette.Accent))
+			})
+		}
 
-	case "expired":
-		renderPairingNotice(c, locale.T("setPageRemoteNoticeExpired"), renderPairNewButton, pairingErr, false)
-	case "used":
-		renderPairingNotice(c, locale.T("setPageRemoteNoticeSuccess"), renderPairNewButton, pairingErr, true)
-	default:
-		renderPairingNotice(c, locale.T("setPageRemoteNoticeDone"), renderPairNewButton, pairingErr, false)
-	}
+		switch pairingState {
+		case "active":
+			// 每 2 秒静默确认一次配对状态：手机扫码授权后无需手动刷新即可看到结果。
+			if c.Now().Sub(pairingPolledAt) >= 2*time.Second {
+				st.mu.Lock()
+				st.remote.pairingPolledAt = c.Now()
+				st.mu.Unlock()
+				pollRemotePairing(st)
+			}
+			ui.OnCleanup(c.After(2*time.Second, st.invalidate))
+
+			// 先算出实际生效的入口：所选入口的链接没就绪时二维码会回退到别的入口，
+			// 高亮要跟着落在真正生效的那个上，否则会出现“已禁用却高亮”的按钮。
+			selectedTarget := remotePairingEffectiveTarget(pairing, remotePairingTargetValue(pairingTarget))
+			targetURL := remotePairingTargetURL(pairing, selectedTarget)
+			targetOptions := remotePairingTargetOptions(pairing)
+			availableTargets := 0
+			for _, opt := range targetOptions {
+				if opt.URL != "" {
+					availableTargets++
+				}
+			}
+
+			ui.Column().Key("card-remote-pairing").
+				Style(s.Padding(Space1, 0), s.Gap(Space4), s.Align(s.Center)).
+				Children(func() {
+					if qr != nil {
+						ui.Image(qr).Style(s.Width(settingsQRCodeSize), s.Height(settingsQRCodeSize))
+					}
+
+					ui.Row().Key("row-remote-shortcode").
+						Style(s.Gap(Space4), s.Align(s.Center)).
+						Children(func() {
+							ui.Text(formatShortCode(pairing.ShortCode)).
+								Style(s.Font("monospace"), s.FontSize(settingsRemoteHeadlineFont), s.FontWeight(600), s.TextColor(s.Palette.Text))
+
+							copyCode := locale.T("setPageRemoteCopyCode")
+							renderRemoteCopyButton(st, "btn-remote-copy-code", copyCode, locale.T("setPageRemoteCopiedCode"), copyCode, pairing.ShortCode, copiedKey, copiedAt)
+						})
+
+					if !pairing.ExpiresAt.IsZero() {
+						remaining := pairing.ExpiresAt.Sub(c.Now())
+						if remaining > 0 {
+							ui.OnCleanup(c.After(time.Second, st.invalidate))
+						}
+						countdownText := locale.T("setPageRemoteExpiresIn", "time", formatCountdown(remaining))
+						if remaining <= 0 {
+							countdownText = locale.T("setPageRemoteExpiredRefresh")
+						}
+						ui.Text(countdownText).
+							Style(s.FontSize(uiFontBind(TypeBody)), s.TextColor(s.Palette.TextMuted))
+					}
+
+					if availableTargets >= 2 {
+						ui.Row().Key("row-remote-pairing-target").
+							Style(s.Gap(Space3), s.Align(s.Center)).
+							Children(func() {
+								ui.Text(locale.T("setPageRemoteQRTarget")).Style(s.FontSize(uiFontBind(TypeFootnote)), s.TextColor(s.Palette.TextMuted)).Tooltip(settingHint("row-remote-pairing-target"))
+								for _, opt := range targetOptions {
+									optVal := opt
+									selected := optVal.Value == selectedTarget
+									disabled := optVal.URL == ""
+									btnAttrs := []s.Attr{s.Padding(Space1, settingsCompactPadX), s.Radius(RadiusSM)}
+									if selected {
+										btnAttrs = append(btnAttrs, s.Background(func() s.Color { return buttonOverlay(ThemeSurface(), ThemeAccent().Alpha(0.14)) }))
+									} else {
+										btnAttrs = append(btnAttrs, s.Background(ThemeHover))
+									}
+									if !disabled {
+										btnAttrs = append(btnAttrs, s.Cursor(s.CursorPointer))
+										if !selected {
+											btnAttrs = append(btnAttrs, s.Hover(s.Background(s.Palette.Text.Alpha(0.12))))
+										}
+									}
+									btn := ui.ButtonBase().Key("btn-remote-pairing-target-" + optVal.Value).
+										Label(optVal.Label).
+										Tooltip(locale.T("setPageRemoteQRTargetTip", "target", optVal.Label)).
+										Disabled(disabled).
+										Style(btnAttrs...)
+									focusRing(btn)
+									btn.OnClick(func() {
+										if !disabled && !selected {
+											setRemotePairingTarget(st, pairing, optVal.Value)
+										}
+									})
+									btn.Children(func() {
+										color := ThemeSecondaryText()
+										if selected {
+											color = ThemeAccent()
+										}
+										ui.Text(optVal.Label).Style(s.FontSize(uiFontBind(TypeFootnote)), s.TextColor(color))
+									})
+								}
+							})
+					}
+
+					// 只要有域名就单独给一行，不管二维码入口有多少个。
+					// 按钮文字要足够独特：UI 测试按文字定位，和其它复制按钮重名会命中别的按钮。
+					if tailscaleFQDN != "" {
+						fqdn := tailscaleFQDN
+						ui.Row().Key("row-remote-pairing-magicdns").
+							Style(s.Gap(Space3), s.Align(s.Center)).
+							Children(func() {
+								ui.Text(locale.T("setPageRemoteMagicDNSDomain")).Style(s.FontSize(uiFontBind(TypeFootnote)), s.TextColor(s.Palette.TextMuted))
+								ui.Text(fqdn).Style(s.FontSize(uiFontBind(TypeFootnote)), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
+								copyFQDN := locale.T("setPageRemoteCopyFQDN")
+								renderRemoteCopyButton(st, "btn-remote-pairing-copy-fqdn", copyFQDN, locale.T("setPageRemoteCopiedFQDN"), copyFQDN, fqdn, copiedKey, copiedAt)
+							})
+					}
+
+					ui.Row().Key("row-remote-pairing-actions").
+						Style(s.Gap(Space3), s.Align(s.Center)).
+						Children(func() {
+							btnRefresh := ui.ButtonBase().Key("btn-remote-pair-refresh").
+								Label(locale.T("setPageRemoteRefreshCode")).
+								Tooltip(locale.T("setPageRemoteRefreshTip")).
+								Disabled(busy).
+								Style(remotePairingBtnStyle(s.Of(
+									s.Padding(Space1, settingsCompactPadX),
+									s.Radius(RadiusSM),
+									s.Background(s.Palette.Text.Alpha(0.08)),
+								), busy))
+							focusRing(btnRefresh)
+							btnRefresh.OnClick(func() {
+								if !busy {
+									st.mu.Lock()
+									st.remote.pairingConfirm = true
+									st.mu.Unlock()
+									st.publish(settingsDomainRemote)
+								}
+							})
+							btnRefresh.Children(func() {
+								label := locale.T("setPageRemoteRefreshCode")
+								if busy {
+									label = locale.T("setPageRemoteRefreshing")
+								}
+								ui.Text(label).Style(s.FontSize(uiFontBind(TypeFootnote)), s.TextColor(s.Palette.Accent))
+							})
+
+							copyLink := locale.T("setPageRemoteCopyLink")
+							if targetURL != "" {
+								renderRemoteCopyButton(st, "btn-remote-copy-link", copyLink, locale.T("setPageRemoteCopiedLink"), copyLink, targetURL, copiedKey, copiedAt)
+							} else {
+								disabledCopyButton("btn-remote-copy-link", copyLink)
+							}
+
+							copyLANLink := locale.T("setPageRemoteCopyLANLink")
+							if pairing.LANPairingURL != "" {
+								renderRemoteCopyButton(st, "btn-remote-copy-lan-link", copyLANLink, locale.T("setPageRemoteCopiedLANLink"), locale.T("setPageRemoteCopyLANLinkTip"), pairing.LANPairingURL, copiedKey, copiedAt)
+							} else {
+								disabledCopyButton("btn-remote-copy-lan-link", copyLANLink)
+							}
+						})
+
+					if pairingErr != "" {
+						ui.Text(pairingErr).Style(s.FontSize(uiFontBind(TypeFootnote)), s.TextColor(s.Palette.Danger))
+					}
+				})
+
+		case "expired":
+			renderPairingNotice(locale.T("setPageRemoteNoticeExpired"), renderPairNewButton, pairingErr, false)
+		case "used":
+			renderPairingNotice(locale.T("setPageRemoteNoticeSuccess"), renderPairNewButton, pairingErr, true)
+		default:
+			renderPairingNotice(locale.T("setPageRemoteNoticeDone"), renderPairNewButton, pairingErr, false)
+		}
+	})
 }
 
 // renderRemoteDevicesBlock 渲染已授权设备列表：错误、加载中、空态与逐台设备复用原有行结构。
-func renderRemoteDevicesBlock(c *ui.Context, st *SettingsState) {
-	st.mu.Lock()
-	devices := st.remote.devices
-	devicesLoaded := st.remote.devicesLoaded
-	devicesErr := st.remote.devicesErr
-	revokeConfirmID := st.remote.revokeConfirmID
-	revokeBusyID := st.remote.revokeBusyID
-	renameDeviceID := st.remote.renameDeviceID
-	renameBusyID := st.remote.renameBusyID
-	deviceActionErr := st.remote.deviceActionErr
-	st.mu.Unlock()
-
-	if devicesErr != "" {
-		ui.Row(c.Key("row-remote-devices-err")).
-			Padding(settingsRowPadY, settingsRowPadX).
-			Children(func() {
-				ui.Text(c, locale.T("setPageRemoteDevicesLoadErr", "err", devicesErr)).
-					FontSize(uiFont(TypeBody)).
-					TextColor(ThemeSecondaryText(c))
-			})
-		return
+func renderRemoteDevicesBlock(st *SettingsState) {
+	st.bindUI(ui.Current())
+	readDevices := func() ([]RemoteDevice, bool, string, string) {
+		st.mu.Lock()
+		devices := append([]RemoteDevice(nil), st.remote.devices...)
+		devicesLoaded := st.remote.devicesLoaded
+		devicesErr := st.remote.devicesErr
+		deviceActionErr := st.remote.deviceActionErr
+		st.mu.Unlock()
+		return devices, devicesLoaded, devicesErr, deviceActionErr
 	}
 
-	if !devicesLoaded {
-		ui.Row(c.Key("row-remote-devices-loading")).
-			Padding(settingsRowPadY, settingsRowPadX).
+	ui.Show(func() bool {
+		st.domainSignal(settingsDomainRemote).Get()
+		_, _, err, _ := readDevices()
+		return err != ""
+	}, func() {
+		ui.Row().Key("row-remote-devices-err").
+			Style(s.Padding(settingsRowPadY, settingsRowPadX)).
 			Children(func() {
-				LoadingIndicator(c, "remote-devices-loading-indicator", locale.T("setPageRemoteLoadingDevices"), IconSM)
+				ui.Text(func() string {
+					st.domainSignal(settingsDomainRemote).Get()
+					_, _, err, _ := readDevices()
+					return locale.T("setPageRemoteDevicesLoadErr", "err", err)
+				}).Style(s.FontSize(uiFontBind(TypeBody)), s.TextColor(s.Palette.TextMuted))
 			})
-		return
-	}
+	}, func() {
+		ui.Show(func() bool {
+			st.domainSignal(settingsDomainRemote).Get()
+			_, loaded, _, _ := readDevices()
+			return !loaded
+		}, func() {
+			ui.Row().Key("row-remote-devices-loading").
+				Style(s.Padding(settingsRowPadY, settingsRowPadX)).
+				Children(func() {
+					LoadingIndicator("remote-devices-loading-indicator", locale.T("setPageRemoteLoadingDevices"), IconSM)
+				})
+		}, func() {
+			ui.Show(func() bool {
+				st.domainSignal(settingsDomainRemote).Get()
+				devices, _, _, _ := readDevices()
+				return len(devices) == 0
+			}, func() {
+				ui.Column().Key("remote-devices-empty").Style(s.Padding(settingsRowPadY, settingsRowPadX)).Children(func() {
+					settingStatus("row-remote-devices-empty-status", locale.T("setPageRemoteNoDevices"))
+				})
+			}, func() {
+				ui.Show(func() bool {
+					st.domainSignal(settingsDomainRemote).Get()
+					_, _, _, actionErr := readDevices()
+					return actionErr != ""
+				}, func() {
+					ui.Row().Key("row-remote-device-action-err").
+						Style(s.Padding(settingsRowPadY, settingsRowPadX)).
+						Children(func() {
+							ui.Text(func() string {
+								st.domainSignal(settingsDomainRemote).Get()
+								_, _, _, actionErr := readDevices()
+								return actionErr
+							}).Style(s.FontSize(uiFontBind(TypeFootnote)), s.TextColor(s.Palette.Danger))
+						})
+				})
 
-	if len(devices) == 0 {
-		ui.Column(c.Key("remote-devices-empty")).Padding(settingsRowPadY, settingsRowPadX).Children(func() {
-			settingStatus(c, "row-remote-devices-empty-status", locale.T("setPageRemoteNoDevices"))
+				deviceIDs := func() []string {
+					st.domainSignal(settingsDomainRemote).Get()
+					devices, _, _, _ := readDevices()
+					ids := make([]string, len(devices))
+					for i, d := range devices {
+						ids[i] = d.ID
+					}
+					return ids
+				}
+				ui.Column().Key("remote-device-list").Children(func() {
+					ui.For(deviceIDs, func(id string) string { return id }, func(id string) {
+						devices, _, _, _ := readDevices()
+						var dev RemoteDevice
+						for _, d := range devices {
+							if d.ID == id {
+								dev = d
+								break
+							}
+						}
+						ui.Show(func() bool {
+							ids := deviceIDs()
+							return len(ids) > 0 && ids[0] != id
+						}, func() {
+							renderSettingsDivider("remote-device-divider-" + id)
+						})
+						ui.Column().Key("remote-device-wrapper-" + id).Style(s.Padding(settingsRowPadY, settingsRowPadX)).Children(func() {
+							renderRemoteDeviceRow(st, dev, "", "", "", "")
+						})
+					})
+				})
+			})
 		})
-		return
-	}
-
-	if deviceActionErr != "" {
-		ui.Row(c.Key("row-remote-device-action-err")).
-			Padding(settingsRowPadY, settingsRowPadX).
-			Children(func() {
-				ui.Text(c, deviceActionErr).
-					FontSize(uiFont(TypeFootnote)).
-					TextColor(ThemeDanger(c))
-			})
-	}
-
-	ui.Column(c.Key("remote-device-list")).Children(func() {
-		for i, dev := range devices {
-			if i > 0 {
-				renderSettingsDivider(c, fmt.Sprintf("remote-device-divider-%d", i))
-			}
-			ui.Column(c.Key("remote-device-wrapper-"+dev.ID)).Padding(settingsRowPadY, settingsRowPadX).Children(func() {
-				renderRemoteDeviceRow(c, st, dev, renameDeviceID, renameBusyID, revokeConfirmID, revokeBusyID)
-			})
-		}
 	})
 }

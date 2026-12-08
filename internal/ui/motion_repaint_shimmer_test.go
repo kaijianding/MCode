@@ -18,15 +18,15 @@ func TestShimmerTitleRepaintsWithoutRebuild(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			setAppReduceMotion(t, reduced)
 			builds := 0
-			view := func(c *ui.Context) {
+			view := func() {
 				builds++
-				renderShimmerTitle(c, "shimmer", "扫光", true, func() ui.Element {
-					return ui.Text(c, "正在执行任务")
+				renderShimmerTitle("shimmer", "扫光", true, func() ui.Element {
+					return ui.Text("正在执行任务")
 				})
 			}
 			tt := ui.NewTesterWith(view, 200, 100, ui.TesterOptions{
-				Preferences: ui.Preferences{ReduceMotion: reduced},
-				Now:         time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+				ReduceMotion: reduced,
+				Now:          time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
 			})
 			tt.Frame()
 			beforeBuilds := builds
@@ -35,7 +35,7 @@ func TestShimmerTitleRepaintsWithoutRebuild(t *testing.T) {
 			if builds != beforeBuilds {
 				t.Fatalf("扫光重建了视图：%d -> %d", beforeBuilds, builds)
 			}
-			if tt.FramePending() {
+			if tt.FrameRequested() {
 				t.Fatal("扫光请求了整窗帧")
 			}
 			changed := !bytes.Equal(before, tt.Image().Pix)
@@ -47,16 +47,18 @@ func TestShimmerTitleRepaintsWithoutRebuild(t *testing.T) {
 }
 
 func TestSecondTimerKeepsPaceWithRepaintAnimation(t *testing.T) {
+	setAppReduceMotion(t, false)
 	terminalFontFamily()
 	var start time.Time
-	view := func(c *ui.Context) {
+	view := func() {
+		c := ui.Current()
 		if start.IsZero() {
 			start = c.Now().Truncate(time.Second)
 		}
-		ui.Column(c).Children(func() {
-			StatusDot(c, nil, StatusRunning, "状态")
-			ui.Text(c, fmt.Sprintf("%d", int(c.Now().Sub(start)/time.Second)))
-			afterNextSecond(c)
+		ui.Column().Children(func() {
+			StatusDot(nil, StatusRunning, "状态")
+			tick := timelineSecond(c)
+			ui.Text(func() string { return fmt.Sprint(int(tick.Get().Sub(start) / time.Second)) })
 		})
 	}
 	tt := ui.NewTesterWith(view, 200, 100, ui.TesterOptions{
@@ -67,7 +69,7 @@ func TestSecondTimerKeepsPaceWithRepaintAnimation(t *testing.T) {
 	tt.Frame()
 	tt.Advance(500 * time.Millisecond)
 	if _, ok := tt.Find("1"); !ok {
-		t.Fatalf("中途重建后第 1 秒未刷新：%v", tt.Texts())
+		t.Fatalf("第 1 秒未刷新：%v", tt.Texts())
 	}
 	for second := 2; second <= 5; second++ {
 		tt.Advance(time.Second)

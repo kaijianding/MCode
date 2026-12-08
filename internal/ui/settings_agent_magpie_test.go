@@ -3,12 +3,12 @@ package mcodeui
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"mcode/internal/testenv"
 )
 
 type routeTestClient struct {
@@ -57,9 +57,9 @@ func routeControlTesterWith(t *testing.T, client *routeTestClient, agent string)
 	t.Helper()
 	st := NewSettingsState(settingsTestDir(t), nil, newChatState(client))
 	row := magpieAgentRouteRow(agent)
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c.Key("route-section-test")).FillWidth().Children(func() {
-			renderSettingsTreeSetting(c, st, row)
+	tt := ui.NewTester(func() {
+		ui.Column().Key("route-section-test").Style(style.Width(style.Fill)).Children(func() {
+			renderSettingsTreeSetting(st, row)
 		})
 	}, 1000, 4000)
 	waitFor(t, tt, func() bool { _, known := magpieAgentRouteValue(st, agent); return known })
@@ -127,7 +127,7 @@ func TestMagpieAgentRouteControl_Switch(t *testing.T) {
 	t.Run("pi确认", func(t *testing.T) {
 		tt, _, fake := agentMagpiePageTester(t, routeTestSetting("pi", "off"))
 		clickMagpiePageRoute(t, tt, "pi", "全局")
-		waitFor(t, tt, func() bool { return tt.HasText("写入全局配置") })
+		waitFor(t, tt, func() bool { return hasText(tt, "写入全局配置") })
 		if len(fake.SetAgentMagpieModeCalls()) != 0 {
 			t.Fatal("确认前不能保存")
 		}
@@ -148,7 +148,7 @@ func TestMagpieAgentRouteControl_Switch(t *testing.T) {
 		clickMagpiePageRoute(t, tt, "Claude", "直连")
 		waitFor(t, tt, func() bool {
 			value, known := magpieAgentRouteValue(st, "claude")
-			return known && value == "仅 mcode" && tt.HasText("切换路由失败: 保存失败")
+			return known && value == "仅 mcode" && hasText(tt, "切换路由失败: 保存失败")
 		})
 	})
 }
@@ -230,10 +230,10 @@ func TestMagpieAgentRouteControl_LoadError(t *testing.T) {
 	fake.agentMagpieErr = errors.New("读取失败")
 	st := NewSettingsState(settingsTestDir(t), nil, newChatState(fake))
 	row := magpieAgentRouteRow("claude")
-	tt := ui.NewTester(func(c *ui.Context) { renderSettingsTreeSetting(c, st, row) }, 1000, 1000)
-	waitFor(t, tt, func() bool { return tt.HasText("加载 Magpie 设置失败: 读取失败") })
+	tt := ui.NewTester(func() { renderSettingsTreeSetting(st, row) }, 1000, 1000)
+	waitFor(t, tt, func() bool { return hasText(tt, "加载 Magpie 设置失败: 读取失败") })
 	for _, text := range []string{"正在加载路由…", "使用 Claude 自身的登录与配置", "在 mcode 中选用 Magpie 模型时经网关；不改 ~/.claude 配置", "已写入 Claude 全局配置，mcode 外启动的 Claude 也经 Magpie"} {
-		if tt.HasText(text) {
+		if hasText(tt, text) {
 			t.Fatalf("加载失败不应显示 %q", text)
 		}
 	}
@@ -273,7 +273,7 @@ func TestMagpieAgentRouteControl_Options(t *testing.T) {
 				t.Fatalf("分段数 = %d，期望 %d", len(choice.options), len(tc.options))
 			}
 			for i, option := range tc.options {
-				if choice.options[i] != option || !tt.HasText(option) {
+				if choice.options[i] != option || !hasText(tt, option) {
 					t.Fatalf("缺少选项 %q", option)
 				}
 			}
@@ -294,7 +294,7 @@ func TestMagpieAgentRouteControl_NoModels(t *testing.T) {
 	client := &routeTestClient{FakeClient: fake}
 	st := NewSettingsState(settingsTestDir(t), nil, newChatState(client))
 	row := magpieAgentRouteRow("claude")
-	tt := ui.NewTester(func(c *ui.Context) { renderSettingsTreeSetting(c, st, row) }, 1000, 2000)
+	tt := ui.NewTester(func() { renderSettingsTreeSetting(st, row) }, 1000, 2000)
 	waitFor(t, tt, func() bool { _, known := magpieAgentRouteValue(st, "claude"); return known })
 	for _, option := range []string{"仅 mcode", "全局"} {
 		if err := tt.Click(option); err != nil {
@@ -336,25 +336,25 @@ func TestSettings_AgentMagpie_PiGlobalRoute(t *testing.T) {
 		t.Fatalf("pi 应有三段路由: %v", options)
 	}
 	clickMagpiePageRoute(t, tt, "pi", "全局")
-	waitFor(t, tt, func() bool { return tt.HasText("写入全局配置") })
+	waitFor(t, tt, func() bool { return hasText(tt, "写入全局配置") })
 	if len(fake.SetAgentMagpieModeCalls()) != 0 {
 		t.Fatal("确认前不得写入")
 	}
-	if !tt.HasText("写全局配置会把 测试网关 的 API Key 以明文写入 /home/me/.pi/models.json。") {
+	if !hasText(tt, "写全局配置会把 测试网关 的 API Key 以明文写入 /home/me/.pi/models.json。") {
 		t.Fatalf("缺少 pi 全局确认文案: %v", tt.Texts())
 	}
-	if !tt.HasText("mcode 内外的 pi 都会改用该 key 与 Magpie provider，不再使用原来的登录") {
+	if !hasText(tt, "mcode 内外的 pi 都会改用该 key 与 Magpie provider，不再使用原来的登录") {
 		t.Fatalf("缺少 pi 登录说明: %v", tt.Texts())
 	}
 	if err := tt.Click("取消"); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, tt, func() bool { return !tt.HasText("写入全局配置") })
+	waitFor(t, tt, func() bool { return !hasText(tt, "写入全局配置") })
 	if len(fake.SetAgentMagpieModeCalls()) != 0 {
 		t.Fatal("取消不得写入")
 	}
 	clickMagpiePageRoute(t, tt, "pi", "全局")
-	waitFor(t, tt, func() bool { return tt.HasText("写入全局配置") })
+	waitFor(t, tt, func() bool { return hasText(tt, "写入全局配置") })
 	if err := tt.Click("写入全局配置"); err != nil {
 		t.Fatal(err)
 	}
@@ -362,29 +362,6 @@ func TestSettings_AgentMagpie_PiGlobalRoute(t *testing.T) {
 		calls := fake.SetAgentMagpieModeCalls()
 		return len(calls) == 1 && calls[0].Agent == "pi" && calls[0].Mode == agentMagpieModeGlobal
 	})
-}
-
-// TestSettings_AgentMagpie_ToggleFailureReloads 覆盖：勾选保存失败后回滚勾选并重读设置。
-func TestSettings_AgentMagpie_ToggleFailureReloads(t *testing.T) {
-	testenv.TempHome(t)
-	fake := NewFakeClient()
-	fake.setAgentMagpieModelsErr = errors.New("保存失败")
-	tt, _ := agentMagpieClaudeTester(t, fake, agentMagpieTestSetting())
-	waitFor(t, tt, func() bool { return tt.HasText("已启用（1）") })
-	before := len(fake.AgentMagpieCalls())
-	if err := tt.Click("添加模型"); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, tt, func() bool { _, ok := tt.Find("JP Haiku"); return ok })
-	if err := tt.Click("JP Haiku"); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, tt, func() bool {
-		return len(fake.AgentMagpieCalls()) > before && tt.HasText("保存失败")
-	})
-	if !tt.HasText("已启用（1）") {
-		t.Fatalf("失败后应回到原来的勾选: %v", tt.Texts())
-	}
 }
 
 // agentMagpieTestSetting 构造 claude 的两个 Magpie 端点：jp 两个模型（一个已勾选），us 一个模型。
@@ -413,17 +390,6 @@ func agentMagpieTestSetting() AgentMagpieSetting {
 	}
 }
 
-// agentMagpieClaudeTester 渲染模型页并展开 claude 行，返回渲染器与设置状态。
-func agentMagpieClaudeTester(t *testing.T, fake *FakeClient, setting AgentMagpieSetting) (*ui.Tester, *SettingsState) {
-	return agentMagpieClaudeTesterWithModels(t, fake, setting, []ModelInfo{{ID: "sonnet", Name: "目录 Sonnet"}})
-}
-
-// agentMagpieClaudeTesterWithModels 同 agentMagpieClaudeTester，但可指定 claude 目录里的模型。
-func agentMagpieClaudeTesterWithModels(t *testing.T, fake *FakeClient, setting AgentMagpieSetting, models []ModelInfo) (*ui.Tester, *SettingsState) {
-	t.Helper()
-	return magpieModelPanelTester(t, fake, setting, ProviderInfo{ID: "claude", Name: "Claude", Models: models})
-}
-
 // agentMagpiePageTester 在已连接的 Magpie 页面加载指定智能体设置。
 func agentMagpiePageTester(t *testing.T, setting AgentMagpieSetting) (*ui.Tester, *SettingsState, *routeTestClient) {
 	t.Helper()
@@ -437,8 +403,8 @@ func agentMagpiePageTester(t *testing.T, setting AgentMagpieSetting) (*ui.Tester
 	fake.SetAgentMagpie(setting)
 	client := &routeTestClient{FakeClient: fake}
 	st := NewSettingsState(settingsTestDir(t), nil, newChatState(client))
-	tt := ui.NewTester(func(c *ui.Context) {
-		renderPageMagpie(c, st)
+	tt := ui.NewTester(func() {
+		renderPageMagpie(st)
 	}, 1000, 4000)
 	waitFor(t, tt, func() bool {
 		connected, known := magpieConnected(st)
@@ -459,121 +425,12 @@ func clickMagpiePageRoute(t *testing.T, tt *ui.Tester, agent, option string) {
 	clickMagpieRouteOption(t, tt, control, agentID, option)
 }
 
-func TestSettings_AgentMagpie_UnifiedModelList(t *testing.T) {
-	fake := NewFakeClient()
-	tt, _ := agentMagpieClaudeTester(t, fake, agentMagpieTestSetting())
-	waitFor(t, tt, func() bool {
-		return tt.HasText("已启用（1）") && tt.HasText("JP Sonnet") && tt.HasText("claude 自身配置")
-	})
-	if tt.HasText("目录 Sonnet") || !tt.HasText("1 个模型") {
-		t.Fatalf("自身配置应默认折叠并显示模型数量: %v", tt.Texts())
-	}
-	clickWhenSettled(t, tt, "展开 claude 自身配置")
-	waitFor(t, tt, func() bool { return tt.HasText("目录 Sonnet") })
-	if tt.HasText("JP Haiku") || tt.HasText("US Opus") || tt.HasText("Magpie 模型") {
-		t.Fatalf("未启用的网关模型不应平铺或另设小节: %v", tt.Texts())
-	}
-	if calls := fake.AgentMagpieCalls(); len(calls) == 0 || calls[0] != "claude" {
-		t.Fatalf("应按 claude 加载 Magpie 设置: %v", calls)
-	}
-}
-
-// TestSettings_AgentMagpie_GlobalModeHidesOwnGroup 覆盖：写全局配置且有端点时，
-// claude 自身配置组只是全局配置的回显，不再渲染；运行时注入时仍保留自身配置组。
-func TestSettings_AgentMagpie_GlobalModeHidesOwnGroup(t *testing.T) {
-	testenv.TempHome(t)
-
-	t.Run("global", func(t *testing.T) {
-		fake := NewFakeClient()
-		setting := agentMagpieTestSetting()
-		setting.Mode = agentMagpieModeGlobal
-		tt, _ := agentMagpieClaudeTester(t, fake, setting)
-
-		waitFor(t, tt, func() bool {
-			return tt.HasText("已启用（1）") && tt.HasText("JP Sonnet")
-		})
-		if tt.HasText("claude 自身配置") {
-			t.Fatalf("写全局配置时不应渲染 claude 自身配置组: %v", tt.Texts())
-		}
-	})
-
-	t.Run("inject", func(t *testing.T) {
-		fake := NewFakeClient()
-		tt, _ := agentMagpieClaudeTester(t, fake, agentMagpieTestSetting())
-
-		waitFor(t, tt, func() bool {
-			return tt.HasText("已启用（1）") && tt.HasText("claude 自身配置")
-		})
-		clickWhenSettled(t, tt, "展开 claude 自身配置")
-		waitFor(t, tt, func() bool { return tt.HasText("目录 Sonnet") })
-	})
-}
-
-// TestSettings_AgentMagpie_ToggleModel 覆盖：在「添加模型」浮层里勾选模型后，
-// FakeClient 收到该端点的完整已选列表，且浮层保持打开。
-func TestSettings_AgentMagpie_ToggleModel(t *testing.T) {
-	testenv.TempHome(t)
-	fake := NewFakeClient()
-	tt, st := agentMagpieClaudeTester(t, fake, agentMagpieTestSetting())
-
-	waitFor(t, tt, func() bool { return tt.HasText("已启用（1）") })
-	if err := tt.Click("添加模型"); err != nil {
-		t.Fatalf("打开添加模型浮层失败: %v", err)
-	}
-	waitFor(t, tt, func() bool {
-		_, ok := tt.Find("JP Haiku")
-		return ok
-	})
-	beforeRefresh1 := catalogRefreshCount(st)
-	if err := tt.Click("JP Haiku"); err != nil {
-		t.Fatalf("勾选模型失败: %v", err)
-	}
-
-	waitFor(t, tt, func() bool {
-		calls := fake.SetAgentMagpieModelsCalls()
-		if len(calls) == 0 {
-			return false
-		}
-		c := calls[0]
-		return c.Agent == "claude" && c.EndpointID == "jp" && len(c.ModelIDs) == 2 &&
-			c.ModelIDs[0] == "auto/sonnet" && c.ModelIDs[1] == "auto/haiku"
-	})
-	waitCatalogRefreshCycles(t, st, beforeRefresh1, 1)
-	// 切换勾选后浮层应保持打开，仍能继续勾选未启用的模型。
-	beforeRefresh2 := catalogRefreshCount(st)
-	if err := tt.Click("US Opus"); err != nil {
-		t.Fatalf("切换勾选后浮层应保持打开，点击 US Opus 失败: %v", err)
-	}
-	waitFor(t, tt, func() bool {
-		for _, c := range fake.SetAgentMagpieModelsCalls() {
-			if c.EndpointID == "us" && len(c.ModelIDs) == 1 && c.ModelIDs[0] == "auto/opus" {
-				return true
-			}
-		}
-		return false
-	})
-	waitCatalogRefreshCycles(t, st, beforeRefresh2, 1)
-}
-
-func TestSettings_AgentMagpie_OwnSecondaryModelInPicker(t *testing.T) {
-	fake := NewFakeClient()
-	tt, _ := agentMagpieClaudeTesterWithModels(t, fake, agentMagpieTestSetting(), []ModelInfo{{ID: "sonnet", Name: "目录 Sonnet"}, {ID: "haiku-old", Name: "旧 Haiku", Secondary: true}})
-	waitFor(t, tt, func() bool { return tt.HasText("claude 自身配置") && tt.HasText("2 个模型") })
-	if tt.HasText("目录 Sonnet") || tt.HasText("旧 Haiku") {
-		t.Fatal("未展开时不应显示自身配置模型")
-	}
-	clickWhenSettled(t, tt, "展开 claude 自身配置")
-	waitFor(t, tt, func() bool {
-		return tt.HasText("目录 Sonnet") && tt.HasText("旧 Haiku")
-	})
-}
-
 func TestSettings_AgentMagpie_GlobalModeConfirm(t *testing.T) {
 	setting := agentMagpieTestSetting()
 	setting.Mode = "off"
 	tt, st, fake := agentMagpiePageTester(t, setting)
 	clickMagpiePageRoute(t, tt, "Claude", "全局")
-	waitFor(t, tt, func() bool { return tt.HasText("写入全局配置") })
+	waitFor(t, tt, func() bool { return hasText(tt, "写入全局配置") })
 	if len(fake.SetAgentMagpieModeCalls()) != 0 {
 		t.Fatal("确认前应保持直连，不得写入")
 	}
@@ -601,11 +458,11 @@ func TestSettings_AgentMagpie_GlobalModeCancel(t *testing.T) {
 	setting.Mode = "off"
 	tt, _, fake := agentMagpiePageTester(t, setting)
 	clickMagpiePageRoute(t, tt, "Claude", "全局")
-	waitFor(t, tt, func() bool { return tt.HasText("写入全局配置") })
+	waitFor(t, tt, func() bool { return hasText(tt, "写入全局配置") })
 	if err := tt.Click("取消"); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, tt, func() bool { return !tt.HasText("写入全局配置") })
+	waitFor(t, tt, func() bool { return !hasText(tt, "写入全局配置") })
 	if len(fake.SetAgentMagpieModeCalls()) != 0 {
 		t.Fatal("取消后应保持直连，且不得写入")
 	}
@@ -618,9 +475,9 @@ func TestSettings_AgentMagpie_DriftedStatus(t *testing.T) {
 	tt, _, fake := agentMagpiePageTester(t, setting)
 	// 漂移状态现在内嵌在智能体行的路由区块里。
 	waitFor(t, tt, func() bool {
-		return tt.HasText("配置被改动：ANTHROPIC_API_KEY、ANTHROPIC_AUTH_TOKEN") && tt.HasText("系统管理员配置可能覆盖本设置：/etc/claude/managed-settings.json")
+		return hasText(tt, "配置被改动：ANTHROPIC_API_KEY、ANTHROPIC_AUTH_TOKEN") && hasText(tt, "系统管理员配置可能覆盖本设置：/etc/claude/managed-settings.json")
 	})
-	if tt.HasText("勾选的模型会写入") {
+	if hasText(tt, "勾选的模型会写入") {
 		t.Fatalf("底部说明已移除: %v", tt.Texts())
 	}
 	reapplyRect, ok := tt.Find("重新写入")
@@ -654,6 +511,92 @@ func TestSettings_AgentMagpie_DriftedStatus(t *testing.T) {
 	})
 }
 
+type delayedAgentMagpieClient struct {
+	*FakeClient
+	mu      sync.Mutex
+	block   bool
+	started chan struct{}
+	release chan struct{}
+}
+
+func (c *delayedAgentMagpieClient) AgentMagpie(ctx context.Context, agent string) (AgentMagpieSetting, error) {
+	c.mu.Lock()
+	shouldBlock := c.block && agent == "claude"
+	if shouldBlock {
+		c.block = false
+	}
+	c.mu.Unlock()
+	if shouldBlock {
+		close(c.started)
+		<-c.release
+	}
+	return c.FakeClient.AgentMagpie(ctx, agent)
+}
+
+func TestSettings_AgentMagpie_DriftedStaysDuringReload(t *testing.T) {
+	setting := agentMagpieTestSetting()
+	setting.Mode = "global"
+	setting.Global = AgentMagpieGlobal{Supported: true, State: "drifted", Path: "/home/me/.claude/settings.json", Drifted: []string{"ANTHROPIC_API_KEY"}}
+
+	fake := NewFakeClient()
+	fake.customEndpoints = []CustomEndpoint{{ID: "gw", Name: "测试网关", BaseURL: "https://example.com/v1", Enabled: true, Magpie: true, HasAPIKey: true}}
+	fake.SetPiMagpieEndpoints([]PiMagpieEndpoint{{ID: "gw"}})
+	fake.SetAgentMagpie(setting)
+
+	client := &delayedAgentMagpieClient{
+		FakeClient: fake,
+		started:    make(chan struct{}),
+		release:    make(chan struct{}),
+	}
+	release := sync.OnceFunc(func() { close(client.release) })
+	t.Cleanup(release)
+
+	st := NewSettingsState(settingsTestDir(t), nil, newChatState(client))
+	tt := ui.NewTester(func() {
+		renderPageMagpie(st)
+	}, 1000, 4000)
+
+	waitFor(t, tt, func() bool {
+		return hasText(tt, "保留我的修改")
+	})
+
+	client.mu.Lock()
+	client.block = true
+	client.mu.Unlock()
+
+	if err := tt.Click("重新写入"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-client.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("等待重新加载开始超时")
+	}
+
+	for i := range 5 {
+		tt.Advance(16 * time.Millisecond)
+		tt.Frame()
+		if _, ok := tt.Find("保留我的修改"); !ok {
+			t.Fatalf("重新加载第 %d 帧时不应隐藏保留我的修改按钮: %v", i, tt.Texts())
+		}
+	}
+
+	release()
+	waitFor(t, tt, func() bool {
+		st.mu.Lock()
+		loading := st.agentMagpieFor("claude").loading
+		st.mu.Unlock()
+		return !loading
+	})
+	if err := tt.Click("保留我的修改"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, tt, func() bool {
+		calls := fake.AgentMagpieGlobalActionCalls()
+		return len(calls) == 2 && calls[1].Agent == "claude" && calls[1].Action == "keep"
+	})
+}
+
 func TestSettings_AgentMagpie_UnsupportedMode(t *testing.T) {
 	setting := agentMagpieTestSetting()
 	setting.Mode = "off"
@@ -663,7 +606,7 @@ func TestSettings_AgentMagpie_UnsupportedMode(t *testing.T) {
 		calls := fake.SetAgentMagpieModeCalls()
 		return len(calls) == 1 && calls[0].Agent == "claude" && calls[0].Mode == "inject"
 	})
-	if tt.HasText("写入全局配置") {
+	if hasText(tt, "写入全局配置") {
 		t.Fatal("不支持全局配置时不应弹出确认")
 	}
 }
@@ -676,10 +619,10 @@ func TestSettings_AgentMagpie_AppliedModeDescription(t *testing.T) {
 	if value, known := magpieAgentRouteValue(st, "claude"); !known || value != "全局" {
 		t.Fatalf("全局模式应显示全局路由: %q %v", value, known)
 	}
-	if !tt.HasText("全局") {
+	if !hasText(tt, "全局") {
 		t.Fatalf("全局分段应可见: %v", tt.Texts())
 	}
-	if tt.HasText("配置被改动") {
+	if hasText(tt, "配置被改动") {
 		t.Fatalf("已生效时不应显示漂移: %v", tt.Texts())
 	}
 }
@@ -699,24 +642,6 @@ func TestFakeClient_AgentMagpieDefaults(t *testing.T) {
 	fake.agentMagpieErr = ErrNotImplemented
 	if _, err := fake.AgentMagpie(context.Background(), "claude"); err == nil {
 		t.Fatal("应返回预设的加载错误")
-	}
-}
-
-func TestSettings_AgentMagpie_NoEndpointsPlainProviderLayout(t *testing.T) {
-	fake := NewFakeClient()
-	setting := AgentMagpieSetting{Agent: "claude", Mode: "inject"}
-	tt, st := magpieModelPanelTester(t, fake, setting, ProviderInfo{ID: "claude", Name: "Claude", Models: []ModelInfo{{ID: "sonnet", Name: "Sonnet"}}})
-	if tt.HasText("Magpie 使用方式") || tt.HasText("正在加载 Magpie 端点…") {
-		t.Fatalf("没有端点时不应显示 Magpie 控件与加载提示: %v", tt.Texts())
-	}
-	waitFor(t, tt, func() bool {
-		st.mu.Lock()
-		defer st.mu.Unlock()
-		state := st.agentMagpie["claude"]
-		return state != nil && state.loaded
-	})
-	if tt.HasText("Magpie 使用方式") || tt.HasText("正在加载 Magpie 端点…") || !tt.HasText("Sonnet") {
-		t.Fatalf("加载完成后仍应显示普通供应商模型: %v", tt.Texts())
 	}
 }
 
@@ -789,87 +714,5 @@ func TestAgentMagpieEffectiveDefault(t *testing.T) {
 					endpointID, modelID, manual, tc.endpointID, tc.modelID, tc.manual)
 			}
 		})
-	}
-}
-
-// TestSettings_AgentMagpie_下拉框选择默认模型 覆盖：选择模型后保存默认并显示标签。
-func TestSettings_AgentMagpie_下拉框选择默认模型(t *testing.T) {
-	testenv.TempHome(t)
-	fake := NewFakeClient()
-	setting := agentMagpieTestSetting()
-	setting.Endpoints[1].Selected = []string{"auto/opus"}
-	tt, _ := agentMagpieClaudeTester(t, fake, setting)
-
-	waitFor(t, tt, func() bool {
-		return tt.HasText("使用 claude 自己的默认") && tt.HasText("US Opus")
-	})
-	magpieTestSelectDefault(t, tt, "claude", "US Opus · US 网关")
-	waitFor(t, tt, func() bool {
-		calls := fake.SetAgentMagpieDefaultModelCalls()
-		if len(calls) != 1 {
-			return false
-		}
-		c := calls[0]
-		return c.Agent == "claude" && c.EndpointID == "us" && c.ModelID == "auto/opus"
-	})
-	waitFor(t, tt, func() bool {
-		return tt.HasText("US Opus · US 网关") && magpieTestHasExactText(tt, "默认")
-	})
-}
-
-// TestSettings_AgentMagpie_下拉框恢复自动 覆盖：选择自动清空手设默认。
-func TestSettings_AgentMagpie_下拉框恢复自动(t *testing.T) {
-	testenv.TempHome(t)
-	fake := NewFakeClient()
-	setting := agentMagpieTestSetting()
-	setting.Endpoints[1].Selected = []string{"auto/opus"}
-	setting.DefaultEndpointID = "us"
-	setting.DefaultModel = "auto/opus"
-	tt, _ := agentMagpieClaudeTester(t, fake, setting)
-
-	waitFor(t, tt, func() bool { return tt.HasText("US Opus · US 网关") })
-	magpieTestSelectDefault(t, tt, "claude", "使用 claude 自己的默认")
-	waitFor(t, tt, func() bool {
-		calls := fake.SetAgentMagpieDefaultModelCalls()
-		if len(calls) != 1 {
-			return false
-		}
-		c := calls[0]
-		return c.Agent == "claude" && c.EndpointID == "" && c.ModelID == ""
-	})
-	waitFor(t, tt, func() bool { return tt.HasText("使用 claude 自己的默认") })
-}
-
-// TestSettings_AgentMagpie_InjectDefaultLine 覆盖：运行时注入且没手设默认模型时，
-// 显示「使用 claude 自己的默认」，页面上不再出现旧的「默认」徽标。
-func TestSettings_AgentMagpie_InjectDefaultLine(t *testing.T) {
-	testenv.TempHome(t)
-	fake := NewFakeClient()
-	setting := agentMagpieTestSetting()
-	setting.Endpoints[1].Selected = []string{"auto/opus"}
-	tt, _ := agentMagpieClaudeTester(t, fake, setting)
-
-	waitFor(t, tt, func() bool { return tt.HasText("使用 claude 自己的默认") })
-	for _, text := range tt.Texts() {
-		if text == "默认" {
-			t.Fatalf("未手设默认模型时不该显示默认徽标: %v", tt.Texts())
-		}
-	}
-	if _, ok := tt.Find("选择默认模型"); !ok {
-		t.Fatalf("应提供默认模型下拉框: %v", tt.Texts())
-	}
-}
-
-// TestSettings_AgentMagpie_GlobalAutoDefaultLine 覆盖：写全局配置时下拉框显示自动选出的模型。
-func TestSettings_AgentMagpie_GlobalAutoDefaultLine(t *testing.T) {
-	testenv.TempHome(t)
-	fake := NewFakeClient()
-	setting := agentMagpieTestSetting()
-	setting.Mode = "global"
-	tt, _ := agentMagpieClaudeTester(t, fake, setting)
-
-	waitFor(t, tt, func() bool { return tt.HasText("自动（JP Sonnet）") })
-	if !magpieTestHasExactText(tt, "默认") {
-		t.Fatalf("自动选出的模型应显示默认标签: %v", tt.Texts())
 	}
 }

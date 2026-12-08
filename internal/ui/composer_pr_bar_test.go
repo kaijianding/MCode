@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/git"
 	"mcode/internal/testenv"
@@ -117,10 +118,11 @@ func composerPRTestHarness(t *testing.T, client Client, thread Thread, reduce bo
 	}
 	s.mu.Unlock()
 
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		s.setUIServices(c.Services())
-		ui.Column(c.Key("composer-pr-test-root")).Fill().Justify(ui.End).Children(func() {
-			renderComposer(c, s)
+	tt := ui.NewTesterWith(func() {
+		c := ui.Current()
+		s.bindUIContext(c)
+		ui.Column().Key("composer-pr-test-root").Style(style.Width(style.Fill), style.Height(style.Fill), style.Justify(style.End)).Children(func() {
+			renderComposer(s)
 		})
 	}, 900, 600, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: reduce}})
 	tt.Frame()
@@ -145,10 +147,10 @@ func waitComposerPRLoaded(t *testing.T, tt *ui.Tester, s *chatState, threadID st
 func TestComposerPRBarNonPRHidden(t *testing.T) {
 	t.Run("无接口不显示", func(t *testing.T) {
 		_, tt := composerPRTestHarness(t, NewFakeClient(), Thread{ID: "t1", Title: "普通会话"}, true)
-		if tt.HasText("合并") || tt.HasText("推送并合并") || tt.HasText("#") {
+		if hasText(tt, "合并") || hasText(tt, "推送并合并") || hasText(tt, "#") {
 			t.Fatalf("未实现 gitPRFlowClient 时不应显示 PR 条: %v", tt.Texts())
 		}
-		if tt.FramePending() {
+		if tt.FrameRequested() {
 			t.Fatal("非 PR 会话不应请求下一帧")
 		}
 	})
@@ -158,10 +160,10 @@ func TestComposerPRBarNonPRHidden(t *testing.T) {
 		fake.setPRState("t1", git.PRThreadState{}, false, nil)
 		s, tt := composerPRTestHarness(t, fake, Thread{ID: "t1", Title: "普通会话"}, true)
 		waitComposerPRLoaded(t, tt, s, "t1")
-		if tt.HasText("合并") || tt.HasText("推送并合并") {
+		if hasText(tt, "合并") || hasText(tt, "推送并合并") {
 			t.Fatalf("非 PR 分支不应显示 PR 条: %v", tt.Texts())
 		}
-		if tt.FramePending() {
+		if tt.FrameRequested() {
 			t.Fatal("非 PR 分支不应请求下一帧")
 		}
 	})
@@ -178,15 +180,16 @@ func TestComposerPRBarNonPRHidden(t *testing.T) {
 		s.threads = []Thread{{ID: "bee-1", ProjectID: "p1", IsHelper: true}}
 		s.selectedThreadID = "bee-1"
 		s.mu.Unlock()
-		tt := ui.NewTesterWith(func(c *ui.Context) {
-			s.setUIServices(c.Services())
-			ui.Column(c.Key("bee-root")).Fill().Children(func() {
-				renderComposer(c, s)
+		tt := ui.NewTesterWith(func() {
+			c := ui.Current()
+			s.bindUIContext(c)
+			ui.Column().Key("bee-root").Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+				renderComposer(s)
 			})
 		}, 600, 400, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 		tt.Frame()
 		tt.Advance(50 * time.Millisecond)
-		if tt.HasText("#31") || tt.HasText("推送并合并") || tt.HasText("合并") {
+		if hasText(tt, "#31") || hasText(tt, "推送并合并") || hasText(tt, "合并") {
 			t.Fatalf("嵌入子代理输入框不应显示 PR 条: %v", tt.Texts())
 		}
 		if fake.stateCalls.Load() != 0 {
@@ -206,13 +209,13 @@ func TestComposerPRBarDirtyDisabled(t *testing.T) {
 	s, tt := composerPRTestHarness(t, fake, Thread{ID: "t1", Title: "审查 PR #31"}, true)
 	waitComposerPRLoaded(t, tt, s, "t1")
 
-	if !tt.HasText("#31") || !tt.HasText("本地 +2 提交") || !tt.HasText("有未提交的改动") {
+	if !hasText(tt, "#31") || !hasText(tt, "本地 +2 提交") || !hasText(tt, "有未提交的改动") {
 		t.Fatalf("Dirty 状态显示异常: %v", tt.Texts())
 	}
 	// 点击禁用按钮不应弹出合并确认浮层。
 	clickText(t, tt, "有未提交的改动")
 	tt.Frame()
-	if tt.HasText("确认合并") || tt.HasText("确认推送并合并") {
+	if hasText(tt, "确认合并") || hasText(tt, "确认推送并合并") {
 		t.Fatalf("Dirty 时主按钮应禁用，不应弹出确认浮层: %v", tt.Texts())
 	}
 }
@@ -228,10 +231,10 @@ func TestComposerPRBarLocalCommitsAndForkLabels(t *testing.T) {
 		s, tt := composerPRTestHarness(t, fake, Thread{ID: "t1", Title: "审查 PR #31"}, true)
 		waitComposerPRLoaded(t, tt, s, "t1")
 
-		if !tt.HasText("#31") || !tt.HasText("本地 +2 提交") || !tt.HasText("推送并合并") {
+		if !hasText(tt, "#31") || !hasText(tt, "本地 +2 提交") || !hasText(tt, "推送并合并") {
 			t.Fatalf("同仓本地提交条文案有误: %v", tt.Texts())
 		}
-		if tt.HasText("Fork") {
+		if hasText(tt, "Fork") {
 			t.Fatalf("同仓 PR 不应显示 Fork 标记: %v", tt.Texts())
 		}
 	})
@@ -246,10 +249,10 @@ func TestComposerPRBarLocalCommitsAndForkLabels(t *testing.T) {
 		s, tt := composerPRTestHarness(t, fake, Thread{ID: "t1", Title: "审查 PR #32"}, true)
 		waitComposerPRLoaded(t, tt, s, "t1")
 
-		if !tt.HasText("#32") || !tt.HasText("本地 +2 提交") || !tt.HasText("Fork") || !tt.HasText("合并") {
+		if !hasText(tt, "#32") || !hasText(tt, "本地 +2 提交") || !hasText(tt, "Fork") || !hasText(tt, "合并") {
 			t.Fatalf("Fork PR 条显示有误: %v", tt.Texts())
 		}
-		if tt.HasText("推送并合并") {
+		if hasText(tt, "推送并合并") {
 			t.Fatalf("Fork PR 不应显示推送并合并: %v", tt.Texts())
 		}
 	})
@@ -264,10 +267,10 @@ func TestComposerPRBarLocalCommitsAndForkLabels(t *testing.T) {
 		s, tt := composerPRTestHarness(t, fake, Thread{ID: "t1", Title: "审查 PR #33"}, true)
 		waitComposerPRLoaded(t, tt, s, "t1")
 
-		if !tt.HasText("#33") || !tt.HasText("合并") {
+		if !hasText(tt, "#33") || !hasText(tt, "合并") {
 			t.Fatalf("无本地提交 PR 条显示有误: %v", tt.Texts())
 		}
-		if tt.HasText("推送并合并") {
+		if hasText(tt, "推送并合并") {
 			t.Fatalf("无本地提交不应显示推送并合并: %v", tt.Texts())
 		}
 	})
@@ -299,13 +302,13 @@ func TestComposerPRBarConfirmPopoverAndMergeFlow(t *testing.T) {
 	// 打开确认浮层。
 	clickText(t, tt, "推送并合并")
 	tt.Frame()
-	if !tt.HasText("合并 PR #31") || !tt.HasText("Squash 合并") || !tt.HasText("合并提交") || !tt.HasText("变基合并") {
+	if !hasText(tt, "合并 PR #31") || !hasText(tt, "Squash 合并") || !hasText(tt, "合并提交") || !hasText(tt, "变基合并") {
 		t.Fatalf("确认浮层缺少合并方式选项: %v", tt.Texts())
 	}
-	if !tt.HasText("将推送 2 个本地提交到 PR 分支") {
+	if !hasText(tt, "将推送 2 个本地提交到 PR 分支") {
 		t.Fatalf("确认浮层缺少推送提交数提示: %v", tt.Texts())
 	}
-	if tt.HasText("合并后清理") {
+	if hasText(tt, "合并后清理") {
 		t.Fatalf("确认浮层不应包含合并后清理勾选框: %v", tt.Texts())
 	}
 
@@ -320,7 +323,7 @@ func TestComposerPRBarConfirmPopoverAndMergeFlow(t *testing.T) {
 		t.Fatal("未进入 merge 步骤")
 	}
 	waitFor(t, tt, func() bool {
-		return tt.HasText("推送") && tt.HasText("合并 PR") && tt.HasText("更新本地 main") && tt.HasText("清理")
+		return hasText(tt, "推送") && hasText(tt, "合并 PR") && hasText(tt, "更新本地 main") && hasText(tt, "清理")
 	})
 
 	// 同一会话进行中不能重复触发流程。
@@ -332,7 +335,7 @@ func TestComposerPRBarConfirmPopoverAndMergeFlow(t *testing.T) {
 	// 完成合并后变为只读已合并态，并可通过「新建会话」在同项目新建会话。
 	close(allowFinish)
 	waitFor(t, tt, func() bool {
-		return tt.HasText("已合并 #31") && tt.HasText("新建会话")
+		return hasText(tt, "已合并 #31") && hasText(tt, "新建会话")
 	})
 	if _, ok := tt.Find("消息输入框"); ok {
 		t.Fatalf("已合并态不应再显示输入框编辑区: %v", tt.Texts())
@@ -392,12 +395,12 @@ func TestComposerPRBarRetryPassesFailedStepAsFrom(t *testing.T) {
 	clickText(t, tt, "确认推送并合并")
 
 	waitFor(t, tt, func() bool {
-		return tt.HasText("重试") && tt.HasText("合并被远端拒绝")
+		return hasText(tt, "重试") && hasText(tt, "合并被远端拒绝")
 	})
 
 	clickText(t, tt, "重试")
 	waitFor(t, tt, func() bool {
-		return tt.HasText("已合并 #31")
+		return hasText(tt, "已合并 #31")
 	})
 
 	calls := fake.recordedMergeCalls()
@@ -421,7 +424,7 @@ func TestComposerPRBarArchivedMergedShowsStatusBanner(t *testing.T) {
 			Title:     "已合并 · 审查 PR #31",
 		}, true)
 
-		if !tt.HasText("已合并 #31") || !tt.HasText("新建会话") {
+		if !hasText(tt, "已合并 #31") || !hasText(tt, "新建会话") {
 			t.Fatalf("带已合并前缀会话应显示已合并状态条: %v", tt.Texts())
 		}
 		if _, ok := tt.Find("消息输入框"); ok {
@@ -447,9 +450,10 @@ func TestComposerPRBarArchivedMergedShowsStatusBanner(t *testing.T) {
 		s.mu.Lock()
 		s.selectedThreadID = "arch-1"
 		s.mu.Unlock()
+		s.publishSelection()
 		tt.Frame()
 
-		if !tt.HasText("已合并 #42") || !tt.HasText("新建会话") {
+		if !hasText(tt, "已合并 #42") || !hasText(tt, "新建会话") {
 			t.Fatalf("归档快照中的已合并会话应显示状态条: %v", tt.Texts())
 		}
 		if _, ok := tt.Find("消息输入框"); ok {
@@ -464,7 +468,7 @@ func TestComposerPRBarExpandAnimationSettles(t *testing.T) {
 
 	s, tt := composerPRTestHarness(t, fake, Thread{ID: "t1", Title: "审查 PR #31"}, false)
 	waitComposerPRLoaded(t, tt, s, "t1")
-	if tt.HasText("#31") {
+	if hasText(tt, "#31") {
 		t.Fatalf("初始非 PR 状态不应显示条: %v", tt.Texts())
 	}
 
@@ -473,14 +477,14 @@ func TestComposerPRBarExpandAnimationSettles(t *testing.T) {
 	waitComposerPRLoaded(t, tt, s, "t1")
 
 	tt.Advance(DurBase + 80*time.Millisecond)
-	if !tt.HasText("#31") || !tt.HasText("推送并合并") {
+	if !hasText(tt, "#31") || !hasText(tt, "推送并合并") {
 		t.Fatalf("展开后应显示 PR 条内容: %v", tt.Texts())
 	}
-	if tt.FramePending() {
+	if tt.FrameRequested() {
 		t.Fatal("展开动画结束后不应再请求下一帧")
 	}
 	tt.Advance(2 * time.Second)
-	if tt.FramePending() {
+	if tt.FrameRequested() {
 		t.Fatal("静止 PR 条推进时钟后不应请求帧")
 	}
 }
@@ -508,7 +512,7 @@ func TestComposerPRBarRefreshesOnGitStateAndTurnEnd(t *testing.T) {
 	s.applyThreadSummary(Thread{ID: "t1", IsRunning: false})
 	waitFor(t, tt, func() bool { return fake.stateCalls.Load() >= initialCalls+1 })
 	tt.Frame()
-	if !tt.HasText("推送并合并") {
+	if !hasText(tt, "推送并合并") {
 		t.Fatalf("回合结束刷新后应更新为推送并合并: %v", tt.Texts())
 	}
 
@@ -519,7 +523,7 @@ func TestComposerPRBarRefreshesOnGitStateAndTurnEnd(t *testing.T) {
 	waitFor(t, tt, func() bool { return fake.stateCalls.Load() >= beforeGit+1 })
 	waitFor(t, tt, func() bool {
 		tt.Frame()
-		return tt.HasText("本地 +3 提交")
+		return hasText(tt, "本地 +3 提交")
 	})
 }
 

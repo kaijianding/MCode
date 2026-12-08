@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -259,7 +260,7 @@ func TestScrollToMessageIDExpandsTurnWorkFold(t *testing.T) {
 	state, view := buildRoot(fake)
 	tt := ui.NewTester(view, 1000, 700)
 	// 回合折叠项在第一屏之外，虚拟化列表不构建屏外行，所以等最后那条可见的答复渲染出来。
-	waitFor(t, tt, func() bool { return tt.HasText("第 12 轮答复") })
+	waitFor(t, tt, func() bool { return hasText(tt, "第 12 轮答复") })
 
 	state.mu.Lock()
 	threadID := state.selectedThreadID
@@ -297,10 +298,10 @@ func TestScrollToMessageIDExpandsTurnWorkFold(t *testing.T) {
 	for i := 0; i < 3; i++ {
 		tt.Frame()
 	}
-	if !tt.HasText("go build ./...") {
+	if !hasText(tt, "go build ./...") {
 		t.Fatalf("展开后应看到折叠区内的命令: %v", tt.Texts())
 	}
-	first, last := state.chatListState.Visible()
+	first, last := state.chatList.Visible()
 	if first > foldRow || last < foldRow {
 		t.Fatalf("视口应包含折叠项所在行 %d，got [%d,%d]", foldRow, first, last)
 	}
@@ -364,9 +365,11 @@ func TestUIReview3OpenChatFindKeepsCursorWhenOpen(t *testing.T) {
 	f := getChatFindState(s)
 	f.query = "keyword"
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c.Key("host")).Fill().Children(func() {
-			renderChatFindBar(c, s, "t1", 1, msgs, items)
+	tt := ui.NewTester(func() {
+		ui.Column().Key("host").Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			renderChatFindBar(s, func() chatFindSnapshot {
+				return chatFindSnapshot{threadID: "t1", rev: 1, messages: msgs, items: items}
+			})
 		})
 	}, 600, 200)
 
@@ -393,7 +396,7 @@ func TestUIReview3OpenChatFindKeepsCursorWhenOpen(t *testing.T) {
 	if f.cursor != 1 {
 		t.Fatalf("已打开时再次调用 openChatFind 后 cursor=%d，期望保持 1", f.cursor)
 	}
-	if !tt.HasText("2/3") {
+	if !hasText(tt, "2/3") {
 		t.Fatalf("计数文案应保持 2/3，实际 Texts=%v", tt.Texts())
 	}
 }

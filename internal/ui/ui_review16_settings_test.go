@@ -29,8 +29,8 @@ func TestUIReview16_MagpieMatrixCacheAndSingleLoading(t *testing.T) {
 	st := matrixTestState(t, fake, []CustomEndpoint{gateway}, settings)
 
 	before := magpieMatrixBuilds.Load()
-	tt := ui.NewTester(func(c *ui.Context) {
-		renderSettingsTreeSetting(c, st, setting{ID: "row-magpie-model-matrix", Control: customFullWidth(renderMagpieModelMatrix)})
+	tt := ui.NewTester(func() {
+		renderSettingsTreeSetting(st, setting{ID: "row-magpie-model-matrix", Control: customFullWidth(renderMagpieModelMatrix)})
 	}, 1000, 1200)
 	// NewTester 已跑过第 1 帧，再连续渲染 4 帧不应再次构建。
 	for range 4 {
@@ -43,6 +43,7 @@ func TestUIReview16_MagpieMatrixCacheAndSingleLoading(t *testing.T) {
 
 	// 递增版本号后再渲染一帧应触发重建。
 	magpieMatrixVersion.Add(1)
+	st.publish(settingsDomainProviders)
 	tt.Frame()
 	afterBump := magpieMatrixBuilds.Load()
 	if afterBump != afterSteady+1 {
@@ -61,8 +62,8 @@ func TestUIReview16_MagpieMatrixCacheAndSingleLoading(t *testing.T) {
 	stLoading.piMagpie.loading = true
 	stLoading.mu.Unlock()
 
-	ttLoading := ui.NewTester(func(c *ui.Context) {
-		renderMagpieModelMatrix(c, stLoading)
+	ttLoading := ui.NewTester(func() {
+		renderMagpieModelMatrix(stLoading)
 	}, 1000, 1200)
 	loadingCount := 0
 	for _, txt := range ttLoading.Texts() {
@@ -93,15 +94,15 @@ func TestUIReview16_RemotePortValidationError(t *testing.T) {
 	}
 
 	tt, st := openRemoteSettingsPageState(t, fake, dataDir)
-	tt.SetSize(1000, 4000)
-	waitFor(t, tt, func() bool { return tt.HasText("监听端口") && tt.HasText("HTTPS 端口") })
+	tt.Resize(1000, 4000)
+	waitFor(t, tt, func() bool { return hasText(tt, "监听端口") && hasText(tt, "HTTPS 端口") })
 
 	for _, bad := range []string{"0", "80", "abc"} {
 		clickRemoteSettingsLabel(t, tt, "编辑监听端口")
 		tt.Command("selectAll")
 		tt.Type(bad)
 		tt.Frame()
-		if !tt.HasText("端口需为 1024–65535") {
+		if !hasText(tt, "端口需为 1024–65535") {
 			t.Fatalf("HTTP 端口输入 %q 后未出现错误提示: %v", bad, tt.Texts())
 		}
 		st.mu.Lock()
@@ -126,7 +127,7 @@ func TestUIReview16_RemotePortValidationError(t *testing.T) {
 		tt.Command("selectAll")
 		tt.Type(bad)
 		tt.Frame()
-		if !tt.HasText("端口需为 1–65535") {
+		if !hasText(tt, "端口需为 1–65535") {
 			t.Fatalf("TLS 端口输入 %q 后未出现错误提示: %v", bad, tt.Texts())
 		}
 		st.mu.Lock()
@@ -169,11 +170,11 @@ func TestUIReview16_ConfirmDialogs(t *testing.T) {
 		}
 
 		tt, _ := openRemoteSettingsPageState(t, fake, dataDir)
-		tt.SetSize(1000, 4000)
-		waitFor(t, tt, func() bool { return tt.HasText("清除") })
+		tt.Resize(1000, 4000)
+		waitFor(t, tt, func() bool { return hasText(tt, "清除") })
 
 		clickRemoteSettingsLabel(t, tt, "清除 Token")
-		waitFor(t, tt, func() bool { return tt.HasText("清除 Cloudflare API Token？") })
+		waitFor(t, tt, func() bool { return hasText(tt, "清除 Cloudflare API Token？") })
 
 		fake.mu.Lock()
 		callsBefore := len(fake.saveRemoteTokenCalls)
@@ -204,7 +205,7 @@ func TestUIReview16_ConfirmDialogs(t *testing.T) {
 		if err := editor.Click("删除"); err != nil {
 			t.Fatal(err)
 		}
-		if !editor.HasText("删除档位「") {
+		if !hasText(editor, "删除档位「") {
 			t.Fatalf("点删除后应先弹出确认框，实际Texts=%v", editor.Texts())
 		}
 		st.mu.Lock()
@@ -242,8 +243,8 @@ func TestUIReview16_RemoteLANIPCache(t *testing.T) {
 	st := &SettingsState{chat: chat}
 	st.remote.status = RemoteStatus{State: RemoteStateRunning, Port: 43117, StartedListen: "0.0.0.0:43117"}
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		remoteEntryControl{}.render(c, st, setting{})
+	tt := ui.NewTester(func() {
+		remoteEntryControl{}.render(st, setting{})
 	}, 600, 100)
 
 	waitRemoteCondition(t, func() bool {
@@ -268,6 +269,7 @@ func TestUIReview16_RemoteLANIPCache(t *testing.T) {
 	st.mu.Lock()
 	st.remote.lanIPFetchedAt = time.Now().Add(-remoteLANIPCacheTTL - time.Second)
 	st.mu.Unlock()
+	st.publish(settingsDomainRemote)
 
 	tt.Frame()
 	tt.Frame()
@@ -279,9 +281,9 @@ func TestUIReview16_RemoteLANIPCache(t *testing.T) {
 	if got := calls.Load(); got != 2 {
 		t.Fatalf("缓存过期后连续渲染应再刷新 1 次，总调用期望 2，实际 %d", got)
 	}
-	if chat.invalidateGen.Load() <= genBefore {
-		t.Fatal("局域网 IP 变化后应调用 invalidate")
-	}
+	waitFor(t, tt, func() bool {
+		return hasText(tt, "http://192.168.50.20:43117") && chat.invalidateGen.Load() > genBefore
+	})
 }
 
 func TestRemoteEntryStatusWaitsFirstLANProbe(t *testing.T) {
@@ -352,8 +354,8 @@ func TestUIReview16_A11yLabelsAndRemovedCopy(t *testing.T) {
 	fake.agyDefaultAccountID = "other"
 
 	ttAgy, _ := openAgySettingsTest(t, fake)
-	waitFor(t, ttAgy, func() bool { return ttAgy.HasText("工作号") })
-	if ttAgy.HasText("只修改 MCode 自己的账号配置，不改动系统 ~/.gemini") {
+	waitFor(t, ttAgy, func() bool { return hasText(ttAgy, "工作号") })
+	if hasText(ttAgy, "只修改 MCode 自己的账号配置，不改动系统 ~/.gemini") {
 		t.Fatal("应已删除 Agy 账号操作行里的内联配置说明")
 	}
 	if _, ok := ttAgy.Find("删除账号 工作号"); !ok {
@@ -365,22 +367,22 @@ func TestUIReview16_A11yLabelsAndRemovedCopy(t *testing.T) {
 
 	// 2. Swarm 预设面板副标题删除
 	stPresets := NewSettingsState(settingsTestDir(t), nil, nil)
-	ttPresets := ui.NewTester(func(c *ui.Context) {
-		renderSwarmPresetsPanel(c, stPresets, nil)
+	ttPresets := ui.NewTester(func() {
+		renderSwarmPresetsPanel(stPresets, nil)
 	}, 1000, 900)
 	if err := ttPresets.Click("预设组合"); err != nil {
 		t.Fatal(err)
 	}
-	if ttPresets.HasText("预置的高效协作配对模式，一键添加到当前设置。") {
+	if hasText(ttPresets, "预置的高效协作配对模式，一键添加到当前设置。") {
 		t.Fatal("应已删除 Swarm 预设面板副标题")
 	}
 
 	// 3. Magpie 人设来源提示语删除
 	stHub := NewSettingsState(settingsTestDir(t), nil, nil)
-	ttHub := ui.NewTester(func(c *ui.Context) {
-		renderMagpieGatewayForm(c, stHub, "", "", "", "", "", false, false, false, false, "", PersonaSourceTestResult{}, false, "", nil, nil, false, false, false, "", "", nil, "hub")
+	ttHub := ui.NewTester(func() {
+		renderMagpieGatewayForm(stHub, "", "", "", "", "", false, false, false, false, "", PersonaSourceTestResult{}, false, "", nil, nil, false, false, false, "", "", nil, "hub")
 	}, 800, 1200)
-	if ttHub.HasText("本机 magpie 会自动读取；远端 magpie 请配置 web 管理接口，或粘贴人设列表") {
+	if hasText(ttHub, "本机 magpie 会自动读取；远端 magpie 请配置 web 管理接口，或粘贴人设列表") {
 		t.Fatal("应已删除 Magpie 人设来源提示语")
 	}
 
@@ -391,7 +393,7 @@ func TestUIReview16_A11yLabelsAndRemovedCopy(t *testing.T) {
 	}
 	tierEditor := ui.NewTester(getSwarmTiersUIState(stTier).editor.view, 360, 1200)
 	tierEditor.Frame()
-	if tierEditor.HasText("每行一个路径通配，留空则不限制") {
+	if hasText(tierEditor, "每行一个路径通配，留空则不限制") {
 		t.Fatal("应已删除 Swarm 档位写入白名单下面重复的说明")
 	}
 }

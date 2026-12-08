@@ -1,6 +1,7 @@
 package mcodeui
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/locale"
 )
@@ -16,18 +17,18 @@ const (
 )
 
 // semanticStatusColor 将跨模块共用的状态语义映射到主题色。
-func semanticStatusColor(c *ui.Context, status semanticStatus) ui.Color {
+func semanticStatusColor(status semanticStatus) s.Color {
 	switch status {
 	case semanticAccent:
-		return ThemeAccent(c)
+		return s.Palette.Accent
 	case semanticSuccess:
-		return ThemeSuccess(c)
+		return s.Palette.Success
 	case semanticWarning:
-		return ThemeWarning(c)
+		return s.Palette.Warning
 	case semanticDanger:
-		return ThemeDanger(c)
+		return s.Palette.Danger
 	default:
-		return ThemeSecondaryText(c)
+		return s.Palette.TextMuted
 	}
 }
 
@@ -193,7 +194,7 @@ func automationCardStatus(auto Automation, running bool) (text string, kind stri
 }
 
 // automationCardStatusColor 按自动化状态胶囊类别返回配色。
-func automationCardStatusColor(c *ui.Context, kind string) ui.Color {
+func automationCardStatusColor(kind string) s.Color {
 	semantic := semanticNeutral
 	switch kind {
 	case "running":
@@ -207,7 +208,7 @@ func automationCardStatusColor(c *ui.Context, kind string) ui.Color {
 	case "stopped":
 		semantic = semanticNeutral
 	}
-	return semanticStatusColor(c, semantic)
+	return semanticStatusColor(semantic)
 }
 
 // attentionKindTitle 返回收件箱事件类型的标准中文标题。
@@ -257,18 +258,12 @@ func isStewardAutomationOrigin(origin string) bool {
 }
 
 // renderStewardOriginBadge 渲染轻量「总管」来源胶囊标签。
-func renderStewardOriginBadge(c *ui.Context, key string) {
-	ui.Row(c.Key(key)).
+func renderStewardOriginBadge(key string) {
+	ui.Row().Key(key).
 		Label(key).
-		Shrink(0).
-		Padding(Space0, Space2).
-		Radius(RadiusPill).
-		Background(ThemeHover(c)).
-		AlignItems(ui.Center).
+		Style(s.NoShrink(true), s.Padding(Space0, Space2), s.Radius(RadiusPill), s.Background(s.Palette.Text.Alpha(0.08)), s.Align(s.Center)).
 		Children(func() {
-			ui.Text(c, locale.T("sideStewardBadge")).
-				FontSize(uiFont(TypeCaption)).
-				TextColor(ThemeSecondaryText(c)).
-				SingleLine()
+			ui.Text(locale.T("sideStewardBadge")).
+				Style(s.FontSize(uiFontBind(TypeCaption)), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
 		})
 }

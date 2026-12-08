@@ -3,6 +3,7 @@ package mcodeui
 import (
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/locale"
 )
@@ -150,38 +151,31 @@ func swarmDispatchPlaceholder(s *chatState, liveID string) swarmDispatchPlacehol
 
 // renderSwarmDispatchPlaceholder 渲染派发占位胶囊：尺寸、圆角、内边距与描边沿用 renderSwarmCapsuleButton
 // 的胶囊外观（同一套 RadiusXL / Space 令牌），但不带点击与浮窗，左侧是一个在 Draw 内重画的呼吸状态点。
-func renderSwarmDispatchPlaceholder(c *ui.Context, key string, view swarmDispatchPlaceholderView) {
+func renderSwarmDispatchPlaceholder(key string, view swarmDispatchPlaceholderView) {
 	if !view.Visible {
 		return
 	}
-	renderSwarmCapsuleFlow(c, key+"-row", func() {
-		pill := ui.Row(c.Key(key)).
-			MaxWidthPercent(100).
-			Radius(RadiusXL).
-			Padding(Space1, Space3, Space1, Space3).
-			Border(1, ThemeBorder(c)).
-			Background(ThemeSurface(c)).
-			AlignItems(ui.Center).
-			Gap(Space2)
-		accent := ThemeAccent(c)
-		reduced := reduceMotion(c)
+	renderSwarmCapsuleFlow(key+"-row", func() {
+		pill := ui.Row().Key(key).
+			Style(style.MaxWidth(style.Percent(100)), style.Radius(RadiusXL), style.Padding(Space1, Space3, Space1, Space3), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Background(style.Palette.Surface), style.Align(style.Center), style.Gap(Space2))
 		pill.Children(func() {
-			ui.Box(c.Key(key+"-dot")).
-				Size(Space2, Space2).
-				Radius(RadiusPill).
-				Draw(func(p *ui.Painter, r ui.Rect) {
-					pulse := 1.0
-					if !reduced {
-						pulse = swarmDispatchPulseAlpha(p.Now())
-						p.After(swarmDispatchPulsePeriod / swarmDispatchPulseSteps)
-					}
-					p.Fill(r, accent.Alpha(float32(pulse)), r.H/2)
-				})
-			ui.Text(c, view.Text).
-				FontSize(scaledFont(TypeFootnote)).
-				FontWeight(600).
-				TextColor(ThemeSecondaryText(c)).
-				SingleLine()
+			dot := ui.Box().Key(key+"-dot").
+				Style(style.Width(Space2), style.Height(Space2), style.Radius(RadiusPill))
+			ui.Effect(func() {
+				_ = reduceMotion()
+				ThemeAccent()
+				dot.Repaint()
+			})
+			dot.Draw(func(p *ui.Painter, r ui.Rect) {
+				pulse := 1.0
+				if !reduceMotionPeek() && !p.ReduceMotion() {
+					pulse = swarmDispatchPulseAlpha(p.Now())
+					p.AnimationFrameRate(float32(swarmDispatchPulseSteps) / float32(swarmDispatchPulsePeriod.Seconds()))
+				}
+				p.Fill(r, ThemeAccent().Alpha(float32(pulse)), r.H/2)
+			})
+			ui.Text(view.Text).
+				Style(style.FontSize(scaledFontBind(TypeFootnote)), style.FontWeight(600), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
 		})
 	})
 }

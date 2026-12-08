@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -58,7 +59,7 @@ func automationRunsTester(t *testing.T, f *automationRunsTestClient) (*chatState
 	t.Helper()
 	f.SetAutomations([]Automation{testAutomation("auto-1", "p1")})
 	tt, s := newWorkspaceTester(t, f, "automations")
-	waitFor(t, tt, func() bool { return tt.HasText("auto-1") })
+	waitFor(t, tt, func() bool { return hasText(tt, "auto-1") })
 	if err := tt.Click("auto-1"); err != nil {
 		t.Fatal(err)
 	}
@@ -225,32 +226,39 @@ func TestAutomationRunHistoryDetailsAndFilters(t *testing.T) {
 	s := &chatState{client: f}
 	as := getAutomationState(s)
 	as.projectID, as.selectedID, as.runRead, as.runs = "p1", "auto-1", map[string]time.Time{}, f.runs
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		s.applyWorkspaceUpdates()
-		automationMu.Lock()
-		open := as.openRunID
-		reads := make(map[string]time.Time, len(as.runRead))
-		for id, at := range as.runRead {
-			reads[id] = at
-		}
-		automationMu.Unlock()
-		ui.Scroll(c).Fill().Children(func() {
-			renderAutomationRunHistory(c, s, as, false, "auto-1", 2, false, false, "", f.runs, reads, nil, open)
+	tt := ui.NewTesterWith(func() {
+		s.bindUIContext(ui.Current())
+		ui.Effect(func() {
+			kanbanStateSignal(s).Get()
+			s.applyWorkspaceUpdates()
 		})
-	}, 1000, 800, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
-	waitFor(t, tt, func() bool { return tt.HasText("今天") && tt.HasText("昨天") && tt.HasText("运行中") })
+		ui.ScrollView().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			ui.Dynamic(func() {
+				kanbanStateSignal(s).Get()
+				automationMu.Lock()
+				open := as.openRunID
+				reads := make(map[string]time.Time, len(as.runRead))
+				for id, at := range as.runRead {
+					reads[id] = at
+				}
+				automationMu.Unlock()
+				renderAutomationRunHistory(s, as, false, "auto-1", 2, false, false, "", f.runs, reads, nil, open)
+			})
+		})
+	}, 1000, 800, ui.TesterOptions{ReduceMotion: true})
+	waitFor(t, tt, func() bool { return hasText(tt, "今天") && hasText(tt, "昨天") && hasText(tt, "运行中") })
 	if err := tt.Click("筛选运行记录"); err != nil {
 		t.Fatal(err)
 	}
 	if err := tt.Click("筛选失败"); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, tt, func() bool { return !tt.HasText("昨天") })
+	waitFor(t, tt, func() bool { return !hasText(tt, "昨天") })
 	if err := tt.Click("运行记录 r1"); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, tt, func() bool { return tt.HasText("返回运行记录") || tt.HasText("← 运行记录") })
-	if tt.HasText("打开会话") || tt.HasText("摘要") {
+	waitFor(t, tt, func() bool { return hasText(tt, "返回运行记录") || hasText(tt, "← 运行记录") })
+	if hasText(tt, "打开会话") || hasText(tt, "摘要") {
 		t.Fatal("空会话或摘要不应显示")
 	}
 	if r, ok := tt.Find(longError); !ok || r.W > 1000 {
@@ -272,7 +280,7 @@ func TestAutomationRunHistoryDetailsAndFilters(t *testing.T) {
 	if err := tt.Click("返回运行记录"); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, tt, func() bool { return tt.HasText("今天") && !tt.HasText("昨天") })
+	waitFor(t, tt, func() bool { return hasText(tt, "今天") && !hasText(tt, "昨天") })
 }
 
 func TestAutomationRunHistorySummaryAndUnread(t *testing.T) {
@@ -284,19 +292,26 @@ func TestAutomationRunHistorySummaryAndUnread(t *testing.T) {
 	s := &chatState{client: f}
 	as := getAutomationState(s)
 	as.projectID, as.selectedID, as.runRead, as.runs = "p1", "auto-1", map[string]time.Time{"r2": time.Now()}, runs
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		s.applyWorkspaceUpdates()
-		automationMu.Lock()
-		open := as.openRunID
-		reads := make(map[string]time.Time, len(as.runRead))
-		for id, at := range as.runRead {
-			reads[id] = at
-		}
-		automationMu.Unlock()
-		ui.Scroll(c).Fill().Children(func() {
-			renderAutomationRunHistory(c, s, as, false, "auto-1", 1, false, false, "", runs, reads, nil, open)
+	tt := ui.NewTesterWith(func() {
+		s.bindUIContext(ui.Current())
+		ui.Effect(func() {
+			kanbanStateSignal(s).Get()
+			s.applyWorkspaceUpdates()
 		})
-	}, 1000, 800, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+		ui.ScrollView().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			ui.Dynamic(func() {
+				kanbanStateSignal(s).Get()
+				automationMu.Lock()
+				open := as.openRunID
+				reads := make(map[string]time.Time, len(as.runRead))
+				for id, at := range as.runRead {
+					reads[id] = at
+				}
+				automationMu.Unlock()
+				renderAutomationRunHistory(s, as, false, "auto-1", 1, false, false, "", runs, reads, nil, open)
+			})
+		})
+	}, 1000, 800, ui.TesterOptions{ReduceMotion: true})
 	tt.Frame()
 	if err := tt.Click("筛选运行记录"); err != nil {
 		t.Fatal(err)
@@ -311,7 +326,7 @@ func TestAutomationRunHistorySummaryAndUnread(t *testing.T) {
 	if err := tt.Click("运行记录 r1"); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, tt, func() bool { return tt.HasText("打开会话") && tt.HasText("执行结果") })
+	waitFor(t, tt, func() bool { return hasText(tt, "打开会话") && hasText(tt, "执行结果") })
 	if err := tt.Click("复制摘要"); err != nil {
 		t.Fatal(err)
 	}
@@ -327,26 +342,26 @@ func TestAutomationRunHistoryLimit(t *testing.T) {
 	}
 	f.SetAutomations([]Automation{testAutomation("auto-1", "p1")})
 	tt, _ := newWorkspaceTester(t, f, "automations")
-	waitFor(t, tt, func() bool { return tt.HasText("auto-1") })
+	waitFor(t, tt, func() bool { return hasText(tt, "auto-1") })
 	if err := tt.Click("auto-1"); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, tt, func() bool { return tt.HasText("仅显示最近 100 条") })
+	waitFor(t, tt, func() bool { return hasText(tt, "仅显示最近 100 条") })
 }
 
 func TestAutomationRefreshLoading(t *testing.T) {
 	for _, runs := range [][]AutomationRun{nil, {{ID: "r1", Status: "running", StartedAt: time.Now()}}} {
 		s := &chatState{client: NewFakeClient()}
 		as := getAutomationState(s)
-		tt := ui.NewTester(func(c *ui.Context) {
-			renderAutomationRunHistory(c, s, as, false, "a", 0, false, true, "", runs, nil, nil, "")
+		tt := ui.NewTester(func() {
+			renderAutomationRunHistory(s, as, false, "a", 0, false, true, "", runs, nil, nil, "")
 		}, 1000, 800)
 		tt.Frame()
 		if err := tt.Click("运行记录更多操作"); err != nil {
 			t.Fatal(err)
 		}
 		tt.Frame()
-		if node, ok := tt.Access("刷新记录"); !ok || !node.Disabled {
+		if node, ok := tt.AccessNamed("刷新记录"); !ok || !node.Disabled {
 			t.Fatalf("刷新按钮未显示加载禁用状态: %+v", node)
 		}
 	}

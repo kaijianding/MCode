@@ -255,7 +255,7 @@ func TestPreviewFindButtonVisibilityAndCounter(t *testing.T) {
 
 	s := sidePaneTestState(t)
 	defer s.close()
-	tt := ui.NewTester(func(c *ui.Context) { renderPreviewPanel(c, s) }, 800, 600)
+	tt := ui.NewTester(func() { renderPreviewPanel(s) }, 800, 600)
 	if _, ok := tt.Find("页内查找"); ok {
 		t.Fatal("无页面内容时不应显示查找按钮")
 	}
@@ -265,6 +265,7 @@ func TestPreviewFindButtonVisibilityAndCounter(t *testing.T) {
 	tab.url = "https://example.test/fail"
 	tab.webFailed = true
 	previewMu.Unlock()
+	s.previewInvalidate()
 	tt.Frame()
 	if _, ok := tt.Find("页内查找"); ok {
 		t.Fatal("WebView 创建失败时不应显示查找按钮")
@@ -276,6 +277,7 @@ func TestPreviewFindButtonVisibilityAndCounter(t *testing.T) {
 	previewNextPageID++
 	tab.page, tab.pageID = page, previewNextPageID
 	previewMu.Unlock()
+	s.previewInvalidate()
 	tt.Frame()
 	if _, ok := tt.Find("页内查找"); !ok {
 		t.Fatal("存在页面内容且未失败时应显示查找按钮")
@@ -296,9 +298,10 @@ func TestPreviewFindBarRenderAndAnimationSettles(t *testing.T) {
 			tab, _ := browserAttachTestPage(s, "https://example.test/doc")
 			inspectorSelect(s, sidePanePreviewID, false)
 
-			tt := ui.NewTesterWith(func(c *ui.Context) {
-				renderPreviewPanel(c, s)
-			}, int(inspectorDefaultWidth), 600, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: reduced}})
+			tt := ui.NewTesterWith(func() {
+				s.bindUIContext(ui.Current())
+				renderPreviewPanel(s)
+			}, inspectorDefaultWidth, 600, ui.TesterOptions{ReduceMotion: reduced})
 			tt.Frame()
 			tt.Advance(time.Second)
 			tt.Frame()
@@ -311,18 +314,19 @@ func TestPreviewFindBarRenderAndAnimationSettles(t *testing.T) {
 			tab.findIndex = 3
 			tab.findTotal = 12
 			previewMu.Unlock()
+			s.previewInvalidate()
 
 			tt.Frame()
 			if _, ok := tt.Find("页内查找"); !ok {
 				t.Fatalf("打开后应渲染搜索条与输入框，texts=%v", tt.Texts())
 			}
-			if !tt.HasText("3/12") {
+			if !hasText(tt, "3/12") {
 				t.Fatalf("应显示匹配计数 3/12，texts=%v", tt.Texts())
 			}
 
 			tt.Advance(time.Second)
 			tt.Frame()
-			if tt.FramePending() {
+			if tt.FrameRequested() {
 				t.Fatal("打开搜索条动画结束后不应再请求下一帧")
 			}
 
@@ -330,8 +334,9 @@ func TestPreviewFindBarRenderAndAnimationSettles(t *testing.T) {
 			tab.findIndex = 0
 			tab.findTotal = 0
 			previewMu.Unlock()
+			s.previewInvalidate()
 			tt.Frame()
-			if !tt.HasText("0/0") {
+			if !hasText(tt, "0/0") {
 				t.Fatalf("无匹配时应显示 0/0，texts=%v", tt.Texts())
 			}
 
@@ -339,10 +344,10 @@ func TestPreviewFindBarRenderAndAnimationSettles(t *testing.T) {
 			tt.Frame()
 			tt.Advance(time.Second)
 			tt.Frame()
-			if tt.FramePending() {
+			if tt.FrameRequested() {
 				t.Fatal("关闭搜索条动画结束后不应再请求下一帧")
 			}
-			if tt.HasText("0/0") {
+			if hasText(tt, "0/0") {
 				t.Fatalf("关闭后不应再显示搜索计数，texts=%v", tt.Texts())
 			}
 		})

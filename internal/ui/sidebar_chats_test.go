@@ -156,7 +156,7 @@ func TestChatsSidebarSectionAddAndFilter(t *testing.T) {
 	tt := ui.NewTester(view, 1000, 700)
 
 	waitFor(t, tt, func() bool {
-		return tt.HasText("临时会话") && tt.HasText("闲聊一号") && tt.HasText("项目会话")
+		return hasText(tt, "临时会话") && hasText(tt, "闲聊一号") && hasText(tt, "项目会话")
 	})
 
 	if _, ok := tt.Find("收起项目 内置对话"); ok {
@@ -201,8 +201,14 @@ func TestChatsWorktreeShortcutSkipsWorktree(t *testing.T) {
 	})
 
 	tt.Key(ui.Cmd|ui.Alt, ui.KeyN)
+	// CreateThreadWithOptions 返回后才会刷新列表并异步切换到新会话，需等待选中生效。
 	waitFor(t, tt, func() bool {
-		return fake.CreateThreadCalls() == 1
+		if fake.CreateThreadCalls() != 1 {
+			return false
+		}
+		state.mu.Lock()
+		defer state.mu.Unlock()
+		return state.selectedThreadID != "" && state.selectedThreadID != "c1"
 	})
 
 	state.mu.Lock()
@@ -308,7 +314,7 @@ func TestChatsSidebarSectionHiddenInActivityAndSearch(t *testing.T) {
 	// (a) 默认树视图下显示「临时会话」段。
 	waitFor(t, tt, func() bool {
 		_, hasNewChat := tt.Find("新建对话")
-		return hasNewChat && tt.HasText("临时会话") && tt.HasText("闲聊一号") && tt.HasText("项目会话")
+		return hasNewChat && hasText(tt, "临时会话") && hasText(tt, "闲聊一号") && hasText(tt, "项目会话")
 	})
 
 	// (b) 打开动态视图后，「对话」段不再渲染。
@@ -326,7 +332,7 @@ func TestChatsSidebarSectionHiddenInActivityAndSearch(t *testing.T) {
 	}
 
 	// (c) 侧栏搜索词非空时，「对话」段不渲染。
-	*getSearchQuery(state) = "项目"
+	setSidebarSearchQuery(state, "项目")
 	state.invalidate()
 	tt.Frame()
 	if _, ok := tt.Find("新建对话"); ok {
@@ -337,7 +343,7 @@ func TestChatsSidebarSectionHiddenInActivityAndSearch(t *testing.T) {
 	}
 
 	// 清空搜索词后恢复显示。
-	*getSearchQuery(state) = ""
+	setSidebarSearchQuery(state, "")
 	state.invalidate()
 	tt.Frame()
 	if _, ok := tt.Find("新建对话"); !ok {
@@ -373,10 +379,10 @@ func TestChatsSidebarSearchTreeView(t *testing.T) {
 	tt := ui.NewTester(view, 1000, 700)
 
 	waitFor(t, tt, func() bool {
-		return tt.HasText("闲聊一号") && tt.HasText("项目会话")
+		return hasText(tt, "闲聊一号") && hasText(tt, "项目会话")
 	})
 
-	*getSearchQuery(state) = "闲聊"
+	setSidebarSearchQuery(state, "闲聊")
 	state.invalidate()
 	tt.Frame()
 
@@ -392,10 +398,10 @@ func TestChatsSidebarSearchTreeView(t *testing.T) {
 	}
 
 	// 对话项目名不参与匹配。
-	*getSearchQuery(state) = "内置对话"
+	setSidebarSearchQuery(state, "内置对话")
 	state.invalidate()
 	tt.Frame()
-	if !tt.HasText("无结果") {
+	if !hasText(tt, "无结果") {
 		t.Fatalf("对话项目名不应参与匹配，期望显示无结果卡片: %q", tt.Texts())
 	}
 }
@@ -430,11 +436,11 @@ func TestChatsSidebarSearchActivityView(t *testing.T) {
 	tt := ui.NewTester(view, 1000, 700)
 
 	waitFor(t, tt, func() bool {
-		return tt.HasText("闲聊一号") && tt.HasText("项目闲聊")
+		return hasText(tt, "闲聊一号") && hasText(tt, "项目闲聊")
 	})
 
 	state.toggleActivityView()
-	*getSearchQuery(state) = "闲聊"
+	setSidebarSearchQuery(state, "闲聊")
 	state.invalidate()
 	tt.Frame()
 
@@ -448,7 +454,7 @@ func TestChatsSidebarSearchActivityView(t *testing.T) {
 			t.Fatalf("动态视图搜索不应显示 %q: %q", unwanted, tt.Texts())
 		}
 	}
-	if tt.HasText("无结果") {
+	if hasText(tt, "无结果") {
 		t.Fatalf("动态视图搜索有命中时不应显示无结果卡片: %q", tt.Texts())
 	}
 }
@@ -479,17 +485,17 @@ func TestChatsSidebarSearchOnlyChatsNoEmptyCard(t *testing.T) {
 	tt := ui.NewTester(view, 1000, 700)
 
 	waitFor(t, tt, func() bool {
-		return tt.HasText("专属闲聊") && tt.HasText("项目会话")
+		return hasText(tt, "专属闲聊") && hasText(tt, "项目会话")
 	})
 
-	*getSearchQuery(state) = "专属"
+	setSidebarSearchQuery(state, "专属")
 	state.invalidate()
 	tt.Frame()
 
 	if _, ok := tt.Find("打开会话 专属闲聊"); !ok {
 		t.Fatalf("仅对话命中时应显示命中会话: %q", tt.Texts())
 	}
-	if tt.HasText("无结果") {
+	if hasText(tt, "无结果") {
 		t.Fatalf("仅对话命中时不应显示无结果卡片: %q", tt.Texts())
 	}
 	if _, ok := tt.Find("打开会话 项目会话"); ok {
@@ -501,7 +507,7 @@ func TestChatsSidebarSearchOnlyChatsNoEmptyCard(t *testing.T) {
 	if _, ok := tt.Find("打开会话 专属闲聊"); !ok {
 		t.Fatalf("动态视图下仅对话命中时应显示命中会话: %q", tt.Texts())
 	}
-	if tt.HasText("无结果") {
+	if hasText(tt, "无结果") {
 		t.Fatalf("动态视图下仅对话命中时不应显示无结果卡片: %q", tt.Texts())
 	}
 }
@@ -528,7 +534,7 @@ func TestChatsMoveToProjectMenu(t *testing.T) {
 	tt := ui.NewTester(view, 1000, 700)
 
 	waitFor(t, tt, func() bool {
-		return tt.HasText("对话会话") && tt.HasText("普通会话")
+		return hasText(tt, "对话会话") && hasText(tt, "普通会话")
 	})
 
 	// 1. 普通会话右键菜单：有「迁入 Worktree…」，没有「移到项目…」。
@@ -635,7 +641,7 @@ func TestChatsMoveToProjectMenu(t *testing.T) {
 	t.Cleanup(state2.close)
 	tt2 := ui.NewTester(view2, 1000, 700)
 	waitFor(t, tt2, func() bool {
-		return tt2.HasText("对话会话二")
+		return hasText(tt2, "对话会话二")
 	})
 	if err := tt2.RightClick("对话会话二"); err != nil {
 		t.Fatalf("RightClick 对话会话二失败: %v", err)
@@ -682,7 +688,7 @@ func TestChatsMoveToProjectHoverSelect(t *testing.T) {
 	tt := ui.NewTester(view, 1000, 700)
 
 	waitFor(t, tt, func() bool {
-		return tt.HasText("对话会话")
+		return hasText(tt, "对话会话")
 	})
 	if err := tt.RightClick("对话会话"); err != nil {
 		t.Fatalf("RightClick 对话会话失败: %v", err)
@@ -702,7 +708,7 @@ func TestChatsMoveToProjectHoverSelect(t *testing.T) {
 	if !ok || target.Bounds.W <= 0 || target.Bounds.H <= 0 {
 		t.Fatalf("未找到「其他项目」按钮: ok=%v bounds=%+v", ok, target.Bounds)
 	}
-	tt.Move(target.Bounds.X+target.Bounds.W/2, target.Bounds.Y+target.Bounds.H/2)
+	tt.MoveTo(ui.Point{X: target.Bounds.X + target.Bounds.W/2, Y: target.Bounds.Y + target.Bounds.H/2})
 	tt.Frame()
 	tt.Key(0, ui.KeyEnter)
 
@@ -744,7 +750,7 @@ func TestChatsMoveToProjectKeyboardScroll(t *testing.T) {
 	tt := ui.NewTester(view, 1000, 700)
 
 	waitFor(t, tt, func() bool {
-		return tt.HasText("对话会话")
+		return hasText(tt, "对话会话")
 	})
 	if err := tt.RightClick("对话会话"); err != nil {
 		t.Fatalf("RightClick 对话会话失败: %v", err)
@@ -765,7 +771,7 @@ func TestChatsMoveToProjectKeyboardScroll(t *testing.T) {
 		t.Fatal("未找到「项目-01」按钮")
 	}
 	// 先把指针停在第一行，验证后续键盘下移与滚动不会被静止悬停抢回。
-	tt.Move(first.Bounds.X+first.Bounds.W/2, first.Bounds.Y+first.Bounds.H/2)
+	tt.MoveTo(ui.Point{X: first.Bounds.X + first.Bounds.W/2, Y: first.Bounds.Y + first.Bounds.H/2})
 	tt.Frame()
 
 	card, ok := tt.Find("移到项目")
@@ -893,8 +899,8 @@ func TestChatsSidebarFilterMenu(t *testing.T) {
 	tt := ui.NewTester(view, 1000, 700)
 
 	waitFor(t, tt, func() bool {
-		return tt.HasText("运行对话") && tt.HasText("等待对话") && tt.HasText("今日对话") &&
-			tt.HasText("更早（2）")
+		return hasText(tt, "运行对话") && hasText(tt, "等待对话") && hasText(tt, "今日对话") &&
+			hasText(tt, "更早（2）")
 	})
 	if err := tt.Click("展开更早的临时会话"); err != nil {
 		t.Fatalf("展开更早临时会话失败: %v", err)
@@ -902,7 +908,7 @@ func TestChatsSidebarFilterMenu(t *testing.T) {
 	tt.Advance(motionUnfold + time.Second)
 	tt.Frame()
 	waitFor(t, tt, func() bool {
-		return tt.HasText("陈旧对话") && tt.HasText("远古对话")
+		return hasText(tt, "陈旧对话") && hasText(tt, "远古对话")
 	})
 
 	choose := func(label string) {
@@ -985,7 +991,7 @@ func TestSidebarFilterAppliesToProjectSessions(t *testing.T) {
 	tt := ui.NewTester(view, 1000, 700)
 
 	waitFor(t, tt, func() bool {
-		return tt.HasText("项目运行") && tt.HasText("项目等待") && tt.HasText("项目普通")
+		return hasText(tt, "项目运行") && hasText(tt, "项目等待") && hasText(tt, "项目普通")
 	})
 
 	if err := tt.Click("过滤对话"); err != nil {
@@ -1028,7 +1034,7 @@ func TestSidebarFilterEmptyState(t *testing.T) {
 	state, view := buildRoot(fake)
 	t.Cleanup(state.close)
 	tt := ui.NewTester(view, 1000, 700)
-	waitFor(t, tt, func() bool { return tt.HasText("项目普通") })
+	waitFor(t, tt, func() bool { return hasText(tt, "项目普通") })
 
 	if err := tt.Click("过滤对话"); err != nil {
 		t.Fatalf("打开过滤下拉框失败: %v", err)
@@ -1042,7 +1048,7 @@ func TestSidebarFilterEmptyState(t *testing.T) {
 	if _, ok := tt.Find("打开会话 项目普通"); ok {
 		t.Fatalf("过滤后不应显示普通会话: %q", tt.Texts())
 	}
-	if !tt.HasText("没有符合过滤的会话") {
+	if !hasText(tt, "没有符合过滤的会话") {
 		t.Fatalf("过滤后全部隐藏时应显示空列表提示: %q", tt.Texts())
 	}
 }
@@ -1068,7 +1074,7 @@ func TestSidebarFilterActivityView(t *testing.T) {
 	tt := ui.NewTester(view, 1000, 700)
 
 	waitFor(t, tt, func() bool {
-		return tt.HasText("项目运行") && tt.HasText("项目普通")
+		return hasText(tt, "项目运行") && hasText(tt, "项目普通")
 	})
 
 	if err := tt.Click("过滤对话"); err != nil {
@@ -1127,11 +1133,18 @@ func TestSidebarFilterWaitingIncludesFinishedUnseen(t *testing.T) {
 		_, ok := tt.Find("打开会话 完成未看")
 		return ok
 	})
+	// 启动选中会清除该会话的完成标记，须在它之后写入。
+	waitFor(t, tt, func() bool {
+		state.mu.Lock()
+		defer state.mu.Unlock()
+		return state.selectedThreadID == "f1"
+	})
 
 	// 模拟这一轮刚结束、用户还没打开会话：侧栏会亮完成角标并把标题染成强调色。
 	state.mu.Lock()
 	state.markTurnFinishedLocked("f1", "completed")
 	state.mu.Unlock()
+	state.publishCatalog()
 	state.invalidate()
 	tt.Frame()
 
@@ -1192,7 +1205,7 @@ func TestSidebarChatsIdleBeesHiddenUntilSelected(t *testing.T) {
 	t.Cleanup(state.close)
 	tt := ui.NewTester(view, 1000, 700)
 	waitFor(t, tt, func() bool {
-		return tt.HasText("对话其他") && tt.HasText("对话主会话")
+		return hasText(tt, "对话其他") && hasText(tt, "对话主会话")
 	})
 	if selectedThreadIDOf(state) != "c-other" {
 		if err := tt.Click("对话其他"); err != nil {
@@ -1200,11 +1213,11 @@ func TestSidebarChatsIdleBeesHiddenUntilSelected(t *testing.T) {
 		}
 		waitFor(t, tt, func() bool { return selectedThreadIDOf(state) == "c-other" })
 	}
-	tt.Move(0, 0)
+	tt.MoveTo(ui.Point{X: 0, Y: 0})
 	tt.Advance(DurSlow + 200*time.Millisecond)
 	tt.Frame()
 
-	if tt.HasText("2 个子代理") {
+	if hasText(tt, "2 个子代理") {
 		t.Fatalf("未选中对话主会话时不应显示 '2 个子代理'，texts: %q", tt.Texts())
 	}
 	if _, ok := tt.Find("Aspen"); ok {
@@ -1219,12 +1232,12 @@ func TestSidebarChatsIdleBeesHiddenUntilSelected(t *testing.T) {
 	}
 	waitFor(t, tt, func() bool { return selectedThreadIDOf(state) == "c-lead" })
 	SetBeeFolded("c-lead", false)
-	tt.Move(0, 0)
+	tt.MoveTo(ui.Point{X: 0, Y: 0})
 	tt.Advance(DurSlow + 200*time.Millisecond)
 	tt.Advance(DurBase + 50*time.Millisecond)
 	tt.Frame()
 
-	if tt.HasText("2 个子代理") {
+	if hasText(tt, "2 个子代理") {
 		t.Fatalf("展开后不应显示 '2 个子代理'，texts: %q", tt.Texts())
 	}
 	if _, ok := tt.Find("Aspen"); !ok {
@@ -1238,7 +1251,7 @@ func TestSidebarChatsIdleBeesHiddenUntilSelected(t *testing.T) {
 		t.Fatalf("点击子代理 Aspen 失败: %v", err)
 	}
 	waitFor(t, tt, func() bool { return selectedThreadIDOf(state) == "c-bee-1" })
-	tt.Move(0, 0)
+	tt.MoveTo(ui.Point{X: 0, Y: 0})
 	tt.Frame()
 	if _, ok := tt.Find("Birch"); !ok {
 		t.Fatalf("选中 Aspen 后 Birch 仍应保持可见，texts: %q", tt.Texts())
@@ -1248,11 +1261,11 @@ func TestSidebarChatsIdleBeesHiddenUntilSelected(t *testing.T) {
 		t.Fatalf("切回对话其他失败: %v", err)
 	}
 	waitFor(t, tt, func() bool { return selectedThreadIDOf(state) == "c-other" })
-	tt.Move(0, 0)
+	tt.MoveTo(ui.Point{X: 0, Y: 0})
 	tt.Advance(DurSlow + 200*time.Millisecond)
 	tt.Frame()
 
-	if tt.HasText("2 个子代理") {
+	if hasText(tt, "2 个子代理") {
 		t.Fatalf("切走后不应显示 '2 个子代理'，texts: %q", tt.Texts())
 	}
 	if _, ok := tt.Find("Aspen"); ok {

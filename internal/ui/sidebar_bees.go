@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/locale"
 )
@@ -20,6 +21,12 @@ var (
 
 // sidebarBeeGlyphRadius 是状态徽章里 3px 白色方块的圆角：只磨掉一丝棱角，仍读作方块。
 const sidebarBeeGlyphRadius = float32(0.5)
+
+const (
+	sidebarBeeBadgeIconSize float32 = 5
+	sidebarBeeBadgeDotSize  float32 = 3
+	sidebarBeeBadgeStopSize float32 = 3.2
+)
 
 // IsBeeFolded 判断指定父会话的 bees 是否折叠。
 // 未显式记录时默认折叠：侧边栏只留一行摘要和「+」，点开再展开头像。
@@ -38,6 +45,7 @@ func SetBeeFolded(parentID string, folded bool) {
 	sidebarBeesMu.Lock()
 	sidebarBeeFolded[parentID] = folded
 	sidebarBeesMu.Unlock()
+	bumpAllSidebarBeesSignals()
 }
 
 // ToggleBeeFold 切换指定父会话的 bees 折叠状态。未记录时默认折叠，第一次切换变为展开。
@@ -49,6 +57,7 @@ func ToggleBeeFold(parentID string) {
 	}
 	sidebarBeeFolded[parentID] = !folded
 	sidebarBeesMu.Unlock()
+	bumpAllSidebarBeesSignals()
 }
 
 // ResetBeeFolded 清空折叠状态，供测试或重置使用。
@@ -56,6 +65,7 @@ func ResetBeeFolded() {
 	sidebarBeesMu.Lock()
 	sidebarBeeFolded = make(map[string]bool)
 	sidebarBeesMu.Unlock()
+	bumpAllSidebarBeesSignals()
 }
 
 // IsBeeShowAll 判断指定父会话是否手动展开了自动隐藏的空闲子代理。默认不展开（返回 false）。
@@ -74,6 +84,7 @@ func SetBeeShowAll(parentID string, showAll bool) {
 		delete(sidebarBeeShowAll, parentID)
 	}
 	sidebarBeesMu.Unlock()
+	bumpAllSidebarBeesSignals()
 }
 
 // ToggleBeeShowAll 切换指定父会话「手动显示全部子代理」状态。
@@ -85,6 +96,7 @@ func ToggleBeeShowAll(parentID string) {
 		sidebarBeeShowAll[parentID] = true
 	}
 	sidebarBeesMu.Unlock()
+	bumpAllSidebarBeesSignals()
 }
 
 // ResetBeeShowAll 清空手动展开全部子代理状态，供测试或重置使用。
@@ -92,6 +104,7 @@ func ResetBeeShowAll() {
 	sidebarBeesMu.Lock()
 	sidebarBeeShowAll = make(map[string]bool)
 	sidebarBeesMu.Unlock()
+	bumpAllSidebarBeesSignals()
 }
 
 // MapBeeStatus 将原始状态与运行标记映射为统一 5 态：
@@ -637,40 +650,43 @@ func resetBeeThreadsRefresh(s *chatState) {
 
 // renderRunningGlyph 渲染「进行中」动态图标：3×3 点阵，亮度沿对角线循环扫过（约 1.2s 一圈）。
 // 只重绘该图形，不触发整个视图重建。
-func renderRunningGlyph(c *ui.Context, key string, size float32, color ui.Color) {
-	ui.Box(c.Key(key)).
-		Size(size, size).
-		Shrink(0).
-		Draw(func(p *ui.Painter, r ui.Rect) {
-			// 步长 200ms（6 帧一圈 1.2s）：只重绘该图形，比 ui.Spinner 的 75ms 整窗重绘省很多。
-			const grid, period, frame = 3, 1200, 200
-			reduced := reduceMotion(c)
-			ms := 0
-			if !reduced {
-				ms = int(p.Now().UnixMilli() % period)
-				p.After(time.Duration(frame-ms%frame) * time.Millisecond)
-			}
-			cell := r.W / grid
-			dot := cell * 0.62
-			for row := 0; row < grid; row++ {
-				for col := 0; col < grid; col++ {
-					// 对角线序号 0..4 映射到一圈内的相位，亮点之后逐渐衰减。
-					alpha := float32(1)
-					if !reduced {
-						at := float32(row+col) / float32(2*(grid-1))
-						phase := float32(ms)/period - at
-						phase -= float32(int(phase))
-						if phase < 0 {
-							phase++
-						}
-						alpha = 0.25 + 0.75*(1-phase)
+func renderRunningGlyph(key string, size float32, color style.Color) {
+	box := ui.Box().Key(key).
+		Style(style.Width(size), style.Height(size), style.NoShrink(true))
+	box.Draw(func(p *ui.Painter, r ui.Rect) {
+		// 步长 200ms（5fps，6 帧一圈 1.2s）：只重绘该图形，比 ui.Spinner 省很多。
+		const grid, period = 3, 1200
+		reduced := reduceMotionPeek() || p.ReduceMotion()
+		ms := 0
+		if !reduced {
+			p.AnimationFrameRate(5)
+			ms = int(p.Now().UnixMilli() % period)
+		}
+		cell := r.W / grid
+		dot := cell * 0.62
+		for row := 0; row < grid; row++ {
+			for col := 0; col < grid; col++ {
+				// 对角线序号 0..4 映射到一圈内的相位，亮点之后逐渐衰减。
+				alpha := float32(1)
+				if !reduced {
+					at := float32(row+col) / float32(2*(grid-1))
+					phase := float32(ms)/period - at
+					phase -= float32(int(phase))
+					if phase < 0 {
+						phase++
 					}
-					x := r.X + float32(col)*cell + (cell-dot)/2
-					y := r.Y + float32(row)*cell + (cell-dot)/2
-					p.Fill(ui.Rect{X: x, Y: y, W: dot, H: dot}, color.Alpha(alpha), dot*0.25)
+					alpha = 0.25 + 0.75*(1-phase)
 				}
+				x := r.X + float32(col)*cell + (cell-dot)/2
+				y := r.Y + float32(row)*cell + (cell-dot)/2
+				p.Fill(ui.Rect{X: x, Y: y, W: dot, H: dot}, color.Alpha(alpha), dot*0.25)
 			}
-		})
+		}
+	})
+	ui.Effect(func() {
+		_ = reduceMotion()
+		box.Repaint()
+	})
 }
 
 // beesEffectivelyFolded 返回子行容器当前是否折叠。
@@ -695,45 +711,43 @@ func beesEffectivelyFolded(s *chatState, parentID string, children []Thread) boo
 }
 
 // renderSidebarBeeSummaryLine 渲染子代理折叠/隐藏摘要行（"› N 个子代理"），供手动折叠态与全空闲自动隐藏态共用。
-func renderSidebarBeeSummaryLine(c *ui.Context, s *chatState, o sidebarThreadRowOptions, keyPrefix, label, tooltip string, hasRunning bool, onClick func()) {
+func renderSidebarBeeSummaryLine(s *chatState, o sidebarThreadRowOptions, keyPrefix, label, tooltip string, hasRunning bool, onClick func()) {
 	parentID := o.thread.ID
-	secondaryText := ThemeSecondaryText(c)
+	secondaryText := ThemeSecondaryText()
 
-	btn := ui.ButtonBase(c.Key(keyPrefix+"-btn-"+o.projectID+"-"+parentID)).
-		Margin(Space0, ListInset, Space1, ListInset+o.indent+10).
-		Padding(Space0, Space1).
-		Radius(RadiusXS).
-		Justify(ui.Start).
-		AlignItems(ui.Center).
+	btn := ui.ButtonBase().Key(keyPrefix+"-btn-"+o.projectID+"-"+parentID).
+		Style(
+			style.Margin(Space0, ListInset, Space1, ListInset+o.indent+10),
+			style.Padding(Space0, Space1),
+			style.Radius(RadiusXS),
+			style.Justify(style.Start),
+			style.Align(style.Center),
+			style.Hover(style.Background(style.Palette.Text.Alpha(0.08))),
+			style.Pressed(style.Scale(buttonPressScale)),
+			motionStyle(buttonMotionStyle),
+		).
 		Label(label).
 		Tooltip(tooltip).
 		Focusable()
-	btnScale := motionPressScale(c, btn, "button-press-scale", btn.Pressed())
-	btn.Scale(btnScale, btnScale)
-	if btn.Hovered() {
-		btn.Background(ThemeHover(c))
-	}
-	focusRing(c, btn)
-	if btn.Clicked() && onClick != nil {
-		onClick()
-		if s != nil {
-			s.invalidate()
+	focusRing(btn)
+	btn.OnClick(func() {
+		if onClick != nil {
+			onClick()
+			if s != nil {
+				s.invalidate()
+			}
 		}
-	}
+	})
 	btn.Children(func() {
-		ui.Row(c.Key(keyPrefix + "-row-" + o.projectID + "-" + parentID)).
-			AlignItems(ui.Center).
-			Gap(Space1).
+		ui.Row().Key(keyPrefix+"-row-"+o.projectID+"-"+parentID).
+			Style(style.Align(style.Center), style.Gap(Space1)).
 			Children(func() {
-				ui.Icon(c, IconChevronRight()).
-					Size(Space3, Space3).
-					TextColor(secondaryText)
-				ui.Text(c, label).
-					FontSize(sidebarFont(FontSizeProjectName)).
-					TextColor(secondaryText).
-					SingleLine()
+				ui.Icon(IconChevronRight()).
+					Style(style.Width(Space3), style.Height(Space3), style.TextColor(secondaryText))
+				ui.Text(label).
+					Style(style.FontSize(sidebarFontBind(FontSizeProjectName)), style.TextColor(secondaryText), style.SingleLine(true))
 				if hasRunning {
-					renderRunningGlyph(c, keyPrefix+"-run-"+o.projectID+"-"+parentID, 10, ThemeAccent(c))
+					renderRunningGlyph(keyPrefix+"-run-"+o.projectID+"-"+parentID, 10, style.Palette.Accent)
 				}
 			})
 	})
@@ -742,7 +756,7 @@ func renderSidebarBeeSummaryLine(c *ui.Context, s *chatState, o sidebarThreadRow
 // renderSidebarBeeFoldAvatars 渲染折叠态头像行：
 // 有未结束的子代理时平铺它们的头像；全部已结束时只留一枚灰色 bee 图标。
 // 有已结束或被自动隐藏的子代理时，在行尾画「+N」芯片，点一次展开并显示全部子代理。
-func renderSidebarBeeFoldAvatars(c *ui.Context, s *chatState, o sidebarThreadRowOptions, selectedID string) {
+func renderSidebarBeeFoldAvatars(s *chatState, o sidebarThreadRowOptions, selectedID string) {
 	parentID := o.thread.ID
 	active, settled := sidebarFoldBees(s, parentID, o.bees, selectedID)
 	if len(active) == 0 && len(settled) == 0 {
@@ -755,28 +769,23 @@ func renderSidebarBeeFoldAvatars(c *ui.Context, s *chatState, o sidebarThreadRow
 		}
 	}
 
-	row := ui.Row(c.Key("bee-fold-avatars-"+o.projectID+"-"+parentID)).
-		Margin(0, ListInset, Space1, ListInset+o.indent+Space3+Space2).
-		Gap(Space2).
-		AlignItems(ui.Center)
+	row := ui.Row().Key("bee-fold-avatars-"+o.projectID+"-"+parentID).
+		Style(style.Margin(0, ListInset, Space1, ListInset+o.indent+Space3+Space2), style.Gap(Space2), style.Align(style.Center))
 	row.Children(func() {
-		ui.Row(c.Key("bee-fold-avatars-row-" + o.projectID + "-" + parentID)).
-			Wrap().
-			Gap(Space2).
-			AlignItems(ui.Center).
-			Shrink(1).
+		ui.Row().Key("bee-fold-avatars-row-"+o.projectID+"-"+parentID).
+			Style(style.Wrap(true), style.Gap(Space2), style.Align(style.Center)).
 			Children(func() {
 				if len(active) > 0 {
 					for _, bee := range active {
 						hVal := bee
-						renderSidebarSingleBeeAvatar(c, s, parentID, hVal, resolveBeeStatus(s, parentID, hVal), selectedID == hVal.ID)
+						renderSidebarSingleBeeAvatar(s, parentID, hVal, resolveBeeStatus(s, parentID, hVal), selectedID == hVal.ID)
 					}
 				} else {
-					renderSidebarSettledBeeGlyph(c, "bee-fold-settled-"+o.projectID+"-"+parentID)
+					renderSidebarSettledBeeGlyph("bee-fold-settled-" + o.projectID + "-" + parentID)
 				}
 				if n := len(settled) + o.hiddenBeeCount; n > 0 {
 					label := fmt.Sprintf("+%d", n)
-					renderSidebarBeeActionChip(c, s, "bee-fold-chip-"+o.projectID+"-"+parentID, label, locale.T("sideBeeExpand"), locale.T("sideBeeExpandCount", "count", n), expand)
+					renderSidebarBeeActionChip(s, "bee-fold-chip-"+o.projectID+"-"+parentID, label, locale.T("sideBeeExpand"), locale.T("sideBeeExpandCount", "count", n), expand)
 				}
 			})
 	})
@@ -796,73 +805,73 @@ func sidebarFoldBees(s *chatState, parentID string, bees []Thread, selectedID st
 }
 
 // renderSidebarSettledBeeGlyph 渲染全部子代理已结束时的灰色占位：一枚中性灰圆环里三个灰点。
-func renderSidebarSettledBeeGlyph(c *ui.Context, key string) {
+func renderSidebarSettledBeeGlyph(key string) {
 	const size float32 = IconSM
-	gray := ThemeSecondaryText(c)
-	ui.Box(c.Key(key)).
-		Size(size, size).
-		Radius(size/2).
-		Border(1, gray.Alpha(0.35)).
-		Justify(ui.Center).
-		AlignItems(ui.Center).
+	gray := style.Palette.TextMuted
+	ui.Box().Key(key).
+		Style(style.Width(size), style.Height(size), style.Radius(size/2), style.BorderWidth(1), style.BorderColor(gray.Alpha(0.35)), style.Justify(style.Center), style.Align(style.Center)).
 		Children(func() {
-			ui.Row(c.Key(key + "-dots")).Gap(1).AlignItems(ui.Center).Children(func() {
+			ui.Row().Key(key+"-dots").Style(style.Gap(1), style.Align(style.Center)).Children(func() {
 				for i := 0; i < 3; i++ {
-					ui.Box(c.Key(key+"-dot-"+strconv.Itoa(i))).
-						Size(2, 2).
-						Radius(RadiusPill).
-						Background(gray.Alpha(0.7))
+					ui.Box().Key(key+"-dot-"+strconv.Itoa(i)).
+						Style(style.Width(Space0), style.Height(Space0), style.Radius(RadiusPill), style.Background(gray.Alpha(0.7)))
 				}
 			})
 		})
 }
 
 // renderSidebarBeeActionChip 渲染子代理容器末尾的紧凑胶囊按钮（如 "+N" 与 "收起子会话"）。
-func renderSidebarBeeActionChip(c *ui.Context, s *chatState, key, text, label, tooltip string, onClick func()) {
-	btn := ui.ButtonBase(c.Key(key)).
-		Height(ControlKbd).
-		MinWidth(18).
-		Padding(0, Space1).
-		Radius(RadiusPill).
-		Justify(ui.Center).
-		AlignItems(ui.Center).
-		Background(ThemeOverlayHover(c)).
+func renderSidebarBeeActionChip(s *chatState, key, text, label, tooltip string, onClick func()) {
+	btn := ui.ButtonBase().Key(key).
+		Group().
+		Style(
+			style.Height(ControlKbd),
+			style.MinWidth(18),
+			style.Padding(0, Space1),
+			style.Radius(RadiusPill),
+			style.Justify(style.Center),
+			style.Align(style.Center),
+			style.Background(style.Palette.Text.Alpha(0.05)),
+			style.Hover(style.Background(style.Palette.Text.Alpha(0.08))),
+			style.Pressed(style.Scale(buttonPressScale)),
+			motionStyle(buttonMotionStyle),
+		).
 		Label(label).
-		Tooltip(tooltip).
 		Focusable()
-	btnScale := motionPressScale(c, btn, "button-press-scale", btn.Pressed())
-	btn.Scale(btnScale, btnScale)
-	textColor := ThemeSecondaryText(c)
-	if btn.Hovered() {
-		btn.Background(ThemeHover(c))
-		textColor = ThemePrimaryText(c)
+	if tooltip != "" && tooltip != label && tooltip != text {
+		btn.Tooltip(tooltip)
 	}
-	focusRing(c, btn)
-	if btn.Clicked() && onClick != nil {
-		onClick()
-		if s != nil {
-			s.invalidate()
+	focusRing(btn)
+	btn.OnClick(func() {
+		if onClick != nil {
+			onClick()
+			if s != nil {
+				s.invalidate()
+			}
 		}
-	}
+	})
 	btn.Children(func() {
-		ui.Text(c, text).
-			FontSize(sidebarFont(TypeMicro)).
-			TextColor(textColor).
-			SingleLine()
+		ui.Text(text).
+			Style(
+				style.FontSize(sidebarFontBind(TypeMicro)),
+				style.TextColor(style.Palette.TextMuted),
+				style.GroupHover(style.TextColor(style.Palette.Text)),
+				style.SingleLine(true),
+			)
 	})
 }
 
 // renderSidebarBeeSubRow 在父会话行下方渲染无外框的缩进 bee 头像条；
 // 末尾空白处点击或键盘聚焦触发收起子会话；自动隐藏空闲子代理开启时，
 // 补齐按会话展开/收起全部子代理的两态极简交互。
-func renderSidebarBeeSubRow(c *ui.Context, s *chatState, o sidebarThreadRowOptions) {
+func renderSidebarBeeSubRow(s *chatState, o sidebarThreadRowOptions) {
 	bees := o.bees
 	parentID := o.thread.ID
 
 	if len(bees) == 0 {
 		if o.hiddenBeeCount > 0 && o.selected {
 			label := locale.T("sideBeeCount", "count", o.hiddenBeeCount)
-			renderSidebarBeeSummaryLine(c, s, o, "bee-hidden-expand", label, locale.T("sideBeeShowAll"), false, func() {
+			renderSidebarBeeSummaryLine(s, o, "bee-hidden-expand", label, locale.T("sideBeeShowAll"), false, func() {
 				SetBeeShowAll(parentID, true)
 				SetBeeFolded(parentID, false)
 			})
@@ -878,40 +887,39 @@ func renderSidebarBeeSubRow(c *ui.Context, s *chatState, o sidebarThreadRowOptio
 	}
 
 	if beesEffectivelyFolded(s, parentID, bees) {
-		renderSidebarBeeFoldAvatars(c, s, o, selectedID)
+		renderSidebarBeeFoldAvatars(s, o, selectedID)
 		return
 	}
 
 	// 无外框缩进头像行：头像与行尾胶囊内联排列，行尾只放一枚，
 	// 有被自动隐藏的子代理时是「+N」，否则是「收起子会话」。
-	row := ui.Row(c.Key("bee-subrow-"+o.projectID+"-"+parentID)).
-		Margin(0, ListInset, Space1, ListInset+o.indent+Space3+Space2).
-		Gap(Space2).
-		AlignItems(ui.Center).
-		Transition(motionCollapse(c))
+	row := ui.Row().Key("bee-subrow-"+o.projectID+"-"+parentID).
+		Style(
+			style.Margin(0, ListInset, Space1, ListInset+o.indent+Space3+Space2),
+			style.Gap(Space2),
+			style.Align(style.Center),
+			style.When(func() bool { return !reduceMotion() }, motionCollapseStyle),
+		)
 
 	row.Children(func() {
-		ui.Row(c.Key("bee-avatars-row-" + o.projectID + "-" + parentID)).
-			Wrap().
-			Gap(Space2).
-			AlignItems(ui.Center).
-			Shrink(1).
+		ui.Row().Key("bee-avatars-row-"+o.projectID+"-"+parentID).
+			Style(style.Wrap(true), style.Gap(Space2), style.Align(style.Center)).
 			Children(func() {
 				for _, bee := range bees {
 					hVal := bee
 					isBeeSelected := (selectedID == hVal.ID)
 					status := resolveBeeStatus(s, parentID, hVal)
-					renderSidebarSingleBeeAvatar(c, s, parentID, hVal, status, isBeeSelected)
+					renderSidebarSingleBeeAvatar(s, parentID, hVal, status, isBeeSelected)
 				}
 				if o.hiddenBeeCount > 0 {
 					expandLabel := fmt.Sprintf("+%d", o.hiddenBeeCount)
-					renderSidebarBeeActionChip(c, s, "bee-expand-btn-"+o.projectID+"-"+parentID, expandLabel, expandLabel, locale.T("sideBeeShowAll"), func() {
+					renderSidebarBeeActionChip(s, "bee-expand-btn-"+o.projectID+"-"+parentID, expandLabel, expandLabel, locale.T("sideBeeShowAll"), func() {
 						SetBeeShowAll(parentID, true)
 					})
 					return
 				}
 				collapseSubLabel := locale.T("sideBeeCollapseSub")
-				renderSidebarBeeActionChip(c, s, "bee-fold-btn-"+o.projectID+"-"+parentID, collapseSubLabel, collapseSubLabel, collapseSubLabel, func() {
+				renderSidebarBeeActionChip(s, "bee-fold-btn-"+o.projectID+"-"+parentID, collapseSubLabel, collapseSubLabel, collapseSubLabel, func() {
 					SetBeeFolded(parentID, true)
 					SetBeeShowAll(parentID, false)
 				})
@@ -926,7 +934,7 @@ func beeAvatarSettled(status string) bool {
 }
 
 // renderSidebarSingleBeeAvatar 渲染单个 bee 的约 14pt 头像及约 8pt 带描边的状态角标。
-func renderSidebarSingleBeeAvatar(c *ui.Context, s *chatState, parentID string, bee Thread, status string, isSelected bool) {
+func renderSidebarSingleBeeAvatar(s *chatState, parentID string, bee Thread, status string, isSelected bool) {
 	name := extractBeeName(bee.Title)
 	if name == "" {
 		name = locale.T("sideBeeName")
@@ -937,120 +945,123 @@ func renderSidebarSingleBeeAvatar(c *ui.Context, s *chatState, parentID string, 
 	const btnSize float32 = 18
 
 	btnKey := fmt.Sprintf("bee-avatar-btn-%s-%s", parentID, bee.ID)
-	btn := ui.ButtonBase(c.Key(btnKey)).
-		Size(btnSize, btnSize).
-		Radius(btnSize / 2).
-		Justify(ui.Center).
-		AlignItems(ui.Center).
-		Label(persona.Name).
-		Tooltip(fmt.Sprintf("%s · %s", persona.Name, bee.Title))
-	btnScale := motionPressScale(c, btn, "button-press-scale", btn.Pressed())
-	btn.Scale(btnScale, btnScale)
-
+	btnStyle := style.Of(
+		style.Width(btnSize),
+		style.Height(btnSize),
+		style.Radius(btnSize/2),
+		style.Justify(style.Center),
+		style.Align(style.Center),
+		style.Pressed(style.Scale(buttonPressScale)),
+		motionStyle(buttonMotionStyle),
+	)
 	if isSelected {
-		btn.Background(ThemeAccent(c).Alpha(0.24)).
-			BorderWidth(1.2).
-			BorderColor(ThemeAccent(c))
-	} else if btn.Hovered() {
-		btn.Background(persona.Color.Alpha(0.20))
+		btnStyle = style.Of(
+			btnStyle,
+			style.Background(style.Palette.Accent.Alpha(0.24)),
+			style.BorderWidth(1.2),
+			style.BorderColor(style.Palette.Accent),
+		)
+	} else {
+		btnStyle = style.Of(btnStyle, style.Hover(style.Background(persona.Color.Alpha(0.20))))
 	}
+	hovered := ui.NewSignal(false)
+	btn := ui.ButtonBase().Key(btnKey).
+		Style(btnStyle).
+		Label(persona.Name).
+		Tooltip(fmt.Sprintf("%s · %s", persona.Name, bee.Title)).
+		OnHover(hovered.Set)
 
-	if btn.Clicked() {
+	btn.OnClick(func() {
 		if s != nil {
 			s.closeWorkspace()
 			s.selectThread(bee.ID)
 		}
-	}
+	})
 
-	settled := beeAvatarSettled(status) && !isSelected && !btn.Hovered()
-	fg := persona.Color
-	bg := persona.Color.Alpha(0.16)
-	border := persona.Color.Alpha(0.32)
-	if settled {
-		secondary := ThemeSecondaryText(c)
-		fg = secondary.Alpha(0.7)
-		bg = secondary.Alpha(0.10)
-		border = secondary.Alpha(0.25)
-	}
+	settledMemo := ui.NewMemo(func() bool {
+		return beeAvatarSettled(status) && !isSelected && !hovered.Get()
+	})
 
 	btn.Children(func() {
 		// 头像容器（约 14pt，未结束保留人设色，已结束退成中性灰）
-		Avatar(c, AvatarProps{
-			Key: btnKey + "-glyph", Name: name, Icon: icon, Size: avatarSize, FontSize: avatarSize * 0.48,
-			Foreground: fg, Background: bg, Border: border, Gradient: !settled,
+		ui.Show(settledMemo, func() {
+			secondary := style.Palette.TextMuted
+			Avatar(AvatarProps{
+				Key: btnKey + "-glyph", Name: name, Icon: icon, Size: avatarSize, FontSize: avatarSize * 0.48,
+				Foreground: secondary.Alpha(0.7), Background: secondary.Alpha(0.10), Border: secondary.Alpha(0.25), Gradient: false,
+			})
+		}, func() {
+			Avatar(AvatarProps{
+				Key: btnKey + "-glyph", Name: name, Icon: icon, Size: avatarSize, FontSize: avatarSize * 0.48,
+				Foreground: persona.Color, Background: persona.Color.Alpha(0.16), Border: persona.Color.Alpha(0.32), Gradient: true,
+			})
 		})
 
 		// 约 8pt 带深色描边的状态角标（已完成状态以灰色头像本身体现，不再绘制角标）
 		if status != swarmStatusCompleted {
-			renderSidebarBeeBadge(c, btnKey, status)
+			renderSidebarBeeBadge(btnKey, status)
 		}
 	})
 }
 
 // renderSidebarBeeBadge 渲染约 8pt 的状态角标：带深色描边与头像区分。
-func renderSidebarBeeBadge(c *ui.Context, keyPrefix string, status string) {
+func renderSidebarBeeBadge(keyPrefix string, status string) {
 	const badgeSize float32 = Space3
 	badgeKey := keyPrefix + "-badge"
-	box := ui.Box(c.Key(badgeKey)).
-		Absolute().
-		Right(-1).
-		Bottom(-1).
-		Size(badgeSize, badgeSize).
-		Radius(badgeSize / 2).
-		BorderWidth(1).
-		BorderColor(ThemeSurface(c)).
-		Justify(ui.Center).
-		AlignItems(ui.Center)
+	st := style.Of(
+		style.Position(style.Absolute),
+		style.Right(-1),
+		style.Bottom(-1),
+		style.Width(badgeSize),
+		style.Height(badgeSize),
+		style.Radius(badgeSize/2),
+		style.BorderWidth(1),
+		style.BorderColor(style.Palette.Surface),
+		style.Justify(style.Center),
+		style.Align(style.Center),
+	)
 
 	switch status {
 	case swarmStatusRunning:
 		// 运行中：深色底与描边，内部点阵动画（自绘，200ms 一帧，不用 ui.Spinner）
-		box.Background(ThemeSurface(c)).
-			Children(func() {
-				renderRunningGlyph(c, badgeKey+"-run", badgeSize-1, ThemeAccent(c))
-			})
+		st = style.Of(st, style.Background(style.Palette.Surface))
+		ui.Box().Key(badgeKey).Style(st).Children(func() {
+			renderRunningGlyph(badgeKey+"-run", badgeSize-1, style.Palette.Accent)
+		})
 	case swarmStatusCompleted:
 		// 绿底白勾表示完成
-		box.Background(ThemeSuccess(c)).
-			Children(func() {
-				ui.Icon(c, IconCheck()).
-					Size(5, 5).
-					TextColor(ThemeOnAccent(c))
-			})
+		st = style.Of(st, style.Background(style.Palette.Success))
+		ui.Box().Key(badgeKey).Style(st).Children(func() {
+			ui.Icon(IconCheck()).
+				Style(style.Width(sidebarBeeBadgeIconSize), style.Height(sidebarBeeBadgeIconSize), style.TextColor(style.Palette.AccentText))
+		})
 	case swarmStatusWaitingReview:
 		// 黄底白点表示等待人工审查
-		box.Background(ThemeWarning(c)).
-			Children(func() {
-				ui.Box(c.Key(badgeKey+"-review-dot")).
-					Size(3, 3).
-					Radius(RadiusPill).
-					Background(ThemeOnAccent(c))
-			})
+		st = style.Of(st, style.Background(style.Palette.Warning))
+		ui.Box().Key(badgeKey).Style(st).Children(func() {
+			ui.Box().Key(badgeKey+"-review-dot").
+				Style(style.Width(sidebarBeeBadgeDotSize), style.Height(sidebarBeeBadgeDotSize), style.Radius(RadiusPill), style.Background(style.Palette.AccentText))
+		})
 	case swarmStatusErrored:
 		// 红底白叉表示失败
-		box.Background(ThemeDanger(c)).
-			Children(func() {
-				ui.Icon(c, IconCircleX()).
-					Size(5, 5).
-					TextColor(ThemeOnAccent(c))
-			})
+		st = style.Of(st, style.Background(style.Palette.Danger))
+		ui.Box().Key(badgeKey).Style(st).Children(func() {
+			ui.Icon(IconCircleX()).
+				Style(style.Width(sidebarBeeBadgeIconSize), style.Height(sidebarBeeBadgeIconSize), style.TextColor(style.Palette.AccentText))
+		})
 	case swarmStatusIdle:
 		// 灰底白方块表示空闲或已停止
-		box.Background(ThemeSecondaryText(c).Alpha(0.75)).
-			Children(func() {
-				ui.Box(c.Key(badgeKey+"-stop-sq")).
-					Size(3.2, 3.2).
-					Radius(sidebarBeeGlyphRadius).
-					Background(ThemeOnAccent(c))
-			})
+		st = style.Of(st, style.Background(style.Palette.TextMuted.Alpha(0.75)))
+		ui.Box().Key(badgeKey).Style(st).Children(func() {
+			ui.Box().Key(badgeKey+"-stop-sq").
+				Style(style.Width(sidebarBeeBadgeStopSize), style.Height(sidebarBeeBadgeStopSize), style.Radius(sidebarBeeGlyphRadius), style.Background(style.Palette.AccentText))
+		})
 	default:
 		// 未知状态：更淡的灰底白方块
-		box.Background(ThemeSecondaryText(c).Alpha(0.60)).
-			Children(func() {
-				ui.Box(c.Key(badgeKey+"-idle-sq")).
-					Size(3, 3).
-					Radius(sidebarBeeGlyphRadius).
-					Background(ThemeOnAccent(c))
-			})
+		st = style.Of(st, style.Background(style.Palette.TextMuted.Alpha(0.60)))
+		ui.Box().Key(badgeKey).Style(st).Children(func() {
+			ui.Box().Key(badgeKey+"-idle-sq").
+				Style(style.Width(sidebarBeeBadgeDotSize), style.Height(sidebarBeeBadgeDotSize), style.Radius(sidebarBeeGlyphRadius), style.Background(style.Palette.AccentText))
+		})
 	}
 }

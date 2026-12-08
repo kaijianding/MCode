@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mcode/internal/testenv"
@@ -24,13 +25,13 @@ func TestCustomProviderName(t *testing.T) {
 
 	assertGatewayShown := func(t *testing.T, tt *ui.Tester, wantExact string) {
 		t.Helper()
-		if !tt.HasText("我的网关") {
+		if !hasText(tt, "我的网关") {
 			t.Fatalf("期望界面包含「我的网关」，实际文本: %q", tt.Texts())
 		}
-		if !tt.HasText(wantExact) {
+		if !hasText(tt, wantExact) {
 			t.Fatalf("期望界面包含 %q，实际文本: %q", wantExact, tt.Texts())
 		}
-		if tt.HasText("custom-432db46a") {
+		if hasText(tt, "custom-432db46a") {
 			t.Fatalf("界面不应包含原始 ID custom-432db46a，实际文本: %q", tt.Texts())
 		}
 		for _, txt := range tt.Texts() {
@@ -50,9 +51,9 @@ func TestCustomProviderName(t *testing.T) {
 			Provider: "custom-432db46a",
 			Model:    "claude-sonnet-4",
 		}
-		tt := ui.NewTester(func(c *ui.Context) {
-			ui.Column(c).Width(420).Children(func() {
-				renderSwarmCapsuleHeader(c, s, bee, "lead|bee-custom-1")
+		tt := ui.NewTester(func() {
+			ui.Column().Style(style.Width(420)).Children(func() {
+				renderSwarmCapsuleHeader(s, bee, "lead|bee-custom-1")
 			})
 		}, 480, 320)
 		tt.Frame()
@@ -67,9 +68,9 @@ func TestCustomProviderName(t *testing.T) {
 			Provider: "custom-432db46a",
 			Model:    "claude-sonnet-4",
 		}
-		tt := ui.NewTester(func(c *ui.Context) {
-			ui.Column(c).Width(sidebarHoverCardWidth).Children(func() {
-				renderSidebarHoverCardBody(c, s, th)
+		tt := ui.NewTester(func() {
+			ui.Column().Style(style.Width(sidebarHoverCardWidth)).Children(func() {
+				renderSidebarHoverCardBody(s, th)
 			})
 		}, 400, 600)
 		tt.Frame()
@@ -86,8 +87,8 @@ func TestCustomProviderName(t *testing.T) {
 			Provider: "custom-432db46a",
 			Model:    "claude-sonnet-4",
 		}
-		tt := ui.NewTester(func(c *ui.Context) {
-			renderSwarmBeeRow(c, s, bee, 0)
+		tt := ui.NewTester(func() {
+			renderSwarmBeeRow(s, bee, 0)
 		}, 800, 400)
 		tt.Frame()
 		assertGatewayShown(t, tt, "我的网关 / claude-sonnet-4")

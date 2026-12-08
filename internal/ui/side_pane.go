@@ -5,6 +5,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/locale"
 )
@@ -24,7 +25,7 @@ type sidePane struct {
 	title    string
 	titleKey string
 	splitKey string
-	render   func(c *ui.Context, s *chatState)
+	render   func(s *chatState)
 
 	// 开关入口的注册信息：快捷键/菜单动作 id（与 shortcuts.go 一致）、菜单与命令面板的
 	// 展示文案，以及真正的开关函数。root.go 的快捷键分发、app_menu.go 与 palette.go 的
@@ -115,6 +116,15 @@ func visibleSidePanes(s *chatState) []*sidePane {
 		}
 	}
 	return out
+}
+
+func findSidePaneByID(id string) *sidePane {
+	for i := range sidePanes {
+		if sidePanes[i].id == id {
+			return &sidePanes[i]
+		}
+	}
+	return nil
 }
 
 // sidePaneByAction 按快捷键/菜单动作 id 取注册表中的面板，未知 id 返回 nil。
@@ -224,22 +234,18 @@ type sidePaneHandleEntry struct {
 }
 
 // sidePaneHandleState 按 splitKey 保存每个手柄的悬停进入时刻与拖动状态。
-// mygo 只给元素暴露「此刻是否悬停/按下」，而 150ms 悬停延迟、松手收起都需要跨帧记忆，
-// 所以与 sidebarHover 一样放包级表；表按窗口 ui.Services 隔离，换窗口整表清零。
+// 终端分隔条与侧栏边缘手柄仍用它记 150ms 悬停延迟；表按窗口 *ui.Context 隔离，换窗口整表清零。
 type sidePaneHandleState struct {
 	mu    sync.Mutex
-	win   ui.Services
+	win   *ui.Context
 	items map[string]*sidePaneHandleEntry
 }
 
 var sidePaneHandles = sidePaneHandleState{items: make(map[string]*sidePaneHandleEntry)}
 
 // entryLocked 取该窗口该手柄的状态；切换窗口时先清空整表。调用方须持锁。
-func (st *sidePaneHandleState) entryLocked(c *ui.Context, key string) *sidePaneHandleEntry {
-	var win ui.Services
-	if c != nil {
-		win = c.Services()
-	}
+func (st *sidePaneHandleState) entryLocked(key string) *sidePaneHandleEntry {
+	win := ui.Current()
 	if st.win != win {
 		st.win = win
 		st.items = make(map[string]*sidePaneHandleEntry)
@@ -254,10 +260,10 @@ func (st *sidePaneHandleState) entryLocked(c *ui.Context, key string) *sidePaneH
 
 // observe 推进悬停状态机：返回指针已停在该手柄上的时长，以及还需等多久高亮才会亮起。
 // 调用方拿 wait 调 c.After：悬停未满 motionHoverDelay 时不会有帧，靠它把到点那一帧请出来。
-func (st *sidePaneHandleState) observe(c *ui.Context, key string, now time.Time, hovered bool) (elapsed, wait time.Duration) {
+func (st *sidePaneHandleState) observe(key string, now time.Time, hovered bool) (elapsed, wait time.Duration) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	e := st.entryLocked(c, key)
+	e := st.entryLocked(key)
 	if !hovered {
 		e.enteredAt = time.Time{}
 		return 0, 0
@@ -272,23 +278,23 @@ func (st *sidePaneHandleState) observe(c *ui.Context, key string, now time.Time,
 }
 
 // dragging 报告上一帧该手柄是否在拖动。
-func (st *sidePaneHandleState) dragging(c *ui.Context, key string) bool {
+func (st *sidePaneHandleState) dragging(key string) bool {
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	return st.entryLocked(c, key).dragging
+	return st.entryLocked(key).dragging
 }
 
 // setDragging 记录该手柄这一帧是否在拖动。
-func (st *sidePaneHandleState) setDragging(c *ui.Context, key string, dragging bool) {
+func (st *sidePaneHandleState) setDragging(key string, dragging bool) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	st.entryLocked(c, key).dragging = dragging
+	st.entryLocked(key).dragging = dragging
 }
 
 // resetSidePaneHandlesForTest 清空手柄状态，避免测试之间串味。
 func resetSidePaneHandlesForTest() {
 	sidePaneHandles.mu.Lock()
-	sidePaneHandles.win = ui.Services{}
+	sidePaneHandles.win = nil
 	sidePaneHandles.items = make(map[string]*sidePaneHandleEntry)
 	sidePaneHandles.mu.Unlock()
 }
@@ -320,8 +326,8 @@ func sidePaneReleasedWidth(width, minWidth, defaultWidth, maxWidth float32) (flo
 }
 
 // inspectorTopInset 仅在窗口右上角有系统按钮时将右栏下移让位。
-func inspectorTopInset(c *ui.Context) float32 {
-	if titleBarTrailingInset(c) > 0 {
+func inspectorTopInset() float32 {
+	if titleBarInsetsOf().Trailing > 0 {
 		return headerInsetFor(paneMain)
 	}
 	return 0
@@ -339,252 +345,423 @@ func inspectorTopInset(c *ui.Context) float32 {
 // 为什么不用 ui.Split：它的分隔条与手柄是内部节点，既拿不到悬停/拖动状态，也改不了
 // 「悬停 150ms 才亮」的延迟和 2 DIP 的线宽；而且它的 *size 是第一个窗格（会话主区）的宽度，
 // 与这里的字段名正好相反（见并行的 ui.Split 实现：first 取 Width(*size)）。
-func renderSidePaneHandle(c *ui.Context, s *chatState, p *sidePane, width *float32, maxWidth float32) {
-	maxWidth = max(maxWidth, inspectorMinWidth)
-	key := p.splitKey + "/handle"
-	handle := ui.Box(c.Key(key)).
-		Width(sidePaneHandleWidth).
-		Shrink(0).
-		Margin(inspectorTopInset(c), 0, 0, 0).
-		Focusable().
+func renderSidePaneHandle(s *chatState, splitKey string, preferredWidth, actualWidth func() float32, setWidth func(float32), dragging *ui.Signal[bool], maxWidth func() float32) {
+	limit := func() float32 { return max(maxWidth(), inspectorMinWidth) }
+	key := splitKey + "/handle"
+	hovered := ui.NewSignal(false)
+	held := ui.NewSignal(false)
+	var lastX float32
+	var dragWidth float32
+	var resized bool
+	handle := ui.Box().Key(key).
+		Style(
+			style.Width(sidePaneHandleWidth), style.NoShrink(true),
+			style.MarginTop(inspectorTopInset),
+			style.Cursor(style.CursorResizeEW),
+		).Focusable().
 		Role(ui.RoleSplitter).
-		Label(locale.T("miscSidePaneHandleLabel")).
-		Cursor(ui.CursorResizeEW)
-
-	hovered := handle.Hovered()
-
-	dx, _, held := handle.Dragged()
-	_, _, released := handle.DragEnded()
-	switch {
-	case held:
-		sidePaneHandles.setDragging(c, p.splitKey, true)
-		if dx != 0 {
-			// 上限在拖动中也不越：越过的部分直接夹掉，松手时就不会突然被拉回。
-			*width = min(sidePaneDraggedWidth(*width, dx), maxWidth)
+		Label(locale.T("miscSidePaneHandleLabel"))
+	handle.OnHover(hovered.Set)
+	handle.OnPointer(func(ev ui.PointerEvent) {
+		switch ev.Kind {
+		case ui.PointerPress:
+			if ev.Button != 0 {
+				return
+			}
+			lastX = ev.Window.X
+			dragWidth = actualWidth()
+			resized = false
+			held.Set(true)
+			dragging.Set(true)
+			sidePaneHandles.setDragging(splitKey, true)
+		case ui.PointerMove:
+			if !held.Peek() {
+				return
+			}
+			dx := ev.Window.X - lastX
+			lastX = ev.Window.X
+			if dx != 0 {
+				resized = true
+				// 上限在拖动中也不越：越过的部分直接夹掉，松手时就不会突然被拉回。
+				dragWidth = min(sidePaneDraggedWidth(dragWidth, dx), limit())
+				setWidth(dragWidth)
+			}
+		case ui.PointerRelease, ui.PointerCancel:
+			if !held.Peek() {
+				return
+			}
+			held.Set(false)
+			dragging.Set(false)
+			sidePaneHandles.setDragging(splitKey, false)
+			if !resized {
+				return
+			}
+			// 松手：压得过窄就收起面板并把宽度复位到默认值，否则夹取到面板自己的范围。
+			next, collapsed := sidePaneReleasedWidth(preferredWidth(), inspectorMinWidth, inspectorDefaultWidth, limit())
+			setWidth(next)
+			if collapsed {
+				if p := activeSidePane(s); p != nil {
+					p.close(s)
+				}
+			}
+			inspectorRemember(s)
 		}
-	case released:
-		// 松手：压得过窄就收起面板并把宽度复位到默认值，否则夹取到面板自己的范围。
-		next, collapsed := sidePaneReleasedWidth(*width, inspectorMinWidth, inspectorDefaultWidth, maxWidth)
-		*width = next
-		sidePaneHandles.setDragging(c, p.splitKey, false)
-		if collapsed {
-			p.close(s)
-		}
-		inspectorRemember(s)
-	default:
-		// 只是点了一下（按下又松开却没移动）或根本没有按下。
-		sidePaneHandles.setDragging(c, p.splitKey, false)
-	}
+	})
 
 	// 键盘可达：焦点在手柄上时左右各调 sidePaneHandleStep；面板在右侧，所以左箭头加宽。
 	// 不做焦点陷阱，不做惯性，与 ui.Split 的方向键行为保持同一套语义（步长不同）。
-	handle.OnShortcut(0, ui.KeyLeft, func() {
-		*width = min(*width+sidePaneHandleStep, maxWidth)
+	handle.OnKey(func(k ui.KeyEvent) bool {
+		if k.Mods != 0 {
+			return false
+		}
+		switch k.Key {
+		case ui.KeyLeft:
+			setWidth(min(actualWidth()+sidePaneHandleStep, limit()))
+		case ui.KeyRight:
+			setWidth(max(actualWidth()-sidePaneHandleStep, inspectorMinWidth))
+		default:
+			return false
+		}
 		persistUIState(s)
 		inspectorRemember(s)
-	})
-	handle.OnShortcut(0, ui.KeyRight, func() {
-		*width = max(*width-sidePaneHandleStep, inspectorMinWidth)
-		persistUIState(s)
-		inspectorRemember(s)
+		return true
 	})
 
-	renderSplitterHandleLines(c, handle, key, p.splitKey, hovered, held, 0, locale.T("miscSidePaneHighlightLabel"))
+	renderSplitterHandleLines(handle, key, hovered, held, 0, locale.T("miscSidePaneHighlightLabel"))
 }
 
 // renderSplitterHandleLines 渲染垂直分栏手柄的悬停延迟、1 DIP 常驻线与 2 DIP 高亮竖线。
-func renderSplitterHandleLines(c *ui.Context, handle ui.Element, key, observeKey string, hovered, held bool, topInset float32, highlightLabel string) {
-	elapsed, wait := sidePaneHandles.observe(c, observeKey, c.Now(), hovered)
-	if wait > 0 {
-		// 悬停还没满 motionHoverDelay：到点时请求一帧，把高亮线亮起来。
-		c.After(wait)
+// hovered、held 由调用方的指针事件写入；悬停满 motionHoverDelay 才亮，拖动中一直亮，淡出后不再留节点。
+func renderSplitterHandleLines(handle ui.Element, key string, hovered, held *ui.Signal[bool], topInset float32, highlightLabel string) {
+	c := ui.Current()
+	armed := ui.NewSignal(false)
+	var cancel func()
+	stop := func() {
+		if cancel != nil {
+			cancel()
+			cancel = nil
+		}
 	}
-	ink := handle.AnimateTo("ink", sidePaneHandleInkTarget(hovered, held, elapsed), ui.Animation{Duration: animateDuration(c, motionFast), Ease: motionEaseStandard})
+	ui.OnCleanup(stop)
+	type pointerState struct{ hovered, held bool }
+	ui.Watch(func() pointerState { return pointerState{hovered.Get(), held.Get()} }, func(now, prev pointerState) {
+		stop()
+		// 松手后若仍悬停，直接延续拖动高亮，避免延迟计时器再启动一次淡入。
+		keepInk := now.hovered && (now.held || prev.held)
+		armed.Set(keepInk)
+		if now.hovered && !keepInk {
+			cancel = c.After(motionHoverDelay, func() {
+				cancel = nil
+				armed.Set(true)
+			})
+		}
+	})
+	ink := motionAnimateTo(func() float32 {
+		var elapsed time.Duration
+		if armed.Get() {
+			elapsed = motionHoverDelay
+		}
+		return sidePaneHandleInkTarget(hovered.Get(), held.Get(), elapsed)
+	}, motionFast, motionEaseStandard)
 	handle.Children(func() {
 		// 常驻 1 DIP 分割线，垂直居中。
-		ui.Box(c.Key(key + "/line")).
-			Absolute().
-			Top(0).
-			Bottom(0).
-			Left((sidePaneHandleWidth - 1) / 2).
-			Width(1).
-			Background(ThemeBorder(c))
+		ui.Box().Key(key+"/line").
+			Style(style.Position(style.Absolute), style.Top(0), style.Bottom(0), style.Left((sidePaneHandleWidth-1)/2), style.Width(1), style.Background(style.Palette.Border))
 		// 右栏让出标题栏时，顶部横线从竖线接到面板，与面板的顶部分割线连成一体。
 		if topInset > 0 {
-			ui.Box(c.Key(key + "/top")).
-				Absolute().
-				Top(0).
-				Left((sidePaneHandleWidth - 1) / 2).
-				Right(0).
-				Height(Hairline).
-				Background(ThemeBorder(c))
+			ui.Box().Key(key+"/top").
+				Style(style.Position(style.Absolute), style.Top(0), style.Left((sidePaneHandleWidth-1)/2), style.Right(0), style.Height(Hairline), style.Background(style.Palette.Border))
 		}
 		// 高亮竖线：2 DIP，透明度由动画值驱动，淡到 0 后不再建节点。
-		if ink > 0 {
-			inkBox := ui.Box(c.Key(key + "/ink")).
-				Absolute().
-				Top(0).
-				Bottom(0).
-				Left((sidePaneHandleWidth - motionHandleLine) / 2).
-				Width(motionHandleLine).
-				Background(ThemeAccent(c).Alpha(ink))
+		ui.Show(func() bool { return ink.Get() > 0 }, func() {
+			inkBox := ui.Box().Key(key+"/ink").
+				Style(
+					style.Position(style.Absolute), style.Top(0), style.Bottom(0),
+					style.Left((sidePaneHandleWidth-motionHandleLine)/2), style.Width(motionHandleLine),
+					style.Background(func() style.Color { return ThemeAccent().Alpha(ink.Get()) }),
+				)
 			if highlightLabel != "" {
 				inkBox.Label(highlightLabel)
 			}
-		}
+		})
 	})
 }
-
-type sidePaneHeaderSlotKey struct{}
 
 // sidePaneHeaderSlot 保存窗口级标题栏右侧工具组的跨层挂载点：
 // 右上角存在系统按钮（Windows 非全屏）时，把工具组渲染到分栏外层右上角，
 // 保证开关右栏时 key、父路径与屏幕位置稳定。
 type sidePaneHeaderSlot struct {
-	active           bool
-	rightColumnWidth float32
-	lastRightWidth   float32
-	renderTopRight   func()
+	currentActions   *sidePaneHeaderActions
+	actions          *ui.Signal[*sidePaneHeaderActions]
+	rightColumnWidth *ui.Signal[float32]
+	lastRightWidth   *ui.Signal[float32]
 }
 
-func getSidePaneHeaderSlot(c *ui.Context) *sidePaneHeaderSlot {
+type sidePaneHeaderActions struct{ render func() }
+
+var (
+	sidePaneHeaderSlotsMu sync.Mutex
+	sidePaneHeaderSlots   = make(map[*ui.Context]*sidePaneHeaderSlot)
+)
+
+func getSidePaneHeaderSlot() *sidePaneHeaderSlot {
+	c := ui.Current()
 	if c == nil {
 		return nil
 	}
-	return ui.Local(c.Root(), sidePaneHeaderSlotKey{}, func() sidePaneHeaderSlot {
-		return sidePaneHeaderSlot{}
-	})
+	sidePaneHeaderSlotsMu.Lock()
+	defer sidePaneHeaderSlotsMu.Unlock()
+	return sidePaneHeaderSlots[c]
 }
 
 // renderSidePaneSplit 渲染主区与其右侧面板的分栏：没有面板打开时只渲染会话主区，
-// 否则先夹取宽度，再按「主区 Grow(1) + 7 DIP 手柄 + 面板 Width(宽度)」排一行；
+// 否则按「主区 Grow(1) + 7 DIP 手柄 + 面板 Width(宽度)」排一行；
 // 手柄与面板仅在右上角有系统按钮时从标题栏下沿开始，并将头部右侧工具组固定在右上角。
 // 拖动结束（含方向键调整）写盘持久化宽度，沿用 persistUIState 的节流落盘。
-func renderSidePaneSplit(c *ui.Context, s *chatState, renderChat func()) {
+// 默认占用窗口宽度，和侧栏并排的工作区使用 renderSidePaneSplitInArea。
+func renderSidePaneSplit(s *chatState, renderChat func()) {
+	win := ui.Current().Size()
+	renderSidePaneSplitInArea(s, renderChat, func() float32 { return win.Get().Width })
+}
+
+func renderSidePaneSplitInArea(s *chatState, renderChat func(), available func() float32) {
+	c := ui.Current()
 	if renderChat == nil {
 		return
 	}
+	if s == nil {
+		renderChat()
+		return
+	}
+	s.bindUIContext(c)
 	inspectorValidateWorkspace(s)
 	if st := inspectorSession(s); st != nil {
 		inspectorSyncVisibility(st)
 	}
-	host := ui.Row(c.Key("chat-inspector-split")).Fill().AlignItems(ui.Stretch)
-	bounds := host.Bounds()
-	windowW, windowH := c.Size()
-	available := bounds.W
-	if available <= 0 {
-		available = windowW
-		c.After(time.Nanosecond)
-	}
-	p := activeSidePane(s)
-	var width *float32
-	if p != nil {
-		width = p.rawWidthPointer(s)
-		if !sidePaneHandles.dragging(c, p.splitKey) {
-			width = p.widthPointer(s)
+	tabsSig, _ := s.inspectorTabsSignal(readInspectorTabsSnapshot(s, nil))
+	selectionSig := s.selectionSignal()
+	const splitKey = "chat-inspector-split"
+	paneID := ui.NewMemo(func() string {
+		_ = tabsSig.Get()
+		_ = selectionSig.Get()
+		if p := activeSidePane(s); p != nil {
+			return p.id
 		}
-	}
-	var overlay bool
-	var actual float32
-	paneOpen := p != nil && width != nil
-	if paneOpen {
-		overlay, actual = inspectorLayout(available, *width)
-		if sidePaneHandles.dragging(c, p.splitKey) && !overlay {
-			actual = min(*width, available-inspectorChatMinWidth-sidePaneHandleWidth)
+		return ""
+	})
+	widthSig := ui.NewSignal(float32(0))
+	paneWidth := ui.NewMemo(func() float32 {
+		if paneID.Get() == "" {
+			return 0
 		}
-	}
-	trailingInset := titleBarTrailingInset(c)
-	slot := getSidePaneHeaderSlot(c)
-	if slot != nil {
-		slot.active = trailingInset > 0
-		if paneOpen && !overlay {
-			slot.rightColumnWidth = sidePaneHandleWidth + actual
-		} else {
-			slot.rightColumnWidth = 0
+		_ = tabsSig.Get()
+		_ = selectionSig.Get()
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		st := inspectorExistingSessionLocked(s, s.selectedThreadID)
+		if st == nil || !st.Open {
+			return 0
 		}
-		slot.renderTopRight = nil
-		defer func() {
-			slot.active = false
-			slot.renderTopRight = nil
-		}()
-	}
-
-	host.Children(func() {
-		ui.Box(c.Key("chat-inspector-main")).Grow(1).Shrink(1).MinWidth(0).Children(renderChat)
-		if paneOpen && !overlay {
-			renderSidePaneHandle(c, s, p, width, max(0, available-inspectorChatMinWidth-sidePaneHandleWidth))
-			_, actual = inspectorLayout(available, *width)
-			if sidePaneHandles.dragging(c, p.splitKey) {
-				actual = min(*width, available-inspectorChatMinWidth-sidePaneHandleWidth)
-			}
-			ui.Column(c.Key("inspector-shell")).Width(actual).Shrink(0).Clip().
-				Margin(inspectorTopInset(c), 0, 0, 0).
-				Transition(motionSidePanel(c, false)).Children(func() {
-				renderInspectorBody(c, s, actual, inspectorTopInset(c) == 0)
-			})
-			if inspectorTopInset(c) > 0 {
-				ui.Box(c.Key("inspector-top-drag")).
-					Absolute().Top(0).Right(0).Width(sidePaneHandleWidth + actual).Height(HeaderHeight).
-					DragWindow().
-					Children(func() {
-						ui.Box(c.Key("inspector-top-border")).
-							Absolute().Left(0).Right(0).Bottom(0).Height(Hairline).
-							Background(ThemeBorder(c)).Label(locale.T("miscSidePaneTopDividerLabel"))
-					})
-			}
+		w := st.Width
+		if !sidePaneHandles.dragging(splitKey) && (w < inspectorMinWidth || math.IsNaN(float64(w)) || math.IsInf(float64(w), 0)) {
+			return inspectorDefaultWidth
 		}
-		if slot != nil && slot.active && slot.renderTopRight != nil {
-			topRight := ui.Row(c.Key("chat-header-floating-right")).
-				Absolute().Top(0).Right(0).Height(HeaderHeight).
-				Padding(Space3, chatHeaderBaseInset+trailingInset, Space3, 0).
-				BorderWidth(0, 0, 1, 0).BorderColor(ui.Transparent).
-				AlignItems(ui.Center).
-				DragWindow().
-				Children(slot.renderTopRight)
-			if w := topRight.Bounds().W; w > 0 && math.Abs(float64(w-slot.lastRightWidth)) > 0.5 {
-				slot.lastRightWidth = w
-				c.After(time.Nanosecond)
-			}
+		return w
+	})
+	ui.Watch(paneWidth.Get, func(w, _ float32) {
+		if w > 0 {
+			widthSig.Set(w)
 		}
 	})
-	if paneOpen && overlay {
-		open := true
-		if bounds.W <= 0 {
-			bounds = ui.Rect{W: available, H: windowH}
+	setWidth := func(w float32) {
+		s.mu.Lock()
+		if st := inspectorExistingSessionLocked(s, s.selectedThreadID); st != nil && st.Open {
+			st.Width = w
 		}
-		ui.DialogBase(c.Key("inspector-overlay"), &open, func(backdrop, panel ui.Element) {
-			backdrop.Left(bounds.X).Top(bounds.Y + headerInsetFor(paneMain)).
-				Right(max(0, windowW-bounds.X-bounds.W)).Bottom(max(0, windowH-bounds.Y-bounds.H))
-			panel.Absolute().Right(0).Top(0).Bottom(0).MaxWidth(actual).MaxHeight(max(0, bounds.H-headerInsetFor(paneMain)))
-			ui.Column(c.Key("inspector-overlay-card")).Width(actual).FillHeight().Clip().
-				Background(ThemeWindowBg(c)).Transition(motionSidePanel(c, false)).
-				Children(func() { renderInspectorBody(c, s, actual, false) })
-		})
-		if !open {
-			inspectorClose(s)
-		}
+		s.mu.Unlock()
+		widthSig.Set(w)
+		publishInspectorTabs(s)
 	}
+	dragging := ui.NewSignal(false)
+	layout := func() (overlay bool, actual float32) {
+		avail, w := available(), widthSig.Get()
+		overlay, actual = inspectorLayout(avail, w)
+		if dragging.Get() && !overlay {
+			actual = min(w, avail-inspectorChatMinWidth-sidePaneHandleWidth)
+		}
+		return overlay, actual
+	}
+	overlay := ui.NewMemo(func() bool { o, _ := layout(); return o })
+	actualWidth := func() float32 { _, a := layout(); return a }
+
+	slot := &sidePaneHeaderSlot{
+		actions:          ui.NewSignal[*sidePaneHeaderActions](nil),
+		rightColumnWidth: ui.NewSignal(float32(0)),
+		lastRightWidth:   ui.NewSignal(float32(0)),
+	}
+	sidePaneHeaderSlotsMu.Lock()
+	sidePaneHeaderSlots[c] = slot
+	sidePaneHeaderSlotsMu.Unlock()
+	ui.OnCleanup(func() {
+		sidePaneHeaderSlotsMu.Lock()
+		if sidePaneHeaderSlots[c] == slot {
+			delete(sidePaneHeaderSlots, c)
+		}
+		sidePaneHeaderSlotsMu.Unlock()
+	})
+	ui.Watch(func() float32 {
+		if paneID.Get() != "" && !overlay.Get() {
+			return sidePaneHandleWidth + actualWidth()
+		}
+		return 0
+	}, func(w, _ float32) { slot.rightColumnWidth.Set(w) })
+
+	host := ui.Row().Key("chat-inspector-split").Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Stretch))
+	host.Children(func() {
+		ui.Box().Key("chat-inspector-main").Style(style.Grow(1), style.Basis(0), style.MinWidth(0)).Children(renderChat)
+		ui.Show(func() bool { return paneID.Get() != "" && !overlay.Get() }, func() {
+			p := activeSidePane(s)
+			if p != nil {
+				renderSidePaneHandle(s, splitKey, widthSig.Peek, actualWidth, setWidth, dragging, func() float32 {
+					return max(0, available()-inspectorChatMinWidth-sidePaneHandleWidth)
+				})
+				ui.Column().Key("inspector-shell").
+					Style(
+						style.Width(actualWidth), style.NoShrink(true), style.Overflow(style.Clip),
+						style.MarginTop(inspectorTopInset),
+						style.When(func() bool { return !reduceMotion() }, motionSidePanelStyles[0]),
+					).
+					Children(func() {
+						renderInspectorBodyAligned(s, actualWidth, func() bool { return inspectorTopInset() == 0 })
+					})
+				ui.Show(func() bool { return inspectorTopInset() > 0 }, func() {
+					ui.Box().Key("inspector-top-drag").
+						Style(
+							style.Position(style.Absolute), style.Top(0), style.Right(0),
+							style.Width(func() float32 { return sidePaneHandleWidth + actualWidth() }),
+							style.Height(HeaderHeight),
+						).
+						DragWindow().
+						Children(func() {
+							ui.Box().Key("inspector-top-border").
+								Style(style.Position(style.Absolute), style.Left(0), style.Right(0), style.Bottom(0), style.Height(Hairline), style.Background(style.Palette.Border)).Label(locale.T("miscSidePaneTopDividerLabel"))
+						})
+				})
+			}
+		})
+		ui.Show(func() bool { return titleBarInsetsFor(c).Trailing > 0 }, func() {
+			ui.DynamicOn(slot.actions.Get, func(actions *sidePaneHeaderActions) {
+				if actions == nil {
+					return
+				}
+				ui.Row().Key("chat-header-floating-right").
+					Style(
+						style.Position(style.Absolute), style.Top(0), style.Right(0), style.Height(HeaderHeight),
+						style.Padding(Space3, 0, Space3, 0),
+						style.PaddingRight(func() float32 { return chatHeaderBaseInset + titleBarInsetsFor(c).Trailing }),
+						style.Align(style.Center),
+					).
+					DragWindow().Children(actions.render).
+					DrawOver(func(_ *ui.Painter, r ui.Rect) {
+						if w := r.W; w > 0 && math.Abs(float64(w-slot.lastRightWidth.Peek())) > 0.5 {
+							c.Post(func() { slot.lastRightWidth.Set(w) })
+						}
+					})
+			})
+		})
+	})
+	ui.Show(func() bool { return paneID.Get() != "" && overlay.Get() }, func() {
+		open := ui.NewSignal(true)
+		ui.Watch(open.Get, func(on, _ bool) {
+			if !on {
+				inspectorClose(s)
+			}
+		})
+		ui.DialogBase(open, func(backdrop, panel ui.Element) {
+			backdrop.Key("inspector-overlay")
+			panel.Style(
+				style.Position(style.Absolute), style.Right(0),
+				style.Top(func() float32 { return headerInsetFor(paneMain) }),
+				style.Bottom(0), style.Width(actualWidth),
+			)
+			ui.Column().Key("inspector-overlay-card").
+				Style(
+					style.Width(actualWidth), style.Height(style.Fill), style.Overflow(style.Clip),
+					style.Background(style.Palette.Background),
+					style.When(func() bool { return !reduceMotion() }, motionSidePanelStyles[0]),
+				).
+				Children(func() { renderInspectorBody(s, actualWidth, false) })
+		})
+	})
 }
 
-func renderInspectorBody(c *ui.Context, s *chatState, width float32, topAligned bool) {
+// renderInspectorBody 渲染右栏头部与当前面板；width 随右栏宽度变化，写进文件面板的布局宽度。
+func renderInspectorBody(s *chatState, width func() float32, topAligned bool) {
+	renderInspectorBodyAligned(s, width, func() bool { return topAligned })
+}
+
+func renderInspectorBodyAligned(s *chatState, width func() float32, topAligned func() bool) {
 	st := inspectorSession(s)
 	if st == nil {
 		return
 	}
 	inspectorFallbackHiddenPane(s, st)
-	renderInspectorHeader(c, s, st, topAligned)
+	renderInspectorHeaderAligned(s, st, topAligned)
 	s.mu.Lock()
 	open := st.Open
 	s.mu.Unlock()
 	if !open {
 		return
 	}
-	fileManagerMu.Lock()
-	st.Files.width = width
-	fileManagerMu.Unlock()
-	if p := activeSidePane(s); p != nil {
-		ui.Box(c.Key("inspector-body")).Grow(1).MinHeight(0).FillWidth().Children(func() { p.render(c, s) })
+	tabsSig, _ := s.inspectorTabsSignal(readInspectorTabsSnapshot(s, st))
+	selectionSig := s.selectionSignal()
+	watchChange(selectionSig.Get, func(_, _ string) {
+		if cur := inspectorSession(s); cur != nil {
+			inspectorFallbackHiddenPane(s, cur)
+		}
+	})
+	type paneWidthKey struct {
+		threadID string
+		width    float32
 	}
+	ui.Watch(func() paneWidthKey {
+		return paneWidthKey{selectionSig.Get(), width()}
+	}, func(v, _ paneWidthKey) {
+		cur := inspectorSession(s)
+		if cur == nil {
+			return
+		}
+		fileManagerMu.Lock()
+		cur.Files.width = v.width
+		wSig := cur.Files.widthSig
+		fileManagerMu.Unlock()
+		if wSig != nil {
+			wSig.Set(v.width)
+		}
+	})
+	type paneKey struct{ threadID, paneID string }
+	activePane := ui.NewMemo(func() paneKey {
+		_ = tabsSig.Get()
+		_ = selectionSig.Get()
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		id := s.selectedThreadID
+		if cur := inspectorExistingSessionLocked(s, id); cur != nil && cur.Open && findSidePaneByID(cur.Active) != nil {
+			return paneKey{id, cur.Active}
+		}
+		return paneKey{}
+	})
+	ui.Box().Key("inspector-body").Style(style.Grow(1), style.MinHeight(0), style.Width(style.Fill)).Children(func() {
+		ui.For(func() []paneKey {
+			key := activePane.Get()
+			if key.paneID == "" {
+				return nil
+			}
+			return []paneKey{key}
+		}, func(key paneKey) paneKey { return key }, func(key paneKey) {
+			findSidePaneByID(key.paneID).render(s)
+		})
+	})
 }
 
 // sidePanePrefs 保存每个窗口从 ui-state.json 恢复的侧栏宽度偏好（面板 ID -> 宽度），
@@ -680,5 +857,7 @@ func inspectorFallbackHiddenPane(s *chatState, st *inspectorSessionState) {
 	}
 	inspectorSyncVisibility(st)
 	inspectorRemember(s)
+	publishInspectorTabs(s)
+	publishInspectorFollowTick(s)
 	s.invalidate()
 }

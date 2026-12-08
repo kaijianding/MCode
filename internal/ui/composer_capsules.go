@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/locale"
 )
@@ -27,13 +28,15 @@ const (
 
 // composerCapsule 是输入区上方状态胶囊行里的一枚胶囊。
 type composerCapsule struct {
-	Key      string  // 稳定的元素键，同一行内必须唯一
-	Label    string  // 无障碍与测试定位用的唯一文字
-	Tooltip  string  // 指针悬停提示，空串表示没有
-	Icon     *ui.SVG // 12pt 前导图标
-	Text     string  // 单行正文，超长截断
-	MaxWidth float32 // 正文最大宽度，0 表示不限制
-	OnClick  func()  // 点击胶囊主体，nil 表示不可点
+	Key      string                 // 稳定的元素键，同一行内必须唯一
+	Label    string                 // 无障碍与测试定位用的唯一文字
+	Tooltip  string                 // 指针悬停提示，空串表示没有
+	Icon     *ui.SVG                // 12pt 前导图标
+	Text     string                 // 单行正文，超长截断（或 TextFunc/TextTick 非空时存稳定结构文案）
+	TextFunc func() string          // 可选的动态正文函数；非 nil 时由 ui.Text 直接订阅，避免整枚胶囊随秒级计时重建
+	TextTick func(time.Time) string // 可选的按秒计时正文函数；挂载后由胶囊内部订阅秒级时钟
+	MaxWidth float32                // 正文最大宽度，0 表示不限制
+	OnClick  func()                 // 点击胶囊主体，nil 表示不可点
 
 	// Live 标记实时状态胶囊：前导位置换成脉动圆点，描边改用强调色。
 	Live bool
@@ -44,133 +47,200 @@ type composerCapsule struct {
 
 	// 可选的锚定浮层（例如后台任务列表）：PopoverOpen 为 nil 时不渲染。
 	PopoverKey     string
-	PopoverOpen    *bool
+	PopoverOpen    *ui.Signal[bool]
 	PopoverDismiss func()
 	PopoverBody    func()
 }
 
+var composerCapsuleMountHook func(key string)
+
 // renderComposerCapsuleRow 渲染输入框上方的胶囊行：Wrap 布局、6pt 间距。
 // 没有胶囊时整行不渲染，Column 的间距也因此不会多出一段空白。
-func renderComposerCapsuleRow(c *ui.Context, s *chatState, capsules []composerCapsule) {
+func renderComposerCapsuleRow(s *chatState, capsules []composerCapsule) {
 	if len(capsules) == 0 {
 		return
 	}
-	ui.Row(c.Key("composer-capsule-row")).
+	renderComposerCapsuleRowStore(s, func() []composerCapsule { return capsules })
+}
+
+func renderComposerCapsuleRowStore(s *chatState, capsules func() []composerCapsule) {
+	ui.Row().Key("composer-capsule-row").
 		Label(locale.T("cmpCapsulesRegionLabel")).
-		Wrap().
-		Gap(composerCapsuleGap).
-		AlignItems(ui.Center).
-		PassThrough().
+		Style(style.Wrap(true), style.Gap(composerCapsuleGap), style.Align(style.Center)).
+		PassThrough(true).
 		Children(func() {
-			for _, capsule := range capsules {
-				renderComposerCapsule(c, s, capsule)
-			}
+			ui.ForStore(capsules, func(c composerCapsule) string { return c.Key }, func(c *ui.Store[composerCapsule]) {
+				renderComposerCapsuleStore(s, c)
+			})
 		})
 }
 
 // renderComposerCapsule 渲染单枚胶囊：图标 + 单行正文 + 可选的关闭按钮，
 // 以及可选的锚定浮层（浮层只在 open 为真时构建）。
-func renderComposerCapsule(c *ui.Context, s *chatState, capsule composerCapsule) {
-	if capsule.Key == "" || (capsule.Text == "") {
+func renderComposerCapsule(s *chatState, capsule composerCapsule) {
+	if capsule.Key == "" || (capsule.Text == "" && capsule.TextFunc == nil && capsule.TextTick == nil) {
 		return
 	}
-	// 弹层展开时保持高亮，避免指针移进浮层后胶囊看起来被选中又落空。
-	open := capsule.PopoverOpen != nil && *capsule.PopoverOpen
-	btn := ui.ButtonBase(c.Key(capsule.Key)).
-		Label(capsule.Label).
-		Height(composerCapsuleHeight).
-		Radius(composerCapsuleRadius).
-		Padding(0, Space3).
-		Transition(motionFeedback(c))
-	// 实时状态胶囊用强调色描边，普通胶囊用通用描边。
-	if capsule.Live {
-		btn.Border(Hairline, ThemeAccent(c))
-	} else {
-		btn.Border(Hairline, ThemeBorder(c))
+	ui.ForStore([]composerCapsule{capsule}, func(c composerCapsule) string { return c.Key }, func(c *ui.Store[composerCapsule]) {
+		renderComposerCapsuleStore(s, c)
+	})
+}
+
+func renderComposerCapsuleStore(s *chatState, capsule *ui.Store[composerCapsule]) {
+	initial := capsule.Peek()
+	if initial.Key == "" || (initial.Text == "" && initial.TextFunc == nil && initial.TextTick == nil) {
+		return
 	}
-	if capsule.Tooltip != "" {
-		btn.Tooltip(capsule.Tooltip)
+	if composerCapsuleMountHook != nil {
+		composerCapsuleMountHook(initial.Key)
 	}
-	if capsule.MaxWidth > 0 {
-		btn.MaxWidth(capsule.MaxWidth)
+	feedbackMotion := motionFeedback()
+	labelMemo := capsule.Select(func(c *composerCapsule) string { return c.Label })
+	tooltipMemo := capsule.Select(func(c *composerCapsule) string { return c.Tooltip })
+	liveMemo := capsule.Select(func(c *composerCapsule) bool { return c.Live })
+	maxWidthMemo := capsule.Select(func(c *composerCapsule) float32 { return c.MaxWidth })
+	openSigMemo := capsule.Select(func(c *composerCapsule) *ui.Signal[bool] { return c.PopoverOpen })
+
+	btn := ui.ButtonBase().Key(initial.Key).
+		Group().
+		Label(labelMemo)
+	btn.Style(
+		style.Height(composerCapsuleHeight),
+		style.Radius(composerCapsuleRadius),
+		style.Padding(0, Space3),
+		style.Background(style.Palette.Surface),
+		style.BorderWidth(Hairline),
+		style.BorderColor(style.Palette.Border),
+		style.When(liveMemo.Get, style.BorderColor(style.Palette.Accent)),
+		style.MaxWidth(func() style.Length {
+			if mw := maxWidthMemo.Get(); mw > 0 {
+				return style.Px(mw)
+			}
+			return style.Auto
+		}),
+		composerPressStyle(true),
+		feedbackMotion,
+	)
+	btn.Tooltip(tooltipMemo)
+	if initial.OnClick != nil {
+		btn.OnClick(func() {
+			if fn := capsule.Peek().OnClick; fn != nil {
+				fn()
+			}
+		})
 	}
-	if open || btn.Hovered() {
-		btn.Background(ThemeHover(c).Over(ThemeSurface(c)))
-	} else {
-		btn.Background(ThemeSurface(c))
-	}
-	if capsule.OnClick != nil {
-		btn.OnClick(capsule.OnClick)
-	}
-	scale := motionPressScale(c, btn, "button-press-scale", true && btn.Pressed())
-	btn.Scale(scale, scale)
 	btn.Children(func() {
-		ui.Row(c.Key(capsule.Key + "-content")).
-			Gap(composerCapsuleGap).
-			AlignItems(ui.Center).
+		composerFloatingOverlay(initial.Key+"-hover", composerCapsuleRadius, func() bool {
+			openSig := openSigMemo.Get()
+			return openSig != nil && openSig.Get()
+		})
+		ui.Row().Key(initial.Key+"-content").
+			Style(style.Gap(composerCapsuleGap), style.Align(style.Center)).
 			Children(func() {
-				if capsule.Live {
-					renderComposerCapsuleLiveDot(c, capsule)
-				} else if capsule.Icon != nil {
-					ui.Icon(c, capsule.Icon).
-						Size(composerCapsuleIconSize, composerCapsuleIconSize).
-						TextColor(ThemeSecondaryText(c)).
-						Shrink(0)
-				}
-				ui.Text(c, capsule.Text).
-					FontSize(uiFont(TypeFootnote)).
-					TextColor(ThemePrimaryText(c)).
-					SingleLine()
-				if capsule.OnDismiss != nil {
-					renderComposerCapsuleDismiss(c, capsule)
-				}
+				ui.Show(liveMemo.Get, func() {
+					renderComposerCapsuleLiveDotByKey(initial.Key)
+				}, func() {
+					if initial.Icon != nil {
+						ui.Icon(initial.Icon).
+							Style(style.Width(composerCapsuleIconSize), style.Height(composerCapsuleIconSize), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
+					}
+				})
+				textStyle := style.Of(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.Text), style.SingleLine(true))
+				hasTick := capsule.Select(func(c *composerCapsule) bool { return c.TextTick != nil })
+				hasTextFunc := capsule.Select(func(c *composerCapsule) bool { return c.TextFunc != nil })
+				staticText := capsule.Select(func(c *composerCapsule) string { return c.Text })
+				ui.Show(hasTick.Get, func() {
+					tick := timelineSecond(ui.Current())
+					ui.Text(func() string {
+						cur := capsule.Get()
+						if cur.TextTick != nil {
+							return cur.TextTick(tick.Get())
+						}
+						return cur.Text
+					}).Style(textStyle)
+				}, func() {
+					ui.Text(func() string {
+						if hasTextFunc.Get() {
+							return capsule.Get().TextFunc()
+						}
+						return staticText.Get()
+					}).Style(textStyle)
+				})
+				hasDismiss := capsule.Select(func(c *composerCapsule) bool { return c.OnDismiss != nil })
+				ui.Show(hasDismiss.Get, func() {
+					dismissLabel := capsule.Select(func(c *composerCapsule) string { return c.DismissLabel })
+					renderComposerCapsuleDismissStore(initial.Key, dismissLabel.Get, func() {
+						if fn := capsule.Peek().OnDismiss; fn != nil {
+							fn()
+						}
+					})
+				})
 			})
 	})
-	if capsule.PopoverOpen != nil && capsule.PopoverBody != nil && capsule.PopoverKey != "" {
-		appPopoverAbove(c.Key(capsule.PopoverKey), btn, capsule.PopoverOpen, capsule.PopoverDismiss, capsule.PopoverBody)
+	if initial.PopoverOpen != nil && initial.PopoverBody != nil && initial.PopoverKey != "" {
+		appPopoverAbove(btn, initial.PopoverOpen, func() {
+			if fn := capsule.Peek().PopoverDismiss; fn != nil {
+				fn()
+			}
+		}, func() {
+			if fn := capsule.Peek().PopoverBody; fn != nil {
+				fn()
+			}
+		})
 	}
 }
 
-// renderComposerCapsuleLiveDot 以派发占位胶囊的三角波重绘圆点，不重建视图。
-func renderComposerCapsuleLiveDot(c *ui.Context, capsule composerCapsule) {
-	color := ThemeAccent(c)
-	ui.Box(c.Key(capsule.Key+"-live-dot")).
-		Size(composerCapsuleLiveDotSize, composerCapsuleLiveDotSize).
-		Radius(RadiusPill).
-		Draw(func(p *ui.Painter, r ui.Rect) {
-			pulse := 1.0
-			if !reduceMotion(c) {
-				pulse = swarmDispatchPulseAlpha(p.Now())
-				p.After(swarmDispatchPulsePeriod / swarmDispatchPulseSteps)
-			}
-			p.Fill(r, color.Alpha(float32(pulse)), r.H/2)
-		})
+// renderComposerCapsuleLiveDotByKey 以派发占位胶囊的三角波重绘圆点，不重建视图。
+func renderComposerCapsuleLiveDotByKey(key string) {
+	dot := ui.Box().Key(key+"-live-dot").
+		Style(style.Width(composerCapsuleLiveDotSize), style.Height(composerCapsuleLiveDotSize), style.Radius(RadiusPill))
+	ui.Effect(func() {
+		_ = reduceMotion()
+		ThemeAccent()
+		dot.Repaint()
+	})
+	dot.Draw(func(p *ui.Painter, r ui.Rect) {
+		color := ui.Untrack(ThemeAccent)
+		pulse := 1.0
+		if !reduceMotionPeek() && !p.ReduceMotion() {
+			pulse = swarmDispatchPulseAlpha(p.Now())
+			p.AnimationFrameRate(float32(swarmDispatchPulseSteps) / float32(swarmDispatchPulsePeriod.Seconds()))
+		}
+		p.Fill(r, color.Alpha(float32(pulse)), r.H/2)
+	})
 }
 
-// renderComposerCapsuleDismiss 渲染胶囊尾随的关闭按钮：点击只关闭胶囊本身。
+// renderComposerCapsuleDismissStore 渲染胶囊尾随的关闭按钮：点击只关闭胶囊本身。
 // 框架按命中链最内层的可交互元素派发点击，所以点关闭不会同时触发胶囊主体的点击。
-func renderComposerCapsuleDismiss(c *ui.Context, capsule composerCapsule) {
-	closeBtn := ui.ButtonBase(c.Key(capsule.Key+"-dismiss")).
-		Label(capsule.DismissLabel).
-		Size(composerCapsuleDismissSize, composerCapsuleDismissSize).
-		Radius(RadiusPill).
-		Background(ui.Transparent).
-		OnClick(capsule.OnDismiss)
-	composerHoverBg(c, closeBtn, closeBtn.Hovered())
-	scale := motionPressScale(c, closeBtn, "button-press-scale", true && closeBtn.Pressed())
-	closeBtn.Scale(scale, scale)
+func renderComposerCapsuleDismissStore(key string, dismissLabel func() string, onDismiss func()) {
+	var closeBtn ui.Element
+	closeBtn = ui.ButtonBase().Key(key + "-dismiss").
+		Label(dismissLabel).
+		OnClick(onDismiss)
+	closeBtn.Style(style.Width(composerCapsuleDismissSize), style.Height(composerCapsuleDismissSize), style.Radius(RadiusPill), composerHoverBgStyle(false, false), composerPressStyle(true))
 	closeBtn.Children(func() {
-		ui.Icon(c, IconX()).
-			Size(composerCapsuleIconSize, composerCapsuleIconSize).
-			TextColor(ThemeSecondaryText(c))
+		ui.Icon(IconX()).
+			Style(style.Width(composerCapsuleIconSize), style.Height(composerCapsuleIconSize), style.TextColor(style.Palette.TextMuted))
 	})
 }
 
 // composerCapsules 收集本帧要显示的胶囊，排序固定为状态类（后台任务、继续提示）
 // 在左、内容类（运行中改动）在右。待办进度不在胶囊行里，见 renderComposerPlanBar。
-func composerCapsules(c *ui.Context, s *chatState, threadID string, continueKind continuePillKind, lastMessageID string, isRunning, isEditing, hasContent bool) []composerCapsule {
+func composerCapsules(s *chatState, threadID string, continueKind continuePillKind, lastMessageID string, isRunning, isEditing, hasContent bool) []composerCapsule {
+	return composerCapsulesWithTick(ui.Current(), s, threadID, continueKind, lastMessageID, isRunning, isEditing, hasContent, true)
+}
+
+func composerCapsulesForKey(s *chatState, threadID string, continueKind continuePillKind, lastMessageID string, isRunning, isEditing, hasContent bool) []composerCapsule {
+	return composerCapsulesWithTick(ui.Current(), s, threadID, continueKind, lastMessageID, isRunning, isEditing, hasContent, false)
+}
+
+func composerCapsulesForKeyWithContext(c *ui.Context, s *chatState, threadID string, continueKind continuePillKind, lastMessageID string, isRunning, isEditing, hasContent bool) []composerCapsule {
+	return composerCapsulesWithTick(c, s, threadID, continueKind, lastMessageID, isRunning, isEditing, hasContent, false)
+}
+
+func composerCapsulesWithTick(c *ui.Context, s *chatState, threadID string, continueKind continuePillKind, lastMessageID string, isRunning, isEditing, hasContent, attachTick bool) []composerCapsule {
 	var capsules []composerCapsule
-	if capsule, ok := composerBackgroundTasksCapsule(c, s, threadID); ok {
+	if capsule, ok := composerBackgroundTasksCapsuleWith(c, s, threadID, attachTick); ok {
 		capsules = append(capsules, capsule)
 	}
 	if capsule, ok := composerContinueCapsule(s, threadID, continueKind, lastMessageID, isRunning, isEditing, hasContent); ok {
@@ -216,10 +286,15 @@ func composerPlanView(s *chatState, threadID string) (planPillView, bool) {
 // 仍在跑的命令或运行中的子智能体时显示，正文是「最早任务名 · 计时 +N」，点击在胶囊上弹出浮层列出各项。
 // 胶囊是实时状态胶囊：强调色描边加脉动圆点，计时每秒刷新；后台项清空后胶囊消失并收起浮层。
 func composerBackgroundTasksCapsule(c *ui.Context, s *chatState, threadID string) (composerCapsule, bool) {
+	return composerBackgroundTasksCapsuleWith(c, s, threadID, c != nil)
+}
+
+func composerBackgroundTasksCapsuleWith(c *ui.Context, s *chatState, threadID string, attachTick bool) (composerCapsule, bool) {
 	// 浮动面板里的子代理输入框空间太小，不显示后台任务胶囊。
 	if s == nil || s.embeddedBee {
 		return composerCapsule{}, false
 	}
+	var resetSig *ui.Signal[bool]
 	s.mu.Lock()
 	if s.composerView.backgroundTaskThread != threadID {
 		s.composerView.backgroundTaskThread = threadID
@@ -227,48 +302,61 @@ func composerBackgroundTasksCapsule(c *ui.Context, s *chatState, threadID string
 		s.composerView.backgroundTaskGeneration++
 		s.composerView.backgroundTaskStopped = nil
 		s.composerView.backgroundTasksOpen = false
+		resetSig = s.composerView.backgroundTasksOpenSig
 	}
 	s.mu.Unlock()
+	syncCloseBackgroundTasksSignal(s, c, resetSig)
 	data := backgroundTasksFor(s, threadID)
 	if data.empty() {
 		// 胶囊消失（跑完或换会话）时同步收起浮层，避免下次出现时突然弹开。
-		closeBackgroundTasks(s)
+		closeBackgroundTasks(s, c)
 		return composerCapsule{}, false
-	}
-	// 测试会传 nil：此时按 time.Now() 算计时，也不请求下一帧。
-	now := time.Now()
-	if c != nil {
-		now = c.Now()
 	}
 	name, start, ok := data.lead()
 	hasStart := ok && !start.IsZero()
+	more := data.total() - 1
+	// 测试传 nil 时在 Text 里算出实际耗时；UI 渲染时将秒级计时下沉到 TextFunc，保持 Text/指纹稳定。
 	var elapsed time.Duration
+	if hasStart && c == nil {
+		elapsed = time.Now().Sub(start)
+	}
+	text := backgroundTasksStatusText(name, elapsed, hasStart, more)
+	var textFunc func() string
+	var textTick func(time.Time) string
 	if hasStart {
-		elapsed = now.Sub(start)
-		if c != nil {
-			// 计时每秒刷新一次，与浮层里后台任务行的时长口径一致。
-			afterNextSecond(c)
+		if attachTick && c != nil {
+			tick := timelineSecond(c)
+			textFunc = func() string {
+				return backgroundTasksStatusText(name, max(0, tick.Get().Sub(start)), true, more)
+			}
+		} else if c != nil {
+			// Memo/ForStore 计算列表时不创建定时器，把按秒刷新交给挂载后的胶囊项。
+			textTick = func(now time.Time) string {
+				return backgroundTasksStatusText(name, max(0, now.Sub(start)), true, more)
+			}
 		}
 	}
+	openSig := s.composerView.backgroundTasksOpenSignal()
 	return composerCapsule{
-		Key:     "composer-background-tasks-pill",
-		Label:   data.title(),
-		Tooltip: backgroundTasksTooltipSuffix(),
-		Live:    true,
-		Text:    backgroundTasksStatusText(name, elapsed, hasStart, data.total()-1),
+		Key:      "composer-background-tasks-pill",
+		Label:    data.title(),
+		Tooltip:  backgroundTasksTooltipSuffix(),
+		Live:     true,
+		Text:     text,
+		TextFunc: textFunc,
+		TextTick: textTick,
 		OnClick: func() {
-			if s.composerView.backgroundTasksOpen {
-				closeBackgroundTasks(s)
-			} else {
-				s.composerView.backgroundTasksOpen = true
-			}
+			togglePopoverOpen(openSig)
+			s.mu.Lock()
+			s.composerView.backgroundTasksOpen = openSig.Peek()
+			s.mu.Unlock()
 		},
 		PopoverKey:     "composer-background-tasks-popover",
-		PopoverOpen:    &s.composerView.backgroundTasksOpen,
-		PopoverDismiss: func() { closeBackgroundTasks(s) },
+		PopoverOpen:    openSig,
+		PopoverDismiss: func() { closeBackgroundTasks(s, c) },
 		PopoverBody: func() {
-			renderBackgroundTasksPanel(c, s, "background-tasks-panel", data, func() {
-				closeBackgroundTasks(s)
+			renderBackgroundTasksPanel(s, "background-tasks-panel", data, func() {
+				closeBackgroundTasks(s, c)
 			})
 		},
 	}, true

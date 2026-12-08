@@ -6,9 +6,12 @@ import (
 	"strings"
 	"sync/atomic"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/locale"
 )
+
+const stewardDecisionRemoteIconSize float32 = 12
 
 type stewardDecisionOption struct {
 	Key  string `json:"key"`
@@ -94,7 +97,7 @@ func (s *chatState) answerStewardDecision(id, answer string) {
 	}
 	st.decisionErrors[id] = stewardDecisionSubmitting + answer
 	st.mu.Unlock()
-	s.invalidate()
+	s.invalidateStewardDecisions()
 	go func() {
 		err := client.AnswerStewardDecision(context.Background(), id, answer)
 		st.mu.Lock()
@@ -104,7 +107,7 @@ func (s *chatState) answerStewardDecision(id, answer string) {
 			delete(st.decisionErrors, id)
 		}
 		st.mu.Unlock()
-		s.invalidate()
+		s.invalidateStewardDecisions()
 	}()
 }
 
@@ -182,126 +185,212 @@ func (s *chatState) stewardDecisionState(decision stewardDecision) (res stewardD
 	return res, lastInteractiveID, draftEmpty
 }
 
-func renderStewardDecisionCard(c *ui.Context, s *chatState, m Message) ui.Element {
+func renderStewardDecisionCard(s *chatState, m Message) ui.Element {
+	if s != nil {
+		s.bindUIContext(ui.Current())
+	}
 	decision, ok := parseStewardDecision(m.Text)
 	if !ok {
-		return renderStewardReply(c, s, m)
+		return renderStewardReply(s, m)
 	}
-	res, lastInteractiveID, draftEmpty := s.stewardDecisionState(decision)
-	result, remote, answered := res.text, res.remote, res.answered
 	st := getStewardOpenState(s)
-	st.mu.Lock()
-	answerError := st.decisionErrors[decision.ID]
-	st.mu.Unlock()
-	submitting := strings.HasPrefix(answerError, stewardDecisionSubmitting)
-	selected := strings.TrimPrefix(answerError, stewardDecisionSubmitting)
-	if submitting {
-		answerError = ""
+	readState := func() (res stewardDecisionCachedResult, lastInteractiveID string, draftEmpty bool, submitting bool, selected string, answerError string) {
+		if s != nil {
+			_ = stewardStateSignal(s).Get()
+			_ = s.timelineSignal().Get().messagesRev
+			_ = s.composerInputSignal().Get().draft
+		}
+		res, lastInteractiveID, draftEmpty = s.stewardDecisionState(decision)
+		st.mu.Lock()
+		rawErr := st.decisionErrors[decision.ID]
+		st.mu.Unlock()
+		submitting = strings.HasPrefix(rawErr, stewardDecisionSubmitting)
+		selected = strings.TrimPrefix(rawErr, stewardDecisionSubmitting)
+		if !submitting {
+			answerError = rawErr
+		}
+		return
 	}
-	if !answered && !submitting && draftEmpty && lastInteractiveID == m.ID {
+	ui.Show(func() bool {
+		res, lastInteractiveID, draftEmpty, submitting, _, _ := readState()
+		return !res.answered && !submitting && draftEmpty && lastInteractiveID == m.ID
+	}, func() {
 		for key := ui.Key1; key <= ui.Key9; key++ {
-			if answer, valid := stewardDecisionShortcut(key, decision.Options); valid && c.Shortcut(0, key) {
-				s.answerStewardDecision(decision.ID, answer)
+			key := key
+			if answer, valid := stewardDecisionShortcut(key, decision.Options); valid {
+				ui.Shortcut(0, key, func() {
+					res, lastInteractiveID, draftEmpty := s.stewardDecisionState(decision)
+					st.mu.Lock()
+					rawErr := st.decisionErrors[decision.ID]
+					st.mu.Unlock()
+					submitting := strings.HasPrefix(rawErr, stewardDecisionSubmitting)
+					if !res.answered && !submitting && draftEmpty && lastInteractiveID == m.ID {
+						s.answerStewardDecision(decision.ID, answer)
+					}
+				})
 			}
 		}
-	}
+	})
 
-	accent := ThemeAccent(c)
-	card := ui.Column(c.Key("steward-decision-" + m.ID)).FillWidth().
-		MaxWidth(timelineContentMaxWidth(s)).AlignSelf(ui.Center).Radius(RadiusLG).
-		Background(accent.Alpha(0.06).Over(ThemeSurface(c))).Padding(Space5).Gap(Space3)
-	target := float32(0)
-	if answered {
-		target = 1
-	}
-	state := card.AnimateTo("answered", target, ui.Animation{Duration: animateDuration(c, DurFast)})
-	card.Border(Hairline, accent.Alpha(0.25).Mix(ThemeBorder(c), state))
+	answeredBorder := motionAnimateTo(func() float32 {
+		res, _, _, _, _, _ := readState()
+		if res.answered {
+			return 1
+		}
+		return 0
+	}, DurFast, EaseOut)
+
+	card := ui.Column().Key("steward-decision-"+m.ID).Style(
+		style.Width(style.Fill),
+		style.MaxWidth(timelineContentMaxWidth(s)),
+		style.AlignSelf(style.Center),
+		style.Radius(RadiusLG),
+		style.Background(func() style.Color {
+			return buttonOverlay(ThemeSurface(), ThemeAccent().Alpha(0.06))
+		}),
+		style.Padding(Space5),
+		style.Gap(Space3),
+		style.BorderWidth(Hairline),
+		style.BorderColor(func() style.Color {
+			return ThemeAccent().Alpha(0.25).Mix(ThemeBorder(), answeredBorder.Get())
+		}),
+	)
 	return card.Children(func() {
-		ui.Row(c.Key("steward-decision-title-" + m.ID)).FillWidth().Gap(Space2).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, decision.ID).FontSize(scaledFont(TypeBody)).TextColor(ThemeSecondaryText(c))
-			ui.Text(c, decision.Question).FontSize(scaledFont(TypeBody)).TextColor(ThemePrimaryText(c)).Grow(1).Wrap().Shrink(1).MinWidth(0)
+		ui.Row().Key("steward-decision-title-"+m.ID).Style(style.Width(style.Fill), style.Gap(Space2), style.Align(style.Center)).Children(func() {
+			ui.Text(decision.ID).Style(style.FontSize(scaledFontBind(TypeBody)), style.TextColor(style.Palette.TextMuted))
+			ui.Text(decision.Question).Style(style.FontSize(scaledFontBind(TypeBody)), style.TextColor(style.Palette.Text), style.Grow(1), style.MinWidth(0))
 			if decision.Task != "" {
 				if decision.TaskID != "" {
-					btn := ui.ButtonBase(c.Key("steward-decision-task-" + m.ID)).Label(decision.Task).Radius(RadiusSM).Shrink(1).MinWidth(0).
+					btn := ui.ButtonBase().Key("steward-decision-task-"+m.ID).Label(decision.Task).
+						Group().
+						Style(
+							style.Radius(RadiusSM),
+							style.MinWidth(0),
+							style.Hover(style.Background(style.Palette.Text.Alpha(0.08))),
+							composerPressStyle(true),
+						).
 						OnClick(func() {
 							openStewardTaskDetail(s, KanbanTask{ID: decision.TaskID, Title: decision.Task, ThreadID: decision.Thread})
 						})
-					focusRing(c, btn)
-					scale := motionPressScale(c, btn, "button-press-scale", btn.Pressed())
-					btn.Scale(scale, scale)
-					color := ThemeSecondaryText(c)
-					if btn.Hovered() {
-						color = ThemePrimaryText(c)
-						btn.Background(ThemeHover(c))
-					}
+					focusRing(btn)
 					btn.Children(func() {
-						taskText := ui.Text(c, decision.Task).FontSize(scaledFont(TypeCaption)).TextColor(color).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
-						if taskText.Truncated() {
-							taskText.Tooltip(decision.Task)
-						}
+						ui.Text(decision.Task).Style(
+							style.FontSize(scaledFontBind(TypeCaption)),
+							style.TextColor(style.Palette.TextMuted),
+							style.GroupHover(style.TextColor(style.Palette.Text)),
+							style.SingleLine(true),
+							style.Ellipsis("…"),
+							style.MinWidth(0),
+						).TooltipTruncated()
 					})
 				} else {
-					ui.Text(c, decision.Task).FontSize(scaledFont(TypeCaption)).TextColor(ThemeSecondaryText(c)).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+					ui.Text(decision.Task).Style(style.FontSize(scaledFontBind(TypeCaption)), style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.Ellipsis("…"), style.MinWidth(0))
 				}
 			}
 		})
-		if answered {
-			ui.Row(c.Key("steward-decision-result-" + m.ID)).Gap(Space2).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, result).FontSize(scaledFont(TypeBody)).TextColor(ThemeSecondaryText(c))
-				if remote {
-					ui.Icon(c, IconSmartphone()).Size(12, 12).TextColor(ThemeSecondaryText(c)).Tooltip(locale.T("tlStewardDecisionRemoteTooltip"))
-				}
-			})
-			return
+		isAnswered := func() bool {
+			res, _, _, _, _, _ := readState()
+			return res.answered
 		}
-		if answerError != "" {
-			ui.Text(c, answerError).FontSize(scaledFont(TypeBody)).TextColor(ThemeDanger(c)).FillWidth().Wrap()
-		}
-		for _, option := range decision.Options {
-			option := option
-			label := option.Key + " " + option.Text
-			btn := ui.ButtonBase(c.Key("steward-decision-option-"+m.ID+"-"+option.Key)).
-				Label(label).Disabled(submitting).FillWidth().Padding(Space2, Space3).Radius(RadiusSM).
-				Border(Hairline, ThemeBorder(c)).OnClick(func() {
-				s.answerStewardDecision(decision.ID, option.Key)
-			})
-			focusRing(c, btn)
-			pressed := float32(0)
-			if !submitting && btn.Pressed() {
-				pressed = 1
-			}
-			press := btn.AnimateTo("press", pressed, ui.Animation{Duration: animateDuration(c, DurFast)})
-			bg := ThemeSurface(c)
-			if !submitting && btn.Hovered() {
-				bg = ThemeHover(c)
-			}
-			fg := ThemePrimaryText(c)
-			if submitting {
-				fg = ThemeTertiaryText(c)
-			}
-			btn.Background(bg.Mix(ThemeHover(c), press)).Children(func() {
-				ui.Row(c.Key("steward-decision-option-row-" + m.ID + "-" + option.Key)).FillWidth().Gap(Space2).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, label).FontSize(scaledFont(TypeBody)).TextColor(fg).Grow(1).Wrap().Shrink(1).MinWidth(0)
-					if submitting && option.Key == selected {
-						LoadingIndicator(c, nil, "", IconSM)
-					} else if option.Key == decision.Recommended {
-						renderRecommendedBadge(c, "steward-decision-recommended-"+m.ID+"-"+option.Key)
+		ui.Show(isAnswered, func() {
+			ui.Dynamic(func() {
+				res, _, _, _, _, _ := readState()
+				ui.Row().Key("steward-decision-result-"+m.ID).Style(style.Gap(Space2), style.Align(style.Center)).Children(func() {
+					ui.Text(res.text).Style(style.FontSize(scaledFontBind(TypeBody)), style.TextColor(style.Palette.TextMuted))
+					if res.remote {
+						ui.Icon(IconSmartphone()).Style(style.Width(stewardDecisionRemoteIconSize), style.Height(stewardDecisionRemoteIconSize), style.TextColor(style.Palette.TextMuted)).Tooltip(locale.T("tlStewardDecisionRemoteTooltip"))
 					}
 				})
 			})
-		}
-		ui.Row(c.Key("steward-decision-actions-" + m.ID)).Gap(Space2).Children(func() {
-			Button(c, ButtonProps{Key: "steward-decision-ignore-" + m.ID, Text: locale.T("tlStewardDecisionIgnore"), Disabled: submitting, Loading: submitting && selected == "忽略", Variant: ButtonSecondary, Size: ControlMD, OnClick: func() {
-				s.answerStewardDecision(decision.ID, "忽略")
-			}})
-			Button(c, ButtonProps{Key: "steward-decision-other-" + m.ID, Text: locale.T("tlStewardDecisionOther"), Disabled: submitting, Variant: ButtonSecondary, Size: ControlMD, OnClick: func() {
-				s.mu.Lock()
-				s.draft = stewardDecisionDraft(s.draft, decision.ID)
-				s.composerFocusRequest = true
-				s.completionCaretToEnd = true
-				s.mu.Unlock()
-				s.invalidate()
-			}})
+		}, func() {
+			ui.Show(func() bool {
+				_, _, _, _, _, answerError := readState()
+				return answerError != ""
+			}, func() {
+				ui.Text(func() string {
+					_, _, _, _, _, answerError := readState()
+					return answerError
+				}).Style(style.FontSize(scaledFontBind(TypeBody)), style.TextColor(style.Palette.Danger), style.Width(style.Fill))
+			})
+			isSubmitting := func() bool {
+				_, _, _, submitting, _, _ := readState()
+				return submitting
+			}
+			for _, option := range decision.Options {
+				option := option
+				label := option.Key + " " + option.Text
+				notSubmitting := func() bool { return !isSubmitting() }
+				btn := ui.ButtonBase().Key("steward-decision-option-"+m.ID+"-"+option.Key).
+					Label(label).Disabled(isSubmitting).
+					Style(
+						style.Width(style.Fill),
+						style.Padding(Space2, Space3),
+						style.Radius(RadiusSM),
+						style.BorderWidth(Hairline),
+						style.BorderColor(style.Palette.Border),
+						style.Background(style.Palette.Surface),
+						style.TextColor(func() style.Color {
+							if isSubmitting() {
+								return ThemeTertiaryText()
+							}
+							return ThemePrimaryText()
+						}),
+						style.When(notSubmitting,
+							style.Hover(style.Background(style.Palette.Text.Alpha(0.08))),
+							style.Pressed(style.Background(style.Palette.Text.Alpha(0.08))),
+						),
+						motionFeedback(),
+					).
+					OnClick(func() {
+						s.answerStewardDecision(decision.ID, option.Key)
+					})
+				focusRing(btn)
+				btn.Children(func() {
+					ui.Row().Key("steward-decision-option-row-"+m.ID+"-"+option.Key).Style(style.Width(style.Fill), style.Gap(Space2), style.Align(style.Center)).Children(func() {
+						ui.Text(label).Style(style.FontSize(scaledFontBind(TypeBody)), style.Grow(1), style.MinWidth(0))
+						ui.Dynamic(func() {
+							_, _, _, submitting, selected, _ := readState()
+							if submitting && option.Key == selected {
+								LoadingIndicator(nil, "", IconSM)
+							} else if option.Key == decision.Recommended {
+								renderRecommendedBadge("steward-decision-recommended-" + m.ID + "-" + option.Key)
+							}
+						})
+					})
+				})
+			}
+			ui.Row().Key("steward-decision-actions-" + m.ID).Style(style.Gap(Space2)).Children(func() {
+				Button(ButtonProps{
+					Key:      "steward-decision-ignore-" + m.ID,
+					Text:     locale.T("tlStewardDecisionIgnore"),
+					Disabled: isSubmitting,
+					Loading: func() bool {
+						_, _, _, submitting, selected, _ := readState()
+						return submitting && selected == "忽略"
+					},
+					Variant: ButtonSecondary,
+					Size:    ControlMD,
+					OnClick: func() {
+						s.answerStewardDecision(decision.ID, "忽略")
+					},
+				})
+				Button(ButtonProps{
+					Key:      "steward-decision-other-" + m.ID,
+					Text:     locale.T("tlStewardDecisionOther"),
+					Disabled: isSubmitting,
+					Variant:  ButtonSecondary,
+					Size:     ControlMD,
+					OnClick: func() {
+						s.mu.Lock()
+						s.draft = stewardDecisionDraft(s.draft, decision.ID)
+						s.composerFocusRequest = true
+						s.completionCaretToEnd = true
+						s.mu.Unlock()
+						s.publishComposerInput()
+						invalidateStewardState(s)
+					},
+				})
+			})
 		})
 	})
 }

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/i18n"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/config"
 	"mcode/internal/locale"
@@ -346,41 +347,33 @@ func archiveDeleteAllResultText(deleted int, failed []string) string {
 }
 
 // renderArchiveOpError 在「已归档会话」区块内展示单条写操作的失败原因（S-109）。
-func renderArchiveOpError(c *ui.Context, msg string) {
-	ui.Row(c.Key("row-archive-op-error")).
-		Padding(Space3, Space5).
-		Gap(Space2).
-		AlignItems(ui.Center).
+func renderArchiveOpError(msg string) {
+	ui.Row().Key("row-archive-op-error").
+		Style(s.Padding(Space3, Space5), s.Gap(Space2), s.Align(s.Center)).
 		Children(func() {
-			ui.Icon(c, IconOctagonAlert()).Size(IconSM, IconSM).TextColor(ThemeDanger(c))
-			ui.Text(c, msg).
-				FontSize(uiFont(TypeFootnote)).
-				TextColor(ThemeDanger(c)).
-				Grow(1)
+			ui.Icon(IconOctagonAlert()).Style(s.Width(IconSM), s.Height(IconSM), s.TextColor(s.Palette.Danger))
+			ui.Text(msg).
+				Style(s.FontSize(uiFontBind(TypeFootnote)), s.TextColor(s.Palette.Danger), s.Grow(1))
 		})
 }
 
 // renderArchiveDeleteAllResult 渲染「全部删除」的结果汇总与逐条失败原因。
-func renderArchiveDeleteAllResult(c *ui.Context, text string, deleted int, failed []string) {
-	color := ThemeSuccess(c)
+func renderArchiveDeleteAllResult(text string, deleted int, failed []string) {
+	color := s.Palette.Success
 	switch {
 	case deleted == 0 && len(failed) > 0:
-		color = ThemeDanger(c)
+		color = s.Palette.Danger
 	case len(failed) > 0:
-		color = ThemeWarning(c)
+		color = s.Palette.Warning
 	}
-	ui.Column(c.Key("row-archive-delete-all-result")).
-		Padding(Space3, Space5).
-		Gap(Space1).
+	ui.Column().Key("row-archive-delete-all-result").
+		Style(s.Padding(Space3, Space5), s.Gap(Space1)).
 		Children(func() {
-			ui.Text(c, text).
-				FontSize(uiFont(TypeFootnote)).
-				FontWeight(500).
-				TextColor(color)
+			ui.Text(text).
+				Style(s.FontSize(uiFontBind(TypeFootnote)), s.FontWeight(500), s.TextColor(color))
 			for _, line := range failed {
-				ui.Text(c, line).
-					FontSize(uiFont(TypeCaption)).
-					TextColor(ThemeDanger(c))
+				ui.Text(line).
+					Style(s.FontSize(uiFontBind(TypeCaption)), s.TextColor(s.Palette.Danger))
 			}
 		})
 }
@@ -540,35 +533,35 @@ func requestArchiveBulkDelete(st *SettingsState) {
 }
 
 // renderArchiveThreadRow 渲染一条归档会话：小号灰字归档时间 + 多选 + 恢复 + 删除。
-func renderArchiveThreadRow(c *ui.Context, st *SettingsState, client Client, th Thread, picked map[string]bool, busy string) {
-	ui.Row(c.Key("row-archive-actions-" + th.ID)).Gap(Space3).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, th.UpdatedAt.Local().Format("2006-01-02 15:04")).
-			FontSize(uiFont(TypeCaption)).
-			TextColor(ThemeSecondaryText(c)).
-			SingleLine()
+func renderArchiveThreadRow(st *SettingsState, client Client, th Thread, picked map[string]bool, busy string) {
+	ui.Row().Key("row-archive-actions-"+th.ID).Style(s.Gap(Space3), s.Align(s.Center)).Children(func() {
+		ui.Text(th.UpdatedAt.Local().Format("2006-01-02 15:04")).
+			Style(s.FontSize(uiFontBind(TypeCaption)), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
 
 		// 行首复选框：勾选状态存在 picked 里，批量操作失败项会保持勾选。
-		checked := picked[th.ID]
-		cb := ui.Checkbox(c.Key("archive-check-"+th.ID), &checked, "").
+		checkedSig := ui.NewSignal(picked[th.ID])
+		ui.Checkbox(checkedSig, "").Key("archive-check-" + th.ID).
 			Label("archive-check-" + th.ID)
-		if cb.Changed() {
-			setArchivePicked(st, th.ID, checked)
-		}
+		watchChange(checkedSig.Get, func(next, _ bool) {
+			setArchivePicked(st, th.ID, next)
+		})
 
-		Button(c.Key("btn-restore-"+th.ID), ButtonOpts{
+		Button(ButtonOpts{
+			Key:      "btn-archive-restore-" + th.ID,
 			Text:     locale.T("setExtRestoreBtn"),
-			Disabled: busy != "",
-			Loading:  busy == archiveBulkRestore,
+			Disabled: func() bool { return busy != "" },
+			Loading:  func() bool { return busy == archiveBulkRestore },
 			Label:    locale.T("setExtRestoreChatA11y", "title", th.Title),
 			Variant:  ButtonSecondary,
 			Size:     ControlMD,
 			OnClick:  func() { restoreArchivedThread(st, client, th) },
 		})
 
-		Button(c.Key("btn-delete-"+th.ID), ButtonOpts{
+		Button(ButtonOpts{
+			Key:      "btn-archive-delete-" + th.ID,
 			Text:     locale.T("commonDelete"),
-			Disabled: busy != "",
-			Loading:  busy == archiveBulkDelete,
+			Disabled: func() bool { return busy != "" },
+			Loading:  func() bool { return busy == archiveBulkDelete },
 			Label:    locale.T("setExtDeleteChatA11y", "title", th.Title),
 			Variant:  ButtonDanger,
 			Size:     ControlMD,
@@ -578,20 +571,28 @@ func renderArchiveThreadRow(c *ui.Context, st *SettingsState, client Client, th 
 }
 
 // renderPageArchive 渲染归档面板正文，只读 archivePageData 的快照。
-func renderPageArchive(c *ui.Context, st *SettingsState) {
-	view := archivePageData(st)
+func renderPageArchive(st *SettingsState) {
+	st.bindUI(ui.Current())
+	initialView := archivePageData(st)
 
 	// 页头与操作栏
-	ui.Row(c.Key("archive-header-row")).
-		Justify(ui.SpaceBetween).
-		AlignItems(ui.Center).
-		Margin(0, 0, Space3, 0).
+	ui.Row().Key("archive-header-row").
+		Style(s.Justify(s.SpaceBetween), s.Align(s.Center), s.Margin(0, 0, Space3, 0)).
 		Children(func() {
-			query := view.query
+			querySig := ui.NewSignal(initialView.query)
+			ui.Watch(func() string {
+				st.domainSignal(settingsDomainPage).Get()
+				globalArchiveState.mu.Lock()
+				q := globalArchiveState.query
+				globalArchiveState.mu.Unlock()
+				return q
+			}, func(q, _ string) {
+				querySig.Set(q)
+			})
 			// 搜索只过滤本地列表，不发请求；输入即过滤（不区分大小写）。
-			SearchField(c, TextFieldProps{
+			SearchField(TextFieldProps{
 				Key:         "archive-search",
-				Value:       &query,
+				Value:       querySig,
 				Placeholder: locale.T("setExtArchiveSearchPlaceholder"),
 				Label:       locale.T("setExtArchiveSearchA11y"),
 				Clearable:   true,
@@ -606,146 +607,216 @@ func renderPageArchive(c *ui.Context, st *SettingsState) {
 				},
 			})
 
-			if len(view.threads) > 0 {
-				Button(c.Key("btn-archive-delete-all"), ButtonOpts{
-					Icon:     IconTrash2(),
-					Text:     locale.T("setExtDeleteAll"),
-					Variant:  ButtonDanger,
-					Size:     ControlMD,
-					Disabled: view.deletingAll,
-					OnClick:  func() { requestArchiveDeleteAll(st) },
+			ui.Show(func() bool {
+				st.domainSignal(settingsDomainPage).Get()
+				return len(archivePageData(st).threads) > 0
+			}, func() {
+				Button(ButtonOpts{
+					Key:     "btn-archive-delete-all",
+					Icon:    IconTrash2(),
+					Text:    locale.T("setExtDeleteAll"),
+					Variant: ButtonDanger,
+					Size:    ControlMD,
+					Disabled: func() bool {
+						st.domainSignal(settingsDomainPage).Get()
+						return archivePageData(st).deletingAll
+					},
+					OnClick: func() { requestArchiveDeleteAll(st) },
 				})
+			})
+		})
+
+	viewMemo := ui.NewMemoFunc(func() archivePageView {
+		st.domainSignal(settingsDomainPage).Get()
+		return archivePageData(st)
+	}, nil)
+
+	renderSettingsSection("sec-archive-list", locale.T("setExtArchivedChats"), func() {
+		ui.Show(func() bool { return viewMemo.Get().deletingAll }, func() {
+			ui.Row().Key("row-archive-deleting-all").
+				Style(s.Padding(settingsCompactPadX, Space5), s.Gap(Space2), s.Align(s.Center)).
+				Children(func() {
+					LoadingIndicator(nil, locale.T("setExtArchiveDeletingAll"), IconSM)
+				})
+		})
+
+		ui.DynamicOn(func() string { return viewMemo.Get().opErr }, func(opErr string) {
+			if opErr != "" {
+				renderArchiveOpError(opErr)
 			}
 		})
 
-	renderSettingsSection(c, "sec-archive-list", locale.T("setExtArchivedChats"), func() {
-		if view.deletingAll {
-			ui.Row(c.Key("row-archive-deleting-all")).
-				Padding(settingsCompactPadX, Space5).
-				Gap(Space2).
-				AlignItems(ui.Center).
-				Children(func() {
-					LoadingIndicator(c, nil, locale.T("setExtArchiveDeletingAll"), IconSM)
-				})
-		}
+		ui.DynamicOn(func() string {
+			v := viewMemo.Get()
+			if v.deleteAllResult == "" {
+				return ""
+			}
+			return fmt.Sprintf("%s|%d|%d", v.deleteAllResult, v.deleteAllDeleted, len(v.deleteAllFailed))
+		}, func(k string) {
+			if k != "" {
+				v := viewMemo.Peek()
+				renderArchiveDeleteAllResult(v.deleteAllResult, v.deleteAllDeleted, v.deleteAllFailed)
+			}
+		})
 
-		if view.opErr != "" {
-			renderArchiveOpError(c, view.opErr)
-		}
+		ui.DynamicOn(func() string {
+			v := viewMemo.Get()
+			if v.bulkResult == "" {
+				return ""
+			}
+			return fmt.Sprintf("%s|%d", v.bulkResult, len(v.bulkFailed))
+		}, func(k string) {
+			if k != "" {
+				v := viewMemo.Peek()
+				renderArchiveBulkResult(v.bulkResult, v.bulkFailed)
+			}
+		})
 
-		if view.deleteAllResult != "" {
-			renderArchiveDeleteAllResult(c, view.deleteAllResult, view.deleteAllDeleted, view.deleteAllFailed)
-		}
+		bodyKey := ui.NewMemo(func() string {
+			view := viewMemo.Get()
+			var b strings.Builder
+			fmt.Fprintf(&b, "%t|%s|%d|%d|%d|%t|%s",
+				view.loaded, view.loadErr, len(view.threads), len(view.visible),
+				view.pickedCount, view.bulkRunning, view.bulkAction)
+			for _, g := range view.groups {
+				b.WriteByte('|')
+				b.WriteString(g.projectID)
+				for _, th := range g.threads {
+					b.WriteByte(':')
+					b.WriteString(th.ID)
+					if view.picked[th.ID] {
+						b.WriteString("*p")
+					}
+					if view.rowBusy[th.ID] != "" {
+						b.WriteString("*b:")
+						b.WriteString(view.rowBusy[th.ID])
+					}
+				}
+			}
+			return b.String()
+		})
 
-		if view.bulkResult != "" {
-			renderArchiveBulkResult(c, view.bulkResult, view.bulkFailed)
-		}
+		ui.DynamicOn(bodyKey.Get, func(_ string) {
+			view := viewMemo.Peek()
 
-		renderLoadError := func() {
-			ui.Row(c.Key("row-archive-load-error")).
-				Label("row-archive-load-error").
-				Padding(Space7, Space5).
-				Gap(settingsCompactPadX).
-				AlignItems(ui.Center).
-				Justify(ui.Center).
-				Children(func() {
-					ui.Text(c, locale.T("setExtLoadFailed", "err", view.loadErr)).
-						FontSize(uiFont(TypeFootnote)).
-						TextColor(ThemeDanger(c)).
-						SingleLine()
-					Button(c.Key("btn-archive-retry"), ButtonOpts{
-						Text:    locale.T("commonRetry"),
-						Label:   locale.T("setExtArchiveReloadA11y"),
-						Variant: ButtonSecondary,
-						Size:    ControlMD,
-						OnClick: func() { retryArchiveLoad(st) },
-					})
-				})
-		}
-
-		if !view.loaded {
-			if view.loadErr == "" {
-				ui.Row(c.Key("row-archive-loading")).
-					Padding(Space7, Space5).
-					Gap(Space3).
-					AlignItems(ui.Center).
-					Justify(ui.Center).
+			renderLoadError := func() {
+				ui.Row().Key("row-archive-load-error").
+					Label("row-archive-load-error").
+					Style(s.Padding(Space7, Space5), s.Gap(settingsCompactPadX), s.Align(s.Center), s.Justify(s.Center)).
 					Children(func() {
-						LoadingIndicator(c, nil, locale.T("commonLoading"), IconSM)
+						ui.Text(locale.T("setExtLoadFailed", "err", view.loadErr)).
+							Style(s.FontSize(uiFontBind(TypeFootnote)), s.TextColor(s.Palette.Danger), s.SingleLine(true))
+						Button(ButtonOpts{
+							Key:     "btn-archive-load-retry",
+							Text:    locale.T("commonRetry"),
+							Label:   locale.T("setExtArchiveReloadA11y"),
+							Variant: ButtonSecondary,
+							Size:    ControlMD,
+							OnClick: func() { retryArchiveLoad(st) },
+						})
 					})
-			} else {
+			}
+
+			if !view.loaded {
+				if view.loadErr == "" {
+					ui.Row().Key("row-archive-loading").
+						Style(s.Padding(Space7, Space5), s.Gap(Space3), s.Align(s.Center), s.Justify(s.Center)).
+						Children(func() {
+							LoadingIndicator(nil, locale.T("commonLoading"), IconSM)
+						})
+				} else {
+					renderLoadError()
+				}
+				return
+			}
+
+			if view.loadErr != "" {
 				renderLoadError()
 			}
-			return
-		}
 
-		if view.loadErr != "" {
-			renderLoadError()
-		}
-
-		if len(view.threads) == 0 {
-			EmptyState(c, EmptyStateProps{Key: "row-archive-empty", Icon: IconArchive(), Title: locale.T("setExtArchiveEmpty")}).Padding(Space7, Space5)
-			return
-		}
-
-		// 头部批量条：无论是否搜索都渲染，避免过滤后无法取消选择；无选中项时批量按钮禁用。
-		renderArchiveBulkBar(c, st, view.threads, view.pickedCount, view.bulkRunning, view.bulkAction, view.client)
-		if len(view.visible) == 0 {
-			renderArchiveNoMatch(c)
-			return
-		}
-
-		for _, group := range view.groups {
-			renderArchiveProjectGroupHeader(c, group.projectID, group.name, len(group.threads))
-			for idx, th := range group.threads {
-				if idx > 0 {
-					renderSettingsDivider(c, fmt.Sprintf("div-archive-%s", th.ID))
-				}
-
-				thVal := th
-				renderSettingsTreeSetting(c, st, setting{
-					ID:    "row-archive-" + thVal.ID,
-					Title: thVal.Title,
-					Control: custom(func(c *ui.Context, st *SettingsState) {
-						renderArchiveThreadRow(c, st, view.client, thVal, view.picked, view.rowBusy[thVal.ID])
-					}),
+			if len(view.threads) == 0 {
+				ui.Box().Style(s.Padding(Space7, Space5)).Children(func() {
+					EmptyState(EmptyStateProps{Key: "row-archive-empty", Icon: IconArchive(), Title: locale.T("setExtArchiveEmpty")})
 				})
+				return
 			}
-		}
+
+			// 头部批量条：无论是否搜索都渲染，避免过滤后无法取消选择；无选中项时批量按钮禁用。
+			renderArchiveBulkBar(st, view.threads, view.pickedCount, view.bulkRunning, view.bulkAction, view.client)
+			if len(view.visible) == 0 {
+				renderArchiveNoMatch()
+				return
+			}
+
+			for _, group := range view.groups {
+				renderArchiveProjectGroupHeader(group.projectID, group.name, len(group.threads))
+				for idx, th := range group.threads {
+					if idx > 0 {
+						renderSettingsDivider(fmt.Sprintf("div-archive-%s", th.ID))
+					}
+
+					thVal := th
+					renderSettingsTreeSetting(st, setting{
+						ID:    "row-archive-" + thVal.ID,
+						Title: thVal.Title,
+						Control: custom(func(st *SettingsState) {
+							renderArchiveThreadRow(st, view.client, thVal, view.picked, view.rowBusy[thVal.ID])
+						}),
+					})
+				}
+			}
+		})
 	})
 
 	// 弹窗确认
-	if view.deleteModalOpen && view.deleteTarget != nil {
-		renderArchiveDeleteModal(c, st, view.deleteTarget, &globalArchiveState.deleteModal)
-	}
-	if view.deleteAllModalOpen {
-		renderArchiveDeleteAllModal(c, st, &globalArchiveState.deleteAllModal, len(view.threads))
-	}
-	if view.bulkDeleteConfirm {
-		renderArchiveBulkDeleteModal(c, st, view.threads, view.picked)
-	}
+	ui.Show(func() bool {
+		v := viewMemo.Get()
+		return v.deleteModalOpen && v.deleteTarget != nil
+	}, func() {
+		renderArchiveDeleteModal(st, viewMemo.Peek().deleteTarget, &globalArchiveState.deleteModal)
+	})
+	ui.Show(func() bool { return viewMemo.Get().deleteAllModalOpen }, func() {
+		renderArchiveDeleteAllModal(st, &globalArchiveState.deleteAllModal, len(viewMemo.Peek().threads))
+	})
+	ui.Show(func() bool { return viewMemo.Get().bulkDeleteConfirm }, func() {
+		v := viewMemo.Peek()
+		renderArchiveBulkDeleteModal(st, v.threads, v.picked)
+	})
 }
 
 type autoDormantControl struct{}
 
-func (autoDormantControl) render(c *ui.Context, st *SettingsState, _ setting) {
-	renderAutoDormantControl(c, st)
+func (autoDormantControl) render(st *SettingsState, _ setting) {
+	renderAutoDormantControl(st)
 }
 
 func (autoDormantControl) reset(cfg *config.Config) {
 	cfg.Archive.SidebarAutoDormantDays = nil
 }
 
-func renderAutoDormantControl(c *ui.Context, st *SettingsState) {
-	days := st.cfg.Archive.AutoDormantDays()
+func renderAutoDormantControl(st *SettingsState) {
 	offLabel := locale.T("setExtOff")
 	options := []string{offLabel}
 	for _, d := range []int{1, 3, 7, 14, 30} {
 		options = append(options, locale.T("setExtDaysCount", "count", d))
 	}
-	curOpt := offLabel
+	readOpt := func() (int, string) {
+		st.domainSignal(settingsDomainPage).Get()
+		st.cfgMu.Lock()
+		days := st.cfg.Archive.AutoDormantDays()
+		st.cfgMu.Unlock()
+		if days > 0 {
+			return days, locale.T("setExtDaysCount", "count", days)
+		}
+		return 0, offLabel
+	}
+	var days int
+	var curOpt string
+	ui.Untrack(func() struct{} {
+		days, curOpt = readOpt()
+		return struct{}{}
+	})
 	if days > 0 {
-		curOpt = locale.T("setExtDaysCount", "count", days)
 		known := false
 		for _, opt := range options {
 			if opt == curOpt {
@@ -757,32 +828,44 @@ func renderAutoDormantControl(c *ui.Context, st *SettingsState) {
 			options = append(options, curOpt)
 		}
 	}
-	sel := ui.Select(c.Key("sel-auto-dormant-days"), &curOpt, options).
-		Label(locale.T("setExtAutoDormantA11y")).Width(settingsFieldWidth)
-	if sel.Changed() {
+	curSig := ui.NewSignal(curOpt)
+	ui.Watch(func() string {
+		_, opt := readOpt()
+		return opt
+	}, func(next, _ string) {
+		curSig.Set(next)
+	})
+	ui.Select(curSig, options).Key("sel-auto-dormant-days").
+		Label(locale.T("setExtAutoDormantA11y")).Style(s.Width(settingsFieldWidth))
+	ui.Watch(curSig.Get, func(next, _ string) {
 		val := 0
-		if curOpt != offLabel {
-			fmt.Sscanf(curOpt, "%d", &val)
+		if next != offLabel {
+			fmt.Sscanf(next, "%d", &val)
 		}
-		if val != days {
+		st.cfgMu.Lock()
+		curDays := st.cfg.Archive.AutoDormantDays()
+		st.cfgMu.Unlock()
+		if val != curDays {
 			commitSettingsControl(st, func(cfg *config.Config) {
 				cfg.Archive.SidebarAutoDormantDays = &val
 			})
 		}
-	}
+	})
 }
 
 // renderArchiveDeleteModal 渲染单个会话永久删除二次确认弹窗（统一确认组件，危险态）。
-func renderArchiveDeleteModal(c *ui.Context, st *SettingsState, target *Thread, open *bool) {
-	if target == nil || open == nil {
-		RenderConfirmDialog(c, ConfirmDialog{Key: modalDragArchiveDelete, Open: false})
+func renderArchiveDeleteModal(st *SettingsState, target *Thread, open *bool) {
+	if target == nil || open == nil || !*open {
+		modalDragReset(modalDragArchiveDelete)
 		return
 	}
+	openSig := ui.NewSignal(true)
 	desc := locale.T("setExtArchiveDeleteOneBody")
 	if title := target.Title; title != "" {
 		desc = locale.T("setExtArchiveDeleteNamedBody", "title", fmt.Sprintf("%q", title))
 	}
 	closeModal := func() {
+		openSig.Set(false)
 		globalArchiveState.mu.Lock()
 		globalArchiveState.deleteModal = false
 		globalArchiveState.mu.Unlock()
@@ -791,9 +874,9 @@ func renderArchiveDeleteModal(c *ui.Context, st *SettingsState, target *Thread, 
 		}
 	}
 	deleteTarget := target
-	RenderConfirmDialog(c, ConfirmDialog{
+	RenderConfirmDialog(ConfirmDialog{
 		Key:             modalDragArchiveDelete,
-		Open:            *open,
+		Open:            openSig,
 		Tone:            ConfirmDanger,
 		CancelAutoFocus: true,
 		Title:           locale.T("setExtArchiveDeleteTitle"),
@@ -809,12 +892,14 @@ func renderArchiveDeleteModal(c *ui.Context, st *SettingsState, target *Thread, 
 }
 
 // renderArchiveDeleteAllModal 渲染批量清空全部已归档会话二次确认弹窗（统一确认组件，危险态）。
-func renderArchiveDeleteAllModal(c *ui.Context, st *SettingsState, open *bool, count int) {
-	if open == nil {
-		RenderConfirmDialog(c, ConfirmDialog{Key: modalDragArchiveDeleteAll, Open: false})
+func renderArchiveDeleteAllModal(st *SettingsState, open *bool, count int) {
+	if open == nil || !*open {
+		modalDragReset(modalDragArchiveDeleteAll)
 		return
 	}
+	openSig := ui.NewSignal(true)
 	closeModal := func() {
+		openSig.Set(false)
 		globalArchiveState.mu.Lock()
 		globalArchiveState.deleteAllModal = false
 		globalArchiveState.mu.Unlock()
@@ -822,28 +907,37 @@ func renderArchiveDeleteAllModal(c *ui.Context, st *SettingsState, open *bool, c
 			st.invalidate()
 		}
 	}
-	RenderConfirmDialog(c, ConfirmDialog{
+	RenderConfirmDialog(ConfirmDialog{
 		Key:             modalDragArchiveDeleteAll,
-		Open:            *open,
+		Open:            openSig,
 		Tone:            ConfirmDanger,
 		CancelAutoFocus: true,
 		Title:           locale.T("setExtArchiveDeleteAllTitle"),
 		Body:            locale.T("setExtArchiveDeleteAllBody", "count", count),
 		ConfirmLabel:    locale.T("setExtDeleteAll"),
 		// startArchiveDeleteAll 内部会复位 deleteAllModal 并起 goroutine。
-		OnConfirm: func() { startArchiveDeleteAll(st) },
-		OnCancel:  closeModal,
+		OnConfirm: func() {
+			openSig.Set(false)
+			startArchiveDeleteAll(st)
+		},
+		OnCancel: closeModal,
 	})
 }
 
 // renderArchiveBulkDeleteModal 渲染批量删除的确认弹窗：标题写明条数，正文说明不可恢复。
-func renderArchiveBulkDeleteModal(c *ui.Context, st *SettingsState, threads []Thread, picked map[string]bool) {
+func renderArchiveBulkDeleteModal(st *SettingsState, threads []Thread, picked map[string]bool) {
 	count := len(archivePickedThreads(threads, picked))
 	globalArchiveState.mu.Lock()
 	open := globalArchiveState.bulkDeleteConfirm
 	globalArchiveState.mu.Unlock()
+	if !open {
+		modalDragReset(modalDragArchiveBulkDelete)
+		return
+	}
+	openSig := ui.NewSignal(true)
 
 	closeModal := func() {
+		openSig.Set(false)
 		globalArchiveState.mu.Lock()
 		globalArchiveState.bulkDeleteConfirm = false
 		globalArchiveState.mu.Unlock()
@@ -851,9 +945,9 @@ func renderArchiveBulkDeleteModal(c *ui.Context, st *SettingsState, threads []Th
 			st.invalidate()
 		}
 	}
-	RenderConfirmDialog(c, ConfirmDialog{
+	RenderConfirmDialog(ConfirmDialog{
 		Key:             modalDragArchiveBulkDelete,
-		Open:            open,
+		Open:            openSig,
 		Tone:            ConfirmDanger,
 		CancelAutoFocus: true,
 		Title:           locale.T("setExtArchiveBulkDeleteTitle", "count", count),
@@ -997,35 +1091,26 @@ func archiveGroupByProject(threads []Thread, projects map[string]string) []archi
 }
 
 // renderArchiveProjectGroupHeader 渲染项目分组标题行：项目名 + 会话数量（12 号次要色）。
-func renderArchiveProjectGroupHeader(c *ui.Context, projectID, name string, count int) {
-	ui.Row(c.Key("archive-group-"+projectID)).
+func renderArchiveProjectGroupHeader(projectID, name string, count int) {
+	ui.Row().Key("archive-group-"+projectID).
 		Label("archive-group-"+projectID).
-		Padding(settingsCompactPadX, Space5).
-		Gap(Space3).
-		AlignItems(ui.Center).
+		Style(s.Padding(settingsCompactPadX, Space5), s.Gap(Space3), s.Align(s.Center)).
 		Children(func() {
-			ui.Text(c, name).
-				FontSize(uiFont(TypeFootnote)).
-				FontWeight(600).
-				TextColor(ThemeSecondaryText(c)).
-				SingleLine()
-			ui.Text(c, locale.T("setExtArchiveGroupChats", "count", count)).
-				FontSize(uiFont(TypeFootnote)).
-				TextColor(ThemeSecondaryText(c)).
-				SingleLine()
+			ui.Text(name).
+				Style(s.FontSize(uiFontBind(TypeFootnote)), s.FontWeight(600), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
+			ui.Text(locale.T("setExtArchiveGroupChats", "count", count)).
+				Style(s.FontSize(uiFontBind(TypeFootnote)), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
 		})
 }
 
 // renderArchiveNoMatch 渲染「搜索无匹配」提示，避免过滤后整块空白让人以为列表丢了。
-func renderArchiveNoMatch(c *ui.Context) {
-	ui.Row(c.Key("row-archive-no-match")).
+func renderArchiveNoMatch() {
+	ui.Row().Key("row-archive-no-match").
 		Label("row-archive-no-match").
-		Padding(Space7, Space5).
-		AlignItems(ui.Center).
+		Style(s.Padding(Space7, Space5), s.Align(s.Center)).
 		Children(func() {
-			ui.Text(c, locale.T("setExtArchiveNoMatch")).
-				FontSize(uiFont(TypeFootnote)).
-				TextColor(ThemeSecondaryText(c))
+			ui.Text(locale.T("setExtArchiveNoMatch")).
+				Style(s.FontSize(uiFontBind(TypeFootnote)), s.TextColor(s.Palette.TextMuted))
 		})
 }
 
@@ -1081,58 +1166,58 @@ func setArchivePickedAll(st *SettingsState, threads []Thread, selected bool) {
 
 // renderArchiveBulkBar 渲染头部批量条：「已选 N 项」+ 全选 / 取消选择 / 恢复 / 删除。
 // 没有选中项或正在批量执行时，恢复与删除禁用。
-func renderArchiveBulkBar(c *ui.Context, st *SettingsState, threads []Thread, count int, running bool, action string, client Client) {
+func renderArchiveBulkBar(st *SettingsState, threads []Thread, count int, running bool, action string, client Client) {
 	disabled := count == 0 || running
 
-	ui.Row(c.Key("archive-bulk-bar")).
+	ui.Row().Key("archive-bulk-bar").
 		Label("archive-bulk-bar").
-		Padding(Space3, Space5).
-		Gap(Space3).
-		AlignItems(ui.Center).
+		Style(s.Padding(Space3, Space5), s.Gap(Space3), s.Align(s.Center)).
 		Children(func() {
-			ui.Text(c, locale.T("setExtPickedCount", "count", count)).
-				FontSize(uiFont(TypeFootnote)).
-				TextColor(ThemeSecondaryText(c)).
-				Grow(1)
+			ui.Text(locale.T("setExtPickedCount", "count", count)).
+				Style(s.FontSize(uiFontBind(TypeFootnote)), s.TextColor(s.Palette.TextMuted), s.Grow(1))
 
-			Button(c.Key("btn-archive-bulk-select-all"), ButtonOpts{
+			Button(ButtonOpts{
+				Key:      "btn-archive-bulk-select-all",
 				Text:     locale.T("setExtArchiveBulkSelectAll"),
 				Label:    locale.T("setExtArchiveBulkSelectAllA11y"),
 				Variant:  ButtonSecondary,
 				Size:     ControlMD,
-				Disabled: running,
+				Disabled: func() bool { return running },
 				OnClick: func() {
 					setArchivePickedAll(st, threads, true)
 				},
 			})
-			Button(c.Key("btn-archive-bulk-clear"), ButtonOpts{
+			Button(ButtonOpts{
+				Key:      "btn-archive-bulk-clear",
 				Text:     locale.T("setExtArchiveBulkClear"),
 				Label:    locale.T("setExtArchiveBulkClearA11y"),
 				Variant:  ButtonSecondary,
 				Size:     ControlMD,
-				Disabled: disabled,
+				Disabled: func() bool { return disabled },
 				OnClick: func() {
 					setArchivePickedAll(st, threads, false)
 				},
 			})
-			Button(c.Key("btn-archive-bulk-restore"), ButtonOpts{
+			Button(ButtonOpts{
+				Key:      "btn-archive-bulk-restore",
 				Text:     locale.T("setExtRestoreBtn"),
 				Label:    locale.T("setExtArchiveBulkRestoreA11y"),
-				Loading:  running && action == archiveBulkRestore,
+				Loading:  func() bool { return running && action == archiveBulkRestore },
 				Variant:  ButtonPrimary,
 				Size:     ControlMD,
-				Disabled: disabled,
+				Disabled: func() bool { return disabled },
 				OnClick: func() {
 					runArchiveBulk(st, client, archiveBulkRestore)
 				},
 			})
-			Button(c.Key("btn-archive-bulk-delete"), ButtonOpts{
+			Button(ButtonOpts{
+				Key:      "btn-archive-bulk-delete",
 				Text:     locale.T("commonDelete"),
 				Label:    locale.T("setExtArchiveBulkDeleteA11y"),
-				Loading:  running && action == archiveBulkDelete,
+				Loading:  func() bool { return running && action == archiveBulkDelete },
 				Variant:  ButtonDanger,
 				Size:     ControlMD,
-				Disabled: disabled,
+				Disabled: func() bool { return disabled },
 				OnClick: func() {
 					requestArchiveBulkDelete(st)
 				},
@@ -1141,24 +1226,20 @@ func renderArchiveBulkBar(c *ui.Context, st *SettingsState, threads []Thread, co
 }
 
 // renderArchiveBulkResult 渲染批量恢复/删除的结果汇总与逐条失败原因。
-func renderArchiveBulkResult(c *ui.Context, text string, failed []string) {
-	color := ThemeSuccess(c)
+func renderArchiveBulkResult(text string, failed []string) {
+	color := s.Palette.Success
 	if len(failed) > 0 {
-		color = ThemeWarning(c)
+		color = s.Palette.Warning
 	}
-	ui.Column(c.Key("row-archive-bulk-result")).
+	ui.Column().Key("row-archive-bulk-result").
 		Label("row-archive-bulk-result").
-		Padding(Space3, Space5).
-		Gap(Space1).
+		Style(s.Padding(Space3, Space5), s.Gap(Space1)).
 		Children(func() {
-			ui.Text(c, text).
-				FontSize(uiFont(TypeFootnote)).
-				FontWeight(500).
-				TextColor(color)
+			ui.Text(text).
+				Style(s.FontSize(uiFontBind(TypeFootnote)), s.FontWeight(500), s.TextColor(color))
 			for _, line := range failed {
-				ui.Text(c, line).
-					FontSize(uiFont(TypeCaption)).
-					TextColor(ThemeDanger(c))
+				ui.Text(line).
+					Style(s.FontSize(uiFontBind(TypeCaption)), s.TextColor(s.Palette.Danger))
 			}
 		})
 }

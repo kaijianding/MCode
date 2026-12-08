@@ -50,8 +50,8 @@ func TestRevealThreadRoutesFromTasksWindowToMain(t *testing.T) {
 func TestRevealThreadFallsBackToLocalState(t *testing.T) {
 	s := newChatState(NewFakeClient())
 	t.Cleanup(s.close)
-	ui.NewTester(func(c *ui.Context) {
-		s.services = c.Services()
+	ui.NewTester(func() {
+		s.bindUIContext(ui.Current())
 	}, 100, 100)
 
 	s.revealThread("thread-456")

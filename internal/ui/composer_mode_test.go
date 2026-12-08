@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -52,9 +53,9 @@ func TestInteractionModeToggleIconAndTooltip(t *testing.T) {
 				s := newChatState(NewFakeClient())
 				t.Cleanup(s.close)
 				_, radius := composerShellRadii(false)
-				tt := ui.NewTester(func(c *ui.Context) {
-					renderModePermissionCombo(c, s, "t1", tc.mode, false, radius)
-				}, width, 400)
+				tt := ui.NewTester(func() {
+					renderModePermissionCombo(s, "t1", tc.mode, false, radius)
+				}, float32(width), 400)
 				bounds, found := tt.Find(tc.title)
 				if !found {
 					t.Fatalf("找不到模式按钮 %s", tc.title)
@@ -62,9 +63,9 @@ func TestInteractionModeToggleIconAndTooltip(t *testing.T) {
 				if bounds.W != composerActionBtnSize || bounds.H != composerActionBtnSize {
 					t.Fatalf("模式按钮应为方形图标按钮，bounds=%+v", bounds)
 				}
-				tt.Move(bounds.X+bounds.W/2, bounds.Y+bounds.H/2)
+				tt.MoveTo(ui.Point{X: bounds.X + bounds.W/2, Y: bounds.Y + bounds.H/2})
 				tt.Advance(time.Second)
-				if want := tc.title + " · " + shortcutDisplay("⇧⌘M"); !tt.HasText(want) {
+				if want := tc.title + " · " + shortcutDisplay("⇧⌘M"); !hasText(tt, want) {
 					t.Fatalf("缺少提示 %q: %v", want, tt.Texts())
 				}
 			})
@@ -112,43 +113,39 @@ func TestComposerModePermissionQuietColors(t *testing.T) {
 	s.mu.Unlock()
 	_, radius := composerShellRadii(false)
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Gap(Space2).Children(func() {
-			renderModePermissionCombo(c, s, "t1", "build", false, radius)
-			ui.Row(c).Gap(Space1).Children(func() {
-				ui.ButtonBase(c.Key("ref-mode-tertiary")).
+	tt := ui.NewTester(func() {
+		ui.Column().Style(style.Gap(Space2)).Children(func() {
+			renderModePermissionCombo(s, "t1", "build", false, radius)
+			ui.Row().Style(style.Gap(Space1)).Children(func() {
+				ui.ButtonBase().Key("ref-mode-tertiary").
 					Label("ref-mode-tertiary").
-					Size(composerActionBtnSize, composerActionBtnSize).
-					Radius(radius).
+					Style(style.Width(composerActionBtnSize), style.Height(composerActionBtnSize), style.Radius(radius)).
 					Children(func() {
-						ui.Icon(c, interactionModeIcon("build")).Size(IconSM, IconSM).TextColor(ThemeTertiaryText(c))
+						ui.Icon(interactionModeIcon("build")).Style(style.Width(IconSM), style.Height(IconSM), style.TextColor(ThemeTertiaryText))
 					})
-				ui.ButtonBase(c.Key("ref-mode-warning")).
+				ui.ButtonBase().Key("ref-mode-warning").
 					Label("ref-mode-warning").
-					Size(composerActionBtnSize, composerActionBtnSize).
-					Radius(radius).
+					Style(style.Width(composerActionBtnSize), style.Height(composerActionBtnSize), style.Radius(radius)).
 					Children(func() {
-						ui.Icon(c, interactionModeIcon("build")).Size(IconSM, IconSM).TextColor(ThemeWarning(c))
+						ui.Icon(interactionModeIcon("build")).Style(style.Width(IconSM), style.Height(IconSM), style.TextColor(ThemeWarning))
 					})
-				ui.ButtonBase(c.Key("ref-perm-tertiary")).
+				ui.ButtonBase().Key("ref-perm-tertiary").
 					Label("ref-perm-tertiary").
-					Size(composerActionBtnSize, composerActionBtnSize).
-					Radius(radius).
+					Style(style.Width(composerActionBtnSize), style.Height(composerActionBtnSize), style.Radius(radius)).
 					Children(func() {
-						ui.Icon(c, composerPermissionIcon("fullAccess")).Size(IconSM, IconSM).TextColor(ThemeTertiaryText(c))
+						ui.Icon(composerPermissionIcon("fullAccess")).Style(style.Width(IconSM), style.Height(IconSM), style.TextColor(ThemeTertiaryText))
 					})
-				ui.ButtonBase(c.Key("ref-perm-warning")).
+				ui.ButtonBase().Key("ref-perm-warning").
 					Label("ref-perm-warning").
-					Size(composerActionBtnSize, composerActionBtnSize).
-					Radius(radius).
+					Style(style.Width(composerActionBtnSize), style.Height(composerActionBtnSize), style.Radius(radius)).
 					Children(func() {
-						ui.Icon(c, composerPermissionIcon("fullAccess")).Size(IconSM, IconSM).TextColor(ThemeWarning(c))
+						ui.Icon(composerPermissionIcon("fullAccess")).Style(style.Width(IconSM), style.Height(IconSM), style.TextColor(ThemeWarning))
 					})
 			})
 		})
 	}, 400, 200)
 
-	tt.Move(390, 190)
+	tt.MoveTo(ui.Point{X: 390, Y: 190})
 	tt.Advance(200 * time.Millisecond)
 
 	modeRect, ok := tt.Find("构建")

@@ -5,6 +5,8 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+
+	"mcode/internal/config"
 )
 
 func newIdleBeesExpandSidebar(t *testing.T, threads []Thread) (*chatState, *ui.Tester) {
@@ -30,7 +32,7 @@ func newIdleBeesExpandSidebar(t *testing.T, threads []Thread) (*chatState, *ui.T
 	}
 	tt := ui.NewTester(view, 1000, 700)
 	waitFor(t, tt, func() bool {
-		return len(threads) == 0 || tt.HasText(threads[0].Title)
+		return len(threads) == 0 || hasText(tt, threads[0].Title)
 	})
 	if len(threads) > 0 && selectedThreadIDOf(state) != threads[0].ID {
 		if err := tt.Click(threads[0].Title); err != nil {
@@ -60,10 +62,10 @@ func TestSidebarIdleBeesExpand(t *testing.T) {
 		tt.Frame()
 		tt.Advance(DurBase + 50*time.Millisecond)
 		tt.Frame()
-		if tt.HasText("2 个子代理") {
+		if hasText(tt, "2 个子代理") {
 			t.Fatalf("展开后不应再显示 '2 个子代理' 摘要行，texts: %q", tt.Texts())
 		}
-		if !tt.HasText("收起子会话") {
+		if !hasText(tt, "收起子会话") {
 			t.Fatalf("展开后应显示「收起子会话」按钮，texts: %q", tt.Texts())
 		}
 		for _, txt := range tt.Texts() {
@@ -154,7 +156,7 @@ func TestSidebarIdleBeesExpand(t *testing.T) {
 		if _, ok := tt.Find("Birch"); ok {
 			t.Fatalf("未展开前空闲子代理 Birch 应隐藏，texts: %q", tt.Texts())
 		}
-		if !tt.HasText("+2") {
+		if !hasText(tt, "+2") {
 			t.Fatalf("部分可见且有隐藏时应显示 '+2' 展开按钮，texts: %q", tt.Texts())
 		}
 
@@ -171,10 +173,10 @@ func TestSidebarIdleBeesExpand(t *testing.T) {
 				t.Fatalf("点击 '+2' 后应展示子代理 %s，texts: %q", name, tt.Texts())
 			}
 		}
-		if tt.HasText("+2") {
+		if hasText(tt, "+2") {
 			t.Fatalf("全部展开后不应再显示 '+2'，texts: %q", tt.Texts())
 		}
-		if !tt.HasText("收起子会话") {
+		if !hasText(tt, "收起子会话") {
 			t.Fatalf("全部展开后应显示「收起子会话」按钮，texts: %q", tt.Texts())
 		}
 
@@ -190,7 +192,7 @@ func TestSidebarIdleBeesExpand(t *testing.T) {
 		if IsBeeShowAll("lead-2") {
 			t.Fatalf("点击「收起子会话」后应清除手动展开全部状态")
 		}
-		if !tt.HasText("+2") {
+		if !hasText(tt, "+2") {
 			t.Fatalf("收起后应恢复 '+2' 入口，texts: %q", tt.Texts())
 		}
 		if _, ok := tt.Find("Cove"); !ok {
@@ -209,6 +211,18 @@ func TestSidebarIdleBeesExpand(t *testing.T) {
 // (d) 切换到另一个会话后，原空闲父会话的子代理头像与 "2 个子代理" 自动隐藏；
 // (e) 过渡结束后不再持续请求下一帧，且 ReduceMotion 下即时完成。
 func TestSidebarIdleBeesHiddenUntilSelected(t *testing.T) {
+	settingsDir := func(t *testing.T, reduced bool) string {
+		t.Helper()
+		resetRuntimeTheme(t)
+		dir := settingsTestDir(t)
+		cfg := config.Defaults()
+		cfg.Appearance.ReduceMotion = reduced
+		if err := config.Save(dir, cfg); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+
 	for _, reduced := range []bool{false, true} {
 		name := "normal_motion"
 		if reduced {
@@ -218,7 +232,6 @@ func TestSidebarIdleBeesHiddenUntilSelected(t *testing.T) {
 			ResetBeeFolded()
 			ResetBeeShowAll()
 			resetSidebarHoverCardForTest()
-			setAppReduceMotion(t, reduced)
 			t.Cleanup(func() {
 				ResetBeeFolded()
 				ResetBeeShowAll()
@@ -237,13 +250,13 @@ func TestSidebarIdleBeesHiddenUntilSelected(t *testing.T) {
 				[]Project{{ID: "p1", Name: "mcode-expand", Path: "/path/to/expand"}},
 				map[string][]Thread{"p1": threads},
 			)
-			state, view := buildRoot(fake, WithSettings(settingsTestDir(t), nil))
+			state, view := buildRoot(fake, WithSettings(settingsDir(t, reduced), nil))
 			t.Cleanup(state.close)
 			tt := ui.NewTesterWith(view, 1000, 700, ui.TesterOptions{
 				Preferences: ui.Preferences{ReduceMotion: reduced},
 			})
 			waitFor(t, tt, func() bool {
-				return tt.HasText("另一个主会话") && tt.HasText("全空闲主会话")
+				return hasText(tt, "另一个主会话") && hasText(tt, "全空闲主会话")
 			})
 			if selectedThreadIDOf(state) != "other-1" {
 				if err := tt.Click("另一个主会话"); err != nil {
@@ -251,14 +264,14 @@ func TestSidebarIdleBeesHiddenUntilSelected(t *testing.T) {
 				}
 				waitFor(t, tt, func() bool { return selectedThreadIDOf(state) == "other-1" })
 			}
-			tt.Move(0, 0)
+			tt.MoveTo(ui.Point{X: 0, Y: 0})
 			if !reduced {
 				tt.Advance(DurSlow + 200*time.Millisecond)
 			}
 			tt.Frame()
 
 			// (a) 未选中且全部空闲：不显示 "2 个子代理" 也不显示头像
-			if tt.HasText("2 个子代理") {
+			if hasText(tt, "2 个子代理") {
 				t.Fatalf("未选中全空闲父会话时不应显示 '2 个子代理'，texts: %q", tt.Texts())
 			}
 			if _, ok := tt.Find("Aspen"); ok {
@@ -275,13 +288,14 @@ func TestSidebarIdleBeesHiddenUntilSelected(t *testing.T) {
 			waitFor(t, tt, func() bool { return selectedThreadIDOf(state) == "lead-1" })
 			SetBeeFolded("lead-1", false)
 			tt.Frame()
-			tt.Move(0, 0)
+			tt.MoveTo(ui.Point{X: 0, Y: 0})
+			tt.Frame()
 			tt.Advance(DurSlow + 200*time.Millisecond)
 			tt.Frame()
-			if tt.FramePending() {
+			if tt.FrameRequested() {
 				t.Fatalf("展开过渡结束后不应持续请求下一帧")
 			}
-			if tt.HasText("2 个子代理") {
+			if hasText(tt, "2 个子代理") {
 				t.Fatalf("展开后不应显示 '2 个子代理'，texts: %q", tt.Texts())
 			}
 			if _, ok := tt.Find("Aspen"); !ok {
@@ -295,7 +309,7 @@ func TestSidebarIdleBeesHiddenUntilSelected(t *testing.T) {
 				t.Fatalf("点击子代理 Aspen 失败: %v", err)
 			}
 			waitFor(t, tt, func() bool { return selectedThreadIDOf(state) == "bee-1" })
-			tt.Move(0, 0)
+			tt.MoveTo(ui.Point{X: 0, Y: 0})
 			tt.Frame()
 			if _, ok := tt.Find("Birch"); !ok {
 				t.Fatalf("选中 Aspen 后 Birch 仍应保持可见，texts: %q", tt.Texts())
@@ -309,10 +323,10 @@ func TestSidebarIdleBeesHiddenUntilSelected(t *testing.T) {
 			if err := tt.Click("收起子会话"); err != nil {
 				t.Fatalf("点击「收起子会话」失败: %v", err)
 			}
-			tt.Move(0, 0)
+			tt.MoveTo(ui.Point{X: 0, Y: 0})
 			tt.Advance(DurSlow + 200*time.Millisecond)
 			tt.Frame()
-			if tt.FramePending() {
+			if tt.FrameRequested() {
 				t.Fatalf("折叠过渡结束后不应持续请求下一帧")
 			}
 			if _, ok := tt.Find("+1"); !ok {
@@ -328,10 +342,10 @@ func TestSidebarIdleBeesHiddenUntilSelected(t *testing.T) {
 			if err := tt.Click("+1"); err != nil {
 				t.Fatalf("点击「+1」展开失败: %v", err)
 			}
-			tt.Move(0, 0)
+			tt.MoveTo(ui.Point{X: 0, Y: 0})
 			tt.Advance(DurSlow + 200*time.Millisecond)
 			tt.Frame()
-			if tt.FramePending() {
+			if tt.FrameRequested() {
 				t.Fatalf("重新展开过渡结束后不应持续请求下一帧")
 			}
 			if _, ok := tt.Find("Aspen"); !ok {
@@ -346,13 +360,13 @@ func TestSidebarIdleBeesHiddenUntilSelected(t *testing.T) {
 				t.Fatalf("切换到另一个主会话失败: %v", err)
 			}
 			waitFor(t, tt, func() bool { return selectedThreadIDOf(state) == "other-1" })
-			tt.Move(0, 0)
+			tt.MoveTo(ui.Point{X: 0, Y: 0})
 			tt.Advance(DurSlow + 200*time.Millisecond)
 			tt.Frame()
-			if tt.FramePending() {
+			if tt.FrameRequested() {
 				t.Fatalf("切换会话收起过渡结束后不应持续请求下一帧")
 			}
-			if tt.HasText("2 个子代理") {
+			if hasText(tt, "2 个子代理") {
 				t.Fatalf("切走后不应显示 '2 个子代理'，texts: %q", tt.Texts())
 			}
 			if _, ok := tt.Find("Aspen"); ok {
@@ -368,7 +382,6 @@ func TestSidebarIdleBeesHiddenUntilSelected(t *testing.T) {
 		ResetBeeFolded()
 		ResetBeeShowAll()
 		resetSidebarHoverCardForTest()
-		setAppReduceMotion(t, true)
 		t.Cleanup(func() {
 			ResetBeeFolded()
 			ResetBeeShowAll()
@@ -387,13 +400,13 @@ func TestSidebarIdleBeesHiddenUntilSelected(t *testing.T) {
 			[]Project{{ID: "p1", Name: "mcode-expand", Path: "/path/to/expand"}},
 			map[string][]Thread{"p1": threads},
 		)
-		state, view := buildRoot(fake, WithSettings(settingsTestDir(t), nil))
+		state, view := buildRoot(fake, WithSettings(settingsDir(t, true), nil))
 		t.Cleanup(state.close)
 		tt := ui.NewTesterWith(view, 1000, 700, ui.TesterOptions{
 			Preferences: ui.Preferences{ReduceMotion: true},
 		})
 		waitFor(t, tt, func() bool {
-			return tt.HasText("另一个主会话") && tt.HasText("全空闲主会话")
+			return hasText(tt, "另一个主会话") && hasText(tt, "全空闲主会话")
 		})
 		// 不通过鼠标悬停切会话，避免 sidebar_hover_card 宽限期干扰 ReduceMotion 的零帧等待断言
 		state.selectThreadState("lead-1", true, nil)
@@ -401,7 +414,7 @@ func TestSidebarIdleBeesHiddenUntilSelected(t *testing.T) {
 		tt.Frame()
 		tt.Advance(DurBase + 50*time.Millisecond)
 		tt.Frame()
-		if tt.FramePending() {
+		if tt.FrameRequested() {
 			t.Fatalf("ReduceMotion 下展开头像条不应请求下一帧")
 		}
 		if _, ok := tt.Find("Aspen"); !ok {
@@ -411,7 +424,7 @@ func TestSidebarIdleBeesHiddenUntilSelected(t *testing.T) {
 		ToggleBeeFold("lead-1")
 		state.invalidate()
 		tt.Frame()
-		if tt.FramePending() {
+		if tt.FrameRequested() {
 			t.Fatalf("ReduceMotion 下折叠头像条不应请求下一帧")
 		}
 		if _, ok := tt.Find("+1"); !ok {
@@ -421,7 +434,7 @@ func TestSidebarIdleBeesHiddenUntilSelected(t *testing.T) {
 		ToggleBeeFold("lead-1")
 		state.invalidate()
 		tt.Frame()
-		if tt.FramePending() {
+		if tt.FrameRequested() {
 			t.Fatalf("ReduceMotion 下重新展开头像条不应请求下一帧")
 		}
 		if _, ok := tt.Find("Aspen"); !ok {
@@ -430,13 +443,49 @@ func TestSidebarIdleBeesHiddenUntilSelected(t *testing.T) {
 
 		state.selectThreadState("other-1", true, nil)
 		tt.Frame()
-		if tt.FramePending() {
+		if tt.FrameRequested() {
 			t.Fatalf("ReduceMotion 下切走隐藏头像条不应请求下一帧")
 		}
-		if _, ok := tt.Find("Aspen"); ok || tt.HasText("2 个子代理") {
+		if _, ok := tt.Find("Aspen"); ok || hasText(tt, "2 个子代理") {
 			t.Fatalf("ReduceMotion 下切走应立即隐藏头像条与摘要行，texts: %q", tt.Texts())
 		}
 	})
+}
+
+func TestSidebarIdleBeesFoldAfterReduceMotionChange(t *testing.T) {
+	setAppReduceMotion(t, false)
+	const parentID = "lead-motion"
+	SetBeeFolded(parentID, false)
+	t.Cleanup(ResetBeeFolded)
+	o := sidebarThreadRowOptions{
+		projectID: "p1",
+		thread:    Thread{ID: parentID},
+		bees:      []Thread{{ID: "bee-1", Title: "Aspen: 已完成", LastStatus: "completed"}},
+	}
+	folded := ui.NewSignal(false)
+	tt := ui.NewTester(func() {
+		ui.DynamicOn(folded.Get, func(bool) { renderSidebarBeeSubRow(nil, o) })
+	}, 300, 200)
+	fold := func(value bool) {
+		SetBeeFolded(parentID, value)
+		folded.Set(value)
+		tt.Frame()
+	}
+
+	fold(true)
+	if !tt.FrameRequested() {
+		t.Fatal("普通模式下折叠头像条应请求过渡帧")
+	}
+	tt.Advance(DurBase + DurSnap)
+	fold(false)
+	tt.Advance(DurBase + DurSnap)
+
+	storeReduceMotion(true)
+	tt.Frame()
+	fold(true)
+	if tt.FrameRequested() {
+		t.Fatal("头像条展开后开启减少动效，折叠时不应请求过渡帧")
+	}
 }
 
 // TestSidebarBeeFoldAutoHideExpandChip 验证开启自动隐藏空闲子代理且默认折叠时，
@@ -537,7 +586,7 @@ func TestSidebarBeeSubRowExpandAnimationSettles(t *testing.T) {
 		Preferences: ui.Preferences{ReduceMotion: false},
 	})
 	waitFor(t, tt, func() bool {
-		return tt.HasText("动效收敛主会话")
+		return hasText(tt, "动效收敛主会话")
 	})
 	if selectedThreadIDOf(state) != "lead-1" {
 		if err := tt.Click("动效收敛主会话"); err != nil {
@@ -545,20 +594,22 @@ func TestSidebarBeeSubRowExpandAnimationSettles(t *testing.T) {
 		}
 		waitFor(t, tt, func() bool { return selectedThreadIDOf(state) == "lead-1" })
 	}
-	tt.Move(0, 0)
+	tt.MoveTo(ui.Point{X: 0, Y: 0})
 	tt.Advance(DurSlow + 200*time.Millisecond)
 	tt.Frame()
 
 	if err := tt.Click("+2"); err != nil {
 		t.Fatalf("点击「+2」展开失败: %v", err)
 	}
-	if !tt.FramePending() {
+	if !tt.FrameRequested() {
 		t.Fatalf("开启展开动效后首帧应仍在过渡中")
 	}
+	tt.MoveTo(ui.Point{X: 0, Y: 0})
+	tt.Frame()
 
 	tt.Advance(DurBase + 50*time.Millisecond)
 	tt.Frame()
-	if tt.FramePending() {
+	if tt.FrameRequested() {
 		t.Fatalf("展开动画结束后不应再请求下一帧")
 	}
 	if IsBeeFolded("lead-1") {

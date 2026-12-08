@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/i18n"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/skip2/go-qrcode"
 	"mcode/internal/config"
@@ -231,7 +232,7 @@ func remoteCachedLANIP(st *SettingsState) string {
 			st.remote.lanIPRefreshing = false
 			st.mu.Unlock()
 			if changed || firstProbe {
-				st.invalidate()
+				st.publish(settingsDomainRemote)
 			}
 		}()
 	}
@@ -350,7 +351,7 @@ func setRemotePairingTarget(st *SettingsState, pairing RemotePairing, target str
 		st.remote.qrFor = ""
 	}
 	st.mu.Unlock()
-	st.invalidate()
+	st.publish(settingsDomainRemote)
 }
 
 // remoteConcreteHost 返回监听地址中的具体主机名，跳过 0.0.0.0、::、localhost 等无信息的主机。
@@ -572,7 +573,7 @@ func loadRemoteStatus(st *SettingsState) {
 	st.remote.busy = true
 	st.remote.err = ""
 	st.mu.Unlock()
-	st.invalidate()
+	st.publishIfBound(settingsDomainRemote)
 
 	go func() {
 		status, err := client.RemoteStatus(context.Background())
@@ -586,7 +587,7 @@ func loadRemoteStatus(st *SettingsState) {
 			st.remote.status = status
 		}
 		st.mu.Unlock()
-		st.invalidate()
+		st.publish(settingsDomainRemote)
 	}()
 }
 
@@ -619,7 +620,7 @@ func setRemoteEnabled(st *SettingsState, enabled bool) {
 		st.cfgMu.Unlock()
 		st.remote.err = saveErr
 		st.mu.Unlock()
-		st.invalidate()
+		st.publish(settingsDomainRemote, settingsDomainCfg)
 		return
 	}
 	if !enabled {
@@ -632,7 +633,7 @@ func setRemoteEnabled(st *SettingsState, enabled bool) {
 	st.remote.busy = true
 	st.remote.err = ""
 	st.mu.Unlock()
-	st.invalidate()
+	st.publish(settingsDomainRemote, settingsDomainCfg)
 
 	go func() {
 		status, err := client.SetRemoteEnabled(context.Background(), enabled)
@@ -649,7 +650,7 @@ func setRemoteEnabled(st *SettingsState, enabled bool) {
 			st.remote.err = ""
 		}
 		st.mu.Unlock()
-		st.invalidate()
+		st.publish(settingsDomainRemote)
 	}()
 }
 
@@ -669,7 +670,7 @@ func loadRemotePairing(st *SettingsState, refresh, revokeAll bool) {
 	st.remote.busy = true
 	st.remote.pairingErr = ""
 	st.mu.Unlock()
-	st.invalidate()
+	st.publish(settingsDomainRemote)
 
 	go func() {
 		ctx := context.Background()
@@ -679,7 +680,7 @@ func loadRemotePairing(st *SettingsState, refresh, revokeAll bool) {
 				st.remote.busy = false
 				st.remote.pairingErr = err.Error()
 				st.mu.Unlock()
-				st.invalidate()
+				st.publish(settingsDomainRemote)
 				return
 			}
 		}
@@ -690,7 +691,7 @@ func loadRemotePairing(st *SettingsState, refresh, revokeAll bool) {
 			st.remote.busy = false
 			st.remote.pairingErr = err.Error()
 			st.mu.Unlock()
-			st.invalidate()
+			st.publish(settingsDomainRemote)
 			return
 		}
 
@@ -724,7 +725,7 @@ func loadRemotePairing(st *SettingsState, refresh, revokeAll bool) {
 			}
 		}
 		st.mu.Unlock()
-		st.invalidate()
+		st.publish(settingsDomainRemote)
 
 		if revokeAll {
 			loadRemoteDevices(st)
@@ -788,7 +789,7 @@ func pollRemotePairing(st *SettingsState) {
 			st.mu.Unlock()
 		}
 
-		st.invalidate()
+		st.publish(settingsDomainRemote)
 
 		// 配对成功后刷新设备列表与已连接数量。
 		if fromState == "active" && toState == "used" {
@@ -813,7 +814,7 @@ func restartRemote(st *SettingsState) {
 	st.remote.busy = true
 	st.remote.err = ""
 	st.mu.Unlock()
-	st.invalidate()
+	st.publish(settingsDomainRemote)
 
 	go func() {
 		status, err := client.RestartRemote(context.Background())
@@ -831,7 +832,7 @@ func restartRemote(st *SettingsState) {
 			st.remote.status = status
 		}
 		st.mu.Unlock()
-		st.invalidate()
+		st.publish(settingsDomainRemote)
 	}()
 }
 
@@ -863,7 +864,7 @@ func loadRemoteDevices(st *SettingsState) {
 			st.remote.devices = devices
 		}
 		st.mu.Unlock()
-		st.invalidate()
+		st.publish(settingsDomainRemote)
 	}()
 }
 
@@ -879,7 +880,7 @@ func revokeRemoteDevice(st *SettingsState, deviceID string) {
 	st.remote.revokeConfirmID = ""
 	st.remote.deviceActionErr = ""
 	st.mu.Unlock()
-	st.invalidate()
+	st.publish(settingsDomainRemote)
 
 	go func() {
 		err := client.RevokeRemoteDevice(context.Background(), deviceID)
@@ -899,7 +900,7 @@ func revokeRemoteDevice(st *SettingsState, deviceID string) {
 		if err == nil {
 			loadRemoteDevices(st)
 		} else {
-			st.invalidate()
+			st.publish(settingsDomainRemote)
 		}
 	}()
 }
@@ -916,7 +917,7 @@ func renameRemoteDevice(st *SettingsState, deviceID, name string) {
 		st.remote.renameDeviceID = ""
 		st.remote.renameDraft = ""
 		st.mu.Unlock()
-		st.invalidate()
+		st.publish(settingsDomainRemote)
 		return
 	}
 
@@ -928,7 +929,7 @@ func renameRemoteDevice(st *SettingsState, deviceID, name string) {
 	st.remote.renameBusyID = deviceID
 	st.remote.deviceActionErr = ""
 	st.mu.Unlock()
-	st.invalidate()
+	st.publish(settingsDomainRemote)
 
 	go func() {
 		err := client.RenameRemoteDevice(context.Background(), deviceID, name)
@@ -946,7 +947,7 @@ func renameRemoteDevice(st *SettingsState, deviceID, name string) {
 		if err == nil {
 			loadRemoteDevices(st)
 		} else {
-			st.invalidate()
+			st.publish(settingsDomainRemote)
 		}
 	}()
 }
@@ -967,7 +968,7 @@ func sendRemoteTestPush(st *SettingsState) {
 	st.remote.pushResult = ""
 	st.remote.pushResultErr = false
 	st.mu.Unlock()
-	st.invalidate()
+	st.publish(settingsDomainRemote)
 
 	go func() {
 		sent, err := client.SendRemoteTestPush(context.Background())
@@ -985,7 +986,7 @@ func sendRemoteTestPush(st *SettingsState) {
 			st.remote.pushResultErr = false
 		}
 		st.mu.Unlock()
-		st.invalidate()
+		st.publish(settingsDomainRemote)
 	}()
 }
 
@@ -1009,15 +1010,16 @@ func remoteExposureLabel(listen string) string {
 // remoteEnabledControl 是服务总开关：写配置之外还要让后端启动或停止服务，所以不能只用 toggle。
 type remoteEnabledControl struct{}
 
-func (remoteEnabledControl) render(c *ui.Context, st *SettingsState, s setting) {
+func (remoteEnabledControl) render(st *SettingsState, s setting) {
 	toggleFunc(
 		func(st *SettingsState) (bool, bool) {
+			st.domainSignal(settingsDomainRemote).Get()
 			st.mu.Lock()
 			defer st.mu.Unlock()
 			return st.cfg.Remote.Enabled, st.remote.busy
 		},
 		setRemoteEnabled,
-	).render(c, st, s)
+	).render(st, s)
 }
 
 func (remoteEnabledControl) reset(cfg *config.Config) { cfg.Remote.Enabled = false }
@@ -1025,85 +1027,117 @@ func (remoteEnabledControl) reset(cfg *config.Config) { cfg.Remote.Enabled = fal
 // remoteStatusControl 是运行状态行右侧的操作：运行中给重启，失败给重试，其余状态留空。
 type remoteStatusControl struct{}
 
-func (remoteStatusControl) render(c *ui.Context, st *SettingsState, s setting) {
-	// 页面树没有统一的加载钩子：状态行是常驻行，借它每帧跑一次幂等的拉取与清理。
+func (remoteStatusControl) render(st *SettingsState, s setting) {
+	// 页面树没有统一的加载钩子：状态行是常驻行，借它挂载与远程/配置域变化时跑幂等拉取。
 	remotePageLoad(st)
+	ui.Watch(func() [2]uint64 {
+		return [2]uint64{
+			st.domainSignal(settingsDomainRemote).Get(),
+			st.domainSignal(settingsDomainCfg).Get(),
+		}
+	}, func(_, _ [2]uint64) {
+		remotePageLoad(st)
+	})
 
+	kind := ui.NewMemo(func() string {
+		st.domainSignal(settingsDomainRemote).Get()
+		st.domainSignal(settingsDomainCfg).Get()
+		st.mu.Lock()
+		status := st.remote.status
+		enabled := st.cfg.Remote.Enabled
+		stErr := st.remote.err
+		st.mu.Unlock()
+		if remoteServiceRunning(status) {
+			return "running"
+		}
+		if status.State == RemoteStateError || (stErr != "" && enabled) {
+			return "error"
+		}
+		return ""
+	})
+
+	ui.DynamicOn(kind.Get, func(k string) {
+		switch k {
+		case "running":
+			ui.Text(func() string {
+				st.domainSignal(settingsDomainCfg).Get()
+				st.mu.Lock()
+				listen := st.cfg.Remote.Listen
+				st.mu.Unlock()
+				return remoteExposureLabel(listen)
+			}).Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.TextMuted))
+			renderRemoteRestartButton(st)
+		case "error":
+			renderRemoteRetryButton(st)
+		}
+	})
+}
+
+func remoteBusy(st *SettingsState) bool {
+	st.domainSignal(settingsDomainRemote).Get()
 	st.mu.Lock()
-	status := st.remote.status
 	busy := st.remote.busy
-	listen := st.cfg.Remote.Listen
-	enabled := st.cfg.Remote.Enabled
-	stErr := st.remote.err
 	st.mu.Unlock()
-
-	if remoteServiceRunning(status) {
-		ui.Text(c, remoteExposureLabel(listen)).
-			FontSize(uiFont(TypeFootnote)).
-			TextColor(ThemeSecondaryText(c))
-		renderRemoteRestartButton(c, st, busy)
-		return
-	}
-	if status.State == RemoteStateError || (stErr != "" && enabled) {
-		renderRemoteRetryButton(c, st, busy)
-	}
+	return busy
 }
 
 // renderRemoteRestartButton 渲染「重启服务」按钮：端口与访问域名改完都要重启才生效。
-func renderRemoteRestartButton(c *ui.Context, st *SettingsState, busy bool) {
-	btn := ui.ButtonBase(c.Key("btn-remote-restart")).
+func renderRemoteRestartButton(st *SettingsState) {
+	busy := func() bool { return remoteBusy(st) }
+	notBusy := func() bool { return !busy() }
+	btn := ui.ButtonBase().Key("btn-remote-restart").
 		Label(locale.T("setPageRemoteRestart")).
 		Tooltip(locale.T("setPageRemoteRestartTip")).
-		Radius(RadiusSM).
-		Padding(Space1, Space4).
-		Background(ThemeHover(c))
-	{
-		scale := motionPressScale(c, btn, "button-press-scale", !busy && btn.Pressed())
-		btn.Scale(scale, scale)
-	}
-	if busy {
-		btn.Disabled(true)
-	} else if btn.Hovered() {
-		btn.Background(ThemeOverlay(c, 0.15))
-	}
-	if btn.Clicked() && !busy {
-		restartRemote(st)
-	}
-	btn.Children(func() {
-		label := locale.T("setPageRemoteRestart")
-		if busy {
-			label = locale.T("setPageRemoteRestarting")
+		Disabled(busy).
+		Style(
+			style.Radius(RadiusSM),
+			style.Padding(Space1, Space4),
+			style.Background(ThemeHover),
+			style.When(notBusy, style.Hover(style.Background(style.Palette.Text.Alpha(0.15)))),
+			composerPressStyleBind(notBusy),
+		)
+	btn.OnClick(func() {
+		if !ui.Untrack(busy) {
+			restartRemote(st)
 		}
-		ui.Text(c, label).FontSize(uiFont(TypeFootnote)).TextColor(ThemeAccent(c))
+	})
+	btn.Children(func() {
+		ui.Text(func() string {
+			if busy() {
+				return locale.T("setPageRemoteRestarting")
+			}
+			return locale.T("setPageRemoteRestart")
+		}).Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.Accent))
 	})
 }
 
 // renderRemoteRetryButton 渲染「重试」按钮：启动失败后再试一次。
-func renderRemoteRetryButton(c *ui.Context, st *SettingsState, busy bool) {
-	btn := ui.ButtonBase(c.Key("btn-remote-retry")).
+func renderRemoteRetryButton(st *SettingsState) {
+	busy := func() bool { return remoteBusy(st) }
+	notBusy := func() bool { return !busy() }
+	btn := ui.ButtonBase().Key("btn-remote-retry").
 		Label(locale.T("commonRetry")).
 		Tooltip(locale.T("setPageRemoteRetryTip")).
-		Radius(RadiusSM).
-		Padding(Space1, Space4).
-		Background(ThemeAccent(c).Alpha(0.12))
-	{
-		scale := motionPressScale(c, btn, "button-press-scale", !busy && btn.Pressed())
-		btn.Scale(scale, scale)
-	}
-	if busy {
-		btn.Disabled(true)
-	} else if btn.Hovered() {
-		btn.Background(ThemeAccent(c).Alpha(0.20))
-	}
-	if btn.Clicked() && !busy {
-		restartRemote(st)
-	}
-	btn.Children(func() {
-		label := locale.T("commonRetry")
-		if busy {
-			label = locale.T("setPageRemoteRetrying")
+		Disabled(busy).
+		Style(
+			style.Radius(RadiusSM),
+			style.Padding(Space1, Space4),
+			style.Background(style.Palette.Accent.Alpha(0.12)),
+			style.When(notBusy, style.Hover(style.Background(style.Palette.Accent.Alpha(0.20)))),
+			composerPressStyleBind(notBusy),
+		)
+	btn.OnClick(func() {
+		if !ui.Untrack(busy) {
+			restartRemote(st)
 		}
-		ui.Text(c, label).FontSize(uiFont(TypeFootnote)).TextColor(ThemeAccent(c))
+	})
+	btn.Children(func() {
+		ui.Text(func() string {
+			if busy() {
+				return locale.T("setPageRemoteRetrying")
+			}
+			return locale.T("commonRetry")
+		}).Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.Accent))
 	})
 }
 
@@ -1111,94 +1145,140 @@ func renderRemoteRetryButton(c *ui.Context, st *SettingsState, busy bool) {
 // customControl 会跳过 Status，所以这类行不能用 custom。
 type remoteValueControl struct{}
 
-func (remoteValueControl) render(c *ui.Context, st *SettingsState, s setting) {}
+func (remoteValueControl) render(st *SettingsState, s setting) {}
 
 // remotePairControl 是「配对新设备」按钮：除了显示二维码，还要跑一次后端的配对流程。
 type remotePairControl struct{}
 
-func (remotePairControl) render(c *ui.Context, st *SettingsState, s setting) {
-	st.mu.Lock()
-	busy := st.remote.busy
-	running := remoteServiceRunning(st.remote.status)
-	pairingConfirm := st.remote.pairingConfirm
-	st.mu.Unlock()
+func (remotePairControl) render(st *SettingsState, s setting) {
+	isDisabled := func() bool {
+		st.mu.Lock()
+		defer st.mu.Unlock()
+		return st.remote.busy || !remoteServiceRunning(st.remote.status)
+	}
+	isBusy := func() bool {
+		st.mu.Lock()
+		defer st.mu.Unlock()
+		return st.remote.busy
+	}
 
-	btn := ui.ButtonBase(c.Key("btn-remote-pair")).
+	btn := ui.ButtonBase().Key("btn-remote-pair").
 		Label(locale.T("setPageRemotePairNew")).
-		Radius(RadiusSM).
-		Padding(Space2, Space4).
-		Background(ThemeAccent(c).Alpha(0.12))
-	{
-		scale := motionPressScale(c, btn, "button-press-scale", !busy && running && btn.Pressed())
-		btn.Scale(scale, scale)
-	}
-	stylePairingButton(c, btn, busy || !running)
-	if btn.Clicked() && !busy && running {
-		loadRemotePairing(st, false, false)
-	}
-	btn.Children(func() {
-		label := locale.T("setPageRemotePairNew")
-		if busy {
-			label = locale.T("setPageRemotePairingBusy")
+		Disabled(func() bool {
+			st.domainSignal(settingsDomainRemote).Get()
+			return isDisabled()
+		}).
+		Style(
+			style.Radius(RadiusSM),
+			style.Padding(Space2, Space4),
+			style.Background(style.Palette.Accent.Alpha(0.12)),
+			style.When(func() bool {
+				st.domainSignal(settingsDomainRemote).Get()
+				return !isDisabled()
+			},
+				style.Cursor(style.CursorPointer),
+				style.Hover(style.Background(style.Palette.Accent.Alpha(0.14))),
+				style.Pressed(style.Background(style.Palette.Accent.Alpha(0.24))),
+			),
+			composerPressStyleBind(func() bool {
+				st.domainSignal(settingsDomainRemote).Get()
+				return !isDisabled()
+			}),
+		)
+	btn.OnClick(func() {
+		if !isDisabled() {
+			loadRemotePairing(st, false, false)
 		}
-		ui.Text(c, label).FontSize(uiFont(TypeBody)).TextColor(ThemeAccent(c))
+	})
+	btn.Children(func() {
+		ui.Text(func() string {
+			st.domainSignal(settingsDomainRemote).Get()
+			if isBusy() {
+				return locale.T("setPageRemotePairingBusy")
+			}
+			return locale.T("setPageRemotePairNew")
+		}).Style(style.FontSize(uiFontBind(TypeBody)), style.TextColor(style.Palette.Accent))
 	})
 
 	// 刷新按钮在配对卡里，确认框由常驻的本行渲染，卡片收起时也不会丢。
-	if pairingConfirm {
-		renderRemotePairingConfirmModal(c, st)
-	}
+	ui.Show(func() bool {
+		st.domainSignal(settingsDomainRemote).Get()
+		st.mu.Lock()
+		confirm := st.remote.pairingConfirm
+		st.mu.Unlock()
+		return confirm
+	}, func() {
+		renderRemotePairingConfirmModal(st)
+	})
 }
 
 // remoteEntryControl 是入口地址行：地址原文加复制按钮，地址变化时再给一个复制新地址的按钮。
 type remoteEntryControl struct{}
 
-func (remoteEntryControl) render(c *ui.Context, st *SettingsState, s setting) {
-	st.mu.Lock()
-	status := st.remote.status
-	configuredPort := remoteListenPort(st.cfg.Remote.Listen)
-	st.mu.Unlock()
+type remoteEntrySnapshot struct {
+	entryURL    string
+	newEntryURL string
+	showCopy    bool
+	showCopyNew bool
+}
 
-	running := remoteServiceRunning(status)
-	currentLAN := remoteCachedLANIP(st)
-	startedPort := status.Port
-	if status.StartedListen != "" {
-		startedPort = remoteListenPort(status.StartedListen)
-	}
-	entryHost := currentLAN
-	if running {
-		if host := remoteServingHost(status); host != "" {
-			entryHost = host
+func (remoteEntryControl) render(st *SettingsState, s setting) {
+	st.bindUI(ui.Current())
+	snap := ui.NewMemo(func() remoteEntrySnapshot {
+		st.domainSignal(settingsDomainRemote).Get()
+		st.domainSignal(settingsDomainCfg).Get()
+		st.mu.Lock()
+		status := st.remote.status
+		configuredPort := remoteListenPort(st.cfg.Remote.Listen)
+		st.mu.Unlock()
+
+		running := remoteServiceRunning(status)
+		currentLAN := remoteCachedLANIP(st)
+		startedPort := status.Port
+		if status.StartedListen != "" {
+			startedPort = remoteListenPort(status.StartedListen)
 		}
-	}
-	if entryHost == "" {
+		entryHost := currentLAN
 		if running {
-			entryHost = "127.0.0.1"
-		} else {
-			entryHost = "localhost"
+			if host := remoteServingHost(status); host != "" {
+				entryHost = host
+			}
 		}
-	}
-	entryPort := configuredPort
-	if running && startedPort > 0 {
-		entryPort = startedPort
-	}
-	entryURL := remoteURLString("http", entryHost, entryPort)
+		if entryHost == "" {
+			if running {
+				entryHost = "127.0.0.1"
+			} else {
+				entryHost = "localhost"
+			}
+		}
+		entryPort := configuredPort
+		if running && startedPort > 0 {
+			entryPort = startedPort
+		}
+		entryURL := remoteURLString("http", entryHost, entryPort)
+		showCopy := running && (currentLAN != "" || remoteServingHost(status) != "")
+		showCopyNew := showCopy && remoteAddressChanged(status, currentLAN)
+		return remoteEntrySnapshot{
+			entryURL:    entryURL,
+			newEntryURL: remoteURLString("http", currentLAN, entryPort),
+			showCopy:    showCopy,
+			showCopyNew: showCopyNew,
+		}
+	})
 
-	ui.Row(c.Key("row-remote-entry-actions")).
-		Gap(Space4).
-		AlignItems(ui.Center).
+	ui.Row().Key("row-remote-entry-actions").
+		Style(style.Gap(Space4), style.Align(style.Center)).
 		Children(func() {
-			ui.Text(c, entryURL).FontSize(uiFont(TypeBody)).TextColor(ThemePrimaryText(c)).SingleLine()
-			if !running || (currentLAN == "" && remoteServingHost(status) == "") {
-				// 没有局域网地址时不提供可复制入口，避免复制出打不开的 loopback 地址。
-				return
-			}
-			copyEntry := locale.T("setPageRemoteCopyEntry")
-			CopyButton(c, CopyButtonProps{Key: "btn-copy-entry", Label: copyEntry, Tooltip: copyEntry, Text: locale.T("commonCopy"), Mode: CopyText, Value: func() string { return entryURL }})
-			if remoteAddressChanged(status, currentLAN) {
+			ui.Text(func() string { return snap.Get().entryURL }).
+				Style(style.FontSize(uiFontBind(TypeBody)), style.TextColor(style.Palette.Text), style.SingleLine(true))
+			ui.Show(func() bool { return snap.Get().showCopy }, func() {
+				copyEntry := locale.T("setPageRemoteCopyEntry")
+				CopyButton(CopyButtonProps{Key: "btn-copy-entry", Label: copyEntry, Tooltip: copyEntry, Text: locale.T("commonCopy"), Mode: CopyText, Value: func() string { return snap.Peek().entryURL }})
+			})
+			ui.Show(func() bool { return snap.Get().showCopyNew }, func() {
 				copyNewEntry := locale.T("setPageRemoteCopyNewEntry")
-				CopyButton(c, CopyButtonProps{Key: "btn-copy-new-entry", Label: copyNewEntry, Tooltip: copyNewEntry, Text: copyNewEntry, Mode: CopyText, Value: func() string { return remoteURLString("http", currentLAN, entryPort) }})
-			}
+				CopyButton(CopyButtonProps{Key: "btn-copy-new-entry", Label: copyNewEntry, Tooltip: copyNewEntry, Text: copyNewEntry, Mode: CopyText, Value: func() string { return snap.Peek().newEntryURL }})
+			})
 		})
 }
 
@@ -1206,8 +1286,8 @@ func (remoteEntryControl) render(c *ui.Context, st *SettingsState, s setting) {
 // 因此用文本输入加范围校验，并就地给重启按钮。
 type remotePortControl struct{}
 
-func (remotePortControl) render(c *ui.Context, st *SettingsState, s setting) {
-	remotePortControl{}.renderDisabled(c, st, s, false)
+func (remotePortControl) render(st *SettingsState, s setting) {
+	remotePortControl{}.renderDisabled(st, s, false)
 }
 
 // remotePortErrorText 校验端口文本是否为 1024–65535 的整数；未初始化的空草稿不报错。
@@ -1222,23 +1302,33 @@ func remotePortErrorText(text string, initialized bool) string {
 	return ""
 }
 
-func (remotePortControl) renderDisabled(c *ui.Context, st *SettingsState, s setting, disabled bool) {
+func (remotePortControl) renderDisabled(st *SettingsState, s setting, disabled bool) {
 	st.mu.Lock()
 	portText := st.remote.portText
-	portInit := st.remote.portInit
-	busy := st.remote.busy
 	st.mu.Unlock()
-	errText := remotePortErrorText(portText, portInit)
+	portSig := ui.NewSignal(portText)
+	ui.Watch(func() string {
+		st.domainSignal(settingsDomainRemote).Get()
+		st.mu.Lock()
+		v := st.remote.portText
+		st.mu.Unlock()
+		return v
+	}, func(v, _ string) {
+		if portSig.Peek() != v {
+			portSig.Set(v)
+		}
+	})
 
-	ui.Row(c.Key("row-remote-port-control")).Gap(Space3).AlignItems(ui.Start).Children(func() {
-		ui.Column(c.Key("col-remote-port-input")).Gap(Space1).Children(func() {
-			textFunc(
-				func(st *SettingsState) (string, bool) {
-					st.mu.Lock()
-					defer st.mu.Unlock()
-					return st.remote.portText, false
-				},
-				func(st *SettingsState, text string) {
+	ui.Row().Key("row-remote-port-control").Style(style.Gap(Space3), style.Align(style.Start)).Children(func() {
+		ui.Column().Key("col-remote-port-input").Style(style.Gap(Space1)).Children(func() {
+			TextField(TextFieldProps{
+				Key:         s.ID + "-input",
+				Value:       portSig,
+				Placeholder: strconv.Itoa(config.DefaultRemoteHTTPPort),
+				Width:       settingsTextFieldWidth,
+				Label:       locale.T("setCoreEditLabel", "title", s.Title),
+				Disabled:    func() bool { return disabled },
+				OnChange: func(text string) {
 					st.mu.Lock()
 					st.remote.portText = text
 					st.remote.portInit = true
@@ -1248,21 +1338,29 @@ func (remotePortControl) renderDisabled(c *ui.Context, st *SettingsState, s sett
 						st.cfgMu.Unlock()
 						st.mu.Unlock()
 						st.noteTextEdit()
+						st.publish(settingsDomainRemote, settingsDomainCfg)
 						return
 					}
 					st.mu.Unlock()
 				},
-				strconv.Itoa(config.DefaultRemoteHTTPPort),
-			).withWidth(settingsTextFieldWidth).withSubmit(func(st *SettingsState, _ string) {
-				st.flushTextSave(true)
-			}).renderDisabled(c, st, s, disabled)
-			if errText != "" {
-				ui.Text(c, errText).
-					FontSize(uiFont(TypeFootnote)).
-					TextColor(ThemeDanger(c))
-			}
+				OnSubmit: func(string) {
+					st.flushTextSave(true)
+				},
+			})
+			ui.Show(func() bool {
+				st.domainSignal(settingsDomainRemote).Get()
+				st.mu.Lock()
+				pt, pi := st.remote.portText, st.remote.portInit
+				st.mu.Unlock()
+				return remotePortErrorText(pt, pi) != "" || remotePortErrorText(portSig.Get(), true) != ""
+			}, func() {
+				ui.Text(func() string {
+					st.domainSignal(settingsDomainRemote).Get()
+					return remotePortErrorText(portSig.Get(), true)
+				}).Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.Danger))
+			})
 		})
-		renderRemoteRestartButton(c, st, busy)
+		renderRemoteRestartButton(st)
 	})
 }
 
@@ -1271,18 +1369,34 @@ func (remotePortControl) reset(cfg *config.Config) { cfg.Remote.Listen = config.
 // remoteHostsControl 是额外访问域名：逗号分隔的 []string，bind 表达不了，单独处理。
 type remoteHostsControl struct{}
 
-func (remoteHostsControl) render(c *ui.Context, st *SettingsState, s setting) {
-	remoteHostsControl{}.renderDisabled(c, st, s, false)
+func (remoteHostsControl) render(st *SettingsState, s setting) {
+	remoteHostsControl{}.renderDisabled(st, s, false)
 }
 
-func (remoteHostsControl) renderDisabled(c *ui.Context, st *SettingsState, s setting, disabled bool) {
-	textFunc(
-		func(st *SettingsState) (string, bool) {
-			st.mu.Lock()
-			defer st.mu.Unlock()
-			return st.remoteHostsText, false
-		},
-		func(st *SettingsState, text string) {
+func (remoteHostsControl) renderDisabled(st *SettingsState, s setting, disabled bool) {
+	st.mu.Lock()
+	hostsText := st.remoteHostsText
+	st.mu.Unlock()
+	hostsSig := ui.NewSignal(hostsText)
+	ui.Watch(func() string {
+		st.domainSignal(settingsDomainRemote).Get()
+		st.mu.Lock()
+		v := st.remoteHostsText
+		st.mu.Unlock()
+		return v
+	}, func(v, _ string) {
+		if hostsSig.Peek() != v {
+			hostsSig.Set(v)
+		}
+	})
+	TextField(TextFieldProps{
+		Key:         s.ID + "-input",
+		Value:       hostsSig,
+		Placeholder: "example.com, myhost.lan",
+		Width:       settingsTextFieldWidth,
+		Label:       locale.T("setCoreEditLabel", "title", s.Title),
+		Disabled:    func() bool { return disabled },
+		OnChange: func(text string) {
 			st.mu.Lock()
 			st.remoteHostsText = text
 			st.cfgMu.Lock()
@@ -1290,11 +1404,12 @@ func (remoteHostsControl) renderDisabled(c *ui.Context, st *SettingsState, s set
 			st.cfgMu.Unlock()
 			st.mu.Unlock()
 			st.noteTextEdit()
+			st.publish(settingsDomainRemote, settingsDomainCfg)
 		},
-		"example.com, myhost.lan",
-	).withWidth(settingsTextFieldWidth).withSubmit(func(st *SettingsState, _ string) {
-		st.flushTextSave(true)
-	}).renderDisabled(c, st, s, disabled)
+		OnSubmit: func(string) {
+			st.flushTextSave(true)
+		},
+	})
 }
 
 func (remoteHostsControl) reset(cfg *config.Config) { cfg.Remote.ExtraHosts = nil }
@@ -1302,7 +1417,9 @@ func (remoteHostsControl) reset(cfg *config.Config) { cfg.Remote.ExtraHosts = ni
 // remotePushToggleControl 是离线推送开关：改完要重启服务才能让运行中的实例生效。
 type remotePushToggleControl struct{}
 
-func (remotePushToggleControl) render(c *ui.Context, st *SettingsState, s setting) {
+func (remotePushToggleControl) render(st *SettingsState, s setting) {
+	// 保存失败时配置值已经回滚，但控件仍持有用户刚选的值。
+	rollback := ui.NewSignal(uint64(0))
 	toggleFunc(
 		func(st *SettingsState) (bool, bool) {
 			st.mu.Lock()
@@ -1331,12 +1448,16 @@ func (remotePushToggleControl) render(c *ui.Context, st *SettingsState, s settin
 			if pushErr != "" {
 				st.remote.pushErr = pushErr
 				st.mu.Unlock()
+				rollback.Set(rollback.Peek() + 1)
+				st.publish(settingsDomainRemote, settingsDomainCfg, settingsDomainSave)
 				return
 			}
+			st.remote.pushErr = ""
 			st.mu.Unlock()
+			st.publish(settingsDomainRemote, settingsDomainCfg, settingsDomainSave)
 			restartRemoteAfterPushChange(st)
 		},
-	).render(c, st, s)
+	).renderWithRevision(st, s, false, rollback)
 }
 
 func (remotePushToggleControl) reset(cfg *config.Config) { cfg.Remote.PushOn = nil }
@@ -1344,20 +1465,21 @@ func (remotePushToggleControl) reset(cfg *config.Config) { cfg.Remote.PushOn = n
 // remotePushTestControl 是已订阅设备行右侧的测试按钮，没有订阅时留空。
 type remotePushTestControl struct{}
 
-func (remotePushTestControl) render(c *ui.Context, st *SettingsState, s setting) {
-	st.mu.Lock()
-	subs := st.remote.status.PushSubscriptions
-	busy := st.remote.pushTestBusy
-	running := remoteServiceRunning(st.remote.status)
-	st.mu.Unlock()
-	if subs <= 0 {
-		return
-	}
-	renderPushTestButton(c, st, running, busy)
+func (remotePushTestControl) render(st *SettingsState, s setting) {
+	hasSubs := ui.NewMemo(func() bool {
+		st.domainSignal(settingsDomainRemote).Get()
+		st.mu.Lock()
+		subs := st.remote.status.PushSubscriptions
+		st.mu.Unlock()
+		return subs > 0
+	})
+	ui.Show(hasSubs, func() {
+		renderPushTestButton(st)
+	})
 }
 
 // renderRemoteDeviceRow 渲染一台设备：名称、在线圆点、最近活跃与重命名、撤销操作。
-func renderRemoteDeviceRow(c *ui.Context, st *SettingsState, dev RemoteDevice, renameDeviceID, renameBusyID, revokeConfirmID, revokeBusyID string) {
+func renderRemoteDeviceRow(st *SettingsState, dev RemoteDevice, renameDeviceID, renameBusyID, revokeConfirmID, revokeBusyID string) {
 	devVal := dev
 	devKey := fmt.Sprintf("row-remote-dev-%s", devVal.ID)
 
@@ -1392,228 +1514,252 @@ func renderRemoteDeviceRow(c *ui.Context, st *SettingsState, dev RemoteDevice, r
 	}
 	desc := strings.Join(lines, "\n")
 
-	ui.Row(c.Key(devKey)).
-		Gap(Space5).
-		AlignItems(ui.Center).
+	ui.Row().Key(devKey).
+		Style(style.Gap(Space5), style.Align(style.Center)).
 		Children(func() {
-			ui.Column(c.Key(devKey + "-left")).
-				Grow(1).
-				MinWidth(160).
-				Gap(Space1).
+			ui.Column().Key(devKey+"-left").
+				Style(style.Grow(1), style.MinWidth(160), style.Gap(Space1)).
 				Children(func() {
-					ui.Row(c.Key(devKey + "-title")).
-						Gap(Space2).
-						AlignItems(ui.Center).
+					ui.Row().Key(devKey+"-title").
+						Style(style.Gap(Space2), style.Align(style.Center)).
 						Children(func() {
-							dotColor := ThemeSecondaryText(c)
+							dotColor := style.Palette.TextMuted
 							if devVal.Online {
-								dotColor = ThemeSuccess(c)
+								dotColor = style.Palette.Success
 							}
-							ui.Box(c.Key(devKey+"-online")).
-								Size(Space3, Space3).
-								Radius(RadiusXS).
-								Background(dotColor)
-							ui.Text(c, name).
-								FontSize(uiFont(TypeProse)).
-								FontWeight(500).
-								TextColor(ThemePrimaryText(c)).
-								SingleLine()
+							ui.Box().Key(devKey+"-online").
+								Style(style.Width(Space3), style.Height(Space3), style.Radius(RadiusXS), style.Background(dotColor))
+							ui.Text(name).
+								Style(style.FontSize(uiFontBind(TypeProse)), style.FontWeight(500), style.TextColor(style.Palette.Text), style.SingleLine(true))
 						})
-					ui.Text(c, desc).
-						FontSize(uiFont(TypeFootnote)).
-						TextColor(ThemeSecondaryText(c))
+					ui.Text(desc).
+						Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.TextMuted))
 				})
 
-			ui.Row(c.Key(devKey + "-actions")).
-				Gap(Space3).
-				AlignItems(ui.Center).
+			ui.Row().Key(devKey+"-actions").
+				Style(style.Gap(Space3), style.Align(style.Center)).
 				Children(func() {
-					if renameDeviceID == devVal.ID {
+					isRenaming := func() bool {
+						st.domainSignal(settingsDomainRemote).Get()
+						st.mu.Lock()
+						id := st.remote.renameDeviceID
+						st.mu.Unlock()
+						return id == devVal.ID
+					}
+					ui.Show(isRenaming, func() {
 						deviceNameLabel := locale.T("setPageRemoteDeviceName")
-						textFunc(
-							func(st *SettingsState) (string, bool) {
-								st.mu.Lock()
-								defer st.mu.Unlock()
-								return st.remote.renameDraft, false
-							},
-							func(st *SettingsState, text string) {
+						st.mu.Lock()
+						initDraft := st.remote.renameDraft
+						st.mu.Unlock()
+						draftSig := ui.NewSignal(initDraft)
+						renameBusy := func() bool {
+							st.domainSignal(settingsDomainRemote).Get()
+							st.mu.Lock()
+							busyID := st.remote.renameBusyID
+							st.mu.Unlock()
+							return busyID == devVal.ID
+						}
+						TextField(TextFieldProps{
+							Key:         "input-rename-" + devVal.ID,
+							Value:       draftSig,
+							Placeholder: deviceNameLabel,
+							Width:       150,
+							Label:       locale.T("setCoreEditLabel", "title", deviceNameLabel),
+							Disabled:    renameBusy,
+							OnChange: func(text string) {
 								st.mu.Lock()
 								st.remote.renameDraft = text
 								st.mu.Unlock()
 							},
-							deviceNameLabel,
-						).withWidth(150).withSubmit(func(st *SettingsState, text string) {
-							renameRemoteDevice(st, devVal.ID, text)
-						}).withDisabled(func(*SettingsState) bool {
-							return renameBusyID == devVal.ID
-						}).render(c, st, setting{ID: "input-rename-" + devVal.ID, Title: deviceNameLabel})
-
-						st.mu.Lock()
-						draft := st.remote.renameDraft
-						st.mu.Unlock()
-						saveBtn := ui.ButtonBase(c.Key("btn-rename-save-"+devVal.ID)).
-							Label(locale.T("commonSave")).
-							Radius(RadiusSM).
-							Padding(Space1, Space4).
-							Background(ThemeAccent(c).Alpha(0.12))
-						{
-							scale := motionPressScale(c, saveBtn, "button-press-scale", renameBusyID != devVal.ID && saveBtn.Pressed())
-							saveBtn.Scale(scale, scale)
-						}
-						if renameBusyID == devVal.ID {
-							saveBtn.Disabled(true)
-						}
-						if saveBtn.Clicked() && renameBusyID != devVal.ID {
-							renameRemoteDevice(st, devVal.ID, draft)
-						}
-						saveBtn.Children(func() {
-							label := locale.T("commonSave")
-							if renameBusyID == devVal.ID {
-								label = locale.T("setPageRemoteSaving")
-							}
-							ui.Text(c, label).FontSize(uiFont(TypeFootnote)).TextColor(ThemeAccent(c))
+							OnSubmit: func(text string) {
+								renameRemoteDevice(st, devVal.ID, text)
+							},
 						})
 
-						cancelBtn := ui.ButtonBase(c.Key("btn-rename-cancel-"+devVal.ID)).
+						saveBtn := ui.ButtonBase().Key("btn-rename-save-"+devVal.ID).
+							Label(locale.T("commonSave")).
+							Disabled(renameBusy).
+							Style(
+								style.Radius(RadiusSM),
+								style.Padding(Space1, Space4),
+								style.Background(style.Palette.Accent.Alpha(0.12)),
+								composerPressStyleBind(func() bool {
+									st.domainSignal(settingsDomainRemote).Get()
+									return !renameBusy()
+								}),
+							)
+						saveBtn.OnClick(func() {
+							if !renameBusy() {
+								renameRemoteDevice(st, devVal.ID, draftSig.Peek())
+							}
+						})
+						saveBtn.Children(func() {
+							ui.Text(func() string {
+								if renameBusy() {
+									return locale.T("setPageRemoteSaving")
+								}
+								return locale.T("commonSave")
+							}).Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.Accent))
+						})
+
+						cancelBtn := ui.ButtonBase().Key("btn-rename-cancel-"+devVal.ID).
 							Label(locale.T("commonCancel")).
-							Radius(RadiusSM).
-							Padding(Space1, Space4).
-							Background(ThemeHover(c))
-						{
-							scale := motionPressScale(c, cancelBtn, "button-press-scale", cancelBtn.Pressed())
-							cancelBtn.Scale(scale, scale)
-						}
-						if cancelBtn.Clicked() {
+							Style(
+								style.Radius(RadiusSM),
+								style.Padding(Space1, Space4),
+								style.Background(style.Palette.Text.Alpha(0.08)),
+								style.Pressed(style.Scale(buttonPressScale)), motionPressScale(false),
+							)
+						cancelBtn.OnClick(func() {
 							st.mu.Lock()
 							st.remote.renameDeviceID = ""
 							st.remote.renameDraft = ""
 							st.mu.Unlock()
-							st.invalidate()
-						}
-						cancelBtn.Children(func() {
-							ui.Text(c, locale.T("commonCancel")).FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c))
+							st.publish(settingsDomainRemote)
 						})
-						return
-					}
-
-					renameBtn := ui.ButtonBase(c.Key("btn-rename-"+devVal.ID)).
-						Label(locale.T("commonRename")).
-						Tooltip(locale.T("setPageRemoteRenameTip")).
-						Radius(RadiusSM).
-						Padding(Space1, Space4).
-						Background(ThemeHover(c))
-					{
-						scale := motionPressScale(c, renameBtn, "button-press-scale", renameBtn.Pressed())
-						renameBtn.Scale(scale, scale)
-					}
-					if renameBtn.Hovered() {
-						renameBtn.Background(ThemeOverlay(c, 0.15))
-					}
-					if renameBtn.Clicked() {
-						st.mu.Lock()
-						st.remote.renameDeviceID = devVal.ID
-						st.remote.renameDraft = name
-						st.remote.deviceActionErr = ""
-						st.mu.Unlock()
-						st.invalidate()
-					}
-					renameBtn.Children(func() {
-						ui.Text(c, locale.T("commonRename")).FontSize(uiFont(TypeFootnote)).TextColor(ThemeAccent(c))
-					})
-
-					isConfirm := revokeConfirmID == devVal.ID
-					isBusy := revokeBusyID == devVal.ID
-
-					delLabel := locale.T("setPageRemoteRevoke")
-					if isConfirm {
-						delLabel = locale.T("setPageRemoteConfirmRevoke")
-					}
-					delBtn := ui.ButtonBase(c.Key("btn-revoke-"+devVal.ID)).
-						Label(locale.T("setPageRemoteRevokeDevice", "name", name)).
-						Tooltip(delLabel).
-						Disabled(isBusy).
-						Radius(RadiusSM).
-						Padding(Space1, Space4)
-					{
-						scale := motionPressScale(c, delBtn, "button-press-scale", !isBusy && delBtn.Pressed())
-						delBtn.Scale(scale, scale)
-					}
-
-					if isConfirm {
-						delBtn.Background(ThemeDanger(c).Alpha(0.12))
-					} else {
-						delBtn.Background(ThemeHover(c))
-					}
-					if delBtn.Hovered() {
-						if isConfirm {
-							delBtn.Background(ThemeDanger(c).Alpha(0.2))
-						} else {
-							delBtn.Background(ThemeOverlay(c, 0.15))
-						}
-					}
-					if delBtn.Clicked() && !isBusy {
-						if isConfirm {
-							revokeRemoteDevice(st, devVal.ID)
-						} else {
-							st.mu.Lock()
-							st.remote.revokeConfirmID = devVal.ID
-							st.mu.Unlock()
-							st.invalidate()
-						}
-					}
-					delBtn.Children(func() {
-						textColor := ThemeSecondaryText(c)
-						if isConfirm {
-							textColor = ThemeDanger(c)
-						}
-						label := delLabel
-						if isBusy {
-							label = locale.T("setPageRemoteRevoking")
-						}
-						ui.Text(c, label).FontSize(uiFont(TypeFootnote)).TextColor(textColor)
-					})
-
-					if isConfirm {
-						cancelBtn := ui.ButtonBase(c.Key("btn-cancel-revoke-"+devVal.ID)).
-							Label(locale.T("commonCancel")).
-							Radius(RadiusSM).
-							Padding(Space1, Space4).
-							Background(ThemeHover(c))
-						{
-							scale := motionPressScale(c, cancelBtn, "button-press-scale", cancelBtn.Pressed())
-							cancelBtn.Scale(scale, scale)
-						}
-						if cancelBtn.Hovered() {
-							cancelBtn.Background(ThemeOverlay(c, 0.15))
-						}
-						if cancelBtn.Clicked() {
-							st.mu.Lock()
-							st.remote.revokeConfirmID = ""
-							st.mu.Unlock()
-							st.invalidate()
-						}
 						cancelBtn.Children(func() {
-							ui.Text(c, locale.T("commonCancel")).FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c))
+							ui.Text(locale.T("commonCancel")).Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.TextMuted))
 						})
-					}
+					}, func() {
+						renameBtn := ui.ButtonBase().Key("btn-rename-"+devVal.ID).
+							Label(locale.T("commonRename")).
+							Tooltip(locale.T("setPageRemoteRenameTip")).
+							Style(
+								style.Radius(RadiusSM),
+								style.Padding(Space1, Space4),
+								style.Background(style.Palette.Text.Alpha(0.08)),
+								style.Hover(style.Background(style.Palette.Text.Alpha(0.15))),
+								style.Pressed(style.Scale(buttonPressScale)), motionPressScale(false),
+							)
+						renameBtn.OnClick(func() {
+							st.mu.Lock()
+							st.remote.renameDeviceID = devVal.ID
+							st.remote.renameDraft = name
+							st.remote.deviceActionErr = ""
+							st.mu.Unlock()
+							st.publish(settingsDomainRemote)
+						})
+						renameBtn.Children(func() {
+							ui.Text(locale.T("commonRename")).Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.Accent))
+						})
+
+						revokeState := func() (bool, bool) {
+							st.domainSignal(settingsDomainRemote).Get()
+							st.mu.Lock()
+							cID := st.remote.revokeConfirmID
+							bID := st.remote.revokeBusyID
+							st.mu.Unlock()
+							return cID == devVal.ID, bID == devVal.ID
+						}
+
+						isConfirmFn := func() bool {
+							isConfirm, _ := revokeState()
+							return isConfirm
+						}
+						notRevokeBusyFn := func() bool {
+							_, isBusy := revokeState()
+							return !isBusy
+						}
+						delBtn := ui.ButtonBase().Key("btn-revoke-"+devVal.ID).
+							Label(locale.T("setPageRemoteRevokeDevice", "name", name)).
+							Tooltip(func() string {
+								isConfirm, _ := revokeState()
+								if isConfirm {
+									return locale.T("setPageRemoteConfirmRevoke")
+								}
+								return locale.T("setPageRemoteRevoke")
+							}).
+							Disabled(func() bool {
+								_, isBusy := revokeState()
+								return isBusy
+							}).
+							Style(
+								style.Radius(RadiusSM),
+								style.Padding(Space1, Space4),
+								style.Background(func() style.Color {
+									if isConfirmFn() {
+										return ThemeDanger().Alpha(0.12)
+									}
+									return ThemeHover()
+								}),
+								style.When(isConfirmFn, style.Hover(style.Background(style.Palette.Danger.Alpha(0.2)))),
+								style.When(func() bool { return !isConfirmFn() }, style.Hover(style.Background(style.Palette.Text.Alpha(0.15)))),
+								composerPressStyleBind(notRevokeBusyFn),
+							)
+						delBtn.OnClick(func() {
+							isConfirm, isBusy := revokeState()
+							if isBusy {
+								return
+							}
+							if isConfirm {
+								revokeRemoteDevice(st, devVal.ID)
+							} else {
+								st.mu.Lock()
+								st.remote.revokeConfirmID = devVal.ID
+								st.mu.Unlock()
+								st.publish(settingsDomainRemote)
+							}
+						})
+						delBtn.Children(func() {
+							ui.Text(func() string {
+								isConfirm, isBusy := revokeState()
+								if isBusy {
+									return locale.T("setPageRemoteRevoking")
+								}
+								if isConfirm {
+									return locale.T("setPageRemoteConfirmRevoke")
+								}
+								return locale.T("setPageRemoteRevoke")
+							}).Style(
+								style.FontSize(uiFontBind(TypeFootnote)),
+								style.TextColor(func() style.Color {
+									isConfirm, _ := revokeState()
+									if isConfirm {
+										return ThemeDanger()
+									}
+									return ThemeSecondaryText()
+								}),
+							)
+						})
+
+						ui.Show(func() bool {
+							isConfirm, _ := revokeState()
+							return isConfirm
+						}, func() {
+							cancelBtn := ui.ButtonBase().Key("btn-cancel-revoke-"+devVal.ID).
+								Label(locale.T("commonCancel")).
+								Style(
+									style.Radius(RadiusSM),
+									style.Padding(Space1, Space4),
+									style.Background(style.Palette.Text.Alpha(0.08)),
+									style.Hover(style.Background(style.Palette.Text.Alpha(0.15))),
+									style.Pressed(style.Scale(buttonPressScale)), motionPressScale(false),
+								)
+							cancelBtn.OnClick(func() {
+								st.mu.Lock()
+								st.remote.revokeConfirmID = ""
+								st.mu.Unlock()
+								st.publish(settingsDomainRemote)
+							})
+							cancelBtn.Children(func() {
+								ui.Text(locale.T("commonCancel")).Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.TextMuted))
+							})
+						})
+					})
 				})
 		})
 }
 
-// stylePairingButton 统一配对区按钮的交互反馈：指针光标、悬停加深与按下加深。
+// remotePairingBtnStyle 统一配对区按钮的交互反馈：指针光标、悬停加深与按下加深。
 // disabled 为 true 时只保持禁用外观，不做悬停变化。
-func stylePairingButton(c *ui.Context, btn ui.Element, disabled bool) {
+func remotePairingBtnStyle(base style.Attr, disabled bool) style.Attr {
 	if disabled {
-		btn.Disabled(true)
-		return
+		return base
 	}
-	btn.Cursor(ui.CursorPointer)
-	switch {
-	case btn.Pressed():
-		btn.Background(ThemeAccent(c).Alpha(0.24))
-	case btn.Hovered():
-		btn.Background(ThemeAccent(c).Alpha(0.14))
-	}
+	base = style.Of(base, style.Cursor(style.CursorPointer))
+	base = style.Of(base, style.Hover(style.Background(style.Palette.Accent.Alpha(0.14))))
+	base = style.Of(base, style.Pressed(style.Background(style.Palette.Accent.Alpha(0.24)), style.Scale(buttonPressScale)))
+	return style.Of(base, motionPressScale(false))
 }
 
 // markRemoteCopied 记录复制按钮的回执，供按钮短暂显示「已复制」。
@@ -1625,7 +1771,8 @@ func markRemoteCopied(st *SettingsState, key string, at time.Time) {
 }
 
 // pairingCopyLabel 在复制成功后的 1.5 秒内返回复制完成文案，并安排一次重绘让文案复原。
-func pairingCopyLabel(c *ui.Context, key, idle, copied, copiedKey string, copiedAt time.Time) string {
+func pairingCopyLabel(key, idle, copied, copiedKey string, copiedAt time.Time) string {
+	c := ui.Current()
 	if copiedKey != key || copiedAt.IsZero() {
 		return idle
 	}
@@ -1633,51 +1780,40 @@ func pairingCopyLabel(c *ui.Context, key, idle, copied, copiedKey string, copied
 	if remaining <= 0 {
 		return idle
 	}
-	c.After(remaining)
 	return copied
 }
 
 // disabledCopyButton 渲染不可用的复制按钮，保留按钮位置与提示。
-func disabledCopyButton(c *ui.Context, key, label string) {
-	CopyButton(c, CopyButtonProps{Key: key, Label: label, Tooltip: label, Text: label, Mode: CopyText, Disabled: true})
+func disabledCopyButton(key, label string) {
+	CopyButton(CopyButtonProps{Key: key, Label: label, Tooltip: label, Text: label, Mode: CopyText, Disabled: func() bool { return true }})
 }
 
 // renderPairingNotice 渲染非 active 配对状态的标题与“配对新设备”按钮。
 // success 为 true 时在标题上方渲染成功标记，用于刚完成配对的提示。
-func renderPairingNotice(c *ui.Context, title string, pairButton func(), pairingErr string, success bool) {
-	ui.Column(c.Key("card-remote-pairing-notice")).
-		Gap(Space4).
-		AlignItems(ui.Center).
+func renderPairingNotice(title string, pairButton func(), pairingErr string, success bool) {
+	ui.Column().Key("card-remote-pairing-notice").
+		Style(style.Gap(Space4), style.Align(style.Center)).
 		Children(func() {
 			if success {
-				ui.Row(c.Key("row-remote-pairing-success-mark")).
-					Size(ControlMD, ControlMD).
-					Radius(RadiusXL).
-					AlignItems(ui.Center).
-					Justify(ui.Center).
-					Background(ThemeSuccess(c).Alpha(0.16)).
+				ui.Row().Key("row-remote-pairing-success-mark").
+					Style(style.Width(ControlMD), style.Height(ControlMD), style.Radius(RadiusXL), style.Align(style.Center), style.Justify(style.Center), style.Background(style.Palette.Success.Alpha(0.16))).
 					Children(func() {
-						ui.Text(c, "✓").
-							FontSize(uiFont(TypeTitle)).
-							FontWeight(600).
-							TextColor(ThemeSuccess(c))
+						ui.Text("✓").
+							Style(style.FontSize(uiFontBind(TypeTitle)), style.FontWeight(600), style.TextColor(style.Palette.Success))
 					})
 			}
-			ui.Text(c, title).
-				FontSize(uiFont(TypeTitle)).
-				FontWeight(600).
-				TextColor(ThemePrimaryText(c))
+			ui.Text(title).
+				Style(style.FontSize(uiFontBind(TypeTitle)), style.FontWeight(600), style.TextColor(style.Palette.Text))
 			pairButton()
 			if pairingErr != "" {
-				ui.Text(c, pairingErr).
-					FontSize(uiFont(TypeFootnote)).
-					TextColor(ThemeDanger(c))
+				ui.Text(pairingErr).
+					Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.Danger))
 			}
 		})
 }
 
 // renderRemotePairingConfirmModal 渲染刷新配对码前的确认框。
-func renderRemotePairingConfirmModal(c *ui.Context, st *SettingsState) {
+func renderRemotePairingConfirmModal(st *SettingsState) {
 	st.mu.Lock()
 	deviceCount := len(st.remote.devices)
 	st.mu.Unlock()
@@ -1686,15 +1822,17 @@ func renderRemotePairingConfirmModal(c *ui.Context, st *SettingsState) {
 	if deviceCount > 0 {
 		body = locale.T("setPageRemoteRefreshBodyCount", "count", deviceCount)
 	}
+	openSig := ui.NewSignal(true)
 	closeModal := func() {
+		openSig.Set(false)
 		st.mu.Lock()
 		st.remote.pairingConfirm = false
 		st.mu.Unlock()
-		st.invalidate()
+		st.publish(settingsDomainRemote)
 	}
-	RenderConfirmDialog(c, ConfirmDialog{
+	RenderConfirmDialog(ConfirmDialog{
 		Key:             modalDragRemotePairing,
-		Open:            true,
+		Open:            openSig,
 		Tone:            ConfirmDanger,
 		Title:           locale.T("setPageRemoteRefreshConfirmTitle"),
 		Body:            body,
@@ -1702,6 +1840,7 @@ func renderRemotePairingConfirmModal(c *ui.Context, st *SettingsState) {
 		CancelLabel:     locale.T("commonCancel"),
 		CancelAutoFocus: true,
 		OnConfirm: func() {
+			openSig.Set(false)
 			st.mu.Lock()
 			st.remote.pairingConfirm = false
 			st.mu.Unlock()
@@ -1712,30 +1851,43 @@ func renderRemotePairingConfirmModal(c *ui.Context, st *SettingsState) {
 }
 
 // renderPushTestButton 渲染“发送测试推送”按钮，向所有已登记订阅发一条测试通知。
-func renderPushTestButton(c *ui.Context, st *SettingsState, running, busy bool) {
-	btn := ui.ButtonBase(c.Key("btn-remote-push-test")).
+func renderPushTestButton(st *SettingsState) {
+	readState := func() (running, busy bool) {
+		st.domainSignal(settingsDomainRemote).Get()
+		st.mu.Lock()
+		busy = st.remote.pushTestBusy
+		running = remoteServiceRunning(st.remote.status)
+		st.mu.Unlock()
+		return running, busy
+	}
+	disabled := func() bool {
+		running, busy := readState()
+		return !running || busy
+	}
+	notDisabled := func() bool { return !disabled() }
+	btn := ui.ButtonBase().Key("btn-remote-push-test").
 		Label(locale.T("setPageRemoteSendTestPush")).
-		Radius(RadiusSM).
-		Padding(Space2, Space4).
-		Background(ThemeAccent(c).Alpha(0.12))
-	{
-		scale := motionPressScale(c, btn, "button-press-scale", running && !busy && btn.Pressed())
-		btn.Scale(scale, scale)
-	}
-	if !running || busy {
-		btn.Disabled(true)
-	} else if btn.Hovered() {
-		btn.Background(ThemeAccent(c).Alpha(0.20))
-	}
-	if btn.Clicked() && running && !busy {
-		sendRemoteTestPush(st)
-	}
-	btn.Children(func() {
-		label := locale.T("setPageRemoteSendTestPush")
-		if busy {
-			label = locale.T("setPageRemoteSending")
+		Disabled(disabled).
+		Style(
+			style.Radius(RadiusSM),
+			style.Padding(Space2, Space4),
+			style.Background(style.Palette.Accent.Alpha(0.12)),
+			style.When(notDisabled, style.Hover(style.Background(style.Palette.Accent.Alpha(0.20)))),
+			composerPressStyleBind(notDisabled),
+		)
+	btn.OnClick(func() {
+		if !ui.Untrack(disabled) {
+			sendRemoteTestPush(st)
 		}
-		ui.Text(c, label).FontSize(uiFont(TypeBody)).TextColor(ThemeAccent(c))
+	})
+	btn.Children(func() {
+		ui.Text(func() string {
+			_, busy := readState()
+			if busy {
+				return locale.T("setPageRemoteSending")
+			}
+			return locale.T("setPageRemoteSendTestPush")
+		}).Style(style.FontSize(uiFontBind(TypeBody)), style.TextColor(style.Palette.Accent))
 	})
 }
 
@@ -1760,7 +1912,7 @@ func restartRemoteAfterPushChange(st *SettingsState) {
 	st.mu.Lock()
 	st.remote.busy = true
 	st.mu.Unlock()
-	st.invalidate()
+	st.publish(settingsDomainRemote)
 
 	go func() {
 		status, err := client.RestartRemote(context.Background())
@@ -1776,6 +1928,6 @@ func restartRemoteAfterPushChange(st *SettingsState) {
 			st.remote.status = status
 		}
 		st.mu.Unlock()
-		st.invalidate()
+		st.publish(settingsDomainRemote)
 	}()
 }

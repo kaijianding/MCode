@@ -184,7 +184,7 @@ func TestGitPRViewStateAndLocalFilterBehavior(t *testing.T) {
 	s.openGitPRDialog()
 	waitGitPRDialog(t, s, func(st *gitPRDialogState) bool { return !st.listLoading })
 
-	tt := ui.NewTester(func(c *ui.Context) { renderGitPRWindow(c, s) }, 1200, 800)
+	tt := ui.NewTester(func() { renderGitPRWindow(s) }, 1200, 800)
 	tt.Advance(time.Second)
 
 	// 切换视图会重新请求列表。
@@ -223,7 +223,7 @@ func TestGitPRViewStateAndLocalFilterBehavior(t *testing.T) {
 	if n := len(f.queriesSnapshot()); n != 3 {
 		t.Fatalf("切换作者不应重拉列表，当前请求数 = %d", n)
 	}
-	if !tt.HasText("Alice PR") || tt.HasText("Bob PR") {
+	if !hasText(tt, "Alice PR") || hasText(tt, "Bob PR") {
 		t.Fatalf("按作者本地过滤失败，当前文本: %v", tt.Texts())
 	}
 }
@@ -237,9 +237,9 @@ func TestGitPREmptyStates(t *testing.T) {
 			s.openGitPRDialog()
 			waitGitPRDialog(t, s, func(st *gitPRDialogState) bool { return !st.listLoading })
 
-			tt := ui.NewTester(func(c *ui.Context) { renderGitPRWindow(c, s) }, 1200, 800)
+			tt := ui.NewTester(func() { renderGitPRWindow(s) }, 1200, 800)
 			tt.Advance(time.Second)
-			if !tt.HasText("没有开放的 PR") || !tt.HasText("创建 PR") {
+			if !hasText(tt, "没有开放的 PR") || !hasText(tt, "创建 PR") {
 				t.Fatalf("view=%s 空态缺少期望文案: %v", view, tt.Texts())
 			}
 		}
@@ -252,12 +252,12 @@ func TestGitPREmptyStates(t *testing.T) {
 		s.openGitPRDialog()
 		waitGitPRDialog(t, s, func(st *gitPRDialogState) bool { return !st.listLoading })
 
-		tt := ui.NewTester(func(c *ui.Context) { renderGitPRWindow(c, s) }, 1200, 800)
+		tt := ui.NewTester(func() { renderGitPRWindow(s) }, 1200, 800)
 		tt.Advance(time.Second)
-		if !tt.HasText("没有待你评审的 PR") {
+		if !hasText(tt, "没有待你评审的 PR") {
 			t.Fatalf("review 空态缺少期望文案: %v", tt.Texts())
 		}
-		if tt.HasText("没有开放的 PR") || tt.HasText("清除筛选") {
+		if hasText(tt, "没有开放的 PR") || hasText(tt, "清除筛选") {
 			t.Fatalf("review 空态不应显示其他空态文案: %v", tt.Texts())
 		}
 		createCount := 0
@@ -296,9 +296,9 @@ func TestGitPREmptyStates(t *testing.T) {
 			return !st.listLoading && len(f.queriesSnapshot()) == 2
 		})
 
-		tt := ui.NewTester(func(c *ui.Context) { renderGitPRWindow(c, s) }, 1200, 800)
+		tt := ui.NewTester(func() { renderGitPRWindow(s) }, 1200, 800)
 		tt.Advance(time.Second)
-		if !tt.HasText("没有符合筛选条件的 PR") || !tt.HasText("清除筛选") {
+		if !hasText(tt, "没有符合筛选条件的 PR") || !hasText(tt, "清除筛选") {
 			t.Fatalf("筛选空态缺少期望文案: %v", tt.Texts())
 		}
 
@@ -312,7 +312,7 @@ func TestGitPREmptyStates(t *testing.T) {
 		if len(queries) == 0 || queries[len(queries)-1].State != "" {
 			t.Fatalf("清除筛选后应重拉 open 列表，实际查询: %+v", queries)
 		}
-		waitFor(t, tt, func() bool { return tt.HasText("Open PR") })
+		waitFor(t, tt, func() bool { return hasText(tt, "Open PR") })
 		st.mu.Lock()
 		cleared := st.query == "" && st.prState == "" && st.filterAuthor == "" && !st.hideDraft
 		st.mu.Unlock()
@@ -333,9 +333,9 @@ func TestGitPRFilterPopoverAnimationSettles(t *testing.T) {
 	s.openGitPRDialog()
 	waitGitPRDialog(t, s, func(st *gitPRDialogState) bool { return !st.listLoading })
 
-	tt := ui.NewTester(func(c *ui.Context) { renderGitPRWindow(c, s) }, 1200, 800)
+	tt := ui.NewTester(func() { renderGitPRWindow(s) }, 1200, 800)
 	tt.Advance(time.Second)
-	if tt.FramePending() {
+	if tt.FrameRequested() {
 		t.Fatal("初始静止状态下不应继续请求下一帧")
 	}
 
@@ -344,10 +344,10 @@ func TestGitPRFilterPopoverAnimationSettles(t *testing.T) {
 	}
 	tt.Advance(DurBase + 50*time.Millisecond)
 	tt.Frame()
-	if !tt.HasText("筛选条件") {
+	if !hasText(tt, "筛选条件") {
 		t.Fatalf("筛选浮层未打开: %v", tt.Texts())
 	}
-	if tt.FramePending() {
+	if tt.FrameRequested() {
 		t.Fatal("筛选浮层打开动画结束后不应继续请求下一帧")
 	}
 
@@ -356,10 +356,10 @@ func TestGitPRFilterPopoverAnimationSettles(t *testing.T) {
 	}
 	tt.Advance(DurBase + 50*time.Millisecond)
 	tt.Frame()
-	if tt.HasText("筛选条件") {
+	if hasText(tt, "筛选条件") {
 		t.Fatalf("筛选浮层未关闭: %v", tt.Texts())
 	}
-	if tt.FramePending() {
+	if tt.FrameRequested() {
 		t.Fatal("筛选浮层关闭动画结束后不应继续请求下一帧")
 	}
 }

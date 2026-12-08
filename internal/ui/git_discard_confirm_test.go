@@ -39,7 +39,7 @@ func TestGitDiscardHunkConfirm(t *testing.T) {
 		hoverGitDiffHunk(t, tt, ps)
 		clickWhenSettled(t, tt, "丢弃此块")
 		waitFor(t, tt, func() bool {
-			return tt.HasText("丢弃此块改动？") && tt.HasText("确认丢弃")
+			return hasText(tt, "丢弃此块改动？") && hasText(tt, "确认丢弃")
 		})
 		if n := diffCallCount(f, "discard"); n != 0 {
 			t.Fatalf("确认前不应调用 GitDiscardLines，实际调用 %d 次", n)
@@ -59,13 +59,13 @@ func TestGitDiscardHunkConfirm(t *testing.T) {
 		_, ps, f, tt := newGitDiffTester(t, gitDiffFixture(t), "")
 		hoverGitDiffHunk(t, tt, ps)
 		clickWhenSettled(t, tt, "丢弃此块")
-		waitFor(t, tt, func() bool { return tt.HasText("丢弃此块改动？") })
+		waitFor(t, tt, func() bool { return hasText(tt, "丢弃此块改动？") })
 		if n := diffCallCount(f, "discard"); n != 0 {
 			t.Fatalf("确认前不应调用 GitDiscardLines，实际调用 %d 次", n)
 		}
 		clickWhenSettled(t, tt, "取消")
 		tt.Frame()
-		if tt.HasText("丢弃此块改动？") {
+		if hasText(tt, "丢弃此块改动？") {
 			t.Fatal("取消后确认框未关闭")
 		}
 		if n := diffCallCount(f, "discard"); n != 0 {
@@ -76,13 +76,14 @@ func TestGitDiscardHunkConfirm(t *testing.T) {
 
 func TestGitDiscardLinesConfirm(t *testing.T) {
 	t.Run("confirm", func(t *testing.T) {
-		_, ps, f, tt := newGitDiffTester(t, gitDiffFixture(t), "")
+		s, ps, f, tt := newGitDiffTester(t, gitDiffFixture(t), "")
 		d := gitDiffStateFor(ps).view
 		d.SetSelectedLines(editor.DiffLineRange{Side: editor.DiffNew, Start: 1, End: 2}, true)
+		invalidateGitPaneArea(s, "diff")
 		tt.Frame()
 		clickWhenSettled(t, tt, "丢弃")
 		waitFor(t, tt, func() bool {
-			return tt.HasText("丢弃选中行改动？") && tt.HasText("确认丢弃")
+			return hasText(tt, "丢弃选中行改动？") && hasText(tt, "确认丢弃")
 		})
 		if n := diffCallCount(f, "discard"); n != 0 {
 			t.Fatalf("确认前不应调用 GitDiscardLines，实际调用 %d 次", n)
@@ -99,18 +100,19 @@ func TestGitDiscardLinesConfirm(t *testing.T) {
 	})
 
 	t.Run("cancel", func(t *testing.T) {
-		_, ps, f, tt := newGitDiffTester(t, gitDiffFixture(t), "")
+		s, ps, f, tt := newGitDiffTester(t, gitDiffFixture(t), "")
 		d := gitDiffStateFor(ps).view
 		d.SetSelectedLines(editor.DiffLineRange{Side: editor.DiffNew, Start: 1, End: 2}, true)
+		invalidateGitPaneArea(s, "diff")
 		tt.Frame()
 		clickWhenSettled(t, tt, "丢弃")
-		waitFor(t, tt, func() bool { return tt.HasText("丢弃选中行改动？") })
+		waitFor(t, tt, func() bool { return hasText(tt, "丢弃选中行改动？") })
 		if n := diffCallCount(f, "discard"); n != 0 {
 			t.Fatalf("确认前不应调用 GitDiscardLines，实际调用 %d 次", n)
 		}
 		clickWhenSettled(t, tt, "取消")
 		tt.Frame()
-		if tt.HasText("丢弃选中行改动？") {
+		if hasText(tt, "丢弃选中行改动？") {
 			t.Fatal("取消后确认框未关闭")
 		}
 		if n := diffCallCount(f, "discard"); n != 0 {
@@ -129,7 +131,7 @@ func hoverReviewCardRow(t *testing.T, tt *ui.Tester, path string) {
 	if !ok {
 		t.Fatalf("找不到审阅文件行 %q", path)
 	}
-	tt.Move(rowRect.X+rowRect.W/2, rowRect.Y+rowRect.H/2)
+	tt.MoveTo(ui.Point{X: rowRect.X + rowRect.W/2, Y: rowRect.Y + rowRect.H/2})
 	tt.Frame()
 }
 
@@ -139,14 +141,14 @@ func TestReviewCardRevertFileConfirm(t *testing.T) {
 		hoverReviewCardRow(t, tt, "a.go")
 		clickWhenSettled(t, tt, "撤销文件改动")
 		waitFor(t, tt, func() bool {
-			return tt.HasText("撤销 a.go 的改动？") && tt.HasText("确认撤销")
+			return hasText(tt, "撤销 a.go 的改动？") && hasText(tt, "确认撤销")
 		})
 		if n := paneCallCount(client.gitPaneFakeClient, "discard"); n != 0 {
 			t.Fatalf("确认前不应调用 GitDiscardFiles，实际调用 %d 次", n)
 		}
 		clickWhenSettled(t, tt, "确认撤销")
 		waitFor(t, tt, func() bool {
-			return paneCallCount(client.gitPaneFakeClient, "discard") == 1 && !tt.HasText("撤销 a.go 的改动？")
+			return paneCallCount(client.gitPaneFakeClient, "discard") == 1 && !hasText(tt, "撤销 a.go 的改动？")
 		})
 		client.paneMu.Lock()
 		paths := append([]string(nil), client.paths...)
@@ -160,13 +162,13 @@ func TestReviewCardRevertFileConfirm(t *testing.T) {
 		_, client, _, tt := reviewUncommittedTester(t)
 		hoverReviewCardRow(t, tt, "a.go")
 		clickWhenSettled(t, tt, "撤销文件改动")
-		waitFor(t, tt, func() bool { return tt.HasText("撤销 a.go 的改动？") })
+		waitFor(t, tt, func() bool { return hasText(tt, "撤销 a.go 的改动？") })
 		if n := paneCallCount(client.gitPaneFakeClient, "discard"); n != 0 {
 			t.Fatalf("确认前不应调用 GitDiscardFiles，实际调用 %d 次", n)
 		}
 		clickWhenSettled(t, tt, "取消")
 		tt.Frame()
-		if tt.HasText("撤销 a.go 的改动？") {
+		if hasText(tt, "撤销 a.go 的改动？") {
 			t.Fatal("取消后确认框未关闭")
 		}
 		if n := paneCallCount(client.gitPaneFakeClient, "discard"); n != 0 {

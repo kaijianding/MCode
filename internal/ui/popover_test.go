@@ -5,18 +5,22 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // 浮层出现时从下方 4 DIP 升起并淡入：打开的那一帧比静止位置低 4 DIP。
 func TestPopoverRisesFromFourDips(t *testing.T) {
-	open := false
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Box(c.Key("pop-shell")).Fill().Children(func() {
-			anchor := ui.Box(c.Key("pop-anchor")).Absolute().Left(20).Top(20).Width(80).Height(24)
-			appPopover(c, anchor, &open, nil, func() {
-				popoverCard(c, ui.Column(c).Children(func() {
-					ui.Text(c, "浮层内容")
+	setAppReduceMotion(t, false)
+	open := ui.NewSignal(false)
+	var c *ui.Context
+	tt := ui.NewTester(func() {
+		c = ui.Current()
+		ui.Box().Key("pop-shell").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			anchor := ui.Box().Key("pop-anchor").Style(s.Position(s.Absolute), s.Left(20), s.Top(20), s.Width(80), s.Height(24))
+			appPopover(anchor, open, nil, func() {
+				popoverCard(ui.Column().Children(func() {
+					ui.Text("浮层内容")
 				}))
 			})
 		})
@@ -26,9 +30,8 @@ func TestPopoverRisesFromFourDips(t *testing.T) {
 		t.Fatal("关闭状态下不应渲染浮层")
 	}
 
-	open = true
-	// 打开后只重建视图、不推进时间：面板落点稳定下来时升起进度仍是 0。
-	tt.Frame()
+	// 在帧时钟推进后打开，测量动画的起点。
+	c.After(time.Millisecond, func() { open.Set(true) })
 	tt.Frame()
 	start, ok := tt.Find("浮层内容")
 	if !ok {
@@ -45,45 +48,22 @@ func TestPopoverRisesFromFourDips(t *testing.T) {
 	}
 }
 
-// 升起方向随落点翻转：面板落在锚点下方时从下方升起，翻到上方时从上方落下。
+// 升起偏移方向跟随调用方设置的展开方向。
 func TestPopoverRiseDirectionFollowsPlacement(t *testing.T) {
 	cases := []struct {
-		name      string
-		anchorTop float32
-		contentH  float32
-		want      float32
+		name  string
+		align PopoverAlign
+		want  float32
 	}{
-		{"落在锚点下方", 20, 60, motionRiseOffset},
-		{"翻到锚点上方", 250, 120, -motionRiseOffset},
+		{"下方左对齐", BelowStart, motionRiseOffset},
+		{"下方右对齐", BelowEnd, motionRiseOffset},
+		{"上方左对齐", AboveStart, -motionRiseOffset},
+		{"上方右对齐", AboveEnd, -motionRiseOffset},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			open := true
-			var offset float32
-			ready := false
-			tt := ui.NewTester(func(c *ui.Context) {
-				ui.Box(c.Key("rise-shell")).Fill().Children(func() {
-					anchor := ui.Box(c.Key("rise-anchor")).Absolute().Left(20).Top(tc.anchorTop).Width(80).Height(24)
-					ui.PopoverBase(c, anchor, &open, func(panel ui.Element) {
-						panel.MinWidth(100)
-						ui.Box(c).Height(tc.contentH)
-						// 首帧面板还没有尺寸，从第二帧起才能判断落点。
-						if panel.Bounds().H > 0 {
-							offset, ready = popoverRiseOffset(panel, anchor), true
-						}
-					})
-				})
-			}, 400, 300)
-
-			// 面板尺寸与翻转都要下一帧才生效，多跑几帧让落点稳定下来。
-			for i := 0; i < 4; i++ {
-				tt.Frame()
-			}
-			if !ready {
-				t.Fatal("第二帧起面板尺寸应可用")
-			}
-			if offset != tc.want {
-				t.Fatalf("升起偏移应为 %v，got %v", tc.want, offset)
+			if got := popoverRiseOffset(tc.align); got != tc.want {
+				t.Fatalf("升起偏移应为 %v，got %v", tc.want, got)
 			}
 		})
 	}
@@ -101,13 +81,13 @@ func TestAnchoredPopoverPlacementAndWidth(t *testing.T) {
 		{"上方右对齐", AboveEnd, 120, 100, 180},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			open := true
-			tt := ui.NewTester(func(c *ui.Context) {
-				ui.Box(c).Fill().Children(func() {
-					anchor := ui.Box(c).Label("锚点").Absolute().Left(200).Top(150).Width(80).Height(24)
-					anchoredPopover(c, anchor, anchoredPopoverProps{Open: &open, Align: tc.align, MinWidth: tc.minWidth, MaxWidth: tc.maxWidth, MaxHeight: 90}, func(panel ui.Element) {
+			open := ui.NewSignal(true)
+			tt := ui.NewTester(func() {
+				ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+					anchor := ui.Box().Label("锚点").Style(s.Position(s.Absolute), s.Left(200), s.Top(150), s.Width(80), s.Height(24))
+					anchoredPopover(anchor, anchoredPopoverProps{Open: open, Align: tc.align, MinWidth: tc.minWidth, MaxWidth: tc.maxWidth, MaxHeight: 90}, func(panel ui.Element) {
 						panel.Label("浮层面板")
-						ui.Box(c).Width(tc.width).Height(60)
+						ui.Box().Style(s.Width(tc.width), s.Height(60))
 					})
 				})
 			}, 600, 400)
@@ -145,22 +125,22 @@ func TestAnchoredPopoverPlacementAndWidth(t *testing.T) {
 func TestAnchoredPopoverDismiss(t *testing.T) {
 	for _, escape := range []bool{false, true} {
 		t.Run(map[bool]string{false: "外部点击", true: "Escape"}[escape], func(t *testing.T) {
-			open, dismissed, rendered := true, 0, 0
-			tt := ui.NewTester(func(c *ui.Context) {
-				ui.Box(c).Fill().Children(func() {
-					anchor := ui.Box(c).Absolute().Left(20).Top(20).Width(80).Height(24)
-					appPopover(c, anchor, &open, func() { dismissed++ }, func() { rendered++; ui.Text(c, "浮层内容") })
+			open, dismissed, rendered := ui.NewSignal(true), 0, 0
+			tt := ui.NewTester(func() {
+				ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+					anchor := ui.Box().Style(s.Position(s.Absolute), s.Left(20), s.Top(20), s.Width(80), s.Height(24))
+					appPopover(anchor, open, func() { dismissed++ }, func() { rendered++; ui.Text("浮层内容") })
 				})
 			}, 400, 300)
 			tt.Frame()
 			if escape {
 				tt.Key(0, ui.KeyEscape)
 			} else {
-				tt.ClickAt(350, 250)
+				tt.ClickAt(ui.Point{X: 350, Y: 250})
 			}
 			tt.Frame()
-			if open || dismissed != 1 {
-				t.Fatalf("open=%v，关闭回调=%d", open, dismissed)
+			if open.Peek() || dismissed != 1 {
+				t.Fatalf("open=%v，关闭回调=%d", open.Peek(), dismissed)
 			}
 			before := rendered
 			tt.Frame()

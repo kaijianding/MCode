@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -30,12 +31,12 @@ func TestAutomationRunNowOpensRunAndPreservesPause(t *testing.T) {
 	a.Enabled = false
 	fake.SetAutomations([]Automation{a})
 	tt, s := newWorkspaceTester(t, fake, "automations")
-	waitFor(t, tt, func() bool { return tt.HasText(a.Name) })
+	waitFor(t, tt, func() bool { return hasText(tt, a.Name) })
 	if err := tt.Click(a.Name); err != nil {
 		t.Fatal(err)
 	}
 	s.runAutomationNow(a.ID)
-	waitFor(t, tt, func() bool { return tt.HasText("返回运行记录") && tt.HasText("手动") })
+	waitFor(t, tt, func() bool { return hasText(tt, "返回运行记录") && hasText(tt, "手动") })
 	if getAutomationState(s).openRunID != "run-1" || len(fake.UpdateAutomationCalls()) != 0 {
 		t.Fatal("运行详情或暂停状态不正确")
 	}
@@ -47,7 +48,11 @@ func TestAutomationRunNowDoubleClickAndLateProject(t *testing.T) {
 	fake.SetAutomations([]Automation{testAutomation("a", "p1"), testAutomation("b", "p2")})
 	client := &delayedRunClient{FakeClient: fake, started: make(chan struct{}), release: make(chan struct{})}
 	tt, s := newWorkspaceTester(t, client, "automations")
-	waitFor(t, tt, func() bool { return tt.HasText("a") })
+	t.Cleanup(s.close)
+	releaseRun := sync.OnceFunc(func() { close(client.release) })
+	t.Cleanup(releaseRun)
+	oldWindow := tt
+	waitFor(t, tt, func() bool { _, ok := tt.Find("a"); return ok })
 	if err := tt.Click("a"); err != nil {
 		t.Fatal(err)
 	}
@@ -58,17 +63,26 @@ func TestAutomationRunNowDoubleClickAndLateProject(t *testing.T) {
 		t.Fatal("运行未开始")
 	}
 	s.runAutomationNow("a")
-	tt = ui.NewTester(func(c *ui.Context) {
+	var newContext *ui.Context
+	tt = ui.NewTester(func() {
+		newContext = ui.Current()
 		s.applyWorkspaceUpdates()
-		renderAutomationWorkspaceInScope(c, s, automationWorkspaceProps{ScopeID: "p2"})
+		renderAutomationWorkspaceInScope(s, automationWorkspaceProps{ScopeID: "p2"})
 	}, 1320, 860)
-	waitFor(t, tt, func() bool { return tt.HasText("b") })
+	waitFor(t, tt, func() bool { _, ok := tt.Find("b"); return ok })
 	if err := tt.Click("b"); err != nil {
 		t.Fatal(err)
 	}
-	close(client.release)
-	waitFor(t, tt, func() bool { return len(fake.RunAutomationCalls()) == 1 })
-	tt.Frame()
+	oldWindow.Frame()
+	if got := s.uiContext(); got != newContext {
+		t.Fatal("旧窗口重算后覆盖了新窗口上下文")
+	}
+	beforeResult := kanbanStateSignal(s).Peek()
+	releaseRun()
+	waitFor(t, tt, func() bool {
+		return len(fake.RunAutomationCalls()) == 1 &&
+			kanbanStateSignal(s).Peek() > beforeResult
+	})
 	as := getAutomationState(s)
 	if as.projectID != "p2" || as.selectedID != "b" || as.openRunID != "" {
 		t.Fatal("迟到的运行结果改变了新项目")
@@ -85,12 +99,12 @@ func TestAutomationRunNowImmediateFailure(t *testing.T) {
 	client := &failedRunClient{NewFakeClient()}
 	client.SetAutomations([]Automation{testAutomation("auto-1", "p1")})
 	tt, s := newWorkspaceTester(t, client, "automations")
-	waitFor(t, tt, func() bool { return tt.HasText("auto-1") })
+	waitFor(t, tt, func() bool { return hasText(tt, "auto-1") })
 	if err := tt.Click("auto-1"); err != nil {
 		t.Fatal(err)
 	}
 	s.runAutomationNow("auto-1")
-	waitFor(t, tt, func() bool { return tt.HasText("立即失败") })
+	waitFor(t, tt, func() bool { return hasText(tt, "立即失败") })
 	if getAutomationState(s).openRunID != "failed-run" {
 		t.Fatal("未打开失败详情")
 	}
@@ -111,11 +125,11 @@ func TestAutomationConfigSummary(t *testing.T) {
 func TestAutomationEditorCommandSaveValidation(t *testing.T) {
 	fake := NewFakeClient()
 	tt, s := newWorkspaceTester(t, fake, "automations")
-	waitFor(t, tt, func() bool { return tt.HasText("此项目没有自动化") || tt.HasText("还没有自动化") })
+	waitFor(t, tt, func() bool { return hasText(tt, "此项目没有自动化") || hasText(tt, "还没有自动化") })
 	requestNewAutomation(s, "p1", nil)
 	waitFor(t, tt, func() bool { return tt.Focused("automation-name-input") })
 	tt.Key(ui.Cmd, ui.KeyS)
-	waitFor(t, tt, func() bool { return tt.HasText("自动化名称不能为空") })
+	waitFor(t, tt, func() bool { return hasText(tt, "自动化名称不能为空") })
 	if !getAutomationState(s).editorOpen {
 		t.Fatal("校验失败后关闭编辑器")
 	}
@@ -126,12 +140,12 @@ func TestAutomationRunNowBackendError(t *testing.T) {
 	fake.SetAutomationRunError(errors.New("运行被拒绝"))
 	fake.SetAutomations([]Automation{testAutomation("auto-1", "p1")})
 	tt, s := newWorkspaceTester(t, fake, "automations")
-	waitFor(t, tt, func() bool { return tt.HasText("auto-1") })
+	waitFor(t, tt, func() bool { return hasText(tt, "auto-1") })
 	if err := tt.Click("auto-1"); err != nil {
 		t.Fatal(err)
 	}
 	s.runAutomationNow("auto-1")
-	waitFor(t, tt, func() bool { return tt.HasText("运行自动化失败: 运行被拒绝") })
+	waitFor(t, tt, func() bool { return hasText(tt, "运行自动化失败: 运行被拒绝") })
 }
 
 func TestAutomationRunNowDirtyChoices(t *testing.T) {
@@ -140,10 +154,12 @@ func TestAutomationRunNowDirtyChoices(t *testing.T) {
 			fake := NewFakeClient()
 			fake.SetAutomations([]Automation{testAutomation("auto-1", "p1")})
 			tt, s := newWorkspaceTester(t, fake, "automations")
-			waitFor(t, tt, func() bool { return tt.HasText("auto-1") })
-			if err := tt.Click("auto-1"); err != nil {
+			const row = "自动化项 auto-1"
+			waitFor(t, tt, func() bool { _, ok := tt.Find(row); return ok })
+			if err := tt.Click(row); err != nil {
 				t.Fatal(err)
 			}
+			waitFor(t, tt, func() bool { _, ok := tt.Find("配置"); return ok })
 			openAutomationEditor(t, tt)
 			as := getAutomationState(s)
 			as.prompt = "修改后的任务"
@@ -153,7 +169,8 @@ func TestAutomationRunNowDirtyChoices(t *testing.T) {
 				t.Fatal(err)
 			}
 			if choice == "automation-cancel-run" {
-				if len(fake.RunAutomationCalls()) != 0 || !as.editorOpen || !as.dirty() {
+				waitFor(t, tt, func() bool { _, ok := tt.Find(choice); return !ok })
+				if len(fake.RunAutomationCalls()) != 0 || len(fake.UpdateAutomationCalls()) != 0 || !as.editorOpen || !as.dirty() {
 					t.Fatal("取消后草稿或运行状态错误")
 				}
 				return
@@ -177,25 +194,25 @@ func TestAutomationListScrollSurvivesDestinationChange(t *testing.T) {
 	}
 	fake.SetAutomations(autos)
 	tt, s := newWorkspaceTester(t, fake, "automations")
-	waitFor(t, tt, func() bool { return tt.HasText("任务00") })
+	waitFor(t, tt, func() bool { return hasText(tt, "任务00") })
 	as := getAutomationState(s)
 	item, ok := tt.Find("自动化项 任务00")
 	if !ok {
 		t.Fatal("缺少列表项")
 	}
 	for i := 0; i < 5; i++ {
-		tt.Scroll(item.X+item.W/2, item.Y+item.H/2, 0, 100)
+		tt.Scroll(item.Center(), 0, 100)
 	}
-	before := as.listScroll.Y
+	before := as.listScroll.Y()
 	if before <= 0 {
 		t.Fatal("列表未滚动")
 	}
 	s.openWorkspace("tasks")
 	tt.Frame()
 	s.openWorkspace("automations")
-	waitFor(t, tt, func() bool { return tt.HasText("自动化项 任务00") })
-	if math.Abs(float64(as.listScroll.Y-before)) > 1 {
-		t.Fatalf("滚动位置 %v，期望 %v", as.listScroll.Y, before)
+	waitFor(t, tt, func() bool { return hasText(tt, "自动化项 任务00") })
+	if math.Abs(float64(as.listScroll.Y()-before)) > 1 {
+		t.Fatalf("滚动位置 %v，期望 %v", as.listScroll.Y(), before)
 	}
 }
 
@@ -203,7 +220,7 @@ func TestAutomationEditorArrowKeysDoNotSelectList(t *testing.T) {
 	fake := NewFakeClient()
 	fake.SetAutomations([]Automation{testAutomation("auto-1", "p1"), testAutomation("auto-2", "p1")})
 	tt, s := newWorkspaceTester(t, fake, "automations")
-	waitFor(t, tt, func() bool { return tt.HasText("auto-1") })
+	waitFor(t, tt, func() bool { return hasText(tt, "auto-1") })
 	if err := tt.Click("auto-1"); err != nil {
 		t.Fatal(err)
 	}
@@ -222,7 +239,7 @@ func TestAutomationListKeyboardNavigation(t *testing.T) {
 	fake := NewFakeClient()
 	fake.SetAutomations([]Automation{testAutomation("auto-1", "p1"), testAutomation("auto-2", "p1")})
 	tt, s := newWorkspaceTester(t, fake, "automations")
-	waitFor(t, tt, func() bool { return tt.HasText("auto-1") })
+	waitFor(t, tt, func() bool { return hasText(tt, "auto-1") })
 	if err := tt.Click("自动化项 auto-1"); err != nil {
 		t.Fatal(err)
 	}

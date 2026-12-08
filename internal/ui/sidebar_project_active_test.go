@@ -178,7 +178,7 @@ func TestSidebarProjectActiveRender(t *testing.T) {
 	tt := ui.NewTester(view, 1000, 700)
 
 	waitSidebarSnapshotSettled(t, tt, state, 2, func() bool {
-		return tt.HasText("会话一") && tt.HasText("会话二")
+		return hasText(tt, "会话一") && hasText(tt, "会话二")
 	})
 
 	state.selectThread("t1")
@@ -188,7 +188,7 @@ func TestSidebarProjectActiveRender(t *testing.T) {
 		state.mu.Unlock()
 		return sel == "t1"
 	})
-	tt.Move(900, 600)
+	tt.MoveTo(ui.Point{X: 900, Y: 600})
 	tt.Frame()
 
 	p1CollapseLabel := locale.T("sideProjCollapseNamed", "name", "项目一")
@@ -197,7 +197,7 @@ func TestSidebarProjectActiveRender(t *testing.T) {
 
 	sampleHeaderBg := func(label string) (color.RGBA, ui.AccessInfo) {
 		t.Helper()
-		info, ok := tt.Access(label)
+		info, ok := tt.AccessNamed(label)
 		if !ok {
 			t.Fatalf("找不到项目标题无障碍节点: %q", label)
 		}
@@ -221,7 +221,7 @@ func TestSidebarProjectActiveRender(t *testing.T) {
 	if err := tt.Click(p1CollapseLabel); err != nil {
 		t.Fatalf("折叠项目一失败: %v", err)
 	}
-	tt.Move(900, 600)
+	tt.MoveTo(ui.Point{X: 900, Y: 600})
 	tt.Advance(motionUnfold + 50*time.Millisecond)
 	tt.Frame()
 
@@ -238,7 +238,7 @@ func TestSidebarProjectActiveRender(t *testing.T) {
 	if err := tt.Click(p1ExpandLabel); err != nil {
 		t.Fatalf("展开项目一失败: %v", err)
 	}
-	tt.Move(900, 600)
+	tt.MoveTo(ui.Point{X: 900, Y: 600})
 	tt.Advance(motionUnfold + 50*time.Millisecond)
 	tt.Frame()
 
@@ -257,10 +257,10 @@ func TestSidebarProjectActiveRender(t *testing.T) {
 		state.mu.Lock()
 		sel := state.selectedThreadID
 		state.mu.Unlock()
-		info, ok := tt.Access(p1CollapseLabel)
+		info, ok := tt.AccessNamed(p1CollapseLabel)
 		return sel != "" && sel != "t1" && ok && info.Current == ui.CurrentItem
 	})
-	tt.Move(900, 600)
+	tt.MoveTo(ui.Point{X: 900, Y: 600})
 	tt.Frame()
 
 	p1BgProvisional, p1InfoProvisional := sampleHeaderBg(p1CollapseLabel)

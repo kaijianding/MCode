@@ -8,14 +8,16 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/locale"
 )
 
 const (
-	stewardBoardWidth      float32 = 260
-	stewardChatMinWidth    float32 = 560
-	stewardBoardDoneWindow         = 24 * time.Hour
+	stewardBoardWidth       float32 = 260
+	stewardChatMinWidth     float32 = 560
+	stewardBoardDoneWindow          = 24 * time.Hour
+	stewardBoardChevronSize float32 = 11
 )
 
 type stewardBoardState struct {
@@ -134,9 +136,11 @@ func stopStewardBoardWatch(s *chatState) {
 	stop := b.stop
 	b.stop = nil
 	s.mu.Unlock()
+	publishHeaderSteward(s)
 	if stop != nil {
 		stop()
 	}
+	s.publishTimeline()
 }
 
 func (s *chatState) syncStewardBoard(active bool) {
@@ -203,7 +207,11 @@ func (s *chatState) loadStewardBoard(generation uint64) {
 			b.rev++
 		}
 		s.mu.Unlock()
-		s.invalidate()
+		publishHeaderSteward(s)
+		if err == nil {
+			s.publishTimeline()
+		}
+		invalidateStewardState(s)
 		if pending {
 			s.loadStewardBoard(generation)
 		}
@@ -234,17 +242,40 @@ func stewardBoardSignal(task KanbanTask, group int) string {
 	}
 }
 
-func renderStewardBoard(c *ui.Context, s *chatState, groups stewardGroups) {
-	ui.Column(c.Key("steward-board")).Width(stewardBoardWidth).FillHeight().Shrink(0).
-		BorderWidth(0, 0, 0, 1).BorderColor(ThemeBorder(c)).Transition(motionSidePanel(c, false)).Children(func() {
-		renderStewardBoardList(c, s, groups)
+func renderStewardBoard(s *chatState, groups stewardGroups) {
+	if s != nil {
+		if c := ui.Current(); c != nil {
+			s.bindUIContext(c)
+		}
+	}
+	ui.Column().Key("steward-board").Style(style.Width(stewardBoardWidth), style.Height(style.Fill), style.NoShrink(true), style.BorderColor(style.Palette.Border), style.BorderWidth(0, 0, 0, 1), motionSidePanel(false)).Children(func() {
+		renderStewardBoardList(s, groups)
 	})
 }
 
-func renderStewardBoardList(c *ui.Context, s *chatState, groups stewardGroups) {
-	ui.Scroll(c.Key("steward-board-scroll")).FillWidth().Grow(1).Children(func() {
-		ui.Column(c.Key("steward-board-groups")).FillWidth().Padding(Space3, Space2).Gap(Space3).Children(func() {
+func renderStewardBoardList(s *chatState, groups stewardGroups) {
+	initDoneOpen := false
+	if s != nil {
+		s.mu.Lock()
+		initDoneOpen = s.stewardBoard.doneOpen
+		s.mu.Unlock()
+	}
+	doneOpenSig := ui.NewSignal(initDoneOpen)
+	if s != nil {
+		ui.Watch(func() bool {
+			_ = stewardStateSignal(s).Get()
+			s.mu.Lock()
+			v := s.stewardBoard.doneOpen
+			s.mu.Unlock()
+			return v
+		}, func(v, _ bool) {
+			doneOpenSig.Set(v)
+		})
+	}
+	ui.ScrollView().Key("steward-board-scroll").Style(style.Width(style.Fill), style.Grow(1)).Children(func() {
+		ui.Column().Key("steward-board-groups").Style(style.Width(style.Fill), style.Padding(Space3, Space2), style.Gap(Space3)).Children(func() {
 			for group, tasks := range groups {
+				group, tasks := group, tasks
 				if len(tasks) == 0 {
 					continue
 				}
@@ -253,66 +284,70 @@ func renderStewardBoardList(c *ui.Context, s *chatState, groups stewardGroups) {
 					locale.T("tlStewardGroupInProgress"),
 					locale.T("tlStewardGroupDone"),
 				}[group]
-				ui.Column(c.Key("steward-board-group-" + strconv.Itoa(group))).FillWidth().Children(func() {
-					header := ui.Row(c.Key("steward-board-title-"+strconv.Itoa(group))).FillWidth().AlignItems(ui.Center).Gap(Space2).Padding(Space2, Space2)
-					var chevronRotation float32
+				ui.Column().Key("steward-board-group-" + strconv.Itoa(group)).Style(style.Width(style.Fill)).Children(func() {
+					header := ui.Row().Key("steward-board-title-" + strconv.Itoa(group))
+					var chevron *ui.Animated
 					if group == 2 {
-						header.Radius(RadiusSM).Focusable().KeepFocus().Label(name).Cursor(ui.CursorPointer)
-						if header.Hovered() {
-							header.Background(ThemeHover(c))
-						}
-						focusRing(c, header)
-						if header.Clicked() {
-							s.stewardBoard.doneOpen = !s.stewardBoard.doneOpen
-						}
-						header.Expanded(s.stewardBoard.doneOpen)
-						chevronTarget := float32(0)
-						if s.stewardBoard.doneOpen {
-							chevronTarget = 90
-						}
-						chevronRotation = header.AnimateTo("steward-board-done-chevron", chevronTarget, ui.Animation{Duration: animateDuration(c, motionUnfold), Ease: motionEaseStandard})
+						header.Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(Space2), style.Padding(Space2, Space2), style.Radius(RadiusSM), style.Cursor(style.CursorPointer), style.Hover(style.Background(style.Palette.Text.Alpha(0.08)))).Focusable().Label(name).Expanded(doneOpenSig.Get)
+						focusRing(header)
+						header.OnClick(func() {
+							next := !doneOpenSig.Peek()
+							if s != nil {
+								s.mu.Lock()
+								s.stewardBoard.doneOpen = next
+								s.mu.Unlock()
+							}
+							doneOpenSig.Set(next)
+							if s != nil {
+								invalidateStewardState(s)
+							}
+						})
+						chevron = motionAnimateTo(func() float32 {
+							if doneOpenSig.Get() {
+								return 90
+							}
+							return 0
+						}, motionUnfold, motionEaseStandard)
+					} else {
+						header.Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(Space2), style.Padding(Space2, Space2))
 					}
 					header.Children(func() {
 						if group == 2 {
-							ui.Icon(c, IconChevronRight()).Size(11, 11).TextColor(ThemeSecondaryText(c)).Rotate(chevronRotation)
+							ui.Icon(IconChevronRight()).Style(style.Width(stewardBoardChevronSize), style.Height(stewardBoardChevronSize), style.TextColor(style.Palette.TextMuted), style.Rotate(func() float32 { return float32(chevron.Get()) }))
 						}
-						ui.Text(c, name).FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c))
-						rollingNumber(c, "steward-board-count-"+strconv.Itoa(group), len(tasks))
+						ui.Text(name).Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.TextMuted))
+						rollingNumber("steward-board-count-"+strconv.Itoa(group), func() int { return len(tasks) })
 					})
 					renderTasks := func() {
 						for _, task := range tasks {
 							task := task
-							row := ui.Column(c.Key("steward-board-task-"+task.ID)).FillWidth().MinWidth(0).Padding(Space2, Space2).Gap(Space1).Radius(RadiusSM).Focusable().KeepFocus().Label(task.Title).Cursor(ui.CursorPointer).Transition(motionListItem(c))
-							if row.Hovered() {
-								row.Background(ThemeHover(c))
-							}
-							focusRing(c, row)
-							if row.Clicked() {
+							row := ui.Column().Key("steward-board-task-"+task.ID).Style(style.Width(style.Fill), style.MinWidth(0), style.Padding(Space2, Space2), style.Gap(Space1), style.Radius(RadiusSM), style.Cursor(style.CursorPointer), style.Hover(style.Background(style.Palette.Text.Alpha(0.08))), motionListItem()).Focusable().Label(task.Title)
+							focusRing(row)
+							row.OnClick(func() {
 								stewardTaskOpen(s, task)
-								s.stewardBoard.open = false
-							}
+								if s != nil {
+									s.mu.Lock()
+									s.stewardBoard.open = false
+									s.mu.Unlock()
+									invalidateStewardState(s)
+								}
+							})
 							row.Children(func() {
-								ui.Row(c.Key("steward-board-task-title-" + task.ID)).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(Space2).Children(func() {
-									if stewardTaskUnread(s, task) {
-										ui.Box(c.Key("steward-board-unread-"+task.ID)).Size(Space1, Space1).Radius(RadiusPill).Background(ThemeAccent(c)).Shrink(0)
-									}
-									ui.Box(c.Key("steward-board-dot-"+task.ID)).Size(Space2, Space2).Radius(RadiusPill).Background(kanbanStatusColor(c, kanbanDisplayColumn(task))).Shrink(0)
-									titleText := ui.Text(c, task.Title).FontSize(uiFont(TypeBody)).TextColor(ThemePrimaryText(c)).Grow(1).Shrink(1).MinWidth(0).SingleLine().Ellipsis("…")
-									if titleText.Truncated() {
-										titleText.Tooltip(task.Title)
-									}
+								ui.Row().Key("steward-board-task-title-"+task.ID).Style(style.Width(style.Fill), style.MinWidth(0), style.Align(style.Center), style.Gap(Space2)).Children(func() {
+									ui.Show(func() bool { _ = stewardStateSignal(s).Get(); return stewardTaskUnread(s, task) }, func() {
+										ui.Box().Key("steward-board-unread-"+task.ID).Style(style.Width(Space1), style.Height(Space1), style.Radius(RadiusPill), style.Background(style.Palette.Accent), style.NoShrink(true))
+									})
+									ui.Box().Key("steward-board-dot-"+task.ID).Style(style.Width(Space2), style.Height(Space2), style.Radius(RadiusPill), style.Background(func() style.Color { return kanbanStatusColor(kanbanDisplayColumn(task)) }), style.NoShrink(true))
+									ui.Text(task.Title).Style(style.FontSize(uiFontBind(TypeBody)), style.TextColor(style.Palette.Text), style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…")).TooltipTruncated()
 								})
 								if signal := stewardBoardSignal(task, group); signal != "" {
-									signalText := ui.Text(c, signal).FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c)).FillWidth().MinWidth(0).SingleLine().Ellipsis("…")
-									if signalText.Truncated() {
-										signalText.Tooltip(signal)
-									}
+									ui.Text(signal).Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.TextMuted), style.Width(style.Fill), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…")).TooltipTruncated()
 								}
 							})
 						}
 					}
 					if group == 2 {
-						motionUnfoldBody(c, "steward-board-done-body", s.stewardBoard.doneOpen, renderTasks)
+						motionUnfoldBody("steward-board-done-body", doneOpenSig, renderTasks)
 					} else {
 						renderTasks()
 					}
@@ -322,30 +357,74 @@ func renderStewardBoardList(c *ui.Context, s *chatState, groups stewardGroups) {
 	})
 }
 
-func renderStewardBoardBadge(c *ui.Context, s *chatState) {
-	groups := s.stewardBoardGroupsCached()
-	if stewardBoardCount(groups) == 0 {
+func renderStewardBoardBadge(s *chatState) {
+	if s == nil {
 		return
 	}
-	count := len(groups[0]) + len(groups[1])
-	label := locale.T("tlStewardTasks")
-	if count > 0 {
-		label = locale.T("tlStewardTasksCount", "count", count)
-	}
-	btn := ui.ButtonBase(c.Key("steward-board-badge")).Label(label).Padding(Space1, Space2).Radius(RadiusSM).OnClick(func() { s.stewardBoard.open = !s.stewardBoard.open })
-	focusRing(c, btn)
-	scale := motionPressScale(c, btn, "button-press-scale", btn.Pressed())
-	btn.Scale(scale, scale)
-	btn.Children(func() {
-		if count > 0 {
-			rollingNumber(c, "steward-board-badge-count", count)
-		} else {
-			ui.Icon(c, IconCheck()).Size(IconSM, IconSM).TextColor(ThemeSecondaryText(c))
-		}
+	s.mu.Lock()
+	initOpen := s.stewardBoard.open
+	s.mu.Unlock()
+	openSig := ui.NewSignal(initOpen)
+	ui.Watch(func() bool {
+		_ = stewardStateSignal(s).Get()
+		s.mu.Lock()
+		v := s.stewardBoard.open
+		s.mu.Unlock()
+		return v
+	}, func(v, _ bool) {
+		openSig.Set(v)
 	})
-	appPopover(c.Key("steward-board-popover"), btn, &s.stewardBoard.open, nil, func() {
-		popoverCard(c, ui.Column(c.Key("steward-board-popover-card"))).Width(stewardBoardWidth).MaxHeight(480).Children(func() {
-			renderStewardBoardList(c, s, groups)
+	hasAny := func() bool {
+		_ = stewardStateSignal(s).Get()
+		return stewardBoardCount(s.stewardBoardGroupsCached()) > 0
+	}
+	count := func() int {
+		_ = stewardStateSignal(s).Get()
+		g := s.stewardBoardGroupsCached()
+		return len(g[0]) + len(g[1])
+	}
+	ui.Show(hasAny, func() {
+		btn := ui.ButtonBase().Key("steward-board-badge").
+			Label(func() string {
+				n := count()
+				if n > 0 {
+					return locale.T("tlStewardTasksCount", "count", n)
+				}
+				return locale.T("tlStewardTasks")
+			}).
+			Style(
+				style.Padding(Space1, Space2),
+				style.Radius(RadiusSM),
+				style.Hover(style.Background(style.Palette.Text.Alpha(0.08))),
+				composerPressStyle(true),
+			).
+			OnClick(func() {
+				on := togglePopoverOpen(openSig)
+				s.mu.Lock()
+				s.stewardBoard.open = on
+				s.mu.Unlock()
+				invalidateStewardState(s)
+			})
+		focusRing(btn)
+		btn.Children(func() {
+			ui.Show(func() bool { return count() > 0 }, func() {
+				rollingNumber("steward-board-badge-count", count)
+			}, func() {
+				ui.Icon(IconCheck()).Style(style.Width(IconSM), style.Height(IconSM), style.TextColor(style.Palette.TextMuted))
+			})
+		})
+		appPopover(btn, openSig, func() {
+			s.mu.Lock()
+			s.stewardBoard.open = false
+			s.mu.Unlock()
+			invalidateStewardState(s)
+		}, func() {
+			popoverCard(ui.Column().Key("steward-board-popover-card")).Style(style.Width(stewardBoardWidth), style.MaxHeight(480)).Children(func() {
+				ui.Dynamic(func() {
+					_ = stewardStateSignal(s).Get()
+					renderStewardBoardList(s, s.stewardBoardGroupsCached())
+				})
+			})
 		})
 	})
 }
@@ -376,29 +455,25 @@ func openStewardTaskDetail(s *chatState, task KanbanTask) {
 	s.openTaskDetail(task)
 }
 
-func renderStewardTaskDetailSheet(c *ui.Context, s *chatState) {
+func renderStewardTaskDetailSheet(s *chatState) {
 	if s == nil || s.tasksWindowView != "" {
 		return
 	}
-	s.mu.Lock()
-	detailTaskID := s.stewardBoard.detailTaskID
-	s.mu.Unlock()
-	if detailTaskID == "" {
-		return
-	}
 	ks := getKanbanState(s)
-	if ks == nil {
-		return
-	}
-	kanbanMu.Lock()
-	ksDetailTaskID := ks.detailTaskID
-	kanbanMu.Unlock()
-	if ksDetailTaskID == "" {
-		return
-	}
-	renderTaskDetailDrawerSheet(c, taskDetailDrawerSheetOpts{
-		SheetKey: "steward-task-detail-sheet",
-		OnClose:  s.closeTaskDetail,
-		Content:  func() { renderTaskDetailContent(c, s, ks) },
+	ui.Show(func() bool {
+		stewardStateSignal(s).Get()
+		s.mu.Lock()
+		id := s.stewardBoard.detailTaskID
+		s.mu.Unlock()
+		kanbanMu.Lock()
+		open := id != "" && ks.detailTaskID == id
+		kanbanMu.Unlock()
+		return open
+	}, func() {
+		renderTaskDetailDrawerSheet(taskDetailDrawerSheetOpts{
+			SheetKey: "steward-task-detail-sheet",
+			OnClose:  s.closeTaskDetail,
+			Content:  func() { renderTaskDetailContent(s, ks) },
+		})
 	})
 }

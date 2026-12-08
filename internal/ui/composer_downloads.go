@@ -1,7 +1,6 @@
 package mcodeui
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -10,6 +9,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/locale"
 )
@@ -145,6 +145,7 @@ func getCachedDownloads(s *chatState) ([]downloadEntry, error) {
 			}
 			downloadsCacheMu.Unlock()
 			if s != nil {
+				s.publishComposerDownloads()
 				s.invalidate()
 			}
 		}()
@@ -200,146 +201,166 @@ func promptChooseFiles(s *chatState) {
 const composerDownloadsScrollMaxHeight float32 = 240
 
 // renderDownloadsPanel 渲染可折叠的“最近下载”分组（默认展开，点击标题切换折叠状态）。
-func renderDownloadsPanel(c *ui.Context, s *chatState, onDone func()) {
-	panel := ui.Column(c.Key("composer-downloads-panel")).
-		FillWidth().
-		Gap(Space1)
+func renderDownloadsPanel(s *chatState, onDone func()) {
+	s.bindUIContext(ui.Current())
+	panel := ui.Column().Key("composer-downloads-panel").
+		Style(style.Width(style.Fill), style.Gap(Space1))
 
-	var expanded bool
-	var toggleExpanded func()
+	initExpanded := true
 	if s != nil {
-		expanded = downloadsExpandedFor(s)
-		toggleExpanded = func() {
-			toggleDownloadsExpanded(s)
-			s.invalidate()
-		}
-	} else {
-		localExpanded := ui.Local(panel, "composer-downloads-expanded", func() bool { return true })
-		expanded = *localExpanded
-		toggleExpanded = func() {
-			*localExpanded = !*localExpanded
-		}
+		initExpanded = downloadsExpandedFor(s)
 	}
+	expandedSig := ui.NewSignal(initExpanded)
+	toggleExpanded := func() {
+		if s != nil {
+			toggleDownloadsExpanded(s)
+			expandedSig.Set(downloadsExpandedFor(s))
+			s.invalidate()
+			return
+		}
+		expandedSig.Set(!expandedSig.Peek())
+	}
+
+	rotAnim := motionAnimateTo(func() float32 {
+		if expandedSig.Get() {
+			return 0
+		}
+		return -90
+	}, motionUnfold, motionEaseStandard)
 
 	panel.Children(func() {
 		// 可折叠分组标题栏：带箭头，点击展开/收起列表。
-		hdrBtn := ui.ButtonBase(c.Key("composer-downloads-header-btn")).
+		hdrBtn := ui.ButtonBase().Key("composer-downloads-header-btn").
 			Label(locale.T("cmpDownloadsRecent")).
-			Expanded(expanded).
-			FillWidth().
-			Height(ControlSM).
-			Radius(RadiusXS).
-			Padding(0, Space2).
-			AlignItems(ui.Center).
-			Justify(ui.SpaceBetween).
-			Background(ui.Transparent).
+			Expanded(expandedSig.Get).
+			Style(
+				style.Width(style.Fill),
+				style.Height(ControlSM),
+				style.Radius(RadiusXS),
+				style.Padding(0, Space2),
+				style.Align(style.Center),
+				style.Justify(style.SpaceBetween),
+				composerHoverBgStyle(false, false),
+			).
 			OnClick(toggleExpanded)
-		composerHoverBg(c, hdrBtn, hdrBtn.Hovered())
-		focusRing(c, hdrBtn)
+		focusRing(hdrBtn)
 		hdrBtn.Children(func() {
-			ui.Text(c, locale.T("cmpDownloadsRecent")).
-				FontSize(uiFont(TypeCaption)).
-				FontWeight(weightFor(c, 500)).
-				TextColor(ThemeSecondaryText(c))
+			ui.Text(locale.T("cmpDownloadsRecent")).
+				Style(
+					style.FontSize(uiFontBind(TypeCaption)),
+					style.FontWeight(style.Weight(weightFor(500))),
+					style.TextColor(style.Palette.TextMuted),
+				)
 
-			chevron := ui.Icon(c.Key("composer-downloads-chevron"), IconChevronDown()).
-				Size(IconSM, IconSM).
-				TextColor(ThemeSecondaryText(c)).
-				Shrink(0)
-			targetAngle := float32(0)
-			if !expanded {
-				targetAngle = -90
-			}
-			if reduceMotion(c) {
-				chevron.Jump("composer-downloads-chevron", targetAngle)
-				chevron.Rotate(targetAngle)
-			} else {
-				chevron.Rotate(chevron.AnimateTo("composer-downloads-chevron", targetAngle, ui.Animation{
-					Duration: animateDuration(c, motionUnfold),
-					Ease:     motionEaseStandard,
-				}))
-			}
+			ui.Icon(IconChevronDown()).Key("composer-downloads-chevron").
+				Style(style.Width(IconSM), style.Height(IconSM), style.TextColor(style.Palette.TextMuted), style.NoShrink(true), style.Rotate(func() float32 { return float32(rotAnim.Get()) }))
 		})
 
-		motionUnfoldBody(c, "composer-downloads-body", expanded, func() {
+		type downloadsSnap struct {
+			items   []downloadEntry
+			errText string
+		}
+		snapMemo := ui.NewMemoFunc(func() downloadsSnap {
+			if s != nil {
+				_ = s.composerDownloadsSignal().Get()
+			}
 			items, err := getCachedDownloads(s)
+			errText := ""
 			if err != nil {
-				ui.Text(c, locale.T("cmpDownloadsReadFailed", "err", err.Error())).
-					FontSize(uiFont(TypeFootnote)).
-					TextColor(ThemeDanger(c)).
-					Padding(Space2, Space2, Space2, Space2)
-				return
+				errText = locale.T("cmpDownloadsReadFailed", "err", err.Error())
 			}
-			if len(items) == 0 {
-				ui.Text(c, locale.T("cmpDownloadsEmpty")).
-					FontSize(uiFont(TypeFootnote)).
-					TextColor(ThemeSecondaryText(c)).
-					Padding(Space2, Space2, Space2, Space2)
-				return
+			return downloadsSnap{items: items, errText: errText}
+		}, func(a, b downloadsSnap) bool {
+			if a.errText != b.errText || len(a.items) != len(b.items) {
+				return false
 			}
+			for i := range a.items {
+				if a.items[i] != b.items[i] {
+					return false
+				}
+			}
+			return true
+		})
+		itemsMemo := ui.NewMemoFunc(func() []downloadEntry {
+			return snapMemo.Get().items
+		}, func(a, b []downloadEntry) bool {
+			if len(a) != len(b) {
+				return false
+			}
+			for i := range a {
+				if a[i] != b[i] {
+					return false
+				}
+			}
+			return true
+		})
 
-			ui.Scroll(c.Key("composer-downloads-scroll")).
-				Label("composer-downloads-scroll").
-				FillWidth().
-				MaxHeight(composerDownloadsScrollMaxHeight).
-				Children(func() {
-					ui.Column(c.Key("composer-downloads-list")).
-						FillWidth().
-						Gap(Space0).
+		list := func() {
+			ui.Column().Style(style.Width(style.Fill)).Children(func() {
+				ui.Show(func() bool { return snapMemo.Get().errText != "" }, func() {
+					ui.Text(func() string { return snapMemo.Get().errText }).
+						Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.Danger), style.Padding(Space2, Space2, Space2, Space2))
+				})
+				ui.Show(func() bool {
+					st := snapMemo.Get()
+					return st.errText == "" && len(st.items) == 0
+				}, func() {
+					ui.Text(locale.T("cmpDownloadsEmpty")).
+						Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.TextMuted), style.Padding(Space2, Space2, Space2, Space2))
+				})
+				ui.Show(func() bool {
+					st := snapMemo.Get()
+					return st.errText == "" && len(st.items) > 0
+				}, func() {
+					ui.ScrollView().Key("composer-downloads-scroll").
+						Label("composer-downloads-scroll").
+						Style(style.Width(style.Fill), style.MaxHeight(composerDownloadsScrollMaxHeight)).
 						Children(func() {
-							for i, entry := range items {
-								idx := i
-								item := entry
-								rowKey := fmt.Sprintf("composer-download-row-%d", idx)
+							ui.Column().Key("composer-downloads-list").
+								Style(style.Width(style.Fill), style.Gap(Space0)).
+								Children(func() {
+									ui.For(itemsMemo, func(entry downloadEntry) string { return entry.Path }, func(item downloadEntry) {
+										rowKey := "composer-download-row-" + item.Path
 
-								rowBtn := ui.ButtonBase(c.Key(rowKey)).
-									FillWidth().
-									Height(RowHeight).
-									Radius(RadiusSM).
-									Padding(0, Space3).
-									Background(ui.Transparent).
-									OnClick(func() {
-										if s != nil {
-											s.addAttachmentFiles([]string{item.Path})
-										}
-										if onDone != nil {
-											onDone()
-										}
-									})
+										rowBtn := ui.ButtonBase().Key(rowKey).
+											Style(
+												style.Width(style.Fill),
+												style.Height(RowHeight),
+												style.Radius(RadiusSM),
+												style.Padding(0, Space3),
+												composerHoverBgStyle(false, false),
+											).
+											OnClick(func() {
+												if s != nil {
+													s.addAttachmentFiles([]string{item.Path})
+												}
+												if onDone != nil {
+													onDone()
+												}
+											})
 
-								if rowBtn.Hovered() {
-									composerHoverBg(c, rowBtn, true)
-								}
+										rowBtn.Children(func() {
+											ui.Row().Key(rowKey+"-content").
+												Style(style.Width(style.Fill), style.Height(RowHeight), style.Align(style.Center), style.Gap(Space2)).
+												Children(func() {
+													ui.Icon(IconFile()).
+														Style(style.Width(IconSM), style.Height(IconSM), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
 
-								rowBtn.Children(func() {
-									ui.Row(c.Key(rowKey + "-content")).
-										FillWidth().
-										Height(RowHeight).
-										AlignItems(ui.Center).
-										Gap(Space2).
-										Children(func() {
-											ui.Icon(c, IconFile()).
-												Size(IconSM, IconSM).
-												TextColor(ThemeSecondaryText(c)).
-												Shrink(0)
+													ui.Text(item.Name).
+														Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.Text), style.SingleLine(true), style.Grow(1), style.MinWidth(0)).TruncateMiddle()
 
-											ui.Text(c, item.Name).
-												FontSize(uiFont(TypeFootnote)).
-												TextColor(ThemePrimaryText(c)).
-												SingleLine().
-												TruncateMiddle().
-												Grow(1).
-												MinWidth(0)
-
-											ui.Text(c, formatFileSize(item.Size)).
-												FontSize(uiFont(TypeCaption)).
-												TextColor(ThemeTertiaryText(c)).
-												Shrink(0)
+													ui.Text(formatFileSize(item.Size)).
+														Style(style.FontSize(uiFontBind(TypeCaption)), style.TextColor(ThemeTertiaryText), style.NoShrink(true))
+												})
 										})
+									})
 								})
-							}
 						})
 				})
+			})
+		}
+		ui.Show(expandedSig, func() {
+			ui.Column().Key("composer-downloads-body").Style(style.Width(style.Fill), style.NoShrink(true), style.When(func() bool { return !reduceMotion() }, motionUnfoldStyle)).Children(list)
 		})
 	})
 }

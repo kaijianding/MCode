@@ -20,7 +20,7 @@ func TestKanbanWorkspace_Empty(t *testing.T) {
 	tt, _ := newWorkspaceTester(t, fake, "tasks")
 
 	waitFor(t, tt, func() bool {
-		return tt.HasText("还没有任务")
+		return hasText(tt, "还没有任务")
 	})
 
 	// 空态提供新建任务，目标从新建菜单进入。
@@ -56,7 +56,7 @@ func openKanbanGoalDetailForTest(t *testing.T, tt *ui.Tester, title string) {
 	if err := tt.Click("目标详情 " + title); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, tt, func() bool { _, ok := tt.Find("kanban-goal-detail"); return ok && tt.HasText("产物") })
+	waitFor(t, tt, func() bool { _, ok := tt.Find("kanban-goal-detail"); return ok && hasText(tt, "产物") })
 }
 
 // exactTextCount 统计渲染树中文本精确等于 text 的节点数量（Find 同样按精确匹配文本或 Label）。
@@ -76,7 +76,7 @@ func hoverKanbanCard(t *testing.T, tt *ui.Tester, label string) {
 	if !ok {
 		t.Fatalf("找不到任务卡片 %s", label)
 	}
-	tt.Move(r.X+r.W/2, r.Y+r.H/2)
+	tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 }
 
 // (b) TestKanbanWorkspace_MoveTask：看板里放一个 Column 为 todo、CanMove 为 true、Revision 为 3 的任务，
@@ -100,7 +100,7 @@ func TestKanbanWorkspace_MoveTask(t *testing.T) {
 	tt, _ := newWorkspaceTester(t, fake, "tasks")
 
 	waitFor(t, tt, func() bool {
-		return tt.HasText("待办任务1")
+		return hasText(tt, "待办任务1")
 	})
 
 	// 经更多菜单移动。
@@ -116,7 +116,7 @@ func TestKanbanWorkspace_MoveTask(t *testing.T) {
 
 	// 目标移动到 review (待审阅)
 	waitFor(t, tt, func() bool {
-		return tt.HasText("待审阅")
+		return hasText(tt, "待审阅")
 	})
 
 	if err := tt.Click("kanban-move-review"); err != nil {
@@ -163,7 +163,7 @@ func TestKanbanWorkspace_RevisionConflict(t *testing.T) {
 	tt, _ := newWorkspaceTester(t, fake, "tasks")
 
 	waitFor(t, tt, func() bool {
-		return tt.HasText("冲突任务")
+		return hasText(tt, "冲突任务")
 	})
 
 	// 执行移动
@@ -176,7 +176,7 @@ func TestKanbanWorkspace_RevisionConflict(t *testing.T) {
 	}
 
 	waitFor(t, tt, func() bool {
-		return tt.HasText("待审阅")
+		return hasText(tt, "待审阅")
 	})
 
 	if err := tt.Click("kanban-move-review"); err != nil {
@@ -185,7 +185,7 @@ func TestKanbanWorkspace_RevisionConflict(t *testing.T) {
 
 	// 断言出现冲突提示横幅
 	waitFor(t, tt, func() bool {
-		return tt.HasText("数据已在别处被修改，请刷新后重试")
+		return hasText(tt, "数据已在别处被修改，请刷新后重试")
 	})
 
 	// 记录当前调用次数并恢复错误
@@ -201,7 +201,7 @@ func TestKanbanWorkspace_RevisionConflict(t *testing.T) {
 
 	// 断言横幅消失且看板重新加载
 	waitFor(t, tt, func() bool {
-		return !tt.HasText("数据已在别处被修改，请刷新后重试") && fake.KanbanBoardCalls() > callsBefore
+		return !hasText(tt, "数据已在别处被修改，请刷新后重试") && fake.KanbanBoardCalls() > callsBefore
 	})
 }
 
@@ -225,7 +225,7 @@ func TestKanbanWorkspace_StartTask(t *testing.T) {
 	tt, _ := newWorkspaceTester(t, fake, "tasks")
 
 	waitFor(t, tt, func() bool {
-		return tt.HasText("待启动任务")
+		return hasText(tt, "待启动任务")
 	})
 
 	// 悬停后点击启动按钮
@@ -250,7 +250,7 @@ func TestKanbanWorkspace_StartTask(t *testing.T) {
 func TestKanbanWorkspace_ReopenRestoresWatch(t *testing.T) {
 	fake := NewFakeClient()
 	tt, s := newWorkspaceTester(t, fake, "tasks")
-	waitFor(t, tt, func() bool { return tt.HasText("还没有任务") })
+	waitFor(t, tt, func() bool { return hasText(tt, "还没有任务") })
 	s.closeWorkspace()
 	s.openWorkspace("tasks")
 	waitFor(t, tt, func() bool {
@@ -262,9 +262,9 @@ func TestKanbanWorkspace_ReopenRestoresWatch(t *testing.T) {
 		ID: "new-task", ProjectID: "p1", Title: "订阅更新任务", Column: "todo",
 	}}})
 	fake.TriggerKanbanChange()
-	waitFor(t, tt, func() bool { return tt.HasText("订阅更新任务") })
+	waitFor(t, tt, func() bool { return hasText(tt, "订阅更新任务") })
 	s.openWorkspace("automations")
-	waitFor(t, tt, func() bool { return tt.HasText("此项目没有自动化") })
+	waitFor(t, tt, func() bool { return hasText(tt, "此项目没有自动化") })
 	fake.mu.Lock()
 	defer fake.mu.Unlock()
 	if len(fake.kanbanWatchers) != 0 || len(fake.automationWatchers) != 1 {
@@ -300,7 +300,7 @@ func TestKanbanWorkspace_ReplanStates(t *testing.T) {
 			}}})
 			tt, _ := newWorkspaceTester(t, fake, "tasks")
 			openKanbanGoalDetailForTest(t, tt, "测试目标")
-			if tt.HasText("重新规划") != (status != "running") {
+			if hasText(tt, "重新规划") != (status != "running") {
 				t.Fatalf("incorrect replan action for %s", status)
 			}
 		})
@@ -308,6 +308,7 @@ func TestKanbanWorkspace_ReplanStates(t *testing.T) {
 }
 
 func TestKanbanWorkspace_DragTransitions(t *testing.T) {
+	setAppReduceMotion(t, true)
 	for _, tc := range []struct {
 		name, column string
 		canStart     bool
@@ -325,14 +326,9 @@ func TestKanbanWorkspace_DragTransitions(t *testing.T) {
 				CanMove: true, CanStart: tc.canStart, Revision: 3,
 			}}})
 			tt, _ := newWorkspaceTester(t, fake, "tasks")
-			waitFor(t, tt, func() bool { return tt.HasText("拖动任务") })
-			if tc.column == "done" {
-				column, ok := tt.Find("kanban-column-needs_you")
-				if !ok {
-					t.Fatal("middle column missing")
-				}
-				tt.Scroll(column.X+column.W/2, column.Y+20, 200, 0)
-			}
+			// 同时显示拖拽源和所有目标列，包含折叠的已完成列。
+			tt.Resize(1500, 860)
+			waitFor(t, tt, func() bool { return hasText(tt, "拖动任务") })
 			from, ok := tt.Find("拖动任务")
 			if !ok {
 				t.Fatal("task card missing")
@@ -341,12 +337,8 @@ func TestKanbanWorkspace_DragTransitions(t *testing.T) {
 			if !ok {
 				t.Fatal("target column missing")
 			}
-			tt.Press(from.X+5, from.Y+5)
-			for step := 1; step <= 4; step++ {
-				fraction := float32(step) / 4
-				tt.Move(from.X+5+(to.X+20-from.X-5)*fraction, from.Y+5+(to.Y+20-from.Y-5)*fraction)
-			}
-			tt.Release(to.X+20, to.Y+20)
+			end := ui.Point{X: to.X + to.W/2, Y: to.Y + 20}
+			tt.Drag(from.Center(), end)
 			if tc.invalid {
 				if len(fake.StartTaskCalls()) != 0 || len(fake.MoveTaskCalls()) != 0 {
 					t.Fatal("invalid drop changed the task")
@@ -380,7 +372,8 @@ func TestKanbanWorkspace_DragRejectsInvalidTransition(t *testing.T) {
 	kanbanMu.Lock()
 	ks.doneExpanded = true
 	kanbanMu.Unlock()
-	waitFor(t, tt, func() bool { return tt.HasText("已完成任务") })
+	s.invalidateKanban()
+	waitFor(t, tt, func() bool { return hasText(tt, "已完成任务") })
 	from, ok := tt.Find("已完成任务")
 	if !ok {
 		t.Fatal("task card missing")
@@ -389,12 +382,12 @@ func TestKanbanWorkspace_DragRejectsInvalidTransition(t *testing.T) {
 	if !ok {
 		t.Fatal("target column missing")
 	}
-	tt.Press(from.X+5, from.Y+5)
+	tt.Press(ui.Point{X: from.X + 5, Y: from.Y + 5}, 0)
 	for step := 1; step <= 4; step++ {
 		fraction := float32(step) / 4
-		tt.Move(from.X+5+(to.X+20-from.X-5)*fraction, from.Y+5+(to.Y+20-from.Y-5)*fraction)
+		tt.MoveTo(ui.Point{X: from.X + 5 + (to.X+20-from.X-5)*fraction, Y: from.Y + 5 + (to.Y+20-from.Y-5)*fraction})
 	}
-	tt.Release(to.X+20, to.Y+20)
+	tt.Release(ui.Point{X: to.X + 20, Y: to.Y + 20})
 	if calls := fake.MoveTaskCalls(); len(calls) != 0 {
 		t.Fatalf("非法迁移不应调用 MoveTask: %+v", calls)
 	}
@@ -438,7 +431,7 @@ index 1111111..2222222 100644
 
 	tt, _ := newWorkspaceTester(t, fake, "tasks")
 	waitFor(t, tt, func() bool {
-		return tt.HasText("详情测试任务")
+		return hasText(tt, "详情测试任务")
 	})
 
 	if err := tt.Click("详情测试任务"); err != nil {
@@ -448,7 +441,7 @@ index 1111111..2222222 100644
 	if err := tt.Click("kanban-detail-tab-session"); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, tt, func() bool { return tt.HasText(logText) })
+	waitFor(t, tt, func() bool { return hasText(tt, logText) })
 	if err := tt.Click("kanban-detail-tab-diff"); err != nil {
 		t.Fatal(err)
 	}
@@ -474,11 +467,11 @@ index 1111111..2222222 100644
 		return histFound && diffFound
 	})
 
-	waitFor(t, tt, func() bool { return tt.HasText("main.go") })
+	waitFor(t, tt, func() bool { return hasText(tt, "main.go") })
 	if err := tt.Click("kanban-detail-tab-result"); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, tt, func() bool { return tt.HasText("详情备注") })
+	waitFor(t, tt, func() bool { return hasText(tt, "详情备注") })
 
 	if err := tt.Click("kanban-task-detail-close"); err != nil {
 		t.Fatalf("click 'kanban-task-detail-close' failed: %v", err)
@@ -513,7 +506,7 @@ func TestKanbanWorkspace_DetailAccept(t *testing.T) {
 	tt, _ := newWorkspaceTester(t, fake, "tasks")
 
 	waitFor(t, tt, func() bool {
-		return tt.HasText("待审查任务1")
+		return hasText(tt, "待审查任务1")
 	})
 
 	if err := tt.Click("待审查任务1"); err != nil {
@@ -564,7 +557,7 @@ func TestKanbanWorkspace_DetailRejectWithFeedback(t *testing.T) {
 	tt, _ := newWorkspaceTester(t, fake, "tasks")
 
 	waitFor(t, tt, func() bool {
-		return tt.HasText("待驳回任务2")
+		return hasText(tt, "待驳回任务2")
 	})
 
 	if err := tt.Click("待驳回任务2"); err != nil {
@@ -624,7 +617,7 @@ func TestKanbanWorkspace_DetailRevisionConflict(t *testing.T) {
 	tt, s := newWorkspaceTester(t, fake, "tasks")
 
 	waitFor(t, tt, func() bool {
-		return tt.HasText("冲突详情任务")
+		return hasText(tt, "冲突详情任务")
 	})
 
 	if err := tt.Click("冲突详情任务"); err != nil {
@@ -668,12 +661,12 @@ func TestKanbanWorkspace_DetailRevisionConflict(t *testing.T) {
 	})
 
 	waitFor(t, tt, func() bool {
-		return tt.HasText("任务已被其他地方修改，请核对刷新后的任务与改动后重试")
+		return hasText(tt, "任务已被其他地方修改，请核对刷新后的任务与改动后重试")
 	})
 	if err := tt.Click("kanban-detail-tab-session"); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, tt, func() bool { return tt.HasText("更新后的运行日志") })
+	waitFor(t, tt, func() bool { return hasText(tt, "更新后的运行日志") })
 	fake.SetReviewTaskError(nil)
 	if err := tt.Click("kanban-task-detail-reject"); err != nil {
 		t.Fatalf("retry reject failed: %v", err)
@@ -692,13 +685,13 @@ func TestKanbanWorkspace_DetailDiffFailureReason(t *testing.T) {
 	fake.SetKanbanBoard(KanbanBoard{Tasks: []KanbanTask{task}})
 	fake.SetThreadDiff(task.ThreadID, "", ThreadDiff{FailureReason: "git is not available"})
 	tt, _ := newWorkspaceTester(t, fake, "tasks")
-	waitFor(t, tt, func() bool { return tt.HasText(task.Title) })
+	waitFor(t, tt, func() bool { return hasText(tt, task.Title) })
 	// 点击标题而非卡片中心，避免命中卡片内的「打开审查会话」按钮
 	if err := tt.Click(task.Title); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, tt, func() bool { return tt.HasText("改动加载失败: git is not available") })
-	if tt.HasText("无改动") {
+	waitFor(t, tt, func() bool { return hasText(tt, "改动加载失败: git is not available") })
+	if hasText(tt, "无改动") {
 		t.Fatal("diff 加载失败不应显示为无改动")
 	}
 }
@@ -712,7 +705,7 @@ func TestKanbanWorkspace_DetailConflictRefreshFailure(t *testing.T) {
 	fake.SetKanbanBoard(KanbanBoard{Tasks: []KanbanTask{task}})
 	fake.SetReviewTaskError(ErrRevisionConflict)
 	tt, s := newWorkspaceTester(t, fake, "tasks")
-	waitFor(t, tt, func() bool { return tt.HasText(task.Title) })
+	waitFor(t, tt, func() bool { return hasText(tt, task.Title) })
 	if err := tt.Click(task.Title); err != nil {
 		t.Fatal(err)
 	}
@@ -725,7 +718,7 @@ func TestKanbanWorkspace_DetailConflictRefreshFailure(t *testing.T) {
 	if err := tt.Click("kanban-task-detail-reject"); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, tt, func() bool { return tt.HasText("刷新失败: 看板暂时不可用") })
+	waitFor(t, tt, func() bool { return hasText(tt, "刷新失败: 看板暂时不可用") })
 	fake.SetKanbanError(nil)
 	task.Revision = 2
 	fake.SetKanbanBoard(KanbanBoard{Tasks: []KanbanTask{task}})
@@ -791,7 +784,7 @@ func TestKanbanWorkspace_ListView(t *testing.T) {
 	}})
 
 	tt, _ := newWorkspaceTester(t, fake, "tasks")
-	waitFor(t, tt, func() bool { return tt.HasText("列表任务一") })
+	waitFor(t, tt, func() bool { return hasText(tt, "列表任务一") })
 
 	if err := tt.Click("列表"); err != nil {
 		t.Fatalf("click list segment failed: %v", err)
@@ -799,7 +792,7 @@ func TestKanbanWorkspace_ListView(t *testing.T) {
 	waitFor(t, tt, func() bool {
 		_, todoGroup := tt.Find("kanban-list-group-todo")
 		_, doneGroup := tt.Find("kanban-list-group-done")
-		return todoGroup && doneGroup && tt.HasText("待办 · 2") && tt.HasText("已完成 · 1")
+		return todoGroup && doneGroup && hasText(tt, "待办 · 2") && hasText(tt, "已完成 · 1")
 	})
 
 	if err := tt.Click("kanban-list-row-list-1"); err != nil {
@@ -807,7 +800,7 @@ func TestKanbanWorkspace_ListView(t *testing.T) {
 	}
 	waitFor(t, tt, func() bool {
 		_, open := tt.Find("kanban-task-detail")
-		return open && tt.HasText("列表任务一")
+		return open && hasText(tt, "列表任务一")
 	})
 }
 
@@ -837,7 +830,7 @@ func TestKanbanWorkspace_DefaultListViewFromConfig(t *testing.T) {
 
 	waitFor(t, tt, func() bool {
 		_, ok := tt.Find("kanban-list-group-todo")
-		return ok && tt.HasText("默认列表任务")
+		return ok && hasText(tt, "默认列表任务")
 	})
 
 	// 分段控件每段都有独立 Label，直接点「看板」分段。
@@ -868,7 +861,7 @@ func TestKanbanWorkspace_SearchFilter(t *testing.T) {
 	}})
 
 	tt, _ := newWorkspaceTester(t, fake, "tasks")
-	waitFor(t, tt, func() bool { return tt.HasText("修复 Login 流程") && tt.HasText("编写文档") })
+	waitFor(t, tt, func() bool { return hasText(tt, "修复 Login 流程") && hasText(tt, "编写文档") })
 
 	if err := tt.Click("筛选任务"); err != nil {
 		t.Fatalf("focus search failed: %v", err)
@@ -909,7 +902,7 @@ func TestKanbanWorkspace_QuickAdd(t *testing.T) {
 	}}})
 
 	tt, state := newWorkspaceTester(t, fake, "tasks")
-	waitFor(t, tt, func() bool { return tt.HasText("已有任务") })
+	waitFor(t, tt, func() bool { return hasText(tt, "已有任务") })
 
 	if err := tt.Click("kanban-quick-add-toggle"); err != nil {
 		t.Fatalf("click quick add toggle failed: %v", err)
@@ -954,7 +947,7 @@ func TestKanbanWorkspace_QuickAdd(t *testing.T) {
 		kanbanMu.Lock()
 		empty := ks.quickAddText == ""
 		kanbanMu.Unlock()
-		return open && empty && tt.HasText("快速添加的任务")
+		return open && empty && hasText(tt, "快速添加的任务")
 	})
 }
 
@@ -966,13 +959,15 @@ func TestKanbanWorkspace_ReopenDone(t *testing.T) {
 	}}})
 
 	tt, s := newWorkspaceTester(t, fake, "tasks")
+	setAppReduceMotion(t, true)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
-	tt.SetSize(1800, 860)
+	tt.Resize(1800, 860)
 	ks := getKanbanState(s)
 	kanbanMu.Lock()
 	ks.doneExpanded = true
 	kanbanMu.Unlock()
-	waitFor(t, tt, func() bool { return tt.HasText("已完成任务") })
+	s.invalidateKanban()
+	waitFor(t, tt, func() bool { return hasText(tt, "已完成任务") })
 
 	hoverKanbanCard(t, tt, "已完成任务")
 	if err := tt.Click("kanban-task-done-1-more"); err != nil {
@@ -999,13 +994,13 @@ func TestKanbanWorkspace_BlockedStartShowsReason(t *testing.T) {
 	}}})
 
 	tt, _ := newWorkspaceTester(t, fake, "tasks")
-	waitFor(t, tt, func() bool { return tt.HasText("被阻塞任务") })
+	waitFor(t, tt, func() bool { return hasText(tt, "被阻塞任务") })
 
 	hoverKanbanCard(t, tt, "被阻塞任务")
 	if err := tt.Click("kanban-task-blocked-1-start"); err != nil {
 		t.Fatalf("click blocked start failed: %v", err)
 	}
-	waitFor(t, tt, func() bool { return tt.HasText("依赖任务失败") })
+	waitFor(t, tt, func() bool { return hasText(tt, "依赖任务失败") })
 	if len(fake.StartTaskCalls()) != 0 {
 		t.Fatal("被阻塞任务不应启动")
 	}
@@ -1079,13 +1074,13 @@ func TestKanbanWorkspace_GoalOutputsDetail(t *testing.T) {
 
 	waitFor(t, tt, func() bool {
 		_, open := tt.Find("kanban-goal-detail")
-		return open && tt.HasText("产物任务") && tt.HasText("已完成并合入")
+		return open && hasText(tt, "产物任务") && hasText(tt, "已完成并合入")
 	})
 	if err := tt.Click("关闭目标详情"); err != nil {
 		t.Fatal(err)
 	}
 	openKanbanGoalDetailForTest(t, tt, "目标二")
-	if tt.HasText("已完成并合入") {
+	if hasText(tt, "已完成并合入") {
 		t.Fatal("其他目标的产物不应出现")
 	}
 }
@@ -1098,7 +1093,7 @@ func TestKanbanWorkspace_EscInQuickAddKeepsWorkspaceOpen(t *testing.T) {
 	}}})
 
 	tt, state := newWorkspaceTester(t, fake, "tasks")
-	waitFor(t, tt, func() bool { return tt.HasText("看板任务") })
+	waitFor(t, tt, func() bool { return hasText(tt, "看板任务") })
 
 	if err := tt.Click("kanban-quick-add-toggle"); err != nil {
 		t.Fatalf("click quick add toggle failed: %v", err)
@@ -1248,7 +1243,7 @@ func TestKanbanSheetProjectPickerSearch(t *testing.T) {
 		if !ok {
 			t.Fatal("未找到项目选择器按钮")
 		}
-		tt.ClickAt(btn.Bounds.X+btn.Bounds.W/2, btn.Bounds.Y+btn.Bounds.H/2)
+		tt.ClickAt(ui.Point{X: btn.Bounds.X + btn.Bounds.W/2, Y: btn.Bounds.Y + btn.Bounds.H/2})
 		waitFor(t, tt, func() bool {
 			_, menuOK := tt.Find("kanban-sheet-project-menu")
 			return menuOK && tt.Focused("搜索项目")
@@ -1360,7 +1355,7 @@ func TestKanbanWorkspace_NewTaskSheet(t *testing.T) {
 	}
 	waitFor(t, tt, func() bool {
 		_, ok := tt.Find("kanban-new-task-sheet")
-		return ok && tt.HasText("新建任务")
+		return ok && hasText(tt, "新建任务")
 	})
 
 	// Esc 只关闭新建任务弹窗，看板弹窗保持打开
@@ -1418,7 +1413,7 @@ func TestKanbanWorkspace_NewGoalSheet(t *testing.T) {
 	}
 	waitFor(t, tt, func() bool {
 		_, ok := tt.Find("kanban-new-goal-sheet")
-		return ok && tt.HasText("新建目标")
+		return ok && hasText(tt, "新建目标")
 	})
 
 	if err := tt.Click("kanban-new-goal-prompt"); err != nil {
@@ -1451,7 +1446,7 @@ func TestKanbanWorkspace_EscClosesModal(t *testing.T) {
 	tt, state := newWorkspaceTester(t, fake, "tasks")
 	waitFor(t, tt, func() bool {
 		_, ok := tt.Find("kanban-modal-panel")
-		return ok && tt.HasText("关闭前的任务")
+		return ok && hasText(tt, "关闭前的任务")
 	})
 
 	tt.Key(0, ui.KeyEscape)

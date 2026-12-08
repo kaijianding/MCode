@@ -3,6 +3,7 @@ package mcodeui
 import (
 	"sync"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/locale"
 )
@@ -50,110 +51,130 @@ func resetEdgeDrag(s *chatState) {
 // renderSidebarEdgeHandle 渲染侧边栏折叠时窗口左缘的拖拽热区：5pt 宽、全高、
 // 透明的绝对定位元素，悬停时显示水平双向调整光标；向右拖拽累计超过阈值即展开
 // 侧边栏并重置拖拽状态。侧边栏展开时不渲染任何元素，布局与折叠前一致。
-func renderSidebarEdgeHandle(c *ui.Context, s *chatState) ui.Element {
-	s.mu.Lock()
-	collapsed := s.sidebarCollapsed
-	s.mu.Unlock()
-	if !collapsed {
+func renderSidebarEdgeHandle(s *chatState) ui.Element {
+	if s == nil {
 		return ui.Element{}
 	}
-
-	handle := ui.Box(c.Key("sidebar-edge-handle")).
-		Absolute().
-		Left(0).
-		Top(0).
-		Width(sidebarEdgeHandleWidth).
-		FillHeight().
-		Cursor(ui.CursorResizeEW).
-		Label(locale.T("sideSidebarExpand")).
-		Tooltip(locale.T("sideSidebarDragToExpand"))
-
-	if dx, _, held := handle.Dragged(); held {
-		if edgeDragShouldExpand(accumulateEdgeDrag(s, dx)) {
-			// 达到阈值：重置拖拽状态并展开侧边栏（与 ⌘B 一致，写入 UI 状态）；展开后本热区不再渲染。
-			resetEdgeDrag(s)
-			toggleSidebarPersisted(s)
-		}
-	} else {
-		resetEdgeDrag(s)
-	}
-
-	return handle
+	s.bindUIContext(ui.Current())
+	layoutSig := s.sidebarLayoutSignal()
+	ui.Show(func() bool {
+		_ = layoutSig.Get()
+		s.mu.Lock()
+		collapsed := s.sidebarCollapsed
+		s.mu.Unlock()
+		return collapsed
+	}, func() {
+		var dragging bool
+		var lastX float32
+		ui.Box().Key("sidebar-edge-handle").
+			Style(style.Position(style.Absolute), style.Left(0), style.Top(0), style.Width(sidebarEdgeHandleWidth), style.Height(style.Fill), style.Cursor(style.CursorResizeEW)).
+			Label(locale.T("sideSidebarExpand")).
+			Tooltip(locale.T("sideSidebarDragToExpand")).
+			OnPointer(func(ev ui.PointerEvent) {
+				switch ev.Kind {
+				case ui.PointerPress:
+					if ev.Button != 0 {
+						return
+					}
+					dragging = true
+					lastX = ev.Window.X
+					resetEdgeDrag(s)
+				case ui.PointerMove:
+					if !dragging {
+						return
+					}
+					dx := ev.Window.X - lastX
+					lastX = ev.Window.X
+					if dx != 0 && edgeDragShouldExpand(accumulateEdgeDrag(s, dx)) {
+						// 达到阈值：重置拖拽状态并展开侧边栏（与 ⌘B 一致，写入 UI 状态）；展开后本热区不再渲染。
+						dragging = false
+						resetEdgeDrag(s)
+						toggleSidebarPersisted(s)
+					}
+				case ui.PointerRelease, ui.PointerCancel:
+					if !dragging {
+						return
+					}
+					dragging = false
+					resetEdgeDrag(s)
+				}
+			})
+	})
+	return ui.Element{}
 }
 
 // renderSidebarResizeHandle 渲染展开态侧边栏右缘的分栏调宽手柄：
 // 7 DIP 命中区内含 1 DIP 常驻分割线，悬停或拖动时叠加 2 DIP 高亮竖线；
 // 支持指针拖拽与焦点状态下的左右方向键调宽，并在拖动结束及按键调宽时持久化宽度。
-func renderSidebarResizeHandle(c *ui.Context, s *chatState) {
-	handle := ui.Box(c.Key(sidebarResizeHandleKey)).
-		Width(sidePaneHandleWidth).
-		Shrink(0).
-		Focusable().
+func renderSidebarResizeHandle(s *chatState) {
+	c := ui.Current()
+	hovered := ui.NewSignal(false)
+	held := ui.NewSignal(false)
+	var lastX float32
+
+	handle := ui.Box().Key(sidebarResizeHandleKey).
+		Style(style.Width(sidePaneHandleWidth), style.Height(style.Fill), style.NoShrink(true), style.Cursor(style.CursorResizeEW)).Focusable().
 		Role(ui.RoleSplitter).
-		Label(locale.T("sideSidebarResizeHandle")).
-		Cursor(ui.CursorResizeEW)
+		Label(locale.T("sideSidebarResizeHandle"))
 
-	hovered := handle.Hovered()
-	elapsed, wait := sidePaneHandles.observe(c, sidebarResizeHandleKey, c.Now(), hovered)
-	if wait > 0 {
-		// 悬停未满 motionHoverDelay 时预约到点那一帧，以触发高亮淡入。
-		c.After(wait)
-	}
-
-	winW, _ := c.Size()
-	dx, _, held := handle.Dragged()
-	_, _, released := handle.DragEnded()
-	switch {
-	case held:
-		sidePaneHandles.setDragging(c, sidebarResizeHandleKey, true)
-		if dx != 0 {
-			s.mu.Lock()
-			s.sidebarWidth = clampSidebarWidthForWindow(winW, s.sidebarWidth+dx)
-			s.mu.Unlock()
+	handle.OnHover(hovered.Set)
+	handle.OnPointer(func(ev ui.PointerEvent) {
+		switch ev.Kind {
+		case ui.PointerPress:
+			if ev.Button != 0 {
+				return
+			}
+			lastX = ev.Window.X
+			handle.Focus(ui.FocusOptions{PreventScroll: true})
+			held.Set(true)
+			sidePaneHandles.setDragging(sidebarResizeHandleKey, true)
+		case ui.PointerMove:
+			if !held.Peek() {
+				return
+			}
+			dx := ev.Window.X - lastX
+			lastX = ev.Window.X
+			if dx != 0 {
+				winW := c.Size().Peek().Width
+				s.mu.Lock()
+				s.sidebarWidth = clampSidebarWidthForWindow(winW, s.sidebarWidth+dx)
+				s.mu.Unlock()
+				s.publishSidebarLayout()
+				s.invalidate()
+			}
+		case ui.PointerRelease, ui.PointerCancel:
+			if !held.Peek() {
+				return
+			}
+			held.Set(false)
+			sidePaneHandles.setDragging(sidebarResizeHandleKey, false)
+			persistUIState(s)
 		}
-	case released:
-		sidePaneHandles.setDragging(c, sidebarResizeHandleKey, false)
-		persistUIState(s)
-	default:
-		sidePaneHandles.setDragging(c, sidebarResizeHandleKey, false)
-	}
+	})
 
 	// 侧边栏位于窗口左侧：右箭头加宽、左箭头变窄。
-	handle.OnShortcut(0, ui.KeyRight, func() {
+	handle.OnKey(func(k ui.KeyEvent) bool {
+		if k.Mods != 0 {
+			return false
+		}
+		var step float32
+		switch k.Key {
+		case ui.KeyRight:
+			step = sidePaneHandleStep
+		case ui.KeyLeft:
+			step = -sidePaneHandleStep
+		default:
+			return false
+		}
+		winW := c.Size().Peek().Width
 		s.mu.Lock()
-		s.sidebarWidth = clampSidebarWidthForWindow(winW, s.sidebarWidth+sidePaneHandleStep)
+		s.sidebarWidth = clampSidebarWidthForWindow(winW, s.sidebarWidth+step)
 		s.mu.Unlock()
+		s.publishSidebarLayout()
+		s.invalidate()
 		persistUIState(s)
-	})
-	handle.OnShortcut(0, ui.KeyLeft, func() {
-		s.mu.Lock()
-		s.sidebarWidth = clampSidebarWidthForWindow(winW, s.sidebarWidth-sidePaneHandleStep)
-		s.mu.Unlock()
-		persistUIState(s)
+		return true
 	})
 
-	ink := handle.AnimateTo("ink", sidePaneHandleInkTarget(hovered, held, elapsed), ui.Animation{
-		Duration: animateDuration(c, motionFast),
-		Ease:     motionEaseStandard,
-	})
-	handle.Children(func() {
-		// 常驻 1 DIP 分割线，垂直居中。
-		ui.Box(c.Key(sidebarResizeHandleKey + "/line")).
-			Absolute().
-			Top(0).
-			Bottom(0).
-			Left((sidePaneHandleWidth - 1) / 2).
-			Width(1).
-			Background(ThemeBorder(c))
-		// 高亮竖线：2 DIP，透明度由动画值驱动，淡到 0 后不再建节点。
-		if ink > 0 {
-			ui.Box(c.Key(sidebarResizeHandleKey + "/ink")).
-				Absolute().
-				Top(0).
-				Bottom(0).
-				Left((sidePaneHandleWidth - motionHandleLine) / 2).
-				Width(motionHandleLine).
-				Background(ThemeAccent(c).Alpha(ink))
-		}
-	})
+	renderSplitterHandleLines(handle, sidebarResizeHandleKey, hovered, held, 0, "")
 }

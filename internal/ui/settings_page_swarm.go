@@ -5,6 +5,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/config"
 	"mcode/internal/locale"
@@ -12,6 +13,8 @@ import (
 )
 
 var iconArrowRight = parseLucideSVG(`<path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>`)
+
+const swarmPairResetIconSize float32 = 12
 
 // swarmPairsUIState 维护模型配对弹层与编辑草稿的临时状态。
 type swarmPairsUIState struct {
@@ -96,8 +99,10 @@ func saveSwarmPair(st *SettingsState, draft config.SwarmPair, isNew bool) (confi
 		st.cfg.Orchestration.Pairs = oldPairs
 		st.cfgMu.Unlock()
 		st.mu.Unlock()
+		st.publish(settingsDomainSwarm, settingsDomainCfg)
 		return draft, false
 	}
+	st.publish(settingsDomainSwarm, settingsDomainCfg)
 	return res, true
 }
 
@@ -127,8 +132,10 @@ func swarmPairDelete(st *SettingsState, id string) bool {
 		st.cfg.Orchestration.Pairs = oldPairs
 		st.cfgMu.Unlock()
 		st.mu.Unlock()
+		st.publish(settingsDomainSwarm, settingsDomainCfg)
 		return false
 	}
+	st.publish(settingsDomainSwarm, settingsDomainCfg)
 	return true
 }
 
@@ -272,77 +279,61 @@ func findSwarmModelInfo(providers []ProviderInfo, providerID, modelID string) Mo
 
 const swarmPairEditorWidth float32 = 380
 
-func renderSwarmPairGroupCard(c *ui.Context, key string, children func()) {
-	ui.Column(c.Key(key)).
-		FillWidth().
-		Background(ThemeOverlay(c, OverlayFaint)).
-		Border(Hairline, ThemeDivider(c)).
-		Radius(RadiusMD).
+func renderSwarmPairGroupCard(key string, children func()) {
+	ui.Column().Key(key).
+		Style(style.Width(style.Fill), style.Background(style.Palette.Text.Alpha(OverlayFaint)), style.BorderWidth(Hairline), style.BorderColor(style.Palette.BorderStrong), style.Radius(RadiusMD)).
 		Children(children)
 }
 
-func renderSwarmPairGroupDivider(c *ui.Context, key string) {
-	ui.Box(c.Key(key)).
-		FillWidth().
-		PaddingX(Space3).
+func renderSwarmPairGroupDivider(key string) {
+	ui.Box().Key(key).
+		Style(style.Width(style.Fill), style.Padding(Space0, Space3, Space0, Space3)).
 		Children(func() {
-			ui.Box(c.Key(key + "-line")).
-				Height(Hairline).
-				FillWidth().
-				Background(ThemeDivider(c))
+			ui.Box().Key(key+"-line").
+				Style(style.Height(Hairline), style.Width(style.Fill), style.Background(style.Palette.BorderStrong))
 		})
 }
 
-func renderSwarmPairResetSlot(c *ui.Context, key, label string, visible bool, onClick func()) {
+func renderSwarmPairResetSlot(key, label string, visible bool, onClick func()) {
 	if !visible {
-		ui.Box(c.Key(key+"-spacer")).Size(ControlSM, ControlSM).Shrink(0)
+		ui.Box().Key(key+"-spacer").Style(style.Width(ControlSM), style.Height(ControlSM), style.NoShrink(true))
 		return
 	}
-	b := ui.ButtonBase(c.Key(key)).
-		Size(ControlSM, ControlSM).
-		Radius(RadiusSM).
-		Center().
-		Shrink(0).
-		Cursor(ui.CursorPointer).
+	b := ui.ButtonBase().Key(key).
+		Group().
+		Style(
+			style.Width(ControlSM),
+			style.Height(ControlSM),
+			style.Radius(RadiusSM),
+			style.Align(style.Center),
+			style.Justify(style.Center),
+			style.NoShrink(true),
+			style.Cursor(style.CursorPointer),
+			style.Background(style.Transparent),
+			style.Hover(style.Background(style.Palette.Text.Alpha(0.05))),
+			style.Pressed(style.Background(style.Palette.Text.Alpha(0.10))),
+			composerPressStyle(true),
+		).
 		Label(label).
 		Tooltip(label)
 
-	hoverTarget, pressTarget := float32(0), float32(0)
-	if b.Hovered() {
-		hoverTarget = 1
-	}
-	if b.Pressed() {
-		pressTarget = 1
-	}
-	var hover, press float32
-	if reduceMotion(c) {
-		hover = b.Jump("hover", hoverTarget)
-		press = b.Jump("press", pressTarget)
-	} else {
-		hover = b.AnimateTo("hover", hoverTarget, ui.Animation{Duration: DurSnap, Ease: EaseSnap})
-		press = b.AnimateTo("press", pressTarget, ui.Animation{Duration: DurFast, Ease: EaseSnap})
-	}
-	bg := ui.Transparent.Mix(ThemeOverlayHover(c), hover).Mix(ThemeOverlayPressed(c), press)
-	b.Background(bg)
-	focusRing(c, b)
-	scale := motionPressScale(c, b, "button-press-scale", b.Pressed())
-	b.Scale(scale, scale)
-	if b.Clicked() && onClick != nil {
-		onClick()
-	}
-	iconColor := ThemeSecondaryText(c)
-	if b.Hovered() || b.Pressed() {
-		iconColor = ThemePrimaryText(c)
+	focusRing(b)
+	if onClick != nil {
+		b.OnClick(onClick)
 	}
 	b.Children(func() {
-		ui.Icon(c, iconRotateCcw).
-			Size(12, 12).
-			TextColor(iconColor)
+		ui.Icon(iconRotateCcw).
+			Style(
+				style.Width(swarmPairResetIconSize),
+				style.Height(swarmPairResetIconSize),
+				style.TextColor(style.Palette.TextMuted),
+				style.GroupHover(style.TextColor(style.Palette.Text)),
+			)
 	})
 }
 
 // renderSwarmPairEditorPopover 渲染添加与编辑模型配对的 Popover 弹层。
-func renderSwarmPairEditorPopover(c *ui.Context, st *SettingsState, uiSt *swarmPairsUIState, popKey string, providers []ProviderInfo) {
+func renderSwarmPairEditorPopover(st *SettingsState, uiSt *swarmPairsUIState, popKey string, providers []ProviderInfo) {
 	providers = append([]ProviderInfo(nil), providers...)
 	for _, id := range []string{uiSt.draft.LeadProvider, uiSt.draft.WorkerProvider} {
 		if id != "" {
@@ -351,225 +342,209 @@ func renderSwarmPairEditorPopover(c *ui.Context, st *SettingsState, uiSt *swarmP
 			}
 		}
 	}
-	ui.Scroll(c.Key("swarm-editor-scroll-" + popKey)).Width(swarmPairEditorWidth).MaxHeight(settingsEditorPopoverMaxHeight).Children(func() {
-		popoverCardStyle(c, ui.Column(c.Key("swarm-editor-card-"+popKey)).
-			Width(swarmPairEditorWidth).
-			Padding(Space5, Space5).
-			Gap(Space4)).
+	nameSig := ui.NewSignal(uiSt.draft.Name)
+	ui.Watch(st.domainSignal(settingsDomainSwarm).Get, func(_, _ uint64) {
+		if nameSig.Peek() != uiSt.draft.Name {
+			nameSig.Set(uiSt.draft.Name)
+		}
+	})
+	ui.ScrollView().Key("swarm-editor-scroll-"+popKey).Style(style.Width(swarmPairEditorWidth), style.MaxHeight(settingsEditorPopoverMaxHeight)).Children(func() {
+		popoverCardStyle(ui.Column().Key("swarm-editor-card-"+popKey).
+			Style(style.Width(swarmPairEditorWidth), style.Padding(Space5, Space5), style.Gap(Space4))).
 			Children(func() {
 				formTitle := locale.T("setPageSwarmEditPair")
 				if uiSt.isNew {
 					formTitle = locale.T("setPageSwarmAddPair")
 				}
-				ui.Text(c, formTitle).
-					FontSize(uiFont(TypeProse)).
-					FontWeight(600).
-					TextColor(ThemePrimaryText(c))
+				ui.Text(formTitle).
+					Style(style.FontSize(uiFontBind(TypeProse)), style.FontWeight(600), style.TextColor(style.Palette.Text))
 
 				// 1. 配对名称输入框
-				ui.Column(c.Key("field-name-" + popKey)).
-					FillWidth().
-					Gap(Space1).
+				ui.Column().Key("field-name-"+popKey).
+					Style(style.Width(style.Fill), style.Gap(Space1)).
 					Children(func() {
-						ui.Text(c, locale.T("setPageSwarmPairName")).
-							FontSize(uiFont(TypeFootnote)).
-							FontWeight(500).
-							TextColor(ThemeSecondaryText(c))
-						TextField(c, TextFieldProps{
+						ui.Text(locale.T("setPageSwarmPairName")).
+							Style(style.FontSize(uiFontBind(TypeFootnote)), style.FontWeight(500), style.TextColor(style.Palette.TextMuted))
+						TextField(TextFieldProps{
 							Key:         "swarm-pair-name-" + popKey + "-input",
-							Value:       &uiSt.draft.Name,
+							Value:       nameSig,
 							Label:       locale.T("setPageSwarmEditPairName"),
 							Placeholder: locale.T("setPageSwarmPairNamePlaceholder"),
 							FillWidth:   true,
+							OnChange:    func(text string) { uiSt.draft.Name = text },
 						})
 					})
 
-				// 2. 主代理模型 / 子代理模型分组卡片
-				renderSwarmPairGroupCard(c, "group-pair-models-"+popKey, func() {
-					ui.Row(c.Key("sec-lead-"+popKey)).
-						FillWidth().
-						Padding(Space2, Space3).
-						AlignItems(ui.Center).
-						Justify(ui.SpaceBetween).
-						Children(func() {
-							ui.Text(c, locale.T("setPageSwarmLeadModel")).
-								FontSize(uiFont(TypeFootnote)).
-								FontWeight(500).
-								TextColor(ThemePrimaryText(c)).
-								Tooltip(settingHint("swarm-pair-lead-model"))
+				ui.Dynamic(func() {
+					st.domainSignal(settingsDomainSwarm).Get()
+					st.domainSignal(settingsDomainCfg).Get()
+					st.domainSignal(settingsDomainProviders).Get()
+					// 2. 主代理模型 / 子代理模型分组卡片
+					renderSwarmPairGroupCard("group-pair-models-"+popKey, func() {
+						ui.Row().Key("sec-lead-"+popKey).
+							Style(style.Width(style.Fill), style.Padding(Space2, Space3), style.Align(style.Center), style.Justify(style.SpaceBetween)).
+							Children(func() {
+								ui.Text(locale.T("setPageSwarmLeadModel")).
+									Style(style.FontSize(uiFontBind(TypeFootnote)), style.FontWeight(500), style.TextColor(style.Palette.Text)).
+									Tooltip(settingHint("swarm-pair-lead-model"))
 
-							leadEffort := ""
-							if uiSt.draft.LeadEffort != nil {
-								leadEffort = *uiSt.draft.LeadEffort
-							}
-							leadSel := ModelSelection{
-								Provider: uiSt.draft.LeadProvider,
-								Model:    uiSt.draft.LeadModel,
-								Effort:   leadEffort,
-								Fast:     uiSt.draft.LeadFastMode,
-							}
-							ui.Row(c.Key("wrap-lead-capsule-" + popKey)).
-								AlignItems(ui.Center).
-								Gap(Space1).
-								Children(func() {
-									renderSwarmModelCapsuleEx(c, st, "swarm-pair-lead-capsule", "swarm-draft-lead-"+popKey, leadSel, locale.T("setPageSwarmSelectModel"), locale.T("setPageSwarmSelectLeadModel"), func(next ModelSelection) {
-										uiSt.draft.LeadProvider = next.Provider
-										uiSt.draft.LeadModel = next.Model
-										if next.Effort != "" {
-											v := next.Effort
-											uiSt.draft.LeadEffort = &v
-										} else {
-											uiSt.draft.LeadEffort = nil
-										}
-										uiSt.draft.LeadFastMode = next.Fast
-										st.invalidate()
+								leadEffort := ""
+								if uiSt.draft.LeadEffort != nil {
+									leadEffort = *uiSt.draft.LeadEffort
+								}
+								leadSel := ModelSelection{
+									Provider: uiSt.draft.LeadProvider,
+									Model:    uiSt.draft.LeadModel,
+									Effort:   leadEffort,
+									Fast:     uiSt.draft.LeadFastMode,
+								}
+								ui.Row().Key("wrap-lead-capsule-"+popKey).
+									Style(style.Align(style.Center), style.Gap(Space1)).
+									Children(func() {
+										renderSwarmModelCapsuleEx(st, "swarm-pair-lead-capsule", "swarm-draft-lead-"+popKey, leadSel, locale.T("setPageSwarmSelectModel"), locale.T("setPageSwarmSelectLeadModel"), func(next ModelSelection) {
+											uiSt.draft.LeadProvider = next.Provider
+											uiSt.draft.LeadModel = next.Model
+											if next.Effort != "" {
+												v := next.Effort
+												uiSt.draft.LeadEffort = &v
+											} else {
+												uiSt.draft.LeadEffort = nil
+											}
+											uiSt.draft.LeadFastMode = next.Fast
+											st.publish(settingsDomainSwarm)
+										})
+										renderSwarmPairResetSlot("btn-reset-lead-"+popKey, "", false, nil)
 									})
-									renderSwarmPairResetSlot(c, "btn-reset-lead-"+popKey, "", false, nil)
-								})
-						})
+							})
 
-					renderSwarmPairGroupDivider(c, "div-pair-models-"+popKey)
+						renderSwarmPairGroupDivider("div-pair-models-" + popKey)
 
-					ui.Row(c.Key("sec-worker-"+popKey)).
-						FillWidth().
-						Padding(Space2, Space3).
-						AlignItems(ui.Center).
-						Justify(ui.SpaceBetween).
-						Children(func() {
-							ui.Text(c, locale.T("setPageSwarmBeeModel")).
-								FontSize(uiFont(TypeFootnote)).
-								FontWeight(500).
-								TextColor(ThemePrimaryText(c)).
-								Tooltip(settingHint("swarm-pair-bee-model"))
+						ui.Row().Key("sec-worker-"+popKey).
+							Style(style.Width(style.Fill), style.Padding(Space2, Space3), style.Align(style.Center), style.Justify(style.SpaceBetween)).
+							Children(func() {
+								ui.Text(locale.T("setPageSwarmBeeModel")).
+									Style(style.FontSize(uiFontBind(TypeFootnote)), style.FontWeight(500), style.TextColor(style.Palette.Text)).
+									Tooltip(settingHint("swarm-pair-bee-model"))
 
-							workerEffort := ""
-							if uiSt.draft.WorkerEffort != nil {
-								workerEffort = *uiSt.draft.WorkerEffort
-							}
-							workerSel := ModelSelection{
-								Provider: uiSt.draft.WorkerProvider,
-								Model:    uiSt.draft.WorkerModel,
-								Effort:   workerEffort,
-								Fast:     uiSt.draft.WorkerFastMode,
-							}
-							ui.Row(c.Key("wrap-worker-capsule-" + popKey)).
-								AlignItems(ui.Center).
-								Gap(Space1).
-								Children(func() {
-									renderSwarmModelCapsuleEx(c, st, "swarm-pair-worker-capsule", "swarm-draft-worker-"+popKey, workerSel, locale.T("setPageSwarmSameAsLead"), locale.T("setPageSwarmSelectBeeModel"), func(next ModelSelection) {
-										uiSt.draft.WorkerProvider = next.Provider
-										uiSt.draft.WorkerModel = next.Model
-										if next.Effort != "" {
-											v := next.Effort
-											uiSt.draft.WorkerEffort = &v
-										} else {
+								workerEffort := ""
+								if uiSt.draft.WorkerEffort != nil {
+									workerEffort = *uiSt.draft.WorkerEffort
+								}
+								workerSel := ModelSelection{
+									Provider: uiSt.draft.WorkerProvider,
+									Model:    uiSt.draft.WorkerModel,
+									Effort:   workerEffort,
+									Fast:     uiSt.draft.WorkerFastMode,
+								}
+								ui.Row().Key("wrap-worker-capsule-"+popKey).
+									Style(style.Align(style.Center), style.Gap(Space1)).
+									Children(func() {
+										renderSwarmModelCapsuleEx(st, "swarm-pair-worker-capsule", "swarm-draft-worker-"+popKey, workerSel, locale.T("setPageSwarmSameAsLead"), locale.T("setPageSwarmSelectBeeModel"), func(next ModelSelection) {
+											uiSt.draft.WorkerProvider = next.Provider
+											uiSt.draft.WorkerModel = next.Model
+											if next.Effort != "" {
+												v := next.Effort
+												uiSt.draft.WorkerEffort = &v
+											} else {
+												uiSt.draft.WorkerEffort = nil
+											}
+											uiSt.draft.WorkerFastMode = next.Fast
+											st.publish(settingsDomainSwarm)
+										})
+										renderSwarmPairResetSlot("btn-clear-worker-"+popKey, locale.T("setPageSwarmResetSameAsLead"), !swarmEmptySelection(workerSel), func() {
+											uiSt.draft.WorkerProvider = ""
+											uiSt.draft.WorkerModel = ""
 											uiSt.draft.WorkerEffort = nil
+											uiSt.draft.WorkerFastMode = false
+											st.publish(settingsDomainSwarm)
+										})
+									})
+							})
+					})
+
+					// 3. 档位映射区
+					if len(st.cfg.Orchestration.Tiers) > 0 {
+						ui.Column().Key("sec-tier-mappings-"+popKey).
+							Style(style.Width(style.Fill), style.Gap(Space2)).
+							Children(func() {
+								ui.Text(locale.T("setPageSwarmTierMappings")).
+									Style(style.FontSize(uiFontBind(TypeFootnote)), style.FontWeight(500), style.TextColor(style.Palette.TextMuted))
+
+								renderSwarmPairGroupCard("group-tier-mappings-"+popKey, func() {
+									for i, t := range st.cfg.Orchestration.Tiers {
+										if i > 0 {
+											renderSwarmPairGroupDivider(fmt.Sprintf("div-tier-map-%d-%s", i, popKey))
 										}
-										uiSt.draft.WorkerFastMode = next.Fast
-										st.invalidate()
-									})
-									renderSwarmPairResetSlot(c, "btn-clear-worker-"+popKey, locale.T("setPageSwarmResetSameAsLead"), !swarmEmptySelection(workerSel), func() {
-										uiSt.draft.WorkerProvider = ""
-										uiSt.draft.WorkerModel = ""
-										uiSt.draft.WorkerEffort = nil
-										uiSt.draft.WorkerFastMode = false
-										st.invalidate()
-									})
+										tier := t
+										var override config.SwarmTierOverride
+										var hasOverride bool
+										if uiSt.draft.BeeTiers != nil {
+											override, hasOverride = uiSt.draft.BeeTiers[tier.ID]
+										}
+
+										fastVal := false
+										if override.FastMode != nil {
+											fastVal = *override.FastMode
+										}
+										tierSel := ModelSelection{
+											Provider: override.Provider,
+											Model:    override.Model,
+											Effort:   override.Effort,
+											Fast:     fastVal,
+										}
+										emptyLabel := locale.T("setPageSwarmFollowBee")
+										if strings.TrimSpace(tier.Model) != "" {
+											emptyLabel = locale.T("setPageSwarmInheritModel", "model", swarmModelCapsuleText(providers, tier.Provider, tier.Model, tier.Effort, tier.FastMode))
+										}
+										tierName := tier.Name
+										if tierName == "" {
+											tierName = tier.ID
+										}
+
+										ui.Row().Key("tier-map-row-"+tier.ID+"-"+popKey).
+											Style(style.Width(style.Fill), style.Padding(Space2, Space3), style.Align(style.Center), style.Justify(style.SpaceBetween)).
+											Children(func() {
+												renderSwarmTierChip("tier-map-chip-"+tier.ID+"-"+popKey, tier.Name, tier.ID, tier.ReadOnly)
+
+												ui.Row().Key("tier-map-right-"+tier.ID+"-"+popKey).
+													Label("tier-map-capsule-"+tier.ID).
+													Style(style.Align(style.Center), style.Gap(Space1)).
+													Children(func() {
+														renderSwarmModelCapsuleEx(st, "swarm-pair-tier-capsule-"+tier.ID, "tier-map-"+tier.ID+"-"+popKey, tierSel, emptyLabel, locale.T("setPageSwarmSelectTierNamedModel", "tier", tierName), func(next ModelSelection) {
+															f := next.Fast
+															if uiSt.draft.BeeTiers == nil {
+																uiSt.draft.BeeTiers = make(map[string]config.SwarmTierOverride)
+															}
+															uiSt.draft.BeeTiers[tier.ID] = config.SwarmTierOverride{
+																Provider: next.Provider,
+																Model:    next.Model,
+																Effort:   next.Effort,
+																FastMode: &f,
+															}
+															st.publish(settingsDomainSwarm)
+														})
+
+														renderSwarmPairResetSlot("btn-reset-tier-map-"+tier.ID+"-"+popKey, locale.T("setPageSwarmRestoreInherit"), hasOverride, func() {
+															delete(uiSt.draft.BeeTiers, tier.ID)
+															if len(uiSt.draft.BeeTiers) == 0 {
+																uiSt.draft.BeeTiers = nil
+															}
+															st.publish(settingsDomainSwarm)
+														})
+													})
+											})
+									}
 								})
-						})
+							})
+					}
 				})
 
-				// 3. 档位映射区
-				if len(st.cfg.Orchestration.Tiers) > 0 {
-					ui.Column(c.Key("sec-tier-mappings-" + popKey)).
-						FillWidth().
-						Gap(Space2).
-						Children(func() {
-							ui.Text(c, locale.T("setPageSwarmTierMappings")).
-								FontSize(uiFont(TypeFootnote)).
-								FontWeight(500).
-								TextColor(ThemeSecondaryText(c))
-
-							renderSwarmPairGroupCard(c, "group-tier-mappings-"+popKey, func() {
-								for i, t := range st.cfg.Orchestration.Tiers {
-									if i > 0 {
-										renderSwarmPairGroupDivider(c, fmt.Sprintf("div-tier-map-%d-%s", i, popKey))
-									}
-									tier := t
-									var override config.SwarmTierOverride
-									var hasOverride bool
-									if uiSt.draft.BeeTiers != nil {
-										override, hasOverride = uiSt.draft.BeeTiers[tier.ID]
-									}
-
-									fastVal := false
-									if override.FastMode != nil {
-										fastVal = *override.FastMode
-									}
-									tierSel := ModelSelection{
-										Provider: override.Provider,
-										Model:    override.Model,
-										Effort:   override.Effort,
-										Fast:     fastVal,
-									}
-									emptyLabel := locale.T("setPageSwarmFollowBee")
-									if strings.TrimSpace(tier.Model) != "" {
-										emptyLabel = locale.T("setPageSwarmInheritModel", "model", swarmModelCapsuleText(providers, tier.Provider, tier.Model, tier.Effort, tier.FastMode))
-									}
-									tierName := tier.Name
-									if tierName == "" {
-										tierName = tier.ID
-									}
-
-									ui.Row(c.Key("tier-map-row-"+tier.ID+"-"+popKey)).
-										FillWidth().
-										Padding(Space2, Space3).
-										AlignItems(ui.Center).
-										Justify(ui.SpaceBetween).
-										Children(func() {
-											renderSwarmTierChip(c, "tier-map-chip-"+tier.ID+"-"+popKey, tier.Name, tier.ID, tier.ReadOnly)
-
-											ui.Row(c.Key("tier-map-right-" + tier.ID + "-" + popKey)).
-												Label("tier-map-capsule-" + tier.ID).
-												AlignItems(ui.Center).
-												Gap(Space1).
-												Children(func() {
-													renderSwarmModelCapsuleEx(c, st, "swarm-pair-tier-capsule-"+tier.ID, "tier-map-"+tier.ID+"-"+popKey, tierSel, emptyLabel, locale.T("setPageSwarmSelectTierNamedModel", "tier", tierName), func(next ModelSelection) {
-														f := next.Fast
-														if uiSt.draft.BeeTiers == nil {
-															uiSt.draft.BeeTiers = make(map[string]config.SwarmTierOverride)
-														}
-														uiSt.draft.BeeTiers[tier.ID] = config.SwarmTierOverride{
-															Provider: next.Provider,
-															Model:    next.Model,
-															Effort:   next.Effort,
-															FastMode: &f,
-														}
-														st.invalidate()
-													})
-
-													renderSwarmPairResetSlot(c, "btn-reset-tier-map-"+tier.ID+"-"+popKey, locale.T("setPageSwarmRestoreInherit"), hasOverride, func() {
-														delete(uiSt.draft.BeeTiers, tier.ID)
-														if len(uiSt.draft.BeeTiers) == 0 {
-															uiSt.draft.BeeTiers = nil
-														}
-														st.invalidate()
-													})
-												})
-										})
-								}
-							})
-						})
-				}
-
 				// 4. 底部按钮（取消、保存）
-				ui.Row(c.Key("actions-" + popKey)).
-					FillWidth().
-					Justify(ui.End).
-					Gap(Space2).
+				ui.Row().Key("actions-"+popKey).
+					Style(style.Width(style.Fill), style.Justify(style.End), style.Gap(Space2)).
 					Children(func() {
 						cancelText := locale.T("commonCancel")
-						Button(c, ButtonOpts{
+						Button(ButtonOpts{
 							Key:     "btn-cancel-" + popKey,
 							Text:    cancelText,
 							Label:   cancelText,
@@ -577,21 +552,22 @@ func renderSwarmPairEditorPopover(c *ui.Context, st *SettingsState, uiSt *swarmP
 							Size:    ControlMD,
 							OnClick: func() {
 								uiSt.openPopoverKey = ""
-								st.invalidate()
+								st.publish(settingsDomainSwarm)
 							},
 						})
 						saveText := locale.T("commonSave")
-						Button(c, ButtonOpts{
+						Button(ButtonOpts{
 							Key:     "btn-save-" + popKey,
 							Text:    saveText,
 							Label:   saveText,
 							Variant: ButtonPrimary,
 							Size:    ControlMD,
 							OnClick: func() {
+								uiSt.draft.Name = nameSig.Peek()
 								if _, ok := saveSwarmPair(st, uiSt.draft, uiSt.isNew); ok {
 									uiSt.openPopoverKey = ""
 								}
-								st.invalidate()
+								st.publish(settingsDomainSwarm)
 							},
 						})
 					})
@@ -609,107 +585,122 @@ func resetSwarmPairCapabilities(pair *config.SwarmPair, lead bool) {
 }
 
 // renderSwarmPairRow 渲染单条模型配对行。
-func renderSwarmPairRow(c *ui.Context, st *SettingsState, uiSt *swarmPairsUIState, p config.SwarmPair, providers []ProviderInfo) {
+func renderSwarmPairRow(st *SettingsState, uiSt *swarmPairsUIState, p config.SwarmPair, providers []ProviderInfo) {
+	findPair := func() config.SwarmPair {
+		for _, cur := range st.cfg.Orchestration.Pairs {
+			if cur.ID == p.ID {
+				return cur
+			}
+		}
+		return p
+	}
 	pairName := swarmPairTitle(p, providers)
-	ui.Row(c.Key("row-swarm-pair-"+p.ID)).
-		Padding(settingsRowPadY, settingsRowPadX).
-		AlignItems(ui.Center).
-		Justify(ui.SpaceBetween).
+	ui.Row().Key("row-swarm-pair-"+p.ID).
+		Style(style.Padding(settingsRowPadY, settingsRowPadX), style.Align(style.Center), style.Justify(style.SpaceBetween)).
 		Children(func() {
-			ui.Row(c.Key("content-swarm-pair-" + p.ID)).
-				Gap(Space4).
-				AlignItems(ui.Center).
-				Grow(1).
+			ui.Row().Key("content-swarm-pair-"+p.ID).
+				Style(style.Gap(Space4), style.Align(style.Center), style.Grow(1)).
 				Children(func() {
-					ui.Row(c.Key("icons-swarm-pair-" + p.ID)).
-						Gap(Space1).
-						AlignItems(ui.Center).
-						Children(func() {
-							renderProviderIcon(c, p.LeadProvider, 16)
-							ui.Icon(c, iconArrowRight).Size(IconSM, IconSM).TextColor(ThemeSecondaryText(c))
-							workerProv := p.WorkerProvider
-							if workerProv == "" {
-								workerProv = p.LeadProvider
-							}
-							renderProviderIcon(c, workerProv, 12)
-						})
+					ui.DynamicOn(func() [2]string {
+						st.domainSignal(settingsDomainCfg).Get()
+						st.domainSignal(settingsDomainProviders).Get()
+						cur := findPair()
+						workerProv := cur.WorkerProvider
+						if workerProv == "" {
+							workerProv = cur.LeadProvider
+						}
+						return [2]string{cur.LeadProvider, workerProv}
+					}, func(provs [2]string) {
+						ui.Row().Key("icons-swarm-pair-"+p.ID).
+							Style(style.Gap(Space1), style.Align(style.Center)).
+							Children(func() {
+								renderProviderIcon(provs[0], 16)
+								ui.Icon(iconArrowRight).Style(style.Width(IconSM), style.Height(IconSM), style.TextColor(style.Palette.TextMuted))
+								renderProviderIcon(provs[1], 12)
+							})
+					})
 
-					ui.Column(c.Key("texts-swarm-pair-" + p.ID)).
-						Gap(Space0).
+					ui.Column().Key("texts-swarm-pair-" + p.ID).
+						Style(style.Gap(Space0)).
 						Children(func() {
-							ui.Text(c, pairName).
-								FontSize(uiFont(TypeBody)).
-								FontWeight(500).
-								TextColor(ThemePrimaryText(c))
-							ui.Text(c, swarmPairSummary(p)).
-								FontSize(uiFont(TypeCaption)).
-								TextColor(ThemeSecondaryText(c))
+							ui.Text(func() string {
+								st.domainSignal(settingsDomainCfg).Get()
+								st.domainSignal(settingsDomainProviders).Get()
+								return swarmPairTitle(findPair(), providers)
+							}).Style(style.FontSize(uiFontBind(TypeBody)), style.FontWeight(500), style.TextColor(style.Palette.Text))
+							ui.Text(func() string {
+								st.domainSignal(settingsDomainCfg).Get()
+								st.domainSignal(settingsDomainProviders).Get()
+								return swarmPairSummary(findPair())
+							}).Style(style.FontSize(uiFontBind(TypeCaption)), style.TextColor(style.Palette.TextMuted))
 						})
 				})
 
-			ui.Row(c.Key("actions-swarm-pair-" + p.ID)).
-				Gap(Space3).
-				AlignItems(ui.Center).
+			ui.Row().Key("actions-swarm-pair-"+p.ID).
+				Style(style.Gap(Space3), style.Align(style.Center)).
 				Children(func() {
-					btnEdit := ui.ButtonBase(c.Key("btn-swarm-pair-edit-"+p.ID)).
+					popKey := "edit-" + p.ID
+					btnEdit := ui.ButtonBase().Key("btn-swarm-pair-edit-"+p.ID).
 						Label(locale.T("setPageSwarmEditPairNamed", "name", pairName)).
-						Padding(settingsBadgePadY, settingsCompactPadX).
-						Radius(RadiusSM).
-						Background(ThemeHover(c)).
-						Cursor(ui.CursorPointer)
-					if btnEdit.Hovered() {
-						btnEdit.Background(ThemeOverlay(c, 0.15))
-					}
-					focusRing(c, btnEdit)
-					{
-						scale := motionPressScale(c, btnEdit, "button-press-scale", btnEdit.Pressed())
-						btnEdit.Scale(scale, scale)
-					}
+						Style(
+							style.Padding(settingsBadgePadY, settingsCompactPadX),
+							style.Radius(RadiusSM),
+							style.Background(ThemeHover),
+							style.Cursor(style.CursorPointer),
+							style.Hover(style.Background(style.Palette.Text.Alpha(0.15))),
+							composerPressStyle(true),
+						)
+					focusRing(btnEdit)
 					// 只在编辑器尚未打开时初始化草稿：弹层打开期间再次点“编辑”不能把
 					// 已修改的草稿重置回配对原值。
-					if btnEdit.Clicked() && uiSt.openPopoverKey != "edit-"+p.ID {
-						uiSt.openPopoverKey = "edit-" + p.ID
-						uiSt.isNew = false
-						// 必须深拷贝：BeeTiers 是 map，直接赋值会让草稿写穿到运行态配置，
-						// 点「取消」也已经在 cfg 里改了档位映射，下一次 save() 就落盘（S-094）。
-						uiSt.draft = cloneSwarmPair(p)
-						st.invalidate()
-					}
+					btnEdit.OnClick(func() {
+						if uiSt.openPopoverKey != popKey {
+							uiSt.openPopoverKey = popKey
+							uiSt.isNew = false
+							// 必须深拷贝：BeeTiers 是 map，直接赋值会让草稿写穿到运行态配置，
+							// 点「取消」也已经在 cfg 里改了档位映射，下一次 save() 就落盘（S-094）。
+							uiSt.draft = cloneSwarmPair(findPair())
+							st.publish(settingsDomainSwarm)
+						}
+					})
 					btnEdit.Children(func() {
-						ui.Text(c, locale.T("commonEdit")).FontSize(uiFont(TypeFootnote)).TextColor(ThemePrimaryText(c))
+						ui.Text(locale.T("commonEdit")).Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.Text))
 					})
 
-					popKey := "edit-" + p.ID
-					wasOpen := (uiSt.openPopoverKey == popKey)
-					isPopOpen := wasOpen
-					appPopover(c.Key("popover-swarm-pair-"+popKey), btnEdit, &isPopOpen, nil, func() {
-						renderSwarmPairEditorPopover(c, st, uiSt, popKey, providers)
+					isPopOpen := ui.NewSignal(uiSt.openPopoverKey == popKey)
+					ui.Watch(func() bool {
+						st.domainSignal(settingsDomainSwarm).Get()
+						return uiSt.openPopoverKey == popKey
+					}, func(want, _ bool) {
+						isPopOpen.Set(want)
 					})
-					// 草稿弹层只能通过取消/保存关闭；外部点击（含嵌套模型选择器）不能丢弃草稿。
-					if wasOpen && uiSt.openPopoverKey == popKey {
-						isPopOpen = true
-					}
+					ui.Watch(isPopOpen.Get, func(on, wasOn bool) {
+						// 草稿弹层只能通过取消/保存关闭；外部点击（含嵌套模型选择器）不能丢弃草稿。
+						if wasOn && !on && uiSt.openPopoverKey == popKey {
+							isPopOpen.Set(true)
+						}
+					})
+					appPopover(btnEdit, isPopOpen, nil, func() {
+						renderSwarmPairEditorPopover(st, uiSt, popKey, providers)
+					})
 
-					btnDelete := ui.ButtonBase(c.Key("btn-swarm-pair-delete-"+p.ID)).
+					btnDelete := ui.ButtonBase().Key("btn-swarm-pair-delete-"+p.ID).
 						Label(locale.T("setPageSwarmDeletePairNamed", "name", pairName)).
-						Padding(settingsBadgePadY, settingsCompactPadX).
-						Radius(RadiusSM).
-						Background(ui.Transparent).
-						Cursor(ui.CursorPointer)
-					{
-						scale := motionPressScale(c, btnDelete, "button-press-scale", btnDelete.Pressed())
-						btnDelete.Scale(scale, scale)
-					}
-					if btnDelete.Hovered() {
-						btnDelete.Background(ThemeDanger(c).Alpha(0.12))
-					}
-					focusRing(c, btnDelete)
-					if btnDelete.Clicked() {
+						Style(
+							style.Padding(settingsBadgePadY, settingsCompactPadX),
+							style.Radius(RadiusSM),
+							style.Background(style.Transparent),
+							style.Cursor(style.CursorPointer),
+							style.Hover(style.Background(style.Palette.Danger.Alpha(0.12))),
+							composerPressStyle(true),
+						)
+					focusRing(btnDelete)
+					btnDelete.OnClick(func() {
 						swarmPairDelete(st, p.ID)
-						st.invalidate()
-					}
+						st.publish(settingsDomainSwarm)
+					})
 					btnDelete.Children(func() {
-						ui.Text(c, locale.T("commonDelete")).FontSize(uiFont(TypeFootnote)).TextColor(ThemeDanger(c))
+						ui.Text(locale.T("commonDelete")).Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.Danger))
 					})
 				})
 		})
@@ -737,12 +728,17 @@ var pageSwarm = settingsPage{
 				Aliases: []string{"由主代理拆分任务，派给多个子代理并行执行，完成后统一审查合并", "编排", "子代理"},
 				Control: toggle(ptr(func(c *config.Config) **bool { return &c.Orchestration.Enabled }, true)),
 			},
+			{
+				ID: "row-swarm-policy-style", TitleKey: "setPageSwarmPolicyStyle",
+				AliasKeys: []string{"setPageSwarmPolicyClassic", "setPageSwarmPolicyLean"},
+				Control:   swarmPolicyStyleControl{},
+			},
 		}},
 		{ID: "swarm.pairs", Title: "模型配对", TitleKey: "setPageSwarmSecPairs", Rows: []setting{
-			{ID: "block-swarm-pairs", Aliases: []string{"模型配对", "编排", "子代理"}, Control: customFullWidth(renderSwarmPairsBody)},
+			{ID: "block-swarm-pairs", Aliases: []string{"模型配对", "编排", "子代理"}, Control: customFullWidth(func(st *SettingsState) { renderSwarmPairsBody(st) })},
 		}},
 		{ID: "swarm.tiers", Title: "子代理档位", TitleKey: "setPageSwarmSecTiers", Rows: []setting{
-			{ID: "block-swarm-tiers", Aliases: []string{"子代理档位", "编排", "子代理"}, Control: customFullWidth(renderSwarmTiersBody)},
+			{ID: "block-swarm-tiers", Aliases: []string{"子代理档位", "编排", "子代理"}, Control: customFullWidth(func(st *SettingsState) { renderSwarmTiersBody(st) })},
 		}},
 		{ID: "swarm.bees", Title: "子代理", TitleKey: "setPageSwarmSecBees", Rows: []setting{
 			{
@@ -851,7 +847,7 @@ var pageSwarm = settingsPage{
 					"留空自动选择最便宜的可用审查模型",
 					"子代理完成时", "编排", "子代理",
 				},
-				Control: customFullWidth(renderSwarmReviewBody),
+				Control: customFullWidth(func(st *SettingsState) { renderSwarmReviewBody(st) }),
 			},
 			{
 				ID: "row-swarm-auto-merge", TitleKey: "setPageSwarmAutoMerge", Lock: "swarm-auto-merge",
@@ -903,219 +899,288 @@ func init() {
 }
 
 // renderPageSwarm 渲染 Swarm 设置页：多代理编排总开关、模型配对、并发与工作区、消息流向、默认模型及完成策略。
-func renderPageSwarm(c *ui.Context, st *SettingsState) { renderSettingsTreePage(c, st, pageSwarm) }
+func renderPageSwarm(st *SettingsState) { renderSettingsTreePage(st, pageSwarm) }
 
-func renderSwarmPairsBody(c *ui.Context, st *SettingsState) {
+func renderSwarmPairsBody(st *SettingsState) {
+	st.bindUI(ui.Current())
 	providers := settingsModelPickerCatalog(st).Providers
 	uiSt := getSwarmUIState(st)
 
 	// 顶部说明文字与操作按钮
-	ui.Row(c.Key("row-swarm-pairs-header")).
-		Padding(settingsRowPadY, settingsRowPadX).
-		AlignItems(ui.Center).
-		Justify(ui.SpaceBetween).
+	ui.Row().Key("row-swarm-pairs-header").
+		Style(style.Padding(settingsRowPadY, settingsRowPadX), style.Align(style.Center), style.Justify(style.SpaceBetween)).
 		Children(func() {
-			ui.Text(c, locale.T("setPageSwarmPairsCount", "count", len(st.cfg.Orchestration.Pairs))).
-				FontSize(uiFont(TypeFootnote)).
-				TextColor(ThemeSecondaryText(c))
-			ui.Row(c.Key("row-swarm-pairs-header-actions")).
-				Gap(Space3).
-				AlignItems(ui.Center).
+			ui.Text(func() string {
+				st.domainSignal(settingsDomainCfg).Get()
+				return locale.T("setPageSwarmPairsCount", "count", len(st.cfg.Orchestration.Pairs))
+			}).Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.TextMuted))
+			ui.Row().Key("row-swarm-pairs-header-actions").
+				Style(style.Gap(Space3), style.Align(style.Center)).
 				Children(func() {
-					btnAdd := ui.ButtonBase(c.Key("btn-swarm-pair-add")).
+					btnAdd := ui.ButtonBase().Key("btn-swarm-pair-add").
 						Label(locale.T("setPageSwarmAddPairBtn")).
-						Padding(settingsBadgePadY, settingsCompactPadX).
-						Radius(RadiusSM).
-						Background(ThemeHover(c)).
-						Cursor(ui.CursorPointer)
-					if btnAdd.Hovered() {
-						btnAdd.Background(ThemeOverlay(c, 0.15))
-					}
-					focusRing(c, btnAdd)
-					{
-						scale := motionPressScale(c, btnAdd, "button-press-scale", btnAdd.Pressed())
-						btnAdd.Scale(scale, scale)
-					}
+						Style(
+							style.Padding(settingsBadgePadY, settingsCompactPadX),
+							style.Radius(RadiusSM),
+							style.Background(ThemeHover),
+							style.Cursor(style.CursorPointer),
+							style.Hover(style.Background(style.Palette.Text.Alpha(0.15))),
+							composerPressStyle(true),
+						)
+					focusRing(btnAdd)
 					// 只在编辑器尚未打开时初始化草稿：弹层打开期间再次点触发按钮（含落在
 					// 嵌套模型选择器背后、穿透到按钮的点击）不能丢弃已选模型。
-					if btnAdd.Clicked() && uiSt.openPopoverKey != "add" {
-						uiSt.openPopoverKey = "add"
-						uiSt.isNew = true
-						leadProv := config.ProviderClaude
-						if len(providers) > 0 {
-							leadProv = providers[0].ID
+					btnAdd.OnClick(func() {
+						if uiSt.openPopoverKey != "add" {
+							uiSt.openPopoverKey = "add"
+							uiSt.isNew = true
+							leadProv := config.ProviderClaude
+							if len(providers) > 0 {
+								leadProv = providers[0].ID
+							}
+							uiSt.draft = config.SwarmPair{
+								LeadProvider: leadProv,
+							}
+							st.publish(settingsDomainSwarm)
 						}
-						uiSt.draft = config.SwarmPair{
-							LeadProvider: leadProv,
-						}
-						st.invalidate()
-					}
+					})
 					btnAdd.Children(func() {
-						ui.Text(c, locale.T("setPageSwarmAddPairBtn")).FontSize(uiFont(TypeFootnote)).TextColor(ThemePrimaryText(c))
+						ui.Text(locale.T("setPageSwarmAddPairBtn")).Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.Text))
 					})
 
 					popKey := "add"
-					wasOpen := (uiSt.openPopoverKey == popKey)
-					isAddOpen := wasOpen
-					appPopover(c.Key("popover-swarm-pair-"+popKey), btnAdd, &isAddOpen, nil, func() {
-						renderSwarmPairEditorPopover(c, st, uiSt, popKey, providers)
+					isAddOpen := ui.NewSignal(uiSt.openPopoverKey == popKey)
+					ui.Watch(func() bool {
+						st.domainSignal(settingsDomainSwarm).Get()
+						return uiSt.openPopoverKey == popKey
+					}, func(want, _ bool) {
+						isAddOpen.Set(want)
 					})
-					// 草稿弹层只能通过取消/保存关闭；外部点击（含嵌套模型选择器）不能丢弃草稿。
-					if wasOpen && uiSt.openPopoverKey == popKey {
-						isAddOpen = true
-					}
+					ui.Watch(isAddOpen.Get, func(on, wasOn bool) {
+						// 草稿弹层只能通过取消/保存关闭；外部点击（含嵌套模型选择器）不能丢弃草稿。
+						if wasOn && !on && uiSt.openPopoverKey == popKey {
+							isAddOpen.Set(true)
+						}
+					})
+					appPopover(btnAdd, isAddOpen, nil, func() {
+						renderSwarmPairEditorPopover(st, uiSt, popKey, providers)
+					})
 
-					renderSwarmPresetsPanel(c, st, providers)
+					renderSwarmPresetsPanel(st, providers)
 				})
 		})
 
-	renderSettingsDivider(c, "div-swarm-pairs-header-sep")
+	renderSettingsDivider("div-swarm-pairs-header-sep")
 
-	// 逐行列出配对
-	if len(st.cfg.Orchestration.Pairs) == 0 {
-		ui.Row(c.Key("swarm-pairs-empty")).
-			Padding(settingsRowPadY, settingsRowPadX).
+	// 逐行列出配对（使用 ui.For 按 ID 维持行元素稳定，避免编辑弹层打开时被 st.invalidate 重建）
+	ui.Show(func() bool {
+		st.domainSignal(settingsDomainCfg).Get()
+		return len(st.cfg.Orchestration.Pairs) == 0
+	}, func() {
+		ui.Row().Key("swarm-pairs-empty").
+			Style(style.Padding(settingsRowPadY, settingsRowPadX)).
 			Children(func() {
-				ui.Text(c, locale.T("setPageSwarmNoPairs")).
-					FontSize(uiFont(TypeBody)).
-					TextColor(ThemeSecondaryText(c))
+				ui.Text(locale.T("setPageSwarmNoPairs")).
+					Style(style.FontSize(uiFontBind(TypeBody)), style.TextColor(style.Palette.TextMuted))
 			})
-	} else {
-		for i, p := range st.cfg.Orchestration.Pairs {
-			pair := p
-			if i > 0 {
-				renderSettingsDivider(c, fmt.Sprintf("div-swarm-pair-%d", i))
+	}, func() {
+		pairIDs := func() []string {
+			st.domainSignal(settingsDomainCfg).Get()
+			ids := make([]string, len(st.cfg.Orchestration.Pairs))
+			for i, p := range st.cfg.Orchestration.Pairs {
+				ids[i] = p.ID
 			}
-			renderSwarmPairRow(c, st, uiSt, pair, providers)
+			return ids
 		}
-	}
-
+		ui.For(pairIDs, func(id string) string { return id }, func(id string) {
+			var pair config.SwarmPair
+			for _, p := range st.cfg.Orchestration.Pairs {
+				if p.ID == id {
+					pair = p
+					break
+				}
+			}
+			ui.Show(func() bool {
+				ids := pairIDs()
+				return len(ids) > 0 && ids[0] != id
+			}, func() {
+				renderSettingsDivider("div-swarm-pair-" + id)
+			})
+			renderSwarmPairRow(st, uiSt, pair, providers)
+		})
+	})
 }
 
-func renderSwarmTiersBody(c *ui.Context, st *SettingsState) {
+func renderSwarmTiersBody(st *SettingsState) {
+	st.bindUI(ui.Current())
 	providers := settingsModelPickerCatalog(st).Providers
 	uiSt := getSwarmTiersUIState(st)
-	if uiSt.editor != nil && !uiSt.isNew {
-		found := false
-		for _, tier := range st.cfg.Orchestration.Tiers {
-			if tier.ID == uiSt.draft.ID {
-				found = true
-				break
+	ui.Effect(func() {
+		st.domainSignal(settingsDomainSwarm).Get()
+		st.domainSignal(settingsDomainCfg).Get()
+		if uiSt.editor != nil && !uiSt.isNew {
+			found := false
+			for _, tier := range st.cfg.Orchestration.Tiers {
+				if tier.ID == uiSt.draft.ID {
+					found = true
+					break
+				}
+			}
+			if !found {
+				disposeSwarmTierEditor(st)
 			}
 		}
-		if !found {
-			disposeSwarmTierEditor(st)
+	})
+
+	computeTierOptions := func() ([]string, map[string]string, map[string]string) {
+		var tierOptions []string
+		tierIDToName := make(map[string]string)
+		tierNameToID := make(map[string]string)
+		for _, t := range st.cfg.Orchestration.Tiers {
+			if !config.IsLandingTier(t) {
+				continue
+			}
+			name := t.Name
+			if name == "" {
+				name = t.ID
+			}
+			tierOptions = append(tierOptions, name)
+			tierIDToName[t.ID] = name
+			tierNameToID[name] = t.ID
 		}
+		return tierOptions, tierIDToName, tierNameToID
 	}
 
+	initOpts, initIDToName, _ := computeTierOptions()
+	initDefaultName := initIDToName[st.cfg.Orchestration.DefaultTier]
+	if initDefaultName == "" && len(initOpts) > 0 {
+		initDefaultName = initOpts[0]
+	}
+	defaultNameSig := ui.NewSignal(initDefaultName)
+	programmaticDefaultName := ""
+	ui.Watch(func() string {
+		st.domainSignal(settingsDomainCfg).Get()
+		opts, idToName, _ := computeTierOptions()
+		cur := idToName[st.cfg.Orchestration.DefaultTier]
+		if cur == "" && len(opts) > 0 {
+			cur = opts[0]
+		}
+		return cur
+	}, func(cur, _ string) {
+		if defaultNameSig.Peek() != cur {
+			programmaticDefaultName = cur
+			defaultNameSig.Set(cur)
+		}
+	})
+	watchDefaultMounted := false
+	ui.Watch(defaultNameSig.Get, func(name, _ string) {
+		if !watchDefaultMounted {
+			watchDefaultMounted = true
+			return
+		}
+		if name == programmaticDefaultName {
+			programmaticDefaultName = ""
+			return
+		}
+		_, _, nameToID := computeTierOptions()
+		newID := nameToID[name]
+		if newID != "" && newID != st.cfg.Orchestration.DefaultTier {
+			commitSettingsControl(st, func(cfg *config.Config) {
+				cfg.Orchestration.DefaultTier = newID
+			})
+		}
+	})
+
 	// 顶部说明行与操作
-	ui.Row(c.Key("row-swarm-tiers-header")).
-		Padding(settingsRowPadY, settingsRowPadX).
-		AlignItems(ui.Center).
-		Justify(ui.SpaceBetween).
+	ui.Row().Key("row-swarm-tiers-header").
+		Style(style.Padding(settingsRowPadY, settingsRowPadX), style.Align(style.Center), style.Justify(style.SpaceBetween)).
 		Children(func() {
-			ui.Text(c, locale.T("setPageSwarmDefaultTier")).
-				FontSize(uiFont(TypeBody)).
-				TextColor(ThemePrimaryText(c)).
+			ui.Text(locale.T("setPageSwarmDefaultTier")).
+				Style(style.FontSize(uiFontBind(TypeBody)), style.TextColor(style.Palette.Text)).
 				Tooltip(settingHint("swarm-tiers-default"))
-			ui.Row(c.Key("row-swarm-tiers-header-actions")).
-				Gap(Space3).
-				AlignItems(ui.Center).
+			ui.Row().Key("row-swarm-tiers-header-actions").
+				Style(style.Gap(Space3), style.Align(style.Center)).
 				Children(func() {
-					var tierOptions []string
-					tierIDToName := make(map[string]string)
-					tierNameToID := make(map[string]string)
-					for _, t := range st.cfg.Orchestration.Tiers {
-						if !config.IsLandingTier(t) {
-							continue
-						}
-						name := t.Name
-						if name == "" {
-							name = t.ID
-						}
-						tierOptions = append(tierOptions, name)
-						tierIDToName[t.ID] = name
-						tierNameToID[name] = t.ID
-					}
-					curDefaultName := tierIDToName[st.cfg.Orchestration.DefaultTier]
-					if curDefaultName == "" && len(tierOptions) > 0 {
-						curDefaultName = tierOptions[0]
-					}
-					selDefault := ui.Select(c.Key("sel-swarm-default-tier"), &curDefaultName, tierOptions).
-						Label(locale.T("setPageSwarmDefaultTier")).MinWidth(90).MaxWidth(180)
-					if selDefault.Changed() {
-						newID := tierNameToID[curDefaultName]
-						if newID != "" && newID != st.cfg.Orchestration.DefaultTier {
-							commitSettingsControl(st, func(cfg *config.Config) {
-								cfg.Orchestration.DefaultTier = newID
-							})
-						}
-					}
+					ui.Select(defaultNameSig, func() []string {
+						st.domainSignal(settingsDomainCfg).Get()
+						opts, _, _ := computeTierOptions()
+						return opts
+					}).Key("sel-swarm-default-tier").
+						Label(locale.T("setPageSwarmDefaultTier")).Style(style.MinWidth(90), style.MaxWidth(180))
 
-					btnAdd := ui.ButtonBase(c.Key("btn-swarm-tier-add")).
+					btnAdd := ui.ButtonBase().Key("btn-swarm-tier-add").
 						Label(locale.T("setPageSwarmAddTierBtn")).
-						Padding(settingsBadgePadY, settingsCompactPadX).
-						Radius(RadiusSM).
-						Background(ThemeHover(c)).
-						Cursor(ui.CursorPointer)
-					if btnAdd.Hovered() {
-						btnAdd.Background(ThemeOverlay(c, 0.15))
-					}
-					focusRing(c, btnAdd)
-					{
-						scale := motionPressScale(c, btnAdd, "button-press-scale", btnAdd.Pressed())
-						btnAdd.Scale(scale, scale)
-					}
-					if btnAdd.Clicked() {
-						openSwarmTierEditor(c, st, uiSt, btnAdd, "add", config.SwarmTier{})
-					}
-					updateSwarmTierEditorAnchor(c, st, btnAdd, "add")
-					btnAdd.Children(func() {
-						ui.Text(c, locale.T("setPageSwarmAddTierBtn")).FontSize(uiFont(TypeFootnote)).TextColor(ThemePrimaryText(c))
+						Style(
+							style.Padding(settingsBadgePadY, settingsCompactPadX),
+							style.Radius(RadiusSM),
+							style.Background(ThemeHover),
+							style.Cursor(style.CursorPointer),
+							style.Hover(style.Background(style.Palette.Text.Alpha(0.15))),
+							composerPressStyle(true),
+						)
+					focusRing(btnAdd)
+					btnAdd.OnClick(func() {
+						openSwarmTierEditor(st, uiSt, btnAdd, "add", config.SwarmTier{})
 					})
-
+					btnAdd.DrawOver(func(*ui.Painter, ui.Rect) {
+						updateSwarmTierEditorAnchor(st, btnAdd, "add")
+					})
+					btnAdd.Children(func() {
+						ui.Text(locale.T("setPageSwarmAddTierBtn")).Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.Text))
+					})
 				})
 		})
 
-	renderSettingsDivider(c, "div-swarm-tiers-header-sep")
+	renderSettingsDivider("div-swarm-tiers-header-sep")
 
-	// 档位行列表
-	if len(st.cfg.Orchestration.Tiers) == 0 {
-		ui.Row(c.Key("swarm-tiers-empty")).
-			Padding(settingsRowPadY, settingsRowPadX).
+	// 档位行列表与警示
+	tiersMemo := ui.NewMemoFunc(func() []config.SwarmTier {
+		st.domainSignal(settingsDomainCfg).Get()
+		st.domainSignal(settingsDomainProviders).Get()
+		tiers := st.cfg.Orchestration.Tiers
+		out := make([]config.SwarmTier, len(tiers))
+		copy(out, tiers)
+		return out
+	}, nil)
+
+	ui.Show(func() bool {
+		return len(tiersMemo.Get()) == 0
+	}, func() {
+		ui.Row().Key("swarm-tiers-empty").
+			Style(style.Padding(settingsRowPadY, settingsRowPadX)).
 			Children(func() {
-				ui.Text(c, locale.T("setPageSwarmNoTiers")).
-					FontSize(uiFont(TypeBody)).
-					TextColor(ThemeSecondaryText(c))
+				ui.Text(locale.T("setPageSwarmNoTiers")).
+					Style(style.FontSize(uiFontBind(TypeBody)), style.TextColor(style.Palette.TextMuted))
 			})
-	} else {
-		for i, t := range st.cfg.Orchestration.Tiers {
-			tier := t
-			idx := i
-			if idx > 0 {
-				renderSettingsDivider(c, fmt.Sprintf("div-swarm-tier-%d", idx))
-			}
-			renderSwarmTierRow(c, st, uiSt, tier, providers)
-		}
-	}
+	})
+
+	ui.For(tiersMemo, func(t config.SwarmTier) string {
+		return t.ID
+	}, func(tier config.SwarmTier) {
+		ui.Show(func() bool {
+			tiers := tiersMemo.Get()
+			return len(tiers) > 0 && tiers[0].ID != tier.ID
+		}, func() {
+			renderSettingsDivider("div-swarm-tier-" + tier.ID)
+		})
+		renderSwarmTierRow(st, uiSt, tier, providers)
+	})
 
 	// 超过建议档位数上限时显示警示
-	if len(st.cfg.Orchestration.Tiers) > config.MaxSuggestedSwarmTiers {
-		renderSettingsDivider(c, "div-swarm-tiers-warning-sep")
-		ui.Row(c.Key("row-swarm-tiers-warning")).
-			Padding(settingsRowPadY, settingsRowPadX).
-			Gap(Space2).
-			AlignItems(ui.Center).
+	ui.Show(func() bool {
+		return len(tiersMemo.Get()) > config.MaxSuggestedSwarmTiers
+	}, func() {
+		renderSettingsDivider("div-swarm-tiers-warning-sep")
+		ui.Row().Key("row-swarm-tiers-warning").
+			Style(style.Padding(settingsRowPadY, settingsRowPadX), style.Gap(Space2), style.Align(style.Center)).
 			Tooltip(locale.T("setPageSwarmTooManyTiersTip")).
 			Children(func() {
-				ui.Icon(c, IconOctagonAlert()).
-					Size(IconSM, IconSM).
-					TextColor(ThemeWarning(c))
-				ui.Text(c, locale.T("setPageSwarmTooManyTiers")).
-					FontSize(uiFont(TypeFootnote)).
-					TextColor(ThemeWarning(c))
+				ui.Icon(IconOctagonAlert()).
+					Style(style.Width(IconSM), style.Height(IconSM), style.TextColor(style.Palette.Warning))
+				ui.Text(locale.T("setPageSwarmTooManyTiers")).
+					Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.Warning))
 			})
-	}
+	})
 }
 
 // swarmPickerControl 把图标选项接入设置行：锁定与条件禁用由页面树渲染器统一传入。
@@ -1127,11 +1192,11 @@ type swarmPickerControl struct {
 	set       func(st *SettingsState, value string)
 }
 
-func (p swarmPickerControl) render(c *ui.Context, st *SettingsState, s setting) {
-	p.renderDisabled(c, st, s, false)
+func (p swarmPickerControl) render(st *SettingsState, s setting) {
+	p.renderDisabled(st, s, false)
 }
 
-func (p swarmPickerControl) renderDisabled(c *ui.Context, st *SettingsState, s setting, disabled bool) {
+func (p swarmPickerControl) renderDisabled(st *SettingsState, s setting, disabled bool) {
 	current := p.value(st)
 	key := p.key
 	if key == "" {
@@ -1141,7 +1206,7 @@ func (p swarmPickerControl) renderDisabled(c *ui.Context, st *SettingsState, s s
 	if p.optionsFn != nil {
 		options = p.optionsFn()
 	}
-	renderVisualPicker(c, key, &current, options, disabled, func(value string) {
+	renderVisualPicker(key, &current, options, disabled, func(value string) {
 		if disabled || p.set == nil {
 			return
 		}
@@ -1163,12 +1228,11 @@ type swarmModelControl struct {
 	clearLabelFn func() string
 }
 
-func (m swarmModelControl) render(c *ui.Context, st *SettingsState, s setting) {
-	m.renderDisabled(c, st, s, false)
+func (m swarmModelControl) render(st *SettingsState, s setting) {
+	m.renderDisabled(st, s, false)
 }
 
-func (m swarmModelControl) renderDisabled(c *ui.Context, st *SettingsState, s setting, disabled bool) {
-	sel := m.value(st)
+func (m swarmModelControl) renderDisabled(st *SettingsState, s setting, disabled bool) {
 	key := m.key
 	if key == "" {
 		key = s.ID
@@ -1185,35 +1249,49 @@ func (m swarmModelControl) renderDisabled(c *ui.Context, st *SettingsState, s se
 	if m.clearLabelFn != nil {
 		clearLabel = m.clearLabelFn()
 	}
-	ui.Row(c.Key(s.ID + "-model")).AlignItems(ui.Center).Gap(Space1).Children(func() {
-		renderSwarmModelCapsule(c, st, key, sel, emptyLabel, trigger, func(next ModelSelection) {
+	propsMemo := ui.NewMemoFunc(func() ModelPickerProps {
+		st.domainSignal(settingsDomainCfg).Get()
+		st.domainSignal(settingsDomainProviders).Get()
+		sel := m.value(st)
+		catalog := settingsModelPickerCatalog(st)
+		props := swarmModelCapsuleProps(st, key, key, sel, emptyLabel, trigger, func(next ModelSelection) {
 			if disabled || m.set == nil {
 				return
 			}
 			m.set(st, next)
-		})
-		if m.clear == nil || clearLabel == "" || disabled || swarmEmptySelection(sel) {
-			return
+		}, catalog, false)
+		return catalog.apply(props)
+	}, nil)
+
+	canClear := func() bool {
+		if m.clear == nil || clearLabel == "" || disabled {
+			return false
 		}
-		btnClear := ui.ButtonBase(c.Key(s.ID+"-clear")).
-			Label(clearLabel).
-			Padding(settingsBadgePadY, Space3).
-			Radius(RadiusSM).
-			Background(ui.Transparent).
-			Cursor(ui.CursorPointer)
-		{
-			scale := motionPressScale(c, btnClear, "button-press-scale", btnClear.Pressed())
-			btnClear.Scale(scale, scale)
-		}
-		if btnClear.Hovered() {
-			btnClear.Background(ThemeHover(c))
-		}
-		focusRing(c, btnClear)
-		if btnClear.Clicked() {
-			m.clear(st)
-		}
-		btnClear.Children(func() {
-			ui.Text(c, clearLabel).FontSize(uiFont(TypeCaption)).TextColor(ThemeSecondaryText(c))
+		st.domainSignal(settingsDomainCfg).Get()
+		st.domainSignal(settingsDomainProviders).Get()
+		return !swarmEmptySelection(m.value(st))
+	}
+
+	ui.Row().Key(s.ID+"-model").Style(style.Align(style.Center), style.Gap(Space1)).Children(func() {
+		renderModelPickerReactive(propsMemo.Peek(), propsMemo)
+		ui.Show(canClear, func() {
+			btnClear := ui.ButtonBase().Key(s.ID+"-clear").
+				Label(clearLabel).
+				Style(
+					style.Padding(settingsBadgePadY, Space3),
+					style.Radius(RadiusSM),
+					style.Background(style.Transparent),
+					style.Cursor(style.CursorPointer),
+					style.Hover(style.Background(style.Palette.Text.Alpha(0.08))),
+					style.Pressed(style.Scale(buttonPressScale)), motionPressScale(false),
+				)
+			focusRing(btnClear)
+			btnClear.OnClick(func() {
+				m.clear(st)
+			})
+			btnClear.Children(func() {
+				ui.Text(clearLabel).Style(style.FontSize(uiFontBind(TypeCaption)), style.TextColor(style.Palette.TextMuted))
+			})
 		})
 	})
 }
@@ -1307,58 +1385,92 @@ type swarmProjectCommandControl struct {
 	spec projectCommandSpec
 }
 
-func (ctrl swarmProjectCommandControl) render(c *ui.Context, st *SettingsState, s setting) {
-	ctrl.renderDisabled(c, st, s, false)
+func (ctrl swarmProjectCommandControl) render(st *SettingsState, s setting) {
+	ctrl.renderDisabled(st, s, false)
 }
 
-func (ctrl swarmProjectCommandControl) renderDisabled(c *ui.Context, st *SettingsState, s setting, disabled bool) {
-	checkDir := st.currentProjectDir()
-	st.ensureProjectCommandsLoaded(checkDir)
-
-	st.mu.Lock()
-	cmdPtr, _, errPtr, _ := ctrl.spec.state(st)
-	val := *cmdPtr
-	errText := *errPtr
-	st.mu.Unlock()
-
-	aiEnabled := !ctrl.spec.requiresAIReview || st.cfg.Orchestration.ReviewModeValue() == config.ReviewModeAI
-	inputDisabled := disabled || checkDir == "" || !aiEnabled
-
-	placeholder := ctrl.spec.placeholder()
-	if ctrl.spec.requiresAIReview && !aiEnabled {
-		placeholder = locale.T("setPageSwarmRequiresAIReview")
+func (ctrl swarmProjectCommandControl) renderDisabled(st *SettingsState, s setting, disabled bool) {
+	readState := func() (string, string, string, bool, bool) {
+		checkDir := st.currentProjectDir()
+		st.ensureProjectCommandsLoaded(checkDir)
+		st.mu.Lock()
+		cmdPtr, _, errPtr, _ := ctrl.spec.state(st)
+		val := *cmdPtr
+		errText := *errPtr
+		st.mu.Unlock()
+		aiEnabled := !ctrl.spec.requiresAIReview || st.cfg.Orchestration.ReviewModeValue() == config.ReviewModeAI
+		inputDisabled := disabled || checkDir == "" || !aiEnabled
+		placeholder := ctrl.spec.placeholder()
+		if ctrl.spec.requiresAIReview && !aiEnabled {
+			placeholder = locale.T("setPageSwarmRequiresAIReview")
+		}
+		return val, errText, placeholder, aiEnabled, inputDisabled
 	}
 
-	row := ui.Column(c.Key(s.ID)).
-		FillWidth().
-		Padding(settingsRowPadY, settingsRowPadX).
-		MinHeight(settingsRowMinHeight).
-		Gap(Space2)
-	if disabled || !aiEnabled {
-		row.Opacity(settingsRowDisabledOpacity)
-	}
-	applySettingsRowFocus(c, row, s.ID).Children(func() {
-		ui.Row(c.Key(s.ID + "-header")).
-			FillWidth().
-			AlignItems(ui.Center).
-			Justify(ui.SpaceBetween).
-			Gap(Space2).
+	initVal, _, initPlaceholder, _, _ := readState()
+	cmdSig := ui.NewSignal(initVal)
+	ui.Watch(func() string {
+		st.domainSignal(settingsDomainCfg).Get()
+		st.domainSignal(settingsDomainPage).Get()
+		val, _, _, _, _ := readState()
+		return val
+	}, func(val, _ string) {
+		if cmdSig.Peek() != val {
+			cmdSig.Set(val)
+		}
+	})
+
+	row := ui.Column().Key(s.ID).
+		Style(
+			style.Width(style.Fill),
+			style.Padding(settingsRowPadY, settingsRowPadX),
+			style.MinHeight(settingsRowMinHeight),
+			style.Gap(Space2),
+			style.Opacity(func() float32 {
+				st.domainSignal(settingsDomainCfg).Get()
+				st.domainSignal(settingsDomainPage).Get()
+				_, _, _, aiEnabled, _ := readState()
+				if disabled || !aiEnabled {
+					return settingsRowDisabledOpacity
+				}
+				return 1
+			}),
+		)
+	applySettingsRowFocus(row, s.ID).Children(func() {
+		ui.Row().Key(s.ID+"-header").
+			Style(style.Width(style.Fill), style.Align(style.Center), style.Justify(style.SpaceBetween), style.Gap(Space2)).
 			Children(func() {
-				titleEl := ui.Text(c, s.Title).
-					FontSize(uiFont(TypeBody)).
-					FontWeight(400).
-					TextColor(ThemePrimaryText(c)).
-					SingleLine()
+				titleEl := ui.Text(s.Title).
+					Style(style.FontSize(uiFontBind(TypeBody)), style.FontWeight(400), style.TextColor(style.Palette.Text), style.SingleLine(true))
 				if h := settingHint(s.ID); h != "" {
 					titleEl.Tooltip(h)
 				}
 
-				if disabled || (ctrl.spec.requiresAIReview && !aiEnabled) {
-					ui.Row(c.Key(s.ID + "-header-right")).AlignItems(ui.Center).Gap(Space2).Children(func() {
-						if ctrl.spec.requiresAIReview && !aiEnabled {
-							settingBadge(c, s.ID+"-ai-off", locale.T("setPageSwarmAIReviewOff"))
+				ui.Show(func() bool {
+					if disabled {
+						return true
+					}
+					if !ctrl.spec.requiresAIReview {
+						return false
+					}
+					st.domainSignal(settingsDomainCfg).Get()
+					st.domainSignal(settingsDomainPage).Get()
+					_, _, _, aiEnabled, _ := readState()
+					return !aiEnabled
+				}, func() {
+					ui.Row().Key(s.ID+"-header-right").Style(style.Align(style.Center), style.Gap(Space2)).Children(func() {
+						ui.Show(func() bool {
+							if !ctrl.spec.requiresAIReview {
+								return false
+							}
+							st.domainSignal(settingsDomainCfg).Get()
+							st.domainSignal(settingsDomainPage).Get()
+							_, _, _, aiEnabled, _ := readState()
+							return !aiEnabled
+						}, func() {
+							settingBadge(s.ID+"-ai-off", locale.T("setPageSwarmAIReviewOff"))
 							goEnable := locale.T("setPageSwarmGoEnable")
-							Button(c, ButtonOpts{
+							Button(ButtonOpts{
 								Key:     s.ID + "-goto-swarm",
 								Text:    goEnable,
 								Label:   goEnable,
@@ -1368,21 +1480,26 @@ func (ctrl swarmProjectCommandControl) renderDisabled(c *ui.Context, st *Setting
 									st.selectSettingsPage("swarm")
 								},
 							})
-						}
+						})
 						if disabled {
-							settingBadge(c, s.ID+"-locked", locale.T("setPageLocked"))
+							settingBadge(s.ID+"-locked", locale.T("setPageLocked"))
 						}
 					})
-				}
+				})
 			})
 
-		TextField(c, TextFieldProps{
+		TextField(TextFieldProps{
 			Key:         s.ID + "-input",
-			Value:       &val,
-			Placeholder: placeholder,
+			Value:       cmdSig,
+			Placeholder: initPlaceholder,
 			FillWidth:   true,
 			Label:       locale.T("setPageEditNamed", "name", s.Title),
-			Disabled:    inputDisabled,
+			Disabled: func() bool {
+				st.domainSignal(settingsDomainCfg).Get()
+				st.domainSignal(settingsDomainPage).Get()
+				_, _, _, _, inputDisabled := readState()
+				return inputDisabled
+			},
 			OnChange: func(text string) {
 				st.mu.Lock()
 				cmdPtr, dirtyPtr, errPtr, savedPtr := ctrl.spec.state(st)
@@ -1397,9 +1514,19 @@ func (ctrl swarmProjectCommandControl) renderDisabled(c *ui.Context, st *Setting
 				st.flushTextSave(true)
 			},
 		})
-		if errText != "" {
-			ui.Text(c, errText).FontSize(uiFont(TypeCaption)).TextColor(ThemeDanger(c))
-		}
+		ui.Show(func() bool {
+			st.domainSignal(settingsDomainCfg).Get()
+			st.domainSignal(settingsDomainPage).Get()
+			_, errText, _, _, _ := readState()
+			return errText != ""
+		}, func() {
+			ui.Text(func() string {
+				st.domainSignal(settingsDomainCfg).Get()
+				st.domainSignal(settingsDomainPage).Get()
+				_, errText, _, _, _ := readState()
+				return errText
+			}).Style(style.FontSize(uiFontBind(TypeCaption)), style.TextColor(style.Palette.Danger))
+		})
 	})
 }
 
@@ -1555,10 +1682,12 @@ func swarmReviewModelSetting() setting {
 }
 
 // renderSwarmReviewBody 渲染审查区块：合并前审查固定显示，AI 审查档再追加审查模型。
-func renderSwarmReviewBody(c *ui.Context, st *SettingsState) {
-	renderSettingsTreeSetting(c, st, swarmReviewModeSetting())
-	if st.cfg.Orchestration.ReviewModeValue() != config.ReviewModeAI {
-		return
-	}
-	renderSettingsTreeSetting(c, st, swarmReviewModelSetting())
+func renderSwarmReviewBody(st *SettingsState) {
+	renderSettingsTreeSetting(st, swarmReviewModeSetting())
+	ui.Show(func() bool {
+		st.domainSignal(settingsDomainCfg).Get()
+		return st.cfg.Orchestration.ReviewModeValue() == config.ReviewModeAI
+	}, func() {
+		renderSettingsTreeSetting(st, swarmReviewModelSetting())
+	})
 }

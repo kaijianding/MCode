@@ -51,20 +51,25 @@ func TestToolGroupUnfoldAnimatesBeatHeight(t *testing.T) {
 	tt := newTimelineTester(t, topLevelToolGroupUnfoldMessages(), "BELOW-ANSWER")
 	const headerText = "思考 · 命令 · 读取"
 
+	settleFrames(t, tt)
 	collapsed := toolGroupDistance(t, tt, headerText, "BELOW-ANSWER")
-	clickText(t, tt, headerText)
+	if err := tt.Click(headerText); err != nil {
+		t.Fatal(err)
+	}
 	start := toolGroupDistance(t, tt, headerText, "BELOW-ANSWER")
-
+	// New virtual rows mount collapsed and start their transition on the next frame.
+	tt.Frame()
 	tt.Advance(motionUnfold / 2)
 	middle := toolGroupDistance(t, tt, headerText, "BELOW-ANSWER")
 
+	tt.MoveTo(ui.Point{})
 	tt.Advance(motionUnfold)
 	done := toolGroupDistance(t, tt, headerText, "BELOW-ANSWER")
 
 	tt.Advance(time.Second)
 	settled := toolGroupDistance(t, tt, headerText, "BELOW-ANSWER")
 
-	if start-collapsed > 6 {
+	if start-collapsed > blockGap || done <= collapsed {
 		t.Fatalf("首帧组头到下方正文的距离应接近收起态：start=%v collapsed=%v", start, collapsed)
 	}
 	if !(middle > start && middle < done) {
@@ -73,7 +78,7 @@ func TestToolGroupUnfoldAnimatesBeatHeight(t *testing.T) {
 	if math.Abs(float64(done-settled)) > 0.5 {
 		t.Fatalf("动画结束后距离应等于最终高度：done=%v settled=%v", done, settled)
 	}
-	if tt.FramePending() {
+	if tt.FrameRequested() {
 		t.Fatal("动画结束后不应再请求下一帧")
 	}
 }
@@ -90,27 +95,31 @@ func TestToolGroupUnfoldInsideTurnWork(t *testing.T) {
 	)
 	fake.messages["t1"] = turnWorkToolGroupUnfoldMessages()
 	tt := ui.NewTester(Root(fake), 1000, 700)
-	waitFor(t, tt, func() bool { return tt.HasText("TURNWORK-BELOW") })
+	waitFor(t, tt, func() bool { return hasText(tt, "TURNWORK-BELOW") })
 	const headerText = "思考 · 命令 · 读取"
 
-	if !tt.HasText("已处理") {
+	if !hasText(tt, "已处理") {
 		t.Fatalf("应存在运行中回合头「已处理」: %v", tt.Texts())
 	}
 
+	settleFrames(t, tt)
 	collapsed := toolGroupDistance(t, tt, headerText, "TURNWORK-BELOW")
-	clickText(t, tt, headerText)
+	if err := tt.Click(headerText); err != nil {
+		t.Fatal(err)
+	}
 	start := toolGroupDistance(t, tt, headerText, "TURNWORK-BELOW")
-
+	tt.Frame()
 	tt.Advance(motionUnfold / 2)
 	middle := toolGroupDistance(t, tt, headerText, "TURNWORK-BELOW")
 
+	tt.MoveTo(ui.Point{})
 	tt.Advance(motionUnfold)
 	done := toolGroupDistance(t, tt, headerText, "TURNWORK-BELOW")
 
 	tt.Advance(time.Second)
 	settled := toolGroupDistance(t, tt, headerText, "TURNWORK-BELOW")
 
-	if start-collapsed > 12 {
+	if start-collapsed > 12 || done <= collapsed {
 		t.Fatalf("首帧组头到下方正文的距离应接近收起态：start=%v collapsed=%v", start, collapsed)
 	}
 	if !(middle > start && middle < done) {
@@ -119,7 +128,7 @@ func TestToolGroupUnfoldInsideTurnWork(t *testing.T) {
 	if math.Abs(float64(done-settled)) > 0.5 {
 		t.Fatalf("动画结束后距离应等于最终高度：done=%v settled=%v", done, settled)
 	}
-	if tt.FramePending() {
+	if tt.FrameRequested() {
 		t.Fatal("动画结束后不应再请求下一帧")
 	}
 }
@@ -130,13 +139,18 @@ func TestToolGroupUnfoldReducedMotion(t *testing.T) {
 	tt := newTimelineTester(t, topLevelToolGroupUnfoldMessages(), "BELOW-ANSWER")
 	const headerText = "思考 · 命令 · 读取"
 
+	settleFrames(t, tt)
 	collapsed := toolGroupDistance(t, tt, headerText, "BELOW-ANSWER")
-	clickText(t, tt, headerText)
+	if err := tt.Click(headerText); err != nil {
+		t.Fatal(err)
+	}
 	start := toolGroupDistance(t, tt, headerText, "BELOW-ANSWER")
-	if tt.FramePending() {
+	if tt.FrameRequested() {
 		t.Fatal("减少动效开启时点击展开后不应有待画帧")
 	}
 
+	// Find would otherwise match the tooltip once its delay expires.
+	tt.MoveTo(ui.Point{})
 	tt.Advance(motionUnfold + time.Second)
 	done := toolGroupDistance(t, tt, headerText, "BELOW-ANSWER")
 

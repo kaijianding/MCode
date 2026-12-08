@@ -1,11 +1,13 @@
 package mcodeui
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"unicode/utf8"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/locale"
 )
@@ -21,13 +23,48 @@ const (
 type composerContextDraftState struct {
 	mu                sync.Mutex
 	open              bool
+	openSig           *ui.Signal[bool]
+	draftRevMu        sync.Mutex
+	draftRevCount     uint64
+	draftRevSig       *ui.Signal[uint64]
 	openThreadID      string
 	expandedLocalID   string
 	expandedSnippetID int
 	editingLocalID    string
 	editText          string
 	editingSnippetID  int
-	scroll            ui.ScrollState
+	scroll            *ui.ScrollState
+}
+
+func (st *composerContextDraftState) draftSignal() *ui.Signal[uint64] {
+	if st == nil {
+		return nil
+	}
+	if st.draftRevSig == nil {
+		st.draftRevSig = ui.NewSignal(st.draftRevCount)
+	}
+	return st.draftRevSig
+}
+
+func (st *composerContextDraftState) bump(s *chatState) {
+	if st == nil {
+		return
+	}
+	st.draftRevMu.Lock()
+	st.draftRevCount++
+	n := st.draftRevCount
+	st.draftRevMu.Unlock()
+	if s == nil {
+		if sig := st.draftSignal(); sig != nil {
+			sig.Set(n)
+		}
+		return
+	}
+	postFileManagerUI(s, nil, func() {
+		if sig := st.draftSignal(); sig != nil {
+			sig.Set(n)
+		}
+	})
 }
 
 var composerContextDraftStates sync.Map // map[*chatState]*composerContextDraftState
@@ -39,7 +76,10 @@ func getComposerContextDraftState(s *chatState) *composerContextDraftState {
 	if v, ok := composerContextDraftStates.Load(s); ok {
 		return v.(*composerContextDraftState)
 	}
-	st := &composerContextDraftState{}
+	st := &composerContextDraftState{
+		openSig: ui.NewSignal(false),
+		scroll:  ui.NewScrollState(),
+	}
 	actual, _ := composerContextDraftStates.LoadOrStore(s, st)
 	return actual.(*composerContextDraftState)
 }
@@ -62,6 +102,10 @@ func openComposerContextDraftModal(s *chatState, focusLocalID string) {
 	st.editingSnippetID = 0
 	st.editText = ""
 	st.mu.Unlock()
+	if st.openSig != nil {
+		st.openSig.Set(true)
+	}
+	st.bump(s)
 	s.invalidate()
 }
 
@@ -84,6 +128,10 @@ func closeComposerContextDraftModal(s *chatState) {
 	st.editingSnippetID = 0
 	st.editText = ""
 	st.mu.Unlock()
+	if st.openSig != nil && st.openSig.Peek() {
+		st.openSig.Set(false)
+	}
+	st.bump(s)
 	if wasOpen {
 		s.invalidate()
 	}
@@ -183,6 +231,7 @@ func (s *chatState) updateSnippet(id int, newText string) bool {
 	s.syncSnippetDraftLocked()
 	s.mu.Unlock()
 	s.persistDraftsAsync()
+	s.publishComposerInput()
 	s.invalidate()
 	return true
 }
@@ -193,7 +242,6 @@ type contextDraftSnapshot struct {
 	expandedSnippetID int
 	editingLocalID    string
 	editingSnippetID  int
-	editText          string
 }
 
 func snapshotContextDraftState(st *composerContextDraftState, currentThreadID string) contextDraftSnapshot {
@@ -214,74 +262,87 @@ func snapshotContextDraftState(st *composerContextDraftState, currentThreadID st
 		expandedSnippetID: st.expandedSnippetID,
 		editingLocalID:    st.editingLocalID,
 		editingSnippetID:  st.editingSnippetID,
-		editText:          st.editText,
 	}
 }
 
 // renderComposerContextDraftModal 渲染会话级「上下文草稿区」弹窗，支持预览、单条编辑/删除、合并与一键清空。
-func renderComposerContextDraftModal(c *ui.Context, s *chatState) {
+func renderComposerContextDraftModal(s *chatState) {
+	c := ui.Current()
 	st := getComposerContextDraftState(s)
 	if st == nil {
 		return
 	}
 
-	s.mu.Lock()
-	currentThreadID := s.selectedThreadID
-	attachments := append([]composerAttachment(nil), s.attachments...)
-	snippets := append([]composerSnippet(nil), s.snippets...)
-	sending := s.sending
-	s.mu.Unlock()
-
-	snap := snapshotContextDraftState(st, currentThreadID)
-	if !snap.open {
-		return
-	}
-
-	var mergeableIDs []string
-	for _, a := range attachments {
-		if isMergeableTextAttachment(a) {
-			mergeableIDs = append(mergeableIDs, a.LocalID)
+	draftSnapshot := ui.NewMemo(func() contextDraftSnapshot {
+		_ = st.draftSignal().Get()
+		return snapshotContextDraftState(st, s.selectionSignal().Get())
+	})
+	ui.Watch(func() bool { return draftSnapshot.Get().open }, func(on, _ bool) {
+		if st.openSig.Peek() != on {
+			st.openSig.Set(on)
 		}
-	}
-	totalCount := len(attachments) + len(snippets)
+	})
 
-	winW, winH := c.Size()
-	cardW := min(composerContextDraftModalWidth, max(composerContextDraftModalMinWidth, winW-Space8))
-	cardH := min(composerContextDraftModalHeight, max(composerContextDraftModalMinHeight, winH-Space8))
+	ui.Watch(st.openSig.Get, func(on, wasOn bool) {
+		if wasOn && !on {
+			closeComposerContextDraftModal(s)
+		}
+	})
 
-	open := true
-	ui.DialogBase(c, &open, func(backdrop, panel ui.Element) {
-		backdrop.Absolute().Left(0).Top(0).Right(0).Bottom(0).Center().Background(ui.Color{}.Alpha(ScrimOpacity))
-		panel.MaxWidth(winW - Space8).MaxHeight(winH - Space8).Padding(0)
+	size := c.Size()
+	dialogMotion := motionDialog()
+	ui.DialogBase(st.openSig, func(backdrop, panel ui.Element) {
+		backdrop.Style(
+			style.Position(style.Absolute),
+			style.Left(0),
+			style.Top(0),
+			style.Right(0),
+			style.Bottom(0),
+			style.Align(style.Center),
+			style.Justify(style.Center),
+			style.Background(style.RGBA(0, 0, 0, ScrimOpacity)),
+		)
+		panel.Style(
+			style.MaxWidth(func() float32 { return max(0, size.Get().Width-Space8) }),
+			style.MaxHeight(func() float32 { return max(0, size.Get().Height-Space8) }),
+			style.Padding(0),
+		)
 
-		ui.Column(c.Key("composer-context-draft-modal")).
+		ui.Column().Key("composer-context-draft-modal").
 			Label(locale.T("cmpDraftModalTitle")).
-			Width(cardW).
-			Height(cardH).
-			Background(ThemeSurface(c)).
-			Border(Hairline, ThemeBorder(c)).
-			Radius(RadiusLG).
-			Transition(motionDialog(c)).
-			Clip().
+			Style(
+				style.Width(func() float32 {
+					sz := size.Get()
+					return min(composerContextDraftModalWidth, max(composerContextDraftModalMinWidth, sz.Width-Space8))
+				}),
+				style.Height(func() float32 {
+					sz := size.Get()
+					return min(composerContextDraftModalHeight, max(composerContextDraftModalMinHeight, sz.Height-Space8))
+				}),
+				style.Background(style.Palette.Surface),
+				style.BorderWidth(Hairline),
+				style.BorderColor(style.Palette.Border),
+				style.Radius(RadiusLG),
+				style.Overflow(style.Clip),
+				dialogMotion,
+			).
 			Children(func() {
 				// 顶栏
-				ui.Row(c.Key("composer-context-draft-header")).
-					FillWidth().
-					Padding(Space3, Space5).
-					Gap(Space3).
-					AlignItems(ui.Center).
-					BorderWidth(0, 0, Hairline, 0).
-					BorderColor(ThemeBorder(c)).
+				ui.Row().Key("composer-context-draft-header").
+					Style(style.Width(style.Fill), style.Padding(Space3, Space5), style.Gap(Space3), style.Align(style.Center), style.BorderColor(style.Palette.Border), style.BorderWidth(0, 0, Hairline, 0)).
 					Children(func() {
-						ui.Text(c, locale.T("cmpDraftModalTitle")).
-							FontSize(uiFont(TypeTitle)).
-							FontWeight(600).
-							TextColor(ThemePrimaryText(c))
-						ui.Text(c, locale.T("cmpDraftTotalCount", "count", totalCount)).
-							FontSize(uiFont(TypeCaption)).
-							TextColor(ThemeSecondaryText(c)).
-							Grow(1)
-						IconButton(c, IconButtonProps{
+						ui.Text(locale.T("cmpDraftModalTitle")).
+							Style(style.FontSize(uiFontBind(TypeTitle)), style.FontWeight(600), style.TextColor(style.Palette.Text))
+						ui.Text(func() string {
+							var totalCount int
+							if s != nil {
+								inp := s.composerInputSignal().Get()
+								totalCount = len(inp.attachments) + len(inp.snippets)
+							}
+							return locale.T("cmpDraftTotalCount", "count", totalCount)
+						}).
+							Style(style.FontSize(uiFontBind(TypeCaption)), style.TextColor(style.Palette.TextMuted), style.Grow(1))
+						IconButton(IconButtonProps{
 							Key:     "composer-context-draft-header-close",
 							Icon:    IconX(),
 							Label:   locale.T("cmpDraftCloseModal"),
@@ -292,120 +353,169 @@ func renderComposerContextDraftModal(c *ui.Context, s *chatState) {
 						})
 					})
 
+				type draftModalSnap struct {
+					attachments  []composerAttachment
+					snippets     []composerSnippet
+					sending      bool
+					mergeableIDs []string
+					totalCount   int
+				}
+				modalSnapMemo := ui.NewMemoFunc(func() draftModalSnap {
+					var attachments []composerAttachment
+					var snippets []composerSnippet
+					var sending bool
+					if s != nil {
+						_ = s.selectionSignal().Get()
+						_ = s.composerInputSignal().Get()
+						s.mu.Lock()
+						attachments = append([]composerAttachment(nil), s.attachments...)
+						snippets = append([]composerSnippet(nil), s.snippets...)
+						sending = s.sending
+						s.mu.Unlock()
+					}
+					var mergeableIDs []string
+					for _, a := range attachments {
+						if isMergeableTextAttachment(a) {
+							mergeableIDs = append(mergeableIDs, a.LocalID)
+						}
+					}
+					return draftModalSnap{
+						attachments:  attachments,
+						snippets:     snippets,
+						sending:      sending,
+						mergeableIDs: mergeableIDs,
+						totalCount:   len(attachments) + len(snippets),
+					}
+				}, func(a, b draftModalSnap) bool {
+					return a.sending == b.sending &&
+						a.totalCount == b.totalCount &&
+						slices.Equal(a.mergeableIDs, b.mergeableIDs) &&
+						slices.Equal(a.snippets, b.snippets) &&
+						slices.EqualFunc(a.attachments, b.attachments, composerAttachmentEqual)
+				})
+				attachmentsMemo := ui.NewMemoFunc(func() []composerAttachment {
+					return modalSnapMemo.Get().attachments
+				}, func(a, b []composerAttachment) bool {
+					return slices.EqualFunc(a, b, composerAttachmentEqual)
+				})
+				snippetsMemo := ui.NewMemoFunc(func() []composerSnippet {
+					return modalSnapMemo.Get().snippets
+				}, slices.Equal)
+				isSending := func() bool { return modalSnapMemo.Get().sending }
+
 				// 内容列表
-				ui.Scroll(c.Key("composer-context-draft-scroll")).
-					FillWidth().
-					Grow(1).
-					MinHeight(0).
-					TrackScroll(&st.scroll).
+				ui.ScrollView().Key("composer-context-draft-scroll").
+					Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0)).
+					TrackScroll(st.scroll).
 					Children(func() {
-						ui.Column(c.Key("composer-context-draft-list")).
-							FillWidth().
-							Padding(Space4, Space5).
-							Gap(Space3).
+						ui.Column().Key("composer-context-draft-list").
+							Style(style.Width(style.Fill), style.Padding(Space4, Space5), style.Gap(Space3)).
 							Children(func() {
-								if totalCount == 0 {
-									ui.Text(c, locale.T("cmpDraftEmpty")).
-										FontSize(uiFont(TypeFootnote)).
-										TextColor(ThemeSecondaryText(c))
-									return
-								}
-								for _, att := range attachments {
-									renderContextDraftAttachmentItem(c, s, st, snap, att, sending)
-								}
-								for _, sn := range snippets {
-									renderContextDraftSnippetItem(c, s, st, snap, sn, sending)
-								}
+								ui.Column().Style(style.Width(style.Fill), style.Gap(Space3)).Children(func() {
+									ui.Show(func() bool { return modalSnapMemo.Get().totalCount == 0 }, func() {
+										ui.Text(locale.T("cmpDraftEmpty")).
+											Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.TextMuted))
+									}, func() {
+										ui.For(attachmentsMemo, func(a composerAttachment) string { return a.LocalID }, func(att composerAttachment) {
+											renderContextDraftAttachmentItem(s, st, draftSnapshot.Get, att, isSending)
+										})
+										ui.For(snippetsMemo, func(sn composerSnippet) int { return sn.ID }, func(sn composerSnippet) {
+											renderContextDraftSnippetItem(s, st, draftSnapshot.Get, sn, isSending)
+										})
+									})
+								})
 							})
 					})
 
 				// 底栏操作区
-				ui.Row(c.Key("composer-context-draft-footer")).
-					FillWidth().
-					Padding(Space3, Space5).
-					Gap(Space2).
-					AlignItems(ui.Center).
-					BorderWidth(Hairline, 0, 0, 0).
-					BorderColor(ThemeBorder(c)).
+				ui.Row().Key("composer-context-draft-footer").
+					Style(style.Width(style.Fill), style.Padding(Space3, Space5), style.Gap(Space2), style.Align(style.Center), style.BorderColor(style.Palette.Border), style.BorderWidth(Hairline, 0, 0, 0)).
 					Children(func() {
-						if len(mergeableIDs) >= 2 {
-							Button(c, ButtonOpts{
-								Key:      "composer-context-draft-merge",
-								Text:     locale.T("cmpDraftMergeAll"),
-								Label:    locale.T("cmpDraftMergeAll"),
-								Size:     ControlSM,
-								Variant:  ButtonSecondary,
-								Disabled: sending,
-								OnClick: func() {
-									if s.mergeContextAttachments(mergeableIDs) {
-										s.mu.Lock()
-										var newID string
-										if n := len(s.attachments); n > 0 {
-											newID = s.attachments[n-1].LocalID
+						ui.Row().Style(style.Gap(Space2), style.Align(style.Center), style.Grow(1)).Children(func() {
+							ui.Show(func() bool { return len(modalSnapMemo.Get().mergeableIDs) >= 2 }, func() {
+								Button(ButtonOpts{
+									Key:      "composer-context-draft-merge",
+									Text:     locale.T("cmpDraftMergeAll"),
+									Label:    locale.T("cmpDraftMergeAll"),
+									Size:     ControlSM,
+									Variant:  ButtonSecondary,
+									Disabled: isSending,
+									OnClick: func() {
+										if s.mergeContextAttachments(modalSnapMemo.Peek().mergeableIDs) {
+											s.mu.Lock()
+											var newID string
+											if n := len(s.attachments); n > 0 {
+												newID = s.attachments[n-1].LocalID
+											}
+											s.mu.Unlock()
+											st.mu.Lock()
+											st.editingLocalID = ""
+											st.editingSnippetID = 0
+											st.editText = ""
+											st.expandedLocalID = newID
+											st.expandedSnippetID = 0
+											st.mu.Unlock()
+											st.bump(s)
 										}
-										s.mu.Unlock()
-										st.mu.Lock()
-										st.editingLocalID = ""
-										st.editingSnippetID = 0
-										st.editText = ""
-										st.expandedLocalID = newID
-										st.expandedSnippetID = 0
-										st.mu.Unlock()
-									}
-								},
+									},
+								})
 							})
-						}
-						ui.Box(c).Grow(1)
-						if totalCount > 0 {
-							Button(c, ButtonOpts{
-								Key:      "composer-context-draft-clear",
-								Text:     locale.T("cmpClearAll"),
-								Label:    locale.T("cmpClearAll"),
-								Size:     ControlSM,
-								Variant:  ButtonDanger,
-								Disabled: sending,
-								OnClick: func() {
-									s.clearContextDrafts()
-									closeComposerContextDraftModal(s)
-								},
+							ui.Box().Style(style.Grow(1))
+							ui.Show(func() bool { return modalSnapMemo.Get().totalCount > 0 }, func() {
+								Button(ButtonOpts{
+									Key:      "composer-context-draft-clear",
+									Text:     locale.T("cmpClearAll"),
+									Label:    locale.T("cmpClearAll"),
+									Size:     ControlSM,
+									Variant:  ButtonDanger,
+									Disabled: isSending,
+									OnClick: func() {
+										s.clearContextDrafts()
+										closeComposerContextDraftModal(s)
+									},
+								})
 							})
-						}
-						Button(c, ButtonOpts{
-							Key:     "composer-context-draft-close",
-							Text:    locale.T("commonClose"),
-							Label:   locale.T("commonClose"),
-							Size:    ControlSM,
-							Variant: ButtonGhost,
-							OnClick: func() { closeComposerContextDraftModal(s) },
+							Button(ButtonOpts{
+								Key:     "composer-context-draft-close",
+								Text:    locale.T("commonClose"),
+								Label:   locale.T("commonClose"),
+								Size:    ControlSM,
+								Variant: ButtonGhost,
+								OnClick: func() { closeComposerContextDraftModal(s) },
+							})
 						})
 					})
 			})
 	})
-	if !open {
-		closeComposerContextDraftModal(s)
-	}
 }
 
-func renderContextDraftBadge(c *ui.Context, key, label string) {
-	ui.Row(c.Key(key)).
-		Padding(Space0, Space2).
-		Radius(RadiusSM).
-		Background(ThemeHover(c)).
-		AlignItems(ui.Center).
+func renderContextDraftBadge(key, label string) {
+	ui.Row().Key(key).
+		Style(style.Padding(Space0, Space2), style.Radius(RadiusSM), style.Background(style.Palette.Text.Alpha(0.08)), style.Align(style.Center)).
 		Children(func() {
-			ui.Text(c, label).
-				FontSize(uiFont(TypeCaption)).
-				TextColor(ThemeSecondaryText(c)).
-				SingleLine()
+			ui.Text(label).
+				Style(style.FontSize(uiFontBind(TypeCaption)), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
 		})
 }
 
-func renderContextDraftAttachmentItem(c *ui.Context, s *chatState, st *composerContextDraftState, snap contextDraftSnapshot, a composerAttachment, sending bool) {
+func renderContextDraftPreviewToggle(key, name string, expanded func() bool, onClick func()) {
+	text := func() string {
+		if expanded() {
+			return locale.T("cmpCollapse")
+		}
+		return locale.T("cmpExpand")
+	}
+	Button(ButtonOpts{Key: key, Size: ControlSM, Variant: ButtonGhost, OnClick: onClick}).
+		Label(func() string { return text() + " " + name }).
+		Children(func() { ui.Text(text).Style(style.FontSize(uiFontBind(TypeFootnote))) })
+}
+
+func renderContextDraftAttachmentItem(s *chatState, st *composerContextDraftState, snap func() contextDraftSnapshot, a composerAttachment, sending func() bool) {
 	isImage := !a.ByPath && a.InspectorRef == nil && isAllowedImageMime(a.MimeType)
 	hasPreview := !isImage && !a.ByPath && a.PreviewText != ""
 	truncated := hasPreview && a.Size > composerPreviewTextLimit
-	expanded := snap.expandedLocalID == a.LocalID
-	editing := snap.editingLocalID == a.LocalID
+	expanded := func() bool { return snap().expandedLocalID == a.LocalID }
+	editing := func() bool { return snap().editingLocalID == a.LocalID }
 	sourceLabel := contextAttachmentSourceLabel(a)
 
 	var stats string
@@ -424,65 +534,46 @@ func renderContextDraftAttachmentItem(c *ui.Context, s *chatState, st *composerC
 	}
 
 	itemKey := "composer-context-draft-att-" + a.LocalID
-	ui.Column(c.Key(itemKey)).
-		FillWidth().
-		Padding(Space3).
-		Gap(Space2).
-		Radius(RadiusMD).
-		Background(ThemeSurfaceRaised(c)).
-		Border(Hairline, ThemeBorder(c)).
+	ui.Column().Key(itemKey).
+		Style(style.Width(style.Fill), style.Padding(Space3), style.Gap(Space2), style.Radius(RadiusMD), style.Background(ThemeSurfaceRaised), style.BorderWidth(Hairline), style.BorderColor(style.Palette.Border)).
 		Children(func() {
-			ui.Row(c.Key(itemKey + "-header")).
-				FillWidth().
-				Gap(Space2).
-				AlignItems(ui.Center).
+			ui.Row().Key(itemKey+"-header").
+				Style(style.Width(style.Fill), style.Gap(Space2), style.Align(style.Center)).
 				Children(func() {
 					if isImage && a.Thumb != nil {
-						thumbBtn := ui.ButtonBase(c.Key(itemKey+"-thumb-btn")).
+						thumbBtn := ui.ButtonBase().Key(itemKey+"-thumb-btn").
 							Label(locale.T("cmpAttachZoomPreview", "name", a.Name)).
-							Size(composerAttachThumbSize, composerAttachThumbSize).
-							Radius(RadiusSM).
-							Clip().
-							Cursor(ui.CursorPointer).
+							Style(style.Width(composerAttachThumbSize), style.Height(composerAttachThumbSize), style.Radius(RadiusSM), style.Overflow(style.Clip), style.Cursor(style.CursorPointer)).
 							Tooltip(locale.T("cmpDraftClickToZoom")).
 							OnClick(func() { openComposerAttachmentPreview(s, a) })
-						focusRing(c, thumbBtn)
+						focusRing(thumbBtn)
 						thumbBtn.Children(func() {
-							ui.Image(c, a.Thumb).
-								Key(itemKey + "-thumb").
-								Width(composerAttachThumbSize).
-								Height(composerAttachThumbSize)
+							ui.Image(a.Thumb).
+								Key(itemKey+"-thumb").
+								Style(style.Width(composerAttachThumbSize), style.Height(composerAttachThumbSize))
 						})
 					}
 
-					renderContextDraftBadge(c, itemKey+"-badge", sourceLabel)
+					renderContextDraftBadge(itemKey+"-badge", sourceLabel)
 
-					titleCol := ui.Column(c.Key(itemKey + "-meta")).
-						Grow(1).
-						MinWidth(0).
-						Gap(Space0).
+					titleCol := ui.Column().Key(itemKey+"-meta").
+						Style(style.Grow(1), style.MinWidth(0), style.Gap(Space0)).
 						Children(func() {
-							ui.Text(c, a.Name).
-								FontSize(uiFont(TypeFootnote)).
-								FontWeight(500).
-								TextColor(ThemePrimaryText(c)).
-								SingleLine().
-								Ellipsis("…")
+							ui.Text(a.Name).
+								Style(style.FontSize(uiFontBind(TypeFootnote)), style.FontWeight(500), style.TextColor(style.Palette.Text), style.SingleLine(true), style.Ellipsis("…"))
 							if stats != "" {
-								statsColor := ThemeSecondaryText(c)
+								statsColor := style.Palette.TextMuted
 								if a.Err != "" {
-									statsColor = ThemeDanger(c)
+									statsColor = style.Palette.Danger
 								}
-								ui.Text(c, stats).
-									FontSize(uiFont(TypeCaption)).
-									TextColor(statsColor).
-									SingleLine()
+								ui.Text(stats).
+									Style(style.FontSize(uiFontBind(TypeCaption)), style.TextColor(statsColor), style.SingleLine(true))
 							}
 						})
 					_ = titleCol
 
 					if isImage {
-						Button(c, ButtonOpts{
+						Button(ButtonOpts{
 							Key:     itemKey + "-zoom",
 							Text:    locale.T("cmpPreview"),
 							Label:   locale.T("cmpAttachZoomPreview", "name", a.Name),
@@ -491,30 +582,20 @@ func renderContextDraftAttachmentItem(c *ui.Context, s *chatState, st *composerC
 							OnClick: func() { openComposerAttachmentPreview(s, a) },
 						})
 					} else if hasPreview {
-						toggleText := locale.T("cmpExpand")
-						if expanded {
-							toggleText = locale.T("cmpCollapse")
-						}
-						Button(c, ButtonOpts{
-							Key:     itemKey + "-toggle",
-							Text:    toggleText,
-							Label:   toggleText + " " + a.Name,
-							Size:    ControlSM,
-							Variant: ButtonGhost,
-							OnClick: func() {
-								st.mu.Lock()
-								if st.expandedLocalID == a.LocalID {
-									st.expandedLocalID = ""
-								} else {
-									st.expandedLocalID = a.LocalID
-									st.expandedSnippetID = 0
-								}
-								st.mu.Unlock()
-								s.invalidate()
-							},
+						renderContextDraftPreviewToggle(itemKey+"-toggle", a.Name, expanded, func() {
+							st.mu.Lock()
+							if st.expandedLocalID == a.LocalID {
+								st.expandedLocalID = ""
+							} else {
+								st.expandedLocalID = a.LocalID
+								st.expandedSnippetID = 0
+							}
+							st.mu.Unlock()
+							st.bump(s)
+							s.invalidate()
 						})
 						if !a.ByPath && !truncated {
-							Button(c, ButtonOpts{
+							Button(ButtonOpts{
 								Key:      itemKey + "-edit",
 								Text:     locale.T("commonEdit"),
 								Label:    locale.T("cmpEditItem", "name", a.Name),
@@ -529,12 +610,13 @@ func renderContextDraftAttachmentItem(c *ui.Context, s *chatState, st *composerC
 									st.expandedLocalID = a.LocalID
 									st.expandedSnippetID = 0
 									st.mu.Unlock()
+									st.bump(s)
 									s.invalidate()
 								},
 							})
 						}
 					}
-					Button(c, ButtonOpts{
+					Button(ButtonOpts{
 						Key:      itemKey + "-remove",
 						Text:     locale.T("cmpRemove"),
 						Label:    locale.T("cmpRemoveItem", "name", a.Name),
@@ -551,13 +633,14 @@ func renderContextDraftAttachmentItem(c *ui.Context, s *chatState, st *composerC
 								st.expandedLocalID = ""
 							}
 							st.mu.Unlock()
+							st.bump(s)
 							s.removeAttachment(a.LocalID)
 						},
 					})
 				})
 
-			if editing {
-				renderContextDraftEditor(c, s, st, itemKey+"-editor", locale.T("cmpEditItem", "name", a.Name), snap.editText, sending, func() {
+			ui.Show(editing, func() {
+				renderContextDraftEditor(st, itemKey+"-editor", locale.T("cmpEditItem", "name", a.Name), sending, func() {
 					st.mu.Lock()
 					newText := st.editText
 					st.mu.Unlock()
@@ -567,115 +650,79 @@ func renderContextDraftAttachmentItem(c *ui.Context, s *chatState, st *composerC
 						st.editText = ""
 						st.expandedLocalID = a.LocalID
 						st.mu.Unlock()
+						st.bump(s)
 					}
 				}, func() {
 					st.mu.Lock()
 					st.editingLocalID = ""
 					st.editText = ""
 					st.mu.Unlock()
+					st.bump(s)
 					s.invalidate()
 				})
-				return
-			}
+			})
 
-			motionUnfoldBody(c, itemKey+"-preview-unfold", expanded && hasPreview, func() {
-				ui.Column(c.Key(itemKey + "-preview-wrap")).FillWidth().Gap(Space2).Children(func() {
+			motionUnfoldBody(itemKey+"-preview-unfold", func() bool { return hasPreview && expanded() && !editing() }, func() {
+				ui.Column().Key(itemKey+"-preview-wrap").Style(style.Width(style.Fill), style.Gap(Space2)).Children(func() {
 					if truncated {
-						ui.Text(c, locale.T("cmpDraftTooLargeReadOnly")).
-							FontSize(uiFont(TypeCaption)).
-							TextColor(ThemeSecondaryText(c))
+						ui.Text(locale.T("cmpDraftTooLargeReadOnly")).
+							Style(style.FontSize(uiFontBind(TypeCaption)), style.TextColor(style.Palette.TextMuted))
 					}
-					ui.Scroll(c.Key(itemKey+"-preview-scroll")).
-						FillWidth().
-						MaxHeight(composerContextDraftPreviewMaxHeight).
-						Padding(Space2).
-						Radius(RadiusSM).
-						Background(ThemeSurface(c)).
-						Border(Hairline, ThemeBorder(c)).
+					ui.ScrollView().Key(itemKey+"-preview-scroll").
+						Style(style.Width(style.Fill), style.MaxHeight(composerContextDraftPreviewMaxHeight), style.Padding(Space2), style.Radius(RadiusSM), style.Background(style.Palette.Surface), style.BorderWidth(Hairline), style.BorderColor(style.Palette.Border)).
 						Children(func() {
-							ui.Text(c, snippetPreview(a.PreviewText)).
-								FillWidth().
-								FontSize(uiFont(TypeFootnote)).
-								TextColor(ThemePrimaryText(c)).
+							ui.Text(snippetPreview(a.PreviewText)).
+								Style(style.Width(style.Fill), style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.Text)).
 								Selectable()
 						})
 				})
 			})
-			if !expanded && hasPreview {
+			ui.Show(func() bool { return hasPreview && !expanded() && !editing() }, func() {
 				if summary := snippetTitle(a.PreviewText); summary != "" {
-					ui.Text(c, summary).
-						FillWidth().
-						FontSize(uiFont(TypeCaption)).
-						TextColor(ThemeSecondaryText(c)).
-						SingleLine().
-						Ellipsis("…")
+					ui.Text(summary).
+						Style(style.Width(style.Fill), style.FontSize(uiFontBind(TypeCaption)), style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.Ellipsis("…"))
 				}
-			}
+			})
 		})
 }
 
-func renderContextDraftSnippetItem(c *ui.Context, s *chatState, st *composerContextDraftState, snap contextDraftSnapshot, sn composerSnippet, sending bool) {
+func renderContextDraftSnippetItem(s *chatState, st *composerContextDraftState, snap func() contextDraftSnapshot, sn composerSnippet, sending func() bool) {
 	title := snippetChipTitle(sn.Text)
 	if title == "" {
 		title = locale.T("cmpDraftSnippetNumbered", "id", sn.ID)
 	}
-	expanded := snap.expandedSnippetID == sn.ID
-	editing := snap.editingSnippetID == sn.ID
+	expanded := func() bool { return snap().expandedSnippetID == sn.ID }
+	editing := func() bool { return snap().editingSnippetID == sn.ID }
 	itemKey := "composer-context-draft-snippet-" + strconv.Itoa(sn.ID)
 
-	ui.Column(c.Key(itemKey)).
-		FillWidth().
-		Padding(Space3).
-		Gap(Space2).
-		Radius(RadiusMD).
-		Background(ThemeSurfaceRaised(c)).
-		Border(Hairline, ThemeBorder(c)).
+	ui.Column().Key(itemKey).
+		Style(style.Width(style.Fill), style.Padding(Space3), style.Gap(Space2), style.Radius(RadiusMD), style.Background(ThemeSurfaceRaised), style.BorderWidth(Hairline), style.BorderColor(style.Palette.Border)).
 		Children(func() {
-			ui.Row(c.Key(itemKey + "-header")).
-				FillWidth().
-				Gap(Space2).
-				AlignItems(ui.Center).
+			ui.Row().Key(itemKey+"-header").
+				Style(style.Width(style.Fill), style.Gap(Space2), style.Align(style.Center)).
 				Children(func() {
-					renderContextDraftBadge(c, itemKey+"-badge", locale.T("cmpDraftSnippetBadge"))
-					ui.Column(c.Key(itemKey + "-meta")).
-						Grow(1).
-						MinWidth(0).
-						Gap(Space0).
+					renderContextDraftBadge(itemKey+"-badge", locale.T("cmpDraftSnippetBadge"))
+					ui.Column().Key(itemKey+"-meta").
+						Style(style.Grow(1), style.MinWidth(0), style.Gap(Space0)).
 						Children(func() {
-							ui.Text(c, title).
-								FontSize(uiFont(TypeFootnote)).
-								FontWeight(500).
-								TextColor(ThemePrimaryText(c)).
-								SingleLine().
-								Ellipsis("…")
-							ui.Text(c, formatContextTextStats(sn.Text)).
-								FontSize(uiFont(TypeCaption)).
-								TextColor(ThemeSecondaryText(c)).
-								SingleLine()
+							ui.Text(title).
+								Style(style.FontSize(uiFontBind(TypeFootnote)), style.FontWeight(500), style.TextColor(style.Palette.Text), style.SingleLine(true), style.Ellipsis("…"))
+							ui.Text(formatContextTextStats(sn.Text)).
+								Style(style.FontSize(uiFontBind(TypeCaption)), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
 						})
-					toggleText := locale.T("cmpExpand")
-					if expanded {
-						toggleText = locale.T("cmpCollapse")
-					}
-					Button(c, ButtonOpts{
-						Key:     itemKey + "-toggle",
-						Text:    toggleText,
-						Label:   toggleText + " " + title,
-						Size:    ControlSM,
-						Variant: ButtonGhost,
-						OnClick: func() {
-							st.mu.Lock()
-							if st.expandedSnippetID == sn.ID {
-								st.expandedSnippetID = 0
-							} else {
-								st.expandedSnippetID = sn.ID
-								st.expandedLocalID = ""
-							}
-							st.mu.Unlock()
-							s.invalidate()
-						},
+					renderContextDraftPreviewToggle(itemKey+"-toggle", title, expanded, func() {
+						st.mu.Lock()
+						if st.expandedSnippetID == sn.ID {
+							st.expandedSnippetID = 0
+						} else {
+							st.expandedSnippetID = sn.ID
+							st.expandedLocalID = ""
+						}
+						st.mu.Unlock()
+						st.bump(s)
+						s.invalidate()
 					})
-					Button(c, ButtonOpts{
+					Button(ButtonOpts{
 						Key:      itemKey + "-edit",
 						Text:     locale.T("commonEdit"),
 						Label:    locale.T("cmpEditItem", "name", title),
@@ -690,10 +737,11 @@ func renderContextDraftSnippetItem(c *ui.Context, s *chatState, st *composerCont
 							st.expandedSnippetID = sn.ID
 							st.expandedLocalID = ""
 							st.mu.Unlock()
+							st.bump(s)
 							s.invalidate()
 						},
 					})
-					Button(c, ButtonOpts{
+					Button(ButtonOpts{
 						Key:      itemKey + "-expand",
 						Text:     locale.T("cmpInsertIntoInput"),
 						Label:    locale.T("cmpInsertIntoInputItem", "name", title),
@@ -710,10 +758,11 @@ func renderContextDraftSnippetItem(c *ui.Context, s *chatState, st *composerCont
 								st.expandedSnippetID = 0
 							}
 							st.mu.Unlock()
+							st.bump(s)
 							s.expandSnippet(sn.ID)
 						},
 					})
-					Button(c, ButtonOpts{
+					Button(ButtonOpts{
 						Key:      itemKey + "-remove",
 						Text:     locale.T("cmpRemove"),
 						Label:    locale.T("cmpRemoveItem", "name", title),
@@ -730,13 +779,14 @@ func renderContextDraftSnippetItem(c *ui.Context, s *chatState, st *composerCont
 								st.expandedSnippetID = 0
 							}
 							st.mu.Unlock()
+							st.bump(s)
 							s.removeSnippet(sn.ID)
 						},
 					})
 				})
 
-			if editing {
-				renderContextDraftEditor(c, s, st, itemKey+"-editor", locale.T("cmpEditItem", "name", title), snap.editText, sending, func() {
+			ui.Show(editing, func() {
+				renderContextDraftEditor(st, itemKey+"-editor", locale.T("cmpEditItem", "name", title), sending, func() {
 					st.mu.Lock()
 					newText := st.editText
 					st.mu.Unlock()
@@ -746,71 +796,70 @@ func renderContextDraftSnippetItem(c *ui.Context, s *chatState, st *composerCont
 						st.editText = ""
 						st.expandedSnippetID = sn.ID
 						st.mu.Unlock()
+						st.bump(s)
 					}
 				}, func() {
 					st.mu.Lock()
 					st.editingSnippetID = 0
 					st.editText = ""
 					st.mu.Unlock()
+					st.bump(s)
 					s.invalidate()
 				})
-				return
-			}
+			})
 
-			motionUnfoldBody(c, itemKey+"-preview-unfold", expanded, func() {
-				ui.Scroll(c.Key(itemKey+"-preview-scroll")).
-					FillWidth().
-					MaxHeight(composerContextDraftPreviewMaxHeight).
-					Padding(Space2).
-					Radius(RadiusSM).
-					Background(ThemeSurface(c)).
-					Border(Hairline, ThemeBorder(c)).
+			motionUnfoldBody(itemKey+"-preview-unfold", func() bool { return expanded() && !editing() }, func() {
+				ui.ScrollView().Key(itemKey+"-preview-scroll").
+					Style(style.Width(style.Fill), style.MaxHeight(composerContextDraftPreviewMaxHeight), style.Padding(Space2), style.Radius(RadiusSM), style.Background(style.Palette.Surface), style.BorderWidth(Hairline), style.BorderColor(style.Palette.Border)).
 					Children(func() {
-						ui.Text(c, snippetPreview(sn.Text)).
-							FillWidth().
-							FontSize(uiFont(TypeFootnote)).
-							TextColor(ThemePrimaryText(c)).
+						ui.Text(snippetPreview(sn.Text)).
+							Style(style.Width(style.Fill), style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.Text)).
 							Selectable()
 					})
 			})
 		})
 }
 
-func renderContextDraftEditor(c *ui.Context, s *chatState, st *composerContextDraftState, key, label, value string, sending bool, onSave, onCancel func()) {
-	draft := value
-	ui.Column(c.Key(key)).
-		FillWidth().
-		Gap(Space2).
+func renderContextDraftEditor(st *composerContextDraftState, key, label string, sending func() bool, onSave, onCancel func()) {
+	st.mu.Lock()
+	draft := ui.NewSignal(st.editText)
+	st.mu.Unlock()
+	ui.Watch(draft.Get, func(v, _ string) {
+		st.mu.Lock()
+		st.editText = v
+		st.mu.Unlock()
+	})
+	ui.Column().Key(key).
+		Style(style.Width(style.Fill), style.Gap(Space2)).
 		Children(func() {
-			area := ui.TextArea(c.Key(key+"-textarea"), &draft).
-				Label(label).
-				Lines(5, 12).
-				FillWidth().
-				FontSize(uiFont(TypeFootnote)).
-				TextColor(ThemePrimaryText(c)).
-				Background(ThemeSurface(c)).
-				Border(Hairline, ThemeBorder(c)).
-				Radius(RadiusSM).
-				Padding(Space2, Space3).
-				AutoFocus().
-				OnChange(func() {
-					st.mu.Lock()
-					st.editText = draft
-					st.mu.Unlock()
+			area := ui.TextAreaBase(draft).
+				OnTextKey(func(k ui.TextKey) bool {
+					if k.Key == ui.KeyEscape {
+						onCancel()
+						return true
+					}
+					return false
 				})
-			area.OnTextKey(func(k ui.TextKey) bool {
-				if k.Key == ui.KeyEscape {
-					onCancel()
-					return true
-				}
-				return false
-			})
-			ui.Row(c.Key(key + "-actions")).
-				FillWidth().
-				Gap(Space2).
-				Justify(ui.End).
+			area.Key(key+"-textarea").
+				Label(label).
+				AutoFocus().
+				Style(
+					style.Width(style.Fill),
+					style.FontSize(uiFontBind(TypeFootnote)),
+					style.LineHeight(textAreaLineHeight),
+					style.MinHeight(func() float32 { return 5*uiFont(TypeFootnote)*textAreaLineHeight + 2*Space2 }),
+					style.MaxHeight(func() float32 { return 12*uiFont(TypeFootnote)*textAreaLineHeight + 2*Space2 }),
+					style.TextColor(style.Palette.Text),
+					style.Background(style.Palette.Surface),
+					style.BorderWidth(Hairline),
+					style.BorderColor(style.Palette.Border),
+					style.Radius(RadiusSM),
+					style.Padding(Space2, Space3),
+				)
+			ui.Row().Key(key+"-actions").
+				Style(style.Width(style.Fill), style.Gap(Space2), style.Justify(style.End)).
 				Children(func() {
-					Button(c, ButtonOpts{
+					Button(ButtonOpts{
 						Key:     key + "-cancel",
 						Text:    locale.T("commonCancel"),
 						Label:   locale.T("commonCancel"),
@@ -818,13 +867,13 @@ func renderContextDraftEditor(c *ui.Context, s *chatState, st *composerContextDr
 						Variant: ButtonGhost,
 						OnClick: onCancel,
 					})
-					Button(c, ButtonOpts{
+					Button(ButtonOpts{
 						Key:      key + "-save",
 						Text:     locale.T("commonSave"),
 						Label:    locale.T("commonSave"),
 						Size:     ControlSM,
 						Variant:  ButtonPrimary,
-						Disabled: sending || len(draft) == 0,
+						Disabled: func() bool { return sending() || len(draft.Get()) == 0 },
 						OnClick:  onSave,
 					})
 				})

@@ -5,11 +5,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 func TestMotionPanelsQuotaBounds(t *testing.T) {
-	color := ui.Color{R: 1, G: 2, B: 3, A: 255}
+	color := style.RGB(1, 2, 3)
 	for _, tc := range []struct {
 		outer, inner         float64
 		wantOuter, wantInner float64
@@ -28,24 +29,28 @@ func TestMotionPanelsQuotaBounds(t *testing.T) {
 
 func TestMotionPanelsQuotaReducedJump(t *testing.T) {
 	setAppReduceMotion(t, true)
-	used := float64(0)
-	options := ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}}
-	actual := ui.NewTesterWith(func(c *ui.Context) {
-		renderComposerQuotaRing(c, "motion-test", "额度", &quotaRingWindow{used: used}, nil)
+	used := ui.NewSignal(float64(0))
+	options := ui.TesterOptions{ReduceMotion: true}
+	actual := ui.NewTesterWith(func() {
+		renderComposerQuotaRing("motion-test", "额度", func() (outer, inner *quotaRingWindow) {
+			return &quotaRingWindow{used: used.Get()}, nil
+		})
 	}, 40, 40, options)
-	for _, used = range []float64{0, 100, 0, 100} {
+	for _, u := range []float64{0, 100, 0, 100} {
+		used.Set(u)
 		actual.Frame()
-		expected := ui.NewTesterWith(func(c *ui.Context) {
-			color := quotaLevelColor(c, used)
-			ui.Box(c.Key("expected")).Size(IconMD, IconMD).Children(func() {
-				ui.Image(c, makeQuotaRingSVG(isDark(c), used/100, 0, true, false, color, ThemeSecondaryText(c))).Size(IconMD, IconMD).Fit(ui.Contain)
+		expected := ui.NewTesterWith(func() {
+			ui.Box().Key("expected").Style(style.Width(IconMD), style.Height(IconMD)).Children(func() {
+				ui.Image(func() ui.ImageSource {
+					return makeQuotaRingSVG(isDark(), u/100, 0, true, false, quotaLevelColor(u), ThemeSecondaryText())
+				}).Style(style.Width(IconMD), style.Height(IconMD))
 			})
 		}, 40, 40, options)
 		expected.Frame()
 		if !bytes.Equal(actual.Image().Pix, expected.Image().Pix) {
-			t.Fatalf("额度 %v%% 未立即显示终值", used)
+			t.Fatalf("额度 %v%% 未立即显示终值", u)
 		}
-		if actual.FramePending() {
+		if actual.FrameRequested() {
 			t.Fatal("减少动效时额度圆环仍请求帧")
 		}
 	}
@@ -53,76 +58,85 @@ func TestMotionPanelsQuotaReducedJump(t *testing.T) {
 
 func TestMotionPanelsReducedFeedback(t *testing.T) {
 	setAppReduceMotion(t, true)
-	x := float32(0)
-	color := ui.Color{R: 255, A: 255}
-	options := ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}}
-	actual := ui.NewTesterWith(func(c *ui.Context) {
-		ui.Box(c.Key("item")).Absolute().Left(x).Top(0).Size(20, 20).Background(color).Label("item").Transition(motionFeedback(c))
+	x := ui.NewSignal(float32(0))
+	color := ui.NewSignal(style.RGB(255, 0, 0))
+	options := ui.TesterOptions{ReduceMotion: true}
+	actual := ui.NewTesterWith(func() {
+		ui.Box().Key("item").Style(style.Dynamic(func() style.Attr {
+			return style.Of(style.Position(style.Absolute), style.Left(x.Get()), style.Top(0), style.Width(20), style.Height(20), style.Background(color.Get()), motionFeedback())
+		})).Label("item")
 	}, 100, 40, options)
-	x, color = 50, ui.Color{B: 255, A: 255}
+	x.Set(50)
+	color.Set(style.RGB(0, 0, 255))
 	actual.Frame()
-	expected := ui.NewTesterWith(func(c *ui.Context) {
-		ui.Box(c.Key("item")).Absolute().Left(x).Top(0).Size(20, 20).Background(color).Label("item")
+	expected := ui.NewTesterWith(func() {
+		ui.Box().Key("item").Style(style.Position(style.Absolute), style.Left(50), style.Top(0), style.Width(20), style.Height(20), style.Background(style.RGB(0, 0, 255))).Label("item")
 	}, 100, 40, options)
 	expected.Frame()
 	if !bytes.Equal(actual.Image().Pix, expected.Image().Pix) {
 		t.Fatal("颜色或位置未立即到达终态")
 	}
-	if actual.FramePending() {
+	if actual.FrameRequested() {
 		t.Fatal("减少动效时反馈仍请求帧")
 	}
 }
 
 func TestMotionPanelsModelPageReduced(t *testing.T) {
 	setAppReduceMotion(t, true)
-	depth, selected := 0, float32(0)
+	depth := ui.NewSignal(0)
+	selected := ui.NewSignal(float32(0))
 	state := &ModelPickerState{}
-	var slide float32
-	tester := ui.NewTesterWith(func(c *ui.Context) {
-		page := ui.Column(c.Key("page"))
-		modelPickerPageTransition(c, page, state, depth)
-		page.Children(func() { ui.Text(c, "模型页") })
-		slide = modelPickerTabSlide(c, ui.Box(c.Key("tab")), selected)
-	}, 200, 100, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	var slide *ui.Animated
+	tester := ui.NewTesterWith(func() {
+		ui.Dynamic(func() {
+			d := depth.Get()
+			ui.Column().Key("page").Style(modelPickerPageTransitionStyle(state, d)).Children(func() { ui.Text("模型页") })
+		})
+		slide = modelPickerTabSlide(selected.Get)
+	}, 200, 100, ui.TesterOptions{ReduceMotion: true})
 	for _, d := range []int{1, 2, 1, 0} {
-		depth = d
-		selected = 1 - selected
+		depth.Set(d)
+		selected.Set(1 - selected.Peek())
 		tester.Frame()
-		if _, ok := tester.Find("模型页"); !ok || slide != selected {
-			t.Fatalf("模型页或标签未到终态：depth=%d, slide=%v", depth, slide)
+		if _, ok := tester.Find("模型页"); !ok || slide.Peek() != selected.Peek() {
+			t.Fatalf("模型页或标签未到终态：depth=%d, slide=%v", d, slide.Peek())
 		}
-		if tester.FramePending() {
+		if tester.FrameRequested() {
 			t.Fatal("减少动效时模型页仍请求帧")
 		}
 	}
 }
 
 func TestMotionPanelsModelPageRapidReverse(t *testing.T) {
-	depth, selected := 0, float32(0)
+	depth := ui.NewSignal(0)
+	selected := ui.NewSignal(float32(0))
 	state := &ModelPickerState{}
-	var slide float32
-	tester := ui.NewTester(func(c *ui.Context) {
-		page := ui.Column(c.Key("page"))
-		modelPickerPageTransition(c, page, state, depth)
-		page.Children(func() { ui.Text(c, "模型页") })
-		slide = modelPickerTabSlide(c, ui.Box(c.Key("tab")), selected)
+	var slide *ui.Animated
+	tester := ui.NewTester(func() {
+		ui.Dynamic(func() {
+			d := depth.Get()
+			ui.Column().Key("page").Style(modelPickerPageTransitionStyle(state, d)).Children(func() { ui.Text("模型页") })
+		})
+		slide = modelPickerTabSlide(selected.Get)
 	}, 200, 100)
-	depth, selected = 1, 1
+	depth.Set(1)
+	selected.Set(1)
 	tester.Frame()
 	tester.Advance(DurFast)
-	depth, selected = 0, 0
+	depth.Set(0)
+	selected.Set(0)
 	tester.Frame()
 	tester.Advance(time.Second)
-	if _, ok := tester.Find("模型页"); !ok || slide < -0.001 || slide > 0.001 {
-		t.Fatalf("快速返回后模型页或标签未到终态：slide=%v", slide)
+	if _, ok := tester.Find("模型页"); !ok || slide.Peek() < -0.001 || slide.Peek() > 0.001 {
+		t.Fatalf("快速返回后模型页或标签未到终态：slide=%v", slide.Peek())
 	}
-	if tester.FramePending() {
+	if tester.FrameRequested() {
 		t.Fatal("模型页动效结束后仍请求帧")
 	}
 }
 
 func TestMotionPanelsSwarmReduced(t *testing.T) {
-	setAppReduceMotion(t, true)
+	setAppReduceMotion(t, false)
 	const lead = "motion-panels-test"
 	key := lead + "|" + string(teamPanelID)
 	defer func() {
@@ -137,22 +151,30 @@ func TestMotionPanelsSwarmReduced(t *testing.T) {
 		slotsOnSide: map[panelSide]int{panelSideLeading: 1},
 		docks:       newPanelDocks(layout, panelReserve{}),
 	}}
-	show := true
+	show := ui.NewSignal(true)
+	rev := ui.NewSignal(0)
 	s := &chatState{}
-	tester := ui.NewTesterWith(func(c *ui.Context) {
-		ui.Column(c.Key("shell")).Fill().Children(func() {
-			if show {
-				renderSwarmPanelCard(c, s, frame, teamPanelID, nil)
-			}
+	tester := ui.NewTesterWith(func() {
+		frameMemo := ui.NewMemoFunc(func() swarmFloatFrame {
+			rev.Get()
+			return frame
+		}, func(a, b swarmFloatFrame) bool { return false })
+		ui.Column().Key("shell").Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			ui.Show(show, func() {
+				renderSwarmPanelCard(s, frameMemo, teamPanelID)
+			})
 		})
-	}, 800, 600, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	}, 800, 600, ui.TesterOptions{})
 	initial, ok := tester.Find("编排")
 	if !ok {
 		t.Fatal("浮窗未显示")
 	}
+	storeReduceMotion(true)
+	tester.Frame()
 	swarmFloatMu.Lock()
 	swarmDragPos[key] = panelPoint{x: 100, y: 150}
 	swarmFloatMu.Unlock()
+	rev.Set(rev.Peek() + 1)
 	tester.Frame()
 	dragged, ok := tester.Find("编排")
 	if !ok || dragged.X == initial.X || dragged.Y == initial.Y {
@@ -161,18 +183,19 @@ func TestMotionPanelsSwarmReduced(t *testing.T) {
 	swarmFloatMu.Lock()
 	delete(swarmDragPos, key)
 	swarmFloatMu.Unlock()
+	rev.Set(rev.Peek() + 1)
 	tester.Frame()
 	rest, ok := tester.Find("编排")
 	if !ok || rest.X != initial.X || rest.Y != initial.Y {
 		t.Fatal("松手后浮窗未立即回到停靠位置")
 	}
-	show = false
+	show.Set(false)
 	tester.Frame()
 	tester.Advance(time.Millisecond)
 	if _, ok := tester.Find("编排"); ok {
 		t.Fatal("关闭后浮窗仍然可见")
 	}
-	if tester.FramePending() {
+	if tester.FrameRequested() {
 		t.Fatal("关闭浮窗后仍请求帧")
 	}
 }

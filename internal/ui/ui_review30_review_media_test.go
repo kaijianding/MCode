@@ -43,29 +43,34 @@ func TestUIReview30LocalFilePreviewCache(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		dest := file1
-		tt := ui.NewTester(func(c *ui.Context) {
-			if fn := localFileLinkPreview(c, dest); fn != nil {
-				fn(ui.Column(c))
-			}
+		dest := ui.NewSignal(file1)
+		tick := ui.NewSignal(0)
+		tt := ui.NewTester(func() {
+			ui.Dynamic(func() {
+				_ = tick.Get()
+				if fn := localFileLinkPreview(dest.Get()); fn != nil {
+					fn(ui.Column())
+				}
+			})
 		}, 800, 600)
 		tt.Frame()
-		if !tt.HasText("func FirstCachedLine() {}") {
+		if !hasText(tt, "func FirstCachedLine() {}") {
 			t.Fatalf("首帧未渲染文本预览，texts=%v", tt.Texts())
 		}
 
 		if err := os.Remove(file1); err != nil {
 			t.Fatal(err)
 		}
+		tick.Set(1)
 		tt.Frame()
 		tt.Frame()
-		if !tt.HasText("func FirstCachedLine() {}") {
+		if !hasText(tt, "func FirstCachedLine() {}") {
 			t.Fatalf("删掉文件后第二帧起仍应返回缓存内容，texts=%v", tt.Texts())
 		}
 
-		dest = file2
+		dest.Set(file2)
 		tt.Frame()
-		if !tt.HasText("func SecondReloadedLine() {}") {
+		if !hasText(tt, "func SecondReloadedLine() {}") {
 			t.Fatalf("切换路径后应重新加载新文件，texts=%v", tt.Texts())
 		}
 	})
@@ -76,11 +81,15 @@ func TestUIReview30LocalFilePreviewCache(t *testing.T) {
 		missingImg := filepath.Join(dir, "missing.png")
 		writeTestPNG(t, imgPath)
 
-		dest := imgPath
-		tt := ui.NewTester(func(c *ui.Context) {
-			if fn := localFileLinkPreview(c, dest); fn != nil {
-				fn(ui.Column(c))
-			}
+		dest := ui.NewSignal(imgPath)
+		tick := ui.NewSignal(0)
+		tt := ui.NewTester(func() {
+			ui.Dynamic(func() {
+				_ = tick.Get()
+				if fn := localFileLinkPreview(dest.Get()); fn != nil {
+					fn(ui.Column())
+				}
+			})
 		}, 800, 600)
 		tt.Frame()
 		firstPix := slices.Clone(tt.Image().Pix)
@@ -96,12 +105,13 @@ func TestUIReview30LocalFilePreviewCache(t *testing.T) {
 		if err := os.Remove(imgPath); err != nil {
 			t.Fatal(err)
 		}
+		tick.Set(1)
 		tt.Frame()
 		if !slices.Equal(tt.Image().Pix, firstPix) {
 			t.Fatal("删掉图片文件后第二帧渲染结果发生变化，说明未命中图片缓存")
 		}
 
-		dest = missingImg
+		dest.Set(missingImg)
 		tt.Frame()
 		localFilePreviewMu.Lock()
 		nextSrc := localFilePreviewCache.src
@@ -205,12 +215,12 @@ func TestUIReview30ReviewCommentAttachRetryEnabledAfterFailure(t *testing.T) {
 		return client.FakeClient.ReviewGet(ctx, tid, scope, turn, path)
 	}
 
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		renderReviewCommentsAction(c, s, dp, "t1")
-	}, 400, 100, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	tt := ui.NewTesterWith(func() {
+		renderReviewCommentsAction(s, dp, "t1")
+	}, 400, 100, ui.TesterOptions{ReduceMotion: true})
 	tt.Frame()
 
-	btn, ok := tt.Access("添加到对话 1")
+	btn, ok := tt.AccessNamed("添加到对话 1")
 	if !ok || btn.Disabled {
 		t.Fatalf("初始状态下按钮应可点击: ok=%v disabled=%v", ok, btn.Disabled)
 	}
@@ -227,7 +237,7 @@ func TestUIReview30ReviewCommentAttachRetryEnabledAfterFailure(t *testing.T) {
 	})
 
 	tt.Frame()
-	btn, ok = tt.Access("添加到对话 1")
+	btn, ok = tt.AccessNamed("添加到对话 1")
 	if !ok || btn.Disabled {
 		t.Fatalf("失败后「添加到对话」按钮应恢复可点: ok=%v disabled=%v", ok, btn.Disabled)
 	}
@@ -258,9 +268,9 @@ func TestUIReview30ReviewPRActionsWrapInNarrowPanel(t *testing.T) {
 	diffPanelMu.Unlock()
 
 	const panelW, panelH = 320, 200
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		renderReviewPRAction(c, s, dp, "t1")
-	}, panelW, panelH, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	tt := ui.NewTesterWith(func() {
+		renderReviewPRAction(s, dp, "t1")
+	}, panelW, panelH, ui.TesterOptions{ReduceMotion: true})
 	tt.Frame()
 
 	assertPanel := func(width float32, requireButtonWrap bool) {
@@ -268,9 +278,9 @@ func TestUIReview30ReviewPRActionsWrapInNarrowPanel(t *testing.T) {
 		panelBounds := ui.Rect{X: 0, Y: 0, W: width, H: panelH}
 		var minBtnY, maxBtnY, maxAllY float32
 		for i, label := range []string{"评论", "批准", "要求修改", "重试"} {
-			info, ok := tt.Access(label)
-			if !ok {
-				t.Fatalf("未找到 PR 动作按钮 %q", label)
+			info, ok := tt.AccessNamed(label)
+			if !ok || info.Bounds.W <= 0 || info.Bounds.H <= 0 {
+				t.Fatalf("PR 动作按钮 %q 不可见：%+v", label, info.Bounds)
 			}
 			assertInsideBounds(t, label, info.Bounds, panelBounds)
 			if i == 0 || info.Bounds.Y < minBtnY {
@@ -302,7 +312,7 @@ func TestUIReview30ReviewPRActionsWrapInNarrowPanel(t *testing.T) {
 	}
 
 	assertPanel(panelW, false)
-	tt.SetSize(220, panelH)
+	tt.Resize(220, panelH)
 	tt.Frame()
 	assertPanel(220, true)
 }

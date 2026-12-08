@@ -8,6 +8,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/config"
 	"mcode/internal/openartifact"
@@ -37,8 +38,8 @@ func TestComposerOpenArtifactGrid(t *testing.T) {
 
 	// 1. 输入 /交付物 能命中 /open-artifact 及其中文别名提示
 	tt.Type("/交付物")
-	waitFor(t, tt, func() bool { return tt.HasText("/open-artifact") })
-	if !tt.HasText("创建交付物（别名 /交付物）") {
+	waitFor(t, tt, func() bool { return hasText(tt, "/open-artifact") })
+	if !hasText(tt, "创建交付物（别名 /交付物）") {
 		t.Fatalf("未展示创建交付物详情与别名提示，Texts=%v", tt.Texts())
 	}
 
@@ -56,7 +57,7 @@ func TestComposerOpenArtifactGrid(t *testing.T) {
 		t.Fatalf("进入网格时不应修改草稿，实际 = %q", draftInGrid)
 	}
 	for _, want := range []string{"看板", "幻灯片", "白板", "不指定类型，直接写需求"} {
-		if !tt.HasText(want) {
+		if !hasText(tt, want) {
 			t.Fatalf("类型网格缺少 %q，Texts=%v", want, tt.Texts())
 		}
 	}
@@ -71,7 +72,7 @@ func TestComposerOpenArtifactGrid(t *testing.T) {
 	if !backToList || draftAfterBack != "/交付物" {
 		t.Fatalf("网格内按 Backspace 未返回一级列表: back=%v draft=%q", backToList, draftAfterBack)
 	}
-	if !tt.HasText("/open-artifact") {
+	if !hasText(tt, "/open-artifact") {
 		t.Fatalf("返回一级列表后未重新显示 /open-artifact，Texts=%v", tt.Texts())
 	}
 
@@ -84,7 +85,7 @@ func TestComposerOpenArtifactGrid(t *testing.T) {
 	if s.draft != "幻灯片 " {
 		t.Fatalf("选择 slides 后草稿 = %q, want %q", s.draft, "幻灯片 ")
 	}
-	ranges := s.mentionRanges(ui.RGB(0, 100, 200))
+	ranges := s.mentionRanges(style.RGB(0, 100, 200))
 	if len(ranges) != 1 {
 		t.Fatalf("选择 slides 后 Tag 数量 = %d, want 1", len(ranges))
 	}
@@ -100,7 +101,7 @@ func TestComposerOpenArtifactGrid(t *testing.T) {
 	s.clearDraftAndCompletion()
 	tt.Frame()
 	tt.Type("/交付物")
-	waitFor(t, tt, func() bool { return tt.HasText("/open-artifact") })
+	waitFor(t, tt, func() bool { return hasText(tt, "/open-artifact") })
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
 	tt.Key(0, ui.KeyDown)
@@ -109,7 +110,7 @@ func TestComposerOpenArtifactGrid(t *testing.T) {
 	if s.draft != "交付物 " {
 		t.Fatalf("选择不指定类型后草稿 = %q, want %q", s.draft, "交付物 ")
 	}
-	ranges = s.mentionRanges(ui.RGB(0, 100, 200))
+	ranges = s.mentionRanges(style.RGB(0, 100, 200))
 	if len(ranges) != 1 || ranges[0].Start != 0 || ranges[0].End != utf8.RuneCountInString("交付物") {
 		t.Fatalf("不指定类型 Tag 区间 = %+v", ranges)
 	}
@@ -128,7 +129,7 @@ func TestComposerOpenArtifactGrid(t *testing.T) {
 	if s.draft != "" {
 		t.Fatalf("退格未整段删除交付物胶囊，实际 = %q", s.draft)
 	}
-	if got := s.mentionRanges(ui.RGB(0, 100, 200)); len(got) != 0 {
+	if got := s.mentionRanges(style.RGB(0, 100, 200)); len(got) != 0 {
 		t.Fatalf("整段删除后不应残留 Tag: %+v", got)
 	}
 }
@@ -142,7 +143,7 @@ func TestComposerOpenArtifactChipExpandsOnSend(t *testing.T) {
 
 	// 1. 选 slides 胶囊后接着输入描述并发送，收到展开后的命令文本且草稿清空
 	tt.Type("/交付物")
-	waitFor(t, tt, func() bool { return tt.HasText("/open-artifact") })
+	waitFor(t, tt, func() bool { return hasText(tt, "/open-artifact") })
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
 	tt.Key(0, ui.KeyRight)
@@ -203,7 +204,7 @@ func TestComposerOpenArtifactChipExpandsOnEnqueue(t *testing.T) {
 	tt.Frame()
 
 	tt.Type("/交付物")
-	waitFor(t, tt, func() bool { return tt.HasText("/open-artifact") })
+	waitFor(t, tt, func() bool { return hasText(tt, "/open-artifact") })
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
 	tt.Key(0, ui.KeyRight)
@@ -239,29 +240,39 @@ func TestComposerOpenArtifactGridAnimationSettles(t *testing.T) {
 	t.Run("normal", func(t *testing.T) {
 		setAppReduceMotion(t, false)
 		s := newChatState(newOpenArtifactComposerClient())
+		t.Cleanup(s.close)
 		tt := composerTester(s)
 
 		tt.Type("/交付物")
-		waitFor(t, tt, func() bool { return tt.HasText("/open-artifact") })
+		waitFor(t, tt, func() bool { return hasText(tt, "/open-artifact") })
 		tt.Advance(DurBase + 50*time.Millisecond)
 		tt.Frame()
 
 		tt.Key(0, ui.KeyEnter)
-		tt.Frame()
-		if !tt.FramePending() {
+		start, ok := tt.Find("看板")
+		if !ok {
+			t.Fatalf("进入网格后应显示类型：%v", tt.Texts())
+		}
+		if !tt.FrameRequested() {
 			t.Fatal("进入类型网格滑入动画期间应请求下一帧")
 		}
 
 		tt.Advance(DurFast + DurBase + 50*time.Millisecond)
 		tt.Frame()
-		if tt.FramePending() {
+		if end, ok := tt.Find("看板"); !ok || start.X <= end.X {
+			t.Fatalf("类型网格应从右侧滑入：start=%+v end=%+v", start, end)
+		}
+		if tt.FrameRequested() {
 			t.Fatal("滑入动画结束后不应继续请求下一帧")
 		}
 
 		tt.Key(0, ui.KeyEscape)
 		tt.Advance(DurFast + 50*time.Millisecond)
 		tt.Frame()
-		if tt.FramePending() {
+		if _, ok := tt.Find("看板"); ok {
+			t.Fatal("Esc 后应隐藏类型网格")
+		}
+		if tt.FrameRequested() {
 			t.Fatal("Esc 收起网格动画结束后不应继续请求下一帧")
 		}
 	})
@@ -269,13 +280,17 @@ func TestComposerOpenArtifactGridAnimationSettles(t *testing.T) {
 	t.Run("reduceMotion", func(t *testing.T) {
 		setAppReduceMotion(t, true)
 		s := newChatState(newOpenArtifactComposerClient())
+		t.Cleanup(s.close)
 		tt := composerTester(s)
 
 		tt.Type("/交付物")
-		waitFor(t, tt, func() bool { return tt.HasText("/open-artifact") })
+		waitFor(t, tt, func() bool { return hasText(tt, "/open-artifact") })
 		tt.Key(0, ui.KeyEnter)
 		tt.Frame()
-		if tt.FramePending() {
+		if _, ok := tt.Find("看板"); !ok {
+			t.Fatal("开启 reduceMotion 时应立即显示类型网格")
+		}
+		if tt.FrameRequested() {
 			t.Fatal("开启 reduceMotion 时进入类型网格不应请求下一帧")
 		}
 	})
@@ -335,22 +350,22 @@ func TestComposerOpenArtifactRecentList(t *testing.T) {
 		tt := composerTester(s)
 
 		tt.Type("/交付物")
-		waitFor(t, tt, func() bool { return tt.HasText("/open-artifact") })
+		waitFor(t, tt, func() bool { return hasText(tt, "/open-artifact") })
 		tt.Key(0, ui.KeyEnter)
-		waitFor(t, tt, func() bool { return tt.HasText("最近作品") && tt.HasText("作品 1") })
+		waitFor(t, tt, func() bool { return hasText(tt, "最近作品") && hasText(tt, "作品 1") })
 
 		for i := 1; i <= 5; i++ {
-			if !tt.HasText(fmt.Sprintf("作品 %d", i)) {
+			if !hasText(tt, fmt.Sprintf("作品 %d", i)) {
 				t.Fatalf("应渲染前 5 个作品，缺少 作品 %d，Texts=%v", i, tt.Texts())
 			}
 		}
 		for i := 6; i <= 7; i++ {
-			if tt.HasText(fmt.Sprintf("作品 %d", i)) {
+			if hasText(tt, fmt.Sprintf("作品 %d", i)) {
 				t.Fatalf("不应渲染超过 5 个作品，出现了 作品 %d，Texts=%v", i, tt.Texts())
 			}
 		}
 		for _, want := range []string{"幻灯片", "看板", "白板", "custom-type", "2分钟前"} {
-			if !tt.HasText(want) {
+			if !hasText(tt, want) {
 				t.Fatalf("最近作品列表缺少 %q，Texts=%v", want, tt.Texts())
 			}
 		}
@@ -363,16 +378,16 @@ func TestComposerOpenArtifactRecentList(t *testing.T) {
 		tt := composerTester(s)
 
 		tt.Type("/交付物")
-		waitFor(t, tt, func() bool { return tt.HasText("/open-artifact") })
+		waitFor(t, tt, func() bool { return hasText(tt, "/open-artifact") })
 		tt.Key(0, ui.KeyEnter)
 		waitFor(t, tt, func() bool { return client.listCalls.Load() == 1 })
 		tt.Frame()
 
-		if tt.HasText("最近作品") {
+		if hasText(tt, "最近作品") {
 			t.Fatalf("OpenArtifactList 出错时不应渲染「最近作品」，Texts=%v", tt.Texts())
 		}
 		for _, want := range []string{"看板", "幻灯片", "白板"} {
-			if !tt.HasText(want) {
+			if !hasText(tt, want) {
 				t.Fatalf("类型网格应保持原样，缺少 %q，Texts=%v", want, tt.Texts())
 			}
 		}
@@ -390,9 +405,9 @@ func TestComposerOpenArtifactRecentClickOpensAndCloses(t *testing.T) {
 	tt := composerTester(s)
 
 	tt.Type("/交付物")
-	waitFor(t, tt, func() bool { return tt.HasText("/open-artifact") })
+	waitFor(t, tt, func() bool { return hasText(tt, "/open-artifact") })
 	tt.Key(0, ui.KeyEnter)
-	waitFor(t, tt, func() bool { return tt.HasText("季度汇报") && tt.HasText("架构白板") })
+	waitFor(t, tt, func() bool { return hasText(tt, "季度汇报") && hasText(tt, "架构白板") })
 
 	if err := tt.Click("架构白板"); err != nil {
 		t.Fatalf("点击最近作品行失败: %v", err)
@@ -423,9 +438,9 @@ func TestComposerOpenArtifactRecentKeyboardOpens(t *testing.T) {
 	tt := composerTester(s)
 
 	tt.Type("/交付物")
-	waitFor(t, tt, func() bool { return tt.HasText("/open-artifact") })
+	waitFor(t, tt, func() bool { return hasText(tt, "/open-artifact") })
 	tt.Key(0, ui.KeyEnter)
-	waitFor(t, tt, func() bool { return tt.HasText("季度汇报") })
+	waitFor(t, tt, func() bool { return hasText(tt, "季度汇报") })
 
 	tt.Key(0, ui.KeyUp)
 	tt.Key(0, ui.KeyUp)
@@ -455,30 +470,33 @@ func TestComposerOpenArtifactRecentAnimationSettles(t *testing.T) {
 	tt := composerTester(s)
 
 	tt.Type("/交付物")
-	waitFor(t, tt, func() bool { return tt.HasText("/open-artifact") })
+	waitFor(t, tt, func() bool { return hasText(tt, "/open-artifact") })
 	tt.Advance(DurBase + 50*time.Millisecond)
 	tt.Frame()
 
 	tt.Key(0, ui.KeyEnter)
-	waitFor(t, tt, func() bool { return tt.HasText("最近作品") && tt.HasText("季度汇报") })
+	waitFor(t, tt, func() bool { return hasText(tt, "最近作品") && hasText(tt, "季度汇报") })
 	tt.Advance(DurFast + DurBase + 50*time.Millisecond)
 	tt.Frame()
-	if tt.FramePending() {
+	if tt.FrameRequested() {
 		t.Fatal("最近作品列表出现动画结束后不应继续请求下一帧")
 	}
 }
 
 func TestOpenArtifactThemeSyncDeduplicatesAndUpdates(t *testing.T) {
+	resetRuntimeTheme(t)
 	resetOpenArtifactThemeSyncForTest()
 	t.Cleanup(resetOpenArtifactThemeSyncForTest)
-	prevDark := themeDark.Load()
+	// 两个外观信号共用发布回调，隔离其他用例留下的窗口订阅。
+	previousTheme, previousMotion := activeThemeSig, appReduceMotion
+	activeThemeSig = ui.NewSignal(defaultResolvedTheme)
+	appReduceMotion = ui.NewSignal(false)
 	t.Cleanup(func() {
-		setActiveTheme(config.AppearanceConfig{})
-		themeDark.Store(prevDark)
+		activeThemeSig, appReduceMotion = previousTheme, previousMotion
 	})
 
 	client := newOpenArtifactComposerClient()
-	registerOpenArtifactThemeClient(nil, client)
+	registerOpenArtifactThemeClient(client)
 
 	// 注册时上报一次初始主题，随后连续两次相同 (dark, accent) 不重复上报。
 	initial := client.recordedThemeCalls()
@@ -497,8 +515,25 @@ func TestOpenArtifactThemeSyncDeduplicatesAndUpdates(t *testing.T) {
 		t.Fatalf("值变化后应再次上报，实际 = %+v", calls)
 	}
 
-	// 验证应用启动后通过 buildRoot 注册 client 并随系统外观变化同步。
 	resetOpenArtifactThemeSyncForTest()
+	// 模拟前一个用例留下仍订阅旧信号的深色窗口。
+	oldMounted := ui.NewSignal(true)
+	var oldContext *ui.Context
+	oldTester := ui.NewTesterWith(func() {
+		oldContext = ui.Current()
+		ui.Show(oldMounted, applyAppTheme)
+	}, 100, 100, ui.TesterOptions{Dark: true})
+	t.Cleanup(func() {
+		oldContext.Post(func() { oldMounted.Set(false) })
+		oldTester.Frame()
+	})
+	if !themeDark.Load() {
+		t.Fatal("旧窗口应为深色")
+	}
+
+	// 验证新窗口启动后通过 buildRoot 注册 client 并随系统外观变化同步。
+	resetThemeGlobals()
+	activeThemeSig = ui.NewSignal(defaultResolvedTheme)
 	setActiveTheme(config.AppearanceConfig{
 		Theme: config.ThemeSystem,
 		Themes: []config.ThemeDef{
@@ -509,7 +544,16 @@ func TestOpenArtifactThemeSyncDeduplicatesAndUpdates(t *testing.T) {
 	client2 := newOpenArtifactComposerClient()
 	s, view := buildRoot(client2)
 	t.Cleanup(s.close)
-	tt := ui.NewTester(view, 900, 600)
+	mounted := ui.NewSignal(true)
+	var c *ui.Context
+	tt := ui.NewTester(func() {
+		c = ui.Current()
+		ui.Show(mounted, view)
+	}, 900, 600)
+	t.Cleanup(func() {
+		c.Post(func() { mounted.Set(false) })
+		tt.Frame()
+	})
 	// ui.NewTester 在构造时已以默认系统外观执行首帧；重复渲染不重发。
 	tt.Frame()
 	tt.Frame()
@@ -517,7 +561,7 @@ func TestOpenArtifactThemeSyncDeduplicatesAndUpdates(t *testing.T) {
 	if len(calls) != 1 || calls[0] != (openArtifactThemeCall{dark: false, accent: "#0062cc"}) {
 		t.Fatalf("启动后多帧渲染只应同步 1 次，实际 = %+v", calls)
 	}
-	tt.SetPreferences(ui.Preferences{ReduceMotion: true, Accent: ui.Hex("#112233")})
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true, Accent: style.Hex("#112233")})
 	tt.Frame()
 	tt.Frame()
 	calls = client2.recordedThemeCalls()
@@ -530,7 +574,7 @@ func TestOpenArtifactThemeSyncDeduplicatesAndUpdates(t *testing.T) {
 	if len(calls) != 3 || calls[2] != (openArtifactThemeCall{dark: true, accent: "#112233"}) {
 		t.Fatalf("系统明暗变化后应同步新主题，实际 = %+v", calls)
 	}
-	tt.SetPreferences(ui.Preferences{ReduceMotion: true, Accent: ui.Hex("#445566")})
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true, Accent: style.Hex("#445566")})
 	tt.Frame()
 	calls = client2.recordedThemeCalls()
 	if len(calls) != 4 || calls[3] != (openArtifactThemeCall{dark: true, accent: "#445566"}) {

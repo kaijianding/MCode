@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strconv"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/git"
 	"mcode/internal/locale"
@@ -39,125 +40,149 @@ func prefillDiffStats(files []git.FileDiff) {
 }
 
 // 旧接口仅有 patch，保留有限摘要与显式延迟展开，不伪装成整文件 Buffer。
-func renderLegacyDiffFile(c *ui.Context, s *chatState, dp *diffPanelState, file git.FileDiff) {
+func renderLegacyDiffFile(s *chatState, dp *diffPanelState, file git.FileDiff) {
 	path := diffRowFilePath(file)
 	diffPanelMu.Lock()
-	if expanded, ok := dp.expandedDeferred[path]; ok {
-		file = expanded
-	}
-	collapsed, expanded := dp.collapsed[path], dp.expandedLarge[path]
+	initCollapsed := dp.collapsed[path]
 	diffPanelMu.Unlock()
-	ui.Column(c.Key("diff-file-" + path)).FillWidth().Transition(motionListItem(c)).Children(func() {
-		btn := ui.ButtonBase(c.Key("diff-file-header-"+path)).Label(path).FillWidth().Padding(Space2, Space3)
-		if btn.Clicked() {
+	collapsedSig := ui.NewSignal(initCollapsed)
+	if s != nil {
+		ui.Watch(gitPaneAreaSignal(s, "pane").Get, func(_, _ uint64) {
+			diffPanelMu.Lock()
+			c := dp.collapsed[path]
+			diffPanelMu.Unlock()
+			collapsedSig.Set(c)
+		})
+	}
+
+	ui.Column().Key("diff-file-"+path).Style(style.Width(style.Fill), motionListItem()).Children(func() {
+		btn := ui.ButtonBase().Key("diff-file-header-"+path).Label(path).Style(style.Width(style.Fill), style.Padding(Space2, Space3))
+		btn.OnClick(func() {
 			diffPanelMu.Lock()
 			if dp.collapsed == nil {
 				dp.collapsed = map[string]bool{}
 			}
-			dp.collapsed[path] = !collapsed
+			next := !dp.collapsed[path]
+			dp.collapsed[path] = next
 			diffPanelMu.Unlock()
-			c.Invalidate()
-		}
+			collapsedSig.Set(next)
+			if s != nil {
+				invalidateGitPaneArea(s, "pane")
+			}
+		})
 		btn.Children(func() {
-			ui.Text(c, path).SingleLine().FontSize(uiFont(TypeFootnote))
+			ui.Text(path).Style(style.SingleLine(true), style.FontSize(uiFontBind(TypeFootnote)))
 			adds, dels := file.Additions, file.Deletions
 			if adds == 0 && dels == 0 {
 				stats := toolDiffFileStatsFor(file)
 				adds, dels = stats.adds, stats.dels
 			}
-			ui.Text(c, fmt.Sprintf("+%d", adds)).TextColor(ThemeSuccess(c)).FontSize(uiFont(TypeFootnote))
-			ui.Text(c, fmt.Sprintf("-%d", dels)).TextColor(ThemeDanger(c)).FontSize(uiFont(TypeFootnote))
+			ui.Textf("+%d", adds).Style(style.TextColor(style.Palette.Success), style.FontSize(uiFontBind(TypeFootnote)))
+			ui.Textf("-%d", dels).Style(style.TextColor(style.Palette.Danger), style.FontSize(uiFontBind(TypeFootnote)))
 		})
-		if collapsed {
-			return
-		}
-		ui.Column(c.Key("diff-file-body-" + path)).FillWidth().Transition(motionCollapse(c)).Children(func() {
-			if file.IsDeferred || diffFileLineCount(file) > diffLargeFileLineThreshold && !expanded {
-				Button(c, ButtonOpts{Key: "diff-expand-" + path, Text: locale.T("gitDiffExpand"), Variant: ButtonSecondary, OnClick: func() {
-					if file.IsDeferred {
-						expandDeferredDiffFile(s, dp, path, file)
-					} else {
-						diffPanelMu.Lock()
-						if dp.expandedLarge == nil {
-							dp.expandedLarge = map[string]bool{}
-						}
-						dp.expandedLarge[path] = true
-						diffPanelMu.Unlock()
-						c.Invalidate()
+		ui.Show(func() bool { return !collapsedSig.Get() }, func() {
+			ui.Column().Key("diff-file-body-"+path).Style(style.Width(style.Fill), motionCollapse()).Children(func() {
+				ui.Dynamic(func() {
+					if s != nil {
+						gitPaneAreaSignal(s, "pane").Get()
 					}
-				}})
-				return
-			}
-			renderLegacyPatch(c, dp, path, file)
+					curFile := file
+					diffPanelMu.Lock()
+					if expandedFile, ok := dp.expandedDeferred[path]; ok {
+						curFile = expandedFile
+					}
+					expanded := dp.expandedLarge[path]
+					diffPanelMu.Unlock()
+					if curFile.IsDeferred || diffFileLineCount(curFile) > diffLargeFileLineThreshold && !expanded {
+						Button(ButtonOpts{Key: "diff-expand-" + path, Text: locale.T("gitDiffExpand"), Variant: ButtonSecondary, OnClick: func() {
+							if curFile.IsDeferred {
+								expandDeferredDiffFile(s, dp, path, curFile)
+							} else {
+								diffPanelMu.Lock()
+								if dp.expandedLarge == nil {
+									dp.expandedLarge = map[string]bool{}
+								}
+								dp.expandedLarge[path] = true
+								diffPanelMu.Unlock()
+								if s != nil {
+									invalidateGitPaneArea(s, "pane")
+								}
+							}
+						}})
+						return
+					}
+					renderLegacyPatch(dp, path, curFile)
+				})
+			})
 		})
 	})
 }
 
-// 直接索引解析器已有的 hunk 和行，不复制或摊平整批项目代码。
-func renderLegacyPatch(c *ui.Context, dp *diffPanelState, path string, file git.FileDiff) {
-	if file.Binary {
-		renderDiffStatusState(c, "legacy-binary-"+path, IconFile(), locale.T("gitBinaryFile"), "", nil)
-		return
-	}
-	if dp.patchLists == nil {
-		dp.patchLists = map[string]*ui.ListState{}
-	}
-	list := dp.patchLists[path]
-	if list == nil {
-		list = &ui.ListState{}
-		dp.patchLists[path] = list
-		dp.patchOrder = append(dp.patchOrder, path)
-		for len(dp.patchOrder) > reviewDiffCacheLimit {
-			delete(dp.patchLists, dp.patchOrder[0])
-			dp.patchOrder = dp.patchOrder[1:]
-		}
-	}
-	total := diffFileLineCount(file) + len(file.Hunks)
-	ui.List(c.Key("legacy-patch-"+path), list, total, func(index int) {
-		for _, hunk := range file.Hunks {
-			if index == 0 {
-				ui.Text(c, hunk.Header).Font("monospace").FontSize(codeFontSize()).SingleLine()
-				return
-			}
-			index--
-			if index < len(hunk.Lines) {
-				renderPatchLine(c, hunk.Lines[index])
-				return
-			}
-			index -= len(hunk.Lines)
-		}
-	}).FillWidth().Height(min(float32(total)*ControlMD, 320))
+type legacyPatchRow struct {
+	key    string
+	header string
+	line   *git.Line
 }
 
-func renderPatchLine(c *ui.Context, line git.Line) {
-	bg := ui.Transparent
+// 直接索引解析器已有的 hunk 和行，不复制或摊平整批项目代码。
+func renderLegacyPatch(_ *diffPanelState, path string, file git.FileDiff) {
+	if file.Binary {
+		renderDiffStatusState("legacy-binary-"+path, IconFile(), locale.T("gitBinaryFile"), "", nil)
+		return
+	}
+	total := diffFileLineCount(file) + len(file.Hunks)
+	rows := make([]legacyPatchRow, 0, total)
+	for hi, hunk := range file.Hunks {
+		rows = append(rows, legacyPatchRow{
+			key:    fmt.Sprintf("h-%d", hi),
+			header: hunk.Header,
+		})
+		for li := range hunk.Lines {
+			rows = append(rows, legacyPatchRow{
+				key:  fmt.Sprintf("l-%d-%d", hi, li),
+				line: &hunk.Lines[li],
+			})
+		}
+	}
+	ui.List(rows, func(r legacyPatchRow) string { return r.key }, func(r legacyPatchRow, _ ui.ListRow) {
+		if r.line == nil {
+			ui.Text(r.header).Style(style.Font("monospace"), style.FontSize(codeFontSize), style.SingleLine(true))
+			return
+		}
+		renderPatchLine(*r.line)
+	}).Key("legacy-patch-"+path).
+		Style(style.Width(style.Fill), style.Height(min(float32(total)*ControlMD, 320)))
+}
+
+func renderPatchLine(line git.Line) {
+	bg := style.Transparent
 	if line.Kind == '+' {
-		bg = ThemeSuccess(c).Alpha(.12)
+		bg = style.Palette.Success.Alpha(.12)
 	}
 	if line.Kind == '-' {
-		bg = ThemeDanger(c).Alpha(.12)
+		bg = style.Palette.Danger.Alpha(.12)
 	}
-	ui.Row(c).FillWidth().Background(bg).Children(func() {
+	ui.Row().Style(style.Width(style.Fill), style.Background(bg)).Children(func() {
 		for _, no := range []int{line.OldNo, line.NewNo} {
 			text := ""
 			if no > 0 {
 				text = strconv.Itoa(no)
 			}
-			ui.Text(c, text).Width(toolDiffLineNumberWidth).Font("monospace").FontSize(codeFontSize()).SingleLine().TextColor(ThemeSecondaryText(c))
+			ui.Text(text).Style(style.Width(toolDiffLineNumberWidth), style.Font("monospace"), style.FontSize(codeFontSize), style.SingleLine(true), style.TextColor(style.Palette.TextMuted))
 		}
-		ui.Text(c, string(line.Kind)).Width(Space4).Font("monospace").FontSize(codeFontSize())
-		ui.Text(c, line.Text).Font("monospace").FontSize(codeFontSize()).SingleLine().Selectable().TextColor(ThemePrimaryText(c))
+		ui.Text(string(line.Kind)).Style(style.Width(Space4), style.Font("monospace"), style.FontSize(codeFontSize))
+		ui.Text(line.Text).Style(style.Font("monospace"), style.FontSize(codeFontSize), style.SingleLine(true), style.TextColor(style.Palette.Text)).Selectable()
 	})
 }
 
 // 摘要直接使用 patch 自带的真实坐标；不再维护第二套折叠行模型。
-func renderPatchSummary(c *ui.Context, key string, file git.FileDiff) {
+func renderPatchSummary(key string, file git.FileDiff) {
 	if file.Binary {
-		renderDiffStatusState(c, key+"-binary", IconFile(), locale.T("gitBinaryFile"), "", nil)
+		renderDiffStatusState(key+"-binary", IconFile(), locale.T("gitBinaryFile"), "", nil)
 		return
 	}
 	if file.IsDeferred {
-		renderDiffStatusState(c, key+"-deferred", IconFile(), locale.T("gitDiffTooLarge"), "", nil)
+		renderDiffStatusState(key+"-deferred", IconFile(), locale.T("gitDiffTooLarge"), "", nil)
 		return
 	}
 	shown := 0
@@ -165,16 +190,16 @@ func renderPatchSummary(c *ui.Context, key string, file git.FileDiff) {
 		if shown >= toolDiffMaxLines {
 			break
 		}
-		ui.Text(c.Key(fmt.Sprintf("%s-hunk-%d", key, hi)), hunk.Header).Font("monospace").FontSize(codeFontSize()).SingleLine().TextColor(ThemeSecondaryText(c))
-		for li, line := range hunk.Lines {
+		ui.Text(hunk.Header).Key(fmt.Sprintf("%s-hunk-%d", key, hi)).Style(style.Font("monospace"), style.FontSize(codeFontSize), style.SingleLine(true), style.TextColor(style.Palette.TextMuted))
+		for _, line := range hunk.Lines {
 			if shown >= toolDiffMaxLines {
 				break
 			}
 			shown++
-			renderPatchLine(c.Key(fmt.Sprintf("%s-line-%d-%d", key, hi, li)), line)
+			renderPatchLine(line)
 		}
 	}
 	if remaining := diffFileLineCount(file) - shown; remaining > 0 {
-		ui.Text(c, locale.T("gitDiffLinesTruncated", "count", remaining)).FontSize(uiFont(TypeCaption)).TextColor(ThemeWarning(c))
+		ui.Text(locale.T("gitDiffLinesTruncated", "count", remaining)).Style(style.FontSize(uiFontBind(TypeCaption)), style.TextColor(style.Palette.Warning))
 	}
 }

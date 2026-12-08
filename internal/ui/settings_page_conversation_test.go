@@ -10,13 +10,9 @@ import (
 )
 
 func conversationSheetsTester(st *SettingsState) *ui.Tester {
-	return ui.NewTester(func(c *ui.Context) {
-		renderPageConversation(c, st)
-		if id, _ := settingsTreeSheetState(st); id != "" {
-			if sheet, ok := settingsTreeSheetOf(id); ok {
-				renderSettingsTreeSheet(c, st, sheet)
-			}
-		}
+	return ui.NewTester(func() {
+		renderPageConversation(st)
+		renderActiveSettingsTreeSheet(st)
 	}, 1000, 2400)
 }
 
@@ -45,7 +41,7 @@ func TestSettingsConversation_ArchiveAndQuickReplySheets(t *testing.T) {
 	}
 	tt.Frame()
 	openConversationSheet(t, tt, "已归档会话 1 个")
-	if id, _ := settingsTreeSheetState(st); id != "archive" || !tt.HasText("已归档示例") {
+	if id, _ := settingsTreeSheetState(st); id != "archive" || !hasText(tt, "已归档示例") {
 		t.Fatalf("归档面板 = %q，内容 = %v", id, tt.Texts())
 	}
 }
@@ -56,7 +52,7 @@ func TestSettingsConversation_AutoDormantPreservesUnknownValue(t *testing.T) {
 	days := 23
 	st.cfg.Archive.SidebarAutoDormantDays = &days
 	tt := conversationSheetsTester(st)
-	if !tt.HasText(fmt.Sprintf("%d 天", days)) {
+	if !hasText(tt, fmt.Sprintf("%d 天", days)) {
 		t.Fatalf("未知天数未显示: %v", tt.Texts())
 	}
 	tt.Frame()
@@ -82,7 +78,7 @@ func TestSettingsConversation_AutoDormantPreservesUnknownValue(t *testing.T) {
 func TestSettingsPageConversation_Tree(t *testing.T) {
 	dataDir := settingsTestDir(t)
 	st := NewSettingsState(dataDir, nil, newChatState(NewFakeClient()))
-	tt := ui.NewTester(func(c *ui.Context) { renderPageConversation(c, st) }, 1000, 3000)
+	tt := ui.NewTester(func() { renderPageConversation(st) }, 1000, 3000)
 
 	texts := make(map[string]bool)
 	for _, text := range tt.Texts() {
@@ -106,7 +102,7 @@ func TestSettingsPageConversation_Tree(t *testing.T) {
 	if !ok || len(page.Sections) == 0 || page.Sections[len(page.Sections)-1].ID != "advanced.conversation" {
 		t.Fatal("会话页末尾应为高级设置")
 	}
-	if tt.HasText("高级（3 项）") {
+	if hasText(tt, "高级（3 项）") {
 		t.Fatalf("会话页不该再有高级折叠区: %v", tt.Texts())
 	}
 
@@ -119,7 +115,7 @@ func TestSettingsPageConversation_Tree(t *testing.T) {
 		"删除会话前弹窗确认一次",
 		"子代理会话结束 30 天后，工具输出无损压缩，思考内容会被删除且不可恢复；主会话不受影响",
 	} {
-		if tt.HasText(desc) {
+		if hasText(tt, desc) {
 			t.Fatalf("会话页不该再有说明句 %q: %v", desc, tt.Texts())
 		}
 	}
@@ -147,7 +143,7 @@ func TestLogRetentionControl(t *testing.T) {
 	st := NewSettingsState(dataDir, nil, nil)
 	tt := conversationSheetsTester(st)
 
-	if !tt.HasText("90 天") {
+	if !hasText(tt, "90 天") {
 		t.Fatalf("默认 90 天未显示: %v", tt.Texts())
 	}
 

@@ -93,7 +93,7 @@ func gitDiffFixture(t *testing.T) git.FileDiff {
 	return files[0]
 }
 
-func newGitDiffTester(t *testing.T, file git.FileDiff, conflictText string) (*chatState, *gitPaneState, *gitDiffFakeClient, *ui.Tester) {
+func gitDiffTestState(t *testing.T, file git.FileDiff, conflictText string) (*chatState, *gitPaneState, *gitDiffFakeClient) {
 	t.Helper()
 	root := t.TempDir()
 	base := &gitPaneFakeClient{FakeClient: NewFakeClient(), state: GitState{WorkDir: root}}
@@ -115,7 +115,13 @@ func newGitDiffTester(t *testing.T, file git.FileDiff, conflictText string) (*ch
 	ps.entries = base.entries
 	ps.mu.Unlock()
 	t.Cleanup(func() { s.close(); gitDiffStates.Delete(ps) })
-	tt := ui.NewTester(func(c *ui.Context) { renderGitPaneDiff(c, s, "diff-test", ps, "a.go", false, nil) }, 900, 500)
+	return s, ps, f
+}
+
+func newGitDiffTester(t *testing.T, file git.FileDiff, conflictText string) (*chatState, *gitPaneState, *gitDiffFakeClient, *ui.Tester) {
+	t.Helper()
+	s, ps, f := gitDiffTestState(t, file, conflictText)
+	tt := ui.NewTester(func() { renderGitPaneDiff(s, "diff-test", ps, "a.go", false, nil) }, 900, 500)
 	waitFor(t, tt, func() bool {
 		st := gitDiffStateFor(ps)
 		st.mu.Lock()
@@ -132,8 +138,8 @@ func TestGitDiffBackButton(t *testing.T) {
 		t.Fatal("unexpected back button without callback")
 	}
 	called := false
-	withBack := ui.NewTester(func(c *ui.Context) {
-		renderGitPaneDiff(c, s, "diff-test", ps, "a.go", false, func() { called = true })
+	withBack := ui.NewTester(func() {
+		renderGitPaneDiff(s, "diff-test", ps, "a.go", false, func() { called = true })
 	}, 900, 500)
 	withBack.Frame()
 	if err := withBack.Click("返回"); err != nil {
@@ -150,8 +156,8 @@ func TestGitConflictBackButton(t *testing.T) {
 		t.Fatal("unexpected back button without callback")
 	}
 	called := false
-	withBack := ui.NewTester(func(c *ui.Context) {
-		renderGitPaneDiff(c, s, "diff-test", ps, "a.go", false, func() { called = true })
+	withBack := ui.NewTester(func() {
+		renderGitPaneDiff(s, "diff-test", ps, "a.go", false, func() { called = true })
 	}, 500, 400)
 	withBack.Frame()
 	if err := withBack.Click("返回"); err != nil {
@@ -211,7 +217,7 @@ func hoverGitDiffHunk(t *testing.T, tt *ui.Tester, ps *gitPaneState) {
 	if !ok {
 		t.Fatal("缺少差异视图")
 	}
-	tt.Move(r.X+200, r.Y+float32(d.LineTop(editor.DiffNew, 1))+5)
+	tt.MoveTo(ui.Point{X: r.X + 200, Y: r.Y + float32(d.LineTop(editor.DiffNew, 1)) + 5})
 	tt.Frame()
 }
 
@@ -231,7 +237,7 @@ func TestGitDiffHunkStageAndDiscard(t *testing.T) {
 			}
 			if discard {
 				waitFor(t, tt, func() bool {
-					return tt.HasText("丢弃此块改动？") && tt.HasText("确认丢弃")
+					return hasText(tt, "丢弃此块改动？") && hasText(tt, "确认丢弃")
 				})
 				clickWhenSettled(t, tt, "确认丢弃")
 			}
@@ -266,6 +272,7 @@ func TestGitDiffHunkStageAndDiscard(t *testing.T) {
 func TestGitDiffSpaceAndEscape(t *testing.T) {
 	_, ps, f, tt := newGitDiffTester(t, gitDiffFixture(t), "")
 	d := gitDiffStateFor(ps).view
+	d.Focus()
 	d.SetSelectedLines(editor.DiffLineRange{Side: editor.DiffNew, Start: 1, End: 2}, true)
 	tt.Frame()
 	tt.Key(0, ui.KeyEscape)
@@ -273,6 +280,7 @@ func TestGitDiffSpaceAndEscape(t *testing.T) {
 	if _, ok := d.SelectedLines(); ok {
 		t.Fatal("Esc 没有清空选择")
 	}
+	d.Focus()
 	d.SetSelectedLines(editor.DiffLineRange{Side: editor.DiffOld, Start: 1, End: 1}, true)
 	tt.Frame()
 	tt.Key(0, ui.KeySpace)
@@ -294,7 +302,7 @@ func TestGitConflictSelectionsAndSave(t *testing.T) {
 	_, ps, f, tt := newGitDiffTester(t, git.FileDiff{}, text)
 	check := func(disabled bool) {
 		t.Helper()
-		node, ok := tt.Access("保存并标记已解决")
+		node, ok := tt.AccessNamed("保存并标记已解决")
 		if !ok || node.Disabled != disabled {
 			t.Fatalf("保存禁用状态 = %+v", node)
 		}
@@ -403,8 +411,10 @@ func TestGitDiffGutterShiftSelection(t *testing.T) {
 	if !ok {
 		t.Fatal("缺少差异视图")
 	}
-	tt.ClickAt(r.X+Space5, r.Y+float32(d.LineTop(editor.DiffNew, 1))+5)
-	tt.ClickAtWith(ui.Shift, r.X+Space5, r.Y+float32(d.LineTop(editor.DiffNew, 2))+5)
+	tt.ClickAt(ui.Point{X: r.X + Space5, Y: r.Y + float32(d.LineTop(editor.DiffNew, 1)) + 5})
+	tt.HoldModifiers(ui.Shift)
+	tt.ClickAt(ui.Point{X: r.X + Space5, Y: r.Y + float32(d.LineTop(editor.DiffNew, 2)) + 5})
+	tt.HoldModifiers(0)
 	if got, ok := d.SelectedLines(); !ok || got != (editor.DiffLineRange{Side: editor.DiffNew, Start: 1, End: 2}) {
 		t.Fatalf("Shift 选择 = %+v,%v", got, ok)
 	}
@@ -485,7 +495,7 @@ func TestGitDiffSpecialFilesAndConflictFallback(t *testing.T) {
 	}{{"二进制文件", git.FileDiff{Binary: true}, ""}, {"文件过大", git.FileDiff{IsDeferred: true, DeferredPatch: strings.Repeat("x", 3<<20)}, ""}, {"二进制文件", git.FileDiff{}, "a\x00b"}} {
 		t.Run(tc.name+tc.text, func(t *testing.T) {
 			_, _, _, tt := newGitDiffTester(t, tc.file, tc.text)
-			if !tt.HasText(tc.name) {
+			if !hasText(tt, tc.name) {
 				t.Fatalf("缺少 %s", tc.name)
 			}
 		})
@@ -523,16 +533,16 @@ func TestGitDiffRefreshReloadsSameStatus(t *testing.T) {
 }
 
 func TestGitDiffStagedAndNarrowLayout(t *testing.T) {
-	s, ps, f, _ := newGitDiffTester(t, gitDiffFixture(t), "")
-	tt := ui.NewTester(func(c *ui.Context) { renderGitPaneDiff(c, s, "diff-test", ps, "a.go", true, nil) }, 500, 400)
+	s, ps, f := gitDiffTestState(t, gitDiffFixture(t), "")
+	tt := ui.NewTester(func() { renderGitPaneDiff(s, "diff-test", ps, "a.go", true, nil) }, 500, 400)
 	waitFor(t, tt, func() bool {
 		st := gitDiffStateFor(ps)
 		st.mu.Lock()
 		defer st.mu.Unlock()
-		return st.key.staged && !st.loading
+		return st.key.staged && st.view != nil && !st.loading
 	})
 	tt.Frame()
-	node, ok := tt.Access("并排")
+	node, ok := tt.AccessNamed("并排")
 	if !ok || !node.Disabled {
 		t.Fatalf("窄视图并排未禁用: %+v", node)
 	}
@@ -626,11 +636,11 @@ func TestGitConflictAISendsMessage(t *testing.T) {
 func TestGitDiffSelectionEscapePrecedesWindowShortcut(t *testing.T) {
 	s, ps, _, _ := newGitDiffTester(t, gitDiffFixture(t), "")
 	escaped := false
-	tt := ui.NewTester(func(c *ui.Context) {
-		if c.Shortcut(0, ui.KeyEscape) {
+	tt := ui.NewTester(func() {
+		ui.Shortcut(0, ui.KeyEscape, func() {
 			escaped = true
-		}
-		renderGitPaneDiff(c, s, "diff-test", ps, "a.go", false, nil)
+		})
+		renderGitPaneDiff(s, "diff-test", ps, "a.go", false, nil)
 	}, 900, 500)
 	tt.Frame()
 	d := gitDiffStateFor(ps).view
@@ -638,7 +648,7 @@ func TestGitDiffSelectionEscapePrecedesWindowShortcut(t *testing.T) {
 	if !ok {
 		t.Fatal("缺少差异视图")
 	}
-	tt.ClickAt(r.X+Space5, r.Y+float32(d.LineTop(editor.DiffNew, 1))+5)
+	tt.ClickAt(ui.Point{X: r.X + Space5, Y: r.Y + float32(d.LineTop(editor.DiffNew, 1)) + 5})
 	tt.Frame()
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()

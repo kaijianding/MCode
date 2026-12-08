@@ -8,15 +8,11 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-func newUIReview25SettingsTester(t *testing.T, page string, width, height int, setup func(*FakeClient, *chatState, *SettingsState)) (*ui.Tester, *SettingsState) {
+func newUIReview25SettingsTester(t *testing.T, page string, width, height float32, setup func(*FakeClient, *chatState, *SettingsState)) (*ui.Tester, *SettingsState) {
 	t.Helper()
-	previousApply, previousTheme := applyThemeSource, appearanceThemeApplied
-	t.Cleanup(func() {
-		applyThemeSource = previousApply
-		appearanceThemeApplied = previousTheme
-	})
+	previousApply := applyThemeSource
+	t.Cleanup(func() { applyThemeSource = previousApply })
 	applyThemeSource = func(mygo.ThemeSource) {}
-	appearanceThemeApplied = ""
 
 	fc := NewFakeClient()
 	chat := newChatState(fc)
@@ -27,14 +23,14 @@ func newUIReview25SettingsTester(t *testing.T, page string, width, height int, s
 	if setup != nil {
 		setup(fc, chat, st)
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
-		renderSettingsWindow(c, st)
+	tt := ui.NewTester(func() {
+		renderSettingsWindow(st)
 	}, width, height)
 	tt.Frame()
 	return tt, st
 }
 
-func uiReview25AccessOnScreen(t *testing.T, tt *ui.Tester, role ui.Role, name string) ui.AccessInfo {
+func uiReview25AccessOnScreen(t *testing.T, tt *ui.Tester, role ui.AccessRole, name string) ui.AccessInfo {
 	t.Helper()
 	winH := float32(tt.Image().Bounds().Dy())
 	var last ui.AccessInfo
@@ -51,8 +47,18 @@ func uiReview25AccessOnScreen(t *testing.T, tt *ui.Tester, role ui.Role, name st
 		if !ok {
 			t.Fatalf("找不到设置详情列: %v", tt.Texts())
 		}
-		vpTop := max(detail.Y, float32(0))
-		vpBot := min(detail.Y+detail.H, winH)
+		var viewport ui.Rect
+		for _, scroll := range tt.AccessAll() {
+			if scroll.Role == ui.RoleScroll && scroll.Bounds.X <= detail.X && scroll.Bounds.X+scroll.Bounds.W >= detail.X+detail.W {
+				viewport = scroll.Bounds
+				break
+			}
+		}
+		if viewport.H <= 0 {
+			t.Fatal("找不到详情滚动区")
+		}
+		vpTop := max(viewport.Y, float32(0))
+		vpBot := min(viewport.Y+viewport.H, winH)
 		fullyInWindow := !info.Offscreen && info.Bounds.W > 0 && info.Bounds.H > 0 &&
 			info.Bounds.Y >= 0 && info.Bounds.Y+info.Bounds.H <= winH
 		if fullyInWindow && ((info.Bounds.Y > vpTop+0.5 && info.Bounds.Y+info.Bounds.H < vpBot-0.5) || (i > 0 && info.Bounds == prevBounds)) {
@@ -67,8 +73,9 @@ func uiReview25AccessOnScreen(t *testing.T, tt *ui.Tester, role ui.Role, name st
 		var dy float32
 		switch {
 		case info.Offscreen || info.Bounds.W <= 0 || info.Bounds.H <= 0:
-			if info.Bounds.Y >= vpBot {
-				dy = min(info.Bounds.Y-vpMid, maxStep)
+			bounds, found := tt.Find(name)
+			if found && bounds.Y >= vpBot {
+				dy = min(bounds.Y-vpMid, maxStep)
 			} else {
 				dy = -max(vpH*0.5, float32(160))
 			}
@@ -82,7 +89,7 @@ func uiReview25AccessOnScreen(t *testing.T, tt *ui.Tester, role ui.Role, name st
 		}
 		dy *= scale
 		prevDY = dy
-		tt.Scroll(detail.X+detail.W/2, detail.Y+detail.H/2, 0, dy)
+		tt.Scroll(ui.Point{X: viewport.X + viewport.W/2, Y: vpMid}, 0, dy)
 		tt.Frame()
 	}
 	t.Fatalf("滚动后元素仍未完全进入可见区 (role=%v name=%q): %+v", role, name, last)
@@ -187,7 +194,7 @@ func TestUIReview25_SettingsNarrow640_Nowledge(t *testing.T) {
 			{ID: "p2", Name: "LongProjectNameForNarrowWidthCheck", Path: "/repo/long"},
 		}
 	})
-	waitFor(t, tt, func() bool { return tt.HasText("记忆后端") })
+	waitFor(t, tt, func() bool { return hasText(tt, "记忆后端") })
 	assertUIReview25DetailBounds(t, tt, 640, "设置卡片 nowledge.memory")
 
 	projTT, _ := newUIReview25SettingsTester(t, "project", 640, 700, func(fc *FakeClient, chat *chatState, _ *SettingsState) {
@@ -197,7 +204,7 @@ func TestUIReview25_SettingsNarrow640_Nowledge(t *testing.T) {
 			{ID: "p2", Name: "LongProjectNameForNarrowWidthCheck", Path: "/repo/long"},
 		}
 	})
-	waitFor(t, projTT, func() bool { return projTT.HasText("Nowledge 记忆空间") })
+	waitFor(t, projTT, func() bool { return hasText(projTT, "Nowledge 记忆空间") })
 	assertUIReview25DetailBounds(t, projTT, 640, "设置卡片 project.memory")
 }
 
@@ -221,7 +228,7 @@ func TestUIReview25_SettingsNarrow640_GeneralAndAppearanceAndThemesSlider(t *tes
 		t.Cleanup(func() { closeSettingsSheet(st) })
 		waitFor(t, tt, func() bool {
 			_, ok := tt.Find("设置面板 主题")
-			return ok && tt.HasText("侧栏字号")
+			return ok && hasText(tt, "侧栏字号")
 		})
 		assertUIReview25SheetBounds(t, tt, 640, 700, "设置面板 主题")
 	})

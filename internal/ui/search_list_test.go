@@ -4,18 +4,15 @@ import (
 	"image"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 func newSearchListTester(items []searchListItem, propsMod func(*searchListProps)) (*ui.Tester, *searchListState) {
 	st := &searchListState{}
-	var ctx *ui.Context
-	tt := ui.NewTester(func(c *ui.Context) {
-		ctx = c
-		ui.Column(c.Key("search-list-test-wrap")).
-			Width(320).
-			Padding(Space2).
-			Gap(Space1).
+	tt := ui.NewTester(func() {
+		ui.Column().Key("search-list-test-wrap").
+			Style(s.Width(320), s.Padding(Space2), s.Gap(Space1)).
 			Children(func() {
 				p := searchListProps{
 					Key:         "test-search-list",
@@ -24,16 +21,11 @@ func newSearchListTester(items []searchListItem, propsMod func(*searchListProps)
 					Empty:       "无匹配结果",
 					Items:       items,
 					State:       st,
-					Invalidate: func() {
-						if ctx != nil {
-							ctx.Invalidate()
-						}
-					},
 				}
 				if propsMod != nil {
 					propsMod(&p)
 				}
-				searchList(c, p)
+				searchList(p)
 			})
 	}, 400, 500)
 	tt.Frame()
@@ -119,7 +111,7 @@ func TestSearchListCheckedAndTrailing(t *testing.T) {
 		{ID: "i2", Title: "已勾选项", Trailing: "3分钟前", Checked: true},
 		{ID: "i3", Title: "未勾选项", Checked: false},
 	}, nil)
-	if !tt.HasText("3分钟前") {
+	if !hasText(tt, "3分钟前") {
 		t.Fatalf("Trailing 文字「3分钟前」应可见，实际Texts=%v", tt.Texts())
 	}
 	checkedRow, ok := tt.AccessByRole(ui.RoleButton, "已勾选项")
@@ -145,7 +137,7 @@ func TestSearchListEmpty(t *testing.T) {
 	}, nil)
 	tt.Type("不存在")
 	tt.Frame()
-	if !tt.HasText("无匹配结果") {
+	if !hasText(tt, "无匹配结果") {
 		t.Fatalf("无匹配时应显示 Empty 文案「无匹配结果」，实际=%v", tt.Texts())
 	}
 }

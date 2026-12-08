@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/config"
 	"mcode/internal/locale"
@@ -32,19 +33,27 @@ func stewardQuietClockOptions(current string) []string {
 
 // renderStewardQuietClock 渲染安静时段的一个时刻选择框；选到与另一端相同的时刻时不保存，
 // 配置归一化会把首尾相等的时段清空，界面表现为开关自己关掉。
-func renderStewardQuietClock(c *ui.Context, st *SettingsState, key, label, initial, other string, write func(*config.Config, string)) {
-	current := initial
-	sel := ui.Select(c.Key(key), &current, stewardQuietClockOptions(current)).
-		Label(label).Width(settingsFieldNarrowWidth)
-	if !sel.Changed() || current == initial {
-		return
-	}
-	if current == other {
-		st.noteError(locale.T("setPageStewardQuietSameErr"))
-		return
-	}
-	commitSettingsControl(st, func(cfg *config.Config) {
-		write(cfg, current)
+func renderStewardQuietClock(st *SettingsState, key, label, initial, other string, write func(*config.Config, string)) {
+	curSig := ui.NewSignal(initial)
+	ui.Select(curSig, func() []string { return stewardQuietClockOptions(curSig.Get()) }).Key(key).
+		Label(label).Style(s.Width(settingsFieldNarrowWidth))
+	mounted := false
+	ui.Watch(curSig.Get, func(next, _ string) {
+		if !mounted {
+			mounted = true
+			return
+		}
+		if next == initial {
+			return
+		}
+		if next == other {
+			st.noteError(locale.T("setPageStewardQuietSameErr"))
+			curSig.Set(initial)
+			return
+		}
+		commitSettingsControl(st, func(cfg *config.Config) {
+			write(cfg, next)
+		})
 	})
 }
 
@@ -77,6 +86,7 @@ func stewardMainSection() settingsSection {
 				st.cfgMu.Unlock()
 				st.mu.Unlock()
 				st.save()
+				st.publish(settingsDomainCfg, settingsDomainPage)
 				invalidateStewardEnabledState(st.chat)
 			})},
 		// 昵称：允许留空，留空时界面各处都显示默认名「总管」。
@@ -124,138 +134,161 @@ var stewardModelSection = settingsSection{
 			ID:       "row-steward-model",
 			TitleKey: "setPageStewardFrontModel",
 			Aliases:  []string{"总管", "模型", "通用设置"},
-			Control:  custom(renderStewardModelControl),
+			Control:  custom(func(st *SettingsState) { renderStewardModelControl(st) }),
 		},
 		{
 			ID:       "row-steward-task-model",
 			TitleKey: "setPageStewardTaskModel",
 			Aliases:  []string{"总管", "模型", "子任务", "下发", "编排", "配对", "swarm"},
-			Control:  custom(renderStewardTaskModelControl),
+			Control:  custom(func(st *SettingsState) { renderStewardTaskModelControl(st) }),
 		},
 	},
 }
 
 // renderStewardTaskModelControl 画总管下发任务的模型胶囊：选编排配对即任务走编排，选单个模型即不走编排；
 // 选过之后可退回自动。
-func renderStewardTaskModelControl(c *ui.Context, st *SettingsState) {
-	catalog := settingsModelPickerCatalog(st)
-	sel := stewardTaskModelSelection(st.cfg, catalog)
-	pairs := readySwarmPairs(st.cfg, st.cfg.Orchestration.Pairs, catalog.Providers, catalog.Pins)
-	pair, hasPair := stewardTaskPair(st.cfg, pairs)
-	if hasPair {
-		sel = ModelSelection{}
-	}
-	ui.Row(c.Key("wrap-steward-task-model")).
-		AlignItems(ui.Center).
-		Gap(Space1).
-		Children(func() {
-			props := swarmModelCapsuleProps(st, "steward-task-model", "steward-task-model", sel, locale.T("setPageAuto"), locale.T("setPageStewardSelectTaskModel"), func(next ModelSelection) {
-				commitSettingsControl(st, func(cfg *config.Config) {
-					cfg.Orchestration.Steward.TaskProvider = next.Provider
-					cfg.Orchestration.Steward.TaskModel = next.Model
-					cfg.Orchestration.Steward.TaskEffort = next.Effort
-					cfg.Orchestration.Steward.TaskPairID = ""
-				})
-			}, catalog, false)
-			props.Pairs = pairs
-			props.OnApplyPair = func(next SwarmPair) {
-				commitSettingsControl(st, func(cfg *config.Config) {
-					cfg.Orchestration.Steward.TaskProvider = ""
-					cfg.Orchestration.Steward.TaskModel = ""
-					cfg.Orchestration.Steward.TaskEffort = ""
-					cfg.Orchestration.Steward.TaskPairID = next.ID
-				})
-			}
-			if hasPair {
-				props.PairID = pair.ID
-				props.CapsuleLabel = swarmPairTitle(pair, catalog.Providers)
-				props.Tooltip = swarmPairTooltip(pair, "", catalog.Providers)
-			}
-			renderModelPicker(c, catalog.apply(props))
+func renderStewardTaskModelControl(st *SettingsState) {
+	st.bindUI(ui.Current())
+	propsMemo := ui.NewMemoFunc(func() ModelPickerProps {
+		st.domainSignal(settingsDomainSwarm).Get()
+		st.domainSignal(settingsDomainCfg).Get()
+		st.domainSignal(settingsDomainProviders).Get()
+		catalog := settingsModelPickerCatalog(st)
+		sel := stewardTaskModelSelection(st.cfg, catalog)
+		pairs := readySwarmPairs(st.cfg, st.cfg.Orchestration.Pairs, catalog.Providers, catalog.Pins)
+		pair, hasPair := stewardTaskPair(st.cfg, pairs)
+		if hasPair {
+			sel = ModelSelection{}
+		}
+		props := swarmModelCapsuleProps(st, "steward-task-model", "steward-task-model", sel, locale.T("setPageAuto"), locale.T("setPageStewardSelectTaskModel"), func(next ModelSelection) {
+			commitSettingsControl(st, func(cfg *config.Config) {
+				cfg.Orchestration.Steward.TaskProvider = next.Provider
+				cfg.Orchestration.Steward.TaskModel = next.Model
+				cfg.Orchestration.Steward.TaskEffort = next.Effort
+				cfg.Orchestration.Steward.TaskPairID = ""
+			})
+		}, catalog, false)
+		props.Pairs = pairs
+		props.OnApplyPair = func(next SwarmPair) {
+			commitSettingsControl(st, func(cfg *config.Config) {
+				cfg.Orchestration.Steward.TaskProvider = ""
+				cfg.Orchestration.Steward.TaskModel = ""
+				cfg.Orchestration.Steward.TaskEffort = ""
+				cfg.Orchestration.Steward.TaskPairID = next.ID
+			})
+		}
+		if hasPair {
+			props.PairID = pair.ID
+			props.CapsuleLabel = swarmPairTitle(pair, catalog.Providers)
+			props.Tooltip = swarmPairTooltip(pair, "", catalog.Providers)
+		}
+		return catalog.apply(props)
+	}, nil)
 
-			if hasPair || !swarmEmptySelection(sel) {
-				btnClear := ui.ButtonBase(c.Key("btn-steward-task-model-clear")).
+	canClear := func() bool {
+		st.domainSignal(settingsDomainSwarm).Get()
+		st.domainSignal(settingsDomainCfg).Get()
+		st.domainSignal(settingsDomainProviders).Get()
+		catalog := settingsModelPickerCatalog(st)
+		sel := stewardTaskModelSelection(st.cfg, catalog)
+		pairs := readySwarmPairs(st.cfg, st.cfg.Orchestration.Pairs, catalog.Providers, catalog.Pins)
+		_, hasPair := stewardTaskPair(st.cfg, pairs)
+		return hasPair || !swarmEmptySelection(sel)
+	}
+
+	ui.Row().Key("wrap-steward-task-model").
+		Style(s.Align(s.Center), s.Gap(Space1)).
+		Children(func() {
+			renderModelPickerReactive(propsMemo.Peek(), propsMemo)
+			ui.Show(canClear, func() {
+				btnClear := ui.ButtonBase().Key("btn-steward-task-model-clear").
 					Label(locale.T("setPageAuto")).
-					Padding(settingsBadgePadY, Space3).
-					Radius(RadiusSM).
-					Background(ui.Transparent).
-					Cursor(ui.CursorPointer)
-				{
-					scale := motionPressScale(c, btnClear, "button-press-scale", btnClear.Pressed())
-					btnClear.Scale(scale, scale)
-				}
-				if btnClear.Hovered() {
-					btnClear.Background(ThemeHover(c))
-				}
-				focusRing(c, btnClear)
-				if btnClear.Clicked() {
+					Style(
+						s.Padding(settingsBadgePadY, Space3),
+						s.Radius(RadiusSM),
+						s.Background(s.Transparent),
+						s.Hover(s.Background(s.Palette.Text.Alpha(0.08))),
+						s.Pressed(s.Scale(buttonPressScale)),
+						s.Cursor(s.CursorPointer), motionPressScale(false),
+					)
+				focusRing(btnClear)
+				btnClear.OnClick(func() {
 					commitSettingsControl(st, func(cfg *config.Config) {
 						cfg.Orchestration.Steward.TaskProvider = ""
 						cfg.Orchestration.Steward.TaskModel = ""
 						cfg.Orchestration.Steward.TaskEffort = ""
 						cfg.Orchestration.Steward.TaskPairID = ""
 					})
-				}
-				btnClear.Children(func() {
-					ui.Text(c, locale.T("setPageAuto")).
-						FontSize(uiFont(TypeCaption)).
-						TextColor(ThemeSecondaryText(c))
 				})
-			}
+				btnClear.Children(func() {
+					ui.Text(locale.T("setPageAuto")).
+						Style(s.FontSize(uiFontBind(TypeCaption)), s.TextColor(s.Palette.TextMuted))
+				})
+			})
 		})
 }
 
 // renderStewardModelControl 画模型胶囊，以及选过模型后出现的「自动」退回按钮。
-func renderStewardModelControl(c *ui.Context, st *SettingsState) {
-	catalog := frontdeskModelPickerCatalog(settingsModelPickerCatalog(st), st.cfg)
-	sel := stewardModelSelection(st.cfg, catalog)
-	ui.Row(c.Key("wrap-steward-model")).
-		AlignItems(ui.Center).
-		Gap(Space1).
-		Children(func() {
-			renderSwarmModelCapsuleCatalog(c, st, "steward-model", "steward-model", sel, st.stewardAutoLabel(catalog, sel), locale.T("setPageStewardSelectFrontModel"), func(next ModelSelection) {
-				commitSettingsControl(st, func(cfg *config.Config) {
-					cfg.Orchestration.Steward.Provider = next.Provider
-					cfg.Orchestration.Steward.Model = next.Model
-					cfg.Orchestration.Steward.Effort = next.Effort
-				})
-			}, catalog, false)
+func renderStewardModelControl(st *SettingsState) {
+	st.bindUI(ui.Current())
+	propsMemo := ui.NewMemoFunc(func() ModelPickerProps {
+		st.domainSignal(settingsDomainCfg).Get()
+		st.domainSignal(settingsDomainProviders).Get()
+		catalog := frontdeskModelPickerCatalog(settingsModelPickerCatalog(st), st.cfg)
+		sel := stewardModelSelection(st.cfg, catalog)
+		props := swarmModelCapsuleProps(st, "steward-model", "steward-model", sel, st.stewardAutoLabel(catalog, sel), locale.T("setPageStewardSelectFrontModel"), func(next ModelSelection) {
+			commitSettingsControl(st, func(cfg *config.Config) {
+				cfg.Orchestration.Steward.Provider = next.Provider
+				cfg.Orchestration.Steward.Model = next.Model
+				cfg.Orchestration.Steward.Effort = next.Effort
+			})
+		}, catalog, false)
+		return catalog.apply(props)
+	}, nil)
 
+	canClear := func() bool {
+		st.domainSignal(settingsDomainCfg).Get()
+		st.domainSignal(settingsDomainProviders).Get()
+		catalog := frontdeskModelPickerCatalog(settingsModelPickerCatalog(st), st.cfg)
+		sel := stewardModelSelection(st.cfg, catalog)
+		return !swarmEmptySelection(sel)
+	}
+
+	ui.Row().Key("wrap-steward-model").
+		Style(s.Align(s.Center), s.Gap(Space1)).
+		Children(func() {
+			renderModelPickerReactive(propsMemo.Peek(), propsMemo)
 			// 选过模型后可以退回自动选择。
-			if !swarmEmptySelection(sel) {
-				btnClear := ui.ButtonBase(c.Key("btn-steward-model-clear")).
+			ui.Show(canClear, func() {
+				btnClear := ui.ButtonBase().Key("btn-steward-model-clear").
 					Label(locale.T("setPageAuto")).
-					Padding(settingsBadgePadY, Space3).
-					Radius(RadiusSM).
-					Background(ui.Transparent).
-					Cursor(ui.CursorPointer)
-				{
-					scale := motionPressScale(c, btnClear, "button-press-scale", btnClear.Pressed())
-					btnClear.Scale(scale, scale)
-				}
-				if btnClear.Hovered() {
-					btnClear.Background(ThemeHover(c))
-				}
-				focusRing(c, btnClear)
-				if btnClear.Clicked() {
+					Style(
+						s.Padding(settingsBadgePadY, Space3),
+						s.Radius(RadiusSM),
+						s.Background(s.Transparent),
+						s.Hover(s.Background(s.Palette.Text.Alpha(0.08))),
+						s.Pressed(s.Scale(buttonPressScale)),
+						s.Cursor(s.CursorPointer), motionPressScale(false),
+					)
+				focusRing(btnClear)
+				btnClear.OnClick(func() {
 					commitSettingsControl(st, func(cfg *config.Config) {
 						cfg.Orchestration.Steward.Provider = ""
 						cfg.Orchestration.Steward.Model = ""
 						cfg.Orchestration.Steward.Effort = ""
 					})
-				}
-				btnClear.Children(func() {
-					ui.Text(c, locale.T("setPageAuto")).
-						FontSize(uiFont(TypeCaption)).
-						TextColor(ThemeSecondaryText(c))
 				})
-			}
+				btnClear.Children(func() {
+					ui.Text(locale.T("setPageAuto")).
+						Style(s.FontSize(uiFontBind(TypeCaption)), s.TextColor(s.Palette.TextMuted))
+				})
+			})
 		})
 }
 
 // stewardQuietSection 在启用安静时段后显示具体时间范围。
 var stewardQuietSection = settingsSection{ID: "sec-steward-quiet", Title: "值守与安静时段", TitleKey: "setPageStewardSecQuiet", Visible: stewardEnabled, Rows: []setting{
-	{ID: "row-steward-no-progress", TitleKey: "setPageStewardNoProgress", Aliases: []string{"看门狗", "watchdog", "卡住", "无进展"}, Control: custom(renderStewardNoProgress)},
+	{ID: "row-steward-no-progress", TitleKey: "setPageStewardNoProgress", Aliases: []string{"看门狗", "watchdog", "卡住", "无进展"}, Control: custom(func(st *SettingsState) { renderStewardNoProgress(st) })},
 	{
 		ID:       "row-steward-quiet-enabled",
 		TitleKey: "setPageStewardQuietEnabled",
@@ -263,34 +296,44 @@ var stewardQuietSection = settingsSection{ID: "sec-steward-quiet", Title: "值�
 		Control: toggleFunc(
 			func(st *SettingsState) (bool, bool) { return stewardQuietOn(st), false },
 			func(st *SettingsState, on bool) {
-				st.mu.Lock()
-				st.cfgMu.Lock()
-				if on {
-					st.cfg.Orchestration.Steward.QuietStart = stewardQuietDefaultStart
-					st.cfg.Orchestration.Steward.QuietEnd = stewardQuietDefaultEnd
-				} else {
-					st.cfg.Orchestration.Steward.QuietStart = ""
-					st.cfg.Orchestration.Steward.QuietEnd = ""
-				}
-				st.cfgMu.Unlock()
-				st.mu.Unlock()
-				st.save()
+				commitSettingsControl(st, func(cfg *config.Config) {
+					if on {
+						cfg.Orchestration.Steward.QuietStart = stewardQuietDefaultStart
+						cfg.Orchestration.Steward.QuietEnd = stewardQuietDefaultEnd
+					} else {
+						cfg.Orchestration.Steward.QuietStart = ""
+						cfg.Orchestration.Steward.QuietEnd = ""
+					}
+				})
 			})},
 	{ID: "row-steward-quiet-range", TitleKey: "setPageStewardQuietRange",
 		Aliases: []string{"总管", "免打扰", "本地时间", "午夜"},
 		Visible: func(st *SettingsState) bool { return st == nil || stewardQuietOn(st) },
-		Control: custom(renderStewardQuietRange)},
+		Control: custom(func(st *SettingsState) { renderStewardQuietRange(st) })},
 }}
 
-func renderStewardNoProgress(c *ui.Context, st *SettingsState) {
-	minutes := st.cfg.Orchestration.Steward.NoProgressMinutes
+func renderStewardNoProgress(st *SettingsState) {
+	type progressSetting struct {
+		minutes int
+		off     bool
+	}
+	ui.DynamicOn(func() progressSetting {
+		st.domainSignal(settingsDomainCfg).Get()
+		cfg := st.cfg.Orchestration.Steward
+		return progressSetting{cfg.NoProgressMinutes, cfg.NoProgressOff}
+	}, func(value progressSetting) {
+		renderStewardNoProgressSelect(st, value.minutes, value.off)
+	})
+}
+
+func renderStewardNoProgressSelect(st *SettingsState, minutes int, off bool) {
 	if minutes <= 0 {
 		minutes = config.DefaultNoProgressMinutes
 	}
 	offLabel := locale.T("setPageOff")
 	minuteLabel := locale.T("setPageMinutesCount", "count", minutes)
 	current := minuteLabel
-	if st.cfg.Orchestration.Steward.NoProgressOff {
+	if off {
 		current = offLabel
 	}
 	options := []string{
@@ -304,50 +347,56 @@ func renderStewardNoProgress(c *ui.Context, st *SettingsState) {
 	if !slices.Contains(options, minuteLabel) {
 		options = append(options, minuteLabel)
 	}
-	old := current
-	pick := ui.Select(c.Key("row-steward-no-progress-select"), &current, options).
-		Label(locale.T("setPageStewardNoProgress")).MinWidth(settingsFieldNarrowWidth).MaxWidth(160)
-	if !pick.Changed() && current == old {
-		return
-	}
-	if current == offLabel {
-		commitSettingsControl(st, func(cfg *config.Config) {
-			cfg.Orchestration.Steward.NoProgressOff = true
-		})
-	} else {
-		var n int
-		if _, err := fmt.Sscanf(current, "%d", &n); err == nil && n > 0 {
-			commitSettingsControl(st, func(cfg *config.Config) {
-				cfg.Orchestration.Steward.NoProgressOff = false
-				cfg.Orchestration.Steward.NoProgressMinutes = n
-			})
+	curSig := ui.NewSignal(current)
+	ui.Select(curSig, options).Key("row-steward-no-progress-select").
+		Label(locale.T("setPageStewardNoProgress")).Style(s.MinWidth(settingsFieldNarrowWidth), s.MaxWidth(160))
+	mounted := false
+	ui.Watch(curSig.Get, func(next, _ string) {
+		if !mounted {
+			mounted = true
+			return
 		}
-	}
+		if next == current {
+			return
+		}
+		if next == offLabel {
+			commitSettingsControl(st, func(cfg *config.Config) {
+				cfg.Orchestration.Steward.NoProgressOff = true
+			})
+		} else {
+			var n int
+			if _, err := fmt.Sscanf(next, "%d", &n); err == nil && n > 0 {
+				commitSettingsControl(st, func(cfg *config.Config) {
+					cfg.Orchestration.Steward.NoProgressOff = false
+					cfg.Orchestration.Steward.NoProgressMinutes = n
+				})
+			}
+		}
+	})
 }
 
 // renderStewardQuietRange 画安静时段的起止时刻。
-func renderStewardQuietRange(c *ui.Context, st *SettingsState) {
+func renderStewardQuietRange(st *SettingsState) {
 	st.mu.Lock()
 	st.cfgMu.Lock()
 	quietStart := st.cfg.Orchestration.Steward.QuietStart
 	quietEnd := st.cfg.Orchestration.Steward.QuietEnd
 	st.cfgMu.Unlock()
 	st.mu.Unlock()
-	ui.Row(c.Key("wrap-steward-quiet-range")).
-		Gap(Space3).
-		AlignItems(ui.Center).
+	ui.Row().Key("wrap-steward-quiet-range").
+		Style(s.Gap(Space3), s.Align(s.Center)).
 		Children(func() {
-			renderStewardQuietClock(c, st, "sel-steward-quiet-start", locale.T("setPageStewardQuietStart"), quietStart, quietEnd, func(cfg *config.Config, v string) {
+			renderStewardQuietClock(st, "sel-steward-quiet-start", locale.T("setPageStewardQuietStart"), quietStart, quietEnd, func(cfg *config.Config, v string) {
 				cfg.Orchestration.Steward.QuietStart = v
 			})
-			ui.Text(c, locale.T("setPageStewardQuietTo")).FontSize(uiFont(TypeFootnote)).TextColor(ThemeSecondaryText(c))
-			renderStewardQuietClock(c, st, "sel-steward-quiet-end", locale.T("setPageStewardQuietEnd"), quietEnd, quietStart, func(cfg *config.Config, v string) {
+			ui.Text(locale.T("setPageStewardQuietTo")).Style(s.FontSize(uiFontBind(TypeFootnote)), s.TextColor(s.Palette.TextMuted))
+			renderStewardQuietClock(st, "sel-steward-quiet-end", locale.T("setPageStewardQuietEnd"), quietEnd, quietStart, func(cfg *config.Config, v string) {
 				cfg.Orchestration.Steward.QuietEnd = v
 			})
 		})
 }
 
 // renderPageSteward 渲染总管页；渲染器只认页面树，保留此入口给既有调用方。
-func renderPageSteward(c *ui.Context, st *SettingsState) {
-	renderSettingsTreePage(c, st, pageSteward)
+func renderPageSteward(st *SettingsState) {
+	renderSettingsTreePage(st, pageSteward)
 }

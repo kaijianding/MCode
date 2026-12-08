@@ -107,7 +107,7 @@ func newStewardBoardTester(t *testing.T, width int, selected string, tasks []Kan
 	}
 	s.mu.Unlock()
 	t.Cleanup(s.close)
-	tt := ui.NewTesterWith(func(c *ui.Context) { renderChat(c, s) }, width, 700, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	tt := ui.NewTesterWith(func() { renderChat(s) }, float32(width), 700, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 	return tt, s, fake
 }
 
@@ -164,6 +164,7 @@ func TestStewardBoardExpiredDoneDoesNotRender(t *testing.T) {
 }
 
 func TestStewardBoardClickTask(t *testing.T) {
+	setAppReduceMotion(t, true)
 	task := KanbanTask{ID: "task", ThreadID: "worker", Title: "测试任务", Origin: "owner", Status: "todo"}
 	tt, s, _ := newStewardBoardTester(t, 1100, "steward", []KanbanTask{task})
 	waitFor(t, tt, func() bool { _, ok := tt.Find("测试任务"); return ok })
@@ -187,7 +188,7 @@ func TestStewardBoardClickTask(t *testing.T) {
 		t.Fatal("应渲染 kanban-task-detail")
 	}
 	for _, want := range []string{"结果", "改动", "会话", "打开会话"} {
-		if !tt.HasText(want) {
+		if !hasText(tt, want) {
 			t.Fatalf("详情抽屉缺少 %q: %v", want, tt.Texts())
 		}
 	}
@@ -215,6 +216,7 @@ func TestStewardBoardStopsWatchOnLeaving(t *testing.T) {
 	s.mu.Lock()
 	s.selectedThreadID = "other"
 	s.mu.Unlock()
+	s.publishSelection()
 	tt.Frame()
 	s.mu.Lock()
 	active, stop, tasks := s.stewardBoard.active, s.stewardBoard.stop, s.stewardBoard.tasks
@@ -239,12 +241,13 @@ func TestUIReview12_BadgeHidesZeroWhenOnlyDone(t *testing.T) {
 	if _, ok := tt.Find("总管任务 0"); ok {
 		t.Fatal("只剩已完成任务时徽标标签不应出现 0")
 	}
-	if tt.HasText("0") {
+	if hasText(tt, "0") {
 		t.Fatalf("只剩已完成任务时徽标不应显示数字 0: %v", tt.Texts())
 	}
 }
 
 func TestUIReview12_BadgePopoverClickCloses(t *testing.T) {
+	setAppReduceMotion(t, true)
 	task := KanbanTask{ID: "t1", ThreadID: "worker", Title: "浮层任务", Origin: "owner", Status: "todo"}
 	tt, s, _ := newStewardBoardTester(t, 700, "steward", []KanbanTask{task})
 	waitFor(t, tt, func() bool { _, ok := tt.Find("总管任务 1"); return ok })
@@ -328,20 +331,20 @@ func TestUIReview12_DoneUnfoldAnimationSettles(t *testing.T) {
 	s.stewardBoard.rev = 1
 	s.mu.Unlock()
 
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		renderStewardBoard(c, s, s.stewardBoardGroupsCached())
+	tt := ui.NewTesterWith(func() {
+		renderStewardBoard(s, s.stewardBoardGroupsCached())
 	}, 300, 500, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: false}})
 	for i := 0; i < 30; i++ {
 		tt.Advance(16 * time.Millisecond)
 		tt.Frame()
 	}
-	if tt.FramePending() {
+	if tt.FrameRequested() {
 		t.Fatal("初始静止状态下不应有未结束动画")
 	}
-	if acc, ok := tt.Access("已完成"); !ok || acc.Expanded {
+	if acc, ok := tt.AccessNamed("已完成"); !ok || acc.Expanded {
 		t.Fatalf("初始折叠头应为未展开态: ok=%v, acc=%+v", ok, acc)
 	}
-	if tt.HasText("已完成任务") {
+	if hasText(tt, "已完成任务") {
 		t.Fatal("未展开时不应显示已完成任务")
 	}
 
@@ -351,20 +354,20 @@ func TestUIReview12_DoneUnfoldAnimationSettles(t *testing.T) {
 	if !s.stewardBoard.doneOpen {
 		t.Fatal("点击折叠头后 doneOpen 应为 true")
 	}
-	if acc, ok := tt.Access("已完成"); !ok || !acc.Expanded {
+	if acc, ok := tt.AccessNamed("已完成"); !ok || !acc.Expanded {
 		t.Fatalf("展开后无障碍状态应标出 Expanded: ok=%v, acc=%+v", ok, acc)
 	}
-	if !tt.FramePending() {
+	if !tt.FrameRequested() {
 		t.Fatal("非 ReduceMotion 下点击展开应启动动画")
 	}
 	for i := 0; i < 30; i++ {
 		tt.Advance(16 * time.Millisecond)
 		tt.Frame()
 	}
-	if tt.FramePending() {
+	if tt.FrameRequested() {
 		t.Fatal("「已完成」展开动画推进时钟到结束后不应再请求下一帧")
 	}
-	if !tt.HasText("已完成任务") {
+	if !hasText(tt, "已完成任务") {
 		t.Fatalf("展开动画完成后应显示已完成任务: %v", tt.Texts())
 	}
 }

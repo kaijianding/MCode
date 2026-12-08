@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 	"mcode/internal/git"
@@ -20,10 +21,9 @@ func TestGitDiffHunkKeys(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, ps, f, tt := newGitDiffTester(t, files[0], "")
-	if err := tt.Click("文件差异"); err != nil {
-		t.Fatal(err)
-	}
 	st := gitDiffStateFor(ps)
+	st.view.Focus()
+	tt.Frame()
 	tt.Key(0, ui.KeyK)
 	tt.Frame()
 	if st.currentHunk != 0 {
@@ -99,11 +99,11 @@ func TestGitDiffKeysDoNotInterruptTextInput(t *testing.T) {
 		t.Fatal(err)
 	}
 	s, ps, f, _ := newGitDiffTester(t, files[0], "")
-	var value string
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Children(func() {
-			TextField(c, TextFieldProps{Key: "input", Label: "输入", Value: &value})
-			renderGitPaneDiff(c, s, "diff-test", ps, "a.go", false, nil)
+	value := ui.NewSignal("")
+	tt := ui.NewTester(func() {
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			TextField(TextFieldProps{Key: "input", Label: "输入", Value: value})
+			renderGitPaneDiff(s, "diff-test", ps, "a.go", false, nil)
 		})
 	}, 900, 500)
 	tt.Frame()

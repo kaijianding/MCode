@@ -52,12 +52,12 @@ func TestReviewCardsFetchEachBodyOnceAtListedHead(t *testing.T) {
 		setReviewCardOpenLocked(dp, file.Path, true)
 	}
 	diffPanelMu.Unlock()
-	tt := ui.NewTester(func(c *ui.Context) { renderReviewPanel(c, s, dp) }, 800, 2400)
+	tt := ui.NewTester(func() { renderReviewPanel(s, dp) }, 800, 2400)
 	calls := func() (n int) {
 		client.atMu.Lock()
 		defer client.atMu.Unlock()
 		for path, heads := range client.heads {
-			if len(heads) > 2 || slices.ContainsFunc(heads, func(h string) bool { return h != "head" }) {
+			if len(heads) != 1 || slices.ContainsFunc(heads, func(h string) bool { return h != "head" }) {
 				t.Fatalf("%s 取数 %v", path, heads)
 			}
 			n += len(heads)
@@ -71,10 +71,11 @@ func TestReviewCardsFetchEachBodyOnceAtListedHead(t *testing.T) {
 			time.Sleep(time.Millisecond)
 		}
 	}
+	waitFor(t, tt, func() bool { return calls() > reviewDiffCacheLimit })
 	settle()
 	before := calls()
 	settle()
-	if before == 0 || calls() != before {
+	if before <= reviewDiffCacheLimit || calls() != before {
 		t.Fatalf("正文取数没有停下：%d -> %d", before, calls())
 	}
 }
@@ -100,7 +101,15 @@ func TestReviewCardsCollapsedByDefault(t *testing.T) {
 		client.SetReviewSnapshot("t1", "turn", "turn-1", path, full)
 	}
 	dp := getDiffPanelState(s)
-	tt := ui.NewTester(func(c *ui.Context) { renderReviewPanel(c, s, dp) }, 800, 600)
+	tt := ui.NewTester(func() { renderReviewPanel(s, dp) }, 800, 600)
+	bodyVisible := func() bool {
+		for _, field := range tt.AccessAll() {
+			if field.Role == ui.RoleTextField && field.ReadOnly && !field.Offscreen && strings.Contains(field.Value, body["a.go"]) {
+				return true
+			}
+		}
+		return false
+	}
 	reads := func() (total int, paths map[string]int) {
 		client.atMu.Lock()
 		defer client.atMu.Unlock()
@@ -111,7 +120,7 @@ func TestReviewCardsCollapsedByDefault(t *testing.T) {
 		}
 		return total, paths
 	}
-	waitFor(t, tt, func() bool { return tt.HasText("a.go") && tt.HasText("b.go") && tt.HasText("c.go") })
+	waitFor(t, tt, func() bool { return hasText(tt, "a.go") && hasText(tt, "b.go") && hasText(tt, "c.go") })
 	for range 10 {
 		tt.Advance(20 * time.Millisecond)
 		tt.Frame()
@@ -132,7 +141,7 @@ func TestReviewCardsCollapsedByDefault(t *testing.T) {
 	})
 	tt.Advance(DurSlow)
 	tt.Frame()
-	if !tt.HasText("新文本") {
+	if !bodyVisible() {
 		t.Fatal("展开后没有渲染 diff 正文")
 	}
 	total, paths := reads()
@@ -142,7 +151,7 @@ func TestReviewCardsCollapsedByDefault(t *testing.T) {
 	clickText(t, tt, "a.go")
 	tt.Advance(DurSlow)
 	tt.Frame()
-	if tt.HasText("新文本") {
+	if bodyVisible() {
 		t.Fatal("再次点击文件头应收起正文")
 	}
 	if total, paths := reads(); total != 1 || paths["a.go"] != 1 {
@@ -152,7 +161,7 @@ func TestReviewCardsCollapsedByDefault(t *testing.T) {
 	tt.Key(0, ui.KeyEnter)
 	tt.Advance(DurSlow)
 	tt.Frame()
-	if !tt.HasText("新文本") {
+	if !bodyVisible() {
 		t.Fatal("Enter 应展开当前文件")
 	}
 	if total, paths := reads(); total != 1 || paths["a.go"] != 1 {
@@ -161,21 +170,39 @@ func TestReviewCardsCollapsedByDefault(t *testing.T) {
 	tt.Key(0, ui.KeyEnter)
 	tt.Advance(DurSlow)
 	tt.Frame()
-	if tt.HasText("新文本") {
+	if bodyVisible() {
 		t.Fatal("再次 Enter 应收起当前文件")
 	}
 	tt.Advance(DurSlow)
 	tt.Frame()
-	if tt.FramePending() {
+	if tt.FrameRequested() {
 		t.Fatal("开合动画结束后仍在请求下一帧")
 	}
+}
+
+type reviewUncommittedFakeClient struct {
+	*gitChangesFakeClient
+	snapshotReady <-chan struct{}
+}
+
+func (f *reviewUncommittedFakeClient) ReviewGet(ctx context.Context, tid, scope, turn, path string) (ReviewSnapshot, error) {
+	if scope == "uncommitted" {
+		select {
+		case <-f.snapshotReady:
+		case <-ctx.Done():
+			return ReviewSnapshot{}, ctx.Err()
+		}
+	}
+	return f.gitChangesFakeClient.ReviewGet(ctx, tid, scope, turn, path)
 }
 
 func reviewUncommittedTester(t *testing.T) (*chatState, *gitChangesFakeClient, *diffPanelState, *ui.Tester) {
 	t.Helper()
 	s, ps, base := gitPaneTestState(t)
 	client := &gitChangesFakeClient{gitPaneFakeClient: base}
-	s.client = client
+	snapshot, releaseSnapshot := context.WithCancel(t.Context())
+	defer releaseSnapshot()
+	s.client = &reviewUncommittedFakeClient{gitChangesFakeClient: client, snapshotReady: snapshot.Done()}
 	root := t.TempDir()
 	entries := []git.StatusEntry{{Path: "a.go", Index: ' ', Worktree: 'M'}}
 	base.state, base.entries = GitState{WorkDir: root}, entries
@@ -183,8 +210,16 @@ func reviewUncommittedTester(t *testing.T) (*chatState, *gitChangesFakeClient, *
 	client.SetReviewSnapshot("git-test", "uncommitted", "", "", ReviewSnapshot{Scope: "uncommitted", HeadRevision: "head", Files: []ReviewFile{{Path: "a.go", Status: "M", Additions: 1, Deletions: 1}}})
 	dp := getDiffPanelState(s)
 	dp.scope = "all"
-	tt := ui.NewTester(func(c *ui.Context) { renderReviewPanel(c, s, dp) }, 800, 600)
-	waitFor(t, tt, func() bool { return tt.HasText("提交信息") })
+	tt := ui.NewTester(func() { renderReviewPanel(s, dp) }, 800, 600)
+	waitFor(t, tt, func() bool { return hasText(tt, "提交信息") })
+	if _, ok := tt.Find("暂存"); ok {
+		t.Fatal("快照返回前不应显示暂存按钮")
+	}
+	releaseSnapshot()
+	waitFor(t, tt, func() bool {
+		_, ok := tt.Find("暂存")
+		return ok
+	})
 	return s, client, dp, tt
 }
 
@@ -208,10 +243,10 @@ func TestReviewUncommittedStageBox(t *testing.T) {
 // 文件快捷键挂在整个面板上，提交框获得焦点时 j、v、空格必须进入输入框。
 func TestReviewShortcutsDoNotStealCommitInput(t *testing.T) {
 	s, client, dp, tt := reviewUncommittedTester(t)
-	if err := tt.Click("提交信息"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
+	// 提交卡片入场时标签已经存在，但输入框还未必能获得焦点。
+	waitFor(t, tt, func() bool {
+		return tt.Click("提交信息") == nil && tt.Focused("提交信息")
+	})
 	tt.Type("j v")
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
@@ -238,17 +273,18 @@ func TestGitPaneShowsHistoryOnly(t *testing.T) {
 	ps.state = client.state
 	ps.visible = true
 	ps.mu.Unlock()
-	tt := ui.NewTester(func(c *ui.Context) { renderGitPane(c, s) }, 480, 400)
+	tt := ui.NewTester(func() { renderGitPane(s) }, 480, 400)
 	tt.Frame()
-	if tt.HasText("提交信息") {
+	if hasText(tt, "提交信息") {
 		t.Fatal("工作区干净时 Git 标签不应显示提交框")
 	}
 	client.entries = []git.StatusEntry{{Path: "a.go", Worktree: 'M'}}
 	ps.mu.Lock()
 	ps.entries = client.entries
 	ps.mu.Unlock()
+	invalidateGitPane(ps)
 	tt.Frame()
-	if !tt.HasText("提交信息") {
+	if !hasText(tt, "提交信息") {
 		t.Fatal("工作区有改动时全部范围应显示提交框")
 	}
 }

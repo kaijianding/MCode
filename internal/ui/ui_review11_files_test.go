@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -56,9 +57,9 @@ func TestUIReview11LoadURLErrorResetsLoading(t *testing.T) {
 	}
 
 	inspectorSelect(s, sidePanePreviewID, false)
-	tester := ui.NewTester(func(c *ui.Context) {
-		s.setUIServices(c.Services())
-		renderPreviewPanel(c, s)
+	tester := ui.NewTester(func() {
+		s.bindUIContext(ui.Current())
+		renderPreviewPanel(s)
 	}, 800, 600)
 	tester.Frame()
 
@@ -101,16 +102,16 @@ func TestUIReview11ConsoleBadgeWithoutErrors(t *testing.T) {
 	previewMu.Unlock()
 
 	inspectorSelect(s, sidePanePreviewID, false)
-	tester := ui.NewTester(func(c *ui.Context) {
-		s.setUIServices(c.Services())
-		renderPreviewPanel(c, s)
+	tester := ui.NewTester(func() {
+		s.bindUIContext(ui.Current())
+		renderPreviewPanel(s)
 	}, 800, 600)
 	tester.Frame()
 
 	if _, ok := tester.Find("控制台"); !ok {
 		t.Fatal("只有 warn 日志时控制台按钮不存在")
 	}
-	if tester.HasText("0") {
+	if hasText(tester, "0") {
 		t.Fatal("无 error 日志时控制台按钮不应显示 0")
 	}
 
@@ -144,7 +145,7 @@ func TestUIReview11ConsoleBadgeWithoutErrors(t *testing.T) {
 func TestUIReview11WatchTickIdleNoChange(t *testing.T) {
 	client := newWatchTestClient(treeTestBase())
 	s, tt := openFileTreeWatchForTest(t, client)
-	waitFor(t, tt, func() bool { return tt.HasText("a.txt") })
+	waitFor(t, tt, func() bool { return hasText(tt, "a.txt") })
 	waitFor(t, tt, func() bool { return client.generationCalls("t1") >= 1 })
 
 	st := getFileManagerState(s)
@@ -203,13 +204,13 @@ func TestUIReview11ChangedRowsCached(t *testing.T) {
 		fileManagerMu.Unlock()
 		t.Fatalf("首次构建计数 = %d，期望 %d", got, before+1)
 	}
-	if len(roots1) != 2 || !tree.changedOutline.Open.Has("sub") {
+	if len(roots1) != 2 || !tree.changedOpen.PeekHas("sub") {
 		fileManagerMu.Unlock()
-		t.Fatalf("首次构建结果或默认展开异常：roots=%v openSub=%v", roots1, tree.changedOutline.Open.Has("sub"))
+		t.Fatalf("首次构建结果或默认展开异常：roots=%v openSub=%v", roots1, tree.changedOpen.PeekHas("sub"))
 	}
 
 	// 用户手动收起目录后，git 未变化时的重复调用不重建且保持收起。
-	tree.changedOutline.Open.Remove("sub")
+	tree.changedOpen.Delete("sub")
 	for range 5 {
 		fileTreeChangedRowsLocked(tree)
 	}
@@ -217,7 +218,7 @@ func TestUIReview11ChangedRowsCached(t *testing.T) {
 		fileManagerMu.Unlock()
 		t.Fatalf("git 未变化时不应重建，计数 = %d，期望 %d", got, before+1)
 	}
-	if tree.changedOutline.Open.Has("sub") {
+	if tree.changedOpen.PeekHas("sub") {
 		fileManagerMu.Unlock()
 		t.Fatal("缓存命中时不应覆盖用户收起的目录")
 	}
@@ -230,7 +231,7 @@ func TestUIReview11ChangedRowsCached(t *testing.T) {
 	})
 	fileTreeChangedRowsLocked(tree)
 	after := fileTreeChangedRowsBuilds.Load()
-	openSub := tree.changedOutline.Open.Has("sub")
+	openSub := tree.changedOpen.PeekHas("sub")
 	fileManagerMu.Unlock()
 	if after != before+2 {
 		t.Fatalf("git 变化后构建计数 = %d，期望 %d", after, before+2)
@@ -242,13 +243,13 @@ func TestUIReview11ChangedRowsCached(t *testing.T) {
 
 func TestUIReview11TreeEnterOpensFile(t *testing.T) {
 	s, tt := openFileTreeForTest(t, treeTestBase())
-	waitFor(t, tt, func() bool { return tt.HasText("a.txt") && tt.HasText("sub") })
+	waitFor(t, tt, func() bool { return hasText(tt, "a.txt") && hasText(tt, "sub") })
 
 	// 点击目录 sub 让树获得焦点并展开，再按 Enter 应切换收起/展开。
 	if err := tt.Click("sub"); err != nil {
 		t.Fatalf("click sub failed: %v", err)
 	}
-	waitFor(t, tt, func() bool { return tt.HasText("b.go") })
+	waitFor(t, tt, func() bool { return hasText(tt, "b.go") })
 	if !treeOpenDirForTest(s, "sub") {
 		t.Fatal("点击目录后应处于展开状态")
 	}
@@ -260,7 +261,7 @@ func TestUIReview11TreeEnterOpensFile(t *testing.T) {
 	}
 
 	tt.Key(0, ui.KeyEnter)
-	waitFor(t, tt, func() bool { return tt.HasText("b.go") })
+	waitFor(t, tt, func() bool { return hasText(tt, "b.go") })
 
 	// 收起 sub 后下移选中 a.txt，按 Enter 打开该文件。
 	tt.Key(0, ui.KeyEnter)
@@ -272,45 +273,43 @@ func TestUIReview11TreeEnterOpensFile(t *testing.T) {
 }
 
 func TestUIReview11RootFileHeaderHidesPath(t *testing.T) {
-	s := &chatState{}
+	s := newChatState(NewFakeClient())
 	defer inspectorDisposeAllSessions(s)
-	tester := ui.NewTester(func(c *ui.Context) {
-		renderFileManagerPanes(c, s, fileManagerPanelSnapshot{
-			tabs:   []fileManagerTabSnapshot{{path: "README.md", kind: "text", content: "body", mdPreview: true}},
-			active: "README.md",
-		}, true)
-	}, 480, 160)
+	t.Cleanup(s.close)
+	s.selectedThreadID = "t1"
+	files := getFileManagerState(s)
+	root := &fileManagerTab{path: "README.md", kind: "text", fileErr: "root preview"}
+	sub := &fileManagerTab{path: "docs/README.md", kind: "text", fileErr: "subdirectory preview"}
+	files.tabs = []*fileManagerTab{root}
+	files.active = root.path
+	tester := ui.NewTester(func() {
+		s.bindUIContext(ui.Current())
+		renderFileManagerPanes(s, fileManagerPanelSnapshot{}, true)
+	}, 680, 200)
 	tester.Frame()
 
-	if tester.HasText("README.md") {
+	if hasText(tester, "README.md") || !hasText(tester, "root preview") {
 		t.Fatalf("未拆分时窗格顶部不应显示文件头或路径条，Texts=%v", tester.Texts())
 	}
 
-	testerSub := ui.NewTester(func(c *ui.Context) {
-		renderFileManagerContent(c, s, fileManagerPanelSnapshot{
-			tabs:   []fileManagerTabSnapshot{{path: "docs/README.md", kind: "text", content: "body", mdPreview: true}},
-			active: "docs/README.md",
-		}, false, false)
-	}, 480, 160)
-	testerSub.Frame()
-	if testerSub.HasText("docs/README.md") {
-		t.Fatalf("未拆分时不应显示路径副标题，Texts=%v", testerSub.Texts())
+	fileManagerMu.Lock()
+	files.tabs = append(files.tabs, sub)
+	files.active = sub.path
+	fileManagerMu.Unlock()
+	fileManagerTabsChanged(s)
+	tester.Frame()
+	if hasText(tester, "docs/README.md") || !hasText(tester, "subdirectory preview") {
+		t.Fatalf("未拆分时应显示正文且不显示路径副标题，Texts=%v", tester.Texts())
 	}
 
-	testerSplit := ui.NewTester(func(c *ui.Context) {
-		renderFileManagerContent(c, s, fileManagerPanelSnapshot{
-			tabs: []fileManagerTabSnapshot{
-				{path: "README.md", kind: "text", content: "root", mdPreview: true},
-				{path: "docs/README.md", kind: "text", content: "sub", mdPreview: true},
-			},
-			active:      "docs/README.md",
-			splitAnchor: "README.md",
-			splitSide:   "docs/README.md",
-		}, false, false)
-	}, 680, 200)
-	testerSplit.Frame()
-	if !testerSplit.HasText("docs/README.md") {
-		t.Fatalf("拆分双栏时窗格路径条应显示相对路径，Texts=%v", testerSplit.Texts())
+	fileManagerMu.Lock()
+	files.splitAnchor = root.path
+	files.splitSide = sub.path
+	fileManagerMu.Unlock()
+	fileManagerTabsChanged(s)
+	tester.Frame()
+	if !hasText(tester, "docs/README.md") {
+		t.Fatalf("拆分双栏时窗格路径条应显示相对路径，Texts=%v", tester.Texts())
 	}
 }
 
@@ -319,9 +318,9 @@ func TestUIReview11TruncatedRowTooltip(t *testing.T) {
 	defer inspectorDisposeAllSessions(s)
 	longName := "very_long_component_filename_that_must_truncate_in_narrow_sidebar.tsx"
 	entry := FileEntry{Name: longName, Path: "src/components/" + longName}
-	tester := ui.NewTester(func(c *ui.Context) {
-		ui.Box(c).Width(120).Children(func() {
-			renderFileManagerRow(c, s, fileManagerRowProps{
+	tester := ui.NewTester(func() {
+		ui.Box().Style(style.Width(120)).Children(func() {
+			renderFileManagerRow(s, fileManagerRowProps{
 				key:   "trunc-row",
 				icon:  IconFile(),
 				name:  entry.Name,
@@ -333,7 +332,7 @@ func TestUIReview11TruncatedRowTooltip(t *testing.T) {
 	tester.Frame()
 	tester.Frame()
 
-	info, ok := tester.Access(longName)
+	info, ok := tester.AccessNamed(longName)
 	if !ok {
 		t.Fatalf("未找到文件名无障碍节点 %q: %v", longName, tester.AccessAll())
 	}

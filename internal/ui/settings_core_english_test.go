@@ -4,17 +4,16 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
-	"mcode/internal/config"
 	"mcode/internal/locale"
 )
 
 func TestSettingsCoreEnglish_AppearancePage(t *testing.T) {
 	useTestLocale(t, "en")
-	t.Cleanup(func() { setActiveTheme(config.AppearanceConfig{}) })
+	t.Cleanup(resetThemeGlobals)
 
 	st := NewSettingsState(settingsTestDir(t), nil, newChatState(NewFakeClient()))
 	st.currentPage = "appearance"
-	tt := ui.NewTester(func(c *ui.Context) { renderSettingsDetail(c, st) }, 1000, 3000)
+	tt := ui.NewTester(func() { renderSettingsDetail(st) }, 1000, 3000)
 
 	for _, want := range []string{
 		"Appearance",
@@ -42,7 +41,7 @@ func TestSettingsCoreEnglish_AppearancePage(t *testing.T) {
 		"Proportional",
 		"Reset Page to Defaults",
 	} {
-		if !tt.HasText(want) {
+		if !hasText(tt, want) {
 			t.Fatalf("英文外观页缺少 %q: %v", want, tt.Texts())
 		}
 	}
@@ -74,7 +73,7 @@ func TestSettingsCoreEnglish_AppearancePage(t *testing.T) {
 		"系统默认",
 		"恢复本页默认",
 	} {
-		if tt.HasText(unwanted) {
+		if hasText(tt, unwanted) {
 			t.Fatalf("英文外观页不应出现中文 %q: %v", unwanted, tt.Texts())
 		}
 	}

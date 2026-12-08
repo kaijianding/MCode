@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/locale"
 )
@@ -18,17 +19,18 @@ const kanbanBadgeRefreshInterval = 30 * time.Second
 // addProjectOpen 绑定在控件上，只在 UI 线程读写；
 // kanbanReviewCount、kanbanFetchedAt、kanbanLoading 由后台 goroutine 写入，受 sidebarFooterMu 保护。
 type sidebarFooterState struct {
-	addProjectOpen     bool
+	addProjectOpen     *ui.Signal[bool]
 	chatAddProjectOpen bool
 	updateVisible      bool
-	updateOpen         bool
+	updateOpen         *ui.Signal[bool]
 	updateConfirm      appUpdateConfirmState
-	whatsNewOpen       bool
+	whatsNewOpen       *ui.Signal[bool]
 	whatsNewChecked    bool
 	whatsNewVersion    string
 	whatsNewSection    string
 
 	kanbanReviewCount int
+	kanbanReviewSig   *ui.Signal[int]
 	kanbanFetchedAt   time.Time
 	kanbanLoading     bool
 }
@@ -44,172 +46,208 @@ func getSidebarFooterState(s *chatState) *sidebarFooterState {
 	defer sidebarFooterMu.Unlock()
 	st, ok := sidebarFooterStates[s]
 	if !ok {
-		st = &sidebarFooterState{}
+		st = &sidebarFooterState{
+			addProjectOpen: ui.NewSignal(false),
+			whatsNewOpen:   ui.NewSignal(false),
+		}
 		sidebarFooterStates[s] = st
+	} else {
+		if st.addProjectOpen == nil {
+			st.addProjectOpen = ui.NewSignal(false)
+		}
+		if st.whatsNewOpen == nil {
+			st.whatsNewOpen = ui.NewSignal(false)
+		}
+	}
+	if st.updateOpen == nil {
+		st.updateOpen = ui.NewSignal(false)
 	}
 	return st
 }
 
+func sidebarKanbanCountReader(s *chatState, fs *sidebarFooterState) func() int {
+	if _, ok := s.attentionClient(); ok {
+		sig := getAttentionInboxState(s).viewSignal()
+		sidebarKanbanAttentionCount(s)
+		return ui.NewMemo(func() int {
+			count := 0
+			for _, item := range sig.Get().items {
+				if strings.HasPrefix(item.Kind, "kanban_") {
+					count++
+				}
+			}
+			return count
+		}).Get
+	}
+	sidebarFooterMu.Lock()
+	if fs.kanbanReviewSig == nil {
+		fs.kanbanReviewSig = ui.NewSignal(fs.kanbanReviewCount)
+	}
+	sig := fs.kanbanReviewSig
+	sidebarFooterMu.Unlock()
+	refreshKanbanBadge(s)
+	return sig.Get
+}
+
 // renderUnreadDot 渲染 6x6 的强调色圆点；样式与侧边栏会话行的未读点一致，返回元素以便调用方继续定位。
-func renderUnreadDot(c *ui.Context, key string) ui.Element {
-	return ui.Box(c.Key(key)).
-		Size(6, 6).
-		Radius(RadiusXS).
-		Background(ThemeAccent(c))
+func renderUnreadDot(key string) ui.Element {
+	return ui.Box().Key(key).
+		Style(style.Width(Space2), style.Height(Space2), style.Radius(RadiusXS), style.Background(style.Palette.Accent))
 }
 
 // renderSidebarBottomBar 渲染底部常驻工具栏：
 // 左侧「添加项目」主按钮（浮层：选择文件夹 / 从 GitHub 克隆），
 // 右侧紧凑图标按钮组（任务与看板、自动化、设置及更新胶囊）。
-func renderSidebarBottomBar(c *ui.Context, s *chatState) {
+func renderSidebarBottomBar(s *chatState) {
 	if s == nil {
 		return
 	}
-	count, ok := sidebarKanbanAttentionCount(s)
-	if !ok {
-		refreshKanbanBadge(s)
-		count = sidebarKanbanReviewCount(s)
+	c := ui.Current()
+	s.bindUIContext(c)
+	fs := getSidebarFooterState(s)
+	readKanbanCount := sidebarKanbanCountReader(s, fs)
+	localeKey := func() string {
+		_ = c.Locale()
+		_ = sidebarSettingsSignal(s).Get()
+		return locale.Current()
 	}
 
-	fs := getSidebarFooterState(s)
-
-	ui.Row(c.Key("sidebar-bottom-bar")).
-		FillWidth().
-		MinWidth(0).
-		Shrink(0).
-		Padding(Space2, ListInset).
-		BorderWidth(Hairline, 0, 0, 0).
-		BorderColor(ThemeHairline(c)).
-		Gap(Space2).
-		AlignItems(ui.Center).
+	ui.Row().Key("sidebar-bottom-bar").
+		Style(style.Width(style.Fill), style.MinWidth(0), style.NoShrink(true), style.Padding(Space2, ListInset), style.BorderColor(style.Palette.Text.Alpha(0.10)), style.Gap(Space2), style.Align(style.Center), style.BorderWidth(Hairline, 0, 0, 0)).
 		Children(func() {
 			// 点击展开「选择文件夹 / 从 GitHub 克隆」浮层。
-			addBtn := Button(c, ButtonOpts{
-				Key:     "sidebar-add-project-btn",
-				Text:    locale.T("sideFooterAddProject"),
-				Icon:    IconPlus(),
-				Size:    ControlSM,
-				Variant: ButtonGhost,
-				Label:   locale.T("sideFooterAddProject"),
-				Tooltip: locale.T("sideFooterAddProject"),
-				OnClick: func() {
-					togglePopoverOpen(&fs.addProjectOpen)
-					s.invalidate()
-				},
-			})
-			appPopover(c.Key("sidebar-add-project-popover"), addBtn, &fs.addProjectOpen, func() {
-				fs.addProjectOpen = false
-			}, func() {
-				renderAddProjectPopover(c, s)
+			ui.DynamicOn(localeKey, func(string) {
+				addBtn := Button(ButtonOpts{
+					Key:     "sidebar-add-project-btn",
+					Text:    locale.T("sideFooterAddProject"),
+					Icon:    IconPlus(),
+					Size:    ControlSM,
+					Variant: ButtonGhost,
+					Label:   locale.T("sideFooterAddProject"),
+					Tooltip: locale.T("sideFooterAddProject"),
+					OnClick: func() {
+						togglePopoverOpen(fs.addProjectOpen)
+					},
+				})
+				appPopover(addBtn, fs.addProjectOpen, nil, func() {
+					renderAddProjectPopover(s)
+				})
 			})
 
-			ui.Spacer(c)
+			ui.Spacer()
 
-			ui.Row(c.Key("sidebar-footer-actions")).
-				Gap(Space0).
-				AlignItems(ui.Center).
-				Shrink(0).
+			ui.Row().Key("sidebar-footer-actions").
+				Style(style.Gap(Space0), style.Align(style.Center), style.NoShrink(true)).
 				Children(func() {
 					// 任务与看板入口：待处理或待审阅数大于 0 时在右上角显示纯数字角标
-					ui.Row(c.Key("sidebar-kanban-wrapper")).
-						AlignItems(ui.Center).
+					ui.Row().Key("sidebar-kanban-wrapper").
+						Style(style.Align(style.Center)).
 						Children(func() {
-							IconButton(c, IconButtonProps{
-								Key:     "sidebar-kanban-btn",
-								Icon:    IconColumns3(),
-								Size:    ControlSM,
-								Variant: ButtonGhost,
-								Label:   locale.T("sideFooterTasks"),
-								Tooltip: locale.T("sideFooterTasks"),
-								OnClick: func() {
-									s.openTasksWindow("tasks")
-								},
+							ui.DynamicOn(localeKey, func(string) {
+								IconButton(IconButtonProps{
+									Key:     "sidebar-kanban-btn",
+									Icon:    IconColumns3(),
+									Size:    ControlSM,
+									Variant: ButtonGhost,
+									Label:   locale.T("sideFooterTasks"),
+									Tooltip: locale.T("sideFooterTasks"),
+									OnClick: func() {
+										s.openTasksWindow("tasks")
+									},
+								})
 							})
-							if count > 0 {
-								ui.Row(c.Key("sidebar-kanban-review-dot")).
-									Height(IconSM).
-									MinWidth(IconSM).
-									Padding(0, Space1).
-									Radius(RadiusPill).
-									Center().
-									Background(ThemeAccent(c)).
-									Attach(ui.AnchorTopRight, ui.AnchorCenter).
+							ui.Show(func() bool {
+								return readKanbanCount() > 0
+							}, func() {
+								ui.Row().Key("sidebar-kanban-review-dot").
+									Style(style.Height(IconSM), style.MinWidth(IconSM), style.Padding(0, Space1), style.Radius(RadiusPill), style.Align(style.Center), style.Justify(style.Center), style.Background(style.Palette.Accent), style.Attach(
+
+										style.AnchorTopRight, style.AnchorCenter)).
 									Children(func() {
-										rollingNumber(c, fmt.Sprintf("sidebar-kanban-count-%p", s), count).
-											FontSize(sidebarFont(TypeMicro)).
-											FontWeight(600).
-											TextColor(ThemeOnAccent(c))
+										rollingNumber(fmt.Sprintf("sidebar-kanban-count-%p", s), readKanbanCount).
+											Style(style.FontSize(sidebarFontBind(TypeMicro)), style.FontWeight(600), style.TextColor(style.Palette.AccentText))
 									})
-							}
+							})
 						})
 
-					IconButton(c, IconButtonProps{
-						Key:     "sidebar-automations-btn",
-						Icon:    IconCalendarClock(),
-						Size:    ControlSM,
-						Variant: ButtonGhost,
-						Label:   locale.T("sideFooterAutomations"),
-						Tooltip: locale.T("sideFooterAutomations"),
-						OnClick: func() {
-							s.openTasksWindow("automations")
-						},
+					ui.DynamicOn(localeKey, func(string) {
+						IconButton(IconButtonProps{
+							Key:     "sidebar-automations-btn",
+							Icon:    IconCalendarClock(),
+							Size:    ControlSM,
+							Variant: ButtonGhost,
+							Label:   locale.T("sideFooterAutomations"),
+							Tooltip: locale.T("sideFooterAutomations"),
+							OnClick: func() {
+								s.openTasksWindow("automations")
+							},
+						})
 					})
 
 					// 设置入口图标按钮
 					if st := getChatSettings(s); st != nil {
 						initWhatsNew(s, st, fs)
-						settingsBtn := IconButton(c, IconButtonProps{
-							Key:     "sidebar-settings-btn",
-							Icon:    IconSettings(),
-							Size:    ControlSM,
-							Variant: ButtonGhost,
-							Label:   locale.T("commonSettings"),
-							Tooltip: locale.T("commonSettings"),
-							OnClick: func() {
-								openSettingsWindow(s, "")
-							},
+						ui.DynamicOn(localeKey, func(string) {
+							settingsBtn := IconButton(IconButtonProps{
+								Key:     "sidebar-settings-btn",
+								Icon:    IconSettings(),
+								Size:    ControlSM,
+								Variant: ButtonGhost,
+								Label:   locale.T("commonSettings"),
+								Tooltip: locale.T("commonSettings"),
+								OnClick: func() {
+									openSettingsWindow(s, "")
+								},
+							})
+							appPopoverAbove(settingsBtn, fs.whatsNewOpen, nil, func() {
+								renderUpdatePopover(s, st, locale.T("sideFooterUpdatedTo", "version", fs.whatsNewVersion), fs.whatsNewSection, nil)
+							})
 						})
-						appPopoverAbove(c.Key("sidebar-whats-new-popover"), settingsBtn, &fs.whatsNewOpen, nil, func() {
-							renderUpdatePopover(c, s, st, locale.T("sideFooterUpdatedTo", "version", fs.whatsNewVersion), fs.whatsNewSection, nil)
+						updateStatus := ui.NewMemo(func() AppUpdateStatus {
+							_ = sidebarSettingsSignal(s).Get()
+							status, _ := latestUpdateStatus(s.client)
+							return status
 						})
-						status, _ := latestUpdateStatus(s.client)
-						if status.Available {
-							renderUpdateCapsule(c, s, st, fs, status)
-						} else {
-							fs.updateOpen = false
-						}
-						fs.updateVisible = status.Available
+						available := func() bool { return updateStatus.Get().Available }
+						ui.Watch(available, func(open, _ bool) {
+							if !open {
+								fs.updateOpen.Set(false)
+								fs.updateVisible = false
+							}
+						})
+						ui.Show(available, func() {
+							renderUpdateCapsule(s, st, fs, updateStatus)
+							fs.updateVisible = true
+						})
 					}
 				})
 		})
 }
 
 // renderAddProjectPopover 渲染「添加项目」浮层：选择本地文件夹或从 GitHub 克隆。
-func renderAddProjectPopover(c *ui.Context, s *chatState) {
+func renderAddProjectPopover(s *chatState) {
 	fs := getSidebarFooterState(s)
-	popoverCard(c, ui.Column(c.Key("sidebar-add-project-menu"))).
-		Gap(Space0).
-		Padding(Space1).
-		MinWidth(190).
+	popoverCard(ui.Column().Key("sidebar-add-project-menu")).
+		Style(style.Gap(Space0), style.Padding(Space1), style.MinWidth(190)).
 		FocusGroup(ui.Vertical).
 		Children(func() {
-			menuRow(c, menuRowProps{
+			menuRow(menuRowProps{
 				Key:   "sidebar-add-project-folder",
 				Label: locale.T("sideFooterChooseFolder"),
 				Title: locale.T("sideFooterChooseFolder"),
 				OnClick: func() {
-					fs.addProjectOpen = false
+					fs.addProjectOpen.Set(false)
 					fs.chatAddProjectOpen = false
 					s.promptAddProject()
 					s.invalidate()
 				},
 			})
-			menuRow(c, menuRowProps{
+			menuRow(menuRowProps{
 				Key:   "sidebar-add-project-clone",
 				Label: locale.T("sideFooterCloneGitHub"),
 				Title: locale.T("sideFooterCloneGitHub"),
 				OnClick: func() {
-					fs.addProjectOpen = false
+					fs.addProjectOpen.Set(false)
 					fs.chatAddProjectOpen = false
 					openGitHubClonePanel(s)
 					s.invalidate()
@@ -238,6 +276,13 @@ func sidebarKanbanAttentionCount(s *chatState) (int, bool) {
 	}
 	s.refreshAttentionInbox()
 	s.ensureAttentionWatch()
+	return sidebarKanbanAttentionCountRead(s)
+}
+
+func sidebarKanbanAttentionCountRead(s *chatState) (int, bool) {
+	if _, ok := s.attentionClient(); !ok {
+		return 0, false
+	}
 	st := getAttentionInboxState(s)
 	st.mu.Lock()
 	defer st.mu.Unlock()
@@ -322,7 +367,16 @@ func refreshKanbanBadge(s *chatState) {
 		if err == nil {
 			st.kanbanReviewCount = sidebarAttentionCount(board)
 		}
+		sig := st.kanbanReviewSig
 		sidebarFooterMu.Unlock()
+		if sig != nil && err == nil {
+			postFileManagerUI(s, nil, func() {
+				sidebarFooterMu.Lock()
+				count := st.kanbanReviewCount
+				sidebarFooterMu.Unlock()
+				sig.Set(count)
+			})
+		}
 		s.invalidate()
 	}()
 }

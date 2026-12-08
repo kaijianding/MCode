@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mcode/internal/agentconf"
@@ -47,13 +48,13 @@ func TestAttachEntry_MenuOrderAndActions(t *testing.T) {
 	s.mu.Unlock()
 
 	closeCount := 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		renderAttachMenuPanel(c, s, "t1", func() {
+	tt := ui.NewTester(func() {
+		renderAttachMenuPanel(s, "t1", func() {
 			closeCount++
 		})
 	}, 420, 600)
 
-	waitFor(t, tt, func() bool { return tt.HasText("recent.txt") })
+	waitFor(t, tt, func() bool { return hasText(tt, "recent.txt") })
 
 	pickRect, ok := tt.Find("选择文件或文件夹…")
 	if !ok {
@@ -127,29 +128,28 @@ func TestAttachEntry_MenuOrderAndActions(t *testing.T) {
 // TestAttachEntry_DownloadsCollapseAndExpand 验证「最近下载」点击收起与展开，
 // 且动画推进至结束后不再请求下一帧；开启减少动效时直接到位且不请求动画帧。
 func TestAttachEntry_DownloadsCollapseAndExpand(t *testing.T) {
-	prevReduce := appReduceMotion.Swap(false)
-	t.Cleanup(func() { appReduceMotion.Store(prevReduce) })
+	setAppReduceMotion(t, false)
 
 	setupAttachEntryDownloads(t, "collapse-sample.txt")
 
 	s := newChatState(NewFakeClient())
 	t.Cleanup(s.close)
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		renderAttachMenuPanel(c, s, "", nil)
+	tt := ui.NewTester(func() {
+		renderAttachMenuPanel(s, "", nil)
 	}, 420, 600)
 
-	waitFor(t, tt, func() bool { return tt.HasText("collapse-sample.txt") })
+	waitFor(t, tt, func() bool { return hasText(tt, "collapse-sample.txt") })
 
 	// 收起
 	if err := tt.Click("最近下载"); err != nil {
 		t.Fatalf("点击最近下载标题收起失败: %v", err)
 	}
 	tt.Advance(motionUnfold + 50*time.Millisecond)
-	if tt.HasText("collapse-sample.txt") {
+	if hasText(tt, "collapse-sample.txt") {
 		t.Fatalf("收起后不应显示下载列表项，当前文本: %q", tt.Texts())
 	}
-	if tt.FramePending() {
+	if tt.FrameRequested() {
 		t.Fatal("收起动画结束后不应继续请求下一帧")
 	}
 
@@ -158,41 +158,40 @@ func TestAttachEntry_DownloadsCollapseAndExpand(t *testing.T) {
 		t.Fatalf("点击最近下载标题展开失败: %v", err)
 	}
 	tt.Advance(motionUnfold + 50*time.Millisecond)
-	if !tt.HasText("collapse-sample.txt") {
+	if !hasText(tt, "collapse-sample.txt") {
 		t.Fatalf("再次点击后应展开显示下载列表项，当前文本: %q", tt.Texts())
 	}
-	if tt.FramePending() {
+	if tt.FrameRequested() {
 		t.Fatal("展开动画结束后不应继续请求下一帧")
 	}
 
 	// 减少动效模式下直接到终点且不挂起动画帧。
-	appReduceMotion.Store(true)
+	storeReduceMotion(true)
+	tt.Frame()
 	if err := tt.Click("最近下载"); err != nil {
 		t.Fatalf("减少动效下收起失败: %v", err)
 	}
-	tt.Frame()
-	if tt.HasText("collapse-sample.txt") {
+	if hasText(tt, "collapse-sample.txt") {
 		t.Fatal("减少动效下收起应立即隐藏列表")
 	}
-	if tt.FramePending() {
+	if tt.FrameRequested() {
 		t.Fatal("减少动效下收起不应请求下一帧")
 	}
 	if err := tt.Click("最近下载"); err != nil {
 		t.Fatalf("减少动效下展开失败: %v", err)
 	}
 	tt.Frame()
-	if !tt.HasText("collapse-sample.txt") {
+	if !hasText(tt, "collapse-sample.txt") {
 		t.Fatal("减少动效下展开应立即显示列表")
 	}
-	if tt.FramePending() {
+	if tt.FrameRequested() {
 		t.Fatal("减少动效下展开不应请求下一帧")
 	}
 }
 
 // TestAttachEntry_MCPSubpageTransition 验证切入「MCP 服务器」二级页与返回一级页的过渡在结束后不再请求帧。
 func TestAttachEntry_MCPSubpageTransition(t *testing.T) {
-	prevReduce := appReduceMotion.Swap(false)
-	t.Cleanup(func() { appReduceMotion.Store(prevReduce) })
+	setAppReduceMotion(t, false)
 
 	setupAttachEntryDownloads(t, "mcp-back-sample.txt")
 	stubMCPMenuScan(t, []agentconf.MCPServer{{Agent: "codex", Scope: "project", Name: "demo"}})
@@ -209,17 +208,17 @@ func TestAttachEntry_MCPSubpageTransition(t *testing.T) {
 	s.threads = []Thread{{ID: "t1", ProjectID: "p1", Title: "测试会话1", Provider: "codex", UpdatedAt: time.Now()}}
 	s.mu.Unlock()
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		renderAttachMenuPanel(c, s, "t1", nil)
+	tt := ui.NewTester(func() {
+		renderAttachMenuPanel(s, "t1", nil)
 	}, 420, 600)
-	waitFor(t, tt, func() bool { return tt.HasText("MCP 服务器") })
+	waitFor(t, tt, func() bool { return hasText(tt, "MCP 服务器") })
 
 	if err := tt.Click("MCP 服务器"); err != nil {
 		t.Fatalf("点击 MCP 服务器失败: %v", err)
 	}
-	waitFor(t, tt, func() bool { return tt.HasText("demo · codex") })
+	waitFor(t, tt, func() bool { return hasText(tt, "demo · codex") })
 	tt.Advance(DurSnap + 50*time.Millisecond)
-	if tt.FramePending() {
+	if tt.FrameRequested() {
 		t.Fatal("MCP 二级页切入动画结束后不应继续请求下一帧")
 	}
 
@@ -227,28 +226,27 @@ func TestAttachEntry_MCPSubpageTransition(t *testing.T) {
 		t.Fatalf("点击返回失败: %v", err)
 	}
 	tt.Advance(DurSnap + 50*time.Millisecond)
-	if !tt.HasText("选择文件或文件夹…") || !tt.HasText("最近下载") {
+	if !hasText(tt, "选择文件或文件夹…") || !hasText(tt, "最近下载") {
 		t.Fatalf("返回后应回到一级页，当前文本: %q", tt.Texts())
 	}
-	if tt.FramePending() {
+	if tt.FrameRequested() {
 		t.Fatal("返回一级页过渡结束后不应继续请求下一帧")
 	}
 }
 
 // TestAttachEntry_DropOverlayRulesFromConstants 验证拖放覆盖层显示由常量计算的 20 MB 与 50 MB 规则提示。
 func TestAttachEntry_DropOverlayRulesFromConstants(t *testing.T) {
-	prevReduce := appReduceMotion.Swap(false)
-	t.Cleanup(func() { appReduceMotion.Store(prevReduce) })
+	setAppReduceMotion(t, false)
 
 	s := &chatState{}
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c.Key("attach-entry-drop-overlay-root")).Fill().Children(func() {
-			renderComposerDropOverlay(c, s)
+	tt := ui.NewTester(func() {
+		ui.Column().Key("attach-entry-drop-overlay-root").Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			renderComposerDropOverlay(s)
 		})
 	}, 600, 300)
 
 	tt.Frame()
-	if tt.HasText("松开以添加附件") {
+	if hasText(tt, "松开以添加附件") {
 		t.Fatalf("未拖拽时不应显示拖放覆盖层，当前文本: %q", tt.Texts())
 	}
 
@@ -263,11 +261,11 @@ func TestAttachEntry_DropOverlayRulesFromConstants(t *testing.T) {
 	}
 
 	for _, want := range []string{"松开以添加附件", wantSingle, wantTotal, "目录会自动展开为文件"} {
-		if !tt.HasText(want) {
+		if !hasText(tt, want) {
 			t.Fatalf("拖放覆盖层缺少文案 %q，当前文本: %q", want, tt.Texts())
 		}
 	}
-	if tt.FramePending() {
+	if tt.FrameRequested() {
 		t.Fatal("拖放覆盖层淡入动画结束后不应继续请求下一帧")
 	}
 }

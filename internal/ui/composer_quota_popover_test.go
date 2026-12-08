@@ -1,12 +1,13 @@
 package mcodeui
 
 import (
+	"errors"
 	"fmt"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mcode/internal/providers/agy/quota"
@@ -28,12 +29,12 @@ func quotaPopoverWindows(accounts int) []ProviderQuotaWindow {
 
 // quotaPopoverTester 把额度条放在窗口底部，模拟 composer 里的真实位置。
 func quotaPopoverTester(s *chatState, th *Thread, width, height int) *ui.Tester {
-	return ui.NewTester(func(c *ui.Context) {
-		ui.Column(c.Key("quota-popover-host")).Fill().Children(func() {
-			ui.Box(c.Key("quota-popover-spacer")).Grow(1)
-			renderComposerQuotaStrip(c, s, th)
+	return ui.NewTester(func() {
+		ui.Column().Key("quota-popover-host").Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			ui.Box().Key("quota-popover-spacer").Style(style.Grow(1))
+			renderComposerQuotaStrip(s, th)
 		})
-	}, width, height)
+	}, float32(width), float32(height))
 }
 
 func TestComposerQuotaPopoverHeightCappedAndScrolls(t *testing.T) {
@@ -51,7 +52,7 @@ func TestComposerQuotaPopoverHeightCappedAndScrolls(t *testing.T) {
 	}
 
 	// 所有账号与窗口都已渲染（滚动容器只裁可视区域，不丢条目）。
-	if !tt.HasText("账号7") {
+	if !hasText(tt, "账号7") {
 		t.Fatalf("弹层应列出全部账号，texts: %q", tt.Texts())
 	}
 	panel, ok := tt.Find("额度详情")
@@ -137,15 +138,15 @@ func TestComposerQuotaPopoverUsesSharedGroups(t *testing.T) {
 	}
 	SetChatQuotaWindowsForProvider(s, th.Provider, windows)
 	t.Cleanup(func() { SetChatQuotaWindowsForProvider(s, th.Provider, nil) })
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Box(c).Width(quotaPopoverWidth).Children(func() {
-			renderComposerQuotaPopover(c, s, th, th.Provider, 0)
+	tt := ui.NewTester(func() {
+		ui.Box().Style(style.Width(quotaPopoverWidth)).Children(func() {
+			renderComposerQuotaPopover(s, th, th.Provider, 0)
 		})
 	}, 480, 480)
-	if !tt.HasText(s.providerDisplayName(th.Provider) + " · Claude") {
+	if !hasText(tt, s.providerDisplayName(th.Provider)+" · Claude") {
 		t.Fatalf("单组浮窗标题不正确: %q", tt.Texts())
 	}
-	if !tt.HasText("账号0") || !tt.HasText("账号1") || tt.HasText("claude · 账号") {
+	if !hasText(tt, "账号0") || !hasText(tt, "账号1") || hasText(tt, "claude · 账号") {
 		t.Fatalf("账号名不应包含供应商前缀: %q", tt.Texts())
 	}
 	for _, text := range tt.Texts() {
@@ -154,7 +155,7 @@ func TestComposerQuotaPopoverUsesSharedGroups(t *testing.T) {
 		}
 	}
 	for _, text := range []string{"5%", "10%", "50%", "12%"} {
-		if !tt.HasText(text) {
+		if !hasText(tt, text) {
 			t.Fatalf("缺少共享额度行 %q: %q", text, tt.Texts())
 		}
 	}
@@ -162,11 +163,11 @@ func TestComposerQuotaPopoverUsesSharedGroups(t *testing.T) {
 		th := &Thread{ID: "t2", Provider: "claude"}
 		SetChatQuotaWindowsForProvider(s, th.Provider, []ProviderQuotaWindow{{Label: "5 hours", UsedPercent: 42}})
 		t.Cleanup(func() { SetChatQuotaWindowsForProvider(s, th.Provider, nil) })
-		tt := ui.NewTester(func(c *ui.Context) {
-			renderComposerQuotaPopover(c, s, th, th.Provider, 0)
+		tt := ui.NewTester(func() {
+			renderComposerQuotaPopover(s, th, th.Provider, 0)
 		}, 480, 480)
 		title := s.providerDisplayName(th.Provider)
-		if !tt.HasText(title) || tt.HasText(title+" · "+title) {
+		if !hasText(tt, title) || hasText(tt, title+" · "+title) {
 			t.Fatalf("普通供应商标题不应重复: %q", tt.Texts())
 		}
 	})
@@ -262,17 +263,17 @@ func TestQuotaResetDayInPopoverAndTray(t *testing.T) {
 	SetChatQuotaWindowsForProvider(s, th.Provider, windows)
 	t.Cleanup(func() { SetChatQuotaWindowsForProvider(s, th.Provider, nil) })
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Box(c).Width(quotaPopoverWidth).Children(func() {
-			renderComposerQuotaPopover(c, s, th, th.Provider, 0)
+	tt := ui.NewTester(func() {
+		ui.Box().Style(style.Width(quotaPopoverWidth)).Children(func() {
+			renderComposerQuotaPopover(s, th, th.Provider, 0)
 		})
 	}, 480, 560)
 	tt.Frame()
 
-	if tt.HasText("本周重置") {
+	if hasText(tt, "本周重置") {
 		t.Fatalf("浮层里不应再出现「本周重置」: %q", tt.Texts())
 	}
-	if tt.HasText("周: 周一用尽 · 周三重置") {
+	if hasText(tt, "周: 周一用尽 · 周三重置") {
 		t.Fatalf("新版列表右列应显示紧凑词，未悬停时不应显示长文案: %q", tt.Texts())
 	}
 
@@ -309,7 +310,7 @@ func TestQuotaResetDayInPopoverAndTray(t *testing.T) {
 
 	// 悬停 a@example.com 行并在停留超过原生 tooltip 延迟后应展示完整用尽与重置日详情。
 	rA := mustFind(tt, "a@example.com")
-	tt.Move(rA.X+rA.W/2, rA.Y+rA.H/2)
+	tt.MoveTo(ui.Point{X: rA.X + rA.W/2, Y: rA.Y + rA.H/2})
 	tt.Frame()
 	if tipAcc, ok := tt.AccessByRole(ui.RoleTooltip, ""); ok {
 		t.Fatalf("悬停行后不应立即出现 RoleTooltip: %+v", tipAcc)
@@ -317,7 +318,7 @@ func TestQuotaResetDayInPopoverAndTray(t *testing.T) {
 	tt.Advance(650 * time.Millisecond)
 	tt.Frame()
 	tipAcc, ok := tt.AccessByRole(ui.RoleTooltip, "")
-	if !ok || !strings.Contains(tipAcc.Name, "周 60% · 周一用尽 · 周三重置") {
+	if !ok || !hasText(tt, "周 60% · 周一用尽 · 周三重置") {
 		t.Fatalf("悬停提前用尽账号行后应出现原生 RoleTooltip 包含完整详情，got ok=%v node=%+v texts=%q", ok, tipAcc, tt.Texts())
 	}
 
@@ -331,8 +332,8 @@ func TestQuotaResetDayInPopoverAndTray(t *testing.T) {
 		},
 	}}, now, now, false)
 	panel := NewTrayQuotaPanel(TrayQuotaPanelOptions{})
-	ttTray := ui.NewTester(func(c *ui.Context) {
-		panel.renderModelView(c, trayModel)
+	ttTray := ui.NewTester(func() {
+		panel.renderModelView(trayModel)
 	}, 400, 480)
 	ttTray.Frame()
 
@@ -360,19 +361,23 @@ func TestComposerQuotaRedesignPopoverWidthAndRefreshIconButton(t *testing.T) {
 	})
 	t.Cleanup(func() { SetChatQuotaWindowsForProvider(s, th.Provider, nil) })
 
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		ui.Box(c).Width(quotaPopoverWidth).Children(func() {
-			renderComposerQuotaPopover(c, s, th, th.Provider, 0)
+	tt := ui.NewTesterWith(func() {
+		ui.Box().Style(style.Width(quotaPopoverWidth)).Children(func() {
+			ui.Dynamic(func() {
+				_ = s.composerQuotaDataSignal().Get()
+				renderComposerQuotaPopover(s, th, th.Provider, 0)
+			})
 		})
 	}, 480, 320, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 
-	if slices.Contains(tt.Texts(), "刷新") || slices.Contains(tt.Texts(), "刷新中…") {
-		t.Fatalf("刷新按钮应为纯图标不含文字，texts=%q", tt.Texts())
+	texts := visibleTexts(tt)
+	if slices.Contains(texts, "刷新") || slices.Contains(texts, "刷新中…") {
+		t.Fatalf("刷新按钮应为纯图标不含文字，texts=%q", texts)
 	}
-	if !tt.HasText("· plus") {
+	if !hasText(tt, "· plus") {
 		t.Fatalf("单组有 Plan 时顶栏应保留「· plus」，texts=%q", tt.Texts())
 	}
-	if tt.HasText("自动选号") || tt.HasText("指定") {
+	if hasText(tt, "自动选号") || hasText(tt, "指定") {
 		t.Fatalf("非可选账号供应商不应显示顶栏路由分段，texts=%q", tt.Texts())
 	}
 
@@ -383,26 +388,21 @@ func TestComposerQuotaRedesignPopoverWidthAndRefreshIconButton(t *testing.T) {
 	if refreshBtn.Bounds.W != ControlSM || refreshBtn.Bounds.H != ControlSM {
 		t.Fatalf("刷新按钮应为 ControlSM 正方形，bounds=%+v", refreshBtn.Bounds)
 	}
-	countLabel := func() int {
-		n := 0
-		for _, txt := range tt.Texts() {
-			if txt == "刷新额度" {
-				n++
-			}
-		}
-		return n
+	if countVisibleTextContaining(texts, "刷新额度") > 0 {
+		t.Fatalf("悬停前「刷新额度」应仅作为无障碍标签出现，texts=%q", texts)
 	}
-	if got := countLabel(); got != 1 {
-		t.Fatalf("悬停前「刷新额度」应仅作为无障碍标签出现 1 次，实际=%d，texts=%q", got, tt.Texts())
-	}
-	tt.Move(refreshBtn.Bounds.X+refreshBtn.Bounds.W/2, refreshBtn.Bounds.Y+refreshBtn.Bounds.H/2)
+	tt.MoveTo(ui.Point{X: refreshBtn.Bounds.X + refreshBtn.Bounds.W/2, Y: refreshBtn.Bounds.Y + refreshBtn.Bounds.H/2})
 	tt.Advance(time.Second)
-	if got := countLabel(); got < 2 {
-		t.Fatalf("悬停刷新按钮后应展示 Tooltip「刷新额度」，出现次数=%d，texts=%q", got, tt.Texts())
+	tt.Advance(DurBase)
+	texts = visibleTexts(tt)
+	if _, ok := tt.AccessByRole(ui.RoleTooltip, ""); !ok || countVisibleTextContaining(texts, "刷新额度") == 0 {
+		t.Fatalf("悬停刷新按钮后应展示 Tooltip「刷新额度」，texts=%q", texts)
 	}
-	if tt.FramePending() {
+	if tt.FrameRequested() {
 		t.Fatal("静止状态下刷新按钮不应请求后续帧")
 	}
+	tt.MoveTo(ui.Point{X: 479, Y: 319})
+	tt.Advance(DurBase)
 
 	s.mu.Lock()
 	if s.quotaRefreshingProviders == nil {
@@ -410,11 +410,12 @@ func TestComposerQuotaRedesignPopoverWidthAndRefreshIconButton(t *testing.T) {
 	}
 	s.quotaRefreshingProviders[th.Provider] = true
 	s.mu.Unlock()
+	s.publishComposerQuotaData()
 	tt.Frame()
-	if tt.HasText("刷新中…") {
-		t.Fatalf("加载中刷新按钮仍不应展示文字，texts=%q", tt.Texts())
+	if texts := visibleTexts(tt); countVisibleTextContaining(texts, "刷新中…") > 0 {
+		t.Fatalf("加载中刷新按钮仍不应展示文字，texts=%q", texts)
 	}
-	if tt.FramePending() {
+	if tt.FrameRequested() {
 		t.Fatal("ReduceMotion 开启时加载中刷新按钮不应请求后续帧")
 	}
 
@@ -427,11 +428,12 @@ func TestComposerQuotaRedesignPopoverWidthAndRefreshIconButton(t *testing.T) {
 		s.mu.Lock()
 		s.quotaRefreshingProviders[th.Provider] = false
 		s.mu.Unlock()
-		builds := 0
-		ttSpin := ui.NewTesterWith(func(c *ui.Context) {
-			builds++
-			ui.Box(c).Width(quotaPopoverWidth).Children(func() {
-				renderComposerQuotaPopover(c, s, th, th.Provider, 0)
+		ttSpin := ui.NewTesterWith(func() {
+			ui.Box().Style(style.Width(quotaPopoverWidth)).Children(func() {
+				ui.Dynamic(func() {
+					_ = s.composerQuotaDataSignal().Get()
+					renderComposerQuotaPopover(s, th, th.Provider, 0)
+				})
 			})
 		}, 480, 320, ui.TesterOptions{
 			Now: fixedNow,
@@ -439,22 +441,23 @@ func TestComposerQuotaRedesignPopoverWidthAndRefreshIconButton(t *testing.T) {
 		ttSpin.Frame()
 		ttSpin.Advance(DurBase + 50*time.Millisecond)
 		ttSpin.Frame()
-		if ttSpin.FramePending() {
+		if ttSpin.FrameRequested() {
 			t.Fatal("静止态下刷新按钮不应请求后续帧")
 		}
 
 		s.mu.Lock()
 		s.quotaRefreshingProviders[th.Provider] = true
 		s.mu.Unlock()
+		s.publishComposerQuotaData()
 		ttSpin.Frame()
-		beforeBuilds := builds
+		beforeMade := ttSpin.Stats().Made
 		img1 := slices.Clone(ttSpin.Image().Pix)
 		ttSpin.Advance(150 * time.Millisecond)
 		img2 := slices.Clone(ttSpin.Image().Pix)
-		if builds != beforeBuilds {
-			t.Fatalf("加载中旋转不应重建组件树：%d → %d", beforeBuilds, builds)
+		if made := ttSpin.Stats().Made; made != beforeMade {
+			t.Fatalf("加载中旋转不应重建组件树：%d → %d", beforeMade, made)
 		}
-		if ttSpin.FramePending() {
+		if ttSpin.FrameRequested() {
 			t.Fatal("Draw 旋转应只重画图标，不应通过组件树请求下一帧")
 		}
 		if slices.Equal(img1, img2) {
@@ -464,13 +467,14 @@ func TestComposerQuotaRedesignPopoverWidthAndRefreshIconButton(t *testing.T) {
 		s.mu.Lock()
 		s.quotaRefreshingProviders[th.Provider] = false
 		s.mu.Unlock()
+		s.publishComposerQuotaData()
 		ttSpin.Frame()
-		afterBuilds := builds
+		afterMade := ttSpin.Stats().Made
 		img3 := slices.Clone(ttSpin.Image().Pix)
 		ttSpin.Advance(150 * time.Millisecond)
 		img4 := slices.Clone(ttSpin.Image().Pix)
-		if builds != afterBuilds || ttSpin.FramePending() {
-			t.Fatalf("加载结束后不应继续重绘：builds=%d->%d pending=%v", afterBuilds, builds, ttSpin.FramePending())
+		if made := ttSpin.Stats().Made; made != afterMade || ttSpin.FrameRequested() {
+			t.Fatalf("加载结束后不应继续重绘：made=%d->%d pending=%v", afterMade, made, ttSpin.FrameRequested())
 		}
 		if !slices.Equal(img3, img4) {
 			t.Fatal("加载结束后推进时钟像素不应再变化")
@@ -484,9 +488,9 @@ func TestComposerQuotaRedesignHeaderRouteSegmentedAndSelection(t *testing.T) {
 	s.composerView.quotaOpen = true
 	s.composerView.quotaPopoverKey = "agy"
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Box(c).Width(quotaPopoverWidth).Children(func() {
-			renderComposerQuotaPopover(c, s, currentTestThreadSnapshot(s, th.ID, th), "agy", 0)
+	tt := ui.NewTester(func() {
+		ui.Box().Style(style.Width(quotaPopoverWidth)).Children(func() {
+			renderTestQuotaAccountPopover(s, th)
 		})
 	}, 480, 480)
 
@@ -532,8 +536,7 @@ func TestComposerQuotaRedesignHeaderRouteSegmentedAndSelection(t *testing.T) {
 		return len(calls) == 1 && calls[0].ThreadID == "t1" && calls[0].AccountID == "acc-1"
 	})
 
-	s.composerView.quotaOpen = true
-	s.composerView.quotaPopoverKey = "agy"
+	s.composerView.setQuotaOpen(true, "agy")
 	tt.Frame()
 	autoBtn, _ = tt.AccessByRole(ui.RoleButton, "自动选号")
 	manualBtn, _ = tt.AccessByRole(ui.RoleButton, "指定")
@@ -562,9 +565,9 @@ func TestComposerQuotaRedesignManualFallbackAndAllDisabled(t *testing.T) {
 			{Label: "账号2 · " + quota.GroupGemini, Account: "账号2", AccountID: "acc-2", Period: "5h", UsedPercent: 20},
 		}
 		fake, s := newAgyAccountTestState(t, th, windows)
-		tt := ui.NewTester(func(c *ui.Context) {
-			ui.Box(c).Width(quotaPopoverWidth).Children(func() {
-				renderComposerQuotaPopover(c, s, currentTestThreadSnapshot(s, th.ID, th), "agy", 0)
+		tt := ui.NewTester(func() {
+			ui.Box().Style(style.Width(quotaPopoverWidth)).Children(func() {
+				renderComposerQuotaPopover(s, currentTestThreadSnapshot(s, th.ID, th), "agy", 0)
 			})
 		}, 480, 480)
 
@@ -587,9 +590,9 @@ func TestComposerQuotaRedesignManualFallbackAndAllDisabled(t *testing.T) {
 			{Label: "账号2 · " + quota.GroupGemini, Account: "账号2", AccountID: "acc-2", Period: "5h", UsedPercent: 100},
 		}
 		fake, s := newAgyAccountTestState(t, th, windows)
-		tt := ui.NewTester(func(c *ui.Context) {
-			ui.Box(c).Width(quotaPopoverWidth).Children(func() {
-				renderComposerQuotaPopover(c, s, currentTestThreadSnapshot(s, th.ID, th), "agy", 0)
+		tt := ui.NewTester(func() {
+			ui.Box().Style(style.Width(quotaPopoverWidth)).Children(func() {
+				renderComposerQuotaPopover(s, currentTestThreadSnapshot(s, th.ID, th), "agy", 0)
 			})
 		}, 480, 480)
 
@@ -612,9 +615,9 @@ func TestComposerQuotaRedesignLockedDisablesSegmented(t *testing.T) {
 	s.messages = []Message{{ID: "m1", Role: "user", Text: "hello"}}
 	s.mu.Unlock()
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Box(c).Width(quotaPopoverWidth).Children(func() {
-			renderComposerQuotaPopover(c, s, currentTestThreadSnapshot(s, th.ID, th), "agy", 0)
+	tt := ui.NewTester(func() {
+		ui.Box().Style(style.Width(quotaPopoverWidth)).Children(func() {
+			renderComposerQuotaPopover(s, currentTestThreadSnapshot(s, th.ID, th), "agy", 0)
 		})
 	}, 480, 480)
 
@@ -637,27 +640,15 @@ func TestComposerQuotaRedesignLockedDisablesSegmented(t *testing.T) {
 	}
 }
 
-func resetRollingNumbersForTest(t *testing.T) {
-	t.Helper()
-	clear := func() {
-		rollingNumbers.mu.Lock()
-		rollingNumbers.items = make(map[string]*rollingNumberEntry)
-		rollingNumbers.mu.Unlock()
-	}
-	clear()
-	t.Cleanup(clear)
-}
-
 func TestComposerQuotaRedesignRouteSegmentedTransitionSettles(t *testing.T) {
 	t.Run("正常动效结束后不再请求帧", func(t *testing.T) {
 		setAppReduceMotion(t, false)
-		resetRollingNumbersForTest(t)
 		th := Thread{ID: "t1", ProjectID: "p1", Provider: "agy"}
 		_, s := newAgyAccountTestState(t, th, agyAccountTestWindows(32))
 
-		tt := ui.NewTester(func(c *ui.Context) {
-			ui.Box(c).Width(quotaPopoverWidth).Children(func() {
-				renderComposerQuotaPopover(c, s, currentTestThreadSnapshot(s, th.ID, th), "agy", 0)
+		tt := ui.NewTester(func() {
+			ui.Box().Style(style.Width(quotaPopoverWidth)).Children(func() {
+				renderComposerQuotaPopover(s, currentTestThreadSnapshot(s, th.ID, th), "agy", 0)
 			})
 		}, 480, 480)
 		tt.Frame()
@@ -667,7 +658,7 @@ func TestComposerQuotaRedesignRouteSegmentedTransitionSettles(t *testing.T) {
 		}
 		tt.Advance(DurSnap + 50*time.Millisecond)
 		tt.Frame()
-		if tt.FramePending() {
+		if tt.FrameRequested() {
 			t.Fatal("分段选中过渡结束后不应继续请求下一帧")
 		}
 	})
@@ -677,9 +668,9 @@ func TestComposerQuotaRedesignRouteSegmentedTransitionSettles(t *testing.T) {
 		th := Thread{ID: "t1", ProjectID: "p1", Provider: "agy"}
 		_, s := newAgyAccountTestState(t, th, agyAccountTestWindows(32))
 
-		tt := ui.NewTesterWith(func(c *ui.Context) {
-			ui.Box(c).Width(quotaPopoverWidth).Children(func() {
-				renderComposerQuotaPopover(c, s, currentTestThreadSnapshot(s, th.ID, th), "agy", 0)
+		tt := ui.NewTesterWith(func() {
+			ui.Box().Style(style.Width(quotaPopoverWidth)).Children(func() {
+				renderComposerQuotaPopover(s, currentTestThreadSnapshot(s, th.ID, th), "agy", 0)
 			})
 		}, 480, 480, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 		tt.Frame()
@@ -687,7 +678,7 @@ func TestComposerQuotaRedesignRouteSegmentedTransitionSettles(t *testing.T) {
 		if err := tt.Click("指定"); err != nil {
 			t.Fatalf("点击「指定」失败: %v", err)
 		}
-		if tt.FramePending() {
+		if tt.FrameRequested() {
 			t.Fatal("ReduceMotion 开启时切换分段不应请求后续帧")
 		}
 	})
@@ -750,7 +741,7 @@ func TestComposerQuotaPopoverOpenRefreshesAgy(t *testing.T) {
 
 		close(gate)
 		waitFor(t, tt, func() bool {
-			return !composerQuotaRefreshing(s, "agy") && len(fake.ProviderQuotaCalls()) >= 1 && tt.HasText("45%")
+			return !composerQuotaRefreshing(s, "agy") && len(fake.ProviderQuotaCalls()) >= 1 && hasText(tt, "45%")
 		})
 
 		// 再次点击关闭弹层：不应触发刷新。
@@ -784,4 +775,113 @@ func TestComposerQuotaPopoverOpenRefreshesAgy(t *testing.T) {
 			t.Fatalf("非 agy provider 不应调用 AgyRefreshQuota，got %v", calls)
 		}
 	})
+}
+
+func TestComposerQuotaUnchangedSkipsPublish(t *testing.T) {
+	testenv.TempHome(t)
+	fake := NewFakeClient()
+	fake.providerQuotaResult = []ProviderQuotaWindow{{Label: "5 hours", Period: "5h", UsedPercent: 20}}
+	s := newChatState(fake)
+	s.mu.Lock()
+	s.selectedThreadID = "t1"
+	s.mu.Unlock()
+	t.Cleanup(s.close)
+
+	waitLoad := func(wantCalls int) {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			calls := len(fake.ProviderQuotaCalls())
+			s.mu.Lock()
+			loading := s.quotaLoadingProviders["claude"]
+			s.mu.Unlock()
+			if calls >= wantCalls && !loading {
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		t.Fatalf("等待额度轮询 %d 次完成超时", wantCalls)
+	}
+
+	waitSig := func(want uint64) {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			if s.composerQuotaDataSignal().Peek() >= want {
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		t.Fatalf("等待额度信号到达 %d 超时，当前 %d", want, s.composerQuotaDataSignal().Peek())
+	}
+
+	before := s.composerQuotaDataSignal().Peek()
+	s.loadComposerQuotaForProvider("claude", "t1", "", false)
+	waitLoad(1)
+	waitSig(before + 1)
+	if got := s.composerQuotaDataSignal().Peek(); got != before+1 {
+		t.Fatalf("首次轮询应发布额度数据: got %d, want %d", got, before+1)
+	}
+
+	// 冷却过期后再次轮询返回相同数据，不应再发布。
+	s.mu.Lock()
+	s.quotaLoadedProviders["claude"] = time.Now().Add(-2 * time.Minute)
+	s.mu.Unlock()
+	s.loadComposerQuotaForProvider("claude", "t1", "", false)
+	waitLoad(2)
+	time.Sleep(20 * time.Millisecond)
+	if got := s.composerQuotaDataSignal().Peek(); got != before+1 {
+		t.Fatalf("两次轮询相同数据时不应再发布: got %d, want %d", got, before+1)
+	}
+
+	// 第三次返回不同数据时应发布。
+	fake.mu.Lock()
+	fake.providerQuotaResult = []ProviderQuotaWindow{{Label: "5 hours", Period: "5h", UsedPercent: 60}}
+	fake.mu.Unlock()
+	s.mu.Lock()
+	s.quotaLoadedProviders["claude"] = time.Now().Add(-2 * time.Minute)
+	s.mu.Unlock()
+	s.loadComposerQuotaForProvider("claude", "t1", "", false)
+	waitLoad(3)
+	waitSig(before + 2)
+	if got := s.composerQuotaDataSignal().Peek(); got != before+2 {
+		t.Fatalf("第三次轮询不同数据时应发布: got %d, want %d", got, before+2)
+	}
+
+	// 正常变为出错应发布；相同错误再次轮询不发布；恢复正常再发布。
+	fake.mu.Lock()
+	fake.providerQuotaErr = errors.New("quota failed")
+	fake.mu.Unlock()
+	s.mu.Lock()
+	s.quotaLoadedProviders["claude"] = time.Now().Add(-2 * time.Minute)
+	s.mu.Unlock()
+	s.loadComposerQuotaForProvider("claude", "t1", "", false)
+	waitLoad(4)
+	waitSig(before + 3)
+	if got := s.composerQuotaDataSignal().Peek(); got != before+3 {
+		t.Fatalf("正常变为出错时应发布: got %d, want %d", got, before+3)
+	}
+
+	s.mu.Lock()
+	s.quotaLoadedProviders["claude"] = time.Now().Add(-2 * time.Minute)
+	s.mu.Unlock()
+	s.loadComposerQuotaForProvider("claude", "t1", "", false)
+	waitLoad(5)
+	time.Sleep(20 * time.Millisecond)
+	if got := s.composerQuotaDataSignal().Peek(); got != before+3 {
+		t.Fatalf("错误未变时不应再发布: got %d, want %d", got, before+3)
+	}
+
+	fake.mu.Lock()
+	fake.providerQuotaErr = nil
+	fake.mu.Unlock()
+	s.mu.Lock()
+	s.quotaLoadedProviders["claude"] = time.Now().Add(-2 * time.Minute)
+	s.mu.Unlock()
+	s.loadComposerQuotaForProvider("claude", "t1", "", false)
+	waitLoad(6)
+	waitSig(before + 4)
+	if got := s.composerQuotaDataSignal().Peek(); got != before+4 {
+		t.Fatalf("错误恢复正常时应发布: got %d, want %d", got, before+4)
+	}
 }

@@ -7,6 +7,7 @@ import (
 
 	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
+
 	"mcode/internal/apisource"
 	"mcode/internal/config"
 	"mcode/internal/frontdesk"
@@ -182,17 +183,28 @@ func stewardModelEmptyLabel(cfg config.Config, catalog modelPickerCatalog, sel M
 }
 
 // renderStewardComposerModel 与设置页共用前台模型配置和保存路径。
-func renderStewardComposerModel(c *ui.Context, s *chatState) {
+func renderStewardComposerModel(s *chatState) {
+	c := ui.Current()
+	s.bindUIContext(c)
 	st := getChatSettings(s)
 	if st == nil {
 		return
 	}
-	catalog := frontdeskModelPickerCatalog(settingsModelPickerCatalog(st), st.cfg)
-	sel := stewardModelSelection(st.cfg, catalog)
-	renderSwarmModelCapsuleCatalog(c, st, "composer-steward-model", "composer-steward-model", sel, st.stewardAutoLabel(catalog, sel), locale.T("tlStewardSelectFrontModel"), func(next ModelSelection) {
-		st.cfg.Orchestration.Steward.Provider = next.Provider
-		st.cfg.Orchestration.Steward.Model = next.Model
-		st.cfg.Orchestration.Steward.Effort = next.Effort
-		st.save()
-	}, catalog, false)
+	st.bindUI(c)
+	props := ui.NewMemoFunc(func() ModelPickerProps {
+		st.domainSignal(settingsDomainCfg).Get()
+		st.domainSignal(settingsDomainProviders).Get()
+		s.catalogSignal().Get()
+		catalog := frontdeskModelPickerCatalog(settingsModelPickerCatalog(st), st.cfg)
+		sel := stewardModelSelection(st.cfg, catalog)
+		label := st.stewardAutoLabel(catalog, sel)
+		return catalog.apply(swarmModelCapsuleProps(st, "composer-steward-model", "composer-steward-model", sel, label, locale.T("tlStewardSelectFrontModel"), func(next ModelSelection) {
+			commitSettingsControl(st, func(cfg *config.Config) {
+				cfg.Orchestration.Steward.Provider = next.Provider
+				cfg.Orchestration.Steward.Model = next.Model
+				cfg.Orchestration.Steward.Effort = next.Effort
+			})
+		}, catalog, false))
+	}, nil)
+	renderModelPickerReactive(props.Peek(), props)
 }

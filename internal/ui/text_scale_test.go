@@ -9,7 +9,8 @@ import (
 
 func TestInterfaceScaleHeights(t *testing.T) {
 	previousDark := themeDark.Load()
-	t.Cleanup(func() { setActiveTheme(config.AppearanceConfig{}); themeDark.Store(previousDark) })
+	t.Cleanup(func() { resetThemeGlobals(); themeDark.Store(previousDark) })
+	resetThemeGlobals()
 	for _, dark := range []bool{false, true} {
 		for _, percent := range []int{100, 150, 200} {
 			cfg := config.AppearanceConfig{}
@@ -27,12 +28,12 @@ func TestInterfaceScaleHeights(t *testing.T) {
 			if got := uiSize(ControlXS); got != ControlXS*factor {
 				t.Errorf("dark=%v percent=%d: uiSize(ControlXS)=%v want=%v", dark, percent, got, ControlXS*factor)
 			}
-			tester := ui.NewTester(func(c *ui.Context) {
-				ui.Column(c).Children(func() {
-					Capsule(c, CapsuleProps{Text: "chip"})
-					CopyButton(c, CopyButtonProps{Label: "copy", Text: "copy", Mode: CopyText})
-					Kbd(c, nil, "kbd").Label("kbd")
-					renderEditQueuedPill(c, nil, 0)
+			tester := ui.NewTester(func() {
+				ui.Column().Children(func() {
+					Capsule(CapsuleProps{Text: "chip"})
+					CopyButton(CopyButtonProps{Label: "copy", Text: "copy", Mode: CopyText})
+					Kbd(nil, "kbd").Label("kbd")
+					renderEditQueuedPill(nil, 0)
 				})
 			}, 300, 200)
 			for _, item := range []struct {

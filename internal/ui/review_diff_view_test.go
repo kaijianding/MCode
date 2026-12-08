@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
@@ -56,8 +57,12 @@ func TestReviewUnifiedSplitSharedState(t *testing.T) {
 	content := benchReviewContent(200)
 	view := newReviewDiffView(content, "go")
 	old, next := view.state.Old, view.state.New
-	split, width := false, float32(800)
-	tt := ui.NewTester(func(c *ui.Context) { renderReviewDiffView(c, "diff", view, split, width, false).Fill() }, 800, 300)
+	split, width := ui.NewSignal(false), ui.NewSignal(float32(800))
+	tt := ui.NewTester(func() {
+		ui.Dynamic(func() {
+			renderReviewDiffView("diff", view, split.Get(), width.Get(), false).Style(style.Width(style.Fill), style.Height(style.Fill))
+		})
+	}, 800, 300)
 	tt.Frame()
 	view.state.SetScrollY(1000)
 	tt.Frame()
@@ -67,18 +72,18 @@ func TestReviewUnifiedSplitSharedState(t *testing.T) {
 		t.Fatal("未滚动")
 	}
 	view.state.SetSelectedLines(editor.DiffLineRange{Side: editor.DiffNew, Start: 50, End: 51}, true)
-	split = true
+	split.Set(true)
 	tt.Frame()
 	tt.Frame()
 	tt.Frame()
 	if view.state.Layout != editor.DiffSplit || view.state.New != next || view.state.Old != old {
 		t.Fatal("布局切换替换了全文状态")
 	}
-	width = 400
+	width.Set(400)
 	tt.Frame()
 	tt.Frame()
 	tt.Frame()
-	if view.state.Layout != editor.DiffUnified || !split {
+	if view.state.Layout != editor.DiffUnified || !split.Peek() {
 		t.Fatal("窄栏应临时统一且保留并排偏好")
 	}
 	if math.Abs(view.state.ScrollY()-anchorY) > 50 {
@@ -87,7 +92,7 @@ func TestReviewUnifiedSplitSharedState(t *testing.T) {
 	if selection, ok := view.state.SelectedLines(); !ok || selection.Start != 50 {
 		t.Fatal("切换丢失行选区")
 	}
-	width = 800
+	width.Set(800)
 	tt.Frame()
 	tt.Frame()
 	if view.state.Layout != editor.DiffSplit {
@@ -103,7 +108,7 @@ func TestReviewCardsFetchOnlyOpenCards(t *testing.T) {
 	fake.SetReviewSnapshot("t1", "turn", "", "", list)
 	fake.SetReviewSnapshot("t1", "turn", "turn-1", "a.go", full)
 	_, tt, dp := newReviewTester(t, fake)
-	if !tt.HasText("a.go") || !tt.HasText("b.go") || !tt.HasText("big.go") || !tt.HasText("+1") || !tt.HasText("−1") {
+	if !hasText(tt, "a.go") || !hasText(tt, "b.go") || !hasText(tt, "big.go") || !hasText(tt, "+1") || !hasText(tt, "−1") {
 		t.Fatal("文件卡片头缺少文件名或增删行数")
 	}
 	diffPanelMu.Lock()
@@ -137,7 +142,7 @@ func TestReviewCardsFetchOnlyOpenCards(t *testing.T) {
 	if !ok || open {
 		t.Fatal("再次点击文件头应收起卡片")
 	}
-	if tt.FramePending() {
+	if tt.FrameRequested() {
 		t.Fatal("卡片收起动画结束后仍在请求下一帧")
 	}
 }
@@ -159,7 +164,7 @@ func TestReviewBinaryAndLargeFileFallback(t *testing.T) {
 			fake.SetReviewSnapshot("t1", "turn", "", "", list)
 			_, tt, dp := newReviewTester(t, fake)
 			clickText(t, tt, "a.go")
-			waitFor(t, tt, func() bool { return tt.HasText(tc.name) })
+			waitFor(t, tt, func() bool { return hasText(tt, tc.name) })
 			if len(dp.views) != 0 {
 				t.Fatal("不可用文件不应创建 Buffer")
 			}
@@ -177,7 +182,7 @@ func TestReviewUnavailableShowsReason(t *testing.T) {
 	reason := "该轮缺少起始 checkpoint"
 	fake.SetReviewSnapshot("t1", "turn", "", "", ReviewSnapshot{Unavailable: reason})
 	_, tt, _ := newReviewTester(t, fake)
-	if !tt.HasText(reason) || tt.HasText(diffEmptyTitle) {
+	if !hasText(tt, reason) || hasText(tt, diffEmptyTitle) {
 		t.Fatal("应显示后端真实原因，不能伪装成无改动")
 	}
 }
@@ -241,11 +246,11 @@ func TestReviewScopeSwitchKeepsOldUntilReady(t *testing.T) {
 		t.Fatal("未请求整个会话")
 	}
 	tt.Frame()
-	if !tt.HasText("a.go") {
+	if !hasText(tt, "a.go") {
 		t.Fatal("新批次就绪前不应清空旧内容")
 	}
 	s.selectReviewScope(dp, "all")
-	waitFor(t, tt, func() bool { return tt.HasText("work.go") })
+	waitFor(t, tt, func() bool { return hasText(tt, "work.go") })
 	close(release)
 	select {
 	case <-done:
@@ -258,7 +263,7 @@ func TestReviewScopeSwitchKeepsOldUntilReady(t *testing.T) {
 	diffPanelMu.Lock()
 	head := dp.snapshot.HeadRevision
 	diffPanelMu.Unlock()
-	if head != "work" || tt.HasText("stale.go") {
+	if head != "work" || hasText(tt, "stale.go") {
 		t.Fatal("过期回包覆盖了当前作用域")
 	}
 }
@@ -276,7 +281,7 @@ func TestTimelineAndInspectorUseSameRevision(t *testing.T) {
 	s.loadToolReview(fake, "t1", 0, "turn-1", s.toolDiff.generation)
 	dp := getDiffPanelState(s)
 	s.loadDiff("t1", "turn-1")
-	tt := ui.NewTester(func(c *ui.Context) { renderReviewPanel(c, s, dp) }, 480, 600)
+	tt := ui.NewTester(func() { renderReviewPanel(s, dp) }, 480, 600)
 	waitFor(t, tt, func() bool {
 		diffPanelMu.Lock()
 		defer diffPanelMu.Unlock()
@@ -315,7 +320,7 @@ func TestReviewRejectsChangedRevision(t *testing.T) {
 	t.Cleanup(s.close)
 	dp := getDiffPanelState(s)
 	key := reviewKey(s, "t1", list, "a.go")
-	tt := ui.NewTester(func(c *ui.Context) { ui.Text(c, "wait") }, 400, 300)
+	tt := ui.NewTester(func() { ui.Text("wait") }, 400, 300)
 	reviewContentFor(s, dp, key)
 	waitFor(t, tt, func() bool { return !reviewContentFor(s, dp, key).loading })
 	entry := reviewContentFor(s, dp, key)
@@ -331,16 +336,16 @@ func TestReviewScopeMenuAndTurnIsolation(t *testing.T) {
 	fake.SetReviewSnapshot("t1", "session", "", "", ReviewSnapshot{HeadRevision: "session-head", Files: []ReviewFile{{Path: "session.go"}}})
 	fake.SetReviewSnapshot("t1", "uncommitted", "", "", ReviewSnapshot{HeadRevision: "working-head", Files: []ReviewFile{{Path: "working.go"}}})
 	s, tt, dp := newReviewTester(t, fake)
-	if !tt.HasText("全部") || !tt.HasText("本轮") || !tt.HasText("会话") {
+	if !hasText(tt, "全部") || !hasText(tt, "本轮") || !hasText(tt, "会话") {
 		t.Fatal("作用域分段控件不完整")
 	}
 	clickText(t, tt, "会话")
-	waitFor(t, tt, func() bool { return tt.HasText("session.go") })
+	waitFor(t, tt, func() bool { return hasText(tt, "session.go") })
 	diffPanelMu.Lock()
 	dp.turnID = "old-turn"
 	diffPanelMu.Unlock()
 	s.selectReviewScope(dp, "all")
-	waitFor(t, tt, func() bool { return tt.HasText("working.go") })
+	waitFor(t, tt, func() bool { return hasText(tt, "working.go") })
 	for _, call := range fake.ReviewGetCalls() {
 		if call.Scope != "turn" && call.TurnID != "" {
 			t.Fatal("非本轮作用域泄漏了轮次参数")
@@ -383,9 +388,9 @@ func TestReviewScopeLegacyUncommitted(t *testing.T) {
 	diffPanelMu.Lock()
 	dp.scope = "uncommitted"
 	diffPanelMu.Unlock()
-	tt := ui.NewTester(func(c *ui.Context) { renderReviewScope(c, s, dp) }, 400, 60)
+	tt := ui.NewTester(func() { renderReviewScope(s, dp) }, 400, 60)
 	for _, want := range []string{"全部", "本轮", "会话"} {
-		if !tt.HasText(want) {
+		if !hasText(tt, want) {
 			t.Fatalf("renderReviewScope 缺少 %q, texts=%v", want, tt.Texts())
 		}
 	}
@@ -453,8 +458,10 @@ func TestTimelineReviewOpensInspectorPath(t *testing.T) {
 	s.mu.Unlock()
 	m := Message{ID: "tool", Role: "tool", ToolName: "edit", ToolInput: `{"path":"a.go"}`, TurnID: "turn-1"}
 	dp := getDiffPanelState(s)
-	tt := ui.NewTester(func(c *ui.Context) { ui.Column(c).Fill().Children(func() { renderTimelineReview(c, s, m) }) }, 800, 600)
-	waitFor(t, tt, func() bool { return len(dp.views) == 1 && tt.HasText("在改动中打开") })
+	tt := ui.NewTester(func() {
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() { renderTimelineReview(s, m) })
+	}, 800, 600)
+	waitFor(t, tt, func() bool { return len(dp.views) == 1 && hasText(tt, "在改动中打开") })
 	clickText(t, tt, "在改动中打开")
 	waitFor(t, tt, func() bool {
 		diffPanelMu.Lock()
@@ -481,9 +488,11 @@ func TestTimelineReviewFallsBackToToolInput(t *testing.T) {
 	s.selectedThreadID = "t1"
 	s.mu.Unlock()
 	m := Message{ID: "tool", Role: "tool", ToolName: "Edit", ToolInput: `{"file_path":"/tmp/a.md","old_string":"keep\nOLD-LINE","new_string":"keep\nNEW-LINE"}`, TurnID: "turn-1"}
-	tt := ui.NewTester(func(c *ui.Context) { ui.Column(c).Fill().Children(func() { renderTimelineReview(c, s, m) }) }, 800, 600)
-	waitFor(t, tt, func() bool { return tt.HasText("NEW-LINE") })
-	if !tt.HasText("OLD-LINE") || tt.HasText("not a git repository") || tt.HasText("在改动中打开") {
+	tt := ui.NewTester(func() {
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() { renderTimelineReview(s, m) })
+	}, 800, 600)
+	waitFor(t, tt, func() bool { return hasText(tt, "NEW-LINE") })
+	if !hasText(tt, "OLD-LINE") || hasText(tt, "not a git repository") || hasText(tt, "在改动中打开") {
 		t.Fatalf("应显示入参合成的改动: %q", tt.Texts())
 	}
 }
@@ -492,7 +501,7 @@ func TestReviewBodyShowsNotGitText(t *testing.T) {
 	fake := NewFakeClient()
 	fake.SetReviewSnapshot("t1", "turn", "", "", ReviewSnapshot{Unavailable: "not a git repository"})
 	_, tt, _ := newReviewTester(t, fake)
-	if !tt.HasText(diffNotGitTitle) || tt.HasText("not a git repository") {
+	if !hasText(tt, diffNotGitTitle) || hasText(tt, "not a git repository") {
 		t.Fatalf("非 Git 仓库应显示中文文案且隐藏原始错误: texts=%q", tt.Texts())
 	}
 }

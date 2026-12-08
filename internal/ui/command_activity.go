@@ -7,8 +7,6 @@ import (
 	"sort"
 	"strings"
 	"time"
-
-	"github.com/egoist/mygo/ui"
 )
 
 const (
@@ -454,7 +452,7 @@ func ensureCommandActivityLocked(s *chatState, m Message) *commandActivityState 
 	return st
 }
 
-func requestCommandActivity(c *ui.Context, s *chatState, threadID string, now time.Time) {
+func requestCommandActivity(s *chatState, threadID string, now time.Time) {
 	if s == nil || threadID == "" {
 		return
 	}
@@ -502,18 +500,27 @@ func requestCommandActivity(c *ui.Context, s *chatState, threadID string, now ti
 		ctx, cancel := context.WithTimeout(context.Background(), commandActivityTimeout)
 		defer cancel()
 		activity, err := client.RunningCommandActivity(ctx, threadID)
-		sampleAt := time.Now()
-		s.mu.Lock()
-		s.commandActivityPending[threadID] = false
-		valid := err == nil && s.selectedThreadID == threadID && s.commandActivityGeneration[threadID] == generation
-		if valid {
-			for _, id := range ids {
-				if st := s.commandActivity[id]; st != nil {
-					updateCommandActivity(st, activity[id], sampleAt)
+		c := s.uiContext()
+		postFileManagerUI(s, c, func() {
+			sampleAt := now
+			if c != nil {
+				sampleAt = c.Now()
+			}
+			s.mu.Lock()
+			s.commandActivityPending[threadID] = false
+			valid := err == nil && !s.closed && s.selectedThreadID == threadID && s.commandActivityGeneration[threadID] == generation
+			if valid {
+				for _, id := range ids {
+					if st := s.commandActivity[id]; st != nil {
+						updateCommandActivity(st, activity[id], sampleAt)
+					}
 				}
 			}
-		}
-		s.mu.Unlock()
-		s.invalidate()
+			s.mu.Unlock()
+			if valid {
+				s.publishCommandActivity()
+				s.invalidate()
+			}
+		})
 	}()
 }

@@ -25,6 +25,14 @@ func growBeeMessage(s *chatState, text string) {
 	s.messages[0].Text = text
 	s.messagesRev++
 	s.mu.Unlock()
+	s.publishTimeline()
+}
+
+// mygo 的揭示在每次计时回调只推进一帧，长时间跳跃不会补跑中间帧。
+func advanceRevealFrames(tt *ui.Tester) {
+	for range 90 {
+		tt.Advance(16 * time.Millisecond)
+	}
 }
 
 // TestBeeTimelineRevealNotReplayedAfterViewRecreated 验证浮窗视图重建后，
@@ -34,19 +42,17 @@ func TestBeeTimelineRevealNotReplayedAfterViewRecreated(t *testing.T) {
 	grown := base + "，又写了一段"
 	s := newBeeRevealState(base)
 	bee := SwarmBee{ThreadID: "h-birch", Name: "Birch", Status: "running"}
+	s.threads = []Thread{{ID: bee.ThreadID, IsRunning: true}}
 
 	// visible 模拟浮窗的显示与否：关掉再打开时视图会被销毁重建。
-	visible := true
-	tt := ui.NewTester(func(c *ui.Context) {
-		if !visible {
-			return
-		}
-		renderBeeTimeline(c, s, bee)
+	visible := ui.NewSignal(true)
+	tt := ui.NewTester(func() {
+		ui.Show(visible, func() { renderBeeTimeline(s, bee) })
 	}, 900, 700)
 
 	// 视图 A：正文逐字显示完。
 	tt.Advance(3 * time.Second)
-	if !tt.HasText(base) {
+	if !hasText(tt, base) {
 		t.Fatalf("逐字显示完成后应能看到完整正文，实际看到：%v", tt.Texts())
 	}
 
@@ -55,19 +61,31 @@ func TestBeeTimelineRevealNotReplayedAfterViewRecreated(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 	tt.Advance(3 * time.Second)
-	if !tt.HasText(grown) {
+	if !hasText(tt, grown) {
 		t.Fatalf("增量写完后应能看到完整正文，实际看到：%v", tt.Texts())
 	}
 
 	// 关掉浮窗：视图被销毁，Markdown 的揭示进度随之丢失。
-	visible = false
+	visible.Set(false)
 	tt.Frame()
+	if hasText(tt, grown) {
+		t.Fatal("关闭浮窗后正文应卸载")
+	}
 
 	// 重新打开浮窗：视图重建，已显示过的正文应立即完整出现，不再重播打字机动画。
-	visible = true
+	visible.Set(true)
 	tt.Frame()
-	if !tt.HasText(grown) {
+	if !hasText(tt, grown) {
 		t.Fatalf("视图重建后正文应立即完整显示，不应重播打字机动画，实际看到：%v", tt.Texts())
+	}
+
+	s.mu.Lock()
+	s.threads[0].IsRunning = false
+	s.mu.Unlock()
+	s.publishTimeline()
+	tt.Frame()
+	if !hasText(tt, grown) || hasText(tt, streamingCursor) || hasText(tt, "正在回复…") {
+		t.Fatalf("结束后应保留完整正文并移除回复指示：%v", tt.Texts())
 	}
 }
 
@@ -90,14 +108,14 @@ func TestBeeTimelineReasoningNotReplayedAfterViewRecreated(t *testing.T) {
 	bee := SwarmBee{ThreadID: "h-birch", Name: "Birch", Status: "running"}
 
 	visible := true
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
 		if !visible {
 			return
 		}
-		renderBeeTimeline(c, s, bee)
+		renderBeeTimeline(s, bee)
 	}, 900, 700)
 	tt.Advance(3 * time.Second)
-	if !tt.HasText(text) {
+	if !hasText(tt, text) {
 		t.Fatalf("逐字显示完成后应能看到完整思考正文，实际看到：%v", tt.Texts())
 	}
 
@@ -112,23 +130,24 @@ func TestBeeTimelineReasoningNotReplayedAfterViewRecreated(t *testing.T) {
 	tt.Frame()
 	visible = true
 	tt.Frame()
-	if !tt.HasText(text) {
+	if !hasText(tt, text) {
 		t.Fatalf("视图重建后思考正文应立即完整显示，不应重播打字机动画，实际看到：%v", tt.Texts())
 	}
 }
 
 // TestBeeTimelineRevealStillAnimatesNewText 验证新到达的正文仍然逐字揭示。
 func TestBeeTimelineRevealStillAnimatesNewText(t *testing.T) {
+	setAppReduceMotion(t, false)
 	base := "子代理已经写好的一段正文" + strings.Repeat("，继续写下去", 20)
 	fresh := "子代理又写出来的一段新正文" + strings.Repeat("，还在写", 20)
 	s := newBeeRevealState(base)
 	bee := SwarmBee{ThreadID: "h-birch", Name: "Birch", Status: "running"}
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		renderBeeTimeline(c, s, bee)
+	tt := ui.NewTester(func() {
+		renderBeeTimeline(s, bee)
 	}, 900, 700)
 	tt.Advance(3 * time.Second)
-	if !tt.HasText(base) {
+	if !hasText(tt, base) {
 		t.Fatalf("逐字显示完成后应能看到完整正文，实际看到：%v", tt.Texts())
 	}
 
@@ -137,12 +156,13 @@ func TestBeeTimelineRevealStillAnimatesNewText(t *testing.T) {
 	s.messages = append(s.messages, Message{ID: "a2", Role: "assistant", Kind: "text", Text: fresh, TurnIndex: 2})
 	s.messagesRev++
 	s.mu.Unlock()
+	s.publishTimeline()
 	tt.Frame()
-	if tt.HasText(fresh) {
+	if hasText(tt, fresh) {
 		t.Fatalf("新到达的正文应逐字揭示，不应整段蹦出，实际看到：%v", tt.Texts())
 	}
-	tt.Advance(3 * time.Second)
-	if !tt.HasText(fresh) {
+	advanceRevealFrames(tt)
+	if !hasText(tt, fresh) {
 		t.Fatalf("逐字揭示完成后应能看到完整正文，实际看到：%v", tt.Texts())
 	}
 }

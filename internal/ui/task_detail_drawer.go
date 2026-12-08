@@ -3,6 +3,7 @@ package mcodeui
 import (
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/locale"
 )
@@ -21,7 +22,7 @@ type taskDetailDrawerSplitOpts struct {
 }
 
 // renderTaskDetailDrawerSplit 在宽屏下渲染主区、可拖拽分隔手柄与右侧详情分栏，空间不足时仅渲染主区。
-func renderTaskDetailDrawerSplit(c *ui.Context, opts taskDetailDrawerSplitOpts) {
+func renderTaskDetailDrawerSplit(opts taskDetailDrawerSplitOpts) {
 	pane, boardWidth, detailWidth := kanbanDetailLayout(opts.AvailableWidth, opts.PreferredWidth)
 	if !pane {
 		if opts.Board != nil {
@@ -46,48 +47,96 @@ func renderTaskDetailDrawerSplit(c *ui.Context, opts taskDetailDrawerSplitOpts) 
 		paneKey = "task-detail-pane"
 	}
 
-	ui.Row(c.Key(splitKey)).Fill().Children(func() {
-		ui.Column(c.Key(boardKey)).Width(boardWidth).FillHeight().Shrink(0).Children(func() {
+	detailWidthSig := ui.NewSignal(detailWidth)
+
+	ui.Row().Key(splitKey).Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+		ui.Column().Key(boardKey).Style(
+			s.Width(func() float32 {
+				_, bw, _ := kanbanDetailLayout(opts.AvailableWidth, detailWidthSig.Get())
+				return bw
+			}),
+			s.Height(s.Fill),
+			s.NoShrink(true),
+		).Children(func() {
 			if opts.Board != nil {
-				opts.Board(boardWidth)
+				ui.Dynamic(func() {
+					_, bw, _ := kanbanDetailLayout(opts.AvailableWidth, detailWidthSig.Get())
+					opts.Board(bw)
+				})
 			}
 		})
-		handle := ui.Box(c.Key(handleKey)).Label(locale.T("sideTaskResizeDetail")).Width(sidePaneHandleWidth).FillHeight().Shrink(0).Focusable().Role(ui.RoleSplitter).Cursor(ui.CursorResizeEW)
-		dx, _, held := handle.Dragged()
-		_, _, released := handle.DragEnded()
-		adjust := func(delta float32) float32 {
-			_, _, width := kanbanDetailLayout(opts.AvailableWidth, max(KanbanDetailMinWidth, detailWidth+delta))
+		handle := ui.Box().Key(handleKey).Group().Label(locale.T("sideTaskResizeDetail")).Style(s.Width(sidePaneHandleWidth), s.Height(s.Fill), s.NoShrink(true), s.Cursor(s.CursorResizeEW)).Focusable().Role(ui.RoleSplitter)
+		held := ui.NewSignal(false)
+		adjust := func(delta float32, commit bool) {
+			_, _, cur := kanbanDetailLayout(opts.AvailableWidth, detailWidthSig.Peek())
+			_, _, width := kanbanDetailLayout(opts.AvailableWidth, max(KanbanDetailMinWidth, cur+delta))
+			detailWidthSig.Set(width)
 			if opts.OnWidthChange != nil {
 				opts.OnWidthChange(width)
 			}
-			return width
-		}
-		if held && dx != 0 {
-			detailWidth = adjust(-dx)
-		}
-		if released && opts.OnWidthCommit != nil {
-			opts.OnWidthCommit(clampTasksDetailWidth(detailWidth))
-		}
-		handle.OnShortcut(0, ui.KeyLeft, func() {
-			width := adjust(sidePaneHandleStep)
-			if opts.OnWidthCommit != nil {
+			if commit && opts.OnWidthCommit != nil {
 				opts.OnWidthCommit(clampTasksDetailWidth(width))
 			}
-		})
-		handle.OnShortcut(0, ui.KeyRight, func() {
-			width := adjust(-sidePaneHandleStep)
-			if opts.OnWidthCommit != nil {
-				opts.OnWidthCommit(clampTasksDetailWidth(width))
+		}
+		var lastWinX float32
+		handle.OnPointer(func(ev ui.PointerEvent) {
+			switch ev.Kind {
+			case ui.PointerPress:
+				if ev.Button == 0 {
+					held.Set(true)
+					lastWinX = ev.Window.X
+				}
+			case ui.PointerMove:
+				if held.Peek() && ev.Button == 0 {
+					dx := ev.Window.X - lastWinX
+					lastWinX = ev.Window.X
+					if dx != 0 {
+						adjust(-dx, false)
+					}
+				}
+			case ui.PointerRelease, ui.PointerCancel:
+				if held.Peek() {
+					held.Set(false)
+					if opts.OnWidthCommit != nil {
+						_, _, width := kanbanDetailLayout(opts.AvailableWidth, detailWidthSig.Peek())
+						opts.OnWidthCommit(clampTasksDetailWidth(width))
+					}
+				}
 			}
 		})
-		color := ThemeDivider(c)
-		if held || handle.Hovered() {
-			color = ThemeAccent(c)
-		}
+		handle.OnKey(func(k ui.KeyEvent) bool {
+			switch k.Key {
+			case ui.KeyLeft:
+				adjust(sidePaneHandleStep, true)
+				return true
+			case ui.KeyRight:
+				adjust(-sidePaneHandleStep, true)
+				return true
+			}
+			return false
+		})
 		handle.Children(func() {
-			ui.Box(c.Key(handleKey + "-line")).Absolute().Top(0).Bottom(0).Left((sidePaneHandleWidth - Hairline) / 2).Width(Hairline).Background(color)
+			ui.Box().Key(handleKey+"-line").Style(
+				s.Position(s.Absolute),
+				s.Top(0),
+				s.Bottom(0),
+				s.Left((sidePaneHandleWidth-Hairline)/2),
+				s.Width(Hairline),
+				s.Background(ThemeDivider),
+				s.GroupHover(s.Background(s.Palette.Accent)),
+				s.When(held.Get, s.Background(s.Palette.Accent)),
+			)
 		})
-		ui.Column(c.Key(paneKey)).Width(detailWidth).FillHeight().Shrink(0).Background(ThemeSurfaceRaised(c)).Transition(motionSidePanel(c, false)).Children(func() {
+		ui.Column().Key(paneKey).Style(
+			s.Width(func() float32 {
+				_, _, dw := kanbanDetailLayout(opts.AvailableWidth, detailWidthSig.Get())
+				return dw
+			}),
+			s.Height(s.Fill),
+			s.NoShrink(true),
+			s.Background(ThemeSurfaceRaised),
+			motionSidePanel(false),
+		).Children(func() {
 			if opts.Detail != nil {
 				opts.Detail()
 			}
@@ -103,33 +152,43 @@ type taskDetailDrawerSheetOpts struct {
 }
 
 // renderTaskDetailDrawerSheet 在窄屏下以 ui.DialogBase 弹层承载详情内容，支持遮罩点击与 Esc 关闭。
-func renderTaskDetailDrawerSheet(c *ui.Context, opts taskDetailDrawerSheetOpts) {
+func renderTaskDetailDrawerSheet(opts taskDetailDrawerSheetOpts) {
+	c := ui.Current()
 	sheetKey := opts.SheetKey
 	if sheetKey == "" {
 		sheetKey = "task-detail-sheet"
 	}
-	winWidth, winHeight := c.Size()
-	sheetWidth, sheetHeight := min(settingsSheetWidth, winWidth-Space8), winHeight-Space8
-	open := true
-	backdropClicked := false
-	ui.DialogBase(c, &open, func(backdrop, panel ui.Element) {
-		backdrop.Absolute().Left(0).Top(0).Right(0).Bottom(0).Center().Background(ui.Color{}.Alpha(ScrimOpacity))
-		panel.MaxWidth(winWidth - Space8).MaxHeight(winHeight - Space8).Padding(0)
-		ui.Box(c.Key(sheetKey + "-backdrop")).Fill().OnClick(func() { backdropClicked = true })
-		ui.Column(c.Key(sheetKey)).Label(sheetKey).Width(sheetWidth).Height(sheetHeight).
-			Background(ThemeSurface(c)).Radius(RadiusLG).Transition(motionDialog(c)).Children(func() {
+	winSize := c.Size()
+	open := ui.NewSignal(true)
+	ui.Watch(open.Get, func(on, wasOn bool) {
+		if wasOn && !on && opts.OnClose != nil {
+			opts.OnClose()
+		}
+	})
+	ui.DialogBase(open, func(backdrop, panel ui.Element) {
+		backdrop.Style(
+			s.Align(s.Center), s.Justify(s.Center), s.Background(s.RGBA(0, 0, 0, ScrimOpacity)),
+		)
+		panel.Style(
+			s.MaxWidth(func() float32 { return max(0, winSize.Get().Width-Space8) }),
+			s.MaxHeight(func() float32 { return max(0, winSize.Get().Height-Space8) }),
+			s.Padding(0),
+		)
+		if opts.OnEscape != nil {
+			panel.OverlayShortcut(0, ui.KeyEscape, opts.OnEscape)
+		}
+		ui.Column().Key(sheetKey).Label(sheetKey).Style(
+			s.Width(func() float32 { return min(settingsSheetWidth, winSize.Get().Width-Space8) }),
+			s.Height(func() float32 { return winSize.Get().Height - Space8 }),
+			s.Background(s.Palette.Surface),
+			s.Radius(RadiusLG),
+			motionDialog(),
+		).Children(func() {
 			if opts.Content != nil {
 				opts.Content()
 			}
 		})
 	})
-	if !open {
-		if !backdropClicked && opts.OnEscape != nil {
-			opts.OnEscape()
-		} else if opts.OnClose != nil {
-			opts.OnClose()
-		}
-	}
 }
 
 type taskDetailDrawerHeaderOpts struct {
@@ -137,7 +196,7 @@ type taskDetailDrawerHeaderOpts struct {
 	Leading       func()
 	OriginSteward bool
 	StatusLabel   string
-	StatusColor   ui.Color
+	StatusColor   s.Color
 	Title         string
 	FallbackTitle string
 	ProjectName   string
@@ -148,109 +207,135 @@ type taskDetailDrawerHeaderOpts struct {
 	CloseLabel    string
 	CloseTooltip  string
 	OnClose       func()
+	Dynamic       func() taskDetailDrawerHeaderOpts
 }
 
 // renderTaskDetailDrawerHeader 渲染统一的详情抽屉顶栏（返回入口、总管标记、状态徽标、项目名、标题、打开会话与关闭按钮）。
-func renderTaskDetailDrawerHeader(c *ui.Context, opts taskDetailDrawerHeaderOpts) {
+func renderTaskDetailDrawerHeader(opts taskDetailDrawerHeaderOpts) {
 	key := opts.Key
 	if key == "" {
 		key = "task-detail-header"
 	}
-	displayTitle := strings.TrimSpace(opts.Title)
-	if displayTitle == "" {
-		displayTitle = strings.TrimSpace(opts.FallbackTitle)
+	headerMeta := func(cur taskDetailDrawerHeaderOpts) (string, string, bool) {
+		displayTitle := strings.TrimSpace(cur.Title)
+		if displayTitle == "" {
+			displayTitle = strings.TrimSpace(cur.FallbackTitle)
+		}
+		projectName := strings.TrimSpace(cur.ProjectName)
+		hasMeta := cur.OriginSteward || cur.StatusLabel != "" || projectName != ""
+		return displayTitle, projectName, hasMeta
 	}
-	projectName := strings.TrimSpace(opts.ProjectName)
-	hasMeta := opts.OriginSteward || opts.StatusLabel != "" || projectName != ""
+	renderMeta := func(cur taskDetailDrawerHeaderOpts) {
+		displayTitle, projectName, hasMeta := headerMeta(cur)
+		if cur.OriginSteward {
+			renderStewardOriginBadge(key + "-origin")
+		}
+		if cur.StatusLabel != "" {
+			kanbanToneBadge(key+"-status", cur.StatusLabel, cur.StatusColor)
+		}
+		if projectName != "" {
+			ui.Text(projectName).Key(key+"-project").
+				Style(s.FontSize(uiFontBind(TypeCaption)), s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.Ellipsis("…"), s.MinWidth(0)).Tooltip(projectName)
+		}
+		if !hasMeta && displayTitle != "" {
+			ui.Text(displayTitle).Key(key+"-title").
+				Style(s.FontSize(uiFontBind(TypeHeading)), s.FontWeight(600), s.TextColor(s.Palette.Text), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0)).Tooltip(displayTitle)
+		}
+	}
+	renderOpenThread := func(cur taskDetailDrawerHeaderOpts) {
+		if cur.ThreadID != "" && cur.OnOpenThread != nil {
+			Button(ButtonOpts{
+				Key:     key + "-open-thread",
+				Text:    locale.T("sideThreadOpen"),
+				Label:   locale.T("sideThreadOpen"),
+				Variant: ButtonSecondary,
+				Size:    ControlSM,
+				OnClick: cur.OnOpenThread,
+			})
+		}
+	}
+	renderClose := func(onClose func()) {
+		if onClose == nil {
+			return
+		}
+		closeKey := opts.CloseKey
+		if closeKey == "" {
+			closeKey = key + "-close"
+		}
+		closeLabel := opts.CloseLabel
+		if closeLabel == "" {
+			closeLabel = locale.T("commonClose")
+		}
+		closeTooltip := opts.CloseTooltip
+		if closeTooltip == "" {
+			closeTooltip = closeLabel
+		}
+		IconButton(IconButtonProps{
+			Key:     closeKey,
+			Icon:    IconX(),
+			Label:   closeLabel,
+			Tooltip: closeTooltip,
+			Variant: ButtonGhost,
+			OnClick: onClose,
+		})
+	}
+	renderBottomTitle := func(cur taskDetailDrawerHeaderOpts) {
+		displayTitle, _, hasMeta := headerMeta(cur)
+		if hasMeta && displayTitle != "" {
+			ui.Text(displayTitle).Key(key+"-title").
+				Style(s.FontSize(uiFontBind(TypeTitle)), s.FontWeight(600), s.TextColor(s.Palette.Text), s.SingleLine(true), s.Ellipsis("…"), s.Width(s.Fill), s.MinWidth(0)).Tooltip(displayTitle)
+		}
+	}
 
-	ui.Column(c.Key(key)).FillWidth().Padding(Space4, Space5).Gap(Space2).Children(func() {
-		ui.Row(c.Key(key + "-bar")).FillWidth().AlignItems(ui.Center).Gap(Space2).Children(func() {
+	ui.Column().Key(key).Style(s.Width(s.Fill), s.Padding(Space4, Space5), s.Gap(Space2)).Children(func() {
+		ui.Row().Key(key+"-bar").Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(Space2)).Children(func() {
+			if opts.Dynamic != nil {
+				ui.Dynamic(func() {
+					if cur := opts.Dynamic(); cur.Leading != nil {
+						cur.Leading()
+					}
+				})
+				ui.Row().Key(key+"-meta").Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Gap(Space2)).Children(func() {
+					ui.Dynamic(func() { renderMeta(opts.Dynamic()) })
+				})
+				ui.Row().Key(key+"-actions").Style(s.NoShrink(true), s.Align(s.Center), s.Gap(Space1)).Children(func() {
+					ui.Dynamic(func() { renderOpenThread(opts.Dynamic()) })
+					if opts.ExtraActions != nil {
+						opts.ExtraActions()
+					}
+					if opts.OnClose != nil {
+						renderClose(opts.OnClose)
+					} else {
+						ui.Dynamic(func() { renderClose(opts.Dynamic().OnClose) })
+					}
+				})
+				return
+			}
 			if opts.Leading != nil {
 				opts.Leading()
 			}
-			ui.Row(c.Key(key + "-meta")).Grow(1).Shrink(1).MinWidth(0).AlignItems(ui.Center).Gap(Space2).Children(func() {
-				if opts.OriginSteward {
-					renderStewardOriginBadge(c, key+"-origin")
-				}
-				if opts.StatusLabel != "" {
-					kanbanToneBadge(c, key+"-status", opts.StatusLabel, opts.StatusColor)
-				}
-				if projectName != "" {
-					ui.Text(c.Key(key+"-project"), projectName).
-						FontSize(uiFont(TypeCaption)).
-						TextColor(ThemeSecondaryText(c)).
-						SingleLine().
-						Ellipsis("…").
-						Tooltip(projectName).
-						Shrink(1).
-						MinWidth(0)
-				}
-				if !hasMeta && displayTitle != "" {
-					ui.Text(c.Key(key+"-title"), displayTitle).
-						FontSize(uiFont(TypeHeading)).
-						FontWeight(600).
-						TextColor(ThemePrimaryText(c)).
-						SingleLine().
-						Ellipsis("…").
-						Tooltip(displayTitle).
-						Grow(1).
-						Shrink(1).
-						MinWidth(0)
-				}
+			ui.Row().Key(key+"-meta").Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Gap(Space2)).Children(func() {
+				renderMeta(opts)
 			})
-			ui.Row(c.Key(key + "-actions")).Shrink(0).AlignItems(ui.Center).Gap(Space1).Children(func() {
-				if opts.ThreadID != "" && opts.OnOpenThread != nil {
-					Button(c.Key(key+"-open-thread"), ButtonOpts{
-						Text:    locale.T("sideThreadOpen"),
-						Label:   locale.T("sideThreadOpen"),
-						Variant: ButtonSecondary,
-						Size:    ControlSM,
-						OnClick: opts.OnOpenThread,
-					})
-				}
+			ui.Row().Key(key+"-actions").Style(s.NoShrink(true), s.Align(s.Center), s.Gap(Space1)).Children(func() {
+				renderOpenThread(opts)
 				if opts.ExtraActions != nil {
 					opts.ExtraActions()
 				}
-				if opts.OnClose != nil {
-					closeKey := opts.CloseKey
-					if closeKey == "" {
-						closeKey = key + "-close"
-					}
-					closeLabel := opts.CloseLabel
-					if closeLabel == "" {
-						closeLabel = locale.T("commonClose")
-					}
-					closeTooltip := opts.CloseTooltip
-					if closeTooltip == "" {
-						closeTooltip = closeLabel
-					}
-					IconButton(c.Key(closeKey), IconButtonProps{
-						Icon:    IconX(),
-						Label:   closeLabel,
-						Tooltip: closeTooltip,
-						Variant: ButtonGhost,
-						OnClick: opts.OnClose,
-					})
-				}
+				renderClose(opts.OnClose)
 			})
 		})
-		if hasMeta && displayTitle != "" {
-			ui.Text(c.Key(key+"-title"), displayTitle).
-				FontSize(uiFont(TypeTitle)).
-				FontWeight(600).
-				TextColor(ThemePrimaryText(c)).
-				SingleLine().
-				Ellipsis("…").
-				Tooltip(displayTitle).
-				FillWidth().
-				MinWidth(0)
+		if opts.Dynamic != nil {
+			ui.Dynamic(func() { renderBottomTitle(opts.Dynamic()) })
+		} else {
+			renderBottomTitle(opts)
 		}
 	})
 }
 
 // renderTaskDetailDrawerEmpty 渲染详情抽屉对象缺失时的统一空态。
-func renderTaskDetailDrawerEmpty(c *ui.Context, key, title string) {
-	EmptyState(c, EmptyStateProps{
+func renderTaskDetailDrawerEmpty(key, title string) {
+	EmptyState(EmptyStateProps{
 		Key:     key,
 		Title:   title,
 		Compact: true,

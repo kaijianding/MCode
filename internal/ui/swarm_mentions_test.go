@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mcode/internal/testenv"
@@ -353,16 +354,16 @@ func TestRenderMentionParagraphInline(t *testing.T) {
 	paraText := mentionParagraphLabel(line, bees)
 	iconSize := swarmMentionIconSize()
 	// 与 renderMentionLine 一致：一行只建一个段落，普通文本与 bee 名字都作为它的行内子元素。
-	view := func(c *ui.Context) {
-		ui.Column(c.Key("mention-inline-shell")).Fill().Padding(10).Children(func() {
+	view := func() {
+		ui.Column().Key("mention-inline-shell").Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(10)).Children(func() {
 			pieces := splitLineByMentions(line, matchSwarmMentions(line, bees))
-			renderMentionParagraph(c, nil, "mention-inline", pieces, scaledFont(13), 0)
+			renderMentionParagraph(nil, "mention-inline", pieces, scaledFontPeek(13), 0)
 		})
 	}
 
 	// 窗口够宽，即使「文字大小」调到最大档也不折行。
 	wide := ui.NewTester(view, 1600, 200)
-	if !wide.HasText(paraText) {
+	if !hasText(wide, paraText) {
 		t.Fatalf("名字与前后文字应属于同一段落, texts = %q", wide.Texts())
 	}
 	para, ok := wide.Find(paraText)
@@ -397,13 +398,13 @@ func TestRenderMentionParagraphInline(t *testing.T) {
 	if icon.Y < para.Y || icon.Y+icon.H > para.Y+para.H {
 		t.Fatalf("头像占位不在段落内: 头像 %+v, 段落 %+v", icon, para)
 	}
-	if d := icon.Y - name.Y; d > 0.5 || d < -0.5 {
+	if icon.Y < name.Y-0.5 || icon.Y+icon.H > name.Y+name.H+0.5 {
 		t.Fatalf("头像与名字不在同一行: 头像 %+v, 名字 %+v", icon, name)
 	}
 
 	// 窄窗口下整段一起折行：仍是同一个段落，名字与头像仍落在段落范围内、占位宽度不变。
 	narrow := ui.NewTester(view, 160, 400)
-	if !narrow.HasText(paraText) {
+	if !hasText(narrow, paraText) {
 		t.Fatalf("折行后仍应是同一段落, texts = %q", narrow.Texts())
 	}
 	narrowPara, ok := narrow.Find(paraText)
@@ -621,9 +622,9 @@ func TestSwarmMentionClickOpensFloat(t *testing.T) {
 		popped++
 	}
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c.Key("mention-click-shell")).Fill().Padding(10).Children(func() {
-			renderAssistantContentWithMentions(c, s, Message{
+	tt := ui.NewTester(func() {
+		ui.Column().Key("mention-click-shell").Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(10)).Children(func() {
+			renderAssistantContentWithMentions(s, Message{
 				ID:   "m-mention-float",
 				Role: "assistant",
 				Text: "进展请查看 " + beeTask + " 的汇报。",

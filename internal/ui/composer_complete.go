@@ -3,7 +3,6 @@ package mcodeui
 import (
 	"context"
 	"fmt"
-	"math"
 	"sort"
 	"strings"
 	"sync"
@@ -11,6 +10,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/richtext"
 	"mcode/internal/agentconf"
@@ -578,6 +578,7 @@ func (s *chatState) updateCompletion(threadID string) {
 		}
 		s.mu.Unlock()
 		if wasOpen {
+			s.publishComposerCompletion()
 			s.invalidate()
 		}
 		return
@@ -591,6 +592,7 @@ func (s *chatState) updateCompletion(threadID string) {
 		changed := s.updateMentionCompletionLocked(threadID, query, start, prevKind)
 		s.mu.Unlock()
 		if changed {
+			s.publishComposerCompletion()
 			s.invalidate()
 		}
 		return
@@ -645,6 +647,7 @@ func (s *chatState) updateCompletion(threadID string) {
 			}
 			s.mu.Unlock()
 			if changed {
+				s.publishComposerCompletion()
 				s.invalidate()
 			}
 			return
@@ -653,6 +656,8 @@ func (s *chatState) updateCompletion(threadID string) {
 
 	// 技能候选来自磁盘扫描（带 60 秒缓存），不走后端请求；未就绪时面板显示 loading 行。
 	if kind == completionSkill {
+		wasLoading := s.completionLoading
+		wasLoaded := s.completionLoaded
 		skills, ready := s.skillsForProject(s.projectPathForThreadLocked(threadID))
 		if changed || !s.completionLoaded || s.completionItems == nil || !ready {
 			if ready {
@@ -665,7 +670,8 @@ func (s *chatState) updateCompletion(threadID string) {
 		s.completionLoading = !ready
 		s.completionLoaded = ready
 		s.mu.Unlock()
-		if changed {
+		if changed || wasLoading != !ready || wasLoaded != ready {
+			s.publishComposerCompletion()
 			s.invalidate()
 		}
 		return
@@ -695,6 +701,8 @@ func (s *chatState) updateCompletion(threadID string) {
 			}
 		}
 		s.mu.Unlock()
+		s.publishRootToast()
+		s.publishComposerCompletion()
 		s.invalidate()
 	}()
 }
@@ -751,12 +759,13 @@ func (s *chatState) deleteTagRunAt(caret int, forward bool) (draft string, newCa
 		}
 		s.draftText = s.draftText.Replace(start, end, richtext.NewText(""))
 		s.draft = s.draftText.String()
+		s.publishComposerInput()
 		return s.draft, start, true
 	}
 	return "", 0, false
 }
 
-func (s *chatState) mentionRanges(color ui.Color) []ui.TextRange {
+func (s *chatState) mentionRanges(color style.Color) []ui.TextRange {
 	var ranges []ui.TextRange
 	for start, run := range s.draftText.Runs(0, s.draftText.Len()) {
 		if run.Attributes.Tag != "" {
@@ -862,25 +871,28 @@ func (s *chatState) addDraftThreadMention(threadID, title string) {
 // removeDraftThreadMention 移除指定会话的引用胶囊（点击胶囊上的 ✕）。
 func (s *chatState) removeDraftThreadMention(threadID string) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	for i := range s.draftThreadMentions {
 		if s.draftThreadMentions[i].ThreadID == threadID {
 			s.draftThreadMentions = append(s.draftThreadMentions[:i], s.draftThreadMentions[i+1:]...)
 			break
 		}
 	}
+	s.mu.Unlock()
+	s.publishComposerInput()
 	s.invalidate()
 }
 
 // removeLastDraftThreadMention 删除最后一颗引用胶囊（光标在起始处按 Backspace），返回是否删掉了胶囊。
 func (s *chatState) removeLastDraftThreadMention() bool {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	n := len(s.draftThreadMentions)
 	if n == 0 {
+		s.mu.Unlock()
 		return false
 	}
 	s.draftThreadMentions = s.draftThreadMentions[:n-1]
+	s.mu.Unlock()
+	s.publishComposerInput()
 	s.invalidate()
 	return true
 }
@@ -940,6 +952,12 @@ func (s *chatState) handleCompletionKey(key ui.Key, mods ui.Modifiers) (newText 
 			return "", s.selectAdjacentThread(offset)
 		}
 	}
+	var postComposerInput func()
+	defer func() {
+		if postComposerInput != nil {
+			postComposerInput()
+		}
+	}()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -995,10 +1013,13 @@ func (s *chatState) handleCompletionKey(key ui.Key, mods ui.Modifiers) (newText 
 					tid = s.selectedThreadID
 				}
 				s.clearDraftAndCompletionLocked()
+				postComposerInput = s.publishComposerInputLocked()
 				s.openRecentArtifact(tid, art.ID)
 				return "", true
 			}
-			return s.confirmArtifactGridLocked(), true
+			newDraft := s.confirmArtifactGridLocked()
+			postComposerInput = s.publishComposerInputLocked()
+			return newDraft, true
 		case key == ui.KeyTab && mods == 0:
 			return "", true
 		}
@@ -1018,6 +1039,7 @@ func (s *chatState) handleCompletionKey(key ui.Key, mods ui.Modifiers) (newText 
 	}
 	if s.completionKind == completionMention && mods == 0 && key == ui.KeyBackspace && s.completionQuery == "" && s.mentionDir != "" {
 		s.enterMentionDirLocked(parentDirClean(s.mentionDir), "back")
+		postComposerInput = s.publishComposerInputLocked()
 		return "", true
 	}
 	if n == 0 {
@@ -1051,7 +1073,9 @@ func (s *chatState) handleCompletionKey(key ui.Key, mods ui.Modifiers) (newText 
 			s.enterArtifactGridLocked()
 			return "", true
 		}
-		return s.confirmCompletion(item), true
+		newDraft := s.confirmCompletion(item)
+		postComposerInput = s.publishComposerInputLocked()
+		return newDraft, true
 
 	case key == ui.KeyEnter && mods == 0:
 		item, ok := s.selectedUsableCompletionItemLocked()
@@ -1060,7 +1084,9 @@ func (s *chatState) handleCompletionKey(key ui.Key, mods ui.Modifiers) (newText 
 		}
 		kind := s.completionKind
 		if kind == completionMention && item.IsDir {
-			return s.enterMentionDirLocked(item.Path, "enter"), true
+			newDraft := s.enterMentionDirLocked(item.Path, "enter")
+			postComposerInput = s.publishComposerInputLocked()
+			return newDraft, true
 		}
 		if kind == completionSlash && isOpenArtifactCommandItem(item) {
 			s.enterArtifactGridLocked()
@@ -1068,6 +1094,7 @@ func (s *chatState) handleCompletionKey(key ui.Key, mods ui.Modifiers) (newText 
 		}
 		tid := s.completionThreadID
 		newDraft := s.confirmCompletion(item)
+		postComposerInput = s.publishComposerInputLocked()
 		if kind == completionSlash && isNoArgLocalSlashCommand(item.Insert) {
 			s.mu.Unlock()
 			s.runLocalSlashCommand(tid, item.Insert)
@@ -1176,10 +1203,15 @@ func (s *chatState) runLocalSlashCommand(threadID, draft string) bool {
 	switch cmd {
 	case "/mode":
 		s.mu.Lock()
+		changedThread := false
 		if s.selectedThreadID == "" && threadID != "" {
 			s.selectedThreadID = threadID
+			changedThread = true
 		}
 		s.mu.Unlock()
+		if changedThread {
+			s.afterSelectionChange()
+		}
 		s.toggleInteractionMode()
 		s.clearDraftAndCompletion()
 		return true
@@ -1196,7 +1228,8 @@ func (s *chatState) runLocalSlashCommand(threadID, draft string) bool {
 			composerModelPickerState.setListOpen(tid, ModelPickerSideLead, true)
 			ensureProviderQuotaLoaded(s)
 		}
-		composerModelPickerState.MenuOpen = true
+		composerModelPickerState.setMenuOpen(true)
+		composerModelPickerState.bump()
 		s.clearDraftAndCompletion()
 		return true
 
@@ -1212,7 +1245,8 @@ func (s *chatState) runLocalSlashCommand(threadID, draft string) bool {
 			composerModelPickerState.setListOpen(tid, ModelPickerSideLead, false)
 			composerModelPickerState.setListOpen(tid, ModelPickerSideBees, false)
 		}
-		composerModelPickerState.MenuOpen = true
+		composerModelPickerState.setMenuOpen(true)
+		composerModelPickerState.bump()
 		s.clearDraftAndCompletion()
 		return true
 
@@ -1265,7 +1299,8 @@ func (s *chatState) runLocalSlashCommand(threadID, draft string) bool {
 	case "/pair":
 		composerModelPickerState.Tab = "bees"
 		s.setSwarmEnabled(true)
-		composerModelPickerState.MenuOpen = true
+		composerModelPickerState.setMenuOpen(true)
+		composerModelPickerState.bump()
 		s.clearDraftAndCompletion()
 		return true
 
@@ -1286,6 +1321,7 @@ func (s *chatState) runLocalSlashCommand(threadID, draft string) bool {
 		}
 		s.clearDraftAndCompletion()
 		requestCopyThreadMarkdown(tid)
+		s.publishComposerCompletion()
 		return true
 
 	case "/forward":
@@ -1334,6 +1370,8 @@ func (s *chatState) clearDraftAndCompletion() {
 	s.mu.Lock()
 	s.clearDraftAndCompletionLocked()
 	s.mu.Unlock()
+	s.publishComposerInput()
+	s.publishComposerCompletion()
 	s.invalidate()
 }
 
@@ -1404,51 +1442,47 @@ func completionSourceLabel(scope string) string {
 }
 
 // renderCompletionFooterHint 渲染页脚的一组键帽加说明文字，整组带无障碍标签便于测试与读屏。
-func renderCompletionFooterHint(c *ui.Context, key, kbd, label string) {
-	ui.Row(c.Key(key)).Gap(Space1).AlignItems(ui.Center).Label(kbd + " " + label).Children(func() {
-		Kbd(c, key+"-kbd", kbd)
-		ui.Text(c, label).FontSize(uiFont(TypeCaption)).TextColor(ThemeSecondaryText(c))
+func renderCompletionFooterHint(key, kbd, label string) {
+	ui.Row().Key(key).Style(style.Gap(Space1), style.Align(style.Center)).Label(kbd + " " + label).Children(func() {
+		Kbd(key+"-kbd", kbd)
+		ui.Text(label).Style(style.FontSize(uiFontBind(TypeCaption)), style.TextColor(style.Palette.TextMuted))
 	})
 }
 
 // renderCompletionFooter 渲染面板底部键位页脚：24pt 高，顶部 1pt 分隔线。
-func renderCompletionFooter(c *ui.Context, kind completionKind, artifactGrid bool) {
-	ui.Column(c.Key("composer-complete-footer")).FillWidth().Gap(0).Children(func() {
-		ui.Box(c.Key("composer-complete-footer-divider")).FillWidth().Height(Hairline).Background(ThemeBorder(c))
+func renderCompletionFooter(kind completionKind, artifactGrid bool) {
+	ui.Column().Key("composer-complete-footer").Style(style.Width(style.Fill)).Children(func() {
+		ui.Box().Key("composer-complete-footer-divider").Style(style.Width(style.Fill), style.Height(Hairline), style.Background(style.Palette.Border))
 		gap := Space4
 		if kind == completionMention || artifactGrid {
 			gap = Space3
 		}
-		ui.Row(c.Key("composer-complete-footer-row")).
-			FillWidth().
-			Height(composerCompleteFooterH).
-			Padding(0, Space3).
-			AlignItems(ui.Center).
-			Gap(gap).
+		ui.Row().Key("composer-complete-footer-row").
+			Style(style.Width(style.Fill), style.Height(composerCompleteFooterH), style.Padding(0, Space3), style.Align(style.Center), style.Gap(gap)).
 			Children(func() {
 				if artifactGrid {
-					renderCompletionFooterHint(c, "composer-complete-footer-nav", "↑↓←→", locale.T("cmpFooterSelect"))
-					renderCompletionFooterHint(c, "composer-complete-footer-enter", "↵", locale.T("commonConfirm"))
-					renderCompletionFooterHint(c, "composer-complete-footer-back", "⌫", locale.T("cmpBack"))
-					renderCompletionFooterHint(c, "composer-complete-footer-esc", "esc", locale.T("commonClose"))
+					renderCompletionFooterHint("composer-complete-footer-nav", "↑↓←→", locale.T("cmpFooterSelect"))
+					renderCompletionFooterHint("composer-complete-footer-enter", "↵", locale.T("commonConfirm"))
+					renderCompletionFooterHint("composer-complete-footer-back", "⌫", locale.T("cmpBack"))
+					renderCompletionFooterHint("composer-complete-footer-esc", "esc", locale.T("commonClose"))
 					return
 				}
-				renderCompletionFooterHint(c, "composer-complete-footer-nav", "↑↓", locale.T("cmpFooterSelect"))
+				renderCompletionFooterHint("composer-complete-footer-nav", "↑↓", locale.T("cmpFooterSelect"))
 				switch kind {
 				case completionMention:
-					renderCompletionFooterHint(c, "composer-complete-footer-scope", "←→", locale.T("cmpFooterCategory"))
-					renderCompletionFooterHint(c, "composer-complete-footer-tab", "Tab", locale.T("cmpFooterInsert"))
-					renderCompletionFooterHint(c, "composer-complete-footer-enter", "↵", locale.T("cmpFooterOpenConfirm"))
-					renderCompletionFooterHint(c, "composer-complete-footer-back", "⌫", locale.T("cmpFooterParent"))
+					renderCompletionFooterHint("composer-complete-footer-scope", "←→", locale.T("cmpFooterCategory"))
+					renderCompletionFooterHint("composer-complete-footer-tab", "Tab", locale.T("cmpFooterInsert"))
+					renderCompletionFooterHint("composer-complete-footer-enter", "↵", locale.T("cmpFooterOpenConfirm"))
+					renderCompletionFooterHint("composer-complete-footer-back", "⌫", locale.T("cmpFooterParent"))
 				case completionSkill:
-					renderCompletionFooterHint(c, "composer-complete-footer-scope", "←→", locale.T("cmpFooterCategory"))
-					renderCompletionFooterHint(c, "composer-complete-footer-tab", "Tab", locale.T("cmpFooterComplete"))
-					renderCompletionFooterHint(c, "composer-complete-footer-enter", "↵", locale.T("commonConfirm"))
+					renderCompletionFooterHint("composer-complete-footer-scope", "←→", locale.T("cmpFooterCategory"))
+					renderCompletionFooterHint("composer-complete-footer-tab", "Tab", locale.T("cmpFooterComplete"))
+					renderCompletionFooterHint("composer-complete-footer-enter", "↵", locale.T("commonConfirm"))
 				default:
-					renderCompletionFooterHint(c, "composer-complete-footer-tab", "Tab", locale.T("cmpFooterComplete"))
-					renderCompletionFooterHint(c, "composer-complete-footer-enter", "↵", locale.T("commonConfirm"))
+					renderCompletionFooterHint("composer-complete-footer-tab", "Tab", locale.T("cmpFooterComplete"))
+					renderCompletionFooterHint("composer-complete-footer-enter", "↵", locale.T("commonConfirm"))
 				}
-				renderCompletionFooterHint(c, "composer-complete-footer-esc", "esc", locale.T("commonClose"))
+				renderCompletionFooterHint("composer-complete-footer-esc", "esc", locale.T("commonClose"))
 			})
 	})
 }
@@ -1538,8 +1572,8 @@ var skillScopeTabSpecs = []scopeTabSpec{
 }
 
 // renderCompletionScopeTabs 渲染补全浮层顶部的分段页签（'$' 与 '@' 共用）。
-// 切换时选中指示胶囊沿轨道做 DurFast 横向滑动动效，并遵守减少动效设置。
-func renderCompletionScopeTabs(c *ui.Context, keyPrefix string, tabs []scopeTabSpec, activeID, countText string, ready *bool, onSelect func(id string)) {
+func renderCompletionScopeTabs(keyPrefix string, tabs []scopeTabSpec, activeID, countText string, ready *bool, onSelect func(id string)) {
+	_ = ready
 	if len(tabs) == 0 {
 		return
 	}
@@ -1550,102 +1584,62 @@ func renderCompletionScopeTabs(c *ui.Context, keyPrefix string, tabs []scopeTabS
 			break
 		}
 	}
-	ui.Column(c.Key(keyPrefix + "-head")).FillWidth().Gap(0).Children(func() {
-		ui.Row(c.Key(keyPrefix+"-head-row")).
-			FillWidth().
-			Padding(Space1, Space2).
-			AlignItems(ui.Center).
-			Gap(Space2).
+	ui.Column().Key(keyPrefix + "-head").Style(style.Width(style.Fill)).Children(func() {
+		ui.Row().Key(keyPrefix+"-head-row").
+			Style(style.Width(style.Fill), style.Padding(Space1, Space2), style.Align(style.Center), style.Gap(Space2)).
 			Children(func() {
-				track := ui.Row(c.Key(keyPrefix + "-track")).
-					Padding(Space0).
-					Gap(Space0).
-					Radius(RadiusSM).
-					Background(ThemeOverlayHover(c))
-				track.Children(func() {
-					indicator := ui.Box(c.Key(keyPrefix + "-indicator")).
-						Absolute().
-						Top(Space0).
-						Bottom(Space0).
-						Radius(RadiusXS)
-					tabEls := make([]ui.Element, len(tabs))
-					for i, tab := range tabs {
-						tabID := tab.ID
-						tabLabel := locale.T(tab.LabelKey)
-						keySuffix := tab.Key
-						if keySuffix == "" {
-							keySuffix = tab.ID
-						}
-						isSel := i == activeIdx
-						btn := ui.ButtonBase(c.Key(keyPrefix+"-"+keySuffix)).
-							Label(tabLabel).
-							Height(ControlSM).
-							Padding(0, Space2).
-							Radius(RadiusXS).
-							Transition(motionFeedback(c)).
-							OnClick(func() {
-								if onSelect != nil {
-									onSelect(tabID)
-								}
-							})
-						color := ThemeSecondaryText(c)
-						if isSel || btn.Hovered() {
-							color = ThemePrimaryText(c)
-						}
-						btn.Children(func() {
-							text := ui.Text(c, tabLabel).
-								FontSize(uiFont(TypeCaption)).
-								TextColor(color).
-								SingleLine()
+				ui.Row().Key(keyPrefix+"-track").
+					Style(style.Padding(Space0), style.Gap(Space0), style.Radius(RadiusSM), style.Background(style.Palette.SurfaceHover)).
+					Children(func() {
+						for i, tab := range tabs {
+							tabID := tab.ID
+							tabLabel := locale.T(tab.LabelKey)
+							keySuffix := tab.Key
+							if keySuffix == "" {
+								keySuffix = tab.ID
+							}
+							isSel := i == activeIdx
+							btnStyle := style.Of(style.Height(ControlSM), style.Padding(0, Space2), style.Radius(RadiusXS), motionFeedback())
 							if isSel {
-								text.FontWeight(weightFor(c, 500))
+								btnStyle = style.Of(btnStyle, style.Background(func() style.Color { return segmentSelectedBackground() }))
 							}
-						})
-						tabEls[i] = btn
-					}
-					trackBounds := track.LayoutBounds()
-					activeBounds := tabEls[activeIdx].LayoutBounds()
-					if trackBounds.W > 0 && activeBounds.W > 0 {
-						targetX := float32(math.Round(float64(activeBounds.X - trackBounds.X)))
-						targetW := float32(math.Round(float64(activeBounds.W)))
-						var x, w float32
-						if (ready != nil && !*ready) || reduceMotion(c) {
-							indicator.Jump("scope-x", targetX)
-							indicator.Jump("scope-w", targetW)
-							if ready != nil {
-								*ready = true
-							}
-							x, w = targetX, targetW
-						} else {
-							anim := ui.Animation{Duration: animateDuration(c, DurFast), Ease: EaseSnap}
-							x = indicator.AnimateTo("scope-x", targetX, anim)
-							w = indicator.AnimateTo("scope-w", targetW, anim)
+							btn := ui.ButtonBase().Key(keyPrefix + "-" + keySuffix).
+								Group().
+								Label(tabLabel).
+								Style(btnStyle).
+								OnClick(func() {
+									if onSelect != nil {
+										onSelect(tabID)
+									}
+								})
+							btn.Children(func() {
+								textStyle := style.Of(style.FontSize(uiFontBind(TypeCaption)), style.SingleLine(true))
+								if isSel {
+									textStyle = style.Of(textStyle, style.TextColor(style.Palette.Text), style.FontWeight(style.Weight(weightFor(500))))
+								} else {
+									textStyle = style.Of(textStyle, style.TextColor(style.Palette.TextMuted), style.GroupHover(style.TextColor(style.Palette.Text)))
+								}
+								ui.Text(tabLabel).Style(textStyle)
+							})
 						}
-						indicator.Left(x).
-							Width(w).
-							Background(segmentSelectedBackground(c))
-					} else {
-						indicator.Width(0)
-						tabEls[activeIdx].Background(segmentSelectedBackground(c))
-					}
-				})
-				ui.Spacer(c)
-				ui.Text(c, countText).
-					FontSize(uiFont(TypeCaption)).
-					TextColor(ThemeTertiaryText(c))
+					})
+				ui.Spacer()
+				ui.Text(countText).
+					Style(style.FontSize(uiFontBind(TypeCaption)), style.TextColor(ThemeTertiaryText))
 			})
-		ui.Box(c.Key(keyPrefix + "-divider")).FillWidth().Height(Hairline).Background(ThemeBorder(c))
+		ui.Box().Key(keyPrefix+"-divider").Style(style.Width(style.Fill), style.Height(Hairline), style.Background(style.Palette.Border))
 	})
 }
 
 // renderSkillScopeTabs 渲染 '$' 技能补全浮层顶部的来源分段标签：「全部」「项目」「全局」「外部」。
-func renderSkillScopeTabs(c *ui.Context, s *chatState, activeScope string, matchCount int) {
-	renderCompletionScopeTabs(c, "composer-skill-scope", skillScopeTabSpecs, activeScope, locale.T("cmpItemsCount", "count", matchCount), &s.composerView.skillScopeIndicatorReady, func(id string) {
+func renderSkillScopeTabs(s *chatState, activeScope string, matchCount int) {
+	renderCompletionScopeTabs("composer-skill-scope", skillScopeTabSpecs, activeScope, locale.T("cmpItemsCount", "count", matchCount), &s.composerView.skillScopeIndicatorReady, func(id string) {
 		s.mu.Lock()
 		if s.completionKind == completionSkill {
 			s.setSkillScopeLocked(id)
 		}
 		s.mu.Unlock()
+		s.publishComposerCompletion()
 		s.invalidate()
 	})
 }
@@ -1687,229 +1681,103 @@ func completionPreviewText(kind completionKind, item completionItem) string {
 }
 
 // completionPreviewHeight 计算底部说明条高度：取所有候选说明的最大高度，以 3 行封顶并保留单行下限。
-func completionPreviewHeight(c *ui.Context, kind completionKind, items []completionItem, width float32) float32 {
-	maxW := width - 2*Space3
-	var maxTextH float32
-	for _, it := range items {
-		t := completionPreviewText(kind, it)
-		if t == "" {
-			continue
+func completionPreviewHeight(kind completionKind, items []completionItem, width float32) float32 {
+	return ui.Untrack(func() float32 {
+		maxW := width - 2*Space3
+		var maxTextH float32
+		for _, it := range items {
+			t := completionPreviewText(kind, it)
+			if t == "" {
+				continue
+			}
+			_, h := cachedMeasureText(maxW, ui.Span{Text: t, Style: style.FontSize(uiFont(TypeFootnote))})
+			if h > maxTextH {
+				maxTextH = h
+			}
 		}
-		_, h := cachedMeasureText(c, maxW, ui.Span{Text: t, Size: uiFont(TypeFootnote)})
-		if h > maxTextH {
-			maxTextH = h
+		if maxTextH <= 0 {
+			return 0
 		}
+		_, threeLineH := cachedMeasureText(0, ui.Span{Text: "A\nA\nA", Style: style.FontSize(uiFont(TypeFootnote))})
+		if threeLineH > 0 && maxTextH > threeLineH {
+			maxTextH = threeLineH
+		}
+		h := maxTextH + 2*Space1 + Hairline
+		if h < composerCompletePreviewH {
+			return composerCompletePreviewH
+		}
+		return h
+	})
+}
+
+func (s *chatState) selectCompletionOnHoverMove(idx int, isMention bool) {
+	if s == nil {
+		return
 	}
-	if maxTextH <= 0 {
-		return 0
+	s.mu.Lock()
+	if s.completionSelected == idx {
+		s.mu.Unlock()
+		return
 	}
-	_, threeLineH := cachedMeasureText(c, 0, ui.Span{Text: "A\nA\nA", Size: uiFont(TypeFootnote)})
-	if threeLineH > 0 && maxTextH > threeLineH {
-		maxTextH = threeLineH
+	s.completionSelected = idx
+	s.completionScrollSelection = false
+	if isMention {
+		s.ensureMentionSelectionPreviewLocked()
 	}
-	h := maxTextH + 2*Space1 + Hairline
-	if h < composerCompletePreviewH {
-		return composerCompletePreviewH
-	}
-	return h
+	s.mu.Unlock()
+	s.publishComposerCompletion()
+	s.invalidate()
 }
 
 // renderCompletionMenu 渲染补全候选列表弹层。
-// 关闭时不用框架的 Exit 复制体（兄弟节点会瞬间补位，顶部直接贴到输入框边缘），
-// 而是保留最后一次的候选快照，用 AnimateTo 驱动高度、外边距与透明度一起收到 0，卡片随之逐帧上移。
-func renderCompletionMenu(c *ui.Context, s *chatState, card ui.Element) {
-	// /copy 的复制请求在这里落地：本函数每帧都被输入框渲染路径调用，持有可用的 Context。
-	if tid, ok := consumeCopyThreadMarkdown(); ok {
-		s.copyThreadMarkdown(c, tid)
-	}
-	s.mu.Lock()
-	loading := s.completionLoading
-	loaded := s.completionLoaded
-	kind := s.completionKind
-	threadID := s.completionThreadID
-	skillScope := s.completionSkillScope
-	mentionTab := s.mentionTab
-	if mentionTab == "" {
-		mentionTab = mentionTabAll
-	}
-	mentionDir := s.mentionDir
-	mentionQuery := s.completionQuery
-	mentionErr := s.mentionErr
-	mentionDirAnim := s.mentionDirAnim
-	mentionDirAnimRun := s.mentionDirAnimRun
-	mentionRootName := s.projectNameForThreadLocked(threadID)
-	// 补全中：有触发字符（kind 非 none），且没有被组合输入（IME）或 esc 挂起。
-	completing := kind != completionNone && !s.isComposing && !s.completionSuspended
-	artifactGrid := completing && kind == completionSlash && s.completionArtifactGrid
-	// 加载完成后即使没有候选也要保留面板：空态本身就是一次搜索结果（技能扫描未就绪时仍显示 loading 行）。
-	visible := completing && (artifactGrid || !(len(s.completionItems) == 0 && !loading && !loaded))
-	if visible {
-		s.composerView.lastCompletionKind = kind
-		s.composerView.lastArtifactGrid = artifactGrid
-		if artifactGrid {
-			s.artifactGridSnap = append(s.artifactGridSnap[:0], s.artifactGridItems...)
-			s.artifactRecentSnap = append(s.artifactRecentSnap[:0], s.artifactRecent...)
-		} else {
-			s.artifactGridSnap = s.artifactGridSnap[:0]
-			s.artifactRecentSnap = s.artifactRecentSnap[:0]
+func renderCompletionMenu(s *chatState, card ui.Element) {
+	c := ui.Current()
+	ui.Effect(func() {
+		if s != nil {
+			_ = s.composerCompletionSignal().Get()
 		}
-		if len(s.completionItems) > 0 {
-			s.completionSnap = append(s.completionSnap[:0], s.completionItems...)
-		} else {
-			// 空结果要清掉上一次的快照，否则面板会继续显示旧候选。
-			s.completionSnap = s.completionSnap[:0]
+		if tid, ok := consumeCopyThreadMarkdown(); ok {
+			s.copyThreadMarkdown(tid)
 		}
-	}
-	activeKind := kind
-	isArtifactGrid := artifactGrid
-	if !visible && s.composerView.lastCompletionKind != completionNone {
-		activeKind = s.composerView.lastCompletionKind
-		isArtifactGrid = s.composerView.lastArtifactGrid
-	}
-	// 失效原因与会话快照在同一把锁内生成，保证和插入时看到的会话列一致。
-	reasons := make([]string, len(s.completionSnap))
-	for i := range s.completionSnap {
-		reasons[i] = s.completionUnusableReasonLocked(s.completionSnap[i])
-	}
-	if visible && !isArtifactGrid && len(reasons) > 0 && (s.completionSelected < 0 || s.completionSelected >= len(reasons) || reasons[s.completionSelected] != "") {
-		// 选中项落在分组标题或已失效项上时移到最近的可用项；全部不可用则置为 -1。
-		if next := nextUsableCompletionIndex(reasons, s.completionSelected); next >= 0 {
-			s.completionSelected = next
-			s.completionScrollSelection = true
-			if activeKind == completionMention {
-				s.ensureMentionSelectionPreviewLocked()
-			}
-		} else {
-			s.completionSelected = -1
-		}
-	}
-	items := append([]completionItem(nil), s.completionSnap...)
-	selected := s.completionSelected
-	gridItems := append([]artifactGridItem(nil), s.artifactGridSnap...)
-	gridSelected := s.artifactGridSelected
-	recentItems := append([]openartifact.ArtifactSummary(nil), s.artifactRecentSnap...)
-	recentSelected := s.artifactRecentSelected
-	scrollSelection := s.completionScrollSelection
-	prevPointerOn := s.completionPointerOn
-	prevPointerX := s.completionPointerX
-	prevPointerY := s.completionPointerY
-	draft := s.draft
-	s.mu.Unlock()
+	})
 
-	target := float32(0)
-	if visible {
-		target = 1
-	}
-	// 没在补全、也没有上一帧的候选可收起时，整块浮层都不建：分屏时每个输入框都会往
-	// overlay 根上挂一个面板，同 key 会让 mygo 立刻 panic；空态也因此只在补全中显示。
-	if !visible && len(items) == 0 && !isArtifactGrid {
+	visibleMemo := ui.NewMemo(func() bool {
+		if s == nil {
+			return false
+		}
+		_ = s.composerCompletionSignal().Get()
+		_ = s.composerInputSignal().Get()
+		_ = s.selectionSignal().Get()
 		s.mu.Lock()
-		s.completionScrollSelection = false
-		s.completionPointerOn = false
-		s.artifactRecentSnap = nil
+		completing := s.completionKind != completionNone && !s.isComposing && !s.completionSuspended
+		artifactGrid := completing && s.completionKind == completionSlash && s.completionArtifactGrid
+		visible := completing && (artifactGrid || !(len(s.completionItems) == 0 && !s.completionLoading && !s.completionLoaded))
 		s.mu.Unlock()
-		s.composerView.skillScopeIndicatorReady = false
-		s.composerView.mentionTabIndicatorReady = false
-		s.composerView.lastCompletionKind = completionNone
-		s.composerView.lastArtifactGrid = false
-		resetCompletionLevelKey()
-		return
-	}
+		return visible
+	})
 
-	isMention := activeKind == completionMention
-	width := float32(composerCompleteWidth)
-	var fullH float32
-	var rows int
-	var empty bool
-	var showHeader, showPreview, showFooter bool
-	var previewText string
-	var previewH float32
-
-	if isMention {
-		availW := card.LayoutBounds().W
-		if availW <= 0 {
-			availW, _ = c.Size()
-		}
-		width = mentionMenuWidth
-		if availW > 0 && availW < width {
-			width = availW
-		}
-		fullH = composerCompleteHeadH + ControlMD + Hairline + mentionMenuBodyHeight + composerCompleteFooterH + 3*Hairline
-	} else if isArtifactGrid {
-		gridRows := (len(gridItems) + 2) / 3
-		headH := ControlSM + 2*Space1 + Hairline
-		recentH := float32(0)
-		if recentCount := min(len(recentItems), artifactRecentLimit); recentCount > 0 {
-			recentH = ControlSM + Space1 + float32(recentCount)*RowHeight + float32(recentCount-1)*Space0 + Hairline + 4
-		}
-		gridBodyH := Space2
-		if gridRows > 0 {
-			gridBodyH = 2*Space2 + float32(gridRows)*ControlLG + float32(gridRows-1)*Space1
-		}
-		skipH := RowHeight + Space2
-		footerH := composerCompleteFooterH + Hairline
-		fullH = headH + recentH + gridBodyH + skipH + footerH + 2*Hairline + 4
-	} else {
-		// 行高约 27pt、行距 2pt、内边距 4pt×2、边框 1pt×2，略高估即可；行数封顶后由 Scroll 内部滚动。
-		rows = len(items)
-		if loading {
-			rows++
-		}
-		if rows > composerCompleteMaxRows {
-			rows = composerCompleteMaxRows
-		}
-		contentH := float32(rows) * composerCompleteRowH
-		// 空态只在面板可见时渲染；关闭动画里没有候选就直接收起，不闪现文案。
-		empty = visible && len(items) == 0 && !loading
-		if empty {
-			contentH = composerCompleteEmptyH
-		}
-		showHeader = activeKind == completionSkill
-		headH := float32(0)
-		if showHeader {
-			headH = composerCompleteHeadH
-		}
-		if !empty && !loading && selected >= 0 && selected < len(items) {
-			reason := ""
-			if selected < len(reasons) {
-				reason = reasons[selected]
+	ui.Show(visibleMemo, func() {
+		gridSlide := ui.NewAnimated(0, ui.Animation{Duration: DurFast, Ease: ui.EaseOut})
+		watchChange(func() bool {
+			_ = s.composerCompletionSignal().Get()
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			return s.completionArtifactGrid
+		}, func(inGrid, _ bool) {
+			if inGrid && !reduceMotionPeek() {
+				gridSlide.Jump(12)
+				gridSlide.Set(0)
+			} else {
+				gridSlide.Jump(0)
 			}
-			if reason == "" {
-				previewText = completionPreviewText(activeKind, items[selected])
+		})
+		if s != nil && s.composerView.completionScroll == nil {
+			s.composerView.completionScroll = ui.NewScrollState()
+		}
+		ui.OnCleanup(func() {
+			if s == nil {
+				return
 			}
-		}
-		if !empty && !loading {
-			previewH = completionPreviewHeight(c, activeKind, items, width)
-		}
-		showPreview = previewH > 0
-		showFooter = empty || len(items) > 0
-		footerH := float32(0)
-		if showFooter {
-			// 1pt 分隔线 + 24pt 页脚行 + 2pt 列间距，略高估即可。
-			footerH = composerCompleteFooterH + 3
-		}
-		fullH = headH + contentH + 12 + previewH + footerH
-	}
-	// 层级切换时 12pt 横向滑入，Run 变化重播；同层级内继续输入不重播。
-	run := completionLevelRun()
-	// 浮层挂在输入卡片上沿，向上展开，不占用聊天区布局空间。
-	ui.Overlay(c, func() {
-		// 面板挂在窗口 overlay 根上，分屏时多个输入框各有一个；key 必须带上输入框实例标识，
-		// 否则两个面板会在同一父节点下撞 key（two elements under one parent have the key）。
-		col := ui.Column(c.Key(fmt.Sprintf("composer-complete-menu-%p", s)))
-		p := target
-		if reduceMotion(c) {
-			col.Jump("open", target)
-		} else {
-			dur := DurBase
-			ease := EaseSnap
-			if !visible {
-				dur = DurFast
-				ease = EaseOut
-			}
-			p = col.AnimateTo("open", target, ui.Animation{Duration: dur, Ease: ease})
-		}
-		if !visible && p <= 0.01 {
 			s.mu.Lock()
 			s.completionSnap = nil
 			s.artifactGridSnap = nil
@@ -1921,299 +1789,368 @@ func renderCompletionMenu(c *ui.Context, s *chatState, card ui.Element) {
 			s.composerView.mentionTabIndicatorReady = false
 			s.composerView.lastCompletionKind = completionNone
 			s.composerView.lastArtifactGrid = false
+			s.composerView.keepingCompletionFocus = false
+			s.composerView.completionScrollKey = ""
+			if s.composerView.completionScroll != nil {
+				s.composerView.completionScroll.ScrollTo(0, 0)
+			}
 			resetCompletionLevelKey()
-			return
-		}
-		slide := float32(0)
-		if !reduceMotion(c) {
-			slide = col.Keyframes("composer-complete-slide", []ui.Keyframe{
-				{At: 0, Value: 12},
-				{At: DurFast, Value: 0, Ease: ui.EaseOut},
-			}, ui.KeyframeOptions{Run: run})
-		}
-		lx, ly, pointerOver := col.PointerPosition()
-		px, py := lx, ly
-		if pointerOver {
-			px, py = col.LocalToWindow(lx, ly)
-		}
-		pointerMoved := pointerOver && (!prevPointerOn || px != prevPointerX || py != prevPointerY)
-		transition := motionPopover(c, -6)
-		// 关闭由高度和透明度进度负责，不能叠加退出快照。
-		transition.Exit = nil
-		applyElevation(c, col, ElevPopover).
-			KeepFocus().
-			AttachTo(card, ui.AnchorTopLeft, ui.AnchorBottomLeft).Width(width).Margin(Space2, 0, Space2, 0).
-			Transition(transition).
-			Translate(slide, 0).
-			// 透明度按平方衰减，收起时先于高度消失，不会在贴近输入框时仍可见。
-			Opacity(p*p).
-			ClipY().
-			MaxHeight(fullH*p).
-			Border(Hairline, ThemeBorder(c)).
-			Radius(RadiusLG).
-			Background(ThemeSurfacePopover(c))
-		if isMention || isArtifactGrid {
-			col.Padding(0).Gap(0)
-		} else {
-			col.Padding(Space1).Gap(Space0)
-		}
-		col.Children(func() {
-			hoveredIdx := -1
-			hoveredRecentIdx := -1
-			if isMention {
-				leafCount := 0
-				for _, it := range items {
-					if !it.Header {
-						leafCount++
-					}
+		})
+
+		panelMotion := motionPopover(-6)
+		// 浮层挂在输入卡片上沿，向上展开，不占用聊天区布局空间。
+		ui.AttachTo(card, ui.Placement{Side: ui.SideTop, Align: style.Start, Offset: Space2}, func(panel ui.Element) {
+			panel.Style(panelMotion).ObserveInput(func(ev ui.InputEvent) {
+				if s == nil {
+					return
 				}
-				countText := locale.T("cmpItemsCount", "count", leafCount)
-				if (loading || mentionErr != "") && mentionTab != mentionTabThread {
-					countText = "—"
-				}
-				renderCompletionScopeTabs(c, "composer-mention-tab", mentionTabSpecs, mentionTab, countText, &s.composerView.mentionTabIndicatorReady, func(id string) {
+				switch ev.Kind {
+				case ui.InputPointerDown:
 					s.mu.Lock()
-					if s.completionKind == completionMention {
-						s.setMentionTabLocked(id)
-					}
+					s.composerView.keepingCompletionFocus = true
 					s.mu.Unlock()
-					s.invalidate()
-				})
-				renderMentionBreadcrumbs(c, s, mentionTab, mentionDir, mentionRootName)
-				renderMentionBody(c, s, threadID, width, items, reasons, selected, scrollSelection, mentionTab, mentionQuery, mentionErr, loading, mentionDirAnim, mentionDirAnimRun, draft, &hoveredIdx)
-				renderCompletionFooter(c, completionMention, false)
-			} else if isArtifactGrid {
-				renderArtifactGrid(c, s, width, gridItems, gridSelected, recentItems, recentSelected, draft, &hoveredIdx, &hoveredRecentIdx)
-				renderCompletionFooter(c, completionSlash, true)
-			} else {
-				if showHeader {
-					renderSkillScopeTabs(c, s, skillScope, len(items))
-				}
-				scrollable := rows < len(items)+btoi(loading)
-				list := func() {
-					for i, item := range items {
-						idx := i
-						it := item
-						if it.Header {
-							ui.Row(c.Key(fmt.Sprintf("composer-complete-header-%d", idx))).
-								Padding(Space1, Space3).
-								AlignItems(ui.Center).
-								Children(func() {
-									ui.Text(c, it.Label).
-										FontSize(uiFont(TypeCaption)).
-										FontWeight(weightFor(c, 600)).
-										TextColor(ThemeTertiaryText(c))
-								})
-							continue
-						}
-						reason := ""
-						if idx < len(reasons) {
-							reason = reasons[idx]
-						}
-						row := ui.Row(c.Key(fmt.Sprintf("composer-complete-%d", idx))).
-							Padding(Space1, Space3).
-							Radius(RadiusSM).
-							AlignItems(ui.Center).
-							Gap(Space3)
-						if reason == "" {
-							row.Cursor(ui.CursorPointer)
-							// 失效的会话引用不注册点击，鼠标也插不进去。
-							row.OnClick(func() {
-								s.mu.Lock()
-								if s.draft == draft && s.completionKind != completionNone && !s.isComposing && !s.completionSuspended {
-									kind := s.completionKind
-									tid := s.completionThreadID
-									if kind == completionSlash && isOpenArtifactCommandItem(it) {
-										s.enterArtifactGridLocked()
-									} else {
-										s.confirmCompletion(it)
-										if kind == completionSlash && isNoArgLocalSlashCommand(it.Insert) {
-											s.mu.Unlock()
-											s.runLocalSlashCommand(tid, it.Insert)
-											s.mu.Lock()
-										}
-									}
-								}
-								s.mu.Unlock()
-								s.invalidate()
-							})
-							if row.Hovered() {
-								hoveredIdx = idx
-							}
-						}
-
-						if idx == selected {
-							row.Background(ThemeHover(c))
-							if scrollable && scrollSelection {
-								// 仅键盘移动或候选重建后把选中行滚进可见区域，避免滚轮/拖滚动条被每帧拉回。
-								row.ScrollIntoView()
-							}
-						}
-
-						row.Children(func() {
-							ui.Icon(c, completionItemIcon(activeKind, it)).
-								Size(IconSM, IconSM).
-								TextColor(ThemeSecondaryText(c))
-							label := it.Label
-							if reason != "" {
-								// 失效行带上原因，便于定位；标题用次要色表示不可用。
-								label = locale.T("cmpMentionExpiredChat", "reason", reason)
-							}
-							labelColor := ThemePrimaryText(c)
-							if reason != "" {
-								labelColor = ThemeSecondaryText(c)
-							}
-							ui.Text(c, label).
-								FontSize(uiFont(TypeBody)).
-								TextColor(labelColor).
-								Shrink(0).
-								MaxWidth(width * 0.45).
-								MaxLines(1).
-								Ellipsis("…")
-
-							if reason != "" {
-								// 右侧说明换成失效原因，用危险色提示。
-								ui.Spacer(c)
-								ui.Text(c, reason).
-									FontSize(uiFont(TypeFootnote)).
-									TextColor(ThemeDanger(c)).
-									SingleLine().
-									Ellipsis("…").
-									Shrink(1).
-									MinWidth(0)
-							} else if activeKind == completionSkill {
-								ui.Spacer(c)
-								// '$' 技能行保持单行：右侧只展示来源胶囊，详细描述见底部预览条。
-								if source := completionSourceLabel(it.Source); source != "" {
-									ui.Row(c.Key(fmt.Sprintf("composer-complete-source-%d", idx))).
-										Padding(0, Space1).
-										Radius(RadiusXS).
-										Background(ThemeHover(c).Alpha(0.6)).
-										Children(func() {
-											ui.Text(c, source).
-												FontSize(uiFont(TypeCaption)).
-												TextColor(ThemeSecondaryText(c))
-										})
-								}
-							} else if it.Detail != "" || it.Source != "" {
-								ui.Spacer(c)
-								if source := completionSourceLabel(it.Source); source != "" {
-									ui.Row(c.Key(fmt.Sprintf("composer-complete-source-%d", idx))).
-										Padding(0, Space1).
-										Radius(RadiusXS).
-										Background(ThemeHover(c).Alpha(0.6)).
-										Children(func() {
-											ui.Text(c, source).
-												FontSize(uiFont(TypeCaption)).
-												TextColor(ThemeSecondaryText(c))
-										})
-								}
-								if it.Detail != "" {
-									ui.Text(c, it.Detail).
-										FontSize(uiFont(TypeFootnote)).
-										TextColor(ThemeSecondaryText(c)).
-										SingleLine().
-										Ellipsis("…").
-										Shrink(1).
-										MinWidth(0)
-								}
-							}
-						})
-					}
-					if loading {
-						ui.Row(c.Key("composer-complete-loading")).
-							Padding(Space1, Space3).
-							Children(func() {
-								ui.Text(c, locale.T("cmpAttachReadingText")).
-									FontSize(uiFont(TypeFootnote)).
-									TextColor(ThemeSecondaryText(c))
-							})
-					}
-				}
-				if empty {
-					// 没有候选时保留面板，用 44pt 空态说明「搜过但是没有结果」。
-					ui.Row(c.Key("composer-complete-empty")).
-						Height(composerCompleteEmptyH).
-						Padding(Space1, Space3).
-						AlignItems(ui.Center).
-						Children(func() {
-							ui.Text(c, completionEmptyLabel(activeKind, "")).
-								FontSize(uiFont(TypeFootnote)).
-								TextColor(ThemeSecondaryText(c))
-						})
-				} else if scrollable {
-					ui.Scroll(c.Key("composer-complete-scroll")).
-						MaxHeight(float32(composerCompleteMaxRows) * composerCompleteRowH).
-						Children(func() {
-							ui.Column(c.Key("composer-complete-list")).Gap(Space0).Children(list)
-						})
-				} else {
-					list()
-				}
-				if showPreview {
-					previewRowH := previewH - Hairline // 去掉顶部分隔线
-					ui.Column(c.Key("composer-complete-preview")).FillWidth().Gap(0).Children(func() {
-						ui.Box(c.Key("composer-complete-preview-divider")).FillWidth().Height(Hairline).Background(ThemeBorder(c))
-						ui.Row(c.Key("composer-complete-preview-row")).
-							FillWidth().
-							Height(previewRowH).
-							Padding(Space1, Space3).
-							AlignItems(ui.Center).
-							Background(ThemeOverlay(c, OverlayFaint)).
-							Label(locale.T("cmpCompleteSelectedDesc")).
-							Children(func() {
-								if previewText != "" {
-									ui.Text(c, previewText).
-										FontSize(uiFont(TypeFootnote)).
-										TextColor(ThemeSecondaryText(c)).
-										FillWidth().
-										MinWidth(0).
-										MaxLines(3).
-										Ellipsis("…")
-								}
-							})
+				case ui.InputPointerUp:
+					c.Post(func() {
+						s.mu.Lock()
+						s.composerView.keepingCompletionFocus = false
+						s.mu.Unlock()
 					})
 				}
-				if showFooter {
-					renderCompletionFooter(c, activeKind, false)
+			})
+			ui.Dynamic(func() {
+				if s == nil {
+					return
 				}
-			}
-			if pointerOver != prevPointerOn || pointerMoved || scrollSelection {
-				needInvalidate := false
+				_ = s.composerCompletionSignal().Get()
+				_ = s.composerInputSignal().Get()
+				_ = s.selectionSignal().Get()
 				s.mu.Lock()
-				s.completionPointerOn = pointerOver
-				s.completionPointerX = px
-				s.completionPointerY = py
-				// 仅在指针实际进入或移动时按悬停切换选中，防止静止悬停在滚动或键盘导航时抢回选中。
-				if visible && pointerMoved {
-					if isArtifactGrid {
-						if hoveredRecentIdx >= 0 {
-							if hoveredRecentIdx != s.artifactRecentSelected || s.artifactGridSelected != -1 {
-								s.artifactRecentSelected = hoveredRecentIdx
-								s.artifactGridSelected = -1
-								needInvalidate = true
-							}
-						} else if hoveredIdx >= 0 && (hoveredIdx != s.artifactGridSelected || s.artifactRecentSelected >= 0) {
-							s.artifactRecentSelected = -1
-							s.artifactGridSelected = hoveredIdx
-							needInvalidate = true
-						}
-					} else if hoveredIdx >= 0 && hoveredIdx != s.completionSelected {
-						s.completionSelected = hoveredIdx
-						s.completionScrollSelection = false
-						if isMention {
+				loading := s.completionLoading
+				loaded := s.completionLoaded
+				kind := s.completionKind
+				threadID := s.completionThreadID
+				skillScope := s.completionSkillScope
+				mentionTab := s.mentionTab
+				if mentionTab == "" {
+					mentionTab = mentionTabAll
+				}
+				mentionDir := s.mentionDir
+				mentionQuery := s.completionQuery
+				mentionErr := s.mentionErr
+				mentionDirAnim := s.mentionDirAnim
+				mentionDirAnimRun := s.mentionDirAnimRun
+				mentionRootName := s.projectNameForThreadLocked(threadID)
+				completing := kind != completionNone && !s.isComposing && !s.completionSuspended
+				artifactGrid := completing && kind == completionSlash && s.completionArtifactGrid
+				visible := completing && (artifactGrid || !(len(s.completionItems) == 0 && !loading && !loaded))
+				if visible {
+					s.composerView.lastCompletionKind = kind
+					s.composerView.lastArtifactGrid = artifactGrid
+					if artifactGrid {
+						s.artifactGridSnap = append(s.artifactGridSnap[:0], s.artifactGridItems...)
+						s.artifactRecentSnap = append(s.artifactRecentSnap[:0], s.artifactRecent...)
+					} else {
+						s.artifactGridSnap = s.artifactGridSnap[:0]
+						s.artifactRecentSnap = s.artifactRecentSnap[:0]
+					}
+					if len(s.completionItems) > 0 {
+						s.completionSnap = append(s.completionSnap[:0], s.completionItems...)
+					} else {
+						s.completionSnap = s.completionSnap[:0]
+					}
+				}
+				activeKind := kind
+				isArtifactGrid := artifactGrid
+				if !visible && s.composerView.lastCompletionKind != completionNone {
+					activeKind = s.composerView.lastCompletionKind
+					isArtifactGrid = s.composerView.lastArtifactGrid
+				}
+				reasons := make([]string, len(s.completionSnap))
+				for i := range s.completionSnap {
+					reasons[i] = s.completionUnusableReasonLocked(s.completionSnap[i])
+				}
+				if visible && !isArtifactGrid && len(reasons) > 0 && (s.completionSelected < 0 || s.completionSelected >= len(reasons) || reasons[s.completionSelected] != "") {
+					if next := nextUsableCompletionIndex(reasons, s.completionSelected); next >= 0 {
+						s.completionSelected = next
+						s.completionScrollSelection = true
+						if activeKind == completionMention {
 							s.ensureMentionSelectionPreviewLocked()
 						}
-						needInvalidate = true
+					} else {
+						s.completionSelected = -1
 					}
-				} else if scrollSelection && s.completionSelected == selected {
+				}
+				items := append([]completionItem(nil), s.completionSnap...)
+				selected := s.completionSelected
+				gridItems := append([]artifactGridItem(nil), s.artifactGridSnap...)
+				gridSelected := s.artifactGridSelected
+				recentItems := append([]openartifact.ArtifactSummary(nil), s.artifactRecentSnap...)
+				recentSelected := s.artifactRecentSelected
+				scrollSelection := s.completionScrollSelection
+				if scrollSelection {
 					s.completionScrollSelection = false
 				}
+				draft := s.draft
 				s.mu.Unlock()
-				if needInvalidate {
-					s.invalidate()
+
+				if visible && s.composerView.completionScroll != nil {
+					scrollKey := fmt.Sprintf("%d|%s|%s|%s|%s", activeKind, mentionQuery, skillScope, mentionTab, mentionDir)
+					if s.composerView.completionScrollKey != scrollKey {
+						s.composerView.completionScrollKey = scrollKey
+						s.composerView.completionScroll.ScrollTo(0, 0)
+					}
 				}
-			}
+
+				isMention := activeKind == completionMention
+				width := float32(composerCompleteWidth)
+				var rows int
+				var empty bool
+				var showHeader, showPreview, showFooter bool
+				var previewText string
+				var previewH float32
+
+				if isMention {
+					availW := card.Bounds().W
+					if availW <= 0 {
+						availW = c.Size().Peek().Width
+					}
+					width = mentionMenuWidth
+					if availW > 0 && availW < width {
+						width = availW
+					}
+				} else if !isArtifactGrid {
+					rows = len(items)
+					if loading {
+						rows++
+					}
+					if rows > composerCompleteMaxRows {
+						rows = composerCompleteMaxRows
+					}
+					empty = visible && len(items) == 0 && !loading
+					showHeader = activeKind == completionSkill
+					if !empty && !loading && selected >= 0 && selected < len(items) {
+						reason := ""
+						if selected < len(reasons) {
+							reason = reasons[selected]
+						}
+						if reason == "" {
+							previewText = completionPreviewText(activeKind, items[selected])
+						}
+					}
+					if !empty && !loading {
+						previewH = completionPreviewHeight(activeKind, items, width)
+					}
+					showPreview = previewH > 0
+					showFooter = empty || len(items) > 0
+				}
+
+				colStyle := style.Of(
+					style.Width(width),
+					style.BorderWidth(Hairline),
+					style.BorderColor(style.Palette.Border),
+					style.Radius(RadiusLG),
+					style.Background(style.Palette.Inverse),
+					style.Overflow(style.Clip),
+					elevationShadowAttr(ElevPopover),
+				)
+				if !isMention && !isArtifactGrid {
+					colStyle = style.Of(colStyle, style.Padding(Space1))
+					colStyle = style.Of(colStyle, style.Gap(Space0))
+				}
+
+				body := ui.Column()
+				if isArtifactGrid {
+					body.Style(style.X(gridSlide.Get))
+				}
+				body.Children(func() {
+					col := ui.Column().Key(fmt.Sprintf("composer-complete-menu-%p", s)).Style(colStyle)
+					col.Children(func() {
+						if isMention {
+							leafCount := 0
+							for _, it := range items {
+								if !it.Header {
+									leafCount++
+								}
+							}
+							countText := locale.T("cmpItemsCount", "count", leafCount)
+							if (loading || mentionErr != "") && mentionTab != mentionTabThread {
+								countText = "—"
+							}
+							renderCompletionScopeTabs("composer-mention-tab", mentionTabSpecs, mentionTab, countText, &s.composerView.mentionTabIndicatorReady, func(id string) {
+								s.mu.Lock()
+								if s.completionKind == completionMention {
+									s.setMentionTabLocked(id)
+								}
+								s.mu.Unlock()
+								s.publishComposerCompletion()
+								s.invalidate()
+							})
+							renderMentionBreadcrumbs(s, mentionTab, mentionDir, mentionRootName)
+							renderMentionBody(s, threadID, width, items, reasons, selected, scrollSelection, mentionTab, mentionQuery, mentionErr, loading, mentionDirAnim, mentionDirAnimRun, draft)
+							renderCompletionFooter(completionMention, false)
+						} else if isArtifactGrid {
+							renderArtifactGrid(s, width, gridItems, gridSelected, recentItems, recentSelected, draft)
+							renderCompletionFooter(completionSlash, true)
+						} else {
+							if showHeader {
+								renderSkillScopeTabs(s, skillScope, len(items))
+							}
+							scrollable := rows < len(items)+btoi(loading)
+							list := func() {
+								for i, item := range items {
+									idx := i
+									it := item
+									if it.Header {
+										ui.Row().Key(fmt.Sprintf("composer-complete-header-%d", idx)).
+											Style(style.Padding(Space1, Space3), style.Align(style.Center)).
+											Children(func() {
+												ui.Text(it.Label).
+													Style(style.FontSize(uiFontBind(TypeCaption)), style.FontWeight(style.Weight(weightFor(600))), style.TextColor(ThemeTertiaryText))
+											})
+										continue
+									}
+									reason := ""
+									if idx < len(reasons) {
+										reason = reasons[idx]
+									}
+									rowStyle := style.Of(style.Padding(Space1, Space3), style.Radius(RadiusSM), style.Align(style.Center), style.Gap(Space3))
+									if idx == selected {
+										rowStyle = style.Of(rowStyle, style.Background(style.Palette.Text.Alpha(0.08)))
+									}
+									if reason == "" {
+										rowStyle = style.Of(rowStyle, style.Cursor(style.CursorPointer))
+									}
+									row := ui.Row().Key(fmt.Sprintf("composer-complete-%d", idx)).Style(rowStyle)
+									if reason == "" {
+										// 失效的会话引用不注册点击，鼠标也插不进去。
+										row.OnClick(func() {
+											s.mu.Lock()
+											if s.draft == draft && s.completionKind != completionNone && !s.isComposing && !s.completionSuspended {
+												kind := s.completionKind
+												tid := s.completionThreadID
+												if kind == completionSlash && isOpenArtifactCommandItem(it) {
+													s.enterArtifactGridLocked()
+												} else {
+													s.confirmCompletion(it)
+													if kind == completionSlash && isNoArgLocalSlashCommand(it.Insert) {
+														s.mu.Unlock()
+														s.runLocalSlashCommand(tid, it.Insert)
+														s.mu.Lock()
+													}
+												}
+											}
+											s.mu.Unlock()
+											s.publishComposerInput()
+											s.publishComposerCompletion()
+											s.invalidate()
+										}).OnPointerMove(func(_, _ float32) {
+											s.selectCompletionOnHoverMove(idx, false)
+										})
+									}
+									if idx == selected && scrollable && scrollSelection {
+										// 仅键盘移动或候选重建后把选中行滚进可见区域，避免滚轮/拖滚动条被拉回。
+										row.ScrollIntoView(ui.ScrollIntoViewOptions{})
+									}
+
+									row.Children(func() {
+										ui.Icon(completionItemIcon(activeKind, it)).
+											Style(style.Width(IconSM), style.Height(IconSM), style.TextColor(style.Palette.TextMuted))
+										label := it.Label
+										if reason != "" {
+											// 失效行带上原因，便于定位；标题用次要色表示不可用。
+											label = locale.T("cmpMentionExpiredChat", "reason", reason)
+										}
+										labelColor := ThemePrimaryText()
+										if reason != "" {
+											labelColor = ThemeSecondaryText()
+										}
+										ui.Text(label).
+											Style(style.FontSize(uiFontBind(TypeBody)), style.TextColor(labelColor), style.NoShrink(true), style.MaxWidth(width*0.45), style.MaxLines(1), style.Ellipsis("…"))
+
+										if reason != "" {
+											// 右侧说明换成失效原因，用危险色提示。
+											ui.Spacer()
+											ui.Text(reason).
+												Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.Danger), style.SingleLine(true), style.Ellipsis("…"), style.MinWidth(0))
+										} else if activeKind == completionSkill {
+											ui.Spacer()
+											// '$' 技能行保持单行：右侧只展示来源胶囊，详细描述见底部预览条。
+											if source := completionSourceLabel(it.Source); source != "" {
+												ui.Row().Key(fmt.Sprintf("composer-complete-source-%d", idx)).
+													Style(style.Padding(0, Space1), style.Radius(RadiusXS), style.Background(style.Palette.Text.Alpha(0.08).Alpha(0.6))).
+													Children(func() {
+														ui.Text(source).
+															Style(style.FontSize(uiFontBind(TypeCaption)), style.TextColor(style.Palette.TextMuted))
+													})
+											}
+										} else if it.Detail != "" || it.Source != "" {
+											ui.Spacer()
+											if source := completionSourceLabel(it.Source); source != "" {
+												ui.Row().Key(fmt.Sprintf("composer-complete-source-%d", idx)).
+													Style(style.Padding(0, Space1), style.Radius(RadiusXS), style.Background(style.Palette.Text.Alpha(0.08).Alpha(0.6))).
+													Children(func() {
+														ui.Text(source).
+															Style(style.FontSize(uiFontBind(TypeCaption)), style.TextColor(style.Palette.TextMuted))
+													})
+											}
+											if it.Detail != "" {
+												ui.Text(it.Detail).
+													Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.Ellipsis("…"), style.MinWidth(0))
+											}
+										}
+									})
+								}
+								if loading {
+									ui.Row().Key("composer-complete-loading").
+										Style(style.Padding(Space1, Space3)).
+										Children(func() {
+											ui.Text(locale.T("cmpAttachReadingText")).
+												Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.TextMuted))
+										})
+								}
+							}
+							if empty {
+								// 没有候选时保留面板，用 44pt 空态说明「搜过但是没有结果」。
+								ui.Row().Key("composer-complete-empty").
+									Style(style.Height(composerCompleteEmptyH), style.Padding(Space1, Space3), style.Align(style.Center)).
+									Children(func() {
+										ui.Text(completionEmptyLabel(activeKind, "")).
+											Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.TextMuted))
+									})
+							} else if scrollable {
+								sv := ui.ScrollView().Key("composer-complete-scroll").
+									Style(style.MaxHeight(float32(composerCompleteMaxRows) * composerCompleteRowH))
+								if s.composerView.completionScroll != nil {
+									sv.TrackScroll(s.composerView.completionScroll)
+								}
+								sv.Children(func() {
+									ui.Column().Key("composer-complete-list").Style(style.Gap(Space0)).Children(list)
+								})
+							} else {
+								list()
+							}
+							if showPreview {
+								previewRowH := previewH - Hairline // 去掉顶部分隔线
+								ui.Column().Key("composer-complete-preview").Style(style.Width(style.Fill)).Children(func() {
+									ui.Box().Key("composer-complete-preview-divider").Style(style.Width(style.Fill), style.Height(Hairline), style.Background(style.Palette.Border))
+									ui.Row().Key("composer-complete-preview-row").
+										Style(style.Width(style.Fill), style.Height(previewRowH), style.Padding(Space1, Space3), style.Align(style.Center), style.Background(style.Palette.Text.Alpha(OverlayFaint))).
+										Label(locale.T("cmpCompleteSelectedDesc")).
+										Children(func() {
+											if previewText != "" {
+												ui.Text(previewText).
+													Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.TextMuted), style.Width(style.Fill), style.MinWidth(0), style.MaxLines(3), style.Ellipsis("…"))
+											}
+										})
+								})
+							}
+							if showFooter {
+								renderCompletionFooter(activeKind, false)
+							}
+						}
+					})
+				})
+			})
 		})
 	})
 }
@@ -2240,89 +2177,85 @@ func slashArgHintForDraft(draft string) (string, string, bool) {
 // renderSlashArgHintBar 在输入卡片上沿渲染命令参数提示条（"/命令 参数格式"）。
 // 仅在首词为带参数提示的命令、后面已输入空格且补全面板未打开时显示；出现与消失带淡入淡出和轻微位移，
 // 动画结束后不再请求下一帧。
-func renderSlashArgHintBar(c *ui.Context, s *chatState, card ui.Element) {
-	s.mu.Lock()
-	draft := s.draft
-	completing := s.completionKind != completionNone && !s.isComposing && !s.completionSuspended
-	s.mu.Unlock()
-
-	cmd, hint, matched := slashArgHintForDraft(draft)
-	show := matched && !completing
-
-	prevCmd := s.composerView.argHintSnapCmd
-	if show {
-		s.composerView.argHintSnapCmd = cmd
-		s.composerView.argHintSnapHint = hint
-	} else if prevCmd == "" {
-		return
-	}
-
-	snapCmd := s.composerView.argHintSnapCmd
-	snapHint := s.composerView.argHintSnapHint
-	target := float32(0)
-	if show {
-		target = 1
-	}
-
-	ui.Overlay(c, func() {
-		bar := ui.Row(c.Key(fmt.Sprintf("composer-slash-arg-hint-%p", s)))
-		var p float32
-		if reduceMotion(c) {
-			bar.Jump("arg-hint", target)
-			p = target
-		} else {
-			if show && prevCmd == "" {
-				bar.Jump("arg-hint", 0)
-			}
-			dur := DurBase
-			ease := EaseSnap
-			if !show {
-				dur = DurFast
-				ease = EaseOut
-			}
-			p = bar.AnimateTo("arg-hint", target, ui.Animation{Duration: dur, Ease: ease})
+func renderSlashArgHintBar(s *chatState, card ui.Element) {
+	showMemo := ui.NewMemo(func() bool {
+		if s == nil {
+			return false
 		}
-		if !show && p <= 0.01 {
-			s.composerView.argHintSnapCmd = ""
-			s.composerView.argHintSnapHint = ""
-			return
-		}
-		offsetY := (1 - p) * motionRiseOffset
-		applyElevation(c, bar, ElevPopover).
-			AttachTo(card, ui.AnchorTopLeft, ui.AnchorBottomLeft).
-			Margin(0, 0, Space1, 0).
-			Translate(0, offsetY).
-			Opacity(p).
-			Padding(Space1, Space3).
-			Gap(Space2).
-			AlignItems(ui.Center).
-			Radius(RadiusMD).
-			Border(Hairline, ThemeBorder(c)).
-			Background(ThemeSurfacePopover(c)).
-			Label(snapCmd + " " + snapHint).
-			Children(func() {
-				ui.Row(c.Key("composer-arg-hint-cmd")).
-					Padding(0, Space1).
-					Radius(RadiusXS).
-					Background(ThemeAccentSubtle(c)).
-					Children(func() {
-						ui.Text(c, snapCmd).
-							FontSize(uiFont(TypeFootnote)).
-							FontWeight(weightFor(c, 600)).
-							Font("monospace").
-							TextColor(ThemeAccent(c))
-					})
-				ui.Row(c.Key("composer-arg-hint-sig")).
-					Padding(0, Space1).
-					Radius(RadiusXS).
-					Background(ThemeOverlayHover(c)).
-					Children(func() {
-						ui.Text(c, snapHint).
-							FontSize(uiFont(TypeFootnote)).
-							Font("monospace").
-							TextColor(ThemePrimaryText(c))
-					})
+		_ = s.composerCompletionSignal().Get()
+		_ = s.composerInputSignal().Get()
+		s.mu.Lock()
+		draft := s.draft
+		completing := s.completionKind != completionNone && !s.isComposing && !s.completionSuspended
+		s.mu.Unlock()
+		_, _, matched := slashArgHintForDraft(draft)
+		return matched && !completing
+	})
+
+	ui.Show(showMemo, func() {
+		ui.OnCleanup(func() {
+			if s != nil {
+				s.composerView.argHintSnapCmd = ""
+				s.composerView.argHintSnapHint = ""
+			}
+		})
+		panelMotion := motionPopover(-motionRiseOffset)
+		ui.AttachTo(card, ui.Placement{Side: ui.SideTop, Align: style.Start, Offset: Space1}, func(panel ui.Element) {
+			panel.Style(panelMotion)
+			type slashArgHintState struct {
+				cmd, hint string
+			}
+			hintMemo := ui.NewMemo(func() slashArgHintState {
+				if s == nil {
+					return slashArgHintState{}
+				}
+				_ = s.composerCompletionSignal().Get()
+				_ = s.composerInputSignal().Get()
+				s.mu.Lock()
+				draft := s.draft
+				s.mu.Unlock()
+				cmd, hint, matched := slashArgHintForDraft(draft)
+				if !matched {
+					return slashArgHintState{cmd: s.composerView.argHintSnapCmd, hint: s.composerView.argHintSnapHint}
+				}
+				s.composerView.argHintSnapCmd = cmd
+				s.composerView.argHintSnapHint = hint
+				return slashArgHintState{cmd: cmd, hint: hint}
 			})
+			ui.Show(func() bool { return hintMemo.Get().cmd != "" }, func() {
+				ui.Row().Style(style.Attr{}).Children(func() {
+					ui.Row().Key(fmt.Sprintf("composer-slash-arg-hint-%p", s)).
+						Style(
+							style.Padding(Space1, Space3),
+							style.Gap(Space2),
+							style.Align(style.Center),
+							style.Radius(RadiusMD),
+							style.BorderWidth(Hairline),
+							style.BorderColor(style.Palette.Border),
+							style.Background(style.Palette.Inverse),
+							elevationShadowAttr(ElevPopover),
+						).
+						Label(func() string {
+							h := hintMemo.Get()
+							return h.cmd + " " + h.hint
+						}).
+						Children(func() {
+							ui.Row().Key("composer-arg-hint-cmd").
+								Style(style.Padding(0, Space1), style.Radius(RadiusXS), style.Background(style.Palette.Selection)).
+								Children(func() {
+									ui.Text(func() string { return hintMemo.Get().cmd }).
+										Style(style.FontSize(uiFontBind(TypeFootnote)), style.FontWeight(style.Weight(weightFor(600))), style.Font("monospace"), style.TextColor(style.Palette.Accent))
+								})
+							ui.Row().Key("composer-arg-hint-sig").
+								Style(style.Padding(0, Space1), style.Radius(RadiusXS), style.Background(style.Palette.SurfaceHover)).
+								Children(func() {
+									ui.Text(func() string { return hintMemo.Get().hint }).
+										Style(style.FontSize(uiFontBind(TypeFootnote)), style.Font("monospace"), style.TextColor(style.Palette.Text))
+								})
+						})
+				})
+			})
+		})
 	})
 }
 
@@ -2469,6 +2402,7 @@ func (s *chatState) enterArtifactGridLocked() {
 		}
 		s.artifactRecent = recent
 		s.mu.Unlock()
+		s.publishComposerCompletion()
 		s.invalidate()
 	}()
 }
@@ -2645,66 +2579,52 @@ func (s *chatState) moveArtifactGridLocked(dx, dy int) {
 	}
 }
 
-func renderArtifactGrid(c *ui.Context, s *chatState, width float32, items []artifactGridItem, selected int, recentItems []openartifact.ArtifactSummary, recentSelected int, draft string, hoveredIdx, hoveredRecentIdx *int) {
+func renderArtifactGrid(s *chatState, width float32, items []artifactGridItem, selected int, recentItems []openartifact.ArtifactSummary, recentSelected int, draft string) {
 	if len(recentItems) > artifactRecentLimit {
 		recentItems = recentItems[:artifactRecentLimit]
 	}
-	ui.Column(c.Key("composer-artifact-grid")).FillWidth().Gap(0).Children(func() {
-		ui.Row(c.Key("composer-artifact-grid-head")).
-			FillWidth().
-			Padding(Space1, Space2).
-			AlignItems(ui.Center).
-			Gap(Space2).
+	ui.Column().Key("composer-artifact-grid").Style(style.Width(style.Fill)).Children(func() {
+		ui.Row().Key("composer-artifact-grid-head").
+			Style(style.Width(style.Fill), style.Padding(Space1, Space2), style.Align(style.Center), style.Gap(Space2)).
 			Children(func() {
-				backBtn := ui.ButtonBase(c.Key("composer-artifact-grid-back")).
+				backBtn := ui.ButtonBase().Key("composer-artifact-grid-back").
+					Group().
 					Label(locale.T("cmpArtifactBackToSlash")).
-					Size(ControlSM, ControlSM).
-					Radius(RadiusSM).
-					Cursor(ui.CursorPointer).
-					Transition(motionFeedback(c)).
+					Style(style.Width(ControlSM), style.Height(ControlSM), style.Radius(RadiusSM), style.Cursor(style.CursorPointer), style.Hover(style.Background(style.Palette.Text.Alpha(0.08))), motionFeedback()).
 					OnClick(func() {
 						s.mu.Lock()
 						if s.draft == draft && s.completionKind == completionSlash && s.completionArtifactGrid {
 							s.exitArtifactGridLocked()
 						}
 						s.mu.Unlock()
+						s.publishComposerCompletion()
 						s.invalidate()
 					})
-				backColor := ThemeSecondaryText(c)
-				if backBtn.Hovered() {
-					backBtn.Background(ThemeHover(c))
-					backColor = ThemePrimaryText(c)
-				}
 				backBtn.Children(func() {
-					ui.Icon(c, IconArrowLeft()).Size(IconSM, IconSM).TextColor(backColor)
+					ui.Icon(IconArrowLeft()).Style(
+						style.Width(IconSM),
+						style.Height(IconSM),
+						style.TextColor(style.Palette.TextMuted),
+						style.GroupHover(style.TextColor(style.Palette.Text)),
+					)
 				})
-				ui.Text(c, locale.T("cmpArtifactCreateTitle")).
-					FontSize(uiFont(TypeFootnote)).
-					FontWeight(weightFor(c, 600)).
-					TextColor(ThemePrimaryText(c))
+				ui.Text(locale.T("cmpArtifactCreateTitle")).
+					Style(style.FontSize(uiFontBind(TypeFootnote)), style.FontWeight(style.Weight(weightFor(600))), style.TextColor(style.Palette.Text))
 			})
-		ui.Box(c.Key("composer-artifact-grid-divider")).FillWidth().Height(Hairline).Background(ThemeBorder(c))
+		ui.Box().Key("composer-artifact-grid-divider").Style(style.Width(style.Fill), style.Height(Hairline), style.Background(style.Palette.Border))
 
 		if len(recentItems) > 0 {
-			ui.Column(c.Key("composer-artifact-recent")).
-				FillWidth().
-				Gap(0).
-				Transition(motionCollapse(c)).
+			ui.Column().Key("composer-artifact-recent").
+				Style(style.Width(style.Fill), motionCollapse()).
 				Children(func() {
-					ui.Row(c.Key("composer-artifact-recent-head")).
-						FillWidth().
-						Padding(Space1, Space3).
-						AlignItems(ui.Center).
+					ui.Row().Key("composer-artifact-recent-head").
+						Style(style.Width(style.Fill), style.Padding(Space1, Space3), style.Align(style.Center)).
 						Children(func() {
-							ui.Text(c, locale.T("cmpArtifactRecentTitle")).
-								FontSize(uiFont(TypeCaption)).
-								FontWeight(weightFor(c, 600)).
-								TextColor(ThemeTertiaryText(c))
+							ui.Text(locale.T("cmpArtifactRecentTitle")).
+								Style(style.FontSize(uiFontBind(TypeCaption)), style.FontWeight(style.Weight(weightFor(600))), style.TextColor(ThemeTertiaryText))
 						})
-					ui.Column(c.Key("composer-artifact-recent-list")).
-						FillWidth().
-						Padding(0, Space2, Space1, Space2).
-						Gap(Space0).
+					ui.Column().Key("composer-artifact-recent-list").
+						Style(style.Width(style.Fill), style.Padding(0, Space2, Space1, Space2), style.Gap(Space0)).
 						Children(func() {
 							for i, it := range recentItems {
 								idx := i
@@ -2716,16 +2636,35 @@ func renderArtifactGrid(c *ui.Context, s *chatState, width float32, items []arti
 								}
 								typeLabel := artifactRecentTypeLabel(art.Type, items)
 								relTime := formatRelativeTime(art.UpdatedAt)
-								row := ui.Row(c.Key(fmt.Sprintf("composer-artifact-recent-%d", idx))).
+								rowStyle := style.Of(
+									style.Width(style.Fill),
+									style.Height(RowHeight),
+									style.Padding(0, Space2),
+									style.Radius(RadiusSM),
+									style.Align(style.Center),
+									style.Gap(Space2),
+									style.Cursor(style.CursorPointer),
+									motionFeedback(),
+								)
+								if active {
+									rowStyle = style.Of(rowStyle, style.Background(style.Palette.Text.Alpha(0.10)))
+								} else {
+									rowStyle = style.Of(rowStyle, style.Hover(style.Background(style.Palette.Text.Alpha(0.08))))
+								}
+								row := ui.Row().Key(fmt.Sprintf("composer-artifact-recent-%d", idx)).
 									Label(title).
-									FillWidth().
-									Height(RowHeight).
-									Padding(0, Space2).
-									Radius(RadiusSM).
-									AlignItems(ui.Center).
-									Gap(Space2).
-									Cursor(ui.CursorPointer).
-									Transition(motionFeedback(c)).
+									Style(rowStyle).
+									OnPointerMove(func(_, _ float32) {
+										s.mu.Lock()
+										changed := s.artifactRecentSelected != idx || s.artifactGridSelected != -1
+										s.artifactRecentSelected = idx
+										s.artifactGridSelected = -1
+										s.mu.Unlock()
+										if changed {
+											s.publishComposerCompletion()
+											s.invalidate()
+										}
+									}).
 									OnClick(func() {
 										var tid string
 										clicked := false
@@ -2740,95 +2679,89 @@ func renderArtifactGrid(c *ui.Context, s *chatState, width float32, items []arti
 										}
 										s.mu.Unlock()
 										if clicked {
+											s.publishComposerInput()
+											s.publishComposerCompletion()
 											s.openRecentArtifact(tid, art.ID)
 										}
 										s.invalidate()
 									})
-								if row.Hovered() {
-									*hoveredRecentIdx = idx
-								}
+								iconColor := ThemeSecondaryText()
 								if active {
-									row.Background(ThemeOverlaySelected(c))
-								} else if row.Hovered() {
-									row.Background(ThemeHover(c))
-								}
-								iconColor := ThemeSecondaryText(c)
-								if active {
-									iconColor = ThemeAccent(c)
+									iconColor = ThemeAccent()
 								}
 								row.Children(func() {
-									ui.Icon(c, artifactTypeIcon(strings.ToLower(strings.TrimSpace(art.Type)))).
-										Size(IconSM, IconSM).
-										TextColor(iconColor).
-										Shrink(0)
-									ui.Text(c, title).
-										FontSize(uiFont(TypeBody)).
-										TextColor(ThemePrimaryText(c)).
-										SingleLine().
-										Ellipsis("…").
-										Shrink(1).
-										MinWidth(0)
-									ui.Spacer(c)
+									ui.Icon(artifactTypeIcon(strings.ToLower(strings.TrimSpace(art.Type)))).
+										Style(style.Width(IconSM), style.Height(IconSM), style.TextColor(iconColor), style.NoShrink(true))
+									ui.Text(title).
+										Style(style.FontSize(uiFontBind(TypeBody)), style.TextColor(style.Palette.Text), style.SingleLine(true), style.Ellipsis("…"), style.MinWidth(0))
+									ui.Spacer()
 									if typeLabel != "" {
-										ui.Row(c.Key(fmt.Sprintf("composer-artifact-recent-type-%d", idx))).
-											Padding(0, Space1).
-											Radius(RadiusXS).
-											Background(ThemeHover(c).Alpha(0.6)).
-											Shrink(0).
+										ui.Row().Key(fmt.Sprintf("composer-artifact-recent-type-%d", idx)).
+											Style(style.Padding(0, Space1), style.Radius(RadiusXS), style.Background(style.Palette.Text.Alpha(0.08).Alpha(0.6)), style.NoShrink(true)).
 											Children(func() {
-												ui.Text(c, typeLabel).
-													FontSize(uiFont(TypeCaption)).
-													TextColor(ThemeSecondaryText(c)).
-													SingleLine()
+												ui.Text(typeLabel).
+													Style(style.FontSize(uiFontBind(TypeCaption)), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
 											})
 									}
 									if relTime != "" {
-										ui.Text(c, relTime).
-											FontSize(uiFont(TypeCaption)).
-											TextColor(ThemeTertiaryText(c)).
-											SingleLine().
-											Shrink(0)
+										ui.Text(relTime).
+											Style(style.FontSize(uiFontBind(TypeCaption)), style.TextColor(ThemeTertiaryText), style.SingleLine(true), style.NoShrink(true))
 									}
 								})
 							}
 						})
-					ui.Box(c.Key("composer-artifact-recent-divider")).FillWidth().Height(Hairline).Background(ThemeBorder(c))
+					ui.Box().Key("composer-artifact-recent-divider").Style(style.Width(style.Fill), style.Height(Hairline), style.Background(style.Palette.Border))
 				})
 		}
 
 		tileW := (width - 2*Hairline - 2*Space2 - 2*Space1) / 3
 		if len(items) > 0 {
-			ui.Column(c.Key("composer-artifact-grid-body")).
-				FillWidth().
-				Padding(Space2).
-				Gap(Space1).
+			ui.Column().Key("composer-artifact-grid-body").
+				Style(style.Width(style.Fill), style.Padding(Space2), style.Gap(Space1)).
 				Children(func() {
 					rows := (len(items) + 2) / 3
 					for r := 0; r < rows; r++ {
-						ui.Row(c.Key(fmt.Sprintf("composer-artifact-grid-row-%d", r))).
-							FillWidth().
-							Gap(Space1).
+						ui.Row().Key(fmt.Sprintf("composer-artifact-grid-row-%d", r)).
+							Style(style.Width(style.Fill), style.Gap(Space1)).
 							Children(func() {
 								for colIdx := 0; colIdx < 3; colIdx++ {
 									idx := r*3 + colIdx
 									if idx >= len(items) {
-										ui.Box(c.Key(fmt.Sprintf("composer-artifact-grid-pad-%d", idx))).
-											Width(tileW).
-											Height(ControlLG)
+										ui.Box().Key(fmt.Sprintf("composer-artifact-grid-pad-%d", idx)).
+											Style(style.Width(tileW), style.Height(ControlLG))
 										continue
 									}
 									it := items[idx]
 									active := idx == selected
-									tile := ui.Row(c.Key("composer-artifact-tile-"+it.ID)).
+									tileStyle := style.Of(
+										style.Width(tileW),
+										style.Height(ControlLG),
+										style.Padding(0, Space2),
+										style.Radius(RadiusSM),
+										style.Align(style.Center),
+										style.Gap(Space2),
+										style.Cursor(style.CursorPointer),
+										motionFeedback(),
+									)
+									if active {
+										tileStyle = style.Of(tileStyle, style.Background(style.Palette.Text.Alpha(0.10)))
+									} else {
+										tileStyle = style.Of(tileStyle, style.Hover(style.Background(style.Palette.Text.Alpha(0.08))))
+									}
+									tile := ui.Row().Key("composer-artifact-tile-" + it.ID).
 										Label(it.Label).
-										Width(tileW).
-										Height(ControlLG).
-										Padding(0, Space2).
-										Radius(RadiusSM).
-										AlignItems(ui.Center).
-										Gap(Space2).
-										Cursor(ui.CursorPointer).
-										Transition(motionFeedback(c)).
+										Style(tileStyle).
+										OnPointerMove(func(_, _ float32) {
+											s.mu.Lock()
+											changed := s.artifactGridSelected != idx || s.artifactRecentSelected >= 0
+											s.artifactRecentSelected = -1
+											s.artifactGridSelected = idx
+											s.mu.Unlock()
+											if changed {
+												s.publishComposerCompletion()
+												s.invalidate()
+											}
+										}).
 										OnClick(func() {
 											s.mu.Lock()
 											if s.draft == draft && s.completionKind == completionSlash && s.completionArtifactGrid {
@@ -2836,30 +2769,18 @@ func renderArtifactGrid(c *ui.Context, s *chatState, width float32, items []arti
 												s.confirmArtifactGridLocked()
 											}
 											s.mu.Unlock()
+											s.publishComposerInput()
+											s.publishComposerCompletion()
 											s.invalidate()
 										})
-									if tile.Hovered() {
-										*hoveredIdx = idx
-									}
+									iconColor := ThemeSecondaryText()
 									if active {
-										tile.Background(ThemeOverlaySelected(c))
-									} else if tile.Hovered() {
-										tile.Background(ThemeHover(c))
-									}
-									iconColor := ThemeSecondaryText(c)
-									if active {
-										iconColor = ThemeAccent(c)
+										iconColor = ThemeAccent()
 									}
 									tile.Children(func() {
-										ui.Icon(c, it.Icon).Size(IconMD, IconMD).TextColor(iconColor).Shrink(0)
-										ui.Text(c, it.Label).
-											FontSize(uiFont(TypeBody)).
-											FontWeight(weightFor(c, 500)).
-											TextColor(ThemePrimaryText(c)).
-											SingleLine().
-											Ellipsis("…").
-											Shrink(1).
-											MinWidth(0)
+										ui.Icon(it.Icon).Style(style.Width(IconMD), style.Height(IconMD), style.TextColor(iconColor), style.NoShrink(true))
+										ui.Text(it.Label).
+											Style(style.FontSize(uiFontBind(TypeBody)), style.FontWeight(style.Weight(weightFor(500))), style.TextColor(style.Palette.Text), style.SingleLine(true), style.Ellipsis("…"), style.MinWidth(0))
 									})
 								}
 							})
@@ -2873,20 +2794,39 @@ func renderArtifactGrid(c *ui.Context, s *chatState, width float32, items []arti
 		if len(items) == 0 {
 			skipPadTop = Space2
 		}
-		ui.Row(c.Key("composer-artifact-skip-wrap")).
-			FillWidth().
-			Padding(skipPadTop, Space2, Space2, Space2).
+		ui.Row().Key("composer-artifact-skip-wrap").
+			Style(style.Width(style.Fill), style.Padding(skipPadTop, Space2, Space2, Space2)).
 			Children(func() {
-				skipBtn := ui.Row(c.Key("composer-artifact-skip")).
+				skipBtnStyle := style.Of(
+					style.Width(style.Fill),
+					style.Height(RowHeight),
+					style.Padding(0, Space2),
+					style.Radius(RadiusSM),
+					style.Align(style.Center),
+					style.Gap(Space2),
+					style.Cursor(style.CursorPointer),
+					motionFeedback(),
+				)
+				if skipActive {
+					skipBtnStyle = style.Of(skipBtnStyle, style.Background(style.Palette.Text.Alpha(0.10)))
+				} else {
+					skipBtnStyle = style.Of(skipBtnStyle, style.Hover(style.Background(style.Palette.Text.Alpha(0.08))))
+				}
+				skipBtn := ui.Row().Key("composer-artifact-skip").
+					Group().
 					Label(locale.T("cmpArtifactSkipType")).
-					FillWidth().
-					Height(RowHeight).
-					Padding(0, Space2).
-					Radius(RadiusSM).
-					AlignItems(ui.Center).
-					Gap(Space2).
-					Cursor(ui.CursorPointer).
-					Transition(motionFeedback(c)).
+					Style(skipBtnStyle).
+					OnPointerMove(func(_, _ float32) {
+						s.mu.Lock()
+						changed := s.artifactGridSelected != skipIdx || s.artifactRecentSelected >= 0
+						s.artifactRecentSelected = -1
+						s.artifactGridSelected = skipIdx
+						s.mu.Unlock()
+						if changed {
+							s.publishComposerCompletion()
+							s.invalidate()
+						}
+					}).
 					OnClick(func() {
 						s.mu.Lock()
 						if s.draft == draft && s.completionKind == completionSlash && s.completionArtifactGrid {
@@ -2894,30 +2834,23 @@ func renderArtifactGrid(c *ui.Context, s *chatState, width float32, items []arti
 							s.confirmArtifactGridLocked()
 						}
 						s.mu.Unlock()
+						s.publishComposerInput()
+						s.publishComposerCompletion()
 						s.invalidate()
 					})
-				if skipBtn.Hovered() {
-					*hoveredIdx = skipIdx
-				}
+				iconColor := ThemeSecondaryText()
 				if skipActive {
-					skipBtn.Background(ThemeOverlaySelected(c))
-				} else if skipBtn.Hovered() {
-					skipBtn.Background(ThemeHover(c))
-				}
-				iconColor := ThemeSecondaryText(c)
-				textColor := ThemeSecondaryText(c)
-				if skipActive {
-					iconColor = ThemeAccent(c)
-					textColor = ThemePrimaryText(c)
-				} else if skipBtn.Hovered() {
-					textColor = ThemePrimaryText(c)
+					iconColor = ThemeAccent()
 				}
 				skipBtn.Children(func() {
-					ui.Icon(c, IconSparkles()).Size(IconSM, IconSM).TextColor(iconColor).Shrink(0)
-					ui.Text(c, locale.T("cmpArtifactSkipType")).
-						FontSize(uiFont(TypeFootnote)).
-						TextColor(textColor).
-						SingleLine()
+					ui.Icon(IconSparkles()).Style(style.Width(IconSM), style.Height(IconSM), style.TextColor(iconColor), style.NoShrink(true))
+					skipTextStyle := style.Of(style.FontSize(uiFontBind(TypeFootnote)), style.SingleLine(true))
+					if skipActive {
+						skipTextStyle = style.Of(skipTextStyle, style.TextColor(style.Palette.Text))
+					} else {
+						skipTextStyle = style.Of(skipTextStyle, style.TextColor(style.Palette.TextMuted), style.GroupHover(style.TextColor(style.Palette.Text)))
+					}
+					ui.Text(locale.T("cmpArtifactSkipType")).Style(skipTextStyle)
 				})
 			})
 	})

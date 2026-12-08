@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/egoist/mygo/ui"
 	"mcode/internal/config"
 	"mcode/internal/locale"
 )
@@ -1621,6 +1622,11 @@ func applyUIState(s *chatState, st UIState) {
 		}
 	}
 	s.mu.Unlock()
+	s.publishSidebarLayout()
+	if len(continueDismissed) > 0 {
+		s.publishTimeline()
+	}
+	publishInspectorTabs(s)
 	mergeSwarmFailedSeenMemory(swarmFailedSeenRecords)
 	mergePreviewDesignBeesMemory(previewDesignBees)
 	// 恢复终端 dock 高度偏好（0 表示没有记录，首次打开终端时用默认高度）。
@@ -1702,6 +1708,9 @@ type chatUIState struct {
 	projectActivation map[string]bool
 	// clone 是 GitHub 克隆面板的状态。
 	clone githubCloneState
+	// suggestDismissedSig 在忽略压缩/转发建议卡片时递增，通知聊天区重新评估卡片显隐。
+	suggestDismissedSig *ui.Signal[uint64]
+	suggestDismissedSeq uint64
 }
 
 var (
@@ -1765,7 +1774,10 @@ func setSidebarVisibleProgress(s *chatState, progress float32) {
 	if st == nil {
 		return
 	}
-	st.sidebarSlide = progress
+	if st.sidebarSlide != progress {
+		st.sidebarSlide = progress
+		publishHeaderSidebarSlide(s, progress)
+	}
 }
 
 // sidebarVisibleProgress 返回最近一帧的侧边栏显示进度；无记录时按当前折叠状态推断。
@@ -1788,6 +1800,45 @@ func sidebarVisibleProgress(s *chatState) float32 {
 	return st.sidebarSlide
 }
 
+func (s *chatState) suggestDismissedSignal() *ui.Signal[uint64] {
+	if s == nil {
+		return ui.NewSignal(uint64(0))
+	}
+	st := getChatUIState(s)
+	chatUIMu.Lock()
+	if st.suggestDismissedSig == nil {
+		st.suggestDismissedSig = ui.NewSignal(st.suggestDismissedSeq)
+	}
+	sig := st.suggestDismissedSig
+	chatUIMu.Unlock()
+	return sig
+}
+
+func (s *chatState) bumpSuggestDismissedSignal() {
+	if s == nil {
+		return
+	}
+	st := getChatUIState(s)
+	if st == nil {
+		return
+	}
+	chatUIMu.Lock()
+	sig := st.suggestDismissedSig
+	if sig == nil {
+		chatUIMu.Unlock()
+		return
+	}
+	st.suggestDismissedSeq++
+	seq := st.suggestDismissedSeq
+	chatUIMu.Unlock()
+	postFileManagerUI(s, nil, func() {
+		if s.isClosed() {
+			return
+		}
+		sig.Set(seq)
+	})
+}
+
 // dismissCompactSuggestion 记录指定会话已忽略压缩建议，本会话不再提示。
 func dismissCompactSuggestion(s *chatState, threadID string) {
 	if s == nil || threadID == "" {
@@ -1800,6 +1851,7 @@ func dismissCompactSuggestion(s *chatState, threadID string) {
 	chatUIMu.Lock()
 	st.compactDismissed[threadID] = true
 	chatUIMu.Unlock()
+	s.bumpSuggestDismissedSignal()
 }
 
 // compactSuggestionDismissed 返回指定会话是否已忽略压缩建议。
@@ -1825,6 +1877,7 @@ func dismissForwardSuggestion(s *chatState, threadID string) {
 	chatUIMu.Lock()
 	st.forwardSuggestDismissed[threadID] = true
 	chatUIMu.Unlock()
+	s.bumpSuggestDismissedSignal()
 }
 
 // forwardSuggestionDismissed 返回指定会话是否已忽略转发建议。
@@ -1868,7 +1921,7 @@ var (
 )
 
 // cachedFallbackConfig 在 getChatSettings(s) 为 nil 时只读进程内缓存的持久化配置；
-// 缓存缺失或超过 2 秒时最多启动一个后台协程加载，加载完成后写入缓存并触发重绘。
+// 缓存缺失或超过 2 秒时最多启动一个后台协程加载，加载完成后通知依赖配置的视图。
 func cachedFallbackConfig(s *chatState) (config.Config, bool) {
 	dataDir := resolveDataDirFallback()
 	snap := fallbackConfigCache.Load()
@@ -1899,9 +1952,7 @@ func startFallbackConfigLoad(s *chatState, dataDir string) {
 			next.loaded = true
 		}
 		fallbackConfigCache.Store(next)
-		if s != nil {
-			s.invalidate()
-		}
+		s.publishComposerAux()
 	}()
 }
 
@@ -1917,6 +1968,7 @@ func (s *chatState) compactSuggestSession() config.SessionConfig {
 		defer st.mu.Unlock()
 		return copySessionConfigForCompact(st.cfg.Session)
 	}
+	_ = s.composerAuxSignal().Get()
 	if cfg, ok := cachedFallbackConfig(s); ok {
 		return copySessionConfigForCompact(cfg.Session)
 	}
@@ -1949,6 +2001,7 @@ func storeSidebarProjectOrder(s *chatState, order []string) {
 	chatUIMu.Lock()
 	st.projectOrder = append([]string(nil), order...)
 	chatUIMu.Unlock()
+	bumpSidebarExtraSignal(s)
 }
 
 // sidebarProjectActivation 返回当前窗口保存的项目激活覆盖表副本；无覆盖时返回 nil。

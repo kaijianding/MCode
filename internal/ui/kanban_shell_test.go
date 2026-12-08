@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/config"
 )
@@ -56,14 +57,14 @@ func TestKanbanFallbackDestinationFollowsWorkspace(t *testing.T) {
 	fake := NewFakeClient()
 	tt, s := newWorkspaceTester(t, fake, "automations")
 	defer s.close()
-	waitFor(t, tt, func() bool { return tt.HasText("此项目没有自动化") })
-	if tt.HasText("全部任务") || tt.HasText("还没有任务") {
+	waitFor(t, tt, func() bool { return hasText(tt, "此项目没有自动化") })
+	if hasText(tt, "全部任务") || hasText(tt, "还没有任务") {
 		t.Fatal("自动化视图显示了看板")
 	}
 	if err := tt.Click("kanban-destination-tasks"); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, tt, func() bool { return tt.HasText("还没有任务") })
+	waitFor(t, tt, func() bool { return hasText(tt, "还没有任务") })
 	ws := getWorkspaceState(s)
 	workspaceMu.Lock()
 	view := ws.view
@@ -74,7 +75,7 @@ func TestKanbanFallbackDestinationFollowsWorkspace(t *testing.T) {
 	if err := tt.Click("kanban-destination-automations"); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, tt, func() bool { return tt.HasText("此项目没有自动化") })
+	waitFor(t, tt, func() bool { return hasText(tt, "此项目没有自动化") })
 	workspaceMu.Lock()
 	view = ws.view
 	workspaceMu.Unlock()
@@ -91,7 +92,7 @@ func TestKanbanFallbackDestinationFollowsWorkspace(t *testing.T) {
 func TestKanbanFallbackScopeFollowsCurrentProject(t *testing.T) {
 	tt, s := newWorkspaceTester(t, NewFakeClient(), "tasks")
 	defer s.close()
-	waitFor(t, tt, func() bool { return tt.HasText("还没有任务") })
+	waitFor(t, tt, func() bool { return hasText(tt, "还没有任务") })
 	ks := getKanbanState(s)
 	kanbanMu.Lock()
 	scope, overview := ks.scopeID, ks.overview
@@ -100,7 +101,7 @@ func TestKanbanFallbackScopeFollowsCurrentProject(t *testing.T) {
 		t.Fatalf("看板范围 = %q，全部项目 = %v", scope, overview)
 	}
 	s.openWorkspace("automations")
-	waitFor(t, tt, func() bool { return tt.HasText("此项目没有自动化") })
+	waitFor(t, tt, func() bool { return hasText(tt, "此项目没有自动化") })
 	kanbanMu.Lock()
 	scope, overview = ks.scopeID, ks.overview
 	kanbanMu.Unlock()
@@ -132,14 +133,18 @@ func TestTasksWindowPreservesListScrollAcrossDestinations(t *testing.T) {
 	for i := 0; i < 40; i++ {
 		ks.board.Tasks = append(ks.board.Tasks, KanbanTask{ID: fmt.Sprintf("t%d", i), ProjectID: "p1", Title: fmt.Sprintf("任务 %02d", i), Column: "todo"})
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
-		p := kanbanModalBodyProps{destination: ks.destination, viewMode: ks.viewMode, board: ks.board, visibleBoard: ks.board}
-		ui.Column(c).Fill().Children(func() { renderKanbanModalBody(c, s, ks, p) })
+	tt := ui.NewTester(func() {
+		s.bindUIContext(ui.Current())
+		ui.Dynamic(func() {
+			kanbanStateSignal(s).Get()
+			p := kanbanModalBodyProps{destination: ks.destination, viewMode: ks.viewMode, board: ks.board, visibleBoard: ks.board}
+			ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() { renderKanbanModalBody(s, ks, p) })
+		})
 	}, 840, 520)
 	tt.Frame()
-	tt.Scroll(400, 300, 0, 600)
+	tt.Scroll(ui.Point{X: 400, Y: 300}, 0, 600)
 	tt.Advance(time.Second)
-	before := ks.listScroll.Y
+	before := ks.listScroll.Y()
 	if before <= 0 {
 		t.Fatal("列表未滚动")
 	}
@@ -153,8 +158,8 @@ func TestTasksWindowPreservesListScrollAcrossDestinations(t *testing.T) {
 	if _, ok := tt.Find("kanban-list-group-todo"); !ok {
 		t.Fatal("切回后未显示任务列表")
 	}
-	if ks.listScroll.Y != before {
-		t.Fatalf("切换目的后列表位置从 %v 变为 %v", before, ks.listScroll.Y)
+	if ks.listScroll.Y() != before {
+		t.Fatalf("切换目的后列表位置从 %v 变为 %v", before, ks.listScroll.Y())
 	}
 }
 
@@ -182,7 +187,7 @@ func TestKanbanShellNoGoals(t *testing.T) {
 	s, view := buildTasksRoot(nil, WithTasksWindowMode("tasks"))
 	tt := ui.NewTester(view, 840, 520)
 	tt.Frame()
-	if tt.HasText("目标") {
+	if hasText(tt, "目标") {
 		t.Fatal("没有目标时出现目标分组")
 	}
 	s.close()
@@ -206,11 +211,11 @@ func TestKanbanShellAutomationSearch(t *testing.T) {
 	as.autos = []Automation{testAutomation("apple", "p1"), testAutomation("banana", "p1")}
 	as.initialized = true
 	ks := getKanbanState(s)
-	tt := ui.NewTester(func(c *ui.Context) {
-		renderKanbanModalBody(c, s, ks, kanbanModalBodyProps{destination: "automations", automationSearch: "apple"})
+	tt := ui.NewTester(func() {
+		renderKanbanModalBody(s, ks, kanbanModalBodyProps{destination: "automations", automationSearch: "apple"})
 	}, 1140, 720)
 	tt.Frame()
-	if !tt.HasText("apple") || tt.HasText("banana") {
+	if !hasText(tt, "apple") || hasText(tt, "banana") {
 		t.Fatal("自动化搜索没有过滤列表")
 	}
 }
@@ -226,16 +231,16 @@ func TestKanbanShellGoalFilterAndDetail(t *testing.T) {
 	}
 	tt := ui.NewTester(view, 1140, 720)
 	tt.Frame()
-	waitFor(t, tt, func() bool { return tt.HasText("目标任务") && tt.HasText("其他任务") })
-	waitFor(t, tt, func() bool { return tt.HasText("目标一") })
+	waitFor(t, tt, func() bool { return hasText(tt, "目标任务") && hasText(tt, "其他任务") })
+	waitFor(t, tt, func() bool { return hasText(tt, "目标一") })
 	if err := tt.Click("目标一"); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, tt, func() bool { return tt.HasText("目标一 · 1/2") && !tt.HasText("其他任务") })
+	waitFor(t, tt, func() bool { return hasText(tt, "目标一 · 1/2") && !hasText(tt, "其他任务") })
 	tt.Advance(DurBase + 50*time.Millisecond)
 	if err := tt.Click("目标详情 目标一"); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, tt, func() bool { _, ok := tt.Find("kanban-goal-detail"); return ok && tt.HasText("产物") })
+	waitFor(t, tt, func() bool { _, ok := tt.Find("kanban-goal-detail"); return ok && hasText(tt, "产物") })
 	s.close()
 }

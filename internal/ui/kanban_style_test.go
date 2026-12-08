@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"testing"
 
-	"github.com/egoist/mygo/ui"
+	s "github.com/egoist/mygo/style"
 )
 
 // TestKanbanPriorityStyleTokens 固定高/中/低优先级的文案与主题色，
@@ -13,14 +13,14 @@ func TestKanbanPriorityStyleTokens(t *testing.T) {
 	cases := []struct {
 		priority string
 		label    string
-		color    ui.Color
+		color    s.Color
 	}{
-		{"high", "高", ThemeWarning(nil)},
-		{"medium", "中", ThemeCaution(nil)},
-		{"low", "低", ThemeAccent(nil)},
+		{"high", "高", ThemeWarning()},
+		{"medium", "中", ThemeCaution()},
+		{"low", "低", ThemeAccent()},
 	}
 	for _, tc := range cases {
-		label, icon, color, ok := kanbanPriorityStyle(nil, tc.priority)
+		label, icon, color, ok := kanbanPriorityStyle(tc.priority)
 		if !ok {
 			t.Fatalf("kanbanPriorityStyle(%q) ok=false，期望 true", tc.priority)
 		}

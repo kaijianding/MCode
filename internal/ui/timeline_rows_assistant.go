@@ -3,6 +3,7 @@ package mcodeui
 
 import (
 	"fmt"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 	"mcode/internal/locale"
@@ -10,75 +11,80 @@ import (
 	"time"
 )
 
+const (
+	timelineThinkingBrainIconSize float32 = 12
+	timelineThinkingChevronSize   float32 = 11
+)
+
+var assistantActionBarStyle = style.Of(
+	style.Align(style.Center),
+	style.Gap(Space3),
+	style.Margin(2, 0, 0, 0),
+	style.Opacity(0),
+	style.GroupHover(style.Opacity(1)),
+	style.GroupFocusWithin(style.Opacity(1)),
+)
+
 // renderMessageItem 渲染单条时间线消息。
-func renderMessageItem(c *ui.Context, s *chatState, m Message, liveID, lastLiveID string, isLastAssistant bool, hasUsage bool, turnUsage TokenUsage, turnDur time.Duration, suppressTurnEnd bool) ui.Element {
+func renderMessageItem(s *chatState, m Message, liveID, lastLiveID string, isLastAssistant bool, hasUsage bool, turnUsage TokenUsage, turnDur time.Duration, suppressTurnEnd bool) ui.Element {
 	switch {
 	case m.Kind == stewardReplyKind:
-		return renderStewardReply(c, s, m)
+		return renderStewardReply(s, m)
 	case m.Kind == stewardDecisionKind:
-		return renderStewardDecisionCard(c, s, m)
+		return renderStewardDecisionCard(s, m)
 	case m.Kind == stewardDecisionAnswerKind:
 		return ui.Element{}
 	case m.Kind == stewardResultKind:
-		return renderStewardResult(c, s, m, liveID, lastLiveID, isLastAssistant, hasUsage, turnUsage, turnDur, suppressTurnEnd)
+		return renderStewardResult(s, m, liveID, lastLiveID, isLastAssistant, hasUsage, turnUsage, turnDur, suppressTurnEnd)
 	case m.Role == "user" && m.Kind == hostEventKind:
-		return renderHostEventCard(c, s, m)
+		return renderHostEventCard(s, m)
 
 	case m.Role == "user":
-		return renderUserMessage(c, s, m)
+		return renderUserMessage(s, m)
 
 	case m.Role == "error" || m.Kind == "error" || strings.HasPrefix(m.Role, "error"):
-		return renderErrorMessage(c, s, m)
+		return renderErrorMessage(s, m)
 
 	case isReasoningMessage(m):
 		if !isShowReasoningEnabled(s) {
 			return ui.Element{}
 		}
-		return renderReasoningMessage(c, s, m, liveID, isLastAssistant, hasUsage, turnUsage, turnDur)
+		return renderReasoningMessage(s, m, liveID, isLastAssistant, hasUsage, turnUsage, turnDur)
 
 	case m.Role == "tool":
-		return renderSingleToolItem(c, s, m)
+		return renderSingleToolItem(s, m)
 
 	case m.Kind == splitSessionKind:
-		return renderSplitDivider(c, m)
+		return renderSplitDivider(m)
 
 	case m.Kind == contextCompactedKind:
-		return renderContextCompactedDivider(c, m)
+		return renderContextCompactedDivider(m)
 
 	case m.Role == "system":
-		return renderSystemMessage(c, s, m)
+		return renderSystemMessage(s, m)
 
 	default:
 		// assistant 角色
-		return renderAssistantMessage(c, s, m, liveID, lastLiveID, isLastAssistant, hasUsage, turnUsage, turnDur, suppressTurnEnd)
+		return renderAssistantMessage(s, m, liveID, lastLiveID, isLastAssistant, hasUsage, turnUsage, turnDur, suppressTurnEnd)
 	}
 }
 
 // renderContextCompactedDivider 渲染「上下文已压缩」边界行：左右两条淡色横线夹一段灰色小字，
 // 与分割线同一套克制样式。它只是界线，上面的历史照常显示、可以滚动回看。
-func renderContextCompactedDivider(c *ui.Context, m Message) ui.Element {
+func renderContextCompactedDivider(m Message) ui.Element {
 	text := strings.TrimSpace(m.Text)
 	if text == "" {
 		text = locale.T("tlContextCompacted")
 	}
-	return ui.Row(c.Key("context-compacted-"+m.ID)).
-		FillWidth().
-		AlignItems(ui.Center).
-		Gap(Space3).
-		Margin(0, 0, 10, 0).
+	return ui.Row().Key("context-compacted-"+m.ID).
+		Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(Space3), style.Margin(0, 0, 10, 0)).
 		Children(func() {
-			ui.Box(c.Key("context-compacted-left-" + m.ID)).
-				Height(Hairline).
-				Grow(1).
-				Background(ThemeDivider(c))
-			ui.Text(c, text).
-				FontSize(scaledFont(TypeCaption)).
-				TextColor(ThemeSecondaryText(c)).
-				SingleLine()
-			ui.Box(c.Key("context-compacted-right-" + m.ID)).
-				Height(Hairline).
-				Grow(1).
-				Background(ThemeDivider(c))
+			ui.Box().Key("context-compacted-left-"+m.ID).
+				Style(style.Height(Hairline), style.Grow(1), style.Background(style.Palette.BorderStrong))
+			ui.Text(text).
+				Style(style.FontSize(scaledFontBind(TypeCaption)), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
+			ui.Box().Key("context-compacted-right-"+m.ID).
+				Style(style.Height(Hairline), style.Grow(1), style.Background(style.Palette.BorderStrong))
 		})
 }
 
@@ -96,11 +102,16 @@ func messageActionBarVisible(rowHovered, copied bool) bool {
 
 // renderCopyMessageButton 渲染消息操作栏的复制按钮：自绘无边框浅底胶囊，点击把正文原文写入剪贴板，
 // 1.4 秒内图标换成绿色对勾。助手回复与用户提问的操作栏共用这一个按钮。
-func renderCopyMessageButton(c *ui.Context, s *chatState, m Message, key string) {
-	copied := copyFeedbackActive(key, time.Now())
-	CopyButton(c, CopyButtonProps{
-		Key: key, Label: locale.T("commonCopy"), Tooltip: locale.T("tlCopyBodyTooltip"), Text: locale.T("commonCopy"), Copied: copied,
-		Value: func() string { return m.Text }, OnCopy: func() { markCopyFeedback(s, key) },
+func renderCopyMessageButton(s *chatState, m Message, key string) {
+	CopyButton(CopyButtonProps{
+		Key: key, Label: locale.T("commonCopy"), Tooltip: locale.T("tlCopyBodyTooltip"), Text: locale.T("commonCopy"),
+		Copied: func() bool {
+			if s != nil {
+				_ = s.timelineCopyFeedbackSignal().Get()
+			}
+			return copyFeedbackActive(key, time.Now())
+		},
+		Value: func() string { return currentMessageText(s, m) }, OnCopy: func() { markCopyFeedback(s, key) },
 	})
 }
 
@@ -130,68 +141,82 @@ func (s *chatState) stripSwarmFenceCached(m Message) string {
 }
 
 // renderAssistantMessage 渲染无气泡平铺、左对齐的助手 Markdown 回复（按 2.2、4.1 节）。
-func renderAssistantMessage(c *ui.Context, s *chatState, m Message, liveID, lastLiveID string, isLastAssistant bool, hasUsage bool, turnUsage TokenUsage, turnDur time.Duration, suppressTurnEnd bool) ui.Element {
+func renderAssistantMessage(s *chatState, m Message, liveID, lastLiveID string, isLastAssistant bool, hasUsage bool, turnUsage TokenUsage, turnDur time.Duration, suppressTurnEnd bool) ui.Element {
+	c := ui.Current()
+	if s != nil {
+		s.bindUIContext(c)
+	}
 	m.Text = s.stripSwarmFenceCached(m)
 	ensureCodeBlockContainer(s)
-	isStreamingNow := liveID != "" && m.ID == liveID
-	// 读上一帧记下的完全显示状态：头部与操作栏跟正文同帧渲染，晚一帧补上可以接受。
-	revealed := s.assistantRevealed(m.ID)
-	// 流式中先不播；IsFinal 一置位就算完成态，即便 liveID 还没切走也补播一次。
-	enter := s.beginMessageEnter(m, isStreamingNow && !m.IsFinal, c.Now())
+	isStreamingNow := liveID != "" && m.ID == liveID && !m.IsFinal
+	// 正文已经可见时，补上头部不得重新播放整行入场。
+	enter := s.beginMessageEnter(m, isStreamingNow, c.Now()) && m.ID != lastLiveID
 
-	col := ui.Column(c.Key("msg-md-" + m.ID)).FillWidth().MaxWidth(timelineContentMaxWidth(s)).Gap(Space1).Selectable()
-	col = col.ContextMenu(messageContextMenuWithSelection(c, s, m, func() []ui.SelectedText {
+	baseColStyle := style.Of(style.Width(style.Fill), style.MaxWidth(timelineContentMaxWidth(s)), style.Gap(Space1))
+	col := ui.Column().Key("msg-md-"+m.ID).
+		Style(baseColStyle, motionMessageEnterAttr(messageEnterShift, enter)).
+		Group().
+		Selectable()
+	col = col.ContextMenu(messageContextMenuWithSelection(s, m, func() []ui.SelectedText {
 		return col.SelectedTexts()
 	}))
-	// 整行 hover 或键盘焦点进入：指针停在这条消息的正文、元信息或操作栏上，或键盘聚焦其中元素时，操作栏据此显隐
-	rowHovered := col.Hovered() || col.FocusWithin()
 
 	col.Children(func() {
 		// 最终回复上方的元信息行：模型图标、模型名、耗时与时间戳
-		renderAssistantHeader(c, s, m, revealed)
+		renderAssistantHeader(s, m)
 
-		contentRevealed := renderAssistantContentWithMentions(c, s, m, isStreamingNow, lastLiveID)
+		contentRevealed := renderAssistantContentWithMentions(s, m, isStreamingNow, lastLiveID)
 		// 本会话里流式输出过的消息先记下「以流式状态渲染过」，正文显示完才露出时间与操作栏。
 		s.markAssistantRevealed(m.ID, isStreamingNow || lastLiveID != "" && m.ID == lastLiveID, contentRevealed)
 
 		// 助手回复下方淡色小图标操作栏（复制、分支、回报父会话、更多）：默认隐藏，hover 才显示。
 		// 隐藏时只把不透明度置零，占位高度照旧，hover 时布局不跳动。
 		lastLiveAssistant := lastLiveID != "" && m.ID == lastLiveID && s.lastAssistantPerTurn()[m.TurnIndex] == m.ID
-		if shouldShowAssistantActions(m, isStreamingNow, isLastAssistant || lastLiveAssistant, revealed) {
-			copyKey := "copy-btn-" + m.ID
-			bar := ui.Row(c.Key("msg-actions-"+m.ID)).
-				AlignItems(ui.Center).
-				Gap(Space3).
-				Margin(2, 0, 0, 0)
-			if !messageActionBarVisible(rowHovered, copyFeedbackActive(copyKey, time.Now())) {
-				bar.Opacity(0)
+		ui.Show(func() bool {
+			if s != nil {
+				_ = s.timelineRevealedRevSignal().Get()
 			}
+			msg := m
+			if src := lookupStreamRowSource(s, m.ID); src != nil {
+				msg.Text = src.text.Get()
+			}
+			return shouldShowAssistantActions(msg, isStreamingNow, isLastAssistant || lastLiveAssistant, s.assistantRevealed(m.ID))
+		}, func() {
+			copyKey := "copy-btn-" + m.ID
+			copyActiveFn := func() bool {
+				if s != nil {
+					_ = s.timelineCopyFeedbackSignal().Get()
+				}
+				return copyFeedbackActive(copyKey, time.Now())
+			}
+			bar := ui.Row().Key("msg-actions-"+m.ID).
+				Style(assistantActionBarStyle, style.When(copyActiveFn, style.Opacity(1)))
 			bar.Children(func() {
-				renderCopyMessageButton(c, s, m, copyKey)
+				renderCopyMessageButton(s, m, copyKey)
 
 				// 分支按钮：确认后从这条回复分出新会话
-				renderBranchActionButton(c, s, m)
+				renderBranchActionButton(s, m)
 
 				// 回报父会话按钮：只在子会话（Swarm bee）中显示
 				if leadID := parentThreadID(s); leadID != "" {
-					renderSendToParentButton(c, s, m, leadID)
+					renderSendToParentButton(s, m, leadID)
 				}
 
 				// 更多按钮：弹出与右键完全同一个菜单
-				renderMessageMoreButton(c, s, m)
+				renderMessageMoreButton(s, m)
 			})
-		}
+		})
 
 		// 回合完成块：有折叠头时完成信息已经移到折叠头上，这条答复只保留改动文件卡片；
 		// 没有折叠头（纯答复回合）才画完整的完成行。
 		if suppressTurnEnd {
-			renderTurnFilesCard(c, s, m)
+			renderTurnFilesCard(s, m)
 		} else if !isStreamingNow && isLastAssistant && hasUsage {
-			renderTurnFinishedBlock(c, s, m, turnUsage, turnDur)
+			renderTurnFinishedBlock(s, m, turnUsage, turnDur)
 		}
 	})
 
-	return animateMessageEnter(c, col, m.ID, enter)
+	return col
 }
 
 // ensureCodeBlockContainer 为助手正文的 Markdown 代码块安装带语言标题栏与复制按钮的容器（只安装一次）。
@@ -201,51 +226,47 @@ func ensureCodeBlockContainer(s *chatState) {
 	if s.mdStaticOpts.CodeBlock != nil {
 		return
 	}
-	renderer := func(c *ui.Context, b *markdown.CodeBlockView) {
-		renderCodeBlockContainer(c, s, b)
+	renderer := func(b *markdown.CodeBlockView) {
+		renderCodeBlockContainer(s, b)
 	}
 	s.mdStaticOpts.CodeBlock = renderer
 	s.mdOpts.CodeBlock = renderer
 }
 
 // renderCodeBlockContainer 渲染围栏代码块：顶部标题栏左侧是语言名、右侧是复制按钮，正文走 mygo 的高亮块。
-func renderCodeBlockContainer(c *ui.Context, s *chatState, b *markdown.CodeBlockView) {
+func renderCodeBlockContainer(s *chatState, b *markdown.CodeBlockView) {
 	lang := strings.TrimSpace(b.Language)
 	if lang == "" {
 		lang = locale.T("tlCodeFallback")
 	}
-	key := fmt.Sprintf("code-block-%d", b.Index)
+	key := fmt.Sprintf("code-block-%d", b.SourceLine())
 
-	ui.Column(c.Key(key)).
+	ui.Column().Key(key).
 		Direction(ui.LeftToRight).
-		AlignSelf(ui.Stretch).
-		Background(ThemeSurface(c)).
-		Border(1, ThemeBorder(c)).
-		Radius(RadiusLG).
-		Clip().
+		Style(style.AlignSelf(style.Stretch), style.Background(style.Palette.Surface), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Radius(RadiusLG), style.Overflow(style.Clip)).
 		Children(func() {
-			ui.Row(c.Key(key+"-header")).
-				Height(codeBlockHeaderHeight).
-				AlignItems(ui.Center).
-				Padding(Space1, Space2).
-				Background(ThemeHover(c)).
-				BorderWidth(0, 0, 1, 0).
-				BorderColor(ThemeBorder(c)).
+			ui.Row().Key(key+"-header").
+				Style(style.Height(codeBlockHeaderHeight), style.Align(style.Center), style.Padding(Space1, Space2), style.Background(style.Palette.Text.Alpha(0.08)), style.BorderColor(style.Palette.Border), style.BorderWidth(0, 0, 1, 0)).
 				Children(func() {
-					ui.Text(c, lang).FontSize(scaledFont(TypeCaption)).TextColor(ThemeSecondaryText(c)).Unselectable()
-					ui.Spacer(c)
+					ui.Text(lang).Style(style.FontSize(scaledFontBind(TypeCaption)), style.TextColor(style.Palette.TextMuted)).Unselectable()
+					ui.Spacer()
 					copyKey := key + "-copy"
-					copied := copyFeedbackActive(copyKey, time.Now())
-					CopyButton(c, CopyButtonProps{
+					CopyButton(CopyButtonProps{
 						Key: copyKey, Label: locale.T("tlCopyCode"), Tooltip: locale.T("tlCopyCode"), Text: locale.T("commonCopy"),
-						Copied: copied, Disabled: b.Open, Value: b.Code,
+						Copied: func() bool {
+							if s != nil {
+								_ = s.timelineCopyFeedbackSignal().Get()
+							}
+							return copyFeedbackActive(copyKey, time.Now())
+						},
+						Disabled: b.Open, Value: b.Code,
 						OnCopy: func() {
 							markCopyFeedback(s, copyKey)
 							s.setToast(locale.T("commonCopied"))
 						},
 					})
 				})
-			b.Body(c)
+			b.Body()
 		})
 }
 
@@ -302,8 +323,8 @@ func assistantMetaSource(s *chatState, m Message) (provider, model string, at ti
 
 // renderAssistantHeader 渲染助手最终回复上方的供应商图标与时间戳：正文完全显示后才出现，
 // 不在打字动画进行中途弹出来。
-func renderAssistantHeader(c *ui.Context, s *chatState, m Message, revealed bool) {
-	if !m.IsFinal || !revealed {
+func renderAssistantHeader(s *chatState, m Message) {
+	if !m.IsFinal {
 		return
 	}
 	provider, _, at := assistantMetaSource(s, m)
@@ -312,13 +333,18 @@ func renderAssistantHeader(c *ui.Context, s *chatState, m Message, revealed bool
 	if provider == "" && meta == "" {
 		return
 	}
-	ui.Row(c.Key("msg-meta-"+m.ID)).Gap(Space2).AlignItems(ui.Center).Margin(0, 0, 2, 0).Children(func() {
-		if provider != "" {
-			renderProviderIcon(c, provider, 11)
-		}
-		if meta != "" {
-			ui.Text(c, meta).FontSize(scaledFont(TypeCaption)).TextColor(ThemeSecondaryText(c))
-		}
+	ui.Show(func() bool {
+		_ = s.timelineRevealedRevSignal().Get()
+		return s.assistantRevealed(m.ID)
+	}, func() {
+		ui.Row().Key("msg-meta-"+m.ID).Style(style.Gap(Space2), style.Align(style.Center), style.Margin(0, 0, 2, 0)).Children(func() {
+			if provider != "" {
+				renderProviderIcon(provider, 11)
+			}
+			if meta != "" {
+				ui.Text(meta).Style(style.FontSize(scaledFontBind(TypeCaption)), style.TextColor(style.Palette.TextMuted))
+			}
+		})
 	})
 }
 
@@ -331,19 +357,19 @@ func reasoningHeaderLabel(streaming bool) string {
 }
 
 // reasoningMarkdownOptions 返回独立思考行（基准字号 12）的 Markdown 配置。
-func reasoningMarkdownOptions(c *ui.Context, s *chatState) *markdown.Options {
-	return reasoningMarkdownOptionsAt(c, s, 12)
+func reasoningMarkdownOptions(s *chatState) *markdown.Options {
+	return reasoningMarkdownOptionsAt(s, 12)
 }
 
 // toolBeatMarkdownOptions 返回工具组节拍内思考叙事（基准字号 13）的 Markdown 配置。
-func toolBeatMarkdownOptions(c *ui.Context, s *chatState) *markdown.Options {
-	return reasoningMarkdownOptionsAt(c, s, 13)
+func toolBeatMarkdownOptions(s *chatState) *markdown.Options {
+	return reasoningMarkdownOptionsAt(s, 13)
 }
 
 // reasoningMarkdownOptionsAt 返回指定基准字号的思考正文 Markdown 配置：小字号、次要文本色，其余留零值由 DefaultTheme 补齐。
 // 这里只建一个稀疏主题并复用助手正文的代码块容器与揭示节奏，不整体复制 markdown.Options
 // （它内部带 sync.Map 图片缓存，复制会触发 go vet 的 copylocks 且语义不正确）。
-func reasoningMarkdownOptionsAt(c *ui.Context, s *chatState, baseSize float32) *markdown.Options {
+func reasoningMarkdownOptionsAt(s *chatState, baseSize float32) *markdown.Options {
 	key := reasoningMarkdownKey{state: s, size: baseSize}
 	reasoningMDOptsMu.Lock()
 	opts := reasoningMDOpts[key]
@@ -353,12 +379,13 @@ func reasoningMarkdownOptionsAt(c *ui.Context, s *chatState, baseSize float32) *
 	}
 	reasoningMDOptsMu.Unlock()
 
-	if opts.Theme == nil {
+	secondary := ThemeSecondaryText()
+	if opts.Theme == nil || opts.Theme.Text != secondary {
 		opts.Theme = &markdown.Theme{
 			FontSize:   baseSize,
 			LineHeight: 1.45,
-			Text:       ThemeSecondaryText(c),
-			Muted:      ThemeSecondaryText(c).Alpha(0.75),
+			Text:       secondary,
+			Muted:      secondary.Alpha(0.75),
 		}
 	}
 	// 代码块跟随用户在设置里选择的等宽字体与字号（每帧同步，改动立即生效）
@@ -369,33 +396,40 @@ func reasoningMarkdownOptionsAt(c *ui.Context, s *chatState, baseSize float32) *
 	opts.Theme.FontSize = scaledFont(baseSize)
 	installMarkdownHooks(opts, s)
 	opts.Reveal = s.mdOpts.Reveal
+	opts.WrapCode = true
 	return opts
 }
 
 // renderReasoningMessage 渲染单行可折叠的思考行（按 2.3 节）：默认折叠，流式时展开并显示「思考中…」，
 // 展开图标带 90 度旋转动画，正文按助手正文的 Markdown 方式渲染，字号小、颜色为次要文本色。
 // 关闭「自动折叠思考内容」开关后，非流式的思考行默认展开，由用户点击自行收起。
-func renderReasoningMessage(c *ui.Context, s *chatState, m Message, liveID string, isLastAssistant bool, hasUsage bool, turnUsage TokenUsage, turnDur time.Duration) ui.Element {
-	s.mu.Lock()
-	userOpen := s.expandedReasoning[m.ID]
-	s.mu.Unlock()
-
-	open := userOpen
+func renderReasoningMessage(s *chatState, m Message, liveID string, isLastAssistant bool, hasUsage bool, turnUsage TokenUsage, turnDur time.Duration) ui.Element {
 	isLive := liveID != "" && m.ID == liveID
 	autoCollapse := isAutoCollapseReasoningEnabled(s)
-	// 关闭自动折叠时默认展开，用户点击后翻转。
-	if !autoCollapse && !isLive {
-		open = !userOpen
-	}
 
 	if isLive {
 		reasoningWasLiveMu.Lock()
 		reasoningWasLive[m.ID] = true
 		reasoningWasLiveMu.Unlock()
-		open = true
-	} else {
+	}
+
+	openMemo := ui.NewMemo(func() bool {
+		if isLive {
+			return true
+		}
+		var userOpen bool
+		if s != nil {
+			_ = s.timelineReasoningExpandedSignal().Get()
+			s.mu.Lock()
+			userOpen = s.expandedReasoning[m.ID]
+			s.mu.Unlock()
+		}
+		open := userOpen
+		if !autoCollapse {
+			open = !userOpen
+		}
 		// 刚结束流式输出的那一帧：用户正在往上翻时先保持展开，别把视线跳走。
-		atEnd := s != nil && s.chatListState.AtEnd()
+		atEnd := s != nil && s.chatList.AtEnd()
 		atBottom := !shouldShowJumpToLatest(atEnd, -1)
 		reasoningWasLiveMu.Lock()
 		hold, forget := reasoningHoldOpen(reasoningWasLive[m.ID], autoCollapse, atBottom)
@@ -404,35 +438,54 @@ func renderReasoningMessage(c *ui.Context, s *chatState, m Message, liveID strin
 		}
 		reasoningWasLiveMu.Unlock()
 		if hold {
-			open = true
+			return true
 		}
-	}
+		return open
+	})
 
 	// 标题行：显示「思考过程 · 要旨」，要旨取正文第一行（流式中取最后一行，说明当前在想什么），
 	// 正文为空时只显示标题本身。所有会话都带上要旨，不再只限总管会话。
-	headerText := reasoningHeaderTitle(m.Text, isLive)
-	headerTooltip := headerText
-	if full := reasoningHeadlineFull(m.Text, isLive); full != "" {
-		headerTooltip = reasoningHeaderLabel(isLive) + " · " + full
+	src := lookupStreamRowSource(s, m.ID)
+	headerText := func() string {
+		text := m.Text
+		if isLive && src != nil {
+			text = src.text.Get()
+		}
+		return reasoningHeaderTitle(text, isLive)
+	}
+	headerTooltip := func() string {
+		text := m.Text
+		if isLive && src != nil {
+			text = src.text.Get()
+		}
+		if full := reasoningHeadlineFull(text, isLive); full != "" {
+			return reasoningHeaderLabel(isLive) + " · " + full
+		}
+		return reasoningHeaderTitle(text, isLive)
 	}
 
 	// 展开/收起箭头：同一个右箭头按顺时针 90 度插值旋转成下箭头
-	chevronTarget := float32(0)
-	if open {
-		chevronTarget = 90
-	}
+	chevronRotation := motionAnimateTo(func() float32 {
+		if openMemo.Get() {
+			return 90
+		}
+		return 0
+	}, motionUnfold, motionEaseStandard)
 
-	thinkLabel := locale.T("tlThinkingExpand")
-	if open {
-		thinkLabel = locale.T("tlThinkingCollapse")
-	}
-
-	return ui.Column(c.Key("msg-reasoning-" + m.ID)).FillWidth().MaxWidth(timelineContentMaxWidth(s)).Gap(Space2).Children(func() {
+	return ui.Column().Key("msg-reasoning-"+m.ID).Style(style.Width(style.Fill), style.MaxWidth(timelineContentMaxWidth(s)), style.Gap(Space2)).Children(func() {
 		// 单行指示条：淡色、可点击展开
-		header := ui.Row(c.Key("think-header-" + m.ID)).
-			Gap(Space2).
-			AlignItems(ui.Center).
-			Label(thinkLabel).
+		headerStyle := style.Of(style.Gap(Space2), style.Align(style.Center))
+		if !isLive {
+			headerStyle = style.Of(headerStyle, style.Cursor(style.CursorPointer))
+		}
+		header := ui.Row().Key("think-header-" + m.ID).
+			Style(headerStyle).
+			Label(func() string {
+				if openMemo.Get() {
+					return locale.T("tlThinkingCollapse")
+				}
+				return locale.T("tlThinkingExpand")
+			}).
 			Tooltip(headerTooltip).
 			OnClick(func() {
 				if isLive {
@@ -441,34 +494,33 @@ func renderReasoningMessage(c *ui.Context, s *chatState, m Message, liveID strin
 				s.toggleReasoning(m.ID)
 			})
 		if !isLive {
-			header.Cursor(ui.CursorPointer).Focusable().Role(ui.RoleButton)
-			focusRing(c, header)
+			header.Focusable().Role(ui.RoleButton)
+			focusRing(header)
 		}
-		chevronRotation := header.AnimateTo("think-chevron", chevronTarget, ui.Animation{Duration: animateDuration(c, motionUnfold), Ease: motionEaseStandard})
 		header.Children(func() {
-			ui.Icon(c, IconBrain()).Size(12, 12).TextColor(ThemeSecondaryText(c))
-			label := ui.Text(c, headerText).FontSize(scaledFont(TypeFootnote))
+			ui.Icon(IconBrain()).Style(style.Width(timelineThinkingBrainIconSize), style.Height(timelineThinkingBrainIconSize), style.TextColor(style.Palette.TextMuted))
 			// 摘要只占一行，超出宽度尾端省略：不抢正文的垂直空间。
-			label.MaxLines(1).Ellipsis("…").Shrink(1).MinWidth(0).
-				TextColor(ThemeSecondaryText(c))
-			ui.Icon(c, IconChevronRight()).Size(11, 11).TextColor(ThemeSecondaryText(c)).Rotate(chevronRotation)
+			ui.Text(headerText).Style(style.FontSize(scaledFontBind(TypeFootnote)), style.MaxLines(1), style.Ellipsis("…"), style.MinWidth(0), style.TextColor(style.Palette.TextMuted))
+			ui.Icon(IconChevronRight()).Style(style.Width(timelineThinkingChevronSize), style.Height(timelineThinkingChevronSize), style.TextColor(style.Palette.TextMuted), style.Rotate(func() float32 { return float32(chevronRotation.Get()) }))
 		})
 
 		// 展开后正文左侧加发丝导引线并留出内边距，与助手正文一样走 Markdown 渲染（字号 12、次要文本色）；
 		// 展开/收起统一走 motionUnfoldBody：高度从 0 长到渲染后的完整高度，收起时反向收拢。
-		motionUnfoldBody(c, "think-body-"+m.ID, open, func() {
-			timelineGutter(c, ui.Column(c.Key("think-body-"+m.ID)).Selectable().FillWidth(), Space2).Children(func() {
+		motionUnfoldBody("think-body-"+m.ID, openMemo, func() {
+			timelineGutter(ui.Column().Key("think-body-"+m.ID).Selectable().Style(style.Width(style.Fill)), Space2).Children(func() {
 				if isLive {
-					renderLiveMarkdown(c, s, m, reasoningMarkdownOptions(c, s))
+					renderLiveMarkdown(s, m, func() *markdown.Options { return reasoningMarkdownOptions(s) })
 				} else {
-					markdown.View(c, m.Text, reasoningMarkdownOptions(c, s))
+					themedMarkdownBlock(func() {
+						markdown.View(m.Text, reasoningMarkdownOptions(s))
+					})
 				}
 			})
 		})
 
 		// 回合完成块：本回合的 token 统计挂在独立的完成块上
 		if isLastAssistant && m.ID != liveID && hasUsage {
-			renderTurnFinishedBlock(c, s, m, turnUsage, turnDur)
+			renderTurnFinishedBlock(s, m, turnUsage, turnDur)
 		}
 	})
 }

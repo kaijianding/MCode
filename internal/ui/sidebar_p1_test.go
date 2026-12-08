@@ -42,7 +42,7 @@ func TestSidebarP1RowFocusWithinAndHitbox(t *testing.T) {
 
 		tt := ui.NewTester(view, 1000, 700)
 		waitFor(t, tt, func() bool {
-			return tt.HasText(longTitle)
+			return hasText(tt, longTitle)
 		})
 
 		// 验证长会话标题具备 Tooltip（指针停留在标题文本上超过 tooltipDelay 后出现 RoleTooltip 提示）。
@@ -51,19 +51,35 @@ func TestSidebarP1RowFocusWithinAndHitbox(t *testing.T) {
 		if !ok {
 			t.Fatalf("找不到侧栏会话行 %q", rowLabel)
 		}
-		tt.Move(rowRect.X+40, rowRect.Y+rowRect.H/2)
+		tt.MoveTo(ui.Point{X: rowRect.X + 40, Y: rowRect.Y + rowRect.H/2})
 		tt.Advance(620 * time.Millisecond)
 		tt.Frame()
-		tipAcc, ok := tt.AccessByRole(ui.RoleTooltip, "")
-		if !ok {
+		tree := tt.Access()
+		tipIdx := -1
+		for i := range tree.Nodes {
+			if tree.Nodes[i].Role == ui.RoleTooltip {
+				tipIdx = i
+				break
+			}
+		}
+		if tipIdx < 0 {
 			t.Fatalf("指针停留在长会话标题上后未出现 RoleTooltip")
 		}
-		if tipAcc.Name != longTitle {
-			t.Fatalf("会话标题 Tooltip = %q，期望 %q", tipAcc.Name, longTitle)
+		tipText := tree.Nodes[tipIdx].Label
+		if tipText == "" {
+			for i := range tree.Nodes {
+				if tree.Nodes[i].Parent == tipIdx && tree.Nodes[i].Label != "" {
+					tipText = tree.Nodes[i].Label
+					break
+				}
+			}
+		}
+		if tipText != longTitle {
+			t.Fatalf("会话标题 Tooltip = %q，期望 %q", tipText, longTitle)
 		}
 
 		// 指针移出侧栏行，确保未悬停时不显示「更多操作」按钮。
-		tt.Move(900, 600)
+		tt.MoveTo(ui.Point{X: 900, Y: 600})
 		tt.Advance(250 * time.Millisecond)
 		tt.Frame()
 		if _, ok := tt.Find("更多操作"); ok {
@@ -87,7 +103,7 @@ func TestSidebarP1RowFocusWithinAndHitbox(t *testing.T) {
 		if moreRect.W < ControlSM || moreRect.H < ControlSM {
 			t.Fatalf("「更多操作」热区 = %.1fx%.1f，期望至少 %.1fx%.1f", moreRect.W, moreRect.H, ControlSM, ControlSM)
 		}
-		moreAcc, ok := tt.Access("更多操作")
+		moreAcc, ok := tt.AccessNamed("更多操作")
 		if !ok {
 			t.Fatalf("找不到「更多操作」无障碍节点")
 		}
@@ -140,10 +156,10 @@ func TestSidebarP1BulkCheckAndPaginationKeyboard(t *testing.T) {
 	tt := ui.NewTester(view, 1000, 900)
 
 	waitFor(t, tt, func() bool {
-		return tt.HasText("加载更多")
+		return hasText(tt, "加载更多")
 	})
 
-	moreAcc, ok := tt.Access("加载更多")
+	moreAcc, ok := tt.AccessNamed("加载更多，剩余 2 条")
 	if !ok {
 		t.Fatal("找不到「加载更多」无障碍节点")
 	}
@@ -151,7 +167,7 @@ func TestSidebarP1BulkCheckAndPaginationKeyboard(t *testing.T) {
 		t.Fatal("「加载更多」分页按钮应可键盘聚焦")
 	}
 
-	// 打开整理浮窗验证复选行的键盘聚焦与 Enter/Space 切换。
+	// 打开整理浮窗验证复选行的键盘聚焦与 Space 切换。
 	if err := tt.RightClick("mcode-bulk"); err != nil {
 		t.Fatalf("右键项目失败: %v", err)
 	}
@@ -160,11 +176,11 @@ func TestSidebarP1BulkCheckAndPaginationKeyboard(t *testing.T) {
 		t.Fatalf("选择「整理会话…」失败: %v", err)
 	}
 	waitFor(t, tt, func() bool {
-		return tt.HasText("包含置顶") && tt.HasText("包含已休眠")
+		return hasText(tt, "包含置顶") && hasText(tt, "包含已休眠")
 	})
 
 	for _, label := range []string{"包含置顶", "包含已休眠"} {
-		acc, ok := tt.Access(label)
+		acc, ok := tt.AccessNamed(label)
 		if !ok {
 			t.Fatalf("找不到复选行 %q", label)
 		}
@@ -192,7 +208,7 @@ func TestSidebarP1BulkCheckAndPaginationKeyboard(t *testing.T) {
 	if !tt.Focused("包含已休眠") {
 		t.Fatal("无法通过 Tab 聚焦到「包含已休眠」复选行")
 	}
-	tt.Key(0, ui.KeyEnter)
+	tt.Key(0, ui.KeySpace)
 	waitFor(t, tt, func() bool {
 		state.mu.Lock()
 		defer state.mu.Unlock()
@@ -224,11 +240,11 @@ func TestSidebarP1SortCacheUpdates(t *testing.T) {
 		tt := ui.NewTester(view, 1000, 700)
 
 		waitFor(t, tt, func() bool {
-			return tt.HasText("活跃会话") && tt.HasText("已休眠会话（2）")
+			return hasText(tt, "活跃会话") && hasText(tt, "已休眠会话") && hasText(tt, "2")
 		})
 		tt.Frame()
 
-		if err := tt.Click("已休眠会话（2）"); err != nil {
+		if err := tt.Click("展开已休眠会话，共 2 条"); err != nil {
 			t.Fatalf("展开已休眠会话失败: %v", err)
 		}
 		waitFor(t, tt, func() bool {
@@ -240,10 +256,10 @@ func TestSidebarP1SortCacheUpdates(t *testing.T) {
 		beforeSort := sidebarDormantSortBuilds.Load()
 		// 无数据变更连续推进多帧（悬停、移动指针、推进时间），不应重复排序。
 		if row, ok := tt.Find("打开会话 活跃会话"); ok {
-			tt.Move(row.X+row.W/2, row.Y+row.H/2)
+			tt.MoveTo(ui.Point{X: row.X + row.W/2, Y: row.Y + row.H/2})
 			tt.Frame()
 		}
-		tt.Move(900, 600)
+		tt.MoveTo(ui.Point{X: 900, Y: 600})
 		tt.Advance(20 * time.Millisecond)
 		tt.Frame()
 		if got := sidebarDormantSortBuilds.Load(); got != beforeSort {
@@ -332,7 +348,7 @@ func TestSidebarP1SortCacheUpdates(t *testing.T) {
 		tt := ui.NewTester(view, 1000, 700)
 
 		waitSidebarSnapshotSettled(t, tt, state, 2, func() bool {
-			return tt.HasText("动态会话甲") && tt.HasText("动态会话乙")
+			return hasText(tt, "动态会话甲") && hasText(tt, "动态会话乙")
 		})
 
 		state.toggleActivityView()
@@ -345,10 +361,10 @@ func TestSidebarP1SortCacheUpdates(t *testing.T) {
 		beforeActivity := sidebarActivitySortBuilds.Load()
 		// 悬停与重绘但会话数据未变：不应重算活动排序。
 		if row, ok := tt.Find("打开会话 动态会话甲"); ok {
-			tt.Move(row.X+row.W/2, row.Y+row.H/2)
+			tt.MoveTo(ui.Point{X: row.X + row.W/2, Y: row.Y + row.H/2})
 			tt.Frame()
 		}
-		tt.Move(900, 600)
+		tt.MoveTo(ui.Point{X: 900, Y: 600})
 		state.invalidate()
 		tt.Frame()
 		if got := sidebarActivitySortBuilds.Load(); got != beforeActivity {

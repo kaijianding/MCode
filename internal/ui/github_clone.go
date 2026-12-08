@@ -8,9 +8,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mcode/internal/locale"
@@ -89,7 +91,7 @@ func openGitHubClonePanel(s *chatState) {
 	if !cs.reposLoaded {
 		loadGitHubRepos(s, cs)
 	}
-	s.invalidate()
+	invalidateGitPaneArea(s, "clone")
 }
 
 // closeGitHubClonePanel 关闭克隆面板。
@@ -101,7 +103,7 @@ func closeGitHubClonePanel(s *chatState) {
 	cs.open = false
 	cs.errMsg = ""
 	cs.gitMissing = false
-	s.invalidate()
+	invalidateGitPaneArea(s, "clone")
 }
 
 // validateGitHubSegment 校验 owner 或仓库名只含 GitHub 允许的字符。
@@ -282,11 +284,12 @@ func loadGitHubRepos(s *chatState, cs *githubCloneState) {
 		return
 	}
 	cs.reposLoading = true
+	invalidateGitPaneArea(s, "clone")
 	results := cs.results
 	go func() {
 		repos, err := listGitHubRepos(context.Background())
 		results <- githubCloneResult{kind: "repos", repos: repos, err: err}
-		s.invalidate()
+		invalidateGitPaneArea(s, "clone")
 	}()
 }
 
@@ -320,7 +323,7 @@ func pickGitHubCloneDir(s *chatState, cs *githubCloneState) {
 		} else if ok && path != "" {
 			results <- githubCloneResult{kind: "dir", dir: path}
 		}
-		s.invalidate()
+		invalidateGitPaneArea(s, "clone")
 	}()
 }
 
@@ -333,24 +336,24 @@ func startGitHubClone(s *chatState, cs *githubCloneState) {
 	fullName, ok := parseGitHubRepo(cs.search)
 	if !ok {
 		cs.errMsg = locale.T("miscCloneEnterRepo")
-		s.invalidate()
+		invalidateGitPaneArea(s, "clone")
 		return
 	}
 	parentDir := strings.TrimSpace(cs.parentDir)
 	if parentDir == "" {
 		cs.errMsg = locale.T("miscCloneSelectDir")
-		s.invalidate()
+		invalidateGitPaneArea(s, "clone")
 		return
 	}
 	dir := cloneTargetDir(parentDir, fullName)
 	if dir == "" {
 		cs.errMsg = locale.T("miscCloneParseFailed")
-		s.invalidate()
+		invalidateGitPaneArea(s, "clone")
 		return
 	}
 	if _, err := os.Stat(dir); err == nil {
 		cs.errMsg = locale.T("miscCloneDirExists", "dir", dir)
-		s.invalidate()
+		invalidateGitPaneArea(s, "clone")
 		return
 	}
 
@@ -358,23 +361,23 @@ func startGitHubClone(s *chatState, cs *githubCloneState) {
 	cs.cloningName = fullName
 	cs.errMsg = ""
 	results := cs.results
-	s.invalidate()
+	invalidateGitPaneArea(s, "clone")
 
 	go func() {
 		ctx := context.Background()
 		if err := runGitClone(ctx, githubCloneURL(fullName), dir); err != nil {
 			results <- githubCloneResult{kind: "error", err: err, fullName: fullName}
-			s.invalidate()
+			invalidateGitPaneArea(s, "clone")
 			return
 		}
 		proj, err := s.client.AddProject(ctx, dir)
 		if err != nil {
 			results <- githubCloneResult{kind: "error", err: err, fullName: fullName, dir: dir}
-			s.invalidate()
+			invalidateGitPaneArea(s, "clone")
 			return
 		}
 		results <- githubCloneResult{kind: "cloned", dir: dir, fullName: fullName, project: proj}
-		s.invalidate()
+		invalidateGitPaneArea(s, "clone")
 	}()
 }
 
@@ -384,6 +387,7 @@ func drainGitHubCloneResults(s *chatState, cs *githubCloneState) {
 		return
 	}
 	// 克隆完成后需要按项目名切换，这里缓存 AddProject 的返回值。
+	reposChanged := false
 	for {
 		select {
 		case res := <-cs.results:
@@ -397,6 +401,7 @@ func drainGitHubCloneResults(s *chatState, cs *githubCloneState) {
 					cs.reposErr = ""
 					cs.repos = res.repos
 				}
+				reposChanged = true
 			case "dir":
 				cs.parentDir = res.dir
 				persistLastCloneDir(s, res.dir)
@@ -426,53 +431,77 @@ func drainGitHubCloneResults(s *chatState, cs *githubCloneState) {
 				cs.gitMissing = false
 			}
 		default:
+			if reposChanged {
+				publishGitPaneArea(getGitPaneState(s), "clone")
+			}
 			return
 		}
 	}
 }
 
+func gitHubCloneTrack(s *chatState) {
+	s.selectionSignal().Get()
+	gitPaneAreaSignal(s, "clone").Get()
+}
+
 // renderGitHubClonePanel 渲染 GitHub 克隆面板：
 // 居中不透明浮动卡片（宽 460），支持粘贴 Git URL 或从 gh 仓库列表选择，选择目录后克隆。
-func renderGitHubClonePanel(c *ui.Context, s *chatState) {
+func renderGitHubClonePanel(s *chatState) {
 	if s == nil {
 		return
 	}
+	bindGitPaneUIContext(s, ui.Current())
 	cs := getGitHubCloneState(s)
 	if cs == nil {
 		return
 	}
-	drainGitHubCloneResults(s, cs)
-	if !cs.open {
-		modalDragReset(modalDragGitHubClone)
-		return
+	openSig := ui.NewSignal(cs.open)
+	searchSig := ui.NewSignal(cs.search)
+	type cloneRevision struct {
+		tid string
+		rev uint64
 	}
+	ui.Watch(func() cloneRevision {
+		return cloneRevision{s.selectionSignal().Get(), gitPaneAreaSignal(s, "clone").Get()}
+	}, func(_, _ cloneRevision) {
+		drainGitHubCloneResults(s, cs)
+		openSig.Set(cs.open)
+		if cs.open && searchSig.Peek() != cs.search {
+			searchSig.Set(cs.search)
+		}
+	})
+	ui.Watch(openSig.Get, func(open, wasOpen bool) {
+		if wasOpen && !open {
+			modalDragReset(modalDragGitHubClone)
+			closeGitHubClonePanel(s)
+		}
+	})
+	ui.Watch(searchSig.Get, func(v, _ string) {
+		cs.search = v
+	})
 
-	winW, winH := c.Size()
-	width, height := modalResizeSize(modalDragGitHubClone, githubCloneCardWidth, 500, 360, 240, winW, winH)
-	modalDragModal(c, modalDragGitHubClone, &cs.open, func() {
-		ui.Column(c.Key("github-clone-card")).
-			Width(width).
-			Height(height).
-			Background(ThemeSurface(c)).
-			Border(Hairline, ThemeBorder(c)).
-			Radius(RadiusXL).
-			Padding(Space5).
-			Gap(Space4).
+	size := ui.Current().Size()
+	modalDragModal(modalDragGitHubClone, openSig, func() {
+		cloneDim := func() (float32, float32) {
+			sz := size.Get()
+			return modalResizeSize(modalDragGitHubClone, githubCloneCardWidth, 500, 360, 240, sz.Width, sz.Height)
+		}
+		ui.Column().Key("github-clone-card").
+			Style(
+				style.Width(func() float32 { w, _ := cloneDim(); return w }),
+				style.Height(func() float32 { _, h := cloneDim(); return h }),
+				style.Background(style.Palette.Surface), style.BorderWidth(Hairline), style.BorderColor(style.Palette.Border),
+				style.Radius(RadiusXL), style.Padding(Space5), style.Gap(Space4), motionDialog(),
+			).
 			Children(func() {
 				// 标题行：GitHub 图标 + 标题说明 + 关闭按钮，整行兼作弹窗的拖拽把手
-				modalDragHandle(c, modalDragGitHubClone, ui.Row(c.Key("github-clone-header")).
-					FillWidth().
-					Gap(Space3).
-					AlignItems(ui.Center).
+				modalDragHandle(modalDragGitHubClone, ui.Row().Key("github-clone-header").
+					Style(style.Width(style.Fill), style.Gap(Space3), style.Align(style.Center), modalDragHandleStyle).
 					Children(func() {
-						ui.Icon(c, IconGitFork()).Size(IconMD, IconMD).TextColor(ThemePrimaryText(c))
-						ui.Text(c, locale.T("miscCloneTitle")).
-							Grow(1).
-							FontSize(uiFont(TypeProse)).
-							FontWeight(600).
-							TextColor(ThemePrimaryText(c)).
-							SingleLine()
-						IconButton(c.Key("github-clone-close-btn"), IconButtonProps{
+						ui.Icon(IconGitFork()).Style(style.Width(IconMD), style.Height(IconMD), style.TextColor(style.Palette.Text))
+						ui.Text(locale.T("miscCloneTitle")).
+							Style(style.Grow(1), style.FontSize(uiFontBind(TypeProse)), style.FontWeight(600), style.TextColor(style.Palette.Text), style.SingleLine(true))
+						IconButton(IconButtonProps{
 							Icon:  IconX(),
 							Label: locale.T("commonClose"),
 							OnClick: func() {
@@ -483,96 +512,104 @@ func renderGitHubClonePanel(c *ui.Context, s *chatState) {
 						})
 					}))
 
-				// 输入框：粘贴 Git URL 或输入 owner/repo，也可用于过滤 gh 仓库列表
-				in := ui.TextInput(c.Key("github-clone-search"), &cs.search).
+				in := ui.TextInput(searchSig).
 					Placeholder(locale.T("miscCloneSearchPlaceholder")).
-					FontSize(uiFont(TypeBody)).
-					TextColor(ThemePrimaryText(c)).
-					Background(ThemeHover(c).Alpha(0.25)).
-					BorderColor(ThemeBorder(c)).
-					BorderWidth(Hairline).
-					Radius(RadiusMD).
-					Padding(Space3, Space3).
-					FillWidth().
+					OnTextKey(func(k ui.TextKey) bool {
+						if k.Key == ui.KeyEnter {
+							startGitHubClone(s, cs)
+							return true
+						}
+						return false
+					}).
 					AutoFocus()
-				in.OnTextKey(func(k ui.TextKey) bool {
-					if k.Key == ui.KeyEnter {
-						startGitHubClone(s, cs)
-						return true
-					}
-					return false
-				})
+				in.Key("github-clone-search").
+					Style(style.FontSize(uiFontBind(TypeBody)), style.TextColor(style.Palette.Text), style.Background(style.Palette.Text.Alpha(0.08).Alpha(0.25)), style.BorderColor(style.Palette.Border), style.BorderWidth(Hairline), style.Radius(RadiusMD), style.Padding(Space3, Space3), style.Width(style.Fill))
 
 				// 仓库候选列表（gh 可用时），高度固定，避免面板跳动
-				ui.Column(c.Key("github-clone-repos")).
-					FillWidth().
-					Grow(1).
-					MinHeight(0).
-					BorderWidth(Hairline).
-					BorderColor(ThemeBorder(c)).
-					Radius(RadiusMD).
-					Clip().
+				ui.Column().Key("github-clone-repos").
+					Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0), style.BorderWidth(Hairline), style.BorderColor(style.Palette.Border), style.Radius(RadiusMD), style.Overflow(style.Clip)).
 					Children(func() {
-						ui.Scroll(c.Key("github-clone-repos-scroll")).Fill().Children(func() {
-							ui.Column(c.Key("github-clone-repos-col")).FillWidth().Padding(Space1).Gap(Space0).Children(func() {
-								query := strings.TrimSpace(cs.search)
-								hasPasted, _ := parseGitHubRepo(query)
-								matches := 0
-								if hasPasted != "" {
-									renderGitHubRepoRow(c, s, cs, hasPasted, locale.T("miscCloneRepoPrefix", "repo", hasPasted))
-									matches++
+						ui.ScrollView().Key("github-clone-repos-scroll").Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+							ui.Column().Key("github-clone-repos-col").Style(style.Width(style.Fill), style.Padding(Space1), style.Gap(Space0)).Children(func() {
+								type githubCloneRowItem struct {
+									fullName string
+									title    string
+									pasted   bool
 								}
-								if !cs.reposLoaded {
-									LoadingIndicator(c, "github-clone-repos-loading", "", IconSM)
-									return
-								}
-								for _, repo := range cs.repos {
-									if query != "" && !strings.Contains(strings.ToLower(repo), strings.ToLower(query)) {
-										continue
+								reposLoadedMemo := ui.NewMemo(func() bool {
+									gitHubCloneTrack(s)
+									return cs.reposLoaded
+								})
+								repoRowsMemo := ui.NewMemoFunc(func() []githubCloneRowItem {
+									gitHubCloneTrack(s)
+									query := strings.TrimSpace(searchSig.Get())
+									hasPasted, _ := parseGitHubRepo(query)
+									var out []githubCloneRowItem
+									if hasPasted != "" {
+										out = append(out, githubCloneRowItem{
+											fullName: hasPasted,
+											title:    locale.T("miscCloneRepoPrefix", "repo", hasPasted),
+											pasted:   true,
+										})
 									}
-									if repo == hasPasted {
-										continue
+									if !cs.reposLoaded {
+										return out
 									}
-									renderGitHubRepoRow(c, s, cs, repo, repo)
-									matches++
-								}
-								if matches == 0 {
-									hint := locale.T("miscCloneEmptyHint")
-									if cs.reposErr != "" {
-										hint = locale.T("miscCloneListErrPasteURL", "err", cs.reposErr)
+									for _, repo := range cs.repos {
+										if query != "" && !strings.Contains(strings.ToLower(repo), strings.ToLower(query)) {
+											continue
+										}
+										if repo == hasPasted {
+											continue
+										}
+										out = append(out, githubCloneRowItem{fullName: repo, title: repo})
 									}
-									ui.Text(c, hint).
-										FontSize(uiFont(TypeFootnote)).
-										TextColor(ThemeSecondaryText(c)).
-										Padding(Space3)
-								}
+									return out
+								}, slices.Equal)
+								ui.For(repoRowsMemo, func(it githubCloneRowItem) string {
+									if it.pasted {
+										return "pasted:" + it.fullName
+									}
+									return it.fullName
+								}, func(it githubCloneRowItem) {
+									renderGitHubRepoRow(s, cs, searchSig, it.fullName, it.title)
+								})
+								ui.Show(func() bool { return !reposLoadedMemo.Get() }, func() {
+									LoadingIndicator("github-clone-repos-loading", "", IconSM)
+								})
+								ui.Show(func() bool { return reposLoadedMemo.Get() && len(repoRowsMemo.Get()) == 0 }, func() {
+									ui.Text(func() string {
+										gitHubCloneTrack(s)
+										if cs.reposErr != "" {
+											return locale.T("miscCloneListErrPasteURL", "err", cs.reposErr)
+										}
+										return locale.T("miscCloneEmptyHint")
+									}).
+										Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.TextMuted), style.Padding(Space3))
+								})
 							})
 						})
 					})
 
 				// 克隆目标目录 + 底部操作
-				ui.Row(c.Key("github-clone-footer")).
-					FillWidth().
-					AlignItems(ui.Center).
-					Gap(Space3).
+				ui.Row().Key("github-clone-footer").
+					Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(Space3)).
 					Children(func() {
-						ui.Column(c.Key("github-clone-dir-col")).
-							Grow(1).
-							Gap(Space0).
+						ui.Column().Key("github-clone-dir-col").
+							Style(style.Grow(1), style.Gap(Space0)).
 							Children(func() {
-								ui.Text(c, locale.T("miscCloneTo")).
-									FontSize(uiFont(TypeFootnote)).
-									TextColor(ThemePrimaryText(c))
-								dirText := cs.parentDir
-								if dirText == "" {
-									dirText = locale.T("miscCloneNoDir")
-								}
-								ui.Text(c, dirText).
-									FontSize(uiFont(TypeCaption)).
-									TextColor(ThemeSecondaryText(c)).
-									SingleLine()
+								ui.Text(locale.T("miscCloneTo")).
+									Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.Text))
+								ui.Text(func() string {
+									gitHubCloneTrack(s)
+									if cs.parentDir == "" {
+										return locale.T("miscCloneNoDir")
+									}
+									return cs.parentDir
+								}).
+									Style(style.FontSize(uiFontBind(TypeCaption)), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
 							})
-						Button(c.Key("github-clone-dir-btn"), ButtonOpts{
+						Button(ButtonOpts{
 							Text: locale.T("miscChangeEllipsis"),
 							OnClick: func() {
 								pickGitHubCloneDir(s, cs)
@@ -581,90 +618,114 @@ func renderGitHubClonePanel(c *ui.Context, s *chatState) {
 						})
 					})
 
-				ui.Row(c.Key("github-clone-actions")).
-					FillWidth().
-					AlignItems(ui.Center).
-					Gap(Space3).
+				ui.Row().Key("github-clone-actions").
+					Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(Space3)).
 					Children(func() {
-						if cs.errMsg != "" {
-							ui.Text(c, cs.errMsg).
-								FontSize(uiFont(TypeFootnote)).
-								TextColor(ThemeDanger(c)).
-								Grow(1).
-								SingleLine()
-						} else {
-							ui.Spacer(c)
-						}
-						if cs.errMsg != "" && showGitInstallButton(cs.gitMissing, providerTerminalGOOS) {
-							Button(c.Key("github-clone-install-git-btn"), ButtonOpts{
+						errMsgMemo := ui.NewMemo(func() string {
+							gitHubCloneTrack(s)
+							return cs.errMsg
+						})
+						showInstallMemo := ui.NewMemo(func() bool {
+							gitHubCloneTrack(s)
+							return cs.errMsg != "" && showGitInstallButton(cs.gitMissing, providerTerminalGOOS)
+						})
+						ui.Show(func() bool { return errMsgMemo.Get() != "" }, func() {
+							ui.Text(errMsgMemo).
+								Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.Danger), style.Grow(1), style.SingleLine(true))
+						}, func() {
+							ui.Spacer()
+						})
+						ui.Show(showInstallMemo, func() {
+							Button(ButtonOpts{
 								Text:    locale.T("miscInstallGit"),
 								Variant: ButtonSecondary,
 								OnClick: func() {
 									go func() {
 										if err := openTerminalScript("install-git", "winget install -e --id Git.Git --accept-source-agreements --accept-package-agreements"); err != nil {
 											cs.results <- githubCloneResult{kind: "install-error", err: err}
-											s.invalidate()
+											invalidateGitPaneArea(s, "clone")
 										}
 									}()
 								},
 							})
-						}
+						})
 
-						cloneLabel := locale.T("miscClone")
-						if cs.cloning {
-							cloneLabel = locale.T("miscCloning")
+						canClone := func() bool {
+							gitHubCloneTrack(s)
+							return !cs.cloning && strings.TrimSpace(searchSig.Get()) != "" && strings.TrimSpace(cs.parentDir) != ""
 						}
-						canClone := !cs.cloning && strings.TrimSpace(cs.search) != "" && strings.TrimSpace(cs.parentDir) != ""
-						Button(c.Key("github-clone-submit-btn"), ButtonOpts{
-							Text:     cloneLabel,
-							Disabled: !canClone,
-							Loading:  cs.cloning,
-							OnClick: func() {
-								startGitHubClone(s, cs)
-							},
-							Variant: ButtonPrimary,
+						isCloning := func() bool {
+							gitHubCloneTrack(s)
+							return cs.cloning
+						}
+						ui.Show(isCloning, func() {
+							Button(ButtonOpts{
+								Text:     locale.T("miscCloning"),
+								Disabled: func() bool { return true },
+								Loading:  func() bool { return true },
+								Variant:  ButtonPrimary,
+							})
+						}, func() {
+							Button(ButtonOpts{
+								Text:     locale.T("miscClone"),
+								Disabled: func() bool { return !canClone() },
+								OnClick: func() {
+									startGitHubClone(s, cs)
+								},
+								Variant: ButtonPrimary,
+							})
 						})
 					})
-				modalResizeGrips(c, modalDragGitHubClone, width, height)
+				modalResizeGrips(modalDragGitHubClone, githubCloneCardWidth, 500)
 			})
 	})
-	// DialogBase 已经把遮罩点击与 Esc 写回 cs.open，这里同步清理面板状态。
-	if !cs.open {
-		modalDragReset(modalDragGitHubClone)
-		closeGitHubClonePanel(s)
-	}
 }
 
 // renderGitHubRepoRow 渲染仓库列表中的一行：单击选中（写入输入框），双击直接克隆。
-func renderGitHubRepoRow(c *ui.Context, s *chatState, cs *githubCloneState, fullName, title string) {
-	selected := cloneNameFromInput(cs.search) == fullName
-	row := ui.ButtonBase(c.Key("github-clone-repo-"+fullName)).
-		Label(title).
-		Padding(Space2, Space3).
-		Radius(RadiusSM).
-		FillWidth().
-		Disabled(cs.cloning)
-	scale := motionPressScale(c, row, "button-press-scale", !cs.cloning && row.Pressed())
-	row.Scale(scale, scale)
-	if selected {
-		row.Background(ThemeSelected(c).Alpha(0.4))
-	} else if row.Hovered() {
-		row.Background(ThemeHover(c))
+func renderGitHubRepoRow(s *chatState, cs *githubCloneState, searchSig *ui.Signal[string], fullName, title string) {
+	isRowSelected := func() bool {
+		gitHubCloneTrack(s)
+		return cloneNameFromInput(searchSig.Get()) == fullName
 	}
-	if row.Clicked() {
+	notCloning := func() bool {
+		gitHubCloneTrack(s)
+		return !cs.cloning
+	}
+	row := ui.ButtonBase().Key("github-clone-repo-"+fullName).
+		Label(title).
+		Style(
+			style.Padding(Space2, Space3),
+			style.Radius(RadiusSM),
+			style.Width(style.Fill),
+			style.Background(func() style.Color {
+				if isRowSelected() {
+					return ThemeSelected().Alpha(0.4)
+				}
+				return style.Transparent
+			}),
+			style.When(func() bool { return !isRowSelected() }, style.Hover(style.Background(style.Palette.Text.Alpha(0.08)))),
+			composerPressStyleBind(notCloning),
+		).
+		Disabled(func() bool {
+			gitHubCloneTrack(s)
+			return cs.cloning
+		})
+	row.OnClick(func() {
+		searchSig.Set(fullName)
 		cs.search = fullName
 		cs.errMsg = ""
 		cs.gitMissing = false
-		s.invalidate()
-	}
-	if row.DoubleClicked() {
-		cs.search = fullName
-		startGitHubClone(s, cs)
-	}
+		invalidateGitPaneArea(s, "clone")
+	})
+	row.OnPointer(func(ev ui.PointerEvent) {
+		if ev.Kind == ui.PointerPress && ev.Button == 0 && ev.Clicks == 2 && !cs.cloning {
+			searchSig.Set(fullName)
+			cs.search = fullName
+			startGitHubClone(s, cs)
+		}
+	})
 	row.Children(func() {
-		ui.Text(c, title).
-			FontSize(uiFont(TypeFootnote)).
-			TextColor(ThemePrimaryText(c)).
-			SingleLine()
+		ui.Text(title).
+			Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.Text), style.SingleLine(true))
 	})
 }

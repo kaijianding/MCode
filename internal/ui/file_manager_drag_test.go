@@ -7,7 +7,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/locale"
+	"mcode/internal/testenv"
 )
 
 func dragTreeToComposer(t *testing.T, tt *ui.Tester, s *chatState, name string) {
@@ -17,14 +20,14 @@ func dragTreeToComposer(t *testing.T, tt *ui.Tester, s *chatState, name string) 
 		t.Fatalf("未找到拖动源 %s", name)
 	}
 	x, y := from.X+from.W/2, from.Y+from.H/2
-	tt.Press(x, y)
-	tt.Move(x-15, y+8)
+	tt.Press(ui.Point{X: x, Y: y}, 0)
+	tt.MoveTo(ui.Point{X: x - 15, Y: y + 8})
 	// 1400×800 测试窗口的聊天区，避开右栏和左侧会话列表。
-	tt.Move(550, 180)
+	tt.MoveTo(ui.Point{X: 550, Y: 180})
 	if !composerFileDragOver(s) {
 		t.Fatal("内部引用未复用拖入高亮")
 	}
-	tt.Release(550, 180)
+	tt.Release(ui.Point{X: 550, Y: 180})
 	tt.Advance(DurSheet + 50*time.Millisecond)
 }
 
@@ -36,7 +39,7 @@ func TestFileTreeDragReference(t *testing.T) {
 	}
 	s, tt := openFileTreeForTest(t, client)
 	t.Cleanup(s.close)
-	waitFor(t, tt, func() bool { return tt.HasText("a.txt") })
+	waitFor(t, tt, func() bool { return hasText(tt, "a.txt") })
 	dragTreeToComposer(t, tt, s, "a.txt")
 	wantPath := filepath.Join("/tmp/mcode-file-tree-test", "a.txt")
 	waitFor(t, tt, func() bool {
@@ -69,12 +72,13 @@ func TestFileTreeMultiSelectionDropOrder(t *testing.T) {
 	}
 	s, tt := openFileTreeForTest(t, client)
 	t.Cleanup(s.close)
-	waitFor(t, tt, func() bool { return tt.HasText("a.txt") })
+	waitFor(t, tt, func() bool { return hasText(tt, "a.txt") })
 	st := getFileManagerState(s)
 	fileManagerMu.Lock()
-	st.tree.outline.Open.Add("sub")
+	openSet := st.tree.open
 	fileManagerMu.Unlock()
-	waitFor(t, tt, func() bool { return tt.HasText("b.go") })
+	openSet.Add("sub")
+	waitFor(t, tt, func() bool { return hasText(tt, "b.go") })
 	fileManagerMu.Lock()
 	st.tree.selection.Add("a.txt")
 	st.tree.selection.Add("sub/b.go")
@@ -127,7 +131,7 @@ func TestFileTreeDragRejectsProtectedAndDeleted(t *testing.T) {
 func TestFileTreeMultiSelectionMenuReference(t *testing.T) {
 	s, tt := openFileTreeForTest(t, treeTestBase())
 	t.Cleanup(s.close)
-	waitFor(t, tt, func() bool { return tt.HasText("a.txt") })
+	waitFor(t, tt, func() bool { return hasText(tt, "a.txt") })
 	st := getFileManagerState(s)
 	fileManagerMu.Lock()
 	st.tree.selection.Add("a.txt")
@@ -147,10 +151,32 @@ func TestFileTreeMultiSelectionMenuReference(t *testing.T) {
 	})
 }
 
+func TestFileTreeSelectionMutationUnderLockDoesNotDeadlock(t *testing.T) {
+	s, tt := openFileTreeForTest(t, treeTestBase())
+	t.Cleanup(s.close)
+	waitFor(t, tt, func() bool { return hasText(tt, "a.txt") })
+
+	st := getFileManagerState(s)
+	// ui.Set 变更必须在持有 Tester 的测试 goroutine 执行，用看门狗兜底拦截死锁。
+	watchdog := time.AfterFunc(5*time.Second, func() {
+		t.Errorf("持有 fileManagerMu 修改 selection 时死锁")
+		panic("fileTree selection mutation under fileManagerMu deadlocked")
+	})
+	fileManagerMu.Lock()
+	st.tree.selection.Add("a.txt")
+	st.tree.selection.Add("sub")
+	fileManagerMu.Unlock()
+	watchdog.Stop()
+
+	waitFor(t, tt, func() bool {
+		return hasText(tt, locale.T("sideFileSelSummary", "count", 2))
+	})
+}
+
 func TestFileManagerHeaderReferenceIncludesLines(t *testing.T) {
 	s, tt := openFileTreeForTest(t, treeTestBase())
 	t.Cleanup(s.close)
-	waitFor(t, tt, func() bool { return tt.HasText("a.txt") })
+	waitFor(t, tt, func() bool { return hasText(tt, "a.txt") })
 	threadID, _ := getSelectedThreadWorkDir(s)
 	s.openFileManagerFileExternalAt(threadID, "a.txt", 2, 4)
 	waitForFileManagerText(t, tt, s, "a.txt", "hello")
@@ -177,7 +203,7 @@ func TestComposerExternalFileDropUnchanged(t *testing.T) {
 	if err := os.WriteFile(path, []byte("外部文件正文"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if !tt.DropFiles(550, 180, path) {
+	if !tt.DropFiles(ui.Point{X: 550, Y: 180}, path) {
 		t.Fatal("聊天区未接收系统文件")
 	}
 	waitFor(t, tt, func() bool {
@@ -213,41 +239,42 @@ func TestFileTreeDragLabel(t *testing.T) {
 	})
 	s, tt := openFileTreeForTest(t, client)
 	t.Cleanup(s.close)
-	waitFor(t, tt, func() bool { return tt.HasText("a.txt") && tt.HasText("sub") })
+	waitFor(t, tt, func() bool { return hasText(tt, "a.txt") && hasText(tt, "sub") })
 
 	st := getFileManagerState(s)
 	fileManagerMu.Lock()
-	st.tree.outline.Open.Add("sub")
+	openSet := st.tree.open
 	fileManagerMu.Unlock()
-	waitFor(t, tt, func() bool { return tt.HasText("b.go") })
+	openSet.Add("sub")
+	waitFor(t, tt, func() bool { return hasText(tt, "b.go") })
 
 	threadID := fileManagerThreadID(s)
 	fileManagerMu.Lock()
+	visible := fileTreeVisiblePathsLocked(st.tree)
 	aIdx := fileTreeRowIndexLocked(st.tree, "a.txt")
 	subIdx := fileTreeRowIndexLocked(st.tree, "sub")
 	bIdx := fileTreeRowIndexLocked(st.tree, "sub/b.go")
-	outline := &st.tree.outline
 	fileManagerMu.Unlock()
 	if aIdx < 0 || subIdx < 0 || bIdx < 0 {
 		t.Fatalf("未找到文件树行下标：a=%d sub=%d b=%d", aIdx, subIdx, bIdx)
 	}
 
-	if got := outline.List.DragLabel([]int{bIdx}); got != "b.go" {
+	if got := fileTreeDragLabelFromRows(s, threadID, visible, []int{bIdx}); got != "b.go" {
 		t.Fatalf("单个嵌套文件 DragLabel = %q, want %q", got, "b.go")
 	}
-	if got := outline.List.DragLabel([]int{aIdx, subIdx, bIdx}); got != "3 个项目" {
+	if got := fileTreeDragLabelFromRows(s, threadID, visible, []int{aIdx, subIdx, bIdx}); got != "3 个项目" {
 		t.Fatalf("多选 DragLabel = %q, want %q", got, "3 个项目")
 	}
 
 	s.fileTreeToggleOnlyChanged(threadID)
-	waitFor(t, tt, func() bool { return tt.HasText("gone.go") })
+	waitFor(t, tt, func() bool { return hasText(tt, "gone.go") })
 
 	fileManagerMu.Lock()
-	changedOutline := fileTreeChangedOutlineLocked(st.tree)
+	changedVisible := fileTreeVisiblePathsLocked(st.tree)
 	goneIdx := -1
 	changedAIdx := -1
-	for row := 0; row < changedOutline.Rows(); row++ {
-		switch changedOutline.Item(row) {
+	for row, p := range changedVisible {
+		switch p {
 		case "gone.go":
 			goneIdx = row
 		case "a.txt":
@@ -258,13 +285,13 @@ func TestFileTreeDragLabel(t *testing.T) {
 	if goneIdx < 0 || changedAIdx < 0 {
 		t.Fatalf("未找到只看改动视图行下标：gone=%d a=%d", goneIdx, changedAIdx)
 	}
-	if got := changedOutline.List.DragRows([]int{goneIdx}); got != nil {
-		t.Fatalf("删除态行 DragRows = %#v, want nil", got)
+	if _, ok := fileTreeDragPayloadFromRows(s, threadID, changedVisible, []int{goneIdx}); ok {
+		t.Fatal("删除态行 DragPayload 不应允许拖动")
 	}
-	if got := changedOutline.List.DragLabel([]int{goneIdx}); got != "" {
+	if got := fileTreeDragLabelFromRows(s, threadID, changedVisible, []int{goneIdx}); got != "" {
 		t.Fatalf("删除态行 DragLabel = %q, want empty", got)
 	}
-	if got := changedOutline.List.DragLabel([]int{changedAIdx}); got != "a.txt" {
+	if got := fileTreeDragLabelFromRows(s, threadID, changedVisible, []int{changedAIdx}); got != "a.txt" {
 		t.Fatalf("改动文件 DragLabel = %q, want %q", got, "a.txt")
 	}
 }
@@ -316,4 +343,139 @@ func TestFileTreeDragInvalidPathsUpdateAndClear(t *testing.T) {
 	if len(tree.dragInvalidPaths) != 0 {
 		t.Fatalf("空切片清空后 dragInvalidPaths = %#v, want empty", tree.dragInvalidPaths)
 	}
+}
+
+func TestFileManagerRowOnClickAllowsDragAndPassesModifiers(t *testing.T) {
+	s := &chatState{}
+	defer inspectorDisposeAllSessions(s)
+
+	type openCall struct {
+		pin  bool
+		mods ui.Modifiers
+	}
+	var treeOpens []openCall
+	var dropped []string
+
+	tt := ui.NewTester(func() {
+		ui.Column().Style(style.Width(240), style.Gap(8)).Children(func() {
+			ui.Box().Style(style.Width(style.Fill)).Drag("tree-item").Children(func() {
+				renderFileManagerRow(s, fileManagerRowProps{
+					key:   "tree-row",
+					icon:  IconFile(),
+					name:  "tree.go",
+					entry: FileEntry{Name: "tree.go", Path: "tree.go"},
+					onOpen: func(pin bool, mods ui.Modifiers) {
+						treeOpens = append(treeOpens, openCall{pin: pin, mods: mods})
+					},
+				})
+			})
+			ui.Box().Style(style.Width(style.Fill)).Drag("search-item").Children(func() {
+				renderFileManagerRow(s, fileManagerRowProps{
+					key:          "search-row",
+					icon:         IconFile(),
+					name:         "search.go",
+					entry:        FileEntry{Name: "search.go", Path: "search.go"},
+					dblClickPins: true,
+					onOpen:       func(bool, ui.Modifiers) {},
+				})
+			})
+			ui.Box().Label("drop-target").Style(style.Width(style.Fill), style.Height(40)).
+				OnDrop(func(v string, _ ui.Point) {
+					dropped = append(dropped, v)
+				})
+		})
+	}, 260, 160)
+	tt.Frame()
+
+	treeRect := mustFindRect(t, tt, "tree.go")
+	searchRect := mustFindRect(t, tt, "search.go")
+	dropRect := mustFindRect(t, tt, "drop-target")
+
+	dragElementToElement(tt, treeRect, dropRect)
+	if len(dropped) != 1 || dropped[0] != "tree-item" {
+		t.Fatalf("树行拖拽未送达目标：dropped=%v", dropped)
+	}
+	if len(treeOpens) != 0 {
+		t.Fatalf("树行拖拽不应触发 onOpen：got=%v", treeOpens)
+	}
+
+	tt.HoldModifiers(ui.Shift)
+	tt.ClickAt(ui.Point{X: treeRect.X + treeRect.W/2, Y: treeRect.Y + treeRect.H/2})
+	tt.HoldModifiers(0)
+	if len(treeOpens) != 1 || treeOpens[0].pin || treeOpens[0].mods != ui.Shift {
+		t.Fatalf("树行单击未传入修饰键：got=%v", treeOpens)
+	}
+
+	dragElementToElement(tt, searchRect, dropRect)
+	if len(dropped) != 1 {
+		t.Fatalf("dblClickPins 行保留 OnPointer 时不应触发拖拽：dropped=%v", dropped)
+	}
+}
+
+func TestTreeBaseDragRowsWithFileManagerRow(t *testing.T) {
+	s := &chatState{}
+	defer inspectorDisposeAllSessions(s)
+	var dropped []string
+	selKey := ui.NewSignal("")
+	selSet := ui.NewSet[string]()
+	openSet := ui.NewSet[string]()
+
+	tt := ui.NewTester(func() {
+		ui.Column().Style(style.Width(260), style.Height(200)).Children(func() {
+			ui.TreeBase([]string{"a.txt"}, func(p string) string { return p }, func(string) []string { return nil }, func(path string, r ui.TreeRow) {
+				col := ui.Column().Style(style.Grow(1))
+				col.Children(func() {
+					renderFileManagerRow(s, fileManagerRowProps{
+						key:    "tree-row-" + path,
+						icon:   IconFile(),
+						name:   path,
+						inTree: true,
+						entry:  FileEntry{Name: path, Path: path},
+						onOpen: func(bool, ui.Modifiers) {},
+					})
+				})
+			}).Expanded(openSet).SelectMany(selSet).Select(selKey).
+				Style(style.Grow(1), style.Width(style.Fill)).
+				DragRows(func(rows []int) any { return "tree-payload" })
+
+			ui.Box().Label("tree-drop").Style(style.Width(style.Fill), style.Height(40)).
+				OnDrop(func(v string, _ ui.Point) {
+					dropped = append(dropped, v)
+				})
+		})
+	}, 280, 220)
+	tt.Frame()
+
+	dragElementToElement(tt, mustFindRect(t, tt, "a.txt"), mustFindRect(t, tt, "tree-drop"))
+	if len(dropped) != 1 || dropped[0] != "tree-payload" {
+		t.Fatalf("TreeBase DragRows 拖拽失败：dropped=%v", dropped)
+	}
+}
+
+func TestFileManagerPanelDirectDrag(t *testing.T) {
+	testenv.TempHome(t)
+	tree := map[string][]FileEntry{
+		"": {
+			{Name: "a.txt", Path: "a.txt", Size: 5},
+			{Name: "sub", Path: "sub", IsDir: true},
+		},
+		"sub": {
+			{Name: "b.go", Path: "sub/b.go", Size: 20},
+		},
+	}
+	fake := treeTestBase()
+	client := newMoveOpsTestClient(fake, tree)
+	s := newChatState(client)
+	defer s.close()
+	s.projects = []Project{{ID: "p1", Path: "/tmp/mcode-file-tree-test"}}
+	s.threads = []Thread{{ID: "t1", ProjectID: "p1"}}
+	s.selectedThreadID = "t1"
+	s.prepareFileManagerTree("t1")
+	tt := ui.NewTester(func() { renderFileManagerPanel(s) }, 400, 600)
+	waitFor(t, tt, func() bool { return tt.HasText("a.txt") && tt.HasText("sub") })
+
+	dragElementToElement(tt, mustFindRect(t, tt, "a.txt"), mustFindRect(t, tt, "sub"))
+	waitFor(t, tt, func() bool {
+		return len(renameOpCalls(fake)) == 1
+	})
 }

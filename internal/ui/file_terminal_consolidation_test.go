@@ -8,16 +8,19 @@ import (
 
 func TestFileManagerEmptyAndLoadingWithEntries(t *testing.T) {
 	_, s, tester := openFileManagerForTest(t)
-	waitFor(t, tester, func() bool { return tester.HasText("a.txt") })
+	waitFor(t, tester, func() bool { return hasText(tester, "a.txt") })
 	st := getFileManagerState(s)
 
 	fileManagerMu.Lock()
 	tree := ensureFileTreeLocked(st)
 	tree.children[""] = []string{}
 	tree.loading[""] = false
+	fileTreeBumpOutlineGenLocked(tree)
+	notify := fileTreePrepareNotifyLocked(tree)
 	fileManagerMu.Unlock()
+	notify()
 	tester.Frame()
-	if !tester.HasText("空目录") {
+	if !hasText(tester, "空目录") {
 		t.Fatal("空目录未显示空态")
 	}
 
@@ -25,9 +28,12 @@ func TestFileManagerEmptyAndLoadingWithEntries(t *testing.T) {
 	tree.children[""] = []string{"old.txt"}
 	tree.entries["old.txt"] = FileEntry{Name: "old.txt", Path: "old.txt"}
 	tree.loading[""] = true
+	fileTreeBumpOutlineGenLocked(tree)
+	notify = fileTreePrepareNotifyLocked(tree)
 	fileManagerMu.Unlock()
+	notify()
 	tester.Frame()
-	if !tester.HasText("old.txt") || tester.HasText("空目录") || tester.HasText("正在读取目录…") {
+	if !hasText(tester, "old.txt") || hasText(tester, "空目录") || hasText(tester, "正在读取目录…") {
 		t.Fatal("加载期间应保留旧目录内容")
 	}
 }
@@ -46,7 +52,7 @@ func TestTerminalTabsSwitchAndCloseInactive(t *testing.T) {
 	terminalMu.Unlock()
 	t.Cleanup(func() { closeTerminals(s) })
 
-	tester := ui.NewTester(func(c *ui.Context) { renderTerminalDock(c, s) }, 800, 600)
+	tester := ui.NewTester(func() { renderTerminalDock(s) }, 800, 600)
 	if err := tester.Click("2 two"); err != nil {
 		t.Fatal(err)
 	}

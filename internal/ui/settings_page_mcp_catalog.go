@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/agentconf"
 	"mcode/internal/locale"
@@ -74,161 +75,156 @@ func mcpCatalogOptions(st *SettingsState) agentconf.Options {
 }
 
 // renderMCPCatalogSection 渲染「预设」分区：搜索框 + 按分类分组的可一键添加服务卡片。
-func renderMCPCatalogBody(c *ui.Context, st *SettingsState) {
-	snap := mcpPageSnapshot(st)
-	servers, client := snap.servers, snap.client
+func renderMCPCatalogBody(st *SettingsState) {
 	catSt := getMCPCatalogUIState(st)
 	uiSt := getMCPUIState(st)
 
-	// 分组、搜索与已安装判定全部走缓存计划，逐帧渲染只读结果。
-	catSt.mu.Lock()
-	plan := catSt.planLocked(catSt.search, servers)
-	catSt.mu.Unlock()
+	rowKey := "row-mcp-catalog-search"
+	searchTitle := locale.T("setExtMcpSearchPresets")
+	renderSettingRow(rowKey, searchTitle, func() {
+		textFunc(
+			func(*SettingsState) (string, bool) {
+				catSt.mu.Lock()
+				defer catSt.mu.Unlock()
+				return catSt.search, false
+			},
+			func(st *SettingsState, text string) {
+				catSt.mu.Lock()
+				catSt.search = text
+				catSt.mu.Unlock()
+				st.publish(settingsDomainMCP)
+			},
+			locale.T("setExtMcpSearchPlaceholder"),
+		).withWidth(settingsTextFieldWidth).render(st, setting{ID: rowKey, Title: searchTitle})
+	})
 
-	// 登录状态与首次探测都在渲染前补齐，卡片渲染只读缓存。
-	mcpCatalogPageLoad(st, uiSt, plan, client)
+	ui.Dynamic(func() {
+		st.domainSignal(settingsDomainMCP).Get()
+		snap := mcpPageSnapshot(st)
+		servers, client := snap.servers, snap.client
 
-	func() {
-		rowKey := "row-mcp-catalog-search"
-		searchTitle := locale.T("setExtMcpSearchPresets")
-		renderSettingRow(c, rowKey, searchTitle, func() {
-			textFunc(
-				func(*SettingsState) (string, bool) {
-					catSt.mu.Lock()
-					defer catSt.mu.Unlock()
-					return catSt.search, false
-				},
-				func(st *SettingsState, text string) {
-					catSt.mu.Lock()
-					catSt.search = text
-					catSt.mu.Unlock()
-					st.invalidate()
-				},
-				locale.T("setExtMcpSearchPlaceholder"),
-			).withWidth(settingsTextFieldWidth).render(c, st, setting{ID: rowKey, Title: searchTitle})
-		})
+		// 分组、搜索与已安装判定全部走缓存计划，仅在相关状态变更时重算。
+		catSt.mu.Lock()
+		plan := catSt.planLocked(catSt.search, servers)
+		catSt.mu.Unlock()
+
+		mcpCatalogPageLoad(st, uiSt, plan, client)
 
 		for _, group := range plan.groups {
-			renderSettingsDivider(c, "div-mcp-catalog-cat-"+group.category)
-			ui.Row(c.Key("row-mcp-catalog-cat-"+group.category)).
-				Padding(Space1, Space5).
+			renderSettingsDivider("div-mcp-catalog-cat-" + group.category)
+			ui.Row().Key("row-mcp-catalog-cat-" + group.category).
+				Style(style.Padding(Space1, Space5)).
 				Children(func() {
-					ui.Text(c, group.category).
-						FontSize(uiFont(TypeFootnote)).
-						FontWeight(600).
-						TextColor(ThemeSecondaryText(c))
+					ui.Text(group.category).
+						Style(style.FontSize(uiFontBind(TypeFootnote)), style.FontWeight(600), style.TextColor(style.Palette.TextMuted))
 				})
 
 			for i, row := range group.rows {
 				if i > 0 {
-					renderSettingsDivider(c, "div-mcp-catalog-"+group.category+"-"+strconv.Itoa(i))
+					renderSettingsDivider("div-mcp-catalog-" + group.category + "-" + strconv.Itoa(i))
 				}
-				renderMCPCatalogCard(c, st, catSt, uiSt, row, client)
+				renderMCPCatalogCard(st, catSt, uiSt, row, client)
 			}
 		}
 
 		if len(plan.groups) == 0 {
-			renderSettingsDivider(c, "div-mcp-catalog-empty-sep")
-			ui.Row(c.Key("mcp-catalog-empty")).
-				Padding(Space5, Space5).
+			renderSettingsDivider("div-mcp-catalog-empty-sep")
+			ui.Row().Key("mcp-catalog-empty").
+				Style(style.Padding(Space5, Space5)).
 				Children(func() {
-					ui.Text(c, locale.T("setExtMcpNoMatchingPresets")).
-						FontSize(uiFont(TypeBody)).
-						TextColor(ThemeSecondaryText(c))
+					ui.Text(locale.T("setExtMcpNoMatchingPresets")).
+						Style(style.FontSize(uiFontBind(TypeBody)), style.TextColor(style.Palette.TextMuted))
 				})
 		}
-	}()
+	})
 }
 
 // renderMCPCatalogCard 渲染单条预设卡片：名称、厂商、说明、示例工具、文档/密钥链接与添加表单。
 // 已安装的条目在右侧展示连接状态与工具数，并允许手动重新检测。
 func renderMCPCatalogCard(
-	c *ui.Context,
 	st *SettingsState,
 	catSt *mcpCatalogUIState,
 	uiSt *mcpPageUIState,
 	row mcpCatalogRow,
 	client Client,
 ) {
+	c := ui.Current()
+	st.bindUI(c)
 	entryVal := row.view.entry
 	key := row.view.key
 
-	catSt.mu.Lock()
-	isOpen := catSt.openEntry == entryVal.ID
-	errMsg := catSt.errs[entryVal.ID]
-	catSt.mu.Unlock()
+	isOpenFn := func() bool {
+		st.domainSignal(settingsDomainMCP).Get()
+		catSt.mu.Lock()
+		defer catSt.mu.Unlock()
+		return catSt.openEntry == entryVal.ID
+	}
+	errMsgFn := func() string {
+		st.domainSignal(settingsDomainMCP).Get()
+		catSt.mu.Lock()
+		defer catSt.mu.Unlock()
+		return catSt.errs[entryVal.ID]
+	}
 
 	// 已安装时汇总连接状态（必要时触发首次自动探测）
 	var (
 		statusLabel string
-		statusColor ui.Color
+		statusColor style.Color
 		probeErr    string
 		canReprobe  bool
 	)
 	saved := row.saved
 	installed := row.installed && saved.Name != ""
 	if installed {
-		statusLabel, statusColor, probeErr, canReprobe = resolveMCPCatalogStatus(c, st, uiSt, saved, client)
+		statusLabel, statusColor, probeErr, canReprobe = resolveMCPCatalogStatus(st, uiSt, saved, client)
 	}
 
-	ui.Column(c.Key(key)).
-		Padding(settingsRowPadY, settingsRowPadX).
-		Gap(Space1).
+	ui.Column().Key(key).
+		Style(style.Padding(settingsRowPadY, settingsRowPadX), style.Gap(Space1)).
 		Children(func() {
-			ui.Row(c.Key(key + "-header")).
-				AlignItems(ui.Center).
-				Gap(Space3).
+			ui.Row().Key(key+"-header").
+				Style(style.Align(style.Center), style.Gap(Space3)).
 				Children(func() {
-					ui.Text(c, entryVal.Name).
-						FontSize(uiFont(TypeProse)).
-						FontWeight(500).
-						TextColor(ThemePrimaryText(c)).
-						SingleLine()
+					ui.Text(entryVal.Name).
+						Style(style.FontSize(uiFontBind(TypeProse)), style.FontWeight(500), style.TextColor(style.Palette.Text), style.SingleLine(true))
 
-					renderBadge(c, key+"-badge-vendor", entryVal.Vendor)
+					renderBadge(key+"-badge-vendor", entryVal.Vendor)
 
-					ui.Spacer(c)
+					ui.Spacer()
 
 					if installed {
-						renderMCPCatalogStatusBadge(c, key+"-badge-status", statusLabel, statusColor)
+						renderMCPCatalogStatusBadge(key+"-badge-status", statusLabel, statusColor)
 
 						if canReprobe {
-							reprobeBtn := ui.ButtonBase(c.Key(key+"-btn-reprobe")).
-								Radius(RadiusSM).
-								Padding(Space0, Space3)
-							{
-								scale := motionPressScale(c, reprobeBtn, "button-press-scale", reprobeBtn.Pressed())
-								reprobeBtn.Scale(scale, scale)
-							}
-							if reprobeBtn.Hovered() {
-								reprobeBtn.Background(ThemeHover(c))
-							}
-							if reprobeBtn.Clicked() {
+							reprobeBtn := ui.ButtonBase().Key(key+"-btn-reprobe").
+								Style(
+									style.Radius(RadiusSM),
+									style.Padding(Space0, Space3),
+									style.Hover(style.Background(style.Palette.Text.Alpha(0.08))),
+									composerPressStyle(true),
+								)
+							reprobeBtn.OnClick(func() {
 								resetMCPToolProbe(uiSt, mcp.EndpointKey(saved.Agent, saved.Scope, saved.Name))
 								startMCPToolProbe(st, uiSt, saved)
-								st.invalidate()
-							}
+								st.publish(settingsDomainMCP)
+							})
 							reprobeBtn.Children(func() {
-								ui.Text(c, locale.T("setExtMcpReprobe")).
-									FontSize(uiFont(TypeCaption)).
-									TextColor(ThemeSecondaryText(c))
+								ui.Text(locale.T("setExtMcpReprobe")).
+									Style(style.FontSize(uiFontBind(TypeCaption)), style.TextColor(style.Palette.TextMuted))
 							})
 						}
 						return
 					}
 
-					addBtn := ui.ButtonBase(c.Key(key+"-btn-add")).
-						Radius(RadiusSM).
-						Padding(settingsBadgePadY, settingsCompactPadX).
-						Background(ThemeOverlay(c, 0.06))
-					{
-						scale := motionPressScale(c, addBtn, "button-press-scale", addBtn.Pressed())
-						addBtn.Scale(scale, scale)
-					}
-					if addBtn.Hovered() {
-						addBtn.Background(ThemeHover(c))
-					}
-					if addBtn.Clicked() {
+					addBtn := ui.ButtonBase().Key(key+"-btn-add").
+						Style(
+							style.Radius(RadiusSM),
+							style.Padding(settingsBadgePadY, settingsCompactPadX),
+							style.Background(func() style.Color { return ThemeOverlay(0.06) }),
+							style.Hover(style.Background(style.Palette.Text.Alpha(0.08))),
+							composerPressStyle(true),
+						)
+					addBtn.OnClick(func() {
 						if len(entryVal.Fields) == 0 {
 							addMCPCatalogEntry(st, catSt, entryVal, client)
 						} else {
@@ -240,107 +236,87 @@ func renderMCPCatalogCard(
 							}
 							delete(catSt.errs, entryVal.ID)
 							catSt.mu.Unlock()
-							st.invalidate()
+							st.publish(settingsDomainMCP)
 						}
-					}
+					})
 					addBtn.Children(func() {
-						label := locale.T("commonAdd")
-						if len(entryVal.Fields) > 0 && isOpen {
-							label = locale.T("setExtCollapse")
-						}
-						ui.Text(c, label).
-							FontSize(uiFont(TypeFootnote)).
-							FontWeight(500).
-							TextColor(ThemeAccent(c))
+						ui.Text(func() string {
+							if len(entryVal.Fields) > 0 && isOpenFn() {
+								return locale.T("setExtCollapse")
+							}
+							return locale.T("commonAdd")
+						}).Style(style.FontSize(uiFontBind(TypeFootnote)), style.FontWeight(500), style.TextColor(style.Palette.Accent))
 					})
 				})
 
-			ui.Text(c, entryVal.Summary).
-				FontSize(uiFont(TypeFootnote)).
-				TextColor(ThemeSecondaryText(c)).
-				MaxLines(2)
+			ui.Text(entryVal.Summary).
+				Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.TextMuted), style.MaxLines(2))
 
 			// 探测失败时在卡片内补充一行错误详情，过长截断
 			if installed && probeErr != "" {
-				ui.Text(c, probeErr).
-					FontSize(uiFont(TypeFootnote)).
-					TextColor(ThemeDanger(c)).
-					SingleLine()
+				ui.Text(probeErr).
+					Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.Danger), style.SingleLine(true))
 			}
 
 			if len(entryVal.SampleTools) > 0 {
-				ui.Text(c, locale.T("setExtMcpSampleTools", "tools", strings.Join(entryVal.SampleTools, locale.T("setExtListSep")))).
-					FontSize(uiFont(TypeCaption)).
-					TextColor(ThemeSecondaryText(c).Alpha(0.8)).
-					SingleLine()
+				ui.Text(locale.T("setExtMcpSampleTools", "tools", strings.Join(entryVal.SampleTools, locale.T("setExtListSep")))).
+					Style(style.FontSize(uiFontBind(TypeCaption)), style.TextColor(style.Palette.TextMuted.Alpha(0.8)), style.SingleLine(true))
 			}
 
 			if entryVal.DocsURL != "" || entryVal.KeysURL != "" {
-				ui.Row(c.Key(key+"-links")).
-					AlignItems(ui.Center).
-					Gap(Space4).
-					Margin(Space0, 0, 0, 0).
+				ui.Row().Key(key+"-links").
+					Style(style.Align(style.Center), style.Gap(Space4), style.Margin(Space0, 0, 0, 0)).
 					Children(func() {
 						if entryVal.DocsURL != "" {
-							docsBtn := ui.ButtonBase(c.Key(key+"-btn-docs")).
-								Radius(RadiusSM).
-								Padding(Space0, Space2)
-							{
-								scale := motionPressScale(c, docsBtn, "button-press-scale", docsBtn.Pressed())
-								docsBtn.Scale(scale, scale)
-							}
-							if docsBtn.Hovered() {
-								docsBtn.Background(ThemeHover(c))
-							}
-							if docsBtn.Clicked() {
+							docsBtn := ui.ButtonBase().Key(key+"-btn-docs").
+								Style(
+									style.Radius(RadiusSM),
+									style.Padding(Space0, Space2),
+									style.Hover(style.Background(style.Palette.Text.Alpha(0.08))),
+									composerPressStyle(true),
+								)
+							docsBtn.OnClick(func() {
 								c.OpenURL(entryVal.DocsURL)
-							}
+							})
 							docsBtn.Children(func() {
-								ui.Text(c, locale.T("setExtDocs")).
-									FontSize(uiFont(TypeFootnote)).
-									TextColor(ThemeSecondaryText(c))
+								ui.Text(locale.T("setExtDocs")).
+									Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.TextMuted))
 							})
 						}
 						if entryVal.KeysURL != "" {
-							keysBtn := ui.ButtonBase(c.Key(key+"-btn-keys")).
-								Radius(RadiusSM).
-								Padding(Space0, Space2)
-							{
-								scale := motionPressScale(c, keysBtn, "button-press-scale", keysBtn.Pressed())
-								keysBtn.Scale(scale, scale)
-							}
-							if keysBtn.Hovered() {
-								keysBtn.Background(ThemeHover(c))
-							}
-							if keysBtn.Clicked() {
+							keysBtn := ui.ButtonBase().Key(key+"-btn-keys").
+								Style(
+									style.Radius(RadiusSM),
+									style.Padding(Space0, Space2),
+									style.Hover(style.Background(style.Palette.Text.Alpha(0.08))),
+									composerPressStyle(true),
+								)
+							keysBtn.OnClick(func() {
 								c.OpenURL(entryVal.KeysURL)
-							}
+							})
 							keysBtn.Children(func() {
-								ui.Text(c, locale.T("setExtGetKey")).
-									FontSize(uiFont(TypeFootnote)).
-									TextColor(ThemeAccent(c))
+								ui.Text(locale.T("setExtGetKey")).
+									Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.Accent))
 							})
 						}
 					})
 			}
 
-			motionUnfoldBody(c, key+"-form-unfold", isOpen && len(entryVal.Fields) > 0, func() {
-				ui.Column(c.Key(key+"-form")).
-					Padding(settingsCompactPadX, Space4).
-					Margin(Space1, 0, 0, 0).
-					Radius(RadiusSM).
-					Gap(Space3).
-					Background(ThemeOverlay(c, 0.04)).
+			motionUnfoldBody(key+"-form-unfold", func() bool {
+				return isOpenFn() && len(entryVal.Fields) > 0
+			}, func() {
+				ui.Column().Key(key+"-form").
+					Style(style.Padding(settingsCompactPadX, Space4), style.Margin(Space1, 0, 0, 0), style.Radius(RadiusSM), style.Gap(Space3), style.Background(style.Palette.Text.Alpha(0.04))).
 					Children(func() {
 						for _, field := range entryVal.Fields {
 							fieldVal := field
-							renderStackedSettingRow(c, key+"-row-"+fieldVal.Key, fieldVal.Label, func() {
+							renderStackedSettingRow(key+"-row-"+fieldVal.Key, fieldVal.Label, func() {
 								get := func(*SettingsState) (string, bool) {
 									catSt.mu.Lock()
 									defer catSt.mu.Unlock()
 									return *catSt.valuePtrLocked(entryVal.ID, fieldVal.Key, fieldVal.Default), false
 								}
-								set := func(st *SettingsState, text string) {
+								set := func(_ *SettingsState, text string) {
 									catSt.mu.Lock()
 									ptr := catSt.valuePtrLocked(entryVal.ID, fieldVal.Key, fieldVal.Default)
 									if *ptr != text {
@@ -348,60 +324,51 @@ func renderMCPCatalogCard(
 										catSt.dirty = true
 									}
 									catSt.mu.Unlock()
-									st.invalidate()
 								}
 								ctl := textFunc(get, set, fieldVal.Placeholder)
 								if fieldVal.Kind == agentconf.MCPCatalogFieldSecret {
 									ctl = ctl.withSecret()
 								}
-								ctl.render(c, st, setting{ID: key + "-row-" + fieldVal.Key, Title: fieldVal.Label})
+								ctl.render(st, setting{ID: key + "-row-" + fieldVal.Key, Title: fieldVal.Label})
 							})
 
 							if fieldVal.Help != "" {
-								ui.Text(c, fieldVal.Help).
-									FontSize(uiFont(TypeCaption)).
-									TextColor(ThemeSecondaryText(c).Alpha(0.8))
+								ui.Text(fieldVal.Help).
+									Style(style.FontSize(uiFontBind(TypeCaption)), style.TextColor(style.Palette.TextMuted.Alpha(0.8)))
 							}
 						}
 
-						if errMsg != "" {
-							ui.Text(c, errMsg).
-								FontSize(uiFont(TypeFootnote)).
-								TextColor(ThemeDanger(c))
-						}
+						ui.Show(func() bool { return errMsgFn() != "" }, func() {
+							ui.Text(errMsgFn).
+								Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.Danger))
+						})
 
-						ui.Row(c.Key(key+"-actions")).
-							AlignItems(ui.Center).
-							Gap(settingsCompactPadX).
-							Margin(Space0, 0, 0, 0).
+						ui.Row().Key(key+"-actions").
+							Style(style.Align(style.Center), style.Gap(settingsCompactPadX), style.Margin(Space0, 0, 0, 0)).
 							Children(func() {
-								saveBtn := ui.ButtonBase(c.Key(key+"-btn-save")).
-									Radius(RadiusSM).
-									Padding(Space1, Space4).
-									Background(ThemeAccent(c))
-								{
-									scale := motionPressScale(c, saveBtn, "button-press-scale", saveBtn.Pressed())
-									saveBtn.Scale(scale, scale)
-								}
-								if saveBtn.Clicked() {
+								saveBtn := ui.ButtonBase().Key(key+"-btn-save").
+									Style(
+										style.Radius(RadiusSM),
+										style.Padding(Space1, Space4),
+										style.Background(style.Palette.Accent),
+										composerPressStyle(true),
+									)
+								saveBtn.OnClick(func() {
 									addMCPCatalogEntry(st, catSt, entryVal, client)
-								}
+								})
 								saveBtn.Children(func() {
-									ui.Text(c, locale.T("commonSave")).
-										FontSize(uiFont(TypeFootnote)).
-										FontWeight(500).
-										TextColor(ThemeOnAccent(c))
+									ui.Text(locale.T("commonSave")).
+										Style(style.FontSize(uiFontBind(TypeFootnote)), style.FontWeight(500), style.TextColor(style.Palette.AccentText))
 								})
 
-								cancelBtn := ui.ButtonBase(c.Key(key+"-btn-cancel")).
-									Radius(RadiusSM).
-									Padding(Space1, Space4).
-									Background(ThemeOverlay(c, 0.06))
-								{
-									scale := motionPressScale(c, cancelBtn, "button-press-scale", cancelBtn.Pressed())
-									cancelBtn.Scale(scale, scale)
-								}
-								if cancelBtn.Clicked() {
+								cancelBtn := ui.ButtonBase().Key(key+"-btn-cancel").
+									Style(
+										style.Radius(RadiusSM),
+										style.Padding(Space1, Space4),
+										style.Background(func() style.Color { return ThemeOverlay(0.06) }),
+										composerPressStyle(true),
+									)
+								cancelBtn.OnClick(func() {
 									catSt.mu.Lock()
 									catSt.openEntry = ""
 									catSt.dirty = false
@@ -410,12 +377,11 @@ func renderMCPCatalogCard(
 										delete(catSt.values, entryVal.ID+"."+field.Key)
 									}
 									catSt.mu.Unlock()
-									st.invalidate()
-								}
+									st.publish(settingsDomainMCP)
+								})
 								cancelBtn.Children(func() {
-									ui.Text(c, locale.T("commonCancel")).
-										FontSize(uiFont(TypeFootnote)).
-										TextColor(ThemeSecondaryText(c))
+									ui.Text(locale.T("commonCancel")).
+										Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.TextMuted))
 								})
 							})
 					})
@@ -443,7 +409,7 @@ func addMCPCatalogEntry(st *SettingsState, catSt *mcpCatalogUIState, entry agent
 		catSt.errs[entryVal.ID] = err.Error()
 		catSt.openEntry = entryVal.ID
 		catSt.mu.Unlock()
-		st.invalidate()
+		st.publish(settingsDomainMCP)
 		return
 	}
 
@@ -452,7 +418,7 @@ func addMCPCatalogEntry(st *SettingsState, catSt *mcpCatalogUIState, entry agent
 		catSt.errs[entryVal.ID] = err.Error()
 		catSt.openEntry = entryVal.ID
 		catSt.mu.Unlock()
-		st.invalidate()
+		st.publish(settingsDomainMCP)
 		return
 	}
 
@@ -484,16 +450,12 @@ func addMCPCatalogEntry(st *SettingsState, catSt *mcpCatalogUIState, entry agent
 }
 
 // renderMCPCatalogStatusBadge 渲染预设卡片的连接状态徽标，按状态取主题色。
-func renderMCPCatalogStatusBadge(c *ui.Context, key, text string, color ui.Color) {
-	ui.Box(c.Key(key)).
-		Padding(Space0, Space2).
-		Radius(RadiusXS).
-		Background(color.Alpha(0.15)).
+func renderMCPCatalogStatusBadge(key, text string, color style.Color) {
+	ui.Box().Key(key).
+		Style(style.Padding(Space0, Space2), style.Radius(RadiusXS), style.Background(color.Alpha(0.15))).
 		Children(func() {
-			ui.Text(c, text).
-				FontSize(uiFont(TypeCaption)).
-				FontWeight(500).
-				TextColor(color)
+			ui.Text(text).
+				Style(style.FontSize(uiFontBind(TypeCaption)), style.FontWeight(500), style.TextColor(color))
 		})
 }
 
@@ -525,14 +487,14 @@ func mcpCatalogPageLoad(st *SettingsState, uiSt *mcpPageUIState, plan mcpCatalog
 // resolveMCPCatalogStatus 汇总已安装预设的连接状态，返回徽标文案、配色、错误详情与「重新检测」是否可用。
 // 登录状态与工具探测都由 mcpCatalogPageLoad 在渲染前准备好，这里只读缓存。
 func resolveMCPCatalogStatus(
-	c *ui.Context,
+
 	st *SettingsState,
 	uiSt *mcpPageUIState,
 	srv agentconf.MCPServer,
 	client Client,
-) (label string, color ui.Color, detail string, canReprobe bool) {
+) (label string, color style.Color, detail string, canReprobe bool) {
 	if srv.URL != "" && client != nil && !mcpServerSignedIn(st, uiSt, srv, client) {
-		return locale.T("setExtNotSignedIn"), ThemeWarning(c), "", false
+		return locale.T("setExtNotSignedIn"), ThemeWarning(), "", false
 	}
 
 	uiSt.mu.Lock()
@@ -544,12 +506,12 @@ func resolveMCPCatalogStatus(
 
 	switch {
 	case probing:
-		return locale.T("setExtConnecting"), ThemeAccent(c), "", false
+		return locale.T("setExtConnecting"), ThemeAccent(), "", false
 	case tools != nil:
-		return locale.T("setExtMcpConnectedTools", "count", len(tools)), ThemeSuccess(c), "", true
+		return locale.T("setExtMcpConnectedTools", "count", len(tools)), ThemeSuccess(), "", true
 	case probeErr != "":
-		return locale.T("setExtConnectFailed"), ThemeDanger(c), probeErr, true
+		return locale.T("setExtConnectFailed"), ThemeDanger(), probeErr, true
 	}
 
-	return locale.T("setExtConnecting"), ThemeAccent(c), "", false
+	return locale.T("setExtConnecting"), ThemeAccent(), "", false
 }

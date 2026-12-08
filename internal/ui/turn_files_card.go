@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/git"
 	"mcode/internal/locale"
@@ -143,6 +144,7 @@ func (s *chatState) toggleTurnFilesCard(msgID string) {
 	s.expandedRev++
 	s.mu.Unlock()
 	s.holdChatPlace()
+	s.publishTimeline()
 	s.invalidate()
 }
 
@@ -335,37 +337,38 @@ func openTurnFileAt(s *chatState, threadID, workDir string, f turnEditedFile, fi
 }
 
 // turnFileContextMenu 是文件胶囊的右键菜单：打开、在访达中显示、复制路径。
-func turnFileContextMenu(c *ui.Context, s *chatState, threadID, workDir string, f turnEditedFile) func(*ui.Menu) {
+func turnFileContextMenu(s *chatState, threadID, workDir string, f turnEditedFile) func(*ui.Menu) {
+	c := ui.Current()
 	return func(m *ui.Menu) {
-		if m.Item(locale.T("tlMenuOpenInFilesPane")).Chosen() {
+		m.Item(locale.T("tlMenuOpenInFilesPane")).OnClick(func() {
 			openTurnFile(s, threadID, workDir, f)
-		}
-		if m.Item(revealInFileManagerLabel()).Chosen() {
+		})
+		m.Item(revealInFileManagerLabel()).OnClick(func() {
 			openItemInFinder(f.abs)
-		}
-		if m.Item(locale.T("tlMenuCopyPath")).Chosen() {
+		})
+		m.Item(locale.T("tlMenuCopyPath")).OnClick(func() {
 			c.WriteClipboard(f.abs)
 			s.setToast(locale.T("tlToastCopiedPath"))
-		}
+		})
 	}
 }
 
 // turnFileStatusInk 返回状态字母胶囊的文字色：新增绿、删除红、修改用强调色。
-func turnFileStatusInk(c *ui.Context, status string) ui.Color {
+func turnFileStatusInk(status string) style.Color {
 	switch status {
 	case "A":
-		return ThemeSuccess(c)
+		return ThemeSuccess()
 	case "D":
-		return ThemeDanger(c)
+		return ThemeDanger()
 	default:
-		return ThemeAccent(c)
+		return ThemeAccent()
 	}
 }
 
 // turnFileStatColumnWidth 返回右侧增删数字列的宽度：按 4 个数字字符测量，
 // 各行共用同一宽度，右对齐后上下自然成列。
-func turnFileStatColumnWidth(c *ui.Context) float32 {
-	width, _ := cachedMeasureText(c, 0, ui.Span{Text: "0000", Size: scaledFont(11)})
+func turnFileStatColumnWidth() float32 {
+	width, _ := cachedMeasureText(0, ui.Span{Text: "0000", Style: style.FontSize(scaledFont(11))})
 	if width < 24 {
 		return 24
 	}
@@ -375,15 +378,18 @@ func turnFileStatColumnWidth(c *ui.Context) float32 {
 // renderTurnFileRow 渲染改动卡里的一行文件：状态字母胶囊、文件图标、单行省略的文件名，
 // 右侧两列定宽的 +N / -N。statusShown 为真时每一行都给状态列留出同样宽度，
 // 状态未知的文件空着，保证图标与文件名上下对齐。
-func renderTurnFileRow(c *ui.Context, s *chatState, threadID, workDir, turnID string, f turnEditedFile, key string, statusShown bool) {
-	row := ui.Row(c.Key("turn-file-"+key)).
-		FillWidth().
-		Height(ControlSM).
-		Padding(0, Space2, 0, Space2).
-		Gap(Space2).
-		Radius(RadiusSM).
-		AlignItems(ui.Center).
-		Cursor(ui.CursorPointer).
+func renderTurnFileRow(s *chatState, threadID, workDir, turnID string, f turnEditedFile, key string, statusShown bool) {
+	row := ui.Row().Key("turn-file-"+key).
+		Style(
+			style.Width(style.Fill),
+			style.Height(ControlSM),
+			style.Padding(0, Space2, 0, Space2),
+			style.Gap(Space2),
+			style.Radius(RadiusSM),
+			style.Align(style.Center),
+			style.Cursor(style.CursorPointer),
+			style.Hover(style.Background(style.Palette.Text.Alpha(0.04))),
+		).
 		Tooltip(f.abs).
 		OnClick(func() {
 			if rel := turnFilePreviewPath(workDir, f); turnID != "" && rel != "" && !getChatHeaderState(s).isNotGitRepo(threadID) {
@@ -392,39 +398,26 @@ func renderTurnFileRow(c *ui.Context, s *chatState, threadID, workDir, turnID st
 				openTurnFile(s, threadID, workDir, f)
 			}
 		}).
-		ContextMenu(turnFileContextMenu(c, s, threadID, workDir, f))
-	if row.Hovered() {
-		row.Background(ThemeHover(c).Alpha(0.5))
-	}
+		ContextMenu(turnFileContextMenu(s, threadID, workDir, f))
 	row.Children(func() {
 		if statusShown {
 			if f.status != "" {
-				ink := turnFileStatusInk(c, f.status)
-				ui.Row(c.Key("turn-file-status-" + key)).
-					Width(16).
-					Height(IconMD).
-					Radius(RadiusXS).
-					AlignItems(ui.Center).
-					Background(ink.Alpha(0.08).Over(ThemeSurface(c))).
+				ink := func() style.Color { return turnFileStatusInk(f.status) }
+				ui.Row().Key("turn-file-status-"+key).
+					Style(style.Width(16), style.Height(IconMD), style.Radius(RadiusXS), style.Align(style.Center), style.Background(func() style.Color { return ThemeSurface().Mix(ink(), 0.08) })).
 					Children(func() {
-						ui.Text(c, f.status).
-							FillWidth().
-							TextAlign(ui.Center).
-							FontSize(scaledFont(TypeCaption)).
-							TextColor(ink)
+						ui.Text(f.status).
+							Style(style.Width(style.Fill), style.TextAlign(style.Center), style.FontSize(scaledFontBind(TypeCaption)), style.TextColor(ink))
 					})
 			} else {
 				// 未知状态也占同样的宽度，避免同一列里图标左右跳。
-				ui.Row(c.Key("turn-file-status-empty-" + key)).Width(16)
+				ui.Row().Key("turn-file-status-empty-" + key).Style(style.Width(16))
 			}
 		}
-		ui.Icon(c, IconFile()).Size(IconSM, IconSM).TextColor(ThemeSecondaryText(c))
-		ui.Text(c, f.name).
-			FontSize(scaledFont(TypeCaption)).
-			TextColor(ThemePrimaryText(c)).
-			SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
-		ui.Spacer(c)
-		statWidth := turnFileStatColumnWidth(c)
+		ui.Icon(IconFile()).Style(style.Width(IconSM), style.Height(IconSM), style.TextColor(style.Palette.TextMuted))
+		ui.Text(f.name).
+			Style(style.FontSize(scaledFontBind(TypeCaption)), style.TextColor(style.Palette.Text), style.SingleLine(true), style.Ellipsis("…"), style.MinWidth(0))
+		ui.Spacer()
 		adds, dels := "", ""
 		if f.hasStat {
 			if f.adds > 0 {
@@ -435,44 +428,29 @@ func renderTurnFileRow(c *ui.Context, s *chatState, threadID, workDir, turnID st
 			}
 		}
 		// 每列都用定宽容器占位：文件没有可信统计时也保留列宽，上下行才不会错位。
-		ui.Row(c.Key("turn-file-adds-" + key)).
-			Width(statWidth).
-			Height(ControlSM).
-			AlignItems(ui.Center).
+		ui.Row().Key("turn-file-adds-"+key).
+			Style(style.Width(turnFileStatColumnWidth), style.Height(ControlSM), style.Align(style.Center)).
 			Children(func() {
-				ui.Text(c, adds).
-					FillWidth().
-					TextAlign(ui.End).
-					FontSize(scaledFont(TypeCaption)).
-					TextColor(ThemeSuccess(c))
+				ui.Text(adds).
+					Style(style.Width(style.Fill), style.TextAlign(style.End), style.FontSize(scaledFontBind(TypeCaption)), style.TextColor(style.Palette.Success))
 			})
-		ui.Row(c.Key("turn-file-dels-" + key)).
-			Width(statWidth).
-			Height(ControlSM).
-			AlignItems(ui.Center).
+		ui.Row().Key("turn-file-dels-"+key).
+			Style(style.Width(turnFileStatColumnWidth), style.Height(ControlSM), style.Align(style.Center)).
 			Children(func() {
-				ui.Text(c, dels).
-					FillWidth().
-					TextAlign(ui.End).
-					FontSize(scaledFont(TypeCaption)).
-					TextColor(ThemeDanger(c))
+				ui.Text(dels).
+					Style(style.Width(style.Fill), style.TextAlign(style.End), style.FontSize(scaledFontBind(TypeCaption)), style.TextColor(style.Palette.Danger))
 			})
 	})
 }
 
 // renderTurnFilesToggleCapsule 渲染卡片底部的「还有 N 个」/「收起」胶囊。
-func renderTurnFilesToggleCapsule(c *ui.Context, key, label string, onClick func()) {
-	ui.Row(c.Key(key)).
-		Padding(Space0, Space3, Space0, Space3).
-		Radius(RadiusLG).
-		Border(Hairline, ThemeBorder(c)).
-		AlignItems(ui.Center).
-		Cursor(ui.CursorPointer).
+func renderTurnFilesToggleCapsule(key, label string, onClick func()) {
+	ui.Row().Key(key).
+		Style(style.Padding(Space0, Space3, Space0, Space3), style.Radius(RadiusLG), style.BorderWidth(Hairline), style.BorderColor(style.Palette.Border), style.Align(style.Center), style.Cursor(style.CursorPointer)).
 		OnClick(onClick).
 		Children(func() {
-			ui.Text(c, label).
-				FontSize(scaledFont(TypeCaption)).
-				TextColor(ThemeSecondaryText(c))
+			ui.Text(label).
+				Style(style.FontSize(scaledFontBind(TypeCaption)), style.TextColor(style.Palette.TextMuted))
 		})
 }
 
@@ -481,133 +459,170 @@ func renderTurnFilesToggleCapsule(c *ui.Context, key, label string, onClick func
 // （状态字母、图标、文件名、右侧定宽的 +N / -N），收起时最多 turnFilesDisplayLimit 行。
 // 本回合没有可展示的改动文件时什么都不画。
 // 增删行数只来自回合级 git diff：未就绪、失败、被截断时只显示文件数，绝不显示 0/0。
-func renderTurnFilesCard(c *ui.Context, s *chatState, m Message) {
-	threadID := selectedThreadIDSnapshot(s)
-	files := turnFilesForTurn(s, threadID, m.TurnIndex)
-	if len(files) == 0 {
+type turnFilesRenderKey struct {
+	threadID      string
+	workDir       string
+	filesLen      int
+	firstAbs      string
+	lastAbs       string
+	diffLoading   bool
+	diffErr       string
+	diffFailure   string
+	diffTruncated bool
+	diffFilesLen  int
+}
+
+func renderTurnFilesCard(s *chatState, m Message) {
+	if s == nil {
 		return
 	}
-	workDir := turnFilesWorkDir(s, threadID)
-	expanded := s.turnFilesExpanded(m.ID)
-	_, hidden := turnFilesPlan(len(files), expanded)
-
-	// 回合级 diff 与时间线里的逐轮 diff 共用缓存：这里只是读它，未就绪时不占位。
-	entry := s.toolDiffEntryFor(threadID, m)
-	diffReady := !entry.loading && entry.err == "" && entry.failure == "" && !entry.truncated
-	diffDegraded := !entry.loading && (entry.err != "" || entry.failure != "" || entry.truncated)
-	statsComplete := false
-	stats := make(map[string]turnFileStat, len(files))
-	if diffReady {
-		stats, statsComplete = turnFileDiffStats(entry.files, files)
-		statuses := turnFileDiffStatuses(entry.files, files)
-		for i := range files {
-			if stat, ok := stats[files[i].abs]; ok {
-				files[i].adds = stat.adds
-				files[i].dels = stat.dels
-				files[i].hasStat = true
-			}
-			if status, ok := statuses[files[i].abs]; ok {
-				files[i].status = status
-			}
+	keyMemo := ui.NewMemo(func() turnFilesRenderKey {
+		_ = s.timelineToolDiffSignal().Get()
+		_ = s.selectionSignal().Get()
+		threadID := selectedThreadIDSnapshot(s)
+		files := turnFilesForTurn(s, threadID, m.TurnIndex)
+		if len(files) == 0 {
+			return turnFilesRenderKey{threadID: threadID}
 		}
-	}
-	// 整张卡片都没有状态时整列不画，不留空位。
-	statusShown := false
-	for _, f := range files {
-		if f.status != "" {
-			statusShown = true
-			break
+		entry := s.toolDiffEntryFor(threadID, m)
+		return turnFilesRenderKey{
+			threadID:      threadID,
+			workDir:       turnFilesWorkDir(s, threadID),
+			filesLen:      len(files),
+			firstAbs:      files[0].abs,
+			lastAbs:       files[len(files)-1].abs,
+			diffLoading:   entry.loading,
+			diffErr:       entry.err,
+			diffFailure:   entry.failure,
+			diffTruncated: entry.truncated,
+			diffFilesLen:  len(entry.files),
 		}
-	}
-	totalAdds, totalDels := 0, 0
-	if statsComplete {
-		totalAdds, totalDels = sumTurnFileStats(stats)
-	}
+	})
+	ui.Dynamic(func() {
+		k := keyMemo.Get()
+		if k.filesLen == 0 {
+			return
+		}
+		threadID := k.threadID
+		files := turnFilesForTurn(s, threadID, m.TurnIndex)
+		if len(files) == 0 {
+			return
+		}
+		workDir := k.workDir
 
-	title := locale.T("tlChangedFiles")
-	titleTooltip := ""
-	if diffDegraded {
-		titleTooltip = locale.T("tlTurnDiffUnavailableTooltip")
-	}
-
-	ui.Column(c.Key("turn-files-card-"+m.ID)).
-		FillWidth().
-		MaxWidth(timelineContentMaxWidth(s)).
-		Padding(Space3, Space3).
-		Radius(RadiusMD).
-		Background(ThemeSurface(c)).
-		Border(Hairline, ThemeBorder(c)).
-		Gap(Space2).
-		Children(func() {
-			titleRow := ui.Row(c.Key("turn-files-card-title-" + m.ID)).
-				FillWidth().
-				AlignItems(ui.Center).
-				Gap(Space2)
-			if titleTooltip != "" {
-				titleRow = titleRow.Tooltip(titleTooltip)
-			}
-			titleRow.Children(func() {
-				ui.Text(c, title).
-					FontSize(scaledFont(TypeCaption)).
-					TextColor(ThemeSecondaryText(c))
-				// 每个文件都拿到统计时才给总计，避免小计被误读为全量。
-				if totalAdds > 0 || totalDels > 0 {
-					ui.Spacer(c)
-					if totalAdds > 0 {
-						ui.Text(c, fmt.Sprintf("+%d", totalAdds)).
-							FontSize(scaledFont(TypeCaption)).
-							TextColor(ThemeSuccess(c))
-					}
-					if totalDels > 0 {
-						ui.Text(c, fmt.Sprintf("-%d", totalDels)).
-							FontSize(scaledFont(TypeCaption)).
-							TextColor(ThemeDanger(c))
-					}
+		// 回合级 diff 与时间线里的逐轮 diff 共用缓存：这里只是读它，未就绪时不占位。
+		entry := s.toolDiffEntryFor(threadID, m)
+		diffReady := !entry.loading && entry.err == "" && entry.failure == "" && !entry.truncated
+		diffDegraded := !entry.loading && (entry.err != "" || entry.failure != "" || entry.truncated)
+		statsComplete := false
+		stats := make(map[string]turnFileStat, len(files))
+		if diffReady {
+			stats, statsComplete = turnFileDiffStats(entry.files, files)
+			statuses := turnFileDiffStatuses(entry.files, files)
+			for i := range files {
+				if stat, ok := stats[files[i].abs]; ok {
+					files[i].adds = stat.adds
+					files[i].dels = stat.dels
+					files[i].hasStat = true
 				}
-			})
-			ui.Column(c.Key("turn-files-rows-" + m.ID)).
-				FillWidth().
-				Gap(Space0).
-				Children(func() {
-					head := len(files)
-					if head > turnFilesDisplayLimit {
-						head = turnFilesDisplayLimit
-					}
-					for i := 0; i < head; i++ {
-						renderTurnFileRow(c, s, threadID, workDir, m.TurnID, files[i],
-							fmt.Sprintf("%s-%d", m.ID, i), statusShown)
-					}
-					if len(files) > turnFilesDisplayLimit {
-						motionUnfoldBody(c, "turn-files-extra-"+m.ID, expanded, func() {
-							ui.Column(c.Key("turn-files-extra-rows-" + m.ID)).
-								FillWidth().
-								Gap(Space0).
-								Children(func() {
-									for i := turnFilesDisplayLimit; i < len(files); i++ {
-										renderTurnFileRow(c, s, threadID, workDir, m.TurnID, files[i],
-											fmt.Sprintf("%s-%d", m.ID, i), statusShown)
-									}
-								})
-						})
+				if status, ok := statuses[files[i].abs]; ok {
+					files[i].status = status
+				}
+			}
+		}
+		// 整张卡片都没有状态时整列不画，不留空位。
+		statusShown := false
+		for _, f := range files {
+			if f.status != "" {
+				statusShown = true
+				break
+			}
+		}
+		totalAdds, totalDels := 0, 0
+		if statsComplete {
+			totalAdds, totalDels = sumTurnFileStats(stats)
+		}
+
+		title := locale.T("tlChangedFiles")
+		titleTooltip := ""
+		if diffDegraded {
+			titleTooltip = locale.T("tlTurnDiffUnavailableTooltip")
+		}
+		expandedMemo := ui.NewMemo(func() bool {
+			_ = s.timelineExpandedRevSignal().Get()
+			return s.turnFilesExpanded(m.ID)
+		})
+
+		ui.Column().Key("turn-files-card-"+m.ID).
+			Style(style.Width(style.Fill), style.MaxWidth(timelineContentMaxWidth(s)), style.Padding(Space3, Space3), style.Radius(RadiusMD), style.Background(style.Palette.Surface), style.BorderWidth(Hairline), style.BorderColor(style.Palette.Border), style.Gap(Space2)).
+			Children(func() {
+				titleRow := ui.Row().Key("turn-files-card-title-"+m.ID).
+					Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(Space2))
+				if titleTooltip != "" {
+					titleRow = titleRow.Tooltip(titleTooltip)
+				}
+				titleRow.Children(func() {
+					ui.Text(title).
+						Style(style.FontSize(scaledFontBind(TypeCaption)), style.TextColor(style.Palette.TextMuted))
+					// 每个文件都拿到统计时才给总计，避免小计被误读为全量。
+					if totalAdds > 0 || totalDels > 0 {
+						ui.Spacer()
+						if totalAdds > 0 {
+							ui.Textf("+%d", totalAdds).
+								Style(style.FontSize(scaledFontBind(TypeCaption)), style.TextColor(style.Palette.Success))
+						}
+						if totalDels > 0 {
+							ui.Textf("-%d", totalDels).
+								Style(style.FontSize(scaledFontBind(TypeCaption)), style.TextColor(style.Palette.Danger))
+						}
 					}
 				})
-			if hidden > 0 {
-				ui.Row(c.Key("turn-files-toggle-"+m.ID)).
-					Padding(Space0, 0, 0, 0).
+				ui.Column().Key("turn-files-rows-"+m.ID).
+					Style(style.Width(style.Fill), style.Gap(Space0)).
 					Children(func() {
-						renderTurnFilesToggleCapsule(c, "turn-files-more-"+m.ID,
-							locale.T("tlMoreCount", "count", hidden), func() {
-								s.toggleTurnFilesCard(m.ID)
+						head := len(files)
+						if head > turnFilesDisplayLimit {
+							head = turnFilesDisplayLimit
+						}
+						for i := 0; i < head; i++ {
+							renderTurnFileRow(s, threadID, workDir, m.TurnID, files[i],
+								fmt.Sprintf("%s-%d", m.ID, i), statusShown)
+						}
+						if len(files) > turnFilesDisplayLimit {
+							motionUnfoldBody("turn-files-extra-"+m.ID, expandedMemo.Get, func() {
+								ui.Column().Key("turn-files-extra-rows-"+m.ID).
+									Style(style.Width(style.Fill), style.Gap(Space0)).
+									Children(func() {
+										for i := turnFilesDisplayLimit; i < len(files); i++ {
+											renderTurnFileRow(s, threadID, workDir, m.TurnID, files[i],
+												fmt.Sprintf("%s-%d", m.ID, i), statusShown)
+										}
+									})
 							})
+						}
 					})
-			} else if expanded && len(files) > turnFilesDisplayLimit {
-				ui.Row(c.Key("turn-files-toggle-"+m.ID)).
-					Padding(Space0, 0, 0, 0).
-					Children(func() {
-						renderTurnFilesToggleCapsule(c, "turn-files-less-"+m.ID, locale.T("tlCollapse"), func() {
-							s.toggleTurnFilesCard(m.ID)
-						})
-					})
-			}
-		})
+				ui.Dynamic(func() {
+					expanded := expandedMemo.Get()
+					_, hidden := turnFilesPlan(len(files), expanded)
+					if hidden > 0 {
+						ui.Row().Key("turn-files-toggle-" + m.ID).
+							Style(style.Padding(Space0, 0, 0, 0)).
+							Children(func() {
+								renderTurnFilesToggleCapsule("turn-files-more-"+m.ID,
+									locale.T("tlMoreCount", "count", hidden), func() {
+										s.toggleTurnFilesCard(m.ID)
+									})
+							})
+					} else if expanded && len(files) > turnFilesDisplayLimit {
+						ui.Row().Key("turn-files-toggle-" + m.ID).
+							Style(style.Padding(Space0, 0, 0, 0)).
+							Children(func() {
+								renderTurnFilesToggleCapsule("turn-files-less-"+m.ID, locale.T("tlCollapse"), func() {
+									s.toggleTurnFilesCard(m.ID)
+								})
+							})
+					}
+				})
+			})
+	})
 }

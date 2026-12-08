@@ -51,7 +51,7 @@ func TestFileManagerSearchMigrationCurrentThreadAndClear(t *testing.T) {
 		fileManagerMu.Unlock()
 	})
 
-	tester := ui.NewTester(func(c *ui.Context) { renderFileManagerPanel(c, s) }, 800, 600)
+	tester := ui.NewTester(func() { renderFileManagerPanel(s) }, 800, 600)
 	tester.Advance(DurSheet + 50*time.Millisecond)
 	if err := tester.Click("搜索文件"); err != nil {
 		t.Fatal(err)
@@ -65,17 +65,15 @@ func TestFileManagerSearchMigrationCurrentThreadAndClear(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("搜索请求未发出")
 	}
-	waitFor(t, tester, func() bool { return tester.HasText("match.go") })
+	waitFor(t, tester, func() bool { return hasText(tester, "match.go") })
 	if err := tester.Click("清除搜索"); err != nil {
 		t.Fatal(err)
 	}
 	tester.Frame()
-	if !tester.HasText("old.txt") || tester.HasText("match.go") {
+	if !hasText(tester, "old.txt") || hasText(tester, "match.go") {
 		t.Fatal("清除搜索后未返回目录视图")
 	}
-	fileManagerMu.Lock()
-	query, searching := st.query, st.searching
-	fileManagerMu.Unlock()
+	query, searching := st.querySignal().Peek(), st.searchSignal().Peek().searching
 	if query != "" || searching {
 		t.Fatalf("清除后搜索词 = %q，搜索中 = %v", query, searching)
 	}

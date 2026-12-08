@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/locale"
 )
@@ -28,6 +29,7 @@ type TrayQuotaGroup struct {
 type TrayQuotaPanelOptions struct {
 	Tray            *mygo.Tray
 	Fetch           func(ctx context.Context) []TrayQuotaGroup
+	Subscribe       func(func(provider string)) func()
 	RefreshAgyQuota func(ctx context.Context) error
 	OnShowWindow    func()
 	OnQuit          func()
@@ -65,19 +67,45 @@ type TrayQuotaPanel struct {
 	// lastErr 是上一次刷新没拿到数据时的提示；groups 仍保留上次的数据。
 	lastErr string
 
-	panel trayFlyoutWindow
+	panel           trayFlyoutWindow
+	dataSignal      *ui.Signal[uint64]
+	loadingSignal   *ui.Signal[bool]
+	publishedGroups []TrayQuotaGroup
+	publishedErr    string
 
-	ticker   *time.Ticker
-	stopCh   chan struct{}
-	stopOnce sync.Once
+	ticker           *time.Ticker
+	stopCh           chan struct{}
+	stopOnce         sync.Once
+	quotaReloadTimer *time.Timer
+	stopQuotaWatch   func()
 }
 
 // NewTrayQuotaPanel 创建托盘额度面板实例。
 func NewTrayQuotaPanel(opts TrayQuotaPanelOptions) *TrayQuotaPanel {
-	return &TrayQuotaPanel{
-		opts:   opts,
-		stopCh: make(chan struct{}),
+	p := &TrayQuotaPanel{
+		opts:          opts,
+		stopCh:        make(chan struct{}),
+		dataSignal:    ui.NewSignal(uint64(0)),
+		loadingSignal: ui.NewSignal(false),
 	}
+	if opts.Subscribe != nil {
+		p.stopQuotaWatch = opts.Subscribe(p.queueQuotaReload)
+	}
+	return p
+}
+
+func (p *TrayQuotaPanel) queueQuotaReload(string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.isStopped() || p.quotaReloadTimer != nil || p.pendingForceRefresh {
+		return
+	}
+	p.quotaReloadTimer = time.AfterFunc(quotaChangeReadDelay, func() {
+		p.mu.Lock()
+		p.quotaReloadTimer = nil
+		p.mu.Unlock()
+		p.Refresh(true)
+	})
 }
 
 // Start 启动后台定时刷新：立即在后台刷新一次，之后每 5 分钟刷新一次。
@@ -119,8 +147,15 @@ func (p *TrayQuotaPanel) Stop() {
 		if p.ticker != nil {
 			p.ticker.Stop()
 		}
+		if p.quotaReloadTimer != nil {
+			p.quotaReloadTimer.Stop()
+			p.quotaReloadTimer = nil
+		}
 		close(p.stopCh)
 		p.mu.Unlock()
+		if p.stopQuotaWatch != nil {
+			p.stopQuotaWatch()
+		}
 	})
 	p.Close()
 }
@@ -153,7 +188,7 @@ func (p *TrayQuotaPanel) Toggle() {
 			Shadow:       true,
 			Vibrancy:     mygo.VibrancyPopover,
 			CornerRadius: int(RadiusLG),
-			Content:      ui.View(p.renderView),
+			Content:      ui.View(func() { markFlyoutUIContext(ui.Current()); p.renderView() }),
 		}, func() {
 			p.mu.Lock()
 			if p.panel == panel {
@@ -196,14 +231,53 @@ func (p *TrayQuotaPanel) Close() {
 }
 
 func (p *TrayQuotaPanel) invalidatePanel() {
-	trayPanelRunOnMain(func() {
-		p.mu.Lock()
-		panel := p.panel
-		p.mu.Unlock()
-		if panel != nil && !panel.IsDestroyed() {
-			panel.Invalidate()
-		}
-	})
+	trayPanelRunOnMain(p.publishPanel)
+}
+
+func trayQuotaGroupEqual(a, b TrayQuotaGroup) bool {
+	return a.Provider == b.Provider &&
+		a.Title == b.Title &&
+		a.Err == b.Err &&
+		providerQuotaWindowsEqual(a.Windows, b.Windows)
+}
+
+func trayQuotaGroupsEqual(a, b []TrayQuotaGroup) bool {
+	return slices.EqualFunc(a, b, trayQuotaGroupEqual)
+}
+
+func cloneTrayQuotaGroups(groups []TrayQuotaGroup) []TrayQuotaGroup {
+	if groups == nil {
+		return nil
+	}
+	out := make([]TrayQuotaGroup, len(groups))
+	for i, g := range groups {
+		g.Windows = slices.Clone(g.Windows)
+		out[i] = g
+	}
+	return out
+}
+
+// publishPanel runs on the main thread after quota state has been updated.
+func (p *TrayQuotaPanel) publishPanel() {
+	if p.isStopped() {
+		return
+	}
+	p.mu.Lock()
+	dataChanged := p.lastErr != p.publishedErr || !trayQuotaGroupsEqual(p.groups, p.publishedGroups)
+	if dataChanged {
+		p.publishedGroups = cloneTrayQuotaGroups(p.groups)
+		p.publishedErr = p.lastErr
+	}
+	loading := p.loading
+	p.mu.Unlock()
+
+	loadingChanged := p.loadingSignal != nil && p.loadingSignal.Peek() != loading
+	if loadingChanged {
+		p.loadingSignal.Set(loading)
+	}
+	if dataChanged {
+		p.dataSignal.Set(p.dataSignal.Peek() + 1)
+	}
 }
 
 func trayQuotaGroupsHaveAgy(groups []TrayQuotaGroup) bool {
@@ -255,9 +329,13 @@ func (p *TrayQuotaPanel) refreshAgyOnOpen() {
 	}()
 }
 
-// Refresh 刷新额度数据：单飞控制（正在加载时直接返回），在 goroutine 里调用 Fetch，带 30 秒超时。
+// Refresh 在后台读取额度，带 30 秒超时。读取期间的强制请求合并为一次补读。
 func (p *TrayQuotaPanel) Refresh(force bool) {
 	p.mu.Lock()
+	if p.isStopped() {
+		p.mu.Unlock()
+		return
+	}
 	if !force {
 		now := time.Now()
 		if len(p.groups) > 0 && !p.refreshedAt.IsZero() && now.Sub(p.refreshedAt) <= time.Minute {
@@ -301,6 +379,10 @@ func (p *TrayQuotaPanel) Refresh(force bool) {
 
 		now := time.Now()
 		p.mu.Lock()
+		if p.isStopped() {
+			p.mu.Unlock()
+			return
+		}
 		p.mergeTrayQuotaFetch(groups, now)
 		// 空结果且旧数据非空时 groups 还是上次的数据，摘要也按它计算。
 		groups = p.groups
@@ -309,15 +391,13 @@ func (p *TrayQuotaPanel) Refresh(force bool) {
 		summary := trayQuotaSummary(groups)
 
 		trayPanelRunOnMain(func() {
+			if p.isStopped() {
+				return
+			}
 			if p.opts.OnSummary != nil {
 				p.opts.OnSummary(summary)
 			}
-			p.mu.Lock()
-			panel := p.panel
-			p.mu.Unlock()
-			if panel != nil && !panel.IsDestroyed() {
-				panel.Invalidate()
-			}
+			p.publishPanel()
 		})
 	}()
 }
@@ -480,8 +560,9 @@ type trayQuotaGroupModel struct {
 }
 
 type trayQuotaAccountModel struct {
-	Account     string
-	DisplayName string
+	Account      string
+	DisplayName  string
+	RefreshState string
 	// Plan 是该账号的套餐名（取组内第一个非空 Plan）。
 	Plan     string
 	IsActive bool
@@ -675,9 +756,10 @@ func buildTrayQuotaModel(groups []TrayQuotaGroup, refreshedAt, now time.Time, lo
 			}
 			cleanDisplayName := trayQuotaAccountDisplayName(acc.account, g.Provider, iconID, g.Title)
 			am := trayQuotaAccountModel{
-				Account:     acc.account,
-				DisplayName: cleanDisplayName,
-				Plan:        quotaGroupPlan(acc.windows),
+				Account:      acc.account,
+				DisplayName:  cleanDisplayName,
+				RefreshState: acc.refreshState,
+				Plan:         quotaGroupPlan(acc.windows),
 			}
 			if acc.active && !quotaWindowsFromMagpie(acc.windows) {
 				am.IsActive = true
@@ -855,165 +937,157 @@ func buildTrayQuotaModel(groups []TrayQuotaGroup, refreshedAt, now time.Time, lo
 	return m
 }
 
-func (p *TrayQuotaPanel) renderView(c *ui.Context) {
-	applyAppTheme(c)
-	p.mu.Lock()
-	groups := make([]TrayQuotaGroup, len(p.groups))
-	copy(groups, p.groups)
-	refreshedAt := p.refreshedAt
-	loading := p.loading || p.agyRefreshing
-	lastErr := p.lastErr
-	p.mu.Unlock()
+func (p *TrayQuotaPanel) renderView() {
+	applyAppTheme()
+	c := ui.Current()
+	c.Root().Style(s.Background(func() s.Color { return trayPanelRootBackground(runtime.GOOS) }))
+	render := func() {
+		p.dataSignal.Get()
+		p.mu.Lock()
+		groups := make([]TrayQuotaGroup, len(p.groups))
+		copy(groups, p.groups)
+		refreshedAt := p.refreshedAt
+		loading := p.loading
+		lastErr := p.lastErr
+		p.mu.Unlock()
 
-	now := time.Now()
-	m := buildTrayQuotaModel(groups, refreshedAt, now, loading)
-	m.StaleNote = lastErr
-	p.renderModelView(c, m)
+		now := time.Now()
+		m := buildTrayQuotaModel(groups, refreshedAt, now, loading)
+		m.StaleNote = lastErr
+		p.renderModelView(m)
+	}
+	ui.Dynamic(render)
 }
 
-func trayPanelRootBackground(c *ui.Context, goos string) ui.Color {
+func trayPanelRootBackground(goos string) s.Color {
 	if goos == "darwin" {
-		return ui.Transparent
+		return s.Transparent
 	}
-	return ThemeSurface(c)
+	return ThemeSurface()
 }
 
-func renderTrayQuotaRefreshSpin(c *ui.Context) {
-	color := ThemeSecondaryText(c)
-	if reduceMotion(c) {
-		ui.Icon(c, IconRefreshCw()).Size(IconSM, IconSM).TextColor(color)
-		return
-	}
-	ui.Box(c.Key("tray-quota-refresh-spin")).Size(IconSM, IconSM).Draw(func(p *ui.Painter, r ui.Rect) {
-		const period = 900
-		angle := float32(p.Now().UnixMilli()%period) / float32(period) * 360
-		p.Transform(ui.Rotation(angle), r.X+r.W/2, r.Y+r.H/2, func() {
-			p.Icon(IconRefreshCw(), r, color)
+func renderTrayQuotaRefreshSpin() {
+	color := s.Palette.TextMuted
+	iconStyle := s.Of(s.Width(IconSM), s.Height(IconSM))
+	ui.Show(reduceMotion, func() {
+		ui.Icon(IconRefreshCw()).Style(iconStyle, s.TextColor(color))
+	}, func() {
+		ui.Box().Key("tray-quota-refresh-spin").Style(iconStyle).Draw(func(p *ui.Painter, r ui.Rect) {
+			const period = 900
+			angle := float32(p.Now().UnixMilli()%period) / float32(period) * 360
+			p.Transform(ui.Rotation(angle).Around(r.X+r.W/2, r.Y+r.H/2), func() {
+				p.Icon(IconRefreshCw(), r, color)
+			})
+			if !p.ReduceMotion() {
+				p.AnimationFrameRate(30)
+			}
 		})
-		p.After(33 * time.Millisecond)
 	})
 }
 
-func (p *TrayQuotaPanel) renderModelView(c *ui.Context, m trayQuotaPanelModel) {
-	c.Root().Background(trayPanelRootBackground(c, runtime.GOOS))
-
-	ui.Column(c.Key("tray-quota-panel-root")).
-		Fill().
-		Padding(Space4, 0).
-		Gap(Space3).
+func (p *TrayQuotaPanel) renderModelView(m trayQuotaPanelModel) {
+	ui.Column().Key("tray-quota-panel-root").
+		Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(Space4, 0), s.Gap(Space3)).
 		Children(func() {
 			// 顶部：标题『额度』，右侧更新时间与纯图标刷新按钮
-			ui.Row(c.Key("tray-quota-header")).
-				FillWidth().
-				Padding(0, Space4).
-				AlignItems(ui.Center).
-				Gap(Space2).
+			ui.Row().Key("tray-quota-header").
+				Style(s.Width(s.Fill), s.Padding(0, Space4), s.Align(s.Center), s.Gap(Space2)).
 				Children(func() {
-					ui.Text(c, locale.T("miscQuotaTitle")).
-						FontSize(uiFont(TypeBody)).
-						Bold().
-						TextColor(ThemePrimaryText(c))
+					ui.Text(locale.T("miscQuotaTitle")).
+						Style(s.FontSize(uiFontBind(TypeBody)), s.FontWeight(s.Bold), s.TextColor(s.Palette.Text))
 
-					ui.Spacer(c)
+					ui.Spacer()
 
 					if m.UpdatedText != "" {
-						textColor := ThemeSecondaryText(c)
+						textColor := s.Palette.TextMuted
 						if m.IsStale {
-							textColor = ThemeWarning(c)
+							textColor = s.Palette.Warning
 						}
-						ui.Text(c, m.UpdatedText).
-							FontSize(uiFont(TypeCaption)).
-							TextColor(textColor)
+						ui.Text(m.UpdatedText).
+							Style(s.FontSize(uiFontBind(TypeCaption)), s.TextColor(textColor))
 					}
 
-					refreshLabel := locale.T("miscQuotaRefresh")
-					if m.Loading {
-						ui.ButtonBase(c.Key("tray-quota-refresh-btn")).
-							Size(Space7, Space7).
-							Radius(RadiusSM).
-							Center().
-							Disabled(true).
-							Label(refreshLabel).
-							Tooltip(locale.T("miscQuotaRefreshing")).
-							Children(func() {
-								renderTrayQuotaRefreshSpin(c)
+					renderRefreshBtn := func(isLoading bool) {
+						refreshLabel := locale.T("miscQuotaRefresh")
+						if isLoading {
+							ui.ButtonBase().Key("tray-quota-refresh-btn").
+								Style(s.Width(Space7), s.Height(Space7), s.Radius(RadiusSM), s.Align(s.Center), s.Justify(s.Center)).
+								Disabled(true).
+								Label(refreshLabel).
+								Tooltip(locale.T("miscQuotaRefreshing")).
+								Children(func() {
+									renderTrayQuotaRefreshSpin()
+								})
+						} else {
+							IconButton(IconButtonProps{
+								Key:     "tray-quota-refresh-btn",
+								Icon:    IconRefreshCw(),
+								Label:   refreshLabel,
+								Tooltip: locale.T("miscQuotaRefreshTooltip"),
+								Size:    Space7,
+								Variant: ButtonGhost,
+								OnClick: func() {
+									p.Refresh(true)
+								},
 							})
-					} else {
-						IconButton(c, IconButtonProps{
-							Key:     "tray-quota-refresh-btn",
-							Icon:    IconRefreshCw(),
-							Label:   refreshLabel,
-							Tooltip: locale.T("miscQuotaRefreshTooltip"),
-							Size:    Space7,
-							Variant: ButtonGhost,
-							OnClick: func() {
-								p.Refresh(true)
-							},
+						}
+					}
+					if p.loadingSignal != nil {
+						ui.Dynamic(func() {
+							renderRefreshBtn(p.loadingSignal.Get())
 						})
+					} else {
+						renderRefreshBtn(m.Loading)
 					}
 				})
 
 			// 顶部与列表的分隔线
-			ui.Row(c.Key("tray-quota-header-divider-wrap")).
-				FillWidth().
-				Padding(0, Space4).
+			ui.Row().Key("tray-quota-header-divider-wrap").
+				Style(s.Width(s.Fill), s.Padding(0, Space4)).
 				Children(func() {
-					ui.Row(c.Key("tray-quota-header-divider")).
-						FillWidth().
-						Height(Hairline).
-						Background(ThemeDivider(c))
+					ui.Row().Key("tray-quota-header-divider").
+						Style(s.Width(s.Fill), s.Height(Hairline), s.Background(s.Palette.BorderStrong))
 				})
 
 			// 上次刷新失败时保留旧数据，这里用次要文字提示数据不是最新的
 			if m.StaleNote != "" {
-				ui.Text(c, m.StaleNote).
-					FontSize(uiFont(TypeCaption)).
-					TextColor(ThemeSecondaryText(c)).
-					Padding(0, Space4)
+				ui.Text(m.StaleNote).
+					Style(s.FontSize(uiFontBind(TypeCaption)), s.TextColor(s.Palette.TextMuted), s.Padding(0, Space4))
 			}
 
 			// 内容区域（超高滚动）
-			ui.Scroll(c.Key("tray-quota-scroll")).
-				Grow(1).
-				FillWidth().
+			ui.ScrollView().Key("tray-quota-scroll").
+				Style(s.Grow(1), s.Width(s.Fill)).
 				Children(func() {
 					if len(m.Groups) == 0 {
-						ui.Row(c.Key("tray-quota-empty")).
-							FillWidth().
-							Padding(Space8, Space4).
-							AlignItems(ui.Center).
+						ui.Row().Key("tray-quota-empty").
+							Style(s.Width(s.Fill), s.Padding(Space8, Space4), s.Align(s.Center)).
 							Children(func() {
-								ui.Spacer(c)
-								ui.Text(c, locale.T("miscQuotaEmpty")).
-									FontSize(uiFont(TypeFootnote)).
-									TextColor(ThemeSecondaryText(c))
-								ui.Spacer(c)
+								ui.Spacer()
+								ui.Text(locale.T("miscQuotaEmpty")).
+									Style(s.FontSize(uiFontBind(TypeFootnote)), s.TextColor(s.Palette.TextMuted))
+								ui.Spacer()
 							})
 						return
 					}
 
-					renderQuotaGroupList(c, "tray-quota-", m.Groups, quotaGroupListOptions{})
+					renderQuotaGroupList("tray-quota-", m.Groups, quotaGroupListOptions{})
 				})
 
 			// 底部与列表的分隔线
-			ui.Row(c.Key("tray-quota-footer-divider-wrap")).
-				FillWidth().
-				Padding(0, Space4).
+			ui.Row().Key("tray-quota-footer-divider-wrap").
+				Style(s.Width(s.Fill), s.Padding(0, Space4)).
 				Children(func() {
-					ui.Row(c.Key("tray-quota-footer-divider")).
-						FillWidth().
-						Height(Hairline).
-						Background(ThemeDivider(c))
+					ui.Row().Key("tray-quota-footer-divider").
+						Style(s.Width(s.Fill), s.Height(Hairline), s.Background(s.Palette.BorderStrong))
 				})
 
 			// 底部操作按钮
-			ui.Row(c.Key("tray-quota-footer")).
-				FillWidth().
-				Padding(0, Space4).
-				AlignItems(ui.Center).
+			ui.Row().Key("tray-quota-footer").
+				Style(s.Width(s.Fill), s.Padding(0, Space4), s.Align(s.Center)).
 				Children(func() {
 					showLabel := locale.T("miscQuotaShowWindow")
-					Button(c, ButtonOpts{
+					Button(ButtonOpts{
 						Key:     "tray-quota-btn-show-window",
 						Text:    showLabel,
 						Label:   showLabel,
@@ -1027,10 +1101,10 @@ func (p *TrayQuotaPanel) renderModelView(c *ui.Context, m trayQuotaPanelModel) {
 						},
 					})
 
-					ui.Spacer(c)
+					ui.Spacer()
 
 					quitLabel := locale.T("miscQuotaQuit")
-					Button(c, ButtonOpts{
+					Button(ButtonOpts{
 						Key:     "tray-quota-btn-quit",
 						Text:    quitLabel,
 						Label:   quitLabel,

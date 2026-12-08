@@ -114,11 +114,11 @@ func TestStewardTaskChipsOpen(t *testing.T) {
 		{ID: "t2", ThreadID: "worker2", Title: "任务二"},
 		{ID: "t3", ThreadID: "worker3", Title: "任务三"},
 	}
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		renderStewardTaskChips(c, s, "tasks", tasks)
+	tt := ui.NewTesterWith(func() {
+		renderStewardTaskChips(s, "tasks", tasks)
 	}, 500, 200, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 	for _, task := range tasks {
-		if !tt.HasText(task.Title) {
+		if !hasText(tt, task.Title) {
 			t.Fatalf("缺少任务标题 %q", task.Title)
 		}
 	}
@@ -146,18 +146,25 @@ func TestStewardTaskBoardRefreshAndOtherThread(t *testing.T) {
 	fake.SetKanbanBoard(KanbanBoard{Tasks: []KanbanTask{task}})
 	s := newChatState(fake)
 	t.Cleanup(s.close)
-	tt := ui.NewTester(func(c *ui.Context) {
-		for _, item := range s.assembledTimelineItems(nil) {
-			if item.kind == timelineItemStewardTask {
-				renderStewardTaskCard(c, s, item.id, item.stewardTask)
+	tt := ui.NewTester(func() {
+		s.bindUIContext(ui.Current())
+		ui.Dynamic(func() {
+			s.timelineSignal().Get()
+			s.selectionSignal().Get()
+			for _, item := range s.assembledTimelineItems(nil) {
+				if item.kind == timelineItemStewardTask {
+					renderStewardTaskCard(s, item.id, item.stewardTask)
+				}
 			}
-		}
+		})
 	}, 300, 200)
 	s.mu.Lock()
 	s.selectedThreadID = "steward"
 	s.timelineCacheItems = []timelineItem{{kind: timelineItemSingle, id: "u1", msg: Message{ID: "u1", Role: "user"}}}
 	s.timelineCacheRev++
 	s.mu.Unlock()
+	s.publishSelection()
+	s.publishTimeline()
 	s.syncStewardBoard(true)
 	waitFor(t, tt, func() bool { return len(s.stewardBoardTasks()) == 1 })
 	first := s.assembledTimelineItems(nil)
@@ -177,11 +184,11 @@ func TestStewardTaskBoardRefreshAndOtherThread(t *testing.T) {
 	if got := kanbanStatusBadge(find()); got != "待办" {
 		t.Fatalf("初始状态: %q", got)
 	}
-	waitFor(t, tt, func() bool { return tt.HasText("待办") })
+	waitFor(t, tt, func() bool { return hasText(tt, "待办") })
 	task.Status = "done"
 	fake.SetKanbanBoard(KanbanBoard{Tasks: []KanbanTask{task}})
 	fake.TriggerKanbanChange()
-	waitFor(t, tt, func() bool { return tt.HasText("已完成") })
+	waitFor(t, tt, func() bool { return hasText(tt, "已完成") })
 	updated := s.assembledTimelineItems(nil)
 	if s.stewardBoardRev() <= oldRev || len(updated) == 0 || &first[0] == &updated[0] || find().Status != "done" {
 		t.Fatal("看板更新后应重新组装并更新任务状态")
@@ -189,6 +196,7 @@ func TestStewardTaskBoardRefreshAndOtherThread(t *testing.T) {
 	s.mu.Lock()
 	s.selectedThreadID = "other"
 	s.mu.Unlock()
+	s.publishSelection()
 	for _, item := range s.assembledTimelineItems(nil) {
 		if item.kind == timelineItemStewardTask || item.kind == timelineItemStewardAmend || item.kind == timelineItemStewardTaskChips {
 			t.Fatal("普通会话出现任务")
@@ -205,11 +213,11 @@ func TestStewardTaskCardAndChipOpen(t *testing.T) {
 			s.selectedThreadID = "steward"
 			s.mu.Unlock()
 			task := KanbanTask{ID: "t", ThreadID: "worker", Title: "点击任务", Status: "todo"}
-			tt := ui.NewTesterWith(func(c *ui.Context) {
+			tt := ui.NewTesterWith(func() {
 				if chip {
-					renderStewardTaskChip(c, s, "task", task)
+					renderStewardTaskChip(s, "task", task)
 				} else {
-					renderStewardTaskCard(c, s, "task", task)
+					renderStewardTaskCard(s, "task", task)
 				}
 			}, 500, 200, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 			if err := tt.Click("点击任务"); err != nil {
@@ -233,6 +241,7 @@ func TestStewardTaskCardAndChipOpen(t *testing.T) {
 }
 
 func TestStewardTaskDetailSheetActions(t *testing.T) {
+	setAppReduceMotion(t, true)
 	var gotTarget taskCenterTarget
 	var targetCalls int
 	task := KanbanTask{
@@ -256,13 +265,12 @@ func TestStewardTaskDetailSheetActions(t *testing.T) {
 	s.selectedThreadID = "steward"
 	s.mu.Unlock()
 
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		s.mu.Lock()
-		cur := s.selectedThreadID
-		s.mu.Unlock()
-		renderStewardTaskBand(c, s, cur)
-		renderStewardTaskCard(c, s, "card", task)
-		renderStewardTaskDetailSheet(c, s)
+	tt := ui.NewTesterWith(func() {
+		ui.DynamicOn(s.selectionSignal().Get, func(threadID string) {
+			renderStewardTaskBand(s, threadID)
+		})
+		renderStewardTaskCard(s, "card", task)
+		renderStewardTaskDetailSheet(s)
 	}, 900, 700, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 
 	if err := tt.Click("总管任务卡"); err != nil {
@@ -285,7 +293,7 @@ func TestStewardTaskDetailSheetActions(t *testing.T) {
 	if detailID != "" {
 		t.Fatalf("点击打开会话后应关闭详情弹层, detailTaskID=%q", detailID)
 	}
-	if !tt.HasText("汇总完成") {
+	if !hasText(tt, "汇总完成") {
 		t.Fatalf("切到执行会话后应显示总管任务状态带: %v", tt.Texts())
 	}
 
@@ -341,8 +349,8 @@ func TestUIReview12_TaskCardAndChipTooltips(t *testing.T) {
 	t.Run("card-signal", func(t *testing.T) {
 		longSignal := "这是一个非常非常长在任务卡片进度行宽度下一定会发生单行截断并触发完整悬停提示的正在执行检查步骤说明文本"
 		cardTask := KanbanTask{ID: "t1", ThreadID: "w1", Title: "任务卡片长标题", Status: "in_progress", LastActivity: longSignal}
-		tt := ui.NewTesterWith(func(c *ui.Context) {
-			renderStewardTaskCard(c, s, "card-1", cardTask)
+		tt := ui.NewTesterWith(func() {
+			renderStewardTaskCard(s, "card-1", cardTask)
 		}, 500, 200, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 		tt.Frame()
 		rect, ok := tt.Find(longSignal)
@@ -350,7 +358,7 @@ func TestUIReview12_TaskCardAndChipTooltips(t *testing.T) {
 			t.Fatal("未找到进展文本")
 		}
 		before := countText(tt, longSignal)
-		tt.Move(rect.X+rect.W/2, rect.Y+rect.H/2)
+		tt.MoveTo(ui.Point{X: rect.X + rect.W/2, Y: rect.Y + rect.H/2})
 		tt.Frame()
 		tt.Advance(time.Second)
 		tt.Frame()
@@ -362,8 +370,8 @@ func TestUIReview12_TaskCardAndChipTooltips(t *testing.T) {
 	t.Run("card-title", func(t *testing.T) {
 		longTitle := "这是一个非常非常长在任务卡片标题行宽度下一定会发生单行截断并触发完整悬停提示的无进展长标题测试文本"
 		cardTask := KanbanTask{ID: "t2", ThreadID: "w2", Title: longTitle, Status: "todo"}
-		tt := ui.NewTesterWith(func(c *ui.Context) {
-			renderStewardTaskCard(c, s, "card-2", cardTask)
+		tt := ui.NewTesterWith(func() {
+			renderStewardTaskCard(s, "card-2", cardTask)
 		}, 500, 200, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 		tt.Frame()
 		rect, ok := tt.Find(longTitle)
@@ -371,7 +379,7 @@ func TestUIReview12_TaskCardAndChipTooltips(t *testing.T) {
 			t.Fatal("未找到卡片标题")
 		}
 		before := countText(tt, longTitle)
-		tt.Move(rect.X+rect.W/2, rect.Y+rect.H/2)
+		tt.MoveTo(ui.Point{X: rect.X + rect.W/2, Y: rect.Y + rect.H/2})
 		tt.Frame()
 		tt.Advance(time.Second)
 		tt.Frame()
@@ -382,8 +390,8 @@ func TestUIReview12_TaskCardAndChipTooltips(t *testing.T) {
 
 	t.Run("card-short-no-tooltip", func(t *testing.T) {
 		shortTitleTask := KanbanTask{ID: "t4", ThreadID: "w4", Title: "短标题", Status: "todo"}
-		titleTT := ui.NewTesterWith(func(c *ui.Context) {
-			renderStewardTaskCard(c, s, "card-4", shortTitleTask)
+		titleTT := ui.NewTesterWith(func() {
+			renderStewardTaskCard(s, "card-4", shortTitleTask)
 		}, 500, 200, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 		titleTT.Frame()
 		rect, ok := titleTT.Find("短标题")
@@ -391,7 +399,7 @@ func TestUIReview12_TaskCardAndChipTooltips(t *testing.T) {
 			t.Fatal("未找到短标题")
 		}
 		before := countText(titleTT, "短标题")
-		titleTT.Move(rect.X+rect.W/2, rect.Y+rect.H/2)
+		titleTT.MoveTo(ui.Point{X: rect.X + rect.W/2, Y: rect.Y + rect.H/2})
 		titleTT.Frame()
 		titleTT.Advance(time.Second)
 		titleTT.Frame()
@@ -403,8 +411,8 @@ func TestUIReview12_TaskCardAndChipTooltips(t *testing.T) {
 		}
 
 		shortSignalTask := KanbanTask{ID: "t5", ThreadID: "w5", Title: "短标题", Status: "in_progress", LastActivity: "正在执行检查步骤"}
-		signalTT := ui.NewTesterWith(func(c *ui.Context) {
-			renderStewardTaskCard(c, s, "card-5", shortSignalTask)
+		signalTT := ui.NewTesterWith(func() {
+			renderStewardTaskCard(s, "card-5", shortSignalTask)
 		}, 500, 200, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 		signalTT.Frame()
 		sRect, ok := signalTT.Find("正在执行检查步骤")
@@ -412,7 +420,7 @@ func TestUIReview12_TaskCardAndChipTooltips(t *testing.T) {
 			t.Fatal("未找到短进展文本")
 		}
 		sBefore := countText(signalTT, "正在执行检查步骤")
-		signalTT.Move(sRect.X+sRect.W/2, sRect.Y+sRect.H/2)
+		signalTT.MoveTo(ui.Point{X: sRect.X + sRect.W/2, Y: sRect.Y + sRect.H/2})
 		signalTT.Frame()
 		signalTT.Advance(time.Second)
 		signalTT.Frame()
@@ -427,15 +435,15 @@ func TestUIReview12_TaskCardAndChipTooltips(t *testing.T) {
 	t.Run("chip-title", func(t *testing.T) {
 		longTitle := "这是一个非常非常长一定会发生截断的任务胶囊标题"
 		chipTask := KanbanTask{ID: "t3", ThreadID: "w3", Title: longTitle, Status: "todo"}
-		tt := ui.NewTesterWith(func(c *ui.Context) {
-			renderStewardTaskChip(c, s, "chip-1", chipTask)
+		tt := ui.NewTesterWith(func() {
+			renderStewardTaskChip(s, "chip-1", chipTask)
 		}, 500, 200, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 		rect, ok := tt.Find(longTitle)
 		if !ok {
 			t.Fatal("未找到胶囊标题")
 		}
 		before := countText(tt, longTitle)
-		tt.Move(rect.X+rect.W/2, rect.Y+rect.H/2)
+		tt.MoveTo(ui.Point{X: rect.X + rect.W/2, Y: rect.Y + rect.H/2})
 		tt.Advance(time.Second)
 		tt.Frame()
 		if countText(tt, longTitle) <= before {
@@ -445,6 +453,7 @@ func TestUIReview12_TaskCardAndChipTooltips(t *testing.T) {
 }
 
 func TestStewardResultChipOpensDetailSheetWithoutSwitchingThread(t *testing.T) {
+	setAppReduceMotion(t, true)
 	task := KanbanTask{
 		ID:            "t-result",
 		ProjectID:     "p1",
@@ -461,9 +470,9 @@ func TestStewardResultChipOpensDetailSheetWithoutSwitchingThread(t *testing.T) {
 	s.selectedThreadID = "steward"
 	s.mu.Unlock()
 
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		renderStewardTaskChip(c, s, "steward-result-open-m1", task)
-		renderStewardTaskDetailSheet(c, s)
+	tt := ui.NewTesterWith(func() {
+		renderStewardTaskChip(s, "steward-result-open-m1", task)
+		renderStewardTaskDetailSheet(s)
 	}, 900, 700, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 
 	if err := tt.Click(task.Title); err != nil {
@@ -485,6 +494,7 @@ func TestStewardResultChipOpensDetailSheetWithoutSwitchingThread(t *testing.T) {
 }
 
 func TestStewardDecisionTaskLabelOpensDetailSheet(t *testing.T) {
+	setAppReduceMotion(t, true)
 	task := KanbanTask{
 		ID:        "task-decision-1",
 		ProjectID: "p1",
@@ -505,9 +515,9 @@ func TestStewardDecisionTaskLabelOpensDetailSheet(t *testing.T) {
 		Text: `{"id":"D-1","question":"是否继续？","task_id":"task-decision-1","task":"决策关联任务","options":[{"key":"A","text":"继续"}]}`,
 	}
 
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		renderStewardDecisionCard(c, s, msg)
-		renderStewardTaskDetailSheet(c, s)
+	tt := ui.NewTesterWith(func() {
+		renderStewardDecisionCard(s, msg)
+		renderStewardTaskDetailSheet(s)
 	}, 900, 700, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 
 	if err := tt.Click("决策关联任务"); err != nil {
@@ -542,11 +552,11 @@ func TestSidebarStewardDecisionBadgeOpensAttention(t *testing.T) {
 		gotTarget = target
 		targetCalls++
 	}
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		renderSidebarStewardSection(c, s)
+	tt := ui.NewTesterWith(func() {
+		renderSidebarStewardSection(s)
 	}, 360, 120, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 
-	waitFor(t, tt, func() bool { return tt.HasText("未答决策 2 张") })
+	waitFor(t, tt, func() bool { return hasText(tt, "未答决策 2 张") })
 	if err := tt.Click("未答决策 2 张"); err != nil {
 		t.Fatalf("点击未答决策徽标失败: %v", err)
 	}

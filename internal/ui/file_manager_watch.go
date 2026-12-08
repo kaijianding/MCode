@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/locale"
 )
@@ -254,6 +255,7 @@ func fileTreeWatchCheck(s *chatState, st *fileManagerState, client workspaceGene
 		fileManagerMu.Unlock()
 		return
 	}
+	var notify func()
 	if needGit && tree.gitSeq == gitSeq {
 		tree.gitErr = ""
 		if gitErr != nil {
@@ -265,6 +267,7 @@ func fileTreeWatchCheck(s *chatState, st *fileManagerState, client workspaceGene
 		}
 		tree.gitTried = true
 		tree.gitTriedGen = generation
+		notify = fileTreePrepareNotifyLocked(tree)
 	}
 	w.mu.Lock()
 	if w.hasGen && w.lastGen != generation {
@@ -288,6 +291,10 @@ func fileTreeWatchCheck(s *chatState, st *fileManagerState, client workspaceGene
 	}
 	fileManagerMu.Unlock()
 
+	if notify != nil {
+		notify()
+	}
+
 	if changed {
 		fileTreeInvalidate(s, threadID, nil)
 	}
@@ -295,6 +302,9 @@ func fileTreeWatchCheck(s *chatState, st *fileManagerState, client workspaceGene
 		s.readFileManagerTab(st, refresh.tab, threadID, refresh.path, refresh.gen)
 	}
 	fileTreeWatchFinish(st, seq)
+	if len(refreshes) > 0 {
+		fileManagerTabsChanged(s)
+	}
 	if changed || needGit {
 		s.invalidate()
 	}
@@ -410,7 +420,9 @@ func fileTreeRefreshGit(s *chatState, threadID string) {
 			tree.gitLoaded = true
 		}
 		tree.gitTried = true
+		notify := fileTreePrepareNotifyLocked(tree)
 		fileManagerMu.Unlock()
+		notify()
 		s.invalidate()
 	}()
 }
@@ -467,35 +479,13 @@ func (s *chatState) fileTreeToggleOnlyChanged(threadID string) {
 		tree.changedCacheOK = false
 	}
 	fileTreeBumpOutlineGenLocked(tree)
+	notify := fileTreePrepareNotifyLocked(tree)
 	fileManagerMu.Unlock()
+	notify()
 	if on {
 		fileTreeRefreshGit(s, threadID)
 	}
 	s.invalidate()
-}
-
-// fileTreeActiveOutlineLocked 返回当前视图使用的 Outline 状态。
-func fileTreeActiveOutlineLocked(tree *fileTreeState) *ui.OutlineState[string] {
-	if tree.onlyChanged && tree.changedOutline != nil {
-		return tree.changedOutline
-	}
-	return &tree.outline
-}
-
-// fileTreeChangedOutlineLocked 返回「只看改动」专用 Outline，与完整树的状态互不影响。
-func fileTreeChangedOutlineLocked(tree *fileTreeState) *ui.OutlineState[string] {
-	if tree.changedOutline != nil {
-		return tree.changedOutline
-	}
-	if tree.outlineGen == 0 {
-		tree.outlineGen = 1
-	}
-	outline := &ui.OutlineState[string]{Generation: tree.outlineGen}
-	outline.List.Selected = &tree.changedSelected
-	outline.List.Selection = &tree.changedSelection
-	outline.Indent = Space3
-	tree.changedOutline = outline
-	return outline
 }
 
 // fileTreeChangedRowsBuilds 记录「只看改动」树结构的实际构建次数，供缓存命中测试观测。
@@ -559,12 +549,23 @@ func fileTreeChangedRowsLocked(tree *fileTreeState) (roots []string, children ma
 
 	if signature := strings.Join(sig, "\n"); signature != tree.changedSig {
 		tree.changedSig = signature
-		outline := fileTreeChangedOutlineLocked(tree)
-		outline.Open.Clear()
+		openDirs := make([]string, 0, len(dirs))
 		for dir := range dirs {
 			if dir != "" {
-				outline.Open.Add(dir)
+				openDirs = append(openDirs, dir)
 			}
+		}
+		if tree.uiCtx == nil {
+			if tree.changedOpen == nil {
+				tree.changedOpen = ui.NewSet[string]()
+			}
+			tree.changedOpen.Clear()
+			for _, dir := range openDirs {
+				tree.changedOpen.Add(dir)
+			}
+		} else {
+			tree.changedOpenPendingReset = true
+			tree.changedOpenPendingDirs = openDirs
 		}
 	}
 	tree.changedRoots = children[""]
@@ -585,14 +586,14 @@ func fileTreeChangedRootCountLocked(tree *fileTreeState) int {
 }
 
 // fileTreeStatusPresentation 把 Git 状态映射成单字符标记、完整名称与主题色。
-func fileTreeStatusPresentation(c *ui.Context, status string) (letter, label string, color ui.Color) {
+func fileTreeStatusPresentation(status string) (letter, label string, color style.Color) {
 	code := byte('?')
 	if len(status) == 1 {
 		code = status[0]
 	}
-	letter, color = gitStatusPresentation(c, code)
+	letter, color = gitStatusPresentation(code)
 	if letter == "" {
-		letter, color = gitStatusPresentation(c, '?')
+		letter, color = gitStatusPresentation('?')
 	}
 	return letter, fileTreeStatusLabel(status), color
 }
@@ -627,14 +628,13 @@ func fileTreeAccessibilityLabel(file GitChangedFile) string {
 }
 
 // renderFileTreeGitTag 渲染单字符状态标记，完整含义放在无障碍名称里。
-func renderFileTreeGitTag(c *ui.Context, key string, file GitChangedFile) {
-	letter, _, color := fileTreeStatusPresentation(c, file.Status)
-	ui.Box(c.Key(key + "-status")).
-		Shrink(0).
+func renderFileTreeGitTag(key string, file GitChangedFile) {
+	letter, _, color := fileTreeStatusPresentation(file.Status)
+	ui.Box().Key(key+"-status").
+		Style(style.NoShrink(true), motionFeedback()).
 		Label(fileTreeAccessibilityLabel(file)).
-		Transition(motionFeedback(c)).
 		Children(func() {
-			renderFileManagerTag(c, key, letter, color)
+			renderFileManagerTag(key, letter, color)
 		})
 }
 

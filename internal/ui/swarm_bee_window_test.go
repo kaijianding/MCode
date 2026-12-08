@@ -29,17 +29,16 @@ func TestBeeWindowAcceptanceProgressStopsFrames(t *testing.T) {
 	for _, reduced := range []bool{false, true} {
 		t.Run(fmt.Sprint(reduced), func(t *testing.T) {
 			setAppReduceMotion(t, reduced)
-			bee := SwarmBee{ThreadID: "bee", Acceptance: []string{"true"}, AcceptanceStep: 1}
-			builds := 0
-			tt := ui.NewTester(func(c *ui.Context) {
-				builds++
-				if bee.AcceptanceStartedAt.IsZero() {
-					bee.AcceptanceStartedAt = c.Now().Truncate(time.Second)
-				}
-				renderAcceptanceProgress(c, bee)
+			var bee *ui.Signal[SwarmBee]
+			tt := ui.NewTester(func() {
+				bee = ui.NewSignalFunc(SwarmBee{
+					ThreadID: "bee", Acceptance: []string{"true"}, AcceptanceStep: 1,
+					AcceptanceStartedAt: ui.Current().Now(),
+				}, nil)
+				renderAcceptanceProgressReactive(bee.Get)
 			}, 500, 100)
 			tt.Frame()
-			if !tt.HasText("验收 1/1 · true · 0s") {
+			if !hasText(tt, "验收 1/1 · true · 0s") {
 				t.Fatalf("未显示进度: %v", tt.Texts())
 			}
 			_, shimmer := tt.Find("验收进度扫光")
@@ -47,15 +46,19 @@ func TestBeeWindowAcceptanceProgressStopsFrames(t *testing.T) {
 				t.Fatalf("扫光未遵守减少动效偏好: %v", reduced)
 			}
 			tt.Advance(time.Second)
-			if !tt.HasText("验收 1/1 · true · 1s") {
+			if !hasText(tt, "验收 1/1 · true · 1s") {
 				t.Fatalf("计时未刷新: %v", tt.Texts())
 			}
-			bee.AcceptanceStep = 0
+			finished := bee.Peek()
+			finished.AcceptanceStep = 0
+			bee.Set(finished)
 			tt.Frame()
+			if _, ok := tt.Find("验收进度"); ok {
+				t.Fatal("验收结束后仍有进度条")
+			}
+			settledFrames := tt.Stats().Frames
 			tt.Advance(2 * time.Second)
-			settledBuilds := builds
-			tt.Advance(2 * time.Second)
-			if tt.HasText("验收") || tt.FramePending() || builds != settledBuilds {
+			if hasText(tt, "验收") || tt.FrameRequested() || tt.Stats().Frames != settledFrames {
 				t.Fatal("验收结束后仍有进度条或整窗帧")
 			}
 		})
@@ -149,5 +152,23 @@ func TestBeeBackgroundTaskCount(t *testing.T) {
 	}
 	if got := beeBackgroundTaskCount(nil, "t1"); got != 0 {
 		t.Fatalf("beeBackgroundTaskCount(nil) = %d, want 0", got)
+	}
+}
+
+func TestBeeWindowTitlePrefersTask(t *testing.T) {
+	parent := &chatState{
+		threads: []Thread{{ID: "b1", Title: "父会话里的子线程标题"}},
+	}
+	if got := beeWindowTitle(parent, SwarmBee{ThreadID: "b1", Name: "Cora", Task: "  排查刷新\n问题  "}); got != "排查刷新 问题" {
+		t.Fatalf("有 Task 时应优先返回 Task，got %q", got)
+	}
+	if got := beeWindowTitle(parent, SwarmBee{ThreadID: "b1", Name: "Cora"}); got != "Cora" {
+		t.Fatalf("无 Task 时应退回 Name，got %q", got)
+	}
+	if got := beeWindowTitle(parent, SwarmBee{ThreadID: "b1"}); got != "父会话里的子线程标题" {
+		t.Fatalf("无 Task 与 Name 时应退回父会话标题，got %q", got)
+	}
+	if got := beeWindowTitle(parent, SwarmBee{ThreadID: "missing"}); got != "子代理" {
+		t.Fatalf("全空时应退回默认子代理文案，got %q", got)
 	}
 }

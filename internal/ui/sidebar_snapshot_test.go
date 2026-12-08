@@ -49,7 +49,7 @@ func TestUIReview6SidebarSnapshotCachedAcrossFrames(t *testing.T) {
 	tt := ui.NewTester(view, 1000, 700)
 
 	waitSidebarSnapshotSettled(t, tt, state, 3, func() bool {
-		return tt.HasText("闲聊一") && tt.HasText("会话一") && tt.HasText("会话二")
+		return hasText(tt, "闲聊一") && hasText(tt, "会话一") && hasText(tt, "会话二")
 	})
 
 	before := sidebarSnapshotBuilds.Load()
@@ -59,14 +59,14 @@ func TestUIReview6SidebarSnapshotCachedAcrossFrames(t *testing.T) {
 	if !ok {
 		t.Fatalf("找不到会话一: %q", tt.Texts())
 	}
-	tt.Move(row1.X+row1.W/2, row1.Y+row1.H/2)
+	tt.MoveTo(ui.Point{X: row1.X + row1.W/2, Y: row1.Y + row1.H/2})
 	tt.Frame()
 
 	row2, ok := tt.Find("打开会话 会话二")
 	if !ok {
 		t.Fatalf("找不到会话二: %q", tt.Texts())
 	}
-	tt.Move(row2.X+row2.W/2, row2.Y+row2.H/2)
+	tt.MoveTo(ui.Point{X: row2.X + row2.W/2, Y: row2.Y + row2.H/2})
 	tt.Frame()
 
 	tt.Advance(20 * time.Millisecond)
@@ -77,7 +77,7 @@ func TestUIReview6SidebarSnapshotCachedAcrossFrames(t *testing.T) {
 	}
 
 	// 通过真实业务写入口置顶「会话二」，快照应重建且顺序更新到侧栏。
-	if err := tt.RightClick("会话二"); err != nil {
+	if err := tt.RightClick("打开会话 会话二"); err != nil {
 		t.Fatalf("右键会话二失败: %v", err)
 	}
 	tt.Frame()
@@ -97,7 +97,7 @@ func TestUIReview6SidebarSnapshotCachedAcrossFrames(t *testing.T) {
 	}
 
 	// 再通过真实业务写入口重命名「会话一」，快照应再次重建且新标题出现在侧栏。
-	if err := tt.RightClick("会话一"); err != nil {
+	if err := tt.RightClick("打开会话 会话一"); err != nil {
 		t.Fatalf("右键会话一失败: %v", err)
 	}
 	tt.Frame()
@@ -111,7 +111,7 @@ func TestUIReview6SidebarSnapshotCachedAcrossFrames(t *testing.T) {
 	state.submitRename()
 
 	waitFor(t, tt, func() bool {
-		return tt.HasText("重命名后的会话")
+		return hasText(tt, "重命名后的会话")
 	})
 
 	afterRename := sidebarSnapshotBuilds.Load()
@@ -120,18 +120,17 @@ func TestUIReview6SidebarSnapshotCachedAcrossFrames(t *testing.T) {
 	}
 
 	// 切换动态视图后也应复用快照，悬停不重复重建。
+	beforeActivity := sidebarSnapshotBuilds.Load()
 	state.toggleActivityView()
+	waitFor(t, tt, func() bool { return hasText(tt, "今天") && hasText(tt, "重命名后的会话") })
+	renamedRow, ok := tt.Find("打开会话 重命名后的会话")
+	if !ok {
+		t.Fatal("动态视图缺少重命名后的会话")
+	}
+	tt.MoveTo(renamedRow.Center())
 	tt.Frame()
-	afterActivity := sidebarSnapshotBuilds.Load()
-	if afterActivity <= afterRename {
-		t.Fatalf("切换动态视图后快照应重建: afterRename=%d, afterActivity=%d", afterRename, afterActivity)
-	}
-	if renamedRow, ok := tt.Find("打开会话 重命名后的会话"); ok {
-		tt.Move(renamedRow.X+renamedRow.W/2, renamedRow.Y+renamedRow.H/2)
-		tt.Frame()
-	}
-	if got := sidebarSnapshotBuilds.Load(); got != afterActivity {
-		t.Fatalf("动态视图悬停帧快照不应重建: afterActivity=%d, got=%d", afterActivity, got)
+	if got := sidebarSnapshotBuilds.Load(); got != beforeActivity {
+		t.Fatalf("动态视图与悬停帧应复用快照: beforeActivity=%d, got=%d", beforeActivity, got)
 	}
 }
 
@@ -163,7 +162,7 @@ func TestUIReview6SidebarSnapshotFilterChange(t *testing.T) {
 	tt := ui.NewTester(view, 1000, 700)
 
 	waitSidebarSnapshotSettled(t, tt, state, 4, func() bool {
-		return tt.HasText("对话运行中") && tt.HasText("对话空闲") && tt.HasText("项目运行中") && tt.HasText("项目空闲")
+		return hasText(tt, "对话运行中") && hasText(tt, "对话空闲") && hasText(tt, "项目运行中") && hasText(tt, "项目空闲")
 	})
 
 	before := sidebarSnapshotBuilds.Load()
@@ -194,7 +193,7 @@ func TestUIReview6SidebarSnapshotFilterChange(t *testing.T) {
 	}
 
 	// 过滤后继续推进帧（无数据变更）不应重建快照。
-	tt.Move(900, 600)
+	tt.MoveTo(ui.Point{X: 900, Y: 600})
 	tt.Frame()
 	if got := sidebarSnapshotBuilds.Load(); got != afterFilter {
 		t.Fatalf("过滤后空闲推进帧快照不应重建: afterFilter=%d, got=%d", afterFilter, got)

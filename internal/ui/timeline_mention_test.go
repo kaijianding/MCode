@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -49,19 +50,21 @@ func TestMentionPreviewRefresh(t *testing.T) {
 			defer s.close()
 			id, key := "mention-refresh-"+name, "mention-refresh-preview-"+name
 			s.threads = []Thread{{ID: id, Title: "目标会话"}}
+			mentionPreviewSetOpen(key, true)
 			mentionPreviewMu.Lock()
-			mentionPreviewOpen[key] = true
 			mentionPreviewDigests[id] = &mentionPreviewDigest{goal: "旧摘要"}
 			mentionPreviewMu.Unlock()
 			t.Cleanup(func() {
+				mentionPreviewSetOpen(key, false)
 				mentionPreviewMu.Lock()
 				delete(mentionPreviewOpen, key)
 				delete(mentionPreviewDigests, id)
 				mentionPreviewMu.Unlock()
 			})
-			tt := ui.NewTester(func(c *ui.Context) {
-				anchor := ui.Box(c.Key("anchor")).Size(50, 30)
-				renderMentionPreview(c, s, anchor, key, mentionSegment{ThreadID: id, Text: "@目标会话"})
+			tt := ui.NewTester(func() {
+				s.bindUIContext(ui.Current())
+				anchor := ui.Box().Key("anchor").Style(style.Width(50), style.Height(30))
+				renderMentionPreview(s, anchor, key, mentionSegment{ThreadID: id, Text: "@目标会话"})
 			}, 800, 600)
 			startMentionPreviewLoad(s, id)
 			select {
@@ -71,7 +74,7 @@ func TestMentionPreviewRefresh(t *testing.T) {
 			}
 			startMentionPreviewLoad(s, id)
 			tt.Frame()
-			if !tt.HasText("旧摘要") || mentionPreviewDigestOf(id).loading {
+			if !hasText(tt, "旧摘要") || mentionPreviewDigestOf(id).loading {
 				t.Fatal("刷新期间未显示旧摘要")
 			}
 			close(client.release)
@@ -89,12 +92,12 @@ func TestMentionPreviewRefresh(t *testing.T) {
 				}
 				time.Sleep(time.Millisecond)
 			}
-			tt.Frame()
 			want := "新摘要"
 			if fail {
 				want = "旧摘要"
 			}
-			if !tt.HasText(want) || tt.HasText("会话摘要读取失败：读取失败") {
+			waitFor(t, tt, func() bool { return hasText(tt, want) })
+			if hasText(tt, "会话摘要读取失败：读取失败") {
 				t.Fatalf("刷新后未显示 %q", want)
 			}
 			if got := client.calls.Load(); got != 1 {
@@ -244,26 +247,27 @@ func TestUIReview4MentionPreviewOmitsSubtitle(t *testing.T) {
 	t.Cleanup(s.close)
 	id, key := "mention-no-subtitle", "mention-no-subtitle-preview"
 	s.threads = []Thread{{ID: id, Title: "目标会话"}}
+	mentionPreviewSetOpen(key, true)
 	mentionPreviewMu.Lock()
-	mentionPreviewOpen[key] = true
 	mentionPreviewDigests[id] = &mentionPreviewDigest{goal: "完成重构"}
 	mentionPreviewMu.Unlock()
 	t.Cleanup(func() {
+		mentionPreviewSetOpen(key, false)
 		mentionPreviewMu.Lock()
 		delete(mentionPreviewOpen, key)
 		delete(mentionPreviewDigests, id)
 		mentionPreviewMu.Unlock()
 	})
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		anchor := ui.Box(c.Key("anchor")).Size(50, 30)
-		renderMentionPreview(c, s, anchor, key, mentionSegment{ThreadID: id, Text: "@目标会话"})
+	tt := ui.NewTester(func() {
+		anchor := ui.Box().Key("anchor").Style(style.Width(50), style.Height(30))
+		renderMentionPreview(s, anchor, key, mentionSegment{ThreadID: id, Text: "@目标会话"})
 	}, 800, 600)
 	tt.Frame()
-	if !tt.HasText("目标会话") {
+	if !hasText(tt, "目标会话") {
 		t.Fatalf("预览浮层应显示会话标题，当前文案: %q", tt.Texts())
 	}
-	if tt.HasText("被引用的会话") {
+	if hasText(tt, "被引用的会话") {
 		t.Fatalf("预览浮层不应再渲染「被引用的会话」，当前文案: %q", tt.Texts())
 	}
 }

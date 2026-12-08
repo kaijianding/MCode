@@ -7,9 +7,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"unicode/utf8"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/git"
 	"mcode/internal/locale"
@@ -23,16 +23,9 @@ type gitConflictConfirm struct {
 	paths []string
 }
 
-type gitConflictConfirmSlot struct {
-	mu      sync.Mutex
-	pending *gitConflictConfirm
-}
-
-var gitConflictConfirms sync.Map // *gitDiffViewState → *gitConflictConfirmSlot
-
-func gitConflictConfirmFor(st *gitDiffViewState) *gitConflictConfirmSlot {
-	v, _ := gitConflictConfirms.LoadOrStore(st, &gitConflictConfirmSlot{})
-	return v.(*gitConflictConfirmSlot)
+type gitConflictListItem struct {
+	index int
+	row   gitConflictRow
 }
 
 type gitConflictRow struct {
@@ -54,6 +47,7 @@ type gitConflictState struct {
 	rowsText         string
 	rowsBuilt        bool
 	choices          map[int]git.ConflictChoice
+	choiceCountSig   *ui.Signal[int]
 	err              error
 	binary, tooLarge bool
 }
@@ -112,7 +106,7 @@ func gitConflictPath(root, path string) (string, error) {
 }
 
 func readGitConflict(root, path string) *gitConflictState {
-	cs := &gitConflictState{choices: map[int]git.ConflictChoice{}}
+	cs := &gitConflictState{choices: map[int]git.ConflictChoice{}, choiceCountSig: ui.NewSignal(0)}
 	full, err := gitConflictPath(root, path)
 	if err != nil {
 		cs.err = err
@@ -168,7 +162,7 @@ func gitConflictLabels(ps *gitPaneState) (string, string) {
 	return ours, theirs
 }
 
-func renderGitConflict(c *ui.Context, s *chatState, ps *gitPaneState, st *gitDiffViewState, client gitDiffClient, key gitDiffKey, result *gitDiffResult, disabled bool, width float32, onBack func()) {
+func renderGitConflict(s *chatState, ps *gitPaneState, st *gitDiffViewState, client gitDiffClient, key gitDiffKey, result *gitDiffResult, disabled bool, width float32, onBack func()) {
 	cs := (*gitConflictState)(nil)
 	if result != nil {
 		cs = result.conflict
@@ -177,11 +171,11 @@ func renderGitConflict(c *ui.Context, s *chatState, ps *gitPaneState, st *gitDif
 	st.mu.Lock()
 	pendingAction := st.pendingAction
 	st.mu.Unlock()
-	ui.Row(c.Key("git-conflict-toolbar")).FillWidth().Height(diffHeaderHeight).Gap(Space2).AlignItems(ui.Center).Padding(0, Space3).Children(func() {
+	ui.Row().Key("git-conflict-toolbar").Style(style.Width(style.Fill), style.Height(diffHeaderHeight), style.Gap(Space2), style.Align(style.Center), style.Padding(0, Space3)).Children(func() {
 		if onBack != nil {
-			IconButton(c, IconButtonProps{Key: "git-conflict-back", Icon: IconArrowLeft(), Label: locale.T("gitBack"), Variant: ButtonGhost, Size: ControlSM, OnClick: onBack})
+			IconButton(IconButtonProps{Key: "git-conflict-back", Icon: IconArrowLeft(), Label: locale.T("gitBack"), Variant: ButtonGhost, Size: ControlSM, OnClick: onBack})
 		}
-		gitDiffPath(c, key.path, width)
+		gitDiffPath(key.path, width)
 		ready := gitConflictReady(cs)
 		busy := gitPaneAgentBusy(s, key.threadID)
 		tip := ""
@@ -198,70 +192,83 @@ func renderGitConflict(c *ui.Context, s *chatState, ps *gitPaneState, st *gitDif
 		if busy {
 			tip = locale.T("gitAgentBusy")
 		}
-		Button(c, ButtonOpts{Text: locale.T("gitConflictSaveResolved"), Loading: pendingAction == "save", Size: ControlSM, Disabled: disabled || !ready || busy, Tooltip: tip, OnClick: func() { saveGitConflict(s, ps, st, client, key, cs) }})
+		Button(ButtonOpts{Text: locale.T("gitConflictSaveResolved"), Loading: func() bool { return pendingAction == "save" }, Size: ControlSM, Disabled: func() bool {
+			if cs != nil && cs.choiceCountSig != nil {
+				cs.choiceCountSig.Get()
+			}
+			return disabled || !gitConflictReady(cs) || busy
+		}, Tooltip: tip, OnClick: func() { saveGitConflict(s, ps, st, client, key, cs) }})
 		menuState := cs
 		if menuState == nil {
 			menuState = &gitConflictState{}
 		}
-		renderGitDiffMenu(c, s, ps, st, client, key, menuState, disabled)
+		renderGitDiffMenu(s, ps, st, client, key, menuState, disabled)
 	})
 	if cs == nil {
-		renderGitConflictConfirm(c, s, ps, st, client, key, disabled)
 		return
 	}
 	if cs.err != nil {
-		renderGitPaneEmpty(c, locale.T("gitConflictReadFailed"), IconFile())
-		renderGitConflictConfirm(c, s, ps, st, client, key, disabled)
+		renderGitPaneEmpty(locale.T("gitConflictReadFailed"), IconFile())
 		return
 	}
 	if cs.binary {
-		renderGitPaneEmpty(c, locale.T("gitBinaryFile"), IconFile())
-		renderGitConflictConfirm(c, s, ps, st, client, key, disabled)
+		renderGitPaneEmpty(locale.T("gitBinaryFile"), IconFile())
 		return
 	}
 	if cs.tooLarge {
-		renderGitPaneEmpty(c, locale.T("gitFileTooLarge"), IconFile())
-		renderGitConflictConfirm(c, s, ps, st, client, key, disabled)
+		renderGitPaneEmpty(locale.T("gitFileTooLarge"), IconFile())
 		return
 	}
 	// 冲突需要在首行之前插入工具条；DiffAnnotation 只支持行后插入，因此使用等宽文本列表。
 	cs.ensureRows()
-	st.conflictList.Key = func(i int) any {
-		row := cs.rows[i]
-		if row.isRegionBar {
-			return gitConflictRowKey{key: key, bar: true, index: row.regionIdx}
-		}
-		return gitConflictRowKey{key: key, index: i}
+	items := make([]gitConflictListItem, len(cs.rows))
+	for i, row := range cs.rows {
+		items[i] = gitConflictListItem{index: i, row: row}
 	}
-	ui.List(c.Key("git-conflict-content"), &st.conflictList, len(cs.rows), func(i int) {
-		row := cs.rows[i]
+	ui.List(items, func(item gitConflictListItem) gitConflictRowKey {
+		if item.row.isRegionBar {
+			return gitConflictRowKey{key: key, bar: true, index: item.row.regionIdx}
+		}
+		return gitConflictRowKey{key: key, index: item.index}
+	}, func(item gitConflictListItem, _ ui.ListRow) {
+		row := item.row
 		if row.isRegionBar {
 			regionIdx := row.regionIdx
-			ui.Row(c.Key(fmt.Sprintf("git-conflict-region-%d", regionIdx))).FillWidth().Height(gitGroupHeaderHeight).Gap(Space1).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, locale.T("gitConflictRegionIndex", "current", regionIdx+1, "total", len(cs.regions))).FontSize(uiFont(TypeFootnote))
+			ui.Row().Key(fmt.Sprintf("git-conflict-region-%d", regionIdx)).Style(style.Width(style.Fill), style.Height(gitGroupHeaderHeight), style.Gap(Space1), style.Align(style.Center)).Children(func() {
+				ui.Text(locale.T("gitConflictRegionIndex", "current", regionIdx+1, "total", len(cs.regions))).Style(style.FontSize(uiFontBind(TypeFootnote)))
 				for _, choice := range []struct {
 					value git.ConflictChoice
 					label string
 				}{{git.ConflictOurs, locale.T("gitConflictKeepSide", "side", ours)}, {git.ConflictTheirs, locale.T("gitConflictKeepSide", "side", theirs)}, {git.ConflictBoth, locale.T("gitConflictKeepBoth")}} {
-					b := Button(c, ButtonOpts{Key: fmt.Sprintf("choice-%d-%s", regionIdx, choice.value), Text: choice.label, Label: locale.T("gitConflictRegionChoiceLabel", "index", regionIdx+1, "choice", choice.label), Size: ControlSM, Variant: ButtonGhost, Disabled: disabled, OnClick: func() {
-						if cs.choices == nil {
-							cs.choices = map[int]git.ConflictChoice{}
-						}
-						cs.choices[regionIdx] = choice.value
-						if s != nil {
-							s.invalidate()
-						}
-					}}).Selected(cs.choices[regionIdx] == choice.value)
-					if cs.choices[regionIdx] == choice.value {
-						b.Background(ThemeSelected(c))
-					}
+					renderButton(ButtonOpts{
+						Key:      fmt.Sprintf("choice-%d-%s", regionIdx, choice.value),
+						Text:     choice.label,
+						Label:    locale.T("gitConflictRegionChoiceLabel", "index", regionIdx+1, "choice", choice.label),
+						Size:     ControlSM,
+						Variant:  ButtonGhost,
+						Disabled: func() bool { return disabled },
+						OnClick: func() {
+							if cs.choices == nil {
+								cs.choices = map[int]git.ConflictChoice{}
+							}
+							cs.choices[regionIdx] = choice.value
+							if cs.choiceCountSig == nil {
+								cs.choiceCountSig = ui.NewSignal(len(cs.choices))
+							} else {
+								cs.choiceCountSig.Set(len(cs.choices))
+							}
+							if s != nil {
+								invalidateGitPaneArea(s, "diff")
+							}
+						},
+					}, false, func() bool { return cs.choices[regionIdx] == choice.value })
 				}
 			})
 			return
 		}
-		ui.Text(c, row.text).Font("monospace").FontSize(uiFont(TypeCode)).MinHeight(ControlXS).SingleLine().Selectable()
-	}).Grow(1).FillWidth().MinHeight(0)
-	renderGitConflictConfirm(c, s, ps, st, client, key, disabled)
+		ui.Text(row.text).Style(style.Font("monospace"), style.FontSize(uiFontBind(TypeCode)), style.MinHeight(ControlXS), style.SingleLine(true)).Selectable()
+	}).Key("git-conflict-content").
+		Style(style.Grow(1), style.Width(style.Fill), style.MinHeight(0))
 }
 
 func saveGitConflict(s *chatState, ps *gitPaneState, st *gitDiffViewState, client gitDiffClient, key gitDiffKey, cs *gitConflictState) {
@@ -296,7 +303,7 @@ func gitConflictPaths(ps *gitPaneState) []string {
 	return paths
 }
 
-func renderGitConflictMenu(c *ui.Context, s *chatState, ps *gitPaneState, st *gitDiffViewState, client gitDiffClient, key gitDiffKey, cs *gitConflictState, disabled bool) {
+func renderGitConflictMenu(s *chatState, ps *gitPaneState, st *gitDiffViewState, client gitDiffClient, key gitDiffKey, cs *gitConflictState, disabled bool) {
 	ours, theirs := gitConflictLabels(ps)
 	busy := gitPaneAgentBusy(s, key.threadID)
 	tip := ""
@@ -307,44 +314,36 @@ func renderGitConflictMenu(c *ui.Context, s *chatState, ps *gitPaneState, st *gi
 	st.mu.Lock()
 	pendingAction := st.pendingAction
 	st.mu.Unlock()
-	slot := gitConflictConfirmFor(st)
 	for _, side := range []struct {
 		ours  bool
 		label string
 	}{{true, ours}, {false, theirs}} {
 		action := fmt.Sprintf("file-%t", side.ours)
-		Button(c, ButtonOpts{Text: locale.T("gitConflictFileUseSide", "side", side.label), Loading: pendingAction == action, Variant: ButtonGhost, Disabled: disabled || busy, Tooltip: tip, OnClick: func() {
-			slot.mu.Lock()
-			slot.pending = &gitConflictConfirm{
+		Button(ButtonOpts{Text: locale.T("gitConflictFileUseSide", "side", side.label), Loading: func() bool { return pendingAction == action }, Variant: ButtonGhost, Disabled: func() bool { return disabled || busy }, Tooltip: tip, OnClick: func() {
+			st.menuOpen.Set(false)
+			st.confirmConflictSig.Set(&gitConflictConfirm{
 				key:   key,
-				all:   false,
 				ours:  side.ours,
 				label: side.label,
 				paths: []string{key.path},
-			}
-			slot.mu.Unlock()
-			st.menuOpen = false
-			s.invalidate()
+			})
 		}})
 		if len(paths) > 1 {
 			action := fmt.Sprintf("all-%t", side.ours)
-			Button(c, ButtonOpts{Text: locale.T("gitConflictAllUseSide", "side", side.label), Loading: pendingAction == action, Variant: ButtonGhost, Disabled: disabled || busy, Tooltip: tip, OnClick: func() {
-				slot.mu.Lock()
-				slot.pending = &gitConflictConfirm{
+			Button(ButtonOpts{Text: locale.T("gitConflictAllUseSide", "side", side.label), Loading: func() bool { return pendingAction == action }, Variant: ButtonGhost, Disabled: func() bool { return disabled || busy }, Tooltip: tip, OnClick: func() {
+				st.menuOpen.Set(false)
+				st.confirmConflictSig.Set(&gitConflictConfirm{
 					key:   key,
 					all:   true,
 					ours:  side.ours,
 					label: side.label,
 					paths: append([]string(nil), paths...),
-				}
-				slot.mu.Unlock()
-				st.menuOpen = false
-				s.invalidate()
+				})
 			}})
 		}
 	}
-	Button(c, ButtonOpts{Text: locale.T("gitResolveWithAI"), Variant: ButtonGhost, Disabled: disabled || cs.err != nil || cs.binary || cs.tooLarge, OnClick: func() {
-		st.menuOpen = false
+	Button(ButtonOpts{Text: locale.T("gitResolveWithAI"), Variant: ButtonGhost, Disabled: func() bool { return disabled || cs.err != nil || cs.binary || cs.tooLarge }, OnClick: func() {
+		st.menuOpen.Set(false)
 		s.mu.Lock()
 		selected := s.selectedThreadID == key.threadID
 		s.mu.Unlock()
@@ -362,71 +361,63 @@ func renderGitConflictMenu(c *ui.Context, s *chatState, ps *gitPaneState, st *gi
 	}})
 }
 
-func renderGitConflictConfirm(c *ui.Context, s *chatState, ps *gitPaneState, st *gitDiffViewState, client gitDiffClient, key gitDiffKey, disabled bool) {
-	slot := gitConflictConfirmFor(st)
-	slot.mu.Lock()
-	pending := slot.pending
-	if pending != nil && pending.key != key {
-		slot.pending = nil
-		pending = nil
-	}
-	slot.mu.Unlock()
-	if pending == nil {
-		RenderConfirmDialog(c, ConfirmDialog{Key: "git-conflict-resolve-confirm", Open: false})
-		return
-	}
-	clear := func() {
-		slot.mu.Lock()
-		slot.pending = nil
-		slot.mu.Unlock()
-		s.invalidate()
-	}
-	busy := gitPaneAgentBusy(s, key.threadID)
-	tip := ""
-	if busy {
-		tip = locale.T("gitAgentBusy")
-	}
-	title := locale.T("gitConflictOverwriteFileTitle", "side", pending.label)
-	body := locale.T("gitConflictOverwriteFileBody", "side", pending.label, "path", key.path)
-	confirmLabel := locale.T("gitConflictOverwriteFileConfirm")
-	action := fmt.Sprintf("file-%t", pending.ours)
-	if pending.all {
-		title = locale.T("gitConflictOverwriteAllTitle", "count", len(pending.paths), "side", pending.label)
-		body = locale.T("gitConflictOverwriteAllBody", "side", pending.label, "count", len(pending.paths))
-		confirmLabel = locale.T("gitConflictOverwriteAllConfirm")
-		action = fmt.Sprintf("all-%t", pending.ours)
-	}
-	paths := append([]string(nil), pending.paths...)
-	ours := pending.ours
-	all := pending.all
-	RenderConfirmDialog(c, ConfirmDialog{
-		Key:             "git-conflict-resolve-confirm",
-		Open:            true,
-		Tone:            ConfirmDanger,
-		Title:           title,
-		Body:            body,
-		ConfirmLabel:    confirmLabel,
-		CancelLabel:     locale.T("commonCancel"),
-		CancelAutoFocus: true,
-		ConfirmDisabled: disabled || busy,
-		ConfirmTooltip:  tip,
-		OnConfirm: func() {
-			clear()
-			runGitDiffWrite(s, ps, st, key, true, action, func(ctx context.Context) (*git.Snapshot, error) {
-				if all {
-					for _, path := range paths {
-						if err := client.GitResolveFileSide(ctx, key.threadID, path, ours); err != nil {
-							return nil, err
+func renderGitConflictConfirm(s *chatState, ps *gitPaneState, st *gitDiffViewState, client gitDiffClient, key gitDiffKey, disabled *ui.Signal[bool]) {
+	ui.DynamicOn(st.confirmConflictSig.Get, func(pending *gitConflictConfirm) {
+		if pending == nil || pending.key != key {
+			return
+		}
+		openSig := ui.NewSignal(true)
+		clear := func() {
+			openSig.Set(false)
+			st.confirmConflictSig.Set(nil)
+		}
+		busy := gitPaneAgentBusy(s, key.threadID)
+		tip := ""
+		if busy {
+			tip = locale.T("gitAgentBusy")
+		}
+		title := locale.T("gitConflictOverwriteFileTitle", "side", pending.label)
+		body := locale.T("gitConflictOverwriteFileBody", "side", pending.label, "path", key.path)
+		confirmLabel := locale.T("gitConflictOverwriteFileConfirm")
+		action := fmt.Sprintf("file-%t", pending.ours)
+		if pending.all {
+			title = locale.T("gitConflictOverwriteAllTitle", "count", len(pending.paths), "side", pending.label)
+			body = locale.T("gitConflictOverwriteAllBody", "side", pending.label, "count", len(pending.paths))
+			confirmLabel = locale.T("gitConflictOverwriteAllConfirm")
+			action = fmt.Sprintf("all-%t", pending.ours)
+		}
+		paths := append([]string(nil), pending.paths...)
+		ours := pending.ours
+		all := pending.all
+		RenderConfirmDialog(ConfirmDialog{
+			Key:             "git-conflict-resolve-confirm",
+			Open:            openSig,
+			Tone:            ConfirmDanger,
+			Title:           title,
+			Body:            body,
+			ConfirmLabel:    confirmLabel,
+			CancelLabel:     locale.T("commonCancel"),
+			CancelAutoFocus: true,
+			ConfirmDisabled: disabled.Peek() || busy,
+			ConfirmTooltip:  tip,
+			OnConfirm: func() {
+				clear()
+				runGitDiffWrite(s, ps, st, key, true, action, func(ctx context.Context) (*git.Snapshot, error) {
+					if all {
+						for _, path := range paths {
+							if err := client.GitResolveFileSide(ctx, key.threadID, path, ours); err != nil {
+								return nil, err
+							}
 						}
+						return nil, client.GitMarkResolved(ctx, key.threadID, paths)
 					}
-					return nil, client.GitMarkResolved(ctx, key.threadID, paths)
-				}
-				if err := client.GitResolveFileSide(ctx, key.threadID, key.path, ours); err != nil {
-					return nil, err
-				}
-				return nil, client.GitMarkResolved(ctx, key.threadID, []string{key.path})
-			}, "")
-		},
-		OnCancel: clear,
+					if err := client.GitResolveFileSide(ctx, key.threadID, key.path, ours); err != nil {
+						return nil, err
+					}
+					return nil, client.GitMarkResolved(ctx, key.threadID, []string{key.path})
+				}, "")
+			},
+			OnCancel: clear,
+		})
 	})
 }

@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"slices"
 	"sort"
-	"sync"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mcode/internal/harness"
@@ -20,22 +20,20 @@ const (
 	sessionStatsMaxWidth float32 = 330
 )
 
-// sessionStatsOpens 记录各窗口「会话统计」浮层的开合状态，key 为窗口的 chatState。
-// 与 threadChangeStatsStates 一样用包级 map，避免为一次性视图状态改动 chatState 字段表；
-// 只在 UI 线程读写。
-var (
-	sessionStatsMu    sync.Mutex
-	sessionStatsOpens = make(map[*chatState]bool)
-)
-
-// sessionStatsOpen 读取指定窗口的会话统计浮层是否打开。
-func sessionStatsOpen(s *chatState) bool {
-	if s == nil {
-		return false
+func sessionStatsOpenSignal(s *chatState) *ui.Signal[bool] {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	pub := &s.sessionStatsOpenPub
+	if pub.sig == nil {
+		*pub = newComparableSnapPub(s.sessionStatsIsOpen)
 	}
-	sessionStatsMu.Lock()
-	defer sessionStatsMu.Unlock()
-	return sessionStatsOpens[s]
+	return pub.sig
+}
+
+func sessionStatsOpen(s *chatState) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.sessionStatsIsOpen
 }
 
 // setSessionStatsOpen 写入指定窗口的会话统计浮层开合状态。
@@ -43,13 +41,19 @@ func setSessionStatsOpen(s *chatState, open bool) {
 	if s == nil {
 		return
 	}
-	sessionStatsMu.Lock()
-	defer sessionStatsMu.Unlock()
-	if !open {
-		delete(sessionStatsOpens, s)
+	s.mu.Lock()
+	if s.sessionStatsIsOpen == open {
+		s.mu.Unlock()
 		return
 	}
-	sessionStatsOpens[s] = true
+	s.sessionStatsIsOpen = open
+	pub := &s.sessionStatsOpenPub
+	hasSignal := pub.sig != nil
+	seq := pub.nextLocked()
+	s.mu.Unlock()
+	if hasSignal {
+		pub.post(s, seq, open)
+	}
 }
 
 // sessionStatsRowInComposer 判断「会话统计」按钮是否由输入框上方的改动行承载：
@@ -72,51 +76,52 @@ func sessionStatsRowInComposer(s *chatState, threadID string) bool {
 
 // renderSessionStatsButton 渲染底部紧凑的「会话统计」文字按钮，点击展开完整会话统计浮层；
 // 浮层由 appFlyoutPopover 承载。
-func renderSessionStatsButton(c *ui.Context, s *chatState, threadID, key string) {
-	renderSessionStatsButtonFloating(c, s, threadID, key, false)
+func renderSessionStatsButton(s *chatState, threadID, key string) {
+	renderSessionStatsButtonFloating(s, threadID, key, false)
 }
 
-func renderSessionStatsButtonFloating(c *ui.Context, s *chatState, threadID, key string, floating bool) {
-	open := sessionStatsOpen(s)
-	btn := ui.ButtonBase(c.Key(key+"-stats-btn")).
+func renderSessionStatsButtonFloating(s *chatState, threadID, key string, floating bool) {
+	c := ui.Current()
+	openSig := sessionStatsOpenSignal(s)
+	bgAttr := composerHoverBgBind(openSig.Get)
+	if floating {
+		bgAttr = style.Of(
+			style.Background(func() style.Color {
+				surf := ThemeSurface()
+				if openSig.Get() {
+					return buttonOverlay(surf, ThemeHover())
+				}
+				return surf
+			}),
+			style.Hover(style.Background(style.Palette.SurfaceHover)),
+		)
+	}
+	btn := ui.ButtonBase().Key(key+"-stats-btn").
 		Label(locale.T("tlStatsTitle")).
 		Tooltip(locale.T("tlStatsTooltip")).
-		Height(ControlSM).
-		Radius(RadiusLG).
-		Padding(Space0, Space3).
+		Style(style.Height(ControlSM), style.Radius(RadiusLG), style.Padding(Space0, Space3), composerPressStyle(true), bgAttr).
 		OnClick(func() {
 			setSessionStatsOpen(s, !sessionStatsOpen(s))
 		})
-	{
-		scale := motionPressScale(c, btn, "button-press-scale", btn.Pressed())
-		btn.Scale(scale, scale)
-	}
-	composerFloatingTabBg(c, btn, btn.Hovered() || open, floating)
 	btn.Children(func() {
-		ui.Row(c.Key(key + "-stats-btn-content")).
-			Gap(Space1).
-			AlignItems(ui.Center).
+		ui.Row().Key(key+"-stats-btn-content").
+			Style(style.Gap(Space1), style.Align(style.Center)).
 			Children(func() {
-				ui.Icon(c, IconLayoutDashboard()).Size(inlineIconSize, inlineIconSize).TextColor(ThemeSecondaryText(c))
-				ui.Text(c, locale.T("tlStatsTitle")).
-					FontSize(scaledFont(TypeCaption)).
-					TextColor(ThemeSecondaryText(c))
+				ui.Icon(IconLayoutDashboard()).Style(style.Width(inlineIconSize), style.Height(inlineIconSize), style.TextColor(style.Palette.TextMuted))
+				ui.Text(locale.T("tlStatsTitle")).
+					Style(style.FontSize(scaledFontBind(TypeCaption)), style.TextColor(style.Palette.TextMuted))
 			})
 	})
 
-	// 局部开关在点外部或 Esc 时写回 false，再据此清空全局状态，
-	// 避免按钮的取反与面板的关闭相互抵消。
-	panelOpen := open
-	background := ThemeSurfacePopover(c)
-	native := flyoutHostWindow(c.Services()) != nil
-	appFlyoutPopover(c, key+"-stats-popover", btn, &panelOpen, func() {
+	background := style.Palette.Inverse
+	native := isAppFlyoutServices(c)
+	appFlyoutPopover(key+"-stats-popover", btn, openSig, func() {
 		setSessionStatsOpen(s, false)
-	}, appFlyoutProps{Width: int(sessionStatsMaxWidth), Background: &background}, func(c *ui.Context) {
-		renderSessionStatsPopover(c, s, threadID, key, native)
+	}, appFlyoutProps{Width: int(sessionStatsMaxWidth), Background: &background}, func() {
+		ui.Show(openSig.Get, func() {
+			renderSessionStatsPopover(s, threadID, key, native)
+		})
 	})
-	if open && !panelOpen {
-		setSessionStatsOpen(s, false)
-	}
 }
 
 // sessionStatsSummary 是会话统计浮层展示的一组数字，全部由已持久化的用量与消息推导。
@@ -509,14 +514,31 @@ func formatLiveStatsDuration(d time.Duration) string {
 
 // renderSessionStatsPopover 渲染会话统计浮层内容：Token、活动、常用工具、时间、改动、
 // 子代理与费用分组，没有数据的分组整组跳过。
-func renderSessionStatsPopover(c *ui.Context, s *chatState, threadID, key string, native bool) {
-	st := collectSessionStats(s, threadID, c.Now())
-	// 主回合仍在执行时每秒重渲染读秒；起点 0 秒也要安排下一帧。
-	// 浮层关闭后内容不再渲染，终态不再续帧；读秒与 ReduceMotion 无关。
-	if st.liveRunning {
-		afterNextSecond(c)
-	}
+func renderSessionStatsPopover(s *chatState, threadID, key string, native bool) {
+	c := ui.Current()
+	tick := ui.NewSignal(uint64(0))
+	ui.Dynamic(func() {
+		tick.Get()
+		if s != nil {
+			s.selectionSignal().Get()
+			s.timelineSignal().Get()
+			s.catalogSignal().Get()
+			s.composerAuxSignal().Get()
+			swarmStateSignal(s).Get()
+		}
+		now := c.Now()
+		st := collectSessionStats(s, threadID, now)
+		if st.liveRunning {
+			cancel := c.After(time.Second-time.Duration(now.UnixNano()%int64(time.Second)), func() {
+				tick.Set(tick.Peek() + 1)
+			})
+			ui.OnCleanup(cancel)
+		}
+		renderSessionStatsCard(st, key, native)
+	})
+}
 
+func renderSessionStatsCard(st sessionStatsSummary, key string, native bool) {
 	var tokenRows, activityRows, toolRows, timeRows, changeRows, beeRows [][2]string
 	total := st.usage.Total
 	if total.Input > 0 || total.Output > 0 || total.Cached > 0 {
@@ -580,25 +602,20 @@ func renderSessionStatsPopover(c *ui.Context, s *chatState, threadID, key string
 		}
 	}
 
-	card := ui.Column(c.Key(key+"-stats-card")).
-		Gap(Space2).
-		Padding(Space4, Space4).
-		MinWidth(sessionStatsMinWidth).
-		MaxWidth(sessionStatsMaxWidth)
+	card := ui.Column().Key(key+"-stats-card").
+		Style(style.Gap(Space2), style.Padding(Space4, Space4), style.MinWidth(sessionStatsMinWidth), style.MaxWidth(sessionStatsMaxWidth))
 	if !native {
-		card = popoverCard(c, card)
+		card = popoverCard(card)
 	}
 	card.Children(func() {
-		ui.Text(c, locale.T("tlStatsTitle")).
-			FontSize(scaledFont(TypeFootnote)).
-			Bold().
-			TextColor(ThemePrimaryText(c))
-		sessionStatsGroup(c, key+"-token", "Token", tokenRows)
-		sessionStatsGroup(c, key+"-activity", locale.T("tlStatsGroupActivity"), activityRows)
-		sessionStatsGroup(c, key+"-tools", locale.T("tlStatsGroupTopTools"), toolRows)
-		sessionStatsGroup(c, key+"-time", locale.T("tlStatsGroupTime"), timeRows)
-		sessionStatsGroup(c, key+"-change", locale.T("tlStatsGroupChanges"), changeRows)
-		sessionStatsGroup(c, key+"-bees", locale.T("tlStatsGroupBees"), beeRows)
+		ui.Text(locale.T("tlStatsTitle")).
+			Style(style.FontSize(scaledFontBind(TypeFootnote)), style.FontWeight(style.Bold), style.TextColor(style.Palette.Text))
+		sessionStatsGroup(key+"-token", "Token", tokenRows)
+		sessionStatsGroup(key+"-activity", locale.T("tlStatsGroupActivity"), activityRows)
+		sessionStatsGroup(key+"-tools", locale.T("tlStatsGroupTopTools"), toolRows)
+		sessionStatsGroup(key+"-time", locale.T("tlStatsGroupTime"), timeRows)
+		sessionStatsGroup(key+"-change", locale.T("tlStatsGroupChanges"), changeRows)
+		sessionStatsGroup(key+"-bees", locale.T("tlStatsGroupBees"), beeRows)
 		if st.hasCost {
 			label := locale.T("tlStatsEstCost")
 			value := fmt.Sprintf("≈ $%.2f", st.costUSD)
@@ -609,47 +626,38 @@ func renderSessionStatsPopover(c *ui.Context, s *chatState, threadID, key string
 				}
 				value = fmt.Sprintf("$%.2f", st.costUSD)
 			}
-			sessionStatsGroup(c, key+"-cost", "", [][2]string{{label, value}})
+			sessionStatsGroup(key+"-cost", "", [][2]string{{label, value}})
 		}
 		if len(tokenRows)+len(activityRows)+len(toolRows)+len(timeRows)+len(changeRows)+len(beeRows) == 0 {
-			ui.Text(c, locale.T("tlStatsEmpty")).
-				FontSize(scaledFont(TypeCaption)).
-				TextColor(ThemeSecondaryText(c))
+			ui.Text(locale.T("tlStatsEmpty")).
+				Style(style.FontSize(scaledFontBind(TypeCaption)), style.TextColor(style.Palette.TextMuted))
 		}
 	})
 }
 
 // sessionStatsGroup 渲染一个统计分组：小号加粗标题加一条细分隔线，下面是「标签 …… 数值」行。
 // rows 为空时整组不渲染。
-func sessionStatsGroup(c *ui.Context, key, title string, rows [][2]string) {
+func sessionStatsGroup(key, title string, rows [][2]string) {
 	if len(rows) == 0 {
 		return
 	}
 	if title != "" {
-		ui.Row(c.Key(key + "-header")).Gap(Space2).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, title).
-				FontSize(scaledFont(TypeCaption)).
-				Bold().
-				TextColor(ThemeSecondaryText(c))
-			ui.Box(c.Key(key + "-header-line")).Height(Hairline).Grow(1).Background(ThemeDivider(c))
+		ui.Row().Key(key+"-header").Style(style.Gap(Space2), style.Align(style.Center)).Children(func() {
+			ui.Text(title).
+				Style(style.FontSize(scaledFontBind(TypeCaption)), style.FontWeight(style.Bold), style.TextColor(style.Palette.TextMuted))
+			ui.Box().Key(key+"-header-line").Style(style.Height(Hairline), style.Grow(1), style.Background(style.Palette.BorderStrong))
 		})
 	} else {
-		ui.Box(c.Key(key + "-divider")).Height(Hairline).FillWidth().Background(ThemeDivider(c))
+		ui.Box().Key(key+"-divider").Style(style.Height(Hairline), style.Width(style.Fill), style.Background(style.Palette.BorderStrong))
 	}
 	for i, r := range rows {
-		ui.Row(c.Key(fmt.Sprintf("%s-row-%d", key, i))).
-			FillWidth().
-			Justify(ui.SpaceBetween).
-			AlignItems(ui.Center).
-			Gap(Space5).
+		ui.Row().Key(fmt.Sprintf("%s-row-%d", key, i)).
+			Style(style.Width(style.Fill), style.Justify(style.SpaceBetween), style.Align(style.Center), style.Gap(Space5)).
 			Children(func() {
-				ui.Text(c, r[0]).
-					FontSize(scaledFont(TypeCaption)).
-					TextColor(ThemeSecondaryText(c))
-				ui.Text(c, r[1]).
-					FontSize(scaledFont(TypeCaption)).
-					FontWeight(500).
-					TextColor(ThemePrimaryText(c)).
+				ui.Text(r[0]).
+					Style(style.FontSize(scaledFontBind(TypeCaption)), style.TextColor(style.Palette.TextMuted))
+				ui.Text(r[1]).
+					Style(style.FontSize(scaledFontBind(TypeCaption)), style.FontWeight(500), style.TextColor(style.Palette.Text)).
 					Selectable()
 			})
 	}

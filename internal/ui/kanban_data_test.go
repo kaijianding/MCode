@@ -104,9 +104,9 @@ func TestKanbanGoalActionsBusyDisableButtons(t *testing.T) {
 			if got := kanbanGoalBusy(ks, "g"); got != tc.name {
 				t.Fatalf("busy = %q", got)
 			}
-			tt := ui.NewTester(func(c *ui.Context) { renderGoalDetailContent(c, s, ks) }, 840, 520)
+			tt := ui.NewTester(func() { renderGoalDetailContent(s, ks) }, 840, 520)
 			tt.Frame()
-			if node, ok := tt.Access(tc.label); !ok || !node.Disabled {
+			if node, ok := tt.AccessNamed(tc.label); !ok || !node.Disabled {
 				t.Fatalf("%s 未禁用: %+v", tc.label, node)
 			}
 			reply <- errors.New("failed")

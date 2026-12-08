@@ -3,6 +3,7 @@ package mcodeui
 
 import (
 	"fmt"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/config"
 	"mcode/internal/locale"
@@ -13,6 +14,8 @@ import (
 	"strings"
 	"time"
 )
+
+const timelineToolGroupIconSize float32 = 11
 
 // toolNameKey 规整工具名：小写、去掉 MCP 前缀与命名空间、去掉 _ 与 -，用于归类。
 func toolNameKey(name string) string {
@@ -463,15 +466,14 @@ func toolGroupHeaderTooltip(summary string, at time.Time) string {
 // 后面紧跟展开箭头，整行可点击展开或收起。展开后的节拍由列表虚拟化为独立行（renderToolBeatItem）。
 // liveID 命中组内消息，或这个组就是运行中会话末尾的活动段时，摘要前显示运行中的点阵图标，
 // 摘要带「工作中 · 」前缀、耗时每秒刷新，折叠态还会在组头下方列出最近几条工具行的只读预览。
-func renderToolGroupItem(c *ui.Context, s *chatState, tools []Message, groupID string, liveID string, defaultOpen bool) ui.Element {
+func renderToolGroupItem(s *chatState, tools []Message, groupID string, liveID string, defaultOpen bool) ui.Element {
 	// 展开状态与 buildTimelineItems 的判定保持一致：用户显式设置过就以设置为准，
 	// 否则用默认值（所有组默认折叠，运行中的组靠组头实时耗时与折叠预览显示进度）。
-	s.mu.Lock()
-	explicitOpen, hasExplicit := s.expandedTool[groupID]
-	s.mu.Unlock()
-	open := defaultOpen
-	if hasExplicit {
-		open = explicitOpen
+	open := func() bool {
+		_ = s.timelineExpandedRevSignal().Get()
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return toolGroupOpen(s.expandedTool, groupID, defaultOpen)
 	}
 
 	// 关闭“显示思考过程”时，摘要不能再统计思考次数
@@ -485,73 +487,101 @@ func renderToolGroupItem(c *ui.Context, s *chatState, tools []Message, groupID s
 		}
 		summaryTools = filtered
 	}
-	btnLabel := locale.T("tlExpand")
-	angle := float32(0)
-	if open {
-		btnLabel = locale.T("tlCollapse")
-		angle = 90
+	btnLabel := func() string {
+		if open() {
+			return locale.T("tlCollapse")
+		}
+		return locale.T("tlExpand")
 	}
 	running := toolGroupLive(s, tools, liveID)
 	headerText := toolGroupCategoryNames(countToolGroupCategories(summaryTools))
 	groupAt := toolGroupStartTime(tools)
 
-	return ui.Column(c.Key("msg-group-" + groupID)).FillWidth().MaxWidth(timelineContentMaxWidth(s)).Children(func() {
-		header := ui.Row(c.Key("group-header-"+groupID)).
-			Gap(Space2).
-			AlignItems(ui.Center).
-			Padding(Space0, Space2).
-			Radius(RadiusSM).
-			MinHeight(24).
-			Cursor(ui.CursorPointer).
+	return ui.Column().Key("msg-group-"+groupID).Style(style.Width(style.Fill), style.MaxWidth(timelineContentMaxWidth(s))).Children(func() {
+		header := ui.Row().Key("group-header-"+groupID).
+			Group().
+			Style(
+				style.Gap(Space2),
+				style.Align(style.Center),
+				style.Padding(Space0, Space2),
+				style.Radius(RadiusSM),
+				style.MinHeight(24),
+				style.Cursor(style.CursorPointer),
+				style.Background(style.Transparent),
+				style.Hover(style.Background(style.Palette.Text.Alpha(0.08*0.35))),
+			).
 			Focusable().
 			Role(ui.RoleButton).
 			Label(btnLabel).
 			Tooltip(toolGroupHeaderTooltip(headerText, groupAt)).
 			OnClick(func() {
-				s.setToolGroupOpen(groupID, !open)
+				s.setToolGroupOpen(groupID, !ui.Untrack(open))
 			})
-		focusRing(c, header)
-		// hover 时摘要变为主色，只铺一层很淡的底，避免组头看起来像一个按钮
-		hovered := header.Hovered()
-		textColor := ThemeSecondaryText(c)
-		if hovered {
-			header.Background(ThemeHover(c).Alpha(0.35))
-			textColor = ThemePrimaryText(c)
-		}
+		focusRing(header)
+
+		iconAnim := motionAnimateTo(func() float32 {
+			if open() {
+				return 90
+			}
+			return 0
+		}, motionFast, motionEaseStandard)
+		revealAnim := motionAnimateTo(func() float32 {
+			if open() {
+				return 1
+			}
+			return 0
+		}, motionFast, motionEaseStandard)
+
 		header.Children(func() {
 			if running {
 				// running 成立即保证组内至少有一条消息，首条消息 ID 在同一视图内唯一。
-				renderRunningGlyph(c, "tool-group-run-"+tools[0].ID, 12, ThemeSecondaryText(c))
-				// 实时耗时每秒走一格，请求下一秒再重绘一行
-				afterNextSecond(c)
+				renderRunningGlyph("tool-group-run-"+tools[0].ID, 12, style.Palette.TextMuted)
 			}
 			// 摘要已带上“工作中 · / 用时 Xs · ”前缀，耗时不再单独显示一次
-			ui.Text(c, headerText).FontSize(scaledFont(TypeBody)).TextColor(textColor)
-			icon := ui.Icon(c, IconChevronRight()).Size(11, 11).TextColor(textColor)
-			if reduceMotion(c) {
-				icon.Jump("tool-group-arrow", angle)
-				icon.Rotate(angle)
-			} else {
-				icon.Rotate(icon.AnimateTo("tool-group-arrow", angle, springSnappy))
-			}
+			ui.Text(headerText).Style(
+				style.FontSize(scaledFontBind(TypeBody)),
+				style.TextColor(style.Palette.TextMuted),
+				style.GroupHover(style.TextColor(style.Palette.Text)),
+			)
+			ui.Icon(IconChevronRight()).Style(
+				style.Width(timelineToolGroupIconSize),
+				style.Height(timelineToolGroupIconSize),
+				style.TextColor(style.Palette.TextMuted),
+				style.GroupHover(style.TextColor(style.Palette.Text)),
+				style.Rotate(func() float32 { return float32(iconAnim.Get()) }),
+			)
 			// 右侧时刻位：默认透明，组头 hover 或展开时淡入；组内没有时间戳就不画。
 			if clock := toolGroupClock(groupAt); clock != "" {
-				ui.Spacer(c)
-				reveal := float32(0)
-				if hovered || open {
-					reveal = 1
-				}
-				stamp := ui.Text(c.Key("group-time-"+groupID), clock).
-					FontSize(scaledFont(TypeCaption)).
-					TextColor(ThemeSecondaryText(c)).
-					Width(44).
-					TextAlign(ui.End)
-				stamp.Opacity(stamp.AnimateTo("tool-group-time-reveal", reveal, ui.Animation{Duration: animateDuration(c, motionFast), Ease: motionEaseStandard}))
+				ui.Spacer()
+				ui.Text(clock).Key("group-time-"+groupID).
+					Style(
+						style.FontSize(scaledFontBind(TypeCaption)),
+						style.TextColor(style.Palette.TextMuted),
+						style.Width(44),
+						style.TextAlign(style.End),
+						style.Opacity(func() float32 { return float32(revealAnim.Get()) }),
+						style.GroupHover(style.Opacity(1)),
+					)
 			}
 		})
 		// 运行中且折叠时，组头下方给最近几条工具行做只读预览；组跑完或展开后不再渲染。
-		if running && !open {
-			renderToolGroupPreview(c, s, tools, groupID)
+		if running {
+			ui.Show(func() bool { return !open() }, func() {
+				previewTools := make([]Message, 0, len(tools))
+				for _, m := range tools {
+					if !isCommandCard(m) {
+						previewTools = append(previewTools, m)
+					}
+				}
+				renderToolGroupPreview(s, previewTools, groupID)
+				for _, m := range tools {
+					if isCommandCard(m) {
+						ui.Column().Key("group-running-command-"+m.ID).
+							Style(style.Width(style.Fill), style.Padding(0, 0, 0, toolBeatPadLeft)).
+							Children(func() { renderCommandCard(s, m, tools) })
+					}
+				}
+			})
 		}
 	})
 }
@@ -598,27 +628,26 @@ func toolGroupPreviewTools(tools []Message, limit int) []Message {
 
 // renderToolGroupPreview 渲染运行中工具组折叠态的预览：以节拍相同的缩进和间距竖排最近几条工具。
 // 预览只读，不挂点击与展开，组跑完或用户展开后自然消失。
-func renderToolGroupPreview(c *ui.Context, s *chatState, tools []Message, groupID string) {
+func renderToolGroupPreview(s *chatState, tools []Message, groupID string) {
 	preview := toolGroupPreviewTools(tools, toolGroupPreviewCount)
 	if len(preview) == 0 {
 		return
 	}
-	ui.Column(c.Key("group-preview-"+groupID)).
-		FillWidth().
-		Gap(Space1).
-		Padding(Hairline, Space2, Space0, toolBeatPadLeft).
+	ui.Column().Key("group-preview-"+groupID).
+		Style(style.Width(style.Fill), style.Gap(Space1), style.Padding(Hairline, Space2, Space0, toolBeatPadLeft)).
 		Children(func() {
 			for _, m := range preview {
-				renderToolChipReadOnly(c, s, m)
+				renderToolChipReadOnly(s, m)
 			}
 		})
 }
 
 // renderToolChipReadOnly 渲染预览里的只读胶囊：状态字形、类别标记、短标题与耗时与普通胶囊一致，
 // 但不响应点击，也不展开工具详情。
-func renderToolChipReadOnly(c *ui.Context, s *chatState, m Message) {
+func renderToolChipReadOnly(s *chatState, m Message) {
 	verb, target, detail := toolCallTitle(m)
-	if isToolBackground(m) {
+	isBg := isToolBackground(m)
+	if isBg {
 		// 后台任务仍由 provider 继续执行，动词用进行时，与普通胶囊一致。
 		verb = toolCallVerb(verb, m)
 	}
@@ -629,8 +658,9 @@ func renderToolChipReadOnly(c *ui.Context, s *chatState, m Message) {
 		duration = toolElapsedText(m)
 	}
 	// 只读预览里的后台任务同样显示实时运行时长，避免被误读成已完成。
-	if toolText, ok := toolBackgroundBadge(c, m); ok {
-		duration = toolText
+	var bgTick *ui.Signal[time.Time]
+	if isBg {
+		bgTick = timelineSecond(ui.Current())
 	}
 
 	var appCfg config.AppearanceConfig
@@ -640,33 +670,38 @@ func renderToolChipReadOnly(c *ui.Context, s *chatState, m Message) {
 	fontFam := codeFontFamily(appCfg)
 	label := locale.T("tlPreviewPrefix", "label", toolCallRowLabel(verb, target, detail))
 
-	chip := ui.Row(c.Key("tool-chip-preview-"+m.ID)).
-		AlignSelf(ui.Start).
-		Gap(Space2).
-		Height(toolChipHeight).
-		Radius(toolChipHeight/2).
-		Padding(0, Space3).
-		Label(label).
-		Tooltip(toolCallRowLabel(verb, target, detail)).
-		Background(ThemeSecondaryText(c).Alpha(0.06))
+	chipStyle := style.Of(
+		style.AlignSelf(style.Start),
+		style.Gap(Space2),
+		style.Height(toolChipHeight),
+		style.Radius(toolChipHeight/2),
+		style.Padding(0, Space3),
+		style.Background(style.Palette.TextMuted.Alpha(0.06)),
+	)
 	if isToolFailed(m) {
-		chip.Border(1, ThemeDanger(c))
+		chipStyle = style.Of(chipStyle, style.BorderWidth(1))
+		chipStyle = style.Of(chipStyle, style.BorderColor(style.Palette.Danger))
 	}
+	chip := ui.Row().Key("tool-chip-preview-" + m.ID).
+		Style(chipStyle).Label(label).
+		Tooltip(toolCallRowLabel(verb, target, detail))
 
 	chip.Children(func() {
-		renderToolChipStatus(c, m)
-		renderToolChipCategoryMark(c, category, cmdInfo.IsCommand, fontFam)
-		title := ui.Text(c, toolChipShortTitle(m, verb, target)).
-			FontSize(scaledFont(TypeFootnote)).
-			TextColor(ThemeSecondaryText(c)).
-			SingleLine()
+		renderToolChipStatus(m)
+		renderToolChipCategoryMark(category, cmdInfo.IsCommand, fontFam)
+		titleStyle := style.Of(style.FontSize(scaledFontBind(TypeFootnote)), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
 		if cmdInfo.IsCommand && toolChipDescription(m) == "" {
-			title.Font(fontFam)
+			titleStyle = style.Of(titleStyle, style.Font(fontFam))
 		}
-		if duration != "" {
-			ui.Text(c, duration).
-				FontSize(scaledFont(TypeCaption)).
-				TextColor(ThemeSecondaryText(c).Alpha(0.85))
+		ui.Text(toolChipShortTitle(m, verb, target)).Style(titleStyle)
+		if isBg {
+			ui.Text(func() string {
+				text, _ := toolBackgroundBadgeAt(m, bgTick.Get())
+				return text
+			}).Style(style.FontSize(scaledFontBind(TypeCaption)), style.TextColor(style.Palette.TextMuted.Alpha(0.85)))
+		} else if duration != "" {
+			ui.Text(duration).
+				Style(style.FontSize(scaledFontBind(TypeCaption)), style.TextColor(style.Palette.TextMuted.Alpha(0.85)))
 		}
 	})
 }
@@ -781,5 +816,6 @@ func (s *chatState) setToolGroupOpen(groupID string, open bool) {
 	s.expandedRev++
 	s.mu.Unlock()
 	s.holdChatPlace()
+	s.publishTimeline()
 	s.invalidate()
 }

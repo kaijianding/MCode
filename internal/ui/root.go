@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/locale"
 )
@@ -42,7 +43,7 @@ func WithPickFolder(fn func() (string, bool)) Option {
 }
 
 // buildRoot 构造独立的 chatState 实例与界面构建闭包。
-func buildRoot(client Client, opts ...Option) (*chatState, func(c *ui.Context)) {
+func buildRoot(client Client, opts ...Option) (*chatState, func()) {
 	state := newChatState(client)
 	for _, opt := range opts {
 		if opt != nil {
@@ -60,370 +61,451 @@ func buildRoot(client Client, opts ...Option) (*chatState, func(c *ui.Context)) 
 		// 恢复各会话草稿（含附件），首次选中会话时回填输入框。
 		applyComposerDrafts(state, loadComposerDrafts())
 	}
-	type scriptResult struct {
-		threadID string
-		scripts  []Script
-		err      error
-	}
-	scriptResults := make(chan scriptResult, 1)
 	scriptLoading := false
 	attentionPrewarmed := false
 
-	view := func(c *ui.Context) {
-		if takeOnboardingAutoOpen(state) {
-			openOnboarding(state)
+	currentWorkspaceView := func() string {
+		ws := getWorkspaceState(state)
+		if ws == nil {
+			return "chat"
 		}
-		applyAppTheme(c)
-		state.init(c)
-		popoverOpen := takePopoverOpen(c)
-		state.applyWorkspaceUpdates()
-		// 后台建好的总管会话每帧在这里跳到前台，侧栏折叠时也不会漏跳。
-		consumeStewardPendingThread(state)
+		workspaceMu.Lock()
+		v := ws.view
+		workspaceMu.Unlock()
+		return v
+	}
 
-		// 侧边栏显隐过渡。root-shell 是根容器，动画值挂在它上面：
-		// 0 为完全展开、1 为完全折叠，按 ease-out 约 220ms 插值；
-		// 展开、动画、折叠三种状态共用同一棵根布局树（mygo 节点身份按祖先链哈希，换父节点会重挂载导致整棵子树闪烁与状态丢失）。
-		shell := ui.Column(c.Key("root-shell")).Fill()
-		collapseTarget := float32(0)
-		if state.sidebarCollapsed {
-			collapseTarget = 1
+	view := func() {
+		c := ui.Current()
+		applyAppTheme()
+		state.bindUIContext(c)
+		if st := getChatSettings(state); st != nil {
+			st.bindUI(c)
 		}
-		collapse := shell.AnimateTo("sidebar-collapse", collapseTarget, ui.Animation{
-			Duration: animateDuration(c, sidebarSlideDuration),
-			Ease:     ui.EaseOut,
+		state.init()
+
+		winSize := c.Size()
+		layoutSig := state.sidebarLayoutSignal()
+		sidebarCollapsedSig := ui.NewMemo(func() bool {
+			_ = layoutSig.Get()
+			state.mu.Lock()
+			v := state.sidebarCollapsed
+			state.mu.Unlock()
+			return v
 		})
-		slide := 1 - collapse
-		slideSettled := shell.Settled("sidebar-collapse")
-		setSidebarVisibleProgress(state, slide)
+		sidebarWidthSig := ui.NewMemo(func() float32 {
+			_ = layoutSig.Get()
+			winW := winSize.Get().Width
+			state.mu.Lock()
+			w := clampSidebarWidthForWindow(winW, state.sidebarWidth)
+			state.mu.Unlock()
+			return w
+		})
+		workspaceViewSig := ui.NewMemo(func() string {
+			_ = kanbanStateSignal(state).Get()
+			return currentWorkspaceView()
+		})
+		inlineSettingsSig := ui.NewMemo(func() *SettingsState {
+			_ = sidebarSettingsSignal(state).Get()
+			return inlineSettingsWindowState(state)
+		})
 
-		// renderShell 渲染外壳布局：主区始终挂在 root-shell → root-row → root-main 同一路径下，
-		// 外层 Row 必须设 AlignItems(ui.Stretch)（Row 默认 Center 会让子项按内容算高、使主区与调宽手柄高度塌缩）。
-		renderShell := func(renderSidebarPane, renderMainPane func()) {
-			var width float32
-			switch {
-			case !slideSettled:
+		// 侧边栏显隐过渡：0 为完全展开、1 为完全折叠，按 ease-out 约 220ms 插值；
+		// 展开、动画、折叠三种状态共用同一棵根布局树。
+		collapse := motionAnimateTo(func() float32 {
+			if sidebarCollapsedSig.Get() {
+				return 1
+			}
+			return 0
+		}, sidebarSlideDuration, ui.EaseOut)
+		ui.Watch(func() float32 { return 1 - collapse.Get() }, func(v, _ float32) {
+			setSidebarVisibleProgress(state, v)
+		})
+
+		sidebarSlideWidth := func() float32 {
+			slide := 1 - collapse.Get()
+			settled := collapse.Settled()
+			collapsed := sidebarCollapsedSig.Get()
+			w := sidebarWidthSig.Get()
+			if !settled {
 				progress := slide
-				if state.sidebarCollapsed {
+				if collapsed {
 					progress = 1 - slide
 				}
-				width = sidebarAnimatedWidth(state.sidebarWidth, progress, state.sidebarCollapsed)
-			case state.sidebarCollapsed:
-				width = 0
-			default:
-				width = state.sidebarWidth
+				return sidebarAnimatedWidth(w, progress, collapsed)
 			}
-			ui.Row(c.Key("root-row")).Fill().AlignItems(ui.Stretch).Children(func() {
-				if width > 0.5 {
+			if collapsed {
+				return 0
+			}
+			return w
+		}
+
+		// renderShell 渲染外壳布局：主区始终挂在 root-shell → root-row → root-main 同一路径下，
+		// 外层 Row 必须设 Align(style.Stretch)（Row 默认 Center 会让子项按内容算高、使主区与调宽手柄高度塌缩）。
+		renderShell := func(renderSidebarPane, renderMainPane func()) {
+			ui.Row().Key("root-row").Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Stretch)).Children(func() {
+				ui.Show(func() bool { return sidebarSlideWidth() > 0.5 }, func() {
 					// 侧边栏内容按目标宽度排版，只有外层裁切宽度随动画变化；
 					// 右对齐让内容随宽度收缩向左滑出，而不是被逐帧重新换行。
-					ui.Row(c.Key("root-sidebar")).
-						Width(width).
-						MinWidth(0).
-						Shrink(0).
-						Clip().
-						Justify(ui.End).
+					ui.Row().Key("root-sidebar").
+						Style(
+							style.Width(sidebarSlideWidth),
+							style.MinWidth(0),
+							style.NoShrink(true),
+							style.Overflow(style.Clip),
+							style.Justify(style.End),
+						).
 						Children(func() {
-							ui.Column(c.Key("root-sidebar-inner")).
-								Width(state.sidebarWidth).
-								FillHeight().
+							ui.Column().Key("root-sidebar-inner").
+								Style(style.Width(sidebarWidthSig), style.Height(style.Fill)).
 								Children(renderSidebarPane)
 						})
-					renderSidebarResizeHandle(c, state)
-				}
-				ui.Column(c.Key("root-main")).
-					Grow(1).
-					MinWidth(0).
+					renderSidebarResizeHandle(state)
+				})
+				ui.Column().Key("root-main").
+					Style(style.Grow(1), style.Basis(0), style.MinWidth(0)).
 					Role(ui.RoleMain).
 					Label(locale.T("miscMainWorkspaceLabel")).
 					Children(renderMainPane)
-				if slideSettled && state.sidebarCollapsed {
+				ui.Show(func() bool { return collapse.Settled() && sidebarCollapsedSig.Get() }, func() {
 					// 折叠态下把窗口左缘的展开热区叠加在主面板之上
 					// （绝对定位，不参与布局，不影响展开态）。
-					renderSidebarEdgeHandle(c, state)
-				}
+					renderSidebarEdgeHandle(state)
+				})
 			})
 		}
 
-		shell.Children(func() {
-			select {
-			case result := <-scriptResults:
-				scriptLoading = false
-				state.mu.Lock()
-				current := state.selectedThreadID == result.threadID
-				state.mu.Unlock()
-				if current {
-					switch {
-					case result.err != nil:
-						state.setToast(locale.T("miscErrReadScripts", "err", result.err.Error()))
-					case len(result.scripts) == 0:
-						state.setToast(locale.T("miscNoRunnableScripts"))
-					default:
-						state.runScriptInTerminal(result.scripts[0])
+		dispatchAction := func(scID string, scIdx int) {
+			// 右侧分栏面板（文件、Git、浏览器）的开关由 side_pane.go 的注册表统一派发，
+			// toggle-diff 作为 Git Tab 本轮改动快捷入口单独派发。
+			if p := sidePaneByAction(scID); p != nil {
+				p.toggle(state)
+			}
+			switch scID {
+			case "toggle-diff":
+				state.toggleDiffPanel()
+			case "toggle-inspector":
+				toggleInspector(state)
+			case "new-thread":
+				state.closeWorkspace()
+				state.createNewThread()
+			case "new-worktree-thread":
+				// 取当前选中会话所属项目（退化为第一个项目），没有项目时提示；
+				// 若目标是内置对话项目则建普通会话，不建 worktree。
+				if projectID := worktreeTargetProjectID(state); projectID == "" {
+					state.setToast(locale.T("miscAddProjectFirst"))
+				} else {
+					state.closeWorkspace()
+					if chatsProjID := state.chatsProjectID(); chatsProjID != "" && projectID == chatsProjID {
+						state.createThread(projectID)
+					} else {
+						state.createThreadInWorktree(projectID)
 					}
 				}
-			default:
+			case "toggle-terminal":
+				toggleTerminal(state)
+			case "toggle-plan-mode":
+				if currentWorkspaceView() == "chat" {
+					state.toggleInteractionMode()
+				}
+			case "toggle-activity":
+				// A-WS：动态视图开关由 sidebar_activity.go 的 toggleActivityView 实现。
+				state.toggleActivityView()
+			case "run-script":
+				state.mu.Lock()
+				threadID := state.selectedThreadID
+				state.mu.Unlock()
+				if threadID != "" && !scriptLoading {
+					scriptLoading = true
+					go func() {
+						ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+						defer cancel()
+						scripts, err := client.Scripts(ctx, threadID)
+						c.Post(func() {
+							scriptLoading = false
+							state.mu.Lock()
+							current := state.selectedThreadID == threadID
+							state.mu.Unlock()
+							if !current {
+								return
+							}
+							switch {
+							case err != nil:
+								state.setToast(locale.T("miscErrReadScripts", "err", err.Error()))
+							case len(scripts) == 0:
+								state.setToast(locale.T("miscNoRunnableScripts"))
+							default:
+								state.runScriptInTerminal(scripts[0])
+							}
+						})
+					}()
+				}
+			case "select-thread-n":
+				visible := state.visibleThreads()
+				if scIdx >= 1 && scIdx <= len(visible) {
+					state.closeWorkspace()
+					state.selectThread(visible[scIdx-1].ID)
+				}
+			case "previous-thread":
+				state.selectAdjacentThread(-1)
+			case "next-thread":
+				state.selectAdjacentThread(1)
+			case "dormant-thread":
+				if state.selectedThreadID != "" {
+					state.mu.Lock()
+					isDormant := false
+					for _, th := range state.threads {
+						if th.ID == state.selectedThreadID {
+							isDormant = th.Dormant
+							break
+						}
+					}
+					state.mu.Unlock()
+					state.setThreadDormant(state.selectedThreadID, !isDormant)
+				}
+			case "archive-thread":
+				if state.selectedThreadID != "" {
+					state.archiveThread(state.selectedThreadID)
+				}
+			case "forward-thread":
+				// 没有选中会话或会话不在列表里时 forwardSelectedThread 返回 false，不做任何事。
+				state.forwardSelectedThread()
+			case "open-settings":
+				state.closeShortcutHelp()
+				openSettingsWindow(state, "")
+			case "open-about":
+				state.closeShortcutHelp()
+				openSettingsWindow(state, "about")
+			case "check-update":
+				state.closeShortcutHelp()
+				openAboutAndCheckUpdate(state)
+			case "show-shortcuts":
+				state.toggleShortcutHelp()
+			case "jump-to-latest":
+				// 与时间线上「跳到最新」按钮共用 chatState 上的同一方法。
+				state.jumpChatToLatest(state.selectedThreadID)
+			case "open-attention-inbox":
+				state.toggleAttentionInbox()
+			case "steward-start-topic":
+				state.openStewardThread()
+			case "add-project":
+				state.promptAddProject()
+			case "close-file-tab":
+				// ⌘W：文件面板正在预览时先关预览；没有预览时菜单项直接关闭窗口，不会派发到这里。
+				fileManagerCloseActiveTab(state)
+			case "toggle-context":
+				state.toggleContextPanel()
+				state.applyPendingContextToggle()
+			case "toggle-memory":
+				state.toggleMemoryPanel()
+			case "command-palette":
+				if !clearFocusedTerminal(state) {
+					togglePalette(state)
+				}
+			case "find-in-thread":
+				// 终端、网页预览或文件预览聚焦时优先打开对应搜索条；否则打开会话内查找条（由 chat_find.go 渲染）。
+				if !openTerminalSearchIfFocused(state) && !openPreviewFindIfFocused(state) && !openFileManagerFindIfFocused(state) && !openArtifactsSearchIfFocused(state) {
+					state.openChatFind()
+				}
+			case "toggle-sidebar":
+				toggleSidebarPersisted(state)
+			case "stop-reply":
+				state.interruptCurrent()
 			}
+			state.syncContextProject(false)
+		}
 
-			// 检查是否有来自后台 goroutine 的错误信息，并在 UI 主线程中弹出 Toast
+		runPending := func() {
+			// 检查是否有来自后台 goroutine 的错误信息，并在 UI 主线程中弹出 Toast。
 			state.mu.Lock()
-			if state.toastMessage != "" {
-				c.Toast(state.toastMessage)
+			toastMsg := state.toastMessage
+			if toastMsg != "" {
 				state.toastMessage = ""
 			}
 			state.mu.Unlock()
-
-			// 限制侧边栏宽度在 SidebarMinWidth 与 SidebarMaxWidth 之间（窄窗按主区最小宽度收紧上限）。
-			winW, _ := c.Size()
-			state.sidebarWidth = clampSidebarWidthForWindow(winW, state.sidebarWidth)
-
-			ws := getWorkspaceState(state)
-			view := "chat"
-			if ws != nil {
-				workspaceMu.Lock()
-				view = ws.view
-				workspaceMu.Unlock()
+			if toastMsg != "" {
+				c.Toast(toastMsg)
 			}
-
-			var (
-				scID  string
-				scIdx int
-				ok    bool
-			)
-			// 浮层（PopoverBase）不像 DialogBase 会拦截弹窗外的 c.Shortcut，
-			// 因此本帧渲染前检测到上一帧有浮层打开时，全局键盘快捷键全部让路给浮层；
-			// 原生菜单派发的 state.popPendingAction() 仍照常执行。
-			if !popoverOpen {
-				// 命令面板与设置窗口互不遮挡。
-				// 终端聚焦时不注册也不消费命令面板快捷键，让按键直达终端视图（例如 ⌘K 清屏）。
-				if !terminalFocused(state) {
-					if mods, key, ok := shortcutBindingFor("command-palette"); ok && c.Shortcut(mods, key) {
-						togglePalette(state)
-					}
+			for {
+				scID, scIdx, ok := state.popPendingAction()
+				if !ok {
+					break
 				}
-				if mods, key, ok := shortcutBindingFor("toggle-sidebar"); ok && c.Shortcut(mods, key) {
-					toggleSidebarPersisted(state)
-				}
-
-				// 主界面快捷键处理（仅在设置面板未打开时生效）
-				if (view == "attention" || view == "tasks" || view == "automations") && c.Shortcut(ui.Cmd, ui.KeyF) {
-					kanbanKeyboardSearchFocus(state, true)
-				}
-
-				if view != "chat" && c.Shortcut(0, ui.KeyEscape) {
-					// 看板的快速添加与搜索框先消费 Esc（取消输入或清空搜索），工作区保持打开。
-					if (view != "attention" && view != "tasks" && view != "automations") || (view == "automations" && !handleAutomationEscape(state) && !consumeKanbanEscape(state)) || ((view == "tasks" || view == "attention") && !consumeKanbanEscape(state)) {
-						state.closeWorkspace()
-						view = "chat"
-					}
-				}
-
-				scID, scIdx, ok = dispatchActiveShortcut(c)
+				dispatchAction(scID, scIdx)
 			}
-			if !ok {
-				scID, scIdx, ok = state.popPendingAction()
-			}
-			if ok {
-				// 右侧分栏面板（文件、Git、浏览器）的开关由 side_pane.go 的注册表统一派发，
-				// toggle-diff 作为 Git Tab 本轮改动快捷入口单独派发。
-				if p := sidePaneByAction(scID); p != nil {
-					p.toggle(state)
-				}
-				switch scID {
-				case "toggle-diff":
-					state.toggleDiffPanel()
-				case "toggle-inspector":
-					toggleInspector(state)
-				case "new-thread":
-					state.closeWorkspace()
-					view = "chat"
-					state.createNewThread()
-				case "new-worktree-thread":
-					// 取当前选中会话所属项目（退化为第一个项目），没有项目时提示；
-					// 若目标是内置对话项目则建普通会话，不建 worktree。
-					if projectID := worktreeTargetProjectID(state); projectID == "" {
-						state.setToast(locale.T("miscAddProjectFirst"))
-					} else {
-						state.closeWorkspace()
-						view = "chat"
-						if chatsProjID := state.chatsProjectID(); chatsProjID != "" && projectID == chatsProjID {
-							state.createThread(projectID)
-						} else {
-							state.createThreadInWorktree(projectID)
-						}
-					}
-				case "toggle-terminal":
-					toggleTerminal(state)
-				case "toggle-plan-mode":
-					if view == "chat" {
-						state.toggleInteractionMode()
-					}
-				case "toggle-activity":
-					// A-WS：动态视图开关由 sidebar_activity.go 的 toggleActivityView 实现。
-					state.toggleActivityView()
-				case "run-script":
-					state.mu.Lock()
-					threadID := state.selectedThreadID
-					state.mu.Unlock()
-					if threadID != "" && !scriptLoading {
-						scriptLoading = true
-						go func() {
-							ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-							defer cancel()
-							scripts, err := client.Scripts(ctx, threadID)
-							scriptResults <- scriptResult{threadID: threadID, scripts: scripts, err: err}
-							state.invalidate()
-						}()
-					}
-				case "select-thread-n":
-					visible := state.visibleThreads()
-					if scIdx >= 1 && scIdx <= len(visible) {
-						state.closeWorkspace()
-						view = "chat"
-						state.selectThread(visible[scIdx-1].ID)
-					}
-				case "previous-thread":
-					if state.selectAdjacentThread(-1) {
-						view = "chat"
-					}
-				case "next-thread":
-					if state.selectAdjacentThread(1) {
-						view = "chat"
-					}
-				case "dormant-thread":
-					if state.selectedThreadID != "" {
-						state.mu.Lock()
-						isDormant := false
-						for _, th := range state.threads {
-							if th.ID == state.selectedThreadID {
-								isDormant = th.Dormant
-								break
-							}
-						}
-						state.mu.Unlock()
-						state.setThreadDormant(state.selectedThreadID, !isDormant)
-					}
-				case "archive-thread":
-					if state.selectedThreadID != "" {
-						state.archiveThread(state.selectedThreadID)
-					}
-				case "forward-thread":
-					// 没有选中会话或会话不在列表里时 forwardSelectedThread 返回 false，不做任何事。
-					if state.forwardSelectedThread() {
-						view = "chat"
-					}
-				case "open-settings":
-					state.closeShortcutHelp()
-					openSettingsWindow(state, "")
-				case "open-about":
-					state.closeShortcutHelp()
-					openSettingsWindow(state, "about")
-				case "check-update":
-					state.closeShortcutHelp()
-					openAboutAndCheckUpdate(state)
-				case "show-shortcuts":
-					state.toggleShortcutHelp()
-				case "jump-to-latest":
-					// 与时间线上「跳到最新」按钮共用 chatState 上的同一方法。
-					state.jumpChatToLatest(state.selectedThreadID)
-				case "open-attention-inbox":
-					state.toggleAttentionInbox()
-				case "steward-start-topic":
-					state.openStewardThread()
-				case "add-project":
-					state.promptAddProject()
-				case "close-file-tab":
-					// ⌘W：文件面板正在预览时先关预览；没有预览时菜单项直接关闭窗口，不会派发到这里。
-					fileManagerCloseActiveTab(state)
-				case "toggle-context":
-					state.toggleContextPanel()
-				case "toggle-memory":
-					state.toggleMemoryPanel()
-				case "command-palette":
-					if !clearFocusedTerminal(state) {
-						togglePalette(state)
-					}
-				case "find-in-thread":
-					// 终端、网页预览或文件预览聚焦时优先打开对应搜索条；否则打开会话内查找条（由 chat_find.go 渲染）。
-					if !openTerminalSearchIfFocused(state) && !openPreviewFindIfFocused(state) && !openFileManagerFindIfFocused(state) && !openArtifactsSearchIfFocused(state) {
-						state.openChatFind()
-					}
-				case "toggle-sidebar":
-					toggleSidebarPersisted(state)
-				case "stop-reply":
-					state.interruptCurrent()
-				}
-			}
-			// 项目文档弹窗（快捷键 ⇧⌘K 与标题栏按钮经 toggleContextPanel 打开/关闭）
+			// 项目文档弹窗（快捷键 ⇧⌘K 与标题栏按钮经 toggleContextPanel 打开/关闭）。
 			state.applyPendingContextToggle()
-			state.syncContextProject(false)
+		}
 
+		ui.Watch(state.revisionSignal(&state.rootActionsPub).Get, func(_, _ uint64) {
+			runPending()
+		})
+		ui.Watch(kanbanStateSignal(state).Get, func(_, _ uint64) {
+			state.applyWorkspaceUpdates()
+		})
+		ui.Watch(func() string {
+			_ = stewardStateSignal(state).Get()
+			st := getStewardOpenState(state)
+			st.mu.Lock()
+			defer st.mu.Unlock()
+			return st.pending
+		}, func(_, _ string) { consumeStewardPendingThread(state) })
+		contextSig := state.contextPanelSignal()
+		ui.Watch(func() string {
+			_ = state.selectionSignal().Get()
+			_ = state.catalogSignal().Get()
+			if !contextSig.Get().open {
+				return ""
+			}
+			return state.getSelectedProjectPath()
+		}, func(_, _ string) { state.syncContextProject(false) })
+		if takeOnboardingAutoOpen(state) {
+			ui.Watch(func() bool { return true }, func(_, _ bool) { openOnboarding(state) })
+		}
+
+		// 限制侧边栏宽度在 SidebarMinWidth 与 SidebarMaxWidth 之间（窄窗按主区最小宽度收紧上限）。
+		ui.Watch(func() float32 { return winSize.Get().Width }, func(winW, _ float32) {
+			state.mu.Lock()
+			prev := state.sidebarWidth
+			next := clampSidebarWidthForWindow(winW, prev)
+			state.sidebarWidth = next
+			var post func()
+			if next != prev {
+				post = state.publishSidebarLayoutLocked()
+			}
+			state.mu.Unlock()
+			if post != nil {
+				post()
+			}
+		})
+
+		registerActiveShortcuts(dispatchAction)
+
+		// 注册看板专用快捷键。
+		isKanbanView := func() bool {
+			v := workspaceViewSig.Get()
+			return v == "attention" || v == "tasks" || v == "automations"
+		}
+		ui.Show(isKanbanView, func() {
+			ui.Shortcut(ui.Cmd, ui.KeyF, func() {
+				kanbanKeyboardSearchFocus(state, true)
+			})
+		})
+		ui.Show(func() bool { return workspaceViewSig.Get() != "chat" }, func() {
+			ui.Shortcut(0, ui.KeyEscape, func() {
+				v := currentWorkspaceView()
+				if v == "chat" {
+					return
+				}
+				// 看板的快速添加与搜索框先消费 Esc（取消输入或清空搜索），工作区保持打开。
+				if (v != "attention" && v != "tasks" && v != "automations") ||
+					(v == "automations" && !handleAutomationEscape(state) && !consumeKanbanEscape(state)) ||
+					((v == "tasks" || v == "attention") && !consumeKanbanEscape(state)) {
+					state.closeWorkspace()
+				}
+			})
+		})
+		if mods, key, ok := shortcutBindingFor("toggle-sidebar"); ok {
+			ui.Shortcut(mods, key, func() {
+				toggleSidebarPersisted(state)
+			})
+		}
+		// 命令面板与设置窗口互不遮挡。
+		// 终端聚焦时不消费命令面板快捷键，让按键直达终端视图（例如 ⌘K 清屏）。
+		ui.DynamicOn(shortcutBindingsSignal.Get, func(_ uint64) {
+			if mods, key, ok := shortcutBindingFor("command-palette"); ok {
+				ui.Shortcut(mods, key, func() {
+					if !terminalFocused(state) {
+						togglePalette(state)
+					}
+				})
+			}
+		})
+		ui.Watch(workspaceViewSig.Get, func(v, _ string) {
+			if v == "attention" && !attentionPrewarmed {
+				attentionPrewarmed = true
+				refreshStewardOpenDecisions(state)
+			} else if v != "attention" && v != "tasks" && v != "automations" {
+				attentionPrewarmed = false
+			}
+		})
+
+		render := func() {
 			// 整体主工作区内容
 			renderMainArea := func() {
-				ui.Column(c.Key("chat-wrapper")).Fill().Background(ThemeSurfaceMain(c)).Children(func() {
+				ui.Column().Key("chat-wrapper").Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(ThemeSurfaceMain)).Children(func() {
 					renderChatArea := func() {
-						ui.Column(c.Key("chat-terminal-col")).Fill().Children(func() {
-							ui.Column(c.Key("chat-pane")).Grow(1).MinWidth(0).Children(func() {
-								renderChat(c, state)
+						ui.Column().Key("chat-terminal-col").Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+							ui.Column().Key("chat-pane").Style(style.Grow(1), style.MinWidth(0)).Children(func() {
+								renderChat(state)
 							})
-							renderTerminalDock(c, state)
+							renderTerminalDock(state)
 						})
 					}
 
-					if view == "chat" || view == "tasks" {
-						renderSidePaneSplit(c, state, renderChatArea)
-					} else {
+					ui.Show(func() bool {
+						v := workspaceViewSig.Get()
+						return v == "chat" || v == "tasks"
+					}, func() {
+						renderSidePaneSplitInArea(state, renderChatArea, func() float32 {
+							width := winSize.Get().Width
+							if sidebar := sidebarSlideWidth(); sidebar > 0.5 {
+								width -= sidebar + sidePaneHandleWidth
+							}
+							return max(0, width)
+						})
+					}, func() {
 						inspectorSuspend(state)
 						renderChatArea()
-					}
+					})
 				})
 			}
 
 			renderShell(func() {
-				renderSidebar(c, state)
+				renderSidebar(state)
 			}, renderMainArea)
 
 			// 仅供没有主事件循环的测试在聊天窗口内渲染设置。
-			if st := inlineSettingsWindowState(state); st != nil {
-				ui.Box(c.Key("settings-inline-window")).Absolute().Left(0).Top(0).Right(0).Bottom(0).
-					Background(ThemeWindowBg(c)).Children(func() {
-					renderSettingsWindow(c, st)
-				})
-			}
+			ui.Dynamic(func() {
+				if st := inlineSettingsSig.Get(); st != nil {
+					ui.Untrack(func() struct{} {
+						ui.Box().Key("settings-inline-window").
+							Style(style.Position(style.Absolute), style.Left(0), style.Top(0), style.Right(0), style.Bottom(0), style.Background(style.Palette.Background)).
+							Children(func() { renderSettingsWindow(st) })
+						return struct{}{}
+					})
+				}
+			})
 
 			// 任务看板与新建任务 / 新建目标弹窗挂在根层，覆盖侧边栏与主区
-			if view == "attention" || view == "tasks" || view == "automations" {
-				if view == "attention" && !attentionPrewarmed {
-					attentionPrewarmed = true
-					refreshStewardOpenDecisions(state)
-				}
-				renderKanbanWorkspace(c, state)
-				renderKanbanNewTaskSheet(c, state)
-				renderKanbanNewGoalSheet(c, state)
-			} else {
-				attentionPrewarmed = false
-			}
+			ui.Show(isKanbanView, func() {
+				renderKanbanWorkspace(state)
+				renderKanbanNewTaskSheet(state)
+				renderKanbanNewGoalSheet(state)
+			})
 
-			renderSidebarModals(c, state)
-			renderGitHubClonePanel(c, state)
-			renderContextModal(c, state)
+			renderSidebarModals(state)
+			renderGitHubClonePanel(state)
+			renderContextModal(state)
 			// 记忆面板（Nowledge）与项目文档同层，盖住侧边栏与主区。
-			renderMemoryModal(c, state)
+			renderMemoryModal(state)
 			// 本地图片大图浮层与上列弹窗同层，盖住侧边栏与主区。
-			renderImagePreviewOverlay(c, state)
+			renderImagePreviewOverlay(state)
 			// 表格展开浮窗同层渲染，不受消息列表裁切。
-			renderTablePopupOverlay(c, state)
+			renderTablePopupOverlay(state)
 			// 快捷键浮层最后渲染，盖在其他弹窗之上。
-			renderShortcutHelp(c, state)
-			renderOnboardingDialog(c, state)
-			renderCommandPalette(c, state)
-		})
+			renderShortcutHelp(state)
+			renderOnboardingDialog(state)
+			renderCommandPalette(state)
+		}
+		ui.Column().Key("root-shell").Style(style.Width(style.Fill), style.Height(style.Fill)).Children(render)
 	}
 
 	return state, view
 }
 
 // Root 导出原生桌面界面视图构造函数，供 cmd/mcode/main.go 作为 ui.View 的参数调用。
-func Root(client Client, opts ...Option) func(c *ui.Context) {
+func Root(client Client, opts ...Option) func() {
 	_, view := buildRoot(client, opts...)
 	return view
 }

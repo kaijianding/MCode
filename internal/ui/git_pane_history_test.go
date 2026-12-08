@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 	"mcode/internal/git"
@@ -155,7 +156,7 @@ func TestGitHistoryPaginationAtBottom(t *testing.T) {
 	for i := 0; i < 201; i++ {
 		client.log = append(client.log, git.LogCommit{SHA: fmt.Sprintf("sha-%03d", i), Subject: fmt.Sprintf("提交 %03d", i), AuthorTime: time.Now()})
 	}
-	tt := ui.NewTester(func(c *ui.Context) { renderGitPaneHistory(c, s, ps.threadID, ps) }, 500, 360)
+	tt := ui.NewTester(func() { renderGitPaneHistory(s, ps.threadID, ps) }, 500, 360)
 	gitHistoryWaitLoaded(t, h)
 	tt.Frame()
 	client.historyMu.Lock()
@@ -164,7 +165,7 @@ func TestGitHistoryPaginationAtBottom(t *testing.T) {
 	if count != 1 {
 		t.Fatalf("到达底部前请求数=%d", count)
 	}
-	h.list.ScrollToEnd()
+	tt.Scroll(ui.Point{X: 250, Y: 180}, 0, 20000)
 	tt.Frame()
 	tt.Frame()
 	gitPaneWait(t, func() bool {
@@ -190,7 +191,7 @@ func TestGitHistoryPaginationAtBottom(t *testing.T) {
 func TestGitHistoryOpenFilePassesPath(t *testing.T) {
 	s, ps, h, client := gitHistoryTestState(t)
 	openGitFileHistory(ps, "src/file.go")
-	tt := ui.NewTester(func(c *ui.Context) { renderGitPaneHistory(c, s, ps.threadID, ps) }, 500, 320)
+	tt := ui.NewTester(func() { renderGitPaneHistory(s, ps.threadID, ps) }, 500, 320)
 	gitHistoryWaitLoaded(t, h)
 	tt.Frame()
 	client.historyMu.Lock()
@@ -199,7 +200,7 @@ func TestGitHistoryOpenFilePassesPath(t *testing.T) {
 	if len(calls) != 1 || calls[0].Path != "src/file.go" {
 		t.Fatalf("文件过滤=%+v", calls)
 	}
-	if !tt.HasText("file.go") {
+	if !hasText(tt, "file.go") {
 		t.Fatal("没有文件过滤 chip")
 	}
 	if err := tt.Click("清除文件过滤"); err != nil {
@@ -216,9 +217,9 @@ func TestGitHistoryOpenFilePassesPath(t *testing.T) {
 
 func TestGitHistoryHardResetRequiresConfirmation(t *testing.T) {
 	s, ps, h, client := gitHistoryTestState(t)
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.ButtonBase(c.Key("reset-test-row")).Label("提交行").Size(300, RowHeight).ContextMenu(gitHistoryMenu(c, s, ps, h, client, git.LogCommit{SHA: "abcdef012345"})).Children(func() { ui.Text(c, "提交行") })
-		renderGitHistoryDialog(c, s, ps, h, client)
+	tt := ui.NewTester(func() {
+		ui.ButtonBase().Key("reset-test-row").Label("提交行").Style(style.Width(300), style.Height(RowHeight)).ContextMenu(gitHistoryMenu(s, ps, h, client, git.LogCommit{SHA: "abcdef012345"})).Children(func() { ui.Text("提交行") })
+		renderGitHistoryDialog(s, ps, h, client)
 	}, 600, 360)
 	if err := tt.RightClick("提交行"); err != nil {
 		t.Fatal(err)
@@ -233,7 +234,7 @@ func TestGitHistoryHardResetRequiresConfirmation(t *testing.T) {
 		t.Fatal("确认前执行了重置")
 	}
 	tt.Advance(DurSlow)
-	if !tt.HasText("重置到 abcdef0 并丢弃全部改动？") || !tt.Focused("取消") {
+	if !hasText(tt, "重置到 abcdef0 并丢弃全部改动？") || !tt.Focused("取消") {
 		t.Fatal("确认标题或默认焦点错误")
 	}
 	if err := tt.Click("丢弃并重置"); err != nil {
@@ -255,8 +256,8 @@ func TestGitHistoryAgentBusyDisablesHardReset(t *testing.T) {
 	s.mu.Lock()
 	s.threads[0].IsRunning = true
 	s.mu.Unlock()
-	tt := ui.NewTester(func(c *ui.Context) { renderGitHistoryDialog(c, s, ps, h, client) }, 600, 360)
-	if node, ok := tt.Access("丢弃并重置"); !ok || !node.Disabled || node.Description != "Agent 正在修改此工作区" {
+	tt := ui.NewTester(func() { renderGitHistoryDialog(s, ps, h, client) }, 600, 360)
+	if node, ok := tt.AccessNamed("丢弃并重置"); !ok || !node.Disabled || node.Description != "Agent 正在修改此工作区" {
 		t.Fatalf("重置按钮=%+v %v", node, ok)
 	}
 	h.resetTo(ps, client, "abcdef0", "soft")
@@ -277,10 +278,10 @@ func TestGitHistoryNarrowHidesTime(t *testing.T) {
 			h.commits = []git.LogCommit{{SHA: "abc", Subject: "一个提交", AuthorTime: at}}
 			h.graph = git.ComputeGraph(h.commits, 6)
 			h.mu.Unlock()
-			tt := ui.NewTester(func(c *ui.Context) {
-				ui.Column(c).Fill().Children(func() { renderGitHistoryList(c, s, ps, h, client, width, "") })
-			}, int(width), 240)
-			if got := tt.HasText(formatRelativeTime(at)); got != (width >= 400) {
+			tt := ui.NewTester(func() {
+				ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() { renderGitHistoryList(s, ps, h, client, width, "") })
+			}, width, 240)
+			if got := hasText(tt, formatRelativeTime(at)); got != (width >= 400) {
 				t.Fatalf("宽度=%v，显示时间=%v", width, got)
 			}
 		})
@@ -324,7 +325,7 @@ func TestGitHistoryDebounceAndHeadRefresh(t *testing.T) {
 		t.Fatal("防抖期间不应发起查询")
 	}
 	gitPaneWait(t, func() bool { h.mu.Lock(); defer h.mu.Unlock(); return h.dirty })
-	tt := ui.NewTester(func(c *ui.Context) { renderGitPaneHistory(c, s, ps.threadID, ps) }, 500, 320)
+	tt := ui.NewTester(func() { renderGitPaneHistory(s, ps.threadID, ps) }, 500, 320)
 	gitHistoryWaitLoaded(t, h)
 	ps.mu.Lock()
 	ps.state.Head = "new-head"
@@ -354,7 +355,7 @@ func TestGitHistoryReloadsWhenUpstreamMoves(t *testing.T) {
 		}
 		return []git.LogCommit{{SHA: "head-1", Subject: "提交", Refs: refs}}, nil
 	}
-	tt := ui.NewTester(func(c *ui.Context) { renderGitPaneHistory(c, s, ps.threadID, ps) }, 500, 320)
+	tt := ui.NewTester(func() { renderGitPaneHistory(s, ps.threadID, ps) }, 500, 320)
 	gitHistoryWaitLoaded(t, h)
 	tt.Frame()
 	h.mu.Lock()
@@ -369,6 +370,7 @@ func TestGitHistoryReloadsWhenUpstreamMoves(t *testing.T) {
 	ps.mu.Lock()
 	ps.state.Ahead = 0
 	ps.mu.Unlock()
+	invalidateGitPane(ps)
 	tt.Frame()
 	gitHistoryWaitLoaded(t, h)
 	client.historyMu.Lock()
@@ -392,11 +394,11 @@ func TestGitHistoryReloadsWhenUpstreamMoves(t *testing.T) {
 func TestGitHistoryDetailAndDiffNavigation(t *testing.T) {
 	s, ps, h, _ := gitHistoryTestState(t)
 	openGitCommitDetail(ps, "abcdef0")
-	tt := ui.NewTester(func(c *ui.Context) { renderGitPaneHistory(c, s, ps.threadID, ps) }, 500, 420)
+	tt := ui.NewTester(func() { renderGitPaneHistory(s, ps.threadID, ps) }, 500, 420)
 	gitPaneWait(t, func() bool { h.mu.Lock(); defer h.mu.Unlock(); return !h.detailLoading && h.detail.SHA == "abcdef0" })
 	tt.Frame()
 	tt.Advance(DurSlow)
-	if !tt.HasText("提交详情") || !tt.HasText("正文") {
+	if !hasText(tt, "提交详情") || !hasText(tt, "正文") {
 		t.Fatal("缺少提交正文")
 	}
 	if err := tt.Click("src/file.go"); err != nil {
@@ -419,8 +421,8 @@ func TestGitHistoryDetailAndDiffNavigation(t *testing.T) {
 
 func TestGitHistoryMenuExplainFillsDraft(t *testing.T) {
 	s, ps, h, client := gitHistoryTestState(t)
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.ButtonBase(c).Label("提交行").Size(300, RowHeight).ContextMenu(gitHistoryMenu(c, s, ps, h, client, git.LogCommit{SHA: "abcdef0", Subject: "示例提交"})).Children(func() { ui.Text(c, "提交行") })
+	tt := ui.NewTester(func() {
+		ui.ButtonBase().Label("提交行").Style(style.Width(300), style.Height(RowHeight)).ContextMenu(gitHistoryMenu(s, ps, h, client, git.LogCommit{SHA: "abcdef0", Subject: "示例提交"})).Children(func() { ui.Text("提交行") })
 	}, 600, 500)
 	if err := tt.RightClick("提交行"); err != nil {
 		t.Fatal(err)
@@ -530,7 +532,7 @@ func TestGitHistoryWriteFeedback(t *testing.T) {
 	h.write(ps, client, true, "已重置", func(context.Context) error { close(started); <-release; return nil })
 	<-started
 	gitPaneWait(t, func() bool { h.mu.Lock(); defer h.mu.Unlock(); return h.writing && h.writeIndicator })
-	tt := ui.NewTester(func(c *ui.Context) { renderGitHistoryFilters(c, ps, h) }, 500, 100)
+	tt := ui.NewTester(func() { renderGitHistoryFilters(ps, h) }, 500, 100)
 	tt.Frame()
 	if _, ok := tt.Find("加载中"); !ok {
 		t.Fatal("写入时未显示加载状态")
@@ -542,7 +544,7 @@ func TestGitHistoryWriteFeedback(t *testing.T) {
 func TestGitHistoryKeyboardOpensSelectedCommit(t *testing.T) {
 	s, ps, h, client := gitHistoryTestState(t)
 	client.log = []git.LogCommit{{SHA: "first", Subject: "第一条"}, {SHA: "second", Subject: "第二条"}}
-	tt := ui.NewTester(func(c *ui.Context) { renderGitPaneHistory(c, s, ps.threadID, ps) }, 500, 360)
+	tt := ui.NewTester(func() { renderGitPaneHistory(s, ps.threadID, ps) }, 500, 360)
 	gitHistoryWaitLoaded(t, h)
 	tt.Frame()
 	if err := tt.Click("第一条"); err != nil {
@@ -561,7 +563,15 @@ func TestGitHistoryKeyboardOpensSelectedCommit(t *testing.T) {
 
 func TestGitHistorySearchShortcutAndEscape(t *testing.T) {
 	s, ps, h, client := gitHistoryTestState(t)
-	tt := ui.NewTester(func(c *ui.Context) { renderGitPaneHistory(c, s, ps.threadID, ps) }, 500, 360)
+	tt := ui.NewTester(func() { renderGitPaneHistory(s, ps.threadID, ps) }, 500, 360)
+	waitForQuery := func(query string) {
+		t.Helper()
+		waitFor(t, tt, func() bool {
+			client.historyMu.Lock()
+			defer client.historyMu.Unlock()
+			return len(client.logCalls) > 0 && client.logCalls[len(client.logCalls)-1].Query == query
+		})
+	}
 	gitHistoryWaitLoaded(t, h)
 	tt.Frame()
 	tt.Key(ui.Cmd, ui.KeyF)
@@ -572,15 +582,8 @@ func TestGitHistorySearchShortcutAndEscape(t *testing.T) {
 	if search != "needle" {
 		t.Fatalf("搜索框输入=%q", search)
 	}
-	gitPaneWait(t, func() bool { h.mu.Lock(); defer h.mu.Unlock(); return h.dirty })
-	tt.Frame()
+	waitForQuery("needle")
 	gitHistoryWaitLoaded(t, h)
-	client.historyMu.Lock()
-	opts := client.logCalls[len(client.logCalls)-1]
-	client.historyMu.Unlock()
-	if opts.Query != "needle" {
-		t.Fatalf("查询=%+v", opts)
-	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
 	h.mu.Lock()
@@ -589,11 +592,12 @@ func TestGitHistorySearchShortcutAndEscape(t *testing.T) {
 	if open || query != "" {
 		t.Fatalf("Esc 未收起并清空=%v %q", open, query)
 	}
+	waitForQuery("")
 }
 
 func TestGitHistoryDiffViewPreservesPatchCoordinates(t *testing.T) {
 	view := newGitHistoryDiffView(git.FileDiff{OldPath: "file.go", NewPath: "file.go", Hunks: []git.Hunk{{OldStart: 40, OldLines: 1, NewStart: 41, NewLines: 1, Header: "@@ -40 +41 @@ 函数", Lines: []git.Line{{Kind: '-', Text: "旧内容"}, {Kind: '+', Text: "新内容"}}}}})
-	tt := ui.NewTester(func(c *ui.Context) { editor.DiffView(c, view).Fill() }, 500, 300)
+	tt := ui.NewTester(func() { editor.DiffView(view).Style(style.Width(style.Fill), style.Height(style.Fill)) }, 500, 300)
 	tt.Frame()
 	if view.Editable || view.HunkActions || view.Old.String() != "旧内容" || view.New.String() != "新内容" {
 		t.Fatal("补丁内容或只读设置错误")
@@ -601,7 +605,7 @@ func TestGitHistoryDiffViewPreservesPatchCoordinates(t *testing.T) {
 	if adds, dels := view.Stats(); adds != 1 || dels != 1 {
 		t.Fatalf("补丁统计=+%d -%d", adds, dels)
 	}
-	if !tt.HasText("@@ -40,1 +41,1 @@ 函数") {
+	if !hasText(tt, "@@ -40,1 +41,1 @@ 函数") {
 		t.Fatalf("补丁没有保留真实行号：%v", tt.Texts())
 	}
 }
@@ -622,7 +626,7 @@ func TestGitHistoryCanceledDiffRetriesOnReturn(t *testing.T) {
 	openGitCommitDetail(ps, "abcdef0")
 	h.openDiff(ps, client, "file.go")
 	gitPaneWait(t, func() bool { h.mu.Lock(); defer h.mu.Unlock(); return h.diffDirty })
-	tt := ui.NewTester(func(c *ui.Context) { renderGitPaneHistory(c, s, ps.threadID, ps) }, 500, 360)
+	tt := ui.NewTester(func() { renderGitPaneHistory(s, ps.threadID, ps) }, 500, 360)
 	gitPaneWait(t, func() bool { h.mu.Lock(); defer h.mu.Unlock(); return !h.diffLoading && !h.diffDirty })
 	tt.Frame()
 	mu.Lock()
@@ -637,28 +641,39 @@ func TestGitHistoryMoveAnimationSettlesAndRespectsReduceMotion(t *testing.T) {
 		setAppReduceMotion(t, false)
 		s, ps, h, client := gitHistoryTestState(t)
 		client.log = []git.LogCommit{{SHA: "c2", Subject: "第二条"}, {SHA: "c1", Subject: "第一条"}}
-		tt := ui.NewTester(func(c *ui.Context) { renderGitPaneHistory(c, s, ps.threadID, ps) }, 500, 360)
-		gitHistoryWaitLoaded(t, h)
+		tt := ui.NewTester(func() { renderGitPaneHistory(s, ps.threadID, ps) }, 500, 360)
+		waitFor(t, tt, func() bool { return hasText(tt, "第二条") })
+		tt.Advance(DurSlow)
 		tt.Frame()
-		if h.list.MoveAnimation == nil {
-			t.Fatal("正常动效下应设置 MoveAnimation")
-		}
-		if tt.FramePending() {
+		if tt.FrameRequested() {
 			t.Fatal("静止状态下不应请求下一帧")
 		}
+		before, ok := tt.Find("第一条")
+		if !ok {
+			t.Fatal("缺少待移动的提交")
+		}
 
-		// 插入新提交到列表顶部，触发后续行位移动画。
+		// 在第二条之后插入新提交，保留列表滚动锚点并移动第一条。
 		h.mu.Lock()
-		h.commits = []git.LogCommit{{SHA: "c3", Subject: "第三条"}, {SHA: "c2", Subject: "第二条"}, {SHA: "c1", Subject: "第一条"}}
+		h.commits = []git.LogCommit{{SHA: "c2", Subject: "第二条"}, {SHA: "c3", Subject: "第三条"}, {SHA: "c1", Subject: "第一条"}}
 		h.graph = git.ComputeGraph(h.commits, 6)
 		h.mu.Unlock()
+		gitHistoryInvalidate(ps)
 		tt.Frame()
-		if !tt.FramePending() {
+		if !tt.FrameRequested() {
 			t.Fatal("插入行后应启动 MoveAnimation 并请求下一帧")
+		}
+		moving, ok := tt.Find("第一条")
+		if !ok {
+			t.Fatal("位移动画期间缺少提交")
 		}
 
 		tt.Advance(3 * time.Second)
-		if tt.FramePending() {
+		settled, ok := tt.Find("第一条")
+		if !ok || settled.Y <= before.Y || settled.Y <= moving.Y {
+			t.Fatalf("提交未从原位移到新位置：%v -> %v -> %v", before.Y, moving.Y, settled.Y)
+		}
+		if tt.FrameRequested() {
 			t.Fatal("动画结束后不应继续请求下一帧")
 		}
 	})
@@ -667,22 +682,20 @@ func TestGitHistoryMoveAnimationSettlesAndRespectsReduceMotion(t *testing.T) {
 		setAppReduceMotion(t, true)
 		s, ps, h, client := gitHistoryTestState(t)
 		client.log = []git.LogCommit{{SHA: "c2", Subject: "第二条"}, {SHA: "c1", Subject: "第一条"}}
-		tt := ui.NewTester(func(c *ui.Context) { renderGitPaneHistory(c, s, ps.threadID, ps) }, 500, 360)
-		gitHistoryWaitLoaded(t, h)
+		tt := ui.NewTesterWith(func() { renderGitPaneHistory(s, ps.threadID, ps) }, 500, 360, ui.TesterOptions{ReduceMotion: true})
+		waitFor(t, tt, func() bool { return hasText(tt, "第二条") })
 		tt.Frame()
-		if h.list.MoveAnimation != nil {
-			t.Fatal("开启 reduceMotion 时 MoveAnimation 必须为 nil")
-		}
 
 		h.mu.Lock()
-		h.commits = []git.LogCommit{{SHA: "c3", Subject: "第三条"}, {SHA: "c2", Subject: "第二条"}, {SHA: "c1", Subject: "第一条"}}
+		h.commits = []git.LogCommit{{SHA: "c2", Subject: "第二条"}, {SHA: "c3", Subject: "第三条"}, {SHA: "c1", Subject: "第一条"}}
 		h.graph = git.ComputeGraph(h.commits, 6)
 		h.mu.Unlock()
+		gitHistoryInvalidate(ps)
 		tt.Frame()
-		if h.list.MoveAnimation != nil {
-			t.Fatal("插入行后 reduceMotion 开启时 MoveAnimation 仍必须为 nil")
+		if !hasText(tt, "第三条") {
+			t.Fatal("开启 reduceMotion 时也应显示插入的提交")
 		}
-		if tt.FramePending() {
+		if tt.FrameRequested() {
 			t.Fatal("开启 reduceMotion 时插入行不应请求下一帧")
 		}
 	})
@@ -722,7 +735,7 @@ func TestGitHistoryBackBarLeftAligned(t *testing.T) {
 	t.Run("narrowCommitDetail", func(t *testing.T) {
 		s, ps, h, _ := gitHistoryTestState(t)
 		openGitCommitDetail(ps, "abcdef0")
-		tt := ui.NewTester(func(c *ui.Context) { renderGitPaneHistory(c, s, ps.threadID, ps) }, int(barW), 420)
+		tt := ui.NewTester(func() { renderGitPaneHistory(s, ps.threadID, ps) }, barW, 420)
 		gitPaneWait(t, func() bool { h.mu.Lock(); defer h.mu.Unlock(); return !h.detailLoading && h.detail.SHA == "abcdef0" })
 		tt.Frame()
 		tt.Advance(DurSlow)
@@ -733,7 +746,7 @@ func TestGitHistoryBackBarLeftAligned(t *testing.T) {
 		s, ps, h, client := gitHistoryTestState(t)
 		openGitCommitDetail(ps, "abcdef0")
 		h.openDiff(ps, client, "src/file.go")
-		tt := ui.NewTester(func(c *ui.Context) { renderGitPaneHistory(c, s, ps.threadID, ps) }, int(barW), 420)
+		tt := ui.NewTester(func() { renderGitPaneHistory(s, ps.threadID, ps) }, barW, 420)
 		gitPaneWait(t, func() bool { h.mu.Lock(); defer h.mu.Unlock(); return !h.diffLoading })
 		tt.Frame()
 		tt.Advance(DurSlow)
@@ -743,7 +756,7 @@ func TestGitHistoryBackBarLeftAligned(t *testing.T) {
 	t.Run("blame", func(t *testing.T) {
 		s, ps, _, _ := gitHistoryTestState(t)
 		openGitBlame(ps, "src/file.go")
-		tt := ui.NewTester(func(c *ui.Context) { renderGitPaneHistory(c, s, ps.threadID, ps) }, int(barW), 420)
+		tt := ui.NewTester(func() { renderGitPaneHistory(s, ps.threadID, ps) }, barW, 420)
 		tt.Frame()
 		assertBackBar(t, tt, "file.go")
 	})

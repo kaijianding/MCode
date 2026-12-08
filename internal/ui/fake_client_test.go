@@ -372,6 +372,7 @@ type FakeClient struct {
 	agyAccounts           []accounts.Account
 	agyAccountsErr        error
 	agyDefaultAccountID   string
+	agyResumeHomeFunc     func(sessionID, threadID, explicitAccountID string) string
 	agyLoginAccount       accounts.Account
 	agyLoginErr           error
 	agyLoginDone          chan struct{}
@@ -614,6 +615,8 @@ type FakeClient struct {
 	providerQuotaCalls  []string
 	providerQuotaResult []ProviderQuotaWindow
 	providerQuotaErr    error
+	quotaWatchers       map[int]func(string)
+	nextQuotaWatchID    int
 
 	refreshProviderQuotaCalls []string
 	refreshProviderQuotaErr   error
@@ -3112,6 +3115,17 @@ func (f *FakeClient) AgyDefaultAccountID() string {
 	return f.agyDefaultAccountID
 }
 
+// AgyResumeHome 返回模拟的 agy 隔离账号 home 目录。
+func (f *FakeClient) AgyResumeHome(sessionID, threadID, explicitAccountID string) string {
+	f.mu.Lock()
+	fn := f.agyResumeHomeFunc
+	f.mu.Unlock()
+	if fn != nil {
+		return fn(sessionID, threadID, explicitAccountID)
+	}
+	return ""
+}
+
 // AgyLogin 模拟一键登录流程，可阻塞等待 done 关闭或 ctx 取消。
 func (f *FakeClient) AgyLogin(ctx context.Context, targetID string) (accounts.Account, error) {
 	f.mu.Lock()
@@ -4898,6 +4912,35 @@ func (f *FakeClient) ProviderQuotaCalls() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]string(nil), f.providerQuotaCalls...)
+}
+
+func (f *FakeClient) SubscribeQuotaChanges(fn func(provider string)) (unsubscribe func()) {
+	f.mu.Lock()
+	if f.quotaWatchers == nil {
+		f.quotaWatchers = make(map[int]func(string))
+	}
+	f.nextQuotaWatchID++
+	id := f.nextQuotaWatchID
+	f.quotaWatchers[id] = fn
+	f.mu.Unlock()
+	return func() {
+		f.mu.Lock()
+		delete(f.quotaWatchers, id)
+		f.mu.Unlock()
+	}
+}
+
+// EmitQuotaChange triggers the registered callbacks for tests.
+func (f *FakeClient) EmitQuotaChange(provider string) {
+	f.mu.Lock()
+	watchers := make([]func(string), 0, len(f.quotaWatchers))
+	for _, watcher := range f.quotaWatchers {
+		watchers = append(watchers, watcher)
+	}
+	f.mu.Unlock()
+	for _, watcher := range watchers {
+		watcher(provider)
+	}
 }
 
 // RefreshProviderQuota 记录手动刷新请求，并按预置的错误与闸门返回。

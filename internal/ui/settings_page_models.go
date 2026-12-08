@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/config"
 	"mcode/internal/locale"
@@ -54,8 +55,8 @@ type modelsPageState struct {
 	catalogErr  string
 	opErr       string
 	searchQuery string
-	// providerSearch 按供应商 ID 保存局部搜索词；用指针是因为 ui.TextInput 需要可寻址的值。
-	providerSearch map[string]*string
+	// providerSearch 按供应商 ID 保存局部搜索词信号。
+	providerSearch map[string]*ui.Signal[string]
 	// magpieListScroll 按滚动容器的 key 保存 Magpie 端点模型列表的滚动位置（懒初始化），
 	// 让 containScroll 知道列表是否已经滚到顶或底。
 	magpieListScroll   map[string]*ui.ScrollState
@@ -98,7 +99,7 @@ func (st *SettingsState) refreshModels() {
 	st.modelsRefreshDone = false
 	st.modelsRefreshErr = ""
 	st.mu.Unlock()
-	st.invalidate()
+	st.publish(settingsDomainProviders)
 	seq := chat.nextProviderCatalogRequest()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), modelsRefreshTimeout)
@@ -116,7 +117,7 @@ func (st *SettingsState) refreshModels() {
 			st.toastMessage = locale.T("setExtModelsRefreshedToast")
 		}
 		st.mu.Unlock()
-		st.invalidate()
+		st.publish(settingsDomainProviders)
 	}()
 }
 
@@ -124,20 +125,20 @@ func newModelsPageState() modelsPageState {
 	return modelsPageState{
 		limit:          config.MaxModelListLimit,
 		dragFrom:       -1,
-		providerSearch: make(map[string]*string),
+		providerSearch: make(map[string]*ui.Signal[string]),
 		preferences:    make(map[string]ModelPreference),
 	}
 }
 
-// providerSearchInput 返回指定供应商的局部搜索词指针，不存在时先创建。
-func (ps *modelsPageState) providerSearchInput(providerID string) *string {
+// providerSearchInput 返回指定供应商的局部搜索词信号，不存在时先创建。
+func (ps *modelsPageState) providerSearchInput(providerID string) *ui.Signal[string] {
 	if ps.providerSearch == nil {
-		ps.providerSearch = make(map[string]*string)
+		ps.providerSearch = make(map[string]*ui.Signal[string])
 	}
 	if q, ok := ps.providerSearch[providerID]; ok {
 		return q
 	}
-	q := new(string)
+	q := ui.NewSignal("")
 	ps.providerSearch[providerID] = q
 	return q
 }
@@ -150,7 +151,7 @@ func (ps *modelsPageState) magpieListScrollState(key string) *ui.ScrollState {
 	if s, ok := ps.magpieListScroll[key]; ok {
 		return s
 	}
-	s := &ui.ScrollState{}
+	s := ui.NewScrollState()
 	ps.magpieListScroll[key] = s
 	return s
 }
@@ -159,6 +160,16 @@ func (ps *modelsPageState) magpieListScrollState(key string) *ui.ScrollState {
 // 写 cfg 要同时持有 mu 与 cfgMu（顺序 mu → cfgMu），渲染路径在 mu 下读 cfg；
 // 本函数不调 save/invalidate，避免在持锁时重入 st.mu。
 func (ps *modelsPageState) syncSettings(st *SettingsState) {
+	ps.syncSettingsFields(st)
+	st.publish(settingsDomainCfg)
+}
+
+func (ps *modelsPageState) syncSettingsOnRender(st *SettingsState) {
+	ps.syncSettingsFields(st)
+	st.publishIfBound(settingsDomainCfg)
+}
+
+func (ps *modelsPageState) syncSettingsFields(st *SettingsState) {
 	st.mu.Lock()
 	st.cfgMu.Lock()
 	st.cfg.Models.Pins = append([]ModelPin(nil), ps.pins...)
@@ -236,7 +247,7 @@ func (ps *modelsPageState) changePin(st *SettingsState, client Client, pin Model
 			}
 			ps.pinsVersion++
 			ps.opErr = ""
-			ps.syncSettings(st)
+			ps.syncSettingsOnRender(st)
 			if !adding && ps.openPopoverKey == pin.Key() {
 				ps.openPopoverKey = ""
 			}
@@ -565,8 +576,8 @@ var pageModels = settingsPage{
 			{ID: "row-models-add", Aliases: []string{"添加收藏", "添加模型", "add model"}, Control: custom(renderAddModelPin)},
 		}},
 		{ID: "sec-providers", Title: "供应商", TitleKey: "setExtModelsSecProviders", Rows: []setting{
-			{ID: "row-providers-list", Aliases: []string{"供应商", "provider", "模型"}, Control: customFullWidth(func(c *ui.Context, st *SettingsState) {
-				renderProvidersCard(c, st, modelsPageLibrary(c, st))
+			{ID: "row-providers-list", Aliases: []string{"供应商", "provider", "模型"}, Control: customFullWidth(func(st *SettingsState) {
+				renderProvidersCard(st, modelsPageLibrary(st))
 			})},
 		}},
 	},
@@ -574,129 +585,148 @@ var pageModels = settingsPage{
 
 func init() { settingsTreePageDefs = append(settingsTreePageDefs, pageModels) }
 
-func renderAddModelPin(c *ui.Context, st *SettingsState) {
-	lib := modelsPageLibrary(c, st)
-	ps, client := lib.ps, lib.client
+func renderAddModelPin(st *SettingsState) {
+	st.bindUI(ui.Current())
+	ps := modelsPageStateOf(st)
 	const key = "models-add-pin"
 	// 外层自定义行已经提供 settingsRowPadX，按钮不再叠加水平内边距。
-	btn := ui.ButtonBase(c.Key(key+"-button")).Label(locale.T("setExtAddPin")).Padding(Space4, 0).Radius(RadiusSM).Cursor(ui.CursorPointer)
-	if btn.Hovered() {
-		btn.Background(ThemeHover(c))
-	}
-	focusRing(c, btn)
-	scale := motionPressScale(c, btn, "button-press-scale", btn.Pressed())
-	btn.Scale(scale, scale)
+	btn := ui.ButtonBase().Key(key+"-button").Label(locale.T("setExtAddPin")).Style(
+		style.Padding(Space4, 0),
+		style.Radius(RadiusSM),
+		style.Cursor(style.CursorPointer),
+		style.Hover(style.Background(style.Palette.Text.Alpha(0.08))),
+		composerPressStyle(true),
+	)
+	focusRing(btn)
 	btn.OnClick(func() {
 		if ps.openPopoverKey == key {
 			ps.openPopoverKey = ""
 		} else {
 			ps.openPopoverKey = key
 		}
-		st.invalidate()
+		st.publish(settingsDomainProviders)
 	})
 	btn.Children(func() {
-		ui.Text(c, locale.T("setExtAddPinBtn")).FontSize(uiFont(TypeFootnote)).TextColor(ThemeAccent(c))
+		ui.Text(locale.T("setExtAddPinBtn")).Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.Accent))
 	})
-	st.mu.Lock()
-	cfg := st.cfg
-	providerRows := make(map[string]ProviderSetting, len(st.providerRows.settings))
-	for id, row := range st.providerRows.settings {
-		providerRows[id] = row
-	}
-	st.mu.Unlock()
-	// 浮层与模型库共用同一个启用判定，关闭的供应商整组隐藏。
-	enabled := providerEnabledMap(cfg, providerRows, nil)
-	// 与聊天模型选择器共用同一份 Magpie 过滤规则，关闭时整组不列出。
-	magpieFilter := newModelPickerMagpieFilter(cfg)
-	providers := filterModelPickerMagpie(lib.providers, magpieFilter)
-	items := []modelPickerItem{}
-	pins := map[string]ModelPin{}
-	for _, provider := range providers {
-		if providerDisabled(enabled, provider.ID) || len(provider.Models) == 0 {
-			continue
+	renderModelPickerPopover(st, ps, key, btn, func() modelPickerPopoverData {
+		st.domainSignal(settingsDomainProviders).Get()
+		st.domainSignal(settingsDomainCfg).Get()
+		curLib := modelsPageLibrary(st)
+		curPS, curClient := curLib.ps, curLib.client
+		st.mu.Lock()
+		cfg := st.cfg
+		providerRows := make(map[string]ProviderSetting, len(st.providerRows.settings))
+		for id, row := range st.providerRows.settings {
+			providerRows[id] = row
 		}
-		for _, item := range providerModelPickerItems(ps, client, provider) {
-			item.ProviderID = provider.ID
-			item.Section = provider.Name
-			if item.Section == "" {
-				item.Section = provider.ID
+		st.mu.Unlock()
+		// 浮层与模型库共用同一个启用判定，关闭的供应商整组隐藏。
+		enabled := providerEnabledMap(cfg, providerRows, nil)
+		// 与聊天模型选择器共用同一份 Magpie 过滤规则，关闭时整组不列出。
+		magpieFilter := newModelPickerMagpieFilter(cfg)
+		providers := filterModelPickerMagpie(curLib.providers, magpieFilter)
+		items := []modelPickerItem{}
+		pins := map[string]ModelPin{}
+		for _, provider := range providers {
+			if providerDisabled(enabled, provider.ID) || len(provider.Models) == 0 {
+				continue
 			}
-			pins[item.Key] = ModelPin{Provider: provider.ID, ModelID: item.ID}
-			items = append(items, item)
+			for _, item := range providerModelPickerItems(curPS, curClient, provider) {
+				item.ProviderID = provider.ID
+				item.Section = provider.Name
+				if item.Section == "" {
+					item.Section = provider.ID
+				}
+				pins[item.Key] = ModelPin{Provider: provider.ID, ModelID: item.ID}
+				items = append(items, item)
+			}
 		}
-	}
-	renderModelPickerPopoverWithNotice(c, st, ps, key, btn, items, locale.T("setExtNoModelsToAdd"), providerModelLimitHint(ps), func(item modelPickerItem, checked bool) {
-		pin := pins[item.Key]
-		if checked {
-			magpieAddModelPin(st, ps, client, pin)
-		} else {
-			ps.removePin(st, client, pin)
+		return modelPickerPopoverData{
+			items:  items,
+			notice: providerModelLimitHint(curPS),
+			onToggle: func(item modelPickerItem, checked bool) {
+				pin := pins[item.Key]
+				if checked {
+					magpieAddModelPin(st, curPS, curClient, pin)
+				} else {
+					curPS.removePin(st, curClient, pin)
+				}
+			},
 		}
-	}, modelPickerCustom{})
+	}, locale.T("setExtNoModelsToAdd"), modelPickerCustom{})
 }
 
-func renderPinnedModels(c *ui.Context, st *SettingsState) {
-	lib := modelsPageLibrary(c, st)
-	ps, client, providers := lib.ps, lib.client, lib.providers
-	st.mu.Lock()
-	cfg := st.cfg
-	providerRows := make(map[string]ProviderSetting, len(st.providerRows.settings))
-	for id, row := range st.providerRows.settings {
-		providerRows[id] = row
-	}
-	refreshDone, refreshErr := st.modelsRefreshDone, st.modelsRefreshErr
-	st.mu.Unlock()
-	// 加载失败与目录失败共用一条错误行；写操作失败单独一行，不隐藏「你的模型」。
-	loadErrText := ps.loadErr
-	if loadErrText == "" {
-		loadErrText = ps.catalogErr
-	}
-	if loadErrText != "" || ps.opErr != "" || (refreshDone && refreshErr != "") {
-		status := ui.Column(c.Key("models-pinned-status")).Padding(settingsRowPadY, settingsRowPadX)
-		status.Children(func() {
-			if loadErrText != "" {
-				ui.Text(c, loadErrText).FontSize(uiFont(TypeFootnote)).TextColor(ThemeDanger(c))
-				ui.Button(c.Key("models-retry"), locale.T("setExtReload")).OnClick(func() {
-					ps.loaded = false
-					ps.loadErr = ""
-					ps.catalogErr = ""
-					st.invalidate()
-				})
-			}
-			if ps.opErr != "" {
-				ui.Text(c, ps.opErr).FontSize(uiFont(TypeFootnote)).TextColor(ThemeDanger(c))
-			}
-			if refreshDone && refreshErr != "" {
-				ui.Text(c, refreshErr).FontSize(uiFont(TypeFootnote)).TextColor(ThemeDanger(c))
-			}
-		})
-	}
+func renderPinnedModels(st *SettingsState) {
+	st.bindUI(ui.Current())
+	dragFromSig := ui.NewSignal(-1)
+	dragDySig := ui.NewSignal(float32(0))
 
-	// 1. 区块“收藏模型”
-	// 已关闭供应商的固定模型只在渲染时跳过，不从配置里删除。
-	enabledProviders := providerEnabledMap(cfg, providerRows, ps.providerSettings)
-	visiblePins := filterPinsByEnabledProviders(ps.pins, enabledProviders)
-	if ps.loadErr != "" {
-		return
-	}
-	if len(ps.pins) == 0 {
-		EmptyState(c, EmptyStateProps{
-			Key:     "row-models-none",
-			Title:   locale.T("setExtNoPinnedModels"),
-			Compact: true,
-		}).FillWidth().Padding(settingsRowPadY, settingsRowPadX)
-	} else {
-		for i, pin := range visiblePins {
-			if i > 0 {
-				renderSettingsDivider(c, fmt.Sprintf("div-models-pin-%d", i))
-			}
-			renderPinnedModelRow(c, st, ps, client, providers, visiblePins, i, pin)
+	ui.Dynamic(func() {
+		st.domainSignal(settingsDomainProviders).Get()
+		st.domainSignal(settingsDomainCfg).Get()
+		lib := modelsPageLibrary(st)
+		ps, client, providers := lib.ps, lib.client, lib.providers
+		st.mu.Lock()
+		cfg := st.cfg
+		providerRows := make(map[string]ProviderSetting, len(st.providerRows.settings))
+		for id, row := range st.providerRows.settings {
+			providerRows[id] = row
 		}
-	}
+		refreshDone, refreshErr := st.modelsRefreshDone, st.modelsRefreshErr
+		st.mu.Unlock()
+		// 加载失败与目录失败共用一条错误行；写操作失败单独一行，不隐藏「你的模型」。
+		loadErrText := ps.loadErr
+		if loadErrText == "" {
+			loadErrText = ps.catalogErr
+		}
+		if loadErrText != "" || ps.opErr != "" || (refreshDone && refreshErr != "") {
+			status := ui.Column().Key("models-pinned-status").Style(style.Padding(settingsRowPadY, settingsRowPadX))
+			status.Children(func() {
+				if loadErrText != "" {
+					ui.Text(loadErrText).Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.Danger))
+					ui.Button(locale.T("setExtReload")).Key("models-retry").OnClick(func() {
+						ps.loaded = false
+						ps.loadErr = ""
+						ps.catalogErr = ""
+						st.publish(settingsDomainProviders)
+					})
+				}
+				if ps.opErr != "" {
+					ui.Text(ps.opErr).Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.Danger))
+				}
+				if refreshDone && refreshErr != "" {
+					ui.Text(refreshErr).Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.Danger))
+				}
+			})
+		}
 
-	if hint := providerModelLimitHint(ps); hint != "" {
-		ui.Text(c, hint).FontSize(uiFont(TypeFootnote)).TextColor(ThemeDanger(c)).Padding(0, settingsRowPadX)
-	}
+		// 1. 区块“收藏模型”
+		// 已关闭供应商的固定模型只在渲染时跳过，不从配置里删除。
+		enabledProviders := providerEnabledMap(cfg, providerRows, ps.providerSettings)
+		visiblePins := filterPinsByEnabledProviders(ps.pins, enabledProviders)
+		if ps.loadErr != "" {
+			return
+		}
+		if len(ps.pins) == 0 {
+			EmptyState(EmptyStateProps{
+				Key:     "row-models-none",
+				Title:   locale.T("setExtNoPinnedModels"),
+				Compact: true,
+			}).Style(style.Width(style.Fill), style.Padding(settingsRowPadY, settingsRowPadX))
+		} else {
+			for i, pin := range visiblePins {
+				if i > 0 {
+					renderSettingsDivider(fmt.Sprintf("div-models-pin-%d", i))
+				}
+				renderPinnedModelRow(st, ps, client, providers, visiblePins, i, pin, dragFromSig, dragDySig)
+			}
+		}
+
+		if hint := providerModelLimitHint(ps); hint != "" {
+			ui.Text(hint).Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.Danger), style.Padding(0, settingsRowPadX))
+		}
+	})
 }
 
 // providerModelsFor 在模型库里查找指定供应商，找不到（或没有模型库）时返回 false。
@@ -728,7 +758,8 @@ func leftoverProviderModels(providers []ProviderInfo, rowIDs []string) []Provide
 	return left
 }
 
-func renderPinnedModelRow(c *ui.Context, st *SettingsState, ps *modelsPageState, client Client, providers []ProviderInfo, visiblePins []ModelPin, idx int, pin ModelPin) {
+func renderPinnedModelRow(st *SettingsState, ps *modelsPageState, client Client, providers []ProviderInfo, visiblePins []ModelPin, idx int, pin ModelPin, dragFromSig *ui.Signal[int], dragDySig *ui.Signal[float32]) {
+	st.bindUI(ui.Current())
 	pinKey := pin.Key()
 	modelName := resolveModelName(providers, pin)
 	if modelName == pin.ModelID {
@@ -738,258 +769,259 @@ func renderPinnedModelRow(c *ui.Context, st *SettingsState, ps *modelsPageState,
 	accessibleName := modelPinAgentName(providers, pin) + " " + modelName
 	rowKey := "row-models-pin-" + pinKey
 
-	row := ui.Row(c.Key(rowKey)).
-		Height(settingsModelRowHeight).
-		Padding(Space4, Space5).
-		Gap(Space4).
-		AlignItems(ui.Center).
+	targetOffset := func() float32 {
+		from := dragFromSig.Get()
+		if from < 0 {
+			return 0
+		}
+		dy := dragDySig.Get()
+		target := modelDragTargetIndex(from, dy, 59, len(visiblePins))
+		if idx == from {
+			return dy
+		}
+		if idx > from && idx <= target {
+			return -59
+		}
+		if idx < from && idx >= target {
+			return 59
+		}
+		return 0
+	}
+	animOffset := motionAnimateTo(targetOffset, DurSnap, EaseSnap)
+
+	row := ui.Row().Key(rowKey).
+		Style(
+			style.Height(settingsModelRowHeight),
+			style.Padding(Space4, Space5),
+			style.Gap(Space4),
+			style.Align(style.Center),
+			style.When(func() bool { return dragFromSig.Get() == idx }, style.Of(
+				style.Background(style.Palette.Surface),
+				style.Radius(RadiusMD),
+			)),
+			ui.LivePose(func() style.Transform {
+				if dragFromSig.Get() == idx {
+					return style.Transform{Y: dragDySig.Get()}
+				}
+				return style.Transform{Y: animOffset.Get()}
+			}),
+		).
 		Children(func() {
-			handle := ui.Row(c.Key("handle-"+pinKey)).
+			handle := ui.Row().Key("handle-"+pinKey).
+				Group().
 				Label(locale.T("setExtDragReorderItem", "name", accessibleName)).
 				Tooltip(locale.T("setExtDragReorder")).
-				Size(ControlSM, ControlSM).
-				AlignItems(ui.Center).
-				Justify(ui.Center).
-				Cursor(ui.CursorGrab)
-			if _, dy, held := handle.Dragged(); held {
-				if ps.dragFrom < 0 {
+				Style(
+					style.Width(ControlSM),
+					style.Height(ControlSM),
+					style.Align(style.Center),
+					style.Justify(style.Center),
+					style.When(func() bool { return dragFromSig.Get() == idx }, style.Cursor(style.CursorGrabbing)),
+					style.When(func() bool { return dragFromSig.Get() != idx }, style.Cursor(style.CursorGrab)),
+				)
+
+			dragging := false
+			var lastY float32
+			handle.OnPointer(func(ev ui.PointerEvent) {
+				if ev.Button != 0 {
+					return
+				}
+				switch ev.Kind {
+				case ui.PointerPress:
+					dragging = true
+					lastY = ev.Window.Y
 					ps.dragFrom = idx
+					ps.dragDy = 0
+					dragFromSig.Set(idx)
+					dragDySig.Set(0)
+				case ui.PointerMove:
+					if !dragging || dragFromSig.Peek() != idx {
+						return
+					}
+					dy := ev.Window.Y - lastY
+					lastY = ev.Window.Y
+					ps.dragDy += dy
+					dragDySig.Set(ps.dragDy)
+				case ui.PointerRelease, ui.PointerCancel:
+					if !dragging {
+						return
+					}
+					dragging = false
+					if ps.dragFrom == idx {
+						target := modelDragTargetIndex(idx, ps.dragDy, 59, len(visiblePins))
+						from, to := -1, -1
+						for i, p := range ps.pins {
+							if p == pin {
+								from = i
+							}
+							if p == visiblePins[target] {
+								to = i
+							}
+						}
+						ps.reorder(st, client, from, to)
+						ps.dragFrom, ps.dragDy = -1, 0
+						dragFromSig.Set(-1)
+						dragDySig.Set(0)
+						st.publish(settingsDomainProviders)
+					}
 				}
-				ps.dragDy += dy
-				handle.Cursor(ui.CursorGrabbing)
-			}
+			})
 			handle.Children(func() {
-				opacity := float32(0.7)
-				if handle.Hovered() {
-					opacity = 1
-				}
-				ui.Icon(c, iconGrip).Size(IconMD, IconMD).TextColor(ThemeSecondaryText(c)).Opacity(opacity)
+				ui.Icon(iconGrip).Style(
+					style.Width(IconMD),
+					style.Height(IconMD),
+					style.TextColor(style.Palette.TextMuted),
+					style.Opacity(0.7),
+					style.GroupHover(style.Opacity(1)),
+				)
 			})
 
 			// agent 图标：固定 16×16 槽位，没有原色图标的 provider 用通用图标保持对齐。
-			ui.Row(c.Key("icon-"+pinKey)).
-				Size(IconMD, IconMD).
-				AlignItems(ui.Center).
-				Justify(ui.Center).
+			ui.Row().Key("icon-"+pinKey).
+				Style(style.Width(IconMD), style.Height(IconMD), style.Align(style.Center), style.Justify(style.Center)).
 				Children(func() {
-					renderProviderRowIcon(c, pin.Provider, 16)
+					renderProviderRowIcon(pin.Provider, 16)
 				})
 
-			if _, _, ended := handle.DragEnded(); ended && ps.dragFrom == idx {
-				target := modelDragTargetIndex(idx, ps.dragDy, 59, len(visiblePins))
-				from, to := -1, -1
-				for i, p := range ps.pins {
-					if p == pin {
-						from = i
-					}
-					if p == visiblePins[target] {
-						to = i
-					}
-				}
-				ps.reorder(st, client, from, to)
-				ps.dragFrom, ps.dragDy = -1, 0
-				st.invalidate()
-			}
-
 			// 2. 行主体（点击打开 Popover）
-			rowBody := ui.ButtonBase(c.Key("body-"+pinKey)).
+			rowBody := ui.ButtonBase().Key("body-"+pinKey).
 				Label(accessibleName).
-				Grow(1).
-				Justify(ui.Start).
-				AlignItems(ui.Center).
-				Padding(Space1, Space2).
-				Radius(RadiusSM).
-				Cursor(ui.CursorPointer)
+				Style(style.Grow(1), style.Justify(style.Start), style.Align(style.Center), style.Padding(Space1, Space2), style.Radius(RadiusSM), style.Cursor(style.CursorPointer), style.Background(style.Transparent), style.Hover(style.Background(style.Palette.Text.Alpha(0.08))))
 
-			if rowBody.Hovered() {
-				rowBody.Background(ThemeHover(c))
-			} else {
-				rowBody.Background(ui.Transparent)
-			}
-			focusRing(c, rowBody)
+			focusRing(rowBody)
 
+			popOpen := ui.NewSignal(ps.openPopoverKey == pinKey)
+			ui.Watch(func() bool {
+				st.domainSignal(settingsDomainProviders).Get()
+				return ps.openPopoverKey == pinKey
+			}, func(v, _ bool) {
+				popOpen.Set(v)
+			})
 			rowBody.OnClick(func() {
-				if ps.openPopoverKey == pinKey {
-					ps.openPopoverKey = ""
-				} else {
+				if togglePopoverOpen(popOpen) {
 					ps.openPopoverKey = pinKey
+				} else if ps.openPopoverKey == pinKey {
+					ps.openPopoverKey = ""
 				}
-				st.invalidate()
 			})
 
 			rowBody.Children(func() {
-				ui.Column(c.Key("col-" + pinKey)).
-					Gap(Space0).
+				ui.Column().Key("col-" + pinKey).
+					Style(style.Gap(Space0)).
 					Children(func() {
-						ui.Row(c.Key("pin-name-" + pinKey)).Gap(Space2).AlignItems(ui.Center).Children(func() {
-							ui.Text(c, modelName).Tooltip(pin.ModelID).FontSize(uiFont(TypeBody)).FontWeight(500).TextColor(ThemePrimaryText(c))
-							if _, ok := magpieModelSource(st, pin.Provider, pin.ModelID); ok {
-								ui.Text(c, "Magpie").FontSize(uiFont(TypeCaption)).TextColor(ThemeSecondaryText(c))
-							}
+						ui.Row().Key("pin-name-"+pinKey).Style(style.Gap(Space2), style.Align(style.Center)).Children(func() {
+							ui.Text(modelName).Tooltip(pin.ModelID).Style(style.FontSize(uiFontBind(TypeBody)), style.FontWeight(500), style.TextColor(style.Palette.Text))
+							ui.Show(func() bool {
+								st.domainSignal(settingsDomainProviders).Get()
+								_, ok := magpieModelSource(st, pin.Provider, pin.ModelID)
+								return ok
+							}, func() {
+								ui.Text("Magpie").Style(style.FontSize(uiFontBind(TypeCaption)), style.TextColor(style.Palette.TextMuted))
+							})
 						})
-						ui.Text(c, summary).
-							FontSize(uiFont(TypeCaption)).
-							TextColor(ThemeSecondaryText(c))
+						ui.Text(summary).
+							Style(style.FontSize(uiFontBind(TypeCaption)), style.TextColor(style.Palette.TextMuted))
 					})
 			})
 
-			isPopOpen := (ps.openPopoverKey == pinKey)
-			appPopover(c.Key("popover-"+pinKey), rowBody, &isPopOpen, func() {
+			appPopover(rowBody, popOpen, func() {
 				if ps.openPopoverKey == pinKey {
 					ps.openPopoverKey = ""
 				}
 			}, func() {
-				popover := ui.Column(c.Key("popover-content-"+pinKey)).
-					Width(settingsModelsPanelWidth).
-					Padding(Space2).
-					Radius(RadiusLG).
-					Background(ThemeSurface(c)).
-					Border(Hairline, ThemeBorder(c))
-				applyElevation(c, popover, ElevPopover).Children(func() {
-					pref := ps.preferences[pinKey]
-					var curEffort string
-					if pref.Effort != nil {
-						curEffort = *pref.Effort
-					}
-					// 固定模型的推理强度卡片：复用公共模型选择组件的 Simple 模式（Inline 只渲染卡片）。
-					renderModelPicker(c, ModelPickerProps{
-						Mode:      ModelPickerSimple,
-						Inline:    true,
-						KeyPrefix: "model-pref-" + pinKey + "-",
-						ScopeKey:  "model-pref-" + pinKey,
-						Providers: pinPickerProviders(providers, pin),
-						Selection: ModelSelection{Provider: pin.Provider, Model: pin.ModelID, Effort: curEffort, Fast: pref.FastMode},
-						Disabled:  client == nil,
-						OnEffort: func(_ ModelPickerSide, eff string) {
-							newPref := ps.preferences[pinKey]
-							newPref.Effort = &eff
-							ps.savePreference(st, client, pin, newPref)
-						},
-						OnToggleFast: func(ModelPickerSide) {
-							newPref := ps.preferences[pinKey]
-							newPref.FastMode = !newPref.FastMode
-							ps.savePreference(st, client, pin, newPref)
-						},
-						OnReset: func(ModelPickerSide) {
-							newPref := ModelPreference{Effort: nil, FastMode: false}
-							ps.savePreference(st, client, pin, newPref)
-						},
-						Invalidate: st.invalidate,
+				popoverCard(ui.Column().Key("popover-content-"+pinKey)).
+					Style(style.Width(settingsModelsPanelWidth), style.Padding(Space2), style.Radius(RadiusLG), style.Background(style.Palette.Surface), style.BorderWidth(Hairline), style.BorderColor(style.Palette.Border)).
+					Children(func() {
+						pref := ps.preferences[pinKey]
+						var curEffort string
+						if pref.Effort != nil {
+							curEffort = *pref.Effort
+						}
+						// 固定模型的推理强度卡片：复用公共模型选择组件的 Simple 模式（Inline 只渲染卡片）。
+						renderModelPicker(ModelPickerProps{
+							Mode:      ModelPickerSimple,
+							Inline:    true,
+							KeyPrefix: "model-pref-" + pinKey + "-",
+							ScopeKey:  "model-pref-" + pinKey,
+							Providers: pinPickerProviders(providers, pin),
+							Selection: ModelSelection{Provider: pin.Provider, Model: pin.ModelID, Effort: curEffort, Fast: pref.FastMode},
+							Disabled:  client == nil,
+							OnEffort: func(_ ModelPickerSide, eff string) {
+								newPref := ps.preferences[pinKey]
+								newPref.Effort = &eff
+								ps.savePreference(st, client, pin, newPref)
+							},
+							OnToggleFast: func(ModelPickerSide) {
+								newPref := ps.preferences[pinKey]
+								newPref.FastMode = !newPref.FastMode
+								ps.savePreference(st, client, pin, newPref)
+							},
+							OnReset: func(ModelPickerSide) {
+								newPref := ModelPreference{Effort: nil, FastMode: false}
+								ps.savePreference(st, client, pin, newPref)
+							},
+							Invalidate: st.invalidate,
+						})
 					})
-				})
 			})
-			if !isPopOpen && ps.openPopoverKey == pinKey {
-				ps.openPopoverKey = ""
-			}
 
 			// 3. 减号移除按钮
-			btnRemove := ui.ButtonBase(c.Key("models-pin-remove-"+pinKey)).
-				Label(locale.T("setExtRemovePinItem", "name", accessibleName)).
-				Size(ControlSM, ControlSM).
-				AlignItems(ui.Center).
-				Justify(ui.Center).
-				Radius(RadiusXS)
-
-			if btnRemove.Hovered() {
-				btnRemove.Background(ThemeHover(c))
-			} else {
-				btnRemove.Background(ui.Transparent)
-			}
-
 			busy := ps.pinBusy(pin)
 			disabled := client == nil || busy
-			btnRemove.Disabled(disabled)
-			if !disabled {
-				btnRemove.Cursor(ui.CursorPointer)
+			removeAttrs := []style.Attr{
+				style.Width(ControlSM), style.Height(ControlSM), style.Align(style.Center), style.Justify(style.Center), style.Radius(RadiusXS),
+				style.Background(style.Transparent),
 			}
-			focusRing(c, btnRemove)
-			scale := motionPressScale(c, btnRemove, "button-press-scale", !disabled && btnRemove.Pressed())
-			btnRemove.Scale(scale, scale)
+			if !disabled {
+				removeAttrs = append(removeAttrs,
+					style.Cursor(style.CursorPointer),
+					style.Hover(style.Background(style.Palette.Text.Alpha(0.08))),
+					composerPressStyle(true),
+				)
+			}
+			btnRemove := ui.ButtonBase().Key("models-pin-remove-" + pinKey).
+				Label(locale.T("setExtRemovePinItem", "name", accessibleName)).
+				Style(removeAttrs...).
+				Disabled(disabled)
+
+			focusRing(btnRemove)
 			btnRemove.OnClick(func() {
-				ps.removePin(st, client, pin)
+				if !disabled {
+					ps.removePin(st, client, pin)
+				}
 			})
 
 			btnRemove.Children(func() {
 				if busy {
-					LoadingIndicator(c, nil, "", IconSM)
+					LoadingIndicator(nil, "", IconSM)
 					return
 				}
-				ui.Icon(c, iconMinusCircle).
-					Size(IconMD, IconMD).
-					TextColor(ThemeSecondaryText(c))
+				ui.Icon(iconMinusCircle).
+					Style(style.Width(IconMD), style.Height(IconMD), style.TextColor(style.Palette.TextMuted))
 			})
 		})
-	offset := float32(0)
-	if ps.dragFrom >= 0 {
-		target := modelDragTargetIndex(ps.dragFrom, ps.dragDy, 59, len(visiblePins))
-		if idx == ps.dragFrom {
-			offset = ps.dragDy
-			row.Background(ThemeSurface(c)).Radius(RadiusMD)
-		} else if idx > ps.dragFrom && idx <= target {
-			offset = -59
-		} else if idx < ps.dragFrom && idx >= target {
-			offset = 59
-		}
-	}
-	if ps.dragFrom < 0 {
-		row.Jump("models-pin-offset", 0)
-		offset = 0
-	} else if idx == ps.dragFrom || reduceMotion(c) {
-		row.Jump("models-pin-offset", offset)
-	} else {
-		offset = row.AnimateTo("models-pin-offset", offset, springSnappy)
-	}
-	row.Translate(0, offset)
+	_ = row
 }
 
 // renderProviderModelSearchBox 渲染某个供应商模型列表顶部的局部搜索框：左侧放大镜图标，
 // 右侧在搜索词非空时显示清除按钮。返回节点，便于调用方按需控制宽度（如 Grow）。
-func renderProviderModelSearchBox(c *ui.Context, st *SettingsState, id string, query *string) ui.Element {
-	field := SearchField(c, TextFieldProps{
-		Key:         "input-provider-models-search-" + id,
-		Value:       query,
-		Label:       "input-provider-models-search-" + id,
-		Placeholder: locale.T("setExtSearchModelsPlaceholder"),
-		Clearable:   true,
-		ClearLabel:  "clear-provider-models-search-" + id,
-		Grow:        true,
-		OnChange: func(string) {
-			st.invalidate()
-		},
-	})
-	return field.Margin(0, 0, Space3, 0)
-}
-
-// providerModelsListOptions 是 renderProviderModelsListExt 的渲染选项。
-type providerModelsListOptions struct {
-	// ExcludePin 返回 true 的 pin 不计入「已添加」，也不在已添加列表里显示；nil 表示不排除。
-	ExcludePin func(ModelPin) bool
-}
-
-// renderProviderModelsList 渲染某个供应商的模型区：页面只列出已添加的模型，
-// 其余模型收进「添加模型」浮层；设置页全局搜索非空时仍平铺命中的模型。
-func renderProviderModelsList(c *ui.Context, st *SettingsState, ps *modelsPageState, client Client, p ProviderInfo) {
-	if strings.TrimSpace(ps.searchQuery) != "" {
-		// 全局搜索时按供应商平铺命中模型，保持跨供应商浏览的习惯。
-		for i, m := range p.Models {
-			renderSettingsDivider(c, fmt.Sprintf("div-provider-%s-%d", p.ID, i))
-			renderProviderModelRow(c, st, ps, client, p, m)
-		}
-		return
-	}
-	renderProviderModelsListExt(c, st, ps, client, p, providerModelsListOptions{})
-}
-
-// renderProviderModelsListExt 渲染「收藏（N）+ 添加模型」布局；
-// opts.ExcludePin 可以把某些 pin 排除在「收藏」之外，供 Magpie 面板复用。
-func renderProviderModelsListExt(c *ui.Context, st *SettingsState, ps *modelsPageState, client Client, p ProviderInfo, opts providerModelsListOptions) {
-	for _, model := range p.Models {
-		name := strings.TrimSpace(model.Name)
-		if name == "" {
-			name = model.ID
-		}
-		ui.Text(c, name).FontSize(uiFont(TypeBody)).TextColor(ThemePrimaryText(c)).Padding(Space2, Space5)
-	}
+func renderProviderModelSearchBox(st *SettingsState, id string, query *ui.Signal[string]) ui.Element {
+	return ui.Row().Key("wrap-provider-models-search-"+id).
+		Style(style.Width(style.Fill), style.Margin(0, 0, Space3, 0)).
+		Children(func() {
+			SearchField(TextFieldProps{
+				Key:         "input-provider-models-search-" + id,
+				Value:       query,
+				Label:       "input-provider-models-search-" + id,
+				Placeholder: locale.T("setExtSearchModelsPlaceholder"),
+				Clearable:   true,
+				ClearLabel:  "clear-provider-models-search-" + id,
+				Grow:        true,
+				OnChange: func(string) {
+					st.publish(settingsDomainProviders)
+				},
+			})
+		})
 }
 
 // providerModelPickerItems 把供应商模型转换成浮层选项：主模型在前、次要模型在后，
@@ -1073,11 +1105,13 @@ func providerModelRowInset(inset int) float32 {
 	return float32(inset)
 }
 
-func renderProviderModelRow(c *ui.Context, st *SettingsState, ps *modelsPageState, client Client, p ProviderInfo, m ModelInfo) {
-	renderProviderModelRowExt(c, st, ps, client, p, m, providerModelRowExtras{})
+func renderProviderModelRow(st *SettingsState, ps *modelsPageState, client Client, p ProviderInfo, m ModelInfo) {
+	st.bindUI(ui.Current())
+	renderProviderModelRowExt(st, ps, client, p, m, providerModelRowExtras{})
 }
 
-func renderProviderModelRowExt(c *ui.Context, st *SettingsState, ps *modelsPageState, client Client, p ProviderInfo, m ModelInfo, extras providerModelRowExtras) {
+func renderProviderModelRowExt(st *SettingsState, ps *modelsPageState, client Client, p ProviderInfo, m ModelInfo, extras providerModelRowExtras) {
+	st.bindUI(ui.Current())
 	pin := ModelPin{Provider: p.ID, ModelID: m.ID}
 	pinKey := pin.Key()
 	dispName := m.Name
@@ -1103,26 +1137,20 @@ func renderProviderModelRowExt(c *ui.Context, st *SettingsState, ps *modelsPageS
 	busy := ps.pinBusy(pin)
 	canAdd := !busy && ps.canEdit() && ps.loadErr == "" && client != nil && canAddModel(ps.pins, ps.limit, pin)
 
-	ui.Row(c.Key("row-provider-model-"+pinKey)).
-		Padding(Space4, providerModelRowInset(extras.inset)).
-		Gap(Space4).
-		AlignItems(ui.Center).
+	ui.Row().Key("row-provider-model-"+pinKey).
+		Style(style.Padding(Space4, providerModelRowInset(extras.inset)), style.Gap(Space4), style.Align(style.Center)).
 		Children(func() {
 			if extras.leading != nil {
 				extras.leading()
 			}
-			ui.Column(c.Key("col-provider-model-" + pinKey)).
-				Grow(1).
-				Gap(Space0).
+			ui.Column().Key("col-provider-model-"+pinKey).
+				Style(style.Grow(1), style.Gap(Space0)).
 				Children(func() {
-					ui.Text(c, dispName).
-						FontSize(uiFont(TypeBody)).
-						FontWeight(500).
-						TextColor(ThemePrimaryText(c))
+					ui.Text(dispName).
+						Style(style.FontSize(uiFontBind(TypeBody)), style.FontWeight(500), style.TextColor(style.Palette.Text))
 					if desc != "" {
-						ui.Text(c, desc).
-							FontSize(uiFont(TypeCaption)).
-							TextColor(ThemeSecondaryText(c))
+						ui.Text(desc).
+							Style(style.FontSize(uiFontBind(TypeCaption)), style.TextColor(style.Palette.TextMuted))
 					}
 				})
 
@@ -1131,28 +1159,26 @@ func renderProviderModelRowExt(c *ui.Context, st *SettingsState, ps *modelsPageS
 				// 宽度也固定 72 并右对齐内容：悬停时文字从「已收藏」换成「移除」，若宽度随内容收缩，
 				// 按钮左边缘会移动，指针停在左侧那一段时会在悬停/非悬停之间来回切换而闪烁。
 				canRemove := !busy && ps.canEdit() && ps.loadErr == "" && client != nil
-				btnAdded := ui.ButtonBase(c.Key("models-added-"+pinKey)).
-					Label("models-added-"+pinKey).
-					Size(max(settingsModelPickerWidth, 84), ControlSM).
-					Padding(0, Space2).
-					AlignItems(ui.Center).
-					Justify(ui.End).
-					Gap(Space1).
-					Radius(RadiusXS).
-					Disabled(!canRemove)
-
-				scale := motionPressScale(c, btnAdded, "button-press-scale", canRemove && btnAdded.Pressed())
-				btnAdded.Scale(scale, scale)
-
-				if btnAdded.Hovered() && canRemove {
-					btnAdded.Background(ThemeHover(c))
-				} else {
-					btnAdded.Background(ui.Transparent)
+				addedHovered := ui.NewSignal(false)
+				addedAttrs := []style.Attr{
+					style.Width(max(settingsModelPickerWidth, 84)), style.Height(ControlSM),
+					style.Padding(0, Space2), style.Align(style.Center), style.Justify(style.End),
+					style.Gap(Space1), style.Radius(RadiusXS), style.Background(style.Transparent),
 				}
 				if canRemove {
-					btnAdded.Cursor(ui.CursorPointer)
+					addedAttrs = append(addedAttrs,
+						style.Cursor(style.CursorPointer),
+						style.Hover(style.Background(style.Palette.Text.Alpha(0.08))),
+						composerPressStyle(true),
+					)
 				}
-				focusRing(c, btnAdded)
+				btnAdded := ui.ButtonBase().Key("models-added-" + pinKey).
+					Label("models-added-" + pinKey).
+					Style(addedAttrs...).
+					Disabled(!canRemove)
+
+				btnAdded.OnHover(addedHovered.Set)
+				focusRing(btnAdded)
 
 				if canRemove {
 					btnAdded.OnClick(func() {
@@ -1162,49 +1188,47 @@ func renderProviderModelRowExt(c *ui.Context, st *SettingsState, ps *modelsPageS
 
 				btnAdded.Children(func() {
 					if busy {
-						LoadingIndicator(c, nil, "", IconSM)
+						LoadingIndicator(nil, "", IconSM)
 						return
 					}
 					// 悬停且可移除时显示危险色的「移除」，其余时候保持静态的「已收藏」。
-					if canRemove && btnAdded.Hovered() {
-						ui.Icon(c, iconMinusCircle).
-							Size(IconSM, IconSM).
-							TextColor(ThemeDanger(c))
-						ui.Text(c, locale.T("setExtRemove")).
-							FontSize(uiFont(TypeFootnote)).
-							TextColor(ThemeDanger(c))
-						return
-					}
-					ui.Icon(c, IconCheck()).
-						Size(IconSM, IconSM).
-						TextColor(ThemeSecondaryText(c))
-					ui.Text(c, locale.T("setExtPinned")).
-						FontSize(uiFont(TypeFootnote)).
-						TextColor(ThemeSecondaryText(c))
+					ui.Show(func() bool { return canRemove && addedHovered.Get() }, func() {
+						ui.Row().Style(style.Align(style.Center), style.Gap(Space1)).Children(func() {
+							ui.Icon(iconMinusCircle).
+								Style(style.Width(IconSM), style.Height(IconSM), style.TextColor(style.Palette.Danger))
+							ui.Text(locale.T("setExtRemove")).
+								Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.Danger))
+						})
+					}, func() {
+						ui.Row().Style(style.Align(style.Center), style.Gap(Space1)).Children(func() {
+							ui.Icon(IconCheck()).
+								Style(style.Width(IconSM), style.Height(IconSM), style.TextColor(style.Palette.TextMuted))
+							ui.Text(locale.T("setExtPinned")).
+								Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.TextMuted))
+						})
+					})
 				})
 			} else {
-				btnAdd := ui.ButtonBase(c.Key("models-add-"+pinKey)).
-					Label("models-add-"+pinKey).
-					Size(ControlSM, ControlSM).
-					AlignItems(ui.Center).
-					Justify(ui.Center).
-					Disabled(!canAdd).
-					Radius(RadiusXS)
-				scale := motionPressScale(c, btnAdd, "button-press-scale", canAdd && btnAdd.Pressed())
-				btnAdd.Scale(scale, scale)
+				addAttrs := []style.Attr{
+					style.Width(ControlSM), style.Height(ControlSM),
+					style.Align(style.Center), style.Justify(style.Center), style.Radius(RadiusXS),
+					style.Background(style.Transparent),
+				}
+				if canAdd {
+					addAttrs = append(addAttrs,
+						style.Cursor(style.CursorPointer),
+						style.Hover(style.Background(style.Palette.Text.Alpha(0.08))),
+						composerPressStyle(true),
+					)
+				}
+				btnAdd := ui.ButtonBase().Key("models-add-" + pinKey).
+					Label("models-add-" + pinKey).
+					Style(addAttrs...).Disabled(!canAdd)
+
 				if extras.addTooltip != "" {
 					btnAdd.Tooltip(extras.addTooltip)
 				}
-
-				if btnAdd.Hovered() && canAdd {
-					btnAdd.Background(ThemeHover(c))
-				} else {
-					btnAdd.Background(ui.Transparent)
-				}
-				if canAdd {
-					btnAdd.Cursor(ui.CursorPointer)
-				}
-				focusRing(c, btnAdd)
+				focusRing(btnAdd)
 
 				if canAdd {
 					btnAdd.OnClick(func() {
@@ -1214,7 +1238,7 @@ func renderProviderModelRowExt(c *ui.Context, st *SettingsState, ps *modelsPageS
 						if extras.beforeAdd != nil {
 							if err := extras.beforeAdd(); err != nil {
 								ps.opErr = locale.T("setExtModelAddErr", "err", err.Error())
-								st.invalidate()
+								st.publish(settingsDomainProviders)
 								return
 							}
 						}
@@ -1224,19 +1248,17 @@ func renderProviderModelRowExt(c *ui.Context, st *SettingsState, ps *modelsPageS
 
 				btnAdd.Children(func() {
 					if busy {
-						LoadingIndicator(c, nil, "", IconSM)
+						LoadingIndicator(nil, "", IconSM)
 						return
 					}
-					col := ThemeAccent(c)
+					col := ThemeAccent()
 					op := float32(1.0)
 					if !canAdd {
-						col = ThemeSecondaryText(c)
+						col = ThemeSecondaryText()
 						op = 0.35
 					}
-					ui.Icon(c, IconPlus()).
-						Size(IconMD, IconMD).
-						TextColor(col).
-						Opacity(op)
+					ui.Icon(IconPlus()).
+						Style(style.Width(IconMD), style.Height(IconMD), style.TextColor(col), style.Opacity(op))
 				})
 			}
 		})

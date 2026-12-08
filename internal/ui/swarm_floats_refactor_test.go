@@ -59,9 +59,12 @@ func TestSwarmFloatMenuAndUndock(t *testing.T) {
 
 		// 初始分散态：Birch 在团队面板，Isle 在独立浮窗。
 		var frame swarmFloatFrame
-		tt := ui.NewTesterWith(func(c *ui.Context) {
-			frame = swarmFloatFrameFor(c, s)
-			renderSwarmBeeFloats(c, s)
+		tt := ui.NewTesterWith(func() {
+			ui.Effect(func() {
+				_ = swarmStateSignal(s).Get()
+				frame = swarmFloatFrameFor(s)
+			})
+			renderSwarmBeeFloats(s)
 		}, 1600, 900, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true, TextScale: 1}})
 		tt.Frame()
 		if len(frame.scene.teamBees) != 1 || len(frame.scene.autoBees) != 1 || frame.scene.autoBees[0].ThreadID != "h-isle" {
@@ -85,6 +88,7 @@ func TestSwarmFloatMenuAndUndock(t *testing.T) {
 		swarmAutoPopsOverride[leadID] = false
 		swarmFloatMu.Unlock()
 		releaseSwarmAutoHeld(leadID, "h-isle")
+		publishSwarmState(s)
 		tt.Frame()
 		if isSwarmAutoHeld(leadID, "h-isle") {
 			t.Fatal("releaseSwarmAutoHeld 应清除 swarmAutoHeld 标记")
@@ -95,6 +99,7 @@ func TestSwarmFloatMenuAndUndock(t *testing.T) {
 
 		// 再放回团队面板：顶栏不再放「弹出为独立浮窗」，从切换器菜单行点击「弹出 Isle 为独立浮窗」可再次弹出。
 		holdSwarmAutoBee(leadID, "h-isle")
+		publishSwarmState(s)
 		tt.Frame()
 		if _, ok := tt.Find("弹出为独立浮窗"); ok {
 			t.Fatal("顶栏不应再渲染「弹出为独立浮窗」按钮")
@@ -150,8 +155,8 @@ func TestSwarmFloatMenuAndUndock(t *testing.T) {
 			resetSwarmFloatRefactorGlobals(leadID)
 		})
 
-		tt := ui.NewTesterWith(func(c *ui.Context) {
-			renderSwarmBeeFloats(c, s)
+		tt := ui.NewTesterWith(func() {
+			renderSwarmBeeFloats(s)
 		}, 1600, 900, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true, TextScale: 1}})
 		tt.Frame()
 
@@ -160,7 +165,7 @@ func TestSwarmFloatMenuAndUndock(t *testing.T) {
 		}
 		tt.Frame()
 
-		if tt.HasText("清理已结束") || tt.HasText("全部停止") {
+		if hasText(tt, "清理已结束") || hasText(tt, "全部停止") {
 			t.Fatalf("1 个运行中且无已结束时不应渲染全部停止或清理已结束: %v", tt.Texts())
 		}
 		if _, ok := tt.Find("swarm-menu-divider"); ok {
@@ -211,9 +216,12 @@ func TestSwarmFloatMenuAndUndock(t *testing.T) {
 		})
 
 		var frame swarmFloatFrame
-		tt := ui.NewTesterWith(func(c *ui.Context) {
-			frame = swarmFloatFrameFor(c, s)
-			renderSwarmBeeFloats(c, s)
+		tt := ui.NewTesterWith(func() {
+			ui.Effect(func() {
+				_ = swarmStateSignal(s).Get()
+				frame = swarmFloatFrameFor(s)
+			})
+			renderSwarmBeeFloats(s)
 		}, 1600, 900, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true, TextScale: 1}})
 		tt.Frame()
 
@@ -229,7 +237,8 @@ func TestSwarmFloatMenuAndUndock(t *testing.T) {
 
 		swarmFloatMu.Lock()
 		selected := swarmSelectedBeeID[leadID]
-		menuOpen := *swarmMenuOpen[leadID+"|"+string(teamPanelID)]
+		menuSig := swarmMenuOpen[leadID+"|"+string(teamPanelID)]
+		menuOpen := menuSig != nil && menuSig.Peek()
 		swarmFloatMu.Unlock()
 		if selected != "h-birch" {
 			t.Fatalf("点击行内弹出图标不应冒泡切换当前选中项，got %q want h-birch", selected)
@@ -317,18 +326,18 @@ func TestSwarmBeeWindowArchivedThread(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		renderBeeWindow(c, parent, archivedID, child)
+	tt := ui.NewTesterWith(func() {
+		renderBeeWindow(parent, archivedID, child)
 	}, 600, 700, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true, TextScale: 1}})
 	tt.Frame()
 
-	if tt.HasText("子代理已结束或不存在") {
+	if hasText(tt, "子代理已结束或不存在") {
 		t.Fatal("历史子代理窗口不应显示空态提示")
 	}
-	if !tt.HasText("Birch") || !tt.HasText("已完成") {
+	if !hasText(tt, "Birch") || !hasText(tt, "已完成") {
 		t.Fatalf("历史子代理窗口顶栏应显示名称与状态: %v", tt.Texts())
 	}
-	if tt.FramePending() {
+	if tt.FrameRequested() {
 		t.Fatal("已结束的历史子代理窗口不应继续排秒级重绘")
 	}
 }

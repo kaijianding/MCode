@@ -141,14 +141,14 @@ func TestMathHooksRenderHeadless(t *testing.T) {
 	}
 
 	src := "行内 $x^2$ 公式。\n\n$$\\frac{a}{b}$$\n"
-	tt := ui.NewTester(func(c *ui.Context) {
-		markdown.View(c, src, opts)
+	tt := ui.NewTester(func() {
+		markdown.View(src, opts)
 	}, 600, 400)
 	texts := strings.Join(tt.Texts(), "\n")
 	if strings.Contains(texts, "$") {
 		t.Fatalf("渲染结果仍含美元符号源码: %q", texts)
 	}
-	if !tt.HasText("行内") || !tt.HasText("公式") {
+	if !hasText(tt, "行内") || !hasText(tt, "公式") {
 		t.Fatalf("公式周边的正文丢了: %q", texts)
 	}
 }

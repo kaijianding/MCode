@@ -4,6 +4,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/config"
 	"mcode/internal/locale"
@@ -77,8 +78,7 @@ func isErrorDetailExpanded(s *chatState, messageID string) bool {
 	return s.expandedTool[errorDetailKey(messageID)]
 }
 
-// toggleErrorDetail 切换错误详情展开状态。行内容每帧重建，只需请求重绘，
-// 不必让时间轴 item 缓存失效（错的是展开后的文本，不是行结构）。
+// toggleErrorDetail 切换错误详情展开状态，不重建时间线条目。
 func toggleErrorDetail(s *chatState, m Message) {
 	if m.ID == "" {
 		return
@@ -86,8 +86,10 @@ func toggleErrorDetail(s *chatState, m Message) {
 	s.mu.Lock()
 	key := errorDetailKey(m.ID)
 	s.expandedTool[key] = !s.expandedTool[key]
+	s.expandedRev++
 	s.mu.Unlock()
 	s.holdChatPlace()
+	s.publishTimeline()
 	s.invalidate()
 }
 
@@ -95,12 +97,15 @@ func toggleErrorDetail(s *chatState, m Message) {
 // 需要时提供「详情」展开完整文本、「复制」与「继续」（从中断处继续，不重发上一条消息）。
 // 消息带着后端上报的失败类别，或原文命中限流/额度耗尽/登录失效关键词时，改用横幅行
 // （见 renderProviderNoticeBanner）。
-func renderErrorMessage(c *ui.Context, s *chatState, m Message) ui.Element {
+func renderErrorMessage(s *chatState, m Message) ui.Element {
 	if kind, resetHint := classifyMessageNotice(m); kind != providerNoticeNone {
-		return renderProviderNoticeBanner(c, s, m, kind, resetHint)
+		return renderProviderNoticeBanner(s, m, kind, resetHint)
 	}
 
-	expanded := isErrorDetailExpanded(s, m.ID)
+	expanded := func() bool {
+		_ = s.timelineExpandedRevSignal().Get()
+		return isErrorDetailExpanded(s, m.ID)
+	}
 	summary := errorSummaryLine(m.Text)
 	if summary == "" {
 		summary = locale.T("tlErrUnknown")
@@ -111,7 +116,6 @@ func renderErrorMessage(c *ui.Context, s *chatState, m Message) ui.Element {
 		appCfg = st.cfg.Appearance
 	}
 	fontFam := codeFontFamily(appCfg)
-	codeSz := codeFontSize()
 
 	// 「继续」只在「这条错误仍是最新一条消息且线程没在跑」时出现：点击发送的是
 	// 一条从中断处继续的提示，不再重发上一条用户消息。
@@ -121,37 +125,28 @@ func renderErrorMessage(c *ui.Context, s *chatState, m Message) ui.Element {
 	s.mu.Unlock()
 	showRetry := errorRetryVisible(isLast, s.isThreadRunning(threadID))
 
-	return ui.Row(c.Key("msg-err-" + m.ID)).MaxWidth(timelineContentMaxWidth(s)).Children(func() {
-		ui.Column(c.Key("err-card-"+m.ID)).
-			FillWidth().
-			Padding(Space3, Space4).
-			Radius(RadiusLG).
-			Gap(Space2).
-			Background(ThemeDanger(c).Alpha(0.07)).
-			Border(Hairline, ThemeDanger(c).Alpha(0.26)).
+	return ui.Row().Key("msg-err-" + m.ID).Style(style.MaxWidth(timelineContentMaxWidth(s))).Children(func() {
+		ui.Column().Key("err-card-"+m.ID).
+			Style(style.Width(style.Fill), style.Padding(Space3, Space4), style.Radius(RadiusLG), style.Gap(Space2), style.Background(style.Palette.Danger.Alpha(0.07)), style.BorderWidth(Hairline), style.BorderColor(style.Palette.Danger.Alpha(0.26))).
 			Children(func() {
-				ui.Row(c.Key("err-head-" + m.ID)).
-					FillWidth().
-					AlignItems(ui.Center).
-					Gap(Space3).
+				ui.Row().Key("err-head-"+m.ID).
+					Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(Space3)).
 					Children(func() {
-						ui.Icon(c, IconOctagonAlert()).Size(IconSM, IconSM).TextColor(ThemeDanger(c))
-						ui.Text(c, summary).
-							FontSize(scaledFont(TypeFootnote)).
-							Bold().
-							TextColor(ThemeDanger(c)).
-							SingleLine().
-							Grow(1)
+						ui.Icon(IconOctagonAlert()).Style(style.Width(IconSM), style.Height(IconSM), style.TextColor(style.Palette.Danger))
+						ui.Text(summary).
+							Style(style.FontSize(scaledFontBind(TypeFootnote)), style.FontWeight(style.Bold), style.TextColor(style.Palette.Danger), style.SingleLine(true), style.Grow(1))
 						if errorNeedsDetailToggle(m.Text) {
-							label := locale.T("tlDetails")
-							if expanded {
-								label = locale.T("tlCollapse")
-							}
-							renderErrorActionButton(c, "err-detail-btn-"+m.ID, label, locale.T("tlErrExpandTooltip"), IconChevronDown(), ThemeSecondaryText(c), func() {
-								toggleErrorDetail(s, m)
+							ui.DynamicOn(expanded, func(open bool) {
+								label := locale.T("tlDetails")
+								if open {
+									label = locale.T("tlCollapse")
+								}
+								renderErrorActionButton("err-detail-btn-"+m.ID, label, locale.T("tlErrExpandTooltip"), IconChevronDown(), style.Palette.TextMuted, func() {
+									toggleErrorDetail(s, m)
+								})
 							})
 						}
-						renderErrorCopyButton(c, s, m)
+						renderErrorCopyButton(s, m)
 						if showRetry {
 							label := locale.T("tlContinue")
 							tooltip := locale.T("tlContinueTooltip")
@@ -160,58 +155,53 @@ func renderErrorMessage(c *ui.Context, s *chatState, m Message) ui.Element {
 								label = locale.T("tlContinuing")
 								tooltip = locale.T("tlContinuingTooltip")
 							}
-							renderErrorActionButton(c, "err-retry-btn-"+m.ID, label, tooltip, IconRefreshCw(), ThemeAccent(c), func() {
+							renderErrorActionButton("err-retry-btn-"+m.ID, label, tooltip, IconRefreshCw(), style.Palette.Accent, func() {
 								retryErrorMessage(s, m)
 							})
 						}
 					})
-				motionUnfoldBody(c, "err-detail-fold-"+m.ID, expanded, func() {
-					renderErrorDetail(c, m, fontFam, codeSz)
+				motionUnfoldBody("err-detail-fold-"+m.ID, expanded, func() {
+					renderErrorDetail(m, fontFam)
 				})
 			})
 	})
 }
 
 // renderErrorDetail 渲染展开后的完整错误文本：等宽小字、限高滚动、可选中。
-func renderErrorDetail(c *ui.Context, m Message, fontFam string, codeSz float32) {
-	ui.Scroll(c.Key("err-detail-"+m.ID)).
-		FillWidth().
-		MaxHeight(errorDetailMaxHeight).
-		Padding(Space3, Space3).
-		Radius(RadiusMD).
-		Background(ThemeHover(c)).
-		Border(Hairline, ThemeBorder(c)).
+func renderErrorDetail(m Message, fontFam string) {
+	ui.ScrollView().Key("err-detail-"+m.ID).
+		Style(style.Width(style.Fill), style.MaxHeight(errorDetailMaxHeight), style.Padding(Space3, Space3), style.Radius(RadiusMD), style.Background(style.Palette.Text.Alpha(0.08)), style.BorderWidth(Hairline), style.BorderColor(style.Palette.Border)).
 		Selectable().
 		Children(func() {
-			ui.Column(c.Key("err-detail-body-" + m.ID)).FillWidth().Children(func() {
-				ui.Text(c, strings.TrimSpace(m.Text)).
-					Font(fontFam).
-					FontSize(codeSz).
-					LineHeight(1.4).
-					TextColor(ThemePrimaryText(c)).
+			ui.Column().Key("err-detail-body-" + m.ID).Style(style.Width(style.Fill)).Children(func() {
+				ui.Text(strings.TrimSpace(m.Text)).
+					Style(style.Font(fontFam), style.FontSize(codeFontSize), style.LineHeight(1.4), style.TextColor(style.Palette.Text)).
 					Selectable()
 			})
 		})
 }
 
 // renderErrorCopyButton 渲染错误卡片的「复制」按钮，复制后按钮内换成绿勾 1.4 秒，与其它复制按钮一致。
-func renderErrorCopyButton(c *ui.Context, s *chatState, m Message) {
+func renderErrorCopyButton(s *chatState, m Message) {
 	key := "err-copy-" + m.ID
-	copied := copyFeedbackActive(key, time.Now())
-	text := locale.T("commonCopy")
-	if copied {
-		text = locale.T("commonCopied")
+	copiedFn := func() bool {
+		if s != nil {
+			_ = s.timelineCopyFeedbackSignal().Get()
+		}
+		return copyFeedbackActive(key, time.Now())
 	}
-	CopyButton(c, CopyButtonProps{
-		Key: key, Label: locale.T("commonCopy"), Tooltip: locale.T("tlErrCopyTooltip"), Text: text, Copied: copied,
+	CopyButton(CopyButtonProps{
+		Key: key, Label: locale.T("commonCopy"), Tooltip: locale.T("tlErrCopyTooltip"),
+		Text: locale.T("commonCopy"), Copied: copiedFn,
 		Value: func() string { return m.Text }, OnCopy: func() { markCopyFeedback(s, key) },
 	})
 }
 
 // renderErrorActionButton 渲染错误卡片里的文字小按钮（详情、重试共用）。
-func renderErrorActionButton(c *ui.Context, key, label, tooltip string, icon *ui.SVG, iconColor ui.Color, onClick func()) {
+func renderErrorActionButton(key, label, tooltip string, icon *ui.SVG, iconColor style.Color, onClick func()) {
 	_ = iconColor
-	Button(c.Key(key), ButtonOpts{
+	Button(ButtonOpts{
+		Key:     key,
 		Text:    label,
 		Icon:    icon,
 		Label:   label,

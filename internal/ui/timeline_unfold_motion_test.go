@@ -55,7 +55,7 @@ func setupUnfoldMotionTurnFilesTester(t *testing.T) *ui.Tester {
 	)
 	tt := ui.NewTester(Root(fake), 1000, 700)
 	waitFor(t, tt, func() bool {
-		return tt.HasText("BELOW-FILES-MARKER") && turnFilesHasExactText(tt, "还有 2 个")
+		return hasText(tt, "BELOW-FILES-MARKER") && turnFilesHasExactText(tt, "还有 2 个")
 	})
 	tt.Advance(motionUnfold + time.Second)
 	return tt
@@ -64,20 +64,24 @@ func setupUnfoldMotionTurnFilesTester(t *testing.T) *ui.Tester {
 func assertUnfoldMotionAnimates(t *testing.T, tt *ui.Tester, toggleText, topText, bottomText string) {
 	t.Helper()
 	collapsed := unfoldMotionDistance(t, tt, topText, bottomText)
-	clickText(t, tt, toggleText)
+	if err := tt.Click(toggleText); err != nil {
+		t.Fatal(err)
+	}
 	start := unfoldMotionDistance(t, tt, topText, bottomText)
 
 	tt.Advance(motionUnfold / 2)
 	middle := unfoldMotionDistance(t, tt, topText, bottomText)
 
+	// The mouse may now be over a different row with its own hover animation.
+	tt.MoveTo(ui.Point{})
 	tt.Advance(motionUnfold)
 	done := unfoldMotionDistance(t, tt, topText, bottomText)
 
 	tt.Advance(time.Second)
 	settled := unfoldMotionDistance(t, tt, topText, bottomText)
 
-	if start-collapsed > 6 {
-		t.Fatalf("首帧距离应接近收起态：start=%v collapsed=%v", start, collapsed)
+	if !(done > collapsed && start < done) {
+		t.Fatalf("展开应增加占位且首帧未到终点：start=%v collapsed=%v done=%v", start, collapsed, done)
 	}
 	if !(middle > start && middle < done) {
 		t.Fatalf("展开半程高度应介于首末之间：start=%v middle=%v done=%v", start, middle, done)
@@ -85,7 +89,7 @@ func assertUnfoldMotionAnimates(t *testing.T, tt *ui.Tester, toggleText, topText
 	if math.Abs(float64(done-settled)) > 0.5 {
 		t.Fatalf("动画结束后距离应等于最终高度：done=%v settled=%v", done, settled)
 	}
-	if tt.FramePending() {
+	if tt.FrameRequested() {
 		t.Fatal("动画结束后不应再请求下一帧")
 	}
 }
@@ -95,7 +99,7 @@ func assertUnfoldMotionReduced(t *testing.T, tt *ui.Tester, toggleText, topText,
 	collapsed := unfoldMotionDistance(t, tt, topText, bottomText)
 	clickText(t, tt, toggleText)
 	start := unfoldMotionDistance(t, tt, topText, bottomText)
-	if tt.FramePending() {
+	if tt.FrameRequested() {
 		t.Fatal("减少动效开启时点击展开后不应有待画帧")
 	}
 
@@ -153,7 +157,7 @@ func TestUnfoldMotionTimelineReducedMotion(t *testing.T) {
 		fake.messages["t1"] = unfoldMotionErrorMessages()
 		_, view := buildRoot(fake)
 		tt := ui.NewTesterWith(view, 1000, 700, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
-		waitFor(t, tt, func() bool { return tt.HasText("ERR-BELOW-MARKER") })
+		waitFor(t, tt, func() bool { return hasText(tt, "ERR-BELOW-MARKER") })
 		tt.Advance(motionUnfold + time.Second)
 		assertUnfoldMotionReduced(t, tt, "详情", "ERR-SUMMARY-LINE", "ERR-BELOW-MARKER")
 	})

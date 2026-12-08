@@ -6,12 +6,12 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+
+	"mcode/internal/config"
 )
 
-// TestChatListAppendDoesNotSlideRows 验证主聊天列表禁用 MoveAnimation：
-// 正常动效下向溢出视口并贴底跟随的列表追加用户消息后，MoveAnimation 必须为 nil，
-// 列表不再为行位移动画请求后续帧，且原有可见行直接位于最终位置。
-func TestChatListAppendDoesNotSlideRows(t *testing.T) {
+func newChatListMoveTester(t *testing.T) (*chatState, *ui.Tester) {
+	t.Helper()
 	t.Setenv("MCODE_DATA", t.TempDir())
 	t.Cleanup(waitUIStateWrites)
 	setAppReduceMotion(t, false)
@@ -31,29 +31,18 @@ func TestChatListAppendDoesNotSlideRows(t *testing.T) {
 	s.mu.Lock()
 	s.messages = msgs
 	s.messagesRev = 1
+	s.scrollToEnd = true
 	s.markRevealBaselineLocked(msgs)
 	s.mu.Unlock()
 
-	tt := ui.NewTester(func(c *ui.Context) { renderChat(c, s) }, 900, 700)
-	waitFor(t, tt, func() bool { return s.chatListState.AtEnd() && tt.HasText("回答-20") })
+	tt := ui.NewTester(func() { renderChat(s) }, 900, 700)
+	waitFor(t, tt, func() bool { return s.chatList.AtEnd() && hasText(tt, "回答-20") })
 	tt.Advance(3 * time.Second)
 	tt.Frame()
+	return s, tt
+}
 
-	if !s.chatListState.FollowEnd || !s.chatListState.AtEnd() {
-		t.Fatalf("初始应处于溢出并贴底跟随状态：FollowEnd=%v AtEnd=%v", s.chatListState.FollowEnd, s.chatListState.AtEnd())
-	}
-	if tt.HasText("问题-01") {
-		t.Fatal("初始消息列表应溢出视口，最早期消息不应仍在视口内")
-	}
-	if tt.FramePending() {
-		t.Fatal("静止状态下不应请求下一帧")
-	}
-	beforeRect, ok := tt.Find("回答-20")
-	if !ok {
-		t.Fatal("找不到追加前的最后一条助手消息 回答-20")
-	}
-
-	// 追加新用户消息后渲染一帧：禁用 MoveAnimation 后既不请求动画续帧，旧行也立即落到最终位置。
+func appendChatListMoveMessage(s *chatState) {
 	s.mu.Lock()
 	s.messages = append(s.messages, Message{
 		ID:        "u21",
@@ -64,15 +53,36 @@ func TestChatListAppendDoesNotSlideRows(t *testing.T) {
 	})
 	s.messagesRev++
 	s.mu.Unlock()
+	s.publishTimeline()
+}
+
+// TestChatListAppendDoesNotSlideRows 验证贴底跟随时，追加消息首帧直接显示旧行的最终位置。
+func TestChatListAppendDoesNotSlideRows(t *testing.T) {
+	s, tt := newChatListMoveTester(t)
+
+	if !s.chatList.FollowEnd() || !s.chatList.AtEnd() {
+		t.Fatalf("初始应处于溢出并贴底跟随状态：FollowEnd=%v AtEnd=%v", s.chatList.FollowEnd(), s.chatList.AtEnd())
+	}
+	if hasText(tt, "问题-01") {
+		t.Fatal("初始消息列表应溢出视口，最早期消息不应仍在视口内")
+	}
+	if tt.FrameRequested() {
+		t.Fatal("静止状态下不应请求下一帧")
+	}
+	beforeRect, ok := tt.Find("回答-20")
+	if !ok {
+		t.Fatal("找不到追加前的最后一条助手消息 回答-20")
+	}
+
+	// 追加新用户消息后渲染一帧：旧行应立即落到最终位置。
+	appendChatListMoveMessage(s)
 	tt.Frame()
 
-	if s.chatListState.MoveAnimation != nil {
-		t.Fatal("主聊天列表 chatListState.MoveAnimation 必须为 nil")
+	// FrameRequested 也会计入布局与后台回调，Animating 才报告动画续帧。
+	if tt.Animating() {
+		t.Fatal("追加消息后不应播放行位移动画")
 	}
-	if tt.FramePending() {
-		t.Fatal("追加消息后不应为行位移动画请求下一帧")
-	}
-	if !tt.HasText("新问题-21") {
+	if !hasText(tt, "新问题-21") {
 		t.Fatal("追加后应立即显示新消息 新问题-21")
 	}
 	afterRect, ok := tt.Find("回答-20")
@@ -85,11 +95,41 @@ func TestChatListAppendDoesNotSlideRows(t *testing.T) {
 
 	tt.Advance(3 * time.Second)
 	tt.Frame()
+	if tt.FrameRequested() {
+		t.Fatal("追加消息并完成布局后不应持续请求帧")
+	}
 	settledRect, ok := tt.Find("回答-20")
 	if !ok {
 		t.Fatal("推进时钟后应仍能找到 回答-20")
 	}
 	if afterRect.Y != settledRect.Y {
 		t.Fatalf("原有可见行在追加首帧应直接位于最终位置：afterY=%v settledY=%v", afterRect.Y, settledRect.Y)
+	}
+}
+
+func TestChatListAnimatesSentMessageAnchor(t *testing.T) {
+	s, tt := newChatListMoveTester(t)
+	cfg := config.Defaults()
+	pin := true
+	cfg.Session.PinSentMessage = &pin
+	setChatSettings(s, &SettingsState{cfg: cfg})
+
+	s.armChatAnchor("t1")
+	appendChatListMoveMessage(s)
+	waitFor(t, tt, func() bool { return testChatAnchor(s).padAnimating })
+	if !tt.Animating() {
+		t.Fatal("发送后置顶应播放垫高动画")
+	}
+	waitFor(t, tt, func() bool { return testChatAnchor(s).pinned })
+	pinnedRect, ok := tt.Find("新问题-21")
+	if !ok {
+		t.Fatal("置顶后应显示新问题-21")
+	}
+
+	s.releaseChatAnchor("t1", true)
+	tt.Frame()
+	endRect, ok := tt.Find("新问题-21")
+	if !ok || !s.chatList.AtEnd() || endRect.Y <= pinnedRect.Y {
+		t.Fatalf("解除锚定后应立即清除垫高并贴底：pinnedY=%v endY=%v", pinnedRect.Y, endRect.Y)
 	}
 }

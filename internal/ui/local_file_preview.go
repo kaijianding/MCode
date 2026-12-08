@@ -9,6 +9,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -87,28 +88,27 @@ func localFilePreviewPath(dest string) (string, localPreviewKind) {
 // localFileLinkPreview 返回本地文件链接的悬停卡片填充函数：图片显示缩略图，文本显示前几行，
 // 其他地址与文件类型返回 nil，交给默认的地址提示。这里只做字符串解析，不访问文件系统，
 // 读盘都留到卡片真正显示时的填充函数里。
-func localFileLinkPreview(c *ui.Context, dest string) func(tip ui.Element) {
+func localFileLinkPreview(dest string) func(tip ui.Element) {
 	path, kind := localFilePreviewPath(dest)
 	first, last := localFileLinkLineRange(dest)
 	switch kind {
 	case localPreviewImage:
 		return func(tip ui.Element) {
-			card := localPreviewCard(c, tip)
-			localPreviewPathText(c, card, dest)
+			card := localPreviewCard(tip)
+			localPreviewPathText(card, dest)
 			entry := loadLocalFilePreview(dest, path, localPreviewImage)
 			if entry.err != nil || entry.src == nil {
 				return
 			}
 			card.Children(func() {
-				ui.Image(c, entry.src).
-					MaxWidth(localPreviewThumbWidth).
-					Radius(RadiusXS)
+				ui.Image(func() ui.ImageSource { return entry.src }).
+					Style(s.MaxWidth(localPreviewThumbWidth), s.Radius(RadiusXS))
 			})
 		}
 	case localPreviewText:
 		return func(tip ui.Element) {
-			card := localPreviewCard(c, tip)
-			localPreviewPathText(c, card, dest)
+			card := localPreviewCard(tip)
+			localPreviewPathText(card, dest)
 			start := 1
 			if first > 0 {
 				start = max(1, first-2)
@@ -119,20 +119,17 @@ func localFileLinkPreview(c *ui.Context, dest string) func(tip ui.Element) {
 				return
 			}
 			card.Children(func() {
-				ui.Column(c).Gap(Space0).Children(func() {
+				ui.Column().Style(s.Gap(Space0)).Children(func() {
 					for i, line := range lines {
-						row := ui.Row(c).FillWidth()
+						rowStyle := s.Width(s.Fill)
 						if first > 0 && start+i >= first && start+i <= last {
-							row.Background(ThemeAccentSubtle(c))
+							rowStyle = s.Of(rowStyle, s.Background(s.Palette.Selection))
 						}
-						row.Children(func() {
+						ui.Row().Style(rowStyle).Children(func() {
 							// 按字符截到 72 仍可能比卡片宽（中文与 ASCII 宽度不同），
 							// SingleLine 在布局宽度处再截一次并补省略号。
-							ui.Text(c, line).
-								Font("monospace").
-								FontSize(codeFontSize()).
-								SingleLine().
-								TextColor(ThemePrimaryText(c))
+							ui.Text(line).
+								Style(s.Font("monospace"), s.FontSize(codeFontSize), s.SingleLine(true), s.TextColor(s.Palette.Text))
 						})
 					}
 				})
@@ -143,23 +140,24 @@ func localFileLinkPreview(c *ui.Context, dest string) func(tip ui.Element) {
 }
 
 // localPreviewCard 给 TooltipBase 交来的卡片加上统一的底色、描边与内边距。
-func localPreviewCard(c *ui.Context, tip ui.Element) ui.Element {
-	card := tip.MaxWidth(localPreviewMaxWidth).
-		Padding(Space2).
-		Gap(Space2).
-		Radius(RadiusSM).
-		Background(ThemeSurfacePopover(c)).
-		Border(Hairline, ThemeBorder(c))
-	return applyElevation(c, card, ElevPopover)
+func localPreviewCard(tip ui.Element) ui.Element {
+	return tip.Style(
+		s.MaxWidth(localPreviewMaxWidth),
+		s.Padding(Space2),
+		s.Gap(Space2),
+		s.Radius(RadiusSM),
+		s.Background(s.Palette.Inverse),
+		s.BorderWidth(Hairline),
+		s.BorderColor(s.Palette.Border),
+		elevationShadowAttr(ElevPopover),
+	)
 }
 
 // localPreviewPathText 渲染悬停卡片中的完整路径。
-func localPreviewPathText(c *ui.Context, card ui.Element, path string) {
+func localPreviewPathText(card ui.Element, path string) {
 	card.Children(func() {
-		ui.Text(c, path).
-			MaxWidth(localPreviewMaxWidth - 2*Space2).
-			FontSize(uiFont(TypeFootnote)).
-			TextColor(ThemeSecondaryText(c))
+		ui.Text(path).
+			Style(s.MaxWidth(localPreviewMaxWidth-2*Space2), s.FontSize(uiFontBind(TypeFootnote)), s.TextColor(s.Palette.TextMuted))
 	})
 }
 

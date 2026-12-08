@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/locale"
 )
@@ -277,6 +278,7 @@ func (s *chatState) reloadProjectIcon(projectID string) {
 			delete(s.projectIcons, projectID)
 		}
 		s.mu.Unlock()
+		s.publishCatalog()
 		s.invalidate()
 	}()
 }
@@ -305,6 +307,7 @@ func (s *chatState) setProjectIconError(projectID, msg string) {
 		s.projectIconErr[projectID] = msg
 	}
 	s.mu.Unlock()
+	s.publishCatalog()
 	s.invalidate()
 }
 
@@ -337,38 +340,53 @@ func (s *chatState) resetProjectIcon(projectID string) {
 
 // renderProjectIconRow 是项目设置页「项目图标」行右侧：选择图片，有手动图标时可恢复自动。
 // 只读 chatState 缓存，不做文件 IO。
-func renderProjectIconRow(c *ui.Context, st *SettingsState) {
-	_, selected, _, ok := projectPageSelection(st)
-	st.mu.Lock()
-	chat := st.chat
-	st.mu.Unlock()
-	if !ok || chat == nil {
-		return
-	}
-	chat.mu.Lock()
-	manual := chat.projectIconManual[selected.ID]
-	errText := chat.projectIconErr[selected.ID]
-	chat.mu.Unlock()
-
-	ui.Row(c.Key("project-icon-actions")).AlignItems(ui.Center).Gap(Space2).Children(func() {
-		if errText != "" {
-			ui.Text(c, errText).FontSize(uiFont(TypeFootnote)).TextColor(ThemeDanger(c)).SingleLine()
-		}
-		if manual {
-			Button(c, ButtonOpts{
-				Key:     "btn-project-icon-reset",
-				Text:    locale.T("sideProjIconReset"),
-				Variant: ButtonGhost,
-				Size:    ControlSM,
-				OnClick: func() { go chat.resetProjectIcon(selected.ID) },
-			})
-		}
-		Button(c, ButtonOpts{
+func renderProjectIconRow(st *SettingsState) {
+	ui.Row().Key("project-icon-actions").Style(style.Align(style.Center), style.Gap(Space2)).Children(func() {
+		ui.Dynamic(func() {
+			st.domainSignal(settingsDomainPage).Get()
+			st.mu.Lock()
+			chat := st.chat
+			st.mu.Unlock()
+			if chat == nil {
+				return
+			}
+			chat.catalogSignal().Get()
+			chat.selectionSignal().Get()
+			_, selected, _, ok := projectPageSelection(st)
+			if !ok {
+				return
+			}
+			chat.mu.Lock()
+			manual := chat.projectIconManual[selected.ID]
+			errText := chat.projectIconErr[selected.ID]
+			chat.mu.Unlock()
+			if errText != "" {
+				ui.Text(errText).Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.Danger), style.SingleLine(true))
+			}
+			if manual {
+				Button(ButtonOpts{
+					Key:     "btn-project-icon-reset",
+					Text:    locale.T("sideProjIconReset"),
+					Variant: ButtonGhost,
+					Size:    ControlSM,
+					OnClick: func() { go chat.resetProjectIcon(selected.ID) },
+				})
+			}
+		})
+		Button(ButtonOpts{
 			Key:     "btn-project-icon-choose",
 			Text:    locale.T("sideProjIconChoose"),
 			Variant: ButtonSecondary,
 			Size:    ControlSM,
-			OnClick: func() { go chat.chooseProjectIcon(selected.ID) },
+			OnClick: func() {
+				_, selected, _, ok := projectPageSelection(st)
+				st.mu.Lock()
+				chat := st.chat
+				st.mu.Unlock()
+				if ok && chat != nil {
+					go chat.chooseProjectIcon(selected.ID)
+				}
+			},
 		})
 	})
 }

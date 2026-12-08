@@ -20,13 +20,13 @@ func TestUIReview15_ProviderAddTypeSwitchAllDirections(t *testing.T) {
 	openCustomEndpointForm(st, nil, endpointFormScopeCustom)
 	st.mu.Unlock()
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c.Key("test-add-types")).Children(func() {
-			renderProviderAddSheetBody(c, st, nil)
+	tt := ui.NewTester(func() {
+		ui.Column().Key("test-add-types").Children(func() {
+			renderProviderAddSheetBody(st, nil)
 		})
 	}, 1000, 3000)
 
-	if !tt.HasText("端点名称") || tt.HasText("← API Key") {
+	if _, ok := tt.AccessByRole(ui.RoleTextField, "编辑端点名称"); !ok || hasText(tt, "← API Key") {
 		t.Fatalf("addType==2 时应渲染自定义端点表单且无返回按钮: %v", tt.Texts())
 	}
 
@@ -36,7 +36,7 @@ func TestUIReview15_ProviderAddTypeSwitchAllDirections(t *testing.T) {
 	waitFor(t, tt, func() bool {
 		st.mu.Lock()
 		defer st.mu.Unlock()
-		return st.presets.addType == 1 && st.presets.addPresetID == "deepseek" && !tt.HasText("端点名称") && !st.endpoints.editing
+		return st.presets.addType == 1 && st.presets.addPresetID == "deepseek" && !hasText(tt, "端点名称") && !st.endpoints.editing
 	})
 
 	if err := tt.Click("智能体"); err != nil {
@@ -54,7 +54,7 @@ func TestUIReview15_ProviderAddTypeSwitchAllDirections(t *testing.T) {
 	waitFor(t, tt, func() bool {
 		st.mu.Lock()
 		defer st.mu.Unlock()
-		return st.presets.addType == 1 && tt.HasText("DeepSeek")
+		return st.presets.addType == 1 && hasText(tt, "DeepSeek")
 	})
 
 	if err := tt.Click("自定义端点"); err != nil {
@@ -63,7 +63,7 @@ func TestUIReview15_ProviderAddTypeSwitchAllDirections(t *testing.T) {
 	waitFor(t, tt, func() bool {
 		st.mu.Lock()
 		defer st.mu.Unlock()
-		return st.presets.addType == 2 && tt.HasText("端点名称") && !tt.HasText("← API Key")
+		return st.presets.addType == 2 && hasText(tt, "端点名称") && !hasText(tt, "← API Key")
 	})
 
 	if err := tt.Click("智能体"); err != nil {
@@ -72,7 +72,7 @@ func TestUIReview15_ProviderAddTypeSwitchAllDirections(t *testing.T) {
 	waitFor(t, tt, func() bool {
 		st.mu.Lock()
 		defer st.mu.Unlock()
-		return st.presets.addType == 0 && !tt.HasText("端点名称") && !st.endpoints.editing
+		return st.presets.addType == 0 && !hasText(tt, "端点名称") && !st.endpoints.editing
 	})
 
 	if err := tt.Click("API Key"); err != nil {
@@ -95,8 +95,8 @@ func TestUIReview15_WorkbenchProjctxBuiltOnceAcrossFrames(t *testing.T) {
 	st := NewSettingsState(settingsTestDir(t), nil, s)
 
 	before := workbenchContextBuilds.Load()
-	tt := ui.NewTester(func(c *ui.Context) { renderPageWorkbench(c, st) }, 1000, 4000)
-	waitFor(t, tt, func() bool { return tt.HasText("Api Design") })
+	tt := ui.NewTester(func() { renderPageWorkbench(st) }, 1000, 4000)
+	waitFor(t, tt, func() bool { return hasText(tt, "Api Design") })
 
 	for range 10 {
 		tt.Frame()
@@ -124,10 +124,10 @@ func TestUIReview15_ShortcutsResetAllConfirmDialog(t *testing.T) {
 		return ok && id == "toggle-diff"
 	})
 
-	if err := settingsClick(t, tt, "全部恢复默认"); err != nil {
+	if err := tt.Click("全部恢复默认"); err != nil {
 		t.Fatalf("点击全部恢复默认失败: %v", err)
 	}
-	waitFor(t, tt, func() bool { return tt.HasText("全部恢复默认快捷键？") })
+	waitFor(t, tt, func() bool { return hasText(tt, "全部恢复默认快捷键？") })
 	if id, _, ok := matchShortcut(ui.Cmd|ui.Alt, ui.KeyD); !ok || id != "toggle-diff" {
 		t.Fatal("确认前不应清空自定义快捷键")
 	}
@@ -135,21 +135,21 @@ func TestUIReview15_ShortcutsResetAllConfirmDialog(t *testing.T) {
 	if err := tt.Click("取消"); err != nil {
 		t.Fatalf("点击取消失败: %v", err)
 	}
-	waitFor(t, tt, func() bool { return !tt.HasText("全部恢复默认快捷键？") })
+	waitFor(t, tt, func() bool { return !hasText(tt, "全部恢复默认快捷键？") })
 	if id, _, ok := matchShortcut(ui.Cmd|ui.Alt, ui.KeyD); !ok || id != "toggle-diff" {
 		t.Fatal("取消确认后自定义快捷键应保留")
 	}
 
-	if err := settingsClick(t, tt, "全部恢复默认"); err != nil {
+	if err := tt.Click("全部恢复默认"); err != nil {
 		t.Fatalf("再次点击全部恢复默认失败: %v", err)
 	}
-	waitFor(t, tt, func() bool { return tt.HasText("全部恢复默认快捷键？") })
+	waitFor(t, tt, func() bool { return hasText(tt, "全部恢复默认快捷键？") })
 	if err := tt.Click("恢复默认"); err != nil {
 		t.Fatalf("点击确认恢复默认失败: %v", err)
 	}
 	waitFor(t, tt, func() bool {
 		_, _, ok := matchShortcut(ui.Cmd|ui.Alt, ui.KeyD)
-		return !ok && !tt.HasText("全部恢复默认快捷键？")
+		return !ok && !hasText(tt, "全部恢复默认快捷键？")
 	})
 }
 
@@ -161,7 +161,7 @@ func TestUIReview15_NavItemsTabFocusableAndActivatable(t *testing.T) {
 	st.open = true
 	st.currentPage = "magpie"
 
-	tt := ui.NewTester(func(c *ui.Context) { renderSettingsNav(c, st) }, 400, 900)
+	tt := ui.NewTester(func() { renderSettingsNav(st) }, 400, 900)
 
 	focusedGeneral := false
 	for range 20 {
@@ -195,7 +195,7 @@ func TestUIReview15_NavItemsTabFocusableAndActivatable(t *testing.T) {
 	})
 
 	// 搜索命中条目同样支持 Tab 聚焦与 Enter 激活。
-	st.navSearch = "编辑主题"
+	st.navSearch.Set("编辑主题")
 	tt.Frame()
 	focusedHit := false
 	for range 20 {
@@ -225,25 +225,25 @@ func TestUIReview15_OpenInDeleteConfirmAndEndpointDeleteLabelAndCopyRemoval(t *t
 		{Name: "Cursor", AppPath: "/Applications/Cursor.app", Enabled: true},
 	}
 
-	ttOpenIn := ui.NewTester(func(c *ui.Context) { renderPageOpenIn(c, st) }, 800, 600)
+	ttOpenIn := ui.NewTester(func() { renderPageOpenIn(st) }, 800, 600)
 	if err := ttOpenIn.Click("删除 Cursor"); err != nil {
 		t.Fatalf("点击删除应用失败: %v", err)
 	}
-	waitFor(t, ttOpenIn, func() bool { return ttOpenIn.HasText("删除「Cursor」？") })
+	waitFor(t, ttOpenIn, func() bool { return hasText(ttOpenIn, "删除「Cursor」？") })
 	if len(st.cfg.Workbench.OpenInApps) != 1 {
 		t.Fatal("确认前不应删除应用")
 	}
 	if err := ttOpenIn.Click("取消"); err != nil {
 		t.Fatalf("取消删除应用失败: %v", err)
 	}
-	waitFor(t, ttOpenIn, func() bool { return !ttOpenIn.HasText("删除「Cursor」？") })
+	waitFor(t, ttOpenIn, func() bool { return !hasText(ttOpenIn, "删除「Cursor」？") })
 	if len(st.cfg.Workbench.OpenInApps) != 1 {
 		t.Fatal("取消后不应删除应用")
 	}
 	if err := ttOpenIn.Click("删除 Cursor"); err != nil {
 		t.Fatalf("再次点击删除应用失败: %v", err)
 	}
-	waitFor(t, ttOpenIn, func() bool { return ttOpenIn.HasText("删除「Cursor」？") })
+	waitFor(t, ttOpenIn, func() bool { return hasText(ttOpenIn, "删除「Cursor」？") })
 	if err := ttOpenIn.Click("确认删除 Cursor"); err != nil {
 		t.Fatalf("确认删除应用失败: %v", err)
 	}
@@ -255,9 +255,9 @@ func TestUIReview15_OpenInDeleteConfirmAndEndpointDeleteLabelAndCopyRemoval(t *t
 	stEp := NewSettingsState(settingsTestDir(t), nil, newChatState(NewFakeClient()))
 	stEp.endpoints.loaded = true
 	stEp.endpoints.endpoints = []CustomEndpoint{epNamed, epEmpty}
-	ttEp := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c.Key("test-ep-del")).Children(func() {
-			renderPageCustomEndpoints(c, stEp)
+	ttEp := ui.NewTester(func() {
+		ui.Column().Key("test-ep-del").Children(func() {
+			renderPageCustomEndpoints(stEp)
 		})
 	}, 900, 800)
 	if _, ok := ttEp.Find("删除 我的端点"); !ok {
@@ -268,11 +268,11 @@ func TestUIReview15_OpenInDeleteConfirmAndEndpointDeleteLabelAndCopyRemoval(t *t
 	}
 
 	// 第 9 项：重置行说明与 Worktree 清理页头说明已删除。
-	ttReset := ui.NewTester(func(c *ui.Context) { renderSettingsResetArea(c, st, "conversation") }, 800, 200)
-	if ttReset.HasText("把本页设置改回默认值；快捷回复、模型组合、档位等列表数据不受影响。") {
+	ttReset := ui.NewTester(func() { renderSettingsResetArea(st, "conversation") }, 800, 200)
+	if hasText(ttReset, "把本页设置改回默认值；快捷回复、模型组合、档位等列表数据不受影响。") {
 		t.Fatal("重置行说明文案应已删除")
 	}
-	if !ttReset.HasText("恢复本页默认") {
+	if !hasText(ttReset, "恢复本页默认") {
 		t.Fatal("重置按钮应保留")
 	}
 
@@ -281,11 +281,11 @@ func TestUIReview15_OpenInDeleteConfirmAndEndpointDeleteLabelAndCopyRemoval(t *t
 	globalArchiveWorktreeState.mu.Lock()
 	globalArchiveWorktreeState.loaded = true
 	globalArchiveWorktreeState.mu.Unlock()
-	ttWt := ui.NewTester(func(c *ui.Context) { renderArchiveWorktreeSection(c, st) }, 900, 600)
-	if ttWt.HasText("扫描各项目遗留的 Worktree（孤立目录、已合入、有未提交改动），勾选后可彻底删除并回收磁盘空间；正在被会话使用的 Worktree 不可选择。") {
+	ttWt := ui.NewTester(func() { renderArchiveWorktreeSection(st) }, 900, 600)
+	if hasText(ttWt, "扫描各项目遗留的 Worktree（孤立目录、已合入、有未提交改动），勾选后可彻底删除并回收磁盘空间；正在被会话使用的 Worktree 不可选择。") {
 		t.Fatal("Worktree 清理页头说明文案应已删除")
 	}
-	if !ttWt.HasText("扫描") {
+	if !hasText(ttWt, "扫描") {
 		t.Fatal("Worktree 扫描按钮应保留")
 	}
 }

@@ -3,6 +3,7 @@ package mcodeui
 import (
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -13,21 +14,22 @@ func TestTabularDigits(t *testing.T) {
 			name = "popover"
 		}
 		t.Run(name, func(t *testing.T) {
-			open := true
-			tt := ui.NewTester(func(c *ui.Context) {
-				applyAppTheme(c)
-				ui.Column(c).AlignItems(ui.Start).Children(func() {
+			t.Cleanup(resetThemeGlobals)
+			open := ui.NewSignal(true)
+			tt := ui.NewTester(func() {
+				applyAppTheme()
+				ui.Column().Style(s.Align(s.Start)).Children(func() {
 					if overlay {
-						anchor := ui.Box(c).Width(20).Height(20)
-						appPopover(c, anchor, &open, nil, func() {
-							ui.Column(c).AlignItems(ui.Start).Children(func() {
-								ui.Text(c, "111").FontSize(32)
-								ui.Text(c, "888").FontSize(32)
+						anchor := ui.Box().Style(s.Width(20), s.Height(20))
+						appPopover(anchor, open, nil, func() {
+							ui.Column().Style(s.Align(s.Start)).Children(func() {
+								ui.Text("111").Style(s.FontSize(32))
+								ui.Text("888").Style(s.FontSize(32))
 							})
 						})
 					} else {
-						ui.Text(c, "111").FontSize(32)
-						ui.Text(c, "888").FontSize(32)
+						ui.Text("111").Style(s.FontSize(32))
+						ui.Text("888").Style(s.FontSize(32))
 					}
 				})
 			}, 400, 300)

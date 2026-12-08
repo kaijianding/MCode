@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -11,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 	"mcode/internal/config"
@@ -26,6 +28,11 @@ var (
 
 // modalDragSwarmDiscard 是「放弃这些改动？」二次确认框的拖拽 key。
 const modalDragSwarmDiscard = "modal-drag-swarm-discard"
+
+const (
+	swarmRunningDotRingSize  float32 = 9
+	swarmCredibilityIconSize float32 = 10
+)
 
 // swarmPanelFilter 表示汇总面板中的成员状态分段筛选。
 type swarmPanelFilter int
@@ -81,6 +88,7 @@ type swarmPanelState struct {
 	view        *swarmStateView
 	loadPending bool
 	busy        map[string]bool
+	reserveSig  *ui.Signal[panelReserve]
 }
 
 func getSwarmPanelState(s *chatState) *swarmPanelState {
@@ -124,7 +132,7 @@ func (s *chatState) beginSwarmAction(key string) bool {
 	}
 	st.busy[key] = true
 	swarmPanelMu.Unlock()
-	s.invalidate()
+	invalidateSwarmState(s)
 	return true
 }
 
@@ -133,7 +141,7 @@ func (s *chatState) endSwarmAction(key string) {
 	swarmPanelMu.Lock()
 	delete(st.busy, key)
 	swarmPanelMu.Unlock()
-	s.invalidate()
+	invalidateSwarmState(s)
 }
 
 // setStateLocked 落地新的 Swarm 状态并让派生视图失效，调用方需持有 swarmPanelMu。
@@ -285,7 +293,7 @@ func (s *chatState) toggleSwarmPanel() {
 		s.startSwarmWatch()
 		s.refreshSwarm()
 	}
-	s.invalidate()
+	invalidateSwarmState(s)
 }
 
 // openSwarmPanelWithFilter 打开汇总面板并切换到指定筛选视图。
@@ -305,7 +313,7 @@ func (s *chatState) openSwarmPanelWithFilter(filter swarmPanelFilter) {
 
 	s.startSwarmWatch()
 	s.refreshSwarm()
-	s.invalidate()
+	invalidateSwarmState(s)
 }
 
 func (s *chatState) refreshSwarm() {
@@ -340,7 +348,8 @@ func (s *chatState) startSwarmWatch() {
 	}
 }
 
-func (s *chatState) ensureSwarm(c *ui.Context) {
+func (s *chatState) ensureSwarm() {
+	c := ui.Current()
 	s.startSwarmWatch()
 	hp := getSwarmPanelState(s)
 	s.mu.Lock()
@@ -358,8 +367,30 @@ func (s *chatState) ensureSwarm(c *ui.Context) {
 	if load {
 		s.loadSwarm(tid)
 	}
-	if running {
-		c.After(2 * time.Second)
+	if running && c != nil {
+		var cancel func()
+		stopped := false
+		var schedule func()
+		schedule = func() {
+			if stopped {
+				return
+			}
+			cancel = c.After(2*time.Second, func() {
+				if stopped {
+					return
+				}
+				s.loadSwarm(tid)
+				schedule()
+			})
+		}
+		schedule()
+		ui.OnCleanup(func() {
+			stopped = true
+			if cancel != nil {
+				cancel()
+				cancel = nil
+			}
+		})
 	}
 }
 
@@ -411,14 +442,22 @@ func (s *chatState) loadSwarm(threadID string) {
 		hp.err = ""
 		hp.setStateLocked(SwarmState{})
 		swarmPanelMu.Unlock()
-		s.invalidate()
+		publishHeaderParent(s)
+		s.publishComposerAux()
+		invalidateSwarmState(s)
 		return
 	}
+	wasLoaded := hp.loaded
+	hadErr := hp.err != ""
 	hp.loading = true
 	hp.loadPending = false
 	hp.err = ""
 	swarmPanelMu.Unlock()
-	s.invalidate()
+	if changed || !wasLoaded || hadErr {
+		publishHeaderParent(s)
+		s.publishComposerAux()
+		invalidateSwarmState(s)
+	}
 
 	go func(tid string) {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -432,6 +471,9 @@ func (s *chatState) loadSwarm(threadID string) {
 			swarmPanelMu.Unlock()
 			return
 		}
+		prevState := hp.state
+		prevErr := hp.err
+		prevLoaded := hp.loaded
 		hp.loading = false
 		hp.refreshed = time.Now()
 		if err != nil {
@@ -445,8 +487,14 @@ func (s *chatState) loadSwarm(threadID string) {
 		}
 		pending := hp.loadPending
 		hp.loadPending = false
+		publish := (!prevLoaded && hp.loaded) || hp.err != prevErr || !reflect.DeepEqual(prevState, hp.state)
 		swarmPanelMu.Unlock()
-		s.invalidate()
+		if publish {
+			publishHeaderParent(s)
+			bumpSidebarBeesSignal(s)
+			s.publishComposerAux()
+			invalidateSwarmState(s)
+		}
 		if pending {
 			// 在途期间又有变更：补一次（此时已不在 loading 态，会真的发一次 RPC）。
 			s.loadSwarm(tid)
@@ -664,7 +712,7 @@ func (s *chatState) selectSwarmReviewBee(beeID string) {
 		hp.changeReview.reset()
 	}
 	swarmPanelMu.Unlock()
-	s.invalidate()
+	invalidateSwarmState(s)
 
 	go func(lid, hid string, curLoadID int) {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -673,8 +721,8 @@ func (s *chatState) selectSwarmReviewBee(beeID string) {
 		d, err := s.client.SwarmMergeDiff(ctx, lid, hid)
 
 		swarmPanelMu.Lock()
-		defer swarmPanelMu.Unlock()
 		if hp.reviewLoadID != curLoadID {
+			swarmPanelMu.Unlock()
 			return
 		}
 		hp.reviewLoading = false
@@ -691,7 +739,8 @@ func (s *chatState) selectSwarmReviewBee(beeID string) {
 				hp.reviewFiles = files
 			}
 		}
-		s.invalidate()
+		swarmPanelMu.Unlock()
+		invalidateSwarmState(s)
 	}(leadID, beeID, loadID)
 }
 
@@ -719,7 +768,7 @@ func (s *chatState) approveSwarmMerge(beeID string) {
 	actionID := hp.reviewActionID
 	hp.reviewErr = ""
 	swarmPanelMu.Unlock()
-	s.invalidate()
+	invalidateSwarmState(s)
 
 	go func(lid, hid string) {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -768,7 +817,7 @@ func (s *chatState) discardSwarmMerge(beeID string) {
 	actionID := hp.reviewActionID
 	hp.reviewErr = ""
 	swarmPanelMu.Unlock()
-	s.invalidate()
+	invalidateSwarmState(s)
 
 	go func(lid, hid string) {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -804,7 +853,7 @@ func (s *chatState) closeSwarmReview() {
 	hp.discardConfirmOpen = false
 	hp.discardBeeID = ""
 	swarmPanelMu.Unlock()
-	s.invalidate()
+	invalidateSwarmState(s)
 }
 
 // swarmBeePreview 计算 bee 的预览文字，截断至约 160 个字符并加省略号。
@@ -911,20 +960,20 @@ const (
 // swarmTogglePaint 描述「编排」开关按钮的底，对应模型选择面板里的编排开关
 // （effort_slider.go 的 renderProviderRainbowAvatar）的同一套外观。
 type swarmTogglePaint struct {
-	On      bool     // 开关态：开启时画名册色角向渐变环
-	Hovered bool     // 悬停：关闭态底色从 6% 加深到 10%
-	RingW   float32  // 环宽，也是镂空环内侧的内缩量；<=0 时按 2 处理
-	Glow    float32  // 镂空环内侧 accent 微光的不透明度，0 表示不叠
-	InnerBg ui.Color // 镂空环内侧的底色（用调用方所在视图的底，环心才能透出本视图底色）
+	On      bool        // 开关态：开启时画名册色角向渐变环
+	Hovered bool        // 悬停：关闭态底色从 6% 加深到 10%
+	RingW   float32     // 环宽，也是镂空环内侧的内缩量；<=0 时按 2 处理
+	Glow    float32     // 镂空环内侧 accent 微光的不透明度，0 表示不叠
+	InnerBg style.Color // 镂空环内侧的底色（用调用方所在视图的底，环心才能透出本视图底色）
 }
 
 // paintSwarmToggle 按统一外观绘制编排开关按钮的底：关闭时白 6%（悬停 10%）圆底；
 // 开启时先用名册色角向渐变铺满圆，再用视图底色盖出镂空的环，最后叠一层 accent 微光。
-func paintSwarmToggle(c *ui.Context, painter *ui.Painter, r ui.Rect, p swarmTogglePaint) {
+func paintSwarmToggle(painter *ui.Painter, r ui.Rect, p swarmTogglePaint) {
 	if !p.On {
-		bg := ThemeOverlay(c, 0.06)
+		bg := ThemeOverlay(0.06)
 		if p.Hovered {
-			bg = ThemeOverlay(c, 0.10)
+			bg = ThemeOverlay(0.10)
 		}
 		painter.Fill(r, bg, r.W/2)
 		return
@@ -942,7 +991,7 @@ func paintSwarmToggle(c *ui.Context, painter *ui.Painter, r ui.Rect, p swarmTogg
 	inner := ui.Rect{X: r.X + ringW, Y: r.Y + ringW, W: r.W - 2*ringW, H: r.H - 2*ringW}
 	painter.Fill(inner, p.InnerBg, inner.W/2)
 	if p.Glow > 0 {
-		painter.Fill(inner, ThemeAccent(c).Alpha(p.Glow), inner.W/2)
+		painter.Fill(inner, ThemeAccent().Alpha(p.Glow), inner.W/2)
 	}
 }
 
@@ -995,13 +1044,31 @@ func swarmDragHandle(s *chatState, handle ui.Element) {
 	if hp == nil {
 		return
 	}
-	if dx, dy, held := handle.Dragged(); held {
-		swarmPanelMu.Lock()
-		hp.offsetX += dx
-		hp.offsetY += dy
-		swarmPanelMu.Unlock()
-		handle.Cursor(ui.CursorGrabbing)
-	}
+	held := false
+	var lastWinX, lastWinY float32
+	handle.OnPointer(func(ev ui.PointerEvent) {
+		switch ev.Kind {
+		case ui.PointerPress:
+			if ev.Button == 0 {
+				held = true
+				lastWinX, lastWinY = ev.Window.X, ev.Window.Y
+			}
+		case ui.PointerMove:
+			if held && ev.Button == 0 {
+				dx, dy := ev.Window.X-lastWinX, ev.Window.Y-lastWinY
+				lastWinX, lastWinY = ev.Window.X, ev.Window.Y
+				if dx != 0 || dy != 0 {
+					swarmPanelMu.Lock()
+					hp.offsetX += dx
+					hp.offsetY += dy
+					swarmPanelMu.Unlock()
+					invalidateSwarmState(s)
+				}
+			}
+		case ui.PointerRelease, ui.PointerCancel:
+			held = false
+		}
+	})
 }
 
 // swarmPopOutBeeID 返回标题栏弹出按钮的目标 bee：优先运行中的，其次第一个；没有 bee 时返回空串。
@@ -1143,226 +1210,262 @@ func mergeSwarmFailedSeenMemory(records map[string]map[string]string) {
 
 // renderSwarmHeaderButton 渲染会话头部的 Swarm 按钮：开启时外圈绘制名册色角向渐变环，
 // 关闭时与标题栏其它 Ghost 图标按钮统一，右键弹出会话专属工作模式菜单。
-func renderSwarmHeaderButton(c *ui.Context, s *chatState) {
+func renderSwarmHeaderButton(s *chatState) {
 	if s == nil {
 		return
 	}
-	s.ensureSwarm(c)
-	s.mu.Lock()
-	selected := s.selectedThreadID
-	s.mu.Unlock()
-	if selected == "" {
-		return
+	if c := ui.Current(); c != nil {
+		s.bindUIContext(c)
 	}
+	s.startSwarmWatch()
 	if getSwarmPanelState(s) == nil {
 		return
 	}
-	// 运行中计数、排队数、待审查数与有效子线程列表都读派生视图，不再每帧拷贝整份 SwarmState。
-	view := swarmStateViewFor(s)
-	var runningCount, reviewCount int
-	var activeBees []SwarmBee
-	var enabled, isBee bool
-	var leadID string
-	var queued int
-	if view != nil {
-		runningCount = view.running
-		reviewCount = view.review
-		activeBees = view.active
-		enabled, isBee = view.enabled, view.isBee
-		leadID, queued = view.leadID, view.queued
+	ui.Effect(func() {
+		_ = swarmStateSignal(s).Get()
+		_ = s.selectionSignal().Get()
+		s.ensureSwarm()
+	})
+
+	type swarmBtnSnap struct {
+		selected     string
+		runningCount int
+		reviewCount  int
+		activeBees   []SwarmBee
+		enabled      bool
+		isBee        bool
+		leadID       string
+		pendingCount int
+		failedCount  int
+		floatShown   bool
+		waitingBees  []string
+		tooltip      string
+		haloSpec     swarmHaloSpec
+		on           bool
 	}
-	// 角标数字只统计正在运行中的子代理，加上派发队列里排队等待启动的子代理。
-	queuedCount := queued
-	if queuedCount < 0 {
-		queuedCount = 0
-	}
-	pendingCount := runningCount + queuedCount
-	failedCount := swarmUnseenFailedCount(leadID, activeBees)
-	floatShown := swarmFloatVisible(leadID, activeBees)
-	// 等待用户回答的子线程：按钮右上角叠角标，tooltip 说明，点击直接打开对应子线程的浮窗。
-	waitingBees := swarmWaitingBeeIDs(s, activeBees)
-	tooltip := locale.T("swmHeaderTooltipDefault")
-	if n := len(waitingBees); n > 0 {
-		tooltip = locale.T("swmHeaderTooltipWaiting", "count", n)
-	} else if !isBee && len(activeBees) > 0 {
-		// 无待回答提问时，角标改为显示当前会话的子任务数量，tooltip 同步说明。
-		tooltip = locale.T("swmHeaderTooltipActive", "count", len(activeBees))
+	readSnap := func() swarmBtnSnap {
+		_ = swarmStateSignal(s).Get()
+		_ = s.selectionSignal().Get()
+		s.mu.Lock()
+		selected := s.selectedThreadID
+		s.mu.Unlock()
+		if selected == "" {
+			return swarmBtnSnap{}
+		}
+		view := swarmStateViewFor(s)
+		var runningCount, reviewCount int
+		var activeBees []SwarmBee
+		var enabled, isBee bool
+		var leadID string
+		var queued int
+		if view != nil {
+			runningCount = view.running
+			reviewCount = view.review
+			activeBees = view.active
+			enabled, isBee = view.enabled, view.isBee
+			leadID, queued = view.leadID, view.queued
+		}
+		if queued < 0 {
+			queued = 0
+		}
+		pendingCount := runningCount + queued
+		failedCount := swarmUnseenFailedCount(leadID, activeBees)
+		floatShown := swarmFloatVisible(leadID, activeBees)
+		waitingBees := swarmWaitingBeeIDs(s, activeBees)
+		tooltip := locale.T("swmHeaderTooltipDefault")
+		if n := len(waitingBees); n > 0 {
+			tooltip = locale.T("swmHeaderTooltipWaiting", "count", n)
+		} else if !isBee && len(activeBees) > 0 {
+			tooltip = locale.T("swmHeaderTooltipActive", "count", len(activeBees))
+		}
+		haloSpec := swarmHaloStyle(enabled, runningCount, false)
+		return swarmBtnSnap{
+			selected:     selected,
+			runningCount: runningCount,
+			reviewCount:  reviewCount,
+			activeBees:   activeBees,
+			enabled:      enabled,
+			isBee:        isBee,
+			leadID:       leadID,
+			pendingCount: pendingCount,
+			failedCount:  failedCount,
+			floatShown:   floatShown,
+			waitingBees:  waitingBees,
+			tooltip:      tooltip,
+			haloSpec:     haloSpec,
+			on:           haloSpec.Width > 0,
+		}
 	}
 
-	haloSpec := swarmHaloStyle(enabled, runningCount, false)
-	on := haloSpec.Width > 0
+	ui.Show(func() bool { return readSnap().selected != "" }, func() {
+		ui.Box().Key("chat-header-swarm-btn-wrap").
+			Style(style.NoShrink(true)).
+			Children(func() {
+				hovered := ui.NewSignal(false)
+				btn := ui.ButtonBase().Key("chat-header-swarm-btn").
+					Label(locale.T("swmSwarm")).
+					Value(func() string {
+						if readSnap().on {
+							return locale.T("swmAutoSwitchOn")
+						}
+						return locale.T("swmAutoSwitchOff")
+					}).
+					Tooltip(func() string { return readSnap().tooltip }).
+					OnHover(func(in bool) { hovered.Set(in) }).
+					Style(
+						style.Width(ControlMD), style.Height(ControlMD), style.Radius(RadiusPill), style.Align(style.Center), style.Justify(style.Center),
+						style.When(func() bool { return !readSnap().on },
+							style.Hover(style.Background(style.Palette.SurfaceHover)),
+							style.Pressed(style.Background(style.Palette.SurfacePressed)),
+						),
+						composerPressStyle(true),
+					)
 
-	ui.Box(c.Key("chat-header-swarm-btn-wrap")).
-		Shrink(0).
-		Children(func() {
-			btn := ui.ButtonBase(c.Key("chat-header-swarm-btn")).
-				Label(locale.T("swmSwarm")).
-				Value(map[bool]string{true: locale.T("swmAutoSwitchOn"), false: locale.T("swmAutoSwitchOff")}[on]).
-				Tooltip(tooltip).
-				Size(ControlMD, ControlMD).
-				Radius(RadiusPill).
-				Center()
-
-			if on {
-				glow := swarmToggleGlow
-				if floatShown {
-					glow = swarmToggleGlowOpen
-				}
-				hovered := btn.Hovered()
+				ui.Effect(func() {
+					readSnap()
+					hovered.Get()
+					ThemeWindowBg()
+					btn.Repaint()
+				})
 				btn.Draw(func(painter *ui.Painter, r ui.Rect) {
-					paintSwarmToggle(c, painter, r, swarmTogglePaint{
+					snap := ui.Untrack(readSnap)
+					if !snap.on {
+						return
+					}
+					glow := swarmToggleGlow
+					if snap.floatShown {
+						glow = swarmToggleGlowOpen
+					}
+					paintSwarmToggle(painter, r, swarmTogglePaint{
 						On:      true,
-						Hovered: hovered,
-						RingW:   haloSpec.Width,
+						Hovered: hovered.Peek(),
+						RingW:   snap.haloSpec.Width,
 						Glow:    glow,
-						InnerBg: ThemeWindowBg(c),
+						InnerBg: ThemeWindowBg(),
 					})
 				})
-			} else {
-				hoverTarget, pressTarget := float32(0), float32(0)
-				if btn.Hovered() {
-					hoverTarget = 1
-				}
-				if btn.Pressed() {
-					pressTarget = 1
-				}
-				hover := btn.AnimateTo("button-hover", hoverTarget, ui.Animation{Duration: animateDuration(c, DurSnap), Ease: EaseSnap})
-				press := btn.AnimateTo("button-press", pressTarget, ui.Animation{Duration: animateDuration(c, DurFast), Ease: EaseSnap})
-				bg := buttonBackground(ButtonGhost, false, windowActiveFor(c), hover, press, buttonColors{
-					accent: ThemeAccent(c), accentHover: ThemeAccentHover(c), accentPressed: ThemeAccentPressed(c),
-					tertiary: ThemeTertiaryText(c), overlaySelected: ThemeOverlaySelected(c),
-					overlayHover: ThemeOverlayHover(c), overlayPressed: ThemeOverlayPressed(c), danger: ThemeDanger(c),
-				})
-				btn.Background(bg)
-			}
-			focusRing(c, btn)
-			scale := motionPressScale(c, btn, "button-press-scale", btn.Pressed())
-			btn.Scale(scale, scale)
-
-			if btn.Clicked() && !isBee {
-				switch {
-				case len(waitingBees) > 0 && leadID != "":
-					openSwarmFloatForBee(leadID, waitingBees[0])
-					s.invalidate()
-				case runningCount > 0 && leadID != "":
-					if floatShown {
-						dismissSwarmFloatPanel(leadID, activeBees)
-					} else {
-						undismissSwarmFloatPanel(leadID)
+				focusRing(btn)
+				btn.OnClick(func() {
+					snap := ui.Untrack(readSnap)
+					if snap.isBee {
+						return
 					}
-					s.invalidate()
-				case reviewCount > 0:
-					s.openSwarmPanelWithFilter(swarmFilterReview)
-				default:
-					s.toggleSwarmPanel()
-				}
-				markSwarmFailedBeesSeen(s, leadID, activeBees)
-			}
-			// 右键菜单直接切换会话级工作模式；子线程（isBee）本身不承载主导角色，不挂菜单。
-			if !isBee {
+					switch {
+					case len(snap.waitingBees) > 0 && snap.leadID != "":
+						openSwarmFloatForBee(snap.leadID, snap.waitingBees[0])
+						invalidateSwarmState(s)
+					case snap.runningCount > 0 && snap.leadID != "":
+						if snap.floatShown {
+							dismissSwarmFloatPanel(snap.leadID, snap.activeBees)
+						} else {
+							undismissSwarmFloatPanel(snap.leadID)
+						}
+						invalidateSwarmState(s)
+					case snap.reviewCount > 0:
+						s.openSwarmPanelWithFilter(swarmFilterReview)
+					default:
+						s.toggleSwarmPanel()
+					}
+					markSwarmFailedBeesSeen(s, snap.leadID, snap.activeBees)
+				})
+				// 右键菜单直接切换会话级工作模式；子线程（isBee）本身不承载主导角色，不挂菜单。
 				btn.ContextMenu(func(m *ui.Menu) {
-					current := swarmModeOptionFor(s.threadSwarmMode(selected))
+					snap := ui.Untrack(readSnap)
+					if snap.isBee {
+						return
+					}
+					current := swarmModeOptionFor(s.threadSwarmMode(snap.selected))
 					for _, opt := range swarmModeOptions {
 						o := opt.resolved()
-						if m.Item(o.Label).Checked(o.Mode == current.Mode).Chosen() && o.Mode != current.Mode {
-							s.setThreadSwarmMode(selected, o.Mode)
-						}
+						m.Item(o.Label).Checked(o.Mode == current.Mode).OnClick(func() {
+							if o.Mode != current.Mode {
+								s.setThreadSwarmMode(snap.selected, o.Mode)
+							}
+						})
 					}
 				})
-			}
 
-			fg := ThemeSecondaryText(c)
-			if on {
-				fg = ThemePrimaryText(c)
-			}
-			btn.Children(func() {
-				ui.Icon(c, IconSwarm()).Size(IconMD, IconMD).TextColor(fg)
+				btn.Children(func() {
+					ui.Icon(IconSwarm()).Style(style.Width(IconMD), style.Height(IconMD), style.TextColor(func() style.Color {
+						if readSnap().on {
+							return ThemePrimaryText()
+						}
+						return ThemeSecondaryText()
+					}))
+				})
+
+				ui.Dynamic(func() {
+					snap := readSnap()
+					// 右上角只显示单个数字角标，按优先级取一：等待回答 > 未查看失败 > 待审查 > 运行与排队数。
+					switch {
+					case len(snap.waitingBees) > 0:
+						renderSwarmHeaderBadge("chat-header-swarm-waiting-badge", len(snap.waitingBees), ThemeDanger())
+					case !snap.isBee && snap.failedCount > 0:
+						renderSwarmHeaderBadge("chat-header-swarm-failed-badge", snap.failedCount, ThemeDanger())
+					case !snap.isBee && snap.reviewCount > 0:
+						renderSwarmHeaderBadge("chat-header-swarm-review-badge", snap.reviewCount, ThemeWarning())
+					case !snap.isBee && snap.pendingCount > 0:
+						renderSwarmHeaderBadge("chat-header-swarm-count-badge", snap.pendingCount, ThemeAccent())
+					}
+
+					// 右下角 6px 静态运行点：仅在有 bee 运行中时显示，不做任何循环动画。
+					if !snap.isBee && snap.runningCount > 0 {
+						ui.Box().Key("chat-header-swarm-running-dot").
+							Label(locale.T("swmFilterRunning")).
+							Style(style.Position(style.Absolute), style.Bottom(1.5), style.Right(1.5), style.Width(swarmRunningDotRingSize), style.Height(swarmRunningDotRingSize), style.Radius(RadiusPill), style.Background(ThemeSurfaceMain), style.Align(style.Center), style.Justify(style.Center)).
+							Children(func() {
+								ui.Box().Key("chat-header-swarm-running-dot-core").
+									Style(style.Width(Space2), style.Height(Space2), style.Radius(RadiusPill), style.Background(style.Palette.Success))
+							})
+					}
+				})
 			})
-
-			// 右上角只显示单个数字角标，按优先级取一：等待回答 > 未查看失败 > 待审查 > 运行与排队数。
-			switch {
-			case len(waitingBees) > 0:
-				renderSwarmHeaderBadge(c, "chat-header-swarm-waiting-badge", len(waitingBees), ThemeDanger(c))
-			case !isBee && failedCount > 0:
-				renderSwarmHeaderBadge(c, "chat-header-swarm-failed-badge", failedCount, ThemeDanger(c))
-			case !isBee && reviewCount > 0:
-				renderSwarmHeaderBadge(c, "chat-header-swarm-review-badge", reviewCount, ThemeWarning(c))
-			case !isBee && pendingCount > 0:
-				renderSwarmHeaderBadge(c, "chat-header-swarm-count-badge", pendingCount, ThemeAccent(c))
-			}
-
-			// 右下角 6px 静态运行点：仅在有 bee 运行中时显示，不做任何循环动画。
-			if !isBee && runningCount > 0 {
-				ui.Box(c.Key("chat-header-swarm-running-dot")).
-					Label(locale.T("swmFilterRunning")).
-					Absolute().
-					Bottom(1.5).
-					Right(1.5).
-					Size(9, 9).
-					Radius(RadiusPill).
-					Background(ThemeSurfaceMain(c)).
-					Center().
-					Children(func() {
-						ui.Box(c.Key("chat-header-swarm-running-dot-core")).
-							Size(Space2, Space2).
-							Radius(RadiusPill).
-							Background(ThemeSuccess(c))
-					})
-			}
-		})
+	})
 }
 
 // renderSwarmHeaderBadge 渲染编排按钮右上角的数字角标：用 Absolute 叠在按钮容器上，
 // 不占布局宽度也不撑高按钮；背景色由调用方指定，白字，超过 99 显示 99+。
-func renderSwarmHeaderBadge(c *ui.Context, key string, count int, bg ui.Color) {
+func renderSwarmHeaderBadge(key string, count int, bg style.Color) {
 	text := strconv.Itoa(count)
 	if count > 99 {
 		text = "99+"
 	}
-	fg, bg := swarmHeaderBadgeColors(c, bg)
-	ui.Row(c.Key(key)).Label(text).Absolute().
-		Top(-4).
-		Right(-6).
-		Height(IconSM).
-		MinWidth(14).
-		Padding(0, Space1).
-		Radius(CapsuleRadius).
-		Center().
-		Background(bg).Children(func() {
-		ui.Text(c, text).FontSize(uiFont(TypeCaption)).FontWeight(600).TextColor(fg).SingleLine()
+	fg, bg := swarmHeaderBadgeColors(bg)
+	ui.Row().Key(key).Label(text).Style(style.Position(style.Absolute), style.Top(-4), style.Right(-6), style.Height(IconSM), style.MinWidth(14), style.Padding(0, Space1), style.Radius(CapsuleRadius), style.Align(style.Center), style.Justify(style.Center), style.Background(bg)).Children(func() {
+		ui.Text(text).Style(style.FontSize(uiFontBind(TypeCaption)), style.FontWeight(600), style.TextColor(fg), style.SingleLine(true))
 	})
 }
 
-func swarmHeaderBadgeColors(c *ui.Context, bg ui.Color) (ui.Color, ui.Color) {
-	return ThemeOnAccent(c), bg
+func swarmHeaderBadgeColors(bg style.Color) (style.Color, style.Color) {
+	return ThemeOnAccent(), bg
 }
 
 // reviewBeeStatusTag 计算 bee 在审查器中的状态标签文本与语义颜色。
-func reviewBeeStatusTag(c *ui.Context, h SwarmBee) (string, ui.Color) {
+func reviewBeeStatusTag(h SwarmBee) (string, style.Color) {
 	if len(h.ConflictFiles) > 0 {
-		return locale.T("swmReviewConflicts"), ThemeDanger(c)
+		return locale.T("swmReviewConflicts"), style.Palette.Danger
 	}
 	switch h.ReviewState {
 	case "running":
-		return locale.T("swmReviewRunning"), ThemeAccent(c)
+		return locale.T("swmReviewRunning"), style.Palette.Accent
 	case "rejected":
-		return locale.T("swmReviewRejected"), ThemeDanger(c)
+		return locale.T("swmReviewRejected"), style.Palette.Danger
 	case "needs_human":
-		return locale.T("swmReviewPending"), semanticStatusColor(c, semanticWarning)
+		return locale.T("swmReviewPending"), semanticStatusColor(semanticWarning)
 	}
 	if h.PendingMerge {
-		return locale.T("swmReviewPending"), semanticStatusColor(c, semanticWarning)
+		return locale.T("swmReviewPending"), semanticStatusColor(semanticWarning)
 	}
 	if h.MergeError != "" {
-		return locale.T("swmReviewMergeFailed"), ThemeDanger(c)
+		return locale.T("swmReviewMergeFailed"), style.Palette.Danger
 	}
 	if h.Merged {
-		return locale.T("swmReviewMerged"), ThemeSuccess(c)
+		return locale.T("swmReviewMerged"), style.Palette.Success
 	}
 	if h.MergeDiscarded {
-		return locale.T("swmReviewDiscarded"), ThemeSecondaryText(c)
+		return locale.T("swmReviewDiscarded"), style.Palette.TextMuted
 	}
-	return locale.T("swmAutoCompleted"), ThemeSuccess(c)
+	return locale.T("swmAutoCompleted"), style.Palette.Success
 }
 
 // reviewLayerLabel 把审查决定层标识转换为界面文案，未知取值原样展示。
@@ -1391,11 +1494,152 @@ func formatReviewTokenCount(n int, estimated bool) string {
 	return count + " tokens"
 }
 
+// swarmMergeReviewRenderHook 在合并审查内容实际重建时供测试统计次数，正式运行始终为 nil。
+var swarmMergeReviewRenderHook func()
+
 // renderSwarmMergeReview 渲染 Swarm 多 Bee 代码合并审查器。
-func renderSwarmMergeReview(c *ui.Context, s *chatState, st SwarmState) {
+func renderSwarmMergeReview(s *chatState, st SwarmState) {
+	if s == nil {
+		return
+	}
+	s.bindUIContext(ui.Current())
+	latestState := func() SwarmState {
+		if hp := getSwarmPanelState(s); hp != nil {
+			swarmPanelMu.Lock()
+			rev := hp.stateRev
+			cur := hp.state
+			swarmPanelMu.Unlock()
+			if rev > 0 || cur.Available || len(cur.Bees) > 0 {
+				return cur
+			}
+		}
+		return st
+	}
+	sig := swarmStateSignal(s)
+	reviewKey := ui.NewMemo(func() string {
+		_ = sig.Get()
+		return swarmMergeReviewFingerprint(s, latestState())
+	})
+	ui.DynamicOn(reviewKey.Get, func(_ string) {
+		renderSwarmMergeReviewContent(s, latestState())
+	})
+}
+
+func swarmMergeReviewFingerprint(s *chatState, st SwarmState) string {
+	hp := getSwarmPanelState(s)
+	if hp == nil {
+		return ""
+	}
+	swarmPanelMu.Lock()
+	selectedBeeID := hp.reviewBeeID
+	reviewLoading := hp.reviewLoading
+	reviewErr := hp.reviewErr
+	reviewBusy := hp.reviewBusy
+	filesFP := changeReviewFilesFingerprint(hp.reviewFiles)
+	swarmPanelMu.Unlock()
+
+	var b strings.Builder
+	writeField := func(v string) {
+		b.WriteString(strconv.Itoa(len(v)))
+		b.WriteByte(':')
+		b.WriteString(v)
+		b.WriteByte('|')
+	}
+	writeBool := func(v bool) {
+		if v {
+			b.WriteByte('1')
+		} else {
+			b.WriteByte('0')
+		}
+		b.WriteByte('|')
+	}
+
+	writeField(selectedBeeID)
+	writeBool(reviewLoading)
+	writeField(reviewErr)
+	writeBool(reviewBusy)
+	writeField(filesFP)
+
+	var reviewBees []SwarmBee
+	for _, h := range st.Bees {
+		if (h.Status == "completed" || len(h.ConflictFiles) > 0) && (h.PendingMerge || h.Merged || h.MergeDiscarded || len(h.ConflictFiles) > 0 || h.ReviewState == "running" || h.ReviewState == "rejected") {
+			reviewBees = append(reviewBees, h)
+		}
+	}
+
+	var curBee *SwarmBee
+	for i := range reviewBees {
+		if reviewBees[i].ThreadID == selectedBeeID {
+			curBee = &reviewBees[i]
+			break
+		}
+	}
+	if curBee == nil && len(reviewBees) > 0 {
+		curBee = &reviewBees[0]
+	}
+
+	b.WriteString(strconv.Itoa(len(reviewBees)))
+	b.WriteByte('|')
+	for _, h := range reviewBees {
+		writeField(h.ThreadID)
+		writeField(h.Name)
+		b.WriteString(strconv.Itoa(h.Index))
+		b.WriteByte('|')
+		writeBool(len(h.ConflictFiles) > 0)
+		writeField(h.ReviewState)
+		writeBool(h.PendingMerge)
+		writeBool(h.MergeError != "")
+		writeBool(h.Merged)
+		writeBool(h.MergeDiscarded)
+	}
+
+	if curBee != nil {
+		writeField(curBee.ThreadID)
+		writeField(curBee.Status)
+		writeField(curBee.ReviewState)
+		writeField(curBee.ReviewLayer)
+		b.WriteString(strconv.Itoa(curBee.ReviewTokens))
+		b.WriteByte('|')
+		writeBool(curBee.ReviewTokensEstimated)
+		writeField(curBee.ReviewReason)
+		writeField(curBee.ReviewThreadID)
+		writeBool(curBee.PendingMerge)
+		writeBool(curBee.Merged)
+		writeBool(curBee.MergeDiscarded)
+		writeBool(curBee.AwaitingFinalize)
+		writeField(curBee.MergeError)
+		b.WriteString(strconv.Itoa(len(curBee.ReviewConcerns)))
+		b.WriteByte('|')
+		for _, c := range curBee.ReviewConcerns {
+			writeField(c)
+		}
+		b.WriteString(strconv.Itoa(len(curBee.ConflictFiles)))
+		b.WriteByte('|')
+		for _, cf := range curBee.ConflictFiles {
+			writeField(cf)
+		}
+		b.WriteString(strconv.Itoa(len(curBee.Acceptance)))
+		b.WriteByte('|')
+		for _, cmd := range curBee.Acceptance {
+			writeField(cmd)
+		}
+		b.WriteString(strconv.Itoa(curBee.AcceptanceStep))
+		b.WriteByte('|')
+		if !curBee.AcceptanceStartedAt.IsZero() {
+			b.WriteString(strconv.FormatInt(curBee.AcceptanceStartedAt.UnixNano(), 10))
+		}
+		b.WriteByte('|')
+	}
+	return b.String()
+}
+
+func renderSwarmMergeReviewContent(s *chatState, st SwarmState) {
 	hp := getSwarmPanelState(s)
 	if hp == nil {
 		return
+	}
+	if swarmMergeReviewRenderHook != nil {
+		swarmMergeReviewRenderHook()
 	}
 
 	swarmPanelMu.Lock()
@@ -1437,25 +1681,22 @@ func renderSwarmMergeReview(c *ui.Context, s *chatState, st SwarmState) {
 	// 汇总增删行数
 	adds, dels := changeReviewTotalStats(reviewFiles)
 
-	ui.Column(c.Key("swarm-review-root")).
-		FillWidth().
-		Gap(Space3).
+	ui.Column().Key("swarm-review-root").
+		Style(style.Width(style.Fill), style.Gap(Space3)).
 		Children(func() {
 			// 顶部标题栏与关闭按钮；整行兼作浮动面板的拖拽手柄
-			reviewHeader := ui.Row(c.Key("swarm-review-header")).
-				FillWidth().
-				AlignItems(ui.Center).
-				Margin(0, 0, Space1, 0).
-				Cursor(ui.CursorGrab).
+			reviewHeader := ui.Row().Key("swarm-review-header").
+				Style(
+					style.Width(style.Fill), style.Align(style.Center), style.Margin(0, 0, Space1, 0),
+					style.Cursor(style.CursorGrab), style.Pressed(style.Cursor(style.CursorGrabbing)),
+				).
 				Children(func() {
-					ui.Text(c, locale.T("swmMergeReviewTitle")).
-						FontSize(uiFont(TypeProse)).
-						FontWeight(600).
-						TextColor(ThemePrimaryText(c))
+					ui.Text(locale.T("swmMergeReviewTitle")).
+						Style(style.FontSize(uiFontBind(TypeProse)), style.FontWeight(600), style.TextColor(style.Palette.Text))
 
-					ui.Spacer(c)
+					ui.Spacer()
 
-					Button(c, ButtonOpts{
+					Button(ButtonOpts{
 						Key:     "swarm-review-close-btn",
 						Text:    locale.T("swmBack"),
 						Icon:    IconArrowLeft(),
@@ -1472,77 +1713,59 @@ func renderSwarmMergeReview(c *ui.Context, s *chatState, st SwarmState) {
 			swarmDragHandle(s, reviewHeader)
 
 			if len(reviewBees) == 0 {
-				ui.Row(c.Key("swarm-review-no-bees")).
-					Padding(Space3, 0).
+				ui.Row().Key("swarm-review-no-bees").
+					Style(style.Padding(Space3, 0)).
 					Children(func() {
-						ui.Text(c, locale.T("swmNoReviewBees")).
-							FontSize(uiFont(TypeBody)).
-							TextColor(ThemeSecondaryText(c))
+						ui.Text(locale.T("swmNoReviewBees")).
+							Style(style.FontSize(uiFontBind(TypeBody)), style.TextColor(style.Palette.TextMuted))
 					})
 				return
 			}
 
 			// bee 切换条：窄宽下允许自动换行并收缩长名字
-			ui.Row(c.Key("swarm-review-tabs")).
-				FillWidth().
-				MinWidth(0).
-				Wrap().
-				Gap(Space2).
-				AlignItems(ui.Center).
+			ui.Row().Key("swarm-review-tabs").
+				Style(style.Width(style.Fill), style.MinWidth(0), style.Wrap(true), style.Gap(Space2), style.Align(style.Center)).
 				Children(func() {
 					for _, h := range reviewBees {
 						beeItem := h
 						isSelected := beeItem.ThreadID == selectedBeeID
-						tagText, tagColor := reviewBeeStatusTag(c, beeItem)
+						tagText, tagColor := reviewBeeStatusTag(beeItem)
 						displayName := beeItem.Name
 						if displayName == "" {
 							displayName = locale.T("swmBeeIndexed", "index", beeItem.Index)
 						}
 
-						tabBtn := ui.ButtonBase(c.Key("swarm-review-tab-"+beeItem.ThreadID)).
-							Label(displayName).
-							Tooltip(displayName+" · "+tagText).
-							MinWidth(0).
-							MaxWidthPercent(100).
-							Radius(RadiusSM).
-							Padding(Space1, Space3)
-						focusRing(c, tabBtn)
-						{
-							scale := motionPressScale(c, tabBtn, "button-press-scale", tabBtn.Pressed())
-							tabBtn.Scale(scale, scale)
+						tabAttrs := []style.Attr{
+							style.MinWidth(0), style.MaxWidth(style.Percent(100)),
+							style.Radius(RadiusSM), style.Padding(Space1, Space3),
+							composerPressStyle(true),
 						}
 						if isSelected {
-							tabBtn.Background(ThemeSelected(c))
-						} else if tabBtn.Hovered() {
-							tabBtn.Background(ThemeHover(c))
+							tabAttrs = append(tabAttrs, style.Background(ThemeSelected))
+						} else {
+							tabAttrs = append(tabAttrs, style.Hover(style.Background(style.Palette.Text.Alpha(0.08))))
 						}
-						if tabBtn.Clicked() {
+						tabBtn := ui.ButtonBase().Key("swarm-review-tab-" + beeItem.ThreadID).
+							Label(displayName).
+							Tooltip(displayName + " · " + tagText).
+							Style(tabAttrs...)
+						focusRing(tabBtn)
+						tabBtn.OnClick(func() {
 							s.selectSwarmReviewBee(beeItem.ThreadID)
-						}
+						})
 						tabBtn.Children(func() {
-							ui.Row(c.Key("swarm-review-tab-inner-" + beeItem.ThreadID)).
-								MinWidth(0).
-								Gap(Space1).
-								AlignItems(ui.Center).
+							ui.Row().Key("swarm-review-tab-inner-"+beeItem.ThreadID).
+								Style(style.MinWidth(0), style.Gap(Space1), style.Align(style.Center)).
 								Children(func() {
-									titleColor := ThemePrimaryText(c)
+									titleColor := style.Palette.Text
 									if isSelected {
-										titleColor = ThemeAccent(c)
+										titleColor = style.Palette.Accent
 									}
-									ui.Text(c, displayName).
-										FontSize(uiFont(TypeFootnote)).
-										FontWeight(500).
-										TextColor(titleColor).
-										SingleLine().
-										Ellipsis("…").
-										MinWidth(0).
-										Shrink(1)
+									ui.Text(displayName).
+										Style(style.FontSize(uiFontBind(TypeFootnote)), style.FontWeight(500), style.TextColor(titleColor), style.SingleLine(true), style.Ellipsis("…"), style.MinWidth(0))
 
-									ui.Text(c, tagText).
-										FontSize(uiFont(TypeCaption)).
-										TextColor(tagColor).
-										SingleLine().
-										Shrink(0)
+									ui.Text(tagText).
+										Style(style.FontSize(uiFontBind(TypeCaption)), style.TextColor(tagColor), style.SingleLine(true), style.NoShrink(true))
 								})
 						})
 					}
@@ -1584,7 +1807,7 @@ func renderSwarmMergeReview(c *ui.Context, s *chatState, st SwarmState) {
 					reviewThreadID := beeSnapshot.ReviewThreadID
 					footerAction = func() {
 						viewReviewThread := locale.T("swmViewReviewThread")
-						Button(c, ButtonOpts{
+						Button(ButtonOpts{
 							Key:     "swarm-review-open-review-thread-btn",
 							Text:    viewReviewThread,
 							Icon:    IconEye(),
@@ -1600,79 +1823,51 @@ func renderSwarmMergeReview(c *ui.Context, s *chatState, st SwarmState) {
 					}
 				}
 
-				renderChangeReviewBanner(c, "swarm-review-bee-info", changeReviewBannerOpts{
+				renderChangeReviewBanner("swarm-review-bee-info", changeReviewBannerOpts{
 					SummaryRow: func() {
-						ui.Row(c.Key("swarm-review-action-row")).
-							FillWidth().
-							MinWidth(0).
-							Wrap().
-							AlignItems(ui.Center).
-							Gap(Space2).
+						ui.Row().Key("swarm-review-action-row").
+							Style(style.Width(style.Fill), style.MinWidth(0), style.Wrap(true), style.Align(style.Center), style.Gap(Space2)).
 							Children(func() {
 								fileCountText := locale.T("swmChangedFilesCount", "count", len(reviewFiles))
-								ui.Text(c, fileCountText).
-									FontSize(uiFont(TypeBody)).
-									FontWeight(500).
-									TextColor(ThemePrimaryText(c)).
-									SingleLine().
-									Shrink(0)
+								ui.Text(fileCountText).
+									Style(style.FontSize(uiFontBind(TypeBody)), style.FontWeight(500), style.TextColor(style.Palette.Text), style.SingleLine(true), style.NoShrink(true))
 
 								if adds > 0 {
-									ui.Text(c, fmt.Sprintf("+%d", adds)).
-										FontSize(uiFont(TypeFootnote)).
-										FontWeight(500).
-										TextColor(ThemeSuccess(c)).
-										SingleLine().
-										Shrink(0)
+									ui.Textf("+%d", adds).
+										Style(style.FontSize(uiFontBind(TypeFootnote)), style.FontWeight(500), style.TextColor(style.Palette.Success), style.SingleLine(true), style.NoShrink(true))
 								}
 								if dels > 0 {
-									ui.Text(c, fmt.Sprintf("-%d", dels)).
-										FontSize(uiFont(TypeFootnote)).
-										FontWeight(500).
-										TextColor(ThemeDanger(c)).
-										SingleLine().
-										Shrink(0)
+									ui.Textf("-%d", dels).
+										Style(style.FontSize(uiFontBind(TypeFootnote)), style.FontWeight(500), style.TextColor(style.Palette.Danger), style.SingleLine(true), style.NoShrink(true))
 								}
 
-								ui.Spacer(c)
+								ui.Spacer()
 
 								switch {
 								case beeSnapshot.ReviewState == "running":
-									ui.Text(c, locale.T("swmReviewModelReviewing")).
-										FontSize(uiFont(TypeFootnote)).
-										TextColor(ThemeAccent(c)).
-										Shrink(0)
+									ui.Text(locale.T("swmReviewModelReviewing")).
+										Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.Accent), style.NoShrink(true))
 								case beeSnapshot.ReviewState == "rejected":
-									ui.Text(c, locale.T("swmReviewRejected")).
-										FontSize(uiFont(TypeFootnote)).
-										FontWeight(500).
-										TextColor(ThemeDanger(c)).
-										Shrink(0)
+									ui.Text(locale.T("swmReviewRejected")).
+										Style(style.FontSize(uiFontBind(TypeFootnote)), style.FontWeight(500), style.TextColor(style.Palette.Danger), style.NoShrink(true))
 								case beeSnapshot.PendingMerge:
 									// 审批操作按钮由下方共享审批栏统一渲染
 								case beeSnapshot.Merged:
-									ui.Text(c, locale.T("swmReviewMerged")).
-										FontSize(uiFont(TypeFootnote)).
-										FontWeight(500).
-										TextColor(ThemeSuccess(c)).
-										Shrink(0)
+									ui.Text(locale.T("swmReviewMerged")).
+										Style(style.FontSize(uiFontBind(TypeFootnote)), style.FontWeight(500), style.TextColor(style.Palette.Success), style.NoShrink(true))
 								case beeSnapshot.MergeDiscarded:
-									ui.Text(c, locale.T("swmMergeDiscarded")).
-										FontSize(uiFont(TypeFootnote)).
-										TextColor(ThemeSecondaryText(c)).
-										Shrink(0)
+									ui.Text(locale.T("swmMergeDiscarded")).
+										Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
 								default:
 									beeStatus := MapSwarmBeeStatus(beeSnapshot)
-									_, statusColor := swarmStatusTone(c, beeStatus)
-									ui.Text(c, swarmStatusLabel(beeStatus)).
-										FontSize(uiFont(TypeFootnote)).
-										TextColor(statusColor).
-										Shrink(0)
+									_, statusColor := swarmStatusTone(beeStatus)
+									ui.Text(swarmStatusLabel(beeStatus)).
+										Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(statusColor), style.NoShrink(true))
 								}
 
 								// 把当前选中的 bee 弹出为独立窗口
 								openNewWin := locale.T("swmOpenInNewWindow")
-								IconButton(c, IconButtonProps{
+								IconButton(IconButtonProps{
 									Key:     "swarm-review-pop-out-btn",
 									Icon:    IconSquareArrowOutUpRight(),
 									Label:   openNewWin,
@@ -1689,7 +1884,7 @@ func renderSwarmMergeReview(c *ui.Context, s *chatState, st SwarmState) {
 							approveDisabled := reviewLoading || len(reviewFiles) == 0
 							approveLabel := locale.T("swmApproveMerge")
 							discardLabel := locale.T("swmDiscard")
-							renderChangeReviewApprovalBar(c, "swarm-review-"+beeSnapshot.ThreadID, changeReviewApprovalBarOpts{
+							renderChangeReviewApprovalBar("swarm-review-"+beeSnapshot.ThreadID, changeReviewApprovalBarOpts{
 								Busy:         reviewBusy,
 								BusyKey:      "swarm-panel-run-merge-busy-" + beeSnapshot.ThreadID,
 								BusyText:     locale.T("swmProcessingDots"),
@@ -1700,7 +1895,7 @@ func renderSwarmMergeReview(c *ui.Context, s *chatState, st SwarmState) {
 									Label:    approveLabel,
 									Variant:  ButtonPrimary,
 									Size:     ControlSM,
-									Disabled: approveDisabled,
+									Disabled: func() bool { return approveDisabled },
 									OnClick: func() {
 										if approveDisabled {
 											return
@@ -1719,7 +1914,7 @@ func renderSwarmMergeReview(c *ui.Context, s *chatState, st SwarmState) {
 										hp.discardBeeID = beeSnapshot.ThreadID
 										hp.discardConfirmOpen = true
 										swarmPanelMu.Unlock()
-										s.invalidate()
+										invalidateSwarmState(s)
 									},
 								},
 							})
@@ -1741,7 +1936,7 @@ func renderSwarmMergeReview(c *ui.Context, s *chatState, st SwarmState) {
 			if curBee != nil {
 				curBeeID = curBee.ThreadID
 			}
-			renderChangeReviewDiff(c, "swarm-review-diff", changeReview, changeReviewDiffOpts{
+			renderChangeReviewDiff("swarm-review-diff", changeReview, changeReviewDiffOpts{
 				Files:              reviewFiles,
 				Loading:            reviewLoading,
 				LoadingText:        locale.T("commonLoading"),
@@ -1751,7 +1946,7 @@ func renderSwarmMergeReview(c *ui.Context, s *chatState, st SwarmState) {
 				MaxExpandedDefault: changeReviewDefaultMaxExpand,
 				ShowReadToggle:     true,
 				ScopeKey:           curBeeID,
-				Invalidate:         s.invalidate,
+				Invalidate:         func() { invalidateSwarmState(s) },
 			})
 		})
 }
@@ -1829,44 +2024,31 @@ func swarmPanelHeaderSummary(st SwarmState) string {
 	return strings.Join(parts, " · ")
 }
 
-func renderSwarmPanelHeader(c *ui.Context, s *chatState, isLoading bool, errMsg string, st SwarmState, reviewOpen bool) {
+func renderSwarmPanelHeader(s *chatState, isLoading bool, errMsg string, st SwarmState, reviewOpen bool) {
 	normalReady := !isLoading && errMsg == "" && st.Available && !st.IsBee
-	header := ui.Row(c.Key("swarm-panel-header")).
-		FillWidth().
-		MinWidth(0).
-		Shrink(0).
-		AlignItems(ui.Center).
-		Gap(Space2).
-		Padding(Space3, Space4).
-		BorderWidth(0, 0, Hairline, 0).
-		BorderColor(ThemeBorder(c)).
-		Cursor(ui.CursorGrab).
+	header := ui.Row().Key("swarm-panel-header").
+		Style(
+			style.Width(style.Fill), style.MinWidth(0), style.NoShrink(true), style.Align(style.Center), style.Gap(Space2),
+			style.Padding(Space3, Space4), style.BorderColor(style.Palette.Border),
+			style.Cursor(style.CursorGrab), style.Pressed(style.Cursor(style.CursorGrabbing)), style.BorderWidth(0, 0, Hairline, 0),
+		).
 		Children(func() {
-			ui.Text(c, locale.T("swmPanelTitle")).
-				FontSize(uiFont(TypeProse)).
-				FontWeight(600).
-				TextColor(ThemePrimaryText(c)).
-				SingleLine().
-				Shrink(0)
+			ui.Text(locale.T("swmPanelTitle")).
+				Style(style.FontSize(uiFontBind(TypeProse)), style.FontWeight(600), style.TextColor(style.Palette.Text), style.SingleLine(true), style.NoShrink(true))
 
 			if normalReady {
 				if summary := swarmPanelHeaderSummary(st); summary != "" {
-					ui.Text(c, summary).
-						FontSize(uiFont(TypeFootnote)).
-						TextColor(ThemeSecondaryText(c)).
-						SingleLine().
-						Ellipsis("…").
-						MinWidth(0).
-						Shrink(1)
+					ui.Text(summary).
+						Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.Ellipsis("…"), style.MinWidth(0))
 				}
 			}
 
-			ui.Spacer(c)
+			ui.Spacer()
 
 			if normalReady && !reviewOpen {
 				if beeID := swarmPopOutBeeID(st); beeID != "" {
 					openNewWin := locale.T("swmOpenInNewWindow")
-					IconButton(c, IconButtonProps{
+					IconButton(IconButtonProps{
 						Key:     "swarm-pop-out-btn",
 						Icon:    IconSquareArrowOutUpRight(),
 						Label:   openNewWin,
@@ -1881,7 +2063,7 @@ func renderSwarmPanelHeader(c *ui.Context, s *chatState, isLoading bool, errMsg 
 			}
 
 			closePanelA11y := locale.T("swmClosePanelA11y")
-			IconButton(c, IconButtonProps{
+			IconButton(IconButtonProps{
 				Key:     "swarm-panel-close-btn",
 				Icon:    IconX(),
 				Label:   closePanelA11y,
@@ -1897,7 +2079,7 @@ func renderSwarmPanelHeader(c *ui.Context, s *chatState, isLoading bool, errMsg 
 	swarmDragHandle(s, header)
 }
 
-func renderSwarmPanelToolbar(c *ui.Context, s *chatState, hp *swarmPanelState, st SwarmState, filter swarmPanelFilter) {
+func renderSwarmPanelToolbar(s *chatState, hp *swarmPanelState, st SwarmState, filter swarmPanelFilter) {
 	var hasRunning, hasFinished bool
 	for _, h := range st.Bees {
 		if h.Status == "running" {
@@ -1910,21 +2092,11 @@ func renderSwarmPanelToolbar(c *ui.Context, s *chatState, hp *swarmPanelState, s
 		hasRunning = true
 	}
 
-	ui.Column(c.Key("swarm-panel-toolbar")).
-		FillWidth().
-		MinWidth(0).
-		Shrink(0).
-		Gap(Space2).
-		Padding(Space2, Space4, Space3, Space4).
-		BorderWidth(0, 0, Hairline, 0).
-		BorderColor(ThemeBorder(c)).
+	ui.Column().Key("swarm-panel-toolbar").
+		Style(style.Width(style.Fill), style.MinWidth(0), style.NoShrink(true), style.Gap(Space2), style.Padding(Space2, Space4, Space3, Space4), style.BorderColor(style.Palette.Border), style.BorderWidth(0, 0, Hairline, 0)).
 		Children(func() {
-			ui.Row(c.Key("swarm-panel-actions")).
-				FillWidth().
-				MinWidth(0).
-				Wrap().
-				AlignItems(ui.Center).
-				Gap(Space2).
+			ui.Row().Key("swarm-panel-actions").
+				Style(style.Width(style.Fill), style.MinWidth(0), style.Wrap(true), style.Align(style.Center), style.Gap(Space2)).
 				Children(func() {
 					if st.Enabled {
 						plansVariant := ButtonGhost
@@ -1934,7 +2106,8 @@ func renderSwarmPanelToolbar(c *ui.Context, s *chatState, hp *swarmPanelState, s
 							plansIcon = IconCheck()
 						}
 						plansOnly := locale.T("swmPlansOnly")
-						Button(c, ButtonOpts{
+						plansBusy := func() bool { _ = swarmStateSignal(s).Get(); return s.swarmActionBusy("plans") }
+						Button(ButtonOpts{
 							Key:      "swarm-plans-only-btn",
 							Text:     plansOnly,
 							Icon:     plansIcon,
@@ -1942,8 +2115,8 @@ func renderSwarmPanelToolbar(c *ui.Context, s *chatState, hp *swarmPanelState, s
 							Tooltip:  locale.T("swmPlansOnlyTip"),
 							Variant:  plansVariant,
 							Size:     ControlXS,
-							Disabled: s.swarmActionBusy("plans"),
-							Loading:  s.swarmActionBusy("plans"),
+							Disabled: plansBusy,
+							Loading:  plansBusy,
 							OnClick: func() {
 								s.setSwarmPlansOnly(!st.PlansOnly)
 							},
@@ -1954,15 +2127,16 @@ func renderSwarmPanelToolbar(c *ui.Context, s *chatState, hp *swarmPanelState, s
 					if st.Enabled {
 						toggleLabel = locale.T("swmToggleOff")
 					}
-					Button(c, ButtonOpts{
+					enabledBusy := func() bool { _ = swarmStateSignal(s).Get(); return s.swarmActionBusy("enabled") }
+					Button(ButtonOpts{
 						Key:      "swarm-toggle-btn",
 						Text:     toggleLabel,
 						Label:    toggleLabel,
 						Tooltip:  locale.T("swmToggleSwarmTip"),
 						Variant:  ButtonSecondary,
 						Size:     ControlXS,
-						Disabled: s.swarmActionBusy("enabled"),
-						Loading:  s.swarmActionBusy("enabled"),
+						Disabled: enabledBusy,
+						Loading:  enabledBusy,
 						OnClick: func() {
 							s.setSwarmEnabled(!st.Enabled)
 						},
@@ -1970,15 +2144,16 @@ func renderSwarmPanelToolbar(c *ui.Context, s *chatState, hp *swarmPanelState, s
 
 					if hasRunning {
 						stopAll := locale.T("swmStopAll")
-						Button(c, ButtonOpts{
+						stopAllBusy := func() bool { _ = swarmStateSignal(s).Get(); return s.swarmActionBusy("stop-all") }
+						Button(ButtonOpts{
 							Key:      "swarm-stop-all-btn",
 							Text:     stopAll,
 							Label:    stopAll,
 							Tooltip:  locale.T("swmStopAllTip"),
 							Variant:  ButtonDanger,
 							Size:     ControlXS,
-							Disabled: s.swarmActionBusy("stop-all"),
-							Loading:  s.swarmActionBusy("stop-all"),
+							Disabled: stopAllBusy,
+							Loading:  stopAllBusy,
 							OnClick: func() {
 								s.stopAllSwarmBees()
 							},
@@ -1987,15 +2162,16 @@ func renderSwarmPanelToolbar(c *ui.Context, s *chatState, hp *swarmPanelState, s
 
 					if hasFinished {
 						clearFinished := locale.T("swmClearFinished")
-						Button(c, ButtonOpts{
+						clearBusy := func() bool { _ = swarmStateSignal(s).Get(); return s.swarmActionBusy("clear") }
+						Button(ButtonOpts{
 							Key:      "swarm-clear-finished-btn",
 							Text:     clearFinished,
 							Label:    clearFinished,
 							Tooltip:  locale.T("swmClearFinishedTip"),
 							Variant:  ButtonGhost,
 							Size:     ControlXS,
-							Disabled: s.swarmActionBusy("clear"),
-							Loading:  s.swarmActionBusy("clear"),
+							Disabled: clearBusy,
+							Loading:  clearBusy,
 							OnClick: func() {
 								s.clearFinishedSwarmBees()
 							},
@@ -2009,7 +2185,8 @@ func renderSwarmPanelToolbar(c *ui.Context, s *chatState, hp *swarmPanelState, s
 				if selected < 0 || selected > int(swarmFilterFinished) {
 					selected = 0
 				}
-				SegmentedFill(c, "swarm-panel-filter", &selected, []Segment{
+				selectedSig := ui.NewSignal(selected)
+				SegmentedFill("swarm-panel-filter", selectedSig, []Segment{
 					{Label: locale.T("swmAll"), Count: allCount},
 					{Label: locale.T("swmFilterRunning"), Count: runningCount},
 					{Label: locale.T("swmStatusWaitingReview"), Count: reviewCount},
@@ -2018,14 +2195,158 @@ func renderSwarmPanelToolbar(c *ui.Context, s *chatState, hp *swarmPanelState, s
 					swarmPanelMu.Lock()
 					hp.filter = swarmPanelFilter(idx)
 					swarmPanelMu.Unlock()
-					s.invalidate()
+					invalidateSwarmState(s)
 				})
 			}
 		})
 }
 
+var (
+	swarmPanelBodyRenderHook func()
+	swarmBeeRowRenderHook    func(h SwarmBee)
+)
+
+func swarmPanelHeaderFingerprint(open bool, selectedID string, isInitialLoading bool, errMsg string, st SwarmState, reviewOpen bool, filter swarmPanelFilter) string {
+	if !open || selectedID == "" {
+		return ""
+	}
+	var b strings.Builder
+	writeField := func(v string) {
+		b.WriteString(strconv.Itoa(len(v)))
+		b.WriteByte(':')
+		b.WriteString(v)
+		b.WriteByte('|')
+	}
+	writeBool := func(v bool) {
+		if v {
+			b.WriteByte('1')
+		} else {
+			b.WriteByte('0')
+		}
+		b.WriteByte('|')
+	}
+	writeField(selectedID)
+	writeBool(isInitialLoading)
+	writeField(errMsg)
+	writeBool(st.Available)
+	writeBool(st.IsBee)
+	writeBool(reviewOpen)
+	b.WriteString(strconv.Itoa(int(filter)))
+	b.WriteByte('|')
+	if !isInitialLoading && errMsg == "" && st.Available && !st.IsBee {
+		writeBool(st.Enabled)
+		writeBool(st.PlansOnly)
+		b.WriteString(strconv.Itoa(st.Queued))
+		b.WriteByte('|')
+		allCount, runningCount, reviewCount, finishedCount := swarmFilterCounts(st.Bees)
+		b.WriteString(strconv.Itoa(allCount))
+		b.WriteByte(':')
+		b.WriteString(strconv.Itoa(runningCount))
+		b.WriteByte(':')
+		b.WriteString(strconv.Itoa(reviewCount))
+		b.WriteByte(':')
+		b.WriteString(strconv.Itoa(finishedCount))
+		b.WriteByte('|')
+		if !reviewOpen {
+			writeField(swarmPopOutBeeID(st))
+		}
+	}
+	return b.String()
+}
+
+func swarmPanelBodyFingerprint(open bool, selectedID string, isInitialLoading bool, errMsg string, st SwarmState, reviewOpen bool, filter swarmPanelFilter) string {
+	if !open || selectedID == "" {
+		return ""
+	}
+	var b strings.Builder
+	writeField := func(v string) {
+		b.WriteString(strconv.Itoa(len(v)))
+		b.WriteByte(':')
+		b.WriteString(v)
+		b.WriteByte('|')
+	}
+	writeBool := func(v bool) {
+		if v {
+			b.WriteByte('1')
+		} else {
+			b.WriteByte('0')
+		}
+		b.WriteByte('|')
+	}
+	writeField(selectedID)
+	writeBool(isInitialLoading)
+	writeField(errMsg)
+	writeBool(st.Available)
+	writeBool(st.IsBee)
+	writeBool(reviewOpen)
+	if isInitialLoading || errMsg != "" || !st.Available {
+		return b.String()
+	}
+	if st.IsBee {
+		writeField(st.LeadThreadID)
+		return b.String()
+	}
+	if reviewOpen {
+		return b.String()
+	}
+
+	writeField(st.LeadThreadID)
+	b.WriteString(strconv.Itoa(st.Interrupted))
+	b.WriteByte('|')
+	b.WriteString(strconv.Itoa(int(filter)))
+	b.WriteByte('|')
+	writeBool(len(st.Bees) == 0)
+	if len(st.Bees) == 0 {
+		return b.String()
+	}
+
+	filtered := swarmFilterBees(st.Bees, filter)
+	b.WriteString(strconv.Itoa(len(filtered)))
+	b.WriteByte('|')
+	for _, h := range filtered {
+		b.WriteString(strconv.Itoa(h.Index))
+		b.WriteByte('|')
+		writeField(h.ThreadID)
+		writeField(h.Name)
+		writeField(h.Tier)
+		writeBool(h.ReadOnly)
+		writeField(MapSwarmBeeStatus(h))
+		writeField(h.Status)
+		writeField(h.Provider)
+		writeField(h.Model)
+		writeBool(h.DirectModel)
+		writeBool(h.ReadOnlyViolation)
+		if h.Credibility != nil && h.Credibility.Cited > 0 && !h.ReadOnlyViolation {
+			b.WriteString(strconv.Itoa(h.Credibility.Cited))
+			b.WriteByte(':')
+			b.WriteString(strconv.Itoa(h.Credibility.Verified))
+			b.WriteByte('|')
+			writeField(h.Credibility.Summary)
+		} else {
+			b.WriteString("0|")
+		}
+		writeField(h.ReviewState)
+		writeBool(h.PendingMerge)
+		writeBool(h.Merged)
+		writeBool(h.MergeDiscarded)
+		b.WriteString(strconv.Itoa(len(h.ConflictFiles)))
+		b.WriteByte('|')
+		for _, cf := range h.ConflictFiles {
+			writeField(cf)
+		}
+		writeField(h.MergeError)
+	}
+	return b.String()
+}
+
 // renderSwarmPanel 渲染 Swarm 浮动协作面板：不透明大圆角卡片，固定顶栏可拖拽，靠近左右边缘时吸附停靠。
-func renderSwarmPanel(c *ui.Context, s *chatState) {
+func renderSwarmPanel(s *chatState) {
+	if s != nil {
+		if c := ui.Current(); c != nil {
+			s.bindUIContext(c)
+		}
+	}
+	c := ui.Current()
 	if s == nil {
 		return
 	}
@@ -2034,206 +2355,259 @@ func renderSwarmPanel(c *ui.Context, s *chatState) {
 		return
 	}
 
-	swarmPanelMu.Lock()
-	open := hp.open
-	loading := hp.loading
-	loaded := hp.loaded
-	errMsg := hp.err
-	st := hp.state
-	reviewOpen := hp.reviewOpen
-	filter := hp.filter
-	discardOpen := hp.discardConfirmOpen
-	discardBeeID := hp.discardBeeID
-	swarmPanelMu.Unlock()
-
-	if !open {
-		return
-	}
-
-	s.mu.Lock()
-	selectedID := s.selectedThreadID
-	s.mu.Unlock()
-
-	if selectedID == "" {
-		return
-	}
-
-	if c.Shortcut(0, ui.KeyEscape) {
+	isOpen := func() bool {
+		_ = swarmStateSignal(s).Get()
 		swarmPanelMu.Lock()
-		hp.open = false
-		hp.reviewOpen = false
+		open := hp.open
 		swarmPanelMu.Unlock()
-		s.invalidate()
+		if !open {
+			return false
+		}
+		s.mu.Lock()
+		selectedID := s.selectedThreadID
+		s.mu.Unlock()
+		return selectedID != ""
+	}
+
+	sig := swarmStateSignal(s)
+	snapPanel := func() (open bool, selectedID string, loading, loaded bool, errMsg string, st SwarmState, reviewOpen bool, filter swarmPanelFilter, discardOpen bool, discardBeeID string) {
+		swarmPanelMu.Lock()
+		open = hp.open
+		loading = hp.loading
+		loaded = hp.loaded
+		errMsg = hp.err
+		st = hp.state
+		reviewOpen = hp.reviewOpen
+		filter = hp.filter
+		discardOpen = hp.discardConfirmOpen
+		discardBeeID = hp.discardBeeID
+		swarmPanelMu.Unlock()
+		s.mu.Lock()
+		selectedID = s.selectedThreadID
+		s.mu.Unlock()
 		return
 	}
 
-	winW, winH := c.Size()
-	availW := max(0, winW-2*swarmPanelMargin)
-	availH := max(0, winH-2*swarmPanelMargin)
-	targetW := float32(480)
-	targetH := float32(520)
-	if reviewOpen {
-		targetW = 680
-		targetH = 640
-	}
-	panelW := min(targetW, availW)
-	panelMaxH := min(targetH, availH)
-	isInitialLoading := loading && !loaded
+	winSize := c.Size()
+	ui.Show(isOpen, func() {
+		ui.Shortcut(0, ui.KeyEscape, func() {
+			swarmPanelMu.Lock()
+			hp.open = false
+			hp.reviewOpen = false
+			swarmPanelMu.Unlock()
+			invalidateSwarmState(s)
+		})
+		headerKey := ui.NewMemo(func() string {
+			_ = sig.Get()
+			open, selectedID, loading, loaded, errMsg, st, reviewOpen, filter, _, _ := snapPanel()
+			return swarmPanelHeaderFingerprint(open, selectedID, loading && !loaded, errMsg, st, reviewOpen, filter)
+		})
+		bodyKey := ui.NewMemo(func() string {
+			_ = sig.Get()
+			open, selectedID, loading, loaded, errMsg, st, reviewOpen, filter, _, _ := snapPanel()
+			return swarmPanelBodyFingerprint(open, selectedID, loading && !loaded, errMsg, st, reviewOpen, filter)
+		})
+		discardKey := ui.NewMemo(func() string {
+			_ = sig.Get()
+			open, selectedID, _, _, _, _, _, _, discardOpen, discardBeeID := snapPanel()
+			if !open || selectedID == "" || !discardOpen {
+				return ""
+			}
+			return "1|" + discardBeeID
+		})
 
-	ui.Overlay(c, func() {
-		card := ui.Column(c.Key("swarm-panel-root")).
-			Width(panelW).
-			MaxWidth(availW).
-			MaxHeight(panelMaxH).
-			Radius(swarmPanelRadius).
-			Background(ThemeSurface(c)).
-			BorderWidth(1).
-			BorderColor(ThemeBorder(c)).
-			Clip().
-			Children(func() {
-				// 1. 固定顶栏：所有状态分支统一共用固定顶栏与关闭按钮
-				renderSwarmPanelHeader(c, s, isInitialLoading, errMsg, st, reviewOpen)
+		type panelBox struct {
+			x, y, w, availW, maxH float32
+		}
+		cardMemo := ui.NewMemo(func() panelBox {
+			_ = sig.Get()
+			sz := winSize.Get()
+			winW, winH := sz.Width, sz.Height
+			availW := max(0, winW-2*swarmPanelMargin)
+			availH := max(0, winH-2*swarmPanelMargin)
+			swarmPanelMu.Lock()
+			reviewOpen := hp.reviewOpen
+			ox, oy := hp.offsetX, hp.offsetY
+			swarmPanelMu.Unlock()
+			targetW := float32(480)
+			targetH := float32(520)
+			if reviewOpen {
+				targetW = 680
+				targetH = 640
+			}
+			panelW := min(targetW, availW)
+			panelMaxH := min(targetH, availH)
+			baseX := winW - panelW - swarmPanelMargin
+			x, y := dockSwarmPanelPos(baseX+ox, swarmPanelAnchorY+oy, panelW, panelMaxH, winW, winH)
+			swarmPanelMu.Lock()
+			hp.offsetX, hp.offsetY = x-baseX, y-swarmPanelAnchorY
+			swarmPanelMu.Unlock()
+			return panelBox{x: x, y: y, w: panelW, availW: availW, maxH: panelMaxH}
+		})
 
-				// 2. 快捷操作与四态分段筛选条（常规视图下固定在滚动区上方）
-				if !isInitialLoading && errMsg == "" && st.Available && !st.IsBee && !reviewOpen {
-					renderSwarmPanelToolbar(c, s, hp, st, filter)
-				}
-
-				// 3. 独立内容滚动区
-				ui.Scroll(c.Key("swarm-panel-scroll")).
-					FillWidth().
-					MinHeight(0).
-					Shrink(1).
-					Padding(Space3, Space4).
-					Children(func() {
-						if isInitialLoading {
-							renderSkeletonRows(c, "swarm-skeleton", 3, uiFont(TypeBody)+2*Space3, Space2)
+		ui.Overlay(func() {
+			card := ui.Column().Key("swarm-panel-root").
+				BaseStyle(elevationShadowAttr(ElevDialog)).
+				Style(
+					style.Position(style.Absolute),
+					style.Left(func() float32 { return cardMemo.Get().x }),
+					style.Top(func() float32 { return cardMemo.Get().y }),
+					style.Width(func() float32 { return cardMemo.Get().w }),
+					style.MaxWidth(func() float32 { return cardMemo.Get().availW }),
+					style.MaxHeight(func() float32 { return cardMemo.Get().maxH }),
+					style.Radius(swarmPanelRadius),
+					style.Background(style.Palette.Surface),
+					style.BorderWidth(1),
+					style.BorderColor(style.Palette.Border),
+					style.Overflow(style.Clip),
+				).
+				Children(func() {
+					ui.DynamicOn(headerKey.Get, func(k string) {
+						if k == "" {
 							return
 						}
-
-						if errMsg != "" {
-							ui.Row(c.Key("swarm-error-row")).
-								FillWidth().
-								MinWidth(0).
-								Wrap().
-								Gap(Space3).
-								AlignItems(ui.Center).
-								Padding(Space2, Space3).
-								Radius(RadiusSM).
-								Background(ThemeDanger(c).Alpha(0.12)).
-								Children(func() {
-									ui.Text(c, errMsg).
-										FontSize(uiFont(TypeBody)).
-										TextColor(ThemeDanger(c)).
-										MinWidth(0).
-										Shrink(1)
-									retryLabel := locale.T("commonRetry")
-									Button(c, ButtonOpts{
-										Key:     "swarm-retry-btn",
-										Text:    retryLabel,
-										Label:   retryLabel,
-										Tooltip: locale.T("swmRetryReloadSwarmTip"),
-										Variant: ButtonGhost,
-										Size:    ControlXS,
-										OnClick: func() {
-											s.loadSwarm(selectedID)
-										},
-									})
-								})
+						open, selectedID, loading, loaded, errMsg, st, reviewOpen, filter, _, _ := snapPanel()
+						if !open || selectedID == "" {
 							return
 						}
+						isInitialLoading := loading && !loaded
+						// 1. 固定顶栏：所有状态分支统一共用固定顶栏与关闭按钮
+						renderSwarmPanelHeader(s, isInitialLoading, errMsg, st, reviewOpen)
 
-						if !st.Available {
-							ui.Row(c.Key("swarm-unavailable-row")).
-								FillWidth().
-								Padding(Space2, Space3).
-								Radius(RadiusSM).
-								Background(ThemeHover(c)).
-								Children(func() {
-									ui.Text(c, locale.T("swmUnavailableNoGit")).
-										FontSize(uiFont(TypeBody)).
-										TextColor(ThemeSecondaryText(c))
-								})
-							return
+						// 2. 快捷操作与四态分段筛选条（常规视图下固定在滚动区上方）
+						if !isInitialLoading && errMsg == "" && st.Available && !st.IsBee && !reviewOpen {
+							renderSwarmPanelToolbar(s, hp, st, filter)
 						}
-
-						if st.IsBee {
-							leadShort := st.LeadThreadID
-							if len(leadShort) > 8 {
-								leadShort = leadShort[:8]
-							}
-							desc := locale.T("swmIsBeeNotice")
-							if leadShort != "" {
-								desc = locale.T("swmIsBeeNoticeWithLead", "lead", leadShort)
-							}
-							ui.Row(c.Key("swarm-is-bee-row")).
-								FillWidth().
-								Padding(Space2, Space3).
-								Radius(RadiusSM).
-								Background(ThemeHover(c)).
-								Children(func() {
-									ui.Text(c, desc).
-										FontSize(uiFont(TypeBody)).
-										TextColor(ThemeSecondaryText(c)).
-										Wrap().
-										MinWidth(0)
-								})
-							return
-						}
-
-						if reviewOpen {
-							renderSwarmMergeReview(c, s, st)
-							return
-						}
-
-						renderSwarmNormal(c, s, st)
 					})
+
+					// 3. 独立内容滚动区留在不随轮询重建的外层作用域
+					ui.ScrollView().Key("swarm-panel-scroll").
+						Style(style.Width(style.Fill), style.MinHeight(0), style.Padding(Space3, Space4)).
+						Children(func() {
+							ui.DynamicOn(bodyKey.Get, func(k string) {
+								if k == "" {
+									return
+								}
+								open, selectedID, loading, loaded, errMsg, st, reviewOpen, _, _, _ := snapPanel()
+								if !open || selectedID == "" {
+									return
+								}
+								if swarmPanelBodyRenderHook != nil {
+									swarmPanelBodyRenderHook()
+								}
+								isInitialLoading := loading && !loaded
+								if isInitialLoading {
+									renderSkeletonRows("swarm-skeleton", 3, uiFontPeek(TypeBody)+2*Space3, Space2)
+									return
+								}
+
+								if errMsg != "" {
+									ui.Row().Key("swarm-error-row").
+										Style(style.Width(style.Fill), style.MinWidth(0), style.Wrap(true), style.Gap(Space3), style.Align(style.Center), style.Padding(Space2, Space3), style.Radius(RadiusSM), style.Background(style.Palette.Danger.Alpha(0.12))).
+										Children(func() {
+											ui.Text(errMsg).
+												Style(style.FontSize(uiFontBind(TypeBody)), style.TextColor(style.Palette.Danger), style.MinWidth(0))
+											retryLabel := locale.T("commonRetry")
+											Button(ButtonOpts{
+												Key:     "swarm-retry-btn",
+												Text:    retryLabel,
+												Label:   retryLabel,
+												Tooltip: locale.T("swmRetryReloadSwarmTip"),
+												Variant: ButtonGhost,
+												Size:    ControlXS,
+												OnClick: func() {
+													s.loadSwarm(selectedID)
+												},
+											})
+										})
+									return
+								}
+
+								if !st.Available {
+									ui.Row().Key("swarm-unavailable-row").
+										Style(style.Width(style.Fill), style.Padding(Space2, Space3), style.Radius(RadiusSM), style.Background(style.Palette.Text.Alpha(0.08))).
+										Children(func() {
+											ui.Text(locale.T("swmUnavailableNoGit")).
+												Style(style.FontSize(uiFontBind(TypeBody)), style.TextColor(style.Palette.TextMuted))
+										})
+									return
+								}
+
+								if st.IsBee {
+									leadShort := st.LeadThreadID
+									if len(leadShort) > 8 {
+										leadShort = leadShort[:8]
+									}
+									desc := locale.T("swmIsBeeNotice")
+									if leadShort != "" {
+										desc = locale.T("swmIsBeeNoticeWithLead", "lead", leadShort)
+									}
+									ui.Row().Key("swarm-is-bee-row").
+										Style(style.Width(style.Fill), style.Padding(Space2, Space3), style.Radius(RadiusSM), style.Background(style.Palette.Text.Alpha(0.08))).
+										Children(func() {
+											ui.Text(desc).
+												Style(style.FontSize(uiFontBind(TypeBody)), style.TextColor(style.Palette.TextMuted), style.MinWidth(0))
+										})
+									return
+								}
+
+								if reviewOpen {
+									renderSwarmMergeReview(s, st)
+									return
+								}
+
+								renderSwarmNormal(s, st)
+							})
+						})
+				})
+			_ = card
+		})
+
+		// 放弃合并的二次确认挂在根层、且在浮动面板之后渲染：嵌在面板卡片里会被裁剪，
+		// 后渲染的弹窗同时能优先拿到 Esc。
+		ui.DynamicOn(discardKey.Get, func(k string) {
+			if k == "" {
+				RenderConfirmDialog(ConfirmDialog{Key: modalDragSwarmDiscard})
+				return
+			}
+			_, _, _, _, _, _, _, _, discardOpen, discardBeeID := snapPanel()
+			if !discardOpen {
+				RenderConfirmDialog(ConfirmDialog{Key: modalDragSwarmDiscard})
+				return
+			}
+			discardOpenSig := ui.NewSignal(true)
+			RenderConfirmDialog(ConfirmDialog{
+				Key:          modalDragSwarmDiscard,
+				Open:         discardOpenSig,
+				Tone:         ConfirmDanger,
+				Title:        locale.T("swmDiscardChangesTitle"),
+				Body:         locale.T("swmDiscardChangesBody"),
+				ConfirmLabel: locale.T("swmDiscardChanges"),
+				CancelLabel:  locale.T("commonCancel"),
+				OnConfirm: func() {
+					discardOpenSig.Set(false)
+					swarmPanelMu.Lock()
+					hp.discardConfirmOpen = false
+					hp.discardBeeID = ""
+					swarmPanelMu.Unlock()
+					invalidateSwarmState(s)
+					s.discardSwarmMerge(discardBeeID)
+				},
+				OnCancel: func() {
+					discardOpenSig.Set(false)
+					swarmPanelMu.Lock()
+					hp.discardConfirmOpen = false
+					hp.discardBeeID = ""
+					swarmPanelMu.Unlock()
+					invalidateSwarmState(s)
+				},
 			})
-		// 面板阴影统一取 ElevDialog，不再写死一档 rgba 阴影。
-		card = applyElevation(c, card, ElevDialog)
-
-		// 位置：默认贴窗口右侧、会话头下方，叠加用户拖拽的偏移；先限制在容器内，再按左右边缘吸附停靠。
-		// 写回偏移后容器尺寸变化时只需重新 clamp，面板始终可见。
-		baseX := winW - panelW - swarmPanelMargin
-		swarmPanelMu.Lock()
-		ox, oy := hp.offsetX, hp.offsetY
-		swarmPanelMu.Unlock()
-		x, y := dockSwarmPanelPos(baseX+ox, swarmPanelAnchorY+oy, panelW, panelMaxH, winW, winH)
-		swarmPanelMu.Lock()
-		hp.offsetX, hp.offsetY = x-baseX, y-swarmPanelAnchorY
-		swarmPanelMu.Unlock()
-		card.Absolute().Left(x).Top(y)
-	})
-
-	// 放弃合并的二次确认挂在根层、且在浮动面板之后渲染：嵌在面板卡片里会被裁剪，
-	// 后渲染的弹窗同时能优先拿到 Esc。
-	RenderConfirmDialog(c, ConfirmDialog{
-		Key:          modalDragSwarmDiscard,
-		Open:         discardOpen,
-		Tone:         ConfirmDanger,
-		Title:        locale.T("swmDiscardChangesTitle"),
-		Body:         locale.T("swmDiscardChangesBody"),
-		ConfirmLabel: locale.T("swmDiscardChanges"),
-		CancelLabel:  locale.T("commonCancel"),
-		OnConfirm: func() {
-			swarmPanelMu.Lock()
-			hp.discardConfirmOpen = false
-			hp.discardBeeID = ""
-			swarmPanelMu.Unlock()
-			s.discardSwarmMerge(discardBeeID)
-		},
-		OnCancel: func() {
-			swarmPanelMu.Lock()
-			hp.discardConfirmOpen = false
-			hp.discardBeeID = ""
-			swarmPanelMu.Unlock()
-			s.invalidate()
-		},
+		})
 	})
 }
 
 // renderSwarmNormal 渲染 normal 状态下的 Swarm 成员列表内容区。
-func renderSwarmNormal(c *ui.Context, s *chatState, st SwarmState) {
+func renderSwarmNormal(s *chatState, st SwarmState) {
 	// 重启后被中断的子代理/排队条目：在 bee 列表上方给出一条续跑横幅；
 	// 子代理自己的会话视图由 renderSwarmPanel 提前返回，这里再兜一层 IsBee 判断。
 	if !st.IsBee {
@@ -2241,16 +2615,15 @@ func renderSwarmNormal(c *ui.Context, s *chatState, st SwarmState) {
 		if leadID == "" {
 			leadID = s.swarmTargetLeadID()
 		}
-		renderSwarmInterruptedBanner(c, s, leadID, st.Interrupted)
+		renderSwarmInterruptedBanner(s, leadID, st.Interrupted)
 	}
 
 	if len(st.Bees) == 0 {
-		ui.Row(c.Key("swarm-empty-bees")).
-			Padding(Space3, 0).
+		ui.Row().Key("swarm-empty-bees").
+			Style(style.Padding(Space3, 0)).
 			Children(func() {
-				ui.Text(c, locale.T("swmNoBees")).
-					FontSize(uiFont(TypeBody)).
-					TextColor(ThemeSecondaryText(c))
+				ui.Text(locale.T("swmNoBees")).
+					Style(style.FontSize(uiFontBind(TypeBody)), style.TextColor(style.Palette.TextMuted))
 			})
 		return
 	}
@@ -2264,23 +2637,20 @@ func renderSwarmNormal(c *ui.Context, s *chatState, st SwarmState) {
 
 	filtered := swarmFilterBees(st.Bees, filter)
 	if len(filtered) == 0 {
-		ui.Row(c.Key("swarm-filter-empty")).
-			FillWidth().
-			Padding(Space3, 0).
+		ui.Row().Key("swarm-filter-empty").
+			Style(style.Width(style.Fill), style.Padding(Space3, 0)).
 			Children(func() {
-				ui.Text(c, swarmFilterEmptyText(filter)).
-					FontSize(uiFont(TypeFootnote)).
-					TextColor(ThemeSecondaryText(c))
+				ui.Text(swarmFilterEmptyText(filter)).
+					Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.TextMuted))
 			})
 		return
 	}
 
-	ui.Column(c.Key("swarm-bees-list")).
-		FillWidth().
-		Gap(Space2).
+	ui.Column().Key("swarm-bees-list").
+		Style(style.Width(style.Fill), style.Gap(Space2)).
 		Children(func() {
 			for i, h := range filtered {
-				renderSwarmBeeRow(c, s, h, i)
+				renderSwarmBeeRow(s, h, i)
 			}
 		})
 }
@@ -2306,74 +2676,80 @@ func swarmTierName(s *chatState, tierID string) string {
 }
 
 // renderSwarmBeeRow 渲染单个可点击的 bee 卡片行。
-func renderSwarmBeeRow(c *ui.Context, s *chatState, h SwarmBee, idx int) {
+func renderSwarmBeeRow(s *chatState, h SwarmBee, idx int) {
+	if s != nil {
+		s.bindUIContext(ui.Current())
+	}
+	if swarmBeeRowRenderHook != nil {
+		swarmBeeRowRenderHook(h)
+	}
+	threadID := strings.TrimSpace(h.ThreadID)
+	latestBee := func() SwarmBee {
+		if s == nil || threadID == "" {
+			return h
+		}
+		_ = swarmStateSignal(s).Get()
+		view := swarmStateViewFor(s)
+		if view != nil {
+			for _, cur := range view.active {
+				if strings.TrimSpace(cur.ThreadID) == threadID {
+					return cur
+				}
+			}
+		}
+		return h
+	}
 	key := fmt.Sprintf("swarm-bee-%d-%s", h.Index, h.ThreadID)
 	rowLabel := fmt.Sprintf("#%d %s", h.Index, h.Name)
-	row := ui.Row(c.Key(key)).
-		FillWidth().
-		MinWidth(0).
-		Padding(Space3, Space3).
-		Gap(Space2).
-		AlignItems(ui.Start).
-		Radius(RadiusSM).
-		Background(ThemeSurface(c)).
-		BorderWidth(1).
-		BorderColor(ThemeBorder(c))
+	row := ui.Row().Key(key).
+		Style(
+			style.Width(style.Fill),
+			style.MinWidth(0),
+			style.Padding(Space3, Space3),
+			style.Gap(Space2),
+			style.Align(style.Start),
+			style.Radius(RadiusSM),
+			style.Background(style.Palette.Surface),
+			style.Hover(style.Background(style.Palette.Text.Alpha(0.08))),
+			style.BorderWidth(1),
+			style.BorderColor(style.Palette.Border),
+		)
 	row.Children(func() {
-		openBtn := ui.ButtonBase(c.Key(key + "-open")).
+		openBtn := ui.ButtonBase().Key(key+"-open").
 			Label(rowLabel).
-			Grow(1).
-			MinWidth(0)
-		focusRing(c, openBtn)
-		if openBtn.Hovered() {
-			row.Background(ThemeHover(c))
-		}
-		if openBtn.Clicked() {
+			Style(style.Grow(1), style.MinWidth(0))
+		focusRing(openBtn)
+		openBtn.OnClick(func() {
 			if h.PendingMerge || h.ReviewState == "rejected" {
 				s.openSwarmReview(h.ThreadID)
 			} else if h.ThreadID != "" {
 				leadID := s.swarmTargetLeadID()
 				openSwarmFloatForBee(leadID, h.ThreadID)
 				markSwarmFailedBeeSeen(s, leadID, h)
-				s.invalidate()
+				invalidateSwarmState(s)
 			}
-		}
+		})
 		openBtn.Children(func() {
-			ui.Column(c.Key(key + "-body")).
-				FillWidth().
-				Grow(1).
-				MinWidth(0).
-				Gap(Space1).
+			ui.Column().Key(key+"-body").
+				Style(style.Width(style.Fill), style.Grow(1), style.MinWidth(0), style.Gap(Space1)).
 				Children(func() {
-					ui.Row(c.Key(key + "-meta")).
-						FillWidth().
-						MinWidth(0).
-						Wrap().
-						AlignItems(ui.Center).
-						Gap(Space2).
+					ui.Row().Key(key+"-meta").
+						Style(style.Width(style.Fill), style.MinWidth(0), style.Wrap(true), style.Align(style.Center), style.Gap(Space2)).
 						Children(func() {
 							// #Index Name
 							title := fmt.Sprintf("#%d %s", h.Index, h.Name)
-							ui.Text(c, title).
-								FontSize(uiFont(TypeBody)).
-								FontWeight(600).
-								TextColor(ThemePrimaryText(c)).
-								SingleLine().
-								Ellipsis("…").
-								MinWidth(0).
-								Shrink(1)
+							ui.Text(title).
+								Style(style.FontSize(uiFontBind(TypeBody)), style.FontWeight(600), style.TextColor(style.Palette.Text), style.SingleLine(true), style.Ellipsis("…"), style.MinWidth(0))
 
 							if h.Tier != "" {
-								renderSwarmTierChip(c, "bee-tier-"+h.ThreadID, swarmTierName(s, h.Tier), h.Tier, h.ReadOnly)
+								renderSwarmTierChip("bee-tier-"+h.ThreadID, swarmTierName(s, h.Tier), h.Tier, h.ReadOnly)
 							}
 
 							// status label in status color
 							beeStatus := MapSwarmBeeStatus(h)
-							_, statusColor := swarmStatusTone(c, beeStatus)
-							ui.Text(c, swarmStatusLabel(beeStatus)).
-								FontSize(uiFont(TypeFootnote)).
-								FontWeight(500).
-								TextColor(statusColor)
+							_, statusColor := swarmStatusTone(beeStatus)
+							ui.Text(swarmStatusLabel(beeStatus)).
+								Style(style.FontSize(uiFontBind(TypeFootnote)), style.FontWeight(500), style.TextColor(statusColor))
 
 							// provider/model small (show short model name: last path segment of Model)
 							provModel := strings.TrimSpace(h.Provider)
@@ -2392,169 +2768,132 @@ func renderSwarmBeeRow(c *ui.Context, s *chatState, h SwarmBee, idx int) {
 								}
 							}
 							if provModel != "" {
-								ui.Text(c, provModel).
-									FontSize(uiFont(TypeCaption)).
-									TextColor(ThemeSecondaryText(c))
+								ui.Text(provModel).
+									Style(style.FontSize(uiFontBind(TypeCaption)), style.TextColor(style.Palette.TextMuted))
 							}
 
 							if h.DirectModel {
-								ui.Row(c.Key(key+"-direct-model-tag")).
-									BorderWidth(1).
-									BorderColor(ThemeAccent(c).Alpha(0.5)).
-									Radius(RadiusXS).
-									Padding(Space0, Space1).
+								ui.Row().Key(key+"-direct-model-tag").
+									Style(style.BorderWidth(1), style.BorderColor(style.Palette.Accent.Alpha(0.5)), style.Radius(RadiusXS), style.Padding(Space0, Space1)).
 									Tooltip(locale.T("swmDirectModelTip")).
 									Children(func() {
-										ui.Text(c, locale.T("swmDirectModelTag")).
-											FontSize(uiFont(TypeCaption)).
-											TextColor(ThemeAccent(c))
+										ui.Text(locale.T("swmDirectModelTag")).
+											Style(style.FontSize(uiFontBind(TypeCaption)), style.TextColor(style.Palette.Accent))
 									})
 							}
 
 							// tokens & toolCalls
-							usageText := locale.T("swmUsageTools", "tokens", formatTokenCount(int64(h.Tokens)), "tools", h.ToolCalls)
-							ui.Text(c, usageText).
-								FontSize(uiFont(TypeCaption)).
-								TextColor(ThemeSecondaryText(c))
+							ui.Text(func() string {
+								cur := latestBee()
+								return locale.T("swmUsageTools", "tokens", formatTokenCount(int64(cur.Tokens)), "tools", cur.ToolCalls)
+							}).
+								Style(style.FontSize(uiFontBind(TypeCaption)), style.TextColor(style.Palette.TextMuted))
 
 							// 越权写入 tag when ReadOnlyViolation
 							if h.ReadOnlyViolation {
-								ui.Row(c.Key(key+"-read-only-violation-tag")).
-									Padding(Space0, Space1).
-									Radius(RadiusXS).
-									Background(ThemeDanger(c).Alpha(0.15)).
+								ui.Row().Key(key+"-read-only-violation-tag").
+									Style(style.Padding(Space0, Space1), style.Radius(RadiusXS), style.Background(style.Palette.Danger.Alpha(0.15))).
 									Tooltip(locale.T("swmReadOnlyViolationTip")).
 									Children(func() {
-										ui.Text(c, locale.T("swmReadOnlyViolationTag")).
-											FontSize(uiFont(TypeCaption)).
-											FontWeight(600).
-											TextColor(ThemeDanger(c))
+										ui.Text(locale.T("swmReadOnlyViolationTag")).
+											Style(style.FontSize(uiFontBind(TypeCaption)), style.FontWeight(600), style.TextColor(style.Palette.Danger))
 									})
 							} else if h.Credibility != nil && h.Credibility.Cited > 0 {
-								badgeColor := ThemeSuccess(c)
+								badgeColor := style.Palette.Success
 								badgeIcon := IconCircleCheck()
 								if h.Credibility.Verified != h.Credibility.Cited ||
 									swarmCredibilityWarns(h.Credibility.Summary) {
-									badgeColor = ThemeWarning(c)
+									badgeColor = style.Palette.Warning
 									badgeIcon = IconOctagonAlert()
 								}
-								ui.Row(c.Key(key+"-credibility-badge")).
-									Padding(Space0, Space2).
-									Radius(RadiusXS).
-									Gap(Space1).
-									AlignItems(ui.Center).
-									Background(badgeColor.Alpha(0.15)).
+								ui.Row().Key(key+"-credibility-badge").
+									Style(style.Padding(Space0, Space2), style.Radius(RadiusXS), style.Gap(Space1), style.Align(style.Center), style.Background(badgeColor.Alpha(0.15))).
 									Tooltip(locale.T("swmCredibilityTooltip", "summary", swarmCredibilityText(h.Credibility.Summary))).
 									Children(func() {
-										ui.Icon(c, badgeIcon).
-											Size(10, 10).
-											TextColor(badgeColor)
-										ui.Text(c, fmt.Sprintf("%d/%d", h.Credibility.Verified, h.Credibility.Cited)).
-											FontSize(uiFont(TypeCaption)).
-											FontWeight(600).
-											TextColor(badgeColor)
+										ui.Icon(badgeIcon).
+											Style(style.Width(swarmCredibilityIconSize), style.Height(swarmCredibilityIconSize), style.TextColor(badgeColor))
+										ui.Textf("%d/%d", h.Credibility.Verified, h.Credibility.Cited).
+											Style(style.FontSize(uiFontBind(TypeCaption)), style.FontWeight(600), style.TextColor(badgeColor))
 									})
 							}
 
 							// 审查状态 tag：审查中、审查未通过或待审查
 							if h.ReviewState == "running" {
-								ui.Row(c.Key(key+"-review-running-tag")).
-									Padding(Space0, Space1).
-									Radius(RadiusXS).
-									Background(ThemeAccent(c).Alpha(0.15)).
+								ui.Row().Key(key+"-review-running-tag").
+									Style(style.Padding(Space0, Space1), style.Radius(RadiusXS), style.Background(style.Palette.Accent.Alpha(0.15))).
 									Children(func() {
-										ui.Text(c, locale.T("swmReviewRunning")).
-											FontSize(uiFont(TypeCaption)).
-											TextColor(ThemeAccent(c))
+										ui.Text(locale.T("swmReviewRunning")).
+											Style(style.FontSize(uiFontBind(TypeCaption)), style.TextColor(style.Palette.Accent))
 									})
 							} else if h.ReviewState == "rejected" {
-								ui.Row(c.Key(key+"-review-rejected-tag")).
-									Padding(Space0, Space1).
-									Radius(RadiusXS).
-									Background(ThemeDanger(c).Alpha(0.15)).
+								ui.Row().Key(key+"-review-rejected-tag").
+									Style(style.Padding(Space0, Space1), style.Radius(RadiusXS), style.Background(style.Palette.Danger.Alpha(0.15))).
 									Children(func() {
-										ui.Text(c, locale.T("swmReviewRejected")).
-											FontSize(uiFont(TypeCaption)).
-											TextColor(ThemeDanger(c))
+										ui.Text(locale.T("swmReviewRejected")).
+											Style(style.FontSize(uiFontBind(TypeCaption)), style.TextColor(style.Palette.Danger))
 									})
 							} else if h.PendingMerge {
-								ui.Row(c.Key(key+"-pending-merge-tag")).
-									Padding(Space0, Space1).
-									Radius(RadiusXS).
-									Background(ThemeAccent(c).Alpha(0.15)).
+								ui.Row().Key(key+"-pending-merge-tag").
+									Style(style.Padding(Space0, Space1), style.Radius(RadiusXS), style.Background(style.Palette.Accent.Alpha(0.15))).
 									Children(func() {
-										ui.Text(c, locale.T("swmStatusWaitingReview")).
-											FontSize(uiFont(TypeCaption)).
-											TextColor(ThemeAccent(c))
+										ui.Text(locale.T("swmStatusWaitingReview")).
+											Style(style.FontSize(uiFontBind(TypeCaption)), style.TextColor(style.Palette.Accent))
 									})
 							}
 
 							// 已合并 tag when Merged
 							if h.Merged {
-								ui.Row(c.Key(key+"-merged-tag")).
-									Padding(Space0, Space1).
-									Radius(RadiusXS).
-									Background(ThemeSuccess(c).Alpha(0.15)).
+								ui.Row().Key(key+"-merged-tag").
+									Style(style.Padding(Space0, Space1), style.Radius(RadiusXS), style.Background(style.Palette.Success.Alpha(0.15))).
 									Children(func() {
-										ui.Text(c, locale.T("swmReviewMerged")).
-											FontSize(uiFont(TypeCaption)).
-											TextColor(ThemeSuccess(c))
+										ui.Text(locale.T("swmReviewMerged")).
+											Style(style.FontSize(uiFontBind(TypeCaption)), style.TextColor(style.Palette.Success))
 									})
 							}
 
 							// 已放弃合并 tag when MergeDiscarded
 							if h.MergeDiscarded {
-								ui.Row(c.Key(key+"-discarded-tag")).
-									Padding(Space0, Space1).
-									Radius(RadiusXS).
-									Background(ThemeSecondaryText(c).Alpha(0.15)).
+								ui.Row().Key(key+"-discarded-tag").
+									Style(style.Padding(Space0, Space1), style.Radius(RadiusXS), style.Background(style.Palette.TextMuted.Alpha(0.15))).
 									Children(func() {
-										ui.Text(c, locale.T("swmMergeDiscarded")).
-											FontSize(uiFont(TypeCaption)).
-											TextColor(ThemeSecondaryText(c))
+										ui.Text(locale.T("swmMergeDiscarded")).
+											Style(style.FontSize(uiFontBind(TypeCaption)), style.TextColor(style.Palette.TextMuted))
 									})
 							}
 						})
 
 					// preview text in secondary color
-					preview := swarmBeePreview(h)
-					if preview != "" {
-						ui.Text(c, preview).
-							FontSize(uiFont(TypeFootnote)).
-							TextColor(ThemeSecondaryText(c)).
-							Wrap().
-							MinWidth(0)
-					}
+					ui.Show(func() bool {
+						return swarmBeePreview(latestBee()) != ""
+					}, func() {
+						ui.Text(func() string {
+							return swarmBeePreview(latestBee())
+						}).
+							Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.TextMuted), style.MinWidth(0))
+					})
 
 					// conflict files line in error color
 					if len(h.ConflictFiles) > 0 {
 						conflictText := locale.T("swmConflictFilesLine", "files", strings.Join(h.ConflictFiles, ", "))
-						ui.Text(c, conflictText).
-							FontSize(uiFont(TypeFootnote)).
-							TextColor(ThemeDanger(c)).
-							Wrap().
-							MinWidth(0)
+						ui.Text(conflictText).
+							Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.Danger), style.MinWidth(0))
 					}
 
 					// MergeError in error color
 					if h.MergeError != "" {
-						ui.Text(c, locale.T("swmMergeErrorLine", "err", h.MergeError)).
-							FontSize(uiFont(TypeFootnote)).
-							TextColor(ThemeDanger(c)).
-							Wrap().
-							MinWidth(0)
+						ui.Text(locale.T("swmMergeErrorLine", "err", h.MergeError)).
+							Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.Danger), style.MinWidth(0))
 					}
 				})
 		})
 
-		ui.Row(c.Key(key + "-actions")).
-			AlignItems(ui.Center).
-			Gap(Space1).
+		ui.Row().Key(key+"-actions").
+			Style(style.Align(style.Center), style.Gap(Space1)).
 			Children(func() {
 				// 审查 / 查看改动 / 停止 / 独立窗口 按钮
 				if h.PendingMerge || h.ReviewState == "rejected" {
 					reviewLabel := locale.T("swmReviewAction")
-					Button(c, ButtonOpts{
+					Button(ButtonOpts{
 						Key:     key + "-review-btn",
 						Text:    reviewLabel,
 						Label:   reviewLabel,
@@ -2567,7 +2906,7 @@ func renderSwarmBeeRow(c *ui.Context, s *chatState, h SwarmBee, idx int) {
 					})
 				} else if (h.Merged || len(h.ConflictFiles) > 0) && (h.Status == "completed" || h.Status == "failed") {
 					viewDiffLabel := locale.T("swmViewDiffAction")
-					Button(c, ButtonOpts{
+					Button(ButtonOpts{
 						Key:     key + "-view-diff-btn",
 						Text:    viewDiffLabel,
 						Label:   viewDiffLabel,
@@ -2582,21 +2921,22 @@ func renderSwarmBeeRow(c *ui.Context, s *chatState, h SwarmBee, idx int) {
 
 				if h.Status == "running" {
 					stopLabel := locale.T("swmStopAction")
-					Button(c, ButtonOpts{
+					stopBusy := func() bool { _ = swarmStateSignal(s).Get(); return s.swarmActionBusy("stop:" + h.ThreadID) }
+					Button(ButtonOpts{
 						Key:      key + "-stop-btn",
 						Text:     stopLabel,
 						Label:    stopLabel,
 						Tooltip:  locale.T("swmStopActionTip"),
 						Variant:  ButtonDanger,
 						Size:     ControlXS,
-						Disabled: s.swarmActionBusy("stop:" + h.ThreadID),
-						Loading:  s.swarmActionBusy("stop:" + h.ThreadID),
+						Disabled: stopBusy,
+						Loading:  stopBusy,
 						OnClick: func() {
 							s.stopSwarmBee(h.ThreadID)
 						},
 					})
 				} else if h.ThreadID != "" {
-					IconButton(c, IconButtonProps{
+					IconButton(IconButtonProps{
 						Key:     key + "-popout-btn",
 						Icon:    IconSquareArrowOutUpRight(),
 						Label:   locale.T("swmOpenBeeInNewWindowA11y", "name", h.Name),
@@ -3148,7 +3488,7 @@ func swarmReportCaptionParts(e swarmReportEntry, h *SwarmBee) (duration string, 
 
 // swarmAvatarColors 是名册头像按名字哈希取用的固定八色，依次为蓝、绿、紫、琥珀、珊瑚红、青、粉、靛蓝；
 // 取自 identityPalette 的人设色，与浮卡外发光、名字同一套色，同一名字颜色恒定。
-var swarmAvatarColors = []ui.Color{
+var swarmAvatarColors = []style.Color{
 	ThemeIdentity("aria"),
 	ThemeIdentity("cora"),
 	ThemeIdentity("dean"),
@@ -3160,7 +3500,7 @@ var swarmAvatarColors = []ui.Color{
 }
 
 // swarmAvatarColor 根据名字哈希返回一组固定的主题色，保证同一名字的颜色稳定。
-func swarmAvatarColor(name string) ui.Color {
+func swarmAvatarColor(name string) style.Color {
 	if len(swarmAvatarColors) == 0 {
 		return ThemeIdentity("aria")
 	}
@@ -3173,7 +3513,7 @@ func swarmAvatarColor(name string) ui.Color {
 
 // renderSwarmAvatarStack 渲染重叠头像组，每个 entry 一个直径约 22 的圆形，圆内显示名字首字符（按 rune 取）。
 // 最多显示 4 个，超出部分用一个 +N 圆表示；后续头像以负外边距重叠 4px。
-func renderSwarmAvatarStack(c *ui.Context, keyPrefix string, entries []swarmReportEntry) {
+func renderSwarmAvatarStack(keyPrefix string, entries []swarmReportEntry) {
 	const maxAvatars = 4
 	total := len(entries)
 	showCount := total
@@ -3185,9 +3525,8 @@ func renderSwarmAvatarStack(c *ui.Context, keyPrefix string, entries []swarmRepo
 		moreCount = total - maxAvatars
 	}
 
-	ui.Row(c.Key(keyPrefix + "-avatars")).
-		AlignItems(ui.Center).
-		Gap(0).
+	ui.Row().Key(keyPrefix + "-avatars").
+		Style(style.Align(style.Center)).
 		Children(func() {
 			for i := 0; i < showCount; i++ {
 				entry := entries[i]
@@ -3196,18 +3535,18 @@ func renderSwarmAvatarStack(c *ui.Context, keyPrefix string, entries []swarmRepo
 				if i > 0 {
 					margin = -4
 				}
-				Avatar(c, AvatarProps{
+				Avatar(AvatarProps{
 					Key: avatarKey, Name: entry.Name, Size: 22, FontSize: TypeCaption,
-					Foreground: ThemeOnAccent(c), Background: findSwarmPersona(entry.Name).Color, Border: ThemeSurface(c),
+					Foreground: style.Palette.AccentText, Background: findSwarmPersona(entry.Name).Color, Border: style.Palette.Surface,
 					Gradient: true,
-				}).Margin(0, 0, 0, margin)
+				}).Style(style.Margin(0, 0, 0, margin))
 			}
 			if hasMore {
 				moreKey := fmt.Sprintf("%s-avatar-more", keyPrefix)
-				Avatar(c, AvatarProps{
+				Avatar(AvatarProps{
 					Key: moreKey, Text: fmt.Sprintf("+%d", moreCount), Size: 22, FontSize: TypeCaption,
-					Foreground: ThemeSecondaryText(c), Background: ThemeSecondaryText(c).Alpha(0.18), Border: ThemeSurface(c),
-				}).Margin(0, 0, 0, -4)
+					Foreground: style.Palette.TextMuted, Background: style.Palette.TextMuted.Alpha(0.18), Border: style.Palette.Surface,
+				}).Style(style.Margin(0, 0, 0, -4))
 			}
 		})
 }
@@ -3222,56 +3561,75 @@ func shouldKeepSwarmReportOpen(opened, dismissed bool) bool {
 
 // renderSwarmReportCapsule 渲染汇报行中的一枚胶囊及其详情浮窗。
 // key 同时用作控件 key 后缀与 reportOpen/reportDismissed 的 map 键，
-// view 描述胶囊内容，body 使用浮窗自己的 Context 渲染浮窗里的内容。
-func renderSwarmReportCapsule(c *ui.Context, s *chatState, hp *swarmPanelState, key string, view swarmCapsuleView, body func(*ui.Context)) {
+// view 描述胶囊内容，body 在浮窗打开时渲染浮窗里的内容。
+func renderSwarmReportCapsule(s *chatState, hp *swarmPanelState, key string, view swarmCapsuleView, body func(closePopover func())) {
 	swarmPanelMu.Lock()
-	if hp != nil && hp.reportOpen == nil {
-		hp.reportOpen = make(map[string]bool)
-	}
-	if hp != nil && hp.reportDismissed == nil {
-		hp.reportDismissed = make(map[string]bool)
-	}
 	opened := false
-	dismissed := false
 	if hp != nil {
+		if hp.reportOpen == nil {
+			hp.reportOpen = make(map[string]bool)
+		}
+		if hp.reportDismissed == nil {
+			hp.reportDismissed = make(map[string]bool)
+		}
 		opened = hp.reportOpen[key]
-		dismissed = hp.reportDismissed[key]
 	}
 	swarmPanelMu.Unlock()
+
+	openSig := ui.NewSignal(opened)
+	if hp != nil {
+		ui.Watch(openSig.Get, func(on, _ bool) {
+			swarmPanelMu.Lock()
+			if hp.reportOpen == nil {
+				hp.reportOpen = make(map[string]bool)
+			}
+			hp.reportOpen[key] = on
+			swarmPanelMu.Unlock()
+			if on && s != nil {
+				s.ensureSwarm()
+			}
+		})
+	}
 
 	// 胶囊外观由 renderSwarmCapsuleButton 统一负责，与运行中的子线程胶囊完全一致。
-	open, wasDismissed := renderSwarmCapsuleButton(c, key, view, opened, dismissed, body)
-	if open && s != nil {
-		s.ensureSwarm(c)
-	}
-
-	swarmPanelMu.Lock()
-	if hp != nil {
-		hp.reportOpen[key] = open
-		// PopoverBase 在点外部或 Esc 时关闭浮窗；同一轮里按钮也可能收到 Clicked，
-		// 记录 dismissed 让这一步的 Clicked 不再把它重新打开。
-		hp.reportDismissed[key] = wasDismissed
-	}
-	swarmPanelMu.Unlock()
+	renderSwarmCapsuleButton(s, key, view, openSig, func() {
+		if hp != nil {
+			swarmPanelMu.Lock()
+			if hp.reportOpen != nil {
+				hp.reportOpen[key] = false
+			}
+			if hp.reportDismissed == nil {
+				hp.reportDismissed = make(map[string]bool)
+			}
+			hp.reportDismissed[key] = true
+			swarmPanelMu.Unlock()
+		}
+	}, func() {
+		if body != nil {
+			body(func() { openSig.Set(false) })
+		}
+	})
 }
 
 // swarmReportStatusColor 返回汇报条目状态点的颜色，与详情卡片里的状态色保持一致。
-func swarmReportStatusColor(c *ui.Context, status string) ui.Color {
+func swarmReportStatusColor(status string) style.Color {
 	switch status {
 	case "已完成":
-		return ThemeSuccess(c)
+		return style.Palette.Success
 	case "失败":
-		return ThemeDanger(c)
+		return style.Palette.Danger
 	case "已停止":
-		return ThemeWarning(c)
+		return style.Palette.Warning
 	default:
-		return ThemeSecondaryText(c)
+		return style.Palette.TextMuted
 	}
 }
 
-// swarmReportPillText 生成汇报胶囊的文字：已完成且带「## 结论」时返回结论首行，
-// 其余情况显示名字加结果后缀，名字为空时用“子代理”。
+// swarmReportPillText 生成汇报胶囊的文字：优先任务标题，无任务标题时退回名字加状态后缀。
 func swarmReportPillText(e swarmReportEntry) string {
+	if task := swarmBeeTaskTitle(e.Task); task != "" {
+		return task
+	}
 	name := strings.TrimSpace(e.Name)
 	if name == "" {
 		name = locale.T("swmBee")
@@ -3282,62 +3640,114 @@ func swarmReportPillText(e swarmReportEntry) string {
 	case "已停止":
 		return locale.T("swmReportPillStopped", "name", name)
 	default:
-		if headline := swarmReportHeadline(e.Summary); headline != "" {
-			return headline
-		}
 		return locale.T("swmReportPillCompleted", "name", name)
 	}
 }
 
+func swarmReportCapsuleStatusMark(status string) string {
+	switch status {
+	case "失败":
+		return swarmStatusErrored
+	case "已停止":
+		return "stopped"
+	case "运行中":
+		return ""
+	default:
+		return swarmStatusCompleted
+	}
+}
+
+func swarmReportCapsuleTooltip(e swarmReportEntry) string {
+	name := strings.TrimSpace(e.Name)
+	if name == "" {
+		name = locale.T("swmBee")
+	}
+	var statusLabel string
+	var isCompleted bool
+	switch e.Status {
+	case "失败":
+		statusLabel = locale.T("swmAutoRunStatusFailed")
+	case "已停止":
+		statusLabel = locale.T("swmStatusIdle")
+	case "运行中":
+		statusLabel = locale.T("swmFilterRunning")
+	default:
+		statusLabel = locale.T("swmAutoCompleted")
+		isCompleted = true
+	}
+	return buildSwarmCapsuleTooltip(e.Task, name, statusLabel, e.Summary, isCompleted)
+}
+
 // renderSwarmReportAvatar 渲染汇报里的单人头像：直径 size 的圆形，圆内是名字首字符。
-func renderSwarmReportAvatar(c *ui.Context, key, name string, size, fontSize float32) {
-	Avatar(c, AvatarProps{
+func renderSwarmReportAvatar(key, name string, size, fontSize float32) {
+	Avatar(AvatarProps{
 		Key: key, Name: name, Size: size, FontSize: fontSize,
-		Foreground: ThemeOnAccent(c), Background: findSwarmPersona(name).Color,
+		Foreground: ThemeOnAccent(), Background: findSwarmPersona(name).Color,
 		Gradient: true,
 	})
 }
 
 // renderSwarmReportCopyButton 渲染表头右侧的汇总复制按钮：只显示图标，复制后短暂换成对勾。
-func renderSwarmReportCopyButton(c *ui.Context, s *chatState, key, text string) {
+func renderSwarmReportCopyButton(s *chatState, key, text string) {
 	copyKey := key + "-copy"
-	copied := copyFeedbackActive(copyKey, time.Now())
+	copied, onCopy := swarmReportCopyFeedback(s, copyKey)
 	copyReport := locale.T("swmCopyReport")
-	CopyButton(c, CopyButtonProps{
+	CopyButton(CopyButtonProps{
 		Key: copyKey, Label: copyReport, Tooltip: copyReport, Mode: CopyIcon, Copied: copied,
-		Value: func() string { return text }, OnCopy: func() { markCopyFeedback(s, copyKey) },
+		Value: func() string { return text }, OnCopy: onCopy,
 	})
 }
 
-// renderSwarmReportCopyTextButton 渲染报告浮层底栏的文字复制按钮：显示「复制汇报」，复制后短暂变为对勾反馈。
-func renderSwarmReportCopyTextButton(c *ui.Context, s *chatState, key, text string) {
-	copyKey := key + "-copy"
-	copied := copyFeedbackActive(copyKey, time.Now())
-	icon := IconCopy()
-	copyReport := locale.T("swmCopyReport")
-	btnText := copyReport
-	if copied {
-		icon = IconCheck()
-		btnText = locale.T("commonCopied")
+func swarmReportCopyFeedback(s *chatState, key string) (copied func() bool, onCopy func()) {
+	c := ui.Current()
+	feedback := ui.NewSignal(false)
+	var cancel func()
+	stop := func() {
+		if cancel != nil {
+			cancel()
+		}
 	}
-	Button(c, ButtonOpts{
-		Key:     copyKey,
-		Icon:    icon,
-		Text:    btnText,
-		Label:   copyReport,
-		Tooltip: copyReport,
-		Variant: ButtonGhost,
-		Size:    ControlSM,
-		OnClick: func() {
-			c.WriteClipboard(text)
-			markCopyFeedback(s, copyKey)
-		},
+	ui.OnCleanup(stop)
+	return feedback.Get, func() {
+		markCopyFeedback(s, key)
+		stop()
+		feedback.Set(true)
+		cancel = c.After(copyFeedbackDuration, func() { feedback.Set(false) })
+	}
+}
+
+// renderSwarmReportCopyTextButton 渲染报告浮层底栏的文字复制按钮：显示「复制汇报」，复制后短暂变为对勾反馈。
+func renderSwarmReportCopyTextButton(s *chatState, key, text string) {
+	c := ui.Current()
+	copyKey := key + "-copy"
+	copied, onCopy := swarmReportCopyFeedback(s, copyKey)
+	copyReport := locale.T("swmCopyReport")
+	ui.Dynamic(func() {
+		icon := IconCopy()
+		btnText := copyReport
+		if copied() {
+			icon = IconCheck()
+			btnText = locale.T("commonCopied")
+		}
+		Button(ButtonOpts{
+			Key:     copyKey,
+			Icon:    icon,
+			Text:    btnText,
+			Label:   copyReport,
+			Tooltip: copyReport,
+			Variant: ButtonGhost,
+			Size:    ControlSM,
+			OnClick: func() {
+				c.WriteClipboard(text)
+				onCopy()
+			},
+		})
 	})
 }
 
 // renderSwarmReportRow 渲染时间线中的 Swarm 汇报行：相邻的汇报消息合并成一行，
 // 每个 bee 一枚胶囊，胶囊横向流式排列、放不下时自动换行；点开各自弹出详情卡片。
-func renderSwarmReportRow(c *ui.Context, s *chatState, msgs ...Message) ui.Element {
+func renderSwarmReportRow(s *chatState, msgs ...Message) ui.Element {
 	if len(msgs) == 0 {
 		return ui.Element{}
 	}
@@ -3355,9 +3765,9 @@ func renderSwarmReportRow(c *ui.Context, s *chatState, msgs ...Message) ui.Eleme
 			return ui.Element{}
 		}
 	}
-	return renderSwarmCapsuleFlow(c, "msg-swarm-report-"+msgs[0].ID, func() {
+	return renderSwarmCapsuleFlow("msg-swarm-report-"+msgs[0].ID, func() {
 		for _, m := range msgs {
-			renderSwarmReportMessageCapsules(c, s, hp, m)
+			renderSwarmReportMessageCapsules(s, hp, m)
 		}
 	})
 }
@@ -3413,7 +3823,7 @@ func swarmReportMessageMerged(hp *swarmPanelState, m Message) bool {
 
 // renderSwarmReportMessageCapsules 渲染一条汇报消息里的所有胶囊：每个 bee 一枚胶囊，
 // 解析不出条目时整条消息渲染成一枚兜底胶囊。
-func renderSwarmReportMessageCapsules(c *ui.Context, s *chatState, hp *swarmPanelState, m Message) {
+func renderSwarmReportMessageCapsules(s *chatState, hp *swarmPanelState, m Message) {
 	// 汇报正文不再每帧解析：按消息 ID + 长度缓存。
 	title, entries := parseSwarmReportCached(m.ID, m.Text)
 	if len(entries) == 0 {
@@ -3421,17 +3831,16 @@ func renderSwarmReportMessageCapsules(c *ui.Context, s *chatState, hp *swarmPane
 		if label == "" {
 			label = locale.T("swmBeeReportTitle")
 		}
-		renderSwarmReportCapsule(c, s, hp, m.ID, swarmCapsuleView{
+		renderSwarmReportCapsule(s, hp, m.ID, swarmCapsuleView{
 			Label:       locale.T("swmBeeReportDetailA11y"),
 			Name:        label,
 			Text:        label,
-			StatusColor: ThemeSecondaryText(c),
-		}, func(fc *ui.Context) {
-			ui.Column(fc.Key("swarm-report-fallback-"+m.ID)).
-				FillWidth().
-				Padding(Space4, Space5).
+			StatusColor: style.Palette.TextMuted,
+		}, func(_ func()) {
+			ui.Column().Key("swarm-report-fallback-"+m.ID).
+				Style(style.Width(style.Fill), style.Padding(Space4, Space5)).
 				Children(func() {
-					ui.Text(fc, swarmStripNoticePrefix(m.Text)).Selectable().TextColor(ThemePrimaryText(fc))
+					ui.Text(swarmStripNoticePrefix(m.Text)).Selectable().Style(style.TextColor(style.Palette.Text))
 				})
 		})
 		return
@@ -3451,28 +3860,30 @@ func renderSwarmReportMessageCapsules(c *ui.Context, s *chatState, hp *swarmPane
 				tier = bee.Tier
 			}
 		}
-		chipColor, chipName, chipReadOnly := resolveSwarmReportTier(c, s, tier)
-		renderSwarmReportCapsule(c, s, hp, key, swarmCapsuleView{
+		chipColor, chipName, chipReadOnly := resolveSwarmReportTier(s, tier)
+		renderSwarmReportCapsule(s, hp, key, swarmCapsuleView{
 			Label:        locale.T("swmBeeReportDetailA11y"),
+			Tooltip:      swarmReportCapsuleTooltip(entry),
 			Name:         entry.Name,
 			Text:         swarmReportPillText(entry),
-			StatusColor:  swarmReportStatusColor(c, entry.Status),
-			Tint:         swarmCapsuleTint(c, entry.Status),
+			StatusMark:   swarmReportCapsuleStatusMark(entry.Status),
+			StatusColor:  swarmReportStatusColor(entry.Status),
+			Tint:         swarmCapsuleTint(entry.Status),
 			TierName:     chipName,
 			TierColor:    chipColor,
 			TierReadOnly: chipReadOnly,
-		}, func(fc *ui.Context) {
-			renderSwarmReportEntryCard(fc, s, hp, m.ID, entryIdx, entry)
+		}, func(closePopover func()) {
+			renderSwarmReportEntryCardWithClose(s, hp, m.ID, entryIdx, entry, closePopover)
 		})
 	}
 }
 
 // resolveSwarmReportTier 解析汇报中记录的档位文本，返回对应的视觉颜色、展示名与只读标记。
 // 若匹配配置中（或默认内置）档位的 Name 或 ID，返回档位视觉强调色；否则返回次要文本色。
-func resolveSwarmReportTier(c *ui.Context, s *chatState, tierStr string) (chipColor ui.Color, displayName string, isReadOnly bool) {
+func resolveSwarmReportTier(s *chatState, tierStr string) (chipColor style.Color, displayName string, isReadOnly bool) {
 	trimmed := strings.TrimSpace(tierStr)
 	if trimmed == "" {
-		return ThemeSecondaryText(c), "", false
+		return style.Palette.TextMuted, "", false
 	}
 	var tiers []config.SwarmTier
 	if st := getChatSettings(s); st != nil && len(st.cfg.Orchestration.Tiers) > 0 {
@@ -3486,10 +3897,10 @@ func resolveSwarmReportTier(c *ui.Context, s *chatState, tierStr string) (chipCo
 			if disp == "" {
 				disp = t.ID
 			}
-			return swarmTierColor(c, t.ID), disp, t.ReadOnly
+			return swarmTierColor(t.ID), disp, t.ReadOnly
 		}
 	}
-	return ThemeSecondaryText(c), trimmed, false
+	return style.Palette.TextMuted, trimmed, false
 }
 
 // matchSwarmReportBee 为一条汇报条目找出归属的 bee，用作档位/模型/文件/ThreadID 的回退来源。
@@ -3600,12 +4011,13 @@ type swarmReportPopoverHeaderProps struct {
 	KeyPrefix    string
 	Name         string
 	Avatar       func()
-	TierColor    ui.Color
+	TierColor    style.Color
 	TierName     string
 	TierReadOnly bool
 	Status       string
-	StatusColor  ui.Color
+	StatusColor  style.Color
 	Duration     string
+	DurationFunc func() string
 	ToolCalls    int
 	FileCount    int
 	LinesAdded   int
@@ -3617,68 +4029,45 @@ type swarmReportPopoverHeaderProps struct {
 
 // renderSwarmReportPopoverHeader 渲染统一的报告浮层顶栏：全宽信息、不放操作按钮，
 // 统计项自动换行不截断，模型名超长时允许单独截断。
-func renderSwarmReportPopoverHeader(c *ui.Context, p swarmReportPopoverHeaderProps) {
-	ui.Column(c.Key(p.KeyPrefix+"-header")).
-		FillWidth().
-		Padding(Space4, Space5, Space3, Space5).
-		Gap(Space2).
+func renderSwarmReportPopoverHeader(p swarmReportPopoverHeaderProps) {
+	ui.Column().Key(p.KeyPrefix+"-header").
+		Style(style.Width(style.Fill), style.Padding(Space4, Space5, Space3, Space5), style.Gap(Space2)).
 		Children(func() {
-			ui.Row(c.Key(p.KeyPrefix + "-title")).
-				FillWidth().
-				AlignItems(ui.Center).
-				Gap(Space3).
-				MinWidth(0).
+			ui.Row().Key(p.KeyPrefix+"-title").
+				Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(Space3), style.MinWidth(0)).
 				Children(func() {
 					if p.Avatar != nil {
 						p.Avatar()
 					}
-					ui.Row(c.Key(p.KeyPrefix + "-identity")).
-						Grow(1).
-						MinWidth(0).
-						AlignItems(ui.Center).
-						Gap(Space2).
+					ui.Row().Key(p.KeyPrefix+"-identity").
+						Style(style.Grow(1), style.MinWidth(0), style.Align(style.Center), style.Gap(Space2)).
 						Children(func() {
-							ui.Text(c, p.Name).
-								FontSize(uiFont(TypeProse)).
-								FontWeight(600).
-								TextColor(ThemePrimaryText(c)).
-								SingleLine().
-								Ellipsis("…").
-								Shrink(1).
-								MinWidth(0)
+							ui.Text(p.Name).
+								Style(style.FontSize(uiFontBind(TypeProse)), style.FontWeight(600), style.TextColor(style.Palette.Text), style.SingleLine(true), style.Ellipsis("…"), style.MinWidth(0))
+
 							if p.TierName != "" {
-								ui.Box(c.Key(p.KeyPrefix + "-tier-wrap")).Shrink(0).Children(func() {
-									renderSwarmTierChipColored(c, p.KeyPrefix+"-tier-chip", p.TierName, p.TierColor, p.TierReadOnly)
+								ui.Box().Key(p.KeyPrefix + "-tier-wrap").Style(style.NoShrink(true)).Children(func() {
+									renderSwarmTierChipColored(p.KeyPrefix+"-tier-chip", p.TierName, p.TierColor, p.TierReadOnly)
 								})
 							}
 						})
 				})
 
-			if p.Status != "" || p.Duration != "" || p.ToolCalls > 0 || p.FileCount > 0 || p.LinesAdded+p.LinesDeleted > 0 {
-				ui.Row(c.Key(p.KeyPrefix+"-caption")).
-					FillWidth().
-					Padding(0, 0, 0, swarmReportPopoverHeaderIndent).
-					Wrap().
-					AlignItems(ui.Center).
-					Gap(0).
-					GapY(Space1).
+			if p.Status != "" || p.Duration != "" || p.DurationFunc != nil || p.ToolCalls > 0 || p.FileCount > 0 || p.LinesAdded+p.LinesDeleted > 0 {
+				ui.Row().Key(p.KeyPrefix+"-caption").
+					Style(style.Width(style.Fill), style.Padding(0, 0, 0, swarmReportPopoverHeaderIndent), style.Wrap(true), style.Align(style.Center), style.GapY(Space1)).
 					Children(func() {
-						captionText := func(text string, color ui.Color) {
-							ui.Text(c, text).
-								FontSize(uiFont(TypeFootnote)).
-								TextColor(color).
-								SingleLine().
-								Shrink(0)
+						captionText := func(text string, color style.Color) {
+							ui.Text(text).
+								Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(color), style.SingleLine(true), style.NoShrink(true))
 						}
 						hasPrev := false
 						renderSeg := func(segKey string, fn func()) {
-							ui.Row(c.Key(p.KeyPrefix + "-cap-" + segKey)).
-								AlignItems(ui.Center).
-								Gap(0).
-								Shrink(0).
+							ui.Row().Key(p.KeyPrefix+"-cap-"+segKey).
+								Style(style.Align(style.Center), style.NoShrink(true)).
 								Children(func() {
 									if hasPrev {
-										captionText(" · ", ThemeSecondaryText(c))
+										captionText(" · ", style.Palette.TextMuted)
 									}
 									fn()
 								})
@@ -3686,115 +4075,85 @@ func renderSwarmReportPopoverHeader(c *ui.Context, p swarmReportPopoverHeaderPro
 						}
 						if p.Status != "" {
 							renderSeg("status", func() {
-								ui.Text(c, p.Status).
-									FontSize(uiFont(TypeFootnote)).
-									FontWeight(500).
-									TextColor(p.StatusColor).
-									SingleLine().
-									Shrink(0)
+								ui.Text(p.Status).
+									Style(style.FontSize(uiFontBind(TypeFootnote)), style.FontWeight(500), style.TextColor(p.StatusColor), style.SingleLine(true), style.NoShrink(true))
 							})
 						}
-						if p.Duration != "" {
+						if p.DurationFunc != nil {
 							renderSeg("dur", func() {
-								captionText(p.Duration, ThemeSecondaryText(c))
+								ui.Text(p.DurationFunc).
+									Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.NoShrink(true))
+							})
+						} else if p.Duration != "" {
+							renderSeg("dur", func() {
+								captionText(p.Duration, style.Palette.TextMuted)
 							})
 						}
 						if p.ToolCalls > 0 {
 							renderSeg("tools", func() {
-								captionText(locale.T("swmReportToolCalls", "count", p.ToolCalls), ThemeSecondaryText(c))
+								captionText(locale.T("swmReportToolCalls", "count", p.ToolCalls), style.Palette.TextMuted)
 							})
 						}
 						if p.FileCount > 0 {
 							renderSeg("files", func() {
-								captionText(locale.T("swmReportFiles", "count", p.FileCount), ThemeSecondaryText(c))
+								captionText(locale.T("swmReportFiles", "count", p.FileCount), style.Palette.TextMuted)
 							})
 						}
 						if p.LinesAdded+p.LinesDeleted > 0 {
 							renderSeg("diff", func() {
-								captionText(fmt.Sprintf("+%d", p.LinesAdded), ThemeSuccess(c))
-								captionText(" ", ThemeSecondaryText(c))
-								captionText(fmt.Sprintf("−%d", p.LinesDeleted), ThemeDanger(c))
+								captionText(fmt.Sprintf("+%d", p.LinesAdded), style.Palette.Success)
+								captionText(" ", style.Palette.TextMuted)
+								captionText(fmt.Sprintf("−%d", p.LinesDeleted), style.Palette.Danger)
 							})
 						}
 					})
 			}
 
 			if p.Model != "" || p.DirectModel || p.Violation != "" {
-				ui.Row(c.Key(p.KeyPrefix+"-meta")).
-					FillWidth().
-					Padding(0, 0, 0, swarmReportPopoverHeaderIndent).
-					AlignItems(ui.Center).
-					Gap(Space2).
-					MinWidth(0).
+				ui.Row().Key(p.KeyPrefix+"-meta").
+					Style(style.Width(style.Fill), style.Padding(0, 0, 0, swarmReportPopoverHeaderIndent), style.Align(style.Center), style.Gap(Space2), style.MinWidth(0)).
 					Children(func() {
 						if p.Model != "" {
-							ui.Text(c, p.Model).
-								FontSize(uiFont(TypeCaption)).
-								TextColor(ThemeTertiaryText(c)).
-								SingleLine().
-								Ellipsis("…").
-								Shrink(1).
-								MinWidth(0)
+							ui.Text(p.Model).
+								Style(style.FontSize(uiFontBind(TypeCaption)), style.TextColor(ThemeTertiaryText), style.SingleLine(true), style.Ellipsis("…"), style.MinWidth(0))
 						}
 						if p.DirectModel {
-							ui.Row(c.Key(p.KeyPrefix+"-direct-model-tag")).
-								BorderWidth(1).
-								BorderColor(ThemeAccent(c).Alpha(0.5)).
-								Radius(RadiusXS).
-								Padding(Space0, Space1).
-								Shrink(0).
+							ui.Row().Key(p.KeyPrefix+"-direct-model-tag").
+								Style(style.BorderWidth(1), style.BorderColor(style.Palette.Accent.Alpha(0.5)), style.Radius(RadiusXS), style.Padding(Space0, Space1), style.NoShrink(true)).
 								Tooltip(locale.T("swmDirectModelTip")).
 								Children(func() {
-									ui.Text(c, locale.T("swmDirectModelTag")).
-										FontSize(uiFont(TypeCaption)).
-										TextColor(ThemeAccent(c)).
-										SingleLine().
-										Shrink(0)
+									ui.Text(locale.T("swmDirectModelTag")).
+										Style(style.FontSize(uiFontBind(TypeCaption)), style.TextColor(style.Palette.Accent), style.SingleLine(true), style.NoShrink(true))
 								})
 						}
 						if p.Violation != "" {
-							ui.Row(c.Key(p.KeyPrefix+"-violation-tag")).
-								Padding(Space0, Space1).
-								Radius(RadiusXS).
-								Background(ThemeDanger(c).Alpha(0.15)).
-								Shrink(0).
+							ui.Row().Key(p.KeyPrefix+"-violation-tag").
+								Style(style.Padding(Space0, Space1), style.Radius(RadiusXS), style.Background(style.Palette.Danger.Alpha(0.15)), style.NoShrink(true)).
 								Tooltip(p.Violation).
 								Children(func() {
-									ui.Text(c, locale.T("swmReadOnlyViolationTag")).
-										FontSize(uiFont(TypeCaption)).
-										FontWeight(600).
-										TextColor(ThemeDanger(c)).
-										SingleLine().
-										Shrink(0)
+									ui.Text(locale.T("swmReadOnlyViolationTag")).
+										Style(style.FontSize(uiFontBind(TypeCaption)), style.FontWeight(600), style.TextColor(style.Palette.Danger), style.SingleLine(true), style.NoShrink(true))
 								})
 						}
 					})
 			}
 		})
 
-	ui.Row(c.Key(p.KeyPrefix + "-divider")).
-		FillWidth().
-		Height(Hairline).
-		Background(ThemeBorder(c))
+	ui.Row().Key(p.KeyPrefix+"-divider").
+		Style(style.Width(style.Fill), style.Height(Hairline), style.Background(style.Palette.Border))
 }
 
 // renderSwarmReportTaskQuote 用浅色左边框引用条渲染任务描述（不带「任务目标: 」前缀）。
-func renderSwarmReportTaskQuote(c *ui.Context, key, task string) {
+func renderSwarmReportTaskQuote(key, task string) {
 	task = strings.TrimSpace(task)
 	if task == "" {
 		return
 	}
-	ui.Column(c.Key(key)).
-		FillWidth().
-		Padding(Space2, Space3).
-		Radius(RadiusMD).
-		Background(ThemeHover(c).Alpha(0.35)).
-		BorderWidth(0, 0, 0, 2).
-		BorderColor(ThemeBorder(c)).
+	ui.Column().Key(key).
+		Style(style.Width(style.Fill), style.Padding(Space2, Space3), style.Radius(RadiusMD), style.Background(style.Palette.Text.Alpha(0.08).Alpha(0.35)), style.BorderColor(style.Palette.Border), style.BorderWidth(0, 0, 0, 2)).
 		Children(func() {
-			ui.Text(c, task).
-				FontSize(uiFont(TypeFootnote)).
-				TextColor(ThemeSecondaryText(c))
+			ui.Text(task).
+				Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.TextMuted))
 		})
 }
 
@@ -3809,43 +4168,40 @@ func swarmReportPopoverScrollMaxHeight(winH float32) float32 {
 
 // renderSwarmReportPopoverLayout 渲染三层统一浮层结构：
 // (a) 顶栏与正文共用的滚动区；(b) Hairline 分隔线；(c) 固定在底部的操作栏。
-func renderSwarmReportPopoverLayout(c *ui.Context, keyPrefix, scrollKey string, renderTopAndBody, renderActions func()) {
-	native := flyoutHostWindow(c.Services()) != nil
-	ui.Column(c.Key(keyPrefix)).
-		FillWidth().
-		MaxHeightPercent(100).
-		Shrink(1).
+func renderSwarmReportPopoverLayout(keyPrefix, scrollKey string, renderTopAndBody, renderActions func()) {
+	c := ui.Current()
+	inFlyout := isAppFlyoutServices(c)
+	winSize := c.Size()
+	ui.Column().Key(keyPrefix).
+		Style(style.Width(style.Fill), style.MaxHeight(style.Percent(100))).
 		Children(func() {
-			scroll := ui.Scroll(c.Key(scrollKey)).
-				Label(scrollKey).
-				FillWidth().
-				Shrink(1).
-				MinHeight(0)
-			if !native {
-				_, winH := c.Size()
-				scroll = scroll.MaxHeight(swarmReportPopoverScrollMaxHeight(winH))
+			scrollAttrs := []style.Attr{style.Width(style.Fill), style.MinHeight(0)}
+			if !inFlyout {
+				scrollAttrs = append(scrollAttrs, style.MaxHeight(func() float32 {
+					return swarmReportPopoverScrollMaxHeight(winSize.Get().Height)
+				}))
 			}
+			scroll := ui.ScrollView().Key(scrollKey).
+				Label(scrollKey).
+				Style(scrollAttrs...)
 			scroll.Children(renderTopAndBody)
 
 			if renderActions != nil {
-				ui.Box(c.Key(keyPrefix + "-footer-divider")).
-					FillWidth().
-					Height(Hairline).
-					Shrink(0).
-					Background(ThemeBorder(c))
-				ui.Row(c.Key(keyPrefix+"-actions")).
-					FillWidth().
-					Shrink(0).
-					Padding(Space2, Space4).
-					Gap(Space2).
-					AlignItems(ui.Center).
+				ui.Box().Key(keyPrefix+"-footer-divider").
+					Style(style.Width(style.Fill), style.Height(Hairline), style.NoShrink(true), style.Background(style.Palette.Border))
+				ui.Row().Key(keyPrefix+"-actions").
+					Style(style.Width(style.Fill), style.NoShrink(true), style.Padding(Space2, Space4), style.Gap(Space2), style.Align(style.Center)).
 					Children(renderActions)
 			}
 		})
 }
 
 // renderSwarmReportEntryCard 渲染单个 bee 的汇报详情。
-func renderSwarmReportEntryCard(c *ui.Context, s *chatState, hp *swarmPanelState, msgID string, idx int, e swarmReportEntry) {
+func renderSwarmReportEntryCard(s *chatState, hp *swarmPanelState, msgID string, idx int, e swarmReportEntry) {
+	renderSwarmReportEntryCardWithClose(s, hp, msgID, idx, e, nil)
+}
+
+func renderSwarmReportEntryCardWithClose(s *chatState, hp *swarmPanelState, msgID string, idx int, e swarmReportEntry, onClose func()) {
 	cardKey := fmt.Sprintf("swarm-report-card-%s-%d", msgID, idx)
 
 	matchedBee := matchSwarmReportBee(s, hp, e)
@@ -3890,22 +4246,22 @@ func renderSwarmReportEntryCard(c *ui.Context, s *chatState, hp *swarmPanelState
 		violation = locale.T("swmReadOnlyViolationTip")
 	}
 
-	statusColor := ThemeSecondaryText(c)
+	statusColor := style.Palette.TextMuted
 	switch e.Status {
 	case "失败":
-		statusColor = ThemeDanger(c)
+		statusColor = style.Palette.Danger
 	case "已停止":
-		statusColor = ThemeWarning(c)
+		statusColor = style.Palette.Warning
 	case "已完成":
-		statusColor = ThemeSuccess(c)
+		statusColor = style.Palette.Success
 	}
 	duration, toolCount, fileCount, linesAdded, linesDeleted := swarmReportCaptionParts(e, matchedBee)
 
-	var chipColor ui.Color
+	var chipColor style.Color
 	var chipName string
 	var isReadOnly bool
 	if tier != "" {
-		chipColor, chipName, isReadOnly = resolveSwarmReportTier(c, s, tier)
+		chipColor, chipName, isReadOnly = resolveSwarmReportTier(s, tier)
 	}
 
 	summary := swarmReportDisplaySummary(s, e)
@@ -3914,9 +4270,10 @@ func renderSwarmReportEntryCard(c *ui.Context, s *chatState, hp *swarmPanelState
 	var renderActions func()
 	if beeThreadID != "" || hasSummary {
 		reportKey := fmt.Sprintf("%s#%d", msgID, idx)
-		popoverKey := "swarm-capsule-popover-" + reportKey
-		host := c.Services()
 		closeReportPopover := func() {
+			if onClose != nil {
+				onClose()
+			}
 			if hp != nil {
 				swarmPanelMu.Lock()
 				if hp.reportOpen != nil {
@@ -3924,15 +4281,14 @@ func renderSwarmReportEntryCard(c *ui.Context, s *chatState, hp *swarmPanelState
 				}
 				swarmPanelMu.Unlock()
 			}
-			closeAppFlyoutPopover(host, popoverKey)
-			if host != (ui.Services{}) {
-				host.Invalidate()
+			if s != nil {
+				invalidateSwarmState(s)
 			}
 		}
 		renderActions = func() {
 			if beeThreadID != "" {
 				openFloatLabel := locale.T("swmOpenFloat")
-				Button(c, ButtonOpts{
+				Button(ButtonOpts{
 					Key:     cardKey + "-open-float-btn",
 					Icon:    IconPanelLeft(),
 					Text:    openFloatLabel,
@@ -3945,12 +4301,12 @@ func renderSwarmReportEntryCard(c *ui.Context, s *chatState, hp *swarmPanelState
 						undismissSwarmFloatPanel(leadID)
 						openSwarmFloatForBee(leadID, beeThreadID)
 						if s != nil {
-							s.invalidate()
+							invalidateSwarmState(s)
 						}
 					},
 				})
 				viewChatLabel := locale.T("swmViewChat")
-				Button(c, ButtonOpts{
+				Button(ButtonOpts{
 					Key:     cardKey + "-open-thread-btn",
 					Icon:    IconExternalLink(),
 					Text:    viewChatLabel,
@@ -3967,18 +4323,18 @@ func renderSwarmReportEntryCard(c *ui.Context, s *chatState, hp *swarmPanelState
 				})
 			}
 			if hasSummary {
-				ui.Box(c.Key(cardKey + "-actions-spacer")).Grow(1)
-				renderSwarmReportCopyTextButton(c, s, cardKey, summary)
+				ui.Box().Key(cardKey + "-actions-spacer").Style(style.Grow(1))
+				renderSwarmReportCopyTextButton(s, cardKey, summary)
 			}
 		}
 	}
 
-	renderSwarmReportPopoverLayout(c, cardKey, cardKey+"-body-scroll", func() {
-		renderSwarmReportPopoverHeader(c, swarmReportPopoverHeaderProps{
+	renderSwarmReportPopoverLayout(cardKey, cardKey+"-body-scroll", func() {
+		renderSwarmReportPopoverHeader(swarmReportPopoverHeaderProps{
 			KeyPrefix: cardKey,
 			Name:      e.Name,
 			Avatar: func() {
-				renderSwarmReportAvatar(c, cardKey+"-avatar", e.Name, swarmReportPopoverAvatarSize, 13)
+				renderSwarmReportAvatar(cardKey+"-avatar", e.Name, swarmReportPopoverAvatarSize, 13)
 			},
 			TierColor:    chipColor,
 			TierName:     chipName,
@@ -3995,65 +4351,55 @@ func renderSwarmReportEntryCard(c *ui.Context, s *chatState, hp *swarmPanelState
 			Violation:    violation,
 		})
 
-		ui.Column(c.Key(cardKey+"-body")).
-			FillWidth().
-			Padding(Space4, Space5, Space5, Space5).
-			Gap(Space3).
+		ui.Column().Key(cardKey+"-body").
+			Style(style.Width(style.Fill), style.Padding(Space4, Space5, Space5, Space5), style.Gap(Space3)).
 			Children(func() {
-				renderSwarmReportTaskQuote(c, cardKey+"-task", e.Task)
+				renderSwarmReportTaskQuote(cardKey+"-task", e.Task)
 
 				// 可信度（没有“不可核实 / 未读却引用”时用成功色，否则警告色）
 				if e.Credibility != "" {
-					credColor := ThemeSuccess(c)
+					credColor := style.Palette.Success
 					if swarmCredibilityWarns(e.Credibility) {
-						credColor = ThemeWarning(c)
+						credColor = style.Palette.Warning
 					}
 					credText := swarmCredibilityText(e.Credibility)
 					if !hasAnyPrefix(credText, "可信度", "Credibility") {
 						credText = locale.T("swmCredibilityLine", "summary", credText)
 					}
-					ui.Text(c, credText).
-						FontSize(uiFont(TypeCaption)).
-						TextColor(credColor)
+					ui.Text(credText).
+						Style(style.FontSize(uiFontBind(TypeCaption)), style.TextColor(credColor))
 				}
 
 				// 合并结果
 				if e.MergeResult != "" {
-					ui.Text(c, locale.T("swmMergeResultLine", "result", swarmMergeResultText(e.MergeResult))).
-						FontSize(uiFont(TypeFootnote)).
-						TextColor(ThemeSecondaryText(c))
+					ui.Text(locale.T("swmMergeResultLine", "result", swarmMergeResultText(e.MergeResult))).
+						Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.TextMuted))
 				}
 
 				// 改动文件与冲突文件
 				if matchedBee != nil {
 					if len(matchedBee.ChangedFiles) > 0 {
-						ui.Column(c.Key(cardKey + "-changed-files")).
-							Gap(Space1).
+						ui.Column().Key(cardKey + "-changed-files").
+							Style(style.Gap(Space1)).
 							Children(func() {
-								ui.Text(c, locale.T("swmChangedFilesHeader", "count", len(matchedBee.ChangedFiles))).
-									FontSize(uiFont(TypeCaption)).
-									FontWeight(600).
-									TextColor(ThemeSecondaryText(c))
+								ui.Text(locale.T("swmChangedFilesHeader", "count", len(matchedBee.ChangedFiles))).
+									Style(style.FontSize(uiFontBind(TypeCaption)), style.FontWeight(600), style.TextColor(style.Palette.TextMuted))
 								for _, f := range matchedBee.ChangedFiles {
-									ui.Text(c, f).
-										FontSize(uiFont(TypeCaption)).
-										TextColor(ThemeSecondaryText(c))
+									ui.Text(f).
+										Style(style.FontSize(uiFontBind(TypeCaption)), style.TextColor(style.Palette.TextMuted))
 								}
 							})
 					}
 
 					if len(matchedBee.ConflictFiles) > 0 {
-						ui.Column(c.Key(cardKey + "-conflict-files")).
-							Gap(Space1).
+						ui.Column().Key(cardKey + "-conflict-files").
+							Style(style.Gap(Space1)).
 							Children(func() {
-								ui.Text(c, locale.T("swmConflictFilesHeader", "count", len(matchedBee.ConflictFiles))).
-									FontSize(uiFont(TypeCaption)).
-									FontWeight(600).
-									TextColor(ThemeDanger(c))
+								ui.Text(locale.T("swmConflictFilesHeader", "count", len(matchedBee.ConflictFiles))).
+									Style(style.FontSize(uiFontBind(TypeCaption)), style.FontWeight(600), style.TextColor(style.Palette.Danger))
 								for _, f := range matchedBee.ConflictFiles {
-									ui.Text(c, f).
-										FontSize(uiFont(TypeCaption)).
-										TextColor(ThemeDanger(c))
+									ui.Text(f).
+										Style(style.FontSize(uiFontBind(TypeCaption)), style.TextColor(style.Palette.Danger))
 								}
 							})
 					}
@@ -4061,26 +4407,26 @@ func renderSwarmReportEntryCard(c *ui.Context, s *chatState, hp *swarmPanelState
 
 				// 汇报总结全文沿用聊天区的 Markdown 样式；消息里被截断的总结从存档读全文。
 				if hasSummary {
-					ui.Column(c.Key(cardKey + "-summary")).
-						FillWidth().
-						Gap(Space2).
+					ui.Column().Key(cardKey+"-summary").
+						Style(style.Width(style.Fill), style.Gap(Space2)).
 						Selectable().
 						Children(func() {
-							renderSwarmReportSplitMarkdown(c, cardKey, summary, func(text string) {
+							renderSwarmReportSplitMarkdown(cardKey, summary, func(text string) {
 								if s != nil {
-									markdown.View(c, text, &s.mdStaticOpts)
+									themedMarkdownBlock(func() {
+										ensureChatMarkdown(s)
+										markdown.View(text, &s.mdStaticOpts)
+									})
 								} else {
-									ui.Text(c, text).
+									ui.Text(text).
 										Selectable().
-										FontSize(uiFont(TypeFootnote)).
-										TextColor(ThemePrimaryText(c))
+										Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.Text))
 								}
 							})
 						})
 				} else {
-					ui.Text(c, locale.T("swmNoReportYet")).
-						FontSize(uiFont(TypeFootnote)).
-						TextColor(ThemeSecondaryText(c))
+					ui.Text(locale.T("swmNoReportYet")).
+						Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.TextMuted))
 				}
 			})
 	}, renderActions)

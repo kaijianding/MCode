@@ -142,13 +142,13 @@ func TestUnknownCommandDetailKeepsFirstOutputLine(t *testing.T) {
 	}
 	s := newChatState(NewFakeClient())
 	s.expandedTool["tool-output-fold-"+m.ID] = true
-	tt := ui.NewTester(func(c *ui.Context) {
-		renderToolDetail(c, s, m)
+	tt := ui.NewTester(func() {
+		renderToolDetail(s, m)
 	}, 900, 500)
 	for i := 0; i < 2; i++ {
 		tt.Frame()
 	}
-	if !tt.HasText("LINE-01") {
+	if !hasText(tt, "LINE-01") {
 		t.Fatalf("unknown-status command detail should preserve the first output line: %v", tt.Texts())
 	}
 }
@@ -169,24 +169,24 @@ func TestCommandActivityHistoryAndRSS(t *testing.T) {
 
 func TestCommandActivityBackgroundCandidate(t *testing.T) {
 	m := backgroundTasksTestBackground("bg-candidate")
+	now := time.Unix(1000, 0)
+	m.CreatedAt = now.Add(-90 * time.Second).Format(time.RFC3339)
 	client := NewFakeClient()
 	client.SetRunningCommandActivity("t1", map[string][]CommandProc{m.ID: {{PID: 1, Command: "go build", RSS: 42}}})
 	s := newChatState(client)
 	s.messages = []Message{m}
 	s.selectedThreadID = "t1"
-	tt := ui.NewTester(func(c *ui.Context) { requestCommandActivity(c, s, "t1", c.Now()) }, 400, 200)
-	tt.Frame()
-	deadline := time.Now().Add(time.Second)
-	for time.Now().Before(deadline) {
-		if st := commandActivitySnapshot(s, m.ID); st.sampleCount > 0 {
-			if st.rss != 42 {
-				t.Fatalf("RSS = %d", st.rss)
-			}
-			return
-		}
-		time.Sleep(time.Millisecond)
+	t.Cleanup(s.close)
+	tt := ui.NewTesterWith(func() {
+		c := ui.Current()
+		s.bindUIContext(c)
+		requestCommandActivity(s, "t1", c.Now())
+	}, 400, 200, ui.TesterOptions{Now: now})
+	waitFor(t, tt, func() bool { return commandActivitySnapshot(s, m.ID).sampleCount > 0 })
+	st := commandActivitySnapshot(s, m.ID)
+	if st.rss != 42 || st.previousAt.Before(now) || st.previousAt.After(now.Add(time.Minute)) {
+		t.Fatalf("RSS = %d，采样时刻 = %v，窗口起始时刻 = %v", st.rss, st.previousAt, now)
 	}
-	t.Fatal("后台命令未采样")
 }
 
 func TestRunningCommandCardUsesActivityLayout(t *testing.T) {
@@ -199,8 +199,8 @@ func TestRunningCommandCardUsesActivityLayout(t *testing.T) {
 	}
 	s := newChatState(NewFakeClient())
 	s.expandedTool[m.ID] = true
-	tt := ui.NewTester(func(c *ui.Context) {
-		renderSingleToolItem(c, s, m)
+	tt := ui.NewTester(func() {
+		renderSingleToolItem(s, m)
 	}, 900, 500)
 	for i := 0; i < 3; i++ {
 		tt.Frame()
@@ -209,23 +209,23 @@ func TestRunningCommandCardUsesActivityLayout(t *testing.T) {
 	if _, ok := tt.Find("终止此命令"); !ok {
 		t.Fatal("running card should have a stop button")
 	}
-	if tt.HasText(`Bash {"command":"go build ./... && go test ./..."}`) {
+	if hasText(tt, `Bash {"command":"go build ./... && go test ./..."}`) {
 		t.Fatalf("running card should hide the input header: %v", tt.Texts())
 	}
-	if !tt.HasText("go build ./...") || !tt.HasText("go test ./...") || !tt.HasText("compiler output") {
+	if !hasText(tt, "go build ./...") || !hasText(tt, "go test ./...") || !hasText(tt, "compiler output") {
 		t.Fatalf("running card should show steps and output: %v", tt.Texts())
 	}
 
 	done := m
 	done.ToolStatus = "completed"
 	done.ToolCompletedAt = time.Now().Format(time.RFC3339Nano)
-	tt = ui.NewTester(func(c *ui.Context) {
-		renderToolDetail(c, s, done)
+	tt = ui.NewTester(func() {
+		renderToolDetail(s, done)
 	}, 900, 500)
 	for i := 0; i < 2; i++ {
 		tt.Frame()
 	}
-	if !tt.HasText(`Bash {"command":"go build ./... && go test ./..."}`) {
+	if !hasText(tt, `Bash {"command":"go build ./... && go test ./..."}`) {
 		t.Fatalf("completed detail should preserve the original output: %v", tt.Texts())
 	}
 }
@@ -249,8 +249,8 @@ func TestRunningCommandCopyButton(t *testing.T) {
 			}
 			s := newChatState(NewFakeClient())
 			s.expandedTool[m.ID] = true
-			tt := ui.NewTester(func(c *ui.Context) {
-				renderSingleToolItem(c, s, m)
+			tt := ui.NewTester(func() {
+				renderSingleToolItem(s, m)
 			}, 900, 500)
 			for i := 0; i < 3; i++ {
 				tt.Frame()
@@ -282,8 +282,8 @@ func TestRunningCommandStepsCollapse(t *testing.T) {
 	}
 	s := newChatState(NewFakeClient())
 	s.expandedTool[mLong.ID] = true
-	tt := ui.NewTester(func(c *ui.Context) {
-		renderSingleToolItem(c, s, mLong)
+	tt := ui.NewTester(func() {
+		renderSingleToolItem(s, mLong)
 	}, 900, 500)
 	for i := 0; i < 3; i++ {
 		tt.Frame()
@@ -304,6 +304,12 @@ func TestRunningCommandStepsCollapse(t *testing.T) {
 	if !expanded {
 		t.Fatal("点击展开后 s.expandedCommandSteps[m.ID] 应为 true")
 	}
+	if err := tt.Click("收起命令"); err != nil {
+		t.Fatalf("点击「收起命令」失败: %v", err)
+	}
+	if _, ok := tt.Find("展开命令"); !ok {
+		t.Fatal("收起后应恢复「展开命令」按钮")
+	}
 
 	mShort := Message{
 		ID: "collapse-short", Role: "tool", ToolName: "Bash", ToolStatus: "running",
@@ -313,8 +319,8 @@ func TestRunningCommandStepsCollapse(t *testing.T) {
 	}
 	sShort := newChatState(NewFakeClient())
 	sShort.expandedTool[mShort.ID] = true
-	ttShort := ui.NewTester(func(c *ui.Context) {
-		renderSingleToolItem(c, sShort, mShort)
+	ttShort := ui.NewTester(func() {
+		renderSingleToolItem(sShort, mShort)
 	}, 900, 500)
 	for i := 0; i < 3; i++ {
 		ttShort.Frame()

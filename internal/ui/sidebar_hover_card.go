@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/locale"
 )
@@ -37,20 +38,21 @@ const (
 )
 
 // sidebarHoverState 记录当前悬停的会话行与进入/离开时刻。
-// win 用来把状态绑定到某个窗口：ui.Services 是窗口级持久值，换窗口时整份状态清零。
+// win 用来把状态绑定到某个窗口：*ui.Context 是窗口级持久上下文，换窗口时整份状态清零。
 type sidebarHoverState struct {
 	mu        sync.Mutex
-	win       ui.Services
+	win       *ui.Context
 	threadID  string
 	projectID string
 	enteredAt time.Time
 	leftAt    time.Time
+	cardOpen  bool
 }
 
 var sidebarHover sidebarHoverState
 
 type sidebarMarqueeKey struct {
-	win ui.Services
+	win *ui.Context
 	key string
 }
 
@@ -60,18 +62,19 @@ var (
 )
 
 // resetSidebarHoverStateLocked 清空状态，调用方需持有 mu。
-func (st *sidebarHoverState) resetLocked(win ui.Services) {
+func (st *sidebarHoverState) resetLocked(win *ui.Context) {
 	st.win = win
 	st.threadID = ""
 	st.projectID = ""
 	st.enteredAt = time.Time{}
 	st.leftAt = time.Time{}
+	st.cardOpen = false
 }
 
 // resetSidebarHoverCardForTest 清空悬停卡和跑马灯的包级状态，避免测试之间串味。
 func resetSidebarHoverCardForTest() {
 	sidebarHover.mu.Lock()
-	sidebarHover.resetLocked(ui.Services{})
+	sidebarHover.resetLocked(nil)
 	sidebarHover.mu.Unlock()
 	sidebarMarqueeMu.Lock()
 	clear(sidebarMarqueeStart)
@@ -80,16 +83,16 @@ func resetSidebarHoverCardForTest() {
 
 // observe 推进悬停状态机：返回本帧是否应显示卡片，以及需要等多久再请求下一帧。
 // 返回的等待时长用于 c.After：预热结束时出卡、宽限期结束时收卡，两处都要下一帧。
-// 状态按窗口级的 ui.Services 隔离，换窗口不会继承上一个窗口的悬停。
-func (st *sidebarHoverState) observe(c *ui.Context, now time.Time, threadID, projectID string, hovered bool) (bool, time.Duration) {
+// 状态按窗口级的 *ui.Context 隔离，换窗口不会继承上一个窗口的悬停。
+func (st *sidebarHoverState) observe(now time.Time, threadID, projectID string, hovered bool) (bool, time.Duration) {
+	c := ui.Current()
 	st.mu.Lock()
 	defer st.mu.Unlock()
 
 	// 状态按窗口隔离：上一个窗口刚离开的会话行与时刻不能带进新窗口，
 	// 否则新窗口第一帧就会落进 180ms 宽限期，在从未悬停的情况下把卡片显示出来。
-	win := c.Services()
-	if st.win != win {
-		st.resetLocked(win)
+	if st.win != c {
+		st.resetLocked(c)
 	}
 
 	if hovered {
@@ -97,6 +100,7 @@ func (st *sidebarHoverState) observe(c *ui.Context, now time.Time, threadID, pro
 		case st.threadID != threadID:
 			st.threadID, st.projectID = threadID, projectID
 			st.enteredAt, st.leftAt = now, time.Time{}
+			st.cardOpen = false
 		case !st.leftAt.IsZero():
 			// 回到同一行：3 秒内视为温热，直接跳过预热。
 			if now.Sub(st.leftAt) < sidebarHoverCardWarm {
@@ -105,77 +109,133 @@ func (st *sidebarHoverState) observe(c *ui.Context, now time.Time, threadID, pro
 				st.enteredAt = now
 			}
 			st.leftAt = time.Time{}
+			st.cardOpen = false
 		}
 		if elapsed := now.Sub(st.enteredAt); elapsed < sidebarHoverCardWarmup {
 			return false, sidebarHoverCardWarmup - elapsed
 		}
+		st.cardOpen = true
 		return true, 0
 	}
 
-	// 未悬停：只有当前记录的那一行负责记离开时间与收卡。
+	// 未悬停：只有当前记录的那一行负责记离开时间与收卡；
+	// 尚未真正出卡时离开直接清空悬停目标，不进入宽限期。
 	if st.threadID != threadID {
 		return false, 0
 	}
 	if st.leftAt.IsZero() {
+		if !st.cardOpen {
+			st.resetLocked(c)
+			return false, 0
+		}
 		st.leftAt = now
 	}
 	if since := now.Sub(st.leftAt); since < sidebarHoverCardGrace {
 		return true, sidebarHoverCardGrace - since
 	}
+	st.cardOpen = false
 	return false, 0
 }
 
 // renderSidebarHoverCard 渲染会话行的悬停信息卡。
 // 只读展示 Thread 摘要字段；卡片外壳用 ui.PopoverBase（禁 ui.Popover）。
-func renderSidebarHoverCard(c *ui.Context, s *chatState, row ui.Element, hovered bool, o sidebarThreadRowOptions, thVal Thread) {
-	if s == nil || thVal.ID == "" {
-		return
-	}
-	ws := getWorktreeUIState(s)
-	ws.mu.Lock()
-	showMoveToProject := ws.moveToProjectOpen && ws.moveToProjectThreadID == thVal.ID
-	ws.mu.Unlock()
-	if showMoveToProject {
-		// shortcut: mygo#2634 同一锚点不能同时打开两个浮层，上游修复后删除这段判断
-		hovered = false
-	}
-	open, wait := sidebarHover.observe(c, c.Now(), thVal.ID, o.projectID, hovered)
-	if wait > 0 && !showMoveToProject {
-		c.After(wait)
-	}
-	if showMoveToProject || !open {
+func renderSidebarHoverCard(s *chatState, row ui.Element, hovered func() bool, o sidebarThreadRowOptions, thVal Thread) {
+	c := ui.Current()
+	if s == nil || thVal.ID == "" || hovered == nil {
 		return
 	}
 
-	// 局部开关：PopoverBase 点外部或 Esc 时把它置回 false，下一帧由状态机重新决定。
-	panelOpen := true
-	winW, winH := c.Size()
-	panel := PopoverCard(c, row, PopoverProps{Key: "hover-card-" + thVal.ID, Open: &panelOpen, Width: sidebarHoverCardWidth, MaxWidth: max(1, winW-Space8), MaxHeight: max(1, winH-Space8)}, func() {
-		ui.Scroll(c.Key("hover-card-scroll-" + thVal.ID)).MaxHeight(max(1, winH-Space8-Space4)).Children(func() {
-			ui.Column(c.Key("hover-card-body-" + thVal.ID)).
-				FillWidth().
-				Gap(Space2).
-				Children(func() {
-					renderSidebarHoverCardBody(c, s, thVal)
-				})
-		})
+	panelOpen := ui.NewSignal(false)
+	ws := getWorktreeUIState(s)
+	moveToProject := ui.NewMemo(func() bool {
+		_ = ws.signal().Get()
+		ws.mu.Lock()
+		defer ws.mu.Unlock()
+		return ws.moveToProjectOpen && ws.moveToProjectThreadID == thVal.ID
 	})
-	panel.AttachTo(row, ui.AnchorTopEnd, ui.AnchorTopStart)
+	var cancel func()
+	stopTimer := func() {
+		if cancel != nil {
+			cancel()
+			cancel = nil
+		}
+	}
+	ui.OnCleanup(stopTimer)
+
+	var evaluate func()
+	evaluate = func() {
+		stopTimer()
+		showMoveToProject := moveToProject.Peek()
+		effHovered := hovered()
+		if showMoveToProject {
+			// 「移到项目」菜单打开时不显示悬停卡，两者同锚点会互相遮挡
+			effHovered = false
+		}
+		open, wait := sidebarHover.observe(c.Now(), thVal.ID, o.projectID, effHovered)
+		if showMoveToProject {
+			open = false
+		}
+		if panelOpen.Peek() != open {
+			panelOpen.Set(open)
+		}
+		if wait > 0 && !showMoveToProject {
+			cancel = c.After(wait, func() {
+				cancel = nil
+				evaluate()
+			})
+		}
+	}
+
+	ui.Effect(func() {
+		_ = hovered()
+		_ = moveToProject.Get()
+		c.Post(evaluate)
+	})
+
+	winSize := c.Size()
+	popMotion := motionPopover(0)
+	ui.PopoverBase(row, panelOpen, func(panel ui.Element) {
+		panel.Key("hover-card-" + thVal.ID)
+		panel.Style(
+			style.MaxWidth(func() float32 { return max(1, winSize.Get().Width-Space8) }),
+			style.MaxHeight(func() float32 { return max(1, winSize.Get().Height-Space8) }),
+			popMotion,
+		)
+		ui.Column().Style(
+			popoverCardLook(),
+			style.Padding(Space2),
+			style.Width(lengthOrZero(sidebarHoverCardWidth)),
+			style.MaxWidth(func() float32 { return max(1, winSize.Get().Width-Space8) }),
+			style.MaxHeight(func() float32 { return max(1, winSize.Get().Height-Space8) }),
+		).Children(func() {
+			ui.ScrollView().Key("hover-card-scroll-" + thVal.ID).Style(
+				style.MaxHeight(func() float32 {
+					maxH := max(1, winSize.Get().Height-Space8)
+					return max(1, maxH-Space4)
+				}),
+			).Children(func() {
+				ui.Column().Key("hover-card-body-"+thVal.ID).
+					Style(style.Width(style.Fill), style.Gap(Space2)).
+					Children(func() {
+						renderSidebarHoverCardBody(s, thVal)
+					})
+			})
+		})
+	}, ui.Placement{Side: ui.SideRight, Align: style.Start})
 }
 
 // renderSidebarHoverCardBody 渲染卡片内容：标题、派生来源、项目、分支、worktree、
 // 供应商与模型、状态、AI 用时、上下文、最近活动。没有数据源的字段不展示。
-func renderSidebarHoverCardBody(c *ui.Context, s *chatState, thVal Thread) {
+func renderSidebarHoverCardBody(s *chatState, thVal Thread) {
+	c := ui.Current()
 	title := thVal.Title
 	if title == "" {
 		title = locale.T("sideThreadNew")
 	}
-	_, winH := c.Size()
-	ui.Scroll(c.Key("hover-card-title-scroll-" + thVal.ID)).FillWidth().MaxHeight(max(1, winH/3)).Children(func() {
-		ui.Text(c, title).
-			FontSize(sidebarFont(FontSizeThreadTitle)).
-			FontWeight(500).
-			TextColor(ThemePrimaryText(c))
+	winSize := c.Size()
+	ui.ScrollView().Key("hover-card-title-scroll-"+thVal.ID).Style(style.Width(style.Fill), style.MaxHeight(func() float32 { return float32(max(1, winSize.Get().Height/3)) })).Children(func() {
+		ui.Text(title).
+			Style(style.FontSize(sidebarFontBind(FontSizeThreadTitle)), style.FontWeight(500), style.TextColor(style.Palette.Text))
 	})
 
 	if thVal.ForkedFromThreadID != "" {
@@ -187,19 +247,19 @@ func renderSidebarHoverCardBody(c *ui.Context, s *chatState, thVal Thread) {
 		if thVal.ForkedFromMessageID != "" {
 			label = locale.T("sideHoverForkedFrom")
 		}
-		hoverCardField(c, "hover-card-fork-"+thVal.ID, label, source)
+		hoverCardField("hover-card-fork-"+thVal.ID, label, source)
 	}
 
 	if name := filepath.Base(s.projectPathByID(thVal.ProjectID)); name != "" && name != "." && name != string(filepath.Separator) {
-		hoverCardField(c, "hover-card-project-"+thVal.ID, locale.T("sideHoverProject"), name)
+		hoverCardField("hover-card-project-"+thVal.ID, locale.T("sideHoverProject"), name)
 	}
 
 	worktree := s.aiWorktree(thVal.ID)
 	if worktree.Branch != "" {
-		hoverCardField(c, "hover-card-branch-"+thVal.ID, locale.T("sideHoverBranch"), worktree.Branch)
+		hoverCardField("hover-card-branch-"+thVal.ID, locale.T("sideHoverBranch"), worktree.Branch)
 	}
 	if worktree.Path != "" {
-		hoverCardField(c, "hover-card-worktree-"+thVal.ID, "Worktree", worktree.Path)
+		hoverCardField("hover-card-worktree-"+thVal.ID, "Worktree", worktree.Path)
 	}
 
 	var modelParts []string
@@ -209,46 +269,41 @@ func renderSidebarHoverCardBody(c *ui.Context, s *chatState, thVal Thread) {
 	if thVal.Model != "" {
 		modelParts = append(modelParts, thVal.Model)
 	}
-	hoverCardField(c, "hover-card-model-"+thVal.ID, locale.T("sideHoverModel"), strings.Join(modelParts, " · "))
+	hoverCardField("hover-card-model-"+thVal.ID, locale.T("sideHoverModel"), strings.Join(modelParts, " · "))
 
 	statusKey, dot := sidebarHoverCardStatusInfo(s, thVal)
 	status := locale.T(statusKey)
-	ui.Row(c.Key("hover-card-status-" + thVal.ID)).FillWidth().Gap(Space3).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, locale.T("sideHoverStatus")).FontSize(sidebarFont(FontSizeProjectName)).TextColor(ThemeSecondaryText(c)).MinWidth(76)
-		StatusDot(c, nil, dot, status)
-		ui.Text(c, status).FontSize(sidebarFont(FontSizeCallout)).TextColor(ThemePrimaryText(c)).SingleLine()
+	ui.Row().Key("hover-card-status-"+thVal.ID).Style(style.Width(style.Fill), style.Gap(Space3), style.Align(style.Center)).Children(func() {
+		ui.Text(locale.T("sideHoverStatus")).Style(style.FontSize(sidebarFontBind(FontSizeProjectName)), style.TextColor(style.Palette.TextMuted), style.MinWidth(76))
+		StatusDot(nil, dot, status)
+		ui.Text(status).Style(style.FontSize(sidebarFontBind(FontSizeCallout)), style.TextColor(style.Palette.Text), style.SingleLine(true))
 	})
 	if thVal.AIDuration > 0 {
-		hoverCardField(c, "hover-card-ai-duration-"+thVal.ID, locale.T("sideHoverAITime"), formatLiveStatsDuration(thVal.AIDuration))
+		hoverCardField("hover-card-ai-duration-"+thVal.ID, locale.T("sideHoverAITime"), formatLiveStatsDuration(thVal.AIDuration))
 	}
 	if thVal.TotalDuration > thVal.AIDuration && formatLiveStatsDuration(thVal.TotalDuration) != formatLiveStatsDuration(thVal.AIDuration) {
-		hoverCardField(c, "hover-card-total-duration-"+thVal.ID, locale.T("sideHoverTotalTime"), formatLiveStatsDuration(thVal.TotalDuration))
+		hoverCardField("hover-card-total-duration-"+thVal.ID, locale.T("sideHoverTotalTime"), formatLiveStatsDuration(thVal.TotalDuration))
 	}
 	if thVal.ContextWindow > 0 && thVal.ContextUsedTokens > 0 {
 		pct := int(math.Round(contextUsagePercent(thVal.ContextUsedTokens, thVal.ContextWindow)))
-		hoverCardField(c, "hover-card-context-"+thVal.ID, locale.T("sideHoverContext"), formatTokenCount(thVal.ContextUsedTokens)+" / "+formatTokenCount(thVal.ContextWindow)+fmt.Sprintf(" · %d%%", pct))
+		hoverCardField("hover-card-context-"+thVal.ID, locale.T("sideHoverContext"), formatTokenCount(thVal.ContextUsedTokens)+" / "+formatTokenCount(thVal.ContextWindow)+fmt.Sprintf(" · %d%%", pct))
 	}
 
 	if activity := threadActivityTime(thVal); !activity.IsZero() {
-		hoverCardField(c, "hover-card-activity-"+thVal.ID, locale.T("sideHoverLastActive"), formatRelativeTime(activity))
+		hoverCardField("hover-card-activity-"+thVal.ID, locale.T("sideHoverLastActive"), formatRelativeTime(activity))
 	}
 }
 
 // hoverCardField 渲染卡片里的一行「标签 + 值」；值为空时整行不渲染。
-func hoverCardField(c *ui.Context, key, label, value string) {
+func hoverCardField(key, label, value string) {
 	if value == "" {
 		return
 	}
-	ui.Row(c.Key(key)).FillWidth().Gap(8).Children(func() {
-		ui.Text(c, label).
-			FontSize(sidebarFont(FontSizeProjectName)).
-			TextColor(ThemeSecondaryText(c)).
-			MinWidth(76)
-		ui.Text(c, value).
-			FontSize(sidebarFont(FontSizeCallout)).
-			TextColor(ThemePrimaryText(c)).
-			Grow(1).
-			MaxLines(2)
+	ui.Row().Key(key).Style(style.Width(style.Fill), style.Gap(8)).Children(func() {
+		ui.Text(label).
+			Style(style.FontSize(sidebarFontBind(FontSizeProjectName)), style.TextColor(style.Palette.TextMuted), style.MinWidth(76))
+		ui.Text(value).
+			Style(style.FontSize(sidebarFontBind(FontSizeCallout)), style.TextColor(style.Palette.Text), style.Grow(1), style.MaxLines(2))
 	})
 }
 
@@ -303,8 +358,9 @@ func sidebarMarqueePhase(elapsed, dur time.Duration) float32 {
 	return float32(period-pos) / float32(dur)
 }
 
-func sidebarMarqueeEnsureStart(c *ui.Context, key string, now time.Time) time.Time {
-	mk := sidebarMarqueeKey{win: c.Services(), key: key}
+func sidebarMarqueeEnsureStart(key string, now time.Time) time.Time {
+	c := ui.Current()
+	mk := sidebarMarqueeKey{win: c, key: key}
 	sidebarMarqueeMu.Lock()
 	defer sidebarMarqueeMu.Unlock()
 	if start, ok := sidebarMarqueeStart[mk]; ok {
@@ -314,68 +370,85 @@ func sidebarMarqueeEnsureStart(c *ui.Context, key string, now time.Time) time.Ti
 	return now
 }
 
-func sidebarMarqueeClear(c *ui.Context, key string) {
-	mk := sidebarMarqueeKey{win: c.Services(), key: key}
+func sidebarMarqueeClear(key string) {
+	c := ui.Current()
+	mk := sidebarMarqueeKey{win: c, key: key}
 	sidebarMarqueeMu.Lock()
 	delete(sidebarMarqueeStart, mk)
 	sidebarMarqueeMu.Unlock()
 }
 
-// renderSidebarScrollingTitle 渲染会话标题：外层 ClipX 负责裁掉溢出部分，
-// 内层文本保持自然宽度（Shrink(0)），因此可以按 LayoutBounds 量出溢出量。
+// renderSidebarScrollingTitle 渲染会话标题：外层 Overflow: Clip 负责裁掉溢出部分，
+// 内层文本在悬停且开启动效时保持自然宽度（NoShrink: true），以便按绘制区域量出溢出量。
 // 只有紧凑单行模式才调用；悬停且溢出超过 8px 时在 Draw 回调里按 p.Now() 驱动横向往返滚动，
 // 只重画该区域而不重建整棵组件树；鼠标离开或减少动效时保持静态 Ellipsis 显示。
 // 文本字号（未缩放的基础字号）、字重（weight > 0 时生效）与颜色均由调用方传入，静态文本与自绘跑马灯共用同一组样式。
-func renderSidebarScrollingTitle(c *ui.Context, key, title string, hovered bool, reserved, size float32, weight int, color ui.Color) ui.Element {
+func renderSidebarScrollingTitle(key, title string, hovered bool, reserved, size float32, weight int, color style.Color) ui.Element {
+	c := ui.Current()
 	var text ui.Element
-	clip := ui.Row(c.Key(key)).Grow(1).Shrink(1).MinWidth(0).ClipX()
-	clip.Children(func() {
-		text = ui.Text(c, title).SingleLine().FontSize(sidebarFont(size)).TextColor(color).Tooltip(title)
-		if weight > 0 {
-			text.FontWeight(weight)
-		}
-		if hovered && !reduceMotion(c) {
-			text.Shrink(0)
-		} else {
-			text.Grow(1).Shrink(1).MinWidth(0).Ellipsis("…")
-		}
-	})
-	if !hovered || reduceMotion(c) {
-		sidebarMarqueeClear(c, key)
-		return text
-	}
+	marqueeActive := ui.NewSignal(false)
 
 	var family string
-	if t := c.Theme(); t != nil {
-		family = t.Font
-	}
-	font := ui.Font{
-		Family: family,
-		Size:   sidebarFont(size),
-		Weight: weight,
-	}
-	layout := cachedShapeText(title, font, 0)
-	natural, textH := layout.Size()
-	avail := clip.LayoutBounds().W
-	if !sidebarMarqueeActive(natural, avail, reserved, hovered) {
-		sidebarMarqueeClear(c, key)
+	var natural, textH float32
+	ui.Untrack(func() struct{} {
+		if t := c.Theme(); t != nil {
+			family = t.Font
+		}
+		l := cachedShapeText(title, style.Of(
+			style.Font(family),
+			style.FontSize(sidebarFont(size)),
+			style.FontWeight(style.Weight(weight)),
+		), 0)
+		natural, textH = l.Width, l.Height
+		return struct{}{}
+	})
+
+	clip := ui.Row().Key(key).Style(style.Grow(1), style.MinWidth(0), style.Overflow(style.Clip))
+	clip.Children(func() {
+		text = ui.Text(title).Style(
+			style.SingleLine(true),
+			style.FontSize(sidebarFontBind(size)),
+			style.TextColor(color),
+			style.FontWeight(style.Weight(weight)),
+			style.When(func() bool { return hovered && !reduceMotion() }, style.NoShrink(true)),
+			style.When(func() bool { return !hovered || reduceMotion() }, style.Of(style.Grow(1), style.MinWidth(0), style.Ellipsis("…"))),
+			style.When(marqueeActive.Get, style.Opacity(0)),
+		).Tooltip(title)
+	})
+	if !hovered || reduceMotionPeek() {
+		sidebarMarqueeClear(key)
 		return text
 	}
-	over := natural - (avail - reserved)
-	dur := sidebarMarqueeDuration(over)
-	startAt := sidebarMarqueeEnsureStart(c, key, c.Now())
-
-	// 隐藏原 Text 的静态绘制但保留其布局尺寸与 Tester.Find 标签；
-	// 跑马灯在 clip 的 Draw 回调里按 p.Now() 自绘，只重画该区域而不重建组件树。
-	text.Opacity(0)
 
 	clip.Draw(func(p *ui.Painter, r ui.Rect) {
+		avail := r.W
+		active := hovered && !(reduceMotionPeek() || p.ReduceMotion()) && sidebarMarqueeActive(natural, avail, reserved, hovered)
+		if !active {
+			sidebarMarqueeClear(key)
+			if marqueeActive.Peek() {
+				c.Post(func() { marqueeActive.Set(false) })
+			}
+			return
+		}
+		if !marqueeActive.Peek() {
+			c.Post(func() { marqueeActive.Set(true) })
+		}
+		over := natural - (avail - reserved)
+		dur := sidebarMarqueeDuration(over)
+		startAt := sidebarMarqueeEnsureStart(key, p.Now())
 		k := sidebarMarqueePhase(p.Now().Sub(startAt), dur)
 		p.Clip(r, 0, func() {
-			p.TextLayout(layout, r.X-over*k, r.Y+(r.H-textH)/2, color)
+			p.Text(cachedShapeText(title, style.Of(
+				style.Font(family),
+				style.FontSize(sidebarFont(size)),
+				style.FontWeight(style.Weight(weight)),
+			), 0), r.X-over*k, r.Y+(r.H-textH)/2, color)
 		})
-		// shortcut: AnimationFrameRate 在真机上没有驱动这块重画（headless 复现不了），改用与 renderRunningGlyph 相同的 p.After；mygo 修好后再换回。
-		p.After(time.Second / 30)
+		p.AnimationFrameRate(30)
+	})
+	ui.Effect(func() {
+		_ = reduceMotion()
+		clip.Repaint()
 	})
 	return text
 }
