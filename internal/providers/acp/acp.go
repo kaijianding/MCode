@@ -1665,6 +1665,15 @@ func (h *Harness) runRound(ctx context.Context, turn harness.Turn, emit func(har
 		if h.opts.Agent == AgentAgy && len(turn.AdditionalDirs) > 0 {
 			params["additionalDirectories"] = turn.AdditionalDirs
 		}
+		// agy 1.5.26 起客户端下发的 MCP 默认懒加载（模型看不到工具 schema），内置的 mcode 服务必须预加载。
+		if h.opts.Agent == AgentAgy {
+			for _, s := range servers {
+				if entry, ok := s.(map[string]any); ok && entry["name"] == "mcode" {
+					params["_meta"] = map[string]any{"antigravity": map[string]any{"eagerMcpServers": []string{"mcode"}}}
+					break
+				}
+			}
+		}
 		if turn.SessionID != "" {
 			if !canLoad && !canResume {
 				// Agent 不支持 session/load 时明确报错，

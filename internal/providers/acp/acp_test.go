@@ -2117,6 +2117,40 @@ func TestACPResumeAndClose(t *testing.T) {
 	}
 }
 
+func TestAgyEagerMcodeMCP(t *testing.T) {
+	withMCP := func(o *Options) { o.BuiltinMCP = harness.BuiltinMCP{URL: "http://127.0.0.1:9000/mcp"} }
+	want := map[string]any{"antigravity": map[string]any{"eagerMcpServers": []any{"mcode"}}}
+	for _, tc := range []struct {
+		name, mode, method string
+		agent              Agent
+		session            string
+		configure          []func(*Options)
+		wantMeta           bool
+	}{
+		{"agy new", "feature_new", "session/new", AgentAgy, "", []func(*Options){withMCP}, true},
+		{"agy resume", "feature_resume", "session/resume", AgentAgy, "existing", []func(*Options){withMCP}, true},
+		{"agy load", "feature_load", "session/load", AgentAgy, "existing", []func(*Options){withMCP}, true},
+		{"agy without builtin MCP", "feature_new", "session/new", AgentAgy, "", nil, false},
+		{"vibe", "feature_new", "session/new", AgentVibe, "", []func(*Options){withMCP}, false},
+		{"cline", "feature_new", "session/new", AgentCline, "", []func(*Options){withMCP}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			messages, _, err := runACPFeature(t, tc.mode, tc.agent, harness.Turn{SessionID: tc.session}, tc.configure...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			params := featureParams(messages, tc.method)
+			if len(params) != 1 {
+				t.Fatalf("setup = %v", params)
+			}
+			meta, has := params[0]["_meta"]
+			if has != tc.wantMeta || (has && !reflect.DeepEqual(meta, want)) {
+				t.Fatalf("_meta = %v, want %v (present=%v)", meta, want, tc.wantMeta)
+			}
+		})
+	}
+}
+
 func TestUsageUpdateCost(t *testing.T) {
 	for _, tc := range []struct {
 		mode      string
