@@ -227,6 +227,7 @@ func (b *MemoryBackend) SessionState(ctx context.Context, threadID string) (kanb
 	if err := b.ensureMessagesLocked(td, threadID); err != nil {
 		return kanban.SessionState{}, err
 	}
+	td.materializeActiveTextLocked()
 	b.touchThreadLocked(td)
 
 	state := b.sessionStatusLocked(ctx, threadID, td)

@@ -59,6 +59,9 @@ func (b *MemoryBackend) finishTurnEarly(td *memoryThread, threadID, turnID strin
 		b.mu.Unlock()
 		return
 	}
+	td.materializeActiveTextLocked()
+	td.activeText.reset()
+	td.activeReason.reset()
 	// 该线程已有别的轮次在跑（例如运行中切换 Provider 后新 epoch 启动的新轮次），不能置空闲。
 	if td.runTurnID != "" && td.runTurnID != turnID {
 		var msgs []wire.ThreadMessage
@@ -745,16 +748,14 @@ func (b *MemoryBackend) runHarness(runCtx context.Context, threadID string, turn
 					td.messages = append(td.messages, msg)
 					msgToPublish = []wire.ThreadMessage{msg}
 				} else {
-					found := false
-					for idx := len(td.messages) - 1; idx >= 0; idx-- {
-						if td.messages[idx].ID == currentTextMsgID {
-							td.messages[idx].Text += text
-							msgToPublish = []wire.ThreadMessage{td.messages[idx]}
-							found = true
-							break
+					msg, shouldPub := td.activeText.appendLocked(td, currentTextMsgID, text, &b.dirtyStreamCount)
+					if msg.ID != "" {
+						if shouldPub {
+							msgToPublish = []wire.ThreadMessage{msg}
 						}
-					}
-					if !found {
+					} else if td.activeText.dirty {
+						// 增量已缓存在 Builder 内，仅靠 TouchPending 确保 Flush 唤醒物化，不重复拼接全文。
+					} else {
 						currentTextMsgID = newUUID()
 						msg := wire.ThreadMessage{
 							ID:        currentTextMsgID,
@@ -773,6 +774,16 @@ func (b *MemoryBackend) runHarness(runCtx context.Context, threadID string, turn
 				td.summary.LastActivityText = &actText
 				td.summary.UpdatedAt = now
 				currentSummary = b.summaryForPublishLocked(td)
+				if len(msgToPublish) == 0 && td.activeText.dirty {
+					b.mu.Unlock()
+					if b.hub != nil {
+						b.hub.TouchPending(threadID, currentSummary)
+					}
+					if b.assistantStreamHook != nil && text != "" {
+						b.assistantStreamHook(threadID, currentSummary.ProjectID, false, text)
+					}
+					return
+				}
 				// EventText 携带的是增量文本（各 Provider 均按 delta 派发），清洗后透传给流式钩子。
 				streamHook = b.assistantStreamHook
 				streamDelta = text
@@ -785,6 +796,8 @@ func (b *MemoryBackend) runHarness(runCtx context.Context, threadID string, turn
 					b.mu.Unlock()
 					return
 				}
+				td.materializeActiveTextLocked()
+				td.activeText.reset()
 				retracted := withoutEmDashes(e.Text)
 				var removedIDs []string
 				for idx := len(td.messages) - 1; idx >= 0; idx-- {
@@ -848,16 +861,14 @@ func (b *MemoryBackend) runHarness(runCtx context.Context, threadID string, turn
 					td.messages = append(td.messages, msg)
 					msgToPublish = []wire.ThreadMessage{msg}
 				} else {
-					found := false
-					for idx := len(td.messages) - 1; idx >= 0; idx-- {
-						if td.messages[idx].ID == currentReasoningMsgID {
-							td.messages[idx].Text += e.Text
-							msgToPublish = []wire.ThreadMessage{td.messages[idx]}
-							found = true
-							break
+					msg, shouldPub := td.activeReason.appendLocked(td, currentReasoningMsgID, e.Text, &b.dirtyStreamCount)
+					if msg.ID != "" {
+						if shouldPub {
+							msgToPublish = []wire.ThreadMessage{msg}
 						}
-					}
-					if !found {
+					} else if td.activeReason.dirty {
+						// 增量已缓存在 Builder 内，仅靠 TouchPending 确保 Flush 唤醒物化。
+					} else {
 						currentReasoningMsgID = newUUID()
 						msg := wire.ThreadMessage{
 							ID:        currentReasoningMsgID,
@@ -876,10 +887,23 @@ func (b *MemoryBackend) runHarness(runCtx context.Context, threadID string, turn
 				td.summary.LastActivityText = &actText
 				td.summary.UpdatedAt = now
 				currentSummary = b.summaryForPublishLocked(td)
+				if len(msgToPublish) == 0 && td.activeReason.dirty {
+					b.mu.Unlock()
+					if b.hub != nil {
+						b.hub.TouchPending(threadID, currentSummary)
+					}
+					return
+				}
 
 			case harness.EventContextCompacted:
 				// 上下文压缩是独立边界：先结束正在累积的正文与思考段，再落一条独立系统消息，
 				// 后面的正文与思考各自新开一条消息（否则边界会把上一段正文粘到一起）。
+				if flushed := td.materializeActiveTextLocked(); len(flushed) > 0 {
+					b.enrichTurnMessagesLocked(td, flushed)
+					msgToPublish = append(msgToPublish, flushed...)
+				}
+				td.activeText.reset()
+				td.activeReason.reset()
 				currentTextMsgID = ""
 				currentReasoningMsgID = ""
 				td.compactions++
@@ -913,6 +937,12 @@ func (b *MemoryBackend) runHarness(runCtx context.Context, threadID string, turn
 				}
 
 			case harness.EventToolStart:
+				if flushed := td.materializeActiveTextLocked(); len(flushed) > 0 {
+					b.enrichTurnMessagesLocked(td, flushed)
+					msgToPublish = append(msgToPublish, flushed...)
+				}
+				td.activeText.reset()
+				td.activeReason.reset()
 				currentTextMsgID = "" // 结束当前正文与思考消息，使工具调用后的正文和思考都新开一条
 				currentReasoningMsgID = ""
 				toolText := e.ToolName
@@ -1658,6 +1688,9 @@ func (b *MemoryBackend) runHarness(runCtx context.Context, threadID string, turn
 		b.finishTurnEarly(td, threadID, turnID, turnIndex, isNormalEarly, isInterruptedEarly)
 		return
 	}
+	td.materializeActiveTextLocked()
+	td.activeText.reset()
+	td.activeReason.reset()
 	historyOp := make(chan struct{})
 	td.historyOp = historyOp
 

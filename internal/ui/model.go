@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -349,6 +350,8 @@ type chatState struct {
 	branchInflight              map[string]bool
 	messages                    []Message
 	messagesRev                 uint64 // 每次改写 s.messages 时递增，受 s.mu 保护
+	messagesTailBaseRev         uint64 // 连续尾部流式单消息更新区间的起点 messagesRev
+	messagesTailCheckRev        uint64 // 连续尾部流式单消息更新的当前 messagesRev（非尾部改写时自动失配）
 	timelineCacheRev            uint64
 	timelineCacheMsgs           []Message
 	timelineCacheItems          []timelineItem
@@ -393,6 +396,14 @@ type chatState struct {
 	timelineAssembledPlans  string
 	timelineAssembledItems  []timelineItem
 	timelineAssembledValid  bool
+
+	// 主时间线尾部展示缓存：缓存最终组装好的 rowIDs 与 rowIndex（含尾部的审批/等待/用量/运行指示项），
+	// 流式仅更新末条普通文本时直接 O(1) 复用，无需每帧重扫和重建 map。
+	timelineFinalSnapSig   timelineFinalSnapKey
+	timelineFinalSnapItems []timelineItem
+	timelineFinalRowIDs    []string
+	timelineFinalRowIndex  map[string]int
+	timelineFinalSnapValid bool
 
 	// swarmMentionView/swarmMentionCache 缓存“消息正文里提到了哪些子代理”：
 	// 条目按 Swarm 派生视图区分，视图一换就整表作废（子代理名单只在状态变更时改动）。
@@ -526,6 +537,7 @@ type chatState struct {
 
 	draft                string
 	draftText            richtext.Text
+	draftHasTags         bool
 	isComposing          bool
 	composerView         composerViewState // composer 视图态，仅 UI 线程读写，类型定义在 composer.go
 	composerAreaH        float32           // 主 composer 区域上一帧的高度（含标签与卡片），供浮动面板在窄屏停到它上方时避开；受 s.mu 保护
@@ -2134,8 +2146,27 @@ func (s *chatState) onWatchUpdate(update ThreadUpdate) {
 			// 或压缩后摘要变化）也刷新用量，空会话转正不重拉 History。
 			shouldFetchUsage = true
 		}
+		prevRev := s.messagesRev
+		var prevTail Message
+		hasPrevTail := len(s.messages) > 0
+		if hasPrevTail {
+			prevTail = s.messages[len(s.messages)-1]
+		}
+		tailCandidate := len(update.RemovedIDs) == 0 && len(update.Messages) == 1 && !update.Resync &&
+			hasPrevTail && prevTail.ID == update.Messages[0].ID &&
+			canTailStreamMessageUpdate(prevTail, update.Messages[0])
+		prevLen := len(s.messages)
 		s.messages = UpsertMessages(s.messages, update.Messages, update.RemovedIDs)
 		s.messagesRev++
+		if tailCandidate && len(s.messages) == prevLen && canTailStreamMessageUpdate(prevTail, s.messages[len(s.messages)-1]) {
+			if s.messagesTailCheckRev != prevRev || s.messagesTailBaseRev == 0 {
+				s.messagesTailBaseRev = prevRev
+			}
+			s.messagesTailCheckRev = s.messagesRev
+		} else {
+			s.messagesTailCheckRev = 0
+			s.messagesTailBaseRev = 0
+		}
 		if update.Resync {
 			resyncThreadID = update.ThreadID
 		}
@@ -2258,15 +2289,45 @@ func (s *chatState) onWatchUpdate(update ThreadUpdate) {
 }
 
 func threadEqualIgnoringUpdatedAt(a, b Thread) bool {
-	if !a.LastUserMessageAt.Equal(b.LastUserMessageAt) {
-		return false
-	}
-	b.UpdatedAt = a.UpdatedAt
-	b.LastUserMessageAt = a.LastUserMessageAt
-	if len(a.MCPDisabled) == 0 && len(b.MCPDisabled) == 0 {
-		b.MCPDisabled = a.MCPDisabled
-	}
-	return reflect.DeepEqual(a, b)
+	return a.ID == b.ID &&
+		a.ProjectID == b.ProjectID &&
+		a.Title == b.Title &&
+		a.ParentThreadID == b.ParentThreadID &&
+		a.IsProvisional == b.IsProvisional &&
+		a.IsHelper == b.IsHelper &&
+		a.Provider == b.Provider &&
+		a.Model == b.Model &&
+		a.SessionID == b.SessionID &&
+		a.RuntimeMode == b.RuntimeMode &&
+		a.InteractionMode == b.InteractionMode &&
+		a.Effort == b.Effort &&
+		a.Account == b.Account &&
+		a.BeesProvider == b.BeesProvider &&
+		a.BeesModel == b.BeesModel &&
+		a.BeesEffort == b.BeesEffort &&
+		a.BeesAccount == b.BeesAccount &&
+		a.Persona == b.Persona &&
+		a.BeeTiers == b.BeeTiers &&
+		a.PairID == b.PairID &&
+		a.SwarmMode == b.SwarmMode &&
+		a.FastMode == b.FastMode &&
+		a.SpeedTier == b.SpeedTier &&
+		a.Pinned == b.Pinned &&
+		a.Dormant == b.Dormant &&
+		a.HasUnread == b.HasUnread &&
+		a.IsRunning == b.IsRunning &&
+		a.HasPendingRequest == b.HasPendingRequest &&
+		a.SwarmBusy == b.SwarmBusy &&
+		a.BackgroundTasks == b.BackgroundTasks &&
+		a.AIDuration == b.AIDuration &&
+		a.TotalDuration == b.TotalDuration &&
+		a.ContextUsedTokens == b.ContextUsedTokens &&
+		a.ContextWindow == b.ContextWindow &&
+		a.LastUserMessageAt.Equal(b.LastUserMessageAt) &&
+		a.LastStatus == b.LastStatus &&
+		a.ForkedFromThreadID == b.ForkedFromThreadID &&
+		a.ForkedFromMessageID == b.ForkedFromMessageID &&
+		slices.Equal(a.MCPDisabled, b.MCPDisabled)
 }
 
 func replaceAndSortThreadList(list []Thread, th Thread, addIfMissing bool) ([]Thread, bool) {

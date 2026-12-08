@@ -4,12 +4,27 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
-	"reflect"
+	"slices"
 	"sync"
 	"time"
 
 	"mcode/internal/remote/wire"
 )
+
+// rawFrameConn 允许 StreamHub 将已序列化的 JSON-RPC 通知帧直接复用发送给多个远程连接。
+type rawFrameConn interface {
+	NotifyRaw(frame []byte) error
+}
+
+// directLocalConn 标记同进程桌面直连通道，无需为了本地投递提前执行 JSON 编码。
+type directLocalConn interface {
+	IsDirectLocal() bool
+}
+
+func isDirectLocalConn(c Conn) bool {
+	dc, ok := c.(directLocalConn)
+	return ok && dc.IsDirectLocal()
+}
 
 // maxThreadEventFrameBytes 是单帧上限，单帧超过 512KB 时改发 resync。
 const maxThreadEventFrameBytes = 512 * 1024
@@ -28,6 +43,7 @@ type journalEntry struct {
 }
 
 type threadState struct {
+	deliverMu    sync.Mutex
 	runID        string
 	sequence     int
 	subscribers  map[Conn]struct{}
@@ -52,11 +68,90 @@ type threadState struct {
 	observedSummary         wire.ThreadSummary
 }
 
-// threadSummaryEqual 判断两份线程摘要是否等价。ThreadSummary 含切片字段（MCPDisabled）
-// 与多个指针字段（Model、Effort、TaskID 等），结构体已不能直接用 == 比较，这里用
-// reflect.DeepEqual 逐字段比较；指针按指向的值比较，即两份摘要语义相同就判为相等。
+func ptrStringEqual(a, b *string) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
+// threadSummaryEqual 判断两份线程摘要是否等价（零反射手写比较）。
 func threadSummaryEqual(a, b wire.ThreadSummary) bool {
-	return reflect.DeepEqual(a, b)
+	return a.ID == b.ID &&
+		a.ProjectID == b.ProjectID &&
+		a.Title == b.Title &&
+		a.Provider == b.Provider &&
+		ptrStringEqual(a.Model, b.Model) &&
+		ptrStringEqual(a.Effort, b.Effort) &&
+		a.Account == b.Account &&
+		a.IsRunning == b.IsRunning &&
+		a.IsArchived == b.IsArchived &&
+		a.IsPinned == b.IsPinned &&
+		a.IsDormant == b.IsDormant &&
+		a.HasUnread == b.HasUnread &&
+		a.Attention == b.Attention &&
+		ptrStringEqual(a.LastActivityText, b.LastActivityText) &&
+		a.LastErrorText == b.LastErrorText &&
+		a.Section == b.Section &&
+		a.OrderKey == b.OrderKey &&
+		a.UpdatedAt == b.UpdatedAt &&
+		ptrStringEqual(a.LastUserMessageAt, b.LastUserMessageAt) &&
+		ptrStringEqual(a.LastStatus, b.LastStatus) &&
+		a.HasPendingRequest == b.HasPendingRequest &&
+		ptrStringEqual(a.TaskID, b.TaskID) &&
+		ptrStringEqual(a.GoalID, b.GoalID) &&
+		a.RuntimeMode == b.RuntimeMode &&
+		a.InteractionMode == b.InteractionMode &&
+		a.Persona == b.Persona &&
+		a.ContextUsedTokens == b.ContextUsedTokens &&
+		a.ContextWindow == b.ContextWindow &&
+		a.AIDurationMs == b.AIDurationMs &&
+		a.TotalDurationMs == b.TotalDurationMs &&
+		a.LastTurnCostUSD == b.LastTurnCostUSD &&
+		a.UsageInputTokens == b.UsageInputTokens &&
+		a.UsageCachedTokens == b.UsageCachedTokens &&
+		a.FastMode == b.FastMode &&
+		ptrStringEqual(a.SpeedTier, b.SpeedTier) &&
+		a.WorktreeRequested == b.WorktreeRequested &&
+		a.SwarmEnabled == b.SwarmEnabled &&
+		ptrStringEqual(a.SwarmPairID, b.SwarmPairID) &&
+		a.SwarmBeeTiers == b.SwarmBeeTiers &&
+		a.SwarmMode == b.SwarmMode &&
+		ptrStringEqual(a.SwarmBeesProvider, b.SwarmBeesProvider) &&
+		ptrStringEqual(a.SwarmBeesModel, b.SwarmBeesModel) &&
+		ptrStringEqual(a.SwarmBeesEffort, b.SwarmBeesEffort) &&
+		ptrStringEqual(a.SwarmBeesAccount, b.SwarmBeesAccount) &&
+		a.IsProvisional == b.IsProvisional &&
+		ptrStringEqual(a.ParentThreadID, b.ParentThreadID) &&
+		a.IsHelper == b.IsHelper &&
+		a.IsSteward == b.IsSteward &&
+		ptrStringEqual(a.ForkedFromThreadID, b.ForkedFromThreadID) &&
+		ptrStringEqual(a.ForkedFromMessageID, b.ForkedFromMessageID) &&
+		a.SwarmBusy == b.SwarmBusy &&
+		a.BackgroundTasks == b.BackgroundTasks &&
+		(a.MCPDisabled == nil) == (b.MCPDisabled == nil) &&
+		slices.Equal(a.MCPDisabled, b.MCPDisabled) &&
+		a.AgentSessionID == b.AgentSessionID
+}
+
+// estimateThreadEventBytes 估算 ThreadEvent JSON 通知帧大小的保守上界（不含 JSON 编码）。
+// 仅在消息文本未触发大帧阈值时用于跳过无远程订阅者的 json.Marshal；估算值在接近阈值时
+// 会触发精确 json.Marshal 核验。
+func estimateThreadEventBytes(ev wire.ThreadEvent) int {
+	n := 512 + len(ev.ThreadID) + len(ev.RunID) + len(ev.Payload.Thread.Title) + len(ev.Payload.Thread.LastErrorText)
+	for _, m := range ev.Payload.Messages {
+		n += 256 + len(m.ID) + len(m.Text)*2
+		if m.ToolInput != nil {
+			n += len(*m.ToolInput) * 2
+		}
+		for _, md := range m.Media {
+			n += 128 + len(md.ID) + len(md.Name) + len(md.MimeType)
+		}
+	}
+	for _, id := range ev.Payload.RemovedMessageIDs {
+		n += 32 + len(id)
+	}
+	return n
 }
 
 func (s *threadState) merge(messages []wire.ThreadMessage, removedIDs []string, thread wire.ThreadSummary) {
@@ -125,15 +220,42 @@ type hubObserverItem struct {
 	fn func(threadID, method string, params any)
 }
 
+type hubBeforeFlushItem struct {
+	id int
+	fn func(threadID string)
+}
+
 // StreamHub 管理所有会话的实时流式事件发布、聚合与订阅分发。
 type StreamHub struct {
-	mu        sync.Mutex
-	interval  time.Duration
-	threads   map[string]*threadState
-	closed    bool
-	observer  func(threadID, method string, params any)
-	observers []hubObserverItem
-	nextObsID int
+	mu          sync.Mutex
+	interval    time.Duration
+	threads     map[string]*threadState
+	closed      bool
+	observer    func(threadID, method string, params any)
+	observers   []hubObserverItem
+	nextObsID   int
+	beforeFlush []hubBeforeFlushItem
+	nextBFID    int
+}
+
+// AddBeforeFlush 注册 Flush 前置钩子（例如刷新后端增量文本缓冲），返回注销函数。
+// 回调总是在释放 h.mu 之后执行，避免锁序冲突。
+func (h *StreamHub) AddBeforeFlush(fn func(threadID string)) (remove func()) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	id := h.nextBFID
+	h.nextBFID++
+	h.beforeFlush = append(h.beforeFlush, hubBeforeFlushItem{id: id, fn: fn})
+	return func() {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		for i, item := range h.beforeFlush {
+			if item.id == id {
+				h.beforeFlush = append(h.beforeFlush[:i], h.beforeFlush[i+1:]...)
+				break
+			}
+		}
+	}
 }
 
 // AddObserver 注册一个事件观察者，返回注销函数。
@@ -364,14 +486,63 @@ func (h *StreamHub) Publish(threadID string, messages []wire.ThreadMessage, remo
 	}
 }
 
+// TouchPending 标记指定会话存在尚未物化的流式增量文本，确保 16ms 帧定时器会唤醒 Flush
+// 并在 beforeFlush 钩子中取走完整文本，而无需每次增量拷贝整段字符串。
+func (h *StreamHub) TouchPending(threadID string, thread wire.ThreadSummary) {
+	if h == nil {
+		return
+	}
+	h.mu.Lock()
+	if h.closed {
+		h.mu.Unlock()
+		return
+	}
+	st := h.getOrCreateThreadLocked(threadID)
+	if st.runID == "" {
+		h.beginRunLocked(threadID)
+	}
+	st.pendingThread = thread
+	if !st.hasPending {
+		st.hasPending = true
+		st.timer = time.AfterFunc(h.interval, func() {
+			h.Flush(threadID)
+		})
+	}
+	h.mu.Unlock()
+}
+
 // Flush 同步触发指定会话的事件发送。
 // 若缓冲为空则无动作；否则 sequence 加 1，组装 projection 事件并下发给所有订阅者。
 func (h *StreamHub) Flush(threadID string) {
+	h.mu.Lock()
+	bfSt, ok := h.threads[threadID]
+	var bfHooks []func(string)
+	if ok && len(h.beforeFlush) > 0 && !h.closed {
+		bfHooks = make([]func(string), len(h.beforeFlush))
+		for i, it := range h.beforeFlush {
+			bfHooks[i] = it.fn
+		}
+	}
+	h.mu.Unlock()
+	if !ok {
+		return
+	}
+	// 按会话串行化 Flush 派发，保证同一 run 内的 sequence 送达顺序与生成顺序严格一致，
+	// 且不阻塞其它会话或持有全局 hub.mu 跨过外部 Notify 调用。
+	bfSt.deliverMu.Lock()
+	defer bfSt.deliverMu.Unlock()
+
+	for _, fn := range bfHooks {
+		fn(threadID)
+	}
+
 	var (
 		ev           wire.ThreadEvent
 		frameBytes   []byte
 		marshalErr   error
 		subscribers  []Conn
+		hasRemote    bool
+		nearLimit    bool
 		shouldNotify bool
 		observers    []func(string, string, any)
 	)
@@ -405,23 +576,36 @@ func (h *StreamHub) Flush(threadID string) {
 			},
 		}
 
-		frameBytes, marshalErr = json.Marshal(rpcNotification{JSONRPC: "2.0", Method: "threads.event", Params: ev})
-		if marshalErr == nil && len(frameBytes) > maxThreadEventFrameBytes {
-			ev = wire.ThreadEvent{
-				ThreadID: ev.ThreadID,
-				RunID:    ev.RunID,
-				Sequence: ev.Sequence,
-				Kind:     "resync",
-				Payload: wire.ThreadEventPayload{
-					Thread: ev.Payload.Thread,
-				},
+		subscribers = make([]Conn, 0, len(st.subscribers))
+		for c := range st.subscribers {
+			subscribers = append(subscribers, c)
+			if !isDirectLocalConn(c) {
+				hasRemote = true
 			}
-			frameBytes, marshalErr = json.Marshal(rpcNotification{JSONRPC: "2.0", Method: "threads.event", Params: ev})
 		}
 
-		frameSize := len(frameBytes)
-		if marshalErr != nil {
-			frameSize = maxThreadEventFrameBytes + 1
+		approxSize := estimateThreadEventBytes(ev)
+		nearLimit = approxSize >= maxThreadEventFrameBytes/2
+		frameSize := approxSize
+		if nearLimit {
+			// 可能超限：立即按精确 JSON 尺寸核验，确保超大帧在入 journal 前降级为 resync。
+			frameBytes, marshalErr = json.Marshal(rpcNotification{JSONRPC: "2.0", Method: "threads.event", Params: ev})
+			if marshalErr == nil && len(frameBytes) > maxThreadEventFrameBytes {
+				ev = wire.ThreadEvent{
+					ThreadID: ev.ThreadID,
+					RunID:    ev.RunID,
+					Sequence: ev.Sequence,
+					Kind:     "resync",
+					Payload: wire.ThreadEventPayload{
+						Thread: ev.Payload.Thread,
+					},
+				}
+				frameBytes, marshalErr = json.Marshal(rpcNotification{JSONRPC: "2.0", Method: "threads.event", Params: ev})
+			}
+			frameSize = len(frameBytes)
+			if marshalErr != nil {
+				frameSize = maxThreadEventFrameBytes + 1
+			}
 		}
 		st.journal = append(st.journal, journalEntry{event: ev, frameSize: frameSize})
 		st.journalBytes += frameSize
@@ -446,11 +630,6 @@ func (h *StreamHub) Flush(threadID string) {
 		st.removedSet = nil
 		st.pendingThread = wire.ThreadSummary{}
 
-		// 拷贝订阅者列表
-		subscribers = make([]Conn, 0, len(st.subscribers))
-		for c := range st.subscribers {
-			subscribers = append(subscribers, c)
-		}
 		shouldNotify = true
 		if !threadSummaryEqual(st.observedSummary, ev.Payload.Thread) {
 			st.observedSummary = ev.Payload.Thread
@@ -471,7 +650,40 @@ func (h *StreamHub) Flush(threadID string) {
 		observer(threadID, "thread.summary", ev.Payload.Thread)
 	}
 
-	if marshalErr != nil || len(frameBytes) > maxThreadEventFrameBytes {
+	// 仅在存在远程连接且尚未在阈值分支编码时，于锁外做一次 JSON 编码供全部远程连接复用。
+	if hasRemote && frameBytes == nil && marshalErr == nil {
+		frameBytes, marshalErr = json.Marshal(rpcNotification{JSONRPC: "2.0", Method: "threads.event", Params: ev})
+		if marshalErr == nil && len(frameBytes) > maxThreadEventFrameBytes {
+			ev = wire.ThreadEvent{
+				ThreadID: ev.ThreadID,
+				RunID:    ev.RunID,
+				Sequence: ev.Sequence,
+				Kind:     "resync",
+				Payload: wire.ThreadEventPayload{
+					Thread: ev.Payload.Thread,
+				},
+			}
+			frameBytes, marshalErr = json.Marshal(rpcNotification{JSONRPC: "2.0", Method: "threads.event", Params: ev})
+			h.mu.Lock()
+			if st, ok := h.threads[threadID]; ok && st.runID == ev.RunID {
+				for i := len(st.journal) - 1; i >= 0; i-- {
+					if st.journal[i].event.Sequence == ev.Sequence {
+						oldSize := st.journal[i].frameSize
+						newSize := len(frameBytes)
+						if marshalErr != nil {
+							newSize = maxThreadEventFrameBytes + 1
+						}
+						st.journal[i] = journalEntry{event: ev, frameSize: newSize}
+						st.journalBytes += newSize - oldSize
+						break
+					}
+				}
+			}
+			h.mu.Unlock()
+		}
+	}
+
+	if marshalErr != nil || (frameBytes != nil && len(frameBytes) > maxThreadEventFrameBytes) {
 		// 摘要本身也超限时通过断连强制重新同步，绝不发送超大帧。
 		for _, c := range subscribers {
 			_ = c.Close()
@@ -482,7 +694,17 @@ func (h *StreamHub) Flush(threadID string) {
 
 	var failed []Conn
 	for _, c := range subscribers {
-		if err := c.Notify("threads.event", ev); err != nil {
+		var err error
+		if !isDirectLocalConn(c) {
+			if rc, ok := c.(rawFrameConn); ok && frameBytes != nil {
+				err = rc.NotifyRaw(frameBytes)
+			} else {
+				err = c.Notify("threads.event", ev)
+			}
+		} else {
+			err = c.Notify("threads.event", ev)
+		}
+		if err != nil {
 			failed = append(failed, c)
 		}
 	}

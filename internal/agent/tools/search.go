@@ -18,9 +18,13 @@ import (
 	"mcode/internal/procattr"
 )
 
-func globMatch(pattern, path string) (bool, error) {
+type compiledGlob struct {
+	expr     *regexp.Regexp
+	hasSlash bool
+}
+
+func compileGlob(pattern string) (compiledGlob, error) {
 	pattern = filepath.ToSlash(pattern)
-	path = filepath.ToSlash(path)
 	var re strings.Builder
 	re.WriteByte('^')
 	runes := []rune(pattern)
@@ -47,12 +51,25 @@ func globMatch(pattern, path string) (bool, error) {
 	re.WriteByte('$')
 	expr, err := regexp.Compile(re.String())
 	if err != nil {
+		return compiledGlob{}, err
+	}
+	return compiledGlob{expr: expr, hasSlash: strings.Contains(pattern, "/")}, nil
+}
+
+func (g compiledGlob) match(path string) bool {
+	path = filepath.ToSlash(path)
+	if !g.expr.MatchString(path) && !g.hasSlash {
+		return g.expr.MatchString(filepath.Base(path))
+	}
+	return g.expr.MatchString(path)
+}
+
+func globMatch(pattern, path string) (bool, error) {
+	g, err := compileGlob(pattern)
+	if err != nil {
 		return false, err
 	}
-	if !expr.MatchString(path) && !strings.Contains(pattern, "/") {
-		return expr.MatchString(filepath.Base(path)), nil
-	}
-	return expr.MatchString(path), nil
+	return g.match(path), nil
 }
 
 var gitSearchTimeout = 10 * time.Second
@@ -104,12 +121,6 @@ func candidates(ctx context.Context, env Env, root string) ([]string, error) {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			if SecretPath(p) {
-				if d.IsDir() {
-					return filepath.SkipDir
-				}
-				return nil
-			}
 			if d.IsDir() {
 				if p != root {
 					switch d.Name() {
@@ -117,12 +128,16 @@ func candidates(ctx context.Context, env Env, root string) ([]string, error) {
 						return filepath.SkipDir
 					}
 				}
+				if SecretPath(p) {
+					return filepath.SkipDir
+				}
 				return nil
 			}
-			if _, err := resolveRead(env, p); err != nil {
+			resolved, err := resolveRead(env, p)
+			if err != nil {
 				return nil
 			}
-			info, err := os.Stat(p)
+			info, err := os.Stat(resolved)
 			if err == nil && info.Mode().IsRegular() {
 				files = append(files, p)
 			}
@@ -213,6 +228,10 @@ func findFiles(ctx context.Context, env Env, raw json.RawMessage) (Result, error
 		}
 		return failure(e)
 	}
+	matcher, e := compileGlob(a.Pattern)
+	if e != nil {
+		return failure(e)
+	}
 	var out strings.Builder
 	n := 0
 	for _, p := range files {
@@ -223,11 +242,7 @@ func findFiles(ctx context.Context, env Env, raw json.RawMessage) (Result, error
 		if e != nil {
 			continue
 		}
-		match, e := globMatch(a.Pattern, rel)
-		if e != nil {
-			return failure(e)
-		}
-		if !match {
+		if !matcher.match(rel) {
 			continue
 		}
 		if !isTextFile(env, p) {
@@ -279,6 +294,18 @@ func grepFiles(ctx context.Context, env Env, raw json.RawMessage) (Result, error
 		}
 		return failure(e)
 	}
+	var (
+		hasGlob     bool
+		globMatcher compiledGlob
+	)
+	if a.Glob != "" {
+		var err error
+		globMatcher, err = compileGlob(a.Glob)
+		if err != nil {
+			return failure(err)
+		}
+		hasGlob = true
+	}
 	var out strings.Builder
 	n := 0
 	truncated := false
@@ -290,14 +317,8 @@ func grepFiles(ctx context.Context, env Env, raw json.RawMessage) (Result, error
 		if e != nil {
 			continue
 		}
-		if a.Glob != "" {
-			match, err := globMatch(a.Glob, rel)
-			if err != nil {
-				return failure(err)
-			}
-			if !match {
-				continue
-			}
+		if hasGlob && !globMatcher.match(rel) {
+			continue
 		}
 		text, ok := fileText(env, p)
 		if !ok {

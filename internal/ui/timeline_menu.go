@@ -487,6 +487,7 @@ func (s *chatState) quoteIntoDraft(text string) {
 		s.draft = strings.TrimRight(s.draft, "\n") + "\n\n" + quote
 	}
 	s.draftText = richtext.NewText(s.draft)
+	s.draftHasTags = false
 	s.completionKind = completionNone
 	s.mu.Unlock()
 	s.publishComposerInput()

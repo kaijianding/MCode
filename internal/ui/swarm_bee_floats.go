@@ -2227,10 +2227,11 @@ func renderBeeTimelineWithRowCount(s *chatState, bee SwarmBee) func() int {
 	s.resetRevealBaseline()
 
 	type beeSnap struct {
-		hasMessages bool
-		running     bool
-		rowIDs      []string
-		rows        map[string]timelineRowData
+		hasMessages   bool
+		running       bool
+		rowIDs        []string
+		rows          map[string]timelineRowData
+		onlyChangedID string
 	}
 
 	ui.Effect(func() {
@@ -2238,6 +2239,14 @@ func renderBeeTimelineWithRowCount(s *chatState, bee SwarmBee) func() int {
 			ensureChatMarkdown(s)
 		}
 	})
+
+	var (
+		cachedThreadID string
+		cachedExpanded uint64
+		cachedRunning  bool
+		cachedRowIDs   []string
+		cachedRows     map[string]timelineRowData
+	)
 
 	compute := func() beeSnap {
 		groupsOpenChanged := timelineSettingsChanged(s)
@@ -2266,13 +2275,63 @@ func renderBeeTimelineWithRowCount(s *chatState, bee SwarmBee) func() int {
 		}
 		needRebuild := s.messagesRev != s.timelineCacheRev || s.timelineCacheMsgs == nil || expandedRev != s.timelineCacheExpandedRev || selectedID != s.timelineSnapshotThreadID || runningTurnKey != s.timelineSnapshotRunningTurn || groupsOpenChanged
 		rev := s.messagesRev
-		var messages []Message
+		var (
+			messages      []Message
+			onlyChangedID string
+		)
+		if needRebuild && !groupsOpenChanged &&
+			s.timelineCacheMsgs != nil &&
+			len(s.timelineCacheMsgs) == len(s.messages) &&
+			len(s.messages) > 0 &&
+			len(s.timelineCacheItems) > 0 &&
+			len(s.timelineSnapshotMsgs) == len(s.messages) &&
+			s.timelineSnapshotThreadID == selectedID &&
+			expandedRev == s.timelineCacheExpandedRev &&
+			runningTurnKey == s.timelineSnapshotRunningTurn &&
+			s.messagesRev == s.messagesTailCheckRev &&
+			s.timelineCacheRev >= s.messagesTailBaseRev &&
+			s.timelineCacheRev < s.messagesRev {
+			n := len(s.messages)
+			currLast := s.messages[n-1]
+			prevLast := s.timelineCacheMsgs[n-1]
+			lastBaseIdx := len(s.timelineCacheItems) - 1
+			lastItem := s.timelineCacheItems[lastBaseIdx]
+			if lastItem.kind == timelineItemSingle &&
+				lastItem.msg.ID == currLast.ID &&
+				lastItem.msgIndex == n-1 &&
+				canTailStreamMessageUpdate(prevLast, currLast) {
+				prevCacheRev := s.timelineCacheRev
+				s.timelineCacheMsgs[n-1] = currLast
+				s.timelineSnapshotMsgs[n-1] = makeMessageFingerprint(currLast)
+				s.timelineCacheItems[lastBaseIdx].msg = currLast
+				if s.lastAsstValid && s.lastAsstRev == prevCacheRev {
+					s.lastAsstRev = rev
+				}
+				if s.maxTurnValid && s.maxTurnRev == prevCacheRev {
+					s.maxTurnRev = rev
+				}
+				if s.swarmReportedValid && s.swarmReportedRev == prevCacheRev {
+					s.swarmReportedRev = rev
+				}
+				s.timelineCacheRev = rev
+				messages = s.timelineCacheMsgs
+				needRebuild = false
+				if cachedRows != nil && cachedThreadID == selectedID && cachedExpanded == expandedRev && cachedRunning == running {
+					if _, exists := cachedRows[currLast.ID]; exists {
+						onlyChangedID = currLast.ID
+					}
+				}
+			}
+		}
 		if needRebuild {
 			messages = slices.Clone(s.messages)
 		}
 		curUsage := s.threadUsage
 		needScrollToEnd := s.takeScrollToEndLocked()
-		expanded := cloneBoolMap(s.expandedTool)
+		var expanded map[string]bool
+		if needRebuild {
+			expanded = cloneBoolMap(s.expandedTool)
+		}
 		s.mu.Unlock()
 		if needScrollToEnd {
 			s.chatList.ScrollToEnd()
@@ -2285,6 +2344,7 @@ func renderBeeTimelineWithRowCount(s *chatState, bee SwarmBee) func() int {
 			s.timelineCacheMsgs = messages
 			s.timelineCacheItems = items
 			s.timelineAssembledValid = false
+			s.timelineFinalSnapValid = false
 			s.timelineCacheExpandedRev = expandedRev
 			s.timelineSnapshotThreadID = selectedID
 			s.timelineSnapshotMsgs = fps
@@ -2295,6 +2355,8 @@ func renderBeeTimelineWithRowCount(s *chatState, bee SwarmBee) func() int {
 		}
 
 		if len(messages) == 0 {
+			cachedRows = nil
+			cachedRowIDs = nil
 			return beeSnap{running: running}
 		}
 
@@ -2312,6 +2374,26 @@ func renderBeeTimelineWithRowCount(s *chatState, bee SwarmBee) func() int {
 		s.mu.Lock()
 		lastLiveID := s.lastLiveID
 		s.mu.Unlock()
+
+		if onlyChangedID != "" {
+			row := cachedRows[onlyChangedID]
+			baseItem := s.timelineCacheItems[len(s.timelineCacheItems)-1]
+			row.item = baseItem
+			turnUsage, hasUsage := curUsage.Turns[baseItem.turnIndex]
+			row.turnUsage = turnUsage
+			row.hasUsage = hasUsage
+			rowLiveID, rowLastLiveID := rowLiveIDsForItem(baseItem, liveID, lastLiveID)
+			row.liveID = rowLiveID
+			row.lastLiveID = rowLastLiveID
+			cachedRows[onlyChangedID] = row
+			return beeSnap{
+				hasMessages:   true,
+				running:       running,
+				rowIDs:        cachedRowIDs,
+				rows:          cachedRows,
+				onlyChangedID: onlyChangedID,
+			}
+		}
 
 		// 只在运行中复制时间线缓存并补“回复中”指示项。
 		items := s.timelineCacheItems
@@ -2342,6 +2424,11 @@ func renderBeeTimelineWithRowCount(s *chatState, bee SwarmBee) func() int {
 				topGap:          timelineItemTopGap(items, i, 12),
 			}
 		}
+		cachedThreadID = selectedID
+		cachedExpanded = expandedRev
+		cachedRunning = running
+		cachedRowIDs = rowIDs
+		cachedRows = rows
 		return beeSnap{
 			hasMessages: true,
 			running:     running,
@@ -2382,6 +2469,14 @@ func renderBeeTimelineWithRowCount(s *chatState, bee SwarmBee) func() int {
 		latestRows = snap.rows
 		hasMessagesSig.Set(snap.hasMessages)
 		runningSig.Set(snap.running)
+		if snap.onlyChangedID != "" {
+			if sig := rowSigs[snap.onlyChangedID]; sig != nil {
+				if data, ok := latestRows[snap.onlyChangedID]; ok {
+					sig.Set(data)
+				}
+			}
+			return
+		}
 		rowIDsSig.Set(snap.rowIDs)
 		for id, sig := range rowSigs {
 			if data, ok := latestRows[id]; ok {

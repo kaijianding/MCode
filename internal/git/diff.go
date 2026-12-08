@@ -302,7 +302,7 @@ func parseUnifiedDiff(data []byte, deferLarge bool) ([]FileDiff, error) {
 		return []FileDiff{}, nil
 	}
 
-	lines := splitLines(data)
+	text := string(data)
 	var diffs []FileDiff
 
 	var current *FileDiff
@@ -310,8 +310,9 @@ func parseUnifiedDiff(data []byte, deferLarge bool) ([]FileDiff, error) {
 	var oldNo, newNo int
 	var fallbackOld, fallbackNew string
 
-	// 当前单文件补丁的原文与统计，用于延迟解析
-	var fileLines []string
+	// 当前单文件补丁原文范围（字节偏移）与统计，用于延迟解析，避免为每个文件维护整套行切片。
+	var fileStart, fileEnd int
+	var fileHasCR bool
 	var fileLineCount, fileByteCount int
 	var fileAdditions, fileDeletions int
 	var inHunk bool
@@ -370,7 +371,12 @@ func parseUnifiedDiff(data []byte, deferLarge bool) ([]FileDiff, error) {
 		current.Deletions = fileDeletions
 		if current.IsDeferred {
 			current.Hunks = []Hunk{}
-			current.DeferredPatch = strings.Join(fileLines, "\n")
+			rawChunk := text[fileStart:fileEnd]
+			if !fileHasCR {
+				current.DeferredPatch = rawChunk
+			} else {
+				current.DeferredPatch = strings.Join(splitLines([]byte(rawChunk)), "\n")
+			}
 		}
 
 		diffs = append(diffs, *current)
@@ -378,7 +384,9 @@ func parseUnifiedDiff(data []byte, deferLarge bool) ([]FileDiff, error) {
 		fallbackOld = ""
 		fallbackNew = ""
 
-		fileLines = nil
+		fileStart = 0
+		fileEnd = 0
+		fileHasCR = false
 		fileLineCount = 0
 		fileByteCount = 0
 		fileAdditions = 0
@@ -386,7 +394,27 @@ func parseUnifiedDiff(data []byte, deferLarge bool) ([]FileDiff, error) {
 		inHunk = false
 	}
 
-	for _, line := range lines {
+	n := len(text)
+	for pos := 0; pos < n; {
+		nl := strings.IndexByte(text[pos:], '\n')
+		var rawEnd, nextPos int
+		if nl < 0 {
+			rawEnd = n
+			nextPos = n
+		} else {
+			rawEnd = pos + nl
+			nextPos = rawEnd + 1
+		}
+		lineEnd := rawEnd
+		if lineEnd > pos && text[lineEnd-1] == '\r' {
+			lineEnd--
+			if current != nil {
+				fileHasCR = true
+			}
+		}
+		line := text[pos:lineEnd]
+		pos = nextPos
+
 		if strings.HasPrefix(line, "diff --git ") {
 			flushFile()
 			fOld, fNew := parseDiffGitPaths(line)
@@ -399,8 +427,13 @@ func parseUnifiedDiff(data []byte, deferLarge bool) ([]FileDiff, error) {
 				Binary:  false,
 				Hunks:   []Hunk{},
 			}
-			// 该行本身也是当前单文件补丁原文的一部分
-			fileLines = append(fileLines, line)
+			// 记录当前文件首行起止偏移
+			fileStart = rawEnd - len(line)
+			if lineEnd != rawEnd {
+				fileStart = lineEnd - len(line)
+				fileHasCR = true
+			}
+			fileEnd = lineEnd
 			fileLineCount = 1
 			fileByteCount = len(line) + 1
 			continue
@@ -410,8 +443,8 @@ func parseUnifiedDiff(data []byte, deferLarge bool) ([]FileDiff, error) {
 			continue
 		}
 
-		// 累积单文件补丁原文并统计增删行数；超过阈值时切换为延迟解析
-		fileLines = append(fileLines, line)
+		// 累积单文件补丁结束偏移并统计增删行数；超过阈值时切换为延迟解析
+		fileEnd = lineEnd
 		fileLineCount++
 		fileByteCount += len(line) + 1
 		isHunkHeader := strings.HasPrefix(line, "@@")
@@ -478,13 +511,22 @@ func parseUnifiedDiff(data []byte, deferLarge bool) ([]FileDiff, error) {
 			}
 			oldNo = oldStart
 			newNo = newStart
+			capHint := oldLines
+			if newLines > capHint {
+				capHint = newLines
+			}
+			if capHint < 0 {
+				capHint = 0
+			} else if capHint > 1024 {
+				capHint = 1024
+			}
 			currentHunk = &Hunk{
 				OldStart: oldStart,
 				OldLines: oldLines,
 				NewStart: newStart,
 				NewLines: newLines,
 				Header:   line,
-				Lines:    []Line{},
+				Lines:    make([]Line, 0, capHint),
 			}
 			continue
 		}

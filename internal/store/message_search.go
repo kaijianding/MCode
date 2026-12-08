@@ -2,10 +2,12 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 )
 
 // 消息正文搜索：跨所有未归档会话按关键字查用户与助手的正文，
@@ -58,19 +60,41 @@ func (s *Store) SearchMessages(ctx context.Context, query string, limit int) ([]
 		limit = messageSearchMaxLimit
 	}
 
-	const sqlQuery = `
-	SELECT m.id, m.thread_id, t.title, t.project_id, m.role, m.seq, m.text, m.created_at
-	FROM messages m
-	JOIN threads t ON t.id = m.thread_id
-	WHERE t.archived = 0
-	  AND m.role IN ('user', 'assistant')
-	  AND m.kind NOT IN ('reasoning', 'thinking', 'tool', 'error', 'notice', 'info')
-	  AND m.text LIKE ? ESCAPE '\'
-	ORDER BY m.created_at DESC
-	LIMIT ?
-	`
-
-	rows, err := s.db.QueryContext(ctx, sqlQuery, "%"+likeEscape(q)+"%", limit)
+	likeArg := "%" + likeEscape(q) + "%"
+	var (
+		rows *sql.Rows
+		err  error
+	)
+	if utf8.RuneCountInString(q) >= 3 {
+		const ftsQuery = `
+		SELECT m.id, m.thread_id, t.title, t.project_id, m.role, m.seq, m.text, m.created_at
+		FROM messages_fts
+		JOIN messages m ON m.rowid = messages_fts.rowid
+		JOIN threads t ON t.id = m.thread_id
+		WHERE messages_fts MATCH ?
+		  AND t.archived = 0
+		  AND m.role IN ('user', 'assistant')
+		  AND m.kind NOT IN ('reasoning', 'thinking', 'tool', 'error', 'notice', 'info')
+		  AND m.text LIKE ? ESCAPE '\'
+		ORDER BY m.created_at DESC
+		LIMIT ?
+		`
+		ftsMatch := `"` + strings.ReplaceAll(q, `"`, `""`) + `"`
+		rows, err = s.db.QueryContext(ctx, ftsQuery, ftsMatch, likeArg, limit)
+	} else {
+		const likeQuery = `
+		SELECT m.id, m.thread_id, t.title, t.project_id, m.role, m.seq, m.text, m.created_at
+		FROM messages m
+		JOIN threads t ON t.id = m.thread_id
+		WHERE t.archived = 0
+		  AND m.role IN ('user', 'assistant')
+		  AND m.kind NOT IN ('reasoning', 'thinking', 'tool', 'error', 'notice', 'info')
+		  AND m.text LIKE ? ESCAPE '\'
+		ORDER BY m.created_at DESC
+		LIMIT ?
+		`
+		rows, err = s.db.QueryContext(ctx, likeQuery, likeArg, limit)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("query message search: %w", err)
 	}

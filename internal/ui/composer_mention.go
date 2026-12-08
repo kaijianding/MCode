@@ -177,6 +177,7 @@ func (s *chatState) enterMentionDirLocked(dir, anim string) (newDraft string) {
 		s.mentionDebounceTimer = nil
 	}
 
+	s.ensureDraftTextSyncedLocked()
 	s.syncDraftTags()
 	totalRunes := s.draftText.Len()
 	compStart := min(max(s.completionStart, 0), len(s.draft))
@@ -190,6 +191,7 @@ func (s *chatState) enterMentionDirLocked(dir, anim string) (newDraft string) {
 	}
 	s.draftText = s.draftText.Replace(start, end, richtext.NewText("@"))
 	s.draft = s.draftText.String()
+	s.draftHasTags = hasTagRuns(s.draftText)
 	target := start + 1
 	s.completionCaretTarget = target
 	if s.completionCaret >= 0 {

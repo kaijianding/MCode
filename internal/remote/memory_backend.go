@@ -220,6 +220,119 @@ type memoryThread struct {
 
 	// compactions 是 provider 报告的上下文压缩次数，与 sessionEpoch 一起构成 ContextEpoch。
 	compactions int
+
+	// activeText 与 activeReason 缓冲正在流式输出的末尾正文与思考片段，避免每次 delta
+	// 对越来越长的 Text 做 O(N²) 字符串拼接拷贝。
+	activeText   activeStreamText
+	activeReason activeStreamText
+}
+
+type activeStreamText struct {
+	msgID   string
+	msgIdx  int
+	buf     strings.Builder
+	pubLen  int
+	dirty   bool
+	counter *atomic.Int64
+}
+
+func (a *activeStreamText) setDirty(dirty bool) {
+	if a.dirty == dirty {
+		return
+	}
+	a.dirty = dirty
+	if a.counter != nil {
+		if dirty {
+			a.counter.Add(1)
+		} else {
+			a.counter.Add(-1)
+		}
+	}
+}
+
+func (a *activeStreamText) reset() {
+	a.msgID = ""
+	a.msgIdx = -1
+	a.buf.Reset()
+	a.pubLen = 0
+	a.setDirty(false)
+}
+
+func (a *activeStreamText) appendLocked(td *memoryThread, msgID, delta string, counter *atomic.Int64) (wire.ThreadMessage, bool) {
+	if counter != nil {
+		a.counter = counter
+	}
+	if a.msgID != msgID || a.msgIdx < 0 || a.msgIdx >= len(td.messages) || td.messages[a.msgIdx].ID != msgID {
+		idx := -1
+		for i := len(td.messages) - 1; i >= 0; i-- {
+			if td.messages[i].ID == msgID {
+				idx = i
+				break
+			}
+		}
+		if idx < 0 {
+			a.reset()
+			return wire.ThreadMessage{}, false
+		}
+		a.msgID = msgID
+		a.msgIdx = idx
+		a.buf.Reset()
+		a.buf.WriteString(td.messages[idx].Text)
+		a.pubLen = a.buf.Len()
+		a.setDirty(false)
+	}
+	a.buf.WriteString(delta)
+	a.setDirty(true)
+	step := a.pubLen / 4
+	if step < 256 {
+		step = 256
+	}
+	if a.buf.Len() < 256 || a.buf.Len()-a.pubLen >= step {
+		td.messages[a.msgIdx].Text = a.buf.String()
+		a.pubLen = a.buf.Len()
+		a.setDirty(false)
+		return td.messages[a.msgIdx], true
+	}
+	return wire.ThreadMessage{}, false
+}
+
+func (a *activeStreamText) materializeLocked(td *memoryThread) (wire.ThreadMessage, bool) {
+	if !a.dirty || a.msgID == "" {
+		return wire.ThreadMessage{}, false
+	}
+	if a.msgIdx < 0 || a.msgIdx >= len(td.messages) || td.messages[a.msgIdx].ID != a.msgID {
+		idx := -1
+		for i := len(td.messages) - 1; i >= 0; i-- {
+			if td.messages[i].ID == a.msgID {
+				idx = i
+				break
+			}
+		}
+		if idx < 0 {
+			a.reset()
+			return wire.ThreadMessage{}, false
+		}
+		a.msgIdx = idx
+	}
+	td.messages[a.msgIdx].Text = a.buf.String()
+	a.pubLen = a.buf.Len()
+	a.setDirty(false)
+	return td.messages[a.msgIdx], true
+}
+
+// materializeActiveTextLocked 将尚未写回 td.messages 的流式缓冲物化，保证只读视图与持久化一致。
+func (td *memoryThread) materializeActiveTextLocked() []wire.ThreadMessage {
+	if td == nil {
+		return nil
+	}
+	var changed []wire.ThreadMessage
+	if msg, ok := td.activeText.materializeLocked(td); ok {
+		changed = append(changed, msg)
+	}
+	if msg, ok := td.activeReason.materializeLocked(td); ok {
+		changed = append(changed, msg)
+	}
+	return changed
 }
 
 // isPriorityFollowUpLocked 判断跟进项是否为 priority 条目（swarm 汇报与提问转交），调用方需持有 b.mu。
@@ -371,8 +484,10 @@ type MemoryBackend struct {
 	bulk bulkUndoState
 
 	// 子会话工具读取文件路径记录（供 Swarm 报告可信度比对）
-	readPathsMu sync.Mutex
-	readPaths   map[string]map[string]struct{}
+	readPathsMu       sync.Mutex
+	readPaths         map[string]map[string]struct{}
+	dirtyStreamCount  atomic.Int64
+	removeBeforeFlush func()
 }
 
 // SetDataDir 设置数据存储根目录。
@@ -1292,7 +1407,7 @@ func NewMemoryBackend(hub *StreamHub) *MemoryBackend {
 	if _, err := exec.LookPath("git"); err == nil {
 		gitRunner = git.NewRunner("", 4)
 	}
-	return &MemoryBackend{
+	b := &MemoryBackend{
 		hub:                      hub,
 		logHub:                   NewLogStreamHub(),
 		projects:                 make(map[string]wire.ProjectSummary),
@@ -1316,6 +1431,29 @@ func NewMemoryBackend(hub *StreamHub) *MemoryBackend {
 		},
 		provisionalCleanupDelay: 2 * time.Second,
 		provisionalTimers:       make(map[string]*time.Timer),
+	}
+	if hub != nil {
+		b.removeBeforeFlush = hub.AddBeforeFlush(b.flushActiveTextForHub)
+	}
+	return b
+}
+
+func (b *MemoryBackend) flushActiveTextForHub(threadID string) {
+	if b.dirtyStreamCount.Load() == 0 {
+		return
+	}
+	b.mu.Lock()
+	td := b.threads[threadID]
+	changed := td.materializeActiveTextLocked()
+	if len(changed) == 0 {
+		b.mu.Unlock()
+		return
+	}
+	b.enrichTurnMessagesLocked(td, changed)
+	summary := b.summaryForPublishLocked(td)
+	b.mu.Unlock()
+	if b.hub != nil {
+		b.hub.Publish(threadID, changed, nil, summary)
 	}
 }
 
@@ -1478,6 +1616,10 @@ func (b *MemoryBackend) Providers() []string {
 // Close 取消正在后台运行的模拟回复 goroutine、等待后台任务全部结束，并回收所有注册的 harness
 // （实现了 io.Closer 的会被关闭，例如释放常驻子进程）。
 func (b *MemoryBackend) Close() {
+	if b.removeBeforeFlush != nil {
+		b.removeBeforeFlush()
+		b.removeBeforeFlush = nil
+	}
 	// 先把所有待处理的审批/提问卡统一撤回：撤卡不依赖 ctx 取消，Provider 侧会立刻收到明确错误。
 	b.mu.Lock()
 	batches := make([]*withdrawBatch, 0, len(b.threads))

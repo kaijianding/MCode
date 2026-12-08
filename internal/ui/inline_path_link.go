@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 	"unicode"
 
 	"github.com/egoist/mygo/ui/markdown/parser"
@@ -35,6 +36,22 @@ func inlinePathLineRange(code string) (int, int) {
 	return localFileLinkLineRange(fragment)
 }
 
+type resolvedInlinePathEntry struct {
+	abs       string
+	ok        bool
+	expiresAt time.Time
+}
+
+const (
+	resolveInlinePathCacheLimit = 1024
+	resolveInlinePathCacheTTL   = 2 * time.Second
+)
+
+var resolveInlinePathCache = struct {
+	mu sync.Mutex
+	m  map[string]resolvedInlinePathEntry
+}{m: make(map[string]resolvedInlinePathEntry)}
+
 // resolveInlinePath 判断行内代码是不是指向本机已存在的文件或目录，返回清理后的绝对路径。
 // 空白、通配符、URL 与其他地址一律不算路径；相对路径与纯文件名只在 workDir 下解析。
 func resolveInlinePath(code, workDir string) (string, bool) {
@@ -45,35 +62,69 @@ func resolveInlinePath(code, workDir string) (string, bool) {
 	if strings.ContainsAny(p, "*?<>|") || strings.ContainsFunc(p, unicode.IsSpace) {
 		return "", false
 	}
-	p = inlinePathSuffix.ReplaceAllString(p, "")
+	if loc := inlinePathSuffix.FindStringIndex(p); loc != nil {
+		p = p[:loc[0]]
+	}
 	if p == "" {
 		return "", false
 	}
+	key := workDir + "\x00" + p
+	now := time.Now()
+	resolveInlinePathCache.mu.Lock()
+	if ent, ok := resolveInlinePathCache.m[key]; ok && now.Before(ent.expiresAt) {
+		resolveInlinePathCache.mu.Unlock()
+		return ent.abs, ent.ok
+	}
+	resolveInlinePathCache.mu.Unlock()
+
+	var resolved string
+	ok := true
 	switch {
 	case strings.HasPrefix(p, "~/"):
 		home, err := os.UserHomeDir()
 		if err != nil {
-			return "", false
+			ok = false
+		} else {
+			resolved = filepath.Join(home, filepath.FromSlash(p[2:]))
 		}
-		p = filepath.Join(home, filepath.FromSlash(p[2:]))
 	case filepath.IsAbs(p):
 		// 绝对路径直接使用。
+		resolved = p
 	default:
 		if workDir == "" {
-			return "", false
+			ok = false
+		} else {
+			resolved = filepath.Join(workDir, filepath.FromSlash(p))
 		}
-		p = filepath.Join(workDir, filepath.FromSlash(p))
 	}
-	abs, err := filepath.Abs(p)
-	if err != nil {
-		return "", false
+	if ok {
+		abs, err := filepath.Abs(resolved)
+		if err != nil {
+			ok = false
+		} else {
+			abs = filepath.Clean(abs)
+			info, err := os.Stat(abs)
+			if err != nil || !(info.Mode().IsRegular() || info.IsDir()) {
+				ok = false
+			} else {
+				resolved = abs
+			}
+		}
 	}
-	abs = filepath.Clean(abs)
-	info, err := os.Stat(abs)
-	if err != nil || !(info.Mode().IsRegular() || info.IsDir()) {
-		return "", false
+	if !ok {
+		resolved = ""
 	}
-	return abs, true
+	resolveInlinePathCache.mu.Lock()
+	if len(resolveInlinePathCache.m) >= resolveInlinePathCacheLimit {
+		clear(resolveInlinePathCache.m)
+	}
+	resolveInlinePathCache.m[key] = resolvedInlinePathEntry{
+		abs:       resolved,
+		ok:        ok,
+		expiresAt: now.Add(resolveInlinePathCacheTTL),
+	}
+	resolveInlinePathCache.mu.Unlock()
+	return resolved, ok
 }
 
 // inlinePathSpan 是原文里一处待改写的行内代码路径：字节区间与目标绝对路径。

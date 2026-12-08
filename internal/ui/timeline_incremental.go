@@ -12,7 +12,7 @@ type messageFingerprint struct {
 	turnStatus      string
 	turnStartedAt   string
 	turnCompletedAt string
-	textLen         int
+	text            string
 	isFinal         bool
 	toolStatus      string
 	toolInputLen    int
@@ -42,7 +42,7 @@ func makeMessageFingerprint(m Message) messageFingerprint {
 		turnStatus:      m.TurnStatus,
 		turnStartedAt:   m.TurnStartedAt,
 		turnCompletedAt: m.TurnCompletedAt,
-		textLen:         len(m.Text),
+		text:            m.Text,
 		isFinal:         m.IsFinal,
 		toolStatus:      m.ToolStatus,
 		toolInputLen:    len(m.ToolInput),

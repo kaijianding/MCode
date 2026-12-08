@@ -441,9 +441,12 @@ func main() {
 		})
 		if openErr == nil {
 			startuptrace.Mark("app.Open done")
-			if err := builtinskills.Install(*dataFlag); err != nil {
-				log.Printf("warning: install builtin skills: %v", err)
-			}
+			dataDir := *dataFlag
+			go func() {
+				if err := builtinskills.Install(dataDir); err != nil {
+					log.Printf("warning: install builtin skills: %v", err)
+				}
+			}()
 		}
 		res = openResult{opened: opened, err: openErr}
 	}()

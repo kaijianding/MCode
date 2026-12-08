@@ -31,23 +31,26 @@ var toolDiffHashSeed = maphash.MakeSeed()
 
 // toolDiffState 保存文件修改工具步骤的内嵌 diff 状态，读写需持有 chatState.mu。
 type toolDiffState struct {
-	reviews    map[string]*toolDiffEntry
-	reviewSeq  []string
-	generation uint64
-	open       map[string]bool                 // 按消息 ID 记录是否展开
-	turnKey    map[string]string               // "threadID|#轮次序号" → "threadID|turnID"
-	entries    map[string]*toolDiffEntry       // 按 "threadID|turnID" 缓存；轮次尚未解析出时按 "threadID|#轮次序号" 临时记录
-	inline     map[string]*toolDiffInlineEntry // 按消息 ID 缓存 patch 解析结果
-	inlineSeq  []string                        // 内嵌 diff 缓存的最近使用顺序，超出上限时淘汰最旧条目
-	threads    []string                        // 最近访问的会话 ID（MRU），切换时据此保留改动缓存
-	lastSeen   map[string]string               // 会话 ID → 切走时最后一条消息 ID，用于切回后核对过期轮次
+	reviews     map[string]*toolDiffEntry
+	reviewSeq   []string
+	generation  uint64
+	open        map[string]bool                 // 按消息 ID 记录是否展开
+	turnKey     map[string]string               // "threadID|#轮次序号" → "threadID|turnID"
+	entries     map[string]*toolDiffEntry       // 按 "threadID|turnID" 缓存；轮次尚未解析出时按 "threadID|#轮次序号" 临时记录
+	inline      map[string]*toolDiffInlineEntry // 按消息 ID 缓存 patch 解析结果
+	inlineClock uint64                          // 内嵌 diff 缓存访问单调序号，淘汰时仅扫描最多 32 项
+	threads     []string                        // 最近访问的会话 ID（MRU），切换时据此保留改动缓存
+	lastSeen    map[string]string               // 会话 ID → 切走时最后一条消息 ID，用于切回后核对过期轮次
 }
 
-// toolDiffInlineEntry 缓存一条消息的 patch 文件与增删统计；指纹变化时作废。
+// toolDiffInlineEntry 缓存一条消息的 patch 文件与增删统计；输入变化时作废。
 type toolDiffInlineEntry struct {
-	fingerprint string
-	files       []git.FileDiff
-	stats       []toolDiffFileStats
+	source    string
+	text      string
+	toolInput string
+	lastUsed  uint64
+	files     []git.FileDiff
+	stats     []toolDiffFileStats
 }
 
 // toolDiffFileStats 记录单个文件的增删与总行数，避免每帧重扫全部行。
@@ -194,43 +197,56 @@ func toolDiffFingerprint(source, text, toolInput string) string {
 	return source + ":" + strconv.Itoa(len(text)) + ":" + strconv.FormatUint(sum, 16)
 }
 
-// touchToolDiffInlineLocked 记录内嵌 diff 缓存的最近使用顺序，调用方需持有 s.mu。
-func (s *chatState) touchToolDiffInlineLocked(key string) {
-	for i, existing := range s.toolDiff.inlineSeq {
-		if existing == key {
-			s.toolDiff.inlineSeq = append(s.toolDiff.inlineSeq[:i], s.toolDiff.inlineSeq[i+1:]...)
-			break
-		}
-	}
-	s.toolDiff.inlineSeq = append(s.toolDiff.inlineSeq, key)
-}
-
 // trimToolDiffInlineLocked 按最近使用顺序淘汰超出上限的内嵌 diff 缓存，调用方需持有 s.mu。
 func (s *chatState) trimToolDiffInlineLocked() {
-	for len(s.toolDiff.inlineSeq) > toolDiffInlineCacheLimit {
-		oldest := s.toolDiff.inlineSeq[0]
-		s.toolDiff.inlineSeq = s.toolDiff.inlineSeq[1:]
-		delete(s.toolDiff.inline, oldest)
+	for len(s.toolDiff.inline) > toolDiffInlineCacheLimit {
+		var oldestKey string
+		var oldestSeq uint64
+		first := true
+		for k, e := range s.toolDiff.inline {
+			if first || e == nil || e.lastUsed < oldestSeq {
+				oldestKey = k
+				if e != nil {
+					oldestSeq = e.lastUsed
+				} else {
+					oldestSeq = 0
+				}
+				first = false
+			}
+		}
+		if oldestKey == "" {
+			break
+		}
+		delete(s.toolDiff.inline, oldestKey)
 	}
 }
 
-// toolDiffDataFor 返回一条消息内嵌 diff 的渲染数据。命中缓存时不再解析补丁、不再筛选路径；
-// load 只在未命中时调用，调用期间不持有 s.mu，避免阻塞其它读写。
+// toolDiffDataFor 返回一条消息内嵌 diff 的渲染数据。命中缓存时优先比对 string header/值，
+// 跳过全量哈希与切片搬移，实现零分配快路径；load 只在未命中时调用且不持有 s.mu。
 func (s *chatState) toolDiffDataFor(m Message, source string, load func() []git.FileDiff) (toolDiffInlineData, bool) {
-	fingerprint := toolDiffFingerprint(source, m.Text, m.ToolInput)
 	key := m.ID
-	if key == "" {
-		key = fingerprint
-	}
-
-	s.mu.Lock()
-	if e := s.toolDiff.inline[key]; e != nil && e.fingerprint == fingerprint {
-		s.touchToolDiffInlineLocked(key)
-		data := toolDiffInlineData{files: e.files, stats: e.stats}
+	if key != "" {
+		s.mu.Lock()
+		if e := s.toolDiff.inline[key]; e != nil && e.source == source && e.text == m.Text && e.toolInput == m.ToolInput {
+			s.toolDiff.inlineClock++
+			e.lastUsed = s.toolDiff.inlineClock
+			data := toolDiffInlineData{files: e.files, stats: e.stats}
+			s.mu.Unlock()
+			return data, true
+		}
 		s.mu.Unlock()
-		return data, true
+	} else {
+		key = toolDiffFingerprint(source, m.Text, m.ToolInput)
+		s.mu.Lock()
+		if e := s.toolDiff.inline[key]; e != nil && e.source == source && e.text == m.Text && e.toolInput == m.ToolInput {
+			s.toolDiff.inlineClock++
+			e.lastUsed = s.toolDiff.inlineClock
+			data := toolDiffInlineData{files: e.files, stats: e.stats}
+			s.mu.Unlock()
+			return data, true
+		}
+		s.mu.Unlock()
 	}
-	s.mu.Unlock()
 
 	files := load()
 	if len(files) == 0 {
@@ -245,9 +261,16 @@ func (s *chatState) toolDiffDataFor(m Message, source string, load func() []git.
 	if s.toolDiff.inline == nil {
 		s.toolDiff.inline = make(map[string]*toolDiffInlineEntry)
 	}
-	entry := &toolDiffInlineEntry{fingerprint: fingerprint, files: files, stats: stats}
+	s.toolDiff.inlineClock++
+	entry := &toolDiffInlineEntry{
+		source:    source,
+		text:      m.Text,
+		toolInput: m.ToolInput,
+		lastUsed:  s.toolDiff.inlineClock,
+		files:     files,
+		stats:     stats,
+	}
 	s.toolDiff.inline[key] = entry
-	s.touchToolDiffInlineLocked(key)
 	s.trimToolDiffInlineLocked()
 	data := toolDiffInlineData{files: entry.files, stats: entry.stats}
 	s.mu.Unlock()

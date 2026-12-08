@@ -154,8 +154,23 @@ func claudeTaskPlanWithStarts(msgs []Message) ([]todoItem, []int, int) {
 	return tasks.items, tasks.inProgressMsg, last
 }
 
+func mayCollapseTodoMessage(m Message) bool {
+	return mayHaveTodoItems(m) || (isTodoToolMessage(m) && (strings.EqualFold(m.ToolName, "TaskCreate") || strings.EqualFold(m.ToolName, "TaskUpdate")))
+}
+
 // collapseTodoMessages 保留每轮各类待办的最后一条，Claude 任务跨轮累计。
 func collapseTodoMessages(messages []Message) []Message {
+	// 无任何待办或 Claude 任务工具消息时零分配直接返回原切片，避免流式帧高频拷贝整张切片。
+	hasTodo := false
+	for i := range messages {
+		if mayCollapseTodoMessage(messages[i]) {
+			hasTodo = true
+			break
+		}
+	}
+	if !hasTodo {
+		return messages
+	}
 	result := make([]Message, 0, len(messages))
 	keep := make([]bool, 0, len(messages))
 	var tasks claudeTaskAccumulator

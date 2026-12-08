@@ -564,6 +564,49 @@ var migrations = []string{
 	`ALTER TABLE threads ADD COLUMN account TEXT NOT NULL DEFAULT '';`,
 	// 会话为子代理显式指定的 agy 账号 ID：空串表示沿用自动路由。
 	`ALTER TABLE threads ADD COLUMN bees_account TEXT NOT NULL DEFAULT '';`,
+	// 工具耗时统计局部索引：匹配 ListAllActivityIntervals 的 WHERE 条件，避免全表扫描 messages。
+	`CREATE INDEX IF NOT EXISTS idx_messages_tool_intervals ON messages(turn_id, tool_completed_at) WHERE role = 'tool' AND tool_completed_at IS NOT NULL AND tool_completed_at <> '';`,
+	// 消息正文 trigram FTS5 外部内容索引及同步触发器，加速 >=3 rune 的全文检索。
+	`
+	CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
+		text,
+		content='messages',
+		content_rowid='rowid',
+		tokenize='trigram'
+	);
+	CREATE TRIGGER IF NOT EXISTS messages_fts_ai AFTER INSERT ON messages
+	WHEN new.role IN ('user', 'assistant')
+	  AND new.kind NOT IN ('reasoning', 'thinking', 'tool', 'error', 'notice', 'info')
+	  AND new.text <> ''
+	BEGIN
+		INSERT INTO messages_fts(rowid, text) VALUES (new.rowid, new.text);
+	END;
+	CREATE TRIGGER IF NOT EXISTS messages_fts_ad AFTER DELETE ON messages
+	WHEN old.role IN ('user', 'assistant')
+	  AND old.kind NOT IN ('reasoning', 'thinking', 'tool', 'error', 'notice', 'info')
+	  AND old.text <> ''
+	BEGIN
+		INSERT INTO messages_fts(messages_fts, rowid, text) VALUES ('delete', old.rowid, old.text);
+	END;
+	CREATE TRIGGER IF NOT EXISTS messages_fts_au AFTER UPDATE OF text, role, kind ON messages
+	BEGIN
+		INSERT INTO messages_fts(messages_fts, rowid, text)
+		SELECT 'delete', old.rowid, old.text
+		WHERE old.role IN ('user', 'assistant')
+		  AND old.kind NOT IN ('reasoning', 'thinking', 'tool', 'error', 'notice', 'info')
+		  AND old.text <> '';
+		INSERT INTO messages_fts(rowid, text)
+		SELECT new.rowid, new.text
+		WHERE new.role IN ('user', 'assistant')
+		  AND new.kind NOT IN ('reasoning', 'thinking', 'tool', 'error', 'notice', 'info')
+		  AND new.text <> '';
+	END;
+	INSERT INTO messages_fts(rowid, text)
+	SELECT rowid, text FROM messages
+	WHERE role IN ('user', 'assistant')
+	  AND kind NOT IN ('reasoning', 'thinking', 'tool', 'error', 'notice', 'info')
+	  AND text <> '';
+	`,
 }
 
 // Store 封装 SQLite 数据库操作。
@@ -787,9 +830,11 @@ func OpenWithOptions(path string, opts OpenOptions) (opened *Store, err error) {
 	if strings.Contains(cleanPath, "?") {
 		sep = "&"
 	}
-	dsn := fmt.Sprintf("file:%s%s_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_txlock=immediate", cleanPath, sep)
+	dsn := fmt.Sprintf("file:%s%s_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_pragma=temp_store(MEMORY)&_pragma=cache_size(-32000)&_txlock=immediate", cleanPath, sep)
 	if opts.FastSync {
 		dsn += "&_pragma=synchronous(OFF)"
+	} else {
+		dsn += "&_pragma=synchronous(NORMAL)"
 	}
 	filePath := physicalDBPath(cleanPath)
 	memory := isMemoryDB(path, dsn)
@@ -978,8 +1023,13 @@ func (s *Store) migrate(ctx context.Context) error {
 	}
 
 	if currentVersion == 0 && len(migrations) > 0 {
-		if err := s.applyMigrationsBatch(ctx, migrations, len(migrations)); err != nil {
+		hadDup, err := s.applyMigrationsBatch(ctx, migrations, len(migrations))
+		if err != nil {
 			return err
+		}
+		startuptrace.Mark("store migrations")
+		if !hadDup {
+			return nil
 		}
 	} else {
 		for i, sqlScript := range migrations {
@@ -992,8 +1042,8 @@ func (s *Store) migrate(ctx context.Context) error {
 				return fmt.Errorf("apply migration v%d: %w", targetVersion, err)
 			}
 		}
+		startuptrace.Mark("store migrations")
 	}
-	startuptrace.Mark("store migrations")
 
 	if err := s.ensureMigratedColumns(ctx); err != nil {
 		return err
@@ -1002,36 +1052,55 @@ func (s *Store) migrate(ctx context.Context) error {
 	return nil
 }
 
+type migratedColumnSpec struct {
+	table    string
+	tableKey string
+	col      string
+	colKey   string
+	ddl      string
+}
+
+var (
+	columnDDLRegexp   = regexp.MustCompile(`(?i)ALTER\s+TABLE\s+"?(\w+)"?\s+ADD\s+COLUMN\s+"?(\w+)"?[^;]*;`)
+	migratedColumnSet = func() []migratedColumnSpec {
+		var specs []migratedColumnSpec
+		for _, script := range migrations {
+			for _, match := range columnDDLRegexp.FindAllStringSubmatch(script, -1) {
+				specs = append(specs, migratedColumnSpec{
+					table:    match[1],
+					tableKey: strings.ToLower(match[1]),
+					col:      match[2],
+					colKey:   strings.ToLower(match[2]),
+					ddl:      match[0],
+				})
+			}
+		}
+		return specs
+	}()
+)
+
 // ensureMigratedColumns 修复历史迁移插入中间或多语句迁移跳过后续列导致的各表缺列。
 func (s *Store) ensureMigratedColumns(ctx context.Context) error {
-	columnDDL := regexp.MustCompile(`(?i)ALTER\s+TABLE\s+"?(\w+)"?\s+ADD\s+COLUMN\s+"?(\w+)"?[^;]*;`)
 	tableColumns := make(map[string]map[string]bool)
 
-	for _, script := range migrations {
-		for _, match := range columnDDL.FindAllStringSubmatch(script, -1) {
-			table := match[1]
-			col := match[2]
-			tableKey := strings.ToLower(table)
-			colKey := strings.ToLower(col)
-
-			columns, ok := tableColumns[tableKey]
-			if !ok {
-				var err error
-				columns, err = s.readTableColumns(ctx, table)
-				if err != nil {
-					return err
-				}
-				tableColumns[tableKey] = columns
+	for _, spec := range migratedColumnSet {
+		columns, ok := tableColumns[spec.tableKey]
+		if !ok {
+			var err error
+			columns, err = s.readTableColumns(ctx, spec.table)
+			if err != nil {
+				return err
 			}
-			// 表不存在时 table_info 返回空，直接跳过。
-			if len(columns) == 0 || columns[colKey] {
-				continue
-			}
-			if _, err := s.db.ExecContext(ctx, match[0]); err != nil {
-				return fmt.Errorf("ensure %s column %s: %w", table, col, err)
-			}
-			columns[colKey] = true
+			tableColumns[spec.tableKey] = columns
 		}
+		// 表不存在时 table_info 返回空，直接跳过。
+		if len(columns) == 0 || columns[spec.colKey] {
+			continue
+		}
+		if _, err := s.db.ExecContext(ctx, spec.ddl); err != nil {
+			return fmt.Errorf("ensure %s column %s: %w", spec.table, spec.col, err)
+		}
+		columns[spec.colKey] = true
 	}
 	return nil
 }
@@ -1064,27 +1133,29 @@ func (s *Store) readTableColumns(ctx context.Context, table string) (map[string]
 
 // applyMigrationsBatch 在单个事务中批量执行全新空库的全部迁移脚本，并将 user_version 推进到 targetVersion。
 // 遇到 duplicate column name 时忽略错误继续推进版本；多语句脚本中因此被跳过的 ADD COLUMN 由迁移后的 ensureMigratedColumns 补齐。
-func (s *Store) applyMigrationsBatch(ctx context.Context, scripts []string, targetVersion int) error {
+func (s *Store) applyMigrationsBatch(ctx context.Context, scripts []string, targetVersion int) (bool, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer tx.Rollback()
 
+	hadDuplicateColumn := false
 	for i, sqlScript := range scripts {
 		if _, err := tx.ExecContext(ctx, sqlScript); err != nil {
 			// 多语句脚本在首个 duplicate column name 处中止，后续缺列由 ensureMigratedColumns 补齐。
 			if !strings.Contains(err.Error(), "duplicate column name") {
-				return fmt.Errorf("apply migration v%d: %w", i+1, err)
+				return false, fmt.Errorf("apply migration v%d: %w", i+1, err)
 			}
+			hadDuplicateColumn = true
 		}
 	}
 
 	if _, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d;", targetVersion)); err != nil {
-		return err
+		return false, err
 	}
 
-	return tx.Commit()
+	return hadDuplicateColumn, tx.Commit()
 }
 
 // applyMigration 在单独的事务中执行一次迁移，并更新 user_version。
@@ -2338,17 +2409,21 @@ func (s *Store) UpdateMessage(ctx context.Context, m Message) error {
 // updateMessageTx 在调用方的事务内更新一条消息。压缩行的编码判断与写回集中在这里，
 // 供 UpdateMessage 与崩溃收尾等需要把消息更新并入更大事务的路径复用。
 func (s *Store) updateMessageTx(ctx context.Context, tx *sql.Tx, m Message) error {
-	// 消息不在 messages 里说明所在会话已被冷归档：按 ThreadID 整段回填后继续。
-	var threadID string
-	err := tx.QueryRowContext(ctx, "SELECT thread_id FROM messages WHERE id = ?", m.ID).Scan(&threadID)
-	if errors.Is(err, sql.ErrNoRows) {
-		if m.ThreadID != "" {
-			if err := s.hydrateThreadTx(ctx, tx, m.ThreadID); err != nil {
-				return err
-			}
+	// 消息不在 messages 里说明所在会话已被冷归档：按 ThreadID 整段回填后继续；
+	// 在单次查询内同时取出 text_encoding，避免热路径两次主键查表。
+	var currentEncoding string
+	err := tx.QueryRowContext(ctx, "SELECT text_encoding FROM messages WHERE id = ?", m.ID).Scan(&currentEncoding)
+	if errors.Is(err, sql.ErrNoRows) && m.ThreadID != "" {
+		if err := s.hydrateThreadTx(ctx, tx, m.ThreadID); err != nil {
+			return err
 		}
-	} else if err != nil {
-		return fmt.Errorf("read message %s thread: %w", m.ID, err)
+		err = tx.QueryRowContext(ctx, "SELECT text_encoding FROM messages WHERE id = ?", m.ID).Scan(&currentEncoding)
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("read message %s encoding: %w", m.ID, err)
 	}
 
 	isFinalInt := 0
@@ -2359,16 +2434,6 @@ func (s *Store) updateMessageTx(ctx context.Context, tx *sql.Tx, m Message) erro
 	mediaJSON, err := encodeJSONList(m.Media)
 	if err != nil {
 		return fmt.Errorf("encode media for message %s: %w", m.ID, err)
-	}
-
-	// 先看这一行当前的编码：已压缩的行必须继续以压缩形式写回，否则读路径会拿到空正文或明文与压缩字节打架。
-	var currentEncoding string
-	err = tx.QueryRowContext(ctx, "SELECT text_encoding FROM messages WHERE id = ?", m.ID).Scan(&currentEncoding)
-	if errors.Is(err, sql.ErrNoRows) {
-		return ErrNotFound
-	}
-	if err != nil {
-		return fmt.Errorf("read message %s encoding: %w", m.ID, err)
 	}
 
 	query := `UPDATE messages SET text = ?, kind = ?, is_final = ?, media = ?, tool_name = ?, tool_input = ?, tool_status = ?, tool_completed_at = ?, err_kind = ?, text_z = ?, tool_input_z = ?, text_encoding = ?, output_bytes = ? WHERE id = ?`

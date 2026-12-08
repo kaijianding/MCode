@@ -114,6 +114,10 @@ func SnapshotFile(ctx context.Context, dbPath, destination string, includeHistor
 		keep[name] = true
 	}
 	for _, name := range tables {
+		// FTS5 虚表及其内部影子表不能直接 DELETE FROM；删除源表 messages 时触发器会同步清空索引。
+		if name == "messages_fts" || strings.HasPrefix(name, "messages_fts_") {
+			continue
+		}
 		if !keep[name] {
 			if _, err = db.ExecContext(ctx, "DELETE FROM "+backupQuote(name)); err != nil {
 				return fmt.Errorf("clear snapshot table %s: %w", name, err)

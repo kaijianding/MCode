@@ -520,7 +520,7 @@ func caretByteOffset(s string, caretRune int) int {
 // draftRangeHasTagLocked 判断草稿字节区间是否落在已确认的引用 Tag 片段内，避免方向键经过已插入胶囊时误重弹补全。
 // 调用方需持有 s.mu。
 func (s *chatState) draftRangeHasTagLocked(startByte, endByte int) bool {
-	if startByte >= endByte || s.draftText.String() != s.draft {
+	if !s.draftHasTags || startByte >= endByte || s.draftText.String() != s.draft {
 		return false
 	}
 	startRune := utf8.RuneCountInString(s.draft[:startByte])
@@ -717,9 +717,29 @@ func (s *chatState) projectIDForThreadLocked(threadID string) string {
 	return ""
 }
 
+func hasTagRuns(rt richtext.Text) bool {
+	for _, run := range rt.Runs(0, rt.Len()) {
+		if run.Attributes.Tag != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// ensureDraftTextSyncedLocked 在需要读取/编辑带结构草稿前，惰性把纯文本 s.draft 同步到 s.draftText。
+func (s *chatState) ensureDraftTextSyncedLocked() {
+	if !s.draftHasTags && s.draftText.String() != s.draft {
+		s.draftText = richtext.NewText(s.draft)
+	}
+}
+
 // syncDraftTags 将普通编辑同步到富文本模型，保留未被修改的文件 Tag。
 // TextArea 保留原生组字和按键路径，Tag 通过 TextRanges 呈现。
+// 当草稿中不存在任何引用 Tag 时零分配短路，避免常规按键每次转双 []rune 并重建 richtext。
 func (s *chatState) syncDraftTags() {
+	if !s.draftHasTags {
+		return
+	}
 	old, next := []rune(s.draftText.String()), []rune(s.draft)
 	start := 0
 	for start < len(old) && start < len(next) && old[start] == next[start] {
@@ -740,10 +760,14 @@ func (s *chatState) syncDraftTags() {
 		}
 	}
 	s.draftText = s.draftText.Replace(start, a, richtext.NewText(string(next[start:b])))
+	s.draftHasTags = hasTagRuns(s.draftText)
 }
 
 // deleteTagRunAt 在光标处删除整段引用片段：Backspace 命中 start < caret <= end，Delete 命中 start <= caret < end。
 func (s *chatState) deleteTagRunAt(caret int, forward bool) (draft string, newCaret int, ok bool) {
+	if !s.draftHasTags {
+		return "", 0, false
+	}
 	s.syncDraftTags()
 	for start, run := range s.draftText.Runs(0, s.draftText.Len()) {
 		if run.Attributes.Tag == "" {
@@ -759,6 +783,7 @@ func (s *chatState) deleteTagRunAt(caret int, forward bool) (draft string, newCa
 		}
 		s.draftText = s.draftText.Replace(start, end, richtext.NewText(""))
 		s.draft = s.draftText.String()
+		s.draftHasTags = hasTagRuns(s.draftText)
 		s.publishComposerInput()
 		return s.draft, start, true
 	}
@@ -766,6 +791,9 @@ func (s *chatState) deleteTagRunAt(caret int, forward bool) (draft string, newCa
 }
 
 func (s *chatState) mentionRanges(color style.Color) []ui.TextRange {
+	if !s.draftHasTags {
+		return nil
+	}
 	var ranges []ui.TextRange
 	for start, run := range s.draftText.Runs(0, s.draftText.Len()) {
 		if run.Attributes.Tag != "" {
@@ -781,6 +809,7 @@ func (s *chatState) confirmCompletion(item completionItem) string {
 		s.enterArtifactGridLocked()
 		return s.draft
 	}
+	s.ensureDraftTextSyncedLocked()
 	s.syncDraftTags()
 	totalRunes := s.draftText.Len()
 	compStart := min(max(s.completionStart, 0), len(s.draft))
@@ -797,6 +826,7 @@ func (s *chatState) confirmCompletion(item completionItem) string {
 		s.addDraftThreadMention(item.ThreadID, item.Label)
 		s.draftText = s.draftText.Replace(start, end, richtext.NewText(""))
 		s.draft = s.draftText.String()
+		s.draftHasTags = hasTagRuns(s.draftText)
 		s.completionKind = completionNone
 		s.completionItems = nil
 		s.completionDismissedFor = ""
@@ -832,6 +862,7 @@ func (s *chatState) confirmCompletion(item completionItem) string {
 	}
 	s.draftText = s.draftText.Replace(start, end, inserted)
 	s.draft = s.draftText.String()
+	s.draftHasTags = hasTagRuns(s.draftText)
 	s.completionKind = completionNone
 	s.completionItems = nil
 	if followedBySpace {
@@ -1353,6 +1384,7 @@ func (s *chatState) runLocalSlashCommand(threadID, draft string) bool {
 func (s *chatState) clearDraftAndCompletionLocked() {
 	s.draft = ""
 	s.draftText = richtext.NewText("")
+	s.draftHasTags = false
 	s.draftThreadMentions = nil
 	s.completionKind = completionNone
 	s.completionItems = nil
@@ -2476,6 +2508,9 @@ func (s *chatState) expandArtifactTags(text string) string {
 
 // expandArtifactTagsLocked 在已持有 s.mu 时把交付物胶囊展开为 "/open-artifact..." 命令文本。
 func (s *chatState) expandArtifactTagsLocked(text string) string {
+	if !s.draftHasTags {
+		return text
+	}
 	raw := s.draftText.String()
 	trimmed := false
 	if raw != text {

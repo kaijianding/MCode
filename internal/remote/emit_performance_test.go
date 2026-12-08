@@ -123,3 +123,36 @@ func BenchmarkEmitTextDelta(b *testing.B) {
 	}
 	<-done
 }
+
+// BenchmarkEmitTextDeltaAccumulate 测量真实长回复场景下不重置正文、持续累积追加 delta 的耗时与内存分配。
+func BenchmarkEmitTextDeltaAccumulate(b *testing.B) {
+	const deltasPerRun = 2000
+	hub := NewStreamHub(StreamHubOptions{Interval: time.Hour})
+	defer hub.Close()
+	b.ReportAllocs()
+	for iter := 0; iter < b.N; iter++ {
+		b.StopTimer()
+		backend := NewMemoryBackend(hub)
+		const threadID = "00000000-0000-0000-0000-000000000065"
+		backend.AddThread(wire.ThreadSummary{ID: threadID}, nil)
+		done := make(chan struct{})
+		backend.SetHarness(&mockHarness{runFunc: func(ctx context.Context, turn harness.Turn, emit func(harness.Event)) error {
+			b.StartTimer()
+			for j := 0; j < deltasPerRun; j++ {
+				emit(harness.Event{Type: harness.EventText, Text: "delta-chunk-12345 "})
+			}
+			b.StopTimer()
+			close(done)
+			return nil
+		}}, b.TempDir(), harness.ModeAgent)
+		if _, err := backend.SendMessage(context.Background(), wire.SendMessageParams{
+			ThreadID: threadID,
+			Text:     "start",
+			ActionID: "00000000-0000-0000-0000-000000000066",
+		}); err != nil {
+			b.Fatal(err)
+		}
+		<-done
+		backend.Close()
+	}
+}

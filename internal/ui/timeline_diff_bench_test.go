@@ -105,7 +105,7 @@ func BenchmarkInlineToolDiffData10msgsUncached(b *testing.B) {
 	for i := 0; i < b.N; i++ {
 		s.mu.Lock()
 		s.toolDiff.inline = nil
-		s.toolDiff.inlineSeq = nil
+		s.toolDiff.inlineClock = 0
 		s.mu.Unlock()
 		for _, m := range msgs {
 			inlineToolDiffLoadForTest(s, m)

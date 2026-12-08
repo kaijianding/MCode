@@ -169,6 +169,13 @@ func (a *App) RecoveredStoreBackupPath() string {
 	return a.store.RecoveredBackupPath()
 }
 
+func fastLookPath(bin string) (string, error) {
+	if resolved, err := exec.LookPath(bin); err == nil {
+		return resolved, nil
+	}
+	return loginenv.LookPath(bin)
+}
+
 // Close 关闭应用资源，关闭顺序为 bee 消息保留 -> 旧收件箱迁移 -> 待处理事件接线 -> mcpProxy.Close -> mcpHub.Close -> openArtifact 关闭 -> mcp.Close -> automationSleep.Stop -> automation.Stop -> scheduler.Stop -> kanban.Close -> kanbanLeader.Close -> swarmPipeline.Stop -> swarm.Stop -> remote.Stop -> hub.Close -> backend.Close -> store.Close -> 日志文件关闭。
 func (a *App) Close() error {
 	if a.quotaCancel != nil {
@@ -414,7 +421,7 @@ func Open(opts Options) (*App, error) {
 		// 因错误提前返回时 goroutine 仍能写完退出，不会泄漏。goroutine 只读入参、只写通道。
 		claudeProbe = make(chan claudeProbeResult, 1)
 		go func() {
-			resolved, resolveErr := loginenv.LookPath(claudeBin)
+			resolved, resolveErr := fastLookPath(claudeBin)
 			if resolveErr == nil {
 				resolved, resolveErr = filepath.Abs(resolved)
 			}
@@ -1175,7 +1182,7 @@ func Open(opts Options) (*App, error) {
 		if codexBin == "" {
 			codexBin = "codex"
 		}
-		resolvedCodex, codexErr := loginenv.LookPath(codexBin)
+		resolvedCodex, codexErr := fastLookPath(codexBin)
 		if codexErr == nil {
 			resolvedCodex, codexErr = filepath.Abs(resolvedCodex)
 			if codexErr == nil {

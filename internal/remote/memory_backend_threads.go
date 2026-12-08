@@ -301,6 +301,7 @@ func (b *MemoryBackend) GetThread(ctx context.Context, threadID string) (wire.Th
 		return wire.ThreadSummary{}, err
 	}
 	b.ensureMessagesLoadedLocked(td)
+	td.materializeActiveTextLocked()
 	b.touchThreadLocked(td)
 	summary := b.summaryForPublishLocked(td)
 	summary.ParentThreadID = optionalString(td.parentThreadID)
@@ -398,6 +399,7 @@ func (b *MemoryBackend) threadHistoryLocked(params wire.HistoryParams) (wire.His
 		return wire.HistoryPage{}, err
 	}
 	b.ensureMessagesLoadedLocked(td)
+	td.materializeActiveTextLocked()
 	b.touchThreadLocked(td)
 
 	allMsgs := td.messages
@@ -536,6 +538,7 @@ func (b *MemoryBackend) isEmptyStandaloneThreadLocked(td *memoryThread, threadID
 		return false
 	}
 	b.ensureMessagesLoadedLocked(td)
+	td.materializeActiveTextLocked()
 	b.touchThreadLocked(td)
 	if !td.messagesLoaded || len(td.messages) > 0 {
 		return false

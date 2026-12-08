@@ -84,23 +84,44 @@ func secretBases(home string) []string {
 	return bases
 }
 
-// SecretPath 判断路径是否指向受保护的凭据。
-func SecretPath(target string) bool {
+// pathWithinCanonical 判断已规范化的 target 是否等于 base 或落在 base 目录内（零分配）。
+func pathWithinCanonical(base, target string) bool {
+	if base == "" {
+		return false
+	}
+	if target == base {
+		return true
+	}
+	if base == string(filepath.Separator) || (len(base) == 3 && base[1] == ':' && (base[2] == '\\' || base[2] == '/')) {
+		return strings.HasPrefix(target, base)
+	}
+	return len(target) > len(base) && strings.HasPrefix(target, base) && target[len(base)] == filepath.Separator
+}
+
+// secretPathCanonical 判断已经过 canonical 解析的路径是否指向受保护的凭据。
+func secretPathCanonical(canonicalTarget string) bool {
 	home, err := os.UserHomeDir()
 	if err != nil || home == "" {
 		return true
 	}
-	target, err = canonical(target)
-	if err != nil {
-		return true
-	}
 	for _, base := range secretBases(home) {
-		rel, err := filepath.Rel(base, target)
-		if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel) {
+		if pathWithinCanonical(base, canonicalTarget) {
 			return true
 		}
 	}
 	return false
+}
+
+// SecretPath 判断路径是否指向受保护的凭据。
+func SecretPath(target string) bool {
+	if target == "" {
+		return true
+	}
+	resolved, err := canonical(target)
+	if err != nil {
+		return true
+	}
+	return secretPathCanonical(resolved)
 }
 
 func expandPath(env Env, path string) string {
@@ -131,7 +152,7 @@ func resolveRead(env Env, path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if SecretPath(target) {
+	if secretPathCanonical(target) {
 		return "", fmt.Errorf("protected credential path: %s", target)
 	}
 	return target, nil

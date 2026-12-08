@@ -7,6 +7,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 
 	"mcode/internal/fsutil"
@@ -15,6 +16,28 @@ import (
 const configFileName = "config.json"
 
 var configWriteMu sync.Mutex
+
+type configCacheEntry struct {
+	modTimeNano int64
+	size        int64
+	cfg         Config
+	warnings    []string
+}
+
+var (
+	configCacheMu sync.RWMutex
+	configCache   = make(map[string]configCacheEntry)
+)
+
+func cacheKey(path string) string {
+	return filepath.Clean(path)
+}
+
+func invalidateConfigCache(path string) {
+	configCacheMu.Lock()
+	delete(configCache, cacheKey(path))
+	configCacheMu.Unlock()
+}
 
 // Update 在同一写锁下读取并更新配置，避免不同设置入口覆盖彼此的修改。
 func Update(dataDir string, update func(*Config) error) error {
@@ -51,9 +74,27 @@ func Load(dataDir string) (Config, error) {
 // 设置页的每次保存都卡在这一步，用户既存不下去也改不回来。
 func LoadWithWarnings(dataDir string) (Config, []string, error) {
 	path := ConfigPath(dataDir)
+	key := cacheKey(path)
+
+	info, statErr := os.Stat(path)
+	if statErr != nil {
+		if errors.Is(statErr, os.ErrNotExist) {
+			invalidateConfigCache(path)
+			return Defaults(), nil, nil
+		}
+	} else {
+		configCacheMu.RLock()
+		ent, hit := configCache[key]
+		configCacheMu.RUnlock()
+		if hit && ent.modTimeNano == info.ModTime().UnixNano() && ent.size == info.Size() {
+			return cloneConfig(ent.cfg), slices.Clone(ent.warnings), nil
+		}
+	}
+
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
+			invalidateConfigCache(path)
 			return Defaults(), nil, nil
 		}
 		return Config{}, nil, fmt.Errorf("read config file: %w", err)
@@ -77,6 +118,20 @@ func LoadWithWarnings(dataDir string) (Config, []string, error) {
 
 	if err := Validate(cfg); err != nil {
 		return Config{}, warnings, err
+	}
+
+	if afterInfo, err := os.Stat(path); err == nil {
+		configCacheMu.Lock()
+		if len(configCache) >= 64 {
+			clear(configCache)
+		}
+		configCache[key] = configCacheEntry{
+			modTimeNano: afterInfo.ModTime().UnixNano(),
+			size:        afterInfo.Size(),
+			cfg:         cloneConfig(cfg),
+			warnings:    slices.Clone(warnings),
+		}
+		configCacheMu.Unlock()
 	}
 
 	return cfg, warnings, nil
@@ -178,6 +233,7 @@ func save(dataDir string, cfg Config) error {
 	if err := fsutil.WriteFileAtomic(ConfigPath(dataDir), data, 0o600); err != nil {
 		return fmt.Errorf("write config file: %w", err)
 	}
+	invalidateConfigCache(ConfigPath(dataDir))
 
 	// 降级快照：配置升到 v8 后旧版本 mcode 读不懂新结构，另存一份 v7 镜像供回退时读取。
 	// 写失败只记日志，不影响保存结果——快照是便利，不是保存成功的前提。

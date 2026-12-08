@@ -5,8 +5,8 @@ import (
 	"context"
 	"image"
 	"math"
-	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -186,13 +186,172 @@ type timelineRowData struct {
 	topGap          float32
 }
 
+func strictSliceEqual[T comparable](a, b []T) bool {
+	if (a == nil) != (b == nil) {
+		return false
+	}
+	return slices.Equal(a, b)
+}
+
+func messageEqual(a, b Message) bool {
+	return a.ID == b.ID &&
+		a.Role == b.Role &&
+		a.Kind == b.Kind &&
+		a.Text == b.Text &&
+		a.IsFinal == b.IsFinal &&
+		a.TurnIndex == b.TurnIndex &&
+		a.TurnID == b.TurnID &&
+		a.TurnStatus == b.TurnStatus &&
+		a.TurnStartedAt == b.TurnStartedAt &&
+		a.TurnCompletedAt == b.TurnCompletedAt &&
+		strictSliceEqual(a.Media, b.Media) &&
+		a.CreatedAt == b.CreatedAt &&
+		a.ToolName == b.ToolName &&
+		a.ToolInput == b.ToolInput &&
+		a.ToolStatus == b.ToolStatus &&
+		a.ToolCompletedAt == b.ToolCompletedAt &&
+		a.ErrKind == b.ErrKind
+}
+
+func messagesSliceEqual(a, b []Message) bool {
+	if (a == nil) != (b == nil) || len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if !messageEqual(a[i], b[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func tokenUsageEqual(a, b TokenUsage) bool {
+	return a.Input == b.Input &&
+		a.Output == b.Output &&
+		a.Cached == b.Cached &&
+		a.DurationMs == b.DurationMs &&
+		strictSliceEqual(a.Requests, b.Requests) &&
+		a.ContextTokens == b.ContextTokens &&
+		a.ContextWindow == b.ContextWindow &&
+		a.CostUSD == b.CostUSD
+}
+
+func kanbanTaskEqual(a, b KanbanTask) bool {
+	return a.Origin == b.Origin &&
+		a.ParentID == b.ParentID &&
+		a.SourceMessageID == b.SourceMessageID &&
+		strictSliceEqual(a.AmendMessageIDs, b.AmendMessageIDs) &&
+		a.AcceptanceCriteria == b.AcceptanceCriteria &&
+		a.ReviewThreadID == b.ReviewThreadID &&
+		a.ReviewFeedback == b.ReviewFeedback &&
+		a.ReviewStatus == b.ReviewStatus &&
+		a.CanApprove == b.CanApprove &&
+		a.ID == b.ID &&
+		a.ProjectID == b.ProjectID &&
+		a.ThreadID == b.ThreadID &&
+		a.GoalID == b.GoalID &&
+		a.Title == b.Title &&
+		a.Notes == b.Notes &&
+		a.Status == b.Status &&
+		a.Priority == b.Priority &&
+		a.Column == b.Column &&
+		strictSliceEqual(a.DependsOn, b.DependsOn) &&
+		a.Blocked == b.Blocked &&
+		a.CanStart == b.CanStart &&
+		a.CanMove == b.CanMove &&
+		a.CanReview == b.CanReview &&
+		strictSliceEqual(a.AttentionFlags, b.AttentionFlags) &&
+		a.LastFailureReason == b.LastFailureReason &&
+		a.LastActivity == b.LastActivity &&
+		a.ReviewSummary == b.ReviewSummary &&
+		a.ResultSummary == b.ResultSummary &&
+		a.WaitKind == b.WaitKind &&
+		a.WakeAt == b.WakeAt &&
+		a.AttemptCount == b.AttemptCount &&
+		a.Revision == b.Revision &&
+		a.UpdatedAt == b.UpdatedAt
+}
+
+func kanbanTasksSliceEqual(a, b []KanbanTask) bool {
+	if (a == nil) != (b == nil) || len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if !kanbanTaskEqual(a[i], b[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func answeredQuestionEqual(a, b answeredQuestion) bool {
+	if a.ID != b.ID || a.Time != b.Time || a.Skip != b.Skip || a.TurnIndex != b.TurnIndex || a.TurnID != b.TurnID {
+		return false
+	}
+	if (a.Items == nil) != (b.Items == nil) || len(a.Items) != len(b.Items) {
+		return false
+	}
+	for i := range a.Items {
+		if a.Items[i].Prompt != b.Items[i].Prompt || !strictSliceEqual(a.Items[i].Answers, b.Items[i].Answers) {
+			return false
+		}
+	}
+	return true
+}
+
+func timelineItemsSliceEqual(a, b []timelineItem) bool {
+	if (a == nil) != (b == nil) || len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if !timelineItemEqual(a[i], b[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func timelineItemEqual(a, b timelineItem) bool {
+	return a.kind == b.kind &&
+		a.id == b.id &&
+		a.threadID == b.threadID &&
+		a.turnIndex == b.turnIndex &&
+		a.finishedAt == b.finishedAt &&
+		a.stampAt == b.stampAt &&
+		a.groupID == b.groupID &&
+		a.groupExpanded == b.groupExpanded &&
+		a.workElapsed == b.workElapsed &&
+		a.workAttention == b.workAttention &&
+		a.workRunning == b.workRunning &&
+		a.workStartedAt == b.workStartedAt &&
+		a.workHeaderID == b.workHeaderID &&
+		a.workTaskSpan == b.workTaskSpan &&
+		a.msgLastIndex == b.msgLastIndex &&
+		a.isFirst == b.isFirst &&
+		a.isLast == b.isLast &&
+		a.msgIndex == b.msgIndex &&
+		a.capsuleSpan == b.capsuleSpan &&
+		a.forkFromThreadID == b.forkFromThreadID &&
+		a.planHandoffKind == b.planHandoffKind &&
+		a.planHandoff == b.planHandoff &&
+		a.resolvedPlan == b.resolvedPlan &&
+		messageEqual(a.msg, b.msg) &&
+		kanbanTaskEqual(a.stewardTask, b.stewardTask) &&
+		kanbanTasksSliceEqual(a.stewardTasks, b.stewardTasks) &&
+		messagesSliceEqual(a.tools, b.tools) &&
+		messagesSliceEqual(a.reportMsgs, b.reportMsgs) &&
+		messagesSliceEqual(a.beatTools, b.beatTools) &&
+		answeredQuestionEqual(a.answeredQuestion, b.answeredQuestion) &&
+		timelineItemsSliceEqual(a.workItems, b.workItems)
+}
+
 func timelineRowDataEqual(a, b timelineRowData) bool {
 	if a.liveID != b.liveID || a.lastLiveID != b.lastLiveID ||
 		a.isLastAssistant != b.isLastAssistant || a.hasUsage != b.hasUsage ||
 		a.topGap != b.topGap {
 		return false
 	}
-	return reflect.DeepEqual(a.turnUsage, b.turnUsage) && reflect.DeepEqual(a.item, b.item)
+	return tokenUsageEqual(a.turnUsage, b.turnUsage) && timelineItemEqual(a.item, b.item)
 }
 
 func timelineItemHasMessageID(item timelineItem, id string) bool {
@@ -234,6 +393,20 @@ var newThreadPromptRenderHook func()
 // chatWatchApplyHook 在主会话 watchChange 回调执行时供测试统计触发次数，正式运行始终为 nil。
 var chatWatchApplyHook func()
 
+type timelineFinalSnapKey struct {
+	selectedID   string
+	baseRev      uint64
+	expandedRev  uint64
+	plansKey     string
+	approvalsKey string
+	showWait     bool
+	hasUsage     bool
+	isRunning    bool
+	loadErr      string
+	hasForwarded bool
+	forkFromID   string
+}
+
 type chatRenderSnap struct {
 	selectedID           string
 	rev                  uint64
@@ -242,6 +415,7 @@ type chatRenderSnap struct {
 	timelineItems        []timelineItem
 	rowIDs               []string
 	rowIndex             map[string]int
+	onlyChangedRowID     string
 	liveID               string
 	lastLiveID           string
 	curUsage             ThreadUsage
@@ -381,6 +555,73 @@ func syncChatRenderSideEffects(s *chatState) chatScrollAction {
 	return action
 }
 
+// canTailStreamMessageUpdate 判断一次单消息更新是否属于「仅末条普通对话消息正文变化」，
+// 满足时可直接原地更新末项而不重走整条时间线重建与组装。
+func canTailStreamMessageUpdate(prev, next Message) bool {
+	if prev.ID == "" || prev.ID != next.ID ||
+		prev.Role != next.Role ||
+		prev.Kind != next.Kind ||
+		prev.TurnIndex != next.TurnIndex ||
+		prev.TurnID != next.TurnID ||
+		prev.ToolName != next.ToolName ||
+		prev.ToolStatus != next.ToolStatus ||
+		prev.ToolInput != next.ToolInput ||
+		prev.ToolCompletedAt != next.ToolCompletedAt ||
+		prev.TurnStatus != next.TurnStatus ||
+		prev.TurnStartedAt != next.TurnStartedAt ||
+		prev.TurnCompletedAt != next.TurnCompletedAt ||
+		prev.IsFinal != next.IsFinal ||
+		prev.CreatedAt != next.CreatedAt ||
+		prev.ErrKind != next.ErrKind ||
+		(prev.Media == nil) != (next.Media == nil) ||
+		!slices.Equal(prev.Media, next.Media) {
+		return false
+	}
+	if isActivityMessage(next) ||
+		isHiddenTimelineMessage(prev) ||
+		isHiddenTimelineMessage(next) ||
+		isSwarmReportMessage(next) ||
+		mayHaveTodoItems(next) ||
+		next.Kind == planDecisionMessageKind ||
+		next.Kind == questionAnswerMessageKind {
+		return false
+	}
+	if _, _, ok := parsePlanHandoff(next); ok {
+		return false
+	}
+	return true
+}
+
+func updateTailSingleTimelineItem(items []timelineItem, msgID string, msg Message) bool {
+	for i := len(items) - 1; i >= 0; i-- {
+		if items[i].kind == timelineItemSingle && items[i].msg.ID == msgID {
+			items[i].msg = msg
+			return true
+		}
+	}
+	return false
+}
+
+func pendingPlansSignature(approvals []Approval, threadID string) string {
+	if len(approvals) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	for _, a := range approvals {
+		if a.Kind != ApprovalKindPlan {
+			continue
+		}
+		if threadID != "" && a.ThreadID != "" && a.ThreadID != threadID {
+			continue
+		}
+		b.WriteString(a.RequestID)
+		b.WriteByte('|')
+		b.WriteString(a.TurnID)
+		b.WriteByte(';')
+	}
+	return b.String()
+}
+
 func buildChatRenderSnap(s *chatState) chatRenderSnap {
 	if s == nil {
 		return chatRenderSnap{}
@@ -404,23 +645,95 @@ func buildChatRenderSnap(s *chatState) chatRenderSnap {
 	expandedRev := s.expandedRev
 	needRebuild := s.messagesRev != s.timelineCacheRev || s.timelineCacheMsgs == nil || expandedRev != s.timelineCacheExpandedRev || selectedID != s.timelineSnapshotThreadID || runningTurnKey != s.timelineSnapshotRunningTurn || groupsOpenChanged
 	rev := s.messagesRev
-	var messages []Message
+
+	// 尾部流式 O(1) 快路径：仅末条普通正文消息增量追加时，跳过全量切片克隆、todo 折叠、全量指纹与拼装。
+	var (
+		tailPatched      bool
+		onlyChangedRowID string
+		messages         []Message
+	)
+	if needRebuild && !groupsOpenChanged &&
+		s.timelineCacheMsgs != nil &&
+		len(s.timelineCacheMsgs) == len(s.messages) &&
+		len(s.messages) > 0 &&
+		len(s.timelineCacheItems) > 0 &&
+		len(s.timelineSnapshotMsgs) == len(s.messages) &&
+		s.timelineSnapshotThreadID == selectedID &&
+		expandedRev == s.timelineCacheExpandedRev &&
+		runningTurnKey == s.timelineSnapshotRunningTurn &&
+		s.messagesRev == s.messagesTailCheckRev &&
+		s.timelineCacheRev >= s.messagesTailBaseRev &&
+		s.timelineCacheRev < s.messagesRev {
+		n := len(s.messages)
+		currLast := s.messages[n-1]
+		prevLast := s.timelineCacheMsgs[n-1]
+		lastBaseIdx := len(s.timelineCacheItems) - 1
+		lastItem := s.timelineCacheItems[lastBaseIdx]
+		if lastItem.kind == timelineItemSingle &&
+			lastItem.msg.ID == currLast.ID &&
+			lastItem.msgIndex == n-1 &&
+			canTailStreamMessageUpdate(prevLast, currLast) {
+			prevCacheRev := s.timelineCacheRev
+			s.timelineCacheMsgs[n-1] = currLast
+			s.timelineSnapshotMsgs[n-1] = makeMessageFingerprint(currLast)
+			s.timelineCacheItems[lastBaseIdx].msg = currLast
+			if s.timelineAssembledValid &&
+				s.timelineAssembledSel == selectedID &&
+				s.timelineAssembledRev == prevCacheRev &&
+				s.timelineAssembledExpand == expandedRev &&
+				updateTailSingleTimelineItem(s.timelineAssembledItems, currLast.ID, currLast) {
+				s.timelineAssembledRev = rev
+			} else {
+				s.timelineAssembledValid = false
+			}
+			if s.timelineFinalSnapValid &&
+				s.timelineFinalSnapSig.selectedID == selectedID &&
+				s.timelineFinalSnapSig.baseRev == prevCacheRev &&
+				updateTailSingleTimelineItem(s.timelineFinalSnapItems, currLast.ID, currLast) {
+				s.timelineFinalSnapSig.baseRev = rev
+			} else {
+				s.timelineFinalSnapValid = false
+			}
+			if s.lastAsstValid && s.lastAsstRev == prevCacheRev {
+				s.lastAsstRev = rev
+			}
+			if s.maxTurnValid && s.maxTurnRev == prevCacheRev {
+				s.maxTurnRev = rev
+			}
+			if s.swarmReportedValid && s.swarmReportedRev == prevCacheRev {
+				s.swarmReportedRev = rev
+			}
+			s.timelineCacheRev = rev
+			messages = s.timelineCacheMsgs
+			needRebuild = false
+			tailPatched = true
+			onlyChangedRowID = currLast.ID
+		}
+	}
+
 	if needRebuild {
 		messages = make([]Message, len(s.messages))
 		copy(messages, s.messages)
 	}
 	curUsage := s.threadUsage
-	curApprovals := slices.Clone(s.approvals)
+	var curApprovals []Approval
+	if len(s.approvals) > 0 {
+		curApprovals = slices.Clone(s.approvals)
+	}
 	var curResolvedPlans []resolvedPlan
 	if s.resolvedPlans != nil && selectedID != "" {
-		curResolvedPlans = slices.Clone(s.resolvedPlans[selectedID])
+		if rp := s.resolvedPlans[selectedID]; len(rp) > 0 {
+			curResolvedPlans = slices.Clone(rp)
+		}
 	}
 	var curAnsweredQuestions []answeredQuestion
 	if s.answeredQuestions != nil && selectedID != "" {
-		curAnsweredQuestions = slices.Clone(s.answeredQuestions[selectedID])
+		if aq := s.answeredQuestions[selectedID]; len(aq) > 0 {
+			curAnsweredQuestions = slices.Clone(aq)
+		}
 	}
 	var expandedCopy map[string]bool
-	if len(s.expandedTool) > 0 {
+	if needRebuild && len(s.expandedTool) > 0 {
 		expandedCopy = make(map[string]bool, len(s.expandedTool))
 		for k, v := range s.expandedTool {
 			expandedCopy[k] = v
@@ -428,24 +741,32 @@ func buildChatRenderSnap(s *chatState) chatRenderSnap {
 	}
 	running := false
 	mainRunning := false
+	var forkSourceID, forkSourceMsgID string
 	for _, th := range s.threads {
 		if th.ID == selectedID {
 			// 子线程仍在跑时这一轮没结束，末尾活动组仍是“进行中”的组。
 			mainRunning = th.IsRunning
 			running = mainRunning || th.SwarmBusy
+			forkSourceID = th.ForkedFromThreadID
+			forkSourceMsgID = th.ForkedFromMessageID
 			break
 		}
 	}
+	loadErr := ""
+	if selectedID != "" && s.timelineLoadErrors != nil {
+		loadErr = s.timelineLoadErrors[selectedID]
+	}
 	s.mu.Unlock()
 
-	liveGroupID := liveToolGroupID(messages, running)
 	if needRebuild {
+		liveGroupID := liveToolGroupID(messages, running)
 		items, newFps := s.rebuildTimelineIncremental(selectedID, messages, expandedCopy, liveGroupID)
 		s.mu.Lock()
 		s.timelineCacheRev = rev
 		s.timelineCacheMsgs = messages
 		s.timelineCacheItems = items
 		s.timelineAssembledValid = false
+		s.timelineFinalSnapValid = false
 		s.timelineCacheExpandedRev = expandedRev
 		s.timelineSnapshotThreadID = selectedID
 		s.timelineSnapshotMsgs = newFps
@@ -457,8 +778,12 @@ func buildChatRenderSnap(s *chatState) chatRenderSnap {
 
 	// 问答记录消息已经进来时，同一请求的内存记录不再交给时间线：卡片由消息渲染，
 	// 内存记录只在消息到达前用于即时显示，两者同时出现就是两张卡片。
-	curAnsweredQuestions = dropAnsweredQuestionsRecordedInMessages(curAnsweredQuestions, messages)
-	curResolvedPlans = dropResolvedPlansRecordedInMessages(curResolvedPlans, messages)
+	if len(curAnsweredQuestions) > 0 {
+		curAnsweredQuestions = dropAnsweredQuestionsRecordedInMessages(curAnsweredQuestions, messages)
+	}
+	if len(curResolvedPlans) > 0 {
+		curResolvedPlans = dropResolvedPlansRecordedInMessages(curResolvedPlans, messages)
+	}
 
 	boardGroups := s.stewardBoardGroupsCached()
 	showBoard := stewardSelected(s, selectedID) && stewardBoardWide(chatAreaWidth(s)) && stewardBoardCount(boardGroups) > 0
@@ -481,31 +806,78 @@ func buildChatRenderSnap(s *chatState) chatRenderSnap {
 	lastLiveID := s.lastLiveID
 	s.mu.Unlock()
 
-	timelineItems := s.assembledTimelineItemsWithQuestions(curResolvedPlans, curAnsweredQuestions)
-	timelineItems = attachPendingPlanItems(slices.Clip(timelineItems), curApprovals, selectedID)
-	if waitData := backgroundTasksFor(s, selectedID); shouldShowBackgroundWait(isRunning, waitData) {
-		timelineItems = append(timelineItems, backgroundWaitItem(selectedID))
+	waitData := backgroundTasksFor(s, selectedID)
+	showWait := shouldShowBackgroundWait(isRunning, waitData)
+	hasUsage := curUsage.Total.Input+curUsage.Total.Output > 0
+	fc, fcLoaded := s.loadedForwardedContext(selectedID)
+	hasForwardedContext := fcLoaded && strings.TrimSpace(fc.Content) != ""
+	var forkOriginKey string
+	if selectedID != "" && forkSourceID != "" && forkSourceMsgID != "" {
+		forkOriginKey = forkSourceID
 	}
-	if curUsage.Total.Input+curUsage.Total.Output > 0 {
-		timelineItems = append(timelineItems, sessionUsageItem(selectedID))
+	finalKey := timelineFinalSnapKey{
+		selectedID:   selectedID,
+		baseRev:      rev,
+		expandedRev:  expandedRev,
+		plansKey:     timelineAssemblyKey(curResolvedPlans, curAnsweredQuestions),
+		approvalsKey: pendingPlansSignature(curApprovals, selectedID),
+		showWait:     showWait,
+		hasUsage:     hasUsage,
+		isRunning:    isRunning,
+		loadErr:      loadErr,
+		hasForwarded: hasForwardedContext,
+		forkFromID:   forkOriginKey,
 	}
-	if isRunning {
-		timelineItems = append(timelineItems, runningIndicatorItem(selectedID))
+	if selectedID != "" && selectedID == s.stewardThreadID() {
+		finalKey.plansKey += "|steward|" + strconv.FormatUint(s.stewardBoardRev(), 10)
 	}
+
+	var (
+		timelineItems []timelineItem
+		rowIDs        []string
+		rowIndex      map[string]int
+	)
+	s.mu.Lock()
+	if s.timelineFinalSnapValid && s.timelineFinalSnapSig == finalKey {
+		timelineItems = s.timelineFinalSnapItems
+		rowIDs = s.timelineFinalRowIDs
+		rowIndex = s.timelineFinalRowIndex
+		s.mu.Unlock()
+	} else {
+		s.mu.Unlock()
+		onlyChangedRowID = ""
+		timelineItems = s.assembledTimelineItemsWithQuestions(curResolvedPlans, curAnsweredQuestions)
+		timelineItems = attachPendingPlanItems(slices.Clip(timelineItems), curApprovals, selectedID)
+		if showWait {
+			timelineItems = append(timelineItems, backgroundWaitItem(selectedID))
+		}
+		if hasUsage {
+			timelineItems = append(timelineItems, sessionUsageItem(selectedID))
+		}
+		if isRunning {
+			timelineItems = append(timelineItems, runningIndicatorItem(selectedID))
+		}
+		rowIDs = make([]string, len(timelineItems))
+		rowIndex = make(map[string]int, len(timelineItems))
+		for i, item := range timelineItems {
+			rowIDs[i] = item.id
+			rowIndex[item.id] = i
+		}
+		s.mu.Lock()
+		if s.selectedThreadID == selectedID && s.timelineCacheRev == rev && s.expandedRev == expandedRev {
+			s.timelineFinalSnapSig = finalKey
+			s.timelineFinalSnapItems = timelineItems
+			s.timelineFinalRowIDs = rowIDs
+			s.timelineFinalRowIndex = rowIndex
+			s.timelineFinalSnapValid = true
+		}
+		s.mu.Unlock()
+	}
+	_ = tailPatched
 
 	turnRunning, latestTurn := s.runningTurn(selectedID)
 	lastAssistantPerTurn := s.lastAssistantPerTurn()
 	listGap := currentDensity(s).Gap
-
-	rowIDs := make([]string, len(timelineItems))
-	rowIndex := make(map[string]int, len(timelineItems))
-	for i, item := range timelineItems {
-		rowIDs[i] = item.id
-		rowIndex[item.id] = i
-	}
-
-	fc, fcLoaded := s.loadedForwardedContext(selectedID)
-	hasForwardedContext := fcLoaded && strings.TrimSpace(fc.Content) != ""
 	hero := composerThreadEmpty(len(messages), len(curResolvedPlans), len(curAnsweredQuestions)) && !hasForwardedContext
 	dockDec := s.composerDockDecisionFor(hero, selectedID)
 
@@ -517,6 +889,7 @@ func buildChatRenderSnap(s *chatState) chatRenderSnap {
 		timelineItems:        timelineItems,
 		rowIDs:               rowIDs,
 		rowIndex:             rowIndex,
+		onlyChangedRowID:     onlyChangedRowID,
 		liveID:               liveID,
 		lastLiveID:           lastLiveID,
 		curUsage:             curUsage,
@@ -886,12 +1259,20 @@ func renderChatActive(s *chatState) {
 		isDockedSig.Set(snap.dockDec.Docked)
 		dockPromoteSig.Set(snap.dockDec.Promote)
 		showBoardSig.Set(snap.showBoard)
-		for id, sig := range rowSigs {
-			if data, ok := snap.rowData(id); ok {
-				sig.Set(data)
+		if snap.onlyChangedRowID != "" && slices.Equal(rowIDsSig.Peek(), snap.rowIDs) {
+			if sig := rowSigs[snap.onlyChangedRowID]; sig != nil {
+				if data, ok := snap.rowData(snap.onlyChangedRowID); ok {
+					sig.Set(data)
+				}
 			}
+		} else {
+			for id, sig := range rowSigs {
+				if data, ok := snap.rowData(id); ok {
+					sig.Set(data)
+				}
+			}
+			rowIDsSig.Set(snap.rowIDs)
 		}
-		rowIDsSig.Set(snap.rowIDs)
 		timelineViewSig.Set(chatTimelineViewFromSnap(snap))
 		applyChatScroll(s, scrollAction, scrollToEndLoop)
 	})

@@ -171,6 +171,11 @@ func (c *wsConn) Notify(method string, params any) error {
 	return c.sendRaw(raw)
 }
 
+// NotifyRaw 发送已预先序列化好的 JSON-RPC 通知帧，供 StreamHub 多订阅者复用单次编码结果。
+func (c *wsConn) NotifyRaw(raw []byte) error {
+	return c.sendRaw(raw)
+}
+
 func (c *wsConn) sendRaw(msg []byte) error {
 	select {
 	case <-c.closed:

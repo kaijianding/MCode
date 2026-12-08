@@ -456,6 +456,9 @@ func (c *localConn) Info() remote.ClientInfo {
 
 func (c *localConn) MarkAuthenticated(deviceID, label string) {}
 
+// IsDirectLocal 标记该连接为同进程桌面直连通道，使 StreamHub 免除无谓的 JSON 编解码往返。
+func (c *localConn) IsDirectLocal() bool { return true }
+
 func (c *localConn) Close() error {
 	c.mu.Lock()
 	c.closed = true
@@ -473,16 +476,25 @@ func (c *localConn) Notify(method string, params any) error {
 	onApprovals := c.onApprovals
 	c.mu.Unlock()
 
-	raw, err := json.Marshal(params)
-	if err != nil {
-		return nil
-	}
-
 	switch method {
 	case "threads.event":
 		var ev wire.ThreadEvent
-		if err := json.Unmarshal(raw, &ev); err != nil {
-			return nil
+		switch v := params.(type) {
+		case wire.ThreadEvent:
+			ev = v
+		case *wire.ThreadEvent:
+			if v == nil {
+				return nil
+			}
+			ev = *v
+		default:
+			raw, err := json.Marshal(params)
+			if err != nil {
+				return nil
+			}
+			if err := json.Unmarshal(raw, &ev); err != nil {
+				return nil
+			}
 		}
 		if ev.ThreadID != threadID {
 			return nil
@@ -497,8 +509,22 @@ func (c *localConn) Notify(method string, params any) error {
 
 	case "requests.changed":
 		var reqChanged wire.RequestsChangedParams
-		if err := json.Unmarshal(raw, &reqChanged); err != nil {
-			return nil
+		switch v := params.(type) {
+		case wire.RequestsChangedParams:
+			reqChanged = v
+		case *wire.RequestsChangedParams:
+			if v == nil {
+				return nil
+			}
+			reqChanged = *v
+		default:
+			raw, err := json.Marshal(params)
+			if err != nil {
+				return nil
+			}
+			if err := json.Unmarshal(raw, &reqChanged); err != nil {
+				return nil
+			}
 		}
 		if reqChanged.ThreadID != threadID {
 			return nil

@@ -414,11 +414,7 @@ func newOpenArtifactFixture(t *testing.T, mut func(*config.Config), helperEnv ..
 		t.Fatalf("config.Save 失败: %v", err)
 	}
 	// MCP 调用需要能把会话解析到项目，因此登记一个项目和会话。
-	st, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
-	if err != nil {
-		t.Fatalf("打开测试数据库失败: %v", err)
-	}
-	t.Cleanup(func() { st.Close() })
+	st := store.OpenForTest(t)
 	if err := st.UpsertProject(context.Background(), store.Project{ID: "proj-oa", Name: "oa", Path: t.TempDir()}); err != nil {
 		t.Fatalf("插入测试项目失败: %v", err)
 	}

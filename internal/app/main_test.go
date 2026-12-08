@@ -29,6 +29,9 @@ func TestMain(m *testing.M) {
 		_ = os.Setenv("HOME", root)
 		_ = os.Setenv("USERPROFILE", root)
 		_ = os.Setenv("MCODE_DATA", filepath.Join(root, "mcode-data"))
+		// 固定轻量 /bin/sh，避免 loginenv 拉起慢速交互式 zsh/fish 配置。
+		_ = os.Setenv("SHELL", "/bin/sh")
+		_ = os.Unsetenv("ZDOTDIR")
 	}
 
 	// 测试中禁用自动标题的真实模型调用，避免拉起真实的 claude/codex CLI 发送标题生成请求。

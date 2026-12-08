@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"errors"
-	"path/filepath"
 	"reflect"
 	"testing"
 
@@ -26,12 +25,9 @@ func (b residentBackend) get(_ context.Context, _, id string) (nmem.Memory, erro
 }
 
 func TestFrontdeskMemoryResident(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	st, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { st.Close() })
+	st := store.OpenForTest(t)
 	for _, p := range []store.MemoryProposal{
 		{ID: "p1", ProjectPath: "/p", Title: "t", Source: store.MemoryProposalSourceUser, Status: store.MemoryProposalStatusAccepted, RemoteMemoryID: "m1"},
 		{ID: "p2", ProjectPath: "/p", Title: "t", Source: store.MemoryProposalSourceUser, Status: store.MemoryProposalStatusAccepted, RemoteMemoryID: "gone"},
