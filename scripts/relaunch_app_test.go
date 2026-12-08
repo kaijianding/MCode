@@ -13,6 +13,8 @@ import (
 	"time"
 )
 
+const testRelaunchAppName = "MCodeTestFixture"
+
 // waitForContent 轮询文件内容直到出现 want；后台进程是异步的，只能这样断言。
 func waitForContent(t *testing.T, path, want string, timeout time.Duration) bool {
 	t.Helper()
@@ -25,6 +27,49 @@ func waitForContent(t *testing.T, path, want string, timeout time.Duration) bool
 			return false
 		}
 		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// stopDetachedRelaunch 在清理临时目录前等待或终止脱离会话的后台脚本，
+// 避免 mock bin/ 被删除后后台进程回退调用系统的真实命令。
+func stopDetachedRelaunch(relaunchLog string) {
+	data, err := os.ReadFile(relaunchLog)
+	if err != nil {
+		return
+	}
+	const marker = "后台 PID "
+	text := string(data)
+	for {
+		idx := strings.Index(text, marker)
+		if idx < 0 {
+			break
+		}
+		rest := text[idx+len(marker):]
+		end := 0
+		for end < len(rest) && rest[end] >= '0' && rest[end] <= '9' {
+			end++
+		}
+		if end > 0 {
+			if pid, convErr := strconv.Atoi(rest[:end]); convErr == nil && pid > 1 && pid != os.Getpid() {
+				waitGone := func(timeout time.Duration) bool {
+					deadline := time.Now().Add(timeout)
+					for {
+						if err := syscall.Kill(pid, 0); err == syscall.ESRCH {
+							return true
+						}
+						if time.Now().After(deadline) {
+							return false
+						}
+						time.Sleep(20 * time.Millisecond)
+					}
+				}
+				if !waitGone(2 * time.Second) {
+					_ = syscall.Kill(-pid, syscall.SIGKILL)
+					waitGone(2 * time.Second)
+				}
+			}
+		}
+		text = rest[end:]
 	}
 }
 
@@ -95,7 +140,9 @@ func newRelaunchFixture(t *testing.T) *relaunchFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
+	relaunchLog := filepath.Join(dir, "relaunch.log")
 	t.Cleanup(func() {
+		stopDetachedRelaunch(relaunchLog)
 		deadline := time.Now().Add(10 * time.Second)
 		for {
 			err := os.RemoveAll(dir)
@@ -128,7 +175,7 @@ func newRelaunchFixture(t *testing.T) *relaunchFixture {
 		appPath:     appPath,
 		bin:         bin,
 		commandLog:  filepath.Join(dir, "commands"),
-		relaunchLog: filepath.Join(dir, "relaunch.log"),
+		relaunchLog: relaunchLog,
 	}
 }
 
@@ -178,7 +225,7 @@ func TestRelaunchAppNotRunning(t *testing.T) {
 	t.Parallel()
 	f := newRelaunchFixture(t)
 
-	cmd := exec.Command("bash", f.script, "MCode", f.appPath)
+	cmd := exec.Command("bash", f.script, testRelaunchAppName, f.appPath)
 	cmd.Env = f.env(nil)
 	output, err := cmd.CombinedOutput()
 	if err != nil {
@@ -187,13 +234,16 @@ func TestRelaunchAppNotRunning(t *testing.T) {
 	if !strings.Contains(string(output), "已在后台安排重启") {
 		t.Fatalf("缺少前台提示:\n%s", output)
 	}
-	if !waitForContent(t, f.commandLog, "open "+f.appPath, 10*time.Second) {
+	if !waitForContent(t, f.relaunchLog, "已重新启动", 10*time.Second) {
 		data, _ := os.ReadFile(f.relaunchLog)
-		t.Fatalf("后台没有打开应用，日志:\n%s", data)
+		t.Fatalf("后台重启未完成，日志:\n%s", data)
 	}
 	data, err := os.ReadFile(f.commandLog)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "open "+f.appPath) {
+		t.Fatalf("后台没有打开应用，命令日志:\n%s", data)
 	}
 	if strings.Contains(string(data), "osascript") {
 		t.Fatalf("应用未运行时不应调用 osascript:\n%s", data)
@@ -206,15 +256,22 @@ func TestRelaunchAppNonUTF8Locale(t *testing.T) {
 	t.Parallel()
 	f := newRelaunchFixture(t)
 
-	cmd := exec.Command("bash", f.script, "MCode", f.appPath)
+	cmd := exec.Command("bash", f.script, testRelaunchAppName, f.appPath)
 	cmd.Env = f.env(map[string]string{"LC_ALL": "C", "LANG": "C"})
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("非 UTF-8 locale 下脚本应当成功返回: %v\n%s", err, output)
 	}
-	if !waitForContent(t, f.commandLog, "open "+f.appPath, 10*time.Second) {
+	if !waitForContent(t, f.relaunchLog, "已重新启动", 10*time.Second) {
 		data, _ := os.ReadFile(f.relaunchLog)
-		t.Fatalf("后台没有打开应用，日志:\n%s", data)
+		t.Fatalf("后台重启未完成，日志:\n%s", data)
+	}
+	cmdData, err := os.ReadFile(f.commandLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(cmdData), "open "+f.appPath) {
+		t.Fatalf("后台没有打开应用，命令日志:\n%s", cmdData)
 	}
 	data, err := os.ReadFile(f.relaunchLog)
 	if err != nil {
@@ -231,14 +288,14 @@ func TestRelaunchAppQuitsRunningApp(t *testing.T) {
 	app := startProcess(t, "sleep", "60")
 	pid := strconv.Itoa(app.Process.Pid)
 
-	cmd := exec.Command("bash", f.script, "MCode", f.appPath)
+	cmd := exec.Command("bash", f.script, testRelaunchAppName, f.appPath)
 	cmd.Env = f.env(map[string]string{"TEST_APP_PID": pid, "TEST_QUIT_PID": pid})
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("脚本应当成功返回: %v\n%s", err, output)
 	}
-	if !waitForContent(t, f.commandLog, "open "+f.appPath, 10*time.Second) {
+	if !waitForContent(t, f.relaunchLog, "已重新启动", 10*time.Second) {
 		data, _ := os.ReadFile(f.relaunchLog)
-		t.Fatalf("后台没有打开应用，日志:\n%s", data)
+		t.Fatalf("后台重启未完成，日志:\n%s", data)
 	}
 	data, err := os.ReadFile(f.commandLog)
 	if err != nil {
@@ -259,7 +316,7 @@ func TestRelaunchAppQuitTimeout(t *testing.T) {
 	app := startProcess(t, "bash", "-c", "trap '' TERM; exec sleep 60")
 	pid := strconv.Itoa(app.Process.Pid)
 
-	cmd := exec.Command("bash", f.script, "MCode", f.appPath)
+	cmd := exec.Command("bash", f.script, testRelaunchAppName, f.appPath)
 	cmd.Env = f.env(map[string]string{
 		"TEST_APP_PID":                pid,
 		"TEST_QUIT_PID":               pid,
@@ -287,14 +344,14 @@ func TestRelaunchAppFindsAppViaLsappinfo(t *testing.T) {
 	app := startProcess(t, "sleep", "60")
 	pid := strconv.Itoa(app.Process.Pid)
 
-	cmd := exec.Command("bash", f.script, "MCode", f.appPath)
+	cmd := exec.Command("bash", f.script, testRelaunchAppName, f.appPath)
 	cmd.Env = f.env(map[string]string{"TEST_LS_PID": pid, "TEST_QUIT_PID": pid})
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("脚本应当成功返回: %v\n%s", err, output)
 	}
-	if !waitForContent(t, f.commandLog, "open "+f.appPath, 10*time.Second) {
+	if !waitForContent(t, f.relaunchLog, "已重新启动", 10*time.Second) {
 		data, _ := os.ReadFile(f.relaunchLog)
-		t.Fatalf("后台没有打开应用，日志:\n%s", data)
+		t.Fatalf("后台重启未完成，日志:\n%s", data)
 	}
 	data, err := os.ReadFile(f.commandLog)
 	if err != nil {
@@ -313,14 +370,21 @@ func TestRelaunchAppPgrepIncludesAncestors(t *testing.T) {
 	t.Parallel()
 	f := newRelaunchFixture(t)
 
-	cmd := exec.Command("bash", f.script, "MCode", f.appPath)
+	cmd := exec.Command("bash", f.script, testRelaunchAppName, f.appPath)
 	cmd.Env = f.env(nil)
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("应用未运行时脚本应当成功返回: %v\n%s", err, output)
 	}
+	if !waitForContent(t, f.relaunchLog, "已重新启动", 10*time.Second) {
+		data, _ := os.ReadFile(f.relaunchLog)
+		t.Fatalf("后台重启未完成，日志:\n%s", data)
+	}
 	want := "pgrep -a -f ^" + f.appPath + "/Contents/MacOS/"
-	if !waitForContent(t, f.commandLog, want, 10*time.Second) {
-		data, _ := os.ReadFile(f.commandLog)
+	data, err := os.ReadFile(f.commandLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), want) {
 		t.Fatalf("pgrep 参数应当包含 -a 与锚定的可执行文件路径，命令日志:\n%s", data)
 	}
 }
@@ -332,7 +396,7 @@ func TestRelaunchAppReportsStaleInstance(t *testing.T) {
 	app := startProcess(t, "sleep", "60")
 	pid := strconv.Itoa(app.Process.Pid)
 
-	cmd := exec.Command("bash", f.script, "MCode", f.appPath)
+	cmd := exec.Command("bash", f.script, testRelaunchAppName, f.appPath)
 	cmd.Env = f.env(map[string]string{"TEST_LATE_APP_PID": pid, "TEST_PS_ETIME": "01:59"})
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("前台阶段应当成功返回: %v\n%s", err, output)
@@ -357,17 +421,27 @@ func TestRelaunchAppCallerTimeout(t *testing.T) {
 	caller := startProcess(t, "sleep", "60")
 	callerPID := strconv.Itoa(caller.Process.Pid)
 
-	cmd := exec.Command("bash", f.script, "MCode", f.appPath, callerPID)
+	cmd := exec.Command("bash", f.script, testRelaunchAppName, f.appPath, callerPID)
 	cmd.Env = f.env(map[string]string{"MCODE_RELAUNCH_CALLER_TIMEOUT": "1"})
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("前台阶段应当成功返回: %v\n%s", err, output)
 	}
-	if !waitForContent(t, f.commandLog, "open "+f.appPath, 10*time.Second) {
+	if !waitForContent(t, f.relaunchLog, "已重新启动", 10*time.Second) {
 		data, _ := os.ReadFile(f.relaunchLog)
-		t.Fatalf("调用方超时后仍应打开应用，日志:\n%s", data)
+		t.Fatalf("后台重启未完成，日志:\n%s", data)
 	}
-	if !waitForContent(t, f.relaunchLog, "仍未退出", 10*time.Second) {
-		data, _ := os.ReadFile(f.relaunchLog)
+	cmdData, err := os.ReadFile(f.commandLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(cmdData), "open "+f.appPath) {
+		t.Fatalf("调用方超时后仍应打开应用，命令日志:\n%s", cmdData)
+	}
+	data, err := os.ReadFile(f.relaunchLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "仍未退出") {
 		t.Fatalf("日志应当说明调用方超时，日志:\n%s", data)
 	}
 }
@@ -377,7 +451,7 @@ func TestRelaunchAppSurvivesCallerProcessGroupKill(t *testing.T) {
 	f := newRelaunchFixture(t)
 	// 包装进程自成一个进程组：模拟 MCode 内置终端/运行脚本菜单里的调用方。
 	wrapper := exec.Command("bash", "-c",
-		"bash '"+f.script+"' 'MCode' '"+f.appPath+"' $$; sleep 30")
+		"bash '"+f.script+"' '"+testRelaunchAppName+"' '"+f.appPath+"' $$; sleep 30")
 	wrapper.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	wrapper.Env = f.env(nil)
 	if err := wrapper.Start(); err != nil {
@@ -395,9 +469,16 @@ func TestRelaunchAppSurvivesCallerProcessGroupKill(t *testing.T) {
 	}
 	// 调用方整个进程组被杀掉后，重启仍要完成。
 	_ = wrapper.Wait()
-	if !waitForContent(t, f.commandLog, "open "+f.appPath, 20*time.Second) {
+	if !waitForContent(t, f.relaunchLog, "已重新启动", 20*time.Second) {
 		data, _ := os.ReadFile(f.relaunchLog)
-		t.Fatalf("调用方被杀死后没有打开应用，日志:\n%s", data)
+		t.Fatalf("调用方被杀死后没有完成重启，日志:\n%s", data)
+	}
+	data, err := os.ReadFile(f.commandLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "open "+f.appPath) {
+		t.Fatalf("调用方被杀死后没有打开应用，命令日志:\n%s", data)
 	}
 }
 
@@ -405,7 +486,7 @@ func TestRelaunchAppMissingArgs(t *testing.T) {
 	t.Parallel()
 	f := newRelaunchFixture(t)
 
-	cmd := exec.Command("bash", f.script, "MCode")
+	cmd := exec.Command("bash", f.script, testRelaunchAppName)
 	cmd.Env = f.env(nil)
 	output, err := cmd.CombinedOutput()
 	if err == nil {
@@ -416,7 +497,7 @@ func TestRelaunchAppMissingArgs(t *testing.T) {
 	}
 
 	notDir := filepath.Join(filepath.Dir(f.appPath), "missing.app")
-	cmd = exec.Command("bash", f.script, "MCode", notDir)
+	cmd = exec.Command("bash", f.script, testRelaunchAppName, notDir)
 	cmd.Env = f.env(nil)
 	if output, err := cmd.CombinedOutput(); err == nil {
 		t.Fatalf("应用路径不是目录时应当失败:\n%s", output)
