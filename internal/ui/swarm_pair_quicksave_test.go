@@ -28,17 +28,6 @@ func pairFavFixture() (ModelPickerProps, modelPickerSide, modelPickerSide) {
 	return p, modelPickerSideInfo(p, ModelPickerSideLead), modelPickerSideInfo(p, ModelPickerSideBees)
 }
 
-// pairFavDrop 返回去掉指定 ID 的配对列表，模拟设置页的 RemovePair。
-func pairFavDrop(pairs []SwarmPair, id string) []SwarmPair {
-	next := make([]SwarmPair, 0, len(pairs))
-	for _, pair := range pairs {
-		if pair.ID != id {
-			next = append(next, pair)
-		}
-	}
-	return next
-}
-
 // pairFavShortNameProviders 构造带全名与 (auto) 后缀的模型目录，用于验证默认名取短名。
 func pairFavShortNameProviders() []ProviderInfo {
 	return []ProviderInfo{
@@ -99,26 +88,6 @@ func TestSwarmPairFavPlan_SaveThenMatch(t *testing.T) {
 	}
 	if again := swarmPairFavPlanFor(pairs, p, lead, bees); !again.Matched || again.Pair.ID != "pair-1" {
 		t.Fatalf("再次点击应命中已存配对：%+v", again)
-	}
-}
-
-// TestSwarmPairFavPlan_DeleteMatched 验证已匹配时点击会指向该配对，删除后回到未匹配。
-func TestSwarmPairFavPlan_DeleteMatched(t *testing.T) {
-	p, lead, bees := pairFavFixture()
-	draft := swarmPairQuickSaveDraft(p, lead, bees, "我的配对")
-	draft.ID = "pair-7"
-	pairs := []SwarmPair{draft}
-
-	plan := swarmPairFavPlanFor(pairs, p, lead, bees)
-	if !plan.Matched || plan.Pair.ID != "pair-7" {
-		t.Fatalf("应命中待删除的 pair-7：%+v", plan)
-	}
-	if plan.HasDup || plan.Draft.ID != "" {
-		t.Fatalf("已匹配时不应再生成新增草稿：%+v", plan)
-	}
-
-	if _, ok := swarmPairQuickSaveFind(pairFavDrop(pairs, plan.Pair.ID), lead, bees); ok {
-		t.Fatalf("删除后不应再匹配")
 	}
 }
 

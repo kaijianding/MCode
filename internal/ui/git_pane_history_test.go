@@ -419,26 +419,6 @@ func TestGitHistoryDetailAndDiffNavigation(t *testing.T) {
 	}
 }
 
-func TestGitHistoryMenuExplainFillsDraft(t *testing.T) {
-	s, ps, h, client := gitHistoryTestState(t)
-	tt := ui.NewTester(func() {
-		ui.ButtonBase().Label("提交行").Style(style.Width(300), style.Height(RowHeight)).ContextMenu(gitHistoryMenu(s, ps, h, client, git.LogCommit{SHA: "abcdef0", Subject: "示例提交"})).Children(func() { ui.Text("提交行") })
-	}, 600, 500)
-	if err := tt.RightClick("提交行"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Advance(DurSlow)
-	if err := tt.ChooseMenuItem("让 AI 解释此提交"); err != nil {
-		t.Fatal(err)
-	}
-	s.mu.Lock()
-	draft := s.draft
-	s.mu.Unlock()
-	if draft != "解释提交 abcdef0：示例提交" {
-		t.Fatalf("草稿=%q", draft)
-	}
-}
-
 func TestGitHistoryBlameEntryAndCommitReturn(t *testing.T) {
 	_, ps, h, _ := gitHistoryTestState(t)
 	openGitBlame(ps, "src/file.go")

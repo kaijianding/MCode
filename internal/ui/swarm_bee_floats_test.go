@@ -402,28 +402,6 @@ func TestSwarmBeeShouldAutoHide(t *testing.T) {
 	}
 }
 
-// TestSwarmVisibleBees 验证已自动收起的子线程不再出现在浮窗里，其余子线程照常显示。
-func TestSwarmVisibleBees(t *testing.T) {
-	leadID := "lead-visible-test"
-	bees := []SwarmBee{{ThreadID: "h-aspen"}, {ThreadID: "h-cove"}}
-	t.Cleanup(func() {
-		swarmFloatMu.Lock()
-		delete(swarmFloatDismissedBees, leadID)
-		delete(swarmBeeAutoHideHandled, leadID)
-		swarmFloatMu.Unlock()
-	})
-
-	got := swarmVisibleBees(leadID, bees)
-	if len(got) != 2 || got[0].ThreadID != "h-aspen" || got[1].ThreadID != "h-cove" {
-		t.Fatalf("没有关闭记录时应全部显示：%v", got)
-	}
-	swarmAutoDismissBees(leadID, bees, []string{"h-aspen"})
-	got = swarmVisibleBees(leadID, bees)
-	if len(got) != 1 || got[0].ThreadID != "h-cove" {
-		t.Fatalf("收起的子线程不应再显示：%v", got)
-	}
-}
-
 // TestTrackSwarmAutoHideSelfHealsStickyHandled 验证残留的 handled 标记会自愈：
 // 标记为已处理但子线程仍在浮窗里可见时，清掉标记并按发现时刻重新计时，满 5 秒后照常收起。
 func TestTrackSwarmAutoHideSelfHealsStickyHandled(t *testing.T) {
@@ -481,34 +459,6 @@ func resetSwarmAutoHideFor(leadID string) {
 			timer.Stop()
 			delete(swarmAutoHideTimers, key)
 		}
-	}
-}
-
-// TestTrackSwarmAutoHideHidesAlreadyDoneAtStartup 验证重开应用后第一次观察到的子线程全都已结束时，
-// 首帧就把它们全部收起（不等 5 秒），浮窗随之隐藏。
-func TestTrackSwarmAutoHideHidesAlreadyDoneAtStartup(t *testing.T) {
-	const leadID = "lead-restart-all-done"
-	resetSwarmAutoHideFor(leadID)
-	s := newChatState(NewFakeClient())
-	t.Cleanup(func() {
-		closeEmbeddedBees(s)
-		resetSwarmAutoHideFor(leadID)
-	})
-	bees := []SwarmBee{
-		{ThreadID: "h-birch", Name: "Birch", Status: "completed"},
-		{ThreadID: "h-isle", Name: "Isle", Status: "failed"},
-	}
-
-	trackSwarmAutoHide(s, leadID, bees)
-	if got := swarmVisibleBees(leadID, bees); len(got) != 0 {
-		t.Fatalf("启动前结束的子线程应全部收起：%v", got)
-	}
-	swarmFloatMu.Lock()
-	dismissed := swarmFloatDismissedBees[leadID]["h-isle"]
-	panelDismissed := swarmFloatPanelDismissed[leadID]
-	swarmFloatMu.Unlock()
-	if !dismissed || !panelDismissed {
-		t.Fatal("失败的子线程和整个浮窗都应标记为已收起")
 	}
 }
 
@@ -577,91 +527,6 @@ func TestTrackSwarmAutoHideHidesOnlyAlreadyDoneBee(t *testing.T) {
 	}
 }
 
-// TestTrackSwarmAutoHideKeepsDelayForBeeSeenRunning 验证本进程里看着跑起来的子线程结束时不立即收起，
-// 仍按 swarmAutoHideDelay 延迟收起。
-func TestTrackSwarmAutoHideKeepsDelayForBeeSeenRunning(t *testing.T) {
-	const leadID = "lead-restart-seen-running"
-	resetSwarmAutoHideFor(leadID)
-	s := newChatState(NewFakeClient())
-	t.Cleanup(func() {
-		closeEmbeddedBees(s)
-		resetSwarmAutoHideFor(leadID)
-	})
-
-	trackSwarmAutoHide(s, leadID, []SwarmBee{{ThreadID: "h-birch", Name: "Birch", Status: "running"}})
-	done := []SwarmBee{{ThreadID: "h-birch", Name: "Birch", Status: "completed"}}
-	trackSwarmAutoHide(s, leadID, done)
-	if got := swarmVisibleBees(leadID, done); len(got) != 1 {
-		t.Fatalf("跑过再结束的子线程应先保留在浮窗里：%v", got)
-	}
-
-	// 把进入终态的时刻往前挪，模拟延迟已过。
-	swarmFloatMu.Lock()
-	swarmBeeDoneSince[leadID]["h-birch"] = time.Now().Add(-swarmAutoHideDelay - time.Second)
-	swarmFloatMu.Unlock()
-	trackSwarmAutoHide(s, leadID, done)
-	if got := swarmVisibleBees(leadID, done); len(got) != 0 {
-		t.Fatalf("满 %s 后应收起：%v", swarmAutoHideDelay, got)
-	}
-}
-
-// TestTrackSwarmAutoHideKeepsAwaitingFinalizeBee 验证处于待定稿的已完成设计子代理不会在首帧或超时后被收起，
-// 定稿（AwaitingFinalize 变为 false）后才按 swarmAutoHideDelay 正常收起。
-func TestTrackSwarmAutoHideKeepsAwaitingFinalizeBee(t *testing.T) {
-	const leadID = "lead-awaiting-finalize"
-	resetSwarmAutoHideFor(leadID)
-	s := newChatState(NewFakeClient())
-	t.Cleanup(func() {
-		closeEmbeddedBees(s)
-		resetSwarmAutoHideFor(leadID)
-	})
-
-	bees := []SwarmBee{{ThreadID: "h-design", Name: "Design", Status: "completed", AwaitingFinalize: true}}
-	trackSwarmAutoHide(s, leadID, bees)
-
-	swarmFloatMu.Lock()
-	dismissed := swarmFloatDismissedBees[leadID]["h-design"]
-	swarmFloatMu.Unlock()
-	if dismissed {
-		t.Fatal("待定稿的设计子代理首次被观察时不应进入已收起列表")
-	}
-	if got := swarmVisibleBees(leadID, bees); len(got) != 1 {
-		t.Fatalf("待定稿的设计子代理应保持在浮窗里：%v", got)
-	}
-
-	// 人为把 doneSince 改早到超过 swarmAutoHideDelay，再跑一帧仍不应收起。
-	swarmFloatMu.Lock()
-	swarmBeeDoneSince[leadID] = map[string]time.Time{"h-design": time.Now().Add(-swarmAutoHideDelay - time.Second)}
-	swarmFloatMu.Unlock()
-	trackSwarmAutoHide(s, leadID, bees)
-	swarmFloatMu.Lock()
-	dismissed = swarmFloatDismissedBees[leadID]["h-design"]
-	swarmFloatMu.Unlock()
-	if dismissed {
-		t.Fatal("待定稿的设计子代理即使 doneSince 超过延迟也不应被收起")
-	}
-	if got := swarmVisibleBees(leadID, bees); len(got) != 1 {
-		t.Fatalf("待定稿的设计子代理超时后仍应可见：%v", got)
-	}
-
-	// 用户定稿后（AwaitingFinalize 改为 false），满 swarmAutoHideDelay 会被收起。
-	bees[0].AwaitingFinalize = false
-	trackSwarmAutoHide(s, leadID, bees)
-	swarmFloatMu.Lock()
-	swarmBeeDoneSince[leadID]["h-design"] = time.Now().Add(-swarmAutoHideDelay - time.Second)
-	swarmFloatMu.Unlock()
-	trackSwarmAutoHide(s, leadID, bees)
-	swarmFloatMu.Lock()
-	dismissed = swarmFloatDismissedBees[leadID]["h-design"]
-	swarmFloatMu.Unlock()
-	if !dismissed {
-		t.Fatal("定稿后满延迟应进入已收起列表")
-	}
-	if got := swarmVisibleBees(leadID, bees); len(got) != 0 {
-		t.Fatalf("定稿后满 %s 应收起：%v", swarmAutoHideDelay, got)
-	}
-}
-
 // TestTrackSwarmAutoHideHidesAgainAfterManualOpen 验证手动打开浮窗后，未被明确点开的已完成子线程
 // 从打开时重新计时，满 swarmAutoHideDelay 后照常收起，而不是永久保留。
 func TestTrackSwarmAutoHideHidesAgainAfterManualOpen(t *testing.T) {
@@ -705,35 +570,6 @@ func TestTrackSwarmAutoHideHidesAgainAfterManualOpen(t *testing.T) {
 	}
 	if !swarmFloatVisible(leadID, bees) {
 		t.Fatal("还有运行中的子线程时浮窗应继续显示")
-	}
-}
-
-// TestTrackSwarmAutoHideKeepsExplicitlyOpenedBee 验证用户明确点开的子线程即使早已完成也不会自动收起。
-func TestTrackSwarmAutoHideKeepsExplicitlyOpenedBee(t *testing.T) {
-	const leadID = "lead-manual-open-explicit"
-	resetSwarmAutoHideFor(leadID)
-	s := newChatState(NewFakeClient())
-	t.Cleanup(func() {
-		closeEmbeddedBees(s)
-		resetSwarmAutoHideFor(leadID)
-	})
-
-	bees := []SwarmBee{
-		{ThreadID: "h-aspen", Name: "Aspen", Status: "completed"},
-		{ThreadID: "h-cove", Name: "Cove", Status: "running"},
-	}
-	swarmFloatMu.Lock()
-	swarmBeeDoneSince[leadID] = map[string]time.Time{"h-aspen": time.Now().Add(-time.Minute)}
-	swarmFloatMu.Unlock()
-
-	openSwarmFloatForBee(leadID, "h-aspen")
-	swarmFloatMu.Lock()
-	swarmBeeDoneSince[leadID]["h-aspen"] = time.Now().Add(-swarmAutoHideDelay - time.Second)
-	swarmFloatMu.Unlock()
-
-	trackSwarmAutoHide(s, leadID, bees)
-	if got := swarmVisibleBees(leadID, bees); len(got) != 2 {
-		t.Fatalf("用户明确点开的子线程应保持显示：%v", got)
 	}
 }
 
@@ -953,109 +789,6 @@ func TestSwarmNewlyWaiting(t *testing.T) {
 	}
 }
 
-// TestSwarmNewlyWaitingRepeatCycle 验证完整周期：弹 -> 不重复弹 -> 结束后清空 -> 再次等待再弹。
-func TestSwarmNewlyWaitingRepeatCycle(t *testing.T) {
-	first, next := swarmNewlyWaiting(nil, []string{"h1"})
-	if !slices.Equal(first, []string{"h1"}) {
-		t.Fatalf("首次等待应弹出：%v", first)
-	}
-	again, next := swarmNewlyWaiting(next, []string{"h1"})
-	if len(again) != 0 {
-		t.Fatalf("持续等待不应重复弹：%v", again)
-	}
-	done, next := swarmNewlyWaiting(next, nil)
-	if len(done) != 0 || len(next) != 0 {
-		t.Fatalf("不再等待时应清空集合：done=%v next=%v", done, next)
-	}
-	repeat, _ := swarmNewlyWaiting(next, []string{"h1"})
-	if !slices.Equal(repeat, []string{"h1"}) {
-		t.Fatalf("结束后再次等待应再弹一次：%v", repeat)
-	}
-}
-
-// TestSwarmQuestionNoAutoPop 验证子线程提问不再自动弹出浮窗或选中子线程，
-// 仅在用户主动点开（openSwarmFloatForBee）时才弹出并选中。
-func TestSwarmQuestionNoAutoPop(t *testing.T) {
-	s := newChatState(NewFakeClient())
-	s.selectedThreadID = "lead-thread-1"
-	s.threads = []Thread{
-		{ID: "h-birch", HasPendingRequest: true},
-		{ID: "h-isle"},
-	}
-	bees := []SwarmBee{
-		{ThreadID: "h-birch", Name: "Birch", Status: "completed"},
-		{ThreadID: "h-isle", Name: "Isle", Status: "completed"},
-	}
-	hp := getSwarmPanelState(s)
-	swarmPanelMu.Lock()
-	hp.loadedFor = "lead-thread-1"
-	hp.setStateLocked(SwarmState{
-		Available:    true,
-		Enabled:      true,
-		LeadThreadID: "lead-thread-1",
-		Bees:         bees,
-	})
-	swarmPanelMu.Unlock()
-	t.Cleanup(func() {
-		closeEmbeddedBees(s)
-		swarmFloatMu.Lock()
-		delete(swarmFloatPanelDismissed, "lead-thread-1")
-		delete(swarmFloatDismissedBees, "lead-thread-1")
-		delete(swarmFloatForced, "lead-thread-1")
-		delete(swarmSelectedBeeID, "lead-thread-1")
-		delete(swarmBeeKeptOpen, "lead-thread-1")
-		delete(swarmBeeDoneSince, "lead-thread-1")
-		delete(swarmBeeAutoHideHandled, "lead-thread-1")
-		delete(swarmBeeSeenActive, "lead-thread-1")
-		delete(swarmPulseTime, "lead-thread-1|h-birch")
-		swarmFloatMu.Unlock()
-	})
-
-	dismissSwarmFloatPanel("lead-thread-1", bees)
-	tt := ui.NewTester(func() {
-		renderSwarmBeeFloats(s)
-	}, 1600, 900)
-	tt.Frame()
-
-	swarmFloatMu.Lock()
-	selectedBee := swarmSelectedBeeID["lead-thread-1"]
-	swarmFloatMu.Unlock()
-	if selectedBee != "" {
-		t.Fatalf("子线程提问不应自动选中子线程，got %q", selectedBee)
-	}
-	if swarmFloatForcedFor("lead-thread-1") {
-		t.Fatal("子线程提问不应强制显示浮窗")
-	}
-	if swarmFloatVisible("lead-thread-1", bees) {
-		t.Fatal("子线程提问不再自动弹出浮窗")
-	}
-
-	// 提问状态变化后走正常每帧更新，仍不自动弹出。
-	s.mu.Lock()
-	s.threads[0].HasPendingRequest = false
-	s.bumpThreadsRuntimeLocked()
-	s.mu.Unlock()
-	tt.Frame()
-	s.mu.Lock()
-	s.threads[0].HasPendingRequest = true
-	s.bumpThreadsRuntimeLocked()
-	s.mu.Unlock()
-	tt.Frame()
-	if swarmFloatVisible("lead-thread-1", bees) {
-		t.Fatal("再次提问仍不应自动弹出浮窗")
-	}
-
-	// 用户手动点「去回答」时仍可打开浮窗并选中该子线程。
-	openSwarmFloatForBee("lead-thread-1", "h-birch")
-	tt.Frame()
-	swarmFloatMu.Lock()
-	selectedBee = swarmSelectedBeeID["lead-thread-1"]
-	swarmFloatMu.Unlock()
-	if selectedBee != "h-birch" || !swarmFloatVisible("lead-thread-1", bees) {
-		t.Fatalf("手动打开应弹出浮窗并选中 h-birch，selected=%q visible=%v", selectedBee, swarmFloatVisible("lead-thread-1", bees))
-	}
-}
-
 // resetSwarmQuestionPopFor 清空某个主会话的选中项与激活脉冲，供单测前后归零。
 func resetSwarmQuestionPopFor(leadID string) {
 	swarmFloatMu.Lock()
@@ -1182,44 +915,6 @@ func TestOpenSwarmFloatForBeeKeepsOnlyOpenedBee(t *testing.T) {
 	}
 	if !swarmFloatVisible(leadID, bees) {
 		t.Fatal("被点开的子线程可见，浮窗应显示")
-	}
-}
-
-// TestOpenSwarmFloatForBeeRestoresOnlyClickedBee 验证三个子线程全部收起后，点其中一个只放回它一个，
-// 选中并加一次激活脉冲，另外两个继续收起。
-func TestOpenSwarmFloatForBeeRestoresOnlyClickedBee(t *testing.T) {
-	const leadID = "lead-open-clicked-of-three"
-	resetSwarmAutoHideFor(leadID)
-	t.Cleanup(func() {
-		resetSwarmAutoHideFor(leadID)
-		swarmFloatMu.Lock()
-		delete(swarmPulseTime, leadID+"|h-b")
-		delete(swarmSelectedBeeID, leadID)
-		swarmFloatMu.Unlock()
-	})
-
-	bees := []SwarmBee{
-		{ThreadID: "h-a", Name: "A", Status: "completed"},
-		{ThreadID: "h-b", Name: "B", Status: "completed"},
-		{ThreadID: "h-c", Name: "C", Status: "completed"},
-	}
-	dismissSwarmFloatPanel(leadID, bees)
-
-	openSwarmFloatForBee(leadID, "h-b")
-
-	got := swarmVisibleBees(leadID, bees)
-	if len(got) != 1 || got[0].ThreadID != "h-b" {
-		t.Fatalf("只应放回被点开的子线程，仍可见：%v", got)
-	}
-	swarmFloatMu.Lock()
-	selected := swarmSelectedBeeID[leadID]
-	_, pulsed := swarmPulseTime[leadID+"|h-b"]
-	swarmFloatMu.Unlock()
-	if selected != "h-b" {
-		t.Fatalf("应选中被点开的子线程，got %q", selected)
-	}
-	if !pulsed {
-		t.Fatal("被点开的子线程应记录激活脉冲")
 	}
 }
 

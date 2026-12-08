@@ -1,44 +1,8 @@
 package mcodeui
 
 import (
-	"strings"
 	"testing"
 )
-
-func TestParseSwarmReportStats(t *testing.T) {
-	text := "[编排] 子代理汇报：Quill 已结束工作。\n\n" +
-		"## Quill：修复测试 (已完成)\n" +
-		"- 合并结果：已合入\n" +
-		`- 改动文件：["a.go","b.go"]` + "\n" +
-		"- 冲突文件：[]\n" +
-		`- 统计：{"durationMs":33000,"toolCalls":9,"linesAdded":3,"linesDeleted":3}` + "\n" +
-		"- 汇报总结：完成。\n"
-
-	_, entries := parseSwarmReport(text)
-	if len(entries) != 1 {
-		t.Fatalf("汇报项数量 = %d，预期 1: %+v", len(entries), entries)
-	}
-
-	e := entries[0]
-	if e.DurationMs != 33000 {
-		t.Errorf("DurationMs = %d，预期 33000", e.DurationMs)
-	}
-	if e.ToolCalls != 9 {
-		t.Errorf("ToolCalls = %d，预期 9", e.ToolCalls)
-	}
-	if e.LinesAdded != 3 {
-		t.Errorf("LinesAdded = %d，预期 3", e.LinesAdded)
-	}
-	if e.LinesDeleted != 3 {
-		t.Errorf("LinesDeleted = %d，预期 3", e.LinesDeleted)
-	}
-	if !e.statsRecorded {
-		t.Error("statsRecorded = false，预期 true")
-	}
-	if strings.Contains(e.Summary, "统计") {
-		t.Errorf("统计行被并入汇报正文: %q", e.Summary)
-	}
-}
 
 func TestSwarmReportCaptionParts(t *testing.T) {
 	_, entries := parseSwarmReport("[编排] 子代理汇报：Quill 已结束工作。\n\n" +

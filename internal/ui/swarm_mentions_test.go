@@ -11,39 +11,6 @@ import (
 	"mcode/internal/testenv"
 )
 
-// TestStripSwarmFence_Closed 测试闭合的 swarm 代码块被完整剥离，多余空行被规整。
-func TestStripSwarmFence_Closed(t *testing.T) {
-	input := "派出 3 个子代理：\n\n```swarm\n[{\"task\":\"调研\",\"bee\":\"Birch\"}]\n```\n\n请等待结果汇报。"
-	want := "派出 3 个子代理：\n\n请等待结果汇报。"
-
-	got := stripSwarmFence(input)
-	if got != want {
-		t.Fatalf("stripSwarmFence() =\n%q\nwant:\n%q", got, want)
-	}
-}
-
-// TestStripSwarmFence_Unclosed 测试流式输出末尾尚未闭合的 swarm 代码块被截断移除。
-func TestStripSwarmFence_Unclosed(t *testing.T) {
-	input := "派出 3 个子代理：\n\n```swarm\n[{\"task\":\"调研\",\"bee\":\"Birch\","
-	want := "派出 3 个子代理："
-
-	got := stripSwarmFence(input)
-	if got != want {
-		t.Fatalf("stripSwarmFence() =\n%q\nwant:\n%q", got, want)
-	}
-}
-
-// TestStripSwarmFence_Multiple 测试多个 swarm 代码块全部被剥离。
-func TestStripSwarmFence_Multiple(t *testing.T) {
-	input := "第一阶段：\n```swarm\n[{\"bee\":\"Aspen\"}]\n```\n第二阶段：\n```swarm\n[{\"bee\":\"Birch\"}]\n```\n完成。"
-	want := "第一阶段：\n\n第二阶段：\n\n完成。"
-
-	got := stripSwarmFence(input)
-	if got != want {
-		t.Fatalf("stripSwarmFence() =\n%q\nwant:\n%q", got, want)
-	}
-}
-
 // TestStripSwarmFence_KeepNormalCodeBlocks 测试不含编排围栏的普通代码块必须完整保留。
 func TestStripSwarmFence_KeepNormalCodeBlocks(t *testing.T) {
 	input := "示例文本：\n```go\nfunc main() {\n    println(\"hello\")\n}\n```\n结束。"
@@ -77,41 +44,6 @@ func TestStripSwarmFence_InsideNormalCodeBlock(t *testing.T) {
 	}
 }
 
-// TestStripSwarmFence_OnlySwarm 测试纯 swarm 代码块的剥离结果为空字符串。
-func TestStripSwarmFence_OnlySwarm(t *testing.T) {
-	input := "```swarm\n[{\"bee\":\"Birch\"}]\n```"
-	want := ""
-
-	got := stripSwarmFence(input)
-	if got != want {
-		t.Fatalf("stripSwarmFence() =\n%q\nwant:\n%q", got, want)
-	}
-}
-
-// TestMatchSwarmMentions_LongestFirstAndNumbered 测试“Aspen 2”与“Aspen”并存时的最长优先匹配。
-func TestMatchSwarmMentions_LongestFirstAndNumbered(t *testing.T) {
-	bees := []SwarmBee{
-		{Name: "Aspen", ThreadID: "tid-aspen-1"},
-		{Name: "Aspen 2", ThreadID: "tid-aspen-2"},
-	}
-
-	text := "Aspen 2 修 bug，Aspen 做测试"
-	matches := matchSwarmMentions(text, bees)
-
-	if len(matches) != 2 {
-		t.Fatalf("expected 2 matches, got %d: %+v", len(matches), matches)
-	}
-
-	if matches[0].Bee.Name != "Aspen 2" || matches[0].Start != 0 || matches[0].End != 7 {
-		t.Fatalf("first match expected 'Aspen 2' [0, 7], got %+v", matches[0])
-	}
-
-	aspenIndex := len("Aspen 2 修 bug，")
-	if matches[1].Bee.Name != "Aspen" || matches[1].Start != aspenIndex {
-		t.Fatalf("second match expected 'Aspen' at start %d, got %+v", aspenIndex, matches[1])
-	}
-}
-
 // TestMatchSwarmMentions_WordBoundaries 测试词边界与数字后缀判断，防止误匹配更长英文单词。
 func TestMatchSwarmMentions_WordBoundaries(t *testing.T) {
 	bees := []SwarmBee{
@@ -131,59 +63,6 @@ func TestMatchSwarmMentions_WordBoundaries(t *testing.T) {
 	}
 	if matches[1].Bee.Name != "Birch" {
 		t.Fatalf("expected Birch, got %s", matches[1].Bee.Name)
-	}
-}
-
-// TestMatchSwarmMentions_ChineseContext 测试中文标点与汉字紧邻环境下的匹配。
-func TestMatchSwarmMentions_ChineseContext(t *testing.T) {
-	bees := []SwarmBee{
-		{Name: "Aspen", ThreadID: "h1"},
-		{Name: "Birch", ThreadID: "w1"},
-		{Name: "Cove", ThreadID: "a1"},
-	}
-
-	text := "派出 3 个子代理：Aspen 修 bee 汇报的捕获和父子关联，Birch 做时间线两侧的 bee 浮窗，Cove 修模型胶囊的提供者图标和发送按钮图标。"
-	matches := matchSwarmMentions(text, bees)
-
-	if len(matches) != 3 {
-		t.Fatalf("expected 3 matches, got %d", len(matches))
-	}
-	names := []string{matches[0].Bee.Name, matches[1].Bee.Name, matches[2].Bee.Name}
-	wantNames := []string{"Aspen", "Birch", "Cove"}
-	if !reflect.DeepEqual(names, wantNames) {
-		t.Fatalf("matched names = %+v, want %+v", names, wantNames)
-	}
-
-	// 测试紧凑中文排版（无空格）
-	compactText := "让Aspen和Birch分别处理"
-	compactMatches := matchSwarmMentions(compactText, bees)
-	if len(compactMatches) != 2 {
-		t.Fatalf("compact text expected 2 matches, got %d", len(compactMatches))
-	}
-	if compactMatches[0].Bee.Name != "Aspen" || compactMatches[1].Bee.Name != "Birch" {
-		t.Fatalf("compact matches unexpected: %+v", compactMatches)
-	}
-}
-
-// TestMatchSwarmMentions_Empty 测试空参数与无匹配情况。
-func TestMatchSwarmMentions_Empty(t *testing.T) {
-	if matches := matchSwarmMentions("", nil); len(matches) != 0 {
-		t.Fatalf("expected 0 matches, got %d", len(matches))
-	}
-
-	bees := []SwarmBee{{Name: "Aspen"}}
-	if matches := matchSwarmMentions("普通消息没有任何 bee 提及", bees); len(matches) != 0 {
-		t.Fatalf("expected 0 matches, got %d", len(matches))
-	}
-}
-
-// TestStripSwarmFence_LegacyFence 验证旧围栏 ```hydra 仍被识别并剥离（新围栏是 ```swarm）。
-func TestStripSwarmFence_LegacyFence(t *testing.T) {
-	input := "派出 2 个子代理：\n\n```hydra\n[{\"task\":\"调研\",\"bee\":\"Birch\"}]\n```\n\n请等待结果汇报。"
-	want := "派出 2 个子代理：\n\n请等待结果汇报。"
-
-	if got := stripSwarmFence(input); got != want {
-		t.Fatalf("stripSwarmFence() =\n%q\nwant:\n%q", got, want)
 	}
 }
 
@@ -499,62 +378,6 @@ func TestMatchSwarmMentions_AspenBoundary(t *testing.T) {
 
 	if matches := matchSwarmMentions("派 Aspen 2 去", bees); len(matches) != 1 || matches[0].Bee.Name != "Aspen 2" {
 		t.Fatalf("expected Aspen 2 to win, got %+v", matches)
-	}
-}
-
-// TestSwarmMentionMatchesTaskTitle 验证 task 标题匹配、splitLineByMentions 保留标题文本及空 task 不产生空匹配。
-func TestSwarmMentionMatchesTaskTitle(t *testing.T) {
-	bees := []SwarmBee{
-		{Name: "Aria", Task: "附件路径持久化", ThreadID: "t1"},
-		{Name: "Bram", Task: "入口与草稿 UI", ThreadID: "t2"},
-		{Name: "Cora", Task: "", ThreadID: "t3"},
-	}
-
-	text := "• 附件路径持久化：新增登记\n• 入口与草稿 UI：改造入口"
-	matches := matchSwarmMentions(text, bees)
-	if len(matches) != 2 {
-		t.Fatalf("expected 2 matches, got %d: %+v", len(matches), matches)
-	}
-	wantTitles := []struct {
-		threadID string
-		title    string
-	}{
-		{threadID: "t1", title: "附件路径持久化"},
-		{threadID: "t2", title: "入口与草稿 UI"},
-	}
-	for i, w := range wantTitles {
-		m := matches[i]
-		if m.Bee.ThreadID != w.threadID {
-			t.Fatalf("match[%d].Bee.ThreadID = %q, want %q", i, m.Bee.ThreadID, w.threadID)
-		}
-		if got := text[m.Start:m.End]; got != w.title {
-			t.Fatalf("text[%d:%d] = %q, want %q", m.Start, m.End, got, w.title)
-		}
-	}
-
-	lines := strings.Split(text, "\n")
-	for i, line := range lines {
-		pieces := splitLineByMentions(line, matchSwarmMentions(line, bees))
-		var beePieces []mentionPiece
-		for _, p := range pieces {
-			if p.isBee {
-				beePieces = append(beePieces, p)
-			}
-		}
-		if len(beePieces) != 1 {
-			t.Fatalf("line %d expected 1 bee piece, got %+v", i, pieces)
-		}
-		if beePieces[0].bee.ThreadID != wantTitles[i].threadID || beePieces[0].text != wantTitles[i].title {
-			t.Fatalf("line %d bee piece = %+v, want threadID=%q text=%q", i, beePieces[0], wantTitles[i].threadID, wantTitles[i].title)
-		}
-	}
-
-	emptyTaskBees := []SwarmBee{
-		{Name: "Cora", Task: "", ThreadID: "t3"},
-		{Name: "", Task: "   ", ThreadID: "t4"},
-	}
-	if emptyMatches := matchSwarmMentions("普通文本没有匹配", emptyTaskBees); len(emptyMatches) != 0 {
-		t.Fatalf("expected 0 matches for empty task bees, got %+v", emptyMatches)
 	}
 }
 

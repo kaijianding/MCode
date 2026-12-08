@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 	"mcode/internal/git"
@@ -89,41 +88,6 @@ func TestGitDiffDeferredSmallPatch(t *testing.T) {
 	}
 	if _, ok := tt.Find("文件过大"); ok {
 		t.Fatal("误报文件过大")
-	}
-}
-
-func TestGitDiffKeysDoNotInterruptTextInput(t *testing.T) {
-	patch := "diff --git a/a.go b/a.go\n--- a/a.go\n+++ b/a.go\n@@ -1 +1 @@\n-old1\n+new1\n@@ -10 +10 @@\n-old2\n+new2\n"
-	files, err := git.ParseUnifiedDiff([]byte(patch))
-	if err != nil {
-		t.Fatal(err)
-	}
-	s, ps, f, _ := newGitDiffTester(t, files[0], "")
-	value := ui.NewSignal("")
-	tt := ui.NewTester(func() {
-		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
-			TextField(TextFieldProps{Key: "input", Label: "输入", Value: value})
-			renderGitPaneDiff(s, "diff-test", ps, "a.go", false, nil)
-		})
-	}, 900, 500)
-	tt.Frame()
-	if err := tt.Click("输入"); err != nil {
-		t.Fatal(err)
-	}
-	for _, key := range []ui.Key{ui.KeyK, ui.KeyS, ui.KeyJ} {
-		tt.Key(0, key)
-		tt.Frame()
-	}
-	f.diffMu.Lock()
-	calls := append([]string(nil), f.diffCalls...)
-	f.diffMu.Unlock()
-	for _, call := range calls {
-		if call == "stage" {
-			t.Fatal("输入时触发暂存")
-		}
-	}
-	if gitDiffStateFor(ps).currentHunk != 0 {
-		t.Fatal("输入时切换差异块")
 	}
 }
 

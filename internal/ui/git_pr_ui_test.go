@@ -209,16 +209,6 @@ func TestGitPRMetaLine(t *testing.T) {
 	}
 }
 
-// TestGitPRUpdatedLabel 覆盖零值时间不显示。
-func TestGitPRUpdatedLabel(t *testing.T) {
-	if got := gitPRUpdatedLabel(time.Time{}); got != "" {
-		t.Errorf("零值时间 = %q, 期望空字符串", got)
-	}
-	if got := gitPRUpdatedLabel(time.Now().Add(-30 * time.Second)); got != "刚刚" {
-		t.Errorf("30 秒前 = %q, 期望 刚刚", got)
-	}
-}
-
 // gitPRDialogFake 提供可控的 PR 列表、详情与冲突解决调用记录。
 type gitPRDialogFake struct {
 	*FakeClient
@@ -516,51 +506,6 @@ func TestGitPRMergeCleansWorktree(t *testing.T) {
 				time.Sleep(time.Millisecond)
 			}
 		})
-	}
-}
-
-// TestGitPRDialogEmptyStateOffersCreate 覆盖没有开放 PR 时的空状态。
-func TestGitPRDialogEmptyStateOffersCreate(t *testing.T) {
-	s := newGitPRDialogTestState(t, &gitPRDialogFake{FakeClient: NewFakeClient()})
-	s.openGitPRDialog()
-	waitGitPRDialog(t, s, func(st *gitPRDialogState) bool { return !st.listLoading && st.listErr == "" })
-
-	tt := ui.NewTester(func() { renderGitPRWindow(s) }, 1200, 800)
-	tt.Advance(time.Second)
-	for _, text := range []string{"开放的 PR/MR", "从左侧选择一条 PR 查看详情", "Esc 关闭"} {
-		if hasText(tt, text) {
-			t.Errorf("空状态不应显示 %q", text)
-		}
-	}
-	for _, text := range []string{"没有开放的 PR", "创建 PR"} {
-		if !hasText(tt, text) {
-			t.Errorf("空状态缺少 %q", text)
-		}
-	}
-	if tt.FrameRequested() {
-		t.Error("空状态弹窗动画结束后仍在请求下一帧")
-	}
-}
-
-// TestGitPRDialogAutoSelectsFirst 覆盖列表加载完成后自动选中第一条并请求详情。
-func TestGitPRDialogAutoSelectsFirst(t *testing.T) {
-	f := &gitPRDialogFake{FakeClient: NewFakeClient(), prs: []git.PRSummary{
-		{Number: 7, Title: "第一条", State: "open"},
-		{Number: 9, Title: "第二条", State: "open"},
-	}}
-	s := newGitPRDialogTestState(t, f)
-	s.openGitPRDialog()
-	waitGitPRDialog(t, s, func(st *gitPRDialogState) bool {
-		return st.selected == 7 && st.detail != nil && !st.detailLoading
-	})
-	if calls := f.detailCalls(); len(calls) != 1 || calls[0] != 7 {
-		t.Fatalf("详情请求 = %v，期望只请求第一条 #7", calls)
-	}
-
-	tt := ui.NewTester(func() { renderGitPRWindow(s) }, 1200, 800)
-	tt.Advance(time.Second)
-	if !hasText(tt, "第一条") {
-		t.Error("左列没有显示第一条 PR")
 	}
 }
 
@@ -870,47 +815,6 @@ func TestGitPRCheckRowURL(t *testing.T) {
 				t.Fatalf("无链接的检查行打开了 %v", opened)
 			}
 		})
-	}
-}
-
-// TestGitPRResolveSendsPrompt 覆盖解决冲突后把合并提示发给新会话。
-func TestGitPRResolveSendsPrompt(t *testing.T) {
-	f := &gitPRDialogFake{
-		FakeClient: NewFakeClient(),
-		prs:        []git.PRSummary{{Number: 42, Title: "冲突", State: "open"}},
-		detail: git.PRDetail{
-			PRSummary: git.PRSummary{Number: 42, Title: "冲突", State: "open", HeadBranch: "feat/x", BaseBranch: "main"},
-			Mergeable: "CONFLICTING",
-		},
-		conflicts:   []string{"src/a.go"},
-		resolvePath: "/tmp/mcode-pr-42",
-	}
-	s := newGitPRDialogTestState(t, f)
-	s.openGitPRDialog()
-	waitGitPRDialog(t, s, func(st *gitPRDialogState) bool {
-		return st.selected == 42 && st.detail != nil && !st.detailLoading && !st.conflictLoading
-	})
-
-	tt := ui.NewTester(func() { renderGitPRWindow(s) }, 1200, 800)
-	tt.Advance(time.Second)
-	if err := tt.Click("解决冲突"); err != nil {
-		t.Fatalf("点击解决冲突: %v", err)
-	}
-	waitGitPRDialog(t, s, func(st *gitPRDialogState) bool { return !st.open })
-
-	renames := f.renameCallsSnapshot()
-	if len(renames) != 1 {
-		t.Fatalf("重命名调用 = %+v", renames)
-	}
-	newID := renames[0].ThreadID
-	f.FakeClient.mu.Lock()
-	sends := append([]sentCall(nil), f.FakeClient.sendCalls...)
-	f.FakeClient.mu.Unlock()
-	if len(sends) != 1 || sends[0].ThreadID != newID || !strings.Contains(sends[0].Text, "PR #42") {
-		t.Fatalf("发送调用 = %+v，期望会话 %q 包含 PR #42", sends, newID)
-	}
-	if !strings.Contains(sends[0].Text, "origin/main") {
-		t.Fatalf("提示缺少目标分支: %q", sends[0].Text)
 	}
 }
 

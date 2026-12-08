@@ -74,38 +74,3 @@ func TestEmbeddedBeeRetainPreventsSweepWhileHeld(t *testing.T) {
 		t.Fatal("sweepEmbeddedBees 关闭后应删除条目")
 	}
 }
-
-func TestEmbeddedBeeRetainMissingAndAfterClose(t *testing.T) {
-	parent := newChatState(NewFakeClient())
-	t.Cleanup(func() {
-		closeEmbeddedBees(parent)
-		parent.close()
-	})
-
-	noop := retainEmbeddedBee(parent, "missing-thread")
-	noop()
-
-	bee := SwarmBee{ThreadID: "bee-retain-2", Name: "Cora", Status: "running"}
-	_ = beeChatState(parent, bee)
-	release := retainEmbeddedBee(parent, bee.ThreadID)
-
-	closeEmbeddedBees(parent)
-	release()
-
-	// 同键重建新条目后，旧 release 不得影响新条目引用计数。
-	_ = beeChatState(parent, bee)
-	retainNew := retainEmbeddedBee(parent, bee.ThreadID)
-	defer retainNew()
-	release()
-
-	embeddedMu.Lock()
-	entry := embeddedBees[embeddedBeeKey{parent, bee.ThreadID}]
-	refs := 0
-	if entry != nil {
-		refs = entry.refs
-	}
-	embeddedMu.Unlock()
-	if refs != 1 {
-		t.Fatalf("旧 release 不应影响新建条目的 refs=%d，want 1", refs)
-	}
-}

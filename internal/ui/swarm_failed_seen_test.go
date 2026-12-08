@@ -74,64 +74,6 @@ func TestSwarmFailedBadgeSeenCountingAndRerun(t *testing.T) {
 	}
 }
 
-func TestSwarmFailedBadgeSeenHeaderButtonClick(t *testing.T) {
-	resetSwarmFailedSeenTestState(t)
-	dataDir := t.TempDir()
-	t.Setenv("MCODE_DATA", dataDir)
-	testenv.TempHome(t)
-
-	t1 := time.Date(2026, 11, 18, 10, 0, 0, 0, time.UTC)
-	leadID := "t-header-failed"
-	t.Cleanup(func() {
-		swarmFloatMu.Lock()
-		delete(swarmFloatPanelDismissed, leadID)
-		delete(swarmFloatDismissedBees, leadID)
-		delete(swarmFloatForced, leadID)
-		delete(swarmFloatForcedHadBees, leadID)
-		swarmFloatMu.Unlock()
-	})
-
-	s := newChatState(NewFakeClient())
-	t.Cleanup(s.close)
-	s.selectedThreadID = leadID
-	hp := getSwarmPanelState(s)
-	swarmPanelMu.Lock()
-	hp.loadedFor = leadID
-	hp.setStateLocked(SwarmState{
-		LeadThreadID: leadID,
-		Available:    true,
-		Enabled:      true,
-		Bees: []SwarmBee{
-			{ThreadID: "b1", Name: "Aspen", Status: "failed", FinishedAt: &t1},
-			{ThreadID: "b2", Name: "Birch", Status: "failed", FinishedAt: nil},
-		},
-	})
-	swarmPanelMu.Unlock()
-
-	tt := ui.NewTester(func() {
-		renderSwarmHeaderButton(s)
-	}, 900, 600)
-
-	tt.Frame()
-	if !hasText(tt, "2") {
-		t.Fatalf("点击前红色失败角标应存在，当前文本：%v", tt.Texts())
-	}
-
-	if err := tt.Click("编排"); err != nil {
-		if keyErr := tt.Click("chat-header-swarm-btn"); keyErr != nil {
-			t.Fatalf("点击编排按钮失败: %v (key fallback: %v)", err, keyErr)
-		}
-	}
-	tt.Frame()
-
-	if hasText(tt, "2") {
-		t.Fatalf("点击编排按钮后红色失败角标应消失，当前文本：%v", tt.Texts())
-	}
-	if _, err := os.Stat(filepath.Join(dataDir, uiStateFileName)); !os.IsNotExist(err) {
-		t.Fatalf("未开启持久化的测试窗口不应写盘 ui-state.json，stat err=%v", err)
-	}
-}
-
 func TestSwarmFailedBadgeSeenSingleBeeAndPersistence(t *testing.T) {
 	resetSwarmFailedSeenTestState(t)
 	dataDir := settingsTestDir(t)

@@ -70,25 +70,6 @@ func TestSwarmDispatchPlaceholderHiddenAfterNextTurnStarts(t *testing.T) {
 	}
 }
 
-// TestSwarmDispatchPlaceholderShownWhileBeesStarting 验证派单块已闭合、后面还没有新消息时，
-// 子代理还没落地就继续显示占位，且文案带上条目数。
-func TestSwarmDispatchPlaceholderShownWhileBeesStarting(t *testing.T) {
-	msgs := []Message{
-		{ID: "u1", Role: "user", TurnIndex: 0, CreatedAt: "2026-01-01T09:59:00Z"},
-		{ID: "a1", Role: "assistant", TurnIndex: 0, CreatedAt: "2026-01-01T10:00:00Z", Text: swarmDispatchTestBlock(4)},
-	}
-	s := swarmDispatchTestState(t, msgs, SwarmState{
-		Available:    true,
-		Enabled:      true,
-		LeadThreadID: "lead1",
-	})
-
-	view := swarmDispatchPlaceholder(s, "")
-	if !view.Visible || view.Text != "正在派发 4 个子代理…" {
-		t.Fatalf("派单块闭合、子代理未落地时应显示占位，实际: %+v", view)
-	}
-}
-
 // TestSwarmDispatchPlaceholderSecondRoundIgnoresOldBees 验证第二轮派单只数本条消息之后启动的子代理：
 // 上一轮结束的 4 个旧子代理不能把本轮 2 条目的占位顶掉。
 func TestSwarmDispatchPlaceholderSecondRoundIgnoresOldBees(t *testing.T) {

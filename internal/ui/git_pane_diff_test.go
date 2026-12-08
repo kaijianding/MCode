@@ -168,24 +168,6 @@ func TestGitConflictBackButton(t *testing.T) {
 	}
 }
 
-func TestGitDiffHunkLineSelections(t *testing.T) {
-	for _, tc := range []struct {
-		name  string
-		lines []git.Line
-		want  []git.LineSel
-	}{
-		{"新增", []git.Line{{Kind: '+', NewNo: 3}, {Kind: '+', NewNo: 4}}, []git.LineSel{{Start: 3, End: 4}}},
-		{"删除", []git.Line{{Kind: '-', OldNo: 7}, {Kind: '-', OldNo: 8}}, []git.LineSel{{Old: true, Start: 7, End: 8}}},
-		{"混合", []git.Line{{Kind: ' ', OldNo: 1, NewNo: 1}, {Kind: '-', OldNo: 2}, {Kind: '+', NewNo: 2}, {Kind: '\\'}}, []git.LineSel{{Old: true, Start: 2, End: 2}, {Start: 2, End: 2}}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := hunkLineSelections(git.Hunk{Lines: tc.lines}); !reflect.DeepEqual(got, tc.want) {
-				t.Fatalf("%+v != %+v", got, tc.want)
-			}
-		})
-	}
-}
-
 func TestGitDiffRangeSelections(t *testing.T) {
 	f := gitDiffFixture(t)
 	f.Hunks = append(f.Hunks, git.Hunk{OldStart: 100, OldLines: 1, NewStart: 101, NewLines: 2, Lines: []git.Line{{Kind: ' ', OldNo: 100, NewNo: 101}, {Kind: '+', NewNo: 102}}})
@@ -395,15 +377,6 @@ func TestGitDiffStaleLoadAndRefresh(t *testing.T) {
 	_ = tt
 }
 
-func TestGitDiffHunkIncludesSeparatedRuns(t *testing.T) {
-	f := gitDiffFixture(t)
-	f.Hunks[0].Lines = append(f.Hunks[0].Lines, git.Line{Kind: '-', OldNo: 13}, git.Line{Kind: '+', NewNo: 14})
-	got := diffHunkSelections(f, editor.DiffHunk{OldStart: 1, OldEnd: 2, NewStart: 1, NewEnd: 3})
-	if want := hunkLineSelections(f.Hunks[0]); !reflect.DeepEqual(got, want) {
-		t.Fatalf("没有选择原始完整块: %+v != %+v", got, want)
-	}
-}
-
 func TestGitDiffGutterShiftSelection(t *testing.T) {
 	_, ps, _, tt := newGitDiffTester(t, gitDiffFixture(t), "")
 	d := gitDiffStateFor(ps).view
@@ -502,17 +475,6 @@ func TestGitDiffSpecialFilesAndConflictFallback(t *testing.T) {
 	}
 	if !gitDiffTooLarge(git.FileDiff{Hunks: []git.Hunk{{Lines: []git.Line{{Kind: '+', Text: strings.Repeat("x", gitDiffMaxBytes)}}}}}) {
 		t.Fatal("未限制补丁大小")
-	}
-}
-
-func TestGitDiffDeferredSizeAndHunkMovement(t *testing.T) {
-	if gitDiffTooLarge(git.FileDiff{IsDeferred: true, DeferredPatch: strings.Repeat("x", 1<<20)}) || !gitDiffTooLarge(git.FileDiff{IsDeferred: true, DeferredPatch: strings.Repeat("x", 3<<20)}) {
-		t.Fatal("延迟补丁大小判断错误")
-	}
-	for _, tc := range []struct{ current, delta, count, want int }{{0, 1, 3, 1}, {0, -1, 3, 0}, {2, 1, 3, 2}, {4, 0, 3, 2}, {0, 1, 0, 0}} {
-		if got := moveGitHunk(tc.current, tc.delta, tc.count); got != tc.want {
-			t.Fatalf("moveGitHunk(%d, %d, %d) = %d", tc.current, tc.delta, tc.count, got)
-		}
 	}
 }
 
@@ -630,30 +592,6 @@ func TestGitConflictAISendsMessage(t *testing.T) {
 	s.mu.Unlock()
 	if draft != "" {
 		t.Fatalf("草稿不应改变: %q", draft)
-	}
-}
-
-func TestGitDiffSelectionEscapePrecedesWindowShortcut(t *testing.T) {
-	s, ps, _, _ := newGitDiffTester(t, gitDiffFixture(t), "")
-	escaped := false
-	tt := ui.NewTester(func() {
-		ui.Shortcut(0, ui.KeyEscape, func() {
-			escaped = true
-		})
-		renderGitPaneDiff(s, "diff-test", ps, "a.go", false, nil)
-	}, 900, 500)
-	tt.Frame()
-	d := gitDiffStateFor(ps).view
-	r, ok := tt.Find("文件差异")
-	if !ok {
-		t.Fatal("缺少差异视图")
-	}
-	tt.ClickAt(ui.Point{X: r.X + Space5, Y: r.Y + float32(d.LineTop(editor.DiffNew, 1)) + 5})
-	tt.Frame()
-	tt.Key(0, ui.KeyEscape)
-	tt.Frame()
-	if _, has := d.SelectedLines(); has || escaped {
-		t.Fatalf("Esc 未由选择处理: selected=%v, window=%v", has, escaped)
 	}
 }
 

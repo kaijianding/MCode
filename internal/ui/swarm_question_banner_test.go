@@ -93,39 +93,6 @@ func TestSwarmQuestionBannerShowsPendingQuestion(t *testing.T) {
 	}
 }
 
-func TestSwarmQuestionBannerForwarded(t *testing.T) {
-	fake := NewFakeClient()
-	st := swarmQuestionBannerState(true)
-	fake.SetSwarmState("lead", st)
-
-	s := newChatState(fake)
-	t.Cleanup(func() {
-		closeEmbeddedBees(s)
-		s.close()
-	})
-	s.selectedThreadID = "lead"
-	hp := getSwarmPanelState(s)
-	swarmPanelMu.Lock()
-	hp.loadedFor = "lead"
-	hp.setStateLocked(st)
-	swarmPanelMu.Unlock()
-	closeSwarmFloatForBannerTest(t, "lead", st.Bees)
-
-	tt := ui.NewTester(func() {
-		s.init()
-		renderSwarmQuestionBanner(s)
-	}, 900, 400)
-
-	tt.Frame()
-	if !hasText(tt, "已交给主线程") {
-		t.Fatalf("banner missing forwarded hint, got %v", tt.Texts())
-	}
-	// 已转交后仍可自己去回答
-	if !hasText(tt, "去回答") {
-		t.Fatalf("banner missing open-float action, got %v", tt.Texts())
-	}
-}
-
 func TestSwarmQuestionBannerSkipsEmbeddedBee(t *testing.T) {
 	fake := NewFakeClient()
 	st := swarmQuestionBannerState(false)

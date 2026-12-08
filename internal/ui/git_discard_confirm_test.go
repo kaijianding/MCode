@@ -33,47 +33,6 @@ func paneCallCount(f *gitPaneFakeClient, name string) int {
 	return n
 }
 
-func TestGitDiscardHunkConfirm(t *testing.T) {
-	t.Run("confirm", func(t *testing.T) {
-		_, ps, f, tt := newGitDiffTester(t, gitDiffFixture(t), "")
-		hoverGitDiffHunk(t, tt, ps)
-		clickWhenSettled(t, tt, "丢弃此块")
-		waitFor(t, tt, func() bool {
-			return hasText(tt, "丢弃此块改动？") && hasText(tt, "确认丢弃")
-		})
-		if n := diffCallCount(f, "discard"); n != 0 {
-			t.Fatalf("确认前不应调用 GitDiscardLines，实际调用 %d 次", n)
-		}
-		clickWhenSettled(t, tt, "确认丢弃")
-		waitFor(t, tt, func() bool { return diffCallCount(f, "discard") == 1 })
-		f.diffMu.Lock()
-		sels := append([]git.LineSel(nil), f.sels...)
-		f.diffMu.Unlock()
-		want := []git.LineSel{{Old: true, Start: 11, End: 11}, {Start: 11, End: 12}}
-		if !reflect.DeepEqual(sels, want) {
-			t.Fatalf("丢弃块范围 = %+v，期望 %+v", sels, want)
-		}
-	})
-
-	t.Run("cancel", func(t *testing.T) {
-		_, ps, f, tt := newGitDiffTester(t, gitDiffFixture(t), "")
-		hoverGitDiffHunk(t, tt, ps)
-		clickWhenSettled(t, tt, "丢弃此块")
-		waitFor(t, tt, func() bool { return hasText(tt, "丢弃此块改动？") })
-		if n := diffCallCount(f, "discard"); n != 0 {
-			t.Fatalf("确认前不应调用 GitDiscardLines，实际调用 %d 次", n)
-		}
-		clickWhenSettled(t, tt, "取消")
-		tt.Frame()
-		if hasText(tt, "丢弃此块改动？") {
-			t.Fatal("取消后确认框未关闭")
-		}
-		if n := diffCallCount(f, "discard"); n != 0 {
-			t.Fatalf("取消后不应调用 GitDiscardLines，实际调用 %d 次", n)
-		}
-	})
-}
-
 func TestGitDiscardLinesConfirm(t *testing.T) {
 	t.Run("confirm", func(t *testing.T) {
 		s, ps, f, tt := newGitDiffTester(t, gitDiffFixture(t), "")

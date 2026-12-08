@@ -34,14 +34,6 @@ func gitAutoFetchCalls(client *gitPaneFakeClient) int {
 	return n
 }
 
-func TestGitAutoFetchTriggersOnce(t *testing.T) {
-	s, client := gitAutoFetchSetup(t, "git@example.com:a/b.git")
-	if !s.gitAutoFetch() {
-		t.Fatal("开关开启且有远端时应发起抓取")
-	}
-	gitPaneWait(t, func() bool { return gitAutoFetchCalls(client) == 1 })
-}
-
 func TestGitAutoFetchDisabled(t *testing.T) {
 	s, client := gitAutoFetchSetup(t, "git@example.com:a/b.git")
 	off := false

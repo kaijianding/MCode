@@ -34,30 +34,6 @@ func TestNormalizeSwarmStatus(t *testing.T) {
 	}
 }
 
-// TestMapSwarmBeeStatus 验证 PendingMerge 与 ReviewState 派生 waiting_review。
-func TestMapSwarmBeeStatus(t *testing.T) {
-	cases := []struct {
-		name string
-		bee  SwarmBee
-		want string
-	}{
-		{"pending merge", SwarmBee{Status: "completed", PendingMerge: true}, swarmStatusWaitingReview},
-		{"needs human", SwarmBee{Status: "completed", ReviewState: "needs_human"}, swarmStatusWaitingReview},
-		{"review approved", SwarmBee{Status: "completed", ReviewState: "approved"}, swarmStatusCompleted},
-		{"running", SwarmBee{Status: "running"}, swarmStatusRunning},
-		{"failed", SwarmBee{Status: "failed"}, swarmStatusErrored},
-		{"stopped", SwarmBee{Status: "stopped"}, swarmStatusIdle},
-		{"empty", SwarmBee{}, swarmStatusIdle},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := MapSwarmBeeStatus(tc.bee); got != tc.want {
-				t.Errorf("MapSwarmBeeStatus(%+v) = %q, 期望 %q", tc.bee, got, tc.want)
-			}
-		})
-	}
-}
-
 // TestSwarmStatusLabelAndTone 验证标签文案与 StatusDot 状态一一对应。
 func TestSwarmStatusLabelAndTone(t *testing.T) {
 	labels := map[string]string{

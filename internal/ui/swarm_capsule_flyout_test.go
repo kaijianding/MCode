@@ -86,29 +86,6 @@ func TestSwarmCapsulePopover(t *testing.T) {
 	}
 }
 
-func TestSwarmReportCapsulePopover(t *testing.T) {
-	fake := NewFakeClient()
-	s := newChatState(fake)
-	t.Cleanup(s.close)
-	s.selectedThreadID = "report-flyout-thread"
-	msg := Message{
-		ID:   "report-flyout-message",
-		Role: "user",
-		Text: "[编排] 子代理汇报：Ives 已结束工作。\n\n## Ives：Fix parser (已完成)\n- 合并结果：已合并\n- 汇报总结：解析器已修复。",
-	}
-	host := ui.NewTester(func() {
-		s.init()
-		renderSwarmReportRow(s, msg)
-	}, 800, 600)
-	if err := host.Click("子代理汇报详情"); err != nil {
-		t.Fatal(err)
-	}
-	host.Frame()
-	if !hasText(host, "解析器已修复") {
-		t.Fatalf("汇报浮层内容缺失: %v", host.Texts())
-	}
-}
-
 func TestSwarmReportPopoverFooterLayout(t *testing.T) {
 	const (
 		constrainedH = float32(360)

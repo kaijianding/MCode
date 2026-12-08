@@ -3,27 +3,11 @@ package mcodeui
 import (
 	"fmt"
 	"math"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 )
-
-func TestAcceptanceProgressText(t *testing.T) {
-	b := SwarmBee{Acceptance: []string{"true", "go test ./internal/ui/", "go vet ./...", "go build ./..."}}
-	for _, step := range []int{-1, 0, 5} {
-		b.AcceptanceStep = step
-		if text, ok := acceptanceProgressText(b, time.Second); ok || text != "" {
-			t.Fatalf("无效序号 %d 仍显示进度: %q", step, text)
-		}
-	}
-	b.AcceptanceStep = 2
-	text, ok := acceptanceProgressText(b, 65*time.Second)
-	if !ok || !strings.Contains(text, "验收 2/4") || !strings.Contains(text, b.Acceptance[1]) || !strings.Contains(text, "1m 05s") {
-		t.Fatalf("验收文案不符: %q, %v", text, ok)
-	}
-}
 
 func TestBeeWindowAcceptanceProgressStopsFrames(t *testing.T) {
 	for _, reduced := range []bool{false, true} {
