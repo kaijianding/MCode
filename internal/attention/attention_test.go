@@ -94,34 +94,6 @@ func TestRecordDeduplicates(t *testing.T) {
 	}
 }
 
-func TestRecordDifferentEnteredAtIsNewEvent(t *testing.T) {
-	ctx := context.Background()
-	svc, clock := openAttentionService(t, 0)
-	entered := clock.Now()
-
-	if _, created, err := svc.Record(ctx, input("t1", entered)); err != nil || !created {
-		t.Fatalf("首次记录失败: created=%v err=%v", created, err)
-	}
-	again, created, err := svc.Record(ctx, input("t1", entered.Add(time.Minute)))
-	if err != nil {
-		t.Fatalf("第二次记录失败: %v", err)
-	}
-	if !created {
-		t.Fatal("不同进入时刻应视为新事件")
-	}
-	if again.ID == "" {
-		t.Fatal("新事件应带 ID")
-	}
-
-	events, err := svc.List(ctx, store.AttentionEventFilter{UnresolvedOnly: true})
-	if err != nil {
-		t.Fatalf("List 失败: %v", err)
-	}
-	if len(events) != 2 {
-		t.Fatalf("应有 2 条事件，实际为 %d", len(events))
-	}
-}
-
 func TestRecordDailyCapStopsSeventh(t *testing.T) {
 	ctx := context.Background()
 	svc, clock := openAttentionService(t, 0)

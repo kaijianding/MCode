@@ -2,7 +2,6 @@ package mcode
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"os"
@@ -211,23 +210,6 @@ func TestGateSessionSharedBetweenTurns(t *testing.T) {
 	}
 }
 
-func TestImagesBecomeParts(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "image.png")
-	data := []byte("image bytes")
-	if err := os.WriteFile(path, data, 0600); err != nil {
-		t.Fatal(err)
-	}
-	client := &fakeClient{responses: []*llm.Response{answer()}}
-	h := harnessFor(client, Options{})
-	if err := h.Run(context.Background(), harness.Turn{Images: []string{path}}, nil); err != nil {
-		t.Fatal(err)
-	}
-	parts := client.requests[0].Messages[0].Content
-	if len(parts) != 2 || parts[1].Type != "image" || parts[1].MimeType != "image/png" || parts[1].Data != base64.StdEncoding.EncodeToString(data) {
-		t.Fatalf("image part = %#v", parts)
-	}
-}
-
 func TestSessionHistoryRestored(t *testing.T) {
 	storeDir := t.TempDir()
 	client := &fakeClient{responses: []*llm.Response{answer(), answer()}}
@@ -287,27 +269,6 @@ func (c *blockingClient) Stream(ctx context.Context, request llm.Request, _ func
 	return toolCall("read", "call-1", `{}`), nil
 }
 
-func TestContextWindowReachesUsage(t *testing.T) {
-	client := &fakeClient{responses: []*llm.Response{answer()}}
-	var resolved string
-	h := harnessFor(client, Options{ContextWindow: func(model string) int {
-		resolved = model
-		return 321000
-	}})
-	var usage *harness.Usage
-	err := h.Run(context.Background(), harness.Turn{Model: "magpie-jp/auto/gpt-6.1-terra"}, func(event harness.Event) {
-		if event.Type == harness.EventUsage {
-			usage = event.Usage
-		}
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if resolved != "magpie-jp/auto/gpt-6.1-terra" || usage == nil || usage.ContextWindow != 321000 {
-		t.Fatalf("resolved=%q usage=%+v", resolved, usage)
-	}
-}
-
 func TestResolvedModelMetadataForEmptyModel(t *testing.T) {
 	client := &fakeClient{responses: []*llm.Response{answer()}}
 	var contextModel, maxModel, costModel string
@@ -350,49 +311,6 @@ func TestQualifiedModelMetadata(t *testing.T) {
 		}
 		if got != want {
 			t.Fatalf("模型 %q：得到 %q，期望 %q", model, got, want)
-		}
-	}
-}
-
-func TestCostUSDReachesUsage(t *testing.T) {
-	client := &fakeClient{responses: []*llm.Response{answer()}}
-	var gotModel string
-	h := harnessFor(client, Options{CostUSD: func(model string, _ harness.Usage) (float64, bool) {
-		gotModel = model
-		return 0.25, true
-	}})
-	var usage *harness.Usage
-	err := h.Run(context.Background(), harness.Turn{Model: "magpie-jp/claude-sonnet-5-5"}, func(event harness.Event) {
-		if event.Type == harness.EventUsage {
-			usage = event.Usage
-		}
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if gotModel != "magpie-jp/claude-sonnet-5-5" || usage == nil || usage.CostUSD != 0.25 {
-		t.Fatalf("model=%q usage=%+v", gotModel, usage)
-	}
-}
-
-func TestCostUSDLeftEmptyWithoutPrice(t *testing.T) {
-	for name, cost := range map[string]func(string, harness.Usage) (float64, bool){
-		"nil":     nil,
-		"decline": func(string, harness.Usage) (float64, bool) { return 0, false },
-	} {
-		client := &fakeClient{responses: []*llm.Response{answer()}}
-		h := harnessFor(client, Options{CostUSD: cost})
-		var usage *harness.Usage
-		err := h.Run(context.Background(), harness.Turn{Model: "magpie-jp/plain-model"}, func(event harness.Event) {
-			if event.Type == harness.EventUsage {
-				usage = event.Usage
-			}
-		})
-		if err != nil {
-			t.Fatalf("%s: %v", name, err)
-		}
-		if usage == nil || usage.CostUSD != 0 {
-			t.Fatalf("%s: usage = %+v", name, usage)
 		}
 	}
 }

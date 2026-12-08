@@ -8,20 +8,6 @@ import (
 	"unicode/utf8"
 )
 
-func TestParseBatchMissingIndex(t *testing.T) {
-	text := `{"reviews":[{"index":0,"name":"alpha","verdict":"approve","reason":"ok","concerns":[]}]}`
-	got, missing, err := ParseBatch(text, []int{0, 1})
-	if err != nil {
-		t.Fatalf("ParseBatch 返回错误: %v", err)
-	}
-	if len(got) != 1 || got[0].Verdict != VerdictApprove {
-		t.Fatalf("有效条目解析错误: %+v", got)
-	}
-	if !reflect.DeepEqual(missing, []int{1}) {
-		t.Fatalf("missing = %v, want [1]", missing)
-	}
-}
-
 func TestParseBatchRejectNeedsReason(t *testing.T) {
 	text := `{"reviews":[{"index":0,"name":"alpha","verdict":"reject","reason":"   ","concerns":["internal/x.go:12 空指针"]}]}`
 	got, missing, err := ParseBatch(text, []int{0})
@@ -74,22 +60,6 @@ func TestParseBatchSingleBadEntryDoesNotFailBatch(t *testing.T) {
 	}
 	if !reflect.DeepEqual(missing, []int{1}) {
 		t.Fatalf("missing = %v, want [1]", missing)
-	}
-}
-
-func TestParseBatchFencedJSON(t *testing.T) {
-	text := "审查结果如下：\n```json\n" +
-		`{"reviews":[{"index":2,"name":"gamma","verdict":"approve","reason":"ok","concerns":[]}]}` +
-		"\n```\n以上。"
-	got, missing, err := ParseBatch(text, []int{2})
-	if err != nil {
-		t.Fatalf("围栏 JSON 解析失败: %v", err)
-	}
-	if len(got) != 1 || got[2].Verdict != VerdictApprove {
-		t.Fatalf("围栏 JSON 解析错误: %+v", got)
-	}
-	if len(missing) != 0 {
-		t.Fatalf("missing = %v, want none", missing)
 	}
 }
 

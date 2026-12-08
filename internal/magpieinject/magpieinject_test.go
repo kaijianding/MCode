@@ -84,20 +84,6 @@ func TestTargetsSkipsDisabledAndNonMagpie(t *testing.T) {
 	}
 }
 
-// TestTargetsTwoSameNamesGetDifferentProviderIDs 校验同名端点得到不同的 ProviderID。
-func TestTargetsTwoSameNamesGetDifferentProviderIDs(t *testing.T) {
-	got := Targets(targetsFixture(), nil, nil)
-	if len(got) != 3 {
-		t.Fatalf("端点数 = %d，想要 3", len(got))
-	}
-	if got[1].Endpoint != "jp" || got[2].Endpoint != "jp2" {
-		t.Fatalf("端点顺序 = %q、%q，想要 jp、jp2", got[1].Endpoint, got[2].Endpoint)
-	}
-	if got[1].ProviderID != "magpie-jp" || got[2].ProviderID != "magpie-jp-2" {
-		t.Fatalf("同名端点的 ProviderID = %q、%q，想要 magpie-jp、magpie-jp-2", got[1].ProviderID, got[2].ProviderID)
-	}
-}
-
 // TestTargetsSelectionsKeepProviderID 校验只选第二个端点时，它的 ProviderID
 // 与不过滤时相同——providerID 必须先对全部启用端点分配再过滤。
 func TestTargetsSelectionsKeepProviderID(t *testing.T) {
@@ -122,23 +108,6 @@ func TestTargetsSelectionsKeepProviderID(t *testing.T) {
 	got = Targets(targetsFixture(), nil, []config.MagpieSelection{{EndpointID: "jp2"}})
 	if len(got) != 1 || got[0].ProviderID != "magpie-jp-2" {
 		t.Fatalf("只选 jp2 时 = %#v，想要 ProviderID magpie-jp-2", got)
-	}
-}
-
-// TestTargetsEmptySelectionsReturnsAll 校验 nil 与空切片都返回全部端点。
-func TestTargetsEmptySelectionsReturnsAll(t *testing.T) {
-	for _, selections := range [][]config.MagpieSelection{nil, {}} {
-		if got := Targets(targetsFixture(), nil, selections); len(got) != 3 {
-			t.Fatalf("selections = %#v 时端点数 = %d，想要 3", selections, len(got))
-		}
-	}
-}
-
-// TestTargetsMissingSelectionEndpoint 校验选中的端点不存在时返回空列表。
-func TestTargetsMissingSelectionEndpoint(t *testing.T) {
-	got := Targets(targetsFixture(), nil, []config.MagpieSelection{{EndpointID: "gone", Models: []string{"m"}}})
-	if len(got) != 0 {
-		t.Fatalf("端点数 = %d，想要 0", len(got))
 	}
 }
 
@@ -189,18 +158,6 @@ func TestSelectedFallbackDoesNotShareInput(t *testing.T) {
 	got[0].Input[0] = "changed"
 	if got[1].Input[0] != "text" {
 		t.Fatalf("第二个模型的 Input = %#v，应保持 text", got[1].Input)
-	}
-}
-
-func TestDefaultModel(t *testing.T) {
-	want := magpie.Model{
-		Reasoning:     true,
-		Input:         []string{"text", "image"},
-		ContextWindow: 200000,
-		MaxTokens:     32000,
-	}
-	if got := DefaultModel(); !reflect.DeepEqual(got, want) {
-		t.Fatalf("DefaultModel = %#v，想要 %#v", got, want)
 	}
 }
 

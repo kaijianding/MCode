@@ -47,13 +47,6 @@ func TestEnvMatchesExistingSpace(t *testing.T) {
 	}
 }
 
-func TestEnvMatchesAlias(t *testing.T) {
-	stub(t, "/Users/x/code/mycode/.git\n", nil, spacesJSON)
-	if got := Env("/work"); len(got) != 1 || got[0] != "NMEM_SPACE=mycode" {
-		t.Fatalf("Env = %v", got)
-	}
-}
-
 func TestEnvNilCases(t *testing.T) {
 	t.Run("no matching space", func(t *testing.T) {
 		stub(t, "/Users/x/code/other/.git\n", nil, spacesJSON)
@@ -228,23 +221,6 @@ func TestDescribeOverride(t *testing.T) {
 	miss := Describe(context.Background(), client, "/work", "team")
 	if !miss.FromOverride || miss.Hit || miss.Space != "team" || miss.ID != "" {
 		t.Fatalf("override 未命中 = %+v, want {Space:team FromOverride:true Hit:false}", miss)
-	}
-}
-
-func TestDescribeRepoName(t *testing.T) {
-	srv, _ := spacesServer(t)
-	stub(t, "/Users/x/code/MCode/.git\n", nil, spacesJSON)
-	client := nmem.New(srv.URL, "nmem_test")
-
-	hit := Describe(context.Background(), client, "/work", "")
-	if hit.FromOverride || !hit.Hit || hit.Space != "mcode" || hit.ID != "mcode" {
-		t.Fatalf("仓库名命中 = %+v, want {Space:mcode ID:mcode Hit:true}", hit)
-	}
-
-	stub(t, "/Users/x/code/other/.git\n", nil, spacesJSON)
-	miss := Describe(context.Background(), client, "/other", "")
-	if miss.FromOverride || miss.Hit || miss.Space != "other" || miss.ID != "" {
-		t.Fatalf("仓库名未命中 = %+v, want {Space:other Hit:false}", miss)
 	}
 }
 

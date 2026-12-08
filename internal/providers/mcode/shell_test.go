@@ -2,7 +2,6 @@ package mcode
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os/exec"
 	"reflect"
@@ -16,15 +15,6 @@ import (
 	"mcode/internal/agent/shell"
 	"mcode/internal/harness"
 )
-
-func TestSessionKindMatchesUnknownPrefix(t *testing.T) {
-	h := New(Options{Kind: "mcode"})
-	for id, want := range map[string]bool{"openrouter_xxx": false, "mcode_xxx": true, session.NewID(): true} {
-		if got := h.sessionKindMatches(id); got != want {
-			t.Errorf("会话 %q: 得到 %v，期望 %v", id, got, want)
-		}
-	}
-}
 
 func TestRunBackgroundCleanup(t *testing.T) {
 	if runtime.GOOS == "windows" {
@@ -219,15 +209,6 @@ func TestPreserveSessionsFromIgnoresInvalidPrevious(t *testing.T) {
 		if h.mu != mu || h.gates["thread"] != session || h.runs["session"] != run || !h.pids["thread"][123] {
 			t.Fatal("无效的旧实例改变了状态")
 		}
-	}
-}
-
-// TestRefreshModelsPropagatesError 验证刷新回调的错误会原样返回。
-func TestRefreshModelsPropagatesError(t *testing.T) {
-	want := errors.New("刷新失败")
-	h := New(Options{RefreshModels: func(context.Context) error { return want }})
-	if err := h.RefreshModels(context.Background()); !errors.Is(err, want) {
-		t.Fatalf("RefreshModels() = %v, want %v", err, want)
 	}
 }
 

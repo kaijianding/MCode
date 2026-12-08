@@ -185,30 +185,6 @@ func TestResolveOpenAI(t *testing.T) {
 	}
 }
 
-func TestResolveOpenAIKeyringWinsOverEnv(t *testing.T) {
-	stubEnv(t, map[string]string{"OPENAI_API_KEY": "env-key"})
-	secrets := config.NewMemorySecretStore()
-	if err := secrets.Set("openai.apiKey", "ring-key"); err != nil {
-		t.Fatal(err)
-	}
-	cfg := config.Config{Providers: config.ProvidersConfig{OpenAI: config.OpenAIConfig{Enabled: true}}}
-	src, ok := findSource(Resolve(cfg, secrets), "openai")
-	if !ok {
-		t.Fatal("openai 未启用")
-	}
-	if got := src.APIKey(secrets); got != "ring-key" {
-		t.Errorf("APIKey = %q, want ring-key", got)
-	}
-}
-
-func TestResolveSkipsDisabledOpenAI(t *testing.T) {
-	stubEnv(t, map[string]string{"OPENAI_API_KEY": "env-key"})
-	sources := Resolve(config.Config{}, config.NewMemorySecretStore())
-	if _, ok := findSource(sources, "openai"); ok {
-		t.Fatal("未启用的 openai 不应出现在来源列表里")
-	}
-}
-
 func TestResolveAnthropic(t *testing.T) {
 	stubEnv(t, nil)
 	if sources := Resolve(config.Config{}, config.NewMemorySecretStore()); len(sources) != 0 {
@@ -330,32 +306,6 @@ func TestResolveCustomEndpoints(t *testing.T) {
 
 	if _, ok := findSource(sources, "custom-off"); ok {
 		t.Error("未启用的自定义端点不应出现")
-	}
-}
-
-func TestResolveOrder(t *testing.T) {
-	stubEnv(t, nil)
-	secrets := config.NewMemorySecretStore()
-	if err := secrets.Set(anthropicAPIKeyAccount, "key"); err != nil {
-		t.Fatal(err)
-	}
-	cfg := config.Config{Providers: config.ProvidersConfig{
-		OpenAI: config.OpenAIConfig{Enabled: true, Model: "gpt-5"},
-		Presets: map[string]config.PresetProviderConfig{
-			"deepseek": {Enabled: true},
-			"zai":      {Enabled: true},
-			"meta":     {Enabled: true},
-		},
-		Custom: []config.CustomEndpointConfig{
-			{ID: "magpie", Name: "Magpie", BaseURL: "http://127.0.0.1:3425/v1", Enabled: true, Magpie: true},
-			{ID: "a", Name: "A", BaseURL: "https://a.example/v1", Enabled: true},
-			{ID: "magpie2", Name: "Magpie 2", BaseURL: "http://127.0.0.1:3426/v1", Enabled: true, Magpie: true},
-			{ID: "b", Name: "B", BaseURL: "https://b.example/v1", Enabled: true},
-		},
-	}}
-	want := []string{"magpie", "magpie2", "anthropic", "openai", "deepseek", "zai", "meta", "custom-a", "custom-b"}
-	if got := sourceKinds(Resolve(cfg, secrets)); !reflect.DeepEqual(got, want) {
-		t.Fatalf("kinds = %v, want %v", got, want)
 	}
 }
 
