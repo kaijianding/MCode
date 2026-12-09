@@ -178,6 +178,58 @@ func Test供应商面板_agy滚动后展开高级(t *testing.T) {
 	}
 }
 
+func TestProviderSheetScrolls(t *testing.T) {
+	testenv.TempHome(t)
+	resetProviderSheetLayoutForTest()
+	t.Cleanup(resetProviderSheetLayoutForTest)
+	fake := NewFakeClient()
+	fake.agyAccounts = []accounts.Account{
+		{ID: "acc-1", Email: "u1@example.com", Status: accounts.StatusActive},
+		{ID: "acc-2", Email: "u2@example.com", Status: accounts.StatusActive},
+		{ID: "acc-3", Email: "u3@example.com", Status: accounts.StatusActive},
+		{ID: "acc-4", Email: "u4@example.com", Status: accounts.StatusActive},
+	}
+	fake.agyDefaultAccountID = "acc-1"
+	st := NewSettingsState(settingsTestDir(t), nil, newChatState(fake))
+	openProviderSheet(st, "cli", "agy")
+	t.Cleanup(func() { closeSettingsSheet(st) })
+	tt := ui.NewTester(func() { renderActiveSettingsTreeSheet(st) }, 1200, 900)
+	waitFor(t, tt, func() bool {
+		return hasText(tt, "u1@example.com") && hasText(tt, "终端登录（备用）")
+	})
+	tt.Advance(DurSheet)
+	card, ok := tt.Find("设置面板 供应商")
+	if !ok {
+		t.Fatal("未找到供应商面板")
+	}
+	before, ok := tt.Find("u1@example.com")
+	if !ok {
+		t.Fatal("未找到账号行")
+	}
+	center := ui.Point{X: card.X + card.W/2, Y: card.Y + card.H/2}
+	tt.Scroll(center, 0, 100000)
+	tt.Frame()
+	tt.Frame()
+	after, ok := tt.Find("u1@example.com")
+	if !ok {
+		t.Fatal("向下滚动后未找到账号行")
+	}
+	if after.Y >= before.Y {
+		t.Fatalf("供应商弹窗未向下滚动：before.Y=%v，after.Y=%v", before.Y, after.Y)
+	}
+	tt.Scroll(center, 0, -100000)
+	tt.Frame()
+	tt.Frame()
+	restored, ok := tt.Find("u1@example.com")
+	if !ok {
+		t.Fatal("向上滚动后未找到账号行")
+	}
+	if restored.Y <= after.Y {
+		t.Fatalf("供应商弹窗未向上滚动：after.Y=%v，restored.Y=%v", after.Y, restored.Y)
+	}
+	assertReactiveClean(t, tt, "provider_sheet_layout")
+}
+
 func Test供应商面板_agy常用节与高级提示(t *testing.T) {
 	tt, _ := openProvidersPageTest(t, NewFakeClient())
 	clickProviderDetailTabForTest(t, tt, "agy", "")

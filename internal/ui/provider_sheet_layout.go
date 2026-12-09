@@ -46,7 +46,7 @@ func renderProviderSheetBody(st *SettingsState) {
 	// 高级设置已全部平铺展开，直接消费一次性跳转行标记即可。
 	consumeProviderSheetJumpRow(st)
 	ui.ScrollView().Key("settings-sheet-provider-scroll").
-		Style(s.Grow(1), s.Width(s.Fill), s.Overflow(s.Clip)).
+		Style(s.Grow(1), s.Width(s.Fill)).
 		Children(func() {
 			content := ui.Column().Key("settings-sheet-provider-content").
 				Style(s.Width(s.Fill), s.Gap(settingsSectionGap), s.Padding(0, Space5, Space5, Space5))
