@@ -7,7 +7,34 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"sync"
 )
+
+var headLocks sync.Map
+
+// LockHead 按检出目录串行移动 HEAD，供单代理自动提交与 Swarm 共享。
+// 不得与 repoLocks 共用锁：git 子命令内部会获取 repoLocks。
+func LockHead(path string) func() {
+	key := canonicalRepoDir(path)
+	v, _ := headLocks.LoadOrStore(key, &sync.Mutex{})
+	mu := v.(*sync.Mutex)
+	mu.Lock()
+	return mu.Unlock
+}
+
+// TryLockHead 尝试非阻塞获取检出目录 HEAD 锁，成功时返回释放函数与 true，供并发校验使用。
+func TryLockHead(path string) (func(), bool) {
+	key := canonicalRepoDir(path)
+	v, ok := headLocks.Load(key)
+	if !ok {
+		return func() {}, true
+	}
+	mu := v.(*sync.Mutex)
+	if !mu.TryLock() {
+		return nil, false
+	}
+	return mu.Unlock, true
+}
 
 // ErrHeadMoved 表示 HEAD 的比较交换失败，引用与索引均未被本次操作修改。
 var ErrHeadMoved = errors.New("HEAD 比较交换失败，分支未改动")

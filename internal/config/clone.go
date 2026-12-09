@@ -147,6 +147,7 @@ func cloneConfig(c Config) Config {
 	c.SourceControl.InitSubmodules = copyBoolPtr(c.SourceControl.InitSubmodules)
 	c.SourceControl.CloneIgnoredOnWorktree = copyBoolPtr(c.SourceControl.CloneIgnoredOnWorktree)
 	c.SourceControl.CloneIgnoredPatterns = copyStringPtr(c.SourceControl.CloneIgnoredPatterns)
+	c.SourceControl.AutoCommit = copyBoolPtr(c.SourceControl.AutoCommit)
 	c.SourceControl.GenerateCommitMessage = copyBoolPtr(c.SourceControl.GenerateCommitMessage)
 	c.SourceControl.ShowChangeBadge = copyBoolPtr(c.SourceControl.ShowChangeBadge)
 	c.SourceControl.AutoFetch = copyBoolPtr(c.SourceControl.AutoFetch)

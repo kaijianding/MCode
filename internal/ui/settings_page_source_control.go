@@ -71,6 +71,13 @@ var pageSourceControl = settingsPage{
 			TitleKey: "setExtScSecCommit",
 			Rows: []setting{
 				{
+					ID:       "row-sc-auto-commit",
+					TitleKey: "setExtScAutoCommit",
+					Aliases:  []string{"提交", "commit", "auto", "worktree", "single"},
+					Lock:     "auto-commit",
+					Control:  toggle(ptr(func(c *config.Config) **bool { return &c.SourceControl.AutoCommit }, true)),
+				},
+				{
 					ID:       "row-sc-generate-commit-msg",
 					TitleKey: "setExtScGenerateCommitMsg",
 					Aliases:  []string{"提交", "commit", "utility", "模型"},

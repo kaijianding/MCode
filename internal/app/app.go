@@ -677,6 +677,7 @@ func Open(opts Options) (*App, error) {
 		}
 		startuptrace.Mark("swarm restored")
 		backend.SetSwarm(true, func(id string) bool { return swarmMgr.State(id).Enabled })
+		backend.SetAutoCommit(true, describe)
 		// 新建会话的编排开关为 true（显式传入或从记忆补齐）时在创建时就启用，
 		// 与 threads.swarm.set 走同一个管理器，重复启用幂等。
 		backend.SetSwarmEnabler(func(id string, enabled bool) { swarmMgr.SetEnabled(id, enabled) })

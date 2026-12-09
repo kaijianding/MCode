@@ -2,6 +2,7 @@
 package mcodeui
 
 import (
+	"context"
 	"fmt"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -12,6 +13,10 @@ import (
 )
 
 const timelineNoticeIconSize float32 = 11
+
+type autoCommitUndoClient interface {
+	UndoAutoCommit(ctx context.Context, threadID, msgID string) error
+}
 
 // classifyNotice 依据关键词把系统通知归类；未命中任何关键词时为普通信息。
 func classifyNotice(text string) noticeKind {
@@ -76,6 +81,9 @@ func systemNoticePillBackground(kind noticeKind, hovered bool) style.Color {
 // 供应商限流、额度耗尽、登录失效这几类需要用户干预的提示（或带着后端上报的失败类别）
 // 改用横幅行。
 func renderSystemMessage(s *chatState, m Message) ui.Element {
+	if m.Kind == autoCommitKind || m.Kind == autoCommitUndoneKind {
+		return renderAutoCommitNotice(s, m)
+	}
 	if providerKind, resetHint := classifyMessageNotice(m); providerKind != providerNoticeNone {
 		return renderProviderNoticeBanner(s, m, providerKind, resetHint)
 	}
@@ -112,6 +120,100 @@ func renderSystemMessage(s *chatState, m Message) ui.Element {
 			pill.Children(func() {
 				ui.Icon(icon).Style(style.Width(timelineNoticeIconSize), style.Height(timelineNoticeIconSize), style.TextColor(fg))
 				ui.Text(m.Text).Style(style.FontSize(scaledFontBind(TypeCaption)), style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.MinWidth(0)).Selectable()
+			})
+			ui.Box().Key("sys-rule-right-"+m.ID).Label("sys-rule-right-"+m.ID).
+				Style(style.Height(Hairline), style.Grow(1), style.MinWidth(0), style.Background(style.Palette.BorderStrong))
+		})
+}
+
+func renderAutoCommitNotice(s *chatState, m Message) ui.Element {
+	icon := IconGitCommitVertical()
+	fg := style.Palette.TextMuted
+	if m.Kind == autoCommitKind {
+		fg = style.Palette.Accent
+	}
+	var undoClient autoCommitUndoClient
+	if m.Kind == autoCommitKind && s != nil && s.client != nil {
+		undoClient, _ = s.client.(autoCommitUndoClient)
+	}
+	var c *ui.Context
+	var busySig *ui.Signal[bool]
+	if undoClient != nil {
+		c = ui.Current()
+		busySig = ui.NewSignal(false)
+	}
+
+	return ui.Row().Key("msg-sys-"+m.ID).
+		Style(style.Width(style.Fill), style.MaxWidth(timelineContentMaxWidth(s)), style.Align(style.Center), style.Gap(Space4)).
+		Children(func() {
+			ui.Box().Key("sys-rule-left-"+m.ID).Label("sys-rule-left-"+m.ID).
+				Style(style.Height(Hairline), style.Grow(1), style.MinWidth(0), style.Background(style.Palette.BorderStrong))
+			pill := ui.Row().Key("sys-pill-"+m.ID).
+				Label("sys-pill-"+m.ID).
+				Style(
+					style.Align(style.Center),
+					style.Gap(Space2),
+					style.Height(ControlSM),
+					style.Padding(0, Space4),
+					style.Radius(RadiusLG),
+					style.BorderWidth(1),
+					style.BorderColor(style.Palette.Border),
+					style.MinWidth(0),
+					style.Background(style.Transparent),
+				).
+				Tooltip(m.Text)
+			pill.Children(func() {
+				ui.Icon(icon).Style(style.Width(timelineNoticeIconSize), style.Height(timelineNoticeIconSize), style.TextColor(fg), style.NoShrink(true))
+				ui.Text(m.Text).Style(
+					style.FontSize(scaledFontBind(TypeCaption)),
+					style.TextColor(style.Palette.TextMuted),
+					style.SingleLine(true),
+					style.MinWidth(0),
+					style.Ellipsis("…"),
+				).Selectable()
+				if undoClient != nil {
+					undoLabel := locale.T("tlAutoCommitUndo")
+					Button(ButtonOpts{
+						Key:      "sys-undo-" + m.ID,
+						Text:     undoLabel,
+						Label:    undoLabel,
+						Variant:  ButtonGhost,
+						Size:     ControlXS,
+						Muted:    true,
+						Disabled: busySig.Get,
+						OnClick: func() {
+							if busySig.Get() {
+								return
+							}
+							threadID := selectedThreadIDSnapshot(s)
+							if threadID == "" {
+								return
+							}
+							postCtx := c
+							if postCtx == nil {
+								postCtx = s.uiContext()
+							}
+							busySig.Set(true)
+							go func() {
+								ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+								err := undoClient.UndoAutoCommit(ctx, threadID, m.ID)
+								cancel()
+								if postCtx == nil {
+									return
+								}
+								postCtx.Post(func() {
+									busySig.Set(false)
+									if err != nil {
+										s.setToast(err.Error())
+										return
+									}
+									s.gitChanged(threadID)
+									s.setToast(locale.T("tlAutoCommitUndoDone"))
+								})
+							}()
+						},
+					}).Style(style.NoShrink(true))
+				}
 			})
 			ui.Box().Key("sys-rule-right-"+m.ID).Label("sys-rule-right-"+m.ID).
 				Style(style.Height(Hairline), style.Grow(1), style.MinWidth(0), style.Background(style.Palette.BorderStrong))

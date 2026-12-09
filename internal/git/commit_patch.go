@@ -23,10 +23,17 @@ var ErrNoChanges = errors.New("没有检测到未提交的代码改动")
 
 // CommitPatchResult 描述只基于补丁向 HEAD 提交的执行结果。
 type CommitPatchResult struct {
-	SHA        string   // 没有实际改动时为空
-	Paths      []string // 本次提交涉及的路径
-	Conflicts  []string // 补丁无法干净应用的路径
-	StagedKept []string // 用户 index 里已暂存了其他内容、因此未同步的路径
+	SHA            string   // 没有实际改动时为空
+	Paths          []string // 本次提交涉及的路径
+	Conflicts      []string // 补丁无法干净应用的路径
+	StagedKept     []string // 用户 index 里已暂存了其他内容、因此未同步的路径
+	FoldedReverted bool     // 折叠改写后与父提交树完全一致，已回退到父提交
+}
+
+// CommitPatchOptions 控制 CommitPatchesOnHeadWithOptions 的提交行为。
+type CommitPatchOptions struct {
+	// FoldParent 非空时，将新树提交到该父节点（用于折叠改写当前 HEAD 活提交）；为空时以当前 HEAD 为父节点。
+	FoldParent string
 }
 
 // CommitPatchesOnHead 将指定补丁仅应用到 HEAD 并创建新提交，绝不修改用户工作区文件。
@@ -34,11 +41,21 @@ type CommitPatchResult struct {
 // 若仓库为空（无 HEAD），返回 ErrNoHead。
 // 若存在冲突或无法应用，返回 Conflicts 且不修改仓库引用。
 func (r *Runner) CommitPatchesOnHead(ctx context.Context, root string, patches [][]byte, message string) (CommitPatchResult, error) {
-	return r.commitPatchesOnHead(ctx, root, patches, message, "")
+	return r.commitPatchesOnHeadWithOpts(ctx, root, patches, message, "", CommitPatchOptions{})
 }
 
-// commitPatchesOnHead 是内部实现。expectedHead 非空时用于 CAS 比较基准，便于测试并发移动 HEAD 的场景。
+// CommitPatchesOnHeadWithOptions 支持按 opts 折叠改写活提交，其余语义与 CommitPatchesOnHead 一致。
+func (r *Runner) CommitPatchesOnHeadWithOptions(ctx context.Context, root string, patches [][]byte, message string, opts CommitPatchOptions) (CommitPatchResult, error) {
+	return r.commitPatchesOnHeadWithOpts(ctx, root, patches, message, "", opts)
+}
+
+// commitPatchesOnHead 是内部实现（供既有 CAS 测试使用）。expectedHead 非空时用于 CAS 比较基准。
 func (r *Runner) commitPatchesOnHead(ctx context.Context, root string, patches [][]byte, message string, expectedHead string) (CommitPatchResult, error) {
+	return r.commitPatchesOnHeadWithOpts(ctx, root, patches, message, expectedHead, CommitPatchOptions{})
+}
+
+// commitPatchesOnHeadWithOpts 是支持选项的内部实现。
+func (r *Runner) commitPatchesOnHeadWithOpts(ctx context.Context, root string, patches [][]byte, message string, expectedHead string, opts CommitPatchOptions) (CommitPatchResult, error) {
 	// (a) 解析 oldHead（rev-parse --verify HEAD），失败时返回 ErrNoHead
 	var oldHead string
 	if expectedHead != "" {
@@ -64,39 +81,12 @@ func (r *Runner) commitPatchesOnHead(ctx context.Context, root string, patches [
 	tmpIndex := filepath.Join(tmpDir, "index")
 	env := []string{"GIT_INDEX_FILE=" + tmpIndex}
 
-	if _, err := r.run(ctx, root, env, "read-tree", oldHead); err != nil {
-		return CommitPatchResult{}, fmt.Errorf("read-tree %s: %w", oldHead, err)
-	}
-
-	// (c) 对每个非空补丁，在同一个临时 index 上执行 git apply --cached --3way --whitespace=nowarn，补丁从 stdin 传入。
-	// 冲突或失败时，收集涉及的路径到 Conflicts，直接返回，不创建 commit、不动任何 ref。
-	for _, p := range patches {
-		if len(bytes.TrimSpace(p)) == 0 {
-			continue
+	if err := r.applyPatchesToTempIndex(ctx, root, oldHead, tmpIndex, env, patches); err != nil {
+		var conflictErr *patchConflictError
+		if errors.As(err, &conflictErr) {
+			return conflictErr.res, nil
 		}
-		patchData := p
-		if len(patchData) > 0 && patchData[len(patchData)-1] != '\n' {
-			patchData = append(bytes.Clone(patchData), '\n')
-		}
-		_, applyErr := r.runWithStdin(ctx, root, env, patchData, "apply", "--cached", "--3way", "--whitespace=nowarn", "-")
-		if applyErr != nil {
-			conflicts, _ := r.unmergedPaths(ctx, root, env)
-			if len(conflicts) == 0 {
-				conflicts = parseStderrPaths(applyErr.Error())
-			}
-			if len(conflicts) == 0 {
-				conflicts = extractPatchPaths(patchData)
-			}
-			sort.Strings(conflicts)
-			if conflicts == nil {
-				conflicts = []string{}
-			}
-			return CommitPatchResult{
-				Conflicts:  conflicts,
-				Paths:      []string{},
-				StagedKept: []string{},
-			}, nil
-		}
+		return CommitPatchResult{}, err
 	}
 
 	// (d) 执行 write-tree；如果 tree 等于 oldHead 的 tree，返回空 SHA
@@ -120,10 +110,35 @@ func (r *Runner) commitPatchesOnHead(ctx context.Context, root string, patches [
 		}, nil
 	}
 
-	// (e) 执行 commit-tree <tree> -p oldHead -m message。
+	parent := oldHead
+	if foldParent := strings.TrimSpace(opts.FoldParent); foldParent != "" {
+		parent = foldParent
+		parentTreeOut, err := r.run(ctx, root, nil, "rev-parse", parent+"^{tree}")
+		if err != nil {
+			return CommitPatchResult{}, fmt.Errorf("resolve fold parent tree: %w", err)
+		}
+		if tree == strings.TrimSpace(string(parentTreeOut)) {
+			paths, err := r.DiffTreeNames(ctx, root, oldHead, parent)
+			if err != nil {
+				return CommitPatchResult{}, err
+			}
+			stagedKept, err := r.AdvanceHead(ctx, root, oldHead, parent)
+			if err != nil {
+				return CommitPatchResult{}, err
+			}
+			return CommitPatchResult{
+				Paths:          paths,
+				Conflicts:      []string{},
+				StagedKept:     stagedKept,
+				FoldedReverted: true,
+			}, nil
+		}
+	}
+
+	// (e) 执行 commit-tree <tree> -p parent -m message。
 	// commit-tree 为底层的 plumbing 命令，不触发 pre-commit 等客户端钩子。
 	// 作者和提交者身份使用用户自己的 git 配置（保持 env 为 nil），与 CommitPaths 一致，不强制注入 mcode 身份。
-	newSHA, err := r.CommitTree(ctx, root, tree, oldHead, message)
+	newSHA, err := r.CommitTree(ctx, root, tree, parent, message)
 	if err != nil {
 		return CommitPatchResult{}, err
 	}
@@ -142,6 +157,118 @@ func (r *Runner) commitPatchesOnHead(ctx context.Context, root string, patches [
 		Conflicts:  []string{},
 		StagedKept: stagedKept,
 	}, nil
+}
+
+type patchConflictError struct {
+	res CommitPatchResult
+}
+
+func (e *patchConflictError) Error() string {
+	return "patch conflicts: " + strings.Join(e.res.Conflicts, ",")
+}
+
+// applyPatchesToTempIndex 将补丁列表应用到隔离的临时索引；若无 alternates 时因缺失检查点基准对象失败，
+// 则借用只读 checkpointReadEnv 重试三方合并，并将结果所需的新 blob 实体化回主仓库对象库。
+func (r *Runner) applyPatchesToTempIndex(ctx context.Context, root, oldHead, tmpIndex string, env []string, patches [][]byte) error {
+	if _, err := r.run(ctx, root, env, "read-tree", oldHead); err != nil {
+		return fmt.Errorf("read-tree %s: %w", oldHead, err)
+	}
+	err := r.runApplyPatchesLoop(ctx, root, env, patches)
+	if err == nil {
+		return nil
+	}
+	var conflictErr *patchConflictError
+	if !errors.As(err, &conflictErr) {
+		return err
+	}
+	readEnv := r.checkpointReadEnv(ctx, root)
+	if len(readEnv) == 0 {
+		return err
+	}
+
+	// 重置干净的临时索引，借助检查点只读对象库重试三方合并。
+	_ = os.Remove(tmpIndex)
+	if _, rerr := r.run(ctx, root, env, "read-tree", oldHead); rerr != nil {
+		return fmt.Errorf("read-tree %s: %w", oldHead, rerr)
+	}
+	applyEnv := append(append([]string(nil), env...), readEnv...)
+	if retryErr := r.runApplyPatchesLoop(ctx, root, applyEnv, patches); retryErr != nil {
+		return retryErr
+	}
+	return r.materializeTempIndexBlobs(ctx, root, oldHead, env, applyEnv)
+}
+
+func (r *Runner) runApplyPatchesLoop(ctx context.Context, root string, env []string, patches [][]byte) error {
+	for _, p := range patches {
+		if len(bytes.TrimSpace(p)) == 0 {
+			continue
+		}
+		patchData := p
+		if len(patchData) > 0 && patchData[len(patchData)-1] != '\n' {
+			patchData = append(bytes.Clone(patchData), '\n')
+		}
+		_, applyErr := r.runWithStdin(ctx, root, env, patchData, "apply", "--cached", "--3way", "--whitespace=nowarn", "-")
+		if applyErr != nil {
+			conflicts, _ := r.unmergedPaths(ctx, root, env)
+			if len(conflicts) == 0 {
+				conflicts = parseStderrPaths(applyErr.Error())
+			}
+			if len(conflicts) == 0 {
+				conflicts = extractPatchPaths(patchData)
+			}
+			sort.Strings(conflicts)
+			if conflicts == nil {
+				conflicts = []string{}
+			}
+			return &patchConflictError{
+				res: CommitPatchResult{
+					Conflicts:  conflicts,
+					Paths:      []string{},
+					StagedKept: []string{},
+				},
+			}
+		}
+	}
+	return nil
+}
+
+// materializeTempIndexBlobs 确保临时索引相对 oldHead 变更的 blob 均已写入主仓库对象库。
+func (r *Runner) materializeTempIndexBlobs(ctx context.Context, root, oldHead string, baseEnv, readEnv []string) error {
+	out, err := r.run(ctx, root, readEnv, "diff-index", "--cached", "--raw", "-z", "--no-renames", oldHead)
+	if err != nil {
+		return fmt.Errorf("diff-index temp index: %w", err)
+	}
+	seen := make(map[string]bool)
+	for _, seg := range strings.Split(string(out), "\x00") {
+		if !strings.HasPrefix(seg, ":") {
+			continue
+		}
+		fields := strings.Fields(seg[1:])
+		if len(fields) < 4 {
+			continue
+		}
+		newMode := fields[1]
+		newSHA := fields[3]
+		if newMode == "000000" || newMode == "160000" || newSHA == "" || strings.Trim(newSHA, "0") == "" || seen[newSHA] {
+			continue
+		}
+		seen[newSHA] = true
+		if _, existsErr := r.run(ctx, root, baseEnv, "cat-file", "-e", newSHA+"^{blob}"); existsErr == nil {
+			continue
+		}
+		blobData, readErr := r.run(ctx, root, readEnv, "cat-file", "blob", newSHA)
+		if readErr != nil {
+			return fmt.Errorf("read checkpoint blob %s: %w", newSHA, readErr)
+		}
+		writtenOut, writeErr := r.runWithStdin(ctx, root, baseEnv, blobData, "hash-object", "-w", "--stdin")
+		if writeErr != nil {
+			return fmt.Errorf("materialize blob %s: %w", newSHA, writeErr)
+		}
+		if gotSHA := strings.TrimSpace(string(writtenOut)); gotSHA != newSHA {
+			return fmt.Errorf("materialize blob hash mismatch: got %s want %s", gotSHA, newSHA)
+		}
+	}
+	return nil
 }
 
 const patchBatchSize = 100

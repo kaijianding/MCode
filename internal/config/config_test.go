@@ -2347,6 +2347,28 @@ func TestSourceControlAutoFetchEnabled(t *testing.T) {
 	}
 }
 
+func TestSourceControlAutoCommitEnabledAndClone(t *testing.T) {
+	on, off := true, false
+	for _, tc := range []struct {
+		name string
+		val  *bool
+		want bool
+	}{{"nil", nil, true}, {"true", &on, true}, {"false", &off, false}} {
+		if got := (SourceControlConfig{AutoCommit: tc.val}).AutoCommitEnabled(); got != tc.want {
+			t.Errorf("%s: AutoCommitEnabled() = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+	orig := Defaults()
+	if !orig.SourceControl.AutoCommitEnabled() {
+		t.Fatal("Defaults().SourceControl.AutoCommitEnabled() 应为 true")
+	}
+	cloned := cloneConfig(orig)
+	*cloned.SourceControl.AutoCommit = false
+	if !orig.SourceControl.AutoCommitEnabled() {
+		t.Fatal("cloneConfig() 未深拷贝 SourceControl.AutoCommit")
+	}
+}
+
 // TestSourceControlCloneIgnored 覆盖克隆依赖目录开关与名单的默认值、解析与去重。
 func TestSourceControlCloneIgnored(t *testing.T) {
 	var nilCfg SourceControlConfig

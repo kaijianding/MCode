@@ -151,6 +151,7 @@ row row-remote-push-enabled 手机离线时推送
 row row-remote-push-subscriptions 已订阅设备
 page sourceControl
 section sourceControl.commit 提交信息生成
+row row-sc-auto-commit 自动提交单代理改动
 row row-sc-generate-commit-msg 自动生成提交信息
 row row-sc-commit-instructions 提交信息附加说明
 row row-sc-commit-model 生成提交信息与会话标题的模型

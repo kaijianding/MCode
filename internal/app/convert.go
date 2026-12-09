@@ -86,6 +86,7 @@ func ThreadSummaryToUI(s wire.ThreadSummary) mcodeui.Thread {
 		Dormant:           s.IsDormant,
 		HasUnread:         s.HasUnread,
 		IsRunning:         s.IsRunning,
+		WorktreeRequested: s.WorktreeRequested,
 		SwarmBusy:         s.SwarmBusy,
 		BackgroundTasks:   s.BackgroundTasks,
 		LastStatus:        derefString(s.LastStatus),

@@ -812,13 +812,10 @@ func TestManager_FinalizeRequestCommit(t *testing.T) {
 			if !strings.Contains(diff, "+bee one") || !strings.Contains(diff, "+bee nine") {
 				t.Errorf("diff 缺少折叠改动: %s", diff)
 			}
-			if value, ok := headLocks.Load(filepath.Clean(root)); ok {
-				mu := value.(*sync.Mutex)
-				if !mu.TryLock() {
-					t.Error("生成时持有 HEAD 锁")
-				} else {
-					mu.Unlock()
-				}
+			if unlock, ok := git.TryLockHead(root); !ok {
+				t.Error("生成时持有 HEAD 锁")
+			} else {
+				unlock()
 			}
 			if !m.mu.TryLock() {
 				t.Error("生成时持有 Manager 状态锁")

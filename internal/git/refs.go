@@ -88,46 +88,51 @@ func (r *Runner) ListRefs(ctx context.Context, root, prefix string) ([]Ref, erro
 	return refs, nil
 }
 
-// DiffText 比较两个 commit/ref 之间的统一差异文本。
-// 当 to 为空时表示比较目标为当前工作区（通过临时 index 生成 tree 对象进行比较）。
-// paths 非空时仅比较这些路径（相对仓库根目录，按字面量匹配）；超过 400 条时分块执行并拼接结果。
-// 若 diff 字节数超过 maxBytes（maxBytes > 0），则截断至最后一个完整行，并返回 truncated=true。
-func (r *Runner) DiffText(ctx context.Context, root, from, to string, paths []string, maxBytes int) (text string, truncated bool, err error) {
+// diffRevRange 在支持检查点仓库的前提下比较两个版本的原始差异输出；to 为空时对比当前工作区。
+func (r *Runner) diffRevRange(ctx context.Context, root, from, to string, paths []string, buildArgs func(resolvedFrom, resolvedTo string, chunk []string) []string) ([]byte, error) {
 	resolvedFrom, err := r.resolveCheckpointRev(ctx, root, from)
 	if err != nil {
-		return "", false, err
+		return nil, err
 	}
 	targetTo := to
 	if targetTo == "" {
 		worktreeTree, err := r.captureWorkingTreeForDiff(ctx, root)
 		if err != nil {
-			return "", false, err
+			return nil, err
 		}
 		targetTo = worktreeTree
 	} else {
 		targetTo, err = r.resolveCheckpointRev(ctx, root, targetTo)
 		if err != nil {
-			return "", false, err
+			return nil, err
 		}
 	}
 
 	readEnv := r.checkpointReadEnv(ctx, root)
-	var out []byte
 	if len(paths) == 0 {
-		out, err = r.run(ctx, root, readEnv, diffArgs(resolvedFrom, targetTo, nil, false)...)
-		if err != nil {
-			return "", false, err
+		return r.run(ctx, root, readEnv, buildArgs(resolvedFrom, targetTo, nil)...)
+	}
+	var buf bytes.Buffer
+	for _, chunk := range splitPathspecs(paths) {
+		chunkOut, runErr := r.run(ctx, root, readEnv, buildArgs(resolvedFrom, targetTo, chunk)...)
+		if runErr != nil {
+			return nil, runErr
 		}
-	} else {
-		var buf bytes.Buffer
-		for _, chunk := range splitPathspecs(paths) {
-			chunkOut, runErr := r.run(ctx, root, readEnv, diffArgs(resolvedFrom, targetTo, chunk, false)...)
-			if runErr != nil {
-				return "", false, runErr
-			}
-			buf.Write(chunkOut)
-		}
-		out = buf.Bytes()
+		buf.Write(chunkOut)
+	}
+	return buf.Bytes(), nil
+}
+
+// DiffText 比较两个 commit/ref 之间的统一差异文本。
+// 当 to 为空时表示比较目标为当前工作区（通过临时 index 生成 tree 对象进行比较）。
+// paths 非空时仅比较这些路径（相对仓库根目录，按字面量匹配）；超过 400 条时分块执行并拼接结果。
+// 若 diff 字节数超过 maxBytes（maxBytes > 0），则截断至最后一个完整行，并返回 truncated=true。
+func (r *Runner) DiffText(ctx context.Context, root, from, to string, paths []string, maxBytes int) (text string, truncated bool, err error) {
+	out, err := r.diffRevRange(ctx, root, from, to, paths, func(resolvedFrom, resolvedTo string, chunk []string) []string {
+		return diffArgs(resolvedFrom, resolvedTo, chunk, false)
+	})
+	if err != nil {
+		return "", false, err
 	}
 
 	if maxBytes > 0 && len(out) > maxBytes {
@@ -140,6 +145,61 @@ func (r *Runner) DiffText(ctx context.Context, root, from, to string, paths []st
 	}
 
 	return string(out), false, nil
+}
+
+// DiffBinary 比较两个 commit/ref（支持检查点引用）之间的完整二进制补丁；to 为空时对比当前工作区。
+func (r *Runner) DiffBinary(ctx context.Context, root, from, to string, paths []string) ([]byte, error) {
+	return r.diffRevRange(ctx, root, from, to, paths, func(resolvedFrom, resolvedTo string, chunk []string) []string {
+		args := make([]string, 0, 12+len(chunk))
+		if len(chunk) > 0 {
+			args = append(args, "--literal-pathspecs")
+		}
+		args = append(args, "diff", "--no-color", "--no-ext-diff", "--binary", "--full-index", "--end-of-options", resolvedFrom)
+		if resolvedTo != "" {
+			args = append(args, resolvedTo)
+		}
+		if len(chunk) > 0 {
+			args = append(args, "--")
+			args = append(args, chunk...)
+		}
+		return args
+	})
+}
+
+// DiffNames 返回两个 commit/ref（支持检查点引用）之间变更的路径列表；to 为空时对比当前工作区。
+func (r *Runner) DiffNames(ctx context.Context, root, from, to string, paths []string) ([]string, error) {
+	out, err := r.diffRevRange(ctx, root, from, to, paths, func(resolvedFrom, resolvedTo string, chunk []string) []string {
+		args := make([]string, 0, 12+len(chunk))
+		if len(chunk) > 0 {
+			args = append(args, "--literal-pathspecs")
+		}
+		args = append(args, "diff", "--no-color", "--no-ext-diff", "--name-only", "--no-renames", "-z", "--end-of-options", resolvedFrom)
+		if resolvedTo != "" {
+			args = append(args, resolvedTo)
+		}
+		if len(chunk) > 0 {
+			args = append(args, "--")
+			args = append(args, chunk...)
+		}
+		return args
+	})
+	if err != nil {
+		return nil, err
+	}
+	seen := make(map[string]struct{})
+	var names []string
+	for _, seg := range strings.Split(string(out), "\x00") {
+		if seg == "" {
+			continue
+		}
+		if _, ok := seen[seg]; ok {
+			continue
+		}
+		seen[seg] = struct{}{}
+		names = append(names, seg)
+	}
+	sort.Strings(names)
+	return names, nil
 }
 
 // RevParse 解析指定的引用或提交，并返回其对象哈希。

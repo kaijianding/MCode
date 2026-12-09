@@ -323,14 +323,27 @@ func (b *MemoryBackend) runHarness(runCtx context.Context, threadID string, turn
 	}
 
 	var (
-		repoRoot string
-		gitRun   *git.Runner
+		repoRoot        string
+		gitRun          *git.Runner
+		startRef        string
+		endRef          string
+		claimedMainRoot string
 	)
+	defer func() {
+		if claimedMainRoot != "" {
+			b.releaseCheckoutClaim(threadID, claimedMainRoot)
+		}
+	}()
+	if b.isSingleAgentAutoCommitEligible(runCtx, threadID, interactionMode, turnMode, compactOnly) && workDir != "" {
+		workDir, recordedEpoch, sessionID, needsHandoff, claimedMainRoot, _ = b.prepareSingleAgentWorkspace(
+			runCtx, threadID, turnID, recordedEpoch, workDir, len(priorHistory),
+		)
+	}
 	if gitRunner != nil && workDir != "" {
 		if root, err := gitRunner.RepoRoot(runCtx, workDir); err == nil && root != "" {
 			repoRoot = root
 			gitRun = gitRunner
-			startRef := git.CheckpointRef(threadID, turnID) + "/start"
+			startRef = git.CheckpointRef(threadID, turnID) + "/start"
 			if _, cpErr := gitRun.CheckpointWatched(runCtx, b.watcherFor(repoRoot), repoRoot, startRef, "turn "+turnID+" start"); cpErr != nil {
 				log.Printf("checkpoint start failed for thread %s turn %s: %v", threadID, turnID, cpErr)
 			}
@@ -1667,7 +1680,7 @@ func (b *MemoryBackend) runHarness(runCtx context.Context, threadID string, turn
 	}
 	if gitRun != nil && repoRoot != "" {
 		endCtx, endCancel := context.WithTimeout(context.Background(), 30*time.Second)
-		endRef := git.CheckpointRef(threadID, turnID) + "/end"
+		endRef = git.CheckpointRef(threadID, turnID) + "/end"
 		if _, cpErr := gitRun.CheckpointWatched(endCtx, b.watcherFor(repoRoot), repoRoot, endRef, "turn "+turnID+" end"); cpErr != nil {
 			log.Printf("checkpoint end failed for thread %s turn %s: %v", threadID, turnID, cpErr)
 		}
@@ -1775,6 +1788,32 @@ func (b *MemoryBackend) runHarness(runCtx context.Context, threadID string, turn
 	}
 	b.mu.Unlock()
 
+	var (
+		autoWTMainRoot string
+		landedAutoWT   bool
+	)
+	{
+		isNormalTurn := runCtx.Err() == nil && finalErrText == ""
+		var (
+			turnValid       bool
+			waitingQuestion bool
+		)
+		b.mu.Lock()
+		if curTd, curOK := b.threads[threadID]; curOK && curTd == td && curTd.sessionEpoch == recordedEpoch && curTd.runTurnID == turnID {
+			turnValid = true
+			waitingQuestion = curTd.hasWaitingQuestionLocked() || len(curTd.pending) > 0
+			if curTd.autoWorktree {
+				autoWTMainRoot = curTd.autoWorktreeTargetRoot
+			}
+		}
+		b.mu.Unlock()
+		if turnValid && isNormalTurn && !waitingQuestion && repoRoot != "" && startRef != "" && endRef != "" && !b.hasWorkingSwarmBees(threadID) {
+			if b.isSingleAgentAutoCommitEligible(context.WithoutCancel(b.ctx), threadID, b.TurnInteractionMode(threadID), turnMode, compactOnly) {
+				landedAutoWT = b.autoCommitSingleAgentTurn(context.WithoutCancel(b.ctx), threadID, repoRoot, startRef, endRef, userText)
+			}
+		}
+	}
+
 	var finalSummary wire.ThreadSummary
 	var (
 		nextText     string
@@ -1786,6 +1825,7 @@ func (b *MemoryBackend) runHarness(runCtx context.Context, threadID string, turn
 		hookCompleted         bool
 		turnHook              func(threadID, projectID, assistantText string, completed bool)
 		retryUnsolicited      bool
+		releasedMainRoot      string
 	)
 	autoContinueAfterLimit := b.generalSettings().Session.AutoContinueAfterLimit
 	b.mu.Lock()
@@ -1834,6 +1874,7 @@ func (b *MemoryBackend) runHarness(runCtx context.Context, threadID string, turn
 			turnHook(threadID, hookProjectID, hookLastAssistantText, hookCompleted)
 		}
 		hasBees := b.hasWorkingSwarmBees(threadID)
+
 		b.mu.Lock()
 		if b.threads[threadID] != td || td.sessionEpoch != recordedEpoch {
 			b.mu.Unlock()
@@ -1841,6 +1882,8 @@ func (b *MemoryBackend) runHarness(runCtx context.Context, threadID string, turn
 			return
 		}
 		td.setIdleLocked()
+		releasedMainRoot = claimedMainRoot
+		claimedMainRoot = ""
 		b.cancelPlanExitLocked(threadID)
 		retryUnsolicited = td.takeUnsolicitedPendingLocked()
 		if isNormal || isInterrupted {
@@ -1884,6 +1927,17 @@ func (b *MemoryBackend) runHarness(runCtx context.Context, threadID string, turn
 		b.launchTurnRun(threadID, nextStarted, nextText)
 	} else {
 		b.hub.Publish(threadID, nil, nil, finalSummary)
+		cleanupRoot := ""
+		if landedAutoWT && autoWTMainRoot != "" {
+			cleanupRoot = autoWTMainRoot
+		} else if releasedMainRoot != "" {
+			cleanupRoot = releasedMainRoot
+		}
+		if cleanupRoot != "" {
+			b.spawnAutoCommitTask(func(taskCtx context.Context) {
+				b.tryCleanupAutoWorktrees(taskCtx, cleanupRoot)
+			})
+		}
 	}
 	if retryUnsolicited {
 		go b.retryUnsolicitedTurn(threadID)

@@ -642,7 +642,7 @@ func TestSettingsWorkbench_WorktreeSheetAndSourceControl(t *testing.T) {
 		}
 	}
 	for _, id := range []string{
-		"row-sc-generate-commit-msg", "row-sc-commit-instructions", "row-sc-commit-model",
+		"row-sc-auto-commit", "row-sc-generate-commit-msg", "row-sc-commit-instructions", "row-sc-commit-model",
 		"row-sc-default-workspace-mode", "row-sc-auto-cleanup-delete", "row-sc-auto-cleanup-merged",
 		"row-sc-worktree-cleanup", "row-storage-cleanup",
 	} {

@@ -2072,6 +2072,7 @@ func (s *chatState) onWatchUpdate(update ThreadUpdate) {
 	readProjectID := ""
 	markRead := false
 	refreshDecision := false
+	refreshGit := false
 	var shouldFetchUsage bool
 	// endedQuotaKey 记录刚结束的这一轮所属会话的额度 key（pi 线程带 magpie 端点前缀，claude/codex 用提供方名）。
 	var endedQuotaKey string
@@ -2093,14 +2094,22 @@ func (s *chatState) onWatchUpdate(update ThreadUpdate) {
 	delete(s.optimisticRunning, update.ThreadID)
 	var prevUpdatedAt time.Time
 	var hasPrevThread bool
+	var prevWorktreeRequested bool
 	for _, th := range s.threads {
 		if th.ID == update.ThreadID {
 			prevUpdatedAt = th.UpdatedAt
 			hasPrevThread = true
+			prevWorktreeRequested = th.WorktreeRequested
 			// 停止请求成功后仍可能收到同一轮的运行中增量，只有新一轮开始才清除标记。
 			if !th.IsRunning && update.Thread.IsRunning {
 				delete(s.interrupted, update.ThreadID)
 			}
+			break
+		}
+	}
+	for _, msg := range update.Messages {
+		if msg.Kind == autoCommitKind || msg.Kind == autoCommitUndoneKind {
+			refreshGit = true
 			break
 		}
 	}
@@ -2203,9 +2212,13 @@ func (s *chatState) onWatchUpdate(update ThreadUpdate) {
 			if th.ID == update.ThreadID {
 				prevUpdatedAt = th.UpdatedAt
 				hasPrevThread = true
+				prevWorktreeRequested = th.WorktreeRequested
 				break
 			}
 		}
+	}
+	if hasPrevThread && prevWorktreeRequested != update.Thread.WorktreeRequested {
+		refreshGit = true
 	}
 	prevBusy := s.threadBusySnapshotLocked()
 	var projChanged bool
@@ -2269,6 +2282,10 @@ func (s *chatState) onWatchUpdate(update ThreadUpdate) {
 		s.reloadMessagesAfterResync(resyncThreadID)
 	}
 
+	if refreshGit && update.ThreadID != "" {
+		s.gitChanged(update.ThreadID)
+	}
+
 	if shouldFetchUsage {
 		// 回合结束后本会话的 magpie 额度已变化（pi、claude、codex）：先让网关只重读
 		// 本会话实际应答的账号，再绕过一分钟节流重新取面板数据。刷新在后台进行，失败只记日志。
@@ -2317,6 +2334,7 @@ func threadEqualIgnoringUpdatedAt(a, b Thread) bool {
 		a.HasUnread == b.HasUnread &&
 		a.IsRunning == b.IsRunning &&
 		a.HasPendingRequest == b.HasPendingRequest &&
+		a.WorktreeRequested == b.WorktreeRequested &&
 		a.SwarmBusy == b.SwarmBusy &&
 		a.BackgroundTasks == b.BackgroundTasks &&
 		a.AIDuration == b.AIDuration &&

@@ -562,6 +562,7 @@
   "setExtSaving": "保存中…",
   "setExtScAutoCleanupDelete": "删除会话时自动清理工作树",
   "setExtScAutoCleanupMerged": "自动清理已合并的工作树",
+  "setExtScAutoCommit": "自动提交单代理改动",
   "setExtScAutoFetch": "自动抓取",
   "setExtScCloneIgnored": "新建工作树时克隆依赖目录",
   "setExtScClonePatterns": "复制的目录名单",

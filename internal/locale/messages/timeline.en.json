@@ -43,6 +43,8 @@
   "tlApprovalSubmitAnswersShortcut": "Submit answers (↩)",
   "tlAttachment": "Attachment",
   "tlAuto": "Auto",
+  "tlAutoCommitUndo": "Undo",
+  "tlAutoCommitUndoDone": "Auto-commit undone; changes restored to workspace",
   "tlBackground": "Background",
   "tlBackgroundDuration": "Background · {duration}",
   "tlBannerAPIKeyInvalid": "API Key is invalid or expired.",

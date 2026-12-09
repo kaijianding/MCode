@@ -367,6 +367,7 @@
   "setCoreHintBrowserConsoleCapture": "When on, the browser preview captures webpage console logs and errors.",
   "setCoreHintBrowserQuickPorts": "Common local ports, comma-separated, for one-click access in the browser preview.",
 
+  "setCoreHintSCAutoCommit": "When orchestration is off, auto-commit main-agent edits to the local branch and isolate concurrent sessions in a worktree.",
   "setCoreHintSCGenerateCommitMsg": "When on, AI writes commit messages and PR descriptions from your changes.",
   "setCoreHintSCCommitInstructions": "Instructions AI follows when writing commit messages and PR descriptions.",
   "setCoreHintSCDefaultWorkspaceMode": "Work directly in the project directory or create an isolated worktree for new chats.",

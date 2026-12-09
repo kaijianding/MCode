@@ -62,6 +62,9 @@ const contextCompactedKind = "context_compacted"
 // contextCompactedNotice 是压缩边界行没有任何正文时的兑底文案。
 const contextCompactedNotice = "已压缩上下文"
 
+const autoCommitKind = "auto_commit"
+const autoCommitUndoneKind = "auto_commit_undone"
+
 // isHiddenTriggerKind 判断 user 角色消息的 Kind 是否属于系统输入（宿主事件、总管唤醒）：
 // 它们都不是用户自己说的话，不能算用户开口。
 func isHiddenTriggerKind(kind string) bool {

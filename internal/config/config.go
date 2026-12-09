@@ -1383,6 +1383,7 @@ type SourceControlConfig struct {
 	CloneIgnoredOnWorktree       *bool                `json:"clone_ignored_on_worktree,omitempty"`        // 新 worktree 写时复制被忽略的依赖目录，nil 视为开启，仅 macOS APFS 生效
 	CloneIgnoredPatterns         *string              `json:"clone_ignored_patterns,omitempty"`           // 逗号分隔的条目名模式，nil 用默认名单
 	DefaultWorkspaceMode         string               `json:"default_workspace_mode"`                     // 默认新会话工作区模式：local | worktree，默认 local
+	AutoCommit                   *bool                `json:"auto_commit,omitempty"`                      // 单代理回合完成后自动提交到本地分支，nil 视为开启
 	GenerateCommitMessage        *bool                `json:"generate_commit_message,omitempty"`          // 提交信息由 AI 生成，nil 视为开启
 	ShowChangeBadge              *bool                `json:"show_change_badge,omitempty"`                // Git 按钮上叠改动数角标，nil 视为显示
 	AutoFetch                    *bool                `json:"auto_fetch,omitempty"`                       // 后台定期抓取远端，nil 视为开启
@@ -1446,6 +1447,14 @@ func (s SourceControlConfig) CloneIgnoredPatternList() []string {
 		out = append(out, p)
 	}
 	return out
+}
+
+// AutoCommitEnabled 返回单代理回合完成后是否自动提交到本地分支，nil 视为开启。
+func (s SourceControlConfig) AutoCommitEnabled() bool {
+	if s.AutoCommit == nil {
+		return true
+	}
+	return *s.AutoCommit
 }
 
 // GenerateCommitMessageEnabled 返回提交信息是否由 AI 生成，nil 视为开启。
@@ -2586,6 +2595,7 @@ func Defaults() Config {
 			InitSubmodules:               boolPtr(true),
 			CloneIgnoredOnWorktree:       boolPtr(true),
 			DefaultWorkspaceMode:         WorkspaceModeLocal,
+			AutoCommit:                   boolPtr(true),
 			GenerateCommitMessage:        boolPtr(true),
 			CommitInstructions:           "",
 		},

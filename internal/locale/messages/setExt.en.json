@@ -562,6 +562,7 @@
   "setExtSaving": "Saving…",
   "setExtScAutoCleanupDelete": "Auto-Clean Worktree on Chat Delete",
   "setExtScAutoCleanupMerged": "Auto-Clean Merged Worktrees",
+  "setExtScAutoCommit": "Auto-Commit Single-Agent Changes",
   "setExtScAutoFetch": "Auto-Fetch",
   "setExtScCloneIgnored": "Clone Dependency Dirs in New Worktrees",
   "setExtScClonePatterns": "Directories to Copy",

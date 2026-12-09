@@ -582,6 +582,15 @@ projectInitialized:
 		backend.SetSwarm(true, func(id string) bool { return swarmMgr.State(id).Enabled })
 		// 转发会话时让新会话继承源会话的编排开关与只规划覆盖值。
 		backend.SetSwarmInheritor(swarmMgr.InheritLead)
+		backend.SetGeneralSettingsFunc(func() config.Config {
+			c, err := config.Load(*dataFlag)
+			if err != nil {
+				return config.Defaults()
+			}
+			config.ApplyEnv(&c, os.LookupEnv)
+			return c
+		})
+		backend.SetAutoCommit(true, nil)
 	}
 
 	listenHost, _, err := net.SplitHostPort(ln.Addr().String())

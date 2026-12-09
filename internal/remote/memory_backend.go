@@ -225,6 +225,16 @@ type memoryThread struct {
 	// 对越来越长的 Text 做 O(N²) 字符串拼接拷贝。
 	activeText   activeStreamText
 	activeReason activeStreamText
+
+	// 单代理自动提交（方案 1）与并发自动升级 worktree（方案 2）运行状态（仅内存态）。
+	activeCheckoutRoot     string
+	autoWorktree           bool
+	autoWorktreeTargetRoot string
+	autoWorktreeBranch     string
+	autoWorktreeLandedSHA  string
+	liveCommitSHA          string
+	liveCommitMsgID        string
+	autoCommitRecords      map[string]autoCommitRecord
 }
 
 type activeStreamText struct {
@@ -344,6 +354,7 @@ func (td *memoryThread) setIdleLocked() {
 	td.summary.IsRunning = false
 	td.phase = phaseIdle
 	td.activeTurn = nil
+	td.activeCheckoutRoot = ""
 	for _, ch := range td.idleWaiters {
 		close(ch)
 	}
@@ -400,6 +411,8 @@ type MemoryBackend struct {
 	swarmAvailable        bool
 	swarmEnabledFor       func(threadID string) bool
 	swarmLeadPlansOnlyFor func(threadID string) bool
+	autoCommitAvailable   bool
+	autoCommitDescribe    func(ctx context.Context, diff string) (string, error)
 
 	// inspectorPreview 是文件预览专用的 loopback 内容服务，懒启动；由 inspectorPreviewMu 保护。
 	inspectorPreviewMu     sync.Mutex

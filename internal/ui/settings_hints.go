@@ -77,6 +77,7 @@ var settingHints = map[string]string{
 	"row-browser-quick-ports":            "setCoreHintBrowserQuickPorts",
 
 	// 版本控制
+	"row-sc-auto-commit":            "setCoreHintSCAutoCommit",
 	"row-sc-generate-commit-msg":    "setCoreHintSCGenerateCommitMsg",
 	"row-sc-commit-instructions":    "setCoreHintSCCommitInstructions",
 	"row-sc-default-workspace-mode": "setCoreHintSCDefaultWorkspaceMode",

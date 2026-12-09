@@ -124,3 +124,11 @@ func (c *Client) GitMarkResolved(ctx context.Context, threadID string, paths []s
 	}
 	return runner.MarkResolved(ctx, root, paths)
 }
+
+// UndoAutoCommit 撤销指定自动提交消息对应的本地提交，保留工作区修改与用户暂存内容。
+func (c *Client) UndoAutoCommit(ctx context.Context, threadID, msgID string) error {
+	if c == nil || c.backend == nil {
+		return errors.New(locale.T("appBackendUnavailable"))
+	}
+	return c.backend.UndoAutoCommit(ctx, threadID, msgID)
+}

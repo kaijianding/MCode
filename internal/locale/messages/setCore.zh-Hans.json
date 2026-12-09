@@ -367,6 +367,7 @@
   "setCoreHintBrowserConsoleCapture": "打开后，网页预览记录网页的控制台日志和报错。",
   "setCoreHintBrowserQuickPorts": "常用的本地端口，用逗号分隔。网页预览里可以一键打开。",
 
+  "setCoreHintSCAutoCommit": "关闭编排时，主代理完成一轮修改后自动提交到本地分支，并在同仓库并发时自动切到独立工作树。",
   "setCoreHintSCGenerateCommitMsg": "打开后，AI 根据改动写提交信息和 PR 描述。",
   "setCoreHintSCCommitInstructions": "AI 写提交信息和 PR 描述时，遵守这里的要求。",
   "setCoreHintSCDefaultWorkspaceMode": "新建会话时，直接在项目目录工作，还是新建独立工作树。",

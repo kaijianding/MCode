@@ -136,6 +136,7 @@ type Thread struct {
 	Dormant                      bool
 	HasUnread                    bool
 	IsRunning, HasPendingRequest bool
+	WorktreeRequested            bool
 	// SwarmBusy 表示 Swarm 主会话名下仍有未结束的子线程（运行、排队或待投递回报）。
 	// 后端约定只有 IsRunning 与 SwarmBusy 都为假，才算这一轮真正结束。
 	SwarmBusy bool
